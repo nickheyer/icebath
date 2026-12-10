@@ -32,7 +32,7 @@ func (s *service) Mount(services *connect.Server) {
 	promptv1connect.RegisterPromptServiceHandler(services, s)
 }
 
-// Prompt a new session of the profile the window works on would be sent, part by part
+// Size computes the system prompt, tool definitions, and context file breakdown for a new session.
 func (s *service) Size(ctx context.Context, request *promptv1.SizeRequest) (*promptv1.SizeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, "")
 	if err != nil {
@@ -73,8 +73,7 @@ func (s *service) Size(ctx context.Context, request *promptv1.SizeRequest) (*pro
 		response.ContextFiles = append(response.ContextFiles, &promptv1.ContextFile{Label: source.Label, Path: source.Path, Chars: int64(source.Chars),
 			Tokens: int64(source.Tokens), Loaded: source.Loaded(), Status: string(source.Status)})
 	}
-	// The tools go to a provider as one JSON list of their definitions, as many bytes as the definitions with a comma between two and the
-	// brackets around them, or null for none
+	// Compute serialized JSON byte size for the tool definitions array.
 	all := int64(len("null"))
 	if env.Definitions != nil {
 		all = int64(len("[]") + max(len(env.Definitions)-1, 0))
@@ -109,7 +108,7 @@ func part(name string, tier prompt.Tier, text string) *promptv1.Part {
 	return &promptv1.Part{Name: name, Tier: tier.String(), Chars: int64(utf8.RuneCountInString(text)), Bytes: int64(len(text))}
 }
 
-// Bytes of the JSON a provider is sent for the value
+// encoded returns the compact JSON byte length of value.
 func encoded(value any) (int64, error) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -120,7 +119,7 @@ func encoded(value any) (int64, error) {
 	return int64(out.Len() - 1), nil
 }
 
-// Error as the caller reads it, nothing to build prompts with being a precondition
+// failure maps ErrNoKeeper to Connect CodeFailedPrecondition.
 func failure(err error) error {
 	if errors.Is(err, prompt.ErrNoKeeper) {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())

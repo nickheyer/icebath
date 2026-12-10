@@ -10,11 +10,10 @@ import (
 	"testing"
 )
 
-// slackFile is the Slack file host where every test download begins
+// slackFile is the base Slack file host used in redirect tests.
 const slackFile = "https://files.slack.com"
 
-// origins is a loopback server that every synthetic origin reaches. A request with a to parameter is sent on to that address, and every
-// other request has its headers and its query recorded by path
+// origins acts as a loopback server that redirects ?to= queries and records received headers and query params by path.
 type origins struct {
 	server  *httptest.Server
 	mu      sync.Mutex
@@ -38,35 +37,33 @@ func newOrigins(t *testing.T) *origins {
 	return o
 }
 
-// RoundTrip sends the request over plain http to the loopback server, whatever scheme, host and port its address names
+// RoundTrip routes all requests over HTTP to the local test server regardless of scheme or host.
 func (o *origins) RoundTrip(req *http.Request) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	out.URL.Scheme, out.URL.Host = "http", o.server.Listener.Addr().String()
 	return o.server.Client().Transport.RoundTrip(out)
 }
 
-// seen returns the headers the request for the path brought, nil when none came
+// seen returns recorded headers for path, or nil.
 func (o *origins) seen(path string) http.Header {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.heard[path]
 }
 
-// query returns the query the request for the path brought, nil when none came
+// query returns recorded query values for path, or nil.
 func (o *origins) query(path string) url.Values {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.queried[path]
 }
 
-// hop returns an address on the origin that redirects to the target. Its query holds a token, which the next request carries in its
-// Referer
+// hop builds a redirect URL carrying a test query parameter that propagates via Referer.
 func hop(origin, target string) string {
 	return origin + "/hop?key=query-a&to=" + url.QueryEscape(target)
 }
 
-// downloaded sends the download request for the address with a synthetic app token through the app download client on the test
-// transport
+// downloaded executes a test download request through the app's downloader client.
 func downloaded(t *testing.T, o *origins, address string) {
 	t.Helper()
 	target, err := url.Parse(address)
@@ -101,7 +98,7 @@ func TestDownloadSendsTokenToSlackOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := request.Header.Get("Authorization") != ""; got != carries {
-			t.Errorf("the request for %s carries the token = %v, want %v", address, got, carries)
+			t.Errorf("request for %s includes Authorization = %v, want %v", address, got, carries)
 		}
 	}
 }
@@ -113,11 +110,11 @@ func TestRedirectKeepsTokenOnSlack(t *testing.T) {
 	downloaded(t, o, hop(slackFile, "https://files-origin.slack.com/grid"))
 	for _, path := range []string{"/first", "/same", "/grid"} {
 		if got := o.seen(path).Get("Authorization"); got != "Bearer xoxb-token-a" {
-			t.Errorf("Authorization at %s = %q, want the app token", path, got)
+			t.Errorf("Authorization at %s = %q, want Bearer token", path, got)
 		}
 	}
 	if got := o.seen("/same").Get("Referer"); !strings.Contains(got, "key=query-a") {
-		t.Errorf("Referer on Slack = %q, want the address before with its query", got)
+		t.Errorf("Referer on Slack = %q, want query param from prior URL", got)
 	}
 }
 
@@ -130,11 +127,11 @@ func TestRedirectDropsTokenOffSlack(t *testing.T) {
 			downloaded(t, o, hop(slackFile, target))
 			got := o.seen("/" + change)
 			if got == nil {
-				t.Fatalf("the redirect never reached %s", target)
+				t.Fatalf("redirect never reached %s", target)
 			}
 			for _, name := range []string{"Authorization", "Referer"} {
 				if value := got.Get(name); value != "" {
-					t.Errorf("%s = %q reached %s after the %s changed", name, value, target, change)
+					t.Errorf("%s = %q leaked to %s after %s change", name, value, target, change)
 				}
 			}
 		})
@@ -146,15 +143,14 @@ func TestRedirectNeverBringsTokenBack(t *testing.T) {
 	downloaded(t, o, hop(slackFile, hop("https://cdn.example.test", slackFile+"/back")))
 	got := o.seen("/back")
 	if got == nil {
-		t.Fatal("the redirects never came back to Slack")
+		t.Fatal("redirects never returned to Slack")
 	}
 	if value := got.Get("Authorization"); value != "" {
-		t.Errorf("Authorization = %q came back to Slack after a hop to another host", value)
+		t.Errorf("Authorization = %q leaked back to Slack after non-Slack hop", value)
 	}
 }
 
-// TestRedirectKeepsFileSecretOnSlack checks that the pub_secret in a public file link goes to every Slack origin in the chain, and that
-// a redirect off Slack that repeats it gets the plain query parameter without it
+// TestRedirectKeepsFileSecretOnSlack verifies pub_secret stays on Slack hops and is stripped when leaving Slack.
 func TestRedirectKeepsFileSecretOnSlack(t *testing.T) {
 	o := newOrigins(t)
 	public := func(target string) string {
@@ -163,14 +159,14 @@ func TestRedirectKeepsFileSecretOnSlack(t *testing.T) {
 	downloaded(t, o, public("https://files-origin.slack.com/grid?pub_secret=secret-a&q=words"))
 	downloaded(t, o, public("https://cdn.example.test/left?pub_secret=secret-a&q=words"))
 	if got := o.query("/grid"); got.Get("pub_secret") != "secret-a" || got.Get("q") != "words" {
-		t.Errorf("the query on Slack = %v, want the file secret and the plain parameter", got)
+		t.Errorf("query on Slack = %v, want pub_secret and q", got)
 	}
 	if got := o.query("/left"); got == nil || got.Has("pub_secret") || got.Get("q") != "words" {
-		t.Errorf("the query off Slack = %v, want only the plain parameter", got)
+		t.Errorf("query off Slack = %v, want only q", got)
 	}
 }
 
-// TestRedirectStopsAfterThreeRedirects checks that a download follows three redirects on Slack and refuses the fourth
+// TestRedirectStopsAfterThreeRedirects verifies downloads follow up to three redirects and fail on the fourth.
 func TestRedirectStopsAfterThreeRedirects(t *testing.T) {
 	for count, reached := range map[int]bool{3: true, 4: false} {
 		o := newOrigins(t)
@@ -194,7 +190,7 @@ func TestRedirectStopsAfterThreeRedirects(t *testing.T) {
 			response.Body.Close()
 		}
 		if (err == nil) != reached || (o.seen("/end") != nil) != reached {
-			t.Errorf("%d redirects: the download ended with %v", count, err)
+			t.Errorf("%d redirects: download failed with %v", count, err)
 		}
 	}
 }

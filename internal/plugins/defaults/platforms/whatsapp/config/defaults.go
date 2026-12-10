@@ -11,12 +11,12 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access WhatsApp has: groups, names people call the account by, and phone numbers for ids
+// Shape defines access control options for WhatsApp: groups, mentions, and numeric phone IDs.
 var Shape = access.Shape{Env: "WHATSAPP", Groups: true, Mentions: true, ID: "a phone number with its country code and no plus sign"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: PhoneNumber, Title: "Number", About: "Phone number of the WhatsApp account to link.",
+		{Key: PhoneNumber, Title: "Number", About: "Phone number for the WhatsApp account to link.",
 			Help: "Include + and the country code. Enter the code shown by icebath under Linked devices in WhatsApp on your phone.", Default: "", Env: []string{"WHATSAPP_PHONE_NUMBER"}},
 		{Key: Mode, Title: "Account", About: "Choose which chats receive replies.", Default: ModeBot,
 			Env: []string{"WHATSAPP_MODE"}, Private: true, Options: config.Options(
@@ -58,8 +58,7 @@ func Register(cfg *config.Config) {
 		Order:    40,
 		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
-	// A build that is no build is refused on write, as the device could not connect with it. A value written as a reference to a variable
-	// is judged by what the variable gives, and one to a variable that is not set reads as no pin
+	// Reject invalid WhatsApp Web builds on write; variable references pass if unset or valid once expanded.
 	cfg.Guard(WebVersion, config.Guard{Check: func(values *config.Config, _ string, value any) error {
 		text := cast.ToString(values.Expanded(value))
 		if config.Referencing(text) {

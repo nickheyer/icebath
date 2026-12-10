@@ -8,44 +8,39 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The shown-row rule. Two rows of one session are the same message when their message_uid is equal: a copy, a twin and a moved row keep the
-// uid of their source. The place of a row is its slot, COALESCE(display_slot, id), which insert writes once and which is the id of the first
-// row the session stored with the uid. Of the rows of one uid, the candidates are those a user can be shown, and the row shown is the
-// candidate with the greatest active flag and then the greatest id. A uid without a candidate shows nothing. shownRow is the SQL form of the
-// rule and shown is its Go form, which also folds the rows of several sessions
+// Display visibility and slot rules: rows sharing message_uid represent the same logical message, positioned at its display slot
+// (COALESCE(display_slot, id)). Among non-internal, non-rewound candidates for a uid, the highest active flag then highest id wins.
+// shownRow implements this in SQL, and shown implements it in Go across multiple sessions.
 
-// displayable returns the SQL condition for the rows under the alias that a user can be shown: rows that only the model reads and rows that
-// a rewind took back are left out. It is the condition the display page index is made with
+// displayable returns the SQL predicate excluding internal-only and rewound rows, matching the display page index.
 func displayable(alias string) string {
 	return alias + `.model_only = 0 AND (` + alias + `.active = 1 OR ` + alias + `.compacted = 1)`
 }
 
-// shownRow returns the SQL condition that keeps, of the rows under the alias, the row that each message shows: a displayable row that no
-// other displayable row with its uid in its session outshows, by the active flag and then the id
+// shownRow returns the SQL predicate selecting the highest-priority visible row per message_uid in a session.
 func shownRow(alias string) string {
 	return displayable(alias) + ` AND NOT EXISTS (SELECT 1 FROM messages peer WHERE peer.session_id = ` + alias + `.session_id AND peer.message_uid = ` +
 		alias + `.message_uid AND ` + displayable("peer") + ` AND (peer.active > ` + alias + `.active OR (peer.active = ` + alias + `.active AND peer.id > ` +
 		alias + `.id)))`
 }
 
-// placedColumns are the columns that scanPlaced reads: the slot of the row and then messageColumns
+// placedColumns prefixes messageColumns with the display slot column.
 const placedColumns = `COALESCE(display_slot, id), ` + messageColumns
 
-// placedRow is a stored message with its place. A row read with placedColumns carries its own slot, and a row that shown returns carries
-// the place of its message: the lowest slot among the rows of its uid
+// placedRow pairs a message with its display slot (or its minimum message_uid slot after shown folding).
 type placedRow struct {
 	Message *sessionsv1.Message
 	Slot    int64
 }
 
-// scanPlaced reads a row of placedColumns
+// scanPlaced reads a row structured as placedColumns.
 func scanPlaced(row scanner) (placedRow, error) {
 	var slot int64
 	m, err := scanMessage(slotFirst{row: row, slot: &slot})
 	return placedRow{Message: m, Slot: slot}, err
 }
 
-// slotFirst reads the slot of a row of placedColumns before handing the message columns to scanMessage
+// slotFirst scans the leading display slot before delegating message columns to scanMessage.
 type slotFirst struct {
 	row  scanner
 	slot *int64
@@ -55,7 +50,7 @@ func (s slotFirst) Scan(dest ...any) error {
 	return s.row.Scan(append([]any{s.slot}, dest...)...)
 }
 
-// placedRows runs a query that selects placedColumns and reads every row
+// placedRows runs query and returns all rows scanned with placedColumns.
 func placedRows(ctx context.Context, q querier, text string, args ...any) ([]placedRow, error) {
 	rows, err := q.QueryContext(ctx, text, args...)
 	if err != nil {
@@ -73,19 +68,14 @@ func placedRows(ctx context.Context, q querier, text string, args ...any) ([]pla
 	return out, rows.Err()
 }
 
-// shownFold says how shown folds rows into the messages a user sees
+// shownFold configures how shown collapses rows into visible user messages.
 type shownFold struct {
-	// Removed says that the rows hold the rows a rewind took back as well, so a message whose newest row of any kind was taken back shows
-	// nothing. A read over the sessions of a conversation sets it, so a rewind in a later session never brings back an earlier session's
-	// copy of a message
+	// Removed indicates rewound rows are present so a uid with an inactive or rewound latest row stays hidden across earlier sessions.
 	Removed bool
 }
 
-// shown folds rows into the messages a user sees, one for each uid, keyed on the uid alone. Of the rows of one uid, the candidates are the
-// rows that are neither model only nor taken back, and the one shown is the candidate with the greatest active flag and then the greatest
-// id. A uid without a candidate shows nothing. The messages come in the order of their place, the lowest slot among all rows of their uid,
-// and each carries that place. Over the sessions of one conversation the rows are joined by uid the same way, since every session numbers
-// its rows from one sequence of ids
+// shown folds rows across sessions by message_uid, choosing the highest active flag then highest id among visible candidates
+// and ordering results by minimum display slot per uid.
 func shown(rows []placedRow, f shownFold) []placedRow {
 	type message struct {
 		best   placedRow
@@ -128,8 +118,7 @@ func shown(rows []placedRow, f shownFold) []placedRow {
 	return out
 }
 
-// outshows reports whether the candidate a is shown in place of the candidate b of the same uid: an active row before a folded one, and
-// then the newer row
+// outshows reports whether candidate a supersedes candidate b for the same message_uid.
 func outshows(a, b *sessionsv1.Message) bool {
 	if live := !a.GetCompacted() && !a.GetRemoved(); live != (!b.GetCompacted() && !b.GetRemoved()) {
 		return live

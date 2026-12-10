@@ -14,26 +14,18 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// retainedUsers and retainedSummaries are the budgets, in rough tokens, for the user's messages and the summaries before the newest
-// compaction checkpoint that are sent after it. The oldest user message that only partly fits is cut and ends with cutMark.
+// retainedUsers and retainedSummaries set the approximate token budgets for user messages and summaries retained from before the latest compaction checkpoint.
 const (
 	retainedUsers     = 64000
 	retainedSummaries = 32000
-	// Characters a token holds at most in the rough estimate, so a head of budget times this many characters is never short of the budget
+	// charsPerToken is the approximate character-to-token ratio used for truncation bounds.
 	charsPerToken = 4
 )
 
-// cutMark tells the model that the rest of a user message was left out to fit the budget
+// cutMark indicates that a user message was truncated to fit the context budget.
 const cutMark = "\n\n[The rest of this message was cut to fit the context.]"
 
-// Input built around the newest compaction checkpoint the provider handed back, as the provider renders nothing placed before one: the
-// newest run of checkpoints, then the newest user messages and summaries from before them within their budgets, oldest first, then
-// everything after. sources holds the message each item came from, parallel to the input, or nil: a summary is read from its message,
-// which its item may not show any more, and is sent as a message of its own whole or not at all, once for each text. A user message is
-// kept whole when it fits, its head when only that does, and an older one never takes the place of one that can't be cut; a user message
-// with no text is kept only for a picture it holds, each picture costing image tokens, the route's price of one. A call made before the
-// checkpoints whose result comes after them stays, so the result is never sent without its call. The input as it is when it holds no
-// checkpoint
+// pruneCheckpointed rebuilds the input around the last compaction checkpoint, retaining that checkpoint run, recent pre-checkpoint user messages and summaries within their token budgets (plus pre-checkpoint function_call items answered after the checkpoint), and all post-checkpoint items.
 func pruneCheckpointed(input []any, sources []*sessionsv1.Message, image int) []any {
 	last := -1
 	for i, entry := range input {
@@ -142,7 +134,7 @@ func pruneCheckpointed(input []any, sources []*sessionsv1.Message, image int) []
 			trimmed["content"] = head
 			kept = append(kept, trimmed)
 		}
-		// A message that can't be cut ends the user messages kept, so an older ask never stands in for a newer one
+		// Stop retaining older user messages once a message cannot be truncated, preserving chronological order.
 		users = 0
 	}
 	out := make([]any, 0, len(input))
@@ -156,8 +148,7 @@ func pruneCheckpointed(input []any, sources []*sessionsv1.Message, image int) []
 	return out
 }
 
-// Message a summary is sent as after the checkpoints, from the message it came from: in the user's voice when that message was the
-// user's, otherwise in the model's, its text as typed parts every endpoint takes
+// retainedSummary formats a summary message as a typed-part message item matching its original role.
 func retainedSummary(source *sessionsv1.Message, text string) map[string]any {
 	role, kind := "assistant", "output_text"
 	if source.GetRole() == sessionsv1.Role_ROLE_USER {
@@ -166,13 +157,12 @@ func retainedSummary(source *sessionsv1.Message, text string) map[string]any {
 	return map[string]any{"type": "message", "role": role, "content": []map[string]any{{"type": kind, "text": text}}}
 }
 
-// Rough tokens a text kept after the checkpoints costs, never 0 so an item with no text still takes budget
+// roughTokens estimates the token count for text, returning at least 1.
 func roughTokens(text string) int {
 	return max(1, contexts.EstimateText(text))
 }
 
-// Longest head of a text whose rough tokens fit the budget. A text of plain ASCII gets budget times charsPerToken characters, which cost
-// exactly the budget; any other is searched for, so a script of more tokens to the character is not kept past the budget
+// headWithin returns the longest prefix of text with an estimated token count within budget.
 func headWithin(text string, budget int) string {
 	runes := []rune(text)
 	head := runes[:min(len(runes), max(budget, 0)*charsPerToken)]
@@ -191,9 +181,7 @@ func headWithin(text string, budget int) string {
 	return string(runes[:lo])
 }
 
-// Head of typed parts within the budget, each part kept with its other fields: the parts that fit whole, then the head of the text part
-// that doesn't, a picture that doesn't fit ending it whole, then a text part of cutMark when the budget holds it as well. Nothing when no
-// part keeps any text or picture
+// cutParts truncates a list of typed content parts to fit within budget, appending cutMark if space permits.
 func cutParts(parts []map[string]any, budget, image int) []any {
 	mark := strings.TrimLeft(cutMark, "\n")
 	room := budget - roughTokens(mark)
@@ -230,7 +218,7 @@ func cutParts(parts []map[string]any, budget, image int) []any {
 	return head
 }
 
-// Rough tokens a typed part kept after the checkpoints costs: a text part its text, a picture the route's price of one, never 0
+// partCost estimates the token cost of a typed content part.
 func partCost(part map[string]any, image int) int {
 	if part["type"] == "input_image" {
 		return max(1, image)
@@ -239,7 +227,7 @@ func partCost(part map[string]any, image int) int {
 	return roughTokens(text)
 }
 
-// Pictures a content holds as the converter writes them
+// pictures counts input_image parts in content.
 func pictures(content any) int {
 	list, _ := partList(content)
 	n := 0
@@ -251,7 +239,7 @@ func pictures(content any) int {
 	return n
 }
 
-// Parts of a list content, read as JSON gives them, and whether the content is a list
+// partList extracts a slice of parts from content if it is a slice.
 func partList(content any) ([]any, bool) {
 	switch c := content.(type) {
 	case []any:
@@ -266,8 +254,7 @@ func partList(content any) ([]any, bool) {
 	return nil, false
 }
 
-// Text of an item's content to measure: a string that is not blank, or the texts of its parts, each part's text, input_text or output_text
-// and the text of its metadata, trimmed and joined by spaces. False when it holds none
+// itemText extracts and joins non-empty text fields from content, returning false if none exist.
 func itemText(content any) (string, bool) {
 	if s, ok := content.(string); ok {
 		return s, strings.TrimSpace(s) != ""
@@ -302,7 +289,7 @@ func itemText(content any) (string, bool) {
 	return text, strings.TrimSpace(text) != ""
 }
 
-// Whether a content holds a picture as the converter writes one: an input_image part with an address
+// holdsImage reports whether content contains an input_image part with a non-empty image_url.
 func holdsImage(content any) bool {
 	list, _ := partList(content)
 	return slices.ContainsFunc(list, func(p any) bool {
@@ -313,8 +300,7 @@ func holdsImage(content any) bool {
 	})
 }
 
-// Parts of a content that is only typed input_text parts, each with a text, and pictures as the converter writes them, and whether it is:
-// the one list shape whose head can be cut part by part
+// typedParts returns content as a slice of maps if every element is a valid input_text or input_image part.
 func typedParts(content any) ([]map[string]any, bool) {
 	list, _ := partList(content)
 	if len(list) == 0 {
@@ -331,7 +317,7 @@ func typedParts(content any) ([]map[string]any, bool) {
 	return parts, true
 }
 
-// Whether an input entry is a compaction checkpoint the provider rebuilds the context from
+// checkpoint reports whether an input entry is a compaction checkpoint item.
 func checkpoint(entry any) bool {
 	switch e := entry.(type) {
 	case json.RawMessage:
@@ -346,14 +332,13 @@ func checkpoint(entry any) bool {
 	return false
 }
 
-// Whether a kept item is a checkpoint of the provider's own compaction: a compaction item that holds a blob to replay
+// isCheckpoint reports whether item is a compaction item with non-empty encrypted_content.
 func isCheckpoint(item map[string]any) bool {
 	blob, _ := item["encrypted_content"].(string)
 	return item["type"] == "compaction" && strings.TrimSpace(blob) != ""
 }
 
-// Whether the carrier a reply keeps under the key is this transport's and holds a checkpoint. Only the newest checkpoint run is replayed
-// (pruneCheckpointed), so a reply that keeps one makes the checkpoints of every older reply dead weight in the stored rows
+// Checkpointed reports whether the carrier under key belongs to this transport and contains a compaction checkpoint.
 func (r *registrant) Checkpointed(key string, raw []byte) bool {
 	if key != carrier {
 		return false
@@ -362,10 +347,7 @@ func (r *registrant) Checkpointed(key string, raw []byte) bool {
 	return transport.Exact(raw, &kept) && slices.ContainsFunc(kept.Reasoning, isCheckpoint)
 }
 
-// The carrier a reply keeps under the key without the checkpoints the newer carrier shadows, those made by the endpoint, model and account
-// of one the newer carrier holds, its other reasoning items, message items and phase kept, and whether it held any. A checkpoint of
-// another route or account stays: it is the one that route replays. nil when nothing is left. A carrier of another key, or one that can't
-// be read, comes back as it was (upstream _drop_shadowed_checkpoint_rows)
+// Shed removes compaction checkpoints from raw that share the same issuer kind, model, and account as checkpoints in newer.
 func (r *registrant) Shed(key string, newer, raw []byte) ([]byte, bool) {
 	var fresh, kept carried
 	if key != carrier || !transport.Exact(newer, &fresh) || !transport.Exact(raw, &kept) {
@@ -392,7 +374,7 @@ func (r *registrant) Shed(key string, newer, raw []byte) ([]byte, bool) {
 	return out, true
 }
 
-// Endpoint, model and account a kept blob was made by
+// stampOf returns the issuer kind, model, and account from a carried item.
 func stampOf(item map[string]any) [3]string {
 	kind, _ := item["_issuer_kind"].(string)
 	model, _ := item["_issuer_model"].(string)

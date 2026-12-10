@@ -27,7 +27,7 @@ type service struct {
 	scheduler *Scheduler
 }
 
-// Makes the scheduler of the jobs, serves it to the screens, and gives it back for the runner host and the cronjob tool
+// Register creates the cron Scheduler, registers its Connect service, and returns it.
 func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner, skillset *skills.Registry, toolset *tools.Registry) *Scheduler {
 	scheduler := New(cfg, host, skillset, toolset)
 	registry.Register(&service{config: cfg, scheduler: scheduler})
@@ -55,7 +55,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// The job as the app shows it
+// record converts a Job into its protobuf representation.
 func (s *service) record(cfg *config.Config, job *Job) *cronv1.Job {
 	out := &cronv1.Job{Id: job.ID, Name: job.Name, Title: job.Title(), Prompt: job.Prompt, Schedule: job.Schedule.Display, State: job.Effective(),
 		NextRun: stamp(job.NextRunAt), LastRun: stamp(job.LastRunAt), LastStatus: job.LastStatus, LastError: job.LastError,
@@ -107,7 +107,7 @@ func (s *service) List(ctx context.Context, request *cronv1.ListRequest) (*cronv
 	return response, nil
 }
 
-// An address or a script a monitor watches, split into the one it is
+// Monitor classifies text as either a monitor URL or a monitor script path.
 func Monitor(text string) (address, script string) {
 	text = strings.TrimSpace(text)
 	if lower := strings.ToLower(text); strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
@@ -116,7 +116,7 @@ func Monitor(text string) (address, script string) {
 	return "", text
 }
 
-// The jobs a job reads with its own last answer added or taken away, the job itself named self
+// Reading normalizes context-source job references and appends or omits "self" based on continuity.
 func Reading(from []string, continuity bool) []string {
 	kept := []string{}
 	for _, ref := range from {
@@ -135,7 +135,7 @@ func seconds(n int64) *time.Duration {
 	return &length
 }
 
-// The spec of the changes the request gives, the job they change given to keep what they leave of what it reads
+// spec converts a protobuf Changes payload into a Spec, preserving existing context references when only one side is updated.
 func spec(changes *cronv1.Changes, job *Job) Spec {
 	out := Spec{Name: changes.Name, Prompt: changes.Prompt, Schedule: changes.Schedule, Model: changes.Model, Provider: changes.Provider,
 		Effort: changes.Effort, Script: changes.Script, Interpreter: changes.Interpreter, NoAgent: changes.NoAgent,
@@ -254,7 +254,7 @@ func (s *service) Resume(ctx context.Context, request *cronv1.JobRequest) (*cron
 	return s.respond(cfg, job, err, "Resumed.")
 }
 
-// The moment a user wrote to resume at, read in the profile's zone. Zero for none
+// untilIn parses an optional pause or resume timestamp in the profile's timezone.
 func untilIn(cfg *config.Config, text string) (time.Time, error) {
 	if strings.TrimSpace(text) == "" {
 		return time.Time{}, nil
@@ -289,7 +289,7 @@ func (s *service) Run(ctx context.Context, request *cronv1.RunRequest) (*cronv1.
 		return nil, invalid(err)
 	}
 	job, err := s.find(cfg, request.GetId())
-	return s.respond(cfg, job, err, "Running now. Its result goes where the job delivers.")
+	return s.respond(cfg, job, err, "Running now. Results will be sent to the job's delivery target.")
 }
 
 func (s *service) Cancel(ctx context.Context, request *cronv1.JobRequest) (*cronv1.JobResponse, error) {
@@ -301,9 +301,9 @@ func (s *service) Cancel(ctx context.Context, request *cronv1.JobRequest) (*cron
 	if err != nil {
 		return nil, err
 	}
-	message := "The job was not running."
+	message := "Job was not running."
 	if s.scheduler.Cancel(cfg, job.ID) > 0 {
-		message = "Stopping its run."
+		message = "Stopping active run."
 	}
 	return s.respond(cfg, job, nil, message)
 }
@@ -340,11 +340,11 @@ func (s *service) Output(ctx context.Context, request *cronv1.OutputRequest) (*c
 	dir := storeOf(cfg).outputs(job.ID)
 	path := filepath.Clean(request.GetPath())
 	if !fsx.Within(path, dir) {
-		return nil, connect.NewError(connect.CodePermissionDenied, "That file is not an output of the job.")
+		return nil, connect.NewError(connect.CodePermissionDenied, "That file is not an output of this job.")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, "That output is gone. Open the runs again to see those kept.")
+		return nil, connect.NewError(connect.CodeNotFound, "Output file no longer exists. Refresh the runs list to see available outputs.")
 	}
 	return &cronv1.OutputResponse{Text: string(data)}, nil
 }
@@ -394,7 +394,7 @@ func (s *service) Blueprints(ctx context.Context, request *cronv1.BlueprintsRequ
 		out := &cronv1.Blueprint{Key: b.Key, Title: b.Title, Description: b.Description, Category: b.Category, Deliver: b.Deliver,
 			Skills: b.Skills, Plugin: b.Plugin}
 		for _, slot := range b.Slots {
-			// A slot of days offers the days the schedule reads, and takes only those
+			// Populate valid day choices and enforce strict selection for day-recurrence slots.
 			if slot.Kind == runner.SlotDays {
 				slot.Options, slot.Strict = dayChoices, true
 			}
@@ -481,7 +481,7 @@ func (s *service) Preview(ctx context.Context, request *cronv1.PreviewRequest) (
 	if tz := strings.TrimSpace(request.GetTimezone()); tz != "" {
 		z, err := time.LoadLocation(tz)
 		if err != nil {
-			return &cronv1.PreviewResponse{Problem: "There is no time zone " + tz + ". Use a name such as America/New_York."}, nil
+			return &cronv1.PreviewResponse{Problem: "Unknown timezone " + tz + ". Use an IANA name such as America/New_York."}, nil
 		}
 		loc = z
 	}
@@ -490,7 +490,7 @@ func (s *service) Preview(ctx context.Context, request *cronv1.PreviewRequest) (
 	if err != nil {
 		return &cronv1.PreviewResponse{Problem: err.Error()}, nil
 	}
-	// H takes its value from the id of the job the schedule is for, an example one for a job not made yet
+	// Use the job ID for H offsets when available, or a placeholder hash for previews.
 	schedule.Hash = request.GetJob()
 	explained := Explain(schedule, loc, 5)
 	response := &cronv1.PreviewResponse{Display: schedule.Display, Meaning: explained.Meaning, Note: explained.Note}

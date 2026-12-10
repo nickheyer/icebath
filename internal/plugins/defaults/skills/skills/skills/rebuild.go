@@ -16,38 +16,33 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Registries the index icebath.app publishes covers, as its entries name their source, in the order the index writes them; well-known
-// sites are left out, as a user names each one, and the official skills too, which the official source answers for
+// registries lists the indexed remote registries in output order (excluding well-known sites and official skills).
 var registries = []string{"clawhub", "skills.sh", "github", "lobehub", "browse-sh"}
 
-// Names of the registries of the index as a user reads them
+// registryTitles maps registry source IDs to display titles.
 var registryTitles = map[string]string{"clawhub": "ClawHub", "skills.sh": "skills.sh", "github": "GitHub", "lobehub": "LobeHub",
 	"browse-sh": "browse.sh"}
 
-// Longest one registry gets to list itself at a rebuild of the index, the registries listing at once
+// listBudget limits how long a single registry catalog fetch may take during index rebuild.
 const listBudget = 25 * time.Minute
 
-// Longest the index icebath.app publishes now takes to read at a rebuild
+// lastWait limits how long fetching the previous published index may take during rebuild.
 const lastWait = 2 * time.Minute
 
-// What a rebuild of the index found of one registry
+// Listed summarizes one registry's contribution to an index rebuild.
 type Listed struct {
-	// Registry as the index names it, and as a user reads it
+	// Source ID and display title.
 	Source, Title string
-	// Skills of it the index holds now
+	// Total entries included in the rebuilt index.
 	Skills int
-	// It answered whole, so the index holds what it lists now and nothing else of it
+	// True if the registry returned a complete catalog.
 	Whole bool
-	// Skills held as the index before had them, which it did not list now, and which index that was
+	// Number of entries preserved from the prior index and which index supplied them.
 	Kept int
 	From string
 }
 
-// The index icebath.app publishes, rebuilt now from the registries it covers, each listed over HTTP through the client at once within
-// ctx and its budget, GitHub read with the token when one is given. A registry that does not answer whole keeps, beside what it listed,
-// what the index published now held of it, or the index icebath ships when the published one can't be read. Every entry is one the reader
-// of the index takes, none repeated, ordered by registry then identifier. The index read back by that reader before it is given. Also what
-// was found of each registry
+// Rebuild regenerates the published skills index from all covered registries, preserving prior entries for partial sources.
 func Rebuild(ctx context.Context, client *http.Client, token string) ([]byte, []Listed, error) {
 	direct := *client
 	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -93,15 +88,15 @@ func Rebuild(ctx context.Context, client *http.Client, token string) ([]byte, []
 		return nil, nil, err
 	}
 	if int64(data.Len()) > maxBody {
-		return nil, nil, fmt.Errorf("The index rebuilt is %d bytes, more than the %d the hub reads, so it was not given.", data.Len(), maxBody)
+		return nil, nil, fmt.Errorf("rebuilt index is %d bytes, exceeding hub limit of %d bytes", data.Len(), maxBody)
 	}
 	if idx := decodeIndex(data.Bytes()); idx == nil || len(idx.Skills) != len(all) {
-		return nil, nil, errors.New("The index rebuilt does not read back as the index it is, so it was not given.")
+		return nil, nil, errors.New("rebuilt index failed round-trip validation")
 	}
 	return data.Bytes(), listed, nil
 }
 
-// What the registry lists now over HTTP, and whether it answered whole
+// listRegistry fetches a registry's current catalog and reports whether the response was complete.
 func listRegistry(ctx context.Context, source string, at *reach, gh *github) ([]Meta, bool) {
 	switch source {
 	case "clawhub":
@@ -118,24 +113,22 @@ func listRegistry(ctx context.Context, source string, at *reach, gh *github) ([]
 	return nil, false
 }
 
-// The index icebath.app publishes now, otherwise the one icebath ships, otherwise none. And which it is in words
+// lastIndex fetches the current published index or falls back to the embedded index.
 func lastIndex(ctx context.Context, at *reach) (*index, string) {
 	resp, err := at.get(ctx, IndexURL, request{timeout: lastWait, follow: true})
 	if err == nil && resp.ok() {
 		if idx := decodeIndex(resp.body); idx != nil {
-			return idx, "the index icebath.app publishes"
+			return idx, "published index"
 		}
 	}
 	raw, err := shippedJSON()
 	if idx := decodeIndex(raw); err == nil && idx != nil {
-		return idx, "the index icebath ships"
+		return idx, "embedded index"
 	}
 	return &index{}, ""
 }
 
-// Entries of one registry by identifier: what it lists now, each keeping the GitHub identifier the index before resolved for it, and while
-// it did not answer whole, what the index before held of it that it did not list now. Every one an entry the reader takes. Also how many
-// came from the index before alone
+// merged combines fresh entries with prior entries (when !whole) while preserving resolved GitHub IDs.
 func merged(fresh []Meta, whole bool, before []indexEntry) ([]indexEntry, int) {
 	prior := map[string]indexEntry{}
 	for _, e := range before {
@@ -167,14 +160,14 @@ func merged(fresh []Meta, whole bool, before []indexEntry) ([]indexEntry, int) {
 	return entries, kept
 }
 
-// A skill a registry lists as an entry of the index
+// entryOf converts Meta into an indexEntry.
 func entryOf(m Meta) indexEntry {
 	return filled(indexEntry{Name: web.Text(m.Name), Description: web.Text(m.Description), Source: web.Text(m.Source),
 		Identifier: web.Text(m.Identifier), Trust: web.Text(m.Trust), Repo: web.Text(m.Repo), Path: web.Text(m.Path), Tags: web.Texts(m.Tags),
 		Extra: m.Extra})
 }
 
-// The entry with empty lists and maps written as such rather than as null
+// filled ensures Tags and Extra serialize as empty collections rather than null.
 func filled(e indexEntry) indexEntry {
 	if e.Tags == nil {
 		e.Tags = web.Texts{}
@@ -185,7 +178,7 @@ func filled(e indexEntry) indexEntry {
 	return e
 }
 
-// Whether the reader of the index can offer the entry: it has a name and an identifier
+// usable reports whether an index entry has non-empty name and identifier.
 func usable(e indexEntry) bool {
 	return strings.TrimSpace(string(e.Name)) != "" && strings.TrimSpace(string(e.Identifier)) != ""
 }

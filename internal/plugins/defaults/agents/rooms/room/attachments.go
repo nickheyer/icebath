@@ -21,57 +21,57 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the files of rooms keep at most
+// Room attachment quota limits and expiration TTL.
 const (
-	maxRoomFileBytes  = 512 << 20 // committed files in one room
+	maxRoomFileBytes  = 512 << 20 // total committed attachment bytes per room
 	maxRoomFiles      = 50_000
-	maxStoreFileBytes = 2 << 30 // bytes kept for all rooms
+	maxStoreFileBytes = 2 << 30 // total attachment bytes across all local rooms
 	maxStoreFiles     = 200_000
-	maxUploadBytes    = 100 << 20 // uploaded files in one room that are not in a message yet
+	maxUploadBytes    = 100 << 20 // uncommitted upload bytes per room
 	maxUploads        = 64
-	UploadTTL         = time.Hour // how long a file not part of a written message is kept
+	UploadTTL         = time.Hour // retention duration for uncommitted attachments
 )
 
-// Most files one write of a sweep removes
+// sweepBatch caps the rows deleted per expiration pass.
 const sweepBatch = 1000
 
-// Bytes to keep as a file of a room
+// Upload describes a pending attachment upload for a room.
 type Upload struct {
 	Room string
-	ID   string // client upload id: uploading the same bytes under it again returns the first file
+	ID   string // client upload ID for idempotent retries
 	Name string
-	Mime string // declared type, "" to detect it from the bytes
+	Mime string // declared media type, or "" to detect automatically
 	Data []byte
 }
 
-// Uploaded files to bind to the event of a message or a reply that will list them
+// Commit binds uploaded attachments to a future message or reply event.
 type Commit struct {
 	Room  string
-	Event string   // id for the event that will list the files
-	Files []string // ids
-	To    []string // members they are for, every member when empty
-	Shown bool     // whoever reads the room may read them: true for messages and replies
+	Event string   // target event ID
+	Files []string // attachment IDs
+	To    []string // recipient member IDs, or empty for all members
+	Shown bool     // whether room readers can access these attachments
 }
 
-// One file of a room as its row keeps it
+// attachment represents a row in the attachments table.
 type attachment struct {
 	File
-	// Id the client uploaded it under, its room, and the event it is committed to, empty while it is not
+	// Client upload ID, owning room ID, and committed event ID (empty until committed).
 	upload, room, event string
-	// SHA-256 of its bytes in hex, and the blob that holds them
+	// SHA-256 hex digest and backing blob ID.
 	digest, blob string
-	// Members it is for, sorted, and whether whoever reads the room may read it
+	// Sorted recipient member IDs and visibility flag.
 	recipients []string
 	shown      bool
-	// uploaded, committed or disbanded
+	// Lifecycle state: uploaded, committed, or disbanded.
 	state string
-	// When it goes, in milliseconds since 1970; none for a file kept for good
+	// Expiration timestamp in Unix milliseconds, or NULL when permanently retained.
 	expires sql.NullInt64
 }
 
 const attachmentColumns = "id, upload_id, room_id, event_id, kind, name, size, mime, sha256, blob_id, recipients, shown, state, expires_at"
 
-// The file a row read with attachmentColumns holds
+// scanAttachment scans one attachment row matching attachmentColumns.
 func scanAttachment(row scanner) (attachment, error) {
 	var found attachment
 	var event sql.NullString
@@ -88,7 +88,7 @@ func scanAttachment(row scanner) (attachment, error) {
 	return found, nil
 }
 
-// Files a query gives, in its order
+// attachmentsOf queries and scans matching attachment rows in query order.
 func attachmentsOf(ctx context.Context, q sqlitex.Querier, query string, args ...any) ([]attachment, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -106,7 +106,7 @@ func attachmentsOf(ctx context.Context, q sqlitex.Querier, query string, args ..
 	return out, rows.Err()
 }
 
-// The one column of text of every row a query gives, in its order
+// texts scans single-column string query results in query order.
 func texts(ctx context.Context, q sqlitex.Querier, query string, args ...any) ([]string, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -124,17 +124,17 @@ func texts(ctx context.Context, q sqlitex.Querier, query string, args ...any) ([
 	return out, rows.Err()
 }
 
-// Whether the file is past its time at the moment given in milliseconds
+// past reports whether the attachment has expired at timestamp now (Unix ms).
 func (a attachment) past(now int64) bool {
 	return a.expires.Valid && a.expires.Int64 <= now
 }
 
-// Whether two reads of a file found it the same: the same file in the same bytes, bound the same way
+// same reports whether two attachment records share identical metadata, content digest, blob, event, state, and visibility.
 func (a attachment) same(b attachment) bool {
 	return a.File == b.File && a.digest == b.digest && a.blob == b.blob && a.event == b.event && a.state == b.state && a.shown == b.shown
 }
 
-// Files the event lists, none for an event of a kind that lists none
+// carried extracts the attached files from Message or Reply events.
 func carried(event Event) []File {
 	switch said := event.Payload.(type) {
 	case Message:
@@ -145,8 +145,7 @@ func carried(event Event) []File {
 	return nil
 }
 
-// The name a file is kept under: the last part of the name given, each character that is no part of a line of text an underscore, at most
-// the characters a name takes with its ending kept. File when nothing is left
+// bareName sanitizes an attachment filename to a safe basename within maxFileName runes.
 func bareName(given string) string {
 	name := strings.ToValidUTF8(given, "_")
 	if at := strings.LastIndexAny(name, `/\`); at >= 0 {
@@ -171,15 +170,14 @@ func bareName(given string) string {
 	return name
 }
 
-// The room, the file and the member asked of as the store takes them, a refusal for one that is not well formed. Member stays empty for
-// whoever reads the room
+// asked validates room ID, attachment ID, and optional member ID (empty for room readers).
 func asked(room, file, member string) (string, string, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
 		return "", "", err
 	}
 	if !fileID.MatchString(file) {
-		return "", "", refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", file)
+		return "", "", refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", file)
 	}
 	if member == "" {
 		return room, "", nil
@@ -188,14 +186,14 @@ func asked(room, file, member string) (string, string, error) {
 	return room, member, err
 }
 
-// Bytes and count of the files the query sums
+// tally returns the total size and count summed by a query.
 func (t *tx) tally(ctx context.Context, query string, args ...any) (int64, int64, error) {
 	var size, count int64
 	err := t.QueryRowContext(ctx, query, args...).Scan(&size, &count)
 	return size, count, err
 }
 
-// Blob that holds the bytes of the digest, empty for none
+// blobOf returns the blob ID for sha256 digest, or "" if not present.
 func blobOf(ctx context.Context, q sqlitex.Querier, digest string) (string, error) {
 	var blob string
 	err := q.QueryRowContext(ctx, `SELECT id FROM blobs WHERE sha256 = ?`, digest).Scan(&blob)
@@ -205,7 +203,7 @@ func blobOf(ctx context.Context, q sqlitex.Querier, digest string) (string, erro
 	return blob, err
 }
 
-// File of the room kept under the upload id, false for none
+// uploadOf fetches a room attachment by upload ID, returning false when not found.
 func uploadOf(ctx context.Context, q sqlitex.Querier, room, upload string) (attachment, bool, error) {
 	found, err := scanAttachment(q.QueryRowContext(ctx, `SELECT `+attachmentColumns+` FROM attachments WHERE room_id = ? AND upload_id = ?`,
 		room, upload))
@@ -215,11 +213,8 @@ func uploadOf(ctx context.Context, q sqlitex.Querier, room, upload string) (atta
 	return found, err == nil, err
 }
 
-// Keeps the bytes as a file of the room, state uploaded, expiring after UploadTTL: of the kind and type its bytes and what it was said to
-// be give it, under a bare name, its bytes kept once whatever else lists them. The same bytes again under the same upload id give the file
-// kept the first time. An upload without an id gets one of its own. ErrFileTaken for other bytes under the id, ErrQuota past what the
-// room, its uploads or every room together keep, ErrFile for an empty file or one past the most one file takes, ErrNoRoom for a room that
-// is gone or disbanded
+// Put stores upload in uploaded state for UploadTTL, deduplicating content blobs and enforcing quotas.
+// Retrying with identical content under the same upload ID returns the original File.
 func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 	room, err := ident(upload.Room, "room id")
 	if err != nil {
@@ -236,9 +231,9 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 	size := int64(len(upload.Data))
 	switch {
 	case size == 0:
-		return File{}, refuse(causeFile, "The file %s is empty, so it was not stored.", name)
+		return File{}, refuse(causeFile, "File %s is empty and was not stored.", name)
 	case size > MaxFileBytes:
-		return File{}, refuse(causeFile, "The file %s is %s, over the room's %s limit per file.", name, strs.Size(float64(size)),
+		return File{}, refuse(causeFile, "File %s (%s) exceeds the %s per-file limit.", name, strs.Size(float64(size)),
 			strs.Size(MaxFileBytes))
 	}
 	kind, media := classify(name, upload.Mime, upload.Data)
@@ -253,8 +248,7 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		return File{}, err
 	}
 	defer os.Remove(staged)
-	// Id the bytes are kept under when no blob holds them yet, the same in every run of the write, so a run that finds them placed by a run
-	// before takes them as they are
+	// Reuse a fixed fresh blob ID across SQLite write retries so an already-placed blob is recognized.
 	fresh := newBlob()
 	var kept File
 	var gone []string
@@ -268,10 +262,10 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		if err != nil {
 			return err
 		}
-		// A file committed to an event stays the upload's whatever its time, which the sweep alone decides on
+		// Committed attachments stay associated with their upload ID until swept.
 		if found && (existing.state == "committed" || !existing.past(t.stamp())) {
 			if existing.Kind != kind || existing.Name != name || existing.Mime != media || existing.Size != size || existing.digest != digest {
-				return refuse(causeFileTaken, "The upload %s holds another file already. Upload this one under a new id.", id)
+				return refuse(causeFileTaken, "Upload ID %s already contains a different file. Use a new upload ID.", id)
 			}
 			if err := s.mend(existing.blob, size, digest, staged, upload.Data); err != nil {
 				return err
@@ -280,7 +274,7 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 			return nil
 		}
 		if found {
-			// The file uploaded under the id before and never committed is past its time, and the id is free again
+			// Replace expired uncommitted attachment so the upload ID can be reused.
 			_, dropped, err := t.drop(ctx, []string{existing.ID})
 			gone = append(gone, dropped...)
 			if err != nil {
@@ -294,10 +288,10 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		case err != nil:
 			return err
 		case used+size > maxRoomFileBytes:
-			return refuse(causeQuota, "This room keeps %s of files at most, so %s does not fit. Start a new room to share more files.",
+			return refuse(causeQuota, "Room attachment storage is limited to %s (%s does not fit). Start a new room to share more files.",
 				strs.Size(maxRoomFileBytes), name)
 		case files+1 > maxRoomFiles:
-			return refuse(causeQuota, "This room keeps %s at most. Start a new room to share more files.", strs.Count(maxRoomFiles, "file"))
+			return refuse(causeQuota, "Room attachment count is limited to %s. Start a new room to share more files.", strs.Count(maxRoomFiles, "file"))
 		}
 		waiting, pending, err := t.tally(ctx, `SELECT COALESCE(SUM(size), 0), COUNT(*) FROM attachments WHERE room_id = ? AND state != `+
 			`'disbanded' AND expires_at IS NOT NULL AND expires_at > ?`, room, now)
@@ -305,8 +299,8 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		case err != nil:
 			return err
 		case waiting+size > maxUploadBytes || pending+1 > maxUploads:
-			return refuse(causeQuota, "This room's unsent uploads are limited to %s and %s. Send them first, or wait an "+
-				"hour for them to expire, then try again.", strs.Size(maxUploadBytes), strs.Count(maxUploads, "file"))
+			return refuse(causeQuota, "Pending uploads in a room are limited to %s and %s. Send them first or wait an "+
+				"hour for them to expire.", strs.Size(maxUploadBytes), strs.Count(maxUploads, "file"))
 		}
 		blob, err := blobOf(ctx, t, digest)
 		if err != nil {
@@ -317,7 +311,7 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		if err != nil {
 			return err
 		}
-		// Making room may have let go of the bytes looked up, which are then kept again within the bytes they took
+		// Re-query in case expiration reclaimed an existing blob with the same digest.
 		if blob, err = blobOf(ctx, t, digest); err != nil {
 			return err
 		}
@@ -356,18 +350,17 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 	return kept, nil
 }
 
-// Makes the bytes kept of a blob whole again where they were damaged or went, from an upload of the same bytes
+// mend repairs missing or corrupted blob content using verified data from an identical upload.
 func (s *Store) mend(blob string, size int64, digest, staged string, data []byte) error {
 	wrote, err := s.lay(blob, size, digest, staged, data)
 	if err == nil && wrote {
 		log.Warn().Str("blob", blob).Str("folder", s.blobFolder()).
-			Msg("A room file's stored bytes were damaged or missing, so they were rewritten from an identical upload")
+			Msg("Repaired missing or corrupted room blob from identical upload")
 	}
 	return err
 }
 
-// Refusal of one more file of the size when every room together keeps the most files they may, its bytes counted only when they are new.
-// Files past their time go first to make room for it. The blobs whose bytes go once the write is in
+// roomFor enforces store-wide attachment quotas, expiring old rows before rejecting new uploads.
 func (t *tx) roomFor(ctx context.Context, size int64, fresh bool) ([]string, error) {
 	var gone []string
 	for tried := false; ; tried = true {
@@ -385,11 +378,11 @@ func (t *tx) roomFor(ctx context.Context, size int64, fresh bool) ([]string, err
 		case files+1 <= maxStoreFiles && (!fresh || kept+size <= maxStoreFileBytes):
 			return gone, nil
 		case tried && files+1 > maxStoreFiles:
-			return gone, refuse(causeQuota, "This computer's rooms are limited to %s. Disband a room you no longer need, then try again.",
+			return gone, refuse(causeQuota, "Local rooms are limited to %s total. Disband an unused room and try again.",
 				strs.Count(maxStoreFiles, "file"))
 		case tried:
-			return gone, refuse(causeQuota, "This computer's rooms are limited to %s in files. Disband a room you no longer need, then try "+
-				"again.", strs.Size(maxStoreFileBytes))
+			return gone, refuse(causeQuota, "Local rooms are limited to %s in total attachment storage. Disband an unused room and try again.",
+				strs.Size(maxStoreFileBytes))
 		}
 		_, dropped, _, err := t.expire(ctx, sweepBatch)
 		gone = append(gone, dropped...)
@@ -399,12 +392,7 @@ func (t *tx) roomFor(ctx context.Context, size int64, fresh bool) ([]string, err
 	}
 }
 
-// Binds uploaded files to the event of a message or a reply that will list them, state committed, held an hour more until Append keeps
-// them with the event: for the members named, every member of the room when none is, and for whoever reads the room when shown. A file
-// committed to the event as asked already stays bound as it is, so a commit made again changes nothing, but for one past its hold that
-// no sweep took yet, which is held an hour again. ErrNoFile for a file not uploaded to the room, or uploaded and past its time,
-// ErrFileTaken for one bound to another event or bound otherwise, ErrQuota past what the room keeps, ErrDamaged for one whose bytes are
-// not as they were kept, ErrNoRoom for a room that is gone or disbanded
+// Commit binds uploaded files to a pending event for UploadTTL until Append permanently retains them.
 func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 	room, err := ident(commit.Room, "room id")
 	if err != nil {
@@ -415,15 +403,15 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 		return nil, err
 	}
 	if len(commit.Files) > MaxMessageFiles {
-		return nil, refuse(causeFile, "A message can have %d files at most.", MaxMessageFiles)
+		return nil, refuse(causeFile, "A message can have at most %d files.", MaxMessageFiles)
 	}
 	listed := map[string]bool{}
 	for _, id := range commit.Files {
 		if !fileID.MatchString(id) {
-			return nil, refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", id)
+			return nil, refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", id)
 		}
 		if listed[id] {
-			return nil, refuse(causeFile, "The file %s is listed twice in one message.", id)
+			return nil, refuse(causeFile, "File %s is listed twice in the same message.", id)
 		}
 		listed[id] = true
 	}
@@ -434,7 +422,7 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 			return nil, err
 		}
 		if slices.Contains(to, id) {
-			return nil, refuse(causeInvalid, "The member %s is named twice among those the files are for.", id)
+			return nil, refuse(causeInvalid, "Member %s is listed twice in file recipients.", id)
 		}
 		to = append(to, id)
 	}
@@ -469,17 +457,17 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 			row, err := scanAttachment(t.QueryRowContext(ctx, `SELECT `+attachmentColumns+` FROM attachments WHERE id = ?`, id))
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
-				return refuse(causeNoFile, "There is no file %s in the room. Upload it again, then send it.", id)
+				return refuse(causeNoFile, "File %s is not in this room. Upload it again before sending.", id)
 			case err != nil:
 				return err
 			case row.room != room || row.state == "disbanded":
-				return refuse(causeNoFile, "There is no file %s in the room. Upload it again, then send it.", id)
+				return refuse(causeNoFile, "File %s is not in this room. Upload it again before sending.", id)
 			case row.state == "committed" && (row.event != event || !slices.Equal(row.recipients, recipients) || row.shown != commit.Shown):
-				return refuse(causeFileTaken, "The file %s is part of another message already. Upload it again to send it with this one.",
+				return refuse(causeFileTaken, "File %s is already bound to another message. Upload it again to attach it here.",
 					row.Name)
 			case row.state == "uploaded" && row.past(now):
-				return refuse(causeNoFile, "The file %s was not sent within an hour of its upload, so it is no longer kept. Upload it again, then "+
-					"send it.", row.Name)
+				return refuse(causeNoFile, "File %s expired before being sent. Upload it again before sending.",
+					row.Name)
 			}
 			if _, err := s.scan(row.blob, row.Size, row.digest, 0, 0); err != nil {
 				return s.damaged(row.blob, err)
@@ -491,7 +479,7 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 			rows = append(rows, row)
 		}
 		if total > MaxMessageBytes {
-			return refuse(causeFile, "One message's files are limited to %s in total.", strs.Size(MaxMessageBytes))
+			return refuse(causeFile, "Attachments on one message cannot exceed %s total.", strs.Size(MaxMessageBytes))
 		}
 		if more > 0 {
 			kept, count, err := t.tally(ctx, `SELECT COALESCE(SUM(size), 0), COUNT(*) FROM attachments WHERE room_id = ? AND state = `+
@@ -500,10 +488,10 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 			case err != nil:
 				return err
 			case kept+adding > maxRoomFileBytes:
-				return refuse(causeQuota, "This room's files are limited to %s, so this message's files do not fit. Start a new room to "+
+				return refuse(causeQuota, "Room attachment storage is limited to %s (these files do not fit). Start a new room to "+
 					"share more files.", strs.Size(maxRoomFileBytes))
 			case count+more > maxRoomFiles:
-				return refuse(causeQuota, "This room keeps %s at most. Start a new room to share more files.", strs.Count(maxRoomFiles, "file"))
+				return refuse(causeQuota, "Room attachment count is limited to %s. Start a new room to share more files.", strs.Count(maxRoomFiles, "file"))
 			}
 		}
 		for _, row := range rows {
@@ -515,10 +503,10 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 					return err
 				}
 				if !changed {
-					return refuse(causeFileTaken, "The file %s changed while it was bound to the message. Send the message again.", row.Name)
+					return refuse(causeFileTaken, "File %s changed while being bound to the message. Resend the message.", row.Name)
 				}
 			} else if row.past(now) {
-				// Committed to this very event and past its hold while no sweep took it yet: held again, as the event is about to be written
+				// Extend expired hold on idempotent commit retry if sweep has not collected it yet.
 				if _, err := t.ExecContext(ctx, `UPDATE attachments SET expires_at = ?, updated_at = ? WHERE id = ? AND state = 'committed' AND `+
 					`expires_at IS NOT NULL`, now+UploadTTL.Milliseconds(), now, row.ID); err != nil {
 					return err
@@ -534,8 +522,7 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 	return out, nil
 }
 
-// Lets go of files committed to an event that was never written: each goes back to the uploads of the room for another hour, so the
-// message can be sent with it again. A file the event lists once it is in the log stays where it is. How many went back
+// Abort releases uncommitted attachments back to uploaded state if the target event was not logged, returning the released count.
 func (s *Store) Abort(ctx context.Context, room, event string, files []string) (int, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -546,7 +533,7 @@ func (s *Store) Abort(ctx context.Context, room, event string, files []string) (
 	}
 	for _, id := range files {
 		if !fileID.MatchString(id) {
-			return 0, refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", id)
+			return 0, refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", id)
 		}
 	}
 	if len(files) == 0 {
@@ -584,19 +571,17 @@ func (s *Store) Abort(ctx context.Context, room, event string, files []string) (
 	return released, nil
 }
 
-// The file of the id as the room keeps it for who asks, at the moment given in milliseconds: whoever reads the room when member is "",
-// which reads only the files shown to it, otherwise the member, which reads only the files sent to it. A file shown to whoever reads the
-// room is read only once the event it is part of is in the log and lists it as it is kept
+// readable verifies attachment access permissions for member (empty for general room readers) at timestamp now.
 func readable(ctx context.Context, q sqlitex.Querier, room, file, member string, now int64) (attachment, error) {
 	found, err := scanAttachment(q.QueryRowContext(ctx, `SELECT `+attachmentColumns+` FROM attachments WHERE id = ? AND room_id = ?`, file,
 		room))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return attachment{}, refuse(causeNoFile, "There is no file %s in the room %s.", file, room)
+		return attachment{}, refuse(causeNoFile, "File %s does not exist in room %s.", file, room)
 	case err != nil:
 		return attachment{}, err
 	case found.state != "committed" || found.past(now):
-		return attachment{}, refuse(causeNoFile, "The file %s is no longer kept in the room.", found.Name)
+		return attachment{}, refuse(causeNoFile, "File %s is no longer available in this room.", found.Name)
 	case member == "" && !found.shown:
 		return attachment{}, refuse(causeNoFile, "The file %s is restricted to its recipients.", found.Name)
 	case member != "" && !slices.Contains(found.recipients, member):
@@ -614,9 +599,7 @@ func readable(ctx context.Context, q sqlitex.Querier, room, file, member string,
 	return found, nil
 }
 
-// The file as the room keeps it and the event it is part of: for whoever reads the room when member is "", otherwise for the member, which
-// must be one it was sent to. ErrNoFile for a file that is not in the room, not part of a message in its log yet, past its time, or not
-// for who asks
+// File returns metadata and owning event ID for an attachment accessible to member (empty for room readers).
 func (s *Store) File(ctx context.Context, room, file, member string) (File, string, error) {
 	room, member, err := asked(room, file, member)
 	if err != nil {
@@ -634,31 +617,28 @@ func (s *Store) File(ctx context.Context, room, file, member string) (File, stri
 	return found.File, found.event, nil
 }
 
-// The file and its bytes, read as File reads it and checked against the size and the digest they were kept with. Whoever reads the room
-// is given them only while the room is hosted as it was before they were read and the file is as it was. ErrNoFile, ErrDamaged for bytes
-// that are not as they were kept, ErrAuthority for a room that changed hands as they were read
+// Fetch reads and verifies an attachment's full contents for member (empty for room readers).
+// For room readers, verifies the room authority and attachment state remained unchanged across the read.
 func (s *Store) Fetch(ctx context.Context, room, file, member string) (File, []byte, error) {
 	return s.fetch(ctx, room, file, member, func(found attachment) ([]byte, error) {
 		return s.scan(found.blob, found.Size, found.digest, 0, found.Size)
 	})
 }
 
-// Length bytes of the file from offset, fewer where it ends before, read as Fetch reads the whole of it: every byte of the file is checked
-// against its digest each time, so a part is given only of bytes that are whole
+// FetchRange reads up to length bytes starting at offset after verifying the full blob digest.
 func (s *Store) FetchRange(ctx context.Context, room, file, member string, offset, length int64) (File, []byte, error) {
 	if offset < 0 || length < 1 {
-		return File{}, nil, refuse(causeInvalid, "A part of a file is read from its start or a place after it, and takes one byte or more.")
+		return File{}, nil, refuse(causeInvalid, "Byte range reads require a non-negative offset and positive length.")
 	}
 	return s.fetch(ctx, room, file, member, func(found attachment) ([]byte, error) {
 		if offset >= found.Size {
-			return nil, refuse(causeInvalid, "The file %s is %d bytes, so the offset %d is out of range.", found.Name, found.Size, offset)
+			return nil, refuse(causeInvalid, "Offset %d is out of range for %d-byte file %s.", offset, found.Size, found.Name)
 		}
 		return s.scan(found.blob, found.Size, found.digest, offset, length)
 	})
 }
 
-// The file as it is read for who asks, and what take reads of its bytes. Whoever reads the room is told the room and the file as they
-// were before the bytes were read, and is refused when either changed as they were
+// fetch checks access permissions, executes take, and re-verifies consistency for room readers.
 func (s *Store) fetch(ctx context.Context, room, file, member string, take func(found attachment) ([]byte, error)) (File, []byte, error) {
 	room, member, err := asked(room, file, member)
 	if err != nil {
@@ -674,7 +654,7 @@ func (s *Store) fetch(ctx context.Context, room, file, member string, take func(
 				case err != nil:
 					return err
 				case !ok || !hosting.Live():
-					return refuse(causeNoFile, "The room %s is gone, and its files with it.", room)
+					return refuse(causeNoFile, "Room %s no longer exists.", room)
 				}
 				binding = hosting.Binding()
 			}
@@ -693,7 +673,7 @@ func (s *Store) fetch(ctx context.Context, room, file, member string, take func(
 		if _, refused := errors.AsType[*Refusal](err); refused {
 			return File{}, nil, err
 		}
-		// A file that went as it was read is gone rather than damaged
+		// Treat concurrently deleted attachments as missing rather than damaged.
 		if _, _, gone := look(); gone != nil {
 			return File{}, nil, gone
 		}
@@ -705,25 +685,24 @@ func (s *Store) fetch(ctx context.Context, room, file, member string, take func(
 		case err != nil:
 			return File{}, nil, err
 		case hosting != binding:
-			return File{}, nil, refuse(causeAuthority, "Another icebath hosts the room %s now, so its file %s was not read here.", room,
+			return File{}, nil, refuse(causeAuthority, "Room %s moved to another host icebath, so file %s was not read here.", room,
 				before.Name)
 		case !after.same(before):
-			return File{}, nil, refuse(causeNoFile, "The file %s changed as it was read. Open the room again, then try again.", before.Name)
+			return File{}, nil, refuse(causeNoFile, "File %s changed during read. Reopen the room and try again.", before.Name)
 		}
 	}
 	return before.File, data, nil
 }
 
-// Files a room still owes replies that are not in its log yet
+// debt tracks attachments potentially needed by pending reply tasks not yet recorded in the room log.
 type debt struct {
-	// A reply of the room runs, is being stopped, or nobody knows how it ended, so any file of the room may still be written with one
+	// True if any room task is running, stopping, or indeterminate, making any committed file potentially needed.
 	all bool
-	// Files the results of replies that ended list while their outcome is not in the log
+	// Attachment IDs referenced by settled tasks with outcomes missing from the room log.
 	files map[string]bool
 }
 
-// What the room owes the replies its log does not hold yet: every file while one of its replies runs, is being stopped or was lost, and
-// the files the results of replies that ended list while how they ended is not in the log
+// owing inspects active or unlogged tasks in room to determine which committed files must be retained.
 func owing(ctx context.Context, q sqlitex.Querier, room string) (debt, error) {
 	owed := debt{files: map[string]bool{}}
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tasks WHERE room_id = ? AND status IN ('running', 'stopping', `+
@@ -748,8 +727,7 @@ func owing(ctx context.Context, q sqlitex.Querier, room string) (debt, error) {
 	return owed, nil
 }
 
-// What the log and the replies of its room say of a committed file: whether the event it is bound to is in the log, whether that event
-// lists it as it is kept, and whether a reply of the room still owes it. The debts of each room are read once into debts
+// fate determines whether row is already logged, referenced by its logged event, or still needed by pending tasks.
 func (t *tx) fate(ctx context.Context, row attachment, debts map[string]debt) (written, listed, owed bool, err error) {
 	event, ok, err := eventOf(ctx, t, row.room, row.event)
 	if err != nil || ok {
@@ -765,29 +743,26 @@ func (t *tx) fate(ctx context.Context, row attachment, debts map[string]debt) (w
 	return false, false, held.all || held.files[row.ID], nil
 }
 
-// Unbinds a committed file still held for its event, past its time from now on, so the next sweep removes it. One kept for good stays
+// release unbinds a non-permanent committed attachment and marks it immediately expired for sweeping.
 func (t *tx) release(ctx context.Context, id string) (bool, error) {
 	return one(t.ExecContext(ctx, `UPDATE attachments SET event_id = NULL, recipients = '[]', shown = 0, state = 'uploaded', `+
 		`updated_at = ?, expires_at = ? WHERE id = ? AND state = 'committed' AND expires_at IS NOT NULL`, t.stamp(), t.stamp(), id))
 }
 
-// Holds a committed file a reply of its room still owes two hours on from now, so it is there when the reply is written: the reconcile
-// that runs every hour holds it again before that is over
+// hold extends expiration by 2*UploadTTL for a committed attachment still needed by an unlogged task.
 func (t *tx) hold(ctx context.Context, id string) (bool, error) {
 	until := t.stamp() + 2*UploadTTL.Milliseconds()
 	return one(t.ExecContext(ctx, `UPDATE attachments SET expires_at = ?, updated_at = ? WHERE id = ? AND expires_at < ?`, until, t.stamp(),
 		id, until))
 }
 
-// Keeps a committed file for good, as the event that lists it is in the log
+// keep marks a committed attachment permanent after verifying its owning event exists in the log.
 func (t *tx) keep(ctx context.Context, id string) (bool, error) {
 	return one(t.ExecContext(ctx, `UPDATE attachments SET expires_at = NULL, updated_at = ? WHERE id = ?`, t.stamp(), id))
 }
 
-// Keeps for good the committed files whose event is in the log and lists them, and lets go of those whose event never came: one bound to
-// an event that came without it, and one whose hour is over while no reply of its room owes it, which the next sweep removes. A file a
-// reply still owes is held two hours on, so it is there when the reply is written however long the reply waits for its turn in the log;
-// how many changed
+// Reconcile finalizes committed attachments with events already in the log, extends holds for unlogged tasks,
+// and releases orphaned or expired bindings. Returns the count of updated rows.
 func (s *Store) Reconcile(ctx context.Context) (int, error) {
 	var changed int
 	err := s.write(ctx, func(t *tx) error {
@@ -827,9 +802,8 @@ func (s *Store) Reconcile(ctx context.Context) (int, error) {
 	return changed, nil
 }
 
-// Removes up to limit files past their time, the first to go first. A committed one whose event is in the log and lists it is kept for
-// good instead, and one a reply of its room still owes is held two hours on. How many went, the blobs whose bytes go once the write is in,
-// and whether more may be past their time
+// expire deletes up to limit expired attachments, promoting or holding any committed attachments now confirmed or owed.
+// Returns deleted count, unreferenced blob IDs, and whether more expired rows may remain.
 func (t *tx) expire(ctx context.Context, limit int) (int, []string, bool, error) {
 	due, err := attachmentsOf(ctx, t, `SELECT `+attachmentColumns+` FROM attachments WHERE expires_at IS NOT NULL AND expires_at <= ? ORDER `+
 		`BY expires_at, id LIMIT ?`, t.stamp(), limit)
@@ -865,10 +839,8 @@ func (t *tx) expire(ctx context.Context, limit int) (int, []string, bool, error)
 	return removed, gone, len(due) == limit, nil
 }
 
-// drop removes the files with the given ids that are expired in this write, and the unreferenced blobs. It returns the removed file count
-// and those blob ids, and the blobs' bytes are deleted after the write commits. The removing statement checks the expiry itself, so a
-// permanently stored file, such as a file stored by Append with its event, is never removed, regardless of earlier reads. Each remaining
-// blob's file count is reset from the files that list it
+// drop deletes expired attachments for ids, removes unreferenced blob rows, and recalculates refs for kept blobs.
+// Returns deleted row count and unreferenced blob IDs for post-commit file deletion.
 func (t *tx) drop(ctx context.Context, ids []string) (int, []string, error) {
 	if len(ids) == 0 {
 		return 0, nil, nil
@@ -918,9 +890,7 @@ func (t *tx) drop(ctx context.Context, ids []string) (int, []string, error) {
 	return int(removed), gone, nil
 }
 
-// Removes files past their time, bytes nothing lists any more, and files on disk no row knows. How many files went. A committed file whose
-// event is in the log and lists it is kept for good rather than removed, and one a reply still owes is held two hours on. It goes a
-// thousand files a write, and every icebath may sweep the same rooms at once
+// Sweep removes expired attachments, unreferenced blobs, and orphaned disk files in batches, returning total removed items.
 func (s *Store) Sweep(ctx context.Context) (int, error) {
 	total := 0
 	for {
@@ -941,8 +911,7 @@ func (s *Store) Sweep(ctx context.Context) (int, error) {
 			break
 		}
 	}
-	// Unreferenced blobs, left behind by a write that miscounted a blob's files, are removed too, and every blob's file count is reset from
-	// the files that list it
+	// Clean up orphaned blob rows and reconcile ref counts from remaining attachments.
 	var unlisted []string
 	err := s.write(ctx, func(t *tx) error {
 		var err error

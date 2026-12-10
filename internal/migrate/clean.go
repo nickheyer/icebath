@@ -9,16 +9,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Puts the folder of the program aside at the user's ask, as OpenClaw's cleanup renames it so neither the program nor the agent takes it
-// up again by mistake. A dry run says where it would go and what it holds. Nothing of the folder is removed, and the record of the profile
-// keeps where it went
+// Clean renames a source application's directory so it is not re-imported.
+// If dry is true, it previews the target path and contents without modifying anything; otherwise it records the rename.
 func (m *Migrate) Clean(ctx context.Context, cfg *config.Config, name, path string, dry, anyway bool) (Cleaned, error) {
 	source, err := m.source(name)
 	if err != nil {
 		return Cleaned{}, err
 	}
 	if source.Clean == nil {
-		return Cleaned{}, fmt.Errorf("icebath does not touch the %s folder because the program still uses it.", source.Title)
+		return Cleaned{}, fmt.Errorf("icebath does not modify the %s directory because the application still uses it.", source.Title)
 	}
 	at, err := place(source, cfg, Ask{Place: path})
 	if err != nil {
@@ -26,8 +25,8 @@ func (m *Migrate) Clean(ctx context.Context, cfg *config.Config, name, path stri
 	}
 	if source.Running != nil && !dry && !anyway {
 		if running := source.Running(ctx); len(running) > 0 {
-			return Cleaned{}, &Busy{Said: fmt.Sprintf("%s is running (%s), and it may make its folder again at once. Stop it first, or clean "+
-				"up anyway.", source.Title, strings.Join(running, "; "))}
+			return Cleaned{}, &Busy{Said: fmt.Sprintf("%s is running (%s) and may recreate its directory immediately. Stop it first, or force "+
+				"cleanup anyway.", source.Title, strings.Join(running, "; "))}
 		}
 	}
 	cleaned, err := source.Clean(ctx, at, dry)

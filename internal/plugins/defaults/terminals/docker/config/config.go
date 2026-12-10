@@ -4,32 +4,32 @@ import terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 
 const (
 	Key = terminalconfig.Key + ".docker"
-	// Image the sandbox starts from
+	// Base image for new containers.
 	Image = Key + ".image"
-	// The image counts as chosen even at its default, so sandboxes on another image are replaced rather than kept
+	// Replace containers using a different image even when using the default image.
 	ImagePinned = Key + ".image_pinned"
-	// host:container mounts
+	// Host:container volume mounts.
 	Volumes = Key + ".volumes"
-	// The session's folder is mounted at /workspace
+	// Mount the session working directory at /workspace.
 	MountCwd = Key + ".mount_cwd_to_workspace"
-	// Names of host variables passed in
+	// Host environment variables to forward into the container.
 	ForwardEnv = Key + ".forward_env"
-	// Variables set inside, by name
+	// Environment variables to set inside the container.
 	Env = Key + ".env"
-	// The container runs as the host user's uid and gid
+	// Run the container as the host user's UID and GID.
 	RunAsHostUser = Key + ".run_as_host_user"
-	// Flags added to docker run
+	// Additional flags passed to docker run.
 	ExtraArgs = Key + ".extra_args"
-	// Size of /dev/shm
+	// Size of /dev/shm.
 	ShmSize = Key + ".shm_size"
-	// The sandbox reaches the network
+	// Allow network access inside the container.
 	Network = Key + ".network"
-	// A container is found again and reused by later runs
+	// Reuse existing containers across icebath runs.
 	PersistAcrossProcesses = Key + ".persist_across_processes"
-	// Name every profile's sessions share one container by
+	// Shared container name across profiles.
 	SharedContainerKey = Key + ".shared_container_key"
-	// Stopped containers of earlier runs are removed
+	// Remove stopped containers from earlier runs.
 	OrphanReaper = Key + ".orphan_reaper"
-	// Runs without --init and no-new-privileges for Docker installed as a snap
+	// Omit --init and no-new-privileges for Snap-installed Docker.
 	SnapCompat = Key + ".snap_compat"
 )

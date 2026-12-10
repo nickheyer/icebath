@@ -6,8 +6,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// CLOCK_MONOTONIC, which on macOS keeps counting while the computer sleeps, unlike the clock Go's own time reads. false when the system
-// refuses it
+// counted returns CLOCK_MONOTONIC on macOS, which continues advancing during system sleep.
 func counted() (time.Duration, bool) {
 	var ts unix.Timespec
 	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {

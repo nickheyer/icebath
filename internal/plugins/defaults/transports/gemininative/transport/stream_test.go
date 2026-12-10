@@ -23,13 +23,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A kind that speaks Code Assist at the test's server
+// assisted registers a mock Code Assist provider spec.
 type assisted struct{ spec provider.Spec }
 
 func (a assisted) Specs() []provider.Spec { return []provider.Spec{a.spec} }
 
-// A client of the Gemini wire for a provider of the kind in a profile of its own, the provider's settings as given, its route at the kind's
-// address with a token and a project
+// assistClient constructs a test Gemini client configured with a mock Code Assist spec.
 func assistClient(t *testing.T, spec provider.Spec, own map[string]any) (provider.Client, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -53,7 +52,7 @@ func assistClient(t *testing.T, spec provider.Spec, own map[string]any) (provide
 			t.Fatal(err)
 		}
 	}
-	// A known window and output, so nothing is asked of the network about the model
+	// Pre-populate context window so model discovery does not hit the network.
 	if err := settings.Set(modelsconfig.Overrides, map[string]any{"assist": map[string]any{modelsconfig.EveryModel: map[string]any{
 		modelsconfig.OverrideContext: 128000}}}); err != nil {
 		t.Fatal(err)
@@ -118,10 +117,10 @@ func TestACodeAssistTurnStreamsInItsEnvelopeAcrossItsContinuations(t *testing.T)
 		t.Fatal(err)
 	}
 	if got := response.Message.GetText(); got != "Hello" {
-		t.Errorf("the turn said %q", got)
+		t.Errorf("response text = %q, want Hello", got)
 	}
 	if len(sent) != 2 {
-		t.Fatalf("%d requests went out", len(sent))
+		t.Fatalf("sent %d requests, want 2", len(sent))
 	}
 	for i, path := range paths {
 		if path != "/v1internal:streamGenerateContent?alt=sse" || bearers[i] != "Bearer token-1" {
@@ -133,21 +132,21 @@ func TestACodeAssistTurnStreamsInItsEnvelopeAcrossItsContinuations(t *testing.T)
 	system, _ := request["systemInstruction"].(map[string]any)
 	if first["project"] != "proj-1" || first["model"] != "wire-model" || request["session_id"] != "session-7" || system["role"] != "user" ||
 		request["continuationToken"] != nil {
-		t.Errorf("the first request was %v", first)
+		t.Errorf("unexpected first request: %v", first)
 	}
 	again, _ := second["request"].(map[string]any)
 	if second["project"] != "proj-1" || second["model"] != "wire-model" || again["continuationToken"] != "tok-1" || second["continuationToken"] != nil {
-		t.Errorf("the continuation was %v", second)
+		t.Errorf("unexpected continuation request: %v", second)
 	}
-	// A count goes to Code Assist's own method, the parts it reads under the model the kind sends
+	// Verify Count hits Code Assist's countTokens endpoint with the wrapped model.
 	tokens, err := made.(*client).Count(context.Background(), &provider.Request{Config: settings, Model: "asked-model",
 		Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Hi"}}})
 	if err != nil || tokens != 5 || len(counted) == 0 {
-		t.Fatalf("the count gave %d, %v after %d counts", tokens, err, len(counted))
+		t.Fatalf("Count = (%d, %v) after %d calls, want (5, nil)", tokens, err, len(counted))
 	}
 	last, _ := counted[len(counted)-1]["request"].(map[string]any)
 	if last["model"] != "models/wire-model" || last["contents"] == nil || last["project"] != nil || last["generationConfig"] != nil {
-		t.Errorf("the count asked %v", counted[len(counted)-1])
+		t.Errorf("unexpected count request: %v", counted[len(counted)-1])
 	}
 }
 
@@ -182,13 +181,13 @@ func TestAPlainCodeAssistTurnGoesAsItsProgramsOwnClientSendsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if response.Message.GetText() != "ok" {
-		t.Errorf("the turn said %q", response.Message.GetText())
+		t.Errorf("response text = %q, want ok", response.Message.GetText())
 	}
 	if proto != "HTTP/1.1" || alpn != "" {
-		t.Errorf("the turn went over %s offering %q", proto, alpn)
+		t.Errorf("protocol = %s (alpn %q), want HTTP/1.1 with empty alpn", proto, alpn)
 	}
 	if header.Get("Accept") != "" || header.Get("X-Goog-Api-Client") != "" || header.Get("User-Agent") != "antigravity/hub/2.37.0 (test)" ||
 		header.Get("Authorization") != "Bearer token-1" || header.Get("Content-Type") != "application/json" {
-		t.Errorf("the turn carried %v", header)
+		t.Errorf("unexpected headers: %v", header)
 	}
 }

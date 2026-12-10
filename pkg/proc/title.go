@@ -5,21 +5,19 @@ import (
 	"sync"
 )
 
-// What an icebath process is, as the name ps and top show for it says: the server, or a window on a profile. It never holds what a person
-// wrote, a key or a path: a profile is named only while it is a profile's name, the default one not at all
+// Title describes the process role and sanitized profile name shown in process listings.
 type Title struct {
 	Server  bool
 	Profile string
 }
 
-// Longest name the system keeps for a process, in bytes, as Linux keeps it
+// Linux TASK_COMM_LEN limit excluding NUL terminator.
 const titleBytes = 15
 
-// Shape of a profile's name, the only words of a person a title takes
+// Allowed pattern for profile names included in process titles.
 var titleProfile = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Name the process goes by: icebath, as alpha names every process. Icebath server for the server. Icebath and the profile a window works
-// on when it is not the default one, cut to what the system keeps
+// String formats the process title truncated to titleBytes.
 func (t Title) String() string {
 	switch {
 	case t.Server:
@@ -31,16 +29,14 @@ func (t Title) String() string {
 	return name[:min(len(name), titleBytes)]
 }
 
-// The name the process was last given, and whether the system took it
+// Tracks the most recent process title and whether the OS accepted it.
 var titled struct {
 	sync.Mutex
 	name  string
 	taken bool
 }
 
-// Names the process by the system's own means for what it is, at start and again whenever that changes: Linux names the first thread
-// of the process, which ps and top read, macOS the thread that asks, and Windows names a process only after its program file. Never
-// fatal. Whether the system took the name is kept for Titled
+// Retitle sets the OS process or thread name on a best-effort basis and records the result.
 func Retitle(t Title) {
 	name := t.String()
 	taken := retitle(name)
@@ -49,7 +45,7 @@ func Retitle(t Title) {
 	titled.Unlock()
 }
 
-// Name the process was last given and whether the system took it. Empty before Retitle
+// Titled returns the last title passed to Retitle and whether the OS accepted it.
 func Titled() (string, bool) {
 	titled.Lock()
 	defer titled.Unlock()

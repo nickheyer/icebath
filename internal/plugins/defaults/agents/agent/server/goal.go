@@ -25,10 +25,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Model settings key where a session keeps its standing goal
+// goalKey is the model_config key storing the session's active goal state.
 const goalKey = "_goal"
 
-// Default values for a goal's quality gates, for pausing the goal when the judge keeps failing, and for watching its waits
+// Default timeouts, retry limits, and judge thresholds for session goals.
 const (
 	gateTimeout         = 300 * time.Second
 	gateRetries         = 3
@@ -45,18 +45,18 @@ const (
 	goalAlreadySeenKick = "[Goal set] Continue with the goal you were just given. There is no need to read it again."
 )
 
-// Helper task for the goal judge. When its model is not set, the judge uses the session's model
+// goalJudges registers the auxiliary task used to evaluate /goal completion.
 type goalJudges struct{}
 
 func (goalJudges) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: agentconfig.GoalJudgeTask, Title: "Goal checks", About: "The model that checks after each reply whether a goal set with /goal is done",
+	return []auxiliary.Task{{Name: agentconfig.GoalJudgeTask, Title: "Goal checks", About: "Model that checks after each reply whether a /goal target is complete",
 		Order: 65, Timeout: 60, Settings: []config.Setting{
-			{Key: agentconfig.GoalJudgeMaxTokens, Title: "Longest answer", About: "How many tokens the model may write for one check.", Default: judgeMaxTokens,
+			{Key: agentconfig.GoalJudgeMaxTokens, Title: "Longest answer", About: "Maximum tokens the model may write for one check.", Default: judgeMaxTokens,
 				Counts: "tokens", Least: config.Num(1), Advanced: true},
 		}}}
 }
 
-// What must hold for a goal to be done, each part empty when not said
+// goalContract defines optional completion criteria for a goal.
 type goalContract struct {
 	Outcome      string `json:"outcome,omitempty"`
 	Verification string `json:"verification,omitempty"`
@@ -65,21 +65,20 @@ type goalContract struct {
 	StopWhen     string `json:"stop_when,omitempty"`
 }
 
-// Parts of a contract with their titles, in order
+// terms returns all contract fields with their display titles in order.
 func (c goalContract) terms() [][2]string {
 	return [][2]string{{"Outcome", c.Outcome}, {"Verification", c.Verification}, {"Constraints", c.Constraints}, {"Boundaries", c.Boundaries},
 		{"Stop when blocked", c.StopWhen}}
 }
 
-// The contract with each part that other sets replacing the matching part here
+// over returns a copy of c with non-empty fields from other overriding c.
 func (c goalContract) over(other goalContract) goalContract {
 	return goalContract{Outcome: cmp.Or(other.Outcome, c.Outcome), Verification: cmp.Or(other.Verification, c.Verification),
 		Constraints: cmp.Or(other.Constraints, c.Constraints), Boundaries: cmp.Or(other.Boundaries, c.Boundaries),
 		StopWhen: cmp.Or(other.StopWhen, c.StopWhen)}
 }
 
-// Copies the subgoals, the quality gates with their run results cleared, and the contract from the previous goal that this goal
-// replaces. Contract parts this goal sets stay unchanged
+// keep copies subgoals, reset quality gates, and unset contract fields from previous.
 func (g *goalState) keep(previous *goalState) {
 	g.Subgoals = slices.Clone(previous.Subgoals)
 	for _, gate := range previous.Gates {
@@ -98,7 +97,7 @@ func (c goalContract) empty() bool {
 	return true
 }
 
-// Lines for the contract parts that are set, in the form the model reads
+// block formats non-empty contract fields as a markdown bullet list for prompts.
 func (c goalContract) block() string {
 	var lines []string
 	for _, term := range c.terms() {
@@ -109,7 +108,7 @@ func (c goalContract) block() string {
 	return strings.Join(lines, "\n")
 }
 
-// A shell command that must pass before a goal counts as done
+// goalGate represents a shell command that must exit 0 before a goal completes.
 type goalGate struct {
 	Command    string `json:"command"`
 	Timeout    int    `json:"timeout_seconds"`
@@ -119,7 +118,7 @@ type goalGate struct {
 	Tail       string `json:"last_output_tail,omitempty"`
 }
 
-// A session's standing goal, in the form its record keeps it
+// goalState persists a session's goal progress, wait state, contract, and quality gates.
 type goalState struct {
 	Goal              string       `json:"goal"`
 	Status            string       `json:"status"`
@@ -142,16 +141,16 @@ type goalState struct {
 	WaitSince         time.Time    `json:"waiting_since,omitzero"`
 	Contract          goalContract `json:"contract,omitzero"`
 	Gates             []goalGate   `json:"gates,omitempty"`
-	// Update time of the goal as read. A write checks that the store still has this time, so a change made meanwhile is never lost
+	// Optimistic concurrency timestamp checked on write to detect concurrent updates.
 	read time.Time
 }
 
-// Whether the goal is set and has not been reached or cleared
+// held reports whether the goal is active or paused.
 func (g *goalState) held() bool {
 	return g != nil && (g.Status == agentconfig.GoalActive || g.Status == agentconfig.GoalPaused)
 }
 
-// The goal the session's record keeps, nil when there is none or it was cleared
+// goalOf returns the session's non-cleared goal, or nil.
 func goalOf(session *sessionsv1.Session) *goalState {
 	if g := recordedGoal(session); g != nil && g.Status != agentconfig.GoalCleared {
 		return g
@@ -159,8 +158,7 @@ func goalOf(session *sessionsv1.Session) *goalState {
 	return nil
 }
 
-// The goal the session's record keeps, including a cleared goal, which the Goals screen lists among the goals no longer worked on. nil
-// when there is none
+// recordedGoal parses the session's goal state (including cleared goals for history views), or returns nil.
 func recordedGoal(session *sessionsv1.Session) *goalState {
 	var recorded struct {
 		Goal json.RawMessage `json:"_goal"`
@@ -171,8 +169,7 @@ func recordedGoal(session *sessionsv1.Session) *goalState {
 	return goalIn(recorded.Goal)
 }
 
-// The goal that a stored goal record holds, including a cleared goal, with the update time it was read at. nil when there is no record,
-// the record can't be read or it holds no goal text
+// goalIn unmarshals a stored goal JSON blob and records its optimistic lock timestamp.
 func goalIn(raw json.RawMessage) *goalState {
 	var g goalState
 	if len(raw) == 0 || json.Unmarshal(raw, &g) != nil || strings.TrimSpace(g.Goal) == "" {
@@ -182,7 +179,7 @@ func goalIn(raw json.RawMessage) *goalState {
 	return &g
 }
 
-// The update time that a stored goal record carries, as the record's JSON writes it. Empty when there is no record or it carries none
+// goalStamp extracts the updated_at timestamp string from raw goal JSON for optimistic concurrency checks.
 func goalStamp(raw json.RawMessage) string {
 	var stamped struct {
 		Updated any `json:"updated_at"`
@@ -194,13 +191,10 @@ func goalStamp(raw json.RawMessage) string {
 	return stamp
 }
 
-// The error refusing a goal write when another change to the goal came first, after the goal was read
-var errGoalMoved = errors.New("The goal changed while this change was made, so it was not kept. Look at the goal and try again.")
+// errGoalMoved is returned when a goal write detects a concurrent modification since read.
+var errGoalMoved = errors.New("The goal changed concurrently and was not saved. Inspect the goal and try again.")
 
-// The goal the conversation keeps now, including a cleared goal, nil when there is none. A new goal is written in its place. The goal
-// belongs to the whole conversation, so it is read at the tip of the session's compression chain, where swapGoal writes it, also in the
-// moment between compression publishing a continuation and the run moving onto it, and atTip reads it again at the continuation that a
-// publish during the read moved it to
+// recordedGoalOf reads the latest goal state from the session's compression-chain tip.
 func (a *Agent) recordedGoalOf(ctx context.Context, id string) (*goalState, error) {
 	store, err := a.store()
 	if err != nil {
@@ -213,10 +207,7 @@ func (a *Agent) recordedGoalOf(ctx context.Context, id string) (*goalState, erro
 	return goalIn(raw), nil
 }
 
-// atTip runs read at the tip of the session's compression chain and returns what read gave there. Compression publishes a continuation
-// and moves the goal onto it in one write, so a publish between finding the tip and the read leaves the read at a session that no longer
-// holds the goal. A read therefore counts only when the tip it was made at is still the tip after it, and is made again at the new tip
-// otherwise. A chain that leads back to a session read before ends with the read made last
+// atTip executes read at the compression-chain tip, retrying if a concurrent publish advances the tip during the read.
 func atTip[T any](ctx context.Context, store sessions.Store, id string, read func(tip string) (T, error)) (T, error) {
 	var none T
 	tip, err := store.Tip(ctx, id)
@@ -241,7 +232,7 @@ func atTip[T any](ctx context.Context, store sessions.Store, id string, read fun
 	}
 }
 
-// The conversation's current goal, read the way recordedGoalOf reads it, nil when there is none or it was cleared
+// loadGoal loads the active or paused goal at the session's compression-chain tip, or returns nil.
 func (a *Agent) loadGoal(ctx context.Context, id string) (*goalState, error) {
 	g, err := a.recordedGoalOf(ctx, id)
 	if err != nil || g == nil || g.Status == agentconfig.GoalCleared {
@@ -250,15 +241,12 @@ func (a *Agent) loadGoal(ctx context.Context, id string) (*goalState, error) {
 	return g, nil
 }
 
-// Saves the goal with the session, where nil drops the goal read last, and shows the windows the goal status. r.goalMu held. The goal is
-// saved only while the stored goal is unchanged since it was read, and a change made meanwhile is refused with errGoalMoved
+// saveGoal writes g atomically at the chain tip, failing with errGoalMoved if modified since read; r.goalMu must be held.
 func (a *Agent) saveGoal(ctx context.Context, r *run, g *goalState) error {
 	return a.swapGoal(ctx, r, g, g)
 }
 
-// Saves the goal with the session in place of the goal read, where nil drops it, the same way saveGoal saves it. r.goalMu held. The store
-// finds the tip of the session's compression chain inside the write and compares the stored goal there, so a continuation published
-// after the goal was read takes the change instead of the session it ended, and a session another live process runs refuses it
+// swapGoal atomically replaces read with g at the chain tip and notifies watchers; r.goalMu must be held.
 func (a *Agent) swapGoal(ctx context.Context, r *run, read, g *goalState) error {
 	store, err := a.store()
 	if err != nil {
@@ -292,19 +280,19 @@ func (a *Agent) swapGoal(ctx context.Context, r *run, read, g *goalState) error 
 	return nil
 }
 
-// Turns a goal may use before it pauses, as the session's settings say
+// goalTurns returns the configured maximum turns per goal.
 func goalTurns(settings *config.Config) int {
 	return settings.GetInt(agentconfig.GoalsMaxTurns)
 }
 
-// The goal's turn budget and what it carries, in words
+// goalMeta summarizes turn budget, subgoals, contract, and quality gates.
 func goalMeta(g *goalState) string {
 	parts := []string{fmt.Sprintf("%d of %d turns used", g.TurnsUsed, g.MaxTurns)}
 	if n := len(g.Subgoals); n > 0 {
 		parts = append(parts, strs.Count(n, "subgoal"))
 	}
 	if !g.Contract.empty() {
-		parts = append(parts, "a completion contract")
+		parts = append(parts, "completion contract")
 	}
 	if n := len(g.Gates); n > 0 {
 		parts = append(parts, strs.Count(n, "quality gate"))
@@ -312,7 +300,7 @@ func goalMeta(g *goalState) string {
 	return strings.Join(parts, ", ")
 }
 
-// One line with the goal status, and the goal under it
+// goalStatus formats a one-line status header followed by the goal text.
 func (a *Agent) goalStatus(r *run, g *goalState) string {
 	if g == nil {
 		return "No goal is set. Set a goal with /goal followed by what the agent should achieve."
@@ -331,7 +319,7 @@ func (a *Agent) goalStatus(r *run, g *goalState) string {
 	return "Goal reached, " + meta + ".\n\n" + g.Goal
 }
 
-// The goal in the form the windows and the Goals screen show, nil when there is none
+// goalProto converts g and its owning session into the protobuf representation.
 func goalProto(session *sessionsv1.Session, g *goalState) *agentv1.Goal {
 	if g == nil {
 		return nil
@@ -360,9 +348,7 @@ func goalProto(session *sessionsv1.Session, g *goalState) *agentv1.Goal {
 	return out
 }
 
-// The session's goal for its windows, nil while no goal is set. It is read from the record at the tip of the session's compression chain,
-// where swapGoal wrote it, the way recordedGoalOf reads it, so a goal changed in the moment between compression publishing a continuation
-// and the run moving onto it is shown as it was kept
+// goalShown loads the active or paused goal from the chain tip for client display, or returns nil.
 func (a *Agent) goalShown(r *run) *agentv1.Goal {
 	store, err := a.store()
 	if err != nil {
@@ -375,7 +361,7 @@ func (a *Agent) goalShown(r *run) *agentv1.Goal {
 	return shownGoal(session)
 }
 
-// The recorded session's goal for its windows, nil while no goal is set or there is no record
+// shownGoal returns the protobuf goal for session if active or paused, or nil.
 func shownGoal(session *sessionsv1.Session) *agentv1.Goal {
 	if g := goalOf(session); g.held() {
 		return goalProto(session, g)
@@ -383,9 +369,7 @@ func shownGoal(session *sessionsv1.Session) *agentv1.Goal {
 	return nil
 }
 
-// Goals in the profile's sessions, newest first, from the asking window's profile when profile is empty. It lists the goals that are set
-// and, with all, the goals reached or cleared too. The sessions are read in one listing that includes hidden sessions, so every session
-// is checked however many the profile has, and no session is read for its preview, which no goal shows
+// Goals returns goals across the profile's sessions sorted newest first, optionally including reached and cleared goals.
 func (a *Agent) Goals(ctx context.Context, profile string, all bool) ([]*agentv1.Goal, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -412,9 +396,7 @@ func (a *Agent) Goals(ctx context.Context, profile string, all bool) ([]*agentv1
 	return out, nil
 }
 
-// The sessions that the filter matches and that may keep a goal, in store order. Where the store can list sessions with the goal key in
-// their model settings without reading the others, those sessions. Otherwise, or when that listing failed, every session the filter
-// matches
+// goalSessions lists sessions matching filter that store a goal key, falling back to a bare listing if unsupported.
 func goalSessions(ctx context.Context, store sessions.Store, filter *sessionsv1.Filter) ([]*sessionsv1.Session, error) {
 	if found, err := store.Holding(ctx, filter, goalKey); err == nil {
 		return found, nil
@@ -423,11 +405,10 @@ func goalSessions(ctx context.Context, store sessions.Store, filter *sessionsv1.
 	return listed, err
 }
 
-// The longest the check of a tree for active goals waits on the session store for each of its reads. A read the store can't answer in
-// that time counts as the store being unreadable, which keeps the tree, so a busy store never holds up the upkeep of trees
+// goalTreeWait bounds each store query when checking whether a worktree has an active goal.
 const goalTreeWait = 2 * time.Second
 
-// goalTrees keeps a worktree while a session working in it holds an active goal, whose next turn runs in the tree
+// goalTrees protects worktrees with active goals from pruning.
 type goalTrees struct{ a *Agent }
 
 func (g goalTrees) Hooks() worktrees.Hooks {
@@ -454,25 +435,23 @@ func (g goalTrees) Hooks() worktrees.Hooks {
 	}}
 }
 
-// GoalTrees returns the registrant that keeps the worktrees active goals work in
+// GoalTrees returns the worktree registrant that holds worktrees with active goals.
 func (a *Agent) GoalTrees() worktrees.Registrant { return goalTrees{a} }
 
-// The message that starts or continues work toward a goal after a goal change, empty when no message follows. It is shown as display,
-// or hidden as a continuation when display is empty
+// goalNext holds the kickoff or continuation prompt to queue after a goal mutation.
 type goalNext struct {
 	prompt, display string
 }
 
-// The error refusing a goal change when the session has no goal
+// errNoGoal is returned when a goal mutation is attempted without an active or paused goal.
 var errNoGoal = errors.New("No goal is set. Set a goal with /goal followed by what the agent should achieve.")
 
-// Queues the message that starts or goes on toward the goal after the note, starting the turn when none runs. The note alone when no
-// message follows
+// goOn queues the follow-up prompt after a goal change and starts a turn if idle, returning note.
 func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (string, error) {
 	if next.prompt == "" {
 		return note, nil
 	}
-	// The store is read before the run's lock
+	// Check blocks before acquiring the run lock because store reads may happen.
 	if err := a.blocked(ctx, r); err != nil {
 		return note + "\n\n" + refused(a.speaking(ctx, r), err), nil
 	}
@@ -480,12 +459,12 @@ func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (s
 	defer r.mu.Unlock()
 	item := queued{text: next.prompt, display: next.display, hidden: next.display == "", goal: next.display == ""}
 	if next.display != "" {
-		// The kickoff a command queues for its sender is written by them, and a continuation is icebath's own
+		// Attribute command kickoffs to their sender, while hidden continuations remain internal.
 		by, _ := ctx.Value(sentByKey{}).(sentBy)
 		item.author = by.author
 		item.admission = a.admit(r, next.prompt, item.byline)
 	}
-	// The user changed the goal, so what the queue held goes in its turn again
+	// Release queued items so pending messages proceed alongside the updated goal.
 	r.release()
 	r.push(item)
 	r.publishQueue()
@@ -495,7 +474,7 @@ func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (s
 	return note, nil
 }
 
-// Runs the step on the session's goal under its lock, or gives the no-goal status when the session has no goal
+// withGoal executes step under r.goalMu with the loaded goal, or returns the no-goal status.
 func (a *Agent) withGoal(ctx context.Context, r *run, step func(g *goalState) (string, goalNext, error)) (string, goalNext, error) {
 	r.goalMu.Lock()
 	defer r.goalMu.Unlock()
@@ -509,7 +488,7 @@ func (a *Agent) withGoal(ctx context.Context, r *run, step func(g *goalState) (s
 	return step(g)
 }
 
-// Changes the session's goal, which must be active or paused, and keeps it
+// changeGoal loads the held goal under r.goalMu, applies change, and saves the updated goal.
 func (a *Agent) changeGoal(ctx context.Context, r *run, change func(g *goalState) (string, goalNext, error)) (string, goalNext, error) {
 	r.goalMu.Lock()
 	defer r.goalMu.Unlock()
@@ -533,7 +512,7 @@ func (a *Agent) changeGoal(ctx context.Context, r *run, change func(g *goalState
 	return note, next, nil
 }
 
-// Takes the messages that would go on toward the goal out of the queue, for a goal cleared, paused or replaced before they ran
+// dropContinuations removes queued internal goal continuation prompts.
 func (r *run) dropContinuations() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -541,7 +520,7 @@ func (r *run) dropContinuations() {
 	r.publishQueue()
 }
 
-// Pauses the session's goal until it is resumed
+// pauseGoal pauses the session's active goal and clears any pending continuations.
 func (a *Agent) pauseGoal(ctx context.Context, r *run) (string, goalNext, error) {
 	note, next, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		g.Status, g.PausedReason = agentconfig.GoalPaused, userPausedReason
@@ -554,16 +533,16 @@ func (a *Agent) pauseGoal(ctx context.Context, r *run) (string, goalNext, error)
 	return note, next, err
 }
 
-// Goes on toward the session's goal with all its turns again
+// resumeGoal reactivates a paused goal with a reset turn counter and queues a continuation prompt.
 func (a *Agent) resumeGoal(ctx context.Context, r *run) (string, goalNext, error) {
 	return a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		g.Status, g.PausedReason, g.TurnsUsed = agentconfig.GoalActive, "", 0
 		g.clearWait()
-		return fmt.Sprintf("Goal resumed, with %d turns to reach it: %s", g.MaxTurns, g.Goal), goalNext{prompt: goalPrompt(g)}, nil
+		return fmt.Sprintf("Goal resumed (%d turns remaining): %s", g.MaxTurns, g.Goal), goalNext{prompt: goalPrompt(g)}, nil
 	})
 }
 
-// Drops the session's goal
+// clearGoal marks the session's goal as cleared and removes pending continuations.
 func (a *Agent) clearGoal(ctx context.Context, r *run) (string, error) {
 	r.goalMu.Lock()
 	defer r.goalMu.Unlock()
@@ -575,7 +554,7 @@ func (a *Agent) clearGoal(ctx context.Context, r *run) (string, error) {
 	if !g.held() {
 		return "No goal is set.", nil
 	}
-	// The record keeps the goal as cleared, so the Goals screen still lists it among those no longer worked on
+	// This keeps GoalCleared records in the store for the Goals screen history list.
 	g.Status, g.PausedReason = agentconfig.GoalCleared, ""
 	if err := a.saveGoal(ctx, r, g); err != nil {
 		return "", err
@@ -583,13 +562,13 @@ func (a *Agent) clearGoal(ctx context.Context, r *run) (string, error) {
 	return "Goal cleared.", nil
 }
 
-// The goal status and contract, with its subgoals and gates
+// showGoal formats the full goal summary, completion contract, subgoals, quality gates, and last judge reason.
 func (a *Agent) showGoal(r *run, g *goalState) string {
 	lines := []string{a.goalStatus(r, g)}
 	if !g.Contract.empty() {
 		lines = append(lines, "", "**Completion contract**", "", g.Contract.block())
 	} else {
-		lines = append(lines, "", "No completion contract. Draft one with /goal draft, or give its parts as lines such as verify: go test ./...")
+		lines = append(lines, "", "No completion contract. Draft one with /goal draft, or add fields such as verify: go test ./...")
 	}
 	if len(g.Subgoals) > 0 {
 		lines = append(lines, "", "**Subgoals**", "", subgoalLines(g.Subgoals, ""))
@@ -598,20 +577,20 @@ func (a *Agent) showGoal(r *run, g *goalState) string {
 		lines = append(lines, "", "**Quality gates**", "", gateLines(g))
 	}
 	if g.LastReason != "" {
-		lines = append(lines, "", "The judge said last: "+strs.Sentence(g.LastReason))
+		lines = append(lines, "", "Last judge assessment: "+strs.Sentence(g.LastReason))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Sets a new goal from the text, its contract from field lines in it or drafted by the judge's model, and the message that starts it
+// setGoal saves a new goal (with optional contract drafting or preservation of existing subgoals/gates) and returns its kickoff prompt.
 func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep bool) (string, goalNext, error) {
 	if strings.TrimSpace(text) == "" {
-		return "", goalNext{}, errors.New("Type what the agent should achieve after /goal.")
+		return "", goalNext{}, errors.New("Enter what the agent should achieve after /goal.")
 	}
 	headline, contract := text, goalContract{}
 	drafted := false
 	if drafting {
-		r.waiting("Drafting a completion contract...")
+		r.waiting("Drafting completion contract...")
 		if c := a.draftContract(ctx, r, text); c != nil {
 			contract, drafted = *c, true
 		}
@@ -640,29 +619,28 @@ func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep
 		return "", goalNext{}, err
 	}
 	r.dropContinuations()
-	lines := []string{fmt.Sprintf("Goal set, with %d turns to reach it: %s", g.MaxTurns, g.Goal)}
+	lines := []string{fmt.Sprintf("Goal set (%d turns max): %s", g.MaxTurns, g.Goal)}
 	if previous.held() && previous.Goal != g.Goal {
-		lines = append(lines, "", "It replaces the goal you had: "+previous.Goal)
+		lines = append(lines, "", "Replaces previous goal: "+previous.Goal)
 	}
 	if !g.Contract.empty() {
 		lines = append(lines, "", "**Completion contract**", "", g.Contract.block())
 	}
 	if n := len(g.Subgoals) + len(g.Gates); n > 0 && keep {
-		lines = append(lines, "", "Its subgoals and quality gates are not changed.")
+		lines = append(lines, "", "Existing subgoals and quality gates were preserved.")
 	}
 	switch {
 	case drafting && drafted:
-		lines = append(lines, "", "To change a part, set the goal again with lines such as verify: go test ./... and review it with /goal show.")
+		lines = append(lines, "", "To edit a field, set the goal again with lines such as verify: go test ./... and review with /goal show.")
 	case drafting:
-		lines = append(lines, "", "No contract could be drafted, because the model for Goal checks could not answer. The judge still checks the goal "+
-			"after each reply.")
+		lines = append(lines, "", "Could not draft a completion contract because the Goal checks model did not respond. The judge will still evaluate the goal after each reply.")
 	default:
-		lines = append(lines, "", "A judge checks after each reply whether it is done. /goal status shows its progress.")
+		lines = append(lines, "", "A judge evaluates progress after each reply. Run /goal status to check progress.")
 	}
 	return strings.Join(lines, "\n"), goalNext{prompt: kickoff(g.Goal, a.lastUserText(ctx, r)), display: g.Goal}, nil
 }
 
-// Text of the newest message the user sent in the session
+// lastUserText returns the most recent visible user message text in the session.
 func (a *Agent) lastUserText(ctx context.Context, r *run) string {
 	store, err := a.store()
 	if err != nil {
@@ -680,7 +658,7 @@ func (a *Agent) lastUserText(ctx context.Context, r *run) string {
 	return ""
 }
 
-// The goal's gates, numbered, each with its last result
+// gateLines formats the numbered list of quality gates and their latest run status.
 func gateLines(g *goalState) string {
 	if len(g.Gates) == 0 {
 		return "No quality gates. Add a gate with /goal gate add followed by a command that must pass."
@@ -692,31 +670,31 @@ func gateLines(g *goalState) string {
 		case gate.ExitCode != nil && *gate.ExitCode == 0:
 			status = ", passing"
 		case gate.ExitCode != nil:
-			status = fmt.Sprintf(", failing with exit code %d, try %d of %d", *gate.ExitCode, gate.Attempts, gate.MaxRetries)
+			status = fmt.Sprintf(", failing (exit code %d, attempt %d of %d)", *gate.ExitCode, gate.Attempts, gate.MaxRetries)
 		}
 		lines = append(lines, fmt.Sprintf("%d. `%s`%s", i+1, gate.Command, status))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Adds a command that must pass before the goal counts as done
+// addGate appends a quality gate command to the session's goal.
 func (a *Agent) addGate(ctx context.Context, r *run, command string) (string, error) {
 	if command = strings.TrimSpace(command); command == "" {
-		return "", errors.New("Type the command that must pass, such as go test ./...")
+		return "", errors.New("Enter a command that must pass, such as go test ./...")
 	}
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		g.Gates = append(g.Gates, goalGate{Command: command, Timeout: int(gateTimeout / time.Second), MaxRetries: gateRetries})
-		return fmt.Sprintf("Quality gate added: `%s`. It must pass before the goal counts as done, with %d tries and %s for each run.", command,
+		return fmt.Sprintf("Quality gate added: `%s`. It must pass before the goal completes (%d attempts max, %s timeout per run).", command,
 			gateRetries, strs.Span(gateTimeout)), goalNext{}, nil
 	})
 	return note, err
 }
 
-// Removes gate n from the goal, counting from 1
+// removeGate removes the 1-based quality gate at index n.
 func (a *Agent) removeGate(ctx context.Context, r *run, n int) (string, error) {
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		if n < 1 || n > len(g.Gates) {
-			return "", goalNext{}, fmt.Errorf("There is no gate %d. %s", n, gateLines(g))
+			return "", goalNext{}, fmt.Errorf("Gate %d does not exist. %s", n, gateLines(g))
 		}
 		removed := g.Gates[n-1]
 		g.Gates = slices.Delete(g.Gates, n-1, n)
@@ -725,7 +703,7 @@ func (a *Agent) removeGate(ctx context.Context, r *run, n int) (string, error) {
 	return note, err
 }
 
-// Removes every gate from the goal
+// clearGates removes all quality gates from the session's goal.
 func (a *Agent) clearGates(ctx context.Context, r *run) (string, error) {
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		n := len(g.Gates)
@@ -735,23 +713,23 @@ func (a *Agent) clearGates(ctx context.Context, r *run) (string, error) {
 	return note, err
 }
 
-// Adds a criterion the goal must also meet
+// addSubgoal appends a completion criterion to the session's goal.
 func (a *Agent) addSubgoal(ctx context.Context, r *run, text string) (string, error) {
 	if text = strings.TrimSpace(text); text == "" {
-		return "", errors.New("Type the criterion the goal must also meet.")
+		return "", errors.New("Enter the criterion to add.")
 	}
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		g.Subgoals = append(g.Subgoals, text)
-		return fmt.Sprintf("Subgoal %d added: %s\n\nThe goal is done only once this is met too.", len(g.Subgoals), text), goalNext{}, nil
+		return fmt.Sprintf("Subgoal %d added: %s\n\nThe goal will complete only after this is also met.", len(g.Subgoals), text), goalNext{}, nil
 	})
 	return note, err
 }
 
-// Removes subgoal n from the goal, counting from 1
+// removeSubgoal removes the 1-based subgoal at index n.
 func (a *Agent) removeSubgoal(ctx context.Context, r *run, n int) (string, error) {
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		if n < 1 || n > len(g.Subgoals) {
-			return "", goalNext{}, fmt.Errorf("There is no subgoal %d. The goal has %s.", n, strs.Count(len(g.Subgoals), "subgoal"))
+			return "", goalNext{}, fmt.Errorf("Subgoal %d does not exist. The goal has %s.", n, strs.Count(len(g.Subgoals), "subgoal"))
 		}
 		removed := g.Subgoals[n-1]
 		g.Subgoals = slices.Delete(g.Subgoals, n-1, n)
@@ -760,7 +738,7 @@ func (a *Agent) removeSubgoal(ctx context.Context, r *run, n int) (string, error
 	return note, err
 }
 
-// Removes every subgoal from the goal
+// clearSubgoals removes all subgoals from the session's goal.
 func (a *Agent) clearSubgoals(ctx context.Context, r *run) (string, error) {
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		n := len(g.Subgoals)
@@ -770,8 +748,7 @@ func (a *Agent) clearSubgoals(ctx context.Context, r *run) (string, error) {
 	return note, err
 }
 
-// Runs a change to the session's goal on a screen's request, then sends the message that follows the change. Returns the note and the
-// goal after the change
+// onGoal runs a goal mutation for session id, queues any follow-up prompt, and returns the note and updated goal.
 func (a *Agent) onGoal(ctx context.Context, id string, change func(r *run) (string, goalNext, error)) (string, *agentv1.Goal, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -787,7 +764,7 @@ func (a *Agent) onGoal(ctx context.Context, id string, change func(r *run) (stri
 	return note, a.goalShown(r), nil
 }
 
-// Runs a change to one part of the session's goal. No message is sent after the change
+// onPart runs a goal mutation that does not queue a follow-up prompt.
 func (a *Agent) onPart(ctx context.Context, id string, change func(r *run) (string, error)) (string, *agentv1.Goal, error) {
 	return a.onGoal(ctx, id, func(r *run) (string, goalNext, error) {
 		note, err := change(r)
@@ -795,7 +772,7 @@ func (a *Agent) onPart(ctx context.Context, id string, change func(r *run) (stri
 	})
 }
 
-// The lines the read gives about the session's goal, or the no-goal status when the session has no goal
+// readGoal evaluates read against the session's current goal, or returns the no-goal status.
 func (a *Agent) readGoal(ctx context.Context, id string, read func(r *run, g *goalState) string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -805,33 +782,32 @@ func (a *Agent) readGoal(ctx context.Context, id string, read func(r *run, g *go
 	return note, err
 }
 
-// The session's goal status in one line, with the goal under it
+// GoalStatus returns a concise status summary for the session's goal.
 func (a *Agent) GoalStatus(ctx context.Context, id string) (string, error) {
 	return a.readGoal(ctx, id, a.goalStatus)
 }
 
-// The full session goal: its status, its contract, subgoals and gates, and the judge's last verdict
+// ShowGoal returns the full goal details including contract, subgoals, gates, and last judge reason.
 func (a *Agent) ShowGoal(ctx context.Context, id string) (string, error) {
 	return a.readGoal(ctx, id, a.showGoal)
 }
 
-// The session goal's gates, numbered, each with its last result
+// Gates returns the formatted list of quality gates for the session's goal.
 func (a *Agent) Gates(ctx context.Context, id string) (string, error) {
 	return a.readGoal(ctx, id, func(_ *run, g *goalState) string { return gateLines(g) })
 }
 
-// The session goal's subgoals, numbered
+// Subgoals returns the numbered list of subgoals for the session's goal.
 func (a *Agent) Subgoals(ctx context.Context, id string) (string, error) {
 	return a.readGoal(ctx, id, func(_ *run, g *goalState) string {
 		if len(g.Subgoals) == 0 {
-			return "The goal has no subgoals. Add a subgoal with /subgoal followed by a criterion it must also meet."
+			return "The goal has no subgoals. Add a subgoal with /subgoal followed by a criterion."
 		}
 		return subgoalLines(g.Subgoals, "")
 	})
 }
 
-// The changes to a session's goal that the commands and the Goals screen share. Each returns the note and the goal after the change, and
-// sends the message that starts or continues work toward the goal when the change produces such a message
+// Session goal RPC and slash-command mutations.
 
 func (a *Agent) SetGoal(ctx context.Context, id, text string, draft, keep bool) (string, *agentv1.Goal, error) {
 	return a.onGoal(ctx, id, func(r *run) (string, goalNext, error) { return a.setGoal(ctx, r, text, draft, keep) })

@@ -23,18 +23,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// knownAuthorities lists the authority hosts that Microsoft publishes. They do not need instance discovery
+// knownAuthorities lists Microsoft's published authority hosts that skip instance discovery.
 var knownAuthorities = map[string]bool{"login.microsoftonline.com": true, "login.microsoft.com": true, "login.windows.net": true,
 	"sts.windows.net": true, "login.chinacloudapi.cn": true, "login.partner.microsoftonline.cn": true, "login.microsoftonline.de": true,
 	"login-us.microsoftonline.com": true, "login.microsoftonline.us": true, "login.usgovcloudapi.net": true, "login.sovcloud-identity.fr": true,
 	"login.sovcloud-identity.de": true, "login.sovcloud-identity.sg": true}
 
-// b2cHosts lists the B2C and CIAM authority hosts. An authority under one of these hosts skips instance discovery, because the developer
-// vouches for it
+// b2cHosts lists B2C and CIAM authority hosts that skip instance discovery.
 var b2cHosts = []string{"b2clogin.com", "b2clogin.cn", "b2clogin.us", "b2clogin.de", "ciamlogin.com"}
 
-// strictAuthority returns the https origin that AZURE_AUTHORITY_HOST names, or the Microsoft authority when the variable is not set. A host
-// without a scheme gets https, and an address with any other scheme is refused
+// strictAuthority returns the https origin for AZURE_AUTHORITY_HOST or the default authority, rejecting non-https schemes.
 func (e environment) strictAuthority() (string, error) {
 	authority, ok := e("AZURE_AUTHORITY_HOST")
 	if !ok {
@@ -42,19 +40,18 @@ func (e environment) strictAuthority() (string, error) {
 	}
 	parsed, err := url.Parse(strings.TrimSpace(authority))
 	if err != nil {
-		return "", fmt.Errorf("AZURE_AUTHORITY_HOST can't be read as an address. Set it to a host name, such as %s.", defaultAuthority)
+		return "", fmt.Errorf("AZURE_AUTHORITY_HOST cannot be parsed as a URL. Set it to a host name such as %s.", defaultAuthority)
 	}
 	if parsed.Scheme == "" || parsed.Host == "" && !strings.Contains(authority, "://") {
 		return "https://" + strings.TrimRight(strings.TrimSpace(authority), " /"), nil
 	}
 	if parsed.Scheme != "https" {
-		return "", fmt.Errorf("The sign-in address %s://%s can't be used, because it does not start with https.", parsed.Scheme, parsed.Host)
+		return "", fmt.Errorf("The sign-in URL %s://%s cannot be used because it does not use https.", parsed.Scheme, parsed.Host)
 	}
 	return strings.TrimRight(strings.TrimSpace(authority), " /"), nil
 }
 
-// retryable reports whether the token service may give another answer to a request that got the status: 408, 429, 500, 502, 503, 504, and
-// every status from 506 to 998
+// retryable reports whether an HTTP status warrants retrying (408, 429, 500, 502, 503, 504, or 506-998).
 func retryable(status int) bool {
 	switch status {
 	case 408, 429, 500, 502, 503, 504:
@@ -63,12 +60,7 @@ func retryable(status int) bool {
 	return status >= 506 && status < 999
 }
 
-// send sends one request to the token service and returns the status and the body. It tries again after a failed connection and after a
-// status that retryable accepts: at most ten tries, three for each kind of failure, each after the wait that Retry-After asks or after 0.8
-// seconds doubled for each earlier failure, at most two minutes. A POST without retryPOST tries again only after a failed connection, an
-// error answer with Retry-After, or a 500, 503 or 504. Every request goes through the proxy that the environment sets, on the client from
-// environment.client, which never follows a redirect. A redirect answer fails with the error from redirected, which shows the scheme and
-// the host and never the path or the query
+// send issues an HTTP request with retries and exponential backoff, using environment.client so redirects are never followed.
 func send(ctx context.Context, env environment, method, target string, headers map[string]string, form url.Values, retryPOST bool) (int, []byte,
 	error) {
 	headers = mergeHeaders(headers, map[string]string{"x-ms-client-request-id": uuid.NewString()})
@@ -136,14 +128,12 @@ func send(ctx context.Context, env environment, method, target string, headers m
 	}
 }
 
-// unanswered returns the error for a request to target that failed before its answer was read. The text shows the scheme and the host of
-// target and says what went wrong, without the address the network error repeats, so the path and the query never show
+// unanswered returns an error for a request to target that failed before receiving a response, showing only scheme and host.
 func unanswered(target string, err error) error {
-	return fmt.Errorf("The request to Microsoft Entra ID at %s failed: %w.", origin(target), httpx.Unaddressed(err))
+	return fmt.Errorf("Request to Microsoft Entra ID at %s failed: %w.", origin(target), httpx.Unaddressed(err))
 }
 
-// origin returns the scheme and the host in an address for an error text. The user info, the path and the query stay out, because they
-// may carry a credential
+// origin returns scheme://host for address, omitting userinfo, path, and query to avoid leaking credentials.
 func origin(address string) string {
 	if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
 		return parsed.Scheme + "://" + parsed.Host
@@ -151,9 +141,7 @@ func origin(address string) string {
 	return "an address without a host"
 }
 
-// explained returns the reason in a refusal body as a sentence for an error text: the error_description or error field in a JSON body, a
-// body that is not JSON on one line, or a note that no reason was given. A JSON body without either field never shows, so no other field
-// value reaches the text
+// explained extracts a safe error message from a refusal body (error_description or error in JSON, or a single-line non-JSON fallback).
 func explained(raw []byte) string {
 	var body map[string]any
 	if json.Unmarshal(raw, &body) != nil {
@@ -163,7 +151,7 @@ func explained(raw []byte) string {
 	return strs.Sentence(cmp.Or(strs.Line(reason), "no reason given"))
 }
 
-// mergeHeaders returns the entries from every map in one map. A key in a later map replaces the same key from an earlier map
+// mergeHeaders combines header maps with later values overriding earlier ones.
 func mergeHeaders(maps ...map[string]string) map[string]string {
 	out := map[string]string{}
 	for _, m := range maps {
@@ -174,8 +162,7 @@ func mergeHeaders(maps ...map[string]string) map[string]string {
 	return out
 }
 
-// backoff waits for asked when the service asked for a wait. Otherwise it waits 0.8 seconds doubled for each failure after the first, at
-// most two minutes, and not at all after the first failure
+// backoff sleeps for asked if positive, or uses exponential backoff from 0.8s up to 2 minutes after the first failure.
 func backoff(ctx context.Context, history int, asked time.Duration) error {
 	wait := asked
 	if wait <= 0 && history > 1 {
@@ -187,25 +174,23 @@ func backoff(ctx context.Context, history int, asked time.Duration) error {
 	return credentials.Sleep(ctx, wait)
 }
 
-// confidential is a confidential client for one service principal. It keeps the token endpoint named in the tenant's OpenID configuration
-// and the tokens it got for each set of scopes
+// confidential is a confidential OAuth client for a service principal with endpoint discovery and token caching.
 type confidential struct {
 	mu sync.Mutex
-	// env looks up the profile variables, and every call goes through the proxy they set
+	// env provides profile environment variables and HTTP proxy settings.
 	env    environment
 	client string
-	// authority is the authority address with the tenant as its path
+	// authority is the authority URL including the tenant path.
 	authority string
-	// proof returns the form fields that prove the client to the token endpoint: its secret, or an assertion signed for the endpoint
+	// proof returns form parameters proving client identity (secret or signed assertion).
 	proof func(ctx context.Context, endpoint string) (url.Values, error)
-	// endpoint is the token endpoint, empty until discover finds it
+	// endpoint is the discovered token endpoint URL.
 	endpoint string
-	// tokens keeps a token for each set of scopes, keyed by the scopes joined with spaces
+	// tokens caches acquired tokens keyed by space-joined scopes.
 	tokens map[string]token
 }
 
-// newConfidential returns a confidential client for the tenant and the client ID, which signs in at the authority that strictAuthority
-// returns
+// newConfidential constructs a confidential client using strictAuthority.
 func newConfidential(env environment, tenant, client string, proof func(ctx context.Context, endpoint string) (url.Values, error)) (*confidential, error) {
 	authority, err := env.strictAuthority()
 	if err != nil {
@@ -214,16 +199,14 @@ func newConfidential(env environment, tenant, client string, proof func(ctx cont
 	return &confidential{env: env, client: client, authority: authority + "/" + tenant, proof: proof, tokens: map[string]token{}}, nil
 }
 
-// discover finds the token endpoint in the OpenID configuration for the tenant, once. An authority host that Microsoft does not publish goes
-// through instance discovery first, unless the developer vouches for the authority: an ADFS authority, or a B2C authority by its host or by
-// its policy path
+// discover resolves the tenant's token endpoint from its OpenID configuration, running instance discovery for unlisted hosts.
 func (a *confidential) discover(ctx context.Context) error {
 	if a.endpoint != "" {
 		return nil
 	}
 	u, err := url.Parse(a.authority)
 	if err != nil {
-		return fmt.Errorf("The Microsoft Entra ID authority address can't be read. Set AZURE_AUTHORITY_HOST to a host name, such as %s.",
+		return fmt.Errorf("The Microsoft Entra ID authority URL cannot be parsed. Set AZURE_AUTHORITY_HOST to a host name such as %s.",
 			defaultAuthority)
 	}
 	instance := strings.ToLower(u.Host)
@@ -253,15 +236,14 @@ func (a *confidential) discover(ctx context.Context) error {
 		}
 		var payload map[string]any
 		if json.Unmarshal(raw, &payload) != nil {
-			return fmt.Errorf("Microsoft's instance discovery answered with HTTP status %d and a body that can't be read.", status)
+			return fmt.Errorf("Microsoft instance discovery returned HTTP %d with an unreadable body.", status)
 		}
 		if payload["error"] == "invalid_instance" {
-			return fmt.Errorf("Microsoft does not know the sign-in address %s. If you trust it, set AZURE_AUTHORITY_HOST to a host Microsoft "+
-				"lists.", origin(a.authority))
+			return fmt.Errorf("Microsoft does not recognize the sign-in host %s. If trusted, set AZURE_AUTHORITY_HOST to a Microsoft-listed host.", origin(a.authority))
 		}
 		next, ok := payload["tenant_discovery_endpoint"].(string)
 		if !ok {
-			return fmt.Errorf("Azure's answer about the tenant, with HTTP status %d, did not say where to sign in.", status)
+			return fmt.Errorf("Azure tenant discovery returned HTTP %d without a tenant_discovery_endpoint.", status)
 		}
 		endpoint = next
 	}
@@ -270,25 +252,24 @@ func (a *confidential) discover(ctx context.Context) error {
 		return err
 	}
 	if status >= 400 && status < 500 {
-		return fmt.Errorf("Azure's sign-in service at %s answered with HTTP status %d: %s", origin(endpoint), status, explained(raw))
+		return fmt.Errorf("Azure sign-in service at %s returned HTTP %d: %s", origin(endpoint), status, explained(raw))
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("Azure's sign-in service at %s failed with HTTP status %d. Try again later.", origin(endpoint), status)
+		return fmt.Errorf("Azure sign-in service at %s failed with HTTP %d. Try again later.", origin(endpoint), status)
 	}
 	var configuration map[string]any
 	if json.Unmarshal(raw, &configuration) != nil {
-		return fmt.Errorf("Azure's sign-in service at %s gave an OpenID configuration that can't be read.", origin(endpoint))
+		return fmt.Errorf("Azure sign-in service at %s returned an unreadable OpenID configuration.", origin(endpoint))
 	}
 	tokenEndpoint, _ := configuration["token_endpoint"].(string)
 	if tokenEndpoint == "" {
-		return errors.New("Azure's sign-in service did not say where to get tokens.")
+		return errors.New("Azure sign-in service OpenID configuration is missing token_endpoint.")
 	}
 	a.endpoint = tokenEndpoint
 	return nil
 }
 
-// token returns the client credentials token for the scopes: the kept token while it is fresh, otherwise a new one. A kept token past its
-// refresh_on stays in use when its renewal fails
+// token returns a cached token if fresh, or requests a new one (falling back to an aging token on refresh failure).
 func (a *confidential) token(ctx context.Context, scopes []string) (token, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -309,15 +290,14 @@ func (a *confidential) token(ctx context.Context, scopes []string) (token, error
 	return fresh, err
 }
 
-// forget drops the kept tokens, so the next call mints a new token
+// forget clears all cached tokens.
 func (a *confidential) forget() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.tokens = map[string]token{}
 }
 
-// request asks the token endpoint for a client credentials token for the scopes and keeps the token it gets. send tries the request again
-// when the token service asks for a wait
+// request acquires a client-credentials token from the token endpoint and caches it.
 func (a *confidential) request(ctx context.Context, scopes []string) (token, error) {
 	form, err := a.proof(ctx, a.endpoint)
 	if err != nil {
@@ -337,17 +317,16 @@ func (a *confidential) request(ctx context.Context, scopes []string) (token, err
 		return token{}, err
 	}
 	if status >= 500 {
-		return token{}, fmt.Errorf("Microsoft Entra ID failed with HTTP status %d. Try again later.", status)
+		return token{}, fmt.Errorf("Microsoft Entra ID failed with HTTP %d. Try again later.", status)
 	}
-	// The reason comes from refusal, which never shows a body that is not a JSON object unless the status is an error, as such a body may
-	// be a token answer that can't be decoded
+	// Only expose non-JSON bodies on error responses via refusal so unreadable token payloads never leak.
 	var result map[string]any
 	if json.Unmarshal(raw, &result) != nil {
-		return token{}, fmt.Errorf("Microsoft Entra ID refused the sign-in: %s", refusal(reply{status: status, body: raw}))
+		return token{}, fmt.Errorf("Microsoft Entra ID rejected the sign-in: %s", refusal(reply{status: status, body: raw}))
 	}
 	value, ok := result["access_token"].(string)
 	if !ok {
-		return token{}, fmt.Errorf("Microsoft Entra ID refused the sign-in: %s", refusal(reply{status: status, body: raw}))
+		return token{}, fmt.Errorf("Microsoft Entra ID rejected the sign-in: %s", refusal(reply{status: status, body: raw}))
 	}
 	expiresIn, ok := config.Whole(result["expires_in"])
 	if !ok {

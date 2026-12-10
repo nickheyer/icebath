@@ -32,26 +32,25 @@ import (
 )
 
 const (
-	// httpTimeout limits an extension request that leaves its timeout unset, and httpMaxBody caps the body it may read
+	// Default HTTP request timeout and response body size limit for extensions.
 	httpTimeout = 30 * time.Second
 	httpMaxBody = 64 << 20
-	// fileMax caps the size of a file an extension reads, since the answer carries the whole file
+	// Maximum file size readable in a single extension ReadFile frame.
 	fileMax = 64 << 20
 )
 
-// serve answers one extension request under the grants in its manifest
+// serve dispatches one incoming frame from a guest extension under its manifest grants.
 func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Message, error) {
 	cfg := g.host.Config(g.profile)
 	if g.fetching.Load() > 0 {
-		// The stores are being fetched for the profile and wait on this extension, so they are left out of what it reads
+		// Bypass secret stores while this extension is fetching secrets to avoid recursive store calls.
 		cfg = cfg.Plain()
 	}
-	// A request that is part of a load has its own settings, so the load does not wait on the guests found through them
+	// Tag config during load-chain calls so downstream lookups do not wait on starting guests.
 	if loading(ctx) {
 		defer g.host.asking(cfg)()
 	}
-	// aside answers the requests that a trial run or a project extension gets answered another way, and notes which grants each extension
-	// uses
+	// Handle trial-run and project-extension overrides and record grant usage.
 	if answer, done, err := g.aside(ctx, cfg, frame); done {
 		return answer, err
 	}
@@ -97,14 +96,14 @@ func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Messa
 			value = v.AsInterface()
 		}
 		if referencing(value) {
-			// Read back, the reference would be the profile's variable, which the manifest may not grant
-			return nil, wire.Denied("Settings stored by %s can't contain ${...}, which would read a profile variable.", m.Name)
+			// Reject ${...} references because reading the setting back would expand profile env vars not granted to the extension.
+			return nil, wire.Denied("Settings stored by %s cannot contain ${...} variable references.", m.Name)
 		}
 		return nil, cfg.Set(key, value)
 	case *protocolv1.Frame_GetEnv:
 		name := body.GetEnv.GetName()
 		if !slices.Contains(m.Readable(), name) {
-			return nil, wire.Denied("%s's manifest does not grant access to the variable %s.", m.Name, name)
+			return nil, wire.Denied("%s manifest does not grant access to variable %s.", m.Name, name)
 		}
 		value, ok := cfg.LookupEnv(name)
 		return &protocolv1.Variable{Value: value, Set: ok}, nil
@@ -143,34 +142,33 @@ func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Messa
 		name := body.Lookup.GetName()
 		return &protocolv1.Found{On: slices.ContainsFunc(g.host.Active(cfg), func(other *Extension) bool { return other.Name == name })}, nil
 	}
-	return nil, wire.Unknown("icebath does not serve that request.")
+	return nil, wire.Unknown("Unsupported extension request.")
 }
 
-// owned refuses a session that another profile owns, so an extension reaches only its own profile's sessions
+// owned returns an error if session does not exist or belongs to a different profile.
 func (h *Extensions) owned(ctx context.Context, cfg *config.Config, session string) error {
 	found, err := h.sessions.Profile(ctx, cfg, session)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
-		return wire.Unknown("There is no session %s.", session)
+		return wire.Unknown("Session %s not found.", session)
 	case err != nil:
 		return err
 	case found.Profile() != cfg.Profile():
-		return wire.Denied("The session %s belongs to another profile.", session)
+		return wire.Denied("Session %s belongs to another profile.", session)
 	}
 	return nil
 }
 
-// settingKey returns the config key for one extension setting. A key is refused when any dot-separated part is not a valid name, or
-// when its first part is reserved for the host, such as Allowed
+// settingKey validates and namespaces an extension setting key, rejecting reserved host keys.
 func settingKey(extension, key string) (string, error) {
 	parts := strings.Split(key, ".")
 	if slices.ContainsFunc(parts, func(part string) bool { return !config.Named(part) }) || slices.Contains(extensionsconfig.Reserved, parts[0]) {
-		return "", fmt.Errorf("%q is not a valid setting key.", key)
+		return "", fmt.Errorf("invalid setting key %q", key)
 	}
 	return extensionsconfig.Of(extension, key), nil
 }
 
-// Whether a value holds text with a reference to a variable, ${NAME}, which the settings read as the variable
+// referencing reports whether value contains any ${...} variable reference.
 func referencing(value any) bool {
 	switch v := value.(type) {
 	case string:
@@ -187,7 +185,7 @@ func referencing(value any) bool {
 	return false
 }
 
-// plain converts a setting value to the form a protocol value takes: a length of time in seconds, a list of text as a list
+// plain converts a setting value into JSON-compatible primitives (durations as seconds, string slices as []any).
 func plain(value any) any {
 	switch v := value.(type) {
 	case time.Duration:
@@ -208,8 +206,7 @@ func plain(value any) any {
 	return out
 }
 
-// emit delivers an event to every extension in the profile that subscribes to it, each in its own goroutine, and returns how many it
-// went to
+// emit delivers an event to all subscribed extensions in cfg's profile and returns the number of deliveries dispatched.
 func (h *Extensions) emit(cfg *config.Config, event string, payload []byte) int {
 	kind := KindOf(&protocolv1.Subscription{})
 	count := 0
@@ -221,7 +218,7 @@ func (h *Extensions) emit(cfg *config.Config, event string, payload []byte) int 
 			count++
 			h.Go(func() {
 				if err := guest.Call(h.ctx, kind, item.Key, &protocolv1.Delivery{Event: event, Payload: payload}, nil, 0); err != nil {
-					log.Warn().Str("extension", guest.extension.Name).Str("event", event).Err(err).Msg("An extension failed on an event")
+					log.Warn().Str("extension", guest.extension.Name).Str("event", event).Err(err).Msg("Extension event delivery failed")
 				}
 			})
 		}
@@ -229,7 +226,7 @@ func (h *Extensions) emit(cfg *config.Config, event string, payload []byte) int 
 	return count
 }
 
-// read returns the file at the path for an extension and refuses a file larger than fileMax
+// read reads target up to fileMax bytes.
 func read(target string) (*protocolv1.File, error) {
 	file, err := os.Open(target)
 	if err != nil {
@@ -241,7 +238,7 @@ func read(target string) (*protocolv1.File, error) {
 		return nil, err
 	}
 	if len(data) > fileMax {
-		return nil, fmt.Errorf("%s is larger than the %d MB limit for extension reads.", target, fileMax>>20)
+		return nil, fmt.Errorf("%s exceeds the %d MB extension read limit", target, fileMax>>20)
 	}
 	return &protocolv1.File{Data: data}, nil
 }
@@ -262,13 +259,13 @@ func list(target string) (*protocolv1.Folder, error) {
 	return out, nil
 }
 
-// Folders a path may begin with by name
+// roots returns the named path prefixes available to guest file operations.
 func (g *Guest) roots(cfg *config.Config) map[string]string {
 	return map[string]string{"$ICEBATH_HOME": cfg.ProfileDir(g.profile), "$EXTENSION_DIR": g.extension.Dir,
 		"$EXTENSION_DATA": g.extension.DataDir(cfg)}
 }
 
-// resolve returns the absolute path for a path in a grant or a request, with its folder name and ~ expanded and its links followed
+// resolve expands ~ and named path prefixes, validates absoluteness, and resolves symlinks.
 func resolve(p string, roots map[string]string) (string, error) {
 	p = strings.TrimSpace(p)
 	for prefix, dir := range roots {
@@ -278,13 +275,12 @@ func resolve(p string, roots map[string]string) (string, error) {
 	}
 	p = fsx.ExpandHome(p)
 	if !filepath.IsAbs(p) {
-		return "", fmt.Errorf("The path %q must be absolute, or start with ~, $ICEBATH_HOME, $EXTENSION_DIR or $EXTENSION_DATA.", p)
+		return "", fmt.Errorf("path %q must be absolute or start with ~, $ICEBATH_HOME, $EXTENSION_DIR, or $EXTENSION_DATA", p)
 	}
 	return fsx.Resolved(p), nil
 }
 
-// granted returns the path in a request when the grants cover it and the profile's tools guard allows it. Beside what the manifest
-// grants, the extension may read its own folder and may read and write its data folder
+// granted resolves p and verifies both manifest grants and profile file-access guards.
 func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error) {
 	roots := g.roots(cfg)
 	target, err := resolve(p, roots)
@@ -306,7 +302,7 @@ func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error
 		if write {
 			kind = "write"
 		}
-		return "", wire.Denied("%s's manifest does not grant %s access to %s.", g.extension.Name, kind, p)
+		return "", wire.Denied("%s manifest does not grant %s access to %s.", g.extension.Name, kind, p)
 	}
 	refusal := g.host.tools.Unreadable(cfg, target)
 	if write {
@@ -318,7 +314,7 @@ func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error
 	return target, nil
 }
 
-// reaches reports whether the grants cover the host, by its name or a *.suffix
+// reaches reports whether host matches any granted hostname or *.suffix wildcard.
 func reaches(net []string, host string) bool {
 	host = strings.ToLower(host)
 	for _, pattern := range net {
@@ -333,17 +329,15 @@ func reaches(net []string, host string) bool {
 	return false
 }
 
-// fetch makes one HTTP request for an extension through the client that never reaches this machine, its network or a cloud's metadata.
-// Every redirect is checked against the hosts its manifest grants, and httpx.Redirect keeps a credential the extension set with the
-// origin it set it for
+// fetch executes an HTTP request for an extension with SSRF protection, per-hop grant validation, and cross-origin credential stripping.
 func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocolv1.Fetch) (*protocolv1.Response, error) {
 	net := g.extension.Manifest.Grants.Net
 	allowed := func(u *url.URL) error {
 		if u.Scheme != "http" && u.Scheme != "https" {
-			return wire.Denied("Extensions make http and https requests, not %s.", u.Scheme)
+			return wire.Denied("Extensions only support http and https URLs, not %s.", u.Scheme)
 		}
 		if !reaches(net, u.Hostname()) {
-			return wire.Denied("%s's manifest does not grant access to %s.", g.extension.Name, u.Hostname())
+			return wire.Denied("%s manifest does not grant network access to %s.", g.extension.Name, u.Hostname())
 		}
 		return nil
 	}
@@ -377,8 +371,7 @@ func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocol
 		if err := allowed(next.URL); err != nil {
 			return err
 		}
-		// httpx.Redirect runs before the web client's check, so the extension gets the redirect itself when a hop off the origin would
-		// send the body again, and never the error the web client gives for that hop
+		// Run httpx.Redirect before the web client check so cross-origin POST/307 redirects return the redirect response cleanly.
 		if err := httpx.Redirect(next, via); err != nil {
 			return err
 		}
@@ -394,7 +387,7 @@ func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocol
 		return nil, err
 	}
 	if len(data) > httpMaxBody {
-		return nil, fmt.Errorf("The response from %s is larger than 64 MB.", target.Host)
+		return nil, fmt.Errorf("response from %s exceeds the 64 MB limit", target.Host)
 	}
 	headers := map[string]string{}
 	for name, values := range resp.Header {

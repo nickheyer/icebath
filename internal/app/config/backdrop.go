@@ -7,35 +7,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind for the picker the app registers for a backdrop picture: icebath's picture, no picture, or a file
+// PickPicture is the picker kind for backdrop image settings.
 const PickPicture = "picture"
 
-// Backdrop sizes, picked by the room a window has. Each size has its own art and its own logo
+// Backdrop window size buckets, each with separate art and logo settings.
 const (
 	SizeLarge  = "large"
 	SizeMedium = "medium"
 	SizeSmall  = "small"
 )
 
-// Values for a backdrop picture setting besides a file path: icebath's picture, or no picture
+// Built-in backdrop values when not using a custom file path.
 const (
 	PictureOwn  = "icebath"
 	PictureNone = ""
 )
 
-// Backdrop is the picture one backdrop setting keeps: the art or the logo for a size
+// Backdrop identifies an art or logo setting for a window size.
 type Backdrop struct {
 	Size string
 	Logo bool
 }
 
-// Backdrop sizes from the largest, with the cells across and the rows a window needs for each. The smallest size needs no room
+// Backdrop size thresholds ordered largest first (minimum columns and rows).
 var sizes = []struct {
 	name       string
 	cols, rows int
 }{{SizeLarge, 112, 21}, {SizeMedium, 72, 14}, {SizeSmall, 0, 0}}
 
-// Sizes returns the backdrop sizes from the largest
+// Sizes returns backdrop size names ordered largest first.
 func Sizes() []string {
 	names := make([]string, 0, len(sizes))
 	for _, size := range sizes {
@@ -44,7 +44,7 @@ func Sizes() []string {
 	return names
 }
 
-// BackdropKey returns the setting key for a backdrop picture
+// BackdropKey returns the config key for a backdrop slot.
 func BackdropKey(picture Backdrop) string {
 	if picture.Logo {
 		return Theme + "." + picture.Size + ".logo"
@@ -52,8 +52,7 @@ func BackdropKey(picture Backdrop) string {
 	return Theme + "." + picture.Size + ".art"
 }
 
-// BackdropDefault returns the picture a backdrop setting starts with: icebath's logo at every size, and icebath's art at every size except
-// the smallest, which starts with no art
+// BackdropDefault returns the default value for a backdrop slot ("icebath", except small art which defaults to none).
 func BackdropDefault(picture Backdrop) string {
 	if !picture.Logo && picture.Size == SizeSmall {
 		return PictureNone
@@ -61,7 +60,7 @@ func BackdropDefault(picture Backdrop) string {
 	return PictureOwn
 }
 
-// Backdrops returns the picture for each backdrop setting, by setting key
+// Backdrops maps every backdrop setting key to its Backdrop descriptor.
 func Backdrops() map[string]Backdrop {
 	pictures := map[string]Backdrop{}
 	for _, size := range sizes {
@@ -72,7 +71,7 @@ func Backdrops() map[string]Backdrop {
 	return pictures
 }
 
-// Returns the backdrop sections, listed on the Theme page: the art and the logo for each size
+// backdrop defines the Theme sub-sections for large, medium, and small art and logos.
 func backdrop() config.Sections {
 	var sections config.Sections
 	for i, size := range sizes {

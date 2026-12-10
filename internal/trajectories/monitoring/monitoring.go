@@ -9,13 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/trajectories"
 )
 
-// Names of the events of a session saved as a trajectory and of a compression that ended
+// Event names for saved trajectories and finished compression jobs.
 const (
 	saved      = "icebath.trajectories.saved"
 	compressed = "icebath.trajectories.compression"
 )
 
-// How the reply of a session saved ended, and how a compression did
+// Label values for saved trajectory outcomes and compression job states.
 var (
 	outcomes = []string{"completed", "failed"}
 	states   = []string{trajectories.Done, trajectories.Stopped, trajectories.Failed}
@@ -24,13 +24,11 @@ var (
 type measures struct {
 	trajectories *trajectories.Trajectories
 	mu           sync.Mutex
-	// Bytes of the sessions saved here and tokens the compressions that ended here saved, by profile
+	// Cumulative bytes written and tokens saved per profile.
 	written, spared map[string]float64
 }
 
-// What the trajectories measure of themselves: the sessions saved by how their reply ended, the bytes they and every file of trajectories
-// take, the compressions going on and those that ended with the tokens they saved. Each session saved and each compression that ended told
-// as an event
+// Register adds trajectory metrics and events to the monitoring host.
 func Register(host *monitoring.Monitoring, tj *trajectories.Trajectories) {
 	m := &measures{trajectories: tj, written: map[string]float64{}, spared: map[string]float64{}}
 	host.Register(m)
@@ -54,7 +52,7 @@ func Register(host *monitoring.Monitoring, tj *trajectories.Trajectories) {
 	})
 }
 
-// Points of a sum kept by profile
+// points converts per-profile counters into monitoring points.
 func (m *measures) points(sums map[string]float64) []monitoring.Point {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -68,9 +66,9 @@ func (m *measures) points(sums map[string]float64) []monitoring.Point {
 func (m *measures) Metrics() []monitoring.Metric {
 	profileLabel := monitoring.Label{Name: "profile", Opaque: true}
 	return []monitoring.Metric{
-		{Name: "icebath.trajectories.saved", About: "Sessions saved as trajectories as their replies ended", Unit: "{trajectory}",
+		{Name: "icebath.trajectories.saved", About: "Sessions saved as trajectories", Unit: "{trajectory}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{profileLabel, {Name: "outcome", Values: outcomes}}, From: saved},
-		{Name: "icebath.trajectories.written", About: "Bytes of the sessions saved as trajectories", Unit: "By", Kind: monitoring.Counter,
+		{Name: "icebath.trajectories.written", About: "Bytes written for saved trajectories", Unit: "By", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{profileLabel}, Read: func(context.Context) []monitoring.Point { return m.points(m.written) }},
 		{Name: "icebath.trajectories.size", About: "Trajectory file size per profile", Unit: "By", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{profileLabel}, Read: func(context.Context) []monitoring.Point {
@@ -85,11 +83,11 @@ func (m *measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.trajectories.compressions", About: "Trajectory compressions running here", Unit: "{compression}",
+		{Name: "icebath.trajectories.compressions", About: "Active trajectory compressions in this process", Unit: "{compression}",
 			Kind: monitoring.Gauge, Read: func(context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(m.trajectories.Going())}}
 			}},
-		{Name: "icebath.trajectories.compressions.ended", About: "Finished trajectory compressions, by outcome", Unit: "{compression}",
+		{Name: "icebath.trajectories.compressions.ended", About: "Finished trajectory compressions by state", Unit: "{compression}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{profileLabel, {Name: "state", Values: states}}, From: compressed},
 		{Name: "icebath.trajectories.compressions.duration", About: "Trajectory compression duration", Unit: "s",
 			Kind: monitoring.Histogram, Labels: []monitoring.Label{{Name: "state", Values: states}}, From: compressed, Value: "seconds",

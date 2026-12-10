@@ -24,18 +24,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Carrier of the replies of this API in a stored message
+// Message carrier key used to persist chat completions replay data.
 const carrier = string(provider.ModeChatCompletions)
 
-// Window in which a stream a server error broke is asked again without streaming once per session
+// Minimum interval between non-streaming 5xx fallback probes for the same session and route.
 const unmaskWindow = time.Minute
 
 type registrant struct {
 	config    *config.Config
 	providers *provider.Registry
 	models    *models.Models
-	// What endpoints showed they can't take, remembered from then on: stream_options by base URL, streaming by route, when a session last
-	// had a streamed server error asked again without streaming, and the patterns and formats of tools' schemas by base URL
+	// Per-endpoint and per-route capabilities learned at runtime: rejected stream_options, non-streaming routes,
+	// recent 5xx unmask timestamps, and routes requiring grammarless tool schemas.
 	refused     *sync.Map
 	unstreamed  *sync.Map
 	unmasked    *sync.Map
@@ -53,8 +53,7 @@ func Register(registry *transport.Registry, cfg *config.Config, providers *provi
 	registry.Register(newRegistrant(registry, cfg, providers, m))
 }
 
-// Rebuild closes the pooled connections of the wire after a transient transport failure on a route of its mode, so the next request dials
-// new ones. false when the route is not the wire's or the pool held none
+// Rebuild closes pooled connections after a transient transport failure on a chat completions route.
 func (r *registrant) Rebuild(route provider.Route) bool {
 	return route.Mode == provider.ModeChatCompletions && r.pool.Reset()
 }
@@ -63,7 +62,7 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	return map[provider.APIMode]provider.Factory{
 		provider.ModeChatCompletions: func(route provider.Route) (provider.Client, error) {
 			if strings.TrimSpace(route.BaseURL) == "" {
-				return nil, fmt.Errorf("%s has no address for %s. Set its Base URL in /providers.", route.Provider, route.Model)
+				return nil, fmt.Errorf("%s is missing a Base URL for %s. Configure it in /providers.", route.Provider, route.Model)
 			}
 			return &client{r: r, route: route}, nil
 		},
@@ -79,13 +78,12 @@ func (c *client) Route() provider.Route {
 	return c.route
 }
 
-// Key of the route whose streaming a server turned down
+// key identifies a route for per-session streaming fallback state.
 func (c *client) key() string {
 	return c.route.Provider + "\x00" + c.route.Model + "\x00" + strings.TrimRight(c.route.BaseURL, "/")
 }
 
-// Streams one request: one that asked for the flex tier on a platform that never falls back from it by itself, as Microsoft Foundry does
-// not, waits out a short wait its refusal asks or goes at the usual tier, its answer saying so in Refused
+// Stream executes a request, handling flex-tier retries and fallback to standard tier when the provider refuses flex.
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	var slower transport.Slower
 	known := transport.Know(ctx, c.r.models, cmp.Or(request.Config, c.r.config), c.route, request.Model)
@@ -105,7 +103,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if err == nil || ctx.Err() != nil {
 			return response, err
 		}
-		// The tier is read from the body sent, which holds the fields that the provider's settings and extra_body add as well
+		// Inspect the built request body because provider settings and extra_body can also supply the service tier.
 		view := *asked
 		view.Extra = sent
 		again, stopped := slower.Again(ctx, err, &view, cmp.Or(c.route.Provider, "The provider"), known, fn)
@@ -123,8 +121,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	}
 }
 
-// One request at the tier it asks, built from what is known of its model and sent again where a refusal of how it is streamed can be
-// fixed, every tier field left out when it goes at the usual tier. With the body it last sent
+// tier builds and dispatches a request at either the requested tier or the standard tier (when usual is true).
 func (c *client) tier(ctx context.Context, request *provider.Request, known *transport.Model, usual bool, fn provider.StreamFunc) (
 	*provider.Response, map[string]any, error) {
 	p, err := c.build(ctx, request, known, usual)
@@ -135,8 +132,7 @@ func (c *client) tier(ctx context.Context, request *provider.Request, known *tra
 	return response, p.body, err
 }
 
-// sent sends the prepared request, streamed unless the route can't stream, and sends it again where a refusal of how it is streamed can be
-// fixed.
+// sent dispatches the request with streaming and retries on recoverable stream_options, grammar, or streaming incompatibilities.
 func (c *client) sent(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
 	if _, off := c.r.unstreamed.Load(c.key()); off {
 		return c.complete(ctx, p, fn)
@@ -149,34 +145,31 @@ func (c *client) sent(ctx context.Context, p *prepared, fn provider.StreamFunc) 
 		failure, _ := errors.AsType[*provider.APIError](err)
 		if _, already := c.r.refused.Load(c.base()); attempt == 0 && !already && failure != nil && rejectsStreamOptions(failure) {
 			c.r.refused.Store(c.base(), true)
-			log.Info().Msgf("Endpoint rejected stream_options (HTTP %d), so it is retried without them for this client.", failure.StatusCode)
+			log.Info().Msgf("Endpoint rejected stream_options (HTTP %d), retrying without them for this client.", failure.StatusCode)
 			continue
 		}
-		// A server that can't make a grammar of a tool's schema, or turns down a pattern in it, takes it without its regular expressions and
-		// formats, from then on
+		// Strip regex patterns and formats from tool schemas if the server fails to compile a grammar.
 		if attempt < 2 && failure != nil && refusesGrammar(failure) {
 			if plain, changed := grammarless(p.body); changed {
 				c.r.grammarless.Store(c.base(), true)
 				p.body, p.tokens = plain, p.known.Tokens(plain)
-				log.Info().Msgf("The server could not make a grammar from the tools' schemas (HTTP %d), so they are sent without patterns "+
-					"and formats.", failure.StatusCode)
-				transport.Say(fn, provider.EventStatus, "The server could not follow the tools' argument patterns, so the tools are sent "+
-					"without them. Trying again.")
+				log.Info().Msgf("Server could not compile tool schema grammar (HTTP %d), retrying without patterns and formats.",
+					failure.StatusCode)
+				transport.Say(fn, provider.EventStatus, "Server rejected tool argument schema patterns. Retrying without them.")
 				continue
 			}
 		}
 		if !p.progress {
 			if stream, ok := errors.AsType[*transport.StreamError](err); ok && streamCode(stream) == transport.CodeEmptyFrame {
 				c.r.unstreamed.Store(c.key(), true)
-				log.Warn().Msgf("Provider stream returned an empty SSE frame (keepalive, no payload) before any delta, so %s/%s switches "+
-					"to non-streaming for this session.", cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
-				transport.Say(fn, provider.EventStatus, "The provider's reply had an empty piece, so this session gets complete replies instead of "+
-					"streamed replies. Trying again.")
+				log.Warn().Msgf("Stream returned an empty SSE frame before any delta, switching %s/%s to non-streaming for this session.",
+					cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
+				transport.Say(fn, provider.EventStatus, "Provider returned an empty stream frame. Retrying with non-streaming responses for this session.")
 				return c.complete(ctx, p, fn)
 			}
 			if failure != nil && unsupportedStreaming(failure) {
 				c.r.unstreamed.Store(c.key(), true)
-				transport.Say(fn, provider.EventStatus, "This model can't stream its replies here, so they arrive complete instead.")
+				transport.Say(fn, provider.EventStatus, "This model does not support streaming here. Using non-streaming responses instead.")
 				return c.complete(ctx, p, fn)
 			}
 			if response, done, err := c.unmask(ctx, p, fn, failure, err); done {
@@ -187,9 +180,8 @@ func (c *client) sent(ctx context.Context, p *prepared, fn provider.StreamFunc) 
 	}
 }
 
-// unmask sends one non-streaming request after a server error broke the stream before any output, at most once a minute per session. It
-// returns that request's answer when there is an answer, or its refusal when the refusal gives the cause. When its bool result is false,
-// the stream's error is kept
+// unmask issues a single non-streaming probe after a pre-output streaming 5xx error (at most once per minute per session)
+// to uncover an underlying 4xx error or recover from transient streaming failures.
 func (c *client) unmask(ctx context.Context, p *prepared, fn provider.StreamFunc, failure *provider.APIError, cause error) (*provider.Response,
 	bool, error) {
 	if failure == nil || failure.StatusCode < 500 {
@@ -212,9 +204,9 @@ func (c *client) unmask(ctx context.Context, p *prepared, fn provider.StreamFunc
 		log.Info().Err(err).Msg("Non-streaming unmask probe failed")
 		return nil, false, cause
 	}
-	log.Info().Msgf("Streaming 5xx re-issued non-streaming successfully for %s/%s (not latched: the 5xx may be transient).",
+	log.Info().Msgf("Non-streaming retry succeeded after streaming 5xx for %s/%s (not latched).",
 		cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
-	transport.Say(fn, provider.EventStatus, "Streaming the reply failed on the provider's side, so it arrived complete instead.")
+	transport.Say(fn, provider.EventStatus, "Streaming failed on the provider side. Fetched the complete response instead.")
 	return response, true, transport.Replay(response, fn)
 }
 
@@ -222,14 +214,14 @@ func (c *client) base() string {
 	return strings.TrimRight(c.route.BaseURL, "/")
 }
 
-// Code of the error object a stream error carries
+// streamCode extracts the error code from a StreamError body.
 func streamCode(err *transport.StreamError) string {
 	object, _ := err.Body["error"].(map[string]any)
 	code, _ := object["code"].(string)
 	return code
 }
 
-// Whether an endpoint refused the request for its stream_options, as some take it for an unknown field
+// rejectsStreamOptions reports whether a 400/422 failure indicates the server rejected stream_options as an unsupported field.
 func rejectsStreamOptions(failure *provider.APIError) bool {
 	if failure.StatusCode != http.StatusBadRequest && failure.StatusCode != http.StatusUnprocessableEntity {
 		return false
@@ -253,18 +245,17 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// Whether the provider said it streams nothing for the model
+// unsupportedStreaming reports whether the provider error indicates streaming is not supported for the model.
 func unsupportedStreaming(failure *provider.APIError) bool {
 	text := strings.ToLower(failure.Message)
 	return strings.Contains(text, "stream") && strings.Contains(text, "not supported")
 }
 
-// One streamed attempt: the reply, whether any of it reached the user, and the error that ended it
+// stream executes one streaming request and returns the response, whether any output was delivered, and any error.
 func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, bool, error) {
 	body := maps.Clone(p.body)
 	body["stream"] = true
-	// stream_options is left out where the address refused it, where a source states or a refusal taught the model takes no stream_options,
-	// and on the native Gemini address
+	// Omit stream_options when refused by the endpoint, disallowed by model facts, or targeting native Gemini.
 	if _, refused := c.r.refused.Load(c.base()); !refused && !p.nativeGemini && p.call.Facts.Sends("stream_options") {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	} else {
@@ -275,7 +266,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, false, fmt.Errorf("The request to the provider could not be built: %w", err)
+		return nil, false, fmt.Errorf("failed to build provider request: %w", err)
 	}
 	timeouts := p.limits.Stream(ctx)
 	if p.call.Facts.AskedTier(body) == "flex" {
@@ -326,8 +317,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	return reply, s.delivered, nil
 }
 
-// Error of a stream as its caller reads it: the consumer's own error as it was, a provider's error in the stream as its refusal, a failure of
-// the connection classified
+// failed normalizes stream consumer aborts, SSE errors, API errors, and transport errors.
 func failed(ctx context.Context, p *prepared, sent func(error) error, err error) error {
 	if stop, ok := errors.AsType[*stopped](err); ok {
 		return stop.err
@@ -341,7 +331,7 @@ func failed(ctx context.Context, p *prepared, sent func(error) error, err error)
 	return p.refused.Transport(ctx, sent(err))
 }
 
-// Answer to a streamed request that came back whole: its error, otherwise the reply, with streaming off for the route from then on
+// final parses a non-streaming JSON payload returned to a streaming request and disables streaming for the route.
 func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc, reader io.Reader, response *http.Response) (*provider.Response,
 	bool, error) {
 	data, err := io.ReadAll(reader)
@@ -357,8 +347,8 @@ func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc,
 			return nil, false, p.refused.HTTP(response.StatusCode, data, response.Header)
 		}
 	}
-	log.Info().Msgf("Streaming request returned a final response object instead of an iterator, so %s/%s switches to non-streaming for "+
-		"this session.", cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
+	log.Info().Msgf("Streaming request returned a single JSON response instead of an event stream, switching %s/%s to non-streaming for this session.",
+		cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
 	c.r.unstreamed.Store(c.key(), true)
 	reply, err := c.reply(p, payload, response.Header, response.StatusCode)
 	if err != nil {
@@ -367,15 +357,14 @@ func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc,
 	return reply, false, transport.Replay(reply, fn)
 }
 
-// opened tells the consumer of a request that the provider's answer arrived, with its headers, before its status is judged, so the rate
-// limits a refusal states are kept as well
+// opened emits EventOpened with response headers before status validation so rate limits on error responses are captured.
 func opened(fn provider.StreamFunc, response *http.Response) {
 	if fn != nil {
 		_ = fn(provider.StreamEvent{Kind: provider.EventOpened, Header: response.Header})
 	}
 }
 
-// openings passes on only the opened answers of a request whose other events the user is not shown
+// openings forwards only EventOpened events when probing without exposing output deltas.
 func openings(fn provider.StreamFunc) provider.StreamFunc {
 	if fn == nil {
 		return nil
@@ -388,7 +377,7 @@ func openings(fn provider.StreamFunc) provider.StreamFunc {
 	}
 }
 
-// Body of an answer, inflated when the server sent it gzipped on its own
+// decoded returns a gzip-decompressed reader when Content-Encoding is gzip.
 func decoded(response *http.Response) (io.Reader, error) {
 	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") {
 		return gzip.NewReader(response.Body)
@@ -396,14 +385,14 @@ func decoded(response *http.Response) (io.Reader, error) {
 	return response.Body, nil
 }
 
-// One request that isn't streamed, waited on for its answer under the silent request limit
+// complete executes a non-streaming request under the quiet-request timeout budget.
 func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
 	body := maps.Clone(p.body)
 	delete(body, "stream")
 	delete(body, "stream_options")
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("The request to the provider could not be built: %w", err)
+		return nil, fmt.Errorf("failed to build provider request: %w", err)
 	}
 	timeouts, quiet := p.limits.Stream(ctx), p.limits.Quiet(ctx, p.call.Ask.Requested(), p.hops)
 	if p.call.Facts.AskedTier(body) == "flex" {
@@ -419,7 +408,7 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	return response, transport.Replay(response, fn)
 }
 
-// The request sent once and its whole answer read, within its time limit, its answer told to fn as it opens
+// once sends one non-streaming request and parses the returned completion payload.
 func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts transport.Timeouts, fn provider.StreamFunc) (*provider.Response,
 	error) {
 	reply, response, err := c.whole(ctx, p, payload, timeouts, fn)
@@ -429,8 +418,7 @@ func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts
 	return c.reply(p, reply, response.Header, response.StatusCode)
 }
 
-// whole sends the request once and reads its whole answer within its time limit, telling fn of the answer as it opens: the completion the
-// answer holds, and the answer, its body read and closed. A refusal, or an answer that is no completion, is the error
+// whole sends a single non-streaming HTTP request and returns the decoded JSON completion object and HTTP response.
 func (c *client) whole(ctx context.Context, p *prepared, payload []byte, timeouts transport.Timeouts, fn provider.StreamFunc) (map[string]any,
 	*http.Response, error) {
 	limit := timeouts.Request
@@ -446,7 +434,7 @@ func (c *client) whole(ctx context.Context, p *prepared, payload []byte, timeout
 	}
 	timedOut := func(err error) error {
 		if ctx.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
-			return &transport.TimeoutError{Phase: transport.PhaseRead, Err: fmt.Errorf("The request took longer than its time limit of %s.", strs.Span(max(limit.Round(time.Second), time.Second)))}
+			return &transport.TimeoutError{Phase: transport.PhaseRead, Err: fmt.Errorf("Request exceeded timeout of %s.", strs.Span(max(limit.Round(time.Second), time.Second)))}
 		}
 		return err
 	}
@@ -478,7 +466,7 @@ func (c *client) whole(ctx context.Context, p *prepared, payload []byte, timeout
 	return reply, response, nil
 }
 
-// HTTP request of the prepared body with its headers
+// request constructs and optionally signs the HTTP POST request for payload.
 func (c *client) request(ctx context.Context, p *prepared, payload []byte) (*http.Request, error) {
 	call, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(payload))
 	if err != nil {
@@ -487,7 +475,7 @@ func (c *client) request(ctx context.Context, p *prepared, payload []byte) (*htt
 	call.Header = p.header.Clone()
 	if c.route.Sign != nil {
 		if err := c.route.Sign(call, payload); err != nil {
-			return nil, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
+			return nil, fmt.Errorf("failed to sign request for %s: %w", c.route.Provider, err)
 		}
 	}
 	return call, nil

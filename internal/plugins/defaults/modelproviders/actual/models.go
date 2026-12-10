@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// catalog lists the models on an Actual account, or on a server on this machine that speaks Actual's API.
+// catalog lists models from an Actual Computer account or local compatible server.
 type catalog struct{}
 
 func registerModels(registry *models.Registry) {
@@ -18,8 +18,7 @@ func registerModels(registry *models.Registry) {
 
 func (catalog) Kinds() []string { return []string{actualconfig.Name} }
 
-// List reads the models listing at the account's base URL and returns every fact each listed item states. A base URL that names Actual's
-// host or a server on this machine without a path gets /v1 added.
+// List fetches the models endpoint for the account's normalized base URL and returns parsed model facts.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	items, ok := models.Fetch(ctx, env.Config, route, actualprovider.NormalizeBaseURL(route.BaseURL)+"/models")

@@ -1,6 +1,4 @@
-// Package app adds the Session storage, search and insights screens and /autoprune to the terminal app. /autoprune with no argument
-// opens Session storage, on and off turn automatic session pruning at server start on or off, and later postpones the low disk question for
-// a week
+// Package app registers the Session storage, search, insights, and /autoprune commands in the terminal UI.
 package app
 
 import (
@@ -49,12 +47,12 @@ func autoprune(kit *tui.Kit, settings configv1connect.ConfigServiceClient, argum
 	case sessions.PruneOn, sessions.PruneOff:
 		return keep(kit, settings, sessionsconfig.AutoPrune, strconv.FormatBool(answer == sessions.PruneOn), "")
 	case sessions.PruneLater:
-		return keep(kit, settings, sessionsconfig.PruneAsk, strconv.Quote(sessions.Later(time.Now())), "icebath asks again in a week if the disk is still low.")
+		return keep(kit, settings, sessionsconfig.PruneAsk, strconv.Quote(sessions.Later(time.Now())), "icebath will check again in a week if disk space remains low.")
 	}
-	return kit.WM.Toast(strings.TrimSpace(argument)+" is not an option for /autoprune. Give on, off, later or status.", wm.Warn, wm.DefaultToastTTL)
+	return kit.WM.Toast("Invalid option for /autoprune: "+strings.TrimSpace(argument)+". Use on, off, later, or status.", wm.Warn, wm.DefaultToastTTL)
 }
 
-// keep saves a setting like its row in Settings does and shows the message that the row shows, or the told text when it is not empty
+// keep updates setting and displays a confirmation toast (or custom message when non-empty).
 func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value, told string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		_, err := settings.Set(kit.Env.Ctx, &configv1.SetRequest{Key: key, Value: value})
@@ -63,15 +61,15 @@ func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value
 			var response *configv1.GetResponse
 			if response, err = settings.Get(kit.Env.Ctx, &configv1.GetRequest{Key: key}); err == nil {
 				now = response.GetSetting()
-				told = now.GetTitle() + " is now " + now.GetShown() + "."
+				told = now.GetTitle() + " set to " + now.GetShown() + "."
 				if now.GetApply() == configv1.Apply_APPLY_RESTART {
-					told = now.GetTitle() + " is now " + now.GetShown() + ", effective after icebath restarts."
+					told = now.GetTitle() + " set to " + now.GetShown() + " (takes effect after restart)."
 				}
 			}
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast("Could not save the change: "+strings.TrimSuffix(lang.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("Failed to save setting: "+strings.TrimSuffix(lang.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 			}
 			if now != nil {
 				return tea.Batch(kit.Changed(key, now.GetValue()), kit.WM.Toast(told, wm.Success, wm.DefaultToastTTL))

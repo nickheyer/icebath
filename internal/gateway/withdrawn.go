@@ -5,22 +5,21 @@ import (
 	"slices"
 )
 
-// What a session reads in the place of a line it was shown of a message its writer took back since
-const tookBack = "[took this message back]"
+// Replacement text shown in place of a retracted chat message.
+const tookBack = "[message withdrawn]"
 
-// Lets go of a message its writer took back in the chat. What the chat keeps of it for the sessions that did not hear it goes, and every
-// session of the chat is told to take it back: the one that was sent it never reads it or no longer has what it said, and the ones that
-// were shown it beside a message of their own read in its place that it was taken back
+// withdrawn handles a message deleted or retracted by its sender in the chat. It removes stored remarks for sessions
+// that have not yet received it and calls Agent.Retract on each matching route so sessions drop or replace the message.
 func (g *Gateway) withdrawn(ctx context.Context, link *Link, message Message) {
 	if message.ID == "" {
 		return
 	}
-	// A message taken back is told to the hooks of the events of chat apps, from someone the profile lets in there
+	// Emit the message_deleted gateway event hook if the sender is authorized.
 	if link.Lets(message.Chat, message.From) {
 		g.event(ctx, link, "message_deleted", map[string]any{"chat_id": message.Chat.ID, "thread_id": message.Chat.Thread,
 			"message_id": message.ID, "user_id": message.From.ID})
 	}
-	// The same message told again later is one the user wrote again
+	// Clear deduplication state so a re-sent message with the same ID is processed.
 	link.mu.Lock()
 	link.seen = slices.DeleteFunc(link.seen, func(id string) bool { return id == message.Chat.ID+"\x00"+message.ID })
 	link.taken = slices.DeleteFunc(link.taken, func(id string) bool { return id == message.Chat.ID+"\x00"+message.ID })
@@ -60,7 +59,7 @@ func (g *Gateway) withdrawn(ctx context.Context, link *Link, message Message) {
 		}
 		if err := agent.Retract(ctx, session, message.ID, reworded); err != nil {
 			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).
-				Msg("A message that was taken back could not be taken out of its session")
+				Msg("Could not retract deleted message from session")
 		}
 	}
 }

@@ -1,4 +1,4 @@
-// 1Password as a source of website accounts for the vault, read through the op program once unlocked or with a service account token
+// Package vault implements a 1Password autofill vault backend using the op CLI.
 package vault
 
 import (
@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest one op call may take
+// timeout caps a single op CLI invocation.
 const timeout = 30 * time.Second
 
 func Register(registry *vault.Registry) {
@@ -41,10 +41,10 @@ func open(cfg *config.Config) vault.Manager {
 type manager struct {
 	cfg     *config.Config
 	account string
-	// Service account token of the profile, which skips the unlock
+	// service is the optional service account token that bypasses interactive unlock.
 	service string
 	mu      sync.Mutex
-	// Vault each listed account is in, by its id
+	// vaults caches the vault ID for each listed item ID.
 	vaults map[string]string
 }
 
@@ -54,10 +54,10 @@ func (m *manager) op() (string, error) {
 	if found := onepasswordsecrets.Find(m.cfg.GetString(onepasswordconfig.VaultBinary), m.cfg.Getenv("PATH")); found != "" {
 		return found, nil
 	}
-	return "", errors.New("op, the 1Password command line tool, is not installed. Install it, or set Program in /settings under Autofill vault › 1Password.")
+	return "", errors.New("The 1Password CLI (op) is not installed. Install it or set Program in /settings under Autofill vault › 1Password.")
 }
 
-// Allowed variables of the profile, its Connect credentials, the account and the service token or the session of an unlock
+// env builds the child environment for op with allowed variables, account, and token or session.
 func (m *manager) env(session string) map[string]string {
 	env := map[string]string{"NO_COLOR": "1"}
 	for _, name := range onepasswordsecrets.Allowed {
@@ -81,7 +81,7 @@ func (m *manager) env(session string) map[string]string {
 	return env
 }
 
-// Mints a session token from the master password, which op reads on its stdin
+// Unlock exchanges the master password on stdin for an op session token.
 func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	op, err := m.op()
 	if err != nil {
@@ -91,7 +91,7 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	if m.account != "" {
 		argv = append(argv, "--account", m.account)
 	}
-	out, err := secrets.Run(ctx, argv, m.env(""), timeout, "op", fmt.Sprintf("op did not answer within %s while unlocking.", strs.Span(timeout)),
+	out, err := secrets.Run(ctx, argv, m.env(""), timeout, "op", fmt.Sprintf("op timed out after %s while unlocking.", strs.Span(timeout)),
 		strings.NewReader(master+"\n"))
 	if err != nil {
 		return "", err
@@ -103,8 +103,7 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	return token, nil
 }
 
-// unlockError returns the error for an unlock without a session token. It quotes the error text from op through onepasswordsecrets.Quoted,
-// so only its first onepasswordsecrets.ErrorChars characters show, and gives a fixed sentence when op wrote none.
+// unlockError formats an unlock failure using the first ErrorChars scrubbed stderr characters.
 func unlockError(stderr string) error {
 	detail := onepasswordsecrets.Quoted(stderr)
 	if detail == "" {
@@ -113,7 +112,7 @@ func unlockError(stderr string) error {
 	return fmt.Errorf("1Password did not unlock: %s", strs.Sentence(detail))
 }
 
-// Output of one op call, a failed session of a signed in account answered as vault.ErrLocked
+// run executes an op command and maps session failures to vault.ErrLocked.
 func (m *manager) run(ctx context.Context, session string, args ...string) (string, error) {
 	if m.service == "" && session == "" {
 		return "", vault.ErrLocked
@@ -122,7 +121,7 @@ func (m *manager) run(ctx context.Context, session string, args ...string) (stri
 	if err != nil {
 		return "", err
 	}
-	out, err := secrets.Run(ctx, append([]string{op}, args...), m.env(session), timeout, "op", "op did not answer within "+strs.Span(timeout)+".", nil)
+	out, err := secrets.Run(ctx, append([]string{op}, args...), m.env(session), timeout, "op", "op timed out after "+strs.Span(timeout)+".", nil)
 	if err != nil {
 		return "", err
 	}
@@ -132,19 +131,17 @@ func (m *manager) run(ctx context.Context, session string, args ...string) (stri
 	return out.Stdout, nil
 }
 
-// runError returns the error for a failed op call. Without a service account token, a session or sign-in word anywhere in the error text
-// from op means a locked vault, vault.ErrLocked. Otherwise the error quotes the first onepasswordsecrets.ErrorChars characters of the
-// text after onepasswordsecrets.Scrub.
+// runError maps unauthenticated op failures without a service token to vault.ErrLocked, or formats the scrubbed stderr.
 func runError(stderr string, service bool) error {
 	detail := onepasswordsecrets.Scrub(stderr)
 	lowered := strings.ToLower(detail)
 	if !service && (strings.Contains(lowered, "session") || strings.Contains(lowered, "sign in") || strings.Contains(lowered, "not signed in")) {
 		return vault.ErrLocked
 	}
-	return fmt.Errorf("op stopped with an error: %s", strs.Sentence(strs.Head(detail, onepasswordsecrets.ErrorChars)))
+	return fmt.Errorf("op failed: %s", strs.Sentence(strs.Head(detail, onepasswordsecrets.ErrorChars)))
 }
 
-// Every Login item with an address, the vault of each kept for its later reads
+// Items lists all Login items with URLs and caches each item's vault ID.
 func (m *manager) Items(ctx context.Context, session string) ([]vault.Item, error) {
 	text, err := m.run(ctx, session, "item", "list", "--categories", "Login", "--format", "json")
 	if err != nil {
@@ -166,7 +163,7 @@ func (m *manager) Items(ctx context.Context, session string) ([]vault.Item, erro
 		} `json:"urls"`
 	}
 	if err := json.Unmarshal([]byte(text), &listed); err != nil {
-		return nil, fmt.Errorf("op printed a list of items icebath can't read: %v.", err)
+		return nil, fmt.Errorf("op returned unreadable item JSON: %v.", err)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -194,7 +191,7 @@ func (m *manager) Items(ctx context.Context, session string) ([]vault.Item, erro
 	return out, nil
 }
 
-// Target of op item get for a listed account, naming the vault the listing said it is in
+// selector returns op item get target flags including the cached vault ID if known.
 func (m *manager) selector(ctx context.Context, session, id string) ([]string, error) {
 	m.mu.Lock()
 	_, listed := m.vaults[id]
@@ -208,7 +205,7 @@ func (m *manager) selector(ctx context.Context, session, id string) ([]string, e
 	defer m.mu.Unlock()
 	in, listed := m.vaults[id]
 	if !listed {
-		return nil, errors.New("That 1Password account is no longer in the list. List the accounts again, then pick it.")
+		return nil, errors.New("That 1Password account is no longer in the list. Refresh the account list and select it again.")
 	}
 	if in != "" {
 		return []string{id, "--vault", in}, nil

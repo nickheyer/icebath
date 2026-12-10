@@ -19,16 +19,16 @@ import (
 	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
-// How long the signing keys of Microsoft are used before they are fetched again. Microsoft turns them over daily
+// keysFresh is the cache duration for Microsoft identity signing keys.
 const keysFresh = 12 * time.Hour
 
-// Longest the receiver waits for the signing keys of Microsoft, so a batch is still answered within Graph's three seconds
+// keysWait caps signing key fetch latency so webhook responses stay within Graph's 3-second timeout.
 const keysWait = 2 * time.Second
 
-// Longest the news of a subscription is acted on after the answer
+// lifecycleLimit bounds background lifecycle event handling after responding to Graph.
 const lifecycleLimit = 2 * time.Minute
 
-// What the receiver knows of a profile's subscriptions and the notifications it took
+// book implements receipt and subscription lookups for incoming Graph notifications.
 type book struct {
 	state    *State
 	receipts map[string]time.Time
@@ -47,7 +47,7 @@ func (b book) Taken(key string) bool {
 	return ok
 }
 
-// Whether the server takes requests from other computers itself, rather than from this one or a proxy on it
+// exposed reports whether the HTTP server listens on a non-loopback address.
 func exposed(cfg *config.Config) bool {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(cfg.GetString(serverconfig.Address)))
 	if err != nil {
@@ -61,7 +61,7 @@ func exposed(cfg *config.Config) bool {
 	return ip == nil || !ip.IsLoopback()
 }
 
-// The networks the settings take notifications from, and the entries that name none
+// Sources parses configured IP and CIDR allowlists, returning valid prefixes and invalid entries.
 func Sources(cfg *config.Config) ([]netip.Prefix, []string) {
 	var out []netip.Prefix
 	var wrong []string
@@ -83,18 +83,16 @@ func Sources(cfg *config.Config) ([]netip.Prefix, []string) {
 	return out, wrong
 }
 
-// Why notifications of the profile are refused whoever sends them, as alpha refused to listen: the server answers other computers and
-// no source is allowed. Empty when they are taken
+// Closed returns an error message if remote notifications are blocked due to an empty source allowlist.
 func (g *Graph) Closed(cfg *config.Config) string {
 	if sources, _ := Sources(cfg); len(sources) == 0 && exposed(cfg) {
-		return "The server is reachable from other computers and Allowed sources under Microsoft Graph is empty, so notifications are " +
-			"refused. Add Microsoft's networks to Allowed sources, or make the server listen only on this computer behind a tunnel or a " +
-			"proxy that adds HTTPS."
+		return "The server is exposed to remote traffic and Allowed sources under Microsoft Graph is empty, so notifications are " +
+			"rejected. Add Microsoft's IP ranges to Allowed sources, or bind the server to localhost behind a reverse proxy or tunnel."
 	}
 	return ""
 }
 
-// Whether the request comes from a source the profile takes notifications from
+// allowed reports whether the request originates from an allowed IP or loopback when exposed is false.
 func (g *Graph) allowed(cfg *config.Config, r *http.Request) bool {
 	sources, _ := Sources(cfg)
 	if len(sources) == 0 {
@@ -112,8 +110,7 @@ func (g *Graph) allowed(cfg *config.Config, r *http.Request) bool {
 	return slices.ContainsFunc(sources, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
 }
 
-// How the receiver stands for the profile, as its health route answers: whether it takes notifications and what it took since the
-// process started
+// Health handles the unauthenticated health check route for the Graph notification receiver.
 func (g *Graph) Health(cfg *config.Config, r *http.Request) (int, map[string]any) {
 	if !g.allowed(cfg, r) {
 		return http.StatusForbidden, nil
@@ -123,8 +120,7 @@ func (g *Graph) Health(cfg *config.Config, r *http.Request) (int, map[string]any
 		"subscriptions": len(g.Kept(cfg, ""))}
 }
 
-// The signing keys of Microsoft's identity platform, those fetched in the last hours, otherwise fetched now within two seconds. Those
-// fetched before when Microsoft does not answer now
+// signingKeys returns cached Microsoft signing keys, refreshing them within 2 seconds or falling back to stale keys on error.
 func (g *Graph) signingKeys(ctx context.Context, cfg *config.Config) (graph.Keys, error) {
 	g.mu.Lock()
 	keys, at := g.keys, g.keysAt
@@ -145,7 +141,7 @@ func (g *Graph) signingKeys(ctx context.Context, cfg *config.Config) (graph.Keys
 	return fetched, nil
 }
 
-// The signing keys Microsoft publishes now, asked for within two seconds
+// fetchKeys downloads and parses Microsoft's current identity signing keys.
 func fetchKeys(ctx context.Context, cfg *config.Config) (graph.Keys, error) {
 	ctx, cancel := context.WithTimeout(ctx, keysWait)
 	defer cancel()
@@ -165,8 +161,7 @@ func fetchKeys(ctx context.Context, cfg *config.Config) (graph.Keys, error) {
 	return graph.ParseKeys(data)
 }
 
-// The changes whose resource data can be read, decrypted: those of a batch whose validation tokens all prove Microsoft sent it, each
-// decrypted with the certificate it names. How many could not be
+// open validates batch JWT tokens and decrypts rich notification payloads using local certificates.
 func (g *Graph) open(ctx context.Context, cfg *config.Config, state *State, received graph.Received) ([]graph.Notification, int) {
 	var plain, rich []graph.Notification
 	for _, n := range received.Changes {
@@ -191,13 +186,13 @@ func (g *Graph) open(ctx context.Context, cfg *config.Config, state *State, rece
 			if err != nil {
 				proven = false
 				log.Warn().Err(err).Str("profile", cfg.Profile()).
-					Msg("Microsoft's signing keys could not be read, so rich Graph notifications are skipped")
+					Msg("Failed to load Microsoft signing keys; skipping encrypted Graph notifications")
 				break
 			}
 			if _, err := graph.CheckToken(token, keys, []string{creds.Client}, tenants, time.Now()); err != nil {
 				proven = false
 				log.Warn().Err(err).Str("profile", cfg.Profile()).
-					Msg("A Graph batch validation token failed its check, so the batch's resource data is skipped")
+					Msg("Graph batch validation token failed; skipping encrypted resource data")
 				break
 			}
 		}
@@ -223,7 +218,7 @@ func (g *Graph) open(ctx context.Context, cfg *config.Config, state *State, rece
 		if err != nil {
 			failed++
 			log.Warn().Err(err).Str("profile", cfg.Profile()).Str("subscription", n.Subscription).
-				Msg("A Graph notification's resource data was skipped")
+				Msg("Skipped encrypted Graph notification resource data")
 			continue
 		}
 		plain = append(plain, n)
@@ -231,8 +226,7 @@ func (g *Graph) open(ctx context.Context, cfg *config.Config, state *State, rece
 	return plain, failed
 }
 
-// Hands the notifications to the features their subscriptions are for, each feature's at once: the news of removed subscriptions and of
-// missed notifications among them. A feature that failed to take its own fails the batch, which Graph posts again
+// hand dispatches decrypted and lifecycle notifications to their owning Takers.
 func (g *Graph) hand(ctx context.Context, cfg *config.Config, state *State, notifications []graph.Notification) error {
 	byOwner := map[string][]graph.Notification{}
 	var owners []string
@@ -261,10 +255,7 @@ func (g *Graph) hand(ctx context.Context, cfg *config.Config, state *State, noti
 	return nil
 }
 
-// Answers what Graph made of the profile's address: its check of the address with the token, otherwise a batch of notifications, each
-// checked against the secret of its subscription and taken once, its resource data decrypted, and handed to the feature its subscription is
-// for. News of the subscriptions is acted on after the answer: one to be signed in again is renewed, one removed made again, and missed
-// notifications noted
+// Serve handles Microsoft Graph validation handshakes, notification delivery, deduplication, decryption, and lifecycle actions.
 func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config) {
 	if !g.allowed(cfg, r) {
 		w.WriteHeader(http.StatusForbidden)
@@ -272,7 +263,7 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	}
 	state, err := load(cfg)
 	if err != nil {
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("The Microsoft Graph subscriptions could not be read for a notification")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Failed to load Microsoft Graph subscriptions for incoming notification")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -296,7 +287,7 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	}
 	changes, undecrypted := g.open(r.Context(), cfg, state, received)
 	if err := g.hand(r.Context(), cfg, state, slices.Concat(changes, received.Lifecycle)); err != nil {
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("A batch of Graph notifications was not taken, so Microsoft posts it again")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Graph notification handler failed; returning 503 for retry")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -305,7 +296,7 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		keys = append(keys, graph.ReceiptKey(n))
 	}
 	if err := remember(context.WithoutCancel(r.Context()), cfg, keys); err != nil {
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("The Graph notifications taken could not be remembered")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Failed to persist Graph notification receipts")
 	}
 	g.noticed(cfg, received)
 	g.count(cfg.Profile(), received, undecrypted)
@@ -316,7 +307,7 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	w.WriteHeader(received.Status)
 }
 
-// Notes on each subscription when it last brought something
+// noticed updates subscription LastNotice and MissedAt timestamps.
 func (g *Graph) noticed(cfg *config.Config, received graph.Received) {
 	now := time.Now().UTC()
 	update(context.Background(), cfg, func(state *State) error {
@@ -332,7 +323,7 @@ func (g *Graph) noticed(cfg *config.Config, received graph.Received) {
 	})
 }
 
-// Acts on the news of the subscriptions: one to be signed in again is renewed, one removed is marked so and made again
+// lifecycle processes asynchronous reauthorization and removal notices from Graph.
 func (g *Graph) lifecycle(cfg *config.Config, news []graph.Notification) {
 	ctx, cancel := context.WithTimeout(context.Background(), lifecycleLimit)
 	defer cancel()
@@ -341,7 +332,7 @@ func (g *Graph) lifecycle(cfg *config.Config, news []graph.Notification) {
 		switch n.Lifecycle {
 		case graph.Reauthorize:
 			if err := g.Reauthorize(ctx, cfg, n.Subscription); err != nil {
-				log.Warn().Err(err).Str("subscription", n.Subscription).Msg("A Graph subscription Microsoft asked to sign in again was not")
+				log.Warn().Err(err).Str("subscription", n.Subscription).Msg("Failed to reauthorize Graph subscription")
 			}
 		case graph.Removed:
 			removed = true
@@ -357,7 +348,7 @@ func (g *Graph) lifecycle(cfg *config.Config, news []graph.Notification) {
 		return
 	}
 	if _, err := g.Keep(ctx, cfg, false); err != nil {
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("A Graph subscription Microsoft removed was not made again yet")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Failed to recreate removed Graph subscription; scheduling retry")
 		g.Wake()
 	}
 }

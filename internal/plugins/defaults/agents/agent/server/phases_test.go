@@ -15,8 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// pruneStore is a store that keeps the prune commits it is given, with the settings patch each of them stored. RewritePruned
-// fails with refused when that is set, and Compact with stale when that is set
+// pruneStore stubs RewritePruned and Compact for testing in-place vs full-rewrite storage.
 type pruneStore struct {
 	sessions.Store
 	refused, stale error
@@ -43,12 +42,12 @@ func (p *pruneStore) Compact(_ context.Context, _ string, _, _ int64, list, _ []
 	return nil
 }
 
-// runway is the settings patch a prune hands the agent to store with the messages it shortened
+// runway returns the sample settings patch stored alongside pruned messages.
 func runway() map[string]any {
 	return map[string]any{"_proactive_prune_rearm_tokens": 9}
 }
 
-// prunedTurn returns a stored turn with a long tool result, and the list a prune makes of it: the result cut to a line for the model
+// prunedTurn returns a sample turn and its pruned message list.
 func prunedTurn() (history, pruned []*sessionsv1.Message) {
 	history = []*sessionsv1.Message{
 		{Id: 1, Role: sessionsv1.Role_ROLE_USER, Text: "run it", Version: "v1"},
@@ -60,10 +59,7 @@ func prunedTurn() (history, pruned []*sessionsv1.Message) {
 	return history, pruned
 }
 
-// A prune is stored by rewriting the messages it changed where they are stored, with the settings patch of the prune in the same write. A
-// change the store can't name exactly falls back to the full rewrite of the pruned list, which stores the patch in its write too, and a change another
-// writer moved past skips the pass with nothing stored, as does a full rewrite that finds the transcript changed in place (upstream
-// _rewrite_pruned_rows_in_place and its caller)
+// Verify that storePruned rewrites modified messages in place, falls back to full rewrite when unresolved, and skips stale or errored writes.
 func TestStorePrunedRewritesInPlaceAndFallsBack(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1"}
@@ -73,66 +69,65 @@ func TestStorePrunedRewritesInPlaceAndFallsBack(t *testing.T) {
 	inPlace := &pruneStore{}
 	stored, kept, err := a.storePruned(ctx, runFor("s1"), inPlace, env, history, pruned, 7, runway())
 	if err != nil || !stored || !kept {
-		t.Fatalf("an in-place prune stored %v with its patch kept %v (%v)", stored, kept, err)
+		t.Fatalf("in-place prune: stored=%v kept=%v err=%v", stored, kept, err)
 	}
 	if len(inPlace.compacted) != 0 || len(inPlace.rewritten) != 1 || len(inPlace.rewritten[0]) != 1 {
-		t.Fatalf("an in-place prune rewrote %d times and compacted %d times", len(inPlace.rewritten), len(inPlace.compacted))
+		t.Fatalf("in-place prune rewrote %d times and compacted %d times", len(inPlace.rewritten), len(inPlace.compacted))
 	}
 	change := inPlace.rewritten[0][0]
 	if change.Original != history[2] || change.Before != history[2] || change.Replacement != pruned[2] {
-		t.Errorf("the change of the pruned result is %v", change)
+		t.Errorf("unexpected pruned change: %v", change)
 	}
 	if len(inPlace.patches) != 1 || !maps.Equal(inPlace.patches[0], runway()) {
-		t.Errorf("an in-place prune stored the patches %v", inPlace.patches)
+		t.Errorf("in-place prune patches = %v", inPlace.patches)
 	}
 
 	unresolved := &pruneStore{refused: fault.PruneRowUnresolved("s1")}
 	if stored, kept, err := a.storePruned(ctx, runFor("s1"), unresolved, env, history, pruned, 7, runway()); err != nil || !stored || !kept {
-		t.Fatalf("a prune the store could not name stored %v with its patch kept %v (%v)", stored, kept, err)
+		t.Fatalf("unresolved fallback prune: stored=%v kept=%v err=%v", stored, kept, err)
 	}
 	if len(unresolved.compacted) != 1 || !same(unresolved.compacted[0], storable(history, pruned, true)) {
-		t.Errorf("a prune the store could not name compacted %v", unresolved.compacted)
+		t.Errorf("unresolved fallback compacted = %v", unresolved.compacted)
 	}
 	if len(unresolved.patches) != 1 || !maps.Equal(unresolved.patches[0], runway()) {
-		t.Errorf("a prune the store could not name stored the patches %v", unresolved.patches)
+		t.Errorf("unresolved fallback patches = %v", unresolved.patches)
 	}
 
 	stale := &pruneStore{refused: fault.PruneRowStale("s1")}
 	if stored, kept, err := a.storePruned(ctx, runFor("s1"), stale, env, history, pruned, 7, runway()); err != nil || stored || kept {
-		t.Fatalf("a prune of a changed row stored %v with its patch kept %v (%v)", stored, kept, err)
+		t.Fatalf("stale row prune: stored=%v kept=%v err=%v", stored, kept, err)
 	}
 	if len(stale.compacted) != 0 {
-		t.Error("a prune of a row another writer changed fell back to the full rewrite")
+		t.Error("stale row prune unexpectedly fell back to full rewrite")
 	}
 
 	failed := &pruneStore{refused: sessions.ErrNotOwned}
 	if stored, kept, err := a.storePruned(ctx, runFor("s1"), failed, env, history, pruned, 7, runway()); !errors.Is(err, sessions.ErrNotOwned) ||
 		stored || kept {
-		t.Fatalf("a prune the store refused for another reason stored %v with its patch kept %v (%v)", stored, kept, err)
+		t.Fatalf("errored prune: stored=%v kept=%v err=%v", stored, kept, err)
 	}
 	if len(failed.compacted) != 0 {
-		t.Error("a prune the store refused for another reason fell back to the full rewrite")
+		t.Error("errored prune unexpectedly fell back to full rewrite")
 	}
 
 	moved := &pruneStore{refused: fault.PruneRowUnresolved("s1"), stale: sessions.ErrStale}
 	if stored, kept, err := a.storePruned(ctx, runFor("s1"), moved, env, history, pruned, 7, runway()); err != nil || stored || kept {
-		t.Fatalf("a full rewrite of a transcript changed in place stored %v with its patch kept %v (%v)", stored, kept, err)
+		t.Fatalf("stale full rewrite: stored=%v kept=%v err=%v", stored, kept, err)
 	}
 }
 
-// The changes of a prune are rewritten in place only while the pruned list holds one message for each stored message read, in the same
-// order. A reordered list, a list of another length and a message read without its id go through the full rewrite
+// Verify that prunedChanges requires matching lengths and stored IDs, falling back to full rewrite otherwise.
 func TestStorePrunedTakesTheFullRewriteForAnotherShape(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1"}
 	a := &Agent{}
 	history, pruned := prunedTurn()
 	if changes, ok := prunedChanges(history, pruned); !ok || len(changes) != 1 || !proto.Equal(changes[0].Replacement, pruned[2]) {
-		t.Fatalf("a prune of one result gave the changes %v (%v)", changes, ok)
+		t.Fatalf("prunedChanges = (%v, %v), want 1 change", changes, ok)
 	}
 	unchanged, _ := prunedTurn()
 	if changes, ok := prunedChanges(unchanged, unchanged); !ok || len(changes) != 0 {
-		t.Errorf("an unchanged list gave the changes %v (%v)", changes, ok)
+		t.Errorf("unchanged prunedChanges = (%v, %v), want empty", changes, ok)
 	}
 
 	reordered := slices.Clone(pruned)
@@ -147,14 +142,14 @@ func TestStorePrunedTakesTheFullRewriteForAnotherShape(t *testing.T) {
 		"not stored": {unstored, pruned},
 	} {
 		if _, ok := prunedChanges(list[0], list[1]); ok {
-			t.Errorf("a %s list was rewritten in place", label)
+			t.Errorf("%s list unexpectedly qualified for in-place rewrite", label)
 		}
 		store := &pruneStore{}
 		if stored, kept, err := a.storePruned(ctx, runFor("s1"), store, env, list[0], list[1], 7, runway()); err != nil || !stored || !kept {
-			t.Fatalf("a %s list stored %v with its patch kept %v (%v)", label, stored, kept, err)
+			t.Fatalf("%s list: stored=%v kept=%v err=%v", label, stored, kept, err)
 		}
 		if len(store.rewritten) != 0 || len(store.compacted) != 1 {
-			t.Errorf("a %s list rewrote %d times and compacted %d times", label, len(store.rewritten), len(store.compacted))
+			t.Errorf("%s list: rewritten=%d compacted=%d, want 0 and 1", label, len(store.rewritten), len(store.compacted))
 		}
 	}
 }

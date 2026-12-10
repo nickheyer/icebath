@@ -10,9 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ReadSelf reads the figures Linux reports about this process. /proc/self/statm counts the pages resident now and the pages among them
-// that files or shared memory back, and the anonymous pages are the difference, on every kernel version. /proc/self/fd lists the
-// descriptors open. getrusage gives the processor time and the most memory ever resident, which it counts in kilobytes
+// ReadSelf reads resident/anonymous memory from /proc/self/statm, open fds from /proc/self/fd, and peak RSS/CPU from getrusage.
 func ReadSelf() Self {
 	s := unknown()
 	if data, err := os.ReadFile("/proc/self/statm"); err == nil {

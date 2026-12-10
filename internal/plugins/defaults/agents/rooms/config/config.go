@@ -1,12 +1,12 @@
 package config
 
-// Settings of the rooms, kept once for every profile, as every profile shares them
+// Global room configuration keys shared across all profiles
 const (
 	Key = "rooms"
-	// Most rounds of replies the members take after one message of the user before the discussion pauses
+	// Maximum reply rounds per user message before the discussion pauses
 	MaxRounds = Key + ".discussion.max_rounds"
-	// Most replies the members post after one message of the user before the discussion pauses
+	// Maximum member replies per user message before the discussion pauses
 	MaxMessages = Key + ".discussion.max_messages"
-	// Profiles a room may seat, any profile when none is named
+	// Profiles allowed as members in new rooms (all profiles if empty)
 	Profiles = Key + ".profiles"
 )

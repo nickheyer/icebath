@@ -20,13 +20,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// The screen commands: start, stop, check and install the agent desktop, the hidden Linux screen where computer use runs for the profile
+// screen builds the CLI subcommands for managing the Linux agent desktop.
 func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "screen",
 		Short: "Start, stop and check the agent desktop",
-		Long: "The agent desktop is a hidden Linux desktop for the agent's computer use. Each profile has its own. You can take it " +
-			"over in the app with /desktop.",
+		Long: "The agent desktop is a hidden Linux desktop for computer use, one per profile. " +
+			"Take control in the app with /desktop.",
 		Args: cobra.NoArgs,
 		RunE: help,
 	}
@@ -34,8 +34,8 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	status := &cobra.Command{
 		Use:   "status",
 		Short: "Show agent desktop status and control mode",
-		Long: "Shows whether this profile's agent desktop is installed and running, and whether the agent or a user controls it. The " +
-			"exit status is 1 while it is not running.",
+		Long: "Shows whether this profile's agent desktop is installed and running, and who controls it. " +
+			"Exits with status 1 if not running.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			st, err := service.Status(cmd.Context(), &botdesktopv1.StatusRequest{Profile: *profile})
@@ -102,9 +102,9 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	return root
 }
 
-// The sentence for a running agent desktop: its profile, display and screen size, without the period
+// running describes a running agent desktop without a trailing period.
 func running(st *botdesktopv1.Screen) string {
-	text := "The agent desktop for the profile " + st.GetProfile() + " is running"
+	text := "The agent desktop for profile " + st.GetProfile() + " is running"
 	if display := st.GetDisplay(); display != "" {
 		text += " on display " + display
 	}
@@ -114,7 +114,7 @@ func running(st *botdesktopv1.Screen) string {
 	return text
 }
 
-// Prints the screen's status as JSON with its lease, or as lines; exit 1 while it is not running
+// report prints screen status as JSON or human-readable text, exiting 1 when not running.
 func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 	if asJSON {
 		l := st.GetLease()
@@ -152,7 +152,7 @@ func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 	case !st.GetSupported():
 		c.Say("The agent desktop runs only on Linux. This computer uses its own screen instead.")
 	case !st.GetInstalled():
-		c.Warning("The agent desktop for the profile " + st.GetProfile() + " is not installed. It still needs " + strings.Join(st.GetMissing(), ", ") + ".")
+		c.Warning("The agent desktop for profile " + st.GetProfile() + " is not installed. Missing: " + strings.Join(st.GetMissing(), ", ") + ".")
 		if command := st.GetInstallCommand(); command != "" {
 			c.Say("  To install it, run: " + command)
 		} else {
@@ -162,7 +162,7 @@ func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 		c.Success(running(st) + ".")
 		rows := [][2]string{{"Controlled by", "The agent"}}
 		if st.GetLease().GetHolder() == "human" {
-			rows[0][1] = "A person"
+			rows[0][1] = "User"
 			if hash := st.GetLease().GetViewerHash(); hash != "" {
 				rows[0][1] += ", viewer " + hash
 			}
@@ -179,14 +179,14 @@ func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 		c.Say("  Watch it with /desktop in the app, or open its VNC socket in a VNC viewer.")
 		return nil
 	case st.GetBlocker() != "":
-		c.Say("The agent desktop for the profile " + st.GetProfile() + " is installed but not running. " + strs.Full(term.StripTags(term.SanitizeDisplay(st.GetBlocker()))))
+		c.Say("The agent desktop for profile " + st.GetProfile() + " is installed but not running. " + strs.Full(term.StripTags(term.SanitizeDisplay(st.GetBlocker()))))
 	default:
-		c.Say("The agent desktop for the profile " + st.GetProfile() + " is installed but not running. Start it with icebath computer-use screen start.")
+		c.Say("The agent desktop for profile " + st.GetProfile() + " is installed but not running. Start it with icebath computer-use screen start.")
 	}
 	return cli.Exit(1)
 }
 
-// Installs the screen's packages on the server's machine, asking first on a terminal and asking the sudo password there when it needs one
+// installScreen installs agent desktop packages on the server host, prompting for confirmation and sudo password when needed.
 func installScreen(cmd *cobra.Command, service botdesktopv1connect.DesktopServiceClient, profile string, yes bool) error {
 	ctx := cmd.Context()
 	console := cli.NewConsole(cmd)
@@ -199,15 +199,15 @@ func installScreen(cmd *cobra.Command, service botdesktopv1connect.DesktopServic
 		console.Failure("The agent desktop runs only on Linux, so there is nothing to install here.")
 		return cli.Exit(1)
 	case len(st.GetMissing()) == 0:
-		console.Success("The programs the agent desktop needs are already installed.")
+		console.Success("Required agent desktop dependencies are already installed.")
 		return nil
 	case st.GetInstallCommand() == "":
-		console.Failure("No package manager icebath knows was found, such as apt, dnf or pacman. Install TigerVNC and the Xfce programs xfwm4, " +
-			"xfce4-panel, xfdesktop and xfce4-settings yourself.")
+		console.Failure("No supported package manager (apt, dnf, or pacman) was found. Install TigerVNC and Xfce packages " +
+			"(xfwm4, xfce4-panel, xfdesktop, xfce4-settings) manually.")
 		return cli.Exit(1)
 	}
 	command := st.GetInstallCommand()
-	console.Say("This command installs the programs the agent desktop needs:")
+	console.Say("This command will install the required agent desktop packages:")
 	console.Say("  " + command)
 	if !yes && console.Interactive() && !console.Confirm("Run it now? It installs "+strings.Join(st.GetMissing(), ", ")+" on this computer.", true) {
 		return cli.Exit(1)
@@ -221,7 +221,7 @@ func installScreen(cmd *cobra.Command, service botdesktopv1connect.DesktopServic
 	for {
 		event, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
-			return errors.New("The install ended without saying whether it worked.")
+			return errors.New("The install ended without reporting an outcome.")
 		}
 		if err != nil {
 			if connect.CodeOf(err) == connect.CodeFailedPrecondition {
@@ -242,13 +242,13 @@ func installScreen(cmd *cobra.Command, service botdesktopv1connect.DesktopServic
 			code := kind.Done.GetCode()
 			switch {
 			case code == -2:
-				console.Failure("This computer has no sudo. Run this command as root instead:")
+				console.Failure("sudo is not available on this computer. Run this command as root instead:")
 				console.Say("  " + strings.TrimPrefix(command, "sudo "))
 				return cli.Exit(1)
 			case code != 0:
 				console.Failure(cmp.Or(kind.Done.GetReason(), fmt.Sprintf("The install failed with exit code %d.", code)))
 				if log := kind.Done.GetLog(); log != "" {
-					console.Say("All the package manager printed is kept in " + log + ".")
+					console.Say("Full package manager output saved to " + log + ".")
 				}
 				return cli.Exit(int(code))
 			case len(kind.Done.GetStatus().GetMissing()) > 0:

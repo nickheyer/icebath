@@ -1,4 +1,4 @@
-// The curator as profiles come and go: a run of it going on holds the profile's folder from a rename or a delete in any icebath
+// Profile lifecycle hooks preventing concurrent profile rename or deletion during active curator runs.
 package curator
 
 import (
@@ -14,7 +14,7 @@ func registerProfile(registry *profile.Registry, curator *server.Curator) {
 	registry.Register(holder{curator: curator})
 }
 
-// The curator keeps what it knows of a profile in the profile's folder, deleted with it
+// Curator stores profile state inside the profile directory, which is removed on deletion.
 func (holder) Delete(string) error {
 	return nil
 }

@@ -11,9 +11,7 @@ type measures struct {
 	teams *pipeline.Pipeline
 }
 
-// What the summaries of Teams meetings measure: notifications taken, meetings summarized, failed and waiting, summaries delivered and not,
-// by profile. And the events of a meeting failed and a subscription lost, told as they happen. Notifications refused for their secret are
-// Microsoft Graph's to measure, as its receiver refuses them before they are any feature's
+// Register registers Teams pipeline metrics and failure/subscription-loss events.
 func Register(registry *monitoring.Registry, teams *pipeline.Pipeline) {
 	registry.Register(measures{teams: teams})
 	teams.Telling(func(happened pipeline.Happened) {
@@ -37,13 +35,13 @@ func Register(registry *monitoring.Registry, teams *pipeline.Pipeline) {
 func (m measures) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}}
 	return []monitoring.Happening{
-		{Name: "icebath.teams_pipeline.failed", About: "A Teams meeting was given up without a summary", Severity: monitoring.Error, Labels: labels},
-		{Name: "icebath.teams_pipeline.lost", About: "Microsoft removed a Teams meetings subscription", Severity: monitoring.Warning,
+		{Name: "icebath.teams_pipeline.failed", About: "A Teams meeting job failed permanently", Severity: monitoring.Error, Labels: labels},
+		{Name: "icebath.teams_pipeline.lost", About: "Microsoft Graph removed a Teams meeting subscription", Severity: monitoring.Warning,
 			Labels: labels},
 	}
 }
 
-// A measure of each profile, read from the counts of this icebath
+// each emits per-profile metric points from in-memory pipeline counters.
 func (m measures) each(read func(counts pipeline.Counts) float64) func(context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -64,12 +62,13 @@ func (m measures) Metrics() []monitoring.Metric {
 			func(c pipeline.Counts) float64 { return float64(c.Notified) }),
 		counter("icebath.teams_pipeline.completed", "Teams meetings summarized", "{meeting}",
 			func(c pipeline.Counts) float64 { return float64(c.Completed) }),
-		counter("icebath.teams_pipeline.failed", "Teams meetings given up", "{meeting}", func(c pipeline.Counts) float64 { return float64(c.Failed) }),
-		counter("icebath.teams_pipeline.retried", "Teams meetings left to be tried again", "{meeting}",
+		counter("icebath.teams_pipeline.failed", "Teams meetings failed permanently", "{meeting}",
+			func(c pipeline.Counts) float64 { return float64(c.Failed) }),
+		counter("icebath.teams_pipeline.retried", "Teams meetings scheduled for retry", "{meeting}",
 			func(c pipeline.Counts) float64 { return float64(c.Retrying) }),
-		counter("icebath.teams_pipeline.delivered", "Summaries of Teams meetings a place took", "{delivery}",
+		counter("icebath.teams_pipeline.delivered", "Teams meeting summary deliveries succeeded", "{delivery}",
 			func(c pipeline.Counts) float64 { return float64(c.Delivered) }),
-		counter("icebath.teams_pipeline.undelivered", "Summaries of Teams meetings a place did not take", "{delivery}",
+		counter("icebath.teams_pipeline.undelivered", "Teams meeting summary deliveries failed", "{delivery}",
 			func(c pipeline.Counts) float64 { return float64(c.Undelivered) }),
 	}
 }

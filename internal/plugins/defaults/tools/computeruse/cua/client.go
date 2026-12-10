@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 )
 
-// The stream to the driver's MCP server is gone
+// errClosed indicates the cua-driver MCP transport stream has closed.
 var errClosed = errors.New("the cua-driver MCP stream is closed")
 
-// Last lines a child wrote on stderr, stripped and kept twenty at most, each logged at debug after the label when it has one
+// tail buffers up to the last 20 non-empty stderr lines from a child process, logging each at debug level if labeled.
 type tail struct {
 	label   string
 	mu      sync.Mutex
@@ -53,14 +53,14 @@ func (t *tail) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// The last n lines
+// last returns up to n most recent stderr lines.
 func (t *tail) last(n int) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.Clone(t.lines[max(0, len(t.lines)-n):])
 }
 
-// A client of the driver's MCP server on its stdio: requests matched to answers by id, pings answered, other requests of the server refused
+// client communicates with a cua-driver MCP server over stdio, correlating responses by request ID and answering pings.
 type client struct {
 	t       *mcp.StdioTransport
 	stderr  *tail
@@ -70,7 +70,7 @@ type client struct {
 	once    sync.Once
 }
 
-// Starts the server, its process group owned so it dies with icebath
+// open starts the MCP server process under owner supervision and returns a connected client.
 func open(command string, args []string, env map[string]string, owner mcp.Owner) (*client, error) {
 	stderr := &tail{}
 	t, err := mcp.StartStdio(mcp.StdioParams{Command: command, Args: args, Env: env, Stderr: stderr, Owner: owner})
@@ -104,7 +104,7 @@ func (c *client) pump() {
 	c.once.Do(func() { close(c.closed) })
 }
 
-// Result of one request, errClosed when the stream is gone
+// request sends an MCP request and decodes its result, returning errClosed if the transport closes.
 func (c *client) request(ctx context.Context, method string, params any, out any) error {
 	req, err := mcp.NewRequest(method, params)
 	if err != nil {
@@ -147,7 +147,7 @@ func (c *client) request(ctx context.Context, method string, params any, out any
 	}
 }
 
-// Handshake at the newest revision, refusing a server that answers with one icebath does not speak
+// initialize performs the MCP handshake and verifies protocol version compatibility.
 func (c *client) initialize(ctx context.Context) (map[string]any, error) {
 	params := map[string]any{"protocolVersion": mcp.LatestVersion, "capabilities": map[string]any{},
 		"clientInfo": map[string]any{"name": "mcp", "version": "0.1.0"}}
@@ -158,9 +158,9 @@ func (c *client) initialize(ctx context.Context) (map[string]any, error) {
 	version, _ := result["protocolVersion"].(string)
 	if version != mcp.LatestVersion && !slices.Contains(mcp.HandshakeVersions, version) {
 		if raw, ok := result["protocolVersion"]; ok && raw != nil {
-			return nil, fmt.Errorf("Unsupported protocol version from the server: %v", raw)
+			return nil, fmt.Errorf("unsupported server protocol version: %v", raw)
 		}
-		return nil, errors.New("The server did not report a protocol version")
+		return nil, errors.New("server did not report a protocol version")
 	}
 	note, err := mcp.NewNotification("notifications/initialized", nil)
 	if err != nil {
@@ -169,13 +169,13 @@ func (c *client) initialize(ctx context.Context) (map[string]any, error) {
 	return result, c.t.Send(ctx, note)
 }
 
-// The tools/list result as the server sent it
+// tools requests the server's tools/list response.
 func (c *client) tools(ctx context.Context) (map[string]any, error) {
 	var result map[string]any
 	return result, c.request(ctx, "tools/list", nil, &result)
 }
 
-// The tools/call result as the server sent it
+// call invokes a tool via tools/call and returns the raw response.
 func (c *client) call(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	if args == nil {
 		args = map[string]any{}

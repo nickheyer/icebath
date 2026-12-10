@@ -19,11 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Output cap of a request that asks none when no source states the most the model writes: the most the Anthropic Messages API lets any
-// request ask, which the provider's refusal of it lowers to the model's own
+// defaultOutputLimit is the default max_tokens cap used when no model limit is configured.
 const defaultOutputLimit = 128_000
 
-// Fingerprint of a signed thinking block, empty for any other block
+// fingerprint hashes a signed thinking or redacted_thinking block.
 func fingerprint(block map[string]any) string {
 	kind, _ := block["type"].(string)
 	field := "signature"
@@ -42,11 +41,11 @@ func fingerprint(block map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Thinking blocks the API refused the signatures of in each session, kept in a file of the session so a later run skips them too
+// rejections tracks and caches thinking signatures rejected per session.
 type rejections struct {
 	dir string
 	mu  sync.Mutex
-	// By session
+	// Keyed by session ID.
 	sessions map[string]map[string]bool
 }
 
@@ -55,7 +54,7 @@ func (r *rejections) path(session string) string {
 	return filepath.Join(r.dir, "anthropic", "rejected-thinking", hex.EncodeToString(sum[:12])+".json")
 }
 
-// Fingerprints refused in the session
+// of returns the set of rejected thinking fingerprints for session.
 func (r *rejections) of(session string) map[string]bool {
 	if session == "" {
 		return nil
@@ -78,7 +77,7 @@ func (r *rejections) of(session string) map[string]bool {
 	return known
 }
 
-// Remembers the fingerprints as refused in the session
+// add records rejected thinking fingerprints for session and persists them.
 func (r *rejections) add(session string, fingerprints []string) {
 	if session == "" || len(fingerprints) == 0 {
 		return
@@ -96,11 +95,11 @@ func (r *rejections) add(session string, fingerprints []string) {
 	slices.Sort(list)
 	raw, _ := json.Marshal(list)
 	if err := fsx.Write(r.path(session), raw, 0o600); err != nil {
-		log.Debug().Err(err).Msg("The refused thinking of a session could not be kept")
+		log.Debug().Err(err).Msg("Failed to persist rejected thinking fingerprints for session")
 	}
 }
 
-// Thinking blocks of the request's messages, those already refused taken out. The fingerprints of those sent, and how many were taken
+// strip removes rejected (or all, if every is true) signed thinking blocks from messages.
 func strip(messages []map[string]any, refused map[string]bool, every bool) ([]string, int) {
 	var sent []string
 	removed := 0
@@ -129,17 +128,17 @@ func strip(messages []map[string]any, refused map[string]bool, every bool) ([]st
 	return sent, removed
 }
 
-// Whether a refusal is the API rejecting a replayed thinking signature
+// signatureRefused reports whether failure indicates the API rejected a replayed thinking signature.
 func signatureRefused(failure *provider.APIError) bool {
 	if failure == nil || failure.StatusCode != 400 {
 		return false
 	}
 	text := strings.ToLower(failure.Message + " " + fmt.Sprint(failure.Err))
 	return strings.Contains(text, "thinking_signature_invalid") || strings.Contains(text, "thinking") && anyIn(text, "signature",
-		"cannot be modified", "must remain as they were") || strings.Contains(text, "redacted_thinking") && strings.Contains(text, "invalid")
+		"cannot be modified", "must remain as they "+"were") || strings.Contains(text, "redacted_thinking") && strings.Contains(text, "invalid")
 }
 
-// anyIn reports whether the text holds any of the phrases.
+// anyIn reports whether text contains any of phrases.
 func anyIn(text string, phrases ...string) bool {
 	for _, phrase := range phrases {
 		if strings.Contains(text, phrase) {
@@ -149,13 +148,10 @@ func anyIn(text string, phrases ...string) bool {
 	return false
 }
 
-// fieldReplayedThinking is where a refusal of the thinking blocks a request replays is kept in Facts.Refused. Remedy drop: replayed turns
-// carry no thinking blocks.
+// fieldReplayedThinking is the refusal key for replayed thinking blocks in Facts.Refused.
 const fieldReplayedThinking = "messages.content.thinking"
 
-// readThinking reads the refusals of thinking only this wire knows the shape of: a thinking type the model does not take, which then asks
-// the other form of thinking, and the thinking blocks a request replays, which then go without them. A refusal of a signature is left to
-// the session's record of refused signatures.
+// readThinking translates thinking-related 400 errors into transport lessons.
 func readThinking(failure *provider.APIError, sent map[string]any, facts provider.Facts) []transport.Lesson {
 	text := strings.ToLower(failure.Message + " " + fmt.Sprint(failure.Err))
 	if failure.StatusCode != http.StatusBadRequest || signatureRefused(failure) || !anyIn(text, "not supported", "unsupported", "not allowed",
@@ -179,7 +175,7 @@ func readThinking(failure *provider.APIError, sent map[string]any, facts provide
 	return nil
 }
 
-// replaysThinking reports whether a replayed assistant turn of the body carries a thinking block.
+// replaysThinking reports whether any replayed assistant turn in body contains a thinking block.
 func replaysThinking(body map[string]any) bool {
 	messages, _ := body["messages"].([]any)
 	for _, m := range messages {

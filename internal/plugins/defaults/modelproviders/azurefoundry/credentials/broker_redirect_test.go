@@ -7,12 +7,10 @@ import (
 	"testing"
 )
 
-// TestPublicStaysOnItsAddress checks the public client requests for a user sign-in: the OpenID configuration read, the refresh token
-// grant and the authorization code grant each reach the first address with their credential, a redirect ends each request with the
-// redirect error, and the server on the other origin never gets a request
+// TestPublicStaysOnItsAddress verifies that public client OpenID discovery, refresh, and auth-code requests do not follow redirects.
 func TestPublicStaysOnItsAddress(t *testing.T) {
 	ctx := context.Background()
-	// signedIn returns a public client for the adfs tenant at home, with a refresh token kept for the account uid-a.utid-a
+	// signedIn returns a public client for the adfs tenant with a cached refresh token.
 	signedIn := func(env environment, home string) *public {
 		return &public{env: env, client: "client-a", instance: "127.0.0.1", tenant: "adfs", tokenEndpoint: home + "/adfs/oauth2/token",
 			accounts: map[string]cachedAccount{}, accessTokens: map[string]cachedToken{}, refreshTokens: map[string]cachedRefresh{
@@ -20,9 +18,9 @@ func TestPublicStaysOnItsAddress(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name string
-		// call sends the request through the public client in the environment
+		// call sends the request through the public client in env.
 		call func(env environment, home string) error
-		// kept reports whether the first address got the request with its credential
+		// kept reports whether the home server received the expected request and credential.
 		kept func(hop heard) bool
 	}{{
 		name: "OpenID configuration",
@@ -60,10 +58,10 @@ func TestPublicStaysOnItsAddress(t *testing.T) {
 			r := newRig(t, status, true)
 			err := c.call(trusting(t, r.home), r.home.URL)
 			if !refused(err, status) || !hidden(err, "/adfs", "refresh-a", "code-a", "verifier-a") {
-				t.Errorf("%s %d: the request ended with %v", c.name, status, err)
+				t.Errorf("%s %d: unexpected error: %v", c.name, status, err)
 			}
 			if hop := r.only(t, c.name); !c.kept(hop) {
-				t.Errorf("%s %d: the first server took %+v", c.name, status, hop)
+				t.Errorf("%s %d: unexpected request on home server: %+v", c.name, status, hop)
 			}
 		}
 	}

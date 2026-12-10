@@ -31,8 +31,7 @@ func (s *service) Mount(services *connect.Server) {
 	toolsv1connect.RegisterToolServiceHandler(services, s)
 }
 
-// The groups of the profile's tools, each as the one function that says how a group stands answers, and their tools under them by the names
-// a user reads
+// List returns the profile's tool groups, individual tools, search configuration, toolsets, and places.
 func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*toolsv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -53,7 +52,7 @@ func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*tool
 		}
 		response.Groups = append(response.Groups, message)
 	}
-	// Every tool, those of other profiles too, so a session of any profile can name the tools it calls
+	// Include tools from all profiles so any session can resolve called tool names.
 	groups := tools.Groups(defs)
 	rows := make([]row, len(defs))
 	for i, def := range defs {
@@ -62,9 +61,9 @@ func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*tool
 	slices.SortFunc(rows, func(a, b row) int {
 		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.label, b.label), cmp.Compare(a.def.Name, b.def.Name))
 	})
-	// The title and the line about each tool in the language of the request, by its structural name, otherwise by its English
+	// Localize tool titles and descriptions using the request language, falling back to English.
 	said := lang.Of(ctx)
-	// Why tool search finds each tool, and how it stands for a new session of the profile
+	// Compute tool-search visibility and token budget status for a new session.
 	assembly := s.tools.Catalog(cfg)
 	for _, r := range rows {
 		def := r.def
@@ -80,8 +79,7 @@ func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*tool
 	return response, nil
 }
 
-// Every toolset of the profile as the screen and the API list it, every place with what it gets and where each of its tools comes from,
-// and what is wrong with the toolsets
+// toolsets builds the toolset, place, and problem lists for the ListResponse.
 func toolsets(t *tools.Tools, cfg *config.Config) ([]*toolsv1.Set, []*toolsv1.Place, []string) {
 	sets := t.Sets(cfg)
 	var listed []*toolsv1.Set
@@ -93,8 +91,7 @@ func toolsets(t *tools.Tools, cfg *config.Config) ([]*toolsv1.Set, []*toolsv1.Pl
 	var places []*toolsv1.Place
 	for _, bundle := range t.Places() {
 		held := sets.Select(cfg, bundle.Surface, bundle)
-		// What its toolsets meet that holds itself or names nothing, then what is wrong with the place as the doctor and the check of the
-		// saved settings say it, which says each name of the place's own settings that is nothing with where it is written
+		// Keep toolset cycle/self-reference problems, and append place validation diagnostics.
 		problems := slices.DeleteFunc(slices.Clone(held.Problems), func(problem string) bool {
 			return strings.HasPrefix(problem, "No toolset or tool is called ")
 		})
@@ -113,7 +110,7 @@ func toolsets(t *tools.Tools, cfg *config.Config) ([]*toolsv1.Set, []*toolsv1.Pl
 	return listed, places, sets.Problems()
 }
 
-// Changes the tools of a place of the profile through the one function that does it
+// Arrange updates the tools configured for a profile's place.
 func (s *service) Arrange(ctx context.Context, request *toolsv1.ArrangeRequest) (*toolsv1.ArrangeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -127,7 +124,7 @@ func (s *service) Arrange(ctx context.Context, request *toolsv1.ArrangeRequest) 
 	return &toolsv1.ArrangeResponse{Said: said}, nil
 }
 
-// What tool search finds for each query among the tools of the profile it would find, as the agent's tool_search answers it
+// Search queries the profile's tool index for matching tools.
 func (s *service) Search(ctx context.Context, request *toolsv1.SearchRequest) (*toolsv1.SearchResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -140,7 +137,7 @@ func (s *service) Search(ctx context.Context, request *toolsv1.SearchRequest) (*
 		}
 	}
 	if len(queries) == 0 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Say what to search the tools for, such as github create issue.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify search queries, such as github create issue.")
 	}
 	found, total := s.tools.Find(cfg, queries, int(request.GetLimit()))
 	response := &toolsv1.SearchResponse{Total: int32(total)}
@@ -158,7 +155,7 @@ func (s *service) Search(ctx context.Context, request *toolsv1.SearchRequest) (*
 	return response, nil
 }
 
-// A tool as the listing sorts it: what it lacks to run, and its group's title and its label in lower case
+// row stores a tool definition with its availability error and lowercase sort keys.
 type row struct {
 	def          tools.Def
 	lacks        string

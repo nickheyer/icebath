@@ -22,18 +22,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A {dotted.field} of a template
+// templateField matches {dotted.field} placeholders in templates.
 var templateField = regexp.MustCompile(`\{([a-zA-Z0-9_.]+)\}`)
 
-// eventBudget and fieldBudget are the model's context budgets, in characters, for an event's JSON and for one object or list field in a
-// webhook prompt.
+// eventBudget and fieldBudget are the character limits for serialized event JSON and nested fields in webhook prompts.
 const (
 	eventBudget = 4000
 	fieldBudget = 2000
 )
 
-// dumped gives a value's JSON for the agent. JSON over the limit, the model's context budget for the value, is cut and ends with a marker
-// that says how many characters are shown.
+// dumped formats value as indented JSON, truncating beyond limit with a character-count marker.
 func dumped(value any, limit int) string {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -46,16 +44,15 @@ func dumped(value any, limit int) string {
 	return text
 }
 
-// The prompt of an event: the template filled in, or the event whole when the webhook has none
+// prompt renders the webhook prompt template, or formats the full payload if no template is set.
 func prompt(template string, payload any, event, hook string) string {
 	if strings.TrimSpace(template) == "" {
-		return fmt.Sprintf("The webhook %s took a %s event, which follows.\n\n```json\n%s\n```", hook, event, dumped(payload, eventBudget))
+		return fmt.Sprintf("Webhook %s received a %s event:\n\n```json\n%s\n```", hook, event, dumped(payload, eventBudget))
 	}
 	return fill(template, payload, event, "null")
 }
 
-// Template with {__raw__} as the payload's JSON, {event_type} as the event's type and every other {dotted.field} as that field of the
-// payload: an object or a list as JSON, nothing as none, and a field that is not there left as written
+// fill substitutes {__raw__}, {event_type}, and {dotted.field} placeholders from payload, leaving unknown fields intact.
 func fill(text string, payload any, event, none string) string {
 	return templateField.ReplaceAllStringFunc(text, func(match string) string {
 		key := match[1 : len(match)-1]
@@ -85,16 +82,15 @@ func fill(text string, payload any, event, none string) string {
 	})
 }
 
-// Whether a template still holds a field no event filled in
+// unfilled reports whether text still contains unresolved template placeholders.
 func unfilled(text string) bool {
 	return templateField.MatchString(text)
 }
 
-// A field that is not in the event
+// missing marks a field absent from the event.
 type missing struct{}
 
-// Value of a dotted field: payload, event, event_type and headers name those first, otherwise the payload's own fields. Missing when it is
-// not there
+// resolve looks up a dotted field in payload, event, event_type, or headers, returning missing if not found.
 func resolve(field string, payload any, event string, headers map[string]any) any {
 	var parts []string
 	for _, part := range strings.Split(strings.TrimSpace(field), ".") {
@@ -141,7 +137,7 @@ func digits(text string) bool {
 	return text != "" && strings.IndexFunc(text, func(r rune) bool { return !unicode.IsDigit(r) }) < 0
 }
 
-// A value with its numbers as float64, so 1 and 1.0 are the same
+// plain normalizes numeric types to float64 so 1 and 1.0 compare equal.
 func plain(value any) any {
 	switch v := value.(type) {
 	case json.Number:
@@ -171,7 +167,7 @@ func equal(a, b any) bool {
 	return reflect.DeepEqual(plain(a), plain(b))
 }
 
-// Text a filter compares, JSON for an object or a list, empty for a field that is not there
+// text converts a resolved value to a string for filter comparison.
 func text(value any) string {
 	switch v := value.(type) {
 	case missing:
@@ -185,7 +181,7 @@ func text(value any) string {
 	return fmt.Sprint(value)
 }
 
-// Whether the item is in the container: one of a list, a key of an object, a part of text
+// within reports whether item is present in a slice, map keys, or substring.
 func within(item, container any) bool {
 	switch c := container.(type) {
 	case []any:
@@ -204,8 +200,7 @@ func within(item, container any) bool {
 	return false
 }
 
-// Values of a file a filter names, its variables those of the profile's environment and from the profile's folder when relative: a JSON
-// list, the keys of a JSON object, otherwise each line
+// fileValues loads comparison values from a JSON array, JSON object keys, or non-empty lines in a file.
 func fileValues(cfg *config.Config, name any) []any {
 	path, ok := name.(string)
 	if !ok || strings.TrimSpace(path) == "" {
@@ -218,7 +213,7 @@ func fileValues(cfg *config.Config, name any) []any {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		log.Warn().Str("path", path).Err(err).Msg("A webhook filter could not read its file")
+		log.Warn().Str("path", path).Err(err).Msg("Webhook filter failed to read file")
 		return nil
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
@@ -247,11 +242,11 @@ func fileValues(cfg *config.Config, name any) []any {
 	return out
 }
 
-// Whether the event passes one filter: all, any and not first, then the operator of a field
+// matches evaluates a single filter rule against the event.
 func matches(cfg *config.Config, spec any, payload any, event string, headers map[string]any) bool {
 	object, ok := spec.(map[string]any)
 	if !ok {
-		log.Warn().Any("filter", spec).Msg("A webhook filter that is not an object was skipped")
+		log.Warn().Any("filter", spec).Msg("Skipped non-object webhook filter")
 		return false
 	}
 	for _, key := range []string{"all", "any"} {
@@ -316,17 +311,17 @@ func matches(cfg *config.Config, spec any, payload any, event string, headers ma
 			}
 			re, err := regexp.Compile(pattern)
 			if err != nil {
-				log.Warn().Str("pattern", pattern).Err(err).Msg("A webhook filter's pattern is not valid")
+				log.Warn().Str("pattern", pattern).Err(err).Msg("Invalid regex pattern in webhook filter")
 				return false
 			}
 			return re.MatchString(text(value))
 		}
 	}
-	log.Warn().Any("filter", spec).Msg("A webhook filter has no operator, so it never passes")
+	log.Warn().Any("filter", spec).Msg("Webhook filter has no operator and never matches")
 	return false
 }
 
-// Whether the event passes the webhook's filters: every one of a list, or the one filter of an object
+// passes evaluates a webhook's filter object or array of filter objects.
 func passes(cfg *config.Config, filters json.RawMessage, payload any, event string, headers map[string]any) bool {
 	if len(bytes.TrimSpace(filters)) == 0 {
 		return true
@@ -353,18 +348,18 @@ func passes(cfg *config.Config, filters json.RawMessage, payload any, event stri
 	return false
 }
 
-// What is wrong with filters as typed, nil when they read as a filter or a list of them
+// checkFilters validates that filters is empty, a filter object, or an array of filter objects.
 func checkFilters(filters string) error {
 	if strings.TrimSpace(filters) == "" {
 		return nil
 	}
 	var spec any
 	if err := json.Unmarshal([]byte(filters), &spec); err != nil {
-		return fmt.Errorf("The filters are not JSON: %v. Write one as {\"field\": \"action\", \"equals\": \"opened\"}.", err)
+		return fmt.Errorf("Filters must be valid JSON: %v. Example: {\"field\": \"action\", \"equals\": \"opened\"}.", err)
 	}
 	switch spec.(type) {
 	case map[string]any, []any:
 		return nil
 	}
-	return errors.New("The filters must be a filter, such as {\"field\": \"action\", \"equals\": \"opened\"}, or a list of them.")
+	return errors.New("Filters must be a filter object (for example, {\"field\": \"action\", \"equals\": \"opened\"}) or an array of filter objects.")
 }

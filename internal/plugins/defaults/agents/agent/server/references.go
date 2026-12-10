@@ -15,24 +15,19 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Hands the agent what expands the @ references of the messages people write, through which every message reaching a turn attaches what
-// its references name
+// Refers registers the @-reference expander for incoming user messages.
 func (a *Agent) Refers(host *references.References) {
 	a.references = host
 }
 
-// What the @ references the user wrote in the message attach, as the turn about to send it takes them: the text the model is sent, what
-// each reference attached or why it attached nothing, which the message keeps, the user told of each that failed. An error, the text as
-// written and the message not sent, when what they attach takes more of the model's window than the settings let a message take.
-// Notices, prompts of icebath's own, compactions and the tasks of subagents attach nothing. A command the user typed, such as /plan,
-// attaches what the words they typed after it name
+// refer expands @-references in user messages before sending, returning updated text, attachment records, or an error if oversized.
 func (a *Agent) refer(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, env *tools.Env, route provider.Route,
 	q queued) (string, []*sessionsv1.Attachment, error) {
 	if q.text == "" || q.notice || q.hidden || q.compact != nil || r.subagent() != nil {
 		return q.text, nil, nil
 	}
 	written := cmp.Or(q.display, q.text)
-	// What a chat put above its user's words, such as other members' messages or the message answered, is never theirs to attach with @
+	// Exclude chat gateway context headers when scanning for @-references.
 	if q.chat {
 		written = q.typed
 	}
@@ -43,8 +38,7 @@ func (a *Agent) refer(ctx context.Context, r *run, settings *config.Config, sess
 	return strings.TrimSpace(q.text + "\n\n" + added), attached, nil
 }
 
-// Has the guidance the user sends while the turn runs attach what its references name as the turn's own message did, until the function
-// given back is called as the turn ends
+// referSteers attaches @-reference expansion for mid-turn steers until the returned cleanup runs.
 func (a *Agent) referSteers(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, env *tools.Env,
 	route provider.Route) func() {
 	if r.subagent() != nil {
@@ -62,9 +56,7 @@ func (a *Agent) referSteers(ctx context.Context, r *run, settings *config.Config
 	}
 }
 
-// What the references of the words a user wrote attach, said for the model after their message, and what each attached for the message
-// to keep. The user told of each that attached nothing and of what was attached past the share of the window the settings warn at. An
-// error saying why when the message is not sent
+// attachReferences expands @-references in written, notifies the user of failures or size warnings, and returns attachment metadata.
 func (a *Agent) attachReferences(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, env *tools.Env,
 	route provider.Route, written string) (string, []*sessionsv1.Attachment, error) {
 	if a.references == nil || !a.references.Holds(settings, written) {

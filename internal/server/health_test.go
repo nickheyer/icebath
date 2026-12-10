@@ -12,7 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 )
 
-// What the test keeps going, as unwell as the test says it is
+// keeping is a test Keeper returning configured problems.
 type keeping struct {
 	problems []Problem
 }
@@ -21,10 +21,10 @@ func (*keeping) Mount(*connect.Server) {}
 
 func (k *keeping) Unwell(context.Context) []Problem { return k.problems }
 
-// The password of the server of the test
-const pass = "the password of the server of the test"
+// pass is the test server password.
+const pass = "test-server-password"
 
-// What the routes of health answer the request
+// probed sends an HTTP request to the health handler with optional basic auth.
 func probed(handler http.Handler, method, path, given string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, path, nil)
 	if given != "" {
@@ -35,16 +35,16 @@ func probed(handler http.Handler, method, path, given string) *httptest.Response
 	return answer
 }
 
-// The answer a stranger reads: the status code and the one word, plain, kept by nothing between, and nothing that asks for a password
+// stranger asserts an unauthenticated plain-text health response without auth challenge headers.
 func stranger(t *testing.T, answer *httptest.ResponseRecorder, status int, word string) {
 	t.Helper()
 	if answer.Code != status || answer.Body.String() != word || answer.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
 		answer.Header().Get("Cache-Control") != "no-store" || answer.Header().Get("WWW-Authenticate") != "" {
-		t.Fatalf("a stranger was answered %d %q with %v, want %d %q", answer.Code, answer.Body.String(), answer.Header(), status, word)
+		t.Fatalf("unauthenticated response = %d %q with %v, want %d %q", answer.Code, answer.Body.String(), answer.Header(), status, word)
 	}
 }
 
-// What whoever gives the password reads, decoded
+// whole decodes the authenticated JSON health response.
 type whole struct {
 	Status   string              `json:"status"`
 	Well     bool                `json:"well"`
@@ -57,11 +57,11 @@ type whole struct {
 func keyHolder(t *testing.T, answer *httptest.ResponseRecorder, status int) whole {
 	t.Helper()
 	if answer.Code != status || answer.Header().Get("Content-Type") != "application/json" || answer.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("the holder of the password was answered %d with %v, want %d", answer.Code, answer.Header(), status)
+		t.Fatalf("authenticated response = %d with %v, want %d", answer.Code, answer.Header(), status)
 	}
 	var read whole
 	if err := json.Unmarshal(answer.Body.Bytes(), &read); err != nil {
-		t.Fatalf("the answer %q does not read: %v", answer.Body.String(), err)
+		t.Fatalf("failed to decode JSON response %q: %v", answer.Body.String(), err)
 	}
 	return read
 }
@@ -72,15 +72,15 @@ func TestHealthTellsAStrangerAWordAndTheHolderOfThePasswordAll(t *testing.T) {
 	srv.Register(kept)
 	handler := srv.handler(pass)
 
-	// A server that does not serve is not well and not alive
+	// Unstarted server fails both readiness and liveness checks.
 	stranger(t, probed(handler, http.MethodGet, HealthPath, ""), http.StatusServiceUnavailable, "unwell\n")
 	stranger(t, probed(handler, http.MethodGet, LivePath, ""), http.StatusServiceUnavailable, "unwell\n")
 	if read := keyHolder(t, probed(handler, http.MethodGet, HealthPath, pass), http.StatusServiceUnavailable); read.Well ||
 		read.Serving || read.Address != "" || read.Since != "" || len(read.Problems) != 0 {
-		t.Fatalf("not serving, the holder of the password read %+v", read)
+		t.Fatalf("unstarted server returned %+v", read)
 	}
 
-	// Serving with nothing unwell
+	// Serving server with no problems.
 	since := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	srv.mu.Lock()
 	srv.at, srv.since = "127.0.0.1:7433", since
@@ -91,17 +91,17 @@ func TestHealthTellsAStrangerAWordAndTheHolderOfThePasswordAll(t *testing.T) {
 	stranger(t, probed(handler, http.MethodHead, LivePath, ""), http.StatusOK, "")
 	if read := keyHolder(t, probed(handler, http.MethodGet, HealthPath, pass), http.StatusOK); read.Status != "ok" || !read.Well ||
 		!read.Serving || read.Address != "127.0.0.1:7433" || read.Since != "2026-12-01T08:00:00Z" || read.Problems == nil || len(read.Problems) != 0 {
-		t.Fatalf("well, the holder of the password read %+v", read)
+		t.Fatalf("healthy server returned %+v", read)
 	}
 
-	// Serving with a service that is not well: unwell to the first route, alive to the second
-	kept.problems = []Problem{{Name: "chatapps", Title: "Chat apps", Why: "Telegram of default did not connect: the token was refused."}}
-	for _, given := range []string{"", "a wrong password"} {
+	// Failing subsystem makes /healthz fail while /livez remains ok.
+	kept.problems = []Problem{{Name: "chatapps", Title: "Chat apps", Why: "Default Telegram failed to connect: invalid token."}}
+	for _, given := range []string{"", "wrong-password"} {
 		answer := probed(handler, http.MethodGet, HealthPath, given)
 		stranger(t, answer, http.StatusServiceUnavailable, "unwell\n")
 		for _, secret := range []string{"chatapps", "Chat apps", "Telegram", "token", "127.0.0.1", "7433"} {
 			if strings.Contains(answer.Body.String()+strings.Join(answer.Header().Values("Content-Type"), ""), secret) {
-				t.Fatalf("a stranger read %q in %q", secret, answer.Body.String())
+				t.Fatalf("unauthenticated response leaked %q in %q", secret, answer.Body.String())
 			}
 		}
 		stranger(t, probed(handler, http.MethodHead, HealthPath, given), http.StatusServiceUnavailable, "")
@@ -110,26 +110,26 @@ func TestHealthTellsAStrangerAWordAndTheHolderOfThePasswordAll(t *testing.T) {
 	read := keyHolder(t, probed(handler, http.MethodGet, HealthPath, pass), http.StatusServiceUnavailable)
 	if read.Status != "unwell" || read.Well || !read.Serving || len(read.Problems) != 1 || read.Problems[0]["name"] != "chatapps" ||
 		read.Problems[0]["title"] != "Chat apps" || read.Problems[0]["why"] != kept.problems[0].Why {
-		t.Fatalf("unwell, the holder of the password read %+v", read)
+		t.Fatalf("unhealthy server returned %+v", read)
 	}
 	if answer := probed(handler, http.MethodHead, HealthPath, pass); answer.Code != http.StatusServiceUnavailable || answer.Body.Len() != 0 {
-		t.Fatalf("a HEAD of the holder of the password was answered %d %q", answer.Code, answer.Body.String())
+		t.Fatalf("authenticated HEAD response = %d %q", answer.Code, answer.Body.String())
 	}
 
-	// Asked with another method, the routes say which they take
+	// Unsupported methods return 405 with Allow header.
 	for _, path := range []string{HealthPath, LivePath} {
 		if answer := probed(handler, http.MethodPost, path, ""); answer.Code != http.StatusMethodNotAllowed || answer.Header().Get("Allow") != "GET, HEAD" {
-			t.Fatalf("a POST to %s was answered %d with %v", path, answer.Code, answer.Header())
+			t.Fatalf("POST %s returned %d with %v", path, answer.Code, answer.Header())
 		}
 	}
 
-	// The health of the server says the same
+	// Direct Server.Health call reflects the same state.
 	health := srv.Health(context.Background())
 	if health.Well() || health.At != "127.0.0.1:7433" || !health.Since.Equal(since) || len(health.Problems) != 1 {
-		t.Fatalf("the health of the server is %+v", health)
+		t.Fatalf("srv.Health() = %+v", health)
 	}
 	kept.problems = nil
 	if !srv.Health(context.Background()).Well() {
-		t.Fatal("the server is not well with nothing unwell")
+		t.Fatal("srv.Health().Well() = false with no problems")
 	}
 }

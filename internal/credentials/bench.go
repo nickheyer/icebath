@@ -14,9 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Kinds of a bench, kept beside it so a bench read again keeps the length the refusal earned: the provider named when the limit lifts, an
-// allowance is spent with no time given (the long bench), a throttle that names nothing (a short backoff growing with each repeat), or a
-// plan that lacks a model (a bench of that model alone)
+// Cooldown kinds persisted with an account cooldown entry: explicit reset window, exhausted quota without a reset time, transient backoff, or missing model entitlement.
 const (
 	CooldownWindow      = "window"
 	CooldownQuota       = "quota"
@@ -24,14 +22,12 @@ const (
 	CooldownEntitlement = "entitlement"
 )
 
-// How long a throttle that names no reset benches a key: 30 seconds, then 2 minutes, then 5 minutes for each repeat on it, and how long a
-// key stays quiet before its repeats count from the first again
+// Transient throttle backoff durations and the quiet period after which the strike counter resets.
 var transientBackoff = [3]time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute}
 
 const streakReset = 15 * time.Minute
 
-// The verdict the pool recovers by: the classifier's reason, otherwise the one the HTTP status or the failure kind implies for a failure no
-// classifier read
+// verdictOf returns the error's classifier reason, or infers one from its HTTP status code or error kind.
 func verdictOf(failure *provider.APIError) provider.Reason {
 	if failure.Reason != "" {
 		return failure.Reason
@@ -55,9 +51,7 @@ func verdictOf(failure *provider.APIError) provider.Reason {
 	return ""
 }
 
-// The kind of bench a refusal earns from its HTTP status, the verdict and when the refusal says its limit lifts, empty for a refusal that is
-// no limit, whose length the table of ttl gives. A throttle the provider says passes while the account's own windows stand open is
-// transient whatever else it states
+// benchKind classifies a failure into a cooldown kind, or returns "" if it is not a limit failure.
 func benchKind(code int, failure *provider.APIError, reason provider.Reason, resets time.Time) string {
 	switch {
 	case failure.WindowOpen:
@@ -65,7 +59,7 @@ func benchKind(code int, failure *provider.APIError, reason provider.Reason, res
 	case !resets.IsZero():
 		return CooldownWindow
 	case reason == provider.ReasonBilling && failure.Unverified:
-		// A billing verdict read from a body that a content filter also sends keeps its own short bench
+		// Unverified billing errors from ambiguous bodies get only a short cooldown.
 		return ""
 	case code == 402 || reason == provider.ReasonBilling:
 		return CooldownQuota
@@ -77,17 +71,16 @@ func benchKind(code int, failure *provider.APIError, reason provider.Reason, res
 	return CooldownTransient
 }
 
-// Words that name the output tokens the account's credit covers, as a credit-limited refusal states them: "can only afford 56272"
+// affordable matches credit-limit errors that state the remaining affordable output token count.
 var affordable = regexp.MustCompile(`(?i)can only afford\s+([0-9][0-9,]*)`)
 
-// How far below the output tokens the credit covers a lowered cap stays, and the fewest a lowered cap asks for
+// Token safety margin and minimum useful output cap when lowering max_tokens.
 const (
 	affordMargin = 64
 	affordFloor  = 512
 )
 
-// Affordable returns the output cap a credit-limited refusal leaves room for: the output tokens its words name the credit covering, kept
-// 64 below that. false when the words name none, or when that cap is under 512 tokens and too small for a useful reply
+// Affordable parses a credit-limit message and returns a lowered output token cap with margin, or false if below the minimum.
 func Affordable(message string) (int, bool) {
 	found := affordable.FindStringSubmatch(message)
 	if found == nil {
@@ -100,7 +93,7 @@ func Affordable(message string) (int, bool) {
 	return covered - affordMargin, true
 }
 
-// The count of a transient bench on the key: one more than the last, unless the key has been quiet for streakReset
+// strike increments the transient strike counter, resetting after streakReset of inactivity.
 func strike(status Status, now time.Time) int {
 	if status.Struck.IsZero() || now.Sub(status.Struck) > streakReset {
 		return 1
@@ -108,14 +101,13 @@ func strike(status Status, now time.Time) int {
 	return status.Strikes + 1
 }
 
-// How long the transient bench of the given count lasts, a count below one read as the first
+// transientWait returns the backoff duration for the given strike count.
 func transientWait(strikes int) time.Duration {
 	step := max(strikes, 1)
 	return transientBackoff[min(step, len(transientBackoff))-1]
 }
 
-// The kind of a bench of the key, the count of its transient benches and when it ends as the refusal states it: a transient bench counts
-// its repeat on the status given, and keeps a stated reset only when it ends before its own short bench
+// benching determines the cooldown kind, updated strike count, and reset time for a failure.
 func benching(prior Status, code int, failure *provider.APIError, reason provider.Reason, resets, now time.Time) (string, int, time.Time) {
 	kind := benchKind(code, failure, reason, resets)
 	if kind != CooldownTransient {
@@ -128,8 +120,7 @@ func benching(prior Status, code int, failure *provider.APIError, reason provide
 	return kind, strikes, resets
 }
 
-// Records the bench of the account on its status: the verdict and the kind, and for a transient bench its count. Gives when the bench ends
-// as the refusal states it
+// bench updates the status verdict, kind, and transient strike tracking, returning the reset time.
 func (s *Status) bench(code int, failure *provider.APIError, reason provider.Reason, resets, now time.Time) time.Time {
 	kind, strikes, resets := benching(*s, code, failure, reason, resets, now)
 	s.Verdict, s.Unverified, s.Kind = reason, reason == provider.ReasonBilling && failure.Unverified, kind
@@ -139,10 +130,7 @@ func (s *Status) bench(code int, failure *provider.APIError, reason provider.Rea
 	return resets
 }
 
-// How long a bench lasts when the provider didn't say when it ends, by the refusal, the kind of the bench and whether the account has
-// another to move to: an auth refusal is tried again soon, a throttle backs off by its count, a spent allowance or another refusal waits
-// an hour, and an account with nothing else to move to waits a minute unless it is out of credit. A billing verdict read from an ambiguous
-// body waits a minute too, unless the provider answered with HTTP status 402
+// ttl returns the cooldown duration when no reset time is given, shortening non-billing waits when sole is true.
 func ttl(s Status, sole bool) time.Duration {
 	if s.signInRefused() {
 		return ttlAuth
@@ -168,13 +156,12 @@ func ttl(s Status, sole bool) time.Duration {
 	return base
 }
 
-// Whether the bench is of a refused sign-in: HTTP status 401, or an auth verdict a stream gave with no status, which stands for one
+// signInRefused reports whether the status reflects an authentication refusal.
 func (s Status) signInRefused() bool {
 	return s.Code == 401 || s.Code == 0 && (s.Verdict == provider.ReasonAuth || s.Verdict == provider.ReasonAuthPermanent)
 }
 
-// Masked returns the text with every secret given masked, the longest first and each of at least eight characters, then with every
-// credential shape masked as a boundary that never keeps a raw secret masks them, whatever a profile's redaction setting says
+// Masked redacts known secrets and any credential-shaped tokens from text regardless of redaction settings.
 func Masked(text string, secrets ...string) string {
 	if strings.TrimSpace(text) == "" {
 		return text
@@ -182,8 +169,7 @@ func Masked(text string, secrets ...string) string {
 	return redact.Text("", redact.Known(text, secrets...), redact.Mode{Force: true})
 }
 
-// Secrets a refusal of the account may echo back: the key the refused request went out with, the credential's key and the secrets of its
-// headers, and every secret the account's settings hold
+// secrets collects all secrets associated with account and credential that might be echoed in an error.
 func secrets(account Account, credential Credential, used string) []string {
 	out := []string{used, credential.APIKey}
 	if plain, changed := ASCIIKey(credential.APIKey); changed {
@@ -195,8 +181,7 @@ func secrets(account Account, credential Credential, used string) []string {
 	return append(out, kept(account)...)
 }
 
-// Secrets the account's settings hold: its key, the value of the variable it reads its key from, and every secret field of its kind. For
-// the credential outside the accounts, the values of the variables its kind reads a key from
+// kept collects secret values stored in account config or linked environment variables.
 func kept(account Account) []string {
 	var out []string
 	if account.Name == "" {
@@ -221,11 +206,10 @@ func kept(account Account) []string {
 	return out
 }
 
-// Error code a refusal names in its body, such as invalid_grant or rate_limit_exceeded
+// codeField extracts an error code or type field from JSON-formatted error text.
 var codeField = regexp.MustCompile(`"(?:code|type|error)"\s*:\s*"([a-z_]+)"`)
 
-// The error code the refusal names, which tells a credential refused for good: the code its reply states, then the code, type or error
-// text of its error object, or of the body itself when it has none, then one its message carries. Empty when it names none
+// reasonOf extracts a normalized error code from failure's code, JSON body, or message text.
 func reasonOf(failure *provider.APIError) string {
 	if code := strings.TrimSpace(failure.Code); code != "" {
 		return strings.ToLower(code)
@@ -245,7 +229,7 @@ func reasonOf(failure *provider.APIError) string {
 	return ""
 }
 
-// When a refusal says its limit lifts, otherwise the fallback
+// resets returns the reset timestamp from failure, or fallback if none is stated.
 func resets(failure *provider.APIError, fallback time.Time) time.Time {
 	if failure.RetryAfter > 0 {
 		return time.Now().Add(failure.RetryAfter)
@@ -256,10 +240,7 @@ func resets(failure *provider.APIError, fallback time.Time) time.Time {
 	return fallback
 }
 
-// The ways a refusal's text says when its limit lifts, tried in order: a stated quota reset delay, an explicit retry after a number of
-// seconds, a resets_in_seconds field written into the text, a span to wait (resets, try again, retry or available again, in or after so many
-// days, hours, minutes, seconds and milliseconds, a unit never running into a letter), and a stated instant (resets, try again, retry or
-// available again, at or on an ISO time or a clock time)
+// Reset time patterns ordered from most specific (explicit delay fields) to general (duration phrases and timestamps).
 var (
 	quotaDelay    = regexp2.MustCompile(`quotaResetDelay[:\s"]+(\d+(?:\.\d+)?)(ms|s)`, regexp2.IgnoreCase)
 	retryAfter    = regexp2.MustCompile(`retry\s+(?:after\s+)?(\d+(?:\.\d+)?)\s*(?:sec|secs|seconds|s\b)`, regexp2.IgnoreCase)
@@ -275,9 +256,7 @@ var (
 		`|(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?:\s*\(?(utc|gmt|z)\)?)?)(?![\d:])`, regexp2.IgnoreCase)
 )
 
-// Delay returns the wait that a refusal's text gives before its limit lifts: the first way of saying it that the text holds, and of its
-// matches the first that names a wait, so a text that says "try again in a moment" and then "resets in 8 hours" gives the 8 hours. An
-// instant already past gives no wait at all. false when the text doesn't say
+// Delay parses a rate-limit wait duration from message, returning false if none is found.
 func Delay(message string) (time.Duration, bool) {
 	if message == "" {
 		return 0, false
@@ -308,7 +287,7 @@ func Delay(message string) (time.Duration, bool) {
 	return 0, false
 }
 
-// Seconds a span to wait names, in its days, hours, minutes, seconds and milliseconds. false for one with no number of a unit
+// spanOf converts matched day, hour, minute, second, and millisecond captures into seconds.
 func spanOf(m *regexp2.Match) (float64, bool) {
 	parts := [5]string{group(m, 1), group(m, 2), group(m, 3), group(m, 4), group(m, 5)}
 	if parts == [5]string{} {
@@ -317,9 +296,7 @@ func spanOf(m *regexp2.Match) (float64, bool) {
 	return number(parts[0])*86400 + number(parts[1])*3600 + number(parts[2])*60 + number(parts[3]) + number(parts[4])/1000, true
 }
 
-// Seconds until the instant a stated reset names. An ISO time with no zone is a local time, and one already past is no wait. A clock time
-// is its next occurrence, in UTC when the text says so and otherwise at this computer's present offset from UTC; one with neither minutes
-// nor am or pm is a bare number, such as "resets at 5 requests", and no time
+// instantOf computes seconds until a matched ISO timestamp or clock time.
 func instantOf(m *regexp2.Match) (float64, bool) {
 	now := time.Now()
 	if iso := group(m, 1); iso != "" {
@@ -359,8 +336,7 @@ func instantOf(m *regexp2.Match) (float64, bool) {
 	return when.Sub(local).Seconds(), true
 }
 
-// Instant an ISO time names: a date, T or a space, a two digit hour, minutes, optional seconds with any fraction, and an optional zone,
-// Z or an offset with or without its colon. One with no zone is a local time. false for one that names no valid time
+// isoInstant parses an ISO-8601 timestamp, treating naive timestamps as local time.
 func isoInstant(text string) (time.Time, bool) {
 	text = strings.ReplaceAll(strings.ToUpper(text), " ", "T")
 	_, clock, ok := strings.Cut(text, "T")
@@ -380,7 +356,7 @@ func isoInstant(text string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// Text of the numbered group of a match, empty when the group took no part in it
+// group returns the matched capture group text, or "" if unmatched.
 func group(m *regexp2.Match, i int) string {
 	if g := m.GroupByNumber(i); g != nil && len(g.Captures) > 0 {
 		return g.String()
@@ -388,7 +364,7 @@ func group(m *regexp2.Match, i int) string {
 	return ""
 }
 
-// Value of a number the patterns matched, its digits read in any script as Python reads a decimal digit
+// number parses a matched decimal number, normalizing Unicode decimal digits.
 func number(text string) float64 {
 	var b strings.Builder
 	for _, r := range text {
@@ -402,7 +378,7 @@ func number(text string) float64 {
 	return value
 }
 
-// Value of a decimal digit of any script: its place in the run of ten that Unicode keeps each script's digits in, from zero
+// digit returns the numeric value (0-9) of a Unicode decimal digit rune.
 func digit(r rune) int {
 	if r >= '0' && r <= '9' {
 		return int(r - '0')

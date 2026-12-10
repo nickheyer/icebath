@@ -41,16 +41,14 @@ func (d Dir) Read(name string) ([]byte, error) {
 const Formats = "tokenizer.json, tekken.json, tiktoken.model, a SentencePiece model (tokenizer.model, spiece.model, sentencepiece.bpe.model, " +
 	"spm.model or sentencepiece.model), vocab.json with merges.txt, or vocab.txt"
 
-// Files lists the snapshot files that Load reads, any of which may be absent. A snapshot download fetches them and the Python tokenizer
-// module that Wanted accepts.
+// Files lists all snapshot files read by Load (any may be absent). Snapshot downloads also fetch Python modules matched by Wanted.
 var Files = []string{"tokenizer.json", "tekken.json", "tiktoken.model", "tokenizer.model", "spiece.model", "sentencepiece.bpe.model",
 	"spm.model", "sentencepiece.model", "vocab.json", "merges.txt", "vocab.txt", "tokenizer_config.json", "special_tokens_map.json",
 	"added_tokens.json", "chat_template.jinja", "chat_template.json"}
 
 var sentencePieceFiles = []string{"tokenizer.model", "spiece.model", "sentencepiece.bpe.model", "spm.model", "sentencepiece.model"}
 
-// Wanted reports whether a repository's file belongs to its tokenizer snapshot: one of Files, or a Python tokenizer module at the
-// repository's top level, which states how text is cut before a tiktoken rank file's merges.
+// Wanted reports whether name is a tokenizer snapshot file or a top-level Python tokenizer module (tokenization*.py).
 func Wanted(name string) bool {
 	if slices.Contains(Files, name) {
 		return true
@@ -58,7 +56,7 @@ func Wanted(name string) bool {
 	return !strings.ContainsAny(name, `/\`) && strings.HasPrefix(name, "tokenization") && strings.HasSuffix(name, ".py")
 }
 
-// Readable reports whether a set of file names has a tokenizer file that Load reads.
+// Readable reports whether names includes a primary tokenizer file supported by Load.
 func Readable(names []string) bool {
 	has := func(name string) bool { return slices.Contains(names, name) }
 	for _, name := range append([]string{"tokenizer.json", "tekken.json", "tiktoken.model", "vocab.txt"}, sentencePieceFiles...) {
@@ -71,17 +69,17 @@ func Readable(names []string) bool {
 
 var roles = []string{"bos", "eos", "unk", "sep", "pad", "cls", "mask"}
 
-// Snapshot is a snapshot's tokenizer with its settings' chat templates and framing switches.
+// Snapshot bundles a loaded tokenizer with its chat templates and BOS/EOS framing flags.
 type Snapshot struct {
 	Tokenizer Tokenizer
-	// Templates maps a chat template's name to its source. The one under default renders a conversation when none is named.
+	// Templates maps template names to source text; "default" is used when no template name is specified.
 	Templates map[string]string
-	// AddBOS and AddEOS report that the settings ask for a start token before a sequence, and an end token after it.
+	// AddBOS and AddEOS indicate whether framing adds start and end tokens around sequences.
 	AddBOS, AddEOS bool
 }
 
-// The loaders' facts from tokenizer_config.json, special_tokens_map.json and added_tokens.json. Every switch is the settings' stated
-// value, and a pointer is nil when the settings do not state it.
+// settings stores configuration extracted from tokenizer_config.json, special_tokens_map.json, and added_tokens.json.
+// Pointer fields are nil when omitted from config.
 type settings struct {
 	role         map[string]string
 	unset        map[string]bool
@@ -97,12 +95,11 @@ type settings struct {
 	chineseChars bool
 	stripAccents *bool
 	templates    map[string]string
-	// module is the Python tokenizer module file from the settings' auto_map. It is empty when auto_map does not point to a file in the
-	// snapshot.
+	// module is the local Python tokenizer module path from auto_map, or "" if absent.
 	module string
 }
 
-// The text of a special token entry: a plain string or an object with its content
+// tokenContent extracts the text string from a string or AddedToken JSON entry.
 func tokenContent(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -115,7 +112,7 @@ func tokenContent(raw json.RawMessage) string {
 	return ""
 }
 
-// Chat templates of a tokenizer_config.json's chat_template: one template, or a list of named ones
+// templatesOf parses chat_template (either a single string or a named list) into into.
 func templatesOf(raw json.RawMessage, into map[string]string) {
 	if isNull(raw) {
 		return
@@ -136,8 +133,7 @@ func templatesOf(raw json.RawMessage, into map[string]string) {
 	}
 }
 
-// The Python module file in tokenizer_config.json's auto_map entry for the tokenizer, such as module.Class. An entry with a module in
-// another repository, written repository--module.Class, gives an empty name
+// moduleOf returns the local Python module filename from auto_map.AutoTokenizer, ignoring external repo--module references.
 func moduleOf(raw json.RawMessage) string {
 	if isNull(raw) {
 		return ""
@@ -227,7 +223,7 @@ func readSettings(src Source) (*settings, error) {
 		for key, token := range added {
 			id, err := strconv.Atoi(key)
 			if err != nil {
-				return nil, fmt.Errorf("tokenizers: %s has the invalid added token id %q", name, key)
+				return nil, fmt.Errorf("tokenizers: %s has invalid added token ID %q", name, key)
 			}
 			token.ID = id
 			cfg.added[id] = token
@@ -269,7 +265,7 @@ func readSettings(src Source) (*settings, error) {
 	return cfg, nil
 }
 
-// Whether the settings ask for lowercase text, the component's default when they do not say
+// lower returns the configured lowercase flag, or byDefault when unset.
 func (cfg *settings) lower(byDefault bool) bool {
 	if cfg.lowerCase != nil {
 		return *cfg.lowerCase
@@ -277,7 +273,7 @@ func (cfg *settings) lower(byDefault bool) bool {
 	return byDefault
 }
 
-// The added tokens the settings declare in id order, then the role and extra special tokens
+// declared returns all added tokens from settings in ID order, followed by role and extra special tokens.
 func (cfg *settings) declared() []AddedToken {
 	out := make([]AddedToken, 0, len(cfg.added)+len(roles)+len(cfg.extra))
 	for _, id := range slices.Sorted(maps.Keys(cfg.added)) {
@@ -294,7 +290,7 @@ func (cfg *settings) declared() []AddedToken {
 	return out
 }
 
-// The snapshot of a tokenizer with the settings' templates and start and end switches
+// snapshot wraps t with templates and BOS/EOS settings.
 func (cfg *settings) snapshot(t Tokenizer) *Snapshot {
 	s := &Snapshot{Tokenizer: t, Templates: cfg.templates}
 	if cfg.addBOS != nil {
@@ -306,8 +302,7 @@ func (cfg *settings) snapshot(t Tokenizer) *Snapshot {
 	return s
 }
 
-// Adds every declared token the pipeline lacks, under its vocabulary id or the next free one: transformers hands a config's
-// added_tokens_decoder to the tokenizer's add_tokens, which numbers what it adds from the next free id whatever index the config gave
+// declare adds tokens missing from the pipeline using their model IDs or sequential IDs starting at t.Size().
 func (t *Pipeline) declare(tokens []AddedToken) error {
 	var fresh []AddedToken
 	known := map[string]bool{}
@@ -331,8 +326,7 @@ func (t *Pipeline) declare(tokens []AddedToken) error {
 	return t.added.add(fresh, t.normalizer)
 }
 
-// Special ids before and after a sequence: the start token when the settings ask for it and the vocabulary has their stated start token,
-// and the end token likewise. A snapshot without either switch in its settings frames nothing
+// frame resolves BOS and EOS token IDs when add_bos_token or add_eos_token is enabled in settings.
 func (cfg *settings) frame(id func(string) (int, bool)) ([]int, []int, error) {
 	resolve := func(asked *bool, role string) []int {
 		content := cfg.role[role]
@@ -347,7 +341,7 @@ func (cfg *settings) frame(id func(string) (int, bool)) ([]int, []int, error) {
 	return resolve(cfg.addBOS, "bos"), resolve(cfg.addEOS, "eos"), nil
 }
 
-// The roles the settings name
+// roles returns non-empty special token mappings by role name.
 func (cfg *settings) roles() map[string]string {
 	out := map[string]string{}
 	for role, content := range cfg.role {
@@ -358,7 +352,7 @@ func (cfg *settings) roles() map[string]string {
 	return out
 }
 
-// Load reads a snapshot's tokenizer from the tokenizer file it ships.
+// Load reads a snapshot's tokenizer from the available tokenizer files in priority order.
 func Load(src Source) (*Snapshot, error) {
 	cfg, err := readSettings(src)
 	if err != nil {
@@ -393,7 +387,7 @@ func Load(src Source) (*Snapshot, error) {
 		case src.Has("vocab.txt"):
 			t, err = loadWordPiece(src, cfg)
 		default:
-			return nil, fmt.Errorf("tokenizers: the snapshot ships none of the tokenizer files icebath reads, which are %s", Formats)
+			return nil, fmt.Errorf("tokenizers: snapshot has none of the supported tokenizer files (%s)", Formats)
 		}
 	}
 	if err != nil {
@@ -402,7 +396,7 @@ func Load(src Source) (*Snapshot, error) {
 	return cfg.snapshot(t), nil
 }
 
-// The tokenizer.json pipeline with the tokens the settings declare added where the file lacks them
+// loadJSON loads tokenizer.json and merges declared tokens from settings.
 func loadJSON(src Source, cfg *settings) (*Pipeline, error) {
 	data, err := src.Read("tokenizer.json")
 	if err != nil {
@@ -416,7 +410,7 @@ func loadJSON(src Source, cfg *settings) (*Pipeline, error) {
 	return t, t.declare(cfg.declared())
 }
 
-// A pipeline assembled from components in tokenizer.json's layout, framed by the settings' switches
+// assemble builds a Pipeline from synthesized tokenizer.json parts and applies settings framing.
 func assemble(cfg *settings, vocab map[string]int, parts map[string]any) (*Pipeline, error) {
 	data, err := json.Marshal(parts)
 	if err != nil {
@@ -448,7 +442,7 @@ func assemble(cfg *settings, vocab map[string]int, parts map[string]any) (*Pipel
 
 type part = map[string]any
 
-// A vocab.txt file's WordPiece tokenizer, one token a line, with the BertNormalizer component's text cleaning set by the settings
+// loadWordPiece builds a WordPiece pipeline from vocab.txt and settings.
 func loadWordPiece(src Source, cfg *settings) (*Pipeline, error) {
 	data, err := src.Read("vocab.txt")
 	if err != nil {
@@ -458,7 +452,7 @@ func loadWordPiece(src Source, cfg *settings) (*Pipeline, error) {
 	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 		vocab[strings.TrimSuffix(line, "\r")] = i
 	}
-	// The WordPiece component's default unknown token is used when the settings do not state an unknown token
+	// Fall back to "[UNK]" when settings do not specify an unknown token.
 	unk := cfg.role["unk"]
 	if unk == "" {
 		unk = "[UNK]"
@@ -472,8 +466,7 @@ func loadWordPiece(src Source, cfg *settings) (*Pipeline, error) {
 	})
 }
 
-// A byte pair tokenizer from vocab.json and merges.txt, with the tokenizers library's layout for these files: byte level, unless the
-// merges mark word ends with </w>, which makes it the library's character level layout
+// loadMerges builds a byte-level or character-level BPE pipeline from vocab.json and merges.txt.
 func loadMerges(src Source, cfg *settings) (*Pipeline, error) {
 	data, err := src.Read("vocab.json")
 	if err != nil {
@@ -495,7 +488,7 @@ func loadMerges(src Source, cfg *settings) (*Pipeline, error) {
 		}
 		left, right, ok := strings.Cut(line, " ")
 		if !ok {
-			return nil, fmt.Errorf("tokenizers: merges.txt line %q is not two tokens", line)
+			return nil, fmt.Errorf("tokenizers: merges.txt line %q must contain two tokens", line)
 		}
 		wordEnds = wordEnds || strings.HasSuffix(right, "</w>")
 		merges = append(merges, [2]string{left, strings.TrimSpace(right)})
@@ -518,7 +511,7 @@ func loadMerges(src Source, cfg *settings) (*Pipeline, error) {
 		"model": model, "decoder": part{"type": "ByteLevel"}})
 }
 
-// Encodes with a SentencePiece model between the special tokens it cuts out of the text
+// pieceTokenizer encodes text using a SentencePiece model and an added-token matcher.
 type pieceTokenizer struct {
 	model   *sentencepiece.Processor
 	special *matcher
@@ -530,9 +523,7 @@ type pieceTokenizer struct {
 	role    map[string]string
 }
 
-// The text cleaning that the settings' remove_space, keep_accents and do_lower_case switches turn on before the model: spaces collapsed
-// and quote pairs joined where remove_space is on, accents dropped where keep_accents is off, case folded where do_lower_case is on. A
-// snapshot without any of the switches in its settings is not cleaned
+// pieceCleaner builds a pre-normalization function from remove_space, keep_accents, and do_lower_case settings, or nil if all are unset.
 func pieceCleaner(cfg *settings) func(string) string {
 	if cfg.removeSpace == nil && cfg.keepAccents == nil && cfg.lowerCase == nil {
 		return nil
@@ -660,8 +651,7 @@ func (t *pieceTokenizer) Size() int {
 
 func (t *pieceTokenizer) Roles() map[string]string { return t.role }
 
-// A snapshot's SentencePiece model, with the sentinel tokens from its settings' extra_ids after the model's pieces. A file under that
-// name in the tiktoken rank layout is read as ranks
+// loadSentencePiece loads a SentencePiece model (or falls back to tiktoken ranks if the file is rank-formatted).
 func loadSentencePiece(src Source, name string, cfg *settings) (Tokenizer, error) {
 	data, err := src.Read(name)
 	if err != nil {
@@ -712,8 +702,7 @@ func loadSentencePiece(src Source, name string, cfg *settings) (Tokenizer, error
 	return t, err
 }
 
-// Encodes with a snapshot's tiktoken rank file, cutting the text first where its Python definition bounds the characters in one encode
-// call, or the whitespace runs and other character runs
+// rankTokenizer encodes text with a tiktoken encoding, optionally chunking long character or whitespace runs.
 type rankTokenizer struct {
 	enc    *tiktoken.Encoding
 	chunk  int
@@ -723,10 +712,10 @@ type rankTokenizer struct {
 	role   map[string]string
 }
 
-// Whether a rune is whitespace as Python's str.isspace reads it
+// rankSpace reports whether r is whitespace according to Python's str.isspace.
 func rankSpace(r rune) bool { return unicode.IsSpace(r) || r >= 0x1C && r <= 0x1F }
 
-// Byte ranges of s holding no run of whitespace or of anything else longer than limit runes
+// boundRuns splits s into byte ranges so no whitespace or non-whitespace run exceeds limit runes.
 func boundRuns(s string, limit int) [][2]int {
 	var out [][2]int
 	run, start := 0, 0
@@ -788,7 +777,7 @@ func (t *rankTokenizer) Encode(s string, opts Options) (*Encoding, error) {
 	return out, nil
 }
 
-// Encodes one chunk run by run, where the definition bounds runs
+// encodeRuns encodes chunk in bounded whitespace/non-whitespace runs when t.run is positive.
 func (t *rankTokenizer) encodeRuns(chunk string, shift int, opts Options, add func([]int, [][2]int, int)) {
 	if t.run <= 0 {
 		ids, spans := t.enc.Spans(chunk, opts.Specials)
@@ -819,7 +808,7 @@ func (t *rankTokenizer) Decode(ids []int, skip bool) (string, error) {
 	return t.enc.Decode(ids), nil
 }
 
-// FromEncoding returns a tiktoken encoding's tokenizer, which puts nothing around a sequence.
+// FromEncoding wraps a tiktoken encoding as a Tokenizer without sequence framing.
 func FromEncoding(enc *tiktoken.Encoding) Tokenizer {
 	return &rankTokenizer{enc: enc, role: map[string]string{"eos": tiktoken.EndOfText}}
 }
@@ -829,9 +818,7 @@ func (t *rankTokenizer) Token(id int) (string, bool) { return t.enc.Token(id) }
 func (t *rankTokenizer) Size() int                   { return t.enc.Size() }
 func (t *rankTokenizer) Roles() map[string]string    { return t.role }
 
-// A snapshot's tiktoken rank file, cut by the split pattern in the snapshot's Python tokenizer module, with special tokens for the ids
-// that the module reserves after the ranks and for the settings' added ids. A snapshot without a pattern in its module is not read,
-// since the rank file does not state a pattern
+// loadRanks loads a tiktoken rank file using the split pattern and reserved token config from the Python tokenizer module.
 func loadRanks(src Source, name string, cfg *settings) (Tokenizer, error) {
 	data, err := src.Read(name)
 	if err != nil {

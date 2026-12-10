@@ -1,6 +1,6 @@
 package config
 
-// Kind of provider of the local models, and what a user calls it
+// Provider identifier and display title for local llama.cpp models.
 const (
 	Name  = "llamacpp"
 	Title = "llama.cpp"
@@ -12,33 +12,33 @@ const DefaultPort = 18434
 // ModelsFolder is the default models folder, relative to the settings folder.
 const ModelsFolder = "models"
 
-// Settings of llama.cpp, kept once for every profile, as the server and the models are
+// Global llama.cpp settings keys shared across all profiles.
 const (
 	Key = Name
-	// icebath starts the server by itself when a session uses a local model
+	// Enabled toggles automatic server startup when a session uses a local model.
 	Enabled = Key + ".enabled"
-	// Backend the server runs on: auto, or one by name
+	// Backend selects the llama.cpp execution backend ("auto" or a specific backend name).
 	Backend = Key + ".backend"
 	// ModelsDir is the models folder.
 	ModelsDir = Key + ".models_dir"
-	// Most models loaded at once
+	// ModelsMax limits the number of concurrently loaded models.
 	ModelsMax = Key + ".models_max"
-	// How long a loaded model stays loaded with nothing asking it, and the server with no model loaded
+	// IdleUnload and IdleStop configure inactivity timeouts for loaded models and the server.
 	IdleUnload = Key + ".idle_unload"
 	IdleStop   = Key + ".idle_stop"
 	// Port is the port the server starts at.
 	Port = Key + ".port"
-	// Context window every model is given, the policy's when 0
+	// Context overrides the default context window size when non-zero.
 	Context = Key + ".context"
-	// Bytes of the graphics' memory and of the computer's the models leave to other programs, the policy's margin when 0
+	// Reserve sets the memory (in bytes) reserved for other applications when non-zero.
 	Reserve = Key + ".reserve"
-	// What the models do while the computer runs on its battery
+	// OnBattery selects model loading behavior when running on battery power.
 	OnBattery = Key + ".on_battery"
-	// Ports of servers a user runs, looked for beside the usual ones
+	// DetectPorts lists extra local ports to scan for user-managed llama.cpp servers.
 	DetectPorts = Key + ".detect_ports"
 )
 
-// What the models do on battery: as on power, a lighter hold, or none loaded
+// Battery power mode values.
 const (
 	BatteryFull   = "full"
 	BatterySaving = "saving"

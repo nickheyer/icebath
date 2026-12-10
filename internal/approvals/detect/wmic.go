@@ -9,36 +9,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Deepest carrier script the wmic matcher walks into, which keeps its scan linear
+// Maximum carrier recursion depth for wmic shadowcopy detection.
 const maxWmicDepth = 3
 
 var (
-	// shadowcopy and then delete among the words after wmic
+	// Matches shadowcopy followed by delete in wmic arguments.
 	wmicDelete = regexp2.MustCompile(dialect(`\sshadowcopy\b.*\sdelete\b`), regexp2.IgnoreCase|regexp2.Singleline)
-	// Switches a carrier takes before its script: cmd /s /q /c, start /b, pwsh -NoProfile -ExecutionPolicy Bypass, doas -u x, ssh -i k -p 22.
-	// Only the options known to take a value take one, so powershell -NoProfile wmic ... keeps wmic as the script
+	// Carrier switches preceding a nested script (only known value-taking flags consume an argument).
 	carrierSwitches = regexp2.MustCompile(dialect(`(?:\s*+(?:/\w++(?::\S*+)?|-(?:ExecutionPolicy|ep|ex|WindowStyle|w|Version|v|WorkingDirectory|wd`+
 		`|ConfigurationName|config|SettingsFile|settings|OutputFormat|of|InputFormat|inp|if|u|p|i|o|l|J|F|a)`+
 		`\s++(?:"[^"\n]*+"|'[^'\n]*+'|[^\s;&|]++)|--?\w*+))*+`), regexp2.IgnoreCase)
-	// The quoted window title start takes before the program: start "title" prog
+	// Optional quoted window title before the program in start "title" prog.
 	startTitle = regexp2.MustCompile(dialect(`\s*+"[^"\\\n]*+"(?=\s*+["\w\\/])`), regexp2.None)
-	// The host word ssh takes after its options
+	// SSH destination host token following ssh options.
 	sshHost = regexp2.MustCompile(dialect(`^[^\s;&|]+`), regexp2.None)
-	// The -Command or -c a script may open with
+	// Leading -Command or -c flag before a script payload.
 	scriptSwitch = regexp2.MustCompile(dialect(`^-(?:Command|c)\b\s*`), regexp2.IgnoreCase)
-	// Commands that run the script they are given, which the wmic matcher reads too
+	// Carriers inspected recursively by wmicShadowDelete.
 	wmicCarriers = strs.Set("cmd", "pwsh", "powershell", "start", "call", "doas", "wsl", "xargs", "ssh")
 )
 
-// Whether the text runs wmic deleting volume shadow copies: a command word that is wmic (bare, a full path, behind sudo, env or nohup)
-// whose own command holds shadowcopy and then delete, in the text or in the script of a carrier (cmd /c, pwsh, powershell, start, call,
-// doas, wsl, xargs, ssh host), walked the same way. depth counts the carriers already entered, past maxWmicDepth none is entered
+// wmicShadowDelete reports whether text invokes wmic shadowcopy delete directly or through nested carrier scripts up to maxWmicDepth.
 func wmicShadowDelete(l shell.Lexer, text string, depth int) bool {
 	if !strings.Contains(pythonLowerName(text), "wmic") {
 		return false
 	}
 	for ws := range l.CommandWords(text) {
-		// The path is split before the word is read as the shell reads it, which drops the backslashes of C:\...\wmic
+		// Split path separators before Deobfuscate so Windows backslashes like C:\...\wmic are not dropped.
 		name := ws.Word
 		if i := strings.LastIndexAny(name, `\/`); i >= 0 {
 			name = name[i+1:]
@@ -60,9 +57,8 @@ func wmicShadowDelete(l shell.Lexer, text string, depth int) bool {
 	return false
 }
 
-// Readings of the script a carrier runs, from the words after its name: switches, a start title, the ssh host and a leading -Command
-// taken off. A script that opens with a quote is read twice, as the quote may open the whole script ("wmic shadowcopy delete") or only its
-// program word ("wmic" shadowcopy delete), and a normalized text that dropped its \" pairs may lack the closing quote
+// carrierScripts extracts candidate script payloads from a carrier's trailing arguments,
+// returning both quoted and unquoted forms when a leading quote may wrap either the whole script or just the binary.
 func carrierScripts(name, rest string) []string {
 	rest = cutFirst(carrierSwitches, rest)
 	if name == "start" {

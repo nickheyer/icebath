@@ -10,27 +10,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What the container image of icebath says of itself in its provenance marker, written when the image is built
+// Provenance describes metadata from the container image's provenance marker written at build time.
 type Provenance struct {
 	Schema int `json:"schema"`
-	// Image it was published as, such as ghcr.io/nickheyer/icebath
+	// Published image reference, such as ghcr.io/nickheyer/icebath.
 	Image string `json:"image"`
-	// Version and commit of the program it was built with, the version without its v. Empty when the build named none
+	// Binary version (without leading v) and commit hash, or empty if unspecified.
 	Version  string `json:"version"`
 	Revision string `json:"revision"`
-	// Program that runs its containers as the image was built for, docker unless the marker names another
+	// Default container engine for this image (docker unless overridden).
 	Manager string `json:"manager"`
-	// The program of icebath the image carries, which the marker describes and no other. Empty in a marker that names none
+	// Path to the icebath binary inside the image described by this marker, or empty to match any.
 	Program string `json:"program"`
 }
 
-// File the container image of icebath carries, naming the image it is. One that does not parse still marks an image
+// Path to the container image provenance marker file. Even an unparseable file indicates an image.
 const provenance = "/etc/icebath/image-provenance.json"
 
-// Image of icebath that is published, named in the words of an image whose marker names none
+// Default published image reference when a marker omits Image.
 const publishedImage = "ghcr.io/nickheyer/icebath"
 
-// Provenance marker of the container image this process runs in: whether there is one, and why the one there does not read
+// Marker reads the container image provenance file, returning whether it exists and any parse error.
 func Marker() (Provenance, bool, error) {
 	data, err := os.ReadFile(provenance)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -48,7 +48,7 @@ func Marker() (Provenance, bool, error) {
 	return p, true, nil
 }
 
-// Whether the marker describes the program at the path: the program it names, links followed, or any program for a marker that names none
+// Describes reports whether this provenance marker applies to the binary at exe.
 func (p Provenance) Describes(exe string) bool {
 	if p.Program == "" {
 		return true
@@ -56,8 +56,7 @@ func (p Provenance) Describes(exe string) bool {
 	return exe != "" && fsx.Resolved(p.Program) == fsx.Resolved(exe)
 }
 
-// Tag of the image a pull of a newer one of the same kind names: latest for a release, main for a build of main, the channel for a build of
-// another channel
+// Tag returns the container image tag for updates (latest for releases, or the prerelease channel name).
 func (p Provenance) Tag() string {
 	_, pre, ok := strings.Cut(p.Version, "-")
 	if !ok || !Valid(p.Version) {
@@ -70,13 +69,12 @@ func (p Provenance) Tag() string {
 	return channel
 }
 
-// Whether this process runs inside a container, as Docker and Podman mark one
+// Contained reports whether the current process is running inside a Docker or Podman container.
 func Contained() bool {
 	return fsx.Lexists("/.dockerenv") || fsx.Lexists("/run/.containerenv")
 }
 
-// Program that runs the containers of the image: Podman where it marked the container, otherwise the program the marker names, otherwise
-// docker
+// imageEngine returns the container runtime CLI name (podman, marker.Manager, or docker).
 func imageEngine() string {
 	if fsx.Lexists("/run/.containerenv") {
 		return "podman"

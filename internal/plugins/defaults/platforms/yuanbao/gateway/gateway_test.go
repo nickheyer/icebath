@@ -24,8 +24,7 @@ import (
 	yuanbaoconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/config"
 )
 
-// A Yuanbao of the test's own: it signs the bot in, binds its socket, answers what the bot asks over it, keeps what the bot sends,
-// tells of what the test queues, and stands in for the file store
+// fake is a test Yuanbao HTTP and WebSocket server that handles auth, uploads, group queries, and pushed messages.
 type fake struct {
 	url string
 
@@ -176,7 +175,7 @@ func served(t *testing.T) (*fake, map[string]any) {
 		yuanbaoconfig.SocketURL: "ws" + strings.TrimPrefix(server.URL, "http") + "/socket"}
 }
 
-// What Yuanbao tells of a message, in its binary form
+// told encodes a binary Yuanbao incoming message push frame for tests.
 func told(command, from, nick, groupCode, groupName, id, custom, owner string, body ...element) []byte {
 	out := message{}.text(1, command).text(2, from).text(4, nick).text(6, groupCode).text(7, groupName).text(12, id)
 	for _, part := range body {
@@ -202,7 +201,7 @@ func TestYuanbao(t *testing.T) {
 	t.Cleanup(func() { conn.Close() })
 	b := conn.(*bot)
 	if who := b.Identity(); who.ID != "BOT" || !who.Bot {
-		t.Errorf("the bot says it is %+v", who)
+		t.Errorf("Identity() = %+v", who)
 	}
 	api.mu.Lock()
 	bind := api.bound[0]
@@ -210,11 +209,10 @@ func TestYuanbao(t *testing.T) {
 	auth, _ := parse(bind.bytes(2))
 	device, _ := parse(bind.bytes(3))
 	if bind.text(1) != "ybBot" || auth.text(1) != "BOT" || auth.text(2) != "bot" || auth.text(3) != "TOKEN" || device.text(10) != instance {
-		t.Errorf("the bot bound its socket as %v, %v, %v", bind, auth, device)
+		t.Errorf("bind payload = %v, %v, %v", bind, auth, device)
 	}
 
-	// A message in a group arrives in parts, which are one message: the name that calls the bot goes, the picture comes as a file, and
-	// what it answers comes with it
+	// Group message arrives across two frames and merges into one message with quote context and image attachment.
 	api.pushes <- told("Group.CallbackAfterSendMsg", "U-ADA", "Ada", "G1", "The loft", "m1",
 		`{"quote":{"id":"m0","desc":"earlier words","sender_id":"BOT","sender_nickname":"Ice"}}`, "U-ADA",
 		custom(map[string]any{"elem_type": mention, "text": "@Ice", "user_id": "BOT"}), element{Type: textPart, Content: content{Text: "／status look at"}},
@@ -226,27 +224,26 @@ func TestYuanbao(t *testing.T) {
 	if got.ID != "m1" || got.Chat.ID != "group:G1" || got.Chat.Kind != gateway.Group || got.Chat.Title != "The loft" || got.From.ID != "U-ADA" ||
 		got.From.Name != "Ada" || len(got.From.Roles) != 1 || got.From.Roles[0] != "owner" || !got.Mentioned ||
 		got.Text != "/status look at @Bob \n [emoji: 狗头]" {
-		t.Errorf("the group's message came as %+v, text %q", got, got.Text)
+		t.Errorf("group message = %+v, text %q", got, got.Text)
 	}
 	if got.Reply == nil || got.Reply.ID != "m0" || got.Reply.Text != "earlier words" || !got.Reply.Own {
-		t.Errorf("what the message answers came as %+v", got.Reply)
+		t.Errorf("reply = %+v", got.Reply)
 	}
 	if len(got.Files) != 1 || got.Files[0].Kind != gateway.Image {
-		t.Fatalf("the message's files came as %+v", got.Files)
+		t.Fatalf("message files = %+v", got.Files)
 	}
 	body, err := b.Fetch(context.Background(), got.Files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "bytes of RES1" {
-		t.Errorf("the picture's bytes came as %q", data)
+		t.Errorf("fetched image = %q", data)
 	}
 	if acks := api.frames("inbound_message_push"); len(acks) < 2 {
-		t.Errorf("Yuanbao was told of %d of the 2 things it sent", len(acks))
+		t.Errorf("ack count = %d, want at least 2", len(acks))
 	}
 
-	// A message to the bot alone, in the JSON some of Yuanbao's services send, with a chat record passed on. And a line that only
-	// stands for a picture is no message
+	// Direct message in JSON push format with forwarded chat log; ignore placeholder-only and self messages.
 	record1 := message{}.number(1, 1).nested(5, message{}.text(1, "Cy").text(3, "plain words").nested(4, message{}.number(1, 1).text(2, "first line")).
 		nested(4, message{}.number(1, 2).nested(3, message{}.text(1, "file").text(2, api.url+"/api/resource/v1/download?resourceId=RES2").text(4, "plan.pdf").number(5, 7))))
 	passed, _ := json.Marshal(map[string]any{"elem_type": record, "text": "[chat record]"})
@@ -255,25 +252,25 @@ func TestYuanbao(t *testing.T) {
 		base64.StdEncoding.EncodeToString(record1) + `"}}}]}`)
 	direct := heard.Next(t)
 	if direct.ID != "m2" || direct.Chat.ID != "U-CY" || direct.Chat.Kind != gateway.Direct || direct.From.Name != "Cy" || !direct.Mentioned ||
-		direct.Text != "see this [The user forwarded these messages from another chat]\nCy: first line  [document: plan.pdf]" {
-		t.Errorf("the direct message came as %+v, text %q", direct, direct.Text)
+		direct.Text != "see this [Forwarded messages from another chat]\nCy: first line  [document: plan.pdf]" {
+		t.Errorf("direct message = %+v, text %q", direct, direct.Text)
 	}
 	if len(direct.Files) != 1 || direct.Files[0].Name != "plan.pdf" || direct.Files[0].Size != 7 {
-		t.Errorf("the passed-on file came as %+v", direct.Files)
+		t.Errorf("forwarded files = %+v", direct.Files)
 	}
 	api.pushes <- told("C2C.CallbackAfterSendMsg", "U-CY", "Cy", "", "", "m3", "", "", element{Type: textPart, Content: content{Text: "[图片]"}})
 	api.pushes <- told("C2C.CallbackAfterSendMsg", "BOT", "Ice", "", "", "m4", "", "", element{Type: textPart, Content: content{Text: "my own words"}})
-	// Messages people took back are told as such, in a group by a list and to the bot alone by the message itself
+	// Message recall callbacks withdraw messages in group and direct chats.
 	api.pushes <- message{}.text(1, "Group.CallbackAfterRecallMsg").text(2, "U-ADA").text(6, "G1").nested(17, message{}.number(1, 77).text(2, "m1")).
 		nested(17, message{}.number(1, 78))
 	api.pushes <- told("C2C.CallbackAfterMsgWithDraw", "U-CY", "Cy", "", "", "m2", "", "")
 	for _, want := range [][2]string{{"group:G1", "m1"}, {"group:G1", "78"}, {"U-CY", "m2"}} {
 		if gone := heard.Next(t); !gone.Withdrawn || gone.Chat.ID != want[0] || gone.ID != want[1] {
-			t.Errorf("a message taken back came as %+v, wanted %v", gone, want)
+			t.Errorf("recalled message = %+v, want %v", gone, want)
 		}
 	}
 
-	// Text to a group calls the members it names, and goes as an answer to the message named
+	// Outgoing group message resolves member mentions and reply ID.
 	ctx := context.Background()
 	if err := b.Typing(ctx, got.Chat); err != nil {
 		t.Fatal(err)
@@ -289,9 +286,9 @@ func TestYuanbao(t *testing.T) {
 	}
 	if group.text(2) != "G1" || group.text(3) != "BOT" || group.text(7) != "m1" || strings.Join(parts, "|") != `TIMTextElem=hello|`+
 		`TIMCustomElem={"elem_type":1002,"text":"@Bob","user_id":"U-BOB"}|TIMTextElem=and @nobody, see|TIMCustomElem={"elem_type":1002,"text":"@Ada","user_id":"U-ADA"}` {
-		t.Errorf("the group's message went as %v with parts %q", group, parts)
+		t.Errorf("group message = %v, parts = %q", group, parts)
 	}
-	// The word that the answer is done goes without an answer of Yuanbao's, so it may still be on its way
+	// Send writes the final heartbeat asynchronously without waiting for a response.
 	var beats []fields
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if beats = api.frames("send_group_heartbeat"); len(beats) >= 2 {
@@ -299,11 +296,10 @@ func TestYuanbao(t *testing.T) {
 		}
 	}
 	if len(beats) != 2 || beats[0].number(5) != writing || beats[1].number(5) != written || beats[0].text(3) != "G1" {
-		t.Errorf("Yuanbao was told how the answer stands as %v", beats)
+		t.Errorf("heartbeats = %v", beats)
 	}
 
-	// A picture is kept in Yuanbao's store under a signature of the key handed out, and shown with its size. A file goes as one to
-	// download, and a sticker by its name
+	// Images upload to COS with dimensions, documents upload as files, and built-in stickers resolve by name.
 	dir := t.TempDir()
 	shot := filepath.Join(dir, "shot.png")
 	var encoded bytes.Buffer
@@ -317,21 +313,21 @@ func TestYuanbao(t *testing.T) {
 	}
 	sent := api.frames("send_c2c_message")
 	if len(sent) != 3 || sent[0].text(2) != "U-CY" {
-		t.Fatalf("the files went as %v", sent)
+		t.Fatalf("sent files = %v", sent)
 	}
 	shown := sent[0].each(5)
 	image, caption := decodeElement(shown[0]), decodeElement(shown[1])
 	if image.Type != imagePart || image.Content.Format != 3 || len(image.Content.Images) != 1 || image.Content.Images[0].Width != 40 ||
 		image.Content.Images[0].Height != 30 || image.Content.Images[0].URL != "https://cdn.example.com/shot.png" || caption.Content.Text != "the shot" {
-		t.Errorf("the picture went as %+v with %+v", image, caption)
+		t.Errorf("sent image = %+v with caption %+v", image, caption)
 	}
 	if file := decodeElement(sent[1].each(5)[0]); file.Type != filePart || file.Content.Name != "notes.txt" || file.Content.Size != 5 ||
 		file.Content.UUID != "4c3712efb78a5f3b5738668a8043caf7" || file.Content.URL != "https://cdn.example.com/notes.txt" {
-		t.Errorf("the file went as %+v", file)
+		t.Errorf("sent document = %+v", file)
 	}
 	if face := decodeElement(sent[2].each(5)[0]); face.Type != facePart || !strings.Contains(face.Content.Data, `"name":"狗头"`) ||
 		!strings.Contains(face.Content.Data, `"sticker_id":"225"`) {
-		t.Errorf("the sticker went as %+v", face)
+		t.Errorf("sent sticker = %+v", face)
 	}
 	api.mu.Lock()
 	stored := append([]string{}, api.stored...)
@@ -339,15 +335,15 @@ func TestYuanbao(t *testing.T) {
 	if len(stored) != 2 || !strings.HasPrefix(stored[0], "PUT /cos/bucket/bot/up%20load/shot.png image/png SESSION q-sign-algorithm=sha1&q-ak=AKID&q-sign-time=1700000000;") ||
 		!strings.Contains(stored[0], "&q-header-list=content-type;host;x-cos-security-token&q-url-param-list=&q-signature=") ||
 		!strings.HasSuffix(stored[1], " seeds") {
-		t.Errorf("the files were stored as %q", stored)
+		t.Errorf("stored COS uploads = %q", stored)
 	}
 	if _, err := b.Send(ctx, direct.Chat, gateway.Outgoing{Files: []gateway.File{{Kind: gateway.Sticker, ID: "no such sticker at all"}}}); err == nil {
-		t.Error("a sticker Yuanbao has none of was sent")
+		t.Error("Send accepted unknown sticker")
 	}
 	if chat, err := b.Describe(ctx, "group:G1"); err != nil || chat.Title != "The loft" || chat.Kind != gateway.Group {
 		t.Errorf("Describe = %+v, %v", chat, err)
 	}
-	// What the agent's tools ask of the bot: what a group is, who is in it, and a message to one of them alone that names the group
+	// Group queries, member lists, and scoped direct messages used by tools.
 	if info, err := b.Group(ctx, "G1"); err != nil || info != (Group{Name: "The loft", Owner: "U-ADA", OwnedBy: "Ada", Members: 3}) {
 		t.Errorf("Group = %+v, %v", info, err)
 	}
@@ -360,20 +356,20 @@ func TestYuanbao(t *testing.T) {
 		t.Fatal(err)
 	}
 	if alone := api.frames("send_c2c_message"); len(alone) != before+1 || alone[before].text(2) != "U-BOB" || alone[before].text(6) != "G1" {
-		t.Errorf("the message to a member alone went as %v", alone[before:])
+		t.Errorf("scoped DM = %v", alone[before:])
 	}
-	// What Yuanbao refuses is given up rather than tried again
+	// Application-level refusals return *gateway.Refusal without retries.
 	api.mu.Lock()
 	api.refuse = true
 	api.mu.Unlock()
 	if _, err := b.Send(ctx, direct.Chat, gateway.Outgoing{Text: "anyone?"}); err == nil {
-		t.Error("a message Yuanbao refused was sent")
+		t.Error("Send succeeded despite refusal")
 	} else if _, refused := err.(*gateway.Refusal); !refused || !strings.Contains(err.Error(), "the bot is muted") {
-		t.Errorf("a refused message gave %v", err)
+		t.Errorf("refused Send err = %v", err)
 	}
 	select {
 	case stray := <-heard.Messages:
-		t.Errorf("a message nobody wrote came: %+v", stray)
+		t.Errorf("unexpected message received: %+v", stray)
 	default:
 	}
 }
@@ -390,25 +386,25 @@ func TestYuanbaoSecretRefused(t *testing.T) {
 	platform := gatewaytest.Platform(t, Register)
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "signature mismatch") {
-		t.Errorf("a secret Yuanbao does not take gave %v", err)
+		t.Errorf("invalid secret err = %v", err)
 	}
 }
 
 func TestYuanbaoSignature(t *testing.T) {
-	// What signs an upload, against the same signature worked out apart from this code
+	// Verify Tencent COS signature against a known reference vector.
 	got := storeSignature("put", "/bot/up%20load/shot.png", [][2]string{{"Content-Type", "image/png"}, {"Host", "store.example.com:8443"},
 		{"x-cos-security-token", "SESSION token/1"}}, "AKID", "SKEY", 1557989151, 7200)
 	if want := "q-sign-algorithm=sha1&q-ak=AKID&q-sign-time=1557989151;1557996351&q-key-time=1557989151;1557996351&" +
 		"q-header-list=content-type;host;x-cos-security-token&q-url-param-list=&q-signature=8af21ebec7930df0d64cee0d53c62176e4ffc465"; got != want {
-		t.Errorf("the signature reads %q, wanted %q", got, want)
+		t.Errorf("storeSignature = %q, want %q", got, want)
 	}
 	if escaped("bot/up load/图.png") != "bot/up%20load/%E5%9B%BE.png" {
-		t.Errorf("the path reads %q", escaped("bot/up load/图.png"))
+		t.Errorf("escaped = %q", escaped("bot/up load/图.png"))
 	}
 	if stamp(time.Unix(1700000000, 0)) != "2023-11-15T06:13:20+08:00" {
-		t.Errorf("the time reads %q", stamp(time.Unix(1700000000, 0)))
+		t.Errorf("stamp = %q", stamp(time.Unix(1700000000, 0)))
 	}
 	if got := signature("n", "t", "a", "s"); got != "15766df7b72efba75a451098ee0b43c06fa0247e2d7ab5b83e3ebc99c86dbf0b" {
-		t.Errorf("the sign-in signature reads %q", got)
+		t.Errorf("signature = %q", got)
 	}
 }

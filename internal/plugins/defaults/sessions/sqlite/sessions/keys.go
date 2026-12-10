@@ -1,18 +1,15 @@
 package sessions
 
-// deferredPrefix, replacementPrefix, closePrefix and adoptedPrefix begin the state_meta keys for the runtime authority records, and
-// listRevisionKey is the state_meta key for the session list counter. Each record is read by its exact key only. No prefix has a
-// character that LIKE or GLOB reads as a wildcard, so a pattern made from a prefix and one wildcard matches exactly the keys that start
-// with that prefix
+// Key prefixes and fixed keys used in state_meta. Prefixes contain no LIKE or GLOB wildcard characters so prefix queries match exactly.
 const (
-	// A model or reasoning pick that waits for the end of the session's turn, after the prefix and the session id
+	// Pending model or reasoning pick awaiting turn end, keyed as deferredPrefix + sessionID.
 	deferredPrefix = "deferred-pick:"
-	// The input a replacement retired, after the prefix and the fingerprint of the replacing input's sender, session and request id
+	// Retired replacement input record, keyed as replacementPrefix + principal/session/request fingerprint.
 	replacementPrefix = "replacement:"
-	// A session close that a client window requested and that has not run, after the prefix and the session id
+	// Pending viewer-initiated session close request, keyed as closePrefix + sessionID.
 	closePrefix = "viewer-close:"
-	// The binding for an adopted session that an import, adoption or restore made without a receipt, after the prefix and the session id
+	// Adoption binding for an imported or adopted session without a receipt, keyed as adoptedPrefix + sessionID.
 	adoptedPrefix = "adopted:"
-	// Count of the changes to the fields that a session list shows, which a list compares to tell whether it is current
+	// Monotonic counter incremented whenever listed session fields change.
 	listRevisionKey = "sessions_list_revision"
 )

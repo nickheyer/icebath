@@ -16,20 +16,19 @@ type checks struct {
 	backup *backup.Backup
 }
 
-// What makes the backups unsafe: archives, snapshots or the key that signs them that others can read or change
+// Register registers backup permission and storage security checks.
 func Register(host *security.Security, bk *backup.Backup) {
 	host.Register(checks{backup: bk})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "backup.readable", Title: "Who can open the backups", Global: true, Run: c.readable},
-		{Name: "backup.keys", Title: "Where archives with keys are kept", Global: true, Run: c.keys},
+		{Name: "backup.readable", Title: "Backup permissions", Global: true, Run: c.readable},
+		{Name: "backup.keys", Title: "Backup key storage", Global: true, Run: c.keys},
 	}
 }
 
-// Whether archives that hold keys and passwords lie in a git repository, where one could be committed and pushed with them, or in a
-// folder others can put files into, so they could leave an archive for a restore
+// keys checks whether the archive directory is inside a git repository or writable by other users.
 func (c checks) keys(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	archives, err := c.backup.Archives()
 	if err != nil {
@@ -45,10 +44,9 @@ func (c checks) keys(_ context.Context, cfg *config.Config) ([]security.Finding,
 	var out []security.Finding
 	if repo := repository(folder); repo != "" && (keyed > 0 || cfg.GetBool(backupconfig.Secrets)) {
 		out = append(out, security.Finding{Key: "repository", Severity: security.High,
-			Title: "Archives with keys are kept in a git repository",
-			About: fmt.Sprintf("%s is inside the repository at %s, where an archive containing every profile's keys could be committed and "+
-				"pushed with the rest.", folder, repo),
-			Fix: "Set Folder under Backups in /settings to a folder outside the repository, or turn off Keys and passwords there."})
+			Title: "Backup archives with secrets are inside a git repository",
+			About: fmt.Sprintf("%s is inside the git repository at %s, so archives containing profile secrets could be committed and pushed.", folder, repo),
+			Fix:   "Set Folder under Backups in /settings to a directory outside the repository, or disable Keys and passwords."})
 	}
 	above, err := security.Replaceable(folder)
 	if err != nil {
@@ -56,15 +54,14 @@ func (c checks) keys(_ context.Context, cfg *config.Config) ([]security.Finding,
 	}
 	if above != "" {
 		out = append(out, security.Finding{Key: "replaceable", Severity: security.Medium,
-			Title: "Others can put files where the archives are kept",
-			About: fmt.Sprintf("Others can modify %s, so they could replace the archive folder with their own. A restore "+
-				"asks before it uses an archive signed by another key, so check the signer before you restore.", above),
-			Fix: "Set Folder under Backups in /settings to a folder only you may change, such as one in your home folder."})
+			Title: "Other users can write to the backup archive directory",
+			About: fmt.Sprintf("Other users can modify %s and replace the archive directory. Verify the signer prompt before restoring an archive signed by an unknown key.", above),
+			Fix:   "Set Folder under Backups in /settings to a directory writable only by your user, such as one inside your home directory."})
 	}
 	return out, nil
 }
 
-// Top of the git repository the folder lies in, empty for none
+// repository returns the enclosing git repository root for folder, or empty if none exists.
 func repository(folder string) string {
 	for at := fsx.Resolved(folder); ; at = filepath.Dir(at) {
 		if fsx.Lexists(filepath.Join(at, ".git")) {
@@ -76,8 +73,7 @@ func repository(folder string) string {
 	}
 }
 
-// Whether others can open the folder of archives, an archive in it, the snapshots or the key the backups are signed with: archives and
-// snapshots hold the settings, sessions and keys of every profile, and the key makes a changed archive pass as this installation's own
+// readable checks whether other users can access backup archives, snapshots, or the signing key.
 func (c checks) readable(context.Context, *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	add := func(key, path, what string, severity security.Severity) error {
@@ -86,18 +82,18 @@ func (c checks) readable(context.Context, *config.Config) ([]security.Finding, e
 			return err
 		}
 		out = append(out, security.Finding{Key: key, Severity: severity, Title: "Others can " + reach.Said() + " " + what,
-			About: fmt.Sprintf("%s may %s %s, which contains each backed-up profile's settings, sessions and keys.", reach.Subject(),
+			About: fmt.Sprintf("%s can %s %s, which contains backed-up profile settings, sessions, and keys.", reach.Subject(),
 				reach.Said(), path),
-			Fix: "Let only you into " + path + ".", Repairs: "Lets only you into " + path + " and everything in it.",
+			Fix: "Restrict permissions on " + path + " to your user only.", Repairs: "Restricts permissions on " + path + " and its contents to your user.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
-				return "Only you may open " + path + " now.", nil
+				return "Restricted " + path + " to your user only.", nil
 			}})
 		return nil
 	}
-	if err := add("archives", c.backup.Folder(), "the folder of archives", security.High); err != nil {
+	if err := add("archives", c.backup.Folder(), "the backup archive directory", security.High); err != nil {
 		return nil, err
 	}
 	archives, err := c.backup.Archives()
@@ -105,15 +101,15 @@ func (c checks) readable(context.Context, *config.Config) ([]security.Finding, e
 		return nil, err
 	}
 	for _, a := range archives {
-		if err := add("archive:"+a.Name(), a.Path, "the archive "+a.Name(), security.High); err != nil {
+		if err := add("archive:"+a.Name(), a.Path, "archive "+a.Name(), security.High); err != nil {
 			return nil, err
 		}
 	}
-	if err := add("snapshots", c.backup.SnapshotFolder(), "the snapshots", security.High); err != nil {
+	if err := add("snapshots", c.backup.SnapshotFolder(), "the snapshot directory", security.High); err != nil {
 		return nil, err
 	}
 	if key := c.backup.KeyPath(); fsx.Exists(key) {
-		if err := add("key", key, "the key backups are signed with", security.Medium); err != nil {
+		if err := add("key", key, "the backup signing key", security.Medium); err != nil {
 			return nil, err
 		}
 	}

@@ -1,4 +1,4 @@
-// Connect service of verify, through which the app and the command line check a project on the machine the server runs on
+// Package server exposes the Connect RPC verification service.
 package server
 
 import (
@@ -23,7 +23,7 @@ type service struct {
 	config   *config.Config
 	ledger   *verifytools.Ledger
 	terminal *terminal.Terminal
-	// Session stores, which tell whether the session a run is evidence for is of the profile it runs on
+	// Session registry used to verify session ownership against the active profile.
 	sessions *sessions.Registry
 }
 
@@ -40,7 +40,7 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	if err != nil {
 		return err
 	}
-	// A run is evidence only for a session of the profile it runs on
+	// Validate that any provided session ID belongs to the active profile.
 	if id := request.GetSessionId(); id != "" {
 		store, err := s.sessions.Of(cfg)
 		if err != nil {
@@ -51,12 +51,12 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 		case err != nil && !errors.Is(err, sessions.ErrNotFound):
 			return err
 		case err != nil || session.GetProfile() != cfg.Profile():
-			return connect.NewError(connect.CodeNotFound, "There is no session "+id+" of "+cfg.Profile()+". Your sessions are in /sessions.")
+			return connect.NewError(connect.CodeNotFound, "Session "+id+" does not exist in profile "+cfg.Profile()+". Your sessions are in /sessions.")
 		}
 	}
-	// The folder is the caller's own, which only a whole path names: the server's working folder is no caller's
+	// Require an absolute project path since callers do not share the server working directory.
 	if !filepath.IsAbs(request.GetFolder()) {
-		return connect.NewError(connect.CodeInvalidArgument, "Give the project folder's absolute path.")
+		return connect.NewError(connect.CodeInvalidArgument, "Provide an absolute path for the project directory.")
 	}
 	o := verifytools.Defaults()
 	o.Phases, o.SkipStart, o.Save, o.DetectOnly = request.GetPhases(), request.GetSkipStart(), request.GetSave(), request.GetDetectOnly()
@@ -67,7 +67,7 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	if seconds := request.GetReadyTimeout(); seconds > 0 {
 		o.ReadyTimeout = time.Duration(seconds * float64(time.Second))
 	}
-	// What the run does now goes out as it happens, the first failure to send kept and the rest let go
+	// Stream live progress events, retaining the first send error.
 	var sendErr error
 	o.Doing = func(text string) {
 		if sendErr == nil {
@@ -85,7 +85,7 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	return out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Report{Report: reported(report)}})
 }
 
-// Error of a run as the caller reads it: a folder or a step that is none, or a folder holding no project, as a request it can fix
+// failure maps domain verification errors to Connect error codes.
 func failure(err error) error {
 	_, notFolder := errors.AsType[*verifytools.NotFolderError](err)
 	_, notStep := errors.AsType[*verifytools.NotStepError](err)
@@ -99,7 +99,7 @@ func failure(err error) error {
 	return err
 }
 
-// The report of a run as the service sends it
+// reported converts a verifytools.Report into its protobuf representation.
 func reported(report *verifytools.Report) *verifyv1.Report {
 	r := report.Recipe
 	out := &verifyv1.Report{

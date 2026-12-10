@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// OpenAI's responses, which Codex and newer programs speak. The relay keeps no answer, so every request tells the whole conversation
+// responses implements the stateless OpenAI Responses API dialect.
 type responses struct{}
 
-// One item of the input of a request
+// item represents an input item in a Responses API request.
 type item struct {
 	Type    string          `json:"type"`
 	Role    string          `json:"role"`
@@ -30,7 +30,7 @@ type item struct {
 	} `json:"summary"`
 }
 
-// The text and pictures of the content of a message item, as text or as parts
+// content extracts text and media from a Responses item content field.
 func (responses) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil, nil
@@ -45,7 +45,7 @@ func (responses) content(raw json.RawMessage) (string, []*sessionsv1.Media, erro
 		Image string `json:"image_url"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
-		return "", nil, invalid("The content of an item is neither text nor a list of parts.")
+		return "", nil, invalid("Item content must be a string or an array of content parts.")
 	}
 	var texts []string
 	var media []*sessionsv1.Media
@@ -60,7 +60,7 @@ func (responses) content(raw json.RawMessage) (string, []*sessionsv1.Media, erro
 			}
 			media = append(media, shown)
 		default:
-			return "", nil, invalid("The relay takes parts of text and pictures, not %s.", part.Type)
+			return "", nil, invalid("Unsupported content part type %q; expected text or image.", part.Type)
 		}
 	}
 	return strings.Join(texts, "\n"), media, nil
@@ -95,11 +95,10 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 		Previous string `json:"previous_response_id"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, "", false, invalid("The body of the request is no JSON of responses.")
+		return nil, "", false, invalid("Invalid Responses API JSON request body.")
 	}
 	if body.Previous != "" {
-		return nil, "", false, invalid("The relay keeps no answers, so it can't go on from previous_response_id. Send the whole input, as " +
-			"with store set to false.")
+		return nil, "", false, invalid("Relay is stateless and does not support previous_response_id. Send the full input with store=false.")
 	}
 	request := &provider.Request{MaxTokens: body.MaxOutput, Temperature: body.Temperature}
 	if body.Reasoning != nil {
@@ -133,11 +132,11 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 	}
 	var items []item
 	if err := json.Unmarshal(body.Input, &items); err != nil || len(items) == 0 {
-		return nil, "", false, invalid("The request has no input. Send it as text, or as a list of items under input.")
+		return nil, "", false, invalid("Request requires input as a string or non-empty item array.")
 	}
 	names := map[string]string{}
 	var thought string
-	// The assistant message calls of tools join, as the items of one answer come one after another
+	// Group consecutive assistant text and function_call items into one assistant message.
 	last := func() *sessionsv1.Message {
 		if n := len(request.Messages); n > 0 && request.Messages[n-1].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
 			return request.Messages[n-1]
@@ -163,7 +162,7 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 				message.Text = strings.TrimSpace(message.GetText() + "\n" + said)
 				message.Reasoning, thought = thought, ""
 			default:
-				return nil, "", false, invalid("A message's role is system, developer, user or assistant, not %s.", it.Role)
+				return nil, "", false, invalid("Unsupported message role %q; expected system, developer, user, or assistant.", it.Role)
 			}
 		case "reasoning":
 			for _, part := range it.Summary {
@@ -184,13 +183,13 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 			request.Messages = append(request.Messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: it.CallID,
 				ToolName: names[it.CallID], Text: output, Media: media})
 		default:
-			return nil, "", false, invalid("The relay takes input items of messages, reasoning, function calls and their outputs, not %s.", it.Type)
+			return nil, "", false, invalid("Unsupported input item type %q; expected message, reasoning, function_call, or function_call_output.", it.Type)
 		}
 	}
 	return request, body.Model, flag(body.Stream), nil
 }
 
-// What a response used, as the responses API writes it
+// responsesUsage formats provider.Usage as a Responses API usage object.
 func responsesUsage(used *provider.Usage) map[string]any {
 	if used == nil {
 		return nil
@@ -200,7 +199,7 @@ func responsesUsage(used *provider.Usage) map[string]any {
 		"output_tokens": used.Output, "output_tokens_details": map[string]any{"reasoning_tokens": used.Reasoning}, "total_tokens": in + used.Output}
 }
 
-// The items an answer holds: its reasoning, its message and its calls of tools
+// outputs converts a provider.Response into Responses API output items.
 func outputs(response *provider.Response) []any {
 	var out []any
 	if reasoning := response.Message.GetReasoning(); reasoning != "" {
@@ -218,12 +217,12 @@ func outputs(response *provider.Response) []any {
 	return out
 }
 
-// The envelope of a response in the state given
+// envelope constructs a Responses API response shell.
 func envelope(id, model string, created int64, status string) map[string]any {
 	return map[string]any{"id": id, "object": "response", "created_at": created, "status": status, "model": model, "output": []any{}}
 }
 
-// The status of an answer, and why it is not whole when it is not
+// finished sets the terminal status and incomplete_details on a Responses body.
 func finished(response *provider.Response, body map[string]any) {
 	body["status"] = "completed"
 	if response.FinishReason == "length" || response.FinishReason == "max_tokens" {
@@ -252,7 +251,7 @@ type responsesStream struct {
 	model   string
 	created int64
 	seq     int
-	// The message being written and the reasoning being written, each with its place among the items, -1 for none
+	// Track active text and reasoning items and their output indices (-1 when not started).
 	text, reasoning         string
 	textAt, reasoningAt, at int
 	textID, reasoningID     string

@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// The two title refusals join the error family as conflicts and carry the code a client answers with, and a wrapped refusal keeps the
-// title and its holder for errors.As
+// TestTitleRefusals verifies TitleConflict and BotChatLocked error matching, Connect codes, and unwrapping.
 func TestTitleRefusals(t *testing.T) {
 	taken := fmt.Errorf("rename: %w", &TitleConflict{Title: "Plans", Holder: "s-2"})
 	locked := fmt.Errorf("rename: %w", &BotChatLocked{Session: "s-1"})
@@ -23,32 +22,31 @@ func TestTitleRefusals(t *testing.T) {
 		code connect.Code
 	}{{taken, connect.CodeAlreadyExists}, {locked, connect.CodeFailedPrecondition}} {
 		if !errors.Is(c.err, fault.ErrConflict) || !errors.Is(c.err, fault.ErrPersistence) {
-			t.Errorf("%v is not a conflict of the family", c.err)
+			t.Errorf("%v should match ErrConflict and ErrPersistence", c.err)
 		}
 		if errors.Is(c.err, fault.ErrStale) || errors.Is(c.err, fault.ErrTransient) {
-			t.Errorf("%v matches a kind outside its line", c.err)
+			t.Errorf("%v matched unrelated error kind", c.err)
 		}
 		if cause := fault.CauseOf(c.err); cause != fault.CauseUnknown {
-			t.Errorf("%v has the cause %s", c.err, cause)
+			t.Errorf("CauseOf(%v) = %s, want unknown", c.err, cause)
 		}
 		if code := connect.CodeOf(c.err); code != c.code {
-			t.Errorf("%v answers %v, and it answers %v", c.err, code, c.code)
+			t.Errorf("CodeOf(%v) = %v, want %v", c.err, code, c.code)
 		}
 	}
 	conflict, ok := errors.AsType[*TitleConflict](taken)
 	if !ok || conflict.Title != "Plans" || conflict.Holder != "s-2" {
-		t.Fatalf("errors.As found %+v", conflict)
+		t.Fatalf("errors.AsType[*TitleConflict] = %+v, ok=%v", conflict, ok)
 	}
 	if want := "The session s-2 already has the title Plans. Pick another title."; conflict.Error() != want {
-		t.Errorf("the refusal says %q, and it says %q", conflict.Error(), want)
+		t.Errorf("conflict.Error() = %q, want %q", conflict.Error(), want)
 	}
 	if held, ok := errors.AsType[*BotChatLocked](locked); !ok || held.Session != "s-1" {
-		t.Errorf("errors.As found %+v", held)
+		t.Errorf("errors.AsType[*BotChatLocked] = %+v, ok=%v", held, ok)
 	}
 }
 
-// The lock and the chosen route are stored under the model settings keys with the members the gateway's resume reads, so a route
-// written by one process reads the same in another
+// TestStoredRouteShapes verifies Route and RuntimeLock JSON keys match what ResumeRoute expects.
 func TestStoredRouteShapes(t *testing.T) {
 	for _, c := range []struct {
 		value any
@@ -68,10 +66,10 @@ func TestStoredRouteShapes(t *testing.T) {
 			t.Fatal(err)
 		}
 		if keys := slices.Sorted(maps.Keys(stored)); !slices.Equal(keys, c.keys) {
-			t.Errorf("%T is stored with the members %v, and they are %v", c.value, keys, c.keys)
+			t.Errorf("%T JSON keys = %v, want %v", c.value, keys, c.keys)
 		}
 	}
 	if ModelLockKey == ChosenRouteKey || ModelLockKey == OverridesKey || ChosenRouteKey == OverridesKey {
-		t.Error("two model settings keys share a name")
+		t.Error("model_config keys must be distinct")
 	}
 }

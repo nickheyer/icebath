@@ -33,26 +33,25 @@ func (s *service) Mount(services *connect.Server) {
 	bitwardenv1connect.RegisterBitwardenServiceHandler(services, s)
 }
 
-// Refusal of a request that carries no access token and finds none kept
-const needsToken = "Bitwarden needs an access token. Create a token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens."
+// Error message returned when an access token is missing from both the request and saved config.
+const needsToken = "Bitwarden requires an access token. Create a token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens."
 
-// Refusal of a change for what was asked or what Bitwarden answered
+// refuse returns a FailedPrecondition Connect error for invalid input or Bitwarden rejections.
 func refuse(text string) error {
 	return connect.NewError(connect.CodeFailedPrecondition, text)
 }
 
-// Access token the profile holds, in its .env or this process's environment
+// stored returns the saved Bitwarden access token from the profile .env file or process environment.
 func (s *service) stored(cfg *config.Config) string {
 	return strings.TrimSpace(s.store.Host().Existing(cfg)[s.store.TokenEnv(cfg)])
 }
 
-// Text of a setting of the profile as a user wrote it, every ${NAME} kept: what a user is shown of it and what is sent back to keep it
+// written returns the raw configured value for key, preserving unexpanded ${VAR} references.
 func written(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cast.ToString(cfg.Written(key)))
 }
 
-// What the profile's settings hold now and whether the access token is set: the variable of the token, the project and the server each as
-// it is written, which the steps of a setup send back to keep it so
+// settings builds the Bitwarden state response, preserving unexpanded ${VAR} references so setup round-trips leave them intact.
 func (s *service) settings(cfg *config.Config) *bitwardenv1.StateResponse {
 	return &bitwardenv1.StateResponse{Enabled: cfg.GetBool(bitwardenconfig.Enabled), TokenEnv: s.store.WrittenTokenEnv(cfg),
 		TokenSet: s.stored(cfg) != "", ProjectId: written(cfg, bitwardenconfig.ProjectID), ServerUrl: written(cfg, bitwardenconfig.ServerURL),
@@ -89,7 +88,7 @@ func (s *service) Validate(ctx context.Context, request *bitwardenv1.ValidateReq
 	binary := s.store.Find(ctx, cfg, false)
 	switch {
 	case !cfg.GetBool(bitwardenconfig.Enabled):
-		return &bitwardenv1.ValidateResponse{Skipped: "Bitwarden is off."}, nil
+		return &bitwardenv1.ValidateResponse{Skipped: "Bitwarden is disabled."}, nil
 	case token == "":
 		return &bitwardenv1.ValidateResponse{Skipped: "No access token is set."}, nil
 	case binary == "":
@@ -101,8 +100,7 @@ func (s *service) Validate(ctx context.Context, request *bitwardenv1.ValidateReq
 	return response, nil
 }
 
-// Keeps the token in the profile's .env under the variable its setting names, the profile reading it from then on, the pulls kept for the
-// token before it forgotten. The variable comes back as its setting is written, to be said
+// save writes the access token to the profile .env file, clears cached pulls, and returns the unexpanded token env name.
 func (s *service) save(cfg *config.Config, token string) (string, error) {
 	if err := cfg.SaveEnv(s.store.TokenEnv(cfg), token); err != nil {
 		return "", err
@@ -111,7 +109,7 @@ func (s *service) save(cfg *config.Config, token string) (string, error) {
 	return s.store.WrittenTokenEnv(cfg), nil
 }
 
-// Keeps the token as save does, then fetches the stores again
+// keep saves the access token and resets the secrets host cache.
 func (s *service) keep(cfg *config.Config, token string) (string, error) {
 	tokenEnv, err := s.save(cfg, token)
 	if err != nil {
@@ -137,14 +135,14 @@ func (s *service) SaveToken(ctx context.Context, request *bitwardenv1.SaveTokenR
 	return &bitwardenv1.SaveTokenResponse{EnvPath: cfg.EnvPath(), TokenEnv: tokenEnv}, nil
 }
 
-// The bws program, installed when it is missing
+// binary locates bws or installs it if missing.
 func (s *service) binary(ctx context.Context, cfg *config.Config) (string, error) {
 	if binary := s.store.Find(ctx, cfg, false); binary != "" {
 		return binary, nil
 	}
 	binary, err := s.store.Install(ctx, cfg)
 	if err != nil {
-		return "", refuse("icebath could not install bws, the program it reads Bitwarden with: " + strs.Sentence(err.Error()))
+		return "", refuse("Failed to install bws: " + strs.Sentence(err.Error()))
 	}
 	return binary, nil
 }
@@ -170,8 +168,7 @@ func (s *service) Projects(ctx context.Context, request *bitwardenv1.ProjectsReq
 	return listed(cfg, projects, refusal), nil
 }
 
-// Projects a token sees, the one the profile loads now listed by its setting as written, so that picking it again sends back the setting as
-// it is and keeps it so, a reference and all. Or why Bitwarden would not list them
+// listed formats accessible projects, preserving any unexpanded ${VAR} reference for the currently configured project ID.
 func listed(cfg *config.Config, projects []bitwardensecrets.Project, refusal *bitwardensecrets.Refusal) *bitwardenv1.ProjectsResponse {
 	response := &bitwardenv1.ProjectsResponse{Failure: failure(refusal)}
 	inUse := written(cfg, bitwardenconfig.ProjectID)
@@ -186,7 +183,7 @@ func listed(cfg *config.Config, projects []bitwardensecrets.Project, refusal *bi
 	return response
 }
 
-// What the next start would do with each secret pulled
+// preview computes the startup action for each pulled secret.
 func (s *service) preview(cfg *config.Config, pulled map[string]string, warnings []string) *bitwardenv1.Preview {
 	judge := s.store.Host().Judge(cfg.Plain(), s.store.Spec(), s.store.Host().Existing(cfg))
 	preview := &bitwardenv1.Preview{Warnings: warnings}
@@ -211,19 +208,19 @@ func (s *service) Setup(ctx context.Context, request *bitwardenv1.SetupRequest) 
 	case token == "":
 		return nil, refuse(needsToken)
 	case project == "":
-		return nil, refuse("Pick the Bitwarden project whose secrets icebath loads.")
+		return nil, refuse("Select the Bitwarden project to load secrets from.")
 	}
 	binary, err := s.binary(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	// The project and the server are sent as a user writes them, the state having said them so, and read as a fetch reads them
+	// Expand ${VAR} references for bws while preserving raw values when saving config.
 	pulled, warnings, err := s.store.Pull(ctx, cfg, bitwardensecrets.Pull{Token: token, Project: secrets.Expand(cfg, project),
 		Server: secrets.Expand(cfg, address), Binary: binary, Dir: cfg.ProfileDir(cfg.Profile()), Env: env})
 	if err != nil {
 		return nil, refuse(err.Error())
 	}
-	// The stores are fetched again once, with the token and the settings kept
+	// Persist token and config before resetting the secrets host once.
 	saved := token != stored
 	if saved {
 		if _, err := s.save(cfg, token); err != nil {
@@ -231,7 +228,7 @@ func (s *service) Setup(ctx context.Context, request *bitwardenv1.SetupRequest) 
 		}
 	}
 	if err := chosen(cfg, project, address); err != nil {
-		// A token kept is read at once even when a setting could not be kept
+		// Reload secrets immediately if the token was saved before config update failed.
 		if saved {
 			s.store.Host().Reset(cfg)
 		}
@@ -242,8 +239,7 @@ func (s *service) Setup(ctx context.Context, request *bitwardenv1.SetupRequest) 
 	return preview, nil
 }
 
-// The project the profile loads as its setting is written when a token sees projects but not that one, judged by the project it reads;
-// empty when it sees it, sees none or the profile names none
+// hidden returns the configured project ID as written if the token sees other projects but not the configured one.
 func hidden(cfg *config.Config, projects []bitwardensecrets.Project) string {
 	project := written(cfg, bitwardenconfig.ProjectID)
 	read := secrets.Expand(cfg, project)
@@ -253,8 +249,7 @@ func hidden(cfg *config.Config, projects []bitwardensecrets.Project) string {
 	return project
 }
 
-// Keeps what a setup chose: Bitwarden on, with the project and the server each as a user wrote it. One sent as the profile writes it now
-// leaves the settings file as it is, a reference and all, and no address puts the US cloud back
+// chosen enables Bitwarden and saves the project ID and server URL verbatim (empty address clears ServerURL back to US cloud).
 func chosen(cfg *config.Config, project, address string) error {
 	var server any
 	if address != "" {

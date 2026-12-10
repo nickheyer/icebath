@@ -27,11 +27,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Toolset the tools belong to
+// Toolset name for Home Assistant tools.
 const toolset = "homeassistant"
 
-// How long what Home Assistant says of rooms and devices is kept, how long a failed try to read it is not repeated, how long reading
-// it may take, and the most one answer of it may weigh
+// Cache TTLs, request timeout, and response size cap for Home Assistant registries.
 const (
 	registryKept   = 5 * time.Minute
 	registryFailed = time.Minute
@@ -39,48 +38,46 @@ const (
 	registryMost   = 64 << 20
 )
 
-// What the id of an entity and the name of a service or of its domain look like
+// Validation patterns for entity IDs and service/domain names.
 var (
 	entityID    = regexp.MustCompile(`^[a-z_][a-z0-9_]*\.[a-z0-9_]+$`)
 	serviceName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
-// Domains whose services run code or commands on the computer Home Assistant runs on, which the agent never calls
+// Domains blocked because their services execute host commands or scripts.
 var blocked = []string{"command_line", "hassio", "pyscript", "python_script", "rest_command", "shell_command"}
 
-// What a service call names things by other than their ids, which can't be weighed against what the profile hides
+// Service target keys that bypass entity_id filtering and are rejected when entity restrictions are active.
 var indirect = []string{"area_id", "device_id", "floor_id", "label_id"}
 
-// Domains whose services act on no entity, and the services of scripts that are no script themselves
+// Domains that operate without an entity target, and generic script services.
 var (
 	entityless = map[string]bool{"notify": true, "persistent_notification": true}
 	scripting  = map[string]bool{"turn_on": true, "turn_off": true, "toggle": true, "reload": true}
 )
 
-// What the model is told to do about a call the profile's lists refuse
-const listsHint = "Call ha_call_service with explicit entity_id values that the Allowed things and Hidden things settings permit, or " +
-	"ask the user to change those settings."
+// Hint returned when entity access controls reject a service call.
+const listsHint = "Call ha_call_service with explicit entity_id values permitted by Allowed entities and Hidden entities, or " +
+	"ask the user to update those settings."
 
 type registrant struct {
 	mu sync.Mutex
-	// What Home Assistant last said of rooms and devices, by its address
+	// Cached area and device registries keyed by Home Assistant base URL.
 	registries map[string]*layout
 }
 
-// The room and the device of each entity, as Home Assistant's registries had them when they were read, or when reading them last failed
+// Cached entity-to-area and entity-to-device mappings.
 type layout struct {
 	read, failed time.Time
 	area, device map[string]string
 }
 
-// The agent's tools for the user's Home Assistant: the things in the home and how each stands, the services that act on them, and
-// calling one. What the profile hides stays hidden, and services that run code on the home's own computer are never called
+// Register adds the Home Assistant tools to registry.
 func Register(registry *tools.Registry) {
 	registry.Register(&registrant{registries: map[string]*layout{}})
 }
 
-// Where the profile's Home Assistant is and what the tools may reach there. Shown is the address as the settings write it, every ${NAME}
-// kept, which an error says in its place
+// Resolved Home Assistant client settings; shown preserves unexpanded env references for error messages.
 type home struct {
 	base, token, shown string
 	allow, deny        []string
@@ -88,17 +85,17 @@ type home struct {
 	env                httpx.Env
 }
 
-// The address Home Assistant is called at: the one given without the slashes it ends in, or why it can't be one
+// based validates and normalizes the Home Assistant base URL.
 func based(address string) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(address), "/")
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-		return "", fmt.Errorf("The Home Assistant address %s has no http:// or https:// scheme. Set Address in /settings home "+
-			"assistant to the full address, such as https://ha.example.com or http://homeassistant.local:8123.", base)
+		return "", fmt.Errorf("Home Assistant address %s is missing an http:// or https:// scheme. Set Address in /settings home "+
+			"assistant to a full URL, such as https://ha.example.com or http://homeassistant.local:8123.", base)
 	}
 	return base, nil
 }
 
-// The profile's Home Assistant, or why its address can't be one
+// settled resolves Home Assistant settings from cfg.
 func settled(cfg *config.Config) (home, error) {
 	used := strings.TrimRight(strings.TrimSpace(cfg.GetString(homeconfig.URL)), "/")
 	shown := strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Written(homeconfig.URL))), "/")
@@ -121,8 +118,7 @@ func settled(cfg *config.Config) (home, error) {
 	return h, nil
 }
 
-// A pattern of the shell as a pattern that matches a whole id: a star for any run of characters, a question mark for any one, and a
-// set of characters between brackets
+// shell converts a glob pattern (*, ?, [...]) into an anchored regular expression.
 func shell(pattern string) *regexp.Regexp {
 	var out strings.Builder
 	out.WriteString("^(?s)")
@@ -163,8 +159,7 @@ func shell(pattern string) *regexp.Regexp {
 	return compiled
 }
 
-// Whether the id is one a pattern names: the id itself, a pattern of the shell it matches, or a pattern that ends in a star, a dot
-// or an underscore whose start the id is, whole or up to a dot or an underscore
+// matches reports whether id matches any pattern directly, as a glob, or as a prefix ending in *, ., or _.
 func matches(id string, patterns []string) bool {
 	for _, pattern := range patterns {
 		if pattern == "" {
@@ -183,18 +178,18 @@ func matches(id string, patterns []string) bool {
 	return false
 }
 
-// Why the profile keeps an entity from the tools, empty when it does not
+// hidden returns the restriction reason if id is blocked by allow/deny rules, or "" if permitted.
 func (h home) hidden(id string) string {
 	switch {
 	case len(h.deny) > 0 && matches(id, h.deny):
-		return "excluded by the Hidden things setting"
+		return "excluded by the Hidden entities setting"
 	case !matches(id, h.allow):
-		return "not in the Allowed things setting"
+		return "not in the Allowed entities setting"
 	}
 	return ""
 }
 
-// Home Assistant answered a call with a failure
+// HTTP error returned by the Home Assistant REST API.
 type refused struct {
 	status  int
 	message string
@@ -202,7 +197,7 @@ type refused struct {
 
 func (r *refused) Error() string { return fmt.Sprintf("HTTP %d: %s", r.status, r.message) }
 
-// Calls Home Assistant and reads what it answers
+// call sends an authenticated REST request to Home Assistant and decodes JSON into out.
 func (h home) call(ctx context.Context, method, path string, limit time.Duration, payload, out any) error {
 	var body io.Reader
 	if payload != nil {
@@ -238,7 +233,7 @@ func (h home) call(ctx context.Context, method, path string, limit time.Duration
 	return json.Unmarshal(raw, out)
 }
 
-// The ids a value names: text cut at commas and blanks, each entry of a list, or the one value
+// ids extracts entity IDs from a string, slice, or scalar value.
 func ids(value any) map[string]bool {
 	out := map[string]bool{}
 	var parts []string
@@ -262,7 +257,7 @@ func ids(value any) map[string]bool {
 	return out
 }
 
-// Whether a value of a service call names nothing
+// blank reports whether a service parameter value is empty.
 func blank(value any) bool {
 	switch given := value.(type) {
 	case nil:
@@ -277,7 +272,7 @@ func blank(value any) bool {
 	return false
 }
 
-// Gathers what a service call acts on, at any depth: the entities it names, and the other ways it names things by
+// targets recursively collects entity IDs and indirect target keys from a service call payload.
 func targets(payload map[string]any, entities, others map[string]bool) {
 	for key, value := range payload {
 		if blank(value) {
@@ -306,9 +301,9 @@ func targets(payload map[string]any, entities, others map[string]bool) {
 	}
 }
 
-// Why a service call would reach past what the profile lets the tools reach, empty when it would not
+// oversteps returns a policy error if a service call bypasses or violates entity allow/deny settings.
 func (h home) oversteps(domain, service string, payload map[string]any) string {
-	// A star allows every thing, so only Hidden things can refuse a call
+	// A wildcard allowlist with an empty denylist permits all entities.
 	if slices.Contains(h.allow, "*") && len(h.deny) == 0 {
 		return ""
 	}
@@ -321,11 +316,11 @@ func (h home) oversteps(domain, service string, payload map[string]any) string {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		return fmt.Sprintf("%s targets by %s, which cannot be checked against the Allowed things and Hidden things settings. %s", called,
+		return fmt.Sprintf("%s targets by %s, which cannot be checked against Allowed entities and Hidden entities. %s", called,
 			strings.Join(names, ", "), listsHint)
 	}
 	if entities["all"] {
-		return fmt.Sprintf("%s with entity_id 'all' would act on every entity, which the Allowed things and Hidden things settings do not "+
+		return fmt.Sprintf("%s with entity_id 'all' would affect every entity, which Allowed entities and Hidden entities do not "+
 			"permit. %s", called, listsHint)
 	}
 	delete(entities, "none")
@@ -334,11 +329,11 @@ func (h home) oversteps(domain, service string, payload map[string]any) string {
 		case entityless[domain]:
 			return ""
 		case domain == "script" && !scripting[service]:
-			// A script is called as a service of its own name
+			// Calling script.<name> directly targets that script entity.
 			entities = map[string]bool{"script." + service: true}
 		default:
-			return fmt.Sprintf("%s has no entity target, so it could act on every %s entity while the Allowed things or Hidden things settings "+
-				"are set. %s", called, domain, listsHint)
+			return fmt.Sprintf("%s has no entity target and could affect every %s entity while Allowed entities or Hidden entities "+
+				"are configured. %s", called, domain, listsHint)
 		}
 	}
 	named := make([]string, 0, len(entities))
@@ -349,17 +344,17 @@ func (h home) oversteps(domain, service string, payload map[string]any) string {
 	for _, id := range named {
 		for _, pattern := range h.deny {
 			if matches(id, []string{pattern}) {
-				return fmt.Sprintf("%s is excluded by the Hidden things setting (pattern %s); %s refused. %s", id, pattern, called, listsHint)
+				return fmt.Sprintf("%s is excluded by Hidden entities (pattern %s); %s refused. %s", id, pattern, called, listsHint)
 			}
 		}
 		if !matches(id, h.allow) {
-			return fmt.Sprintf("%s is not in the Allowed things setting; %s refused. %s", id, called, listsHint)
+			return fmt.Sprintf("%s is not in Allowed entities; %s refused. %s", id, called, listsHint)
 		}
 	}
 	return ""
 }
 
-// One entity as Home Assistant tells of it
+// Home Assistant entity state record.
 type entity struct {
 	ID         string         `json:"entity_id"`
 	State      any            `json:"state"`
@@ -368,21 +363,20 @@ type entity struct {
 	Updated    any            `json:"last_updated"`
 }
 
-// What an entity is called
+// name returns the entity's friendly_name attribute.
 func (e entity) name() string {
 	name, _ := e.Attributes["friendly_name"].(string)
 	return name
 }
 
-// Asks Home Assistant's registries over its socket, and gives the room and the device of each entity. false when it would not let
-// the token in
+// pull fetches area, device, and entity registries over the WebSocket API; admitted is false if auth fails.
 func (h home) pull(ctx context.Context) (area, device map[string]string, admitted bool, err error) {
 	socket := "ws" + strings.TrimPrefix(h.base, "http") + "/api/websocket"
 	conn, err := wire.Dial(ctx, h.env, socket, nil)
 	if err != nil {
-		// The socket is said at the address as the settings write it, what went wrong without the address it comes to
+		// Preserve unexpanded env placeholders in error messages.
 		if h.shown != "" && h.shown != h.base {
-			return nil, nil, false, fmt.Errorf("Home Assistant's socket at %s could not be reached: %w", h.shown+"/api/websocket",
+			return nil, nil, false, fmt.Errorf("Unable to reach Home Assistant WebSocket at %s: %w", h.shown+"/api/websocket",
 				httpx.Unaddressed(err))
 		}
 		return nil, nil, false, err
@@ -466,7 +460,7 @@ func (h home) pull(ctx context.Context) (area, device map[string]string, admitte
 	}
 	area, device = map[string]string{}, map[string]string{}
 	for _, one := range entities {
-		// An entity is in the room it was put in, otherwise in the room of its device
+		// Inherit the device's area if the entity has no direct area assignment.
 		room, called := one.Area, ""
 		for _, each := range devices {
 			if each.ID == one.Device && one.Device != "" {
@@ -484,8 +478,7 @@ func (h home) pull(ctx context.Context) (area, device map[string]string, admitte
 	return area, device, true, nil
 }
 
-// The room and the device of each entity. Asked for a room, they are read from Home Assistant unless they were read lately, and
-// nothing is known when that fails. Asked for anything else, only what was read lately is given
+// rooms returns cached area and device maps, refreshing from the WebSocket API when asked is true and the cache is stale.
 func (r *registrant) rooms(ctx context.Context, h home, asked bool) (area, device map[string]string) {
 	r.mu.Lock()
 	known := r.registries[h.base]
@@ -501,7 +494,7 @@ func (r *registrant) rooms(ctx context.Context, h home, asked bool) (area, devic
 	cancel()
 	fresh := &layout{read: time.Now(), area: area, device: device}
 	if err != nil || !admitted {
-		// The filter by room falls back on what the things are called until the registries can be read again
+		// Fall back to friendly_name/area attribute matching until the registry fetch succeeds.
 		fresh = &layout{failed: time.Now()}
 	}
 	r.mu.Lock()
@@ -510,7 +503,7 @@ func (r *registrant) rooms(ctx context.Context, h home, asked bool) (area, devic
 	return fresh.area, fresh.device
 }
 
-// Lists the entities the tools may see, narrowed by the ids named or else by domain, room and name, and cut to the most asked for
+// list queries entity states and applies visibility, filter, and truncation settings.
 func (r *registrant) list(ctx context.Context, h home, domain, room, name string, named any, most int) (map[string]any, error) {
 	var states []entity
 	if err := h.call(ctx, http.MethodGet, "/api/states", 15*time.Second, nil, &states); err != nil {
@@ -554,7 +547,7 @@ func (r *registrant) list(ctx context.Context, h home, domain, room, name string
 	if most <= 0 {
 		most = h.most
 	}
-	// The list is cut at the profile's result limit, the model's context budget for it, and the result has a truncated note
+	// Apply the result limit and attach a truncation note for the model when exceeded.
 	total := len(listed)
 	cut := most > 0 && total > most
 	if cut {
@@ -580,7 +573,7 @@ func (r *registrant) list(ctx context.Context, h home, domain, room, name string
 	return out, nil
 }
 
-// Everything Home Assistant says of one entity
+// state fetches the full state and attributes for a single entity.
 func (h home) state(ctx context.Context, id string) (map[string]any, error) {
 	var one entity
 	if err := h.call(ctx, http.MethodGet, "/api/states/"+url.PathEscape(id), 10*time.Second, nil, &one); err != nil {
@@ -594,8 +587,7 @@ func (h home) state(ctx context.Context, id string) (map[string]any, error) {
 		"last_updated": one.Updated}, nil
 }
 
-// Calls a service and says what came of it. A call that named an entity and changed nothing is looked into: the entity may not be
-// there, may be of another domain, or may have stood as asked already
+// act invokes a Home Assistant service and verifies why no entities changed when affected_entities is empty.
 func (h home) act(ctx context.Context, domain, service, id string, data map[string]any) (map[string]any, error) {
 	payload := map[string]any{}
 	for key, value := range data {
@@ -607,7 +599,7 @@ func (h home) act(ctx context.Context, domain, service, id string, data map[stri
 	path := "/api/services/" + domain + "/" + service
 	var raw json.RawMessage
 	if err := h.call(ctx, http.MethodPost, path, 15*time.Second, payload, &raw); err != nil {
-		// A service that answers with something says so, and is called again to be given it
+		// Retry with ?return_response when the service requires a response payload.
 		if !strings.Contains(err.Error(), "requires responses") {
 			return nil, err
 		}
@@ -663,7 +655,7 @@ func (h home) act(ctx context.Context, domain, service, id string, data map[stri
 	return out, nil
 }
 
-// The services Home Assistant has, those of one domain when one is named, each with what it does and what its fields are
+// services lists available Home Assistant services, optionally filtered by domain.
 func (h home) services(ctx context.Context, domain string) (map[string]any, error) {
 	var all []struct {
 		Domain   string `json:"domain"`
@@ -699,12 +691,12 @@ func (h home) services(ctx context.Context, domain string) (map[string]any, erro
 	return map[string]any{"count": len(domains), "domains": domains}, nil
 }
 
-// A failure as the model reads it
+// failed formats a JSON error response for the model.
 func failed(format string, args ...any) string {
 	return tools.JSON(map[string]any{"error": fmt.Sprintf(format, args...)})
 }
 
-// What a tool found as the model reads it, or that it failed and why
+// result formats a tool result or error as JSON for the model.
 func result(value any, err error, failing string) string {
 	if err != nil {
 		return failed("%s: %s", failing, err)
@@ -712,13 +704,13 @@ func result(value any, err error, failing string) string {
 	return tools.JSON(map[string]any{"result": value})
 }
 
-// An argument of a call as text
+// text extracts a trimmed string argument from call.
 func text(call *tools.Call, name string) string {
 	value, _ := call.Args[name].(string)
 	return strings.TrimSpace(value)
 }
 
-// Lists the things of the home the call narrows to, at most as many as it or the settings ask for
+// entities handles the ha_list_entities tool.
 func (r *registrant) entities(ctx context.Context, call *tools.Call) string {
 	h, err := settled(call.Env.Config)
 	if err != nil {
@@ -739,7 +731,7 @@ func (r *registrant) entities(ctx context.Context, call *tools.Call) string {
 	return result(listed, err, "Failed to list entities")
 }
 
-// Tells how one thing of the home stands, unless the settings keep it from the agent
+// state handles the ha_get_state tool.
 func (r *registrant) state(ctx context.Context, call *tools.Call) string {
 	id, _ := call.Args["entity_id"].(string)
 	switch {
@@ -753,14 +745,14 @@ func (r *registrant) state(ctx context.Context, call *tools.Call) string {
 		return failed("Failed to get state for %s: %s", id, err)
 	}
 	if why := h.hidden(id); why != "" {
-		return failed("%s is kept from you by the settings (%s). Use ha_list_entities with a filter to discover an alternative entity, or "+
-			"ask the user to change those settings.", id, why)
+		return failed("%s is blocked by settings (%s). Use ha_list_entities with a filter to find another entity, or "+
+			"ask the user to update those settings.", id, why)
 	}
 	found, err := h.state(ctx, id)
 	return result(found, err, "Failed to get state for "+id)
 }
 
-// Lists the services of the home, those of one domain where the call names one
+// services handles the ha_list_services tool.
 func (r *registrant) services(ctx context.Context, call *tools.Call) string {
 	h, err := settled(call.Env.Config)
 	if err != nil {
@@ -770,7 +762,7 @@ func (r *registrant) services(ctx context.Context, call *tools.Call) string {
 	return result(listed, err, "Failed to list services")
 }
 
-// Calls a service of the home, unless its domain runs code there or it reaches past what the settings let the tools reach
+// service handles the ha_call_service tool.
 func (r *registrant) service(ctx context.Context, call *tools.Call) string {
 	domain, _ := call.Args["domain"].(string)
 	service, _ := call.Args["service"].(string)
@@ -788,7 +780,7 @@ func (r *registrant) service(ctx context.Context, call *tools.Call) string {
 	if id != "" && !entityID.MatchString(id) {
 		return failed("Invalid entity_id format: %s", id)
 	}
-	// What else the service is given comes as an object, or as the text of one
+	// Accept data as either a JSON object or a JSON-encoded string.
 	var data map[string]any
 	switch given := call.Args["data"].(type) {
 	case nil:
@@ -834,10 +826,10 @@ func (r *registrant) Tools() []tools.Def {
 	def := func(name, title, about, icon, subject string, effect tools.Effect, schema map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Home Assistant", Icon: icon, Subject: subject,
 			Schema: schema, Handler: handler, Check: offered, Effect: effect, Unfocused: true, Parallel: effect == tools.ReadOnly,
-			Lacks: func(*tools.Env) string { return "It needs your Home Assistant token." }}
+			Lacks: func(*tools.Env) string { return "Requires a Home Assistant access token." }}
 	}
 	return []tools.Def{
-		def("ha_list_entities", "Home things", "List the entities in your home with their states", tools.IconFind, "area", tools.ReadOnly,
+		def("ha_list_entities", "Home entities", "List Home Assistant entities and their states", tools.IconFind, "area", tools.ReadOnly,
 			tools.Schema("List Home Assistant entities. On a large install a bare call can return thousands of entities, so use the filters "+
 				"(domain, area, name, entity_ids) to keep the response small and targeted. Each entity includes its area and device when "+
 				"known (always after an area query).\nFor a request about a room (\"the kitchen lights\"), filter by `area`, not `name`: a "+
@@ -862,20 +854,20 @@ func (r *registrant) Tools() []tools.Def {
 					"max": tools.Property("integer", "Maximum number of entities to return for this call. Overrides the settings cap "+
 						"for this one call. Set higher if you genuinely need a larger batch and the query is already well filtered."),
 				}), r.entities),
-		def("ha_get_state", "Home thing", "Look at one thing in your home closely", tools.IconRead, "entity_id", tools.ReadOnly,
+		def("ha_get_state", "Entity state", "Get the full state and attributes of an entity", tools.IconRead, "entity_id", tools.ReadOnly,
 			tools.Schema("Get the detailed state of a single Home Assistant entity, including all attributes (brightness, color, "+
 				"temperature setpoint, sensor readings, etc.).", []string{"entity_id"}, map[string]any{
 				"entity_id": tools.Property("string", "The entity ID to query (e.g. 'light.living_room', 'climate.thermostat', "+
 					"'sensor.temperature')."),
 			}), r.state),
-		def("ha_list_services", "Home services", "List what can be done to the things in your home", tools.IconFind, "domain", tools.ReadOnly,
+		def("ha_list_services", "Home services", "List available Home Assistant services", tools.IconFind, "domain", tools.ReadOnly,
 			tools.Schema("List available Home Assistant services (actions) for device control. Shows what actions can be performed on each "+
 				"device type and what parameters they accept. Use this to discover how to control devices found via ha_list_entities.",
 				[]string{}, map[string]any{
 					"domain": tools.Property("string", "Filter by domain (e.g. 'light', 'climate', 'switch'). Omit to list services for all "+
 						"domains."),
 				}), r.services),
-		def("ha_call_service", "Home action", "Act on a thing in your home, such as turning on a light", tools.IconServer, "service", tools.Mutates,
+		def("ha_call_service", "Home action", "Call a Home Assistant service to control a device", tools.IconServer, "service", tools.Mutates,
 			tools.Schema("Call a Home Assistant service to control a device. Use ha_list_services to discover available services and their "+
 				"parameters for each domain. Never guess an entity_id: call ha_list_entities first (optionally with a domain filter) and "+
 				"use the exact ids it returns. The service domain MUST match the entity's own domain: a light.* entity needs "+

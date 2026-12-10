@@ -17,8 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// classify returns permanent for failures that a retry can't fix: a sign-in failure, an address that is not an MCP endpoint, an invalid
-// address, an unset value, a missing command, or a native addon built for another Node version. It returns transient otherwise
+// classify categorizes connection errors as permanent (non-retryable) or transient.
 func classify(err error) string {
 	if err == nil {
 		return "transient"
@@ -39,7 +38,7 @@ func classify(err error) string {
 	return "transient"
 }
 
-// File or command a failure says is missing, empty when it says none
+// missing extracts the executable or file path from a not-found error, or returns empty.
 func missing(err error) string {
 	if exe, ok := errors.AsType[*exec.Error](err); ok && (errors.Is(exe.Err, exec.ErrNotFound) || errors.Is(exe.Err, fs.ErrNotExist)) {
 		return exe.Name
@@ -52,11 +51,10 @@ func missing(err error) string {
 
 var nodeBins = map[string]bool{"npx": true, "npm": true, "node": true}
 
-// End of the sentence a failure to find a server's program says, which the next step it offers looks for
+// notFound is the suffix checked by NextStep to detect missing-executable errors.
 const notFound = "was not found on this computer"
 
-// Short message of a failed connect the user can act on: a missing command, a native addon of another Node, otherwise the text of the
-// failure
+// describe formats a concise, redacted connection error message with actionable hints for missing commands or ABI mismatches.
 func describe(err error) string {
 	if abi, ok := errors.AsType[*abiError](err); ok {
 		return mcp.Redact(abi.Error())
@@ -71,12 +69,12 @@ func describe(err error) string {
 	}
 	text := strings.TrimSpace(err.Error())
 	if text == "" {
-		text = "It failed without saying why."
+		text = "Failed without a reason."
 	}
 	return mcp.Redact(text)
 }
 
-// Native addon of a server that does not load under the Node it runs on. Every retry loads the same binary
+// abiError reports a Node.js native add-on compiled for an incompatible ABI version.
 type abiError struct{ msg string }
 
 func (e *abiError) Error() string { return e.msg }
@@ -86,8 +84,7 @@ var (
 	abiVersions = regexp.MustCompile(`(?s)using\s+NODE_MODULE_VERSION (\d+)\..*?requires\s+NODE_MODULE_VERSION (\d+)`)
 )
 
-// The native addon failure a server's stderr shows in place of err, err itself when it shows none. Servers run on the package manager's
-// Node, so the remedy rebuilds under it. On a machine it has no Node for, under the Node.js on PATH
+// abiOr inspects child stderr for Node ABI errors and returns an actionable rebuild error if matched.
 func (p *pool) abiOr(server, stderr string, err error) error {
 	if !strings.Contains(stderr, "NODE_MODULE_VERSION") && !strings.Contains(stderr, "ERR_DLOPEN_FAILED") {
 		return err
@@ -97,7 +94,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 		module = cmp.Or(m[1], m[2])
 	}
 	pm := p.m.helpers.Packages
-	add := "This server's native add-on, " + cmp.Or(module, "named in logs/mcp-stderr.log") + ", "
+	add := "This server's native add-on (" + cmp.Or(module, "see logs/mcp-stderr.log") + ") "
 	if missing, merr := pm.Missing(packages.NPM); merr == nil && missing == "" {
 		node, _ := pm.Installed(packages.Node, false)
 		npm, _ := pm.Installed(packages.NPM, false)
@@ -119,7 +116,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 	if v := abiVersions.FindStringSubmatch(stderr); v != nil {
 		head = fmt.Sprintf("%swas built for Node.js module version %s, but the Node.js on your PATH needs %s.", add, v[1], v[2])
 	}
-	// The Node.js and npm on the search path the profile's servers start with
+	// Inspect Node.js and npm on the profile's child PATH.
 	env := p.m.helpers.Terminal.ChildEnv(p.cfg, nil)
 	key, _ := terminal.PathKey(env)
 	node, npm := packages.Which("node", env[key]), packages.Which("npm", env[key])
@@ -130,7 +127,7 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 	return &abiError{msg: head + " To rebuild it under that Node.js, " + rebuild(root, pkg, node, npm) + "."}
 }
 
-// Package folder and name a module path sits in under node_modules, empty when it sits in none
+// packageOf extracts the package root directory and package name from a node_modules module path.
 func packageOf(module string) (string, string) {
 	parts := strings.Split(filepath.ToSlash(module), "/")
 	for i := len(parts) - 2; i >= 0; i-- {
@@ -146,7 +143,7 @@ func packageOf(module string) (string, string) {
 	return "", ""
 }
 
-// Command that rebuilds the package under the Node given, or that removes an npx copy to have it reinstalled
+// rebuild returns a shell command to rebuild a native add-on or clear a cached npx copy.
 func rebuild(root, pkg, node, npm string) string {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'" }
 	if runtime.GOOS == "windows" {

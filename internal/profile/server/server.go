@@ -32,8 +32,7 @@ func (s *service) Mount(services *connect.Server) {
 	profilev1connect.RegisterProfileServiceHandler(services, s)
 }
 
-// Error a caller reads: a request that names no profile it can act on as an invalid argument, a missing one as not found, one already there
-// as already existing
+// refusal maps profile errors to Connect status codes.
 func refusal(err error) error {
 	if err == nil {
 		return nil
@@ -51,8 +50,7 @@ func refusal(err error) error {
 	return err
 }
 
-// Profile the window of the request is on, the one this server started on for a caller that names none, which the listing marks active.
-// A window whose profile is gone has none, so it can still list the profiles and switch to one
+// active returns the profile for the request window, falling back to the window profile when that profile is missing.
 func (s *service) active(ctx context.Context) string {
 	if cfg, err := server.Profile(ctx, s.profiles.Config(), ""); err == nil {
 		return cfg.Profile()
@@ -60,12 +58,12 @@ func (s *service) active(ctx context.Context) string {
 	return server.Window(ctx)
 }
 
-// Profile a request names, the one its window works on when it names none
+// named returns the trimmed profile name, defaulting to the window's active profile.
 func (s *service) named(ctx context.Context, name string) string {
 	return cmp.Or(strings.TrimSpace(name), s.active(ctx))
 }
 
-// Profile as a window reads it, active when it is the profile the window is on, with the windows on it besides that one
+// message converts profile.Info to the protobuf Profile representation for the requesting window.
 func message(info profile.Info, active string, windows map[string]int) *profilev1.Profile {
 	return &profilev1.Profile{Name: info.Name, Active: info.Name == active, Default: info.Default, Path: info.Path, Sticky: info.Sticky,
 		Model: info.Model, Provider: info.Provider, Skills: int32(info.Skills), HasEnv: info.HasEnv, HasSoul: info.HasSoul,
@@ -105,7 +103,7 @@ func (s *service) Show(ctx context.Context, request *profilev1.ShowRequest) (*pr
 }
 
 func (s *service) Create(ctx context.Context, request *profilev1.CreateRequest) (*profilev1.CreateResponse, error) {
-	// A profile made fresh or as a copy without a source named comes from the profile of the window that asks
+	// New profiles or clones without an explicit source default to the requesting window's active profile.
 	active := s.active(ctx)
 	made, err := s.profiles.Create(profile.Request{Name: request.GetName(), Clone: request.GetClone(), From: request.GetFrom(), All: request.GetAll(),
 		Channels: request.GetChannels(), SyncImports: request.GetSyncImports(), NoSkills: request.GetNoSkills(),
@@ -122,7 +120,7 @@ func (s *service) Create(ctx context.Context, request *profilev1.CreateRequest) 
 		Warnings: made.Warnings, Keys: made.Keys}, nil
 }
 
-// Deletes a profile. While other terminals are on it, only once the one asking says to go ahead, and they move to the default profile
+// Delete removes a profile, moving any other open terminals on it to the default profile once confirmed.
 func (s *service) Delete(ctx context.Context, request *profilev1.DeleteRequest) (*profilev1.DeleteResponse, error) {
 	done, err := s.profiles.Delete(request.GetName(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
 	if err != nil {
@@ -131,8 +129,7 @@ func (s *service) Delete(ctx context.Context, request *profilev1.DeleteRequest) 
 	return &profilev1.DeleteResponse{Path: done.Path, Done: done.Done, Failed: done.Failed, Failure: done.Failure, Windows: int32(done.Windows)}, nil
 }
 
-// Checks that the window that asks can be on the profile and says how it stands. The window names it from its next request on, and
-// nothing else of this server changes, whichever process the window is in
+// Switch verifies that the target profile is usable and returns its status without mutating server state.
 func (s *service) Switch(ctx context.Context, request *profilev1.SwitchRequest) (*profilev1.SwitchResponse, error) {
 	if err := s.profiles.Check(request.GetName()); err != nil {
 		return nil, refusal(err)
@@ -145,7 +142,7 @@ func (s *service) Switch(ctx context.Context, request *profilev1.SwitchRequest) 
 	return &profilev1.SwitchResponse{Profile: shown}, nil
 }
 
-// Makes the profile the one a new terminal opens with, the default one for none
+// SetOpening sets the default startup profile, or resets to the default profile if empty.
 func (s *service) SetOpening(ctx context.Context, request *profilev1.SetOpeningRequest) (*profilev1.SetOpeningResponse, error) {
 	name := strings.TrimSpace(request.GetName())
 	if name == "" {
@@ -161,7 +158,7 @@ func (s *service) SetOpening(ctx context.Context, request *profilev1.SetOpeningR
 	return &profilev1.SetOpeningResponse{Profile: shown}, nil
 }
 
-// Renames a profile. While other terminals are on it, only once the one asking says to go ahead, and they follow it to the new name
+// Rename renames a profile and updates other open terminals on it once confirmed.
 func (s *service) Rename(ctx context.Context, request *profilev1.RenameRequest) (*profilev1.RenameResponse, error) {
 	done, err := s.profiles.Rename(request.GetOld(), request.GetNew(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
 	if err != nil {
@@ -170,8 +167,7 @@ func (s *service) Rename(ctx context.Context, request *profilev1.RenameRequest) 
 	return &profilev1.RenameResponse{Path: done.Path, Name: done.Name, Done: done.Done, Failed: done.Failed, Windows: int32(done.Windows)}, nil
 }
 
-// Keeps the window that asks counted as on its profile, and live on this server, until the stream ends, however it ends, and tells it each
-// time that profile is renamed, which the window follows, or deleted, which moves it to the default profile
+// Attend tracks an open window on its profile and streams rename or deletion events until the stream closes.
 func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, stream profilev1connect.ProfileServiceAttendServerStream) error {
 	attendance, err := s.profiles.Attend(server.WindowID(ctx), s.named(ctx, request.GetProfile()))
 	if err != nil {
@@ -179,7 +175,7 @@ func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, 
 	}
 	defer attendance.Close()
 	defer s.host.Windows.Attend(server.WindowID(ctx), server.Own(ctx))()
-	// The window knows it counts from here on
+	// Signal to the client that window attendance is now active.
 	if err := stream.SendHeaders(); err != nil {
 		return err
 	}
@@ -287,7 +283,7 @@ func (s *service) Bundled(ctx context.Context, request *profilev1.BundledRequest
 	return &profilev1.BundledResponse{Note: note}, nil
 }
 
-// Has the profile keep pulling what the profile of the window that asks imports from other agents, or stop
+// SyncImports enables or disables syncing imported skills and prompts with other profiles.
 func (s *service) SyncImports(ctx context.Context, request *profilev1.SyncImportsRequest) (*profilev1.SyncImportsResponse, error) {
 	note, err := s.profiles.SetSyncImports(s.named(ctx, request.GetName()), s.active(ctx), request.GetOn())
 	if err != nil {

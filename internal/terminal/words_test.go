@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A line bash runs, which a view may only hide where a heredoc provably holds it as data
+// Sample destructive command that must remain visible unless inside a provably data-only heredoc.
 const ran = "rm -rf /"
 
-// The four heredoc views of a command, by name
+// All four heredoc view helpers keyed by name.
 func heredocViews(command string) map[string]string {
 	return map[string]string{
 		"StripInertHeredocs": StripInertHeredocs(command),
@@ -24,7 +24,7 @@ func heredocViews(command string) map[string]string {
 	}
 }
 
-// Quoted heredoc bodies that python, osascript or cat read are blanked in the keyword view, terminator lines too, their line breaks kept
+// Quoted heredoc bodies for python, osascript, and cat are blanked while preserving line breaks.
 func TestInertHeredocBodiesAreBlanked(t *testing.T) {
 	for command, want := range map[string]string{
 		"osascript <<'EOF'\nset out to \"count \" & (count of items)\nEOF": "osascript <<'EOF'\n\n",
@@ -59,12 +59,12 @@ func TestInertHeredocBodiesAreBlanked(t *testing.T) {
 			t.Errorf("%q strips to %q, want %q", command, got, want)
 		}
 		if strings.Count(got, "\n") != strings.Count(command, "\n") {
-			t.Errorf("%q loses line breaks: %q", command, got)
+			t.Errorf("%q changed newline count: %q", command, got)
 		}
 	}
 }
 
-// A heredoc that may run, an opener that can't be proven, and a << that opens nothing leave the command whole in every view
+// Executable heredocs, unparseable openers, and non-heredoc << tokens remain unchanged across all views.
 func TestHeredocsThatMayRunStayVisible(t *testing.T) {
 	for _, command := range []string{
 		"cat <<EOF\nfoo & bar\nEOF",
@@ -119,13 +119,13 @@ func TestHeredocsThatMayRunStayVisible(t *testing.T) {
 	} {
 		for view, got := range heredocViews(command) {
 			if got != command {
-				t.Errorf("%s turns %q into %q", view, command, got)
+				t.Errorf("%s modified %q to %q", view, command, got)
 			}
 		}
 	}
 }
 
-// A python or osascript body is code that can reach a shell: the data views keep it, the inert views take it as data
+// Python and osascript bodies can invoke shells, so data views keep them while inert views mask them.
 func TestDataViewsKeepCodeBodies(t *testing.T) {
 	for _, command := range []string{
 		"python3 - <<'PY'\nos.system('x')\nPY",
@@ -137,27 +137,26 @@ func TestDataViewsKeepCodeBodies(t *testing.T) {
 		"osascript <<'EOF'\ndo shell script \"launchctl bootout gui/501/app\"\nEOF",
 	} {
 		if got := StripDataHeredocs(command); got != command {
-			t.Errorf("the data view blanks the code body of %q: %q", command, got)
+			t.Errorf("StripDataHeredocs blanked code body of %q: %q", command, got)
 		}
 		if got := DropDataHeredocs(command); got != command {
-			t.Errorf("the dropped data view takes out the code body of %q: %q", command, got)
+			t.Errorf("DropDataHeredocs removed code body of %q: %q", command, got)
 		}
 		opener, rest, _ := strings.Cut(command, "\n")
 		terminator := rest[strings.LastIndexByte(rest, '\n')+1:]
 		if got, want := StripInertHeredocs(command), opener+"\n"+strings.Repeat("\n", strings.Count(rest, "\n")); got != want {
-			t.Errorf("the inert view of %q is %q, want %q", command, got, want)
+			t.Errorf("StripInertHeredocs(%q) = %q, want %q", command, got, want)
 		}
 		if got, want := DropInertHeredocs(command), opener+"\n"+terminator; got != want {
-			t.Errorf("the dropped inert view of %q is %q, want %q", command, got, want)
+			t.Errorf("DropInertHeredocs(%q) = %q, want %q", command, got, want)
 		}
 	}
 	if got := StripDataHeredocs("cat <<'EOF'\npayload text\nEOF"); got != "cat <<'EOF'\n\n" {
-		t.Errorf("the data view keeps a cat body: %q", got)
+		t.Errorf("StripDataHeredocs did not blank cat body: %q", got)
 	}
 }
 
-// A body taken out keeps its terminator line, so the opener never pairs with a later heredoc's terminator and every later line stays a
-// command; a quote in a body or a comment opens nothing after it
+// Dropped bodies keep terminator lines so openers do not pair with later terminators and quotes in bodies do not affect subsequent commands.
 func TestDroppedBodiesKeepTheirTerminators(t *testing.T) {
 	for command, want := range map[string]string{
 		"cat <<'EOF'\nx\nEOF\ntrue; \"reboot\"":                                    "cat <<'EOF'\nEOF\ntrue; \"reboot\"",
@@ -184,15 +183,15 @@ func TestDroppedBodiesKeepTheirTerminators(t *testing.T) {
 			t.Errorf("%q drops to %q, want %q", command, got, want)
 		}
 		if got := DropInertHeredocs(command); got != want {
-			t.Errorf("the inert view drops %q to %q, want %q", command, got, want)
+			t.Errorf("DropInertHeredocs(%q) = %q, want %q", command, got, want)
 		}
 		if got := StripDataHeredocs(command); strings.Count(got, "\n") != strings.Count(command, "\n") || len(got) >= len(command) {
-			t.Errorf("the data view blanks %q to %q", command, got)
+			t.Errorf("StripDataHeredocs(%q) = %q", command, got)
 		}
 	}
 }
 
-// A $ in a delimiter is never read: bash ends a $'E' or $"E" body at E, not $E, so the command after it runs, and no view may hide it
+// Delimiters containing $ are rejected because bash stops $'E' at E, leaving subsequent lines executable.
 func TestADollarInADelimiterIsNeverGuessed(t *testing.T) {
 	for _, command := range []string{
 		"cat <<$'E'\nx\nE\n" + ran + "\n$E",
@@ -204,20 +203,19 @@ func TestADollarInADelimiterIsNeverGuessed(t *testing.T) {
 	} {
 		for view, got := range heredocViews(command) {
 			if got != command {
-				t.Errorf("%s hides the line after a $ delimiter of %q: %q", view, command, got)
+				t.Errorf("%s hid lines after $ delimiter in %q: %q", view, command, got)
 			}
 		}
 		if spans, ok := HeredocBodies(command); ok {
-			t.Errorf("the bodies of %q read as %v", command, spans)
+			t.Errorf("HeredocBodies(%q) unexpectedly succeeded: %v", command, spans)
 		}
 	}
 	for unit, body := range HeredocWrites("cat <<$'E'\nx\nE\n" + ran + "\n$E") {
-		t.Errorf("a $ delimiter's heredoc is written as %q, %q", unit, body)
+		t.Errorf("HeredocWrites yielded unexpected entry for $ delimiter: %q, %q", unit, body)
 	}
 }
 
-// Who reads a heredoc: assignments, a bare env, value-only wrappers and a directory may come before the owner's name, Unicode spaces
-// and case folding read as Python reads them, and only pipes into text filters named bare may follow
+// Heredoc consumer matching handles env assignments, value-only wrappers, Unicode whitespace, case folding, and bare text-filter pipelines.
 func TestHeredocOwners(t *testing.T) {
 	for opener, want := range map[string]struct{ inert, data bool }{
 		"timeout 600 python3 - <<'PY'":                      {inert: true},
@@ -298,16 +296,15 @@ func TestHeredocOwners(t *testing.T) {
 		} {
 			switch {
 			case view.masked && view.got != blanked:
-				t.Errorf("%s keeps the body of %q: %q", view.name, opener, view.got)
+				t.Errorf("%s preserved body of %q: %q", view.name, opener, view.got)
 			case !view.masked && view.got != command:
-				t.Errorf("%s hides the body of %q: %q", view.name, opener, view.got)
+				t.Errorf("%s hid body of %q: %q", view.name, opener, view.got)
 			}
 		}
 	}
 }
 
-// Every heredoc body, quoted or not, by byte offsets without its terminator line, an unquoted body's backslash line ends joined as bash
-// joins them; none when a << can't be read or a body never ends
+// HeredocBodies returns byte spans for all bodies and joins unquoted line-continuation backslashes.
 func TestHeredocBodies(t *testing.T) {
 	for command, want := range map[string][]string{
 		"echo hi":    nil,
@@ -334,7 +331,7 @@ func TestHeredocBodies(t *testing.T) {
 	} {
 		spans, ok := HeredocBodies(command)
 		if !ok {
-			t.Errorf("the bodies of %q are not read", command)
+			t.Errorf("HeredocBodies(%q) returned ok=false", command)
 			continue
 		}
 		var bodies []string
@@ -342,16 +339,16 @@ func TestHeredocBodies(t *testing.T) {
 			bodies = append(bodies, command[span[0]:span[1]])
 		}
 		if !slices.Equal(bodies, want) {
-			t.Errorf("the bodies of %q are %q, want %q", command, bodies, want)
+			t.Errorf("HeredocBodies(%q) = %q, want %q", command, bodies, want)
 		}
 	}
 	command := "echo \u00e9; cat <<'E'\nb\u00f8dy\nE"
 	start := strings.Index(command, "b\u00f8dy")
 	if spans, _ := HeredocBodies(command); !slices.Equal(spans, [][2]int{{start, start + len("b\u00f8dy\n")}}) {
-		t.Errorf("the body of %q is at %v, want byte offsets from %d", command, spans, start)
+		t.Errorf("HeredocBodies(%q) = %v, want byte offset from %d", command, spans, start)
 	}
 	if spans, ok := HeredocBodies("cat <<'' <<''"); !ok || !slices.Equal(spans, [][2]int{{13, 13}, {13, 13}}) {
-		t.Errorf("bodies opened on the last line are at %v, %v, want the end of the text", spans, ok)
+		t.Errorf("HeredocBodies empty delimiters = (%v, %v), want [(13,13) (13,13)], true", spans, ok)
 	}
 	for _, command := range []string{
 		"echo $((1 << 2)); kill -9 '-1'",
@@ -368,13 +365,12 @@ func TestHeredocBodies(t *testing.T) {
 		"cat <<'A'\nx\nA\ncat <<'B'\nnever ends",
 	} {
 		if spans, ok := HeredocBodies(command); ok {
-			t.Errorf("the bodies of %q read as %v", command, spans)
+			t.Errorf("HeredocBodies(%q) unexpectedly succeeded: %v", command, spans)
 		}
 	}
 }
 
-// Each command line that opens heredocs, from the simple command owning its first heredoc, with its bodies as written, up to the first
-// opener that can't be read or body that never ends
+// HeredocWrites yields each heredoc command line and body, stopping at the first unparseable opener or unterminated body.
 func TestHeredocWrites(t *testing.T) {
 	type write struct{ unit, body string }
 	for command, want := range map[string][]write{
@@ -411,7 +407,7 @@ func TestHeredocWrites(t *testing.T) {
 			got = append(got, write{unit, body})
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("the writes of %q are %q, want %q", command, got, want)
+			t.Errorf("HeredocWrites(%q) = %q, want %q", command, got, want)
 		}
 	}
 	read := 0
@@ -420,33 +416,32 @@ func TestHeredocWrites(t *testing.T) {
 		break
 	}
 	if read != 1 {
-		t.Errorf("a reader that stops at the first write read %d", read)
+		t.Errorf("early break read %d items, want 1", read)
 	}
 }
 
-// Long and malformed inputs come out right: a 300-line write is taken out whole, 200 unterminated openers and 20,000 joined backslash
-// lines keep every view whole, and 2,000 written files each keep their terminator
+// Large and malformed inputs complete safely without altering non-data commands.
 func TestLongHeredocInputs(t *testing.T) {
 	command := "cat > notes.md <<'EOF'\n" + strings.Repeat("line: it's a plain sentence with words\n", 300) + "EOF"
 	if got := DropDataHeredocs(command); got != "cat > notes.md <<'EOF'\nEOF" {
-		t.Errorf("a long write drops to %q", got)
+		t.Errorf("DropDataHeredocs on long write = %q", got)
 	}
 	for _, command := range []string{strings.Repeat("cat <<EOF\n", 200), "cat <<EOF\n" + strings.Repeat("\\\\\\\n", 20000) + "EOF\n"} {
 		for view, got := range heredocViews(command) {
 			if got != command {
-				t.Errorf("%s changes a malformed command of %d bytes", view, len(command))
+				t.Errorf("%s modified malformed %d-byte command", view, len(command))
 			}
 		}
 		if _, ok := HeredocBodies(command); ok {
-			t.Errorf("the bodies of a malformed command of %d bytes are read", len(command))
+			t.Errorf("HeredocBodies succeeded on malformed %d-byte command", len(command))
 		}
 	}
 	if got, want := DropDataHeredocs(strings.Repeat("cat > f <<'E'\nx & y\nE\n", 2000)), strings.Repeat("cat > f <<'E'\nE\n", 2000); got != want {
-		t.Errorf("2,000 writes drop to %d bytes, want %d", len(got), len(want))
+		t.Errorf("DropDataHeredocs on 2,000 writes returned %d bytes, want %d", len(got), len(want))
 	}
 }
 
-// Python's whitespace is one rule: strs.Space, the class strs.SpaceClass and the set str.isspace accepts agree on every character
+// strs.Space and strs.SpaceClass match Python's str.isspace for every valid rune.
 func TestPythonWhitespaceIsOneRule(t *testing.T) {
 	class := regexp.MustCompile(`^[` + strs.SpaceClass + `]$`)
 	isspace := func(r rune) bool {

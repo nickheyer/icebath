@@ -6,61 +6,59 @@ import (
 	"time"
 )
 
-// What made a request to the model fail, as the ladder takes it
+// Failure classifies a model request error for retry-ladder decisions.
 type Failure int
 
 const (
-	// A failure waiting never mends: a refused key, a refusal of what was asked, a bad request, credit run out
+	// Never indicates a non-retryable error (auth, policy, malformed request, quota).
 	Never Failure = iota
-	// The provider said it is overloaded
+	// Overloaded indicates provider capacity overload.
 	Overloaded
-	// The provider failed on its side
+	// Outage indicates a provider server error.
 	Outage
-	// The provider limits the requests it takes
+	// Limited indicates rate limiting.
 	Limited
-	// No answer came: the network failed or the provider did not answer in time
+	// Unreached indicates a network or timeout failure.
 	Unreached
 )
 
-// Why the ladder stops rather than waits
+// Stop explains why the retry ladder declined to wait.
 type Stop int
 
 const (
-	// It waits, and the request is tried again
+	// Going indicates another retry wait should occur.
 	Going Stop = iota
-	// The failure is one waiting never mends
+	// Refused indicates a non-retryable failure.
 	Refused
-	// Every wait it may take was taken
+	// Spent indicates all retry attempts were exhausted.
 	Spent
-	// The provider takes requests again only later than what is left of the wait in all
+	// Late indicates the provider reset exceeds the remaining total wait budget.
 	Late
-	// The wait in all is spent
+	// Long indicates the total wait budget is exhausted.
 	Long
-	// The time limit of the work comes before the wait would end
+	// Due indicates the deadline would expire before the wait finishes.
 	Due
 )
 
 const (
-	// First wait, doubled with each one after it up to the longest
+	// Exponential backoff parameters: 15s initial, 60s max, up to 20% jitter, 5s minimum remaining wait.
 	first   = 15 * time.Second
 	longest = time.Minute
-	// Most a wait is lengthened at random, as a share of it, so the requests of many sessions do not come back at once
-	jitter = 0.2
-	// Shortest wait worth taking once a bound shortened it
-	least = 5 * time.Second
+	jitter  = 0.2
+	least   = 5 * time.Second
 )
 
-// How far the ladder may go
+// Bounds configures retry limits and time budgets for a Ladder.
 type Bounds struct {
-	// Waits it may take, none when zero
+	// Tries is the maximum number of waits (0 disables waiting).
 	Tries int
-	// Longest it waits in all, no bound when zero
+	// Total is the maximum cumulative wait duration (0 means unbounded).
 	Total time.Duration
-	// Moment by which a wait must have ended, such as the time limit of a reply or of a run. None when zero
+	// Until is an optional wall-clock deadline by which any wait must finish.
 	Until time.Time
 }
 
-// The waits of one request that keeps failing, each taken once every retry and fallback of a try failed
+// Ladder computes bounded exponential backoff delays across provider recovery cycles.
 type Ladder struct {
 	bounds Bounds
 	tries  int
@@ -71,25 +69,23 @@ func New(bounds Bounds) *Ladder {
 	return &Ladder{bounds: bounds}
 }
 
-// Waits taken so far
+// Tries returns the number of waits taken so far.
 func (l *Ladder) Tries() int {
 	return l.tries
 }
 
-// Time waited so far, in all
+// Waited returns the cumulative wait duration so far.
 func (l *Ladder) Waited() time.Duration {
 	return l.waited
 }
 
-// Waits the ladder may take in all
+// Most returns the configured maximum number of tries.
 func (l *Ladder) Most() int {
 	return l.bounds.Tries
 }
 
-// Wait before the next try after the failure, counted as taken, or why the ladder stops. A reset the provider gave is waited whole, and
-// stops the ladder when it ends later than the wait in all or the time limit allow. Otherwise the waits go 15 seconds, 30, then a minute
-// each, each up to a fifth longer at random, shortened to what is left of the wait in all and of the time limit, and none shorter than 5
-// seconds
+// Next computes and records the next retry delay for failure, honoring any provider reset duration.
+// Exponential waits run 15s, 30s, 60s... with up to 20% jitter, clamped to remaining budget/deadline (min 5s).
 func (l *Ladder) Next(failure Failure, reset time.Duration, now time.Time) (time.Duration, Stop) {
 	switch {
 	case failure == Never:
@@ -134,8 +130,7 @@ func (l *Ladder) Next(failure Failure, reset time.Duration, now time.Time) (time
 	return wait, Going
 }
 
-// Waits the length given, telling each what is left of it as the wait starts and once a second after: true once it ran its whole length,
-// false when each said to stop, and the context's error when it ended first
+// Wait sleeps for length, invoking each at start and once per second until completed, canceled, or each returns false.
 func Wait(ctx context.Context, length time.Duration, each func(left time.Duration) bool) (bool, error) {
 	end := time.Now().Add(length)
 	done := time.NewTimer(length)

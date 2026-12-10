@@ -41,8 +41,7 @@ func (s *service) Search(ctx context.Context, request *sessionsv1.SearchRequest)
 	}
 	request = proto.Clone(request).(*sessionsv1.SearchRequest)
 	request.Profile = profile
-	// A session the search keeps to is named as the other verbs name one, and a name that matches no session of the profile stays as it
-	// was, so it matches nothing
+	// Resolve scoped session IDs matching filter references; unresolved references stay unchanged so they match nothing.
 	if request.GetCompactedIn() != "" {
 		if request.CompactedIn, err = scopedID(ctx, store, profile, request.GetCompactedIn()); err != nil {
 			return nil, err
@@ -60,8 +59,7 @@ func (s *service) Search(ctx context.Context, request *sessionsv1.SearchRequest)
 	return &sessionsv1.SearchResponse{Hits: hits, Profile: profile}, nil
 }
 
-// scopedID returns the id of the session of the profile that ref names as Resolve reads it: its id, a unique start of it or its title. A
-// ref that names no session of the profile is returned as it is
+// scopedID resolves ref within profile to a session ID, returning ref unchanged if not found.
 func scopedID(ctx context.Context, store sessions.Store, profile, ref string) (string, error) {
 	session, err := store.Resolve(ctx, profile, ref)
 	switch {
@@ -100,8 +98,7 @@ func (s *service) RefreshPrompts(ctx context.Context, request *sessionsv1.Refres
 	profile := cfg.Profile()
 	id := request.GetSessionId()
 	if id == "" {
-		// Each session in the profile reads the raised prompt count on its next turn and builds its prompt again, so no keeper refresh is
-		// needed here
+		// Sessions in this profile pick up the bumped prompt revision on their next turn, so no keeper refresh is needed here.
 		held, epoch, err := store.RefreshProfile(ctx, profile)
 		if err != nil {
 			return nil, failure(err)
@@ -146,8 +143,7 @@ func (s *service) RepairPrompts(ctx context.Context, request *sessionsv1.RepairP
 	return response, failure(err)
 }
 
-// guidance returns the system prompt sections that the tools add for the profile: each section in a prompt built with the tools that a
-// prompt built without them lacks. It returns nil when either prompt fails to build.
+// guidance returns system prompt sections added by tools for cfg by comparing prompts built with and without tools, or nil on error.
 func (s *service) guidance(ctx context.Context, cfg *config.Config, tools []string) []string {
 	without, err := s.prompts.Sections(ctx, &prompt.Env{Config: cfg})
 	if err != nil {
@@ -167,10 +163,8 @@ func (s *service) guidance(ctx context.Context, cfg *config.Config, tools []stri
 	return out
 }
 
-// Page reads one page of the transcript of a session of the profile, from the session a resume of it loads: the view the request names,
-// active when it names none, paged by limit, offset, the newest end, a row id or a cursor, across the compression lineage when it asks,
-// with long tool results cut to their previews when it gives a preview length. The cursor of the page before it comes back when a page
-// from the newest end left older messages.
+// Page returns a transcript page for the resolved target session using the requested view (defaulting to active), pagination
+// parameters, lineage flag, and optional tool preview truncation.
 func (s *service) Page(ctx context.Context, request *sessionsv1.PageRequest) (*sessionsv1.PageResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -188,7 +182,7 @@ func (s *service) Page(ctx context.Context, request *sessionsv1.PageRequest) (*s
 	if word := request.GetView(); word != "" {
 		var known bool
 		if view, known = sessions.ViewOf(word); !known {
-			return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "view", "The view must be active, display or all."))
+			return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "view", "View must be active, display, or all."))
 		}
 	}
 	read := sessions.Read{View: view, Offset: int(request.GetOffset()), Latest: request.GetLatest(), After: request.GetAfter(),
@@ -207,7 +201,7 @@ func (s *service) Page(ctx context.Context, request *sessionsv1.PageRequest) (*s
 	if chars := request.GetToolPreviewChars(); chars != 0 {
 		read.Previews = Previews(s.tools, profile, int(chars))
 	}
-	// The store fills the reactions of every message of the page
+	// Reactions are populated by the store.
 	page, err := store.Page(ctx, target, read)
 	if err != nil {
 		return nil, failure(err)
@@ -219,18 +213,14 @@ func (s *service) Page(ctx context.Context, request *sessionsv1.PageRequest) (*s
 	return out, nil
 }
 
-// Visible returns what a reader of the profile of cfg sees of a note a model wrote between steps, or of a reply that holds one: the text
-// without its reasoning blocks and the space around it, without the recalled memory it repeats, its secrets masked as a kept reply masks
-// them. Nothing is left of a text that held no more than those
+// Visible returns a redactor that strips reasoning blocks, surrounding whitespace, recalled-memory fences, and secrets from model commentary or replies.
 func Visible(cfg *config.Config) func(text string) string {
 	return func(text string) string {
 		return terminal.RedactReply(cfg, memory.Unfenced(strings.TrimSpace(transport.StripReasoning(text))))
 	}
 }
 
-// Projection returns what a read of a transcript with the settings of cfg makes of each message, as sessions.Project makes it: the notes a
-// model wrote between steps shown apart from its reasoning when the sessions registry says the transcripts of the profile show them, each as
-// Visible shows it, and shown nowhere when it does not or there is no registry
+// Projection returns a message projector for cfg and stores, enabling commentary extraction only when configured in stores.
 func Projection(cfg *config.Config, stores *sessions.Registry) func(*sessionsv1.Message) *sessionsv1.Message {
 	enabled, visible := stores != nil && stores.Commentary(cfg), Visible(cfg)
 	return func(m *sessionsv1.Message) *sessionsv1.Message {
@@ -238,7 +228,7 @@ func Projection(cfg *config.Config, stores *sessions.Registry) func(*sessionsv1.
 	}
 }
 
-// projection returns the Projection of a read with the settings of cfg through the sessions host of the service
+// projection builds a message projector for cfg using the service's session registry.
 func (s *service) projection(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
 	var stores *sessions.Registry
 	if s.sessions != nil {
@@ -247,8 +237,7 @@ func (s *service) projection(cfg *config.Config) func(*sessionsv1.Message) *sess
 	return Projection(cfg, stores)
 }
 
-// shown returns what a reader of the profile of cfg is shown of one message of a transcript: the message as Projection makes it, with
-// hidden tool call arguments redacted
+// shown returns a projector that transforms a message and redacts hidden tool call arguments.
 func (s *service) shown(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
 	project := s.projection(cfg)
 	return func(m *sessionsv1.Message) *sessionsv1.Message {
@@ -256,7 +245,7 @@ func (s *service) shown(cfg *config.Config) func(*sessionsv1.Message) *sessionsv
 	}
 }
 
-// displayed returns the messages of a transcript as a reader of the profile of cfg is shown them, each as shown makes it
+// displayed projects messages for display and redacts hidden tool call arguments.
 func (s *service) displayed(cfg *config.Config, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	if len(messages) == 0 {
 		return messages
@@ -269,9 +258,7 @@ func (s *service) displayed(cfg *config.Config, messages []*sessionsv1.Message) 
 	return s.showMessages(cfg, out)
 }
 
-// Expand returns one shown message of a session of the profile with its whole content, read in the session a resume of it loads, or in
-// that session's resume lineage when the request asks. The message is unset when the transcript does not show it, such as a rewound
-// message, one only the model reads or one of another conversation.
+// Expand returns a single displayed message with full content from the target session (or its resume lineage), or empty if hidden or rewound.
 func (s *service) Expand(ctx context.Context, request *sessionsv1.ExpandRequest) (*sessionsv1.ExpandResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -285,7 +272,7 @@ func (s *service) Expand(ctx context.Context, request *sessionsv1.ExpandRequest)
 	if err != nil {
 		return nil, err
 	}
-	// The store fills the reactions of the message
+	// Reactions are populated by store.Expand.
 	message, err := store.Expand(ctx, target, request.GetMessage(), request.GetLineage())
 	if err != nil {
 		return nil, failure(err)
@@ -296,8 +283,7 @@ func (s *service) Expand(ctx context.Context, request *sessionsv1.ExpandRequest)
 	return &sessionsv1.ExpandResponse{Message: s.shown(s.config.In(profile))(message)}, nil
 }
 
-// Timeline lists the prompts a person sent in a session of the profile and its compression lineage, read from the session a resume of it
-// loads: at most limit prompts after the slot after, TimelineLimit when the request names no limit.
+// Timeline lists up to limit user prompts in the session and its compression lineage after slot after (defaulting to TimelineLimit).
 func (s *service) Timeline(ctx context.Context, request *sessionsv1.TimelineRequest) (*sessionsv1.TimelineResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -328,9 +314,7 @@ func (s *service) Timeline(ctx context.Context, request *sessionsv1.TimelineRequ
 		Total: int32(timeline.Total), More: timeline.More, Next: timeline.Next}, nil
 }
 
-// Jump returns the page of shown messages that starts at one human prompt of a session of the profile, read from the session a resume of it
-// loads: at most limit messages, JumpLimit when the request names no limit, with long tool results cut to their previews when the request
-// gives a preview length. Found is false when the message is not a shown prompt of the conversation.
+// Jump returns a page of displayed messages starting at a given prompt (defaulting to JumpLimit), optionally truncating long tool results.
 func (s *service) Jump(ctx context.Context, request *sessionsv1.JumpRequest) (*sessionsv1.JumpResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -352,7 +336,7 @@ func (s *service) Jump(ctx context.Context, request *sessionsv1.JumpRequest) (*s
 	if chars := request.GetToolPreviewChars(); chars != 0 {
 		previews = Previews(s.tools, profile, int(chars))
 	}
-	// The store fills the reactions of every message of the page
+	// Reactions are populated by the store.
 	page, err := store.Jump(ctx, target, request.GetMessage(), limit, previews)
 	if err != nil {
 		return nil, failure(err)
@@ -368,11 +352,7 @@ func (s *service) Jump(ctx context.Context, request *sessionsv1.JumpRequest) (*s
 	return out, nil
 }
 
-// Previews returns what a read of a transcript that asks for previews of chars characters cuts, from the preview declarations of the tools
-// of the registry that the profile gets: a tool that declares Whole goes to Whole, and any other goes to Long when it declares Long and adds
-// an envelope when it declares body or scalar keys. A tool that runs commands goes to Commands as well. A tool of another profile is left
-// out, and a name that several tools declare is listed once in each list. A nil registry gives previews that cut every long result as
-// text.
+// Previews builds truncation rules for chars characters from tools registered for profile, returning text-only defaults if registry is nil.
 func Previews(registry *tools.Registry, profile string, chars int) *sessions.Previews {
 	previews := &sessions.Previews{Chars: chars}
 	if registry == nil {
@@ -382,11 +362,11 @@ func Previews(registry *tools.Registry, profile string, chars int) *sessions.Pre
 		if def.Name == "" || (def.Profile != "" && def.Profile != profile) {
 			continue
 		}
-		// A tool that runs commands may deliver a message to another agent on the command line, whose result then stays whole
+		// Keep outputs intact for command-running tools that may deliver messages to other agents.
 		if def.Runs == tools.RunsCommands && !slices.Contains(previews.Commands, def.Name) {
 			previews.Commands = append(previews.Commands, def.Name)
 		}
-		// A result that is never cut needs no envelope
+		// Whole-output tools do not need envelope truncation rules.
 		if def.Preview.Whole {
 			if !slices.Contains(previews.Whole, def.Name) {
 				previews.Whole = append(previews.Whole, def.Name)
@@ -404,16 +384,13 @@ func Previews(registry *tools.Registry, profile string, chars int) *sessions.Pre
 	return previews
 }
 
-// ReadTarget returns the session whose rows a read of the transcript of the session id of the profile reads: the current transcript of its
-// creation receipt, as a restore of the receipt would commit it, when it has one, and otherwise the session a resume of it loads. The session,
-// the target and, for a receipt, every segment of the target's resume lineage must be sessions of the profile; anything else is not found.
-// A receipt that names another session or no transcript fails with a storage_unavailable refusal.
+// ReadTarget resolves the backing transcript session ID for id in profile (via creation receipt if present, otherwise ResumeTarget) and
+// verifies profile ownership.
 func ReadTarget(ctx context.Context, store sessions.Store, profile, id string) (string, error) {
 	return readTarget(ctx, store, profile, id, true)
 }
 
-// readTarget is ReadTarget, which takes for a session without a receipt the session a resume loads when resume is set, and otherwise the
-// session that holds its conversation now: the tip of its compression chain
+// readTarget resolves the target session for id in profile, following ResumeTarget when resume is true or Segments otherwise for unreceipted sessions.
 func readTarget(ctx context.Context, store sessions.Store, profile, id string, resume bool) (string, error) {
 	if err := ofProfile(ctx, store, profile, id); err != nil {
 		return "", err
@@ -428,7 +405,7 @@ func readTarget(ctx context.Context, store sessions.Store, profile, id string, r
 			return "", failure(err)
 		}
 		if receipt.Session != id {
-			return "", failure(fault.Refuse(fault.ReasonStorageUnavailable, "receipt", "The creation receipt of the session names another session."))
+			return "", failure(fault.Refuse(fault.ReasonStorageUnavailable, "receipt", "Creation receipt points to a different session."))
 		}
 		restored, err := store.Bindings().Restorable(ctx, receipt)
 		if err != nil {
@@ -436,9 +413,9 @@ func readTarget(ctx context.Context, store sessions.Store, profile, id string, r
 		}
 		target := restored.Target()
 		if target == "" {
-			return "", failure(fault.Refuse(fault.ReasonStorageUnavailable, "receipt", "The creation receipt of the session names no transcript."))
+			return "", failure(fault.Refuse(fault.ReasonStorageUnavailable, "receipt", "Creation receipt has no target transcript."))
 		}
-		// A receipt never leads a read into the transcript of another profile, nor into one the store lost
+		// Ensure receipt-backed lineage stays within the requested profile and exists in the store.
 		lineage, err := store.ResumeLineage(ctx, target)
 		if err != nil {
 			return "", failure(err)
@@ -473,8 +450,7 @@ func readTarget(ctx context.Context, store sessions.Store, profile, id string, r
 	return target, nil
 }
 
-// ofProfile checks that the store has the session and that it belongs to the profile, and answers not found otherwise, the same for both,
-// so a read never learns of a session of another profile
+// ofProfile verifies that id exists and belongs to profile, returning ErrNotFound for either mismatch.
 func ofProfile(ctx context.Context, store sessions.Store, profile, id string) error {
 	session, err := store.Get(ctx, id)
 	if err != nil {
@@ -486,7 +462,7 @@ func ofProfile(ctx context.Context, store sessions.Store, profile, id string) er
 	return nil
 }
 
-// Stored reads one page of the stored transcript of a session of the requested profile, or of the profile in use, as StoredPage reads it.
+// Stored reads a page of the stored transcript for a session in the requested or active profile via StoredPage.
 func (s *service) Stored(ctx context.Context, request *sessionsv1.StoredRequest) (*sessionsv1.StoredResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -499,31 +475,21 @@ func (s *service) Stored(ctx context.Context, request *sessionsv1.StoredRequest)
 	return StoredPage(ctx, store, cfg, request, s.shown(cfg))
 }
 
-// StoredPage reads one page of the stored transcript of a session of the profile of cfg without attaching to it, the way upstream's
-// session.transcript reads one: no agent is built, no viewer joins and nothing is written. Its rows are the shown messages of the session
-// that holds the conversation now, or of its whole resume lineage while that lineage is within the resume limit, each compaction handoff a
-// shown message holds as a row of its own just before it, a summary that no shown message follows yet as such a row at the newest end, and
-// before them, when tool results on the page answer calls of an earlier page,
-// one hidden agent row with those calls. A page holds at most limit rows, handoff rows included, plus the tool results that stay with their
-// call, and at most two MiB, cutting a single row that is larger alone to its identity and the head of its text, marked truncated. Images
-// keep their type and drop their bytes, which Expand reads, unless the request asks for them inline. Latest pages back from the newest
-// message and gives no cursor past the oldest page. Otherwise the read polls forward from the oldest message and always gives a cursor, so a reader that caught up keeps polling from
-// it, and it continues only while nothing but appends happened since; any other change restarts the read from the first page. A cursor of
-// another session or the other direction is refused. Revision is the transcript revision of the conversation with the tally of its
-// reactions, as the page saw it. The resume limit is the one cfg sets. Each row is on the page as shown makes it, before the page is
-// measured, and as it is stored when shown is nil.
+// StoredPage returns a snapshot page of a session's stored transcript (up to limit rows or 2 MiB, defaulting to 100 rows) without
+// attaching an agent or mutating state, expanding compaction handoffs and preceding tool calls as needed. Forward (oldest-first) reads
+// return cursors that reject non-append mutations, while reverse (latest) reads page backward without resuming.
 func StoredPage(ctx context.Context, store sessions.Store, cfg *config.Config, request *sessionsv1.StoredRequest,
 	shown func(*sessionsv1.Message) *sessionsv1.Message) (*sessionsv1.StoredResponse, error) {
 	id := request.GetId()
 	if id == "" {
-		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "id", "A transcript read names the session it reads."))
+		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "id", "Session ID is required."))
 	}
 	limit := int(request.GetLimit())
 	if limit == 0 {
 		limit = storedLimit
 	}
 	if limit < 1 || limit > storedRows {
-		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "limit", "A page holds 1 to 500 rows."))
+		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "limit", "Page limit must be between 1 and 500."))
 	}
 	order := storedOldest
 	if request.GetLatest() {
@@ -561,9 +527,7 @@ func StoredPage(ctx context.Context, store sessions.Store, cfg *config.Config, r
 	return out, nil
 }
 
-// The bounds of a stored transcript page: the most rows a page holds and the number it holds when the request names none, the most bytes
-// of messages it carries, and the tool results a page keeps with their call beyond its rows. The cursor of a page is the version word,
-// at most 1024 characters, and a page whose read the store could not hold to one state is read four times at most
+// Stored transcript paging limits, retry counts, cursor tag, and ordering names.
 const (
 	storedRows   = 500
 	storedLimit  = 100
@@ -576,25 +540,20 @@ const (
 	storedLatest = "latest"
 )
 
-// The display kinds of the rows a stored read makes itself: a compaction handoff, and the agent row that carries the calls of tool results
-// whose calls are on an earlier page, which no transcript shows
+// Synthetic message display kinds inserted during stored transcript paging.
 const (
 	handoffDisplay = "compaction"
 	contextDisplay = "hidden"
 )
 
-// storedKey places a shown message for a stored read: where the read orders it and the id of the first stored row of its message, which no
-// compaction or rotation moves. A key with sent set names a message whose group of handoffs and the message itself was cut between two
-// pages: oldest first the items of the group already sent, newest first the items still to send. The next page reads from that message
-// again. A key with position 0 names a compaction row that no message held when the page was read, by the id of its summary
+// storedKey identifies a cursor position by display order index, first durable row ID, and partial group item offset (sent). Position 0
+// denotes a standalone compaction summary keyed by summary ID.
 type storedKey struct {
 	position, durable, sent int64
 }
 
-// storedCursor is what the cursor of a stored read holds besides the session and the order it was given out for: the key of the page edge,
-// nil at the start of an empty transcript, and whether the page read the whole lineage. A cursor read oldest first also holds the segment
-// it read, the highest row id its pages read and the counts that tell an append from any other change. One read newest first holds the
-// segment only when it read that segment alone
+// storedCursor stores pagination state across pages: edge key, segment ID, highest row ID read, append-detection counts (oldest-first), and
+// whether the full lineage is included.
 type storedCursor struct {
 	key     *storedKey
 	segment string
@@ -603,9 +562,7 @@ type storedCursor struct {
 	whole   bool
 }
 
-// encode returns the token of the cursor of the session and order: the base64url text without padding of the JSON array of the version
-// word, the session, the order, the key as an array of two or three numbers or an empty array, the segment, the highest row id, the three
-// counts and the scope, with null for a part the cursor does not hold
+// encode serializes the cursor for id and order into an unpadded base64url JSON token.
 func (c storedCursor) encode(id, order string) string {
 	key := []int64{}
 	if c.key != nil {
@@ -621,19 +578,15 @@ func (c storedCursor) encode(id, order string) string {
 	if c.state != nil {
 		through, state = c.through, []int64{c.state.Live, c.state.Inactive, c.state.Revision}
 	}
-	// Numbers, strings, a boolean and null always encode
+	// Primitives always marshal cleanly.
 	raw, _ := json.Marshal([]any{storedTag, id, order, key, segment, through, state, c.whole})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-// decodeStored returns the cursor that the token holds for a read of the session in the order. Every token it can't take fails with the
-// same invalid_params refusal: one longer than 1024 characters, text that is not base64url or not a JSON array of eight parts, another
-// version word, session or order, a key part or count that is not a whole number from 0 to the largest int64, a key that is not two or three
-// numbers, or none for a cursor read oldest first, a sent count of 0, a scope that is not true or false, a cursor read oldest first without
-// its segment, highest row id or three counts, and one read newest first that holds a row id or counts, or a segment while it read the whole
-// lineage
+// decodeStored validates and decodes a stored transcript cursor for id and order, rejecting malformed, oversized, out-of-range, or
+// mismatched tokens with invalid_params.
 func decodeStored(token, id, order string) (storedCursor, error) {
-	invalid := fault.Refuse(fault.ReasonInvalidParams, "cursor", "The page cursor is not one this store gave out.")
+	invalid := fault.Refuse(fault.ReasonInvalidParams, "cursor", "Invalid page cursor.")
 	if len(token) > storedChars {
 		return storedCursor{}, invalid
 	}
@@ -687,12 +640,12 @@ func decodeStored(token, id, order string) (storedCursor, error) {
 	return cursor, nil
 }
 
-// jsonNull reports whether the JSON value is null
+// jsonNull reports whether value is JSON null.
 func jsonNull(value json.RawMessage) bool {
 	return strings.TrimSpace(string(value)) == "null"
 }
 
-// jsonText returns the JSON value as a string, and false when it is not a JSON string
+// jsonText decodes value as a JSON string.
 func jsonText(value json.RawMessage) (string, bool) {
 	var text string
 	if jsonNull(value) || json.Unmarshal(value, &text) != nil {
@@ -701,14 +654,13 @@ func jsonText(value json.RawMessage) (string, bool) {
 	return text, true
 }
 
-// jsonCount returns the JSON value as a whole number from 0 to the largest int64, and false for any other value: a fraction, an exponent,
-// a negative number, a number past the int64 range or a value of another type
+// jsonCount parses value as a non-negative base-10 int64.
 func jsonCount(value json.RawMessage) (int64, bool) {
 	n, err := strconv.ParseInt(strings.TrimSpace(string(value)), 10, 64)
 	return n, err == nil && n >= 0
 }
 
-// jsonCounts returns the JSON value as a list of numbers that jsonCount takes, and false when it is not a JSON array of them
+// jsonCounts decodes value as an array of non-negative int64 values.
 func jsonCounts(value json.RawMessage) ([]int64, bool) {
 	var parts []json.RawMessage
 	if jsonNull(value) || json.Unmarshal(value, &parts) != nil {
@@ -725,8 +677,7 @@ func jsonCounts(value json.RawMessage) ([]int64, bool) {
 	return out, true
 }
 
-// storedRead is one stored transcript read: the session that holds the conversation now, the segments its transcript shows, the reading
-// order, the rows a page holds and the resume limit that decides whether the whole lineage is read
+// storedRead configures target context for reading a stored transcript page.
 type storedRead struct {
 	store   sessions.Store
 	target  string
@@ -734,14 +685,13 @@ type storedRead struct {
 	latest  bool
 	limit   int
 	guard   int64
-	// Whether images keep their bytes on the page
+	// Whether to keep inline image bytes on returned rows.
 	inline bool
-	// What a reader is shown of each row of a page, nil for the row as it is stored
+	// Optional per-message display transform; nil leaves rows unchanged.
 	shown func(*sessionsv1.Message) *sessionsv1.Message
 }
 
-// storedResult is one page with the cursor for the next, whether rows remain past it in reading order, whether the read started again
-// without the cursor it was given, and the transcript revision it saw
+// storedResult stores a decoded stored page, its next cursor, reset flag, and transcript revision.
 type storedResult struct {
 	messages []*sessionsv1.Message
 	next     storedCursor
@@ -750,13 +700,8 @@ type storedResult struct {
 	revision int64
 }
 
-// poll reads one page in one state of the store: the scope, the cursor check, the page and the counts the next cursor stores. Newest first
-// the page reads back from the message the cursor names wherever a compaction moved it, and a cursor of one segment starts again once a
-// rotation replaced that segment. Oldest first the page continues after the cursor only while its segment and counts still hold, and starts
-// again otherwise. Either order starts again when the scope is not the cursor's. A page whose state did not hold is read again. A store
-// that holds no read transaction saw a write land during the read, and when it saw one again on a later try no page is proven: newest first
-// keeps the last page read, and oldest first starts again with counts no transcript has, so the next poll starts again too and no change is
-// missed or sent twice. A read transaction that ended early on every try fails with a storage_unavailable refusal
+// poll reads a page under OneRead retries. Pinned transactions fail with storage_unavailable after storedTries unstable reads; unpinned
+// stores fall back to the newest page (latest) or a forced-reset cursor (oldest-first).
 func (r *storedRead) poll(ctx context.Context, held *storedCursor) (storedResult, error) {
 	var result storedResult
 	whole := false
@@ -789,13 +734,10 @@ func (r *storedRead) poll(ctx context.Context, held *storedCursor) (storedResult
 		return storedResult{messages: page.messages, more: page.more, reset: true, revision: result.revision,
 			next: storedCursor{key: page.key, segment: r.target, through: page.through, state: &unproven, whole: whole}}, nil
 	}
-	return storedResult{}, fault.Refuse(fault.ReasonStorageUnavailable, "", "The read of the stored messages kept ending early, so no page "+
-		"was read. Read again.")
+	return storedResult{}, fault.Refuse(fault.ReasonStorageUnavailable, "", "Transcript read did not stabilize; please retry.")
 }
 
-// scope reports whether the read shows the whole lineage: a lineage of more than one segment whose shown messages are within the resume
-// limit. Past that limit, and for one segment, only the session that holds the conversation now is paged, as a resume past it shows only
-// live rows
+// scope reports whether the read spans all segments in the lineage (multi-segment lineage within MaxResumeMessages) or only the current segment.
 func (r *storedRead) scope(ctx context.Context) (bool, error) {
 	if len(r.lineage) < 2 {
 		return false, nil
@@ -810,13 +752,13 @@ func (r *storedRead) scope(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// read reads one page in the scope whole with the cursor held, nil for none. A cursor given out in the other scope holds nothing
+// read loads a single page in the given scope, resetting the input cursor if scope or target segment changed.
 func (r *storedRead) read(ctx context.Context, held *storedCursor, whole bool) (storedResult, error) {
 	if held != nil && held.whole != whole {
 		held = nil
 	}
 	if r.latest {
-		// A key of one segment names a slot of that segment, so a rotation since starts the read again
+		// Single-segment keys are bound to that segment ID, so segment rotation resets the cursor.
 		if held != nil && !whole && held.segment != r.target {
 			held = nil
 		}
@@ -828,7 +770,7 @@ func (r *storedRead) read(ctx context.Context, held *storedCursor, whole bool) (
 		if err != nil {
 			return storedResult{}, err
 		}
-		// The revision is read over the lineage through the highest row id the page read, as a poll forward reads it
+		// Read the transcript revision through the highest returned row ID across the lineage.
 		state, err := r.store.CursorState(ctx, r.target, page.through, r.lineage)
 		if err != nil {
 			return storedResult{}, err
@@ -869,8 +811,7 @@ func (r *storedRead) read(ctx context.Context, held *storedCursor, whole bool) (
 		next: storedCursor{key: key, segment: r.target, through: through, state: &state, whole: whole}}, nil
 }
 
-// storedPage is one page of rows in display order, the key the next page reads from, nil past the oldest page of a read newest first, the
-// highest stored row id the page read, and whether rows remain past it in reading order
+// storedPage stores a display-ordered page of rows along with its next cursor key, max row ID, and more flag.
 type storedPage struct {
 	messages []*sessionsv1.Message
 	key      *storedKey
@@ -878,21 +819,18 @@ type storedPage struct {
 	more     bool
 }
 
-// storedItem is one row a window can put on a page: a handoff a message holds, slot below the number of its handoffs, or the message
-// itself, slot equal to that number
+// storedItem indexes a window message (slot == len(handoffs)) or one of its preceding compaction handoffs (slot < len(handoffs)).
 type storedItem struct {
 	index, slot int
 }
 
-// storedHandoff is a compaction handoff as a row of its own, with the count of compacted messages its recovery footer names, 0 for none
+// storedHandoff represents a compaction summary row and the number of compacted messages parsed from its footer.
 type storedHandoff struct {
 	row       *sessionsv1.Message
 	compacted int
 }
 
-// page reads one page past after, from it again when its key holds a sent count: at most limit rows in reading order, handoff rows
-// included, plus the tool results that stay with the call at the far edge, halved from the far edge until the page fits its bytes. Every
-// window row is a row of the page, so a window that holds rows always gives a page that holds rows
+// page reads up to limit rows past after (resuming inside a handoff group when sent > 0), keeping tool results attached and halving until under storedBytes.
 func (r *storedRead) page(ctx context.Context, after *storedKey, whole bool) (storedPage, error) {
 	w, err := r.window(ctx, after, r.limit+storedRun, whole)
 	if err != nil {
@@ -902,7 +840,7 @@ func (r *storedRead) page(ctx context.Context, after *storedKey, whole bool) (st
 	if err != nil {
 		return storedPage{}, err
 	}
-	// A compaction row that no message holds is an entry of its own at the newest end of the window, keyed by its summary with no place
+	// Append standalone compaction summaries at the newest end of the window.
 	if len(alone) > 0 {
 		w.rows, w.keys = slices.Clip(w.rows), slices.Clip(w.keys)
 		for _, standing := range alone {
@@ -958,8 +896,7 @@ func (r *storedRead) page(ctx context.Context, after *storedKey, whole bool) (st
 		out.key, out.more = &key, true
 		return out, nil
 	}
-	// Newest first a page past the oldest gives no key. Oldest first the key is the edge, or where the read started, so a reader that
-	// caught up keeps a cursor to poll from
+	// Reverse reads omit the cursor past the oldest page; forward reads preserve a cursor at the edge or starting point for polling.
 	switch {
 	case r.latest && w.beyond:
 		out.key = w.edge
@@ -970,9 +907,7 @@ func (r *storedRead) page(ctx context.Context, after *storedKey, whole bool) (st
 	return out, nil
 }
 
-// storedWindow is what one read puts in reach of a page: the shown messages in display order with their keys, whether messages remain past
-// them in reading order, the key of the last message read in reading order, the segments read, and earlier, which returns the handoff
-// occurrences among candidates that a message before the window holds
+// storedWindow stores display-ordered messages, cursor keys, segment list, and handoff/holder lookup hooks for a window.
 type storedWindow struct {
 	rows     []*sessionsv1.Message
 	keys     []storedKey
@@ -980,13 +915,11 @@ type storedWindow struct {
 	edge     *storedKey
 	segments []string
 	earlier  func(ctx context.Context, candidates []*sessionsv1.Message) (map[sessions.Handoff]bool, error)
-	// The window index, below 0 before the window, of the first message of the read past the summary with the id, which stands alone after
-	// its segment's last shown row, and false while no message is past it. Nil for a read of one segment, where no message ever is
+	// Returns the window index of the first message after summary id (negative if before window, nil for single-segment reads).
 	holder func(id int64) (int, bool)
 }
 
-// window reads up to count shown messages past after in reading order, from it when its key holds a sent count: across the whole lineage
-// when whole, else on the display index of the session that holds the conversation now
+// window fetches up to count messages from the full lineage or current segment, stripping inline image bytes unless inline is set.
 func (r *storedRead) window(ctx context.Context, after *storedKey, count int, whole bool) (storedWindow, error) {
 	var w storedWindow
 	var err error
@@ -998,7 +931,7 @@ func (r *storedRead) window(ctx context.Context, after *storedKey, count int, wh
 	if err != nil || r.inline {
 		return w, err
 	}
-	// Each image keeps its type and drops its bytes, so the page stays small and Expand reads the whole message
+	// Strip image bytes to keep page size small while preserving MIME types (Expand fetches full media).
 	for _, m := range w.rows {
 		for _, media := range m.GetMedia() {
 			media.Data = nil
@@ -1007,9 +940,7 @@ func (r *storedRead) window(ctx context.Context, after *storedKey, count int, wh
 	return w, nil
 }
 
-// lineageWindow reads a lineage whole, each shown message once across its segments as a resume shows it, keyed by its durable id. The window
-// starts next to the message the cursor names, wherever a compaction moved it since, and else next to the first durable id past the
-// cursor's in reading order
+// lineageWindow loads the deduplicated multi-segment lineage keyed by durable message ID and slices count items past after.
 func (r *storedRead) lineageWindow(ctx context.Context, after *storedKey, count int) (storedWindow, error) {
 	generations, err := r.store.Generations(ctx, r.target, r.lineage)
 	if err != nil {
@@ -1102,12 +1033,11 @@ func (r *storedRead) lineageWindow(ctx context.Context, after *storedKey, count 
 	return w, nil
 }
 
-// segmentWindow reads one keyset page of the session that holds the conversation now on its display index, in one read of the store,
-// starting at the slot where the message the cursor names shows now. The rows before the page that hold handoffs are found by their slot
+// segmentWindow loads a single keyset page from the current segment and prepares earlier-handoff deduplication.
 func (r *storedRead) segmentWindow(ctx context.Context, after *storedKey, count int) (storedWindow, error) {
 	var from *sessions.PageKey
 	if after != nil {
-		// The key of a compaction row that no message held has no place, and its summary's id stands for one
+		// Standalone compaction summaries have position 0, so fall back to their durable summary ID.
 		from = &sessions.PageKey{Position: cmp.Or(after.position, after.durable), Durable: after.durable}
 	}
 	page, err := r.store.SegmentPage(ctx, r.target, r.latest, from, count, after != nil && after.sent > 0)
@@ -1124,7 +1054,7 @@ func (r *storedRead) segmentWindow(ctx context.Context, after *storedKey, count 
 	}
 	start := page.Start
 	if len(page.Messages) == 0 && !r.latest {
-		// Oldest first an empty page lies past every shown message
+		// Forward empty pages sit past all existing messages.
 		start = math.MaxInt64
 	}
 	w.earlier = func(ctx context.Context, candidates []*sessionsv1.Message) (map[sessions.Handoff]bool, error) {
@@ -1144,13 +1074,8 @@ func (r *storedRead) segmentWindow(ctx context.Context, after *storedKey, count 
 	return w, nil
 }
 
-// handoffs returns, for each row of the window, the compaction handoffs shown just before it: one for each handoff stored on the row or on
-// an earlier copy of its message, and first each summary standing alone after its segment's last shown row that the row is the first
-// message of the read past. Each handoff shows once in the whole transcript, before the first row that holds it, wherever the page starts,
-// so one that a row before the window holds is left out. It also returns, in display order, the compaction rows of the summaries standing
-// alone that no message of the read is past yet, which stand at the newest end after the window's rows: oldest first those past the cursor
-// once the window reaches the newest end, and newest first all of them from the newest end, or those before the summary the cursor names
-// at its place, which stand there still when a message that landed since is past them
+// handoffs collects deduplicated compaction summary rows before each window row, plus standalone summaries at the newest end when no
+// message follows them yet.
 func (r *storedRead) handoffs(ctx context.Context, w storedWindow, after *storedKey) ([][]storedHandoff, []storedHandoff, error) {
 	out := make([][]storedHandoff, len(w.rows))
 	var ids []int64
@@ -1178,8 +1103,7 @@ func (r *storedRead) handoffs(ctx context.Context, w storedWindow, after *stored
 		}
 		return w.holder(id)
 	}
-	// Each summary standing alone goes before the window row it stands before, or past the window's rows while no message is past it. The
-	// ones the cursor's pages sent already only keep a summary with the same text off the page
+	// Route standalone summaries either before the window row that follows them or into the trailing standalone list.
 	lead := map[int][]*sessionsv1.Message{}
 	var standing, sent []*sessionsv1.Message
 	var spot int
@@ -1205,7 +1129,7 @@ func (r *storedRead) handoffs(ctx context.Context, w storedWindow, after *stored
 			sent = append(sent, m)
 		}
 	}
-	// Newest first the summaries before the one the cursor names in its session stand at its place, whether or not a message is past them
+	// In reverse order, keep summaries preceding the cursor's standalone summary even if newer messages arrived.
 	if named {
 		for _, m := range found[after.durable] {
 			switch {
@@ -1267,12 +1191,12 @@ func (r *storedRead) handoffs(ctx context.Context, w storedWindow, after *stored
 	return out, alone, nil
 }
 
-// handoffOf returns the occurrence of a stored handoff: its uid and its stored text, which every copy of it keeps
+// handoffOf builds the deduplication key for a stored handoff message.
 func handoffOf(m *sessionsv1.Message) sessions.Handoff {
 	return sessions.Handoff{UID: m.GetUid(), Text: m.GetText()}
 }
 
-// occurrences returns the occurrences of the stored messages that are compaction handoffs
+// occurrences returns the set of handoff keys present in messages.
 func occurrences(messages []*sessionsv1.Message) map[sessions.Handoff]bool {
 	out := map[sessions.Handoff]bool{}
 	for _, m := range messages {
@@ -1283,8 +1207,7 @@ func occurrences(messages []*sessionsv1.Message) map[sessions.Handoff]bool {
 	return out
 }
 
-// handoffRow returns the row a page shows for a stored compaction handoff: a system row of display kind compaction with the summary a
-// reader sees, the stored row's id, its time when it has one, the uids of the messages it summarized and the count its footer names
+// handoffRow constructs a synthetic compaction system message row from a stored handoff.
 func handoffRow(m *sessionsv1.Message, summary string, compacted int) *sessionsv1.Message {
 	row := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_SYSTEM, Text: summary, Id: m.GetId(), Summary: true, Display: handoffDisplay,
 		Absorbed: slices.Clone(m.GetAbsorbed()), CompactedMessages: int32(min(compacted, math.MaxInt32))}
@@ -1295,16 +1218,14 @@ func handoffRow(m *sessionsv1.Message, summary string, compacted int) *sessionsv
 }
 
 var (
-	// compactedCount finds the count the recovery footer names, a number that may group its digits with commas
+	// compactedCount matches the compacted message count in the recovery footer.
 	compactedCount = regexp.MustCompile(`The ([0-9][0-9,]*) compacted messages? remains? fully preserved`)
-	// blankRuns finds three or more line breaks in a row
+	// blankRuns collapses three or more consecutive newlines.
 	blankRuns = regexp.MustCompile(`\n{3,}`)
 )
 
-// compactionSummary returns what a compaction handoff tells a reader, and false for any other message: the summary as the compressor wrote
-// it, without the opening and end marker written for the model, the content of the message the handoff was merged into, the quoted user
-// messages, the recovery footer and the ranking line, and the count of compacted messages the footer names, 0 when it names none. The count
-// is read from the footer alone once the quoted messages are cut, so a quoted message that spells out a count never stands for it
+// compactionSummary extracts the reader-facing summary text and recovery-footer compacted count from a handoff message, stripping prompt
+// markers, quoted user sections, and historical-only lines.
 func compactionSummary(m *sessionsv1.Message) (string, int, bool) {
 	if !contexts.IsSummary(m) {
 		return "", 0, false
@@ -1337,8 +1258,7 @@ func compactionSummary(m *sessionsv1.Message) (string, int, bool) {
 	return strings.TrimSpace(blankRuns.ReplaceAllString(strings.Join(lines, "\n"), "\n\n")), count, true
 }
 
-// summaryBody returns the body of a summary handoff: past the content of the message it was merged into, without the opening of a handoff,
-// or failing that the bare compaction mark, and up to the end marker, wherever that sits
+// summaryBody strips any merged message prefix, handoff opener, and trailing end marker from a summary body.
 func summaryBody(text string) string {
 	text = strings.TrimSpace(text)
 	if _, after, found := strings.Cut(text, contexts.Delimiter); found {
@@ -1356,9 +1276,7 @@ func summaryBody(text string) string {
 	return text
 }
 
-// storedItems returns what the window can put on a page, in reading order. A message's group is one item for each handoff shown before it
-// and one for the message, in reading order. When the cursor's key holds a sent count and the window starts at the message it names, the
-// items of that group already sent are left out
+// storedItems expands window messages and their handoffs into reading-order items, skipping items already sent according to after.
 func storedItems(keys []storedKey, handoffs [][]storedHandoff, latest bool, after *storedKey) []storedItem {
 	var groups [][]storedItem
 	for n := range keys {
@@ -1378,7 +1296,7 @@ func storedItems(keys []storedKey, handoffs [][]storedHandoff, latest bool, afte
 	if len(groups) > 0 && after != nil && after.sent > 0 && keys[groups[0][0].index].durable == after.durable {
 		first, sent := groups[0], int(min(after.sent, math.MaxInt32))
 		if latest {
-			// The items still to send are the last sent of the group, counted as a slice from its end counts
+			// Take the remaining sent items from the tail of the reversed group.
 			start := len(first) - sent
 			if start < 0 {
 				start += len(first)
@@ -1388,8 +1306,7 @@ func storedItems(keys []storedKey, handoffs [][]storedHandoff, latest bool, afte
 			groups[0] = first[min(sent, len(first)):]
 		}
 	}
-	// Oldest first past a compaction row that no message held, the message that holds it since leads with it and the summaries before it,
-	// which the cursor's pages sent already, so they count as sent
+	// Forward after a standalone summary: skip leading handoffs already sent up through after.durable.
 	if len(groups) > 0 && !latest && after != nil && after.position == 0 && after.sent == 0 {
 		first := groups[0]
 		held := handoffs[first[0].index]
@@ -1402,9 +1319,7 @@ func storedItems(keys []storedKey, handoffs [][]storedHandoff, latest bool, afte
 	return slices.Concat(groups...)
 }
 
-// sentOf returns the sent count of the key a page that ends at item gives out. Oldest first it counts the items of the group up to and
-// with item, newest first the items left after it, the older handoffs, which a later compaction that wraps the message again never shifts.
-// It returns 0 when item ends its group
+// sentOf returns the group item offset to encode in the next cursor, or 0 when item finishes its group.
 func sentOf(handoffs [][]storedHandoff, latest bool, item storedItem) int64 {
 	if latest {
 		return int64(item.slot)
@@ -1415,7 +1330,7 @@ func sentOf(handoffs [][]storedHandoff, latest bool, item storedItem) int64 {
 	return int64(item.slot + 1)
 }
 
-// farEdge returns the index of the item at the far edge of the first n items: the last of them newest first, else the one after them
+// farEdge returns the boundary item index for the first n items in reading order.
 func farEdge(latest bool, n int) int {
 	if latest {
 		return n - 1
@@ -1423,9 +1338,7 @@ func farEdge(latest bool, n int) int {
 	return n
 }
 
-// takePage returns how many items a page keeps: limit from the reading end, plus the tool results that belong with the call at its far edge.
-// Oldest first those are the results after it, newest first the results back to the call itself. results tells for each item in reading
-// order whether it is a tool result
+// takePage counts up to limit items in reading order, extending past tool results belonging to the boundary tool call.
 func takePage(results []bool, latest bool, limit int) int {
 	taken := min(limit, len(results))
 	for taken < len(results) && results[farEdge(latest, taken)] {
@@ -1434,8 +1347,7 @@ func takePage(results []bool, latest bool, limit int) int {
 	return taken
 }
 
-// cutPage returns half of a page of taken items, kept from the reading end, at a boundary of a tool run when there is one: the items dropped
-// never start with a tool result whose call stays oldest first, and the items kept never end with one whose call goes newest first
+// cutPage halves taken at a tool-run boundary when possible so tool results stay paired with their calls.
 func cutPage(results []bool, latest bool, taken int) int {
 	keep := max(1, taken/2)
 	for keep > 1 && results[farEdge(latest, keep)] {
@@ -1444,8 +1356,7 @@ func cutPage(results []bool, latest bool, taken int) int {
 	return keep
 }
 
-// fitPage returns the rows of the first taken items and how many items they hold, halving the page from its far edge until it fits the
-// bytes of a page. A single item still over it has each of its rows cut to an equal share of those bytes
+// fitPage halves the item count until the projected response fits within storedBytes, truncating an oversized single item.
 func fitPage(project func(taken int) ([]*sessionsv1.Message, error), results []bool, latest bool, taken int) ([]*sessionsv1.Message, int, error) {
 	for {
 		projected, err := project(taken)
@@ -1467,9 +1378,7 @@ func fitPage(project func(taken int) ([]*sessionsv1.Message, error), results []b
 	}
 }
 
-// bounded returns what survives of a row too large for a page on its own: who said it, when, its id, display kind, tool, call id, whether
-// it is a summary and the count of compacted messages a handoff row names, and as much of the head of its text as fits budget bytes, halving
-// it until it does. It is marked truncated with the size of its whole text, which Expand reads, and every other field is dropped
+// bounded truncates an oversized message row to fit within budget bytes while preserving identity fields, full byte/char counts, and Truncated=true.
 func bounded(m *sessionsv1.Message, budget int) *sessionsv1.Message {
 	runes := []rune(m.GetText())
 	kept := &sessionsv1.Message{Id: m.GetId(), Role: m.GetRole(), Time: m.GetTime(), Display: m.GetDisplay(), ToolName: m.GetToolName(),
@@ -1483,10 +1392,7 @@ func bounded(m *sessionsv1.Message, budget int) *sessionsv1.Message {
 	}
 }
 
-// callContext returns, for the tool results among shown whose call is not before them on the page, one hidden agent row that carries those
-// calls, placed first so a reader labels each result by its call, and nothing when every result has its call on the page. Each result is
-// paired with its own call: the one whose uid it carries, else the nearest earlier call with its id, read from the nearest agent rows with
-// calls before the newest such result
+// callContext prepends a hidden assistant row containing originating tool calls for results on the page without them.
 func callContext(ctx context.Context, store sessions.Store, shown []*sessionsv1.Message, segments []string) ([]*sessionsv1.Message, error) {
 	seen := map[string]bool{}
 	type result struct {
@@ -1538,8 +1444,7 @@ func callContext(ctx context.Context, store sessions.Store, shown []*sessionsv1.
 	return []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_ASSISTANT, Display: contextDisplay, ToolCalls: calls}}, nil
 }
 
-// pairedCall returns the call of one stored row that a result with the call id and uid answers: the call with that uid among the calls
-// whose id the result names, and for a result without a uid the last of those calls. It returns nil when no call matches
+// pairedCall matches a tool result against calls by UID if present, falling back to the last call with a matching ID spelling.
 func pairedCall(calls []*sessionsv1.ToolCall, id, uid string) *sessionsv1.ToolCall {
 	asked := spellings(id)
 	var matched []*sessionsv1.ToolCall
@@ -1560,8 +1465,7 @@ func pairedCall(calls []*sessionsv1.ToolCall, id, uid string) *sessionsv1.ToolCa
 	return matched[len(matched)-1]
 }
 
-// spellings returns every spelling of a tool call id that a call and its result pair by: the whole id trimmed and each part between its |
-// marks trimmed, since a bridge writes the pairing id and the response item id of one call as call|item, without empty spellings
+// spellings returns trimmed tool call ID variants by splitting call|item bridge pairs.
 func spellings(id string) []string {
 	var out []string
 	for _, spelling := range append([]string{id}, strings.Split(id, "|")...) {

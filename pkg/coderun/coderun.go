@@ -1,6 +1,4 @@
-// Package coderun decides which tools that run code a model writes a session is offered. Running such code, a Python script or a script
-// driving a browser, is running commands by another name: a session offered no tool that runs commands is offered none of them either, and
-// a call of one is refused, saying why
+// Package coderun determines whether code-execution tools may be offered alongside command-execution tools and explains why when withheld.
 package coderun
 
 import (
@@ -10,36 +8,35 @@ import (
 	"unicode/utf8"
 )
 
-// One tool as the rule sees it where a session is
+// Tool describes a session tool's command/code capabilities and availability.
 type Tool struct {
 	Name string
-	// What a user calls the group of the tool, such as Terminal, which names the door the rule speaks of. The name when empty
+	// Display group name (for example, "Terminal"); defaults to Name when empty.
 	Group string
-	// It runs the commands the model writes, such as the terminal
+	// True for tools that execute shell or remote commands.
 	Commands bool
-	// It runs code the model writes by another name than a command, such as a Python script
+	// True for tools that execute agent-authored code (such as Python or browser scripts).
 	Code bool
-	// It is on where the session is, and what it lacks to run there, empty when it can run
+	// Availability and missing prerequisite description (empty if ready).
 	On    bool
 	Lacks string
-	// It is on and lacks nothing, and what offers the session its tools leaves it out all the same, such as the toolsets of a subagent
+	// True when ready but excluded from the session's toolset (such as for subagents).
 	Left bool
 }
 
-// Why a session is offered no tool that runs commands
+// Why describes why no command-execution tool is available in a session.
 type Why struct {
-	// Group of the first tool that runs commands as a sentence names it, lower case, such as terminal. Empty when no tool runs commands
+	// Lowercased group of the first command-execution tool, or empty if none.
 	Group string
-	// Every tool that runs commands is turned off where the session is: a user's choice
+	// True when all command-execution tools are disabled in the session.
 	Off bool
-	// One that is on and lacks nothing is left out of what the session is offered
+	// True when an available command-execution tool is excluded from the toolset.
 	Left bool
-	// What the first one that is on lacks to run, empty when none lacks anything
+	// Missing prerequisite of the first enabled command-execution tool, if any.
 	Lacks string
 }
 
-// Places of the tools of the list a session offered them is held back from, and why: every tool that runs code, is on and lacks nothing,
-// while no tool that runs commands is on, lacks nothing and is offered. None while one is
+// Held returns indices of enabled code-execution tools withheld because no command-execution tool is available, along with the reason.
 func Held(tools []Tool) ([]int, Why) {
 	why, shut := Shut(tools)
 	if !shut {
@@ -57,8 +54,7 @@ func Held(tools []Tool) ([]int, Why) {
 	return held, why
 }
 
-// Why a session offered the tools of the list is offered no tool that runs commands, true while it is offered none: the door to running
-// what the model writes is shut
+// Shut reports whether command execution is unavailable in tools and explains why.
 func Shut(tools []Tool) (Why, bool) {
 	var why Why
 	found, on := false, false
@@ -84,46 +80,44 @@ func Shut(tools []Tool) (Why, bool) {
 	return why, true
 }
 
-// Why in a phrase a sentence goes on with, such as "the terminal is off"
+// Said returns a short clause describing why command execution is unavailable (e.g. "the terminal is disabled").
 func (w Why) Said() string {
 	switch {
 	case w.Group == "":
-		return "nothing runs commands"
+		return "no command-execution tool is available"
 	case w.Left:
-		return "the " + w.Group + " is not offered"
+		return "the " + w.Group + " is excluded"
 	case w.Lacks != "":
-		return "the " + w.Group + " can't run"
+		return "the " + w.Group + " cannot run"
 	}
-	return "the " + w.Group + " is off"
+	return "the " + w.Group + " is disabled"
 }
 
-// Why the tool is not offered, as a user reads it beside the tool: whole sentences
+// Person formats a user-facing explanation of why the code-execution tool is withheld.
 func (w Why) Person() string {
 	if w.Group == "" {
-		return "It runs code the agent writes, which is running commands by another name, and nothing here runs commands, so it is not offered."
+		return "Runs agent-generated code and requires a command-execution tool, but none is available."
 	}
-	said := "It runs code the agent writes, which is running commands by another name, so it is offered only while the " + w.Group + " is, " +
-		"and " + w.Said() + "."
+	said := "Runs agent-generated code and requires the " + w.Group + ", but " + w.Said() + "."
 	if w.Lacks != "" && !w.Left {
 		said += " " + sentence(w.Lacks)
 	}
 	return said
 }
 
-// Why the tool of the name is not offered, as the model reads it when it calls the tool anyway: what was not done, and what to do instead
+// Model formats a model-facing error when a withheld code-execution tool is invoked.
 func (w Why) Model(name string) string {
-	said := "'" + name + "' runs code you write, which is running commands by another name, and " + w.Said() + " in this session, so it is not " +
-		"offered either. The tool was NOT invoked. Don't retry it."
+	said := "'" + name + "' executes agent-written code, so it is unavailable because " + w.Said() + " in this session. The tool was NOT invoked. Do not retry it."
 	switch {
 	case w.Group == "" || w.Left:
 		return said + " Continue without it."
 	case w.Lacks != "":
-		return said + " " + sentence(w.Lacks) + " If the task needs it, ask the user to set the " + w.Group + " up, otherwise continue without it."
+		return said + " " + sentence(w.Lacks) + " Ask the user to configure the " + w.Group + " if needed, or continue without it."
 	}
-	return said + " If the task needs it, ask the user to turn the " + w.Group + " on, otherwise continue without it."
+	return said + " Ask the user to enable the " + w.Group + " if needed, or continue without it."
 }
 
-// The text as a sentence: trimmed, its first letter in upper case and a period at its end where it has none
+// sentence trims text, capitalizes its first rune, and ensures terminal punctuation.
 func sentence(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {

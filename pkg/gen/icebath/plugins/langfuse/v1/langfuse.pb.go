@@ -24,7 +24,7 @@ const (
 
 type ProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the traces, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -67,54 +67,53 @@ func (x *ProfileRequest) GetProfile() string {
 	return ""
 }
 
-// How the traces of one profile stand
+// Langfuse tracing configuration and delivery status for a profile.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The user turned sending on, and traces are sent, otherwise why not
+	// Indicates whether tracing is enabled in config and actively sending, plus disable reason if off.
 	Enabled bool   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	On      bool   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
 	Off     string `protobuf:"bytes,3,opt,name=off,proto3" json:"off,omitempty"`
-	// Address of the Langfuse as the settings write it, every ${NAME} kept, and whether it is Langfuse Cloud
+	// Configured Langfuse endpoint URL (preserving ${NAME} placeholders) and whether it targets Langfuse Cloud.
 	Address string `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
 	Cloud   bool   `protobuf:"varint,5,opt,name=cloud,proto3" json:"cloud,omitempty"`
-	// The public key, which is no secret, and whether the secret key is set
+	// Non-secret public key and flag indicating whether the secret key is configured.
 	PublicKey    string `protobuf:"bytes,6,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
 	SecretKeySet bool   `protobuf:"varint,7,opt,name=secret_key_set,json=secretKeySet,proto3" json:"secret_key_set,omitempty"`
-	// What keeps the keys from being used, and what is odd of them without stopping them, each a sentence
+	// Blocking key configuration errors and non-fatal warnings, one sentence per item.
 	Problems []string `protobuf:"bytes,8,rep,name=problems,proto3" json:"problems,omitempty"`
 	Warnings []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// metadata, sanitized or full, and what that carries in words
+	// Capture mode ("metadata", "sanitized", or "full") and human-readable summary of captured fields.
 	Capture string `protobuf:"bytes,10,opt,name=capture,proto3" json:"capture,omitempty"`
 	Carried string `protobuf:"bytes,11,opt,name=carried,proto3" json:"carried,omitempty"`
-	// Share of the messages answered that is traced, from 0 to 1
+	// Fraction of answered messages traced, from 0 to 1.
 	SampleRate float64 `protobuf:"fixed64,12,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
-	// Traces of chat apps name the user who wrote, and images go up to Langfuse's media
+	// Flags controlling chat user attribution and Langfuse media image uploads.
 	EndUser     bool   `protobuf:"varint,13,opt,name=end_user,json=endUser,proto3" json:"end_user,omitempty"`
 	Media       bool   `protobuf:"varint,14,opt,name=media,proto3" json:"media,omitempty"`
 	Environment string `protobuf:"bytes,15,opt,name=environment,proto3" json:"environment,omitempty"`
 	Release     string `protobuf:"bytes,16,opt,name=release,proto3" json:"release,omitempty"`
-	// Since this icebath started: observations Langfuse took, refused and those dropped unsent. Requests that failed. Media that went up
-	// and that did not
+	// Cumulative counters since process start for sent, refused, and dropped observations, failed requests, and media upload outcomes.
 	Sent           int64 `protobuf:"varint,17,opt,name=sent,proto3" json:"sent,omitempty"`
 	Refused        int64 `protobuf:"varint,18,opt,name=refused,proto3" json:"refused,omitempty"`
 	Dropped        int64 `protobuf:"varint,19,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	Failures       int64 `protobuf:"varint,20,opt,name=failures,proto3" json:"failures,omitempty"`
 	Uploads        int64 `protobuf:"varint,21,opt,name=uploads,proto3" json:"uploads,omitempty"`
 	UploadFailures int64 `protobuf:"varint,22,opt,name=upload_failures,json=uploadFailures,proto3" json:"upload_failures,omitempty"`
-	// When Langfuse last took a batch, and when one was last tried
+	// Timestamps of the last accepted batch and most recent delivery attempt.
 	Last  *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=last,proto3" json:"last,omitempty"`
 	Tried *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=tried,proto3" json:"tried,omitempty"`
-	// Why the last try failed, empty once one went, and whether Langfuse refused the keys
+	// Last delivery error (empty after a successful send) and whether Langfuse rejected the API keys.
 	Failure     string `protobuf:"bytes,25,opt,name=failure,proto3" json:"failure,omitempty"`
 	KeysRefused bool   `protobuf:"varint,26,opt,name=keys_refused,json=keysRefused,proto3" json:"keys_refused,omitempty"`
-	// Observations waiting, in batches tried again, and batches kept on disk for the next start
+	// Counts of queued observations, retrying batches, and batches spooled to disk for restart recovery.
 	Waiting  int32 `protobuf:"varint,27,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	Retrying int32 `protobuf:"varint,28,opt,name=retrying,proto3" json:"retrying,omitempty"`
 	Spooled  int32 `protobuf:"varint,29,opt,name=spooled,proto3" json:"spooled,omitempty"`
-	// Turns, subagents and helper calls open in this icebath, and whether the service that sends runs here
+	// Active turns, subagents, and helper calls, plus whether the background sender is running.
 	Open    int32 `protobuf:"varint,30,opt,name=open,proto3" json:"open,omitempty"`
 	Running bool  `protobuf:"varint,31,opt,name=running,proto3" json:"running,omitempty"`
-	// What leaves this computer and to where, a sentence
+	// Human-readable summary of data leaving the host and its destination.
 	Leaves        string `protobuf:"bytes,32,opt,name=leaves,proto3" json:"leaves,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -472,7 +471,7 @@ func (x *SwitchRequest) GetOn() bool {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What came of it, whole sentences
+	// Human-readable status message.
 	Message       string    `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	Standing      *Standing `protobuf:"bytes,2,opt,name=standing,proto3" json:"standing,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -525,10 +524,10 @@ func (x *ChangeResponse) GetStanding() *Standing {
 
 type TestResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Langfuse took the test trace, otherwise why not
+	// Indicates whether Langfuse accepted the test trace.
 	Ok      bool   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	// How long it took
+	// Round-trip duration in milliseconds.
 	Milliseconds  int64 `protobuf:"varint,3,opt,name=milliseconds,proto3" json:"milliseconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

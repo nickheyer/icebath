@@ -9,18 +9,14 @@ import (
 	"unicode/utf8"
 )
 
-// A word of a line as a user types it in a session, and where it lies in the line with its quotes
+// Word represents a parsed token from a session input line, with its byte range including quotes.
 type Word struct {
 	Text       string
 	Start, End int
 }
 
-// Words of a line as a user types them in a session: split at spaces and line breaks, a run in single or double quotes kept whole. A
-// backslash keeps the quote, backslash or space after it as it is and joins a line to the next before a line break, and is itself before
-// anything else, as in a path of Windows. Inside double quotes it keeps a quote, a backslash, a $ or a backquote. A quote right after a
-// letter or a digit of a word is the word's own, as in don't or Nick's, and so is a single quote between two letters inside single quotes,
-// so a name such as Nick's site reads as typed and words Quote wrote read back as they were. An error a user reads for a quote never
-// closed or a backslash ending the line
+// Chat splits a session input line on spaces and line breaks while preserving single- and double-quoted segments.
+// Backslashes escape quotes, backslashes, and whitespace outside quotes (or $, backticks, ", and \ inside double quotes), join across newlines, and stay literal elsewhere.
 func Chat(line string) ([]Word, error) {
 	var out []Word
 	var word strings.Builder
@@ -92,8 +88,8 @@ func Chat(line string) ([]Word, error) {
 	}
 	switch {
 	case quote != 0:
-		return nil, fmt.Errorf("The quote %c before %s is never closed. Close it, or put a backslash before a quote that is part of the "+
-			"words.", quote, strconv.Quote(Typed(line[opened+1:])))
+		return nil, fmt.Errorf("The quote %c before %s is unclosed. Close it, or put a backslash before a literal quote.",
+			quote, strconv.Quote(Typed(line[opened+1:])))
 	case esc:
 		return nil, errors.New("The line ends with a backslash. Remove it, or write two backslashes for a literal backslash.")
 	case in:
@@ -102,7 +98,7 @@ func Chat(line string) ([]Word, error) {
 	return out, nil
 }
 
-// Typed returns a word as typed, whole and on one line, for an answer that names what it could not take.
+// Typed formats a token on a single line for use in error messages.
 func Typed(word string) string {
 	return Line(word)
 }

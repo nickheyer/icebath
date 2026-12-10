@@ -36,16 +36,16 @@ const bridgeInstructions = "Icebath Agent messaging bridge. Use these tools to i
 const toolsInstructions = " Also exposes Icebath's own capabilities (web search/extract, browser automation, vision analysis, image generation, " +
 	"skills and text-to-speech) as directly callable tools."
 
-// Largest event cursor a client may pass, and how many events the bridge keeps
+// Maximum client event cursor and in-memory bridge event queue capacity.
 const (
 	maxCursor   = int64(1_000_000_000_000_000_000)
 	queueLength = 1000
 )
 
-// Arguments an MCP client may not set because they write outside icebath's cache
+// Tool arguments stripped from MCP client calls because they write outside icebath's cache.
 var droppedArgs = map[string][]string{"text_to_speech": {"output_path"}}
 
-// Argument that must hold web URLs, and whether data URLs pass too
+// Tool arguments restricted to web URLs, plus whether data: URLs are permitted.
 var urlArgs = map[string]struct {
 	arg       string
 	allowData bool
@@ -53,7 +53,7 @@ var urlArgs = map[string]struct {
 
 var schemeRE = regexp.MustCompile(`^[\s\v\x{85}\p{Z}]*([a-zA-Z][a-zA-Z0-9+.-]*):(?:\P{Nd}|$)`)
 
-// Whether a value is an http or https URL or a bare host, a data URL only when allowed
+// webURL reports whether value is an HTTP(S) URL, a bare hostname, or an allowed data: URL.
 func webURL(value any, allowData bool) bool {
 	text, _ := value.(string)
 	m := schemeRE.FindStringSubmatch(text)
@@ -66,7 +66,7 @@ func webURL(value any, allowData bool) bool {
 	return scheme == "http" || scheme == "https" || allowData && scheme == "data"
 }
 
-// Why the arguments may not reach the tool from an MCP client, empty when they may
+// refusal returns an error message if args violate MCP client restrictions, or "" if allowed.
 func refusal(tool string, args map[string]any) string {
 	rule, ok := urlArgs[tool]
 	if !ok || args[rule.arg] == nil {
@@ -89,7 +89,7 @@ func refusal(tool string, args map[string]any) string {
 	return ""
 }
 
-// Tool environment of a call from an MCP client: nobody to approve or answer, so what asks is refused
+// serveEnv builds a non-interactive tool environment for MCP client calls that denies approval and clarification prompts.
 func serveEnv(cfg *config.Config, directory string) *tools.Env {
 	return &tools.Env{
 		Config:   cfg,
@@ -105,7 +105,7 @@ func serveEnv(cfg *config.Config, directory string) *tools.Env {
 			return tools.Verdict{Refusal: &tools.Refusal{Message: "BLOCKED: commands need approval and no one can approve them over MCP.", Outcome: "blocked"}}
 		},
 		Clarify: func(context.Context, []tools.Question) (tools.Reply, error) {
-			return tools.Reply{Outcome: tools.Undelivered, Notice: "No one answers questions over MCP."}, nil
+			return tools.Reply{Outcome: tools.Undelivered, Notice: "Interactive questions are not supported over MCP."}, nil
 		},
 		Notify: func(tools.Notice) error { return nil },
 		Yield:  func() bool { return false },
@@ -119,11 +119,11 @@ func (s *service) CallTool(ctx context.Context, request *mcpv1.CallToolRequest) 
 	}
 	name := request.GetName()
 	if !slices.Contains(mcptools.Exposed, name) {
-		return nil, connect.NewError(connect.CodePermissionDenied, name+" is not one of the tools icebath serves over MCP.")
+		return nil, connect.NewError(connect.CodePermissionDenied, name+" is not exposed over MCP.")
 	}
 	var args map[string]any
 	if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The arguments are not a JSON object: "+err.Error())
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid JSON arguments: "+err.Error())
 	}
 	for _, arg := range droppedArgs[name] {
 		delete(args, arg)
@@ -136,7 +136,7 @@ func (s *service) CallTool(ctx context.Context, request *mcpv1.CallToolRequest) 
 	return &mcpv1.CallToolResponse{Result: result, Failed: tools.Failed(result)}, nil
 }
 
-// Schema of a bridge tool from its parameters: required strings, optional strings and integers with defaults
+// schema builds a JSON Schema object string for a bridge tool from its parameter definitions.
 func schema(params ...param) string {
 	properties := map[string]any{}
 	required := []string{}
@@ -168,7 +168,7 @@ func str(name string) param              { return param{name: name, kind: "strin
 func optional(name string) param         { return param{name: name, kind: "string"} }
 func integer(name string, def int) param { return param{name: name, kind: "integer", def: def} }
 
-// Bridge tools in the order clients list them
+// Ordered definitions of built-in MCP bridge tools.
 var bridgeTools = []*mcpv1.ServeTool{
 	{Name: "conversations_list", Description: "List active messaging conversations across connected platforms.\n\nReturns conversations with their session " +
 		"keys (needed for messages_read),\nplatform, chat type, display name, and last activity time.\n\nArgs:\n    platform: Filter by platform name " +
@@ -275,7 +275,7 @@ func requiredOf(v any) []string {
 	return nil
 }
 
-// Event of the bridge: a message of a conversation
+// event represents a queued bridge event.
 type event struct {
 	cursor int64
 	key    string
@@ -290,17 +290,17 @@ func (e event) dict() map[string]any {
 	return out
 }
 
-// Approval prompt the bridge saw a session put to the user since it started
+// seenApproval tracks an open approval prompt observed by the bridge.
 type seenApproval struct {
 	approvals.Prompt
 	session string
 	key     string
 }
 
-// Answers permissions_respond takes, and the answer each gives
+// decisions maps permissions_respond decision strings to approval choices.
 var decisions = map[string]string{"allow-once": approvals.Once, "allow-always": approvals.Always, "deny": approvals.Deny}
 
-// Messaging bridge of a profile: its conversations read from the session store, the messages that arrive queued as events
+// bridge streams conversation messages and approval prompts for a single profile.
 type bridge struct {
 	store   sessions.Store
 	profile string
@@ -308,19 +308,19 @@ type bridge struct {
 	mu      sync.Mutex
 	queue   []event
 	cursor  int64
-	// Newest message seen of each session, by id
+	// Highest seen message ID per session.
 	seen map[string]int64
-	// Closed and replaced as each event is queued
+	// Closed and replaced whenever a new event is queued.
 	arrived chan struct{}
 	stop    func()
-	// Prompts of the profile's sessions waiting on the user, by id, and what answers them
+	// Pending approval prompts keyed by approval ID.
 	approvals *approvals.Approvals
 	pending   map[string]seenApproval
-	// Chat apps, whose host sends what a client asks to send and lists where it can. nil where none are handed over
+	// Optional gateway registry for listing targets and sending messages.
 	chats *gateway.Registry
 }
 
-// Bridge of the profile, started watching the store on first use
+// bridge returns the messaging bridge for cfg's profile, starting it on first use.
 func (s *service) bridge(cfg *config.Config) (*bridge, error) {
 	store, err := s.sessions.Of(cfg)
 	if err != nil {
@@ -346,7 +346,7 @@ func (s *service) bridge(cfg *config.Config) (*bridge, error) {
 	return b, nil
 }
 
-// Conversations of the profile by key: sessions a messaging platform started, the newest of each key
+// conversations returns the latest platform-originated session for each conversation key.
 func (b *bridge) conversations(ctx context.Context) (map[string]*sessionsv1.Session, []string, error) {
 	list, _, err := sessions.ListBare(ctx, b.store, &sessionsv1.Filter{Profile: b.profile, IncludeArchived: true, IncludeHidden: true})
 	if err != nil {
@@ -371,7 +371,7 @@ func (b *bridge) conversations(ctx context.Context) (map[string]*sessionsv1.Sess
 	return out, keys, nil
 }
 
-// Queues the messages that arrive in the conversations as the store changes
+// watch listens for session store changes and queues new conversation messages.
 func (b *bridge) watch(ctx context.Context, changes <-chan []string) {
 	for {
 		select {
@@ -416,8 +416,7 @@ func (b *bridge) poll(ctx context.Context, ids []string) {
 			if role == "" || text == "" {
 				continue
 			}
-			// An event tells an outside client's agent about a new message, with its content cut to 500 characters and "..." as a budget in
-			// that agent's context. messages_read gives each message up to 2000
+			// Truncate event message previews to 500 characters to limit client context usage; messages_read returns up to 2000.
 			b.enqueue("message", key, map[string]any{"role": role, "content": strs.Clip(text, 500), "timestamp": stamp(message),
 				"message_id": strconv.FormatInt(message.GetId(), 10)})
 		}
@@ -430,7 +429,7 @@ func (b *bridge) poll(ctx context.Context, ids []string) {
 	}
 }
 
-// Queues an event, waking the clients waiting for one, b.mu held
+// enqueue appends an event and wakes waiting long-poll clients. Caller must hold b.mu.
 func (b *bridge) enqueue(kind, key string, data map[string]any) {
 	b.cursor++
 	b.queue = append(b.queue, event{cursor: b.cursor, key: key, kind: kind, data: data})
@@ -441,7 +440,7 @@ func (b *bridge) enqueue(kind, key string, data map[string]any) {
 	b.arrived = make(chan struct{})
 }
 
-// Takes in the prompts a session of the profile waits on now: a new one queued as approval_requested, one gone as approval_resolved
+// prompted reconciles active approval prompts for a session and queues approval_requested or approval_resolved events.
 func (b *bridge) prompted(ctx context.Context, id string, prompts []approvals.Prompt) {
 	session, err := b.store.Get(ctx, id)
 	if err != nil || session.GetProfile() != b.profile {
@@ -468,7 +467,7 @@ func (b *bridge) prompted(ctx context.Context, id string, prompts []approvals.Pr
 	}
 }
 
-// Prompts waiting now that the bridge saw asked, oldest first
+// open returns pending approval prompts ordered oldest first.
 func (b *bridge) open() []map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -482,7 +481,7 @@ func (b *bridge) open() []map[string]any {
 	return out
 }
 
-// Answers a prompt the bridge saw asked, the resolution queued with the decision
+// respond resolves a pending approval prompt and queues an approval_resolved event.
 func (b *bridge) respond(id, decision string) map[string]any {
 	b.mu.Lock()
 	seen, ok := b.pending[id]
@@ -497,7 +496,7 @@ func (b *bridge) respond(id, decision string) map[string]any {
 	return map[string]any{"resolved": true, "approval_id": id, "decision": decision}
 }
 
-// Events after the cursor, of the conversation when one is named, at most limit of them
+// matching returns up to limit events after after, optionally filtered by conversation key, plus the arrival signal channel.
 func (b *bridge) matching(after int64, key string, limit int) ([]map[string]any, chan struct{}) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -520,7 +519,7 @@ func roleOf(message *sessionsv1.Message) string {
 	return ""
 }
 
-// Text of a message the user or the agent wrote, empty for one hidden from them
+// content returns trimmed visible message text, or "" if the message is removed, model-only, or hidden.
 func content(message *sessionsv1.Message) string {
 	if message.GetRemoved() || message.GetModelOnly() || message.GetDisplay() == "hidden" {
 		return ""
@@ -546,7 +545,7 @@ func iso(session *sessionsv1.Session, created bool) string {
 	return at.AsTime().UTC().Format(time.RFC3339Nano)
 }
 
-// Field of where a session came from, as its origin JSON holds it
+// origin returns a field from the session peer's origin JSON metadata.
 func origin(session *sessionsv1.Session, key string) any {
 	var fields map[string]any
 	json.Unmarshal([]byte(session.GetPeer().GetOrigin()), &fields)
@@ -558,12 +557,12 @@ func text(v any) string {
 	return s
 }
 
-// Chat app the conversation's chat is on, as the chat app wrote it with the chat, otherwise the surface that has the session now
+// chatApp returns the messaging platform name from session origin metadata or the active session surface.
 func chatApp(session *sessionsv1.Session) string {
 	return cmp.Or(text(origin(session, "platform")), sessions.Surface(session))
 }
 
-// Integer argument within bounds, the default when it is missing or no number
+// bounded parses an integer argument clamped to [least, most], falling back to def.
 func bounded(args map[string]any, key string, def, least, most int64) int64 {
 	n := def
 	switch v := args[key].(type) {
@@ -598,7 +597,7 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 	}
 	var args map[string]any
 	if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The arguments are not a JSON object: "+err.Error())
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid JSON arguments: "+err.Error())
 	}
 	b, err := s.bridge(cfg)
 	if err != nil {
@@ -611,7 +610,7 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 	return &mcpv1.BridgeResponse{Result: result}, nil
 }
 
-// The host of the chat apps, nil where this icebath has none
+// apps returns the active gateway host, or nil if no chat registry is configured.
 func (b *bridge) apps() *gateway.Gateway {
 	if b.chats == nil {
 		return nil
@@ -619,7 +618,7 @@ func (b *bridge) apps() *gateway.Gateway {
 	return b.chats.Host()
 }
 
-// The places the chat apps this icebath runs for the profile can send to, none where it runs none
+// places returns available outbound chat targets for the profile.
 func (b *bridge) places(ctx context.Context) []gateway.Place {
 	apps := b.apps()
 	if apps == nil {
@@ -628,13 +627,11 @@ func (b *bridge) places(ctx context.Context) []gateway.Place {
 	return apps.Places(ctx, b.profile)
 }
 
-// Sends a message of an MCP client to the place a target names, through the chat apps this icebath runs for the profile, as the tool the
-// agent sends messages with does: an app alone for its home chat, or an app, a colon and a chat by its id or by what it is called, with a
-// thread after another colon. The sessions of that chat are let know what was posted. What came of it, as the client reads it
+// send delivers an outbound message to target (an app name or "app:chat[:thread]") via the profile's chat gateway and returns the JSON result.
 func (b *bridge) send(ctx context.Context, target, message string) string {
 	apps := b.apps()
 	if apps == nil {
-		return failure("Send failed: No chat app runs in this icebath, so there is nowhere to send a message.")
+		return failure("Send failed: no chat gateway is configured.")
 	}
 	posted, err := apps.Post(ctx, b.profile, "", target, message)
 	if err != nil {
@@ -730,8 +727,7 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		platform := text(args["platform"])
 		out := []map[string]any{}
 		seen := map[string]bool{}
-		// The places the chat apps this icebath runs for the profile can send to come first, each app's home chat leading, as the tool the
-		// agent sends messages with lists them. Then the chats its conversations were held in that those do not name
+		// List configured gateway targets first (home channels first), followed by any remaining conversation chats.
 		for _, place := range b.places(ctx) {
 			if place.Target == "" || !platformMatches(platform, place.App) || seen[place.Target] {
 				continue
@@ -809,5 +805,5 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		}
 		return failure("Message not found: " + id), nil
 	}
-	return "", connect.NewError(connect.CodeNotFound, "No bridge tool is named "+name+".")
+	return "", connect.NewError(connect.CodeNotFound, "Unknown bridge tool: "+name+".")
 }

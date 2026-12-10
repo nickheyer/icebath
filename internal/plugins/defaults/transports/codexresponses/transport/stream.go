@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// Events that carry the model's progress rather than the stream's liveness
+// progressDeltas lists SSE delta event types that indicate substantive model output.
 var progressDeltas = []string{"response.output_text.delta", "response.reasoning_summary_text.delta", "response.text.delta", "response.audio.delta",
 	"response.function_call_arguments.delta", "response.reasoning_text.delta", "response.refusal.delta"}
 
-// Whether an event carries progress of the model: a delta with something in it, or a function call item that says what it calls
+// progress reports whether an SSE event represents substantive model output.
 func progress(event map[string]any) bool {
 	kind, _ := event["type"].(string)
 	if slices.Contains(progressDeltas, kind) {
@@ -31,19 +31,19 @@ func progress(event map[string]any) bool {
 	return false
 }
 
-// Error a stream sent as an event of its own
+// eventError represents an error emitted as a stream event.
 type eventError struct {
 	message, code, param string
 }
 
 func (e *eventError) Error() string { return e.message }
 
-// Body of the error as the classifier reads one
+// body formats the error for the stream error classifier.
 func (e *eventError) body() map[string]any {
 	return map[string]any{"error": map[string]any{"message": e.message, "code": e.code, "param": e.param, "type": "error"}}
 }
 
-// Error of an error event, its top fields first and then its error object's
+// streamError extracts an eventError from an SSE error event.
 func streamError(event map[string]any) *eventError {
 	nested, _ := event["error"].(map[string]any)
 	field := func(name string) string {
@@ -66,7 +66,7 @@ func phase(item map[string]any) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-// Function call announced and not yet done, its arguments as they streamed
+// pending tracks an in-progress function call and its streamed arguments.
 type pending struct {
 	item      map[string]any
 	arguments string
@@ -74,7 +74,7 @@ type pending struct {
 	sequence  int
 }
 
-// Responses object put together from the events of a stream, its items in the order they were announced
+// assembler reconstructs a Responses API response object from streamed SSE events.
 type assembler struct {
 	model       string
 	text        func(string) error
@@ -189,7 +189,7 @@ func (a *assembler) textDelta(event map[string]any) error {
 	return a.text(delta)
 }
 
-// Pending call by its item id, otherwise by its output index
+// key looks up a pending call by item ID or output index.
 func (a *assembler) key(id string, index any) (string, bool) {
 	if _, ok := a.pending[id]; ok {
 		return id, true
@@ -315,7 +315,7 @@ func (a *assembler) end(event map[string]any, kind string) {
 	}
 }
 
-// Folds one event in, true at a terminal event. An error for an error event or a consumer that stopped
+// feed processes a single SSE event and reports whether it is terminal.
 func (a *assembler) feed(event map[string]any) (bool, error) {
 	kind, _ := event["type"].(string)
 	switch kind {
@@ -346,7 +346,7 @@ func (a *assembler) feed(event map[string]any) (bool, error) {
 	return false, nil
 }
 
-// Done items and the calls still pending, in the order the stream put them
+// settled returns completed items and any remaining pending calls in output order.
 func (a *assembler) settled() []map[string]any {
 	type entry struct {
 		index    any
@@ -391,7 +391,7 @@ func (a *assembler) settled() []map[string]any {
 	return out
 }
 
-// Whether a stream that ended before its terminal event came short of the reply: a call still being written, or no whole call to stand on
+// short reports whether an unexpectedly closed stream has incomplete calls or no completed tool calls.
 func (a *assembler) short() bool {
 	return len(a.pending) > 0 || !slices.ContainsFunc(a.items, func(item map[string]any) bool {
 		kind, _ := item["type"].(string)
@@ -399,7 +399,7 @@ func (a *assembler) short() bool {
 	})
 }
 
-// Responses object the events made
+// result builds the assembled Responses API response object.
 func (a *assembler) result() map[string]any {
 	output := slices.Clone(a.items)
 	if a.completed {

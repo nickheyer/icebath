@@ -5,15 +5,13 @@ import (
 	"time"
 )
 
-// Shortest lifetime Graph gives a subscription: one asked to end sooner ends 45 minutes after the request
+// Shortest is the minimum Graph subscription lifetime.
 const Shortest = 45 * time.Minute
 
-// Lifetime of a subscription of a resource not in Graph's table: under three days, which every resource of the table that lasts longer
-// takes too
+// unlisted is the default subscription lifetime for resources not listed in lifetimes.
 const unlisted = 4230 * time.Minute
 
-// Longest lifetimes Graph gives subscriptions of each kind of resource, as its documentation of the subscription resource lists them, the
-// first of the list whose words the resource holds deciding. Words are matched against the resource in lower case with slashes around it
+// lifetimes maps resource path prefixes (in priority order) to maximum Graph subscription durations.
 var lifetimes = []struct {
 	words []string
 	limit time.Duration
@@ -38,8 +36,7 @@ var lifetimes = []struct {
 	{[]string{"/users", "/groups", "/me", "/directory", "/devices", "/applications", "/serviceprincipals"}, 41760 * time.Minute},
 }
 
-// Longest a subscription of the resource may last, as Graph's table has it. With resource data, an Outlook message, event or contact
-// lasts a day at most
+// Longest returns the maximum Graph subscription lifetime for resource (capped at 1 day for Outlook resources when data is true).
 func Longest(resource string, data bool) time.Duration {
 	lowered := "/" + strings.Trim(plainResource(resource), "/") + "/"
 	for _, entry := range lifetimes {
@@ -56,8 +53,7 @@ func Longest(resource string, data bool) time.Duration {
 	return unlisted
 }
 
-// When a subscription of the resource made or renewed now should end: as late as Graph lets it, five minutes short of that so a clock
-// that runs ahead is no refusal, never under Graph's shortest
+// Until returns the recommended expiration timestamp for a subscription created or renewed at now.
 func Until(resource string, data bool, now time.Time) time.Time {
 	return now.UTC().Add(max(Longest(resource, data)-5*time.Minute, Shortest)).Truncate(time.Second)
 }

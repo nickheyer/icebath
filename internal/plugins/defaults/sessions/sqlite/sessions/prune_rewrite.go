@@ -18,10 +18,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A prune shortens what the model reads of a few stored messages and adds, drops or moves none, so it rewrites each changed row where it is
-// stored instead of folding the whole transcript after the first change and storing it again. The row keeps its id and its place for the
-// model, and leaves one archived twin with its old body at its display slot. Each row is checked against the version the pruned message was
-// read at, so a prune never writes over a row that another writer changed after the read
+// RewritePruned updates pruned message rows in place for model visibility instead of rebuilding the tail
+// of the transcript. Each modified row retains its ID and model position, leaves an archived display twin
+// at its original slot, and validates row versions to prevent overwriting concurrent updates.
 
 func (s *store) RewritePruned(ctx context.Context, id string, changes []sessions.PrunedChange, patch map[string]any) (int, error) {
 	if len(changes) == 0 && patch == nil {
@@ -33,7 +32,7 @@ func (s *store) RewritePruned(ctx context.Context, id string, changes []sessions
 			replacements = append(replacements, change.Replacement)
 		}
 	}
-	// A write tried again, and a write that failed, leave no uid or version of a rolled back rewrite on the replacements
+	// Restore caller UIDs and versions if a retry or failure rolls back the rewrite.
 	given, calls := asGiven(replacements), givenCalls(replacements)
 	rewritten := 0
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
@@ -54,11 +53,8 @@ func (s *store) RewritePruned(ctx context.Context, id string, changes []sessions
 	return rewritten, nil
 }
 
-// rewritePrunedTx rewrites the pruned rows inside the caller's write and returns how many it rewrote. The process that runs the session is
-// checked first, then a session a summary ended refuses with *fault.CompressionClosed naming the tip of its compression chain, as an
-// append does, and every change is named and checked before the first row is written, so a refusal leaves the transcript and the model
-// settings as they were. The patch is merged into the model settings in the same write: each key takes its value and a nil value removes
-// its key
+// rewritePrunedTx validates ownership, closed status, and all target rows before writing any changes,
+// then merges patch into the session's model_config in the same transaction.
 func (s *store) rewritePrunedTx(ctx context.Context, tx *sql.Tx, id string, changes []sessions.PrunedChange, patch map[string]any) (int, error) {
 	if err := s.check(ctx, tx, id, true); err != nil {
 		return 0, err
@@ -73,7 +69,7 @@ func (s *store) rewritePrunedTx(ctx context.Context, tx *sql.Tx, id string, chan
 		if err != nil {
 			return 0, err
 		}
-		// Two changes of one row can't both be written over the body they were read at
+		// Reject duplicate rewrites targeting the same row.
 		if named[plan.row.GetId()] {
 			return 0, fault.PruneRowUnresolved(id)
 		}
@@ -100,7 +96,7 @@ func (s *store) rewritePrunedTx(ctx context.Context, tx *sql.Tx, id string, chan
 			return 0, err
 		}
 	}
-	// No row enters or leaves the active set, so the message count stays, and the tool call count follows a prune that dropped a call
+	// Active row count is unchanged, so only recount when tool calls changed.
 	if slices.ContainsFunc(plans, func(plan prunePlan) bool { return plan.calls }) {
 		if err := recount(ctx, tx, id); err != nil {
 			return 0, err
@@ -109,9 +105,7 @@ func (s *store) rewritePrunedTx(ctx context.Context, tx *sql.Tx, id string, chan
 	return len(plans), nil
 }
 
-// pruneOpen refuses, in the transaction, a prune of a session that a summary ended with *fault.CompressionClosed naming the tip of its
-// compression chain, the session that takes its writes now. A summary ended the session only when it has an end time with that reason, as
-// upstream's _ended_by_compression reads it
+// pruneOpen rejects sessions ended by compression with *fault.CompressionClosed pointing to the chain tip.
 func pruneOpen(ctx context.Context, tx *sql.Tx, id string) error {
 	var reason sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT CASE WHEN ended_at IS NOT NULL THEN end_reason END FROM sessions WHERE id = ?`, id).
@@ -131,8 +125,7 @@ func pruneOpen(ctx context.Context, tx *sql.Tx, id string) error {
 	return &fault.CompressionClosed{Session: id, Tip: tip}
 }
 
-// givenCalls returns a function that puts back on the messages the uid of the call each answers and the uid of each of their tool calls as
-// they were given, which a rewrite stamps from the row it wrote and asGiven does not keep, so a rolled back rewrite leaves none of them
+// givenCalls returns a reset closure that restores pre-rewrite tool call UIDs if the transaction fails.
 func givenCalls(list []*sessionsv1.Message) func() {
 	type stamps struct {
 		call  string
@@ -160,8 +153,7 @@ func givenCalls(list []*sessionsv1.Message) func() {
 	}
 }
 
-// prunePlan is the rewrite of one stored row: the row as the write read it, the replacement that the store stamps, the columns that change
-// with their new values, whether the tool calls and the refusal notice change, and the keys of drawn that change
+// prunePlan captures the matched row, replacement message, and modified columns/metadata fields for one rewrite.
 type prunePlan struct {
 	row, replacement *sessionsv1.Message
 	columns          []prunedColumn
@@ -169,14 +161,12 @@ type prunePlan struct {
 	drawn            []string
 }
 
-// writes reports whether the change gives the row anything new
+// writes reports whether the rewrite produces any actual column or metadata change.
 func (p prunePlan) writes() bool {
 	return len(p.columns) > 0 || p.calls || p.refused || len(p.drawn) > 0
 }
 
-// planPrune names the stored row of the change, checks it, and finds the columns where the replacement differs from the message as it was
-// written before the prune, with the text and tool calls the row was named and checked by (pruneBase). A replacement with another role
-// refuses with fault.ErrPruneRowUnresolved
+// planPrune resolves the target row, verifies role compatibility, and computes the changed columns against pruneBase.
 func planPrune(ctx context.Context, tx *sql.Tx, session string, change sessions.PrunedChange) (prunePlan, error) {
 	row, err := pruneTarget(ctx, tx, session, change)
 	if err != nil {
@@ -205,9 +195,7 @@ func planPrune(ctx context.Context, tx *sql.Tx, session string, change sessions.
 	return plan, nil
 }
 
-// pruneBase returns the message the replacement of a change is compared with: Before, else Original, with the text and the tool calls of
-// Original over it where Original carries them, since the row was named and checked by those, so the row ends up holding what the
-// replacement gives it. The caller's messages are left as they are
+// pruneBase constructs the comparison baseline from Before (or Original) with Original's text and tool calls overlaid.
 func pruneBase(change sessions.PrunedChange) *sessionsv1.Message {
 	base := proto.Clone(cmp.Or(change.Before, change.Original)).(*sessionsv1.Message)
 	if text := change.Original.GetText(); text != "" {
@@ -219,13 +207,8 @@ func pruneBase(change sessions.PrunedChange) *sessionsv1.Message {
 	return base
 }
 
-// pruneTarget names the active row of the session that a change rewrites, and checks that it still holds the message the prune read. The
-// row is Original's Id, else the newest active row of the role with Original's uid when Original carries a version, else for a tool result
-// the active tool rows answering its call id, else for a reply with tool calls the active replies whose call ids are the same in order, else
-// the active rows of the role with its text. The role, text, call id, tool calls and uid are Original's where it carries them and Before's
-// where it does not; the id and the version are Original's alone. A user or system message, a message the alternation repair merged, and
-// a change that names no row or more than one refuse with fault.ErrPruneRowUnresolved. A named row that is gone, inactive or of another
-// role, or that holds another version, or with no version another role, text, call id or tool calls, refuses with fault.ErrPruneRowStale
+// pruneTarget resolves the single active assistant/tool row targeted by change and checks version or content identity.
+// Missing or ambiguous matches return fault.ErrPruneRowUnresolved; inactive, cross-session, or modified rows return fault.ErrPruneRowStale.
 func pruneTarget(ctx context.Context, tx *sql.Tx, session string, change sessions.PrunedChange) (*sessionsv1.Message, error) {
 	original, before := change.Original, cmp.Or(change.Before, change.Original)
 	role := cmp.Or(original.GetRole(), before.GetRole())
@@ -248,7 +231,7 @@ func pruneTarget(ctx context.Context, tx *sql.Tx, session string, change session
 	case uid != "" && version != "":
 		ids, err = pruneIDs(ctx, tx, `SELECT id FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND message_uid = ? ORDER BY id DESC
 			LIMIT 1`, session, roles[role], uid)
-		// A message read from the store whose uid no active row holds any more lost its row to another writer
+		// If no active row matches this UID, another writer replaced or removed it.
 		if err == nil && len(ids) == 0 {
 			return nil, fault.PruneRowStale(session)
 		}
@@ -293,7 +276,7 @@ func pruneTarget(ctx context.Context, tx *sql.Tx, session string, change session
 	return row, nil
 }
 
-// pruneIDs runs a query that selects message ids and reads every id
+// pruneIDs executes a query selecting message IDs and returns them as a slice.
 func pruneIDs(ctx context.Context, tx *sql.Tx, text string, args ...any) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, text, args...)
 	if err != nil {
@@ -302,7 +285,7 @@ func pruneIDs(ctx context.Context, tx *sql.Tx, text string, args ...any) ([]int6
 	return collectIDs(rows)
 }
 
-// pruneCallRows returns the ids of the active replies of the session whose tool calls carry the ids of the calls, in the same order
+// pruneCallRows returns active assistant row IDs in session matching the ordered tool call IDs in calls.
 func pruneCallRows(ctx context.Context, tx *sql.Tx, session string, calls []*sessionsv1.ToolCall) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, tool_calls FROM messages WHERE session_id = ? AND active = 1 AND role = 'assistant'
 		AND tool_calls IS NOT NULL`, session)
@@ -325,10 +308,7 @@ func pruneCallRows(ctx context.Context, tx *sql.Tx, session string, calls []*ses
 	return out, rows.Err()
 }
 
-// pruneTextRows returns the ids of the active rows of the session with the role whose text reads as the given text when a load of the
-// transcript compares both (loadedText): a user or assistant text without recalled memory a model echoed into it and without the spaces
-// around it, any other text whole as insert stores it (upstream _matching_active_ids, which reads the held text through
-// _loaded_view_content)
+// pruneTextRows returns active row IDs in session matching the normalized loadedText of text.
 func pruneTextRows(ctx context.Context, tx *sql.Tx, session string, role sessionsv1.Role, text string) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(content, '') FROM messages WHERE session_id = ? AND active = 1 AND role = ?`, session,
 		roles[role])
@@ -351,7 +331,7 @@ func pruneTextRows(ctx context.Context, tx *sql.Tx, session string, role session
 	return out, rows.Err()
 }
 
-// pruneCallIDs returns the id of each call as the provider gave it, in order
+// pruneCallIDs returns the provider tool call IDs in slice order.
 func pruneCallIDs(calls []*sessionsv1.ToolCall) []string {
 	out := make([]string, len(calls))
 	for i, call := range calls {
@@ -360,8 +340,7 @@ func pruneCallIDs(calls []*sessionsv1.ToolCall) []string {
 	return out
 }
 
-// rowHoldsIdentity reports whether the stored row has the role, the text as a load of the transcript compares it (loadedText), the call id
-// and the tool calls, each compared as insert stores it
+// rowHoldsIdentity reports whether row matches the expected role, normalized text, call ID, and encoded tool calls.
 func rowHoldsIdentity(row *sessionsv1.Message, role sessionsv1.Role, text, callID string, calls []*sessionsv1.ToolCall) (bool, error) {
 	if row.GetRole() != role || loadedText(row) != loadedText(&sessionsv1.Message{Role: role, Text: text}) || row.GetToolCallId() != callID {
 		return false, nil
@@ -374,16 +353,14 @@ func rowHoldsIdentity(row *sessionsv1.Message, role sessionsv1.Role, text, callI
 	return want == have, err
 }
 
-// prunedColumn is a column a prune writes, with the value a message gives it as insert stores it
+// prunedColumn pairs a mutable column name with its encoded database value.
 type prunedColumn struct {
 	name  string
 	value any
 }
 
-// prunedColumns returns the columns of a row that a prune writes from the message in a fixed order, and apart from them the text of its tool
-// calls. The session, role, call id, time, state, display slot, uids, admission and once key of a row are its identity and place, which a
-// prune never writes. The tool calls with their uids, and the refusal notice and the fields of drawn in the display metadata, are written
-// on their own
+// prunedColumns extracts mutable payload columns and serialized tool calls in fixed order,
+// leaving row identity, ordering, admission, and state columns untouched.
 func prunedColumns(m *sessionsv1.Message) ([]prunedColumn, string, error) {
 	o, err := encodeOwned(m)
 	if err != nil {
@@ -417,7 +394,7 @@ func prunedColumns(m *sessionsv1.Message) ([]prunedColumn, string, error) {
 	}, o.calls, nil
 }
 
-// samePruned reports whether two values of one column are stored alike
+// samePruned compares two column values using byte equality for blobs.
 func samePruned(a, b any) bool {
 	if x, ok := a.([]byte); ok {
 		y, ok := b.([]byte)
@@ -426,8 +403,7 @@ func samePruned(a, b any) bool {
 	return a == b
 }
 
-// twinColumns returns the quoted names of the columns of messages that a twin copies from its row as they are: every column but the id, the
-// state and the display slot, which the twin sets itself
+// twinColumns returns quoted message column names copied verbatim into archived display twins.
 func twinColumns(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info('messages') WHERE name NOT IN ('id', 'active', 'compacted', 'display_slot')
 		ORDER BY cid`)
@@ -444,12 +420,8 @@ func twinColumns(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	return names, nil
 }
 
-// rewritePrunedRow rewrites one row in place inside the caller's write. First the twin copies every column of the row, its model-only flag
-// included, archived and at the row's display slot, so the twin of a row a person was shown is the row shown for its message from now on,
-// and the twin of a row only the model read stays hidden. Then the row takes the changed columns and becomes model-only: it keeps its id and
-// its place for the model. A replacement whose tool calls change keeps the uid the row holds for each call it still makes, and a call it
-// adds gets a new uid. Last the replacement takes the version of the row as stored and the identity the row holds (restoreRowIdentity),
-// since the stored identity wins over the message's
+// rewritePrunedRow archives an immutable display twin at the row's display slot, updates the live row
+// in place as model_only, preserves existing tool call UIDs, and stamps stored identity onto replacement.
 func rewritePrunedRow(ctx context.Context, tx *sql.Tx, columns []string, plan prunePlan) error {
 	row, replacement := plan.row.GetId(), plan.replacement
 	list := strings.Join(columns, ", ")
@@ -462,7 +434,7 @@ func rewritePrunedRow(ctx context.Context, tx *sql.Tx, columns []string, plan pr
 	if err != nil {
 		return err
 	}
-	// The reactions to a row a person was shown go with the twin, which a person is shown in its place
+	// Move user-visible reactions from the live row to the archived display twin.
 	if !plan.row.GetModelOnly() {
 		if _, err := tx.ExecContext(ctx, `UPDATE message_reactions SET message_id = ? WHERE message_id = ?`, twin, row); err != nil {
 			return err
@@ -506,10 +478,7 @@ func rewritePrunedRow(ctx context.Context, tx *sql.Tx, columns []string, plan pr
 	return nil
 }
 
-// keepCallUIDs gives each call of a message that rewrites a stored row, and that lost its uid, the uid the stored row holds for the same call,
-// so a rewrite never writes the uid of a call away. Calls are matched by callID, occurrence by occurrence: the nth call of a provider id takes
-// the uid of the nth stored call of that id. A provider id that a call of the message still carries a uid for keeps the message's uids, and
-// a call the message dropped keeps none
+// keepCallUIDs preserves stored tool call UIDs matched per call ID occurrence when omitted from replacement calls.
 func keepCallUIDs(stored, calls []*sessionsv1.ToolCall) {
 	held, byID, seen := map[string]bool{}, map[string][]string{}, map[string]int{}
 	for _, call := range calls {
@@ -534,10 +503,7 @@ func keepCallUIDs(stored, calls []*sessionsv1.ToolCall) {
 	}
 }
 
-// pruneDisplay returns the display metadata of the row with the refusal notice and the fields of drawn of the replacement set where the
-// plan changes them, each taken out when the replacement has none, and every other key as the row keeps it. A result the compressor cut
-// to an excerpt before the model read it keeps that mark this way, so a later prune never cuts the excerpt again (upstream
-// mark_unread_excerpt). Metadata that is no JSON object starts over from an empty one, and metadata left empty stores NULL
+// pruneDisplay updates content_refused and drawn fields in display_meta while preserving existing keys (e.g., unread excerpt marks).
 func pruneDisplay(ctx context.Context, tx *sql.Tx, plan prunePlan) (any, error) {
 	merged, _, err := heldDisplay(ctx, tx, plan.row.GetId())
 	if err != nil {
@@ -563,7 +529,7 @@ func (s *store) Rewritten(ctx context.Context, id string, held []*sessionsv1.Mes
 	if id == "" || len(held) == 0 {
 		return nil, nil
 	}
-	// The compare only reads, so a disk I/O error of the passing state of the log reads it again
+	// Compare is read-only, so retry transient SQLite disk I/O errors.
 	var out []int64
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		var err error
@@ -576,11 +542,8 @@ func (s *store) Rewritten(ctx context.Context, id string, held []*sessionsv1.Mes
 	return out, nil
 }
 
-// rewrittenRows is the compare of Rewritten on the caller's read or write, so a compaction runs it inside its own write and no row changes
-// between the compare and the commit. A user, assistant or tool message names its row by its Id, else by its Uid when it carries a version:
-// the newest active row of its role with that uid, since a compaction can leave a copy of a message active beside a newer one. A message
-// with a version is compared by version, and one without by role, text as a load compares it, call id and tool calls (rowHoldsIdentity).
-// Each id is returned once, in the order of the messages, and a row that is gone, inactive or in another session is not returned
+// rewrittenRows returns active message IDs in session that no longer match the caller's snapshot in held.
+// Snapshot entries match by ID (or newest matching UID when versioned) and compare by version when present, otherwise by identity.
 func rewrittenRows(ctx context.Context, q querier, id string, held []*sessionsv1.Message) ([]int64, error) {
 	var named []*sessionsv1.Message
 	var ids []int64

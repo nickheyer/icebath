@@ -17,20 +17,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// Link states the service sends for a member on another icebath that the room cannot reach
+// Link status strings returned by the service for unreachable remote members
 const (
 	linkUnavailable = "unavailable"
 	linkReauthorize = "reauthorize"
 )
 
-// Plain words for the change kinds queued on a copy for its home, keyed by the service operation name
-var queuedOps = map[string]string{"send": "a message", "rename": "a new name", "stop": "a stop", "continue": "continuing the discussion",
-	"approve": "an answer to an approval", "retry": "a retry", "discard": "a discarded reply", "disband": "disbanding it",
-	"fetch": "a file asked for"}
+// Labels for pending replica operations queued for the home server
+var queuedOps = map[string]string{"send": "a message", "rename": "a rename", "stop": "a stop", "continue": "continuing the discussion",
+	"approve": "an approval response", "retry": "a retry", "discard": "a discarded reply", "disband": "disbanding the room",
+	"fetch": "a file download"}
 
-// Builds the sharing rows. For a room hosted here: a row for each peer that has the room, which enter unshares, and while the room is
-// live a row to share with another peer. For a copy of a room on another icebath: its home and sync state, and while the room is live a
-// row to continue the room here. Then a row for the room hosts and their work
+// Builds the sharing and host history rows for the room page.
 func (s *sheet) sharing() []entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -47,14 +45,14 @@ func (s *sheet) sharing() []entry {
 			about += " · " + strs.Count(int(n), "change") + " queued"
 		}
 		entries = append(entries, entry{key: "copy:home", group: groupSharing, cells: []string{render.Cool(g.Bullet, t),
-			"A copy from " + home, render.Dim(about, t)}, detail: []string{"This icebath has a copy of a room hosted by " + home +
-			". Your actions are sent to " + home + " at the next sync, and " + home + " writes the log.", render.Dim(about, t)},
+			"Copy from " + home, render.Dim(about, t)}, detail: []string{"This icebath stores a synced copy of a room hosted by " + home +
+			". Your actions are forwarded to " + home + " on the next sync, and " + home + " maintains the log.", render.Dim(about, t)},
 			verb: "read", use: s.replica})
 		if r.live() {
 			entries = append(entries, entry{key: "copy:promote", group: groupSharing, cells: []string{render.Warm(g.Bullet, t),
-				"Continue the room here", render.Dim("For when "+home+" is gone for good", t)}, detail: []string{"This icebath becomes the " +
-				"room's host, starting from its copy, and " + home + " stops hosting when it finds out.", render.Dim("Changes "+
-				"queued for "+home+" are applied here, as you.", t)}, verb: "continue", use: s.promote})
+				"Take over hosting here", render.Dim("Use if "+home+" is permanently gone", t)}, detail: []string{"Promotes this icebath to " +
+				"host the room from its local copy, and " + home + " will stop hosting once notified.", render.Dim("Pending actions "+
+				"queued for "+home+" will be applied here.", t)}, verb: "continue", use: s.promote})
 		}
 	}
 	if found.GetHere() && !found.GetReplica() {
@@ -63,32 +61,32 @@ func (s *sheet) sharing() []entry {
 		}
 		if r.live() {
 			entries = append(entries, entry{key: "share:new", group: groupSharing, cells: []string{render.Dim(g.Bullet, t),
-				"Share with a peer", render.Dim("Its users can read the room and act in it", t)}, detail: []string{"One of this profile's peers " +
-				"keeps a copy of the room, synced every second, and its users' actions are sent back here."}, verb: "share",
+				"Share with a peer", render.Dim("Allow users on a peer to read and participate", t)}, detail: []string{"Keeps a replica " +
+				"synced every second with a configured peer so its users can read and participate in the room."}, verb: "share",
 				use: s.shareWith})
 		}
 	}
-	entries = append(entries, entry{key: "work", group: groupSharing, cells: []string{render.Dim(g.Bullet, t), "Hosts and their work",
-		render.Dim("Epoch "+strconv.FormatInt(found.GetEpoch(), 10), t)}, detail: []string{"The room's hosts since it was created, with " +
-		"each host's last reported work."}, verb: "read", use: s.work})
+	entries = append(entries, entry{key: "work", group: groupSharing, cells: []string{render.Dim(g.Bullet, t), "Hosts and work",
+		render.Dim("Epoch "+strconv.FormatInt(found.GetEpoch(), 10), t)}, detail: []string{"Room host history and the latest work " +
+		"reported by each host."}, verb: "read", use: s.work})
 	return entries
 }
 
-// Builds the row for a peer that has the room: the state of its last sync, and unshare on enter
+// Builds the row for an active room share with a peer.
 func (s *sheet) share(share *roomsv1.Share) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
 	g := t.Glyphs
-	about := "Keeps " + strs.Count(int(share.GetPushed()), "event")
+	about := "Synced " + strs.Count(int(share.GetPushed()), "event")
 	mark := render.Cool(g.Live, t)
 	peer := plain(share.GetPeer())
-	detail := []string{render.Heading(peer, t) + render.Dim(" · shared by the profile "+plain(share.GetProfile()), t)}
+	detail := []string{render.Heading(peer, t) + render.Dim(" · shared via profile "+plain(share.GetProfile()), t)}
 	switch {
 	case share.GetRemoving():
-		about, mark = "Dropping its copy", render.Dim(g.Hollow, t)
-		detail = append(detail, render.Dim("The peer drops its copy at the next sync, and the share goes with it.", t))
+		about, mark = "Removing replica", render.Dim(g.Hollow, t)
+		detail = append(detail, render.Dim("The peer will drop its copy on the next sync.", t))
 	case share.GetError() != "":
-		about, mark = "Not synced", render.Warm(g.Warn, t)
+		about, mark = "Sync error", render.Warm(g.Warn, t)
 		detail = append(detail, render.Warm(strs.Full(plain(share.GetError())), t))
 	}
 	if when := strs.Relative(timeOf(share.GetSynced())); when != "" {
@@ -102,17 +100,17 @@ func (s *sheet) share(share *roomsv1.Share) entry {
 	return e
 }
 
-// Asks the user to pick a profile peer that does not have the room yet, then shares the room with that peer
+// Prompts to select a peer and shares the room with it.
 func (s *sheet) shareWith() tea.Cmd {
 	r := s.r
 	hub := s.hub
-	hub.Busy("Reading the peers...")
+	hub.Busy("Loading peers...")
 	return tui.Call(hub, func() (*roomsv1.PeersResponse, error) {
 		return r.d.service.Peers(r.d.kit.Env.Ctx, &roomsv1.PeersRequest{Room: r.id})
 	}, func(known *roomsv1.PeersResponse) tea.Cmd {
 		hub.Quiet()
 		var choices []tui.Choice
-		// Peers without a key, since a room cannot sync with such a peer
+		// Track peers without an auth key because room sync requires authentication
 		keyless := map[string]bool{}
 		for _, peer := range known.GetPeers() {
 			if slices.ContainsFunc(known.GetShares(), func(share *roomsv1.Share) bool {
@@ -121,40 +119,40 @@ func (s *sheet) shareWith() tea.Cmd {
 				continue
 			}
 			keyless[peer.GetName()] = !peer.GetKeyed()
-			detail := "The icebath at " + plain(peer.GetUrl())
+			detail := "icebath at " + plain(peer.GetUrl())
 			if !peer.GetKeyed() {
-				detail = "Has no key, so the room can't sync with it. Add a key with /peers set " + plain(peer.GetName()) + " --key."
+				detail = "Missing peer key. Add a key with /peers set " + plain(peer.GetName()) + " --key."
 			}
 			choices = append(choices, tui.Choice{ID: peer.GetName(), Title: plain(peer.GetName()), Detail: detail, Group: "Peers",
 				Verb: "Share"})
 		}
 		if len(choices) == 0 {
 			if len(known.GetPeers()) == 0 {
-				return hub.Fail("The room was not shared because this profile has no peers. Add a peer with /peers add.")
+				return hub.Fail("Cannot share room because this profile has no peers. Add a peer with /peers add.")
 			}
-			return hub.Fail("The room is already shared with every peer in this profile.")
+			return hub.Fail("This room is already shared with every configured peer.")
 		}
 		name := r.Title()
 		flow := r.d.kit.Flow(hub, "Share "+name)
-		intro := "Share " + name + " with one of this profile's peers. The peer keeps a copy for its users."
+		intro := "Share " + name + " with a peer. The peer will maintain a synced copy for its users."
 		return flow.PickVerb(intro, choices, "", "Share", func(choice tui.Choice) tea.Cmd {
 			if keyless[choice.ID] {
-				return hub.Fail(choice.ID + " has no key, so the room can't sync with it. Add a key with /peers set " + choice.ID + " --key.")
+				return hub.Fail(choice.ID + " has no key configured and cannot sync. Add a key with /peers set " + choice.ID + " --key.")
 			}
 			return act(r.d, hub, "Sharing...", func(ctx context.Context) (*roomsv1.ShareResponse, error) {
 				return r.d.service.Share(ctx, &roomsv1.ShareRequest{Room: r.id, Peer: choice.ID})
 			}, func(*roomsv1.ShareResponse) string {
-				return "Shared " + name + " with " + choice.ID + ". It syncs within a second."
+				return "Shared " + name + " with " + choice.ID + ". Sync begins within a second."
 			}, func() tea.Cmd { return tea.Batch(flow.End(), r.load()) })
 		})
 	})
 }
 
-// Stops sharing the room with the peer after the question along the bottom of the page
+// Confirms and stops sharing the room with the given peer.
 func (s *sheet) unshare(share *roomsv1.Share) tea.Cmd {
 	r := s.r
 	name, peer, shown := r.Title(), share.GetPeer(), plain(share.GetPeer())
-	question := cards.Question{Text: "Stop sharing " + name + " with " + shown + "? It drops its copy at the next sync.", Verb: "Unshare",
+	question := cards.Question{Text: "Stop sharing " + name + " with " + shown + "? Its copy will be removed on the next sync.", Verb: "Unshare",
 		Deletes: true}
 	s.list.Confirm(question, func() tea.Cmd {
 		return act(r.d, s.hub, "Unsharing...", func(ctx context.Context) (*roomsv1.UnshareResponse, error) {
@@ -166,7 +164,7 @@ func (s *sheet) unshare(share *roomsv1.Share) tea.Cmd {
 	return s.hub.PopTo(s.list)
 }
 
-// Continues the copy here after asking why, which the log keeps, and a question along the bottom of the page
+// Prompts for a reason and confirmation, then promotes the local replica to host authority.
 func (s *sheet) promote() tea.Cmd {
 	r := s.r
 	if !r.live() {
@@ -174,18 +172,18 @@ func (s *sheet) promote() tea.Cmd {
 	}
 	name := r.Title()
 	home := cmp.Or(plain(r.found.GetHome()), plain(r.found.GetAuthority()))
-	field := cards.Field{Label: "Why", Help: "The room's log keeps it."}
-	return r.d.kit.Ask(s.hub, "Continue "+name+" here", field, "Next", func(text string) tea.Cmd {
+	field := cards.Field{Label: "Why", Help: "Recorded in the room log."}
+	return r.d.kit.Ask(s.hub, "Take over hosting "+name, field, "Next", func(text string) tea.Cmd {
 		reason := strings.TrimSpace(text)
-		question := cards.Question{Text: "Continue " + name + " here? This icebath becomes its host, and " + home + " stops hosting " +
-			"when it finds out.", Verb: "Continue"}
+		question := cards.Question{Text: "Take over hosting " + name + " here? This icebath becomes the primary host, and " + home +
+			" will stop hosting once notified.", Verb: "Continue"}
 		s.list.Confirm(question, func() tea.Cmd {
-			return act(r.d, s.hub, "Continuing the room here...", func(ctx context.Context) (*roomsv1.PromoteResponse, error) {
+			return act(r.d, s.hub, "Promoting room...", func(ctx context.Context) (*roomsv1.PromoteResponse, error) {
 				return r.d.service.Promote(ctx, &roomsv1.PromoteRequest{Room: r.id, Reason: reason})
 			}, func(done *roomsv1.PromoteResponse) string {
-				said := name + " is hosted here from now on."
+				said := name + " is now hosted here."
 				if n := done.GetApplied(); n > 0 {
-					said += " " + strs.Count(int(n), "queued change") + " made here."
+					said += " Applied " + strs.Count(int(n), "queued change") + "."
 				}
 				if failed := done.GetFailed(); len(failed) > 0 {
 					said += " " + strs.Count(len(failed), "queued change") + " failed: " + strings.Join(failed, "; ") + "."
@@ -197,12 +195,11 @@ func (s *sheet) promote() tea.Cmd {
 	})
 }
 
-// replica opens a page about the copy: its home and its address, its saved events, the changes queued for the home and the home's last
-// reported work in the room.
+// Opens a detail page showing replica sync status, queued mutations, and home host work evidence.
 func (s *sheet) replica() tea.Cmd {
 	r := s.r
 	hub := s.hub
-	hub.Busy("Reading the copy...")
+	hub.Busy("Loading replica details...")
 	return tui.Call(hub, func() (*roomsv1.ReplicaStateResponse, error) {
 		return r.d.service.ReplicaState(r.d.kit.Env.Ctx, &roomsv1.ReplicaStateRequest{Room: r.id})
 	}, func(got *roomsv1.ReplicaStateResponse) tea.Cmd {
@@ -214,20 +211,19 @@ func (s *sheet) replica() tea.Cmd {
 	})
 }
 
-// copyRows returns the lines of the page about the copy: its home and its address, its saved events, the changes queued for the home and
-// the home's last reported work in the room. The home and its peer told every name and reason in them, so each is made safe to draw.
+// Formats sanitized display lines for the replica status page.
 func (r *room) copyRows(got *roomsv1.ReplicaStateResponse) []string {
 	t := r.d.kit.Env.Theme
 	field := func(name, value string) string { return render.Dim(name+": ", t) + value }
 	authority := plain(got.GetAuthority())
-	lines := append(append([]string{render.Heading("A copy of "+r.Title(), t)}, make([]string, space.Gap)...),
+	lines := append(append([]string{render.Heading("Copy of "+r.Title(), t)}, make([]string, space.Gap)...),
 		field("Home", cmp.Or(plain(got.GetHome()), authority)+render.Dim(" "+authority, t)),
-		field("Reached at", cmp.Or(plain(got.GetUrl()), "an address not told yet")),
-		field("Shared through", "the profile "+plain(got.GetThrough())),
-		field("Kept", strs.Count(int(got.GetKept()), "event")+" of "+strs.Count(int(got.GetKnown()), "event")),
-		field("Synced", cmp.Or(strs.Relative(timeOf(got.GetSynced())), "never")))
+		field("URL", cmp.Or(plain(got.GetUrl()), "unknown")),
+		field("Shared via", "profile "+plain(got.GetThrough())),
+		field("Events", strs.Count(int(got.GetKept()), "event")+" of "+strs.Count(int(got.GetKnown()), "event")),
+		field("Last synced", cmp.Or(strs.Relative(timeOf(got.GetSynced())), "never")))
 	if queued := got.GetQueued(); len(queued) > 0 {
-		lines = append(append(lines, make([]string, space.Gap)...), render.Heading("Queued for the home", t))
+		lines = append(append(lines, make([]string, space.Gap)...), render.Heading("Queued for home", t))
 		for _, op := range queued {
 			what := cmp.Or(queuedOps[op.GetOp()], plain(op.GetOp()))
 			line := strs.Sentence(what) + render.Dim(" · "+cmp.Or(ago(op.GetQueued()), "now"), t)
@@ -244,11 +240,11 @@ func (r *room) copyRows(got *roomsv1.ReplicaStateResponse) []string {
 	return lines
 }
 
-// work opens a page with the room's hosts from its start and each host's last reported work in the room, the current host first.
+// Opens a detail page showing room host spans and reported work history.
 func (s *sheet) work() tea.Cmd {
 	r := s.r
 	hub := s.hub
-	hub.Busy("Reading the hosts of the room...")
+	hub.Busy("Loading host history...")
 	return tui.Call(hub, func() (*roomsv1.WorkResponse, error) {
 		return r.d.service.Work(r.d.kit.Env.Ctx, &roomsv1.WorkRequest{Room: r.id})
 	}, func(got *roomsv1.WorkResponse) tea.Cmd {
@@ -260,13 +256,12 @@ func (s *sheet) work() tea.Cmd {
 	})
 }
 
-// hostRows returns the lines of the page with the room's hosts from its start and each host's last reported work in the room, the
-// current host first. Each host name is made safe to draw, since another icebath can host the room.
+// Formats sanitized display lines for the room host history page.
 func (r *room) hostRows(got *roomsv1.WorkResponse) []string {
 	t := r.d.kit.Env.Theme
 	lines := []string{render.Heading("Hosts of "+r.Title(), t)}
 	for _, span := range got.GetSpans() {
-		from := "from its start"
+		from := "from start"
 		if span.GetFrom() > 1 {
 			from = "from event " + strconv.FormatInt(span.GetFrom(), 10)
 		}
@@ -277,22 +272,21 @@ func (r *room) hostRows(got *roomsv1.WorkResponse) []string {
 		lines = append(lines, r.evidence(record)...)
 	}
 	if len(got.GetRecords()) == 0 {
-		lines = append(append(lines, make([]string, space.Gap)...), render.Dim("No host told what it was doing in the room yet.", t))
+		lines = append(append(lines, make([]string, space.Gap)...), render.Dim("No host work reports recorded yet.", t))
 	}
 	return lines
 }
 
-// Describes the work a host reported in the room for one epoch: the unfinished replies and the profile answering each, the member runs on
-// other icebaths, the last stop request and notes on what the record does not cover
+// Formats reported task and guest run evidence for a single host epoch.
 func (r *room) evidence(record *roomsv1.Evidence) []string {
 	t := r.d.kit.Env.Theme
-	head := "Work by " + plain(record.GetAuthority()) + " at epoch " + strconv.FormatInt(record.GetEpoch(), 10)
+	head := "Work by " + plain(record.GetAuthority()) + " (epoch " + strconv.FormatInt(record.GetEpoch(), 10) + ")"
 	lines := []string{render.Heading(head, t)}
-	told := "Told " + cmp.Or(strs.Relative(timeOf(record.GetCaptured())), "at no known time") + ", through event " +
+	told := "Captured " + cmp.Or(strs.Relative(timeOf(record.GetCaptured())), "at unknown time") + ", through event " +
 		strconv.FormatInt(record.GetThrough(), 10)
 	lines = append(lines, render.Dim(told, t))
 	if partial := record.GetPartial(); partial != "" {
-		lines = append(lines, render.Warm("It does not tell the work whole: "+plainly(partial), t))
+		lines = append(lines, render.Warm("Incomplete report: "+plainly(partial), t))
 	}
 	for _, task := range record.GetTasks() {
 		line := doing(task.GetStatus(), r.who(task.GetMember()))
@@ -300,22 +294,22 @@ func (r *room) evidence(record *roomsv1.Evidence) []string {
 			line = r.who(task.GetMember()) + " " + plain(task.GetStatus())
 		}
 		if answers := plain(task.GetAnswers()); answers != "" {
-			line += render.Dim(" · answers as "+answers, t)
+			line += render.Dim(" · profile "+answers, t)
 		}
 		if task.GetGeneration() > 1 {
-			line += render.Dim(" · the "+strs.Place(int(task.GetGeneration()))+" try", t)
+			line += render.Dim(" · attempt "+strconv.Itoa(int(task.GetGeneration())), t)
 		}
 		lines = append(lines, line)
 	}
 	for _, run := range record.GetRuns() {
-		lines = append(lines, r.who(run.GetMember())+render.Dim(" runs at "+plain(run.GetInstallation())+" as "+plain(run.GetProfile())+
+		lines = append(lines, r.who(run.GetMember())+render.Dim(" runs on "+plain(run.GetInstallation())+" as "+plain(run.GetProfile())+
 			", run "+plain(run.GetRun()), t))
 	}
 	if len(record.GetTasks()) == 0 && len(record.GetRuns()) == 0 && record.GetPartial() == "" {
-		lines = append(lines, "No reply was in progress.")
+		lines = append(lines, "No active replies.")
 	}
 	if record.GetStop() != "" {
-		lines = append(lines, render.Dim("Asked to stop at event "+strconv.FormatInt(record.GetStopSeq(), 10), t))
+		lines = append(lines, render.Dim("Stop requested at event "+strconv.FormatInt(record.GetStopSeq(), 10), t))
 	}
 	for _, limit := range record.GetLimits() {
 		lines = append(lines, render.Dim(strs.Full(plain(limit)), t))
@@ -323,13 +317,13 @@ func (r *room) evidence(record *roomsv1.Evidence) []string {
 	return lines
 }
 
-// Link problem words for a member on another icebath, empty when the room reaches the member
+// Returns a short warning phrase for a broken remote member link, or empty string if healthy.
 func linked(member *roomsv1.Member) string {
 	switch member.GetLink() {
 	case linkUnavailable:
-		return "can't be reached"
+		return "unreachable"
 	case linkReauthorize:
-		return "has to be seated again"
+		return "needs re-seating"
 	}
 	return ""
 }

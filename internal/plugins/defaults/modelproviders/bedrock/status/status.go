@@ -16,13 +16,12 @@ type report struct {
 	source    *bedrockcredentials.Source
 }
 
-// Where the Bedrock providers of the profile send their calls
+// Register registers the Bedrock endpoint status section.
 func Register(registry *status.Registry, providers *provider.Registry, source *bedrockcredentials.Source) {
 	registry.Register(report{providers: providers, source: source})
 }
 
-// Each Bedrock provider of the profile in the full report: whether its calls go to FIPS and dual-stack hosts and who asked so, and the
-// address of AWS each of its calls goes to, one it can't use marked with why
+// Sections reports AWS endpoint routing and FIPS/dual-stack choices for each Bedrock provider.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -40,7 +39,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row := status.Row{Label: instance.Label() + " hosts"}
 		choice, err := r.source.Choice(account)
 		if err != nil {
-			row.Value, row.Mark, row.Notes = "Can't be told", status.Bad, []string{err.Error()}
+			row.Value, row.Mark, row.Notes = "Invalid configuration", status.Bad, []string{err.Error()}
 			rows = append(rows, row)
 			continue
 		}
@@ -57,14 +56,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		for _, from := range []struct{ what, by string }{{"FIPS", choice.FIPSFrom}, {"Dual-stack", choice.DualStackFrom}} {
 			if from.by != "" {
-				row.Notes = append(row.Notes, from.what+" is set by "+from.by+".")
+				row.Notes = append(row.Notes, from.what+" set by "+from.by+".")
 			}
 		}
 		for _, call := range r.source.Calls(account) {
 			sub := status.Row{Label: strings.ToUpper(call.Title[:1]) + call.Title[1:]}
 			switch {
 			case call.Err != nil:
-				sub.Value, sub.Mark, sub.Notes = "Not called", status.Bad, []string{call.Err.Error()}
+				sub.Value, sub.Mark, sub.Notes = "Unavailable", status.Bad, []string{call.Err.Error()}
 				row.Mark = status.Bad
 			case call.Endpoint.Configured != "":
 				sub.Value, sub.Notes = call.Endpoint.URL, []string{"Set by " + call.Endpoint.Configured + "."}

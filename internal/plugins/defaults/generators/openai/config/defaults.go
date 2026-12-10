@@ -6,10 +6,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Register adds both services' settings. qualities lists the image qualities that a service's refusals taught for the model its settings
-// choose, which the quality settings offer.
+// Register adds OpenAI image settings, using qualities to list learned quality options for the active model.
 func Register(cfg *config.Config, providers *provider.Registry, qualities func(values *config.Config, service string) []config.Option) {
-	// The offered providers are the providers in the profile with the settings being read
+	// endpoints lists configured providers in the profile.
 	endpoints := func(values *config.Config) []config.Option { return providers.Options(values)() }
 	cfg.Register(config.Sections{{
 		Key:    Key,

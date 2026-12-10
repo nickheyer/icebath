@@ -15,27 +15,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The unknown marking of a failed settlement, every read of the admission ledger, and the compaction of the payloads of settled API
-// inputs. Each read runs on a read connection of the store, and a read that runs more than one statement runs them on one snapshot
+// Admission ledger reads, unknown-turn marking, and settled API payload compaction.
 
 const (
-	// ledgerRetained replaces an inline image of a settled API input whose bytes the store keeps, and the digest of the bytes follows it
+	// ledgerRetained replaces an inline image URL in a compacted API payload, followed by its SHA-256 digest.
 	ledgerRetained = "icebath-retained:"
-	// ledgerBatch is the most ids one read of TerminalIDs names
+	// ledgerBatch is the maximum number of IDs queried per batch in TerminalIDs.
 	ledgerBatch = 500
 )
 
-// ledgerImageTypes maps the image types an API input can carry inline to the extension of their stored file
+// ledgerImageTypes maps supported inline image MIME types to file extensions.
 var ledgerImageTypes = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
 
-// ledgerCandidates selects the settled API inputs whose stored payload still carries an inline image beside stored media, or a client
-// history outside the Responses API. LIKE matches the image prefix without regard to ASCII case, as the image check does
+// ledgerCandidates selects terminal API admissions that still contain inline images alongside
+// stored media or client history outside the Responses API.
 const ledgerCandidates = `status = 'terminal' AND substr(principal_id, 1, 4) = 'api:' AND ((json_type(payload_json, '$.api_turn_v1.media')
 	IS NOT NULL AND payload_json LIKE '%data:image/%') OR (json_type(payload_json, '$.api_turn_v1.history') = 'array'
 	AND request_id NOT LIKE 'responses:%'))`
 
-// MarkUnknown marks the started turn of the caller unknown after its settlement failed, and settles each input passed to it: delivered
-// ones interrupted, the others queued again at their places.
+// MarkUnknown transitions a started turn to unknown status after settlement failure and settles
+// delivered steering transfers as interrupted while requeueing undelivered transfers.
 func (l ledger) MarkUnknown(ctx context.Context, fence authority.Fence, admission string, transfers map[string]bool) (authority.AdmissionStatus, error) {
 	s := l.s
 	var status authority.AdmissionStatus
@@ -51,7 +50,7 @@ func (l ledger) MarkUnknown(ctx context.Context, fence authority.Fence, admissio
 			return err
 		}
 		session = row.Session
-		stale := fault.Refuse(fault.ReasonStaleGeneration, "generation", "the turn is not the running turn of this process")
+		stale := fault.Refuse(fault.ReasonStaleGeneration, "generation", "turn is not the active turn in this process")
 		if !fencedBy(row, fence) {
 			return stale
 		}
@@ -69,7 +68,7 @@ func (l ledger) MarkUnknown(ctx context.Context, fence authority.Fence, admissio
 		if _, err := tx.ExecContext(ctx, `UPDATE admissions SET status = 'unknown' WHERE admission_id = ?`, admission); err != nil {
 			return err
 		}
-		// A passed input is never replayed: interrupted when its text reached the agent, queued again when it did not
+		// Mark delivered steering inputs interrupted, and requeue undelivered inputs.
 		if err := settleSteerTransfers(ctx, tx, fence, transfers, authority.AdmissionOutcome(authority.AdmissionUnknown)); err != nil {
 			return err
 		}
@@ -88,7 +87,7 @@ func (l ledger) MarkUnknown(ctx context.Context, fence authority.Fence, admissio
 	return status, nil
 }
 
-// ledgerSnapshot runs fn on one read transaction, so every statement it runs reads one snapshot of the store
+// ledgerSnapshot runs fn inside a read-only transaction so all queries share one snapshot.
 func (s *store) ledgerSnapshot(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -103,7 +102,7 @@ func (s *store) ledgerSnapshot(ctx context.Context, fn func(tx *sql.Tx) error) e
 	return fn(tx)
 }
 
-// ledgerAdmissions reads every row that a query of ledgerColumns or tombstoneColumns selected as the records callers read
+// ledgerAdmissions scans rows selected by ledgerColumns or tombstoneColumns into Admission values.
 func ledgerAdmissions(rows *sql.Rows) ([]authority.Admission, error) {
 	found, err := scanLedgers(rows)
 	if err != nil {
@@ -120,7 +119,7 @@ func ledgerAdmissions(rows *sql.Rows) ([]authority.Admission, error) {
 	return out, nil
 }
 
-// ledgerQuery reads the rows the query selects as the records callers read
+// ledgerQuery executes a query selecting ledgerColumns and decodes the resulting admissions.
 func (s *store) ledgerQuery(ctx context.Context, query string, args ...any) ([]authority.Admission, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -134,7 +133,7 @@ func (s *store) ledgerQuery(ctx context.Context, query string, args ...any) ([]a
 	return ledgerAdmissions(rows)
 }
 
-// Find returns the live row at its exact identity, and nil when there is none.
+// Find returns the live admission matching principal, session, and request ID, or nil if absent.
 func (l ledger) Find(ctx context.Context, principal authority.Principal, session, request string) (*authority.Admission, error) {
 	found, err := l.s.ledgerQuery(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE principal_id = ? AND session_id = ? AND request_id = ?`,
 		string(principal), session, request)
@@ -144,7 +143,7 @@ func (l ledger) Find(ctx context.Context, principal authority.Principal, session
 	return &found[0], nil
 }
 
-// Match returns the live rows the filter selects in sequence order, then the retired rows of API senders the filter adds.
+// Match returns live admissions matching filter in sequence order, followed by retired API rows when requested.
 func (l ledger) Match(ctx context.Context, filter authority.AdmissionFilter) ([]authority.Admission, error) {
 	var where []string
 	var args []any
@@ -192,9 +191,9 @@ func (l ledger) Match(ctx context.Context, filter authority.AdmissionFilter) ([]
 	return out, nil
 }
 
-// List returns the rows of the session in sequence order, only the queued, started and unknown ones when pending is set.
+// List returns admissions for session in sequence order, or only pending rows when pending is true.
 func (l ledger) List(ctx context.Context, session string, pending bool) ([]authority.Admission, error) {
-	// The pending rows are an explicit list of statuses, so the read stays within the index range of the session
+	// Enumerate pending statuses explicitly to constrain the query within the session index range.
 	if pending {
 		return l.s.ledgerQuery(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE session_id = ? AND status IN ('queued', 'started', 'unknown')
 			ORDER BY seq`, session)
@@ -202,7 +201,7 @@ func (l ledger) List(ctx context.Context, session string, pending bool) ([]autho
 	return l.s.ledgerQuery(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE session_id = ? ORDER BY seq`, session)
 }
 
-// Get returns the live row, else its retired copy, else nil.
+// Get returns the live or retired admission matching admission ID, or nil if not found.
 func (l ledger) Get(ctx context.Context, admission string) (*authority.Admission, error) {
 	db, done, err := l.s.read(ctx)
 	if err != nil {
@@ -223,13 +222,12 @@ func (l ledger) Get(ctx context.Context, admission string) (*authority.Admission
 	return &found, nil
 }
 
-// Latest returns the newest row of the session, of any status, whose payload has the top-level key marker, and nil when none has.
+// Latest returns the newest admission for session with the top-level key marker in its payload, or nil.
 func (l ledger) Latest(ctx context.Context, session, marker string) (*authority.Admission, error) {
 	var newest *authority.Admission
 	err := l.s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
 		newest = nil
-		// One read per status walks the index of the session and status from the newest row and stops at its first match, so no read
-		// sorts the history of the session, and the newest of the matches is the answer
+		// Probing each status index in descending sequence order avoids sorting the full session history.
 		for _, status := range authority.Statuses() {
 			rows, err := tx.QueryContext(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE session_id = ? AND status = ?
 				AND json_type(payload_json) = 'object' AND EXISTS (SELECT 1 FROM json_each(admissions.payload_json) WHERE key = ?)
@@ -253,8 +251,7 @@ func (l ledger) Latest(ctx context.Context, session, marker string) (*authority.
 	return newest, nil
 }
 
-// SettledResult returns the row and its stored result, a retired copy included, without a fence for any reader and with the fence of
-// the turn for its owner.
+// SettledResult returns the admission (live or retired) and its decoded result, optionally fenced to an owner.
 func (l ledger) SettledResult(ctx context.Context, admission string, fence *authority.Fence) (*authority.AdmissionResult, error) {
 	var answer *authority.AdmissionResult
 	var session string
@@ -271,7 +268,7 @@ func (l ledger) SettledResult(ctx context.Context, admission string, fence *auth
 		}
 		session = row.Session
 		if fence != nil && !fencedBy(row, *fence) {
-			return fault.Refuse(fault.ReasonStaleGeneration, "generation", "the input belongs to another turn")
+			return fault.Refuse(fault.ReasonStaleGeneration, "generation", "input belongs to another turn")
 		}
 		record, err := row.admission()
 		if err != nil {
@@ -285,7 +282,7 @@ func (l ledger) SettledResult(ctx context.Context, admission string, fence *auth
 		}
 		if !row.Result.Valid {
 			if fence != nil {
-				return fault.Refuse(fault.ReasonStorageUnavailable, "result_json", "the settled turn kept no result")
+				return fault.Refuse(fault.ReasonStorageUnavailable, "result_json", "settled turn has no stored result")
 			}
 			return nil
 		}
@@ -302,12 +299,12 @@ func (l ledger) SettledResult(ctx context.Context, admission string, fence *auth
 	return answer, nil
 }
 
-// RetiredReplay answers an input sent to a deleted session from its retired copies, and nil when the session is live.
+// RetiredReplay returns the retired admission for an input to a deleted session, or nil if the session is live.
 func (l ledger) RetiredReplay(ctx context.Context, in authority.Input) (*authority.Admission, error) {
 	return l.s.retryRetired(ctx, in)
 }
 
-// PendingTargets returns the distinct sessions that hold an admission in one of the statuses, of the principal when it is set.
+// PendingTargets returns the set of session IDs with an admission in any of statuses (optionally filtered by principal).
 func (l ledger) PendingTargets(ctx context.Context, statuses []authority.AdmissionStatus, principal *authority.Principal) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(statuses) == 0 {
@@ -340,13 +337,13 @@ func (l ledger) PendingTargets(ctx context.Context, statuses []authority.Admissi
 	return out, nil
 }
 
-// ListUnknown returns every unknown admission in sequence order.
+// ListUnknown returns all admissions in unknown status in sequence order.
 func (l ledger) ListUnknown(ctx context.Context) ([]authority.Admission, error) {
 	return l.s.ledgerQuery(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE status = 'unknown' ORDER BY seq`)
 }
 
-// HasPending reports whether a row on one of the sessions, any session when the list is empty, has one of the statuses, any status
-// when statuses is nil. A list of statuses that is not nil and empty matches no row, as upstream's empty set does.
+// HasPending reports whether any session in ids (all sessions if empty) has an admission in statuses
+// (any status if statuses is nil, or no match for a non-nil empty slice).
 func (l ledger) HasPending(ctx context.Context, ids []string, statuses []authority.AdmissionStatus) (bool, error) {
 	var where []string
 	var args []any
@@ -376,8 +373,7 @@ func (l ledger) HasPending(ctx context.Context, ids []string, statuses []authori
 	return err == nil, err
 }
 
-// Busy reports whether the session has a queued, started or unknown admission, or the session or target has a registered, running or
-// unknown worker execution.
+// Busy reports whether session has any pending admission or session/target has any live or unknown worker execution.
 func (l ledger) Busy(ctx context.Context, session, target string) (bool, error) {
 	db, done, err := l.s.read(ctx)
 	if err != nil {
@@ -394,8 +390,7 @@ func (l ledger) Busy(ctx context.Context, session, target string) (bool, error) 
 	return err == nil, err
 }
 
-// WebhookPayloads returns the payloads of the signed webhook inputs for the chat. Later inputs on the same chat that carry automation
-// share its source and never count.
+// WebhookPayloads returns payloads for non-automated webhook admissions matching chat in sequence order.
 func (l ledger) WebhookPayloads(ctx context.Context, chat string) ([]*jsonx.Object, error) {
 	db, done, err := l.s.read(ctx)
 	if err != nil {
@@ -423,7 +418,7 @@ func (l ledger) WebhookPayloads(ctx context.Context, chat string) ([]*jsonx.Obje
 	return out, nil
 }
 
-// UnfinalizedWebhooks returns the ids of the terminal webhook inputs with a generation whose webhook session has not ended.
+// UnfinalizedWebhooks returns IDs of terminal non-automated webhook admissions in unended webhook sessions.
 func (l ledger) UnfinalizedWebhooks(ctx context.Context) ([]string, error) {
 	db, done, err := l.s.read(ctx)
 	if err != nil {
@@ -440,7 +435,7 @@ func (l ledger) UnfinalizedWebhooks(ctx context.Context) ([]string, error) {
 	return collect(rows)
 }
 
-// TerminalIDs returns the given ids that are terminal, live or retired.
+// TerminalIDs returns the subset of admissions that are terminal in live or retired tables.
 func (l ledger) TerminalIDs(ctx context.Context, admissions []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	err := l.s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
@@ -472,8 +467,7 @@ func (l ledger) TerminalIDs(ctx context.Context, admissions []string) (map[strin
 	return out, nil
 }
 
-// CompactionCandidates returns the ids of the settled API inputs that still carry an inline image beside stored media, or a client
-// history outside the Responses API.
+// CompactionCandidates returns IDs of terminal API admissions eligible for payload compaction.
 func (l ledger) CompactionCandidates(ctx context.Context) ([]string, error) {
 	db, done, err := l.s.read(ctx)
 	if err != nil {
@@ -487,8 +481,7 @@ func (l ledger) CompactionCandidates(ctx context.Context) ([]string, error) {
 	return collect(rows)
 }
 
-// CompactAPIPayloads rewrites in one write the payloads of the given rows that are still compaction candidates, and returns the count
-// of rows it wrote. The digests stay, so an exact retry still answers.
+// CompactAPIPayloads compacts eligible API payloads in one write transaction and returns the updated row count.
 func (l ledger) CompactAPIPayloads(ctx context.Context, admissions []string) (int, error) {
 	if len(admissions) == 0 {
 		return 0, nil
@@ -531,11 +524,8 @@ func (l ledger) CompactAPIPayloads(ctx context.Context, admissions []string) (in
 	return written, nil
 }
 
-// compactAPIPayload returns the stored payload of a settled API input without what it no longer needs, and nil when nothing changes:
-// the inline copy of every image whose bytes the input committed, which becomes a reference to their digest, and the client history,
-// which every turn carries whole and only the run of the turn read. A Responses input keeps its history, because its replay rebuilds
-// the snapshot of the earlier response from it. A compacted payload always has the text key, null when the input had no text, as the
-// upstream compaction writes it
+// compactAPIPayload strips inline images matching committed media and non-Responses client history,
+// returning nil if nothing changes. Compacted payloads always preserve the text key.
 func compactAPIPayload(payload *jsonx.Object, request string) *jsonx.Object {
 	data, ok := payload.Value("api_turn_v1").(*jsonx.Object)
 	if !ok {
@@ -561,8 +551,8 @@ func compactAPIPayload(payload *jsonx.Object, request string) *jsonx.Object {
 	return out
 }
 
-// compactImages returns the content with every inline image the input committed reduced to the digest of its bytes, and nil when nothing
-// changes. Only bytes this input committed count, matched in the order the media were captured
+// compactImages replaces inline base64 images matching committed media digests with ledgerRetained references,
+// returning nil if nothing changes.
 func compactImages(content, media any) []any {
 	parts, ok := content.([]any)
 	references, _ := media.([]any)
@@ -609,9 +599,7 @@ func compactImages(content, media any) []any {
 	return out
 }
 
-// imageBytes returns the bytes of a data URL that holds a PNG, JPEG, GIF or WebP image in base64, and false for any other URL. The
-// base64 text must be padded and hold nothing but its alphabet, not even a line break; the bits a last group leaves over are read
-// whatever they are, the way the decoder of the upstream image check reads them
+// imageBytes decodes a base64 PNG, JPEG, GIF, or WebP data URL without line breaks, returning false otherwise.
 func imageBytes(url string) ([]byte, bool) {
 	header, encoded, _ := strings.Cut(url, ",")
 	if len(header) < len("data:") || !strings.EqualFold(header[:len("data:")], "data:") {

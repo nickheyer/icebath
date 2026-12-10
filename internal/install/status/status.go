@@ -15,9 +15,7 @@ func Register(host *status.Status) {
 	host.Register(report{})
 }
 
-// How this icebath came onto the computer, under the section of the program in the full report: the installer, package manager, image
-// or checkout, the folder it made or keeps the program in, the version a package manager records, who it is installed for and the command
-// it runs by
+// Sections reports installation method, location, package manager metadata, and container details.
 func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -25,7 +23,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	in := install.Current()
 	row := status.Row{Label: "Install method", Value: cmp.Or(in.Said(), string(in.Method))}
 	held, ok := in.Held()
-	// The folder a package manager stamped is inside its package, said once as the package's
+	// Avoid duplicating the folder row when a package manager already reports it.
 	if in.Tree != "" && (!ok || held.Folder == "") {
 		row.Rows = append(row.Rows, status.Row{Label: "Folder", Value: in.Tree})
 	}
@@ -52,7 +50,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	who := "This user"
 	if held.Machine {
-		who = "Every user of this computer"
+		who = "All users"
 	}
 	row.Rows = append(row.Rows, status.Row{Label: "Installed for", Value: who})
 	if held.Command != "" {
@@ -63,7 +61,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	if held.Lost {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, held.By+" no longer lists icebath, so it passes icebath by when it updates. "+held.Repair)
+		row.Notes = append(row.Notes, held.By+" no longer lists icebath and will skip it on updates. "+held.Repair)
 	}
 	return []status.Section{{Name: status.Icebath, Rows: []status.Row{row}}}
 }

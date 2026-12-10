@@ -21,8 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Controller uses the program in a seat the way a user does: it reads the screen to find things by their names, presses the keys the
-// screen shows for its buttons, and takes every other key from the program's own key map.
+// Controller drives the program in a Seat by reading the screen, pressing shown button keys, and dispatching bound actions.
 type Controller struct {
 	Seat   *Seat
 	glyphs theme.Glyphs
@@ -30,14 +29,14 @@ type Controller struct {
 	keys   *keys.Map
 }
 
-// NewController makes a controller for the seat, reading the screen in the glyphs and keys the program starts with.
+// NewController creates a Controller configured with the default glyphs, borders, and key bindings.
 func NewController(seat *Seat) *Controller {
 	bound := keys.Default()
 	cards.RegisterHubKeys(bound)
 	return &Controller{Seat: seat, glyphs: theme.IcebathGlyphs(), border: theme.IcebathBorder(), keys: bound}
 }
 
-// Screen is the program's screen at one moment, as rows of cells.
+// Screen stores a snapshot of the terminal cell grid.
 type Screen struct {
 	W, H  int
 	Cells [][]uv.Cell
@@ -48,30 +47,29 @@ type Screen struct {
 // Box is a rectangle of cells drawn with a border.
 type Box struct{ X, Y, W, H int }
 
-// Button is an action the bottom edge of a box offers, with the key the screen shows for it.
+// Button represents a footer action in a Box along with its shortcut key.
 type Button struct {
 	Label string
 	Key   string
 	X, Y  int
 }
 
-// Row is the selected line of a list, form or menu.
+// Row represents the selected line in a list, form, or menu.
 type Row struct {
 	X, Y int
 	Text string
 	Name string
 	Mark string
-	// Offers lists the labels of the buttons the view showed for the row, without the button that backs out.
+	// Offers lists the labels of non-cancel buttons shown for the row.
 	Offers []string
 }
 
-// Choice reports whether the row is one value in a set of choices, which the screen marks with a filled or hollow circle, and whether it
-// is the value chosen now.
+// Choice reports whether the row is a radio choice (filled or hollow circle) and whether it is currently selected.
 func (c *Controller) Choice(row Row) (choice, chosen bool) {
 	return row.Mark == c.glyphs.Live || row.Mark == c.glyphs.Hollow, row.Mark == c.glyphs.Live
 }
 
-// View is the box the program gives the keys to: a window or a dialog.
+// View represents the focused window or dialog box.
 type View struct {
 	Box
 	Trail   []string
@@ -79,7 +77,7 @@ type View struct {
 	screen  *Screen
 }
 
-// Screen copies the program's current screen.
+// Screen captures the current terminal screen.
 func (c *Controller) Screen() *Screen {
 	s := &Screen{c: c}
 	emu := c.Seat.Emulator()
@@ -103,10 +101,10 @@ func (c *Controller) Screen() *Screen {
 	}
 }
 
-// Settle waits until the program has stopped drawing, or the limit passes.
+// Settle waits until rendering stabilizes or limit elapses.
 func (c *Controller) Settle(limit time.Duration) { c.settle(100*time.Millisecond, limit) }
 
-// settle waits until the program has drawn nothing for the quiet time, or the limit passes.
+// settle waits until output has been idle for quiet, or limit elapses.
 func (c *Controller) settle(quiet, limit time.Duration) {
 	wait(limit, func() bool {
 		emu := c.Seat.Emulator()
@@ -114,18 +112,18 @@ func (c *Controller) settle(quiet, limit time.Duration) {
 	})
 }
 
-// Look returns the screen after the program has stopped drawing.
+// Look settles rendering and returns the resulting Screen.
 func (c *Controller) Look() *Screen {
 	c.Settle(4 * time.Second)
 	return c.Screen()
 }
 
-// Until waits for the screen to pass the test, and reports whether it did within the limit.
+// Until polls Screen until test returns true or limit elapses.
 func (c *Controller) Until(limit time.Duration, test func(*Screen) bool) bool {
 	return wait(limit, func() bool { return test(c.Screen()) })
 }
 
-// Text returns the cells of row y from column x0 up to x1 as text.
+// Text returns the text in row y across columns [x0, x1).
 func (s *Screen) Text(y, x0, x1 int) string {
 	var text strings.Builder
 	for x := max(x0, 0); x < min(x1, s.W) && y >= 0 && y < s.H; x++ {
@@ -140,7 +138,7 @@ func (s *Screen) Text(y, x0, x1 int) string {
 	return text.String()
 }
 
-// String returns the whole screen as lines of text.
+// String returns the full screen content as newline-separated lines.
 func (s *Screen) String() string {
 	lines := make([]string, s.H)
 	for y := range lines {
@@ -149,13 +147,13 @@ func (s *Screen) String() string {
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
 }
 
-// Has reports whether the text shows anywhere on the screen.
+// Has reports whether text appears anywhere on the screen.
 func (s *Screen) Has(text string) bool {
 	_, _, found := s.Find(text)
 	return found
 }
 
-// Find returns the cell where the text starts, searching from the top.
+// Find returns the column and row where text first appears, searching top-down.
 func (s *Screen) Find(text string) (int, int, bool) {
 	for y := range s.H {
 		line := ""
@@ -203,7 +201,7 @@ func bright(c color.Color) uint32 {
 	return r + g + b
 }
 
-// Boxes finds every bordered rectangle on the screen by its left and bottom edges, because a notice may cover its top right corner.
+// Boxes finds all bordered rectangles using their left and bottom edges, since overlays can cover top-right corners.
 func (s *Screen) Boxes() []Box {
 	b := s.c.border
 	var found []Box
@@ -230,12 +228,12 @@ func (s *Screen) Boxes() []Box {
 	return found
 }
 
-// Inside reports whether the box lies within the other box.
+// Inside reports whether b is strictly contained within other.
 func (b Box) Inside(other Box) bool {
 	return b != other && b.X >= other.X && b.Y >= other.Y && b.X+b.W <= other.X+other.W && b.Y+b.H <= other.Y+other.H
 }
 
-// edge splits a box's edge row into its text pieces, which the border line separates, and gives each piece's first column.
+// edge splits a border row into text segments separated by the border rule and returns their starting columns.
 func (s *Screen) edge(b Box, y int) (pieces []string, starts []int) {
 	rule := s.c.border.Top
 	for x := b.X + 1; x < b.X+b.W-1; x++ {
@@ -251,7 +249,7 @@ func (s *Screen) edge(b Box, y int) (pieces []string, starts []int) {
 	return pieces, starts
 }
 
-// title reads the names in the top edge of a box, and whether the box is marked as the one that has the keys.
+// title parses the breadcrumb trail from a box's top border and reports whether the box is marked focused.
 func (s *Screen) title(b Box) (trail []string, marked bool) {
 	g := s.c.glyphs
 	pieces, starts := s.edge(b, b.Y)
@@ -274,7 +272,7 @@ func (s *Screen) title(b Box) (trail []string, marked bool) {
 	return trail, marked
 }
 
-// buttons reads the buttons in the bottom edge of a box. A row of buttons always shows one of them lit, which tells it from a status line.
+// buttons parses footer buttons from a box's bottom border, requiring at least one highlighted cell to distinguish it from a status line.
 func (s *Screen) buttons(b Box) []Button {
 	g := s.c.glyphs
 	y := b.Y + b.H - 1
@@ -321,7 +319,7 @@ func (s *Screen) buttons(b Box) []Button {
 	return found
 }
 
-// chord returns the key a button shows in the form the key map reads, or nothing when the word is not a key.
+// chord normalizes a displayed button shortcut into key-map syntax, or returns "" if invalid.
 func (c *Controller) chord(shown string) string {
 	for name, symbol := range c.glyphs.Chords {
 		if shown == symbol {
@@ -338,7 +336,7 @@ func (c *Controller) chord(shown string) string {
 	return parsed
 }
 
-// Front returns the window or dialog that has the keys: the marked box with the brightest title, because a dialog dims what is behind it.
+// Front returns the focused view, preferring the marked box with the brightest title since dialogs dim background views.
 func (s *Screen) Front() *View {
 	var front *View
 	var most uint32
@@ -365,7 +363,7 @@ func (s *Screen) Front() *View {
 	return front
 }
 
-// ID identifies the view by its title's trail.
+// ID joins the view's title breadcrumb into a single identifier.
 func (v *View) ID() string {
 	if v == nil {
 		return ""
@@ -373,8 +371,7 @@ func (v *View) ID() string {
 	return strings.Join(v.Trail, " › ")
 }
 
-// Text returns the view's text inside its border, with numbers and working marks replaced, so two readings from an unchanged view
-// are equal while clocks and counters run.
+// Text returns the view's inner text with digits and spinner glyphs normalized so unchanged views compare equal.
 func (v *View) Text() string {
 	if v == nil {
 		return ""
@@ -396,7 +393,7 @@ func (v *View) Text() string {
 	return text.String()
 }
 
-// Working reports whether the view currently draws a spinner inside its border.
+// Working reports whether a spinner glyph appears inside the view.
 func (v *View) Working() bool {
 	if v == nil || v.screen == nil || v.screen.c == nil {
 		return false
@@ -411,7 +408,7 @@ func (v *View) Working() bool {
 	return false
 }
 
-// Button returns the view's button with the label, ignoring letter case.
+// Button finds the view button matching label (case-insensitive).
 func (v *View) Button(label string) (Button, bool) {
 	if v != nil {
 		for _, button := range v.Buttons {
@@ -423,7 +420,7 @@ func (v *View) Button(label string) (Button, bool) {
 	return Button{}, false
 }
 
-// Out returns the button that backs out of the view, which a dialog shows last and a window does not have.
+// Out returns the view's trailing cancel/back button if present.
 func (v *View) Out() (Button, bool) {
 	if v == nil || len(v.Buttons) == 0 {
 		return Button{}, false
@@ -432,8 +429,7 @@ func (v *View) Out() (Button, bool) {
 	return last, v.screen.c.Leaves(last.Key)
 }
 
-// Selected returns the highlighted line inside the box: the row mark on a background that differs from the box's background. A row
-// that spans several lines is returned as a single row.
+// Selected returns the highlighted row inside b, merging wrapped continuation lines into one Row.
 func (s *Screen) Selected(b Box) (Row, bool) {
 	plain := s.at(b.X+1, b.Y+1).Style.Bg
 	var row Row
@@ -465,7 +461,7 @@ func (s *Screen) Selected(b Box) (Row, bool) {
 	return row, found
 }
 
-// named returns a row's name: its first column with a letter or a digit in it, after any mark.
+// named extracts the primary label from a row's first alphanumeric column after any leading marker.
 func named(text string) string {
 	for _, part := range columns(text) {
 		if mark, rest, cut := strings.Cut(part, " "); cut && !worded(mark) {
@@ -482,7 +478,7 @@ func worded(text string) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
-// columns splits a row where two or more blanks separate its columns.
+// columns splits a row on runs of two or more spaces.
 func columns(text string) []string {
 	var parts []string
 	for _, part := range strings.Split(text, "  ") {
@@ -493,7 +489,7 @@ func columns(text string) []string {
 	return parts
 }
 
-// Selected returns the view's highlighted row.
+// Selected returns the highlighted row inside the view.
 func (v *View) Selected() (Row, bool) {
 	if v == nil {
 		return Row{}, false
@@ -501,8 +497,7 @@ func (v *View) Selected() (Row, bool) {
 	return v.screen.Selected(v.Box)
 }
 
-// bound returns the key the program binds to the most of the actions, so one press means "down" or "back" in every list, form and menu.
-// Among equals it prefers a key that does not type text.
+// bound returns the key bound to the most listed actions, preferring non-character keys on ties.
 func (c *Controller) bound(actions ...string) string {
 	var order []string
 	count := map[string]int{}
@@ -524,7 +519,7 @@ func (c *Controller) bound(actions ...string) string {
 	return best
 }
 
-// down, up, pageUp and back are the keys that mean the same thing in every list, form and menu.
+// down, up, pageUp, and back resolve shared navigation keys across lists, forms, and menus.
 func (c *Controller) down() string {
 	return c.bound("list.down", "search.next", "form.next", "palette.down", "complete.next")
 }
@@ -539,7 +534,7 @@ func (c *Controller) back() string {
 	return c.bound("hub.back", "palette.close", "form.cancel", "search.close", "view.leave", "complete.close")
 }
 
-// Leaves reports whether the key is bound to an action that backs out of a view without doing anything.
+// Leaves reports whether key is bound to a non-destructive cancel or back action.
 func (c *Controller) Leaves(key string) bool {
 	for _, action := range []string{"hub.back", "palette.close", "form.cancel", "search.close", "view.leave", "complete.close", "confirm.no",
 		"edit.cancel", "capture.cancel", "stash.close", "panel.close"} {
@@ -550,7 +545,7 @@ func (c *Controller) Leaves(key string) bool {
 	return false
 }
 
-// Press sends the keys, each in key map spelling, such as ctrl+g.
+// Press sends key chords in key-map syntax (for example, "ctrl+g").
 func (c *Controller) Press(chords ...string) {
 	emu := c.Seat.Emulator()
 	if emu == nil {
@@ -562,7 +557,7 @@ func (c *Controller) Press(chords ...string) {
 	}
 }
 
-// Act presses the key the program binds to the action.
+// Act dispatches the primary key bound to action.
 func (c *Controller) Act(action string) {
 	c.Press(c.keys.First(action))
 }
@@ -589,8 +584,7 @@ func (c *Controller) Click(x, y int) {
 	}
 }
 
-// Front returns the view that has the keys after the program has stopped drawing. While the program runs some view always has them, so
-// a screen without one is between two views, and Front waits for the next view.
+// Front waits for rendering to settle and returns the focused view, retrying across brief view transitions.
 func (c *Controller) Front() *View {
 	var view *View
 	wait(2*time.Second, func() bool {
@@ -601,8 +595,7 @@ func (c *Controller) Front() *View {
 	return view
 }
 
-// After returns the view that has the keys once an action has shown on the screen. The program may answer an action a moment after it
-// stops drawing, so After waits for the screen to differ from the screen before the action, and then for a longer quiet time.
+// After waits for the screen to change from before, settles, and returns the focused view.
 func (c *Controller) After(before *Screen) *View {
 	was := before.Steady()
 	wait(time.Second, func() bool { return c.Look().Steady() != was || !c.Seat.Running() })
@@ -610,7 +603,7 @@ func (c *Controller) After(before *Screen) *View {
 	return c.Front()
 }
 
-// Steady returns the screen's text with digits and working marks replaced, so a running clock does not count as a change.
+// Steady returns the screen text with digits and spinners normalized so timers do not register as changes.
 func (s *Screen) Steady() string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -623,7 +616,7 @@ func (s *Screen) Steady() string {
 	}, s.String())
 }
 
-// Push uses a button: by its key when the screen shows a key for it, and by a click otherwise.
+// Push activates button via its shortcut key if shown, or by clicking it.
 func (c *Controller) Push(button Button) {
 	if button.Key != "" {
 		c.Press(button.Key)
@@ -632,7 +625,7 @@ func (c *Controller) Push(button Button) {
 	}
 }
 
-// Do uses the front view's button with the label, and reports whether the view has it.
+// Do activates the front view's button matching label and reports whether it was found.
 func (c *Controller) Do(label string) bool {
 	button, ok := c.Front().Button(label)
 	if ok {
@@ -641,8 +634,7 @@ func (c *Controller) Do(label string) bool {
 	return ok
 }
 
-// Back leaves the front view: by its last button when that button backs out, by its close mark when it has no such button and is a
-// window, and by the key that backs out of every dialog otherwise.
+// Back exits the front view via its cancel button if present, or via the back key.
 func (c *Controller) Back() {
 	if out, ok := c.Front().Out(); ok {
 		c.Push(out)
@@ -651,7 +643,7 @@ func (c *Controller) Back() {
 	}
 }
 
-// Close clicks the close mark in the front view's title, and reports whether the title has a close mark.
+// Close clicks the title-bar close glyph on the front view if present.
 func (c *Controller) Close() bool {
 	view := c.Front()
 	if view == nil {
@@ -666,8 +658,7 @@ func (c *Controller) Close() bool {
 	return false
 }
 
-// selected reads the front view's highlighted row with the buttons the view offers on it, or the command list's highlighted row when
-// the command list is open.
+// selected returns the highlighted row in the open command palette or the front view, along with its non-cancel buttons.
 func (c *Controller) selected(s *Screen) (Row, bool) {
 	if box, ok := s.commands(); ok {
 		return s.Selected(box)
@@ -685,8 +676,7 @@ func (c *Controller) selected(s *Screen) (Row, bool) {
 	return row, ok
 }
 
-// step presses a key and waits for the highlight to move off the row. It gives up early when the program draws nothing in answer. It reports
-// whether it moved.
+// step presses key and waits for the selection to move off from, returning early if the program ignores the input.
 func (c *Controller) step(key string, from Row) (Row, bool) {
 	c.Press(key)
 	var now Row
@@ -696,13 +686,13 @@ func (c *Controller) step(key string, from Row) (Row, bool) {
 		return ok && (now.Y != from.Y || now.Text != from.Text)
 	}
 	if wait(500*time.Millisecond, func() bool { return moved() || c.Seat.Ignored(200*time.Millisecond) }) {
-		// The row and its buttons arrive in one frame, which may take two reads.
+		// The row and its buttons can span two emulator reads.
 		time.Sleep(10 * time.Millisecond)
 	}
 	return now, moved()
 }
 
-// top moves the highlight to the first row. A highlight that does not move up is there already, which is the usual case.
+// top moves the selection to the first row.
 func (c *Controller) top() (Row, bool) {
 	row, ok := c.selected(c.Look())
 	next, moved := c.step(c.up(), row)
@@ -722,8 +712,7 @@ func (c *Controller) top() (Row, bool) {
 	return row, ok
 }
 
-// Rows walks the highlight from the first row to the last and returns every row it passed. It calls page each time the list has scrolled
-// a full page past the rows last shown, and stops early when stop accepts a row.
+// Rows traverses from the first row to the last, calling page after each full scroll and stopping early if stop returns true.
 func (c *Controller) Rows(page func(), stop func(Row) bool) []Row {
 	row, ok := c.top()
 	if !ok {
@@ -753,7 +742,7 @@ func (c *Controller) Rows(page func(), stop func(Row) bool) []Row {
 	return rows
 }
 
-// Select moves the highlight to row i from a walk's rows, and reports whether it got there.
+// Select navigates the selection to rows[i] and reports whether it reached it.
 func (c *Controller) Select(rows []Row, i int) bool {
 	seek := func(row Row) int {
 		nth := 0
@@ -821,7 +810,7 @@ func sign(n int) int {
 	return 1
 }
 
-// Choose highlights the row with the name in the front view and uses the view's first button on it.
+// Choose selects the row matching name in the front view and activates its primary button.
 func (c *Controller) Choose(name string) bool {
 	rows := c.Rows(nil, func(row Row) bool { return row.Name == name })
 	if len(rows) == 0 || rows[len(rows)-1].Name != name {
@@ -835,7 +824,7 @@ func (c *Controller) Choose(name string) bool {
 	return true
 }
 
-// Command is one entry in the program's command list.
+// Command represents an entry in the command palette.
 type Command struct {
 	Group  string
 	Title  string
@@ -843,7 +832,7 @@ type Command struct {
 	Key    string
 }
 
-// commands finds the command list: an unmarked box under the top row that holds the highlight, while the top row shows the search mark.
+// commands locates the open command palette box below the search bar.
 func (s *Screen) commands() (Box, bool) {
 	if !strings.Contains(s.Text(0, 0, s.W), s.c.glyphs.Search) {
 		return Box{}, false
@@ -859,7 +848,7 @@ func (s *Screen) commands() (Box, bool) {
 	return Box{}, false
 }
 
-// command reads the command list's highlighted entry. Its group is the heading above it, when a heading shows.
+// command parses the highlighted command palette entry and its enclosing section heading.
 func (s *Screen) command(box Box) (Command, bool) {
 	row, ok := s.Selected(box)
 	if !ok {
@@ -884,14 +873,14 @@ func (s *Screen) command(box Box) (Command, bool) {
 	return entry, true
 }
 
-// OpenCommands opens the program's command list and reports whether it showed.
+// OpenCommands opens the command palette and waits for it to appear.
 func (c *Controller) OpenCommands() bool {
 	c.Settle(4 * time.Second)
 	c.Act("palette")
 	return c.Until(3*time.Second, func(s *Screen) bool { _, ok := s.commands(); return ok })
 }
 
-// Commands lists every entry in the program's command list, in list order.
+// Commands returns all entries in the command palette in order.
 func (c *Controller) Commands() []Command {
 	if !c.OpenCommands() {
 		return nil
@@ -917,7 +906,7 @@ func (c *Controller) Commands() []Command {
 	return found
 }
 
-// Command runs the command list entry with the title and detail, and reports whether the list had it.
+// Command filters the command palette for title and detail, picks the matching entry, and reports whether it succeeded.
 func (c *Controller) Command(title, detail string) bool {
 	if !c.OpenCommands() {
 		return false
@@ -941,7 +930,7 @@ func (c *Controller) Command(title, detail string) bool {
 	return true
 }
 
-// Shot writes the terminal window's picture to path.png and the screen's text to path.txt. It waits for the window to finish drawing.
+// Shot saves a PNG screenshot to path.png and the screen text to path.txt after rendering settles.
 func (c *Controller) Shot(path string) error {
 	screen := c.Look()
 	picture := c.Seat.Grab()
@@ -965,12 +954,12 @@ func (c *Controller) Shot(path string) error {
 	return os.WriteFile(path+".txt", []byte(screen.String()), 0o644)
 }
 
-// Describe returns the front view's title, buttons and highlighted row in one line, for a failure message.
+// Describe formats the front view's ID, buttons, and selected row for error messages.
 func (c *Controller) Describe() string {
 	screen := c.Screen()
 	view := screen.Front()
 	if view == nil {
-		return "no view has the keys"
+		return "no focused view"
 	}
 	var labels []string
 	for _, button := range view.Buttons {

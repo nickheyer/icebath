@@ -2,8 +2,7 @@ package config
 
 const (
 	Key = "widgets"
-	// The weather widget: whether it may ask Open-Meteo, the place it shows, whether ipwho.is may say where this computer is, its units,
-	// how often it asks again, and the key of a paid plan of Open-Meteo's
+	// Weather widget settings: enable flag, default location, IP geolocation toggle, unit system, refresh interval, and optional paid API key.
 	Weather      = Key + ".weather"
 	WeatherOn    = Weather + ".enabled"
 	Place        = Weather + ".place"
@@ -11,8 +10,7 @@ const (
 	Units        = Weather + ".units"
 	WeatherEvery = Weather + ".refresh"
 	WeatherKey   = Weather + ".api_key"
-	// The ticker widget: whether it may ask its sources, the symbols it shows, the sources it asks in turn and how often it asks again;
-	// each source's switch or key is under its own name (SourceOn, SourceKey)
+	// Ticker widget settings: enable flag, default symbols, priority-ordered sources, refresh interval, and per-source flags/keys (SourceOn, SourceKey).
 	Ticker      = Key + ".ticker"
 	TickerOn    = Ticker + ".enabled"
 	Symbols     = Ticker + ".symbols"
@@ -20,14 +18,14 @@ const (
 	TickerEvery = Ticker + ".refresh"
 )
 
-// Values of Units
+// Units values.
 const (
 	Metric   = "metric"
 	Imperial = "imperial"
 )
 
-// Switch of a source of the ticker whose terms forbid programs, off until the user turns it on: widgets.ticker.yahoo
+// SourceOn returns the opt-in setting key for a ticker source with terms that prohibit automation (e.g. widgets.ticker.yahoo).
 func SourceOn(name string) string { return Ticker + "." + name }
 
-// SourceKey returns the API key setting for a ticker source that needs a key: widgets.ticker.finnhub_key
+// SourceKey returns the API key setting for a ticker source (e.g. widgets.ticker.finnhub_key).
 func SourceKey(name string) string { return Ticker + "." + name + "_key" }

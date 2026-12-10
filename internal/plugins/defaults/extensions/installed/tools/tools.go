@@ -1,5 +1,4 @@
-// Tools the code of extensions registers, each offered to the sessions of its own profile, the extensions of a session's profile started
-// before its tools are listed
+// Package tools exposes custom tools registered by profile and project extensions to matching sessions.
 package tools
 
 import (
@@ -21,19 +20,19 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Kind of the tools of extensions, as a call names it
+// kind is the extension protocol identifier for tools.
 var kind = extensions.KindOf(&protocolv1.Tool{})
 
-// Longest an extension may take to say whether its tool can run now
+// checkLimit is the timeout for extension tool availability checks.
 const checkLimit = 5 * time.Second
 
-// View the app shows the calls of every tool of the extensions with, from the content of their results
+// View is the UI view name for extension tool calls.
 const View = "extension"
 
 type toolset struct {
 	host *extensions.Extensions
 	mu   sync.Mutex
-	// Profiles whose extensions run code, the tools of their running ones offered
+	// profiles tracks profiles with running or placed extensions.
 	profiles map[string]bool
 }
 
@@ -44,10 +43,9 @@ func Register(registry *tools.Registry, kinds *extensions.Registry) {
 	registry.Register(t)
 }
 
-// Keeps the profile among those whose extensions run while any of them does, told whenever what its extensions registered changed, so a
-// profile whose extensions all stopped, or that was deleted, is let go of
+// seen updates the active profile set when extension registrations change.
 func (t *toolset) seen(profile string) {
-	// Read under the lock, so of two changes told at once the one kept is the one read last
+	// Check under the lock so concurrent updates cannot record stale state.
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.host.Running(profile))+len(t.host.Placed(profile)) > 0 {
@@ -57,7 +55,7 @@ func (t *toolset) seen(profile string) {
 	}
 }
 
-// Starts the extensions of the session's profile, and those of the project it works in once the user allowed each
+// Prepare launches profile extensions and allowed project extensions for the session.
 func (t *toolset) Prepare(env *tools.Env) {
 	if env != nil && env.Config != nil {
 		t.host.Guests(env.Config)
@@ -80,9 +78,7 @@ func (t *toolset) Tools() []tools.Def {
 	return defs
 }
 
-// The tool an extension registered as the model reads it and the app shows it, named as its spec names it, otherwise by its key: its
-// schema, its title and what it does, whether it only reads, whether what it returns comes from outside, whether it runs code the model
-// writes and its time limit. No handler, check or toolset, which the kind it came with sets
+// Definition converts an extension Tool proto into a tools.Def without runtime handlers.
 func Definition(spec *protocolv1.Tool, key string) tools.Def {
 	name := cmp.Or(spec.GetName(), key)
 	parameters := map[string]any{"type": "object", "properties": map[string]any{}}
@@ -95,11 +91,11 @@ func Definition(spec *protocolv1.Tool, key string) tools.Def {
 	if spec.GetReadOnly() {
 		def.Effect = tools.ReadOnly
 	}
-	// One the extension says runs code the model writes goes with the terminal, as the code tools of icebath do
+	// Mark tools that execute model-generated code as code runners.
 	if spec.GetRunsCode() {
 		def.Runs = tools.RunsCode
 	}
-	// A tool named as a browser driver drives a live page, and one named as a poller is polled, as the conventions of tool names say
+	// Detect live browser and polling tools by naming conventions.
 	named := name
 	if at := strings.LastIndex(named, "__"); at >= 0 {
 		named = named[at+2:]
@@ -115,8 +111,7 @@ func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) to
 	def.Toolset, def.Group, def.Profile, def.Extension = cmp.Or(spec.GetToolset(), guest.Extension().Name), title, guest.Profile(),
 		guest.Extension().Name
 	needs := spec.GetNeeds()
-	// Offered only to the sessions of the extension's own profile, those of a project's extension only to the sessions working in it,
-	// outside safe mode, with the variables it needs set
+	// Restrict tool visibility to matching profiles and projects outside safe mode when required variables are set.
 	def.Check = func(env *tools.Env) bool {
 		if env == nil || env.Config == nil || !guest.Serves(env.Config, env.Cwd) || extensions.Safe(env.Config) ||
 			extensions.Unset(env.Config, needs) != "" {
@@ -135,9 +130,9 @@ func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) to
 			cfg = env.Config
 		}
 		if variable := extensions.Unset(cfg, needs); variable != "" {
-			return fmt.Sprintf("It needs %s set, which the extension %s reads.", variable, title)
+			return fmt.Sprintf("%s must be set for extension %s.", variable, title)
 		}
-		return fmt.Sprintf("The extension %s says it can't run now.", title)
+		return fmt.Sprintf("Extension %s reported that this tool cannot run right now.", title)
 	}
 	def.Handler = func(ctx context.Context, call *tools.Call) string {
 		args := &structpb.Struct{}

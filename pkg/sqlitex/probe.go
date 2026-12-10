@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// HeaderSize is the length in bytes of the header that starts every SQLite database file
+// HeaderSize is the byte length of the SQLite database file header.
 const HeaderSize = 100
 
-// The header fields that ParseHeader and ApplicationID read sit at these byte offsets, each a big-endian number after the magic string
+// SQLite header byte offsets for ParseHeader and ApplicationID.
 const (
 	headerMagic     = "SQLite format 3\x00"
 	pageSizeAt      = 16
@@ -30,11 +30,10 @@ const (
 	versionValidAt  = 92
 )
 
-// Header is a parsed SQLite file header. Valid is false when the bytes are shorter than HeaderSize or do not start with the SQLite magic
-// string, and every other field is then zero
+// Header contains parsed fields from a SQLite file header. Valid is false if the input is shorter than HeaderSize or lacks the SQLite magic prefix.
 type Header struct {
 	Valid bool
-	// PageSize is the page size in bytes. The file stores 65536 as 1, and ParseHeader returns 65536
+	// PageSize is the database page size in bytes (stored value 1 decodes as 65536).
 	PageSize        uint32
 	ChangeCounter   uint32
 	PageCount       uint32
@@ -43,7 +42,7 @@ type Header struct {
 	VersionValidFor uint32
 }
 
-// ParseHeader parses the first HeaderSize bytes of a SQLite database file
+// ParseHeader decodes the first HeaderSize bytes of a SQLite database file.
 func ParseHeader(header []byte) Header {
 	if len(header) < HeaderSize || string(header[:len(headerMagic)]) != headerMagic {
 		return Header{}
@@ -63,8 +62,7 @@ func ParseHeader(header []byte) Header {
 	}
 }
 
-// MarshalJSON writes a valid header with every field under its snake_case key, keys sorted, and an invalid header as {"valid":false}
-// only, so a manifest records the header the same way on every system
+// MarshalJSON encodes valid headers with snake_case keys and invalid headers as {"valid":false}.
 func (h Header) MarshalJSON() ([]byte, error) {
 	if !h.Valid {
 		return json.Marshal(map[string]bool{"valid": false})
@@ -80,8 +78,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// ApplicationID returns the application id that a SQLite header stores at byte 68. It returns false when the bytes end before the id or do
-// not start with the SQLite magic string
+// ApplicationID extracts the 4-byte application ID at offset 68, returning false if header is too short or lacks the SQLite magic prefix.
 func ApplicationID(header []byte) (uint32, bool) {
 	if len(header) < applicationAt+4 || string(header[:len(headerMagic)]) != headerMagic {
 		return 0, false
@@ -89,24 +86,18 @@ func ApplicationID(header []byte) (uint32, bool) {
 	return binary.BigEndian.Uint32(header[applicationAt:]), true
 }
 
-// Prober reads bytes from database files that a SQLite connection in this process may have open, and keeps that connection's locks in
-// place. On Linux, macOS and the BSDs SQLite guards a live database with POSIX advisory locks, and the system releases every such lock that
-// this process has on a file as soon as any descriptor on that file closes. An ordinary open, read and close would drop the writer's locks
-// and let another process recover the write-ahead log underneath the writer. The prober therefore keeps one descriptor open per path and
-// reads through it with pread. When a new file appears at the path, the prober retires the old descriptor and keeps it open. Only
-// CloseUnder closes descriptors, and only after it confirms that no other descriptor in this process is open on the same file. Windows
-// has no such hazard, so a read on Windows opens and closes the file. The zero Prober is ready to use and must not be copied. A Prober
-// must stay reachable while the files it reads stay in use, because the garbage collector closes the descriptor that an unreachable
-// *os.File keeps
+// Prober reads database files on Unix using cached descriptors and pread so closing a probe never drops POSIX advisory locks acquired by SQLite.
+// Replaced files retire their old descriptor until CloseUnder confirms no other descriptor in this process references the same inode.
+// On Windows, reads open and close directly because locks are per-handle. Zero value is ready to use and must not be copied.
 type Prober struct {
 	mu sync.Mutex
-	// open keeps the current descriptor for each path, keyed by the cleaned path
+	// open maps cleaned paths to their active probe descriptor.
 	open map[string]*probe
-	// retired keeps each descriptor that a newer file at its path replaced, open until CloseUnder finds it safe to close
+	// retired stores descriptors superseded by file replacement until CloseUnder can safely close them.
 	retired []*probe
 }
 
-// probe is one descriptor that a Prober keeps open, with its path, its number and its file info
+// probe stores a cached file descriptor and its stat metadata.
 type probe struct {
 	path string
 	file *os.File
@@ -114,8 +105,7 @@ type probe struct {
 	info os.FileInfo
 }
 
-// Read returns n bytes from the file at path, starting at offset off, and fewer bytes when the file ends sooner. It returns false when the
-// path is missing, is not a regular file, or the read fails
+// Read returns up to n bytes from path starting at off, returning false on negative bounds, missing/non-regular files, or read errors.
 func (p *Prober) Read(path string, off int64, n int) ([]byte, bool) {
 	if off < 0 || n < 0 {
 		return nil, false
@@ -132,8 +122,7 @@ func (p *Prober) Read(path string, off int64, n int) ([]byte, bool) {
 	defer p.mu.Unlock()
 	kept := p.open[path]
 	if kept != nil && !os.SameFile(kept.info, info) {
-		// A new file sits at the path, the replacement that this probe exists to catch. Closing the old descriptor would release the locks
-		// held by any connection still open on the old file, so the prober retires the descriptor instead
+		// Retire the superseded descriptor instead of closing it, preserving POSIX locks on the old inode.
 		p.retired = append(p.retired, kept)
 		delete(p.open, path)
 		kept = nil
@@ -151,8 +140,7 @@ func (p *Prober) Read(path string, off int64, n int) ([]byte, bool) {
 	return buf[:got], true
 }
 
-// ApplicationID reads the file header at path through the prober and returns its application id. It returns false when the file cannot be
-// read or does not start like a SQLite database
+// ApplicationID reads the SQLite application ID from path via the prober.
 func (p *Prober) ApplicationID(path string) (uint32, bool) {
 	header, ok := p.Read(path, 0, applicationAt+4)
 	if !ok {
@@ -161,10 +149,7 @@ func (p *Prober) ApplicationID(path string) (uint32, bool) {
 	return ApplicationID(header)
 }
 
-// opened opens a descriptor at path and keeps it for later reads. The caller has the mutex locked. The open never blocks, because
-// O_NONBLOCK covers a FIFO that replaced the file after the caller checked the path. A descriptor on anything other than a regular file
-// cannot carry a SQLite lock, so opened closes it. A descriptor that fails to stat stays open in the retired list, because the prober
-// cannot tell which file is behind it. In both cases opened returns nil
+// opened opens path with O_NONBLOCK to avoid blocking on FIFOs and caches regular files; caller must hold p.mu.
 func (p *Prober) opened(path string) *probe {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -186,7 +171,7 @@ func (p *Prober) opened(path string) *probe {
 	return kept
 }
 
-// readOnce reads n bytes from offset off through a descriptor that it opens for this read and closes afterwards
+// readOnce opens path, reads up to n bytes at off, and closes the file.
 func readOnce(path string, off int64, n int) ([]byte, bool) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -201,13 +186,8 @@ func readOnce(path string, off int64, n int) ([]byte, bool) {
 	return buf[:got], true
 }
 
-// CloseUnder closes the descriptors that the prober keeps, current and retired, for files at or under root, and returns how many it
-// closed. It closes a descriptor only when no other descriptor in this process is open on the same file, because that close would release
-// every POSIX lock that this process has on the file. It reads the process descriptor table with OwnDescriptors and closes nothing when
-// the table cannot be read. The prober's own descriptors have no locks and do not count, so two spellings for one path never keep each
-// other open. The caller must make sure that nothing in this process opens a file under root during the call, for example by closing the
-// store and keeping its gate, because a connection that opens a file after the table is read loses its locks when the probe on that file
-// closes
+// CloseUnder closes cached and retired probe descriptors under root when no non-prober descriptor in this process refers to the same file.
+// Callers must serialize concurrent opens under root (for example via a store gate) so new connections do not race with descriptor enumeration.
 func (p *Prober) CloseUnder(root string) int {
 	p.mu.Lock()
 	kept := p.probes()
@@ -227,8 +207,7 @@ func (p *Prober) CloseUnder(root string) int {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// The prober's descriptor numbers are read again under the lock, because another CloseUnder may have closed a probe in the meantime and
-	// left its number to a SQLite connection that the table lists
+	// Re-collect current probe FDs under lock in case a concurrent CloseUnder closed one and its FD was reused.
 	ours := map[int]bool{}
 	for _, each := range p.probes() {
 		ours[each.fd] = true
@@ -254,13 +233,12 @@ func (p *Prober) CloseUnder(root string) int {
 	return closed
 }
 
-// probes lists every probe that the prober keeps, with the retired probes first. The caller has the mutex locked
+// probes returns all tracked probes (retired first); caller must hold p.mu.
 func (p *Prober) probes() []*probe {
 	return slices.AppendSeq(slices.Clone(p.retired), maps.Values(p.open))
 }
 
-// forget removes the probe from the prober and reports whether the prober still kept it. The caller has the mutex locked. A probe that a
-// Read retired after CloseUnder listed it still counts as kept, and a probe that another CloseUnder closed in the meantime does not
+// forget removes gone from p.open or p.retired if present; caller must hold p.mu.
 func (p *Prober) forget(gone *probe) bool {
 	if p.open[gone.path] == gone {
 		delete(p.open, gone.path)

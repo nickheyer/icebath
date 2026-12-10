@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// A helper task whose provider the profile no longer has names that provider as the settings write it, ${NAME} and all
+// Verify missing providers preserve raw unexpanded values such as ${NAME}.
 func TestAMissingProviderIsNamedAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	task := Task{Name: "decompose"}
@@ -29,7 +29,7 @@ func TestAMissingProviderIsNamedAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if held := Held(cfg, &provider.Registry{}, task.Name); held.Missing != "${ICEBATH_TEST_PROVIDER}" || held.Provider != "" {
-		t.Fatalf("the task is held to %+v", held)
+		t.Fatalf("unexpected Held result: %+v", held)
 	}
 }
 

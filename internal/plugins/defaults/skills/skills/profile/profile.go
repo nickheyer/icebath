@@ -19,11 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest seeding the bundled skills of a new profile may take
+// Maximum time allowed to seed bundled skills into a new profile
 const seedTimeout = 60 * time.Second
 
-// Skills as profiles come and go: the bundled ones seeded into a new profile and into the profile in use, and those a profile has told for
-// its listing
+// Seeds bundled skills for profiles and summarizes installed skills.
 type seeder struct {
 	config   *config.Config
 	registry *skills.Registry
@@ -33,12 +32,12 @@ func Register(registry *profile.Registry, cfg *config.Config, skillset *skills.R
 	registry.Register(seeder{config: cfg, registry: skillset})
 }
 
-// Skills live in the profile's folder, deleted with it
+// Skills reside inside the profile directory and are deleted with it.
 func (seeder) Delete(string) error {
 	return nil
 }
 
-// Seeds the bundled skills of the profile now in use, found without making a folder for a name that has none
+// Seeds bundled skills for the active profile if its config exists.
 func (s seeder) Use(name string) error {
 	cfg, err := s.config.Of(name)
 	if err != nil {
@@ -47,15 +46,14 @@ func (s seeder) Use(name string) error {
 	return s.registry.Scope(cfg, "").Seed(context.Background())
 }
 
-// Seeds the bundled skills of a fresh profile, a clone having copied those of its source. A seeding that failed is a warning of the create,
-// since the bundled skills are seeded again the next time the profile is used
+// Seeds bundled skills into a new profile (clones inherit skills from their source). Seeding errors are non-fatal warnings.
 func (s seeder) Seed(making profile.Making) ([]string, error) {
 	if making.Source != "" {
 		return nil, nil
 	}
 	cfg, err := s.config.Of(making.Profile)
 	if err != nil {
-		return nil, profile.Worded("The built-in skills were not copied. " + err.Error())
+		return nil, profile.Worded("Built-in skills were not copied: " + err.Error())
 	}
 	retry := fmt.Sprintf("icebath copies them the next time %s is used.", making.Profile)
 	ctx, cancel := context.WithTimeout(context.Background(), seedTimeout)
@@ -63,16 +61,15 @@ func (s seeder) Seed(making profile.Making) ([]string, error) {
 	synced, err := s.registry.Scope(cfg, "").Sync(ctx)
 	switch {
 	case ctx.Err() != nil:
-		return nil, profile.Worded("Copying the built-in skills took longer than " + strs.Span(seedTimeout) + ". " + retry)
+		return nil, profile.Worded("Copying built-in skills timed out after " + strs.Span(seedTimeout) + ". " + retry)
 	case err != nil:
-		return nil, profile.Worded("Copying the built-in skills failed: " + strs.Sentence(err.Error()) + " " + retry)
+		return nil, profile.Worded("Copying built-in skills failed: " + strs.Sentence(err.Error()) + " " + retry)
 	}
 	said := []string{"Copied " + strs.Count(len(synced.Copied), "built-in skill") + "."}
 	if synced.OptedOut {
-		said = []string{"Only the essential built-in skills were copied. Copy built-in skills again, under Skills you changed in /skills, " +
-			"copies the others."}
+		said = []string{"Only essential built-in skills were copied. Use \"Copy built-in skills again\" under Skills you changed in /skills to restore the rest."}
 	}
-	// What went wrong with single skills is a warning of the create, the rest copied all the same
+	// Per-skill sync failures are returned as warnings while other skills still copy.
 	var problems []error
 	for _, problem := range synced.Problems {
 		problems = append(problems, profile.Worded(problem))
@@ -80,30 +77,27 @@ func (s seeder) Seed(making profile.Making) ([]string, error) {
 	return said, errors.Join(problems...)
 }
 
-// Skills the profile's folder holds, by category and name, or name for one at the top
+// Summarizes skills present in the profile directory as category/name or name.
 func (s seeder) Summarize(cfg *config.Config) profile.Summary {
 	return profile.Summary{Skills: skillNames(s.registry.Scope(cfg, "").Dir())}
 }
 
-// What a skills folder was last found to hold: the names, and every folder the walk went into with its version then (fsx.Settled)
+// Cached skill listing for a directory and the directory versions seen during the walk.
 type summed struct {
 	names   []string
 	folders map[string]string
 }
 
-// Most skills folders whose names are kept before they are all let go of
+// Maximum cached skill directory summaries before the cache resets
 const summariesKept = 256
 
-// Names found in the skills folders walked so far, by folder
+// Cached skill names keyed by root skills directory
 var summaries = struct {
 	sync.Mutex
 	kept map[string]summed
 }{}
 
-// Whether the folder holds what the walk found: a skill comes or goes only by a change of the folder that holds it, which moves the
-// version of that folder, and every folder that can hold one was walked. A walk is kept only when every folder was settled as it was
-// walked, so while each folder walked is there and keeps its version the names stand, at the cost of a look at each folder rather than a
-// reading of each
+// Checks whether every directory recorded in the cached walk still exists with the same filesystem version.
 func (k summed) current() bool {
 	for folder, version := range k.folders {
 		info, err := os.Lstat(folder)
@@ -114,7 +108,7 @@ func (k summed) current() bool {
 	return len(k.folders) > 0
 }
 
-// Skills under the folder, by category and name, or name for one at the top: walked again only once a folder walked before changed
+// Lists skill names in dir, reusing the cached walk while directory versions match.
 func skillNames(dir string) []string {
 	summaries.Lock()
 	kept, known := summaries.kept[dir]
@@ -133,7 +127,7 @@ func skillNames(dir string) []string {
 			return filepath.SkipDir
 		}
 		if entry.IsDir() {
-			// The version of the folder is taken before it is read, so a change during the reading shows as a change after the walk
+			// Snapshot the directory version before walking its entries so concurrent changes invalidate the cache.
 			version, still := fsx.Settled(at)
 			if version == "" {
 				whole = false
@@ -160,7 +154,7 @@ func skillNames(dir string) []string {
 	summaries.Lock()
 	switch {
 	case !whole || !settled:
-		// A walk that could not read all of the folder, or went into one changed a moment ago, is made again the next time
+		// Skip caching incomplete walks or directories modified during the walk.
 		delete(summaries.kept, dir)
 	default:
 		if summaries.kept == nil || len(summaries.kept) >= summariesKept {

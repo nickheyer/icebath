@@ -27,57 +27,54 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// intro is the first page line, which describes extensions
+// intro is the introductory description on the extensions page.
 const intro = "Extensions add tools, commands, hooks, skills, widgets and styles. Each profile installs its own."
 
-// rewatch is the wait before the page restarts an extension watch that the server ended
+// rewatch is the backoff before restarting a closed extension watch stream.
 const rewatch = 2 * time.Second
 
-// installedGroup, moreGroup and optionsGroup are the page headings
+// Group headings for the extensions list page.
 const (
 	installedGroup = "Installed"
 	moreGroup      = "More"
 	optionsGroup   = "Options"
 )
 
-// extensions is the extensions page for one profile: every installed extension with its state, the install row, the update check, a page
-// for each extension, and the extension options
+// extensions manages the main extensions UI page and sub-flows for one profile.
 type extensions struct {
 	kit      *tui.Kit
 	service  extensionsv1connect.ExtensionServiceClient
 	settings configv1connect.ConfigServiceClient
-	// doctor runs the extension checks for the extension doctor page
+	// Doctor service client for extension diagnostics.
 	doctor doctorv1connect.DoctorServiceClient
-	// profile is the profile with the shown extensions, or the profile in use when empty
+	// Target profile name; if empty, uses the active profile.
 	profile string
 	shelf   *widgets
 	hub     *cards.Hub
 	list    *cards.List
 	options *configapp.Rows
 	rows    []*extensionsv1.Extension
-	// The profile runs in safe mode, so no extension loads
+	// Safe mode disables all extensions.
 	safe   bool
 	loaded bool
 	failed error
 	shown  []row
 	views  cards.Watched
-	// focus is the extension that the list selects once the rows are read again
+	// Extension name to select on the next list refresh.
 	focus string
-	// waiting has the fetched reviews that the user has neither installed nor declined, by token. The page releases them when it closes
+	// Pending review tokens to cancel when the page closes.
 	waiting map[string]bool
-	// packsWaiting has the read packs that the user has neither installed nor declined, by token. The page releases them when it closes
+	// Pending pack review tokens to cancel when the page closes.
 	packsWaiting map[string]bool
-	// unwatch ends the extension watch while the page shows. It is nil while no watch runs
+	// Cancels the active extension watch stream, or nil when inactive.
 	unwatch context.CancelFunc
-	// taken counts the extension state answers taken from a read or the watch, so a read that returns after a newer answer keeps that newer
-	// answer in place
+	// Monotonic counter preventing stale list responses from overwriting newer watch updates.
 	taken uint64
-	// closing reports whether the page is leaving the screen, so a view that comes back on top while the page releases its work reads and
-	// watches nothing
+	// True while closing the page so returning focus does not restart watches or reloads.
 	closing bool
 }
 
-// row is one row on the page: an extension, the install row, an action on every extension, an option, or the advanced options row
+// row represents one item on the extensions page.
 type row struct {
 	extension *extensionsv1.Extension
 	install   bool
@@ -158,7 +155,7 @@ func (s *extensions) open(argument string) tea.Cmd {
 	hub, cmd := s.kit.Show(Screen, s.list)
 	s.hub = hub
 	hub.OnClose(s.letGo)
-	// Watching from before the page shows, so the views it shows first read nothing more than the read below
+	// Start watching before showing the page so initial state stays synchronized.
 	s.follow()
 	s.options = configapp.NewRows(s.kit, hub, s.settings, s.profile)
 	s.options.Watch(s.list)
@@ -199,7 +196,7 @@ func (s *extensions) open(argument string) tea.Cmd {
 	return tea.Batch(expanded, cmd, s.options.Load(nil), s.read("", then))
 }
 
-// order returns the page rows: the installed extensions, the install row, the action rows, then the options and the advanced options row
+// order builds the ordered row list: installed extensions, install button, tools/actions, and settings.
 func (s *extensions) order() []row {
 	if !s.loaded || s.failed != nil {
 		return nil
@@ -210,19 +207,19 @@ func (s *extensions) order() []row {
 	}
 	rows = append(rows, row{install: true})
 	if len(s.rows) > 0 {
-		rows = append(rows, row{act: &step{"Check for updates", "Asks the source of each extension for newer files.", "check",
+		rows = append(rows, row{act: &step{"Check for updates", "Checks each extension source for newer versions.", "check",
 			func(*cards.List) tea.Cmd { return s.checkUpdates() }}})
 	}
-	rows = append(rows, row{act: &step{"Packs", "Install a pack of extensions, see what one would do, or export yours as one.", "open",
+	rows = append(rows, row{act: &step{"Packs", "Install a pack of extensions, preview what it changes, or export yours as a pack.", "open",
 		func(*cards.List) tea.Cmd { return s.packsPage() }}})
 	if len(s.rows) > 0 {
-		rows = append(rows, row{act: &step{"Doctor", "Checks your extensions and repairs what can be repaired.", "check",
+		rows = append(rows, row{act: &step{"Doctor", "Checks your extensions and repairs fixable issues.", "check",
 			func(*cards.List) tea.Cmd { return s.doctorPage() }}})
 	}
-	rows = append(rows, row{act: &step{"Validate", "Checks an extension or pack you are writing against every install rule.",
+	rows = append(rows, row{act: &step{"Validate", "Checks a local extension or pack against all install rules.",
 		"validate", func(*cards.List) tea.Cmd { return s.askValidate() }}})
-	rows = append(rows, row{act: &step{"Project extensions", "Extensions in this window's project, and your decisions for other projects: " +
-		"allow, turn on or off, forget.", "open", func(*cards.List) tea.Cmd { return s.projectsPage() }}})
+	rows = append(rows, row{act: &step{"Project extensions", "Manage extensions in the current project and saved approvals for other projects.",
+		"open", func(*cards.List) tea.Cmd { return s.projectsPage() }}})
 	shown, advanced := s.section(extensionsconfig.Key)
 	for _, setting := range shown {
 		rows = append(rows, row{setting: setting})
@@ -233,8 +230,7 @@ func (s *extensions) order() []row {
 	return rows
 }
 
-// section returns the settings that the page shows for a section, without the leave keys that have separate rows: the everyday settings,
-// plus the advanced settings while they are too few for their own row. advanced reports whether the advanced settings need that row
+// section returns visible settings for key (excluding leave), folding rare settings inline when too few for a separate row.
 func (s *extensions) section(key string, leave ...string) (shown []*configv1.Setting, advanced bool) {
 	everyday, rare := s.options.Own(key, leave...)
 	if _, _, ok := s.options.OwnAdvanced(key, leave...); ok {
@@ -269,7 +265,7 @@ func (s *extensions) cells(r row) []string {
 	return cells
 }
 
-// painted returns an extension's state word in its tone's color.
+// painted formats the extension status label using its tone color.
 func painted(e *extensionsv1.Extension, safe bool, t theme.Theme) string {
 	word, tone := host.Stands(e, safe)
 	switch tone {
@@ -294,7 +290,7 @@ func (s *extensions) explain(r row) []string {
 	return nil
 }
 
-// detail returns concisely formatted extension status blocks.
+// detail formats description, errors, missing variables, and update status for an extension.
 func (s *extensions) detail(e *extensionsv1.Extension) []string {
 	t := s.kit.Env.Theme
 	var about, notes []string
@@ -315,15 +311,15 @@ func (s *extensions) detail(e *extensionsv1.Extension) []string {
 	return render.Blocks(about, notes)
 }
 
-// newer returns an update that a check found, as a sentence.
+// newer formats an available update notice.
 func newer(update *extensionsv1.Available) string {
 	if from := update.GetFrom(); from != "" {
-		return "Update ready, " + from + " to " + update.GetTo() + "."
+		return "Update available: " + from + " to " + update.GetTo() + "."
 	}
-	return "Update ready, " + update.GetTo() + "."
+	return "Update available: " + update.GetTo() + "."
 }
 
-// adds returns what an extension adds, counted by kind, and empty text when it adds nothing.
+// adds summarizes extension capability counts by kind.
 func adds(e *extensionsv1.Extension) string {
 	var parts []string
 	for _, kind := range e.GetAdds() {
@@ -334,7 +330,7 @@ func adds(e *extensionsv1.Extension) string {
 	return strs.Capital(strs.And(parts))
 }
 
-// words returns the text that the page search matches for an extension besides its cells
+// words returns searchable metadata text for e.
 func words(e *extensionsv1.Extension) string {
 	parts := append([]string{e.GetName(), e.GetDescription(), e.GetUrl(), e.GetAuthor()}, e.GetTags()...)
 	for _, kind := range e.GetAdds() {
@@ -343,21 +339,21 @@ func words(e *extensionsv1.Extension) string {
 	return strings.Join(parts, " ")
 }
 
-// origin describes the extension source
+// origin formats the extension install source for display.
 func origin(e *extensionsv1.Extension) string {
 	var from string
 	switch e.GetSource() {
 	case "catalog":
-		from = "From the catalog"
+		from = "Catalog"
 	case "git":
-		from = "From " + e.GetUrl()
+		from = e.GetUrl()
 		if ref := e.GetRef(); ref != "" {
 			from += " (" + ref + ")"
 		}
 	case "folder":
-		from = "Copied from " + e.GetUrl()
+		from = "Local folder " + e.GetUrl()
 	default:
-		return "Put in the extensions folder by hand"
+		return "Manual install"
 	}
 	if commit := e.GetCommit(); commit != "" {
 		from += " at " + commit
@@ -428,7 +424,7 @@ func (s *extensions) removeRow(l *cards.List, r row) tea.Cmd {
 	return nil
 }
 
-// with runs act on the extension in the selected row and does nothing on any other row
+// with wraps an extension row action, ignoring non-extension rows.
 func (s *extensions) with(act func(e *extensionsv1.Extension) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(s.shown) || s.shown[i].extension == nil {
@@ -447,7 +443,7 @@ func (s *extensions) find(name string) *extensionsv1.Extension {
 	return nil
 }
 
-// title returns the title for the installed extension with the name, or the name itself when no such extension is installed
+// title returns the display title for extension name, or name if not found.
 func (s *extensions) title(name string) string {
 	if e := s.find(name); e != nil && e.GetTitle() != "" {
 		return e.GetTitle()
@@ -455,15 +451,14 @@ func (s *extensions) title(name string) string {
 	return name
 }
 
-// inUse reports whether the page shows the window profile, which supplies the widgets and styles from its extensions
+// inUse reports whether this page displays the active window profile.
 func (s *extensions) inUse() bool {
 	return s.profile == "" || s.profile == s.shelf.active
 }
 
 func (s *extensions) load(focus string) tea.Cmd { return s.read(focus, nil) }
 
-// back reads and watches the extensions again when the page returns after leaving the screen, which ended its watch. While the watch is
-// active, returning to the page reads nothing, because the watch keeps the rows current
+// back restarts the watch and reloads extensions if the watch stopped while away from this screen.
 func (s *extensions) back() tea.Cmd {
 	if s.closing || s.unwatch != nil {
 		return nil
@@ -472,8 +467,7 @@ func (s *extensions) back() tea.Cmd {
 	return s.load("")
 }
 
-// read reads the extensions again, selects the named one, then runs then. A newer answer that arrived in the meantime, such as from the
-// watch, stays in place over the read's answer.
+// read refreshes the extension list, selects focus, and runs then, preserving newer watch updates.
 func (s *extensions) read(focus string, then func() tea.Cmd) tea.Cmd {
 	if focus != "" {
 		s.focus = focus
@@ -500,15 +494,14 @@ func (s *extensions) read(focus string, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// ordered sorts the extensions in an answer by title, off the UI loop when the answer arrives
+// ordered sorts extensions by title off the UI loop.
 func ordered(response *extensionsv1.ListResponse) {
 	slices.SortStableFunc(response.GetExtensions(), func(a, b *extensionsv1.Extension) int {
 		return strings.Compare(strings.ToLower(a.GetTitle()), strings.ToLower(b.GetTitle()))
 	})
 }
 
-// take shows the extensions from an already sorted answer, draws the page and its views again, and selects the requested extension. The
-// shelf follows the extensions for the profile in use
+// take applies a sorted list response, refreshes views, and syncs the widget shelf for the active profile.
 func (s *extensions) take(response *extensionsv1.ListResponse, err error) tea.Cmd {
 	s.loaded, s.failed = true, err
 	s.taken++
@@ -531,9 +524,7 @@ func (s *extensions) take(response *extensionsv1.ListResponse, err error) tea.Cm
 	return cmd
 }
 
-// follow watches the profile extensions until the page leaves the screen and draws each state change when it arrives. When the server ends
-// a watch, for example during a server restart, follow starts a new watch a moment later so the page never shows a stale state. Only one
-// watch runs at a time
+// follow streams extension state updates for the profile, reconnecting automatically if the server stream ends.
 func (s *extensions) follow() {
 	if s.unwatch != nil {
 		return
@@ -582,9 +573,9 @@ func (s *extensions) watchOnce(ctx context.Context, service extensionsv1connect.
 	}
 }
 
-// refresh reads the extensions, their options, their widgets and their styles again
+// refresh reloads extensions, options, widgets, and styles.
 func (s *extensions) refresh() tea.Cmd {
-	s.hub.Busy("Reading your extensions...")
+	s.hub.Busy("Reloading extensions...")
 	return tea.Batch(s.load(""), s.options.Load(nil), s.shelf.reload(func(found reading) tea.Cmd {
 		if problem := found.problem(); problem != "" {
 			return s.hub.Fail(problem)
@@ -593,20 +584,20 @@ func (s *extensions) refresh() tea.Cmd {
 	}))
 }
 
-// toggle turns an extension on or off and reports when the change takes effect
+// toggle enables or disables e and reports when the change takes effect.
 func (s *extensions) toggle(e *extensionsv1.Extension) tea.Cmd {
 	on, name, title := !e.GetOn(), e.GetName(), e.GetTitle()
 	if on {
-		s.hub.Busy("Turning " + title + " on...")
+		s.hub.Busy("Enabling " + title + "...")
 	} else {
-		s.hub.Busy("Turning " + title + " off...")
+		s.hub.Busy("Disabling " + title + "...")
 	}
 	return tui.Call(s.hub, func() (*extensionsv1.TurnResponse, error) {
 		return s.service.Turn(s.kit.Env.Ctx, &extensionsv1.TurnRequest{Profile: s.profile, Name: name, On: on})
 	}, func(*extensionsv1.TurnResponse) tea.Cmd {
-		told := "Turned " + title + " off."
+		told := "Disabled " + title + "."
 		if on {
-			told = "Turned " + title + " on, effective from each session's next reply."
+			told = "Enabled " + title + " (active on next session reply)."
 		}
 		cmds := []tea.Cmd{s.hub.Done(told), s.load("")}
 		if s.inUse() {
@@ -616,38 +607,38 @@ func (s *extensions) toggle(e *extensionsv1.Extension) tea.Cmd {
 	})
 }
 
-// verify checks that an extension's files match its installed files.
+// verify checks extension files against the recorded install digest.
 func (s *extensions) verify(e *extensionsv1.Extension) tea.Cmd {
 	name, title := e.GetName(), e.GetTitle()
-	s.hub.Busy("Checking " + title + "...")
+	s.hub.Busy("Verifying " + title + "...")
 	return tui.Call(s.hub, func() (*extensionsv1.VerifyResponse, error) {
 		return s.service.Verify(s.kit.Env.Ctx, &extensionsv1.VerifyRequest{Profile: s.profile, Name: name})
 	}, func(r *extensionsv1.VerifyResponse) tea.Cmd {
 		if !r.GetOk() {
-			return s.hub.Fail(title + " does not match its installed files: " + strings.TrimSuffix(strs.Full(r.GetReason()), ".") +
-				". Update it to install its files again.")
+			return s.hub.Fail(title + " does not match installed files: " + strings.TrimSuffix(strs.Full(r.GetReason()), ".") +
+				". Update it to reinstall.")
 		}
-		return s.hub.Done(title + " matches its installed files.")
+		return s.hub.Done(title + " matches installed files.")
 	})
 }
 
-// runs reports whether an extension runs its own code rather than only providing files
+// runs reports whether e has executable code rather than static files only.
 func runs(e *extensionsv1.Extension) bool { return e.GetRuntime() != "" }
 
-// restart starts the extension code again and then reads its widgets again
+// restart restarts extension e's code and reloads its widgets.
 func (s *extensions) restart(e *extensionsv1.Extension) tea.Cmd {
 	name, title := e.GetName(), e.GetTitle()
 	if !runs(e) {
-		return s.hub.Fail(title + " has no code to start.")
+		return s.hub.Fail(title + " does not have executable code.")
 	}
-	s.hub.Busy("Starting " + title + " again...")
+	s.hub.Busy("Restarting " + title + "...")
 	return tui.Async(func() func() tea.Cmd {
 		_, err := s.service.Restart(s.kit.Env.Ctx, &extensionsv1.RestartRequest{Profile: s.profile, Name: name})
 		return func() tea.Cmd {
 			if err != nil {
-				return tea.Batch(s.load(""), s.hub.Fail("Couldn't start "+title+" again. "+strs.Full(lang.Reason(err))))
+				return tea.Batch(s.load(""), s.hub.Fail("Failed to restart "+title+": "+strs.Full(lang.Reason(err))))
 			}
-			cmds := []tea.Cmd{s.load(""), s.hub.Done(title + " started again.")}
+			cmds := []tea.Cmd{s.load(""), s.hub.Done("Restarted " + title + ".")}
 			if s.inUse() {
 				cmds = append(cmds, s.shelf.reload(nil))
 			}
@@ -656,13 +647,12 @@ func (s *extensions) restart(e *extensionsv1.Extension) tea.Cmd {
 	})
 }
 
-// checkUpdates asks the source of every extension for newer files
+// checkUpdates queries extension sources for available updates.
 func (s *extensions) checkUpdates() tea.Cmd {
 	s.hub.Busy("Checking for updates...")
 	return tui.Call(s.hub, func() (*extensionsv1.CheckUpdatesResponse, error) {
 		return s.service.CheckUpdates(s.kit.Env.Ctx, &extensionsv1.CheckUpdatesRequest{Profile: s.profile})
 	}, func(r *extensionsv1.CheckUpdatesResponse) tea.Cmd {
-		// The toast lists each update with its target version
 		var titles []string
 		for _, update := range r.GetUpdates() {
 			title := s.title(update.GetName())
@@ -671,13 +661,13 @@ func (s *extensions) checkUpdates() tea.Cmd {
 			}
 			titles = append(titles, title)
 		}
-		told := "Every extension is up to date."
+		told := "All extensions are up to date."
 		if len(titles) > 0 {
-			told = strs.And(titles) + " can be updated."
+			told = "Updates available for " + strs.And(titles) + "."
 		}
 		if e := r.GetError(); e != "" {
 			if len(titles) == 0 {
-				told = "The others are up to date."
+				told = "Other extensions are up to date."
 			}
 			return tea.Batch(s.load(""), s.hub.Fail(strs.Full(e)+" "+told))
 		}
@@ -685,15 +675,15 @@ func (s *extensions) checkUpdates() tea.Cmd {
 	})
 }
 
-// remove asks before it removes an extension, and asks whether its data and settings go too
+// remove prompts for confirmation (and whether to purge data/settings) before removing e.
 func (s *extensions) remove(e *extensionsv1.Extension) tea.Cmd {
 	name, title := e.GetName(), e.GetTitle()
 	f := s.kit.Flow(s.hub, "Remove "+title)
 	choices := []tui.Choice{
 		{ID: "keep", Title: "Keep data", Detail: "Keep settings and files for reinstalling later", Verb: "Remove"},
-		{ID: "purge", Title: "Delete its data", Detail: "Delete its settings and stored files too", Verb: "Remove"},
+		{ID: "purge", Title: "Delete data", Detail: "Delete settings and stored data files too", Verb: "Remove"},
 	}
-	return f.PickVerb("Remove "+title+"? Everything it adds is removed too.", choices, "keep", "Remove", func(choice tui.Choice) tea.Cmd {
+	return f.PickVerb("Remove "+title+"? Everything it adds will be removed.", choices, "keep", "Remove", func(choice tui.Choice) tea.Cmd {
 		s.hub.Busy("Removing " + title + "...")
 		return tui.Call(s.hub, func() (*extensionsv1.RemoveResponse, error) {
 			return s.service.Remove(s.kit.Env.Ctx, &extensionsv1.RemoveRequest{Profile: s.profile, Name: name, Purge: choice.ID == "purge"})
@@ -707,8 +697,7 @@ func (s *extensions) remove(e *extensionsv1.Extension) tea.Cmd {
 	})
 }
 
-// letGo releases the work that the page started when it leaves the screen: the extension watch, and the reviews and packs that the user
-// neither installed nor declined. A released review cannot be installed, so the page returns to its first view
+// letGo stops the extension watch and cancels any pending extension or pack reviews when leaving the page.
 func (s *extensions) letGo() tea.Cmd {
 	s.unfollow()
 	packs := s.letGoPacks()
@@ -724,7 +713,7 @@ func (s *extensions) letGo() tea.Cmd {
 	return tea.Batch(popped, packs, tui.Async(func() func() tea.Cmd {
 		for _, token := range tokens {
 			if _, err := service.Cancel(ctx, &extensionsv1.CancelRequest{Profile: name, Token: token}); err != nil {
-				log.Warn().Err(err).Msg("An extension review was not released")
+				log.Warn().Err(err).Msg("Failed to cancel extension review")
 			}
 		}
 		return func() tea.Cmd { return nil }

@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Brings a done or archived task back, the tasks that build on it with it. It starts over, its failures, blocks and wake time forgotten
+// Reopen restores a done or archived task (and its downstream dependents) to ready or todo, resetting failures and blocks.
 func (s *Store) Reopen(ctx context.Context, id, reason, actor string) (Landed, error) {
 	reason = strings.TrimSpace(reason)
 	var landed Landed
@@ -27,7 +27,7 @@ func (s *Store) Reopen(ctx context.Context, id, reason, actor string) (Landed, e
 			return err
 		}
 		if task.Status != Done && task.Status != Archived {
-			return moved(task, 0, "be reopened")
+			return moved(task, 0, "reopen")
 		}
 		open, err := t.open(id)
 		if err != nil {
@@ -43,7 +43,7 @@ func (s *Store) Reopen(ctx context.Context, id, reason, actor string) (Landed, e
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return moved(task, 0, "be reopened")
+			return moved(task, 0, "reopen")
 		}
 		payload := map[string]any{"status": to, "requested_status": Ready, "previous_status": task.Status, "actor": actor}
 		if reason != "" {
@@ -64,8 +64,7 @@ func (s *Store) Reopen(ctx context.Context, id, reason, actor string) (Landed, e
 	return landed, err
 }
 
-// Takes every task that builds on the reopened one back to todo when it is ready, in review, running or done, its failures forgotten, with
-// where it resumes from and a comment saying why: a running one has its run closed and its attempt stopped once the change committed
+// invalidate returns downstream dependents of ancestor to todo, cancelling any active runs after commit.
 func (t *tx) invalidate(ancestor Task, actor string) error {
 	rows, err := t.Query(`WITH RECURSIVE below(id) AS (SELECT child_id FROM task_links WHERE parent_id = ? UNION SELECT l.child_id `+
 		`FROM task_links l JOIN below b ON l.parent_id = b.id) SELECT `+taskColumns+` FROM tasks WHERE id IN (SELECT id FROM below) `+
@@ -109,7 +108,7 @@ func (t *tx) invalidate(ancestor Task, actor string) error {
 			continue
 		}
 		if task.Status == Running {
-			ended, err := t.end(task.Run, OutcomeReclaimed, fmt.Sprintf("Stopped as the task %s it builds on was reopened.", ancestor.ID), "", nil)
+			ended, err := t.end(task.Run, OutcomeReclaimed, fmt.Sprintf("Stopped because upstream task %s was reopened.", ancestor.ID), "", nil)
 			if err != nil {
 				return err
 			}
@@ -117,7 +116,7 @@ func (t *tx) invalidate(ancestor Task, actor string) error {
 				closed = task.Run
 			}
 			stopped := task
-			t.later(func() { t.store.stop(stopped, stopped.Run, "A task it builds on was reopened on the task board.") })
+			t.later(func() { t.store.stop(stopped, stopped.Run, "An upstream dependency task was reopened on the board.") })
 		}
 		if err := t.event(task.ID, closed, EventInvalidated, map[string]any{"ancestor": ancestor.ID, "prior_status": task.Status,
 			"new_status": Todo, "resume_status": resume}); err != nil {
@@ -135,7 +134,7 @@ func (t *tx) invalidate(ancestor Task, actor string) error {
 	return nil
 }
 
-// Takes the task off the board, stopping the attempt that runs it and removing its workspace when nothing else needs it. It can be reopened
+// Archive moves a task to archived, cancels any active run, and schedules workspace cleanup.
 func (s *Store) Archive(ctx context.Context, id, actor string) (Landed, error) {
 	var landed Landed
 	err := s.write(ctx, func(t *tx) error {
@@ -145,7 +144,7 @@ func (s *Store) Archive(ctx context.Context, id, actor string) (Landed, error) {
 			return err
 		}
 		if task.Status == Archived {
-			return moved(task, 0, "be archived")
+			return moved(task, 0, "archive")
 		}
 		result, err := t.Exec(`UPDATE tasks SET status = ?, claim = '', current_run = NULL, completed_at = COALESCE(completed_at, ?) `+
 			`WHERE id = ? AND status = ?`, Archived, epoch(t.now), id, task.Status)
@@ -153,10 +152,10 @@ func (s *Store) Archive(ctx context.Context, id, actor string) (Landed, error) {
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return moved(task, 0, "be archived")
+			return moved(task, 0, "archive")
 		}
 		closed := int64(0)
-		ended, err := t.end(task.Run, OutcomeReclaimed, "The task was archived while this run was still going.", "", nil)
+		ended, err := t.end(task.Run, OutcomeReclaimed, "Closed because the task was archived while this run was open.", "", nil)
 		if err != nil {
 			return err
 		}
@@ -170,9 +169,9 @@ func (s *Store) Archive(ctx context.Context, id, actor string) (Landed, error) {
 			return err
 		}
 		if task.Status == Running {
-			t.later(func() { s.stop(task, task.Run, "The task was archived on the task board.") })
+			t.later(func() { s.stop(task, task.Run, "Task archived on the board.") })
 		}
-		// The workspace goes even when the caller stops waiting once the task is archived
+		// Clean up the workspace even if the caller cancels after commit.
 		t.later(func() { s.cleanup(context.WithoutCancel(ctx), id) })
 		landed = Landed{Task: id, Run: closed, Status: Archived}
 		return nil
@@ -180,17 +179,17 @@ func (s *Store) Archive(ctx context.Context, id, actor string) (Landed, error) {
 	return landed, err
 }
 
-// Deletes an archived task for good, its files with it
+// Delete permanently removes an archived task and its attachments, logs, and lock files.
 func (s *Store) Delete(ctx context.Context, id, actor string) error {
 	task, err := s.Task(ctx, id)
 	if err != nil {
 		return err
 	}
 	if task.Status != Archived {
-		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, and only an archived task is deleted; /kanban archive %s "+
-			"takes it off the board first", id, task.Status, id)}
+		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s; only archived tasks can be deleted (run /kanban archive %s first)",
+			id, task.Status, id)}
 	}
-	// The workspace goes while the task is still on the board to say what it was
+	// Clean up the workspace before deleting the task record so its path and kind remain available.
 	s.cleanup(ctx, id)
 	return s.write(ctx, func(t *tx) error {
 		result, err := t.Exec(`DELETE FROM tasks WHERE id = ? AND status = ?`, id, Archived)
@@ -202,30 +201,30 @@ func (s *Store) Delete(ctx context.Context, id, actor string) error {
 			if err != nil {
 				return err
 			}
-			return moved(now, 0, "be deleted")
+			return moved(now, 0, "delete")
 		}
 		t.later(func() {
-			log.Info().Str("board", s.Slug()).Str("task", id).Str("actor", actor).Msg("Permanently deleted an archived board task")
+			log.Info().Str("board", s.Slug()).Str("task", id).Str("actor", actor).Msg("Permanently deleted archived task")
 			s.forget(id)
 		})
 		return nil
 	})
 }
 
-// Removes the files a deleted task left: its attachments, its logs and the lock file of its attempts
+// forget deletes leftover attachments, logs, and attempt lock files for a removed task.
 func (s *Store) forget(id string) {
 	if err := os.RemoveAll(filepath.Join(s.attachments(), id)); err != nil {
-		log.Debug().Str("task", id).Err(err).Msg("A deleted task's attachments were not removed")
+		log.Debug().Str("task", id).Err(err).Msg("Failed to remove attachments for deleted task")
 	}
 	logs, _ := filepath.Glob(s.LogPath(id) + "*")
 	for _, path := range append(logs, s.lock(id)) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Debug().Str("task", id).Str("path", path).Err(err).Msg("A deleted task's file was not removed")
+			log.Debug().Str("task", id).Str("path", path).Err(err).Msg("Failed to remove file for deleted task")
 		}
 	}
 }
 
-// Stops the attempt that holds the task and puts it back in ready or review, in todo while a parent is open, its failures forgotten
+// Reclaim cancels a running task's attempt, resets failure counters, and returns it to todo or its retry lane.
 func (s *Store) Reclaim(ctx context.Context, id, reason, actor string) (Landed, error) {
 	reason = strings.TrimSpace(reason)
 	var landed Landed
@@ -236,7 +235,7 @@ func (s *Store) Reclaim(ctx context.Context, id, reason, actor string) (Landed, 
 			return err
 		}
 		if task.Status != Running {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, so no worker holds it", id, task.Status)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, not running", id, task.Status)}
 		}
 		retry, err := t.lane(task)
 		if err != nil {
@@ -256,11 +255,11 @@ func (s *Store) Reclaim(ctx context.Context, id, reason, actor string) (Landed, 
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return moved(task, 0, "be reclaimed")
+			return moved(task, 0, "reclaim")
 		}
-		failure := fmt.Sprintf("Reclaimed by %s.", cmp.Or(strings.TrimSpace(actor), "a person"))
+		failure := fmt.Sprintf("Reclaimed by %s.", cmp.Or(strings.TrimSpace(actor), "a user"))
 		if reason != "" {
-			failure = fmt.Sprintf("Reclaimed by %s: %s", cmp.Or(strings.TrimSpace(actor), "a person"), reason)
+			failure = fmt.Sprintf("Reclaimed by %s: %s", cmp.Or(strings.TrimSpace(actor), "a user"), reason)
 		}
 		closed := int64(0)
 		ended, err := t.end(task.Run, OutcomeReclaimed, "", failure, map[string]any{"manual": true})
@@ -274,15 +273,14 @@ func (s *Store) Reclaim(ctx context.Context, id, reason, actor string) (Landed, 
 			"retry_status": retry, "status": to, "actor": actor}); err != nil {
 			return err
 		}
-		t.later(func() { s.stop(task, task.Run, "The task was reclaimed on the task board.") })
+		t.later(func() { s.stop(task, task.Run, "Task reclaimed on the board.") })
 		landed = Landed{Task: id, Run: closed, Status: to}
 		return nil
 	})
 	return landed, err
 }
 
-// Puts back running tasks no attempt holds and no run explains in the column their run was claimed from, in todo while a parent is open,
-// every run of them still open closed. How many
+// Reconcile recovers orphaned running tasks with dead locks or missing open runs back to todo or their retry lane.
 func (s *Store) Reconcile(ctx context.Context) (int, error) {
 	var orphans []Task
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -365,7 +363,7 @@ func (s *Store) Reconcile(ctx context.Context) (int, error) {
 				}
 				closed = id
 			}
-			if _, err := t.comment(orphan.ID, "dispatcher", "reconciliation: card was 'running' with no valid claim (dead/gone worker) — "+
+			if _, err := t.comment(orphan.ID, "dispatcher", "reconciliation: card was 'running' with no valid claim (dead/gone worker), "+
 				"requeued to "+to); err != nil {
 				return err
 			}
@@ -381,13 +379,13 @@ func (s *Store) Reconcile(ctx context.Context) (int, error) {
 		if requeued {
 			reconciled++
 			log.Info().Str("board", s.Slug()).Str("task", orphan.ID).Str("claim", orphan.Claim).Str("status", to).
-				Msg("Put a running task no worker held back where it waits for work")
+				Msg("Requeued orphaned running task")
 		}
 	}
 	return reconciled, nil
 }
 
-// Records an event a pass notes of a task, once when the newest event of the task is already of the kind and asked so
+// Note records an event on task, deduplicating against the latest event when once is true.
 func (s *Store) Note(ctx context.Context, id string, run int64, kind string, payload map[string]any, once bool) error {
 	return s.write(ctx, func(t *tx) error {
 		if _, err := t.task(id); err != nil {

@@ -12,19 +12,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
-// ongoingEvery is the minimum pause between two running session lists that one stream sends, so a burst of changes sends one list.
+// ongoingEvery throttles consecutive live-session list updates.
 const ongoingEvery = 200 * time.Millisecond
 
-// ongoingRetry is the pause before the running sessions are read again after the store could not be read.
+// ongoingRetry is the backoff before retrying after a store read error.
 const ongoingRetry = 2 * time.Second
 
-// ongoing keeps the running session streams, each woken when the list or a field in it may have changed.
+// ongoing tracks active live-session watcher streams.
 type ongoing struct {
 	mu      memlock.Lock
 	streams map[chan struct{}]struct{}
 }
 
-// stir wakes every running session stream, because the list may have changed. It never blocks.
+// stir wakes all active live-session streams without blocking.
 func (a *Agent) stir() {
 	a.ongoing.mu.Lock()
 	defer a.ongoing.mu.Unlock()
@@ -36,10 +36,7 @@ func (a *Agent) stir() {
 	}
 }
 
-// followOngoing sends the running sessions, with each session's activity, immediately and each time the list or a field in it changes,
-// until the caller or icebath stops: the one place a window learns what runs here. Changes that other processes make in the store, such as
-// a title, are sent too. Mine in each says whether the window asking may write that session. A list read while the store can't be read is
-// never sent (liveIn), so the window keeps the details it has, and the list is read again after a pause.
+// followOngoing streams live session lists whenever local runs or store state change, retrying on transient store errors.
 func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send func([]*agentv1.LiveSession) error) error {
 	wake := make(chan struct{}, 1)
 	a.ongoing.mu.Lock()
@@ -98,7 +95,7 @@ func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send
 				continue
 			}
 		}
-		// A burst of changes sends one list, after it settles a little
+		// Coalesce rapid updates before emitting.
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -110,8 +107,7 @@ func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send
 	}
 }
 
-// runsAny reports whether this process runs a session with any of the ids. An empty list, which a change to the entire store sends, counts
-// as true.
+// runsAny reports whether any session in ids is active locally, or all sessions if ids is empty.
 func (a *Agent) runsAny(ids []string) bool {
 	if len(ids) == 0 {
 		return true

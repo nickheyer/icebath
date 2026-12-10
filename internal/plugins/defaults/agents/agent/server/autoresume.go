@@ -25,27 +25,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// delegation.auto_resume continues stopped subagents without a person, through the claim and the continue a parent's own
-// delegate_task(action='continue') takes, and only while the parent still wants them. A stop that promised a resume tells the parent
-// nothing: the parent sees the subagent waiting in action='list' and hears of it once, from the resumed run's own result or from the one
-// failure the scheduler reports when it gives up (its attempts are spent, its deadline passed, its record expired, or the setting was
-// turned off). At most authority.AutoResumeMax attempts run per record, each counted before it runs, at most the places of
-// delegation.max_concurrent_children are taken, and resumes on one provider address are spaced apart. The scheduler runs in every agent
-// server, for every profile it serves: the process that recorded a stop resumes it, and two processes are safe on one store as the claim
-// is one guarded write.
+// Automatic subagent resumption retries interrupted or rate-limited subagents when delegation.auto_resume is enabled,
+// bounded by authority.AutoResumeMax attempts, concurrency limits, and per-endpoint staggering.
 
 const (
-	// autoFirst is how long after the boot recovery the scheduler first passes over the records, autoStagger how long a resume waits behind
-	// another on the same provider address, and how long a record whose continue was refused waits before it is tried again
+	// autoFirst is the initial post-recovery scan delay, and autoStagger spaces retries and per-endpoint resumptions.
 	autoFirst   = 5 * time.Second
 	autoStagger = 15 * time.Second
-	// autoRouteTries bounds the reads again of a unit row that moved while the one failure of a give-up was built from it
+	// autoRouteTries bounds re-reads when building a give-up completion concurrently with route updates.
 	autoRouteTries = 8
-	// autoNoteLimit is the longest note, in characters, that a refused automatic continue leaves on its record
+	// autoNoteLimit caps the length of refusal notes stored on subagent records.
 	autoNoteLimit = 500
 )
 
-// The refusals, notes and reasons of the scheduler, as the parent and the records read them
+// Scheduler status strings, refusal reasons, and persisted record notes.
 const (
 	standInFailed  = "Not continued: the scheduler could not build the parent's stand-in"
 	autoTurnedOff  = "gave up: automatic resume was turned off (delegation.auto_resume: false)"
@@ -58,30 +51,28 @@ const (
 	waitingStatus  = "waiting_to_resume"
 )
 
-// A continue refused for one of these ran nothing and can succeed on a later pass, so its attempt is given back. A refusal at the depth
-// limit is not one, as the depth of the subagent does not change between passes
+// transientRefusals lists refusal substrings that do not consume an auto-resume attempt.
 var transientRefusals = []string{"still running", "being continued", "still stopping", "paused", "capacity", authority.AutoResumeCancelled,
 	standInFailed}
 
-// autoScheduler is what the scheduler of automatic resumes keeps in this process: whether it runs, what wakes it, the hand-backs of claims
-// that did not commit, when each record whose continue was refused may be tried again, and when the next record is due
+// autoScheduler manages automatic subagent resume scheduling, pending hand-backs, and retry backoff.
 type autoScheduler struct {
 	mu sync.Mutex
-	// This process is a server that runs the scheduler, so a stop here may promise a resume, and the scheduler's goroutine runs
+	// True when this process runs the scheduler and may promise auto-resumes.
 	serving, started bool
 	wake             chan struct{}
-	// A pass held a due resume for want of a place or for a paused spawn tree, so the end of a unit or a pause lifted wakes it
+	// Set when a pass defers a due resume for concurrency capacity or a paused spawn tree.
 	held bool
-	// Hand-backs still to commit, and when they are tried again
+	// Queued hand-backs pending retry and next scheduled retry time.
 	handBacks  []handBack
 	handBackAt time.Time
-	// When the continue of each record that was refused may be tried again, by profile and subagent id
+	// Next allowed retry timestamp per [profile, subagentID] after a refused continue.
 	retry map[[2]string]time.Time
-	// The moment the next record is due, as the last pass found it, zero for none
+	// Next due resume timestamp across all profiles (zero if none).
 	next time.Time
 }
 
-// A hand-back of a claimed record to the state it goes back to, with the debt it keeps when promised is given, held by owner when one is
+// handBack stores an unstarted claim to revert to resumable state.
 type handBack struct {
 	profile, id string
 	state       authority.SubagentState
@@ -89,7 +80,7 @@ type handBack struct {
 	owner       string
 }
 
-// wakes returns the channel that wakes the scheduler, made on first use. s.mu held
+// wakes returns the scheduler wake channel, creating it lazily. Requires s.mu.
 func (s *autoScheduler) wakes() chan struct{} {
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
@@ -97,22 +88,21 @@ func (s *autoScheduler) wakes() chan struct{} {
 	return s.wake
 }
 
-// serve marks this process as a server that runs the scheduler, before its boot recovery
+// serve enables the auto-resume scheduler for this process.
 func (s *autoScheduler) serve() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.serving = true
 }
 
-// serves reports whether this process runs the scheduler: a process that serves no one, such as one that runs a single query, has no
-// scheduler to keep a promise, so its stops promise none
+// serves reports whether this process runs the auto-resume scheduler.
 func (s *autoScheduler) serves() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.serving
 }
 
-// rouse wakes the scheduler for a pass now, and returns at once
+// rouse signals the scheduler to run an immediate pass.
 func (s *autoScheduler) rouse() {
 	s.mu.Lock()
 	wake := s.wakes()
@@ -123,14 +113,14 @@ func (s *autoScheduler) rouse() {
 	}
 }
 
-// hold notes that a pass held a due resume back for a place or a paused spawn tree
+// hold records that a pass deferred a resume due to capacity or a paused tree.
 func (s *autoScheduler) hold() {
 	s.mu.Lock()
 	s.held = true
 	s.mu.Unlock()
 }
 
-// freed wakes the scheduler when a resume waits for what just came free: a place in the background, or a spawn tree no longer paused
+// freed wakes the scheduler if a previous pass deferred work for capacity or pause.
 func (s *autoScheduler) freed() {
 	s.mu.Lock()
 	held := s.held
@@ -140,7 +130,7 @@ func (s *autoScheduler) freed() {
 	}
 }
 
-// owe queues a hand-back that did not commit, tried again from handBackRetry on, and wakes the scheduler to plan for it
+// owe queues a failed hand-back for retry and wakes the scheduler.
 func (s *autoScheduler) owe(h handBack) {
 	s.mu.Lock()
 	s.handBacks = append(s.handBacks, h)
@@ -151,7 +141,7 @@ func (s *autoScheduler) owe(h handBack) {
 	s.rouse()
 }
 
-// takeHandBacks returns the queued hand-backs and empties the queue
+// takeHandBacks drains and returns queued hand-backs.
 func (s *autoScheduler) takeHandBacks() []handBack {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -160,7 +150,7 @@ func (s *autoScheduler) takeHandBacks() []handBack {
 	return queued
 }
 
-// requeue puts back the hand-backs that failed again, tried again after handBackRetry
+// requeue restores failed hand-backs for retry after handBackRetry.
 func (s *autoScheduler) requeue(failed []handBack) {
 	if len(failed) == 0 {
 		return
@@ -171,7 +161,7 @@ func (s *autoScheduler) requeue(failed []handBack) {
 	s.handBackAt = time.Now().Add(handBackRetry)
 }
 
-// retryAt holds the record back until the moment given, after its continue was refused
+// retryAt records a backoff timestamp for a refused subagent resume.
 func (s *autoScheduler) retryAt(profile, id string, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -181,8 +171,7 @@ func (s *autoScheduler) retryAt(profile, id string, at time.Time) {
 	s.retry[[2]string{profile, id}] = at
 }
 
-// retryAfter returns the moment a record whose continue was refused may be tried again, and false when none holds it back now. A hold
-// that passed is forgotten
+// retryAfter returns the backoff timestamp if still in the future, clearing expired entries.
 func (s *autoScheduler) retryAfter(profile, id string, now time.Time) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -198,15 +187,14 @@ func (s *autoScheduler) retryAfter(profile, id string, now time.Time) (time.Time
 	return at, true
 }
 
-// planned keeps the moment the next record is due, as a pass found it
+// planned records the next due resume timestamp found by a scheduler pass.
 func (s *autoScheduler) planned(next time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.next = next
 }
 
-// begin marks the start of a pass, which notes again whatever it holds back, and forgets the holds of refused continues that passed, also
-// of records no pass reads any more
+// begin resets deferred-work state and prunes expired retry backoffs at the start of a pass.
 func (s *autoScheduler) begin() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -215,7 +203,7 @@ func (s *autoScheduler) begin() {
 	maps.DeleteFunc(s.retry, func(_ [2]string, at time.Time) bool { return !now.Before(at) })
 }
 
-// due returns the moment the scheduler next passes: the next record due, or the next try of a hand-back, zero for neither
+// due returns the earliest pending resume or hand-back retry timestamp.
 func (s *autoScheduler) due() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -226,7 +214,7 @@ func (s *autoScheduler) due() time.Time {
 	return next
 }
 
-// earliest returns the earlier of two moments, where the zero time is none
+// earliest returns the earlier non-zero timestamp.
 func earliest(x, y time.Time) time.Time {
 	switch {
 	case x.IsZero():
@@ -237,10 +225,7 @@ func earliest(x, y time.Time) time.Time {
 	return y
 }
 
-// autoResume starts the scheduler once the boot recovery ran: one goroutine that Close waits for, which ends with the agent. It passes
-// over the records of every profile autoFirst after it starts, then at the moment the next record is due, and whenever something it waits
-// for happens in this process: a stop that promised a resume, a hand-back that did not commit, a place freed or a pause lifted, settings
-// changed. Each pass first tries again the hand-backs that did not commit
+// autoResume starts the background scheduler loop once after boot recovery.
 func (g *delegations) autoResume() {
 	s := &g.auto
 	s.mu.Lock()
@@ -259,8 +244,7 @@ func (g *delegations) autoResume() {
 	s.mu.Unlock()
 }
 
-// schedule is the scheduler's goroutine: it waits on its timer, its wake and the agent's context, and passes over the records each time it
-// wakes
+// schedule runs the scheduler loop until agent shutdown.
 func (g *delegations) schedule(wake <-chan struct{}) {
 	a := g.a
 	s := &g.auto
@@ -289,7 +273,7 @@ func (g *delegations) schedule(wake <-chan struct{}) {
 	}
 }
 
-// retryHandBacks tries each queued hand-back once more and keeps the ones that failed again
+// retryHandBacks retries each queued hand-back and re-queues any failures.
 func (g *delegations) retryHandBacks() {
 	var failed []handBack
 	for _, h := range g.auto.takeHandBacks() {
@@ -300,18 +284,17 @@ func (g *delegations) retryHandBacks() {
 	g.auto.requeue(failed)
 }
 
-// autoResumeOn reports whether the profile of the settings resumes its stopped subagents on its own.
+// autoResumeOn reports whether automatic subagent resumption is enabled for cfg.
 func (a *Agent) autoResumeOn(cfg *config.Config) bool {
 	return cfg.GetBool(delegationconfig.AutoResume)
 }
 
-// resumeDeadline returns how long after its first stop a subagent of the profile may still resume on its own, never below zero.
+// resumeDeadline returns the auto-resume deadline duration for cfg, clamped to >= 0.
 func (a *Agent) resumeDeadline(cfg *config.Config) time.Duration {
 	return max(cfg.GetDuration(delegationconfig.AutoResumeDeadline), 0)
 }
 
-// giveUpReason returns why the scheduler stops trying the record: its attempts are spent, its deadline passed by now, or the next attempt
-// at would land past it. Empty while it still tries. A zero now is the time now, and a zero at is no attempt at a time.
+// giveUpReason returns why the scheduler should stop retrying doc, or empty if still eligible.
 func (a *Agent) giveUpReason(cfg *config.Config, doc *jsonx.Object, now, at time.Time) string {
 	if attemptsOf(doc) >= authority.AutoResumeMax {
 		return fmt.Sprintf("gave up after %d automatic attempts (last stop: %s)", authority.AutoResumeMax, lastStop(doc))
@@ -332,9 +315,7 @@ func (a *Agent) giveUpReason(cfg *config.Config, doc *jsonx.Object, now, at time
 	return fmt.Sprintf("gave up: the automatic-resume deadline (%s minutes after its first stop, %s) %s", minutesOf(deadline), clockOf(ends), how)
 }
 
-// promise returns the automatic resume a stop of the record promises: at the time its limit lifts, or once icebath is back up, with the
-// attempt it is and when the resumes give up. nil when the record is not resumed on its own: the setting is off, no scheduler runs in
-// this process, it resumes in another way, or its next attempt would come too late.
+// promise computes the auto-resume promise metadata for a stopped subagent, or nil if ineligible.
 func (a *Agent) promise(cfg *config.Config, doc *jsonx.Object) *autoPromise {
 	if !a.autoResumeOn(cfg) || !a.async.auto.serves() {
 		return nil
@@ -362,8 +343,7 @@ func (a *Agent) promise(cfg *config.Config, doc *jsonx.Object) *autoPromise {
 	return p
 }
 
-// gaveUp returns why the scheduler no longer resumes a record that just stopped and would have been resumed on its own, empty when it
-// would not have been or still is. The stop's own result is then the one failure the parent hears.
+// gaveUp returns the give-up reason if a previously promised subagent can no longer auto-resume.
 func (a *Agent) gaveUp(cfg *config.Config, doc *jsonx.Object) string {
 	mode := textOf(doc.Value(recordMode))
 	if !a.autoResumeOn(cfg) || !a.async.auto.serves() || mode != resumeAt && mode != resumeOnBoot {
@@ -378,7 +358,7 @@ func (a *Agent) gaveUp(cfg *config.Config, doc *jsonx.Object) string {
 	return a.giveUpReason(cfg, doc, time.Now(), at)
 }
 
-// waitingText returns what a subagent waits for: "waiting to resume at HH:MM (attempt n of 2); gives up at HH:MM".
+// waitingText formats the human-readable auto-resume status string.
 func waitingText(p *autoPromise) string {
 	when := "once icebath is back up"
 	if p.At != nil && *p.At != 0 {
@@ -386,41 +366,38 @@ func waitingText(p *autoPromise) string {
 	}
 	out := fmt.Sprintf("waiting to resume %s (attempt %d of %d)", when, cmp.Or(p.Attempt, 1), authority.AutoResumeMax)
 	if p.GivesUpAt != 0 {
-		out += "; gives up at " + clockOf(secondsAt(p.GivesUpAt))
+		out += ", gives up at " + clockOf(secondsAt(p.GivesUpAt))
 	}
 	return out
 }
 
-// noticeLine returns the sentence the message of a unit carries for a subagent of it that the scheduler will continue.
+// noticeLine formats the parent notice for a subagent scheduled to auto-resume.
 func noticeLine(id string, p *autoPromise) string {
 	return fmt.Sprintf("Subagent %s is %s, on its own conversation and worktree. Do not re-dispatch it: its result, or one failure if it "+
 		"gives up, will arrive here. To cancel it, call delegate_task(action='stop', subagent_id='%s').", id, waitingText(p), id)
 }
 
-// gaveUpLine returns the sentence the result of a subagent carries when its automatic resumes gave up.
+// gaveUpLine formats the subagent result line when auto-resume stops retrying.
 func gaveUpLine(id, reason string) string {
 	return fmt.Sprintf("Automatic resume of subagent %s %s. It is still continuable by hand: delegate_task(action='continue', "+
 		"subagent_id='%s', message=...), or re-dispatch the task.", id, reason, id)
 }
 
-// resumeMessage returns the message a resumed subagent runs as its next turn: what stopped it, by its record and its stop cause, and how
-// to go on safely.
+// resumeMessage builds the continuation prompt for a subagent resumed automatically.
 func resumeMessage(doc *jsonx.Object, cause string) string {
-	stopped := "a crash of the process that ran you (outcome unknown)"
+	stopped := "a process crash (outcome unknown)"
 	switch {
 	case textOf(doc.Value(recordMode)) == resumeAt:
 		stopped = "a provider limit (" + cmp.Or(textOf(doc.Value(recordFailure)), "rate_limit") + ")"
 	case cause == authority.StopShutdown:
 		stopped = "an icebath restart"
 	}
-	return "Your run was stopped by " + stopped + "; continue where you left off. Check git status and the effect of your last tool call " +
+	return "Your run was stopped by " + stopped + ". Continue where you left off. Check git status and what your last tool call changed " +
 		"before re-running anything with side effects. If your last tool call has no recorded result and you cannot establish whether it " +
 		"ran, do not repeat it: finish with a result that starts with \"BLOCKED:\" and names that tool call."
 }
 
-// bootNotice returns what the boot recovery tells the parent of the subagents of a unit it finished that the scheduler will continue,
-// empty when none will, and the ids the parent hears of from the scheduler alone: the promised ones, and the ones whose cut-short run was
-// their last chance, whose one failure the scheduler reports. The recovery stamps each of them promised in its own write.
+// bootNotice builds the parent notification for subagents promised auto-resume during boot recovery.
 func (a *Agent) bootNotice(cfg *config.Config, ids []string, recovered map[string]recoveredSubagent) (string, []string) {
 	var lines, promised, spent []string
 	for _, id := range ids {
@@ -448,18 +425,17 @@ func (a *Agent) bootNotice(cfg *config.Config, ids []string, recovered map[strin
 	return notice, append(promised, spent...)
 }
 
-// A subagent of the session that waits for its promised automatic resume, as action='list' and the Subagents call show it
+// waitingChild represents a subagent awaiting scheduled auto-resume for list and Subagents responses.
 type waitingChild struct {
 	id string
-	// Its goal and model as its record keeps them
+	// Goal and model from the persisted record.
 	goal, model any
 	promise     *autoPromise
 	attempts    int
 	note        string
 }
 
-// waitingChildren returns the subagents of the session's spawn tree that wait for a promised automatic resume, oldest first. None while
-// the profile resumes nothing on its own, as each promised one then gets its one failure, and none that will give up instead.
+// waitingChildren returns active subagents in session's spawn tree awaiting auto-resume, oldest first.
 func (a *Agent) waitingChildren(ctx context.Context, profile, session string, lineage func() []string) []waitingChild {
 	cfg := a.config.In(profile)
 	if !a.autoResumeOn(cfg) {
@@ -471,7 +447,7 @@ func (a *Agent) waitingChildren(ctx context.Context, profile, session string, li
 	}
 	rows, err := store.Subagents().WaitingSubagents(ctx, profile, time.Time{})
 	if err != nil {
-		log.Debug().Str("profile", profile).Err(err).Msg("The subagents waiting to resume could not be read")
+		log.Debug().Str("profile", profile).Err(err).Msg("Could not read subagents waiting to resume")
 		return nil
 	}
 	now := time.Now()
@@ -497,7 +473,7 @@ func (a *Agent) waitingChildren(ctx context.Context, profile, session string, li
 	return out
 }
 
-// waitingEntries returns the rows of action='list' for the subagents of the session's spawn tree that wait for a promised automatic resume.
+// waitingEntries formats waiting subagents as action='list' result maps.
 func (a *Agent) waitingEntries(ctx context.Context, profile, session string, lineage func() []string) []map[string]any {
 	var out []map[string]any
 	for _, w := range a.waitingChildren(ctx, profile, session, lineage) {
@@ -511,7 +487,7 @@ func (a *Agent) waitingEntries(ctx context.Context, profile, session string, lin
 	return out
 }
 
-// waiting returns the subagent as the Subagents call lists it
+// waiting converts w into a protobuf WaitingSubagent message.
 func (w waitingChild) waiting() *agentv1.WaitingSubagent {
 	out := &agentv1.WaitingSubagent{Id: w.id, Goal: textOf(w.goal), Model: textOf(w.model), Attempts: int32(w.attempts), Note: w.note}
 	if w.promise.At != nil && *w.promise.At != 0 {
@@ -523,8 +499,7 @@ func (w waitingChild) waiting() *agentv1.WaitingSubagent {
 	return out
 }
 
-// refuseWaiting refuses, alone, each task of a spawn whose goal is exactly the goal of a subagent of the parent's spawn tree that waits
-// for its automatic resume, as a second copy would race the first on the same work.
+// refuseWaiting rejects duplicate spawn tasks matching a subagent goal already awaiting auto-resume.
 func (a *Agent) refuseWaiting(ctx context.Context, parent *run, cfg *config.Config, tasks []*task, places []*placement) {
 	session := parent.sessionID()
 	waiting := map[string]waitingChild{}
@@ -546,16 +521,12 @@ func (a *Agent) refuseWaiting(ctx context.Context, parent *run, cfg *config.Conf
 	}
 }
 
-// waitingOnResume reports whether a result entry stands for a subagent that waits for its promised automatic resume, or for an automatic
-// attempt that never started: neither is an outcome the parent is told of.
+// waitingOnResume reports whether e represents a subagent awaiting auto-resume rather than a final outcome.
 func waitingOnResume(e *entry) bool {
 	return e.AutoResume != nil || e.WaitingToResume || e.UnstartedAuto
 }
 
-// supersedeFor makes sure the subagents of a conversation that a person stopped, reset or deleted never wake up later: the waiting ones of
-// the units the session or an earlier session of its conversation dispatched, and of the units of its chat, are noted superseded, and a
-// continue of the parent that holds one records the cancel. With auto_resume off only the promised ones are, so turning it on again wakes
-// none of them. It returns how many records changed.
+// supersedeFor cancels pending auto-resumes for subagents owned by a stopped, reset, or deleted conversation.
 func (a *Agent) supersedeFor(ctx context.Context, session string) int {
 	store, err := a.store()
 	if err != nil || session == "" {
@@ -582,22 +553,19 @@ func (a *Agent) supersedeFor(ctx context.Context, session string) int {
 			}
 			n, err := store.Subagents().SupersedeSubagents(ctx, profile, supersededNote, scope, promisedOnly)
 			if err != nil {
-				log.Warn().Str("session", parent).Err(err).Msg("The waiting subagents of a stopped conversation could not be cancelled")
+				log.Warn().Str("session", parent).Err(err).Msg("Could not cancel waiting subagents for stopped conversation")
 				continue
 			}
 			changed += n
 		}
 	}
 	if changed > 0 {
-		log.Info().Str("session", session).Msgf("Cancelled the automatic resume of %s", strs.Count(changed, "subagent"))
+		log.Info().Str("session", session).Msgf("Cancelled automatic resume for %s", strs.Count(changed, "subagent"))
 	}
 	return changed
 }
 
-// dismiss is delegate_task(action='stop') on a subagent of the session's spawn tree that does not run: one that waits for its resume never
-// resumes on its own and its worktree is no longer kept, which answers authority.Dismissed, and a stop of one the session's own continue
-// holds is recorded on it, which answers authority.DismissRecorded. Empty when the session has no such subagent. With auto_resume off only
-// a promised one is dismissed. The decision is taken on the row it is written to, so a row that moved is read and judged again.
+// dismiss cancels a non-running subagent owned by session via CAS, handling both waiting and manually claimed records.
 func (a *Agent) dismiss(ctx context.Context, profile, session string, lineage func() []string, id string) authority.Dismissal {
 	store, err := a.store()
 	if err != nil {
@@ -612,7 +580,7 @@ func (a *Agent) dismiss(ctx context.Context, profile, session string, lineage fu
 		}
 		done, err := subs.DismissSubagent(ctx, profile, stored, dismissedNote, time.Time{})
 		if err != nil {
-			log.Warn().Str("subagent", id).Err(err).Msg("A waiting subagent could not be dismissed")
+			log.Warn().Str("subagent", id).Err(err).Msg("Could not dismiss waiting subagent")
 			return ""
 		}
 		if done != "" {
@@ -626,8 +594,7 @@ func (a *Agent) dismiss(ctx context.Context, profile, session string, lineage fu
 	return ""
 }
 
-// dismissable reports whether the session may stop the stored subagent here: a subagent of its spawn tree that waits for its resume, or
-// one its own continue holds and has not run yet
+// dismissable reports whether session owns stored and may dismiss it.
 func (a *Agent) dismissable(cfg *config.Config, stored *authority.Subagent, session string, lineage func() []string) bool {
 	doc := stored.Document
 	claimed := stored.State == authority.SubagentClaimed
@@ -641,8 +608,7 @@ func (a *Agent) dismissable(cfg *config.Config, stored *authority.Subagent, sess
 	return ownsRecord(doc, session, lineage)
 }
 
-// takeClaim returns the record this process claimed for an automatic continue and has not started a run from, as the record a refused
-// continue hands back to resumable. nil once the parent cancelled it.
+// takeClaim returns the unstarted auto-resume claim owned by this process for hand-back, or nil if cancelled.
 func (a *Agent) takeClaim(ctx context.Context, profile, id string) *authority.Subagent {
 	store, err := a.store()
 	if err != nil {
@@ -657,8 +623,7 @@ func (a *Agent) takeClaim(ctx context.Context, profile, id string) *authority.Su
 	return &taken
 }
 
-// claimAuto is the automatic claim, one guarded write: while the record is still resumable, promised, not turned off, with the attempts
-// read and its parent still wanting it, it is claimed by this process and the attempt is spent before the run starts
+// claimAuto atomically claims an auto-resume record if still eligible and increments its attempt counter.
 func (a *Agent) claimAuto(ctx context.Context, profile, id string, attempts int, parent string) (authority.AutoResumeClaim, error) {
 	store, err := a.store()
 	if err != nil {
@@ -667,8 +632,7 @@ func (a *Agent) claimAuto(ctx context.Context, profile, id string, attempts int,
 	return store.Subagents().ClaimAutoResume(ctx, profile, id, attempts, parent, a.processKey(), time.Time{})
 }
 
-// settleRefusal settles an automatic continue that was refused before anything ran: a cancel of the parent gives the attempt back, a
-// refusal for a passing reason gives it back and notes it, and any other refusal ends the automatic resumes of the record
+// settleRefusal settles a refused auto-continue, refunding attempts for transient or cancelled refusals.
 func (a *Agent) settleRefusal(ctx context.Context, profile, id string, attempts int, refusal string) {
 	store, err := a.store()
 	if err != nil {
@@ -685,17 +649,16 @@ func (a *Agent) settleRefusal(ctx context.Context, profile, id string, attempts 
 	case slices.ContainsFunc(transientRefusals, func(word string) bool { return strings.Contains(refusal, word) }):
 		kind = authority.AutoRefusalTransient
 	case a.ctx.Err() != nil:
-		// A continue that icebath's own shutdown cut short says nothing of the subagent, so the next process tries it again
+		// Shutdown interrupts do not count against the subagent so the next process can retry.
 		kind = authority.AutoRefusalTransient
 	}
-	// The claim spent the attempt, so the settling lands also while icebath shuts down
+	// Persist settlement even during shutdown since the attempt was already spent.
 	if err := store.Subagents().SettleAutoRefusal(context.WithoutCancel(ctx), profile, id, kind, attempts, string(note), a.processKey()); err != nil {
-		log.Warn().Str("subagent", id).Err(err).Msg("A refused automatic continue could not be settled on its record")
+		log.Warn().Str("subagent", id).Err(err).Msg("Could not settle refused automatic continue")
 	}
 }
 
-// tickAutoResume makes one pass of the scheduler over the records of every profile this process serves and returns the subagents it
-// resumed. It keeps the moment the next record is due, where the scheduler's timer is set.
+// tickAutoResume runs one scheduler pass across all configured profiles and returns resumed subagent IDs.
 func (a *Agent) tickAutoResume(ctx context.Context) []string {
 	a.async.auto.begin()
 	var resumed []string
@@ -709,24 +672,23 @@ func (a *Agent) tickAutoResume(ctx context.Context) []string {
 	return resumed
 }
 
-// What a pass does with one record
+// autoKind classifies the scheduler action for a subagent record.
 type autoKind int
 
 const (
-	// Nothing now: it is not due, or it gave up already
+	// Wait until due or already gave up.
 	autoWait autoKind = iota
-	// Its one failure is reported
+	// Record and deliver the single give-up failure.
 	autoGiveUp
-	// It is never run on its own, which its note says
+	// Record why it cannot auto-resume.
 	autoNever
-	// Its parent moved on, so it is noted superseded
+	// Mark superseded because parent moved on.
 	autoSupersede
-	// It is continued now
+	// Claim and dispatch continuation.
 	autoRun
 )
 
-// The verdict of a pass on one record: what to do, the reason or note, the unit row whose route the resume reports on, and the moment the
-// record is next due, zero for none
+// autoVerdict stores the scheduler's action, note, route, and next due time for a record.
 type autoVerdict struct {
 	kind  autoKind
 	note  string
@@ -734,9 +696,7 @@ type autoVerdict struct {
 	due   time.Time
 }
 
-// tickProfile makes one pass over the records of the profile and returns the subagents it resumed and the moment its next record is due.
-// With auto_resume off nothing starts, but each promised record still gets its one failure. A full pool or a paused spawn tree holds only
-// the starts: give-ups, notes and supersessions still settle, so a deadline reports on time.
+// tickProfile evaluates candidate subagent records for profile, resuming eligible ones and settling expirations or give-ups.
 func (a *Agent) tickProfile(ctx context.Context, profile string) ([]string, time.Time) {
 	store, err := a.store()
 	if err != nil {
@@ -750,7 +710,7 @@ func (a *Agent) tickProfile(ctx context.Context, profile string) ([]string, time
 	}
 	rows, err := subs.AutoResumeCandidates(ctx, profile, false)
 	if err != nil {
-		log.Warn().Str("profile", profile).Err(err).Msg("The subagents to resume could not be read, so they are read again shortly")
+		log.Warn().Str("profile", profile).Err(err).Msg("Could not read auto-resume candidates, retrying shortly")
 		return nil, now.Add(autoStagger)
 	}
 	places := max(maxChildren(cfg)-a.async.liveIn(profile), 0)
@@ -762,7 +722,7 @@ func (a *Agent) tickProfile(ctx context.Context, profile string) ([]string, time
 		doc.Set(recordSubagent, row.ID)
 		v := a.autoVerdict(ctx, cfg, profile, row, doc, now)
 		next = earliest(next, v.due)
-		// A record whose verdict could not be written is judged again shortly
+		// Retry soon if persisting the verdict fails.
 		again := now.Add(autoStagger)
 		switch v.kind {
 		case autoGiveUp:
@@ -778,9 +738,9 @@ func (a *Agent) tickProfile(ctx context.Context, profile string) ([]string, time
 				next = earliest(next, again)
 				continue
 			}
-			log.Info().Str("subagent", row.ID).Msgf("The subagent will not resume automatically: %s", v.note)
+			log.Info().Str("subagent", row.ID).Msgf("Subagent will not auto-resume: %s", v.note)
 		case autoRun:
-			// One resume per provider address a pass, so subagents that share one reset are spaced apart
+			// Limit to one resume per provider endpoint per pass to stagger resets.
 			endpoint := endpointKey(doc)
 			switch {
 			case endpoints[endpoint]:
@@ -803,8 +763,7 @@ func (a *Agent) tickProfile(ctx context.Context, profile string) ([]string, time
 	return resumed, next
 }
 
-// autoCandidates returns the records a pass acts on: the ones that resume at a time or once icebath is back up, where an expired one is
-// read only while it is still owed its one report
+// autoCandidates filters subagent records to those eligible for resumeAt or resumeOnBoot processing.
 func autoCandidates(rows []*authority.Subagent, now time.Time) []*authority.Subagent {
 	var out []*authority.Subagent
 	for _, row := range rows {
@@ -820,25 +779,24 @@ func autoCandidates(rows []*authority.Subagent, now time.Time) []*authority.Suba
 	return out
 }
 
-// settleDisabled gives every record owed its report its one failure, as the profile no longer resumes on its own, and returns when to try
-// again the ones it could not, zero for none. A profile with none owed is only read, so a pass with the setting off writes nothing
+// settleDisabled emits final give-up failures for owed records when auto_resume is disabled for profile.
 func (a *Agent) settleDisabled(ctx context.Context, profile string, now time.Time) time.Time {
 	store, err := a.store()
 	if err != nil {
 		return time.Time{}
 	}
 	subs := store.Subagents()
-	// A store that could not be read counts as owing, so the read of the owed records below decides and is tried again when it fails
+	// Treat unreadable store as owing so the next read resolves or retries.
 	owes, err := subs.HasOwedSubagents(ctx, profile)
 	if err != nil {
-		log.Debug().Str("profile", profile).Err(err).Msg("Whether the profile owes a subagent its report could not be read")
+		log.Debug().Str("profile", profile).Err(err).Msg("Could not check pending subagent reports for profile")
 	} else if !owes {
 		return time.Time{}
 	}
 	again := now.Add(autoStagger)
 	rows, err := subs.AutoResumeCandidates(ctx, profile, true)
 	if err != nil {
-		log.Warn().Str("profile", profile).Err(err).Msg("The subagents owed a report could not be read")
+		log.Warn().Str("profile", profile).Err(err).Msg("Could not read pending subagents")
 		return again
 	}
 	var next time.Time
@@ -856,9 +814,7 @@ func (a *Agent) settleDisabled(ctx context.Context, profile string, now time.Tim
 	return next
 }
 
-// autoVerdict judges one record, in this order: one that gave up already waits for nothing; one that expired, or a promised one whose
-// attempts are spent or whose deadline passed, gives up; one not due waits; one that is never run on its own gives up when it was
-// promised and is noted otherwise; one with no unit to report on is noted; one whose parent moved on is superseded; the rest runs
+// autoVerdict determines whether a candidate subagent should wait, give up, be marked non-resumable, supersede, or resume.
 func (a *Agent) autoVerdict(ctx context.Context, cfg *config.Config, profile string, row *authority.Subagent, doc *jsonx.Object,
 	now time.Time) autoVerdict {
 	if jsonx.Truthy(doc.Value(authority.AutoGaveUpKey)) {
@@ -873,7 +829,7 @@ func (a *Agent) autoVerdict(ctx context.Context, cfg *config.Config, profile str
 		if reason := a.giveUpReason(cfg, doc, now, time.Time{}); reason != "" {
 			return autoVerdict{kind: autoGiveUp, note: reason}
 		}
-		// The give-up of a promised record is due just past its deadline, and at its expiry
+		// Schedule pass right after deadline and expiration.
 		if ends := firstStopped(doc, now).Add(a.resumeDeadline(cfg)).Add(time.Millisecond); ends.After(now) {
 			due = ends
 		}
@@ -905,7 +861,7 @@ func (a *Agent) autoVerdict(ctx context.Context, cfg *config.Config, profile str
 	var route *authority.DelegationRoute
 	if unit := textOf(doc.Value(authority.UnitKey)); unit != "" {
 		if route, err = subs.DelegationRoute(ctx, profile, unit); err != nil {
-			log.Debug().Str("subagent", row.ID).Err(err).Msg("The unit of a subagent to resume could not be read")
+			log.Debug().Str("subagent", row.ID).Err(err).Msg("Could not read delegation unit for subagent")
 			return autoVerdict{due: earliest(due, now.Add(autoStagger))}
 		}
 	}
@@ -914,7 +870,7 @@ func (a *Agent) autoVerdict(ctx context.Context, cfg *config.Config, profile str
 	}
 	reason, err := subs.ParentSuperseded(ctx, profile, route.Parent)
 	if err != nil {
-		log.Debug().Str("subagent", row.ID).Err(err).Msg("Whether the parent of a subagent still wants it could not be read")
+		log.Debug().Str("subagent", row.ID).Err(err).Msg("Could not check parent supersession for subagent")
 		return autoVerdict{due: earliest(due, now.Add(autoStagger))}
 	}
 	if reason != "" {
@@ -923,8 +879,7 @@ func (a *Agent) autoVerdict(ctx context.Context, cfg *config.Config, profile str
 	return autoVerdict{kind: autoRun, route: route, due: due}
 }
 
-// autoDue reports whether the record is due now, and when it is due for one that resumes at a time. One that resumes once icebath is back
-// up is due once the process that ran it is not this one
+// autoDue reports whether doc is ready to run and returns the scheduled time if mode is resumeAt.
 func (a *Agent) autoDue(row *authority.Subagent, doc *jsonx.Object, now time.Time) (bool, time.Time) {
 	if textOf(doc.Value(recordMode)) == resumeAt {
 		next, ok := jsonx.Float(doc.Value(recordNext))
@@ -937,25 +892,24 @@ func (a *Agent) autoDue(row *authority.Subagent, doc *jsonx.Object, now time.Tim
 	return cmp.Or(textOf(doc.Value(recordOwner)), row.Owner) != a.processKey(), time.Time{}
 }
 
-// autoBlocked returns why the record is never run on its own, empty for none
+// autoBlocked returns a reason if the subagent is ineligible for automatic resume, or empty otherwise.
 func autoBlocked(row *authority.Subagent, doc *jsonx.Object) string {
 	if off := doc.Value(authority.AutoOffKey); jsonx.Truthy(off) {
 		return "not resumed automatically: " + jsonx.Text(off)
 	}
 	if attemptsOf(doc) >= authority.AutoResumeMax {
-		return fmt.Sprintf("%d automatic attempts used (last stop: %s); continue it by hand", authority.AutoResumeMax, lastStop(doc))
+		return fmt.Sprintf("%d automatic attempts used (last stop: %s). Continue it by hand", authority.AutoResumeMax, lastStop(doc))
 	}
 	if len(worktrees.Texts(doc.Value(worktrees.PinPathsKey))) > 0 && !row.Pinned {
 		return "its worktree pin was dropped (delegation.max_resumable)"
 	}
 	if !jsonx.Truthy(doc.Value(authority.AutoPromisedKey)) {
-		return "its stop never promised an automatic resume; continue it by hand"
+		return "its stop never promised an automatic resume, continue it by hand"
 	}
 	return ""
 }
 
-// noteAuto records why the scheduler does not run a waiting record, or no longer does, moving it to the state when one is given, and
-// reports whether the store took the write
+// noteAuto persists an auto-resume refusal note and optional target state on the subagent record.
 func (a *Agent) noteAuto(ctx context.Context, profile, id, note string, state authority.SubagentState) bool {
 	store, err := a.store()
 	if err != nil {
@@ -963,31 +917,30 @@ func (a *Agent) noteAuto(ctx context.Context, profile, id, note string, state au
 	}
 	noted := authority.SubagentNote{Note: note, State: state, From: []authority.SubagentState{authority.SubagentResumable}}
 	if _, err := store.Subagents().NoteSubagent(ctx, profile, id, noted, time.Time{}); err != nil {
-		log.Warn().Str("subagent", id).Err(err).Msg("Why a subagent does not resume automatically could not be noted on its record")
+		log.Warn().Str("subagent", id).Err(err).Msg("Could not record auto-resume note on subagent")
 		return false
 	}
 	return true
 }
 
-// pausedFor reports whether the spawn tree of the parent session, where this process runs it, refuses new subagents now
+// pausedFor reports whether the parent session's spawn tree is currently paused.
 func (a *Agent) pausedFor(ctx context.Context, parent string) bool {
 	r := a.here(a.parentTip(ctx, parent))
 	return r != nil && a.tree.isPaused(r)
 }
 
-// resumeAuto claims a due record and continues its subagent. It returns "resumed" once the subagent was dispatched, "superseded" when the
-// claim found its parent moved on, and empty when nothing ran: the row moved, or the continue was refused, which is settled on the record
+// resumeAuto claims and dispatches an eligible subagent, settling any refusal or panic.
 func (a *Agent) resumeAuto(ctx context.Context, profile string, row *authority.Subagent, doc *jsonx.Object,
 	route *authority.DelegationRoute) string {
 	attempts := attemptsOf(doc)
 	claim, err := a.claimAuto(ctx, profile, row.ID, attempts, route.Parent)
 	if err != nil {
-		log.Warn().Str("subagent", row.ID).Err(err).Msg("A subagent due to resume could not be claimed")
+		log.Warn().Str("subagent", row.ID).Err(err).Msg("Could not claim subagent for auto-resume")
 		return ""
 	}
 	if claim.Record == nil {
 		if claim.Superseded != "" {
-			log.Info().Str("subagent", row.ID).Msgf("The subagent will not resume automatically: %s", claim.Superseded)
+			log.Info().Str("subagent", row.ID).Msgf("Subagent will not auto-resume: %s", claim.Superseded)
 			return "superseded"
 		}
 		return ""
@@ -995,11 +948,11 @@ func (a *Agent) resumeAuto(ctx context.Context, profile string, row *authority.S
 	claimed := documentOf(claim.Record)
 	claimed.Set(recordSubagent, row.ID)
 	claimed.Set(authority.AutoAttemptsKey, attempts+1)
-	// One record's failure never stops the pass
+	// Isolate per-record panics from the rest of the pass.
 	refusal := func() (refusal string) {
 		defer func() {
 			if p := recover(); p != nil {
-				log.Warn().Str("subagent", row.ID).Str("error", fmt.Sprint(p)).Msg("The automatic resume of a subagent failed")
+				log.Warn().Str("subagent", row.ID).Str("error", fmt.Sprint(p)).Msg("Subagent auto-resume panicked")
 				refusal = fmt.Sprint(p)
 			}
 		}()
@@ -1007,16 +960,14 @@ func (a *Agent) resumeAuto(ctx context.Context, profile string, row *authority.S
 	}()
 	if refusal != "" {
 		a.settleRefusal(ctx, profile, row.ID, attempts, refusal)
-		log.Info().Str("subagent", row.ID).Msgf("The automatic resume of the subagent was refused: %s", refusal)
+		log.Info().Str("subagent", row.ID).Msgf("Subagent auto-resume refused: %s", refusal)
 		return ""
 	}
-	log.Info().Str("subagent", row.ID).Msgf("Started the automatic resume of the subagent (attempt %d of %d)", attempts+1, authority.AutoResumeMax)
+	log.Info().Str("subagent", row.ID).Msgf("Started subagent auto-resume (attempt %d of %d)", attempts+1, authority.AutoResumeMax)
 	return "resumed"
 }
 
-// startAuto continues the claimed subagent on a stand-in for its parent: the parent session's run, bound as a tool call of its own would
-// be, continuing it in the background as a unit that reports where the unit it stopped in reported. It returns empty once the subagent was
-// dispatched, and the refusal otherwise.
+// startAuto dispatches a background continuation for the claimed subagent on behalf of its parent session.
 func (a *Agent) startAuto(ctx context.Context, profile string, doc *jsonx.Object, route *authority.DelegationRoute, message string) string {
 	id := textOf(doc.Value(recordSubagent))
 	parent := a.parentTip(ctx, route.Parent)
@@ -1029,7 +980,7 @@ func (a *Agent) startAuto(ctx context.Context, profile string, doc *jsonx.Object
 		return standInFailed + ": " + err.Error()
 	}
 	defer done()
-	// The resumed run belongs to whoever started the unit it stopped in, and goes to them alone when that unit did
+	// Preserve original caller attribution and quiet flag from the stopped unit.
 	how := delegating{background: true, auto: true, restored: route}
 	if kept := a.async.unitRecord(profile, route.ID); kept != nil {
 		how.by, how.quiet = kept.By, kept.Quiet
@@ -1048,14 +999,10 @@ func (a *Agent) startAuto(ctx context.Context, profile string, doc *jsonx.Object
 			}
 		}
 	}
-	return "the continue returned no dispatch"
+	return "continue did not dispatch"
 }
 
-// giveUp reports that a promised record will not be resumed: one write marks it and records its one failed completion as a ledger row of
-// its own, built from the row of the unit it stopped in while that row stays as read, so a crash on either side leaves the report to
-// deliver and never doubles it. The parent gets it at once when this process runs the parent's session, and otherwise from the process
-// that takes the session up. It reports whether the give-up is settled: its failure recorded, its record given up with no unit to report
-// on, or no report owed any more since a cancel cleared it. false asks for another try.
+// giveUp marks a promised subagent as given up and records a single failed completion for its parent session.
 func (a *Agent) giveUp(ctx context.Context, profile string, doc *jsonx.Object, reason string) bool {
 	store, err := a.store()
 	if err != nil {
@@ -1069,28 +1016,28 @@ func (a *Agent) giveUp(ctx context.Context, profile string, doc *jsonx.Object, r
 		var route *authority.DelegationRoute
 		if unit != "" {
 			if route, err = subs.DelegationRoute(ctx, profile, unit); err != nil {
-				log.Warn().Str("subagent", id).Err(err).Msg("The unit of a subagent that gave up on its automatic resume could not be read")
+				log.Warn().Str("subagent", id).Err(err).Msg("Could not read delegation unit for failed auto-resume")
 				return false
 			}
 			if route != nil {
 				if completion, err = a.gaveUpCompletion(cfg, profile, doc, reason, route); err != nil {
-					log.Warn().Str("subagent", id).Err(err).Msg("The failure of a subagent that gave up on its automatic resume could not be built")
+					log.Warn().Str("subagent", id).Err(err).Msg("Could not build give-up completion for subagent")
 					return false
 				}
 			}
 		}
 		outcome, err := subs.GiveUpAutoResume(ctx, profile, id, reason, completion, time.Time{})
 		if err != nil {
-			log.Warn().Str("subagent", id).Err(err).Msg("The give-up of an automatic resume could not be recorded")
+			log.Warn().Str("subagent", id).Err(err).Msg("Could not record auto-resume give-up")
 			return false
 		}
 		switch outcome {
 		case authority.GiveUpRecorded:
 			a.deliverGiveUp(ctx, profile, route, completion)
-			log.Info().Str("subagent", id).Msgf("Automatic resume %s, and its one failure goes to its parent", reason)
+			log.Info().Str("subagent", id).Msgf("Auto-resume %s, reporting failure to parent", reason)
 			return true
 		case authority.GiveUpNoRoute:
-			log.Info().Str("subagent", id).Msgf("The subagent gave up on its automatic resume (%s) and has no unit to report on", reason)
+			log.Info().Str("subagent", id).Msgf("Subagent auto-resume gave up (%s) with no delegation unit", reason)
 			return true
 		case authority.GiveUpNotOwed:
 			return true
@@ -1099,13 +1046,12 @@ func (a *Agent) giveUp(ctx context.Context, profile string, doc *jsonx.Object, r
 	return false
 }
 
-// deliverGiveUp hands the recorded failure of a give-up to the parent's session when this process runs it, and marks it delivered when
-// the unit it stopped in reported to its starter alone
+// deliverGiveUp triggers delivery for the recorded give-up completion, or marks it delivered if quiet.
 func (a *Agent) deliverGiveUp(ctx context.Context, profile string, route *authority.DelegationRoute, completion *authority.GaveUpCompletion) {
 	if kept := a.async.unitRecord(profile, route.ID); kept != nil && kept.Quiet {
 		if c, ok := a.async.ledger(); ok {
 			if _, err := c.MarkDelivered(a.async.background(), profile, completion.ID()); err != nil {
-				log.Warn().Str("delegation", completion.ID()).Err(err).Msg("The failure of a quiet subagent could not be kept from its session")
+				log.Warn().Str("delegation", completion.ID()).Err(err).Msg("Could not mark quiet subagent failure as delivered")
 			}
 		}
 		a.async.tidy()
@@ -1118,8 +1064,7 @@ func (a *Agent) deliverGiveUp(ctx context.Context, profile string, route *author
 	a.async.tidy()
 }
 
-// gaveUpCompletion builds the one failed completion of a give-up, on the route of the unit the subagent last stopped in, with the
-// subagent's last summary and the end of its transcript, its secrets always masked
+// gaveUpCompletion builds the masked failed completion record after a subagent's auto-resume gives up.
 func (a *Agent) gaveUpCompletion(cfg *config.Config, profile string, doc *jsonx.Object, reason string,
 	route *authority.DelegationRoute) (*authority.GaveUpCompletion, error) {
 	id := textOf(doc.Value(recordSubagent))
@@ -1162,8 +1107,7 @@ func (a *Agent) gaveUpCompletion(cfg *config.Config, profile string, doc *jsonx.
 	if err != nil {
 		return nil, err
 	}
-	// The result carries what the ledger row of the failure is read back with beside its task: its tasks, its subagents and its
-	// conversation, which its delivery finds the parent's newest session by
+	// Include task, subagent, and conversation fields needed for parent tip lookup on delivery.
 	result, err := jsonMap(gave.facts)
 	if err != nil {
 		return nil, err
@@ -1179,8 +1123,7 @@ func (a *Agent) gaveUpCompletion(cfg *config.Config, profile string, doc *jsonx.
 	return &authority.GaveUpCompletion{Unit: route.ID, UnitUpdated: route.Updated, Event: event, Result: stored, Owner: a.processKey()}, nil
 }
 
-// routeRecord returns the unit of a ledger row as far as its route tells it: its task and its result, for a unit whose own row could not be
-// read
+// routeRecord reconstructs a minimal delegation record from a DelegationRoute when the unit record is missing.
 func routeRecord(route *authority.DelegationRoute) *record {
 	r := &record{}
 	for _, part := range []any{route.Task, route.Result} {
@@ -1189,15 +1132,14 @@ func routeRecord(route *authority.DelegationRoute) *record {
 		}
 		if data, err := json.Marshal(part); err == nil {
 			if err := json.Unmarshal(data, r); err != nil {
-				log.Debug().Str("delegation", route.ID).Err(err).Msg("Part of a background delegation's route could not be read")
+				log.Debug().Str("delegation", route.ID).Err(err).Msg("Could not decode background delegation route")
 			}
 		}
 	}
 	return r
 }
 
-// owingUnits returns the units of the profile that a record owed its report still reports on, whose rows stay in the ledger until that
-// report is settled, and false when the records could not be read
+// owingUnits returns unit IDs referenced by owed subagent records so cleanup retains them until delivered.
 func (a *Agent) owingUnits(profile string) (map[string]bool, bool) {
 	store, err := a.store()
 	if err != nil {
@@ -1205,7 +1147,7 @@ func (a *Agent) owingUnits(profile string) (map[string]bool, bool) {
 	}
 	rows, err := store.Subagents().AutoResumeCandidates(context.WithoutCancel(a.ctx), profile, true)
 	if err != nil {
-		log.Debug().Str("profile", profile).Err(err).Msg("The subagents owed a report could not be read")
+		log.Debug().Str("profile", profile).Err(err).Msg("Could not read pending subagents")
 		return nil, false
 	}
 	units := map[string]bool{}
@@ -1217,8 +1159,7 @@ func (a *Agent) owingUnits(profile string) (map[string]bool, bool) {
 	return units, true
 }
 
-// autoResumeLines returns the lines the message of a unit adds for a subagent that did not finish: the notice that the scheduler continues
-// it, or for one whose automatic resumes gave up the end of its transcript, or that it is not resumed on its own any more
+// autoResumeLines returns status lines appended to a unit message for incomplete subagents.
 func autoResumeLines(r *record, e *entry, tails map[int]string) []string {
 	i := slices.Index(r.Indexes, e.TaskIndex)
 	if i < 0 || i >= len(r.Subagents) || r.Subagents[i] == "" {
@@ -1228,7 +1169,7 @@ func autoResumeLines(r *record, e *entry, tails map[int]string) []string {
 		if tail := tails[e.TaskIndex]; tail != "" {
 			return []string{"Last transcript tail:\n" + tail}
 		}
-		return []string{"Not resumed automatically any more; continue it by hand or re-dispatch it."}
+		return []string{"No longer resumed automatically. Continue it by hand or re-dispatch it."}
 	}
 	if e.AutoResume == nil {
 		return nil
@@ -1236,8 +1177,7 @@ func autoResumeLines(r *record, e *entry, tails map[int]string) []string {
 	return []string{noticeLine(r.Subagents[i], e.AutoResume)}
 }
 
-// ownsRecord reports whether the session may control the subagent of the record: the session or a session of its compression chain is
-// among the record's owners
+// ownsRecord reports whether session or any session in its compression lineage owns doc.
 func ownsRecord(doc *jsonx.Object, session string, lineage func() []string) bool {
 	owners := worktrees.Texts(doc.Value(recordOwners))
 	if session != "" && slices.Contains(owners, session) {
@@ -1246,7 +1186,7 @@ func ownsRecord(doc *jsonx.Object, session string, lineage func() []string) bool
 	return slices.ContainsFunc(lineage(), func(held string) bool { return held != "" && slices.Contains(owners, held) })
 }
 
-// parentTip returns the newest session of the parent's conversation, the one a compression continued it in
+// parentTip returns the parent conversation tip session ID across compactions.
 func (a *Agent) parentTip(ctx context.Context, session string) string {
 	store, err := a.store()
 	if err != nil {
@@ -1258,7 +1198,7 @@ func (a *Agent) parentTip(ctx context.Context, session string) string {
 	return session
 }
 
-// profileFor returns the profile of the session: that of its run here, else the one the store keeps it under
+// profileFor returns the profile of session, falling back to the store or default config.
 func (a *Agent) profileFor(ctx context.Context, session string) string {
 	if r := a.here(session); r != nil {
 		return r.profileName()
@@ -1271,7 +1211,7 @@ func (a *Agent) profileFor(ctx context.Context, session string) string {
 	return a.config.Profile()
 }
 
-// attemptsOf returns the automatic attempts the record spent, zero for a count it can't read
+// attemptsOf returns the automatic resume attempt count from doc, or 0 if unreadable.
 func attemptsOf(doc *jsonx.Object) int {
 	n, err := (&authority.Subagent{Document: doc}).Attempts()
 	if err != nil {
@@ -1280,13 +1220,12 @@ func attemptsOf(doc *jsonx.Object) int {
 	return n
 }
 
-// lastStop returns what ended the record's last run: its failure reason, else its outcome
+// lastStop returns the last failure reason or outcome from doc.
 func lastStop(doc *jsonx.Object) string {
 	return cmp.Or(textOf(doc.Value(recordFailure)), textOf(doc.Value(recordOutcome)), "unknown")
 }
 
-// firstStopped returns when the record first stopped, which the deadline counts from: its first stop across its runs, else its last stop,
-// else now
+// firstStopped returns the first stop timestamp from doc, falling back to last stop or now.
 func firstStopped(doc *jsonx.Object, now time.Time) time.Time {
 	for _, key := range []string{recordFirstStop, recordStoppedAt} {
 		if value := doc.Value(key); jsonx.Truthy(value) {
@@ -1298,7 +1237,7 @@ func firstStopped(doc *jsonx.Object, now time.Time) time.Time {
 	return now
 }
 
-// endpointKey returns the provider and address of the record's route as one text, which a pass resumes once
+// endpointKey returns the serialized provider endpoint for per-pass staggering.
 func endpointKey(doc *jsonx.Object) string {
 	data, err := jsonx.Encode(doc.Value(recordEndpoint))
 	if err != nil {
@@ -1307,17 +1246,17 @@ func endpointKey(doc *jsonx.Object) string {
 	return string(data)
 }
 
-// secondsAt returns the time of the seconds since the epoch
+// secondsAt converts Unix seconds to a time.Time.
 func secondsAt(seconds float64) time.Time {
 	return time.Unix(0, int64(seconds*float64(time.Second)))
 }
 
-// clockOf returns the local time of day as HH:MM
+// clockOf formats t as local HH:MM.
 func clockOf(t time.Time) string {
 	return t.Local().Format("15:04")
 }
 
-// minutesOf returns a length in minutes, written as briefly as it reads exactly
+// minutesOf formats a duration in minutes.
 func minutesOf(d time.Duration) string {
 	return strconv.FormatFloat(d.Minutes(), 'g', 6, 64)
 }

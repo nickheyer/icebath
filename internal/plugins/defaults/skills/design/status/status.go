@@ -17,8 +17,7 @@ func Register(registry *status.Registry, p *packs.Packs) {
 	registry.Register(report{packs: p})
 }
 
-// The design packs among the extensions: which are on. Impeccable's engine and checks, Hallmark's lint and the runs of the checks since
-// icebath started in the full report
+// Sections reports design pack status, Impeccable engine/checks, Hallmark lint, and check tallies.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	var on []string
@@ -40,11 +39,11 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			resolver, found, _, err := r.packs.Engine(ctx, cfg, false)
 			switch {
 			case resolver == nil:
-				engine.Value, engine.Mark = "Can't be looked for", status.Bad
+				engine.Value, engine.Mark = "Resolution failed", status.Bad
 				engine.Notes = []string{strs.Full(err.Error())}
 			case err != nil:
-				engine.Value, engine.Mark = "Engine "+resolver.Pinned()+" not on this computer", status.Warn
-				engine.Notes = []string{"Its checks of what the agent writes wait for it. /design engine install downloads it."}
+				engine.Value, engine.Mark = "Engine "+resolver.Pinned()+" not installed", status.Warn
+				engine.Notes = []string{"Edit checks are skipped until installed. Run /design engine install to download it."}
 			default:
 				engine.Value = found.Program
 			}
@@ -54,17 +53,17 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			row.Rows = append(row.Rows, engine)
 		}
 		if packs.On(cfg, packs.Hallmark) {
-			lint := status.Row{Label: "Hallmark lint", Value: "Nowhere", Mark: status.Off}
+			lint := status.Row{Label: "Hallmark lint", Value: "Disabled", Mark: status.Off}
 			projects := cfg.GetStringSlice(designconfig.HallmarkLintProjects)
 			switch {
 			case cfg.GetBool(designconfig.HallmarkLint):
-				lint.Value, lint.Mark = "Every project", status.Good
+				lint.Value, lint.Mark = "All projects", status.Good
 			case len(projects) > 0:
 				lint.Value, lint.Mark = strs.And(projects), status.Good
 			}
 			if _, ok := r.packs.Node(); !ok && lint.Mark == status.Good {
 				lint.Mark = status.Warn
-				lint.Notes = []string{"Node, which the lint runs on, is not installed. /hallmark-install-hook installs it."}
+				lint.Notes = []string{"Node is not installed; /hallmark-install-hook installs it."}
 			}
 			row.Rows = append(row.Rows, lint)
 		}

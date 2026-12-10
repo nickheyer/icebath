@@ -22,9 +22,7 @@ func Register(registry *uninstall.Registry, codex *codexapptransport.Codex) {
 	registry.Register(left{codex: codex})
 }
 
-// Leftovers returns, for every profile, the Codex app servers running for its sessions, which are stopped before anything is removed, and
-// its sessions' Codex threads, which Codex stores in its own folder beside the user's own threads. The threads are removed with the
-// profile's data. Codex's own threads, settings and sign-in stay unchanged.
+// Leftovers reports running Codex app servers and icebath-owned Codex threads across profiles while leaving user-owned Codex threads and settings untouched.
 func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -37,8 +35,7 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 	return out
 }
 
-// of returns one profile's Codex app servers and session threads. All the profile's app servers are stopped together, the first time
-// any of their items is stopped.
+// of collects running Codex app servers and session-bound Codex threads for a single profile.
 func (l left) of(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	var stopping sync.Once
@@ -59,9 +56,9 @@ func (l left) of(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	}
 	switch {
 	case err != nil:
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("A profile's Codex session threads could not be listed for an uninstall")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Failed to list Codex session threads for uninstall")
 		out = append(out, uninstall.Leftover{Title: "Codex session threads", Where: l.codex.Folder(cfg), Part: uninstall.Data,
-			Profile: cfg.Profile(), Kept: "The session list could not be read."})
+			Profile: cfg.Profile(), Kept: "Could not read session list."})
 	case len(threads) > 0:
 		out = append(out, uninstall.Leftover{Title: "Codex session threads", Where: l.codex.Folder(cfg), Part: uninstall.Data,
 			Profile: cfg.Profile(), Remove: func(ctx context.Context) error {

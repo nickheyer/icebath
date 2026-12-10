@@ -11,19 +11,17 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The list of things to do the agent keeps is the plan a code editor shows beside the session, told again each time a call of the tool
-// gives the list back
+// registerAcp registers the ACP plan adapter for the todo tool.
 func registerAcp(registry *acp.Registry) {
 	registry.Register(plans{})
 }
 
 type plans struct{}
 
-// The list brings nothing a user sets on a session
+// Options returns nil because todo plans expose no session options.
 func (plans) Options(*config.Config, *sessionsv1.Session) []acp.Option { return nil }
 
-// The steps of the list a call of the tool gave back, in its order: a step that was given up is told as done and marked so, as a plan
-// has no step of that kind
+// Plan converts a todo_list tool result into ACP plan steps, marking cancelled items as done with a [cancelled] prefix.
 func (plans) Plan(result *sessionsv1.Message) ([]acp.Step, bool) {
 	if result.GetToolName() != todotools.Name || result.GetFailed() {
 		return nil, false

@@ -8,16 +8,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bytes of one element of the key and value cache, quantized to q8_0 and in f16
+// KV cache bytes per element for q8_0 and f16.
 const (
 	q8PerElem  = 34.0 / 32.0
 	f16PerElem = 2.0
 )
 
-// Bytes of state each recurrent layer keeps for one sequence, whatever the window
+// Recurrent state bytes per layer per sequence, independent of context size.
 const recurrentPerLayer = int64(4) << 20
 
-// How a layer attends: to the whole window, to a sliding part of it, or through a state of its own
+// LayerKind classifies how a layer stores context state.
 type LayerKind int
 
 const (
@@ -26,52 +26,47 @@ const (
 	Recurrent
 )
 
-// Layer is one layer of a model: how it attends and the f16 key and value bytes it keeps for each token. Other is the bytes for each token
-// the layer keeps as the other kind of attention, sliding for a full layer and full for a sliding one, for a model with a sliding window.
+// Layer describes a single model layer's attention type and f16 KV bytes per token.
+// Other stores the alternate attention size for hybrid models.
 type Layer struct {
 	Kind     LayerKind `json:"kind"`
 	PerToken int64     `json:"per_token"`
 	Other    int64     `json:"other,omitempty"`
 }
 
-// Profile is what the context policy needs to know of one model.
+// Profile stores the memory-sizing parameters extracted from a model's GGUF header.
 type Profile struct {
 	Name string `json:"name"`
-	// Weights, Embedding and Lazy are the bytes of its weights, of its token embedding table, and of those it reads on demand where the
-	// computer lets it.
+	// Weights, Embedding, and Lazy are byte sizes for loaded weights, token embeddings, and on-demand tensors.
 	Weights   int64 `json:"weights"`
 	Embedding int64 `json:"embedding,omitempty"`
 	Lazy      int64 `json:"lazy,omitempty"`
-	// Trained is the window it was trained for.
+	// Trained is the model's native training context length.
 	Trained int     `json:"trained,omitempty"`
 	Layers  []Layer `json:"layers,omitempty"`
-	// SlidingWindow is the tokens a sliding layer looks back over. SlidingUnstated reports that the file states a sliding window but not
-	// which layers keep it, so the layers count as full attention until a server's log shows the split.
+	// SlidingWindow is the lookback window in tokens. SlidingUnstated is true when the file specifies a window without indicating which layers use it.
 	SlidingWindow   int  `json:"sliding_window,omitempty"`
 	SlidingUnstated bool `json:"sliding_unstated,omitempty"`
-	// SlidingPeriod reports that the file gives the sliding layers as a period, laid out as llama.cpp lays out most architectures, which a
-	// server's log can correct.
+	// SlidingPeriod is true when sliding layers follow a periodic pattern that server logs may refine.
 	SlidingPeriod bool `json:"sliding_period,omitempty"`
 	MoE           bool `json:"moe,omitempty"`
-	// Decode is the share of its weights each token reads: all of them, or for a mixture of experts the experts it uses.
+	// Decode is the fraction of weights read per token (1.0 for dense models, active expert ratio for MoE).
 	Decode       float64 `json:"decode,omitempty"`
 	Architecture string  `json:"architecture,omitempty"`
 	Vocab        int64   `json:"vocab,omitempty"`
-	// Scale is the factor over the cache it keeps, raised for a model that drafts tokens of its own.
+	// Scale multiplies KV cache size (for example, >1 for self-drafting models).
 	Scale float64 `json:"scale,omitempty"`
-	// FFN has the bytes of the feed forward weights of each block.
+	// FFN maps block index to feed-forward weight bytes.
 	FFN map[int]int64 `json:"ffn,omitempty"`
-	// ComputeRate is the compute buffer bytes for each token of a microbatch and each token of the window, as loads of its architecture
-	// measured it. ComputeMeasured is false while no load measured it, and the estimate leaves the window's compute buffers out.
+	// ComputeRate is measured compute buffer bytes per microbatch token and context token. ComputeMeasured is false until a load records it.
 	ComputeRate     int64 `json:"compute_rate,omitempty"`
 	ComputeMeasured bool  `json:"compute_measured,omitempty"`
-	// ComputePerToken is the compute buffer bytes for each window token at the launch posture, and RecurrentState the recurrent state of
-	// one sequence.
+	// ComputePerToken is compute buffer bytes per context token at the launch posture. RecurrentState is the recurrent state size per sequence.
 	ComputePerToken int64 `json:"-"`
 	RecurrentState  int64 `json:"recurrent_state,omitempty"`
 }
 
-// attending returns the layers of the profile that attend, to the whole window or to a sliding part of it.
+// attending returns the count of non-recurrent attention layers.
 func (p Profile) attending() int {
 	n := 0
 	for _, l := range p.Layers {
@@ -82,8 +77,7 @@ func (p Profile) attending() int {
 	return n
 }
 
-// slid returns the profile with its first attending layers sliding, as many as the count, and the rest full attention. A layer without
-// a sliding size stays full.
+// slid returns a copy of p with the first count attending layers set to sliding attention and the rest full.
 func (p Profile) slid(count int) Profile {
 	layers := make([]Layer, len(p.Layers))
 	seen := 0
@@ -106,7 +100,7 @@ func (p Profile) slid(count int) Profile {
 	return p
 }
 
-// sliding returns the count of the profile's sliding layers.
+// sliding returns the count of sliding attention layers.
 func (p Profile) sliding() int {
 	n := 0
 	for _, l := range p.Layers {
@@ -117,21 +111,21 @@ func (p Profile) sliding() int {
 	return n
 }
 
-// What one computer has to hold models in
+// Budget describes available GPU and system memory for model sizing.
 type Budget struct {
-	// Bytes of the graphics' memory a model may plan with, all of the device, and of the computer's memory besides
+	// Usable GPU memory, total GPU memory, and available system RAM in bytes.
 	Usable, Device, RAM int64
-	// The graphics work in the computer's memory, which Usable already is
+	// Shared is true when the GPU shares system RAM.
 	Shared bool
-	// Graphics processor it plans for, empty for none
+	// Primary GPU description, or empty for CPU-only.
 	GPU string
-	// Lazy reports that the engine in use reads the lazy tensor on demand rather than loading it.
+	// Lazy is true when the active engine supports on-demand tensor loading.
 	Lazy bool
-	// Bytes Windows lets the server commit now, nil off Windows' shared memory
+	// Remaining Windows commit charge in bytes, or nil on other platforms.
 	Commit *int64
 }
 
-// Profile of a model as the computer loads it: what it reads on demand counted as weights where the engine loads them up front
+// Loaded adjusts p for systems where the engine loads lazy tensors upfront instead of on demand.
 func Loaded(p Profile, b Budget) Profile {
 	if p.Lazy != 0 && !b.Lazy {
 		p.Weights += p.Lazy
@@ -140,9 +134,7 @@ func Loaded(p Profile, b Budget) Profile {
 	return p
 }
 
-// ProfileOf returns the profile of a model from its header: its layers by the sliding window pattern or period the file gives, otherwise
-// all of them full attention, marked as unstated when the file gives a sliding window, so what a server's log shows of the architecture can
-// set them.
+// ProfileOf builds a memory-sizing Profile from a GGUF header.
 func ProfileOf(h *gguf.Header) Profile {
 	heads := h.KVHeads()
 	dk, dv := h.KeyLength(), h.ValueLength()
@@ -192,8 +184,7 @@ func ProfileOf(h *gguf.Header) Profile {
 		Architecture: h.Architecture(), Vocab: h.Vocab(), Scale: 1.0, FFN: ffn, RecurrentState: h.RecurrentStateBytes()}
 }
 
-// expandPeriod returns the sliding flags of each layer from a period with one full attention layer in each, last in the period as
-// llama.cpp lays them out unless a server's log shows another split.
+// expandPeriod builds a per-layer sliding-attention mask with one full attention layer at the end of each period.
 func expandPeriod(period, layers int64) []int64 {
 	out := make([]int64, max(0, layers))
 	for i := range out {
@@ -204,8 +195,7 @@ func expandPeriod(period, layers int64) []int64 {
 	return out
 }
 
-// Scaled returns the profile of another build of the same network: its weights, embedding table, lazy tensor and feed forward bytes in
-// proportion to the build's size.
+// Scaled scales weight, embedding, lazy, and FFN byte counts proportionally to a different quantization size.
 func (p Profile) Scaled(size, from int64) Profile {
 	if from <= 0 || size <= 0 || size == from {
 		return p
@@ -221,7 +211,7 @@ func (p Profile) Scaled(size, from int64) Profile {
 	return p
 }
 
-// Factor of the cache's bytes over f16: q8_0 with flash attention, f16 without
+// KVFactor returns the KV cache byte ratio relative to f16 (q8_0 with flash attention, f16 otherwise).
 func KVFactor(flash bool) float64 {
 	if flash {
 		return q8PerElem / f16PerElem
@@ -229,7 +219,7 @@ func KVFactor(flash bool) float64 {
 	return 1.0
 }
 
-// Bytes that grow with the window: the cache of full and sliding layers, the state of recurrent ones, and the window's compute buffers
+// ContextBytes returns KV cache, recurrent state, and compute buffer bytes for the given context window.
 func ContextBytes(p Profile, window int, flash bool) int64 {
 	factor, total := KVFactor(flash), 0.0
 	for _, l := range p.Layers {
@@ -245,18 +235,18 @@ func ContextBytes(p Profile, window int, flash bool) int64 {
 	return int64(total*p.Scale) + p.ComputePerToken*int64(window)
 }
 
-// The only true refusal: the model at the floor window holds more than the graphics' memory and the computer's together
+// Refusal reports that a model cannot fit in total GPU and system memory even at the minimum context window.
 type Refusal struct {
 	Needed, Available int64
 	Message           string
 }
 
-// Bytes the model holds at the window: its weights, what the window holds and the runtime's own
+// Footprint returns total bytes required by the model at window, including weights, context, and runtime overhead.
 func Footprint(p Profile, window int, flash bool, overhead int64) int64 {
 	return p.Weights + ContextBytes(p, window, flash) + max(0, overhead)
 }
 
-// Refusal when the model at the floor window holds more than the computer has, nil when it fits
+// Physics checks whether p fits in total GPU and system memory at floor; returns nil if it fits.
 func Physics(p Profile, b Budget, floor int, flash bool, overhead int64) *Refusal {
 	window := floor
 	if p.Trained != 0 {
@@ -267,11 +257,11 @@ func Physics(p Profile, b Budget, floor int, flash bool, overhead int64) *Refusa
 	if needed <= available {
 		return nil
 	}
-	return &Refusal{Needed: needed, Available: available, Message: fmt.Sprintf("%s needs about %s at a window of %dK, and this computer has "+
-		"about %s for models. A smaller model, or a smaller build of this one, fits.", p.Name, Size(needed), window/1024, Size(available))}
+	return &Refusal{Needed: needed, Available: available, Message: fmt.Sprintf("%s requires about %s at a %dK context window, and about %s is "+
+		"available. Try a smaller model or quantization.", p.Name, Size(needed), window/1024, Size(available))}
 }
 
-// Bytes as a user reads them, in the largest unit that fits as every screen of icebath says them
+// Size formats byte counts into human-readable units.
 func Size(n int64) string {
 	return strs.Size(float64(max(n, 0)))
 }

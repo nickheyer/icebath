@@ -23,30 +23,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of one image a prompt names by its address
+// Maximum byte size for a prompt-referenced image URL.
 const imageLimit = 20 << 20
 
-// One row of the dataset with its place in it
+// entry pairs a dataset row JSON object with its zero-based line index.
 type entry struct {
 	index int
 	row   *jsonx.Object
 }
 
-// Rows of the dataset: each line that is an object with a prompt, in order. A blank line skipped, and a line that is not one skipped with a
-// warning
+// loadDataset parses a JSONL dataset file, returning rows with prompts and warning on malformed or promptless lines.
 func loadDataset(path string, warn func(text string)) ([]entry, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("There is no dataset file %s.", path)
+		return nil, fmt.Errorf("Dataset file %s not found.", path)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("The dataset file %s could not be read: %v.", path, err)
+		return nil, fmt.Errorf("Could not read dataset file %s: %v.", path, err)
 	}
 	if !utf8.Valid(data) {
-		return nil, fmt.Errorf("The dataset file %s is not UTF-8 text. Save it as UTF-8 and start the batch again.", path)
+		return nil, fmt.Errorf("Dataset file %s is not valid UTF-8. Save it as UTF-8 and restart the batch.", path)
 	}
 	var out []entry
-	// A byte order mark some editors put at the start of a file is no part of the first row
+	// Strip UTF-8 BOM if present.
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	for n, line := range splitLines(string(data)) {
 		line = strings.TrimSpace(line)
@@ -55,7 +54,7 @@ func loadDataset(path string, warn func(text string)) ([]entry, error) {
 		}
 		decoded, err := jsonx.Decode([]byte(line))
 		if err != nil {
-			warn(fmt.Sprintf("Dataset line %d is not valid JSON, so it is skipped: %v.", n+1, err))
+			warn(fmt.Sprintf("Skipping dataset line %d (invalid JSON): %v.", n+1, err))
 			continue
 		}
 		row, ok := decoded.(*jsonx.Object)
@@ -63,18 +62,18 @@ func loadDataset(path string, warn func(text string)) ([]entry, error) {
 			_, ok = row.Get("prompt")
 		}
 		if !ok {
-			warn(fmt.Sprintf("Line %d of the dataset has no prompt, so it is skipped.", n+1))
+			warn(fmt.Sprintf("Skipping dataset line %d (missing prompt).", n+1))
 			continue
 		}
 		out = append(out, entry{index: len(out), row: row})
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("No line of the dataset file %s is an object with a prompt, so there is nothing to run.", path)
+		return nil, fmt.Errorf("Dataset file %s contains no prompt objects to run.", path)
 	}
 	return out, nil
 }
 
-// Text of a value as a batch matches prompts by: as Python's str writes it, trimmed, empty for one that holds nothing
+// stripped formats a JSON value as trimmed text for prompt matching, returning empty for falsy values.
 func stripped(value any) string {
 	if !jsonx.Truthy(value) {
 		return ""
@@ -82,8 +81,7 @@ func stripped(value any) string {
 	return strings.TrimSpace(jsonx.Text(value))
 }
 
-// Prompt a row of the dataset or of a batch file holds, trimmed: its prompt, otherwise the first message of the user among its
-// conversations or messages. Empty for none
+// promptText extracts trimmed prompt text from prompt or the first user turn in conversations/messages.
 func promptText(object *jsonx.Object) string {
 	if text := stripped(object.Value("prompt")); text != "" {
 		return text
@@ -114,7 +112,7 @@ func promptText(object *jsonx.Object) string {
 	return ""
 }
 
-// Whether a batch file holds the row of the dataset already: its prompt as written, or as the trajectory masks it
+// done reports whether this row's prompt (raw or file-masked) is already in completed.
 func (e entry) done(completed map[string]bool) bool {
 	if text := promptText(e.row); text != "" && completed[text] {
 		return true
@@ -123,8 +121,7 @@ func (e entry) done(completed map[string]bool) bool {
 	return completed[stripped(export.Mask(prompt, export.FileMask))]
 }
 
-// Prompt of the row as the agent is sent it: its text, and the images of a prompt of parts, read from data addresses or fetched. An error a
-// person reads for a prompt that is neither text nor parts
+// prompt resolves the row's text and any inline or fetched images, returning an error if prompt is neither a string nor a list of parts.
 func (e entry) prompt(ctx context.Context, cfg *config.Config) (string, []*sessionsv1.Media, error) {
 	switch prompt := e.row.Value("prompt").(type) {
 	case string:
@@ -161,10 +158,10 @@ func (e entry) prompt(ctx context.Context, cfg *config.Config) (string, []*sessi
 		}
 		return strings.TrimSpace(text), media, nil
 	}
-	return "", nil, fmt.Errorf("The row's prompt is %s, but it must be text or a list of parts.", kindOf(e.row.Value("prompt")))
+	return "", nil, fmt.Errorf("Row prompt is %s, but it must be a string or a list of parts.", kindOf(e.row.Value("prompt")))
 }
 
-// Words of what kind of JSON value a value is
+// kindOf returns a readable label for a JSON value's type.
 func kindOf(value any) string {
 	switch value.(type) {
 	case nil:
@@ -181,8 +178,7 @@ func kindOf(value any) string {
 	return "a number"
 }
 
-// Image a part of a prompt names: a data address, an address of the web fetched through the profile's guard of the web, or base64 data
-// with its type. nil for a part that names none
+// picture resolves a prompt image part from a data URL, HTTP(S) URL, or base64 payload, returning nil when no source is set.
 func picture(ctx context.Context, cfg *config.Config, part *jsonx.Object) (*sessionsv1.Media, error) {
 	address := ""
 	for _, key := range []string{"image_url", "url", "image"} {
@@ -206,7 +202,7 @@ func picture(ctx context.Context, cfg *config.Config, part *jsonx.Object) (*sess
 		} else if data != "" {
 			decoded, err := base64.StdEncoding.DecodeString(data)
 			if err != nil {
-				return nil, errors.New("An image in the prompt is not base64 data.")
+				return nil, errors.New("Prompt image is not valid base64 data.")
 			}
 			return &sessionsv1.Media{MimeType: mime, Data: decoded}, nil
 		}
@@ -218,39 +214,39 @@ func picture(ctx context.Context, cfg *config.Config, part *jsonx.Object) (*sess
 		head, body, ok := strings.Cut(strings.TrimPrefix(address, "data:"), ",")
 		mime, encoding, _ := strings.Cut(head, ";")
 		if !ok || encoding != "base64" {
-			return nil, errors.New("An image of the prompt is a data address that is not base64.")
+			return nil, errors.New("Prompt image data URL is not base64-encoded.")
 		}
 		decoded, err := base64.StdEncoding.DecodeString(body)
 		if err != nil {
-			return nil, errors.New("An image of the prompt is a data address that does not decode.")
+			return nil, errors.New("Prompt image data URL could not be decoded.")
 		}
 		return &sessionsv1.Media{MimeType: mime, Data: decoded}, nil
 	case strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://"):
 		return fetch(ctx, cfg, address)
 	}
-	return nil, fmt.Errorf("The prompt's image %s is not a data address or a web address.", address)
+	return nil, fmt.Errorf("Prompt image %s is neither a data URL nor an HTTP(S) URL.", address)
 }
 
-// Image at an address of the web, through the profile's guard of the web and its proxy
+// fetch downloads an image URL through the profile's web proxy and security filter.
 func fetch(ctx context.Context, cfg *config.Config, address string) (*sessionsv1.Media, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, fmt.Errorf("The image address %s is unreadable: %v.", address, err)
+		return nil, fmt.Errorf("Invalid image URL %s: %v.", address, err)
 	}
 	response, err := web.Client(cfg, 0, true).Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("The image %s could not be fetched: %v.", address, err)
+		return nil, fmt.Errorf("Could not fetch image %s: %v.", address, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
-		return nil, fmt.Errorf("The image %s could not be fetched: the server answered %s.", address, response.Status)
+		return nil, fmt.Errorf("Could not fetch image %s: HTTP %s.", address, response.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, imageLimit+1))
 	if err != nil {
-		return nil, fmt.Errorf("The image %s could not be fetched: %v.", address, err)
+		return nil, fmt.Errorf("Could not read image %s: %v.", address, err)
 	}
 	if len(data) > imageLimit {
-		return nil, fmt.Errorf("The image %s is larger than %s.", address, strs.Size(imageLimit))
+		return nil, fmt.Errorf("Image %s exceeds the %s size limit.", address, strs.Size(imageLimit))
 	}
 	mime := response.Header.Get("Content-Type")
 	if mime == "" || !strings.HasPrefix(mime, "image/") {
@@ -259,13 +255,13 @@ func fetch(ctx context.Context, cfg *config.Config, address string) (*sessionsv1
 	return &sessionsv1.Media{MimeType: mime, Data: data}, nil
 }
 
-// Text value of a field of the row, trimmed, empty when it has none
+// text returns a trimmed string field from the row, or empty if absent.
 func (e entry) text(key string) string {
 	text, _ := e.row.Value(key).(string)
 	return strings.TrimSpace(text)
 }
 
-// Image the row's sandbox starts from, empty for none
+// image returns the sandbox container image for the row, or empty if unspecified.
 func (e entry) image() string {
 	if image := e.text("image"); image != "" {
 		return image
@@ -273,7 +269,7 @@ func (e entry) image() string {
 	return e.text("docker_image")
 }
 
-// Folder the row works in, a relative one below the folder of the dataset. Empty for none
+// folder returns the row's working directory resolved relative to the dataset folder, or empty if unset.
 func (e entry) folder(dataset string) string {
 	dir := e.text("cwd")
 	if dir == "" {
@@ -285,7 +281,7 @@ func (e entry) folder(dataset string) string {
 	return filepath.Clean(dir)
 }
 
-// Toolsets the row names for itself, a list or a comma list. nil when it names none, an empty list when it names none in a list
+// toolsets parses row-level toolset overrides from an array or comma-separated string, returning nil if unspecified.
 func (e entry) toolsets() []string {
 	var names []any
 	switch value := e.row.Value("toolsets").(type) {

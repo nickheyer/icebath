@@ -11,9 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The unbound sessions of a person on a chat app are theirs in the profile on that app, its surface deciding over the source that made
-// it, without those a topic binding or a route of the app names and without those a summary ended, the newest activity first, at most
-// the limit, each with its first prompt as the preview
+// Unbound returns user sessions for source in profile excluding topic-bound, routed, and compression-ended sessions, sorted by recency.
 func TestUnboundListsTheSessionsATopicCanTakeUp(t *testing.T) {
 	t.Parallel()
 	st, topics := topicStore(t)
@@ -21,7 +19,7 @@ func TestUnboundListsTheSessionsATopicCanTakeUp(t *testing.T) {
 	made := func(id, profile, source, surface, user string, active float64) {
 		t.Helper()
 		if _, err := st.Create(ctx, &sessionsv1.Session{Id: id, Profile: profile, Source: source, Surface: surface,
-			Peer: &sessionsv1.Peer{UserId: user}}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first words of " + id}); err != nil {
+			Peer: &sessionsv1.Peer{UserId: user}}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first line of " + id}); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.write(ctx, func(tx *sql.Tx) error {
@@ -50,11 +48,11 @@ func TestUnboundListsTheSessionsATopicCanTakeUp(t *testing.T) {
 	if err := st.SetRoute(ctx, "telegram", "agent:main:telegram:dm:u", `{"session_id":"routed"}`); err != nil {
 		t.Fatal(err)
 	}
-	// A route of another scope names no chat the app talks in
+	// Routes in other scopes do not exclude the session from this platform's unbound list.
 	if err := st.SetRoute(ctx, "telegram/voice", "agent:main:telegram:u", `{"session_id":"newer"}`); err != nil {
 		t.Fatal(err)
 	}
-	// Only a compression ends a session for compression, so the fixture stores that end as Continue writes it
+	// Mark summed as ended by compression using Continue's end_reason format.
 	fencedExec(t, st, `UPDATE sessions SET ended_at = started_at, end_reason = ? WHERE id = 'summed'`, sessions.EndCompression)
 	listed, err := st.Unbound(ctx, "default", "telegram", "u", 10)
 	if err != nil {
@@ -63,24 +61,24 @@ func TestUnboundListsTheSessionsATopicCanTakeUp(t *testing.T) {
 	var ids []string
 	for _, session := range listed {
 		ids = append(ids, session.GetId())
-		if session.GetPreview() != "first words of "+session.GetId() {
-			t.Fatalf("%s previews %q", session.GetId(), session.GetPreview())
+		if session.GetPreview() != "first line of "+session.GetId() {
+			t.Fatalf("%s preview = %q", session.GetId(), session.GetPreview())
 		}
 	}
 	if !slices.Equal(ids, []string{"newer", "resumed", "older"}) {
-		t.Fatalf("the unbound sessions are %v", ids)
+		t.Fatalf("unbound sessions = %v, want [newer resumed older]", ids)
 	}
 	if listed, err := st.Unbound(ctx, "default", "telegram", "u", 1); err != nil || len(listed) != 1 || listed[0].GetId() != "newer" {
-		t.Fatalf("a limit of one lists %v, %v", listed, err)
+		t.Fatalf("limit=1 returned %v, %v", listed, err)
 	}
 	if listed, err := st.Unbound(ctx, "default", "telegram", "u", 0); err != nil || len(listed) != 0 {
-		t.Fatalf("a limit of none lists %v, %v", listed, err)
+		t.Fatalf("limit=0 returned %v, %v", listed, err)
 	}
-	// A negative limit lists every unbound session, as upstream's LIMIT reads it
+	// Negative limit returns all unbound sessions.
 	if listed, err := st.Unbound(ctx, "default", "telegram", "u", -1); err != nil || len(listed) != 3 || listed[2].GetId() != "older" {
-		t.Fatalf("a negative limit lists %v, %v", listed, err)
+		t.Fatalf("limit=-1 returned %v, %v", listed, err)
 	}
-	// The binding goes with its session, and a session the route no longer names is free again
+	// Releasing the route and topic binding makes those sessions eligible again.
 	if err := st.SetRoute(ctx, "telegram", "agent:main:telegram:dm:u", `{"session_id":"elsewhere"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -89,16 +87,16 @@ func TestUnboundListsTheSessionsATopicCanTakeUp(t *testing.T) {
 	}
 	listed, _ = st.Unbound(ctx, "default", "telegram", "u", 2)
 	if len(listed) != 2 || listed[0].GetId() != "routed" || listed[1].GetId() != "bound" {
-		t.Fatalf("after the route and the binding let go: %v", listed)
+		t.Fatalf("unbound after release = %v", listed)
 	}
-	// An app with no topic tables binds nothing, and its own routes still count
+	// Platforms without topic tables still filter by their own routes.
 	made("chat", "default", "discord", "", "u", 4_000_000)
 	if listed, err := st.Unbound(ctx, "default", "discord", "u", 10); err != nil || len(listed) != 1 || listed[0].GetId() != "chat" {
-		t.Fatalf("an app with no topic tables lists %v, %v", listed, err)
+		t.Fatalf("platform without topic tables returned %v, %v", listed, err)
 	}
 }
 
-// recencySteps returns the steps of the plan SQLite makes for the query
+// recencySteps returns EXPLAIN QUERY PLAN detail lines for query.
 func recencySteps(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
@@ -121,9 +119,7 @@ func recencySteps(t *testing.T, db *sql.DB, query string, args ...any) []string 
 	return steps
 }
 
-// The recency that the unbound list sorts by and that the orphan reads window by takes the newest message time of a session from the
-// index of its messages by time, also with statistics ANALYZE gathered while that index had no row in them, so no read visits every
-// message of every session it lists (upstream test_session_listings_search_messages_only_through_the_timestamp_index)
+// Recency subqueries always resolve latest message timestamps via idx_messages_session_time, even when sqlite_stat1 lacks index stats.
 func TestRecencyReadsTheTimeIndexOfMessages(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -149,11 +145,11 @@ func TestRecencyReadsTheTimeIndexOfMessages(t *testing.T) {
 			}
 			recency++
 			if !strings.HasPrefix(step, "SEARCH act_m ") || !strings.Contains(step, "INDEX idx_messages_session_time (") {
-				t.Fatalf("the newest message time is read by %q in %v", step, steps)
+				t.Fatalf("latest message scan used %q in %v", step, steps)
 			}
 		}
 		if recency == 0 {
-			t.Fatalf("no step reads the newest message time: %v", steps)
+			t.Fatalf("missing act_m scan in %v", steps)
 		}
 	}
 }

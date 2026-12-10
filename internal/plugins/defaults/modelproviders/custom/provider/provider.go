@@ -16,7 +16,7 @@ func Register(registry *provider.Registry) {
 	registry.Register(specs{})
 }
 
-// A server you run or rent that speaks one of the APIs icebath speaks, at the base URL you give, with an optional API key
+// Specs returns the provider specification for user-configured custom endpoints.
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:        customconfig.Name,
@@ -29,10 +29,10 @@ func (specs) Specs() []provider.Spec {
 		Settings: []config.Setting{
 			{Key: customconfig.KeyEnv, Title: "Key variable", About: "Environment variable with the API key.",
 				Help: "Used when the account has no saved API key.", Default: "", Advanced: true},
-			{Key: providerconfig.CatalogProvider, Title: "Model details from", About: "Source of these models' limits and prices.",
-				Help: "A provider type, or a provider name in the models.dev registry.", Default: "", Advanced: true},
-			{Key: customconfig.OllamaNumCtx, Title: "Ollama context size", About: "Context size requested from an Ollama server on every request.",
-				Help: "Leave empty for the server's default.", Default: 0, Empty: true, Least: config.Num(1), Counts: "tokens", Advanced: true},
+			{Key: providerconfig.CatalogProvider, Title: "Model details from", About: "Source for model limits and pricing.",
+				Help: "A provider type or provider name in the models.dev registry.", Default: "", Advanced: true},
+			{Key: customconfig.OllamaNumCtx, Title: "Ollama context size", About: "Context size sent to an Ollama server on each request.",
+				Help: "Leave blank to use the server's default.", Default: 0, Empty: true, Least: config.Num(1), Counts: "tokens", Advanced: true},
 		},
 		Bound: []string{customconfig.KeyEnv},
 		Billing: []provider.Billing{

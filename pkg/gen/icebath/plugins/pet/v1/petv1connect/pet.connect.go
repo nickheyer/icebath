@@ -220,48 +220,47 @@ var (
 
 // PetServiceClient is a client for the icebath.plugins.pet.v1.PetService service.
 type PetServiceClient interface {
-	// The installed pets, the one the profile shows and whether it shows it
+	// Lists installed pets, the active profile pet, and visibility state.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Pets of the index the profile names, each marked when it is installed
+	// Lists pets from the configured index, marking already-installed entries.
 	Index(context.Context, *v1.IndexRequest) (*v1.IndexResponse, error)
-	// Installs a pet: one of the index by its name, one at an address, or one of a file the terminal hands over
+	// Installs a pet from an index entry name, a URL, or uploaded file bytes.
 	Install(context.Context, *v1.InstallRequest) (*v1.PetResponse, error)
-	// Shows the pet in the profile, installing it from the index first when no pet of the name is installed
+	// Selects a pet for the profile, installing it from the index first if not already installed.
 	Choose(context.Context, *v1.NameRequest) (*v1.PetResponse, error)
-	// Shows the pet the profile chose, or puts it away
+	// Shows or hides the profile's selected pet.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Removes an installed pet, the profile showing none of it any more
+	// Uninstalls a pet and clears it from the profile if active.
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Gives an installed pet another title, and the name of that title when no other pet has it
+	// Updates an installed pet's display title and renames its directory if the slug is unused.
 	Rename(context.Context, *v1.RenameRequest) (*v1.PetResponse, error)
-	// An installed pet as a zip of its folder
+	// Exports an installed pet directory as a zip archive.
 	Export(context.Context, *v1.NameRequest) (*v1.ExportResponse, error)
-	// The sheet a pet is drawn from, its bytes left out when the terminal holds that revision already
+	// Returns a pet's sprite sheet bytes unless the client already caches the current revision.
 	Sheet(context.Context, *v1.SheetRequest) (*v1.SheetResponse, error)
-	// How a terminal draws the pet, which the doctor and the report of the installation say
+	// Reports client pet rendering mode and terminal capabilities for diagnostics.
 	Drawn(context.Context, *v1.DrawnRequest) (*v1.DrawnResponse, error)
-	// Downloads again the pets that were downloaded once and whose files are gone, such as after a restore
+	// Re-downloads previously installed remote pets with missing local files (such as after a restore).
 	Refetch(context.Context, *v1.RefetchRequest) (*v1.RefetchResponse, error)
-	// What a hatch costs with the profile's settings: the service and model it draws with, the price of a picture, how many it draws, or
-	// why it can't draw
+	// Estimates image generation cost and counts for hatching a pet with current profile settings.
 	Quote(context.Context, *v1.QuoteRequest) (*v1.QuoteResponse, error)
-	// Starts a hatch of a pet the words describe, its first looks drawn on the server
+	// Starts hatching a new pet from a text concept, generating initial candidate looks on the server.
 	Hatch(context.Context, *v1.HatchRequest) (*v1.HatchResponse, error)
-	// The hatches of the profile, newest first
+	// Lists profile hatches ordered newest first.
 	Hatches(context.Context, *v1.HatchesRequest) (*v1.HatchesResponse, error)
-	// A hatch as it stands, then again every time it changes, until it ended
+	// Streams the current hatch state and subsequent updates until completion.
 	Follow(context.Context, *v1.HatchIdRequest) (PetServiceFollowClientStream, error)
-	// A first look of a hatch as PNG, or the sheet of the pet it made as WebP
+	// Returns a candidate look image as PNG or the final sprite sheet as WebP.
 	Look(context.Context, *v1.LookRequest) (*v1.LookResponse, error)
-	// Draws the moves of the look picked
+	// Selects a candidate look and generates the full animation sprite sheet.
 	Pick(context.Context, *v1.PickRequest) (*v1.HatchResponse, error)
-	// Draws one more first look to pick from
+	// Generates an additional candidate look for an active hatch.
 	Another(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Keeps the pet a hatch made among the user's own, and shows it when asked
+	// Saves a completed hatch as an installed user pet and optionally selects it.
 	Keep(context.Context, *v1.KeepRequest) (*v1.KeepResponse, error)
-	// Lets go of the pet a hatch made, or stops a hatch being drawn
+	// Discards a hatched pet or cancels an in-progress hatch.
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Goes on with a hatch that stopped or failed, from what it saved
+	// Resumes a stopped or failed hatch from saved intermediate state.
 	Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
 }
 
@@ -293,48 +292,47 @@ func (s PetServiceFollowClientStream) Close() error {
 
 // PetServiceHandler is an implementation of the icebath.plugins.pet.v1.PetService service.
 type PetServiceHandler interface {
-	// The installed pets, the one the profile shows and whether it shows it
+	// Lists installed pets, the active profile pet, and visibility state.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Pets of the index the profile names, each marked when it is installed
+	// Lists pets from the configured index, marking already-installed entries.
 	Index(context.Context, *v1.IndexRequest) (*v1.IndexResponse, error)
-	// Installs a pet: one of the index by its name, one at an address, or one of a file the terminal hands over
+	// Installs a pet from an index entry name, a URL, or uploaded file bytes.
 	Install(context.Context, *v1.InstallRequest) (*v1.PetResponse, error)
-	// Shows the pet in the profile, installing it from the index first when no pet of the name is installed
+	// Selects a pet for the profile, installing it from the index first if not already installed.
 	Choose(context.Context, *v1.NameRequest) (*v1.PetResponse, error)
-	// Shows the pet the profile chose, or puts it away
+	// Shows or hides the profile's selected pet.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Removes an installed pet, the profile showing none of it any more
+	// Uninstalls a pet and clears it from the profile if active.
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Gives an installed pet another title, and the name of that title when no other pet has it
+	// Updates an installed pet's display title and renames its directory if the slug is unused.
 	Rename(context.Context, *v1.RenameRequest) (*v1.PetResponse, error)
-	// An installed pet as a zip of its folder
+	// Exports an installed pet directory as a zip archive.
 	Export(context.Context, *v1.NameRequest) (*v1.ExportResponse, error)
-	// The sheet a pet is drawn from, its bytes left out when the terminal holds that revision already
+	// Returns a pet's sprite sheet bytes unless the client already caches the current revision.
 	Sheet(context.Context, *v1.SheetRequest) (*v1.SheetResponse, error)
-	// How a terminal draws the pet, which the doctor and the report of the installation say
+	// Reports client pet rendering mode and terminal capabilities for diagnostics.
 	Drawn(context.Context, *v1.DrawnRequest) (*v1.DrawnResponse, error)
-	// Downloads again the pets that were downloaded once and whose files are gone, such as after a restore
+	// Re-downloads previously installed remote pets with missing local files (such as after a restore).
 	Refetch(context.Context, *v1.RefetchRequest) (*v1.RefetchResponse, error)
-	// What a hatch costs with the profile's settings: the service and model it draws with, the price of a picture, how many it draws, or
-	// why it can't draw
+	// Estimates image generation cost and counts for hatching a pet with current profile settings.
 	Quote(context.Context, *v1.QuoteRequest) (*v1.QuoteResponse, error)
-	// Starts a hatch of a pet the words describe, its first looks drawn on the server
+	// Starts hatching a new pet from a text concept, generating initial candidate looks on the server.
 	Hatch(context.Context, *v1.HatchRequest) (*v1.HatchResponse, error)
-	// The hatches of the profile, newest first
+	// Lists profile hatches ordered newest first.
 	Hatches(context.Context, *v1.HatchesRequest) (*v1.HatchesResponse, error)
-	// A hatch as it stands, then again every time it changes, until it ended
+	// Streams the current hatch state and subsequent updates until completion.
 	Follow(context.Context, *v1.HatchIdRequest, PetServiceFollowServerStream) error
-	// A first look of a hatch as PNG, or the sheet of the pet it made as WebP
+	// Returns a candidate look image as PNG or the final sprite sheet as WebP.
 	Look(context.Context, *v1.LookRequest) (*v1.LookResponse, error)
-	// Draws the moves of the look picked
+	// Selects a candidate look and generates the full animation sprite sheet.
 	Pick(context.Context, *v1.PickRequest) (*v1.HatchResponse, error)
-	// Draws one more first look to pick from
+	// Generates an additional candidate look for an active hatch.
 	Another(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Keeps the pet a hatch made among the user's own, and shows it when asked
+	// Saves a completed hatch as an installed user pet and optionally selects it.
 	Keep(context.Context, *v1.KeepRequest) (*v1.KeepResponse, error)
-	// Lets go of the pet a hatch made, or stops a hatch being drawn
+	// Discards a hatched pet or cancels an in-progress hatch.
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Goes on with a hatch that stopped or failed, from what it saved
+	// Resumes a stopped or failed hatch from saved intermediate state.
 	Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
 }
 

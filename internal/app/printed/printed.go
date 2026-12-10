@@ -1,5 +1,4 @@
-// Package printed draws markdown for commands in the app's style. A command that prints a reply on a terminal draws it here when the
-// terminal app is the frontend, in the style that the profile's app settings pick.
+// Package printed renders CLI markdown output using the active profile's configured app style.
 package printed
 
 import (
@@ -21,24 +20,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Where a drawing finds styles beyond the built-in styles, in the order the app looks: the profile's styles first, so a profile style wins
-// over an extension style with the same name
+// Style lookup sources ordered by precedence (profile overrides extensions).
 const (
 	profileSource    = "profile"
 	extensionsSource = "extensions"
 )
 
-// Markdown draws markdown in the style that a profile's app settings pick. Its renderer caches the drawing for each style and width.
+// Markdown renders markdown styled by profile settings, caching renderers by style and width.
 type Markdown struct {
 	drawn *render.Markdown
 }
 
-// New returns a drawing of markdown in the app's style, for the command line host to give its commands
+// New creates a Markdown renderer.
 func New() *Markdown {
 	return &Markdown{drawn: render.NewMarkdown()}
 }
 
-// Styled reads the style the profile uses and returns a drawing in it, at the width given for each markdown text
+// Styled resolves the profile's theme and returns a width-bounded markdown render function.
 func (m *Markdown) Styled(ctx context.Context, conn *connect.Client, profile string) func(markdown string, width int) string {
 	style := styleOf(ctx, conn, profile)
 	return func(markdown string, width int) string {
@@ -46,14 +44,12 @@ func (m *Markdown) Styled(ctx context.Context, conn *connect.Client, profile str
 	}
 }
 
-// styleOf returns the style to draw in. Style in the profile's app settings picks it, and Light style picks it in its place when Color mode
-// is light. The name is looked up among the built-in styles first, then the profile's styles, then the styles that its extensions bring.
-// When no style has the name, the drawing uses the default style.
+// styleOf resolves the active theme from app settings, checking built-in, profile, and extension styles.
 func styleOf(ctx context.Context, conn *connect.Client, profile string) theme.Theme {
 	settings := configv1connect.NewConfigServiceClient(conn)
-	name := wordsOf(ctx, settings, appconfig.Style, profile, stylefile.DefaultName)
-	if wordsOf(ctx, settings, appconfig.Mode, profile, appconfig.ModeAuto) == appconfig.ModeLight {
-		name = wordsOf(ctx, settings, appconfig.Light, profile, appconfig.LightDefault)
+	name := stringSetting(ctx, settings, appconfig.Style, profile, stylefile.DefaultName)
+	if stringSetting(ctx, settings, appconfig.Mode, profile, appconfig.ModeAuto) == appconfig.ModeLight {
+		name = stringSetting(ctx, settings, appconfig.Light, profile, appconfig.LightDefault)
 	}
 	styles := theme.NewSet()
 	styles.Replace(profileSource, profileStyles(ctx, conn, profile))
@@ -65,8 +61,8 @@ func styleOf(ctx context.Context, conn *connect.Client, profile string) theme.Th
 	return style
 }
 
-// wordsOf returns the words a setting comes to for use, and the fallback when the setting can't be read or comes to no words
-func wordsOf(ctx context.Context, settings configv1connect.ConfigServiceClient, key, profile, fallback string) string {
+// stringSetting reads a raw string config value or returns fallback.
+func stringSetting(ctx context.Context, settings configv1connect.ConfigServiceClient, key, profile, fallback string) string {
 	setting, err := settings.Value(ctx, &configv1.ValueRequest{Key: key, Profile: profile, Raw: true})
 	if err != nil || !setting.GetFound() {
 		return fallback
@@ -79,7 +75,7 @@ func wordsOf(ctx context.Context, settings configv1connect.ConfigServiceClient, 
 	return strs.Filled(text, fallback)
 }
 
-// profileStyles returns the styles in the profile's styles folder. The app skips a style file that it can't read, and so does this list.
+// profileStyles loads valid styles from the profile's styles folder.
 func profileStyles(ctx context.Context, conn *connect.Client, profile string) []theme.Theme {
 	response, err := appv1connect.NewAppServiceClient(conn).Skins(ctx, &appv1.SkinsRequest{Profile: profile})
 	if err != nil {
@@ -94,7 +90,7 @@ func profileStyles(ctx context.Context, conn *connect.Client, profile string) []
 	return styles
 }
 
-// extensionStyles returns the styles that the profile's extensions bring. A style file that can't be read is skipped here too.
+// extensionStyles loads valid styles provided by extensions.
 func extensionStyles(ctx context.Context, conn *connect.Client, profile string) []theme.Theme {
 	response, err := extensionsv1connect.NewExtensionServiceClient(conn).Skins(ctx, &extensionsv1.SkinsRequest{Profile: profile})
 	if err != nil {

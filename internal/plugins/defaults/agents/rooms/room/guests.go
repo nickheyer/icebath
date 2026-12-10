@@ -12,20 +12,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a run of a reply this icebath answers for a room elsewhere is told, past its end
+// GuestKept is how long completed guest runs remain stored for lookup.
 const GuestKept = 30 * 24 * time.Hour
 
-// A seat a profile of this computer holds in a room another icebath hosts, as the grant of it reserved it
+// Guest represents a remote room seat reservation held by a local profile.
 type Guest struct {
 	Room, Member, Profile string
-	// Icebath the room was made on, and the one that hosts it now at its epoch
+	// Home is the room's originating instance; Authority is the current host instance at Epoch.
 	Home, Authority string
 	Epoch           int64
-	// When the reservation runs out, and when it was revoked, zero while it was not
+	// Expires is reservation expiration; Revoked is revocation timestamp (zero if active).
 	Expires, Revoked time.Time
 }
 
-// Refusal of a seat that is not well formed
+// check validates required Guest reservation fields.
 func (g Guest) check() error {
 	for _, field := range [][2]string{{g.Room, "room id"}, {g.Member, "member id"}, {g.Profile, "member profile"},
 		{g.Home, "icebath a room was made on"}, {g.Authority, "host icebath"}} {
@@ -34,42 +34,38 @@ func (g Guest) check() error {
 		}
 	}
 	if g.Epoch < 1 {
-		return refuse(causeInvalid, "A seat needs its room's host epoch, starting at 1.")
+		return refuse(causeInvalid, "Seat reservation requires a 1-based host epoch.")
 	}
 	return nil
 }
 
-// outranked reports whether a seat reserved for the host at the epoch outranks the guest's claim: a newer epoch does, and so does the
-// same epoch hosted elsewhere
+// outranked reports whether (authority, epoch) supersedes g's reservation.
 func (g Guest) outranked(authority string, epoch int64) bool {
 	return epoch > g.Epoch || epoch == g.Epoch && authority != g.Authority
 }
 
-// checkScope refuses a seat scope that is not the SHA-256 digest in lower case hex that a seat grant names its scope with
+// checkScope validates that scope is a 64-character lowercase hex SHA-256 digest.
 func checkScope(scope string) error {
 	if len(scope) != 64 || strings.Trim(scope, "0123456789abcdef") != "" {
-		return refuse(causeInvalid, "A seat scope is a SHA-256 digest in lower case hex.")
+		return refuse(causeInvalid, "Seat scope must be a 64-character lowercase hex SHA-256 digest.")
 	}
 	return nil
 }
 
-// Reserves the seat for the room as hosted at its epoch until the time given: a newer epoch takes the seat from an older one, which is
-// revoked with every other seat of the room for the profile at an older epoch, and the same epoch is the seat again. ErrReauthorize
-// when a newer epoch, or the same epoch hosted elsewhere, holds a live seat of the room for the profile, and when the member's own
-// seat for the profile was reserved at such an epoch, even once that seat was revoked, so a stale claim never takes back a seat a newer
-// host revoked
+// Reserve records or renews a guest seat reservation, revoking older-epoch reservations for the profile
+// and rejecting claims outranked by newer epochs or conflicting authorities.
 func (s *Store) Reserve(ctx context.Context, guest Guest) error {
 	if err := guest.check(); err != nil {
 		return err
 	}
-	// A reservation that runs out by now is refused before the write begins, so it never waits for the rooms writer
+	// Reject already-expired reservations before acquiring the database write lock.
 	if guest.Expires.UnixMilli() <= time.Now().UnixMilli() {
-		return refuse(causeInvalid, "A seat is reserved until a time to come.")
+		return refuse(causeInvalid, "Reservation expiration must be in the future.")
 	}
 	return s.write(ctx, func(t *tx) error {
 		now := t.stamp()
 		if guest.Expires.UnixMilli() <= now {
-			return refuse(causeInvalid, "A seat is reserved until a time to come.")
+			return refuse(causeInvalid, "Reservation expiration must be in the future.")
 		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM guests WHERE expires_at <= ?`, now); err != nil {
 			return err
@@ -102,7 +98,7 @@ func (s *Store) Reserve(ctx context.Context, guest Guest) error {
 			`AND revoked_at IS NULL`, now, now, guest.Room, guest.Profile, guest.Epoch); err != nil {
 			return err
 		}
-		// The member's own seat outranks a stale claim even when it was revoked, which the live seats above leave out
+		// Reject stale claims for the member's own seat even if the newer reservation was already revoked.
 		var authority string
 		var epoch int64
 		err = t.QueryRowContext(ctx, `SELECT authority, epoch FROM guests WHERE room_id = ? AND member_id = ? AND profile = ?`, guest.Room,
@@ -123,7 +119,7 @@ func (s *Store) Reserve(ctx context.Context, guest Guest) error {
 	})
 }
 
-// The seats profiles of this computer hold now in rooms of other icebaths, not run out and not revoked, by room
+// Guests lists all active, non-expired local guest reservations ordered by room and member ID.
 func (s *Store) Guests(ctx context.Context) ([]Guest, error) {
 	var out []Guest
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -148,7 +144,7 @@ func (s *Store) Guests(ctx context.Context) ([]Guest, error) {
 	return out, err
 }
 
-// Whether the seat is held now as the grant names it: reserved for that host at that epoch, not run out and not revoked
+// Holds reports whether guest has an active, unrevoked, unexpired reservation for its exact authority and epoch.
 func (s *Store) Holds(ctx context.Context, guest Guest) (bool, error) {
 	var held bool
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -159,8 +155,7 @@ func (s *Store) Holds(ctx context.Context, guest Guest) (bool, error) {
 	return held, err
 }
 
-// Revokes every grant of the scope issued up to now, and the seat it reserved, for as long as the grant could have been used. A time
-// that is already past writes nothing. A revocation written before keeps the later of the two revoke times and of the two expiries
+// Revoke revokes grants for scope issued before now until until, marking the matching guest seat revoked.
 func (s *Store) Revoke(ctx context.Context, scope string, guest Guest, until time.Time) error {
 	if err := checkScope(scope); err != nil {
 		return err
@@ -168,7 +163,7 @@ func (s *Store) Revoke(ctx context.Context, scope string, guest Guest, until tim
 	if err := guest.check(); err != nil {
 		return err
 	}
-	// A revocation whose time is already past writes nothing and takes no write lock
+	// Skip database write when revocation expiration is already in the past.
 	if until.UnixMilli() <= time.Now().UnixMilli() {
 		return nil
 	}
@@ -191,7 +186,7 @@ func (s *Store) Revoke(ctx context.Context, scope string, guest Guest, until tim
 	})
 }
 
-// Hands back every seat the profile holds in rooms of other icebaths, as the profile goes or takes another name, saying how many it held
+// Unseat revokes all active remote seat reservations held by profile and returns the count updated.
 func (s *Store) Unseat(ctx context.Context, profile string) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {
@@ -207,8 +202,7 @@ func (s *Store) Unseat(ctx context.Context, profile string) (int, error) {
 	return gone, err
 }
 
-// Whether a grant of the scope issued at the time was revoked since: a revocation of the scope that has not expired was written at that
-// time or after it
+// Revoked reports whether grants for scope issued at or before issued are currently revoked.
 func (s *Store) Revoked(ctx context.Context, scope string, issued time.Time) (bool, error) {
 	if err := checkScope(scope); err != nil {
 		return false, err
@@ -221,32 +215,30 @@ func (s *Store) Revoked(ctx context.Context, scope string, issued time.Time) (bo
 	return revoked, err
 }
 
-// A reply of a member of a room elsewhere that a profile of this computer answers here, as a run of that profile
+// GuestRun represents a local execution run handling a reply task for a remote room member.
 type GuestRun struct {
-	// Seat it is of, the task and the try of the room's own it is
+	// Scope, Task, and Generation identify the seat scope and remote task attempt.
 	Scope, Task string
 	Generation  int64
-	// Run of the runner host that answers it, and what that run was started as
+	// Run and Origin identify the local runner execution.
 	Run, Origin string
-	// Profile that answers, the room, the member and the epoch the room was hosted at
+	// Profile, Room, Member, and Epoch identify the answering local profile and remote room seat.
 	Profile, Room, Member string
 	Epoch                 int64
-	// Digest of what the room asked, which a second admission of the same try must match
+	// Digest is the task request hash verified on duplicate admission retries.
 	Digest string
-	// queued, running, waiting_for_approval, stopping, completed, failed or cancelled
+	// Status is one of GuestQueued, GuestRunning, GuestWaiting, GuestStopping, GuestCompleted, GuestFailed, or GuestCancelled.
 	Status string
-	// Session of the profile it answers in, empty before one is made
+	// Session is the profile session ID handling this run (empty until assigned).
 	Session string
-	// What it answered once it ended, the files it shared and why it failed, with the kind of failure of the provider and why the host
-	// stopped it where either did
+	// Output, Error, Cause, Halt, Files, and Approvals store execution outputs, failures, and pending prompts.
 	Output, Error, Cause, Halt string
 	Files                      []GuestFile
-	// Approvals it waits on
-	Approvals                 []GuestAsk
-	Created, Updated, Expires time.Time
+	Approvals                  []GuestAsk
+	Created, Updated, Expires  time.Time
 }
 
-// An approval a reply run here for a room elsewhere waits on
+// GuestAsk represents a pending approval prompt requested during a GuestRun.
 type GuestAsk struct {
 	ID       string    `json:"id"`
 	Command  string    `json:"command,omitempty"`
@@ -256,7 +248,7 @@ type GuestAsk struct {
 	Deadline time.Time `json:"deadline,omitzero"`
 }
 
-// States of a run of a reply here for a room elsewhere, as the room that asked is told them
+// Status constants for remote guest runs.
 const (
 	GuestQueued    = "queued"
 	GuestRunning   = "running"
@@ -267,7 +259,7 @@ const (
 	GuestCancelled = "cancelled"
 )
 
-// Whether a run of a reply here for a room elsewhere is over
+// GuestOver reports whether status is a terminal guest run state.
 func GuestOver(status string) bool {
 	return status == GuestCompleted || status == GuestFailed || status == GuestCancelled
 }
@@ -275,7 +267,7 @@ func GuestOver(status string) bool {
 const guestRunColumns = "scope, task_id, generation, run_id, origin, profile, room_id, member_id, epoch, digest, status, session, " +
 	"output, error, cause, halt, files, approvals, created_at, updated_at, expires_at"
 
-// The run a row holds
+// scanGuestRun scans one GuestRun row matching guestRunColumns.
 func scanGuestRun(row scanner) (GuestRun, error) {
 	var run GuestRun
 	var files, asks string
@@ -295,8 +287,7 @@ func scanGuestRun(row scanner) (GuestRun, error) {
 	return run, nil
 }
 
-// Takes in the run of a try of a reply for the seat: the run taken before for the try when its digest is the same, and true;
-// ErrTaskTaken when the try was taken with something else
+// AdmitGuest enqueues a guest execution run for a remote task attempt, replaying idempotently when Digest matches.
 func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, error) {
 	for _, field := range [][2]string{{run.Task, "task id"}, {run.Run, "run id"}, {run.Profile, "member profile"},
 		{run.Room, "room id"}, {run.Member, "member id"}} {
@@ -305,7 +296,7 @@ func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, e
 		}
 	}
 	if run.Generation < 1 || run.Epoch < 1 || run.Scope == "" || run.Digest == "" || run.Origin == "" {
-		return GuestRun{}, false, refuse(causeInvalid, "A reply run for a remote room needs its seat, its try and its target message.")
+		return GuestRun{}, false, refuse(causeInvalid, "Guest run requires a seat scope, generation, epoch, digest, and origin.")
 	}
 	var kept GuestRun
 	var replayed bool
@@ -317,7 +308,7 @@ func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, e
 			kept, replayed = existing, true
 			return nil
 		case err == nil:
-			return refuse(causeTaskTaken, "That reply try is already taken by a different run.")
+			return refuse(causeTaskTaken, "That task attempt already has a different guest run.")
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
@@ -333,7 +324,7 @@ func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, e
 	return kept, replayed, err
 }
 
-// The run of the id of the seat. ErrNoTask when the seat has none of that id
+// GuestRun returns the GuestRun for scope and run ID, or ErrNoTask if missing.
 func (s *Store) GuestRun(ctx context.Context, scope, run string) (GuestRun, error) {
 	var found GuestRun
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -341,14 +332,14 @@ func (s *Store) GuestRun(ctx context.Context, scope, run string) (GuestRun, erro
 		found, err = scanGuestRun(q.QueryRowContext(ctx, `SELECT `+guestRunColumns+` FROM guest_runs WHERE scope = ? AND run_id = ?`, scope,
 			run))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoTask, "That seat has no run %s.", run)
+			return refuse(causeNoTask, "No guest run %s exists for that seat.", run)
 		}
 		return err
 	})
 	return found, err
 }
 
-// Keeps how the run stands: its status, what it answered, its files and the approvals it waits on. A run that ended stays as it ended
+// TellGuest updates status, session, output, errors, files, and approvals for a non-terminal GuestRun.
 func (s *Store) TellGuest(ctx context.Context, run GuestRun) error {
 	files, err := json.Marshal(nonNil(run.Files))
 	if err != nil {
@@ -367,7 +358,7 @@ func (s *Store) TellGuest(ctx context.Context, run GuestRun) error {
 	})
 }
 
-// The run of the try of the task of the seat, false when the try was never taken
+// GuestTry returns the GuestRun for (scope, task, generation), or false if none exists.
 func (s *Store) GuestTry(ctx context.Context, scope, task string, generation int64) (GuestRun, bool, error) {
 	var found GuestRun
 	var ok bool
@@ -385,7 +376,7 @@ func (s *Store) GuestTry(ctx context.Context, scope, task string, generation int
 	return found, ok, err
 }
 
-// Takes back the run of a reply that never started, so the same try asked again is taken again
+// DropGuest deletes a still-queued GuestRun that never started so it can be re-admitted cleanly.
 func (s *Store) DropGuest(ctx context.Context, run string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `DELETE FROM guest_runs WHERE run_id = ? AND status = ?`, run, GuestQueued)
@@ -393,8 +384,7 @@ func (s *Store) DropGuest(ctx context.Context, run string) error {
 	})
 }
 
-// GuestSession returns the session where the profile last answered the room's member, from the profile's newest run here with a session.
-// It is empty when there is no such session
+// GuestSession returns the most recent session ID used by profile for member in room, or "".
 func (s *Store) GuestSession(ctx context.Context, room, member, profile string) (string, error) {
 	var session string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -408,7 +398,7 @@ func (s *Store) GuestSession(ctx context.Context, room, member, profile string) 
 	return session, err
 }
 
-// A slice as JSON writes an empty list, never null
+// nonNil replaces nil slices with empty slices so JSON marshals as [] instead of null.
 func nonNil[T any](items []T) []T {
 	if items == nil {
 		return []T{}
@@ -416,7 +406,7 @@ func nonNil[T any](items []T) []T {
 	return items
 }
 
-// Runs of replies the profile answers for the room that have not ended, the oldest first
+// GuestRuns returns all unfinished guest runs for profile in room, oldest first.
 func (s *Store) GuestRuns(ctx context.Context, room, profile string) ([]GuestRun, error) {
 	var out []GuestRun
 	err := s.read(ctx, func(q sqlitex.Querier) error {

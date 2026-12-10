@@ -36,7 +36,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Install and profile places of one Chromium browser
+// product defines installation and profile directory locations for a Chromium browser.
 type product struct {
 	key         string
 	macApp      string
@@ -79,7 +79,7 @@ var products = []product{
 		linuxConfig: "microsoft-edge", linuxExec: []string{"microsoft-edge", "microsoft-edge-stable"}},
 }
 
-// Keys of the browsers whose profile can be used, for the close-profile flag
+// Browsers returns supported browser product keys for --close-profile.
 func Browsers() []string {
 	out := make([]string, len(products))
 	for i, p := range products {
@@ -120,10 +120,10 @@ var (
 		"com.brave.browser.origin.beta", "com.brave.browser.origin.dev", "com.brave.browser.origin.nightly"}
 )
 
-// A recognized pre release channel of a Chromium browser as the default, distinct from no Chromium default
+// preRelease marks a recognized pre-release Chromium channel as unsupported.
 const preRelease = "__unsupported_channel__"
 
-// Default user data folder of a browser, empty for one not known
+// realDataDir returns the default user data directory for browser, or "" if unknown.
 func realDataDir(browser string) string {
 	b := productOf(browser)
 	if b == nil {
@@ -170,7 +170,7 @@ func envOr(name, def string) string {
 	return def
 }
 
-// First installed program of a Chromium browser, one named bare found on the search path it is started with, empty when none is
+// realExecutable returns the first installed binary path for browser, or "".
 func realExecutable(browser, path string) string {
 	b := productOf(browser)
 	if b == nil {
@@ -201,7 +201,7 @@ func realExecutable(browser, path string) string {
 	return firstFile(b.linuxPaths)
 }
 
-// Key of the browser an identifier of the default names, channels first so they fail closed
+// classifyDefault maps a browser identifier to a product key, rejecting pre-release channels.
 func classifyDefault(value string, channels []string, table []defaultEntry, match func(value, fragment string) bool) string {
 	for _, channel := range channels {
 		if match(value, channel) {
@@ -216,12 +216,12 @@ func classifyDefault(value string, channels []string, table []defaultEntry, matc
 	return ""
 }
 
-// Variables of the user's desktop session that the commands reading their default browser need beside those of the machine
+// desktopSession lists desktop environment variables needed by browser-detection commands.
 var desktopSession = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
 	"XDG_CONFIG_DIRS", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION",
 	"KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID"}
 
-// Output of a short command of this machine that reads the user's desktop settings, false when it can't run or takes over five seconds
+// output runs a short desktop-settings command with a five-second timeout.
 func output(argv ...string) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -245,7 +245,7 @@ var (
 	lsRole      = regexp.MustCompile(`lshandlerrole(?:all|viewer)\s*=\s*"?([a-z0-9.\-]+)"?\s*;`)
 )
 
-// Bundle id a LaunchServices handlers dump registers for https, empty when none is
+// httpsHandler extracts the LaunchServices bundle ID registered for HTTPS.
 func httpsHandler(dump string) string {
 	var entries []string
 	depth := 0
@@ -282,7 +282,7 @@ func httpsHandler(dump string) string {
 	return ""
 }
 
-// Key of the default Chromium browser, preRelease for a channel build, empty when the default is no Chromium
+// defaultChromium returns the default Chromium product key, preRelease for pre-release channels, or "" otherwise.
 func defaultChromium() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -313,58 +313,57 @@ var (
 		"RunningChromeVersion", "SingletonSocket", "*.tmp", "*-journal", "*-wal", "*-shm", "BrowserMetrics-spare.pma"}
 	authFiles = []string{"Cookies", "Network/Cookies", "Login Data", "Login Data For Account", "Web Data", "Preferences"}
 	authDBs   = []string{"Cookies", "Login Data", "Login Data For Account", "Web Data"}
-	// Flags of the user's own browser run on its copy. The feature turned off keeps a Mac copy decrypting with the Keychain key of its source
+	// realFlags disables hang monitors, popups, and macOS keychain user-data-dir checks on copied profiles.
 	realFlags = []string{"--disable-hang-monitor", "--disable-popup-blocking", "--disable-prompt-on-repost",
 		"--disable-features=KeychainKeyProviderUserDataDirProtection"}
 )
 
 const (
-	authLocked = "SQLite backup made no progress within five seconds, as a running browser holds a write lock on it"
+	authLocked = "SQLite backup made no progress within five seconds because a running browser has a write lock on it"
 	doneMarker = ".icebath-snapshot-complete"
-	// Beginning of a failure that a close of the browser holding the profile cures
+	// lockedPrefix prefixes errors resolved by closing the running browser.
 	lockedPrefix = "[profile-locked] "
 	realPrefix   = "Profile is on in /browser, but "
-	// Longest backup of the session cookie database, and of the other auth databases
+	// Backup timeouts for session cookie and optional auth databases.
 	sessionBackup  = 5 * time.Second
 	optionalBackup = 500 * time.Millisecond
-	// Longest wait for another call preparing the same profile's browser
+	// Maximum wait for concurrent real-profile browser preparation.
 	realLockWait = 30 * time.Second
 )
 
-// Launcher key of the profile's browser on the copy of the user's own profile
+// realProfileKey returns the launcher key for the real-profile browser.
 func realProfileKey(cfg *config.Config) string { return "icebath-real-profile@" + cfg.Profile() }
 
-// Folder the profile keeps its copy of a browser's own profile in
+// copyDir returns the profile snapshot directory for browser.
 func copyDir(cfg *config.Config, browser string) string {
 	return filepath.Join(profileDir(cfg), "browser-profile", browser)
 }
 
-// Result note when the user's own profile can't load and a fresh signed out browser serves instead
+// fallbackNote explains that real-profile access failed and a fresh browser is used instead.
 func fallbackNote(failure string) string {
 	return failure + " Using a fresh browser without the user's logins for this session instead. Tell the user if the task needs their accounts."
 }
 
-// What the Local State file of a browser's user data folder says of its profiles, read when the file had the size and time kept
+// localState stores parsed profile metadata from Chromium's Local State file.
 type localState struct {
-	// Version of the file it was read from (fsx.Settled)
+	// File version key from fsx.Settled.
 	version string
-	// Profile folder the browser used last, empty when the file names none or does not read whole
+	// Last-used profile folder name, or "" if missing.
 	last string
-	// Name the browser shows for each profile folder the file lists
+	// Display names keyed by profile folder.
 	names map[string]string
 }
 
-// Local State files read, by path, at most a few for each browser
+// localStates caches parsed Local State files by path.
 var localStates = struct {
 	mu   sync.Mutex
 	read map[string]localState
 }{read: map[string]localState{}}
 
-// Most Local State files kept at once, more than the folders every browser may keep its data in
+// localStatesKept caps the number of cached Local State entries.
 const localStatesKept = 16
 
-// What the Local State file of the user data folder says, read again only when its version moved, and on each read while the browser
-// changed it a moment ago. Nothing when it can't be read
+// readLocalState reads and caches Local State metadata when the file version has settled.
 func readLocalState(src string) localState {
 	path := filepath.Join(src, "Local State")
 	version, settled := fsx.Settled(path)
@@ -414,12 +413,12 @@ func readLocalState(src string) localState {
 	return state
 }
 
-// Profile folder the browser last used per its Local State, Default when that can't be read or is gone
+// lastUsed returns the browser's last-used profile folder, defaulting to "Default".
 func lastUsed(src string) string {
 	return lastIn(src, readLocalState(src))
 }
 
-// Profile folder the browser last used per what its Local State says, Default when it names none or that folder is gone
+// lastIn returns the last-used profile folder from state if present on disk, otherwise "Default".
 func lastIn(src string, state localState) string {
 	last := cmp.Or(state.last, "Default")
 	if profileFolder(last) && fsx.IsDir(filepath.Join(src, last)) {
@@ -428,13 +427,12 @@ func lastIn(src string, state localState) string {
 	return "Default"
 }
 
-// Whether a name is one folder right inside a browser's user data folder, as a profile folder is, so that no name reaches above it or
-// stands for the whole of it
+// profileFolder reports whether name is a single subdirectory directly inside a user data directory.
 func profileFolder(name string) bool {
 	return name != "." && filepath.IsLocal(name) && !strings.ContainsAny(name, `/\`)
 }
 
-// Owner only modes on a snapshot folder, or on everything inside it
+// secure restricts permissions on a snapshot directory (and optionally its contents) to the owner.
 func secure(path string, contents bool) {
 	if runtime.GOOS == "windows" {
 		return
@@ -464,7 +462,7 @@ type backuper interface {
 	NewBackup(string) (*sqlite.Backup, error)
 }
 
-// Online backup of one auth database, bounded by a deadline only a stalled copy trips
+// backupDB performs an online SQLite backup of src to dst within deadline.
 func backupDB(src, dst string, deadline time.Duration) error {
 	srcURI, err := sqlitex.URI(src, "mode=ro&_pragma=busy_timeout(0)")
 	if err != nil {
@@ -488,7 +486,7 @@ func backupDB(src, dst string, deadline time.Duration) error {
 	return conn.Raw(func(driverConn any) error {
 		raw, ok := driverConn.(backuper)
 		if !ok {
-			return errors.New("the SQLite driver does not offer online backups")
+			return errors.New("SQLite driver does not support online backups")
 		}
 		b, err := raw.NewBackup(dstURI)
 		if err != nil {
@@ -527,7 +525,7 @@ func backupDB(src, dst string, deadline time.Duration) error {
 	})
 }
 
-// Copies one auth file, answering why it could not. A database is never copied raw
+// copyAuth copies an auth file to dst using online SQLite backup for databases.
 func copyAuth(src, dst string, deadline time.Duration) string {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err.Error()
@@ -542,12 +540,12 @@ func copyAuth(src, dst string, deadline time.Duration) string {
 		return ""
 	}
 	log.Debug().Msgf("real-profile: could not copy %s: %s", src, err)
-	return cmp.Or(err.Error(), "copy failed without a reason")
+	return cmp.Or(err.Error(), "copy failed")
 }
 
 type authFailure struct{ rel, reason string }
 
-// Mirrors the source profile's auth files into the copy's Default, answering the session cookie databases that failed
+// mirrorAuth copies source profile auth files into the snapshot's Default folder and returns failed Cookies copies.
 func mirrorAuth(src, dst, source string) []authFailure {
 	var failed []authFailure
 	for _, rel := range authFiles {
@@ -571,14 +569,14 @@ func mirrorAuth(src, dst, source string) []authFailure {
 		}
 		why := reason
 		if reason == authLocked {
-			why = "the running browser holds a write lock on it"
+			why = "running browser has a write lock"
 		}
-		log.Info().Msgf("real-profile snapshot: skipped %s (%s), but the session cookies were still copied", rel, why)
+		log.Info().Msgf("real-profile snapshot: skipped %s (%s), session cookies were still copied", rel, why)
 	}
 	return failed
 }
 
-// Which session cookie databases could not be copied and why
+// unavailableAuth formats an error when required session cookie databases could not be copied.
 func unavailableAuth(browser string, failed []authFailure) string {
 	var names, details []string
 	allLocked := true
@@ -588,15 +586,15 @@ func unavailableAuth(browser string, failed []authFailure) string {
 		allLocked = allLocked && f.reason == authLocked
 	}
 	if allLocked {
-		return browser + " is running and holds the profile's " + strings.Join(names, ", ") + " with a write lock, so their SQLite backup made " +
-			"no progress within five seconds. Icebath does not fall back to a raw file copy (it could lose committed logins). Fully quit " +
+		return browser + " is running and has a write lock on " + strings.Join(names, ", ") + ", so SQLite backup made " +
+			"no progress within five seconds. icebath does not fall back to a raw file copy because that can lose committed logins. Fully quit " +
 			browser + " (including any background instance) and retry, or ask the user to turn off Profile in /browser."
 	}
 	return "could not read the '" + browser + "' profile's login data (" + strings.Join(details, ", ") + "). Close " + browser +
 		" and retry, or ask the user to turn off Profile in /browser."
 }
 
-// Whether the active profile's cookie database can't be opened for a permission reason
+// profileLocked reports whether the source profile's cookie database fails to open due to permissions.
 func profileLocked(src, source string) bool {
 	db := firstFile([]string{filepath.Join(src, source, "Network", "Cookies"), filepath.Join(src, source, "Cookies")})
 	if db == "" {
@@ -610,7 +608,7 @@ func profileLocked(src, source string) bool {
 	return false
 }
 
-// sourceProfile returns the pinned source profile when set, otherwise the last used profile. A pin missing on disk fails closed.
+// sourceProfile returns the pinned source profile if configured and valid, otherwise the last-used profile.
 func sourceProfile(cfg *config.Config, src string) (string, string) {
 	pin := strings.TrimSpace(cfg.GetString(browserconfig.RealProfilePin))
 	if pin == "" {
@@ -619,7 +617,7 @@ func sourceProfile(cfg *config.Config, src string) (string, string) {
 	if profileFolder(pin) && fsx.IsDir(filepath.Join(src, pin)) {
 		return pin, ""
 	}
-	// The source is said as the settings write it, never with the value of a variable it names
+	// Display the configured setting value without expanding variables.
 	written := strings.TrimSpace(cast.ToString(cfg.Written(browserconfig.RealProfilePin)))
 	return "", fmt.Sprintf("Source under Advanced in /browser is '%s', but that profile directory does not exist under %q. Profile directories "+
 		"are named like 'Default' or 'Profile 2', and ls %q lists them. Ask the user to pick another Source there, or to clear it to use the "+
@@ -637,7 +635,7 @@ func fold(path string) string {
 	return path
 }
 
-// Chromium processes whose command line names exactly this user data folder
+// holdingProfile returns Chromium PIDs with command lines referencing src.
 func holdingProfile(src string) []int {
 	norm := fold(src)
 	var out []int
@@ -658,7 +656,7 @@ func holdingProfile(src string) []int {
 	return out
 }
 
-// Waits until every pid is gone or the timeout passes, answering those alive
+// waitGone polls pids until all exit or timeout expires, returning remaining PIDs.
 func waitGone(pids []int, timeout time.Duration) []int {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -675,7 +673,7 @@ func waitGone(pids []int, timeout time.Duration) []int {
 	}
 }
 
-// Ends the browser process tree holding a user data folder and waits for its profile lock to go
+// closeHolding terminates the browser process tree holding src and waits for its profile lock to clear.
 func closeHolding(cfg *config.Config, src string, timeout time.Duration) (bool, string) {
 	procs := holdingProfile(src)
 	if len(procs) == 0 {
@@ -712,7 +710,7 @@ func closeHolding(cfg *config.Config, src string, timeout time.Duration) (bool, 
 	}
 }
 
-// Ends the browser holding the profile of the browser given, otherwise of the default one, as Close in /browser does
+// CloseProfile closes the browser holding the specified (or default) Chromium profile.
 func CloseProfile(cfg *config.Config, browser string) (bool, string) {
 	browser = cmp.Or(browser, defaultChromium())
 	if browser == "" || browser == preRelease {
@@ -724,12 +722,12 @@ func CloseProfile(cfg *config.Config, browser string) (bool, string) {
 		for i, b := range products {
 			keys[i] = b.key
 		}
-		return false, fmt.Sprintf("No browser is called “%s”. Use one of %s.", browser, strings.Join(keys, ", "))
+		return false, fmt.Sprintf("Unknown browser %q. Use one of %s.", browser, strings.Join(keys, ", "))
 	}
 	return closeHolding(cfg, src, 15*time.Second)
 }
 
-// Copies Local State into the snapshot, made over for the copy's one Default profile
+// syncLocalState copies Local State into the snapshot and normalizes it to point to Default.
 func syncLocalState(src, dst, source string) {
 	from, to := filepath.Join(src, "Local State"), filepath.Join(dst, "Local State")
 	if fsx.IsFile(from) {
@@ -773,19 +771,19 @@ func syncLocalState(src, dst, source string) {
 	}
 }
 
-// Refusal for a locked profile, offering the close only when browser.real_profile_autoclose arms it
+// lockedError returns a profile-locked error, offering autoclose when browser.real_profile_autoclose is enabled.
 func lockedError(cfg *config.Config, browser string) string {
 	if cfg.GetBool(browserconfig.RealProfileAutoclose) {
-		return lockedPrefix + browser + " is running and has its profile locked, so its login data can't be copied yet. Icebath can close it " +
+		return lockedPrefix + browser + " is running and has its profile locked, so its login data can't be copied yet. icebath can close it " +
 			"for you (this quits the browser, and unsaved tabs are lost). Ask the user to confirm, then close it and retry. If it's still locked " +
 			"after that, they must fully quit it (including any background/tray instance)."
 	}
 	return lockedPrefix + browser + " is running and has its profile locked, so its login data can't be copied. Fully quit the browser " +
 		"(including any background/tray instance) and retry, or ask the user to turn off Profile in /browser. Turning on Autoclose under " +
-		"Advanced there lets Icebath offer to close it."
+		"Advanced there lets icebath offer to close it."
 }
 
-// Copies a folder tree, the names the ignore says skipped and a dangling link left out. The files that failed counted, not fatal
+// copyTree recursively copies src to dst, skipping ignored entries and symlinks, and returns the failed copy count.
 func copyTree(src, dst string, ignore func(name string) bool) (int, error) {
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		return 0, err
@@ -820,7 +818,7 @@ func copyTree(src, dst string, ignore func(name string) bool) (int, error) {
 	return failed, nil
 }
 
-// Fresh copy of the active profile folder into the copy's Default, without caches and auth databases
+// copyProfile creates a clean copy of the active source profile into the snapshot's Default folder without caches or auth DBs.
 func copyProfile(src, dst, source string) error {
 	target := filepath.Join(dst, "Default")
 	os.RemoveAll(target)
@@ -832,20 +830,19 @@ func copyProfile(src, dst, source string) error {
 		return err
 	}
 	if failed > 0 {
-		log.Info().Msgf("real-profile snapshot: %s skipped copying %s/%s", strs.Count(failed, "file"), src, source)
+		log.Info().Msgf("real-profile snapshot: skipped %s while copying %s/%s", strs.Count(failed, "file"), src, source)
 	}
 	return nil
 }
 
-// Drops what a live instance leaves that makes the browser think the copy is already open
+// dropSingletons removes Chromium singleton lock files from dst.
 func dropSingletons(dst string) {
 	for _, leftover := range []string{"SingletonLock", "SingletonSocket", "SingletonCookie"} {
 		os.Remove(filepath.Join(dst, leftover))
 	}
 }
 
-// Copies a browser's active profile into the profile's copy folder, answering that folder or why it could not. A copy of another source
-// profile is copied again whole, so nothing of the other identity stays in it
+// snapshot copies the browser's active profile into the snapshot folder, rebuilding completely when the source profile changed.
 func (r *registrant) snapshot(ctx context.Context, cfg *config.Config, browser string) (string, string) {
 	src := realDataDir(browser)
 	if src == "" || !fsx.IsDir(src) {
@@ -872,7 +869,7 @@ func (r *registrant) snapshot(ctx context.Context, cfg *config.Config, browser s
 		if sameSource {
 			dropSingletons(dst)
 			log.Info().
-				Msgf("real-profile: %s holds its profile lock, so the last snapshot in %s is reused (sign-ins as of that copy)", browser, dst)
+				Msgf("real-profile: %s has its profile lock active, reusing last snapshot in %s (sign-ins as of that copy)", browser, dst)
 			return dst, ""
 		}
 		return "", lockedError(cfg, browser)
@@ -882,7 +879,7 @@ func (r *registrant) snapshot(ctx context.Context, cfg *config.Config, browser s
 			if err := os.Remove(marker); err != nil {
 				return nil, err
 			}
-			// The kept copies of the other identity's sign-in stores go with its profile folder
+			// Remove copied login stores belonging to the previous source identity.
 			if err := os.RemoveAll(filepath.Join(dst, loginsKept)); err != nil {
 				return nil, err
 			}
@@ -918,7 +915,7 @@ func (r *registrant) snapshot(ctx context.Context, cfg *config.Config, browser s
 	return dst, ""
 }
 
-// Snapshot failure, a locked profile naming the close command the user approves
+// snapshotError formats a snapshot failure, adding /browser close-profile guidance when the profile is locked.
 func snapshotError(failure string) string {
 	if strings.HasPrefix(failure, lockedPrefix) {
 		return failure[len(lockedPrefix):] + " Ask the user to close their browser, or to type /browser close-profile, which quits it and loses " +
@@ -927,7 +924,7 @@ func snapshotError(failure string) string {
 	return realPrefix + failure
 }
 
-// Why the default browser's profile can't be used, empty when it can
+// unsupported returns an error if the default browser is not a supported stable Chromium release.
 func unsupported(browser string) string {
 	switch browser {
 	case "":
@@ -940,7 +937,7 @@ func unsupported(browser string) string {
 	return ""
 }
 
-// One launch at a time of the profile's browser on its own profile
+// realLocks serializes concurrent real-profile browser launches per profile.
 type realLocks struct {
 	mu    sync.Mutex
 	locks map[string]chan struct{}
@@ -960,8 +957,7 @@ func (l *realLocks) of(profile string) chan struct{} {
 	return lock
 }
 
-// Variables of the browser on the copy of the user's own profile: those of every browser process with the user's own home and session bus,
-// where the Keychain, the Secret Service or KWallet keeps the key the copied cookies and passwords decrypt with
+// realEnv builds the browser environment using the user's real HOME and DBUS_SESSION_BUS_ADDRESS for keyring decryption.
 func (r *registrant) realEnv(ctx context.Context, cfg *config.Config) map[string]string {
 	own := r.terminal.ChildEnv(cfg, nil)
 	env := browserEnv(r.desktop.Env(ctx, cfg, own))
@@ -1005,8 +1001,7 @@ func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser
 	return b.cdp, ""
 }
 
-// Endpoint of the browser on the user's own profile, otherwise why it can't load. Both empty without consent, which stops that browser and
-// deletes the copies
+// realProfileCDP returns the CDP endpoint for the real-profile browser, cleaning up snapshots when disabled.
 func (r *registrant) realProfileCDP(ctx context.Context, cfg *config.Config) (string, string) {
 	if !realProfile(cfg) {
 		r.stopBrowser(cfg, realProfileKey(cfg))
@@ -1041,32 +1036,30 @@ func (r *registrant) realProfileCDP(ctx context.Context, cfg *config.Config) (st
 	return r.launchReal(ctx, cfg, browser)
 }
 
-// Names of the browsers as people know them, by key
+// productTitles maps browser keys to user-facing display names.
 var productTitles = map[string]string{"chrome": "Google Chrome", "chromium": "Chromium", "brave": "Brave", "brave-origin": "Brave Origin",
 	"edge": "Microsoft Edge"}
 
-// A browser installed on this computer: its name, its program, and the key CloseProfile takes for it
+// Installed describes a Chromium binary installed on this machine.
 type Installed struct {
 	Title, Path, Key string
 }
 
-// How long what was found of the browsers of this computer is kept, which are installed and which is the default, so pickers opened one
-// after another look once, and a browser a user installs or makes the default meanwhile shows within moments
+// glanceFor caches installed and default browser lookups briefly across consecutive picker queries.
 const glanceFor = 2 * time.Second
 
-// An answer about this computer kept for glanceFor under the key it was found for, found by one caller at a time while the others that
-// ask meanwhile wait for its answer
+// glance caches a single lookup result for glanceFor while deduplicating concurrent lookups.
 type glance[T any] struct {
 	mu    sync.Mutex
 	key   string
 	value T
 	at    time.Time
 	held  bool
-	// Closed when the finding that runs ends, nil when none runs
+	// Closed when the active lookup completes, or nil when idle.
 	finding chan struct{}
 }
 
-// Answer for the key: the one kept while it is recent, otherwise the one find gives
+// get returns the cached value if fresh, otherwise computes and caches find.
 func (g *glance[T]) get(key string, find func() T) T {
 	for {
 		g.mu.Lock()
@@ -1086,7 +1079,7 @@ func (g *glance[T]) get(key string, find func() T) T {
 	}
 }
 
-// Runs the finding get started, keeps its answer and lets the callers waiting on it go on
+// find executes find, caches the result, and wakes any waiting callers.
 func (g *glance[T]) find(key string, find func() T) T {
 	var value T
 	found := false
@@ -1105,13 +1098,13 @@ func (g *glance[T]) find(key string, find func() T) T {
 }
 
 var (
-	// Browsers found installed, by the search path they were looked for on
+	// Installed Chromium browsers keyed by search path.
 	installedSeen glance[[]Installed]
-	// Key of the default Chromium browser
+	// Default Chromium browser product key.
 	defaultSeen glance[string]
 )
 
-// Every Chromium browser installed on this computer that the profile's browser starts, by its name and its program
+// Installed returns all Chromium browsers installed on this machine.
 func (b *Browser) Installed(cfg *config.Config) []Installed {
 	search := searchPath(b.r.terminal.ChildEnv(cfg, nil))
 	return slices.Clone(installedSeen.get(search, func() []Installed {
@@ -1125,16 +1118,15 @@ func (b *Browser) Installed(cfg *config.Config) []Installed {
 	}))
 }
 
-// A profile of the browser your own profile is copied from
+// OwnProfile describes a profile directory inside the user's default browser.
 type OwnProfile struct {
-	// Folder inside the browser's data, such as Default or Profile 2, and the name the browser shows for it
+	// Folder name inside the browser data directory (e.g., Default or Profile 2) and its display name.
 	Folder, Name string
-	// The one the browser used last
+	// True when this profile was used most recently.
 	Last bool
 }
 
-// Title of the default browser and its profiles, those its Local State names that are there. No title for a default icebath knows not.
-// The default is the one found at most glanceFor ago
+// OwnProfiles returns the default browser's display title and its existing profiles from Local State.
 func OwnProfiles() (string, []OwnProfile) {
 	browser := defaultSeen.get("", defaultChromium)
 	src := realDataDir(browser)

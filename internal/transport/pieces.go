@@ -17,19 +17,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Headers of a model request no registrant standing on the wire is shown or may set: credentials, and what the HTTP client sets itself
+// Headers withheld from Exchanger middleware because they carry credentials or are managed by the HTTP client.
 var withheld = map[string]bool{"authorization": true, "proxy-authorization": true, "cookie": true, "x-api-key": true, "api-key": true,
 	"x-goog-api-key": true, "x-amz-security-token": true, "x-amz-date": true, "x-amz-content-sha256": true, "content-length": true,
 	"host": true, "transfer-encoding": true, "connection": true, "content-encoding": true, "accept-encoding": true}
 
-// Whether a header of a model request is withheld from a registrant standing on the wire: a credential, one whose name says it holds a
-// secret, or one the HTTP client sets itself
+// Withheld reports whether header name contains credentials, secret-like names, or HTTP framing managed by the client.
 func Withheld(name string) bool {
 	lower := strings.ToLower(name)
 	return withheld[lower] || redact.SecretName(strings.ReplaceAll(lower, "-", "_"))
 }
 
-// Headers of a request a registrant standing on the wire is shown, those withheld left out
+// Visible returns a flat map of request headers excluding withheld credentials and transport-managed headers.
 func Visible(header http.Header) map[string]string {
 	out := map[string]string{}
 	for name, values := range header {
@@ -40,7 +39,7 @@ func Visible(header http.Header) map[string]string {
 	return out
 }
 
-// Body of a request as JSON with its encoding undone, and the encoding: false for a body that is no JSON object or of an encoding not known
+// Decoded decompresses body according to call's Content-Encoding and returns the JSON object and encoding, or false.
 func Decoded(call *http.Request, body []byte) (json.RawMessage, string, bool) {
 	encoding := strings.ToLower(strings.TrimSpace(call.Header.Get("Content-Encoding")))
 	plain := body
@@ -73,7 +72,7 @@ func Decoded(call *http.Request, body []byte) (json.RawMessage, string, bool) {
 	return json.RawMessage(trimmed), encoding, true
 }
 
-// The body as the encoding writes it, the one Decoded found
+// Encoded compresses plain using the specified Content-Encoding (zstd or gzip).
 func Encoded(plain []byte, encoding string) ([]byte, error) {
 	switch encoding {
 	case "zstd":
@@ -97,7 +96,7 @@ func Encoded(plain []byte, encoding string) ([]byte, error) {
 	return plain, nil
 }
 
-// The body of an answer read whole, one the server compressed on its own inflated
+// ReadBody reads response.Body completely, gunzipping if Content-Encoding is gzip.
 func ReadBody(response *http.Response) ([]byte, error) {
 	reader := io.Reader(response.Body)
 	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") {
@@ -111,7 +110,7 @@ func ReadBody(response *http.Response) ([]byte, error) {
 	return io.ReadAll(reader)
 }
 
-// The answer with the body given in place of its own, its length said and its encoding undone
+// Replaced returns a shallow copy of response with body replacing its Body and Content-Length updated.
 func Replaced(response *http.Response, body []byte) *http.Response {
 	out := *response
 	out.Header = response.Header.Clone()
@@ -123,20 +122,18 @@ func Replaced(response *http.Response, body []byte) *http.Response {
 	return &out
 }
 
-// A streamed answer of a provider read piece by piece: server sent events, or AWS event stream frames, which carry Anthropic's events as
-// bytes where Bedrock streams Anthropic's models. Each piece is handed with the bytes it was written as, and a piece made or changed is
-// written as the stream writes its pieces
+// Pieces reads and re-encodes SSE blocks or AWS event stream frames from a streaming response.
 type Pieces struct {
 	events, wrapped bool
 	sse             *blocks
 	frames          *EventStream
-	// The stream names its events, and the mark it ends on, written last
+	// Tracks whether SSE blocks include event: lines and buffers trailing [DONE] markers.
 	named bool
 	tail  []byte
 }
 
-// Pieces of the streamed answer of the type its content type says, its compression undone. Wrapped for a stream of AWS event stream
-// frames whose events carry Anthropic's events as bytes
+// NewPieces creates a Pieces reader for response, gunzipping if needed.
+// wrapped indicates AWS event stream frames with base64-encoded Anthropic payloads under a "bytes" field.
 func NewPieces(response *http.Response, wrapped bool) (*Pieces, error) {
 	var source io.Reader = response.Body
 	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") {
@@ -152,13 +149,13 @@ func NewPieces(response *http.Response, wrapped bool) (*Pieces, error) {
 	return &Pieces{sse: &blocks{reader: bufio.NewReaderSize(source, 64<<10)}}, nil
 }
 
-// The mark the stream ends on, such as data: [DONE], held back to be written last
+// Tail returns buffered terminal SSE blocks (such as data: [DONE]) to emit at stream end.
 func (p *Pieces) Tail() []byte {
 	return p.tail
 }
 
-// The next piece of the stream: its bytes as the client reads them, and its JSON, nil for a piece that carries none, such as a keepalive or
-// an error frame. The mark the stream ends on held for Tail. io.EOF once the stream ended
+// Next returns the next raw stream frame and its decoded JSON object (nil for keepalives/non-JSON),
+// buffering terminal [DONE] markers for Tail and returning io.EOF at stream end.
 func (p *Pieces) Next() ([]byte, json.RawMessage, error) {
 	if p.events {
 		frame, err := p.frames.Next()
@@ -212,7 +209,7 @@ func (p *Pieces) Next() ([]byte, json.RawMessage, error) {
 	}
 }
 
-// A piece made or changed, written as the stream writes its pieces
+// Encode serializes piece back into SSE or AWS event stream wire bytes matching the stream format.
 func (p *Pieces) Encode(piece json.RawMessage) []byte {
 	if p.events {
 		headers := []EventHeader{{Name: ":content-type", Value: "application/json"}, {Name: ":message-type", Value: "event"}}
@@ -247,7 +244,7 @@ func (p *Pieces) Encode(piece json.RawMessage) []byte {
 	return out.Bytes()
 }
 
-// JSON of a value with its keys sorted and its numbers as numbers, so a piece handed back as it was is known as such
+// Canonical normalizes JSON key order for equality comparisons while preserving raw input on invalid JSON.
 func Canonical(data json.RawMessage) string {
 	var value any
 	if json.Unmarshal(data, &value) != nil {
@@ -260,18 +257,18 @@ func Canonical(data json.RawMessage) string {
 	return string(out)
 }
 
-// Reads a server sent event stream one block at a time, each with the bytes it was written as
+// blocks reads raw SSE blocks sequentially from a buffered reader.
 type blocks struct {
 	reader *bufio.Reader
 }
 
-// One block of a server sent event stream: its bytes, the event it names, and its data lines joined
+// block stores one raw SSE block along with its parsed event type and joined data lines.
 type block struct {
 	raw         []byte
 	event, data string
 }
 
-// The next block, io.EOF once the stream ends between blocks
+// next reads the next SSE block, returning io.EOF when the stream ends cleanly between blocks.
 func (b *blocks) next() (block, error) {
 	var raw bytes.Buffer
 	var data []string

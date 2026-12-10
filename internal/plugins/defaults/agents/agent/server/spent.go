@@ -10,7 +10,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Adds what one of the session's own model calls took, its tokens and their cost, to what the next reply of the agent carries
+// charge accumulates token usage and cost for the next stored assistant reply.
 func (r *run) charge(row *sessionsv1.Usage) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -29,14 +29,13 @@ func (r *run) charge(row *sessionsv1.Usage) {
 	if row.GetCostStatus() != "" {
 		r.owing.CostStatus, r.owing.CostSource, r.owing.PricingVersion = row.GetCostStatus(), row.GetCostSource(), row.GetPricingVersion()
 	}
-	// The fastest tier any of the calls ran at, a slow call never replacing one at the usual tier or a faster one
+	// Retain the highest-ranked speed tier across calls in the turn.
 	if first || agentsummary.Rank(row.GetTier()) > agentsummary.Rank(r.owing.Tier) {
 		r.owing.Tier = row.GetTier()
 	}
 }
 
-// Gives a reply of the agent about to be stored what the model calls that led to it took, since the reply stored before it, r.mu held;
-// nothing for any other message, or for a reply no model call led to
+// charged attaches accumulated usage to an assistant reply being persisted and resets r.owing (r.mu held).
 func (r *run) charged(message *sessionsv1.Message) {
 	if message.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || message.Spent != nil || r.owing == nil {
 		return
@@ -44,8 +43,7 @@ func (r *run) charged(message *sessionsv1.Message) {
 	message.Spent, r.owing = r.owing, nil
 }
 
-// The line closing the reply that just ended in the session, for a chat app that shows it: read from the transcript, from the user's
-// message the reply answers on. Empty when it gets none or the transcript can't be read
+// closingLine builds the reply-summary footer line from the latest visible user turn.
 func (a *Agent) closingLine(ctx context.Context, session string) string {
 	store, err := a.store()
 	if err != nil {

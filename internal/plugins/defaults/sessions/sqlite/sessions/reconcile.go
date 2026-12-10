@@ -26,82 +26,75 @@ import (
 )
 
 const (
-	// reconcileStrategy names the declarative repair in Repaired.Strategy, and reconcileScratch ends the name of the working copy that it
-	// writes beside the database
+	// reconcileStrategy identifies declarative schema reconciliation in Repaired.Strategy, and reconcileScratch is its temp copy suffix.
 	reconcileStrategy = "reconcile_declarative_schema"
 	reconcileScratch  = ".reconcile-scratch"
-	// firstOpenLock ends the name of the lock file beside a database that sqlitex.FirstOpen takes for every open of the file, the lock under
-	// which the shape of the file changes one process at a time, and firstOpenWait is how long an open waits for it
+	// firstOpenLock serializes schema initialization/reconciliation with sqlitex.FirstOpen within firstOpenWait.
 	firstOpenLock = ".quarantine.lock"
 	firstOpenWait = 5 * time.Second
-	// browseFloor is the shortest busy timeout of a browse connection, so a connection opened as the budget runs out still waits a moment
+	// browseFloor sets the minimum SQLite busy timeout while reconciling during a browse call.
 	browseFloor = 50 * time.Millisecond
-	// siblingPoll is how often a browse looks again while another holder has the first-open lock, and siblingGrace is how long past its
-	// budget it goes on looking, since another browse finishes its own catch-up within the same budget
+	// siblingPoll and siblingGrace govern waiting for a concurrent browse holding the first-open lock.
 	siblingPoll  = 100 * time.Millisecond
 	siblingGrace = 500 * time.Millisecond
-	// firstOpenNoun and maintenanceNoun name the two locks a browse takes, in a refusal that says one of them can't be used
+	// Lock display nouns used in drift errors when lock files cannot be opened.
 	firstOpenNoun   = "first-open lock"
 	maintenanceNoun = "maintenance lock"
 )
 
-// Sentences of the browse catch-up. Each names the database and the drift that the browse found in it
+// User-facing browse schema drift messages.
 const (
-	historyText = "The session database at %s lacks %s (%s). That is a loss and not a layout from an older icebath, so nothing was " +
-		"added in its place. See what can be rescued with Rescue in /storage."
-	otherText = "The session database at %s has another layout (%s), which adding tables and columns can't mend, so nothing was changed. " +
+	historyText = "The session database at %s is missing %s (%s). That is data loss rather than an older icebath schema, so nothing was " +
+		"recreated. Check Rescue in /storage to recover any remaining data."
+	otherText = "The session database at %s has an incompatible schema (%s) that additive reconciliation cannot repair, so nothing was changed. " +
 		"Use Repair in /storage."
-	ownedText = "The session database at %s lacks tables or columns that this version of icebath needs (%s), and a running icebath has " +
-		"it open (%s), so the browse did not write to it. Quit that icebath and start it again to bring the database up to date."
-	unprovenText = "The session database at %s lacks tables or columns that this version of icebath needs (%s), and icebath can't prove " +
-		"that no other icebath has it open, because %s. Nothing was changed. Quit the other icebath terminals and servers, then try again."
-	slowText = "The session database at %s lacks tables or columns that this version of icebath needs (%s), and it is too large to check " +
-		"and update within %s while browsing. Your history is untouched, because nothing was changed. Use Repair in /storage, which has no " +
-		"time limit, to bring it up to date, then look again."
-	changedText    = "The session database at %s changed while icebath checked it (%s), so nothing was changed. Try again in a moment."
-	unwritableText = "The session database at %s lacks tables or columns that this version of icebath needs (%s), but %s is not " +
-		"writable for your user, so they can't be added and nothing was changed. Make it writable with chmod u+rw, then try again."
-	stuckText = "The session database at %s lacks tables or columns that this version of icebath needs, and they could not be added " +
-		"(%s), so nothing was changed. Use Repair in /storage."
-	leftText = "The session database at %s still lacks tables or columns that this version of icebath needs after the browse added " +
-		"them (%s). Use Repair in /storage."
-	siblingText     = "Another icebath is bringing the session database at %s up to date right now (%s). Try again in a moment."
-	maintainingText = "Maintenance is running on the session database at %s right now (%s), so the browse changed nothing. Try again in " +
-		"a moment."
-	lockText = "The session database at %s lacks tables or columns that this version of icebath needs (%s), but its %s can't be " +
-		"used (%s), so nothing was changed. Check that your user can write to the folder of the database."
-	damagedLagText = "The session database at %s lacks tables or columns that this version of icebath needs, and it is damaged as well " +
-		"(%s), so the browse wrote nothing to it. Repair it in /storage, or see what can be rescued with Rescue there."
+	ownedText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and an active icebath process has " +
+		"it open (%s), so browse left it untouched. Quit that process and restart to update the database."
+	unprovenText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and icebath cannot verify " +
+		"that no other icebath process has it open (%s). Nothing was changed. Quit other icebath terminals and servers, then try again."
+	slowText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and it is too large to verify " +
+		"and update within %s during browse. Nothing was changed. Run Repair in /storage (unbounded) to update it, then try again."
+	changedText    = "The session database at %s was modified while icebath checked it (%s), so nothing was changed. Try again in a moment."
+	unwritableText = "The session database at %s is missing tables or columns required by this version of icebath (%s), and %s is not " +
+		"writable, so nothing was changed. Make it writable with chmod u+rw, then try again."
+	stuckText = "The session database at %s is missing required tables or columns and they could not be added (%s), so nothing was changed. " +
+		"Use Repair in /storage."
+	leftText = "The session database at %s is still missing required tables or columns after browse reconciliation (%s). " +
+		"Use Repair in /storage."
+	siblingText     = "Another icebath process is updating the session database at %s (%s). Try again in a moment."
+	maintainingText = "Maintenance is running on the session database at %s (%s), so nothing was changed. Try again in a moment."
+	lockText        = "The session database at %s is missing tables or columns required by this version of icebath (%s), and its %s cannot be " +
+		"used (%s), so nothing was changed. Verify write permissions on the database directory."
+	damagedLagText = "The session database at %s is missing required tables or columns and is also corrupt (%s), so browse left it untouched. " +
+		"Run Repair in /storage or Rescue in /storage to inspect and recover it."
 )
 
-// historyFailure is the failure of a declarative repair of a file that lacks the tables that hold its history, which it names
-const historyFailure = "the database lacks %s, and making the history tables again empty would hide the lost sessions. See what can be " +
-	"rescued with Rescue in /storage instead"
+// historyFailure explains why declarative repair refuses to recreate missing core history tables.
+const historyFailure = "the database is missing %s because recreating empty history tables would hide lost sessions. " +
+	"Check Rescue in /storage instead"
 
-// errOverBudget is a browse step that ran past its budget. Nothing that the step began is kept
-var errOverBudget = errors.New("the browse catch-up of the session database ran past its time budget")
+// errOverBudget indicates a browse verification or reconciliation step exceeded its deadline without persisting changes.
+var errOverBudget = errors.New("browse session database schema reconciliation exceeded its time budget")
 
-// browseBudget is the one deadline for a step of a browse: the integrity scan, or the catch-up under the first-open lock. A statement
-// that runs past it is stopped and rolled back, and a connection waits for a lock no longer than what remains of it
+// browseBudget tracks a deadline shared across integrity scans or lock-guarded browse catch-up steps.
 type browseBudget struct{ deadline time.Time }
 
-// newBrowseBudget starts a budget of the given length
+// newBrowseBudget returns a browseBudget expiring after length.
 func newBrowseBudget(length time.Duration) browseBudget {
 	return browseBudget{deadline: time.Now().Add(length)}
 }
 
-// remaining returns what is left of the budget, zero once it is spent
+// remaining returns the remaining duration until deadline, clamped at zero.
 func (b browseBudget) remaining() time.Duration {
 	return max(time.Until(b.deadline), 0)
 }
 
-// busy returns the busy timeout of a connection opened under the budget: what remains of it, and browseFloor at least. A wait for a lock
-// runs no statement that the deadline could stop, so the timeout bounds it instead
+// busy returns a busy timeout bounded by the remaining budget with a minimum of browseFloor.
 func (b browseBudget) busy() time.Duration {
 	return max(b.remaining(), browseFloor)
 }
 
-// check returns errOverBudget once the budget is spent
+// check returns errOverBudget if the budget has expired.
 func (b browseBudget) check() error {
 	if b.remaining() <= 0 {
 		return errOverBudget
@@ -109,13 +102,12 @@ func (b browseBudget) check() error {
 	return nil
 }
 
-// bound returns ctx with the deadline of the budget, which stops a statement that runs past it
+// bound derives a context limited to the remaining budget deadline.
 func (b browseBudget) bound(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithDeadline(ctx, b.deadline)
 }
 
-// stopped returns errOverBudget for a failure once the budget is spent, and err itself for a drift the step found, for the end of the
-// caller's own context and while the budget lasts
+// stopped converts post-deadline errors into errOverBudget while preserving drift errors and caller cancellations.
 func (b browseBudget) stopped(ctx context.Context, err error) error {
 	if _, drift := errors.AsType[*fault.Drift](err); drift || errors.Is(err, errOverBudget) || ctx.Err() != nil {
 		return err
@@ -126,18 +118,16 @@ func (b browseBudget) stopped(ctx context.Context, err error) error {
 	return err
 }
 
-// fileStamp is the size and the modification time of one file, when the file is there
+// fileStamp captures a file's size and modification time when present.
 type fileStamp struct {
 	size, mtime int64
 	there       bool
 }
 
-// signature stamps a database file and its write-ahead log. A committed write moves one of the two, so a scan vouches for the file only
-// while its signature stays the same
+// signature timestamps the main database file and WAL file to detect concurrent writes after a scan.
 type signature [2]fileStamp
 
-// signatureOf returns the signature of the database at path. A write-ahead log that holds no frame counts as no log: a connection that
-// can't write, as the scan's is, can leave an empty log behind, and an empty log holds no write
+// signatureOf reads the database signature, ignoring empty WAL files with no committed frames.
 func signatureOf(path string) signature {
 	var out signature
 	for i, member := range []string{path, path + "-wal"} {
@@ -148,17 +138,15 @@ func signatureOf(path string) signature {
 	return out
 }
 
-// browseScans keeps, for the process, one lock for each database file that a browse holds while it scans and catches the file up, so a
-// browse that comes meanwhile waits for that one and then finds its answer, and the signature of each file whose integrity scan ran past
-// its budget, so a browse that polls the same file runs no scan again until the file changes. Both are keyed by the database file with
-// its links followed
+// browseScans tracks per-file scan locks and file signatures after timed-out integrity checks,
+// keyed by resolved database path.
 var browseScans = struct {
 	sync.Mutex
 	locks map[string]*sync.Mutex
 	slow  map[string]signature
 }{locks: map[string]*sync.Mutex{}, slow: map[string]signature{}}
 
-// scanLock returns the lock that a browse of the database at path holds while it scans and catches the file up
+// scanLock returns the per-file mutex used during browse integrity checks and schema reconciliation.
 func scanLock(path string) *sync.Mutex {
 	key := fsx.Resolved(path)
 	browseScans.Lock()
@@ -171,9 +159,7 @@ func scanLock(path string) *sync.Mutex {
 	return lock
 }
 
-// SchemaDrift returns why the store file lags the declared layout, each declared table or column that it lacks, read on a connection
-// that never makes or changes the file. A file of the declared layout gives an empty string, and a read that fails returns its store
-// error
+// SchemaDrift describes missing schema tables or columns using a read-only connection without creating the file.
 func (a admin) SchemaDrift(ctx context.Context) (string, error) {
 	path, err := a.file()
 	if err != nil {
@@ -183,9 +169,8 @@ func (a admin) SchemaDrift(ctx context.Context) (string, error) {
 	return reason, err
 }
 
-// RepairDeclared brings the store file back to the declared layout on a working copy and writes the copy over the file, with a forensic
-// copy first when backup is set. The store's own connections are closed while it runs. A refusal that changed nothing is the error, and
-// every other failure is in Repaired.Failure
+// RepairDeclared reconciles schema drift onto a scratch copy and atomically promotes it over the store file,
+// creating an optional forensic backup first while store connections are paused.
 func (a admin) RepairDeclared(ctx context.Context, backup bool) (sessions.Repaired, error) {
 	path, err := a.file()
 	if err != nil {
@@ -197,15 +182,14 @@ func (a admin) RepairDeclared(ctx context.Context, backup bool) (sessions.Repair
 		repaired, err = a.s.redeclared(ctx, path, backup, false)
 		return err
 	})
-	// A copy that passed the probe before it went over the file proves the damage latched for the file gone
+	// Clearing the corruption latch after a clean reconciled promotion.
 	if err == nil && repaired.Strategy == reconcileStrategy {
 		a.s.mended(path)
 	}
 	return repaired, err
 }
 
-// ReconcileForBrowse adds the tables and columns that the store file lacks within sessions.BrowseReconcileBudget, so a browse can read it,
-// and reports whether it added any. A file of the declared layout gives false. Every refusal leaves the file as it was
+// ReconcileForBrowse applies missing additive tables and columns within BrowseReconcileBudget for read-only browse access.
 func (a admin) ReconcileForBrowse(ctx context.Context) (bool, error) {
 	path, err := a.file()
 	if err != nil {
@@ -214,8 +198,7 @@ func (a admin) ReconcileForBrowse(ctx context.Context) (bool, error) {
 	return a.s.catchUp(ctx, path)
 }
 
-// fileDrift returns the drift of the database at path as declaredDrift words it, read on a connection of its own that can't write and
-// never makes the file, with whether the drift is another layout. A read that fails returns its store error
+// fileDrift reads schema drift on a read-only connection and reports whether the file has an incompatible schema.
 func fileDrift(ctx context.Context, path string) (string, bool, error) {
 	var reason string
 	var other bool
@@ -230,8 +213,7 @@ func fileDrift(ctx context.Context, path string) (string, bool, error) {
 	return reason, other, nil
 }
 
-// fileHistory returns the history tables that the database at path lacks, read on a connection of its own that can't write and never
-// makes the file. A read that fails returns its store error
+// fileHistory returns any missing core history tables using a read-only connection.
 func fileHistory(ctx context.Context, path string) ([]string, error) {
 	var missing []string
 	err := readFile(path, func(db *sql.DB) error {
@@ -245,7 +227,7 @@ func fileHistory(ctx context.Context, path string) ([]string, error) {
 	return missing, nil
 }
 
-// missingHistory returns the history tables that the database the querier reaches lacks, in the order of historyTables
+// missingHistory returns core history tables absent from sqlite_master in historyTables order.
 func missingHistory(ctx context.Context, q querier) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (`+marks(len(historyTables))+`)`,
 		strings2any(historyTables)...)
@@ -265,9 +247,7 @@ func missingHistory(ctx context.Context, q querier) ([]string, error) {
 	return missing, nil
 }
 
-// declaredShape brings the file the transaction writes to into the declared layout the way an open does, without rebuilding detached
-// search indexes: the tables of additive, then the search indexes the settings enable. The one data it writes is what an open writes too:
-// the stored message counts when a trigger that counts them was missing, and the backfill marks of a search index it makes again
+// declaredShape applies additive tables/columns and search indexes inside tx without rebuilding detached FTS indexes.
 func declaredShape(ctx context.Context, tx *sql.Tx, want *sqlitex.Schema, keys []string, cjk bool) error {
 	plan, err := additive(ctx, tx, want, keys)
 	if err != nil {
@@ -280,7 +260,7 @@ func declaredShape(ctx context.Context, tx *sql.Tx, want *sqlitex.Schema, keys [
 	return searchable(ctx, tx, plan, cjk, stale)
 }
 
-// driftWords returns what a failed catch-up met in words: the reasons of another layout, or what SQLite or the check said
+// driftWords formats schema mismatch reasons or cited errors for user-facing failure details.
 func driftWords(err error) string {
 	if mismatch, other := errors.AsType[*sqlitex.Mismatch](err); other {
 		return strings.Join(mismatch.Reasons, ", and ")
@@ -288,9 +268,7 @@ func driftWords(err error) string {
 	return cited(err)
 }
 
-// lagging tells, from reads alone, how the database at path differs from the declared layout in what the declarative repair mends: a
-// table or column it lacks, an index, trigger, view or search index table that differs or is missing. It returns an empty string for a
-// file that an open would leave as it is, and a *sqlitex.Mismatch for a file of another layout
+// lagging inspects path in read-only mode for missing or divergent schema objects that declarative repair can add.
 func (s *store) lagging(ctx context.Context, path string) (string, error) {
 	want, err := declare(ctx, s.indexedKeys()...)
 	if err != nil {
@@ -308,21 +286,19 @@ func (s *store) lagging(ctx context.Context, path string) (string, error) {
 			return err
 		}
 		if why = changes(plan); why == "" {
-			why = "an index, a trigger, a view or a search index table of the declared layout is missing"
+			why = "an index, trigger, view, or search index table in the expected schema is missing"
 		}
 		return nil
 	})
 	return why, err
 }
 
-// redeclare runs the declarative repair of the repair task on the database at path, which opens cleanly and lags the declared layout,
-// and tells progress what it did. The repair works on the file the store uses only while the store has it closed and this process has
-// no read or write in flight
+// redeclare runs declarative schema repair on a healthy but outdated database, reporting progress.
 func (s *store) redeclare(ctx context.Context, path string, backup, force bool, progress sessions.Progress) error {
 	if backup {
-		progress("Repairing it, after making a backup...", sessions.ToneSaid)
+		progress("Backing up and repairing the database...", sessions.ToneSaid)
 	} else {
-		progress("Repairing it...", sessions.ToneSaid)
+		progress("Repairing the database...", sessions.ToneSaid)
 	}
 	var repaired sessions.Repaired
 	operate := func() error {
@@ -343,9 +319,9 @@ func (s *store) redeclare(ctx context.Context, path string, backup, force bool, 
 		return err
 	}
 	if !repaired.Repaired {
-		lines := []string{"The repair failed: " + strs.Sentence(repaired.Failure), "  The database was not changed."}
+		lines := []string{"Repair failed: " + strs.Sentence(repaired.Failure), "  The database was not changed."}
 		if repaired.Backup != "" {
-			lines = append(lines, "  The backup is kept at "+repaired.Backup+".")
+			lines = append(lines, "  Backup saved at "+repaired.Backup+".")
 		}
 		return errors.New(strings.Join(lines, "\n"))
 	}
@@ -357,40 +333,37 @@ func (s *store) redeclare(ctx context.Context, path string, backup, force bool, 
 	return nil
 }
 
-// redeclared repairs the layout of the database at path, which lags the declared layout and is otherwise sound, never on the only copy
-// of it. It holds the first-open lock, so no icebath opens the file meanwhile, and then path.repair.lock, which every repair of the file
-// takes, and each is a refusal when another holder keeps it. The locked part is redeclaredLocked. The error is a refusal that changed
-// nothing in the file, and every other failure is in Repaired.Failure. The caller closes the store's own connections to the file first
+// redeclared executes lock-coordinated declarative schema repair after acquiring the first-open and repair locks.
 func (s *store) redeclared(ctx context.Context, path string, backup, force bool) (sessions.Repaired, error) {
 	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	var out sessions.Repaired
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		out.Failure = "there is no session database at " + path + " to repair"
+		out.Failure = "no session database exists at " + path + " to repair"
 		return out, nil
 	} else if err != nil {
-		out.Failure = fmt.Sprintf("the session database at %s can't be read: %s", path, cited(err))
+		out.Failure = fmt.Sprintf("cannot read session database at %s: %s", path, cited(err))
 		return out, nil
 	}
-	// The repair reads and writes the file through its own connections, which need the store's functions
+	// Standalone repair connections need custom SQLite functions registered.
 	if err := registerFunctions(); err != nil {
 		return out, err
 	}
 	var refused error
 	err := sqlitex.FirstOpen(path, firstOpenWait, func(locked bool) error {
 		if !locked {
-			refused = fault.Contention(fmt.Sprintf("Another icebath is opening the session database at %s right now, so the repair stopped "+
-				"rather than change its layout under that open. Try again in a moment.", path), nil)
+			refused = fault.Contention(fmt.Sprintf("Another icebath process is opening the session database at %s right now, so repair stopped "+
+				"before modifying the schema. Try again in a moment.", path), nil)
 			return nil
 		}
 		release, held, holder, err := fsx.LockRecorded(ctx, path+".repair.lock", repairWait)
 		switch {
 		case !held && err != nil:
-			refused = fault.Contention(fmt.Sprintf("The repair lock for %s could not be taken (%s), so the repair stopped rather than race "+
-				"another icebath that may be repairing the file. Try again in a moment.", path, cited(err)), err)
+			refused = fault.Contention(fmt.Sprintf("Could not acquire repair lock for %s (%s), so repair stopped to avoid racing "+
+				"another process. Try again in a moment.", path, cited(err)), err)
 			return nil
 		case !held:
-			refused = fault.Contention(fmt.Sprintf("Another icebath is repairing %s right now (%s), so this repair stopped rather than race "+
-				"it. Run it again once the other finishes.", path, holder.String()), nil)
+			refused = fault.Contention(fmt.Sprintf("Another icebath process is repairing %s (%s), stopping repair. "+
+				"Try again once it finishes.", path, holder.String()), nil)
 			return nil
 		}
 		defer release()
@@ -403,14 +376,7 @@ func (s *store) redeclared(ctx context.Context, path string, backup, force bool)
 	return out, refused
 }
 
-// redeclaredLocked is the part of redeclared that runs under its locks. A process the holder scan finds, what the scan could not inspect
-// unless force goes past it, and a connection SQLite finds holding the file refuse the repair before anything is read. A file that lacks
-// the tables that hold its history, a file of another layout and a file that does not open cleanly are left alone, and a file the open
-// would leave as it is answers already_healthy. Otherwise the repair makes a forensic copy first when backup is set, takes the file alone,
-// copies it whole through SQLite, brings the copy into the declared layout in one transaction, checks it as an open and as a probe would,
-// and writes it over the file through SQLite, page by page in one transaction, on the connection that kept every other connection out
-// from the copy to the end. The file keeps its identity, so a process that held it reads the new pages and none is left writing a file
-// the path no longer names. The journal mode is set again on that connection
+// redeclaredLocked verifies file health and exclusivity, snapshots path, reconciles the copy, and promotes pages in place.
 func (s *store) redeclaredLocked(ctx context.Context, path string, backup, force bool) (sessions.Repaired, error) {
 	var out sessions.Repaired
 	if refused := writerRefusal(ctx, path, force); refused != nil {
@@ -418,7 +384,7 @@ func (s *store) redeclaredLocked(ctx context.Context, path string, backup, force
 	}
 	missing, err := fileHistory(ctx, path)
 	if err != nil {
-		out.Failure = "the database could not be read before the repair: " + cited(err)
+		out.Failure = "cannot read database before repair: " + cited(err)
 		return out, nil
 	}
 	if len(missing) > 0 {
@@ -427,35 +393,35 @@ func (s *store) redeclaredLocked(ctx context.Context, path string, backup, force
 	}
 	why, err := s.lagging(ctx, path)
 	if mismatch, other := errors.AsType[*sqlitex.Mismatch](err); other {
-		out.Failure = "the database has another layout, because " + strings.Join(mismatch.Reasons, ", and ") + ", which adding tables and " +
-			"columns can't mend"
+		out.Failure = "the database has an incompatible schema because " + strings.Join(mismatch.Reasons, ", and ") + ", which additive " +
+			"changes cannot fix"
 		return out, nil
 	}
 	if err != nil {
-		out.Failure = "the layout of the database could not be read before the repair: " + cited(err)
+		out.Failure = "cannot inspect database schema before repair: " + cited(err)
 		return out, nil
 	}
 	if why == "" {
 		out.Repaired, out.Strategy = true, "already_healthy"
 		return out, nil
 	}
-	// Adding tables and columns is no repair of damage, which the repair of a damaged file mends on a copy of its own
+	// Verifying integrity before attempting additive reconciliation, since damaged files use corruption repair instead.
 	switch verdict := opensCleanly(ctx, path); {
 	case verdict.Unavailable:
-		out.Failure = "the database could not be checked before the repair: " + verdict.Reason
+		out.Failure = "cannot verify database before repair: " + verdict.Reason
 		return out, nil
 	case !verdict.Healthy():
-		out.Failure = "the database does not open cleanly, which adding tables and columns does not mend: " + verdict.Reason
+		out.Failure = "database failed integrity check (additive repair does not fix corruption): " + verdict.Reason
 		return out, nil
 	}
-	// The repaired file comes back in the journal mode of its copy, so the mode is read first to tell a change afterwards
+	// Record initial journal mode so callers see whether promotion changed it.
 	before := modeBefore(ctx, path)
 	if backup {
-		// The forensic copy comes before the file is taken alone, since its raw read would drop the locks of that connection
+		// Create forensic backup before acquiring the exclusive SQLite lock so raw copy works cleanly.
 		kept, why := s.forensicBackup(path)
 		out.Backup = kept
 		if kept == "" {
-			out.Failure = "the backup was refused, so the repair stopped rather than change the only copy of the database: " + why
+			out.Failure = "backup failed, so repair stopped rather than modifying the only copy: " + why
 			return out, nil
 		}
 	}
@@ -464,7 +430,7 @@ func (s *store) redeclaredLocked(ctx context.Context, path string, backup, force
 		if contended, ok := errors.AsType[*sqlitex.Contended](err); ok {
 			return out, fault.Contention(contended.Error(), contended)
 		}
-		out.Failure = "the database could not be taken alone for the repair: " + cited(err)
+		out.Failure = "cannot acquire exclusive database lock for repair: " + cited(err)
 		return out, nil
 	}
 	defer release()
@@ -474,60 +440,57 @@ func (s *store) redeclaredLocked(ctx context.Context, path string, backup, force
 		return out, nil
 	}
 	if failed := unlinkTriple(scratch); failed != "" {
-		out.Failure = "a working copy an earlier repair left could not be removed: " + failed
+		out.Failure = "cannot remove leftover temporary copy from prior repair: " + failed
 		return out, nil
 	}
-	// A half reconciled copy beside the database could be taken for the real one
+	// Ensure partial scratch files do not linger beside the database.
 	defer func() {
 		if failed := unlinkTriple(scratch); failed != "" {
-			log.Warn().Str("path", scratch).Str("left", failed).Msg("The working copy of the session database layout repair could not be removed")
+			log.Warn().Str("path", scratch).Str("left", failed).Msg("Failed to remove temporary scratch database after layout repair")
 		}
 	}()
 	deadline, err := snapshotDeadline(path)
 	if err != nil {
-		out.Failure = fmt.Sprintf("the size of %s could not be read: %s", path, cited(err))
+		out.Failure = fmt.Sprintf("cannot determine size of %s: %s", path, cited(err))
 		return out, nil
 	}
 	if err := timed(ctx, deadline, func(ctx context.Context) error { return guard.Snapshot(ctx, scratch, deadline) }); err != nil {
-		out.Failure = fmt.Sprintf("a whole copy of %s to repair could not be made: %s", path, cited(err))
+		out.Failure = fmt.Sprintf("cannot snapshot %s for repair: %s", path, cited(err))
 		return out, nil
 	}
 	if failure := s.reshape(ctx, scratch); failure != "" {
 		out.Failure = failure
-		log.Error().Str("path", path).Str("reason", failure).Msg("The layout repair of the session database stopped, and the database is " +
-			"unchanged")
+		log.Error().Str("path", path).Str("reason", failure).Msg("Session database layout repair failed, database unchanged")
 		return out, nil
 	}
-	// The promotion copies the reconciled copy, so the time it may take follows the size of that copy
+	// Compute promotion timeout from the reconciled copy size.
 	promoteBy, err := snapshotDeadline(scratch)
 	if err != nil {
-		out.Failure = fmt.Sprintf("the size of %s could not be read: %s", scratch, cited(err))
+		out.Failure = fmt.Sprintf("cannot determine size of %s: %s", scratch, cited(err))
 		return out, nil
 	}
 	if err := timed(ctx, promoteBy, func(ctx context.Context) error { return guard.Promote(ctx, scratch, promoteBy) }); err != nil {
-		out.Failure = "the repaired copy could not be written over the database, which is unchanged: " + cited(err)
-		log.Error().Err(err).Str("path", path).Msg("The reconciled copy of the session database could not be written over it")
+		out.Failure = "cannot write repaired copy over database (database unchanged): " + cited(err)
+		log.Error().Err(err).Str("path", path).Msg("Failed to promote reconciled session database copy")
 		return out, nil
 	}
 	out.Repaired, out.Strategy, out.JournalBefore = true, reconcileStrategy, before
-	log.Warn().Str("path", path).Str("drift", why).Msg("Brought the session database into the declared layout on a copy and wrote the copy " +
-		"over it in one transaction")
+	log.Warn().Str("path", path).Str("drift", why).Msg("Reconciled session database schema on temporary copy and promoted it atomically")
 	s.restoreMode(ctx, guard.Conn(), path, before)
 	return out, nil
 }
 
-// reshape brings the working copy at scratch into the declared layout in one transaction, then checks it as an open would find it and as
-// a probe opens it. It returns why the copy is not fit to go over the database, and an empty string when it is. A copy that lacks a table
-// that holds the history is left as it is, since a table can go between the check of the file and the copy
+// reshape applies declared schema changes to scratch in one transaction, verifies zero remaining drift,
+// and confirms the copy opens cleanly.
 func (s *store) reshape(ctx context.Context, scratch string) string {
 	keys := s.indexedKeys()
 	want, err := declare(ctx, keys...)
 	if err != nil {
-		return "the declared layout could not be read: " + cited(err)
+		return "cannot load declared schema: " + cited(err)
 	}
 	conn, done, err := repairConn(ctx, scratch, "mode=rw&_pragma=busy_timeout(5000)&_txlock=immediate")
 	if err != nil {
-		return "the working copy could not be opened, so the database is unchanged: " + cited(err)
+		return "cannot open temporary copy (database unchanged): " + cited(err)
 	}
 	err = func() error {
 		tx, err := conn.BeginTx(ctx, nil)
@@ -552,30 +515,22 @@ func (s *store) reshape(ctx context.Context, scratch string) string {
 		return fmt.Sprintf(historyFailure, historyNamed(lost.missing))
 	}
 	if err != nil {
-		return "the tables and columns could not be added to the working copy, so the database is unchanged: " + driftWords(err)
+		return "cannot add missing tables or columns to temporary copy (database unchanged): " + driftWords(err)
 	}
 	why, err := s.lagging(ctx, scratch)
 	switch {
 	case err != nil:
-		return "the working copy could not be checked after the repair, so the database is unchanged: " + driftWords(err)
+		return "cannot inspect temporary copy after repair (database unchanged): " + driftWords(err)
 	case why != "":
-		return "the working copy still differs from the declared layout after the repair, so the database is unchanged: " + why
+		return "temporary copy still has schema drift after repair (database unchanged): " + why
 	}
 	if verdict := opensCleanly(ctx, scratch); !verdict.Healthy() {
-		return "the repaired copy does not open cleanly, so the database is unchanged: " + verdict.Reason
+		return "repaired copy failed integrity check (database unchanged): " + verdict.Reason
 	}
 	return ""
 }
 
-// catchUp adds, for a browse, the tables and columns that the database at path lacks, once and within budgets, and reports whether it
-// added any. A file of the declared layout answers false at once. It refuses, with a *fault.Drift and nothing written, a file that lacks
-// the tables that hold its history, a file of another layout, a file that a running icebath has open, which Owned marks, and a file the
-// holder scan can't vouch for. The full integrity scan runs before either lock is taken, within its own budget, so an icebath that opens
-// the file meanwhile never waits for the scan: a scan that runs past it refuses, and the signature of the file is kept so the same file is
-// not scanned again until it changes, and damage the scan finds is latched and refused as damage. Then the browse takes the maintenance
-// lock, so no automatic maintenance runs on the file during the catch-up, and the first-open lock, which an open of the file waits for.
-// Under both the drift is read again, the owner looked for again, the signature compared with the one the scan vouched for, the file and
-// its folder checked for write access, and the catch-up runs in one transaction within a fresh budget
+// catchUp runs bounded integrity verification and lock-guarded additive schema reconciliation during browse.
 func (s *store) catchUp(ctx context.Context, path string) (bool, error) {
 	reason, other, err := fileDrift(ctx, path)
 	if err != nil || reason == "" {
@@ -591,11 +546,11 @@ func (s *store) catchUp(ctx context.Context, path string) (bool, error) {
 	if other {
 		return false, &fault.Drift{Text: fmt.Sprintf(otherText, path, reason)}
 	}
-	// A running icebath that has the file open brings it up to date when it opens it again, so the browse never scans or writes beside it
+	// If another icebath process opens the file, let it update the schema on reopen rather than mutating concurrently.
 	if refused := ownerRefusal(path, reason); refused != nil {
 		return false, refused
 	}
-	// The first-open lock is tried once for no work, so a lock file that can't be used refuses before any scan
+	// Verify lock file writability non-blockingly before scanning.
 	release, held, err := takeFirstOpen(path)
 	if err != nil {
 		return false, &fault.Drift{Text: fmt.Sprintf(lockText, path, reason, firstOpenNoun, cited(err)), Err: err}
@@ -610,7 +565,7 @@ func (s *store) catchUp(ctx context.Context, path string) (bool, error) {
 		return false, err
 	}
 	tooSlow := func() error {
-		// An icebath that opened the file while the browse checked it is the one to bring it up to date
+		// Check whether an icebath owner appeared while waiting for or running the scan.
 		if holder, _ := browseOwner(path); holder != "" {
 			return ownedDrift(path, reason, holder)
 		}
@@ -634,11 +589,11 @@ func (s *store) catchUp(ctx context.Context, path string) (bool, error) {
 		if refused := ownerRefusal(path, reason); refused != nil {
 			return refused
 		}
-		// A write since the scan, such as one of an icebath that came and went, leaves bytes the scan never saw
+		// Reject if the database or WAL changed since integrity verification.
 		if signatureOf(path) != vouched {
 			return &fault.Drift{Text: fmt.Sprintf(changedText, path, reason)}
 		}
-		// SQLite makes its journal beside the file, so the folder must be writable as well as the file
+		// Check both the database file and its parent directory because SQLite creates journal files beside it.
 		for _, target := range []string{path, filepath.Dir(path)} {
 			if err := access(target); err != nil {
 				return &fault.Drift{Text: fmt.Sprintf(unwritableText, path, reason, target), Err: err}
@@ -677,12 +632,11 @@ func (s *store) catchUp(ctx context.Context, path string) (bool, error) {
 	if after != "" {
 		return false, &fault.Drift{Text: fmt.Sprintf(leftText, path, after)}
 	}
-	log.Warn().Str("path", path).Str("drift", reason).Msg("The session database lagged the declared layout, so a browse added the tables " +
-		"and columns it lacked")
+	log.Warn().Str("path", path).Str("drift", reason).Msg("Reconciled missing session database tables and columns during browse")
 	return true, nil
 }
 
-// readOnlyRefused reports whether SQLite refused a write because the file or its folder is read-only for this user
+// readOnlyRefused reports whether SQLite rejected a write due to read-only permissions.
 func readOnlyRefused(err error) bool {
 	if c, ok := code(err); ok && c&0xff == codeReadOnly {
 		return true
@@ -690,9 +644,8 @@ func readOnlyRefused(err error) bool {
 	return strings.Contains(message(err), "readonly")
 }
 
-// browseOwner returns, for a browse, the running icebath other than this process that has the database at path open, as a person reads
-// it, or why the holder scan can't prove that none has, when no icebath was found. Both are empty when no icebath has the file open. A
-// process that runs another program, such as a reader of the file, owns nothing
+// browseOwner returns a description of another running icebath process holding path,
+// or an inspection error message if holder ownership could not be verified.
 func browseOwner(path string) (string, string) {
 	var scope *holdScope
 	unproven := ""
@@ -714,14 +667,12 @@ func browseOwner(path string) (string, string) {
 	return "", unproven
 }
 
-// icebathHolder reports whether a process that has a store's database open runs icebath: a live process in the process records of the
-// store's settings folder, or one whose command line runs an icebath program
+// icebathHolder reports whether pid belongs to an active icebath instance in scope or runs an icebath executable.
 func icebathHolder(scope holdScope, pid int, argv []string) bool {
 	return scope.live[pid] || len(argv) > 0 && icebathProgram(argv)
 }
 
-// ownerRefusal returns the refusal of a browse of the database at path, which lags by reason, while a running icebath has it open or
-// while the holder scan can't prove that none has, and nil when no icebath has it open
+// ownerRefusal returns a Drift error if another icebath process opens path or holder verification failed.
 func ownerRefusal(path, reason string) error {
 	holder, unproven := browseOwner(path)
 	switch {
@@ -733,21 +684,18 @@ func ownerRefusal(path, reason string) error {
 	return nil
 }
 
-// ownedDrift returns the refusal of a browse of the database at path, which lags by reason, while the running icebath holder has it open
+// ownedDrift returns a Drift error marked Owned for an active icebath holder on path.
 func ownedDrift(path, reason, holder string) error {
 	return &fault.Drift{Text: fmt.Sprintf(ownedText, path, reason, holder), Owned: true}
 }
 
-// lagDamaged returns the refusal of a browse of the lagging database at path that is damaged as well, by detail. It is damage, so every
-// caller treats it as a damaged store
+// lagDamaged returns a corrupt StoreError describing both schema lag and integrity corruption on path.
 func lagDamaged(path, detail string) error {
 	return &fault.StoreError{Kind: fault.ErrCorrupt, Text: fmt.Sprintf(damagedLagText, path, detail)}
 }
 
-// verifyClean runs the part of a browse before the first-open lock: a file the process latched as damaged is refused as damaged, a file
-// whose scan ran past its budget at the same signature is refused by tooSlow without a scan, and otherwise the full integrity scan runs
-// within its own budget. A scan that runs past it keeps the signature and refuses by tooSlow, and damage it finds is latched and refused
-// as damage, since a column that a read lacks can hide damage elsewhere in the file. It returns the signature that the scan vouches for
+// verifyClean runs a bounded full integrity check before taking browse locks, latching corrupt files
+// and caching slow signatures so repeated browse polls do not re-run timed-out scans.
 func verifyClean(ctx context.Context, path string, tooSlow func() error) (signature, error) {
 	if reason, ok := latched(path); ok {
 		return signature{}, lagDamaged(path, reason)
@@ -777,11 +725,8 @@ func verifyClean(ctx context.Context, path string, tooSlow func() error) (signat
 	return mark, nil
 }
 
-// integrityProblem runs the full integrity check on the database at path, on a connection of its own that can't write, within the
-// budget, and returns the first three problems it reports, joined, or an empty string for a sound file. The full check, and not the
-// quick one, since the quick check passes an index with the right number of entries under the wrong keys. A check that SQLite stops on
-// damage returns what SQLite said as the problem. A check that runs past the budget returns errOverBudget, and any other failure returns
-// its store error
+// integrityProblem runs full PRAGMA integrity_check(3) on path within b and returns up to three problems joined.
+// Full check is required because quick_check misses index entries pointing to wrong keys.
 func integrityProblem(ctx context.Context, path string, b browseBudget) (string, error) {
 	if err := b.check(); err != nil {
 		return "", err
@@ -822,11 +767,7 @@ func integrityProblem(ctx context.Context, path string, b browseBudget) (string,
 	return strings.Join(problems[:min(3, len(problems))], "; "), nil
 }
 
-// applyAdditive adds the tables and columns that the database at path lacks, with every other object of the declared layout, in one
-// write transaction within the budget, on a connection of its own that writes in full on macOS. It writes no data beyond what
-// declaredShape writes, rebuilds no detached search index and stamps nothing. Every declared table and column is read inside the
-// transaction before it commits, and a drift left then is a *fault.Drift, so a step that SQLite skipped, a step that failed or a budget
-// that ran out leaves the file exactly as it was. A budget that runs out returns errOverBudget
+// applyAdditive applies declared additive schema objects and verifies zero remaining drift inside one bounded transaction.
 func (s *store) applyAdditive(ctx context.Context, path string, b browseBudget) error {
 	if err := b.check(); err != nil {
 		return err
@@ -870,11 +811,7 @@ func (s *store) applyAdditive(ctx context.Context, path string, b browseBudget) 
 	return nil
 }
 
-// maintenanceHeld takes the maintenance lock of the database at path, which lags by reason: the lock that lets one process at a time
-// run the automatic maintenance of the file, so no cleanup or rewrite of the file runs while the browse changes its shape. It waits for
-// another holder as long as the browse budget, the time another browse keeps the lock at most, and returns the release. The lock is
-// taken the way every other holder takes it, through fsx.Lock, so they all exclude each other. A holder that keeps it past the wait
-// refuses as maintenance in progress, and a lock file that can't be used refuses by name, both with nothing changed
+// maintenanceHeld acquires the maintenance file lock within BrowseReconcileBudget to exclude concurrent cleanup during browse catch-up.
 func maintenanceHeld(ctx context.Context, path, reason string) (func(), error) {
 	release, err := fsx.Lock(ctx, path+housekeepingLock, sessions.BrowseReconcileBudget)
 	if err == nil {
@@ -884,20 +821,17 @@ func maintenanceHeld(ctx context.Context, path, reason string) (func(), error) {
 		return nil, ctx.Err()
 	}
 	if timeout, busy := errors.AsType[*fsx.TimeoutError](err); busy {
-		holder := "its holder can't be named"
+		holder := "holder unknown"
 		if timeout.Holder > 0 {
-			holder = "held by " + sqlitex.Describe(timeout.Holder)
+			holder = "owned by " + sqlitex.Describe(timeout.Holder)
 		}
 		return nil, &fault.Drift{Text: fmt.Sprintf(maintainingText, path, holder), Err: err}
 	}
 	return nil, &fault.Drift{Text: fmt.Sprintf(lockText, path, reason, maintenanceNoun, cited(err)), Err: err}
 }
 
-// underFirstOpen runs fn holding the first-open lock of the database at path, which lags by reason, with whether the file is of the
-// declared layout by then. Another holder of the lock, such as another browse or an icebath that opens the file, is waited out by looking
-// again every siblingPoll, for the browse budget and siblingGrace at most: the drift gone meanwhile runs fn as current without the lock,
-// a running icebath found holding the file refuses as its owner, and a holder that keeps the lock past the bound refuses as busy. A lock
-// file that can't be used refuses at once
+// underFirstOpen acquires the first-open lock (polling until budget + siblingGrace while locked by another process),
+// failing if an active icebath owner or timeout is encountered.
 func underFirstOpen(ctx context.Context, path, reason string, fn func(current bool) error) error {
 	deadline := time.Now().Add(sessions.BrowseReconcileBudget + siblingGrace)
 	for {
@@ -908,7 +842,7 @@ func underFirstOpen(ctx context.Context, path, reason string, fn func(current bo
 		if held {
 			return func() error {
 				defer release()
-				// An icebath that opened the file and let it go, or another browse, may have brought it up to date already
+				// Re-check drift because another process may have reconciled the schema before releasing the lock.
 				pending, _, err := fileDrift(ctx, path)
 				if err != nil {
 					return err
@@ -939,11 +873,7 @@ func underFirstOpen(ctx context.Context, path, reason string, fn func(current bo
 	}
 }
 
-// takeFirstOpen takes the first-open lock of the database at path without waiting: the lock that sqlitex.FirstOpen takes for every open
-// of the file, so no icebath opens the file while the lock is held. The lock file records this process and
-// sessions.BrowseReconcilePurpose while it is held, after a pad byte that a holder on Windows locks, the way fsx records the holder of a
-// lock file. It returns the release, which clears the record and lets the lock go, and false while another holder has the lock. The error
-// says why the lock file can't be used at all
+// takeFirstOpen tries to acquire the first-open lock without blocking and records this PID and purpose at offset 1.
 func takeFirstOpen(path string) (func(), bool, error) {
 	f, held, err := fsx.OpenLocked(path+firstOpenLock, false)
 	if err != nil || !held {

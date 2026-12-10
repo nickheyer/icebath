@@ -19,54 +19,49 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// ChartSeries is one chart series: its name and its bar color in a theme.
+// ChartSeries defines a named data series and its theme color lookup.
 type ChartSeries struct {
 	Name  string
 	Color func(t theme.Theme) color.Color
 }
 
-// ChartSpec describes a chart: events, each in a series, drawn as a timeline of time stretches with one row each, oldest first, and bars
-// for each series' count in the stretch. The cursor moves along the stretches, older up and newer down, and the spec's actions run on the
-// cursor's stretch.
+// ChartSpec configures a timeline chart card with stacked series bars, cursor navigation, and stretch detail panes.
 type ChartSpec struct {
 	Title, Glyph, Key string
-	// Context is the keymap context for the chart's own actions, and Shared has other active contexts, such as a dialog's rows
+	// Context is the chart's primary keymap context; Shared lists additional active contexts.
 	Context string
 	Shared  []string
-	// Series has the moments' series, in their bars' stacking order
+	// Series defines the event series in bar stacking order.
 	Series []ChartSeries
-	// Moments drawn, read again when the cards' content changed or after a second, the stretches laid out again only when they changed
+	// Moments returns events to bucket into timeline stretches; re-read on content changes or once per second.
 	Moments func() []render.Moment
-	// Intro returns the lines over the legend, such as the chart's subject. The lines must not change while the chart is open, because
-	// everything in the chart sits under them: the chart keeps the row count that they first took at a width, cutting longer lines and
-	// padding shorter ones
+	// Intro returns static header lines displayed above the legend; its row count at a given width is preserved while open.
 	Intro func() []string
-	// Detail returns the lines under the chart for the cursor's stretch, such as its events
+	// Detail returns lines shown below the chart for the selected stretch.
 	Detail func(s render.Stretch) []string
-	// Facts returns the cursor's stretch's labeled values, which the chart lays out in two columns at its text width (render.Facts), a gap
-	// under the Detail lines. A chart without facts leaves it nil
+	// Facts returns labeled key-value metadata for the selected stretch, rendered in two columns below Detail.
 	Facts func(s render.Stretch) []render.Fact
-	// Empty returns the card's static text while there is nothing to draw, never an error's words
+	// Empty returns static placeholder text when no events exist (never error details).
 	Empty func() string
-	// Actions run on the cursor's stretch, and Free marks the actions that work without a stretch, such as reading again
+	// Actions maps action IDs to handlers; Free marks actions that work without a selected stretch.
 	Actions map[string]func(c *Chart, s render.Stretch) tea.Cmd
 	Free    map[string]bool
-	// Primary is the action that a click on the cursor's stretch runs
+	// Primary is the action invoked when clicking the selected stretch.
 	Primary string
-	// Hints returns the buttons for the cursor's stretch, which is nil without a stretch
+	// Hints returns footer action hints for the selected stretch (or nil when empty).
 	Hints func(c *Chart, s *render.Stretch) []wm.Hint
 }
 
-// Chart is a timeline chart card, with its legend over it and the cursor's stretch detail under it.
+// Chart is a timeline chart card with a series legend and stretch detail pane.
 type Chart struct {
 	env  *Env
 	spec ChartSpec
-	// at is the cursor's stretch by its first moment, kept while the stretches are laid out again. Zero means the newest stretch
+	// at tracks the selected stretch start time across layout updates; zero selects the newest stretch.
 	at     time.Time
 	cursor int
-	// top is the first visible stretch
+	// top is the index of the first visible stretch.
 	top int
-	// laid is the last layout: the moments, its room, width and axis inset, and the stretches and rows it made
+	// laid caches the most recent timeline bucketing and row layout.
 	laid struct {
 		ok             bool
 		moments        []render.Moment
@@ -76,31 +71,28 @@ type Chart struct {
 		grain          render.Grain
 		rows           [][]render.ChartRun
 	}
-	// pane has the cursor's stretch detail under the rule, which scrolls on its own beside its scrollbar like a list's detail
+	// pane renders the scrollable stretch detail section below the divider.
 	pane detailPane
-	// rowsAt is the first visible stretch's view row, and rowsIn is the visible stretch count, which clicks read
+	// rowsAt and rowsIn track the visible stretch row bounds for mouse hit testing.
 	rowsAt, rowsIn int
-	// play is the timeline playing from its first stretch to its last: whether it plays, its frame, and a play count, so a stopped play's
-	// frames are dropped
+	// play tracks timeline playback animation state and generation to ignore stale frames.
 	play struct {
 		on         bool
 		frame, gen int
 	}
-	// w is the width at the last paint, and railed reports whether the stretches ran past their rows then, beside a scrollbar. grip is the
-	// scrollbar's pointer state, and side has the rows laid beside the scrollbar at the last paint.
+	// w, railed, grip, and side track the last painted width and stretch scrollbar state.
 	w      int
 	railed bool
 	grip   Grip
 	side   render.Scrolled
 	turns  *wheel.Wheel
-	// introW and introN are the width and the row count that the intro first took at that width, which it keeps while the chart is open
+	// introW and introN lock the intro height at the current width while open.
 	introW, introN int
-	// shot is the last drawn view
+	// shot caches the last rendered chart view.
 	shot chartShot
 }
 
-// chartKey has the state a chart's view depends on: the card change count, the size, the axis inset, the theme, the cursor's stretch, the
-// first visible stretch, a play's frame, the scrollbar's state and lit part, and the detail's scroll and lit part.
+// chartKey captures every input that affects the rendered chart output.
 type chartKey struct {
 	news        uint64
 	w, h, inset int
@@ -116,8 +108,7 @@ type chartKey struct {
 	paneLit     ScrollPart
 }
 
-// chartShot is a chart's last drawn view, kept while the key stays the same and for a second at most, because a chart's moments may follow
-// the clock.
+// chartShot caches a rendered chart view for up to one second while chartKey matches.
 type chartShot struct {
 	ok   bool
 	key  chartKey
@@ -125,13 +116,13 @@ type chartShot struct {
 	view string
 }
 
-// chartFrames is the frame count of a timeline play, and chartFPS is the frames per second.
+// chartFrames and chartFPS configure timeline playback duration and frame rate.
 const (
 	chartFrames = 42
 	chartFPS    = 12
 )
 
-// chartFrame is a chart play's next frame, for that chart only.
+// chartFrame delivers an animation tick to a specific Chart instance.
 type chartFrame struct {
 	chart      *Chart
 	gen, frame int
@@ -139,20 +130,19 @@ type chartFrame struct {
 
 func (f chartFrame) Addressee() wm.Card { return f.chart }
 
-// Play plays the timeline from its first stretch to its last in the order it was learned, showing each stretch in turn. Any key stops it at
-// its end.
+// Play animates the timeline from oldest to newest stretch; any key or action stops playback.
 func (c *Chart) Play() tea.Cmd {
 	c.play.gen++
 	c.play.on, c.play.frame = true, 0
 	return c.tick(c.play.gen, 1)
 }
 
-// tick returns the play's frame after a pause.
+// tick schedules the next playback frame.
 func (c *Chart) tick(gen, frame int) tea.Cmd {
 	return tea.Tick(time.Second/chartFPS, func(time.Time) tea.Msg { return chartFrame{chart: c, gen: gen, frame: frame} })
 }
 
-// shown returns the stretch count that a play shows at its frame, and all n stretches while nothing plays.
+// shown returns the number of stretches visible at the current playback frame.
 func (c *Chart) shown(n int) int {
 	if !c.play.on {
 		return n
@@ -170,17 +160,16 @@ func (c *Chart) Glyph() string    { return c.spec.Glyph }
 func (c *Chart) Selectable() bool { return true }
 func (c *Chart) Init() tea.Cmd    { return nil }
 
-// Retitle renames the chart, which its hub then uses in its trail.
+// Retitle updates the chart title displayed in its hub breadcrumb trail.
 func (c *Chart) Retitle(title string) { c.spec.Title = title }
 
-// Closed runs when the chart leaves its hub, and the intro takes its row count again the next time the chart shows.
+// Closed resets the locked intro row count when the chart leaves its hub.
 func (c *Chart) Closed() tea.Cmd {
 	c.introW = 0
 	return nil
 }
 
-// Contexts returns the chart's own context, the shared contexts and the list keys. The paging keys scroll the detail while it has more lines
-// than it shows, like a list's paging keys, and page the stretches otherwise.
+// Contexts returns active keymap contexts, enabling detail paging keys only when the detail pane overflows.
 func (c *Chart) Contexts() []string {
 	var out []string
 	if c.spec.Context != "" {
@@ -193,7 +182,7 @@ func (c *Chart) Contexts() []string {
 	return append(out, keys.List)
 }
 
-// The stretch under the cursor, false while there is none
+// Stretch returns the stretch under the cursor, or false if none is selected.
 func (c *Chart) Stretch() (render.Stretch, bool) {
 	if c.cursor < 0 || c.cursor >= len(c.laid.stretches) {
 		return render.Stretch{}, false
@@ -211,7 +200,7 @@ func (c *Chart) Hints() []wm.Hint {
 	return c.spec.Hints(c, nil)
 }
 
-// Place of the stretch under the cursor among them all
+// Status returns the cursor position or playback progress summary.
 func (c *Chart) Status() string {
 	n := len(c.laid.stretches)
 	switch {
@@ -301,19 +290,19 @@ func (c *Chart) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return c, nil
 }
 
-// rail returns the scrollbar beside the visible stretches, capped with their paging keys and lit where the pointer is on it.
+// rail returns the scrollbar state for the visible stretch rows.
 func (c *Chart) rail() Scrollbar {
 	return c.grip.On(Scrollbar{Height: c.rowsIn, Total: len(c.laid.stretches), Offset: c.top, Visible: c.rowsIn,
 		Up: c.env.Keys.First("list.page.up"), Down: c.env.Keys.First("list.page.down")})
 }
 
-// onRail reports whether column x lies on the scrollbar's rail beside the stretches at the last paint.
+// onRail reports whether column x is on the stretch scrollbar rail.
 func (c *Chart) onRail(x int) bool { return c.railed && x >= c.w-space.Rail }
 
-// onBar reports whether the cell lies on the scrollbar's rail beside the stretches at the last paint.
+// onBar reports whether cell (x, y) is on the stretch scrollbar.
 func (c *Chart) onBar(x, y int) bool { return y >= c.rowsAt && y < c.rowsAt+c.rowsIn && c.onRail(x) }
 
-// Grabs reports whether a press at the cell grabs the thumb on the scrollbar beside the stretches or beside the detail.
+// Grabs reports whether pressing (x, y) grabs either the stretch or detail scrollbar thumb.
 func (c *Chart) Grabs(x, y int) bool {
 	if c.onBar(x, y) && c.rail().OnTrack(y-c.rowsAt) {
 		return true
@@ -321,20 +310,19 @@ func (c *Chart) Grabs(x, y int) bool {
 	return c.pane.grabs(x, y, c.w, c.env)
 }
 
-// Hover lights the part of a scrollbar under the pointer, beside the stretches or beside the detail, and reports whether the lit part
-// changed. The view's key has both lit parts, so the chart draws again only then.
+// Hover updates scrollbar hover state and reports whether the hovered part changed.
 func (c *Chart) Hover(x, y int) bool {
 	rows := c.grip.Hover(c.rail(), y-c.rowsAt, x >= 0 && c.onBar(x, y))
 	detail := c.pane.hover(x, y, c.w, c.env)
 	return rows || detail
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls an overflowing chart pane: the stretches or the detail.
+// Wheels reports whether wheel scrolling at (x, y) scrolls the stretches or detail pane.
 func (c *Chart) Wheels(x, y int) bool {
 	return c.railed && y >= c.rowsAt && y < c.rowsAt+c.rowsIn || c.pane.overflows() && c.pane.covers(y)
 }
 
-// railClick pages the stretches for a click on a scrollbar cap at row, and grabs the thumb for a click on its track.
+// railClick handles clicks on the stretch scrollbar caps or track.
 func (c *Chart) railClick(row int) {
 	switch hit, top := c.grip.Press(c.rail(), row); hit {
 	case ScrollPageUp:
@@ -346,7 +334,7 @@ func (c *Chart) railClick(row int) {
 	}
 }
 
-// scrollTo shows the stretches from top on, and it moves the cursor onto the nearest shown stretch when the cursor was out of sight.
+// scrollTo moves the first visible stretch to top and clamps the cursor into view.
 func (c *Chart) scrollTo(top int) {
 	c.top = min(max(top, 0), max(len(c.laid.stretches)-c.rowsIn, 0))
 	switch {
@@ -357,13 +345,12 @@ func (c *Chart) scrollTo(top int) {
 	}
 }
 
-// move moves the cursor for a list movement action, up to an older stretch and down to a newer one, by the same steps a list's cursor
-// takes: a page is the visible stretch count.
+// move updates the cursor using standard list movement actions.
 func (c *Chart) move(id string) {
 	c.pick(listMove(id, c.cursor, len(c.laid.stretches), c.rowsIn))
 }
 
-// Puts the cursor on the stretch, held among them
+// pick moves the cursor to stretch index i, clamped to valid bounds.
 func (c *Chart) pick(i int) {
 	if len(c.laid.stretches) == 0 {
 		return
@@ -372,7 +359,7 @@ func (c *Chart) pick(i int) {
 	c.at = c.laid.stretches[c.cursor].Start
 }
 
-// colors returns the series colors in the theme.
+// colors resolves series foreground colors from theme t.
 func (c *Chart) colors(t theme.Theme) []color.Color {
 	out := make([]color.Color, len(c.spec.Series))
 	for i, series := range c.spec.Series {
@@ -383,8 +370,7 @@ func (c *Chart) colors(t theme.Theme) []color.Color {
 	return out
 }
 
-// lay lays the moments out in stretches that fit the room and in rows that fit the width with the inset beside the axis, again only when
-// any of those or the moments changed. The cursor stays on its stretch, otherwise it goes to the newest stretch.
+// lay recomputes timeline stretches and rows when inputs or moments change, preserving cursor position by timestamp.
 func (c *Chart) lay(moments []render.Moment, room, w, inset int, t theme.Theme) {
 	l := &c.laid
 	if l.ok && l.room == room && l.w == w && l.inset == inset && l.look == t.ID() && slices.Equal(l.moments, moments) {
@@ -404,11 +390,7 @@ func (c *Chart) lay(moments []render.Moment, room, w, inset int, t theme.Theme) 
 	c.pick(c.cursor)
 }
 
-// legend returns the series legend in rows at most tw columns wide, set at the text column: each series' swatch in its color, a blank, its
-// name and its moment count, ColumnGap apart. A series that fits a row never breaks over two rows. A series too wide for a row has its
-// name wrapped under the name's first column, with the count after the name's last line or under it, and a text column too narrow for the
-// swatch and a wide character beside it shows the names without swatches. The rows break where they would with every count as wide as
-// the count of all moments, which no series' count passes, so the rows hold still while the counts change.
+// legend formats series color swatches, names, and total counts across rows up to tw columns wide.
 func (c *Chart) legend(moments []render.Moment, colors []color.Color, tw int, t theme.Theme) []string {
 	counts := make([]int, len(c.spec.Series))
 	for _, m := range moments {
@@ -477,12 +459,10 @@ func (c *Chart) legend(moments []render.Moment, colors []color.Color, tw int, t 
 	return rows
 }
 
-// View returns the chart, drawn again only when the cards' content, the size, the theme, the cursor, the visible stretches or a play's frame
-// changed, or after a second.
+// View renders the chart, reusing the cached output for up to one second if state is unchanged.
 func (c *Chart) View(w, h int) string {
 	if narrow(w) {
-		// A pane too narrow for text forgets the last paint's stretches and scrollbar, so no click, grab or wheel turn lands on a row that is
-		// not drawn
+		// Clear cached layout bounds on narrow panes so mouse events cannot hit hidden rows.
 		c.w, c.rowsIn, c.railed, c.shot.ok = w, 0, false, false
 		c.grip.Drop()
 		c.pane.hide()
@@ -497,19 +477,16 @@ func (c *Chart) View(w, h int) string {
 	return view
 }
 
-// key returns the state the chart's view depends on now.
+// key builds the cache key for the current chart state.
 func (c *Chart) key(w, h int, t theme.Theme) chartKey {
 	return chartKey{news: news.Load(), w: w, h: h, inset: c.env.InsetX(), look: lookOf(t), cursor: c.cursor, top: c.top, playing: c.play.on,
 		frame: c.play.frame, railed: c.railed, lit: c.rail().Lit(), room: c.rowsIn, scroll: c.pane.scroll, paneLit: c.pane.lit(c.env)}
 }
 
-// chartLeast is the minimum row count for the stretches, and detailLeast is the minimum row count for the detail under the rule.
+// chartLeast and detailLeast set minimum row counts for stretches and detail panes.
 const chartLeast, detailLeast = 3, 3
 
-// draw returns the chart in a pane w columns wide: the intro, the legend and the scale over the chart, each a gap apart, then the visible
-// stretches with the cursor's mark beside its stretch and a scrollbar while they run past their rows, then the running total's trail, and
-// under a rule the detail for the cursor's stretch, which scrolls beside its own scrollbar while it runs past its rows. Every block starts
-// at the text column.
+// draw renders the intro, legend, scale, visible stretch rows with scrollbar, running total trail, and detail pane.
 func (c *Chart) draw(w, h int, t theme.Theme) string {
 	c.w = w
 	tw, lw := textWidth(w), lineWidth(w)
@@ -529,8 +506,7 @@ func (c *Chart) draw(w, h int, t theme.Theme) string {
 	if len(head) > 0 {
 		head = append(head, gaps()...)
 	}
-	// The intro keeps its largest row count at this width, so a spec that shortens it anyway never moves the chart under it, and a longer
-	// intro shows whole
+	// Preserve the largest intro row count seen at this width to prevent layout shifts.
 	c.introW, c.introN = w, heldCount(c.introW == w, c.introN, len(head))
 	head = heldRows(head, c.introN)
 	if len(moments) == 0 {
@@ -546,8 +522,7 @@ func (c *Chart) draw(w, h int, t theme.Theme) string {
 	}
 	colors := c.colors(t)
 	head = append(append(head, c.legend(moments, colors, tw, t)...), gaps()...)
-	// The chart takes the rows that the head leaves, less a third of the height for the detail under its rule, and less the trail's row.
-	// The scale over the chart keeps the same row count regardless of its dates, so the stretches hold still while its dates change
+	// Reserve space for detail and trail rows; scale height stays constant across date updates.
 	keep := 0
 	if c.spec.Detail != nil || c.spec.Facts != nil {
 		keep = max(h/3, detailLeast) + ruled
@@ -555,13 +530,11 @@ func (c *Chart) draw(w, h int, t theme.Theme) string {
 	c.lay(moments, max(h-len(head)-scaleRows(tw)-space.Gap-1-keep, chartLeast), tw, inset, t)
 	head = append(append(head, c.scale(tw, t)...), gaps()...)
 	l := &c.laid
-	// A view too short for the head and the first stretches lays the chart out for the rows it needs, taller than the view, and the window
-	// around the chart scrolls it, so no stretch is out of reach at any size
+	// Expand height when needed so minimum stretch rows remain reachable via outer scrolling.
 	if least := min(chartLeast, len(l.stretches)); h-len(head) < least {
 		h = len(head) + least
 	}
-	// A pane too short for the rows the stretches were laid out in shows the rows that fit, so the scrollbar and the clicks cover only rows
-	// on screen
+	// Clamp shown rows to available viewport height for accurate hit testing.
 	shown := min(l.room, len(l.stretches), max(h-len(head), 0))
 	if c.cursor < c.top {
 		c.top = c.cursor
@@ -573,7 +546,7 @@ func (c *Chart) draw(w, h int, t theme.Theme) string {
 	painted := render.PaintTimeline(l.rows, colors, t, c.cursor)
 	out := head
 	c.rowsAt, c.rowsIn = len(out), shown
-	// A play shows the stretches up to its frame and leaves the later rows blank
+	// Leave future stretches blank during playback animation.
 	visible := c.shown(len(l.stretches))
 	rows := make([]string, 0, shown)
 	for i := c.top; i < c.top+shown; i++ {
@@ -594,7 +567,7 @@ func (c *Chart) draw(w, h int, t theme.Theme) string {
 		rows = c.side.Lay(c.rail(), rows, w, t)
 	}
 	out = append(out, rows...)
-	// The trail's row stays blank until a play shows every stretch, so nothing under it moves
+	// Leave the running total trail blank until playback reveals all stretches.
 	if len(painted) > len(l.stretches) {
 		trail := ""
 		if visible == len(l.stretches) {
@@ -602,7 +575,7 @@ func (c *Chart) draw(w, h int, t theme.Theme) string {
 		}
 		out = append(out, trail)
 	}
-	// The detail has the rows under the chart less its rule, and a stretch without a free row gets neither a rule nor any room
+	// Render the detail pane below a divider when space allows.
 	s, ok := c.Stretch()
 	rest := h - len(out) - ruled
 	if ok && (c.spec.Detail != nil || c.spec.Facts != nil) && rest > 0 {
@@ -622,8 +595,7 @@ func (c *Chart) draw(w, h int, t theme.Theme) string {
 	return view
 }
 
-// scaleRows returns the rows that the chart keeps for its scale at text width tw: as many as the longest grain's text without its days
-// wraps to, and one at least. The scale shows its days only on one row, so the rows stay the same while the days change.
+// scaleRows returns the fixed row count reserved for the time scale label at width tw.
 func scaleRows(tw int) int {
 	n := 1
 	for _, grain := range []render.Grain{render.Daily, render.Weekly, render.Monthly, render.Yearly} {
@@ -632,8 +604,7 @@ func scaleRows(tw int) int {
 	return n
 }
 
-// scale returns the chart's scale in scaleRows rows at most tw columns wide, set at the text column: its grain and the days it spans on one
-// row. A text too long for one row leaves out the days, which the stretches' labels show, and wraps.
+// scale formats the time granularity and spanned date range, falling back to granularity alone on narrow widths.
 func (c *Chart) scale(tw int, t theme.Theme) []string {
 	rows := make([]string, scaleRows(tw))
 	l := &c.laid
@@ -653,7 +624,7 @@ func (c *Chart) scale(tw int, t theme.Theme) []string {
 	return rows
 }
 
-// scaleOf returns the chart's grain and the days it spans, in the window's language.
+// scaleOf returns the localized time granularity and date range label.
 func scaleOf(grain render.Grain, first, last time.Time) string {
 	said := lang.Window()
 	from, to := said.Date(first), said.Date(last)
@@ -668,7 +639,7 @@ func scaleOf(grain render.Grain, first, last time.Time) string {
 	return lang.T("One row a day, from %s to %s.", from, to)
 }
 
-// grainOf returns the chart's grain without the days it spans, in the window's language.
+// grainOf returns the localized time granularity label without dates.
 func grainOf(grain render.Grain) string {
 	switch grain {
 	case render.Weekly:

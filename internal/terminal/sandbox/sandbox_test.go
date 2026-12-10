@@ -9,7 +9,7 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// The container program the setting names is told as the setting writes it, while one found by itself is told as it was found
+// Verifies that Told returns the raw written config value for configured programs and the resolved path for auto-detected programs.
 func TestTheProgramIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -40,12 +40,12 @@ func TestTheProgramIsToldAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if found := Docker(cfg, nil); found != program {
-		t.Fatalf("the program run is %q", found)
+		t.Fatalf("Docker() = %q, want %q", found, program)
 	}
 	if told := Told(cfg, program); told != "${ICEBATH_TEST_ENGINE}" {
-		t.Fatalf("the program is told as %q", told)
+		t.Fatalf("Told() = %q, want ${ICEBATH_TEST_ENGINE}", told)
 	}
 	if told := Told(cfg, "/usr/bin/podman"); told != "/usr/bin/podman" {
-		t.Fatalf("a program found by itself is told as %q", told)
+		t.Fatalf("Told() = %q, want /usr/bin/podman", told)
 	}
 }

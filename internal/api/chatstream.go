@@ -17,15 +17,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Names of the events a stream carries beside the pieces of the reply
+// SSE event names emitted alongside standard chat completion chunks.
 const (
 	toolProgressEvent = "icebath.tool.progress"
 	statusEvent       = "icebath.status"
 	approvalEvent     = "approval.request"
 )
 
-// shown returns what a client shows for a tool call: the tool's title, the call's whole subject when the tool marks a subject argument,
-// otherwise the title again, and a sign for the tool's kind.
+// shown returns the display title, subject label, and icon for a tool call.
 func (a *API) shown(tool, arguments string) (title, label, sign string) {
 	title, label, sign = tool, tool, tools.Def{}.Sign()
 	if a.tools == nil {
@@ -45,7 +44,7 @@ func (a *API) shown(tool, arguments string) (title, label, sign string) {
 	return title, label, sign
 }
 
-// What a stream tells of a tool the agent starts or ends, none for a step that is neither
+// toolProgress converts assistant tool calls and tool results into SSE progress payloads.
 func (a *API) toolProgress(step runner.Step) []map[string]any {
 	message := step.Message
 	if message == nil {
@@ -55,7 +54,7 @@ func (a *API) toolProgress(step runner.Step) []map[string]any {
 	switch message.GetRole() {
 	case sessionsv1.Role_ROLE_ASSISTANT:
 		for _, call := range message.GetToolCalls() {
-			// A call through tool search shows as a call of the tool it runs
+			// Unwrap tool_search proxy calls to display the underlying tool.
 			call = tools.Shown(call)
 			arguments := cmp.Or(call.GetShown(), call.GetArguments())
 			title, label, sign := a.shown(call.GetName(), arguments)
@@ -72,7 +71,7 @@ func (a *API) toolProgress(step runner.Step) []map[string]any {
 	return out
 }
 
-// The approval prompts waiting, as a program is told them
+// approvalsOf formats pending approval prompts for SSE payloads.
 func approvalsOf(run string, waiting []runner.Approval) map[string]any {
 	prompts := make([]any, 0, len(waiting))
 	for _, approval := range waiting {
@@ -90,8 +89,7 @@ func approvalsOf(run string, waiting []runner.Approval) map[string]any {
 	return map[string]any{"run_id": run, "approvals": prompts}
 }
 
-// Answers a request of chat completions as the agent writes: each piece of the reply as it comes, what the agent does besides writing
-// where the profile tells that, and at the end how the reply ended and what it used. The reply stops when the program stops listening
+// chatStream streams chat completion deltas, reasoning, tool progress, and approvals until the turn finishes or the client disconnects.
 func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Config, ask asking, id, model string, created int64,
 	headers map[string]string) error {
 	ctx := r.Context()
@@ -110,7 +108,7 @@ func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	for {
 		taken, over, err := t.steps.next(ctx, keepalive)
 		if err != nil {
-			// The program is gone, so nobody reads what the agent would write
+			// Stop the run if the client disconnects.
 			t.stop()
 			return nil
 		}
@@ -124,7 +122,7 @@ func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Con
 		for _, step := range taken {
 			switch {
 			case step.Restart:
-				// What streamed so far was dropped: a program that shows the stream is told, as it can't take text back
+				// Notify the client that prior streamed content was discarded due to a retry.
 				out.send(statusEvent, map[string]any{"status": "restarted"})
 			case step.Delta != "":
 				wrote = true
@@ -147,7 +145,7 @@ func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	}
 	reply := t.run.Reply
 	reason, completed := finished(reply)
-	// A reply that never streamed is sent whole
+	// Send the complete reply text if nothing was streamed incrementally.
 	if text := a.inlined(cfg, reply.Text); !wrote && strings.TrimSpace(text) != "" {
 		out.send("", chunk(map[string]any{"content": text}, nil))
 	}

@@ -18,8 +18,7 @@ func Register(host *status.Status, ap *approvals.Approvals) {
 	host.Register(report{approvals: ap})
 }
 
-// Whether the agent asks before risky commands: the mode in the brief report, what wins over it, the allowlist, the rules where nobody
-// watches and the channel prompts go through in the full one
+// Sections builds the approval status section for brief and full reports.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	mode := status.Row{Label: "Approvals", Value: approvals.ModeShown(cfg), Mark: status.Good}
@@ -42,7 +41,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		unwatched.Rows = append(unwatched.Rows, status.Row{Label: place.label, Value: status.Chosen(cfg, place.key)})
 	}
 	through := status.Row{Label: "Approval channel", Value: status.Chosen(cfg, approvalsconfig.Transport)}
-	// A channel other than the session says how it asks: beside the session or in its place, the kinds it takes and whether its answers last
+	// Include delivery details when an external approval channel is configured.
 	if name := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Transport))); name != "" && name != approvalsconfig.Builtin {
 		place := "Channel only"
 		if cfg.GetBool(approvalsconfig.TransportBeside) {
@@ -52,7 +51,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if cfg.GetBool(approvalsconfig.TransportLasting) {
 			lasts = "Session and permanent approvals allowed"
 		}
-		takes := "None, all requests stay in the session"
+		takes := "None (all requests stay in session)"
 		if kinds := cfg.GetStringSlice(approvalsconfig.TransportKinds); len(kinds) > 0 {
 			takes = strs.Capital(strs.And(kinds))
 		}

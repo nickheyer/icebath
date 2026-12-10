@@ -37,16 +37,16 @@ func Register(host *server.Server, a *approvals.Approvals, cfg *config.Config, s
 	host.Register(service)
 }
 
-// Keeps whether a session skips asking on its record, whichever way it changed, so the session skips again once it is opened again
+// keepYolo persists a session's yolo setting so it is restored on reopen.
 func (s *service) keepYolo(id string) {
 	store, err := s.sessions.Current()
 	if err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("The session store could not be opened to keep whether a session skips approvals")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to open session store to persist yolo setting")
 		return
 	}
 	on := s.approvals.Yolo(id)
 	if err := store.Update(context.Background(), id, sessions.Change{Yolo: &on}); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Whether the session skips approvals could not be kept on its record")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to persist session yolo setting")
 	}
 }
 
@@ -65,7 +65,7 @@ func (s *service) Test(ctx context.Context, request *approvalsv1.TestRequest) (*
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 	} else if !found {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "There is no command environment named “"+request.GetBackend()+"”. Use one such as local or docker.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, `Unknown command backend "`+request.GetBackend()+`". Use a configured backend such as local or docker.`)
 	}
 	e := s.approvals.Evaluate(cfg, "", request.GetCommand(), backend.Name, backend.Isolated)
 	return &approvalsv1.TestResponse{Command: e.Command, Backend: e.Backend, Verdict: e.Verdict, ExitCode: int32(e.Code), Rule: e.Rule,
@@ -80,10 +80,10 @@ func (s *service) Suggest(ctx context.Context, request *approvalsv1.SuggestReque
 	name := cmp.Or(request.GetStore(), cfg.GetString(sessionsconfig.Store))
 	store, err := s.sessions.Store(name)
 	if err != nil {
-		// A store the settings name by a variable is said as they write it, never as the name the variable reads as
+		// Report the raw configured expression rather than its expanded env value.
 		if written := cast.ToString(cfg.Written(sessionsconfig.Store)); request.GetStore() == "" && written != name {
-			return nil, connect.NewError(connect.CodeNotFound, "There is no session storage named "+strings.TrimSpace(written)+". "+
-				"Pick one under Storage in Session storage.")
+			return nil, connect.NewError(connect.CodeNotFound, "Unknown session store "+strings.TrimSpace(written)+". "+
+				"Select one under Storage in Session storage.")
 		}
 		return nil, connect.NewError(connect.CodeNotFound, err.Error())
 	}
@@ -124,8 +124,7 @@ func (s *service) List(ctx context.Context, request *approvalsv1.ListRequest) (*
 	return response, nil
 }
 
-// Refuses a session that is not of the profile the request names, its window's for a request that names none, otherwise the one in use, so
-// a window on a shared server never reads or changes whether a session of another profile asks
+// owned verifies that session id belongs to the target profile so requests cannot inspect or modify another profile's sessions.
 func (s *service) owned(ctx context.Context, named, id string) error {
 	cfg, err := server.Profile(ctx, s.config, named)
 	if err != nil {
@@ -133,7 +132,7 @@ func (s *service) owned(ctx context.Context, named, id string) error {
 	}
 	of, err := s.sessions.Profile(ctx, cfg, id)
 	if err != nil || of.Profile() != cfg.Profile() {
-		return connect.NewError(connect.CodeNotFound, "There is no session "+id+" in the profile "+cfg.Profile()+".")
+		return connect.NewError(connect.CodeNotFound, "Session "+id+" was not found in profile "+cfg.Profile()+".")
 	}
 	return nil
 }
@@ -160,12 +159,12 @@ func (s *service) Disallow(ctx context.Context, request *approvalsv1.DisallowReq
 		return nil, err
 	}
 	if !removed {
-		does := "does"
+		verb := "is"
 		if len(request.GetPatterns()) > 1 {
-			does = "do"
+			verb = "are"
 		}
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Sprintf("%s %s not run without asking, so there is nothing to remove.",
-			strs.And(request.GetPatterns()), does))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Sprintf("%s %s not in the allowlist.",
+			strs.And(request.GetPatterns()), verb))
 	}
 	return &approvalsv1.DisallowResponse{}, nil
 }

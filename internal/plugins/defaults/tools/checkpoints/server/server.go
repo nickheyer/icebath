@@ -33,8 +33,7 @@ func (s *service) Mount(services *connect.Server) {
 	checkpointsv1connect.RegisterCheckpointServiceHandler(services, s)
 }
 
-// Checkpoints as the session sees them, of the profile the request names, otherwise of its window's. A session of another profile is not
-// found, so a window never reads nor restores the files of a session of a profile it did not name
+// scope resolves the checkpoint scope for session id, returning NotFound if the session belongs to another profile.
 func (s *service) scope(ctx context.Context, name, id string) (*checkpoints.Scope, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -45,12 +44,12 @@ func (s *service) scope(ctx context.Context, name, id string) (*checkpoints.Scop
 		return nil, err
 	}
 	if scope.Profile != cfg.Profile() {
-		return nil, connect.NewError(connect.CodeNotFound, "There is no session "+id+" of "+cfg.Profile()+". Your sessions are in /sessions.")
+		return nil, connect.NewError(connect.CodeNotFound, "Session "+id+" was not found in profile "+cfg.Profile()+". Check /sessions.")
 	}
 	return scope, nil
 }
 
-// Checkpoints as a session sees them: its profile's, of the project its folder lies in
+// Scope returns the checkpoint scope for session id using its profile and working directory.
 func Scope(ctx context.Context, cfg *config.Config, stores *sessions.Registry, host *terminal.Terminal, id string) (*checkpoints.Scope, error) {
 	if id == "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "No session is open, so there are no checkpoints to restore.")
@@ -89,7 +88,7 @@ func (s *service) List(ctx context.Context, request *checkpointsv1.ListRequest) 
 	return response, nil
 }
 
-// Why snapshots can't serve the session: they are off, or its backend is one they don't serve. nil when they can
+// refuse returns a FailedPrecondition error if checkpoints are disabled or unsupported for the session's backend.
 func refuse(scope *checkpoints.Scope) error {
 	if scope.Refusal != "" {
 		return connect.NewError(connect.CodeFailedPrecondition, scope.Refusal)
@@ -100,8 +99,7 @@ func refuse(scope *checkpoints.Scope) error {
 	return nil
 }
 
-// Snapshot of the session's project the reference names, refused when snapshots can't serve the session: a number is looked up among the
-// hashes of the snapshots alone, stopped once the context ends
+// target resolves a checkpoint reference (index or hash prefix) for scope, respecting context cancellation.
 func target(ctx context.Context, scope *checkpoints.Scope, reference string) (string, error) {
 	if err := refuse(scope); err != nil {
 		return "", err
@@ -128,9 +126,7 @@ func (s *service) Diff(ctx context.Context, request *checkpointsv1.DiffRequest) 
 	return &checkpointsv1.DiffResponse{Hash: sha, Stat: diff.Stat, Diff: diff.Patch}, nil
 }
 
-// Diff returns the changes in the session's project since the referenced checkpoint, or since the oldest saved checkpoint (the session's
-// baseline) when the reference is empty, and the compared snapshot. Its reads stop when the context ends, and it then returns the
-// context's error.
+// Diff returns changes in the session's project since reference, or since the oldest checkpoint when reference is empty.
 func Diff(ctx context.Context, scope *checkpoints.Scope, reference string) (*checkpoints.Diff, string, error) {
 	if reference == "" {
 		if err := refuse(scope); err != nil {
@@ -164,7 +160,7 @@ func (s *service) Restore(ctx context.Context, request *checkpointsv1.RestoreReq
 	if err != nil {
 		return nil, err
 	}
-	// A restore asked for is carried out whole however the request fares, the lookup of its snapshot among them
+	// Complete the restore even if the RPC request is canceled.
 	sha, err := target(context.WithoutCancel(ctx), scope, request.GetCheckpoint())
 	if err != nil {
 		return nil, err
@@ -176,7 +172,7 @@ func (s *service) Restore(ctx context.Context, request *checkpointsv1.RestoreReq
 	return Restored(restored), nil
 }
 
-// A restore as the service answers it
+// Restored converts a checkpoints.Restored result into a protobuf RestoreResponse.
 func Restored(restored *checkpoints.Restored) *checkpointsv1.RestoreResponse {
 	return &checkpointsv1.RestoreResponse{RestoredTo: restored.To, Reason: restored.Reason, Directory: restored.Directory, File: restored.File,
 		Safe: restored.Safe, Restored: restored.Files, KeptEdits: restored.Edits, KeptOversize: restored.Oversize, FailedDeletes: restored.FailedDeletes}
@@ -242,10 +238,10 @@ func (s *service) ClearLegacy(ctx context.Context, request *checkpointsv1.ClearL
 	return &checkpointsv1.ClearLegacyResponse{Deleted: int32(cleared.Deleted), Freed: cleared.Freed, Errors: int32(cleared.Errors)}, nil
 }
 
-// What a restore did as the user reads it, line by line
+// Report formats restore results as human-readable status lines.
 func Report(restored *checkpointsv1.RestoreResponse) []string {
 	if restored.GetSafe() && len(restored.GetRestored()) == 0 && len(restored.GetKeptEdits()) > 0 {
-		return []string{"Nothing was restored, because you changed every one of those files yourself since the checkpoint: " +
+		return []string{"Nothing was restored because you modified every affected file since the checkpoint: " +
 			strs.And(restored.GetKeptEdits()) + ".", "Run /rollback <N> --all to restore them anyway."}
 	}
 	target := "your files"
@@ -256,9 +252,9 @@ func Report(restored *checkpointsv1.RestoreResponse) []string {
 	if reason := strings.TrimSpace(restored.GetReason()); reason != "" {
 		head += ", “" + reason + "”"
 	}
-	lines := []string{head + ".", "A checkpoint of how they were just before was saved first, so you can undo this."}
+	lines := []string{head + ".", "A pre-rollback snapshot was saved first so you can undo this rollback."}
 	if edits := restored.GetKeptEdits(); len(edits) > 0 {
-		lines = append(lines, "Kept the changes you made yourself to "+strs.And(edits)+".", "Run /rollback <N> --all to restore those files too.")
+		lines = append(lines, "Kept your edits to "+strs.And(edits)+".", "Run /rollback <N> --all to restore those files too.")
 	}
 	if oversize := restored.GetKeptOversize(); len(oversize) > 0 {
 		lines = append(lines, "Kept "+strs.And(oversize)+" unchanged, because they are too large for checkpoints and were not saved.")

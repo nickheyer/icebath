@@ -15,13 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Source a trusted project's own skills are scanned as, which quarantines a dangerous one
+// Source tag used when scanning local project skills; dangerous findings quarantine the skill.
 const projectLocal = "project-local"
 
-// Scans a folder as the request says: a trusted project's skill, held back when dangerous, one the agent wrote, whose write is undone
-// unless the guard allows it, or a plugin's, read without the rules of skills alone. With a baseline, the findings the folder held before
-// a write are taken out before the verdict, so the verdict, its reason and its report cover only what the write brought in, while the
-// findings returned are every one the scan read. A project's whole skill is scanned once while its content is unchanged
+// Scan runs security checks on a requested skill directory: local project skills are quarantined
+// when dangerous, agent-created writes are reverted unless allowed, and non-skill directories
+// are scanned without skill-specific rules. When Baseline is provided, prior findings are
+// subtracted from the verdict and report while still returned in Findings.
 func (h *Hub) Scan(ctx context.Context, cfg *config.Config, req skills.ScanRequest) (skills.Verdict, error) {
 	scope := h.registry.Scope(cfg, "")
 	key, cache := "", ""
@@ -44,8 +44,7 @@ func (h *Hub) Scan(ctx context.Context, cfg *config.Config, req skills.ScanReque
 		return skills.Verdict{}, err
 	}
 	verdict := judge(result, req.Dir, req.Baseline)
-	// The verdict is kept for the digest only when the folder still holds it after the scan: one changed while the scan ran answers for no
-	// content but what the scan read
+	// Cache the verdict only if the directory digest did not change during the scan.
 	if key != "" {
 		if after, err := h.digestOf(req.Dir); err == nil && key == verdictKey(req, h.registry.ProviderKeys(cfg), after) {
 			h.mu.Lock()
@@ -56,9 +55,8 @@ func (h *Hub) Scan(ctx context.Context, cfg *config.Config, req skills.ScanReque
 	return verdict, nil
 }
 
-// The verdict of a scan of the folder, the findings the baseline still counts taken out first when there is one, each by its key: the
-// level, the reason and the report then cover only the findings a write brought in, while the findings returned are every one the scan
-// read
+// judge scores scan results, subtracting any matching baseline findings from the level,
+// reason, and report while keeping all raw findings in the returned Verdict.
 func judge(result Result, dir string, baseline map[skills.FindingKey]int) skills.Verdict {
 	read := result.Findings
 	if baseline != nil {
@@ -73,8 +71,7 @@ func judge(result Result, dir string, baseline map[skills.FindingKey]int) skills
 	return skills.Verdict{Level: result.Verdict, Allowed: decision == "allow", Reason: reason, Report: report(result), Findings: read}
 }
 
-// What a verdict of a whole folder is kept by: its source, the trust it was judged by, whether the rules of skills alone were read and the
-// provider keys they raised reads of, the folder and its digest
+// verdictKey builds the cache key from source, trust, skill mode, provider key digest, resolved path, and content digest.
 func verdictKey(req skills.ScanRequest, keys map[string]bool, digest string) string {
 	keyed := ""
 	if req.Skill {
@@ -83,17 +80,16 @@ func verdictKey(req skills.ScanRequest, keys map[string]bool, digest string) str
 	return strings.Join([]string{req.Source, req.Trust, strconv.FormatBool(req.Skill), keyed, fsx.Resolved(req.Dir), digest}, "\x00")
 }
 
-// Most folders whose digest is kept before the kept ones start over
+// Maximum number of directory digests cached in memory before resetting.
 const digestsKept = 1024
 
-// Digest of a skill's files as contentDigest reads them, with the fingerprint of the folder it was read under
+// keptDigest caches a content digest paired with its directory fingerprint.
 type keptDigest struct {
 	mark, digest string
 }
 
-// Digest of a skill folder's files as contentDigest reads them, read again only once the folder's fingerprint moved, and on each look while
-// one of its files changed a moment ago, as a change right after it may keep its version: the verdict of a scan stands on the digest, so
-// a skill changed since must never pass on it. One that failed is never kept
+// digestOf returns a cached content digest when the directory fingerprint is unchanged
+// and all files have settled mtimes; errors are never cached.
 func (h *Hub) digestOf(dir string) (string, error) {
 	mark, settled := folderMark(dir)
 	h.mu.Lock()
@@ -115,8 +111,8 @@ func (h *Hub) digestOf(dir string) (string, error) {
 	return digest, nil
 }
 
-// Every path under a folder as walkFiles walks it, through a link the folder itself is, with its kind and version (fsx.Settled), a link
-// looked through as contentDigest reads it: what the digest is read again for once it moves. And whether every one was settled
+// folderMark builds a directory state fingerprint from every path, entry type, and file version,
+// and reports whether all entries have settled timestamps.
 func folderMark(root string) (string, bool) {
 	var b strings.Builder
 	settled := true

@@ -12,18 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// analyticsC is the window bound the cases read at, and analyticsFar a bound after every seeded session
+// analyticsC is the cutoff timestamp for test queries; analyticsFar is beyond all seeded sessions.
 const (
 	analyticsC   = 1_750_000_000.0
 	analyticsFar = analyticsC + 10*86400
 )
 
-// analyticsAt is the moment of seconds since 1970
+// analyticsAt converts Unix seconds to time.Time.
 func analyticsAt(seconds float64) time.Time {
 	return fromSeconds(seconds)
 }
 
-// analyticsExec runs one statement in a write of the store
+// analyticsExec executes a statement in a store write transaction.
 func analyticsExec(t *testing.T, st *store, query string, args ...any) {
 	t.Helper()
 	if err := st.write(t.Context(), func(tx *sql.Tx) error {
@@ -34,7 +34,7 @@ func analyticsExec(t *testing.T, st *store, query string, args ...any) {
 	}
 }
 
-// analyticsRow stores a row of the table with the columns given by name over the defaults, both in the order of their names
+// analyticsRow inserts a row into table by merging columns over defaults.
 func analyticsRow(t *testing.T, st *store, table string, defaults, columns map[string]any) {
 	t.Helper()
 	merged := maps.Clone(defaults)
@@ -47,29 +47,28 @@ func analyticsRow(t *testing.T, st *store, table string, defaults, columns map[s
 	analyticsExec(t, st, `INSERT INTO `+table+` (`+strings.Join(names, ", ")+`) VALUES (`+marks(len(names))+`)`, values...)
 }
 
-// analyticsSession stores a session of the profile default from the cli, started at the seconds, with the columns given by name over those
+// analyticsSession inserts a default-profile CLI session started at started.
 func analyticsSession(t *testing.T, st *store, id string, started float64, columns map[string]any) {
 	t.Helper()
 	analyticsRow(t, st, "sessions", map[string]any{"id": id, "profile": "default", "source": "cli", "started_at": started}, columns)
 }
 
-// analyticsUsage stores an attribution row of the session for the model, provider and task, with one call written at the seconds, with the
-// columns given by name over those
+// analyticsUsage inserts a session_model_usage row at seen.
 func analyticsUsage(t *testing.T, st *store, session, model, provider, task string, seen float64, columns map[string]any) {
 	t.Helper()
 	analyticsRow(t, st, "session_model_usage", map[string]any{"session_id": session, "model": model, "billing_provider": provider, "task": task,
 		"api_call_count": 1, "first_seen": seen, "last_seen": seen}, columns)
 }
 
-// analyticsMessage stores a message of the session with the role at the seconds, with the columns given by name over those
+// analyticsMessage inserts a message row for session at at.
 func analyticsMessage(t *testing.T, st *store, session, role string, at float64, columns map[string]any) {
 	t.Helper()
 	analyticsRow(t, st, "messages", map[string]any{"session_id": session, "role": role, "content": "", "timestamp": at,
 		"message_uid": fmt.Sprintf("%s-%v", session, at)}, columns)
 }
 
-// analyticsSessions seeds the session rows on both sides of analyticsC over two local days: the model m-a on two providers, m-b, a NULL
-// model and an empty one
+// analyticsSessions seeds sessions across analyticsC spanning two local days, multiple models/providers,
+// plus NULL and empty models.
 func analyticsSessions(t *testing.T, st *store) {
 	t.Helper()
 	analyticsSession(t, st, "s-before", analyticsC-10, map[string]any{"model": "m-a", "billing_provider": "p-1", "input_tokens": 100,
@@ -87,7 +86,7 @@ func analyticsSessions(t *testing.T, st *store) {
 	analyticsSession(t, st, "s-empty", analyticsC+400, map[string]any{"model": ""})
 }
 
-// analyticsCalls seeds main loop and helper attribution rows of sessions started at and after analyticsC, each written at its own moment
+// analyticsCalls seeds main-loop and task attribution rows at and after analyticsC.
 func analyticsCalls(t *testing.T, st *store) {
 	t.Helper()
 	analyticsSession(t, st, "u-old", analyticsC, nil)
@@ -109,8 +108,7 @@ func analyticsCalls(t *testing.T, st *store) {
 	analyticsUsage(t, st, "u-3", "unknown", "", "title_generation", 1008, nil)
 }
 
-// analyticsMessages seeds the transcripts of a cli session, a local session the cli made, a telegram session and an older session. A
-// rewound row and a row only the model reads are among them
+// analyticsMessages seeds CLI, local, Telegram, and historical messages including inactive and model-only rows.
 func analyticsMessages(t *testing.T, st *store) {
 	t.Helper()
 	skill := `[{"id":"k1","type":"function","function":{"name":"skill_view","arguments":"{\"name\":\"alpha\"}"}},` +
@@ -135,7 +133,7 @@ func analyticsMessages(t *testing.T, st *store) {
 	analyticsMessage(t, st, "m-tg", "tool", analyticsC+12, map[string]any{"content": "x", "tool_name": "terminal", "tool_call_id": "t1"})
 }
 
-// analyticsText shows every field of a usage row, a nil sum or average as nil and a zero time as zero, so rows compare as text
+// analyticsText formats all fields of a UsageRow for deterministic comparison.
 func analyticsText(row sessions.UsageRow) string {
 	number := func(n *int64) string {
 		if n == nil {
@@ -157,7 +155,7 @@ func analyticsText(row sessions.UsageRow) string {
 		number(row.ToolCalls), last, mean)
 }
 
-// analyticsTexts shows the rows in their order
+// analyticsTexts formats a slice of UsageRows in order.
 func analyticsTexts(rows []sessions.UsageRow) []string {
 	out := make([]string, len(rows))
 	for i, row := range rows {
@@ -166,7 +164,7 @@ func analyticsTexts(rows []sessions.UsageRow) []string {
 	return out
 }
 
-// analyticsSame fails the test unless the read gave the wanted rows in the wanted order, or as a multiset when sorted is set
+// analyticsSame asserts that got matches want (in order, or as a multiset when sorted is true).
 func analyticsSame(t *testing.T, read string, got []sessions.UsageRow, err error, sorted bool, want ...sessions.UsageRow) {
 	t.Helper()
 	if err != nil {
@@ -178,23 +176,21 @@ func analyticsSame(t *testing.T, read string, got []sessions.UsageRow, err error
 		slices.Sort(wanted)
 	}
 	if !slices.Equal(have, wanted) {
-		t.Fatalf("%s gave\n%s\nwant\n%s", read, strings.Join(have, "\n"), strings.Join(wanted, "\n"))
+		t.Fatalf("%s returned\n%s\nwant\n%s", read, strings.Join(have, "\n"), strings.Join(wanted, "\n"))
 	}
 }
 
-// analyticsN is a sum of n
+// analyticsN returns a pointer to n.
 func analyticsN(n int64) *int64 {
 	return &n
 }
 
-// analyticsMean is an average of v
+// analyticsMean returns a pointer to v.
 func analyticsMean(v float64) *float64 {
 	return &v
 }
 
-// The daily read takes the sessions started strictly after the bound, one row for each local calendar day of the start, oldest first. A day
-// whose sessions carry no billed cost reads zero, and sessions with no model and with an empty model still count. An empty window reads no
-// row
+// DailyUsage groups sessions strictly after the cutoff by local calendar day in ascending order.
 func TestAnalyticsDailyUsageGroupsTheWindowByLocalDay(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -208,10 +204,10 @@ func TestAnalyticsDailyUsageGroupsTheWindowByLocalDay(t *testing.T) {
 		sessions.UsageRow{Day: second, Input: analyticsN(7), Output: analyticsN(3), CacheRead: analyticsN(0), Reasoning: analyticsN(0), Actual: 0.4,
 			Sessions: 1, Calls: analyticsN(1)})
 	rows, err = st.DailyUsage(t.Context(), "", analyticsAt(analyticsFar))
-	analyticsSame(t, "DailyUsage of an empty window", rows, err, false)
+	analyticsSame(t, "DailyUsage on empty window", rows, err, false)
 }
 
-// A start SQLite cannot place on a calendar, which only a hand-edited row holds, is read as the empty day, before every other day
+// Timestamps that SQLite cannot place on a calendar group under "", ordered before dated days.
 func TestAnalyticsDailyUsageKeepsAStartOffTheCalendar(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -225,25 +221,24 @@ func TestAnalyticsDailyUsageKeepsAStartOffTheCalendar(t *testing.T) {
 			CacheRead: analyticsN(0), Reasoning: analyticsN(0), Sessions: 1, Calls: analyticsN(0)})
 }
 
-// A read gives rows the caller owns: a change to one never reaches the next read
+// Analytics queries return deep copies that cannot mutate subsequent query results.
 func TestAnalyticsRowsAreTheCallers(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSessions(t, st)
 	rows, err := st.DailyUsage(t.Context(), "", analyticsAt(analyticsC))
 	if err != nil || len(rows) == 0 {
-		t.Fatalf("DailyUsage gave %v, %v", rows, err)
+		t.Fatalf("DailyUsage returned %v, %v", rows, err)
 	}
 	rows[0].Sessions = -1
 	*rows[0].Input = -1
 	again, err := st.DailyUsage(t.Context(), "", analyticsAt(analyticsC))
 	if err != nil || again[0].Sessions != 4 || *again[0].Input != 30 {
-		t.Fatalf("a changed row reached the next read: %v, %v", analyticsTexts(again), err)
+		t.Fatalf("mutated row affected subsequent query: %v, %v", analyticsTexts(again), err)
 	}
 }
 
-// The model read gives one row for each stored model, the empty model among them and a NULL model left out, providers together, the most
-// input plus output tokens first. A cost that every session leaves NULL reads zero
+// ModelUsage groups by model (including "", excluding NULL) ordered by total tokens descending.
 func TestAnalyticsModelUsageKeepsTheEmptyModelAndDropsANullOne(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -254,11 +249,10 @@ func TestAnalyticsModelUsageKeepsTheEmptyModelAndDropsANullOne(t *testing.T) {
 		sessions.UsageRow{Model: "m-b", Input: analyticsN(7), Output: analyticsN(3), Sessions: 1, Calls: analyticsN(1)},
 		sessions.UsageRow{Model: "", Input: analyticsN(0), Output: analyticsN(0), Sessions: 1, Calls: analyticsN(0)})
 	rows, err = st.ModelUsage(t.Context(), "", analyticsAt(analyticsFar))
-	analyticsSame(t, "ModelUsage of an empty window", rows, err, false)
+	analyticsSame(t, "ModelUsage on empty window", rows, err, false)
 }
 
-// The summary is one row over every session of the window, and with modelRows over those whose model is set and not empty. Over an empty
-// window the token and call sums are nil, the costs zero and the count zero
+// UsageSummary aggregates all sessions (or only non-empty model sessions when modelRows is true).
 func TestAnalyticsUsageSummaryAndItsModelRows(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -277,8 +271,7 @@ func TestAnalyticsUsageSummaryAndItsModelRows(t *testing.T) {
 	}
 }
 
-// The session route read gives one row for each model and billing provider of the window's sessions with a model, the most input plus
-// output tokens first, with the latest start and the mean tokens of a session. An empty window reads no row
+// SessionRoutes groups non-empty-model sessions by (model, billing_provider) ordered by total tokens descending.
 func TestAnalyticsSessionRoutesSplitTheProviders(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -295,10 +288,10 @@ func TestAnalyticsSessionRoutesSplitTheProviders(t *testing.T) {
 			Actual: 0.4, Sessions: 1, Calls: analyticsN(1), ToolCalls: analyticsN(0), LastUsed: analyticsAt(analyticsC + 86400),
 			AverageTokens: analyticsMean(10)})
 	rows, err = st.SessionRoutes(t.Context(), "", analyticsAt(analyticsFar))
-	analyticsSame(t, "SessionRoutes of an empty window", rows, err, false)
+	analyticsSame(t, "SessionRoutes on empty window", rows, err, false)
 }
 
-// The tool call read gives the groups of the session route read in no set order, each with the tool calls of its sessions
+// RouteToolCalls returns tool call sums for the same groups as SessionRoutes.
 func TestAnalyticsRouteToolCallsFollowTheSessionRoutes(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -309,10 +302,10 @@ func TestAnalyticsRouteToolCallsFollowTheSessionRoutes(t *testing.T) {
 		sessions.UsageRow{Model: "m-a", Provider: "p-2", ToolCalls: analyticsN(0)},
 		sessions.UsageRow{Model: "m-b", Provider: "p-1", ToolCalls: analyticsN(0)})
 	rows, err = st.RouteToolCalls(t.Context(), "", analyticsAt(analyticsFar))
-	analyticsSame(t, "RouteToolCalls of an empty window", rows, err, false)
+	analyticsSame(t, "RouteToolCalls on empty window", rows, err, false)
 }
 
-// The session route reads group a NULL billing provider with an empty one, as the one empty provider a row shows
+// SessionRoutes and RouteToolCalls coalesce NULL and empty billing providers into "".
 func TestAnalyticsSessionRoutesMergeANullProviderWithAnEmptyOne(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -326,9 +319,7 @@ func TestAnalyticsSessionRoutesMergeANullProviderWithAnEmptyOne(t *testing.T) {
 	analyticsSame(t, "RouteToolCalls", rows, err, false, sessions.UsageRow{Model: "m-a", ToolCalls: analyticsN(4)})
 }
 
-// The call route read takes the main loop attribution rows of the sessions started after the bound, by model and billing provider across
-// base URLs and billing modes, the most input plus output tokens first. It counts each session once, averages the tokens of a row and
-// gives the latest write. Helper rows and the session started at the bound are left out, and an empty window reads no row
+// CallRoutes aggregates main-loop attribution rows (task == "") strictly after the cutoff.
 func TestAnalyticsCallRoutesReadTheMainLoopRowsOnly(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -340,10 +331,10 @@ func TestAnalyticsCallRoutesReadTheMainLoopRowsOnly(t *testing.T) {
 		sessions.UsageRow{Model: "m-a", Provider: "p-2", Input: analyticsN(1), Output: analyticsN(1), CacheRead: analyticsN(0), Reasoning: analyticsN(0),
 			Sessions: 1, Calls: analyticsN(1), LastUsed: analyticsAt(1004), AverageTokens: analyticsMean(2)})
 	rows, err = st.CallRoutes(t.Context(), "", analyticsAt(analyticsFar))
-	analyticsSame(t, "CallRoutes of an empty window", rows, err, false)
+	analyticsSame(t, "CallRoutes on empty window", rows, err, false)
 }
 
-// A call route row sums the billed cost of its attribution rows
+// CallRoutes sums actual_cost_usd across attribution rows.
 func TestAnalyticsCallRoutesSumTheBilledCost(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -354,13 +345,11 @@ func TestAnalyticsCallRoutesSumTheBilledCost(t *testing.T) {
 		"output_tokens": 1})
 	rows, err := st.CallRoutes(t.Context(), "", analyticsAt(analyticsC))
 	if err != nil || len(rows) != 1 || rows[0].Actual != 0.75 || rows[0].Sessions != 1 || *rows[0].Calls != 2 {
-		t.Fatalf("CallRoutes gave %v, %v, want one row billed 0.75 over one session and two calls", analyticsTexts(rows), err)
+		t.Fatalf("CallRoutes returned %v, %v, want 1 row with actual=0.75, sessions=1, calls=2", analyticsTexts(rows), err)
 	}
 }
 
-// The task read takes the attribution rows with a task, by model, task and billing provider, the most input plus output tokens first. It
-// counts each session once and gives the latest write. A helper call that named no route is the model unknown with an empty provider. Main
-// loop rows and the session started at the bound are left out, and an empty window reads no row
+// TaskRoutes aggregates task attribution rows (task != "") strictly after the cutoff.
 func TestAnalyticsTaskRoutesReadTheTaskRowsOnly(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -374,10 +363,10 @@ func TestAnalyticsTaskRoutesReadTheTaskRowsOnly(t *testing.T) {
 		sessions.UsageRow{Model: "unknown", Task: "title_generation", Input: analyticsN(0), Output: analyticsN(0), CacheRead: analyticsN(0),
 			Reasoning: analyticsN(0), Sessions: 1, Calls: analyticsN(1), LastUsed: analyticsAt(1008)})
 	rows, err = st.TaskRoutes(t.Context(), "", analyticsAt(analyticsFar))
-	analyticsSame(t, "TaskRoutes of an empty window", rows, err, false)
+	analyticsSame(t, "TaskRoutes on empty window", rows, err, false)
 }
 
-// A row with no write time reads a zero last use, and so does a write time outside the trust window of sessions.Trusted
+// Missing or untrusted last_seen values yield a zero LastUsed timestamp.
 func TestAnalyticsLastUseNeedsATrustedTime(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -391,17 +380,17 @@ func TestAnalyticsLastUseNeedsATrustedTime(t *testing.T) {
 	} {
 		rows, err := read()
 		if err != nil || len(rows) == 0 {
-			t.Fatalf("%s gave %v, %v", name, rows, err)
+			t.Fatalf("%s returned %v, %v", name, rows, err)
 		}
 		for _, row := range rows {
 			if !row.LastUsed.IsZero() {
-				t.Fatalf("%s gave the last use %v for a row with no trusted write time", name, row.LastUsed)
+				t.Fatalf("%s returned LastUsed=%v for untrusted/missing timestamp", name, row.LastUsed)
 			}
 		}
 	}
 }
 
-// Every dashboard read takes the sessions of the profile it names, and those of every profile when it names none
+// All dashboard queries filter by profile when specified or aggregate across all profiles when empty.
 func TestAnalyticsDashboardReadsTakeTheProfile(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -441,47 +430,45 @@ func TestAnalyticsDashboardReadsTakeTheProfile(t *testing.T) {
 				count += row.Sessions
 			}
 			if input != c.input || count != c.count {
-				t.Fatalf("%s of %q read %d tokens over %d sessions, want %d over %d", name, c.profile, input, count, c.input, c.count)
+				t.Fatalf("%s(%q) = %d tokens over %d sessions, want %d over %d", name, c.profile, input, count, c.input, c.count)
 			}
 		}
 		tools, err := st.RouteToolCalls(t.Context(), c.profile, after)
 		if err != nil || (len(tools) == 0) != (c.count == 0) {
-			t.Fatalf("RouteToolCalls of %q gave %v, %v", c.profile, analyticsTexts(tools), err)
+			t.Fatalf("RouteToolCalls(%q) returned %v, %v", c.profile, analyticsTexts(tools), err)
 		}
 	}
 }
 
-// The zero time takes every session, one stored with the start 0 among them, while the start of 1970 leaves that session out. The bound
-// is read as whole seconds and nanoseconds apart, so the zero time does not overflow
+// Zero time.Time includes sessions started at Unix epoch 0 without overflow, while time.Unix(0, 0) excludes them.
 func TestAnalyticsTheZeroTimeTakesEverySession(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "z-0", 0, map[string]any{"model": "m-a", "input_tokens": 5, "api_call_count": 1})
 	if bound := startBound(time.Time{}); bound != -62135596800 {
-		t.Fatalf("the zero time binds as %v, want -62135596800", bound)
+		t.Fatalf("startBound(zero) = %v, want -62135596800", bound)
 	}
 	if bound := startBound(time.Unix(12, 500_000_000)); bound != 12.5 {
-		t.Fatalf("a moment with nanoseconds binds as %v, want 12.5", bound)
+		t.Fatalf("startBound(12.5s) = %v, want 12.5", bound)
 	}
 	day := time.Unix(0, 0).Local().Format(time.DateOnly)
 	rows, err := st.DailyUsage(t.Context(), "", time.Time{})
-	analyticsSame(t, "DailyUsage from the zero time", rows, err, false, sessions.UsageRow{Day: day, Input: analyticsN(5), Output: analyticsN(0),
+	analyticsSame(t, "DailyUsage from zero time", rows, err, false, sessions.UsageRow{Day: day, Input: analyticsN(5), Output: analyticsN(0),
 		CacheRead: analyticsN(0), Reasoning: analyticsN(0), Sessions: 1, Calls: analyticsN(1)})
 	row, err := st.UsageSummary(t.Context(), "", time.Time{}, false)
-	analyticsSame(t, "UsageSummary from the zero time", []sessions.UsageRow{row}, err, false, sessions.UsageRow{Input: analyticsN(5),
+	analyticsSame(t, "UsageSummary from zero time", []sessions.UsageRow{row}, err, false, sessions.UsageRow{Input: analyticsN(5),
 		Output: analyticsN(0), CacheRead: analyticsN(0), Reasoning: analyticsN(0), Sessions: 1, Calls: analyticsN(1)})
 	routes, err := st.SessionRoutes(t.Context(), "", time.Time{})
 	if err != nil || len(routes) != 1 || !routes[0].LastUsed.Equal(time.Unix(0, 0)) {
-		t.Fatalf("SessionRoutes from the zero time gave %v, %v, want the start of 1970 as the last use", analyticsTexts(routes), err)
+		t.Fatalf("SessionRoutes from zero time = %v, %v, want Unix epoch LastUsed", analyticsTexts(routes), err)
 	}
 	rows, err = st.DailyUsage(t.Context(), "", time.Unix(0, 0))
-	analyticsSame(t, "DailyUsage after the start of 1970", rows, err, false)
+	analyticsSame(t, "DailyUsage after Unix epoch", rows, err, false)
 	row, err = st.UsageSummary(t.Context(), "", time.Unix(0, 0), false)
-	analyticsSame(t, "UsageSummary after the start of 1970", []sessions.UsageRow{row}, err, false, sessions.UsageRow{})
+	analyticsSame(t, "UsageSummary after Unix epoch", []sessions.UsageRow{row}, err, false, sessions.UsageRow{})
 }
 
-// analyticsIDs puts more ids than one statement takes between the ids, the first one first and the rest last, so a read of them runs
-// several statements
+// analyticsIDs pads first and rest with 1000 nonexistent IDs so queries span multiple SQLite chunks.
 func analyticsIDs(first string, rest ...string) []string {
 	ids := []string{first}
 	for i := range 1000 {
@@ -490,8 +477,7 @@ func analyticsIDs(first string, rest ...string) []string {
 	return append(ids, rest...)
 }
 
-// The tool results are counted by session and tool name over the rows with the role tool and a tool name, of every visibility. A tool row
-// with no name, a session not asked for and an unknown id are left out, and the counts add up across the statements of many ids
+// ToolResults counts named tool-role messages across all visibilities and aggregates across chunked queries.
 func TestAnalyticsToolResultsNeedAToolName(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -500,21 +486,20 @@ func TestAnalyticsToolResultsNeedAToolName(t *testing.T) {
 	counts, err := st.ToolResults(t.Context(), analyticsIDs("m-cli", "m-local", "m-tg"))
 	want := map[string]map[string]int64{"m-cli": {"terminal": 1}, "m-local": {"read_file": 2}, "m-tg": {"terminal": 1}}
 	if err != nil || fmt.Sprint(counts) != fmt.Sprint(want) {
-		t.Fatalf("ToolResults gave %v, %v, want %v", counts, err, want)
+		t.Fatalf("ToolResults returned %v, %v, want %v", counts, err, want)
 	}
 	counts, err = st.ToolResults(t.Context(), []string{"m-cli", "m-local"})
 	if want := map[string]map[string]int64{"m-cli": {"terminal": 1}, "m-local": {"read_file": 2}}; err != nil || fmt.Sprint(counts) != fmt.Sprint(want) {
-		t.Fatalf("ToolResults of two sessions gave %v, %v, want %v", counts, err, want)
+		t.Fatalf("ToolResults(2 sessions) = %v, %v, want %v", counts, err, want)
 	}
 	for _, ids := range [][]string{nil, {"nope"}} {
 		if counts, err := st.ToolResults(t.Context(), ids); err != nil || counts == nil || len(counts) != 0 {
-			t.Fatalf("ToolResults of %v gave %v, %v, want an empty map", ids, counts, err)
+			t.Fatalf("ToolResults(%v) = %v, %v, want empty map", ids, counts, err)
 		}
 	}
 }
 
-// The message counts take every stored message of the sessions, rewound and model-only rows included, in all and by role. Over no message
-// the count is zero and the counts by role are nil, and the counts add up across the statements of many ids
+// MessageStats counts messages across all visibilities and aggregates across chunked queries, returning nil role counts when empty.
 func TestAnalyticsMessageStatsOverRowsAndOverNone(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -540,7 +525,7 @@ func TestAnalyticsMessageStatsOverRowsAndOverNone(t *testing.T) {
 	} {
 		stats, err := st.MessageStats(t.Context(), c.ids)
 		if err != nil || text(stats) != c.want {
-			t.Fatalf("MessageStats of %d ids gave %s, %v, want %s", len(c.ids), text(stats), err, c.want)
+			t.Fatalf("MessageStats(%d IDs) = %s, %v, want %s", len(c.ids), text(stats), err, c.want)
 		}
 	}
 }

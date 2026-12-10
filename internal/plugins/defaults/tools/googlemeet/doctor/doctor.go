@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a summary may stay owed before it is a problem
+// Maximum age of a pending call summary before doctor flags it.
 const owedLong = time.Hour
 
 type checks struct {
@@ -31,8 +31,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether the bot can sit in a call here: a browser it starts, the sign-in it is set to join with, and something that runs it; nothing
-// for a profile that never used it
+// Checks whether the profile can launch a browser, has valid sign-in state, and has a running Meet service.
 func (c checks) bot(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !meet.Used(cfg) {
 		return nil, nil
@@ -44,35 +43,34 @@ func (c checks) bot(ctx context.Context, cfg *config.Config) ([]doctor.Finding, 
 		if len(standing.Peers) > 0 {
 			status = doctor.Note
 		}
-		out = append(out, doctor.Finding{Status: status, Text: "No browser can be started here for the Google Meet bot", Key: "browser",
-			Fix: "Turn the browser tools on, or have the bot sit in calls on a peer."})
+		out = append(out, doctor.Finding{Status: status, Text: "Cannot start a browser for the Google Meet bot on this host", Key: "browser",
+			Fix: "Enable browser tools, or run the bot on a peer."})
 	}
 	if standing.Identity == meetconfig.SignedIn && !standing.Signed {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The Google Meet bot is set to join signed in, but its browser is not signed in",
-			Key: "signin", Fix: "Sign it in with /meet signin, or set it to join as a guest.",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The Google Meet bot is configured to join signed in, but its browser is not signed in",
+			Key: "signin", Fix: "Sign in with /meet signin, or switch identity to guest.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(meetconfig.Identity, meetconfig.Guest); err != nil {
 					return "", err
 				}
-				return "The Google Meet bot joins as a guest now.", nil
+				return "Configured the Google Meet bot to join as a guest.", nil
 			}})
 	}
 	if st, ok := c.calls.Status(cfg); ok && st.State == meet.Waiting && standing.Unserved != "" {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A Google Meet call waits, and nothing here runs the bot", Detail: st.URL,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A Google Meet call is waiting, but no local service is running the bot", Detail: st.URL,
 			Key: "unserved", Fix: standing.Unserved})
 	}
 	if len(out) == 0 {
 		joins := "as a guest"
 		if standing.Identity == meetconfig.SignedIn {
-			joins = "as the Google account its browser is signed in to"
+			joins = "using the browser's signed-in Google account"
 		}
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The Google Meet bot can join calls " + joins})
 	}
 	return out, nil
 }
 
-// Whether the bot can speak through a virtual microphone where the profile wants it to, and whether one is left loaded by a call that is
-// over
+// Checks virtual microphone availability and detects leftover audio modules from finished calls.
 func (c checks) voice(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	wants := cfg.GetString(meetconfig.VoiceRoute) == meetconfig.Device ||
@@ -83,26 +81,26 @@ func (c checks) voice(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			if cfg.GetString(meetconfig.VoiceRoute) == meetconfig.Device {
 				status = doctor.Warn
 			}
-			out = append(out, doctor.Finding{Status: status, Text: "The Google Meet bot speaks through the call page", Detail: missing,
+			out = append(out, doctor.Finding{Status: status, Text: "The Google Meet bot falls back to speaking through the call page", Detail: missing,
 				Key: "device", Fix: strs.Full(missing)})
 		} else {
 			out = append(out, doctor.Finding{Status: doctor.Good, Text: "The Google Meet bot can speak through a virtual microphone"})
 		}
 	}
 	if left := meet.Leftover(ctx); len(left) > 0 && len(c.calls.Driving()) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Virtual microphones from finished Google Meet calls are still loaded",
-			Detail: strs.Count(len(left), "module"), Key: "leftover", Fix: "Repair unloads them.",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Virtual microphone modules from finished Google Meet calls are still loaded",
+			Detail: strs.Count(len(left), "module"), Key: "leftover", Fix: "Repair unloads leftover audio modules.",
 			Repair: func(ctx context.Context) (string, error) {
 				if err := meet.Unload(ctx, meet.Leftover(ctx)); err != nil {
 					return "", err
 				}
-				return "The virtual microphones are unloaded.", nil
+				return "Unloaded leftover virtual microphone modules.", nil
 			}})
 	}
 	return out, nil
 }
 
-// How the calls kept went: the last one failed, summaries owed for long
+// Checks recent call outcomes and pending summaries.
 func (c checks) kept(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	calls := c.calls.Calls(cfg)
 	if len(calls) == 0 {
@@ -112,7 +110,7 @@ func (c checks) kept(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	last := calls[0]
 	if last.State == meet.Left && (last.Reason == meet.ReasonFailed || last.Reason == meet.ReasonPageLost) {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The bot's last Google Meet call failed", Detail: last.URL,
-			Key: "failed:" + last.ID, Fix: strs.Full(strs.Filled(last.Error, "Look at /meet status for what happened."))})
+			Key: "failed:" + last.ID, Fix: strs.Full(strs.Filled(last.Error, "Run /meet status for details."))})
 	}
 	owed := 0
 	for _, st := range calls {
@@ -121,14 +119,13 @@ func (c checks) kept(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		}
 	}
 	if owed > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Summaries of Google Meet calls are owed for over an hour",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Google Meet call summaries have been pending for over an hour",
 			Detail: strconv.Itoa(owed), Key: "owed",
-			Fix: "Summaries are written by the helper model of meeting summaries. Check it works in the settings of helper models, and " +
-				"that the Google Meet service runs, with /services."})
+			Fix: "Check the meeting summaries helper model settings, and verify the Google Meet service is running with /services."})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The bot's Google Meet calls succeeded",
-			Detail: strs.Count(len(calls), "call") + " kept"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Recent Google Meet calls succeeded",
+			Detail: strs.Count(len(calls), "call") + " saved"})
 	}
 	return out, nil
 }

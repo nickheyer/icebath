@@ -10,8 +10,7 @@ import (
 	projectsconfig "github.com/nickheyer/icebath/v2/internal/projects/config"
 )
 
-// Start project written as a reference to a variable is judged by the project the variable names, refused naming the reference
-// rather than the variable's value
+// Verify an active project variable reference is validated by its expanded value, while errors cite the raw reference.
 func TestTheActiveProjectIsJudgedAsRead(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -32,9 +31,9 @@ func TestTheActiveProjectIsJudgedAsRead(t *testing.T) {
 	t.Setenv("ICEBATH_TEST_PROJECT", "never-said")
 	err := p.checkActive(cfg, projectsconfig.Active, "${ICEBATH_TEST_PROJECT}")
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_PROJECT}") || strings.Contains(err.Error(), "never-said") {
-		t.Fatalf("a project there is none of is refused as %v", err)
+		t.Fatalf("expected error citing ${ICEBATH_TEST_PROJECT}, got %v", err)
 	}
 	if done, err := p.writeActive(cfg, projectsconfig.Active, "${ICEBATH_TEST_PROJECT}"); done || err == nil {
-		t.Fatalf("a project there is none of was kept: %v, %v", done, err)
+		t.Fatalf("writeActive unexpectedly succeeded for unknown project: %v, %v", done, err)
 	}
 }

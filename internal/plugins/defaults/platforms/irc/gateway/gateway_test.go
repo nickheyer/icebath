@@ -17,23 +17,23 @@ import (
 func TestParse(t *testing.T) {
 	l := parse("@time=1 :ada!~a@host PRIVMSG #chan :hello : there\r\n")
 	if nick, mask := l.who(); nick != "ada" || mask != "~a@host" || l.command != "PRIVMSG" || len(l.params) != 2 || l.params[1] != "hello : there" {
-		t.Errorf("the line came apart as %+v", l)
+		t.Errorf("unexpected parsed line: %+v", l)
 	}
 	if l := parse("PING :irc.example"); l.command != "PING" || l.params[0] != "irc.example" {
-		t.Errorf("a ping came apart as %+v", l)
+		t.Errorf("unexpected parsed PING: %+v", l)
 	}
 	long := strings.Repeat("word ", 200)
 	for _, part := range wrapped(long, lineLimit) {
 		if len(part) > lineLimit {
-			t.Errorf("a part of %d bytes is past what a line carries", len(part))
+			t.Errorf("wrapped part length %d exceeds limit %d", len(part), lineLimit)
 		}
 	}
 	if parts := wrapped(strings.Repeat("é", 300), lineLimit); len(parts) != 2 || !strings.HasPrefix(parts[1], "é") {
-		t.Errorf("text with no spaces was cut inside a character: %d parts", len(parts))
+		t.Errorf("UTF-8 character split unexpectedly: %d parts", len(parts))
 	}
 }
 
-// An IRC server of the test's own, which takes one nick: the lines it reads go to read, and what is put into say goes to the nick
+// serve starts a single-client mock IRC server returning lines read and accepting lines to send.
 func serve(t *testing.T) (address string, read chan string, say chan string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -70,7 +70,7 @@ func serve(t *testing.T) (address string, read chan string, say chan string) {
 	return listener.Addr().String(), read, say
 }
 
-// The next line the server read that starts so, the test failed when none comes
+// expect waits for a line starting with start on read.
 func expect(t *testing.T, read chan string, start string) string {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
@@ -81,7 +81,7 @@ func expect(t *testing.T, read chan string, start string) string {
 				return line
 			}
 		case <-deadline:
-			t.Fatalf("the server never read a line starting %q", start)
+			t.Fatalf("timed out waiting for line starting with %q", start)
 		}
 	}
 }
@@ -94,7 +94,7 @@ func TestIRC(t *testing.T) {
 		ircconfig.Nickname: "icebot", ircconfig.NickServPassword: "hunter2", ircconfig.Channels: []string{"#one,two"}})
 	platform := gatewaytest.Platform(t, Register)
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with a server and a nick is not ready")
+		t.Fatal("expected platform to be ready with server and nickname")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	conn, err := platform.Connect(context.Background(), link)
@@ -102,13 +102,13 @@ func TestIRC(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	// The nick that was taken is tried again with an underscore, then the nick signs in with NickServ and joins its channels
+	// Retry nick with an underscore suffix after 433, identify with NickServ, and join configured channels.
 	expect(t, read, "NICK icebot_")
 	expect(t, read, "PRIVMSG NickServ :IDENTIFY hunter2")
 	expect(t, read, "JOIN #one")
 	expect(t, read, "JOIN #two")
 	if who := conn.(gateway.Identified).Identity(); who.Name != "icebot_" {
-		t.Errorf("the nick is %q", who.Name)
+		t.Errorf("unexpected identity name: %q", who.Name)
 	}
 
 	say <- "PING :are-you-there"
@@ -117,15 +117,15 @@ func TestIRC(t *testing.T) {
 	got := heard.Next(t)
 	if got.Chat.ID != "#one" || got.Chat.Kind != gateway.Channel || got.Text != "what is the time" || !got.Mentioned || got.From.ID != "ada" ||
 		got.From.Aliases[0] != "~a@host" {
-		t.Errorf("the channel message came as %+v", got)
+		t.Errorf("unexpected channel message: %+v", got)
 	}
 	say <- ":ada!~a@host PRIVMSG #one :nothing for the bot"
 	if got := heard.Next(t); got.Mentioned {
-		t.Errorf("a message that names nobody came as one that calls the nick: %+v", got)
+		t.Errorf("expected Mentioned=false for unaddressed channel message: %+v", got)
 	}
 	say <- ":ada!~a@host PRIVMSG icebot_ :\x01ACTION waves\x01"
 	if got := heard.Next(t); got.Chat.Kind != gateway.Direct || got.Chat.ID != "ada" || got.Text != "* ada waves" || !got.Mentioned {
-		t.Errorf("the direct action came as %+v", got)
+		t.Errorf("unexpected direct action message: %+v", got)
 	}
 	say <- ":ada!~a@host PRIVMSG icebot_ :\x01VERSION\x01"
 
@@ -133,12 +133,12 @@ func TestIRC(t *testing.T) {
 		t.Fatal(err)
 	}
 	if line := expect(t, read, "PRIVMSG #one"); line != "PRIVMSG #one :first line" {
-		t.Errorf("the first line went as %q", line)
+		t.Errorf("unexpected first line: %q", line)
 	}
 	if line := expect(t, read, "PRIVMSG #one"); line != "PRIVMSG #one :second line" {
-		t.Errorf("the second line went as %q", line)
+		t.Errorf("unexpected second line: %q", line)
 	}
 	if _, err := conn.Send(context.Background(), gateway.Chat{ID: "bad nick"}, gateway.Outgoing{Text: "x"}); err == nil {
-		t.Error("a message to what is no nick was sent")
+		t.Error("expected invalid target error")
 	}
 }

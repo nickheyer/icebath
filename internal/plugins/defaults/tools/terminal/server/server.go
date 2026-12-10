@@ -30,37 +30,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// longest is the character limit for the end of a line's output that the session keeps in its shell output file, which every session
-// window reads back whole. A longer output is marked Cut, and the window says in one plain line that icebath kept only its end
+// longest caps the trailing character count kept per line in the session shell output file.
+// Longer output sets Cut so the UI notes that only the tail was kept.
 const longest = 8000
 
-// drain is how long the server keeps reading the pipe after a line ends, for output still in it, before it stops waiting for a process
-// that the line left running
+// drain is how long the server keeps reading buffered pipe output after a command exits
+// before abandoning backgrounded child processes.
 const drain = time.Second
 
-// flush is how long a piece of output without a line break waits before the window receives it, for example a prompt
+// flush is the maximum wait before sending partial output without a newline (such as a prompt).
 const flush = 200 * time.Millisecond
 
-// heldMost is how much raw output the window holds back while it may still become part of a secret, past which all it holds is masked
-// and sent at once. sentKept is how much of the output already sent stays before what is held, from a line start, so the masking of what
-// follows reads the line it is on
+// heldMost caps raw output buffered awaiting secret redaction before flushing.
+// sentKept retains a prefix of already-sent output from a line start for line-context redaction.
 const (
 	heldMost = 64 << 10
 	sentKept = 4 << 10
 )
 
-// outputFile is the shell output file name that each session keeps in the shell-output folder
+// outputFile defines the per-session filename extension in the shell-output directory.
 var outputFile = sessions.Filename{After: ".jsonl"}
 
-// service runs the lines that a user types after ! in a window. Each line runs in the user's shell, in the session folder on the
-// machine that runs the server. The window receives the output while it arrives, masked the way the profile masks the output of a
-// command, and the session keeps each line and its output, as the window received it, in its shell output file for the transcript. The
-// model never reads them.
+// service executes user shell commands entered after ! in the UI.
+// Commands run in the session directory on the server host, stream redacted output to the client,
+// and persist to the session shell-output file for transcript display without exposing them to the model.
 type service struct {
 	config   *config.Config
 	sessions *sessions.Registry
 	terminal *terminal.Terminal
-	// mu serializes the writes to the shell output files
+	// mu serializes writes to shell output files.
 	mu sync.Mutex
 }
 
@@ -73,8 +71,8 @@ func (s *service) Mount(services *connect.Server) {
 	linesv1connect.RegisterLineServiceHandler(services, s)
 }
 
-// chat returns the window's settings and folder: the requested profile, otherwise the terminal's profile, and the session's folder
-// when the request gives a session, which must belong to that profile, otherwise the requested folder
+// chat resolves the profile config and working directory for a run request,
+// validating that any provided session ID belongs to that profile.
 func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*config.Config, string, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -91,7 +89,7 @@ func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*confi
 		case err != nil && !errors.Is(err, sessions.ErrNotFound):
 			return nil, "", err
 		case err != nil || session.GetProfile() != cfg.Profile():
-			return nil, "", connect.NewError(connect.CodeNotFound, "There is no session "+id+" of "+cfg.Profile()+". Your sessions are in /sessions.")
+			return nil, "", connect.NewError(connect.CodeNotFound, "Session "+id+" does not exist in profile "+cfg.Profile()+". Your sessions are in /sessions.")
 		}
 		if session.GetDirectory() != "" {
 			folder = session.GetDirectory()
@@ -107,10 +105,10 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	}
 	line := &linesv1.Line{Time: timestamppb.Now(), Command: request.GetLine(), Folder: folder}
 	if folder == "" || !fsx.IsDir(folder) {
-		line.Error = "This session's folder is not on this computer, so the line was not run."
+		line.Error = "The session directory does not exist on this machine, so the command did not run."
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
-	// The profile environment for its commands carries the session profile, so an icebath that the line starts works on that profile
+	// Propagate the session profile so nested icebath invocations target the same profile.
 	env := s.terminal.PersonEnv(cfg, map[string]string{"TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat", "GIT_PAGER": "cat"})
 	cmd := shellCommand(request.GetShell(), request.GetLine(), env)
 	cmd.Dir = folder
@@ -118,7 +116,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	terminal.NewSession(cmd)
 	p, err := terminal.Start(cmd, nil)
 	if err != nil {
-		line.Error = "Your shell did not start, so the line was not run. The error was: " + strs.Sentence(err.Error())
+		line.Error = "Failed to start shell; command did not run: " + strs.Sentence(err.Error())
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
 	p.Own(s.terminal.Supervisor)
@@ -126,8 +124,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	terminal.RegisterChild(cfg, p.Pid(), "a line the user ran in a window")
 	var output strings.Builder
 	var sent error
-	// The output is masked as the output of the line's command: the values of secret assignments too when the line dumps the
-	// environment or prints a file that holds secrets
+	// Redact output using the command context so secret values in env dumps or printed files are masked.
 	shown := &window{scrub: func(text string) string { return terminal.Redact(cfg, text, request.GetLine(), false) },
 		send: func(text string) {
 			output.WriteString(text)
@@ -157,9 +154,9 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	line.Code = int32(code)
 	line.Output, line.Cut = tail(output.String())
 	if id := request.GetSessionId(); id != "" {
-		// A line that the user stopped still keeps its output
+		// Persist output even if the user cancelled the command.
 		if err := s.keep(context.WithoutCancel(ctx), cfg, id, line); err != nil {
-			line.Error = "The line ran, but it was not kept with the session. The error was: " + strs.Sentence(err.Error())
+			line.Error = "The command ran, but saving it to the session failed: " + strs.Sentence(err.Error())
 		}
 	}
 	if sent != nil || ctx.Err() != nil {
@@ -168,7 +165,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 }
 
-// wait returns a channel that closes once the process ends
+// wait returns a channel that closes when the process exits.
 func wait(p *terminal.HostProc) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -178,8 +175,7 @@ func wait(p *terminal.HostProc) <-chan struct{} {
 	return done
 }
 
-// shellCommand returns the command that runs the line in the user's shell: the given shell when the search path in the profile
-// environment has it, otherwise the shell that the environment sets in SHELL, otherwise sh. On Windows the line runs in cmd
+// shellCommand builds the exec.Cmd for the requested shell, falling back to SHELL or sh on Unix, or cmd on Windows.
 func shellCommand(shell, line string, env map[string]string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		return exec.Command(packages.Lookup("cmd", env), "/C", line)
@@ -196,8 +192,7 @@ func shellCommand(shell, line string, env map[string]string) *exec.Cmd {
 	return exec.Command(packages.Lookup("sh", env), "-c", line)
 }
 
-// pieces reads the process output and calls each with every line, and with a piece that has no line break once that piece waited for
-// flush
+// pieces reads process output and invokes each per completed line, or after flush elapses for partial lines.
 func pieces(out *os.File, each func(piece string)) {
 	reader := bufio.NewReaderSize(out, 64<<10)
 	var pending strings.Builder
@@ -218,33 +213,31 @@ func pieces(out *os.File, each func(piece string)) {
 	}
 }
 
-// window takes the output of a line as it arrives and sends it on masked by scrub, but only as far as nothing after it can still make it
-// part of a secret (redact.Settled): a key that two reads split never shows its head, a label such as password: waits for its value, and
-// a private key printed line by line is held to its END line and masked whole. What it sent it can't take back
+// window buffers arriving output and emits scrubbed chunks once redact.Settled confirms
+// subsequent reads cannot alter secret boundaries (split tokens, password labels, or private keys).
 type window struct {
 	scrub func(text string) string
 	send  func(text string)
-	// The masked output already sent, from a line start, then the raw output held back
+	// Redacted output already sent (from a line start) followed by buffered raw output.
 	text string
-	// Where the part of text already sent ends
+	// Byte offset in text where the already-sent prefix ends.
 	sent int
 }
 
-// add takes the next piece of output and sends what of it is settled, all it holds once that is more than heldMost
+// add appends an output chunk and flushes settled bytes, forcing a flush above heldMost.
 func (w *window) add(piece string) {
 	w.text += piece
 	w.settle(len(w.text)-w.sent > heldMost)
 }
 
-// settle sends what of the output is settled, and all of it when done
+// settle flushes settled bytes, or all remaining bytes when done is true.
 func (w *window) settle(done bool) {
 	if w.sent == len(w.text) {
 		return
 	}
 	before := w.text[:w.sent]
 	text, end := redact.Settled(w.text, before, done, w.scrub)
-	// Masking the rest of a line once the output ends may mask its part already sent another way, which the window can't take back: the
-	// window then gets the masked line from where the two differ, so nothing of it is lost
+	// Final redaction may alter a previously sent prefix; resend from the first differing rune.
 	from := w.sent
 	if !strings.HasPrefix(text, before) {
 		from = parted(text, before)
@@ -253,7 +246,7 @@ func (w *window) settle(done bool) {
 		w.send(text[from:end])
 	}
 	w.text, w.sent = text, end
-	// What was sent long ago is let go, from a line start where there is one, so the work for each piece stays small
+	// Trim older sent output at a line boundary to keep per-chunk processing bounded.
 	if w.sent > 2*sentKept {
 		cut := w.sent - sentKept
 		if line := strings.IndexByte(w.text[cut:w.sent], '\n'); line >= 0 {
@@ -266,7 +259,7 @@ func (w *window) settle(done bool) {
 	}
 }
 
-// parted returns how many bytes the two texts start with alike, back to the start of a character
+// parted returns the common prefix byte length of a and b, aligned to a UTF-8 rune boundary.
 func parted(a, b string) int {
 	n := 0
 	for n < len(a) && n < len(b) && a[n] == b[n] {
@@ -278,51 +271,49 @@ func parted(a, b string) int {
 	return n
 }
 
-// tail returns the end of the output that the session keeps, and whether more output came before it
+// tail returns the retained trailing portion of output and whether earlier characters were truncated.
 func tail(output string) (string, bool) {
 	kept := strs.Tail(output, longest)
 	return kept, len(kept) < len(output)
 }
 
-// outputs returns the profile folder for the shell output files, one file for each session
+// outputs returns the profile's shell-output directory.
 func outputs(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "shell-output")
 }
 
-// file returns the shell output file for the session, and false when the session id would put the file outside the shell-output folder
+// file returns the session's shell output path, or false if the session ID would escape the shell-output directory.
 func file(cfg *config.Config, session string) (string, bool) {
 	name, ok := outputFile.For(session)
 	return filepath.Join(outputs(cfg), name), ok
 }
 
-// leaves declares the shell output file that each session keeps, so the file goes when a delete or a prune removes the session. An
-// archive keeps the file
+// leaves registers per-session shell output files for cleanup during session deletion or pruning while preserving them on archive.
 type leaves struct{}
 
-// Stores returns an empty map, because the plugin does not keep sessions.
+// Stores returns nil because this plugin does not manage session stores.
 func (leaves) Stores() map[string]sessions.Store { return nil }
 
-// Leaves returns the layout for the shell output files in the profile that cfg sets.
+// Leaves returns the shell output artifact layout for cfg's profile.
 func (leaves) Leaves(cfg *config.Config) []sessions.Artifacts {
 	return []sessions.Artifacts{{Dir: outputs(cfg), Files: []sessions.Filename{outputFile}}}
 }
 
-// keep appends the line to the shell output file for the session, on the profile that has the session when the line ends. The settings
-// that the line started with stand in when the store can't be read. A session id that would put the file outside the shell-output folder
-// is refused, and so is a session that the store does not have any more, and nothing is written
+// keep appends the command record to the session's current profile shell output file,
+// rejecting invalid session IDs or deleted sessions.
 func (s *service) keep(ctx context.Context, cfg *config.Config, session string, line *linesv1.Line) error {
 	if _, ok := file(cfg, session); !ok {
-		return errors.New("This session id would put its shell output file outside the shell-output folder.")
+		return errors.New("Session ID resolves outside the shell-output directory.")
 	}
 	data, err := json.Marshal(entryOf(line))
 	if err != nil {
 		return err
 	}
-	// A move to another profile waits for the write, and the line goes to the profile that has the session now
+	// Synchronize with profile moves so the record lands in the session's current profile.
 	defer s.sessions.Writing()()
 	switch current, err := s.sessions.Profile(ctx, cfg, session); {
 	case errors.Is(err, sessions.ErrNotFound):
-		return errors.New("The session was deleted while the line ran.")
+		return errors.New("The session was deleted while the command ran.")
 	case err == nil:
 		cfg = current
 	}
@@ -343,7 +334,7 @@ func (s *service) keep(ctx context.Context, cfg *config.Config, session string, 
 	return f.Close()
 }
 
-// entry is one JSON line in a shell output file
+// entry is a single JSONL record in a shell output file.
 type entry struct {
 	At      time.Time `json:"at"`
 	Command string    `json:"command"`

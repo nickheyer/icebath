@@ -21,18 +21,18 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a finding stands
+// Status of a diagnostic finding.
 type Status int32
 
 const (
 	Status_STATUS_UNSPECIFIED Status = 0
-	// Nothing is wrong
+	// No issues detected.
 	Status_STATUS_GOOD Status = 1
-	// A fact worth knowing
+	// Informational note.
 	Status_STATUS_NOTE Status = 2
-	// Something is wrong that icebath works around, or that stops a feature in part
+	// Partial failure or degraded behavior with an active workaround.
 	Status_STATUS_WARN Status = 3
-	// Something is wrong that stops a feature
+	// Critical failure preventing a feature from working.
 	Status_STATUS_FAIL Status = 4
 )
 
@@ -81,16 +81,16 @@ func (Status) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_doctor_v1_doctor_proto_rawDescGZIP(), []int{0}
 }
 
-// How far a check reaches
+// Execution scope of a diagnostic check.
 type Reach int32
 
 const (
 	Reach_REACH_UNSPECIFIED Reach = 0
-	// This computer only
+	// Local machine only.
 	Reach_REACH_LOCAL Reach = 1
-	// A service over the network, asked something that costs nothing
+	// Free network check against an external service.
 	Reach_REACH_ONLINE Reach = 2
-	// A real call that may cost or take a while, run only when live checks are asked for
+	// Live request that may incur cost or latency; runs only when live checks are requested.
 	Reach_REACH_LIVE Reach = 3
 )
 
@@ -137,7 +137,7 @@ func (Reach) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_doctor_v1_doctor_proto_rawDescGZIP(), []int{1}
 }
 
-// A part of the report
+// Report section grouping related checks.
 type Area struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -194,7 +194,7 @@ type Check struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Id of the area it is listed under
+	// ID of the parent report area.
 	Area          string `protobuf:"bytes,3,opt,name=area,proto3" json:"area,omitempty"`
 	Reach         Reach  `protobuf:"varint,4,opt,name=reach,proto3,enum=icebath.doctor.v1.Reach" json:"reach,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -259,20 +259,20 @@ func (x *Check) GetReach() Reach {
 	return Reach_REACH_UNSPECIFIED
 }
 
-// What a check found
+// Single diagnostic finding reported by a check.
 type Finding struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=icebath.doctor.v1.Status" json:"status,omitempty"`
 	Text   string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// More about it, a path, a version, a count
+	// Supplementary context such as a file path, version, or count.
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
-	// What to do about it, empty when nothing is to be done
+	// Recommended remediation step; empty if no action is needed.
 	Fix string `protobuf:"bytes,4,opt,name=fix,proto3" json:"fix,omitempty"`
-	// A repair can mend it
+	// True if an automated repair is available.
 	Repairable bool `protobuf:"varint,5,opt,name=repairable,proto3" json:"repairable,omitempty"`
-	// Name of the finding across icebath, its check and its own name after a slash, which a dismissal or a repair of it alone names
+	// Global finding identifier (<check>/<name>) used to target dismissals or single-finding repairs.
 	Ref string `protobuf:"bytes,6,opt,name=ref,proto3" json:"ref,omitempty"`
-	// The user accepts it as it is, and no report counts it
+	// True if the user dismissed this finding.
 	Dismissed     bool `protobuf:"varint,7,opt,name=dismissed,proto3" json:"dismissed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -357,14 +357,14 @@ func (x *Finding) GetDismissed() bool {
 	return false
 }
 
-// What a repair of a finding came to
+// Outcome of an automated finding repair.
 type Repair struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The finding repaired, as its ref names it
+	// Target finding reference.
 	Ref string `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	// What the repair did
+	// Summary of the repair action taken.
 	Said string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
-	// Why it failed, empty when it did what it was asked
+	// Failure reason; empty if the repair succeeded.
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -421,14 +421,14 @@ func (x *Repair) GetError() string {
 	return ""
 }
 
-// What one check came to
+// Execution result for a single check.
 type Result struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Check    *Check                 `protobuf:"bytes,1,opt,name=check,proto3" json:"check,omitempty"`
 	Findings []*Finding             `protobuf:"bytes,2,rep,name=findings,proto3" json:"findings,omitempty"`
-	// The repairs made before the findings were read again, in order
+	// Repairs attempted before re-evaluating the check, in execution order.
 	Repairs []*Repair `protobuf:"bytes,3,rep,name=repairs,proto3" json:"repairs,omitempty"`
-	// How long it took, in milliseconds
+	// Duration in milliseconds.
 	Took          int64 `protobuf:"varint,4,opt,name=took,proto3" json:"took,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -492,7 +492,7 @@ func (x *Result) GetTook() int64 {
 	return 0
 }
 
-// What a run came to, the findings the user dismissed counted apart
+// Aggregated run totals (dismissed findings are counted separately).
 type Summary struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Checks   int32                  `protobuf:"varint,1,opt,name=checks,proto3" json:"checks,omitempty"`
@@ -500,15 +500,15 @@ type Summary struct {
 	Notes    int32                  `protobuf:"varint,3,opt,name=notes,proto3" json:"notes,omitempty"`
 	Warnings int32                  `protobuf:"varint,4,opt,name=warnings,proto3" json:"warnings,omitempty"`
 	Failures int32                  `protobuf:"varint,5,opt,name=failures,proto3" json:"failures,omitempty"`
-	// Repairs that did what they were asked, and those that failed
+	// Counts of successful and failed repairs.
 	Repaired   int32 `protobuf:"varint,6,opt,name=repaired,proto3" json:"repaired,omitempty"`
 	Unrepaired int32 `protobuf:"varint,7,opt,name=unrepaired,proto3" json:"unrepaired,omitempty"`
 	Dismissed  int32 `protobuf:"varint,8,opt,name=dismissed,proto3" json:"dismissed,omitempty"`
-	// Findings still wrong a repair can mend
+	// Remaining issues that support automated repair.
 	Repairable int32 `protobuf:"varint,9,opt,name=repairable,proto3" json:"repairable,omitempty"`
-	// What to do about what is still wrong, each once, in the order of the report
+	// Deduplicated remediation steps for remaining issues, in report order.
 	Fixes []string `protobuf:"bytes,10,rep,name=fixes,proto3" json:"fixes,omitempty"`
-	// How long the run took, in milliseconds
+	// Total run duration in milliseconds.
 	Took          int64 `protobuf:"varint,11,opt,name=took,proto3" json:"took,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -623,13 +623,13 @@ func (x *Summary) GetTook() int64 {
 
 type ChecksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose checks are listed, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Areas, names of checks or the starts of names before a dot, any of them. Every check when none
+	// Filter by area IDs, check names, or check name prefixes; includes all checks when empty.
 	Only []string `protobuf:"bytes,2,rep,name=only,proto3" json:"only,omitempty"`
-	// Live checks are listed too
+	// Include live checks.
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
-	// Checks that reach the network are left out
+	// Exclude checks that require network access.
 	Offline       bool `protobuf:"varint,4,opt,name=offline,proto3" json:"offline,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -695,9 +695,9 @@ func (x *ChecksRequest) GetOffline() bool {
 
 type ChecksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Every area of the report, in order
+	// Report areas in display order.
 	Areas []*Area `protobuf:"bytes,1,rep,name=areas,proto3" json:"areas,omitempty"`
-	// The checks a run would run, in the order the report shows them
+	// Checks to execute in report order.
 	Checks        []*Check `protobuf:"bytes,2,rep,name=checks,proto3" json:"checks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -749,17 +749,17 @@ func (x *ChecksResponse) GetChecks() []*Check {
 
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile checked, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Areas, names of checks or the starts of names before a dot, any of them. Every check when none
+	// Filter by area IDs, check names, or check name prefixes; runs all checks when empty.
 	Only []string `protobuf:"bytes,2,rep,name=only,proto3" json:"only,omitempty"`
-	// Live checks run too
+	// Include live checks.
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
-	// Checks that reach the network are left out
+	// Exclude checks that require network access.
 	Offline bool `protobuf:"varint,4,opt,name=offline,proto3" json:"offline,omitempty"`
-	// What can be repaired is repaired, and each check is read again after its repairs
+	// Apply available repairs and re-run affected checks afterward.
 	Repair bool `protobuf:"varint,5,opt,name=repair,proto3" json:"repair,omitempty"`
-	// Ref of the one finding to repair alone, whose check alone runs
+	// Single finding reference to repair; runs only the check containing that finding.
 	Finding       string `protobuf:"bytes,6,opt,name=finding,proto3" json:"finding,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -918,17 +918,17 @@ type isRunResponse_Kind interface {
 }
 
 type RunResponse_Plan struct {
-	// The checks the run runs, sent first
+	// Execution plan emitted first.
 	Plan *ChecksResponse `protobuf:"bytes,1,opt,name=plan,proto3,oneof"`
 }
 
 type RunResponse_Result struct {
-	// A check that finished, sent as each one does
+	// Individual check result emitted as each check completes.
 	Result *Result `protobuf:"bytes,2,opt,name=result,proto3,oneof"`
 }
 
 type RunResponse_Summary struct {
-	// What the run came to, sent last
+	// Final run summary emitted last.
 	Summary *Summary `protobuf:"bytes,3,opt,name=summary,proto3,oneof"`
 }
 
@@ -940,11 +940,11 @@ func (*RunResponse_Summary) isRunResponse_Kind() {}
 
 type DismissRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the dismissal is kept for, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Ref of the finding
+	// Target finding reference.
 	Ref string `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
-	// Takes the dismissal back
+	// Restore a previously dismissed finding when true.
 	Restore       bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

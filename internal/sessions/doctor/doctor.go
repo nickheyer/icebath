@@ -14,14 +14,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Size past which the store of sessions is large enough to slow searches and backups
+// Store size threshold above which searches and backups slow down.
 const large = 1 << 30
 
 type checks struct {
 	sessions *sessions.Sessions
 }
 
-// Registers the checks of the store the profile keeps its sessions in
+// Register registers session store health and size checks.
 func Register(host *doctor.Doctor, s *sessions.Sessions) {
 	host.Register(checks{sessions: s})
 }
@@ -29,16 +29,15 @@ func Register(host *doctor.Doctor, s *sessions.Sessions) {
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "sessions.store", Title: "Session store", Area: doctor.AreaStorage, Order: 10, Limit: 2 * time.Minute, Run: c.store},
-		{Name: "sessions.size", Title: "Size of the session store", Area: doctor.AreaStorage, Order: 11, Run: c.size},
+		{Name: "sessions.size", Title: "Session store size", Area: doctor.AreaStorage, Order: 11, Run: c.size},
 	}
 }
 
-// Whether the store of the profile opens cleanly, its layout and its search index whole, as a repair of it that only looks finds it. One
-// that does not is repaired, a backup of it made first. A repair refused while other processes hold the store says so
+// store verifies store integrity and search index state, offering a backup-first repair if damaged.
 func (c checks) store(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	store, err := c.sessions.Of(cfg)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile's session store can't be opened", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Session store cannot be opened", Detail: doctor.Said(err),
 			Fix: strs.Full(err.Error()), Key: "unopened"}}, nil
 	}
 	var bad []string
@@ -48,7 +47,7 @@ func (c checks) store(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		}
 	})
 	if unneeded, ok := errors.AsType[*sessions.Unneeded](err); ok || err == nil {
-		text := "The session store opens cleanly"
+		text := "Session store opens cleanly"
 		if ok {
 			text = strings.TrimSuffix(strs.Opening(unneeded.Text), ".")
 		}
@@ -61,9 +60,9 @@ func (c checks) store(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	if len(bad) > 0 {
 		detail = strs.Line(bad[0])
 	}
-	return []doctor.Finding{{Status: doctor.Fail, Text: "The session store does not open cleanly", Detail: detail, Key: "damaged",
-		Fix: "Stop every other icebath on this computer, then let the doctor repair the store, or use Repair in /storage. A backup is " +
-			"made first.",
+	return []doctor.Finding{{Status: doctor.Fail, Text: "Session store failed integrity check", Detail: detail, Key: "damaged",
+		Fix: "Stop all other icebath processes on this machine, then run doctor repair or Repair in /storage. A backup is " +
+			"created first.",
 		Repair: func(ctx context.Context) (string, error) {
 			var said []string
 			err := store.Maintain(ctx, &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_REPAIR, Backup: true},
@@ -78,7 +77,7 @@ func (c checks) store(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		}}}, nil
 }
 
-// How much the store holds: a store past a gigabyte with old sessions kept for good, and a search index still being rebuilt
+// size reports search index rebuild progress and warns when the store exceeds 1 GB.
 func (c checks) size(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	store, err := c.sessions.Of(cfg)
 	if err != nil {
@@ -90,15 +89,15 @@ func (c checks) size(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	var out []doctor.Finding
 	if indexing := stats.GetIndexing(); indexing != nil {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "The search index of the sessions is being rebuilt",
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Session search index is rebuilding",
 			Detail: strs.Number(float64(indexing.GetPercent())) + "% done", Key: "indexing"})
 	}
 	if stats.GetBytes() > large {
-		finding := doctor.Finding{Status: doctor.Note, Text: "The session store is large", Detail: strs.Size(float64(stats.GetBytes())),
+		finding := doctor.Finding{Status: doctor.Note, Text: "Session store is large", Detail: strs.Size(float64(stats.GetBytes())),
 			Key: "large"}
 		if !cfg.GetBool(sessionsconfig.AutoPrune) {
 			finding.Status = doctor.Warn
-			finding.Fix = "Let icebath delete old sessions with /autoprune on, or optimize the store in /storage."
+			finding.Fix = "Enable /autoprune on to delete old sessions, or optimize the store in /storage."
 		}
 		out = append(out, finding)
 	}

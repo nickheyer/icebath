@@ -23,9 +23,9 @@ import (
 
 const exhausted = 100.0
 
-const signedOut = "No ChatGPT account is signed in. Add your ChatGPT account to see what it may spend."
+const signedOut = "No ChatGPT account is signed in. Sign in with a ChatGPT account to view usage."
 
-// windowLabels names the Codex usage windows by the length OpenAI publishes for each, in seconds
+// windowLabels maps Codex usage window durations (in seconds) to display labels.
 var windowLabels = map[int]string{18000: "Session", 604800: "Weekly"}
 
 func backend(base string, cfg *config.Config) (usage, resets, consume string) {
@@ -44,8 +44,7 @@ func backend(base string, cfg *config.Config) (usage, resets, consume string) {
 	return prefix + "/usage", prefix + "/rate-limit-reset-credits", prefix + "/rate-limit-reset-credits/consume"
 }
 
-// headers returns the headers of a usage request with the route's key: the account and residency the key's claims state, where an account
-// id the route's own headers name wins over the claim
+// headers builds Codex usage request headers from the route key, preferring any explicit account ID header on the route.
 func headers(route provider.Route) map[string]string {
 	h := map[string]string{"Accept": "application/json", "User-Agent": "codex-cli"}
 	maps.Copy(h, route.ModelsKeyForm().Headers(route.APIKey))
@@ -58,7 +57,7 @@ func headers(route provider.Route) map[string]string {
 	return h
 }
 
-// keyed returns the route with the key its requests go with in APIKey, minted now for a key that a command prints
+// keyed resolves and caches the route's active key in APIKey.
 func keyed(ctx context.Context, route provider.Route) (provider.Route, error) {
 	key, err := route.Key(ctx)
 	if err != nil {
@@ -118,7 +117,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 		if balance, ok := number(credits["balance"]); ok {
 			details = append(details, "Credit left: "+money(balance))
 		} else if unlimited, _ := credits["unlimited"].(bool); unlimited {
-			details = append(details, "Credit left: No limit")
+			details = append(details, "Credit left: Unlimited")
 		}
 	}
 	reading := provider.NewAccountUsage(route.Provider, "usage_api", windows, details)
@@ -130,8 +129,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 	return reading, nil
 }
 
-// number reads a value a usage answer states as a number: a JSON number, or a text that holds one. false for anything else, and for a
-// value that is not finite
+// number parses a finite float64 from a JSON number or numeric string.
 func number(value any) (float64, bool) {
 	var n float64
 	switch v := value.(type) {
@@ -172,11 +170,10 @@ func titled(slug string) string {
 	return strings.Join(words, " ")
 }
 
-// guard refuses a redemption that would be wasted: one with no banked reset, and unless forced, one while no window is used up. It
-// returns the refusal, empty when the redemption may go ahead
+// guard blocks wasteful reset redemptions when no resets are banked or no window is exhausted (unless forced).
 func guard(payload map[string]any, available int, force bool) string {
 	if available <= 0 {
-		return "This account has no banked resets, so there is nothing to spend."
+		return "This account has no banked resets available."
 	}
 	limits, _ := payload["rate_limit"].(map[string]any)
 	busiest, known := 0.0, false
@@ -189,12 +186,12 @@ func guard(payload map[string]any, available int, force bool) string {
 	if force || known && busiest >= exhausted {
 		return ""
 	}
-	note := "icebath can't tell that your usage is used up"
+	note := "icebath cannot verify that your usage is exhausted"
 	if known {
 		note = fmt.Sprintf("your busiest limit is only %.0f%% used", busiest)
 	}
-	return fmt.Sprintf("⚠ No reset was spent, because %s. A reset restores your whole 5-hour and weekly limits, so spending it now would "+
-		"waste most of it.\nYou have %s banked. Type /usage reset --force to spend one anyway.", note, strs.Count(available, "reset"))
+	return fmt.Sprintf("⚠ No reset was used because %s. A reset restores both your full 5-hour and weekly limits, so using one now would "+
+		"waste most of it.\nYou have %s banked. Run /usage reset --force to use one anyway.", note, strs.Count(available, "reset"))
 }
 
 func resetUsage(ctx context.Context, cfg *config.Config, route provider.Route, force bool) string {
@@ -208,7 +205,7 @@ func resetUsage(ctx context.Context, cfg *config.Config, route provider.Route, f
 	if route.APIKey == "" {
 		return signedOut
 	}
-	// One id for the whole redemption, so a consume sent again after a renewal is never a second redemption
+	// Reuse a single request ID across token refreshes to keep redemption idempotent.
 	request, _ := json.Marshal(map[string]string{"redeem_request_id": uuid.NewString()})
 	var (
 		available int
@@ -244,30 +241,28 @@ func resetUsage(ctx context.Context, cfg *config.Config, route provider.Route, f
 		}
 		return fmt.Sprintf("✓ Your usage limits are reset. You have %s banked.", strs.Count(remaining, "reset"))
 	case "nothing_to_reset":
-		return "OpenAI says your limits are not used up, so there was nothing to reset and no reset was spent."
+		return "OpenAI reports your limits are not exhausted, so nothing was reset and no credit was used."
 	case "no_credit":
-		return "OpenAI says this account has no banked reset to spend."
+		return "OpenAI reports this account has no banked resets available."
 	case "already_redeemed":
-		return "OpenAI had already handled this reset, so no other reset was spent."
+		return "OpenAI already processed this reset request, so no additional credit was used."
 	}
 	raw, _ := json.Marshal(body)
-	return "OpenAI gave an answer icebath doesn't know: " + string(raw)
+	return "OpenAI returned an unrecognized response: " + string(raw)
 }
 
 func failure(err error) string {
 	switch status := models.Status(err); {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return fmt.Sprintf("OpenAI refused the request with HTTP status %d. Resets need a ChatGPT account sign-in, so sign in with your "+
-			"ChatGPT account again.", status)
+		return fmt.Sprintf("OpenAI rejected the request (HTTP %d). Resets require a ChatGPT account; sign in again.", status)
 	case status != 0:
-		return fmt.Sprintf("OpenAI failed with HTTP status %d. Try again shortly.", status)
+		return fmt.Sprintf("OpenAI returned HTTP %d. Try again shortly.", status)
 	}
 	return "icebath could not reach OpenAI: " + strs.Sentence(err.Error())
 }
 
-// renewed runs the read with the route's key, and when OpenAI refuses that key, once more with the key of the same account renewed. It
-// never moves to another account and never sets the account aside, so a read of one account's usage can't show or change another's. A
-// route with no keeper, such as one read for a view, reports the refusal. It returns the route the last read went with
+// renewed runs read with the route's key and retries once on HTTP 401 after refreshing the same account's token.
+// It never switches accounts or disables the account on failure.
 func renewed(ctx context.Context, route provider.Route, read func(route provider.Route) error) (provider.Route, error) {
 	err := read(route)
 	if models.Status(err) != http.StatusUnauthorized || route.Keeper == nil || route.Keeper.Replace == nil {

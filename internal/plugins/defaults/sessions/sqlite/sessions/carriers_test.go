@@ -10,13 +10,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// shedCarrier is a carrier the way a wire keeps it in these tests: a list of typed items, of which the items of type checkpoint are what a
-// newer reply makes dead weight
+// shedCarrier models a wire carrier item list containing checkpoint entries superseded by newer replies.
 type shedCarrier struct {
 	Items []map[string]string `json:"items"`
 }
 
-// carrierOf returns the carrier text of items of the types
+// carrierOf marshals a shedCarrier containing the specified item types.
 func carrierOf(t *testing.T, types ...string) []byte {
 	t.Helper()
 	var kept shedCarrier
@@ -30,7 +29,7 @@ func carrierOf(t *testing.T, types ...string) []byte {
 	return data
 }
 
-// carrierTypes returns the types of the items of a carrier in order, and nil for no carrier
+// carrierTypes extracts ordered item type names from a marshaled shedCarrier, returning nil for nil input.
 func carrierTypes(t *testing.T, carrier []byte) []string {
 	t.Helper()
 	if carrier == nil {
@@ -38,7 +37,7 @@ func carrierTypes(t *testing.T, carrier []byte) []string {
 	}
 	var kept shedCarrier
 	if err := json.Unmarshal(carrier, &kept); err != nil {
-		t.Fatalf("the carrier %s: %v", carrier, err)
+		t.Fatalf("invalid carrier JSON %s: %v", carrier, err)
 	}
 	out := []string{}
 	for _, item := range kept.Items {
@@ -47,8 +46,7 @@ func carrierTypes(t *testing.T, carrier []byte) []string {
 	return out
 }
 
-// shedCheckpoints drops the checkpoint items of a carrier and keeps every other item, and reports whether it dropped any. A carrier left
-// with no item is returned as nothing
+// shedCheckpoints strips checkpoint items from a carrier, returning nil when no items remain.
 func shedCheckpoints(carrier []byte) ([]byte, bool) {
 	var kept shedCarrier
 	if json.Unmarshal(carrier, &kept) != nil {
@@ -68,10 +66,9 @@ func shedCheckpoints(carrier []byte) ([]byte, bool) {
 	return data, true
 }
 
-// A shed rewrites the carrier under the key on the active replies below the given row: what shed drops leaves, every other item stays, a
-// carrier left with nothing leaves its row and a payload left with nothing is stored as none. A user row, a folded reply, a reply shed
-// leaves alone, another key and the replies from the given row on are not written, a second shed rewrites nothing, and the version of a
-// rewritten row follows its payload (upstream _drop_shadowed_checkpoint_rows and _prune_shadowed_checkpoints)
+// ShedCarriers updates only matching keys on active assistant rows strictly before before, nullifying empty payloads
+// and leaving user rows, compacted rows, other keys, and versions of untouched rows unchanged
+// (upstream _drop_shadowed_checkpoint_rows and _prune_shadowed_checkpoints).
 func TestShedCarriersDropsWhatANewerReplyShadows(t *testing.T) {
 	t.Parallel()
 	carried := func(role sessionsv1.Role, text string, carriers map[string][]byte) *sessionsv1.Message {
@@ -94,7 +91,7 @@ func TestShedCarriersDropsWhatANewerReplyShadows(t *testing.T) {
 	newest := before[6].GetId()
 	n, err := st.ShedCarriers(ctx, id, newest, "wire", shedCheckpoints)
 	if err != nil || n != 3 {
-		t.Fatalf("the shed rewrote %d rows (%v), want 3", n, err)
+		t.Fatalf("ShedCarriers rewrote %d rows (%v), want 3", n, err)
 	}
 	after := pruneRows(t, st, id, sessions.All)
 	want := []struct {
@@ -110,39 +107,39 @@ func TestShedCarriersDropsWhatANewerReplyShadows(t *testing.T) {
 		{[]string{"checkpoint", "reasoning"}, nil, 1},
 	}
 	if len(after) != len(want) {
-		t.Fatalf("the session holds %d rows, want %d", len(after), len(want))
+		t.Fatalf("row count = %d, want %d", len(after), len(want))
 	}
 	for i, m := range after {
 		wire, other := carrierTypes(t, m.GetCarriers()["wire"]), carrierTypes(t, m.GetCarriers()["other"])
 		if !slices.Equal(wire, want[i].wire) || !slices.Equal(other, want[i].other) || len(m.GetCarriers()) != want[i].carriers {
-			t.Errorf("the row %q keeps %q under the key and %q under another key in %d carriers, want %q, %q and %d", m.GetText(), wire, other,
+			t.Errorf("row %q carriers wire=%q other=%q count=%d, want %q %q %d", m.GetText(), wire, other,
 				len(m.GetCarriers()), want[i].wire, want[i].other, want[i].carriers)
 		}
 		if moved := m.GetVersion() != before[i].GetVersion(); moved != slices.Contains([]int{1, 2, 5}, i) {
-			t.Errorf("the row %q moved its version %v", m.GetText(), moved)
+			t.Errorf("row %q version changed = %v", m.GetText(), moved)
 		}
 	}
 	if stored := readCount(t, st, `SELECT COUNT(*) FROM messages WHERE id = ? AND payload IS NULL`, before[5].GetId()); stored != 1 {
-		t.Errorf("the reply left with no carrier keeps a payload")
+		t.Errorf("empty carrier row did not clear payload to NULL")
 	}
 	if n, err := st.ShedCarriers(ctx, id, newest, "wire", shedCheckpoints); err != nil || n != 0 {
-		t.Errorf("a second shed rewrote %d rows (%v)", n, err)
+		t.Errorf("second ShedCarriers rewrote %d rows (%v)", n, err)
 	}
 	for label, shed := range map[string]func() (int, error){
-		"no row below":  func() (int, error) { return st.ShedCarriers(ctx, id, 0, "wire", shedCheckpoints) },
-		"no key":        func() (int, error) { return st.ShedCarriers(ctx, id, newest+1, "", shedCheckpoints) },
-		"no shed":       func() (int, error) { return st.ShedCarriers(ctx, id, newest+1, "wire", nil) },
-		"no session id": func() (int, error) { return st.ShedCarriers(ctx, "", newest+1, "wire", shedCheckpoints) },
+		"before=0":      func() (int, error) { return st.ShedCarriers(ctx, id, 0, "wire", shedCheckpoints) },
+		"empty key":     func() (int, error) { return st.ShedCarriers(ctx, id, newest+1, "", shedCheckpoints) },
+		"nil callback":  func() (int, error) { return st.ShedCarriers(ctx, id, newest+1, "wire", nil) },
+		"empty session": func() (int, error) { return st.ShedCarriers(ctx, "", newest+1, "wire", shedCheckpoints) },
 	} {
 		if n, err := shed(); err != nil || n != 0 {
-			t.Errorf("a shed with %s rewrote %d rows (%v)", label, n, err)
+			t.Errorf("ShedCarriers (%s) rewrote %d rows (%v)", label, n, err)
 		}
 	}
 	final := pruneRows(t, st, id, sessions.All)
 	if !slices.EqualFunc(final, after, func(a, b *sessionsv1.Message) bool { return a.GetVersion() == b.GetVersion() }) {
-		t.Errorf("a shed that rewrote nothing moved a version")
+		t.Errorf("no-op ShedCarriers altered message versions")
 	}
 	if _, err := st.ShedCarriers(ctx, "missing", newest, "wire", shedCheckpoints); !errors.Is(err, sessions.ErrNotFound) {
-		t.Errorf("a shed of a session the store does not have answered %v", err)
+		t.Errorf("ShedCarriers on missing session returned %v", err)
 	}
 }

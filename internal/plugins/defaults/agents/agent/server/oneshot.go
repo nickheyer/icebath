@@ -22,30 +22,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most one-shot calls of a profile that run at once, and most it admits in all, those that wait for a place to run included. A call past
-// them is refused rather than queued without end
+// Concurrency and admission caps for per-profile one-shot requests.
 const (
 	oneShotsRunning  = 4
 	oneShotsAdmitted = 16
 )
 
-// One-shot calls this process admitted, by profile
+// oneShots tracks per-profile admission gates for one-shot requests.
 type oneShots struct {
 	mu       sync.Mutex
 	profiles map[string]*oneShotGate
 }
 
-// The places one profile's one-shot calls run in, each held while a call runs, and the calls the profile admitted, running or waiting
+// oneShotGate bounds concurrent and queued one-shot requests for a profile.
 type oneShotGate struct {
 	running  chan struct{}
 	admitted int
 }
 
-// Refusal of a one-shot past the calls its profile admits
+// errOneShotsBusy is returned when a profile's one-shot queue is full.
 var errOneShotsBusy = errors.New("Too many one-shot requests are running for this profile. Try again when one finishes.")
 
-// admit admits a call of the profile and waits until a place to run it frees up, in the order the calls came, or until ctx ends. The
-// function it returns gives the place and the admission up
+// admit acquires a one-shot slot for profile, blocking until available or ctx cancels.
 func (o *oneShots) admit(ctx context.Context, profile string) (func(), error) {
 	o.mu.Lock()
 	gate := o.profiles[profile]
@@ -81,11 +79,8 @@ func (o *oneShots) admit(ctx context.Context, profile string) (func(), error) {
 	}
 }
 
-// OneShot runs one model call outside any session's history for a client, such as the commit message of staged changes: from a prompt
-// template and its variables, otherwise from instructions and input. A call that names a session runs on the route the session keeps as
-// its own, a fallback it stands on included, and moves to none of its fallback models; any other call runs on the profile's helper models
-// for its task. The answer comes back without a code fence that wraps it whole. A profile runs a few calls at once and admits a few more to
-// wait for their place, and refuses a call past those
+// OneShot runs a single model call outside any session transcript, using either a template or instructions/input.
+// Session-scoped requests use the session's route without failover, whereas standalone requests use the profile's helper tasks.
 func (a *Agent) OneShot(ctx context.Context, request *agentv1.OneShotRequest) (*agentv1.OneShotResponse, error) {
 	asked, err := a.oneShotOf(request)
 	if err != nil {
@@ -100,7 +95,7 @@ func (a *Agent) OneShot(ctx context.Context, request *agentv1.OneShotRequest) (*
 	a.mu.Unlock()
 	defer a.working.Done()
 	caller := ctx
-	// The call ends with the request, and with icebath as it shuts down
+	// Cancel on either caller cancellation or server shutdown.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(a.ctx, cancel)()
@@ -132,7 +127,7 @@ func (a *Agent) OneShot(ctx context.Context, request *agentv1.OneShotRequest) (*
 		}
 		asked.Route = &route
 		client = a.helpers(r, settings, route)
-		// The call is no work of the session's, so its waits for a provider are not shown as the session's activity
+		// Omit session activity updates for standalone one-shot requests.
 		client.Waiting = nil
 	} else {
 		client = a.profileHelpers(ctx, settings)
@@ -144,8 +139,7 @@ func (a *Agent) OneShot(ctx context.Context, request *agentv1.OneShotRequest) (*
 	return &agentv1.OneShotResponse{Text: text}, nil
 }
 
-// The one-shot the request asks for, its template and task names without the blank space around them, or why it can't run: a template
-// nothing registered, nothing to ask, a temperature that is no number of 0 or more, or a cap on the answer below 0
+// oneShotOf validates and normalizes a OneShotRequest.
 func (a *Agent) oneShotOf(request *agentv1.OneShotRequest) (auxiliary.OneShot, error) {
 	asked := auxiliary.OneShot{
 		Instructions: request.GetInstructions(),
@@ -165,22 +159,20 @@ func (a *Agent) oneShotOf(request *agentv1.OneShotRequest) (auxiliary.OneShot, e
 		return asked, auxiliary.ErrNoPrompt
 	}
 	if t := asked.Temperature; t != nil && (math.IsNaN(*t) || math.IsInf(*t, 0) || *t < 0) {
-		return asked, errors.New("The temperature of a one-shot must be a number of 0 or more.")
+		return asked, errors.New("The temperature of a one-shot must be 0 or greater.")
 	}
 	if asked.MaxTokens < 0 {
-		return asked, errors.New("The most tokens of a one-shot answer can't be below 0. Leave it at 0 for the usual cap.")
+		return asked, errors.New("The max tokens for a one-shot cannot be negative. Leave at 0 for the default cap.")
 	}
 	return asked, nil
 }
 
-// The route a one-shot of the session runs on: the route the session keeps as its own, as ownBy gives it, a fallback it stands on included,
-// resolved for a request about to go out. The error says why that route can't be had, and the one-shot then fails rather than move along
-// the session's fallback chain
+// lent resolves the session's underlying route without failover for a one-shot call.
 func (a *Agent) lent(ctx context.Context, r *run) (provider.Route, error) {
 	r.mu.Lock()
 	v, mix, w, set := r.voice, r.mix, r.wants, r.failover
 	r.mu.Unlock()
-	// A turn that the voice mode model, a mixture or a run's own route runs sets the session's fallback state aside until it ends
+	// Read the session's saved failover state when a turn override is active.
 	bound := true
 	switch {
 	case w != nil && w.routed:
@@ -203,9 +195,7 @@ func (a *Agent) lent(ctx context.Context, r *run) (provider.Route, error) {
 	return route, err
 }
 
-// The profile's helper models for a one-shot that no session lends its route: those of the task, with the model new sessions of the profile
-// take as the main model, where the Automatic choice starts and the profile's fallback models follow. A main model that can't be had
-// leaves the task's own models and the fallbacks
+// profileHelpers builds an auxiliary client seeded with the profile's default model and fallback chain.
 func (a *Agent) profileHelpers(ctx context.Context, settings *config.Config) *auxiliary.Client {
 	client := &auxiliary.Client{Tasks: a.auxiliary, Config: settings, Providers: a.providers, Transports: a.transports,
 		Credentials: a.credentials, Chosen: settings.GetString(agentconfig.Provider) != "",
@@ -216,10 +206,10 @@ func (a *Agent) profileHelpers(ctx context.Context, settings *config.Config) *au
 		first, _, said, err := a.firstProvider(settings)
 		if err != nil {
 			log.Debug().Str("profile", settings.Profile()).Err(err).
-				Msg("The profile has no provider for new sessions, so a one-shot runs on its helper models alone")
+				Msg("Profile has no default provider; running one-shot on helper models only")
 			return client
 		}
-		// The search for a provider added one found on this computer to the profile, which the profile's next new session tells
+		// Record auto-adopted provider details for the next new session.
 		if said != "" {
 			a.mu.Lock()
 			a.life.adopted[settings.Profile()] = said
@@ -230,16 +220,14 @@ func (a *Agent) profileHelpers(ctx context.Context, settings *config.Config) *au
 	_, main, err := a.resolver().At(settings, target, a.resolver().Request(ctx))
 	if err != nil {
 		log.Debug().Str("profile", settings.Profile()).Err(err).
-			Msg("The model of new sessions can't be had, so a one-shot runs on its helper models alone")
+			Msg("Profile default model unavailable; running one-shot on helper models only")
 		return client
 	}
 	client.Main = main
 	return client
 }
 
-// The refusal of a one-shot that did not answer: a request it can't run, the end of icebath or of the caller's request, and otherwise what
-// kept a model from answering, with the code a client tells them apart by: setup the profile lacks, a provider out of credit or limited,
-// one that wants a new sign-in, and any other failure of the model call
+// oneShotRefusal maps one-shot errors to structured Connect error codes.
 func (a *Agent) oneShotRefusal(caller context.Context, settings *config.Config, err error) error {
 	_, unknown := errors.AsType[*auxiliary.UnknownTemplate](err)
 	switch {
@@ -248,7 +236,7 @@ func (a *Agent) oneShotRefusal(caller context.Context, settings *config.Config, 
 	case a.ctx.Err() != nil:
 		return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
 	case errors.Is(caller.Err(), context.DeadlineExceeded):
-		return connect.NewError(connect.CodeDeadlineExceeded, "The one-shot ran past the time its request allowed.")
+		return connect.NewError(connect.CodeDeadlineExceeded, "The one-shot request timed out.")
 	case caller.Err() != nil:
 		return connect.NewError(connect.CodeCanceled, "The one-shot request was cancelled.")
 	}

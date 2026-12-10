@@ -15,10 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What a request of the session carries of the tools it is offered, the one assembly of the tools host: the window of the route's model
-// sizes the share that turns tool search on, the session's counter counts the definitions, and what tool search tells of the tools it
-// finds is kept with the session's other kept texts, so its requests carry the same tools until its prompt is built again. A run of nil
-// keeps nothing, as for what a new session would be sent
+// assemble builds the session's toolset definitions and configures tool search using the route's context window and token counter.
 func (a *Agent) assemble(ctx context.Context, r *run, env *tools.Env, settings *config.Config, route provider.Route,
 	offered []tools.Def) tools.Assembly {
 	env.Window = a.window(ctx, settings, route)
@@ -38,8 +35,7 @@ func (a *Agent) assemble(ctx context.Context, r *run, env *tools.Env, settings *
 	return a.tools.Assemble(env, offered)
 }
 
-// Text the session keeps under the name from the first time it is made, for the life of the session: what the sections of its prompt keep,
-// such as the workspace snapshot, and the description of tool_search
+// keep memoizes session-scoped prompt fragments such as workspace snapshots and tool_search descriptions.
 func (r *run) keep(name string, make func() string) string {
 	r.mu.Lock()
 	text, ok := r.kept[name]
@@ -60,7 +56,7 @@ func (r *run) keep(name string, make func() string) string {
 	return text
 }
 
-// Every tool the turn reaches by name, those its requests carry and those tool search finds, which the guardrails judge calls of
+// reachable returns all active and deferred tool definitions exposed to the turn.
 func reachable(assembly tools.Assembly) map[string]tools.Def {
 	defs := make(map[string]tools.Def, len(assembly.Defs)+len(assembly.Deferred))
 	for _, def := range assembly.Defs {
@@ -72,7 +68,7 @@ func reachable(assembly tools.Assembly) map[string]tools.Def {
 	return defs
 }
 
-// One tool a tool_call runs as a call of its own: the tool, its arguments, and the call's id, with its place after it for one of several
+// entryOf converts a bridged tool entry at index at into an executable pending call.
 func entryOf(p *pending, at int) *pending {
 	entry := p.bridged[at]
 	one := &pending{call: &sessionsv1.ToolCall{Id: tools.EntryID(p.call.GetId(), at, len(p.bridged)), Name: entry.Name, Arguments: entry.Arguments},
@@ -83,8 +79,7 @@ func entryOf(p *pending, at int) *pending {
 	return one
 }
 
-// The only tool a tool_call runs as a call of its own, which the batch plans by as it would plan a call of that tool. false for any other
-// call, and for a tool_call that runs more than one tool or none
+// peeled unwraps a single-entry bridged call so pre-approval applies to the underlying tool.
 func peeled(p *pending) (*pending, bool) {
 	if len(p.bridged) != 1 || p.bridged[0].Refusal != "" {
 		return nil, false
@@ -92,7 +87,7 @@ func peeled(p *pending) (*pending, bool) {
 	return entryOf(p, 0), true
 }
 
-// Deadline of a tool_call: what each tool it runs would have alone, together. None when one of them watches its own liveness
+// allotted returns the total timeout across all bridged entries, or 0 if any entry manages its own liveness.
 func (x *executor) allotted(p *pending, base time.Duration) time.Duration {
 	total := time.Duration(0)
 	for _, entry := range p.bridged {
@@ -108,10 +103,7 @@ func (x *executor) allotted(p *pending, base time.Duration) time.Duration {
 	return total
 }
 
-// Runs each tool a tool_call names as a call of it would run, under its own name and arguments, through the same dispatch: the guardrails,
-// the approvals, the wrappers and hooks of the tools host, the framing of outside content. Their results are joined in order under the
-// call, a tool refused answered with why, and those not started once the reply was stopped skipped. A call of one tool keeps that tool's
-// name on its result
+// bridge executes each entry in a bridged tool_call sequentially through standard dispatch and joins their outputs.
 func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits *waiting) ran {
 	names, texts := make([]string, len(p.bridged)), make([]string, len(p.bridged))
 	out := ran{failed: true}
@@ -120,7 +112,7 @@ func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits 
 		names[i] = entry.Name
 		switch {
 		case entry.Refusal != "":
-			// A tool the turn offers that the entry can't run, its arguments wrong, is an attempt as a call whose arguments never parsed is
+			// Count invalid calls to offered tools as attempts.
 			if _, known := x.tools[entry.Name]; known {
 				x.tally.attempt()
 			}
@@ -131,7 +123,7 @@ func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits 
 			continue
 		}
 		one := entryOf(p, i)
-		// The only tool of a tool_call takes the approval decided ahead for the call, which was decided on that tool's arguments
+		// Forward single-entry pre-approval preparation to the unwrapped tool.
 		if len(p.bridged) == 1 {
 			one.preparation = p.preparation
 		}
@@ -149,7 +141,7 @@ func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits 
 		}
 		out.failed = out.failed && result.failed
 		out.abandoned = out.abandoned || result.abandoned
-		// A tool that moved the session has the tools after it work in the folder it moved to
+		// Propagate directory changes to subsequent bridged entries.
 		if result.cwd != "" {
 			out.cwd, env.Cwd = result.cwd, result.cwd
 		}
@@ -162,8 +154,7 @@ func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits 
 	return out
 }
 
-// The note of the message, with after it what tool search tells once of the groups of tools it finds that the kept listing does not name,
-// and of those it names that are gone, when no message of the session told it yet
+// toldTools appends the tool-search group summary to note once per session.
 func (a *Agent) toldTools(ctx context.Context, r *run, store sessions.Store, assembly tools.Assembly, note string) string {
 	told := assembly.Note()
 	if told == "" {

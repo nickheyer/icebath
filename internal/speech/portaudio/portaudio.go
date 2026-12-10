@@ -1,5 +1,4 @@
-// PortAudio, loaded at run time without cgo: the microphones and speakers of this machine, streams of 16 bit samples, one playback of a
-// buffer at a time
+// Package portaudio provides a pure-Go runtime binding to PortAudio for 16-bit audio I/O.
 package portaudio
 
 import (
@@ -22,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Way audio flows through a device or a stream
+// Direction specifies audio flow through a device or stream.
 type Direction uint8
 
 const (
@@ -40,7 +39,7 @@ func (d Direction) String() string {
 	return "direction " + strconv.Itoa(int(d))
 }
 
-// One audio device as PortAudio reports it
+// Device describes an audio device reported by PortAudio.
 type Device struct {
 	Name                     string
 	Index                    int
@@ -59,41 +58,41 @@ func (d Device) channels(dir Direction) int {
 	return d.MaxOutputChannels
 }
 
-// One host API such as ALSA, Core Audio or WASAPI
+// HostAPI describes a PortAudio host API such as ALSA, Core Audio, or WASAPI.
 type HostAPI struct {
 	Name string
 }
 
-// This build has no loader for PortAudio
-var ErrUnsupported = fmt.Errorf("PortAudio can't be loaded, because %w", native.ErrUnsupported)
+// ErrUnsupported indicates PortAudio cannot be loaded on this platform.
+var ErrUnsupported = fmt.Errorf("cannot load PortAudio: %w", native.ErrUnsupported)
 
-// Any call on a stream once Close has begun
+// ErrClosed indicates an operation on a closed stream.
 var ErrClosed = errors.New("portaudio stream is closed")
 
-// Playback asked before any Play
+// ErrNoPlayback indicates Playback was called before any Play call.
 var ErrNoPlayback = errors.New("no portaudio playback started")
 
-// Audio that does not match the stream's channels
+// ErrChannelMismatch indicates audio data length is not a multiple of the stream channel count.
 var ErrChannelMismatch = errors.New("audio data does not match the stream's channel count")
 
 var errNoLibrary = errors.New("PortAudio is not installed")
 
-// PortAudio could not be found, opened or bound
+// LibraryError reports a failure to load or bind PortAudio.
 type LibraryError struct{ Err error }
 
 func (e *LibraryError) Error() string {
 	switch {
 	case e.Err == nil:
-		return "PortAudio can't be loaded"
+		return "cannot load PortAudio"
 	case errors.Is(e.Err, errNoLibrary):
 		return e.Err.Error()
 	}
-	return "PortAudio can't be loaded: " + e.Err.Error()
+	return "cannot load PortAudio: " + e.Err.Error()
 }
 
 func (e *LibraryError) Unwrap() error { return e.Err }
 
-// A PortAudio call that failed, with the host API's own error when PortAudio reports one
+// Error reports a failed PortAudio call with optional host API error details.
 type Error struct {
 	Op       string
 	Code     int
@@ -118,7 +117,7 @@ func (e *Error) Error() string {
 	return b.String()
 }
 
-// A selector that names no device with channels in a direction, or a name that matches several
+// DeviceError reports an unmatched or ambiguous audio device selector.
 type DeviceError struct {
 	Selector  any
 	Direction Direction
@@ -127,19 +126,19 @@ type DeviceError struct {
 
 func (e *DeviceError) Error() string {
 	if len(e.Matches) > 0 {
-		return fmt.Sprintf("%d %s devices match “%s”, so give the whole name of one:\n%s", len(e.Matches), e.Direction, fmt.Sprint(e.Selector),
+		return fmt.Sprintf("%d %s devices match %q; specify an exact name:\n%s", len(e.Matches), e.Direction, fmt.Sprint(e.Selector),
 			strings.Join(e.Matches, "\n"))
 	}
 	switch sel := e.Selector.(type) {
 	case nil:
-		return "there is no default " + e.Direction.String() + " device"
+		return "no default " + e.Direction.String() + " device"
 	case int:
-		return fmt.Sprintf("there is no %s device number %d", e.Direction, sel)
+		return fmt.Sprintf("no %s device at index %d", e.Direction, sel)
 	}
-	return fmt.Sprintf("no %s device is named “%s”", e.Direction, fmt.Sprint(e.Selector))
+	return fmt.Sprintf("no %s device named %q", e.Direction, fmt.Sprint(e.Selector))
 }
 
-// Error of a negative PortAudio code, with the host API's details for an unanticipated host error
+// check converts a negative PortAudio status code into an Error with host details.
 func check(code int32, op string) error {
 	if code >= 0 {
 		return nil
@@ -156,7 +155,7 @@ func check(code int32, op string) error {
 	return err
 }
 
-// PortAudio of this process, loaded and initialized
+// Audio provides access to PortAudio devices and streams.
 type Audio struct{}
 
 var (
@@ -165,14 +164,14 @@ var (
 	initialized bool
 )
 
-// Loads and binds PortAudio without starting its host APIs: whether it is installed
+// Load loads and binds PortAudio without initializing host APIs.
 func Load() error {
 	loadMu.Lock()
 	defer loadMu.Unlock()
 	return load()
 }
 
-// PortAudio loaded and initialized once per process, what it and the libraries under it print routed into the debug log
+// Open loads and initializes PortAudio once per process.
 func Open() (Audio, error) {
 	loadMu.Lock()
 	defer loadMu.Unlock()
@@ -197,7 +196,7 @@ func Open() (Audio, error) {
 	return Audio{}, nil
 }
 
-// Binds the first PortAudio that opens and has every function, the platform's usual names and paths first, then the loader's search
+// load opens and binds the first usable PortAudio library from candidates or the system loader.
 func load() error {
 	if library != nil {
 		return nil
@@ -243,7 +242,7 @@ func load() error {
 	return &LibraryError{Err: first}
 }
 
-// Every device PortAudio reports, in index order
+// Devices returns all devices reported by PortAudio in index order.
 func (Audio) Devices() ([]Device, error) {
 	count := paGetDeviceCount()
 	if err := check(count, "count devices"); err != nil {
@@ -260,7 +259,7 @@ func (Audio) Devices() ([]Device, error) {
 	return devices, nil
 }
 
-// Device a selector names in a direction: nil for the default, an index, or a name whose words all appear in order in "name, host API"
+// Device resolves a selector (nil, index, or name) for the given direction.
 func (a Audio) Device(selector any, dir Direction) (Device, error) {
 	index, err := resolve(selector, dir)
 	if err != nil {
@@ -286,7 +285,7 @@ func hostAPI(index int) (HostAPI, error) {
 	return HostAPI{Name: native.Text(info.name)}, nil
 }
 
-// Device at an index, false when there is none. A name that is not UTF-8 decoded the way its host API encodes names
+// deviceAt returns the Device at index, or false if unavailable.
 func deviceAt(index int) (Device, bool) {
 	if index < 0 || index > math.MaxInt32 {
 		return Device{}, false
@@ -305,7 +304,7 @@ func deviceAt(index int) (Device, bool) {
 		DefaultHighOutputLatency: seconds(info.defaultHighOutputLatency), DefaultSampleRate: info.defaultSampleRate}, true
 }
 
-// Device index a selector stands for in a direction
+// resolve maps a device selector to a PortAudio device index.
 func resolve(selector any, dir Direction) (int, error) {
 	switch sel := selector.(type) {
 	case nil:
@@ -322,11 +321,10 @@ func resolve(selector any, dir Direction) (int, error) {
 		}
 		return match(devices, sel, dir)
 	}
-	return 0, fmt.Errorf("portaudio device selector of type %T, want nil, an int index or a name", selector)
+	return 0, fmt.Errorf("invalid portaudio device selector type %T: want nil, int, or string", selector)
 }
 
-// The one device with channels in the direction whose "name, host API" holds every word of the query in order. Among several, the one the
-// query names exactly
+// match finds the device matching query words in order within "name, host API", preferring an exact name match.
 func match(devices []Device, query string, dir Direction) (int, error) {
 	words := strings.Fields(strings.ToLower(query))
 	names := map[int]string{}
@@ -374,8 +372,7 @@ func match(devices []Device, query string, dir Direction) (int, error) {
 	return 0, &DeviceError{Selector: query, Direction: dir, Matches: lines}
 }
 
-// Settings of a stream to open: the device as Device takes it, a zero rate or channel count taking the device's own, a zero block size
-// letting PortAudio choose
+// StreamParams configures an audio stream; zero values use device defaults.
 type StreamParams struct {
 	Device     any
 	SampleRate float64
@@ -383,7 +380,7 @@ type StreamParams struct {
 	Channels   int
 }
 
-// Status bits PortAudio passes a callback
+// CallbackFlags indicates stream status conditions passed to a callback.
 type CallbackFlags uint32
 
 func (f CallbackFlags) String() string {
@@ -399,7 +396,7 @@ func (f CallbackFlags) String() string {
 	return strings.Join(names, ", ")
 }
 
-// What a callback asks of its stream
+// CallbackResult instructs PortAudio whether to continue, complete, or abort a stream.
 type CallbackResult int32
 
 const (
@@ -408,10 +405,10 @@ const (
 	Abort    CallbackResult = 2
 )
 
-// Receives each captured block, the slice the callback's own to keep
+// InputCallback receives captured audio blocks; the slice is owned by the caller.
 type InputCallback func(in []int16, frames int, status CallbackFlags) CallbackResult
 
-// Fills each block PortAudio asks for, valid only until it returns
+// outputCallback fills playback audio blocks; out is valid only until the callback returns.
 type outputCallback func(out []int16, frames int, status CallbackFlags) CallbackResult
 
 var (
@@ -421,17 +418,17 @@ var (
 	nextID      atomic.Uintptr
 )
 
-// Capture stream with a callback for each block, or for blocking reads when there is none
+// OpenInput opens a capture stream, using cb for asynchronous callbacks or nil for blocking reads.
 func (Audio) OpenInput(p StreamParams, cb InputCallback) (*Stream, error) {
 	return open(Input, p, cb, nil)
 }
 
-// Playback stream for blocking writes
+// OpenOutput opens a playback stream for blocking writes.
 func (Audio) OpenOutput(p StreamParams) (*Stream, error) {
 	return open(Output, p, nil, nil)
 }
 
-// Stream of one direction in 16 bit samples, registered under an id PortAudio hands back to the callback, never a Go pointer
+// open opens a 16-bit audio stream registered by numeric ID for callback dispatch.
 func open(dir Direction, p StreamParams, onInput InputCallback, onOutput outputCallback) (*Stream, error) {
 	op := "open " + dir.String() + " stream"
 	if (onInput != nil || onOutput != nil) && callback == 0 {
@@ -492,8 +489,7 @@ func cmpInt(a, b int) int {
 	return b
 }
 
-// The PaStreamCallback every callback stream shares: finds the stream by its id, hands capture blocks over as copies and playback
-// blocks in place, aborting when the Go callback panics
+// dispatch routes PaStreamCallback invocations to the matching stream by ID.
 func dispatch(input, output unsafe.Pointer, frameCount uintptr, _ unsafe.Pointer, statusFlags, userData uintptr) (result uintptr) {
 	v, ok := streams.Load(userData)
 	if !ok {
@@ -521,7 +517,7 @@ func dispatch(input, output unsafe.Pointer, frameCount uintptr, _ unsafe.Pointer
 	return uintptr(s.onOutput(unsafe.Slice((*int16)(output), n), frames, status))
 }
 
-// One buffer playing through its own output stream
+// playback tracks a single active output buffer.
 type playback struct {
 	data   []int16
 	frame  int
@@ -544,7 +540,7 @@ func (p *playback) fill(out []int16, frames int, _ CallbackFlags) CallbackResult
 	return Continue
 }
 
-// Stops the last playback and plays a mono buffer on the default output device
+// Play stops any active playback and plays a mono buffer on the default output device.
 func (Audio) Play(data []int16, rate float64, blockSize int) error {
 	playMu.Lock()
 	defer playMu.Unlock()
@@ -562,16 +558,14 @@ func (Audio) Play(data []int16, rate float64, blockSize int) error {
 	return nil
 }
 
-// Stops and closes the stream of the last Play
+// Stop stops and closes the active playback stream.
 func (Audio) Stop() {
 	playMu.Lock()
 	defer playMu.Unlock()
 	stopPlayback()
 }
 
-// Silences the last Play at once without waiting for its stream: the playback is taken out, so no Play or Stop that follows touches
-// it, and its stream is aborted, what is queued dropped, and closed behind. For whoever cuts a sound off from where nothing may wait,
-// such as the loop that draws an app. Nothing when nothing was played, whether or not PortAudio is loaded
+// Cut immediately aborts and closes the active playback stream without blocking.
 func Cut() {
 	playMu.Lock()
 	cut := playing
@@ -586,7 +580,7 @@ func Cut() {
 	}()
 }
 
-// Stream of the last Play, still given once it stopped
+// Playback returns the active playback stream, or ErrNoPlayback if none is active.
 func (Audio) Playback() (*Stream, error) {
 	playMu.Lock()
 	defer playMu.Unlock()

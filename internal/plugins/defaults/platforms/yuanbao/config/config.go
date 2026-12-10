@@ -2,18 +2,18 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Name is the platform identifier recorded on Yuanbao sessions.
 const Name = "yuanbao"
 
-// Settings each profile has for Tencent Yuanbao
+// Configuration keys for Tencent Yuanbao.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// What the bot signs in with: the id of its app and the secret that goes with it
+	// Bot app ID and secret for authentication.
 	AppID     = Key + ".app_id"
 	AppSecret = Key + ".app_secret"
-	// Account the bot writes as, for a bot whose sign-in names none
+	// Fallback bot account ID used when sign-in does not return an account ID.
 	BotID = Key + ".bot_id"
-	// Where the bot's socket is, where it signs in and keeps files, and which of Yuanbao's environments its requests go to
+	// WebSocket endpoint, auth/resource API domain, and optional route environment header.
 	SocketURL = Key + ".ws_url"
 	APIDomain = Key + ".api_domain"
 	RouteEnv  = Key + ".route_env"

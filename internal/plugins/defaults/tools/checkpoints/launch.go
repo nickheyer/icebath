@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/launch"
 )
 
-// Snapshots on for every session of a launch, whatever the profile's settings say. The agent's launch carries the flag to each session it
-// starts as a setting of that session alone, so no other session, window or profile is touched
+// flags registers the --checkpoints CLI flag to enable checkpoints for the launched session only.
 type flags struct{}
 
 func registerLaunch(registry *launch.Registry) {

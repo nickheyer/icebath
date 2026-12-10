@@ -17,16 +17,15 @@ import (
 )
 
 const (
-	// Longest the first prompt waits for the probe, and those after a probe that ran late
+	// Wait budgets for initial and timed-out Python environment probes.
 	probeWait     = 10 * time.Second
 	probeLateWait = 50 * time.Millisecond
 	probeCommand  = 3 * time.Second
 )
 
-// Lines on the Python toolchain of the environments the commands of sessions run in, one probe for each set of the variables that decide
-// which Python, pip and uv answer there
+// Caches background Python toolchain probes keyed by environment variables.
 type probes struct {
-	// Host whose environment of a session's commands is probed
+	// Terminal host providing session environments to probe.
 	terminal *terminal.Terminal
 
 	mu sync.Mutex
@@ -37,8 +36,7 @@ func newProbes(host *terminal.Terminal) *probes {
 	return &probes{terminal: host, by: map[string]*probe{}}
 }
 
-// The toolchain line of the session's commands when the environment probe is on, empty when the toolchain is in order or the probe is
-// still running
+// Returns the Python toolchain note if EnvironmentProbe is enabled and issues are detected, or empty while pending or healthy.
 func (p *probes) line(ctx context.Context, env *prompt.Env) string {
 	if !env.Config.GetBool(agentconfig.EnvironmentProbe) {
 		return ""
@@ -55,10 +53,10 @@ func (p *probes) line(ctx context.Context, env *prompt.Env) string {
 	return one.line(ctx, env, vars)
 }
 
-// Prefixes of the variables that change which Python, pip and uv a command finds and how they behave
+// Environment variable prefixes that affect Python, pip, and uv resolution.
 var toolchainPrefixes = []string{"PYTHON", "PIP_", "UV_", "CONDA", "VIRTUAL_ENV", "PYENV", "HOME"}
 
-// What of the environment decides the toolchain line: its PATH and the variables that steer Python and its package managers
+// Builds a cache key from PATH and Python-related environment variables.
 func toolchainKey(vars map[string]string) string {
 	var names []string
 	for name := range vars {
@@ -76,8 +74,7 @@ func toolchainKey(vars map[string]string) string {
 	return key.String()
 }
 
-// One line on the Python toolchain of an environment when something about it is worth knowing: probed once, in the background, the first
-// time a prompt asks for it
+// Single background Python toolchain probe run once per unique environment.
 type probe struct {
 	mu      sync.Mutex
 	started bool
@@ -86,7 +83,7 @@ type probe struct {
 	text    string
 }
 
-// The toolchain line, empty when the toolchain is in order or the probe is still running
+// Waits up to probeWait (or probeLateWait after a prior timeout) and returns the cached probe result.
 func (p *probe) line(ctx context.Context, env *prompt.Env, vars map[string]string) string {
 	p.mu.Lock()
 	if !p.started {
@@ -117,14 +114,14 @@ func (p *probe) line(ctx context.Context, env *prompt.Env, vars map[string]strin
 		p.late = true
 		p.mu.Unlock()
 		if first {
-			env.Notify("The Python setup check did not finish in time, so the agent starts without it.")
+			env.Notify("Python toolchain probe timed out; starting without it.")
 		}
 	case <-ctx.Done():
 	}
 	return ""
 }
 
-// Where a program is on the PATH of the environment, empty when it isn't there
+// Resolves program on PATH in vars, returning empty if unavailable.
 func lookup(vars map[string]string, program string) string {
 	key, ok := terminal.PathKey(vars)
 	if !ok {
@@ -133,7 +130,7 @@ func lookup(vars map[string]string, program string) string {
 	return packages.Which(program, vars[key])
 }
 
-// Output of a program on the PATH of the environment that exits cleanly in it, false otherwise
+// Runs program with args in vars under probeCommand timeout and returns trimmed stdout.
 func output(vars map[string]string, program string, args ...string) (string, bool) {
 	path := lookup(vars, program)
 	if path == "" {
@@ -156,8 +153,7 @@ func pythonVersion(vars map[string]string, program string) string {
 	return version
 }
 
-// What is off about python3, python, pip and uv in the environment: a missing pip, pip bound to another Python, an externally managed
-// Python without uv. Empty when nothing is
+// Inspects python3, python, pip, and uv in vars and returns a diagnostic line if issues are found.
 func toolchain(vars map[string]string) string {
 	python3, python := pythonVersion(vars, "python3"), pythonVersion(vars, "python")
 	pip := false

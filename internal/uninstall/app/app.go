@@ -31,7 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the uninstall screen's id.
+// Screen is the uninstall screen ID.
 const Screen = "uninstall"
 
 type screens struct{}
@@ -59,22 +59,22 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 }
 
 const (
-	// title is the uninstall's title through every step
+	// title is the uninstall screen title.
 	title = "Uninstall"
-	// finding is the hub's busy text while a plan is read
-	finding = "Finding icebath's files and data..."
-	// every is the Every profile choice's ID, which is never a valid profile name
+	// finding is the busy indicator message while loading a plan.
+	finding = "Finding icebath files and data..."
+	// every is the option ID for selecting all profiles.
 	every = "*"
 )
 
-// given has the answers in the /uninstall argument: the mode, the profiles written as @name, and the words that answer nothing.
+// given stores parsed /uninstall command arguments.
 type given struct {
 	mode     uninstall.Mode
 	profiles []string
 	wrong    []string
 }
 
-// parse reads the /uninstall argument: a mode word, which uninstall.ModeOf reads, and profiles written as @name.
+// parse extracts mode and @profile arguments from the /uninstall command input.
 func parse(argument string) given {
 	var g given
 	for _, word := range strings.Fields(argument) {
@@ -93,12 +93,12 @@ func parse(argument string) given {
 	return g
 }
 
-// removesData reports whether the mode deletes profile data, so the profiles to delete are asked.
+// removesData reports whether the mode deletes profile data.
 func removesData(mode uninstall.Mode) bool {
 	return mode == uninstall.Everything || mode == uninstall.Wipe
 }
 
-// verb returns the word on the button that starts the uninstall in the mode.
+// verb returns the confirm button label for the mode.
 func verb(mode uninstall.Mode) string {
 	if mode == uninstall.Wipe {
 		return "Delete data"
@@ -106,8 +106,7 @@ func verb(mode uninstall.Mode) string {
 	return "Uninstall"
 }
 
-// page is the uninstall in steps on its own hub: what to remove, the profiles to delete when data goes, the review, the computer's name,
-// then the run.
+// page manages the multi-step uninstall flow.
 type page struct {
 	kit      *tui.Kit
 	service  uninstallv1connect.UninstallServiceClient
@@ -116,39 +115,38 @@ type page struct {
 	hub      *cards.Hub
 	flow     *tui.Flow
 	options  *configapp.Rows
-	// while returns the plan reads' context, which ends when the hub leaves the screen
+	// while returns a context canceled when the hub exits.
 	while func() context.Context
-	// opening is the hub's first view while the first plan is read, and err is that read's failure
+	// opening is the initial loading list; err records a failed initial plan load.
 	opening *cards.List
 	err     error
-	// place is the computer's name in the steps' lines, and profiles has its profiles with the default first, both from the first plan
+	// place is the target machine label; profiles lists available profiles with default first.
 	place    string
 	profiles []string
-	// mode and marks are the answers so far: marks has the marked profiles' names, or every
+	// mode and marks track the current selections.
 	mode  uninstall.Mode
 	marks []string
-	// plan is the last plan read, and scope is that plan's requested scope
+	// plan is the latest loaded plan for scope.
 	plan  *uninstallv1.PlanResponse
 	scope *uninstallv1.Scope
-	// asked counts the reads asked, so a read that a later read overtook does nothing
+	// asked tracks in-flight plan requests to ignore stale responses.
 	asked int
 }
 
-// reading is a plan as read, and whether the plan's computer differs from this window's computer.
+// reading wraps a loaded plan and whether it targets a remote server.
 type reading struct {
 	plan      *uninstallv1.PlanResponse
 	elsewhere bool
 }
 
-// self returns this process and its start time, which a server on this computer spares as the window that asked. It reads the process
-// table, so it runs off the UI loop.
+// self returns the current PID and process start time off the UI loop.
 func self() (int64, int64) {
 	pid := os.Getpid()
 	start, _ := terminal.StartTime(pid)
 	return int64(pid), start
 }
 
-// hostname returns this computer's name, and empty text when the name is unknown.
+// hostname returns the local hostname, or empty if unavailable.
 func hostname() string {
 	name, err := os.Hostname()
 	if err != nil {
@@ -157,13 +155,12 @@ func hostname() string {
 	return strings.TrimSpace(name)
 }
 
-// place returns the words that name the plan's computer in the steps' lines: its name, after "the server" when it is not this window's
-// computer.
+// place returns the display label for the target machine.
 func place(read reading) string {
 	name := read.plan.GetComputer()
 	switch {
 	case name == "" && read.elsewhere:
-		return "the server's computer"
+		return "the remote server"
 	case name == "":
 		return "this computer"
 	case read.elsewhere:
@@ -172,7 +169,7 @@ func place(read reading) string {
 	return name
 }
 
-// open shows the uninstall actions and settings directly when no mode argument was given, or steps straight into the requested mode.
+// open displays the uninstall menu when no arguments are given, or steps directly into the requested mode.
 func (p *page) open() tea.Cmd {
 	p.mode, p.marks = p.given.mode, []string{every}
 	if p.given.mode == "" && len(p.given.wrong) == 0 && len(p.given.profiles) == 0 {
@@ -184,8 +181,7 @@ func (p *page) open() tea.Cmd {
 		Context: cards.HubContext,
 		Columns: []render.Column{{Flex: 1}},
 		Rows:    func() [][]string { return nil },
-		// The first view is blank while the plan is read, because the spinner is in the hub's foot, and shows the kit's failed text after a
-		// failed read
+		// Keep the initial view blank while loading; show failure text if the plan load fails.
 		Empty: func() string {
 			if p.err == nil {
 				return ""
@@ -220,7 +216,7 @@ type menuRow struct {
 	setting *configv1.Setting
 }
 
-// openMenu mounts the interactive Uninstall actions alongside the uninstall settings in /settings and /uninstall.
+// openMenu mounts the interactive Uninstall actions and options.
 func (p *page) openMenu() tea.Cmd {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -308,16 +304,13 @@ func (p *page) openMenu() tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil))
 }
 
-// first reads the first plan: for the argument's mode with every profile's data, or for only the program without a mode. A scope with
-// every profile is never refused for its profiles, so an argument's unknown profile is refused by the steps instead.
+// first loads the initial plan; unknown profile arguments are validated during profile selection.
 func (p *page) first() tea.Cmd {
 	mode := cmp.Or(p.given.mode, uninstall.Keep)
 	return p.read(&uninstallv1.Scope{Mode: string(mode), EveryProfile: removesData(mode)}, p.opened)
 }
 
-// read reads the plan for the scope off the UI loop, with the spinner in the hub's foot, then passes it to then on the UI loop while the
-// step that asked for it is still the visible step. A failed read raises its reason as one toast, and the first plan's failed read also
-// leaves the first view's failed text. A read that a later read overtook, or that the hub's closing cut short, does nothing.
+// read loads a plan asynchronously for scope and passes it to then if the request is still current.
 func (p *page) read(scope *uninstallv1.Scope, then func(read reading) tea.Cmd) tea.Cmd {
 	p.asked++
 	at, from, ctx := p.asked, p.flow.Step(), p.while()
@@ -348,8 +341,7 @@ func (p *page) read(scope *uninstallv1.Scope, then func(read reading) tea.Cmd) t
 	})
 }
 
-// opened takes the first plan: it shows the first step, then the steps that the argument answers, and raises one toast for the
-// argument's words that answer nothing and its profiles that do not exist.
+// opened processes the initial plan, reports invalid arguments, and advances through preselected steps.
 func (p *page) opened(read reading) tea.Cmd {
 	p.place, p.profiles = place(read), read.plan.GetProfiles()
 	var refused, unknown, known []string
@@ -364,12 +356,12 @@ func (p *page) opened(read reading) tea.Cmd {
 		}
 	}
 	if len(unknown) > 0 {
-		refused = append(refused, "There is no profile named "+strs.Or(unknown)+".")
+		refused = append(refused, "Unknown profile: "+strs.Or(unknown)+".")
 	}
 	if len(known) > 0 {
 		p.marks = known
 	}
-	// The toast comes first, because raising it ends the work in flight, and the steps below may start a read
+	// Show validation errors before starting subsequent plan reads.
 	var cmds []tea.Cmd
 	if len(refused) > 0 {
 		cmds = append(cmds, p.hub.Fail(strings.Join(refused, " ")))
@@ -385,7 +377,7 @@ func (p *page) opened(read reading) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// chooseMode asks what to remove, the first step.
+// chooseMode prompts for what to remove.
 func (p *page) chooseMode() tea.Cmd {
 	choices := make([]tui.Choice, len(uninstall.Modes))
 	for i, mode := range uninstall.Modes {
@@ -397,7 +389,7 @@ func (p *page) chooseMode() tea.Cmd {
 	})
 }
 
-// chose continues after the mode: the profiles to delete for a mode that deletes data, otherwise the review.
+// chose advances to profile selection for data modes, or directly to review.
 func (p *page) chose() tea.Cmd {
 	if removesData(p.mode) {
 		return p.chooseProfiles()
@@ -405,23 +397,23 @@ func (p *page) chose() tea.Cmd {
 	return p.review(&uninstallv1.Scope{Mode: string(p.mode)})
 }
 
-// chooseProfiles asks which profiles' data to delete: every profile, which also deletes what they share, or each profile by name.
+// chooseProfiles prompts for which profiles to delete.
 func (p *page) chooseProfiles() tea.Cmd {
 	choices := []tui.Choice{{ID: every, Title: "Every profile", Detail: "Deletes all profiles and the settings they share.", Every: true}}
 	for _, name := range p.profiles {
-		detail := "Deletes " + name + "'s folder and all its data."
+		detail := "Deletes profile " + name + " and all of its data."
 		if name == uninstall.DefaultProfile {
-			detail = "Deletes " + name + "'s data and leaves it empty."
+			detail = "Deletes data in " + name + " and leaves it empty."
 		}
 		choices = append(choices, tui.Choice{ID: name, Title: name, Detail: detail})
 	}
 	return p.flow.Mark("Mark the profiles to delete.", choices, p.marks, "", p.marked)
 }
 
-// marked takes the marked profiles: it refuses to continue without one, and otherwise reviews the plan for the mode and those profiles.
+// marked validates selected profiles and opens the review screen.
 func (p *page) marked(marked []string) tea.Cmd {
 	if len(marked) == 0 {
-		return p.hub.Fail("The uninstall did not continue because no profile is marked. Mark at least one profile.")
+		return p.hub.Fail("Select at least one profile to continue.")
 	}
 	p.marks = marked
 	scope := &uninstallv1.Scope{Mode: string(p.mode)}
@@ -433,7 +425,7 @@ func (p *page) marked(marked []string) tea.Cmd {
 	return p.review(scope)
 }
 
-// review shows the plan for the scope as the review step, and reads the plan again first when the plan last read was for another scope.
+// review displays the plan review screen, loading the plan first if the scope changed.
 func (p *page) review(scope *uninstallv1.Scope) tea.Cmd {
 	if p.plan != nil && proto.Equal(scope, p.scope) {
 		return p.flow.Show(p.reviewed(scope, p.plan))
@@ -441,9 +433,7 @@ func (p *page) review(scope *uninstallv1.Scope) tea.Cmd {
 	return p.read(scope, func(read reading) tea.Cmd { return p.flow.Show(p.reviewed(scope, read.plan)) })
 }
 
-// reviewed returns the review step's list: the plan's items in three groups, each with its title and its state, and its location and the
-// reason it stays in the detail pane. Its first button continues to the computer's name, and its refresh button reads the plan again,
-// which the server keeps as the reviewed plan that the run must match.
+// reviewed builds the review list grouped by item action, with confirm and refresh actions.
 func (p *page) reviewed(scope *uninstallv1.Scope, plan *uninstallv1.PlanResponse) *cards.List {
 	r := &review{scope: proto.Clone(scope).(*uninstallv1.Scope), plan: plan}
 	mode, _ := uninstall.ModeOf(scope.GetMode())
@@ -477,19 +467,19 @@ func (p *page) reviewed(scope *uninstallv1.Scope, plan *uninstallv1.PlanResponse
 	return r.list
 }
 
-// review is the review step: the plan for its scope, and the rows made from it.
+// review stores state for the review screen.
 type review struct {
 	scope *uninstallv1.Scope
 	plan  *uninstallv1.PlanResponse
 	list  *cards.List
-	// items, groups and cells have each row's item, heading and cells, made for the style in look and made again for another style or plan
+	// items, groups, and cells store cached rows rendered for look.
 	items  []*uninstallv1.Item
 	groups []string
 	cells  [][]string
 	look   *theme.ID
 }
 
-// rows returns the review's cells: what stops, then what is removed, then what is kept, each row the item's title and its state.
+// rows builds and caches grouped review rows for theme t.
 func (r *review) rows(t theme.Theme) [][]string {
 	if id := t.ID(); r.look == nil || *r.look != id {
 		r.look = &id
@@ -514,7 +504,7 @@ func (r *review) rows(t theme.Theme) [][]string {
 	return r.cells
 }
 
-// detail returns a row's lines in the detail pane: the item's full location, then the reason a kept item stays.
+// detail returns the path and preservation reason for an item.
 func (r *review) detail(i int) []string {
 	it := r.items[i]
 	var lines []string
@@ -527,11 +517,10 @@ func (r *review) detail(i int) []string {
 	return lines
 }
 
-// confirm asks for the computer's name before the run, and the field refuses any other name. It first refuses a plan that removes
-// nothing. A name typed for one scope does not come back for another scope.
+// confirm prompts for the hostname before running the uninstall.
 func (p *page) confirm(r *review) tea.Cmd {
 	if !slices.ContainsFunc(r.plan.GetItems(), (*uninstallv1.Item).GetGoes) {
-		return p.hub.Fail("The uninstall did not start because nothing would be removed. Choose more to remove.")
+		return p.hub.Fail("Nothing would be removed. Select more items to remove.")
 	}
 	mode, _ := uninstall.ModeOf(r.scope.GetMode())
 	word := r.plan.GetConfirm()
@@ -556,7 +545,7 @@ func (p *page) confirm(r *review) tea.Cmd {
 	})
 }
 
-// scopeKey returns text that differs for each scope: the mode, then every or the profiles.
+// scopeKey returns a unique key for a scope.
 func scopeKey(scope *uninstallv1.Scope) string {
 	if scope.GetEveryProfile() {
 		return scope.GetMode() + " " + every
@@ -564,8 +553,7 @@ func scopeKey(scope *uninstallv1.Scope) string {
 	return scope.GetMode() + " " + strings.Join(scope.GetProfiles(), " ")
 }
 
-// run runs the uninstall on the job page: each step that the server reports, each item's outcome and the server's notes, then the end. The
-// uninstall runs to its end on the server when the page closes.
+// run executes the uninstall and streams progress to the job view.
 func (p *page) run(scope *uninstallv1.Scope, typed string) tea.Cmd {
 	scope = proto.Clone(scope).(*uninstallv1.Scope)
 	quit := func() tea.Cmd { return p.kit.WM.Run(keys.QuitID) }
@@ -589,14 +577,13 @@ func (p *page) run(scope *uninstallv1.Scope, typed string) tea.Cmd {
 			}
 		})
 		if outcome.Err == nil && account == nil {
-			outcome.Err = errors.New("The server stopped answering before the uninstall finished.")
+			outcome.Err = errors.New("The server stopped responding before the uninstall finished.")
 		}
 		return outcome
 	}, nil)
 }
 
-// said writes one item's outcome on the job page as one sentence, with the item's title and its location, and the server's reason on the
-// line under it when the server gave a reason.
+// said formats and prints an item outcome line and optional reason.
 func said(out tui.Output, done *uninstallv1.Done) {
 	what := "“" + done.GetTitle() + "”"
 	if where := strings.TrimSpace(done.GetWhere()); where != "" {
@@ -619,9 +606,7 @@ func said(out tui.Output, done *uninstallv1.Done) {
 	}
 }
 
-// ended writes the server's notes on the job page and fills in the job's end: the toast's sentences, the log for items removed after
-// icebath closes, and Quit, which quits icebath through quit, once the program or every profile's data was removed. The button says Quit
-// rather than Close, because the dialog's own way out says Close.
+// ended prints post-uninstall notes, sets the summary toast, and attaches a quit button when the program or all data was removed.
 func ended(out tui.Output, account *uninstallv1.Account, outcome *tui.Outcome, quit func() tea.Cmd) {
 	for _, note := range account.GetNotes() {
 		out.Line(note, tui.ToneNote)
@@ -657,11 +642,11 @@ func ended(out tui.Output, account *uninstallv1.Account, outcome *tui.Outcome, q
 	outcome.Next = &tui.Next{Label: "quit", Run: quit}
 }
 
-// finished returns the sentence that ends an uninstall that removed everything it planned to remove.
+// finished returns the completion sentence for a successful uninstall.
 func finished(scope *uninstallv1.Scope) string {
-	data := "every profile's data"
+	data := "all profile data"
 	if !scope.GetEveryProfile() {
-		data = "the data for " + strs.And(scope.GetProfiles())
+		data = "data for " + strs.And(scope.GetProfiles())
 	}
 	switch mode, _ := uninstall.ModeOf(scope.GetMode()); mode {
 	case uninstall.Everything:

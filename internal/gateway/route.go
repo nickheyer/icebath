@@ -18,115 +18,91 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// route is a chat that the host keeps: where the chat is and who it is with, the session it talks to, and how far the chat got through
-// that session's transcript. The store keeps each route with the profile's sessions, so a chat continues where it stopped when icebath
-// runs again
+// route tracks a chat's binding to a session, its delivery cursor, and runtime state.
+// Routes persist with profile sessions so chats resume across restarts.
 type route struct {
 	Key      string `json:"session_key"`
 	Profile  string `json:"profile"`
 	Platform string `json:"platform"`
 	Chat     Chat   `json:"chat"`
-	// Who last wrote there
+	// Most recent sender in the chat.
 	User Person `json:"user"`
-	// Personal reports whether the chat has several people and this route's session belongs to the single user who wrote. That session
-	// hears only that user
+	// Personal reports whether a multi-user chat isolates sessions per user.
 	Personal bool   `json:"personal,omitempty"`
 	Session  string `json:"session_id"`
-	// Sent is the id for the last session transcript message that the host sent the chat
+	// Sent is the ID of the last session transcript message delivered to the chat.
 	Sent int64 `json:"sent"`
-	// Asked is the user message that the active reply answers
+	// Asked is the user message ID answered by the active reply.
 	Asked string `json:"asked,omitempty"`
-	// Quiet reports whether the host may leave the active reply out of the chat when the agent answers with the word for staying silent.
-	// It is true when the message did not mention the bot or when the chat rules allow any message to pass without a reply
+	// Quiet reports whether the host may suppress a silent reply (unmentioned messages or chat rules permitting silence).
 	Quiet bool `json:"quiet,omitempty"`
-	// Spoke reports whether the active reply answers what a user said aloud, in a voice message or in a room. A chat that answers speech
-	// with speech reads that reply aloud
+	// Spoke reports whether the active reply responds to spoken audio (voice message or voice room).
 	Spoke bool `json:"spoke,omitempty"`
-	// Heard counts the chat messages that the session already has as context, apart from the messages sent to the session itself
-	// (context.go)
+	// Heard counts overheard chat messages already injected into the session as context (context.go).
 	Heard int64 `json:"heard,omitempty"`
-	// The host started the thread the chat is in, and the name the host last gave that thread, which follows the title of the session
-	// (threads.go)
+	// Host-created thread state and its synced thread title (threads.go).
 	Threaded bool   `json:"threaded,omitempty"`
 	Titled   string `json:"titled,omitempty"`
-	// Roomed is the room where the bot talks for the chat, by its name and who was there, from the last room notice that the session
-	// received. The session gets a new room notice only when the room changes (voice.go)
+	// Roomed records the last voice room state sent to the session so notices emit only on change (voice.go).
 	Roomed string `json:"roomed,omitempty"`
-	// Taken lists the app message ids that the session received last, oldest first, so a message that its writer edits later counts as
-	// already read (edited.go)
+	// Taken lists recent platform message IDs already delivered to the session, oldest first (edited.go).
 	Taken []string `json:"taken,omitempty"`
-	// Replied lists the app messages that carry the session's replies, oldest first: the id the app gave each one and the transcript row it
-	// posted, so a reaction that a user puts on one of them is stored on that row (events.go)
+	// Replied maps outbound reply message IDs to transcript row IDs for reaction tracking (events.go).
 	Replied []replyPost `json:"replied,omitempty"`
 	Updated time.Time   `json:"updated_at"`
-	// Partly records how far a session message got in its post before a send failed, so the next post continues from that point and does
-	// not post twice what already reached the chat (send.go)
+	// Partly tracks partial delivery progress for retry without duplicate sends (send.go).
 	Partly *progress `json:"partly,omitempty"`
-	// Files lists the local files that the chat has, newest last: the files that the active reply sent there and the files that users in
-	// the chat gave it. An answer that mentions one of these files by its bare name does not send that file again or back while the file
-	// is unchanged (files.go)
+	// Files lists recent local files exchanged in the chat to avoid re-sending unchanged bare mentions (files.go).
 	Files []sentFile `json:"files,omitempty"`
-	// Opened is the time a user last opened the chat without writing, which counts as using the chat session at that time. Started is
-	// the notice for the chat when its session starts over on that open, and the notice waits for the next message there (Link.Opened)
+	// Opened is when a user last opened the chat without writing, and Started stores a pending reset notice for the next message.
 	Opened  time.Time `json:"opened_at,omitzero"`
 	Started string    `json:"started,omitempty"`
-	// ResumePending is the time icebath found the chat session's reply cut off when icebath started again. The session picks up that
-	// reply while the time is recent. It is zero when no reply was cut off. Suspended reports whether the reply was cut off again during
-	// that pick-up. A suspended chat starts over in a new session at its next message, so it does not repeat the same failure
+	// ResumePending is when an interrupted turn was detected on startup, and Suspended marks a second interruption
+	// during recovery, triggering a fresh session on the next message.
 	ResumePending time.Time `json:"resume_pending_at,omitzero"`
 	Suspended     bool      `json:"suspended,omitempty"`
 
-	// mu guards the route fields
+	// mu guards route fields.
 	mu *memlock.Lock
-	// One thing is posted in the chat at a time, in the order the session wrote it
+	// Serializes outbound posts in transcript order.
 	posting sync.Mutex
-	// stamp is the session's last activity time when the chat last caught up with the session. After the store reports a possible
-	// change, the chat catches up only when that time differs
+	// stamp tracks the session's last activity timestamp to skip redundant catch-up reads.
 	stamp time.Time
-	// asking has the agent questions that the chat still has to answer, and answered counts the questions that the chat answered
+	// Active agent question state and count of answered questions.
 	asking   *Questions
 	answered int
-	// The message that shows the question asked now, and the keycaps the bot set under it to answer with (prompts.go)
+	// Active question message ID and keycap reactions (prompts.go).
 	question string
 	keyed    []string
-	// Approval prompts the chat was shown that still wait, by id
+	// Pending approval prompt IDs.
 	prompted map[string]bool
-	// prompts has the same prompts in the form the chat shows them, so the host closes each prompt in its place once it was answered
-	// (approvals.go)
+	// Active approval prompt state for updating messages on resolution (approvals.go).
 	prompts map[string]*shownPrompt
-	// tuned records the session and the chat rules from the last rules notice to the agent, so the agent gets the rules again only once
-	// the session or the rules changed
+	// tuned caches the last session and chat rules applied to avoid redundant Tune calls.
 	tuned string
-	// read reports whether the host read the active reply aloud while the agent wrote it, so the host does not also read it into a voice
-	// message
+	// read reports whether the active reply was already spoken via live streaming.
 	read bool
-	// marked is the user message that the bot marked as in progress. It is empty when no message has that mark
+	// marked is the user message ID currently carrying an in-progress reaction.
 	marked string
-	// private is the message id for a command that arrived through the app channel that answers only the writer, so the command's answer
-	// goes back through that channel. It is empty when no such command waits
+	// private stores the message ID for a private command response.
 	private string
-	// A send failed, so the chat is brought up to its session again once the wait is over
+	// Retry backoff state after a failed delivery.
 	behind time.Time
 	waited time.Duration
-	// busy reports whether a session reply runs, from the session's notice that the reply began until its notice that the reply ended.
-	// While busy is true, the host batches what it sends by the busy chat settings (link.go)
+	// busy tracks whether a turn is active so outbound messages follow busy-chat batching rules (link.go).
 	busy bool
-	// moved is the profile the chat's session moved to, for which the host forgot the chat, so the route is never kept or followed again.
-	// Empty while the session is the chat's (moved.go)
+	// moved identifies the destination profile if this route was forgotten after a session move (moved.go).
 	moved string
 }
 
-// replyPost is one app message that carries a reply of the session: the id the app gave it and the transcript row whose text it posted
+// replyPost maps a platform message ID to the session transcript row it delivered.
 type replyPost struct {
 	ID      string `json:"id"`
 	Message int64  `json:"message"`
 }
 
-// route returns the route for the message's chat. Its session is the kept session first, then the session the chat's peer takes up again
-// in the profile, then a new session for the chat. The peer takes up the latest open session of the chat's key, one with messages before
-// one without, and when no session has the key, the latest one with messages of the same user, chat, chat kind and thread. A session that
-// an agent started for a task is never taken up, and neither is one the chat moved past: a session of the same chat that ended at a reset
-// after that session was last active fences it
+// route returns the route for message's chat, resuming the latest open session by key or peer
+// unless fenced by a reset, or creating a new session.
 func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*route, error) {
 	key := g.key(link, message.Chat, message.From)
 	g.mu.Lock()
@@ -149,8 +125,7 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 		return nil, err
 	}
 	if recovered != nil {
-		// A chat that the host finds again only by its session already received every message in that session. A session a summary ended
-		// goes on in its continuation, and a session without messages holds nothing to count
+		// Recovered routes already delivered existing messages, so follow compression continuations if present.
 		found := recovered.Session.GetId()
 		if r.Session, err = store.Tip(ctx, found); err != nil {
 			return nil, err
@@ -169,7 +144,7 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 	}
 	g.mu.Lock()
 	raced := g.routes[key]
-	// A session moved to another profile while the chat found its session again, and the session found may be the one that moved
+	// Retry if a session moved to another profile while recovering the route.
 	again := raced == nil && recovered != nil && g.moves != moves
 	switch {
 	case raced != nil:
@@ -184,8 +159,7 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 	return r, g.save(ctx, link.Config, r)
 }
 
-// merged lays the chat details from the app over the known chat details, so a title that the host learned once stays when a later message
-// leaves the title out
+// merged overlays non-empty fields from told onto known so cached chat titles persist.
 func merged(known, told Chat) Chat {
 	told.Title = cmp.Or(told.Title, known.Title)
 	told.Scope = cmp.Or(told.Scope, known.Scope)
@@ -196,23 +170,21 @@ func merged(known, told Chat) Chat {
 	return told
 }
 
-// peer returns the session peer record for the chat and its user
+// peer builds the session peer record for the route.
 func (g *Gateway) peer(r *route) *sessionsv1.Peer {
 	origin, _ := json.Marshal(map[string]any{"platform": r.Platform, "profile": r.Profile, "chat_id": r.Chat.ID, "chat_name": r.Chat.Title,
 		"chat_type": cmp.Or(r.Chat.Kind, Direct), "thread_id": r.Chat.Thread, "chat_topic": r.Chat.Topic, "scope_id": r.Chat.Scope,
 		"user_id": r.User.ID, "user_name": r.User.Name})
 	peer := &sessionsv1.Peer{SessionKey: r.Key, ChatId: r.Chat.ID, ChatType: cmp.Or(r.Chat.Kind, Direct), ThreadId: r.Chat.Thread,
 		DisplayName: cmp.Or(r.Chat.Title, r.User.Name), Origin: string(origin)}
-	// A direct chat belongs to one user, so its sessions belong to that user too. A chat that keeps a session for each user gives each
-	// session to its user the same way
+	// Direct and per-user group chats bind sessions to the specific sender.
 	if peer.ChatType == Direct || r.Personal {
 		peer.UserId = r.User.ID
 	}
 	return peer
 }
 
-// transport returns the profile that holds the app account the link writes through: the profile of the parent connection when the link
-// answers chats through another profile's account, and the link's own profile otherwise
+// transport returns the profile owning the underlying connection account.
 func (l *Link) transport() string {
 	if l.parent != nil {
 		return l.parent.Profile()
@@ -220,9 +192,7 @@ func (l *Link) transport() string {
 	return l.Profile()
 }
 
-// open creates a session for the chat in the profile's default session folder, titled after the app and the chat's other party, and
-// returns its id for restart. A chat app session id has GatewayHex random digits, and the id and the session start come from one clock
-// reading. The chat is read under its lock and the session is made with no lock held.
+// open creates a new session for the route and returns its ID.
 func (g *Gateway) open(ctx context.Context, cfg *config.Config, store sessions.Store, r *route) (string, error) {
 	r.mu.Lock()
 	profile, app, chat, user, peer := r.Profile, r.Platform, r.Chat, r.User, g.peer(r)
@@ -234,7 +204,7 @@ func (g *Gateway) open(ctx context.Context, cfg *config.Config, store sessions.S
 	title := ""
 	if platform, ok := g.Platform(cfg, app); ok {
 		with := strs.Line(cmp.Or(chat.Title, user.Name, chat.ID))
-		// A named topic adds its name to the title, which sets the session apart from the other topics in its chat
+		// Include topic name in the title to distinguish topic sessions.
 		if topic := strs.Line(chat.Topic); topic != "" {
 			with += " · " + topic
 		}
@@ -251,10 +221,8 @@ func (g *Gateway) open(ctx context.Context, cfg *config.Config, store sessions.S
 	return session.GetId(), nil
 }
 
-// restart has the chat talk to the session open made for it in place of the session from, or of whichever session the chat talks to when
-// from is empty, and returns the session the chat talked to. Moved reports that the host forgot the chat as that session moved to another
-// profile, which leaves that session to the profile it moved to. Ok is false, and the chat stays as it is, when the chat went on in a
-// session other than from while the new one was made
+// restart switches the route to session if its current session matches from (or if from is empty),
+// returning the old session ID and whether the route moved.
 func (r *route) restart(session, from string) (old string, moved, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -263,19 +231,19 @@ func (r *route) restart(session, from string) (old string, moved, ok bool) {
 		return old, moved, false
 	}
 	r.Session, r.Sent, r.Asked, r.stamp, r.asking, r.answered, r.prompted, r.Started = session, 0, "", time.Time{}, nil, 0, nil, ""
-	// The files that a reply sent count only for that reply, and the files that users gave stay with the chat
+	// Keep user-supplied files across resets while clearing files sent by the previous reply.
 	r.Files = given(r.Files)
 	return old, moved, true
 }
 
-// unmade deletes the session open made for the chat, which the chat never talked to because it went on in another session meanwhile
+// unmade deletes a newly created session that lost a race against another update.
 func unmade(ctx context.Context, link *Link, store sessions.Store, session string) {
 	if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
-		link.Log().Warn().Str("session", session).Err(err).Msg("A session made for a chat that went on in another one could not be deleted")
+		link.Log().Warn().Str("session", session).Err(err).Msg("Failed to delete unused session")
 	}
 }
 
-// newest returns the id for the newest message in the session transcript
+// newest returns the highest message ID in the session display transcript.
 func newest(ctx context.Context, store sessions.Store, session string) (int64, error) {
 	messages, err := store.Messages(ctx, session, sessions.Display)
 	if err != nil {
@@ -288,7 +256,7 @@ func newest(ctx context.Context, store sessions.Store, session string) (int64, e
 	return last, nil
 }
 
-// save keeps the chat with the profile's sessions
+// save persists the route in the session store.
 func (g *Gateway) save(ctx context.Context, cfg *config.Config, r *route) error {
 	store, err := g.store(cfg)
 	if err != nil {
@@ -296,7 +264,7 @@ func (g *Gateway) save(ctx context.Context, cfg *config.Config, r *route) error 
 	}
 	r.mu.Lock()
 	if r.moved != "" {
-		// The chat was forgotten as its session moved to another profile, and the store carried its route there
+		// Skip saving forgotten routes if the session moved to another profile.
 		r.mu.Unlock()
 		return nil
 	}
@@ -308,12 +276,12 @@ func (g *Gateway) save(ctx context.Context, cfg *config.Config, r *route) error 
 	if err := store.SetRoute(context.WithoutCancel(ctx), r.Platform, r.Key, string(data)); err != nil {
 		return err
 	}
-	// A topic of a direct chat stays bound to the session its chat talks to, for an app whose topic tables the store keeps
+	// Keep direct-chat topic bindings synchronized with the active session.
 	g.topicKept(context.WithoutCancel(ctx), cfg, r)
 	return nil
 }
 
-// load returns the profile's chats on the app from its sessions. It parses only the chats that are new to the host
+// load restores saved routes for link's profile and platform.
 func (g *Gateway) load(ctx context.Context, link *Link) ([]*route, error) {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -330,7 +298,7 @@ func (g *Gateway) load(ctx context.Context, link *Link) ([]*route, error) {
 	var out []*route
 	g.mu.Lock()
 	if g.moves != moves {
-		// A session moved to another profile while the chats were read, so a chat read may still route into it from the profile it left
+		// Retry if a session moved while reading routes.
 		g.mu.Unlock()
 		return g.load(ctx, link)
 	}
@@ -354,7 +322,7 @@ func (g *Gateway) load(ctx context.Context, link *Link) ([]*route, error) {
 	return out, nil
 }
 
-// known returns the profile's chats on the app that the host knows now
+// known returns all in-memory routes for link's profile and platform.
 func (g *Gateway) known(link *Link) []*route {
 	profile, platform := link.Profile(), link.Platform.Name
 	g.mu.Lock()
@@ -368,9 +336,7 @@ func (g *Gateway) known(link *Link) []*route {
 	return out
 }
 
-// renew starts the chat over in a new session in place of the session from, or of whichever session the chat talks to when from is empty.
-// The chat's previous session ends for the given reason, and the host stops that session's reply and informs its hooks. It reports false
-// when the chat went on in a session other than from while the new one was made, which leaves the chat in that session
+// renew replaces the route's session (matching from if provided) with a new one and ends the old session.
 func (g *Gateway) renew(ctx context.Context, link *Link, r *route, from, reason string) (bool, error) {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -395,7 +361,7 @@ func (g *Gateway) renew(ctx context.Context, link *Link, r *route, from, reason 
 		err = store.End(ctx, old, reason)
 	}
 	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		link.Log().Warn().Str("session", old).Err(err).Msg("A chat's previous session did not end cleanly")
+		link.Log().Warn().Str("session", old).Err(err).Msg("Failed to end previous session")
 	}
 	r.mu.Lock()
 	next := r.Session
@@ -404,11 +370,9 @@ func (g *Gateway) renew(ctx context.Context, link *Link, r *route, from, reason 
 	return true, g.save(ctx, link.Config, r)
 }
 
-// used stamps the session the chat talks to as used now, once the session it talked to before ended. The agent takes the new session up
-// before it ends the old one, so the old session's end would otherwise be later than anything the new one did, and a reset end fences
-// every session of the chat last active before it when the chat's session is found again by its peer
+// used touches the new session after ending the old one so the reset timestamp fences earlier sessions during peer recovery.
 func used(ctx context.Context, link *Link, store sessions.Store, session string) {
 	if err := store.Touch(context.WithoutCancel(ctx), session, time.Time{}, "", sessions.ProvenanceUnknown); err != nil {
-		link.Log().Debug().Str("session", session).Err(err).Msg("A chat's session could not be stamped as used")
+		link.Log().Debug().Str("session", session).Err(err).Msg("Failed to update session activity timestamp")
 	}
 }

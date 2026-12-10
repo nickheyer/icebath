@@ -1,7 +1,4 @@
-// Package app is the Programs settings page. It lists the programs and Python sets that icebath downloads for its features, grouped under
-// the feature that needs each program, and lets the user install, check, update, pin and remove them. It also shows past runs and the
-// options for the profile on screen. Every profile on this computer runs a single shared copy of each program, and each profile keeps its own
-// list of the programs it removed and uses.
+// Package app implements the Programs settings screen for managing downloaded tools, Python package sets, run history, and profile options.
 package app
 
 import (
@@ -24,10 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Screen is the Programs screen ID
+// Screen identifies the Programs settings screen.
 const Screen = "programs"
 
-// Keymap contexts for the variables page and the log page
+// Keymap contexts for the variables and log views.
 const (
 	variablesContext = "programs.variables"
 	logContext       = "programs.log"
@@ -35,20 +32,19 @@ const (
 
 var actions = []keys.Action{
 	{ID: "programs.copy", Context: variablesContext, Label: "copy", Doc: "Copy the variables", Default: []string{"c"}},
-	{ID: "programs.path", Context: logContext, Label: "copy", Doc: "Copy where the log is kept", Default: []string{"c"}},
+	{ID: "programs.path", Context: logContext, Label: "copy", Doc: "Copy the log file path", Default: []string{"c"}},
 }
 
-// Program lists the rows a feature adds to the page for one of its programs, for work that only the feature can do, such as opening the
-// place where the program is set up
+// Program defines custom action rows that a feature adds to a managed program's detail page.
 type Program struct {
-	// Name identifies the program or Python set that gets these rows
+	// Name identifies the target program or Python package set
 	Name    string
 	Actions []Action
 }
 
-// Action is a row that a feature adds to the page for one of its programs
+// Action defines a custom action row for a managed program page.
 type Action struct {
-	// One word on the row, what it does, and the word on its button
+	// Title, About, and Verb specify the row label, summary, and button text
 	Title, About, Verb string
 	Run                func(p *Page) tea.Cmd
 }
@@ -73,7 +69,7 @@ func (r *Registry) Programs(conn *connect.Client) []Program {
 	return programs
 }
 
-// Programs collects the rows that features add to the pages for their programs
+// Programs collects custom program actions registered by features.
 type Programs struct {
 	Registry
 }
@@ -102,7 +98,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   50,
 		Title:   "Programs",
-		Short:   "Install and repair the programs icebath downloads",
+		Short:   "Install and repair managed programs",
 		Slash:   []string{"programs"},
 		Usage:   "[<program>]",
 		Area:    packagesconfig.Key,
@@ -116,7 +112,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// One page found by a search of Settings for each program, read at once from the server
+// programPages builds searchable settings entries for each managed program.
 func programPages(kit *tui.Kit, service packagesv1connect.PackageServiceClient) []tui.Page {
 	return tui.Remembered(Screen, func() []tui.Page {
 		listed, err := service.List(kit.Env.Ctx, &packagesv1.ListRequest{})
@@ -131,40 +127,37 @@ func programPages(kit *tui.Kit, service packagesv1connect.PackageServiceClient) 
 	})
 }
 
-// Page gives a feature action the kit and the profile that the menu shows
+// Page provides a custom action handler with the UI kit and active profile.
 type Page struct {
 	Kit     *tui.Kit
 	Profile string
 }
 
-// page is the Programs page: the programs on this computer, with the settings for one profile
+// page manages the Programs screen state for a single profile.
 type page struct {
 	kit      *tui.Kit
 	service  packagesv1connect.PackageServiceClient
 	settings configv1connect.ConfigServiceClient
-	// profile is the profile that the menu shows, and empty means the profile in use. It selects the options on the page and the settings
-	// that downloads use
+	// profile is the selected profile (empty uses the active profile)
 	profile string
-	// added maps each program name to the rows that features add to the page for that program
+	// added maps program names to custom feature actions
 	added   map[string][]Action
 	hub     *cards.Hub
 	list    *cards.List
 	options *configapp.Rows
-	// Programs as last read, by feature then by title
+	// programs caches the latest sorted program list
 	programs []*packagesv1.Program
 	loaded   bool
 	err      error
-	// upkeep has the jobs that act on every program, built once. rows has the rows from the last read, and shown has the cells that the list
-	// got last. The list gets the same shown slice again while the rows and their cells stay equal
+	// upkeep caches global action rows, while rows and shown track rendered table cells to skip redundant refreshes
 	upkeep []*job
 	rows   []row
 	shown  [][]string
-	// views has the page list and the lists on pages opened above it. They redraw whenever the page reads the programs
+	// views tracks open lists so they refresh together after program updates
 	views cards.Watched
 }
 
-// load reads the programs and the options, showing a spinner while the user waits for the programs unless other page work already shows a
-// spinner. When both are read, it redraws every list on the page and calls then, so then works on the rows on screen.
+// load fetches programs and profile options concurrently, then refreshes open views and runs then.
 func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 	waiting := 2
 	done := func() tea.Cmd {
@@ -176,7 +169,7 @@ func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 	busy = busy && !p.hub.Waiting()
 	note := 0
 	if busy {
-		note = p.hub.Busy("Reading the programs...")
+		note = p.hub.Busy("Loading programs...")
 	}
 	read := tui.Async(func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &packagesv1.ListRequest{Profile: p.profile})
@@ -184,7 +177,7 @@ func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 			if busy {
 				p.hub.Over(note)
 			}
-			// A failed read raises a toast when the failure is new or the user waits on the read
+			// Show an error toast if the failure is new or the user is actively waiting.
 			fresh := err != nil && (p.err == nil || lang.Reason(err) != lang.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
@@ -200,7 +193,7 @@ func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 	return tea.Batch(read, p.options.Load(done))
 }
 
-// Programs by the feature that needs them, then by what a user calls them
+// sorted orders programs by owning feature and display title.
 func sorted(programs []*packagesv1.Program) []*packagesv1.Program {
 	out := slices.Clone(programs)
 	slices.SortStableFunc(out, func(a, b *packagesv1.Program) int {
@@ -212,7 +205,7 @@ func sorted(programs []*packagesv1.Program) []*packagesv1.Program {
 	return out
 }
 
-// program returns the program with that name from the last read, or nil when the program is gone
+// program returns the cached program with the given name, or nil if absent.
 func (p *page) program(name string) *packagesv1.Program {
 	for _, program := range p.programs {
 		if program.GetName() == name {

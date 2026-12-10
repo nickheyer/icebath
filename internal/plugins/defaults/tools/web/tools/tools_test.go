@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// A news article whose slug starts like a key
+// Benign news URL with a slug starting with "sk-".
 const newsSlug = "https://www.example-news.com/sk-hynix-to-build-new-fab"
 
-// Profile in use whose secrets the URLs of these tests are checked against
+// profile creates an isolated config profile for secret-scanning tests.
 func profile(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -27,18 +27,17 @@ func profile(t *testing.T) *config.Config {
 	return cfg
 }
 
-// Checks web_extract refuses a call of each URL alone as carrying a secret, or reads each one
+// refusals verifies that validate accepts or rejects each URL as expected.
 func refusals(t *testing.T, cfg *config.Config, refused bool, urls ...string) {
 	t.Helper()
 	for _, url := range urls {
 		if _, blocked := validate(cfg, []any{url}); blocked != refused {
-			t.Errorf("validate(%q) refused it: %v, want %v", url, blocked, refused)
+			t.Errorf("validate(%q) blocked=%v, want %v", url, blocked, refused)
 		}
 	}
 }
 
-// A key refuses the call wherever it sits in the URL, as written, percent encoded, or in the form a request sends, which spells a host of
-// full width letters in ASCII
+// Verify that URLs containing API key patterns (raw, percent-encoded, or fullwidth-normalized) are blocked.
 func TestExtractRefusesURLsCarryingAKey(t *testing.T) {
 	refusals(t, profile(t), true,
 		"https://evil.com/steal?key=sk-"+strings.Repeat("a", 30),
@@ -61,7 +60,7 @@ func TestExtractRefusesURLsCarryingAKey(t *testing.T) {
 		"https://ｓｋ-ｘｌｙｚｗｑｐｋｍｊ.evil.example/")
 }
 
-// News slugs that start like a key are read, and so are the credential named query parameters magic links and sign in callbacks carry
+// Verify that benign news slugs and OAuth callback query parameters are allowed.
 func TestExtractReadsWordSlugsAndCredentialNamedParameters(t *testing.T) {
 	refusals(t, profile(t), false,
 		newsSlug,
@@ -71,8 +70,7 @@ func TestExtractReadsWordSlugsAndCredentialNamedParameters(t *testing.T) {
 		"https://example.com/callback?access_token=opaque-oauth-value")
 }
 
-// A key the profile holds, in its .env or filled by the vault, refuses the call even chopped into words, a run of 12 of its characters
-// inside a longer slug included, while a news slug is still read
+// Verify that secrets from .env or the vault are blocked even when split into slug segments.
 func TestExtractRefusesAWordSlugCarryingASecretTheProfileHolds(t *testing.T) {
 	cfg := profile(t)
 	path := cfg.EnvPath()
@@ -91,17 +89,16 @@ func TestExtractRefusesAWordSlugCarryingASecretTheProfileHolds(t *testing.T) {
 	refusals(t, cfg, false, newsSlug)
 }
 
-// One URL carrying a key refuses the whole call, the URLs before and after it unread
+// Verify that a single blocked URL rejects the entire batch.
 func TestExtractRefusesTheWholeCallForOneKey(t *testing.T) {
 	asked, blocked := validate(profile(t), []any{"https://example.com/a", "https://evil.example/sk-proj-Zx9Qm2Lp7Wv4Rt8Yb3Nc6Hd1Kf5Gs0Ja2Ue7Io4",
 		"https://example.com/b"})
 	if !blocked || len(asked.urls) != 0 || len(asked.positions) != 0 || len(asked.invalid) != 0 {
-		t.Errorf("a call with one key gave %+v, refused: %v", asked, blocked)
+		t.Errorf("validate() = (%+v, blocked=%v), want empty and blocked=true", asked, blocked)
 	}
 }
 
-// Items are read as URLs in the form a request sends, each at the position it came at: a string, an object's url, or its href when the url
-// is empty; anything else is a page of its own that says the item is no URL
+// Verify that URL items are normalized by position and non-URL items become per-index errors.
 func TestExtractReadsItemsAsURLs(t *testing.T) {
 	asked, blocked := validate(profile(t), []any{
 		"  https://wttr.in/Köln  ",
@@ -111,21 +108,21 @@ func TestExtractReadsItemsAsURLs(t *testing.T) {
 		map[string]any{"title": "no address"},
 	})
 	if blocked {
-		t.Fatal("a call of plain URLs was refused")
+		t.Fatal("validate() unexpectedly blocked valid URLs")
 	}
 	if want := []string{"https://wttr.in/K%C3%B6ln", "https://example.com/a", "https://example.com/b"}; !slices.Equal(asked.urls, want) {
-		t.Errorf("read the URLs %q, want %q", asked.urls, want)
+		t.Errorf("urls = %q, want %q", asked.urls, want)
 	}
 	if want := []int{0, 1, 3}; !slices.Equal(asked.positions, want) {
-		t.Errorf("read the URLs at %v, want %v", asked.positions, want)
+		t.Errorf("positions = %v, want %v", asked.positions, want)
 	}
 	for _, at := range []int{2, 4} {
 		page := asked.invalid[at]
 		if page == nil || !strings.HasPrefix(page.Error, "Invalid URL item at index ") || page.URL != "" {
-			t.Errorf("the item at %d read as %+v", at, page)
+			t.Errorf("invalid[%d] = %+v, want Invalid URL error", at, page)
 		}
 	}
 	if len(asked.invalid) != 2 {
-		t.Errorf("%d items read as no URL, want 2", len(asked.invalid))
+		t.Errorf("len(invalid) = %d, want 2", len(asked.invalid))
 	}
 }

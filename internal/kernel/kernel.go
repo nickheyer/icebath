@@ -88,14 +88,13 @@ type RunOptions struct {
 	Yolo     bool
 }
 
-// Module registers optional or plugin functionality against the assembled headless registries. A module that also brings facets for a
-// frontend offers them through an ability that frontend defines and finds by type assertion.
+// Module registers optional or plugin features with the headless registries and may also expose frontend facets.
 type Module interface {
 	ID() string
 	Register(*plugins.Registries) error
 }
 
-// Program keeps every constructed core host and its headless registries before and during a run.
+// Program stores constructed core hosts and headless registries for a process run.
 type Program struct {
 	ctx        context.Context
 	end        context.CancelFunc
@@ -107,16 +106,16 @@ type Program struct {
 	self   *running.Self
 	mods   []Module
 
-	// Frontend attached at Start, nil when the run has no frontend
+	// front is the attached frontend, or nil when running headless.
 	front Frontend
-	// Routes warnings to the server's notices, the frontend or the command line, set at Start
+	// router routes warnings to server notices, the frontend, or stderr.
 	router *WarningRouter
-	// Window for this terminal's requests, nil until a window or a command runs
+	// window tracks client requests for a terminal or CLI run.
 	window *client.Window
-	// Where the frontend's connection goes at the moment
+	// reachMu protects the current frontend connection state.
 	reachMu sync.Mutex
 	reach   Reach
-	// Ends the frontend's current run with a cause, nil between runs
+	// runMu guards ending, which cancels the active frontend run.
 	runMu  sync.Mutex
 	ending context.CancelCauseFunc
 
@@ -126,7 +125,7 @@ type Program struct {
 	joinFn      func(ctx context.Context, profile string, again bool) (*connect.Client, string, error)
 	joinedMsg   string
 
-	// Collects in the background the saved tool results that removed sessions pointed at, one collection at a time
+	// spills garbage-collects tool output files left by deleted sessions.
 	spills tools.Collector
 
 	nw  *network.Network
@@ -198,22 +197,22 @@ func (p *Program) Stop() error {
 	return p.stopFn()
 }
 
-// State returns the host that knows which server each profile's windows use, for a frontend's server screen.
+// State returns the server state host for frontend server settings.
 func (p *Program) State() *state.State {
 	return p.st
 }
 
-// CLI returns the command line host, so a frontend can give commands a way to draw.
+// CLI returns the CLI host so frontends can configure output rendering.
 func (p *Program) CLI() *cli.CLI {
 	return p.c
 }
 
-// SessionCommands returns the session commands, so a frontend can give them its session picker.
+// SessionCommands returns session CLI commands so frontends can attach an interactive picker.
 func (p *Program) SessionCommands() *sessionscli.Commands {
 	return p.ssc
 }
 
-// Modules returns the modules given to the composition, so a frontend can ask each module for frontend facets.
+// Modules returns the registered kernel modules.
 func (p *Program) Modules() []Module {
 	return p.mods
 }

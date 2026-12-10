@@ -8,16 +8,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Characters of carried code (env -S strings, -c payloads, eval code) the deny walk reads per character of the command. Each payload is
-// read whole again, so a chain of carriers would cost the square of its length without a bound; one whole read per eval level the walk
-// follows, and one more, lets a benign chain at the limit be read through
+// Maximum carried code runes (env -S strings, -c payloads, eval code) read per command rune.
+// Allowing one full pass per eval nesting level plus one extra prevents quadratic rescans while covering benign chains at the limit.
 const denyWorkPerChar = maxEvalNesting + 1
 
-// Hands each spelling the always-deny rules are matched against to each, until it returns false: first the spellings the floors read,
-// then every command word the command runs with the arguments after it, as written and with quotes removed as the shell removes them,
-// the argv an env -S string, a -c payload or eval code runs included. Each of the two reads has a budget of its own. False when a read ran
-// out of its budget or left code unread (eval nested past the limit, the work bound spent) before each stopped it, which must be refused
-// rather than taken for matching no rule
+// ReadDeny passes each command variant matched by always-deny rules to each until it returns false.
+// It scans hardline floor variants first, then projected executable commands with and without shell quote removal.
+// Returns false if either pass exhausts its budget or hits an eval nesting limit before each returns false.
 func (r *Reader) ReadDeny(command string, each func(variant string) bool) (complete bool) {
 	var capped []string
 	stopped := false
@@ -42,12 +39,10 @@ func (r *Reader) ReadDeny(command string, each func(variant string) bool) (compl
 	return stopped || len(capped) == 0
 }
 
-// Walks the executable projections of the command, handing each to each: false as soon as each returns false. Each command word of the
-// command, of its heredoc bodies a shell runs, and of every env -S string, -c payload and eval code it carries, is put at the start of a
-// candidate with the arguments after it, its basename too, the arguments' quote state read on the text as written and never parsed again
-// once normalized. A source past the work bound is appended to capped and ends the walk
+// projections walks executable commands across heredoc-filtered sources, env -S strings, -c payloads, and eval code.
+// Sources exceeding the work budget are appended to capped to fail closed.
 func (r *Reader) projections(l shell.Lexer, command string, capped *[]string, each func(string) bool) bool {
-	// Heredoc bodies are masked first and $'...' decoded after, so a $'...' inside a body stays data
+	// Mask heredoc bodies before decoding $'...' so $'...' inside heredoc data stays passive.
 	var roots []string
 	root := map[string]bool{}
 	for _, source := range heredocSources(l, command, true) {
@@ -90,7 +85,7 @@ func (r *Reader) projections(l shell.Lexer, command string, capped *[]string, ea
 			}
 			for _, name := range names {
 				candidate := name + tail
-				// Text matching applies only once the executable is found: the rewritten quotes are never parsed again
+				// Only run text matching once the executable is isolated so normalized variants are not re-parsed.
 				if !each(candidate) || !each(name+bare) || !each(r.normalize(l, candidate)) {
 					return false
 				}
@@ -98,21 +93,20 @@ func (r *Reader) projections(l shell.Lexer, command string, capped *[]string, ea
 			if shell.Base(executable) != "env" {
 				continue
 			}
-			// An env -S string holding a ${NAME} the walk cannot resolve still splits into the argv env runs
+			// Split unresolved env -S strings containing ${NAME} into the argv env executes.
 			if tokens, ok := shell.SegmentTokens(segment, 0); ok && len(tokens) > 0 {
 				if carried, ok := l.EnvSplit(tokens, true, capped); ok && carried != "" {
 					pending = append(pending, payload{text: carried, depth: next.depth})
 				}
 			}
 		}
-		// -c payloads and eval code, eval nesting bounded as on the floors: a source whose deeper eval code was not read lands in capped
+		// Collect -c payloads and nested eval code, appending deeper unread eval sources to capped.
 		pending = append(pending, nestedPayloads(l, source, next.depth, capped)...)
 	}
 	return true
 }
 
-// The arguments after a command word with each run of unquoted blanks made one space, quoted prose kept as it is, and the same with the
-// quotes removed as the shell removes them, so `git "status"` meets a `git status` rule
+// projectedTail normalizes unquoted whitespace runs in tail and returns both the original-quote form and a shell-dequoted form.
 func projectedTail(l shell.Lexer, tail string) (string, string) {
 	var parts, bare strings.Builder
 	spaced := false
@@ -141,8 +135,7 @@ func projectedTail(l shell.Lexer, tail string) (string, string) {
 	return parts.String(), bare.String()
 }
 
-// What a backslash escape of char leaves once the shell removes quotes: an escaped line break goes, outside quotes the character stays,
-// and inside double quotes only $, a backtick, " and \ lose the backslash
+// dequotedEscape returns the unquoted result of a backslash escape (newlines vanish, and double quotes only unescape $, `, ", and \).
 func dequotedEscape(char string, quote byte) string {
 	if char == "\n" {
 		return ""

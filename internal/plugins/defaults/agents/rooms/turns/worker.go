@@ -10,43 +10,38 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// The work on one room under its lease, by one goroutine: nothing else of this icebath writes the moves of the replies of the room
-// while it goes
+// worker executes rounds of preparation, recovery, and reply dispatch for a single room under a leased lock.
 type worker struct {
 	runtime *Runtime
 	binding room.Binding
-	// Lease the room is held under, renewed at half its time
+	// Current room lease, renewed at half its TTL.
 	lease room.Lease
-	// The lease is another's by now, the room changed hands or is gone: nothing more is written for the room
+	// Set when the lease expires, authority transfers, or the room is removed.
 	lost bool
-	// Something of the room waits on what this icebath can't hurry, such as a run elsewhere that is being stopped
+	// Set when work is waiting on an external dependency (such as a stopping remote run).
 	blocked bool
-	// When the room is worth another look at the earliest, zero for the next look
+	// Earliest time the room should be polled again (zero for immediate).
 	until time.Time
-	// Something was done for the room in a round, and how often the rooms had been woken as the last round began
+	// Tracks whether work was performed and the wake counter at the start of the last round.
 	did  bool
 	seen int64
 }
 
-// Whether the failure says the lease no longer holds the room: it is another's, was let go or ran out, the room changed hands, or
-// the room is gone
+// gone reports whether err indicates the lease or room authority is no longer valid.
 func gone(err error) bool {
 	return errors.Is(err, room.ErrStaleLease) || errors.Is(err, room.ErrAuthority) || errors.Is(err, room.ErrNoRoom)
 }
 
-// Whether the failure says the reply moved on by another hand before a change fenced on how it stood, or that its room is no longer
-// this worker's: nothing is left for this worker to do with the reply
+// moved reports whether err indicates the task or room state changed concurrently and the worker should stop acting on it.
 func moved(err error) bool {
 	return gone(err) || errors.Is(err, room.ErrStaleTask) || errors.Is(err, room.ErrTransition) || errors.Is(err, room.ErrNoTask) ||
 		errors.Is(err, room.ErrTaskTaken) || errors.Is(err, room.ErrClosed)
 }
 
-// Works on the room until nothing is left to do there for now: takes its lease, which another icebath holding it ends at once, looks
-// over what an earlier holder left running, then goes round by round. The lease is let go at the end unless it was lost
+// work acquires a room lease, recovers orphaned runs, and loops through rounds until idle, blocked, or stopped.
 func (r *Runtime) work(binding room.Binding) {
 	w := &worker{runtime: r, binding: binding, seen: r.woken()}
-	// A room nothing could be done for, as one another icebath runs, or that waits on what can't be hurried, is looked at again at
-	// the idle poll at the earliest
+	// Back off until the next idle poll if blocked or idle with no explicit retry deadline.
 	defer func() {
 		if (w.blocked || !w.did) && w.until.IsZero() {
 			w.until = time.Now().Add(r.idle)
@@ -59,7 +54,7 @@ func (r *Runtime) work(binding room.Binding) {
 	case errors.Is(err, room.ErrLeaseHeld) || gone(err):
 		return
 	case err != nil:
-		r.troubled(ctx, err, "A room's lease could not be acquired")
+		r.troubled(ctx, err, "Failed to acquire room lease")
 		return
 	}
 	w.lease = lease
@@ -81,12 +76,11 @@ func (r *Runtime) work(binding room.Binding) {
 		return
 	}
 	if err := r.store.Release(ctx, w.lease); err != nil && !moved(err) {
-		r.troubled(ctx, err, "A room's lease could not be released, so it expires on its own")
+		r.troubled(ctx, err, "Failed to release room lease; it will expire automatically")
 	}
 }
 
-// Marks the replies an earlier holder of the room left running as lost, once for each lease this icebath takes of the room; false
-// when the lease was lost or the look failed
+// recover marks orphaned running tasks from prior leases as indeterminate once per lease generation.
 func (w *worker) recover(ctx context.Context) bool {
 	r := w.runtime
 	r.mu.Lock()
@@ -101,9 +95,9 @@ func (w *worker) recover(ctx context.Context) bool {
 		w.lost = true
 		return false
 	case err != nil:
-		r.troubled(ctx, err, "The replies an earlier holder of a room left running could not be looked over")
+		r.troubled(ctx, err, "Failed to recover orphaned tasks for room")
 		if err := r.store.Release(ctx, w.lease); err != nil && !moved(err) {
-			r.troubled(ctx, err, "A room's lease could not be released, so it expires on its own")
+			r.troubled(ctx, err, "Failed to release room lease; it will expire automatically")
 		}
 		return false
 	}
@@ -112,12 +106,12 @@ func (w *worker) recover(ctx context.Context) bool {
 	r.mu.Unlock()
 	if len(lost) > 0 {
 		log.Info().Str("room", w.lease.Room).Int("replies", len(lost)).
-			Msg("A room's replies were left running by their previous runner, so their runs are looked up")
+			Msg("Marked orphaned room replies as indeterminate for recovery")
 	}
 	return true
 }
 
-// Renews the lease once half its time is over. false once it is lost, which a lease that could not be renewed before it ran out is too
+// renew refreshes the room lease when past half its TTL, marking w.lost if expired or superseded.
 func (w *worker) renew(ctx context.Context) bool {
 	if w.lost {
 		return false
@@ -131,15 +125,15 @@ func (w *worker) renew(ctx context.Context) bool {
 		w.lease = renewed
 	case gone(err) || errors.Is(err, room.ErrClosed) || !time.Now().Before(w.lease.Expires):
 		w.lost = true
-		log.Info().Str("room", w.lease.Room).Err(err).Msg("A room's lease was lost, so its replies are left to the new lease owner")
+		log.Info().Str("room", w.lease.Room).Err(err).Msg("Lost room lease; yielding to new lease owner")
 		return false
 	default:
-		w.runtime.troubled(ctx, err, "A room's lease could not be renewed and will be retried")
+		w.runtime.troubled(ctx, err, "Failed to renew room lease; will retry")
 	}
 	return true
 }
 
-// Notes that the lease is lost when the failure says so, and whether it does
+// fenced marks w.lost when err indicates lease loss or shutdown.
 func (w *worker) fenced(err error) bool {
 	if gone(err) || errors.Is(err, room.ErrClosed) {
 		w.lost = true
@@ -147,15 +141,14 @@ func (w *worker) fenced(err error) bool {
 	return w.lost
 }
 
-// Has the room looked at again no sooner than the time given, the earliest of the times asked
+// wait records the earliest non-zero time at which the room should be polled again.
 func (w *worker) wait(until time.Time) {
 	if w.until.IsZero() || until.Before(w.until) {
 		w.until = until
 	}
 }
 
-// One round of the work on the room: its preparation unless it stalled, the stops asked of its replies finished, its lost replies
-// looked for, and its first waiting reply started and followed to its end. Whether anything was done, so another round is worth it
+// round executes one pass of room preparation, stop completion, lost/stray recovery, and starting the next queued reply.
 func (w *worker) round(ctx context.Context) bool {
 	r := w.runtime
 	w.blocked, w.until = false, time.Time{}
@@ -165,7 +158,7 @@ func (w *worker) round(ctx context.Context) bool {
 	}
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "A room could not be read to work on it")
+			r.troubled(ctx, err, "Failed to read room during worker round")
 		}
 		return false
 	}

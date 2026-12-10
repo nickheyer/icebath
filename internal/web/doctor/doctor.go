@@ -14,7 +14,7 @@ type checks struct {
 	web *web.Web
 }
 
-// Registers the checks of the services that answer web searches and read pages
+// Register adds the web service and search health checks to host.
 func Register(host *doctor.Doctor, w *web.Web) {
 	host.Register(checks{web: w})
 }
@@ -26,7 +26,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether a service answers searches and one reads pages, as a call of the tools finds them, and that a service the settings pick is set up
+// services verifies that active search and page-extraction backends are available and configured.
 func (c checks) services(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, capability := range []web.Capability{web.Searching, web.Reading} {
@@ -36,21 +36,21 @@ func (c checks) services(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		backend, err := c.web.Serving(cfg, capability)
 		if err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: what + " has no service that can answer", Detail: doctor.Said(err),
-				Fix: "Set up a service in /web.", Key: "none:" + string(capability)})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: what + " has no service configured", Detail: doctor.Said(err),
+				Fix: "Configure a service in /web.", Key: "none:" + string(capability)})
 			continue
 		}
 		if named := c.web.Named(cfg, capability); named == backend.Name && !backend.Set(cfg) && !backend.FreeReady(cfg) {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: what + " picks " + backend.Title + ", which is not set up",
-				Fix: "Give " + backend.Title + " its key in /web, or pick another service there.", Key: "unset:" + string(capability)})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: what + " is set to " + backend.Title + ", which is not configured",
+				Fix: "Add a key for " + backend.Title + " in /web, or choose another service.", Key: "unset:" + string(capability)})
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: what + " goes to " + backend.Title, Key: "ok:" + string(capability)})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: what + " uses " + backend.Title, Key: "ok:" + string(capability)})
 	}
 	return out, nil
 }
 
-// One search of the service that answers searches, as the tool would make it
+// search runs a live test query against the active search backend.
 func (c checks) search(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	backend, err := c.web.Serving(cfg, web.Searching)
 	if err != nil || backend.Search == nil {
@@ -59,12 +59,12 @@ func (c checks) search(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	began := time.Now()
 	results, err := backend.Search(ctx, cfg, "icebath", 1)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: backend.Title + " does not answer a search", Detail: doctor.Said(err), Key: "failed",
+		return []doctor.Finding{{Status: doctor.Fail, Text: backend.Title + " search failed", Detail: doctor.Said(err), Key: "failed",
 			Fix: "Check the " + backend.Title + " key and address in /web."}}, nil
 	}
 	detail := "in " + strs.Span(time.Since(began).Round(10*time.Millisecond))
 	if results == nil {
 		detail = "with no results, " + detail
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: backend.Title + " answers a search", Detail: detail}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: backend.Title + " search succeeded", Detail: detail}}, nil
 }

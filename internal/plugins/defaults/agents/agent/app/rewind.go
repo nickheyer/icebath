@@ -21,29 +21,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How long the first esc on the empty idle prompt waits for the second that opens the rewind picker
+// escAgain is the timeout after a first Esc press before resetting the rewind trigger.
 const escAgain = 2 * time.Second
 
-// Limit on how many prompts a rewind reads
+// rewindPrompts limits how many prior user messages are loaded for rewind.
 const rewindPrompts = 500
 
 const rewindContext = "agent.rewind"
 
 var rewindKeys = []keys.Action{
-	{ID: "agent.rewind.fork", Context: rewindContext, Label: "clone", Doc: "Clone the session from before this message, ready to change it", Default: []string{"f"}},
+	{ID: "agent.rewind.fork", Context: rewindContext, Label: "clone", Doc: "Clone the session from before this message, ready to edit", Default: []string{"f"}},
 }
 
-// Prompt picked to rewind to: the message and its number among the session's prompts
+// rewinding identifies the prompt selected for editing and rewind.
 type rewinding struct {
 	id     int64
 	number int
 }
 
-// Esc on an idle session's empty prompt: cancels a picked edit, otherwise the first press primes and the second opens the rewind picker
+// escape cancels an active rewind edit, or uses a double-Esc press on an empty prompt to open the rewind picker.
 func (c *chat) escape() tea.Cmd {
 	if c.editing != nil {
 		c.unedit()
-		c.log.note("Stopped changing the message. Nothing was taken back.")
+		c.log.note("Canceled editing. No messages were removed.")
 		return nil
 	}
 	if time.Since(c.primed) > escAgain {
@@ -52,23 +52,22 @@ func (c *chat) escape() tea.Cmd {
 			return nil
 		}
 		key := c.kit.WM.Keys().Display("session.stop")
-		return c.kit.WM.Toast("Press "+key+" again to go back to an earlier message.", wm.Info, escAgain)
+		return c.kit.WM.Toast("Press "+key+" again to rewind to an earlier message.", wm.Info, escAgain)
 	}
 	c.primed = time.Time{}
 	return c.rewindPicker()
 }
 
-// Forgets the edit picked
+// unedit clears any armed rewind target and restores the default composer hint.
 func (c *chat) unedit() {
 	c.editing = nil
 	c.composer.Hint = c.hint()
 }
 
-// Reads the session's prompts, newest first, and passes them to then, while the transcript shows that it is reading them. Says noRewind
-// when the session has no prompts, and the reason when the read fails
+// prompts fetches session prompts (newest first) and passes them to the callback, reporting empty or error states.
 func (c *chat) prompts(then func(prompts []*sessionsv1.Prompt) tea.Cmd) tea.Cmd {
 	id, epoch, on := c.id, c.epoch, c.on()
-	read := c.await("Reading your earlier messages...")
+	read := c.await("Loading earlier messages...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.sessions.Prompts(c.kit.Env.Ctx, &sessionsv1.PromptsRequest{Id: id, Limit: rewindPrompts, Profile: on})
 		return func() tea.Cmd {
@@ -77,7 +76,7 @@ func (c *chat) prompts(then func(prompts []*sessionsv1.Prompt) tea.Cmd) tea.Cmd 
 				return nil
 			}
 			if err != nil {
-				c.say("/rewind", "Your earlier messages could not be read. "+lang.Reason(err))
+				c.say("/rewind", "Could not load earlier messages. "+lang.Reason(err))
 				return nil
 			}
 			if len(response.GetPrompts()) == 0 {
@@ -89,13 +88,13 @@ func (c *chat) prompts(then func(prompts []*sessionsv1.Prompt) tea.Cmd) tea.Cmd 
 	})
 }
 
-// Reply to /rewind when the session has no user messages
+// noRewind is shown when /rewind runs on a session with no user prompts.
 const noRewind = "This session has no user message to rewind to."
 
-// Usage reply to a mistyped /rewind: how to type it and what each form does
-const rewindHelp = "Usage: /rewind " + rewindUsage + ". A number goes back to that message, counting your first as 1. clone clones the session from before it."
+// rewindHelp explains /rewind usage and argument forms.
+const rewindHelp = "Usage: /rewind " + rewindUsage + ". Pass a 1-based message number to rewind, or clone to branch before it."
 
-// /rewind [n | clone n], fork standing for clone too
+// rewind handles /rewind [n | clone n] (fork is accepted as an alias for clone).
 func (c *chat) rewind(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/rewind " + argument)
 	words := strings.Fields(argument)
@@ -129,7 +128,7 @@ func (c *chat) rewind(argument string) (tea.Cmd, bool) {
 	}
 	return c.prompts(func(prompts []*sessionsv1.Prompt) tea.Cmd {
 		if number > len(prompts) {
-			c.say(echo, fmt.Sprintf("There is no message %d. Pick a number from 1 to %d.", number, len(prompts)))
+			c.say(echo, fmt.Sprintf("No message %d. Choose a number from 1 to %d.", number, len(prompts)))
 			return nil
 		}
 		prompt := prompts[len(prompts)-number]
@@ -140,14 +139,12 @@ func (c *chat) rewind(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// Reply for a picked message that has more than text, which can't be sent again
+// unsendable returns the error shown when a prompt contains attachments that cannot be re-sent.
 func unsendable(number int) string {
-	return fmt.Sprintf("Message %d holds more than text, so it can't be sent again. Pick another message.", number)
+	return fmt.Sprintf("Message %d contains attachments and cannot be re-sent. Choose another message.", number)
 }
 
-// rewindPicker opens the list of the session's messages, newest first: enter puts the picked message back in the box to change, the branch
-// key starts a new session from before it, and typing continues in the box, because a second esc that opens the list may be a mistake. It
-// shows immediately, with a spinner beside a reading line until the messages arrive.
+// rewindPicker opens the overlay list of prior user prompts (newest first) with edit and clone actions.
 func (c *chat) rewindPicker() tea.Cmd {
 	kit := c.kit
 	id, epoch, on := c.id, c.epoch, c.on()
@@ -157,8 +154,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 	var failed error
 	loaded := false
 	leave := func(cmd tea.Cmd) tea.Cmd { return tea.Batch(kit.WM.DismissCard(hub), cmd) }
-	// The messages stay as they were read, so their rows are made again only once they are read, or for another look or another day. The
-	// detail pane text for a message is made once per look, the first time the list asks for it
+	// Cache rows and per-item detail panes per theme and load state.
 	var memo rowsMemo
 	var details [][]string
 	var detailed theme.ID
@@ -206,7 +202,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 				}
 				lines = append(append(lines, make([]string, space.Gap)...), render.Dim(facts, t))
 				if prompts[i].GetMedia() {
-					lines = append(lines, render.Warm("This message holds more than text, so it can't be changed or sent again from here.", t))
+					lines = append(lines, render.Warm("This message contains attachments and cannot be edited or re-sent here.", t))
 				}
 				details[i] = lines
 			}
@@ -240,7 +236,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 	read := tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.sessions.Prompts(kit.Env.Ctx, &sessionsv1.PromptsRequest{Id: id, Limit: rewindPrompts, Profile: on})
 		return func() tea.Cmd {
-			// The window moved on to another session meanwhile, so these messages belong to a different session
+			// Discard results if the window switched sessions before loading finished.
 			if epoch != c.epoch {
 				return kit.WM.DismissCard(hub)
 			}
@@ -259,7 +255,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 	return tea.Batch(kit.WM.ShowOverlay(hub), read)
 }
 
-// Picks the message to change: it fills the box, and the next line sent takes it and everything after it back and goes in its place
+// arm loads prompt into the composer so sending replaces it and everything after it.
 func (c *chat) arm(prompt *sessionsv1.Prompt, number int) tea.Cmd {
 	if prompt.GetMedia() {
 		c.say("/rewind", unsendable(number))
@@ -267,9 +263,9 @@ func (c *chat) arm(prompt *sessionsv1.Prompt, number int) tea.Cmd {
 	}
 	c.editing = &rewinding{id: prompt.GetId(), number: number}
 	keymap := c.kit.WM.Keys()
-	c.composer.Hint = fmt.Sprintf("Changing message %d · %s takes back everything after it and sends · %s stops", number, keymap.Display("composer.send"),
+	c.composer.Hint = fmt.Sprintf("Editing message %d · %s rewinds and sends · %s cancels", number, keymap.Display("composer.send"),
 		keymap.Display("session.stop"))
-	// The box shows the stored message as it is drawn, so what goes back to the model is what the user sees
+	// Populate the composer with the sanitized text shown to the user.
 	text := safe(prompt.GetText())
 	if draft := strings.TrimSpace(c.composer.Value()); draft != "" {
 		text += " " + draft
@@ -277,7 +273,7 @@ func (c *chat) arm(prompt *sessionsv1.Prompt, number int) tea.Cmd {
 	return tea.Batch(c.kit.WM.Focus(c), c.composer.SetValue(text))
 }
 
-// Sends the line in place of the prompt picked, which goes back with all after it. The line comes back to the prompt when that fails
+// resend submits the edited prompt, rewinding later messages and restoring the draft on failure.
 func (c *chat) resend(text string) tea.Cmd {
 	if c.readOnly() {
 		return nil
@@ -286,9 +282,9 @@ func (c *chat) resend(text string) tea.Cmd {
 	c.unedit()
 	c.quiet = true
 	c.follow = true
-	// The text sent in the prompt's place tells the model when the user cut a spoken reply off before it, the same way every message does
+	// Record whether this prompt interrupted spoken voice output.
 	interrupted := c.desk.voice.cut()
-	sent := c.await(fmt.Sprintf("Going back to message %d...", picked.number))
+	sent := c.await(fmt.Sprintf("Rewinding to message %d...", picked.number))
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.agents.Edit(c.kit.Env.Ctx, &agentv1.EditRequest{SessionId: id, MessageId: picked.id, Text: text, Interrupted: interrupted,
 			Profile: on})
@@ -300,24 +296,22 @@ func (c *chat) resend(text string) tea.Cmd {
 			if err != nil {
 				c.quiet = false
 				c.editing = picked
-				said := failed("The changed message was not sent.", err)
-				// The text goes back only into an empty message box, and only then is it said to be there
+				said := failed("Could not send edited message.", err)
+				// Restore the edited text only if the composer is still empty.
 				if !c.composer.Empty() {
 					c.log.note(said)
 					return nil
 				}
-				c.log.note(said + " Your text is back in the message box.")
+				c.log.note(said + " Restored to the message box.")
 				return c.composer.SetValue(text)
 			}
-			c.log.note(fmt.Sprintf("Went back to message %d and took back %s.", picked.number, strs.Count(int(response.GetRemoved()), "message")))
+			c.log.note(fmt.Sprintf("Rewound to message %d and removed %s.", picked.number, strs.Count(int(response.GetRemoved()), "message")))
 			return nil
 		}
 	})
 }
 
-// Clones the session from before the prompt into a new one that takes this window's place, with the prompt in its box ready to change
-// and send. Before the first message there is nothing to clone, so a new session with the prompt in its box takes the window's place
-// instead
+// forkAt clones the session before prompt into this window (or starts a fresh session before message 1) with prompt loaded in the composer.
 func (c *chat) forkAt(prompt *sessionsv1.Prompt, number int) tea.Cmd {
 	if prompt.GetMedia() {
 		c.say("/rewind", unsendable(number))

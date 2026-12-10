@@ -16,36 +16,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/launch"
 )
 
-// What a hand-over of a folder and of everything below it to the account does and leaves: each entry judged and changed through a
-// descriptor of that very entry, opened without following a link, so a name swapped meanwhile never turns the change onto another file
+// handing: tracks an fd-based ownership traversal that avoids symlink races and cross-mount changes.
 type handing struct {
-	// Ids the entries are given
+	// Target UID and GID to assign.
 	uid, gid int
-	// Ids the account had before its start changed them, whose files are its own whatever their names; -1 for none
+	// Previous account UID/GID before remapping (-1 if unchanged).
 	beforeUID, beforeGID int
-	// Device of the folder handed and the mount points below it, neither of which a hand-over enters
+	// Root device ID and child mount points to skip.
 	dev    uint64
 	mounts map[string]bool
-	// How many entries changed hands, and what was left with why, each a line a user reads
+	// Count of updated entries and descriptions of skipped/failed entries.
 	changed int
 	left    []string
-	// Startup watchdog whose progress lease of the phase the walk renews, nil for none, and how many entries it visited
+	// Startup watchdog lease renewed periodically during traversal (may be nil).
 	lease   *launch.Startup
 	phase   string
 	visited int
 }
 
-// Opens the folder at the path from the root of the system, one component at a time and never through a link: a component that is a link is
-// refused, and so is a folder above it, or the folder itself when whole, that belongs to neither root nor this process's user or that others
-// can change without the sticky bit, since someone else could swap what is below it. With made other than zero a missing component is made,
-// as 0755 above and with that mode for the last
+// openPath traverses path from "/" without following symlinks and ensures ancestor directories are owned by root or the current user.
 func openPath(path string, made uint32, whole bool) (int, error) {
 	return openTrusting(path, made, whole, -1)
 }
 
-// Opens the folder at the path as openPath does, a folder above it that belongs to the owner trusted too, owner -1 for none: a hand-over
-// to that owner of a folder below their own, as their home is, changes nothing a swap of theirs could turn elsewhere, every entry being
-// changed through a descriptor opened without following a link
+// openTrusting traverses path from "/" without following symlinks, also trusting ancestor directories owned by owner (when >= 0).
 func openTrusting(path string, made uint32, whole bool, owner int) (int, error) {
 	path = filepath.Clean(path)
 	if !filepath.IsAbs(path) {
@@ -82,11 +76,11 @@ func openTrusting(path string, made uint32, whole bool, owner int) (int, error) 
 		at = filepath.Join(at, part)
 		switch {
 		case errors.Is(err, errLink):
-			return -1, fmt.Errorf("%s goes through the link %s, which icebath never follows here. Use the folder's real path.", path, at)
+			return -1, fmt.Errorf("%s traverses symlink %s, which icebath will not follow. Use the real directory path.", path, at)
 		case errors.Is(err, errNoFolder):
-			return -1, fmt.Errorf("%s is not a folder.", at)
+			return -1, fmt.Errorf("%s is not a directory.", at)
 		case errors.Is(err, errGone):
-			return -1, fmt.Errorf("%s is not there.", at)
+			return -1, fmt.Errorf("%s does not exist.", at)
 		case err != nil:
 			return -1, err
 		}
@@ -101,17 +95,13 @@ func openTrusting(path string, made uint32, whole bool, owner int) (int, error) 
 	return fd, nil
 }
 
-// What stands at a name that could not be opened as a folder, as a look at the name itself tells it
 var (
-	errLink     = errors.New("it is a link, which icebath never follows here")
-	errNoFolder = errors.New("it is not a folder")
-	errGone     = errors.New("it is not there")
+	errLink     = errors.New("it is a symlink, which icebath will not follow")
+	errNoFolder = errors.New("it is not a directory")
+	errGone     = errors.New("it does not exist")
 )
 
-// Opens the entry of the folder as a folder of its own, never through a link. Linux refuses a link opened with O_DIRECTORY and O_NOFOLLOW
-// with ENOTDIR, as it refuses a file, and ELOOP only without O_DIRECTORY, so a refusal is told by a look at the name itself, not followed:
-// errLink for a link, errNoFolder for anything else that is no folder, errGone for a name that is not there or went away meanwhile. A
-// folder found there by that look was swapped in after the open, and is refused as no folder too
+// openFolder opens name inside dir with O_DIRECTORY|O_NOFOLLOW, mapping Linux ENOTDIR/ELOOP to errLink, errNoFolder, or errGone.
 func openFolder(dir int, name string) (int, error) {
 	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	switch {
@@ -134,25 +124,22 @@ func openFolder(dir int, name string) (int, error) {
 	return -1, errNoFolder
 }
 
-// Why no one but root, this process's user or the owner, -1 for none, can change what is in the folder: nil when it belongs to one of them
-// and takes no writes of others, or only under the sticky bit, which keeps others from what is not theirs
+// trusted verifies fd is owned by root, the current EUID, or owner, and is not writable by others without the sticky bit.
 func trusted(fd int, path string, owner int) error {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return err
 	}
 	if st.Uid != 0 && int(st.Uid) != os.Geteuid() && (owner < 0 || int(st.Uid) != owner) {
-		return fmt.Errorf("%s belongs to the user %d, who could swap what is in it.", path, st.Uid)
+		return fmt.Errorf("%s is owned by UID %d, who could swap entries inside it.", path, st.Uid)
 	}
 	if st.Mode&0o022 != 0 && st.Mode&unix.S_ISVTX == 0 {
-		return fmt.Errorf("%s takes writes from others than its owner, who could swap what is in it.", path)
+		return fmt.Errorf("%s is writable by group or others without the sticky bit, so entries could be swapped.", path)
 	}
 	return nil
 }
 
-// Hands the folder at the path and everything below it to the ids: opened as openPath opens it, a folder above it of the user of those ids
-// trusted too, the folder of a link or one others can swap refused, then walked depth first through descriptors, never entering a link,
-// another file system or a mount point. The walk holds a progress lease of the phase on the startup watchdog given, nil for none
+// hand traverses path using open descriptors, assigning uid/gid without crossing symlinks or mount points.
 func hand(path string, uid, gid, beforeUID, beforeGID int, made uint32, phase string, lease *launch.Startup) (*handing, error) {
 	fd, err := openTrusting(path, made, false, uid)
 	if err != nil {
@@ -171,7 +158,7 @@ func hand(path string, uid, gid, beforeUID, beforeGID int, made uint32, phase st
 	return h, nil
 }
 
-// Counts an entry the walk visited, renewing its progress lease every handRenew entries
+// visit increments the visited counter and renews the watchdog lease every handRenew entries.
 func (h *handing) visit() {
 	h.visited++
 	if h.visited%handRenew == 0 {
@@ -179,7 +166,7 @@ func (h *handing) visit() {
 	}
 }
 
-// Mount points below the path as this process sees them in /proc/self/mountinfo, its own escapes of spaces and the like undone
+// mounted returns all mount points beneath path from /proc/self/mountinfo.
 func mounted(path string) map[string]bool {
 	out := map[string]bool{}
 	data, err := os.ReadFile("/proc/self/mountinfo")
@@ -198,7 +185,7 @@ func mounted(path string) map[string]bool {
 	return out
 }
 
-// Text of a field of mountinfo, whose spaces, tabs, line breaks and backslashes are written as three octal digits after a backslash
+// unescape decodes octal escape sequences (\NNN) used in /proc/self/mountinfo paths.
 func unescape(field string) string {
 	var b strings.Builder
 	for i := 0; i < len(field); i++ {
@@ -214,7 +201,7 @@ func unescape(field string) string {
 	return b.String()
 }
 
-// Hands every entry of the open folder to the ids and walks each folder below it: one descriptor held for each level
+// folder updates ownership of entries in fd and recurses into child directories.
 func (h *handing) folder(fd int, path string) {
 	dup, err := unix.Dup(fd)
 	if err != nil {
@@ -237,7 +224,7 @@ func (h *handing) folder(fd int, path string) {
 			}
 			continue
 		}
-		// What is mounted below the folder is the user's, its own root among it
+		// Skip entries on another filesystem or mount point.
 		if st.Dev != h.dev || h.mounts[at] {
 			unix.Close(entry)
 			continue
@@ -252,7 +239,7 @@ func (h *handing) folder(fd int, path string) {
 		case errors.Is(err, errGone):
 			continue
 		case errors.Is(err, errLink), errors.Is(err, errNoFolder):
-			h.leave(at, fmt.Errorf("it was swapped meanwhile, and %w", err))
+			h.leave(at, fmt.Errorf("replaced concurrently: %w", err))
 			continue
 		case err != nil:
 			h.leave(at, err)
@@ -263,7 +250,7 @@ func (h *handing) folder(fd int, path string) {
 	}
 }
 
-// Descriptor of the entry of the folder and what it is, opened as the entry itself, a link as the link, never what it names
+// look opens name inside dir with O_PATH|O_NOFOLLOW to inspect the entry without following symlinks.
 func look(dir int, name string) (int, unix.Stat_t, error) {
 	var st unix.Stat_t
 	fd, err := unix.Openat(dir, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -277,8 +264,7 @@ func look(dir int, name string) (int, unix.Stat_t, error) {
 	return fd, st, nil
 }
 
-// Opens the folder below to walk it, only while its name still holds the very folder looked at: one swapped for a link or a file meanwhile
-// is refused as openFolder tells it (errLink, errNoFolder), one gone as errGone, one swapped for another folder by its identity
+// descend opens child directory name inside dir and verifies its device and inode still match looked.
 func descend(dir int, name string, looked *unix.Stat_t) (int, error) {
 	fd, err := openFolder(dir, name)
 	if err != nil {
@@ -291,20 +277,19 @@ func descend(dir int, name string, looked *unix.Stat_t) (int, error) {
 	}
 	if st.Dev != looked.Dev || st.Ino != looked.Ino {
 		unix.Close(fd)
-		return -1, errors.New("it was swapped for another folder while its owner was being changed")
+		return -1, errors.New("replaced by another directory during ownership update")
 	}
 	return fd, nil
 }
 
-// Ids an entry of what it is takes, -1 for one it keeps, and why it is left when it is: one of another owner takes both ids, unless it is no
-// folder and has more names than one while it is neither the account's nor was before, as it may be another name of a file outside the
-// folder. One of the account whose group is the gid the account had before takes the new one. Every other keeps its ids
+// judge determines the target UID/GID (-1 to keep unchanged) and skip reason for st.
+// Foreign multi-link regular files are skipped so hardlinks to external files are not reassigned.
 func (h *handing) judge(st *unix.Stat_t) (int, int, string) {
 	switch {
 	case int(st.Uid) != h.uid:
 		if st.Mode&unix.S_IFMT != unix.S_IFDIR && uint64(st.Nlink) > 1 && int(st.Uid) != h.beforeUID {
-			return -1, -1, "it has " + strconv.FormatUint(uint64(st.Nlink), 10) + " names and belongs to the user " +
-				strconv.FormatUint(uint64(st.Uid), 10) + ", so it may be a file outside the folder under another name"
+			return -1, -1, "has " + strconv.FormatUint(uint64(st.Nlink), 10) + " hardlinks owned by UID " +
+				strconv.FormatUint(uint64(st.Uid), 10) + ", which may reference a file outside the directory"
 		}
 		return h.uid, h.gid, ""
 	case h.beforeGID >= 0 && h.beforeGID != h.gid && int(st.Gid) == h.beforeGID:
@@ -313,7 +298,7 @@ func (h *handing) judge(st *unix.Stat_t) (int, int, string) {
 	return -1, -1, ""
 }
 
-// Gives the entry open at the descriptor the ids it takes, through that descriptor: the inode judged is the inode changed
+// change applies judge's UID/GID decision directly to the opened file descriptor fd.
 func (h *handing) change(fd int, st *unix.Stat_t, path string) {
 	uid, gid, why := h.judge(st)
 	switch {
@@ -330,13 +315,12 @@ func (h *handing) change(fd int, st *unix.Stat_t, path string) {
 	h.changed++
 }
 
-// Notes an entry the hand-over could not judge or change
+// leave records an entry that could not be inspected or updated.
 func (h *handing) leave(path string, err error) {
 	h.left = append(h.left, path+": "+err.Error())
 }
 
-// leftover returns every entry the hand-over did not change, with the reason, as one line a user reads. It is empty when every entry
-// changed.
+// leftover formats all skipped or failed entries into a summary string, or empty if all succeeded.
 func (h *handing) leftover() string {
 	if len(h.left) == 0 {
 		return ""
@@ -344,7 +328,7 @@ func (h *handing) leftover() string {
 	return strconv.Itoa(len(h.left)) + " entries were not changed: " + strings.Join(h.left, ", ") + "."
 }
 
-// How long a hand-over took, as the log says it
+// took formats the elapsed duration since since rounded to milliseconds.
 func took(since time.Time) string {
 	return time.Since(since).Round(time.Millisecond).String()
 }

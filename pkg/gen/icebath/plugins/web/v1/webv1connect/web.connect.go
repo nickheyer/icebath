@@ -49,10 +49,9 @@ var (
 
 // WebServiceClient is a client for the icebath.plugins.web.v1.WebService service.
 type WebServiceClient interface {
-	// Web backends of a profile and how each of them stands
+	// Lists available web backends and their current configuration status for a profile.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now. No backend
-	// leaves every choice to Automatic
+	// Selects a backend and plan for web search/extract, clearing superseded selections, or resets to Automatic if backend is empty.
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 }
 
@@ -64,10 +63,9 @@ func NewWebServiceClient(client *connect.Client) WebServiceClient {
 
 // WebServiceHandler is an implementation of the icebath.plugins.web.v1.WebService service.
 type WebServiceHandler interface {
-	// Web backends of a profile and how each of them stands
+	// Lists available web backends and their current configuration status for a profile.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now. No backend
-	// leaves every choice to Automatic
+	// Selects a backend and plan for web search/extract, clearing superseded selections, or resets to Automatic if backend is empty.
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 }
 

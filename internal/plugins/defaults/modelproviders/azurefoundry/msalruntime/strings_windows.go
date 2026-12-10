@@ -7,21 +7,21 @@ import (
 	"unsafe"
 )
 
-// NUL terminated os_char string, UTF-16 wchar_t units on Windows
+// osString is a NUL-terminated UTF-16 string on Windows.
 type osString []uint16
 
 func encodeOSString(s string) osString { return append(utf16.Encode([]rune(s)), 0) }
 
 func (o osString) ptr() uintptr { return uintptr(unsafe.Pointer(&o[0])) }
 
-// Buffer of wchar_t units a string getter fills
+// osBuffer is a UTF-16 buffer populated by a native string getter.
 type osBuffer []uint16
 
 func newOSBuffer(n int32) osBuffer { return make([]uint16, n) }
 
 func (b osBuffer) ptr() uintptr { return uintptr(unsafe.Pointer(&b[0])) }
 
-// Text up to the first NUL unit
+// text returns the decoded string up to the first NUL unit.
 func (b osBuffer) text() string {
 	for i, c := range b {
 		if c == 0 {
@@ -31,7 +31,7 @@ func (b osBuffer) text() string {
 	return string(utf16.Decode(b))
 }
 
-// Text of a NUL terminated wchar_t string the runtime owns
+// decodeOSString decodes a NUL-terminated UTF-16 string owned by the runtime.
 func decodeOSString(p uintptr) string {
 	if p == 0 {
 		return ""

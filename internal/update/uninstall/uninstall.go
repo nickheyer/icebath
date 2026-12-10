@@ -16,9 +16,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns what this install's updates created outside the settings folder: the update data folder its processes share, with
-// the lock, the last version check and the swap journal, and each program copy an update moved aside or staged beside the program. Every
-// running process in the install can write the update data folder again, so it is removed once more after icebath closes.
+// Leftovers returns update state directories and staged or backup binaries created outside the settings directory.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	if shared := update.Shared(); fsx.Lexists(shared) {

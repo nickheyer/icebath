@@ -21,8 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The archive list shows these rows after the archives: create a backup, restore a file, check the databases and open the snapshots.
-// rows is the number of these rows.
+// Extra action row indices appended after the archive list.
 const (
 	rowTake = iota
 	rowImport
@@ -31,8 +30,7 @@ const (
 	rows
 )
 
-// archives is the archive list: each archive's creation time, reason, size and signer, then the rows that take a new archive, import an
-// archive from a file, check the databases and open the snapshots.
+// archives renders the archive list and action rows for creating, restoring, verifying, and checking backups.
 type archives struct {
 	kit      *tui.Kit
 	service  backupv1connect.BackupServiceClient
@@ -42,7 +40,7 @@ type archives struct {
 	listed   *backupv1.ArchivesResponse
 	loaded   bool
 	err      error
-	// reading is the number of the busy note that shows while the archives are read
+	// reading tracks the active busy indicator ID while loading archives.
 	reading int
 }
 
@@ -126,7 +124,7 @@ func (a *archives) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				a.reading = a.hub.Busy("Reading the archives...")
+				a.reading = a.hub.Busy("Loading archives...")
 				return a.load()
 			},
 		},
@@ -134,16 +132,16 @@ func (a *archives) open() tea.Cmd {
 	a.list.ToggleDetail()
 	hub, cmd := a.kit.Show(Screen, a.list)
 	a.hub = hub
-	a.reading = a.hub.Busy("Reading the archives...")
+	a.reading = a.hub.Busy("Loading archives...")
 	return tea.Batch(cmd, a.load())
 }
 
-// The archives as last read
+// archives returns the currently loaded archive list.
 func (a *archives) archives() []*backupv1.Archive {
 	return a.listed.GetArchives()
 }
 
-// at returns the archive on row i, or nil when row i comes after the archives.
+// at returns the archive at row i, or nil for trailing action rows.
 func (a *archives) at(i int) *backupv1.Archive {
 	if i < 0 || i >= len(a.archives()) {
 		return nil
@@ -151,13 +149,12 @@ func (a *archives) at(i int) *backupv1.Archive {
 	return a.archives()[i]
 }
 
-// Which row after the archives row i is
+// extra maps trailing row index i to its action constant.
 func (a *archives) extra(i int) int {
 	return min(max(i-len(a.archives()), 0), rows-1)
 }
 
-// scheduleFacts returns the labeled values about where archives are saved and the backup schedule, which the create row shows under the
-// list: the folder, what the schedule takes, when it takes the next one, and why the last scheduled one failed.
+// scheduleFacts returns folder and schedule status facts for the create-backup row.
 func (a *archives) scheduleFacts() []render.Fact {
 	kind := "Snapshots"
 	switch a.listed.GetSchedule() {
@@ -177,7 +174,7 @@ func (a *archives) scheduleFacts() []render.Fact {
 		{Label: "Next", Value: next}, {Label: "Last failure", Value: failed}}
 }
 
-// reason returns the label for the cause of a backup: scheduled, before an update, before a restore, or manual.
+// reason returns the display label for a backup creation reason.
 func reason(why string) string {
 	switch why {
 	case "schedule":
@@ -190,7 +187,7 @@ func reason(why string) string {
 	return "Manual"
 }
 
-// signer returns the styled label that says who signed a backup: good for this installation or a trusted key, warm for any other signer.
+// signer returns a styled trust label for a backup signature status.
 func (a *archives) signer(signer string) string {
 	t := a.kit.Env.Theme
 	switch signer {
@@ -206,7 +203,7 @@ func (a *archives) signer(signer string) string {
 	return render.Warm("Not signed", t)
 }
 
-// cells returns an archive's row cells: when, why, its size, and who signed it.
+// cells formats the table columns for an archive row: timestamp, reason, size, and signer.
 func (a *archives) cells(one *backupv1.Archive) []string {
 	t := a.kit.Env.Theme
 	if one.GetProblem() != "" {
@@ -216,7 +213,7 @@ func (a *archives) cells(one *backupv1.Archive) []string {
 		a.signer(one.GetSigner())}
 }
 
-// detail returns the line under the list about an archive: why it can't be read, when it can't.
+// detail returns the detail text shown under an unreadable archive.
 func (a *archives) detail(one *backupv1.Archive) []string {
 	if one.GetProblem() != "" {
 		return []string{render.Warm(strs.Full(one.GetProblem()), a.kit.Env.Theme)}
@@ -224,8 +221,7 @@ func (a *archives) detail(one *backupv1.Archive) []string {
 	return nil
 }
 
-// facts returns an archive's labeled values under the list: its path, contents, file count, size before compression, whether it has
-// keys, what it left out, and the icebath and computer that made it.
+// facts returns metadata facts for the selected archive.
 func (a *archives) facts(one *backupv1.Archive) []render.Fact {
 	path := render.Fact{Label: "Path", Value: filepath.Clean(one.GetPath())}
 	if one.GetProblem() != "" {
@@ -251,7 +247,7 @@ func (a *archives) facts(one *backupv1.Archive) []render.Fact {
 	}
 }
 
-// load reads the archives again and ends the reading's busy note. A failed read raises a toast with the reason.
+// load fetches the archive list asynchronously and clears the loading indicator.
 func (a *archives) load() tea.Cmd {
 	return tui.AsyncTo(a.hub, func() func() tea.Cmd {
 		listed, err := a.service.Archives(a.kit.Env.Ctx, &backupv1.ArchivesRequest{})
@@ -269,7 +265,7 @@ func (a *archives) load() tea.Cmd {
 	})
 }
 
-// What can be done with an archive: restore it, verify it or remove it
+// menu opens the action picker for the selected archive.
 func (a *archives) menu(one *backupv1.Archive) tea.Cmd {
 	choices := []tui.Choice{{ID: "restore", Title: "Restore", Detail: "Restore all or selected profiles"},
 		{ID: "verify", Title: "Verify", Detail: "Verify the signature and all files"},
@@ -287,15 +283,14 @@ func (a *archives) menu(one *backupv1.Archive) tea.Cmd {
 	})
 }
 
-// restore asks which backup parts to write back, then runs the restore: everything in the backup, one profile under its own name or a new
-// name, or only the data that every profile shares.
+// restore prompts for target backup parts and starts the restore job.
 func (a *archives) restore(path, title string, profiles []string, shared bool) tea.Cmd {
 	r := &restoring{kit: a.kit, hub: a.hub, service: a.service, title: title, request: &backupv1.RestoreRequest{Path: path},
 		ended: a.load}
 	return pickParts(r, profiles, shared)
 }
 
-// pickParts asks which backup parts the restore writes back, a new name when a single profile is restored, and then the user's go-ahead.
+// pickParts prompts for which parts to restore, an optional target profile name, and confirmation.
 func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 	choices := []tui.Choice{{ID: "", Title: "Everything", Detail: "All profiles and shared data"}}
 	for _, name := range profiles {
@@ -315,7 +310,7 @@ func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 				if text != name {
 					r.request.As = text
 				}
-				return confirm(r, "Write "+name+" back as "+text+"?")
+				return confirm(r, "Restore "+name+" as "+text+"?")
 			})
 		case choice.ID == "shared":
 			r.request.Common = true
@@ -325,7 +320,7 @@ func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 	})
 }
 
-// Asks the user's word before the restore writes over what icebath keeps
+// confirm displays the final restore confirmation prompt.
 func confirm(r *restoring, question string) tea.Cmd {
 	return r.kit.Pick(r.hub, question, "Restore", []tui.Choice{
 		{ID: "yes", Title: "Restore", Detail: "Creates a snapshot first so you can undo the restore"},
@@ -337,17 +332,17 @@ func confirm(r *restoring, question string) tea.Cmd {
 	})
 }
 
-// bring asks for an archive file from anywhere on this computer, then which parts of it to restore.
+// bring prompts for a local archive file path, verifies it, and starts the restore flow.
 func (a *archives) bring() tea.Cmd {
 	field := cards.Field{ID: "file", Label: "Archive", Path: cards.PathFile, Required: true}
 	return a.kit.Ask(a.hub, "Restore file", field, "Next", func(text string) tea.Cmd {
-		note := a.hub.Busy("Reading the archive...")
+		note := a.hub.Busy("Reading archive...")
 		return tui.Call(a.hub, func() (*backupv1.Done, error) {
 			return verified(a.kit, a.service, &backupv1.VerifyRequest{Path: text})
 		}, func(done *backupv1.Done) tea.Cmd {
 			a.hub.Over(note)
 			if len(done.GetProblems()) > 0 && done.GetSigner() != "other" && done.GetSigner() != "unsigned" {
-				return a.hub.Fail("The archive is damaged: " + strings.Join(done.GetProblems(), " "))
+				return a.hub.Fail("Archive is damaged: " + strings.Join(done.GetProblems(), " "))
 			}
 			one := done.GetArchive()
 			return a.restore(one.GetPath(), one.GetName(), one.GetProfiles(), one.GetShared())
@@ -355,7 +350,7 @@ func (a *archives) bring() tea.Cmd {
 	})
 }
 
-// verified runs a verification off the UI loop, reads its event stream to the end and returns the final result.
+// verified streams a Verify call to completion and returns its Done result.
 func verified(kit *tui.Kit, service backupv1connect.BackupServiceClient, request *backupv1.VerifyRequest) (*backupv1.Done, error) {
 	stream, err := service.Verify(kit.Env.Ctx, request)
 	if err != nil {
@@ -372,15 +367,14 @@ func verified(kit *tui.Kit, service backupv1connect.BackupServiceClient, request
 		return nil, outcome.Err
 	}
 	if done == nil {
-		return nil, errors.New("The check ended without a result.")
+		return nil, errors.New("Verification ended without a result.")
 	}
 	return done, nil
 }
 
-// take asks what a backup has and where it goes, then takes it on a job page.
-// The profiles are picked from this installation's profiles, read off the UI loop first.
+// take opens a form to configure and create a new backup archive.
 func (a *archives) take() tea.Cmd {
-	note := a.hub.Busy("Reading the profiles...")
+	note := a.hub.Busy("Loading profiles...")
 	return tui.Async(func() func() tea.Cmd {
 		choices := known.Profiles(a.kit.Env.Ctx, a.profiles)
 		return func() tea.Cmd {
@@ -409,10 +403,10 @@ func (a *archives) take() tea.Cmd {
 	})
 }
 
-// create takes the backup on a job page and reports the archive path when the backup ends.
+// create runs a Create backup job and outputs the resulting archive path.
 func (a *archives) create(request *backupv1.CreateRequest) tea.Cmd {
 	return a.kit.Job(a.hub, "Create backup", func(out tui.Output) tui.Outcome {
-		out.Status("Starting the backup")
+		out.Status("Starting backup")
 		stream, err := a.service.Create(a.kit.Env.Ctx, request)
 		if err != nil {
 			return tui.Outcome{Err: err}
@@ -432,21 +426,21 @@ func (a *archives) create(request *backupv1.CreateRequest) tea.Cmd {
 				outcome.Problems = true
 			}
 			if pruned := len(done.GetPruned()); pruned > 0 {
-				out.Line("Removed "+strs.Count(pruned, "older archive")+" past those kept.", tui.ToneDim)
+				out.Line("Removed "+strs.Count(pruned, "older archive")+" beyond retention limit.", tui.ToneDim)
 			}
 			outcome.Made, outcome.MadeWhat = filepath.Clean(one.GetPath()), "Archive"
 		})
 		if outcome.Err == nil && done == nil {
-			outcome.Err = errors.New("The backup ended without a result.")
+			outcome.Err = errors.New("Backup ended without a result.")
 		}
 		return outcome
 	}, a.load)
 }
 
-// Verifies the archive on a job page
+// verify runs a Verify job for the selected archive.
 func (a *archives) verify(one *backupv1.Archive) tea.Cmd {
 	return a.kit.Job(a.hub, "Verify "+one.GetName(), func(out tui.Output) tui.Outcome {
-		out.Status("Reading the archive")
+		out.Status("Reading archive")
 		stream, err := a.service.Verify(a.kit.Env.Ctx, &backupv1.VerifyRequest{Path: one.GetPath()})
 		if err != nil {
 			return tui.Outcome{Err: err}
@@ -471,7 +465,7 @@ func (a *archives) verify(one *backupv1.Archive) tea.Cmd {
 	}, a.load)
 }
 
-// signerWords describes who signed a backup in lowercase words that fit inside a sentence.
+// signerWords returns the lowercase signature status description.
 func signerWords(signer string) string {
 	switch signer {
 	case "own":
@@ -486,7 +480,7 @@ func signerWords(signer string) string {
 	return "not signed"
 }
 
-// tone returns the line tone for a backup signer: good for this installation or a trusted installation, a warning for any other signer.
+// tone returns Good for owned or trusted signers, and Warn otherwise.
 func tone(signer string) tui.Tone {
 	if signer == "own" || signer == "trusted" {
 		return tui.ToneGood
@@ -503,14 +497,14 @@ func (a *archives) remove(one *backupv1.Archive) tea.Cmd {
 	})
 }
 
-// Checks every database on a job page. Damaged ones are offered a repair from the snapshots
+// check runs database integrity checks and offers repair from snapshots when damage is found.
 func (a *archives) check(mend bool) tea.Cmd {
 	title := "Check databases"
 	if mend {
 		title = "Repair databases"
 	}
 	return a.kit.Job(a.hub, title, func(out tui.Output) tui.Outcome {
-		out.Status("Checking every database")
+		out.Status("Checking databases")
 		stream, err := a.service.Check(a.kit.Env.Ctx, &backupv1.CheckRequest{Mend: mend})
 		if err != nil {
 			return tui.Outcome{Err: err}
@@ -530,14 +524,14 @@ func (a *archives) check(mend bool) tea.Cmd {
 			for _, d := range done.GetDamage() {
 				switch {
 				case d.GetRestored() != "":
-					out.Line(fmt.Sprintf("%s was damaged and is restored from the snapshot %s.", d.GetTitle(), d.GetRestored()), tui.ToneGood)
+					out.Line(fmt.Sprintf("%s was damaged and has been restored from snapshot %s.", d.GetTitle(), d.GetRestored()), tui.ToneGood)
 				case d.GetFailure() != "":
 					out.Line(fmt.Sprintf("%s is damaged and could not be restored: %s", d.GetTitle(), d.GetFailure()), tui.ToneBad)
 				case d.GetCopy() != "":
-					out.Line(fmt.Sprintf("%s (%s) is damaged: %s The snapshot %s holds a good copy.", d.GetTitle(), filepath.Clean(d.GetPath()),
+					out.Line(fmt.Sprintf("%s (%s) is damaged: %s Snapshot %s contains a valid copy.", d.GetTitle(), filepath.Clean(d.GetPath()),
 						d.GetProblem(), d.GetCopy()), tui.ToneBad)
 				default:
-					out.Line(fmt.Sprintf("%s (%s) is damaged: %s No snapshot holds a good copy.", d.GetTitle(), filepath.Clean(d.GetPath()),
+					out.Line(fmt.Sprintf("%s (%s) is damaged: %s No snapshot contains a valid copy.", d.GetTitle(), filepath.Clean(d.GetPath()),
 						d.GetProblem()), tui.ToneBad)
 				}
 			}

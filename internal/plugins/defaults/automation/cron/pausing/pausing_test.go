@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// A job as these rules see it: whether it runs, its next run, until when it is paused, and the model it names
+// job models the minimal pause and pin fields used by pausing tests.
 type job struct {
 	on              bool
 	reason          string
@@ -15,13 +15,12 @@ type job struct {
 	recurring       bool
 }
 
-// Pauses the job until the moment, its next run kept, as alpha's pause keeps it
+// pause disables the job until the given resume timestamp while preserving next.
 func (j *job) pause(until time.Time) {
 	j.on, j.until = false, until
 }
 
-// The look of the scheduler at now: a paused job whose time came resumes by alpha's rule, its schedule's next run from now taken where
-// it keeps none. Whether it resumed
+// look checks whether a timed pause is due at now and resumes the job, returning whether it resumed.
 func (j *job) look(now time.Time, period time.Duration) bool {
 	if j.on || !Due(j.until, now) {
 		return false
@@ -37,77 +36,77 @@ func TestTheStatesOfAJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		period := time.Hour
 		start := time.Now()
-		// Made paused: alpha's reason when none is given, the given one else, refused without paused
+		// Created paused uses CreatedReason when omitted, trims provided reasons, and rejects reason without paused.
 		reason, err := Created(true, "")
 		if err != nil || reason != CreatedReason {
-			t.Fatalf("made paused with no reason: %q, %v", reason, err)
+			t.Fatalf("paused without reason: %q, %v", reason, err)
 		}
 		if reason, err := Created(true, " Check the prompt first "); err != nil || reason != "Check the prompt first" {
-			t.Fatalf("made paused with a reason: %q, %v", reason, err)
+			t.Fatalf("paused with reason: %q, %v", reason, err)
 		}
 		if _, err := Created(false, "why"); err == nil {
-			t.Fatal("a reason without paused was taken")
+			t.Fatal("reason without paused should fail")
 		}
 		if reason, err := Created(false, ""); err != nil || reason != "" {
-			t.Fatalf("made running: %q, %v", reason, err)
+			t.Fatalf("unpaused job: %q, %v", reason, err)
 		}
 		j := &job{reason: reason, next: start.Add(period), recurring: true}
-		// Paused with no end, it never resumes by itself
+		// Indefinitely paused jobs do not auto-resume.
 		time.Sleep(48 * time.Hour)
 		if j.look(time.Now(), period) || j.on {
-			t.Fatal("a job paused with no end resumed by itself")
+			t.Fatal("indefinitely paused job auto-resumed")
 		}
-		// A user resumes it: the run that came while it was paused stays due, for the misfire rule to fire or skip
+		// Manual resume preserves past-due NextRunAt for recurring jobs.
 		if !Keeps(j.recurring, j.next, time.Now()) {
-			t.Fatal("the run missed while paused was not kept due")
+			t.Fatal("missed run during pause should be preserved")
 		}
 		j.on, j.reason = true, ""
-		// Paused until three hours from now: it waits, then resumes once its time came, the run missed meanwhile kept due
+		// Timed pause stays paused until due, then resumes with missed run preserved.
 		j.next = time.Now().Add(time.Hour)
 		j.pause(time.Now().Add(3 * time.Hour))
 		time.Sleep(3*time.Hour - time.Second)
 		if j.look(time.Now(), period) {
-			t.Fatal("a job resumed before its time")
+			t.Fatal("job resumed before resume timestamp")
 		}
 		time.Sleep(time.Second)
 		missed := j.next
 		if !j.look(time.Now(), period) || !j.on || !j.until.IsZero() || !j.next.Equal(missed) || !j.next.Before(time.Now()) {
-			t.Fatalf("at its time: on %v, until %v, next %v; want it on with the missed run %v kept due", j.on, j.until, j.next, missed)
+			t.Fatalf("at resume time: on=%v until=%v next=%v; want active with %v preserved", j.on, j.until, j.next, missed)
 		}
-		// A run still to come while paused is left to come. A one-time job takes its schedule's run
+		// Future runs and one-time jobs are not marked overdue by Keeps.
 		if Keeps(true, time.Now().Add(time.Minute), time.Now()) || Keeps(false, time.Now().Add(-time.Minute), time.Now()) {
-			t.Fatal("a run to come, or a one-time job's, was kept as due")
+			t.Fatal("future or one-time run should not be kept overdue")
 		}
 		if Due(time.Time{}, time.Now()) {
-			t.Fatal("a pause with no end was due")
+			t.Fatal("zero resume timestamp should not be due")
 		}
 	})
 }
 
 func TestAPinnedModelSurvivesAChangeOfTheMainOne(t *testing.T) {
-	// Pinned with no model of its own: the main model and its provider, the provider as the settings name it in lower case
+	// Pinning without explicit overrides captures the main model and lowercases provider.
 	provider, model, err := Pin(true, false, "", "", "OpenAI", "model-a")
 	if err != nil || provider != "openai" || model != "model-a" || !Pinned(provider, model) {
 		t.Fatalf("pinned: %q %q %v", provider, model, err)
 	}
-	// The main model changes: the pinned job keeps its own, one that follows the main model takes the new one
+	// Changing the main model does not affect pinned jobs, while unpinned jobs follow it.
 	if p, m := Effective(provider, model, "anthropic", "model-b"); p != "openai" || m != "model-a" {
-		t.Fatalf("the pinned job runs on %q %q after the main model changed", p, m)
+		t.Fatalf("pinned job resolved to %q %q after main model change", p, m)
 	}
 	if p, m := Effective("", "", "anthropic", "model-b"); p != "anthropic" || m != "model-b" {
-		t.Fatalf("a job following the main model runs on %q %q", p, m)
+		t.Fatalf("unpinned job resolved to %q %q", p, m)
 	}
-	// Pinned again keeps its own. A model named with the pin wins. Unpinned follows the main model
+	// Re-pinning keeps existing overrides; named overrides replace them; unpinning clears both.
 	if p, m, _ := Pin(true, false, provider, model, "anthropic", "model-b"); p != "openai" || m != "model-a" {
-		t.Fatalf("pinned again: %q %q", p, m)
+		t.Fatalf("re-pin resolved to %q %q", p, m)
 	}
 	if p, m, _ := Pin(true, true, "groq", "model-c", "anthropic", "model-b"); p != "groq" || m != "model-c" {
-		t.Fatalf("a model named with the pin: %q %q", p, m)
+		t.Fatalf("explicit pin override resolved to %q %q", p, m)
 	}
 	if p, m, _ := Pin(false, false, provider, model, "anthropic", "model-b"); p != "" || m != "" || Pinned(p, m) {
-		t.Fatalf("unpinned: %q %q", p, m)
+		t.Fatalf("unpin resolved to %q %q", p, m)
 	}
 	if _, _, err := Pin(true, false, "", "", "", ""); err == nil {
-		t.Fatal("a pin with no main model was taken")
+		t.Fatal("pinning without a main model should fail")
 	}
 }

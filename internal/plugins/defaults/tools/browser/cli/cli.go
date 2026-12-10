@@ -1,4 +1,4 @@
-// The browser command: closes the browser that holds the user's own profile, so the agent's browser tools can copy its sign-ins
+// Package cli implements the icebath browser subcommands.
 package cli
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 type commands struct {
-	// Keys of the browsers --browser takes
+	// Supported browser keys for --browser.
 	browsers []string
 }
 
@@ -32,20 +32,18 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "browser",
 		GroupID: cli.GroupAbilities,
 		Short:   "Manage access to your browser",
-		Long: "connect lets the agent browse in your browser with remote debugging on, kept for every session until you disconnect. When " +
-			"the agent browses with your own browser profile, icebath copies your sign-ins from that profile. Your browser locks the profile " +
-			"while it runs, so it must be closed first, which close-profile does.",
+		Long: "Connect lets the agent browse using your local browser with remote debugging enabled across sessions until you disconnect. " +
+			"When using your personal browser profile, icebath copies your saved sessions; close-profile shuts down the locking browser first.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to act for, instead of the one in use")
+	root.PersistentFlags().StringVar(&profile, "profile", "", "Target icebath profile instead of the active profile")
 	var browser string
 	closeProfile := &cobra.Command{
 		Use:   "close-profile",
 		Short: "Close the browser using your personal profile",
-		Long: "Closes your browser and every window it has open, so icebath can copy your browser profile. Tabs you have not saved are lost, " +
-			"and close-profile does not ask first. The agent runs it only after you agree. --browser takes one of these names: " +
-			strings.Join(c.browsers, ", ") + ".",
+		Long: "Closes your browser and all open windows so icebath can copy your browser profile. Unsaved tabs will be lost without " +
+			"confirmation; the agent runs this only after asking. Valid --browser values: " + strings.Join(c.browsers, ", ") + ".",
 		Example: "  icebath browser close-profile --browser brave",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -61,12 +59,12 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			return nil
 		},
 	}
-	closeProfile.Flags().StringVar(&browser, "browser", "", "Browser to close, such as chrome or brave, instead of your default one")
+	closeProfile.Flags().StringVar(&browser, "browser", "", "Browser to close (for example, chrome or brave) instead of your default browser")
 	connectCommand := &cobra.Command{
 		Use:   "connect [address]",
-		Short: "Connect the agent to your own browser",
-		Long: "Connects the agent to a Chrome, Edge or Brave browser with remote debugging on, and keeps its address so every session browses " +
-			"there. With no address, connect finds or starts the browser on this computer, as connecting in /browser does.",
+		Short: "Connect the agent to your local browser",
+		Long: "Connects the agent to a Chrome, Edge, or Brave browser with remote debugging enabled and persists its address across sessions. " +
+			"With no address, finds or launches a local browser.",
 		Example: "  icebath browser connect\n  icebath browser connect http://127.0.0.1:9222",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -79,15 +77,15 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	disconnect := &cobra.Command{
 		Use:   "disconnect",
-		Short: "Disconnect the agent from your own browser",
-		Long:  "Disconnects the agent from your browser and forgets its address, so the agent opens its own browser again.",
+		Short: "Disconnect the agent from your local browser",
+		Long:  "Disconnects from your browser and clears its saved address so the agent launches its own browser again.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			reply, err := service.Disconnect(cmd.Context(), &browserv1.DisconnectRequest{Profile: named(cmd, profile)})
 			if err != nil {
 				return err
 			}
-			// With a variable of the environment still naming a browser, the agent stays on it, which is no success to mark
+			// When an env var pins the browser address, it remains active so do not show a checkmark.
 			if reply.GetHeld() {
 				fmt.Fprintln(cmd.OutOrStdout(), safe(reply.GetNote()))
 				return nil
@@ -98,7 +96,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "Show whether the agent uses your own browser",
+		Short: "Show whether the agent uses your local browser",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			reply, err := service.Status(cmd.Context(), &browserv1.StatusRequest{Profile: named(cmd, profile)})
@@ -107,11 +105,11 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			}
 			switch {
 			case reply.GetConnected() && reply.GetVariable() != "":
-				fmt.Fprintln(cmd.OutOrStdout(), "Connected to your browser at "+reply.GetUrl()+", which "+reply.GetVariable()+" names.")
+				fmt.Fprintln(cmd.OutOrStdout(), "Connected to your browser at "+reply.GetUrl()+" (set via "+reply.GetVariable()+").")
 			case reply.GetConnected():
 				fmt.Fprintln(cmd.OutOrStdout(), "Connected to your browser at "+reply.GetUrl()+".")
 			default:
-				fmt.Fprintln(cmd.OutOrStdout(), "Not connected. The agent opens its own browser.")
+				fmt.Fprintln(cmd.OutOrStdout(), "Not connected. The agent launches its own browser.")
 			}
 			return nil
 		},
@@ -120,7 +118,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Connects to the browser at the address, printing each step as the server tells it and how it ended
+// connectTo streams browser connection progress and prints the final outcome.
 func connectTo(cmd *cobra.Command, service browserv1connect.BrowserServiceClient, profile, address string) error {
 	stream, err := service.Connect(cmd.Context(), &browserv1.ConnectRequest{Profile: named(cmd, profile), Url: address})
 	if err != nil {
@@ -132,7 +130,7 @@ func connectTo(cmd *cobra.Command, service browserv1connect.BrowserServiceClient
 		event, err := stream.Receive()
 		switch {
 		case errors.Is(err, io.EOF):
-			return errors.New("The connect stopped without saying whether it worked.")
+			return errors.New("Connection ended without reporting a result.")
 		case err != nil:
 			return err
 		}
@@ -154,14 +152,12 @@ func connectTo(cmd *cobra.Command, service browserv1connect.BrowserServiceClient
 	}
 }
 
-// What the server said, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
-// and without Unicode TAG characters, which a terminal shows as nothing and which a browser's answer can carry
+// safe strips terminal escape sequences, control characters, and Unicode TAG characters from server text.
 func safe(text string) string {
 	return term.StripTags(term.SanitizeDisplay(text))
 }
 
-// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
-// comes from, the one -p picked
+// named returns the --profile flag value (empty defaults to the server's active profile).
 func named(_ *cobra.Command, flag string) string {
 	return flag
 }

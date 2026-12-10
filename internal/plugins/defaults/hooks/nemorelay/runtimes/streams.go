@@ -18,35 +18,33 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// A streamed model request through Relay: the provider's events read for the bridge one at a time, and what Relay's plugins leave of each
-// written to the body the client reads, the provider's own bytes where a piece is as the provider sent it
+// pump bridges a streaming provider response through Relay and writes plugin-filtered chunks to the client pipe.
 type pump struct {
-	// One reader of the provider's pieces and one writer of the body at a time, held across that reading and writing, which mu never is
+	// Serializes stream reads and pipe writes; never lock while holding mu.
 	io sync.Mutex
 	mu sync.Mutex
-	// The provider's answer read piece by piece, as the transport host reads a stream of any wire
+	// Upstream SSE or eventstream piece reader.
 	pieces *transport.Pieces
-	// Pieces handed to the bridge that did not come back yet, oldest first
+	// Pieces sent to the bridge awaiting confirmation, oldest first.
 	pending []piece
-	// A piece the plugins made or changed went out, so the provider's own pieces can no longer follow
+	// Set once plugins alter or synthesize chunks, preventing raw fallback.
 	unmatched bool
 	out       *io.PipeWriter
-	// When a piece went to the bridge and nothing came of it since, zero while the bridge asks
+	// Timestamp when the bridge received a chunk and has not responded yet.
 	held time.Time
-	// Closed once the request was sent and its answer began, or failed
+	// Closed once the upstream request opens or fails.
 	opened chan struct{}
-	// The bridge's part is over: what it asks is refused
+	// Set once Relay stops processing the stream.
 	gone bool
 }
 
-// One piece of the provider's stream as the bridge was handed it and as the provider wrote it
+// piece pairs a canonical JSON representation with the raw upstream bytes.
 type piece struct {
 	canonical string
 	raw       []byte
 }
 
-// Runs a streamed model request through Relay: what the client reads once the provider began to answer, the provider's own answer for one
-// it refused, and the request sent as it is when Relay can't take it before it went out
+// streamed routes a streaming model request through Relay, falling back to a direct request before send if Relay fails.
 func (h *Host) streamed(ctx context.Context, f *flight, m *exchange, child *bridge.Child, params bridge.ModelExecute,
 	direct func() (*http.Response, error)) (*http.Response, error) {
 	reader, writer := io.Pipe()
@@ -106,15 +104,15 @@ func (h *Host) streamed(ctx context.Context, f *flight, m *exchange, child *brid
 			case err != nil:
 				return fallback(gaveUp(strings.TrimSuffix(err.Error(), ".")))
 			}
-			return fallback("the plugins answered without sending it")
+			return fallback("plugins returned a response without sending the request")
 		case <-timer.C:
 			if f.abandon() {
-				return fallback(gaveUp(fmt.Sprintf("the plugins held it for %v before it went out", limit)))
+				return fallback(gaveUp(fmt.Sprintf("plugins delayed the request for %v before sending", limit)))
 			}
 		case <-dead:
 			dead = nil
 			if f.abandon() {
-				return fallback("the runtime ended before it went out")
+				return fallback("runtime exited before sending the request")
 			}
 		case <-ctx.Done():
 			f.abandon()
@@ -124,7 +122,7 @@ func (h *Host) streamed(ctx context.Context, f *flight, m *exchange, child *brid
 	}
 }
 
-// Waits for the bridge's answer to a request whose stream never began, then lets the flight go
+// settle waits briefly for the bridge RPC to finish after an early stream failure, then lands the flight.
 func (h *Host) settle(answer chan error, answered bool, ended func()) {
 	if !answered {
 		select {
@@ -135,8 +133,7 @@ func (h *Host) settle(answer chan error, answered bool, ended func()) {
 	ended()
 }
 
-// Follows the stream to its end: as Relay left it, failed as the provider failed it, or, when Relay failed or icebath went on without it,
-// the provider's own pieces from where the plugins left them, unless a piece the plugins changed went out already
+// pumped monitors the streaming bridge call and falls back to raw upstream chunks if Relay fails before modifying output.
 func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge.Child, answer chan error, answered bool, early error,
 	out *bridge.ModelExecuted, ended func()) {
 	defer ended()
@@ -152,13 +149,13 @@ func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge
 		case err = <-answer:
 			answered = true
 		case <-child.Done():
-			why, answered = "the runtime ended while the reply streamed", true
+			why, answered = "runtime exited while streaming the reply", true
 		case <-tick.C:
 			p.mu.Lock()
 			held := p.held
 			p.mu.Unlock()
 			if !held.IsZero() && time.Since(held) > limit {
-				why, answered = gaveUp(fmt.Sprintf("the plugins held a piece of the reply for %v", limit)), true
+				why, answered = gaveUp(fmt.Sprintf("plugins delayed a stream chunk for %v", limit)), true
 			}
 		case <-ctx.Done():
 			p.mu.Lock()
@@ -171,7 +168,7 @@ func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge
 	p.mu.Lock()
 	p.gone = true
 	p.mu.Unlock()
-	// A read or write of the bridge's under way ends first
+	// Wait for any in-flight bridge read or write to finish.
 	p.io.Lock()
 	defer p.io.Unlock()
 	p.mu.Lock()
@@ -198,7 +195,7 @@ func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge
 	}
 	h.fellBack(m.session, "stream", why)
 	if unmatched {
-		p.out.CloseWithError(fmt.Errorf("NeMo Relay failed after its plugins changed part of the reply, so the rest of it can't follow: %s.", why))
+		p.out.CloseWithError(fmt.Errorf("NeMo Relay failed after plugins modified the reply, so the stream cannot continue: %s.", why))
 		return
 	}
 	for _, kept := range pending {
@@ -225,11 +222,11 @@ func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge
 	p.out.Close()
 }
 
-// Sends the streamed request as Relay's plugins leave it, under the call's own context, and opens its answer for the bridge to read
+// opened sends the streaming model request for the bridge and initializes the piece reader.
 func (f *flight) opened(asked bridge.ModelSend) (any, error) {
 	m := f.model
 	if m == nil || m.stream == nil {
-		return nil, callbackFailure("The call is no streamed model request.", nil)
+		return nil, callbackFailure("This call is not a streaming model request.", nil)
 	}
 	p := m.stream
 	if refused := f.begin(); refused != nil {
@@ -249,12 +246,12 @@ func (f *flight) opened(asked bridge.ModelSend) (any, error) {
 	}
 	m.response = response
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, callbackFailure(fmt.Sprintf("The provider answered with HTTP status %d.", response.StatusCode), map[string]any{
+		return nil, callbackFailure(fmt.Sprintf("Provider returned HTTP status %d.", response.StatusCode), map[string]any{
 			"status": response.StatusCode})
 	}
 	pieces, err := transport.NewPieces(response, m.exchange.Route.Mode == provider.ModeAnthropicMessages)
 	if err != nil {
-		// An answer whose stream can't be read is none, so nothing reads pieces of it
+		// Discard unreadable streams so chunk callbacks fail cleanly.
 		response.Body.Close()
 		m.response, m.failure = nil, err
 		return nil, callbackFailure(err.Error(), map[string]any{"phase": "read"})
@@ -265,12 +262,11 @@ func (f *flight) opened(asked bridge.ModelSend) (any, error) {
 	return map[string]any{"status": response.StatusCode}, nil
 }
 
-// The next piece of the provider's stream for the bridge: what carries none, such as a keepalive or an error frame, goes straight to the
-// client. The end of the stream said as done
+// following reads the next chunk from the upstream stream for the bridge, passing non-content frames directly to the client.
 func (f *flight) following(ctx context.Context) (any, error) {
 	m := f.model
 	if m == nil || m.stream == nil {
-		return nil, callbackFailure("The call is no streamed model request.", nil)
+		return nil, callbackFailure("This call is not a streaming model request.", nil)
 	}
 	p := m.stream
 	p.io.Lock()
@@ -281,9 +277,9 @@ func (f *flight) following(ctx context.Context) (any, error) {
 	p.mu.Unlock()
 	switch {
 	case gone:
-		return nil, callbackFailure("icebath went on without NeMo Relay for this reply.", map[string]any{"gone": true})
+		return nil, callbackFailure("icebath fell back without NeMo Relay for this reply.", map[string]any{"gone": true})
 	case pieces == nil:
-		return nil, callbackFailure("The streamed request was not sent, so it has no reply to read.", nil)
+		return nil, callbackFailure("The streaming request has not been sent yet.", nil)
 	}
 	for {
 		raw, chunk, err := pieces.Next()
@@ -309,12 +305,11 @@ func (f *flight) following(ctx context.Context) (any, error) {
 	}
 }
 
-// Writes a piece of the reply as Relay's plugins leave it: the provider's own bytes when it is one the provider sent, those before it that
-// did not come back dropped, otherwise the piece written again
+// yielded writes a plugin-approved chunk to the client pipe, reusing raw bytes when unchanged or encoding modified chunks.
 func (f *flight) yielded(chunk json.RawMessage) (any, error) {
 	m := f.model
 	if m == nil || m.stream == nil {
-		return nil, callbackFailure("The call is no streamed model request.", nil)
+		return nil, callbackFailure("This call is not a streaming model request.", nil)
 	}
 	p := m.stream
 	p.io.Lock()
@@ -322,11 +317,11 @@ func (f *flight) yielded(chunk json.RawMessage) (any, error) {
 	p.mu.Lock()
 	if p.gone {
 		p.mu.Unlock()
-		return nil, callbackFailure("icebath went on without NeMo Relay for this reply.", map[string]any{"gone": true})
+		return nil, callbackFailure("icebath fell back without NeMo Relay for this reply.", map[string]any{"gone": true})
 	}
 	p.held = time.Time{}
 	if p.pieces == nil {
-		// Nothing was sent: the plugins answer in the provider's place with pieces of their own, which the client reads from now on
+		// Plugins are synthesizing a stream without sending the upstream request.
 		if refused := f.begin(); refused != nil {
 			p.mu.Unlock()
 			return nil, refused

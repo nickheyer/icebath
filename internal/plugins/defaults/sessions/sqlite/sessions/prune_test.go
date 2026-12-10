@@ -20,12 +20,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// pruneAll is a prune of every session of every profile, each last active before a time an hour ahead
+// pruneAll returns a PruneRequest matching all profiles and sessions active before an hour from now.
 func pruneAll() *sessionsv1.PruneRequest {
 	return &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{ActiveBefore: timestampOf(fromSeconds(now() + 3600))}}
 }
 
-// answeredIDs returns the ids of the sessions a prune answered with, in their order
+// answeredIDs returns the session IDs from out in response order.
 func answeredIDs(out *sessionsv1.PruneResponse) []string {
 	var ids []string
 	for _, session := range out.GetSessions() {
@@ -34,16 +34,14 @@ func answeredIDs(out *sessionsv1.PruneResponse) []string {
 	return ids
 }
 
-// sessionCount returns how many rows the store keeps under the id
+// sessionCount returns the number of rows stored for id.
 func sessionCount(t *testing.T, st *store, id string) int {
 	t.Helper()
 	return readCount(t, st, `SELECT COUNT(*) FROM sessions WHERE id = ?`, id)
 }
 
-// A prune sweeps every selected conversation that nothing holds and reports, by its newest session, the one whose queued input is live
-// work, which stays whole with its input. A swept id carries a sweep's marker that ages out, an API generation keeps a user's marker for
-// good, and the prune reaps a sweep's marker past the retry horizon (upstream test_delete_session_write_guards.py,
-// test_chunked_prune.py, prune_retired_tombstones)
+// Prune deletes unlocked conversations, preserves sessions with queued work,
+// sets expiry markers by session type, and cleans up expired sweep tombstones.
 func TestPruneSkipsLiveWorkAndMarksWhatItSweeps(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, busy := admOpen(t)
@@ -59,33 +57,33 @@ func TestPruneSkipsLiveWorkAndMarksWhatItSweeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(out.GetSkipped(), []string{busy}) {
-		t.Fatalf("the prune skipped %v, want %s with its queued input", out.GetSkipped(), busy)
+		t.Fatalf("Prune skipped %v, want %s with queued input", out.GetSkipped(), busy)
 	}
 	listed := answeredIDs(out)
 	slices.Sort(listed)
 	want := []string{quiet, api}
 	slices.Sort(want)
 	if out.GetDeleted() != 2 || !slices.Equal(listed, want) {
-		t.Fatalf("the prune deleted %d and listed %v, want %v", out.GetDeleted(), listed, want)
+		t.Fatalf("Prune deleted %d and listed %v, want %v", out.GetDeleted(), listed, want)
 	}
 	if sessionCount(t, st, busy) != 1 || admStatus(t, st, queued.ID) != "queued:" {
-		t.Fatalf("the skipped session or its queued input went")
+		t.Fatalf("skipped session or its queued input was removed")
 	}
 	if got := retiredExpires(t, st, quiet); got != "1" {
-		t.Fatalf("the swept session carries the marker %q, want a sweep's", got)
+		t.Fatalf("swept session expires = %q, want 1", got)
 	}
 	if got := retiredExpires(t, st, api); got != "0" {
-		t.Fatalf("the swept API generation carries the marker %q, want a user's", got)
+		t.Fatalf("swept API session expires = %q, want 0", got)
 	}
 	if got := retiredExpires(t, st, busy); got != "" {
-		t.Fatalf("the skipped session carries the marker %q", got)
+		t.Fatalf("skipped session expires = %q, want empty", got)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM retired_sessions WHERE session_id = 'aged'`); n != 0 {
-		t.Fatalf("the sweep's marker past the retry horizon stayed")
+		t.Fatalf("aged sweep tombstone was not deleted")
 	}
 }
 
-// A prune that selects nothing still reaps the sweep markers past the retry horizon, and a dry run writes nothing
+// Verify dry-run pruning skips tombstone cleanup while an empty prune still deletes aged tombstones.
 func TestPruneReapsTombstonesWhenItSelectsNothing(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -97,19 +95,18 @@ func TestPruneReapsTombstonesWhenItSelectsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM retired_sessions`); n != 1 {
-		t.Fatalf("a dry run reaped the marker")
+		t.Fatalf("dry run deleted tombstone")
 	}
 	out, err := st.Prune(ctx, pruneAll())
 	if err != nil || out.GetDeleted() != 0 {
 		t.Fatalf("Prune() = %v, %v, want nothing deleted", out, err)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM retired_sessions`); n != 0 {
-		t.Fatalf("a prune that selected nothing left the aged marker")
+		t.Fatalf("empty prune left aged tombstone behind")
 	}
 }
 
-// A pin on any segment of a conversation keeps the whole conversation out of a prune and an archive, counted as pinned, and a prune that
-// takes pinned sessions lists it (upstream _not_pinned_sql with its pinned tail, test_maintenance_contract.py pinned continuations)
+// Pins on any conversation segment protect the entire conversation from pruning and archiving.
 func TestAPinOnAnySegmentKeepsTheConversation(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -122,30 +119,28 @@ func TestAPinOnAnySegmentKeepsTheConversation(t *testing.T) {
 	dry.DryRun = true
 	out, err := st.Prune(ctx, dry)
 	if err != nil || len(out.GetSessions()) != 0 || out.GetPinned() != 1 {
-		t.Fatalf("the dry run listed %v with %d pinned, %v, want none listed and one pinned", answeredIDs(out), out.GetPinned(), err)
+		t.Fatalf("dry run listed %v with %d pinned, %v, want empty list and 1 pinned", answeredIDs(out), out.GetPinned(), err)
 	}
 	if out, err = st.Prune(ctx, pruneAll()); err != nil || out.GetDeleted() != 0 {
-		t.Fatalf("the prune deleted %d, %v, want nothing", out.GetDeleted(), err)
+		t.Fatalf("Prune deleted %d, %v, want 0", out.GetDeleted(), err)
 	}
 	if sessionCount(t, st, "older") != 1 || sessionCount(t, st, "tip") != 1 {
-		t.Fatalf("a segment of the pinned conversation went")
+		t.Fatalf("pinned conversation segment was deleted")
 	}
 	archived, err := st.Archive(ctx, &sessionsv1.Filter{ActiveBefore: timestampOf(fromSeconds(now() + 3600))}, false)
 	if err != nil || archived.GetArchived() != 0 || archived.GetPinned() != 1 {
-		t.Fatalf("the archive archived %d with %d pinned, %v, want none and one pinned", archived.GetArchived(), archived.GetPinned(), err)
+		t.Fatalf("Archive archived %d with %d pinned, %v, want 0 archived and 1 pinned", archived.GetArchived(), archived.GetPinned(), err)
 	}
 	dry.Filter.IncludePinned = true
 	if out, err = st.Prune(ctx, dry); err != nil || !slices.Equal(answeredIDs(out), []string{"tip"}) {
-		t.Fatalf("a dry run with pinned sessions listed %v, %v, want the tip", answeredIDs(out), err)
+		t.Fatalf("dry run with IncludePinned listed %v, %v, want tip", answeredIDs(out), err)
 	}
 	if _, err := st.archive(ctx, "tip", true); !errors.Is(err, errArchivePinned) {
-		t.Fatalf("the idle archive of a pinned conversation gave %v, want errArchivePinned", err)
+		t.Fatalf("idle archive of pinned conversation = %v, want errArchivePinned", err)
 	}
 }
 
-// The prune sweep records the hosted documents of the inputs of the sessions it removes under the media root of their profile, as an
-// explicit delete does, and a document path with a lone surrogate does not stop it (upstream test_runtime_admission.py
-// test_a_stored_surrogate_document_path_does_not_abort_the_prune_sweep, maintenance.py prune_sessions media_root)
+// Verify pruning records hosted input documents (including paths with lone surrogates) under the profile media root.
 func TestPruneRecordsHostedDocumentsUnderTheProfileMediaRoot(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, first := admOpen(t)
@@ -160,7 +155,7 @@ func TestPruneRecordsHostedDocumentsUnderTheProfileMediaRoot(t *testing.T) {
 		row := admAdmit(t, l, in, true)
 		admSettle(t, l, admClaim(t, l, epoch, in.Session, row.ID))
 	}
-	// The settled turns leave nothing a process runs, so the prune selects both sessions
+	// Settled turns have no live owner, so both sessions are eligible for pruning.
 	fencedExec(t, st, `UPDATE sessions SET owner = ''`)
 	fencedExec(t, st, `DELETE FROM session_turn_leases`)
 	out, err := st.Prune(ctx, pruneAll())
@@ -168,32 +163,30 @@ func TestPruneRecordsHostedDocumentsUnderTheProfileMediaRoot(t *testing.T) {
 		t.Fatalf("Prune() deleted %d and skipped %v, %v, want both deleted", out.GetDeleted(), out.GetSkipped(), err)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM admissions`); n != 0 {
-		t.Fatalf("the prune left %d inputs in the ledger", n)
+		t.Fatalf("Prune left %d inputs in admissions ledger", n)
 	}
 	candidates, err := ledger{st}.RetiredCandidates(ctx, authority.CandidateMedia)
 	if err != nil || len(candidates) != 1 {
-		t.Fatalf("RetiredCandidates() = %v, %v, want the one document", candidates, err)
+		t.Fatalf("RetiredCandidates() = %v, %v, want 1 document", candidates, err)
 	}
 	sum := sha256.Sum256([]byte(path))
 	object, ok := candidates[0].Value.(*jsonx.Object)
 	if !ok || candidates[0].Key != hex.EncodeToString(sum[:]) || object.Value("path") != path {
-		t.Fatalf("the candidate is %s %s, want the path %q under its digest", candidates[0].Key, jsonx.Text(candidates[0].Value), path)
+		t.Fatalf("candidate = %s %s, want path %q under digest", candidates[0].Key, jsonx.Text(candidates[0].Value), path)
 	}
 }
 
-// The media root of a profile is the native inputs folder among the documents of the profile folder
+// Verify mediaRoot resolves to the native-inputs folder under the profile's cache documents directory.
 func TestMediaRootIsTheNativeInputsOfTheProfile(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	want := fsx.Resolved(filepath.Join(st.config.ProfileDir("work"), "cache", "documents", nativeInputs))
 	if got := st.mediaRoot("work"); got != want {
-		t.Fatalf("the media root of work is %s, want %s", got, want)
+		t.Fatalf("mediaRoot(work) = %s, want %s", got, want)
 	}
 }
 
-// Batches keep the sessions of one conversation together in the order first seen, pack small conversations into one batch of at most
-// pruneBatch sessions, give a larger conversation a batch of its own, and take each session once (upstream test_chunked_prune.py
-// _group_lineage_batches)
+// Verify batches group conversation segments together within pruneBatch without splitting large conversations.
 func TestBatchesKeepConversationsWhole(t *testing.T) {
 	t.Parallel()
 	conversations := map[string]string{}
@@ -216,28 +209,25 @@ func TestBatchesKeepConversationsWhole(t *testing.T) {
 		sizes[i] = len(batch)
 	}
 	if !slices.Equal(sizes, []int{110, 250, 11}) {
-		t.Fatalf("the batches hold %v sessions, want 110, 250 and 11", sizes)
+		t.Fatalf("batch sizes = %v, want [110 250 11]", sizes)
 	}
-	// in names the batch that holds each conversation
+	// Track which batch index contains each conversation.
 	in := map[string]int{}
 	for i, batch := range got {
 		for _, id := range batch {
 			key := cmp.Or(conversations[id], id)
 			if at, seen := in[key]; seen && at != i {
-				t.Fatalf("the conversation %s is split across batches %d and %d", key, at, i)
+				t.Fatalf("conversation %s split across batches %d and %d", key, at, i)
 			}
 			in[key] = i
 		}
 	}
 	if last := got[2]; last[len(last)-1] != "alone" {
-		t.Fatalf("the session no conversation names is not its own group at the end: %v", last)
+		t.Fatalf("standalone session missing from end of final batch: %v", last)
 	}
 }
 
-// The empty sweep removes a terminal app session that ended a day ago with no title and no message and an open session a schedule left
-// empty for a day, each with a sweep's marker, and leaves a young or titled one, one with a message, one a kept continuation continues,
-// an open terminal app session and a pinned one. A dry run only reports them (upstream prune_empty_ghost_sessions,
-// prune_stale_open_empty_sessions, test_chunked_prune.py ghost prune keeps the compression root)
+// SweepEmpty removes stale ghost and open empty sessions while leaving young, titled, non-empty, open-tui, or pinned sessions.
 func TestSweepEmptyRemovesGhostsAndStaleOpenSessions(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -254,9 +244,9 @@ func TestSweepEmptyRemovesGhostsAndStaleOpenSessions(t *testing.T) {
 	}
 	row("ghost", nil)
 	row("young", map[string]any{"started_at": now() - 60, "ended_at": now() - 30})
-	row("titled", map[string]any{"title": "kept"})
-	row("spoken", nil)
-	orphanMessage(t, st, "spoken", now()-3*day)
+	row("titled", map[string]any{"title": "saved"})
+	row("populated", nil)
+	orphanMessage(t, st, "populated", now()-3*day)
 	row("root", map[string]any{"end_reason": sessions.EndCompression})
 	row("continued", map[string]any{"conversation_id": "root", "parent_session_id": "root", "relation": sessions.RelationContinuation})
 	orphanMessage(t, st, "continued", now()-2*day)
@@ -268,32 +258,29 @@ func TestSweepEmptyRemovesGhostsAndStaleOpenSessions(t *testing.T) {
 	if err := st.SweepEmpty(ctx, &sessionsv1.MaintainRequest{DryRun: true}, progress); err != nil {
 		t.Fatal(err)
 	}
-	if len(said) != 1 || !strings.Contains(said[0], "1 session of the terminal app") || sessionCount(t, st, "ghost") != 1 {
-		t.Fatalf("the dry run said %v and wrote", said)
+	if len(said) != 1 || !strings.Contains(said[0], "1 session ended with no messages from the terminal app") || sessionCount(t, st, "ghost") != 1 {
+		t.Fatalf("dry run output = %v, or modified ghost session", said)
 	}
 	found, err := st.sweepEmpty(ctx, "", false)
 	if err != nil || !slices.Equal(found.Ghosts, []string{"ghost"}) || !slices.Equal(found.StaleOpen, []string{"scheduled"}) || found.StoppedEarly {
-		t.Fatalf("the sweep removed %+v, %v, want the ghost and the scheduled session", found, err)
+		t.Fatalf("sweepEmpty = %+v, %v, want ghost and scheduled", found, err)
 	}
 	for _, id := range []string{"ghost", "scheduled"} {
 		if sessionCount(t, st, id) != 0 || retiredExpires(t, st, id) != "1" {
-			t.Fatalf("%s stayed or lacks a sweep's marker", id)
+			t.Fatalf("%s remained or misses sweep expiry marker", id)
 		}
 	}
-	for _, id := range []string{"young", "titled", "spoken", "root", "continued", "open-app", "pinned"} {
+	for _, id := range []string{"young", "titled", "populated", "root", "continued", "open-app", "pinned"} {
 		if sessionCount(t, st, id) != 1 {
-			t.Fatalf("the sweep removed %s", id)
+			t.Fatalf("sweep unexpectedly removed %s", id)
 		}
 	}
 	if err := st.SweepEmpty(ctx, &sessionsv1.MaintainRequest{}, progress); err == nil {
-		t.Fatalf("a sweep with nothing left to remove did not say so")
+		t.Fatalf("SweepEmpty with nothing left returned nil error")
 	}
 }
 
-// The stand-in sessions a rescue makes never stay for good: the prune of the automatic cleanup, which takes an open session by how long it
-// was idle, removes a stand-in last active before the retention, and a fresh one stays open as a rescue left it; an untitled open one with
-// no message goes with the empty sweep once a day old, as the other sources a person never ends do (upstream
-// test_sweep_orphaned_sessions.py:606 and :630, the two tests of the sessions a rescue makes, issue 114730)
+// Recovered placeholder sessions expire via idle prune retention and empty sweep rules.
 func TestRescueStandInsAgeOut(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -312,20 +299,20 @@ func TestRescueStandInsAgeOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sessionCount(t, st, "lost-old") != 0 {
-		t.Fatal("the stand-in idle past the retention stays")
+		t.Fatal("placeholder idle past retention was not deleted")
 	}
 	if got := fencedText(t, st, `SELECT source || '|' || (ended_at IS NULL) FROM sessions WHERE id = 'lost-fresh'`); got != recoveredSource+"|1" {
-		t.Fatalf("the fresh stand-in reads %q, want it open with its source", got)
+		t.Fatalf("fresh placeholder = %q, want open with %s source", got, recoveredSource)
 	}
 	orphanRow(t, st, "lost-empty", map[string]any{"conversation_id": "lost-empty", "source": recoveredSource, "surface": recoveredSource,
 		"started_at": now() - 2*day, "last_activity_at": now() - 2*day})
 	found, err := st.sweepEmpty(ctx, "", false)
 	if err != nil || !slices.Equal(found.StaleOpen, []string{"lost-empty"}) || sessionCount(t, st, "lost-fresh") != 1 {
-		t.Fatalf("the empty sweep removed %+v, %v, want the untitled empty stand-in alone", found, err)
+		t.Fatalf("empty sweep = %+v, %v, want only lost-empty", found, err)
 	}
 }
 
-// A clean-up of listed sessions deletes each one through the runtime delete, which retires its id for good as a user's delete does
+// Verify pruning explicit IDs deletes through the runtime and sets permanent user tombstones.
 func TestCleanUpOfAListingDeletesAsTheUser(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -333,24 +320,22 @@ func TestCleanUpOfAListingDeletesAsTheUser(t *testing.T) {
 	id := authoritySession(t, st)
 	out, err := st.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{Ids: []string{id}}})
 	if err != nil || out.GetDeleted() != 1 || !slices.Equal(answeredIDs(out), []string{id}) {
-		t.Fatalf("the clean-up deleted %d and listed %v, %v, want %s", out.GetDeleted(), answeredIDs(out), err, id)
+		t.Fatalf("cleanup deleted %d and listed %v, %v, want %s", out.GetDeleted(), answeredIDs(out), err, id)
 	}
 	if got := retiredExpires(t, st, id); got != "0" {
-		t.Fatalf("the cleaned up session carries the marker %q, want a user's", got)
+		t.Fatalf("cleaned up session expires = %q, want 0", got)
 	}
 }
 
-// The prune of sessions that never ran a turn lists and deletes the keyed open sessions of the profile started more than the days ago,
-// counting the routes that went with them, leaves a younger, a titled and another profile's session, takes every such session of the
-// profile for 0 days, and refuses a filter beyond the profile and a count of days that is negative or not a number without deleting
-// anything (upstream gateway/session_prune.py never_active_days)
+// Verify never_active_days pruning deletes old untitled never-active chat sessions for the profile
+// and rejects invalid filter fields or negative/NaN day counts.
 func TestPruneNeverActiveDays(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	neverActiveRow(t, st, "stale", map[string]any{"started_at": now() - 40*orphanDay})
 	neverActiveRow(t, st, "young", map[string]any{"started_at": now() - 10*orphanDay})
-	neverActiveRow(t, st, "titled", map[string]any{"title": "kept"})
+	neverActiveRow(t, st, "titled", map[string]any{"title": "saved"})
 	neverActiveRow(t, st, "elsewhere", map[string]any{"profile": "work"})
 	if err := st.SetRoute(ctx, "ns", "agent:main:chatapp:dm:stale", `{"session_id":"stale"}`); err != nil {
 		t.Fatal(err)
@@ -360,27 +345,27 @@ func TestPruneNeverActiveDays(t *testing.T) {
 	}
 	bad := request(30, false)
 	bad.Filter.Source = "chatapp"
-	for what, refused := range map[string]*sessionsv1.PruneRequest{"a filter beyond the profile": bad, "negative days": request(-1, false),
-		"days that are not a number": request(math.NaN(), false)} {
+	for what, refused := range map[string]*sessionsv1.PruneRequest{"non-profile filter": bad, "negative days": request(-1, false),
+		"NaN days": request(math.NaN(), false)} {
 		_, err := st.Prune(ctx, refused)
 		refusedWith(t, err, fault.ReasonInvalidParams, what)
 	}
 	if left := sessionsLeft(t, st); len(left) != 4 {
-		t.Fatalf("a refused prune deleted sessions, %v are left", left)
+		t.Fatalf("refused prune deleted sessions; %v remain", left)
 	}
 	dry, err := st.Prune(ctx, request(30, true))
 	if err != nil || !slices.Equal(answeredIDs(dry), []string{"stale"}) || sessionCount(t, st, "stale") != 1 {
-		t.Fatalf("the dry run listed %v, %v, want the stale session and nothing deleted", answeredIDs(dry), err)
+		t.Fatalf("dry run listed %v, %v, want stale and nothing deleted", answeredIDs(dry), err)
 	}
 	out, err := st.Prune(ctx, request(30, false))
 	if err != nil || out.GetDeleted() != 1 || out.GetRoutes() != 1 || !slices.Equal(answeredIDs(out), []string{"stale"}) {
-		t.Fatalf("the prune deleted %d with %d routes and listed %v, %v, want the stale session and its route", out.GetDeleted(),
+		t.Fatalf("Prune deleted %d with %d routes and listed %v, %v, want stale and 1 route", out.GetDeleted(),
 			out.GetRoutes(), answeredIDs(out), err)
 	}
 	if out, err = st.Prune(ctx, request(0, false)); err != nil || !slices.Equal(answeredIDs(out), []string{"young"}) {
-		t.Fatalf("a prune of 0 days listed %v, %v, want the young session", answeredIDs(out), err)
+		t.Fatalf("Prune(0 days) listed %v, %v, want young", answeredIDs(out), err)
 	}
 	if left := sessionsLeft(t, st); !slices.Equal(left, []string{"elsewhere", "titled"}) {
-		t.Fatalf("the prunes left %v, want the titled session and the session of the work profile", left)
+		t.Fatalf("remaining sessions = %v, want [elsewhere titled]", left)
 	}
 }

@@ -1,6 +1,5 @@
-// Package trajectories keeps what sessions did as the trajectories training and evaluation tools read: the trajectory of a session saved
-// each time one of its replies ends while the settings say so, the files of trajectories every feature keeps, their upload to the user's
-// Hugging Face dataset, and their compression to a token budget, a helper model summarizing the middle of each that runs over it
+// Package trajectories saves session transcripts as training trajectories, manages trajectory files,
+// uploads datasets to Hugging Face, and compresses trajectories to a token budget.
 package trajectories
 
 import (
@@ -16,37 +15,37 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Kinds of file of trajectories, by what made it
+// Trajectory file categories.
 const (
-	// The sessions saved as their replies ended in an answer, and those that did not
+	// Saved session transcripts.
 	KindTurns  = "turns"
 	KindFailed = "failed"
-	// The trajectories of a batch of the agent run over a dataset
+	// Batch evaluation trajectories.
 	KindBatch = "batch"
-	// What a compression wrote
+	// Compressed trajectory outputs.
 	KindCompressed = "compressed"
 )
 
-// A file of trajectories a feature keeps, one JSON line each
+// File describes a trajectory JSONL file.
 type File struct {
-	// Whole path of the file
+	// Full filesystem path.
 	Path string
-	// What a user calls it, such as "Batch nightly"
+	// Display title (for example, "Batch nightly").
 	Title string
-	// One of the kinds
+	// File category constant.
 	Kind string
-	// Path an upload puts it at in the user's dataset of trajectories, such as batches/nightly/trajectories.jsonl
+	// Target path in the Hugging Face dataset (for example, "batches/nightly/trajectories.jsonl").
 	Name string
 }
 
 type Registrant interface {
-	// Files of trajectories the feature keeps for the profile of the settings, read quickly: those there now
+	// Files returns existing trajectory files for the given profile.
 	Files(cfg *config.Config) []File
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Trajectories host (nil on the root registry).
 	host *Trajectories
 }
 
@@ -54,7 +53,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins save trajectories and compress them
+// Host returns the parent Trajectories instance.
 func (r *Registry) Host() *Trajectories {
 	return r.host
 }
@@ -67,20 +66,20 @@ func (r *Registry) Files(cfg *config.Config) []File {
 	return files
 }
 
-// A session saved as its reply ended, as the measures of the trajectories count it
+// Told describes a saved trajectory event for metrics.
 type Told struct {
 	Profile string
-	// Its last reply ended in an answer
+	// True if the reply completed normally.
 	Completed bool
 	Bytes     int
 }
 
-// A compression that ended, as the measures of the trajectories count it
+// Ended describes a finished compression job event for metrics.
 type Ended struct {
 	Profile string
-	// Done, stopped, failed
+	// Final job state (done, stopped, failed).
 	State string
-	// Trajectories it ended with in all and those a summary shortened, the tokens it saved, and how long it ran this time
+	// Job trajectory counts, tokens saved, and elapsed seconds.
 	Total, Compressed int
 	Saved             int64
 	Seconds           float64
@@ -89,26 +88,25 @@ type Ended struct {
 type Trajectories struct {
 	Registry
 	config *config.Config
-	// What the summaries of the compressor are asked of: the helper tasks, the providers of the profiles, their clients and accounts, and
-	// what the calls learn as they go
+	// Dependencies used for summary generation.
 	tasks       *auxiliary.Registry
 	providers   *provider.Registry
 	transports  *transport.Registry
 	credentials *credentials.Registry
-	// Tokenizers of the models, which count the tokens of each turn
+	// Tokenizers for counting turn tokens.
 	tokenizers *tokenizers.Tokenizers
 
 	mu sync.Mutex
-	// Told of each session saved and each compression that ended, nil until the measures hand their functions over
+	// Optional callbacks for saved trajectories and finished jobs.
 	told  func(Told)
 	ended func(Ended)
-	// Context of the service of the compressions while it runs here, nil before it started and once it stopped
+	// Service context while Hold is active.
 	ctx context.Context
-	// The service runs here and went on with the compressions icebath's stop interrupted, so what follows one finds it going
+	// True after startup job resumption completes.
 	up bool
-	// Compressions going on here, by profile and id
+	// Active compression jobs keyed by profile/id.
 	live map[string]*job
-	// The compressions going on, which the service waits for as it stops
+	// Tracks active compression goroutines for clean shutdown.
 	group sync.WaitGroup
 }
 
@@ -121,7 +119,7 @@ func New(cfg *config.Config, ax *auxiliary.Auxiliary, providers *provider.Regist
 	return t
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant and links nested registries to this host.
 func (t *Trajectories) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = t
@@ -129,19 +127,19 @@ func (t *Trajectories) Register(registrant Registrant) {
 	t.Registry.Register(registrant)
 }
 
-// Settings of the profile in use, through which those of every profile are read
+// Settings returns the active profile configuration.
 func (t *Trajectories) Settings() *config.Config {
 	return t.config
 }
 
-// Compressions going on in this icebath
+// Going returns the number of compression jobs currently running.
 func (t *Trajectories) Going() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.live)
 }
 
-// Hands over what the measures of the trajectories are told of each session saved and of each compression that ended
+// Telling registers callbacks for trajectory saves and finished compression jobs.
 func (t *Trajectories) Telling(saved func(Told), ended func(Ended)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

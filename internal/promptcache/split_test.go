@@ -7,9 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The split of a sent request into what its cache holds and what is billed as plain input on every replay counts each picture at the image
-// price it is given, on its own side of the last cache marker: a learned price moves each side by the difference for the pictures on that
-// side (owner's item 4; the prompt cache sizes a request at the learned price of its route)
+// Verify Split scales cached and uncached token estimates by the provided per-image token price on each side of the last marker.
 func TestTheCacheSplitPricesEachPictureOnItsSide(t *testing.T) {
 	t.Parallel()
 	picture := func(text string) map[string]any {
@@ -18,7 +16,7 @@ func TestTheCacheSplitPricesEachPictureOnItsSide(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		body map[string]any
-		// Pictures before and after the last cache marker
+		// Image counts before and after the last cache marker
 		cached, plain int
 	}{
 		{name: "marked", cached: 2, plain: 1, body: map[string]any{"system": "You read screenshots.", "messages": []any{
@@ -42,7 +40,7 @@ func TestTheCacheSplitPricesEachPictureOnItsSide(t *testing.T) {
 				cached, plain := Split(sent, learned)
 				shift := int64(learned - provider.ImageTokens)
 				if cached != cachedFlat+int64(c.cached)*shift || plain != plainFlat+int64(c.plain)*shift {
-					t.Errorf("at %d tokens an image the split is %d cached and %d plain, not %d and %d", learned, cached, plain,
+					t.Errorf("imageTokens=%d: got (%d cached, %d plain), want (%d, %d)", learned, cached, plain,
 						cachedFlat+int64(c.cached)*shift, plainFlat+int64(c.plain)*shift)
 				}
 			}

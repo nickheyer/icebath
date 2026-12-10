@@ -9,14 +9,13 @@ import (
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 )
 
-// The variable that the database file of TestTheDatabaseFileIsNamedAsWritten names, and its value, which TestMain sets for the process
-// before any test runs, so the test sets no variable of its own and runs beside the others
+// Environment variable and dummy value set once in TestMain so this test runs safely in parallel.
 const (
 	saidVariable = "ICEBATH_TEST_DATABASE"
-	saidValue    = "a-file-never-said.db"
+	saidValue    = "a-file-never-expanded.db"
 )
 
-// A database file that is no whole path is refused naming it as the settings write it, ${NAME} and all, never the variable's value
+// Relative or unexpanded database paths are rejected using the literal setting text rather than the expanded value.
 func TestTheDatabaseFileIsNamedAsWritten(t *testing.T) {
 	t.Parallel()
 	cfg := config.New(t.TempDir())
@@ -35,7 +34,7 @@ func TestTheDatabaseFileIsNamedAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := (&store{config: cfg}).file()
-	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_DATABASE}") || strings.Contains(err.Error(), "never-said") {
-		t.Fatalf("a file that is no whole path says %v", err)
+	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_DATABASE}") || strings.Contains(err.Error(), "never-expanded") {
+		t.Fatalf("expected unexpanded path error containing literal setting, got: %v", err)
 	}
 }

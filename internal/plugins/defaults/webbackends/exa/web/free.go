@@ -9,13 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// freeEndpoint is the free plan's anonymous MCP endpoint.
+// freeEndpoint is the anonymous Exa MCP endpoint for the free tier.
 const freeEndpoint = "https://mcp.exa.ai/mcp"
 
-// Labels opening the lines of a search block
+// labels lists the field prefixes starting lines in Exa search output blocks.
 var labels = []string{"Title:", "URL:", "Highlights:", "Published:", "Author:"}
 
-// Search on the free plan, its answer a text of results
+// freeSearch queries the free Exa MCP endpoint and parses text result blocks.
 func freeSearch(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_search_exa", map[string]any{"query": query, "numResults": max(1, limit)})
 	if err != nil {
@@ -24,8 +24,7 @@ func freeSearch(ctx context.Context, cfg *config.Config, query string, limit int
 	return web.Found(parse(text, limit)), nil
 }
 
-// Results of the blocks between --- lines, each with a Title, URL, Published, Author and Highlights, up to the limit unless it is zero. A
-// block without a URL is left out
+// parse extracts hits from "---"-separated blocks up to limit (unlimited when 0), skipping blocks without a URL.
 func parse(text string, limit int) []web.Hit {
 	hits := []web.Hit{}
 	for block := range strings.SplitSeq(text, "\n---\n") {
@@ -57,7 +56,7 @@ func parse(text string, limit int) []web.Hit {
 	return hits
 }
 
-// Pages read one at a time on the free plan
+// freeExtract fetches each URL individually through the free Exa MCP endpoint.
 func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web.Page, error) {
 	pages := make([]*web.Page, len(urls))
 	for i, url := range urls {
@@ -66,8 +65,7 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 	return pages, nil
 }
 
-// fetch reads a page on the free plan for the settings' profile, titled by its first heading or Title line. A crawl failure that gives
-// the page's own HTTP status reports that status.
+// fetch retrieves a single URL via the free Exa MCP endpoint and surfaces origin HTTP status errors when present.
 func fetch(ctx context.Context, cfg *config.Config, url string) *web.Page {
 	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_fetch_exa", map[string]any{"urls": []string{url}})
 	if err != nil {

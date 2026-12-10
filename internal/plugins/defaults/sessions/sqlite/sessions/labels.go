@@ -10,10 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// LabelHidden gives the session the title as a user title and hides every session of its conversation, in one write under the epoch fence.
-// The fence comes first, so a stale epoch is refused also for a session the store does not have, which then takes nothing. Each session of
-// the conversation is checked for its owner as Mark checks it, because the hidden mark applies to the whole conversation as Mark applies
-// it. The watchers are told of the sessions whose title or hidden mark changed, and of none when the label was there already
+// LabelHidden sets id's title as a user title and hides every session in its conversation under the epoch fence,
+// notifying watchers of all modified sessions.
 func (s *store) LabelHidden(ctx context.Context, epoch authority.Epoch, id, title string) error {
 	if err := authority.Identity("session_id", id); err != nil {
 		return err
@@ -22,7 +20,7 @@ func (s *store) LabelHidden(ctx context.Context, epoch authority.Epoch, id, titl
 	if err != nil {
 		return err
 	}
-	// An empty title is kept as no title, which also has no source
+	// Store empty titles as NULL with a NULL title_source.
 	var stored, source any
 	if title != "" {
 		stored, source = title, sessions.TitleUser
@@ -52,7 +50,7 @@ func (s *store) LabelHidden(ctx context.Context, epoch authority.Epoch, id, titl
 				return err
 			}
 		}
-		// The bot finds its Bot Session by the title, so no label replaces it
+		// Preserve the hidden Bot Session title because bots look up their session by title.
 		if current.String == sessions.BotChat && hidden && title != sessions.BotChat {
 			return &sessions.BotChatLocked{Session: id}
 		}

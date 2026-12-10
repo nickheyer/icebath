@@ -15,23 +15,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Oldest release of Codex the runtime takes: the first whose app server carries every request and answer it uses
+// Least is the minimum Codex version supported by the app server protocol.
 var Least = Version{0, 125, 0}
 
-// Release from which a refusal of the first protocol's approvals carries its reason
+// Rejecting is the minimum Codex version accepting rejection reasons in legacy v1 approvals.
 var Rejecting = Version{0, 145, 0}
 
-// Release from which a turn takes any effort its model names, max and ultra among them. Those before take none above xhigh
+// Efforts is the minimum Codex version supporting reasoning efforts above xhigh.
 var Efforts = Version{0, 138, 0}
 
-// How long `codex --version` is given, the bytes of what it prints that are read, and the characters of it a failure quotes
+// Version probe timeout, stdout/stderr capture limit, and error snippet length.
 const (
 	versionWait   = 15 * time.Second
 	versionOutput = 64 << 10
 	versionShown  = 2000
 )
 
-// Output of a program kept up to a limit, the rest read and dropped
+// capped buffers up to limit bytes while discarding excess output so Write always succeeds.
 type capped struct {
 	bytes.Buffer
 	limit int
@@ -44,14 +44,14 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Major, minor and patch of a release of Codex
+// Version represents a semantic major.minor.patch Codex release.
 type Version [3]int
 
 func (v Version) String() string {
 	return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2])
 }
 
-// Whether the release is older than the other
+// Before reports whether v is earlier than other.
 func (v Version) Before(other Version) bool {
 	for i := range v {
 		if v[i] != other[i] {
@@ -61,14 +61,14 @@ func (v Version) Before(other Version) bool {
 	return false
 }
 
-// Whether no release is known
+// Zero reports whether v is unset.
 func (v Version) Zero() bool {
 	return v == Version{}
 }
 
 var versioned = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// Release a text names, such as what `codex --version` prints or the user agent of the handshake. false when it names none
+// ParseVersion extracts a semantic version triple from text, returning false if none is found.
 func ParseVersion(text string) (Version, bool) {
 	found := versioned.FindStringSubmatch(text)
 	if found == nil {
@@ -85,8 +85,7 @@ func ParseVersion(text string) (Version, bool) {
 	return v, true
 }
 
-// Release of the program as `codex --version` prints it, run with the environment given. An error in words a user reads when it does not
-// run or names no release
+// Check runs `command --version` with env and parses the reported Codex version.
 func Check(ctx context.Context, command string, env map[string]string) (Version, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionWait)
 	defer cancel()
@@ -94,16 +93,16 @@ func Check(ctx context.Context, command string, env map[string]string) (Version,
 	cmd.Env = proc.Environ(env)
 	cmd.WaitDelay = time.Second
 	proc.HideWindow(cmd)
-	// A program that prints without end is read no further than a release line needs
+	// Cap captured output so verbose binaries cannot exhaust memory.
 	out := &capped{limit: versionOutput}
 	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Run()
 	said := strs.Fit(strings.TrimSpace(strings.ToValidUTF8(out.String(), "�")), versionShown, " ... [cut]")
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return Version{}, fmt.Errorf("%s --version did not answer within %s.", command, versionWait)
+		return Version{}, fmt.Errorf("%s --version timed out after %s.", command, versionWait)
 	case errors.Is(err, exec.ErrNotFound):
-		return Version{}, fmt.Errorf("There is no program %s on this computer.", command)
+		return Version{}, fmt.Errorf("Program %s was not found.", command)
 	case err != nil:
 		if said != "" {
 			return Version{}, fmt.Errorf("%s --version failed: %s", command, said)
@@ -112,7 +111,7 @@ func Check(ctx context.Context, command string, env map[string]string) (Version,
 	}
 	v, ok := ParseVersion(said)
 	if !ok {
-		return Version{}, fmt.Errorf("%s --version named no release of Codex, so it may be another program of the same name. It said: %s", command,
+		return Version{}, fmt.Errorf("%s --version did not report a Codex version and may be a different binary. Output: %s", command,
 			said)
 	}
 	return v, nil

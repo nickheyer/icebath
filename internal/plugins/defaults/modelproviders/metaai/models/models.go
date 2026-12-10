@@ -15,14 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// ExtraTrains is the Extra key that marks whether Meta may train on what is sent to the model: true when the listing allows training,
-// false when the listing rules it out, and absent when the listing does not mention training.
+// ExtraTrains records whether Meta may train on inputs to the model.
 const ExtraTrains = "trains_on_input"
 
-// training is the kind of the guard's warning.
+// training is the warning kind emitted by guard.
 const training = "training"
 
-// subjects are the words that, beside a word about training, make a listing field say what is trained on: what a user sends.
+// subjects are field-name substrings paired with "train" to detect input-training flags.
 var subjects = []string{"input", "prompt", "data", "user", "content", "request"}
 
 func Register(registry *models.Registry) {
@@ -30,9 +29,7 @@ func Register(registry *models.Registry) {
 	registry.Register(guard{})
 }
 
-// Read takes the facts that only Meta's listing states from one listed item: whether Meta may train on what is sent to the model, from
-// any true or false field in the item, at any depth, with a name about training on what a user sends, and what the model takes and
-// answers with, from modality fields at any depth where the fields every listing uses say nothing.
+// Read extracts Meta-specific input/output modalities and input-training policy flags from a model listing entry.
 func Read(item map[string]any, facts *provider.Facts) {
 	if len(facts.Outputs) == 0 {
 		facts.Outputs = modalities(item, "output", false)
@@ -48,7 +45,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 		}
 		on, ok := value.(bool)
 		if !ok {
-			log.Debug().Str("model", facts.ID).Str("field", key).Msg("Meta's model list has a training field that is not true or false")
+			log.Debug().Str("model", facts.ID).Str("field", key).Msg("Meta model listing has non-boolean training field")
 			return
 		}
 		stated, trains = true, trains || on
@@ -62,7 +59,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	facts.Extra[ExtraTrains] = trains
 }
 
-// visit calls see for every field in the object and in every nested object, in key order.
+// visit traverses object and nested objects in sorted key order, invoking see for each field.
 func visit(object map[string]any, see func(key string, value any)) {
 	for _, key := range slices.Sorted(maps.Keys(object)) {
 		see(key, object[key])
@@ -79,9 +76,7 @@ func visit(object map[string]any, see func(key string, value any)) {
 	}
 }
 
-// modalities returns the modalities the object states for the side, input or output, at any depth: the words of a field whose name holds
-// the side and modality, the words under the side's name in a field about modalities, or the side of an in->out modality. nil when the
-// object states none.
+// modalities recursively extracts input or output modalities from object, returning nil if none are found.
 func modalities(object map[string]any, side string, about bool) []string {
 	for _, key := range slices.Sorted(maps.Keys(object)) {
 		name := strings.ToLower(key)
@@ -122,8 +117,7 @@ func modalities(object map[string]any, side string, about bool) []string {
 	return nil
 }
 
-// listed returns the modalities a field value names: each word of a list of words, of one text joined by plus signs or commas, or each
-// name an object of flags sets to true.
+// listed parses modality tokens from a string, string slice, or boolean flag map.
 func listed(value any) []string {
 	var out []string
 	switch stated := value.(type) {
@@ -145,24 +139,24 @@ func listed(value any) []string {
 	return out
 }
 
-// words returns the lower-case words of a text joined by plus signs, commas or spaces.
+// words splits text on '+', ',', and whitespace into lowercase tokens.
 func words(text string) []string {
 	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return r == '+' || r == ',' || unicode.IsSpace(r) })
 }
 
-// guard warns when Meta's listing says that Meta may train on what is sent to a picked model.
+// guard warns when a selected Meta model listing allows training on user inputs.
 type guard struct{}
 
 func (guard) Kinds() []string {
 	return []string{metaaiconfig.Name}
 }
 
-// Guard returns the training warning for a pick on Meta's API when the listed facts say Meta may train on what is sent to the model.
+// Guard returns a warning if the selected model listing permits training on inputs.
 func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []models.Warning {
 	if strings.TrimSpace(pick.Route.Model) == "" {
 		return nil
 	}
-	// A route of another kind at Meta's address is listed by Meta's listing too.
+	// Custom provider routes pointing at Meta's base URL also use Meta's model listing.
 	if pick.Route.Spec != metaaiconfig.Name && env.Host.Kind(pick.Route.BaseURL) != metaaiconfig.Name {
 		return nil
 	}
@@ -170,7 +164,7 @@ func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []mod
 	if trains, _ := facts.Extra[ExtraTrains].(bool); !trains {
 		return nil
 	}
-	text := fmt.Sprintf("Meta's model list says that Meta may use your prompts to %s and the answers to train its future models. Don't "+
-		"send anything confidential, private or sensitive to it. Go ahead only if training on what you send is fine.", pick.Route.Model)
+	text := fmt.Sprintf("Meta's model listing indicates that prompts sent to %s and their responses may be used to train future models. "+
+		"Avoid sending confidential, private, or sensitive data.", pick.Route.Model)
 	return []models.Warning{{Kind: training, Title: "Data-training model", Text: text, Lasting: true}}
 }

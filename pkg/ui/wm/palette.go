@@ -24,25 +24,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
-// highlightSpring moves the selection highlight between rows, quick enough to keep up with a held key.
+// highlightSpring animates selection highlight movement between palette rows.
 var highlightSpring = anim.Spring{Frequency: 26, Damping: 1}
 
-// One row the palette offers
+// Item represents a single entry in the command palette.
 type Item struct {
 	ID     string
 	Title  string
 	Detail string
 	Keys   string
-	// Group is the heading for the row while nothing is typed, and rows with the same heading come together. Typed text finds the row by
-	// its heading too. No headings show when no row has a Group
+	// Group sets the section heading when the query is empty and also participates in search matching.
 	Group string
-	// Again marks a second listing for a row, such as under the heading for recently used rows. The palette drops it once text is typed,
-	// so the found count never includes it
+	// Again marks duplicate entries (such as Recent items) that are hidden once a query is entered.
 	Again bool
 	Run   func() tea.Cmd
 }
 
-// HiddenText returns the words for the rows that a scrolled picker or table hides above and below, in the window language.
+// HiddenText formats the scroll indicator for hidden rows above and below the viewport.
 func HiddenText(above, below int) string {
 	var parts []string
 	if above > 0 {
@@ -60,19 +58,17 @@ type scored struct {
 	hits  []int
 }
 
-// line is one line on the sheet: a match's line, a group heading's line, or the gap above a heading.
+// line represents one display row in the palette sheet: a match line, group heading, or spacer.
 type line struct {
-	// match is the match that the line shows, or -1 on a heading or a gap
+	// match is the index in matches, or -1 for headings and spacers.
 	match int
-	// Line among the match's lines, zero on its first line and on a heading or a gap. A match takes more lines only where its title is wider
-	// than the row and wraps
+	// part is the wrapped line index within a match.
 	part int
-	// head is the heading text that the line shows, in capitals. It is empty on a match or a gap
+	// head is the uppercased group heading text, or empty.
 	head string
 }
 
-// itemKey keeps the lowered row texts for matching typed text, made once when the rows are put in: the title as letters and as text, the
-// title led by the heading, with lead counting the letters that the heading and the space after it take, and the detail.
+// itemKey stores pre-lowercased title, group-prefixed title, and detail strings for fast matching.
 type itemKey struct {
 	title, led []rune
 	lowered    string
@@ -80,48 +76,45 @@ type itemKey struct {
 	detail     string
 }
 
-// Palette is a fuzzy command picker. The user types into the bar field, and the matches hang below it.
+// Palette is a fuzzy command picker docked beneath the top bar search field.
 type Palette struct {
 	theme theme.Theme
 	items []Item
-	// keys has the match texts for each row, in row order
+	// keys stores pre-lowercased match text for each item.
 	keys []itemKey
-	// Text typed into the field, edited with the keys every field shares
+	// input stores the query text field.
 	input   *field.Field
 	matches []scored
 	sel     int
-	// lines has the sheet's lines, the matches with the headings and gaps between their groups, at has each match's first line, and
-	// arrangedW is the row width of the lines' layout, which is the wrapping width for titles and headings
+	// lines stores arranged display rows; at maps each match index to its first line; arrangedW is the layout width.
 	lines     []line
 	at        []int
 	arrangedW int
-	// asked is the query behind the last matches. A different query puts the selection back on the first match
+	// asked stores the last query so changing queries resets selection to the top.
 	asked string
-	// First line shown, kept so the list scrolls only when the selection leaves it or the wheel turns
+	// top is the first visible line index.
 	top  int
 	w    int
 	rows int
-	// hl is the highlight row, which glides after the selection
+	// hl animates the highlight row.
 	hl    anim.Value
 	glide bool
-	// made counts how many times the matches were made, and drawn rows are cached by that count
+	// made increments on each filter pass to invalidate row caches.
 	made uint64
-	// Match lines before each line of the sheet, so the rows scrolled out of view are counted without walking every line
+	// before stores cumulative match counts before each line for fast HiddenText calculation.
 	before []int
-	// Widths and wrapped details measured from the rows, which are put in once
+	// measured caches column widths and wrapped detail line counts.
 	measured struct {
 		ok           bool
 		names, wants int
-		// under caches, by row width, the line count for the longest wrapped detail. The palette lays rows out at the sheet width that the
-		// bar sets and at the row width beside a scrollbar, two columns narrower
+		// under caches max wrapped detail lines by row width.
 		under map[int]int
 	}
-	// Match rows as last drawn, by the place of the match among the matches
+	// drawn caches rendered match lines by match index.
 	drawn []paletteRow
-	// Count of the themes put on the palette
+	// look increments on theme changes.
 	look uint64
-	// barred reports whether the matches scrolled beside a scrollbar at the last view, bar has its cells as last drawn, and grip is its
-	// pointer state
+	// barred reports whether a scrollbar is currently shown.
 	barred   bool
 	bar      paletteBar
 	grip     render.Grip
@@ -129,14 +122,14 @@ type Palette struct {
 	revealOn bool
 }
 
-// paletteBar caches the scrollbar cells beside the matches, with the scrollbar state and the look that produced them.
+// paletteBar caches rendered scrollbar cells for the palette.
 type paletteBar struct {
 	at   render.Scrollbar
 	look uint64
 	col  []string
 }
 
-// paletteRow is a match row's lines as last drawn, with the state they show.
+// paletteRow caches rendered lines for a single palette match.
 type paletteRow struct {
 	made            uint64
 	look            uint64
@@ -145,13 +138,13 @@ type paletteRow struct {
 	lines           []string
 }
 
-// Puts the theme on the palette, every row drawn again
+// setTheme updates the palette theme and invalidates cached rows.
 func (p *Palette) setTheme(t theme.Theme) {
 	p.theme = t
 	p.look++
 }
 
-// Builds a palette over the items
+// NewPalette creates a Palette populated with items.
 func NewPalette(t theme.Theme, items []Item) *Palette {
 	p := &Palette{theme: t, items: items, input: field.New(""), hl: anim.NewValueWith(0, highlightSpring), revealOn: true}
 	p.index()
@@ -159,8 +152,7 @@ func NewPalette(t theme.Theme, items []Item) *Palette {
 	return p
 }
 
-// index lowers the match texts for every row once, when the rows are put in, so each typed key scores the rows without building their
-// text again.
+// index precomputes lowercased titles and details for all items.
 func (p *Palette) index() {
 	p.keys = slices.Grow(p.keys[:0], len(p.items))[:len(p.items)]
 	for i, it := range p.items {
@@ -174,8 +166,7 @@ func (p *Palette) index() {
 	}
 }
 
-// Glides the highlight toward the selected row, jumping there when motion is off. It is drawn on whole rows, so it rests once it shows the
-// row it glides to
+// Animate advances the selection highlight animation toward the selected row.
 func (p *Palette) Animate(dt float64) bool {
 	p.hl.Set(float64(p.lineOf(p.sel) - p.top))
 	if dt <= 0 {
@@ -188,7 +179,7 @@ func (p *Palette) Animate(dt float64) bool {
 	return p.hl.StepCells(dt)
 }
 
-// highlightRow returns the row where the highlight is painted.
+// highlightRow returns the viewport-relative row index of the animated highlight.
 func (p *Palette) highlightRow() int {
 	if !p.glide {
 		return p.lineOf(p.sel) - p.top
@@ -196,7 +187,7 @@ func (p *Palette) highlightRow() int {
 	return int(math.Round(p.hl.Pos))
 }
 
-// lineOf returns the first sheet line for the match, or 0 when no such match exists.
+// lineOf returns the first sheet line index for match, or 0.
 func (p *Palette) lineOf(match int) int {
 	if match < 0 || match >= len(p.at) {
 		return 0
@@ -204,7 +195,7 @@ func (p *Palette) lineOf(match int) int {
 	return p.at[match]
 }
 
-// matchAt returns the match on the line, and false when the line is a heading, a gap or past the last line.
+// matchAt returns the match index on line at, or false for headings/spacers/out-of-bounds.
 func (p *Palette) matchAt(at int) (int, bool) {
 	if at < 0 || at >= len(p.lines) || p.lines[at].match < 0 {
 		return 0, false
@@ -217,15 +208,15 @@ func (p *Palette) Glyph() string { return p.theme.Glyphs.Palette }
 func (p *Palette) Key() string   { return "palette" }
 func (p *Palette) Init() tea.Cmd { return nil }
 
-// Keymap contexts in force, the picker keys ahead of the field keys
+// Contexts returns active keymap contexts with Palette ahead of Text.
 func (p *Palette) Contexts() []string {
 	return []string{keys.Palette, keys.Text}
 }
 
-// Text typed so far
+// Query returns the current search query.
 func (p *Palette) Query() string { return p.input.Value() }
 
-// Measures the rows once: the widest name that carries a detail and the widest row
+// measure computes and caches the name column width and maximum unsplit row width.
 func (p *Palette) measure() {
 	if p.measured.ok {
 		return
@@ -244,7 +235,7 @@ func (p *Palette) measure() {
 	p.measured.ok, p.measured.names, p.measured.wants, p.measured.under = true, names, want, nil
 }
 
-// Row under the selection, false when the typed text matches none
+// Lit returns the currently selected Item, or false if no matches exist.
 func (p *Palette) Lit() (Item, bool) {
 	if p.sel < 0 || p.sel >= len(p.matches) {
 		return Item{}, false
@@ -252,7 +243,7 @@ func (p *Palette) Lit() (Item, bool) {
 	return p.matches[p.sel].item, true
 }
 
-// Count of the rows scrolled out of the sheet above and below, empty while every match shows
+// Status returns a HiddenText summary of matches scrolled off-screen, or "".
 func (p *Palette) Status() string {
 	if len(p.items) == 0 || len(p.before) != len(p.lines)+1 {
 		return ""
@@ -266,8 +257,7 @@ func (p *Palette) Status() string {
 	return HiddenText(above, below)
 }
 
-// Rows returns the row count that the sheet under the field wants: the match lines, plus the lines for the lit row detail when the rows
-// leave their details out. It returns 0 when the palette has no rows.
+// Rows returns the total sheet height needed for matches plus any overflow detail pane.
 func (p *Palette) Rows() int {
 	if len(p.items) == 0 {
 		return 0
@@ -275,9 +265,7 @@ func (p *Palette) Rows() int {
 	return max(len(p.lines), 1) + p.under()
 }
 
-// Measure tells the palette its sheet's columns before its rows are counted. The rows take the sheet less the scrollbar's rail, which
-// stays reserved whether or not the bar shows, so no row moves when the bar comes and goes. A title or a heading wider than the rows wraps,
-// so the lines are laid out again for another width.
+// Measure sets the row width (reserving space.Rail) and re-wraps lines if width changed.
 func (p *Palette) Measure(w int) {
 	p.w = rowsOf(w)
 	if p.w != p.arrangedW {
@@ -285,18 +273,16 @@ func (p *Palette) Measure(w int) {
 	}
 }
 
-// rowsOf returns the width of the palette's rows on a sheet w columns wide: the sheet less the scrollbar's rail.
+// rowsOf returns the usable row width after reserving the scrollbar rail.
 func rowsOf(w int) int { return max(w-space.Rail, 1) }
 
-// names returns the name column width: the widest title among rows with a detail, capped at paletteNames. The details start after that
-// column.
+// names returns the aligned detail column width, capped at paletteNames.
 func (p *Palette) names() int {
 	p.measure()
 	return p.measured.names
 }
 
-// rowWidth returns the columns a row takes to show its mark column, its title, its detail past the name column and its keys whole, its
-// columns render.ColumnGap apart as a table's are, and the blank that ends the row.
+// rowWidth returns the full single-line width of an item including padding, detail, and keys.
 func rowWidth(it Item, names int) int {
 	w := ansi.StringWidth(it.Title)
 	if it.Detail != "" {
@@ -308,20 +294,18 @@ func rowWidth(it Item, names int) int {
 	return space.Lead + w + 1
 }
 
-// Columns the rows want so that every one of them shows whole, whatever is typed
+// Wants returns the width needed to display every row on one line without wrapping.
 func (p *Palette) Wants() int {
 	p.measure()
 	return p.measured.wants
 }
 
-// terse reports whether the rows leave their details out because one row cannot show its detail in full. A detail shows in full or not
-// at all, and the palette then shows the lit row detail under the rows.
+// terse reports whether details must move below the list because at least one row overflows p.w.
 func (p *Palette) terse() bool {
 	return p.w > 0 && p.Wants() > p.w
 }
 
-// under returns the line count under the rows for the lit row detail when the rows leave their details out. It is the line count for the
-// longest wrapped detail, so the sheet keeps its height while the selection moves.
+// under returns the reserved height below the list for the longest wrapped detail in terse mode.
 func (p *Palette) under() int {
 	if !p.terse() {
 		return 0
@@ -335,7 +319,7 @@ func (p *Palette) under() int {
 			lines = max(lines, len(strings.Split(render.Wrap(it.Detail, max(p.w-space.Lead, 1)), "\n")))
 		}
 	}
-	// The cache drops every width at once when it reaches eight widths, so a sheet resized many times does not grow it
+	// Cap cached widths at 8 entries to bound memory across resizes.
 	if p.measured.under == nil || len(p.measured.under) >= 8 {
 		p.measured.under = map[int]int{}
 	}
@@ -343,7 +327,7 @@ func (p *Palette) under() int {
 	return lines
 }
 
-// How many rows the typed text found, nothing while none is typed
+// Tally returns the localized match count when a query is entered.
 func (p *Palette) Tally() string {
 	if strings.TrimSpace(p.Query()) == "" {
 		return ""
@@ -351,7 +335,7 @@ func (p *Palette) Tally() string {
 	return lang.N(len(p.matches), "%s found", "%s found", lang.Window().Number(len(p.matches)))
 }
 
-// Input returns the query in w columns, scrolled to keep the caret visible, and the caret's column.
+// Input renders the query text scrolled to keep the caret visible, returning the rendered string and caret column.
 func (p *Palette) Input(w int, bg color.Color) (string, int) {
 	t := p.theme
 	base := lipgloss.NewStyle().Background(bg)
@@ -365,7 +349,7 @@ func (p *Palette) Input(w int, bg color.Color) (string, int) {
 	return base.Foreground(t.Text).Render(text), caret
 }
 
-// terms splits the query into lowered words as rune slices. The palette makes them once and scores every row with them.
+// terms splits query into lowercased rune slices by whitespace.
 func terms(query string) [][]rune {
 	var out [][]rune
 	for _, term := range strings.Fields(strings.ToLower(query)) {
@@ -374,9 +358,7 @@ func terms(query string) [][]rune {
 	return out
 }
 
-// fuzzyIn scores the query words against the letters in a lowered text and returns the matched positions, or false when the text does not
-// contain every word. Each word must run through the text letter by letter, and a letter that does not follow the previous letter must
-// start a word, so "wfl" finds "Windows Focus left" and a few letters scattered through a sentence find nothing.
+// fuzzyIn scores all query terms against t, requiring each non-adjacent match to start a word.
 func fuzzyIn(words [][]rune, t []rune) (int, []int, bool) {
 	score := 0
 	var hits []int
@@ -392,7 +374,7 @@ func fuzzyIn(words [][]rune, t []rune) (int, []int, bool) {
 	return score, slices.Compact(hits), true
 }
 
-// match returns the best run for one query word through the text, or nil when the text has no run for the word.
+// match finds the highest-scoring subsequence for q in t, or nil if unmatched.
 func match(q, t []rune) (int, []int) {
 	starts := func(i int) bool { return i == 0 || strings.ContainsRune(" :-./", t[i-1]) }
 	best, found := 0, []int(nil)
@@ -425,7 +407,7 @@ func match(q, t []rune) (int, []int) {
 	return best, found
 }
 
-// filter matches the typed text against the lowered row texts from index, and lowers the query once for all the rows.
+// filter scores and sorts items against the current query.
 func (p *Palette) filter() {
 	p.made++
 	p.matches = p.matches[:0]
@@ -439,7 +421,7 @@ func (p *Palette) filter() {
 		}
 		k := &p.keys[i]
 		s, hits, ok := fuzzyIn(words, k.title)
-		// The heading words find the row too, and that row ranks under every row that matched by title
+		// Match against group+title with a penalty so direct title matches rank higher.
 		if !ok && it.Group != "" {
 			if led, at, found := fuzzyIn(words, k.led); found {
 				s, ok = led-500, true
@@ -450,7 +432,7 @@ func (p *Palette) filter() {
 				}
 			}
 		}
-		// A title that is the query, or starts with it, leads every looser match
+		// Boost exact and prefix title matches.
 		switch {
 		case q == "":
 		case k.lowered == q:
@@ -458,7 +440,7 @@ func (p *Palette) filter() {
 		case strings.HasPrefix(k.lowered, q):
 			s += 1000
 		}
-		// A detail matches only where it holds the query as typed, and ranks under every title
+		// Fall back to substring matching in Detail with the lowest rank.
 		if !ok {
 			at := strings.Index(k.detail, q)
 			if at < 0 {
@@ -471,7 +453,7 @@ func (p *Palette) filter() {
 	if p.Query() != "" {
 		sort.SliceStable(p.matches, func(i, j int) bool { return p.matches[i].score > p.matches[j].score })
 	}
-	// A changed query moves the selection to the best match at the top, wherever it was before
+	// Reset selection to the top match whenever the query changes.
 	if p.Query() != p.asked {
 		p.asked, p.sel, p.top = p.Query(), 0, 0
 	}
@@ -483,9 +465,7 @@ func (p *Palette) filter() {
 	p.reveal()
 }
 
-// arrange lays the matches out as lines at the row width, with a heading over every group and space.Gap blank lines between groups while
-// nothing is typed and a row has a heading. A match takes one line, and more where its title is wider than the row's text and wraps, and
-// a heading wider than the row wraps too, so every title and heading shows whole. Before the width is known, nothing wraps.
+// arrange lays out match lines, group headings, and spacers wrapped to p.w.
 func (p *Palette) arrange() {
 	p.arrangedW = p.w
 	p.lines = p.lines[:0]
@@ -525,11 +505,10 @@ func (p *Palette) arrange() {
 	p.before = append(p.before, count)
 }
 
-// textRoom returns the columns that a row's text takes in a row w columns wide: the row less its mark column and blank, and the blank that
-// ends the row.
+// textRoom returns the available text width in a w-column row after lead padding and trailing space.
 func (p *Palette) textRoom(w int) int { return max(w-1-space.Lead, 1) }
 
-// partsOf returns the number of lines that match i takes.
+// partsOf returns the number of wrapped lines occupied by match i.
 func (p *Palette) partsOf(i int) int {
 	n := 0
 	for at := p.lineOf(i); at < len(p.lines) && p.lines[at].match == i; at++ {
@@ -575,7 +554,7 @@ func (p *Palette) Update(msg tea.Msg) (Card, tea.Cmd) {
 	return p, nil
 }
 
-// Carries out a keymap action on the query or the selection
+// action handles palette navigation and delegates editing actions to the input field.
 func (p *Palette) action(id string) tea.Cmd {
 	switch id {
 	case "palette.pick":
@@ -608,7 +587,7 @@ func (p *Palette) move(d int) {
 	p.reveal()
 }
 
-// Reports whether content row y shows a match
+// onRow reports whether viewport row y displays a match.
 func (p *Palette) onRow(y int) bool {
 	_, ok := p.matchAt(p.top + y)
 	return y >= 0 && y < p.limit() && ok
@@ -624,8 +603,7 @@ func (p *Palette) scroll(d int) {
 	p.revealOn = false
 }
 
-// reveal scrolls the matches just enough to show every line of the selection within the matches' lines, or its first lines when it is
-// taller than the rows. The heading over a group's first row comes into sight with that row.
+// reveal scrolls the viewport minimally to keep the selected match (and its group heading) visible.
 func (p *Palette) reveal() {
 	limit := p.limit()
 	at := p.lineOf(p.sel)
@@ -643,7 +621,7 @@ func (p *Palette) reveal() {
 	p.top = min(max(p.top, 0), max(len(p.lines)-limit, 0))
 }
 
-// Runs the selected item, dismissing itself unless the item showed another overlay. With no row it only goes
+// pick executes the selected item's Run callback and dismisses the palette.
 func (p *Palette) pick() tea.Cmd {
 	if len(p.items) == 0 {
 		return RequestDismissOf(p)
@@ -660,8 +638,7 @@ func (p *Palette) pick() tea.Cmd {
 
 func (p *Palette) limit() int { return max(p.rows, 1) }
 
-// fit lays the sheet out for rows rw columns wide. It sets whether the rows leave their details out, the line count under them for the
-// lit row detail, the row count for the matches and the first visible line.
+// fit lays out rows for width rw and height h, returning terse mode and reserved detail height.
 func (p *Palette) fit(rw, h int, listing bool) (terse bool, under int) {
 	p.w = rw
 	if rw != p.arrangedW {
@@ -682,22 +659,21 @@ func (p *Palette) fit(rw, h int, listing bool) (terse bool, under int) {
 	return terse, under
 }
 
-// scrollbar returns the scrollbar beside the visible matches, lit where the pointer is on it.
+// scrollbar builds the Scrollbar state for the visible match list.
 func (p *Palette) scrollbar() render.Scrollbar {
 	return p.grip.On(render.Scrollbar{Height: p.limit(), Total: len(p.lines), Offset: p.top, Visible: p.limit()})
 }
 
-// onBar reports whether a content cell lies on the scrollbar's rail beside the matches while they scroll.
+// onBar reports whether content cell (x, y) is on the scrollbar rail.
 func (p *Palette) onBar(x, y int) bool { return p.barred && x >= p.w && y >= 0 && y < p.limit() }
 
-// Grabs reports whether a press at the content cell grabs the scrollbar's thumb, which the drag then moves.
+// Grabs reports whether (x, y) is on the scrollbar thumb.
 func (p *Palette) Grabs(x, y int) bool { return p.onBar(x, y) && p.scrollbar().OnTrack(y) }
 
-// Hover lights the part of the scrollbar under the pointer, and reports whether the lit part changed.
+// Hover updates scrollbar hover state and reports whether visuals changed.
 func (p *Palette) Hover(x, y int) bool { return p.grip.Hover(p.scrollbar(), y, p.onBar(x, y)) }
 
-// barCells returns the scrollbar's cells beside the matches, drawn again only after the matches' place, their line count, the part lit
-// under the pointer or the look changed.
+// barCells returns cached scrollbar column cells.
 func (p *Palette) barCells() []string {
 	bar := p.scrollbar()
 	if d := &p.bar; d.col == nil || d.look != p.look || !d.at.Same(bar) {
@@ -706,8 +682,7 @@ func (p *Palette) barCells() []string {
 	return p.bar.col
 }
 
-// pressBar pages the matches for a click on a scrollbar cap, and grabs the thumb for a click on its track. The highlight stays on a visible
-// match.
+// pressBar handles clicks on scrollbar arrows and track.
 func (p *Palette) pressBar(y int) {
 	switch hit, top := p.grip.Press(p.scrollbar(), y); hit {
 	case render.ScrollPageUp:
@@ -719,8 +694,7 @@ func (p *Palette) pressBar(y int) {
 	}
 }
 
-// View returns the sheet's match rows, and the field paints the input itself. The rows leave the sheet's last two columns to the
-// scrollbar's rail whether or not the bar shows, and matches that run past the rows scroll beside the bar there.
+// View renders the palette match list, optional scrollbar, and terse detail pane.
 func (p *Palette) View(w, h int) string {
 	listing := len(p.items) > 0
 	terse, under := p.fit(rowsOf(w), h, listing)
@@ -733,17 +707,17 @@ func (p *Palette) View(w, h int) string {
 	var lines []string
 	switch {
 	case !listing:
-		// No row to show, the sheet left empty
+		// Leave the sheet empty when no items exist.
 	case len(p.matches) == 0:
 		dim := lipgloss.NewStyle().Background(t.Surface).Foreground(t.TextDim)
 		lines = append(lines, dim.Render(strings.Repeat(" ", space.Lead)+lang.T("Nothing matches.")))
 	default:
-		// The highlight lights every line of the match it is on
+		// Highlight all wrapped lines of the selected match.
 		lit, ok := p.matchAt(p.top + p.highlightRow())
 		if !ok {
 			lit = -1
 		}
-		// The details start in one column, past the longest name of every row, so the column stays where it is as the rows scroll
+		// Align details to a consistent column past the widest title.
 		names := p.names()
 		plain := lipgloss.NewStyle().Background(t.Surface)
 		for at := p.top; at < len(p.lines) && at < p.top+p.limit(); at++ {
@@ -766,7 +740,7 @@ func (p *Palette) View(w, h int) string {
 			}
 		}
 	}
-	// The detail the rows left out, of the lit row, on lines that are there whether or not it has one
+	// Render the selected item's detail in the reserved lines below the list.
 	if under > 0 {
 		var said []string
 		if it, ok := p.Lit(); ok && it.Detail != "" {
@@ -784,11 +758,10 @@ func (p *Palette) View(w, h int) string {
 	return strings.Join(lines, "\n")
 }
 
-// Widest the column of names grows before a longer name pushes its own detail right
+// paletteNames caps the aligned title column width before details.
 const paletteNames = 24
 
-// Lines of match i's row, drawn again only when the matches were made again, the theme changed or the row is lit, terse or measured
-// otherwise, so a highlight gliding over the rows draws only the rows it leaves and reaches
+// rowAt returns cached rendered lines for match i, rebuilding only when layout, theme, or selection state changes.
 func (p *Palette) rowAt(i int, selected bool, w, names int, terse bool) []string {
 	if len(p.drawn) != len(p.matches) {
 		p.drawn = slices.Grow(p.drawn[:0], len(p.matches))[:len(p.matches)]
@@ -801,11 +774,7 @@ func (p *Palette) rowAt(i int, selected bool, w, names int, terse bool) []string
 	return d.lines
 }
 
-// row returns a match row's lines w wide: the mark column with the notch on the first line while selected, the title at the lead column
-// with its hits lit, the detail dimmed in a column render.ColumnGap past names cells of name unless the rows leave theirs out, and the keys
-// at least render.ColumnGap columns after the rest, ending one blank before the row's end, so the text keeps off the edge of the lit row.
-// Every part shows whole: a title wider than the row's text wraps over more lines, and keys that do not fit beside the whole title on its
-// line are left out. Details show only while every row fits whole with its detail (Palette.terse).
+// row renders a match's wrapped lines with highlight styling, optional detail column, and keybindings.
 func (p *Palette) row(m scored, selected bool, w, names int, terse bool) []string {
 	t := p.theme
 	bg := t.Surface
@@ -822,7 +791,7 @@ func (p *Palette) row(m scored, selected bool, w, names int, terse bool) []strin
 	if selected {
 		lead = base.Foreground(t.Over(bg, t.Accent)).Render(t.Glyphs.Notch) + base.Render(strings.Repeat(" ", space.Lead-space.Mark))
 	}
-	// Letters the query hit lit, each run of lit or plain letters on one line styled as one
+	// Highlight matched query characters in runs.
 	var sb strings.Builder
 	runes := []rune(m.item.Title)
 	hits := map[int]bool{}
@@ -873,29 +842,27 @@ func (p *Palette) row(m scored, selected bool, w, names int, terse bool) []strin
 	return out
 }
 
-// Command is an action that the palette lists and the keymap fires. The manager defines some commands, and the app registers others.
+// Command defines an executable action for the command palette and keymap.
 type Command struct {
 	ID    string
 	Title string
-	// Text returns the title when the palette shows it, for a title that follows the application language
+	// Text dynamically supplies the localized title when set.
 	Text func() string
-	// Detail says in a few words what the command does, shown beside the title. When it is empty, the palette shows the description for
-	// the key action with the same ID
+	// Detail describes the command; defaults to the key action's documentation when empty.
 	Detail string
-	// Group is the palette heading for the command. Commands with the same heading stay together in their listed order
+	// Group sets the palette section heading.
 	Group string
-	// Reports whether the command applies right now, always when nil
+	// When reports whether the command is currently available (always when nil).
 	When func() bool
-	// Listed under every other command, where the way out of the application belongs
+	// Last places the command at the bottom of its group.
 	Last bool
 	Run  func() tea.Cmd
 }
 
-// Reports whether the command applies right now
+// Ready reports whether the command is currently available.
 func (c Command) Ready() bool { return c.When == nil || c.When() }
 
-// TitleText returns the command title in the application language. It calls Text when Text is set, and otherwise looks up the title copy
-// for the command in the language catalog, with Title as the fallback.
+// TitleText returns the localized command title using Text if set, or the language catalog.
 func (c Command) TitleText() string {
 	if c.Text != nil {
 		return c.Text()
@@ -903,8 +870,7 @@ func (c Command) TitleText() string {
 	return lang.Copy("command", c.ID, "title", c.Title)
 }
 
-// The palette lists the manager's commands under these headings, and the recently used commands under GroupRecent. The focused window's
-// actions are listed under the window's kind, such as Session.
+// Standard command palette group headings.
 const (
 	GroupRecent        = "Recent"
 	GroupWindows       = "Windows"
@@ -914,11 +880,10 @@ const (
 	GroupNotifications = "Notifications"
 )
 
-// recentShown is the maximum number of recently used commands that the palette lists first.
+// recentShown caps the number of recent items listed in the palette.
 const recentShown = 5
 
-// builtin returns the commands that the manager answers itself. App commands take precedence over them. Each command reads the manager
-// state when it is checked or run, so builtin makes the list only once.
+// builtin returns cached built-in manager commands.
 func (m *Model) builtin() []Command {
 	if m.builtins == nil {
 		m.builtins = m.ownCommands()
@@ -926,7 +891,7 @@ func (m *Model) builtin() []Command {
 	return m.builtins
 }
 
-// ownCommands returns the manager's own commands, which builtin makes once.
+// ownCommands builds the manager's built-in commands.
 func (m *Model) ownCommands() []Command {
 	hasTiles := func() bool { return m.Active() != nil && len(m.Active().tiles) > 1 }
 	hasMultiple := func() bool { ws := m.Active(); return ws != nil && len(ws.tiles)+len(ws.floats) > 1 }
@@ -990,10 +955,10 @@ func (m *Model) ownCommands() []Command {
 	return out
 }
 
-// Sets where the commands the app contributes come from, asked each time they are listed or run and taking precedence over the built in ones
+// SetCommandSource sets the provider callback for application commands.
 func (m *Model) SetCommandSource(source func() []Command) { m.commandSource = source }
 
-// Every command, the app's first
+// Commands returns all application and built-in commands.
 func (m *Model) Commands() []Command {
 	app := m.appCommands()
 	out := make([]Command, 0, len(app)+40)
@@ -1002,7 +967,7 @@ func (m *Model) Commands() []Command {
 	return out
 }
 
-// appCommands returns the commands that the app contributes now, or nil when no source is set.
+// appCommands invokes commandSource if configured.
 func (m *Model) appCommands() []Command {
 	if m.commandSource == nil {
 		return nil
@@ -1010,8 +975,7 @@ func (m *Model) appCommands() []Command {
 	return m.commandSource()
 }
 
-// commandOf returns the command with the ID from app, the app commands that the caller fetched once, and otherwise from the manager
-// commands, without joining the two lists.
+// commandOf looks up id in app commands first, then built-in commands.
 func (m *Model) commandOf(app []Command, id string) (Command, bool) {
 	if c, ok := commandIn(app, id); ok {
 		return c, true
@@ -1019,10 +983,10 @@ func (m *Model) commandOf(app []Command, id string) (Command, bool) {
 	return commandIn(m.builtin(), id)
 }
 
-// command returns the command with the ID, and an app command wins over a manager command with the same ID.
+// command looks up id in application and built-in commands.
 func (m *Model) command(id string) (Command, bool) { return m.commandOf(m.appCommands(), id) }
 
-// Command with the id among the commands, the first of them that has it
+// commandIn finds the first command with ID id.
 func commandIn(commands []Command, id string) (Command, bool) {
 	for _, c := range commands {
 		if c.ID == id {
@@ -1032,7 +996,7 @@ func commandIn(commands []Command, id string) (Command, bool) {
 	return Command{}, false
 }
 
-// Runs the command with the id, nil when none applies
+// Run executes the command with ID id if ready.
 func (m *Model) Run(id string) tea.Cmd {
 	if c, ok := m.command(id); ok && c.Ready() {
 		return c.Run()
@@ -1040,10 +1004,10 @@ func (m *Model) Run(id string) tea.Cmd {
 	return nil
 }
 
-// Keys returns the keymap that the manager uses to dispatch keys and paint legends.
+// Keys returns the active keymap.
 func (m *Model) Keys() *keys.Map { return m.keys }
 
-// Replaces the keymap, every legend drawn from the one before drawn again
+// SetKeys replaces the keymap and invalidates legend caches.
 func (m *Model) SetKeys(km *keys.Map) {
 	if km != nil {
 		m.keys = km
@@ -1052,17 +1016,16 @@ func (m *Model) SetKeys(km *keys.Map) {
 	}
 }
 
-// dispatch fires the first ready action bound to the key in the target contexts, and reports whether it fired an action.
+// dispatch executes the first ready action bound to msg in target's contexts.
 func (m *Model) dispatch(target *entry, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	ctxs := contextsOf(target.card)
 	floating := target == m.overlay || target.host != nil
 	grab := raw(target.card)
-	// A floating card moves and closes with the palette keys, unless it takes every key as typed, like a key recorder. slices.Clip keeps
-	// the card's own context list unchanged
+	// Floating cards accept palette close/navigation keys unless Raw; slices.Clip avoids mutating the card's slice.
 	if floating && !grab && !slices.Contains(ctxs, keys.Palette) {
 		ctxs = append(slices.Clip(ctxs), keys.Palette)
 	}
-	// The app's commands are asked for once for the key, on the first action bound to it, not once for every action
+	// Fetch app commands once per keypress on the first matched action.
 	var app []Command
 	asked := false
 	for _, id := range m.keys.Lookup(ctxs, msg) {
@@ -1091,7 +1054,7 @@ func (m *Model) dispatch(target *entry, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			}
 			return c.Run(), true
 		}
-		// An action in a card context that the card does not answer leaves the key to the next bound action
+		// Skip card actions that the card does not answer.
 		if !slices.Contains(ctxs, a.Context) || !answers(target.card, id) {
 			continue
 		}
@@ -1100,7 +1063,7 @@ func (m *Model) dispatch(target *entry, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// Fire runs the command with that ID, or fires the action at the overlay or the focused card.
+// Fire runs command id or sends ActionMsg to the overlay or focused card.
 func (m *Model) Fire(id string) tea.Cmd {
 	if c, ok := m.command(id); ok {
 		if !c.Ready() {
@@ -1118,10 +1081,10 @@ func (m *Model) Fire(id string) tea.Cmd {
 	return m.send(target, ActionMsg{ID: id})
 }
 
-// Command ids the palette remembers at most
+// maxRecent caps the recent command history length.
 const maxRecent = 12
 
-// Moves the id to the front of the recently used list
+// remember moves id to the front of the recent command list.
 func (m *Model) remember(id string) {
 	if i := slices.Index(m.recent, id); i >= 0 {
 		m.recent = slices.Delete(m.recent, i, i+1)
@@ -1132,9 +1095,7 @@ func (m *Model) remember(id string) {
 	}
 }
 
-// OpenPalette opens the palette over the titled ready commands and the focused card actions, each under its heading. The recently used
-// commands come first, then the app commands, then the actions that the focused window answers under its kind, then the manager
-// commands. A command that the app marks Last closes the rows under its heading. When the palette is open, OpenPalette closes it.
+// OpenPalette toggles the command palette, populating recent, application, focused-card, and built-in commands.
 func (m *Model) OpenPalette() tea.Cmd {
 	if _, open := m.Overlay().(*Palette); open {
 		return m.Dismiss()
@@ -1164,7 +1125,7 @@ func (m *Model) OpenPalette() tea.Cmd {
 		list(&items, m.commandSource())
 	}
 	list(&kit, m.builtin())
-	// A Last command goes after the last row with the same heading, or after every app row when no row has that heading
+	// Place Last commands at the end of their matching group (or end of app commands).
 	for _, it := range last {
 		at := len(items)
 		for i := len(items) - 1; i >= 0; i-- {
@@ -1203,7 +1164,7 @@ func (m *Model) OpenPalette() tea.Cmd {
 	return m.ShowOverlay(NewPalette(m.theme, append(recent, items...)))
 }
 
-// shown returns the card that shows for c: the active tab when c is a tab group, otherwise c itself.
+// shown unwraps Tabs to the active tab card.
 func shown(c Card) Card {
 	if g, ok := c.(*Tabs); ok {
 		return g.current()

@@ -14,11 +14,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// changeNotes selects the changes that a watched folder reports: names made, removed or renamed, and entries written, grown or changed.
+// changeNotes selects ReadDirectoryChangesW notification flags for entry renames, creations, deletions, attributes, size, and writes.
 const changeNotes = windows.FILE_NOTIFY_CHANGE_FILE_NAME | windows.FILE_NOTIFY_CHANGE_DIR_NAME | windows.FILE_NOTIFY_CHANGE_ATTRIBUTES |
 	windows.FILE_NOTIFY_CHANGE_SIZE | windows.FILE_NOTIFY_CHANGE_LAST_WRITE
 
-// These action codes mark a change record that adds, removes or renames a name in a folder.
+// Directory change action codes indicating entry creation, deletion, or rename.
 const (
 	actionAdded      = 1
 	actionRemoved    = 2
@@ -26,10 +26,10 @@ const (
 	actionRenamedNew = 5
 )
 
-// lostMost is how many reads in a row may lose their changes before the folder counts as one that can't be watched.
+// lostMost is the maximum consecutive buffer overflows tolerated before marking a directory unwatched.
 const lostMost = 8
 
-// sysWatch watches folders through ReadDirectoryChangesW, with one reader per folder.
+// sysWatch monitors directories on Windows using one ReadDirectoryChangesW reader goroutine per directory.
 type sysWatch struct {
 	w       *Watch
 	mu      sync.Mutex
@@ -38,16 +38,15 @@ type sysWatch struct {
 	closed  bool
 }
 
-// folderWatch is one folder's reader: its handle, the event that stops it, and the event that a finished read sets.
-// Windows writes each read's result into overlapped and words after the call has returned.
-// Both therefore live here on the heap and not on the reader's stack, because the Go runtime moves stacks.
+// folderWatch stores per-directory Windows watch handles and heap-allocated I/O buffers.
+// Overlapped and words live on the heap because ReadDirectoryChangesW writes to them asynchronously across stack moves.
 type folderWatch struct {
 	handle     windows.Handle
 	stop       windows.Handle
 	ready      windows.Handle
 	overlapped windows.Overlapped
 	words      []uint32
-	// volume and index identify the folder that the handle was opened on
+	// volume and index identify the directory handle opened for this watcher.
 	volume uint32
 	index  uint64
 }
@@ -56,11 +55,8 @@ func newSysWatch(w *Watch) (*sysWatch, error) {
 	return &sysWatch{w: w, folders: map[string]*folderWatch{}}, nil
 }
 
-// arm starts a reader for each folder in want and stops the readers that are not needed any more.
-// It also stops and restarts a reader when its path leads to a different folder now.
-// It reports whether every folder in want has a reader.
-// A folder that is watched only for its own removal and renaming gets no reader, because a folder's handle does not report either, and
-// because Windows refuses to rename a folder while a file below it is open.
+// arm starts readers for directories in want, stops obsolete or replaced readers, and returns true if all succeeded.
+// Ancestor directories in self-only mode are skipped because Windows prevents renaming open subdirectories anyway.
 func (s *sysWatch) arm(want map[string]*watchTarget, _ bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,7 +95,7 @@ func (s *sysWatch) close() {
 	}
 }
 
-// folderID returns the volume serial number and the file index for the folder that the handle is open on.
+// folderID returns the Windows volume serial number and file index for handle.
 func folderID(handle windows.Handle) (volume uint32, index uint64, err error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
@@ -108,7 +104,7 @@ func folderID(handle windows.Handle) (volume uint32, index uint64, err error) {
 	return info.VolumeSerialNumber, uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow), nil
 }
 
-// leads reports whether the path still leads to the folder that the reader's handle was opened on.
+// leads reports whether dir still resolves to the same volume and file index as f.
 func (f *folderWatch) leads(dir string) bool {
 	name, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
@@ -124,7 +120,7 @@ func (f *folderWatch) leads(dir string) bool {
 	return err == nil && volume == f.volume && index == f.index
 }
 
-// start opens the folder and starts a reader that runs until the folder's stop event is set.
+// start opens dir and launches its asynchronous ReadDirectoryChangesW reader goroutine.
 func (s *sysWatch) start(dir string) (*folderWatch, error) {
 	name, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
@@ -152,14 +148,14 @@ func (s *sysWatch) start(dir string) (*folderWatch, error) {
 		windows.CloseHandle(stop)
 		return nil, err
 	}
-	// The change records are read as 32-bit words, so the buffer is a word slice that keeps them aligned
+	// Allocate a uint32 slice so the notification buffer maintains 4-byte alignment.
 	f := &folderWatch{handle: handle, stop: stop, ready: ready, words: make([]uint32, 16<<10), volume: volume, index: index}
 	go s.read(dir, f)
 	return f, nil
 }
 
-// read reports each batch that changes a watched name in the folder, until the folder's stop event is set.
-// It stays on one thread, because Windows cancels a pending read when the thread that started it exits.
+// read pumps ReadDirectoryChangesW notifications for dir until stopped or broken.
+// The goroutine is locked to an OS thread because Windows cancels pending I/O when the initiating thread exits.
 func (s *sysWatch) read(dir string, f *folderWatch) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -172,13 +168,13 @@ func (s *sysWatch) read(dir string, f *folderWatch) {
 		f.overlapped = windows.Overlapped{HEvent: f.ready}
 		windows.ResetEvent(f.ready)
 		if err := windows.ReadDirectoryChanges(f.handle, &buf[0], uint32(len(buf)), false, changeNotes, nil, &f.overlapped, 0); err != nil {
-			// The read did not start, so there is nothing to cancel
+			// Read never started, so no cancellation is needed.
 			s.gone(dir, f)
 			return
 		}
 		which, err := windows.WaitForMultipleObjects([]windows.Handle{f.ready, f.stop}, false, windows.INFINITE)
 		if err != nil || which != windows.WAIT_OBJECT_0 {
-			// The pending read is cancelled and waited for, because Windows writes into the buffer until the read has ended
+			// Cancel and wait for the pending overlapped I/O so Windows stops writing to f's buffer before return.
 			windows.CancelIoEx(f.handle, &f.overlapped)
 			var done uint32
 			windows.GetOverlappedResult(f.handle, &f.overlapped, &done, true)
@@ -198,11 +194,11 @@ func (s *sysWatch) read(dir string, f *folderWatch) {
 			lost = 0
 			relevant, rearm = s.changes(dir, buf[:size])
 		} else if lost++; lost > lostMost {
-			// The buffer overflowed many times in a row, so the folder counts as one that can't be watched
+			// Repeated buffer overflows indicate the directory cannot be watched reliably.
 			s.gone(dir, f)
 			return
 		}
-		// The watch looks for its folders again before the caller is told, so the caller's next look comes after they are watched
+		// Rearm before signaling callers so subsequent checks see updated watches.
 		if rearm {
 			s.w.rearm()
 		}
@@ -212,8 +208,7 @@ func (s *sysWatch) read(dir string, f *folderWatch) {
 	}
 }
 
-// changes reads a batch's records and reports whether one changes a watched name, and whether a watched name was added, removed or
-// renamed.
+// changes parses a ReadDirectoryChangesW buffer and reports whether any watched entry changed or requires rearming.
 func (s *sysWatch) changes(dir string, buf []byte) (relevant, rearm bool) {
 	s.mu.Lock()
 	target := s.want[dir]
@@ -244,8 +239,7 @@ func (s *sysWatch) changes(dir string, buf []byte) (relevant, rearm bool) {
 	return relevant, rearm
 }
 
-// gone removes a folder after its reader stopped on its own, for example because the folder was removed.
-// It marks the watch as incomplete, so the caller uses its own timer until Works has started the reader again.
+// gone removes a stopped folderWatch (e.g. after directory deletion) and marks the Watch incomplete.
 func (s *sysWatch) gone(dir string, f *folderWatch) {
 	s.mu.Lock()
 	if s.folders[dir] == f {
@@ -255,9 +249,7 @@ func (s *sysWatch) gone(dir string, f *folderWatch) {
 	s.w.fell()
 }
 
-// untoldFolder reports whether a change in the folder may come without a notice.
-// That is the case unless the folder sits on a fixed, removable or RAM disk in this computer.
-// A network share is not such a disk, whether the path reaches it by its UNC name, through a drive letter or through a link.
+// untoldFolder reports whether dir lies outside a local fixed, removable, or RAM disk (such as a network share or UNC path).
 func untoldFolder(dir string) bool {
 	full, err := filepath.EvalSymlinks(dir)
 	if err != nil || strings.HasPrefix(full, `\\`) {
@@ -278,12 +270,12 @@ func untoldFolder(dir string) bool {
 	return true
 }
 
-// untoldFile returns false, because Windows never mounts a file over a name and a file always sits on its folder's disk.
+// untoldFile returns false because files always share their parent directory's disk on Windows.
 func untoldFile(string) bool {
 	return false
 }
 
-// wantsFold reports whether the target looks for a change to the named entry, and compares names without case as Windows does.
+// wantsFold reports whether t monitors name using case-insensitive Windows filename matching.
 func (t *watchTarget) wantsFold(name string) bool {
 	if t == nil {
 		return false

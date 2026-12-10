@@ -10,13 +10,12 @@ import (
 	"testing"
 )
 
-// same reports whether two floats are the same value, with NaN matching NaN and the sign of zero counted.
+// same reports whether two floats are equal, treating NaN == NaN and comparing zero signs.
 func same(a, b float64) bool {
 	return math.IsNaN(a) && math.IsNaN(b) || a == b && math.Signbit(a) == math.Signbit(b)
 }
 
-// TestDecodeLooseNonFiniteNumbers checks that NaN, Infinity and -Infinity read as their floats and that a float literal past the
-// float range reads as an infinity with its sign, inside lists and objects too, while the spellings json.loads refuses stay refused.
+// TestDecodeLooseNonFiniteNumbers verifies NaN, Infinity, -Infinity, float overflow, and rejection of invalid spellings.
 func TestDecodeLooseNonFiniteNumbers(t *testing.T) {
 	for _, c := range []struct {
 		text string
@@ -33,17 +32,17 @@ func TestDecodeLooseNonFiniteNumbers(t *testing.T) {
 	a, _ := o.Value("a").(float64)
 	list, _ := o.Value("b").([]any)
 	if err != nil || !math.IsInf(a, 1) || len(list) != 2 {
-		t.Fatalf("nested numbers decode to %v (%v), want an infinity and a list of two", got, err)
+		t.Fatalf("nested numbers decoded to %v (%v), want +Inf and 2-element list", got, err)
 	}
 	if first, _ := list[0].(float64); !math.IsNaN(first) {
-		t.Errorf("the first list item decodes to %v, want NaN", list[0])
+		t.Errorf("list[0] = %v, want NaN", list[0])
 	}
 	if second, _ := list[1].(float64); !math.IsInf(second, -1) {
-		t.Errorf("the second list item decodes to %v, want -Inf", list[1])
+		t.Errorf("list[1] = %v, want -Inf", list[1])
 	}
 	got, err = DecodeLoose([]byte("[1e999]"))
 	if one, _ := got.([]any); err != nil || len(one) != 1 || one[0] != any(math.Inf(1)) {
-		t.Errorf("[1e999] decodes to %v (%v), want a list with +Inf", got, err)
+		t.Errorf("[1e999] decoded to %v (%v), want [+Inf]", got, err)
 	}
 	for _, text := range []string{"nan", "inf", "-NaN", "+Infinity", "NaN1", "Infinityx", "-Inf"} {
 		var refused *DecodeError
@@ -53,9 +52,7 @@ func TestDecodeLooseNonFiniteNumbers(t *testing.T) {
 	}
 }
 
-// TestDecodeLooseIntRange checks that an int literal inside the int64 range reads as int64 and one past it as an exact *big.Int, that
-// a literal with a fraction or an exponent reads as float64, and that a literal past 4300 digits fails with a ValueError that is not
-// a DecodeError, like the Python digit limit.
+// TestDecodeLooseIntRange verifies int64 vs *big.Int decoding, float notation, and the 4300-digit limit.
 func TestDecodeLooseIntRange(t *testing.T) {
 	for text, want := range map[string]int64{"9223372036854775807": math.MaxInt64, "-9223372036854775808": math.MinInt64, "-0": 0,
 		"42": 42} {
@@ -67,7 +64,7 @@ func TestDecodeLooseIntRange(t *testing.T) {
 		strings.Repeat("9", maxDigits), "-" + strings.Repeat("9", maxDigits)} {
 		got, err := DecodeLoose([]byte(text))
 		if n, ok := got.(*big.Int); err != nil || !ok || n.String() != text {
-			t.Errorf("%.40s decodes to %T (%v), want the exact *big.Int", text, got, err)
+			t.Errorf("%.40s decoded to %T (%v), want exact *big.Int", text, got, err)
 		}
 	}
 	for text, want := range map[string]float64{"1.0": 1, "1E5": 100000, "-2.5e-3": -0.0025, "0e0": 0} {
@@ -79,12 +76,12 @@ func TestDecodeLooseIntRange(t *testing.T) {
 		"[" + strings.Repeat("1", 5000) + "]"} {
 		var refused *DecodeError
 		if _, err := DecodeLoose([]byte(text)); !errors.Is(err, ErrValue) || errors.As(err, &refused) {
-			t.Errorf("a %d byte int literal decodes with %v, want ErrValue without a DecodeError", len(text), err)
+			t.Errorf("%d-byte int literal returned %v, want ErrValue (not DecodeError)", len(text), err)
 		}
 	}
 }
 
-// TestDecodeLooseRefusals checks that the text json.loads refuses fails with a DecodeError that matches ErrValue.
+// TestDecodeLooseRefusals verifies that invalid JSON syntax returns *DecodeError matching ErrValue.
 func TestDecodeLooseRefusals(t *testing.T) {
 	for _, text := range []string{"", " ", "{nope", "[1,]", `{"a": 1,}`, "01", "1.", ".5", "+1", "[1 2]", `{"a" 1}`, `{1: 2}`,
 		`"\x"`, `"\u12"`, `"\u12g4"`, "\"a\nb\"", "\ufeff{}", "tru", "[", `"abc`, `"abc\`, "1 2", "[1,,2]", "{,}"} {
@@ -95,8 +92,7 @@ func TestDecodeLooseRefusals(t *testing.T) {
 	}
 }
 
-// TestDecodeLooseDepth checks that lists nested 10000 deep read, write and compare, and that one more level of lists or objects
-// fails with ErrDepth and not with ErrValue.
+// TestDecodeLooseDepth verifies the 10000-level nesting limit across DecodeLoose, Dumps, and Equal.
 func TestDecodeLooseDepth(t *testing.T) {
 	deep := strings.Repeat("[", maxDepth) + strings.Repeat("]", maxDepth)
 	v, err := DecodeLoose([]byte(deep))
@@ -104,10 +100,10 @@ func TestDecodeLooseDepth(t *testing.T) {
 		t.Fatalf("lists nested %d deep decode with %v", maxDepth, err)
 	}
 	if got, err := Dumps(v, Style{Compact: true}); err != nil || string(got) != deep {
-		t.Errorf("Dumps writes the deepest lists with %v, want the decoded text", err)
+		t.Errorf("Dumps returned %v for max-depth lists", err)
 	}
 	if !Equal(v, v) {
-		t.Errorf("the deepest lists do not equal themselves")
+		t.Errorf("max-depth lists failed Equal(v, v)")
 	}
 	objects := strings.Repeat(`{"a":`, maxDepth+1) + "1" + strings.Repeat("}", maxDepth+1)
 	for _, text := range []string{"[" + deep + "]", objects} {
@@ -117,14 +113,12 @@ func TestDecodeLooseDepth(t *testing.T) {
 	}
 }
 
-// TestDecodeLooseObjectsAndText checks that a repeated key keeps its first place and takes its last value, that escapes decode like
-// json.loads decodes them, that a surrogate pair joins into one character, and that a lone surrogate or a byte that is not UTF-8
-// comes out in the three-byte surrogate form.
+// TestDecodeLooseObjectsAndText verifies duplicate key ordering, escape sequences, surrogate pairs, and lone-surrogate handling.
 func TestDecodeLooseObjectsAndText(t *testing.T) {
 	got, err := DecodeLoose([]byte(`{"b": 1, "a": 2, "b": 3}`))
 	o, _ := got.(*Object)
 	if err != nil || !slices.Equal(o.Keys(), []string{"b", "a"}) || o.Value("b") != any(int64(3)) {
-		t.Errorf("a repeated key decodes to %v (%v), want keys b and a with b at 3", got, err)
+		t.Errorf("repeated key decoded to %v (%v), want keys [b a] with b=3", got, err)
 	}
 	for text, want := range map[string]string{
 		`"\u00e9\ud83d\ude00"`: "é😀",
@@ -146,8 +140,7 @@ type tagged struct {
 	Name string `json:"name"`
 }
 
-// TestDumpsLayout checks the json.dumps layout for each style, ints at any size, floats in their Python repr, json.Number values
-// written the way json.loads reads them, text escapes, and the values json.dumps refuses.
+// TestDumpsLayout verifies Dumps formatting across Style options, arbitrary ints, floats, json.Number, escapes, and error cases.
 func TestDumpsLayout(t *testing.T) {
 	value := NewObject("b", []any{1.5, "é", nil, true}, "a", 1, "c", map[string]any{"y": false, "x": "😀"})
 	for style, want := range map[Style]string{
@@ -184,7 +177,7 @@ func TestDumpsLayout(t *testing.T) {
 	}
 	if got, err := Dumps("a\"\x01\x7f é 😀\xed\xa0\x80", Style{Unicode: true}); err != nil ||
 		string(got) != "\"a\\\"\\u0001\x7f é 😀\xed\xa0\x80\"" {
-		t.Errorf("Dumps with Unicode writes %q (%v), want text past ASCII unescaped", got, err)
+		t.Errorf("Dumps with Unicode returned %q (%v), want unescaped non-ASCII text", got, err)
 	}
 	huge, _ := new(big.Int).SetString(strings.Repeat("9", maxDigits+1), 10)
 	for _, c := range []struct {
@@ -203,10 +196,7 @@ func TestDumpsLayout(t *testing.T) {
 	}
 }
 
-// TestWriterFloatsLikeDumps checks that Encode and Indent, whose text is the text of json.dumps and json.dump, write each float as
-// Dumps does: the Python repr, with an exponent of at least two digits below 1e-4 and from 1e16 up, and NaN, Infinity and -Infinity. A
-// float32 comes out as the Python float of the same value. MarshalJSON, whose text encoding/json checks, writes null for what is no
-// finite number, and Text writes a float the way Python's str does.
+// TestWriterFloatsLikeDumps verifies float formatting consistency across Encode, Indent, Dumps, MarshalJSON, and Text.
 func TestWriterFloatsLikeDumps(t *testing.T) {
 	writers := map[string]func(any) ([]byte, error){"Encode": Encode, "Indent": func(v any) ([]byte, error) { return Indent(v, true) }}
 	for _, c := range []struct {
@@ -235,21 +225,21 @@ func TestWriterFloatsLikeDumps(t *testing.T) {
 		}
 		for name, write := range writers {
 			if got, err := write(f); err != nil || string(got) != string(want) {
-				t.Errorf("%s writes the float32 %v as %s (%v), want %s as Dumps writes it", name, f, got, err, want)
+				t.Errorf("%s formatted float32 %v as %s (%v), want %s", name, f, got, err, want)
 			}
 		}
 	}
 	nested := NewObject("at", 1733692800.5, "small", 1e-05, "list", []any{1e16, math.NaN()})
 	if got, err := Encode(nested); err != nil || string(got) != `{"at": 1733692800.5, "small": 1e-05, "list": [1e+16, NaN]}` {
-		t.Errorf("Encode writes the nested floats as %s (%v)", got, err)
+		t.Errorf("Encode formatted nested floats as %s (%v)", got, err)
 	}
 	if got, err := Indent(nested, false); err != nil ||
 		string(got) != "{\n  \"at\": 1733692800.5,\n  \"small\": 1e-05,\n  \"list\": [\n    1e+16,\n    NaN\n  ]\n}" {
-		t.Errorf("Indent writes the nested floats as %s (%v)", got, err)
+		t.Errorf("Indent formatted nested floats as %s (%v)", got, err)
 	}
 	if got, err := json.Marshal(NewObject("a", math.NaN(), "b", math.Inf(-1), "c", 1e-05, "d", 1e16)); err != nil ||
 		string(got) != `{"a":null,"b":null,"c":1e-05,"d":1e+16}` {
-		t.Errorf("encoding/json writes the object as %s (%v), want null for what is no finite number", got, err)
+		t.Errorf("json.Marshal returned %s (%v), want null for non-finite floats", got, err)
 	}
 	for _, c := range []struct {
 		v    any
@@ -262,8 +252,7 @@ func TestWriterFloatsLikeDumps(t *testing.T) {
 	}
 }
 
-// TestCompactSize checks the UTF-8 byte length of the compact json.dumps text, and that a lone surrogate fails with ErrValue the
-// way its UTF-8 encode fails in Python.
+// TestCompactSize verifies compact UTF-8 byte length calculation and ErrValue failure on lone surrogates.
 func TestCompactSize(t *testing.T) {
 	for _, c := range []struct {
 		v    any
@@ -276,15 +265,15 @@ func TestCompactSize(t *testing.T) {
 	}
 	for _, v := range []any{NewObject("a", "\xed\xa0\x80"), "\xff", []any{[]byte("x")}} {
 		if _, err := CompactSize(v); err == nil {
-			t.Errorf("CompactSize measures %q, want a failure", v)
+			t.Errorf("CompactSize succeeded for %q, want error", v)
 		}
 	}
 	if _, err := CompactSize("\xed\xa0\x80"); !errors.Is(err, ErrValue) {
-		t.Errorf("CompactSize fails on a lone surrogate with %v, want ErrValue", err)
+		t.Errorf("CompactSize failed on lone surrogate with %v, want ErrValue", err)
 	}
 }
 
-// TestPyInt checks the Python int() rules for bools, ints, floats and text, the 64-bit edges, and each failure kind.
+// TestPyInt verifies Python int() conversion rules and error kinds.
 func TestPyInt(t *testing.T) {
 	for _, c := range []struct {
 		v    any
@@ -315,8 +304,7 @@ func TestPyInt(t *testing.T) {
 	}
 }
 
-// TestPyFloat checks the Python float() rules for bools, ints and text, the infinities and NaN in text, rounding past 2^53, and each
-// failure kind.
+// TestPyFloat verifies Python float() conversion rules, infinities, NaN, rounding, and error kinds.
 func TestPyFloat(t *testing.T) {
 	beyond := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 53), big.NewInt(1))
 	for _, c := range []struct {
@@ -345,7 +333,7 @@ func TestPyFloat(t *testing.T) {
 	}
 }
 
-// TestPyStr checks the Python str() text for each kind, quotes inside lists and objects, bytes and PyStrip.
+// TestPyStr verifies Python str() formatting, bytes repr, and PyStrip behavior.
 func TestPyStr(t *testing.T) {
 	for _, c := range []struct {
 		v    any
@@ -363,7 +351,7 @@ func TestPyStr(t *testing.T) {
 	}
 	huge, _ := new(big.Int).SetString(strings.Repeat("9", maxDigits+1), 10)
 	if _, err := PyStr(huge); !errors.Is(err, ErrValue) {
-		t.Errorf("PyStr fails on an int past %d digits with %v, want ErrValue", maxDigits, err)
+		t.Errorf("PyStr failed on int exceeding %d digits with %v, want ErrValue", maxDigits, err)
 	}
 	for text, want := range map[string]string{" \t\x1c\u00a0id\u3000\x1f\n": "id", "\x00id": "\x00id", "": ""} {
 		if got := PyStrip(text); got != want {
@@ -377,7 +365,7 @@ type (
 	label string
 )
 
-// TestKindOf checks the Python type found for each Go type, named types and pointers included.
+// TestKindOf verifies Python kind classification for Go types, named types, and pointers.
 func TestKindOf(t *testing.T) {
 	var nothing *int
 	five := int64(5)
@@ -397,8 +385,7 @@ func TestKindOf(t *testing.T) {
 	}
 }
 
-// TestEqual checks Python == across bools, ints and floats, text by code points, lists in order and objects in any key order, the
-// NaN json.loads shares between list items and object values, and the exact compare between big ints and floats.
+// TestEqual verifies Python == comparison across numeric types, strings, lists, objects, and NaN values.
 func TestEqual(t *testing.T) {
 	decoded := func(text string) any {
 		v, err := DecodeLoose([]byte(text))
@@ -419,7 +406,7 @@ func TestEqual(t *testing.T) {
 		{decoded(`{"PATH": "/bin"}`), map[string]string{"PATH": "/bin"}},
 	} {
 		if !Equal(pair[0], pair[1]) || !Equal(pair[1], pair[0]) {
-			t.Errorf("%#v and %#v compare unequal, want equal", pair[0], pair[1])
+			t.Errorf("%#v and %#v compared unequal, want equal", pair[0], pair[1])
 		}
 	}
 	for _, pair := range [][2]any{
@@ -430,7 +417,7 @@ func TestEqual(t *testing.T) {
 		{decoded(`{"PATH": "/bin"}`), map[string]string{"PATH": "/usr/bin"}},
 	} {
 		if Equal(pair[0], pair[1]) || Equal(pair[1], pair[0]) {
-			t.Errorf("%#v and %#v compare equal, want unequal", pair[0], pair[1])
+			t.Errorf("%#v and %#v compared equal, want unequal", pair[0], pair[1])
 		}
 	}
 }

@@ -2,39 +2,36 @@ package config
 
 const (
 	Key = "logging"
-	// Least weight of the records the logs of every record keep: one of the levels
+	// Level sets the minimum severity written to main log files.
 	Level = Key + ".level"
-	// Bytes a log file grows to before it is turned over
+	// MaxSize sets the byte size threshold for rotating log files.
 	MaxSize = Key + ".max_size"
-	// Turned over files of each log kept
+	// Backups sets the number of rotated log files retained per log.
 	Backups = Key + ".backups"
-	// Least weight of the records the terminal shows while the app does not draw on it: one of the levels, or off. Empty for every record
-	// the logs keep while Level is debug or trace, and otherwise none of a window or a command and the warnings and errors of icebath
-	// server
+	// Terminal sets the minimum log severity printed to the console when the terminal app is not drawing (or "auto"/"off").
 	Terminal = Key + ".terminal"
-	// Parts of icebath whose records also go to a log of their own named for the part, each a folder of the code, such as gateway for the
-	// chat apps
+	// Apart lists component folder names (such as "gateway") that also write info+ records to separate <component>.log files.
 	Apart = Key + ".apart"
-	// Who may read the logs where icebath is reached from elsewhere, such as a chat app: nobody, or whoever may run every command there
+	// Chats controls who can read profile logs from remote surfaces such as chat apps ("nobody" or "admins").
 	Chats = Key + ".chats"
 )
 
-// Values of Level, and of Terminal with Off and Auto, the level that keeps the most first
+// Level and Terminal configuration values, ordered from most verbose to least.
 const (
-	// Each step, and the finer ones written below those, as the libraries icebath is built on write theirs
+	// Trace logs all events including detailed dependency library traces.
 	Trace = "trace"
 	Debug = "debug"
 	Info  = "info"
 	Warn  = "warn"
 	Error = "error"
-	// Only what stopped icebath or a part of it
+	// Critical logs only fatal errors that halt icebath or a component.
 	Critical = "critical"
 	Off      = "off"
-	// Auto shows the whole log at Debug or finer. Otherwise it shows a server's warnings and errors.
+	// Auto shows full output at Debug or Trace, and server warnings and errors otherwise.
 	Auto = "auto"
 )
 
-// Values of Chats
+// Chats access control values.
 const (
 	Nobody = "nobody"
 	Admins = "admins"

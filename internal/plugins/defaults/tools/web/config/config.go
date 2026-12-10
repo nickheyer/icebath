@@ -12,11 +12,11 @@ const (
 	Debug            = Key + ".debug"
 )
 
-// Bounds of the page text limit, the setting and the char_limit argument alike
+// Bounds for the extract_char_limit setting and the char_limit tool parameter.
 const (
 	MinCharLimit = 2000
 	MaxCharLimit = 500000
 )
 
-// Characters kept of one page where no profile says otherwise: the default of the page text limit
+// CharLimit is the default per-page character limit.
 const CharLimit = 15000

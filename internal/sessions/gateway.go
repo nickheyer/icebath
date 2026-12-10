@@ -9,20 +9,17 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Gateway keeps the chat records that the chat apps store with sessions, by scope and chat key, and finds the session of a chat by its
-// peer. The handoff of a session to a chat app and the failure streaks of the chat cleanup are kept by Store.Coordination.
+// Gateway stores chat platform routing entries by scope and chat key and resolves sessions by peer.
 type Gateway interface {
-	// Routes returns the entries in a scope by chat key. Each entry is the JSON that the chat apps keep. An app keeps its chats in the
-	// scope with the app name, and keeps other chat records, such as the chat history, in separate scopes.
+	// Routes returns all JSON routing entries in scope keyed by chat key.
 	Routes(ctx context.Context, scope string) (map[string]string, error)
 	SetRoute(ctx context.Context, scope, key, entry string) error
 	DeleteRoute(ctx context.Context, scope, key string) error
-	// PeerSession returns the newest session for the chat with the peer, or an empty string when the chat has no session.
+	// PeerSession returns the newest session ID matching source and peer, or "" if none exists.
 	PeerSession(ctx context.Context, source string, peer *sessionsv1.Peer) (string, error)
 }
 
-// ChatNamespace returns the chat key prefix for a profile, which the stores use to move and remove the profile chats: agent:main: for
-// the default profile, and agent:main~: for a profile named main.
+// ChatNamespace returns the chat key prefix for profile ("agent:main:" for "default", "agent:main~:" for "main", or "agent:<profile>:").
 func ChatNamespace(profile string) string {
 	switch profile {
 	case "default":
@@ -33,8 +30,7 @@ func ChatNamespace(profile string) string {
 	return "agent:" + profile + ":"
 }
 
-// ChatKey returns the key for a profile chat: its namespace, then the app, the chat kind, the chat and any further parts that separate
-// its conversations, such as a thread or a participant. It skips empty parts.
+// ChatKey builds a colon-joined chat key starting with ChatNamespace(profile), omitting empty parts.
 func ChatKey(profile string, parts ...string) string {
 	key := ChatNamespace(profile)
 	first := true
@@ -50,46 +46,36 @@ func ChatKey(profile string, parts ...string) string {
 	return key
 }
 
-// CleanupStalled and CleanupFruitless are the failures that the pre-reply cleanup for a long chat stores with the chat session. These
-// failures hold off only that cleanup and never the reply summaries, which have their own limits. CleanupStalled means the summary
-// model stayed silent past the cleanup limit, and CleanupFruitless means the cleanup left the chat as long as before.
+// CleanupStalled and CleanupFruitless are pre-reply cleanup failure messages that defer future pre-reply cleanup without blocking reply summarization.
 const (
 	CleanupStalled   = "Summarizing this chat before a reply was abandoned because the summary model was silent for too long."
 	CleanupFruitless = "Summarizing this chat before a reply did not shorten it."
 )
 
-// CleanupOnly reports whether a failure stored with a session holds off only the pre-reply chat cleanup.
+// CleanupOnly reports whether failure indicates only a pre-reply cleanup failure.
 func CleanupOnly(failure string) bool {
 	return strings.HasPrefix(failure, CleanupStalled) || strings.HasPrefix(failure, CleanupFruitless)
 }
 
-// Tallies returns the session data that insights read without reading every message.
+// Tallies provides fast aggregate queries over session messages and usage rows for insights.
 type Tallies interface {
-	// ToolCalls counts how many times each tool was called, by tool name, in the messages that the user sees in the given sessions, the
-	// same messages that Messages reads for Display. Read is how many of those sessions it read.
+	// ToolCalls counts visible tool calls by tool name across ids, returning the count map and number of sessions read.
 	ToolCalls(ctx context.Context, ids []string) (calls map[string]int64, read int, err error)
-	// Usages returns the usage rows of the given sessions as the store keeps them, one for each model, route and task: those of the
-	// session's own turns and of the routes of its turns, which its counters count, and those of its helper tasks, which they leave out.
+	// Usages returns stored usage attribution rows for ids across main turns and helper tasks.
 	Usages(ctx context.Context, ids []string) ([]insights.Row, error)
-	// Calls returns the calls to the named tools in the messages that the user sees in the given sessions, and those messages grouped
-	// by who wrote them.
+	// Calls returns visible calls to the named tools and visible message counts by author role.
 	Calls(ctx context.Context, ids, names []string) ([]Called, insights.Roles, error)
 }
 
-// Delegations keeps the records of finished background delegations with the session that started them, so they stay listed and reachable
-// for as long as that session exists, and go when it is deleted. A record is the agent's own JSON, read only when someone asks for it.
+// Delegations persists completed background delegation records attached to their originating session.
 type Delegations interface {
-	// KeepDelegation stores the finished delegation's record, replacing one stored under its id. It returns ErrNotFound when the session
-	// that started the delegation was deleted.
+	// KeepDelegation stores or replaces a completed delegation record, returning ErrNotFound if the originating session was deleted.
 	KeepDelegation(ctx context.Context, kept KeptDelegation) error
-	// KeptDelegations returns the records stored for the conversations that the sessions with the given ids are in, oldest first, so a
-	// record is found from every session that continued the session that started it. It returns only the records from the extension or
-	// other starter that By identifies when By is set, and only the records with a failed task when Failed is set.
+	// KeptDelegations returns stored delegation payloads (oldest first) for conversations containing the given session IDs, filtered by By and Failed.
 	KeptDelegations(ctx context.Context, filter DelegationFilter) ([][]byte, error)
 }
 
-// KeptDelegation is a finished background delegation in the store's form: its id, the session that started it, the extension or other
-// starter that started it when the agent did not, its end time, whether one of its tasks failed, and its record.
+// KeptDelegation represents a completed background delegation record stored in the database.
 type KeptDelegation struct {
 	ID, Session, By string
 	Completed       time.Time
@@ -97,8 +83,7 @@ type KeptDelegation struct {
 	Record          []byte
 }
 
-// DelegationFilter selects kept delegation records by conversation: the conversations that the sessions with the ids are in. By narrows
-// them to one starter's records, and Failed to the records with a failed task.
+// DelegationFilter filters kept delegation records by session IDs, starter (By), and failure status.
 type DelegationFilter struct {
 	Sessions []string
 	By       string

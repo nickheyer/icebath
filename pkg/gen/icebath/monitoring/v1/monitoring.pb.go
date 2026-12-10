@@ -23,30 +23,30 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How one signal goes to the collector
+// Export configuration and delivery counters for a single telemetry signal.
 type Signal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// metrics, logs or traces
+	// Signal type: metrics, logs, or traces.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Where it goes, as a user reads it, by what protocol and how compressed
+	// Redacted endpoint URL, transport protocol, and compression format.
 	Where       string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
 	Protocol    string `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	Compression string `protobuf:"bytes,4,opt,name=compression,proto3" json:"compression,omitempty"`
-	// The address was not set, so the standard one of this computer is used
+	// True if using the default local endpoint because none was configured.
 	Standard bool `protobuf:"varint,5,opt,name=standard,proto3" json:"standard,omitempty"`
-	// The settings send it
+	// True if export is enabled for this signal.
 	Sent bool `protobuf:"varint,6,opt,name=sent,proto3" json:"sent,omitempty"`
-	// When the collector last took a send of it, and when one was last tried. Unset for none
+	// Timestamps of the last successful export and last export attempt; unset if none.
 	Last  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last,proto3" json:"last,omitempty"`
 	Tried *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=tried,proto3" json:"tried,omitempty"`
-	// Why the last try failed, empty once one went
+	// Last attempt error message, or empty if the latest export succeeded.
 	Failure string `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Since the process started: sends that failed, items taken, refused, and dropped unsent as their send failed for good
+	// Process-lifetime counters: failed exports, accepted items, rejected items, and permanently dropped items.
 	Failures int32 `protobuf:"varint,10,opt,name=failures,proto3" json:"failures,omitempty"`
 	Taken    int64 `protobuf:"varint,11,opt,name=taken,proto3" json:"taken,omitempty"`
 	Refused  int64 `protobuf:"varint,12,opt,name=refused,proto3" json:"refused,omitempty"`
 	Lost     int64 `protobuf:"varint,13,opt,name=lost,proto3" json:"lost,omitempty"`
-	// Names of the headers its requests carry, never their values
+	// Configured request header names (values are never returned).
 	Headers       []string `protobuf:"bytes,14,rep,name=headers,proto3" json:"headers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -180,7 +180,7 @@ func (x *Signal) GetHeaders() []string {
 	return nil
 }
 
-// One label every request carries
+// Resource attribute key-value pair attached to exported requests.
 type Attribute struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -233,10 +233,10 @@ func (x *Attribute) GetValue() string {
 	return ""
 }
 
-// The id a thing a user named leaves this computer as
+// Exported identifier for an entity on this host.
 type Id struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it is, as a user reads it: "This install", "This process", "Profile work"
+	// Entity label, such as "This install", "This process", or "Profile work".
 	What          string `protobuf:"bytes,1,opt,name=what,proto3" json:"what,omitempty"`
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -325,33 +325,33 @@ func (*OverviewRequest) Descriptor() ([]byte, []int) {
 
 type OverviewResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The export is on, otherwise why not
+	// True if telemetry export is enabled; otherwise off contains the reason.
 	On      bool      `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
 	Off     string    `protobuf:"bytes,2,opt,name=off,proto3" json:"off,omitempty"`
 	Signals []*Signal `protobuf:"bytes,3,rep,name=signals,proto3" json:"signals,omitempty"`
-	// How often the measures are sent, how long one request may take and how long a failed batch is tried again
+	// Metric export interval, request timeout, and failed-batch retry window.
 	Interval *durationpb.Duration `protobuf:"bytes,4,opt,name=interval,proto3" json:"interval,omitempty"`
 	Timeout  *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	Retry    *durationpb.Duration `protobuf:"bytes,6,opt,name=retry,proto3" json:"retry,omitempty"`
-	// Totals sent as what changed since the last send
+	// True if cumulative counters are exported as deltas.
 	Delta bool `protobuf:"varint,7,opt,name=delta,proto3" json:"delta,omitempty"`
-	// Events waiting to be sent, the most that may, and those dropped since the process started
+	// Queued events, maximum queue capacity, and events dropped since process start.
 	Queued  int32 `protobuf:"varint,8,opt,name=queued,proto3" json:"queued,omitempty"`
 	Queue   int32 `protobuf:"varint,9,opt,name=queue,proto3" json:"queue,omitempty"`
 	Dropped int64 `protobuf:"varint,10,opt,name=dropped,proto3" json:"dropped,omitempty"`
-	// What keeps the export from being whole, each a sentence
+	// Export configuration or connectivity issues, one sentence each.
 	Problems []string `protobuf:"bytes,11,rep,name=problems,proto3" json:"problems,omitempty"`
-	// What every request says of the process, and the labels a user gave that are not sent, each with why
+	// Exported process resource attributes and rejected user-supplied attributes with reasons.
 	Resource []*Attribute `protobuf:"bytes,12,rep,name=resource,proto3" json:"resource,omitempty"`
 	Unsent   []string     `protobuf:"bytes,13,rep,name=unsent,proto3" json:"unsent,omitempty"`
-	// The ids of this install, this process and every profile
+	// Exported IDs for this installation, process, and each profile.
 	Ids []*Id `protobuf:"bytes,14,rep,name=ids,proto3" json:"ids,omitempty"`
-	// /metrics is served, who may read it, and the address it is read at. The token is set
+	// /metrics endpoint status, access policy, listen address, and whether an auth token is configured.
 	Scrape   bool   `protobuf:"varint,15,opt,name=scrape,proto3" json:"scrape,omitempty"`
 	Access   string `protobuf:"bytes,16,opt,name=access,proto3" json:"access,omitempty"`
 	ScrapeAt string `protobuf:"bytes,17,opt,name=scrape_at,json=scrapeAt,proto3" json:"scrape_at,omitempty"`
 	Token    bool   `protobuf:"varint,18,opt,name=token,proto3" json:"token,omitempty"`
-	// What this process is: server or window
+	// Process role: server or window.
 	Kind          string `protobuf:"bytes,19,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -520,7 +520,7 @@ func (x *OverviewResponse) GetKind() string {
 	return ""
 }
 
-// One label of a point or an event: its value here, and the value it leaves this computer as
+// Metric point or event attribute showing both its local value and its exported value.
 type Label struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -581,12 +581,12 @@ func (x *Label) GetSent() string {
 	return ""
 }
 
-// One point of a measure
+// Single data point for a metric.
 type Point struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Labels []*Label               `protobuf:"bytes,1,rep,name=labels,proto3" json:"labels,omitempty"`
 	Value  float64                `protobuf:"fixed64,2,opt,name=value,proto3" json:"value,omitempty"`
-	// Of a histogram: the count in each bucket, the last past every bound, and their sum
+	// Histogram fields: per-bucket counts (final element is overflow above all bounds), upper bounds, and sample sum.
 	Buckets       []uint64  `protobuf:"varint,3,rep,packed,name=buckets,proto3" json:"buckets,omitempty"`
 	Bounds        []float64 `protobuf:"fixed64,4,rep,packed,name=bounds,proto3" json:"bounds,omitempty"`
 	Sum           float64   `protobuf:"fixed64,5,opt,name=sum,proto3" json:"sum,omitempty"`
@@ -659,13 +659,13 @@ func (x *Point) GetSum() float64 {
 	return 0
 }
 
-// One measure as it stands
+// Current metric definition and data points.
 type Measure struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	About string                 `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
 	Unit  string                 `protobuf:"bytes,3,opt,name=unit,proto3" json:"unit,omitempty"`
-	// gauge, counter or histogram
+	// Metric type: gauge, counter, or histogram.
 	Kind          string   `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
 	Points        []*Point `protobuf:"bytes,5,rep,name=points,proto3" json:"points,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -739,7 +739,7 @@ func (x *Measure) GetPoints() []*Point {
 
 type MeasuresRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Only the measures whose names hold it, every one when empty
+	// Optional substring filter on metric names; returns all metrics when empty.
 	Word          string `protobuf:"bytes,1,opt,name=word,proto3" json:"word,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -826,7 +826,7 @@ func (x *MeasuresResponse) GetMeasures() []*Measure {
 	return nil
 }
 
-// One number an event carries
+// Numeric measurement attached to an event.
 type Value struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -879,11 +879,11 @@ func (x *Value) GetValue() float64 {
 	return 0
 }
 
-// One event as it is kept
+// Recorded telemetry event.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// info, warning or error
+	// Severity level: info, warning, or error.
 	Severity      string                 `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`
 	Cause         string                 `protobuf:"bytes,3,opt,name=cause,proto3" json:"cause,omitempty"`
 	Labels        []*Label               `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty"`
@@ -1045,7 +1045,7 @@ func (x *EventsResponse) GetEvents() []*Event {
 	return nil
 }
 
-// How a test send of one signal went
+// Result of a test export for a single signal.
 type Tried struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Signal        string                 `protobuf:"bytes,1,opt,name=signal,proto3" json:"signal,omitempty"`
@@ -1257,7 +1257,7 @@ func (*TokenRequest) Descriptor() ([]byte, []int) {
 type TokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
-	// The variable it is kept in
+	// Environment variable storing the token.
 	Variable      string `protobuf:"bytes,2,opt,name=variable,proto3" json:"variable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -7,16 +7,16 @@ import (
 	"runtime"
 )
 
-// Whether this build can load the native library
+// loadSupported reports whether this build supports loading the native library.
 const loadSupported = false
 
-var errNoLoader = errors.New("The msalruntime library can't be loaded on " + runtime.GOOS + "/" + runtime.GOARCH + ".")
+var errNoLoader = errors.New("The msalruntime library cannot be loaded on " + runtime.GOOS + "/" + runtime.GOARCH + ".")
 
 func openLibrary(string) (uintptr, error) { return 0, errNoLoader }
 
 func lookupSymbol(uintptr, string) (uintptr, error) { return 0, errNoLoader }
 
-// Load refuses this platform before any call is made, so no C function is ever reached here
+// call is a no-op stub because Load rejects unsupported platforms before any C call.
 func call(uintptr, ...uintptr) uintptr { return 0 }
 
 func newCompletionCallback(func(result, data uintptr)) uintptr { return 0 }

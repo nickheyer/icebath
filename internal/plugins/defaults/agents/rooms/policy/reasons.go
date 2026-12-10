@@ -6,22 +6,20 @@ import (
 )
 
 const (
-	// Word of a failure nothing tells the kind of
+	// unknown is the fallback failure reason when no known kind matches.
 	unknown = "unknown"
-	// Word of a reply stopped at the limit of its time, which the runtime gives it
+	// deadline is the failure reason when a turn exceeds its time limit.
 	deadline = "turn_deadline_exceeded"
 )
 
-// Words turn.failed tells the kind of a failure by: the kinds of failure of a provider, as the runner reports the one that ended a reply,
-// and the reply stopped at its limit
+// kinds lists all valid turn.failed reason codes.
 var kinds = map[string]bool{"auth": true, "rate_limit": true, "quota": true, "context_overflow": true, "invalid_request": true,
 	"model_not_found": true, "server": true, "network": true, "content_filter": true, "empty_response": true, unknown: true, deadline: true}
 
-// How the text of a provider's failure gives its status
+// coded matches common HTTP and status error prefixes in provider errors.
 const coded = `(?:error code:?\s*|status(?:\s*code)?:?\s*|http\s*)`
 
-// What the text of a failure says of its kind, the first rule that matches naming it: the words providers answer with, and the words
-// icebath tells each kind of failure of a provider in
+// rules maps error text patterns to normalized failure reasons in priority order.
 var rules = []struct {
 	pattern *regexp.Regexp
 	kind    string
@@ -42,8 +40,7 @@ var rules = []struct {
 	{regexp.MustCompile(`(?i)invalid_request|` + coded + `4\d{2}\b`), "invalid_request"},
 }
 
-// What a failure is called in turn.failed: the word given when it is one of the provider's kinds, otherwise worked out from the text,
-// unknown when nothing in it tells
+// Reason returns cause if it is a known failure reason, or infers one from error text.
 func Reason(cause, text string) string {
 	if word := strings.TrimSpace(cause); kinds[word] && word != unknown {
 		return word

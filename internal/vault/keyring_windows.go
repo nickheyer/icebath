@@ -36,8 +36,7 @@ type winCredential struct {
 	UserName           *uint16
 }
 
-// Generic credentials of the Windows Credential Manager, the service as the target and the account as the user, a second account of one
-// service kept under account@service
+// winKeyring stores generic credentials in Windows Credential Manager using service as target and account as user (with account@service for additional accounts).
 type winKeyring struct{}
 
 func nativeKeyring() (keyring, error) { return winKeyring{}, nil }
@@ -62,7 +61,7 @@ func utf16String(p *uint16) string {
 	return string(utf16.Decode(units))
 }
 
-// Credential under a target, nil when Windows has none
+// winRead reads a generic credential by target name, returning nil if not found.
 func winRead(target string) (*winCred, error) {
 	var out *winCredential
 	r, _, e := procCredReadW.Call(uintptr(unsafe.Pointer(utf16Ptr(target))), credTypeGeneric, 0, uintptr(unsafe.Pointer(&out)))
@@ -77,7 +76,7 @@ func winRead(target string) (*winCred, error) {
 	return &winCred{user: utf16String(out.UserName), blob: append([]byte{}, blob...)}, nil
 }
 
-// Value of the credential, UTF-16 as it is written, UTF-8 for one written otherwise
+// value decodes the credential blob as UTF-16LE if valid, falling back to UTF-8.
 func (c *winCred) value() string {
 	if len(c.blob)%2 == 0 {
 		units := make([]uint16, len(c.blob)/2)
@@ -171,7 +170,7 @@ func (winKeyring) remove(service, account string) error {
 		}
 	}
 	if !deleted {
-		return &keyringError{"PasswordDeleteError", "The keychain has no entry for " + service + "."}
+		return &keyringError{"PasswordDeleteError", "Keychain entry not found for " + service + "."}
 	}
 	return nil
 }

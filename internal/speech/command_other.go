@@ -4,5 +4,5 @@ package speech
 
 import "syscall"
 
-// Only Windows takes a raw command line
+// commandLine returns nil on non-Windows platforms.
 func commandLine(string) *syscall.SysProcAttr { return nil }

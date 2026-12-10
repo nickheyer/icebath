@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// Words the Porter2 stemmer answers whole, before any step
+// Special-case words handled directly before applying Porter2 rules.
 var stemExceptions = map[string]string{
 	"skis": "ski", "skies": "sky", "dying": "die", "lying": "lie", "tying": "tie",
 	"idly": "idl", "gently": "gentl", "ugly": "ugli", "early": "earli", "only": "onli",
@@ -13,7 +13,7 @@ var stemExceptions = map[string]string{
 	"cosmos": "cosmos", "bias": "bias", "andes": "andes",
 }
 
-// Words left as they are once step 1a ran
+// Words returned unchanged after Step 1a.
 var stemExceptionsAfter1a = map[string]bool{
 	"inning": true, "outing": true, "canning": true, "herring": true, "earring": true,
 	"proceed": true, "exceed": true, "succeed": true,
@@ -21,10 +21,10 @@ var stemExceptionsAfter1a = map[string]bool{
 
 var stemDoubles = []string{"bb", "dd", "ff", "gg", "mm", "nn", "pp", "rr", "tt"}
 
-// Letters an ending li may follow for it to go
+// Valid preceding characters for stripping a trailing "li" in Step 2.
 const stemLiEndings = "cdeghkmnrt"
 
-// Most stems kept before the memo starts again
+// Maximum cached stems before resetting the memo map.
 const stemMemo = 16384
 
 var (
@@ -32,7 +32,7 @@ var (
 	stems   = map[string]string{}
 )
 
-// Porter2 stem of one lower case token, so "issues" finds create_issue: kept once worked out, the same for the index and the query
+// Stem returns the cached Porter2 stem of a lowercase token.
 func Stem(token string) string {
 	stemsMu.Lock()
 	if stem, ok := stems[token]; ok {
@@ -58,7 +58,7 @@ func stemVowel(b byte) bool {
 	return false
 }
 
-// Start of the region after the first non vowel that follows a vowel, looking from the position given
+// stemRegion returns the start index of the region after the first vowel followed by a non-vowel, starting at from.
 func stemRegion(w string, from int) int {
 	for i := from; i+1 < len(w); i++ {
 		if stemVowel(w[i]) && !stemVowel(w[i+1]) {
@@ -68,7 +68,7 @@ func stemRegion(w string, from int) int {
 	return len(w)
 }
 
-// Whether the word ends in a short syllable
+// stemShortSyllable reports whether w ends in a short syllable.
 func stemShortSyllable(w string) bool {
 	n := len(w)
 	if n == 2 {
@@ -93,7 +93,7 @@ func stemHasVowel(s string) bool {
 	return false
 }
 
-// Longest of the suffixes the word ends with, empty when it ends with none
+// stemLongest returns the longest suffix matching the end of w, or "" if none match.
 func stemLongest(w string, suffixes []string) string {
 	best := ""
 	for _, s := range suffixes {
@@ -104,7 +104,7 @@ func stemLongest(w string, suffixes []string) string {
 	return best
 }
 
-// Porter2 English stem of a lower case word, step by step as the algorithm's description has it
+// porter2 computes the Porter2 English stem of a lowercase word.
 func porter2(word string) string {
 	if len(word) <= 2 {
 		return word

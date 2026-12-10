@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Applies a filter by name with the arguments the template gives it
+// filter evaluates filter n on v with the given positional and keyword arguments.
 func (r *renderer) filter(n string, v any, argExprs []expr, kwExprs []keyword) (any, error) {
 	c, err := r.arguments(argExprs, kwExprs)
 	if err != nil {
@@ -35,7 +35,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		case float64:
 			return math.Abs(x), nil
 		}
-		return nil, fmt.Errorf("chat: abs is not defined for a %s", kind(v))
+		return nil, fmt.Errorf("chat: abs is not defined for %s", kind(v))
 	case "attr":
 		return getattr(v, text(c.arg(0, "name", "")))
 	case "capitalize":
@@ -55,7 +55,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		case Undefined, nil:
 			return int64(0), nil
 		}
-		return nil, fmt.Errorf("chat: a %s has no length", kind(v))
+		return nil, fmt.Errorf("chat: length is not defined for %s", kind(v))
 	case "default", "d":
 		_, undefined := v.(Undefined)
 		if undefined || truthy(c.arg(1, "boolean", false)) && !truthy(v) {
@@ -65,7 +65,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "dictsort":
 		d, ok := v.(*Dict)
 		if !ok {
-			return nil, fmt.Errorf("chat: dictsort is not defined for a %s", kind(v))
+			return nil, fmt.Errorf("chat: dictsort is not defined for %s", kind(v))
 		}
 		pairs := items(d)
 		byValue := text(c.arg(1, "by", "key")) == "value"
@@ -155,7 +155,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		case Undefined, nil:
 			return &List{}, nil
 		}
-		return nil, fmt.Errorf("chat: items is not defined for a %s", kind(v))
+		return nil, fmt.Errorf("chat: items is not defined for %s", kind(v))
 	case "join":
 		var parts []string
 		attribute := c.arg(1, "attribute", nil)
@@ -192,7 +192,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 			return out, nil
 		}
 		if len(c.args) == 0 {
-			return nil, errors.New("chat: map needs a filter or an attribute")
+			return nil, errors.New("chat: map requires a filter or attribute")
 		}
 		inner := &call{args: c.args[1:], kwargs: c.kwargs, r: r}
 		for _, item := range iterate(v) {
@@ -289,8 +289,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		}
 		return total, nil
 	case "title":
-		// Jinja's do_title: the text cut at runs of -, whitespace, (, {, [ and <, each word's first character uppercased and the rest of
-		// it lowercased as a string of its own
+		// Match Jinja's do_title: split on '-', whitespace, '(', '{', '[', and '<'.
 		var b strings.Builder
 		word := []rune{}
 		flush := func() {
@@ -370,7 +369,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "batch":
 		size := int(intOf(c.arg(0, "linecount", int64(1))))
 		if size < 1 {
-			return nil, errors.New("chat: batch needs a size of one or more")
+			return nil, errors.New("chat: batch size must be at least 1")
 		}
 		out := &List{}
 		var cur *List
@@ -416,7 +415,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "striptags":
 		return strings.Join(strings.Fields(tags.ReplaceAllString(text(v), "")), " "), nil
 	}
-	return nil, fmt.Errorf("chat: there is no filter called %s", n)
+	return nil, fmt.Errorf("chat: unknown filter %q", n)
 }
 
 var tags = regexp.MustCompile(`(<!--.*?-->|<[^>]*>)`)
@@ -428,7 +427,7 @@ func lowerIfString(v any) any {
 	return v
 }
 
-// An attribute by a dotted path, as map, sort and the attr filters take one
+// getattrPath resolves a dotted attribute or index path on v.
 func getattrPath(v any, path any) (any, error) {
 	if isInt(path) {
 		return getitem(v, path)
@@ -447,7 +446,7 @@ func getattrPath(v any, path any) (any, error) {
 	return v, nil
 }
 
-// select, reject, selectattr and rejectattr: the items a test passes or fails, of the item or of an attribute of it
+// selectFilter implements select, reject, selectattr, and rejectattr filters.
 func (r *renderer) selectFilter(n string, v any, c *call) (any, error) {
 	out := &List{}
 	byAttr := strings.HasSuffix(n, "attr")
@@ -456,7 +455,7 @@ func (r *renderer) selectFilter(n string, v any, c *call) (any, error) {
 	var attribute any
 	if byAttr {
 		if len(args) == 0 {
-			return nil, fmt.Errorf("chat: %s needs an attribute", n)
+			return nil, fmt.Errorf("chat: %s requires an attribute", n)
 		}
 		attribute, args = args[0], args[1:]
 	}
@@ -485,7 +484,7 @@ func (r *renderer) selectFilter(n string, v any, c *call) (any, error) {
 	return out, nil
 }
 
-// Applies a test by name
+// test evaluates a Jinja `is` test predicate on v.
 func (r *renderer) test(n string, v any, args []any) (bool, error) {
 	arg := func() any {
 		if len(args) > 0 {
@@ -574,7 +573,7 @@ func (r *renderer) test(n string, v any, args []any) (bool, error) {
 		return intOf(v)%2 == 0, nil
 	case "odd":
 		return intOf(v)%2 != 0, nil
-	// Jinja's tests read any value as str() gives it
+	// Jinja string tests coerce values via str().
 	case "lower":
 		return pyIsLower(text(v)), nil
 	case "upper":
@@ -582,11 +581,10 @@ func (r *renderer) test(n string, v any, args []any) (bool, error) {
 	case "escaped":
 		return false, nil
 	}
-	return false, fmt.Errorf("chat: there is no test called %s", n)
+	return false, fmt.Errorf("chat: unknown test %q", n)
 }
 
-// The globals every template sees: range, namespace, dict, joiner and cycler as Jinja has them, raise_exception and strftime_now as
-// transformers adds them for chat templates
+// builtins returns the global functions exposed to every chat template.
 func (r *renderer) builtins() map[string]any {
 	return map[string]any{
 		"range": Callable(func(c *call) (any, error) {
@@ -602,7 +600,7 @@ func (r *renderer) builtins() map[string]any {
 				return nil, errors.New("chat: range accepts 1 to 3 numbers")
 			}
 			if step == 0 {
-				return nil, errors.New("chat: the range step can't be zero")
+				return nil, errors.New("chat: range step cannot be zero")
 			}
 			out := &List{}
 			for i := start; step > 0 && i < stop || step < 0 && i > stop; i += step {
@@ -684,7 +682,7 @@ func (r *renderer) builtins() map[string]any {
 	}
 }
 
-// An error a template raised itself through raise_exception, such as a role it does not take
+// TemplateError is returned when a template invokes raise_exception.
 type TemplateError struct{ Message string }
 
-func (e *TemplateError) Error() string { return "chat: the template refused: " + e.Message }
+func (e *TemplateError) Error() string { return "chat: template error: " + e.Message }

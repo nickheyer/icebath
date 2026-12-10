@@ -14,25 +14,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a delivery stands
+// Delivery lifecycle statuses.
 const (
-	// Admitted, waiting for its place in the Bot Session it goes into
+	// Queued and waiting for a slot in the target Bot Session.
 	Queued = "queued"
-	// The reply to it began
+	// Active reply in progress.
 	Running = "running"
-	// Answered: the reply, empty when the bot stayed silent
+	// Completed. Reply may be empty if the bot chose not to respond.
 	Settled = "settled"
-	// The reply to it failed
+	// Reply failed.
 	Failed = "failed"
-	// Stopped by a person or by whoever sent it
+	// Stopped by a user or sender.
 	Cancelled = "cancelled"
-	// Not delivered, and safe to send again
+	// Not delivered (safe to retry).
 	Refused = "refused"
-	// It reached the bot, and what came of it is not known: not to be sent again
+	// Reached the bot, but the final outcome is unknown (do not auto-retry).
 	Ambiguous = "ambiguous"
 )
 
-// Whether a delivery of the status is over
+// Ended reports whether status is terminal.
 func Ended(status string) bool {
 	switch status {
 	case Settled, Failed, Cancelled, Refused, Ambiguous:
@@ -41,98 +41,98 @@ func Ended(status string) bool {
 	return false
 }
 
-// Who sent a delivery
+// Delivery author kind values.
 const (
-	// A bot of this icebath, with the message tool of its Bot Session
+	// Local bot via its Bot Session message tool.
 	FromBot = "bot"
-	// A person, from the Bots screen, /bots or the HTTP API
+	// User via the Bots screen, /bots command, or HTTP API.
 	FromPerson = "person"
-	// A run whose result goes to a Bot Session, such as a scheduled job's
+	// Background run delivering results to a Bot Session, such as a scheduled job.
 	FromJob = "job"
-	// A bot of another icebath
+	// Bot on a remote peer icebath.
 	FromPeer = "peer"
 )
 
-// What a delivery is
+// Delivery category values.
 const (
-	// What a bot, a person or a bot of another icebath wrote to the bot
+	// Direct message from a user or bot.
 	Message = "message"
-	// What a run delivered to the bot, such as the output of a scheduled job
+	// Output from a background run, such as a scheduled job.
 	Result = "result"
-	// Why a run that delivers to the bot did not finish
+	// Error from a failed background run.
 	Failure = "failure"
-	// What came of a message a bot sent, which that bot answers in a reply of its own
+	// Reply or error delivered back to the sending bot for a follow-up turn.
 	Answer = "answer"
-	// What came of a message a bot sent, added to the session it was sent from with no reply to it
+	// Delivery note appended to the sender's session without triggering a reply.
 	Note = "note"
 )
 
-// Words of why a delivery was refused, failed or was cut, beside the kinds of failure of a provider that a failed reply names
+// Delivery refusal, failure, and interruption reason codes.
 const (
-	// Another reply held the Bot Session past the queue wait
+	// Target Bot Session remained busy past the queue timeout.
 	Busy = "target_busy"
-	// It waited past its lifetime before any reply to it began
+	// Message expired before processing began.
 	Expired = "queued_expired"
-	// The loop guard of the Bot Session refused the messages of bots for a while
+	// Target Bot Session loop guard rejected incoming bot messages.
 	Looping = "loop_guard"
-	// The id was settled as never sent before a message came under it
+	// Message ID was marked not_sent before delivery arrived.
 	NotSent = "not_sent"
-	// The bot it went to is no bot here, or no longer
+	// Target profile is not a bot.
 	NoBot = "no_bot"
-	// The reply began and its icebath went away before it ended
+	// Owning icebath process exited before the reply finished.
 	CutOff = "cut_off"
-	// The reply went past the limit of its time
+	// Reply exceeded its turn deadline.
 	Deadline = "turn_deadline_exceeded"
-	// A person or the sender stopped it
+	// Cancelled by a user or sender.
 	Stopped = "stopped"
-	// The other icebath could not be reached
+	// Remote peer could not be reached.
 	Unreached = "peer_unreachable"
-	// The other icebath refused it
+	// Remote peer rejected the delivery.
 	Rejected = "peer_refused"
-	// Nothing tells why
+	// Unspecified failure reason.
 	Unknown = "unknown"
 )
 
-// Most characters of a message a bot writes, of its own or from another icebath, and most bytes of anything else a delivery carries
+// Size limits for bot messages (runes) and general delivery text (bytes).
 const (
 	MaxMessage = 16_000
 	MaxText    = 1 << 20
 )
 
-// Shape of the id of a delivery: 32 to 64 lower case hex digits
+// Valid delivery ID format: 32 to 64 lowercase hex digits.
 var shape = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
 
-// Whether the text has the shape of the id of a delivery
+// Shaped reports whether id matches the delivery ID format.
 func Shaped(id string) bool {
 	return shape.MatchString(id)
 }
 
-// A new id of a delivery
+// NewID generates a random 32-character hex delivery ID.
 func NewID() string {
 	return strs.Random(32)
 }
 
-// The id of a delivery made of what names it, the same for the same parts, such as the result of one run to one Bot Session
+// Derived deterministically hashes parts into a delivery ID.
 func Derived(parts ...string) string {
 	encoded, _ := json.Marshal(parts)
 	return mint(encoded)
 }
 
-// Id of the answer of the delivery of the id, one answer a delivery
+// AnswerID returns the deterministic delivery ID for a delivery's answer.
 func AnswerID(id string) string {
 	return Derived("answer", id)
 }
 
-// 64 hex digits of the sha256 of the bytes
+// mint returns the lowercase hex SHA-256 digest of data.
 func mint(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
-// Handle the bot of the default profile answers to, which no profile can be named
+// DefaultHandle is the bot handle used for the default profile.
 const DefaultHandle = "icebath"
 
-// Handle of the bot of a profile of this icebath: icebath for the default profile, the name of any other
+// HandleOf returns the bot handle for a local profile name.
 func HandleOf(name string) string {
 	if name == profile.Default {
 		return DefaultHandle
@@ -140,7 +140,7 @@ func HandleOf(name string) string {
 	return name
 }
 
-// Profile of this icebath the handle of a bot names
+// ProfileOf maps a bot handle back to its local profile name.
 func ProfileOf(handle string) string {
 	if handle == DefaultHandle {
 		return profile.Default
@@ -148,43 +148,40 @@ func ProfileOf(handle string) string {
 	return handle
 }
 
-// Who sent a delivery
+// Author identifies the sender of a delivery.
 type Author struct {
-	// One of the From kinds
+	// Sender kind (one of the From* constants).
 	Kind string
-	// Profile of this icebath that sent it: the bot's, the one the user was on, the job's. Empty for a bot of another icebath
+	// Local sender profile name, or empty when sent by a peer bot.
 	Profile string
-	// Handle and name of the bot that sent it, or what a person or a job is called
+	// Sender bot handle and display name, or user/job label.
 	Handle, Name string
-	// Peer a delivery of another icebath came from, as the profile it came to names that peer. The name that icebath gave itself when
-	// the profile knows no peer of it
+	// Peer name on the receiving profile for remote senders, or the remote icebath ID if unknown.
 	Origin string
-	// Session of this icebath the answer goes back into, empty when nothing goes back
+	// Local session ID where answers should be delivered, if any.
 	Session string
-	// Message of an exchange between bots it is, as the chain of the bot that sent it counted it: 0 for the first, or for one no exchange
-	// carried. Written by icebath alone, never by the model
+	// Exchange hop count assigned by the sending bot's chain, written only by icebath.
 	Hops int
 }
 
-// What a delivery carries as it is admitted
+// Mail contains the immutable fields of an incoming delivery.
 type Mail struct {
 	ID string
-	// Profile of this icebath it goes to, empty for a bot of a peer
+	// Target local profile name, or empty when targeting a peer bot.
 	Target string
-	// Peer of the author's profile the bot lives on, and the handle of the bot there. Both empty for a bot of this icebath
+	// Target peer name and remote bot handle, or empty when targeting a local bot.
 	Peer, Bot string
-	// Session it goes into: empty for the Bot Session of the target, found as it is claimed
+	// Target session ID, resolved to the Bot Session when claimed if empty.
 	Session  string
 	Author   Author
 	Category string
-	// What the sender wrote, and what the bot is sent: the message under the words of who sent it
+	// Sender-written body and wrapped prompt text.
 	Message, Text string
-	// Longest it waits for its reply to begin before it is refused as not delivered, zero for no limit
+	// Maximum queue wait before refusal, or zero when unlimited.
 	Wait time.Duration
 }
 
-// Line of the deliveries that go one after another: those into one Bot Session of this icebath. Empty for those to a bot of a peer, which
-// that icebath puts in line itself
+// lane returns the serialization key for local Bot Session deliveries, or empty for peer deliveries.
 func (m Mail) lane() string {
 	if m.Peer != "" {
 		return ""
@@ -192,7 +189,7 @@ func (m Mail) lane() string {
 	return m.Target
 }
 
-// Digest of what a delivery carries, which the same id must carry again to be the same delivery
+// digest hashes the canonical delivery payload for idempotency checks.
 func (m Mail) digest() string {
 	encoded, _ := json.Marshal([]string{m.Target, m.Peer, m.Bot, m.Session, m.Author.Kind, m.Author.Profile, m.Author.Handle,
 		m.Author.Origin, m.Author.Session, strconv.Itoa(m.Author.Hops), m.Category, m.Message})
@@ -200,42 +197,40 @@ func (m Mail) digest() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// A delivery as the store keeps it
+// Delivery represents a persisted delivery and its processing state.
 type Delivery struct {
 	Mail
 	Status string
-	// Word of why it was refused, failed, was stopped or is not known, one of those above or a kind of failure of a provider
+	// Failure or refusal reason code.
 	Reason string
-	// What went wrong, a sentence a user reads
+	// User-facing error message.
 	Error string
-	// What the bot answered, and whether it stayed silent
+	// Bot reply text and whether the bot remained silent.
 	Reply  string
 	Silent bool
-	// Runs started for it, and how often its icebath went away under it
+	// Attempt count and unexpected process interruption count.
 	Tries, Cuts int
-	// Run of the runner host, or of the other icebath, that answers it now or last
+	// Active or last runner run ID.
 	Run string
-	// Icebath that follows it, and until when its claim holds unless renewed
+	// Claiming process ID and lease expiration time.
 	Process string
 	Expires time.Time
-	// Why a stop was asked of it, empty while none was
+	// Requested stop reason, if any.
 	Stop string
-	// When it is refused as not delivered unless its reply began, zero for no limit
+	// Queue deadline after which the delivery is refused if not started.
 	Until time.Time
-	// Id of the answer made of it, empty while none was
+	// Delivery ID of the generated answer, if any.
 	Answered string
-	// When it was admitted, last changed, its reply began and it ended
+	// Lifecycle timestamps.
 	Created, Updated, Started, Ended time.Time
 }
 
-// Whether a claim of an icebath holds it now
+// Held reports whether an active process lease covers this delivery at now.
 func (d Delivery) Held(now time.Time) bool {
 	return d.Process != "" && d.Expires.After(now)
 }
 
-// Deliveries that wait, never given to their bot and held by no claim, oldest first and whatever their place in their line: those an
-// icebath looks over for any that waited past their lifetime, which Due gives only once they come first in their line or their queue wait
-// passed
+// Waiting returns all unlaunched, unleased queued deliveries ordered oldest first, including items behind the head of a lane.
 func (s *Store) Waiting(ctx context.Context) ([]Delivery, error) {
 	var out []Delivery
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -247,70 +242,70 @@ func (s *Store) Waiting(ctx context.Context) ([]Delivery, error) {
 	return out, err
 }
 
-// How a delivery ended, as the icebath that followed it settles it
+// End captures the terminal state and optional answer delivery for Finish.
 type End struct {
 	Status, Reason, Error, Reply string
 	Silent                       bool
-	// The answer that goes back to the bot that sent it, admitted with the end. nil for none
+	// Optional answer delivery inserted atomically with the finish update.
 	Answer *Mail
 }
 
-// How the loop guard of the Bot Session a delivery goes into is set, as the settings of its profile say
+// Guard configures per-profile loop protection rate limits.
 type Guard struct {
 	On bool
-	// Most messages of bots within the window, and how long their messages are refused once there were more
+	// Maximum bot messages allowed within Window before triggering Pause.
 	Most          int
 	Window, Pause time.Duration
 }
 
-// Which deliveries a list holds
+// Filter selects deliveries returned by Store.List.
 type Filter struct {
-	// Of the profile: sent to it or by it. Every profile when empty
+	// Restrict to deliveries sent to or from this profile.
 	Profile string
-	// To or from the bot of the handle on the peer, with the peer. To or from the profile alone when empty
+	// Restrict to deliveries exchanged with this peer and remote bot.
 	Peer, Bot string
-	// In one of the statuses, any when none
+	// Restrict to deliveries in these statuses.
 	Statuses []string
-	// Most deliveries listed, 100 when zero, 500 at most
+	// Maximum results (defaults to 100, capped at 500).
 	Limit int
-	// Only those made before the time, for the page after one read. None when zero
+	// Pagination cursor: return deliveries created before this time.
 	Before time.Time
 }
 
-// How the deliveries into the Bot Session of a profile stand
+// Standing summarizes queue depth, cooldown, and recent activity for a profile.
 type Standing struct {
-	// Deliveries waiting and being answered
+	// Counts of queued and running deliveries.
 	Queued, Running int
-	// Until when the loop guard refuses the messages of bots, zero when it does not
+	// Loop guard cooldown expiration time, or zero if not paused.
 	Paused time.Time
-	// The newest delivery of the profile, sent to it or by it, nil for none
+	// Most recent delivery to or from the profile, if any.
 	Last *Delivery
 }
 
-// A message one icebath hands another for one of its bots, as the routes of the bots take it
+// Letter is the wire payload sent between peer icebath instances.
 type Letter struct {
-	// Id of the delivery on both icebaths
+	// Shared delivery ID.
 	ID string `json:"id"`
-	// What the bot that sent it wrote
+	// Message body written by the sender.
 	Text string `json:"text"`
 	From Sender `json:"from"`
-	// Seconds the answer waits for the message to end, none for zero, a minute at most
+	// Maximum wait duration in seconds (capped at 60).
 	Wait int `json:"wait,omitempty"`
 }
 
-// The bot of the other icebath that sent a message, as it tells itself
+// Sender identifies the remote author in a Letter.
 type Sender struct {
 	Handle string `json:"handle"`
 	Name   string `json:"name,omitempty"`
-	// Id of its icebath among the bots of others, which the receiving profile names as one of its peers
+	// Remote icebath instance ID used to resolve the peer name.
 	Icebath string `json:"icebath,omitempty"`
-	// A person of that icebath wrote it, on the profile of the handle, rather than its bot
+	// True if sent by a user on the remote profile rather than a bot.
 	Person bool `json:"person,omitempty"`
-	// Message of an exchange between bots it is, as the chain of the bot that sent it counted it: none for the first
+	// Exchange hop count from the sender's chain.
 	Hops int `json:"hops,omitempty"`
 }
 
-// How a delivery stands as the routes of the bots tell it to a program or to another icebath
+// Receipt is the external API representation of a Delivery.
 type Receipt struct {
 	ID       string `json:"id"`
 	Status   string `json:"status"`
@@ -321,24 +316,24 @@ type Receipt struct {
 	To       string `json:"to"`
 	From     string `json:"from"`
 	Category string `json:"category"`
-	// Session it went into and the run that answers it, empty before it was given to its bot
+	// Target session ID and active run ID, once assigned.
 	Session string `json:"session,omitempty"`
 	Run     string `json:"run,omitempty"`
 	Tries   int    `json:"tries,omitempty"`
-	// Seconds since 1970, zero when it did not happen yet
+	// Unix timestamps in seconds (0 if unset).
 	Created float64 `json:"created_at"`
 	Started float64 `json:"started_at,omitempty"`
 	Ended   float64 `json:"ended_at,omitempty"`
 }
 
-// The delivery as its receipt tells it
+// Receipt converts a Delivery to its API Receipt.
 func (d Delivery) Receipt() Receipt {
 	return Receipt{ID: d.ID, Status: d.Status, Reason: d.Reason, Error: d.Error, Reply: d.Reply, Silent: d.Silent, To: d.To(), From: d.From(),
 		Category: d.Category, Session: d.Session, Run: d.Run, Tries: d.Tries, Created: seconds(d.Created), Started: seconds(d.Started),
 		Ended: seconds(d.Ended)}
 }
 
-// Handle of the bot the delivery goes to: the handle of its profile, or the peer and the handle there
+// To formats the recipient address.
 func (d Delivery) To() string {
 	if d.Peer != "" {
 		return d.Peer + "/" + d.Bot
@@ -346,7 +341,7 @@ func (d Delivery) To() string {
 	return HandleOf(d.Target)
 }
 
-// Who sent the delivery as a user reads it: the handle of a bot, with the peer it came from before it, or what a person or a job is called
+// From formats the sender address.
 func (d Delivery) From() string {
 	switch {
 	case d.Author.Origin != "":
@@ -357,7 +352,7 @@ func (d Delivery) From() string {
 	return d.Author.Name
 }
 
-// Seconds since 1970 of a time, zero for the zero time
+// seconds converts a time.Time to Unix seconds, returning 0 when unset.
 func seconds(at time.Time) float64 {
 	if at.IsZero() {
 		return 0

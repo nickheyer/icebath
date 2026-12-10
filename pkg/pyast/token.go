@@ -6,34 +6,34 @@ import (
 	"unicode/utf8"
 )
 
-// Kind of a token as CPython's tokenize module reports it: every operator and bracket is an Op
+// TokenKind identifies a Python token type matching CPython's tokenize module, using Op for all operators and brackets.
 type TokenKind uint8
 
 const (
-	EndMarker     TokenKind = iota // the end of the source, the last token of every list
-	Name                           // a name: an identifier, a keyword or a soft keyword
-	Number                         // a number, its j included for an imaginary one
-	String                         // a string or bytes literal that is no f- or t-string, its prefix and quotes included
-	Op                             // an operator, a bracket or other punctuation
-	Comment                        // a comment, from its # to the end of its line
-	Newline                        // the line break that ends a logical line
-	NL                             // a line break inside brackets or ending a line that holds no more than a comment
-	Indent                         // the indentation that opens a block
-	Dedent                         // the end of a block
-	FStringStart                   // the prefix and opening quotes of an f-string
-	FStringMiddle                  // literal text of an f-string, of its format specs included
-	FStringEnd                     // the closing quotes of an f-string
-	TStringStart                   // the prefix and opening quotes of a t-string
-	TStringMiddle                  // literal text of a t-string, of its format specs included
-	TStringEnd                     // the closing quotes of a t-string
+	EndMarker     TokenKind = iota // end of input (always the final token)
+	Name                           // identifier, keyword, or soft keyword
+	Number                         // numeric literal (including trailing j/J for imaginary literals)
+	String                         // non-f/t string or bytes literal, including prefix and quotes
+	Op                             // operator, bracket, or punctuation
+	Comment                        // comment text from # to end of line
+	Newline                        // line break ending a logical line
+	NL                             // line break inside brackets or after a blank/comment line
+	Indent                         // indentation opening a block
+	Dedent                         // dedent closing a block
+	FStringStart                   // prefix and opening quotes of an f-string
+	FStringMiddle                  // literal text inside an f-string or its format specifiers
+	FStringEnd                     // closing quotes of an f-string
+	TStringStart                   // prefix and opening quotes of a t-string
+	TStringMiddle                  // literal text inside a t-string or its format specifiers
+	TStringEnd                     // closing quotes of a t-string
 )
 
-// Names of the token kinds as tokenize.tok_name holds them
+// tokenNames maps each TokenKind to its CPython tokenize.tok_name string.
 var tokenNames = [...]string{EndMarker: "ENDMARKER", Name: "NAME", Number: "NUMBER", String: "STRING", Op: "OP", Comment: "COMMENT",
 	Newline: "NEWLINE", NL: "NL", Indent: "INDENT", Dedent: "DEDENT", FStringStart: "FSTRING_START", FStringMiddle: "FSTRING_MIDDLE",
 	FStringEnd: "FSTRING_END", TStringStart: "TSTRING_START", TStringMiddle: "TSTRING_MIDDLE", TStringEnd: "TSTRING_END"}
 
-// The kind's name in CPython's tokenize module, such as NAME or FSTRING_MIDDLE
+// String returns the CPython tokenize name for k (such as "NAME" or "FSTRING_MIDDLE").
 func (k TokenKind) String() string {
 	if int(k) < len(tokenNames) {
 		return tokenNames[k]
@@ -41,10 +41,8 @@ func (k TokenKind) String() string {
 	return fmt.Sprintf("TokenKind(%d)", uint8(k))
 }
 
-// One token: its kind and text, byte offsets [Start, End) in the source, and CPython's (row from 1, column in code points) of both ends.
-// Text is the source at [Start, End). A NEWLINE or NL ends on its own row, one column past its start for each character of its line
-// break (one for the empty one where the source ends without a line break); a DEDENT and ENDMARKER are empty, and those that close the
-// source sit at column 0 of the row after its last line, as CPython reports them
+// Token represents a lexed Python token with byte offsets [Start, End) and 1-based rows with code-point columns.
+// Synthetic trailing DEDENT and ENDMARKER tokens are empty at column 0 of the row after the final line; a synthetic trailing NEWLINE/NL spans one column.
 type Token struct {
 	Kind                     TokenKind
 	Text                     string
@@ -52,58 +50,45 @@ type Token struct {
 	Row, Col, EndRow, EndCol int
 }
 
-// Source that CPython refuses: its message as CPython words it, the byte offset in the source of the character it is about, and the
-// exception ast.parse raises for it as CPython reports it
+// SyntaxError describes a tokenization or parse failure matching CPython's ast.parse exception details.
 type SyntaxError struct {
 	Msg    string
 	Offset int
-	// The exception's class: SyntaxError, or its subclass IndentationError or TabError
+	// Exception class: "SyntaxError", "IndentationError", or "TabError".
 	Class string
-	// The exception's lineno, offset, end_lineno and end_offset: lines from 1 and offsets counting the characters of a line from 1, as
-	// CPython computes them, 0 and -1 kept where it gives those, and all four 0 where it gives none (a source holding a NUL)
+	// CPython 1-based line and character offsets (using 0 or -1 where CPython omits an endpoint, or all 0 for NUL-byte errors).
 	Line, Col, EndLine, EndCol int
 }
 
-// The message with the offset it is about
+// Error formats the message and byte offset.
 func (e *SyntaxError) Error() string {
 	return fmt.Sprintf("%s (at byte %d)", e.Msg, e.Offset)
 }
 
-// Limits of CPython's tokenizer
+// CPython tokenizer limits.
 const (
-	tabSize       = 8   // a tab moves indentation to the next multiple of this column (TABSIZE)
-	maxIndent     = 100 // indentation levels open at once, the outermost included (MAXINDENT)
-	maxLevel      = 200 // brackets open at once, the braces of f- and t-string replacement fields included (MAXLEVEL)
-	maxStrings    = 150 // f- and t-strings open inside one another, plus one (MAXFSTRINGLEVEL)
-	maxFieldDepth = 3   // replacement fields nested inside the format specs of one string, the outermost included (MAX_EXPR_NESTING)
+	tabSize       = 8   // tab stop width (TABSIZE)
+	maxIndent     = 100 // maximum active indentation levels (MAXINDENT)
+	maxLevel      = 200 // maximum open brackets, including replacement-field braces (MAXLEVEL)
+	maxStrings    = 150 // maximum nested f-strings/t-strings + 1 (MAXFSTRINGLEVEL)
+	maxFieldDepth = 3   // maximum replacement-field nesting inside format specs (MAX_EXPR_NESTING)
 )
 
-// The classes of the exceptions ast.parse raises for source it refuses
+// Python syntax exception class names.
 const (
 	classSyntax      = "SyntaxError"
 	classIndentation = "IndentationError"
 	classTab         = "TabError"
 )
 
-// Tokenize reads src as CPython 3.14 reads Python source for ast.parse and gives the tokens its tokenize module gives: comments and NL
-// tokens included, every operator and bracket an Op, an INDENT holding the indentation and a NEWLINE or NL the line break as written
-// (\n, \r\n and a lone \r all end a line), an empty NEWLINE or NL where the source ends without a line break, and ENDMARKER last. The
-// literal text of an f- or t-string between its quotes and replacement fields is one FStringMiddle or TStringMiddle token spanning
-// exactly what is written, its escapes and doubled braces included (CPython's tokenizer cuts it after the first brace of each pair),
-// and never an empty one.
-//
-// It fails with a *SyntaxError, and the tokens read before the fault, wherever ast.parse fails in its tokenizer: a NUL byte, text that
-// is no UTF-8, a string the end of its line or of the source cuts off, a bracket left open, closed when none is open or by the wrong
-// kind, more than 200 brackets open, an unindent to no outer level, tabs and spaces that disagree about indentation, more than 99
-// indentation levels, a backslash that does not end its line or that ends the source, an invalid number, a character no identifier
-// may hold, incompatible string prefixes, and the faults of f- and t-strings: a single }, a newline in the format spec of one quoted
-// with a single quote, replacement fields nested more than three deep in format specs and more than 149 strings nested
+// Tokenize lexes src according to CPython 3.14's ast.parse rules, returning comments, NL/NEWLINE tokens, and merged FStringMiddle/TStringMiddle literal spans up to ENDMARKER.
+// On invalid input (NUL bytes, non-UTF-8, indentation errors, unclosed/mismatched brackets, bad numbers/strings, or f-/t-string errors), it returns the tokens read so far and a *SyntaxError.
 func Tokenize(src string) ([]Token, error) {
 	l, err := lex(src)
 	return l.toks, err
 }
 
-// Reads src whole, as Tokenize does, and gives the reading state with the tokens and what the fault, if any, leaves for the parser
+// lex tokenizes src and returns the lexer state along with any tokenization error.
 func lex(src string) (*lexer, error) {
 	l := &lexer{src: src, n: len(src), bol: true, indents: []indent{{}}}
 	if i := strings.IndexByte(src, 0); i >= 0 {
@@ -123,50 +108,48 @@ func lex(src string) (*lexer, error) {
 	return l, err
 }
 
-// Reading state of Tokenize (CPython's tok_state)
+// lexer tracks tokenization state (CPython's tok_state).
 type lexer struct {
-	src     string    // the source, with the line break CPython adds when it ends without one
-	n       int       // length of the source as given
-	pos     int       // offset of the next byte to read
-	toks    []Token   // the tokens read
-	bol     bool      // a line starts at pos, so its indentation is read next
-	lone    bool      // the comment just read is alone on its line, which then ends in NL (comment_newline)
-	indents []indent  // the indentation levels open, the outermost first
-	pending int       // INDENT tokens still to give when above zero, DEDENT tokens when below
-	line    int       // offset where the line whose indentation was read last starts
-	opened  []bracket // the brackets open, the innermost last
-	modes   []*mode   // the f- and t-strings open, the innermost last
-	// The fault is one CPython's tokenizer reports without raising (E_DEDENT, E_TABSPACE, E_TOODEEP, E_LINECONT and E_EOF): the
-	// parser raises it when it reads that far, and CPython's check of the rest of the source never puts it before another error
+	src     string    // source text with a trailing newline appended if missing
+	n       int       // original source length in bytes
+	pos     int       // byte offset of the next byte to read
+	toks    []Token   // emitted tokens
+	bol     bool      // true at the start of a line before reading indentation
+	lone    bool      // true if the preceding comment was the only content on its line (comment_newline)
+	indents []indent  // stack of open indentation levels, outermost first
+	pending int       // pending INDENT (>0) or DEDENT (<0) token count
+	line    int       // byte offset where the current line starts
+	opened  []bracket // stack of open brackets, innermost last
+	modes   []*mode   // stack of active f-strings/t-strings, innermost last
+	// deferred tokenizer error (E_DEDENT, E_TABSPACE, E_TOODEEP, E_LINECONT, E_EOF) reported only if the parser reaches it
 	quiet bool
-	// The fault was met inside an f- or t-string, where CPython's check of the rest of the source keeps the parser's error
+	// true if the tokenizer stopped inside an f-string or t-string
 	inString bool
 }
 
-// One indentation level: its column with a tab moving to the next multiple of 8, and with a tab as one column; every line must agree
-// on both
+// indent tracks an indentation level's tab-expanded column (col) and raw character count (alt).
 type indent struct{ col, alt int }
 
-// An open bracket and its offset
+// An open bracket and its offset.
 type bracket struct {
 	char byte
 	at   int
 }
 
-// An f- or t-string being read (CPython's tokenizer_mode)
+// mode tracks an open f-string or t-string (CPython's tokenizer_mode).
 type mode struct {
 	quote   byte
 	size    int  // 1, or 3 for a triple-quoted string
-	start   int  // offset of its prefix
-	t       bool // a t-string
-	raw     bool // its prefix holds r, so backslashes escape nothing
-	literal bool // its literal text is read next, else the expression of a replacement field
-	depth   int  // brackets open inside it, the braces of its replacement fields included (curly_bracket_depth)
-	field   int  // nesting of the replacement field read: 0 in the literal text, 1 in that field's format spec, -1 outside any
-	spec    bool // a format spec is read
+	start   int  // byte offset of the string prefix
+	t       bool // true for t-strings, false for f-strings
+	raw     bool // true for raw strings
+	literal bool // true when scanning literal text rather than a replacement expression
+	depth   int  // open brackets inside the string, including replacement braces (curly_bracket_depth)
+	field   int  // current replacement-field nesting depth (-1 outside fields, 0 in outer field)
+	spec    bool // true while scanning a format specifier
 }
 
-// Letter of the string's prefix that CPython names it by in messages
+// letter returns 't' or 'f' for error messages.
 func (m *mode) letter() byte {
 	if m.t {
 		return 't'
@@ -182,7 +165,7 @@ func (l *lexer) at(i int) int {
 	return -1
 }
 
-// Length of the line break at offset i: 2 for \r\n, 1 for a lone \r or \n, 0 where none starts
+// brk returns the line-break byte length at offset i (2 for \r\n, 1 for \r or \n, 0 otherwise).
 func (l *lexer) brk(i int) int {
 	switch l.at(i) {
 	case '\n':
@@ -196,7 +179,7 @@ func (l *lexer) brk(i int) int {
 	return 0
 }
 
-// Offset of the line break that ends the line holding offset i, or the end of the source
+// lineEnd returns the byte offset of the line break ending the line containing i, or len(l.src).
 func (l *lexer) lineEnd(i int) int {
 	for i < len(l.src) && l.brk(i) == 0 {
 		i++
@@ -204,56 +187,53 @@ func (l *lexer) lineEnd(i int) int {
 	return i
 }
 
-// Row from 1 of the line holding offset i, a \r\n counted once
+// row returns the 1-based line number containing byte offset i.
 func (l *lexer) row(i int) int {
 	return lineOf(l.src, i)
 }
 
-// Offset where the line holding offset i starts: after the line break before it, the \n of a \r\n read with its \r
+// lineStart returns the starting byte offset of the line containing i.
 func (l *lexer) lineStart(i int) int {
 	return lineStartOf(l.src, i)
 }
 
-// The characters of the line holding offset i that come before it, a character cut short counted whole
+// charsBefore returns the number of characters on the line before byte offset i.
 func (l *lexer) charsBefore(i int) int {
 	return countChars(l.src[l.lineStart(i):min(i, len(l.src))])
 }
 
-// Records a token of the kind over [start, end); its text, row and columns are set when reading ends
+// emit appends a token span [start, end); text and line/column fields are populated in place.
 func (l *lexer) emit(kind TokenKind, start, end int) {
 	l.toks = append(l.toks, Token{Kind: kind, Start: start, End: end})
 }
 
-// Records an Op over [start, end) and goes on after it
+// op emits an Op token for [start, end) and advances pos to end.
 func (l *lexer) op(start, end int) error {
 	l.pos = end
 	l.emit(Op, start, end)
 	return nil
 }
 
-// Error of the class about the character at offset at, which CPython places on the given line from offset col to offset endCol
+// report constructs a *SyntaxError at the given line and column span.
 func (l *lexer) report(class string, at, line, col, endCol int, format string, args ...any) error {
 	return &SyntaxError{Msg: fmt.Sprintf(format, args...), Offset: min(at, l.n), Class: class, Line: line, Col: col, EndLine: line,
 		EndCol: endCol}
 }
 
-// SyntaxError about the character at offset at, CPython's tokenizer standing right after it (_PyTokenizer_syntaxerror): its offset
-// counts the characters of the line up to and with it
+// fail constructs a SyntaxError pointing to the character at byte offset at (_PyTokenizer_syntaxerror).
 func (l *lexer) fail(at int, format string, args ...any) error {
 	col := l.charsBefore(at) + 1
 	return l.report(classSyntax, at, l.row(at), col, col, format, args...)
 }
 
-// Error about the byte offset at that CPython's parser raises for a tokenizer fault it learns of only by its code, the tokenizer
-// standing at the end of the line holding offset i (tok->cur = tok->inp): one character past the line's text, its line break, with no
-// end (an end of -1)
+// failLineEnd constructs a deferred error placed at the end of the line containing i (endCol = -1).
 func (l *lexer) failLineEnd(class string, at, i int, format string, args ...any) error {
 	l.quiet = true
 	col := countChars(l.src[l.lineStart(i):l.lineEnd(i)]) + 1
 	return l.report(class, at, l.row(i), col, -1, format, args...)
 }
 
-// Reads every token of the source, ENDMARKER last
+// run tokenizes the entire input until EndMarker or an error.
 func (l *lexer) run() error {
 	for {
 		var m *mode
@@ -272,8 +252,7 @@ func (l *lexer) run() error {
 	}
 }
 
-// Reads the next token outside the literal text of f- and t-strings, m being the innermost string open or nil (CPython's
-// tok_get_normal_mode); reports whether it was ENDMARKER
+// regular scans the next token in normal mode (CPython's tok_get_normal_mode) and reports whether EndMarker was reached.
 func (l *lexer) regular(m *mode) (bool, error) {
 	blank := false
 	if l.bol {
@@ -314,9 +293,7 @@ func (l *lexer) regular(m *mode) (bool, error) {
 	}
 }
 
-// Reads the indentation of the line that starts at pos and opens or closes indentation levels by it (the atbol block of
-// tok_get_normal_mode); reports whether the line is blank, holding no more than whitespace and a comment. A fault of the indentation
-// is raised by CPython's parser from its code, at the start of the line with no end, the unindent at the end of the line
+// indentation processes leading whitespace at pos, updating pending INDENT/DEDENT counts and reporting whether the line is blank or comment-only.
 func (l *lexer) indentation() (bool, error) {
 	l.bol = false
 	l.line = l.pos
@@ -333,7 +310,7 @@ read:
 		case '\f':
 			col, alt = 0, 0
 		case '\\':
-			// The first backslash of the indentation fixes its column, whatever the joined line adds
+			// A line-continuation backslash fixes the indentation column to the whitespace before it.
 			if cont == 0 {
 				cont = col
 			}
@@ -391,9 +368,7 @@ read:
 	return false, nil
 }
 
-// Joins the line ending in the backslash at offset at to the next one (CPython's tok_continuation_line). A character after the
-// backslash and the end of the source after it are faults CPython's parser raises from their codes: the first where the tokenizer
-// stands after that character with no end (E_LINECONT), the second at the end of the backslash's line (E_EOF)
+// continuation consumes a backslash line continuation at offset at (CPython's tok_continuation_line), reporting E_LINECONT or E_EOF errors if invalid.
 func (l *lexer) continuation(at int) error {
 	w := l.brk(at + 1)
 	if w == 0 {
@@ -411,19 +386,18 @@ func (l *lexer) continuation(at int) error {
 	return l.failLineEnd(classSyntax, l.pos, at, "unexpected EOF while parsing")
 }
 
-// Error about the innermost bracket left open where the source ends (raise_unclosed_parentheses_error): at the bracket, with an end of
-// 0, as CPython's parser raises it from the tokenizer's E_EOF
+// unclosed reports an unclosed-bracket SyntaxError for the innermost open bracket (raise_unclosed_parentheses_error).
 func (l *lexer) unclosed() error {
 	l.quiet = true
 	return l.unclosedAt(l.opened[len(l.opened)-1])
 }
 
-// Error that the bracket b was never closed, at the bracket with an end of 0
+// unclosedAt returns a SyntaxError stating that bracket b was never closed.
 func (l *lexer) unclosedAt(b bracket) error {
 	return l.report(classSyntax, b.at, l.row(b.at), l.charsBefore(b.at)+1, 0, "'%c' was never closed", b.char)
 }
 
-// Reads the token whose first byte c is at start; blank tells that the line holds nothing before it
+// token scans a single token starting with byte c at start; blank indicates whether only whitespace preceded it on the line.
 func (l *lexer) token(m *mode, start, c int, blank bool) error {
 	switch {
 	case c == '#':
@@ -463,7 +437,7 @@ func (l *lexer) token(m *mode, start, c int, blank bool) error {
 	return l.operator(m, start, c)
 }
 
-// Reads a name, or the prefix of the string that follows it
+// word scans an identifier/keyword or a prefixed string literal.
 func (l *lexer) word(start int) error {
 	var b, u, r, f, t bool
 prefix:
@@ -509,8 +483,7 @@ prefix:
 	return nil
 }
 
-// The two letters of a string prefix that may not stand together, quoted and joined by "and" as CPython names them, empty when the
-// prefix is valid
+// prefixClash returns the conflicting prefix letters formatted for CPython's error message, or "" if valid.
 func prefixClash(u, b, r, f, t bool) string {
 	switch {
 	case u && b:
@@ -531,9 +504,7 @@ func prefixClash(u, b, r, f, t bool) string {
 	return ""
 }
 
-// Checks that the name at [start, end), which holds a character past ASCII, is an identifier as CPython 3.14's tables read one: an
-// XID_Start character or _, then XID_Continue characters, each as written (CPython's verify_identifier; NFKC comes after, when the
-// parser makes the name)
+// identifier validates a non-ASCII identifier in [start, end) against CPython 3.14's XID_Start and XID_Continue tables (CPython's verify_identifier).
 func (l *lexer) identifier(start, end int) error {
 	for i, r := range l.src[start:end] {
 		if i == 0 && xidStart(r) || i > 0 && xidContinue(r) {
@@ -547,7 +518,7 @@ func (l *lexer) identifier(start, end int) error {
 	return nil
 }
 
-// Reads a number whose first digit is at start (CPython's number branch of tok_get_normal_mode)
+// number scans a numeric literal starting at byte offset start.
 func (l *lexer) number(start int) error {
 	if l.at(start) == '0' {
 		switch l.at(start + 1) {
@@ -570,7 +541,7 @@ func (l *lexer) number(start int) error {
 	return l.exponent(start, i)
 }
 
-// Reads the digits of a hexadecimal, octal or binary number starting at start, after its 0x, 0o or 0b at i
+// radix scans a hexadecimal, octal, or binary literal starting at start, with digits beginning at i.
 func (l *lexer) radix(start, i int, kind string, valid func(int) bool) error {
 	for {
 		if l.at(i) == '_' {
@@ -598,8 +569,7 @@ func (l *lexer) radix(start, i int, kind string, valid func(int) bool) error {
 	return l.numeral(start, i)
 }
 
-// Reads a decimal number starting with 0 at start: its integer part may hold no other digit than 0 unless a point, an exponent or a j
-// follows it
+// zeros scans a decimal literal starting with 0 at start, rejecting non-zero leading digits in integer literals.
 func (l *lexer) zeros(start int) error {
 	i := start + 1
 	for {
@@ -639,8 +609,7 @@ func (l *lexer) zeros(start int) error {
 	return l.numeral(start, i)
 }
 
-// Reads decimal digits from i, a single underscore allowed between two of them (CPython's tok_decimal_tail); returns the offset after
-// them
+// digits scans decimal digits and single underscores starting at i (CPython's tok_decimal_tail).
 func (l *lexer) digits(i int) (int, error) {
 	for {
 		for isDigit(l.at(i)) {
@@ -656,7 +625,7 @@ func (l *lexer) digits(i int) (int, error) {
 	}
 }
 
-// Reads the digits that follow the point of a number starting at start, i being the offset after the point, then its exponent and j
+// fraction scans fractional digits starting at i (after '.') followed by any exponent or imaginary suffix.
 func (l *lexer) fraction(start, i int) error {
 	if isDigit(l.at(i)) {
 		var err error
@@ -667,7 +636,7 @@ func (l *lexer) fraction(start, i int) error {
 	return l.exponent(start, i)
 }
 
-// Reads the exponent and the j of an imaginary number that may follow the digits of a number starting at start and ending at i
+// exponent scans an optional exponent and imaginary suffix starting at i for a number beginning at start.
 func (l *lexer) exponent(start, i int) error {
 	if c := l.at(i); c == 'e' || c == 'E' {
 		e := i
@@ -702,8 +671,7 @@ func (l *lexer) exponent(start, i int) error {
 	return l.numeral(start, i)
 }
 
-// Checks the character at offset i, right after a number (CPython's verify_end_of_number): one of the keywords that may follow a number
-// in valid code (and, else, for, if, in, is, not, or) is allowed, any other ASCII letter, digit or underscore makes the literal invalid
+// numberEnd validates the boundary after a number at offset i, permitting only separating tokens or the keywords and/else/for/if/in/is/not/or.
 func (l *lexer) numberEnd(i int, kind string) error {
 	c := l.at(i)
 	keyword := false
@@ -728,19 +696,19 @@ func (l *lexer) numberEnd(i int, kind string) error {
 	return nil
 }
 
-// Whether rest is written at offset i with no character of a name right after it
+// keyword reports whether rest appears at offset i as a complete word.
 func (l *lexer) keyword(i int, rest string) bool {
 	return strings.HasPrefix(l.src[i:], rest) && !nameChar(l.at(i+len(rest)))
 }
 
-// Records the number at [start, end) and goes on after it
+// numeral emits a Number token for [start, end) and advances pos to end.
 func (l *lexer) numeral(start, end int) error {
 	l.pos = end
 	l.emit(Number, start, end)
 	return nil
 }
 
-// Reads a string that is no f- or t-string, its prefix starting at start and its opening quote at q
+// str scans a standard string or bytes literal with prefix at start and opening quote at q.
 func (l *lexer) str(start, q int) error {
 	quote := l.at(q)
 	size, i := 1, q+1
@@ -767,7 +735,7 @@ func (l *lexer) str(start, q int) error {
 		if c != '\\' {
 			continue
 		}
-		// A backslash takes the character after it, a whole line break included
+		// Backslash escapes consume the following character or full line break.
 		if l.at(i) == quote {
 			escaped = true
 		}
@@ -782,12 +750,11 @@ func (l *lexer) str(start, q int) error {
 	return nil
 }
 
-// Error about the string starting at start that the line break or end of the source at offset at cuts off; escaped tells that a
-// backslash came before one of its quotes
+// unterminated returns a SyntaxError for an unterminated string literal starting at start.
 func (l *lexer) unterminated(start, at, quote, size int, escaped bool) error {
 	row := l.row(min(at, len(l.src)-1))
 	if k := len(l.modes); k > 0 {
-		// A string quoted as the f- or t-string around it is that string's end, reached with a replacement field open
+		// A matching quote inside an open replacement field indicates an unclosed '{' in the enclosing f-/t-string.
 		if m := l.modes[k-1]; int(m.quote) == quote && m.size == size {
 			return l.fail(start, "%c-string: expecting '}'", m.letter())
 		}
@@ -801,7 +768,7 @@ func (l *lexer) unterminated(start, at, quote, size int, escaped bool) error {
 	return l.fail(start, "unterminated string literal (detected at line %d)", row)
 }
 
-// Reads the prefix and opening quotes of an f- or t-string, its prefix starting at start and its opening quote at q, and opens it
+// fstring scans the opening prefix and quotes of an f-string or t-string and pushes a new mode.
 func (l *lexer) fstring(start, q int, t, raw bool) error {
 	quote := l.src[q]
 	size, end := 1, q+1
@@ -823,8 +790,7 @@ func (l *lexer) fstring(start, q int, t, raw bool) error {
 	return nil
 }
 
-// Reads the literal text of the f- or t-string m from pos up to its next replacement field, the end of a format spec or its closing
-// quotes, and the closing quotes (CPython's tok_get_fstring_mode)
+// literal scans literal text, escaped braces, and closing quotes for the active f-/t-string mode m.
 func (l *lexer) literal(m *mode) error {
 	start := l.pos
 	spec := m.spec && m.field >= 0
@@ -849,7 +815,7 @@ func (l *lexer) literal(m *mode) error {
 		run = 0
 		switch c {
 		case '{':
-			// Doubled, a brace of the text; else a replacement field opens, which a format spec always does
+			// Treat "{{" as a literal brace outside format specs; otherwise open a replacement field.
 			if l.at(i+1) == '{' && !spec {
 				i += 2
 				continue
@@ -869,7 +835,7 @@ func (l *lexer) literal(m *mode) error {
 				i++
 				continue
 			}
-			// Doubled in the text outside any field, a brace of the text; else it ends a format spec, or is read as a lone }
+			// Treat "}}" as a literal brace outside format specs and nested brackets; otherwise end the spec or treat as a lone '}'.
 			if l.at(i+1) == '}' && !spec && m.depth == 0 {
 				i += 2
 				continue
@@ -907,7 +873,7 @@ func (l *lexer) literal(m *mode) error {
 	return nil
 }
 
-// Records the literal text [start, end) of m as one FStringMiddle or TStringMiddle token when it holds any, and goes on at end
+// middle emits an FStringMiddle or TStringMiddle token for [start, end) if non-empty and advances pos to end.
 func (l *lexer) middle(m *mode, start, end int) {
 	if end > start {
 		kind := FStringMiddle
@@ -919,7 +885,7 @@ func (l *lexer) middle(m *mode, start, end int) {
 	l.pos = end
 }
 
-// Error about the f- or t-string m that the line break or end of the source at offset at cuts off
+// cut returns a SyntaxError for an unterminated f-string or t-string.
 func (l *lexer) cut(m *mode, at int) error {
 	row := l.row(min(at, len(l.src)-1))
 	if m.size == 3 {
@@ -928,7 +894,7 @@ func (l *lexer) cut(m *mode, at int) error {
 	return l.fail(m.start, "unterminated %c-string literal (detected at line %d)", m.letter(), row)
 }
 
-// CPython's operators of two characters, <> among them (the parser refuses it), and of three
+// Multi-character Python operators (including <> for Barry-as-FLUFL mode).
 var (
 	twoChars = map[string]bool{"!=": true, "%=": true, "&=": true, "**": true, "*=": true, "+=": true, "-=": true, "->": true,
 		"//": true, "/=": true, ":=": true, "<<": true, "<=": true, "<>": true, "==": true, ">=": true, ">>": true, "@=": true, "^=": true,
@@ -936,7 +902,7 @@ var (
 	threeChars = map[string]bool{"**=": true, "//=": true, "<<=": true, ">>=": true}
 )
 
-// Length of the operator at the start of s: three or two characters where CPython has such an operator, else one
+// opWidth returns the byte length (1, 2, or 3) of the operator at the start of s.
 func opWidth(s string) int {
 	if len(s) < 2 || !twoChars[s[:2]] {
 		return 1
@@ -947,7 +913,7 @@ func opWidth(s string) int {
 	return 2
 }
 
-// Reads the operator or bracket at start, keeping count of the brackets open, m being the innermost f- or t-string open or nil
+// operator scans an operator or bracket at start, updating open bracket depth and f-/t-string mode state.
 func (l *lexer) operator(m *mode, start, c int) error {
 	// A colon outside any bracket of a replacement field starts its format spec
 	if m != nil && m.field >= 0 && c == ':' && m.depth-1 == m.field {
@@ -978,8 +944,7 @@ func (l *lexer) operator(m *mode, start, c int) error {
 	return l.op(start, start+1)
 }
 
-// Closes the innermost bracket open with the closer c at start, refusing one that closes no open bracket or another kind of bracket,
-// and ends a replacement field its brace closes
+// close pops and validates a closing bracket c at start, exiting f-/t-string replacement fields when '}' closes one.
 func (l *lexer) close(m *mode, start int, c byte) error {
 	if m != nil && m.depth == 0 && c == '}' {
 		return l.fail(start, "%c-string: single '}' is not allowed", m.letter())
@@ -1013,7 +978,7 @@ func (l *lexer) close(m *mode, start int, c byte) error {
 	return nil
 }
 
-// The bracket that closes the opening bracket c
+// closer returns the matching closing bracket for c.
 func closer(c byte) byte {
 	switch c {
 	case '(':
@@ -1024,8 +989,7 @@ func closer(c byte) byte {
 	return '}'
 }
 
-// Sets the text, rows and columns of every token, and moves offsets past the source as given (the line break added at its end) back
-// to its end
+// place populates Text and 1-based line/column coordinates for all emitted tokens, clamping offsets to the original source length.
 func (l *lexer) place() {
 	row, col, at := 1, 0, 0
 	advance := func(to int) {
@@ -1053,7 +1017,7 @@ func (l *lexer) place() {
 	}
 }
 
-// Row from 1 of the byte offset in src, each of \r\n, \r and \n ending a line
+// lineOf returns the 1-based line number of byte offset in src.
 func lineOf(src string, offset int) int {
 	line := 1
 	for i := 0; i < min(offset, len(src)); i++ {
@@ -1064,8 +1028,7 @@ func lineOf(src string, offset int) int {
 	return line
 }
 
-// Offset where the line holding offset i of src starts, each of \r\n, \r and \n ending a line; the \n of a \r\n belongs to the line
-// its \r ends
+// lineStartOf returns the starting byte offset of the line containing i.
 func lineStartOf(src string, i int) int {
 	i = min(i, len(src))
 	j := i
@@ -1082,14 +1045,13 @@ func lineStartOf(src string, i int) int {
 	return j
 }
 
-// Characters of s as CPython's decoder counts them with errors replaced: a valid sequence and each byte that starts no valid sequence
-// are one character, and a sequence cut short at the end is one
+// countChars counts characters in s using CPython's error-replacing UTF-8 decoder rules.
 func countChars(s string) int {
 	n := 0
 	for i := 0; i < len(s); {
 		_, w := utf8.DecodeRuneInString(s[i:])
 		if w == 1 && s[i] >= utf8.RuneSelf {
-			// A lead byte whose sequence the end of s cuts short decodes, replaced, as one character with its continuation bytes
+			// A truncated multi-byte sequence at the end of s counts as a single replacement character.
 			if end, reason := utf8Fault(s, i); reason == "unexpected end of data" {
 				i = end
 				n++
@@ -1102,9 +1064,7 @@ func countChars(s string) int {
 	return n
 }
 
-// Error about the first bytes of src that are no UTF-8, worded and placed as CPython 3.14 refuses source of bytes without an encoding
-// declaration that does not decode: the first byte of the sequence that fails, its line, and its column counting the characters
-// before it on the line, a leading byte order mark left out as CPython drops it before decoding
+// invalidUTF8 checks src (after any leading UTF-8 BOM) for invalid UTF-8 sequences and returns a CPython-formatted SyntaxError.
 func invalidUTF8(src string) error {
 	text := strings.TrimPrefix(src, "\xef\xbb\xbf")
 	skip := len(src) - len(text)
@@ -1123,8 +1083,7 @@ func invalidUTF8(src string) error {
 	return nil
 }
 
-// End and reason of the invalid UTF-8 sequence at offset i, as CPython's decoder reports them: a byte no sequence starts with, a byte
-// that cannot follow those before it, or the end of the text before the sequence is whole
+// utf8Fault returns the end offset and reason for an invalid UTF-8 sequence starting at offset i.
 func utf8Fault(src string, i int) (int, string) {
 	b := src[i]
 	follow := 0
@@ -1157,37 +1116,36 @@ func utf8Fault(src string, i int) (int, string) {
 			return i + k, "invalid continuation byte"
 		}
 	}
-	// Every byte in range makes a sequence that decodes, so the decoder never stops here; the whole sequence is reported
+	// Every byte in range forms a valid sequence, so the decoder never stops here; the full sequence is reported.
 	return i + follow + 1, "invalid continuation byte"
 }
 
-// Whether c is an ASCII digit
+// isDigit reports whether c is an ASCII digit.
 func isDigit(c int) bool {
 	return c >= '0' && c <= '9'
 }
 
-// Whether c is a hexadecimal digit
+// isHex reports whether c is a hexadecimal digit.
 func isHex(c int) bool {
 	return isDigit(c) || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
-// Whether c is an octal digit
+// isOctal reports whether c is an octal digit.
 func isOctal(c int) bool {
 	return c >= '0' && c <= '7'
 }
 
-// Whether c is a binary digit
+// isBinary reports whether c is a binary digit.
 func isBinary(c int) bool {
 	return c == '0' || c == '1'
 }
 
-// Whether the byte c may start a name: an ASCII letter, _, or any byte of a character past ASCII (CPython's
-// is_potential_identifier_start)
+// nameStart reports whether byte c can start an identifier (CPython's is_potential_identifier_start).
 func nameStart(c int) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c >= utf8.RuneSelf
 }
 
-// Whether the byte c may continue a name (CPython's is_potential_identifier_char)
+// nameChar reports whether byte c can continue an identifier (CPython's is_potential_identifier_char).
 func nameChar(c int) bool {
 	return nameStart(c) || isDigit(c)
 }

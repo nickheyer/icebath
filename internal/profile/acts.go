@@ -17,13 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The lock held during an act on a profile's folder, and the journal of acts every process reads
+// Shared lock and journal files for coordinating profile operations across processes.
 const (
 	actsLock    = "acts.lock"
 	actsJournal = "acts.json"
 )
 
-// Kinds of act on a profile's folder
+// Profile operation kinds recorded in the journal.
 const (
 	actRename  = "rename"
 	actDelete  = "delete"
@@ -31,72 +31,69 @@ const (
 	actCreate  = "create"
 )
 
-// States of an act: every process asked to stop its work on the profile, done, or called off
+// Profile operation states: requested (waiting for peers to pause), completed, or canceled.
 const (
 	actAsked = "asked"
 	actDone  = "done"
 	actOff   = "off"
 )
 
-// Longest an act waits for one another process makes
+// actWait is the maximum time to wait for another process's profile operation lock.
 const actWait = 15 * time.Second
 
-// Longest an act waits for every other process of the settings folder to stop its work on the profile
+// ackWait is the maximum time to wait for other processes to pause work on a profile.
 const ackWait = 10 * time.Second
 
-// Pause between looks at whether the other processes stopped their work, each one look at the folder of their records
+// ackPoll is the interval between checking peer acknowledgment records.
 const ackPoll = 100 * time.Millisecond
 
-// How often an act that waits for the other processes tests whether those it waits for still run
+// ackTest is the interval between liveness checks on processes that have not yet acknowledged.
 const ackTest = time.Second
 
-// Most acts the journal keeps, the oldest going first
+// actsKept is the maximum number of entries retained in the journal.
 const actsKept = 100
 
-// One act on a profile's folder as the journal keeps it
+// act represents a single profile operation entry in the shared journal.
 type act struct {
 	Seq     int64  `json:"seq"`
 	Kind    string `json:"kind"`
 	Profile string `json:"profile"`
-	// New name of a renamed profile
+	// Target name for a rename operation.
 	To    string `json:"to,omitempty"`
 	State string `json:"state"`
-	// Key of the process that made it
+	// Originating process key.
 	By string `json:"by,omitempty"`
-	// Shared data, such as the session store, was updated for it, so a starting process does not redo it
+	// True once shared state (such as the session store) has been updated so restarting processes skip it.
 	Settled bool      `json:"settled,omitempty"`
 	At      time.Time `json:"at"`
 }
 
-// The journal of acts
+// journal stores the sequence counter and recent profile operations.
 type journal struct {
 	Next int64 `json:"next"`
 	Acts []act `json:"acts"`
 }
 
-// How far this process followed the journal
+// following tracks this process's progress through the shared profile operation journal.
 type following struct {
 	mu sync.Mutex
-	// Last act this process applied, and last asked act it stopped its work for
+	// Last applied sequence number and last acknowledged requested sequence number.
 	applied, acked int64
-	// Version of the journal last read
+	// Journal version stamp from the last read.
 	seen string
-	// Whether the journal was settled when last read (fsx.Settled): one read while it was not is read again, as two writes within one
-	// tick of its times can leave its version as it was
+	// Whether the journal timestamp was stable on the last read (fsx.Settled), so unstable reads are rechecked.
 	trusted bool
-	// Key of the process whose act asked of the others holds up the ones after it, empty for none: the journal is read again unchanged
-	// once that process no longer runs, as it may have ended before it finished
+	// Process key blocking subsequent journal entries, or empty if unblocked.
 	blocker string
-	// How acts of this process went that the journal could not be told yet
+	// Local operation outcomes pending write to the journal.
 	owed []owed
-	// Numbers of the acts this process made and has not passed yet: they are its own whatever the journal says of who made them
+	// Sequence numbers originated by this process and not yet applied past.
 	own []int64
-	// Release of the hold on what this process writes into the folders of profiles, taken while it follows an act another process has
-	// under way (hold), nil while it holds nothing
+	// Release callback for the profile write freeze held while following another process's operation.
 	thaw func()
 }
 
-// How acts of this process went
+// owed records an operation outcome that still needs to be written to the journal.
 type owed struct {
 	seqs    []int64
 	state   string
@@ -107,29 +104,28 @@ func (p *Profiles) journalPath() string {
 	return filepath.Join(p.config.Dir(), actsJournal)
 }
 
-// Position of the journal this process reached
+// position returns the latest journal sequence number applied by this process.
 func (f *following) position() int64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.applied
 }
 
-// Skips the acts already in the journal, and redoes the shared updates of those still unsettled
+// begin initializes journal tracking on startup and retries any unsettled completed operations.
 func (f *following) begin(p *Profiles) {
-	// The version is taken before the read, so an act written between the two moves it again and follow reads it
+	// Capture version before reading so concurrent writes trigger a subsequent catch-up.
 	seen, trusted := fsx.Settled(p.journalPath())
 	j, err := fsx.ReadJSON[journal](p.journalPath())
 	if err != nil {
-		log.Warn().Err(err).Msg("The journal of acts on profiles could not be read")
+		log.Warn().Err(err).Msg("Failed to read profile operations journal")
 	}
-	// An act asked and still under way halts its profile here too, and is followed from there, so its end lets the profile go again
+	// Pause profiles with an active requested operation so this process unhalts them once it finishes.
 	applied := max(j.Next-1, 0)
 	for _, a := range j.Acts {
 		if a.State == actAsked && a.Kind != actCreate {
 			p.Registry.halt(a.Profile)
 			applied = min(applied, a.Seq-1)
-			// What this process writes into the folders of profiles holds still while the process that acts still runs, until the act is
-			// followed here
+			// Freeze profile directory writes while the originating process is still alive.
 			if a.By != "" && running.Live(p.config.Dir(), a.By) {
 				p.hold(a)
 			}
@@ -139,7 +135,7 @@ func (f *following) begin(p *Profiles) {
 	f.applied, f.acked = applied, max(j.Next-1, 0)
 	f.seen, f.trusted = seen, trusted
 	f.mu.Unlock()
-	// A process that acts waits for this one to say how far it stopped its work
+	// Report our initial acknowledgment position to peer processes.
 	p.acked(max(j.Next-1, 0))
 	for _, a := range j.Acts {
 		if a.State != actDone || a.Settled {
@@ -160,7 +156,7 @@ func (f *following) begin(p *Profiles) {
 	}
 }
 
-// Marks the act settled in the journal
+// settled marks sequence seq as settled in the journal.
 func (p *Profiles) settled(seq int64) {
 	err := fsx.UpdateJSON(p.journalPath(), 0o600, func(j *journal) error {
 		for i := range j.Acts {
@@ -171,21 +167,20 @@ func (p *Profiles) settled(seq int64) {
 		return nil
 	})
 	if err != nil {
-		log.Debug().Err(err).Msg("An act on a profile could not be marked settled")
+		log.Debug().Err(err).Msg("Failed to mark profile operation as settled")
 	}
 }
 
-// Writes in this process's record how far it stopped its work for the acts asked of it
+// acked records the latest operation sequence number acknowledged by this process.
 func (p *Profiles) acked(seq int64) {
 	if self := p.Self(); self != nil {
 		if err := self.Update(func(record *running.Process) { record.Acked = seq }); err != nil {
-			log.Warn().Err(err).Msg("This process could not say it stopped its work for an act on a profile")
+			log.Warn().Err(err).Msg("Failed to update process acknowledgment for profile operation")
 		}
 	}
 }
 
-// Applies new acts of other processes: stops work on a profile when asked, and follows it once the act is done. An unchanged journal is
-// one look at the file, and one test of the lock of the process whose act holds the others up while one does
+// follow applies any new journal operations from other processes.
 func (p *Profiles) follow() {
 	version := fsx.Version(p.journalPath())
 	p.journal.mu.Lock()
@@ -199,9 +194,8 @@ func (p *Profiles) follow() {
 	p.catchUp()
 }
 
-// Applies the acts of other processes the journal holds past where this process reached, p.acting held: from follow, and from act before
-// it adds its own, so an act another process finished a moment before is followed here before this process's own act moves past it. How
-// an act of this process went is written first where the journal could not be told before
+// catchUp flushes any pending outcomes and applies journal entries beyond this process's applied position.
+// Caller must hold p.acting.
 func (p *Profiles) catchUp() {
 	p.journal.mu.Lock()
 	unwritten := p.journal.owed
@@ -216,10 +210,10 @@ func (p *Profiles) catchUp() {
 			owing = true
 		}
 	}
-	// An act the journal still holds as asked is this process's to end, so it goes on looking at its lock file
+	// Keep our lock active while an operation outcome still needs to be written to the journal.
 	p.Self().Keep("act owed", owing)
 	path := p.journalPath()
-	// The version is taken before the read, so an act written between the two moves it again and the next look reads it
+	// Capture version before reading so concurrent writes trigger another pass.
 	version, settled := fsx.Settled(path)
 	j, err := fsx.ReadJSON[journal](path)
 	if err != nil {
@@ -237,13 +231,12 @@ func (p *Profiles) catchUp() {
 			continue
 		}
 		mine := a.By != "" && a.By == me || slices.Contains(own, a.Seq)
-		// An act whose process ended before it finished is settled by what its folders show, so the acts after it go on
+		// Resolve orphaned operations from dead processes based on filesystem state.
 		if a.State == actAsked && !mine && a.By != "" && !running.Live(p.config.Dir(), a.By) {
 			a.State = p.orphaned(a)
 		}
 		if a.State == actAsked {
-			// The acts after it wait for it, as one act runs at a time. An act on several profiles adds an asked act for each, one after
-			// another, and its process waits until every process stopped for the last of them, so each one is stopped here
+			// Operations are serialized, so stop work on all consecutive entries from the blocking process.
 			if !mine {
 				blocker = a.By
 				before := acked
@@ -280,15 +273,13 @@ func (p *Profiles) catchUp() {
 	p.journal.applied, p.journal.acked, p.journal.blocker = applied, max(acked, applied), blocker
 	p.journal.own = slices.DeleteFunc(p.journal.own, func(seq int64) bool { return seq <= applied })
 	p.journal.mu.Unlock()
-	// The hold on what this process writes lasts while an act of a process that still runs is under way, and goes once every act it
-	// stopped for is followed here or the process that made it ended
+	// Releases the write freeze once no live process has an active operation pending.
 	if blocker == "" || !running.Live(p.config.Dir(), blocker) {
 		p.unhold()
 	}
 }
 
-// What became of an act whose process ended before it finished, written once in the journal under its lock: done where the change of its
-// folders is there, otherwise called off. The state the journal holds after, asked still where it could not be written
+// orphaned resolves an unfinished operation from a terminated process by inspecting profile directories.
 func (p *Profiles) orphaned(a act) string {
 	state := actOff
 	switch a.Kind {
@@ -319,31 +310,26 @@ func (p *Profiles) orphaned(a act) string {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("An act on a profile whose terminal ended could not be settled in the journal")
+		log.Warn().Err(err).Msg("Failed to resolve orphaned profile operation in journal")
 		return actAsked
 	}
 	return kept
 }
 
-// Stops what this process runs for the profile of the act, before its folder moves, goes or is written over, and then holds still what
-// it writes into the folders of profiles until it followed the act
+// stop halts new work on the target profile, stops active services, and freezes writes until the operation completes.
 func (p *Profiles) stop(a act) {
 	if a.Kind == actCreate {
 		return
 	}
-	// Nothing new starts on the profile here until the act ends
 	p.Registry.halt(a.Profile)
 	if err := p.Registry.Stop(a.Profile); err != nil {
-		log.Warn().Str("profile", a.Profile).Err(err).Msg("Some work could not be stopped for a profile that another process is changing")
+		log.Warn().Str("profile", a.Profile).Err(err).Msg("Failed to stop active work for profile during peer operation")
 	}
-	// The hold comes after the stop, so a run that writes a file as it stops is never held back by it
+	// Freeze after Stop so shutdown flushes can still write.
 	p.hold(a)
 }
 
-// Holds still what this process writes into the folders of profiles while it follows an act of another process, so a line or a tree that
-// a run here writes meanwhile waits and then lands on the profile that has its session once the act is done. One hold covers every act
-// it follows at a time. An act of no known process takes no hold, because nothing settles it once its process ends. No act of this
-// process runs meanwhile: the caller holds p.acting, or is the start of the process
+// hold freezes writes to profile directories while following another process's operation.
 func (p *Profiles) hold(a act) {
 	if a.Kind == actCreate || a.By == "" {
 		return
@@ -360,7 +346,7 @@ func (p *Profiles) hold(a act) {
 	p.journal.mu.Unlock()
 }
 
-// Lets go of the hold that hold took, which does nothing while there is none
+// unhold releases any active profile directory write freeze.
 func (p *Profiles) unhold() {
 	p.journal.mu.Lock()
 	release := p.journal.thaw
@@ -371,45 +357,43 @@ func (p *Profiles) unhold() {
 	}
 }
 
-// resume restarts the work this process stopped for an act that was canceled
+// resume restarts services stopped for a canceled profile operation.
 func (p *Profiles) resume(a act) {
 	p.Registry.unhalt(a.Profile)
 	if a.Kind == actCreate || !p.Using(a.Profile) {
 		return
 	}
 	if err := p.Registry.Use(a.Profile); err != nil {
-		log.Warn().Str("profile", a.Profile).Err(err).Msg("A profile's services could not all be resumed")
+		log.Warn().Str("profile", a.Profile).Err(err).Msg("Failed to resume profile services")
 	}
 }
 
-// Applies a finished act here: a rename moves this process's data and windows to the new name, a delete drops the data and moves the
-// windows to the default profile, and a replaced profile is read again
+// apply updates local state and windows for a completed peer operation.
 func (p *Profiles) apply(a act) {
-	// New work may start on the profile once every feature here followed the act
 	defer p.Registry.unhalt(a.Profile)
 	p.config.Forget(a.Profile)
 	switch a.Kind {
 	case actRename:
 		if p.Start() == a.Profile {
 			if err := p.config.Use(a.To); err != nil {
-				log.Warn().Str("profile", a.To).Err(err).Msg("A renamed profile could not be started on under its new name")
+				log.Warn().Str("profile", a.To).Err(err).Msg("Failed to switch startup profile to renamed name")
 			}
 		}
 		if _, err := p.Registry.Move(a.Profile, a.To); err != nil {
-			log.Warn().Str("profile", a.To).Err(err).Msg("Some local state for a renamed profile could not be moved")
+			log.Warn().Str("profile", a.To).Err(err).Msg("Failed to move local state for renamed profile")
 		} else if !a.Settled {
 			p.settled(a.Seq)
 		}
 		p.moved(a.Profile, a.To, "")
 	case actDelete:
 		if err := p.Registry.Delete(a.Profile); err != nil {
-			log.Warn().Str("profile", a.Profile).Err(err).Msg("Some local state for a deleted profile could not be removed")
+			log.Warn().Str("profile", a.Profile).Err(err).Msg("Failed to remove local state for deleted profile")
 		} else if !a.Settled {
 			p.settled(a.Seq)
 		}
 		if p.Start() == a.Profile {
 			if err := p.config.Use(Default); err != nil {
-				log.Warn().Err(err).Msg("The default profile could not be started on")
+				log.Warn().Err(err).Msg("Failed to switch to default profile")
 			}
 		}
 		p.gone(a.Profile)
@@ -418,21 +402,19 @@ func (p *Profiles) apply(a act) {
 	}
 }
 
-// Who asks for an act: the window id of the asking terminal, which is not counted, and whether to go ahead while other terminals are on
-// the profile
+// Asking identifies the requesting terminal window and whether to proceed when other terminals use the profile.
 type Asking struct {
 	Window string
 	Others bool
 }
 
-// Runs one act on profile folders, one act at a time across all processes. It stops when other terminals are on the profiles (unless the
-// asker goes ahead) or when work of them runs anywhere, has every other process stop its work on them, runs work, and records the outcome
-// in the journal. It returns the count of other terminals that stopped it
+// act runs a serialized profile operation across all processes, coordinating pauses and recording the outcome in the journal.
+// It returns the count of other terminals using the profile if the operation should confirm first.
 func (p *Profiles) act(kind string, names []string, to string, by Asking, check func() error, work func() (bool, error)) (int, error) {
-	// Wait for the shared lock first, so this process keeps applying other acts while it waits
+	// Acquires the shared lock first so this process can continue applying peer operations while waiting.
 	release, err := fsx.Lock(context.Background(), filepath.Join(p.config.Dir(), actsLock), actWait)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return 0, &ValueError{"The change did not start because another terminal is changing a profile. Try again when it finishes."}
+		return 0, &ValueError{"Another terminal is currently modifying a profile. Try again once it finishes."}
 	}
 	if err != nil {
 		return 0, err
@@ -440,13 +422,12 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 	defer release()
 	p.acting.Lock()
 	defer p.acting.Unlock()
-	// A process with an act under way looks at its lock file for as long: read as ended, its act would be settled by another process
+	// Keep our lock file active so peer processes do not treat this operation as orphaned.
 	p.Self().Keep("act", true)
 	defer p.Self().Keep("act", false)
-	// Acts of other processes made before this one are followed first, so its place in the journal never moves past one not followed here
+	// Catch up on prior peer operations before appending our own.
 	p.catchUp()
-	// No other act is under way while this one holds the lock, so a hold left from following one ends here, before this act takes the one
-	// hold this process has, which would wait for itself otherwise
+	// Release any stale peer freeze before acquiring our own lock.
 	p.unhold()
 	if check != nil {
 		if err := check(); err != nil {
@@ -481,7 +462,7 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 		return 0, err
 	}
 	if kind != actCreate {
-		// Nothing new starts on the profiles here either until the act ends
+		// Prevent new work from starting on these profiles until the operation finishes.
 		p.Registry.halt(names...)
 		defer p.Registry.unhalt(names...)
 		if err := p.waitStopped(seqs[len(seqs)-1], names); err != nil {
@@ -490,10 +471,10 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 		}
 		for _, name := range names {
 			if err := p.Registry.Stop(name); err != nil {
-				log.Warn().Str("profile", name).Err(err).Msg("Some of what runs for a profile could not be stopped before its folder changed")
+				log.Warn().Str("profile", name).Err(err).Msg("Failed to stop active work before modifying profile directory")
 			}
 		}
-		// A session taken or a reply started between the first look and the stop, here or in another process, calls the act off
+		// Abort if new active work started between the initial check and stopping.
 		for _, name := range names {
 			if !p.Exists(name) {
 				continue
@@ -507,8 +488,7 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 			}
 		}
 	}
-	// What every feature writes into the folders of the profiles holds still while they move, go or are written over, and lets go before
-	// the journal says how the act went. A create moves no folder, so it holds nothing
+	// Freeze profile writes while modifying directories, releasing before recording the outcome.
 	settled, err := func() (bool, error) {
 		if kind != actCreate {
 			defer p.Registry.freeze(names)()
@@ -528,7 +508,7 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 	return 0, err
 }
 
-// Why the profile's folder can't move or go now: what this process has under way for it, otherwise what another process has
+// held returns why a profile directory cannot be modified right now, or an empty string if unblocked.
 func (p *Profiles) held(name string) string {
 	if why := p.Registry.Holds(name); why != "" {
 		return why
@@ -542,7 +522,7 @@ func (p *Profiles) held(name string) string {
 	return ""
 }
 
-// Adds one journal entry per profile, marked asked (or done for a create), and returns their numbers
+// announce appends one journal entry per profile and returns their assigned sequence numbers.
 func (p *Profiles) announce(kind string, names []string, to string) ([]int64, error) {
 	state := actAsked
 	if kind == actCreate {
@@ -565,7 +545,7 @@ func (p *Profiles) announce(kind string, names []string, to string) ([]int64, er
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("the journal of acts on profiles could not be written: %w", err)
+		return nil, fmt.Errorf("failed to write profile operations journal: %w", err)
 	}
 	p.journal.mu.Lock()
 	p.journal.acked = max(p.journal.acked, seqs[len(seqs)-1])
@@ -576,15 +556,13 @@ func (p *Profiles) announce(kind string, names []string, to string) ([]int64, er
 	return seqs, nil
 }
 
-// Writes how the act went in the journal, which every process follows, p.acting held. This process's place in the journal moves past the
-// act as it reads the journal again, never past an act of another process it has not followed. Where the journal can't be written, the
-// other processes hold their work on the profile until it says how the act went, so it is written again at each look at the journal
+// finish writes the operation outcome to the journal and queues a retry if the write fails.
 func (p *Profiles) finish(seqs []int64, state string, settled bool) {
 	if len(seqs) == 0 {
 		return
 	}
 	if err := p.conclude(seqs, state, settled); err != nil {
-		log.Warn().Err(err).Msg("How an act on a profile went could not be written in the journal")
+		log.Warn().Err(err).Msg("Failed to record profile operation outcome in journal")
 		p.journal.mu.Lock()
 		p.journal.owed = append(p.journal.owed, owed{seqs: seqs, state: state, settled: settled})
 		p.journal.mu.Unlock()
@@ -594,7 +572,7 @@ func (p *Profiles) finish(seqs []int64, state string, settled bool) {
 	p.catchUp()
 }
 
-// Writes how the acts went in the journal
+// conclude updates the status and settled flag for seqs in the journal.
 func (p *Profiles) conclude(seqs []int64, state string, settled bool) error {
 	return fsx.UpdateJSON(p.journalPath(), 0o600, func(j *journal) error {
 		for i := range j.Acts {
@@ -606,14 +584,11 @@ func (p *Profiles) conclude(seqs []int64, state string, settled bool) error {
 	})
 }
 
-// Waits up to ten seconds for every other live process to stop its work for the act. The error names the profiles when one did not
+// waitStopped waits up to ackWait for all live peer processes to acknowledge seq.
 func (p *Profiles) waitStopped(seq int64, names []string) error {
 	me, dir := p.Self().Key(), p.config.Dir()
 	deadline := time.Now().Add(ackWait)
-	// The records are read again as their folder changes, which a process that stopped its work does as it says so in its record, and
-	// once a second whatever the folder shows: they are read on every look while the folder changed too lately for its version to tell
-	// a further change (running.Settled), and a process that ended without removing its record changes nothing there. The list leaves
-	// out the processes that ended
+	// Re-read process records on directory changes, unsettled timestamps, or every ackTest to detect exited peers.
 	var waiting []string
 	seen, trusted, tested := "", false, time.Now()
 	for {
@@ -629,7 +604,7 @@ func (p *Profiles) waitStopped(seq int64, names []string) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return &ValueError{fmt.Sprintf("Another terminal did not stop its work on %s in time, so nothing changed. Try again.",
+			return &ValueError{fmt.Sprintf("Another terminal did not stop work on %s in time, so nothing changed. Try again.",
 				strings.Join(names, ", "))}
 		}
 		time.Sleep(ackPoll)

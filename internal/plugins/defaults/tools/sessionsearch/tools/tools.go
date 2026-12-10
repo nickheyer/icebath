@@ -30,22 +30,22 @@ import (
 const (
 	Name    = "session_search"
 	toolset = "session_search"
-	// Characters of a message a read shows
+	// Maximum characters per message when reading a full session
 	readChars = 2000
-	// Session ids a discovery may be told to leave out
+	// Maximum number of session IDs accepted in exclude_session_ids
 	excludeCap = 20
-	// Matches a discovery reads before folding them into sessions
+	// Maximum raw FTS hits scanned before deduplicating by session
 	scanLimit = 300
-	// Messages a read shows from the start and the end of a long session
+	// Head and tail message counts shown for truncated session reads
 	ReadHead, ReadTail = 20, 10
-	// Layout of when a session started, in the zone of its profile and with that zone's offset, so a reader in another zone places it
+	// Timestamp format with profile timezone offset
 	Layout = "January 02, 2006 at 03:04 PM (UTC-07:00)"
 )
 
 var (
-	// Sources whose sessions are never searched or listed: integrations, delegated runs and board workers
+	// Session sources excluded from search and browse results
 	hiddenSources = []string{"kanban", "subagent", "tool"}
-	// Sources searched but ranked below sessions a person had
+	// Session sources ranked below interactive user sessions
 	demotedSources = map[string]bool{"cron": true}
 	roles          = []sessionsv1.Role{sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT}
 )
@@ -67,7 +67,7 @@ const (
 	relaxedNote     = "No other session matched every term; showing sessions that match any term."
 )
 
-// discoverFields are the hit fields a search of this tool reads, named as sessions.HitFields names them
+// Hit fields requested from the session store during discovery
 var discoverFields = []string{"id", "session_id", "role", "snippet", "time", "source", "model", "session_started", "superseded"}
 
 type registrant struct {
@@ -137,9 +137,9 @@ func (r registrant) Tools() []tools.Def {
 		Effect:   tools.ReadOnly,
 		Parallel: true,
 		Search:   tools.Rare,
-		// A look at the agent's own past sessions
+		// Searches the agent's own past sessions
 		Housekeeping: true,
-		// The messages of past sessions it returns are long text, so a cut keeps their start
+		// Preserve the beginning of long transcript previews
 		Preview: tools.Preview{Long: true},
 	}}
 }
@@ -148,14 +148,13 @@ func (r registrant) store() (sessions.Store, error) {
 	return r.sessions.Of(r.config)
 }
 
-// One call: the store and profile it reads, the session it runs in, whose own lineage is left out of what it finds, and the zone the
-// profile tells times in
+// Per-call search context scoped to a single profile and timezone
 type search struct {
 	store   sessions.Store
 	profile string
 	current string
 	zone    *time.Location
-	// Data use limits of the stored rows the answer shows
+	// Data-use labels collected from returned rows
 	used map[string]bool
 }
 
@@ -165,7 +164,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 		return failure("The session history can't be opened right now.", "Sessions will not be saved until this is fixed. The user can check "+
 			"it with Check in /storage.")
 	}
-	// Only the sessions of the profile of the session the call runs in are searched and read, so no profile learns what another's hold
+	// Scope search strictly to the active session's profile
 	cfg := call.Env.Config
 	zone, err := cfg.Zone()
 	if err != nil || zone == nil {
@@ -173,14 +172,14 @@ func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 	}
 	s := search{store: store, profile: cfg.Profile(), current: call.SessionID, zone: zone, used: map[string]bool{}}
 	answer := s.answer(ctx, call.Args)
-	// Rows recalled from a past session bind the request that reads them as they bound the one that first brought their data in
+	// Propagate data-use restrictions from recalled rows to the current call
 	if len(s.used) > 0 {
 		call.DataUse = slices.Sorted(maps.Keys(s.used))
 	}
 	return answer
 }
 
-// Answer of the shape the arguments pick
+// Dispatches the call to discover, browse, read, or scroll based on arguments
 func (s search) answer(ctx context.Context, args map[string]any) string {
 	id, foreign := s.bare(transport.Text(args["session_id"]))
 	if foreign {
@@ -192,7 +191,7 @@ func (s search) answer(ctx context.Context, args map[string]any) string {
 		if anchor, present := args["around_message_id"]; present && anchor != nil {
 			return s.scroll(ctx, id, anchor, argOr(args, "window", 5))
 		}
-		// A query with a session searches inside the session's lineage, and a session alone is read whole
+		// A query with session_id searches the session's lineage; session_id alone reads the session
 		if query == "" {
 			result, _ := s.read(ctx, id)
 			return result
@@ -233,7 +232,7 @@ func (s search) answer(ctx context.Context, args map[string]any) string {
 	return s.discover(ctx, query, roleFilter, limit, order, detail, after, before, s.excluded(args["exclude_session_ids"]), "")
 }
 
-// Id of a session a reference names, its id or its link, and whether the link names another profile than the one searched
+// Extracts a session ID from a raw ID or @session: link, and reports if it targets another profile
 func (s search) bare(ref string) (string, bool) {
 	id := strings.TrimPrefix(strings.TrimSpace(ref), "@session:")
 	named, rest, ok := strings.Cut(id, "/")
@@ -251,7 +250,7 @@ func argOr(args map[string]any, key string, fallback any) any {
 	return fallback
 }
 
-// Whole number of an argument, false for one that is not
+// Parses value as an integer, returning false for non-numeric or infinite values
 func integer(value any) (int64, bool) {
 	switch v := value.(type) {
 	case float64:
@@ -278,7 +277,7 @@ func integer(value any) (int64, bool) {
 	return 0, false
 }
 
-// Number of an argument held within bounds, the default for one that is no number
+// Parses value as an integer clamped to [low, high], returning fallback if non-numeric
 func clamp(value any, fallback, low, high int) int {
 	n, ok := integer(value)
 	if !ok {
@@ -287,7 +286,7 @@ func clamp(value any, fallback, low, high int) int {
 	return int(min(max(n, int64(low)), int64(high)))
 }
 
-// Sessions a discovery leaves out, by id or link, each once, at most twenty. A link to another profile's names none it could find
+// Parses up to excludeCap unique session IDs within the current profile
 func (s search) excluded(raw any) []string {
 	var items []any
 	switch v := raw.(type) {
@@ -308,8 +307,7 @@ func (s search) excluded(raw any) []string {
 	return out
 }
 
-// Start of sessions a discovery is bounded by, nil when empty: an ISO date or time read as UTC when it names no zone, or a number of days or
-// a length back from now, one reaching past the earliest time the store holds coming to that time
+// Parses a date, timestamp, or relative duration bound, returning nil if empty
 func parseBound(value any, now time.Time) (*time.Time, error) {
 	if value == nil {
 		return nil, nil
@@ -325,7 +323,7 @@ func parseBound(value any, now time.Time) (*time.Time, error) {
 	return &at, nil
 }
 
-// Whether a session started within the bounds
+// Reports whether started falls within [after, before)
 func within(started *timestamppb.Timestamp, after, before *time.Time) bool {
 	if after == nil && before == nil {
 		return true
@@ -337,7 +335,7 @@ func within(started *timestamppb.Timestamp, after, before *time.Time) bool {
 	return (after == nil || !at.Before(*after)) && (before == nil || at.Before(*before))
 }
 
-// Result the model reads when the call fails: why, in words the user reads too, and what the model alone needs to know of it
+// Formats a structured tool error response with an optional hint
 func failure(message, hint string) string {
 	return tools.JSON(struct {
 		Error   string `json:"error"`
@@ -346,7 +344,7 @@ func failure(message, hint string) string {
 	}{strs.Clip(message, 2000), hint, false})
 }
 
-// Session, empty when it is not there or belongs to another profile than the one searched
+// Fetches session id if it exists and belongs to the current profile
 func (s search) session(ctx context.Context, id string) *sessionsv1.Session {
 	if id == "" {
 		return &sessionsv1.Session{}
@@ -358,8 +356,7 @@ func (s search) session(ctx context.Context, id string) *sessionsv1.Session {
 	return found
 }
 
-// First session of the session's lineage, through every parent of the profile searched, and whether a compression lies on the way; empty
-// for a session the profile does not hold
+// Walks parent links within the profile to find the lineage root and whether compression occurred
 func (s search) root(ctx context.Context, id string) (string, bool) {
 	seen := map[string]bool{}
 	root, compressed := "", false
@@ -385,7 +382,7 @@ func (s search) sameLineage(ctx context.Context, a, b string) bool {
 	return root != "" && root == s.lineage(ctx, b)
 }
 
-// Whether a session's conversation left the agent's live context: compressed into a child, or ended on purpose
+// Reports whether session id ended via compression or an explicit boundary
 func (s search) leftContext(ctx context.Context, id string) bool {
 	if id == "" {
 		return false
@@ -394,7 +391,7 @@ func (s search) leftContext(ctx context.Context, id string) bool {
 	return reason == sessions.EndCompression || sessions.Boundary(reason)
 }
 
-// Message by id and its session, nil when there is none or its session is of another profile than the one searched
+// Looks up message id and its session, returning nil if missing or in another profile
 func (s search) locate(ctx context.Context, id int64) (string, *sessionsv1.Message) {
 	session, message, err := s.store.Locate(ctx, id)
 	if err != nil || s.session(ctx, session).GetId() == "" {
@@ -403,7 +400,7 @@ func (s search) locate(ctx context.Context, id int64) (string, *sessionsv1.Messa
 	return session, message
 }
 
-// When a session started, as a model reads it, in the zone of the profile
+// Formats timestamp t in the profile's timezone
 func (s search) when(t *timestamppb.Timestamp) string {
 	if t == nil {
 		return "unknown"
@@ -439,7 +436,7 @@ type call struct {
 	} `json:"function"`
 }
 
-// Message as a result shows it
+// Serialized message entry in tool output
 type shaped struct {
 	ID         int64   `json:"id"`
 	Role       string  `json:"role"`
@@ -451,11 +448,11 @@ type shaped struct {
 	Anchor     bool    `json:"anchor,omitempty"`
 	Truncated  bool    `json:"content_truncated,omitempty"`
 	Original   int     `json:"original_content_chars,omitempty"`
-	// Data use limits the stored row carries, which the answer's call carries and the model never reads
+	// Data-use labels propagated to call.DataUse without exposing them to the model
 	use []string
 }
 
-// Message as a result shows it, the anchor marked and its text cut to the limit, none when zero
+// Converts a stored message to output format, truncating content to limit if positive
 func shape(m *sessionsv1.Message, anchor int64, limit int) shaped {
 	content := m.GetText()
 	if strings.Contains(content, "\x1b") {
@@ -487,7 +484,7 @@ func shapeAll(messages []*sessionsv1.Message, anchor int64, limit int) []shaped 
 	return out
 }
 
-// Notes the data use limits of the rows the answer shows
+// Records data-use labels from all included message slices
 func (s search) record(rows ...[]shaped) {
 	for _, list := range rows {
 		for _, row := range list {
@@ -496,7 +493,7 @@ func (s search) record(rows ...[]shaped) {
 	}
 }
 
-// Notes the data use limits
+// Adds non-empty data-use labels to s.used
 func (s search) mark(uses []string) {
 	for _, use := range uses {
 		if use != "" {
@@ -505,12 +502,12 @@ func (s search) mark(uses []string) {
 	}
 }
 
-// Session reference the agent writes, which the app shows as a titled link
+// Formats an @session: link for session id
 func (s search) link(id string) string {
 	return "@session:" + s.profile + "/" + id
 }
 
-// Session a discovery found
+// Single session entry in discovery output
 type found struct {
 	SessionID      string   `json:"session_id"`
 	When           string   `json:"when"`
@@ -528,9 +525,9 @@ type found struct {
 	Detail         string   `json:"detail"`
 	Parent         string   `json:"parent_session_id,omitempty"`
 	Link           string   `json:"link"`
-	// Lineage the session belongs to, which no other result repeats
+	// Lineage root ID used to deduplicate discovery results
 	root string
-	// Data use limits of the matched row when its words show only in the snippet
+	// Data-use labels from the matched row when only its snippet is included
 	use []string
 }
 
@@ -539,7 +536,7 @@ type rebuild struct {
 	Note    string `json:"note"`
 }
 
-// Sessions of the caller's own lineage whose matches a discovery left out, because the agent still takes them for its live context
+// Summarizes active-lineage matches omitted from discovery results
 type hiddenLineage struct {
 	Count    int             `json:"count"`
 	Sessions []hiddenSession `json:"sessions"`
@@ -568,7 +565,7 @@ type discovery struct {
 	Rebuild     *rebuild       `json:"index_rebuild,omitempty"`
 }
 
-// Discovery result, noting a rebuild of the search index under way so thin results are explained
+// Serializes a discovery response and attaches index rebuild progress if active
 func (s search) discovered(ctx context.Context, d discovery) string {
 	d.Success, d.Mode, d.Count = true, "discover", len(d.Results)
 	if d.Results == nil {
@@ -578,7 +575,7 @@ func (s search) discovered(ctx context.Context, d discovery) string {
 		s.record(result.BookendStart, result.Messages, result.BookendEnd)
 		s.mark(result.use)
 	}
-	// The share done alone, as the counts of messages are of every profile's
+	// Include only completion percentage because message counts span all profiles
 	if indexing, err := s.store.Indexing(ctx); err == nil && indexing != nil {
 		d.Rebuild = &rebuild{Percent: indexing.GetPercent(), Note: fmt.Sprintf("The search index is rebuilding in the background, %d%% done. Results "+
 			"from older messages may be incomplete until it finishes.", indexing.GetPercent())}
@@ -586,10 +583,7 @@ func (s search) discovered(ctx context.Context, d discovery) string {
 	return tools.JSON(d)
 }
 
-// searchRows runs the search every query shape runs: over the roles, user and assistant when none are given, at most limit hits, in the
-// order asked for, with the hit fields a discovery reads, and narrowed as narrow sets. A tool role sends a search down the scan of the
-// stored rows, so the conversation roles search the index apart from it, and the two answers merge: by time and id for a sort by time,
-// and taking turns for relevance, which the two routes do not share
+// Queries user/assistant messages via FTS and tool messages via scan, then merges results
 func (s search) searchRows(ctx context.Context, query string, roles []string, limit int, order string, after, before *time.Time,
 	narrow func(r *sessionsv1.SearchRequest)) ([]*sessionsv1.Hit, error) {
 	if len(roles) == 0 {
@@ -625,8 +619,7 @@ func (s search) searchRows(ctx context.Context, query string, roles []string, li
 	return mergeLegs(legs, order, limit), nil
 }
 
-// mergeLegs merges the hits of the searches of the role groups, at most limit of them: by time and then id, newest first for newest and
-// oldest first for oldest, and taking turns for relevance
+// Merges hits across role groups by timestamp or interleaved relevance up to limit
 func mergeLegs(legs [][]*sessionsv1.Hit, order string, limit int) []*sessionsv1.Hit {
 	if len(legs) == 1 {
 		return legs[0][:min(len(legs[0]), limit)]
@@ -653,7 +646,7 @@ func mergeLegs(legs [][]*sessionsv1.Hit, order string, limit int) []*sessionsv1.
 	return out[:min(len(out), limit)]
 }
 
-// ahead reports whether hit a comes before hit b in the order by time and then id
+// Reports whether hit a sorts before hit b by timestamp and ID
 func ahead(a, b *sessionsv1.Hit, order string) bool {
 	at, bt := unix(a.GetTime()), unix(b.GetTime())
 	if at == bt {
@@ -665,8 +658,7 @@ func ahead(a, b *sessionsv1.Hit, order string) bool {
 	return at < bt
 }
 
-// echo reports whether a stored assistant row holds no text and calls only lookups of past sessions or of tools, alone or bridged, so it
-// holds the words of a query because an earlier agent searched for them, not because it did the work
+// Reports whether m is a text-free assistant turn that only invoked search lookups
 func echo(m *sessionsv1.Message) bool {
 	if m.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || strings.TrimSpace(m.GetText()) != "" || len(m.GetToolCalls()) == 0 {
 		return false
@@ -674,7 +666,7 @@ func echo(m *sessionsv1.Message) bool {
 	return !slices.ContainsFunc(m.GetToolCalls(), func(c *sessionsv1.ToolCall) bool { return !lookup(c.GetName(), c.GetArguments()) })
 }
 
-// lookup reports whether a call is a lookup of past sessions or of tools, or a tool call bridge whose calls are all such lookups
+// Reports whether a tool call only performs session or tool lookups
 func lookup(name, arguments string) bool {
 	switch name {
 	case Name, tools.SearchTool:
@@ -688,13 +680,12 @@ func lookup(name, arguments string) bool {
 	return false
 }
 
-// compactedHit reports whether a hit's row left the live context in a compaction: a row a compaction folded away, or an original a
-// compaction cut down while its copy stays
+// Reports whether a search hit comes from compacted or superseded history
 func compactedHit(hit *sessionsv1.Hit, located *sessionsv1.Message) bool {
 	return located.GetCompacted() || hit.GetSuperseded()
 }
 
-// Session whose title the query names, as the first result, nil when none does or it is in the session's own lineage
+// Returns a discovery entry if query matches a searchable session title
 func (s search) titleMatch(ctx context.Context, query, currentRoot string) *found {
 	title := strings.Trim(strings.TrimSpace(query), "`'\"")
 	if title == "" {
@@ -751,7 +742,7 @@ func (s search) titleMatch(ctx context.Context, query, currentRoot string) *foun
 	return result
 }
 
-// Bookend messages of a window, summaries of compacted history left out
+// Shapes bookend messages while omitting compaction summaries
 func bookends(messages []*sessionsv1.Message) []shaped {
 	out := []shaped{}
 	for _, m := range messages {
@@ -762,7 +753,7 @@ func bookends(messages []*sessionsv1.Message) []shaped {
 	return out
 }
 
-// Result of a match: the messages around it, all of them in full detail, only the match itself otherwise. nil when they can't be read
+// Hydrates a discovery hit with surrounding context or the anchor message alone
 func (s search) hydrate(ctx context.Context, root string, hit *sessionsv1.Hit, detail string) *found {
 	id := cmp.Or(hit.GetSessionId(), root)
 	window, err := s.store.Around(ctx, id, hit.GetId(), 5, 3, roles)
@@ -797,11 +788,7 @@ func (s search) hydrate(ctx context.Context, root string, hit *sessionsv1.Hit, d
 	return result
 }
 
-// Discovery: the sessions whose messages match, each lineage once, the best fully shown and the rest by their match unless full detail is
-// asked. The rows of the caller's own lineage that its live context holds are left out, and so are rows that only searched, unless their
-// session matched otherwise. When nothing is left, the query is tried once more with its words joined by OR, which relaxedFrom names on
-// that try, because the asking session's own rows often hold the only match of every word. Rows of the lineage left out while their
-// session did not end are named in the answer, since such a session may be one whose end was lost
+// Searches across past sessions, deduplicating by lineage and retrying with OR if needed
 func (s search) discover(ctx context.Context, query string, roleFilter []string, limit int, order, detail string, after, before *time.Time,
 	exclude []string, relaxedFrom string) string {
 	currentRoot := ""
@@ -869,8 +856,7 @@ func (s search) discover(ctx context.Context, query string, roleFilter []string,
 		_, located := s.locate(ctx, hit.GetId())
 		compacted := compactedHit(hit, located)
 		if currentRoot != "" && root == currentRoot && !(s.leftContext(ctx, id) || compacted) {
-			// A row of an earlier session of the lineage that never ended, such as one whose end was lost across a restart, is named in
-			// the answer, so the agent does not conclude the conversation never happened. The caller's own rows are in its context already
+			// Surface unended ancestor matches as hidden_same_lineage so the model knows prior sessions exist
 			if id != s.current && !echo(located) {
 				hidden = s.hide(ctx, hidden, id)
 			}
@@ -888,7 +874,7 @@ func (s search) discover(ctx context.Context, query string, roleFilter []string,
 		}
 	}
 	if len(seen) == 0 && title == nil && hidden == nil && relaxedFrom == "" {
-		// The retry's query holds OR, so it is never loosened again
+		// Only relax AND queries once
 		if loose, ok := sessions.AnyTerm(query); ok {
 			return s.discover(ctx, loose, roleFilter, limit, order, detail, after, before, exclude, query)
 		}
@@ -915,14 +901,13 @@ func (s search) discover(ctx context.Context, query string, roleFilter []string,
 		d.RelaxedFrom, d.Message = relaxedFrom, relaxedNote
 	}
 	if hidden != nil {
-		hidden.Note = fmt.Sprintf("%s in %s of this conversation were left out, because they still count as your live context: those sessions "+
-			"never ended. This can be a session whose end was lost. To read one anyway, pass only its session_id: session_search(session_id=...).",
+		hidden.Note = fmt.Sprintf("%s in %s of this conversation were omitted because those sessions are still marked active (for example, after an ungraceful exit). Pass session_id alone to read one: session_search(session_id=...).",
 			strs.Count(hidden.Count, "matching message"), strs.Count(len(hidden.Sessions), "earlier session"))
 	}
 	return s.discovered(ctx, d)
 }
 
-// hide counts one more row of an unended session of the caller's own lineage that a discovery left out, and names its session once
+// Records an omitted match from an unended session in the current lineage
 func (s search) hide(ctx context.Context, hidden *hiddenLineage, id string) *hiddenLineage {
 	if hidden == nil {
 		hidden = &hiddenLineage{Sessions: []hiddenSession{}}
@@ -939,9 +924,7 @@ func (s search) hide(ctx context.Context, hidden *hiddenLineage, id string) *hid
 	return hidden
 }
 
-// inLiveContext reports whether a row the caller would be shown is still in its active context: a row of its own lineage that no
-// compaction took out, while its session did not end or the row itself was taken back by an undo or a rewind, which never counts as
-// history that left the context
+// Reports whether a hit belongs to the caller's active, uncompacted context
 func (s search) inLiveContext(ctx context.Context, hit *sessionsv1.Hit, located *sessionsv1.Message, owner string) bool {
 	if !s.sameLineage(ctx, owner, s.current) || compactedHit(hit, located) {
 		return false
@@ -949,8 +932,7 @@ func (s search) inLiveContext(ctx context.Context, hit *sessionsv1.Hit, located 
 	return located.GetRemoved() || !s.leftContext(ctx, owner)
 }
 
-// compressionLineage lists the sessions of the session's compression lineage, oldest first: the sessions it continues, the session, and
-// the sessions that continue it up to the tip. A lineage that can't be read is the session alone
+// Returns all session IDs in id's compression lineage from oldest to newest
 func (s search) compressionLineage(ctx context.Context, id string) []string {
 	before, err := s.store.ResumeLineage(ctx, id)
 	if err != nil || len(before) == 0 {
@@ -969,11 +951,7 @@ func (s search) compressionLineage(ctx context.Context, id string) []string {
 	return out
 }
 
-// searchSession is the search inside the compression lineage of a session: one result for each matching message, each with the id to
-// scroll around. Inside the calling session only the rows that left its live transcript match: rows a compaction folded away and the
-// original of a tool result a compaction cut down, chosen by the store so live rows can't fill the page. Those lead, then the other
-// sessions of the lineage under the live context rule of a scroll, with their own rows that left them, since the default visibility
-// leaves a cut down original out
+// Searches within a session's compression lineage, prioritizing compacted rows in the active session
 func (s search) searchSession(ctx context.Context, id, query string, roleFilter []string, limit int, order, detail string, after,
 	before *time.Time) string {
 	if s.session(ctx, id).GetId() == "" {
@@ -984,7 +962,7 @@ func (s search) searchSession(ctx context.Context, id, query string, roleFilter 
 	if s.current != "" && slices.Contains(scope, s.current) {
 		own = s.current
 	}
-	// The rows that left the live transcript of a session
+	// Restrict search to rows compacted out of sid's live transcript
 	leftOf := func(sid string) func(r *sessionsv1.SearchRequest) {
 		return func(r *sessionsv1.SearchRequest) { r.CompactedIn = sid }
 	}
@@ -1010,7 +988,7 @@ func (s search) searchSession(ctx context.Context, id, query string, roleFilter 
 			seen[hit.GetId()] = true
 		}
 		for _, sid := range others {
-			// A session whose left rows can't be read adds none, and the others still do
+			// Ignore compacted-row search failures on individual ancestor sessions
 			left, err := s.searchRows(ctx, query, roleFilter, limit, order, after, before, leftOf(sid))
 			if err != nil {
 				continue
@@ -1022,7 +1000,7 @@ func (s search) searchSession(ctx context.Context, id, query string, roleFilter 
 				}
 			}
 		}
-		// The rows that left the other sessions join the order by time before the limit applies
+		// Re-sort combined hits by time before applying limit
 		if order != "" {
 			slices.SortStableFunc(raw, func(a, b *sessionsv1.Hit) int {
 				switch {
@@ -1083,7 +1061,7 @@ type read struct {
 	Message  string   `json:"message,omitempty"`
 }
 
-// Read: the whole session, or its start and end with a pointer to scroll the middle
+// Reads a session transcript, truncating long sessions to head and tail bookends
 func (s search) read(ctx context.Context, id string) (string, bool) {
 	session := s.session(ctx, id)
 	if session.GetId() == "" {
@@ -1124,7 +1102,7 @@ func unix(t *timestamppb.Timestamp) float64 {
 	return float64(t.AsTime().UnixNano()) / 1e9
 }
 
-// Browse: the most recent sessions, the session itself and the one it was compressed from left out
+// Lists recent sessions, omitting the current session and its compression parent
 func (s search) browse(ctx context.Context, limit int) string {
 	listed, _, err := s.store.List(ctx, &sessionsv1.Filter{Limit: int32(limit + 15), ExcludeSources: hiddenSources, Profile: s.profile})
 	if err != nil {
@@ -1180,14 +1158,13 @@ type scrolled struct {
 	Warning  string   `json:"warning,omitempty"`
 }
 
-// Why a scroll anchor of the session's own lineage is refused, and what the model is told of it, empty when it is not: one taken back by
-// an undo or a rewind, which nobody reads, and one still in its live context, which it already holds
+// Rejects scroll anchors that were removed or remain in the caller's active context
 func (s search) refused(ctx context.Context, message *sessionsv1.Message, owner string) (string, string) {
 	switch {
 	case message == nil || !s.sameLineage(ctx, owner, s.current) || message.GetCompacted():
 		return "", ""
 	case message.GetRemoved():
-		return "That message was taken back by an undo or a rewind.", "scroll rejected: the anchor was taken back in the current session lineage"
+		return "That message was removed by an undo or rewind.", "scroll rejected: anchor was removed in the current session lineage"
 	case !s.leftContext(ctx, owner):
 		return "That message is part of this conversation already.", "scroll rejected: anchor lives in the current session lineage " +
 			"(already in your active context)"
@@ -1195,11 +1172,11 @@ func (s search) refused(ctx context.Context, message *sessionsv1.Message, owner 
 	return "", ""
 }
 
-// Scroll: the messages around an anchor, no search and no bookends
+// Returns a message window centered on anchor within session id
 func (s search) scroll(ctx context.Context, id string, raw any, size any) string {
 	anchor, ok := integer(raw)
 	if _, isBool := raw.(bool); !ok || isBool {
-		return failure("The call did not say which message to read around.", "scroll requires integer around_message_id")
+		return failure("Missing target message ID for scroll.", "scroll requires integer around_message_id")
 	}
 	width := clamp(size, 5, 1, 20)
 	owner, message := s.locate(ctx, anchor)

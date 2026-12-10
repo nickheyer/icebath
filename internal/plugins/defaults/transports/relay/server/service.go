@@ -19,7 +19,7 @@ type service struct {
 	relay  *Relay
 }
 
-// Registers the Connect service of the relay
+// Serve registers the relay Connect RPC service.
 func Serve(registry *server.Registry, cfg *config.Config, relay *Relay) {
 	registry.Register(&service{config: cfg, relay: relay})
 }

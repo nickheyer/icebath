@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Who may hold an agent desktop, as the label names them
+// Valid values for the desktop lease holder label.
 var holders = []string{botdesktop.Human, botdesktop.Agent}
 
 type measures struct {
@@ -17,12 +17,12 @@ type measures struct {
 	desktop *botdesktop.Desktop
 }
 
-// What the agent desktops measure of themselves: whether the desktop of each profile that may run one runs, and who holds it
+// Register registers agent desktop running and lease metrics.
 func Register(host *monitoring.Monitoring, cfg *config.Config, bd *botdesktop.Desktop) {
 	host.Register(measures{config: cfg, desktop: bd})
 }
 
-// One for true, zero for false
+// flag converts a boolean to 1 or 0.
 func flag(on bool) float64 {
 	if on {
 		return 1
@@ -53,7 +53,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.desktop.held", About: "Agent desktops held, by who holds them", Unit: "{desktop}", Kind: monitoring.Gauge,
+		{Name: "icebath.desktop.held", About: "Number of agent desktops by current controller", Unit: "{desktop}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{{Name: "by", Values: holders}}, Read: func(context.Context) []monitoring.Point {
 				names, err := profile.Names(m.config)
 				if err != nil {

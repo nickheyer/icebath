@@ -7,40 +7,38 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A key, and the address of an OAuth callback whose code and token are opaque, which only the strict scrub of what a summary carries masks
-// (upstream tests/agent/test_compaction_redaction_boundaries.py)
+// Sample leaked API key and OAuth callback URL used to verify strict summary redaction.
 var (
 	leakedKey = "sk-proj-" + strings.Repeat("a", 40)
 	oauthURL  = "https://localhost/callback?code=opaque-code-123&access_token=opaque-token-456&state=keep"
 )
 
-// Fails unless the text has the key and the opaque values of the address masked and the rest of the address kept (upstream _assert_clean)
+// assertClean verifies that API keys and opaque OAuth parameters are masked while non-secret query parameters remain intact.
 func assertClean(t *testing.T, what, text string) {
 	t.Helper()
 	for _, leaked := range []string{leakedKey, "sk-proj-", "code=opaque-code-123", "access_token=opaque-token-456"} {
 		if strings.Contains(text, leaked) {
-			t.Errorf("%s carries %q: %s", what, leaked, text)
+			t.Errorf("%s leaked %q: %s", what, leaked, text)
 		}
 	}
 	for _, kept := range []string{"code=***", "access_token=***", "state=keep"} {
 		if !strings.Contains(text, kept) {
-			t.Errorf("%s lacks %q: %s", what, kept, text)
+			t.Errorf("%s missing %q: %s", what, kept, text)
 		}
 	}
 }
 
-// What a summary carries is masked strictly for every profile, the credentials of addresses included, and empty text stays empty
+// Verify that masked redacts secrets and URL credentials across empty and named profiles while preserving empty input.
 func TestMaskedIsStrictForEveryProfile(t *testing.T) {
 	for _, profile := range []string{"", "summary-profile"} {
-		assertClean(t, "the masked text of profile "+profile, masked(profile, "key "+leakedKey+" url "+oauthURL))
+		assertClean(t, "masked output for profile "+profile, masked(profile, "key "+leakedKey+" url "+oauthURL))
 		if got := masked(profile, ""); got != "" {
-			t.Errorf("empty text of profile %q was masked to %q", profile, got)
+			t.Errorf("masked empty string for profile %q = %q", profile, got)
 		}
 	}
 }
 
-// The records the summariser reads have the text of each message, the arguments of each tool call and each tool result masked (upstream
-// test_serializer_input_redacts_content_and_tool_args)
+// Verify that records redacts message bodies, tool arguments, and tool results.
 func TestRecordsMaskContentAndToolArguments(t *testing.T) {
 	turns := []*sessionsv1.Message{
 		{Role: sessionsv1.Role_ROLE_USER, Text: "token " + leakedKey + " url " + oauthURL},
@@ -50,15 +48,15 @@ func TestRecordsMaskContentAndToolArguments(t *testing.T) {
 	}
 	read := records("", turns)
 	if len(read) != len(turns) {
-		t.Fatalf("the summariser reads %d records of %d messages: %q", len(read), len(turns), read)
+		t.Fatalf("records returned %d entries for %d turns: %q", len(read), len(turns), read)
 	}
-	assertClean(t, "the records", strings.Join(read, "\n\n"))
+	assertClean(t, "records", strings.Join(read, "\n\n"))
 	if !strings.Contains(read[1], "terminal(") || !strings.HasPrefix(read[2], "[TOOL RESULT call-1]: ") {
-		t.Errorf("the records lost the call or the result they name: %q", read)
+		t.Errorf("records lost tool call or result labels: %q", read)
 	}
 }
 
-// The summary built without the summariser has the turns it tells of masked (upstream test_fallback_summary_redacts_secrets)
+// Verify that staticSummary redacts secrets across compacted turns.
 func TestStaticSummaryMasksTheTurns(t *testing.T) {
 	c := &compressor{}
 	turns := []*sessionsv1.Message{
@@ -66,32 +64,32 @@ func TestStaticSummaryMasksTheTurns(t *testing.T) {
 		{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "ran curl " + oauthURL},
 	}
 	summary := c.staticSummary("", turns, "test outage")
-	assertClean(t, "the summary built without the summariser", summary)
+	assertClean(t, "staticSummary", summary)
 	if !strings.Contains(summary, "User asked: ") || !strings.Contains(summary, "test outage") {
-		t.Errorf("the summary lost the ask or the reason: %s", summary)
+		t.Errorf("staticSummary missing task or failure reason: %s", summary)
 	}
 }
 
-// The focus a summary derives from the user's newest messages is masked (upstream test_auto_focus_topic_redacted)
+// Verify that deriveFocus redacts secrets from recent user messages.
 func TestDerivedFocusIsMasked(t *testing.T) {
 	focus := deriveFocus("", []*sessionsv1.Message{
 		{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "older assistant turn"},
 		{Role: sessionsv1.Role_ROLE_USER, Text: "focus has " + leakedKey + " and " + oauthURL},
 	})
 	if focus == "" {
-		t.Fatal("no focus was derived from the user's message")
+		t.Fatal("deriveFocus returned empty string")
 	}
-	assertClean(t, "the derived focus", focus)
+	assertClean(t, "deriveFocus", focus)
 }
 
-// What a memory provider hands the summariser is masked before it is quoted as data
+// Verify that memorySection redacts secrets before wrapping memory context as JSON.
 func TestMemorySectionIsMasked(t *testing.T) {
 	section := memorySection("", "remembered "+leakedKey+" at "+oauthURL)
 	if !strings.Contains(section, "<memory-provider-context>") {
-		t.Fatalf("the memory section is %q", section)
+		t.Fatalf("memorySection = %q", section)
 	}
-	assertClean(t, "the memory section", section)
+	assertClean(t, "memorySection", section)
 	if got := memorySection("", "   "); got != "" {
-		t.Errorf("blank memory gave the section %q", got)
+		t.Errorf("whitespace memorySection = %q, want empty", got)
 	}
 }

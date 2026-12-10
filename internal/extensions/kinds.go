@@ -10,19 +10,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds the host takes for itself: the widgets its screens show, and the events extensions hear of one another
+// Built-in host registration kinds for widgets and inter-extension event subscriptions.
 var own = []Kind{
 	{Noun: "widget", Spec: &protocolv1.Widget{}, Slash: true},
 	{Noun: "subscription", Spec: &protocolv1.Subscription{}},
 }
 
-// One registration of a kind, its spec read into the message of the kind
+// Item pairs a registration key with its decoded protobuf spec.
 type Item[M proto.Message] struct {
 	Key  string
 	Spec M
 }
 
-// What the guest registered of the kind of M, in the order it did, a spec that does not read left out
+// Specs returns all valid registrations of message type M from guest in registration order.
 func Specs[T any, M interface {
 	*T
 	proto.Message
@@ -42,9 +42,7 @@ func Specs[T any, M interface {
 	return out
 }
 
-// Registrations of the extension the host takes, in the order they came: those of a kind no registrant takes, of a kind of trust its
-// manifest does not grant, of a vetted kind from an extension that was not installed from the catalog at an official or verified entry, of
-// a key taken twice in a kind, or whose spec does not read, left out
+// accepted filters registrations against registered kinds, manifest grants, vetting requirements, deduplication, and spec decoding.
 func (h *Extensions) accepted(e *Extension, registrations []*protocolv1.Registration) []*protocolv1.Registration {
 	h.offer(e, registrations)
 	kinds := map[string]Kind{}
@@ -72,25 +70,24 @@ func (h *Extensions) accepted(e *Extension, registrations []*protocolv1.Registra
 	return out
 }
 
-// Whether the extension may bring registrations of the kind: its manifest grants the kind when it is one of trust, and a vetted kind comes
-// from the catalog at an official or verified entry
+// Brings reports whether e is permitted to register capabilities of kind.
 func (e *Extension) Brings(kind Kind) bool {
 	if kind.Grant != "" && (e.Manifest == nil || !slices.Contains(e.Manifest.Grants.Kinds, kind.Grant)) {
 		return false
 	}
-	// An extension a project keeps brings only what serves the sessions of that project
+	// Project-local extensions may only register project-scoped kinds.
 	if e.Place != "" && !kind.Project {
 		return false
 	}
 	return !kind.Vetted || e.Vetted()
 }
 
-// Whether the extension was installed from the catalog at an entry the catalog lists as official or verified
+// Vetted reports whether e was installed from an official or verified catalog entry.
 func (e *Extension) Vetted() bool {
 	return e.Record.Source == FromCatalog && e.Record.Entry != "" && slices.Contains(defaultTiers, e.Record.Tier)
 }
 
-// Kinds of trust the manifest grants that a registrant of this build takes, in the order they were registered
+// Trusted returns all granted capability kinds declared in m in registration order.
 func (h *Extensions) Trusted(m *Manifest) []Kind {
 	var out []Kind
 	for _, kind := range h.Kinds() {
@@ -101,8 +98,7 @@ func (h *Extensions) Trusted(m *Manifest) []Kind {
 	return out
 }
 
-// What the extension may do, one line each in a user's words: what its grants reach, then what each kind of trust it brings and each
-// request it is granted may do, a strong right said as such, and the kinds and requests its manifest grants that this build takes none of
+// Allows formats human-readable permission lines for m, including file/host/env grants, trusted kinds, and host request grants.
 func (h *Extensions) Allows(m *Manifest) []string {
 	out := m.Lines()
 	known := map[string]bool{}
@@ -110,13 +106,13 @@ func (h *Extensions) Allows(m *Manifest) []string {
 		known[kind.Grant] = true
 		trust := strs.Full(kind.Trust)
 		if kind.Vetted {
-			trust += " Taken only from an extension the catalog lists as official or verified."
+			trust += " Allowed only for official or verified catalog extensions."
 		}
 		out = append(out, trust)
 	}
 	for _, granted := range m.Grants.Kinds {
 		if !known[granted] {
-			out = append(out, "Brings a kind "+granted+", which this icebath does not take.")
+			out = append(out, "Declares capability kind "+granted+", which this icebath build does not support.")
 		}
 	}
 	answered := map[string]bool{}
@@ -124,19 +120,19 @@ func (h *Extensions) Allows(m *Manifest) []string {
 		answered[answer.Grant] = true
 		trust := strs.Full(answer.Trust)
 		if answer.Strong {
-			trust += " This is a strong right: what it does there counts as done by you, so grant it only to code you trust as much."
+			trust += " High-privilege grant: actions performed under it count as your own."
 		}
 		out = append(out, trust)
 	}
 	for _, granted := range m.Grants.Requests {
 		if !answered[granted] {
-			out = append(out, "Asks for "+granted+", which this icebath does not answer.")
+			out = append(out, "Requests "+granted+", which this icebath build does not support.")
 		}
 	}
 	return out
 }
 
-// Profiles of the guests the host made, running or stopped, by name: those whose extensions ran code since icebath started
+// Profiles returns the sorted names of profiles that have created extension guests since startup.
 func (h *Extensions) Profiles() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()

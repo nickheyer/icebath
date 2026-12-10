@@ -9,12 +9,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// codex is the provider kind with the sign-in that the Codex Responses transport uses.
+// codex is the provider ID used for ChatGPT/Codex OAuth credentials.
 const codex = "openai"
 
-// unsupported is the client-side search answer, used only when the transport could not send web_search to OpenAI.
+// unsupported is returned if client-side search runs instead of server-side web_search.
 const unsupported = "openai-native declares OpenAI's server-side web_search tool, which cannot run as a client-side search and requires the " +
-	"Codex Responses transport (provider openai with ChatGPT sign-in). For client-side search, ask the user to pick Firecrawl or another service in /web."
+	"Codex Responses transport (openai provider with ChatGPT sign-in). For client-side search, pick Firecrawl or another provider in /web."
 
 type backends struct {
 	providers *provider.Registry
@@ -29,11 +29,11 @@ func (b backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:  "openai-native",
 		Title: "OpenAI web search",
-		About: "Search that OpenAI runs, with your ChatGPT or Codex sign-in",
+		About: "Server-side OpenAI web search using your ChatGPT or Codex sign-in",
 		Plans: []web.Plan{{
 			Title:  "With your sign-in",
 			Badge:  "built in · search only",
-			About:  "Needs a ChatGPT or Codex sign-in, and another service to read pages",
+			About:  "Requires ChatGPT or Codex sign-in and a separate extraction provider",
 			Prompt: "ChatGPT or Codex sign-in",
 			SignIn: codex,
 		}},

@@ -2,7 +2,7 @@ package bridge
 
 import "encoding/json"
 
-// Methods the bridge answers
+// RPC methods exposed by the bridge.
 const (
 	MethodInitialize    = "initialize"
 	MethodValidate      = "plugins/validate"
@@ -29,14 +29,13 @@ const (
 	MethodModelYield    = "llm/yield"
 )
 
-// Schema every scope icebath opens is marked with
+// SchemaVersion identifies the icebath runtime scope schema.
 const SchemaVersion = "icebath.relay.runtime.v1"
 
-// Code a failure of icebath's own side of a managed call is answered with: the bridge raises it as the callback's, and a failure of the
-// managed call it unwinds comes back marked as icebath's own
+// CodeCallback is the JSON-RPC error code used for host-side callback failures.
 const CodeCallback = -32001
 
-// Handshake icebath opens with
+// Initialize is the handshake request payload.
 type Initialize struct {
 	Protocol int    `json:"protocol"`
 	Profile  string `json:"profile"`
@@ -44,7 +43,7 @@ type Initialize struct {
 	Runtime  string `json:"runtime"`
 }
 
-// What the bridge answers the handshake with
+// Hello is the handshake response payload.
 type Hello struct {
 	Protocol int      `json:"protocol"`
 	Bridge   string   `json:"bridge"`
@@ -53,21 +52,20 @@ type Hello struct {
 	Codecs   []string `json:"codecs"`
 }
 
-// Plugins file of the profile and the kinds of plugin it keeps off
+// Plugins specifies the plugins configuration file and per-profile disabled plugin kinds.
 type Plugins struct {
 	File string   `json:"file,omitempty"`
 	Off  []string `json:"off,omitempty"`
 }
 
-// What the plugins of a file resolve to, and whether any of them is on
+// Validated is the result of validating plugins.toml without activating plugins.
 type Validated struct {
 	Report  Report `json:"report"`
 	Managed bool   `json:"managed"`
 	Plugins []Held `json:"plugins"`
 }
 
-// What came of activating the plugins: active with some on, disabled with none on, foreign when another host holds the configuration,
-// failed with why, refused when the runtime holds a plugin kept off for the profile, which it was closed for
+// Activated is the result of loading and activating plugins in the runtime.
 type Activated struct {
 	State   string `json:"state"`
 	Managed bool   `json:"managed"`
@@ -76,7 +74,7 @@ type Activated struct {
 	Plugins []Held `json:"plugins"`
 }
 
-// States of an activation
+// Activation states.
 const (
 	Active   = "active"
 	Disabled = "disabled"
@@ -85,8 +83,7 @@ const (
 	Refused  = "refused"
 )
 
-// One plugin as the runtime holds it after an activation, or as a reading of the file would have it: a component by its kind, a dynamic
-// plugin by its id
+// Held describes a resolved component or dynamic plugin status.
 type Held struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
@@ -95,21 +92,21 @@ type Held struct {
 	Failure string `json:"failure"`
 }
 
-// States of a plugin
+// Per-plugin states.
 const (
-	// On and loaded
+	// Enabled and loaded.
 	HeldLoaded = "loaded"
-	// Kept off for the profile and not loaded
+	// Disabled for this profile and not loaded.
 	HeldKeptOff = "kept_off"
-	// Kept off for the profile and loaded all the same, which the runtime is refused for
+	// Disabled for this profile but loaded anyway, causing runtime rejection.
 	HeldRefused = "refused"
-	// Off in the file, a dynamic plugin not selected, or one that failed its checks
+	// Disabled in config, unselected dynamic plugin, or failed validation.
 	HeldOff        = "off"
 	HeldUnselected = "not_selected"
 	HeldFailed     = "failed"
 )
 
-// Report of the plugin host as nemo_relay gives it
+// Report mirrors the configuration report returned by nemo_relay.
 type Report struct {
 	Config struct {
 		Diagnostics []Diagnostic `json:"diagnostics"`
@@ -122,7 +119,7 @@ type Report struct {
 	} `json:"resolved_config"`
 }
 
-// One thing the plugin host found of the configuration
+// Diagnostic represents one configuration validation issue.
 type Diagnostic struct {
 	Level     string `json:"level"`
 	Code      string `json:"code"`
@@ -132,14 +129,14 @@ type Diagnostic struct {
 	Count     int    `json:"count"`
 }
 
-// One component of the resolved configuration: a plugin of a kind, on or off, and how it is set
+// Component represents a resolved static plugin component.
 type Component struct {
 	Kind    string         `json:"kind"`
 	Enabled bool           `json:"enabled"`
 	Config  map[string]any `json:"config"`
 }
 
-// One dynamic plugin the configuration names, whether it was selected and how its checks stood
+// Dynamic represents a resolved dynamic plugin entry.
 type Dynamic struct {
 	ID       string            `json:"plugin_id"`
 	Manifest string            `json:"manifest_ref"`
@@ -149,7 +146,7 @@ type Dynamic struct {
 	Failure  map[string]string `json:"failure"`
 }
 
-// Scope of a session, opened under the turn of the session that started it for a subagent's
+// SessionOpen opens a relay session scope, nested under the parent turn for subagents.
 type SessionOpen struct {
 	Session    string         `json:"session"`
 	Parent     string         `json:"parent,omitempty"`
@@ -159,7 +156,7 @@ type SessionOpen struct {
 	At         float64        `json:"at,omitempty"`
 }
 
-// A new segment of a session's scope
+// SessionRotate starts a new segment within an active session scope.
 type SessionRotate struct {
 	Session string         `json:"session"`
 	Reason  string         `json:"reason"`
@@ -167,14 +164,14 @@ type SessionRotate struct {
 	At      float64        `json:"at,omitempty"`
 }
 
-// End of a session's scope
+// SessionClose closes a session scope.
 type SessionClose struct {
 	Session string         `json:"session"`
 	Output  map[string]any `json:"output,omitempty"`
 	At      float64        `json:"at,omitempty"`
 }
 
-// Scope of a turn
+// TurnBegin opens a turn scope.
 type TurnBegin struct {
 	Session  string         `json:"session"`
 	Turn     string         `json:"turn"`
@@ -183,7 +180,7 @@ type TurnBegin struct {
 	At       float64        `json:"at,omitempty"`
 }
 
-// End of a turn's scope, with how the turn ended
+// TurnEnd closes a turn scope with its outcome.
 type TurnEnd struct {
 	Session string  `json:"session"`
 	Turn    string  `json:"turn"`
@@ -191,7 +188,7 @@ type TurnEnd struct {
 	At      float64 `json:"at,omitempty"`
 }
 
-// Scope of one model request, under its turn or its session
+// CallBegin opens a model request scope.
 type CallBegin struct {
 	Session string  `json:"session"`
 	Turn    string  `json:"turn,omitempty"`
@@ -200,7 +197,7 @@ type CallBegin struct {
 	At      float64 `json:"at,omitempty"`
 }
 
-// End of a model request's scope, with what came of it
+// CallEnd closes a model request scope.
 type CallEnd struct {
 	Session string         `json:"session"`
 	Request string         `json:"request"`
@@ -208,7 +205,7 @@ type CallEnd struct {
 	At      float64        `json:"at,omitempty"`
 }
 
-// A mark in a session, such as a compaction
+// Mark records a lifecycle marker event in a session.
 type Mark struct {
 	Session string         `json:"session"`
 	Name    string         `json:"name"`
@@ -216,7 +213,7 @@ type Mark struct {
 	At      float64        `json:"at,omitempty"`
 }
 
-// One tool call run through the tool pipeline of Relay
+// ToolExecute runs a tool call through the relay tool pipeline.
 type ToolExecute struct {
 	Exec     string         `json:"exec"`
 	Session  string         `json:"session"`
@@ -227,8 +224,7 @@ type ToolExecute struct {
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
-// What came of a tool call through Relay: the tool's own result (Same) or one in its place, the arguments the tool ran with, a refusal before
-// it ran, and a failure of the plugins after it ran
+// ToolExecuted returns the outcome of a relay-managed tool call.
 type ToolExecuted struct {
 	Same    bool           `json:"same"`
 	Result  string         `json:"result"`
@@ -238,7 +234,7 @@ type ToolExecuted struct {
 	Post    string         `json:"post"`
 }
 
-// One model request run through the model pipeline of Relay, its body as the wire sends it
+// ModelExecute runs an HTTP model request through the relay model pipeline.
 type ModelExecute struct {
 	Exec      string            `json:"exec"`
 	Session   string            `json:"session"`
@@ -252,8 +248,7 @@ type ModelExecute struct {
 	Metadata  map[string]any    `json:"metadata,omitempty"`
 }
 
-// What came of a model request through Relay: the provider's own answer (Same) or one in its place, a refusal before it went out, and a
-// failure of the plugins after it was answered
+// ModelExecuted returns the outcome of a relay-managed model request.
 type ModelExecuted struct {
 	Same      bool            `json:"same"`
 	Response  json.RawMessage `json:"response"`
@@ -263,7 +258,7 @@ type ModelExecuted struct {
 	Delivered bool            `json:"delivered"`
 }
 
-// A model request of a wire Relay can't manage, recorded as it went
+// ModelRecord records an unmanaged model request for observation.
 type ModelRecord struct {
 	Session   string         `json:"session"`
 	Turn      string         `json:"turn,omitempty"`
@@ -278,7 +273,7 @@ type ModelRecord struct {
 	Ended     float64        `json:"ended"`
 }
 
-// How the runtime stands: its plugins, its sessions, the events its plugins saw by kind and the latest of them
+// Standing summarizes runtime state, active sessions, and plugin event counters.
 type Standing struct {
 	State    string         `json:"state"`
 	Managed  bool           `json:"managed"`
@@ -287,7 +282,7 @@ type Standing struct {
 	Events   []Event        `json:"events"`
 }
 
-// One event of the runtime as its plugins saw it
+// Event represents one recorded plugin event.
 type Event struct {
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
@@ -295,24 +290,24 @@ type Event struct {
 	At       string `json:"at"`
 }
 
-// What the bridge asks of icebath's side of a managed call
+// Host-side RPC payloads invoked by the bridge during managed calls.
 type (
-	// Runs the tool on the arguments Relay leaves
+	// ToolRun executes the underlying tool with relay-modified arguments.
 	ToolRun struct {
 		Exec string         `json:"exec"`
 		Args map[string]any `json:"args"`
 	}
-	// Sends the model request: the body with what plugins changed, nil for the request as it was, and the headers they set
+	// ModelSend dispatches the upstream model HTTP request.
 	ModelSend struct {
 		Exec    string            `json:"exec"`
 		Content json.RawMessage   `json:"content"`
 		Headers map[string]string `json:"headers"`
 	}
-	// Asks for the next chunk of the stream the request opened
+	// ModelNext pulls the next SSE chunk from a streaming model response.
 	ModelNext struct {
 		Exec string `json:"exec"`
 	}
-	// Hands over a chunk of the stream as Relay's plugins leave it
+	// ModelYield delivers a plugin-transformed SSE chunk.
 	ModelYield struct {
 		Exec  string          `json:"exec"`
 		Chunk json.RawMessage `json:"chunk"`

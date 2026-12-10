@@ -22,10 +22,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Prefixes of the trees icebath names itself, aged on the base tier. Any other tree is named by the user and gets three times as long
+// Prefixes for icebath-managed worktrees, which use the base idle threshold. User-named worktrees get 3x.
 var autoPrefixes = []string{"icebath-", "subagent-"}
 
-// Idle hours before a tree may be reclaimed: the base tier for trees icebath named, three times it for the user's
+// Tier returns the idle hour threshold before a worktree is eligible for cleanup.
 func Tier(name string, hours float64) float64 {
 	for _, prefix := range autoPrefixes {
 		if strings.HasPrefix(name, prefix) {
@@ -35,7 +35,7 @@ func Tier(name string, hours float64) float64 {
 	return hours * 3
 }
 
-// Tree past its tier, when it was last changed and whether it is past three times its tier
+// candidate represents a worktree past its idle threshold.
 type candidate struct {
 	entry string
 	mtime time.Time
@@ -44,7 +44,7 @@ type candidate struct {
 
 var kanbanPrefix = regexp.MustCompile(`^t_[0-9a-f]+`)
 
-// Trees under .worktrees past their tier by the time of their folder alone, kanban trees left out
+// candidates lists .worktrees subdirectories past their idle tier by mtime, excluding kanban trees.
 func candidates(dir string, hours float64, now time.Time) []candidate {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -66,16 +66,14 @@ func candidates(dir string, hours float64, now time.Time) []candidate {
 	return out
 }
 
-// A candidate with its verdict, dirty, unpushed, locked-live, reap or reap-keep-branch, and the state of its lock
+// pruneVerdict pairs a candidate worktree with its cleanup verdict and lock state.
 type pruneVerdict struct {
 	candidate
 	verdict string
 	lock    string
 }
 
-// Classifies the candidates, several at a time and changing nothing: whether they hold work, have unpushed commits, are locked by a
-// process or session still there, or may be reaped with or without their branch. Verdicts reached on a shallow clone's history are not
-// kept
+// classify checks candidate worktrees concurrently for dirty state, unpushed commits, and locks without modifying them.
 func (w *Worktrees) classify(cfg *config.Config, repo string, found []candidate) []pruneVerdict {
 	ctx := context.Background()
 	cache := loadVerdicts(cfg)
@@ -118,11 +116,10 @@ func (w *Worktrees) classify(cfg *config.Config, repo string, found []candidate)
 	return verdicts
 }
 
-// Why a verdict keeps a tree that holds work
+// Human-readable keep reasons for dirty or unpushed verdicts.
 var keepReasons = map[string]string{"dirty": "uncommitted changes", "unpushed": "commits that are not pushed"}
 
-// Unlocks, removes and deletes the branch of every reapable verdict in turn: the trees kept that are older than the cutoff, and the
-// branches kept
+// reap removes clean, unlocked worktrees and returns stale unmerged paths and preserved branches.
 func (w *Worktrees) reap(repo string, verdicts []pruneVerdict, staleBefore time.Time) ([]string, map[string]bool) {
 	var stale []string
 	kept := map[string]bool{}
@@ -156,7 +153,7 @@ func (w *Worktrees) reap(repo string, verdicts []pruneVerdict, staleBefore time.
 	return stale, kept
 }
 
-// Removes one reapable tree and, unless its verdict keeps it, its branch: the branch it had, empty when it was not removed
+// reapOne removes a single worktree and deletes its branch unless keep-branch is set.
 func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 	name := filepath.Base(v.entry)
 	ctx := context.Background()
@@ -183,9 +180,7 @@ func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 	return branch, nil
 }
 
-// PruneStale removes the repository's trees that were idle past their tier and the branches without a tree, archiving trees with work
-// first unless the settings ask for the pruner's behavior from before archives. Then it reclaims the data that features saved for removed
-// checkouts
+// PruneStale sweeps stale worktrees and orphaned branches, archiving dirty worktrees unless classic mode is enabled.
 func (w *Worktrees) PruneStale(ctx context.Context, cfg *config.Config, repo string, hours float64) error {
 	defer w.Hooks().Reclaim(ctx)
 	dir := filepath.Join(repo, ".worktrees")
@@ -213,7 +208,7 @@ func (w *Worktrees) PruneStale(ctx context.Context, cfg *config.Config, repo str
 	stale, kept := w.reap(repo, w.classify(cfg, repo, found), now.Add(-7*24*time.Hour))
 	if len(stale) > 0 {
 		sort.Strings(stale)
-		log.Warn().Msgf("Kept %s older than a week with unmerged work, which /worktree can clean up: %s",
+		log.Warn().Msgf("Kept %s older than a week with unmerged work (manage with /worktree): %s",
 			strs.Count(len(stale), "worktree"), strings.Join(stale, ", "))
 	}
 	orphanBranches(repo, kept)
@@ -221,7 +216,7 @@ func (w *Worktrees) PruneStale(ctx context.Context, cfg *config.Config, repo str
 	return nil
 }
 
-// Warns when .worktrees holds ten trees or more, or five gigabytes
+// footprint warns when .worktrees reaches 10+ worktrees or 5+ GB.
 func footprint(repo string) {
 	count, mb := Summary(repo, 10)
 	if count >= 10 || mb != nil && *mb >= 5120 {
@@ -233,7 +228,7 @@ func footprint(repo string) {
 	}
 }
 
-// Deletes the local branches of trees icebath made, and of pull requests, that no tree has checked out, but the protected ones
+// orphanBranches deletes unchecked-out icebath-generated and PR branches.
 func orphanBranches(repo string, protect map[string]bool) {
 	ctx := context.Background()
 	listing, ok, err := output(ctx, repo, 10*time.Second, "branch", "--format=%(refname:short)")
@@ -271,18 +266,17 @@ func orphanBranches(repo string, protect map[string]bool) {
 	log.Debug().Int("count", len(orphaned)).Msg("Pruned orphaned branches")
 }
 
-// Whether the sweep deletes the branch once no tree has it checked out: one of a tree icebath made, or of a pull request
+// pruned reports whether branch is eligible for automatic branch pruning.
 func pruned(branch string) bool {
 	return strings.HasPrefix(branch, "icebath/icebath-") || strings.HasPrefix(branch, "pr-")
 }
 
-// Whether the branch lies where the trees icebath makes for sessions have theirs, those of subagents among them, or is one the sweep
-// deletes once no tree has it checked out, such as one of a pull request: a name another feature must not give a branch of its own
+// Claimed reports whether branch belongs to the icebath or PR namespaces reserved from other features.
 func Claimed(branch string) bool {
 	return strings.HasPrefix(branch, "icebath/") || strings.HasPrefix(branch, "icebath-subagent/") || pruned(branch)
 }
 
-// One planned action of the sweep for a tree, with what it was decided on
+// Decision represents a planned sweep action for a single worktree.
 type Decision struct {
 	Name     string  `json:"name"`
 	Path     string  `json:"path"`
@@ -300,15 +294,15 @@ type Decision struct {
 	planned  time.Time
 }
 
-// Hours rounded to a tenth
+// tenths rounds hours to one decimal place.
 func tenths(hours float64) float64 { return float64(int(hours*10+0.5)) / 10 }
 
-// What the sweep makes of a dirty or unpushed tree past its tier: its action and reason, its lock state and when it last changed
+// survivor determines the action for an idle dirty or unpushed worktree.
 func (w *Worktrees) survivor(repo, entry, verdict string, settings Settings, tier time.Duration, now time.Time) (string, string, string, time.Time) {
 	what := keepReasons[verdict]
 	lock := w.lockState(context.Background(), repo, entry, 5*time.Second)
 	if lock == "live" {
-		return "skip-live-lock", "the process that locked it still runs", lock, time.Time{}
+		return "skip-live-lock", "lock owner still running", lock, time.Time{}
 	}
 	active := lastActivity(entry)
 	if active.After(now.Add(-tier)) {
@@ -323,7 +317,7 @@ func (w *Worktrees) survivor(repo, entry, verdict string, settings Settings, tie
 	return "archive-remove", what, lock, active
 }
 
-// Archives and removes the oldest idle trees kept for their work until all of them together fit the size
+// budget marks oldest kept worktrees for archive-and-removal until total size fits under maxGB.
 func budget(decisions []*Decision, maxGB, maxFileMB float64) {
 	var eligible []*Decision
 	total := 0
@@ -348,15 +342,15 @@ func budget(decisions []*Decision, maxGB, maxFileMB float64) {
 			d.Action, d.Reason = unsafe.Action, unsafe.Reason
 			continue
 		}
-		d.Action, d.Reason = "archive-remove", fmt.Sprintf("%s, and all worktrees take more than the disk limit of %s", d.Reason, strs.Counted(maxGB, "GB"))
+		d.Action, d.Reason = "archive-remove", fmt.Sprintf("%s, and total worktree usage exceeds the %s disk limit", d.Reason, strs.Counted(maxGB, "GB"))
 		total -= *d.SizeMB
 	}
 }
 
-// Actions of the sweep that change a tree
+// Sweep actions that remove or archive a worktree.
 var destructive = []string{"remove", "remove-keep-branch", "archive-remove"}
 
-// What the sweep would do with every tree under .worktrees, changing nothing: olderThanDays, when given, only holds back removals
+// Plan computes sweep decisions for all worktrees under .worktrees without modifying anything.
 func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderThanDays *float64) []*Decision {
 	settings, now := w.Settings(cfg), time.Now()
 	dir := filepath.Join(repo, ".worktrees")
@@ -378,7 +372,7 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 		}
 		d := &Decision{Name: entry.Name(), Path: path, Action: "skip-young", Reason: "younger than its age limit", AgeHours: tenths(now.Sub(info.ModTime()).Hours())}
 		if kanbanTree.MatchString(entry.Name()) {
-			d.Action, d.Reason = "skip-kanban", "the kanban cleanup removes it"
+			d.Action, d.Reason = "skip-kanban", "managed by kanban cleanup"
 		}
 		decisions = append(decisions, d)
 	}
@@ -404,7 +398,7 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 		case len(live[v.entry]) > 0:
 			d.Action, d.Reason = "skip-live-process", "in use by process "+pids(live[v.entry])
 		case v.verdict == "locked-live":
-			d.Action, d.Reason = "skip-live-lock", "the process that locked it still runs"
+			d.Action, d.Reason = "skip-live-lock", "lock owner still running"
 		case archivable && settings.Classic():
 			d.Action, d.Reason = "keep-"+v.verdict, keepReasons[v.verdict]
 		case archivable:
@@ -438,7 +432,7 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 	return decisions
 }
 
-// Whether the branch is on a remote. When that can't be told it counts as published, so doubt keeps it
+// published reports whether branch exists on any remote (returns true on uncertainty).
 func published(repo, branch string, heads map[string]string, known bool) bool {
 	ctx := context.Background()
 	remotes, ok, err := output(ctx, repo, 10*time.Second, "remote")
@@ -457,26 +451,25 @@ func published(repo, branch string, heads map[string]string, known bool) bool {
 	return err != nil || !ok || refs != ""
 }
 
-// Why the staged state no longer matches the archive's, empty when it still does
+// indexMoved reports whether tree's staged state changed after archiving.
 func indexMoved(tree, captured string) string {
 	if state, err := StagedState(tree); err == nil && state == captured {
 		return ""
 	}
-	return "its staged changes moved after it was archived"
+	return "staged changes changed after archiving"
 }
 
-// What archiving then removing one tree came to
+// ArchiveRemoval describes the outcome of archiving and removing a worktree.
 type ArchiveRemoval struct {
 	Ref string
-	// Branch kept with the tree gone, empty for none
+	// Branch preserved after removal, or empty if deleted
 	KeptBranch string
 	Removed    bool
-	// Why the tree was kept after its archive
+	// Reason the tree was kept if removal was skipped
 	WhyKept string
 }
 
-// Archives the tree, then removes it unless it changed meanwhile, is in use, or holds what the archive lacks. Its branch goes too unless
-// it is kept, protected or published. heads gives origin's branches, read in the profile's environment when nil
+// ArchiveThenRemove snapshots tree to an archive ref and removes it unless modified, in use, or blocked.
 func (w *Worktrees) ArchiveThenRemove(cfg *config.Config, repo, tree, reason string, maxMB float64, unlock bool, heads func() (map[string]string, bool), keepBranch bool, exclude ...int) (*ArchiveRemoval, error) {
 	started := time.Now()
 	archive, err := Snapshot(repo, tree, reason, maxMB)
@@ -527,7 +520,7 @@ func (w *Worktrees) ArchiveThenRemove(cfg *config.Config, repo, tree, reason str
 	return &ArchiveRemoval{Ref: archive.Ref, Removed: true}, nil
 }
 
-// Checks one planned tree again right before it is touched: why to keep it now, and the state of its lock
+// recheck validates that a planned worktree is still safe to touch immediately before execution.
 func (w *Worktrees) recheck(repo string, d *Decision) (string, string) {
 	if !fsx.IsDir(d.Path) {
 		return "gone", ""
@@ -554,15 +547,14 @@ func (w *Worktrees) recheck(repo string, d *Decision) (string, string) {
 	return "", lock
 }
 
-// What the sweep did with one tree it archived
+// ArchivedTree records the result of a single archive-and-remove operation.
 type ArchivedTree struct {
 	Ref     string `json:"ref"`
 	Removed bool   `json:"removed"`
 	WhyKept string `json:"why_kept,omitempty"`
 }
 
-// Carries out a plan, checking each tree again right before it is archived or removed: the trees kept for their work, the branches kept,
-// and what was archived
+// Execute runs planned sweep actions after re-validating each target worktree.
 func (w *Worktrees) Execute(cfg *config.Config, repo string, plan []*Decision) ([]string, map[string]bool, []ArchivedTree) {
 	settings := w.Settings(cfg)
 	heads := sync.OnceValues(func() (map[string]string, bool) {
@@ -610,7 +602,7 @@ func (w *Worktrees) Execute(cfg *config.Config, repo string, plan []*Decision) (
 	return preserved, kept, archived
 }
 
-// Sweep plans and runs one repository's sweep, then deletes archives past their retention and branches without a tree
+// Sweep plans, executes, and cleans up stale worktrees, expired archives, and orphaned branches for repo.
 func (w *Worktrees) Sweep(cfg *config.Config, repo string, hours float64) error {
 	preserved, kept, archived := w.Execute(cfg, repo, w.Plan(cfg, repo, hours, nil))
 	removed := 0
@@ -620,11 +612,11 @@ func (w *Worktrees) Sweep(cfg *config.Config, repo string, hours float64) error 
 		}
 	}
 	if removed > 0 {
-		log.Warn().Msgf("Archived and removed %s with unmerged work. Bring any back in /worktree.", strs.Count(removed, "idle worktree"))
+		log.Warn().Msgf("Archived and removed %s with unmerged work. Restore any in /worktree.", strs.Count(removed, "idle worktree"))
 	}
 	if len(preserved) > 0 {
 		sort.Strings(preserved)
-		log.Warn().Msgf("Kept %s, and /worktree says why: %s", strs.Count(len(preserved), "stale worktree"),
+		log.Warn().Msgf("Kept %s (see /worktree for details): %s", strs.Count(len(preserved), "stale worktree"),
 			strings.Join(preserved[:min(20, len(preserved))], ", "))
 	}
 	expired, err := Expire(repo, w.Settings(cfg).ArchiveRetentionDays, false)

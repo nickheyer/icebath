@@ -1,4 +1,4 @@
-// The camofox command: points the profile at a camofox-browser server and checks it answers
+// Package cli provides the icebath camofox subcommands for configuring and checking a Camofox server.
 package cli
 
 import (
@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1/camofoxv1connect"
 )
 
-// Lines saying where to get a Camofox server and how to start one
+// serverHelp lists instructions for running a Camofox server.
 var serverHelp = []string{
 	"  How to run a Camofox server: https://github.com/jo-inc/camofox-browser",
 	"  On this computer: npm install && npm start",
@@ -26,11 +26,11 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// Prints how the server stands, an exit status of 1 when none is set or it does not answer
+// show prints the Camofox server status and exits with code 1 if unset or unreachable.
 func show(cmd *cobra.Command, st *camofoxv1.StatusResponse) error {
 	c := cli.NewConsole(cmd)
 	if st.GetUrl() == "" {
-		c.Failure("No Camofox server is set. Give its address with icebath camofox setup.")
+		c.Failure("No Camofox server is configured. Set its address with icebath camofox setup.")
 		for _, line := range serverHelp {
 			c.Say(line)
 		}
@@ -42,13 +42,13 @@ func show(cmd *cobra.Command, st *camofoxv1.StatusResponse) error {
 	}
 	c.Pairs("Camofox", rows)
 	if !st.GetReachable() {
-		c.Failure("The server does not answer. Start it, and check Address on the Camofox page in /browser.")
+		c.Failure("Server is unreachable. Start it, and check Address on the Camofox page in /browser.")
 		for _, line := range serverHelp {
 			c.Say(line)
 		}
 		return cli.Exit(1)
 	}
-	c.Success("The server answers.")
+	c.Success("Server is reachable.")
 	return nil
 }
 
@@ -59,8 +59,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "camofox",
 		GroupID: cli.GroupAbilities,
 		Short:   "Set up and check the Camofox browser server",
-		Long: "Camofox is a browser server you run yourself for the agent's browsing. Use setup to give icebath its address, and " +
-			"status to check that it answers. With no subcommand, camofox shows the status.",
+		Long: "Camofox is a self-hosted browser server for agent browsing. Use setup to configure its address and " +
+			"status to check connectivity. Without a subcommand, camofox shows server status.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			st, err := service.Status(cmd.Context(), &camofoxv1.StatusRequest{Profile: named(cmd, profile)})
@@ -70,18 +70,18 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			return show(cmd, st)
 		},
 	}
-	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to act for, instead of the one in use")
+	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to target instead of the active one")
 	var address string
 	setup := &cobra.Command{
 		Use:   "setup",
-		Short: "Save your Camofox server's address",
-		Long: "Saves your Camofox server's address and optional API key in this profile. icebath does not install or " +
-			"start Camofox. The agent can use the Camofox browser tools from its next reply.",
+		Short: "Save your Camofox server address",
+		Long: "Saves your Camofox server address and optional API key in this profile. icebath does not install or " +
+			"start Camofox. The agent can use Camofox browser tools starting on its next reply.",
 		Example: "  icebath camofox setup --url http://localhost:9377",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			console := cli.NewConsole(cmd)
-			console.Say("Camofox is a server you run yourself. icebath does not install or start it.")
+			console.Say("Camofox is a self-hosted server. icebath does not install or start it.")
 			chosen := address
 			if !cmd.Flags().Changed("url") {
 				current, err := service.Status(cmd.Context(), &camofoxv1.StatusRequest{Profile: named(cmd, profile)})
@@ -95,15 +95,15 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			console.Success("Saved it as Address on the Camofox page in /browser. The agent can use the Camofox tools from its next reply.")
+			console.Success("Saved Address on the Camofox page in /browser. The agent can use Camofox tools starting on its next reply.")
 			return show(cmd, reply.GetStatus())
 		},
 	}
-	setup.Flags().StringVar(&address, "url", "", "Camofox server address, instead of asking for it")
+	setup.Flags().StringVar(&address, "url", "", "Camofox server address instead of prompting")
 	status := &cobra.Command{
 		Use:   "status",
 		Short: "Show Camofox server status",
-		Long:  "Shows your Camofox server's address and whether it answers.",
+		Long:  "Shows your Camofox server address and reachability.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			st, err := service.Status(cmd.Context(), &camofoxv1.StatusRequest{Profile: named(cmd, profile)})
@@ -117,8 +117,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
-// comes from, the one -p picked
+// named returns the target profile from --profile, or "" to use the server's active profile.
 func named(_ *cobra.Command, flag string) string {
 	return flag
 }

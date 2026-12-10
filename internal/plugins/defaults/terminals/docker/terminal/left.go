@@ -11,37 +11,35 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
 )
 
-// Label of the containers that hand the files of a sandbox back
+// Label applied to temporary ownership-transfer helper containers.
 const handbackLabel = "icebath-handback"
 
-// Longest a question to the runtime about what icebath left on it takes, and a stop or removal of one container
+// Timeouts for listing and removing leftover containers.
 const (
 	leftWait   = 15 * time.Second
 	removeWait = 60 * time.Second
 )
 
-// A container icebath made on a runtime
+// Container describes an icebath-managed Docker or Podman container.
 type Container struct {
 	ID, Name string
-	// Label of the profile it serves: the profile's name, or a shared name with a digest of it
+	// Profile label on the container, or the shared key digest.
 	Profile string
 	Running bool
-	// It hands the files of a sandbox back, a helper that runs only for that
+	// True for temporary ownership-transfer helper containers.
 	Handback bool
 }
 
-// What icebath left on the container runtime of a profile: the containers of its sandboxes and their helpers, and whether the image icebath
-// builds is there
+// Left describes icebath containers and image presence on a container runtime.
 type Left struct {
-	// Runtime as a user is told it, and the key of the daemon it reaches, which tells two runtimes apart
+	// Display binary path and daemon cache key.
 	Program, Daemon string
 	Containers      []Container
 	Image           bool
 	engine          engine
 }
 
-// What icebath left on the runtime of the profile of the settings, its own environment naming the daemon. An error a user reads when the
-// runtime does not answer, and nothing for a profile with no runtime
+// LeftOn inspects the profile's container runtime for icebath containers and the default sandbox image.
 func LeftOn(ctx context.Context, host *terminal.Terminal, cfg *config.Config) (Left, bool, error) {
 	env := host.ChildEnv(cfg, nil)
 	program := sandbox.Docker(cfg, env)
@@ -57,7 +55,7 @@ func LeftOn(ctx context.Context, host *terminal.Terminal, cfg *config.Config) (L
 			return Left{}, true, err
 		}
 		if captured.Code != 0 {
-			return Left{}, true, fmt.Errorf("%s did not list its containers: %s", runtimeName(program), strings.TrimSpace(captured.Stderr))
+			return Left{}, true, fmt.Errorf("%s failed to list containers: %s", runtimeName(program), strings.TrimSpace(captured.Stderr))
 		}
 		for _, line := range strings.Split(strings.TrimSpace(captured.Stdout), "\n") {
 			fields := strings.Split(line, "\t")
@@ -78,22 +76,22 @@ func LeftOn(ctx context.Context, host *terminal.Terminal, cfg *config.Config) (L
 	return left, true, nil
 }
 
-// Stops the container, giving what runs in it ten seconds
+// Stop stops a container with a 10-second grace period.
 func (l Left) Stop(ctx context.Context, id string) error {
 	return l.run(ctx, "stop", "-t", "10", id)
 }
 
-// Removes the container, its files with it
+// Remove force-removes a container and its anonymous volumes.
 func (l Left) Remove(ctx context.Context, id string) error {
 	return l.run(ctx, "rm", "-f", "-v", id)
 }
 
-// Removes the image icebath builds for its sandboxes
+// RemoveImage deletes the default sandbox image built by icebath.
 func (l Left) RemoveImage(ctx context.Context) error {
 	return l.run(ctx, "rmi", sandbox.Image)
 }
 
-// Runs the runtime with the arguments, its refusal said as an error
+// run executes a runtime subcommand and returns an error if it exits non-zero.
 func (l Left) run(ctx context.Context, args ...string) error {
 	captured, err := l.engine.capture(ctx, removeWait, args...)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Program running on a pseudo console
+// Process represents a child process attached to a Windows ConPTY.
 type Process struct {
 	console windows.Handle
 	process windows.Handle
@@ -23,7 +23,7 @@ type Process struct {
 	exit    Exit
 }
 
-// Starts the command on a fresh pseudo console of the given size
+// startProcess launches command c attached to a new ConPTY of size cols by rows.
 func startProcess(c Command, cols, rows int) (*Process, error) {
 	var inRead, inWrite, outRead, outWrite windows.Handle
 	if err := windows.CreatePipe(&inRead, &inWrite, nil, 0); err != nil {
@@ -55,7 +55,7 @@ func startProcess(c Command, cols, rows int) (*Process, error) {
 	return p, nil
 }
 
-// Creates the process attached to the pseudo console
+// spawn starts the child process with the ConPTY attribute attached.
 func (p *Process) spawn(c Command) error {
 	attrs, err := windows.NewProcThreadAttributeList(1)
 	if err != nil {
@@ -92,7 +92,7 @@ func (p *Process) spawn(c Command) error {
 	return nil
 }
 
-// Environment as one block of NUL separated UTF-16 strings, nil for an empty environment to inherit
+// environBlock builds a NUL-terminated UTF-16 environment block, or nil to inherit.
 func environBlock(env []string) (*uint16, error) {
 	if len(env) == 0 {
 		return nil, nil
@@ -109,7 +109,7 @@ func environBlock(env []string) (*uint16, error) {
 	return &block[0], nil
 }
 
-// Waits for the program and records how it ended
+// wait waits for the child process to exit and records its Exit status.
 func (p *Process) wait() {
 	windows.WaitForSingleObject(p.process, windows.INFINITE)
 	var code uint32
@@ -122,7 +122,7 @@ func (p *Process) wait() {
 	close(p.done)
 }
 
-// Output of the program
+// Read reads output from the ConPTY pipe, normalizing broken-pipe errors to os.ErrClosed.
 func (p *Process) Read(b []byte) (int, error) {
 	n, err := p.out.Read(b)
 	if errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, syscall.ERROR_BROKEN_PIPE) {
@@ -131,18 +131,18 @@ func (p *Process) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Input to the program
+// Write writes input to the ConPTY pipe.
 func (p *Process) Write(b []byte) (int, error) { return p.in.Write(b) }
 
-// Tells the program the console is cols by rows
+// Resize updates the ConPTY dimensions to cols by rows.
 func (p *Process) Resize(cols, rows int) error {
 	return windows.ResizePseudoConsole(p.console, windows.Coord{X: int16(cols), Y: int16(rows)})
 }
 
-// Process id of the program
+// Pid returns the child process ID.
 func (p *Process) Pid() int { return p.pid }
 
-// Working directory of the program read from its process parameters, empty where that cannot be read
+// Cwd reads the child process working directory from its PEB, or "" if unavailable.
 func (p *Process) Cwd() string {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(p.pid))
 	if err != nil {
@@ -173,7 +173,7 @@ func (p *Process) Cwd() string {
 	return strings.TrimSuffix(windows.UTF16ToString(buf), `\`)
 }
 
-// Closes the console, then kills the program and everything under it when it lingers
+// Close closes the ConPTY and kills the process tree if it does not exit within closeGrace.
 func (p *Process) Close() {
 	p.in.Close()
 	windows.ClosePseudoConsole(p.console)
@@ -186,10 +186,10 @@ func (p *Process) Close() {
 	p.out.Close()
 }
 
-// Default shells on Windows, the first one found on the path
+// windowsShells lists preferred Windows shells in fallback order.
 var windowsShells = []string{"pwsh.exe", "powershell.exe", "cmd.exe"}
 
-// First default shell found on the path, the command shell of the system when none is
+// defaultShell returns the first available shell on PATH, or "cmd.exe".
 func defaultShell() string {
 	for _, name := range windowsShells {
 		if path, err := exec.LookPath(name); err == nil {

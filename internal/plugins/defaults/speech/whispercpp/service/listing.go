@@ -15,14 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// The Hugging Face repositories whisper.cpp publishes its model files in: speech recognition models, and voice detection models.
+// Hugging Face repositories hosting whisper.cpp speech and VAD models.
 const (
 	weightsRepository = "ggerganov/whisper.cpp"
 	vadRepository     = "ggml-org/whisper-vad"
 )
 
-// files returns the listing of a repository's model files: its .bin files that are stored with a sha256, in the repository's order, each
-// with its size and digest.
+// files lists .bin model files with SHA-256 digests from a Hugging Face repository.
 func files(env httpx.Env, repository, name, kind string) speech.List {
 	return speech.List{Service: config.Name, Name: name, Source: []string{repository},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -43,18 +42,17 @@ func files(env httpx.Env, repository, name, kind string) speech.List {
 		}}
 }
 
-// weights lists whisper.cpp's speech recognition model files.
+// weights lists whisper.cpp transcription model files.
 func weights(job *speech.Job) speech.List {
 	return files(job.Config.Getenv, weightsRepository, "models", speech.KindTranscription)
 }
 
-// detectors lists whisper.cpp's voice detection model files.
+// detectors lists whisper.cpp VAD model files.
 func detectors(job *speech.Job) speech.List {
 	return files(job.Config.Getenv, vadRepository, "voice detection models", speech.KindFile)
 }
 
-// fitting returns the model file fit for a transcription in the language: a file with languages that are not known yet, or a file that
-// speaks the language. A file's languages are known after it was downloaded and its header was read.
+// fitting filters transcription models by learned language support, allowing uninspected files to be tried once.
 func fitting(job *speech.Job, language string, tried map[string]bool) func(speech.Row) bool {
 	return func(row speech.Row) bool {
 		if tried[row.ID] {
@@ -67,14 +65,13 @@ func fitting(job *speech.Job, language string, tried map[string]bool) func(speec
 	}
 }
 
-// whisper.cpp counts a model multilingual when its vocabulary has at least this many tokens, and transcribes only English with any other.
+// multilingualVocabulary is the minimum GGML vocabulary size for multilingual whisper.cpp models.
 const multilingualVocabulary = 51865
 
-// ggmlMagic starts every whisper.cpp model file's header.
+// ggmlMagic is the expected little-endian magic header in GGML model files.
 const ggmlMagic = 0x67676d6c
 
-// languages returns the languages a downloaded model file transcribes, by the rule whisper.cpp applies to its header: none stated for a
-// multilingual model, English alone for any other.
+// languages reads the GGML header to determine supported languages (nil for multilingual, ["en"] for English-only).
 func languages(file string) ([]string, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -86,7 +83,7 @@ func languages(file string) ([]string, error) {
 		return nil, fmt.Errorf("%s is not a whisper.cpp model file: %w", file, err)
 	}
 	if header.Magic != ggmlMagic {
-		return nil, fmt.Errorf("%s is not a whisper.cpp model file.", file)
+		return nil, fmt.Errorf("%s is not a whisper.cpp model file", file)
 	}
 	if header.Vocabulary >= multilingualVocabulary {
 		return nil, nil
@@ -94,9 +91,8 @@ func languages(file string) ([]string, error) {
 	return []string{"en"}, nil
 }
 
-// modelFile returns the speech recognition model file's path, downloaded on first use: the name given when it is a file on this computer or
-// a listed file. With no name, it is the first listed file that fits the language. When a downloaded file's header shows that it does not
-// fit, the next file is tried.
+// modelFile resolves and downloads a whisper.cpp model file, checking GGML headers to skip incompatible language models when
+// auto-selecting.
 func modelFile(ctx context.Context, job *speech.Job, name, language string, say func(speech.Row)) (string, error) {
 	list := weights(job)
 	if name != "" {
@@ -126,8 +122,7 @@ func modelFile(ctx context.Context, job *speech.Job, name, language string, say 
 	}
 }
 
-// detector returns the voice detection model file's path, downloaded on first use: the setting's file on this computer or listed file,
-// otherwise the first listed file.
+// detector resolves and downloads the configured or default whisper.cpp VAD model file.
 func detector(ctx context.Context, job *speech.Job, say func(speech.Row)) (string, error) {
 	list := detectors(job)
 	if name := job.Text(config.VAD, ""); name != "" {
@@ -142,7 +137,7 @@ func detector(ctx context.Context, job *speech.Job, say func(speech.Row)) (strin
 	return fetch(ctx, job, row, say)
 }
 
-// named returns a named model file's path: a file on this computer, otherwise the listed file, downloaded on first use.
+// named resolves a local file path or downloads a listed model file by name.
 func named(ctx context.Context, job *speech.Job, list speech.List, name, what string, say func(speech.Row)) (string, error) {
 	if file := fsx.ExpandHome(name); fsx.IsFile(file) {
 		return file, nil
@@ -151,14 +146,14 @@ func named(ctx context.Context, job *speech.Job, list speech.List, name, what st
 	row, ok := speech.Find(rows, name)
 	if !ok {
 		if err != nil {
-			return "", fmt.Errorf("The %s %s could not be found, because the list of them could not be read: %w", what, name, err)
+			return "", fmt.Errorf("Failed to find %s %q because the model list could not be fetched: %w", what, name, err)
 		}
-		return "", speech.Misconfigured(fmt.Sprintf("%s is not a file on this computer, and it is not a listed %s.", name, what))
+		return "", speech.Misconfigured(fmt.Sprintf("%s is neither a local file nor a listed %s.", name, what))
 	}
 	return fetch(ctx, job, row, say)
 }
 
-// fetch downloads a listed file on first use, checked by the digest its listing states.
+// fetch downloads and verifies a listed model asset on first use.
 func fetch(ctx context.Context, job *speech.Job, row speech.Row, say func(speech.Row)) (string, error) {
 	if !job.Speech.Fetched(row.Asset()) && say != nil {
 		say(row)

@@ -12,14 +12,14 @@ type measures struct {
 	config *config.Config
 }
 
-// What the profiles measure: how many this install keeps
+// Register adds profile count metrics.
 func Register(host *monitoring.Monitoring, cfg *config.Config) {
 	host.Register(measures{config: cfg})
 }
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.profiles", About: "Profiles this install keeps", Unit: "{profile}", Kind: monitoring.Gauge,
+		{Name: "icebath.profiles", About: "Number of configured profiles", Unit: "{profile}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				names, err := profile.Names(m.config)
 				if err != nil {

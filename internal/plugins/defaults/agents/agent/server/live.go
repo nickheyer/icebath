@@ -16,26 +16,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Live returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by start time, as this
-// process's own window sees them.
+// Live returns active sessions for profile (or all profiles if empty), sorted by start time.
 func (a *Agent) Live(profile string) []*agentv1.LiveSession {
 	live, _ := a.liveIn(a.ctx, profile, "", true)
 	return live
 }
 
-// liveIn returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by start time. Mine in each
-// says whether the window asking may write that session.
-//
-// I1: every running session is listed with every detail filled, however long it has run or sat idle. Its record is read by its id,
-// whichever process the store has as its owner, so a session with lapsed ownership, or one that a compression just continued, keeps its
-// details. Its name is its title, otherwise the opening words in its first message (sessions.Named), never its id. Its model and provider
-// fall back on the route that its state last showed while its record has neither, and its conversation start is read once and kept
-// (startOf).
-//
-// I2: a read that fails never empties a detail. Each run keeps its record as last read and falls back on it. The error is returned only
-// when a run has no record read at all and the store can't be read, and a caller then keeps the list it has rather than send this one.
-//
-// I4: a running session with a record that no longer has this process as its owner is taken back (reclaim).
+// liveIn returns active sessions for profile (or all profiles if empty), sorted by start time, setting Mine from window/own.
+// It falls back to cached records on store errors (I1/I2) and triggers ownership reclaim when lapsed (I4).
 func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([]*agentv1.LiveSession, error) {
 	runs := a.held()
 	if len(runs) == 0 {
@@ -69,8 +57,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 			continue
 		}
 		read := records[id]
-		// A session that a compression just continued gave its title to its continuation, which the run moves to a moment later, so the
-		// record as last read is used until then
+		// While a compression transition moves the run to the continuation session, use the cached record.
 		if read.GetEndReason() == sessions.EndCompression {
 			read = nil
 		}
@@ -84,15 +71,14 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 		for _, n := range r.life.clients {
 			watchers += n
 		}
-		// A session waits on the user for an approval, for answers to its questions, or for a choice about an account that ran out, which a
-		// window asks
+		// Mark as waiting when pending approvals or user prompts exist.
 		waiting := len(a.approvals.Pending(id)) > 0 || r.waitsOnUser()
 		live := &agentv1.LiveSession{SessionId: id, Busy: r.busy, Waiting: waiting,
 			Watchers: int32(watchers), Holder: r.holder, Mine: a.mayWrite(r, window, own), Profile: r.profile, Surface: r.surface, Failed: r.failed,
 			Activity: r.activityNow(), ProviderTitle: r.routed.provider, Model: r.routed.model}
 		c := r.child
 		r.mu.Unlock()
-		// A subagent's goal is the task it was given
+		// For subagents, use the delegated task as the goal.
 		if c != nil {
 			live.SubagentId, live.Goal = c.id, c.named()
 		}
@@ -109,7 +95,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 		if title := a.providerTitle(a.config.In(session.GetProfile()), session.GetProvider()); session.GetProvider() != "" && title != "" {
 			live.ProviderTitle = title
 		}
-		// A subagent's session that runs again here after its starting run ended still has its subagent id
+		// Preserve subagent ID when a subagent session reopens after its parent task ended.
 		if live.SubagentId == "" {
 			live.SubagentId = session.GetSubagentId()
 		}
@@ -145,9 +131,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 	return out, missing
 }
 
-// startOf returns when the run's conversation began: when the first session in its compression chain was made. It is read once and kept
-// in the run, because it never changes, so a session far down a chain of compressions keeps its start. A read that fails, or a store that
-// can't be reached (nil), gives the session's own start this time, and the start is read again next time.
+// startOf returns the conversation start timestamp (the root session's creation time), caching it on r once confirmed.
 func (a *Agent) startOf(r *run, store sessions.Store, session *sessionsv1.Session) *timestamppb.Timestamp {
 	r.mu.Lock()
 	started := r.beganAt
@@ -172,22 +156,20 @@ func (a *Agent) startOf(r *run, store sessions.Store, session *sessionsv1.Sessio
 	return started
 }
 
-// firstOf reads the first session record in a conversation. A store that can't be reached (nil) gives an error other than ErrNotFound.
+// firstOf reads the root session record from store.
 func (a *Agent) firstOf(store sessions.Store, id string) (*sessionsv1.Session, error) {
 	if store == nil {
-		return nil, errors.New("the session store can't be reached")
+		return nil, errors.New("session store is unavailable")
 	}
 	return store.Get(a.ctx, id)
 }
 
-// lapsed reports whether a running session's record no longer has this process as its owner, while the session did not end. A compression
-// ends the session it continues, which then belongs to nobody.
+// lapsed reports whether an unended running session no longer belongs to this process.
 func lapsed(session *sessionsv1.Session) bool {
 	return session.GetEnded() == nil && !session.GetOwner().GetHere()
 }
 
-// Lets go of a session this process runs, stopping its turn. It stays stored and goes on wherever it is written next. One this process
-// does not run is refused, and one a window watches too
+// Shut stops and releases an open unwatched session from this process.
 func (a *Agent) Shut(id string) error {
 	r := a.here(id)
 	if r == nil {
@@ -208,9 +190,7 @@ func (a *Agent) Shut(id string) error {
 	return nil
 }
 
-// Lets go of a session this process runs only while no reply runs in it and no work of it goes on, as a terminal that moves to another
-// server asks, which stops nothing. The test and the letting go are one step, so no reply starts between them. One a window watches is
-// refused as Shut refuses it, one at work is refused as aborted, and one this process does not run needs nothing
+// ShutIdle releases a session only if no watchers, active turns, or background work hold it.
 func (a *Agent) ShutIdle(id string) error {
 	r := a.here(id)
 	if r == nil {
@@ -226,7 +206,7 @@ func (a *Agent) ShutIdle(id string) error {
 	r.mu.Unlock()
 	switch {
 	case dropped:
-		// The session goes on in another server, which keeps its prompt cache from the stored clock
+		// Flush cache clock before transferring the session to another server.
 		a.cacheDrop(r)
 		a.closed(r, held, "")
 	case watched:
@@ -237,8 +217,7 @@ func (a *Agent) ShutIdle(id string) error {
 	return nil
 }
 
-// Takes back a message the user sent and everything after it, then sends the text in its place, the model told when the user cut a
-// spoken reply off first. How many messages were taken back
+// Edit truncates the session at message, optionally resends text, and returns the number of removed display messages.
 func (a *Agent) Edit(ctx context.Context, id string, message int64, text string, interrupted bool) (int, error) {
 	r, err := a.run(id)
 	if err != nil {

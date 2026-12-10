@@ -1,5 +1,4 @@
-// openWakeWord: a classifier model file trained for one phrase, run over the shared mel and embedding models on the TensorFlow Lite
-// library that its Python set's pyopen-wakeword package ships
+// Package service implements local wake-word detection using openWakeWord TFLite models from pyopen-wakeword.
 package service
 
 import (
@@ -18,12 +17,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Where openWakeWord is installed
+// place is the Settings path for openWakeWord.
 const place = "Settings › Voice › Wake word › Listener › openWakeWord"
 
 func Register(registry *speech.Registry) {
 	registry.Register(speech.Services{Waking: []speech.Engine{{
-		Name: config.Name, Aliases: []string{"oww", "local"}, Title: "openWakeWord", About: "Hears its model file's trained phrase",
+		Name: config.Name, Aliases: []string{"oww", "local"}, Title: "openWakeWord", About: "Detects a trained wake phrase locally",
 		Rank: 1, Extra: config.Extra, Model: config.Model,
 		Supported: func(sp *speech.Speech) bool {
 			reason, known := sp.Packages().ExtraUnsupported(config.Extra)
@@ -37,8 +36,7 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// Bundled lists the wake models that the installed openWakeWord bundles, for the Model setting: each by its path on this computer, titled
-// by its file name. The list is empty while openWakeWord is not installed.
+// Bundled returns config options for wake models included in the installed openWakeWord package.
 func Bundled(host *packages.Packages) func(values *settings.Config) []settings.Option {
 	return func(*settings.Config) []settings.Option {
 		dir, ok := host.ExtraModule(config.Extra, "pyopen_wakeword")
@@ -47,12 +45,12 @@ func Bundled(host *packages.Packages) func(values *settings.Config) []settings.O
 		}
 		t, err := library(dir)
 		if err != nil {
-			log.Debug().Err(err).Msg("openWakeWord's library could not be loaded to list its bundled models")
+			log.Debug().Err(err).Msg("Failed to load openWakeWord library while listing bundled models")
 			return nil
 		}
 		found, err := classify(t, filepath.Join(dir, "models"))
 		if err != nil {
-			log.Debug().Err(err).Msg("openWakeWord's bundled models could not be listed")
+			log.Debug().Err(err).Msg("Failed to list bundled openWakeWord models")
 			return nil
 		}
 		options := make([]settings.Option, 0, len(found.wake))
@@ -63,8 +61,7 @@ func Bundled(host *packages.Packages) func(values *settings.Config) []settings.O
 	}
 }
 
-// resolve returns the setting's wake model file: a file on this computer, otherwise the bundled model with the same file name, for a value
-// listed on another computer.
+// resolve locates the configured wake model file on disk or by matching a bundled model name.
 func resolve(model string, found bundle) (string, error) {
 	if path := fsx.ExpandHome(model); fsx.IsFile(path) {
 		return path, nil
@@ -77,23 +74,23 @@ func resolve(model string, found bundle) (string, error) {
 		names = append(names, stem(path))
 	}
 	if len(names) == 0 {
-		return "", fmt.Errorf("There is no openWakeWord model file at %s.", model)
+		return "", fmt.Errorf("openWakeWord model file not found at %s.", model)
 	}
-	return "", fmt.Errorf("There is no openWakeWord model file at %s. The bundled models are %s.", model, strings.Join(names, ", "))
+	return "", fmt.Errorf("openWakeWord model file not found at %s. Bundled models: %s.", model, strings.Join(names, ", "))
 }
 
-// open builds the engine on the model the setting gives, a refusal naming the setting when none is set.
+// open initializes the openWakeWord engine using the configured model file.
 func open(_ context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	model := wake.Setting(config.Model)
 	if model == "" {
-		return nil, fmt.Errorf("openWakeWord has no model file for “%s”. Give it one on its page under Listener, or pick Automatic there.", wake.Phrase)
+		return nil, fmt.Errorf("No openWakeWord model file is configured for %q. Set a model under Listener or choose Automatic.", wake.Phrase)
 	}
 	if _, ok := wake.Speech.Packages().ExtraPython(config.Extra); !ok {
-		return nil, errors.New("openWakeWord is not installed. Its page under Listener installs it.")
+		return nil, errors.New("openWakeWord is not installed. Install it on the Listener settings page.")
 	}
 	dir, ok := wake.Speech.Packages().ExtraModule(config.Extra, "pyopen_wakeword")
 	if !ok {
-		return nil, errors.New("openWakeWord is missing its Python package pyopen_wakeword. Install it again in " + place + ".")
+		return nil, errors.New("openWakeWord is missing the pyopen_wakeword package. Reinstall it in " + place + ".")
 	}
 	t, err := library(dir)
 	if err != nil {
@@ -119,7 +116,7 @@ func open(_ context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	return &engine{features: f, classifier: c, threshold: wake.Sensitivity, needed: max(1, wake.Frames)}, nil
 }
 
-// Scores frames against the sensitivity as the raw threshold, firing after the confirmation frames in a row
+// engine runs openWakeWord feature extraction and classification against a score threshold and frame streak.
 type engine struct {
 	features   *features
 	classifier *classifier
@@ -153,7 +150,7 @@ func (e *engine) Process(frame []int16) (bool, error) {
 	return false, nil
 }
 
-// Clears the rolling buffers so audio from before a pause cannot fire
+// Reset clears the rolling audio and embedding buffers.
 func (e *engine) Reset() error {
 	e.streak = 0
 	e.features.reset()

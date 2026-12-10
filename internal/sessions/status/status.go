@@ -21,16 +21,12 @@ func Register(host *status.Status, s *sessions.Sessions) {
 	host.Register(report{sessions: s})
 }
 
-// plain returns text from the store or the settings as one line that is safe to show. term.SanitizeDisplay removes the escape sequences
-// and control characters that could clear the screen or hide a line, term.StripToolMetadata removes the bidi controls that would turn the
-// text around and the TAG characters a terminal never shows, and every run of spaces and line breaks becomes one space.
+// plain sanitizes store or config strings for safe single-line terminal display.
 func plain(text string) string {
 	return strs.Line(term.StripToolMetadata(term.SanitizeDisplay(text)))
 }
 
-// The sessions of the profile in the full report: how many there are and where they came from, the store they are kept in with its file,
-// size and the room left on its disk, its health when it is damaged or can't be read, the search index while it is rebuilt, automatic
-// pruning, and the folder of its exports once there is one
+// Sections returns the sessions status section for full status reports.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -38,12 +34,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	store, err := r.sessions.Of(cfg)
 	if err != nil {
-		return []status.Section{{Name: status.Sessions, Rows: []status.Row{{Label: "Session store", Value: "Can't be opened", Mark: status.Bad,
+		return []status.Section{{Name: status.Sessions, Rows: []status.Row{{Label: "Session store", Value: "Cannot be opened", Mark: status.Bad,
 			Notes: []string{strs.Full(plain(err.Error()))}}}}}
 	}
 	stats, err := store.Stats(ctx, cfg.Profile())
 	if err != nil {
-		return []status.Section{{Name: status.Sessions, Rows: []status.Row{{Label: "Session store", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Sessions, Rows: []status.Row{{Label: "Session store", Value: "Cannot be read", Mark: status.Bad,
 			Notes: []string{strs.Full(plain(err.Error()))}}}}}
 	}
 	count := status.Row{Label: "Sessions", Value: strs.Count(int(stats.GetSessions()), "session") + " with " +
@@ -62,25 +58,25 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			disk := status.Row{Label: "Disk", Value: strs.Size(float64(free)) + " free of " + strs.Size(float64(total))}
 			if sessions.Low(free, total) {
 				disk.Mark = status.Warn
-				disk.Notes = []string{"The session store's disk is low on space. /autoprune removes old sessions."}
+				disk.Notes = []string{"Session store disk space is low. Run /autoprune to remove old sessions."}
 			}
 			kept.Rows = append(kept.Rows, disk)
 		}
 	}
 	if indexing := stats.GetIndexing(); indexing != nil {
-		kept.Rows = append(kept.Rows, status.Row{Label: "Search index", Value: "Being rebuilt, " + strs.Number(float64(indexing.GetPercent())) +
+		kept.Rows = append(kept.Rows, status.Row{Label: "Search index", Value: "Rebuilding, " + strs.Number(float64(indexing.GetPercent())) +
 			"% done", Mark: status.Warn})
 	}
-	// The probe runs before the state is read, because a probe that meets structural damage latches the state
+	// Run Probe before reading State so structural damage detected by the probe latches State.
 	health := store.Health()
 	probe := health.Probe(ctx)
 	switch {
 	case health.State() == sessions.StateCorrupt || probe.Detail == sessions.DetailCorrupt:
 		kept.Mark = status.Bad
 		kept.Rows = append(kept.Rows, status.Row{Label: "Health", Value: "Damaged", Mark: status.Bad,
-			Notes: []string{"The session store has structural damage. Run icebath sessions repair to fix it, which makes a backup first."}})
+			Notes: []string{"Session store has structural damage. Run icebath sessions repair to fix it (creates a backup first)."}})
 	case probe.Status != sessions.ProbeOK:
-		unreadable := status.Row{Label: "Health", Value: "Can't be read right now", Mark: status.Warn}
+		unreadable := status.Row{Label: "Health", Value: "Unavailable", Mark: status.Warn}
 		if detail := plain(probe.Detail); detail != "" {
 			unreadable.Value += ", " + detail
 		}
@@ -92,9 +88,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if on {
 		prune = status.Row{Label: "Automatic pruning", Value: "On"}
 	}
-	prune.Value += ", by " + source
+	prune.Value += ", " + source
 	rows := []status.Row{count, kept, prune}
-	// The store says nothing of the exports, which go to a folder of the profile as the sessions service names it
+	// Exports path is derived from profile layout rather than stored in the database.
 	if exports := export.Exports(cfg.ProfileDir(cfg.Profile())); fsx.IsDir(exports) {
 		rows = append(rows, status.Row{Label: "Exports", Value: exports})
 	}

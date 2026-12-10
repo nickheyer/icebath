@@ -89,32 +89,30 @@ func (s *service) Use(ctx context.Context, request *codexappserverv1.UseRequest)
 	return response, nil
 }
 
-// What switching a provider onto the Codex app or off it did, as /codex and the RPC tell it
+// Switched describes the result of toggling a provider between the Codex app and the built-in agent.
 type Switched struct {
 	Title, Where     string
 	On, Already      bool
 	Program, Version string
-	// Sandbox and approvals the thread gets, by their option titles
+	// Option titles for the resolved sandbox and approval settings.
 	Sandbox, Asks string
-	// What the thread is handed, nil when switching off
+	// Thread handover summary, or nil when disabling the Codex app.
 	Handover *codexapptransport.Handover
-	// The report in sentences, as every client prints it
+	// User-facing summary lines for CLI, slash, and RPC clients.
 	Lines []string
 }
 
-// Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or a session alone, and says
-// what that means. The refusals and the program check come before anything is written: a provider whose kind Codex can't reach, and a
-// Codex that can't run. A switch that finds the provider running that way already writes nothing: on, it checks the setup again and says
-// so; off, it says only that. What the report could not read is a line of it, never an error
+// Use switches a provider onto or off the Codex app for a profile or session and returns a summary report.
+// Enabling validates endpoint compatibility and Codex binary availability before writing configuration.
 func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provider.Registry, cfg *config.Config, name, session string,
 	on bool) (Switched, error) {
 	instance, ok := providers.Instance(cfg, name)
 	if !ok {
-		return Switched{}, fmt.Errorf("The profile has no provider named %s. Its providers are in /providers.", name)
+		return Switched{}, fmt.Errorf("Profile has no provider named %s. Check configured providers in /providers.", name)
 	}
-	switched := Switched{Title: instance.Label(), Where: "in every session of the profile", On: on}
+	switched := Switched{Title: instance.Label(), Where: "for all sessions in this profile", On: on}
 	if session != "" {
-		switched.Where = "in this session"
+		switched.Where = "for this session"
 	}
 	if !on {
 		changed, err := codex.Use(ctx, cfg, instance.ID, session, false)
@@ -123,14 +121,14 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 		}
 		switched.Already = !changed
 		if switched.Already {
-			switched.Lines = []string{fmt.Sprintf("%s already runs on icebath's own agent %s.", switched.Title, switched.Where)}
+			switched.Lines = []string{fmt.Sprintf("%s already uses the built-in icebath agent %s.", switched.Title, switched.Where)}
 			return switched, nil
 		}
-		switched.Lines = []string{fmt.Sprintf("%s runs on icebath's own agent %s from the next message.", switched.Title, switched.Where),
+		switched.Lines = []string{fmt.Sprintf("%s will use the built-in icebath agent %s starting with the next message.", switched.Title, switched.Where),
 			restarted(session)}
 		return switched, nil
 	}
-	// A session's thread starts with the session's own settings in its folder, and the profile's start in the profile's folder
+	// Session switches evaluate session-level config overrides and workspace directory; profile switches use profile defaults.
 	settings, folder, commands := cfg, "", false
 	if session != "" {
 		seated, err := codex.Session(ctx, cfg, session)
@@ -145,8 +143,8 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 	}
 	own := settings.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex
 	if format, refused := codexapptransport.Unreachable(kind); refused && !own {
-		return Switched{}, fmt.Errorf("Codex reaches models over the OpenAI responses API alone, and %s takes %s, so the Codex app can't run it with "+
-			"the provider's account. Set Sign-in in Codex app settings in /providers to Codex's own to have Codex reach OpenAI itself.",
+		return Switched{}, fmt.Errorf("Codex only supports the OpenAI Responses API, while %s uses %s, so the Codex app cannot use the provider account. "+
+			"Set Sign-in in Codex app settings in /providers to Codex account to connect to OpenAI directly.",
 			switched.Title, format)
 	}
 	standing := codex.Standing(ctx, settings, true)
@@ -157,20 +155,20 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 	if err != nil {
 		return Switched{}, err
 	}
-	// The setup checked again hands Codex the MCP servers it refused or did not start once more
+	// Reset previously reclaimed MCP servers so Codex retries them with the refreshed configuration.
 	codex.HandAgain(cfg.Profile(), session)
 	switched.Already = !changed
 	switched.Program, switched.Version = standing.Program, standing.Version
-	head := fmt.Sprintf("%s runs on the Codex app %s from the next message.", switched.Title, switched.Where)
+	head := fmt.Sprintf("%s will use the Codex app %s starting with the next message.", switched.Title, switched.Where)
 	if switched.Already {
-		head = fmt.Sprintf("%s already runs on the Codex app %s, so its setup was checked again.", switched.Title, switched.Where)
+		head = fmt.Sprintf("%s already uses the Codex app %s; re-verified setup.", switched.Title, switched.Where)
 	}
 	lines := []string{head, fmt.Sprintf("Codex %s at %s.", switched.Version, switched.Program)}
 	handover := Handover(ctx, codex, settings, session, folder)
 	switched.Handover = &handover
 	lines = append(lines, HandoverLines(settings, handover)...)
 	sandbox, asks := settings.GetString(codexappconfig.Sandbox), settings.GetString(codexappconfig.Asks)
-	// A session offered no tool that runs commands has Codex's own commands kept to reading, each asked of the user, as its thread does
+	// Sessions without shell-execution tools clamp Codex commands to read-only and require per-command approval.
 	if session != "" && !commands {
 		sandbox, asks = codexappconfig.ReadOnly, codexappconfig.Untrusted
 	}
@@ -178,13 +176,13 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 	lines = append(lines, fmt.Sprintf("Codex runs commands in the %s sandbox and %s.", switched.Sandbox, asking(asks)))
 	switch {
 	case session != "" && !commands:
-		lines = append(lines, "This session offers no tool that runs commands, so Codex only reads and asks before each command.")
+		lines = append(lines, "This session excludes command execution tools, so Codex only reads files and asks before each command.")
 	case session == "":
-		lines = append(lines, "In a session offered no tool that runs commands, Codex only reads and asks before each command.")
+		lines = append(lines, "In sessions without command execution tools, Codex only reads files and asks before each command.")
 	}
-	lines = append(lines, offering(settings.GetString(codexappconfig.Tools)), "Codex keeps its threads and settings in "+codex.Folder(settings)+".")
+	lines = append(lines, offering(settings.GetString(codexappconfig.Tools)), "Codex stores threads and settings in "+codex.Folder(settings)+".")
 	if kind == provider.ModeChatCompletions && !own {
-		lines = append(lines, fmt.Sprintf("Codex reaches %s over the OpenAI responses API, which %s must serve at its address.", switched.Title,
+		lines = append(lines, fmt.Sprintf("Codex connects to %s over the OpenAI Responses API, which %s must support at its configured URL.", switched.Title,
 			switched.Title))
 	}
 	if changed {
@@ -194,15 +192,15 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 	return switched, nil
 }
 
-// What a change of runtime does to what came before, for the session or for every session of the profile
+// restarted explains how switching runtimes affects conversation history and prompt caching.
 func restarted(session string) string {
 	if session != "" {
-		return "The session's earlier conversation is handed to the new runtime, and the model's prompt cache starts over."
+		return "Earlier conversation history will be passed to the new runtime, and the model prompt cache will reset."
 	}
-	return "Each session's earlier conversation is handed to the new runtime with its next message, and the model's prompt cache starts over."
+	return "Each session's earlier conversation history will be passed to the new runtime on its next message, and the model prompt cache will reset."
 }
 
-// Title of the option of the setting that the value is, the value itself for one the setting does not offer
+// optionTitle returns the display title for a setting value, falling back to the raw value.
 func optionTitle(cfg *config.Config, key, value string) string {
 	if _, setting, ok := cfg.Setting(key); ok && setting.Options != nil {
 		for _, option := range setting.Options() {
@@ -214,34 +212,31 @@ func optionTitle(cfg *config.Config, key, value string) string {
 	return value
 }
 
-// When Codex asks for approval under the approval policy, as the end of a sentence
+// asking formats the approval policy description clause.
 func asking(asks string) string {
 	switch asks {
 	case codexappconfig.OnRequest:
-		return "asks for approval before it acts outside the sandbox"
+		return "asks for approval before acting outside the sandbox"
 	case codexappconfig.Untrusted:
-		return "asks for approval before each command not known to be safe"
+		return "asks for approval before each untrusted command"
 	case codexappconfig.Never:
-		return "never asks for approval, so what the sandbox blocks fails"
+		return "never asks for approval, failing actions blocked by the sandbox"
 	}
-	return "asks for approval as Approvals in Codex app settings in /providers says"
+	return "follows Approvals in Codex app settings in /providers"
 }
 
-// Which of icebath's tools Codex is offered under the Available tools setting, in a sentence
+// offering formats a sentence describing which icebath tools are exposed to Codex.
 func offering(which string) string {
 	switch which {
 	case codexappconfig.None:
-		return "Codex is offered none of icebath's tools, as Available tools in Codex app settings in /providers says."
+		return "No icebath tools are exposed to Codex, per Available tools in Codex app settings in /providers."
 	case codexappconfig.All:
-		return "Every tool of the session is offered beside Codex's own, as Available tools in Codex app settings in /providers says."
+		return "All session tools are exposed alongside Codex built-in tools, per Available tools in Codex app settings in /providers."
 	}
-	return "icebath's tools are offered beside Codex's own, but for those that run commands or work on files, as Available tools in Codex app " +
-		"settings in /providers says."
+	return "icebath tools except shell and file tools are exposed alongside Codex built-in tools, per Available tools in Codex app settings in /providers."
 }
 
-// What a Codex thread of the settings, working in the folder, is handed of the profile's MCP servers and of Codex's plugins: the session's,
-// with the servers it took back from Codex among those icebath keeps. Empty session and folder for the profile's own. What could not be
-// read of it is said in its Problem
+// Handover reads the MCP server delegation and Codex plugin status for the given settings, session, and directory.
 func Handover(ctx context.Context, codex *codexapptransport.Codex, cfg *config.Config, session, folder string) codexapptransport.Handover {
 	handover, err := codex.Handover(ctx, cfg, session, folder)
 	if err != nil {
@@ -250,31 +245,29 @@ func Handover(ctx context.Context, codex *codexapptransport.Codex, cfg *config.C
 	return handover
 }
 
-// The hand-over in sentences: under the MCP servers setting, which servers Codex runs itself, which icebath keeps running and why, and
-// the names Codex's own settings take; then the plugins Codex has ready, those it leaves off and what could not be read
+// HandoverLines formats the MCP server handover and Codex plugin state as human-readable sentences.
 func HandoverLines(cfg *config.Config, handover codexapptransport.Handover) []string {
 	var lines []string
 	offered := cfg.GetString(codexappconfig.Tools) != codexappconfig.None
 	switch cfg.GetString(codexappconfig.Servers) {
 	case codexappconfig.ServersIcebath:
 		if offered {
-			lines = append(lines, "icebath runs the profile's MCP servers and offers their tools to Codex with the rest.")
+			lines = append(lines, "icebath runs profile MCP servers and exposes their tools to Codex.")
 		} else {
-			lines = append(lines, "icebath runs the profile's MCP servers, and Codex is offered none of their tools, as Available tools in Codex app "+
-				"settings in /providers says.")
+			lines = append(lines, "icebath runs profile MCP servers, though their tools are not exposed to Codex per Available tools in Codex app settings in /providers.")
 		}
 	case codexappconfig.ServersOff:
-		lines = append(lines, "Codex is handed none of the profile's MCP servers and is offered none of their tools.")
+		lines = append(lines, "Profile MCP servers are not passed to Codex and their tools are disabled.")
 	default:
 		if len(handover.Handed)+len(handover.Kept)+len(handover.Owned) == 0 {
-			lines = append(lines, "No MCP servers are set up in this profile.")
+			lines = append(lines, "No MCP servers are configured in this profile.")
 		}
 		if len(handover.Handed) > 0 {
 			names := make([]string, len(handover.Handed))
 			for i, handed := range handover.Handed {
 				names[i] = HandedName(handed)
 			}
-			lines = append(lines, fmt.Sprintf("Codex runs %s itself: %s.", strs.Count(len(names), "MCP server"), strs.And(names)))
+			lines = append(lines, fmt.Sprintf("Codex runs %s directly: %s.", strs.Count(len(names), "MCP server"), strs.And(names)))
 		}
 		if len(handover.Kept) > 0 {
 			names := make([]string, len(handover.Kept))
@@ -282,14 +275,13 @@ func HandoverLines(cfg *config.Config, handover codexapptransport.Handover) []st
 				names[i] = kept.Name + " (" + kept.Reason + ")"
 			}
 			if offered {
-				lines = append(lines, "icebath keeps running "+strs.And(names)+", and offers their tools to Codex with its own.")
+				lines = append(lines, "icebath continues managing "+strs.And(names)+" and exposes their tools to Codex.")
 			} else {
-				lines = append(lines, "icebath keeps running "+strs.And(names)+", whose tools Codex is not offered, as Available tools in Codex app "+
-					"settings in /providers says.")
+				lines = append(lines, "icebath continues managing "+strs.And(names)+", with tools hidden per Available tools in Codex app settings in /providers.")
 			}
 		}
 		if len(handover.Owned) > 0 {
-			lines = append(lines, "Codex's own settings name "+strs.And(handover.Owned)+", so Codex runs its own servers of those names.")
+			lines = append(lines, "Codex configures "+strs.And(handover.Owned)+" in its own settings and runs them directly.")
 		}
 	}
 	if len(handover.Ready) > 0 {
@@ -300,28 +292,27 @@ func HandoverLines(cfg *config.Config, handover codexapptransport.Handover) []st
 		for i, plugin := range handover.Off {
 			names[i] = PluginID(plugin) + " (" + plugin.Available + ")"
 		}
-		lines = append(lines, "Codex plugins left off, as Codex says they can't be used: "+strs.And(names)+".")
+		lines = append(lines, "Codex plugins disabled because they are unavailable: "+strs.And(names)+".")
 	}
 	if handover.Problem != "" {
-		lines = append(lines, "Codex's plugins or settings could not all be read: "+strs.Sentence(strs.Lower(handover.Problem)))
+		lines = append(lines, "Failed to read all Codex plugins or settings: "+strs.Sentence(strs.Lower(handover.Problem)))
 	}
 	return lines
 }
 
-// A server Codex runs, by its name in the profile, the name Codex runs it under where that differs, and the settings Codex has no
-// counterpart for
+// HandedName formats a delegated MCP server name with any Codex alias and omitted options.
 func HandedName(handed codexapptransport.HandedServer) string {
 	name := handed.Name
 	if handed.Codex != "" && handed.Codex != handed.Name {
 		name += " as " + handed.Codex
 	}
 	if len(handed.Dropped) > 0 {
-		name += " (left out: " + strings.Join(handed.Dropped, ", ") + ")"
+		name += " (omitted: " + strings.Join(handed.Dropped, ", ") + ")"
 	}
 	return name
 }
 
-// A plugin of Codex by the id Codex knows it by, its name at its marketplace
+// PluginID returns the marketplace-qualified Codex plugin identifier.
 func PluginID(plugin codexapptransport.Plugin) string {
 	if plugin.Marketplace == "" {
 		return plugin.Name
@@ -393,8 +384,7 @@ func (s *service) SignIn(ctx context.Context, request *codexappserverv1.SignInRe
 	if err != nil {
 		return nil, err
 	}
-	// A browser sign-in ends at a page Codex serves on this computer, which a browser of another computer can't reach, so a window there signs
-	// in by a code
+	// Local browser OAuth redirects to localhost, so remote callers must use device code login.
 	signing, err := s.codex.SignIn(ctx, cfg, request.GetDevice() || Elsewhere(ctx))
 	if err != nil {
 		return nil, refuse(err)
@@ -402,8 +392,7 @@ func (s *service) SignIn(ctx context.Context, request *codexappserverv1.SignInRe
 	return &codexappserverv1.SignInResponse{Url: signing.URL, Code: signing.Code}, nil
 }
 
-// Whether the request came over the network from another computer: a peer address that is no loopback one. A request of this process, or
-// over a local socket, is of this computer
+// Elsewhere reports whether the RPC originated from a non-loopback peer address.
 func Elsewhere(ctx context.Context) bool {
 	info, ok := connect.CallInfoForServerContext(ctx)
 	if !ok || info.PeerAddr == "" {

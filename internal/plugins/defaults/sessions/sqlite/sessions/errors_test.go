@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// raisedBy runs the statement on the database and returns the error SQLite raised for it. The test fails when SQLite raised none
+// raisedBy executes query on db and fails if SQLite returns no error.
 func raisedBy(t *testing.T, db *sql.DB, query string) error {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), query)
@@ -32,7 +32,7 @@ func raisedBy(t *testing.T, db *sql.DB, query string) error {
 	return err
 }
 
-// scratch returns the path of a new database file in the test folder, made with the statements on one connection
+// scratch creates a new temporary database file initialized by the given SQL statements.
 func scratch(t *testing.T, statements ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "scratch.db")
@@ -47,8 +47,7 @@ func scratch(t *testing.T, statements ...string) string {
 	return path
 }
 
-// smashRoot overwrites the root page of the table in the database at path, which is real damage to that table alone. The file has no
-// write-ahead log left when this runs
+// smashRoot corrupts the root page of a single table in path (assuming no WAL file remains).
 func smashRoot(t *testing.T, path, table string) {
 	t.Helper()
 	db := openDB(t, "file:"+path+"?mode=ro")
@@ -72,7 +71,7 @@ func smashRoot(t *testing.T, path, table string) {
 	}
 }
 
-// sqliteFull returns SQLITE_FULL from a database that may not grow past the pages it has
+// sqliteFull triggers SQLITE_FULL on a database constrained to its current page count.
 func sqliteFull(t *testing.T) (string, error) {
 	path := scratch(t, `CREATE TABLE t(a)`)
 	db := openDB(t, "file:"+path)
@@ -80,7 +79,7 @@ func sqliteFull(t *testing.T) (string, error) {
 	return path, raisedBy(t, db, `INSERT INTO t VALUES (randomblob(100000))`)
 }
 
-// sqliteBusy returns SQLITE_BUSY from a write that does not wait while another connection holds the write lock
+// sqliteBusy triggers SQLITE_BUSY from an unwaited concurrent write while another connection locks the database.
 func sqliteBusy(t *testing.T) (string, error) {
 	path := scratch(t, `CREATE TABLE t(a)`)
 	holder := openDB(t, "file:"+path+"?_txlock=immediate")
@@ -92,25 +91,25 @@ func sqliteBusy(t *testing.T) (string, error) {
 	return path, raisedBy(t, openDB(t, "file:"+path+"?_pragma=busy_timeout(0)"), `INSERT INTO t VALUES (1)`)
 }
 
-// sqliteForeignKey returns SQLITE_CONSTRAINT_FOREIGNKEY from a row that names a parent that is not there
+// sqliteForeignKey triggers SQLITE_CONSTRAINT_FOREIGNKEY by inserting a row referencing a missing parent.
 func sqliteForeignKey(t *testing.T) (string, error) {
 	path := scratch(t, `CREATE TABLE p(id TEXT PRIMARY KEY)`, `CREATE TABLE c(p TEXT REFERENCES p(id))`)
 	return path, raisedBy(t, openDB(t, "file:"+path+"?_pragma=foreign_keys(1)"), `INSERT INTO c VALUES ('missing')`)
 }
 
-// sqliteReadOnly returns SQLITE_READONLY from a write on a connection opened for reads
+// sqliteReadOnly triggers SQLITE_READONLY by attempting a write on a read-only connection.
 func sqliteReadOnly(t *testing.T) (string, error) {
 	path := scratch(t, `CREATE TABLE t(a)`)
 	return path, raisedBy(t, openDB(t, "file:"+path+"?mode=ro"), `INSERT INTO t VALUES (1)`)
 }
 
-// sqliteCantOpen returns SQLITE_CANTOPEN from a read of a file that is not there, on a connection that may not create it
+// sqliteCantOpen triggers SQLITE_CANTOPEN by reading a missing file on a non-creating read-only connection.
 func sqliteCantOpen(t *testing.T) (string, error) {
 	path := filepath.Join(t.TempDir(), "missing.db")
 	return path, raisedBy(t, openDB(t, "file:"+path+"?mode=ro"), `SELECT 1`)
 }
 
-// sqliteNotADatabase returns SQLITE_NOTADB from a file that does not start the way a database does
+// sqliteNotADatabase triggers SQLITE_NOTADB from a non-SQLite file header.
 func sqliteNotADatabase(t *testing.T) (string, error) {
 	path := filepath.Join(t.TempDir(), "garbage.db")
 	if err := os.WriteFile(path, bytes.Repeat([]byte("this is not sqlite"), 512), 0o600); err != nil {
@@ -119,28 +118,27 @@ func sqliteNotADatabase(t *testing.T) (string, error) {
 	return path, raisedBy(t, openDB(t, "file:"+path), `SELECT name FROM sqlite_master`)
 }
 
-// sqliteCorrupt returns SQLITE_CORRUPT from a read of a table whose root page is damaged
+// sqliteCorrupt triggers SQLITE_CORRUPT by querying a table with a corrupted root page.
 func sqliteCorrupt(t *testing.T) (string, error) {
 	path := scratch(t, `CREATE TABLE t(a)`, `INSERT INTO t VALUES (1), (2), (3)`)
 	smashRoot(t, path, "t")
 	return path, raisedBy(t, openDB(t, "file:"+path), `SELECT a FROM t`)
 }
 
-// sqliteMalformedSchema returns SQLite's report of a malformed schema catalog from a file whose catalog holds a table it can't parse
+// sqliteMalformedSchema triggers SQLite's malformed database schema error from an unparseable schema entry.
 func sqliteMalformedSchema(t *testing.T) (string, error) {
 	path := scratch(t, `CREATE TABLE t(a)`, `PRAGMA writable_schema = ON`, `UPDATE sqlite_master SET sql = 'CREATE TABLE t(a' WHERE name = 't'`)
 	return path, raisedBy(t, openDB(t, "file:"+path), `SELECT name FROM sqlite_master`)
 }
 
-// sqliteIndexCorrupt returns SQLITE_CORRUPT_VTAB from a search of a full-text index whose structure record is damaged
+// sqliteIndexCorrupt triggers SQLITE_CORRUPT_VTAB by querying a damaged FTS virtual table.
 func sqliteIndexCorrupt(t *testing.T) (string, error) {
 	path := scratch(t, `CREATE VIRTUAL TABLE ft USING fts5(a)`, `INSERT INTO ft VALUES ('hello world')`,
 		`UPDATE ft_data SET block = X'FFFFFFFFFFFFFFFFFFFFFFFF' WHERE id = 10`)
 	return path, raisedBy(t, openDB(t, "file:"+path), `SELECT rowid FROM ft WHERE ft MATCH 'hello'`)
 }
 
-// Each failure SQLite raises crosses the store boundary as its own kind, the SQLite error still in its chain and a sentence that names
-// the database, and only structural damage latches the file
+// SQLite errors cross the store boundary with expected Kind, wrapped source error, database path message, and corruption latch behavior.
 func TestTranslateGivesEachSQLiteFailureItsKind(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -166,72 +164,71 @@ func TestTranslateGivesEachSQLiteFailureItsKind(t *testing.T) {
 			path, raised := c.make(t)
 			t.Cleanup(func() { unlatch(path) })
 			if got, ok := code(raised); !ok || got&0xff != c.code&0xff || c.code > 0xff && got != c.code {
-				t.Fatalf("the SQLite failure has code %d (%v), and the case needs %d: %v", got, ok, c.code, raised)
+				t.Fatalf("SQLite code = %d (%v), want %d: %v", got, ok, c.code, raised)
 			}
 			if cause := classify(raised); cause != c.cause {
-				t.Errorf("SQLite's failure classifies as %s, and the bucket is %s", cause, c.cause)
+				t.Errorf("SQLite error classified as %s, want %s", cause, c.cause)
 			}
 			err := translate(path, raised)
 			stored, ok := errors.AsType[*fault.StoreError](err)
 			if !ok {
-				t.Fatalf("translate returned %T %v, not a store error", err, err)
+				t.Fatalf("translate returned %T %v, want *fault.StoreError", err, err)
 			}
 			if stored.Kind != c.kind {
-				t.Errorf("translate gave the kind %q, and the kind is %q", stored.Kind.Error(), c.kind.Error())
+				t.Errorf("translate returned Kind %q, want %q", stored.Kind.Error(), c.kind.Error())
 			}
 			if !errors.Is(err, c.kind) || !errors.Is(err, fault.ErrPersistence) {
-				t.Errorf("errors.Is does not match %v to its kind and the family root", err)
+				t.Errorf("errors.Is(%v) did not match kind or ErrPersistence", err)
 			}
 			if problem, ok := errors.AsType[*sqlite.Error](err); !ok || problem.Code() != c.code && problem.Code()&0xff != c.code {
-				t.Errorf("the SQLite error is not in the chain of %v", err)
+				t.Errorf("SQLite error missing from chain of %v", err)
 			}
 			if !strings.Contains(err.Error(), filepath.Dir(path)) {
-				t.Errorf("the sentence %q does not name the database", err.Error())
+				t.Errorf("error message %q omits database path", err.Error())
 			}
 			if cause := classify(err); cause != c.cause {
-				t.Errorf("the translated error classifies as %s, and the bucket is %s", cause, c.cause)
+				t.Errorf("translated error classified as %s, want %s", cause, c.cause)
 			}
 			if _, ok := latched(path); ok != c.latches {
-				t.Errorf("translate left the latch %v, and the latch is %v", ok, c.latches)
+				t.Errorf("corruption latch = %v, want %v", ok, c.latches)
 			}
 			if again := translate(path, err); again != err {
-				t.Errorf("translate changed an error that was already in the family: %v", again)
+				t.Errorf("translate altered existing StoreError: %v", again)
 			}
 		})
 	}
 }
 
-// Contention carries the busy reason and is a transient failure, and a full disk is transient too, while damage is not
+// Contention and disk-full errors are transient, whereas corruption is non-transient and permanent.
 func TestTranslatedKindsKeepTheirFamily(t *testing.T) {
 	t.Parallel()
 	path, busy := sqliteBusy(t)
 	err := translate(path, busy)
 	if stored, _ := errors.AsType[*fault.StoreError](err); stored == nil || stored.Reason != fault.ReasonBusy {
-		t.Fatalf("contention lost its busy reason: %v", err)
+		t.Fatalf("contention missing ReasonBusy: %v", err)
 	}
 	if !errors.Is(err, fault.ErrTransient) || !contention(err) || !locked(busy) {
-		t.Errorf("contention is not a transient wait for another writer: %v", err)
+		t.Errorf("contention did not match transient/locked classification: %v", err)
 	}
 	path, full := sqliteFull(t)
 	if err := translate(path, full); !errors.Is(err, fault.ErrTransient) || !diskFull(err) || !diskFull(full) {
-		t.Errorf("a full disk is not a transient full disk: %v", err)
+		t.Errorf("disk-full error did not match transient/diskFull: %v", err)
 	}
 	path, corrupt := sqliteCorrupt(t)
 	t.Cleanup(func() { unlatch(path) })
 	if err := translate(path, corrupt); errors.Is(err, fault.ErrTransient) || !errors.Is(err, fault.ErrPermanent) {
-		t.Errorf("damage is retried as a transient failure: %v", err)
+		t.Errorf("corrupt error classified as transient: %v", err)
 	}
 }
 
-// A search index that loses the race for its own settings while it connects keeps SQLITE_BUSY and says only that its constructor failed,
-// and the code decides: a wait for another writer, never damage (upstream test_write_lock_patience, the vtable constructor case)
+// A busy FTS vtable constructor preserves SQLITE_BUSY code and classifies as contention rather than index corruption.
 func TestBusyIndexConstructorIsContention(t *testing.T) {
 	t.Parallel()
 	path := scratch(t, `PRAGMA journal_mode = DELETE`, `CREATE VIRTUAL TABLE messages_fts USING fts5(content)`)
 	reader := openDB(t, "file:"+path+"?_pragma=busy_timeout(50)")
 	reader.SetMaxOpenConns(1)
 	var tables int
-	// The reader reads the schema first, so its next statement connects the index while the other connection has the file alone
+	// Read the schema first so the next query connects the FTS vtable while the holder locks the database.
 	if err := reader.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM sqlite_master`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
@@ -246,30 +243,29 @@ func TestBusyIndexConstructorIsContention(t *testing.T) {
 	defer holder.ExecContext(t.Context(), `ROLLBACK`)
 	raised := raisedBy(t, reader, `SELECT content FROM messages_fts`)
 	if got, ok := code(raised); !ok || got&0xff != codeBusy || !strings.Contains(message(raised), "vtable constructor failed") {
-		t.Fatalf("the index answered code %d (%v): %v", got, ok, raised)
+		t.Fatalf("index returned code %d (%v): %v", got, ok, raised)
 	}
 	if !locked(raised) || !contention(raised) || classify(raised) != fault.CauseLocked || indexScoped(raised) || structural(raised) {
-		t.Fatalf("a busy index constructor classifies as %s", classify(raised))
+		t.Fatalf("busy index constructor classified as %s", classify(raised))
 	}
 	if err := translate(path, raised); !errors.Is(err, fault.ErrContention) || !errors.Is(err, fault.ErrTransient) {
-		t.Fatalf("a busy index constructor translates to %v", err)
+		t.Fatalf("busy index constructor translated to %v", err)
 	}
 }
 
-// An error SQLite did not raise, and nil, pass through translate unchanged
+// Non-SQLite errors and nil pass through translate unmodified.
 func TestTranslateLeavesOtherErrors(t *testing.T) {
 	t.Parallel()
 	plain := errors.New("bad input")
 	if got := translate("/a/b.db", plain); got != plain {
-		t.Errorf("translate changed an error SQLite did not raise: %v", got)
+		t.Errorf("translate modified non-SQLite error: %v", got)
 	}
 	if got := translate("/a/b.db", nil); got != nil {
-		t.Errorf("translate made %v from nil", got)
+		t.Errorf("translate(nil) = %v, want nil", got)
 	}
 }
 
-// A declared cause answers first, then a known result code, then the words in the upstream order: corruption before the disk words,
-// because a report of a malformed image holds the word disk
+// Classification checks typed cause, then result code, then ordered phrase matching (corruption before disk keywords).
 func TestClassifyFollowsTheOrder(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -306,50 +302,49 @@ func TestClassifyFollowsTheOrder(t *testing.T) {
 		}
 	}
 	if contention(&fault.StoreError{Kind: fault.ErrCorrupt, Text: "database is busy"}) {
-		t.Error("damage that says busy is taken for contention")
+		t.Error("corrupt error containing 'busy' treated as contention")
 	}
 	if !contention(fault.Contention("anything", nil)) || !contention(errors.New("database table is locked")) {
-		t.Error("contention is not taken for contention")
+		t.Error("contention error not classified as contention")
 	}
 	if contention(errors.New("no such table: sessions")) {
-		t.Error("a missing table is taken for contention")
+		t.Error("missing table treated as contention")
 	}
 	if schemaMalformed(errors.New("malformed database schema (x)")) {
-		t.Error("words SQLite did not raise are taken for a malformed catalog")
+		t.Error("plain error misclassified as malformed schema")
 	}
 	if !noMoreRows(errors.New("no more rows available")) || noMoreRows(errors.New("no such row")) {
-		t.Error("the step SQLite gave up on an appended log is not told apart")
+		t.Error("noMoreRows misclassified")
 	}
 }
 
-// The words of a full disk, a quota and SQLITE_FULL count, and words of other failures do not
+// Disk-full, quota, and SQLITE_FULL messages match diskFull while unrelated disk/network errors do not.
 func TestDiskFullWords(t *testing.T) {
 	t.Parallel()
 	for _, text := range []string{"database or disk is full", "disk full: session storage could not be written", "ENOSPC writing state.db",
 		"This is often a full disk, free some space", "Disk quota exceeded"} {
 		if !diskFull(errors.New(text)) {
-			t.Errorf("%q is not taken for a full disk", text)
+			t.Errorf("%q not detected as disk full", text)
 		}
 	}
 	for _, text := range []string{"network timeout", "session not found", "session storage could not be written: permission denied"} {
 		if diskFull(errors.New(text)) {
-			t.Errorf("%q is taken for a full disk", text)
+			t.Errorf("%q misclassified as disk full", text)
 		}
 	}
 	if diskFull(nil) || !diskFull(&fault.StoreError{Kind: fault.ErrDiskFull, Text: "anything"}) {
-		t.Error("diskFull does not answer by the kind first")
+		t.Error("diskFull did not prioritize typed ErrDiskFull")
 	}
 }
 
-// The sentence of every kind with a cause, read as plain text, keeps the bucket of its kind, and so does every sentence the store writes
-// for a kind, so an error that crossed a process boundary as words is placed the way the error itself is
+// Default kind messages and store error templates preserve their Cause bucket when serialized to plain text.
 func TestEveryStoreSentenceKeepsItsBucket(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []*fault.Kind{fault.ErrRowMissing, fault.ErrCompressionClosed, fault.ErrCompressionBusy, fault.ErrCompressionInProgress,
 		fault.ErrTurnLeaseLost, fault.ErrTransient, fault.ErrContention, fault.ErrDiskFull, fault.ErrCorrupt, fault.ErrQuarantined,
 		fault.ErrMalformedSchema, fault.ErrIndexCorrupt, fault.ErrReplaced, fault.ErrDeletedWAL} {
 		if got := classify(errors.New(kind.Error())); got != kind.Cause() {
-			t.Errorf("the sentence %q classifies as %s, and its kind is %s", kind.Error(), got, kind.Cause())
+			t.Errorf("kind message %q classified as %s, want %s", kind.Error(), got, kind.Cause())
 		}
 	}
 	path := "/home/someone/sessions.db"
@@ -371,24 +366,23 @@ func TestEveryStoreSentenceKeepsItsBucket(t *testing.T) {
 		{fmt.Sprintf(cantOpenText, path, filepath.Dir(path)), fault.CauseUnknown},
 	} {
 		if got := classify(errors.New(c.text)); got != c.want {
-			t.Errorf("the sentence %q classifies as %s, want %s", c.text, got, c.want)
+			t.Errorf("error message %q classified as %s, want %s", c.text, got, c.want)
 		}
 	}
 }
 
-// The errors that stop writes on a replaced file or a lost log generation match ErrHalted and their kinds, so the agent sets its
-// unsaved messages aside on both, and the lost log names the database
+// replaced and lostLog wrap ErrHalted and their specific fault kinds while lostLog includes the database path.
 func TestHaltingErrorsMatchTheirKinds(t *testing.T) {
 	t.Parallel()
 	gone := replaced()
 	if !errors.Is(gone, sessions.ErrHalted) || !errors.Is(gone, fault.ErrReplaced) || classify(gone) != fault.CauseReplaced {
-		t.Errorf("a replaced file stops writes with %v", gone)
+		t.Errorf("replaced() = %v", gone)
 	}
 	lost := lostLog("/data/sessions.db")
 	if !errors.Is(lost, sessions.ErrHalted) || !errors.Is(lost, fault.ErrDeletedWAL) || !errors.Is(lost, fault.ErrReplaced) {
-		t.Errorf("a lost log generation stops writes with %v", lost)
+		t.Errorf("lostLog() = %v", lost)
 	}
 	if classify(lost) != fault.CauseDeletedWAL || !strings.Contains(lost.Error(), "/data/sessions.db") {
-		t.Errorf("a lost log generation reads %q and classifies as %s", lost.Error(), classify(lost))
+		t.Errorf("lostLog() = %q (cause=%s)", lost.Error(), classify(lost))
 	}
 }

@@ -9,56 +9,54 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// Mark a heading carries until whitespace smoothing folds it into the next line
+// Sentinel character marking headings until whitespace normalization folds them into the following line.
 const headingMark = "\x00"
 
 func pattern(expr string) *regexp2.Regexp { return regexp2.MustCompile(expr, regexp2.None) }
 
 func whole(expr string) *regexp2.Regexp { return regexp2.MustCompile(`^(?:`+expr+`)\z`, regexp2.None) }
 
-// Text inside one span of emphasis, which never runs past the end of a paragraph
+// Inner span pattern for emphasis delimiters, bounded to a single paragraph.
 const span = `((?:(?!\n[ \t]*\n).)+?)`
 
-// Names of the HTML tags a reply may hold, which are markup and never read
+// HTML tag names stripped from spoken text.
 const htmlNames = `a|abbr|b|big|blockquote|br|center|cite|code|dd|del|details|div|dl|dt|em|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|` +
 	`samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul|var`
 
 var (
 	codeBlock = pattern("```[\\s\\S]*?```")
-	// A fence nothing closes: what follows it is code, not read, as a closed block is not
+	// Unclosed trailing code fence (stripped so streamed code prefixes are not spoken).
 	openFence   = pattern("```[\\s\\S]*\\z")
 	mdLink      = pattern(`\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)`)
 	mdImage     = pattern(`!\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)`)
 	linkAddress = pattern(`\]\([^\s)]*\)?`)
 	inlineCode  = pattern("`((?:(?!\\n[ \\t]*\\n)[^`])+)`")
 	bold        = pattern(`(?s)\*\*` + span + `\*\*`)
-	// Emphasis of single markers opens before a character that is no space and closes after one. An underscore inside a word, as in
-	// snake_case, never does
+	// Single-delimiter emphasis excludes underscores inside words (such as snake_case).
 	underscoreBold   = pattern(`(?s)__` + span + `__`)
 	italic           = pattern(`(?s)(?<!\*)\*(?![\s*])` + span + `(?<![\s*])\*(?!\*)`)
 	underscoreItalic = pattern(`(?s)(?<![\w_])_(?![\s_])` + span + `(?<![\s_])_(?![\w_])`)
 	strike           = pattern(`(?s)~~` + span + `~~`)
-	// The one rule of a star that is no markup: a star or a times sign between two numbers, or standing apart with a word or number on
-	// each side, is multiplication and said as times. Every other star is markup or a footnote mark and is dropped
+	// Treat * or × between digits or spaced between identifiers as multiplication ("times"); strip all other asterisks.
 	arithmetic = pattern(`(?<=\d)[ \t]*[*\u00d7][ \t]*(?=\d)|(?<=[\w)])[ \t]+[*\u00d7][ \t]+(?=[\w(])`)
-	// A footnote's mark, where it is cited and where it is given
+	// Footnote citations and definitions.
 	footnote    = pattern(`\[\^[^\]\s]+\]:?`)
 	headingLine = pattern(`(?m)^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$`)
 	blockquote  = pattern(`(?m)^[ \t]*(?:>[ \t]?)+`)
 	listItem    = pattern(`(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]+`)
 	rule        = pattern(`(?m)^[ \t]*(?:[-*_][ \t]*){3,}$`)
 	tableRule   = pattern(`(?m)^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$`)
-	// The pipes at the ends of a row of a table, then those between its cells, each cell read in turn
+	// Outer and inner Markdown table pipes.
 	tableEdge = pattern(`(?m)^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$`)
 	tablePipe = pattern(`[ \t]*\|[ \t]*`)
-	// Tags of HTML a reply may hold, and one whose attributes a cut falls inside
+	// HTML tags and unclosed trailing tag attributes.
 	htmlTag = pattern(`(?i)</?(?:` + htmlNames + `)(?:\s[^<>]*)?/?>`)
 	openTag = pattern(`(?i)<(?:` + htmlNames + `)\s[^<>]*\z`)
-	// Markers of markup left once every span that closes is taken out: a marker that never closes is dropped, never read
+	// Unmatched formatting delimiters remaining after span extraction.
 	strayMark = pattern("\\*+|~~|`+|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])")
-	// Brackets of a link or an image nothing closed, and any other
+	// Unmatched link/image brackets.
 	brackets = pattern(`!?\[|\]`)
-	// Markup an entity of HTML stands for, dropped once the entities are read as their characters
+	// Formatting characters stripped after HTML entity decoding.
 	entityMarks = strings.NewReplacer("*", " ", "`", " ")
 	urlText     = pattern(`https?://\S+`)
 	mediaPath   = pattern(`MEDIA:\S+?(?=[.,;:!?)\]]*(?:\s|$))`)
@@ -103,13 +101,13 @@ var (
 		{pattern(`£\s*([\d,]*\d(?:\.\d+)?)`), "pounds"}, {pattern(`\$\s*([\d,]*\d(?:\.\d+)?)`), "dollars"}}
 )
 
-// A pattern and the words it reads as
+// spoken pairs a regex pattern with its spoken replacement text.
 type spoken struct {
 	re   *regexp2.Regexp
 	word string
 }
 
-// One pattern per degree unit, the unit letter put into the template
+// unitPatterns compiles degree patterns for each unit in degreeUnits.
 func unitPatterns(template string) []*regexp2.Regexp {
 	out := make([]*regexp2.Regexp, len(degreeUnits))
 	for i, unit := range degreeUnits {
@@ -137,8 +135,7 @@ func matches(re *regexp2.Regexp, text string) bool {
 	return err == nil && ok
 }
 
-// Spoken returns the whole spoken script of text an assistant wrote: reasoning blocks, markdown, symbols, identifiers and layout turned
-// into what a voice reads well.
+// Spoken converts an assistant reply into clean spoken text by removing reasoning blocks, markdown, dense identifiers, and visual formatting.
 func Spoken(text string) string {
 	for _, step := range []func(string) string{nonspoken, unmarked, symbols, identifiers, smoothed, flattened} {
 		text = step(text)
@@ -146,7 +143,7 @@ func Spoken(text string) string {
 	return text
 }
 
-// Reasoning blocks, unterminated ones too, and the file mutation verifier's footer taken out
+// nonspoken strips reasoning blocks and file-mutation verifier footers.
 func nonspoken(text string) string {
 	for _, re := range []*regexp2.Regexp{thinkBlock, thinkOpen, verifierFooter} {
 		text = subText(re, text, " ")
@@ -154,11 +151,7 @@ func nonspoken(text string) string {
 	return text
 }
 
-// Markdown and chat formatting taken out with the readable words kept and headings marked: code blocks, a fence that never closes with all
-// after it, tags, footnote marks, the addresses of links and images, addresses, the marks of lines (headings, rules, quotes, list items, the
-// rows of tables), multiplication said, the spans of code and emphasis, then every marker that never closed, then the entities read as
-// their characters. No markup character is left, whatever part of a reply the text is, and a part cut at a space reads as the start of
-// the whole
+// unmarked strips markdown, HTML tags, URLs, and formatting delimiters while keeping readable prose and marking headings.
 func unmarked(text string) string {
 	if text == "" {
 		return ""
@@ -195,7 +188,7 @@ func unmarked(text string) string {
 	return subText(tablePipe, text, ", ")
 }
 
-// Symbols, units, currencies and shorthand spelled out as words
+// symbols expands degree units, measurement units, currencies, percentages, and common symbols into spoken words, stripping emoji.
 func symbols(text string) string {
 	if text == "" {
 		return ""
@@ -233,7 +226,7 @@ func symbols(text string) string {
 	return subText(emoji, variationSelectors.Replace(text), "")
 }
 
-// Machine tokens a voice would spell out character by character, emails and dates left alone
+// dense reports whether token is a machine identifier (path, extension, UUID, hex hash) that should be omitted from speech.
 func dense(token string) bool {
 	if strings.Contains(token, "@") || matches(dateToken, token) {
 		return false
@@ -266,7 +259,7 @@ func dense(token string) bool {
 	return strings.Contains(token, "/") || hyphens >= 1 && separators >= 1
 }
 
-// Identifier dense tokens silenced, ordinary prose kept as written
+// identifiers strips dense machine tokens while preserving ordinary words, emails, and dates.
 func identifiers(text string) string {
 	if text == "" {
 		return ""
@@ -285,7 +278,7 @@ func endsIn(s, set string) bool {
 	return strings.ContainsRune(set, r)
 }
 
-// Visual layout collapsed into spoken paragraphs, a marked heading folded into the line after it as a lead in
+// smoothed folds marked headings into the following line and normalizes punctuation and spacing.
 func smoothed(text string) string {
 	if text == "" {
 		return ""
@@ -344,12 +337,12 @@ func smoothed(text string) string {
 	return strings.TrimSpace(closeColon(text))
 }
 
-// A final colon or semicolon run closed with a period unless a digit comes before it
+// closeColon replaces trailing colons or semicolons with a period unless preceded by a digit.
 func closeColon(text string) string {
 	return sub(trailingColon, text, func(m regexp2.Match) string { return group(m, 1) + "." })
 }
 
-// Newlines turned into sentence breaks, for services that stop reading at the first newline
+// flattened converts newlines into sentence breaks for TTS engines that stop at line breaks.
 func flattened(text string) string {
 	if text == "" {
 		return ""

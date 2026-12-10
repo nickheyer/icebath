@@ -21,13 +21,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a wait of a peer for a message it handed over is held in one call, which reads it again after
+// Maximum wait duration per peer message-poll request before re-polling
 const peerWait = time.Minute
 
-// Messages of a bot its page shows when the caller names no count
+// Default number of messages shown per bot detail view
 const shown = 20
 
-// The bots as the screens, /bots, the HTTP API and other icebaths reach them: each verb on the roster, the relay and the messages
+// Verbs implements the shared bot management and messaging operations for RPC, /bots, and the HTTP API.
 type Verbs struct {
 	config *config.Config
 	store  *mail.Store
@@ -36,33 +36,32 @@ type Verbs struct {
 	host   *runner.Runner
 }
 
-// Who asks: the profile and session a command was typed in, a person a chat app limits to commands that read, words typed in a chat, and a
-// program of the HTTP API, which reads the messages of its own profile alone
+// From identifies the caller's profile, session, and access restrictions.
 type From struct {
 	Profile, Session string
 	Limited, Chat    bool
 	Scoped           bool
 }
 
-// A bot as a list and a page give it: with its Bot Session, how its messages stand and what its profile works on now
+// Listed combines a bot's roster entry with its Bot Session, message queue standing, and active work.
 type Listed struct {
 	Bot roster.Bot
-	// Its Bot Session, nil before it has one and for a bot of a peer
+	// Bot Session record, nil if not yet created or if the bot belongs to a peer
 	Chat *sessionsv1.Session
-	// A reply runs in its Bot Session, or a message waits for one
+	// Whether a reply is currently running or queued in the Bot Session
 	Busy bool
-	// Newest message of its Bot Session on one line, given by a page alone
+	// Latest message preview in the Bot Session, populated only on single-bot views
 	Preview string
-	// The newest session of its profile a user picks from, nil for none and for a bot of a peer
+	// Most recent user-visible session for this profile, nil if none or for peer bots
 	Newest   *sessionsv1.Session
 	Standing mail.Standing
-	// Title of what its profile runs now that nobody types into, empty for nothing
+	// Title of the active non-bot run on this profile, empty if idle
 	Working string
-	// The bot of the profile that asks
+	// Whether this bot belongs to the caller's profile
 	Self bool
 }
 
-// Words of the refusals of the verbs, which the routes and the service answer with
+// Refusal represents a structured bot operation failure with an API error code and message.
 type Refusal struct {
 	Code    string
 	Message string
@@ -70,12 +69,12 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.Message }
 
-// A refusal of the code, in the words given
+// Builds a formatted Refusal error.
 func refuse(code, format string, args ...any) error {
 	return &Refusal{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// Word of the kind of refusal the error is, as the routes and the service answer it. Empty for a failure that is no refusal
+// Code returns the API error code for err, or empty string if err is not a bot refusal.
 func Code(err error) string {
 	switch {
 	case err == nil:
@@ -101,12 +100,12 @@ func Code(err error) string {
 	return ""
 }
 
-// Settings of the profile that asks
+// Returns the config layer for the caller's profile.
 func (v *Verbs) settings(from From) *config.Config {
 	return v.config.In(cmp.Or(from.Profile, v.config.Profile()))
 }
 
-// The bot of this icebath the words name: by its handle, its title or the name of its profile
+// Resolves a local bot by handle, title, or profile name.
 func (v *Verbs) local(words string) (roster.Bot, error) {
 	bots, err := v.bots.Local()
 	if err != nil {
@@ -119,7 +118,7 @@ func (v *Verbs) local(words string) (roster.Bot, error) {
 	return found, nil
 }
 
-// The bot the words name, of this icebath or of a peer of the profile that asks
+// Resolves a local or peer bot by name or handle.
 func (v *Verbs) named(ctx context.Context, from From, words string) (roster.Bot, error) {
 	found, err := v.bots.Resolve(ctx, v.settings(from), words)
 	if err != nil {
@@ -128,8 +127,7 @@ func (v *Verbs) named(ctx context.Context, from From, words string) (roster.Bot,
 	return found, nil
 }
 
-// The bots of this icebath, then those of the peers of the profile that asks, each with its Bot Session and how its messages stand. The
-// peers whose bots could not be read. And the profiles of this icebath that are no bot
+// Roster returns local and peer bots with status metadata, unreachable peers, and non-bot profile names.
 func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unreached, []string, error) {
 	local, err := v.bots.Local()
 	if err != nil {
@@ -157,7 +155,7 @@ func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unrea
 	return out, unreached, others, nil
 }
 
-// The bot with its Bot Session, how its messages stand and what its profile runs now. The newest message of its Bot Session too when asked
+// Populates session, queue standing, and active run details for a bot entry.
 func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview bool) (Listed, error) {
 	out := Listed{Bot: bot, Self: bot.Profile != "" && bot.Profile == v.settings(from).Profile()}
 	if bot.Peer != "" {
@@ -186,7 +184,7 @@ func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview b
 	return out, nil
 }
 
-// The newest session of the profile a user picks from, nil for none, or when the sessions can't be read
+// Returns the most recently updated visible session for the named profile, or nil if unavailable.
 func (v *Verbs) newest(ctx context.Context, name string) *sessionsv1.Session {
 	store, err := v.host.Store(v.config.In(name))
 	if err != nil {
@@ -199,8 +197,7 @@ func (v *Verbs) newest(ctx context.Context, name string) *sessionsv1.Session {
 	return listed[0]
 }
 
-// preview returns the session's newest active message from a person or the bot whose text is not blank, whole on one line, read as the
-// store's one probe of it. It is empty when there is none or the session can't be read.
+// Returns the newest non-blank user or assistant message in the session as a single line, or empty string if unavailable.
 func (v *Verbs) preview(ctx context.Context, name, session string) string {
 	store, err := v.host.Store(v.config.In(name))
 	if err != nil {
@@ -213,7 +210,7 @@ func (v *Verbs) preview(ctx context.Context, name, session string) string {
 	return strs.Line(text)
 }
 
-// One bot of this icebath or of a peer of the profile that asks, with the newest of its messages, as many as asked for
+// Bot returns details and up to count recent messages for a local or peer bot.
 func (v *Verbs) Bot(ctx context.Context, from From, words string, count int) (Listed, []mail.Delivery, error) {
 	bot, err := v.named(ctx, from, words)
 	if err != nil {
@@ -227,7 +224,7 @@ func (v *Verbs) Bot(ctx context.Context, from From, words string, count int) (Li
 	return listed, messages, err
 }
 
-// Which messages are a bot's: those to and from its profile, or those between the profile that asks and the bot of a peer
+// Builds a mail filter scoped to a local bot or a peer bot conversation.
 func (v *Verbs) filter(from From, bot roster.Bot, limit int) mail.Filter {
 	if bot.Peer != "" {
 		return mail.Filter{Profile: v.settings(from).Profile(), Peer: bot.Peer, Bot: bot.There, Limit: limit}
@@ -235,8 +232,7 @@ func (v *Verbs) filter(from From, bot roster.Bot, limit int) mail.Filter {
 	return mail.Filter{Profile: bot.Profile, Limit: limit}
 }
 
-// Makes the profile of this icebath a bot, with the title given, or gives a bot another title: the bot as it stands, and whether it was
-// a bot already. Its teammates are told of it from their next messages
+// Add registers a local profile as a bot (or updates its title) and returns its state and whether it was already a bot.
 func (v *Verbs) Add(ctx context.Context, from From, name string, title *string) (Listed, bool, error) {
 	canon, err := profile.Normalize(name)
 	if err != nil {
@@ -244,26 +240,26 @@ func (v *Verbs) Add(ctx context.Context, from From, name string, title *string) 
 	}
 	canon = mail.ProfileOf(canon)
 	if canon != profile.Default && !v.config.Exists(canon) {
-		return Listed{}, false, refuse(relay.CodeNoBot, "There is no profile named %s. Make it in /profiles, then make it a bot.", canon)
+		return Listed{}, false, refuse(relay.CodeNoBot, "Profile %s does not exist. Create it in /profiles before adding it as a bot.", canon)
 	}
 	if title != nil && utf8.RuneCountInString(strings.TrimSpace(*title)) > roster.TitleChars {
-		return Listed{}, false, refuse(relay.CodeInvalid, "The title of a bot has %d characters at most.", roster.TitleChars)
+		return Listed{}, false, refuse(relay.CodeInvalid, "Bot titles cannot exceed %d characters.", roster.TitleChars)
 	}
 	_, existed := v.bots.Here(canon)
 	yes := true
 	if err := profile.WriteMeta(v.config.ProfileDir(canon), profile.MetaUpdate{Bot: &yes, BotTitle: title}); err != nil {
-		return Listed{}, false, fmt.Errorf("The profile %s could not be made a bot: %s", canon, strs.Sentence(err.Error()))
+		return Listed{}, false, fmt.Errorf("Could not register profile %s as a bot: %s", canon, strs.Sentence(err.Error()))
 	}
 	bot, ok := v.bots.Here(canon)
 	if !ok {
-		return Listed{}, false, fmt.Errorf("The profile %s was saved as a bot, but its bot settings are invalid. Check its profile.yaml.", canon)
+		return Listed{}, false, fmt.Errorf("Saved profile %s as a bot, but its bot metadata is invalid. Check its profile.yaml.", canon)
 	}
 	v.relay.Changed()
 	listed, err := v.listed(ctx, from, bot, false)
 	return listed, existed, err
 }
 
-// Takes the bot of this icebath off the roster: its profile and its Bot Session stay, and its teammates no longer hear of it
+// Remove unregisters a local bot from the roster while preserving its profile and Bot Session.
 func (v *Verbs) Remove(ctx context.Context, from From, words string) (roster.Bot, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -271,13 +267,13 @@ func (v *Verbs) Remove(ctx context.Context, from From, words string) (roster.Bot
 	}
 	no := false
 	if err := profile.WriteMeta(v.config.ProfileDir(bot.Profile), profile.MetaUpdate{Bot: &no}); err != nil {
-		return roster.Bot{}, fmt.Errorf("The bot %s could not be taken off the roster: %s", bot.Handle, strs.Sentence(err.Error()))
+		return roster.Bot{}, fmt.Errorf("Could not remove bot %s from the roster: %s", bot.Handle, strs.Sentence(err.Error()))
 	}
 	v.relay.Changed()
 	return bot, nil
 }
 
-// The Bot Session of the bot of this icebath, made when it has none
+// Chat returns the local bot's Bot Session, creating one if it does not exist.
 func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, *sessionsv1.Session, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -287,7 +283,7 @@ func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, 
 	return bot, chat, err
 }
 
-// Puts the Bot Session of the bot of this icebath aside, so its next message starts a new one. Whether it had one
+// Fresh archives the local bot's current Bot Session so the next message starts a new one.
 func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -297,15 +293,14 @@ func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot,
 	return bot, had, err
 }
 
-// Sends what the user wrote to the bot, as a message the bot answers in its Bot Session as though it was typed there. Under the id given,
-// whose message is given again when it was sent before. Waits for its answer as long as asked, ten minutes at most
+// Send dispatches a user message to the target bot and optionally waits up to wait for completion.
 func (v *Verbs) Send(ctx context.Context, from From, words, text, id string, wait time.Duration) (mail.Delivery, bool, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return mail.Delivery{}, false, refuse(relay.CodeInvalid, "Write the message to send after the bot.")
+		return mail.Delivery{}, false, refuse(relay.CodeInvalid, "Provide a message after the bot name.")
 	}
 	if id != "" && !mail.Shaped(id) {
-		return mail.Delivery{}, false, refuse(relay.CodeInvalid, "A message id is 32 to 64 lower case hex digits.")
+		return mail.Delivery{}, false, refuse(relay.CodeInvalid, "Message IDs must be 32 to 64 lowercase hex digits.")
 	}
 	bot, err := v.named(ctx, from, words)
 	if err != nil {
@@ -324,8 +319,8 @@ func (v *Verbs) Send(ctx context.Context, from From, words, text, id string, wai
 	return sent, replayed, err
 }
 
-// Messages to and from the bot the words name, or to and from every bot of this icebath for none, newest first. A program of the HTTP API
-// lists those of its own profile alone
+// Messages lists bot messages filtered by bot, status, and cursor, newest first.
+// Scoped API callers see only messages involving their own profile.
 func (v *Verbs) Messages(ctx context.Context, from From, words string, statuses []string, limit int, before time.Time) ([]mail.Delivery,
 	error) {
 	filter := mail.Filter{Limit: limit}
@@ -342,8 +337,7 @@ func (v *Verbs) Messages(ctx context.Context, from From, words string, statuses 
 	return v.store.List(ctx, filter)
 }
 
-// The message of the id, once it ended or the wait passed: a program of the HTTP API reads those of its own profile, and those a bot of
-// another icebath sent, whose id that icebath alone knows
+// Message fetches a delivery by ID, optionally waiting for completion.
 func (v *Verbs) Message(ctx context.Context, from From, id string, wait time.Duration) (mail.Delivery, error) {
 	found, err := v.owned(ctx, from, id)
 	if err != nil || wait <= 0 || mail.Ended(found.Status) {
@@ -352,11 +346,11 @@ func (v *Verbs) Message(ctx context.Context, from From, id string, wait time.Dur
 	return v.relay.Wait(ctx, id, wait)
 }
 
-// The message of the id as the caller may read it
+// Loads a delivery by ID and enforces profile scoping for scoped HTTP API callers.
 func (v *Verbs) owned(ctx context.Context, from From, id string) (mail.Delivery, error) {
 	id = strings.TrimSpace(id)
 	if !mail.Shaped(id) {
-		return mail.Delivery{}, refuse(relay.CodeInvalid, "A message id is 32 to 64 lower case hex digits.")
+		return mail.Delivery{}, refuse(relay.CodeInvalid, "Message IDs must be 32 to 64 lowercase hex digits.")
 	}
 	found, err := v.store.Delivery(ctx, id)
 	if err != nil {
@@ -369,19 +363,19 @@ func (v *Verbs) owned(ctx context.Context, from From, id string) (mail.Delivery,
 	return found, nil
 }
 
-// Stops the message of the id, as a user asked
+// Stop cancels an active or queued delivery.
 func (v *Verbs) Stop(ctx context.Context, from From, id, why string) (mail.Delivery, error) {
 	found, err := v.owned(ctx, from, id)
 	if err != nil {
 		return mail.Delivery{}, err
 	}
 	if mail.Ended(found.Status) {
-		return found, refuse(relay.CodeRefused, "That message ended already: %s.", found.Status)
+		return found, refuse(relay.CodeRefused, "That message has already ended (%s).", found.Status)
 	}
 	return v.relay.Cancel(ctx, found.ID, strs.Filled(why, "You stopped the message."))
 }
 
-// Sends the message of the id again under a new id, one that did not get through
+// Resend re-enqueues an undelivered or failed message under a new ID.
 func (v *Verbs) Resend(ctx context.Context, from From, id string) (mail.Delivery, error) {
 	found, err := v.owned(ctx, from, id)
 	if err != nil {
@@ -394,8 +388,7 @@ func (v *Verbs) Resend(ctx context.Context, from From, id string) (mail.Delivery
 	return sent, err
 }
 
-// Lets the messages of bots into the Bot Session of the bot of this icebath again before the pause of its loop guard is over. Whether one
-// held
+// Unpause lifts an active loop-guard cooldown on the local bot and returns whether one was active.
 func (v *Verbs) Unpause(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -405,7 +398,7 @@ func (v *Verbs) Unpause(ctx context.Context, from From, words string) (roster.Bo
 	return bot, paused, err
 }
 
-// The bots of this icebath as another icebath reads them, the one of the profile it reaches marked as the profile's own
+// Roll returns the local bot roster formatted for remote peer discovery.
 func (v *Verbs) Roll(ctx context.Context, from From) (roster.Roll, error) {
 	icebath, err := v.store.Icebath(ctx)
 	if err != nil {
@@ -424,19 +417,18 @@ func (v *Verbs) Roll(ctx context.Context, from From) (roster.Roll, error) {
 	return roll, nil
 }
 
-// The message a bot of another icebath sends to the bot of the handle, as a delivery of this icebath under the same id: the peer it came
-// from named as the profile the key is of names that peer
+// Validates and converts an incoming peer letter into a local mail.Mail delivery.
 func (v *Verbs) letter(ctx context.Context, from From, handle string, letter mail.Letter) (mail.Mail, error) {
 	if !mail.Shaped(letter.ID) {
-		return mail.Mail{}, refuse(relay.CodeInvalid, "A message id is 32 to 64 lower case hex digits.")
+		return mail.Mail{}, refuse(relay.CodeInvalid, "Message IDs must be 32 to 64 lowercase hex digits.")
 	}
 	sender := strings.ToLower(strings.TrimSpace(letter.From.Handle))
 	if !roster.Handled(sender) {
-		return mail.Mail{}, refuse(relay.CodeInvalid, "A bot message needs its sender's handle.")
+		return mail.Mail{}, refuse(relay.CodeInvalid, "A bot message requires its sender's handle.")
 	}
 	bot, ok := v.bots.Here(mail.ProfileOf(strings.ToLower(strings.TrimSpace(handle))))
 	if !ok {
-		return mail.Mail{}, refuse(relay.CodeNoBot, "This icebath has no bot %s.", strs.Typed(handle))
+		return mail.Mail{}, refuse(relay.CodeNoBot, "This icebath does not have a bot named %s.", strs.Typed(handle))
 	}
 	origin, _ := v.bots.Kinsman(ctx, v.settings(from), letter.From.Icebath)
 	author := mail.Author{Kind: mail.FromPeer, Handle: sender, Name: strs.Filled(letter.From.Name, sender), Origin: origin}
@@ -451,8 +443,7 @@ func (v *Verbs) letter(ctx context.Context, from From, handle string, letter mai
 	return message, nil
 }
 
-// Takes the message a bot of another icebath sends to the bot of the handle, under the same id: the delivery as it stands, once it ended
-// or the wait asked for passed, a minute at most, and whether it was taken before
+// Receive admits an incoming message from a peer bot under its original ID and optionally waits up to peerWait.
 func (v *Verbs) Receive(ctx context.Context, from From, handle string, letter mail.Letter) (mail.Delivery, bool, error) {
 	message, err := v.letter(ctx, from, handle, letter)
 	if err != nil {
@@ -466,7 +457,7 @@ func (v *Verbs) Receive(ctx context.Context, from From, handle string, letter ma
 	return sent, replayed, err
 }
 
-// Settles the id of a message a bot of another icebath could not tell it handed over as never sent, so it is never taken later
+// Unsent marks a peer delivery ID as never received so it cannot be accepted later.
 func (v *Verbs) Unsent(ctx context.Context, from From, handle string, letter mail.Letter) (mail.Delivery, error) {
 	message, err := v.letter(ctx, from, handle, letter)
 	if err != nil {

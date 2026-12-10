@@ -12,8 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// viParse turns written keys into vi keys: <esc>, <cr>, <bs>, <c-r>, <nl>, <del>, <left>, <right>, <up>, <down>, <home> and <end> name
-// the named keys and <lt> a less-than sign, and every other character is typed
+// viParse parses test key notation (<esc>, <cr>, <bs>, <c-r>, <nl>, <del>, <left>, <right>, <up>, <down>, <home>, <end>, and <lt>)
+// into viKey values, treating all other characters as literal runes.
 func viParse(typed string) []viKey {
 	names := map[string]viKey{"esc": viEsc, "cr": viEnter, "bs": viBack, "c-r": viRedo, "nl": viNewline, "del": viDelete, "left": viLeft,
 		"right": viRight, "up": viUp, "down": viDown, "home": viHome, "end": viEnd, "lt": '<'}
@@ -30,8 +30,8 @@ func viParse(typed string) []viKey {
 	return out
 }
 
-// viFeed feeds the keys to the vi state alone and returns the text, the cursor, and the last thing the box was asked to do besides. A
-// send empties the text and returns to insert mode the way the box does, and the box's own undo, redo and paste are left out.
+// viFeed feeds keys into the vi state and returns the resulting text, cursor, and final requested box action.
+// Sends clear text and return to insert mode like the composer, ignoring standalone undo, redo, and paste requests.
 func viFeed(v *vi, t []rune, at int, typed string) ([]rune, int, viDid) {
 	var last viDid
 	for _, k := range viParse(typed) {
@@ -55,16 +55,14 @@ func viFeed(v *vi, t []rune, at int, typed string) ([]rune, int, viDid) {
 	return t, at, last
 }
 
-// viRun feeds the keys through the vi keys alone from normal mode, with the text and the cursor given, and returns the text, the cursor
-// and the mode's word after them
+// viRun executes keys from normal mode on (text, at) and returns the resulting text, cursor, and mode label.
 func viRun(text string, cursor int, typed string) (string, int, string) {
 	v := &vi{on: true, mode: viNormal}
 	t, at, _ := viFeed(v, []rune(text), cursor, typed)
 	return string(t), at, v.word()
 }
 
-// viRow is a row of the tables: the text and the cursor, the keys, and the text, the cursor and the mode after them, NORMAL when the
-// mode is left empty
+// viRow defines a table-driven vi test case (text, cursor, keys, expected text/cursor/mode, defaulting to NORMAL).
 type viRow struct {
 	text  string
 	at    int
@@ -74,7 +72,7 @@ type viRow struct {
 	mode  string
 }
 
-// viTable checks each row through viRun
+// viTable runs each test case through viRun.
 func viTable(t *testing.T, cases []viRow) {
 	t.Helper()
 	for _, c := range cases {
@@ -88,7 +86,7 @@ func viTable(t *testing.T, cases []viRow) {
 	}
 }
 
-// viBox returns a focused box with vi keys on that holds the text in normal mode, with the cursor at the offset
+// viBox returns a focused Composer with vi mode enabled, populated with text in normal mode at rune offset at.
 func viBox(text string, cursor int) *Composer {
 	km := keys.Default()
 	km.SetVi(true)
@@ -99,7 +97,7 @@ func viBox(text string, cursor int) *Composer {
 	return c
 }
 
-// viType gives the box the keys the way the window does: a named key as the action its key is bound to, and a typed character to Update
+// viType dispatches keystrokes through the composer using window action bindings for named keys and Update for runes.
 func viType(c *Composer, typed string) {
 	actions := map[viKey]string{viEsc: "vi.escape", viRedo: "vi.redo", viEnter: "composer.send", viBack: "text.delete.back",
 		viDelete: "text.delete.forward", viNewline: "text.newline", viLeft: "text.left", viRight: "text.right", viUp: "composer.up",
@@ -113,7 +111,7 @@ func viType(c *Composer, typed string) {
 	}
 }
 
-// viState returns the box's text, the vi cursor and the mode's word
+// viState returns the composer's text, vi cursor offset, and mode label.
 func viState(c *Composer) (string, int, string) {
 	at := c.Offset()
 	if c.vi.visual() {
@@ -122,7 +120,7 @@ func viState(c *Composer) (string, int, string) {
 	return c.Value(), at, c.vi.word()
 }
 
-// viBoxTable checks each row through a box, the keys going in as the window gives them
+// viBoxTable verifies each table case end-to-end through a Composer instance.
 func viBoxTable(t *testing.T, cases []viRow) {
 	t.Helper()
 	for _, row := range cases {
@@ -140,9 +138,9 @@ func viBoxTable(t *testing.T, cases []viRow) {
 }
 
 const (
-	// viWords has words, punctuation and a run of blanks on one line
+	// viWords contains words, punctuation, and consecutive spaces on one line.
 	viWords = "foo bar.baz  qux"
-	// viLinesText has a line with two words, an indented line, an empty line and a last line
+	// viLinesText contains a two-word line, an indented line, a blank line, and a final line.
 	viLinesText = "one two\n  three\n\nfour"
 )
 
@@ -231,7 +229,7 @@ func TestViCounts(t *testing.T) {
 func TestViOperators(t *testing.T) {
 	const words = "one two three"
 	viTable(t, []viRow{
-		// d with a motion, an object and doubled
+		// 'd' with motions, text objects, and doubled 'dd'
 		{words, 0, "dw", "two three", 0, ""},
 		{words, 5, "diw", "one  three", 4, ""},
 		{words, 5, "daw", "one three", 4, ""},
@@ -245,25 +243,25 @@ func TestViOperators(t *testing.T) {
 		{"a\nb", 0, "dk", "a\nb", 0, ""},
 		{"a\nb\nc", 2, "dG", "a", 0, ""},
 		{"a\nb\nc", 2, "dgg", "c", 0, ""},
-		// A paragraph motion from a line's start takes whole lines, and from within a line it stops at the end of the paragraph
+		// Paragraph motions from line start select full lines; mid-line stops at paragraph end.
 		{"a\nb\n\nc", 0, "d}", "\nc", 0, ""},
 		{"ab\ncd\n\ne", 1, "d}", "a\n\ne", 0, ""},
-		// c with a motion, an object and doubled
+		// 'c' with motions, text objects, and doubled 'cc'
 		{words, 4, "cwxx<esc>", "one xx three", 5, ""},
 		{words, 9, "ciwyy<esc>", "one two yy", 9, ""},
 		{"a\nb c\nd", 2, "ccnew<esc>", "a\nnew\nd", 4, ""},
-		// y with a motion, an object and doubled
+		// 'y' with motions, text objects, and doubled 'yy'
 		{words, 0, "ywP", "one one two three", 3, ""},
 		{words, 5, "yiwP", "one twotwo three", 6, ""},
 		{"a\nb", 0, "yyp", "a\na\nb", 2, ""},
-		// > and < with a motion, an object and doubled, four spaces a step
+		// '>' and '<' indent/dedent with motions, text objects, and doubled forms (4 spaces per step)
 		{"a\nb", 0, ">>", "    a\nb", 4, ""},
 		{"a\nb", 0, ">j", "    a\n    b", 4, ""},
 		{"a\nb\n\nc", 0, ">ip", "    a\n    b\n\nc", 4, ""},
 		{"      a", 0, "<<", "  a", 2, ""},
 		{"    a\n    b", 0, "<j", "a\nb", 0, ""},
 		{"    a\n    b\n\nc", 4, "<ip", "a\nb\n\nc", 0, ""},
-		// g~, gu and gU with a motion, an object and doubled
+		// 'g~', 'gu', and 'gU' case operators with motions, text objects, and doubled forms
 		{"Hello World", 0, "g~w", "hELLO World", 0, ""},
 		{"aB c", 0, "g~iw", "Ab c", 0, ""},
 		{"aB", 0, "g~~", "Ab", 0, ""},
@@ -274,7 +272,7 @@ func TestViOperators(t *testing.T) {
 		{"abc def", 0, "gUiw", "ABC def", 0, ""},
 		{"abc", 1, "gUU", "ABC", 1, ""},
 		{"abc", 1, "gUgU", "ABC", 1, ""},
-		// The shorthands
+		// Single-key operator shorthands
 		{"ab", 1, "x", "a", 0, ""},
 		{"ab", 1, "<del>", "a", 0, ""},
 		{"ab", 1, "X", "b", 0, ""},
@@ -290,7 +288,7 @@ func TestViOperators(t *testing.T) {
 		{"abc", 0, "2rx", "xxc", 1, ""},
 		{"abc", 0, "4rx", "abc", 0, ""},
 		{"abc", 1, "~", "aBc", 2, ""},
-		// An operator then Esc drops it, and a key that is no motion drops it too
+		// Pending operator is canceled by Esc or an invalid motion.
 		{words, 0, "d<esc>w", words, 4, ""},
 		{words, 0, "dQw", words, 4, ""},
 	})
@@ -324,7 +322,7 @@ func TestViObjects(t *testing.T) {
 		{quoted, 30, "ci}Q<esc>", `say "hi there" (a (b) c) [x] {Q} <z>`, 30, ""},
 		{quoted, 34, "di<lt>", `say "hi there" (a (b) c) [x] {y} <>`, 34, ""},
 		{quoted, 34, "da>", `say "hi there" (a (b) c) [x] {y} `, 32, ""},
-		// A closing bracket alone on its line stays out with its indent, so i( takes the lines between the brackets
+		// Indented closing bracket stays excluded so i( captures only the inner lines.
 		{"foo(\n    bar\n)", 7, "di(", "foo(\n)", 5, ""},
 		{"abc", 1, "di(", "abc", 1, ""},
 	})
@@ -349,34 +347,34 @@ func TestViPutAndRegisters(t *testing.T) {
 		{"abc", 0, `"qp`, "abc", 0, ""},
 		{"abc", 0, `"!yy`, "abc", 0, ""},
 	})
-	t.Run("the clipboard registers copy through the box and put with its paste", func(t *testing.T) {
+	t.Run("clipboard registers copy and paste via composer", func(t *testing.T) {
 		v := &vi{on: true, mode: viNormal}
 		if _, _, did := viFeed(v, []rune("foo bar"), 0, `"+yiw`); !did.copied || did.copy != "foo" {
-			t.Errorf("a yank into + copied %+v, want foo", did)
+			t.Errorf("yank into + copied %+v, want foo", did)
 		}
 		if _, _, did := viFeed(v, []rune("foo"), 0, `"*yy`); !did.copied || did.copy != "foo\n" {
-			t.Errorf("a yank of the line into * copied %+v, want the line", did)
+			t.Errorf("yank of line into * copied %+v, want foo\\n", did)
 		}
 		if r, ok := v.read('"'); !ok || r.text != "foo\n" || !r.lines {
-			t.Errorf("the unnamed register holds %+v after a yank into *, want the line", r)
+			t.Errorf("unnamed register = %+v after * yank, want foo\\n linewise", r)
 		}
 		text, at, did := viFeed(v, []rune("foo"), 0, `"+p`)
 		if did.do != viDoPaste || did.n != 1 || string(text) != "foo" || at != 1 {
-			t.Errorf(`"+p asked %+v with %q at %d, want a paste after the cursor's character`, did, string(text), at)
+			t.Errorf(`"+p returned %+v with %q at %d, want paste after cursor`, did, string(text), at)
 		}
 		text, at, did = viFeed(v, []rune("foo"), 0, `2"+P`)
 		if did.do != viDoPaste || did.n != 2 || at != 0 {
-			t.Errorf(`2"+P asked %+v at %d with %q, want two pastes at the cursor`, did, at, string(text))
+			t.Errorf(`2"+P returned %+v at %d with %q, want 2 pastes at cursor`, did, at, string(text))
 		}
 	})
-	t.Run("a delete goes to the small delete register or to register 1", func(t *testing.T) {
+	t.Run("deletes route to small delete register or register 1", func(t *testing.T) {
 		v := &vi{on: true, mode: viNormal}
 		viFeed(v, []rune("foo bar\nbaz"), 0, "dwdd")
 		if r, _ := v.read('-'); r.text != "foo " {
-			t.Errorf("the small delete register holds %q, want the word", r.text)
+			t.Errorf("small delete register = %q, want %q", r.text, "foo ")
 		}
 		if r, _ := v.read('1'); r.text != "bar\n" || !r.lines {
-			t.Errorf("register 1 holds %+v, want the deleted line", r)
+			t.Errorf("register 1 = %+v, want %q linewise", r, "bar\n")
 		}
 	})
 }
@@ -392,23 +390,23 @@ func TestViReplaceMode(t *testing.T) {
 		{"xyzw", 0, "Rab<esc>l.", "abab", 3, ""},
 		{"xyz", 0, "Ra<nl>b<esc>", "a\nbz", 2, ""},
 	})
-	t.Run("replace mode shows an underline and its word", func(t *testing.T) {
+	t.Run("replace mode shows underline cursor and REPLACE label", func(t *testing.T) {
 		c := viBox("xyz", 0)
 		viType(c, "R")
 		c.View(80, c.Height())
 		if cur := c.Cursor(); cur == nil || cur.Shape != tea.CursorUnderline {
-			t.Errorf("the cursor in replace mode is %+v, want an underline", cur)
+			t.Errorf("cursor in replace mode = %+v, want underline", cur)
 		}
 		if note := c.noteText(); note != "REPLACE" {
-			t.Errorf("the line above the input says %q, want the mode", note)
+			t.Errorf("hint line = %q, want REPLACE", note)
 		}
 		viType(c, "ab<bs>")
 		if text, at, mode := viState(c); text != "ayz" || at != 1 || mode != "REPLACE" {
-			t.Errorf("replace mode in the box left %q at %d in %s", text, at, mode)
+			t.Errorf("replace mode in composer = %q at %d in %s", text, at, mode)
 		}
 		viType(c, "<esc>u")
 		if text, _, _ := viState(c); text != "xyz" {
-			t.Errorf("an undo after a replace left %q, want the text before the replace", text)
+			t.Errorf("undo after replace = %q, want xyz", text)
 		}
 	})
 }
@@ -443,7 +441,7 @@ func TestViVisual(t *testing.T) {
 		{"foo bar", 5, "viwd", "foo ", 3, ""},
 		{"a\nb\n\nc", 0, "vipd", "\nc", 0, ""},
 	})
-	t.Run("the selection runs from the anchor past the cursor's character", func(t *testing.T) {
+	t.Run("visual selection extends from anchor past cursor rune", func(t *testing.T) {
 		for _, row := range []struct {
 			text, typed string
 			near, far   int
@@ -463,33 +461,33 @@ func TestViVisual(t *testing.T) {
 			}
 		}
 	})
-	t.Run("the box shows the selection as its own and a bar for the caret", func(t *testing.T) {
+	t.Run("composer highlights visual selection with bar cursor", func(t *testing.T) {
 		c := viBox("abc", 0)
 		viType(c, "vl")
 		if got := c.ta.SelectedText(); got != "ab" {
-			t.Errorf("the box selects %q, want ab", got)
+			t.Errorf("composer selected %q, want ab", got)
 		}
 		if text, at, mode := viState(c); text != "abc" || at != 1 || mode != "VISUAL" {
 			t.Errorf("visual mode in the box left %q at %d in %s", text, at, mode)
 		}
 		c.View(80, c.Height())
 		if cur := c.Cursor(); cur == nil || cur.Shape != tea.CursorBar {
-			t.Errorf("the cursor in visual mode is %+v, want a bar", cur)
+			t.Errorf("cursor in visual mode = %+v, want bar", cur)
 		}
 		viType(c, "h")
 		if got := c.ta.SelectedText(); got != "a" {
-			t.Errorf("the box selects %q after h, want a", got)
+			t.Errorf("composer selected %q after h, want a", got)
 		}
 		viType(c, "d")
 		if text, at, mode := viState(c); text != "bc" || at != 0 || mode != "NORMAL" || c.ta.HasSelection() {
-			t.Errorf("a delete of the selection left %q at %d in %s, selection %v", text, at, mode, c.ta.HasSelection())
+			t.Errorf("deleting selection left %q at %d in %s, selection %v", text, at, mode, c.ta.HasSelection())
 		}
 	})
-	t.Run("a selection made outside the vi keys becomes visual mode", func(t *testing.T) {
+	t.Run("external selection outside insert mode enters visual mode", func(t *testing.T) {
 		c := viBox("abcd", 0)
 		c.Action("text.select.right")
 		if !c.vi.visual() || c.vi.anchor != 0 || c.vi.at != 0 {
-			t.Errorf("a selection key left mode %v from %d to %d, want visual mode on the first character", c.vi.mode, c.vi.anchor, c.vi.at)
+			t.Errorf("selection action left mode %v from %d to %d, want visual mode on first rune", c.vi.mode, c.vi.anchor, c.vi.at)
 		}
 	})
 }
@@ -529,19 +527,19 @@ func TestViMacros(t *testing.T) {
 		{"x\nabc", 0, `yiwj@"`, "x\nbc", 2, ""},
 		{"abc", 0, "@b", "abc", 0, ""},
 	})
-	t.Run("the box records keys it takes itself and names the register on the line above", func(t *testing.T) {
+	t.Run("macro records composer actions and shows recording register in hint", func(t *testing.T) {
 		c := viBox("a\nb", 0)
 		viType(c, "qa")
 		if note := c.noteText(); note != "NORMAL recording @a" {
-			t.Errorf("the line above the input says %q while recording", note)
+			t.Errorf("hint line = %q while recording", note)
 		}
 		viType(c, "A!<esc><down>q")
 		if r, _ := c.vi.read('a'); r.text != "A!\x1b"+string(rune(viDown)) {
-			t.Errorf("the macro holds %q", r.text)
+			t.Errorf("macro register = %q", r.text)
 		}
 		viType(c, "@a")
 		if text, at, mode := viState(c); text != "a!\nb!" || at != 4 || mode != "NORMAL" {
-			t.Errorf("the macro played in the box left %q at %d in %s", text, at, mode)
+			t.Errorf("macro replay left %q at %d in %s", text, at, mode)
 		}
 	})
 }
@@ -570,29 +568,29 @@ func TestViSearch(t *testing.T) {
 		{"foo food foo", 0, "g*", "foo food foo", 4, ""},
 		{text, 0, "/zzz<cr>", text, 0, ""},
 	})
-	t.Run("a search that finds nothing says what it missed", func(t *testing.T) {
+	t.Run("unmatched search reports missed pattern", func(t *testing.T) {
 		v := &vi{on: true, mode: viNormal}
 		if _, at, did := viFeed(v, []rune(text), 0, "/zzz<cr>"); did.missed != "zzz" || at != 0 {
-			t.Errorf("the missed search left %+v at %d", did, at)
+			t.Errorf("unmatched search returned %+v at %d", did, at)
 		}
 	})
-	t.Run("the search is typed on the line above the input with the caret after it", func(t *testing.T) {
+	t.Run("search prompt appears in hint line with bar cursor at end", func(t *testing.T) {
 		c := viBox(text, 0)
 		viType(c, "d/fo")
 		if note := c.noteText(); note != "NORMAL d/fo" {
-			t.Errorf("the line above the input says %q", note)
+			t.Errorf("hint line = %q", note)
 		}
 		if ctx := c.ViContext(); ctx != keys.ViInsert {
-			t.Errorf("the context while a search is typed is %q", ctx)
+			t.Errorf("context during search = %q", ctx)
 		}
 		c.View(80, c.Height())
 		cur := c.Cursor()
 		if cur == nil || cur.Y != 0 || cur.X != space.Lead+ansi.StringWidth("NORMAL d/fo") || cur.Shape != tea.CursorBar {
-			t.Errorf("the caret while a search is typed is %+v", cur)
+			t.Errorf("cursor during search = %+v", cur)
 		}
 		viType(c, "o<cr>")
 		if text, at, mode := viState(c); text != "foo baz foo" || at != 0 || mode != "NORMAL" {
-			t.Errorf("the search motion in the box left %q at %d in %s", text, at, mode)
+			t.Errorf("search motion left %q at %d in %s", text, at, mode)
 		}
 	})
 }
@@ -604,14 +602,14 @@ func TestViUndoRedo(t *testing.T) {
 		{"foo bar baz", 0, "dwdwuu<c-r>", "bar baz", 0, ""},
 		{"foo bar baz", 0, "dwdw2u", "foo bar baz", 0, ""},
 		{"foo bar baz", 0, "dwdwuu2<c-r>", "baz", 0, ""},
-		// An insert is one step, and so is a change that enters insert mode
+		// Group an insert session (and insert-entering changes) as a single undo step.
 		{"x", 0, "ihello <esc>u", "x", 0, ""},
 		{"old text", 0, "cwnew<esc>u", "old text", 0, ""},
 		{"old text", 0, "cwnew<esc>u<c-r>", "new text", 2, ""},
-		// A macro and the repeat key each make one step
+		// Macro playback and repeat ('.') each form one undo step.
 		{"abcdef", 0, "qaxxq@au", "cdef", 0, ""},
 		{"abc", 0, "x.u", "bc", 0, ""},
-		// Keys a macro queued behind an undo run once the undo is done
+		// Macro steps queued behind an undo execute once undo finishes.
 		{"abc", 1, "qaxulq@a", "abc", 2, ""},
 	})
 }
@@ -622,46 +620,46 @@ func TestViOffChangesNothing(t *testing.T) {
 	c.SetFocus(true)
 	viType(c, "dd<esc>")
 	if c.Value() != "dd" || c.Offset() != 2 {
-		t.Errorf("without vi keys the box holds %q at %d, want the typed keys", c.Value(), c.Offset())
+		t.Errorf("without vi mode composer = %q at %d, want typed keys", c.Value(), c.Offset())
 	}
 	if ctx := c.ViContext(); ctx != "" {
-		t.Errorf("without vi keys the box wants the context %q", ctx)
+		t.Errorf("without vi mode context = %q", ctx)
 	}
 	c.Fit(80)
 	if h := c.Height(); h != minInputRows {
-		t.Errorf("without vi keys the box takes %d rows, want %d", h, minInputRows)
+		t.Errorf("without vi mode height = %d rows, want %d", h, minInputRows)
 	}
 	c.Hint = "Message the agent"
 	if note := c.noteText(); note != c.Hint {
-		t.Errorf("without vi keys the line above the input says %q", note)
+		t.Errorf("without vi mode hint line = %q", note)
 	}
 	c.View(80, c.Height())
 	if cur := c.Cursor(); cur == nil || cur.Shape != tea.CursorBlock {
-		t.Errorf("without vi keys the cursor is %+v", cur)
+		t.Errorf("without vi mode cursor = %+v", cur)
 	}
-	t.Run("vi keys add the line above the input and turning them off takes it away", func(t *testing.T) {
+	t.Run("enabling vi mode adds hint line and disabling removes it", func(t *testing.T) {
 		km := keys.Default()
 		c := NewComposer(theme.Blackwall(), km, "", nil)
 		c.SetFocus(true)
 		c.Fit(80)
 		km.SetVi(true)
 		if h := c.Height(); h != minInputRows+1 {
-			t.Errorf("with vi keys the box takes %d rows, want one more than %d", h, minInputRows)
+			t.Errorf("with vi mode height = %d rows, want %d + 1", h, minInputRows)
 		}
 		viType(c, "ab<esc>3d")
 		if c.vi.mode != viNormal || !c.vi.pending() {
-			t.Fatalf("the box is in mode %v with %q half typed", c.vi.mode, c.vi.pend())
+			t.Fatalf("mode = %v, pending = %q", c.vi.mode, c.vi.pend())
 		}
 		km.SetVi(false)
 		if h := c.Height(); h != minInputRows {
-			t.Errorf("after vi keys went off the box takes %d rows", h)
+			t.Errorf("after disabling vi mode height = %d rows", h)
 		}
 		if c.vi.on || c.vi.mode != viInsert || c.vi.pending() {
-			t.Errorf("turning vi keys off left mode %v with %q half typed", c.vi.mode, c.vi.pend())
+			t.Errorf("disabling vi mode left mode %v with %q pending", c.vi.mode, c.vi.pend())
 		}
 		viType(c, "x")
 		if c.Value() != "axb" {
-			t.Errorf("after vi keys went off typing gave %q, want the key typed", c.Value())
+			t.Errorf("after disabling vi mode typing gave %q", c.Value())
 		}
 	})
 }
@@ -670,20 +668,20 @@ func TestViContext(t *testing.T) {
 	km := keys.Default()
 	contexts := func(ctx string) []string { return []string{ctx, keys.Session, keys.Text} }
 	if got := km.Lookup(contexts(keys.ViNormal), keys.Press("ctrl+r")); len(got) == 0 || got[0] != "vi.redo" {
-		t.Errorf("ctrl+r in normal mode fires %v, want redo", got)
+		t.Errorf("ctrl+r in normal mode triggered %v, want redo", got)
 	}
 	if got := km.Lookup(contexts(keys.ViNormal), keys.Press("esc")); len(got) == 0 || got[0] != "session.stop" {
-		t.Errorf("esc in normal mode with nothing half typed fires %v, want the session's escape", got)
+		t.Errorf("esc in normal mode with no pending command triggered %v, want session escape", got)
 	}
 	if got := km.Lookup(contexts(keys.ViInsert), keys.Press("esc")); len(got) == 0 || got[0] != "vi.escape" {
-		t.Errorf("esc in insert mode fires %v, want the box's escape", got)
+		t.Errorf("esc in insert mode triggered %v, want composer escape", got)
 	}
 
 	c := NewComposer(theme.Blackwall(), km, "", nil)
 	c.SetFocus(true)
 	c.History = &recorded{entries: []Entry{{Text: "sent before"}}}
 	if ctx := c.ViContext(); ctx != "" {
-		t.Errorf("with vi keys off the context is %q", ctx)
+		t.Errorf("with vi mode off context = %q", ctx)
 	}
 	km.SetVi(true)
 	steps := []struct {
@@ -713,27 +711,27 @@ func TestViContext(t *testing.T) {
 	}
 	c.View(80, c.Height())
 	if cur := c.Cursor(); cur == nil || cur.Shape != tea.CursorBlock {
-		t.Errorf("the cursor in normal mode is %+v, want a block", cur)
+		t.Errorf("cursor in normal mode = %+v, want block", cur)
 	}
 	if note := c.noteText(); note != "NORMAL" {
-		t.Errorf("the line above the input says %q in normal mode", note)
+		t.Errorf("hint line in normal mode = %q", note)
 	}
 	c.Hint = "Message the agent"
 	if note := c.noteText(); note != "NORMAL · Message the agent" {
-		t.Errorf("the line above the input says %q with a hint", note)
+		t.Errorf("hint line with custom hint = %q", note)
 	}
 
-	t.Run("no context while the history search, the suggestions or the stash have the keys", func(t *testing.T) {
+	t.Run("no vi context when history search, completion, or stash owns keys", func(t *testing.T) {
 		c.Action("composer.history.search")
 		if !c.Searching() || c.ViContext() != "" {
-			t.Errorf("the history search left the context %q", c.ViContext())
+			t.Errorf("history search left ViContext = %q", c.ViContext())
 		}
 		c.Action("session.stop")
-		// The search put back the text it started from and keeps the suggestions quiet for it, so the text changes first
+		// Search restored initial text and suppressed completions until text changes.
 		viType(c, "ic")
 		c.Offer(c.Value(), []Offer{{Text: "abc"}}, 0)
 		if !c.Completing() || c.ViContext() != "" {
-			t.Errorf("the suggestions left the context %q", c.ViContext())
+			t.Errorf("completion popup left ViContext = %q", c.ViContext())
 		}
 		c.Offer(c.Value(), nil, 0)
 		viType(c, "<esc>")
@@ -744,7 +742,7 @@ func TestViContext(t *testing.T) {
 		c.stash.Push(Stashed{Text: "kept"})
 		c.stash.Open()
 		if c.ViContext() != "" {
-			t.Errorf("the stash left the context %q", c.ViContext())
+			t.Errorf("stash overlay left ViContext = %q", c.ViContext())
 		}
 	})
 }

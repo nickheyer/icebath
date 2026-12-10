@@ -11,87 +11,82 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the line editors a process may read its input with make of the text sent to it. The readings followed are emacs-style editing as
-// readline, zle, fish, PSReadLine and cmd do it by default, with a fork for each key whose effect differs between them or on a setting the
-// floor can't see, vi insert and command mode, the key bindings an inputrc or a bind line sets, and a terminal's own line discipline for a
-// program with no line editor. Each reading keeps the lines it ran, so a line is judged after the lines its own reading ran. History is the
-// lines sent to the process and the lines it loaded: a recall reads as each of them. What can't be followed, a key bound to what the floor
-// can't read, an editor a line opens, more readings or work than the floor follows, marks the reading lost
+// Line-editing simulation for background process stdin. Models emacs-mode editing (readline, zle, fish, PSReadLine, cmd),
+// vi insert/command modes, inputrc/bind keybindings, history recall/expansion, and canonical terminal line discipline.
+// Unfollowable bindings, inline editors, or budget overflows mark the simulation lost.
 
-// Most readings of one text followed at once, past which the reading is lost
+// maxEdits caps concurrent edit interpretations per write before marking the simulation lost.
 const maxEdits = 4096
 
-// Most times a numeric argument repeats a command, past which the reading is lost
+// maxRepeat caps numeric repeat arguments before marking the simulation lost.
 const maxRepeat = 4096
 
-// Most entries the kill ring of readline keeps
+// maxKills is the maximum number of entries retained in the readline kill ring.
 const maxKills = 10
 
-// Longest line one reading holds, past which the reading is lost
+// maxLine caps the maximum simulated line length before truncating and marking the simulation lost.
 const maxLine = 1 << 18
 
-// Work the readings of one text may take, a unit for each key each reading reads and for each sixteen runes of its line, and for each rune
-// read to tell readings apart, past which only the first reading is followed and the reading is lost. Past four times as much the first
-// reading alone took more than the floor follows, and the text is refused
+// maxWork caps simulated key/edit operations; exceeding it falls back to the primary interpretation,
+// and exceeding 4*maxWork aborts simulation and rejects the write.
 const maxWork = 1 << 23
 
-// Most runes the lines of every reading hold at once, past which the rest are given up and the reading is lost
+// maxHeld caps total buffered runes across all active edit interpretations.
 const maxHeld = 1 << 24
 
-// Runes of the texts one line held that undo keeps, past which an undo marks the reading lost
+// maxSeen caps total runes stored for undo history per line.
 const maxSeen = 1 << 20
 
-// Levels of keyboard macros run inside one another before readline gives up on all of them, as its MAX_MACRO_LEVEL
+// maxMacro caps nested keyboard macro depth, matching readline's MAX_MACRO_LEVEL.
 const maxMacro = 16
 
-// Lines of the history a process loaded that a recall by arrow brings back beside those that name icebath's program, newest first
+// maxRecall caps loaded history lines scanned during arrow recall (in addition to icebath-matching lines).
 const maxRecall = 1024
 
-// Kinds of key a terminal sends
+// Terminal input token kinds.
 const (
-	// One rune
+	// Single rune.
 	plainKey = iota
-	// A run of runes that each type themselves
+	// Contiguous run of self-inserting runes.
 	textKey
-	// ESC and the rune after it, a meta key to emacs-style editing and a command to vi mode
+	// ESC followed by a rune (meta key in emacs mode, command in vi mode).
 	metaKey
-	// ESC [, its parameters and its final byte
+	// CSI sequence: ESC [ <params> <final byte>.
 	csiKey
-	// ESC O and its final byte
+	// SS3 sequence: ESC O <final byte>.
 	ss3Key
-	// ESC with nothing after it
+	// Standalone ESC.
 	escapeKey
-	// The start of a sequence the text ends inside, which the next text completes
+	// Incomplete escape sequence at end of buffer, completed by a subsequent write.
 	pendingKey
 )
 
-// Modes of editing a reading may be in
+// Line-editor modes.
 const (
 	emacsMode = iota
 	viInsert
 	viCommand
 )
 
-// One key of the text
+// key represents a parsed terminal input key or run of typed characters.
 type key struct {
 	kind int
-	// The rune, the first rune of a run, the rune after ESC, or the final byte
+	// Rune, leading rune of a run, post-ESC rune, or sequence final byte.
 	r rune
-	// Parameters of a control sequence
+	// CSI parameter bytes.
 	params string
-	// The runes it came from
+	// Original input runes.
 	raw []rune
-	// Offset in runes of the text where it ends
+	// End offset in the full input rune slice.
 	end int
 }
 
-// Whether a terminal sends the rune as itself, typed: no control character
+// typable reports whether r is a printable, non-control rune.
 func typable(r rune) bool {
 	return r >= 0x20 && r != 0x7f && (r < 0x80 || r >= 0xa0)
 }
 
-// Keys of the text as a terminal's line editor reads them: escape sequences whole, ESC and the rune after it as a meta key, a run of typed
-// runes as one key that never crosses split, an offset of the runes, unless runs is false
+// keysOf tokenizes runes into terminal keys, grouping self-inserting runes unless runs is false or crossing split.
 func keysOf(runes []rune, from, split int, runs bool) []key {
 	var out []key
 	for i := 0; i < len(runes); {
@@ -152,7 +147,7 @@ func keysOf(runes []rune, from, split int, runs bool) []key {
 	return out
 }
 
-// The keys of runes typed one by one, as a key that needs each alone reads them
+// runesOf splits a textKey run into individual plainKey tokens.
 func runesOf(k key) []key {
 	out := make([]key, len(k.raw))
 	for i, r := range k.raw {
@@ -161,16 +156,14 @@ func runesOf(k key) []key {
 	return out
 }
 
-// An interactive search of the history: the text searched for, the line before it began, and whether it is the prompt of a search that
-// runs when Enter ends it rather than one that searches as the text is typed
+// searching tracks an active incremental or prompt-based history search.
 type searching struct {
 	pattern []rune
 	orig    string
 	prompt  bool
 }
 
-// A line a reading ran after the lines it ran before, kept once for every reading that ran the same lines, and whether the text sent now
-// typed it
+// ran forms a persistent linked list of executed lines for an edit branch.
 type ran struct {
 	text  string
 	prev  *ran
@@ -178,14 +171,14 @@ type ran struct {
 	id    int
 }
 
-// What one line a reading ran is kept by
+// ranKey deduplicates interned ran nodes.
 type ranKey struct {
 	prev  *ran
 	text  string
 	fresh bool
 }
 
-// Lines of the readings, oldest first
+// lines returns all executed lines in chronological order.
 func (r *ran) lines() []string {
 	var out []string
 	for ; r != nil; r = r.prev {
@@ -195,7 +188,7 @@ func (r *ran) lines() []string {
 	return out
 }
 
-// Lines of the reading the text sent before typed
+// before returns the count of executed lines that came from prior input writes.
 func (r *ran) before() int {
 	n := 0
 	for ; r != nil; r = r.prev {
@@ -206,56 +199,54 @@ func (r *ran) before() int {
 	return n
 }
 
-// One way the line editor may stand after the keys read so far
+// edit represents a single speculative line-editor state.
 type edit struct {
 	line []rune
 	at   int
 	mark int
-	// Kill ring, newest first
+	// Kill ring, newest entry first.
 	ring []string
-	// The last command killed, forward 1 or backward -1, so the next kill joins its text
+	// Direction of the previous kill (1 forward, -1 backward) for consecutive kill merging.
 	killed int
-	// Where the last yank put its text, yank[0] < 0 after any other command, and which entry of the ring it was
+	// Range of the previous yank [start, end] (yank[0] < 0 if invalid) and active ring index.
 	yank  [2]int
 	yanks int
-	// Overwrite mode, and the whole line selected, as PSReadLine's Ctrl+A in Windows mode leaves it
+	// Overwrite mode and full-line selection (PSReadLine Windows-mode Ctrl+A).
 	over, selected bool
-	// Numeric argument typed so far, and whether one is being typed
+	// Pending numeric repeat argument and entry flag.
 	count    int
 	counting bool
-	// Key waiting for the next one: x after C-x, v for a quoted insert, ] and [ for a character search forward and back, and in vi command
-	// mode r for a replacement and f, F, t and T for a character search
+	// Pending prefix key (x for C-x, v for quoted insert, ]/[ for char search; r/f/F/t/T in vi command mode).
 	prefix byte
 	search *searching
-	// Inside a bracketed paste the editor inserts as text
+	// True while inside a bracketed paste sequence.
 	pasting bool
-	// The line left to recall another, and whether the line moved into the history at all, without which a move down stays on the line
+	// Saved current line before history navigation, and whether history has been entered.
 	saved string
 	moved bool
-	// Emacs-style editing, vi insert mode or vi command mode
+	// Editor mode: emacsMode, viInsert, or viCommand.
 	mode int
-	// vi: the operator waiting for its motion and the count before it, the last character search, the last pattern searched for, the keys
-	// of the last change, which . repeats, and of the change being made
+	// Vi operator state: pending operator, count, last char find, last search, and recorded changes for '.'.
 	op           byte
 	opCount      int
 	find         [2]rune
 	lastSearch   string
 	change, made []key
 	making       bool
-	// The lines the reading ran
+	// Executed lines in this branch.
 	ran *ran
-	// The line grew past maxLine
+	// True if line length exceeded maxLine.
 	clipped bool
 }
 
-// A copy that shares nothing with the edit
+// clone returns an independent copy of the edit state.
 func (s *edit) clone() *edit {
 	c := s.cloneOn(slices.Clone(s.line))
 	c.at, c.selected = s.at, s.selected
 	return c
 }
 
-// A copy of the edit standing on the line given, the cursor at its end, which never copies the line it leaves
+// cloneOn copies the edit state onto a new line buffer with the cursor at the end.
 func (s *edit) cloneOn(line []rune) *edit {
 	c := *s
 	c.line, c.at, c.selected = line, len(line), false
@@ -270,7 +261,7 @@ func (s *edit) cloneOn(line []rune) *edit {
 	return &c
 }
 
-// What tells two edits apart, so one standing as another does is followed once
+// identity returns a canonical string key for deduplicating equivalent edit states.
 func (s *edit) identity() string {
 	var b strings.Builder
 	b.WriteString(string(s.line))
@@ -300,15 +291,14 @@ func (s *edit) identity() string {
 	return b.String()
 }
 
-// Sets the line, the cursor at its end
+// set replaces the line buffer with text and moves the cursor to the end.
 func (s *edit) set(text string) {
 	s.line = []rune(text)
 	s.at = len(s.line)
 	s.selected = false
 }
 
-// Inserts the runes at the cursor, over what is there in overwrite mode and over the whole line when it is selected. A line that would grow
-// past maxLine keeps what fits and is marked clipped
+// insert inserts runes at the cursor, overwriting in overwrite mode or replacing selected text, clipping at maxLine.
 func (s *edit) insert(runes []rune) {
 	if s.selected {
 		s.line, s.at, s.selected = nil, 0, false
@@ -332,7 +322,7 @@ func (s *edit) insert(runes []rune) {
 	s.at += len(runes)
 }
 
-// Takes the text from one place of the line to another into the kill ring, joined to the last kill when the command before killed too
+// kill deletes runes in [from, to) and appends them to the kill ring.
 func (s *edit) kill(from, to, direction, killedBefore int) {
 	from, to = min(max(from, 0), len(s.line)), min(max(to, 0), len(s.line))
 	if from > to {
@@ -349,7 +339,7 @@ func (s *edit) kill(from, to, direction, killedBefore int) {
 	s.save(text, direction, killedBefore)
 }
 
-// Puts killed or copied text in the kill ring, joined to the newest entry when the command before killed too
+// save pushes text onto the kill ring, merging with the top entry on consecutive kills.
 func (s *edit) save(text string, direction, killedBefore int) {
 	switch {
 	case killedBefore != 0 && len(s.ring) > 0 && direction < 0:
@@ -365,12 +355,12 @@ func (s *edit) save(text string, direction, killedBefore int) {
 	s.killed = direction
 }
 
-// Whether readline counts the rune as part of a word: a letter or a digit
+// wordRune reports whether r is a letter or digit for readline word boundaries.
 func wordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// Where the word before the cursor starts, words of letters and digits as readline's backward-word reads them
+// wordBack returns the start offset of the alphanumeric word before at.
 func (s *edit) wordBack(at int) int {
 	for at > 0 && !wordRune(s.line[at-1]) {
 		at--
@@ -381,7 +371,7 @@ func (s *edit) wordBack(at int) int {
 	return at
 }
 
-// Where the word after the cursor ends, as readline's forward-word reads it
+// wordForward returns the end offset of the alphanumeric word after at.
 func (s *edit) wordForward(at int) int {
 	for at < len(s.line) && !wordRune(s.line[at]) {
 		at++
@@ -392,7 +382,7 @@ func (s *edit) wordForward(at int) int {
 	return at
 }
 
-// Where the whitespace delimited word before the cursor starts, as unix-word-rubout reads it
+// unixWordBack returns the start offset of the whitespace-delimited word before at.
 func (s *edit) unixWordBack(at int) int {
 	for at > 0 && unicode.IsSpace(s.line[at-1]) {
 		at--
@@ -403,7 +393,7 @@ func (s *edit) unixWordBack(at int) int {
 	return at
 }
 
-// Where the path component before the cursor starts, as fish's backward-kill-path-component reads it
+// componentBack returns the start offset of the path component before at (fish backward-kill-path-component).
 func (s *edit) componentBack(at int) int {
 	separator := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`/={,}'":@|;<>&`, r) }
 	for at > 0 && separator(s.line[at-1]) {
@@ -415,7 +405,7 @@ func (s *edit) componentBack(at int) int {
 	return at
 }
 
-// Where the start of the word before the cursor is as readline's unix-filename-rubout reads it, a slash ending a word as well as a blank
+// filenameBack returns the start offset of the slash/whitespace-delimited word before at (unix-filename-rubout).
 func (s *edit) filenameBack(at int) int {
 	separator := func(r rune) bool { return unicode.IsSpace(r) || r == '/' }
 	for at > 0 && separator(s.line[at-1]) {
@@ -427,7 +417,7 @@ func (s *edit) filenameBack(at int) int {
 	return at
 }
 
-// Where the word a completion finishes starts: the last separator before the cursor
+// wordStart returns the start offset of the token preceding the cursor for completion.
 func (s *edit) wordStart() int {
 	at := min(max(s.at, 0), len(s.line))
 	for at > 0 && !unicode.IsSpace(s.line[at-1]) && !strings.ContainsRune(";|&<>()", s.line[at-1]) {
@@ -436,23 +426,23 @@ func (s *edit) wordStart() int {
 	return at
 }
 
-// The word a completion finishes: from the last separator before the cursor to it
+// wordBefore returns the token immediately preceding the cursor for completion.
 func (s *edit) wordBefore() string {
 	return string(s.line[s.wordStart():min(max(s.at, 0), len(s.line))])
 }
 
-// A state the reading reaches, and the lines it accepted on the way
+// step pairs an edit state with any lines submitted during the transition.
 type step struct {
 	s    *edit
 	done []string
 }
 
-// The state alone
+// one wraps a single edit state as a step slice.
 func one(s *edit) []step {
 	return []step{{s: s}}
 }
 
-// Each state as a step of its own
+// steps wraps a slice of edit states into steps with no submitted lines.
 func steps(states []*edit) []step {
 	out := make([]step, len(states))
 	for i, s := range states {
@@ -461,51 +451,48 @@ func steps(states []*edit) []step {
 	return out
 }
 
-// What the floor knows of a process beside the text sent to it
+// surroundings supplies external context (completions, loaded history, inputrc bindings, and prior dropped input).
 type surroundings struct {
-	// Words a completion of a process id, a process name, a unit, a package, a variable or a home may finish as that name icebath's program
+	// Completion candidates referencing icebath binaries, paths, or identifiers.
 	completions []string
-	// Lines of the history the process may have loaded that the floor never saw, oldest first, and the ones among them that name icebath's
-	// program wherever they stand
+	// Loaded process history lines (oldest first) and lines matching icebath names.
 	history, named []string
-	// The key bindings the line editor read from its init files at its start, as an inputrc writes them, and whether they hold more than the
-	// floor reads, so any key may be bound to anything
+	// Inputrc bindings loaded at startup and whether unparsed bindings exist.
 	inputrc string
 	unbound bool
-	// Text sent to the process before the text the floor reads was let go of, so its kill ring may hold what the floor never saw
+	// True if earlier input was evicted from the buffer, making kill ring contents incomplete.
 	dropped bool
 }
 
-// The lines one reading ran, and how many of them the text sent before typed
+// sequence stores the command lines produced by one interpretation and the index of the first new line.
 type sequence struct {
 	lines []string
 	from  int
 }
 
-// The line editing of a text sent to a process, as read
+// typing stores all simulated command interpretations and loss/taint flags for a write.
 type typing struct {
-	// The lines the first reading runs, each ended by Enter, then the line in progress, and the first the new text reaches
+	// Primary interpretation lines and index of the first line touched by the new write.
 	lines []string
 	from  int
-	// The lines of every other reading
+	// Alternative interpretations.
 	others []sequence
-	// The lines a terminal's own line discipline runs, for a program with no line editor, and the first the new text reaches
+	// Canonical terminal line-discipline interpretation and first-new-line index.
 	plain     []string
 	plainFrom int
-	// A reading the floor can't follow: a key bound to what it can't read, an editor a line opens, more readings or work than it follows
+	// True if any interpretation could not be fully traced.
 	lost bool
-	// A recall may have brought back a line of the history the process loaded, and one past those the floor was given
+	// recalled is true if history recall occurred; beyond is true if loaded history exceeded maxRecall.
 	recalled, beyond bool
-	// The first reading alone took more work than the floor follows, so the rest of the text was never read
+	// True if the primary interpretation exceeded the total work budget.
 	exhausted bool
-	// The process may have ended and another taken its input, so later lines run where the floor can't be sure
+	// True if the shell may have exited or spawned a child reading subsequent lines.
 	tainted bool
-	// Files a line had the shell read history from
+	// History file paths referenced by history-loading commands.
 	historyFiles []string
 }
 
-// A key sequence of the line editor bound to something else than its default: the keys of a macro, a function of the editor, or a command
-// the shell runs. keymap: the mode it is bound in
+// binding represents a non-default keybinding to a macro, editor function, or shell command.
 type binding struct {
 	keymap   int
 	macro    []rune
@@ -513,59 +500,55 @@ type binding struct {
 	command  string
 }
 
-// The reading in progress
+// editing stores mutable state for simulating line edits over an input sequence.
 type editing struct {
 	states []*edit
-	// Every line a reading ran or the process may recall, oldest first, once each, and the same as a set
+	// Unique history lines (oldest first) and membership set.
 	history []string
 	known   map[string]bool
-	// Every text the line held since a reading began it, for undo, the same as a set, the runes they hold, and whether there were more than
-	// the floor keeps
+	// Line snapshots recorded for undo within the current line.
 	seen      []string
 	seenSet   map[string]bool
 	seenRunes int
 	seenFull  bool
-	// Keys of the keyboard macro being recorded, the one recorded last, how deep macros run inside one another now, and whether readline gave
-	// up on them
+	// Keyboard macro recording and replay depth state.
 	recording  bool
 	macro      []key
 	replayed   []key
 	macroDepth int
 	aborted    bool
-	// Whether the key at hand is of the new text
+	// True once simulation reaches the newly sent bytes.
 	fresh bool
-	// Work taken so far, and the states recalls, searches, undo and words of the history made at the key at hand
+	// Cumulative work units and per-key branch fanout counter.
 	work, fanned int
-	// Lines the readings ran, each kept once
+	// Interned executed-line nodes.
 	interned map[ranKey]*ran
-	// Aliases lines defined, by name
+	// Shell aliases defined within simulated lines.
 	aliases map[string]string
-	// Key sequences bound by the inputrc, by bind lines and by the terminal's special characters, by the runes a terminal sends for them, in
-	// each keymap, and every proper start of one
+	// Active keybindings indexed by key sequence and keymap, plus proper prefixes.
 	bindings map[string]map[int]binding
 	starts   map[string]bool
-	// Runes that type themselves a bound sequence starts with
+	// Self-inserting runes that begin a multi-key binding.
 	typedStarts map[rune]bool
-	// The special characters and the longest line of the terminal's own line discipline, once a line changed them with stty
+	// Line discipline updated by stty commands.
 	tty *discipline
-	// Lines a recall may bring back, the same for every reading at the key at hand, and those holding a text a search looks for
+	// Per-key caches for recall candidates, search matches, and history expansions.
 	candidates []string
 	matches    map[string][]string
-	// What history expansion and fc make of each line accepted at the key at hand
-	expanded map[string][2][]string
-	// A line bound keys to what the floor can't read, so every key after it is lost
+	expanded   map[string][2][]string
+	// True if an unfollowable binding invalidated subsequent key decoding.
 	rebound bool
 	around  surroundings
 	out     *typing
 }
 
-// What line editing makes of the text sent before and the new text
+// typed simulates line editing and terminal line discipline over sent + data.
 func typed(sent, data string, around surroundings) *typing {
 	runes := []rune(sent + data)
 	start := len([]rune(sent))
 	e := &editing{known: map[string]bool{}, interned: map[ranKey]*ran{}, aliases: map[string]string{}, bindings: map[string]map[int]binding{},
 		starts: map[string]bool{}, typedStarts: map[rune]bool{}, around: around, out: &typing{}}
-	// The newest lines of the history the process loaded, and every one that names the program, come back by a recall
+	// Seed history from the most recent loaded lines and any lines mentioning icebath.
 	for _, line := range around.history[max(len(around.history)-maxRecall, 0):] {
 		e.remember(line)
 	}
@@ -582,7 +565,7 @@ func typed(sent, data string, around surroundings) *typing {
 		k := queue[0]
 		queue = queue[1:]
 		if k.kind == textKey {
-			// A run of typed runes is cut where a bound sequence may start or go on, so each such rune is read alone
+			// Split textKey runs at potential binding prefixes so bound sequences match individually.
 			cut := -1
 			if len(pending) > 0 {
 				cut = 1
@@ -626,7 +609,7 @@ func typed(sent, data string, around surroundings) *typing {
 	}
 	e.fresh = true
 	e.candidates, e.matches = nil, map[string][]string{}
-	// Each reading's lines, then the line in progress as it leaves it, a search not ended standing on each line it may end on
+	// Collect executed lines and current in-progress buffer per branch; expand unclosed searches.
 	seen := map[string]bool{}
 	for i, s := range e.states {
 		progress := []string{string(s.line)}
@@ -650,8 +633,7 @@ func typed(sent, data string, around surroundings) *typing {
 			e.out.others = append(e.out.others, seq)
 		}
 	}
-	// The terminal's own line discipline: with the line limit of a canonical terminal of this system, without it, and with the special
-	// characters a stty line set, each a reading of its own
+	// Simulate canonical terminal line discipline with and without line limits, plus any stty overrides.
 	e.out.plain, e.out.plainFrom = plainLines(runes, start, standard)
 	unlimited := standard
 	unlimited.limit = 0
@@ -671,7 +653,7 @@ func typed(sent, data string, around surroundings) *typing {
 	return e.out
 }
 
-// The id of the lines the reading ran, 0 for none
+// ranID returns the executed-line node ID, or 0 if empty.
 func (s *edit) ranID() int {
 	if s.ran == nil {
 		return 0
@@ -679,7 +661,7 @@ func (s *edit) ranID() int {
 	return s.ran.id
 }
 
-// The runes of keys in a row
+// rawOf concatenates the raw key runes.
 func rawOf(keys []key) string {
 	var b strings.Builder
 	for _, k := range keys {
@@ -688,7 +670,7 @@ func rawOf(keys []key) string {
 	return b.String()
 }
 
-// The line ran after the lines of the reading, kept once
+// intern returns a deduplicated ran node for (prev, text, fresh).
 func (e *editing) intern(prev *ran, text string, fresh bool) *ran {
 	k := ranKey{prev: prev, text: text, fresh: fresh}
 	if r, ok := e.interned[k]; ok {
@@ -699,12 +681,12 @@ func (e *editing) intern(prev *ran, text string, fresh bool) *ran {
 	return r
 }
 
-// Begins the texts a line held, for undo, with the empty line
+// restart resets the undo snapshot buffer for a new line.
 func (e *editing) restart() {
 	e.seen, e.seenSet, e.seenRunes, e.seenFull = []string{""}, map[string]bool{"": true}, 0, false
 }
 
-// Keeps a text the line held for undo. Reading the texts takes work, past maxSeen runes of which the floor keeps no more
+// held records a line snapshot for undo up to maxSeen runes and maxEdits snapshots.
 func (e *editing) held(line []rune) {
 	if e.seenFull {
 		return
@@ -719,13 +701,13 @@ func (e *editing) held(line []rune) {
 	}
 }
 
-// Takes work, true once the readings took more than the floor follows
+// spend adds n work units and reports whether total work exceeded maxWork.
 func (e *editing) spend(n int) bool {
 	e.work += n
 	return e.work > maxWork
 }
 
-// Takes n more states made at the key at hand, false once they are more than the floor follows of all the readings, when the reading is lost
+// fan adds n branch states and returns false (marking lost) if the per-key limit is exceeded.
 func (e *editing) fan(n int) bool {
 	e.fanned += n
 	if e.fanned > 4*maxEdits {
@@ -735,7 +717,7 @@ func (e *editing) fan(n int) bool {
 	return true
 }
 
-// Reads one key in every reading
+// key applies a single key across all active edit states.
 func (e *editing) key(k key) {
 	if e.recording {
 		e.macro = append(e.macro, k)
@@ -743,7 +725,7 @@ func (e *editing) key(k key) {
 	e.advance(func(s *edit) []step { return e.apply(s, k) })
 }
 
-// Reads the keys of a bound sequence in every reading: its default reading, and in each reading of a mode it is bound in, the binding's
+// bound applies both the default interpretation and any mode-specific custom binding for keys.
 func (e *editing) bound(keys []key, bindings map[int]binding) {
 	if e.recording {
 		e.macro = append(e.macro, keys...)
@@ -757,8 +739,7 @@ func (e *editing) bound(keys []key, bindings map[int]binding) {
 	})
 }
 
-// Moves every reading on by what read does to it: the lines each accepts are the lines it ran, with what history expansion and fc make of
-// them, and each is history from then on. Past the work the floor follows only the first reading goes on
+// advance steps every active edit state through read, recording executed lines and pruning on budget limits.
 func (e *editing) advance(read func(s *edit) []step) {
 	if e.out.exhausted {
 		return
@@ -766,7 +747,7 @@ func (e *editing) advance(read func(s *edit) []step) {
 	if e.rebound {
 		e.out.lost = true
 	}
-	// A key costs a unit, and the runes after the cursor that an insert or a delete moves
+	// Charge 1 unit per state plus 1 per 16 runes shifted after the cursor.
 	cost := 0
 	for _, s := range e.states {
 		cost += 1 + (len(s.line)-min(max(s.at, 0), len(s.line)))/16
@@ -784,7 +765,7 @@ func (e *editing) advance(read func(s *edit) []step) {
 	held := 0
 	for _, s := range e.states {
 		if len(next) > 4*maxEdits || (e.work > maxWork || held > maxHeld) && len(next) > 0 {
-			// More readings, work or runes held than the floor follows: the rest are given up
+			// Branch, work, or memory budget exceeded; drop remaining branches.
 			e.out.lost = true
 			break
 		}
@@ -804,7 +785,7 @@ func (e *editing) advance(read func(s *edit) []step) {
 	}
 	e.states = next
 	if accepted {
-		// Every reading began a new line, whose undo starts from nothing
+		// All branches began a fresh line; reset undo snapshots.
 		e.restart()
 	}
 	for _, s := range e.states {
@@ -814,9 +795,7 @@ func (e *editing) advance(read func(s *edit) []step) {
 	}
 }
 
-// The states a step leaves: its own with the lines it accepted run, and for a line history expansion or fc changes, a state that ran each
-// text it may run as instead and one standing on it unrun, as histverify leaves it, and for a line whose expansion fails, one that ran
-// nothing and one standing on the line unrun, as histreedit leaves it
+// ranLines records lines accepted in st, branching for history expansions, fc substitutions, histverify, and histreedit.
 func (e *editing) ranLines(st step) []*edit {
 	out := []*edit{st.s}
 	for i, text := range st.done {
@@ -870,14 +849,14 @@ func (e *editing) ranLines(st step) []*edit {
 	return out
 }
 
-// Keeps a line as history
+// remember adds text to the simulated history if not already present.
 func (e *editing) remember(text string) {
 	if !e.known[text] {
 		e.history, e.known[text] = append(e.history, text), true
 	}
 }
 
-// Every line a recall may bring back, newest first: the history, the lines the readings hold now, and the lines they left to recall another
+// recallable returns recall candidates newest-first: history entries plus active and saved lines.
 func (e *editing) recallable() []string {
 	if e.candidates != nil {
 		return e.candidates
@@ -900,8 +879,7 @@ func (e *editing) recallable() []string {
 	return out
 }
 
-// Every line a recall may bring back, with the extra ones, and with the lines of the loaded history past those followed that hold the
-// pattern
+// holding returns recall candidates plus any loaded history lines containing pattern and extra strings.
 func (e *editing) holding(pattern string, extra ...string) []string {
 	base, ok := e.matches[pattern]
 	if !ok {
@@ -927,7 +905,7 @@ func (e *editing) holding(pattern string, extra ...string) []string {
 	return out
 }
 
-// The states without repeats in their order, past maxEdits or the work the floor follows the reading lost
+// dedupe removes duplicate edit states while enforcing maxEdits, maxWork, and maxHeld limits.
 func (e *editing) dedupe(states []*edit) []*edit {
 	seen := map[string]bool{}
 	out := states[:0:0]
@@ -956,7 +934,7 @@ func (e *editing) dedupe(states []*edit) []*edit {
 	return out
 }
 
-// A state that accepted its line: the next line begins empty in the mode a vi reading starts a line in, the kill ring kept
+// accept submits s.line and returns a fresh edit state for the next line, preserving the kill ring and mode.
 func (e *editing) accept(s *edit) step {
 	text := string(s.line)
 	fresh := &edit{ring: s.ring, over: s.over && s.mode == emacsMode, yank: [2]int{-1, -1}, mode: s.mode, ran: s.ran, find: s.find,
@@ -967,7 +945,7 @@ func (e *editing) accept(s *edit) step {
 	return step{s: fresh, done: []string{text}}
 }
 
-// Runs keys on the steps in turn, as a quoted insert's rest, a binding or a macro does
+// run executes a slice of keys sequentially across steps (for quoted inserts, bindings, and macros).
 func (e *editing) run(steps []step, keys []key) []step {
 	for _, k := range keys {
 		if e.aborted {
@@ -991,7 +969,7 @@ func (e *editing) run(steps []step, keys []key) []step {
 	return steps
 }
 
-// Runs a keyboard macro or a bound macro in each state, as readline does, giving up on every macro running when they nest past maxMacro
+// replay executes a keyboard macro or bound macro up to maxMacro nesting depth.
 func (e *editing) replay(s *edit, keys []key) []step {
 	if e.macroDepth >= maxMacro {
 		e.aborted = true
@@ -1006,8 +984,7 @@ func (e *editing) replay(s *edit, keys []key) []step {
 	return out
 }
 
-// Reads one key in one state: the states it may become, each with the lines it accepted. The first is the state's own reading, every other
-// a reading where the editors differ
+// apply processes one key on edit state s, forking when editors differ on its behavior.
 func (e *editing) apply(s *edit, k key) []step {
 	if k.kind == pendingKey {
 		return one(s)
@@ -1016,7 +993,7 @@ func (e *editing) apply(s *edit, k key) []step {
 	if k.kind == textKey && (s.prefix != 0 || s.search != nil || s.counting || s.mode == viCommand || s.op != 0) {
 		return e.run(one(s), runesOf(k))
 	}
-	// The keys of a vi change being made, which . repeats: the ESC that ends its insert is kept as it leaves insert mode
+	// Record keys of an active vi change for '.' replay, excluding the ESC leaving insert mode (added in toCommand).
 	if s.making && (s.mode == viInsert && k.kind != escapeKey && k.kind != metaKey || s.mode == viCommand && (s.op != 0 || s.prefix != 0)) {
 		s.made = append(s.made, k)
 	}
@@ -1053,7 +1030,7 @@ func (e *editing) apply(s *edit, k key) []step {
 	if s.mode == viInsert {
 		return e.viInsertKey(s, k)
 	}
-	// A numeric argument: M-digit starts one, a digit after it goes on with it
+	// Accumulate numeric repeat arguments (M-digit or subsequent digits).
 	if k.kind == metaKey && k.r >= '0' && k.r <= '9' || s.counting && k.kind == plainKey && k.r >= '0' && k.r <= '9' {
 		if !s.counting {
 			s.count = 0
@@ -1066,7 +1043,7 @@ func (e *editing) apply(s *edit, k key) []step {
 		return one(s)
 	}
 	if k.kind == metaKey && k.r == '-' {
-		// A negative argument turns most commands around, which the reading does not follow
+		// Negative repeat counts reverse direction; mark simulation lost.
 		e.out.lost = true
 		return one(s)
 	}
@@ -1085,7 +1062,7 @@ func (e *editing) apply(s *edit, k key) []step {
 	case metaKey:
 		return e.meta(s, k, repeat, killedBefore, yankBefore)
 	case escapeKey:
-		// ESC alone: a meta prefix waiting for the next text, or PSReadLine and cmd clearing the line
+		// Standalone ESC: either an incomplete meta prefix or PSReadLine/cmd line-clear.
 		cleared := s.clone()
 		cleared.line, cleared.at, cleared.selected = nil, 0, false
 		return []step{{s: s}, {s: cleared}}
@@ -1095,7 +1072,7 @@ func (e *editing) apply(s *edit, k key) []step {
 	return one(s)
 }
 
-// Inserts a run of typed runes, keeping each text the line held on the way for undo
+// typeRun inserts a run of printable runes, recording intermediate snapshots for undo.
 func (e *editing) typeRun(s *edit, runes []rune) {
 	from := s.at
 	if s.selected {
@@ -1111,7 +1088,7 @@ func (e *editing) typeRun(s *edit, runes []rune) {
 	}
 }
 
-// Repeats a change of the state
+// repeated invokes change n times and returns s.
 func repeated(s *edit, n int, change func()) []step {
 	for range n {
 		change()
@@ -1119,13 +1096,13 @@ func repeated(s *edit, n int, change func()) []step {
 	return one(s)
 }
 
-// Reads a key of one rune
+// plain handles a single-rune control or printable key in emacs mode.
 func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 	switch r := k.r; r {
 	case 0x00:
 		s.mark = s.at
 	case 0x01:
-		// Beginning of line, or PSReadLine's select all in Windows mode
+		// Beginning of line (or PSReadLine select-all in Windows mode).
 		selected := s.clone()
 		selected.selected = true
 		s.at, s.selected = 0, false
@@ -1134,11 +1111,11 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 		s.selected = false
 		return repeated(s, repeat, func() { s.at = max(s.at-1, 0) })
 	case 0x03:
-		// An interrupt drops the line
+		// Interrupt clears the current line buffer.
 		s.line, s.at, s.selected, s.saved, s.moved = nil, 0, false, "", false
 	case 0x04:
 		if len(s.line) == 0 {
-			// End of file at an empty line: the shell may end and another program read what follows
+			// EOF on an empty line may exit the shell into a parent or child process.
 			e.out.tainted = true
 			return one(s)
 		}
@@ -1163,7 +1140,7 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 	case 0x0e:
 		return e.recall(s, false)
 	case 0x0f:
-		// Accepts the line and, for a line recalled from the history, recalls the one after it
+		// operate-and-get-next: accept line and advance to next history entry.
 		done := e.accept(s)
 		if !s.moved {
 			return []step{done}
@@ -1177,7 +1154,7 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 	case 0x10:
 		return e.recall(s, true)
 	case 0x11:
-		// The terminal's XON, or readline's quoted insert when the terminal leaves C-q to it
+		// Terminal XON or readline quoted-insert when C-q is passed through.
 		quoted := s.clone()
 		quoted.prefix = 'v'
 		return []step{{s: s}, {s: quoted}}
@@ -1185,7 +1162,7 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 		s.search = &searching{orig: string(s.line)}
 		e.out.recalled = true
 	case 0x13:
-		// The terminal's XOFF, or a forward search of the history
+		// Terminal XOFF or forward incremental history search.
 		search := s.clone()
 		search.search = &searching{orig: string(s.line)}
 		e.out.recalled = true
@@ -1193,17 +1170,17 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 	case 0x14:
 		return repeated(s, repeat, s.transpose)
 	case 0x15:
-		// readline kills from the cursor back, zle's and PSReadLine's kill-whole-line all of it
+		// Fork between readline (kill backward from cursor) and zle/PSReadLine (kill-whole-line).
 		whole := s.clone()
 		whole.kill(0, len(whole.line), -1, killedBefore)
 		s.kill(0, s.at, -1, killedBefore)
 		return []step{{s: s}, {s: whole}}
 	case 0x16:
-		// Quoted insert in readline and the terminal's discipline alike; PSReadLine pastes the clipboard, which the reading can't see
+		// Quoted insert in readline/tty, or clipboard paste in PSReadLine (untraceable).
 		e.out.lost = true
 		s.prefix = 'v'
 	case 0x17:
-		// readline's unix-word-rubout, fish's backward-kill-path-component, a word of letters and digits as PSReadLine reads it
+		// Fork across unix-word-rubout (readline), backward-kill-path-component (fish), and alphanumeric word back (PSReadLine).
 		component, word := s.clone(), s.clone()
 		component.kill(component.componentBack(component.at), component.at, -1, killedBefore)
 		word.kill(word.wordBack(word.at), word.at, -1, killedBefore)
@@ -1213,12 +1190,12 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 		s.prefix = 'x'
 	case 0x19:
 		if len(s.ring) == 0 && e.around.dropped {
-			// The kill ring may hold what was killed in text the floor let go of
+			// The kill ring may contain text evicted from the tracking buffer.
 			e.out.lost = true
 		}
 		return repeated(s, repeat, func() { s.yankTop() })
 	case 0x1a, 0x1c:
-		// The shell may keep the line through a stop or quit signal, or drop it; PSReadLine undoes with C-z
+		// Suspend/quit may preserve or drop the line; PSReadLine uses C-z for undo.
 		dropped := s.clone()
 		dropped.line, dropped.at = nil, 0
 		return append([]step{{s: s}, {s: dropped}}, e.undo(s.clone())[1:]...)
@@ -1228,7 +1205,7 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 		return e.undo(s)
 	default:
 		if unicode.IsControl(r) && r < 0x20 {
-			// A control key readline leaves unbound rings the bell
+			// Unbound control characters ring the bell without editing the line.
 			return one(s)
 		}
 		for range repeat {
@@ -1241,7 +1218,7 @@ func (e *editing) plain(s *edit, k key, repeat, killedBefore int) []step {
 	return one(s)
 }
 
-// Deletes the character before the cursor, a blank put in its place in overwrite mode, the whole line when it is selected
+// deleteBack deletes repeat characters before the cursor (replacing with spaces in overwrite mode, or clearing selection).
 func (e *editing) deleteBack(s *edit, repeat int) []step {
 	if s.selected {
 		s.line, s.at, s.selected = nil, 0, false
@@ -1262,7 +1239,7 @@ func (e *editing) deleteBack(s *edit, repeat int) []step {
 	return one(s)
 }
 
-// Deletes the character at the cursor, the whole line when it is selected
+// deleteForward deletes repeat characters at the cursor, or clears a full-line selection.
 func (e *editing) deleteForward(s *edit, repeat int) []step {
 	if s.selected {
 		s.line, s.at, s.selected = nil, 0, false
@@ -1277,7 +1254,7 @@ func (e *editing) deleteForward(s *edit, repeat int) []step {
 	return one(s)
 }
 
-// End of line, which fish's autosuggestion turns into the rest of a line from history, or a completion, when the cursor is already there
+// toEnd moves to the end of the line, also branching for fish autosuggestions when already at the end.
 func (e *editing) toEnd(s *edit) []step {
 	s.selected = false
 	if s.at < len(s.line) || len(s.line) == 0 {
@@ -1300,7 +1277,7 @@ func (e *editing) toEnd(s *edit) []step {
 	return append(out, e.complete(s.clone())[1:]...)
 }
 
-// Swaps the character before the cursor with the one at it, the two before it at the end of the line, as transpose-chars does
+// transpose swaps the character before the cursor with the character at the cursor (or the last two at EOL).
 func (s *edit) transpose() {
 	n := len(s.line)
 	if n < 2 || s.at <= 0 {
@@ -1315,7 +1292,7 @@ func (s *edit) transpose() {
 	s.at = at + 1
 }
 
-// Yanks the newest kill at the cursor, nothing once the line is past maxLine
+// yankTop inserts the most recent kill ring entry at the cursor unless clipped.
 func (s *edit) yankTop() {
 	if len(s.ring) == 0 || s.clipped {
 		return
@@ -1325,7 +1302,7 @@ func (s *edit) yankTop() {
 	s.yank, s.yanks = [2]int{start, s.at}, 0
 }
 
-// Moves the cursor to the count-th instance of the rune after it, or before it, and whether it found one
+// charSearch moves the cursor to the count-th occurrence of r in the given direction.
 func (s *edit) charSearch(r rune, forward bool, count int) bool {
 	at := s.at
 	for range max(count, 1) {
@@ -1354,7 +1331,7 @@ func (s *edit) charSearch(r rune, forward bool, count int) bool {
 	return true
 }
 
-// Reads a meta key, ESC and a rune, as emacs-style editing binds it
+// meta handles ESC+<rune> bindings in emacs mode.
 func (e *editing) meta(s *edit, k key, repeat, killedBefore int, yankBefore [2]int) []step {
 	s.selected = false
 	switch k.r {
@@ -1373,7 +1350,7 @@ func (e *editing) meta(s *edit, k key, repeat, killedBefore int, yankBefore [2]i
 	case 'y', 'Y':
 		if yankBefore[0] >= 0 && len(s.ring) > 0 {
 			if e.around.dropped && s.yanks+1 >= len(s.ring) {
-				// The older kills may be ones made in text the floor let go of
+				// Older kill ring entries may have come from evicted input.
 				e.out.lost = true
 			}
 			s.yanks = (s.yanks + 1) % len(s.ring)
@@ -1384,13 +1361,13 @@ func (e *editing) meta(s *edit, k key, repeat, killedBefore int, yankBefore [2]i
 			s.yank = [2]int{from, s.at}
 		}
 	case '.', '_':
-		// yank-last-arg: the last word of a line of the history, or the word a numeric argument counts
+		// yank-last-arg: last word in a history line, or the repeat-th word.
 		if repeat > 1 {
 			return e.lastArgument(s, repeat)
 		}
 		return e.lastArgument(s, -1)
 	case 0x19:
-		// yank-nth-arg: the first argument of a line of the history, or the word a numeric argument counts
+		// yank-nth-arg: first argument in a history line, or the repeat-th word.
 		return e.lastArgument(s, repeat)
 	case '<', '>':
 		return e.recall(s, k.r == '<')
@@ -1400,7 +1377,7 @@ func (e *editing) meta(s *edit, k key, repeat, killedBefore int, yankBefore [2]i
 	case 'r', 'R', 0x12:
 		return e.undo(s)
 	case '#':
-		// insert-comment: the line runs as a comment
+		// insert-comment: prepend '#' and submit.
 		s.at = 0
 		s.insert([]rune("#"))
 		return []step{e.accept(s)}
@@ -1419,7 +1396,7 @@ func (e *editing) meta(s *edit, k key, repeat, killedBefore int, yankBefore [2]i
 	case 0x09, 0x1b, '*', '/', '!', '$', '@', '~', 'g', '{':
 		return e.complete(s)
 	case 0x05:
-		// shell-expand-line puts in the aliases, history, variables and substitutions of the line, some of which the reading can't see
+		// shell-expand-line expands aliases, history, variables, and substitutions (variable expansion untraceable).
 		e.out.lost = true
 		return e.expandLine(s, true)
 	case '^':
@@ -1430,7 +1407,7 @@ func (e *editing) meta(s *edit, k key, repeat, killedBefore int, yankBefore [2]i
 	return one(s)
 }
 
-// The line as history expansion leaves it, and with aliases the line set put in for its first word, beside the line as it is
+// expandLine branches s with history expansions and (when aliases is true) alias substitutions.
 func (e *editing) expandLine(s *edit, aliases bool) []step {
 	out := one(s)
 	text := string(s.line)
@@ -1453,7 +1430,7 @@ func (e *editing) expandLine(s *edit, aliases bool) []step {
 	return out
 }
 
-// Swaps the word before the cursor with the word after it, as transpose-words does, the cursor after both
+// transposeWords swaps the word before the cursor with the word after it.
 func (s *edit) transposeWords() {
 	end2 := s.wordForward(s.at)
 	start2 := s.wordBack(end2)
@@ -1470,7 +1447,7 @@ func (s *edit) transposeWords() {
 	s.line, s.at = swapped, end2
 }
 
-// Changes the case of the word after the cursor: u upper, l lower, c capitalized, the cursor after it
+// caseWord changes the case of the word after the cursor (u=upper, l=lower, c=capitalize).
 func (s *edit) caseWord(mode rune) {
 	end := s.wordForward(s.at)
 	first := true
@@ -1488,7 +1465,7 @@ func (s *edit) caseWord(mode rune) {
 	s.at = end
 }
 
-// Reads the key after C-x
+// ctrlX handles the key following C-x.
 func (e *editing) ctrlX(s *edit, k key) []step {
 	if k.kind != plainKey {
 		e.out.lost = true
@@ -1501,7 +1478,7 @@ func (e *editing) ctrlX(s *edit, k key) []step {
 		mark := min(max(s.mark, 0), len(s.line))
 		s.mark, s.at = s.at, mark
 	case 0x05:
-		// edit-and-execute-command opens an editor, which the rest of the text drives
+		// edit-and-execute-command launches an external editor on the line.
 		e.out.lost, e.out.recalled = true, true
 	case 0x7f, 0x08:
 		s.kill(0, s.at, -1, 0)
@@ -1517,7 +1494,7 @@ func (e *editing) ctrlX(s *edit, k key) []step {
 	case '*':
 		return e.complete(s)
 	case 0x12:
-		// Reading the init file again may bind any key to anything
+		// Re-reading init files can introduce arbitrary keybindings.
 		e.out.lost = true
 	case 'g', 0x16, 0x07, '!', '$', '@', '/', '~':
 	default:
@@ -1526,9 +1503,9 @@ func (e *editing) ctrlX(s *edit, k key) []step {
 	return one(s)
 }
 
-// Reads a control sequence of a key: arrows, Home, End, Delete, Insert, Page Up and Down, a bracketed paste, a function key
+// sequence handles CSI and SS3 escape sequences (arrows, Home, End, Delete, Insert, Page Up/Down, bracketed paste, F-keys).
 func (e *editing) sequence(s *edit, k key, repeat, killedBefore int) []step {
-	// What an editor that leaves the sequence unbound puts on the line: the final byte, or the parameters and it
+	// Include unbound-sequence fallback interpretations (final byte or params + final byte).
 	junk := func(out []step) []step {
 		for _, text := range []string{string(k.r), k.params + string(k.r)} {
 			if text == "" {
@@ -1574,7 +1551,7 @@ func (e *editing) sequence(s *edit, k key, repeat, killedBefore int) []step {
 		return append(e.complete(s.clone()), junk(one(s))[1:]...)
 	case 'M':
 		if k.kind == ss3Key {
-			// Enter of the keypad, which an editor may accept the line on or leave unbound
+			// Keypad Enter: accept line or insert unbound fallback.
 			return append([]step{e.accept(s.clone())}, junk(one(s))...)
 		}
 	case '~':
@@ -1599,7 +1576,7 @@ func (e *editing) sequence(s *edit, k key, repeat, killedBefore int) []step {
 		case "5", "6":
 			return junk(e.recall(s, k.params == "5"))
 		case "200":
-			// A bracketed paste: an editor that knows it inserts the text, one that does not reads its keys
+			// Bracketed paste start: branch between paste-aware and literal-key editors.
 			pasting := s.clone()
 			pasting.pasting = true
 			return junk([]step{{s: s}, {s: pasting}})
@@ -1607,12 +1584,12 @@ func (e *editing) sequence(s *edit, k key, repeat, killedBefore int) []step {
 			return junk(one(s))
 		}
 	}
-	// A function key or a sequence the reading can't classify, which an editor may bind to anything, cmd's F keys among them recalling
+	// Function keys or unknown sequences may be bound to arbitrary actions (including cmd recall).
 	e.out.lost, e.out.recalled = true, true
 	return junk(one(s))
 }
 
-// The state, and with modifiers what an editor leaving the key unbound puts on the line
+// withJunk returns s, or also appends unbound fallback interpretations if modified is true.
 func (e *editing) withJunk(s *edit, modified bool, junk func([]step) []step) []step {
 	if modified {
 		return junk(one(s))
@@ -1620,7 +1597,7 @@ func (e *editing) withJunk(s *edit, modified bool, junk func([]step) []step) []s
 	return one(s)
 }
 
-// A left or right arrow: one character, or fish's autosuggestion at the end of the line
+// arrow moves the cursor left or right, branching for fish autosuggestions when moving right at EOL.
 func (e *editing) arrow(s *edit, forward bool, repeat int) []step {
 	s.selected = false
 	if forward && s.at >= len(s.line) {
@@ -1636,11 +1613,10 @@ func (e *editing) arrow(s *edit, forward bool, repeat int) []step {
 	return one(s)
 }
 
-// A recall of history: the state stands on each line a recall may bring back, newest first, the cursor at its end, and where it was too
-// when it was inside the line, as history-preserve-point keeps it
+// recall branches across all history candidates, placing the cursor at EOL and (for history-preserve-point) the prior offset.
 func (e *editing) recall(s *edit, older bool) []step {
 	if !older && !s.moved {
-		// Below the newest line of the history there is nothing to move down to
+		// Already below the newest history entry; down-history is a no-op.
 		return one(s)
 	}
 	e.out.recalled = true
@@ -1675,8 +1651,7 @@ func (e *editing) recall(s *edit, older bool) []step {
 	return out
 }
 
-// The states a search ends on: each line holding what was searched for, the cursor at each place it is found and at the end, and the line it
-// began on when nothing is found
+// ended returns all candidate states when terminating an active history search.
 func (e *editing) ended(s *edit) []*edit {
 	search := s.search
 	pattern := string(search.pattern)
@@ -1709,8 +1684,7 @@ func (e *editing) ended(s *edit) []*edit {
 	return out
 }
 
-// Reads a key of an interactive search: a character grows what is searched for, a rubout shrinks it, C-g gives up, Enter takes the line
-// found, and any other key ends the search on it and then acts
+// searchKey processes a key while an interactive or prompt-based history search is active.
 func (e *editing) searchKey(s *edit, k key) []step {
 	search := s.search
 	if k.kind == plainKey {
@@ -1740,7 +1714,7 @@ func (e *editing) searchKey(s *edit, k key) []step {
 		}
 	}
 	if search.prompt {
-		// Other keys edit the prompt of the search, which the reading does not follow
+		// Keys editing the search prompt itself cannot be traced reliably.
 		e.out.lost = true
 	}
 	if k.kind == escapeKey {
@@ -1753,10 +1727,7 @@ func (e *editing) searchKey(s *edit, k key) []step {
 	return out
 }
 
-// A completion: the word before the cursor finished as each file whose name starts with it, a / after a folder or a blank after a unique
-// match, the quote it opened closed first, and left as it is when nothing matches. A word a completion of a process id, a process name, a
-// unit, a package, a variable or a home may finish as one of icebath's names is finished as that name too, and the floor reads the line it
-// makes
+// complete branches across possible shell completions (glob placeholders and matching icebath completion candidates).
 func (e *editing) complete(s *edit) []step {
 	word := s.wordBefore()
 	out := one(s)
@@ -1774,7 +1745,7 @@ func (e *editing) complete(s *edit) []step {
 	prefix := strings.ToLower(strings.TrimLeft(word, `'"`))
 	start := s.wordStart()
 	for _, name := range e.around.completions {
-		// A variable finishes a word that starts with $, a home one that starts with ~, and nothing else finishes either
+		// Match leading '$' or '~' sigils strictly so variable completions only complete variables and homes only complete homes.
 		sigil := func(text string) byte {
 			if text != "" && (text[0] == '$' || text[0] == '~') {
 				return text[0]
@@ -1794,7 +1765,7 @@ func (e *editing) complete(s *edit) []step {
 	return out
 }
 
-// An undo or a revert: the line as it stood at any time since it began
+// undo branches across all recorded intermediate line snapshots.
 func (e *editing) undo(s *edit) []step {
 	if e.seenFull {
 		e.out.lost = true
@@ -1813,8 +1784,7 @@ func (e *editing) undo(s *edit) []step {
 	return out
 }
 
-// yank-last-arg and yank-nth-arg: the word of a line of the history at the cursor, its last for nth < 0. A repeat of yank-last-arg reaches
-// a line further back, which any line may be
+// lastArgument implements yank-last-arg and yank-nth-arg across history lines.
 func (e *editing) lastArgument(s *edit, nth int) []step {
 	e.out.recalled = true
 	out := one(s)
@@ -1842,8 +1812,7 @@ func (e *editing) lastArgument(s *edit, nth int) []step {
 	return out
 }
 
-// Reads a key in vi insert mode: typed runes go in, ESC goes to command mode and a meta key there reads its rune as a command, the control
-// keys readline's vi insert keymap binds act as in emacs-style editing, and every other control key goes in as it is
+// viInsertKey handles a key in vi insert mode.
 func (e *editing) viInsertKey(s *edit, k key) []step {
 	killedBefore := s.killed
 	s.killed, s.yank = 0, [2]int{-1, -1}
@@ -1865,20 +1834,20 @@ func (e *editing) viInsertKey(s *edit, k key) []step {
 		if len(s.line) == 0 {
 			return e.plain(s, k, 1, killedBefore)
 		}
-		// readline's vi-eof-maybe accepts a line that is not empty, zsh's list-choices leaves it
+		// Fork between readline's vi-eof-maybe (accepts non-empty line) and zsh's list-choices (leaves line).
 		return []step{e.accept(s.clone()), {s: s}}
 	case 0x03, 0x08, 0x7f, 0x09, 0x0a, 0x0d, 0x12, 0x13, 0x14, 0x16, 0x19, 0x1a, 0x1c, 0x1f, 0x0c:
 		return e.plain(s, k, 1, killedBefore)
 	case 0x15:
 		s.kill(0, s.at, -1, killedBefore)
 	case 0x17:
-		// readline's vi-unix-word-rubout, zsh's vi-backward-kill-word
+		// Fork between readline vi-unix-word-rubout and zsh vi-backward-kill-word.
 		word := s.clone()
 		word.kill(word.viWordBack(word.at, false), word.at, -1, killedBefore)
 		s.kill(s.unixWordBack(s.at), s.at, -1, killedBefore)
 		return []step{{s: s}, {s: word}}
 	case 0x0e, 0x10:
-		// readline's vi insert keymap completes from a menu on C-n and C-p, fish recalls the history, and other editors type them
+		// Fork across readline menu completion, fish history recall, and literal insertion.
 		literal := s.clone()
 		literal.insert([]rune{r})
 		return slices.Concat(e.complete(s.clone()), e.recall(s.clone(), r == 0x10), []step{{s: literal}})
@@ -1888,7 +1857,7 @@ func (e *editing) viInsertKey(s *edit, k key) []step {
 	return one(s)
 }
 
-// Leaves vi insert mode for command mode, the cursor back on the last rune typed, and ends the change being made
+// toCommand transitions from vi insert mode to vi command mode and finalizes any recorded '.' change.
 func (e *editing) toCommand(s *edit) {
 	s.mode, s.over = viCommand, false
 	if s.at > 0 {
@@ -1900,12 +1869,12 @@ func (e *editing) toCommand(s *edit) {
 	}
 }
 
-// Enters vi insert mode at the place
+// toInsert enters vi insert mode at offset at.
 func (s *edit) toInsert(at int) {
 	s.mode, s.at = viInsert, min(max(at, 0), len(s.line))
 }
 
-// Character classes of vi's words: blanks, letters digits and _, and the rest
+// viClass classifies a rune into whitespace (0), word character (1), or punctuation (2).
 func viClass(r rune, big bool) int {
 	switch {
 	case unicode.IsSpace(r):
@@ -1916,7 +1885,7 @@ func viClass(r rune, big bool) int {
 	return 2
 }
 
-// Where the next vi word starts, a WORD of non-blanks for big
+// viWordForward returns the start offset of the next vi word (or WORD when big is true).
 func (s *edit) viWordForward(at int, big bool) int {
 	if at >= len(s.line) {
 		return len(s.line)
@@ -1931,7 +1900,7 @@ func (s *edit) viWordForward(at int, big bool) int {
 	return at
 }
 
-// Where the vi word before the cursor starts
+// viWordBack returns the start offset of the previous vi word.
 func (s *edit) viWordBack(at int, big bool) int {
 	for at > 0 && viClass(s.line[at-1], big) == 0 {
 		at--
@@ -1946,7 +1915,7 @@ func (s *edit) viWordBack(at int, big bool) int {
 	return at
 }
 
-// Where the vi word at or after the cursor ends, its last rune
+// viWordEnd returns the end offset of the current or next vi word.
 func (s *edit) viWordEnd(at int, big bool) int {
 	at++
 	for at < len(s.line) && viClass(s.line[at], big) == 0 {
@@ -1962,8 +1931,7 @@ func (s *edit) viWordEnd(at int, big bool) int {
 	return at
 }
 
-// Where a vi motion takes the cursor from the state, repeated count times, whether the rune it lands on is part of what an operator takes,
-// and whether the key is a motion at all
+// viMotion resolves a vi motion key, returning (targetOffset, inclusive, matched).
 func (e *editing) viMotion(s *edit, r rune, count int, operator byte) (int, bool, bool) {
 	at, n := s.at, len(s.line)
 	switch r {
@@ -1986,7 +1954,7 @@ func (e *editing) viMotion(s *edit, r rune, count int, operator byte) (int, bool
 	case 'w', 'W':
 		big := r == 'W'
 		if operator == 'c' && at < n && viClass(s.line[at], big) != 0 {
-			// cw changes to the end of the word, as ce does
+			// cw behaves like ce, stopping at the end of the current word.
 			for range count {
 				at = s.viWordEnd(at, big)
 			}
@@ -2047,7 +2015,7 @@ func (e *editing) viMotion(s *edit, r rune, count int, operator byte) (int, bool
 	return at, false, false
 }
 
-// Where a vi character search lands: f and t forward onto or before the rune, F and T backward onto or after it
+// viFind resolves vi f/F/t/T character searches, returning (targetOffset, inclusive, true).
 func (s *edit) viFind(kind byte, r rune, count int) (int, bool, bool) {
 	t := *s
 	forward := kind == 'f' || kind == 't'
@@ -2069,12 +2037,12 @@ func (s *edit) viFind(kind byte, r rune, count int) (int, bool, bool) {
 	return t.at, forward, true
 }
 
-// Keeps the cursor on the line in vi command mode, on its last rune at most
+// viClamp clamps the cursor to the valid vi command mode range [0, len-1].
 func (s *edit) viClamp() {
 	s.at = min(max(s.at, 0), max(len(s.line)-1, 0))
 }
 
-// Starts the record of a change . repeats, with the count it was given
+// beginChange starts recording a vi change sequence for '.' replay.
 func (s *edit) beginChange(count int, k key) {
 	s.making, s.made = true, nil
 	if count > 1 {
@@ -2085,14 +2053,14 @@ func (s *edit) beginChange(count int, k key) {
 	s.made = append(s.made, k)
 }
 
-// Ends the record of a change made in command mode
+// endChange commits an active vi command-mode change for '.' replay.
 func (s *edit) endChange() {
 	if s.making && s.mode == viCommand && s.op == 0 && s.prefix == 0 {
 		s.change, s.made, s.making = s.made, nil, false
 	}
 }
 
-// Reads a key in vi command mode, as readline's vi movement keymap and zsh's vicmd bind it
+// viCommandKey handles a key in vi command mode (readline vi-movement / zsh vicmd).
 func (e *editing) viCommandKey(s *edit, k key) []step {
 	if k.kind == textKey {
 		return e.run(one(s), runesOf(k))
@@ -2103,7 +2071,7 @@ func (e *editing) viCommandKey(s *edit, k key) []step {
 		prefix := s.prefix
 		s.prefix = 0
 		if k.kind != plainKey {
-			// ESC or any other key that is no character gives the command up
+			// Non-character key aborts pending prefix command.
 			s.op, s.count, s.counting = 0, 0, false
 			s.making, s.made = false, nil
 			return one(s)
@@ -2132,7 +2100,7 @@ func (e *editing) viCommandKey(s *edit, k key) []step {
 	}
 	switch k.kind {
 	case escapeKey, metaKey:
-		// ESC gives up a command waiting for its motion or count, and the rune after it is a command of its own
+		// ESC cancels any pending operator/count; meta+<rune> runs the rune as a command.
 		if s.op != 0 {
 			s.making, s.made = false, nil
 		}
@@ -2165,7 +2133,7 @@ func (e *editing) viCommandKey(s *edit, k key) []step {
 		return e.sequence(s, k, 1, killedBefore)
 	}
 	r := k.r
-	// A count: 1 to 9 start one, any digit goes on with it
+	// Accumulate vi numeric count (1-9 starts a count, 0 continues it).
 	if r >= '1' && r <= '9' || r == '0' && s.counting {
 		if !s.counting {
 			s.count = 0
@@ -2182,7 +2150,7 @@ func (e *editing) viCommandKey(s *edit, k key) []step {
 	if s.op != 0 {
 		total := count * max(s.opCount, 1)
 		if byte(r) == s.op && r < 0x80 {
-			// dd, cc and yy act on the whole line
+			// Doubled operators (dd, cc, yy) act on the full line.
 			return e.viOperateRange(s, 0, len(s.line), killedBefore)
 		}
 		switch r {
@@ -2324,12 +2292,12 @@ func (e *editing) viCommandKey(s *edit, k key) []step {
 		return out
 	case '=':
 	case 'v', '@':
-		// An editor opened on the line, or a macro an alias names, which the reading can't see
+		// Launching an external editor or named macro cannot be traced.
 		e.out.lost = true
 	case 0x03, 0x04, 0x0c, 0x12, 0x13, 0x14, 0x16, 0x19, 0x1f:
 		return e.plain(s, k, count, killedBefore)
 	case 0x05:
-		// vi-command C-e is emacs-editing-mode
+		// C-e in vi command mode switches to emacs mode.
 		s.mode = emacsMode
 	case 0x15:
 		s.kill(0, s.at, -1, killedBefore)
@@ -2340,7 +2308,7 @@ func (e *editing) viCommandKey(s *edit, k key) []step {
 	return one(s)
 }
 
-// Applies the operator waiting to the text from the cursor to where a motion took it
+// viOperate applies the pending vi operator across [s.at, to] (or [to, s.at]).
 func (e *editing) viOperate(s *edit, to int, inclusive bool, killedBefore int) []step {
 	from := s.at
 	if to < from {
@@ -2351,7 +2319,7 @@ func (e *editing) viOperate(s *edit, to int, inclusive bool, killedBefore int) [
 	return e.viOperateRange(s, from, min(to, len(s.line)), killedBefore)
 }
 
-// Applies the operator waiting to the text from one place to another: d deletes it, c deletes it and goes to insert mode, y copies it
+// viOperateRange applies the pending vi operator (d/c/y) over [from, to).
 func (e *editing) viOperateRange(s *edit, from, to, killedBefore int) []step {
 	op := s.op
 	s.op, s.opCount = 0, 0
@@ -2371,13 +2339,13 @@ func (e *editing) viOperateRange(s *edit, from, to, killedBefore int) []step {
 	return one(s)
 }
 
-// Does what a binding does in the state: types its macro, runs its function, or runs its command, which may leave anything on the line
+// action executes a custom keybinding (macro, shell command, or editor function).
 func (e *editing) action(s *edit, b binding, keys []key) []step {
 	switch {
 	case b.macro != nil:
 		return e.replay(s.clone(), keysOf(b.macro, 0, -1, false))
 	case b.command != "":
-		// bind -x runs the command with the line in READLINE_LINE, which it may change to anything
+		// bind -x executes a shell command that can rewrite READLINE_LINE arbitrarily.
 		e.out.lost = true
 		t := s.clone()
 		t.ran = e.intern(t.ran, b.command, e.fresh)
@@ -2387,7 +2355,7 @@ func (e *editing) action(s *edit, b binding, keys []key) []step {
 	return e.function(s.clone(), b.function, keys)
 }
 
-// Keys whose emacs-style reading does what the readline function or zle widget of the name does
+// functionKeys maps readline function and zle widget names to equivalent emacs key sequences.
 var functionKeys = map[string]string{
 	"beginning-of-line": "\x01", "end-of-line": "\x05", "forward-char": "\x06", "backward-char": "\x02", "forward-word": "\x1bf",
 	"backward-word": "\x1bb", "shell-forward-word": "\x1bf", "shell-backward-word": "\x1bb", "emacs-forward-word": "\x1bf",
@@ -2418,7 +2386,7 @@ var functionKeys = map[string]string{
 	"beep": "", "undefined-key": "", "clear-display": "",
 }
 
-// Runs a readline function or zle widget of the name in the state, the reading lost for one it can't follow
+// function executes a named readline function or zle widget on state s.
 func (e *editing) function(s *edit, name string, keys []key) []step {
 	killedBefore := s.killed
 	switch name {
@@ -2489,7 +2457,7 @@ func (e *editing) function(s *edit, name string, keys []key) []step {
 	case "alias-expand-line", "history-and-alias-expand-line":
 		return e.expandLine(s, true)
 	case "dynamic-complete-history", "dabbrev-expand":
-		// The word before the cursor finished as any word of the history that starts with it
+		// Expand the preceding token against matching words in history.
 		e.out.recalled = true
 		out := one(s)
 		start, word := s.wordStart(), s.wordBefore()
@@ -2510,7 +2478,7 @@ func (e *editing) function(s *edit, name string, keys []key) []step {
 	}
 	text, ok := functionKeys[name]
 	if !ok {
-		// A function the reading can't follow, or a zle widget a line defined
+		// Unrecognized function or custom zle widget; mark simulation lost.
 		e.out.lost = true
 		return one(s)
 	}
@@ -2525,9 +2493,7 @@ func (e *editing) function(s *edit, name string, keys []key) []step {
 	return out
 }
 
-// The runes a key sequence stands for as readline writes it in an inputrc and a bind line and zsh writes it for bindkey: "\C-x", "\M-x",
-// "\e", "^X", "^[", "\\", "\"", "\'", "\a" through "\v", "\nnn", "\xHH", or a key name such as Control-u or Meta-Rubout. false for one it
-// can't read. carets: zsh's ^X counts
+// keySequence parses an inputrc, bind, or zsh bindkey sequence into runes. Set carets to enable zsh ^X syntax.
 func keySequence(text string, carets bool) ([]rune, bool) {
 	text = strings.TrimSpace(text)
 	if len(text) >= 2 && (text[0] == '"' || text[0] == '\'') && text[len(text)-1] == text[0] {
@@ -2578,7 +2544,7 @@ func keySequence(text string, carets bool) ([]rune, bool) {
 	return []rune{r}, true
 }
 
-// The runes of text with the escapes of readline's key sequences and macros put in, and zsh's ^X too when carets is set
+// unescaped decodes readline escape sequences in text (and zsh ^X notation when carets is true).
 func unescaped(text string, carets bool) []rune {
 	var out []rune
 	runes := []rune(text)
@@ -2655,15 +2621,14 @@ func unescaped(text string, carets bool) []rune {
 	return out
 }
 
-// Records the bindings of an inputrc's text in the keymap given, the keymap a set line names taking over: macros, functions and bind -x
-// commands, a binding the floor can't read making every key lost, and $include, which the text given already holds
+// bindAll parses an inputrc block starting in keymap, updating bindings and active keymap state.
 func (e *editing) bindAll(text string, keymap int) {
 	for _, line := range strings.Split(text, "\n") {
 		keymap = e.bindLine(strings.TrimSpace(line), keymap, false)
 	}
 }
 
-// Records one binding line of an inputrc or a bind argument, in the keymap given, the keymap after it
+// bindLine parses a single inputrc or bind line and returns the resulting keymap.
 func (e *editing) bindLine(line string, keymap int, command bool) int {
 	if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "$") {
 		return keymap
@@ -2710,7 +2675,7 @@ func (e *editing) bindLine(line string, keymap int, command bool) int {
 	return keymap
 }
 
-// The keymap a readline keymap or editing mode name stands for
+// keymapOf maps a readline or zsh keymap/editing-mode name to its mode constant.
 func keymapOf(name string) int {
 	switch strings.ToLower(name) {
 	case "vi", "vi-command", "vi-move", "vicmd":
@@ -2721,7 +2686,7 @@ func keymapOf(name string) int {
 	return emacsMode
 }
 
-// Where the colon after the key sequence of a binding line is, outside its quotes, -1 when it has none
+// bindingColon returns the index of the unquoted ':' separating a binding key sequence from its target, or -1.
 func bindingColon(line string) int {
 	quote := byte(0)
 	for i := 0; i < len(line); i++ {
@@ -2743,7 +2708,7 @@ func bindingColon(line string) int {
 	return -1
 }
 
-// Records a binding of the sequence in its keymap, and every proper start of it
+// setBinding registers sequence -> b and indexes all proper prefixes in e.starts.
 func (e *editing) setBinding(sequence []rune, b binding) {
 	text := string(sequence)
 	if e.bindings[text] == nil {
@@ -2758,7 +2723,7 @@ func (e *editing) setBinding(sequence []rune, b binding) {
 	}
 }
 
-// Takes the binding of the sequence off in the keymap
+// unbind removes sequence from keymap.
 func (e *editing) unbind(sequence []rune, keymap int) {
 	delete(e.bindings[string(sequence)], keymap)
 	if len(e.bindings[string(sequence)]) == 0 {
@@ -2766,8 +2731,7 @@ func (e *editing) unbind(sequence []rune, keymap int) {
 	}
 }
 
-// Commands of a line and their words with the quotes the shell takes off taken off, split where a command ends outside quotes, the
-// assignments and keywords before each left out
+// commandWords splits text into shell commands and returns their unquoted tokens, skipping leading assignments and keywords.
 func commandWords(text string) [][]string {
 	var out [][]string
 	var segment strings.Builder
@@ -2811,10 +2775,7 @@ func commandWords(text string) [][]string {
 	return out
 }
 
-// What a line that runs fc, r, Invoke-History, history, alias, bind, bindkey, zle, stty, exit or another shell does to the lines that run,
-// to the history and to the keys: a line of the history run again with each old=new put in, which it answers, an editor opened on one, a
-// file read into the history, an alias kept, a key bound, keys read some way the floor can't follow from then on, or the lines after it run
-// by another program
+// commands handles shell built-ins in text that alter history, aliases, keybindings, tty settings, or process control.
 func (e *editing) commands(text string) []string {
 	var runs []string
 	for _, words := range commandWords(text) {
@@ -2846,7 +2807,7 @@ func (e *editing) commands(text string) []string {
 			case listed:
 				continue
 			case !again:
-				// fc with no -s opens an editor on the lines, which the rest of the text drives
+				// fc without -s opens an interactive editor on history lines.
 				e.out.lost = true
 				continue
 			}
@@ -2897,25 +2858,25 @@ func (e *editing) commands(text string) []string {
 			e.bindkey(args)
 		case "stty":
 			if !e.stty(args) {
-				// A terminal that reads its keys another way than the floor follows, such as raw or without its line discipline
+				// Raw or non-canonical tty modes alter key handling beyond what we simulate.
 				e.rebound = true
 			}
 		case "zle", "set-psreadlinekeyhandler", "remove-psreadlinekeyhandler":
-			// Keys bound to widgets or scripts the floor can't read
+			// Custom widget/handler bindings cannot be traced statically.
 			if name == "zle" && len(args) == 0 {
 				continue
 			}
 			e.rebound = true
 		case "exit", "logout", "exec", "su", "ssh", "telnet", "screen", "tmux", "fish", "bash", "zsh", "sh", "dash", "ksh", "pwsh",
 			"powershell", "cmd":
-			// The shell may end or hand the terminal to another program, so the lines after run where the floor can't be sure
+			// Shell exit or subshell launch changes which process reads subsequent input.
 			e.out.tainted = true
 		}
 	}
 	return runs
 }
 
-// The text an fc or r substitution looks for first, so the lines of the loaded history that hold it are read too
+// firstPattern returns the first replacement target in an fc/r substitution list.
 func firstPattern(pairs [][2]string) string {
 	if len(pairs) == 0 {
 		return ""
@@ -2923,15 +2884,13 @@ func firstPattern(pairs [][2]string) string {
 	return pairs[0][0]
 }
 
-// The special characters of a terminal's own line discipline, as stty names them, none for a character turned off, and the longest line a
-// canonical terminal of this system keeps, past which it drops what is typed, 0 for none
+// discipline models canonical terminal special characters (-1 if disabled) and line length limit (0 if unlimited).
 type discipline struct {
 	erase, kill, werase, lnext, intr, quit, susp, eof, eol, eol2 rune
 	limit                                                        int
 }
 
-// A terminal's line discipline as it starts: ^? and ^H erase, ^U kill, ^W word erase, ^V the next character, ^C ^\ ^Z the line, ^D end of
-// file, and the line limit of Linux's N_TTY, 4095, or the MAX_CANON of BSD and macOS, 1023
+// standard is the default terminal line discipline (N_TTY 4095-byte limit on Linux/Android, MAX_CANON 1023 elsewhere).
 var standard = func() discipline {
 	limit := 4095
 	if runtime.GOOS != "linux" && runtime.GOOS != "android" {
@@ -2941,9 +2900,8 @@ var standard = func() discipline {
 		limit: limit}
 }()
 
-// Records what stty does to the terminal of the process: its special characters, which readline binds to the editing they stand for, set
-// again, sane and cooked setting them back, and what changes no key it reads. false for anything else, such as raw, -icanon or a device
-// -F names, which the floor can't follow
+// stty updates the simulated line discipline and readline bindings from stty arguments,
+// returning false for unsupported mode changes (such as raw or -icanon).
 func (e *editing) stty(args []string) bool {
 	tty := standard
 	if e.tty != nil {
@@ -2965,7 +2923,7 @@ func (e *editing) stty(args []string) bool {
 			i++
 			continue
 		case "-F", "--file", "-f":
-			// Another terminal than the process's
+			// Targets another tty device, not the current process.
 			return true
 		}
 		field := map[string]*rune{"erase": &tty.erase, "kill": &tty.kill, "werase": &tty.werase, "lnext": &tty.lnext, "intr": &tty.intr,
@@ -2997,7 +2955,7 @@ func (e *editing) stty(args []string) bool {
 	return true
 }
 
-// The character a stty value names: ^X, ^? or ^- and undef for none, a character as it is, or its number in decimal, octal or hex
+// sttyChar parses an stty control character specification (^X, ^?, ^-, undef, literal rune, or integer).
 func sttyChar(text string) (rune, bool) {
 	switch {
 	case text == "^-" || text == "undef" || text == "":
@@ -3013,8 +2971,7 @@ func sttyChar(text string) (rune, bool) {
 	return rune(n), err == nil
 }
 
-// Records what bash's bind does: a binding of each argument in readline's syntax, -x with a command the key runs, -m with the keymap, -r
-// removing one, and -f reading a file of them the floor can't see
+// bindCommand processes bash/fish bind arguments (-m keymap, -x command, -r unbind, -f/-u unsupported).
 func (e *editing) bindCommand(args []string) {
 	keymap := emacsMode
 	for i := 0; i < len(args); i++ {
@@ -3041,7 +2998,7 @@ func (e *editing) bindCommand(args []string) {
 			i++
 		case strings.HasPrefix(arg, "-"):
 		case bindingColon(arg) < 0 && !strings.HasPrefix(strings.TrimSpace(arg), "set "):
-			// fish's bind, a key and the commands it runs, which the floor can't read
+			// Fish bind syntax assigns arbitrary commands to keys.
 			e.rebound = true
 			return
 		default:
@@ -3050,8 +3007,7 @@ func (e *editing) bindCommand(args []string) {
 	}
 }
 
-// Records what zsh's bindkey does: -s binds a sequence to a string typed in its place, a widget name to what the widget does, -v and -e
-// choose the mode the vi and emacs readings already follow, and -M the keymap
+// bindkey processes zsh bindkey arguments (-M keymap, -s macro, -r unbind, or widget binding).
 func (e *editing) bindkey(args []string) {
 	keymap, macro := emacsMode, false
 	var operands []string
@@ -3095,11 +3051,8 @@ func (e *editing) bindkey(args []string) {
 	e.setBinding(sequence, b)
 }
 
-// Texts bash, zsh and csh make of the line by history expansion, each event read as each line of the history it may name, as numbering
-// and ignored lines the floor can't see may make any line the one: !!, !n, !-n, !string, !?string?, !#, !$, !^, !*, a word designator
-// after :, the modifiers h t r e p q x s gs & g&, and ^old^new^. runs: the texts the line runs as. printed: the texts a :p only prints and
-// keeps in the history, where a later recall finds them. designated: the line has an event, so a shell that expands it never runs it as
-// written. None when the line has no expansion
+// expansions evaluates bash/zsh/csh history expansions (!!, !n, !?, ^old^new^, word designators, modifiers).
+// Returns executable expansions (runs), :p-only lines (printed), and whether any event designator matched (designated).
 func (e *editing) expansions(text string) (runs, printed []string, designated bool) {
 	if !strings.Contains(text, "!") && !strings.HasPrefix(text, "^") {
 		return nil, nil, false
@@ -3168,7 +3121,7 @@ func (e *editing) expansions(text string) (runs, printed []string, designated bo
 	return results, nil, designated
 }
 
-// Each text with the suffix
+// appendAll appends suffix to every string in texts.
 func appendAll(texts []string, suffix string) []string {
 	for i := range texts {
 		texts[i] += suffix
@@ -3176,7 +3129,7 @@ func appendAll(texts []string, suffix string) []string {
 	return texts
 }
 
-// The end of the history expansion at i, the values it may stand for, nil when the ! starts none, and whether a :p makes the line only print
+// designator parses a history event designator, word selector, and modifiers starting at text[i].
 func (e *editing) designator(text string, i int, history []string) (int, []string, bool) {
 	j := i + 1
 	var events []string
@@ -3223,7 +3176,7 @@ func (e *editing) designator(text string, i int, history []string) (int, []strin
 	if len(e.around.history) > maxRecall {
 		e.out.beyond = true
 	}
-	// The word designator: after a colon, or $ ^ * right after the event
+	// Parse word designator (after ':' or immediate $, ^, *).
 	selector := ""
 	if j < len(text) && (text[j] == '$' || text[j] == '^' || text[j] == '*') && (j == i+1 || text[j-1] == '!') {
 		selector, j = text[j:j+1], j+1
@@ -3233,7 +3186,7 @@ func (e *editing) designator(text string, i int, history []string) (int, []strin
 		}
 		selector = text[start:j]
 	}
-	// The modifiers
+	// Parse :modifiers.
 	var modifiers []string
 	for j+1 < len(text) && text[j] == ':' {
 		m := text[j+1]
@@ -3279,7 +3232,7 @@ func (e *editing) designator(text string, i int, history []string) (int, []strin
 	return j, values, only
 }
 
-// The values of the events with the word designator and the modifiers applied, and whether a :p among the modifiers makes them only print
+// applyAll applies selector and modifiers to each candidate event, returning unique results and whether :p was used.
 func applyAll(events []string, selector string, modifiers []string) ([]string, bool) {
 	out := []string{}
 	for _, event := range events {
@@ -3290,7 +3243,7 @@ func applyAll(events []string, selector string, modifiers []string) ([]string, b
 	return out, slices.Contains(modifiers, "p")
 }
 
-// One event with the word designator and the modifiers applied, false when bash would fail it
+// applyOne applies a word selector and modifier list to a single history event line, returning false on selector error.
 func applyOne(event, selector string, modifiers []string) (string, bool) {
 	words := strings.Fields(event)
 	value := event
@@ -3375,10 +3328,7 @@ func applyOne(event, selector string, modifiers []string) (string, bool) {
 	return value, true
 }
 
-// The lines a terminal's own line discipline makes of the text, for a program that reads its input with no line editor: Enter or an end of
-// line character ends a line, erase, and ^H, takes back a character, kill and an interrupt, quit or suspend the line so far, word erase the
-// word before, the next character after lnext goes in as it is, and every other key, an escape sequence too, goes into the line, past the
-// terminal's line limit not at all. And the first line the new text reaches
+// plainLines simulates canonical terminal line discipline over runes, returning the lines and the first new-input line index.
 func plainLines(runes []rune, start int, tty discipline) ([]string, int) {
 	var lines []string
 	var line []rune

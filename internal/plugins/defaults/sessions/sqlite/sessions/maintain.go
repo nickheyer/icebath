@@ -18,8 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// vacuumTick is how often a vacuum in the foreground tells how long it has run. A VACUUM is one statement, so the time it has run is all
-// it can show while it runs
+// vacuumTick is how often foreground vacuum reports elapsed time.
 const vacuumTick = time.Second
 
 func (s *store) Maintain(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
@@ -31,7 +30,7 @@ func (s *store) Maintain(ctx context.Context, r *sessionsv1.MaintainRequest, pro
 	return errors.New("Unknown maintenance task.")
 }
 
-// bytesOf writes a byte count in words
+// bytesOf formats a byte count as a human-readable size.
 func bytesOf(n int64) string {
 	return strs.Size(float64(n))
 }
@@ -44,9 +43,8 @@ func size(path string) int64 {
 	return info.Size()
 }
 
-// optimize frees space: it merges the search indexes and rewrites the file, once no other holder of the file is there and no other
-// connection writes to it, which force goes past. The sizes it tells are the page counts, which a checkpoint that another reader holds
-// off can't make lag behind
+// optimize merges search indexes and vacuums the database when no other connection
+// or process holds it (unless forced). It reports logical page sizes to avoid WAL lag.
 func (s *store) optimize(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
 	path, err := s.openPath(ctx)
 	if err != nil {
@@ -56,57 +54,57 @@ func (s *store) optimize(ctx context.Context, r *sessionsv1.MaintainRequest, pro
 		return &sessions.HeldError{Text: refused}
 	}
 	if !r.GetForce() && s.writerElsewhere(ctx) {
-		return &sessions.HeldError{Text: fmt.Sprintf("Freeing space did not start, because another connection is writing to %s.\n"+
-			"Changing the database while another process writes to it can stop every agent from replying. Nothing was lost.\n"+
+		return &sessions.HeldError{Text: fmt.Sprintf("Freeing space did not start because another connection is writing to %s.\n"+
+			"Modifying the database while another process writes to it can interrupt active agents. No data was lost.\n"+
 			"Quit the other icebath terminals and servers first, then try again.", path)}
 	}
 	before := size(path)
-	progress("Tidying the search index and compacting the session database...", sessions.ToneSaid)
+	progress("Merging the search index and compacting the session database...", sessions.ToneSaid)
 	merged, err := s.vacuum(ctx)
 	if err != nil {
-		return fmt.Errorf("The session database could not be compacted: %s", strs.Sentence(err.Error()))
+		return fmt.Errorf("Could not compact the session database: %s", strs.Sentence(err.Error()))
 	}
 	after := size(path)
 	if logical, ok := s.logicalSize(ctx); ok {
 		after = logical
 	}
-	progress("Tidied "+strs.Count(merged, "search index")+".", sessions.ToneGood)
-	change := "which freed " + bytesOf(before-after)
+	progress("Merged "+strs.Count(merged, "search index")+".", sessions.ToneGood)
+	change := "freeing " + bytesOf(before-after)
 	if after > before {
-		change = "which grew it by " + bytesOf(after-before)
+		change = "growing by " + bytesOf(after-before)
 	}
-	progress(fmt.Sprintf("The database went from %s to %s, %s.", bytesOf(before), bytesOf(after), change), sessions.ToneSaid)
+	progress(fmt.Sprintf("Database size changed from %s to %s (%s).", bytesOf(before), bytesOf(after), change), sessions.ToneSaid)
 	return nil
 }
 
-// searchWork is what the search indexes need before every search is answered from them alone
+// searchWork describes pending maintenance required on the search indexes.
 type searchWork struct {
-	// stale is set while the indexes are detached after damage
+	// stale indicates indexes are detached after corruption.
 	stale bool
-	// remake says why the indexes need making again, empty when they don't
+	// remake explains why indexes must be recreated, or empty if intact.
 	remake string
-	// resume says which backfill an earlier rebuild left unfinished, empty when none did
+	// resume describes an interrupted backfill, or empty if none.
 	resume string
-	// trash is set while data tables that a replaced index left behind wait to be cleared
+	// trash indicates old index shadow tables are awaiting cleanup.
 	trash bool
 }
 
-// reason words the work for a sentence that goes on after because, empty when there is none
+// reason returns a clause explaining why index maintenance is needed, or empty if none.
 func (w searchWork) reason() string {
 	switch {
 	case w.stale:
-		return "the search index was set aside after damage"
+		return "the search index was detached after corruption"
 	case w.remake != "":
 		return w.remake
 	case w.resume != "":
 		return w.resume
 	case w.trash:
-		return "an earlier replacement of the search index is still being cleared"
+		return "an earlier search index replacement is still being cleared"
 	}
 	return ""
 }
 
-// searchWork reads what the search indexes need from the querier's view of the file
+// searchWork inspects q to determine what search index work is pending.
 func (s *store) searchWork(ctx context.Context, q querier) (searchWork, error) {
 	var w searchWork
 	var err error
@@ -116,8 +114,8 @@ func (s *store) searchWork(ctx context.Context, q querier) (searchWork, error) {
 	wordRunning := false
 	for _, b := range []struct{ prefix, text string }{
 		{wordBackfill, "an earlier rebuild was interrupted"},
-		{trigramBackfill, "an earlier search index rebuild for East Asian text was interrupted"},
-		{bigramBackfill, "an earlier search index rebuild for East Asian words was interrupted"},
+		{trigramBackfill, "an earlier East Asian search index rebuild was interrupted"},
+		{bigramBackfill, "an earlier East Asian word index rebuild was interrupted"},
 	} {
 		_, _, running, err := progressOf(ctx, q, b.prefix)
 		if err != nil {
@@ -135,8 +133,7 @@ func (s *store) searchWork(ctx context.Context, q querier) (searchWork, error) {
 	return w, err
 }
 
-// missingIndex says why the indexes need making again: an index the settings ask for has no table, or the word index is empty beside
-// stored messages while no backfill of it runs. Empty when neither is so
+// missingIndex reports why search indexes need recreation, or empty if complete.
 func (s *store) missingIndex(ctx context.Context, q querier, wordRunning bool) (string, error) {
 	present := func(table string) (bool, error) {
 		var n int
@@ -154,21 +151,21 @@ func (s *store) missingIndex(ctx context.Context, q querier, wordRunning bool) (
 		return "", err
 	}
 	if messages > 0 && indexed == 0 && !wordRunning {
-		return "the search index is empty while messages are saved", nil
+		return "the search index is empty while messages exist", nil
 	}
 	if !s.config.GetBool(sqliteconfig.CJKFTS) {
 		return "", nil
 	}
 	if there, err := present(trigramIndex.table); err != nil || !there {
-		return "the search index for East Asian text is missing", err
+		return "the East Asian text search index is missing", err
 	}
 	if there, err := present(bigramIndex.table); err != nil || !there {
-		return "the search index for East Asian words is missing", err
+		return "the East Asian word search index is missing", err
 	}
 	return "", nil
 }
 
-// freeSpace returns the free bytes on the path's file system, and false when they cannot be read
+// freeSpace returns free bytes on path's filesystem, or false if unavailable.
 func freeSpace(path string) (int64, bool) {
 	free, _, ok := fsx.Disk(path)
 	return free, ok
@@ -186,7 +183,7 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 	}
 	drift := work.reason()
 	if drift == "" {
-		return &sessions.Unneeded{Text: "The search index is in good shape, so there is nothing to do."}
+		return &sessions.Unneeded{Text: "The search index is healthy; nothing to do."}
 	}
 	path, err := s.openPath(ctx)
 	if err != nil {
@@ -197,22 +194,21 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 	}
 	current := size(path)
 	need := current
-	label := ", compacting included"
+	label := ", including compaction"
 	if r.GetNoVacuum() {
 		need, label = current*3/10, ""
 	}
 	if r.GetDryRun() {
-		progress("The search index of "+path+" needs a rebuild, because "+drift+".", sessions.ToneSaid)
-		progress("  The database takes "+bytesOf(current)+" now.", sessions.ToneSaid)
+		progress("The search index for "+path+" needs rebuilding because "+drift+".", sessions.ToneSaid)
+		progress("  Current database size: "+bytesOf(current)+".", sessions.ToneSaid)
 		if free, ok := freeSpace(filepath.Dir(path)); ok {
-			progress(fmt.Sprintf("  The disk has %s free, and the rebuild needs about %s%s.", bytesOf(free), bytesOf(need), label), sessions.ToneSaid)
+			progress(fmt.Sprintf("  Disk free: %s; rebuild requires roughly %s%s.", bytesOf(free), bytesOf(need), label), sessions.ToneSaid)
 			if free < need {
-				return errors.New("The disk lacks the space to finish safely. Free some space, or rebuild without compacting the database " +
-					"afterwards, which needs less.")
+				return errors.New("Not enough free disk space to rebuild safely. Free some space, or rebuild without compacting afterwards.")
 			}
 		}
 		if current > 500<<20 {
-			progress("  The database is large, so the rebuild may take a while.", sessions.ToneSaid)
+			progress("  The database is large, so rebuilding may take a while.", sessions.ToneSaid)
 		}
 		return nil
 	}
@@ -224,29 +220,24 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 		after = logical
 	}
 	progress("Rebuilt the search index.", sessions.ToneGood)
-	progress(fmt.Sprintf("  The database went from %s to %s.", bytesOf(current), bytesOf(after)), sessions.ToneSaid)
+	progress(fmt.Sprintf("  Database size changed from %s to %s.", bytesOf(current), bytesOf(after)), sessions.ToneSaid)
 	if r.GetNoVacuum() {
-		progress("  The database was not compacted. Use Free space in /storage later to give the freed space back to the disk.", sessions.ToneSaid)
+		progress("  Database was not compacted. Use Free space in /storage later to reclaim disk space.", sessions.ToneSaid)
 	}
 	return nil
 }
 
-// optimizeSearch brings the search indexes to the current layout in the foreground and to the end, under the rebuild lock: indexes
-// detached, missing or empty beside stored messages are made again, a backfill an earlier rebuild left unfinished continues from where it
-// stopped, and the data tables replaced indexes left behind are cleared. Each chunk is its own transaction, so a run cut short loses
-// nothing and the next run resumes; the chunks go back to back while no other holder of the file is there and slow down while one is.
-// The work must then be settled, since another process may change the indexes meanwhile. With vacuum set, the file is compacted last,
-// unless another holder is there or another connection writes, and a compaction that fails leaves the rebuilt index as it is. progress
-// hears a line between the transactions, and every vacuumTick while the vacuum runs
+// optimizeSearch rebuilds or resumes search indexes to completion under the rebuild lock,
+// clears replaced shadow tables, and optionally vacuums if no other process uses the database.
 func (s *store) optimizeSearch(ctx context.Context, vacuum bool, progress sessions.Progress) error {
 	path, err := s.openPath(ctx)
 	if err != nil {
 		return err
 	}
-	// One process rebuilds at a time: a server rebuilding detached indexes in the background takes the same lock
+	// Serialize rebuilds across processes; background servers acquire the same lock.
 	release, admitted := admission(ctx, path, rebuildWait)
 	if !admitted {
-		return errors.New("Another icebath is rebuilding the search index right now. Run this again once it finishes.")
+		return errors.New("Another icebath process is rebuilding the search index. Run this again once it finishes.")
 	}
 	err = func() error {
 		defer release()
@@ -266,7 +257,7 @@ func (s *store) optimizeSearch(ctx context.Context, vacuum bool, progress sessio
 				return err
 			}
 		case work.resume != "":
-			progress("  Continuing the rebuild that was cut short...", sessions.ToneSaid)
+			progress("  Resuming interrupted rebuild...", sessions.ToneSaid)
 		}
 		last := time.Time{}
 		if err := s.fill(ctx, false, func(label string, indexed, total int64, slow bool) {
@@ -286,7 +277,7 @@ func (s *store) optimizeSearch(ctx context.Context, vacuum bool, progress sessio
 		})
 	}()
 	if err != nil {
-		return fmt.Errorf("The search index could not be rebuilt: %s\nNo data was lost. Rebuild it again to continue.", strs.Sentence(err.Error()))
+		return fmt.Errorf("Could not rebuild the search index: %s\nNo data was lost. Run the rebuild again to continue.", strs.Sentence(err.Error()))
 	}
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -298,39 +289,39 @@ func (s *store) optimizeSearch(ctx context.Context, vacuum bool, progress sessio
 		return err
 	}
 	if reason := left.reason(); reason != "" {
-		return fmt.Errorf("The search index rebuild did not finish, because another process changed the index meanwhile and %s. No data "+
-			"was lost. Rebuild it again to finish.", reason)
+		return fmt.Errorf("Search index rebuild did not finish because another process modified the index (%s). No data "+
+			"was lost. Run the rebuild again to finish.", reason)
 	}
 	if !vacuum {
 		return nil
 	}
-	// A vacuum holds the write lock for minutes on a large store, so a live writer would time out in the middle of a write
+	// VACUUM holds the write lock long enough to time out concurrent writers.
 	if len(s.vacuumBlockers(path)) > 0 || s.writerElsewhere(ctx) {
-		log.Info().Str("path", path).Msg("Skipped the VACUUM after the search index rebuild, because another process is using the database")
-		progress("  The database was not compacted, because another process is using it. Use Free space in /storage once it is closed to "+
-			"give the freed space back to the disk.", sessions.ToneWarn)
+		log.Info().Str("path", path).Msg("Skipped VACUUM after search index rebuild because another process is using the database")
+		progress("  Database was not compacted because another process is using it. Use Free space in /storage once closed to "+
+			"reclaim disk space.", sessions.ToneWarn)
 		return nil
 	}
 	stop := s.vacuumTicks(ctx, progress)
 	_, err = s.vacuum(ctx)
 	stop()
 	if err != nil {
-		log.Warn().Err(err).Msg("The VACUUM after the search index rebuild failed")
-		progress("  The database could not be compacted: "+strs.Sentence(err.Error())+" The search index is rebuilt. Use Free space in "+
-			"/storage later to give the freed space back to the disk.", sessions.ToneWarn)
+		log.Warn().Err(err).Msg("VACUUM after search index rebuild failed")
+		progress("  Could not compact the database: "+strs.Sentence(err.Error())+" The search index is rebuilt. Use Free space in "+
+			"/storage later to reclaim disk space.", sessions.ToneWarn)
 	}
 	return nil
 }
 
-// slowed adds to a progress line that the work goes slower while another process uses the database, when it does
+// slowed appends a concurrency notice to line when slow is true.
 func slowed(line string, slow bool) string {
 	if !slow {
 		return line
 	}
-	return strings.TrimSuffix(line, ".") + ", going slower while another process uses the database."
+	return strings.TrimSuffix(line, ".") + " (throttled while another process uses the database)."
 }
 
-// trashLine tells how far the clearing of the trash tables got: the table among the tables of the run, and its rows cleared
+// trashLine formats progress for clearing replaced index shadow tables.
 func trashLine(at trashProgress) string {
 	percent := int64(100)
 	if at.total > 0 {
@@ -340,9 +331,7 @@ func trashLine(at trashProgress) string {
 		strs.Number(float64(min(at.cleared, at.total))), strs.Number(float64(at.total)))
 }
 
-// vacuumTicks tells progress at once, and then every vacuumTick until the returned stop runs, how long the vacuum has run, from the size
-// of the file to about the size of its live pages when the pages can be read. stop waits for the last line, so progress is never told
-// two lines at once
+// vacuumTicks logs periodic elapsed time and estimated compaction size to progress until the returned stop func is called.
 func (s *store) vacuumTicks(ctx context.Context, progress sessions.Progress) func() {
 	var pages, pageSize, free int64
 	known := false
@@ -354,9 +343,9 @@ func (s *store) vacuumTicks(ctx context.Context, progress sessions.Progress) fun
 	started := time.Now()
 	line := func() string {
 		elapsed := time.Since(started)
-		text := fmt.Sprintf("  Compacting the database: %dm %02ds so far", int(elapsed.Minutes()), int(elapsed.Seconds())%60)
+		text := fmt.Sprintf("  Compacting the database: %dm %02ds elapsed", int(elapsed.Minutes()), int(elapsed.Seconds())%60)
 		if known {
-			text += fmt.Sprintf(", from %s to about %s", bytesOf(pages*pageSize), bytesOf((pages-free)*pageSize))
+			text += fmt.Sprintf(", shrinking from %s to roughly %s", bytesOf(pages*pageSize), bytesOf((pages-free)*pageSize))
 		}
 		return text + "."
 	}
@@ -383,11 +372,10 @@ func (s *store) vacuumTicks(ctx context.Context, progress sessions.Progress) fun
 	}
 }
 
-// orphans gives each chat app session of the profile that lost its chat identity the identity of the keyed session it continued, as
-// upstream's routing repair does. A dry run only lists the sessions and what the repair would do
+// orphans restores chat identities on orphaned chat app sessions by matching their prior keyed sessions.
 func (s *store) orphans(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
 	repair := routing{s}
-	// A request without a window reads the default one, and a window it sets is used as it is, as upstream's repair takes max_gap_s
+	// Default to OrphanGap when GapSeconds is unset; honor explicit values verbatim (like max_gap_s).
 	gap := sessions.OrphanGap
 	if r.GapSeconds != nil {
 		gap = time.Duration(r.GetGapSeconds()) * time.Second
@@ -403,17 +391,17 @@ func (s *store) orphans(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 	for _, orphan := range found {
 		named := orphan.ID + " (" + orphan.Surface + ", " + strs.Count(orphan.Messages, "message") + ")"
 		if !orphan.Adoptable {
-			progress(named+" can't be repaired: "+orphan.Reason+".", sessions.ToneWarn)
+			progress(named+" cannot be repaired: "+orphan.Reason+".", sessions.ToneWarn)
 			continue
 		}
-		progress(named+" takes the chat key "+orphan.Key+" of "+orphan.Donor+", found by "+orphan.Evidence+".", sessions.ToneSaid)
+		progress(named+" adopts chat key "+orphan.Key+" from "+orphan.Donor+" (matched by "+orphan.Evidence+").", sessions.ToneSaid)
 		adoptable = append(adoptable, orphan)
 	}
 	if len(adoptable) == 0 {
-		return &sessions.Unneeded{Text: strs.Count(len(found), "session") + " lost the chat identity, and none can be repaired for sure."}
+		return &sessions.Unneeded{Text: strs.Count(len(found), "session") + " lost its chat identity, and none can be repaired safely."}
 	}
 	if r.GetDryRun() {
-		progress(fmt.Sprintf("%d of %s can be repaired. Run the repair without a dry run to repair them.", len(adoptable),
+		progress(fmt.Sprintf("%d of %s can be repaired. Re-run without dry run to apply.", len(adoptable),
 			strs.Count(len(found), "session")), sessions.ToneGood)
 		return nil
 	}
@@ -424,11 +412,11 @@ func (s *store) orphans(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 			return err
 		}
 		if !took {
-			progress(orphan.ID+" was not repaired, because it or "+orphan.Donor+" changed since the check.", sessions.ToneWarn)
+			progress(orphan.ID+" was not repaired because it or "+orphan.Donor+" changed since inspection.", sessions.ToneWarn)
 			continue
 		}
 		repaired++
-		progress(orphan.ID+" now has the chat key "+orphan.Key+".", sessions.ToneGood)
+		progress(orphan.ID+" now has chat key "+orphan.Key+".", sessions.ToneGood)
 	}
 	tone := sessions.ToneGood
 	if repaired < len(adoptable) {
@@ -438,25 +426,25 @@ func (s *store) orphans(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 	return nil
 }
 
-// target returns the file a task works on: the path in the request, otherwise the database file in the settings
+// target resolves the database file path from the request, defaulting to the configured path.
 func (s *store) target(r *sessionsv1.MaintainRequest) (string, error) {
 	path := fsx.ExpandHome(strings.TrimSpace(r.GetPath()))
 	switch {
 	case path == "":
 		return s.file()
 	case !filepath.IsAbs(path):
-		return "", fmt.Errorf("%s is not a full path. Give the database path starting with / or ~.", path)
+		return "", fmt.Errorf("%s is not an absolute path. Provide a database path starting with / or ~.", path)
 	}
 	return filepath.Clean(path), nil
 }
 
-// task pairs a maintenance task in a request with the method that runs it
+// task pairs a maintenance task kind with its handler method.
 type task struct {
 	kind sessionsv1.Task
 	run  func(*store, context.Context, *sessionsv1.MaintainRequest, sessions.Progress) error
 }
 
-// tasks lists every maintenance task that Maintain runs. Each task takes one line
+// tasks lists all maintenance tasks supported by Maintain.
 func tasks() []task {
 	return []task{
 		{sessionsv1.Task_TASK_OPTIMIZE, (*store).optimize},

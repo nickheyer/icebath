@@ -1,6 +1,6 @@
-// Package schema prepares JSON schemas before a model receives them, and is the tools host's only place for this work: it repairs values
-// that providers reject, sanitizes every tool's parameters during the single assembly run, builds the subsets that a single provider
-// accepts, and records the keys that a sanitized schema renamed, so a tool call can be read back with the original keys.
+// Package schema prepares JSON schemas before sending them to a model. It repairs
+// invalid values rejected by providers, sanitizes tool parameters in one assembly pass,
+// builds provider-specific subsets, and tracks renamed property keys for tool call decoding.
 package schema
 
 import (
@@ -9,30 +9,29 @@ import (
 	"slices"
 )
 
-// Deepest a schema is fitted to, past which it is sent as it is, so a schema that holds itself never runs the walk out of stack
+// Maximum recursion depth when fitting a schema; deeper nodes are returned unchanged.
 const schemaDepth = 128
 
-// Keywords of a JSON schema by the value each must hold
+// JSON schema keywords grouped by expected value type.
 var (
-	// Names each mapped to a schema, besides properties
+	// Keywords mapping names to subschemas (other than properties).
 	namedSchemas = []string{"patternProperties", "$defs", "definitions", "dependentSchemas"}
-	// One schema, whose absence constrains nothing
+	// Single-subschema keywords.
 	soleSchemas = []string{"additionalProperties", "unevaluatedProperties", "propertyNames", "additionalItems", "unevaluatedItems", "contains",
 		"not", "if", "then", "else", "contentSchema"}
-	// Schemas a value matches any, exactly one or all of
+	// Schema union keywords.
 	unionSchemas = []string{"anyOf", "oneOf", "allOf"}
-	// A word, a number or a flag
+	// Scalar keywords.
 	scalarKeywords = []string{"title", "description", "format", "pattern", "$ref", "$id", "$schema", "$anchor", "$dynamicRef", "$dynamicAnchor",
 		"$comment", "contentEncoding", "contentMediaType", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
 		"minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties", "minContains", "maxContains",
 		"readOnly", "writeOnly", "deprecated", "nullable"}
-	// Types a schema names
+	// Valid JSON schema type names.
 	schemaTypes = []string{"object", "array", "string", "number", "integer", "boolean", "null"}
 )
 
-// Tools in the OpenAI shape with the parameters of each function in a form every provider takes, as Fit makes them, and a description of
-// null left out: the list itself when every tool already was, otherwise a copy holding each tool that was as the very map it is. And
-// whether any needed it
+// FitTools normalizes OpenAI-format tool definitions, fitting each function's parameters
+// and dropping null descriptions. It returns the input slice unchanged if no tool needed repair.
 func FitTools(tools []map[string]any) ([]map[string]any, bool) {
 	var out []map[string]any
 	for i, tool := range tools {
@@ -51,14 +50,14 @@ func FitTools(tools []map[string]any) ([]map[string]any, bool) {
 	return out, true
 }
 
-// Name of the function of a tool in the OpenAI shape, empty when it has none
+// toolName returns the function name for an OpenAI-format tool, or "".
 func toolName(tool map[string]any) string {
 	function, _ := tool["function"].(map[string]any)
 	name, _ := function["name"].(string)
 	return name
 }
 
-// Tool with its function fitted, and whether it needed to be
+// fitTool normalizes a single tool definition and reports whether it changed.
 func fitTool(tool map[string]any) (map[string]any, bool) {
 	function, ok := tool["function"].(map[string]any)
 	if !ok || function == nil {
@@ -85,8 +84,7 @@ func fitTool(tool map[string]any) (map[string]any, bool) {
 	return copied, true
 }
 
-// Parameters of a function fitted, and whether they needed to be: parameters of null or of no object are those of a function that takes
-// no arguments
+// fitParameters normalizes function parameters, converting null or non-object values into an empty object schema.
 func fitParameters(parameters any) (any, bool) {
 	object, native := parameters.(map[string]any)
 	if !native {
@@ -102,24 +100,20 @@ func fitParameters(parameters any) (any, bool) {
 	return fitted, true
 }
 
-// JSON schema in a form every provider takes: the schema itself when it already was, otherwise a copy, the schema given left as it was, so
-// one shared between requests is never written to. No keyword whose value must be a list or an object holds null or a value of another kind
-// at any depth. A required of null requires nothing, an enum of null or of nothing constrains nothing and goes, an entry of a union that is
-// no schema goes, and a union of none goes. A schema of null where one must be is the empty schema, which takes anything, for a property, a
-// definition, a place in a list or the items of a list, and goes elsewhere. Properties of null are none. A word, number or flag of null
-// goes. What a schema holds as data, such as a default, a const or the values of an enum, and keywords it does not know are left as they
-// are
+// Fit returns a copy of schema normalized for provider compatibility, or the original map if
+// already valid. Null or mismatched keyword values are repaired or removed, while data
+// keywords (default, const, enum values) and unknown keywords are preserved.
 func Fit(schema map[string]any) map[string]any {
 	fitted, _ := fitNode(schema, 0)
 	return fitted
 }
 
-// The schema as Fit makes it, and whether it needed to be
+// Fitting returns the normalized schema from Fit and reports whether any change occurred.
 func Fitting(schema map[string]any) (map[string]any, bool) {
 	return fitNode(schema, 0)
 }
 
-// One schema fitted, and whether it needed to be
+// fitNode normalizes a single schema object and reports whether it changed.
 func fitNode(node map[string]any, depth int) (map[string]any, bool) {
 	if depth > schemaDepth {
 		return node, false
@@ -137,7 +131,7 @@ func fitNode(node map[string]any, depth int) (map[string]any, bool) {
 		}
 		delete(out, key)
 	}
-	// A value in place of the keyword's, or nil for the keyword to go
+	// Set key to value, or remove key when value is nil.
 	put := func(key string, value any) {
 		if value == nil {
 			drop(key)
@@ -145,7 +139,7 @@ func fitNode(node map[string]any, depth int) (map[string]any, bool) {
 		}
 		set(key, value)
 	}
-	// Names the properties said with a flag of their own were required, as JSON schema's third draft did
+	// Property names marked required via a draft-03 boolean flag.
 	var lifted []any
 	for key, value := range node {
 		switch {
@@ -224,9 +218,8 @@ func fitNode(node map[string]any, depth int) (map[string]any, bool) {
 	return out, true
 }
 
-// Names each mapped to a schema, fitted: whether the value is such an object, whether it needed repair, and the names whose schemas said
-// with a flag of their own that they are required, as JSON schema's third draft did. A name whose schema is null or no schema keeps the
-// empty schema
+// fitNames normalizes a name-to-schema map and collects draft-03 required property names.
+// Invalid or null property schemas are replaced with an empty schema {}.
 func fitNames(value any, depth int) (any, bool, bool, []any) {
 	names, native := value.(map[string]any)
 	if !native {
@@ -263,8 +256,7 @@ func fitNames(value any, depth int) (any, bool, bool, []any) {
 	return value, true, false, required
 }
 
-// Whether a property's schema says with a flag of its own that the property is required, as JSON schema's third draft did, and whether
-// it says so either way
+// draftRequired checks whether a property schema has a draft-03 boolean required flag.
 func draftRequired(schema any) (required, said bool) {
 	object, ok := schema.(map[string]any)
 	if !ok {
@@ -274,8 +266,8 @@ func draftRequired(schema any) (required, said bool) {
 	return required, said
 }
 
-// Schema a value stands for where one must be, whether it stands for one, and whether it needed repair: an object fitted, a flag as it
-// is, and the name of a type as the schema of that type. null and any other value stand for none
+// subschema normalizes a subschema value (boolean, schema object, or type name string).
+// Null and unrecognized values are rejected.
 func subschema(value any, depth int) (any, bool, bool) {
 	switch v := value.(type) {
 	case bool:
@@ -303,8 +295,8 @@ func subschema(value any, depth int) (any, bool, bool) {
 	return nil, false, true
 }
 
-// Items of a list fitted, one schema for every item or one for each place, and whether they needed to be: null, a list of no places or
-// no schema is the empty schema, which takes any item, as an array schema without items is one some providers refuse
+// fitItems normalizes array items (single schema or tuple list), falling back to {} when invalid
+// so providers do not reject typeless array schemas.
 func fitItems(value any, depth int) (any, bool) {
 	if list, ok := listOf(value); ok {
 		if len(list) == 0 {
@@ -319,8 +311,8 @@ func fitItems(value any, depth int) (any, bool) {
 	return schema, changed
 }
 
-// Schemas by their place in a list fitted, and whether they needed to be: a place whose schema is null or no schema keeps the empty
-// schema, so each place after it keeps its own, a lone schema is a list of it, and a list of none goes. nil when it goes
+// fitPlaces normalizes a positional schema list, replacing invalid entries with {} and
+// wrapping a single schema in a slice; returns nil if empty or invalid.
 func fitPlaces(value any, depth int) (any, bool) {
 	list, ok := listOf(value)
 	if !ok {
@@ -346,8 +338,8 @@ func fitPlaces(value any, depth int) (any, bool) {
 	return fitted, true
 }
 
-// Schemas of a union fitted, and whether they needed to be: an entry that is no schema goes, a lone schema is a list of it, and a union
-// of none goes. nil when it goes
+// fitUnion normalizes a union schema list, dropping invalid entries and wrapping a single
+// schema in a slice; returns nil if empty.
 func fitUnion(value any, depth int) (any, bool) {
 	list, ok := listOf(value)
 	if !ok {
@@ -373,8 +365,7 @@ func fitUnion(value any, depth int) (any, bool) {
 	return fitted, true
 }
 
-// Type a schema names fitted, and whether it needed to be: a word as it is, a list as the words in it once each, and null, a list of
-// none or anything else that names no type goes. nil when it goes
+// fitType normalizes a type string or deduplicated list of type strings; returns nil if invalid.
 func fitType(value any) (any, bool) {
 	switch value.(type) {
 	case string:
@@ -399,9 +390,8 @@ func fitType(value any) (any, bool) {
 	return names, true
 }
 
-// Names a schema requires fitted, and whether they needed to be: null or a value that names none requires nothing, a lone name is a list
-// of it, entries that are no text and repeats go, and the names its properties said with a flag were required join them. nil for a flag
-// with none to join, which names the schema itself required, as its parent now holds
+// fitRequired normalizes the required property list, deduplicating entries and merging
+// draft-03 required flags lifted from properties.
 func fitRequired(value any, has bool, lifted []any) (any, bool) {
 	list, isList := listOf(value)
 	if has && isList && len(lifted) == 0 {
@@ -420,9 +410,7 @@ func fitRequired(value any, has bool, lifted []any) (any, bool) {
 	return distinct(slices.Concat(list, lifted)), true
 }
 
-// Names mapped to what each depends on fitted, and whether they needed to be: the names its property requires, or, where schemas may stand
-// too as the dependencies of the older drafts allow, a schema. A lone name is a list of it, and an entry of null or of neither goes; nil
-// when the value is no such object, so it goes
+// fitDependencies normalizes dependentRequired or dependencies maps; returns nil if invalid.
 func fitDependencies(value any, schemas bool, depth int) (any, bool) {
 	entries, native := value.(map[string]any)
 	if !native {
@@ -459,7 +447,7 @@ func fitDependencies(value any, schemas bool, depth int) (any, bool) {
 	return fitted, true
 }
 
-// Entries of a list that are text, each once
+// distinct returns unique string elements from list.
 func distinct(list []any) []any {
 	out := []any{}
 	for _, item := range list {
@@ -470,7 +458,7 @@ func distinct(list []any) []any {
 	return out
 }
 
-// Entries of a value that encodes as a JSON list, and whether it does
+// listOf converts a slice or JSON-encoded array into []any and reports whether it is non-nil.
 func listOf(value any) ([]any, bool) {
 	switch v := value.(type) {
 	case nil, string, bool, float64, map[string]any:
@@ -491,7 +479,7 @@ func listOf(value any) ([]any, bool) {
 	return list, ok
 }
 
-// Whether a value encodes as null: nil, a nil map or list, or any other value whose JSON is null
+// isNull reports whether value encodes to JSON null.
 func isNull(value any) bool {
 	switch v := value.(type) {
 	case nil:
@@ -508,8 +496,7 @@ func isNull(value any) bool {
 	return plain(value) == nil
 }
 
-// Value as JSON reads it back, for a value of a Go type the fitting does not read as it is, such as a struct, a typed map or a list of
-// numbers. The value itself when it does not encode
+// plain round-trips arbitrary Go values through JSON to normalize structs and typed slices/maps.
 func plain(value any) any {
 	raw, err := json.Marshal(value)
 	if err != nil {

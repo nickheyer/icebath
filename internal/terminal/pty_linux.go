@@ -4,5 +4,5 @@ package terminal
 
 import "golang.org/x/sys/unix"
 
-// Request reading the termios of a terminal
+// termiosRequest is the ioctl request code to read terminal attributes.
 const termiosRequest = unix.TCGETS

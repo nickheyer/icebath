@@ -8,24 +8,22 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// How the setting of going on after a reply that only says what it will do stands for a model
+// Mode controls when replies that only promise future work trigger a continuation nudge.
 type Mode int
 
 const (
-	// No reply is sent back for promising work
+	// Never nudge replies that promise work.
 	Off Mode = iota
-	// A reply is sent back only when the user's message or the reply names the workspace: a folder, a file, the code, a path. What
-	// Automatic gives a model on the Codex request format
+	// Nudge only when the prompt or reply references the workspace (directory, file, code, or path). Default for Automatic on Codex.
 	Workspace
-	// Every reply that promises work is sent back
+	// Nudge any reply that promises work.
 	All
 )
 
-// Words a setting may hold besides Automatic, and whether each turns it on
+// String values accepted alongside "auto" and whether they enable nudging.
 var words = map[string]bool{"true": true, "always": true, "yes": true, "on": true, "false": false, "never": false, "no": false, "off": false}
 
-// ModeOf returns the mode the setting gives the model: on or off by a toggle or a word. For a list of model ids, on for a listed model and off
-// for the others. Otherwise Automatic, which is Workspace on the Codex request format and Off on any other.
+// ModeOf returns the promise-nudge mode for setting and model. Booleans, word toggles, and model ID lists resolve to All or Off; otherwise Automatic resolves to Workspace for Codex and Off for other formats.
 func ModeOf(setting any, model string, codex bool) Mode {
 	switch value := setting.(type) {
 	case bool:
@@ -57,7 +55,7 @@ func ModeOf(setting any, model string, codex bool) Mode {
 	return Off
 }
 
-// listed returns All when the model's id is one of the ids, compared without regard to case, otherwise Off.
+// Returns All if model matches any entry in ids (case-insensitive), or Off otherwise.
 func listed(ids []string, model string) Mode {
 	if model = strings.TrimSpace(model); model == "" {
 		return Off
@@ -70,42 +68,42 @@ func listed(ids []string, model string) Mode {
 	return Off
 }
 
-// Most characters of a reply that can be an acknowledgement promising work
+// Maximum character length for a reply to be treated as an acknowledgment.
 const ackLongest = 1200
 
 var (
-	// A promise in the future tense
+	// Future-tense commitment phrases.
 	future = regexp2.MustCompile(`\b(i['']ll|i will|let me|i can do that|i can help with that)\b`)
-	// Words of the action a promise names
+	// Action verbs associated with promised work.
 	actions = []string{"look into", "look at", "inspect", "scan", "check", "analyz", "review", "explore", "read", "open", "run", "test", "fix",
 		"debug", "search", "find", "walkthrough", "report back", "summarize"}
-	// Words that name the workspace
+	// Keywords indicating a workspace context.
 	places = []string{"directory", "current directory", "current dir", "cwd", "repo", "repository", "codebase", "project", "folder",
 		"filesystem", "file tree", "files", "path"}
 
-	// An action announced in the present at the start of a sentence, after a list mark or after ", then"
+	// Present-tense action announcements at sentence boundaries, list items, or ", then" clauses.
 	actionClause = regexp2.MustCompile(`(?:^|[.!\u2026—–]\s+|\n+\s*|,\s+then\s+)` +
 		`(?:(?<transition>then)\s+)?` +
 		`(?<action>(?:re)?launching|(?:re)?starting|creating|` +
 		`checking|running|writing|opening|reading|inspecting|reviewing|` +
 		`testing|debugging|searching|fixing)\b`)
-	// The mark of an item of a list just before an action
+	// List item prefix immediately preceding an action verb.
 	listItem = regexp2.MustCompile(`(?:^|\n)\s*(?:[-*+]|\d+[.)])\s*$`)
-	// An item of a numbered list
+	// Numbered list item prefix.
 	numberedItem = regexp2.MustCompile(`(?:^|\s)(\d+)[.)](?=\s)`)
-	// A number that tells how a process stands rather than an item of a list, such as "Exit code 1." or "Step 2."
+	// Status numbers such as "Exit code 1." or "Step 2." that are not list items.
 	statusNumber = regexp2.MustCompile(`\b(?<label>exit\s+code|attempt|step|retry)\s+(?<number>\d+)[.)](?=\s)`)
-	// A question mark that ends a sentence
+	// Sentence-ending question mark.
 	question = regexp2.MustCompile(`\?(?=\s|$|["''”)\\])`)
-	// The end of a sentence
+	// Sentence boundary.
 	boundary = regexp2.MustCompile(`(?:[.!\u2026](?=\s|$)|\?(?=\s|$|["''”)\\])|\n+)`)
-	// A sentence that may follow an announced action without making it a report
+	// Benign trailing sentence allowed after an announced action.
 	allowedTrailing = whole(`\s*(?:will\s+report\s+back|` +
 		`then\s+(?:launching|relaunching|starting|restarting|creating)\s+` +
 		`(?:it|(?:the\s+)?(?:session|worker|agent|job|process))|` +
 		`(?:checking|reading|opening|inspecting)\s+(?:the\s+)?(?:log|output))` +
 		`\s*[.!\u2026]?\s*$`)
-	// Cues that an announced action starts now, each the whole rest of its sentence
+	// Cues indicating an announced action is starting immediately.
 	launchNow = whole(`\s+(?:(?:it|(?:the\s+)?(?:session|worker|agent|job|process)|` +
 		`(?:the\s+)?migration\s+file\s+in\s+the\s+repo)\s+)?` +
 		`now(?:\s*\([^)]*\))?\s*$`)
@@ -119,23 +117,23 @@ var (
 	launchWith = whole(`\s+with\s+(?:(?:corrected|updated|new)\s+` +
 		`(?:arguments?|args?|options?|flags?|parameters?)|` +
 		`globals?\s+before\s+(?:the\s+)?agent\s+name)\s*$`)
-	// Actions that start something, and those that look at what it wrote
+	// Action verbs for starting or inspecting tasks.
 	launches = map[string]bool{"launching": true, "relaunching": true, "starting": true, "restarting": true, "creating": true}
 	looks    = map[string]bool{"checking": true, "reading": true, "opening": true, "inspecting": true}
 )
 
-// Pattern that matches only the whole of a text
+// Anchors pattern to match the entire string.
 func whole(pattern string) *regexp2.Regexp {
 	return regexp2.MustCompile(`\A(?:` + pattern + `)\z`)
 }
 
-// Whether the pattern matches anywhere in the text
+// Reports whether re matches anywhere in text.
 func found(re *regexp2.Regexp, text string) bool {
 	m, _ := re.FindStringMatch(text)
 	return m != nil
 }
 
-// Every match of the pattern in the text, in order, none overlapping
+// Returns all non-overlapping matches of re in text in order.
 func matches(re *regexp2.Regexp, text string) []*regexp2.Match {
 	var out []*regexp2.Match
 	m, _ := re.FindStringMatch(text)
@@ -146,12 +144,12 @@ func matches(re *regexp2.Regexp, text string) []*regexp2.Match {
 	return out
 }
 
-// Whether the text holds one of the words
+// Reports whether text contains any substring in words.
 func containsAny(text string, words []string) bool {
 	return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(text, word) })
 }
 
-// The last n characters of the text, all of it when shorter
+// Returns up to the last n runes of text.
 func last(text string, n int) string {
 	runes := []rune(text)
 	if len(runes) <= n {
@@ -160,8 +158,7 @@ func last(text string, n int) string {
 	return string(runes[len(runes)-n:])
 }
 
-// Cue of an action started on one of the agents that run as providers here, the whole rest of its sentence. One that matches nothing for
-// none
+// Builds a pattern matching an action launched on one of the configured provider agents, or a non-matching pattern if agents is empty.
 func onAgent(agents []string) *regexp2.Regexp {
 	var names []string
 	for _, name := range agents {
@@ -177,9 +174,7 @@ func onAgent(agents []string) *regexp2.Regexp {
 	return whole(`\s+(?:it|(?:the\s+)?(?:session|worker|agent|job|process))\s+on\s+(?:` + alternatives + `)(?:\s+via\s+acpx)?\s*$`)
 }
 
-// Whether a lowered reply ends on an action announced in the present with a cue that it starts now, such as "Launching it now." or
-// "Exited — checking the actual log.": never in a reply that asks a question or lists options, nor one whose action is followed by more
-// than a sentence that only says it reports back or what it launches next
+// Reports whether a lowercased reply ends with an immediate present-tense action announcement (without questions, option lists, or substantial follow-up text).
 func announced(text string, agents []string) bool {
 	steps := map[string]bool{}
 	for _, m := range matches(statusNumber, text) {
@@ -225,12 +220,7 @@ func announced(text string, agents []string) bool {
 	return false
 }
 
-// Whether a reply that calls no tool only acknowledges the task and says what it will do, so nothing of what it promises was done: a reply
-// of at most 1,200 characters, before any tool gave a result to the request it answers, that promises in the future tense an action ("I'll
-// look into...", "Let me check..."), or that ends on an action announced with a cue that it starts now. Never one that asks the user
-// anything. Reply is the text the user reads, asked what the user sent, results the tool results since. With workspace, only when the
-// message or the reply names the workspace. Agents are the names, aliases and programs of the agents that run as providers here, which a
-// launch on one names
+// Ack reports whether a tool-less reply merely acknowledges the request and promises future work. Requires zero tool results, at most 1,200 chars, no questions, and either a future-tense promise or an immediate action announcement. When workspace is true, the prompt or reply must reference the workspace.
 func Ack(reply, asked string, results int, workspace bool, agents []string) bool {
 	if results > 0 {
 		return false
@@ -254,21 +244,21 @@ func Ack(reply, asked string, results int, workspace bool, agents []string) bool
 }
 
 const (
-	// Most characters of a reply whose end is read for a next step it announces, and of its end that is read
+	// Maximum reply length and trailing window examined for announced next steps.
 	trailingLongest = 400
 	trailingEnd     = 160
-	// Characters of the end of reasoning read for a plan
+	// Trailing window of reasoning text checked for an unfinished plan.
 	planEnd = 240
-	// Most characters of a reply that can be a fragment
+	// Maximum length of a collapsed single-fragment reply.
 	fragmentLongest = 24
 )
 
 var (
-	// A next step announced at the very end of a reply
+	// Next-step announcement at the very end of a reply.
 	trailing = regexp2.MustCompile(`(?:\blet me now\b|\bi(?:[''])?ll now\b|\bi will now\b`+
 		`|\bnow i(?:['']ll| will)\b|\bnext[,:] i\b)`+
 		`[^.!?\n]{0,100}[.:\u2026]?\s*$`, regexp2.IgnoreCase)
-	// A first person plan to act at the end of reasoning, in English and in Thai
+	// First-person action plan at the end of reasoning text (English and Thai).
 	plan = regexp2.MustCompile(`(?:^|[.!?:。！？—–\n]\s*|\u2026\s*)`+
 		`(?:let(?:['']s| me)\b|i(?:['']ll| will| need to| should| am going to|['']m going to)\b`+
 		`|next[,:]? i\b|now i(?:['']ll| will| need to)\b|first[,:]? i(?:['']ll| will| need to)\b`+
@@ -277,15 +267,14 @@ var (
 		`|ขอ(?:เริ่ม|ลอง|ตรวจ|แก้|ส่ง|ทำ|ดู)`+
 		`|จะ(?:เริ่ม|ลอง|ตรวจ|แก้|ส่ง|ทำ|ดู|รัน|ยิง))`+
 		`[^.!?\n。！？]{0,160}(?:[.:\u2026]+)?\s*$`, regexp2.IgnoreCase)
-	// Marks that end a sentence, in Latin and in CJK punctuation
+	// Sentence-ending punctuation in Latin and CJK scripts.
 	terminals = []string{".", "!", "?", "。", "！", "？"}
 )
 
-// Punctuation a fragment may start with when a letter follows it, such as "?warming up"
+// Punctuation that indicates a fragment when followed by a letter (e.g., "?warming up").
 const strayLeads = "?!,;:)]}"
 
-// Whether a short reply ends on a next step it announces but did not take, such as "Found the config file. Let me now update it.": at
-// most 400 characters, the announcement at its very end
+// Trailing reports whether a short reply (<= 400 chars) ends by announcing an immediate next step without executing it.
 func Trailing(reply string) bool {
 	text := strings.TrimSpace(reply)
 	if n := len([]rune(text)); n == 0 || n > trailingLongest {
@@ -294,7 +283,7 @@ func Trailing(reply string) bool {
 	return found(trailing, last(text, trailingEnd))
 }
 
-// Whether reasoning, the only thing a reply gave, ends on a first person plan to act, such as "I need to check the log." or "ผมจะตรวจโค้ด"
+// Planned reports whether reasoning-only output ends with a first-person plan to act.
 func Planned(reasoning string) bool {
 	text := strings.TrimSpace(reasoning)
 	if text == "" {
@@ -303,9 +292,7 @@ func Planned(reasoning string) bool {
 	return found(plan, last(text, planEnd))
 }
 
-// Whether a reply that ends the work reads as a fragment the model collapsed into rather than a terse answer: at most 24 characters with
-// no end of a sentence, either a stray mark before a letter ("?warming up", ",and") or words of a script other than Latin while the user
-// wrote in Latin letters alone ("пар" to an English request). Asked is what the user sent
+// Fragment reports whether a short reply (<= 24 chars, no terminal punctuation) looks like a collapsed fragment rather than a terse answer.
 func Fragment(reply, asked string) bool {
 	text := strings.TrimSpace(reply)
 	runes := []rune(text)

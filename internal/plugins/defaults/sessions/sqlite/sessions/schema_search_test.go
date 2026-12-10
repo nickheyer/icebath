@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The word index covers a tool result up to the host's ToolContentPrefix characters and every other message whole, so the store and
-// the host name one limit: a word past the limit of a tool result is in the index only for the message that is not a tool result
+// The word index truncates tool messages at sessions.ToolContentPrefix while indexing all other roles completely.
 func TestWordIndexKeepsTheHostToolPrefix(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -23,19 +22,19 @@ func TestWordIndexKeepsTheHostToolPrefix(t *testing.T) {
 	fencedExec(t, st, `INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?, 'user', ?, 2, 'prefix-user')`,
 		session, long)
 	if got := readCount(t, st, `SELECT length(content) FROM messages_fts_src WHERE id = (SELECT id FROM messages WHERE message_uid = 'prefix-tool')`); got != sessions.ToolContentPrefix {
-		t.Errorf("the index reads %d characters of a tool result, want the host's %d", got, sessions.ToolContentPrefix)
+		t.Errorf("tool content indexed length = %d, want %d", got, sessions.ToolContentPrefix)
 	}
 	if got := readCount(t, st, `SELECT length(content) FROM messages_fts_src WHERE id = (SELECT id FROM messages WHERE message_uid = 'prefix-user')`); got != len(long) {
-		t.Errorf("the index reads %d characters of a user message, want all %d", got, len(long))
+		t.Errorf("user content indexed length = %d, want %d", got, len(long))
 	}
 	for word, want := range map[string]int{"headword": 2, "tailword": 1} {
 		if got := readCount(t, st, `SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?`, word); got != want {
-			t.Errorf("the word index finds %q in %d messages, want %d", word, got, want)
+			t.Errorf("word index hits for %q = %d, want %d", word, got, want)
 		}
 	}
 }
 
-// indexedRowIDs returns the ids of the messages that the search index table holds, in id order
+// indexedRowIDs returns message IDs present in table_docsize in ascending order.
 func indexedRowIDs(t *testing.T, st *store, table string) []int64 {
 	t.Helper()
 	db, done, err := st.read(t.Context())
@@ -62,10 +61,7 @@ func indexedRowIDs(t *testing.T, st *store, table string) []int64 {
 	return ids
 }
 
-// Each search index makes exactly the view, the table and the triggers that its drop, its detach and its owner check name, the trigram
-// source trigger among them, and no object of one index belongs to another, so a trigger renamed or added in the DDL fails here before a
-// detach leaves it in place. The declared search fragments are the statements that each index makes again (upstream
-// test_fts_trigger_subsets_match_the_ddl)
+// Each search index owns disjoint views, virtual tables, and triggers matching its drop and detach metadata.
 func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -75,7 +71,7 @@ func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
 	indexes := []index{wordIndex, trigramIndex, bigramIndex}
 	for n, i := range indexes {
 		if searchFragments[n] != i.body+i.triggers {
-			t.Errorf("the declared search fragment %d is not the statements that %s makes again", n, i.table)
+			t.Errorf("search fragment %d does not match %s body+triggers", n, i.table)
 		}
 	}
 	tables, err := sqlitex.Declare(ctx, tableFragments...)
@@ -87,7 +83,7 @@ func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
 	for _, i := range indexes {
 		shape, err := sqlitex.Declare(ctx, append(slices.Clone(tableFragments), i.body+i.triggers)...)
 		if err != nil {
-			t.Fatalf("%s does not declare: %v", i.table, err)
+			t.Fatalf("%s failed to declare: %v", i.table, err)
 		}
 		made := map[string][]string{}
 		for name, o := range shape.Objects {
@@ -96,29 +92,26 @@ func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
 			}
 			made[o.Type] = append(made[o.Type], name)
 			if !i.owns(name) {
-				t.Errorf("%s makes the %s %s, which its drop leaves in place", i.table, o.Type, name)
+				t.Errorf("%s created unowned %s %s", i.table, o.Type, name)
 			}
 			if owner, taken := owners[name]; taken {
-				t.Errorf("%s and %s both make %s", owner, i.table, name)
+				t.Errorf("%s and %s both created %s", owner, i.table, name)
 			}
 			owners[name] = i.table
 		}
 		for kind, want := range map[string][]string{sqlitex.Trigger: i.triggerNames(), sqlitex.View: {i.source}, sqlitex.Virtual: {i.table}} {
 			if got, sorted := slices.Sorted(slices.Values(made[kind])), slices.Sorted(slices.Values(want)); !slices.Equal(got, sorted) {
-				t.Errorf("%s makes the %s objects %v, want %v", i.table, kind, got, sorted)
+				t.Errorf("%s %s objects = %v, want %v", i.table, kind, got, sorted)
 			}
 		}
 		triggers = append(triggers, i.triggerNames()...)
 	}
 	if !slices.Equal(indexTriggers, triggers) {
-		t.Errorf("the index triggers are %v, want %v", indexTriggers, triggers)
+		t.Errorf("indexTriggers = %v, want %v", indexTriggers, triggers)
 	}
 }
 
-// The trigram index holds the conversation rows that are not tool results and leaves out the rows of cron and subagent sessions, which the
-// word index and the bigram index hold. An edit and a delete of a row it leaves out keep every index whole by the strict check, and neither
-// a rebuild from the stored rows nor the backfill after the store makes the indexes again brings those rows in (upstream
-// test_fts_trigram_cron_exclusion and test_fts_trigram_subagent_exclusion)
+// The trigram index excludes tool messages and cron/subagent sessions across inserts, updates, rebuilds, backfills, and deletes.
 func TestTrigramIndexLeavesOutCronAndSubagentRows(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -150,36 +143,32 @@ func TestTrigramIndexLeavesOutCronAndSubagentRows(t *testing.T) {
 		for table, want := range map[string][]int64{wordIndex.table: held("cli", "telegram", "cron", "subagent", "tool"),
 			trigramIndex.table: held("cli", "telegram"), bigramIndex.table: held("cli", "telegram", "cron", "subagent")} {
 			if got := indexedRowIDs(t, st, table); !slices.Equal(got, want) {
-				t.Errorf("%s, %s holds %v, want %v", stage, table, got, want)
+				t.Errorf("%s: %s row IDs = %v, want %v", stage, table, got, want)
 			}
 			write(`INSERT INTO ` + table + `(` + table + `, rank) VALUES ('integrity-check', 1)`)
 		}
 	}
-	check("after the inserts")
+	check("after inserts")
 	for _, name := range []string{"cron", "subagent"} {
 		write(`UPDATE messages SET content = ? WHERE id = ?`, "改写后的内容 "+name, rows[name])
 	}
-	check("after the edits")
+	check("after updates")
 	for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
 		write(`INSERT INTO ` + i.table + `(` + i.table + `) VALUES ('rebuild')`)
 	}
-	check("after a rebuild")
+	check("after rebuild")
 	if err := st.reindex(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.fill(ctx, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	check("after the backfill")
+	check("after backfill")
 	write(`DELETE FROM messages WHERE id IN (?, ?)`, rows["cron"], rows["subagent"])
-	check("after the deletes", "cron", "subagent")
+	check("after deletes", "cron", "subagent")
 }
 
-// A session whose source moves into or out of the sources the trigram index leaves out moves its rows with it, as the view then reads them:
-// a session without a source that a usage report stamps as a cron session leaves the index, one that becomes a conversation again enters
-// it, and a move between two indexed sources leaves the index as it is. The strict check holds after each move, and a search of the words
-// the index held never meets a row it no longer reads, so the store never takes the index for damaged. A row a pending backfill has yet to
-// reach is left to the backfill
+// messages_fts_trigram_source updates the trigram index when a session source enters or leaves trigramExcluded, deferring unbackfilled rows.
 func TestTrigramIndexFollowsTheSourceOfASession(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -192,39 +181,36 @@ func TestTrigramIndexFollowsTheSourceOfASession(t *testing.T) {
 	check := func(stage string, want []int64) {
 		t.Helper()
 		if got := indexedRowIDs(t, st, trigramIndex.table); !slices.Equal(got, want) {
-			t.Errorf("%s, the trigram index holds %v, want %v", stage, got, want)
+			t.Errorf("%s: trigram row IDs = %v, want %v", stage, got, want)
 		}
 		write(`INSERT INTO messages_fts_trigram(messages_fts_trigram, rank) VALUES ('integrity-check', 1)`)
 	}
-	check("before the stamp", []int64{row})
+	check("before stamp", []int64{row})
 	if err := st.write(ctx, func(tx *sql.Tx) error { return stampSource(ctx, tx, "stamped", "cron") }); err != nil {
 		t.Fatal(err)
 	}
-	check("once a usage report made it a cron session", nil)
+	check("after stamping cron", nil)
 	if hits, err := st.Search(ctx, &sessionsv1.SearchRequest{Query: "交付状态正常", Unlimited: true}); err != nil || st.stale.Load() {
-		t.Fatalf("the search after the stamp gave %v, %v with the indexes set aside %v", hits, err, st.stale.Load())
+		t.Fatalf("search after stamp = %v, %v, stale=%v", hits, err, st.stale.Load())
 	}
 	write(`UPDATE sessions SET source = 'cli' WHERE id = 'stamped'`)
-	check("once it is a conversation again", []int64{row})
+	check("after restoring cli", []int64{row})
 	write(`UPDATE sessions SET source = 'telegram' WHERE id = 'stamped'`)
-	check("after a move between two indexed sources", []int64{row})
+	check("after switching to telegram", []int64{row})
 	write(`UPDATE sessions SET source = 'subagent' WHERE id = 'stamped'`)
-	check("once it is a subagent session", nil)
+	check("after switching to subagent", nil)
 	markBackfill(t, st, trigramBackfill, row, 0)
 	write(`UPDATE sessions SET source = 'cli' WHERE id = 'stamped'`)
 	if got := indexedRowIDs(t, st, trigramIndex.table); len(got) != 0 {
-		t.Errorf("the move indexed %v, which the pending backfill has yet to reach", got)
+		t.Errorf("source update indexed unbackfilled row %v", got)
 	}
 	if err := st.fill(ctx, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	check("once the backfill reached the row", []int64{row})
+	check("after backfill", []int64{row})
 }
 
-// An open that finds the trigram index without its source trigger makes the index again from the stored messages, because the index
-// missed what was written while the trigger was gone, here a session that became a cron session. A later open that writes for another
-// reason finds every trigram trigger and leaves the index as it is (upstream
-// test_missing_trigram_trigger_still_repairs_where_the_tokenizer_exists)
+// Reopening repairs a missing trigram source trigger by recreating the trigram index once, without rebuilding when triggers are present.
 func TestOpenRemakesTheTrigramIndexOnceForAMissingTrigger(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -234,7 +220,7 @@ func TestOpenRemakesTheTrigramIndexOnceForAMissingTrigger(t *testing.T) {
 	write(`INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES ('repair', 'user', '交付状态正常', 1, 'repair-user')`)
 	row := int64(readCount(t, st, `SELECT id FROM messages WHERE message_uid = 'repair-user'`))
 	if got := indexedRowIDs(t, st, trigramIndex.table); !slices.Equal(got, []int64{row}) {
-		t.Fatalf("the trigram index holds %v, want %v", got, []int64{row})
+		t.Fatalf("trigram row IDs = %v, want [%d]", got, row)
 	}
 	reopen := func(statements ...string) {
 		t.Helper()
@@ -251,13 +237,13 @@ func TestOpenRemakesTheTrigramIndexOnceForAMissingTrigger(t *testing.T) {
 	}
 	reopen(`DROP TRIGGER `+trigramSourceTrigger, `UPDATE sessions SET source = 'cron' WHERE id = 'repair'`)
 	if n := readCount(t, st, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = ?`, trigramSourceTrigger); n != 1 {
-		t.Fatalf("the open left %d source triggers, want 1", n)
+		t.Fatalf("source trigger count = %d, want 1", n)
 	}
 	if err := st.fill(ctx, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := indexedRowIDs(t, st, trigramIndex.table); len(got) != 0 {
-		t.Errorf("the remade trigram index holds %v of a cron session", got)
+		t.Errorf("rebuilt trigram index retained cron rows %v", got)
 	}
 	write(`INSERT INTO messages_fts_trigram(messages_fts_trigram, rank) VALUES ('integrity-check', 1)`)
 	family := func() []string {
@@ -273,18 +259,14 @@ func TestOpenRemakesTheTrigramIndexOnceForAMissingTrigger(t *testing.T) {
 	before := family()
 	reopen(`DROP INDEX idx_changes_at`)
 	if n := readCount(t, st, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_changes_at'`); n != 1 {
-		t.Fatalf("the open left %d change indexes, want 1", n)
+		t.Fatalf("idx_changes_at count = %d, want 1", n)
 	}
 	if got := family(); !slices.Equal(got, before) {
-		t.Errorf("an open that made idx_changes_at again reads the trigram index as %v, want %v", got, before)
+		t.Errorf("trigram index objects changed after unrelated repair: %v, want %v", got, before)
 	}
 }
 
-// The word index holds a tool result up to the host's ToolContentPrefix and every other row whole through every change of the row: a tool
-// result that becomes a user message is indexed whole, a user message that becomes a tool result is cut again, and an edit, a rebuild from
-// the stored rows and a delete each keep every index whole by the strict check. The trigram and bigram indexes take the row in as it stops
-// being a tool result and leave it out again as it becomes one (upstream test_fts_tool_write_bounds and
-// test_strict_integrity_probe_survives_tool_row_churn)
+// Word, trigram, and bigram indexes enforce tool-output truncation and exclusion across role updates, edits, rebuilds, and deletes.
 func TestWordIndexBoundsToolRowsThroughEveryChange(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -297,29 +279,29 @@ func TestWordIndexBoundsToolRowsThroughEveryChange(t *testing.T) {
 		t.Helper()
 		for word, want := range map[string]int{"headword": head, "tailword": tail} {
 			if got := readCount(t, st, `SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?`, word); got != want {
-				t.Errorf("%s, the word index finds %q in %d rows, want %d", stage, word, got, want)
+				t.Errorf("%s: word index hits for %q = %d, want %d", stage, word, got, want)
 			}
 		}
 		for _, i := range []index{trigramIndex, bigramIndex} {
 			if got := indexedRowIDs(t, st, i.table); !slices.Equal(got, eastAsian) {
-				t.Errorf("%s, %s holds %v, want %v", stage, i.table, got, eastAsian)
+				t.Errorf("%s: %s row IDs = %v, want %v", stage, i.table, got, eastAsian)
 			}
 		}
 		for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
 			write(`INSERT INTO ` + i.table + `(` + i.table + `, rank) VALUES ('integrity-check', 1)`)
 		}
 	}
-	check("a tool result", 1, 0, nil)
+	check("tool row", 1, 0, nil)
 	write(`UPDATE messages SET role = 'user' WHERE id = ?`, row)
-	check("a tool result made a user message", 1, 1, []int64{row})
+	check("tool converted to user", 1, 1, []int64{row})
 	write(`UPDATE messages SET role = 'tool' WHERE id = ?`, row)
-	check("a user message made a tool result", 1, 0, nil)
+	check("user converted to tool", 1, 0, nil)
 	write(`UPDATE messages SET content = ? WHERE id = ?`, long+" lastword", row)
-	check("an edited tool result", 1, 0, nil)
+	check("edited tool row", 1, 0, nil)
 	for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
 		write(`INSERT INTO ` + i.table + `(` + i.table + `) VALUES ('rebuild')`)
 	}
-	check("after a rebuild", 1, 0, nil)
+	check("after rebuild", 1, 0, nil)
 	write(`DELETE FROM messages WHERE id = ?`, row)
-	check("after the delete", 0, 0, nil)
+	check("after delete", 0, 0, nil)
 }

@@ -10,32 +10,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Identifier icebath is published under in the WinGet community repository, which names its package folder and its Apps and Features entry
+// WinGetID is the icebath package identifier in the WinGet repository.
 const WinGetID = "nickheyer.icebath"
 
-// What the package manager holding the program keeps of it, read from its own records
+// Held describes package-manager metadata for an externally managed icebath installation.
 type Held struct {
-	// Who keeps it, as Steward names it
+	// Package manager name (matching Install.Steward).
 	By string
-	// Folder it keeps the program in, such as the package folder of WinGet
+	// Package installation directory.
 	Folder string
-	// Version it records as installed, empty when it records none to read
+	// Recorded package version, or empty if unavailable.
 	Version string
-	// Installed for every user of the computer, so updated and removed by an administrator
+	// True if installed system-wide for all users.
 	Machine bool
-	// Command on the PATH it runs the program by, empty when none leads to the program
+	// Command path on PATH that resolves to this binary, if any.
 	Command string
-	// Where it keeps its record of the program, such as the key of an Apps and Features entry. Empty when it keeps none to read
+	// Path or registry key to the package manager's metadata record, if readable.
 	Record string
-	// Its record of the program is gone, so it no longer knows the program is there and passes it by when it updates
+	// True if the package manager's metadata record is missing, so updates will skip it.
 	Lost bool
-	// What makes it know the program again, whole sentences with the command
+	// Complete instructions and command to reinstall or repair the package.
 	Repair string
-	// Why it can't update or remove the program now, such as the Python its environment was made with gone. Empty when it can
+	// Reason the package manager cannot update or remove the binary (for example, a missing Python interpreter).
 	Unusable string
 }
 
-// What the package manager holding the program keeps of it, false for a program none holds or one whose records icebath does not read
+// Held returns package-manager metadata for this installation, or false if unmanaged or unsupported.
 func (i Install) Held() (Held, bool) {
 	switch i.Method {
 	case WinGet:
@@ -50,8 +50,7 @@ func (i Install) Held() (Held, bool) {
 	return Held{}, false
 }
 
-// Folder of the Chocolatey package the program sits in, lib\icebath of a root of Chocolatey: the one ChocolateyInstall names, or one that
-// holds choco.exe. Empty for none
+// chocolateyPackage locates the Chocolatey package directory containing exe, or returns empty.
 func chocolateyPackage(exe string) string {
 	for dir := filepath.Dir(exe); exe != ""; dir = filepath.Dir(dir) {
 		parent := filepath.Dir(dir)
@@ -69,8 +68,7 @@ func chocolateyPackage(exe string) string {
 	return ""
 }
 
-// What Chocolatey keeps of the program: its package folder, the nuspec there that is its record of the package installed and names its
-// version, and the shim it made in its bin folder on the PATH
+// chocolatey inspects Chocolatey's package directory, nuspec record, and bin shim.
 func (i Install) chocolatey() Held {
 	h := Held{By: stewardOf(Chocolatey), Folder: chocolateyPackage(i.Program), Machine: true}
 	if h.Folder != "" {
@@ -86,13 +84,13 @@ func (i Install) chocolatey() Held {
 	}
 	elevated := ""
 	if h.Machine {
-		elevated = " in a terminal run as administrator"
+		elevated = " from an administrator terminal"
 	}
-	h.Repair = "Install it again with choco install icebath --force" + elevated + ", " + closed
+	h.Repair = "Reinstall with choco install icebath --force" + elevated + ", " + closed
 	return h
 }
 
-// Version a nuspec names, and whether the nuspec is missing or names none
+// nuspecVersion reads the package version from a nuspec file, reporting whether it is missing or invalid.
 func nuspecVersion(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -109,8 +107,7 @@ func nuspecVersion(path string) (string, bool) {
 	return strings.TrimSpace(doc.Metadata.Version), false
 }
 
-// Folder of the WinGet package the program sits in: WinGet names it by the package's identifier, an underscore and its source, whatever
-// root it keeps packages under. Empty for none
+// wingetPackage locates the WinGet package directory containing exe, or returns empty.
 func wingetPackage(exe string) string {
 	prefix := strings.ToLower(WinGetID) + "_"
 	for dir := filepath.Dir(exe); exe != ""; dir = filepath.Dir(dir) {
@@ -124,8 +121,7 @@ func wingetPackage(exe string) string {
 	return ""
 }
 
-// What WinGet keeps of the program: its package folder, the Apps and Features entry it wrote under the user's key or the computer's, and the
-// link it put in its Links folder on the PATH
+// winget inspects WinGet's package directory, Uninstall registry entry, and PATH link.
 func (i Install) winget() Held {
 	h := Held{By: stewardOf(WinGet), Folder: wingetPackage(i.Program), Command: command(i.Program)}
 	if h.Folder != "" {
@@ -139,13 +135,13 @@ func (i Install) winget() Held {
 	}
 	scope, elevated := "", ""
 	if h.Machine {
-		scope, elevated = " --scope machine", " in a terminal run as administrator"
+		scope, elevated = " --scope machine", " from an administrator terminal"
 	}
-	h.Repair = "Install it again with winget install --id " + WinGetID + " --exact --force" + scope + elevated + ", " + closed
+	h.Repair = "Reinstall with winget install --id " + WinGetID + " --exact --force" + scope + elevated + ", " + closed
 	return h
 }
 
-// The icebath command a shell finds on the PATH when it runs the program, empty when none does
+// command returns the PATH entry for icebath if it resolves to program, or empty.
 func command(program string) string {
 	found, err := exec.LookPath("icebath")
 	if err != nil || program == "" {

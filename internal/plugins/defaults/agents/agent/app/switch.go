@@ -25,14 +25,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// ongoingPause is the wait before the Ongoing stream is opened again after it ended, doubled each time it fails up to ongoingPauseMost.
-// The bar keeps every entry meanwhile.
+// ongoingPause is the initial reconnect delay for the Ongoing stream, doubling on failure up to ongoingPauseMost.
 const (
 	ongoingPause     = time.Second
 	ongoingPauseMost = 30 * time.Second
 )
 
-// relationSubagent is the relation that marks a subagent's session.
+// relationSubagent marks a subagent session.
 const relationSubagent = "subagent"
 
 // convKey returns the stable conversation identifier for a live session, falling back to its session id.
@@ -136,33 +135,28 @@ func (d *desk) migrateFamily(from, to string) {
 	}
 }
 
-// registry has the server's running sessions from its Ongoing stream. The bar, this terminal's session list and the subagent views read
-// it together with the windows here (desk.mine), so a window's session keeps its entry while the server's list is read again, after a read
-// failed, after the stream ended and after the server released the session's run.
+// registry stores live server sessions from the Ongoing stream alongside local windows (desk.mine) so entries survive stream or RPC failures.
 type registry struct {
 	desk *desk
-	// live has the sessions by id, and order has their ids in the server's order.
+	// live maps session IDs to sessions; order preserves server ordering.
 	live  map[string]*agentv1.LiveSession
 	order []string
-	// version moves whenever the sessions change, and every cached drawing that shows them is keyed by it.
+	// version increments whenever sessions change to invalidate cached views.
 	version uint64
-	// started is true once the stream runs. watchers has the callbacks that hear about every change, by their numbers.
+	// started tracks stream initialization; watchers maps listener IDs to change callbacks.
 	started  bool
 	watchers map[int]func() tea.Cmd
 	watched  int
-	// previews has, by id, the first message read off the UI loop for each listed session without a title or a window here, and an empty
-	// text for a session read before its first message. reading has the ids being read.
+	// previews caches the first message for untitled sessions without a local window; reading tracks in-flight fetches.
 	previews map[string]string
 	reading  map[string]bool
-	// cancel ends the stream open now, and hurry has the stream opened again without a pause (again). Both are guarded by mu, because the
-	// stream runs off the UI loop.
+	// cancel aborts the active stream; hurry forces an immediate reconnect (guarded by mu).
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	hurry  bool
 }
 
-// again has the Ongoing stream opened again at once, such as after the computer woke from sleep, when a stream that was open across the
-// sleep may wait for minutes on a connection that the sleep broke.
+// again triggers an immediate reconnect of the Ongoing stream (e.g., after system wake).
 func (r *registry) again() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -177,9 +171,7 @@ func newRegistry(d *desk) *registry {
 		reading: map[string]bool{}}
 }
 
-// follow follows the Ongoing stream while the app runs, and opens it again after a pause while it fails. The registry keeps the server's
-// last list until the stream answers again with a full list, so a failed read or an ended stream does not remove any entry. Its reads
-// never wait on the UI loop.
+// follow consumes the Ongoing stream in the background, keeping the last known session list across reconnects.
 func (r *registry) follow() tea.Cmd {
 	if r.started {
 		return nil
@@ -210,7 +202,7 @@ func (r *registry) follow() tea.Cmd {
 			if ctx.Err() != nil {
 				return
 			}
-			// A stream ended for a wake is opened again at once
+			// Reconnect immediately if requested (e.g., on system wake).
 			r.mu.Lock()
 			hurry := r.hurry
 			r.hurry = false
@@ -219,7 +211,7 @@ func (r *registry) follow() tea.Cmd {
 				pause = ongoingPause
 				continue
 			}
-			// When the computer wakes from sleep, the stream opens again at once and the pause resets to ongoingPause
+			// Reset backoff when waking from system sleep.
 			if waitAwake(ctx, pause, time.Second) {
 				pause = ongoingPause
 				continue
@@ -230,12 +222,10 @@ func (r *registry) follow() tea.Cmd {
 	return nil
 }
 
-// wakeEvery is how often the app checks off the UI loop whether the computer woke from sleep (watchWakes).
+// wakeEvery is how often watchWakes checks for system sleep/wake.
 const wakeEvery = 5 * time.Second
 
-// watchWakes notices off the UI loop, for the app's life, each time the computer wakes from sleep, and then has every window's stream
-// and the Ongoing stream opened again at once (awake). A stream that was open across a sleep may otherwise wait for minutes on a
-// connection that the sleep broke, while the session moved on. So the current details show again within seconds of a wake (I3).
+// watchWakes monitors for system wake off the UI loop and reconnects the Ongoing and session streams (I3).
 func (d *desk) watchWakes() tea.Cmd {
 	kit := d.kit
 	go func() {
@@ -249,8 +239,7 @@ func (d *desk) watchWakes() tea.Cmd {
 	return nil
 }
 
-// awake opens every window's stream and the Ongoing stream again after the computer woke from sleep. The windows keep every detail on
-// screen while their streams open (dropped), and each window's next opening reports its session's current state (chat.opened).
+// awake reconnects the Ongoing and window streams after system wake while keeping existing display state.
 func (d *desk) awake() tea.Cmd {
 	d.registry.again()
 	var cmds []tea.Cmd
@@ -263,8 +252,7 @@ func (d *desk) awake() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// take takes in the server's current sessions and tells every watcher. It reads each listed session's first message where the session's
-// name needs it (preview).
+// take ingests an updated server session list, updates terminal ownership, and notifies watchers.
 func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 	d := r.desk
 	before := r.live
@@ -290,8 +278,7 @@ func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 			stateChanged = true
 		}
 	}
-	// Each ongoing session that belongs to this terminal now is remembered as this terminal's (ours), including descendant
-	// subagents/forks/spawns. Sessions being ended by /clear are excluded until End settles.
+	// Claim live sessions belonging to this terminal and their descendants, excluding sessions being cleared.
 	for grew := true; grew; {
 		grew = false
 		for id, s := range r.live {
@@ -324,7 +311,7 @@ func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 			d.kept[id] = s
 		}
 	}
-	// openIDs has the session, conversation and lineage IDs open in writable windows on this terminal.
+	// openIDs tracks session, conversation, and lineage IDs open in writable windows on this terminal.
 	openIDs := map[string]bool{}
 	for _, c := range d.chats {
 		if c.readOnly() {
@@ -391,8 +378,7 @@ func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 	for _, tell := range r.watchers {
 		cmds = append(cmds, tell())
 	}
-	// The bar and the windows that draw subagents are drawn again only when something they show changed, not for what a session is doing
-	// word by word
+	// Redraw the bar and subagent views only when visible fields change.
 	if !barChanged(before, r.live) && !stateChanged {
 		return tea.Batch(cmds...)
 	}
@@ -405,9 +391,7 @@ func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// preview reads off the UI loop each listed session's first message where the session takes its name from that message: a session
-// without a title, a goal or a window here. A session read before its first message is read again when its reply starts or ends, because
-// a message has come by then. One call reads the sessions on one profile.
+// preview asynchronously fetches the first message for listed sessions missing a title, goal, or local window.
 func (r *registry) preview(before map[string]*agentv1.LiveSession) tea.Cmd {
 	d := r.desk
 	asked := map[string][]string{}
@@ -422,7 +406,7 @@ func (r *registry) preview(before map[string]*agentv1.LiveSession) tea.Cmd {
 			asked[s.GetProfile()] = append(asked[s.GetProfile()], id)
 		}
 	}
-	// Previews for sessions that left the server's list are dropped, so the map keeps only listed sessions
+	// Drop cached previews for sessions no longer listed by the server.
 	for id := range r.previews {
 		if r.live[id] == nil {
 			delete(r.previews, id)
@@ -445,13 +429,13 @@ func (r *registry) preview(before map[string]*agentv1.LiveSession) tea.Cmd {
 			for _, id := range ids {
 				read[id] = ""
 			}
-			// A preview is a stored message, kept as the one line a name takes from it
+			// Sanitize stored preview text onto a single line.
 			for _, session := range response.GetSessions() {
 				read[session.GetId()] = safeLine(session.GetPreview())
 			}
 		}
 		return func() tea.Cmd {
-			// A read that failed is asked again with the next list, and the session keeps its plain name until then
+			// Retry failed preview reads on the next update.
 			for _, id := range failed {
 				delete(r.reading, id)
 			}
@@ -478,8 +462,7 @@ func (r *registry) preview(before map[string]*agentv1.LiveSession) tea.Cmd {
 	})
 }
 
-// barChanged reports whether the two lists differ in anything that the bar or a window's subagents show: which sessions are listed, and
-// each session's title, task, marks, holder and place in its family.
+// barChanged reports whether visible bar or subagent fields changed between snapshots.
 func barChanged(before, now map[string]*agentv1.LiveSession) bool {
 	if len(before) != len(now) {
 		return true
@@ -497,7 +480,7 @@ func barChanged(before, now map[string]*agentv1.LiveSession) bool {
 	return false
 }
 
-// watch runs tell each time the sessions change, until the caller calls the returned function
+// watch registers a change callback and returns an unsubscribe function.
 func (r *registry) watch(tell func() tea.Cmd) func() {
 	r.watched++
 	at := r.watched
@@ -505,11 +488,10 @@ func (r *registry) watch(tell func() tea.Cmd) func() {
 	return func() { delete(r.watchers, at) }
 }
 
-// of returns the session with the id from the server's last list. It returns nil when the server does not run the session.
+// of returns the live session for id, or nil if absent.
 func (r *registry) of(id string) *agentv1.LiveSession { return r.live[id] }
 
-// conversation returns the listed session with the id given, or with the id given as its conversation. It returns nil when no listed
-// session matches.
+// conversation returns the live session matching id by session or conversation ID.
 func (r *registry) conversation(id string) *agentv1.LiveSession {
 	if s := r.live[id]; s != nil {
 		return s
@@ -522,8 +504,7 @@ func (r *registry) conversation(id string) *agentv1.LiveSession {
 	return nil
 }
 
-// unshown returns this terminal's listed sessions that no window here shows, in the server's order. Subagent sessions are left to their
-// parents unless they are waiting for user input, so blocked subagents always surface in status.Notice and waitingScreen.
+// unshown returns local sessions not open in any window, excluding non-waiting subagents.
 func (r *registry) unshown() []*agentv1.LiveSession {
 	var out []*agentv1.LiveSession
 	for _, id := range r.order {
@@ -544,7 +525,7 @@ func (r *registry) unshown() []*agentv1.LiveSession {
 	return out
 }
 
-// waiting returns this terminal's first session that no window shows and that waits for the user. It returns nil when no session waits.
+// waiting returns the first unshown local session waiting for user input, or nil.
 func (r *registry) waiting() *agentv1.LiveSession {
 	for _, s := range r.unshown() {
 		if s.GetWaiting() {
@@ -554,8 +535,7 @@ func (r *registry) waiting() *agentv1.LiveSession {
 	return nil
 }
 
-// subagentsOf returns the listed subagent sessions under the window's session, including the subagents' own subagents, each after its
-// parent.
+// subagentsOf returns live subagent sessions under window c in server order.
 func (r *registry) subagentsOf(c *chat) []*agentv1.LiveSession {
 	if c.id == "" {
 		return nil
@@ -675,18 +655,13 @@ func (d *desk) mine() []*agentv1.LiveSession {
 	return out
 }
 
-// sessionsVersion moves whenever the server's list, the windows here or the bar's status changes. Cached rows for this terminal's sessions
-// are keyed by it.
+// sessionsVersion returns a cache key covering registry, window, and status-bar updates.
 func (d *desk) sessionsVersion() uint64 { return d.registry.version + uint64(d.windows) + d.restated }
 
-// nameWidth is the column limit for a name made from a first message's words.
+// nameWidth is the column limit for titles derived from a session's first message.
 const nameWidth = 40
 
-// sessionTitle returns what this terminal calls a session everywhere: on the bar, in this terminal's session list, on its
-// window, in a toast and on the terminal's tab. It is the title that the model or the user gave the session, otherwise its first
-// message's first words, whole words only, otherwise its plain name "Session N", where N numbers it among this terminal's windows and
-// stays the same while its window is open. No place shows a session id instead. The title and the first message are stored text, so
-// both go through safe first, and a title with nothing left after that gives way to the first words.
+// sessionTitle resolves the display title for a session from its explicit title, sanitized first message words, or "Session N".
 func sessionTitle(title, first string, number int) string {
 	if title = safeLine(title); title != "" {
 		return title
@@ -697,8 +672,7 @@ func sessionTitle(title, first string, number int) string {
 	return "Session " + strconv.Itoa(number)
 }
 
-// firstWords returns the text's first words on one line within width columns, each word whole. The first word shows whole even where it
-// is wider than the columns, because a word is never cut.
+// firstWords returns as many whole words as fit within width columns, always keeping the first word intact.
 func firstWords(text string, width int) string {
 	var out strings.Builder
 	used := 0
@@ -717,8 +691,7 @@ func firstWords(text string, width int) string {
 	return out.String()
 }
 
-// numberOf returns the number in the plain name for a session that no window here shows. The number comes from the window counter the
-// first time the session needs it, so it stays the same while the terminal runs and never repeats another window's number.
+// numberOf assigns and remembers a stable window number for a session not open in a local window.
 func (d *desk) numberOf(id string) int {
 	if n, ok := d.numbers[id]; ok {
 		return n
@@ -728,9 +701,7 @@ func (d *desk) numberOf(id string) int {
 	return d.opened
 }
 
-// nameOf returns the name for a session that the server lists or a window here shows. A window's session takes the window's name
-// (chat.nameWith), with the server's title while the window has not heard one. Any other session takes the one name (sessionTitle) from
-// its title, from a subagent's goal or from the first message read for the bar (registry.preview), and otherwise its plain name.
+// nameOf returns the display name for a live session, preferring any open window's title.
 func (d *desk) nameOf(s *agentv1.LiveSession) string {
 	id := s.GetSessionId()
 	c := d.showing(id)
@@ -747,10 +718,9 @@ func (d *desk) nameOf(s *agentv1.LiveSession) string {
 	return sessionTitle(s.GetTitle(), first, d.numberOf(id))
 }
 
-// heard tells the user about changes to this terminal's sessions that no window shows: a session that started waiting for them, and a
-// reply that ended or failed. Each session is named by nameOf.
+// heard marks unseen completed replies and emits toasts for unshown local sessions.
 func (d *desk) heard(before map[string]*agentv1.LiveSession) tea.Cmd {
-	// A reply that finished well while no focused window showed its session reads as unseen until a window shows it
+	// Mark completed replies on unfocused sessions as unseen until viewed.
 	for id, s := range d.registry.live {
 		was := before[id]
 		switch {
@@ -784,9 +754,7 @@ func (d *desk) heard(before map[string]*agentv1.LiveSession) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// entries puts this terminal's sessions on the bar (desk.mine): one entry per session that is not started under another, by order of start,
-// each family in its stable colour with the sessions under it as marks after it, omitting sessions the user hid from the bar (unless they
-// become blocked/urgent, which unhides them automatically), and reporting the hidden count in status.Hidden. Every entry is named by nameOf.
+// entries populates status-bar session entries grouped by family, unhiding blocked sessions automatically.
 func (d *desk) entries(status *wm.Status) {
 	roots, under := d.families()
 	hidden := 0
@@ -941,15 +909,13 @@ func (d *desk) familyForest() ([]*agentv1.LiveSession, map[string][]*agentv1.Liv
 	return roots, under, rows
 }
 
-// families returns this terminal's sessions (desk.mine) in families: the sessions started under none of them by order of start, and under
-// each the sessions started under it or under those in DFS pre-order by start time.
+// families returns root sessions ordered by start time and their descendants in DFS pre-order.
 func (d *desk) families() ([]*agentv1.LiveSession, map[string][]*agentv1.LiveSession) {
 	roots, under, _ := d.familyForest()
 	return roots, under
 }
 
-// startOf returns when the session's conversation started: from the server's list, otherwise from the window that shows it, otherwise
-// when that window took the session up. It returns the zero time when neither knows the start.
+// startOf returns the session start time from the server list, open window state, or window open time.
 func (d *desk) startOf(s *agentv1.LiveSession) time.Time {
 	if at, known := knownTime(s.GetStarted()); known {
 		return at
@@ -963,9 +929,7 @@ func (d *desk) startOf(s *agentv1.LiveSession) time.Time {
 	return time.Time{}
 }
 
-// signalOf returns a session's mark on the bar: waiting for the user, working, failed on its last reply, finished with a reply that the
-// user has not seen, or idle. A window that shows the session hears every event on the session's own stream immediately, so the window's
-// state comes before the server's list, which is read again only from time to time and keeps its last reading while it can't be read.
+// signalOf determines the status-bar signal for a session, preferring live open-window state over the polled server list.
 func (d *desk) signalOf(s *agentv1.LiveSession) wm.Signal {
 	id := s.GetSessionId()
 	waiting, busy, failed := s.GetWaiting(), s.GetBusy(), s.GetFailed()
@@ -1029,8 +993,7 @@ func (d *desk) openEntry(key string) tea.Cmd {
 	return d.openSession(prof, key)
 }
 
-// hear asks the server for its notices to the user, such as a session database it moved to a backup, on the terminal's profile and on
-// each other profile with a session in a window here, and shows each notice once.
+// hear fetches and displays server notices (e.g., database backups) across active profiles.
 func (d *desk) hear() tea.Cmd {
 	profiles := []string{""}
 	for _, c := range d.chats {
@@ -1059,23 +1022,22 @@ func (d *desk) hear() tea.Cmd {
 	})
 }
 
-// follow follows whether this terminal keeps a breadcrumb for the focused session, so the session can continue here later.
+// follow updates whether this terminal writes resume breadcrumbs for the focused session.
 func (d *desk) follow(_ *tui.Kit, value string) tea.Cmd {
-	// A toggle written as ${NAME} arrives as its variable's value, which is on or off by the server's reading. An empty value means on
+	// Evaluate ${NAME} toggles consistently with the server; empty or unset defaults to enabled.
 	var held any
 	d.crumbs = yaml.Unmarshal([]byte(value), &held) != nil || held == nil || app.On(value)
 	return nil
 }
 
-// remember writes this terminal's breadcrumb for the focused window's session while breadcrumbs are kept. Only the focused window writes
-// it, so the breadcrumb points at the session that this terminal shows.
+// remember writes a resume breadcrumb for the currently focused session.
 func (d *desk) remember(c *chat) tea.Cmd {
 	id, directory := c.id, cmp.Or(c.folder, d.kit.Env.WorkDir())
 	if !d.crumbs || id == "" || c != d.front {
 		return nil
 	}
 	return tui.Behind(func() func() tea.Cmd {
-		// Breadcrumbs are kept for each terminal, so they live in icebath's own folder rather than in a profile's folder
+		// Store terminal breadcrumbs under icebath's home directory rather than profile directories.
 		if root, _, err := profile.Home(); err == nil {
 			sessions.Remember(root, id, directory)
 		}
@@ -1083,14 +1045,13 @@ func (d *desk) remember(c *chat) tea.Cmd {
 	})
 }
 
-// runBy returns a sentence about who runs or created a session that a window here may not write: another process with its purpose,
-// computer and process id, another terminal on the same server, or the server itself.
+// runBy describes the external owner of a read-only session in full.
 func runBy(owner *sessionsv1.Owner, holder, host string) string {
 	pid := ""
 	if owner.GetPid() > 0 {
 		pid = " (pid " + strconv.Itoa(int(owner.GetPid())) + ")"
 	}
-	// The computer's name is stored with the session's owner, so it is drawn through safeLine
+	// Sanitize stored hostnames before display.
 	where := ""
 	if h := safeLine(owner.GetHost()); h != "" && h != host {
 		where = " on " + h
@@ -1110,7 +1071,7 @@ func runBy(owner *sessionsv1.Owner, holder, host string) string {
 	return "The server runs this session."
 }
 
-// runner returns a few words about who runs or created a session that a window here may not write, for a list's state column.
+// runner returns a short label describing the external owner of a read-only session.
 func runner(owner *sessionsv1.Owner, holder string) string {
 	switch {
 	case owner.GetProcess() != "" && !owner.GetHere() && owner.GetPurpose() == "server":
@@ -1127,7 +1088,7 @@ func runner(owner *sessionsv1.Owner, holder string) string {
 	return "run by the server"
 }
 
-// hostName returns the name of this computer, which separates a process here from a process on another computer
+// hostName returns the local machine hostname.
 func hostName() string {
 	host, _ := os.Hostname()
 	return host

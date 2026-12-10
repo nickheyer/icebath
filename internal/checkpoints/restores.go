@@ -11,29 +11,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File of the settings folder that keeps the restores of checkpoints, which every session working in a folder reads as its turns start
+// restoresFile stores cross-session checkpoint restore records in the settings directory.
 const restoresFile = "restores.json"
 
-// Restores the record keeps, and for how long
+// Retention limits for restore records.
 const (
 	restoresKept = 200
 	restoresAge  = 7 * 24 * time.Hour
 )
 
-// A restore of checkpoint files into a folder, as every session working there learns of it
+// Restore records a checkpoint restore event for cross-session notifications.
 type Restore struct {
-	// Folder put back, as the settings write it, and the checkpoint it went back to
+	// Restored directory path and target checkpoint short hash.
 	Folder string `json:"folder"`
 	To     string `json:"to"`
-	// File of the folder put back alone, empty for more. Files a safe restore put back, relative to the folder, none when every file of
-	// the folder went back
+	// Single restored file or relative paths restored in safe mode; empty when the entire directory was restored.
 	File  string   `json:"file,omitempty"`
 	Files []string `json:"files,omitempty"`
-	// When it was made
+	// Timestamp of the restore.
 	At time.Time `json:"at"`
 }
 
-// Paths the restore put back, each whole. None for every file of its folder
+// Paths returns full paths of restored files, or nil when the entire directory was restored.
 func (r Restore) Paths() []string {
 	switch {
 	case r.File != "":
@@ -48,7 +47,7 @@ func (r Restore) Paths() []string {
 	return nil
 }
 
-// Keeps the restore where every session working in its folder finds it, whatever profile it runs on
+// noteRestore appends a restore record so other sessions in the same directory see it across profiles.
 func (s *Store) noteRestore(restore Restore) {
 	if s.settings == "" {
 		return
@@ -61,11 +60,11 @@ func (s *Store) noteRestore(restore Restore) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("A checkpoint restore could not be recorded for other sessions in the same folder")
+		log.Warn().Err(err).Msg("Could not record checkpoint restore for other sessions in the same directory")
 	}
 }
 
-// Restores into the folder, or into a folder it lies in or that lies in it, made after the time given, oldest first
+// RestoredSince returns restore records overlapping folder that occurred after since, oldest first.
 func RestoredSince(cfg *config.Config, folder string, since time.Time) []Restore {
 	kept, err := fsx.ReadJSON[[]Restore](filepath.Join(cfg.Dir(), restoresFile))
 	if err != nil || folder == "" {

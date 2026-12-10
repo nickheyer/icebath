@@ -16,23 +16,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Copies of a config file kept for each reason it is copied, the newest first
+// BackupKeep is the maximum number of backups retained per reason, newest first.
 const BackupKeep = 5
 
-// Reasons a config file is copied
+// Backup reasons.
 const (
-	// Read and parsed, the copy a broken file falls back to
+	// Good marks a valid config backup used as a fallback when the active file fails to parse.
 	Good = "good"
-	// Found broken, kept for the user to compare with their fix
+	// Corrupt marks a broken config file saved for inspection.
 	Corrupt = "corrupt"
 )
 
-// Folder of the dated copies of a config file, beside it
+// BackupsDir returns the directory for dated config backups alongside path.
 func BackupsDir(path string) string {
 	return filepath.Join(filepath.Dir(path), "backups", "config")
 }
 
-// Copies of a config file kept, the newest first, of one reason when given
+// Backups returns backup file paths for path, newest first, optionally filtered by reason.
 func Backups(path, reason string) []string {
 	dir := BackupsDir(path)
 	entries, err := os.ReadDir(dir)
@@ -54,17 +54,13 @@ func Backups(path, reason string) []string {
 	return out
 }
 
-// Copies a config file into its backups for the reason, 0600 as the credentials it may hold call for, keeping the newest keep of that
-// reason: the copy, or empty when there was nothing to copy or the newest copy already holds the same bytes. A copy that fails is told and
-// skipped, never failing what the file was read or written for. A refusal in a folder another account owns, such as that of a profile
-// that runs as its own system account, is told only where the log is detailed: that account keeps the folder, so every read of a new
-// version of the file would be refused alike
+// Backup copies path into its backups directory with 0600 permissions, retaining up to keep copies per reason.
+// Returns the new backup path, or "" if the file is empty, unchanged, or fails to copy. Errors are logged and ignored.
 func Backup(path, reason string, keep int) string {
 	return backup(path, reason, keep, false)
 }
 
-// Copies a config file as Backup does. While something other than icebath decides the modes of the files (kept), such as a package manager
-// whose group shares the install, the copy has the mode the file has, so every account that reads the file reads its copies
+// backup copies path into its backups directory, preserving the source file permissions when kept is true.
 func backup(path, reason string, keep int, kept bool) string {
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) == 0 {
@@ -78,7 +74,7 @@ func backup(path, reason string, keep int, kept bool) string {
 	}
 	fail := func(err error) string {
 		if errors.Is(err, fs.ErrPermission) && foreign(BackupsDir(path)) {
-			log.Debug().Msgf("Could not back up %s (%s), since another account owns its folder: %v", path, reason, err)
+			log.Debug().Msgf("Skipping backup for %s (%s); directory is owned by another account: %v", path, reason, err)
 			return ""
 		}
 		log.Warn().Msgf("Could not back up %s (%s): %v", path, reason, err)
@@ -109,8 +105,7 @@ func backup(path, reason string, keep int, kept bool) string {
 	return dest
 }
 
-// Document and settings of the newest good copy of a config file, every name as the copy spells it. nil when there is none, or when it
-// no longer reads or parses, which is told: an older copy is never tried, as it holds settings the user no longer had when the file broke
+// newestGood parses and returns the latest Good backup for path, or nil if missing or unreadable.
 func newestGood(path string) (*yaml.Node, map[string]any) {
 	copies := Backups(path, Good)
 	if len(copies) == 0 {

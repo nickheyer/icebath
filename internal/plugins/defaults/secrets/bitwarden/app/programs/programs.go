@@ -13,14 +13,14 @@ import (
 
 type programs struct{}
 
-// Adds the row that opens Bitwarden in Secret stores to the bws page in Programs
+// Register adds the Bitwarden Secret stores shortcut action to the bws row in Programs.
 func Register(registry *packagesapp.Registry) {
 	registry.Register(programs{})
 }
 
 func (programs) Programs(*connect.Client) []packagesapp.Program {
 	return []packagesapp.Program{{Name: bitwardenpackages.Bws, Actions: []packagesapp.Action{{Title: "Bitwarden",
-		About: "Open Bitwarden in Secret stores, which reads your API keys with it", Verb: "open",
+		About: "Open Bitwarden in Secret stores to manage API keys", Verb: "open",
 		Run: func(p *packagesapp.Page) tea.Cmd {
 			return p.Kit.Open(secretsapp.Screen, profile.Join(p.Profile, bitwardenconfig.Name))
 		}}}}}

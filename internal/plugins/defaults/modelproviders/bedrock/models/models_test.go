@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// decoded decodes a reply fixture into the value.
+// decoded unmarshals a JSON fixture into T.
 func decoded[T any](t *testing.T, reply string) T {
 	t.Helper()
 	var value T
@@ -18,7 +18,7 @@ func decoded[T any](t *testing.T, reply string) T {
 	return value
 }
 
-func TestTheListingsGiveEveryStatedFact(t *testing.T) {
+func TestListingRowMapping(t *testing.T) {
 	foundations := decoded[struct {
 		ModelSummaries []foundation `json:"modelSummaries"`
 	}](t, `{"modelSummaries": [
@@ -53,52 +53,52 @@ func TestTheListingsGiveEveryStatedFact(t *testing.T) {
 	}
 	want := []string{"vendor.model-a-v1:0", "maker.model-b-v2:0", "vendor.embed-c-v1", "us.maker.model-b-v2:0", "maker.model-d"}
 	if !slices.Equal(ids, want) {
-		t.Fatalf("the rows are %v, want %v in Bedrock's own order", ids, want)
+		t.Fatalf("got %v, want %v in Bedrock order", ids, want)
 	}
 	a := rows[0]
 	if a.Title != "Model A" || a.Vendor != "Vendor" || a.Kind != "chat" || !a.Takes("image") || a.Hidden || a.Deprecated ||
 		a.Released.Format("2006-01-02") != "2026-03-01" || a.Extra[extraMantlePath] != "/v1" {
-		t.Errorf("the first foundation model reads as %+v", a)
+		t.Errorf("unexpected first foundation model facts: %+v", a)
 	}
 	if !slices.Equal(a.APIs, []provider.APIMode{provider.ModeBedrockConverse, provider.ModeCodexResponses}) {
-		t.Errorf("a model both listings list is served over %v", a.APIs)
+		t.Errorf("unexpected APIs for dual-listed model: %v", a.APIs)
 	}
 	b := rows[1]
 	if !b.Hidden || !b.Deprecated || !slices.Equal(b.APIs, []provider.APIMode{provider.ModeAnthropicMessages}) || b.Extra[extraLegacy] == nil {
-		t.Errorf("a legacy model served only through profiles, of the vendor whose API is Anthropic Messages, reads as %+v", b)
+		t.Errorf("unexpected profile-only legacy Anthropic model facts: %+v", b)
 	}
 	if c := rows[2]; c.Kind != "embedding" || c.Chat() || c.APIs != nil {
-		t.Errorf("an embedding model reads as %+v", c)
+		t.Errorf("unexpected embedding model facts: %+v", c)
 	}
 	p := rows[3]
 	if p.Title != "US Model B" || p.Hidden || p.Vendor != "Anthropic" || p.Kind != "chat" || p.Canonical != "maker.model-b-v2:0" ||
 		!slices.Equal(p.APIs, []provider.APIMode{provider.ModeAnthropicMessages}) || p.Extra[extraProfileType] != "SYSTEM_DEFINED" ||
 		p.Extra["model_name"] != "Model B" || len(p.Extra[extraProfiled].([]string)) != 2 {
-		t.Errorf("the inference profile reads as %+v", p)
+		t.Errorf("unexpected inference profile facts: %+v", p)
 	}
 	d := rows[4]
 	if d.Vendor != "maker" || d.Released.IsZero() || !slices.Equal(d.APIs, []provider.APIMode{provider.ModeCodexResponses}) {
-		t.Errorf("a model only Mantle lists reads as %+v", d)
+		t.Errorf("unexpected Mantle-only model facts: %+v", d)
 	}
 }
 
-func TestAProfileOfAnUnlistedModelNamesItsModel(t *testing.T) {
+func TestProfileOfUnlistedModelCanonicalID(t *testing.T) {
 	row := profileRow(profile{InferenceProfileID: "eu.vendor.model-e", Status: "ACTIVE",
 		Models: []struct {
 			ModelArn string `json:"modelArn"`
 		}{{ModelArn: "arn:aws:bedrock:eu-west-1::foundation-model/vendor.model-e"}}}, nil, map[string]int{})
 	if row.Canonical != "vendor.model-e" || row.Vendor != "" || row.APIs != nil {
-		t.Errorf("the profile reads as %+v", row)
+		t.Errorf("unexpected unlisted profile facts: %+v", row)
 	}
 }
 
-func TestTimestampsReadInEitherForm(t *testing.T) {
+func TestTimestampParsing(t *testing.T) {
 	for _, stated := range []any{float64(1780000000), "2026-05-28T20:26:40Z", "2026-05-28T20:26:40.000+0000"} {
 		if at := moment(stated); at.IsZero() || at.Year() != 2026 {
-			t.Errorf("%v reads as %v", stated, at)
+			t.Errorf("moment(%v) = %v", stated, at)
 		}
 	}
 	if !moment(true).IsZero() || !moment("soon").IsZero() {
-		t.Error("a value that is not a timestamp reads as a time")
+		t.Error("expected zero time for invalid timestamp values")
 	}
 }

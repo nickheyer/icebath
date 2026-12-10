@@ -32,7 +32,7 @@ func TestTrustAddsFoldersAndKeepsWhatTheListHolds(t *testing.T) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Written once as icebath writes it, so a write after it changes only what it writes
+	// Normalize config formatting once before verifying incremental edits.
 	if err := cfg.Set("other.kept", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -45,12 +45,12 @@ func TestTrustAddsFoldersAndKeepsWhatTheListHolds(t *testing.T) {
 		return string(data)
 	}
 	before := read()
-	// Folders the list trusts already, one of them as its variable reads, add nothing
+	// Already-trusted paths (including env-expanded entries) should not rewrite config.yaml.
 	if err := Trust(cfg, "/srv/work", " /opt/code ", ""); err != nil {
 		t.Fatal(err)
 	}
 	if after := read(); after != before {
-		t.Fatalf("trusting folders the list holds already wrote the file:\n%s\nrather than\n%s", after, before)
+		t.Fatalf("Trust() unnecessarily modified config:\n%s\nwant:\n%s", after, before)
 	}
 	if err := Trust(cfg, "/home/me/new", "/home/me/new"); err != nil {
 		t.Fatal(err)
@@ -62,14 +62,14 @@ func TestTrustAddsFoldersAndKeepsWhatTheListHolds(t *testing.T) {
 		}
 	}
 	if last == "" {
-		t.Fatalf("the file does not list /opt/code:\n%s", before)
+		t.Fatalf("missing /opt/code entry in:\n%s", before)
 	}
 	want := strings.Replace(before, last+"\n", last+"\n"+strings.Replace(last, "/opt/code", "/home/me/new", 1)+"\n", 1)
 	if after := read(); after != want {
-		t.Fatalf("after trusting a new folder the file reads\n%s\nrather than\n%s", after, want)
+		t.Fatalf("config after Trust():\n%s\nwant:\n%s", after, want)
 	}
 	folders, ok := TrustedFolders(cfg)
 	if want := []string{"/srv/work", "/opt/code", "/home/me/new"}; !ok || !reflect.DeepEqual(folders, want) {
-		t.Errorf("the trusted folders read %q, want %q", folders, want)
+		t.Errorf("TrustedFolders() = (%q, %v), want (%q, true)", folders, ok, want)
 	}
 }

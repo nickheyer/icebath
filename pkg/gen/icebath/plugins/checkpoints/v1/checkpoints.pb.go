@@ -27,9 +27,9 @@ type Checkpoint struct {
 	Hash  string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
 	Short string                 `protobuf:"bytes,2,opt,name=short,proto3" json:"short,omitempty"`
 	When  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=when,proto3" json:"when,omitempty"`
-	// Why it was taken, such as "before patch"
+	// Snapshot trigger reason, such as "before patch".
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	// What it changed against the snapshot before it
+	// Diff summary relative to the preceding checkpoint.
 	Files         int32 `protobuf:"varint,5,opt,name=files,proto3" json:"files,omitempty"`
 	Insertions    int32 `protobuf:"varint,6,opt,name=insertions,proto3" json:"insertions,omitempty"`
 	Deletions     int32 `protobuf:"varint,7,opt,name=deletions,proto3" json:"deletions,omitempty"`
@@ -119,7 +119,7 @@ func (x *Checkpoint) GetDeletions() int32 {
 type ListRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile the session runs on, the one in use when empty. A session of another profile is not found
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -171,14 +171,14 @@ func (x *ListRequest) GetProfile() string {
 
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Snapshots are on for the session's profile
+	// Indicates whether checkpoints are enabled for the session's profile.
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Why snapshots taken on this machine don't serve the session's terminal backend, empty when they do
+	// Reason local checkpoints cannot serve the session's terminal backend, or empty if supported.
 	Refusal string `protobuf:"bytes,2,opt,name=refusal,proto3" json:"refusal,omitempty"`
-	// Project the snapshots are of
+	// Project directory path covered by the checkpoints.
 	Directory   string        `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
 	Checkpoints []*Checkpoint `protobuf:"bytes,4,rep,name=checkpoints,proto3" json:"checkpoints,omitempty"`
-	// Profile of the session, whose settings say whether snapshots are on
+	// Session profile name governing checkpoint settings.
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -252,9 +252,9 @@ func (x *ListResponse) GetProfile() string {
 type DiffRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Number of the snapshot in the listing, counted from one, or its hash
+	// 1-based list index or commit hash of the target checkpoint.
 	Checkpoint string `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
-	// Profile the session runs on, the one in use when empty. A session of another profile is not found
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -374,13 +374,13 @@ func (x *DiffResponse) GetDiff() string {
 type RestoreRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Number of the snapshot in the listing, counted from one, or its hash
+	// 1-based list index or commit hash of the target checkpoint.
 	Checkpoint string `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
-	// File of the project to put back alone, relative to it. Empty for all of them
+	// Relative path of a single file to restore, or empty to restore all files.
 	File string `protobuf:"bytes,3,opt,name=file,proto3" json:"file,omitempty"`
-	// Put back the files the user changed since too
+	// Overwrites user modifications made since the checkpoint when true.
 	All bool `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`
-	// Profile the session runs on, the one in use when empty. A session of another profile is not found
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -453,12 +453,12 @@ func (x *RestoreRequest) GetProfile() string {
 
 type RestoreResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Short hash of the snapshot put back and why it was taken
+	// Short hash of the restored checkpoint and its trigger reason.
 	RestoredTo string `protobuf:"bytes,1,opt,name=restored_to,json=restoredTo,proto3" json:"restored_to,omitempty"`
 	Reason     string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	Directory  string `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
 	File       string `protobuf:"bytes,4,opt,name=file,proto3" json:"file,omitempty"`
-	// The restore went by what the agent wrote, keeping what the user changed since
+	// Indicates whether user edits made since the checkpoint were preserved.
 	Safe          bool     `protobuf:"varint,5,opt,name=safe,proto3" json:"safe,omitempty"`
 	Restored      []string `protobuf:"bytes,6,rep,name=restored,proto3" json:"restored,omitempty"`
 	KeptEdits     []string `protobuf:"bytes,7,rep,name=kept_edits,json=keptEdits,proto3" json:"kept_edits,omitempty"`
@@ -563,7 +563,7 @@ func (x *RestoreResponse) GetFailedDeletes() []string {
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose snapshots, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -610,7 +610,7 @@ type Project struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Hash    string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
 	Workdir string                 `protobuf:"bytes,2,opt,name=workdir,proto3" json:"workdir,omitempty"`
-	// Its folder is there now
+	// Indicates whether the project directory currently exists on disk.
 	Exists        bool                   `protobuf:"varint,3,opt,name=exists,proto3" json:"exists,omitempty"`
 	Created       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`
 	Touched       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=touched,proto3" json:"touched,omitempty"`
@@ -760,9 +760,9 @@ type StatusResponse struct {
 	TotalBytes  int64                  `protobuf:"varint,5,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
 	Projects    []*Project             `protobuf:"bytes,6,rep,name=projects,proto3" json:"projects,omitempty"`
 	Archives    []*Archive             `protobuf:"bytes,7,rep,name=archives,proto3" json:"archives,omitempty"`
-	// Way out the user is told of when snapshots are on and the store is at or above its size, empty otherwise
+	// Cleanup guidance when checkpoints are enabled and store size meets or exceeds its limit, or empty otherwise.
 	Footprint string `protobuf:"bytes,8,opt,name=footprint,proto3" json:"footprint,omitempty"`
-	// Profile the snapshots are of
+	// Profile name owning the checkpoint store.
 	Profile       string `protobuf:"bytes,9,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -863,16 +863,16 @@ func (x *StatusResponse) GetProfile() string {
 
 type PruneRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Projects not snapshotted for this many days go, none for zero
+	// Removes projects without snapshots in this many days; disabled when zero.
 	RetentionDays int32 `protobuf:"varint,1,opt,name=retention_days,json=retentionDays,proto3" json:"retention_days,omitempty"`
-	// Megabytes the store is brought within, none for zero
+	// Target maximum store size in megabytes; disabled when zero.
 	MaxSizeMb int32 `protobuf:"varint,2,opt,name=max_size_mb,json=maxSizeMb,proto3" json:"max_size_mb,omitempty"`
-	// Projects whose folder is gone go
+	// Removes projects with missing directories on disk.
 	Orphans bool `protobuf:"varint,3,opt,name=orphans,proto3" json:"orphans,omitempty"`
-	// Only the projects listed, by hash, go for their folder being gone
+	// Restricts orphan pruning to project hashes listed in allow.
 	AllowListed bool     `protobuf:"varint,4,opt,name=allow_listed,json=allowListed,proto3" json:"allow_listed,omitempty"`
 	Allow       []string `protobuf:"bytes,5,rep,name=allow,proto3" json:"allow,omitempty"`
-	// Profile whose snapshots, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1028,7 +1028,7 @@ func (x *PruneResponse) GetFreed() int64 {
 
 type ClearRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose snapshots, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1117,7 +1117,7 @@ func (x *ClearResponse) GetFreed() int64 {
 
 type ClearLegacyRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose old archives, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// listing reads a Moonshot kind's models listing at the route's own address: the platform address, or the coding endpoint once a
-// coding plan's key moved the route there.
+// listing fetches models from either the standard Moonshot endpoint or the coding endpoint when routed there.
 type listing struct {
 	name string
 	base string
@@ -29,7 +28,7 @@ func (l listing) Kinds() []string {
 	return []string{l.name}
 }
 
-// List returns every model the route's endpoint lists, with every fact each row states.
+// List fetches and parses models from the route's effective models endpoint.
 func (l listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	items, ok := models.Fetch(ctx, env.Config, env.Route, endpoint(cmp.Or(env.Route.BaseURL, l.base)))
 	if !ok {
@@ -38,13 +37,13 @@ func (l listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, b
 	return models.Rows(items, Read), true
 }
 
-// Read takes the abilities that Moonshot's listing states for one model beside the generic fields: image and video input, and reasoning.
+// Read extracts Moonshot-specific image, video, and reasoning capabilities into facts.
 func Read(item map[string]any, facts *provider.Facts) {
 	for _, stated := range [][2]string{{"image", "supports_image_in"}, {"video", "supports_video_in"}} {
 		input, field := stated[0], stated[1]
 		takes, ok := item[field].(bool)
 		if ok && len(facts.Inputs) == 0 {
-			// A stated ability, either way, says the model reads text and what else it reads.
+			// Any explicit media capability field implies text input support as well.
 			facts.Inputs = []string{"text"}
 		}
 		if takes && !slices.Contains(facts.Inputs, input) {
@@ -56,7 +55,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// endpoint returns a base's models address. The coding endpoint lists its models under its v1 path.
+// endpoint returns the /models URL for base, inserting /v1 for the Moonshot coding endpoint.
 func endpoint(base string) string {
 	effective := strings.TrimRight(strings.TrimSpace(base), "/")
 	if address, err := url.Parse(effective); err == nil && coding(address) && strings.TrimRight(address.Path, "/") == "/coding" {

@@ -1,4 +1,4 @@
-// Package service speaks and transcribes through OpenAI and through the servers that copy OpenAI's audio API.
+// Package service implements text-to-speech and transcription for OpenAI and OpenAI-compatible audio APIs.
 package service
 
 import (
@@ -27,11 +27,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where an OpenAI key is made
+// link is the OpenAI API key management URL.
 const link = "https://platform.openai.com/api-keys"
 
-// noKey is the message for a missing key. OpenAI's speech key is kept only in the keys file.
-const noKey = "OpenAI needs an API key. Give it one in Settings › Voice › %s › OpenAI, which keeps it in your keys file as " + speech.OpenAIAudioKey + "."
+// noKey is the configuration error shown when no OpenAI API key is available.
+const noKey = "OpenAI requires an API key. Configure it in Settings › Voice › %s › OpenAI (stored in your keys file as " + speech.OpenAIAudioKey + ")."
 
 // Model choices for speech, transcription and live transcription.
 var (
@@ -44,7 +44,7 @@ func Register(registry *speech.Registry) {
 	setup := speech.Setup{Keys: []string{speech.OpenAIAudioKey, "OPENAI_API_KEY"}, SignIn: "openai", Link: link, Badge: "paid"}
 	registry.Register(speech.Services{
 		Speakers: []speech.Voice{{
-			Name: config.Name, Title: "OpenAI TTS", About: "Natural voices, needs an OpenAI API key",
+			Name: config.Name, Title: "OpenAI TTS", About: "Natural voices, requires an OpenAI API key",
 			Ready:      func(job *speech.Job) bool { _, _, err := speakRoute(job); return err == nil },
 			Limit:      limit,
 			Synthesize: synthesize,
@@ -68,7 +68,7 @@ func Register(registry *speech.Registry) {
 			},
 		}},
 		Recognizing: []speech.Recognizer{{
-			Name: config.Name, Title: "OpenAI", About: "Accurate speech to text, needs an OpenAI API key", Cloud: true, Rank: 4,
+			Name: config.Name, Title: "OpenAI", About: "Accurate speech-to-text, requires an OpenAI API key", Cloud: true, Rank: 4,
 			Detected: "OpenAI API",
 			Missing: func(_ context.Context, job *speech.Job) string {
 				_, _, err := listenRoute(job)
@@ -100,7 +100,7 @@ func Register(registry *speech.Registry) {
 	})
 }
 
-// offered returns a picker reader that lists the kind's models at the route's address.
+// offered returns a choice loader listing models of the given kind from route.
 func offered(route func(job *speech.Job) (Catalog, speech.OpenAI, error), kind string) func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 	return func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 		c, _, err := route(job)
@@ -111,7 +111,7 @@ func offered(route func(job *speech.Job) (Catalog, speech.OpenAI, error), kind s
 	}
 }
 
-// limit returns the per-request text limit that refusals taught for the current speech model. It is 0 until a refusal states one.
+// limit returns the learned character limit per request for the current speech model, or 0 if none is recorded.
 func limit(job *speech.Job) int {
 	c, _, err := speaker(job)
 	if err != nil {
@@ -124,8 +124,7 @@ func limit(job *speech.Job) int {
 	return job.Learned(c.Site(), model).Chars
 }
 
-// speakRoute returns the key and address for OpenAI speech: the voice key from the keys file, then the OpenAI key or account, and no key
-// for a server on a private address. Without a key, the error says where to add a key.
+// speakRoute resolves the API key and base URL for OpenAI TTS, allowing unauthenticated requests to private-network addresses.
 func speakRoute(job *speech.Job) (string, string, error) {
 	base := job.Text(config.TTSBaseURL, "")
 	if key := job.OpenAIKey(); key != "" {
@@ -137,7 +136,7 @@ func speakRoute(job *speech.Job) (string, string, error) {
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Text to speech"))
 }
 
-// speaker returns the model listing and the client for OpenAI speech.
+// speaker returns the model catalog and TTS client for OpenAI.
 func speaker(job *speech.Job) (Catalog, speech.OpenAI, error) {
 	key, base, err := speakRoute(job)
 	if err != nil {
@@ -152,8 +151,7 @@ func speaker(job *speech.Job) (Catalog, speech.OpenAI, error) {
 	return Catalog{Service: config.Name, Base: base, Key: key, Headers: headers}, client, nil
 }
 
-// Extra returns the extra request fields that OpenAI compatible speech servers accept: the language as lang_code, and the consent
-// statement for a cloned voice.
+// Extra returns optional request fields supported by OpenAI-compatible TTS servers, such as lang_code and consent_attestation.
 func Extra(job *speech.Job) map[string]any {
 	extra := map[string]any{}
 	if language := job.Text(config.TTSLanguage, ""); language != "" {
@@ -182,10 +180,10 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return request.Path, err
 }
 
-// contentRate matches the rate parameter in a content type, with any white space a header can contain.
+// contentRate matches the rate parameter in a Content-Type header.
 var contentRate = regexp.MustCompile("(?i)(?:^|[;\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}])rate[\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}]*=[\\s\\x0b\\x1c-\\x1f\\x{85}\\x{a0}]*([0-9]+)")
 
-// latin1 decodes header bytes as Latin-1 text, the way HTTP clients decode header values.
+// latin1 decodes raw HTTP header bytes as ISO-8859-1.
 func latin1(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
@@ -194,8 +192,7 @@ func latin1(s string) string {
 	return b.String()
 }
 
-// headerRate returns the PCM sample rate that an OpenAI compatible server reports in X-Audio-Sample-Rate or in its content type's rate
-// parameter. A rate above the largest int becomes the largest int.
+// headerRate parses the PCM sample rate from X-Audio-Sample-Rate or the Content-Type rate parameter, clamping to math.MaxInt.
 func headerRate(h http.Header) (int, bool) {
 	var raw string
 	if values := h.Values("X-Audio-Sample-Rate"); len(values) > 0 {
@@ -214,11 +211,11 @@ func headerRate(h http.Header) (int, bool) {
 	return int(min(n, math.MaxInt)), true
 }
 
-// stream opens a sentence's speech in PCM while OpenAI generates it. A rate that the server reports wins over the configured rate.
+// stream opens a streaming PCM response for text, preferring any sample rate reported by the server over the configured rate.
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	rate := job.Config.GetInt(config.PCMSampleRate)
 	if rate <= 0 {
-		log.Warn().Msgf("tts.openai.pcm_sample_rate %d is not a rate, so %d Hz is used", rate, config.DefaultRate)
+		log.Warn().Msgf("Invalid tts.openai.pcm_sample_rate %d; using %d Hz", rate, config.DefaultRate)
 		rate = config.DefaultRate
 	}
 	c, client, err := speaker(job)
@@ -244,13 +241,13 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 		return nil, err
 	}
 	if reported, ok := headerRate(response.Header); ok && reported != rate {
-		log.Info().Msgf("The TTS endpoint reports %d Hz PCM instead of %d Hz, so its rate is used", reported, rate)
+		log.Info().Msgf("TTS server reported %d Hz PCM instead of %d Hz; using server rate", reported, rate)
 		rate = reported
 	}
 	return &speech.PCM{Rate: rate, Chunks: speech.Chunks(response.Body, 64<<10, false)}, nil
 }
 
-// private reports whether an address is this machine, a private network or a LAN name, where a server does not need a key
+// private reports whether address points to localhost, a LAN hostname, or a private IP range.
 func private(address string) bool {
 	parsed, err := url.Parse(address)
 	if err != nil {
@@ -264,9 +261,8 @@ func private(address string) bool {
 	return err == nil && web.Private(addr)
 }
 
-// listenRoute returns the key and address for OpenAI transcription. The voice key from the keys file goes to the configured endpoint, and a
-// private endpoint is called without a key. In every other case, the OpenAI key or account goes to the configured endpoint when
-// STT_OPENAI_BASE_URL set it, and to OpenAI when it did not.
+// listenRoute resolves the API key and base URL for OpenAI transcription, sending the main OpenAI key to a custom URL only when
+// STT_OPENAI_BASE_URL is set.
 func listenRoute(job *speech.Job) (string, string, error) {
 	base := job.Text(config.STTBaseURL, "")
 	switch key := job.Getenv(speech.OpenAIAudioKey); {
@@ -286,7 +282,7 @@ func listenRoute(job *speech.Job) (string, string, error) {
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Speech to text"))
 }
 
-// listener returns the model listing and the client for OpenAI transcription.
+// listener returns the model catalog and transcription client for OpenAI.
 func listener(job *speech.Job) (Catalog, speech.OpenAI, error) {
 	key, base, err := listenRoute(job)
 	if err != nil {
@@ -299,9 +295,7 @@ func listener(job *speech.Job) (Catalog, speech.OpenAI, error) {
 	return Catalog{Service: config.Name, Base: base, Key: key, Headers: client.Headers}, client, nil
 }
 
-// Client returns a transcription client for an OpenAI compatible service, such as OpenAI, Groq or DeepInfra. Its retries and time limit
-// come from the OpenAI transcription settings, and it uses the profile's proxy and certificate authorities. It fails when a header for
-// OpenAI's own host can't be sent, because every request to that host needs it.
+// Client builds an OpenAI-compatible transcription client using the configured retry, timeout, and OpenAI attribution headers.
 func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
 	headers, err := attributed(job, base)
 	if err != nil {
@@ -312,9 +306,7 @@ func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
 		Headers: headers}, nil
 }
 
-// attributed returns the headers for speech requests to OpenAI's own host: the organization and project from the OpenAI provider's
-// settings, otherwise from OPENAI_ORG_ID and OPENAI_PROJECT_ID, plus the provider's own Headers. Other services do not get any headers. It fails
-// for a value that can't be sent, because the provider's own routes are refused with the same value.
+// attributed returns OpenAI organization, project, and custom headers when targeting the OpenAI host.
 func attributed(job *speech.Job, base string) (map[string]string, error) {
 	if !httpx.BaseHostMatches(strs.Filled(base, speech.OpenAIBase), openaiprovider.Host) {
 		return nil, nil
@@ -346,7 +338,7 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 	return t
 }
 
-// Speaking returns a test that a row hears the language. It is nil when the language is empty.
+// Speaking returns a row filter for language, or nil when language is empty.
 func Speaking(language string) func(speech.Row) bool {
 	if language == "" {
 		return nil

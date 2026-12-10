@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	// Longest side a picture keeps by default when a provider refused one as too large
+	// shrinkDimension is the default maximum image dimension when a provider rejects an oversized image.
 	shrinkDimension = 8000
-	// Shortest side a shrink goes down to
+	// shrinkFloor is the minimum target dimension when downscaling oversized images.
 	shrinkFloor = 64
 )
 
@@ -33,22 +33,21 @@ var (
 	sideLimit  = regexp.MustCompile(`max allowed size(?:\s+for [^:]+)?:\s*([0-9]{3,5})\s*pixels?`)
 )
 
-// Text a tool result or a reply that calls tools is left with once its pictures are taken out and nothing else is left of it
+// imagesRemoved replaces stripped image content in tool results or tool-calling messages that would otherwise become empty.
 const imagesRemoved = "[image content removed: the server does not support images]"
 
-// Copies of the messages without their pictures, for a picture the server could not decode: the videos stay, which the model reads. A tool
-// result or a reply that calls tools left with nothing reads imagesRemoved, which keeps its call paired, and any other message left with
-// nothing is dropped. The input itself when none carries a picture
+// WithoutImages returns a copy of messages with image attachments stripped (preserving video), returning the input slice if unchanged.
+// Empty tool results and tool-calling messages receive imagesRemoved to keep tool pairs valid; other emptied messages are dropped.
 func WithoutImages(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return without(messages, func(media *sessionsv1.Media) bool { return strings.HasPrefix(media.GetMimeType(), "image/") })
 }
 
-// Copies of the messages as WithoutImages makes them, the videos taken out as well, for a model that takes text only
+// WithoutMedia strips all media attachments (including video) for text-only models.
 func WithoutMedia(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return without(messages, func(*sessionsv1.Media) bool { return true })
 }
 
-// without takes the media out that gone says, as WithoutImages does
+// without removes media matching gone using the same pairing-preservation rules as WithoutImages.
 func without(messages []*sessionsv1.Message, gone func(*sessionsv1.Media) bool) []*sessionsv1.Message {
 	held := func(m *sessionsv1.Message) bool { return slices.ContainsFunc(m.GetMedia(), gone) }
 	if !slices.ContainsFunc(messages, held) {
@@ -73,7 +72,7 @@ func without(messages []*sessionsv1.Message, gone func(*sessionsv1.Media) bool) 
 	return out
 }
 
-// Longest side in pixels a provider's refusal of a picture allows, the default when it says none
+// ImageLimit extracts the maximum allowed image dimension in pixels from a provider error message, or returns shrinkDimension.
 func ImageLimit(message string) int {
 	text := strings.ToLower(message)
 	within := func(n int) int {
@@ -100,8 +99,8 @@ func ImageLimit(message string) int {
 	return shrinkDimension
 }
 
-// Messages with their pictures shrunk under the size and longest side a provider takes, and whether any changed. false as well when a
-// picture over the limits could not be shrunk, so sending them again would be refused again
+// ShrinkImages downscales or re-encodes oversized images to fit within longest pixels and provider.MaxImageBytes.
+// Returns false if no images changed or if any oversized image could not be shrunk under the limits.
 func ShrinkImages(messages []*sessionsv1.Message, longest int) ([]*sessionsv1.Message, bool) {
 	out := make([]*sessionsv1.Message, len(messages))
 	changed, stuck := 0, 0
@@ -142,7 +141,7 @@ func ShrinkImages(messages []*sessionsv1.Message, longest int) ([]*sessionsv1.Me
 	return out, changed > 0
 }
 
-// Picture shrunk under the limits, whether it was, and whether it is over them and could not be
+// shrink downscales or re-encodes media if oversized, returning (result, changed, failed).
 func shrink(media *sessionsv1.Media, longest int) (*sessionsv1.Media, bool, bool) {
 	if !strings.HasPrefix(media.GetMimeType(), "image/") {
 		return media, false, false
@@ -154,7 +153,7 @@ func shrink(media *sessionsv1.Media, longest int) (*sessionsv1.Media, bool, bool
 	if !over {
 		return media, false, false
 	}
-	// Decoded under the bound on pixels, so an image that would decode to more than memory holds is refused, not decoded
+	// Decode with pixel-count bounds so decompression bombs are rejected without exhausting memory.
 	img, err := images.Decode(data, media.GetMimeType())
 	if err != nil {
 		log.Warn().Err(err).Msg("image-shrink recovery: re-encode failed")
@@ -199,7 +198,7 @@ func shrink(media *sessionsv1.Media, longest int) (*sessionsv1.Media, bool, bool
 	return media, false, true
 }
 
-// Picture on white, as JPEG keeps no transparency
+// opaque composites img onto a white background before JPEG encoding.
 func opaque(img image.Image) image.Image {
 	bounds := img.Bounds()
 	out := image.NewRGBA(bounds)

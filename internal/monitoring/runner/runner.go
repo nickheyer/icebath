@@ -12,18 +12,17 @@ type exporting struct {
 	monitoring *monitoring.Monitoring
 }
 
-// Registers the work of monitoring while icebath runs, the measures and events sent to the collector and every feature that looks at how it
-// stands looking, as a service of the runner host
+// Register adds the monitoring service to the runner.
 func Register(host *runner.Runner, mo *monitoring.Monitoring) {
 	host.Register(exporting{monitoring: mo})
 }
 
-// Runs started: none, sending what icebath measures is no run
+// Sources returns nil because monitoring does not dispatch agent runs.
 func (exporting) Sources() []runner.Source {
 	return nil
 }
 
-// Stops within the time the last send of what is left takes, and a little more
+// Service defines the monitoring runner service and its shutdown flush timeout.
 func (exporting) Service() runner.Service {
 	return runner.Service{Name: "monitoring", Title: "Monitoring", About: "Sends metrics and events to the collector set up in /monitoring",
 		Limit: 10 * time.Second}

@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/weixin/gateway"
 )
 
-// Weixin: a user's own WeChat account, linked through Tencent's iLink service by a code scanned with the phone
+// Register registers the Weixin config and iLink gateway platform for personal WeChat accounts.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

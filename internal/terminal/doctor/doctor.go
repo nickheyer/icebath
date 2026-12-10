@@ -16,7 +16,7 @@ type checks struct {
 	terminal *terminal.Terminal
 }
 
-// Registers the checks of the place the agent's commands run: what it needs, and the machine of a place off this computer
+// Register adds health checks for the configured command execution backend.
 func Register(host *doctor.Doctor, tm *terminal.Terminal) {
 	host.Register(checks{terminal: tm})
 }
@@ -31,18 +31,17 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	return out
 }
 
-// Whether the place the profile's commands run is known and ready, each of its own checks that failed with what to do: a place the
-// settings name that is none is set back to this computer on repair
+// place checks whether the configured command backend is valid and ready, offering a reset to local if unknown.
 func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	backend, err := c.terminal.Configured(cfg)
 	if err != nil {
-		finding := doctor.Finding{Status: doctor.Fail, Text: "The agent's commands run nowhere", Detail: doctor.Said(err),
-			Fix: "Choose where commands run in /sandbox.", Key: "unknown"}
+		finding := doctor.Finding{Status: doctor.Fail, Text: "No valid command environment configured", Detail: doctor.Said(err),
+			Fix: "Choose a command environment in /sandbox.", Key: "unknown"}
 		if variable := c.terminal.Holder(cfg); variable != "" {
-			finding.Fix = "Set " + variable + " to a place icebath has, or take it out of the environment."
+			finding.Fix = "Set " + variable + " to a valid command environment, or unset it."
 		} else {
 			finding.Repair = func(context.Context) (string, error) {
-				return "Commands run on this computer again.", cfg.Set(terminalconfig.Backend, "local")
+				return "Commands now run locally.", cfg.Set(terminalconfig.Backend, "local")
 			}
 		}
 		return []doctor.Finding{finding}, nil
@@ -61,8 +60,8 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			Detail: check.Detail, Fix: strs.Full(fix), Key: "check:" + check.Label})
 	}
 	if place.State != terminal.Ready && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: backend.Title + " can't run the agent's commands", Detail: place.Why,
-			Fix: "Set it up in /sandbox, or choose another place there.", Key: "unready"})
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: backend.Title + " cannot run agent commands", Detail: place.Why,
+			Fix: "Set it up in /sandbox, or choose another environment there.", Key: "unready"})
 	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Commands run in " + strs.Filled(backend.Where, backend.Title)})
@@ -70,15 +69,15 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	return out, nil
 }
 
-// Whether the machine of a place off this computer answers a command
+// machine checks whether a remote backend responds to a probe command.
 func (c checks) machine(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	backend, err := c.terminal.Configured(cfg)
 	if err != nil || c.terminal.Check(cfg) != nil {
 		return nil, nil
 	}
 	if machine := strings.TrimSpace(c.terminal.Probe(ctx, cfg, backend)); machine != "" {
-		return []doctor.Finding{{Status: doctor.Good, Text: backend.Title + " answers", Detail: machine}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: backend.Title + " is reachable", Detail: machine}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Fail, Text: "The " + backend.Title + " machine does not answer commands", Key: "silent",
-		Fix: "Check " + backend.Title + "'s address and credentials in /sandbox, and check that the machine is running."}}, nil
+	return []doctor.Finding{{Status: doctor.Fail, Text: backend.Title + " is not responding to commands", Key: "silent",
+		Fix: "Check " + backend.Title + " address and credentials in /sandbox, and verify the machine is running."}}, nil
 }

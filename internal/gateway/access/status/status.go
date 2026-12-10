@@ -16,8 +16,7 @@ func Register(host *status.Status, ga *access.Access) {
 	host.Register(report{access: ga})
 }
 
-// Who may write to the chat apps of the profile: the strangers waiting on a pairing code in the brief report. For each app that is on, who
-// may write directly, the people let in and blocked, and every place that lets in whoever writes in the full one
+// Sections reports pending access requests in brief mode and full per-app access summaries otherwise.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	waiting, err := r.access.Pending(cfg)
@@ -42,7 +41,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	if approved, blocked, failed := r.access.People(cfg); failed == nil {
-		row.Value = people(len(approved)) + " let in, " + strs.Number(float64(len(blocked))) + " blocked"
+		row.Value = people(len(approved)) + " allowed, " + strs.Number(float64(len(blocked))) + " blocked"
 	}
 	for _, opening := range r.access.Open(cfg) {
 		where := opening.Where
@@ -58,7 +57,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Chats, Rows: rows}}
 }
 
-// Count of people in words: 1 person, 3 people
+// people formats a user count with singular or plural agreement.
 func people(n int) string {
 	if n == 1 {
 		return "1 person"

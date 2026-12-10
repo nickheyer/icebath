@@ -23,10 +23,8 @@ func Register(host *uninstall.Uninstall, tm *terminal.Terminal) {
 	host.Register(left{terminal: tm})
 }
 
-// Leftovers returns the long-running programs icebath started that still run, such as a background process kept after its session, a
-// language server or an extension's program, from the settings folder's process records. Each is stopped with the program, and with its
-// own profile's data. It also returns the profiles' sandbox folders outside the settings folder and the temporary files that copying
-// sandbox files back left behind.
+// Leftovers returns running child processes recorded by icebath, external sandbox folders, and leftover sync temporary files.
+// Child processes are stopped during program or profile data removal, and external sandbox folders are removed with profile data.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	out := sandboxes(cfg)
 	for _, path := range terminal.SyncTemp() {
@@ -44,8 +42,7 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 	return out
 }
 
-// sandboxes returns each folder the profiles keep sandbox files in when the Sandboxes setting puts it outside the settings folder. Each is
-// removed with its profile's data, or with every profile's data when several profiles use it.
+// sandboxes returns external sandbox folders configured by the Sandboxes setting, scoped to one profile or all profiles if shared.
 func sandboxes(cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -78,14 +75,14 @@ func sandboxes(cfg *config.Config) []uninstall.Leftover {
 	return out
 }
 
-// end ends the program and its child processes, when its start time proves it is still the recorded program.
+// end terminates the process and its children after verifying its start time matches the recorded process.
 func (l left) end(cfg *config.Config, child running.Child) error {
 	if !terminal.ChildRunning(child) {
 		return nil
 	}
 	l.terminal.Terminate(cfg, child.PID, child.Start, true)
 	if terminal.ChildRunning(child) {
-		return errors.New("It was still running after it was asked to stop.")
+		return errors.New("Process is still running after stop signal.")
 	}
 	return nil
 }

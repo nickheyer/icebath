@@ -8,66 +8,63 @@ service SessionService {
   rpc Create(CreateRequest) returns (CreateResponse);
   rpc List(ListRequest) returns (ListResponse);
   rpc Get(GetRequest) returns (GetResponse);
-  // Finds the session in a profile that an id, the start of an id or a title identifies
+  // Resolves a session in a profile by exact ID, unique ID prefix, or title.
   rpc Resolve(ResolveRequest) returns (ResolveResponse);
   rpc Rename(RenameRequest) returns (RenameResponse);
   rpc Delete(DeleteRequest) returns (DeleteResponse);
-  // Pins, archives or hides a session, or takes that back
+  // Updates pinned, archived, hidden, or read state on a session.
   rpc Mark(MarkRequest) returns (MarkResponse);
-  // Copies a session into a new one that goes its own way from there
+  // Creates a new independent session branched from an existing session.
   rpc Branch(BranchRequest) returns (BranchResponse);
-  // Finds messages in past sessions that match words
+  // Full-text searches messages across past sessions.
   rpc Search(SearchRequest) returns (SearchResponse);
-  // Messages the user sent in a session, newest first, for picking one to rewind to
+  // Lists user prompts sent in a session in reverse chronological order for rewinding.
   rpc Prompts(PromptsRequest) returns (PromptsResponse);
-  // One page of a session's messages in the order a person reads them: the messages sent to the model, the messages shown to a person or
-  // every stored message, of the session alone or of its whole compression lineage
+  // Returns a paginated slice of session messages ("active", "display", or "all"), optionally across the full compression lineage.
   rpc Page(PageRequest) returns (PageResponse);
-  // One shown message of a session with its whole content, such as a tool result that a page cut to its preview
+  // Returns the complete content of a single display message (e.g., an untruncated tool result).
   rpc Expand(ExpandRequest) returns (ExpandResponse);
-  // The prompts a person sent in a session and the sessions it continues, oldest first, a page at a time
+  // Lists user prompts across a session and its continuations in chronological order.
   rpc Timeline(TimelineRequest) returns (TimelineResponse);
-  // The page of shown messages that starts at one prompt of the timeline
+  // Returns a display message page anchored at a specific timeline prompt.
   rpc Jump(JumpRequest) returns (JumpResponse);
-  // A stored session's shown messages with the compaction handoffs among them, read without running the session: polled forward from a
-  // cursor, or paged back from the newest message
+  // Reads stored display messages and compaction handoffs directly from disk via cursor polling or reverse pagination.
   rpc Stored(StoredRequest) returns (StoredResponse);
-  // Sessions with their messages, for writing them out
+  // Exports matching sessions and their messages.
   rpc Export(ExportRequest) returns (ExportResponse);
   rpc Import(ImportRequest) returns (ImportResponse);
-  // Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
+  // Exports sessions to files or uploads a trace to Hugging Face, streaming step-by-step progress.
   rpc Save(SaveRequest) returns (stream SaveResponse);
-  // Brings back into a profile the sessions from a JSONL export that the store does not have yet, and reports how far it got
+  // Imports missing sessions from a JSONL export into a profile, streaming progress.
   rpc Restore(RestoreRequest) returns (stream RestoreResponse);
-  // Lists the other coding agents on the server's computer with conversations that icebath imports
+  // Lists external coding agents on the server host with importable conversations.
   rpc Importers(ImportersRequest) returns (ImportersResponse);
-  // Lists the conversations from one of those agents on the server's computer, newest first
+  // Lists importable conversations from an external coding agent, newest first.
   rpc Importable(ImportableRequest) returns (ImportableResponse);
-  // Imports the conversation in another agent's session file on the server's computer, unless the profile imported it before
+  // Imports an external agent session file into a profile if not already imported.
   rpc Adopt(AdoptRequest) returns (AdoptResponse);
-  // Deletes the sessions a filter matches, or lists them on a dry run
+  // Deletes sessions matching a filter, or lists candidates on a dry run.
   rpc Prune(PruneRequest) returns (PruneResponse);
-  // Archives the sessions a filter matches, or lists them on a dry run
+  // Archives sessions matching a filter, or lists candidates on a dry run.
   rpc Archive(ArchiveRequest) returns (ArchiveResponse);
   rpc Stats(StatsRequest) returns (StatsResponse);
-  // Work on the store itself: tidying, rebuilding the search index, repairs, recovery, its journal mode
+  // Performs store maintenance tasks (optimization, index rebuild, repair, recovery, or journal mode switch).
   rpc Maintain(MaintainRequest) returns (stream MaintainResponse);
-  // Makes sessions build their system prompt again on their next turn
+  // Marks sessions to rebuild their system prompt on the next turn.
   rpc RefreshPrompts(RefreshPromptsRequest) returns (RefreshPromptsResponse);
-  // Finds, and clears with apply, stored system prompts built with fewer tools than the session has
+  // Detects and optionally clears stored system prompts built with an incomplete tool set.
   rpc RepairPrompts(RepairPromptsRequest) returns (RepairPromptsResponse);
-  // Lists the turns a session lost when the server stopped mid-turn
+  // Lists incomplete turns interrupted by a server crash or stop.
   rpc Lost(LostRequest) returns (LostResponse);
-  // Acknowledges lost turns so the session runs again
+  // Discards lost turns so the session can accept new inputs.
   rpc Discard(DiscardRequest) returns (DiscardResponse);
-  // Tells the watcher whenever sessions are made, changed or deleted
+  // Streams notifications when sessions are created, updated, or deleted.
   rpc Watch(WatchRequest) returns (stream WatchResponse);
-  // What icebath has to tell you once, such as a session database it set aside
+  // Returns one-time pending store notices (e.g., quarantined database files).
   rpc Notices(NoticesRequest) returns (NoticesResponse);
-  // Sums up the sessions a profile started over the last days: their use, their models, tools and folders, and when they ran
+  // Aggregates session usage, models, tools, directories, and activity trends over recent days.
   rpc Insights(InsightsRequest) returns (InsightsResponse);
-  // What the sessions of a profile used since a moment, as the rows the usage dashboard reads: by day, by model, in total, by model and
-  // provider from the sessions and from their model calls, and by helper task
+  // Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
   rpc Analytics(AnalyticsRequest) returns (AnalyticsResponse);
 }
 
@@ -79,7 +76,7 @@ enum Role {
   ROLE_SYSTEM = 4;
 }
 
-// Tokens and money a session spent
+// Token and cost metrics for a session.
 message Usage {
   int64 input = 1;
   int64 output = 2;
@@ -92,46 +89,45 @@ message Usage {
   string cost_status = 9;
   string cost_source = 10;
   string pricing_version = 11;
-  // Faster tier the calls ran at, which bills at its own prices: fast (OpenAI's Priority Processing, Anthropic's fast mode) or ultrafast,
-  // the fastest named for calls counted together. Empty where they ran at the usual one
+  // Speed tier used for calls ("fast", "ultrafast", or empty for standard); fastest tier wins when aggregating mixed calls.
   string tier = 12;
-  // How the route billed the calls, such as subscription_included when a subscription covers them. Empty when it is unknown
+  // Provider billing mode (e.g., "subscription_included"), or empty if unknown.
   string mode = 13;
-  // The calls carried a billed cost, so actual_cost is the provider's figure, also when it is 0. False while no call carried one
+  // True if actual_cost reflects provider-reported billing (including 0).
   bool billed = 14;
 }
 
-// Where a messaging gateway session talks: the chat and the user
+// Chat and user metadata for a messaging gateway session.
 message Peer {
   string user_id = 1;
-  // The key that the gateway uses to route the chat's messages
+  // Gateway routing key for the chat.
   string session_key = 2;
   string chat_id = 3;
   string chat_type = 4;
   string thread_id = 5;
   string display_name = 6;
-  // JSON of where the session came from
+  // Origin metadata serialized as JSON.
   string origin = 7;
 }
 
 message Session {
   string id = 1;
   string title = 2;
-  // Working directory
+  // Working directory.
   string directory = 3;
   google.protobuf.Timestamp created = 4;
-  // Last activity
+  // Last activity timestamp.
   google.protobuf.Timestamp updated = 5;
-  // The session's profile, which sets its providers, accounts and settings
+  // Owning profile configuring providers, accounts, and settings.
   string profile = 6;
-  // Surface that made it, such as "tui", "cli", "cron", "subagent" or a chat app. It never changes
+  // Immutable originating surface (e.g., "tui", "cli", "cron", "subagent", or chat platform).
   string source = 7;
-  // Session this one came from, as relation says
+  // Parent session ID, interpreted according to relation.
   string parent_id = 8;
-  // Who set the title: "derived", "llm" or "user"
+  // Title origin: "derived", "llm", or "user".
   string title_source = 9;
   google.protobuf.Timestamp ended = 10;
-  // Why the conversation ended there, such as "new_session", "compression" or "session_reset"
+  // Reason the session ended (e.g., "new_session", "compression", "session_reset").
   string end_reason = 11;
   int64 messages = 12;
   int64 tool_calls = 13;
@@ -144,71 +140,63 @@ message Session {
   bool pinned = 20;
   bool archived = 21;
   bool hidden = 22;
-  // Archived by the idle sweep rather than by hand
+  // True if archived automatically by idle cleanup rather than manually.
   bool auto_archived = 23;
-  // Start of the first message the user sent, filled by listings
+  // Snippet of the first user message (populated by List).
   string preview = 24;
   google.protobuf.Timestamp read = 25;
   int64 rewinds = 26;
   Peer peer = 27;
-  // The session's current activity, such as a tool running
+  // Current live activity status (e.g., executing tool name).
   string activity = 28;
-  // How its last turn went: "complete", "interrupted", "error" or "empty", filled by listings that ask
+  // Outcome of the last turn: "complete", "interrupted", "error", or "empty" (populated on request in List).
   string status = 29;
-  // Approvals are off for the session
+  // True if approval prompts are disabled for this session.
   bool yolo = 32;
-  // The session's own settings, as JSON
+  // Session-specific configuration overrides as JSON.
   string model_config = 33;
-  // Spending by each task with usage rows of its own, keyed by task. Usage leaves out the calls of the helper models and counts those of a
-  // route of the turn, such as the voice mode model, and what other sessions cost the session, such as its subagents. Get fills it in
+  // Usage breakdown for helper tasks, voice routing, and subagent costs not included in top-level usage (populated by Get).
   map<string, Usage> helpers = 35;
-  // Process that runs it now
+  // Live process currently owning the session.
   Owner owner = 36;
-  // How it came from its parent: continuation, branch, subagent, fork or spawned. Empty when it has no parent
+  // Relationship to parent_id: "continuation", "branch", "subagent", "fork", "spawned", or empty.
   string relation = 37;
-  // The id for the first session in its compression chain. It is the session's own id when the session starts the chain
+  // Root session ID for the compression chain (equals id for the initial session).
   string conversation_id = 38;
-  // Surface that has it now, such as "tui" or a chat app
+  // Current active surface (e.g., "tui" or chat platform).
   string surface = 39;
-  // The provider account the session uses, empty before its first request
+  // Provider account name used by the session, or empty before the first request.
   string account = 40;
-  // The subagent id among its parent's subagents. It is empty when the session is not a subagent
+  // Subagent identifier within the parent session, or empty if not a subagent.
   string subagent_id = 41;
-  // The file that receives a subagent's live transcript
+  // File path for a subagent's live transcript.
   string transcript_path = 42;
-  // Reasoning effort and speed requested by its last model call. Both are empty when the call used the model defaults
+  // Reasoning effort and speed from the last model call; empty if defaults were used.
   string effort = 43;
   string speed = 44;
-  // Why its calls run where model and provider say: fallback, mixture or voice. Empty for its own model
+  // Reason for active model/provider routing: "fallback", "mixture", "voice", or empty for primary model.
   string route_from = 45;
-  // Count of committed changes to the session's runtime record. A change sent with an older count is refused
+  // Optimistic concurrency revision counter for runtime metadata updates.
   int64 runtime_revision = 46;
-  // Turn counter, which moves each time a turn starts. A write from an earlier turn carries an older count and is refused
+  // Turn counter incremented on each turn start to fence stale turn writes.
   int64 runtime_generation = 47;
-  // Highest id among the messages a branch copied from its source, 0 when it copied nothing. Messages above that id are new in the branch
+  // Highest message ID copied from the parent during branching (0 if none); higher IDs are branch-local.
   int64 fork_after_row_id = 48;
-  // Source that stamped activity: agent.compression while compression runs, agent.compression_timeout when compression gave up,
-  // agent.compression_cooldown when compression was blocked, agent.compression_turnhold when a chat app turn waited on compression,
-  // otherwise unknown
+  // Provenance of the last activity status (e.g., "agent.compression", "agent.compression_timeout", "agent.compression_cooldown", "agent.compression_turnhold").
   string last_activity_provenance = 49;
-  // How the session's current provider route bills its calls, such as subscription_included when a subscription covers them. Empty when it
-  // is unknown
+  // Current provider billing mode (e.g., "subscription_included"), or empty if unknown.
   string billing_mode = 50;
-  // The project the session belongs to, by its id. It is empty when the session is in no project
+  // Associated project ID, or empty if unlinked.
   string project_id = 51;
-  // The profile with the chat app bot that received the session's messages and sends its replies. It differs from profile when a route runs
-  // the chat on another profile. It is empty outside chat apps
+  // Profile owning the chat bot transport when routed to a different execution profile; empty outside chat apps.
   string transport_profile = 52;
-  // Start of the first message the user sent in a branch after the messages it copied, filled by listings. Empty for other sessions
+  // Snippet of the first user message after branched history (populated by List for branches).
   string first_branch_message = 53;
-  // Activity the user has not seen: the session's newest activity or stored message, or its start when neither time is trusted, came after
-  // the time it was last marked read, so a session marked unread reads so until it is marked read again. A session never marked read or
-  // unread is read
+  // True if new activity occurred after the last read timestamp or if explicitly marked unread.
   bool unread = 54;
-  // The user took the session out of every project, so it is never filed under the project of its folder. False for a session in a
-  // project and for one filed by its folder
+  // True if the user explicitly detached the session from automatic directory-based project grouping.
   bool project_detached = 55;
-  // A turn of a live process, this one or another, runs in the session's conversation now, filled by listings
+  // True if any process is actively running a turn in this conversation (populated by List).
   bool turn_running = 56;
 }
 
@@ -216,10 +204,9 @@ message ToolCall {
   string id = 1;
   string name = 2;
   string arguments = 3;
-  // Durable id for the call, kept across copies, branches and compaction. Calls in one reply with the same provider id share a uid, while
-  // a call in a later reply gets its own uid even when the provider repeats the id
+  // Durable call ID preserved across copies, branches, and compaction (unique per call across turns even if provider IDs repeat).
   string uid = 4;
-  // The arguments as a person sees them, set only for a tool whose arguments carry what no one may see. Never stored, never sent to a model
+  // Redacted or formatted arguments for UI display; never persisted or sent to the model.
   string shown = 5;
 }
 
@@ -231,214 +218,192 @@ message Message {
   string tool_call_id = 5;
   bool failed = 6;
   map<string, bytes> carriers = 7;
-  // Images or videos the message carries, such as a picture a tool loaded for the model to see
+  // Attached images or videos sent to or loaded for the model.
   repeated Media media = 8;
-  // The message row id in the store, 0 before the message is stored
+  // Database row ID (0 before persistence).
   int64 id = 9;
   google.protobuf.Timestamp time = 10;
-  // The tool that produced a result
+  // Tool name for tool result messages.
   string tool_name = 11;
   string finish_reason = 12;
   int64 tokens = 13;
-  // Durable id kept across copies, branches and compaction
+  // Durable message ID preserved across copies, branches, and compaction.
   string uid = 14;
-  // Summarized away: still shown, no longer sent to the model
+  // True if summarized by compaction (still displayed, omitted from model context).
   bool compacted = 15;
-  // Summary of the messages compaction folded away
+  // True if this message is a compaction summary.
   bool summary = 16;
-  // How the transcript shows it, such as "hidden" or "steer". Empty for the usual way
+  // Display mode override (e.g., "hidden", "steer"), or empty for normal rendering.
   string display = 17;
-  // Exact text sent to the model when it differed from text
+  // Exact text sent to the model when different from text.
   string sent = 18;
-  // The uids for the messages a summary replaced
+  // Message UIDs replaced by this compaction summary.
   repeated string absorbed = 19;
-  // The message id on the messaging platform where it came from or went
+  // External messaging platform message ID.
   string platform_id = 20;
-  // The message belongs to a tool call that only the model sees. The user never sees it
+  // True if belonging to a model-only tool call hidden from the user.
   bool model_only = 21;
-  // Taken back by an undo or a rewind: kept in the store, sent to no model and shown to no one
+  // True if reverted by undo/rewind (retained in storage, hidden from model and UI).
   bool removed = 22;
-  // The text the user sees in place of a tool result's own text, such as the change a write made. For a message the user wrote with long
-  // pastes folded into chips, it is the message as typed. It is never sent to a model
+  // UI display override text (e.g., diff view for edits or original input with collapsed paste chips); never sent to the model.
   string shown = 23;
-  // For each @ reference in a message the user wrote, what it attached for the model or why it attached nothing, in the order written
+  // Resolved @-reference attachments in order of appearance.
   repeated Attachment attachments = 24;
-  // Tokens and cost spent by the session's own model calls that led to an agent reply, since the reply before it. It is unset on every
-  // other message. The line that closes a reply sums the spending for its whole turn
+  // Aggregated token and cost usage for the turn ending at this reply; unset on other messages.
   Usage spent = 25;
-  // Findings from the attack scanner in a tool result, which icebath shows the user beside the result. They are never sent to a model
+  // Prompt injection scanner findings for tool results; displayed to the user and never sent to the model.
   repeated Injection injections = 26;
-  // The uid for the call that a tool result answers. It is empty on other messages
+  // UID of the tool call answered by this tool result, or empty on other messages.
   string tool_call_uid = 27;
-  // A user message from a group chat that did not mention the agent. The agent reads it as context for later turns and never starts a
-  // turn for it
+  // True for ambient group chat messages stored as context without triggering a turn.
   bool observed = 28;
-  // Reactions to the message, one for each author, in the order the authors last reacted
+  // Emoji reactions on this message, one per author in reaction order.
   repeated Reaction reactions = 29;
-  // Key that stores a result from outside a turn once per conversation: delegation:<id>:<notice> for a background task delivery, or
-  // completion:<admission id> for the note about a finished job. It is empty on other messages
+  // Idempotency key for out-of-band injections ("delegation:<id>:<notice>" or "completion:<admission id>").
   string once = 30;
-  // Hash over the fields the message owns, such as its text, tool calls and reasoning, computed from the stored row on each read and
-  // never stored. A prune that rewrites the message in place refuses when the hash no longer matches the stored row
+  // Ephemeral content hash computed on read for optimistic concurrency during in-place pruning; never persisted.
   string version = 31;
-  // The notice shown with a user message after the model refused its turn for safety. The refused turn leaves the model context and the
-  // message stays on screen. It is empty on other messages
+  // Safety refusal notice attached to a user message after its turn was removed from model context.
   string refused = 32;
-  // The admission id for the input that this user message records. The chat gateway checks it to learn whether the store accepted an
-  // input. It is empty on other messages
+  // Input admission ID for gateway deduplication and status checks; empty on non-user messages.
   string admission = 33;
-  // A tool result whose text a read cut to its preview length. Reading the message on its own returns the whole text
+  // True if a tool result's text was truncated to preview length during read.
   bool truncated = 34;
-  // Size of the whole text in bytes, set when truncated is
+  // Full byte length when truncated is true.
   int64 content_bytes = 35;
-  // Length of the whole text in characters, set when truncated is
+  // Full character length when truncated is true.
   int64 content_chars = 36;
-  // The writer saw this message stored in the session before, so its uid came from a stored message. An append of it with no id and no
-  // version stores nothing when the session's active message with that uid replays the same way. It is never stored
+  // Ephemeral flag indicating the message originated from storage so idempotent appends can skip duplicate writes; never persisted.
   bool restored = 37;
-  // Stored user messages that the repair which makes user and agent messages alternate merged into this one: two or more, 0 for none.
-  // It is never stored
+  // Ephemeral count of consecutive stored user messages merged into this message during history normalization (0 if none).
   int32 merged = 38;
-  // Further stored messages this one stands for when the history was read without message ids: messages the repair dropped behind it,
-  // such as a tool call with no result, or folded into it. It is never stored
+  // Ephemeral count of additional dropped or folded stored messages represented by this message when IDs are absent.
   int32 unnamed = 39;
-  // The stored messages behind this one, each by role, text and tool call ids, so a compaction matches each to its stored message when the
-  // history has no message ids. It is never stored
+  // Ephemeral list of original stored messages merged or dropped behind this message for compaction matching.
   repeated Retired retired = 40;
-  // The ids for the stored messages that the repair merged into this one or dropped behind it. It is never stored
+  // Ephemeral list of stored row IDs merged or dropped behind this message.
   repeated int64 absorbed_ids = 41;
-  // What a tool result says of the side effect of its call: unknown when the call was given up after it started, so its effect may have
-  // happened, and none when a guard blocked the call before it ran. It is empty on other messages
+  // Tool call side-effect status ("unknown" if aborted mid-call, "none" if blocked before execution, or empty).
   string effect_disposition = 42;
-  // On a compaction handoff row of a stored read: how many messages the handoff summarized, as its recovery footer names them, 0 when it
-  // names none. It is never stored
+  // Ephemeral count of messages summarized in a compaction handoff row (0 if unspecified).
   int32 compacted_messages = 43;
-  // What a model that receives the message must guarantee for the data it holds, such as the requirements of a connector's tool result. It
-  // is never sent to a model. A write keeps it in the display metadata of the stored message, and a read gives it back
+  // Data-use restrictions required for models receiving this message (e.g., connector constraints); persisted in display metadata, never sent to models.
   repeated string data_use = 44;
-  // What the user typed of a message a pre_llm_call hook withheld. It is never sent to a model. A write keeps it in the display
-  // metadata of the stored message, and a read gives it back
+  // User input withheld by a pre_llm_call hook; persisted in display metadata, never sent to models.
   string withheld = 45;
-  // Reasoning tokens the provider reported for an agent reply, 0 when not known. A write keeps it in the display metadata of the stored
-  // message, and a read gives it back
+  // Provider-reported reasoning tokens for an assistant reply (0 if unknown); persisted in display metadata.
   int64 reasoning_tokens = 46;
-  // A tool result the compressor cut to an excerpt before the model read it. A write keeps it in the display metadata of the stored
-  // message, and a read gives it back
+  // True if a tool result was trimmed to an excerpt by context compression; persisted in display metadata.
   bool unread_excerpt = 47;
-  // Messages the model wrote while it worked, as the transport read them. They are never sent to a model. A write keeps them in the
-  // display metadata of the stored message, and a read gives them back
+  // Intermediate commentary strings emitted by the model during tool work; persisted in display metadata, never sent to models.
   repeated string commentary = 48;
-  // The reasoning without the commentary lines, made when the message is read and never stored
+  // Ephemeral reasoning text stripped of commentary lines on read; never persisted.
   string shown_reasoning = 49;
-  // What kind of row it is where the display alone does not say: diagnostic for a hidden early warning about background work, scaffold
-  // for a nudge that lives within its turn, promoted for an answer taken from the model's reasoning. Empty for any other message
+  // Sub-classification when display alone is insufficient ("diagnostic", "scaffold", "promoted", or empty).
   string category = 50;
 }
 
-// Text that looks like instructions slipped in by someone else, found by the scanner in what the agent read
+// Prompt injection finding detected in external content.
 message Injection {
-  // Where the text came from, in words a user reads, such as the Web search result
+  // Human-readable content source (e.g., "Web search result").
   string from = 1;
-  // The pattern ids it matched, such as prompt_injection
+  // Matched pattern IDs (e.g., "prompt_injection").
   repeated string threats = 2;
-  // What icebath did with it: fenced, removed, refused or kept
+  // Action taken: "fenced", "removed", "refused", or "kept".
   string did = 3;
 }
 
-// Image or video sent to a model with a message
+// Image or video payload sent to a model.
 message Media {
   string mime_type = 1;
   bytes data = 2;
 }
 
-// The attachment from one @ reference in a message, such as @file:main.go
+// Resolved @-reference attachment in a user message.
 message Attachment {
-  // The reference text the user typed
+  // Raw reference text typed by the user.
   string reference = 1;
-  // Tokens in what it attached, 0 when it attached nothing
+  // Token count of the attached content (0 on failure).
   int64 tokens = 2;
-  // Why it attached nothing, a sentence. It is empty when the reference attached something
+  // Error explanation if attachment failed, or empty on success.
   string failure = 3;
 }
 
-// A reaction to a message. Each author has one reaction on a message: a different emoji replaces it, and the same emoji again removes it
+// Emoji reaction on a message (at most one per author).
 message Reaction {
-  // The emoji the author picked
+  // Selected emoji.
   string emoji = 1;
-  // Who reacted, such as user
+  // Author identifier (e.g., "user").
   string author = 2;
-  // When the author set the reaction
+  // Reaction timestamp.
   google.protobuf.Timestamp at = 3;
-  // The agent saw the reaction. Each reaction reaches the agent once, at the start of the next user turn
+  // True once delivered to the agent at the start of a subsequent turn.
   bool seen = 4;
 }
 
-// A reaction that the agent has not seen, with the message that received it. Reading the reactions marks them seen
+// Unseen reaction paired with its target message metadata; reading marks it seen.
 message Reacted {
-  // The row id for the message that received the reaction
+  // Target message row ID.
   int64 message = 1;
-  // The role for that message
+  // Target message role.
   Role role = 2;
-  // The emoji the author picked
+  // Selected emoji.
   string emoji = 3;
-  // The text for that message, empty when it has no text
+  // Target message text, or empty if none.
   string text = 4;
 }
 
-// A stored message that the repair which makes user and agent messages alternate merged or dropped behind another message, kept by the
-// fields a compaction matches it to its stored message with
+// Original stored message folded or dropped during history alternation repair, retained for compaction matching.
 message Retired {
-  // The role for the stored message
+  // Stored message role.
   Role role = 1;
-  // Its text as the store gave it
+  // Stored message text.
   string text = 2;
-  // The call id that a tool result answers. It is empty on other messages
+  // Tool call ID answered by a tool result, or empty on other messages.
   string call_id = 3;
-  // The ids for the tool calls that an agent message made
+  // Tool call IDs issued by an assistant message.
   repeated string call_ids = 4;
-  // The record of the carrying message's own stored message, taken before a fold rewrote its text. It is not one of the messages that
-  // unnamed counts
+  // True if this records the carrier message's own pre-fold text (excluded from unnamed count).
   bool own = 5;
 }
 
-// Who wrote the user side of a turn when it is not the person at the window, such as another bot whose message a relay passes on
+// External user-turn author (e.g., a relayed bot message).
 message Author {
-  // Their id and name as the sender gives them, cleaned
+  // Sanitized sender ID and display name.
   string id = 1;
   string name = 2;
-  // A bot wrote it, and its place in a chain of bots writing to each other, from 1 to 1000. 0 outside a chain
+  // Whether the author is a bot and its hop count in a bot-to-bot chain (1-1000, or 0 outside a chain).
   bool bot = 3;
   int32 hops = 4;
 }
 
-// Which sessions a listing, prune, archive or export takes. Unset fields match every session
+// Filter criteria for listing, pruning, archiving, or exporting sessions.
 message Filter {
   int32 limit = 1;
   int32 offset = 2;
   string source = 3;
-  // Sources left out
+  // Excluded session sources.
   repeated string exclude_sources = 4;
-  // Working directory at or under this one
+  // Working directory prefix filter.
   string directory = 5;
-  // Git repo root or directory that contains these words or ends with them
+  // Substring or suffix match against git repo root or working directory.
   string workspace = 6;
-  // Words in the id, title or first message
+  // Substring query matched against session ID, title, or first message.
   string search = 7;
-  // The sessions' profile. Empty means the profile in use: the profile for the terminal that sent the request, otherwise the server
-  // profile. Ids for sessions on another profile match nothing
+  // Target profile. Defaults to the terminal or server active profile when empty.
   string profile = 8;
   bool include_archived = 9;
   bool include_hidden = 10;
-  // Subagents too
+  // Includes subagent sessions.
   bool include_children = 11;
-  // Sessions with no messages
+  // Includes sessions with zero messages.
   bool include_empty = 12;
   bool only_pinned = 13;
   bool only_archived = 14;
-  // Sessions that a live process runs, for archive. Prune never deletes a running session
+  // Includes sessions owned by a live process (applies to Archive; Prune never deletes owned sessions).
   bool include_owned = 15;
   bool include_pinned = 16;
-  // Last active before or at and after these
+  // Timestamp bounds on last activity and start time.
   google.protobuf.Timestamp active_before = 17;
   google.protobuf.Timestamp active_after = 18;
   google.protobuf.Timestamp started_before = 19;
@@ -460,49 +425,42 @@ message Filter {
   optional int64 min_tool_calls = 35;
   optional int64 max_tool_calls = 36;
   repeated string ids = 37;
-  // Fills each session's status from its last message
+  // Populates each session's status field from its final message.
   bool status = 38;
-  // Newest first by start rather than by last activity
+  // Sorts newest first by creation time instead of last activity.
   bool by_start = 40;
-  // Only sessions with these relations, such as subagent. Empty takes every relation
+  // Restricts results to specific parent relations (e.g., "subagent"); empty matches all.
   repeated string relations = 41;
-  // Only sessions that a live process runs
+  // Matches only sessions currently owned by a live process.
   bool only_owned = 42;
-  // A listing also gives every pinned session that the other filters match and the page left out, archived ones too, so a pin stays in
-  // reach
+  // Appends matching pinned sessions (including archived) omitted by pagination limits.
   bool keep_pins = 43;
-  // Only sessions in this workspace: the sessions whose git repo root is this folder, and the sessions with no repo root whose working
-  // directory is at or under it
+  // Restricts results to sessions with matching git_root, or matching directory prefix when git_root is empty.
   string workspace_key = 44;
 }
 
 message CreateRequest {
   string directory = 1;
-  // The session's profile, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // Surface that starts it, "tui" when empty
+  // Originating surface. Defaults to "tui" when empty.
   string source = 3;
   string title = 4;
   string parent_id = 5;
-  // How it comes from the parent: fork or spawned. Required with parent_id
+  // Parent relationship ("fork" or "spawned"). Required when parent_id is set.
   string relation = 6;
-  // The client's id for the create, which makes the session a local conversation with a receipt whose id comes from this id. The same
-  // create sent again answers the session it made, and a create under the same id that differs in its request or its client environment
-  // is refused. A session made from a parent takes no request id
+  // Idempotency key for top-level local sessions; mismatched retries are rejected. Disallowed when parent_id is set.
   string request_id = 7;
-  // A create reads neither fence, since the session it makes has no revision or generation before it
+  // Unused on Create (no prior state exists to fence).
   optional int64 expected_revision = 8;
   optional int64 expected_generation = 9;
-  // The environment variables of the client's shell, frozen with the session as the rules of the client's machine keep them and lent to
-  // its tools. Set and empty is a client with no variables, unlike unset, which is no client. It makes the session a local conversation
-  // with a receipt, like request_id
+  // Filtered client shell environment variables bound to the session; empty map indicates a client with no variables, unset indicates no client.
   optional ClientEnv client_env = 10;
-  // The name of the computer the client runs on. A client in the server's process, or one that connects over the server's loopback and
-  // gives the server's own name, shares the server's machine and lends the session its programs
+  // Client hostname; local or matching loopback clients inherit server host tools.
   string client_host = 11;
 }
 
-// The environment variables of a client's shell, by name
+// Client shell environment variables keyed by variable name.
 message ClientEnv {
   map<string, string> values = 1;
 }
@@ -517,19 +475,19 @@ message ListRequest {
 
 message ListResponse {
   repeated Session sessions = 1;
-  // More match than the limit let through
+  // True if additional matching sessions exceed the limit.
   bool more = 2;
-  // The digest of the listed columns over every session, for a store that keeps no list revision
+  // Digest of listed columns across all sessions for stores without a list revision counter.
   bytes digest = 3;
-  // The store's list revision, which moves with every change to a listed column, 0 when the store keeps none
+  // Monotonic store revision incremented on listed column changes (0 if unsupported).
   int64 revision = 4;
-  // The schema cookie of the store's file, read with the revision. A list is current while both are unchanged
+  // Store schema cookie paired with revision to detect schema changes.
   int64 cookie = 5;
 }
 
 message GetRequest {
   string id = 1;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
 }
 
@@ -540,9 +498,9 @@ message GetResponse {
 
 message ResolveRequest {
   string ref = 1;
-  // The profile for the sessions that the ref identifies, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // Follows compression to the newest session that continues the named session, the session a resume picks up
+  // Follows compaction continuations to the latest session in the chain.
   bool tip = 3;
 }
 
@@ -553,15 +511,13 @@ message ResolveResponse {
 message RenameRequest {
   string id = 1;
   string title = 2;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 3;
-  // The client's id for the change, a new one when empty. Sent again for the same session, it answers with the stored result of the first
-  // change, and a different change under the same id is refused
+  // Idempotency key for deduplicating retries; mismatched requests under the same ID are rejected.
   string request_id = 4;
-  // The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+  // Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
   optional int64 expected_revision = 5;
-  // The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-  // change must carry one, which then carries the session's count now
+  // Expected runtime_generation to fence stale turns; defaults to current generation if required.
   optional int64 expected_generation = 6;
 }
 
@@ -571,22 +527,20 @@ message RenameResponse {
 
 message DeleteRequest {
   string id = 1;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // The client's id for the change, a new one when empty. Sent again for the same session, it answers with the stored result of the first
-  // change, and a different change under the same id is refused
+  // Idempotency key for deduplicating retries; mismatched requests under the same ID are rejected.
   string request_id = 3;
-  // The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+  // Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
   optional int64 expected_revision = 4;
-  // The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-  // change must carry one, which then carries the session's count now
+  // Expected runtime_generation to fence stale turns; defaults to current generation if required.
   optional int64 expected_generation = 5;
-  // Refuses with session_pinned, and deletes nothing, when any session the delete would remove is pinned, also one the client never listed
+  // Fails with session_pinned without deleting anything if any descendant or continuation in the deletion tree is pinned.
   bool keep_pinned = 6;
 }
 
 message DeleteResponse {
-  // Every session deleted: the requested session, the sessions it continued and its subagent sessions
+  // All deleted session IDs, including continuations and subagents.
   repeated string ids = 1;
 }
 
@@ -595,22 +549,19 @@ message MarkRequest {
   optional bool pinned = 2;
   optional bool archived = 3;
   optional bool hidden = 4;
-  // Marks it read now
+  // Marks the session as read now.
   bool read = 5;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 6;
-  // Marks it unread, so it shows activity the user has not seen until it is marked read again. A request that sets read and unread
-  // together is refused
+  // Marks the session as unread; rejected if combined with read=true.
   bool unread = 7;
-  // The client's id for the change, a new one when empty. Sent again for the same session, it answers with the stored result of the first
-  // change, and a different change under the same id is refused
+  // Idempotency key for deduplicating retries; mismatched requests under the same ID are rejected.
   string request_id = 8;
-  // The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+  // Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
   optional int64 expected_revision = 9;
-  // The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-  // change must carry one, which then carries the session's count now
+  // Expected runtime_generation to fence stale turns; defaults to current generation if required.
   optional int64 expected_generation = 10;
-  // The title the session takes in the same receipted change as the marks, written the way Rename writes it. Unset leaves the title as it is
+  // Optional title update applied atomically with the marks; unset leaves title unchanged.
   optional string title = 11;
 }
 
@@ -620,21 +571,19 @@ message MarkResponse {
 
 message BranchRequest {
   string id = 1;
-  // Title of the branch, the next numbered one of the session's when empty
+  // Branch title; auto-numbered from the source session title when empty.
   string title = 2;
-  // Copies the messages before this one, every message for 0
+  // Copies messages strictly before this message ID (0 copies all messages).
   int64 before = 3;
-  // The session's profile, also used by the branch. Empty means the profile in use. A session on another profile is not found
+  // Source and target profile. Defaults to the active profile when empty.
   string profile = 4;
-  // Surface that makes the branch, "tui" when empty: the branch's source and surface
+  // Originating surface for the branch ("tui" when empty).
   string source = 5;
-  // The client's id for the branch, which makes it a change with a receipt: sent again for the same session, it answers the branch the
-  // first one made, and a different change under the same id is refused. Empty makes a branch without a receipt
+  // Idempotency key for deduplicating branch creation; empty creates an unreceipted branch.
   string request_id = 6;
-  // The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+  // Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
   optional int64 expected_revision = 7;
-  // The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-  // change must carry one, which then carries the session's count now
+  // Expected runtime_generation to fence stale turns; defaults to current generation if required.
   optional int64 expected_generation = 8;
 }
 
@@ -649,83 +598,78 @@ message SearchRequest {
   repeated string exclude_sources = 4;
   int32 limit = 5;
   int32 offset = 6;
-  // "newest", "oldest", or empty for relevance
+  // Sort order: "newest", "oldest", or empty for relevance.
   string sort = 7;
   google.protobuf.Timestamp after = 8;
   google.protobuf.Timestamp before = 9;
-  // The profile to search, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 10;
-  // Only messages in these sessions. Unset searches every session, and a scope with no ids matches nothing
+  // Optional session ID whitelist; empty scope matches nothing, unset matches all.
   SessionScope sessions = 11;
-  // Only messages in sessions from these sources, on top of sources and exclude_sources. Unset filters nothing, and a scope with no names
-  // matches nothing
+  // Optional session source whitelist layered over sources/exclude_sources; empty scope matches nothing.
   SourceScope source_scope = 12;
-  // Messages that an undo or a rewind took back match too
+  // Includes messages reverted by undo or rewind.
   bool include_inactive = 13;
-  // Only the messages of this session that left its live transcript, in place of include_inactive: the messages compaction folded away,
-  // and originals that a copy with the same uid and different text replaced, such as a tool result cut down at compaction
+  // Restricts search to messages removed from this session's active transcript via compaction or UID replacement, overriding include_inactive.
   string compacted_in = 14;
-  // The hit fields to fill, by their names, the other fields left empty. Empty fills every field except context, which is filled when
-  // context is set or this names it. A name the search does not know is refused before the search runs
+  // Subset of hit fields to populate (always includes context if requested); unknown field names are rejected.
   repeated string fields = 15;
-  // Every hit after offset, with limit left out
+  // Returns all matches after offset, ignoring limit.
   bool unlimited = 16;
-  // Fills the context of each hit
+  // Includes surrounding messages in each hit.
   bool context = 17;
 }
 
-// Sessions a search keeps to
+// Session ID whitelist for search.
 message SessionScope {
-  // The session ids. A scope with no ids matches no session
+  // Allowed session IDs; empty matches no sessions.
   repeated string ids = 1;
 }
 
-// Session sources a search keeps to
+// Session source whitelist for search.
 message SourceScope {
-  // The source names, such as cron or telegram. A scope with no names matches no session
+  // Allowed source names (e.g., "cron", "telegram"); empty matches no sessions.
   repeated string names = 1;
 }
 
-// Message matching a search
+// Search result hit.
 message Hit {
   int64 id = 1;
   string session_id = 2;
   Role role = 3;
-  // Words around the match, the match between >>> and <<<
+  // Excerpt around the match, delimited by >>> and <<<.
   string snippet = 4;
   google.protobuf.Timestamp time = 5;
   string tool_name = 6;
   string source = 7;
   string model = 8;
   google.protobuf.Timestamp session_started = 9;
-  // The title for the session that contains the match. It is empty when the session has no title
+  // Parent session title, or empty if untitled.
   string title = 10;
-  // The context of the hit: the message shown before it in its session, the hit itself and the message shown after it. It is empty unless
-  // the search asked for context
+  // Preceding, matching, and following messages; empty unless context was requested.
   repeated Neighbour context = 11;
-  // The hit is an original that left the transcript while a copy with the same uid and different text stays, such as a tool result cut
-  // down at compaction
+  // True if the hit was replaced in the active transcript by a newer message with the same UID (e.g., pruned tool result).
   bool superseded = 12;
 }
 
-// One message in the context of a search hit
+// Surrounding message in a search hit's context.
 message Neighbour {
-  // The role for the message
+  // Message role.
   Role role = 1;
-  // Its text, cut to 200 characters
+  // Message text truncated to 200 characters.
   string text = 2;
 }
 
 message SearchResponse {
   repeated Hit hits = 1;
-  // The profile that was searched
+  // Searched profile name.
   string profile = 2;
 }
 
 message PromptsRequest {
   string id = 1;
   int32 limit = 2;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 3;
 }
 
@@ -733,12 +677,11 @@ message Prompt {
   int64 id = 1;
   google.protobuf.Timestamp time = 2;
   string preview = 3;
-  // Whole text the user sent
+  // Complete user prompt text.
   string text = 4;
-  // Carries images or other media besides its text, so it can't be sent again as text
+  // True if the prompt includes non-text media and cannot be re-sent as plain text.
   bool media = 5;
-  // The id for the last message the model saw before this prompt, which a branch from before the prompt copies through. It is 0 when the
-  // prompt comes first
+  // Last model-visible message ID prior to this prompt (used as branch cutoff), or 0 if first.
   int64 through = 6;
 }
 
@@ -748,126 +691,119 @@ message PromptsResponse {
 
 message PageRequest {
   string id = 1;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // Which messages: active for the messages sent to the model, display for one shown row of each message a person sees, all for every
-  // stored message, rewound ones included. Any other word is refused
+  // Message view: "active" (model context), "display" (UI rows), or "all" (every stored message including rewound).
   string view = 3;
-  // Most messages on the page, every message to the end when unset, and an empty page when 0
+  // Maximum messages to return; returns all remaining when unset, or empty when 0.
   optional int32 limit = 4;
-  // Messages skipped from the start, or from the newest end with latest
+  // Number of messages to skip from the start (or from the newest end when latest is true).
   int32 offset = 5;
-  // Pages back from the newest end, the page itself still oldest first
+  // Pages backward from the newest messages while returning results oldest first.
   bool latest = 6;
-  // Pages forward past this message id, 0 for none. It goes with neither latest nor offset, and with neither the display view nor
-  // include_lineage
+  // Forward cursor message ID (0 for none); incompatible with latest, offset, "display" view, and include_lineage.
   int64 after = 7;
-  // Pages back from a cursor that a page of the same view and conversation gave as next_cursor. It needs latest, and goes with neither
-  // offset nor after
+  // Backward pagination cursor from next_cursor; requires latest=true and is incompatible with offset or after.
   string before = 8;
-  // Reads the compression lineage from its root to this session, each message once across its sessions
+  // Reads across the full compression lineage from root to this session, deduplicating messages.
   bool include_lineage = 9;
-  // Cuts each long tool result to this many characters, marked truncated, where the result's tool allows it. Results stay whole when 0,
-  // and a negative length is refused
+  // Truncates eligible tool results to this character count (0 disables truncation; negative values are rejected).
   int32 tool_preview_chars = 10;
 }
 
 message PageResponse {
-  // Oldest first
+  // Messages in chronological order (oldest first).
   repeated Message messages = 1;
-  // Messages remain past the page in the direction it was read
+  // True if additional messages exist in the pagination direction.
   bool has_more = 2;
-  // The cursor for the page before this one, set for a page read from the newest end that left older messages
+  // Backward pagination cursor for older pages when reading from the newest end.
   string next_cursor = 3;
 }
 
 message ExpandRequest {
   string id = 1;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // The message id
+  // Target message ID.
   int64 message = 3;
-  // Finds the message in the compression lineage of the session too
+  // Searches across the session's compression lineage.
   bool lineage = 4;
 }
 
 message ExpandResponse {
-  // The message with its whole content. Unset when no such message is shown, such as one rewound, one only the model reads, or one of
-  // another conversation
+  // Full message content; unset if not visible (e.g., rewound, model-only, or in another conversation).
   Message message = 1;
 }
 
 message TimelineRequest {
   string id = 1;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // Most prompts on the page, 1 to 500, and 500 when 0. A limit past 500 is refused
+  // Maximum entries to return (1-500; 0 defaults to 500, >500 is rejected).
   int32 limit = 3;
-  // Starts after the prompt at this place, the next of an earlier page, and at the first prompt when 0. A negative place is refused
+  // Exclusive slot cursor from a prior page's next field (0 starts at the beginning; negative is rejected).
   int64 after = 4;
 }
 
-// A prompt a person sent, as a timeline lists it
+// User prompt entry in a conversation timeline.
 message TimelineEntry {
-  // The id for its shown message
+  // Display message ID.
   int64 message = 1;
-  // The session that stores that message
+  // Storing session ID.
   string session_id = 2;
   Role role = 3;
-  // The start of the prompt, at most 120 characters, the last an ellipsis when the prompt was cut
+  // Prompt preview capped at 120 characters (ending with "..." if truncated).
   string preview = 4;
   google.protobuf.Timestamp time = 5;
-  // How the transcript shows it, empty for the usual way
+  // Display override mode, or empty for default rendering.
   string display = 6;
-  // The message is a summary
+  // True if this entry is a compaction summary.
   bool summary = 7;
-  // Its place in the display order, which no compaction, prune or continuation moves
+  // Stable display-order index invariant across compaction, pruning, and continuations.
   int64 slot = 8;
 }
 
 message TimelineResponse {
-  // Oldest first
+  // Entries in chronological order (oldest first).
   repeated TimelineEntry entries = 1;
-  // The limit and the place read after, as read
+  // Effective limit and after cursor.
   int32 limit = 2;
   int64 after = 3;
-  // Entries on the page, and every prompt of the conversation
+  // Returned entry count and total prompt count across the conversation.
   int32 returned = 4;
   int32 total = 5;
-  // Prompts follow the page
+  // True if more entries exist after this page.
   bool more = 6;
-  // The after of the next page, 0 when no prompts follow
+  // Cursor value for the next page, or 0 if no entries remain.
   int64 next = 7;
 }
 
 message JumpRequest {
   string id = 1;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // The id for the prompt's shown message, a message of a timeline entry
+  // Target prompt message ID from TimelineEntry.
   int64 message = 3;
-  // Most messages on the page, 1 to 120, and 120 when 0
+  // Maximum messages to return (1-120; 0 defaults to 120).
   int32 limit = 4;
-  // Cuts each long tool result to this many characters, marked truncated, where the result's tool allows it. Results stay whole when 0,
-  // and a negative length is refused
+  // Truncates eligible tool results to this character count (0 disables truncation; negative values are rejected).
   int32 tool_preview_chars = 5;
 }
 
 message JumpResponse {
-  // The message is a prompt the session or its lineage shows. Every other field is empty when it is not
+  // True if the prompt exists in the session or its lineage; all other fields are empty when false.
   bool found = 1;
-  // The page, oldest first, starting at the prompt
+  // Display messages starting at the target prompt, oldest first.
   repeated Message messages = 2;
-  // Shown messages lie before the page, and after it
+  // Flags indicating whether display messages exist before or after this page.
   bool has_older = 3;
   bool has_newer = 4;
-  // The cursor for the display page right before the prompt, set when has_older is: a Page of the display view with latest, before set to
-  // it, and include_lineage when the session continues others
+  // Cursor for paging backward before this prompt via Page(view="display", latest=true, before=next_cursor, include_lineage=...).
   string next_cursor = 5;
-  // The prompt's message id, and the limit as read
+  // Target prompt message ID and effective limit.
   int64 message = 6;
   int32 limit = 7;
-  // Messages on the page, the shown messages before the prompt, and every shown message
+  // Returned count, zero-based offset before the prompt, and total display message count.
   int32 returned = 8;
   int32 offset = 9;
   int32 total = 10;
@@ -875,59 +811,52 @@ message JumpResponse {
 
 message StoredRequest {
   string id = 1;
-  // The session's profile, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // The next_cursor of the read before, of the same session and direction. Empty reads the first page
+  // Pagination cursor from a prior StoredResponse; empty reads the first page.
   string cursor = 3;
-  // Most rows on the page, compaction handoffs among them, 1 to 500 and 100 when 0. Up to 64 tool results stay past it with the call that
-  // made them, and the page stays under 2 MiB
+  // Maximum rows per page (1-500; 0 defaults to 100); up to 64 trailing tool results stay paired with their call, capped at 2 MiB.
   int32 limit = 4;
-  // Pages back from the newest message, so each next_cursor reads the page before. Otherwise the read polls forward from the oldest message
+  // Pages backward from the newest message instead of polling forward from the oldest.
   bool latest = 5;
-  // Keeps the bytes of each image on the page. Otherwise an image keeps its type and drops its bytes, which Expand reads
+  // Includes image bytes inline instead of metadata-only placeholders (retrievable via Expand).
   bool inline_images = 6;
 }
 
 message StoredResponse {
-  // Oldest first, with the compaction handoffs among them as rows of their own
+  // Messages oldest first, including compaction handoff rows.
   repeated Message messages = 1;
-  // The cursor for the next read. Polling forward always gives one, so a reader that caught up polls again from it, while paging back
-  // gives none past the oldest page
+  // Cursor for subsequent reads (always populated when polling forward; empty when reverse paging reaches the start).
   string next_cursor = 2;
-  // Rows remain past the page in the direction it was read
+  // True if additional rows exist in the read direction.
   bool has_more = 3;
-  // The revisions of the messages read, summed over the session and the sessions it continues: an edit in place or a reaction moves it,
-  // a new message does not
+  // Sum of message revisions across the session and continuations (changes on in-place edits or reactions, not appends).
   int64 revision = 4;
-  // The page starts the read over, so the reader drops what it read before: the request had no cursor, or its cursor no longer holds since
-  // the session was compacted, rewound or continued in a new session, or a message the cursor covered changed or went away
+  // True if the client must reset state (no cursor provided, or cursor invalidated by compaction, rewind, continuation, or edit).
   bool restarted = 5;
 }
 
 message ExportRequest {
   Filter filter = 1;
-  // The full compression lineage for each session rather than one row
+  // Exports full compression lineage per session instead of a single session row.
   bool lineage = 2;
-  // Refuses a session longer than the export size limit, for formats built whole in memory
+  // Rejects sessions exceeding the in-memory export size limit.
   bool capped = 3;
-  // One transcript for each compression lineage that a matching session is in, whether lineage is set or not: the newest session in the
-  // lineage with its prompt and tools, the messages of every session in the lineage from the oldest session on, and their ids in segments
+  // Merges each matching compression lineage into one transcript (using the newest session's prompt/tools and ordered lineage messages).
   bool merged = 4;
 }
 
-// A session with every message in it
+// Complete exported session transcript.
 message Transcript {
   Session session = 1;
   repeated Message messages = 2;
-  // System prompt it last sent
+  // Last sent system prompt.
   string system_prompt = 3;
-  // Names of the tools it was offered with that prompt, which head its trajectory
+  // Tool names offered with the system prompt.
   repeated string tools = 4;
-  // For a merged export, the ids of the sessions whose messages it joins, oldest first: just the session itself when its lineage has no
-  // other session. Empty on every other transcript
+  // Ordered session IDs combined in a merged export; empty for non-merged transcripts.
   repeated string segments = 5;
-  // Every column of the session's stored row as one JSON object keyed by column name, which an export fills and a backup line writes
-  // beside the fields above. An import reads none of it
+  // Complete database row serialized as JSON for exports/backups (ignored on import).
   string row = 6;
 }
 
@@ -936,111 +865,107 @@ message ExportResponse {
 }
 
 message ImportRequest {
-  // Each goes to the profile it identifies, otherwise the profile in use. The store gives an id to a transcript without one
+  // Transcripts imported into their specified profile (or the active profile if empty); missing IDs are generated.
   repeated Transcript transcripts = 1;
-  // Leaves out another agent's session that its profile already has, imported before from the same file or the same agent session
+  // Skips external agent sessions already imported into the target profile.
   bool once = 2;
 }
 
 message ImportResponse {
   repeated string ids = 1;
-  // Sessions left out because one with the same id is already stored
+  // Session IDs skipped because they already exist in the store.
   repeated string skipped = 2;
-  // For an import with once set, the stored sessions that already contain the skipped sessions from another agent, in the same order
+  // Existing session IDs matching skipped external sessions when once is true.
   repeated string existing = 3;
-  // Imported sessions stored without the parent they named, because the session's profile has no such parent, stored or imported, or
-  // because the link would make a session its own ancestor
+  // Count of imported sessions with parent_id cleared because it was missing or would create a cycle.
   int32 detached = 4;
 }
 
-// An import entry that failed a check. One failed entry refuses the whole import, so nothing is stored
+// Validation failure for a single import entry (any failure aborts the entire import).
 message ImportProblem {
-  // The entry's place in the import, from 0
+  // Zero-based index of the entry in the import batch.
   int32 index = 1;
-  // The sentence that says which check failed, naming the field
+  // Validation error message naming the failing field.
   string error = 2;
-  // The entry's session id, empty when the entry has no usable id
+  // Entry session ID, or empty if invalid/missing.
   string session_id = 3;
 }
 
-// Every import entry that failed a check, sent as a detail on the error of a refused import
+// Error detail listing all validation failures from a rejected import.
 message ImportErrors {
   repeated ImportProblem problems = 1;
 }
 
 message SaveRequest {
-  // jsonl, md, qmd, html or trace
+  // Output format: "jsonl", "md", "qmd", "html", or "trace".
   string format = 1;
-  // One session by its id, the unique start of an id or its title, otherwise the sessions the filter matches, otherwise every profile
-  // session
+  // Target session (ID, unique prefix, or title); falls back to filter or all profile sessions.
   string session = 2;
   Filter filter = 3;
-  // The profile to save, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 4;
-  // Only the messages the user wrote, for jsonl and md
+  // Saves only user prompts (applies to "jsonl" and "md").
   bool prompts = 5;
-  // API keys, tokens and passwords hidden, which a trace does unless raw is set
+  // Redacts API keys, tokens, and passwords (enabled by default for "trace" unless raw is true).
   bool redact = 6;
   bool raw = 7;
-  // With md and qmd, the sessions each one continues written into its file
+  // Includes continuation sessions in the same file (applies to "md" and "qmd").
   bool lineage = 8;
-  // With trace, the newest requested session is uploaded to the user's Hugging Face dataset instead of a file, public when asked, with the
-  // given token, otherwise with the profile token
+  // Uploads the newest matching trace to Hugging Face instead of writing a file (using token or profile default).
   bool upload = 9;
   bool public = 10;
   string token = 11;
-  // With md and qmd for one session, the session is deleted once its file checks out
+  // Deletes a single saved session after verifying its "md" or "qmd" output.
   bool delete_after = 12;
-  // With md and qmd, a file there already replaced
+  // Overwrites existing "md" or "qmd" output files.
   bool force = 13;
-  // File or folder to write. A dash sends the bytes back, and empty writes to the profile exports folder
+  // Destination file or directory ("-" returns bytes in response; empty uses the profile exports directory).
   string output = 14;
-  // Only lists the sessions it would write
+  // Lists matching sessions without writing files.
   bool dry_run = 15;
-  // Base folder for a relative output when the named session has no working folder, such as the terminal folder. When the session has a
-  // working folder, a relative output goes under that folder
+  // Base directory for relative output paths when the session has no working directory.
   string base = 16;
 }
 
-// One progress line for a save, output bytes for a dash output, or the matching sessions on a dry run, then the outcome
+// Streaming progress, inline data bytes, dry-run matches, or completion status for Save.
 message SaveResponse {
   string line = 1;
   Tone tone = 6;
   bytes data = 2;
   repeated Session matches = 3;
-  // Last message: the save finished, and failed when failed is set
+  // True on the final stream event; failed indicates an error.
   bool done = 4;
   bool failed = 5;
 }
 
 message RestoreRequest {
-  // JSONL export on the server's computer
+  // Path to a JSONL export file on the server host.
   string path = 1;
-  // The target profile, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
 }
 
-// The current restore step, a line about a finished step, then the outcome
+// Streaming progress and completion status for Restore.
 message RestoreResponse {
   string status = 1;
   string line = 2;
   Tone tone = 5;
-  // Last message: the restore finished, and failed when failed is set
+  // True on the final stream event; failed indicates an error.
   bool done = 3;
   bool failed = 4;
 }
 
 message ImportersRequest {
-  // The profile with the variables that set the agent folders, the profile in use when empty
+  // Profile providing agent directory overrides. Defaults to the active profile when empty.
   string profile = 1;
 }
 
-// Another coding agent with conversations that icebath imports
+// External coding agent with importable local session files.
 message Importer {
-  // The source name that an imported conversation keeps
+  // Source identifier assigned to imported sessions.
   string name = 1;
   string title = 2;
-  // The folder on the server's computer where the agent keeps its sessions
+  // Host directory where the external agent stores sessions.
   string folder = 3;
 }
 
@@ -1049,140 +974,131 @@ message ImportersResponse {
 }
 
 message ImportableRequest {
-  // Name of the importer
+  // Importer name.
   string importer = 1;
-  // Most conversations listed, 50 when 0
+  // Maximum conversations to list (0 defaults to 50).
   int32 limit = 2;
-  // The profile with the variables that set the agent folder, the profile in use when empty
+  // Profile providing agent directory overrides. Defaults to the active profile when empty.
   string profile = 3;
 }
 
-// Another agent's conversation in its file, in the form a list shows
+// Summary of an importable external agent conversation file.
 message Importable {
   string path = 1;
   string title = 2;
-  // Folder it worked in
+  // Session working directory.
   string directory = 3;
   google.protobuf.Timestamp modified = 4;
-  // Messages between the user and the agent
+  // Number of user and assistant messages.
   int32 messages = 5;
 }
 
 message ImportableResponse {
   repeated Importable sessions = 1;
-  // The folder that was searched for the conversations
+  // Directory scanned for session files.
   string folder = 2;
 }
 
 message AdoptRequest {
-  // Session file on the server's computer
+  // Path to the session file on the server host.
   string path = 1;
-  // Name of the importer that reads it. Empty picks the importer from its path
+  // Importer name; auto-detected from path when empty.
   string importer = 2;
-  // The target profile, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 3;
 }
 
 message AdoptResponse {
   string session_id = 1;
-  // The profile imported it before, so the session is the one it was imported as
+  // True if the file was already imported into this profile.
   bool before = 2;
-  // Title of the agent that made it
+  // Display title of the originating agent.
   string title = 3;
-  // Candidate importers for the file when its path matches several or no importer, for the user to pick from. Nothing is imported then
+  // Candidate importers returned when path detection is ambiguous or unmatched (no import performed).
   repeated Importer choices = 4;
-  // The session's profile
+  // Target session profile.
   string profile = 5;
 }
 
 message PruneRequest {
-  // Sessions in the filter's profile, the profile in use when the filter has no profile
+  // Target filter; defaults to the active profile when filter.profile is empty.
   Filter filter = 1;
   bool dry_run = 2;
-  // Go ahead while other processes hold the store
+  // Proceeds even while other processes hold the store open.
   bool force = 3;
-  // Takes, in place of what the filter selects, the chat app sessions of the filter's profile that never ran a turn and started more
-  // than this many days ago, where 0 takes every such session. Such a session has a chat key and is still open, with no title, message,
-  // tool call, model call, token or activity, and is neither pinned nor archived. A filter that sets anything besides its profile, and a
-  // count that is negative or not a number, are refused
+  // Targets unpinned, unarchived, open chat sessions older than this many days (0 matches all) that never ran a turn; incompatible with other filter fields.
   optional double never_active_days = 4;
-  // Answers, with the counts, the estimate of what the prune would delete and free, and deletes nothing
+  // Returns deletion size and count estimates without modifying the store.
   bool estimate = 5;
-  // With estimate, counts every session of each conversation the prune takes, as the prune deletes them, in place of the newest
-  // session of each alone
+  // With estimate, counts every session in each matched conversation rather than only the newest session.
   bool whole = 6;
 }
 
 message PruneEstimate {
-  // Sessions the prune would delete
+  // Number of sessions eligible for deletion.
   int64 prunable = 1;
-  // Sessions in the store, of every profile
+  // Total sessions in the store across all profiles.
   int64 total = 2;
-  // Stored bytes of the messages of the prunable sessions
+  // Message bytes belonging to prunable sessions.
   int64 prunable_bytes = 3;
-  // Stored bytes of every message in the store, unset when the prune would delete nothing
+  // Total message bytes in the store; unset when prunable is 0.
   optional int64 total_bytes = 4;
 }
 
 message PruneCounts {
-  // Conversations the prune takes, by their newest session
+  // Matched conversations counted by their newest session.
   int64 matches = 1;
-  // Matching conversations the prune leaves because a live process runs them, 0 when the filter takes those
+  // Matched conversations skipped because they are owned by a live process.
   int64 open = 2;
-  // Matching conversations that a pin on one of their sessions keeps from the prune, counted also when the filter takes pinned ones
+  // Matched conversations protected by a pinned session.
   int64 pinned = 3;
 }
 
 message SweepRequest {
-  // The profile to sweep, every profile when empty
+  // Target profile, or all profiles when empty.
   string profile = 1;
   bool dry_run = 2;
 }
 
 message SweepResponse {
-  // Terminal app sessions that ended with no title and no message, deleted or on a dry run to delete
+  // Ended terminal sessions with no title and no messages (deleted or dry-run candidates).
   repeated string ghosts = 1;
-  // Open sessions with no title and no message that a schedule, a board, a subagent run, a tool or a rescue left a day or more
-  // ago, deleted or on a dry run to delete
+  // Abandoned open empty sessions older than one day from cron, kanban, subagent, tool, or rescue sources.
   repeated string stale_open = 2;
-  // Another writer kept the store busy after some deletes committed, so it stopped there and its next run deletes the rest
+  // True if stopped early due to write contention from another process.
   bool stopped_early = 3;
 }
 
 message PruneResponse {
-  // Sessions deleted, or on a dry run the sessions to delete
+  // Deleted sessions (or candidates on a dry run).
   repeated Session sessions = 1;
   int32 deleted = 2;
-  // Matching sessions left alone because a live process runs them
+  // Matched sessions skipped because a live process owns them.
   int32 owned = 3;
   bool vacuumed = 5;
-  // Matching sessions left alone because they are pinned
+  // Matched sessions skipped because they are pinned.
   int32 pinned = 6;
-  // Matching conversations that the prune left whole because they have live work, such as a running turn, a compression or an input
-  // still queued or running in them or in their subagents, each by the id for its newest session
+  // Matched conversations skipped entirely due to active work (e.g., running turn, compaction, or queued input), identified by newest session ID.
   repeated string skipped = 7;
-  // For a prune of sessions that never ran a turn, the chat routes that named the deleted sessions and went with them
+  // Chat routes deleted alongside never-active sessions.
   int32 routes = 8;
-  // Set when the request asked for the estimate
+  // Deletion estimate when requested.
   PruneEstimate estimate = 9;
-  // What the filter matched before anything was deleted, unset for a prune of the sessions that never ran a turn
+  // Pre-deletion match breakdown (unset for never_active_days prunes).
   PruneCounts counts = 10;
-  // The ids of every session deleted, each session of every deleted conversation
+  // All deleted session IDs across every deleted conversation.
   repeated string deleted_ids = 11;
-  // Another writer kept the store busy after some deletes committed, so it stopped there and its next run deletes the rest
+  // True if stopped early due to write contention from another process.
   bool stopped_early = 12;
 }
 
 message ArchiveRequest {
-  // Sessions in the filter's profile, the profile in use when the filter has no profile
+  // Target filter; defaults to the active profile when filter.profile is empty.
   Filter filter = 1;
   bool dry_run = 2;
-  // The client's id for the archive, which archives each matching session as a change with a receipt under this id, so the same archive
-  // sent again changes no session twice. Empty archives without receipts
+  // Idempotency key for receipted archiving; empty archives without receipts.
   string request_id = 3;
-  // The runtime_revision and runtime_generation that the client read of the one session the archive matches, with request_id. Unset takes
-  // each session's count now. A change sent with an older count is refused, and so is either fence when the filter matches more than one
-  // session
+  // Optimistic concurrency fences for single-session receipted archives; rejected if stale or if multiple sessions match.
   optional int64 expected_revision = 4;
   optional int64 expected_generation = 5;
 }
@@ -1190,13 +1106,13 @@ message ArchiveRequest {
 message ArchiveResponse {
   repeated Session sessions = 1;
   int32 archived = 2;
-  // Matching sessions left alone because a live process runs them
+  // Matched sessions skipped because a live process owns them.
   int32 owned = 3;
   int32 pinned = 4;
 }
 
 message StatsRequest {
-  // The profile to count, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
 }
 
@@ -1206,257 +1122,234 @@ message SourceCount {
 }
 
 message StatsResponse {
-  // Profile sessions, their messages and their sources
+  // Profile session count, message count, and breakdown by source.
   int64 sessions = 1;
   int64 messages = 2;
   repeated SourceCount sources = 3;
-  // The whole store, with the sessions for every profile: its size, its file and its journal mode
+  // Global store size, file path, and SQLite journal mode across all profiles.
   int64 bytes = 4;
   string path = 5;
   string journal_mode = 6;
-  // The active search index rebuild, unset when the index is complete
+  // Active search index rebuild progress; unset when complete.
   Indexing indexing = 7;
-  // The profile for the counts
+  // Profile evaluated for counts.
   string profile = 8;
-  // The default folder for profile exports
+  // Default profile exports directory.
   string exports = 9;
-  // The capabilities the store declares
+  // Declared store capabilities.
   Capabilities capabilities = 10;
-  // Whether the store can be read now, from a check that never creates, changes or repairs the store
+  // Non-mutating store readability probe result.
   Probe health = 11;
-  // Facts of the store file, each read on its own connection that can't write and unset when its read failed: its pages and their size,
-  // its free pages, its size from the pages, and the size of its write-ahead log, 0 when there is no log
+  // SQLite file metrics read via a read-only connection (unset if unread): page count, page size, free pages, logical size, and WAL size.
   optional int64 page_count = 12;
   optional int64 page_size = 13;
   optional int64 freelist_count = 14;
   optional int64 logical_size_bytes = 15;
   optional int64 wal_size_bytes = 16;
-  // The search index tables the file holds, by name, read from the schema without reading the tables themselves
+  // Search index table names present in the schema.
   repeated string search_tables = 17;
-  // The state of the search index rebuild that the file records
+  // Recorded search index rebuild state.
   Rebuild rebuild = 18;
-  // The read of the search tables failed, so search_tables names none whether the file holds them or not
+  // True if reading search index schema metadata failed.
   bool search_tables_unknown = 19;
-  // Data tables of a replaced search index still wait to be cleared, which Rebuild search in /storage finishes. False also when the read
-  // failed
+  // True if old search index tables are awaiting cleanup (completed by Rebuild search in /storage); false on read failure.
   bool search_teardown_pending = 20;
 }
 
-// What the store file records of a rebuild of its search index
+// Persisted search index rebuild checkpoint.
 message Rebuild {
-  // Message id the rebuild indexed up to, and the highest message id it indexes. Each is unset when the file records none or its read
-  // failed
+  // Last indexed message ID and target high-water mark; unset if unrecorded or unread.
   optional int64 progress = 1;
   optional int64 high_water = 2;
-  // The rebuild has messages left: a high water is recorded and the progress is below it
+  // True if high_water is set and progress has not reached it.
   bool pending = 3;
-  // The JSON record of a rebuild that other processes keep waiting: how many times it waited, when the first and the latest wait were, the
-  // processes that held the file at the latest, since when and for how many waits that same set held it, and whether waiting for them is
-  // futile. Empty when no rebuild waits or the record does not read as a JSON object
+  // JSON metadata describing rebuild deferrals due to concurrent store holders, or empty if none/invalid.
   string deferral = 4;
 }
 
-// Search index rebuild progress. The rebuild fills the index while searches scan the messages it has not reached yet
+// Active search index rebuild progress.
 message Indexing {
-  // Message id indexed up to, and the highest the rebuild indexes
+  // Last indexed message ID and target high-water ID.
   int64 indexed = 1;
   int64 total = 2;
   int32 percent = 3;
 }
 
-// The store declares these facts about itself, and a client checks a flag here instead of the store's name. A flag is true only once the
-// store does that work
+// Store feature flags exposed to clients.
 message Capabilities {
-  // Search finds messages by whole words
+  // Supports full-text word search.
   bool full_text = 1;
-  // Search finds messages by any part of a word
+  // Supports substring search.
   bool substring = 2;
-  // The store takes compression locks, turn leases and other claims inside one transaction, so two processes never win the same claim
+  // Supports atomic transactional claims for compression locks and turn leases.
   bool claims = 3;
-  // Processes on one computer share the store at the same time
+  // Supports concurrent multi-process access on the same host.
   bool cross_process = 4;
-  // The store runs on another computer and is reached over the network
+  // Store is hosted remotely over the network.
   bool remote = 5;
-  // Committed writes survive closing and opening the store again
+  // Persists committed writes across store reopens.
   bool reopen = 6;
-  // The store refuses a write stamped with an epoch, revision or generation that it has moved past
+  // Enforces epoch, revision, and generation concurrency fences.
   bool fences = 7;
-  // The store records each input sent to a session in a durable ledger and runs a session's inputs in order, each exactly once. A turn
-  // that a crash cut off blocks its session until the user resolves that turn
+  // Tracks session inputs in a durable ordered admission ledger and blocks sessions on unresolved crash turns.
   bool admissions = 8;
-  // A change commits its receipt with the change itself, so a repeated request gets the stored result back instead of running again
+  // Persists idempotency receipts atomically with mutations.
   bool receipts = 9;
-  // The store answers the admin tasks on its file: integrity checks, journal mode, schema repair, index upkeep, compaction, backup and
-  // restore
+  // Supports file administration tasks (integrity checks, journal mode, repair, indexing, compaction, backup/restore).
   bool admin = 10;
 }
 
-// One check of whether the store can be read now, which never creates, changes or repairs the store
+// Non-mutating store readability check result.
 message Probe {
-  // Either ok or degraded
+  // Status: "ok" or "degraded".
   string status = 1;
-  // More about the status: not initialized while the store has no file yet, corrupt once damage was found, otherwise the kind of error
-  // that failed the read. It is empty when the read succeeded
+  // Diagnostic detail ("not initialized", "corrupt", or read error kind); empty when healthy.
   string detail = 2;
-  // Either ok or corrupt. Corrupt stays until the process restarts, once any reader or writer in the process found structural damage
+  // Sticky process-wide health state ("ok" or "corrupt").
   string state = 3;
 }
 
-// A refusal by the store, sent as a detail on the call's error. A client compares its reason, and field and detail say which check refused
-// and why
+// Structured store rejection detail attached to RPC errors.
 message Refusal {
-  // The code a client compares, such as session_busy, stale_epoch, stale_generation, revision_conflict or unknown_execution
+  // Machine-readable error code (e.g., "session_busy", "stale_epoch", "stale_generation", "revision_conflict", "unknown_execution").
   string reason = 1;
-  // The check that refused, cut to one line of up to 80 characters, or empty
+  // Failing check or field name (truncated to 80 characters), or empty.
   string field = 2;
-  // Why the check refused, cut to one line of up to 160 characters, or empty
+  // Concise refusal explanation (truncated to 160 characters), or empty.
   string detail = 3;
 }
 
 enum Task {
   TASK_UNSPECIFIED = 0;
-  // Merges the search index and compacts the file
+  // Merges the search index and compacts the database file.
   TASK_OPTIMIZE = 1;
-  // Rebuilds the search index in its compact layout
+  // Rebuilds the search index in a compact layout.
   TASK_OPTIMIZE_STORAGE = 2;
   reserved 3;
-  // Checks and repairs the store's schema and search index
+  // Checks and repairs store schema and search index.
   TASK_REPAIR = 4;
-  // Rebuilds a damaged store into a new file
+  // Recovers data from a damaged store into a new file.
   TASK_RECOVER = 5;
-  // Switches the store between WAL and DELETE journal modes
+  // Switches SQLite journal mode between WAL and DELETE.
   TASK_JOURNAL_MODE = 6;
-  // Gives each chat app session that lost its chat identity the identity of the session it continued, or only lists them on a dry run
+  // Restores missing chat identities on continuation sessions, or lists candidates on a dry run.
   TASK_ORPHANS = 7;
-  // Titles again, from what the user typed, the sessions that took their title from the skill they opened with, or only lists them on a
-  // dry run
+  // Re-derives titles from user prompts for sessions titled after their opening skill, or lists candidates on a dry run.
   TASK_RETITLE_SKILLS = 8;
-  // Deletes the sessions that ended with no message, leaving archived sessions and pinned conversations alone, or only counts them on a dry
-  // run
+  // Deletes ended empty sessions (preserving archived and pinned), or counts candidates on a dry run.
   TASK_DELETE_EMPTY = 9;
-  // Deletes the terminal app sessions that ended with no message and the open sessions with no message that schedules, boards,
-  // subagents, tools or rescues left, a day after they were last active, or only lists them on a dry run
+  // Deletes empty ended terminal sessions and day-old empty open sessions from automated sources, or lists candidates on a dry run.
   TASK_SWEEP_EMPTY = 10;
-  // Clears the text of replies that call tools and whose text is only a tool call marker
+  // Clears redundant tool-call marker text from replies that invoke tools.
   TASK_BARE_MARKERS = 11;
 }
 
 message MaintainRequest {
   Task task = 1;
-  // Go ahead while other processes hold the store
+  // Proceeds even while other processes hold the store open.
   bool force = 2;
   bool dry_run = 3;
   bool backup = 4;
-  // Leave out the final VACUUM of optimize-storage
+  // Skips the trailing VACUUM during optimize-storage.
   bool no_vacuum = 5;
-  // Only report, for repair and recover
+  // Reports issues without modifying data (for repair and recover).
   bool check_only = 6;
-  // Journal mode to switch to: "wal" or "delete"
+  // Target SQLite journal mode: "wal" or "delete".
   string mode = 7;
-  // Store file to work on, the store in use when empty
+  // Store file path override; uses the active store when empty.
   string path = 8;
-  // Recover: new store to write, working copy folder, rows a batch commits, salvage past damaged rows, report file
+  // Recovery options: output path, temporary work directory, batch commit size, partial salvage flag, and report path.
   string output = 9;
   string work_dir = 10;
   int32 chunk_size = 11;
   bool allow_partial = 12;
   string report = 13;
-  // The profile with the replies that a marker clearing changes, the sessions that an orphan repair reads, the sessions that a retitle
-  // of skill sessions titles again and the sessions that the delete of empty sessions takes, the profile in use when empty
+  // Target profile for bare-marker cleanup, orphan repair, skill retitling, and empty-session deletion; defaults to active profile.
   string profile = 14;
-  // Orphans: the window in seconds around the start of a session without a chat identity in which a session of the same chat app with
-  // one must have gone quiet to count as the session it continued. Not set reads the default of 900. A window of 0 admits only a session
-  // that went quiet at that start, and a negative one admits none
+  // Orphan matching window in seconds around session start (default 900; 0 requires exact timestamp match; negative matches none).
   optional int32 gap_seconds = 15;
 }
 
-// A task line's tone, which sets how a client marks the line
+// Severity tone for maintenance output lines.
 enum Tone {
   TONE_UNSPECIFIED = 0;
-  // What went well
+  // Success or positive outcome.
   TONE_GOOD = 1;
   TONE_WARN = 2;
-  // What went wrong
+  // Error or failure outcome.
   TONE_BAD = 3;
 }
 
-// One line of progress, then the outcome
+// Streaming progress line or final status for Maintain.
 message MaintainResponse {
   string line = 1;
   Tone tone = 5;
-  // Last message: the task finished, and failed when failed is set
+  // True on the final stream event; failed indicates an error.
   bool done = 2;
   bool failed = 3;
-  // It failed because other processes hold the store, which force goes past
+  // True if blocked by other processes holding the store (bypassable with force).
   bool held = 4;
-  // Last message: the task found nothing to do, so running it would change nothing. Its line says what it found
+  // True on the final message if no action was required; line explains why.
   bool unneeded = 6;
 }
 
-// What the doctor asks the store to check on its file. The store answers in process with a Diagnosis, and no service call carries either
+// In-process diagnostic request for store health checks (not exposed via RPC).
 message DiagnoseRequest {
-  // The doctor fixes what it finds, so the write probe also runs on a store larger than 1 GB that another process writes to
+  // Enables repair mode, running the write probe even on >1 GB stores with concurrent writers.
   bool should_fix = 1;
-  // Seconds the quick integrity check may run before it stops, with no limit when 0
+  // Maximum seconds for quick integrity check (0 for unlimited).
   int32 deadline_seconds = 2;
-  // The profile that runs the doctor, the profile in use when empty. The checks cover the whole store file, which holds the sessions for
-  // every profile
+  // Requesting profile (checks still cover the shared store file across all profiles).
   string profile = 3;
 }
 
-// A process that has the store file or one of its sidecar files open, or an unsure entry for something the holder scan could not inspect
+// Process holding the store or sidecar file open, or an uncertain scan entry.
 message StoreHolder {
-  // The process id, 0 for an unsure entry without a process
+  // Process ID, or 0 for an uncertain entry.
   int32 pid = 1;
-  // The file that the process has open, or why the scan could not inspect it when the entry is unsure
+  // Open file path, or failure reason when unsure is true.
   string target = 2;
-  // The scan could not inspect a process or a file, so a process may have the store open
+  // True if a process or file could not be inspected reliably.
   bool unsure = 3;
 }
 
-// What the doctor checks found on the store file
+// Store diagnostic findings.
 message Diagnosis {
-  // Every other process that has the store file or one of its sidecar files open. An unsure holder stands for a process or a file that
-  // the scan could not inspect, so the list fails closed
+  // Other processes holding the store or sidecar files (includes unsure entries for fail-closed checks).
   repeated StoreHolder holders = 1;
-  // Every process, this one included, that has a deleted write-ahead log or shared memory file for the store open. While any process
-  // does, the checks that open the store file do not run, so quick_check, journal_mode, the write fields and structural_damage stay empty
+  // Processes (including self) holding deleted WAL or SHM sidecars; skips file-opening checks when non-empty.
   repeated StoreHolder deleted_sidecars = 2;
-  // How many processes have the store file open, this one included, and whether the scan could count them
+  // Total processes holding the store open (including self) and whether the count is exact.
   int32 holder_count = 3;
   bool holder_count_known = 4;
-  // The answer from the quick integrity check: ok, absent when the store file does not exist, check-incomplete: exceeded and the
-  // deadline in seconds when the check ran past its deadline, check-failed: and the error when the check could not run, or the first
-  // problem that the check found
+  // Quick integrity check result: "ok", "absent", "check-incomplete: exceeded <n>s", "check-failed: <err>", or first problem.
   string quick_check = 5;
-  // The journal mode that the store file reports, such as wal or delete. Empty when the mode can't be read
+  // Reported SQLite journal mode ("wal", "delete", or empty if unreadable).
   string journal_mode = 6;
-  // Why a write to the store failed the write probe, why the probe could not run, or the notice that the probe was skipped. Empty when
-  // the store passed
+  // Write probe failure or skip notice; empty if healthy.
   string write_health = 7;
-  // The write probe ran and the store passed it
+  // True if the write probe ran and succeeded.
   bool write_healthy = 8;
-  // The write probe itself could not run, so the store is neither healthy nor due for a repair, and write_health says why
+  // True if the write probe could not execute (status indeterminate; see write_health).
   bool write_unavailable = 9;
-  // The store file has damage outside its search index, which rebuilding the search index can't mend
+  // True if structural damage exists outside the search index.
   bool structural_damage = 10;
-  // A value that changes whenever the store content changes, and whether it could be read
+  // Store data version counter and whether it was readable.
   int64 change_stamp = 11;
   bool change_stamp_known = 12;
 }
 
 message RefreshPromptsRequest {
-  // One session by its id or the start of an id, every profile session when empty
+  // Target session ID or prefix; refreshes all sessions in the profile when empty.
   string session_id = 1;
-  // The profile with the sessions to refresh, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
 }
 
 message RefreshPromptsResponse {
   string session_id = 1;
   int64 sessions = 2;
-  // The prompt refresh count that the request raised, which only goes up. A session whose prompt was built at a lower count builds it
-  // again at its next message
+  // Incremented prompt refresh epoch; sessions built below this epoch rebuild on their next message.
   int64 epoch = 3;
 }
 
@@ -1467,10 +1360,10 @@ message PromptFinding {
 }
 
 message RepairPromptsRequest {
-  // One session by its id or the start of an id, every profile session when empty
+  // Target session ID or prefix; checks all sessions in the profile when empty.
   string session_id = 1;
   bool apply = 2;
-  // The profile to read, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 3;
 }
 
@@ -1478,44 +1371,40 @@ message RepairPromptsResponse {
   repeated PromptFinding findings = 1;
   repeated PromptFinding unverifiable = 2;
   repeated string cleared = 3;
-  // The session asked for has no stored prompt
+  // True if the requested session has no stored system prompt.
   bool empty = 4;
   string session_id = 5;
 }
 
-// A message sent to a session and its outcome
+// Durable input admission record for a session turn.
 message Admission {
   string id = 1;
   string session_id = 2;
   string text = 3;
-  // "queued", "started", "unknown" or "terminal"
+  // Admission state: "queued", "started", "unknown", or "terminal".
   string status = 4;
   google.protobuf.Timestamp created = 5;
   google.protobuf.Timestamp started = 6;
   int32 attempts = 7;
-  // Who sent the input, such as local:<process key> for a terminal app or command client, messaging:<platform>, api:<key id>,
-  // cron-owner for a schedule, kanban:<board>, webhook:<route> or subagent:<parent session>
+  // Sender principal (e.g., "local:<key>", "messaging:<platform>", "api:<key>", "cron-owner", "kanban:<board>", "webhook:<route>", "subagent:<parent>").
   string principal_id = 8;
-  // The client's id for the input, or a random id when the request came without an id. The sender, the session and this id identify
-  // the input, so sending it again returns this admission
+  // Client or generated request ID used with sender and session for deduplication.
   string request_id = 9;
-  // How the input joins the session: queue, steer or redirect
+  // Scheduling intent: "queue", "steer", or "redirect".
   string intent = 10;
-  // How the admission ended once it became terminal: completed, interrupted, rejected, failed, cancelled, steering or steered. It is
-  // empty while the admission is queued, started or unknown
+  // Terminal outcome ("completed", "interrupted", "rejected", "failed", "cancelled", "steering", "steered"), or empty while active.
   string outcome = 11;
-  // The epoch stamped by the process that admitted the input, then by the process that started its turn. 0 when the admission has no
-  // epoch
+  // Owner epoch stamped on admission and turn start (0 if none).
   int64 owner_epoch = 12;
-  // The session turn counter when the admission's turn started, which fences the turn's writes. 0 while the admission is queued
+  // Turn generation counter fencing writes (0 while queued).
   int64 generation = 13;
-  // The stored input in JSON
+  // Serialized input payload as JSON.
   string payload = 14;
 }
 
 message LostRequest {
   string session = 1;
-  // The profile that has the session, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
 }
 
@@ -1526,9 +1415,9 @@ message LostResponse {
 
 message DiscardRequest {
   string session = 1;
-  // Admissions to discard, every lost one when empty
+  // Specific admission IDs to discard; discards all lost admissions when empty.
   repeated string admissions = 2;
-  // The profile that has the session, the profile in use when empty. A session on another profile is not found
+  // Target profile. Defaults to the active profile when empty.
   string profile = 3;
 }
 
@@ -1540,54 +1429,53 @@ message DiscardResponse {
 message WatchRequest {}
 
 message WatchResponse {
-  // Sessions made, changed or deleted, every session when empty
+  // Created, updated, or deleted session IDs (empty indicates global refresh).
   repeated string ids = 1;
-  // The store's list revision as the change left it, 0 when the store keeps none or the read failed
+  // Updated store list revision (0 if unsupported or unreadable).
   int64 list_revision = 2;
-  // The schema cookie read with the revision
+  // Store schema cookie paired with list_revision.
   int64 list_cookie = 3;
 }
 
 message NoticesRequest {
-  // The profile with its own notices to give out along with the notices for every profile, the profile in use when empty
+  // Target profile for profile-specific and global notices. Defaults to the active profile when empty.
   string profile = 1;
 }
 
 message NoticesResponse {
-  // Full sentences, oldest first
+  // Complete notice sentences, oldest first.
   repeated string notices = 1;
 }
 
 message InsightsRequest {
-  // The profile to read, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
-  // Days of the stretch the sessions started in, today one of them, 30 when 0
+  // Lookback window in days including today (0 defaults to 30).
   int32 days = 2;
-  // The only place to count sessions from, such as telegram or cron, matched against a session's source or the surface that made it. Empty
-  // counts every place
+  // Optional source or surface filter (e.g., "telegram", "cron"); empty includes all sources.
   string source = 3;
 }
 
-// One name and its counts: sessions, tool calls or stored tool results, with their messages, tokens, tool calls and cost
+// Aggregated usage count and share for a single dimension (source, tool, directory, or day).
 message Tally {
   string name = 1;
   int64 count = 2;
   int64 tokens = 3;
   double cost = 4;
-  // The display name for a session source, such as Telegram for telegram. Empty means the name itself
+  // Display label for session sources (e.g., "Telegram"); empty uses name.
   string title = 5;
   int64 messages = 6;
   int64 tool_calls = 7;
-  // Share of every count, in percent
+  // Percentage share of total count.
   double share = 8;
 }
 
-// The usage by one model from one provider over the stretch
+// Aggregated model usage within a lookback window.
 message ModelInsight {
   string model = 1;
-  // The provider that billed its calls, by the profile's name for that provider. Empty when no record identifies a provider
+  // Billing provider name in the profile, or empty if unrecorded.
   string provider = 2;
-  // Sessions it ran calls in, and those calls
+  // Distinct sessions and API call counts.
   int64 sessions = 3;
   int64 calls = 4;
   int64 input = 5;
@@ -1595,72 +1483,71 @@ message ModelInsight {
   int64 cache_read = 7;
   int64 cache_write = 8;
   int64 reasoning = 9;
-  // Estimated USD for its priced calls, at the models host prices when each call was made
+  // Estimated USD cost for priced calls using catalog pricing at call time.
   double cost = 10;
-  // USD the provider billed, where it said
+  // Provider-billed USD cost where reported.
   double actual = 11;
-  // Calls with an unknown cost, left out of cost, and calls that a subscription covers
+  // Calls with unknown cost (excluded from cost) and subscription-covered calls.
   int64 unpriced = 12;
   int64 included = 13;
-  // Helper tasks it ran calls for, such as compression, besides session turns
+  // Helper task names served besides main turns (e.g., "compression").
   repeated string tasks = 14;
-  // Tool calls in the sessions where it ran the last turn
+  // Tool calls in sessions where this model ran the final turn.
   int64 tool_calls = 15;
 }
 
-// The agent's use of one skill over the stretch through the skill tools
+// Usage metrics for a single skill within the lookback window.
 message SkillInsight {
   string name = 1;
   string category = 2;
   int64 loads = 3;
   int64 edits = 4;
-  // Share of every load and change in the stretch, in percent
+  // Percentage share of all skill loads and edits in the window.
   double share = 5;
   google.protobuf.Timestamp last = 6;
-  // Sessions that loaded or changed it, the one that did so latest first, at most ten, and how many there were
+  // Up to 10 most recent session IDs that used or edited the skill, plus total session count.
   repeated string sessions = 7;
   int64 session_count = 8;
-  // Loads and changes in each stretch of SkillsInsight.step days, oldest first
+  // Bucketed usage counts per SkillsInsight.step days, oldest first.
   repeated int64 trend = 9;
 }
 
-// A profile skill that nothing loaded or changed in the stretch
+// Profile skill with zero loads or edits during the lookback window.
 message UnusedSkill {
   string name = 1;
   string category = 2;
-  // Last time anything loaded, viewed or changed it, unset when nothing ever did, and how many times in all
+  // Timestamp of last recorded load/view/edit (unset if never used) and lifetime use count.
   google.protobuf.Timestamp last = 3;
   int64 uses = 4;
 }
 
-// The agent's skill use over the stretch
+// Aggregated skill usage analytics over the lookback window.
 message SkillsInsight {
   int64 loads = 1;
   int64 edits = 2;
-  // Skills loaded or changed, the most first
+  // Used skills sorted by total activity descending.
   repeated SkillInsight used = 3;
-  // Profile skills that nothing loaded or changed: never used skills first, then by their last use, oldest first
+  // Unused profile skills sorted with never-used first, then oldest last-used.
   repeated UnusedSkill unused = 4;
-  // Profile skills, and whether icebath could read them. No skill is reported unused when icebath could not read them
+  // Total profile skills discovered and whether discovery succeeded (unused is omitted when false).
   int64 known = 5;
   bool read = 6;
-  // Days in each trend stretch
+  // Number of days per trend bucket.
   int32 step = 7;
 }
 
-// A session that stood out
+// Highlighted outlier session.
 message NotableSession {
-  // longest, messages, tokens or tools: the longest finished session, or the session with the most messages, tokens in and out, or tool
-  // calls
+  // Metric category: "longest", "messages", "tokens", or "tools".
   string kind = 1;
   Session session = 2;
-  // Seconds the longest ran, the count of any other
+  // Duration in seconds for "longest", or item count for other categories.
   double value = 3;
 }
 
 message InsightsResponse {
   int32 days = 1;
-  // The sessions' profile
+  // Evaluated profile name.
   string profile = 2;
   int64 sessions = 3;
   int64 messages = 4;
@@ -1668,140 +1555,128 @@ message InsightsResponse {
   int64 input = 6;
   int64 output = 7;
   int64 cached = 8;
-  // Estimated USD for the priced calls
+  // Estimated USD cost for priced calls.
   double cost = 9;
-  // Days with a session start
+  // Distinct days with at least one session start.
   int32 active_days = 10;
-  // Usage by each model from each provider, the most tokens first
+  // Per-model and provider usage sorted by total tokens descending.
   repeated ModelInsight models = 11;
-  // Every source for sessions in the stretch, whether asked for or not, each with its title
+  // Breakdown across all sources in the window with display titles.
   repeated Tally sources = 12;
-  // Calls to each tool, read from the newest sessions
+  // Tool call counts sampled from the most recent sessions.
   repeated Tally tools = 13;
   repeated Tally directories = 14;
-  // Sessions started on each day of the stretch, oldest first, each named by its date
+  // Daily session start counts ordered chronologically by date.
   repeated Tally per_day = 15;
-  // Sessions started at each hour of the day, and on each day of the week from Sunday
+  // Session start histograms by hour of day (0-23) and weekday (Sunday-Saturday).
   repeated int64 hours = 16;
   repeated int64 weekdays = 17;
-  // Session with the most messages
+  // Session with the highest message count.
   Session longest = 18;
-  // Sessions used to read the tools, fewer than sessions when there were many
+  // Number of sessions sampled for tool statistics.
   int64 tools_read = 19;
-  // The only place counted. It is empty when every place counts
+  // Applied source filter, or empty if unfiltered.
   string source = 20;
   int64 cache_write = 21;
   int64 reasoning = 22;
-  // Model calls in the sessions, the calls with an unknown cost, left out of cost, and the calls that a subscription covers
+  // Total model calls, unpriced calls (excluded from cost), and subscription-covered calls.
   int64 calls = 23;
   int64 unpriced = 24;
   int64 included = 25;
-  // Sessions with a call that has an unknown cost, and sessions with a call that a subscription covers
+  // Session counts containing unpriced or subscription-covered calls.
   int64 unpriced_sessions = 26;
   int64 included_sessions = 27;
-  // USD the providers billed, where they said
+  // Provider-billed USD cost where reported.
   double actual = 28;
-  // Messages shown to a user, by author
+  // Display message counts by author role.
   int64 user_messages = 29;
   int64 assistant_messages = 30;
   int64 tool_messages = 31;
-  // Hours the sessions that ended ran in all, and the most days in a row a session started on
+  // Total duration in hours across finished sessions and longest consecutive active-day streak.
   double active_hours = 32;
   int32 streak = 33;
   repeated NotableSession notable = 34;
   SkillsInsight skills = 35;
-  // Sessions used to read the skills and the messages by author, fewer than sessions when there were many
+  // Number of sessions sampled for skill and message-role breakdowns.
   int64 skills_read = 36;
-  // Sessions that ended, with their total time in active_hours
+  // Count of finished sessions contributing to active_hours.
   int64 finished = 37;
-  // Every message the counted sessions store, rewound and folded ones and those only the model reads among them, and those by author,
-  // beside the messages shown to a user in user_messages, assistant_messages and tool_messages. Read from skills_read sessions
+  // Total stored message counts (including rewound, compacted, and model-only) sampled from skills_read sessions.
   int64 stored_messages = 38;
   int64 stored_user_messages = 39;
   int64 stored_assistant_messages = 40;
   int64 stored_tool_messages = 41;
-  // Tool results the sessions store, every one counted, by tool name, the most first. Read from tools_read sessions
+  // Stored tool result counts grouped by tool name descending, sampled from tools_read sessions.
   repeated Tally tool_results = 42;
 }
 
 message AnalyticsRequest {
-  // The profile to read, the profile in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
-  // Only the sessions that started after this moment. Unset takes every session
+  // Lower bound on session start timestamp; unset includes all sessions.
   google.protobuf.Timestamp after = 2;
-  // Totals count only the sessions whose model is not empty
+  // Excludes sessions with an empty model field from totals.
   bool model_rows_only = 3;
 }
 
-// One row of a usage read. Each read sets the keys it groups by and leaves the other keys empty. A token, call, tool call or average
-// field is unset when the read does not give it or when it sums or averages no value
+// Grouped usage aggregation row; non-grouping keys remain empty and unsupported metrics remain unset.
 message UsageRow {
-  // The day the sessions started on, as YYYY-MM-DD in the server's time zone
+  // Session start date (YYYY-MM-DD in server time zone).
   string day = 1;
-  // The model, the provider that billed the calls and the helper task that the row groups by
+  // Grouping keys: model, billing provider, and helper task.
   string model = 2;
   string provider = 3;
   string task = 4;
-  // Token sums
+  // Aggregated token counts.
   optional int64 input = 5;
   optional int64 output = 6;
   optional int64 cache_read = 7;
   optional int64 cache_write = 8;
   optional int64 reasoning = 9;
-  // Estimated and billed USD, 0 where no cost is known
+  // Estimated and provider-billed USD costs (0 if unknown).
   double estimated_cost = 10;
   double actual_cost = 11;
-  // Sessions counted, each once
+  // Distinct session count.
   int64 sessions = 12;
-  // Model calls
+  // Model API call count.
   optional int64 api_calls = 13;
-  // Tool calls the sessions made
+  // Tool call count.
   optional int64 tool_calls = 14;
-  // The latest session start or the latest write of a model call record, as the read says
+  // Latest session start or model call write timestamp depending on grouping.
   google.protobuf.Timestamp last_used = 15;
-  // Mean of input plus output tokens for each session or for each model call record, as the read says
+  // Mean (input + output) tokens per session or per call record depending on grouping.
   optional double average_tokens = 16;
 }
 
-// The usage of a profile's sessions that started after the asked moment. A model call record sums the calls that one session made to
-// one model and provider, either for the main agent loop or for one helper task. Each list puts the most input plus output tokens first
-// unless it says otherwise
+// Usage analytics grouped across multiple dimensions, sorted by (input + output) tokens descending unless noted.
 message AnalyticsResponse {
-  // The profile that was read
+  // Evaluated profile name.
   string profile = 1;
-  // By the day the sessions started, oldest first: day, input, output, cache_read, reasoning, estimated_cost, actual_cost, sessions and
-  // api_calls
+  // Daily totals sorted chronologically (populates day, tokens, costs, sessions, api_calls).
   repeated UsageRow daily = 2;
-  // By the model of the sessions that have one, where an empty model makes a group of its own: model, input, output, estimated_cost,
-  // sessions and api_calls
+  // Usage grouped by session model, including an empty-model bucket (populates model, input, output, estimated_cost, sessions, api_calls).
   repeated UsageRow models = 3;
-  // Every session in one row, or with model_rows_only every session whose model is not empty: input, output, cache_read, reasoning,
-  // estimated_cost, actual_cost, sessions and api_calls
+  // Overall totals across all matching sessions (or non-empty model sessions when model_rows_only is true).
   UsageRow totals = 4;
-  // From the session counters, by the model and billing provider of the sessions whose model is not empty: model, provider, input,
-  // output, cache_read, reasoning, estimated_cost, actual_cost, sessions, api_calls, tool_calls, last_used as the latest start, and
-  // average_tokens for each session
+  // Session-level metrics grouped by non-empty model and billing provider.
   repeated UsageRow routes = 5;
-  // The tool calls in the groups of routes, in no set order: model, provider and tool_calls
+  // Tool call counts matching route groups in arbitrary order (populates model, provider, tool_calls).
   repeated UsageRow route_tool_calls = 6;
-  // From the main agent loop's model call records whose model is not empty, by model and billing provider: model, provider, input,
-  // output, cache_read, reasoning, estimated_cost, actual_cost, sessions, api_calls, last_used as the latest write, and average_tokens for
-  // each record
+  // Main agent loop metrics from model call records grouped by non-empty model and billing provider.
   repeated UsageRow call_routes = 7;
-  // From the helper tasks' model call records, by model, task and billing provider: model, task, provider, input, output, cache_read,
-  // reasoning, estimated_cost, sessions, api_calls, and last_used as the latest write
+  // Helper task metrics from model call records grouped by model, task, and billing provider.
   repeated UsageRow tasks = 8;
 }
 
-// Process that runs a session now
+// Live process currently owning a session.
 message Owner {
-  // The process key, empty while no process runs the session
+  // Process key, or empty if unowned.
   string process = 1;
   int32 pid = 2;
-  // window, server or command
+  // Process role: "window", "server", or "command".
   string purpose = 3;
   string host = 4;
-  // The process that answers is the one that runs it
+  // True if the responding server process owns the session.
   bool here = 5;
   google.protobuf.Timestamp since = 6;
 }

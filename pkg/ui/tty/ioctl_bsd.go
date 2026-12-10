@@ -4,5 +4,5 @@ package tty
 
 import "golang.org/x/sys/unix"
 
-// ioctlGetTermios is the ioctl request that reads the termios modes on macOS and the BSD systems
+// ioctlGetTermios is the ioctl request code for reading termios on macOS and BSD.
 const ioctlGetTermios = unix.TIOCGETA

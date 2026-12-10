@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Kernel sigaction record, room for every architecture's layout
+// kernelSigaction matches the Linux kernel sigaction struct layout.
 type kernelSigaction [8]uint64
 
 func rtSigaction(act, old *kernelSigaction) error {
@@ -22,8 +22,7 @@ func rtSigaction(act, old *kernelSigaction) error {
 	return nil
 }
 
-// stopDefault sets SIGTSTP to its default action and sends SIGTSTP to the process group. It returns a call that restores the runtime
-// handler, and restores the handler itself when the send fails
+// stopDefault resets SIGTSTP to SIG_DFL, sends SIGTSTP to the process group, and returns a restore function.
 func stopDefault() (func() error, error) {
 	var dfl, saved kernelSigaction
 	if err := rtSigaction(&dfl, &saved); err != nil {
@@ -36,7 +35,7 @@ func stopDefault() (func() error, error) {
 	return restore, nil
 }
 
-// parentOf reads the parent process ID for pid from /proc/<pid>/stat
+// parentOf reads the parent PID for pid from /proc/<pid>/stat.
 func parentOf(pid int) (int, error) {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
@@ -45,7 +44,7 @@ func parentOf(pid int) (int, error) {
 	s := string(b)
 	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
 	if len(fields) < 2 {
-		return 0, errors.New("tty: unreadable process status of " + strconv.Itoa(pid))
+		return 0, errors.New("tty: unreadable process status for pid " + strconv.Itoa(pid))
 	}
 	return strconv.Atoi(fields[1])
 }

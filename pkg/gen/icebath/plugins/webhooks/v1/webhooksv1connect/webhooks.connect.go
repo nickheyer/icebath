@@ -94,18 +94,18 @@ var (
 
 // WebhooksServiceClient is a client for the icebath.plugins.webhooks.v1.WebhooksService service.
 type WebhooksServiceClient interface {
-	// Webhooks of the profile by name, and how the listener stands
+	// Lists profile webhooks, listener status, available kinds, signature schemes, and schedulable jobs.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a webhook, or changes the one the original name names. A webhook made is given its secret this once
+	// Creates or updates a webhook; returns the generated secret once on creation.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Gives the webhook a new secret, given this once, the old one taken beside it for as long as webhooks.rotation_overlap says
+	// Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap.
 	Rotate(context.Context, *v1.NameRequest) (*v1.SaveResponse, error)
-	// Sends the webhook a signed test event as a service would
+	// Dispatches a signed synthetic test event to the webhook.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Events received lately, newest first, those of one webhook when a name is given
+	// Lists recent webhook deliveries (newest first), optionally filtered by webhook name.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Puts what the kind of the webhook keeps for it right now, such as its subscriptions of Microsoft Graph
+	// Renews external subscriptions managed by the webhook's kind (e.g. Microsoft Graph).
 	Renew(context.Context, *v1.NameRequest) (*v1.RenewResponse, error)
 }
 
@@ -118,18 +118,18 @@ func NewWebhooksServiceClient(client *connect.Client) WebhooksServiceClient {
 // WebhooksServiceHandler is an implementation of the icebath.plugins.webhooks.v1.WebhooksService
 // service.
 type WebhooksServiceHandler interface {
-	// Webhooks of the profile by name, and how the listener stands
+	// Lists profile webhooks, listener status, available kinds, signature schemes, and schedulable jobs.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a webhook, or changes the one the original name names. A webhook made is given its secret this once
+	// Creates or updates a webhook; returns the generated secret once on creation.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
-	// Gives the webhook a new secret, given this once, the old one taken beside it for as long as webhooks.rotation_overlap says
+	// Rotates a webhook's secret, returning the new secret once while accepting the previous secret during webhooks.rotation_overlap.
 	Rotate(context.Context, *v1.NameRequest) (*v1.SaveResponse, error)
-	// Sends the webhook a signed test event as a service would
+	// Dispatches a signed synthetic test event to the webhook.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Events received lately, newest first, those of one webhook when a name is given
+	// Lists recent webhook deliveries (newest first), optionally filtered by webhook name.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Puts what the kind of the webhook keeps for it right now, such as its subscriptions of Microsoft Graph
+	// Renews external subscriptions managed by the webhook's kind (e.g. Microsoft Graph).
 	Renew(context.Context, *v1.NameRequest) (*v1.RenewResponse, error)
 }
 

@@ -16,7 +16,7 @@ func Register(host *status.Status, pj *projects.Projects) {
 	host.Register(report{projects: pj})
 }
 
-// The projects of this computer: the one the profile works in at every depth, and every project with its folders in the full report
+// Sections returns active project and project folder status rows.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Project", Value: "None", Mark: status.Off}
 	if active, ok := r.projects.Active(ask.Config); ok {
@@ -33,7 +33,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	listed, err := r.projects.List(false)
 	if err != nil {
-		return []status.Section{{Name: status.Sessions, Rows: []status.Row{row, {Label: "Projects", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Sessions, Rows: []status.Row{row, {Label: "Projects", Value: "Cannot be read", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	every := status.Row{Label: "Projects", Value: strs.Count(len(listed), "project")}

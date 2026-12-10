@@ -16,11 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// TestTokenRequestsKeepTheBodyOnTheirOrigin checks every token request shape (a refresh token grant with client_secret_basic, an
-// authorization code grant with a PKCE verifier, a device code grant, and a JSON code exchange) on Client, on Compact and on a plain
-// client without a redirect check. A 307 or 308 on the endpoint origin posts the body and the credentials again. A 307 or 308 to
-// another port or host comes back as the reply before the other server gets anything, so the body never leaves the origin. A 302 or 303
-// to another origin reaches it as a GET without the body, the Authorization header and the Referer
+// TestTokenRequestsKeepTheBodyOnTheirOrigin verifies that same-origin redirects preserve POST bodies and auth headers,
+// cross-origin 307/308 redirects stop, and cross-origin 302/303 redirects strip credentials.
 func TestTokenRequestsKeepTheBodyOnTheirOrigin(t *testing.T) {
 	o := serveOAuth(t)
 	none := httpx.Env(func(string) string { return "" })
@@ -60,50 +57,49 @@ func TestTokenRequestsKeepTheBodyOnTheirOrigin(t *testing.T) {
 						t.Fatalf("%s %d: %v", name, status, err)
 					}
 					if len(hops) == 0 || hops[0].method != http.MethodPost || !strings.Contains(hops[0].body, "secret") {
-						t.Fatalf("%s %d: the token request came in the form %+v", name, status, hops)
+						t.Fatalf("%s %d: unexpected initial token request: %+v", name, status, hops)
 					}
 					resent := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect
 					switch {
 					case c.kept && resent:
 						if reply.Status != http.StatusOK || len(hops) != 2 || hops[1].method != http.MethodPost || hops[1].body != hops[0].body ||
 							hops[1].header.Get("Authorization") != hops[0].header.Get("Authorization") {
-							t.Errorf("%s %d: the redirect on the origin came to %+v", name, status, hops)
+							t.Errorf("%s %d: same-origin redirect mismatch: %+v", name, status, hops)
 						}
 					case resent:
 						if reply.Status != status || len(hops) != 1 {
-							t.Errorf("%s %d: the body bound for another origin came to %+v with the reply %d", name, status, hops, reply.Status)
+							t.Errorf("%s %d: cross-origin 307/308 leaked body: %+v (status %d)", name, status, hops, reply.Status)
 						}
 					case reply.Status != http.StatusOK || len(hops) != 2 || hops[1].method != http.MethodGet || hops[1].body != "":
-						t.Errorf("%s %d: the redirect came to %+v with the reply %d", name, status, hops, reply.Status)
+						t.Errorf("%s %d: unexpected GET redirect: %+v (status %d)", name, status, hops, reply.Status)
 					case !c.kept && (hops[1].header.Get("Authorization") != "" || hops[1].referer != ""):
-						t.Errorf("%s %d: the other origin got a credential: %+v", name, status, hops[1])
+						t.Errorf("%s %d: cross-origin redirect leaked credentials: %+v", name, status, hops[1])
 					}
 				}
 			}
 		}
 	}
-	// A sign-in read with a token in its header keeps the token on the endpoint origin
+	// Authenticated GET requests keep the Authorization header only on same-origin redirects.
 	for _, c := range o.cases() {
 		o.route(http.StatusFound, c.to)
 		reply, err := Get(context.Background(), Client(none, 10*time.Second), o.home+"/token", map[string]string{"Authorization": "token gh-secret"})
 		hops := o.taken()
 		if err != nil || reply.Status != http.StatusOK || len(hops) != 2 || hops[0].header.Get("Authorization") != "token gh-secret" {
-			t.Fatalf("%s: the read came to %+v: %v", c.name, hops, err)
+			t.Fatalf("%s: unexpected GET request: %+v: %v", c.name, hops, err)
 		}
 		if (hops[1].header.Get("Authorization") == "token gh-secret") != c.kept || !c.kept && hops[1].referer != "" {
-			t.Errorf("%s: the redirect came in the form %+v", c.name, hops[1])
+			t.Errorf("%s: unexpected redirect headers: %+v", c.name, hops[1])
 		}
 	}
 }
 
-// oauthHop is one request that a test server took
+// oauthHop records one HTTP request received by the test server.
 type oauthHop struct {
 	method, referer, body string
 	header                http.Header
 }
 
-// oauthOrigins serves one handler at three loopback addresses: home, mapped (the home port under its IPv4-mapped IPv6 host, another host
-// on the same port) and other (a second port). /token answers the routed redirect, and every other path answers {} as JSON
+// oauthOrigins serves one handler across same-origin, IPv6-mapped loopback, and alternate-port URLs.
 type oauthOrigins struct {
 	home, mapped, other string
 
@@ -113,7 +109,7 @@ type oauthOrigins struct {
 	hops   []oauthHop
 }
 
-// serveOAuth starts the two test servers on loopback
+// serveOAuth starts two loopback test HTTP servers.
 func serveOAuth(t *testing.T) *oauthOrigins {
 	t.Helper()
 	o := &oauthOrigins{}
@@ -130,8 +126,7 @@ func serveOAuth(t *testing.T) *oauthOrigins {
 	return o
 }
 
-// cases returns a redirect on the same origin, one to another host on the same port and one to another port, and reports for each
-// redirect whether the credentials may follow it
+// cases returns redirect targets and whether credentials may follow each.
 func (o *oauthOrigins) cases() []struct {
 	name, to string
 	kept     bool
@@ -142,14 +137,14 @@ func (o *oauthOrigins) cases() []struct {
 	}{{"same origin", o.home + "/next", true}, {"host", o.mapped + "/next", false}, {"port", o.other + "/next", false}}
 }
 
-// route sets the redirect status and address, and forgets the requests taken so far
+// route configures the redirect status and target, resetting recorded hops.
 func (o *oauthOrigins) route(status int, to string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.status, o.to, o.hops = status, to, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns a copy of requests recorded since the last route call.
 func (o *oauthOrigins) taken() []oauthHop {
 	o.mu.Lock()
 	defer o.mu.Unlock()

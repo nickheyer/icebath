@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// A style file sets glyphs by name over its base, says its greetings and brings its banner art. An unknown glyph, or a glyph set to the
-// wrong kind of value, refuses the file
+// Verify that custom glyphs, brand strings, and banner art override the base theme, and invalid glyph definitions fail.
 func TestAStyleFileBringsItsMarksWordsAndArt(t *testing.T) {
 	file := `
 name: Frost
@@ -24,7 +23,7 @@ glyphs:
   tool_prefix_is_no_mark_but: x
 `
 	if _, err := Parse("frost", []byte(file)); err == nil || !strings.Contains(err.Error(), "tool_prefix_is_no_mark_but") {
-		t.Fatalf("an unknown glyph was taken: %v", err)
+		t.Fatalf("expected unknown glyph to fail, got err=%v", err)
 	}
 	file = `
 name: Frost
@@ -51,7 +50,7 @@ banner:
 	}
 	base, _ := Named("taro")
 	if look.Glyphs.Prompt != "❯" || look.Glyphs.HeavyTick != "╬" || look.Glyphs.Tool != base.Glyphs.Tool {
-		t.Errorf("marks prompt %q, heavy tick %q, tool %q, want ❯, ╬ and the base's %q", look.Glyphs.Prompt, look.Glyphs.HeavyTick,
+		t.Errorf("glyphs prompt=%q heavy_tick=%q tool=%q; want ❯, ╬, %q", look.Glyphs.Prompt, look.Glyphs.HeavyTick,
 			look.Glyphs.Tool, base.Glyphs.Tool)
 	}
 	if !slices.Equal(look.Glyphs.Spinner, []string{"◐", "◓", "◑", "◒"}) || string(look.Glyphs.Ramp) != "abcdefgh" {
@@ -65,19 +64,18 @@ banner:
 	}
 	for _, bad := range []string{"glyphs: {prompt: 5}", "glyphs: {ramp: abc}", "glyphs: {spinner: [a, 2]}", "glyphs: {chords: x}"} {
 		if _, err := Parse("bad", []byte(bad)); err == nil {
-			t.Errorf("%s was taken", bad)
+			t.Errorf("expected %s to fail parsing", bad)
 		}
 	}
 	if accent, ok := look.Part("accent"); !ok || accent != look.Accent {
-		t.Errorf("the part accent is %v, want %v", accent, look.Accent)
+		t.Errorf("Part(\"accent\") = %v, want %v", accent, look.Accent)
 	}
 	if _, ok := look.Part("nothing"); ok {
-		t.Error("a part named nothing has a color")
+		t.Error("expected unknown part \"nothing\" to return false")
 	}
 }
 
-// A style file paints its colors and ring over its base, keeps the base color for each part it leaves out, and takes the name and about it
-// gives
+// Verify that style files override specified colors, ring, name, and about while preserving remaining base colors.
 func TestAStyleFilePaintsOverItsBase(t *testing.T) {
 	look, err := Parse("frost", []byte("name: Frost\nabout: Cold\ncolors:\n  text_dim: \"#010203\"\n  ring: [\"#0a0b0c\"]\n"))
 	if err != nil {
@@ -85,40 +83,39 @@ func TestAStyleFilePaintsOverItsBase(t *testing.T) {
 	}
 	base, _ := Named(stylefile.DefaultName)
 	if look.Name != "frost" || look.About != "Cold" || look.TextDim != Hex(0x010203) || look.Accent != base.Accent {
-		t.Errorf("name %q, about %q, text_dim %v and accent %v, want frost, Cold, #010203 and the base's %v", look.Name, look.About,
+		t.Errorf("got name=%q about=%q text_dim=%v accent=%v; want frost, Cold, #010203, %v", look.Name, look.About,
 			look.TextDim, look.Accent, base.Accent)
 	}
 	if !slices.Equal(look.Ring, []color.Color{Hex(0x0a0b0c)}) {
 		t.Errorf("ring %v", look.Ring)
 	}
 	if dim, ok := look.Part(" Text_Dim "); !ok || dim != Hex(0x010203) {
-		t.Errorf("the part text_dim is %v", dim)
+		t.Errorf("Part(\" Text_Dim \") = %v, want #010203", dim)
 	}
 	if plain, err := Parse("plainer", []byte("{}")); err != nil || plain.About != "Custom style" || plain.Name != "plainer" {
-		t.Errorf("a file that sets nothing gave %+v and %v", plain.ID(), err)
+		t.Errorf("empty style file returned %+v, err=%v", plain.ID(), err)
 	}
 	if c, ok := RGB("#ff0080"); !ok || c != Hex(0xff0080) {
-		t.Errorf("#ff0080 reads as %v", c)
+		t.Errorf("RGB(\"#ff0080\") = %v, want #ff0080", c)
 	}
 	if _, ok := RGB("accent"); ok {
-		t.Error("accent reads as a #rrggbb color")
+		t.Error("expected RGB(\"accent\") to fail")
 	}
 }
 
-// The kit has a look for every built-in style that stylefile lists, and every look in the kit is listed
+// Verify that Names() matches stylefile.Builtin() and every built-in name resolves.
 func TestTheKitHasALookForEveryBuiltInStyle(t *testing.T) {
 	if !slices.Equal(Names(), stylefile.Builtin()) {
-		t.Errorf("the kit has the styles %v, and a style file may start from %v", Names(), stylefile.Builtin())
+		t.Errorf("theme.Names() = %v, stylefile.Builtin() = %v", Names(), stylefile.Builtin())
 	}
 	for _, name := range stylefile.Builtin() {
 		if look, ok := Named(name); !ok || look.Name != name {
-			t.Errorf("the built-in style %s has no look", name)
+			t.Errorf("Named(%q) failed", name)
 		}
 	}
 }
 
-// Every color part and every glyph stylefile knows has a field in the kit, of the type its shape fills, and every field for a color part
-// or a glyph is one stylefile knows
+// Verify 1:1 field mapping between stylefile color/glyph definitions and Theme/Glyphs structs.
 func TestEveryPartAndGlyphOfAStyleFileHasAField(t *testing.T) {
 	themes := reflect.TypeFor[Theme]()
 	painting := 0
@@ -128,11 +125,11 @@ func TestEveryPartAndGlyphOfAStyleFileHasAField(t *testing.T) {
 		}
 	}
 	if len(painted) != len(stylefile.Parts()) || painting != len(painted) {
-		t.Errorf("%d parts have %d fields, and the theme paints %d colors", len(stylefile.Parts()), len(painted), painting)
+		t.Errorf("len(stylefile.Parts())=%d len(painted)=%d themeColorFields=%d", len(stylefile.Parts()), len(painted), painting)
 	}
 	for _, part := range stylefile.Parts() {
 		if i, ok := painted[part]; !ok || themes.Field(i).Type != reflect.TypeFor[color.Color]() {
-			t.Errorf("the part %s has no color field", part)
+			t.Errorf("part %s is missing a Theme color field", part)
 		}
 	}
 	fills := map[stylefile.Shape]reflect.Type{stylefile.Text: reflect.TypeFor[string](), stylefile.Symbol: reflect.TypeFor[string](),
@@ -142,23 +139,23 @@ func TestEveryPartAndGlyphOfAStyleFileHasAField(t *testing.T) {
 	for name, shape := range stylefile.Glyphs() {
 		i, ok := drawn[name]
 		if !ok {
-			t.Errorf("the glyph %s has no field", name)
+			t.Errorf("glyph %s is missing a Glyphs field", name)
 			continue
 		}
 		if other, twice := taken[i]; twice {
-			t.Errorf("the glyphs %s and %s share the field %s", name, other, glyphs.Field(i).Name)
+			t.Errorf("glyphs %s and %s map to the same field %s", name, other, glyphs.Field(i).Name)
 		}
 		taken[i] = name
 		if want, fixed := fills[shape]; fixed && glyphs.Field(i).Type != want {
-			t.Errorf("the glyph %s takes %v, and its field is %v", name, want, glyphs.Field(i).Type)
+			t.Errorf("glyph %s expects type %v, field has %v", name, want, glyphs.Field(i).Type)
 		}
 	}
 	if len(taken) != glyphs.NumField() {
-		t.Errorf("stylefile knows %d glyphs, and Glyphs has %d fields", len(taken), glyphs.NumField())
+		t.Errorf("mapped %d glyphs, Glyphs has %d fields", len(taken), glyphs.NumField())
 	}
 	for _, look := range All() {
 		if len(look.Glyphs.Ramp) != stylefile.Steps {
-			t.Errorf("the ramp in %s has %d symbols, want %d", look.Name, len(look.Glyphs.Ramp), stylefile.Steps)
+			t.Errorf("ramp in %s has %d symbols, want %d", look.Name, len(look.Glyphs.Ramp), stylefile.Steps)
 		}
 	}
 }

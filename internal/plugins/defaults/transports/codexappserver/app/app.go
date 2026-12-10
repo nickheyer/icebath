@@ -1,5 +1,4 @@
-// The Codex app page: the codex program and its install, the profile providers and which of them Codex runs, the Codex sign-in, the app
-// servers that run for sessions, the Codex plugins and MCP servers, and the area options
+// Package app implements the Codex app settings page, live server list, and plugin/MCP inspection screens.
 package app
 
 import (
@@ -28,10 +27,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The page group headings
+// Page section group headings.
 const (
 	providersGroup = "Providers"
-	signInGroup    = "Codex's own sign-in"
+	signInGroup    = "Codex sign-in"
 	optionsGroup   = "Options"
 )
 
@@ -60,12 +59,12 @@ func (connector) Connectors(conn *connect.Client) []providerapp.Connector {
 	}}
 }
 
-// The page on one profile
+// page stores UI state for one profile's Codex app screen.
 type page struct {
 	kit      *tui.Kit
 	service  codexappserverv1connect.CodexAppServiceClient
 	settings configv1connect.ConfigServiceClient
-	// profile is the profile for the page. Empty means the active profile
+	// Profile targeted by this page (empty uses the active profile).
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -73,20 +72,18 @@ type page struct {
 	status  *codexappserverv1.StatusResponse
 	loaded  bool
 	err     error
-	// account is the Codex account from the last read, or nil until a read finishes, and unread explains why the last account read failed
+	// Latest Codex account status and any read error message.
 	account *codexappserverv1.AccountResponse
 	unread  string
-	// Rows as last listed
+	// Current table rows in display order.
 	rows []row
-	// asked counts the status reads requested and heard is the number for the last accepted read, so the page drops a read that answers
-	// after a later read
+	// Request sequence numbers used to discard out-of-order status responses.
 	asked, heard int
-	// The report of the last switch of each provider onto the Codex app or off it, by the provider's name
+	// Latest enable/disable report lines keyed by provider name.
 	reports map[string][]string
 }
 
-// row is a page row: the program, a provider, the Codex account or an action on that account, the app servers, the Codex extras, an
-// option or the advanced options row
+// row represents one item in the Codex app list.
 type row struct {
 	program  bool
 	provider *codexappserverv1.Provider
@@ -98,7 +95,7 @@ type row struct {
 	advanced bool
 }
 
-// Something a row does, its name, what it does and the word on its button
+// act describes an interactive account action row.
 type act struct {
 	title, about, verb string
 	run                func(l *cards.List) tea.Cmd
@@ -137,7 +134,7 @@ func (p *page) openIn(hub *cards.Hub) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the Codex app...")
+				p.hub.Busy("Loading Codex app status...")
 				return tea.Batch(p.read(func() tea.Cmd {
 					p.hub.Quiet()
 					return nil
@@ -158,13 +155,12 @@ func (p *page) openIn(hub *cards.Hub) tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil), p.read(nil))
 }
 
-// Whether the profile signs Codex in with Codex's own sign-in, as last read
+// own reports whether the profile uses Codex's built-in sign-in.
 func (p *page) own() bool {
 	return p.status.GetSignIn() == codexappconfig.ByCodex
 }
 
-// read reads the Codex app's status, with the program looked at, then runs then. With Codex's own sign-in its account is read too. A failed
-// read of either raises its reason as a toast on the first failure after a good read and when a then waits on it.
+// read refreshes Codex app status (and account state when using Codex sign-in), then runs then.
 func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -203,8 +199,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// order returns the page rows once read: the program, the providers, the Codex sign-in while the profile uses it, the app servers, the
-// Codex extras, then the options and the advanced options row. It also returns the advanced options row cells when that row exists
+// order builds the ordered page rows and returns any advanced option summary cells.
 func (p *page) order() ([]row, []string) {
 	if p.status == nil {
 		return nil, nil
@@ -231,18 +226,18 @@ func (p *page) order() ([]row, []string) {
 	return rows, advanced
 }
 
-// acts returns the actions for the Codex sign-in: signing in, in a browser or by a code, and signing out while signed in
+// acts returns sign-in and sign-out actions for the Codex account section.
 func (p *page) acts() []*act {
 	if p.account == nil {
 		return nil
 	}
 	out := []*act{
-		{"Sign in", "Opens the ChatGPT sign-in for Codex in a browser on this computer.", "sign in", func(*cards.List) tea.Cmd { return p.signIn(false) }},
+		{"Sign in", "Open the ChatGPT sign-in flow for Codex in a local browser.", "sign in", func(*cards.List) tea.Cmd { return p.signIn(false) }},
 		{"Sign in by code", "Use a code to sign in from a browser on another device.", "sign in",
 			func(*cards.List) tea.Cmd { return p.signIn(true) }},
 	}
 	if p.account.GetSigned() {
-		out = append(out, &act{"Sign out", "Signs Codex out. Sessions on the Codex app can't continue until it is signed in again.", "sign out", p.signOut})
+		out = append(out, &act{"Sign out", "Sign Codex out. Codex app sessions cannot continue until signed in again.", "sign out", p.signOut})
 	}
 	return out
 }
@@ -298,7 +293,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// detail returns the lines under the list about the current row, never repeating the row text or the first line
+// detail returns the detail lines displayed below the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -331,12 +326,12 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// What a Codex thread of the profile is handed of its MCP servers and of Codex's plugins, as the last read says
+// handoverLines formats the profile's MCP server handover and Codex plugin status for display.
 func (p *page) handoverLines() []string {
 	t := p.kit.Env.Theme
 	handover := p.status.GetHandover()
 	if handover == nil {
-		return []string{"Codex's own plugins and MCP servers, and what a thread of the profile is handed."}
+		return []string{"Codex plugins, MCP servers, and thread configuration for this profile."}
 	}
 	var servers, plugins, problems []string
 	if handed := handover.GetHanded(); len(handed) > 0 {
@@ -347,23 +342,23 @@ func (p *page) handoverLines() []string {
 				names[i] += " as " + codexName
 			}
 			if dropped := server.GetDropped(); len(dropped) > 0 {
-				names[i] += " (left out: " + strings.Join(dropped, ", ") + ")"
+				names[i] += " (omitted: " + strings.Join(dropped, ", ") + ")"
 			}
 		}
-		servers = append(servers, "Codex runs "+strs.Count(len(names), "MCP server")+" of the profile itself: "+strs.And(names)+".")
+		servers = append(servers, "Codex runs "+strs.Count(len(names), "MCP server")+" directly: "+strs.And(names)+".")
 	}
 	if kept := handover.GetKept(); len(kept) > 0 {
 		names := make([]string, len(kept))
 		for i, server := range kept {
 			names[i] = server.GetName() + " (" + server.GetReason() + ")"
 		}
-		servers = append(servers, "icebath keeps running "+strs.And(names)+".")
+		servers = append(servers, "icebath continues managing "+strs.And(names)+".")
 	}
 	if owned := handover.GetOwned(); len(owned) > 0 {
-		servers = append(servers, render.Warm("Codex's own settings name "+strs.And(owned)+", so Codex runs its own servers of those names.", t))
+		servers = append(servers, render.Warm("Codex configures "+strs.And(owned)+" in its own settings and runs them directly.", t))
 	}
 	if len(servers) == 0 {
-		servers = append(servers, "Codex is handed none of the profile's MCP servers.")
+		servers = append(servers, "No profile MCP servers are passed to Codex.")
 	}
 	if ready := handover.GetReady(); len(ready) > 0 {
 		plugins = append(plugins, "Codex plugins ready: "+strs.And(ready)+".")
@@ -373,7 +368,7 @@ func (p *page) handoverLines() []string {
 		for i, plugin := range off {
 			names[i] = pluginID(plugin) + " (" + plugin.GetAvailability() + ")"
 		}
-		plugins = append(plugins, render.Dim("Left off, as Codex says they can't be used: "+strs.And(names)+".", t))
+		plugins = append(plugins, render.Dim("Disabled because Codex marked them unavailable: "+strs.And(names)+".", t))
 	}
 	if problem := handover.GetProblem(); problem != "" {
 		problems = append(problems, render.Bad(strs.Full(problem), t))
@@ -381,7 +376,7 @@ func (p *page) handoverLines() []string {
 	return render.Blocks(servers, plugins, problems)
 }
 
-// A plugin of Codex by the id Codex knows it by, its name at its marketplace
+// pluginID returns the marketplace-qualified plugin identifier.
 func pluginID(plugin *codexappserverv1.Plugin) string {
 	if plugin.GetMarketplace() == "" {
 		return plugin.GetName()
@@ -389,25 +384,25 @@ func pluginID(plugin *codexappserverv1.Plugin) string {
 	return plugin.GetName() + "@" + plugin.GetMarketplace()
 }
 
-// Whether Codex says the plugin can be used: an availability it does not give, as older releases do, counts as one
+// usable reports whether Codex marks the plugin as available.
 func usable(plugin *codexappserverv1.Plugin) bool {
 	available := strings.TrimSpace(plugin.GetAvailability())
 	return available == "" || strings.EqualFold(available, "AVAILABLE")
 }
 
-// accountLines describes the Codex account: who is signed in, on what plan, and how much of each limit is used
+// accountLines formats the Codex account status, plan, and rate limit usage.
 func (p *page) accountLines() []string {
 	t := p.kit.Env.Theme
 	switch {
 	case p.account == nil:
-		return []string{"Codex stores its sign-in in its own folder."}
+		return []string{"Codex stores credentials in its own directory."}
 	case !p.account.GetSigned():
 		return render.Blocks([]string{"Codex is not signed in."}, []string{render.Dim("Sign in below.", t)})
 	}
 	var head []string
 	switch kind := p.account.GetKind(); kind {
 	case "":
-		head = []string{"Codex needs no sign-in of its own, as the model provider its own settings name takes no OpenAI sign-in."}
+		head = []string{"Codex does not need a separate sign-in because its configured provider does not require an OpenAI login."}
 	case appserver.AccountAPIKey:
 		head = []string{"Signed in with an API key."}
 	case appserver.AccountChatGPT:
@@ -421,9 +416,9 @@ func (p *page) accountLines() []string {
 	}
 	var limits []string
 	for _, limit := range p.account.GetLimits() {
-		line := fmt.Sprintf("%d%% of the limit used", limit.GetUsed())
+		line := fmt.Sprintf("%d%% of limit used", limit.GetUsed())
 		if minutes := limit.GetMinutes(); minutes > 0 {
-			line = fmt.Sprintf("%d%% of the %s limit used", limit.GetUsed(), strs.Span(time.Duration(minutes)*time.Minute))
+			line = fmt.Sprintf("%d%% of %s limit used", limit.GetUsed(), strs.Span(time.Duration(minutes)*time.Minute))
 		}
 		if resets := limit.GetResets(); resets != nil {
 			line += ", resets " + resets.AsTime().Local().Format("Jan 2 15:04")
@@ -463,7 +458,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	case r.provider != nil:
 		return p.turn(r.provider)
 	case r.account:
-		p.hub.Busy("Reading Codex's sign-in...")
+		p.hub.Busy("Checking Codex sign-in...")
 		return p.read(func() tea.Cmd {
 			p.hub.Quiet()
 			return nil
@@ -481,7 +476,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	return open()
 }
 
-// Installs Codex, or updates it to the release icebath was made with
+// install installs or updates the pinned Codex binary.
 func (p *page) install() tea.Cmd {
 	p.hub.Busy("Installing Codex...")
 	return tui.Call(p.hub, func() (*codexappserverv1.InstallResponse, error) {
@@ -493,18 +488,18 @@ func (p *page) install() tea.Cmd {
 	})
 }
 
-// turn moves the provider onto the Codex app, or back onto the icebath agent
+// turn switches the provider between the Codex app and the built-in icebath agent.
 func (p *page) turn(provider *codexappserverv1.Provider) tea.Cmd {
 	on := !provider.GetOn()
 	if on {
-		p.hub.Busy("Putting " + provider.GetTitle() + " on the Codex app...")
+		p.hub.Busy("Enabling Codex app for " + provider.GetTitle() + "...")
 	} else {
-		p.hub.Busy("Taking " + provider.GetTitle() + " off the Codex app...")
+		p.hub.Busy("Disabling Codex app for " + provider.GetTitle() + "...")
 	}
 	return tui.Call(p.hub, func() (*codexappserverv1.UseResponse, error) {
 		return p.service.Use(p.kit.Env.Ctx, &codexappserverv1.UseRequest{Profile: p.profile, Provider: provider.GetName(), On: on})
 	}, func(done *codexappserverv1.UseResponse) tea.Cmd {
-		// The head of the report is told at once, and the whole report stays under the provider's row
+		// Show the summary line immediately and keep the full report under the provider row.
 		if p.reports == nil {
 			p.reports = map[string][]string{}
 		}
@@ -513,13 +508,13 @@ func (p *page) turn(provider *codexappserverv1.Provider) tea.Cmd {
 	})
 }
 
-// signIn starts a Codex sign-in. It copies the sign-in link and shows the code to type there, while Codex waits for the sign-in to finish
+// signIn initiates a Codex sign-in flow and copies the login URL to the clipboard.
 func (p *page) signIn(device bool) tea.Cmd {
-	p.hub.Busy("Starting the sign-in...")
+	p.hub.Busy("Starting sign-in...")
 	return tui.Call(p.hub, func() (*codexappserverv1.SignInResponse, error) {
 		return p.service.SignIn(p.kit.Env.Ctx, &codexappserverv1.SignInRequest{Profile: p.profile, Device: device})
 	}, func(started *codexappserverv1.SignInResponse) tea.Cmd {
-		told := "Open the copied link on this computer: " + started.GetUrl() + ". After signing in, refresh this screen."
+		told := "Open the copied link on this machine: " + started.GetUrl() + ". After signing in, refresh this screen."
 		if code := started.GetCode(); code != "" {
 			told = "Open the copied link on any device: " + started.GetUrl() + " and enter the code " + code + ". After signing in, refresh this screen."
 		}
@@ -527,9 +522,9 @@ func (p *page) signIn(device bool) tea.Cmd {
 	})
 }
 
-// Asks before Codex is signed out, then signs it out
+// signOut prompts for confirmation before signing Codex out.
 func (p *page) signOut(l *cards.List) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Sign Codex out? Sessions on the Codex app can't continue until it is signed in again.", Verb: "Sign out"},
+	l.Confirm(cards.Question{Text: "Sign Codex out? Codex app sessions cannot continue until signed in again.", Verb: "Sign out"},
 		func() tea.Cmd {
 			p.hub.Busy("Signing Codex out...")
 			return tui.Call(p.hub, func() (*codexappserverv1.SignOutResponse, error) {
@@ -541,7 +536,7 @@ func (p *page) signOut(l *cards.List) tea.Cmd {
 	return nil
 }
 
-// servers lists the app servers that run for the profile sessions
+// servers opens a subview listing live Codex app server processes for this profile.
 func (p *page) servers() tea.Cmd {
 	t := p.kit.Env.Theme
 	live := p.status.GetLive()
@@ -551,7 +546,7 @@ func (p *page) servers() tea.Cmd {
 		Key:     codexappconfig.Screen + ":servers",
 		Context: cards.HubContext,
 		Intro: func() []string {
-			return []string{"The Codex app servers running for the profile's sessions, one for each session."}
+			return []string{"Codex app servers currently running for sessions in this profile."}
 		},
 		Columns: []render.Column{{Title: "Session"}, {Title: "Model", Flex: 1}, {Title: "State"}},
 		Rows: func() [][]string {
@@ -569,13 +564,13 @@ func (p *page) servers() tea.Cmd {
 			server := live[i]
 			lines := []string{fmt.Sprintf("Process %d, thread %s.", server.GetPid(), server.GetThread())}
 			if window := server.GetWindow(); window > 0 {
-				lines = append(lines, render.Dim(fmt.Sprintf("Its last request used %d%% of the model's window.", server.GetTokens()*100/window), t))
+				lines = append(lines, render.Dim(fmt.Sprintf("Last request used %d%% of the model context window.", server.GetTokens()*100/window), t))
 			}
 			if compactions := server.GetCompactions(); compactions > 0 {
-				lines = append(lines, render.Dim("Codex shortened the thread "+strs.Count(int(compactions), "time")+" here.", t))
+				lines = append(lines, render.Dim("Codex compacted the thread "+strs.Count(int(compactions), "time")+" here.", t))
 			}
 			if served := server.GetServed(); served != nil {
-				lines = append(lines, render.Dim("Last served a request at "+served.AsTime().Local().Format("15:04")+".", t))
+				lines = append(lines, render.Dim("Last request served at "+served.AsTime().Local().Format("15:04")+".", t))
 			}
 			return lines
 		},
@@ -585,14 +580,14 @@ func (p *page) servers() tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Lists Codex's own plugins and MCP servers, read from Codex
+// extras opens a subview listing Codex plugins and MCP servers.
 func (p *page) extras() tea.Cmd {
 	p.hub.Busy("Loading Codex plugins and MCP servers...")
 	return tui.Call(p.hub, func() (*codexappserverv1.ExtrasResponse, error) {
 		return p.service.Extras(p.kit.Env.Ctx, &codexappserverv1.ExtrasRequest{Profile: p.profile})
 	}, func(extras *codexappserverv1.ExtrasResponse) tea.Cmd {
 		p.hub.Quiet()
-		// The problem that kept Codex from listing everything is raised once as a toast
+		// Surface any partial listing error once as a toast.
 		var problem tea.Cmd
 		if said := extras.GetProblem(); said != "" {
 			problem = p.hub.Fail(strs.Full(said))
@@ -605,19 +600,19 @@ func (p *page) extras() tea.Cmd {
 			if plugin.GetEnabled() {
 				state = render.Good("On", t)
 			}
-			about := "From the marketplace " + plugin.GetMarketplace() + "."
+			about := "Marketplace: " + plugin.GetMarketplace() + "."
 			switch available := strings.TrimSpace(plugin.GetAvailability()); {
 			case !usable(plugin):
-				state = render.Bad("Can't be used", t)
-				about += " Codex says it is " + available + ", so sessions on the Codex app leave it off."
+				state = render.Bad("Unavailable", t)
+				about += " Codex reports status " + available + ", so Codex app sessions leave it disabled."
 			case available != "":
-				about += " Codex says it can be used."
+				about += " Codex reports it is available."
 			}
 			entries = append(entries, entry{plugin.GetName(), "Plugin", state, about})
 		}
 		for _, server := range extras.GetServers() {
 			state := strs.Filled(server.GetState(), server.GetAuth())
-			about := "Offers " + strs.Count(int(server.GetTools()), "tool") + "."
+			about := "Provides " + strs.Count(int(server.GetTools()), "tool") + "."
 			if failure := server.GetFailure(); failure != "" {
 				state, about = render.Bad("Failed", t), strs.Full(failure)
 			}

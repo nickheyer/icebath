@@ -2,8 +2,8 @@ package config
 
 const (
 	Key = "network"
-	// Every connection icebath opens tries the IPv4 addresses of a host first, for networks whose IPv6 route only times out
+	// ForceIPv4 prefers IPv4 addresses when dialing hosts, avoiding broken IPv6 routes.
 	ForceIPv4 = Key + ".force_ipv4"
-	// Variable that sets it over the file
+	// ForceIPv4Variable overrides ForceIPv4 from the environment.
 	ForceIPv4Variable = "ICEBATH_FORCE_IPV4"
 )

@@ -5,32 +5,32 @@ package icebath.plugins.googlemeet.v1;
 import "google/protobuf/timestamp.proto";
 
 service MeetService {
-  // How the profile's call stands, its current one else its last, and how the bot of the profile stands
+  // Returns current or latest call status and bot state for the profile.
   rpc Status(NodeRequest) returns (StatusResponse);
-  // Has the bot join a call, here or on a peer
+  // Instructs the bot to join a call locally or on a peer node.
   rpc Join(JoinRequest) returns (CallResponse);
-  // Has the bot leave the profile's call
+  // Instructs the bot to leave the active call.
   rpc Leave(NodeRequest) returns (CallResponse);
-  // Has the bot say the text aloud in the profile's call
+  // Converts text to speech and plays it in the active call.
   rpc Say(SayRequest) returns (SaidResponse);
-  // What was said in a call
+  // Returns the transcript for a call.
   rpc Transcript(TranscriptRequest) returns (TranscriptResponse);
-  // Calls the profile keeps, newest first
+  // Lists recorded calls for the profile, newest first.
   rpc Calls(NodeRequest) returns (CallsResponse);
-  // Opens the bot's own browser at Google's sign-in page for a person to sign in to the account the bot joins as
+  // Opens the bot browser to the Google sign-in page for manual authentication.
   rpc SignIn(ProfileRequest) returns (SignInResponse);
-  // Closes the browser a user signed in with, noting whether it holds a Google sign-in now
+  // Closes the sign-in browser and reports whether Google authentication succeeded.
   rpc SignedIn(ProfileRequest) returns (SignInResponse);
-  // Forgets the Google sign-in of the bot, which joins as a guest from then on
+  // Clears the bot's Google credentials so subsequent joins run as a guest.
   rpc SignOut(ProfileRequest) returns (SignInResponse);
-  // Runs the words typed after /meet at this computer: what they said
+  // Executes a local /meet slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
 message CommandRequest {
   string profile = 1;
   string line = 2;
-  // Session the words were typed in, which a summary goes to when nothing names a place
+  // Originating session ID for default summary delivery.
   string session = 3;
 }
 
@@ -39,33 +39,33 @@ message CommandResponse {
 }
 
 message ProfileRequest {
-  // Profile of the calls, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
 message NodeRequest {
   string profile = 1;
-  // Peer the bot sits in the call on, auto for the one peer that does, this computer when empty
+  // Target peer node ("auto" selects the active peer; empty targets this machine).
   string node = 2;
 }
 
 message JoinRequest {
   string profile = 1;
   string node = 2;
-  // Whole address of the call
+  // Full Google Meet URL.
   string url = 3;
-  // transcribe or speak, the setting when empty
+  // Participation mode ("transcribe" or "speak"); defaults to profile settings if empty.
   string mode = 4;
-  // Name the bot joins under, the setting when empty
+  // Bot display name; defaults to profile settings if empty.
   string name = 5;
-  // Longest the bot stays, such as 30m. None for no limit, the setting when empty
+  // Maximum call duration (for example, "30m"); "none" disables the limit, empty uses settings.
   string duration = 6;
-  // The window of the bot's browser shows, and a summary is made, the settings when unset
+  // Overrides for showing the browser window and generating a post-call summary.
   optional bool headed = 7;
   optional bool summary = 8;
-  // Places the summary goes, the setting and then the session when empty
+  // Summary delivery targets; falls back to settings and then the requesting session.
   string deliver = 9;
-  // Session that asks for the call, which the summary goes to when nothing names a place
+  // Requesting session ID used for default summary delivery.
   string session = 10;
 }
 
@@ -78,105 +78,105 @@ message SayRequest {
 message TranscriptRequest {
   string profile = 1;
   string node = 2;
-  // Call to read, the current or last one when empty
+  // Target call ID; defaults to the current or most recent call if empty.
   string id = 3;
-  // Only the last lines, this many. Every line when zero
+  // Number of trailing transcript lines to return; zero returns all lines.
   int32 last = 4;
 }
 
-// One call of the bot, as the icebath that runs it writes it
+// Call record managed by the executing icebath instance.
 message Call {
   string id = 1;
   string url = 2;
-  // transcribe or speak
+  // Participation mode: "transcribe" or "speak".
   string mode = 3;
-  // Name the bot joined under
+  // Display name used in the call.
   string name = 4;
-  // waiting, joining, lobby, in_call or left
+  // Call state: "waiting", "joining", "lobby", "in_call", or "left".
   string state = 5;
-  // Longest it stays in seconds, zero for no limit
+  // Maximum call duration in seconds; zero for no limit.
   int64 duration_seconds = 6;
   bool headed = 7;
-  // A summary is made once it ends, and the places it goes
+  // Post-call summary flag and delivery targets.
   bool summary = 8;
   string deliver = 9;
   string session = 10;
-  // Another icebath asked for it and delivers its summary
+  // True if initiated by a remote icebath instance handling summary delivery.
   bool kept = 11;
   google.protobuf.Timestamp asked = 12;
   google.protobuf.Timestamp joined = 13;
   google.protobuf.Timestamp last_caption = 14;
   google.protobuf.Timestamp ended = 15;
-  // Process of the computer that runs it, and whether that is icebath server
+  // Host process ID and whether it is running as an icebath server.
   int32 pid = 16;
   bool server = 17;
-  // Lines written down
+  // Number of captured transcript lines.
   int32 lines = 18;
   bool captioning = 19;
-  // The bot said in the call's chat who it is
+  // True if the bot posted an introduction in the call chat.
   bool announced = 20;
-  // off, on or unknown
+  // Microphone state: "off", "on", or "unknown".
   string mic = 21;
   bool speak_ready = 22;
-  // page or device, and the device the voice goes into
+  // Audio output route ("page" or "device") and target virtual device name.
   string route = 23;
   string device = 24;
   int32 spoken = 25;
   google.protobuf.Timestamp last_spoke = 26;
-  // When a person last talked over the bot
+  // Timestamp when a participant last interrupted the bot.
   google.protobuf.Timestamp barged_in = 27;
-  // Why it ended, and the last problem it met
+  // Exit reason and last recorded error.
   string reason = 28;
   string error = 29;
-  // Times another icebath took it over
+  // Count of handovers across icebath instances.
   int32 resumed = 30;
   bool summary_owed = 31;
-  // What became of the summary
+  // Summary delivery status message.
   string summary_said = 32;
-  // Path of the transcript on the computer that runs it
+  // Local transcript file path on the executing machine.
   string transcript_path = 33;
 }
 
-// A call asked of a peer that this profile follows until its summary was delivered here
+// Peer-hosted call tracked locally until summary delivery completes.
 message Followed {
   string peer = 1;
   string id = 2;
   string url = 3;
   google.protobuf.Timestamp asked = 4;
   google.protobuf.Timestamp tried = 5;
-  // Why the last look failed
+  // Error from the last status poll.
   string problem = 6;
 }
 
-// How the bot of the profile stands on this computer
+// Local status of the Google Meet bot.
 message Standing {
-  // The bot's own browser holds a Google sign-in, as the last sign-in found it, and when
+  // Cached Google sign-in state and timestamp.
   bool signed_in = 1;
   google.protobuf.Timestamp signed_at = 2;
-  // guest or signed_in, as the settings say
+  // Configured bot identity mode: "guest" or "signed_in".
   string identity = 3;
-  // A browser is open for a person to sign in
+  // True if an interactive sign-in browser is currently open.
   bool signing = 4;
-  // This icebath can start a browser for the bot
+  // True if this instance can launch a browser.
   bool launches = 5;
-  // What keeps this computer from giving the bot a virtual microphone, empty when nothing does
+  // Reason a virtual microphone cannot be created on this machine, if any.
   string device_missing = 6;
-  // Words for the user when nothing of this computer drives calls now, empty when something does
+  // Notice shown when no local process is currently driving calls, if applicable.
   string unserved = 7;
-  // This icebath drives the profile's call now
+  // True if this instance is actively driving the profile's call.
   bool driving = 8;
   repeated Followed followed = 9;
-  // People in a chat app may have the bot join, speak and leave
+  // True if chat-app users are permitted to control the bot.
   bool from_chats = 10;
-  // Peers of the profile, which the bot may sit in calls on
+  // Configured peer nodes available to host calls.
   repeated string peers = 11;
 }
 
 message StatusResponse {
-  // The call, unset for none
+  // Active or most recent call, if any.
   Call call = 1;
   string said = 2;
-  // Peer the call is on, empty for this computer
+  // Executing peer node name; empty for this machine.
   string node = 3;
   Standing standing = 4;
 }
@@ -194,9 +194,9 @@ message SaidResponse {
 message TranscriptResponse {
   string id = 1;
   repeated string lines = 2;
-  // Lines in all
+  // Total lines in the transcript.
   int32 total = 3;
-  // The call still goes on
+  // True if the call is still active.
   bool live = 4;
   string path = 5;
   string node = 6;

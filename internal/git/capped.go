@@ -12,8 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Runs git as Run does with no input, its output read up to the bytes given: a run that writes more is stopped with every process it
-// started, its result holding what came before, and cut says so. An error when it could not start or timed out first
+// Capped runs git without stdin, capturing up to most stdout bytes and killing the process group if output exceeds that limit.
+// It returns the partial result and truncated=true if capped, or an error on start failure or timeout.
 func Capped(ctx context.Context, dir string, env map[string]string, timeout time.Duration, most int, args ...string) (*Result, bool, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -49,7 +49,7 @@ func Capped(ctx context.Context, dir string, env map[string]string, timeout time
 	return result, false, nil
 }
 
-// Writer that keeps the first bytes of a run's output up to the bound given and stops the run once more comes
+// heads buffers up to most bytes and cancels the process once exceeded.
 type heads struct {
 	kept bytes.Buffer
 	most int

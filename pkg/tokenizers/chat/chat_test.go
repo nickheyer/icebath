@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Options of the vectors, named as minja's tests name them
+// Whitespace option presets matching minja's test suite.
 var (
 	plain     = Options{}
 	lstrip    = Options{LStripBlocks: true}
@@ -13,8 +13,7 @@ var (
 	lstripTrm = Options{TrimBlocks: true, LStripBlocks: true}
 )
 
-// Vectors of minja's tests/test-syntax.cpp (SimpleCases) that its suite also runs against Jinja2 itself, so each expected text is what
-// Jinja2 renders, fetched from github.com/google/minja for this package. None of those minja runs only without Jinja2 are here
+// Test vectors from minja's tests/test-syntax.cpp (SimpleCases) validated against Jinja2.
 var jinjaVectors = []struct {
 	opts      Options
 	src, want string
@@ -129,38 +128,35 @@ var jinjaVectors = []struct {
 		"(0, odd),(1, even),(2, odd),(3, even),(4, odd),", nil},
 }
 
-// Every vector renders as Jinja2 renders it: whitespace control, filters, tests, methods, loops, namespaces, slices and Python's
-// printing of values. Each failing vector is reported with its number, so one run shows them all
+// TestJinjaVectors verifies rendering against minja/Jinja2 reference vectors.
 func TestJinjaVectors(t *testing.T) {
 	for i, v := range jinjaVectors {
 		check(t, "minja", i, v.src, v.opts, v.vars, v.want)
 	}
 }
 
-// Renders a vector and reports how it differs from what Jinja2 renders, without stopping the test
+// check parses and renders src, reporting any mismatch against want.
 func check(t *testing.T, suite string, i int, src string, opts Options, vars map[string]any, want string) {
 	t.Helper()
 	template, err := Parse(src, opts)
 	if err != nil {
-		t.Errorf("%s vector %d: %q does not parse: %v", suite, i, src, err)
+		t.Errorf("%s vector %d: %q failed to parse: %v", suite, i, src, err)
 		return
 	}
 	got, err := template.Render(vars)
 	if err != nil {
-		t.Errorf("%s vector %d: %q does not render: %v", suite, i, src, err)
+		t.Errorf("%s vector %d: %q failed to render: %v", suite, i, src, err)
 		return
 	}
 	if got != want {
-		t.Errorf("%s vector %d: %q with %+v renders %q, want %q", suite, i, src, opts, got, want)
+		t.Errorf("%s vector %d: %q with %+v rendered %q, want %q", suite, i, src, opts, got, want)
 	}
 }
 
-// The key-value pairs Jinja2's lstrip tests loop over
+// Key-value pairs used by Jinja2 lstrip tests.
 var kvs = map[string]any{"kvs": []any{[]any{"a", 1}, []any{"b", 2}}}
 
-// Jinja2's own tests of its lexer's whitespace control and raw blocks, tests/test_lexnparse.py of pallets/jinja (TestLexer, TestSyntax,
-// TestLstripBlocks, TestTrimBlocks), fetched for this package: every case of the default delimiters, its expected text as the test
-// asserts it. Named by their test, a number after the name for each template of a test with several
+// Jinja2 lexer whitespace control and raw block vectors from pallets/jinja tests/test_lexnparse.py.
 var jinjaWhitespace = []struct {
 	name      string
 	opts      Options
@@ -234,22 +230,21 @@ var jinjaWhitespace = []struct {
 	{"test_raw_no_trim_lstrip", lstrip, "{{x}}{% raw %}\n\n      {% endraw +%}\n\n{{ y }}", "1\n\n\n\n2", map[string]any{"x": 1, "y": 2}},
 }
 
-// Every case of Jinja2's own whitespace and raw tests renders as the test asserts
+// TestJinjaWhitespace verifies whitespace control and raw block vectors.
 func TestJinjaWhitespace(t *testing.T) {
 	for i, v := range jinjaWhitespace {
 		check(t, v.name, i, v.src, v.opts, v.vars, v.want)
 	}
 }
 
-// A raw block opened with +%} does not parse, as test_raw_no_trim_lstrip expects TemplateSyntaxError of it
+// TestRawOpenedWithPlus verifies that {% raw +%} is rejected, matching Jinja2's TemplateSyntaxError.
 func TestRawOpenedWithPlus(t *testing.T) {
 	if _, err := Parse("{{x}}{% raw +%}\n\n  {% endraw +%}\n\n{{ y }}", lstrip); err == nil {
-		t.Error("a raw block opened with +%} parses, but Jinja2 refuses it")
+		t.Error("expected parse error for raw block opened with +%}")
 	}
 }
 
-// A conversation is handed to a template as transformers' apply_chat_template hands it: the messages, the generation prompt, the
-// special tokens by name, the tools when there are some, and the time strftime_now tells
+// TestConversation verifies Conversation rendering with messages, tools, generation prompt, special tokens, and strftime_now.
 func TestConversation(t *testing.T) {
 	source := "{{ bos_token }}{% for m in messages %}<|{{ m.role }}|>{{ m.content }}{% endfor %}" +
 		"{% if tools %}<|tools|>{{ tools | map(attribute='function') | map(attribute='name') | join(',') }}{% endif %}" +
@@ -269,26 +264,25 @@ func TestConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := "<s><|system|>Be brief.<|user|>Hi<|tools|>read<|assistant|>2026-12-01"; got != want {
-		t.Errorf("the conversation renders %q, want %q", got, want)
+		t.Errorf("rendered %q, want %q", got, want)
 	}
 }
 
-// raise_exception stops a template with the message it gives, as transformers defines it for chat templates
+// TestRaiseException verifies that raise_exception aborts template rendering with its error message.
 func TestRaiseException(t *testing.T) {
 	template, err := Parse("{% if messages | length == 0 %}{{ raise_exception('No messages.') }}{% endif %}ok", HuggingFace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := template.Render(map[string]any{"messages": []any{}}); err == nil {
-		t.Error("raise_exception did not stop the template")
+		t.Error("raise_exception did not abort template rendering")
 	}
 	if got, err := template.Render(map[string]any{"messages": []any{"x"}}); err != nil || got != "ok" {
-		t.Errorf("the template renders %q, %v", got, err)
+		t.Errorf("rendered %q, err %v", got, err)
 	}
 }
 
-// Jinja2's own cases of its case filters and tests, tests/test_filters.py and tests/test_tests.py of pallets/jinja: its title cuts words at
-// -, whitespace and brackets, and its lower and upper tests read str() of the value
+// Jinja2 case filter and test vectors from pallets/jinja tests/test_filters.py and tests/test_tests.py.
 var jinjaCase = []struct{ name, src, want string }{
 	{"test_capitalize", `{{ "foo bar"|capitalize }}`, "Foo bar"},
 	{"test_title 1", `{{ "foo bar"|title }}`, "Foo Bar"},
@@ -314,9 +308,7 @@ func TestJinjaCase(t *testing.T) {
 	}
 }
 
-// CPython's own assertions of its str case methods on characters beyond ASCII, Lib/test/test_str.py of python/cpython (test_lower,
-// test_upper, test_capitalize, test_title, test_swapcase, test_casefold, test_islower, test_isupper, test_istitle): the special
-// casings, the final sigma and its case-ignorable neighbours, characters beyond the BMP, Other_Lowercase and Other_Uppercase
+// CPython non-ASCII str case method vectors from python/cpython Lib/test/test_str.py.
 var pythonCase = []struct {
 	name, in, want string
 	f              func(string) string
@@ -389,7 +381,7 @@ var pythonCase = []struct {
 	{"swapcase", "ῒ", "Ϊ̀", pySwapcase},
 }
 
-// CPython's assertions of islower, isupper and istitle beyond ASCII, from the same tests
+// CPython non-ASCII islower, isupper, and istitle vectors.
 var pythonCaseTests = []struct {
 	name string
 	in   string

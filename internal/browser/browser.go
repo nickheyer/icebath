@@ -1,5 +1,4 @@
-// The browser the agent drives: the cloud browser services plugins bring, the browsers that hold pages of their own, such as Camofox, and
-// the Chromium of this machine that the browser tools and the agent desktop start
+// Package browser manages local Chromium binaries, cloud browser providers, and page-hosting extensions.
 package browser
 
 import (
@@ -13,64 +12,61 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
-// A cloud browser service: browsers on its machines the browser tools drive over the DevTools protocol, picked by browser.cloud_provider
+// Provider defines a cloud browser service controlled via the Chrome DevTools Protocol.
 type Provider struct {
-	// Value of browser.cloud_provider that picks it
+	// Config value for browser.cloud_provider that selects this provider.
 	Name  string
 	Title string
-	// What it offers, for the picker
+	// Short description for the provider picker.
 	About string
-	// Key of the section of its own settings, empty for none
+	// Config section key for provider-specific settings, or empty if none.
 	Section string
-	// Variables it reads its keys from, and where to get them
+	// Environment variables and settings checked for API credentials.
 	Keys []Key
-	// Picked by its keys alone when the profile chose no service, the lowest first. Zero never
+	// Auto-detection priority when browser.cloud_provider is automatic (lowest wins, 0 disables).
 	Detect int
-	// Whether the profile has what it needs, such as its keys
+	// Reports whether the profile has required credentials configured.
 	Available func(cfg *config.Config) bool
-	// Opens a browser for the task
+	// Opens a remote browser session for the task.
 	Create func(ctx context.Context, cfg *config.Config, task string) (*Session, error)
-	// Closes the browser of the id, false when it could not
+	// Closes the remote browser session by ID.
 	Close func(ctx context.Context, cfg *config.Config, id string) bool
-	// What a user pays for its browsers, whole sentences, such as "Browsers cost about $0.10 for each hour they run.". Empty when it says
-	// nothing
+	// Pricing description shown to users, or empty if omitted.
 	Cost string
-	// How it stands in the state words, whether browsers can open there now, and the address a user watches its browser at, such as the
-	// live view of the session open now. Ready as its keys have it when nil
+	// Probes provider status, live-view URL, and readiness (defaults to Available if nil).
 	State func(ctx context.Context, cfg *config.Config) (state, watch string, ready bool)
 }
 
-// One key a cloud service reads, by the variable that holds it, and the setting that keeps it, which the variable sets over
+// Key maps an environment variable to its credential prompt, URL, and config setting.
 type Key struct {
 	Env, Prompt, URL string
 	Setting          string
 }
 
-// A browser a cloud service opened for a task
+// Session represents an open cloud browser session.
 type Session struct {
-	// Id the service closes it by
+	// Provider session ID used to close the session.
 	ID string
-	// Label of it in the logs
+	// Human-readable label for logs.
 	Name string
-	// DevTools endpoint the tools drive it through
+	// WebSocket CDP URL for controlling the session.
 	CDP string
-	// When the service ends it, zero for no set end
+	// Optional session expiration time.
 	Expires time.Time
-	// What the service turned on for it, such as proxies or stealth
+	// Enabled provider features such as proxies or stealth.
 	Features map[string]bool
 }
 
-// A browser that holds pages of its own outside the DevTools session, such as a Camofox server, on whose page of a task the vault fills
-// what the user saved
+// Page defines a browser extension that manages pages outside CDP (such as Camofox).
 type Page struct {
 	Name, Title string
-	// Key of the section of its own settings, empty for none
+	// Config section key for extension-specific settings, or empty if none.
 	Section string
-	// Whether it holds a live page for the task, never opening one
+	// Reports whether this extension has an active page for task without starting one.
 	Has func(cfg *config.Config, task string) bool
-	// Runs the script on the task's page and answers its value. A secret script goes only where nothing between can read it
+	// Evaluates script on task's page, bypassing logging and intermediaries for secret scripts.
 	Evaluate func(ctx context.Context, cfg *config.Config, task, script string, secret bool) (any, error)
-	// How it stands in the state words, whether pages can open there, and the address a user watches its browser at. Ready when nil
+	// Probes extension status, live-view URL, and readiness (defaults to ready if nil).
 	State func(ctx context.Context, cfg *config.Config) (state, watch string, ready bool)
 }
 
@@ -79,7 +75,7 @@ type Registrant interface {
 	Pages() []Page
 }
 
-// Services and page holders fixed once they are registered
+// Declared wraps static providers and page extensions.
 type Declared struct {
 	Services []Provider
 	Holders  []Page
@@ -91,7 +87,7 @@ func (d Declared) Pages() []Page { return d.Holders }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the parent Browser host for nested registries, or nil on the root registry.
 	host *Browser
 }
 
@@ -115,14 +111,13 @@ func (r *Registry) Pages() []Page {
 	return out
 }
 
-// Registrant whose services and page holders come and go as it runs, such as those the extensions of a profile bring: its Providers and
-// Pages have none, and those it brings a profile are listed again on every read, which reads no setting and starts nothing
+// Live is a Registrant with dynamic providers and pages computed at runtime without starting processes or reading config.
 type Live interface {
 	Registrant
 	Live(profile string) ([]Provider, []Page)
 }
 
-// Services and page holders the live registrants bring the profile now, those of the registries nested in this one among them
+// Live returns dynamic providers and pages currently available for profile.
 func (r *Registry) Live(profile string) ([]Provider, []Page) {
 	var providers []Provider
 	var pages []Page
@@ -135,8 +130,7 @@ func (r *Registry) Live(profile string) ([]Provider, []Page) {
 	return providers, pages
 }
 
-// Services and page holders fixed once they are registered, then those the live registrants bring the profile of the settings now, one
-// of a name a fixed one or this computer has left out
+// Returns all registered and dynamic providers and pages for cfg, deduplicated by name.
 func (r *Registry) Of(cfg *config.Config) ([]Provider, []Page) {
 	providers, pages := r.Providers(), r.Pages()
 	taken := map[string]bool{browserconfig.Local: true}
@@ -162,12 +156,12 @@ func (r *Registry) Of(cfg *config.Config) ([]Provider, []Page) {
 	return providers, pages
 }
 
-// Host the registry is nested in
+// Host returns the parent Browser host.
 func (r *Registry) Host() *Browser {
 	return r.host
 }
 
-// Cloud services, page holders and the Chromium of this machine
+// Browser coordinates cloud providers, page extensions, and local Chromium launches.
 type Browser struct {
 	Registry
 	config   *config.Config
@@ -181,7 +175,7 @@ func New(cfg *config.Config, pm *packages.Packages) *Browser {
 	return b
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant and binds nested registries to this host.
 func (b *Browser) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = b
@@ -189,8 +183,7 @@ func (b *Browser) Register(registrant Registrant) {
 	b.Registry.Register(registrant)
 }
 
-// Choices of browser.cloud_provider beside local for the profile of the values: every cloud service, then every browser holding pages of
-// its own, which keeps pages here, those its extensions bring among them
+// options builds config options for browser.cloud_provider from available providers and extensions.
 func (b *Browser) options(values *config.Config) []config.Option {
 	providers, pages := b.Of(values)
 	var options []config.Option
@@ -198,12 +191,12 @@ func (b *Browser) options(values *config.Config) []config.Option {
 		options = append(options, config.Option{Value: p.Name, Title: p.Title, About: p.About})
 	}
 	for _, p := range pages {
-		options = append(options, config.Option{Value: p.Name, Title: p.Title, About: "Pages open in " + p.Title + ", which has its own tools"})
+		options = append(options, config.Option{Value: p.Name, Title: p.Title, About: "Pages open in " + p.Title + " using its own tools"})
 	}
 	return options
 }
 
-// Cloud service of the name
+// Provider returns the static cloud provider registered under name.
 func (b *Browser) Provider(name string) (Provider, bool) {
 	for _, p := range b.Providers() {
 		if p.Name == name {
@@ -213,7 +206,7 @@ func (b *Browser) Provider(name string) (Provider, bool) {
 	return Provider{}, false
 }
 
-// Chosen returns the place the setting names, lower case, and false under Automatic.
+// Chosen returns the configured provider name in lowercase, or false if set to Automatic.
 func Chosen(cfg *config.Config) (string, bool) {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(browserconfig.CloudProvider)))
 	if name == browserconfig.Auto {
@@ -222,15 +215,15 @@ func Chosen(cfg *config.Config) (string, bool) {
 	return name, true
 }
 
-// Error of a browser.cloud_provider naming a service no plugin brings
+// UnknownError is returned when browser.cloud_provider specifies an unknown provider.
 type UnknownError struct{ Name string }
 
 func (e *UnknownError) Error() string {
-	return "The browser setting is " + e.Name + ", but no running plugin or extension provides it. Install its plugin in " +
-		"/plugins or its extension in /extensions, or pick another browser in /browser."
+	return "The browser setting is " + e.Name + ", which no active plugin or extension provides. Install its plugin in " +
+		"/plugins or extension in /extensions, or choose another browser in /browser."
 }
 
-// Cloud returns the cloud service that opens pages, or nil for this computer. Under Automatic it returns the first service with a held key.
+// Cloud returns the active cloud provider for cfg, or nil for local browsing.
 func (b *Browser) Cloud(cfg *config.Config) (*Provider, error) {
 	providers, pages := b.Of(cfg)
 	name, chosen := Chosen(cfg)
@@ -254,7 +247,7 @@ func (b *Browser) Cloud(cfg *config.Config) (*Provider, error) {
 	return nil, nil
 }
 
-// Holder of the task's live page, nil when the DevTools session holds it
+// Holder returns the page extension managing an active page for task, or nil for CDP.
 func (b *Browser) Holder(cfg *config.Config, task string) *Page {
 	_, pages := b.Of(cfg)
 	for _, p := range pages {
@@ -265,32 +258,32 @@ func (b *Browser) Holder(cfg *config.Config, task string) *Page {
 	return nil
 }
 
-// Groups of places, in the words of their headings
+// Place group headings.
 const (
 	Here     = "On this computer"
 	InCloud  = "Cloud services"
 	OwnTools = "Browsers with their own tools"
 )
 
-// A place pages can open as the profile sees it: this computer, a cloud service or a browser holding pages of its own
+// Place describes a browser execution target (local, cloud provider, or extension).
 type Place struct {
 	Name, Title, About, Section string
-	// Heading it is listed under, one of the groups of places
+	// Group heading (Here, InCloud, or OwnTools).
 	Group string
-	// Its state in the state words, and whether pages can open there now
+	// Status label and readiness flag.
 	State string
 	Ready bool
-	// Pages open there now
+	// True if currently selected for new pages.
 	Chosen bool
-	// Address a user watches its browser at, empty when it shows none
+	// Live-view URL while active, or empty if unavailable.
 	Watch string
-	// Settings that keep its keys, outside its own section
+	// Credential settings outside the provider's own section.
 	Keys []string
-	// What a user pays for its browsers, whole sentences, empty when it says nothing
+	// Pricing description, or empty if omitted.
 	Cost string
 }
 
-// States of a place pages open, in the words every page and command says them in
+// Place state labels.
 const (
 	Ready     = "Ready"
 	NeedsKey  = "Needs an API key"
@@ -298,7 +291,7 @@ const (
 	Silent    = "Not answering"
 )
 
-// Every place pages can open for the profile, this computer first, each with how it stands
+// Places returns all available browser targets and their current readiness for cfg.
 func (b *Browser) Places(ctx context.Context, cfg *config.Config) []Place {
 	cloud, err := b.Cloud(cfg)
 	chosen, picked := Chosen(cfg)
@@ -314,7 +307,7 @@ func (b *Browser) Places(ctx context.Context, cfg *config.Config) []Place {
 	providers, pages := b.Of(cfg)
 	places := []Place{{Name: browserconfig.Local, Title: browserconfig.LocalTitle, About: "A browser on this computer", Group: Here, State: Ready,
 		Ready: true, Chosen: inUse(browserconfig.Local)}}
-	// How each place stands that can tell it, by its place in the list: a cloud service whose keys are set, and a browser holding pages
+	// Probes for configured cloud services and page extensions.
 	states := map[int]func(ctx context.Context, cfg *config.Config) (string, string, bool){}
 	for _, p := range providers {
 		place := Place{Name: p.Name, Title: p.Title, About: p.About, Section: p.Section, Group: InCloud, State: Ready, Ready: true,
@@ -341,17 +334,16 @@ func (b *Browser) Places(ctx context.Context, cfg *config.Config) []Place {
 		if p.State != nil {
 			states[len(places)] = p.State
 		}
-		places = append(places, Place{Name: p.Name, Title: p.Title, About: "Pages open in " + p.Title + ", which has its own tools",
+		places = append(places, Place{Name: p.Name, Title: p.Title, About: "Pages open in " + p.Title + " using its own tools",
 			Section: p.Section, Group: OwnTools, State: Ready, Ready: true, Chosen: inUse(p.Name)})
 	}
 	return stand(ctx, cfg, places, states)
 }
 
-// Longest the places wait on the places that tell how they stand
+// Timeout for probing place readiness.
 const stateWait = 2 * time.Second
 
-// The places with how each that tells it stands, each asked at once and waited on together for stateWait at most, one that has not
-// answered by then standing as not answering
+// Probes place states concurrently within stateWait, marking timed-out targets as Silent.
 func stand(ctx context.Context, cfg *config.Config, places []Place, states map[int]func(ctx context.Context, cfg *config.Config) (string,
 	string, bool)) []Place {
 	type stood struct {

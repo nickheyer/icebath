@@ -17,47 +17,45 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Descriptions the gate tells apart, which are also the keys their answers are remembered under
+// Rule descriptions used by the approval gate and persisted as allowlist keys.
 const (
-	// A command too long, split too often or nested too deep to read, or eval nested past what is read
+	// Command exceeds length, separator, or substitution/eval nesting limits.
 	ParserLimit = "command parser limit exceeded"
-	// A program bearing word whose quoting does not close, so what it runs cannot be read
+	// Executable payload has unclosed quoting so its target command cannot be determined.
 	MalformedExec = "command parser limit or malformed executable payload"
-	// A scan that ran out of its step budget: a person may approve it once, and the answer is never remembered, since a lasting grant
-	// would let every later unread command through
-	ScanIncomplete = "command too complex to scan fully; review before running"
-	// Ending of a refusal the quick re-read of an unread command gave, which also reads quoted text as code
-	FallbackSuffix   = " (a quick re-read of a command too complex to scan fully; quoted text can match)"
+	// Scan exhausted its budget, allowing a one-time manual approval without persisting a grant.
+	ScanIncomplete = "command too complex to scan fully: review before running"
+	// Suffix appended when a fallback scan matches a hardline rule on an incomplete scan.
+	FallbackSuffix   = " (fallback scan of a command too complex to scan fully: quoted text can match)"
 	InvisibleUnicode = "invisible or bidirectional Unicode control character (possible obfuscation)"
 	lifecycleSplice  = "stop/restart icebath gateway via shell-spliced verb (kills running agents)"
 )
 
-// What a reader reads commands for: the profile they run on, its icebath folders, and the policy rule for this process's launch flags
+// Options configures a Reader for a specific profile, icebath home directories, and CLI policy flag rule.
 type Options struct {
 	Profile string
 	Homes   []string
-	// Rule of icebath's own command line rewriting the approval policy; nil reads only -p and --profile as flags that take a value
+	// Pattern matching icebath CLI commands that modify approval settings, or nil for basePolicy (-p/--profile only).
 	Policy *regexp2.Regexp
 }
 
-// Reader of commands for one profile and one guard pass. The folders of icebath and of the user, spelled out, are folded to the ~ forms
-// the rules match, and the reader remembers whether the hardline scan of each command it read finished
+// Reader evaluates shell commands against hardline, dangerous, and guard rules for a single profile.
 type Reader struct {
-	// Profile the commands run on, which a lifecycle command naming another profile leaves alone
+	// Target profile (lifecycle commands targeting another profile are ignored).
 	profile string
 	icebath []fold
 	user    []fold
 	policy  *regexp2.Regexp
-	// Dangerous rules with this reader's policy rule
+	// Compiled dangerous rules configured with this reader's policy rule.
 	rules []compiled
-	// Whether the hardline scan of each command finished; a miss scans again
+	// Cache mapping commands to whether their hardline scan completed within budget.
 	scans map[string]bool
 }
 
-// Rule of icebath's own command line for the launch flags of no plugin: -p and --profile
+// Default policy rule matching -p and --profile without plugin-specific launch flags.
 var basePolicy = PolicyRule(nil)
 
-// Reader of commands as the options say
+// New returns a Reader configured with o.
 func New(o Options) *Reader {
 	r := &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(), policy: o.Policy, rules: dangerous, scans: map[string]bool{}}
 	if r.policy == nil {
@@ -69,7 +67,7 @@ func New(o Options) *Reader {
 	return r
 }
 
-// Every description the dangerous rules give, once each, which the allowlist can hold
+// Kinds returns every unique dangerous rule description eligible for the allowlist.
 func Kinds() []string {
 	var out []string
 	for _, r := range dangerousRules {
@@ -80,12 +78,12 @@ func Kinds() []string {
 	return out
 }
 
-// Descriptions of the remote repository writes, in rule order, each its own allowlist key
+// RemoteKinds returns remote repository write rule descriptions in evaluation order.
 func RemoteKinds() []string {
 	return []string{GhPrMerge, GhRelease, GhReleaseEdit, GhApiWrite, GitPushDefault, GitPushAll}
 }
 
-// What the reader reads commands by, the same for two readers that read every command alike: its profile, its policy rule and its folds
+// Key returns a cache key capturing the reader's profile, policy pattern, and home-directory folds.
 func (r *Reader) Key() string {
 	parts := []string{r.profile, r.policy.String()}
 	for _, f := range slices.Concat(r.icebath, r.user) {
@@ -94,13 +92,12 @@ func (r *Reader) Key() string {
 	return strings.Join(parts, "\x00")
 }
 
-// Command with the icebath homes folded to ~/.icebath and the user's home to ~, as the rules read it
+// FoldHomes rewrites configured icebath home paths to ~/.icebath and the user's home directory to ~.
 func (r *Reader) FoldHomes(command string) string {
 	return r.fold(command)
 }
 
-// Where a command may start for the quick re-read: separators, grouping, substitution openers, quotes (so sh -c "mkfs ..." shows its
-// payload) and the compound command keywords. The quote free form keeps ${ whole, so rm -rf ${HOME} holds
+// Fallback command-start patterns used when the full lexer budget is exhausted (unquoted mode preserves ${ so ${HOME} stays intact).
 var (
 	fallbackStarts   = regexp2.MustCompile(dialect(`\$\(|[;&|(){}`+"`"+`'"\n]|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`), regexp2.None)
 	fallbackUnquoted = regexp2.MustCompile(dialect(`\$\(|[;&|()`+"`"+`\n]|(?<!\$)\{|\}|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`), regexp2.None)
@@ -108,9 +105,8 @@ var (
 	scratchName      = regexp.MustCompile(`\Aicebath-(?:verify|ad-hoc)-[A-Za-z0-9_.-]+\z`)
 )
 
-// Hardline rule the command matches, empty when none. These can never be allowed. A command too long, too often split or nested too deep
-// is refused; one whose scan runs out of its budget is refused only when the quick re-read finds a rule, its description then ending in
-// FallbackSuffix, and is otherwise left to Dangerous as a finding only a person may approve, once
+// Hardline returns the first matched hardline rule description, or empty if none matches.
+// Exceeding parser limits returns ParserLimit, and budget exhaustion falls back to a linear scan with FallbackSuffix.
 func (r *Reader) Hardline(command string) string {
 	l := shell.New(command)
 	verdict, complete := "", true
@@ -124,8 +120,7 @@ func (r *Reader) Hardline(command string) string {
 	return verdict
 }
 
-// Refusal of a command whose scan ran out of its budget: the rule the quick re-read finds, said to come from that re-read; empty when it
-// finds none
+// unread runs the linear fallback scan after budget exhaustion and appends FallbackSuffix on a match.
 func (r *Reader) unread(command string) string {
 	if found := r.fallback(command); found != "" {
 		return found + FallbackSuffix
@@ -133,8 +128,7 @@ func (r *Reader) unread(command string) string {
 	return ""
 }
 
-// Whether the hardline scan of the command ran out of its budget before reading all of it, from what this reader recorded, scanning
-// first when it has no record
+// ScanIncomplete reports whether the hardline scan of command exhausted its budget, running Hardline if uncached.
 func (r *Reader) ScanIncomplete(command string) bool {
 	complete, known := r.scans[command]
 	if !known {
@@ -144,7 +138,7 @@ func (r *Reader) ScanIncomplete(command string) bool {
 	return !complete
 }
 
-// First dangerous description the command matches; ScanIncomplete when the command could not be read to its end; empty when none
+// Dangerous returns the first dangerous rule description matched by command, ScanIncomplete if budget-limited, or empty.
 func (r *Reader) Dangerous(command string) string {
 	l := shell.New(command)
 	found := ""
@@ -165,8 +159,7 @@ func (r *Reader) Dangerous(command string) string {
 	return found
 }
 
-// Every content rule the command matches, each once, wherever it falls in the order. None when the scan runs out: the hardline scan reads
-// every variant under an equal budget, so it ran out too, and the gate asks once for the whole command
+// Contents returns unique content-rule descriptions matched by command, or nil if scanning exceeds the budget.
 func (r *Reader) Contents(command string) []string {
 	l := shell.New(command)
 	var keys []string
@@ -183,7 +176,7 @@ func (r *Reader) Contents(command string) []string {
 	return keys
 }
 
-// Every spelling of the command the dangerous rules read, in the order they read them, as far as one budget reads
+// Variants returns all command variants generated for dangerous rule matching within a single budget.
 func (r *Reader) Variants(command string) []string {
 	l := shell.New(command)
 	var out []string
@@ -195,20 +188,19 @@ func (r *Reader) Variants(command string) []string {
 	return out
 }
 
-// Hardline rule a full scan of the command finds
+// hardline evaluates hardline rules using a full quote-aware scan.
 func (r *Reader) hardline(l shell.Lexer, command string) string {
 	if parserLimitExceeded(command) {
 		return ParserLimit
 	}
-	// Malformed quoting is judged on the author's quote state: normalization turns \" into ", so a valid grep -o "[^\"]*" would read as an
-	// unclosed quote. Only quoted newlines are masked; they are data, and masking them keeps the quoting whole. Every source the floors read
-	// is judged: the raw command and the copies with heredoc bodies dropped, where a body quote can no longer hide a later command
+	// Check malformed quoting before normalization converts \" to " so valid escapes like grep -o "[^\"]*" do not fail.
+	// Mask quoted newlines so multi-line data strings stay balanced across all heredoc-filtered sources.
 	for _, source := range heredocSources(l, command, true) {
 		if _, malformed := l.GrepSafe(l.MaskQuotedNewlines(shell.ExpandANSIC(source))); malformed {
 			return MalformedExec
 		}
 	}
-	// The -WhatIf exemption holds only when every guarded statement previews on its own, judged on the raw command
+	// Only allow -WhatIf exemptions when every guarded cmdlet previews independently on the raw command.
 	table := hardline
 	if strings.Contains(pythonLowerName(command), "whatif") && !whatIfPreviewIsReal(command) {
 		table = hardlineNoWhatIf
@@ -220,7 +212,7 @@ func (r *Reader) hardline(l shell.Lexer, command string) string {
 		for _, c := range table {
 			target := lower
 			if hardlineMasked[c.description] {
-				// Positionless rules read quoted prose as data, except under a carrier (sh -c, eval, source) whose quoted words are code
+				// Positionless rules ignore quoted prose unless a carrier (sh -c, eval, source) executes quoted payloads.
 				if !done {
 					masked, done = lower, true
 					if !hasCarrier(l, variant) {
@@ -234,18 +226,14 @@ func (r *Reader) hardline(l shell.Lexer, command string) string {
 			}
 		}
 	}
-	// Eval code nested past maxEvalNesting was not read
+	// Fail closed when nested eval exceeded maxEvalNesting.
 	if len(capped) > 0 {
 		return ParserLimit
 	}
 	return ""
 }
 
-// Hardline rule a quick re-read of a command whose scan ran out of budget finds, empty when none. The full scan finds command positions
-// with a quote aware walk; a verb it never reached (true; reboot, (reboot), sudo reboot, bash -c 'rm -rf /' after many lines) must still
-// be refused. Every rule reads the raw, the $'...' decoded and the normalized text, each as is and with every possible command start made a
-// line break, and again with the quotes deleted, so r$'m', "of=/dev/sda" and ${HOME} read as the shell reads them. Quoted prose then reads
-// as code, which can refuse more than the full scan; no rule here is slower than linear
+// fallback runs linear-time hardline checks over raw, ANSI-C expanded, normalized, and unquoted forms after budget exhaustion.
 func (r *Reader) fallback(command string) string {
 	for _, text := range []string{command, shell.ExpandANSIC(command), r.normalize(shell.Lexer{}, command)} {
 		lowered := pythonLowerName(text)
@@ -261,7 +249,7 @@ func (r *Reader) fallback(command string) string {
 	return ""
 }
 
-// Text with every possible command start the pattern finds made a line break
+// breakStarts replaces matches of re with newlines to expose potential command starts.
 func breakStarts(re *regexp2.Regexp, text string) string {
 	if out, err := re.Replace(text, "\n", -1, -1); err == nil {
 		return out
@@ -269,8 +257,8 @@ func breakStarts(re *regexp2.Regexp, text string) string {
 	return text
 }
 
-// Walks every dangerous description the command matches, in order, until each returns false; a description may come more than once. Only
-// the rules named when only is set, without the parser limit, the execution findings and the lifecycle splice, which no content rule is
+// walkDangerous invokes each for dangerous rule matches in order until each returns false.
+// When only is non-nil, only matching content rules are evaluated (excluding parser limits, exec findings, and lifecycle checks).
 func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bool, each func(string) bool) {
 	if parserLimitExceeded(command) {
 		if only == nil {
@@ -282,8 +270,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 		return
 	}
 	if only == nil {
-		// Read on the raw command and first: the osascript findings are for a person alone, so an rm inside do shell script must not
-		// surface as a rule a reviewer may approve
+		// Evaluate osascript first on raw input so manual-only findings cannot be auto-approved as inner shell rules.
 		found := classifyOsascript(l, norm.NFKC.String(strings.ReplaceAll(command, "\x00", "")))
 		for _, description := range slices.Compact(slices.Sorted(slices.Values(found))) {
 			if !each(description) {
@@ -306,7 +293,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 				if !done {
 					masked, done = lowerKeepingFlags(l.MaskProse(variant)), true
 				}
-				// A quoted | ri -r is prose, unless a launcher at command position runs the quoted text as a script
+				// Quoted | ri -r is prose unless executed by a command-position script launcher.
 				hit = fires(l, c, masked) || c.description == psPipeAlias && fires(l, c, lower) && quotedTextExecuted(l, variant, c.re)
 			case c.description == credentialUpload:
 				hit = uploadOwned(l, c, lower)
@@ -322,7 +309,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 		return
 	}
 	if only != nil {
-		// Variation selectors are checked on the raw command: NFKC folds a symbol and its selector into a letter and a selector
+		// Check variation selectors on raw input before NFKC folds base symbols.
 		if only[InvisibleUnicode] && matches(hiddenSelectors, command) {
 			each(InvisibleUnicode)
 		}
@@ -333,7 +320,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 			return
 		}
 	}
-	// Last, so an ordinary rule keeps its more specific reason: quote splicing (launchctl kick"start") is left by normalization
+	// Run lifecycle splice last so specific dangerous rules take precedence over quote-spliced matches.
 	if ContainsLifecycle(command, r.profile) && !each(lifecycleSplice) {
 		return
 	}
@@ -342,7 +329,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 	}
 }
 
-// Whether one upload flag the credential rule matches belongs to curl or wget, not to awk -F, cut -d or sort -t
+// uploadOwned reports whether an upload flag matched by c belongs to a curl or wget command rather than awk/cut/sort.
 func uploadOwned(l shell.Lexer, c compiled, lower string) bool {
 	found, err := c.re.FindAllStringIndex(lower, -1)
 	if err != nil || len(found) == 0 {
@@ -352,7 +339,7 @@ func uploadOwned(l shell.Lexer, c compiled, lower string) bool {
 	return slices.ContainsFunc(found, func(at []int) bool { return ownedUpload(starts, ends, at[0]) })
 }
 
-// Whether the command only removes one of icebath's own scratch scripts from the temp folder
+// scratchCleanup reports whether command only deletes a temporary icebath scratch script.
 func scratchCleanup(command string) bool {
 	argv, err := strs.Shell(command)
 	if err != nil || len(argv) != 3 || argv[0] != "rm" || argv[1] != "-f" {

@@ -17,7 +17,7 @@ func Register(registry *status.Registry, store *room.Store) {
 	registry.Register(report{store: store})
 }
 
-// The rooms every profile shares and what they share with other icebaths, at every depth counted, each named in the full report
+// Sections returns room hosting, sharing, replica, and remote membership status rows.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{
 		{Name: status.Sessions, Rows: []status.Row{r.rooms(ctx, ask)}},
@@ -25,13 +25,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 }
 
-// A row that says what could not be read
+// unread returns an error status row when room data fails to load.
 func unread(label string, err error) status.Row {
 	return status.Row{Label: label, Value: "Could not load", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
 }
 
-// The live rooms this installation hosts: how many, how many seat members of other icebaths and how many of those are not reached; in
-// the full report each room with its members, and how the room reaches each member of another icebath
+// rooms summarizes locally hosted rooms and remote member link health.
 func (r report) rooms(ctx context.Context, ask status.Ask) status.Row {
 	authority, err := r.store.Authority(ctx)
 	if err != nil {
@@ -78,19 +77,19 @@ func (r report) rooms(ctx context.Context, ask status.Ask) status.Row {
 				kept, ok := reach[member.ID]
 				switch {
 				case !ok:
-					seat.Value += ", seated again at the next reply"
+					seat.Value += ", will re-authorize on next reply"
 				case kept.Status == room.LinkUnavailable:
 					broken++
 					seat.Mark, item.Mark = status.Warn, status.Warn
-					seat.Value += ", can't be reached"
+					seat.Value += ", unreachable"
 					seat.Notes = []string{strs.Full(kept.Error)}
 				case kept.Status == room.LinkReauthorize:
 					broken++
 					seat.Mark, item.Mark = status.Warn, status.Warn
-					seat.Value += ", has to be seated again"
+					seat.Value += ", needs re-authorization"
 					seat.Notes = []string{strs.Full(kept.Error)}
 				default:
-					seat.Value += ", reached at " + kept.URL
+					seat.Value += ", reachable at " + kept.URL
 				}
 			}
 			item.Rows = append(item.Rows, seat)
@@ -98,10 +97,10 @@ func (r report) rooms(ctx context.Context, ask status.Ask) status.Row {
 		items = append(items, item)
 	}
 	if remote > 0 {
-		row.Value += ", " + strs.Count(remote, "member") + " of other icebaths"
+		row.Value += ", " + strs.Count(remote, "remote member")
 	}
 	if broken > 0 {
-		row.Value += ", " + strs.Agreeing(broken, "member", "is", "are") + " not reached"
+		row.Value += ", " + strs.Count(broken, "unreachable")
 		row.Mark = status.Warn
 	}
 	if ask.Depth != status.Brief {
@@ -110,7 +109,7 @@ func (r report) rooms(ctx context.Context, ask status.Ask) status.Row {
 	return row
 }
 
-// The rooms shared with peers, the copies kept here of rooms they share, and the seats the profiles here hold in their rooms
+// shared summarizes outbound shares, local replicas, and guest memberships on remote instances.
 func (r report) shared(ctx context.Context, ask status.Ask) []status.Row {
 	shares, err := r.store.Shares(ctx, "")
 	if err != nil {
@@ -142,7 +141,7 @@ func (r report) shared(ctx context.Context, ask status.Ask) []status.Row {
 		}
 	}
 	if failing > 0 {
-		shared.Value += ", " + strs.Agreeing(failing, "share", "does", "do") + " not sync"
+		shared.Value += ", " + strs.Count(failing, "failing")
 		shared.Mark = status.Warn
 	}
 	if ask.Depth == status.Brief {
@@ -153,7 +152,7 @@ func (r report) shared(ctx context.Context, ask status.Ask) []status.Row {
 		if found, err := r.store.Room(ctx, share.Room, true); err == nil {
 			name = found.Name
 		}
-		row := status.Row{Label: name, Value: "with " + share.Peer + " of " + share.Profile, Mark: status.Good}
+		row := status.Row{Label: name, Value: "with " + share.Peer + " via " + share.Profile, Mark: status.Good}
 		switch {
 		case share.Removing:
 			row.Value, row.Mark = row.Value+", being unshared", status.Off
@@ -167,7 +166,7 @@ func (r report) shared(ctx context.Context, ask status.Ask) []status.Row {
 			strs.Count(int(copied.Room.Latest), "event") + " of " + strs.Count(int(copied.Known), "event")})
 	}
 	for _, guest := range guests {
-		seated.Rows = append(seated.Rows, status.Row{Label: guest.Profile, Value: "in " + guest.Room + " of " + guest.Authority})
+		seated.Rows = append(seated.Rows, status.Row{Label: guest.Profile, Value: "in " + guest.Room + " on " + guest.Authority})
 	}
 	return []status.Row{shared, kept, seated}
 }

@@ -2,108 +2,103 @@ syntax = "proto3";
 
 package icebath.uninstall.v1;
 
-// Removing icebath from the computer the server runs on: what an uninstall would stop, remove and leave there, and the uninstall itself,
-// confirmed by the name of the computer typed. Only a terminal of icebath reaches it, in the server's own process or with the server's
-// password
+// Plans and executes icebath uninstallation on the server host, requiring hostname confirmation. Accessible only from a local process or with server authentication.
 service UninstallService {
-  // What an uninstall of the scope would stop and remove and what it would leave and why, changing nothing
+  // Dry-run plan detailing what will be stopped, removed, or preserved for the requested scope.
   rpc Plan(PlanRequest) returns (PlanResponse);
-  // Stops what runs and removes what the scope takes, telling what it does and what became of each thing as it goes, then the account
+  // Stops running processes and removes items in scope, streaming per-item status events followed by a final summary.
   rpc Run(RunRequest) returns (stream Event);
 }
 
-// What an uninstall removes
+// Scope of data and binaries to uninstall.
 message Scope {
-  // program: icebath and what installing it left, the data staying; everything: icebath and the data of the profiles chosen; data: the data
-  // of the profiles chosen, icebath staying
+  // Removal mode: "program" (binaries only), "everything" (binaries and selected profile data), or "data" (selected profile data only).
   string mode = 1;
-  // Profiles whose data goes, by name. None with every_profile
+  // Profile names to remove; ignored when every_profile is true.
   repeated string profiles = 2;
-  // The data of every profile and what they share
+  // If true, includes all profiles and shared data.
   bool every_profile = 3;
 }
 
-// One thing of icebath an uninstall finds on the computer
+// Host artifact discovered during uninstall planning.
 message Item {
-  // What it is and where, as a user reads them
+  // Display title and location path.
   string title = 1;
   string where = 2;
-  // Profile it is of, empty for one of the whole installation
+  // Owning profile name, or empty for installation-wide items.
   string profile = 3;
-  // It runs, so it is stopped before anything is removed
+  // True if the item is currently running and must be stopped before removal.
   bool runs = 4;
-  // It goes in the uninstall planned
+  // True if scheduled for removal under the current plan.
   bool goes = 5;
-  // Why it stays, empty when it goes
+  // Reason the item is preserved, or empty if scheduled for removal.
   string kept = 6;
-  // It belongs to the program, to data, or to both
+  // Classification flags indicating program binary vs. user data ownership.
   bool program = 7;
   bool data = 8;
 }
 
 message PlanRequest {
   Scope scope = 1;
-  // Process of the terminal that asks, with its start time, which the plan leaves out of the processes it ends when it runs on the same
-  // computer
+  // Requesting client PID and process start time, excluded from processes to terminate when running on the same host.
   int64 pid = 2;
   int64 start = 3;
 }
 
 message PlanResponse {
-  // The scope as checked, every profile when each was named
+  // Normalized scope (every_profile is set when all profiles are selected).
   Scope scope = 1;
-  // Name of the computer the uninstall is of, empty for one that has none, and the word a user types to confirm the uninstall
+  // Hostname of the machine being uninstalled (empty if unavailable) and the required confirmation string.
   string computer = 2;
   string confirm = 3;
-  // The terminal that asked runs in the server's own process
+  // True if the requesting client runs inside the server process.
   bool here = 4;
-  // Every profile, the default one first
+  // Available profile names, with the default profile first.
   repeated string profiles = 5;
   repeated Item items = 6;
 }
 
 message RunRequest {
   Scope scope = 1;
-  // The word typed to confirm the uninstall
+  // Confirmation string matching PlanResponse.confirm.
   string confirm = 2;
-  // Process of the terminal that asks, with its start time, which the uninstall spares until the terminal closed when it runs on the same
-  // computer
+  // Requesting client PID and process start time, deferred from termination until the client exits when on the same host.
   int64 pid = 3;
   int64 start = 4;
 }
 
-// What became of one thing in an uninstall
+// Outcome for a single item during uninstallation.
 message Done {
   string title = 1;
   string where = 2;
   string profile = 3;
-  // stopped, removed, later (once icebath closed), kept or failed
+  // Result status: stopped, removed, later (deferred until exit), kept, or failed.
   string outcome = 4;
-  // Why it stays, what failed, or what happens once icebath closed
+  // Explanation for kept, failed, or deferred items.
   string why = 5;
 }
 
-// What an uninstall did
+// Final summary of the completed uninstall run.
 message Account {
   Scope scope = 1;
   repeated Done done = 2;
-  // File the program that finishes once icebath closed writes what it did to, empty when nothing waits for that
+  // Output file path written by the post-exit cleanup helper, or empty if no deferred steps exist.
   string later = 3;
-  // The server ends now that it told the account
+  // True if the server process will shut down immediately after sending this summary.
   bool ends = 4;
-  // The terminal that asked runs in the server's own process, which ends as the terminal closes
+  // True if the requesting client runs in-process and will exit alongside the server.
   bool here = 5;
-  // Words for the user once it ended, such as how to install icebath again
+  // Follow-up notes for the user (such as reinstallation instructions).
   repeated string notes = 6;
 }
 
 message Event {
   oneof kind {
-    // What the uninstall does now
+    // Current uninstallation step description.
     string step = 1;
-    // What became of one thing
+    // Per-item completion status.
     Done done = 2;
-    // The account, once the uninstall ended
+    // Final summary emitted when uninstallation completes.
     Account account = 3;
   }
 }

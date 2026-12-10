@@ -1,6 +1,5 @@
-// /services: the services icebath keeps going on its own, how each stands and whether icebath is well, and their control. At this computer
-// anyone may use it. From a chat app only an approver writing in a chat of their own with the bot, who may look, wait and bring a service
-// up, and take down or start again any service but the one that carries the chat
+// Package slash implements the /services command for inspecting health and controlling background services. Locally anyone may use it;
+// remotely only an approver in a direct chat may use it, and cannot stop or restart the service carrying that chat.
 package slash
 
 import (
@@ -24,7 +23,7 @@ import (
 const usage = "/services [list | up <name> [<process>] | down <name> | once <name> [<process>] | restart <name> [<process>] | " +
 	"wait up|ready|down [<name>...] [any] [for <time>]]"
 
-// Longest a wait waits when it names no time, and the most it may name
+// Default and maximum durations for /services wait.
 const (
 	waitFor  = time.Minute
 	waitMost = 10 * time.Minute
@@ -44,11 +43,10 @@ func Register(host *slash.Slash, cfg *config.Config, rn *runner.Runner, srv *ser
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "services", Usage: strings.TrimPrefix(usage, "/services "),
-		Help: "See whether icebath is well and the services it keeps going, and bring them up, down or back", Run: c.run}}
+		Help: "View icebath health and background services, and start, stop, or restart them", Run: c.run}}
 }
 
-// Where the command was typed: false at this computer, true from a chat app, with the app it came from. Or why the one who typed it may
-// not use it there
+// chat reports whether the command originated from a remote chat platform and enforces approver DM permissions.
 func (c commands) chat(ctx context.Context, call *slash.Call) (bool, string, error) {
 	store, err := c.sessions.Of(c.config)
 	if err != nil {
@@ -58,7 +56,7 @@ func (c commands) chat(ctx context.Context, call *slash.Call) (bool, string, err
 	if err != nil {
 		return false, "", err
 	}
-	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	// Resolve the active platform surface owning the session.
 	source := sessions.Surface(session)
 	if access.Local(source) {
 		return false, "", nil
@@ -68,8 +66,8 @@ func (c commands) chat(ctx context.Context, call *slash.Call) (bool, string, err
 	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) {
 		return true, source, nil
 	}
-	return false, "", errors.New("Only an approver can view and control icebath's services from a chat app, and only in a direct chat " +
-		"with the bot. Open icebath on your computer and type /services.")
+	return false, "", errors.New("Only an approver in a direct chat with the bot can view and control services remotely. " +
+		"Run /services in the local terminal instead.")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -82,10 +80,10 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		verb = strings.ToLower(words[0].Text)
 	}
 	if slash.Helping(verb) {
-		return "Usage: " + usage + "\nWith no arguments, /services shows icebath's health and each service's status. up starts a service " +
-			"and keeps it up. down stops it in every icebath on this computer until it is brought up. once runs it without restarts. " +
-			"restart stops and starts it. wait waits until the given services, or all services, are up, " +
-			"ready or down. Add a process after the name to target a service in another icebath on this computer.", nil
+		return "Usage: " + usage + "\nWith no arguments, /services shows icebath health and service status. up starts a service " +
+			"and keeps it running. down stops it across all icebath processes until started again. once runs it without restarts. " +
+			"restart stops and starts it. wait blocks until the specified services (or all services) are up, " +
+			"ready, or down. Append a PID after the name to target another icebath process.", nil
 	}
 	chat, source, err := c.chat(ctx, call)
 	if err != nil {
@@ -98,7 +96,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verb(ctx, verb, rest, chat, source))
 }
 
-// Does the verb with the words after it
+// verb dispatches a /services subcommand.
 func (c commands) verb(ctx context.Context, verb string, rest []string, chat bool, source string) (string, error) {
 	switch verb {
 	case "list", "ls", "show", "status":
@@ -120,7 +118,7 @@ func (c commands) verb(ctx context.Context, verb string, rest []string, chat boo
 		}
 		name := strings.ToLower(rest[0])
 		if chat && verb != runner.VerbUp && c.runner.Carries(name, source) {
-			return "", fmt.Errorf("%s handles this chat. Stopping or restarting it would disconnect you. Use /services in the terminal app.", name)
+			return "", fmt.Errorf("%s handles this chat. Stopping or restarting it would disconnect you. Use /services locally.", name)
 		}
 		return c.runner.Control(name, verb, pid)
 	case "wait":
@@ -129,8 +127,7 @@ func (c commands) verb(ctx context.Context, verb string, rest []string, chat boo
 	return "", slash.Wrong("services", usage, "Unknown /services command: "+verb+".")
 }
 
-// Waits until the services named, or every service of this icebath, are up, ready or down, or the time given passed, and says how
-// they stand then
+// wait blocks until the targeted services reach the desired state or the timeout expires.
 func (c commands) wait(ctx context.Context, rest []string) (string, error) {
 	if len(rest) == 0 || !slices.Contains(runner.Untils, strings.ToLower(rest[0])) {
 		return "", slash.Wrong("services", usage, "Specify the state to wait for: "+strs.Or(runner.Untils)+".")
@@ -159,14 +156,14 @@ func (c commands) wait(ctx context.Context, rest []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	head := "Every service waited for is " + until + "."
+	head := "All targeted services are " + until + "."
 	switch {
 	case met && either:
-		head = "A service waited for is " + until + "."
+		head = "At least one targeted service is " + until + "."
 	case !met:
-		head = "Not every service waited for was " + until + " within " + strs.Span(limit) + "."
+		head = "Not all targeted services became " + until + " within " + strs.Span(limit) + "."
 		if either {
-			head = "No service waited for was " + until + " within " + strs.Span(limit) + "."
+			head = "No targeted service became " + until + " within " + strs.Span(limit) + "."
 		}
 	}
 	lines := []string{head}
@@ -176,16 +173,16 @@ func (c commands) wait(ctx context.Context, rest []string) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Whether icebath is well and how every service stands, this icebath's first, then those of each other icebath of this computer
+// said formats overall health and service statuses across this and peer icebath processes.
 func said(health server.Health, standings []runner.Standing) string {
 	var lines []string
 	switch {
 	case health.Well():
-		lines = append(lines, "icebath is well: it serves at "+health.At+" and every service it wants up is up and ready.")
+		lines = append(lines, "icebath is healthy: serving at "+health.At+" with all desired services up and ready.")
 	case health.At == "":
-		lines = append(lines, "This icebath is a window without a server address, so it has no health checks.")
+		lines = append(lines, "This icebath instance is a client without a server address, so health checks are unavailable.")
 	default:
-		lines = append(lines, "icebath is not well:")
+		lines = append(lines, "icebath is unhealthy:")
 		for _, problem := range health.Problems {
 			lines = append(lines, "  "+problem.Title+": "+problem.Why)
 		}
@@ -193,7 +190,7 @@ func said(health server.Health, standings []runner.Standing) string {
 	heading := ""
 	for _, standing := range standings {
 		if standing.Elsewhere {
-			at := "In the window of process " + strconv.Itoa(standing.PID) + ":"
+			at := "In window process " + strconv.Itoa(standing.PID) + ":"
 			if standing.Server {
 				at = "In icebath server, process " + strconv.Itoa(standing.PID) + ":"
 			}
@@ -203,17 +200,17 @@ func said(health server.Health, standings []runner.Standing) string {
 			}
 		} else if heading == "" {
 			heading = "here"
-			lines = append(lines, "", "In this icebath:")
+			lines = append(lines, "", "In this process:")
 		}
 		lines = append(lines, line(standing))
 	}
 	if len(standings) == 0 {
-		lines = append(lines, "", "No service runs in this icebath.")
+		lines = append(lines, "", "No services are registered in this process.")
 	}
 	return strings.Join(lines, "\n")
 }
 
-// A service on one line: its name, what a user calls it and how it stands, then why it is not well
+// line formats a single service status line including any unhealthy details.
 func line(standing runner.Standing) string {
 	said := "  " + standing.Name + " (" + standing.Title + "): " + standing.Said()
 	if why := standing.Unwell(); why != "" {

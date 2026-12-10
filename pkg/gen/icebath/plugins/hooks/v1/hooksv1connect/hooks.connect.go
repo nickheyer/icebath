@@ -184,39 +184,39 @@ var (
 
 // HooksServiceClient is a client for the icebath.plugins.hooks.v1.HooksService service.
 type HooksServiceClient interface {
-	// Every shell hook and outbound webhook of the profile, with the events a hook may be set on
+	// Lists all configured shell hooks, webhooks, hook folders, and supported event points.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a hook to an event, allowed too when the user who adds it agrees to it
+	// Adds a shell hook to an event and optionally approves it.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Changes fields of a hook
+	// Updates fields on an existing shell hook.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
-	// Takes a hook out of the settings
+	// Removes a shell hook from settings.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
-	// Lets a hook run
+	// Approves a shell hook command to run.
 	Allow(context.Context, *v1.AllowRequest) (*v1.ChangeResponse, error)
-	// Takes every approval of a hook's command off the allowlist, the hook staying in the settings
+	// Revokes approval for a hook command while keeping its configuration.
 	Revoke(context.Context, *v1.RevokeRequest) (*v1.ChangeResponse, error)
-	// Runs hooks of an event once on its sample event: the one the command names, or every one of the event whose matcher names the tool
+	// Executes matching hooks for an event against a sample payload.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Checks one hook, or every hook: whether its script can run, is allowed, is unchanged since and answers well
+	// Validates hook scripts, approvals, modification state, and sample execution.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Allows every hook the profile's settings set, as a launch that accepts every hook does
+	// Approves all hooks currently configured in profile settings.
 	Accept(context.Context, *v1.AcceptRequest) (*v1.AcceptResponse, error)
-	// Adds an address the events are posted to
+	// Adds an outbound webhook endpoint.
 	AddWebhook(context.Context, *v1.AddWebhookRequest) (*v1.ChangeResponse, error)
-	// Changes one field of a webhook
+	// Updates a single field on an outbound webhook.
 	EditWebhook(context.Context, *v1.EditWebhookRequest) (*v1.ChangeResponse, error)
-	// Takes a webhook out of the settings
+	// Removes an outbound webhook from settings.
 	RemoveWebhook(context.Context, *v1.RemoveWebhookRequest) (*v1.ChangeResponse, error)
-	// Posts a sample event to a webhook now and says how its address answered
+	// Sends a sample event payload to a webhook and reports the HTTP response.
 	TestWebhook(context.Context, *v1.TestWebhookRequest) (*v1.TestWebhookResponse, error)
-	// Lets a hook folder run for what its HOOK.yaml and the files its command names hold now
+	// Approves a hook folder for its current HOOK.yaml and referenced files.
 	AllowFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Takes the approval of a hook folder off the allowlist, the folder staying where it is
+	// Revokes approval for a hook folder while leaving files intact.
 	RevokeFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Turns a hook folder on or off for the profile, the folder and its approval kept
+	// Enables or disables a hook folder for the profile while keeping its approval.
 	SwitchFolder(context.Context, *v1.SwitchFolderRequest) (*v1.ChangeResponse, error)
-	// Runs a hook folder once on a sample of one of its events and says how it ended
+	// Executes a hook folder against a sample event.
 	TestFolder(context.Context, *v1.TestFolderRequest) (*v1.TestResponse, error)
 }
 
@@ -228,39 +228,39 @@ func NewHooksServiceClient(client *connect.Client) HooksServiceClient {
 
 // HooksServiceHandler is an implementation of the icebath.plugins.hooks.v1.HooksService service.
 type HooksServiceHandler interface {
-	// Every shell hook and outbound webhook of the profile, with the events a hook may be set on
+	// Lists all configured shell hooks, webhooks, hook folders, and supported event points.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a hook to an event, allowed too when the user who adds it agrees to it
+	// Adds a shell hook to an event and optionally approves it.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Changes fields of a hook
+	// Updates fields on an existing shell hook.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
-	// Takes a hook out of the settings
+	// Removes a shell hook from settings.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
-	// Lets a hook run
+	// Approves a shell hook command to run.
 	Allow(context.Context, *v1.AllowRequest) (*v1.ChangeResponse, error)
-	// Takes every approval of a hook's command off the allowlist, the hook staying in the settings
+	// Revokes approval for a hook command while keeping its configuration.
 	Revoke(context.Context, *v1.RevokeRequest) (*v1.ChangeResponse, error)
-	// Runs hooks of an event once on its sample event: the one the command names, or every one of the event whose matcher names the tool
+	// Executes matching hooks for an event against a sample payload.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Checks one hook, or every hook: whether its script can run, is allowed, is unchanged since and answers well
+	// Validates hook scripts, approvals, modification state, and sample execution.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Allows every hook the profile's settings set, as a launch that accepts every hook does
+	// Approves all hooks currently configured in profile settings.
 	Accept(context.Context, *v1.AcceptRequest) (*v1.AcceptResponse, error)
-	// Adds an address the events are posted to
+	// Adds an outbound webhook endpoint.
 	AddWebhook(context.Context, *v1.AddWebhookRequest) (*v1.ChangeResponse, error)
-	// Changes one field of a webhook
+	// Updates a single field on an outbound webhook.
 	EditWebhook(context.Context, *v1.EditWebhookRequest) (*v1.ChangeResponse, error)
-	// Takes a webhook out of the settings
+	// Removes an outbound webhook from settings.
 	RemoveWebhook(context.Context, *v1.RemoveWebhookRequest) (*v1.ChangeResponse, error)
-	// Posts a sample event to a webhook now and says how its address answered
+	// Sends a sample event payload to a webhook and reports the HTTP response.
 	TestWebhook(context.Context, *v1.TestWebhookRequest) (*v1.TestWebhookResponse, error)
-	// Lets a hook folder run for what its HOOK.yaml and the files its command names hold now
+	// Approves a hook folder for its current HOOK.yaml and referenced files.
 	AllowFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Takes the approval of a hook folder off the allowlist, the folder staying where it is
+	// Revokes approval for a hook folder while leaving files intact.
 	RevokeFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Turns a hook folder on or off for the profile, the folder and its approval kept
+	// Enables or disables a hook folder for the profile while keeping its approval.
 	SwitchFolder(context.Context, *v1.SwitchFolderRequest) (*v1.ChangeResponse, error)
-	// Runs a hook folder once on a sample of one of its events and says how it ended
+	// Executes a hook folder against a sample event.
 	TestFolder(context.Context, *v1.TestFolderRequest) (*v1.TestResponse, error)
 }
 

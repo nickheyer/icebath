@@ -8,7 +8,7 @@ import (
 
 type blank struct{}
 
-// Registers what the blank slate does of long sessions: none is shortened by a summary of what came before
+// Register adds blank-slate setup defaults that disable automatic session summarization.
 func Register(host *setup.Setup) {
 	host.Register(blank{})
 }

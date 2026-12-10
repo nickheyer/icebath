@@ -15,23 +15,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Why the website blocklist refuses a URL
+// Block describes why the website blocklist rejected a URL.
 type Block struct {
 	URL  string
 	Host string
 	Rule string
-	// Where the rule comes from: config, or the file that holds it
+	// Rule origin ("config" or the blocklist file path)
 	Source  string
 	Message string
 }
 
-// Rule of the blocklist: the site it matches, where it comes from, and the rule as a user is told it, which is the entry of the settings
-// as they write it, ${NAME} and all, where that names a variable
+// rule pairs a normalized domain pattern with its source and unexpanded display text.
 type rule struct {
 	pattern, source, shown string
 }
 
-// Rule of the blocklist refusing the URL, nil when it is allowed or the blocklist is off. A shared file that cannot be read adds no rules
+// Blocked returns the blocklist rule matching raw, or nil if allowed or disabled. Unreadable shared files are skipped.
 func Blocked(cfg *config.Config, raw string) *Block {
 	if !cfg.GetBool(webconfig.BlocklistEnabled) {
 		return nil
@@ -49,8 +48,7 @@ func Blocked(cfg *config.Config, raw string) *Block {
 	return nil
 }
 
-// Rules of the settings, then of each shared file, each once. An entry of the settings and a file they name are told as the settings write
-// them, never with the value of a variable they name
+// rules collects unique rules from config domains followed by shared files, preserving ${VAR} placeholders for display.
 func rules(cfg *config.Config) []rule {
 	var out []rule
 	add := func(pattern, source, shown string) {
@@ -88,12 +86,12 @@ func rules(cfg *config.Config) []rule {
 	return out
 }
 
-// Items of the list setting under the key as the settings write them
+// writtenItems returns the unexpanded string slice configured for key.
 func writtenItems(cfg *config.Config, key string) []string {
 	return cast.ToStringSlice(cfg.Written(key))
 }
 
-// Site a rule names, a host, a URL, or a host and path, as a lower case host without www. Empty for a blank line or a comment
+// siteOf normalizes a domain, host/path, or URL rule to a lowercase hostname without "www.". Returns empty for blank or comment lines.
 func siteOf(entry string) string {
 	value := strings.ToLower(strings.TrimSpace(entry))
 	if value == "" || strings.HasPrefix(value, "#") {
@@ -107,7 +105,7 @@ func siteOf(entry string) string {
 	return strings.TrimPrefix(strings.TrimRight(strings.TrimSpace(host), "."), "www.")
 }
 
-// Whether a host falls under a rule: a *. rule as a glob, a site and every subdomain of it otherwise
+// matches reports whether host satisfies pattern (glob for "*." prefixes, exact host or subdomain otherwise).
 func matches(host, pattern string) bool {
 	if strings.HasPrefix(pattern, "*.") {
 		ok, err := path.Match(pattern, host)
@@ -116,7 +114,7 @@ func matches(host, pattern string) bool {
 	return host == pattern || strings.HasSuffix(host, "."+pattern)
 }
 
-// Host of a URL, or of a bare host and path
+// urlHost extracts the normalized hostname from a URL or bare host/path.
 func urlHost(raw string) string {
 	host, _ := hostOf(raw)
 	if host == "" && !strings.Contains(raw, "://") {

@@ -10,32 +10,32 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// One measure as it stands now
+// Measure pairs a Metric definition with its sampled or tallied data points.
 type Measure struct {
 	Metric
 	Points []Sample
 }
 
-// One point of a measure as it stands
+// Sample is one collected data point or histogram distribution.
 type Sample struct {
 	Labels []Pair
 	Value  float64
-	// Of a histogram: how many values fell in each bucket, the last past every bound, their sum, and the least and most of them
+	// Histogram bucket counts (including +Inf overflow), bounds, sum, min, and max.
 	Buckets  []uint64
 	Bounds   []float64
 	Sum      float64
 	Low, Top float64
 }
 
-// Most points one measure keeps at a collection, those past it left out, so a measure of many labels can't flood the collector
+// pointsKept caps the data points collected per metric to limit cardinality.
 const pointsKept = 2000
 
-// Longest the measures of every registrant may take at a collection. A measure that has not answered by then is left out
+// measureTime limits how long a collection waits for metric readers.
 const measureTime = 10 * time.Second
 
 type sharedKey struct{}
 
-// What the reads of one collection share, each read once
+// shared caches per-collection reads keyed by name.
 type shared struct {
 	mu     sync.Mutex
 	values map[string]*sharedValue
@@ -46,8 +46,7 @@ type sharedValue struct {
 	value any
 }
 
-// What read gives, read once for every measure of a collection that asks for the key, so the measures of one feature that come from one
-// look at it, such as the services of the runner, cost one look. Read again outside a collection
+// Shared deduplicates expensive reads within a single metric collection using key.
 func Shared[T any](ctx context.Context, key string, read func() T) T {
 	memo, ok := ctx.Value(sharedKey{}).(*shared)
 	if !ok {
@@ -65,9 +64,7 @@ func Shared[T any](ctx context.Context, key string, read func() T) T {
 	return got
 }
 
-// Every measure of icebath as it stands now: each registrant's read at once within the time a collection has, those counted from events as
-// counted, the labels of every point bounded as their measure declares them. A measure that breaks or answers late is left out, said in the
-// log
+// Measure collects all registered and derived metrics concurrently within measureTime.
 func (m *Monitoring) Measure(ctx context.Context) []Measure {
 	if m.tables.Load() != nil {
 		m.declare()
@@ -107,12 +104,12 @@ func (m *Monitoring) Measure(ctx context.Context) []Measure {
 		if metric.Read != nil && !answered[i] {
 			late = append(late, metric.Name)
 		}
-		// What answers after this is no part of the collection
+		// Ignore late readers after timeout.
 		answered[i] = true
 	}
 	mu.Unlock()
 	if len(late) > 0 {
-		log.Warn().Strs("measures", late).Msg("Measures did not answer in time and were left out")
+		log.Warn().Strs("measures", late).Msg("Timed out waiting for metrics; omitting late readers")
 	}
 	out := make([]Measure, 0, len(metrics))
 	for i, metric := range metrics {
@@ -127,18 +124,18 @@ func (m *Monitoring) Measure(ctx context.Context) []Measure {
 	return out
 }
 
-// Points of a measure as its Read gives them, a panic of it said in the log and none taken
+// points invokes metric.Read and recovers from panics.
 func points(ctx context.Context, metric Metric) (out []Point) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error().Str("measure", metric.Name).Interface("panic", p).Msg("A measure broke as it was read")
+			log.Error().Str("measure", metric.Name).Interface("panic", p).Msg("Metric reader panicked")
 			out = nil
 		}
 	}()
 	return metric.Read(ctx)
 }
 
-// Points as a measure keeps them: their labels bounded, each set of labels once, numbers alone, no more than a measure keeps
+// samples filters invalid numbers, bounds labels, deduplicates series, and caps points at pointsKept.
 func (m *Monitoring) samples(metric Metric, points []Point) []Sample {
 	var out []Sample
 	seen := map[string]bool{}
@@ -158,7 +155,7 @@ func (m *Monitoring) samples(metric Metric, points []Point) []Sample {
 	return out
 }
 
-// Points of a measure counted from events, as counted so far
+// tallied snapshots derived counters and histograms from accumulated event tallies.
 func (m *Monitoring) tallied(metric Metric) []Sample {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -180,7 +177,7 @@ func (m *Monitoring) tallied(metric Metric) []Sample {
 	return out
 }
 
-// Order of two sets of labels, by their text
+// compareLabels orders two label sets canonically.
 func compareLabels(a, b []Pair) int {
 	switch x, y := joined(a), joined(b); {
 	case x < y:

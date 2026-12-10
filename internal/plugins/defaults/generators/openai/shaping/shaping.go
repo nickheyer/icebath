@@ -1,6 +1,4 @@
-// Package shaping reads refusals from OpenAI's images API and from the services that copy it, saves each refusal's lessons for the model,
-// and shapes the next request with them. It also turns a chat provider's model listing into image and video picker rows, and saves
-// returned pictures under the type that their bytes show.
+// Package shaping parses API error responses to learn per-model parameter constraints, builds picker rows from provider listings, and saves decoded images.
 package shaping
 
 import (
@@ -22,21 +20,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
-// Unstated is the reference count that a service's ImageTakes and VideoTakes report while no listing and no refusal has stated how many
-// pictures the model accepts: it takes reference pictures, and the first refusal that states a limit teaches it.
+// Unstated is reported for reference counts when no listing or learned constraint specifies a limit.
 const Unstated = generation.Uncapped
 
-// Edits is the Refused key that marks a model with refused edit requests.
+// Edits is the Refused key marking a model that rejects image edits.
 const Edits = "edits"
 
-// ImageBytes is the Extra key for the picture size limit in bytes that a refusal stated for the model.
+// ImageBytes is the Extra key storing the maximum input image size in bytes learned from API errors.
 const ImageBytes = "image_bytes"
 
-// codeLine matches the error that generation.OpenAI returns for a failed status.
+// codeLine matches HTTP error prefixes returned by generation.OpenAI.
 var codeLine = regexp.MustCompile(`(?s)^Error code (\d{3}): (.*)$`)
 
-// Refused returns a failed OpenAI-style images request's refusal and the refused request field. It is false when the failure does not
-// refuse the request's shape, such as a broken connection, a rate limit or a service failure.
+// Refused parses an OpenAI-style API error into a listing.Refusal and field name, returning false for non-shaping errors.
 func Refused(err error, sent map[string]any) (listing.Refusal, string, bool) {
 	if err == nil {
 		return listing.Refusal{}, "", false
@@ -52,8 +48,7 @@ func Refused(err error, sent map[string]any) (listing.Refusal, string, bool) {
 	return Read(status, m[2], sent)
 }
 
-// Read returns the refusal in a status and body, and the refused request field. It is false when the status does not refuse the request's
-// shape.
+// Read parses an HTTP status and response body into a listing.Refusal and field name.
 func Read(status int, body string, sent map[string]any) (listing.Refusal, string, bool) {
 	if !Shaping(status) {
 		return listing.Refusal{}, "", false
@@ -62,7 +57,7 @@ func Read(status int, body string, sent map[string]any) (listing.Refusal, string
 	return refusal, Field(refusal, sent), true
 }
 
-// Shaping reports whether a failed status refuses the request's shape, so that what the refusal says can be learned.
+// Shaping reports whether an HTTP status indicates a rejectable parameter or payload constraint.
 func Shaping(status int) bool {
 	switch status {
 	case 400, 404, 413, 415, 422:
@@ -71,13 +66,12 @@ func Shaping(status int) bool {
 	return false
 }
 
-// Field returns the refusal's request field: the field that the refusal gives, otherwise the sent field with a quoted value in the
-// message, otherwise the sent field that the message mentions. It is empty when the refusal does not mention a sent field.
+// Field identifies the rejected request field from the refusal path, quoted values, or field name mentions.
 func Field(refusal listing.Refusal, sent map[string]any) string {
 	if field := Base(refusal.Field); field != "" {
 		return field
 	}
-	// The model is matched last because a refusal for another field often quotes the request's model
+	// Match model last since errors for other fields often quote the model name.
 	keys := slices.Sorted(maps.Keys(sent))
 	if at := slices.Index(keys, "model"); at >= 0 {
 		keys = append(slices.Delete(keys, at, at+1), "model")
@@ -101,7 +95,7 @@ func Field(refusal listing.Refusal, sent map[string]any) string {
 	return ""
 }
 
-// Base returns the request field that a refusal's path names: its last part that is not a list index, without brackets.
+// Base extracts the leaf field name from a dotted or slashed error path, skipping array indices.
 func Base(path string) string {
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '.' || r == '/' })
 	for i := len(parts) - 1; i >= 0; i-- {
@@ -118,12 +112,11 @@ func Base(path string) string {
 	return ""
 }
 
-// counted lists the words a refusal writes after a limit on how many pictures a request carries.
+// counted lists unit nouns used in error messages for image or item count limits.
 var counted = []string{"image", "images", "file", "files", "element", "elements", "item", "items", "reference", "references", "picture",
 	"pictures", "input", "inputs"}
 
-// Teach saves a refusal's lessons about the model's requests, so that they shape the next request, and reports whether a lesson is new.
-// A new lesson makes the request worth sending again. The caller handles a refused model.
+// Teach persists a constraint learned from refusal for field, returning true if new metadata was recorded.
 func Teach(cfg *config.Config, service, model string, sent map[string]any, refusal listing.Refusal, field string) bool {
 	if !Shaping(refusal.Status) || field == "model" {
 		return false
@@ -200,7 +193,7 @@ func Teach(cfg *config.Config, service, model string, sent map[string]any, refus
 	return true
 }
 
-// listOf returns the model's list that stores a request field's accepted values. It is nil when the field does not have a list.
+// listOf returns a pointer accessor to the slice storing accepted values for field, or nil.
 func listOf(field string) func(*generation.Model) *[]string {
 	switch strings.ToLower(field) {
 	case "size", "sizes":
@@ -215,8 +208,7 @@ func listOf(field string) func(*generation.Model) *[]string {
 	return nil
 }
 
-// Apply changes a request body the way the model's refusals said: a refused field is sent with the value the refusal accepted, or left
-// out when it listed none. The model and the prompt are never changed.
+// Apply updates body using learned field fixes, substituting accepted values or removing unsupported fields.
 func Apply(model generation.Model, body map[string]any) {
 	for field, remedy := range model.Refused {
 		if field == "model" || field == "prompt" {
@@ -241,7 +233,7 @@ func Apply(model generation.Model, body map[string]any) {
 	}
 }
 
-// numeric reports whether a request field's value is a number.
+// numeric reports whether value is an int, int64, or float64.
 func numeric(value any) bool {
 	switch value.(type) {
 	case int, int64, float64:
@@ -250,7 +242,7 @@ func numeric(value any) bool {
 	return false
 }
 
-// Prompt returns the prompt cut to the model's character limit, and whether it was cut.
+// Prompt truncates prompt to model.Prompt runes if set, returning whether truncation occurred.
 func Prompt(model generation.Model, prompt string) (string, bool) {
 	if model.Prompt <= 0 || len([]rune(prompt)) <= model.Prompt {
 		return prompt, false
@@ -258,13 +250,13 @@ func Prompt(model generation.Model, prompt string) (string, bool) {
 	return string([]rune(prompt)[:model.Prompt]), true
 }
 
-// LargestImage returns the largest picture in bytes that a refusal stated for the model, 0 when none did.
+// LargestImage returns the learned maximum input image size in bytes for model, or 0 if unknown.
 func LargestImage(cfg *config.Config, service, model string) int64 {
 	have, _ := generation.Learned(cfg, service, model).Extra[ImageBytes].(float64)
 	return int64(have)
 }
 
-// References returns the model's picture count for its takes: the number that a listing or a refusal stated, otherwise Unstated.
+// References returns the model's reference image limit, or Unstated if unknown.
 func References(model generation.Model) int {
 	if model.References > 0 {
 		return model.References
@@ -272,8 +264,7 @@ func References(model generation.Model) int {
 	return Unstated
 }
 
-// Worked records the model's successful request for the kind: the kind that it makes, and the job's duration, which the pickers show
-// for its speed.
+// Worked records a model's supported output kind and latency after a successful generation.
 func Worked(cfg *config.Config, service, model string, kind generation.Kind, took time.Duration) {
 	if model == "" {
 		return
@@ -284,8 +275,7 @@ func Worked(cfg *config.Config, service, model string, kind generation.Kind, too
 	generation.Timed(cfg, service, model, took)
 }
 
-// Rows returns the models in a chat provider's listing for the route, each with the facts that the listing and the models.dev registry
-// state. Without a listing they are the registry's models for the route's kind.
+// Rows converts a provider's model listing (or models.dev fallback) into generation.Model rows.
 func Rows(ctx context.Context, m *models.Models, cfg *config.Config, route provider.Route) ([]generation.Model, error) {
 	if m == nil {
 		return nil, errors.New("no model listing is available")
@@ -315,8 +305,7 @@ func Rows(ctx context.Context, m *models.Models, cfg *config.Config, route provi
 	return out, nil
 }
 
-// Model returns a picker row with a model's facts: its output kind, inputs, price and rank. The kind is empty while the model's output
-// is unstated.
+// Model converts provider.Facts into a generation.Model row.
 func Model(facts provider.Facts) generation.Model {
 	m := generation.Model{ID: facts.ID, Title: facts.Title, Inputs: slices.Clone(facts.Inputs), Default: facts.Default,
 		Deprecated: facts.Deprecated || facts.Hidden, Price: Price(facts.Price)}
@@ -342,7 +331,7 @@ func Model(facts provider.Facts) generation.Model {
 	return m
 }
 
-// Price returns a token price for a picker. It is empty when the price is unknown.
+// Price formats token or per-request pricing for display, returning empty if unavailable.
 func Price(price *provider.Price) string {
 	if price == nil {
 		return ""
@@ -367,8 +356,7 @@ func Price(price *provider.Price) string {
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
-// Offered returns the picker rows for the kind: rows stated to make the kind first, then rows with an unstated output, which the
-// service's refusal validates. Rows with a refused model are left out.
+// Offered filters and orders model rows for kind, excluding rejected models and placing confirmed matches first.
 func Offered(cfg *config.Config, service string, rows []generation.Model, kind generation.Kind) []generation.Model {
 	var stated, unstated []generation.Model
 	for _, row := range rows {
@@ -386,8 +374,7 @@ func Offered(cfg *config.Config, service string, rows []generation.Model, kind g
 	return append(stated, unstated...)
 }
 
-// Fits returns the test for a default model: a listing, the registry or a past job states that it makes the kind, and the service did
-// not refuse it.
+// Fits returns a predicate matching non-rejected models known to produce kind.
 func Fits(cfg *config.Config, service string, kind generation.Kind) func(generation.Model) bool {
 	return func(row generation.Model) bool {
 		learned := generation.Learned(cfg, service, row.ID)
@@ -398,12 +385,12 @@ func Fits(cfg *config.Config, service string, kind generation.Kind) func(generat
 	}
 }
 
-// Takes reports whether the row's model accepts the input, such as image: a source states it, or no source states its inputs.
+// Takes reports whether row accepts input, or has no declared input restrictions.
 func Takes(row generation.Model, input string) bool {
 	return len(row.Inputs) == 0 || slices.Contains(row.Inputs, input)
 }
 
-// Find returns the row with the id, as its own id or as a listed alias.
+// Find looks up a model row by ID or listed alias.
 func Find(rows []generation.Model, id string) (generation.Model, bool) {
 	if row, ok := generation.FindModel(rows, id); ok {
 		return row, true
@@ -422,7 +409,7 @@ func Find(rows []generation.Model, id string) (generation.Model, bool) {
 	return generation.Model{}, false
 }
 
-// Options returns listed or learned values for one request field, for a free text setting to offer.
+// Options converts string values into config.Option items.
 func Options(values []string) []config.Option {
 	out := make([]config.Option, 0, len(values))
 	for _, value := range values {
@@ -431,8 +418,7 @@ func Options(values []string) []config.Option {
 	return out
 }
 
-// Fill reads a generator's facts from one listing item in any shape: the listed aspect ratios, resolutions, sizes, qualities and lengths,
-// the prompt and reference limits, and deprecation. Every key is matched by the words in its name, and the full item is saved in Extra.
+// Fill extracts generation capabilities, limits, and deprecation status from a raw listing item into m.
 func Fill(item map[string]any, m *generation.Model) {
 	if m.Extra == nil {
 		m.Extra = map[string]any{}
@@ -479,7 +465,7 @@ func Fill(item map[string]any, m *generation.Model) {
 	}
 }
 
-// first returns the list that is already set, otherwise the new one.
+// first returns set if non-empty, otherwise found.
 func first(set, found []string) []string {
 	if len(set) > 0 {
 		return set
@@ -487,7 +473,7 @@ func first(set, found []string) []string {
 	return found
 }
 
-// isFalse reports whether a JSON value says no: false, zero or an empty text.
+// isFalse reports whether a JSON value represents false, zero, or blank text.
 func isFalse(value any) bool {
 	switch v := value.(type) {
 	case bool:
@@ -500,7 +486,7 @@ func isFalse(value any) bool {
 	return false
 }
 
-// numbers returns the whole numbers of a JSON list.
+// numbers parses integer values from a JSON slice of numbers or second-suffixed strings.
 func numbers(value any) []int {
 	list, _ := value.([]any)
 	var out []int
@@ -517,8 +503,7 @@ func numbers(value any) []int {
 	return out
 }
 
-// Picture keeps a picture that an images API returned: base64 decoded and saved under the type its bytes show, a URL downloaded, the URL
-// itself when the download fails. The failure is the call's when the reply carried neither or the data is not a picture.
+// Picture saves a base64-encoded image or downloads an image URL to the job cache.
 func Picture(ctx context.Context, job *generation.Job, call generation.Call, b64, address, prefix, label, origin string) (string, *generation.Result) {
 	if b64 == "" {
 		return job.Picture(ctx, call, "", address, prefix, label, origin)
@@ -530,7 +515,7 @@ func Picture(ctx context.Context, job *generation.Job, call generation.Call, b64
 	}
 	kind := generation.Sniff(data)
 	if kind == "" {
-		failure := call.Fail(label+" returned data that is not a picture.", "invalid_response")
+		failure := call.Fail(label+" returned invalid image data.", "invalid_response")
 		return "", &failure
 	}
 	path, err := job.Save(generation.Image, data, prefix, Extension(kind))
@@ -541,7 +526,7 @@ func Picture(ctx context.Context, job *generation.Job, call generation.Call, b64
 	return path, nil
 }
 
-// Extension returns a picture media type's file extension.
+// Extension maps an image MIME type to a file extension.
 func Extension(kind string) string {
 	_, sub, _ := strings.Cut(strings.ToLower(kind), "/")
 	switch sub {

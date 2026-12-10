@@ -1,9 +1,9 @@
 package board
 
-// Id every board's file carries in its header, KANB, which tells it from the files of other programs
+// SQLite application_id ("KANB") identifying kanban board databases.
 const application = 1262571074
 
-// Tables and indexes of a board's file, each made where it is missing. The shape sqlitex keeps the file in is read from them
+// Canonical SQLite DDL schema for a board database.
 const schema = `
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,

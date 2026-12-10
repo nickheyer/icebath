@@ -14,70 +14,70 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Wait before a look that failed is tried again
+// failedLookWait is the retry delay after a failed update check.
 const failedLookWait = time.Hour
 
-// What the last look for a newer version found
+// Offer contains the results of the most recent update check.
 type Offer struct {
 	Checked time.Time `json:"checked"`
-	// What went wrong when the look failed, empty when it worked
+	// Failure is the error from a failed check, or empty on success.
 	Failure string `json:"failure,omitempty"`
-	// Build that looked, which a look of another build does not stand for
+	// Build and Commit identify the running build that performed the check.
 	Build   string `json:"build"`
 	Commit  string `json:"commit,omitempty"`
 	Channel string `json:"channel,omitempty"`
-	// What the channel delivers: its version, tag, commit, when it was published and its page
+	// Channel target metadata.
 	Version   string    `json:"version,omitempty"`
 	Tag       string    `json:"tag,omitempty"`
 	Target    string    `json:"target,omitempty"`
 	Published time.Time `json:"published,omitzero"`
 	Page      string    `json:"page,omitempty"`
-	// An update would put it in place, moving back doing so. Commits it has that this build lacks, -1 when not known
+	// Moves is true when an update would install the target; Back indicates a downgrade; Ahead is commits ahead (-1 if unknown).
 	Moves bool `json:"moves"`
 	Back  bool `json:"back,omitempty"`
 	Ahead int  `json:"ahead"`
-	// Why this build stays, and the words of what updates an install that does not update itself
+	// Waits explains why an update is deferred; Updating explains external update instructions.
 	Waits    string `json:"waits,omitempty"`
 	Updating string `json:"updating,omitempty"`
 }
 
-// Whether there is something newer for the install to take
+// Newer reports whether a newer version is available to install.
 func (o Offer) Newer() bool {
 	return o.Failure == "" && o.Version != "" && o.Moves && !o.Back
 }
 
-// What the offer says, a sentence or two a user reads
+// Said formats the offer as a short user-facing summary.
 func (o Offer) Said() string {
 	switch {
 	case o.Failure != "":
-		return "The last look for a newer version failed: " + o.Failure
+		return "Last update check failed: " + o.Failure
 	case o.Version == "" && o.Updating != "":
 		return o.Updating
 	case o.Version == "":
-		return "Updates have not been checked yet."
+		return "Update check has not run yet."
 	case o.Updating != "" && o.Moves:
-		return "icebath " + o.Version + " is out. " + o.Updating
+		return "icebath " + o.Version + " is available. " + o.Updating
 	case o.Moves && o.Back:
-		return "The " + o.Channel + " channel delivers " + o.Version + ", older than this build: /update moves back to it."
+		return "The " + o.Channel + " channel offers " + o.Version + ", which is older than the running build. Run /update to downgrade."
 	case o.Moves:
-		return "icebath " + o.Version + " is out. /update installs it."
+		return "icebath " + o.Version + " is available. Run /update to install."
 	case o.Waits != "":
 		return o.Waits
 	}
-	return "This is the newest version of " + o.Channel + "."
+	return "Already on the latest version of " + o.Channel + "."
 }
 
-// File of the last look of the install, shared by every icebath of the install
+// offerPath returns the shared update check file path for an installation.
 func offerPath(id string) string {
 	return filepath.Join(shared(id), "check.json")
 }
 
-// What the last look of this build found, false when it never looked or another build did
+// Offered returns the cached update check result for the running build.
 func (u *Updater) Offered() (Offer, bool) {
 	return lastOffer()
 }
 
-// What the last look of this build found, read from the folder the install's processes share
+// lastOffer reads the cached update check result if it matches the running build.
 func lastOffer() (Offer, bool) {
 	var o Offer
 	data, err := os.ReadFile(offerPath(install.ID()))
@@ -91,8 +91,7 @@ func lastOffer() (Offer, bool) {
 	return o, true
 }
 
-// Looks for a newer version of the install's channel now, keeping what it found for the windows and the next looks. An install that does
-// not update itself looks for the newest stable release and says what updates it
+// Check checks the active channel for updates and caches the result. Externally managed installs check the latest stable release.
 func (u *Updater) Check(ctx context.Context) (Offer, error) {
 	in, b := install.Current(), install.Running()
 	o := Offer{Checked: time.Now(), Build: b.Version, Commit: b.Commit, Ahead: -1}
@@ -123,7 +122,7 @@ func (u *Updater) Check(ctx context.Context) (Offer, error) {
 	return o, err
 }
 
-// The look of an install a package manager, an image or a pinned build keeps: the newest stable release against this build's version
+// checkRefused checks the latest stable release for externally managed installs.
 func (u *Updater) checkRefused(ctx context.Context, in install.Install, b install.Build, refused *refused, o *Offer) error {
 	if refused.Code != codeSteward || in.Method == install.Pinned {
 		o.Updating = refused.Words
@@ -142,9 +141,7 @@ func (u *Updater) checkRefused(ctx context.Context, in install.Install, b instal
 	return nil
 }
 
-// Looks for a newer version when the settings let it and the last look is old enough: a day or what the settings say after one that
-// worked, an hour after one that failed. One process of the install looks at a time, the others reading what it found. None while On
-// battery holds downloads
+// lookIfDue runs a background update check if enabled, due, and not blocked by battery policy.
 func (u *Updater) lookIfDue(ctx context.Context) {
 	if !u.config.GetBool(updatesconfig.Check) {
 		return
@@ -158,8 +155,8 @@ func (u *Updater) lookIfDue(ctx context.Context) {
 			return
 		}
 	}
-	// The look fetches the releases of the channel, so it waits for the wall as On battery says of downloads
-	if power.Held(u.config, power.Downloads, "The look for a new version of icebath") {
+	// Skip check on battery when download deferral is enabled.
+	if power.Held(u.config, power.Downloads, "Checking for icebath updates") {
 		return
 	}
 	release, free, err := fsx.TryLock(filepath.Join(shared(install.ID()), "check.lock"))

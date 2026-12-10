@@ -12,13 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// drawn is one cell in a frame that a test draws: its text and its colors. A zero color means the terminal default color
+// drawn describes a single test cell with text and RGB colors (0 means terminal default).
 type drawn struct {
 	text   string
 	fg, bg Color
 }
 
-// viewOf returns the frame as the text that a view passes to the renderer. Each cell resets the style and then sets its own colors
+// viewOf serializes a test grid into an ANSI view string.
 func viewOf(grid [][]drawn) string {
 	var b strings.Builder
 	rgb := func(lead string, c Color) {
@@ -44,12 +44,12 @@ func viewOf(grid [][]drawn) string {
 	return b.String()
 }
 
-// Where the terminal shows something other than the frame, empty when it shows the frame
+// differs returns a description of the first cell where emu disagrees with grid, or "".
 func differs(emu *term.Emulator, grid [][]drawn) string {
 	for y, row := range grid {
 		line, ok := emu.Row(emu.Base() + uint64(y))
 		if !ok {
-			return "the terminal has no row " + strconv.Itoa(y)
+			return "emulator missing row " + strconv.Itoa(y)
 		}
 		for x, want := range row {
 			got := line.Cells[x]
@@ -58,10 +58,10 @@ func differs(emu *term.Emulator, grid [][]drawn) string {
 				text = " "
 			}
 			if text != want.text || ColorOf(got.Style.Fg) != want.fg || ColorOf(got.Style.Bg) != want.bg {
-				return "the cell at " + strconv.Itoa(x) + "," + strconv.Itoa(y) + " shows " + strconv.Quote(text) + " in " +
+				return "cell (" + strconv.Itoa(x) + "," + strconv.Itoa(y) + ") = " + strconv.Quote(text) + " (" +
 					strconv.FormatUint(uint64(ColorOf(got.Style.Fg)), 16) + " on " + strconv.FormatUint(uint64(ColorOf(got.Style.Bg)), 16) +
-					", want " + strconv.Quote(want.text) + " in " + strconv.FormatUint(uint64(want.fg), 16) + " on " +
-					strconv.FormatUint(uint64(want.bg), 16)
+					"), want " + strconv.Quote(want.text) + " (" + strconv.FormatUint(uint64(want.fg), 16) + " on " +
+					strconv.FormatUint(uint64(want.bg), 16) + ")"
 			}
 		}
 	}
@@ -73,7 +73,7 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 5))
 	texts := []string{" ", " ", " ", "a", "b", "x", "▀", "▄", "▌", "│"}
 	tones := []Color{0, 0, RGB(200, 30, 30), RGB(20, 40, 200)}
-	// plain draws a cell of ordinary text in a few colors, and pictured draws a picture cell in random colors that other cells do not share
+	// plain generates standard cells; pictured generates unique-colored block cells.
 	plain := func() drawn {
 		return drawn{text: texts[rng.IntN(len(texts))], fg: tones[rng.IntN(len(tones))], bg: tones[rng.IntN(len(tones))]}
 	}
@@ -94,7 +94,7 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 	}
 	emu := term.New(w, h, term.Options{})
 	r := NewRenderer(emu, w, h)
-	// The terminal answers nothing here, so frames are painted once the wait for its answers is over
+	// No probe replies arrive here, so frames paint after the handshake timeout expires.
 	now := time.Unix(1000, 0)
 	r.Render(tea.NewView(viewOf(grid)))
 	r.Flush(now)
@@ -105,7 +105,7 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 				grid[rng.IntN(h)][rng.IntN(w)] = plain()
 			}
 		case 1:
-			// Both edges of every row change, like a turning ring around a window
+			// Update both outer columns on every row.
 			edge := drawn{text: "│", fg: RGB(uint8(step), 90, 200)}
 			for y := range grid {
 				grid[y][0], grid[y][w-1] = edge, edge
@@ -113,7 +113,7 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 		case 2:
 			grid[rng.IntN(h)] = fresh(pictured)
 		case 3:
-			// The rows move up, new ones coming in at the bottom
+			// Scroll rows upward and populate new bottom rows.
 			n := 1 + rng.IntN(3)
 			grid = append(grid[n:], grid[:n]...)
 			for y := h - n; y < h; y++ {
@@ -142,14 +142,13 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 			t.Fatal(err)
 		}
 		if at := differs(emu, grid); at != "" {
-			t.Fatalf("after frame %d %s", step, at)
+			t.Fatalf("frame %d: %s", step, at)
 		}
 	}
 }
 
 func TestRowsOfAPictureAreRepaintedInTimeThatGrowsWithThem(t *testing.T) {
-	// A wide window where every cell has distinct colors, like a picture drawn in cells, is repainted again and again for a change at its
-	// edges. Planning all rows together takes only a small share of a frame
+	// Verify that updating edges on a full screen of unique-colored picture cells stays fast.
 	const w, h, frames = 240, 60, 20
 	rng := rand.New(rand.NewPCG(9, 2))
 	grid := make([][]drawn, h)
@@ -180,6 +179,6 @@ func TestRowsOfAPictureAreRepaintedInTimeThatGrowsWithThem(t *testing.T) {
 		t.Fatal(at)
 	}
 	if took := time.Since(began) / frames; took > 250*time.Millisecond {
-		t.Errorf("a frame that changed the edges of %d picture rows took %v to repaint", h, took)
+		t.Errorf("repainting edge of %d picture rows took %v per frame", h, took)
 	}
 }

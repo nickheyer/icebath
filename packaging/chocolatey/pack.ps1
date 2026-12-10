@@ -1,5 +1,4 @@
-# Packs the Chocolatey package of a stable release into a folder: the nuspec and the install script filled from the tag, its commit, the
-# commit this packaging is of, the copyright of its LICENSE and every Windows archive its checksums list
+# Builds a Chocolatey .nupkg for a stable release tag.
 param(
   [Parameter(Mandatory)][string]$Tag,
   [Parameter(Mandatory)][string]$Checksums,
@@ -10,17 +9,16 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($Tag -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-  throw "pack: $Tag is no stable release tag vX.Y.Z, and only stable releases go to Chocolatey."
+  throw "pack: $Tag is not a stable release tag (expected vX.Y.Z)."
 }
 foreach ($given in @($Commit, $Source)) {
-  if ($given -notmatch '^[0-9a-f]{40}$') { throw "pack: $given is no commit of 40 hex digits." }
+  if ($given -notmatch '^[0-9a-f]{40}$') { throw "pack: $given is not a 40-character hex commit SHA." }
 }
 $version = $Tag.Substring(1)
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $copyright = Get-Content (Join-Path $root 'LICENSE') | Where-Object { $_ -like 'Copyright*' } | Select-Object -First 1
-if (-not $copyright) { throw "pack: $root\LICENSE has no Copyright line." }
+if (-not $copyright) { throw "pack: missing Copyright line in $root\LICENSE." }
 
-# Every Windows archive the checksums list
 $prefix = "icebath_${version}_windows_"
 $built = @()
 $cases = @()
@@ -31,9 +29,9 @@ foreach ($line in Get-Content $Checksums) {
   $name = $fields[1].TrimStart('*')
   if (-not ($name.StartsWith($prefix) -and $name.EndsWith('.zip'))) { continue }
   $arch = $name.Substring($prefix.Length, $name.Length - $prefix.Length - 4)
-  if ($arch -notin @('amd64', 'arm64')) { throw "pack: $name is of the architecture $arch, which the install script does not pick." }
-  if ($fields[0] -notmatch '^[0-9A-Fa-f]{64}$') { throw "pack: the digest of $name is no SHA-256." }
-  if ($seen.ContainsKey($arch)) { throw "pack: $Checksums lists $name twice." }
+  if ($arch -notin @('amd64', 'arm64')) { throw "pack: unsupported Windows architecture $arch in $name." }
+  if ($fields[0] -notmatch '^[0-9A-Fa-f]{64}$') { throw "pack: invalid SHA-256 digest for $name." }
+  if ($seen.ContainsKey($arch)) { throw "pack: duplicate entry for $name in $Checksums." }
   $seen[$arch] = $true
   $url = "https://github.com/nickheyer/icebath/releases/download/$Tag/$name"
   $sum = $fields[0].ToLowerInvariant()
@@ -42,7 +40,7 @@ foreach ($line in Get-Content $Checksums) {
   $cases += "    Install-ChocolateyZipPackage -PackageName `$env:ChocolateyPackageName -UnzipLocation `$toolsDir -Url '$url' -Checksum '$sum' -ChecksumType 'sha256' -Url64bit '$url' -Checksum64 '$sum' -ChecksumType64 'sha256'"
   $cases += "  }"
 }
-if ($cases.Count -eq 0) { throw "pack: $Checksums lists no Windows archive ${prefix}<arch>.zip." }
+if ($cases.Count -eq 0) { throw "pack: no Windows archive (${prefix}<arch>.zip) found in $Checksums." }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) "icebath-chocolatey-$version"
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
@@ -56,7 +54,7 @@ foreach ($file in @((Join-Path $work 'icebath.nuspec'), (Join-Path $work 'tools\
   $text = $text.Replace('@ARCHITECTURES@', ($built -join ', ')).Replace('@DOWNLOADS@', ($cases -join "`r`n"))
   $text = $text.Replace('@VERSION@', $version).Replace('@TAG@', $Tag).Replace('@COMMIT@', $Commit).Replace('@SOURCE@', $Source)
   $text = $text.Replace('@COPYRIGHT@', [Security.SecurityElement]::Escape($copyright))
-  if ($text -cmatch '@[A-Z0-9_]+@') { throw "pack: $file keeps the marker $($Matches[0])." }
+  if ($text -cmatch '@[A-Z0-9_]+@') { throw "pack: unreplaced template marker $($Matches[0]) in $file." }
   [IO.File]::WriteAllText($file, $text, $utf8)
 }
 
@@ -65,7 +63,7 @@ $checked = "^\s*Install-ChocolateyZipPackage -PackageName \`$env:ChocolateyPacka
 foreach ($file in Get-ChildItem (Join-Path $work 'tools') -Filter '*.ps1') {
   foreach ($line in [IO.File]::ReadAllLines($file.FullName)) {
     if ($line -match $download -and $line -notmatch $checked) {
-      throw "pack: $($file.Name) downloads in a form the validator of the community repository does not read as checked: $($line.Trim())"
+      throw "pack: $($file.Name) download call does not match Chocolatey community validator pattern: $($line.Trim())"
     }
   }
 }
@@ -73,4 +71,4 @@ foreach ($file in Get-ChildItem (Join-Path $work 'tools') -Filter '*.ps1') {
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 choco pack (Join-Path $work 'icebath.nuspec') --outputdirectory $Out
 if ($LASTEXITCODE -ne 0) { throw "pack: choco pack failed ($LASTEXITCODE)." }
-Write-Host "pack: icebath $version with the archives $(($seen.Keys | Sort-Object) -join ', ') in $Out"
+Write-Host "pack: packed icebath $version ($(($seen.Keys | Sort-Object) -join ', ')) into $Out"

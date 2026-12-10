@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Subscriptions and receipts as a receiver keeps them
+// book is an in-memory Book implementation for tests.
 type book struct {
 	subscriptions map[string][2]string
 	taken         map[string]bool
@@ -20,7 +20,7 @@ func (b book) Subscription(id string) (string, string, bool) {
 
 func (b book) Taken(key string) bool { return b.taken[key] }
 
-// What Graph posts to the receiver's address, and what each is answered with and taken as
+// TestTheReceiverTakesWhatGraphPosts verifies Graph validation checks and notification batch handling.
 func TestTheReceiverTakesWhatGraphPosts(t *testing.T) {
 	kept := book{subscriptions: map[string][2]string{
 		"sub-1": {"right-secret", "communications/onlineMeetings/getAllTranscripts"},
@@ -39,50 +39,50 @@ func TestTheReceiverTakesWhatGraphPosts(t *testing.T) {
 		body   string
 		limit  int64
 		status int
-		// Changes and news taken, and those taken before, refused and of nothing kept
+		// Expected counts for accepted, duplicate, rejected, and other notifications.
 		changes, lifecycle, duplicates, refused, other int
 		answer                                         string
 	}{
-		{name: "the check of a new address is answered with its token", method: http.MethodPost,
+		{name: "validation POST returns token", method: http.MethodPost,
 			query: "validationToken=Validation%3A+Testing+client+application", status: http.StatusOK,
 			answer: "Validation: Testing client application"},
-		{name: "the check of the address answers a GET too", method: http.MethodGet, query: "validationToken=abc", status: http.StatusOK,
+		{name: "validation GET returns token", method: http.MethodGet, query: "validationToken=abc", status: http.StatusOK,
 			answer: "abc"},
-		{name: "a GET that checks nothing is refused", method: http.MethodGet, status: http.StatusBadRequest},
-		{name: "a notification carrying its subscription's secret is taken", method: http.MethodPost,
+		{name: "plain GET returns 400", method: http.MethodGet, status: http.StatusBadRequest},
+		{name: "valid notification is accepted", method: http.MethodPost,
 			body: batch(change("n1", "sub-1", "right-secret", transcript)), status: http.StatusAccepted, changes: 1},
-		{name: "a notification carrying another secret is refused", method: http.MethodPost,
+		{name: "wrong secret is rejected", method: http.MethodPost,
 			body: batch(change("n2", "sub-1", "wrong-secret", transcript)), status: http.StatusForbidden, refused: 1},
-		{name: "a notification carrying no secret is refused", method: http.MethodPost,
+		{name: "empty secret is rejected", method: http.MethodPost,
 			body: batch(change("n3", "sub-1", "", transcript)), status: http.StatusForbidden, refused: 1},
-		{name: "a notification of a subscription not kept is refused, whatever its secret", method: http.MethodPost,
+		{name: "unknown subscription is rejected", method: http.MethodPost,
 			body: batch(change("n4", "sub-9", "right-secret", transcript)), status: http.StatusForbidden, refused: 1},
-		{name: "another subscription's secret is no proof", method: http.MethodPost,
+		{name: "another subscription secret is rejected", method: http.MethodPost,
 			body: batch(change("n5", "sub-1", "other-secret", transcript)), status: http.StatusForbidden, refused: 1},
-		{name: "a notification taken before is known and answered as taken", method: http.MethodPost,
+		{name: "previously seen notification is counted as duplicate", method: http.MethodPost,
 			body: batch(change("seen-before", "sub-1", "right-secret", transcript)), status: http.StatusAccepted, duplicates: 1},
-		{name: "a notification twice in one batch is taken once", method: http.MethodPost,
+		{name: "duplicate notification in same batch is accepted once", method: http.MethodPost,
 			body:   batch(change("n6", "sub-1", "right-secret", transcript), change("n6", "sub-1", "right-secret", transcript)),
 			status: http.StatusAccepted, changes: 1, duplicates: 1},
-		{name: "a notification of a resource its subscription does not tell of is left aside", method: http.MethodPost,
+		{name: "out-of-scope resource is counted as other", method: http.MethodPost,
 			body: batch(change("n7", "sub-2", "other-secret", "users/u2/messages/m1")), status: http.StatusBadRequest, other: 1},
-		{name: "news of a subscription is taken apart from changes", method: http.MethodPost,
+		{name: "lifecycle event is accepted", method: http.MethodPost,
 			body: batch(`{"subscriptionId": "sub-1", "clientState": "right-secret", "lifecycleEvent": "reauthorizationRequired", ` +
 				`"subscriptionExpirationDateTime": "2026-12-03T11:00:00Z", "tenantId": "t1"}`), status: http.StatusAccepted, lifecycle: 1},
-		{name: "news of a subscription with the wrong secret is refused", method: http.MethodPost,
+		{name: "lifecycle event with wrong secret is rejected", method: http.MethodPost,
 			body:   batch(`{"subscriptionId": "sub-1", "clientState": "nope", "lifecycleEvent": "subscriptionRemoved"}`),
 			status: http.StatusForbidden, refused: 1},
-		{name: "a batch with one taken and one refused is accepted", method: http.MethodPost,
+		{name: "mixed valid and invalid batch is accepted", method: http.MethodPost,
 			body:   batch(change("n8", "sub-1", "right-secret", transcript), change("n9", "sub-1", "bad", transcript)),
 			status: http.StatusAccepted, changes: 1, refused: 1},
-		{name: "a batch past the limit is too large", method: http.MethodPost, limit: 64,
+		{name: "oversized batch returns 413", method: http.MethodPost, limit: 64,
 			body: batch(change("n10", "sub-1", "right-secret", transcript)), status: http.StatusRequestEntityTooLarge},
-		{name: "what is no JSON is refused", method: http.MethodPost, body: "value=1", status: http.StatusBadRequest},
-		{name: "JSON with no list of notifications is refused", method: http.MethodPost, body: `{"items": []}`,
+		{name: "non-JSON body returns 400", method: http.MethodPost, body: "value=1", status: http.StatusBadRequest},
+		{name: "JSON without value array returns 400", method: http.MethodPost, body: `{"items": []}`,
 			status: http.StatusBadRequest},
-		{name: "text that is no UTF-8 is refused", method: http.MethodPost, body: "{\"value\": [\"\xff\"]}",
+		{name: "invalid UTF-8 body returns 400", method: http.MethodPost, body: "{\"value\": [\"\xff\"]}",
 			status: http.StatusBadRequest},
-		{name: "an item that is no notification is left aside", method: http.MethodPost, body: batch(`"nothing"`),
+		{name: "non-object notification item is counted as other", method: http.MethodPost, body: batch(`"nothing"`),
 			status: http.StatusBadRequest, other: 1},
 	}
 	for _, c := range cases {
@@ -93,19 +93,20 @@ func TestTheReceiverTakesWhatGraphPosts(t *testing.T) {
 			}
 			got := Receive(Request{Method: c.method, Query: query, Body: strings.NewReader(c.body), Limit: c.limit}, kept)
 			if got.Status != c.status {
-				t.Fatalf("answered %d, not %d", got.Status, c.status)
+				t.Fatalf("status = %d, want %d", got.Status, c.status)
 			}
 			if len(got.Changes) != c.changes || len(got.Lifecycle) != c.lifecycle || got.Duplicates != c.duplicates ||
 				got.Refused != c.refused || got.Other != c.other {
-				t.Fatalf("took %d changes and %d news, %d known, %d refused, %d left aside", len(got.Changes), len(got.Lifecycle),
-					got.Duplicates, got.Refused, got.Other)
+				t.Fatalf("counts = (changes=%d, lifecycle=%d, dup=%d, refused=%d, other=%d), want (%d, %d, %d, %d, %d)",
+					len(got.Changes), len(got.Lifecycle), got.Duplicates, got.Refused, got.Other,
+					c.changes, c.lifecycle, c.duplicates, c.refused, c.other)
 			}
 			if c.answer != "" && (got.Body != c.answer || !strings.HasPrefix(got.Type, "text/plain") || !got.Validation) {
-				t.Fatalf("answered %q as %q", got.Body, got.Type)
+				t.Fatalf("body = %q (type %q, validation=%v)", got.Body, got.Type, got.Validation)
 			}
 			for _, n := range got.Changes {
 				if len(n.Raw) == 0 || n.Subscription == "" {
-					t.Fatal("a notification taken lost what it came as")
+					t.Fatal("accepted notification missing raw payload or subscription ID")
 				}
 			}
 		})

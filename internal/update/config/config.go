@@ -2,44 +2,43 @@ package config
 
 const (
 	Key = "updates"
-	// Whether icebath looks for a newer version on its own, and how long it waits before it looks again
+	// Background update check settings.
 	Check      = Key + ".check"
 	CheckEvery = Key + ".check_every"
-	// Longest the other terminals and servers of the install get to finish their work before an update that changes what the stores keep
-	// closes them
+	// Drain is the timeout for other processes to finish active work before an incompatible update exits them.
 	Drain = Key + ".drain_timeout"
-	// Servers a service manager runs are restarted through it once the new program is in place
+	// Restart restarts supervised servers after updating.
 	Restart = Key + ".restart"
-	// Programs features installed are brought to the versions the new program pins at its first start
+	// Programs updates managed programs to pinned versions on first startup.
 	Programs = Key + ".refresh_programs"
-	// What an update of a source checkout does with changes not committed there, and when another branch is checked out
+	// Checkout behavior settings for uncommitted changes and non-channel branches.
 	LocalChanges = Key + ".local_changes"
 	OtherBranch  = Key + ".other_branch"
-	// Repository the releases come from, and where the channels other than stable and main are published
+	// Repository and channel archive URLs.
 	Repository = Key + ".repository"
 	Archive    = Key + ".archive"
-	// Channel each install of this computer follows, by the id of the install, with the folder of its program
+	// Installs stores per-installation update channels and paths.
 	Installs = Key + ".installs"
 )
 
-// Fields of the record of an install
+// Install record fields.
 const (
 	InstallPath    = "path"
 	InstallChannel = "channel"
 )
 
-// What an update of a checkout does with changes not committed there
+// LocalChanges option values.
 const (
 	Stash   = "stash"
 	Discard = "discard"
 )
 
-// What an update of a checkout does when another branch than the one of its channel is checked out
+// OtherBranch option values.
 const (
 	Switch  = "switch"
 	InPlace = "in_place"
 	Leave   = "leave"
 )
 
-// Where the channel archive is published
+// DefaultArchive is the default channel archive URL.
 const DefaultArchive = "https://raw.githubusercontent.com/nickheyer/icebath/main/releases"

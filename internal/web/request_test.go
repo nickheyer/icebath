@@ -11,8 +11,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// The address of a backend a setting names by a reference is called at the address the variable names, and an error of the call says it
-// as the settings write it
+// TestAnAddressIsSaidAsWritten verifies that env-var URL settings dial the expanded address while errors display the unexpanded variable.
 func TestAnAddressIsSaidAsWritten(t *testing.T) {
 	const key = webconfig.Key + ".test_address"
 	cfg := config.New(t.TempDir())
@@ -27,7 +26,7 @@ func TestAnAddressIsSaidAsWritten(t *testing.T) {
 	}
 	t.Cleanup(func() { cfg.Close() })
 	if used, shown := Address(cfg, key, "https://fallback.test"); used != "https://fallback.test" || shown != used {
-		t.Fatalf("no address comes to %s, shown as %s", used, shown)
+		t.Fatalf("fallback Address() = (%s, %s), want (https://fallback.test, https://fallback.test)", used, shown)
 	}
 	gone, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -41,15 +40,15 @@ func TestAnAddressIsSaidAsWritten(t *testing.T) {
 	}
 	used, shown := Address(cfg, key, "https://fallback.test")
 	if used != "http://"+at || shown != "${ICEBATH_TEST_BACKEND}" {
-		t.Fatalf("the address comes to %s, shown as %s", used, shown)
+		t.Fatalf("Address() = (%s, %s), want (http://%s, ${ICEBATH_TEST_BACKEND})", used, shown, at)
 	}
 	_, err = Send(context.Background(), cfg, Request{URL: used + "/search", Base: used, Shown: shown, Timeout: 5 * time.Second})
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_BACKEND}/search") || strings.Contains(err.Error(), at) {
-		t.Fatalf("a call that could not be made says %v", err)
+		t.Fatalf("Send error = %v, want ${ICEBATH_TEST_BACKEND}/search without %s", err, at)
 	}
 	failure := GetJSON(context.Background(), cfg, "Acme", "Acme at "+shown, Request{URL: used + "/search", Base: used, Shown: shown,
 		Timeout: 5 * time.Second}, &struct{}{})
 	if failure == nil || !strings.Contains(failure.Error, "${ICEBATH_TEST_BACKEND}") || strings.Contains(failure.Error, at) {
-		t.Fatalf("a failed search says %+v", failure)
+		t.Fatalf("GetJSON failure = %+v, want ${ICEBATH_TEST_BACKEND} without %s", failure, at)
 	}
 }

@@ -10,40 +10,37 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// How long one model stays set aside on an account: a model its plan leaves out until its limits are reset by hand, and a model that
-// reached a limit no longer than the longest window a provider resets on, a week, and a day more, so a reset stated months out never
-// benches a model for months
+// Model cooldown durations: entitlement denials persist until manual reset, while rate-limit windows are capped at 8 days.
 const (
 	entitlementBench = 365 * 24 * time.Hour
 	windowCap        = 8 * 24 * time.Hour
-	// Longest wait a request is retried through in place: a limit that lifts later than this moves to an idle account at once
+	// Maximum wait retried on the same account before switching to another idle account.
 	liveWait = time.Minute
 )
 
-// Plan windows that hold the whole account rather than one family of models, so a limit of one of them benches every model of the account
+// AccountWindows lists plan windows that apply to the entire account rather than a single model.
 var AccountWindows = []string{"five_hour", "seven_day"}
 
-// Error codes and words of a refusal that say the account's usage allowance is spent, so the first rate limit moves on at once
+// usageCodes and usageWords identify quota-exhaustion responses that trigger immediate rotation.
 var (
 	usageCodes = []string{"usage_limit_reached", "gousagelimit"}
 	usageWords = []string{"usage limit reached", "usage limit has been reached"}
 )
 
-// A model one account may not use until a time, after a refusal with the HTTP status code, and the kind of its bench
+// Cooldown records a model-specific temporary block on an account.
 type Cooldown struct {
 	Until time.Time `json:"until"`
 	Code  int       `json:"code,omitempty"`
 	Kind  string    `json:"kind,omitempty"`
 }
 
-// The cooldown that keeps the model back on the account now. false when nothing keeps it back
+// cooling returns the active cooldown for model, or false if expired or absent.
 func (s Status) cooling(model string) (Cooldown, bool) {
 	cooldown, ok := s.Cooldowns[model]
 	return cooldown, ok && time.Now().Before(cooldown.Until)
 }
 
-// When the model may be used with the account again, zero when nothing keeps it back. With no model named, the latest time any model is
-// kept back by a limit: a plan that leaves one model out says nothing of the account, so it never holds back a caller that names none
+// Cooled returns when model becomes available again, or the latest non-entitlement model cooldown when model is empty.
 func (s Status) Cooled(model string) time.Time {
 	cooldown, _ := s.cooling(model)
 	if model == "" {
@@ -52,8 +49,7 @@ func (s Status) Cooled(model string) time.Time {
 	return cooldown.Until
 }
 
-// The cooldown of a limit that keeps a model back on the account now and lifts last, the models a plan leaves out left out. false when
-// no limit keeps a model back
+// limited returns the latest active non-entitlement model cooldown.
 func (s Status) limited() (Cooldown, bool) {
 	var latest Cooldown
 	for name := range s.Cooldowns {
@@ -64,17 +60,15 @@ func (s Status) limited() (Cooldown, bool) {
 	return latest, !latest.Until.IsZero()
 }
 
-// What a picker says of the limits of a provider's accounts
+// Limits summarizes account-wide and per-model cooldowns across a provider's usable accounts.
 type Limits struct {
-	// Every account the provider may take is benched as a whole until then, zero when not
+	// Account is when the first blocked account becomes available if all usable accounts are in cooldown.
 	Account time.Time
-	// Models no usable account can take until the time given, entitlement benches left out
+	// Models maps each requested model to when it becomes available if blocked on all usable accounts, excluding entitlement denials.
 	Models map[string]time.Time
 }
 
-// Limits returns what holds back the accounts the provider may take: when every one of them is benched as a whole, the time the first frees
-// up, and otherwise each of the models given that every usable account sets aside for a limit, with the time the first account frees it.
-// A model a plan leaves out is no limit that lifts, so it is left out. It reads what is kept and changes nothing
+// Limits returns active account-wide or per-model cooldowns for models across instance's usable accounts without mutating state.
 func (r *Registry) Limits(instance provider.Instance, models []string) Limits {
 	now, sole := time.Now(), r.sole(instance)
 	var live, usable []Status
@@ -128,16 +122,13 @@ func (r *Registry) Limits(instance provider.Instance, models []string) Limits {
 	return limits
 }
 
-// Blocked reports whether a limit the pool keeps holds back a key a request takes outside the pool for the model: a model of an account
-// of the provider that carries the key is set aside, or such an account is benched as a whole for a rate limit. With it, the latest time
-// one of those lifts. A key no account of the provider carries is never held back. With no model named, every model kept back by a limit
-// counts
+// Blocked reports whether key is currently in cooldown or rate-limited on any account of instance for model.
 func (r *Registry) Blocked(instance provider.Instance, key, model string) (time.Time, bool) {
 	until, _, blocked := r.held(instance, key, model)
 	return until, blocked
 }
 
-// What Blocked reports, and whether only plans that leave the model out hold the key back, which no wait ends
+// held returns the latest block time, whether only entitlement denials apply, and whether key is blocked.
 func (r *Registry) held(instance provider.Instance, key, model string) (time.Time, bool, bool) {
 	key, _ = ASCIIKey(strings.TrimSpace(key))
 	if key == "" {
@@ -157,7 +148,7 @@ func (r *Registry) held(instance provider.Instance, key, model string) (time.Tim
 			cooldown, _ := status.cooling(model)
 			plans = plans && model != "" && cooldown.Kind == CooldownEntitlement
 		}
-		// A rate limit a stream reported with no HTTP status benches the account as a 429 does
+		// Streamed rate limits without an HTTP status code still bench the account like a 429.
 		if status.State == Exhausted && (status.Code == 429 || status.Verdict == provider.ReasonRateLimit) {
 			if until := status.Until(sole()); now.Before(until) {
 				blocked, latest, plans = true, later(latest, until), false
@@ -167,7 +158,7 @@ func (r *Registry) held(instance provider.Instance, key, model string) (time.Tim
 	return latest, blocked && plans, blocked
 }
 
-// The later of two times
+// later returns the later of a and b.
 func later(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b
@@ -175,9 +166,7 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// Whether the first rate limit of a request moves on to another account at once rather than trying the account once more: the refusal
-// says the account's usage allowance is spent or names a plan window that refused it, or the limit lifts later than a request waits in
-// place while another account can take the request. An account with nothing to move to keeps its one more try
+// rotatesFirst reports whether an initial rate limit should switch accounts immediately rather than retrying once.
 func (r *Registry) rotatesFirst(instance provider.Instance, failed Account, used, model string, failure *provider.APIError) bool {
 	if failure.Window != "" {
 		return true
@@ -194,7 +183,7 @@ func (r *Registry) rotatesFirst(instance provider.Instance, failed Account, used
 	return !lifts.IsZero() && time.Until(lifts) > liveWait && r.idleSibling(instance, failed, used, model)
 }
 
-// Whether another account the provider may take, with another key, is neither refused for good, benched nor holding the model back
+// idleSibling reports whether another usable account with a different key can serve model now.
 func (r *Registry) idleSibling(instance provider.Instance, failed Account, used, model string) bool {
 	sole := func() bool { return r.sole(instance) }
 	for _, account := range r.candidates(instance) {
@@ -219,10 +208,7 @@ func (r *Registry) idleSibling(instance provider.Instance, failed Account, used,
 	return false
 }
 
-// Sets the model aside on the account and on every account of the provider that carries the same key, after a refusal of the model alone:
-// until its limits are reset by hand for a plan that leaves it out, otherwise until the limit lifts as the refusal states it, or for as long
-// as a rate limit with no stated reset lasts by its kind, never longer than windowCap. A later bench the model already has stays. The
-// names of the accounts set aside
+// cool applies a model-only cooldown across account and all sibling accounts sharing used key, returning affected account names.
 func (r *Registry) cool(instance provider.Instance, account Account, credential Credential, used, model string, failure *provider.APIError,
 	reason provider.Reason) []string {
 	now := time.Now()
@@ -255,7 +241,7 @@ func (r *Registry) cool(instance provider.Instance, account Account, credential 
 				status.Strikes, status.Struck = strikes, now
 			}
 		}); err != nil {
-			log.Warn().Str("account", held.Fields.Prefix()).Err(err).Msg("A model's limit could not be kept on its account")
+			log.Warn().Str("account", held.Fields.Prefix()).Err(err).Msg("Failed to save model cooldown on account")
 		}
 	}
 	set(account, credential)
@@ -264,12 +250,11 @@ func (r *Registry) cool(instance provider.Instance, account Account, credential 
 		names = append(names, twin.account.Name)
 	}
 	log.Info().Str("provider", instance.ID).Str("account", account.Name).Str("model", model).Str("kind", cooldown.Kind).
-		Msg("A model is set aside on an account, which keeps serving its other models")
+		Msg("Model placed in cooldown on account; other models remain active")
 	return names
 }
 
-// Clears what a limit holds against the account and every account of the provider that carries the same key, once the provider says the
-// limit lifted: the bench of the account and its models set aside for a limit. A refusal for good and the models a plan leaves out stay
+// lift clears account-wide exhaustion and non-entitlement model cooldowns across account and twin accounts sharing used key.
 func (r *Registry) lift(instance provider.Instance, account Account, credential Credential, used string) {
 	free := func(held Account, with Credential) {
 		if err := r.saveWith(held, with, func(status *Status) {
@@ -282,7 +267,7 @@ func (r *Registry) lift(instance provider.Instance, account Account, credential 
 				}
 			}
 		}); err != nil {
-			log.Warn().Str("account", held.Fields.Prefix()).Err(err).Msg("An account's lifted limit could not be cleared")
+			log.Warn().Str("account", held.Fields.Prefix()).Err(err).Msg("Failed to clear lifted cooldown on account")
 		}
 	}
 	free(account, credential)

@@ -12,16 +12,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Names of Chinese a user may write for its code
+// languageAliases maps Chinese script names to their ISO 639-1 code.
 var languageAliases = map[string]string{"繁體中文": "zh", "繁体中文": "zh", "简体中文": "zh", "簡體中文": "zh"}
 
-// Language codes of three letters that local engines take
+// longCodes lists three-letter language codes accepted by local engines.
 var longCodes = strs.Set("haw", "yue")
 
 var fold = cases.Fold()
 
-// LanguageCode returns the code that a local engine takes for a language hint such as en-US. It is empty, with a warning, when the hint is
-// not a language code, or when the engine states the languages it supports and the code is not one of them.
+// LanguageCode normalizes a language hint (such as en-US) for local engines,
+// returning empty with a warning if invalid or unsupported.
 func LanguageCode(language string, supported []string) string {
 	raw := strings.TrimSpace(language)
 	if raw == "" {

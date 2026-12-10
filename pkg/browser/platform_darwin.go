@@ -5,7 +5,7 @@ import (
 	"os/exec"
 )
 
-// The open command of macOS, which hands the URL to the default browser
+// platformLaunchers returns macOS's open command.
 func platformLaunchers() []Launcher {
 	if _, err := exec.LookPath("open"); err != nil {
 		return nil
@@ -13,5 +13,5 @@ func platformLaunchers() []Launcher {
 	return []Launcher{{Args: []string{"open", "%s"}}}
 }
 
-// No operating system URL handler outside Windows, every opener here is a command
+// systemOpen is unused on macOS because all launchers invoke commands.
 func systemOpen(string) error { return errors.ErrUnsupported }

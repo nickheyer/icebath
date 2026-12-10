@@ -7,7 +7,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What the agent does as sessions move into projects and projects change: shows again the project each session it runs works in
+// moves triggers session state updates when project definitions change.
 type moves struct {
 	agent *Agent
 }
@@ -16,9 +16,7 @@ func (m moves) Hooks() projects.Hooks {
 	return projects.Hooks{Changed: func(context.Context) { m.agent.republish() }}
 }
 
-// Publishes again the state of every session this server runs, which names the folder and the project it works in, to the windows
-// watching it. In the background, so a session moved from inside its own turn, such as by the projects tool, never waits on it. A session
-// nobody watches is read again by the next window that does, and nothing is published once the agent is closing
+// republish asynchronously refreshes session state for all watched local runs.
 func (a *Agent) republish() {
 	a.aside(func() {
 		for _, r := range a.held() {
@@ -36,8 +34,7 @@ func (a *Agent) republish() {
 	})
 }
 
-// Folder the session of the run works in and the title of the project that folder lies in, empty for none. Both empty while the session
-// can't be read
+// located returns the session's working directory and project title.
 func (a *Agent) located(r *run) (string, string) {
 	store, err := a.store()
 	if err != nil {
@@ -50,7 +47,7 @@ func (a *Agent) located(r *run) (string, string) {
 	return a.locatedIn(session)
 }
 
-// Folder the session the record is of works in and the title of the project that folder lies in, empty for none. Both empty for no record
+// locatedIn returns session's working directory and project title.
 func (a *Agent) locatedIn(session *sessionsv1.Session) (string, string) {
 	if session == nil {
 		return "", ""

@@ -1,14 +1,10 @@
 package room
 
-// application is the id in the rooms file header, the ASCII letters ROOM. It sets the rooms file apart from files that other programs
-// write
+// application is the SQLite application_id ("ROOM") used to identify icebath rooms database files.
 const application = 1380929357
 
-// schema declares every table, index and trigger in the rooms file, and the store makes each missing object when it opens the file.
-// sqlitex reads the file shape from these statements. Every time is in milliseconds since 1970. Rooms, room logs, room owners, the
-// replies that members owe, the lease holders, the policy records, the work records and the room files all live in one file, so one
-// write changes them together and a room that goes takes every row it has with it. The work tables follow the room row through their
-// cascading links, and their triggers keep the work records bounded and keep a record that is no longer current unchanged
+// schema defines all tables, indexes, and triggers in the rooms SQLite database. All timestamps are Unix milliseconds.
+// Tables share one database so updates commit atomically and cascading deletes/triggers enforce work evidence bounds and immutability.
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
   name TEXT PRIMARY KEY,
@@ -503,16 +499,13 @@ CREATE TRIGGER IF NOT EXISTS work_invalid_delete BEFORE DELETE ON work_invalid
 BEGIN SELECT RAISE(ABORT, 'Invalid room work evidence never changes.'); END;
 `
 
-// workBytes and workCount bound the work tables together: 4 MiB over every work record kept, and 512 rows. A record grows only while
-// the total stays within the bytes, and a new record also needs a row free
+// workBytes and workCount bound the combined size (4 MiB) and row count (512) of the work tables.
 const (
 	workBytes = "4194304"
 	workCount = "512"
 )
 
-// The work triggers measure each row the way the bound counts it: 20 bytes, then the bytes of every column a work record keeps. workSize,
-// workOld and workKept size a row in the work table, sendSize, sendOld and sendKept a row in the work_sends table, and workTotal and
-// workRows add up all three work tables
+// Trigger size expressions measure each row as 20 overhead bytes plus the byte length of each stored column.
 const (
 	workSize = "20 + COALESCE(length(CAST(NEW.room_id AS BLOB)), 0) + COALESCE(length(CAST(NEW.revision AS BLOB)), 0) + " +
 		"COALESCE(length(CAST(NEW.digest AS BLOB)), 0) + COALESCE(length(CAST(NEW.record AS BLOB)), 0) + " +

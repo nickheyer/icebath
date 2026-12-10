@@ -12,19 +12,18 @@ type held struct {
 	teams *pipeline.Pipeline
 }
 
-// Registers what the Teams pipeline holds while icebath is paused: the meetings due to be summarized wait, kept as they are, and are
-// summarized once the stop is lifted
+// registerPause registers the pause handler so pending meeting jobs wait until pause is lifted.
 func registerPause(registry *pause.Registry, teams *pipeline.Pipeline) {
 	registry.Register(held{teams: teams})
 }
 
-// The meetings of the profile due to be summarized now
+// Holds reports pending meeting jobs delayed by the current pause.
 func (h held) Holds(cfg *config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Teams meetings", Waiting: h.teams.Due(cfg),
-		Resume: "Meetings reported in the meantime are kept and summarized when the stop is lifted. Subscriptions are still renewed."}}
+		Resume: "Meetings reported while paused are queued and summarized when pause is lifted. Subscriptions continue to renew."}}
 }
 
-// Has the pipeline summarize the meetings that waited
+// Resume wakes the pipeline to process any meetings queued during pause.
 func (h held) Resume(context.Context, pause.Stop) {
 	h.teams.Wake()
 }

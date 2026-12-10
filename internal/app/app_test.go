@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// values is a settings service that answers each key with its stored value in use, as JSON, and records every request it receives
+// values mocks ConfigServiceClient to return raw JSON values and record requests.
 type values struct {
 	configv1connect.ConfigServiceClient
 	held  map[string]string
@@ -26,21 +26,20 @@ func (v *values) Value(_ context.Context, request *configv1.ValueRequest) (*conf
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// The app starts with each setting value in use. It asks for the raw value instead of the value that the settings service shows, and it
-// reads the JSON for every value kind that it takes, including a toggle as text, the form a toggle takes when it refers to a variable
+// TestTheAppStartsWithValuesInUse verifies that Used requests raw resolved settings and started, On, and Shown parse all supported forms.
 func TestTheAppStartsWithValuesInUse(t *testing.T) {
 	settings := &values{held: map[string]string{appconfig.Style: `"midnight"`, appconfig.Keys: `{"palette":["ctrl+k","ctrl+p"]}`,
 		appconfig.FrameRate: "true", appconfig.FrameLog: `"true"`, appconfig.FrameLogFloor: "5",
 		appconfig.FrameLogFile: `"/tmp/frames.jsonl"`}}
 	used, err := Used(t.Context(), settings, appconfig.Style, "work")
 	if err != nil || used != `"midnight"` {
-		t.Fatalf("the style reads %q: %v", used, err)
+		t.Fatalf("Used(style) = %q, %v", used, err)
 	}
 	if asked := settings.asked[0]; !asked.GetRaw() || asked.GetProfile() != "work" || asked.GetKey() != appconfig.Style {
-		t.Fatalf("the settings service was asked %v", asked)
+		t.Fatalf("unexpected ValueRequest: %v", asked)
 	}
 	if used, err := Used(t.Context(), settings, "app.nothing", ""); err != nil || used != "null" {
-		t.Fatalf("a key without a value reads %q: %v", used, err)
+		t.Fatalf("Used(unset) = %q, %v", used, err)
 	}
 	var options tui.Options
 	if err := started(func(key string) (string, error) { return Used(t.Context(), settings, key, "") }, &options); err != nil {
@@ -49,25 +48,24 @@ func TestTheAppStartsWithValuesInUse(t *testing.T) {
 	keys := map[string][]string{"palette": {"ctrl+k", "ctrl+p"}}
 	if options.Style != "midnight" || !reflect.DeepEqual(options.Keys, keys) || !options.FrameRate || !options.FrameLog ||
 		options.FrameLogFloor != 5*time.Millisecond || options.FrameLogFile != "/tmp/frames.jsonl" {
-		t.Fatalf("the app starts with %+v", options)
+		t.Fatalf("unexpected startup options: %+v", options)
 	}
 	for _, asked := range settings.asked {
 		if !asked.GetRaw() {
-			t.Fatalf("%s was read in the form that the settings service shows", asked.GetKey())
+			t.Fatalf("expected raw request for %s", asked.GetKey())
 		}
 	}
-	// A toggle written as ${NAME} arrives from Used as the variable text, and On turns the text into on or off the same way the server does
+	// On parses boolean literals and stringified booleans identically to server config parsing.
 	for value, on := range map[string]bool{"true": true, `"true"`: true, "false": false, `"false"`: false, `"1"`: true, "null": false} {
 		if On(value) != on {
-			t.Errorf("%s reads as on: %v", value, !on)
+			t.Errorf("On(%s) = %v, want %v", value, !on, on)
 		}
 	}
-	// Shown picks out a value that the settings service shows in place of the value in use, so a change that arrives with that value is read
-	// again with Used
+	// Shown detects unexpanded ${VAR} placeholders and masked secret markers that require re-fetching via Used.
 	for value, shown := range map[string]bool{`"${SHELL}"`: true, `"run ${env:TOOL} now"`: true, `"` + config.Hidden + `"`: true,
 		`"/bin/zsh"`: false, "5": false, `"$HOME"`: false} {
 		if Shown(value) != shown {
-			t.Errorf("%s is reported as shown: %v", value, !shown)
+			t.Errorf("Shown(%s) = %v, want %v", value, !shown, shown)
 		}
 	}
 }

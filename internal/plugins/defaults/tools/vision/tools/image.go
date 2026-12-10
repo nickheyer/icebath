@@ -30,19 +30,19 @@ import (
 )
 
 const (
-	// Most frames and decoded pixels of an animation checked before it goes to the model
+	// Frame and aggregate pixel limits for animated image validation.
 	maxFrames      = 100
 	maxFramePixels = 100_000_000
-	// floor is the side length limit for a downscale
+	// floor is the minimum side length in pixels when downscaling.
 	floor = 64
 )
 
-// prepError refuses an image that the model must not see, with text for the model.
+// prepError describes an image preparation error returned directly to the model.
 type prepError struct{ text string }
 
 func (e *prepError) Error() string { return e.text }
 
-// The error as the model reads it when it refuses the image itself, a decompression bomb among them, nil for any other
+// verbatim returns err unchanged if it is a model-facing prepError or decompression bomb error, or nil otherwise.
 func verbatim(err error) error {
 	var refused *prepError
 	var bomb *imgs.Bomb
@@ -55,7 +55,7 @@ func verbatim(err error) error {
 	return nil
 }
 
-// Type of an image from its first bytes, empty when it is none the tools read. A PNG must be whole to count
+// sniff detects the image MIME type from magic bytes, verifying PNG chunk completeness.
 func sniff(data []byte) string {
 	mime := imgs.Sniff(data)
 	if mime == "image/png" {
@@ -66,7 +66,7 @@ func sniff(data []byte) string {
 	return mime
 }
 
-// Whether the bytes are an SVG document
+// svg reports whether data starts with an SVG tag.
 func svg(data []byte) bool {
 	return bytes.Contains(bytes.ToLower(data[:min(len(data), 4096)]), []byte("<svg"))
 }
@@ -76,7 +76,7 @@ type chunk struct {
 	data []byte
 }
 
-// Chunks of a PNG, each with its checksum checked, through IEND
+// pngChunks parses and verifies CRC32 checksums for all PNG chunks through IEND.
 func pngChunks(data []byte) ([]chunk, error) {
 	var chunks []chunk
 	for at := 8; ; {
@@ -99,7 +99,7 @@ func pngChunks(data []byte) ([]chunk, error) {
 	}
 }
 
-// Chunks of a WebP container
+// webpChunks parses RIFF chunks from a WebP container.
 func webpChunks(data []byte) []chunk {
 	var chunks []chunk
 	for at := 12; at+8 <= len(data); {
@@ -118,8 +118,7 @@ func uint24(b []byte) int {
 	return int(b[0]) | int(b[1])<<8 | int(b[2])<<16
 }
 
-// normalize returns the image in a format that the vision API reads: a readable format unchanged, an SVG drawn by a local rasterizer, and
-// any other format's first frame as a PNG.
+// normalize converts data to a vision-supported format, rasterizing SVGs and transcoding other formats to PNG.
 func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byte, mime string) ([]byte, string, error) {
 	if slices.Contains(imgs.Universal, mime) {
 		return data, mime, nil
@@ -143,8 +142,7 @@ func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byt
 	return out, "image/png", nil
 }
 
-// rasterize draws an SVG as a PNG with rsvg-convert or Inkscape from the session's search path, in the session's environment, with the
-// exchanged files in the profile's scratch folder.
+// rasterize renders an SVG to PNG via rsvg-convert or Inkscape in the session environment using the profile scratch folder.
 func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byte) ([]byte, error) {
 	cfg := call.Env.Config
 	dir, err := os.MkdirTemp(terminal.Scratch(cfg.ProfileDir(cfg.Profile())), "icebath-svg-")
@@ -177,7 +175,7 @@ func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byt
 		"inkscape). Convert the SVG to PNG first, for example by opening it in a browser and taking a screenshot, then re-run vision_analyze on the PNG."}
 }
 
-// validate refuses an image that does not fully decode, or an animation that is too long or too large to check.
+// validate ensures the image decodes completely and animated images stay within frame and pixel limits.
 func validate(data []byte, mime string) error {
 	failed := func(err error) error {
 		if told := verbatim(err); told != nil {
@@ -240,7 +238,7 @@ func validate(data []byte, mime string) error {
 	return nil
 }
 
-// Region of the image cut out at full resolution as a PNG, with its offset in the original
+// crop extracts a full-resolution PNG region from data and returns the clamped top-left offset.
 func crop(data []byte, mime string, region any) ([]byte, image.Point, error) {
 	invalid := &prepError{"Invalid region: expected [x1, y1, x2, y2] as four numbers (pixel coordinates in the original image)."}
 	values, ok := region.([]any)
@@ -279,19 +277,18 @@ func crop(data []byte, mime string, region any) ([]byte, image.Point, error) {
 	return out.Bytes(), image.Pt(x1, y1), nil
 }
 
-// Size of the image, false when it can't be read
+// dimensions returns the image width and height, or false if unreadable.
 func dimensions(data []byte, mime string) (int, int, bool) {
 	w, h, err := imgs.Size(data, mime)
 	return w, h, err == nil
 }
 
-// Downscale that was applied, from the original size to the one sent
+// scale records original and downscaled dimensions.
 type scale struct {
 	from, to image.Point
 }
 
-// Image shrunk while it is over the byte budget or its long side over the limit: halved up to four times down to 64 pixels, a JPEG also
-// stepping its quality down. The original comes back when it fits, the smallest try when nothing does
+// resize shrinks an image until its data URL fits within budget and longest-side pixel limits, stepping down dimensions and JPEG quality.
 func resize(data []byte, mime string, budget, longest int, forceJPEG bool) ([]byte, string, *scale, error) {
 	w, h, known := dimensions(data, mime)
 	if size(len(data), mime) <= budget && !(longest > 0 && known && max(w, h) > longest) {
@@ -351,7 +348,7 @@ func shrunk(from, to image.Point) *scale {
 	return &scale{from: from, to: to}
 }
 
-// opaque returns the image without its alpha, the same way JPEG stores it: every pixel's stored colour.
+// opaque flattens alpha channels onto solid RGB pixels for JPEG encoding.
 func opaque(img image.Image) image.Image {
 	bounds := img.Bounds()
 	out := image.NewRGBA(bounds)
@@ -364,12 +361,12 @@ func opaque(img image.Image) image.Image {
 	return out
 }
 
-// Length of the data URL the bytes of the type make
+// size returns the encoded data URL byte length for n raw bytes of mime.
 func size(n int, mime string) int {
 	return len("data:"+mime+";base64,") + base64.StdEncoding.EncodedLen(n)
 }
 
-// Note telling the model how its coordinates map back to the original image after a downscale and a crop, empty when neither applied
+// note formats coordinate-mapping instructions when an image was downscaled or cropped.
 func note(s *scale, offset image.Point, cropped bool) string {
 	var parts []string
 	if s != nil {

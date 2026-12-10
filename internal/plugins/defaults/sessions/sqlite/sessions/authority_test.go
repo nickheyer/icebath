@@ -12,7 +12,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// authoritySession creates a session in the store and returns its id
+// authoritySession creates a session in the store and returns its ID.
 func authoritySession(t *testing.T, st *store) string {
 	t.Helper()
 	session, err := st.Create(t.Context(), &sessionsv1.Session{Profile: "default", Source: "app"})
@@ -22,7 +22,7 @@ func authoritySession(t *testing.T, st *store) string {
 	return session.GetId()
 }
 
-// ledgerInsert adds an admission row with the given status, outcome, owner epoch and generation, where nil stores NULL
+// ledgerInsert inserts an admission row with the given fields (nil stores NULL).
 func ledgerInsert(t *testing.T, st *store, id, session, lineage, status, outcome string, epoch, generation any) {
 	t.Helper()
 	fencedExec(t, st, `INSERT INTO admissions (admission_id, request_id, principal_id, session_id, lineage_json, payload_json, payload_digest,
@@ -30,21 +30,21 @@ func ledgerInsert(t *testing.T, st *store, id, session, lineage, status, outcome
 		NULLIF(?, ''), ?, ?, 1)`, id, id, session, lineage, status, outcome, epoch, generation)
 }
 
-// authorityWrite runs fn inside one write of the store
+// authorityWrite runs fn inside a single store write transaction.
 func authorityWrite(t *testing.T, st *store, fn func(tx *sql.Tx) error) error {
 	t.Helper()
 	return st.write(t.Context(), fn)
 }
 
-// refusedWith fails the test unless err carries a refusal with the reason
+// refusedWith fails unless err carries a refusal with reason.
 func refusedWith(t *testing.T, err error, reason, what string) {
 	t.Helper()
 	if refusal, ok := fault.Refused(err); !ok || refusal.Reason != reason {
-		t.Fatalf("%s: got %v, want the %s refusal", what, err, reason)
+		t.Fatalf("%s: got %v, want %s refusal", what, err, reason)
 	}
 }
 
-// A plain refusal of a shared step takes its authority class with its field and detail, and every other error passes unchanged
+// typed converts raw authority refusals to typed errors and leaves other errors unchanged.
 func TestTypedGivesTheAuthorityClass(t *testing.T) {
 	t.Parallel()
 	for _, reason := range []string{fault.ReasonStaleEpoch, fault.ReasonStaleGeneration, fault.ReasonRevisionConflict} {
@@ -68,14 +68,13 @@ func TestTypedGivesTheAuthorityClass(t *testing.T) {
 	wrapped := fmt.Errorf("wrapped: %w", fault.Refuse(fault.ReasonStaleEpoch, "", ""))
 	for _, err := range []error{busy, stale, wrapped, sql.ErrNoRows, nil} {
 		if got := typed(err, "s1"); got != err {
-			t.Fatalf("typed(%v) = %v, want it unchanged", err, got)
+			t.Fatalf("typed(%v) = %v, want unchanged", err, got)
 		}
 	}
 }
 
-// A delivered transfer settles steered under a completed claim and interrupted under any other, a transfer that was not delivered
-// returns to its place in the queue, and a transfer bound to another claim is left alone. A cancelled input and every settled transfer
-// carry their settlement time, and a requeued one has none
+// Delivered steering transfers settle as steered on completion or interrupted otherwise; undelivered transfers
+// requeue at their original seq, and transfers bound to other claims are untouched.
 func TestSteerTransfersSettleOrReturnToTheQueue(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -106,13 +105,13 @@ func TestSteerTransfersSettleOrReturnToTheQueue(t *testing.T) {
 	for id, want := range map[string]string{"delivered": "terminal:steered:2:1:", "missed": "queued:::0:" + seq,
 		"late": "terminal:interrupted:2:1:", "elsewhere": "terminal:steering:3:0:"} {
 		if got := fencedText(t, st, row, id); !strings.HasPrefix(got, want) {
-			t.Errorf("the transfer %s reads %q, want it to start with %q", id, got, want)
+			t.Errorf("transfer %s = %q, want prefix %q", id, got, want)
 		}
 	}
 	err = authorityWrite(t, st, func(tx *sql.Tx) error {
 		moved, err := requeueTransfer(t.Context(), tx, "missed", claim)
 		if moved {
-			return errors.New("a queued input was requeued twice")
+			return errors.New("queued admission was requeued twice")
 		}
 		return err
 	})
@@ -121,8 +120,8 @@ func TestSteerTransfersSettleOrReturnToTheQueue(t *testing.T) {
 	}
 }
 
-// A replacement cancels the queued input it replaces and binds itself to it, its exact replay answers only while the binding names that
-// input, and an input that left the queue or never existed is refused
+// Replacement cancels the replaced queued admission and binds to it; replay succeeds only when the binding matches,
+// and non-queued or missing targets fail.
 func TestReplacedInputIsCancelledAndBound(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -133,14 +132,14 @@ func TestReplacedInputIsCancelledAndBound(t *testing.T) {
 		t.Fatalf("replacementKey = %q, %v", key, err)
 	}
 	if other, _ := replacementKey("local:q", session, "req-2"); other == key {
-		t.Fatal("two senders share one replacement key")
+		t.Fatal("different principals share a replacement key")
 	}
 	if err := authorityWrite(t, st, func(tx *sql.Tx) error { return retireReplaced(t.Context(), tx, "old", key) }); err != nil {
 		t.Fatal(err)
 	}
 	if got := fencedText(t, st, `SELECT status || ':' || outcome || ':' || (settled_at IS NOT NULL) FROM admissions WHERE admission_id = 'old'`); got !=
 		"terminal:cancelled:1" {
-		t.Fatalf("the replaced input reads %q", got)
+		t.Fatalf("replaced admission = %q", got)
 	}
 	db, done, err := st.read(t.Context())
 	if err != nil {
@@ -148,18 +147,18 @@ func TestReplacedInputIsCancelledAndBound(t *testing.T) {
 	}
 	defer done()
 	if err := checkReplaced(t.Context(), db, "old", key); err != nil {
-		t.Fatalf("the replay of the replacement was refused: %v", err)
+		t.Fatalf("checkReplaced refused replay: %v", err)
 	}
-	refusedWith(t, checkReplaced(t.Context(), db, "another", key), fault.ReasonAdmissionConflict, "a replay naming another input")
-	refusedWith(t, checkReplaced(t.Context(), db, "old", replacementPrefix+"missing"), fault.ReasonAdmissionConflict, "a replay without a binding")
+	refusedWith(t, checkReplaced(t.Context(), db, "another", key), fault.ReasonAdmissionConflict, "replay matching wrong admission")
+	refusedWith(t, checkReplaced(t.Context(), db, "old", replacementPrefix+"missing"), fault.ReasonAdmissionConflict, "replay without binding")
 	refusedWith(t, authorityWrite(t, st, func(tx *sql.Tx) error { return retireReplaced(t.Context(), tx, "old", key) }), fault.ReasonAdmissionStarted,
-		"replacing an input that left the queue")
+		"replacing non-queued admission")
 	refusedWith(t, authorityWrite(t, st, func(tx *sql.Tx) error { return retireReplaced(t.Context(), tx, "missing", key) }), fault.ReasonNotFound,
-		"replacing an input that never existed")
+		"replacing missing admission")
 }
 
-// The same change sent again gets its stored result, a change never committed gets none, and another change under the same request id
-// is refused
+// replayReceipt returns stored results for identical mutations, nil/false for unseen fingerprints,
+// and admission_conflict when a request ID is reused with a different digest.
 func TestReplayReceiptAnswersTheSameChangeOnly(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -171,16 +170,16 @@ func TestReplayReceiptAnswersTheSameChangeOnly(t *testing.T) {
 	}
 	defer done()
 	if result, found, err := replayReceipt(t.Context(), db, "unseen", "d1"); found || result != nil || err != nil {
-		t.Fatalf("an unseen change replayed %s, %v, %v", result, found, err)
+		t.Fatalf("unseen replay = %s, %v, %v", result, found, err)
 	}
 	if result, found, err := replayReceipt(t.Context(), db, "fp", "d1"); !found || err != nil || string(result) != `{"revision":2,"session_id":"s"}` {
-		t.Fatalf("the same change replayed %s, %v, %v", result, found, err)
+		t.Fatalf("matching replay = %s, %v, %v", result, found, err)
 	}
 	_, _, err = replayReceipt(t.Context(), db, "fp", "d2")
-	refusedWith(t, err, fault.ReasonAdmissionConflict, "another change under a spent request id")
+	refusedWith(t, err, fault.ReasonAdmissionConflict, "request ID reused for different mutation")
 }
 
-// An execution answers only for its own session and for the generation both it and its session are at
+// workerAssignment validates execution existence, owning session, and matching turn generation.
 func TestWorkerAssignmentChecksSessionAndGeneration(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -197,12 +196,12 @@ func TestWorkerAssignmentChecksSessionAndGeneration(t *testing.T) {
 		t.Fatalf("workerAssignment = %+v, %v", row, err)
 	}
 	_, err = workerAssignment(t.Context(), db, "missing", session, 3)
-	refusedWith(t, err, fault.ReasonNotFound, "an execution that does not exist")
+	refusedWith(t, err, fault.ReasonNotFound, "missing execution")
 	if _, err := workerAssignment(t.Context(), db, "run", other, 3); !errors.Is(err, fault.ErrProofRejected) {
-		t.Fatalf("an execution of another session answered: %v", err)
+		t.Fatalf("wrong-session execution returned: %v", err)
 	}
 	if _, err := workerAssignment(t.Context(), db, "run", session, 2); !errors.Is(err, fault.ErrStaleGeneration) {
-		t.Fatalf("an earlier generation answered: %v", err)
+		t.Fatalf("stale execution generation returned: %v", err)
 	}
 	done()
 	fencedExec(t, st, `UPDATE sessions SET runtime_generation = 4 WHERE id = ?`, session)
@@ -213,14 +212,14 @@ func TestWorkerAssignmentChecksSessionAndGeneration(t *testing.T) {
 	defer done()
 	var stale *fault.Stale
 	if _, err := workerAssignment(t.Context(), db, "run", session, 3); !errors.As(err, &stale) || stale.Entity != "session" {
-		t.Fatalf("a turn the session moved past answered: %v", err)
+		t.Fatalf("advanced session returned: %v", err)
 	}
 	_, _, err = runtimeOf(t.Context(), db, "missing")
-	refusedWith(t, err, fault.ReasonNotFound, "the runtime of a missing session")
+	refusedWith(t, err, fault.ReasonNotFound, "missing session runtime")
 }
 
-// The input whose turn a claim runs is found on its own session and through its lineage, more than one is refused, and settling it ends
-// the executions of its turn on both sessions with their read receipts retired, leaving another turn's execution alone
+// linkedWorkerAdmission follows lineage, rejects multiple matching admissions for one turn, and retireAdmissionWorkers
+// closes executions across lineage sessions while leaving other generations untouched.
 func TestAdmissionWorkersFollowTheLineage(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -234,11 +233,11 @@ func TestAdmissionWorkersFollowTheLineage(t *testing.T) {
 	for _, session := range []string{logical, physical} {
 		row, err := linkedWorkerAdmission(t.Context(), db, session, claim, "started")
 		if err != nil || row == nil || row.ID != "turn" {
-			t.Fatalf("the input linked to %s is %+v, %v", session, row, err)
+			t.Fatalf("linked admission for %s = %+v, %v", session, row, err)
 		}
 	}
 	if row, err := linkedWorkerAdmission(t.Context(), db, logical, claim, "queued"); row != nil || err != nil {
-		t.Fatalf("a queued link found %+v, %v", row, err)
+		t.Fatalf("unexpected queued link = %+v, %v", row, err)
 	}
 	done()
 	for _, run := range [][3]any{{"logical-run", logical, 1}, {"physical-run", physical, 1}, {"next-run", physical, 2}} {
@@ -259,15 +258,15 @@ func TestAdmissionWorkersFollowTheLineage(t *testing.T) {
 		got := fencedText(t, st, `SELECT e.status || r.result_json FROM worker_executions e JOIN worker_receipts r USING (execution_id)
 			WHERE e.execution_id = ?`, id)
 		if got != want {
-			t.Errorf("the execution %s reads %q, want %q", id, got, want)
+			t.Errorf("execution %s = %q, want %q", id, got, want)
 		}
 	}
 	ledgerInsert(t, st, "twin", physical, "[]", "started", "", 5, 1)
 	_, err = linkedWorkerAdmission(t.Context(), readDB(t, st), physical, claim, "started")
-	refusedWith(t, err, fault.ReasonAdmissionConflict, "two inputs owning one turn")
+	refusedWith(t, err, fault.ReasonAdmissionConflict, "multiple admissions for one turn")
 }
 
-// readDB returns the database of the store for a read in a test, and releases the read when the test ends
+// readDB opens a read connection and registers cleanup to release it.
 func readDB(t *testing.T, s *store) *sql.DB {
 	t.Helper()
 	db, done, err := s.read(t.Context())
@@ -278,9 +277,8 @@ func readDB(t *testing.T, s *store) *sql.DB {
 	return db
 }
 
-// An input sent to a deleted session is answered from the retired copy of the same sender and request id, also when the client stamp
-// differs, and refused when the delete kept none or kept another payload. A live session answers nil, and a stale epoch is refused. The
-// admission row read falls back from the live row to the retired copy
+// retryRetired returns retired tombstones for matching principal/request IDs (ignoring client stamps), refuses missing
+// or mismatched entries, returns nil for live sessions, and checks epoch ownership; admissionRow falls back to tombstones.
 func TestRetryRetiredAnswersFromTheRetiredCopy(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -292,7 +290,7 @@ func TestRetryRetiredAnswersFromTheRetiredCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, err := st.retryRetired(t.Context(), in); got != nil || err != nil {
-		t.Fatalf("a live session answered %+v, %v", got, err)
+		t.Fatalf("live session retryRetired = %+v, %v", got, err)
 	}
 	fencedExec(t, st, `INSERT INTO retired_sessions (session_id, retired_at) VALUES ('gone', 50)`)
 	fencedExec(t, st, `INSERT INTO retired_admissions (admission_id, seq, request_id, principal_id, session_id, payload_digest, intent, outcome,
@@ -304,48 +302,47 @@ func TestRetryRetiredAnswersFromTheRetiredCopy(t *testing.T) {
 		got, err := st.retryRetired(t.Context(), sent)
 		if err != nil || got == nil || got.ID != "kept" || got.Seq != 7 || got.Status != authority.AdmissionTerminal ||
 			got.Outcome != authority.OutcomeCompleted || got.Retired.IsZero() || !got.Created.IsZero() || got.Payload == nil || got.Payload.Len() != 0 {
-			t.Fatalf("the retry answered %+v, %v", got, err)
+			t.Fatalf("retryRetired = %+v, %v", got, err)
 		}
 	}
 	changed := in
 	changed.Payload = map[string]any{"text": "bye"}
 	if _, err := st.retryRetired(t.Context(), changed); !errors.Is(err, authority.AdmittedConflict()) {
-		t.Fatalf("another payload answered %v", err)
+		t.Fatalf("mismatched payload returned %v", err)
 	}
 	unknown := in
 	unknown.Request = "req-9"
 	_, err = st.retryRetired(t.Context(), unknown)
-	refusedWith(t, err, fault.ReasonNotFound, "a request id the delete kept nothing for")
+	refusedWith(t, err, fault.ReasonNotFound, "missing retired request ID")
 	stale := in
 	stale.Epoch = epoch + 1
 	_, err = st.retryRetired(t.Context(), stale)
-	staleEpoch(t, err, "a retry under an epoch this process does not hold")
+	staleEpoch(t, err, "stale epoch retry")
 	bad := in
 	bad.Request = ""
 	_, err = st.retryRetired(t.Context(), bad)
-	refusedWith(t, err, fault.ReasonInvalidParams, "an empty request id")
+	refusedWith(t, err, fault.ReasonInvalidParams, "empty request ID")
 	session := authoritySession(t, st)
 	ledgerInsert(t, st, "live", session, "[]", "queued", "", 1, nil)
 	db := readDB(t, st)
 	if row, err := admissionRow(t.Context(), db, "live"); err != nil || row.Status != "queued" || row.Retired != 0 {
-		t.Fatalf("the live row reads %+v, %v", row, err)
+		t.Fatalf("live admissionRow = %+v, %v", row, err)
 	}
 	if row, err := admissionRow(t.Context(), db, "kept"); err != nil || row.Status != "terminal" || row.Payload != "{}" || row.Retired != 60 {
-		t.Fatalf("the retired copy reads %+v, %v", row, err)
+		t.Fatalf("retired admissionRow = %+v, %v", row, err)
 	}
 	_, err = admissionRow(t.Context(), db, "missing")
-	refusedWith(t, err, fault.ReasonNotFound, "an admission that never existed")
+	refusedWith(t, err, fault.ReasonNotFound, "missing admission")
 }
 
-// A row whose stored intent or status is outside the words the ledger writes is refused where it becomes a record, as upstream's record
-// refuses it
+// Rows with unrecognized intents or statuses are rejected with storage_unavailable during record conversion.
 func TestLedgerRowRefusesWordsOutsideTheLedger(t *testing.T) {
 	t.Parallel()
 	for _, r := range []ledgerRow{{Payload: "{}", Intent: "later", Status: "queued"}, {Payload: "{}", Intent: "queue", Status: "finished"}} {
 		_, err := r.admission()
-		refusedWith(t, err, fault.ReasonStorageUnavailable, "the row "+r.Intent+" "+r.Status)
+		refusedWith(t, err, fault.ReasonStorageUnavailable, "row "+r.Intent+" "+r.Status)
 	}
 	if _, err := (ledgerRow{Payload: "{}", Intent: "queue", Status: "terminal"}).admission(); err != nil {
-		t.Fatalf("a row in the ledger's words was refused: %v", err)
+		t.Fatalf("valid ledgerRow rejected: %v", err)
 	}
 }

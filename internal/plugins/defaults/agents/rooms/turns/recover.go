@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Whether a run of the try of the origin goes on now, in this icebath or another of this computer
+// live reports whether a run for origin is currently executing on profile.
 func (r *Runtime) live(profile, origin string) bool {
 	if profile == "" {
 		return false
@@ -27,7 +27,7 @@ func (r *Runtime) live(profile, origin string) bool {
 	return false
 }
 
-// The newest run of the try of the origin that ended, as its profile keeps it. false when it keeps none
+// record returns the most recent completed runner record for origin on profile, or false if none exists.
 func (r *Runtime) record(profile, origin string) (runner.Record, bool) {
 	if profile == "" {
 		return runner.Record{}, false
@@ -40,13 +40,11 @@ func (r *Runtime) record(profile, origin string) (runner.Record, bool) {
 	return runner.Record{}, false
 }
 
-// Leaves nothing behind of a run this worker did not follow to its end: the files handed to its reply removed, and the session it
-// was in noted for its member where the room does not have it yet, so the member answers there next and the session ends with the room.
-// The session is bound to the member's seat first, and one that serves another seat is not noted
+// tidy removes temporary input files and binds/records the session for an externally finished or abandoned task.
 func (w *worker) tidy(ctx context.Context, found room.Room, member room.Member, task room.Task, session string) {
 	r := w.runtime
 	if err := files.Clear(r.config, task); err != nil {
-		log.Warn().Str("room", found.ID).Str("task", task.Task).Err(err).Msg("A finished reply's input files were not cleaned up")
+		log.Warn().Str("room", found.ID).Str("task", task.Task).Err(err).Msg("Failed to clean up input files for finished reply")
 	}
 	if session == "" || member.ID == "" {
 		return
@@ -55,7 +53,7 @@ func (w *worker) tidy(ctx context.Context, found room.Room, member room.Member, 
 	if err == nil && seated != session {
 		if err = r.bind(ctx, found, member, session); errors.Is(err, room.ErrOwner) {
 			log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).
-				Msg("The session a member of a room answered in serves another seat, so it was not noted for the member")
+				Msg("Session is bound to another room seat; skipping member session update")
 			return
 		}
 		if err == nil {
@@ -63,21 +61,18 @@ func (w *worker) tidy(ctx context.Context, found room.Room, member room.Member, 
 		}
 	}
 	if err != nil && !w.fenced(err) {
-		r.troubled(ctx, err, "The session a member of a room answered in could not be noted")
+		r.troubled(ctx, err, "Failed to record member session for room")
 	}
 }
 
-// Finishes the stops asked of the replies of the room: the run of each is asked to stop wherever it goes on, a few times, and once
-// none goes on any more the reply is cancelled, or settled all the same when its run ended by itself before the stop reached it. A
-// run that still goes on leaves the room blocked for the next look, and so does a reply with no run and no record of one while a home
-// that may run its try lives and the grace for a record of its run is not over, as that home may be about to start the run. Whether a
-// reply was moved
+// stops cancels active runs for stopping tasks and resolves them once stopped (or settles if the run already completed normally).
+// Returns whether any task transitioned.
 func (w *worker) stops(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	stopping, err := r.store.Tasks(ctx, found.ID, room.Stopping)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "A room's stopping replies could not be listed")
+			r.troubled(ctx, err, "Failed to list stopping replies for room")
 		}
 		return false
 	}
@@ -116,13 +111,12 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 			_, err := r.store.CompleteStop(ctx, task.Identity, task.Cancel, task.Cancels)
 			return err
 		}
-		// A run that ended by itself, done or failed, came to its end before the stop reached it. One the icebath running it left cut off
-		// did not
+		// Runs that exited normally (not stopped or interrupted) finished before the stop took effect.
 		if kept && record.State != runner.Stopped && record.State != runner.Interrupted {
 			ruled, err := r.judge(ctx, found, member, task, record.Reply, record.Session)
 			if err != nil {
 				if !w.fenced(err) {
-					r.troubled(ctx, err, "The outcome for a reply that ended while stopping could not be determined")
+					r.troubled(ctx, err, "Failed to determine outcome for reply that finished while stopping")
 				}
 				w.blocked = true
 				continue
@@ -145,16 +139,14 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 	return did
 }
 
-// Looks for the replies of the room that were lost, each by the run of its try: one that still goes on somewhere leaves the room
-// blocked. One that ended is ended by what its run says, back in the queue when it was cut off. And one no run is found of is put
-// off once the grace for a record of it to show is over, or at once when homes that may run its try are known and none of them lives
-// any more, as no record can show then. Whether a reply was moved
+// finds resolves indeterminate tasks by checking live runs and recent run records, deferring after grace or when all candidate hosts are gone.
+// Returns whether any task transitioned.
 func (w *worker) finds(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	lost, err := r.store.Tasks(ctx, found.ID, room.Indeterminate)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "A room's lost replies could not be listed")
+			r.troubled(ctx, err, "Failed to list indeterminate replies for room")
 		}
 		return false
 	}
@@ -186,7 +178,7 @@ func (w *worker) finds(ctx context.Context, found room.Room) bool {
 			ruled, err := r.judge(ctx, found, member, task, record.Reply, record.Session)
 			if err != nil {
 				if !w.fenced(err) {
-					r.troubled(ctx, err, "A lost reply's outcome could not be determined")
+					r.troubled(ctx, err, "Failed to determine outcome for lost reply")
 				}
 				w.blocked = true
 				continue
@@ -207,16 +199,14 @@ func (w *worker) finds(ctx context.Context, found room.Room) bool {
 	return did
 }
 
-// Ends the replies that stand as running under this very lease while no worker follows a run of them: a reply whose end could not be
-// written before its worker went on, which no later holder would find, as the lease it ran under still holds. One whose run still
-// goes on leaves the room blocked. One whose run ended is ended by what the run says, put off when the run was cut off time after time
-// or the member check refused its member. Any other goes back to the queue. Whether a reply was moved
+// strays resolves tasks marked running under this lease that are no longer tracked by any local worker attempt.
+// Returns whether any task transitioned.
 func (w *worker) strays(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	running, err := r.store.Tasks(ctx, found.ID, room.Running)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "A room's running replies could not be listed")
+			r.troubled(ctx, err, "Failed to list running replies for room")
 		}
 		return false
 	}
@@ -251,7 +241,7 @@ func (w *worker) strays(ctx context.Context, found room.Room) bool {
 			ruled, err := r.judge(ctx, found, member, task, record.Reply, record.Session)
 			if err != nil {
 				if !w.fenced(err) {
-					r.troubled(ctx, err, "The outcome for a reply with an unwritten end could not be determined")
+					r.troubled(ctx, err, "Failed to determine outcome for stray running reply")
 				}
 				w.blocked = true
 				continue
@@ -281,14 +271,14 @@ func (w *worker) strays(ctx context.Context, found room.Room) bool {
 	return did
 }
 
-// Whether a worker of this icebath follows a run of the try of the origin
+// followed reports whether a local worker is currently tracking an attempt for origin.
 func (r *Runtime) followed(origin string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.attempts[origin] != nil
 }
 
-// The move that ends a lost reply by what its run came to, with how it leaves the reply and the session its run was in
+// ruling builds the store transition corresponding to a judged run outcome.
 func (w *worker) ruling(ctx context.Context, task room.Task, record runner.Record, ruled verdict) (string, string, func() error) {
 	r := w.runtime
 	switch {
@@ -306,7 +296,7 @@ func (w *worker) ruling(ctx context.Context, task room.Task, record runner.Recor
 	return ruled.outcome, record.Session, func() error {
 		_, err := r.store.Resolve(ctx, task.Identity, w.binding, task.Generation, task.Cancels, "resolve:"+record.ID, ruled.outcome,
 			ruled.result)
-		// A reply the room can't keep as it came has failed for that
+		// Record a failure if the room rejects an oversized or invalid settled reply.
 		if errors.Is(err, room.ErrInvalid) && ruled.outcome == room.Settled {
 			_, err = r.store.Resolve(ctx, task.Identity, w.binding, task.Generation, task.Cancels, "resolve:"+record.ID, room.Failed,
 				failure(strs.Full(err.Error()), "", 0).result)
@@ -315,18 +305,17 @@ func (w *worker) ruling(ctx context.Context, task room.Task, record runner.Recor
 	}
 }
 
-// Makes the move of a reply this worker did not run, once. false when it did not land, a reply moved by another hand first left as
-// it is and any other failure leaving the room blocked for the next look
+// moves executes a recovery store transition once, blocking the room on unexpected errors and returning true on success.
 func (w *worker) moves(ctx context.Context, found room.Room, task room.Task, how string, move func() error) bool {
 	err := move()
 	switch {
 	case err == nil:
 		log.Info().Str("room", found.ID).Str("member", task.Work.Member).Str("task", task.Task).Int64("try", task.Generation).
-			Str("came", how).Msg("A room reply that was left running by its runner was ended")
+			Str("came", how).Msg("Recovered orphaned room reply")
 		return true
 	case w.fenced(err) || moved(err):
 	default:
-		w.runtime.troubled(ctx, err, "A room reply that was left running by its runner could not be ended")
+		w.runtime.troubled(ctx, err, "Failed to resolve orphaned room reply")
 		w.blocked = true
 	}
 	return false

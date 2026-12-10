@@ -1,4 +1,4 @@
-// 1Password as a store of a profile's secrets: variables bound to op:// references, resolved through the op program
+// Package secrets integrates 1Password op:// secret references with the secrets registry.
 package secrets
 
 import (
@@ -14,11 +14,10 @@ import (
 )
 
 const (
-	// Fix of an op program that is not there
-	InstallHint = "Install the 1Password command line tool from " + onepasswordconfig.Docs + ", or set Program of 1Password in /secrets to " +
-		"the path of op."
-	authRemedy = "Replace the token of 1Password in /secrets with a new service account token for {token_env}, or run op signin to sign in."
-	emptyHint  = "Add a variable under 1Password's Variables in /secrets, such as OPENAI_API_KEY from op://Private/OpenAI/credential."
+	// InstallHint describes how to install or configure the op CLI.
+	InstallHint = "Install the 1Password CLI from " + onepasswordconfig.Docs + ", or set Program under 1Password in /secrets."
+	authRemedy  = "Replace the 1Password token in /secrets for {token_env}, or run 'op signin' to sign in."
+	emptyHint   = "Add a variable under 1Password Variables in /secrets, such as OPENAI_API_KEY=op://Private/OpenAI/credential."
 )
 
 func Register(registry *secrets.Registry) *Store {
@@ -27,59 +26,58 @@ func Register(registry *secrets.Registry) *Store {
 	return store
 }
 
-// Host the store's source is registered in
+// Host returns the parent secrets manager.
 func (s *Store) Host() *secrets.Secrets {
 	return s.registry.Host()
 }
 
 func (s *Store) Spec() secrets.Spec {
 	return secrets.Spec{Name: onepasswordconfig.Name, Label: "1Password", Short: "1Password", Shape: secrets.Mapped, Scheme: "op",
-		Example: "op://Private/OpenAI/credential", Find: "Copy Secret Reference on a field in 1Password gives it.",
+		Example: "op://Private/OpenAI/credential", Find: "Use 'Copy Secret Reference' on a field in 1Password.",
 		TokenSetting: onepasswordconfig.TokenSetting, TokenEnv: onepasswordconfig.DefaultTokenEnv,
 		Hints: map[secrets.Failure]string{secrets.AuthFailed: authRemedy, secrets.AuthExpired: authRemedy, secrets.BinaryMissing: InstallHint,
 			secrets.NotConfigured: emptyHint}}
 }
 
-// Variable holding the service account token for the profile
+// TokenEnv returns the configured environment variable name for the service account token.
 func (s *Store) TokenEnv(cfg *config.Config) string {
 	return s.Host().TokenEnv(cfg, s.Spec())
 }
 
-// Variable holding the service account token for the profile as its setting is written, every ${NAME} kept: what a user is shown of it
+// WrittenTokenEnv returns the unexpanded token environment variable name for display.
 func (s *Store) WrittenTokenEnv(cfg *config.Config) string {
 	return s.Host().WrittenTokenEnv(cfg, s.Spec())
 }
 
-// Why the op program the settings name is not there, the program named as its setting is written
+// Missing formats an error message for a missing or non-executable op binary.
 func Missing(pinned string) string {
 	if pinned != "" {
-		return fmt.Sprintf("%s, the op program of 1Password, is not a program icebath can run.", pinned)
+		return fmt.Sprintf("%s, the 1Password CLI binary, is not executable.", pinned)
 	}
-	return "op, the 1Password command line tool, is not installed."
+	return "The 1Password CLI (op) is not installed."
 }
 
-// The op program the profile pins, as it reads and as a user wrote it, empty for none
+// Pinned returns the configured op binary path in both expanded and raw written forms.
 func Pinned(cfg *config.Config) (read, written string) {
 	read = strings.TrimSpace(cfg.GetString(onepasswordconfig.Binary))
 	return read, strings.TrimSpace(cast.ToString(cfg.Written(onepasswordconfig.Binary)))
 }
 
-// What keeps 1Password from filling anything: its program, a sign-in of op or a token, then a variable bound to a reference. Whether op is
-// signed in is what op said of it a moment ago, asked again when the fetch is fresh
+// Needs reports missing prerequisites for 1Password: the op binary, authentication, and at least one valid reference.
 func (s *Store) Needs(ctx context.Context, f secrets.Fetch) (string, string) {
 	cfg := f.Config
 	pinned, shown := Pinned(cfg)
 	op := Find(pinned, SearchPath(f.Env))
 	if op == "" {
-		return "Needs the op program", Missing(shown)
+		return "Needs op CLI", Missing(shown)
 	}
 	if strings.TrimSpace(f.Env[s.TokenEnv(cfg)]) == "" {
 		if !s.signedIn(ctx, op, strings.TrimSpace(cfg.GetString(onepasswordconfig.Account)), f.Env, f.Fresh) {
-			return "Needs a sign-in", "op is not signed in, and no service account token is kept."
+			return "Needs sign-in", "op is not signed in and no service account token is configured."
 		}
 	}
 	if valid, _ := Validate(References(cfg), nil); len(valid) == 0 {
-		return "Needs a variable", "It does not set any variables yet."
+		return "Needs variables", "No variables are configured yet."
 	}
 	return "", ""
 }
@@ -90,7 +88,7 @@ func (s *Store) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 	valid, warnings := Validate(References(cfg), written)
 	if len(valid) == 0 {
 		if len(warnings) == 0 {
-			return secrets.Failed("1Password is on, but no variable is set from it yet.", secrets.NotConfigured)
+			return secrets.Failed("1Password is enabled, but no variables are configured.", secrets.NotConfigured)
 		}
 		return secrets.Result{Secrets: map[string]string{}, Warnings: warnings}
 	}

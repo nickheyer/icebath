@@ -11,8 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The extensions the profile installed and what each keeps of its own, those of projects among them, and what the user said of the
-// extensions of projects with their settings
+// Keeps returns the profile extensions, project extensions, and per-project extension approvals and settings.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "extensions", Title: "Extensions"},

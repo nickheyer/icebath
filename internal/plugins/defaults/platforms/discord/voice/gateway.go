@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// What the frames of Discord's voice gateway, version 8, say, those of the end to end encryption among them
+// Discord voice gateway v8 opcodes (including DAVE E2EE opcodes).
 const (
 	opIdentify           = 0
 	opSelectProtocol     = 1
@@ -44,36 +44,36 @@ const (
 	opInvalidCommit      = 31
 )
 
-// Whether the bot says it speaks
+// Speaking state flags.
 const (
 	silent   = 0
 	speaking = 1
 )
 
-// How long a read of the voice gateway waits for a frame, and how long Discord may leave a heartbeat unanswered
+// WebSocket read deadline and heartbeat ack timeout.
 const (
 	readWait      = 30 * time.Second
 	heartbeatWait = 60 * time.Second
 )
 
-// One frame of the voice gateway that is JSON
+// frame represents a JSON voice gateway message.
 type frame struct {
 	Op  int            `json:"op"`
 	D   map[string]any `json:"d"`
 	Seq *int           `json:"seq,omitempty"`
 }
 
-// The voice gateway closed, by either side, with a code
+// closed represents a WebSocket close event with its status code.
 type closed struct{ code int }
 
 func (e *closed) Error() string {
-	return fmt.Sprintf("Discord's voice gateway closed with code %d", e.code)
+	return fmt.Sprintf("Discord voice gateway closed with code %d", e.code)
 }
 
-// A read of the voice gateway that saw no frame in time
-var errQuiet = errors.New("Discord's voice gateway sent nothing for half a minute")
+// errQuiet indicates no voice gateway frame arrived before the read deadline.
+var errQuiet = errors.New("Discord voice gateway read timed out")
 
-// The websocket of one session with the voice gateway
+// socket wraps a single Discord voice gateway WebSocket session.
 type socket struct {
 	conn    *websocket.Conn
 	state   *conn
@@ -83,11 +83,11 @@ type socket struct {
 	code    int
 	secret  []byte
 	seen    int
-	// The server took the session up again where the socket before this one left it
+	// True after the server confirms session resumption.
 	resumed bool
 }
 
-// A dialer of voice gateways with the proxy and the authorities of the bot's own gateway
+// dialer builds a WebSocket dialer inheriting proxy and TLS settings from the main gateway dialer.
 func dialer(base *websocket.Dialer) *websocket.Dialer {
 	d := &websocket.Dialer{HandshakeTimeout: 45 * time.Second, EnableCompression: true, NetDialContext: httpx.Dial}
 	if base != nil {
@@ -102,7 +102,7 @@ func dialer(base *websocket.Dialer) *websocket.Dialer {
 	return d
 }
 
-// Opens the voice gateway of the call and says who the bot is, or takes the session up again from the last frame it saw
+// dial connects to the voice gateway WebSocket and sends Identify or Resume.
 func dial(ctx context.Context, state *conn, resume bool, seen int) (*socket, error) {
 	opened, _, err := dialer(state.call.dialer).DialContext(ctx, state.address(), nil)
 	if err != nil {
@@ -127,28 +127,28 @@ func (ws *socket) send(data any) error {
 	return ws.conn.WriteJSON(data)
 }
 
-// Sends a frame of bytes: what it says, then what it carries
+// sendBytes sends a binary DAVE opcode frame.
 func (ws *socket) sendBytes(op int, data []byte) error {
 	ws.writing.Lock()
 	defer ws.writing.Unlock()
 	return ws.conn.WriteMessage(websocket.BinaryMessage, append([]byte{byte(op)}, data...))
 }
 
-// Number of the last frame the server sent
+// last returns the highest sequence number received on this socket.
 func (ws *socket) last() int {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	return ws.seen
 }
 
-// The secret of the call as this session was told it, nil until then
+// key returns the transport secret key received on this session, or nil.
 func (ws *socket) key() []byte {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	return ws.secret
 }
 
-// Whether the server took the session up again on this socket
+// again reports whether the session was resumed.
 func (ws *socket) again() bool {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -172,7 +172,7 @@ func (ws *socket) protocol(ip string, port int, mode string) error {
 		"data": map[string]any{"address": ip, "port": port, "mode": mode}}})
 }
 
-// Says whether the bot speaks
+// speak sends an opSpeaking update.
 func (ws *socket) speak(state int) error {
 	return ws.send(map[string]any{"op": opSpeaking, "d": map[string]any{"speaking": state, "delay": 0, "ssrc": ws.state.source()}})
 }
@@ -181,7 +181,7 @@ func (ws *socket) ready(transition int) error {
 	return ws.send(map[string]any{"op": opTransitionReady, "d": map[string]any{"transition_id": transition}})
 }
 
-// The whole number a field of a frame holds, written as a number or as text
+// number parses an integer from a JSON number or string field.
 func number(v any) (int64, bool) {
 	switch x := v.(type) {
 	case float64:
@@ -200,7 +200,7 @@ func number(v any) (int64, bool) {
 	return 0, false
 }
 
-// The id a field of a frame holds, as text
+// snowflake parses a Discord ID from a string or integer field.
 func snowflake(v any) (string, bool) {
 	if text, ok := v.(string); ok && text != "" {
 		return text, true
@@ -211,7 +211,7 @@ func snowflake(v any) (string, bool) {
 	return "", false
 }
 
-// Takes one JSON frame, then hands it to whoever watches the frames of the call
+// took processes an incoming JSON voice gateway frame and notifies any registered watcher.
 func (ws *socket) took(ctx context.Context, f frame) error {
 	state, data := ws.state, f.D
 	if f.Seq != nil {
@@ -222,7 +222,7 @@ func (ws *socket) took(ctx context.Context, f frame) error {
 	field := func(key string) (int, error) {
 		n, ok := number(data[key])
 		if !ok {
-			return 0, fmt.Errorf("a Discord voice gateway frame has no %s", key)
+			return 0, fmt.Errorf("voice gateway frame missing %s", key)
 		}
 		return int(n), nil
 	}
@@ -239,7 +239,7 @@ func (ws *socket) took(ctx context.Context, f frame) error {
 			beat.answered()
 		}
 	case f.Op == opResumed:
-		// A session taken up again goes on under the secret it had
+		// Resumed sessions keep the existing transport secret key.
 		ws.mu.Lock()
 		ws.secret, ws.resumed = state.held(), true
 		ws.mu.Unlock()
@@ -283,7 +283,7 @@ func (ws *socket) took(ctx context.Context, f frame) error {
 			state.forget(id)
 		}
 	case f.Op == opPrepareTransition, f.Op == opExecuteTransition, f.Op == opPrepareEpoch:
-		// A call that began with no end to end encryption takes these too, as they move it onto the protocol
+		// Handle DAVE transition opcodes even on calls starting unencrypted so they can upgrade.
 		if err := ws.transition(f.Op, data, field); err != nil {
 			return err
 		}
@@ -294,7 +294,7 @@ func (ws *socket) took(ctx context.Context, f frame) error {
 	return nil
 }
 
-// Takes the frames that move the end to end encryption of the call from one set of keys or one protocol to the next
+// transition handles DAVE E2EE protocol transition and epoch opcodes.
 func (ws *socket) transition(op int, data map[string]any, field func(string) (int, error)) error {
 	state := ws.state
 	switch op {
@@ -342,10 +342,10 @@ func (ws *socket) transition(op int, data map[string]any, field func(string) (in
 	return nil
 }
 
-// Takes one frame of bytes, which are those of the key exchange of the end to end encryption
+// tookBytes processes an incoming binary DAVE E2EE gateway frame.
 func (ws *socket) tookBytes(data []byte) error {
 	if len(data) < 3 {
-		return errors.New("a Discord voice gateway frame is too short")
+		return errors.New("voice gateway binary frame too short")
 	}
 	ws.mu.Lock()
 	ws.seen = int(binary.BigEndian.Uint16(data))
@@ -361,7 +361,7 @@ func (ws *socket) tookBytes(data []byte) error {
 		session.ExternalSender(data[3:])
 	case opProposals:
 		if len(data) < 4 {
-			return errors.New("a Discord voice gateway proposals frame is too short")
+			return errors.New("voice gateway proposals frame too short")
 		}
 		if commit := session.Proposals(data[3:]); len(commit) > 0 {
 			if err := ws.sendBytes(opCommitWelcome, commit); err != nil {
@@ -370,7 +370,7 @@ func (ws *socket) tookBytes(data []byte) error {
 		}
 	case opAnnounceCommit, opWelcome:
 		if len(data) < 5 {
-			return errors.New("a Discord voice gateway key frame is too short")
+			return errors.New("voice gateway key frame too short")
 		}
 		id := int(binary.BigEndian.Uint16(data[3:]))
 		var err error
@@ -393,17 +393,16 @@ func (ws *socket) tookBytes(data []byte) error {
 	return nil
 }
 
-// Takes what the session begins with: the bot's source number and the voice server's address. Then asks that server which address it
-// sees the bot under, and picks how the transport is encrypted
+// began handles opReady by opening the UDP socket, discovering our external IP, and selecting a transport encryption mode.
 func (ws *socket) began(ctx context.Context, data map[string]any) error {
 	state := ws.state
 	source, ok := number(data["ssrc"])
 	if !ok {
-		return errors.New("Discord's voice gateway began a session without a source number")
+		return errors.New("Discord voice gateway Ready payload missing SSRC")
 	}
 	port, ok := number(data["port"])
 	if !ok {
-		return errors.New("Discord's voice gateway began a session without a port")
+		return errors.New("Discord voice gateway Ready payload missing port")
 	}
 	ip, _ := data["ip"].(string)
 	state.setServer(uint32(source), int(port), ip)
@@ -429,7 +428,7 @@ func (ws *socket) began(ctx context.Context, data map[string]any) error {
 	return ws.protocol(own, at, mode)
 }
 
-// Sends the address check and waits for the voice server to answer it
+// discover sends a UDP IP discovery packet and waits for the voice server's response.
 func (ws *socket) discover(ctx context.Context) (string, int, error) {
 	state := ws.state
 	got := make(chan []byte, 1)
@@ -453,11 +452,11 @@ func (ws *socket) discover(ctx context.Context) (string, int, error) {
 	}
 }
 
-// Keeps the secret of the call, and says the bot is not speaking
+// keyed stores the transport secret key from opSessionDescription and sends an initial silent speaking state.
 func (ws *socket) keyed(data map[string]any) error {
 	raw, ok := data["secret_key"].([]any)
 	if !ok {
-		return errors.New("Discord's voice gateway described a session without a secret")
+		return errors.New("Discord voice gateway Session Description missing secret_key")
 	}
 	key := make([]byte, len(raw))
 	for i, v := range raw {
@@ -471,7 +470,7 @@ func (ws *socket) keyed(data map[string]any) error {
 	return ws.speak(silent)
 }
 
-// Reads and takes one frame. A socket that closed, or failed, says so with the code it closed with
+// poll reads and dispatches one voice gateway frame, returning *closed or errQuiet on failure.
 func (ws *socket) poll(ctx context.Context) error {
 	ws.conn.SetReadDeadline(time.Now().Add(readWait))
 	kind, data, err := ws.conn.ReadMessage()
@@ -505,7 +504,7 @@ func (ws *socket) poll(ctx context.Context) error {
 	return nil
 }
 
-// Ends the heartbeat and closes the socket with a code
+// close stops the heartbeat loop and closes the WebSocket with code.
 func (ws *socket) close(code int) error {
 	ws.mu.Lock()
 	beat := ws.beat
@@ -520,7 +519,7 @@ func (ws *socket) close(code int) error {
 	return ws.conn.Close()
 }
 
-// The heartbeat of one session, which closes the socket once Discord stopped answering it
+// beat manages periodic voice gateway heartbeats and closes the socket if acks stall.
 type beat struct {
 	ws    *socket
 	every time.Duration
@@ -534,7 +533,7 @@ func newBeat(ws *socket, every time.Duration) *beat {
 	return &beat{ws: ws, every: max(every, 100*time.Millisecond), ended: make(chan struct{}), heard: time.Now()}
 }
 
-// Sends a heartbeat every so often until stopped, or until none was answered for too long
+// run sends heartbeats on b.every until stopped or until heartbeatWait elapses without an ack.
 func (b *beat) run() {
 	tick := time.NewTicker(b.every)
 	defer tick.Stop()
@@ -548,7 +547,7 @@ func (b *beat) run() {
 		quiet := time.Since(b.heard) > heartbeatWait
 		b.mu.Unlock()
 		if quiet {
-			b.ws.state.log().Warn().Msg("Discord's voice gateway stopped answering, so the session is closed and opened again")
+			b.ws.state.log().Warn().Msg("Discord voice gateway heartbeat timed out, reconnecting")
 			b.ws.close(4000)
 			b.stop()
 			return
@@ -562,7 +561,7 @@ func (b *beat) run() {
 
 func (b *beat) stop() { b.once.Do(func() { close(b.ended) }) }
 
-// An answered heartbeat is the last sign of life
+// answered records receipt of an opHeartbeatAck.
 func (b *beat) answered() {
 	b.mu.Lock()
 	b.heard = time.Now()

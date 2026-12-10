@@ -10,17 +10,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// layoutsFile is the file in the settings folder with the window layout for each start profile. icebath reopens a saved layout while
-// Reopen windows is on
+// File storing saved window layouts keyed by start profile and server address.
 const layoutsFile = "layouts.json"
 
-// layoutsPath returns the layouts file path
+// layoutsPath returns the path to the layouts file.
 func (a *App) layoutsPath() string {
 	return filepath.Join(a.config.Dir(), layoutsFile)
 }
 
-// layoutKey returns the key for this terminal layout: the start profile, prefixed with the server address when the terminal started with a
-// server on another computer. The key stays the same when the terminal connects to another server
+// layoutKey returns the layout storage key for the initial profile and server address.
 func (a *App) layoutKey() string {
 	if a.started == "" {
 		return a.home
@@ -28,11 +26,11 @@ func (a *App) layoutKey() string {
 	return state.Address(a.started) + " " + a.home
 }
 
-// windows returns the layout saved under this terminal key, or nil when no layout is saved or the file cannot be read
+// windows returns the saved layout for the current layoutKey, or nil if absent or unreadable.
 func (a *App) windows() *wm.Layout {
 	kept, err := fsx.ReadJSON[map[string]wm.Layout](a.layoutsPath())
 	if err != nil {
-		log.Warn().Err(err).Msg("Windows from the last run could not be read")
+		log.Warn().Err(err).Msg("Failed to load saved window layout")
 		return nil
 	}
 	layout, ok := kept[a.layoutKey()]
@@ -42,7 +40,7 @@ func (a *App) windows() *wm.Layout {
 	return &layout
 }
 
-// keepWindows saves the layout under this terminal key and keeps the layouts for other keys. It is called on every change and at quit
+// keepWindows persists the layout under layoutKey while preserving other keys.
 func (a *App) keepWindows(layout wm.Layout) {
 	err := fsx.UpdateJSON(a.layoutsPath(), 0o600, func(kept *map[string]wm.Layout) error {
 		if *kept == nil {
@@ -52,11 +50,11 @@ func (a *App) keepWindows(layout wm.Layout) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("Open windows were not saved for the next start")
+		log.Warn().Err(err).Msg("Failed to save window layout")
 	}
 }
 
-// carry saves the layout and passes it to the next run after a reconnect, regardless of the Reopen windows setting
+// carry saves layout and retains it in memory for the next Run after a reconnect.
 func (a *App) carry(layout wm.Layout) {
 	a.keepWindows(layout)
 	a.mu.Lock()
@@ -64,7 +62,7 @@ func (a *App) carry(layout wm.Layout) {
 	a.mu.Unlock()
 }
 
-// takeCarried returns and clears the layout carried over from a reconnect, or returns nil when no reconnect carried a layout
+// takeCarried returns and clears the in-memory layout carried across a reconnect, or nil if none.
 func (a *App) takeCarried() *wm.Layout {
 	a.mu.Lock()
 	defer a.mu.Unlock()

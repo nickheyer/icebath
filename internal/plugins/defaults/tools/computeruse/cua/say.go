@@ -1,18 +1,18 @@
 package cua
 
-// How a line of what a command says reads
+// Tone classifies the severity or role of a status output line.
 type Tone int
 
 const (
 	Plain Tone = iota
-	// The heading of a part, such as the verdict of a health report
+	// Section heading, such as an overall health verdict.
 	Step
 	Good
 	Warn
 	Bad
-	// Said by the way, such as a hint or where a program is
+	// Secondary detail, such as a hint or binary path.
 	Dim
 )
 
-// Where a command says what it found, line by line in the tone of each, the indent of a line kept before its mark
+// Say emits a single formatted status line with its tone.
 type Say func(text string, tone Tone)

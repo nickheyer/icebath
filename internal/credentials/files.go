@@ -7,30 +7,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Longest what was made of a file is used before the file is read again though it did not change, and the most files whose making is kept
+// File cache TTL and maximum entry count.
 const (
 	fileKeep  = time.Minute
 	fileLimit = 64
 )
 
-// What was made of files on this computer, such as the sign-in another program keeps in one, by the path of each: used again while the file
-// keeps its version and for a minute at most, made again once it moves or the file comes or goes, and made on each use while the file
-// changed a moment ago, as a change right after it may keep its version. What this code writes to a file is seen at once, since a write
-// forgets what was made of it. What is kept is what a read already holds in memory as it is used, and only for that minute
+// Files caches parsed values derived from local files, invalidated when the file settles with a new version or after fileKeep.
 type Files[T any] struct {
 	mu   sync.Mutex
 	kept map[string]madeOf[T]
 }
 
-// What was made of a file, the version of the file it was made from and when
+// madeOf stores a cached value along with the file version and timestamp.
 type madeOf[T any] struct {
 	version string
 	at      time.Time
 	value   T
 }
 
-// What read makes of the file at the path: what it made before while the file is as it was then and a minute has not passed, otherwise made
-// now and kept once the file is settled
+// Read returns the cached value for path if settled and fresh, or invokes read and caches the result.
 func (f *Files[T]) Read(path string, read func() T) T {
 	version, settled := fsx.Settled(path)
 	f.mu.Lock()
@@ -62,7 +58,7 @@ func (f *Files[T]) Read(path string, read func() T) T {
 	return value
 }
 
-// Forgets what was made of the file at the path, so the next read reads it, as after this code wrote or removed it
+// Forget evicts path from the cache so the next Read reloads it.
 func (f *Files[T]) Forget(path string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

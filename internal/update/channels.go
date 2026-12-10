@@ -19,38 +19,38 @@ import (
 	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 )
 
-// Channels every install has: the latest stable release, and the newest build of the main branch
+// Built-in update channels.
 const (
 	Stable = "stable"
 	Main   = "main"
 )
 
-// Name of a channel: lower case letters and digits in words joined by dashes
+// channelName matches lowercase alphanumeric words separated by hyphens.
 var channelName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
-// Names Windows keeps for its devices, which no channel takes so its file may be written there
+// devices lists reserved Windows device names disallowed as channel names.
 var devices = []string{"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2",
 	"lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"}
 
-// Why the text is no channel name, nil when it is one
+// validChannel checks whether name is a valid channel identifier.
 func validChannel(name string) error {
 	if !channelName.MatchString(name) || len(name) > 32 || slices.Contains(devices, name) {
-		return fmt.Errorf("%q is not a channel name. A channel name uses lower case letters and digits joined by dashes, 32 characters at most, "+
-			"such as stable, main or canary.", name)
+		return fmt.Errorf("%q is not a valid channel name. Use lowercase letters, digits, and hyphens, up to 32 characters "+
+			"(for example stable, main, or canary).", name)
 	}
 	return nil
 }
 
-// The channel an install follows, and why
+// following records the active update channel and its selection source.
 type following struct {
 	Channel string
-	// The user chose it: kept for the install, given by its installer, or named for this update. A channel nobody chose never moves back
+	// Chosen is true when the channel was selected explicitly (unchosen defaults never downgrade).
 	Chosen bool
-	// Where it was chosen: the install's record, the installer's stamp, the words of this update, or the default
+	// From identifies the selection source (record, stamp, asked, or default).
 	From string
 }
 
-// Where the channel of an install comes from
+// Selection sources for following.From.
 const (
 	fromRecord  = "record"
 	fromStamp   = "stamp"
@@ -58,7 +58,7 @@ const (
 	fromDefault = "default"
 )
 
-// The record of each install, by its id
+// records returns configured install records indexed by install ID.
 func records(cfg *config.Config) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for id, value := range cast.ToStringMap(cfg.Get(updatesconfig.Installs)) {
@@ -69,8 +69,7 @@ func records(cfg *config.Config) map[string]map[string]any {
 	return out
 }
 
-// Channel the install follows: the one named for this update, otherwise the one kept for it, otherwise the one its installer was given,
-// otherwise the default. An error a user reads for a name that is no channel
+// following resolves the update channel from the explicit override, install config, installer stamp, or default.
 func (u *Updater) following(in install.Install, asked string) (following, error) {
 	if asked = strings.TrimSpace(asked); asked != "" {
 		return following{Channel: asked, Chosen: true, From: fromAsked}, validChannel(asked)
@@ -86,8 +85,7 @@ func (u *Updater) following(in install.Install, asked string) (following, error)
 	return following{Channel: u.defaultChannel(in), From: fromDefault}, nil
 }
 
-// defaultChannel returns the channel for an install without a chosen channel: stable for official icebath releases and checkouts, main
-// for any other build
+// defaultChannel returns stable for official releases and source checkouts, and main otherwise.
 func (u *Updater) defaultChannel(in install.Install) string {
 	if repo, err := parseRepo(u.repository(in)); err == nil && repo.official() && (install.Running().Published() || in.Method == install.Checkout) {
 		return Stable
@@ -95,12 +93,12 @@ func (u *Updater) defaultChannel(in install.Install) string {
 	return Main
 }
 
-// repository returns the install's release repository: the setting, or the installer's record, or icebath's address.
+// repository returns the configured release repository, installer stamp repo, or default repo.
 func (u *Updater) repository(in install.Install) string {
 	return cmp.Or(strings.TrimSpace(u.config.GetString(updatesconfig.Repository)), in.Stamp.Repository, install.Repository)
 }
 
-// Keeps the channel this install follows from now on, refusing an install whose updates are not icebath's. What to know of the change
+// SetChannel saves the target update channel for this installation.
 func (u *Updater) SetChannel(name string) (string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if err := validChannel(name); err != nil {
@@ -108,29 +106,28 @@ func (u *Updater) SetChannel(name string) (string, error) {
 	}
 	in := install.Current()
 	if refusal := refusal(in, u.config); refusal != nil && refusal.Code != codeFolder {
-		return "", errors.New("Channels don't apply to this icebath. " + refusal.Words)
+		return "", errors.New("Cannot configure channels for this installation. " + refusal.Words)
 	}
 	if in.Program == "" {
-		return "", errors.New("This icebath's program file can't be found, so its channel can't be saved.")
+		return "", errors.New("The icebath binary path cannot be found, so the channel cannot be saved.")
 	}
 	record := map[string]any{updatesconfig.InstallPath: filepath.Dir(in.Program), updatesconfig.InstallChannel: name}
 	if err := u.config.Set(updatesconfig.Installs+"."+install.ID(), record); err != nil {
 		return "", err
 	}
-	said := "This icebath follows the " + name + " channel from now on. /update installs its newest build."
+	said := "Now following the " + name + " channel. Run /update to install the latest build."
 	switch name {
 	case Main:
-		said += " Builds of main may keep things in a way an older release can't read: a backup before each update keeps a way back."
+		said += " Main builds may use newer data formats incompatible with older releases, so create a backup before downgrading."
 	case Stable:
-		said += " A stable release older than this build may not be able to read this build's data, so updates stay on this build " +
-			"until a newer release is out."
+		said += " Older stable releases may not read newer data, so updates will stay on this build until a newer release is published."
 	default:
-		said += " Builds of " + name + " may keep things in a way a stable release can't read: back up before you switch back."
+		said += " Builds from " + name + " may use data formats incompatible with stable releases, so back up before switching back."
 	}
 	return said, nil
 }
 
-// Keeps the channel a retired one sends its followers to as the install's, unless the user chose another meanwhile. Whether it was kept
+// adopt updates the stored channel to destination when a retired channel redirects, unless already changed.
 func (u *Updater) adopt(id, program, retired, destination string) (bool, error) {
 	if record, ok := records(u.config)[id]; ok {
 		if current := cast.ToString(record[updatesconfig.InstallChannel]); current != "" && current != retired {
@@ -141,14 +138,14 @@ func (u *Updater) adopt(id, program, retired, destination string) (bool, error) 
 	return true, u.config.Set(updatesconfig.Installs+"."+id, record)
 }
 
-// A record of an install that is no more: its folder is gone, or holds no program of icebath
+// Stale describes an install record with a missing binary or directory.
 type Stale struct {
 	ID, Path, Channel string
-	// Why it is stale, in a sentence
+	// Why explains why the record is stale.
 	Why string
 }
 
-// Records of installs that are no more, by id
+// StaleRecords returns stale install records sorted by install ID.
 func StaleRecords(cfg *config.Config) []Stale {
 	var out []Stale
 	all := records(cfg)
@@ -158,14 +155,14 @@ func StaleRecords(cfg *config.Config) []Stale {
 		stale := Stale{ID: id, Path: path, Channel: cast.ToString(record[updatesconfig.InstallChannel])}
 		switch program := filepath.Join(path, install.ProgramName(runtime.GOOS)); {
 		case path == "":
-			stale.Why = "It has no folder."
+			stale.Why = "Missing installation directory."
 		case !exists(path):
-			stale.Why = "Its folder " + path + " is gone."
+			stale.Why = "Directory " + path + " no longer exists."
 		case !exists(program):
-			stale.Why = "Its folder " + path + " no longer has an icebath program."
+			stale.Why = "Directory " + path + " does not contain an icebath binary."
 		default:
 			if _, err := install.Read(program); err != nil {
-				stale.Why = "The program in " + path + " is not icebath."
+				stale.Why = "The binary in " + path + " is not a valid icebath binary."
 			}
 		}
 		if stale.Why != "" {
@@ -175,7 +172,7 @@ func StaleRecords(cfg *config.Config) []Stale {
 	return out
 }
 
-// Forgets the records of installs, by id
+// ForgetRecords deletes install records for the given IDs.
 func ForgetRecords(cfg *config.Config, ids []string) error {
 	var errs []error
 	for _, id := range ids {
@@ -184,7 +181,7 @@ func ForgetRecords(cfg *config.Config, ids []string) error {
 	return errors.Join(errs...)
 }
 
-// Whether the file or folder is there
+// exists reports whether path exists.
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

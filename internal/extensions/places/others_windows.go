@@ -10,27 +10,25 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Rights of an entry of an access list that change a file or folder or what is in it, and the flag of an entry given only to what is
-// inside a folder
+// Write access mask bits and the inherit-only ACE flag for Windows DACLs.
 const (
 	writeRights = 0x2 | 0x4 | 0x40 | windows.GENERIC_WRITE | windows.GENERIC_ALL | windows.WRITE_DAC | windows.WRITE_OWNER | windows.DELETE
 	inheritOnly = 0x8
 )
 
-// Groups whose members are anyone who uses this computer, by what a user calls them
+// Well-known Windows SIDs representing broad local or anonymous access groups.
 var broad = []struct {
 	kind windows.WELL_KNOWN_SID_TYPE
 	who  string
 }{
 	{windows.WinWorldSid, "everyone"},
-	{windows.WinAuthenticatedUserSid, "every user of this computer"},
-	{windows.WinBuiltinUsersSid, "every user of this computer"},
-	{windows.WinBuiltinGuestsSid, "this computer's guests"},
-	{windows.WinAnonymousSid, "anyone who reaches this computer"},
+	{windows.WinAuthenticatedUserSid, "any authenticated user on this computer"},
+	{windows.WinBuiltinUsersSid, "any user on this computer"},
+	{windows.WinBuiltinGuestsSid, "guest accounts on this computer"},
+	{windows.WinAnonymousSid, "anonymous users"},
 }
 
-// Who other than its owner may change the file or folder, by the entries of its access list that let a group of anyone who uses this
-// computer write it
+// others checks path's Windows DACL and reports the first broad group granted non-inherited write access.
 func others(path string, _ os.FileInfo) (string, error) {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -61,7 +59,7 @@ func others(path string, _ os.FileInfo) (string, error) {
 	return "", nil
 }
 
-// What tells the folder from every other one of this computer, whatever it is called: the serial number of its volume and its index on it
+// Identity returns a stable volume-serial:file-index identifier for path.
 func Identity(path string) (string, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

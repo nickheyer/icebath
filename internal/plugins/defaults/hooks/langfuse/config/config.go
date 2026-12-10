@@ -1,49 +1,49 @@
 package config
 
-// Settings each profile has for the traces it sends to a Langfuse project
+// Configuration keys for per-profile Langfuse trace export.
 const (
 	Key = "langfuse"
-	// The profile sends its traces: off until a user turns it on, keys set
+	// Enables trace export once keys are configured.
 	Enabled = Key + ".enabled"
-	// Keys of the Langfuse project, the public one and the secret one
+	// Langfuse project API keys.
 	PublicKey = Key + ".public_key"
 	SecretKey = Key + ".secret_key"
-	// Address of the Langfuse the traces go to, Langfuse Cloud's or a server of the user's own
+	// Target Langfuse server URL.
 	BaseURL = Key + ".base_url"
-	// How much of what sessions say the traces carry: none of it, masked, or all of it
+	// Content capture mode (metadata, sanitized, or full).
 	Capture = Key + ".capture"
-	// Traces of a chat app's session name the user who wrote as the user of the trace
+	// Includes chat sender user IDs in traces.
 	EndUser = Key + ".end_user"
-	// Share of the turns traced
+	// Fraction of turns sampled for tracing.
 	SampleRate = Key + ".sample_rate"
-	// Environment and release the traces are marked with
+	// Environment and release labels attached to traces.
 	Environment = Key + ".environment"
 	Release     = Key + ".release"
-	// Images and videos the traces carry go up to Langfuse's storage of media
+	// Enables uploading session images and videos to Langfuse media storage.
 	Media = Key + ".media"
-	// Most characters of one text, and how deep a nested value is kept
+	// Character truncation limit and maximum nesting depth for captured values.
 	MaxChars = Key + ".max_chars"
 	MaxDepth = Key + ".max_depth"
-	// Most observations one request carries, how long an ended one waits for more, and most that wait in all
+	// Export batch size, flush interval, and maximum queued observations.
 	Batch    = Key + ".batch"
 	Interval = Key + ".interval"
 	Queue    = Key + ".queue"
-	// Longest one request to Langfuse may take, and how long a batch Langfuse did not take is tried again
+	// HTTP request timeout and retry window for failed batches.
 	Timeout = Key + ".timeout"
 	Retry   = Key + ".retry"
-	// Each step of the tracing is said in the log
+	// Enables detailed tracing logs.
 	Verbose = Key + ".verbose"
 )
 
-// What the traces carry of what sessions say
+// Capture mode constants.
 const (
-	// Shapes and sizes alone: no text of a prompt, a reply, a tool's arguments or result
+	// Capture only value types and sizes without text content.
 	CaptureMetadata = "metadata"
-	// Text masked by icebath's redaction of what leaves the computer, then cut to size
+	// Redact sensitive values before truncation.
 	CaptureSanitized = "sanitized"
-	// Text as it is, cut to size, the profile's own secrets alone masked
+	// Include full text, masking only configured profile secrets.
 	CaptureFull = "full"
 )
 
-// Langfuse Cloud in the EU, which traces go to when no other address is set
+// DefaultBaseURL is the default Langfuse Cloud EU endpoint.
 const DefaultBaseURL = "https://cloud.langfuse.com"

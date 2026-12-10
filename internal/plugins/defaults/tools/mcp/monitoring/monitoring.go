@@ -14,13 +14,13 @@ type measures struct {
 	manager *tools.Manager
 }
 
-// What the MCP servers measure of themselves: the servers of each profile by how they stand, and the tools those connected give. A server's
-// name is a user's word, so it is never a label
+// Register registers MCP server, tool, and event subscription metrics per profile.
+// Server names are user-defined strings and are omitted from metric labels.
 func Register(registry *monitoring.Registry, cfg *config.Config, manager *tools.Manager) {
 	registry.Register(measures{config: cfg, manager: manager})
 }
 
-// How each profile's servers stand, read once for every measure of a collection: the count by state, and the tools of those connected
+// standing computes per-profile server counts by state and total connected tool counts once per collection.
 func (m measures) standing(ctx context.Context) map[string]map[string]int {
 	return monitoring.Shared(ctx, "mcp.standing", func() map[string]map[string]int {
 		names, err := profile.Names(m.config)
@@ -78,7 +78,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.mcp.events.deliveries", About: "Events delivered by MCP servers to each profile's subscriptions, kept across restarts",
+		{Name: "icebath.mcp.events.deliveries", About: "Events delivered by MCP servers to each profile's subscriptions, persisted across restarts",
 			Unit: "{delivery}", Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled}, Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for name, counts := range m.subscribed(ctx) {
@@ -89,24 +89,23 @@ func (m measures) Metrics() []monitoring.Metric {
 	}
 }
 
-// States a subscription to events is counted under
+// Valid event subscription state label values.
 var subscriptionStates = []string{"subscribed", "waiting", "refresh_failing", "paused", "paused_failing"}
 
-// How each profile's event subscriptions stand, read once for every measure of a collection: the count by state, and the deliveries of them
-// all under the empty state
+// subscribed computes per-profile event subscription counts by state and total deliveries (stored under key "") once per collection.
 func (m measures) subscribed(ctx context.Context) map[string]map[string]int {
 	return monitoring.Shared(ctx, "mcp.events", func() map[string]map[string]int {
 		names, err := profile.Names(m.config)
 		if err != nil {
 			return nil
 		}
-		words := map[string]string{"Subscribed": "subscribed", "Waiting for the server": "waiting", "Refresh failing": "refresh_failing",
+		states := map[string]string{"Subscribed": "subscribed", "Waiting for the server": "waiting", "Refresh failing": "refresh_failing",
 			"Paused": "paused", "Paused after failing runs": "paused_failing"}
 		out := map[string]map[string]int{}
 		for _, name := range names {
 			counts := map[string]int{}
 			for _, sub := range m.manager.EventsOf(m.config.In(name)) {
-				counts[words[tools.EventState(sub)]]++
+				counts[states[tools.EventState(sub)]]++
 				counts[""] += sub.Deliveries
 			}
 			out[name] = counts

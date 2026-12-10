@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Volume serial and file index of the path, what stands for its device and inode
+// identity returns the volume serial number and file index for path.
 func identity(path string) (uint64, uint64, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -28,12 +28,12 @@ func identity(path string) (uint64, uint64, error) {
 	return uint64(info.VolumeSerialNumber), uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow), nil
 }
 
-// Whether a failed stat says the path is not there, any other failure being no evidence of that
+// missing reports whether err indicates a missing path rather than another stat error.
 func missing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) || errors.Is(err, windows.ERROR_INVALID_NAME)
 }
 
-// Whether the folder is a drive root, a share root or a volume mounted on a folder
+// mount reports whether path is a drive root, share root, or volume mount point.
 func mount(path string) bool {
 	abs, err := filepath.Abs(path)
 	if err != nil {

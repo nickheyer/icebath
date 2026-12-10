@@ -24,32 +24,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Capture format every recording is made in
+// Standard audio capture parameters.
 const (
 	sampleRate = 16000
 	channels   = 1
 	sampleBits = 2
-	// Level under which a block of audio counts as silence
+	// RMS threshold below which an audio block counts as silence
 	silenceRMS = 200
 )
 
-// Package probes of the Termux:API app
+// Commands used to check whether the Termux:API Android app is installed.
 var termuxProbes = [][]string{{"pm", "list", "packages", "com.termux.api"}, {"cmd", "package", "list", "packages", "com.termux.api"}}
 
-// Notice of recording through Termux:API where PortAudio can't load
+// Notice shown when PortAudio cannot load on Termux but Termux:API recording works.
 const termuxRecords = "Recording works through Termux:API, so PortAudio is not needed."
 
-// PortAudio of this process, the reason it can't load kept apart from other failures
+// audio opens the process PortAudio instance.
 func audio() (portaudio.Audio, error) {
 	return portaudio.Open()
 }
 
-// Whether a failure is this build lacking a loader for PortAudio
+// unloadable reports whether this build lacks a PortAudio loader.
 func unloadable(err error) bool {
 	return errors.Is(err, portaudio.ErrUnsupported)
 }
 
-// Whether a failure is PortAudio missing from this machine
+// missingLibrary reports whether the PortAudio shared library is missing.
 func missingLibrary(err error) bool {
 	_, ok := errors.AsType[*portaudio.LibraryError](err)
 	return ok
@@ -69,27 +69,27 @@ func found(name string) (string, bool) {
 	return path, err == nil
 }
 
-// What keeps this computer from recording, and what to do about it
+// Problem describes an audio recording issue and how to fix it.
 type Problem struct {
-	// A clause in a user's words, such as icebath runs over SSH and reaches no sound server
+	// Short clause describing the cause, e.g. "icebath is running over SSH without a sound server"
 	Cause string
-	// What to do, a sentence. Empty when nothing a user does is known
+	// Actionable fix sentence, or empty if no user action applies
 	Fix string
-	// The longer how-to, lines of commands to run, empty for none
+	// Multi-line command instructions, or empty
 	Detail string
 }
 
-// Why this build can't load PortAudio, the Termux:API route on Termux
+// captureProblem returns a Problem describing why PortAudio failed to load.
 func captureProblem(err error) Problem {
 	if proc.Termux() {
-		return Problem{Cause: "this build of icebath can't load PortAudio on Termux", Fix: "Record through Termux:API: run pkg install termux-api, then install " +
+		return Problem{Cause: "this build of icebath cannot load PortAudio on Termux", Fix: "Record through Termux:API: run pkg install termux-api, then install " +
 			"the Termux:API app for Android."}
 	}
-	return Problem{Cause: "this build of icebath can't load PortAudio, the sound library it records with", Fix: "Use a build of icebath made for this " +
-		"computer. The error was: " + strings.TrimSuffix(err.Error(), ".") + "."}
+	return Problem{Cause: "this build of icebath cannot load PortAudio", Fix: "Use a build of icebath made for this " +
+		"computer. Error: " + strings.TrimSuffix(err.Error(), ".") + "."}
 }
 
-// PortAudio missing from this machine, with the command that installs it here
+// portaudioProblem returns a Problem with platform-specific PortAudio installation instructions.
 func portaudioProblem() Problem {
 	fix := "Install it with sudo apt-get install libportaudio2."
 	switch {
@@ -100,15 +100,15 @@ func portaudioProblem() Problem {
 	case runtime.GOOS == "windows":
 		fix = "Put portaudio.dll in a folder on PATH, or libportaudio64bit.dll next to icebath.exe."
 	}
-	return Problem{Cause: "PortAudio, the sound library icebath records with, is not installed", Fix: fix}
+	return Problem{Cause: "PortAudio is not installed", Fix: fix}
 }
 
-// The problem as one message: what is wrong, then what to do
+// Sentence formats Cause and Fix into a single sentence pair.
 func (p Problem) Sentence() string {
 	return strings.TrimSpace(strs.Capital(p.Cause) + ". " + p.Fix)
 }
 
-// termux-microphone-record on Termux, empty elsewhere
+// termuxMic returns the path to termux-microphone-record on Termux, or an empty string.
 func termuxMic() string {
 	if !proc.Termux() {
 		return ""
@@ -117,20 +117,19 @@ func termuxMic() string {
 	return path
 }
 
-// Variables of this machine its audio and its desktop are reached through, which a program of this machine that probes or plays sound
-// needs beside those of Machine. None of them is a profile's
+// audible returns host audio and desktop environment variable names needed by helper processes.
 func audible() []string {
 	names := []string{"XDG_RUNTIME_DIR", "PULSE_SERVER", "PULSE_RUNTIME_PATH", "PULSE_COOKIE", "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR",
 		"DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "WSL_DISTRO_NAME", "WSL_INTEROP", "WSLENV", "TERMUX_VERSION",
 		"ANDROID_ROOT", "ANDROID_DATA"}
-	// Termux runs the scripts of its API through termux-exec, which it preloads into every program
+	// Termux API scripts rely on termux-exec via LD_PRELOAD
 	if proc.Termux() {
 		names = append(names, "LD_PRELOAD")
 	}
 	return names
 }
 
-// Output of a short program of this machine run with the variables of its audio and desktop alone, nil when it fails
+// output runs a short helper command with audio environment variables and returns its stdout.
 func output(argv []string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -139,7 +138,7 @@ func output(argv []string, timeout time.Duration) ([]byte, error) {
 	return cmd.Output()
 }
 
-// Whether the Termux:API app answers the package probes, the recorder on PATH trusted when both are inconclusive
+// termuxApp reports whether the Termux:API Android app is installed, falling back to PATH if probes fail.
 func termuxApp() bool {
 	if !proc.Termux() {
 		return false
@@ -166,7 +165,7 @@ func termuxCapture() bool {
 	return termuxMic() != "" && termuxApp()
 }
 
-// Unix sockets a PulseAudio or PipeWire server may listen on
+// pulseSockets returns candidate PulseAudio and PipeWire Unix socket paths.
 func pulseSockets() []string {
 	var out []string
 	for _, part := range strings.Split(os.Getenv("PULSE_SERVER"), ";") {
@@ -183,7 +182,7 @@ func pulseSockets() []string {
 	return out
 }
 
-// Whether a sound server socket takes a connection within half a second
+// pulseReachable reports whether any candidate sound server socket accepts connections.
 func pulseReachable() bool {
 	for _, path := range pulseSockets() {
 		if info, err := os.Stat(path); err != nil || info.Mode()&fs.ModeSocket == 0 {
@@ -197,18 +196,18 @@ func pulseReachable() bool {
 	return false
 }
 
-// Whether this machine can record and play audio, what blocks it and what is worth knowing
+// Environment describes local audio capture and playback readiness.
 type Environment struct {
 	Available bool
-	// What keeps it from recording, the first the one to fix first
+	// Blocking issues ordered by priority
 	Problems []Problem
 	Notices  []string
 }
 
-// Problem of the Termux:API app missing where the recorder of Termux is
-var termuxAppProblem = Problem{Cause: "the Termux:API app for Android, which records here, is not installed", Fix: "Install or update the Termux:API app."}
+// Error when termux-microphone-record exists without the Termux:API app.
+var termuxAppProblem = Problem{Cause: "the Termux:API Android app is not installed", Fix: "Install or update the Termux:API app."}
 
-// Audio library verdict, Termux capture or a forwarded sound server softening a failure into a notice
+// probeLibraries checks PortAudio availability and records blocking problems or fallback notices.
 func probeLibraries(env *Environment, forwarded bool, recorder string, app bool) {
 	capture := recorder != "" && app
 	outcome := func(termuxNotice string, problem Problem, forwardedNotice string, importFailed bool) {
@@ -231,26 +230,26 @@ func probeLibraries(env *Environment, forwarded bool, recorder string, app bool)
 		case missingLibrary(err):
 			outcome(termuxRecords, portaudioProblem(), "", true)
 		default:
-			outcome("PortAudio failed to start, but recording works through Termux:API.", Problem{Cause: "the sound system did not start",
-				Fix: "The error was: " + strings.TrimSuffix(err.Error(), ".") + "."}, "", true)
+			outcome("PortAudio failed to start, but recording works through Termux:API.", Problem{Cause: "the sound system failed to start",
+				Fix: "Error: " + strings.TrimSuffix(err.Error(), ".") + "."}, "", true)
 		}
 		return
 	}
 	devices, err := pa.Devices()
 	if err != nil {
 		outcome("PortAudio could not list the sound devices, but recording works through Termux:API.",
-			Problem{Cause: "the sound system can't list the sound devices", Fix: "The error was: " + strings.TrimSuffix(err.Error(), ".") + "."},
-			"PortAudio could not list the sound devices, but sound comes from the host, so voice input works.", false)
+			Problem{Cause: "the sound system cannot list sound devices", Fix: "Error: " + strings.TrimSuffix(err.Error(), ".") + "."},
+			"PortAudio could not list sound devices, but host audio forwarding is active so voice input works.", false)
 		return
 	}
 	if len(devices) == 0 {
 		outcome("PortAudio did not find any sound devices, but recording works through Termux:API.",
 			Problem{Cause: "no microphone or speaker was found", Fix: "Connect a microphone."},
-			"PortAudio did not find any sound devices, but sound comes from the host, so voice input works.", false)
+			"PortAudio found no sound devices, but host audio forwarding is active so voice input works.", false)
 	}
 }
 
-// Whether this machine can record and play audio, with what blocks it and what only informs
+// Detect checks local audio capture and playback readiness.
 func Detect() Environment {
 	env := Environment{}
 	recorder, app := termuxMic(), termuxApp()
@@ -263,27 +262,27 @@ func Detect() Environment {
 		}
 	}
 	if os.Getenv("SSH_CLIENT") != "" || os.Getenv("SSH_TTY") != "" || os.Getenv("SSH_CONNECTION") != "" {
-		report("icebath runs over SSH, and it can reach a PulseAudio or PipeWire sound server.",
-			Problem{Cause: "icebath runs over SSH and can't reach a sound server", Fix: "Point PULSE_SERVER at this computer's sound server.",
+		report("icebath is running over SSH and can reach a PulseAudio or PipeWire sound server.",
+			Problem{Cause: "icebath is running over SSH without access to a sound server", Fix: "Point PULSE_SERVER at your local sound server.",
 				Detail: "export XDG_RUNTIME_DIR=/run/user/$(id -u)\nexport PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native"})
 	}
 	if terminal.InContainer() {
-		report("icebath runs in a container, such as Docker, Podman or LXC, and sound comes from the host.",
-			Problem{Cause: "icebath runs in a container with no sound devices", Fix: "Pass the host's sound server into the container.",
+		report("icebath is running in a container with host sound forwarding active.",
+			Problem{Cause: "icebath is running in a container without sound devices", Fix: "Forward the host sound server socket into the container.",
 				Detail: "PulseAudio: -v $XDG_RUNTIME_DIR/pulse/native:$XDG_RUNTIME_DIR/pulse/native -e PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native\n" +
 					"PipeWire: -e PIPEWIRE_REMOTE=$XDG_RUNTIME_DIR/pipewire-0"})
 	}
 	if wsl() {
 		switch {
 		case forwarded:
-			env.Notices = append(env.Notices, "icebath runs in WSL, and it can reach a PulseAudio or PipeWire sound server.")
+			env.Notices = append(env.Notices, "icebath is running in WSL and can reach a PulseAudio or PipeWire sound server.")
 		case wslPowershell():
-			env.Notices = append(env.Notices, "icebath runs in WSL without a PulseAudio bridge, so it plays speech through PowerShell.")
-			env.Problems = append(env.Problems, Problem{Cause: "icebath runs in WSL without a PulseAudio bridge to record through",
+			env.Notices = append(env.Notices, "icebath is running in WSL without a PulseAudio bridge, so speech plays through PowerShell.")
+			env.Problems = append(env.Problems, Problem{Cause: "icebath is running in WSL without a PulseAudio bridge for recording",
 				Fix: "Set PULSE_SERVER=unix:/mnt/wslg/PulseServer.", Detail: "Make ~/.asoundrc point ALSA at PulseAudio\n" +
 					"Check it with arecord -d 3 test.wav && aplay test.wav"})
 		default:
-			env.Problems = append(env.Problems, Problem{Cause: "icebath runs in WSL and can't reach the Windows sound server",
+			env.Problems = append(env.Problems, Problem{Cause: "icebath is running in WSL and cannot reach the Windows sound server",
 				Fix: "Set PULSE_SERVER=unix:/mnt/wslg/PulseServer.", Detail: "PipeWire: export PIPEWIRE_REMOTE=$XDG_RUNTIME_DIR/pipewire-0\n" +
 					"Check it with arecord -d 3 test.wav && aplay test.wav"})
 		}
@@ -293,13 +292,13 @@ func Detect() Environment {
 	return env
 }
 
-// Whether PortAudio loads
+// audioLoads reports whether PortAudio initializes cleanly.
 func audioLoads() bool {
 	_, err := audio()
 	return err == nil
 }
 
-// Why capture can't run, nil when PortAudio loads
+// captureMissing returns a Problem if PortAudio fails to load, or nil.
 func captureMissing() *Problem {
 	_, err := audio()
 	var p Problem
@@ -311,12 +310,12 @@ func captureMissing() *Problem {
 	case missingLibrary(err):
 		p = portaudioProblem()
 	default:
-		p = Problem{Cause: "the sound system did not start", Fix: "The error was: " + strings.TrimSuffix(err.Error(), ".") + "."}
+		p = Problem{Cause: "the sound system failed to start", Fix: "Error: " + strings.TrimSuffix(err.Error(), ".") + "."}
 	}
 	return &p
 }
 
-// Whether WSL plays speech through PowerShell and ffmpeg without a PulseAudio bridge
+// wslPowershell reports whether WSL can play speech via PowerShell and ffmpeg without PulseAudio.
 func wslPowershell() bool {
 	if !wsl() {
 		return false
@@ -326,7 +325,7 @@ func wslPowershell() bool {
 	return ps && ff
 }
 
-// Rate of the default microphone, half to even, otherwise 16 kHz
+// inputRate returns the default microphone sample rate, or 16 kHz if unavailable.
 func inputRate(pa portaudio.Audio) int {
 	if info, err := pa.Device(nil, portaudio.Input); err == nil && info.DefaultSampleRate > 0 && !math.IsInf(info.DefaultSampleRate, 1) {
 		return int(math.RoundToEven(info.DefaultSampleRate))
@@ -334,46 +333,45 @@ func inputRate(pa portaudio.Audio) int {
 	return sampleRate
 }
 
-// The one answer to whether voice can hear you here, and when it can't, what keeps it: this computer recording first, then what the
-// server says keeps your speech from being turned into text
+// Hearing describes whether voice input can record and transcribe audio on this machine.
 type Hearing struct {
-	// What keeps this computer from recording, nil while nothing does
+	// Local recording problem, or nil if recording works
 	Recording *Problem
-	// What keeps speech from being turned into text, nil while nothing does
+	// Server-side recognition problem, or nil if transcription works
 	Recognition *speechv1.Hindrance
-	// What is worth knowing of how this computer records
+	// Informational notices about local audio setup
 	Notices []string
 }
 
-// Whether voice can hear you
+// Ready reports whether both recording and transcription are available.
 func (h Hearing) Ready() bool {
 	return h.Recording == nil && h.Recognition == nil
 }
 
-// What fixes a hindrance, said as the row of the page that does it: the page of the service, the row of the part of Voice it is about
+// Fix formats an actionable remediation sentence for a recognition hindrance using the settings row label.
 func Fix(h *speechv1.Hindrance, row string) string {
 	switch h.GetLack() {
 	case speechv1.Lack_LACK_INSTALL:
-		return row + " installs it."
+		return "Install it from " + row + "."
 	case speechv1.Lack_LACK_KEY:
-		return row + " takes its API key."
+		return "Set its API key in " + row + "."
 	case speechv1.Lack_LACK_SIGN_IN:
-		return row + " signs you in."
+		return "Sign in via " + row + "."
 	case speechv1.Lack_LACK_PROGRAM:
 		return "Install it with " + h.GetInstall() + "."
 	case speechv1.Lack_LACK_BUILD:
-		return row + " picks another service."
+		return "Select another service in " + row + "."
 	case speechv1.Lack_LACK_SETUP:
-		return row + " sets it up."
+		return "Set it up in " + row + "."
 	case speechv1.Lack_LACK_SWITCH:
-		return row + " turns it on."
+		return "Enable it in " + row + "."
 	case speechv1.Lack_LACK_SERVICE:
-		return row + " sets one up."
+		return "Set one up in " + row + "."
 	}
 	return ""
 }
 
-// Whether voice can hear you here with the recognition the server reports and the record key as the app shows it, empty while it has none
+// Hears checks whether local recording and server recognition are ready given the voice settings and record key.
 func Hears(reply *speechv1.VoiceReply, key string) Hearing {
 	h := Hearing{Recognition: reply.GetRecognition().GetHindrance()}
 	env := Detect()
@@ -384,21 +382,21 @@ func Hears(reply *speechv1.VoiceReply, key string) Hearing {
 	case !audioLoads() && !termuxCapture():
 		h.Recording = captureMissing()
 	case key == "":
-		h.Recording = &Problem{Cause: "the record key has no key", Fix: "Record key gives it one."}
+		h.Recording = &Problem{Cause: "no record key is set", Fix: "Set a shortcut in Record key."}
 	}
 	return h
 }
 
-// An input device of this machine, and what wake_word.input_device holds to name it
+// Microphone describes a local audio input device and its wake_word.input_device config value.
 type Microphone struct {
 	Name, Host string
-	// The device the system records with by default
+	// Whether this is the system default input device
 	Default bool
-	// Its name, with its sound system where another device has the same name
+	// Device name, qualified with host API when multiple devices share the same name
 	Value string
 }
 
-// Microphones of this machine, in the order the sound system lists them
+// Microphones returns available local input devices in system order.
 func Microphones() ([]Microphone, error) {
 	pa, err := audio()
 	if err != nil {

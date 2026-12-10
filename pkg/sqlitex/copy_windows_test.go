@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// Windows refuses to replace a database a connection of this process holds, which the replace relies on in place of a listing of the
-// files this process has open, and the header of the held database still reads through a handle of its own
+// TestHeldHereLeavesTheRefusalToWindows verifies Windows blocks renaming over an open SQLite database while headerOf still reads it.
 func TestHeldHereLeavesTheRefusalToWindows(t *testing.T) {
 	dir := t.TempDir()
 	path, staged := filepath.Join(dir, "state.db"), filepath.Join(dir, "staged.db")
@@ -17,16 +16,16 @@ func TestHeldHereLeavesTheRefusalToWindows(t *testing.T) {
 	conn, release := walConnect(t, path, "_pragma=busy_timeout(0)")
 	defer release()
 	if got := walCount(t, conn); got != 1 {
-		t.Fatalf("the database holds %d rows", got)
+		t.Fatalf("database row count = %d; expected 1", got)
 	}
 	if held, known := heldHere(path); held || !known {
-		t.Fatalf("heldHere answered held %v, known %v", held, known)
+		t.Fatalf("heldHere = (%v, %v); expected (false, true)", held, known)
 	}
 	writeFiles(t, map[string]string{staged: "a copy"})
 	if err := os.Rename(staged, path); err == nil {
-		t.Fatal("Windows replaced a database a connection of this process holds")
+		t.Fatal("Windows replaced an open SQLite database")
 	}
 	if head, ok := headerOf(path, len(headerMagic)); !ok || string(head) != headerMagic {
-		t.Fatalf("the header of the held database reads %q, %v", head, ok)
+		t.Fatalf("headerOf on open database = (%q, %v)", head, ok)
 	}
 }

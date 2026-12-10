@@ -21,79 +21,77 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Wait past a command's own deadline before the backstop kills it
+// Grace period after a command deadline before the backstop kills it.
 const backstopGrace = 2 * time.Second
 
-// Longest a sudo -n probe may take inside a backend
+// Timeout for probing passwordless sudo inside a backend.
 const sudoProbeTimeout = 3 * time.Second
 
-// Longest a file copy out of an environment may take
+// Timeout for copying a file out of an environment.
 const fetchTimeout = 5 * time.Minute
 
-// What a backend does itself under a Shell: start bash and stop what it started
+// Runner abstracts backend process execution and lifecycle operations for Shell.
 type Runner interface {
-	// Starts bash running the script, as a login shell when login is set, reading stdin when it is not nil
+	// Start bash with script, as a login shell if login is true, optionally providing stdin.
 	Run(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string) (Proc, error)
-	// Stops the process and everything it started
+	// Stop the process and its descendants.
 	Kill(p Proc)
-	// Stops it at once with no grace, icebath exiting next
+	// Immediately terminate the process without grace on shutdown.
 	ForceKill(p Proc)
-	// Removes what the environment made, force reaching sandboxes kept otherwise
+	// Remove environment resources; force also removes persistent sandboxes.
 	Cleanup(force bool) error
 }
 
-// Runner with a temp folder of its own on the sandbox side, /tmp otherwise
+// TempDirer provides a custom sandbox-side temporary directory instead of /tmp.
 type TempDirer interface {
 	TempDir() string
 }
 
-// Runner whose paths need quoting of their own, such as Windows paths in Git Bash
+// Quoter provides custom path and directory quoting (for example, Windows paths in Git Bash).
 type Quoter interface {
 	QuoteCwd(cwd string) string
 	QuotePath(path string) string
 }
 
-// Runner that has work to do before each command, such as syncing files into its sandbox
+// Preparer runs setup tasks before each command, such as syncing files.
 type Preparer interface {
 	Prepare(ctx context.Context) error
 }
 
-// Runner that checks a folder a command reported ending in, answering the folder to keep or false to keep the previous one
+// Observer validates or transforms a reported working directory, returning the path to use and whether to keep it.
 type Observer interface {
 	Observe(previous, cwd string) (string, bool)
 }
 
-// Runner that has work to do once a command's process ended
+// Finisher runs cleanup after a command process exits.
 type Finisher interface {
 	Finish(p Proc)
 }
 
-// How a Shell is made
+// ShellOptions configures a Shell instance.
 type ShellOptions struct {
 	Backend string
 	Cwd     string
 	Timeout time.Duration
-	// Exported variables carry from one command to the next
+	// Persist preserves exported variables across commands.
 	Persist bool
-	// Stdin text is put into the script as a heredoc, for backends that can't hand a process stdin
+	// Heredoc embeds stdin as a heredoc for backends without stdin pipe support.
 	Heredoc bool
-	// sudo -n true is tried in the environment before a password is asked for
+	// SudoProbe checks sudo -n true before prompting for a password.
 	SudoProbe bool
-	// Facts the Environment answers
+	// Environment capability metadata.
 	Persistent    bool
 	SessionScoped bool
 	HostFiles     bool
 	HostCwd       string
 	Mount         string
-	// Longest the login shell snapshot may take, 30 seconds when zero
+	// Maximum duration for the login shell snapshot (defaults to 30s).
 	SnapshotTimeout time.Duration
-	// Names of the variables the backend hands each command itself, kept out of the snapshot and over its sourcing so the value a command
-	// gets is always the one handed to it. nil for none
+	// Returns variable names forwarded per command by the backend, excluded from snapshots and restored after sourcing.
 	Forwarded func() []string
 }
 
-// The execution every bash based backend shares: a snapshot of the login shell's exports, functions and aliases sourced by each command,
-// the folder and exports carried from one command to the next, the cwd and pipeline markers, interrupts, timeouts and output capture
+// Shell manages shared bash execution across backends, including login snapshots, persistent exports, cwd tracking, and output capture.
 type Shell struct {
 	runner   Runner
 	terminal *Terminal
@@ -103,10 +101,10 @@ type Shell struct {
 	cwd      string
 	ready    bool
 	nonlogin bool
-	// The sandbox was made again while serving the command in flight
+	// Set if the sandbox was recreated during the active command.
 	recreated bool
 	home      string
-	// Every name the backend ever handed a command itself, kept out of the snapshot for the life of the environment
+	// Variable names forwarded by the backend, excluded from snapshots for the environment lifetime.
 	forwarded map[string]bool
 
 	id         string
@@ -114,11 +112,11 @@ type Shell struct {
 	cwdFile    string
 	cwdMarker  string
 	pipeMarker string
-	// Session the environment was made for, whose exports the environment's own snapshot keeps. Empty for one every session shares
+	// Target session owning this environment's snapshot, or empty if shared across sessions.
 	session string
 }
 
-// Shell over a backend's runner, its snapshot taken by Init
+// NewShell creates a Shell backed by runner and initializes snapshot and marker paths.
 func NewShell(spec *Spec, runner Runner, opts ShellOptions) *Shell {
 	if opts.SnapshotTimeout <= 0 {
 		opts.SnapshotTimeout = 30 * time.Second
@@ -158,7 +156,7 @@ func (s *Shell) Persistent() bool        { return s.opts.Persistent }
 func (s *Shell) SessionScoped() bool     { return s.opts.SessionScoped }
 func (s *Shell) HostFiles() bool         { return s.opts.HostFiles }
 
-// Paths of the session snapshot and the cwd file in the sandbox
+// Snapshot returns the paths to the session snapshot and cwd tracking file.
 func (s *Shell) Snapshot() (snapshot, cwdFile string) { return s.snapshot, s.cwdFile }
 
 func (s *Shell) SandboxHome() string {
@@ -167,14 +165,14 @@ func (s *Shell) SandboxHome() string {
 	return s.home
 }
 
-// Records the home the backend declared for the sandbox
+// StampHome records the sandbox home directory reported by the backend.
 func (s *Shell) StampHome(home string) {
 	s.mu.Lock()
 	s.home = home
 	s.mu.Unlock()
 }
 
-// Notes that the sandbox was made again while serving the command in flight, which its result then says
+// MarkRecreated flags that the sandbox was recreated during the current command.
 func (s *Shell) MarkRecreated() {
 	s.mu.Lock()
 	s.recreated = true
@@ -183,7 +181,7 @@ func (s *Shell) MarkRecreated() {
 
 func (s *Shell) Cleanup(force bool) error { return s.runner.Cleanup(force) }
 
-// Kills a running command and what it started
+// Kill terminates a running process and its children.
 func (s *Shell) Kill(p Proc) { s.runner.Kill(p) }
 
 func (s *Shell) quoteCwd(cwd string) string {
@@ -200,7 +198,7 @@ func (s *Shell) quotePath(path string) string {
 	return strs.Quote(path)
 }
 
-// A cd target quoted, a leading tilde left for the shell to expand
+// QuoteCwd quotes a cd target while preserving leading tilde expansion.
 func QuoteCwd(cwd string) string {
 	switch {
 	case cwd == "~":
@@ -213,8 +211,7 @@ func QuoteCwd(cwd string) string {
 	return strs.Quote(cwd)
 }
 
-// Paths of one command's script: its folder, the snapshot it sources and leaves its exports in, the snapshot that one starts from when it
-// is not made yet, the template of the snapshot's temp file, and the cwd marker
+// Quoted paths and markers used to construct a single command wrapper script.
 type scriptPaths struct {
 	cwd, snapshot, base, template, marker string
 }
@@ -223,19 +220,17 @@ func (s *Shell) paths(cwd string) scriptPaths {
 	return s.pathsOf(cwd, "")
 }
 
-// Paths of a command of the session, whose own snapshot it sources and leaves its exports in
+// pathsOf returns wrapper paths scoped to the given session.
 func (s *Shell) pathsOf(cwd, session string) scriptPaths {
 	own := s.snapshotOf(session)
 	return scriptPaths{cwd: s.quoteCwd(cwd), snapshot: s.quotePath(own), base: s.quotePath(s.snapshot), template: s.quotePath(own + snapTemplate),
 		marker: s.cwdMarker}
 }
 
-// Suffix of the snapshot's temp file, whose trailing run of X mktemp fills with random characters
+// mktemp template suffix for atomic snapshot updates.
 var snapTemplate = ".tmp." + strings.Repeat("X", 10)
 
-// Snapshot of the exports of the session inside the environment: the environment's own for the session it was made for and for none, and
-// one of its own for every other session whose commands run in it, such as a subagent's in its parent's sandbox, so one session's exports
-// never reach another's
+// snapshotOf returns the snapshot path for session, using a per-session copy when running in another session's sandbox.
 func (s *Shell) snapshotOf(session string) string {
 	if session == "" || session == s.session {
 		return s.snapshot
@@ -244,8 +239,7 @@ func (s *Shell) snapshotOf(session string) string {
 	return strings.TrimSuffix(s.snapshot, ".sh") + "-" + hex.EncodeToString(sum[:6]) + ".sh"
 }
 
-// Starts the session's own snapshot as a copy of the parent's as it stands now, as a subagent takes its parent's exports when it starts;
-// nothing while the environment keeps no snapshot
+// Seed initializes session's snapshot as a copy of parent's current snapshot.
 func (s *Shell) Seed(ctx context.Context, session, parent string) {
 	s.mu.Lock()
 	ready := s.ready
@@ -256,16 +250,16 @@ func (s *Shell) Seed(ctx context.Context, session, parent string) {
 	}
 	p, err := s.runner.Run(ctx, "cp -f "+s.quotePath(from)+" "+s.quotePath(to)+" 2>/dev/null || true", false, s.opts.SnapshotTimeout, nil)
 	if err != nil {
-		log.Debug().Err(err).Msg("A session's snapshot could not be copied from its parent session")
+		log.Debug().Err(err).Msg("Failed to copy parent session snapshot")
 		return
 	}
 	s.wait(ctx, p, wait{timeout: s.opts.SnapshotTimeout})
 }
 
-// Shell expansion of the snapshot temp file made by mktemp
+// Shell variable holding the temporary snapshot path from mktemp.
 const snapTmp = `"$__icebath_snap_tmp"`
 
-// export -p written to a path without icebath's per session variables and the variables the backend hands each command itself
+// exportDump writes export -p while excluding icebath internal and backend-forwarded variables.
 func exportDump(path string, forwarded []string) string {
 	extra := ""
 	if len(forwarded) > 0 {
@@ -276,7 +270,7 @@ func exportDump(path string, forwarded []string) string {
 		path
 }
 
-// Names the backend handed commands itself so far, those it hands now added, sorted
+// scoped returns the sorted list of backend-forwarded variable names.
 func (s *Shell) scoped() []string {
 	var names []string
 	if s.opts.Forwarded != nil {
@@ -300,7 +294,7 @@ func (s *Shell) scoped() []string {
 	return out
 }
 
-// Lines keeping the values handed to a command over the sourcing of the snapshot: saved before it, put back or unset after
+// keepForwarded generates shell snippets to save and restore backend-forwarded variables around snapshot sourcing.
 func keepForwarded(names []string) (save, restore []string) {
 	for _, name := range names {
 		present, value := "_ICEBATH_RUNTIME_PASSTHROUGH_"+name+"_PRESENT", "_ICEBATH_RUNTIME_PASSTHROUGH_"+name+"_VALUE"
@@ -314,7 +308,7 @@ func cwdPrintf(marker string) string {
 	return fmt.Sprintf(`printf '\n%s%%s%s\n' "$(pwd -P)"`, marker, marker)
 }
 
-// Login shell script capturing exports, functions and aliases into the snapshot through mktemp and mv
+// bootstrapScript generates the login shell script that captures exports, functions, and aliases atomically.
 func bootstrapScript(p scriptPaths, forwarded []string) string {
 	return "umask 077\n" +
 		"__icebath_snap_tmp=$(mktemp " + p.template + ") || exit 1\n" +
@@ -330,7 +324,7 @@ func bootstrapScript(p scriptPaths, forwarded []string) string {
 		cwdPrintf(p.marker) + "\n"
 }
 
-// Takes the snapshot of the login shell, falling back to a login shell per command, or to plain bash when a login shell is unusable
+// Init captures the login shell snapshot, falling back to per-command login or non-login shells on failure.
 func (s *Shell) Init(ctx context.Context) {
 	err := func() error {
 		p, err := s.runner.Run(ctx, bootstrapScript(s.paths(s.Cwd()), s.scoped()), true, s.opts.SnapshotTimeout, nil)
@@ -362,7 +356,7 @@ func (s *Shell) Init(ctx context.Context) {
 	}
 }
 
-// Runs true in plain bash and reports whether that is the only usable way
+// probeNonlogin tests whether non-login bash succeeds when login bash fails.
 func (s *Shell) probeNonlogin(ctx context.Context, detail string) (bool, string) {
 	timeout := min(s.opts.SnapshotTimeout, 15*time.Second)
 	p, err := s.runner.Run(ctx, "true", false, timeout, nil)
@@ -378,7 +372,7 @@ func (s *Shell) probeNonlogin(ctx context.Context, detail string) (bool, string)
 	return result.Code == 0, detail
 }
 
-// Lines setting the variables of one command, those given no value unset, in the order of their names
+// commandVars generates sorted export and unset statements for per-command environment variables.
 func commandVars(vars map[string]string) []string {
 	var set, unset []string
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
@@ -400,8 +394,7 @@ func commandVars(vars map[string]string) []string {
 	return lines
 }
 
-// Script that sources the session's snapshot, sets the command's own variables, enters the folder, runs the command, dumps the exports
-// again into the session's snapshot and prints the markers. A session's own snapshot not made yet starts as the environment's
+// wrap builds the wrapper script that sources the session snapshot, applies command variables, runs the command, updates the snapshot, and emits markers.
 func (s *Shell) wrap(command, cwd, session string, vars map[string]string) string {
 	s.mu.Lock()
 	ready := s.ready
@@ -440,14 +433,12 @@ func (s *Shell) wrap(command, cwd, session string, vars map[string]string) strin
 	return strings.Join(append(parts, cwdPrintf(p.marker), "exit $__icebath_ec"), "\n")
 }
 
-// Whether the wrapper captures the command's pipeline statuses and prints them on a marker line: not for a heredoc or a command ending in
-// a line continuation, which the capture's own lines would change
+// capturesPipeline reports whether PIPESTATUS tracking can be wrapped safely around command.
 func capturesPipeline(command string) bool {
 	return !strings.Contains(command, "<<") && !strings.HasSuffix(command, "\\")
 }
 
-// Value of the marker's line and the output without it: the line a kept window cut out of the raw stream, whose value masking could have
-// changed, else the one split from the output
+// controlLine extracts a control marker value from raw captured lines or falls back to output.
 func controlLine(result *Result, marker string) (string, string, bool) {
 	if value, ok := result.controls[marker]; ok {
 		if value == nil {
@@ -458,7 +449,7 @@ func controlLine(result *Result, marker string) (string, string, bool) {
 	return cutMarker(result.Output, marker)
 }
 
-// Payload of the last complete marker pair and the output without its line
+// cutMarker extracts the payload between the last complete marker pair and removes that line from output.
 func cutMarker(output, marker string) (string, string, bool) {
 	last := strings.LastIndex(output, marker)
 	if last == -1 {
@@ -482,7 +473,7 @@ func cutMarker(output, marker string) (string, string, bool) {
 	return payload, output[:lineStart] + output[lineEnd:], true
 }
 
-// Reads the pipeline and cwd markers out of the output, moving to the folder the command ended in
+// observe parses pipeline exit statuses and updates the working directory from control markers.
 func (s *Shell) observe(result *Result) {
 	if statuses, cleaned, ok := controlLine(result, s.pipeMarker); ok {
 		result.Output = cleaned
@@ -520,13 +511,13 @@ func (s *Shell) observe(result *Result) {
 	result.Cwd = cwd
 }
 
-// Command wrapped so stdin is the text, the heredoc's own newline dropped
+// embedStdin wraps command so stdin is supplied via a heredoc without an extra trailing newline.
 func embedStdin(command, stdin string) string {
 	delimiter := "ICEBATH_STDIN_" + strs.Random(6)
 	return "{\n" + command + "\n} << '" + delimiter + "' < <(IFS= read -r -d '' s || :; printf '%s' \"${s%?}\")\n" + stdin + "\n" + delimiter
 }
 
-// Inputs of one wait on a started process
+// wait configures process completion and output polling.
 type wait struct {
 	timeout time.Duration
 	output  *collector
@@ -534,8 +525,7 @@ type wait struct {
 	handoff func(Proc, string, string) *Result
 }
 
-// Waits for the process while reading its output, stopping it on an interrupt or a timeout, handing it off when the user asks; the
-// runner finishes with a process that ended here, not with one handed off
+// wait monitors a running process, handles interrupts, timeouts, and background handoff, and runs Finisher on completion.
 func (s *Shell) wait(ctx context.Context, p Proc, w wait) *Result {
 	result := s.await(ctx, p, w)
 	if f, ok := s.runner.(Finisher); ok && result.Yielded == "" {
@@ -610,7 +600,7 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 	}
 }
 
-// Runs a handoff, a panic logged and the wait kept up
+// handoff invokes the background handoff callback while recovering from panics.
 func handoff(h func(Proc, string, string) *Result, p Proc, soFar, held string) (handed *Result) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -621,7 +611,7 @@ func handoff(h func(Proc, string, string) *Result, p Proc, soFar, held string) (
 	return h(p, soFar, held)
 }
 
-// Runs a command through the snapshot wrapper with the backstop deadline, following the folder it ends in
+// Execute prepares the runner, executes command through the wrapper script, and returns the result.
 func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result, error) {
 	if p, ok := s.runner.(Preparer); ok {
 		if err := p.Prepare(ctx); err != nil {
@@ -641,7 +631,7 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 		command, stdin = embedStdin(command, *stdin), nil
 	}
 	script := s.wrap(command, cwd, opts.Session, opts.Env)
-	// The closing lines the wrapper prints, which a kept window holds back raw to cut out at the end
+	// Trailing wrapper markers buffered raw by the collector so they can be stripped at the end.
 	markers := []string{s.cwdMarker}
 	if capturesPipeline(command) {
 		markers = []string{s.pipeMarker, s.cwdMarker}
@@ -726,7 +716,7 @@ func cmpDuration(a, b time.Duration) time.Duration {
 	return b
 }
 
-// Kills a process whose wait wedged, and its tree when it is a process of this machine
+// killWedged terminates a timed-out process and its host process tree.
 func (s *Shell) killWedged(p Proc) {
 	func() {
 		defer func() {
@@ -741,7 +731,7 @@ func (s *Shell) killWedged(p Proc) {
 	}
 }
 
-// Whether sudo runs without a password in the environment, probed with sudo -n and failing closed
+// SudoWithoutPassword probes whether sudo -n succeeds inside the environment.
 func (s *Shell) SudoWithoutPassword(ctx context.Context) bool {
 	if !s.opts.SudoProbe {
 		return false
@@ -753,7 +743,7 @@ func (s *Shell) SudoWithoutPassword(ctx context.Context) bool {
 	return s.wait(ctx, p, wait{timeout: sudoProbeTimeout}).Code == 0
 }
 
-// Copies a regular file out of the environment over base64, read at most max bytes inside the sandbox
+// FetchFile copies a regular file up to max bytes from the environment via base64.
 func (s *Shell) FetchFile(ctx context.Context, remote, local string, max int) error {
 	marker := "__ICEBATH_FETCH_" + strs.Random(6) + "__"
 	quoted := strs.Quote(remote)
@@ -768,7 +758,7 @@ func (s *Shell) FetchFile(ctx context.Context, remote, local string, max int) er
 	}
 	data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(result.Output[first+len(marker):last]), ""))
 	if err != nil {
-		return &FetchError{Reason: fmt.Sprintf("the transfer for %q was corrupted in transit: %v", remote, err)}
+		return &FetchError{Reason: fmt.Sprintf("transfer for %q was corrupted in transit: %v", remote, err)}
 	}
 	if len(data) > max {
 		return &FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, max/(1024*1024))}
@@ -776,7 +766,7 @@ func (s *Shell) FetchFile(ctx context.Context, remote, local string, max int) er
 	return os.WriteFile(local, data, 0o600)
 }
 
-// Path readlink -f resolves remote to inside the environment, empty when it can't
+// FetchRealpath resolves remote via readlink -f inside the environment, or returns "" on failure.
 func (s *Shell) FetchRealpath(ctx context.Context, remote string) string {
 	result, err := s.Execute(ctx, "readlink -f "+strs.Quote(remote)+" 2>/dev/null", Exec{Raw: true})
 	if err != nil || result.Code != 0 {

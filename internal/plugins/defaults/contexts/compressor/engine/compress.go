@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Clears what one attempt reports and opens its record
+// begin resets per-attempt fields and initializes a new telemetry record.
 func (c *compressor) begin(request *contexts.Request) {
 	c.dropped, c.fallbackUsed, c.feasibilitySkip = 0, false, false
 	c.lastError, c.auxFailedModel, c.auxFailure = "", "", ""
@@ -32,11 +32,11 @@ func (c *compressor) begin(request *contexts.Request) {
 	}
 }
 
-// Compresses the messages as an attempt of its own: it claims the engine, and lets go of the lock for every call of a model, the store or
-// the summarising model's window. Once its context ended, or a later attempt claimed the engine, it writes nothing more
+// Compress summarizes the compressible middle of request.Messages, releasing the mutex across model, store, and window checks.
+// Returns an error if ctx ends or a newer attempt supersedes this generation.
 func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *contexts.Request) (*contexts.Result, error) {
 	c.mu.Lock()
-	// A try whose context ended before it began never takes the engine from the try after it
+	// Ignore already-cancelled attempts so they do not supersede active attempts.
 	if err := ctx.Err(); err != nil {
 		c.mu.Unlock()
 		return nil, err
@@ -45,9 +45,9 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	gen := c.attempt
 	c.begin(request)
 	c.mu.Unlock()
-	// The store writes the attempt queued run once the lock is let go, on every way out
+	// Flush queued store mutations after releasing the lock.
 	defer c.flush(ctx)
-	// The summary built without a model asks nothing of the summarising model
+	// Deterministic fallback skips auxiliary model checks.
 	if !request.Deterministic {
 		if err := c.feasibility(ctx, env); err != nil {
 			return nil, err
@@ -63,7 +63,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 		c.record.Failure = class
 		return c.result(messages), nil
 	}
-	// The smallest tail and summary hold while the lock is held here, never for another caller
+	// Apply aggressive tail sizing only for this attempt.
 	c.aggressive = request.Aggressive
 	n := len(messages)
 	least := c.headSize(messages) + 3 + 1
@@ -77,7 +77,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	}
 	shown := request.Tokens
 	if shown <= 0 {
-		// The provider's count of the newest request, unless a compaction since left none to read
+		// Fall back to last provider prompt count if available (negative means invalidated by prior compaction).
 		shown = max(c.lastPrompt, 0)
 	}
 	if shown == 0 {
@@ -100,7 +100,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 		return unchanged("no_compressible_window")
 	}
 	fresh := request.Force || request.Focus != "" || request.Bypass
-	// A wait on a summary prepared in the background lets go of the lock
+	// takePrepared releases the lock while awaiting an in-flight background summary.
 	prepared := c.takePrepared(ctx, env, working, start, fresh, strings.TrimSpace(request.Memory) != "")
 	if !c.owns(ctx, gen) {
 		return nil, lost(ctx)
@@ -116,7 +116,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	turns = scan.turns
 	c.regions(working, start, end, turns)
 	if len(turns) == 0 {
-		c.structuralNoOp(fmt.Sprintf("window %d-%d holds only already-summarized handoffs", start, end), len(working))
+		c.structuralNoOp(fmt.Sprintf("window %d-%d contains only prior handoff summaries", start, end), len(working))
 		return unchanged("empty_post_handoff_window")
 	}
 	log.Info().Msgf("Context compression triggered (%d tokens >= %d threshold)", shown, c.threshold)
@@ -137,7 +137,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 		c.adopt(prepared)
 		summary = prepared.summary
 	case request.Deterministic:
-		c.lastError = "The summary model stalled on every provider."
+		c.lastError = "Summary model stalled on all providers."
 		c.record.Failure = "stall_deterministic_fallback"
 	case !skip:
 		focus := request.Focus
@@ -147,7 +147,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 		pin := pinned{}
 		if request.Entry {
 			if pin.entry = entryOf(env); pin.entry == "" {
-				log.Info().Msg("Skipping compression stall fallback: the compression task has no fallback_chain entry")
+				log.Info().Msg("Skipping compression stall fallback: compression task is missing a fallback_chain entry")
 				c.record.Failure = "no_fallback_entry"
 				c.previous, c.hasUser = scan.previous, scan.hasUser
 				return c.result(messages), nil
@@ -171,7 +171,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	return result, nil
 }
 
-// First entry of the summary task's own fallback chain, empty when it has none
+// entryOf returns the first non-empty entry in the compression task's fallback chain.
 func entryOf(env *contexts.Env) string {
 	if env.Aux == nil {
 		return ""
@@ -184,8 +184,7 @@ func entryOf(env *contexts.Env) string {
 	return ""
 }
 
-// Records the rough sizes of the head, the middle and the tail, each picture at one price the provider's usage taught, whatever tokenizer
-// the main model has
+// regions records rough token estimates for head, middle, and tail segments using the learned image token cost.
 func (c *compressor) regions(messages []*sessionsv1.Message, start, end int, middle []*sessionsv1.Message) {
 	image := c.imageTokens()
 	c.record.Head = contexts.Estimate(span(messages, 0, start), image, nil)
@@ -193,7 +192,7 @@ func (c *compressor) regions(messages []*sessionsv1.Message, start, end int, mid
 	c.record.Tail = contexts.Estimate(span(messages, end, len(messages)), image, nil)
 }
 
-// Result of the attempt with what it came to
+// result builds the Result and populates its telemetry Method from the attempt outcome.
 func (c *compressor) result(messages []*sessionsv1.Message) *contexts.Result {
 	result := &contexts.Result{Messages: messages, Aborted: c.aborted, Fallback: c.fallbackUsed, Dropped: c.dropped, Skipped: c.feasibilitySkip,
 		Failure: c.lastError, AuxModel: c.auxFailedModel, AuxFailure: c.auxFailure, Record: c.record}
@@ -212,14 +211,14 @@ func (c *compressor) result(messages []*sessionsv1.Message) *contexts.Result {
 	return result
 }
 
-// Whether the attempt aborts with the messages kept, after a failure that must not lose context or as the settings ask
+// abort checks whether a summary failure is terminal or configured to abort compression, preserving messages unchanged.
 func (c *compressor) abort(skipped int, scan handoffScan) bool {
 	terminal := c.terminalFailure()
 	if terminal == nil && !c.s.abortOnFailure {
 		return false
 	}
 	c.dropped, c.fallbackUsed, c.aborted = 0, false, true
-	class, message := "summary_generation_aborted", "Summary generation failed — aborting compression (compression.abort_on_summary_failure=true). %s "+
+	class, message := "summary_generation_aborted", "Summary generation failed; aborting compression (compression.abort_on_summary_failure=true). %s "+
 		"preserved unchanged. The session is frozen until the next /compress or /new."
 	if terminal != nil {
 		class, message = terminal.class, terminal.message
@@ -230,12 +229,12 @@ func (c *compressor) abort(skipped int, scan handoffScan) bool {
 	return true
 }
 
-// Summary built without the summariser for the window, becoming the base of the next one, masked for the profile
+// fallback builds a redacted deterministic summary when LLM summarization is skipped or fails.
 func (c *compressor) fallback(profile string, turns []*sessionsv1.Message, dropped int, skipped bool) string {
 	if skipped {
-		log.Info().Msg("Pre-LLM summary skip — inserting deterministic fallback context summary")
+		log.Info().Msg("Pre-LLM summary skip: inserting deterministic fallback context summary")
 	} else {
-		log.Warn().Msg("Summary generation failed — inserting deterministic fallback context summary")
+		log.Warn().Msg("Summary generation failed: inserting deterministic fallback context summary")
 	}
 	c.dropped, c.fallbackUsed = dropped, true
 	switch {
@@ -256,8 +255,7 @@ func (c *compressor) fallback(profile string, turns []*sessionsv1.Message, dropp
 	return summary
 }
 
-// What the scan of earlier summaries found: the turns to summarise with summaries unwrapped, where summaries sit, where the tail starts,
-// and the state before it so a cancelled attempt can put it back
+// handoffScan stores unwrapped turns from prior summaries, summary indices, tail start index, and rollback state.
 type handoffScan struct {
 	turns     []*sessionsv1.Message
 	summaries map[int]bool
@@ -266,7 +264,7 @@ type handoffScan struct {
 	hasUser   *bool
 }
 
-// Rehydrates the summary to build on and whether the user took part from summaries in the transcript, and unwraps those in the window
+// scanHandoffs extracts prior summary context and unwraps any summaries inside the compression window.
 func (c *compressor) scanHandoffs(messages []*sessionsv1.Message, start, end int, turns []*sessionsv1.Message) handoffScan {
 	scan := handoffScan{turns: turns, summaries: map[int]bool{}, tailStart: end, previous: c.previous, hasUser: c.hasUser}
 	var hits []int
@@ -319,7 +317,7 @@ func (c *compressor) scanHandoffs(messages []*sessionsv1.Message, start, end int
 	return scan
 }
 
-// Opening messages kept, the summaries among them unwrapped
+// head returns the preserved prefix messages with any summary markers unwrapped.
 func head(messages []*sessionsv1.Message, start int) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for _, m := range messages[:start] {
@@ -330,7 +328,7 @@ func head(messages []*sessionsv1.Message, start int) []*sessionsv1.Message {
 	return out
 }
 
-// Messages kept after the window, the summaries already folded into the new one left out
+// tail returns the preserved suffix messages, omitting summaries already folded into the new compaction.
 func tail(messages []*sessionsv1.Message, end, tailStart int, summaries map[int]bool) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for i := max(end, tailStart); i < len(messages); i++ {
@@ -344,7 +342,7 @@ func tail(messages []*sessionsv1.Message, end, tailStart int, summaries map[int]
 	return out
 }
 
-// Role a chat template renders a message with, false for tool results and replies that call tools
+// visibleRole returns a message's chat role, or false for tool results and tool-calling assistant turns.
 func visibleRole(m *sessionsv1.Message) (sessionsv1.Role, bool) {
 	if isTool(m) || calls(m) {
 		return 0, false
@@ -361,7 +359,7 @@ func lastVisible(messages []*sessionsv1.Message) (sessionsv1.Role, bool) {
 	return 0, false
 }
 
-// Role the summary takes, whether it merges into the first tail message instead, whether it must lead as the user's, and that message
+// placement computes the summary role, whether it must merge into the first tail message, whether user role is forced, and the first visible tail index.
 func placement(compressed, tailRows []*sessionsv1.Message, start int) (sessionsv1.Role, bool, bool, int) {
 	lastHead, known := sessionsv1.Role_ROLE_USER, true
 	if len(compressed) > 0 {
@@ -397,7 +395,7 @@ func placement(compressed, tailRows []*sessionsv1.Message, start int) (sessionsv
 	return role, merge, forceUser, first
 }
 
-// Tail message with the summary merged in: leading it as the user's message, or after its own text as prior context
+// mergeInto embeds summary into a tail message while preserving role alternation.
 func (c *compressor) mergeInto(m *sessionsv1.Message, summary string, role sessionsv1.Role, forceUser bool) *sessionsv1.Message {
 	old := contexts.Text(m)
 	var text string
@@ -411,15 +409,13 @@ func (c *compressor) mergeInto(m *sessionsv1.Message, summary string, role sessi
 	return out
 }
 
-// Head, summary and tail: the summary a message of its own in the role that keeps the template's turns alternating, otherwise merged into
-// the first tail message
+// assemble joins head, summary, and tail, inserting the summary as a standalone message or merging it into the first tail message to keep role alternation valid.
 func (c *compressor) assemble(messages []*sessionsv1.Message, start, end int, scan handoffScan, summary string) []*sessionsv1.Message {
 	compressed := head(messages, start)
 	tailRows := tail(messages, end, scan.tailStart, scan.summaries)
 	summary, compressed, tailRows = withSkillSafety(summary, compressed, tailRows)
 	role, merge, forceUser, first := placement(compressed, tailRows, start)
-	// The summary carries the data use of what it sums up: the window, the rows up to the newest summary it folds in, and every summary
-	// whose body it builds on
+	// Propagate data-use labels from all compacted messages and incorporated prior summaries.
 	summed := slices.Clone(span(messages, start, max(end, scan.tailStart)))
 	for i := range scan.summaries {
 		if i < len(messages) {
@@ -444,8 +440,8 @@ func (c *compressor) assemble(messages []*sessionsv1.Message, start, end int, sc
 	return compressed
 }
 
-// Tool results whose call is gone dropped, and calls whose result is gone stripped from their reply, except the newest reply's. The
-// message kept right before a dropped result stands for its stored message, and the first message kept for those dropped ahead of it
+// sanitizePairs removes orphaned tool results and strips unanswered tool calls (except on the trailing assistant message),
+// recording dropped row provenance on adjacent surviving messages.
 func sanitizePairs(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	calledIDs, answeredIDs := map[string]bool{}, map[string]bool{}
 	for _, m := range messages {
@@ -522,7 +518,7 @@ func sanitizePairs(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return kept
 }
 
-// Moves the stored messages that dropped stood for onto survivor: its own id, the ids it absorbed, the messages it counted and their records
+// absorb transfers stored row IDs, unnamed counts, and retired metadata from dropped onto survivor.
 func absorb(survivor, dropped *sessionsv1.Message) {
 	for _, id := range append([]int64{dropped.GetId()}, dropped.GetAbsorbedIds()...) {
 		if id > 0 && id != survivor.GetId() && !slices.Contains(survivor.AbsorbedIds, id) {
@@ -536,7 +532,7 @@ func absorb(survivor, dropped *sessionsv1.Message) {
 	}
 }
 
-// Counts dropped on survivor when nothing else names its stored message, recording the fields a compaction matches it by
+// countUnnamed increments survivor.Unnamed and records matching metadata when dropped is missing a stored row ID.
 func countUnnamed(survivor, dropped *sessionsv1.Message) {
 	loaded := func(m *sessionsv1.Message) bool { return m.GetId() > 0 || m.GetUnnamed() > 0 }
 	if !loaded(survivor) || !loaded(dropped) || dropped.GetId() > 0 {
@@ -553,7 +549,7 @@ func countUnnamed(survivor, dropped *sessionsv1.Message) {
 	}
 }
 
-// Whether a summary message carries the restated request after its end marker
+// mergedReplay reports whether a summary message includes an in-flight user task restatement after its end marker.
 func mergedReplay(m *sessionsv1.Message) bool {
 	if !contexts.IsSummary(m) {
 		return false
@@ -567,7 +563,7 @@ func mergedReplay(m *sessionsv1.Message) bool {
 	return strings.HasPrefix(rest, inflightHeader) && strings.TrimSpace(strings.TrimPrefix(rest, inflightHeader)) != ""
 }
 
-// Message of the user still waiting on its answer, nil when the newest exchange ended on a reply that said something
+// inflight returns the latest user message if no non-empty assistant text response has answered it yet.
 func inflight(messages []*sessionsv1.Message) *sessionsv1.Message {
 	last := -1
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -591,7 +587,7 @@ func inflight(messages []*sessionsv1.Message) *sessionsv1.Message {
 	return messages[last]
 }
 
-// Restates an unfinished request of the user after the summary, so the handoff points at it again
+// restate re-appends an unfinished user request after the summary handoff so the model continues the task.
 func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*sessionsv1.Message {
 	if pending == nil || len(compressed) == 0 {
 		return compressed
@@ -619,7 +615,7 @@ func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*s
 	if task == "" {
 		return compressed
 	}
-	log.Info().Msg("Re-appending the in-flight user task after the compaction handoff so it stays actionable (#100818)")
+	log.Info().Msg("Re-appending in-flight user task after compaction handoff (#100818)")
 	compressed = slices.Clone(compressed)
 	lastRole, _ := lastVisible(compressed)
 	var replay *sessionsv1.Message
@@ -629,10 +625,10 @@ func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*s
 		replay = contexts.Copy(pending)
 		replay.Text, replay.Sent, replay.Carriers, replay.Id, replay.Time = inflightHeader+"\n"+task, "", nil, 0, nil
 	}
-	// The model reads the restated request as the user's, and a transcript shows the request once, as typed
+	// Mark ModelOnly so the transcript shows the original user message once.
 	replay.ModelOnly, replay.Display = true, contexts.Restatement
 	if uid := replay.GetUid(); uid != "" {
-		// Other copies of the request before the summary go, so the model reads it once, after the handoff
+		// Remove earlier copies of this user message so the model sees it only after the handoff.
 		summary := compressed[carrier]
 		kept := slices.DeleteFunc(slices.Clone(compressed), func(m *sessionsv1.Message) bool {
 			return m != summary && isUser(m) && m.GetUid() == uid
@@ -677,7 +673,7 @@ func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*s
 	return append(compressed, replay)
 }
 
-// Pictures taken out of messages older than the newest that carry them, the round still waiting on its answer spared
+// stripHistoricalMedia removes media attachments from older messages while keeping the latest user/tool media and any spared round.
 func stripHistoricalMedia(messages []*sessionsv1.Message, sparedStart, sparedEnd int) []*sessionsv1.Message {
 	newest := func(role sessionsv1.Role) int {
 		for i := len(messages) - 1; i >= 0; i-- {
@@ -713,8 +709,7 @@ func stripHistoricalMedia(messages []*sessionsv1.Message, sparedStart, sparedEnd
 	return out
 }
 
-// Compacted messages made sound: tool pairs repaired, the unfinished request restated, old pictures dropped. The count, savings and
-// record moved on
+// finish repairs tool call/result pairs, restates any in-flight user task, strips old media, and updates compression stats.
 func (c *compressor) finish(compressed, original []*sessionsv1.Message, n int, spareImages bool) []*sessionsv1.Message {
 	compressed = sanitizePairs(compressed)
 	sparedStart, sparedEnd := 0, 0

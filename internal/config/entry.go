@@ -2,10 +2,7 @@ package config
 
 import "strings"
 
-// The declared field of one entry of the table that a path inside the table names, the entry's name then the field's key, as a setting of
-// its own keyed by the table's key, the entry's name as the path spells it and the field's key as declared. false for a table whose entries
-// declare no named fields, or a path that names none of them. A field of a group of the entry's fields is named by the group's name then
-// the field's key, such as github.oauth.client_id
+// EntryField resolves a dotted path inside a table to its declared field Setting, or returns false if undeclared.
 func (s Setting) EntryField(path string) (Setting, bool) {
 	if s.Entry == nil {
 		return Setting{}, false
@@ -22,8 +19,7 @@ func (s Setting) EntryField(path string) (Setting, bool) {
 	return declared, true
 }
 
-// The declared field a dotted path inside one entry names, through the groups of the entry's fields, with its key as declared, the names of
-// its groups before it. false for a path that names no field
+// fieldAt resolves a dotted path inside an entry, traversing field groups, to the declared field and its canonical key.
 func (e *Entry) fieldAt(path string) (Setting, string, bool) {
 	parts := splitKey(path)
 	var key []string
@@ -41,9 +37,7 @@ func (e *Entry) fieldAt(path string) (Setting, string, bool) {
 	return field, strings.Join(append(key, field.Key), "."), true
 }
 
-// The setting that the table declares for the part of its value a path inside it names, keyed by the table's key and the path, the names of
-// entries as the path spells them and the keys of fields as declared: the value of an entry that is one value, a declared field of an entry
-// of named fields, a field of a group of them, or such a part of a table one of those is. false for a path the table declares nothing for
+// Part resolves a dotted path inside a table setting to its declared Setting, supporting single-value entries, field groups, and nested tables.
 func (s Setting) Part(path string) (Setting, bool) {
 	name, rest, more := cutKey(path)
 	if s.Entry == nil || name == "" {
@@ -56,7 +50,7 @@ func (s Setting) Part(path string) (Setting, bool) {
 		if !more {
 			return Setting{}, false
 		}
-		// The field is the first remaining part that matches a field, walking through the groups on the way
+		// Match the first remaining path segment that resolves to a field across nested groups.
 		entry, key := s.Entry, []string{}
 		found := false
 		for more {
@@ -86,7 +80,7 @@ func (s Setting) Part(path string) (Setting, bool) {
 	return Setting{}, false
 }
 
-// Whether the entries of the table are things of several named fields, each of which is kept under its own key below the entry
+// Things reports whether the table's entries have named fields stored under subkeys.
 func (s Setting) Things() bool {
 	if s.Entry == nil {
 		return false

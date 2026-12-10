@@ -15,13 +15,13 @@ type landers struct {
 	approvals *approvals.Approvals
 }
 
-// Commands another agent ran without asking, added to the allowlist, and those it never ran, added to the commands blocked always
+// Register adds approval rule migration landers.
 func Register(host *migrate.Migrate, ap *approvals.Approvals) {
 	l := landers{approvals: ap}
 	host.Register(migrate.Landers{{Kind: migrate.Rule{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// Key of the list a rule goes in, and the list as a user finds it
+// list returns the config key and UI section for a migrated rule.
 func list(v migrate.Rule) (string, string) {
 	if v.Deny {
 		return approvalsconfig.Deny, "Approvals › Blocked always"
@@ -33,22 +33,22 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	v, _ := thing.Value.(migrate.Rule)
 	pattern := strings.TrimSpace(v.Pattern)
 	if pattern == "" {
-		return migrate.Fit{State: migrate.Refused, Why: "It has no command."}
+		return migrate.Fit{State: migrate.Refused, Why: "Missing command pattern."}
 	}
 	key, where := list(v)
 	fit := migrate.Fit{To: where}
 	if slices.Contains(cfg.GetStringSlice(key), pattern) {
-		fit.State, fit.Does = migrate.Same, "It is listed already"
+		fit.State, fit.Does = migrate.Same, "Already listed"
 		return fit
 	}
 	fit.State = migrate.Fresh
 	if v.Deny {
-		fit.Does = "Blocks " + pattern + " always, even when approvals are off"
+		fit.Does = "Always blocks " + pattern + ", even when approvals are off"
 		return fit
 	}
-	fit.Does = "Lets " + pattern + " run without asking"
+	fit.Does = "Allows " + pattern + " without prompting"
 	if other := approvalsconfig.Deny; slices.Contains(cfg.GetStringSlice(other), pattern) {
-		fit.Note = "It is blocked always too, which wins over the allowlist."
+		fit.Note = "Also listed under blocked commands, which takes precedence over the allowlist."
 	}
 	return fit
 }
@@ -69,15 +69,15 @@ func (l landers) land(_ context.Context, cfg *config.Config, thing migrate.Thing
 	key, where := list(v)
 	said := "Added " + pattern + " to " + where + "."
 	if len(added) == 0 {
-		said = pattern + " was in " + where + " already."
+		said = pattern + " is already in " + where + "."
 	}
 	return migrate.Landed{Did: migrate.Merged, Name: key, Parts: added, Said: said}, nil
 }
 
-// Takes out of its list what the import added there, unless it is gone already
+// undo removes rules added during migration unless already removed.
 func (l landers) undo(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	if len(landed.Parts) == 0 {
-		return "It was listed before the import, so it stays.", nil
+		return "Rule existed before the import and was kept.", nil
 	}
 	var removed bool
 	var err error
@@ -90,7 +90,7 @@ func (l landers) undo(_ context.Context, cfg *config.Config, landed migrate.Land
 	case err != nil:
 		return "", err
 	case !removed:
-		return strings.Join(landed.Parts, ", ") + " was gone already.", nil
+		return strings.Join(landed.Parts, ", ") + " was already removed.", nil
 	}
-	return "Took " + strings.Join(landed.Parts, ", ") + " out of the list again.", nil
+	return "Removed " + strings.Join(landed.Parts, ", ") + " from the list.", nil
 }

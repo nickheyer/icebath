@@ -11,7 +11,7 @@ import (
 
 const gib = int64(1) << 30
 
-// Writes files under a folder of the test, each by its path under it
+// write creates relative files under root for test fixtures.
 func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, text := range files {
@@ -25,17 +25,16 @@ func write(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-// A count of bytes as the files of a control group write it
+// bytesOf formats a byte count as a cgroup file line.
 func bytesOf(n int64) string { return strconv.FormatInt(n, 10) + "\n" }
 
-// What /proc/meminfo says of a computer with that much memory and that much of it free for new work
+// meminfo builds synthetic /proc/meminfo contents.
 func meminfo(total, available int64) string {
 	return "MemTotal:       " + strconv.FormatInt(total>>10, 10) + " kB\nMemFree:        1024 kB\nMemAvailable:   " +
 		strconv.FormatInt(available>>10, 10) + " kB\n"
 }
 
-// The file cache a group gives back as soon as memory runs short is free for new work: a group that holds 39 of the 44 GiB it may, 7 of
-// them such cache, has 12 free, not 5
+// Reclaimable inactive file cache is counted toward available memory within cgroup limits.
 func TestFileCacheAGroupGivesBackIsFreeForNewWork(t *testing.T) {
 	root := t.TempDir()
 	scope := "sys/user.slice/app.scope/"
@@ -50,7 +49,7 @@ func TestFileCacheAGroupGivesBackIsFreeForNewWork(t *testing.T) {
 	})
 	memory, ok := measured(filepath.Join(root, "meminfo"), cgroups(filepath.Join(root, "self"), filepath.Join(root, "sys")))
 	if !ok || memory.Total != 44*gib || memory.Available != 12*gib {
-		t.Errorf("the memory reads %d GiB with %d free: %v, want 44 with 12", memory.Total/gib, memory.Available/gib, ok)
+		t.Errorf("got %d GiB total, %d GiB available (ok=%v); want 44 GiB total, 12 GiB available", memory.Total/gib, memory.Available/gib, ok)
 	}
 }
 
@@ -64,14 +63,14 @@ func TestGroupThatBoundsNothingLeavesTheMemoryOfTheComputer(t *testing.T) {
 	})
 	memory, ok := measured(filepath.Join(root, "meminfo"), cgroups(filepath.Join(root, "self"), filepath.Join(root, "sys")))
 	if !ok || memory.Total != 64*gib || memory.Available != 39*gib {
-		t.Errorf("the memory reads %d GiB with %d free: %v, want 64 with 39", memory.Total/gib, memory.Available/gib, ok)
+		t.Errorf("got %d GiB total, %d GiB available (ok=%v); want 64 GiB total, 39 GiB available", memory.Total/gib, memory.Available/gib, ok)
 	}
 	if _, ok := measured(filepath.Join(root, "none"), nil); ok {
-		t.Error("memory that can't be read is told as read")
+		t.Error("missing meminfo file should return ok=false")
 	}
 }
 
-// The tightest of the groups above this process bounds it, a group of the first version of control groups as one of the second
+// The most restrictive ancestor across cgroup v1 and v2 determines the effective limit.
 func TestTightestGroupAboveBoundsTheMemory(t *testing.T) {
 	root := t.TempDir()
 	scope, box := "sys/user.slice/app.scope/", "sys/memory/docker/box/"
@@ -91,8 +90,8 @@ func TestTightestGroupAboveBoundsTheMemory(t *testing.T) {
 		"sys/memory/memory.usage_in_bytes": bytesOf(5 * gib),
 	})
 	memory, ok := measured(filepath.Join(root, "meminfo"), cgroups(filepath.Join(root, "self"), filepath.Join(root, "sys")))
-	// The box may hold 8 GiB and holds 5, 2 of them cache it gives back
+	// Limit 8 GiB minus 5 GiB used plus 2 GiB reclaimable cache leaves 5 GiB available.
 	if !ok || memory.Total != 8*gib || memory.Available != 5*gib {
-		t.Errorf("the memory reads %d GiB with %d free: %v, want 8 with 5", memory.Total/gib, memory.Available/gib, ok)
+		t.Errorf("got %d GiB total, %d GiB available (ok=%v); want 8 GiB total, 5 GiB available", memory.Total/gib, memory.Available/gib, ok)
 	}
 }

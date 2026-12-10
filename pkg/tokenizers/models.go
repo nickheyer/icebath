@@ -11,13 +11,13 @@ import (
 	"unicode/utf8"
 )
 
-// One token a model gave a word: its id and the byte range of the word it covers
+// tok is a single model token with its ID and byte span within a pre-tokenized word.
 type tok struct {
 	id   int
 	a, b int
 }
 
-// Turns one pre-tokenized word into tokens and maps tokens to ids both ways
+// model tokenizes individual pre-tokenized words and maps between token strings and IDs.
 type model interface {
 	tokenize(word string) ([]tok, error)
 	id(token string) (int, bool)
@@ -25,7 +25,7 @@ type model interface {
 	size() int
 }
 
-// The token table the dictionary models share
+// vocabulary maps token strings to IDs and back.
 type vocabulary struct {
 	ids    map[string]int
 	tokens map[int]string
@@ -53,7 +53,7 @@ func (v vocabulary) token(id int) (string, bool) {
 
 func (v vocabulary) size() int { return v.top }
 
-// The tokens of up to ten thousand short words, kept as they are made
+// wordCache memoizes tokenization results for up to 10,000 short words.
 type wordCache struct {
 	mu    sync.RWMutex
 	words map[string][]tok
@@ -80,7 +80,7 @@ func (c *wordCache) put(word string, toks []tok) {
 	c.mu.Unlock()
 }
 
-// The byte pair encoding model
+// bpe implements Byte Pair Encoding tokenization.
 type bpe struct {
 	vocabulary
 	merges       map[[2]int][2]int
@@ -91,12 +91,12 @@ type bpe struct {
 	byteFallback bool
 	ignoreMerges bool
 	dropout      float64
-	// The vocabulary is of byte level characters, which each word is turned into first (tokenizer.json 2.0's byte_level)
+	// byteLevel converts each word to byte-level characters before tokenization (tokenizer.json 2.0 byte_level).
 	byteLevel bool
 	cache     wordCache
 }
 
-// Ranks each merge pair by its place and resolves the token it forms
+// setMerges indexes merge pairs by rank and resolves their merged token IDs.
 func (m *bpe) setMerges(pairs [][2]string) error {
 	skip := 0
 	if m.prefix != nil {
@@ -106,14 +106,14 @@ func (m *bpe) setMerges(pairs [][2]string) error {
 		a, okA := m.ids[pair[0]]
 		b, okB := m.ids[pair[1]]
 		if !okA || !okB {
-			return fmt.Errorf("tokenizers: merge %d joins %q and %q, which are not both in the vocabulary", rank, pair[0], pair[1])
+			return fmt.Errorf("tokenizers: merge %d joins %q and %q, which must both be in vocabulary", rank, pair[0], pair[1])
 		}
 		if len(pair[1]) < skip {
-			return fmt.Errorf("tokenizers: merge %d joins %q, shorter than the continuing prefix", rank, pair[1])
+			return fmt.Errorf("tokenizers: merge %d joins %q, shorter than continuing prefix", rank, pair[1])
 		}
 		joined, ok := m.ids[pair[0]+pair[1][skip:]]
 		if !ok {
-			return fmt.Errorf("tokenizers: merge %d forms %q, which is not in the vocabulary", rank, pair[0]+pair[1][skip:])
+			return fmt.Errorf("tokenizers: merge %d forms %q, which is missing from vocabulary", rank, pair[0]+pair[1][skip:])
 		}
 		m.merges[[2]int{a, b}] = [2]int{rank, joined}
 	}
@@ -147,7 +147,7 @@ func (q *mergeQueue) Pop() any {
 	return x
 }
 
-// The symbols of a word after every merge the table allows, the lowest rank then the leftmost first, some skipped under dropout
+// mergeAll greedily applies the lowest-rank (then leftmost) merges, randomly skipping merges under dropout.
 func (m *bpe) mergeAll(symbols []symbol) []tok {
 	queue := make(mergeQueue, 0, len(symbols))
 	for i := 0; i+1 < len(symbols); i++ {
@@ -262,7 +262,7 @@ func (m *bpe) tokenize(word string) ([]tok, error) {
 		}
 		id, ok := m.ids[*m.unk]
 		if !ok {
-			return nil, fmt.Errorf("tokenizers: the unknown token %q is not in the vocabulary", *m.unk)
+			return nil, fmt.Errorf("tokenizers: unknown token %q is missing from vocabulary", *m.unk)
 		}
 		switch {
 		case pending && m.fuseUnk:
@@ -284,7 +284,7 @@ func (m *bpe) tokenize(word string) ([]tok, error) {
 	return toks, nil
 }
 
-// The greedy longest-match-first model
+// wordPiece implements greedy longest-match-first WordPiece tokenization.
 type wordPiece struct {
 	vocabulary
 	unk      string
@@ -296,7 +296,7 @@ func (m *wordPiece) tokenize(word string) ([]tok, error) {
 	unk := func() ([]tok, error) {
 		id, ok := m.ids[m.unk]
 		if !ok {
-			return nil, fmt.Errorf("tokenizers: the unknown token %q is not in the vocabulary", m.unk)
+			return nil, fmt.Errorf("tokenizers: unknown token %q is missing from vocabulary", m.unk)
 		}
 		return []tok{{id, 0, len(word)}}, nil
 	}
@@ -327,7 +327,7 @@ func (m *wordPiece) tokenize(word string) ([]tok, error) {
 	return out, nil
 }
 
-// Maps whole words to ids
+// wordLevel maps whole words directly to token IDs.
 type wordLevel struct {
 	vocabulary
 	unk string
@@ -340,10 +340,10 @@ func (m *wordLevel) tokenize(word string) ([]tok, error) {
 	if id, ok := m.ids[m.unk]; ok {
 		return []tok{{id, 0, len(word)}}, nil
 	}
-	return nil, fmt.Errorf("tokenizers: %q is not in the vocabulary and neither is the unknown token %q", word, m.unk)
+	return nil, fmt.Errorf("tokenizers: %q and unknown token %q are missing from vocabulary", word, m.unk)
 }
 
-// Segments a word along the highest scoring path through its vocabulary
+// unigram segments words along the highest-scoring Viterbi path through the vocabulary.
 type unigram struct {
 	tokens       []string
 	scores       []float64
@@ -358,7 +358,7 @@ type unigram struct {
 
 func newUnigram(tokens []string, scores []float64, unk int, byteFallback bool) (*unigram, error) {
 	if unk >= len(tokens) {
-		return nil, fmt.Errorf("tokenizers: the unknown id %d is outside the vocabulary's %d tokens", unk, len(tokens))
+		return nil, fmt.Errorf("tokenizers: unknown ID %d is outside vocabulary of %d tokens", unk, len(tokens))
 	}
 	m := &unigram{tokens: tokens, scores: scores, ids: make(map[string]int, len(tokens)), edges: make(map[uint32]int32, len(tokens)*3),
 		ends: []int32{-1}, unk: unk, minScore: math.Inf(1), byteFallback: byteFallback}
@@ -403,7 +403,7 @@ type pathNode struct {
 	start int
 }
 
-// The byte ranges of the best path, runs of unknown characters joined into one
+// segment returns byte ranges along the highest-scoring path, fusing consecutive unknown runes.
 func (m *unigram) segment(word string) ([][2]int, error) {
 	best := make([]pathNode, len(word)+1)
 	for i := range best {
@@ -437,7 +437,7 @@ func (m *unigram) segment(word string) ([][2]int, error) {
 			target := &best[at+size]
 			if score := unkScore + here; target.start < 0 || score > target.score {
 				if m.unk < 0 {
-					return nil, fmt.Errorf("tokenizers: %q needs the unknown token, and the vocabulary does not define one", word)
+					return nil, fmt.Errorf("tokenizers: %q requires an unknown token, but vocabulary defines none", word)
 				}
 				*target = pathNode{m.unk, score, at}
 			}
@@ -505,7 +505,7 @@ next:
 			}
 		}
 		if m.unk < 0 {
-			return nil, fmt.Errorf("tokenizers: %q is not in the vocabulary, which has no unknown token", s)
+			return nil, fmt.Errorf("tokenizers: %q is missing from vocabulary and no unknown token is defined", s)
 		}
 		out = append(out, tok{m.unk, part[0], part[1]})
 	}
@@ -513,7 +513,7 @@ next:
 	return out, nil
 }
 
-// The merge pairs of a model, each written as one "left right" string or as a two element list
+// parseMerges parses BPE merge entries from "left right" strings or two-element arrays.
 func parseMerges(raw json.RawMessage) ([][2]string, error) {
 	if isNull(raw) {
 		return nil, nil
@@ -531,25 +531,25 @@ func parseMerges(raw json.RawMessage) ([][2]string, error) {
 			}
 			parts := strings.Split(line, " ")
 			if len(parts) != 2 {
-				return nil, fmt.Errorf("tokenizers: merge %d %q is not two tokens", i, line)
+				return nil, fmt.Errorf("tokenizers: merge %d %q must contain two tokens", i, line)
 			}
 			out = append(out, [2]string{parts[0], parts[1]})
 			continue
 		}
 		var pair []string
 		if err := json.Unmarshal(item, &pair); err != nil || len(pair) != 2 {
-			return nil, fmt.Errorf("tokenizers: merge %d %s is not two tokens", i, item)
+			return nil, fmt.Errorf("tokenizers: merge %d %s must contain two tokens", i, item)
 		}
 		out = append(out, [2]string{pair[0], pair[1]})
 	}
 	return out, nil
 }
 
-// The model of a tokenizer.json, its type taken from its fields when a 1.0 file names none
+// parseModel decodes a tokenizer.json model object, inferring its type from fields when omitted in 1.0 files.
 func parseModel(raw json.RawMessage) (model, bool, error) {
 	var f map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &f); err != nil || f == nil {
-		return nil, false, fmt.Errorf("tokenizers: the model is not an object")
+		return nil, false, fmt.Errorf("tokenizers: model must be a JSON object")
 	}
 	var kind string
 	if err := field(f, "type", &kind); err != nil {
@@ -601,7 +601,7 @@ func parseModel(raw json.RawMessage) (model, bool, error) {
 		}
 		if dropout != nil {
 			if *dropout < 0 || *dropout > 1 {
-				return nil, false, fmt.Errorf("tokenizers: dropout %v is outside 0 to 1", *dropout)
+				return nil, false, fmt.Errorf("tokenizers: dropout %v must be between 0 and 1", *dropout)
 			}
 			m.dropout = *dropout
 		}
@@ -618,5 +618,5 @@ func parseModel(raw json.RawMessage) (model, bool, error) {
 		m := &wordLevel{vocabulary: newVocabulary(ids), unk: "<unk>"}
 		return m, false, field(f, "unk_token", &m.unk)
 	}
-	return nil, false, fmt.Errorf("tokenizers: model %q is not one the format defines", kind)
+	return nil, false, fmt.Errorf("tokenizers: unsupported model %q", kind)
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Happenings of the traces, by the kind the traces tell
+// happenings maps Langfuse event kinds to metric event names.
 var happenings = map[string]string{traces.HappenedRefused: "icebath.langfuse.refused", traces.HappenedFailed: "icebath.langfuse.failed",
 	traces.HappenedDropped: "icebath.langfuse.dropped"}
 
@@ -20,8 +20,7 @@ type measures struct {
 	traces *traces.Traces
 }
 
-// What the traces measure of themselves: the profiles that send them, what Langfuse took, refused and what was dropped, what waits and
-// what is open. And the events of keys refused, sends failed and observations dropped, told as they happen
+// Register registers Langfuse metrics and forwards export failure events to the monitoring host.
 func Register(registry *monitoring.Registry, cfg *config.Config, traced *traces.Traces) {
 	registry.Register(measures{config: cfg, traces: traced})
 	traced.Telling(func(happened traces.Happened) {
@@ -49,16 +48,16 @@ func Register(registry *monitoring.Registry, cfg *config.Config, traced *traces.
 func (m measures) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "status"}}
 	return []monitoring.Happening{
-		{Name: "icebath.langfuse.refused", About: "Langfuse refused the keys or a batch of traces", Severity: monitoring.Error, Labels: labels,
+		{Name: "icebath.langfuse.refused", About: "Langfuse rejected project keys or a trace batch", Severity: monitoring.Error, Labels: labels,
 			Values: []string{"count"}},
-		{Name: "icebath.langfuse.failed", About: "A send of traces to Langfuse failed and waits to be tried again", Severity: monitoring.Warning,
+		{Name: "icebath.langfuse.failed", About: "A Langfuse trace export failed and is queued for retry", Severity: monitoring.Warning,
 			Labels: labels},
-		{Name: "icebath.langfuse.dropped", About: "Observations of traces were dropped unsent", Severity: monitoring.Warning, Labels: labels,
+		{Name: "icebath.langfuse.dropped", About: "Trace observations were dropped unsent", Severity: monitoring.Warning, Labels: labels,
 			Values: []string{"count"}},
 	}
 }
 
-// A measure of each profile that sent or tried to send traces, read from the counts of this icebath
+// each builds a metric reader for per-profile Langfuse trace counters.
 func (m measures) each(read func(counts traces.Counts) float64) func(context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -72,7 +71,7 @@ func (m measures) each(read func(counts traces.Counts) float64) func(context.Con
 func (m measures) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}}
 	return []monitoring.Metric{
-		{Name: "icebath.langfuse.on", About: "Whether each profile sends the traces of its sessions to Langfuse", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.langfuse.on", About: "Whether Langfuse tracing is active per profile", Unit: "1", Kind: monitoring.Gauge,
 			Labels: labels, Read: func(context.Context) []monitoring.Point {
 				names, err := profile.Names(m.config)
 				if err != nil {
@@ -88,17 +87,17 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.langfuse.sent", About: "Observations of traces Langfuse took", Unit: "{observation}", Kind: monitoring.Counter,
+		{Name: "icebath.langfuse.sent", About: "Trace observations accepted by Langfuse", Unit: "{observation}", Kind: monitoring.Counter,
 			Labels: labels, Read: m.each(func(counts traces.Counts) float64 { return float64(counts.Sent) })},
-		{Name: "icebath.langfuse.refused", About: "Observations of traces Langfuse refused", Unit: "{observation}", Kind: monitoring.Counter,
+		{Name: "icebath.langfuse.refused", About: "Trace observations rejected by Langfuse", Unit: "{observation}", Kind: monitoring.Counter,
 			Labels: labels, Read: m.each(func(counts traces.Counts) float64 { return float64(counts.Refused) })},
-		{Name: "icebath.langfuse.dropped", About: "Observations of traces dropped unsent", Unit: "{observation}", Kind: monitoring.Counter,
+		{Name: "icebath.langfuse.dropped", About: "Trace observations dropped unsent", Unit: "{observation}", Kind: monitoring.Counter,
 			Labels: labels, Read: m.each(func(counts traces.Counts) float64 { return float64(counts.Dropped) })},
-		{Name: "icebath.langfuse.failures", About: "Sends of traces to Langfuse that failed", Unit: "{request}", Kind: monitoring.Counter,
+		{Name: "icebath.langfuse.failures", About: "Failed Langfuse export requests", Unit: "{request}", Kind: monitoring.Counter,
 			Labels: labels, Read: m.each(func(counts traces.Counts) float64 { return float64(counts.Failures) })},
-		{Name: "icebath.langfuse.waiting", About: "Observations of traces waiting to be sent", Unit: "{observation}", Kind: monitoring.Gauge,
+		{Name: "icebath.langfuse.waiting", About: "Trace observations queued or retrying", Unit: "{observation}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(counts traces.Counts) float64 { return float64(counts.Waiting + counts.Retrying) })},
-		{Name: "icebath.langfuse.open", About: "Turns, subagents and helper calls being traced now", Unit: "{observation}", Kind: monitoring.Gauge,
+		{Name: "icebath.langfuse.open", About: "Currently active traced turns, subagents, and helper calls", Unit: "{observation}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(m.traces.Open())}}
 			}},

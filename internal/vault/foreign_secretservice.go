@@ -2,8 +2,7 @@
 
 package vault
 
-// Item of the Secret Service with the entry's attributes in any collection, unlocked first, its secret read through a session. Nothing is
-// made: no collection, no item
+// readForeign looks up and reads an existing Secret Service item by its attributes without creating collections or items.
 func readForeign(entry Foreign) (string, bool, error) {
 	if len(entry.Attributes) == 0 || viable() != nil {
 		return "", false, nil

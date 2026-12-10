@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 )
 
-// unitRow writes a running unit of the rig's session with a task for each goal to the ledger through its owner verbs, owned by owner, and
-// returns it
+// unitRow dispatches a running ledger unit for the rig's session under owner and returns it.
 func unitRow(t *testing.T, rig *ledgerRig, id, owner string, goals ...string) *record {
 	t.Helper()
 	r := &record{ID: id, Session: rig.id, Profile: "default", Role: "leaf", State: string(authority.DelegationRunning), Dispatched: time.Now(),
@@ -23,12 +22,12 @@ func unitRow(t *testing.T, rig *ledgerRig, id, owner string, goals ...string) *r
 	}
 	stream, err := rig.a.async.dispatchRow(nil, r)
 	if err != nil || stream != nil {
-		t.Fatalf("the dispatch of %s answered %v and the stream %v, want the owner verbs to write it", id, err, stream)
+		t.Fatalf("dispatchRow(%s) = (%v, %v), want (nil, nil)", id, stream, err)
 	}
 	return r
 }
 
-// unitOf returns the unit with the id as the ledger has it, nil when it has none
+// unitOf returns the ledger record for unit id, or nil if missing.
 func unitOf(t *testing.T, rig *ledgerRig, id string) *record {
 	t.Helper()
 	for _, r := range rig.a.async.read() {
@@ -39,14 +38,14 @@ func unitOf(t *testing.T, rig *ledgerRig, id string) *record {
 	return nil
 }
 
-// endUnit writes the end of the unit at the time given, with the message its session receives, the delivery given and the results
+// endUnit marks unit r completed at timestamp at with the given message, delivery state, and results.
 func endUnit(rig *ledgerRig, r *record, message string, at time.Time, delivery authority.DeliveryState, results ...*entry) {
 	ended := *r
 	ended.State, ended.Completed, ended.Message, ended.Title = string(authority.DelegationCompleted), at, message, "The unit "+r.ID+" ended."
 	rig.a.async.complete(&ended, results, 1.5, delivery)
 }
 
-// finishedEntry returns the result of the task with the index in the status given
+// finishedEntry constructs a completed entry for task index with status.
 func finishedEntry(index int, status string) *entry {
 	summary := "summary of task " + fmt.Sprint(index)
 	return &entry{TaskIndex: index, Status: status, Summary: &summary, Duration: 1}
@@ -60,68 +59,68 @@ func TestBackgroundUnitRowKeepsItsTaskFactsPartialResultsAndEnd(t *testing.T) {
 	if read == nil || read.State != string(authority.DelegationRunning) || read.Session != rig.id || read.Owner != g.a.processKey() ||
 		!slices.Equal(read.Goals, []string{"first goal", "second goal"}) || !slices.Equal(read.Indexes, []int{0, 1}) || read.Role != "leaf" ||
 		read.By != "starter" || read.Conversation != "chat-deleg_row" || !slices.Equal(read.Subagents, []string{"deleg_row-0", "deleg_row-1"}) {
-		t.Fatalf("the ledger has %+v, want the dispatched unit with its task and facts", read)
+		t.Fatalf("ledger record = %+v, want dispatched unit with task and facts", read)
 	}
 	if read.origin != rig.id || read.delivery != authority.DeliveryPending || read.Read || read.Delivered {
-		t.Fatalf("the row of the unit has origin %q and delivery %q, read %t, delivered %t", read.origin, read.delivery, read.Read, read.Delivered)
+		t.Fatalf("row origin=%q delivery=%q read=%t delivered=%t", read.origin, read.delivery, read.Read, read.Delivered)
 	}
-	// A finished subagent replaces the earlier result of its task in the partial result, and the other task keeps its own
+	// Recording a new child result replaces prior results for that task index without affecting other tasks.
 	b := &batch{unit: "deleg_row", cfg: rig.cfg.In("default")}
 	g.recordChild(b, finishedEntry(0, "error"), false)
 	g.recordChild(b, finishedEntry(1, "completed"), false)
 	g.recordChild(b, finishedEntry(0, "completed"), false)
-	// A subagent of a call that honours its parent's stop runs in the turn, and its row is the turn's result, not the ledger's
+	// Synchronous calls honoring parent cancellation do not write to the delegation ledger.
 	g.recordChild(b, finishedEntry(1, "interrupted"), true)
 	read = unitOf(t, rig, "deleg_row")
 	if len(read.Results) != 2 {
-		t.Fatalf("the partial result has %d entries, want 2", len(read.Results))
+		t.Fatalf("partial result count = %d, want 2", len(read.Results))
 	}
 	for _, e := range read.Results {
 		if e.Status != "completed" {
-			t.Fatalf("task %d of the partial result is %q, want the last result of each task", e.TaskIndex, e.Status)
+			t.Fatalf("task %d status = %q, want completed", e.TaskIndex, e.Status)
 		}
 	}
-	// The facts move through a revision of the row: the cost and the settling that the unit's goroutine writes
+	// Facts update via optimistic-locking revision on the ledger row.
 	if !g.update("deleg_row", func(kept *record) { kept.Cost, kept.Settled = 2.5, true }) {
-		t.Fatal("the facts of the unit were not written")
+		t.Fatal("failed to write unit facts")
 	}
 	if read = unitOf(t, rig, "deleg_row"); read.Cost != 2.5 || !read.Settled || read.By != "starter" {
-		t.Fatalf("the facts read back are %+v, want the cost and the settling beside the earlier facts", read.facts)
+		t.Fatalf("facts = %+v, want Cost=2.5, Settled=true, By=starter", read.facts)
 	}
-	// A revision against a row that moved since its read writes nothing, so a writer reads the row again
+	// Revising with a stale timestamp fails without overwriting newer updates.
 	c, _ := g.ledger()
 	stale := read.updated
 	if !g.update("deleg_row", func(kept *record) { kept.Announced = true }) {
-		t.Fatal("the second revision was not written")
+		t.Fatal("second revision failed")
 	}
 	object, err := jsonObject(read.facts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if written, err := c.ReviseDelegation(t.Context(), "default", "deleg_row", object, stale); err != nil || written {
-		t.Fatalf("a revision against a moved row answered %t, %v, want false with nothing written", written, err)
+		t.Fatalf("stale ReviseDelegation = (%t, %v), want (false, nil)", written, err)
 	}
 	if !unitOf(t, rig, "deleg_row").Announced {
-		t.Fatal("the stale revision undid the later write")
+		t.Fatal("stale revision overwrote later write")
 	}
 	if g.update("deleg_none", func(kept *record) { kept.Cost = 1 }) {
-		t.Fatal("a revision of a unit the ledger does not have answered written")
+		t.Fatal("updating missing unit unexpectedly succeeded")
 	}
-	// The end writes the state, the message and title, and the results in one write
+	// Completion writes state, message, title, and results atomically.
 	endUnit(rig, read, "the message", time.Now(), authority.DeliveryPending, finishedEntry(0, "completed"), finishedEntry(1, "completed"))
 	read = unitOf(t, rig, "deleg_row")
 	if read.State != string(authority.DelegationCompleted) || read.Message != "the message" || read.Title != "The unit deleg_row ended." ||
 		len(read.Results) != 2 || read.Completed.IsZero() || read.Read || read.Cost != 2.5 {
-		t.Fatalf("the ended unit reads %+v", read)
+		t.Fatalf("completed unit = %+v", read)
 	}
-	// A quiet unit's result is for its starter alone, so its delivery is recorded as done and the session is never offered it
+	// Quiet units mark delivery complete for the initiator and are not queued for the session.
 	quiet := unitRow(t, rig, "deleg_quiet", g.a.processKey(), "quiet goal")
 	endUnit(rig, quiet, "for the starter", time.Now(), authority.DeliveryDelivered, finishedEntry(0, "completed"))
 	if read = unitOf(t, rig, "deleg_quiet"); !read.Read || !read.Delivered || g.unread(read) {
-		t.Fatalf("the quiet unit reads delivered %t, read %t, want its result delivered", read.Delivered, read.Read)
+		t.Fatalf("quiet unit delivered=%t read=%t, want both true", read.Delivered, read.Read)
 	}
 	if out, ok := read.spawned("starter", "deleg_quiet-0"); !ok || !out.Done || out.State != "completed" || out.Summary != "summary of task 0" {
-		t.Fatalf("the starter reads %+v, %t from the row, want the finished subagent", out, ok)
+		t.Fatalf("spawned returned (%+v, %t), want completed child", out, ok)
 	}
 }
 
@@ -131,7 +130,7 @@ func TestStartedUnitThatNeverRanLeavesTheLedger(t *testing.T) {
 	r := unitRow(t, rig, "deleg_gone", g.a.processKey(), "a goal")
 	g.withdraw(r, nil)
 	if unitOf(t, rig, "deleg_gone") != nil {
-		t.Fatal("the row of a unit that never started stayed in the ledger")
+		t.Fatal("withdrawn unstarted unit remained in ledger")
 	}
 }
 
@@ -143,34 +142,34 @@ func TestAbandonSettlesTheUnitsWhoseProcessIsGone(t *testing.T) {
 	g.recordChild(&batch{unit: "deleg_dead", cfg: rig.cfg.In("default")}, finishedEntry(0, "completed"), false)
 	c, _ := g.ledger()
 	if settled := g.abandon(c, "default", func(r *record) bool { return r.ID != "deleg_live" }); settled != 1 {
-		t.Fatalf("the recovery settled %d units, want the one whose process is gone", settled)
+		t.Fatalf("abandon settled %d units, want 1", settled)
 	}
 	dead := unitOf(t, rig, "deleg_dead")
 	if dead.State != string(authority.DelegationUnknown) || dead.Completed.IsZero() || dead.delivery != authority.DeliveryPending {
-		t.Fatalf("the abandoned unit reads %q, completed %v, delivery %q, want an unknown outcome waiting for its session", dead.State,
+		t.Fatalf("abandoned unit state=%q completed=%v delivery=%q, want unknown/non-zero/pending", dead.State,
 			dead.Completed, dead.delivery)
 	}
 	if !strings.Contains(dead.Message, "TASK 1/2: first goal  (status=completed") ||
 		!strings.Contains(dead.Message, "TASK 2/2: second goal  (status=unknown") ||
 		!strings.Contains(dead.Message, "Last persisted unit status: running") || dead.Title == "" {
-		t.Fatalf("the abandoned unit's message is %q and title %q, want the recorded results named", dead.Message, dead.Title)
+		t.Fatalf("abandoned unit message=%q title=%q, want recorded results and title", dead.Message, dead.Title)
 	}
 	statuses := map[int]string{}
 	for _, e := range dead.Results {
 		statuses[e.TaskIndex] = e.Status
 	}
 	if statuses[0] != "completed" || statuses[1] != "unknown" {
-		t.Fatalf("the abandoned unit's results are %v, want the recorded task kept and the other unknown", statuses)
+		t.Fatalf("abandoned unit results = %v, want task 0 completed and task 1 unknown", statuses)
 	}
 	if !g.unread(dead) || late(dead) || !g.owes(dead) {
-		t.Fatal("the abandoned unit's result is not owed to its session as a result that starts a reply")
+		t.Fatal("abandoned unit should be owed to session as an unread non-late result")
 	}
 	if live := unitOf(t, rig, "deleg_live"); live.State != string(authority.DelegationRunning) || !g.ownerAlive(live) {
-		t.Fatalf("the unit of this process reads %q, want it running", live.State)
+		t.Fatalf("live unit state = %q, want running", live.State)
 	}
-	// A unit owned by this process, a running process, stays running, and a unit settled already is not settled again
+	// Live-owned and already-settled units are skipped on subsequent recovery passes.
 	if settled := g.abandon(c, "default", func(*record) bool { return true }); settled != 0 {
-		t.Fatalf("a second recovery settled %d units, want none", settled)
+		t.Fatalf("second recovery settled %d units, want 0", settled)
 	}
 }
 
@@ -181,24 +180,24 @@ func TestArchiveMovesAUnitThatOwesNothingToItsSession(t *testing.T) {
 	owing := unitRow(t, rig, "deleg_owing", g.a.processKey(), "owing goal")
 	for _, r := range []*record{done, owing} {
 		if !g.update(r.ID, func(kept *record) { kept.Settled = true }) {
-			t.Fatal("the settling was not written")
+			t.Fatal("failed to mark unit settled")
 		}
 	}
 	endUnit(rig, done, "read already", time.Now(), authority.DeliveryDelivered, finishedEntry(0, "error"))
 	endUnit(rig, owing, "not read", time.Now(), authority.DeliveryPending, finishedEntry(0, "completed"))
 	g.archive()
 	if unitOf(t, rig, "deleg_done") != nil {
-		t.Fatal("a unit that owes nothing stayed in the ledger")
+		t.Fatal("settled unit remained in ledger")
 	}
 	if unitOf(t, rig, "deleg_owing") == nil {
-		t.Fatal("a unit whose result its session does not have left the ledger")
+		t.Fatal("undelivered unit was removed from ledger")
 	}
 	kept := g.kept(t.Context(), []string{rig.id}, "", false)
 	if len(kept) != 1 || kept[0].ID != "deleg_done" || kept[0].Message != "read already" || !kept[0].Read {
-		t.Fatalf("the session keeps %+v, want the archived unit", kept)
+		t.Fatalf("kept records = %+v, want archived unit", kept)
 	}
 	if failed := g.kept(t.Context(), []string{rig.id}, "", true); len(failed) != 1 {
-		t.Fatalf("the session keeps %d failed units, want the archived unit with a failed task", len(failed))
+		t.Fatalf("failed kept records = %d, want 1", len(failed))
 	}
 }
 
@@ -232,11 +231,11 @@ func TestUnitOfALiveExecutionWritesThroughItsStream(t *testing.T) {
 	r.origin = r.Session
 	through, err := g.dispatchRow(parent, r)
 	if err != nil || through != stream {
-		t.Fatalf("the dispatch answered %v through %v, want the stream of the turn", err, through)
+		t.Fatalf("dispatchRow returned (%v, %v), want turn stream", through, err)
 	}
 	read := unitOf(t, rig, r.ID)
 	if read == nil || read.execution != execution || read.Owner != g.a.processKey() || read.By != "starter" || read.State != r.State {
-		t.Fatalf("the dispatched row reads %+v, want it owned by the execution with its facts", read)
+		t.Fatalf("dispatched row = %+v, want stream-owned row with facts", read)
 	}
 	g.mu.Lock()
 	g.units[r.ID] = &unit{id: r.ID, b: &batch{parent: parent}, r: r, profile: "default", stream: stream}
@@ -247,36 +246,36 @@ func TestUnitOfALiveExecutionWritesThroughItsStream(t *testing.T) {
 		g.mu.Unlock()
 	}()
 	if writer, profile := g.writer(nil, r.ID); writer != stream || profile != "default" {
-		t.Fatalf("the unit writes through %v under %q, want the stream of its execution", writer, profile)
+		t.Fatalf("writer returned (%v, %q), want turn stream and default profile", writer, profile)
 	}
 	g.recordChild(&batch{unit: r.ID, cfg: rig.cfg.In("default")}, finishedEntry(0, "completed"), false)
 	if read = unitOf(t, rig, r.ID); len(read.Results) != 1 || read.Results[0].Status != "completed" {
-		t.Fatalf("the partial result through the stream reads %+v", read.Results)
+		t.Fatalf("stream partial results = %+v", read.Results)
 	}
 	before := stream.At().Sequence
 	endUnit(rig, read, "the result", time.Now(), authority.DeliveryPending, finishedEntry(0, "completed"))
 	if read = unitOf(t, rig, r.ID); read.State != string(authority.DelegationCompleted) || read.Message != "the result" {
-		t.Fatalf("the end through the stream reads %+v", read)
+		t.Fatalf("stream completed row = %+v", read)
 	}
 	if after := stream.At().Sequence; after != before+1 {
-		t.Fatalf("the end moved the stream from %d to %d, want one receipt", before, after)
+		t.Fatalf("stream sequence advanced from %d to %d, want +1", before, after)
 	}
-	// Once the execution ended, the unit's row is written through the ledger's owner verbs
+	// After the turn execution ends, unit writes fall back to direct ledger methods.
 	g.executing(parent, nil)
 	if writer, _ := g.writer(nil, r.ID); writer != nil {
-		t.Fatal("the unit still writes through the stream of an execution that ended")
+		t.Fatal("unit still using ended execution stream")
 	}
-	// A unit the turn dispatched and that never started leaves the ledger through the same stream
+	// Unstarted units dispatched through the turn stream are withdrawn via the same stream.
 	g.executing(parent, stream)
 	gone := &record{ID: "deleg_never", Session: rig.id, Profile: "default", Goals: []string{"a goal"}, Indexes: []int{0},
 		State: string(authority.DelegationRunning), Dispatched: time.Now(), Owner: g.a.processKey()}
 	gone.origin = gone.Session
 	if through, err = g.dispatchRow(parent, gone); err != nil || through != stream {
-		t.Fatalf("the second dispatch answered %v through %v", err, through)
+		t.Fatalf("second dispatchRow returned (%v, %v)", through, err)
 	}
 	g.withdraw(gone, through)
 	if unitOf(t, rig, gone.ID) != nil {
-		t.Fatal("the withdrawn unit stayed in the ledger")
+		t.Fatal("withdrawn unit remained in ledger")
 	}
 }
 
@@ -284,7 +283,7 @@ func TestMovedProfileTakesTheUnitsOfThisProcessAlong(t *testing.T) {
 	rig := ledgered(t, false)
 	g := rig.a.async
 	r := unitRow(t, rig, "deleg_moved", g.a.processKey(), "a goal")
-	// The unit stands for one this process runs, whose goroutine writes its row under the profile it was listed under
+	// Simulates an active unit with a goroutine tracking its current ledger profile.
 	g.mu.Lock()
 	g.units[r.ID] = &unit{id: r.ID, r: r, profile: "default"}
 	g.mu.Unlock()
@@ -297,13 +296,13 @@ func TestMovedProfileTakesTheUnitsOfThisProcessAlong(t *testing.T) {
 		t.Fatal(err)
 	}
 	if read := unitOf(t, rig, r.ID); read == nil || read.Profile != "renamed" {
-		t.Fatalf("the moved unit reads %+v, want it under the new name", read)
+		t.Fatalf("moved unit = %+v, want profile=renamed", read)
 	}
 	c, _ := g.ledger()
 	if profile, err := g.profileOf(c, r.ID); err != nil || profile != "renamed" {
-		t.Fatalf("this process writes the unit under %q, %v, want the new name", profile, err)
+		t.Fatalf("profileOf returned (%q, %v), want renamed", profile, err)
 	}
-	// Moving what moved already is no failure
+	// Moving an already-moved profile succeeds as a no-op.
 	if _, err := rig.a.Move("default", "renamed"); err != nil {
 		t.Fatal(err)
 	}

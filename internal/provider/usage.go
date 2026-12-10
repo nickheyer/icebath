@@ -18,65 +18,64 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Cells of a usage bar, and what fills them
+// Usage bar rendering constants.
 const (
 	barWidth = 10
 	barFill  = "|"
 	barEmpty = " "
 )
 
-// One quota window of an account, such as its session or its week
+// UsageWindow describes a single quota window for an account (such as session or weekly limits).
 type UsageWindow struct {
 	Label string
-	// Share used in percent, nil when the provider didn't say
+	// Used is the percentage consumed, or nil if unknown.
 	Used *float64
-	// When the window starts over, nil when not known
+	// Resets is the reset timestamp, or nil if unknown.
 	Resets *time.Time
-	// What to show when the reset is not known
+	// Detail is fallback text shown when Resets is nil.
 	Detail string
-	// Whether the window caps the whole account or one family of its models
+	// Model indicates the window applies only to a specific model family rather than the whole account.
 	Model bool
 }
 
-// What a provider says of the limits of an account
+// AccountUsage holds account-level quota and usage state returned by a provider.
 type AccountUsage struct {
-	// Kind of the provider asked
+	// Provider is the provider spec name.
 	Provider string
-	// Where the reading came from, such as usage_api
+	// Source identifies the usage source (e.g. usage_api).
 	Source  string
 	Fetched time.Time
 	Title   string
 	Plan    string
 	Windows []UsageWindow
-	// Lines of their own after the windows, such as a credit balance
+	// Details holds extra summary lines (such as credit balance).
 	Details []string
-	// Why the account's limits can't be read, empty when they could
+	// Unavailable explains why usage could not be read, or empty on success.
 	Unavailable string
-	// Stable non secret id of the account, empty when not known
+	// Identity is a stable non-secret account identifier, or empty if unknown.
 	Identity string
-	// Windows shown as bars under the plan's name, as for a plan sold by its usage windows
+	// Bars renders windows as aligned progress bars under the plan title.
 	Bars bool
-	// Raw is the decoded body the provider answered with, no headers and no credential, for an integration that reads a field the reading
-	// does not carry. nil when the reading fetched no JSON body
+	// Raw holds the decoded JSON response body (without headers or credentials), or nil if unavailable.
 	Raw map[string]any
 }
 
-// Available reports whether the reading says something of the account: a window or a line of its own, and no reason it can't be read
+// Available reports whether u contains usable quota windows or details without an Unavailable error.
 func (u *AccountUsage) Available() bool {
 	return u != nil && (len(u.Windows) > 0 || len(u.Details) > 0) && u.Unavailable == ""
 }
 
-// Reading of an account fetched now, titled as account limits
+// NewAccountUsage constructs an AccountUsage snapshot stamped at the current UTC time.
 func NewAccountUsage(provider, source string, windows []UsageWindow, details []string) *AccountUsage {
 	return &AccountUsage{Provider: provider, Source: source, Fetched: time.Now().UTC(), Title: "Account limits", Windows: windows, Details: details}
 }
 
-// Window of the whole account
+// AccountWindow constructs an account-wide UsageWindow.
 func AccountWindow(label string, used *float64, resets *time.Time, detail string) UsageWindow {
 	return UsageWindow{Label: label, Used: used, Resets: resets, Detail: detail}
 }
 
-// Reading as the provider service sends it
+// Message converts u into its protobuf representation.
 func (u *AccountUsage) Message() *providerv1.AccountUsage {
 	message := &providerv1.AccountUsage{Provider: u.Provider, Source: u.Source, Title: u.Title, Plan: u.Plan, Fetched: timestamppb.New(u.Fetched),
 		Details: u.Details, Unavailable: u.Unavailable, Bars: u.Bars}
@@ -95,7 +94,7 @@ func (u *AccountUsage) Message() *providerv1.AccountUsage {
 	return message
 }
 
-// Reading the provider service sent
+// UsageOf converts a protobuf AccountUsage into AccountUsage.
 func UsageOf(message *providerv1.AccountUsage) *AccountUsage {
 	u := &AccountUsage{Provider: message.GetProvider(), Source: message.GetSource(), Fetched: message.GetFetched().AsTime(), Title: message.GetTitle(),
 		Plan: message.GetPlan(), Details: message.GetDetails(), Unavailable: message.GetUnavailable(), Bars: message.GetBars()}
@@ -117,7 +116,7 @@ func UsageOf(message *providerv1.AccountUsage) *AccountUsage {
 	return u
 }
 
-// Lines of the reading: bars under the plan's name for a plan sold by its windows, otherwise each window's share left and when it resets
+// Lines formats account usage windows and details for display.
 func (u *AccountUsage) Lines(markdown bool) []string {
 	if u == nil {
 		return nil
@@ -135,7 +134,7 @@ func (u *AccountUsage) Lines(markdown bool) []string {
 	}
 	lines := []string{bold + u.Title + bold, "Provider: " + u.Provider + plan}
 	for _, w := range u.Windows {
-		line := w.Label + ": Not known"
+		line := w.Label + ": Unknown"
 		if w.Used != nil {
 			line = fmt.Sprintf("%s: %d%% left, %d%% used", w.Label, max(0, roundEven(100-*w.Used)), max(0, roundEven(*w.Used)))
 		}
@@ -149,12 +148,12 @@ func (u *AccountUsage) Lines(markdown bool) []string {
 	}
 	lines = append(lines, u.Details...)
 	if u.Unavailable != "" {
-		lines = append(lines, "Not available: "+u.Unavailable)
+		lines = append(lines, "Unavailable: "+u.Unavailable)
 	}
 	return lines
 }
 
-// Plain stacked bars with no emoji or markdown, so their columns line up
+// barLines formats usage windows as plain aligned ASCII bars without markdown.
 func (u *AccountUsage) barLines() []string {
 	lines := []string{u.Title, "Provider: " + u.Provider}
 	if u.Plan != "" {
@@ -165,7 +164,7 @@ func (u *AccountUsage) barLines() []string {
 		width = max(width, utf8.RuneCountInString(w.Label))
 	}
 	for _, w := range u.Windows {
-		line := w.Label + strings.Repeat(" ", width-utf8.RuneCountInString(w.Label)) + "  Not known"
+		line := w.Label + strings.Repeat(" ", width-utf8.RuneCountInString(w.Label)) + "  Unknown"
 		if w.Used != nil {
 			used := min(max(*w.Used, 0), 100) / 100
 			line = w.Label + strings.Repeat(" ", width-utf8.RuneCountInString(w.Label)) + "  " + Bar(used, barWidth) + "  " + PercentUsed(used) + " used"
@@ -180,7 +179,7 @@ func (u *AccountUsage) barLines() []string {
 	}
 	lines = append(lines, u.Details...)
 	if u.Unavailable != "" {
-		lines = append(lines, "Not available: "+u.Unavailable)
+		lines = append(lines, "Unavailable: "+u.Unavailable)
 	}
 	return lines
 }
@@ -189,7 +188,7 @@ func roundEven(v float64) int {
 	return int(math.RoundToEven(v))
 }
 
-// Local time of a reset with the time left, now when it is past
+// resetStamp formats a reset timestamp with relative remaining time.
 func resetStamp(at time.Time) string {
 	stamp := at.Local().Format("2006-01-02 15:04 MST")
 	left := time.Until(at)
@@ -199,7 +198,7 @@ func resetStamp(at time.Time) string {
 	return "in " + roughly(left) + ", at " + stamp
 }
 
-// Bracketed bar whose filled cells show the share, never empty above nothing nor full below all of it
+// Bar renders a bracketed ASCII progress bar for fraction in [0, 1], keeping partial fill distinct from empty and full.
 func Bar(fraction float64, width int) string {
 	fraction = min(max(fraction, 0), 1)
 	filled := int(math.RoundToEven(fraction * float64(width)))
@@ -212,7 +211,7 @@ func Bar(fraction float64, width int) string {
 	return "[" + strings.Repeat(barFill, filled) + strings.Repeat(barEmpty, width-filled) + "]"
 }
 
-// Share used as a whole percent rounded down, a sliver reading as under one percent
+// PercentUsed formats fraction in [0, 1] as a rounded percentage string, reporting small positive fractions as "under 1%".
 func PercentUsed(fraction float64) string {
 	points := int64(math.Round(min(max(fraction, 0), 1)*10000*1e6) / 1e6)
 	switch {
@@ -224,7 +223,7 @@ func PercentUsed(fraction float64) string {
 	return fmt.Sprintf("%d%%", points/100)
 }
 
-// When a window starts over, as resets in a length of time in words. Resets soon once that is under a minute
+// ResetsIn formats the duration until at relative to now.
 func ResetsIn(at, now time.Time) string {
 	left := at.Sub(now)
 	if left < time.Minute {
@@ -233,7 +232,7 @@ func ResetsIn(at, now time.Time) string {
 	return "resets in " + roughly(left)
 }
 
-// Length of time in words, in its two largest units of days, hours and minutes, rounded down
+// roughly formats d using its two largest units among days, hours, and minutes.
 func roughly(d time.Duration) string {
 	days, hours, minutes := int(d/(24*time.Hour)), int(d%(24*time.Hour)/time.Hour), int(d%time.Hour/time.Minute)
 	pair := func(big int, bigName string, small int, smallName string) string {
@@ -251,8 +250,7 @@ func roughly(d time.Duration) string {
 	return strs.Count(max(minutes, 1), "minute")
 }
 
-// UsageTime reads a moment a usage answer states: a JSON number as seconds since the epoch, a text as an ISO 8601 time, one that names
-// no zone being in UTC. false for anything else, for an empty text and for a moment outside the years 1 to 9999
+// UsageTime parses a usage timestamp from Unix epoch seconds or ISO 8601 text (UTC default).
 func UsageTime(value any) (time.Time, bool) {
 	switch v := value.(type) {
 	case string:
@@ -275,15 +273,12 @@ func UsageTime(value any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// An error that carries the HTTP status a server answered with
 type statusError interface {
 	error
 	HTTPStatus() int
 }
 
-// UsageFailure names why a usage read failed with no text a provider, a transport or a plugin chose, as that text can carry a credential
-// no redaction recognizes: the HTTP status with its standard phrase, the sentence of a failure icebath worded itself, otherwise the Go
-// types of the error and of each cause it wraps. Empty for no error
+// UsageFailure summarizes a usage fetch error without exposing provider message text that might contain unredacted credentials.
 func UsageFailure(err error) string {
 	if err == nil {
 		return ""
@@ -299,7 +294,7 @@ func UsageFailure(err error) string {
 	}
 	var names []string
 	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-		// A context's own errors have a fixed text, and a wrapper fmt.Errorf makes names nothing of the cause
+		// Context errors have fixed messages; skip fmt.wrapError wrappers to preserve the underlying cause type.
 		switch name := typeName(cause); {
 		case cause == context.DeadlineExceeded, cause == context.Canceled:
 			names = append(names, cause.Error())
@@ -313,12 +308,12 @@ func UsageFailure(err error) string {
 	return strings.Join(names, ": ")
 }
 
-// Line of a failure that carries an HTTP status: its type, the status and the standard phrase of the status
+// statusFailure formats an HTTP status error summary.
 func statusFailure(failure error, status int) string {
 	return strings.TrimRight(fmt.Sprintf("%s: HTTP %d %s", typeName(failure), status, http.StatusText(status)), " ")
 }
 
-// Go type of an error with its package and without the pointer, such as net.OpError
+// typeName returns the Go type name of err without a leading pointer asterisk.
 func typeName(err error) string {
 	return strings.TrimPrefix(fmt.Sprintf("%T", err), "*")
 }

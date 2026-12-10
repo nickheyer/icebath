@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Names Feishu gives the emoji a message is marked with, by the emoji
+// Feishu reaction type names keyed by emoji.
 var emojiTypes = map[string]string{
 	"👍": "THUMBSUP", "👎": "ThumbsDown", "👌": "OK", "🙏": "THANKS", "💪": "MUSCLE", "👏": "APPLAUSE", "👊": "FISTBUMP", "🤝": "SHAKE",
 	"👋": "WAVE", "✌": "YEAH", "🫡": "SALUTE", "✅": "CheckMark", "❌": "CrossMark", "😄": "SMILE", "😊": "BLUSH", "😆": "LAUGH", "😂": "LOL",
@@ -27,7 +27,7 @@ var emojiTypes = map[string]string{
 	"💣": "BOMB", "🎵": "Music", "🎄": "XmasTree", "⛄": "Snowman", "🎆": "FIREWORKS", "🧧": "REDPACKET", "👀": "GLANCE", "⌨": "Typing",
 }
 
-// The emoji of each name Feishu gives one
+// Reverse lookup from Feishu reaction type names to emoji.
 var emojiOf = func() map[string]string {
 	out := map[string]string{}
 	for emoji, name := range emojiTypes {
@@ -36,7 +36,7 @@ var emojiOf = func() map[string]string {
 	return out
 }()
 
-// What the platform tells the bot of
+// envelope represents a Feishu v2 event payload.
 type envelope struct {
 	Header struct {
 		ID   string `json:"event_id"`
@@ -45,12 +45,12 @@ type envelope struct {
 	Event json.RawMessage `json:"event"`
 }
 
-// Ids the platform knows one person by
+// userID wraps a Feishu open_id.
 type userID struct {
 	OpenID string `json:"open_id"`
 }
 
-// A message a user wrote, as the platform tells of it
+// received represents an im.message.receive_v1 event payload.
 type received struct {
 	Sender struct {
 		ID   userID `json:"sender_id"`
@@ -73,7 +73,7 @@ type received struct {
 	} `json:"message"`
 }
 
-// Hands one event to the host and gives what the platform waits for as its answer, nil for nothing
+// event dispatches an incoming Feishu event and returns an optional synchronous response JSON payload.
 func (b *bot) event(raw []byte) []byte {
 	var e envelope
 	if json.Unmarshal(raw, &e) != nil {
@@ -92,7 +92,7 @@ func (b *bot) event(raw []byte) []byte {
 		go b.reacted(e, true)
 	case "drive.notice.comment_add_v1":
 		if b.link.Config.GetBool(feishuconfig.Comments) {
-			// The thread of the comment is read from the platform first, which the socket is not kept waiting for
+			// Fetch document comment thread in the background so the WebSocket loop does not block.
 			go b.commented(e)
 		}
 	case "vc.bot.meeting_invited_v1":
@@ -103,8 +103,7 @@ func (b *bot) event(raw []byte) []byte {
 	return nil
 }
 
-// Tells the host that a message was taken back, by its writer or by someone who looks after the chat. The platform names the chat
-// and says nothing of its kind, which the host does not need to let go of the message
+// recalled notifies the host when a message is recalled in a chat.
 func (b *bot) recalled(e envelope) {
 	var gone struct {
 		ID   string `json:"message_id"`
@@ -116,7 +115,7 @@ func (b *bot) recalled(e envelope) {
 	b.link.Receive(gateway.Message{ID: gone.ID, Chat: gateway.Chat{ID: gone.Chat, Kind: gateway.Group}, Withdrawn: true})
 }
 
-// Hands a message a user wrote to the host
+// message parses an incoming Feishu message event and forwards it to the host.
 func (b *bot) message(e envelope) {
 	var r received
 	if json.Unmarshal(e.Event, &r) != nil || r.Message.ID == "" || r.Sender.ID.OpenID == b.id {
@@ -138,8 +137,7 @@ func (b *bot) message(e envelope) {
 	if created, err := strconv.ParseInt(m.Created, 10, 64); err == nil {
 		out.Time = time.UnixMilli(created)
 	}
-	// A name in the text stands as a key, which becomes the name it stands for. The one that calls the bot is no part of what is asked,
-	// and a message that calls everyone in the chat calls the bot too
+	// Replace mention placeholder keys with @names, stripping mentions of this bot and treating @_all as a mention.
 	names := map[string]string{"@_all": "@all"}
 	out.Mentioned = out.Mentioned || strings.Contains(m.Content, "@_all")
 	for _, mention := range m.Mentions {
@@ -179,7 +177,7 @@ func (b *bot) message(e envelope) {
 	b.link.Receive(out)
 }
 
-// One piece of a formatted message
+// element represents one inline element in a Feishu rich-text post message.
 type element struct {
 	Tag      string   `json:"tag"`
 	Text     string   `json:"text"`
@@ -193,7 +191,7 @@ type element struct {
 	Style    []string `json:"style"`
 }
 
-// What a message holds, by its kind
+// content represents the decoded JSON body of a Feishu message.
 type content struct {
 	Text      string      `json:"text"`
 	Title     string      `json:"title"`
@@ -209,7 +207,7 @@ type content struct {
 	Longitude string      `json:"longitude"`
 }
 
-// Reads what a message holds into text and the files it carries, each file named by the kind and key the platform fetches it by
+// read converts a Feishu message payload into text and downloadable file references.
 func read(kind, raw string, names map[string]string) (string, []gateway.File) {
 	var c content
 	json.Unmarshal([]byte(raw), &c)
@@ -279,24 +277,24 @@ func read(kind, raw string, names map[string]string) (string, []gateway.File) {
 	case "sticker":
 		return "(a sticker)", nil
 	case "interactive":
-		return strings.TrimSpace("[The user sent a card] " + c.Title), nil
+		return strings.TrimSpace("[User sent a card] " + c.Title), nil
 	case "share_chat":
-		return "[The user shared the chat " + c.ChatID + "]", nil
+		return "[User shared chat " + c.ChatID + "]", nil
 	case "share_user":
-		return "[The user shared the contact " + c.UserID + "]", nil
+		return "[User shared contact " + c.UserID + "]", nil
 	case "location":
-		return fmt.Sprintf("[The user shared a place: %s at %s, %s]", c.Place, c.Latitude, c.Longitude), nil
+		return fmt.Sprintf("[User shared location: %s at %s, %s]", c.Place, c.Latitude, c.Longitude), nil
 	case "merge_forward":
-		return "[The user forwarded several messages at once, and Feishu does not provide them here]", nil
+		return "[User forwarded multiple messages, which Feishu does not expose here]", nil
 	}
-	return "[The user sent a " + kind + " message, which can't be read here]", nil
+	return "[User sent an unsupported " + kind + " message]", nil
 }
 
-// Reads the bytes of a file a user sent, which the platform hands out by the message it came in
+// Fetch downloads an image or file attachment from a received Feishu message.
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	parts := strings.SplitN(file.ID, "|", 3)
 	if len(parts) != 3 {
-		return nil, errors.New("Feishu did not provide a way to read the file.")
+		return nil, errors.New("Feishu did not provide a resource key for this file.")
 	}
 	token, err := b.token.Get(ctx)
 	if err != nil {
@@ -319,12 +317,12 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 			Message string `json:"msg"`
 		}
 		json.Unmarshal(said, &status)
-		return nil, fmt.Errorf("Feishu refused the file download: %s.", strs.Filled(status.Message, response.Status))
+		return nil, fmt.Errorf("Feishu rejected file download: %s.", strs.Filled(status.Message, response.Status))
 	}
 	return response.Body, nil
 }
 
-// Hands a pressed choice of a card to the host, and answers the platform that it arrived
+// pressed forwards an interactive card button click to the host and returns an acknowledgment JSON response.
 func (b *bot) pressed(e envelope) []byte {
 	var action struct {
 		Operator userID `json:"operator"`
@@ -343,14 +341,14 @@ func (b *bot) pressed(e envelope) []byte {
 		Data string `json:"icebath"`
 	}
 	raw := action.Action.Value
-	// The value of a choice comes as it was sent, or as text that holds it
+	// Action.Value may arrive as an object or a JSON-encoded string.
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		raw = json.RawMessage(text)
 	}
 	json.Unmarshal(raw, &value)
 	if value.Data == "" {
-		return []byte(`{"toast":{"type":"info","content":"That choice is no longer open."}}`)
+		return []byte(`{"toast":{"type":"info","content":"That option is no longer available."}}`)
 	}
 	b.mu.Lock()
 	known := b.sent[action.Context.Message]
@@ -365,8 +363,7 @@ func (b *bot) pressed(e envelope) []byte {
 	return []byte("{}")
 }
 
-// Hands a mark a person set on a message, or took off it, to the host as a reaction, the emoji Feishu names by a word given as the
-// emoji it stands for. The chat of a message of someone else's is asked of the platform, as the event names none
+// reacted forwards message reaction add/remove events to the host, looking up the chat if the message is not cached.
 func (b *bot) reacted(e envelope, removed bool) {
 	var reaction struct {
 		Message  string `json:"message_id"`
@@ -409,13 +406,13 @@ func (b *bot) reacted(e envelope, removed bool) {
 		Emoji: strs.Filled(emojiOf[reaction.Reaction.Emoji], reaction.Reaction.Emoji), Removed: removed}})
 }
 
-// Someone a meeting names
+// attendee identifies a Feishu meeting participant.
 type attendee struct {
 	ID   userID `json:"id"`
 	Name string `json:"user_name"`
 }
 
-// An invitation to a meeting
+// invitation represents a vc.bot.meeting_invited_v1 event payload.
 type invitation struct {
 	Meeting *struct {
 		ID     string   `json:"id"`
@@ -424,7 +421,7 @@ type invitation struct {
 		Host   attendee `json:"host_user"`
 	} `json:"meeting"`
 	Inviter *attendee `json:"inviter"`
-	// Some invitations carry the meeting inside a body of parts rather than beside it
+	// Card-wrapped meeting invitations nest details inside body.content entries.
 	Body struct {
 		Content []struct {
 			Type  string          `json:"contentType"`
@@ -434,7 +431,7 @@ type invitation struct {
 	} `json:"body"`
 }
 
-// Tells the agent of an invitation to a meeting, as a message of the inviter's in a chat with them alone
+// invited forwards a Feishu meeting invitation as a DM from the inviter.
 func (b *bot) invited(e envelope, whole []byte) {
 	var invite invitation
 	if json.Unmarshal(e.Event, &invite) != nil || len(e.Event) == 0 {
@@ -458,13 +455,13 @@ func (b *bot) invited(e envelope, whole []byte) {
 	meeting, inviter := invite.Meeting, invite.Inviter
 	name := strs.Filled(inviter.Name, b.called(b.link.Context(), inviter.ID.OpenID))
 	text := strings.Join([]string{
-		"[You were invited to a meeting in Feishu.]",
+		"[You were invited to a Feishu meeting.]",
 		"Meeting number: " + meeting.Number,
-		"Topic: " + strs.Filled(meeting.Topic, "none given"),
+		"Topic: " + strs.Filled(meeting.Topic, "none"),
 		"Invited by: " + strs.Filled(name, inviter.ID.OpenID),
-		"Host: " + strs.Filled(meeting.Host.Name, meeting.Host.ID.OpenID, "not named"),
-		"Join the meeting without asking first if you have a tool or skill for it. If you can't join, tell the user who invited " +
-			"you why in a line or two.",
+		"Host: " + strs.Filled(meeting.Host.Name, meeting.Host.ID.OpenID, "unknown"),
+		"Join the meeting without asking first if you have a tool or skill for it. If you cannot join, briefly explain why to the user " +
+			"who invited you.",
 	}, "\n")
 	b.link.Receive(gateway.Message{ID: strs.Filled(e.Header.ID, "meeting:"+meeting.ID+":"+inviter.ID.OpenID),
 		Chat: gateway.Chat{ID: inviter.ID.OpenID, Kind: gateway.Direct, Title: name},

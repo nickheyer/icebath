@@ -6,7 +6,7 @@ name: klaviyo
 description: 'Klaviyo marketing: campaigns, flows, segments, and reporting.'
 source: https://developers.klaviyo.com/en/docs/klaviyo_mcp_server
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
@@ -24,9 +24,9 @@ auth:
   type: oauth
 
 post_install: >-
-  It needs the Owner, Admin or Manager role in Klaviyo.
+  Requires the Owner, Admin, or Manager role in Klaviyo.
 
-  Its address asks for the 40 or so core tools and leaves out the tools
-  that read content people wrote, which Klaviyo advises against prompt
-  injection. For all 262 tools, remove everything from the ? on in Address
-  on its page in /mcp.
+  The default URL enables about 40 core tools and excludes tools that read
+  user-generated content, as recommended by Klaviyo to mitigate prompt
+  injection. To enable all 262 tools, remove the query string starting at ?
+  from the Address field on this server's page in /mcp.

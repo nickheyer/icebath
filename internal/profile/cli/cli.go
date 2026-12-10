@@ -27,8 +27,7 @@ func Register(host *cli.CLI) {
 	host.Register(commands{})
 }
 
-// Profile that -p or --profile picks for this run, taken out of the arguments before the command parses them. A value that can't be a
-// profile name, given before the command, is reported on w in English, since no language is known yet, and ends the run with status 2
+// Pick extracts -p/--profile from args before command parsing. If an invalid profile name appears before a subcommand, it writes an error to w and exits with code 2.
 func Pick(args []string, w io.Writer) (string, []string, error) {
 	command := false
 	for i := 0; i < len(args); i++ {
@@ -57,7 +56,7 @@ func Pick(args []string, w io.Writer) (string, []string, error) {
 	return "", args, nil
 }
 
-// Prints why in the command's language, marked as a failure, and ends the command with status 1
+// fail prints err in the command's locale and exits with code 1.
 func fail(cmd *cobra.Command, err error) error {
 	fmt.Fprintln(cmd.OutOrStdout(), "✗ "+strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 	return cli.Exit(1)
@@ -67,7 +66,7 @@ func say(w io.Writer, format string, args ...any) {
 	fmt.Fprintf(w, format+"\n", args...)
 }
 
-// Labels and their values, each value after its label padded to the widest
+// rows aligns key-value pairs into padded label lines.
 func rows(pairs [][2]string) []string {
 	width := 0
 	for _, pair := range pairs {
@@ -97,7 +96,7 @@ func exists(present bool) string {
 	return "Missing"
 }
 
-// Distribution and its version as one value
+// distribution formats a distribution name and version.
 func distribution(name, version string) string {
 	if version == "" {
 		return name + ", version unknown"
@@ -136,8 +135,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			Long: "Shows one profile's details, such as its folder and its model.", Args: cobra.ExactArgs(1), RunE: c.show},
 		c.alias(),
 		&cobra.Command{Use: "rename <old_name> <new_name>", Short: "Rename a profile",
-			Long: "Renames the profile and its folder. The default profile keeps its folder, so for it rename only changes the name shown, and an " +
-				"empty name shows it as default again.",
+			Long: "Renames the profile and its directory. For the default profile, rename updates only its display name " +
+				"(pass an empty string to reset it).",
 			Example: "  icebath profile rename work research\n  icebath profile rename default Home\n  icebath profile rename default \"\"",
 			Args:    cobra.ExactArgs(2), RunE: c.rename},
 		c.export(), c.importArchive(), c.install(), c.update(),
@@ -152,7 +151,7 @@ type commandSet struct {
 	service profilev1connect.ProfileServiceClient
 }
 
-// Bare profile: the profile in use, where it is and what it runs
+// status displays details for the currently active profile.
 func (c *commandSet) status(cmd *cobra.Command, _ []string) error {
 	listed, err := c.service.List(cmd.Context(), &profilev1.ListRequest{})
 	if err != nil {
@@ -182,7 +181,7 @@ func (c *commandSet) status(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// Prints every profile in a table with its model, alias and distribution
+// list prints all profiles in a table with their model, alias, and distribution.
 func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 	listed, err := c.service.List(cmd.Context(), &profilev1.ListRequest{})
 	if err != nil {
@@ -236,20 +235,20 @@ func (c *commandSet) create() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create <profile_name>",
 		Short: "Create a profile",
-		Long: "Creates a profile with its own settings, keys, sessions and skills. Unless you pass --no-credentials, the profile takes your " +
-			"API keys, sign-ins and model from the profile in use, so the profile works at once. --clone also copies your settings, and --clone-from " +
-			"copies them from another profile. A copy with --no-credentials keeps the settings without their keys and sign-ins.",
+		Long: "Creates a profile with isolated settings, keys, sessions, and skills. By default it inherits API keys, sign-ins, and " +
+			"model settings from the active profile unless --no-credentials is set. Use --clone or --clone-from to copy settings " +
+			"from an existing profile.",
 		Example: "  icebath profile create work\n  icebath profile create review --clone-from work",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
 			name := args[0]
 			if cmd.Flags().Changed("clone-from") && strings.TrimSpace(from) == "" {
-				return fail(cmd, errors.New("Give the profile to copy from after --clone-from."))
+				return fail(cmd, errors.New("Specify a source profile after --clone-from."))
 			}
 			cloned := clone || cmd.Flags().Changed("clone-from") || all
 			if (startModel == "") != (startProvider == "") {
-				return fail(cmd, errors.New("--model and --provider go together, because a model is set with the provider that runs it. Give both or neither."))
+				return fail(cmd, errors.New("--model and --provider must both be specified together."))
 			}
 			made, err := c.service.Create(cmd.Context(), &profilev1.CreateRequest{Name: name, Clone: clone, From: from, All: all, Channels: channels,
 				SyncImports: syncImports, NoSkills: noSkills, NoCredentials: noCredentials, Model: startModel,
@@ -257,21 +256,21 @@ func (c *commandSet) create() *cobra.Command {
 			if err != nil {
 				return fail(cmd, err)
 			}
-			say(out, "\n✓ Created the profile %s in %s.", made.GetProfile().GetName(), made.GetPath())
+			say(out, "\n✓ Created profile %s in %s.", made.GetProfile().GetName(), made.GetPath())
 			if cloned {
 				if all {
-					say(out, "Copied every file from %s except its sessions, scheduled jobs, webhooks, backups and checkpoints.", made.GetSource())
+					say(out, "Copied all files from %s except sessions, scheduled jobs, webhooks, backups, and checkpoints.", made.GetSource())
 				} else {
-					say(out, "Copied the settings file, keys file, SOUL.md and skills from %s.", made.GetSource())
+					say(out, "Copied config.yaml, .env, SOUL.md, and skills from %s.", made.GetSource())
 					if extensions := clonedExtensions(made.GetPath()); len(extensions) > 0 {
-						say(out, "Copied its extensions too: %s.", strings.Join(extensions, ", "))
+						say(out, "Copied extensions: %s.", strings.Join(extensions, ", "))
 					}
 				}
 				if syncImports {
 					if fsx.IsFile(filepath.Join(made.GetPath(), "import-sync.json")) {
-						say(out, "Copied import-sync.json, which records the imports %s made from other agents such as Claude Code and Codex.", made.GetSource())
+						say(out, "Copied import-sync.json from %s to sync imports from other agents (Claude Code, Codex).", made.GetSource())
 					} else {
-						say(out, "%s has no import-sync.json, the record of agents it imported from, so there was none to copy.", made.GetSource())
+						say(out, "%s has no import-sync.json, so agent import sync was skipped.", made.GetSource())
 					}
 				}
 			}
@@ -281,7 +280,7 @@ func (c *commandSet) create() *cobra.Command {
 			canon := made.GetProfile().GetName()
 			aliased := !noAlias && aliasCreated(out, canon)
 			if made.GetKeys() {
-				say(out, "Copied the API keys from %s.", made.GetLaunch())
+				say(out, "Copied API keys from %s.", made.GetLaunch())
 			}
 			for _, note := range made.GetNotes() {
 				say(out, "%s", note)
@@ -290,7 +289,7 @@ func (c *commandSet) create() *cobra.Command {
 				say(out, "⚠ %s", strs.Sentence(warning))
 			}
 			display := filepath.Clean(made.GetPath())
-			// The alias opens the profile when there is one, otherwise the flag does
+			// Prefer the alias command if created; otherwise show the -p flag invocation.
 			command := "icebath -p " + canon
 			if aliased {
 				command = canon
@@ -325,7 +324,7 @@ func (c *commandSet) create() *cobra.Command {
 	return cmd
 }
 
-// Extensions copied into a new profile, by folder name
+// clonedExtensions returns directory names inside dir/extensions.
 func clonedExtensions(dir string) []string {
 	entries, err := os.ReadDir(filepath.Join(dir, "extensions"))
 	if err != nil {
@@ -340,7 +339,7 @@ func clonedExtensions(dir string) []string {
 	return out
 }
 
-// Prints a check mark before each line of what an act did, then a warning mark before each line of what failed. Empty lines are left out
+// report prints non-empty completion lines with checkmarks and failure lines with warnings.
 func report(out io.Writer, done, failed []string) {
 	for _, line := range done {
 		if line != "" {
@@ -354,16 +353,16 @@ func report(out io.Writer, done, failed []string) {
 	}
 }
 
-// Writes an alias for a new profile and says where, why none was made, or that its folder is off the PATH. Whether the alias opens it now
+// aliasCreated creates a shell alias for a new profile and reports whether it is immediately runnable on PATH.
 func aliasCreated(out io.Writer, name string) bool {
 	collision, err := profile.Collision(name)
 	if err != nil {
-		say(out, "⚠ No alias was made: %s", strs.Sentence(err.Error()))
+		say(out, "⚠ Could not create alias: %s", strs.Sentence(err.Error()))
 		return false
 	}
 	if collision != "" {
-		say(out, "\n⚠ No alias named %s was made. %s", name, strs.Sentence(collision))
-		say(out, "  To give it another name, run icebath profile alias %s --name NAME.", name)
+		say(out, "\n⚠ Could not create alias %s. %s", name, strs.Sentence(collision))
+		say(out, "  To use a different name, run icebath profile alias %s --name NAME.", name)
 		say(out, "  Or open the profile with icebath -p %s.", name)
 		return false
 	}
@@ -372,14 +371,14 @@ func aliasCreated(out io.Writer, name string) bool {
 		say(out, "⚠ %s", strs.Sentence(err.Error()))
 		return false
 	}
-	say(out, "✓ Made the alias %s, a command that opens this profile.", path)
+	say(out, "✓ Created alias %s to open this profile.", path)
 	onPath, err := profile.AliasesOnPath()
 	if err != nil || onPath {
 		return err == nil
 	}
 	dir, _ := profile.AliasDir()
-	say(out, "\n⚠ %s is not on your PATH, so the alias does not work yet.", dir)
-	say(out, "  Add this line to your shell's startup file, such as ~/.bashrc or ~/.zshrc:")
+	say(out, "\n⚠ %s is not in your PATH, so the alias will not work yet.", dir)
+	say(out, "  Add this line to your shell startup file (such as ~/.bashrc or ~/.zshrc):")
 	say(out, `    export PATH="$HOME/.local/bin:$PATH"`)
 	return false
 }
@@ -437,7 +436,7 @@ func (c *commandSet) delete() *cobra.Command {
 			if !yes {
 				console := cli.NewConsole(cmd)
 				say(out, "")
-				typed, ok := console.Input(fmt.Sprintf("Type %s to delete it for good, or press enter to keep it: ", p.GetName()))
+				typed, ok := console.Input(fmt.Sprintf("Type %s to confirm permanent deletion, or press Enter to cancel: ", p.GetName()))
 				if !ok {
 					say(out, "")
 				}
@@ -446,17 +445,17 @@ func (c *commandSet) delete() *cobra.Command {
 					return nil
 				}
 			}
-			// The other windows on it were listed above, and the user agreed to delete it anyway
+			// User confirmed deletion above, including any other open terminals listed.
 			done, err := c.service.Delete(cmd.Context(), &profilev1.DeleteRequest{Name: p.GetName(), Others: true})
 			if err != nil {
 				return fail(cmd, err)
 			}
 			report(out, done.GetDone(), done.GetFailed())
 			if done.GetFailure() != "" {
-				say(out, "✗ %s Remove it yourself.", strs.Sentence(done.GetFailure()))
+				say(out, "✗ %s Remove it manually.", strs.Sentence(done.GetFailure()))
 				return cli.Exit(1)
 			}
-			say(out, "\n✓ Deleted the profile %s.", p.GetName())
+			say(out, "\n✓ Deleted profile %s.", p.GetName())
 			return nil
 		},
 	}
@@ -469,7 +468,7 @@ func (c *commandSet) show(cmd *cobra.Command, args []string) error {
 	shown, err := c.service.Show(cmd.Context(), &profilev1.ShowRequest{Name: args[0]})
 	if err != nil {
 		if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeNotFound {
-			say(out, "✗ There is no profile named %s. Run icebath profile list to see your profiles.", args[0])
+			say(out, "✗ Profile %s does not exist. Run icebath profile list to see your profiles.", args[0])
 			return cli.Exit(1)
 		}
 		return fail(cmd, err)
@@ -480,7 +479,7 @@ func (c *commandSet) show(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// Lines of what a profile is, which the command prints and the profiles screen shows
+// ShowLines formats summary lines for a profile.
 func ShowLines(p *profilev1.Profile) []string {
 	facts := [][2]string{{"Profile", profile.Label(p.GetName(), p.GetDisplayName())}, {"Folder", p.GetPath()}}
 	if m := model(p); m != "" {
@@ -500,7 +499,7 @@ func ShowLines(p *profilev1.Profile) []string {
 	}
 	lines := append([]string{""}, rows(facts)...)
 	if p.GetDistribution() != "" {
-		lines = append(lines, "Run icebath profile info "+p.GetName()+" to see everything its distribution says.")
+		lines = append(lines, "Run icebath profile info "+p.GetName()+" to see distribution details.")
 	}
 	return append(lines, "")
 }
@@ -511,8 +510,8 @@ func (c *commandSet) alias() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "alias <profile_name>",
 		Short: "Create a launcher command for a profile",
-		Long: "Makes a small command named after the profile, such as work, that runs icebath on that profile. --name gives the command " +
-			"another name, and --remove deletes it.",
+		Long: "Creates a launcher command named after the profile (such as work) that runs icebath on that profile. Use --name for a custom " +
+			"command name, or --remove to delete it.",
 		Example: "  icebath profile alias work\n  icebath profile alias work --remove",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -526,14 +525,14 @@ func (c *commandSet) alias() *cobra.Command {
 				return fail(cmd, err)
 			}
 			_, err := c.service.Show(cmd.Context(), &profilev1.ShowRequest{Name: name})
-			// Any failure besides a missing profile or a name that can't be a profile ends the command
+			// Abort on errors other than missing or invalid profile names.
 			if code := connect.CodeOf(err); err != nil && code != connect.CodeNotFound && code != connect.CodeInvalidArgument {
 				return fail(cmd, err)
 			}
 			present := err == nil
 			if remove {
 				if aliasName != "" && !present {
-					say(out, "✗ There is no profile named %s. Run icebath profile list to see your profiles.", name)
+					say(out, "✗ Profile %s does not exist. Run icebath profile list to see your profiles.", name)
 					return cli.Exit(1)
 				}
 				removed, err := profile.RemoveAlias(alias)
@@ -541,17 +540,17 @@ func (c *commandSet) alias() *cobra.Command {
 				case err != nil:
 					return fail(cmd, err)
 				case removed:
-					say(out, "✓ Removed the alias %s.", alias)
+					say(out, "✓ Removed alias %s.", alias)
 				case !present:
-					say(out, "✗ There is no alias named %s and no profile named %s.", alias, name)
+					say(out, "✗ Neither alias %s nor profile %s exists.", alias, name)
 					return cli.Exit(1)
 				default:
-					say(out, "There is no alias named %s to remove.", alias)
+					say(out, "Alias %s does not exist.", alias)
 				}
 				return nil
 			}
 			if !present {
-				say(out, "✗ There is no profile named %s. Run icebath profile list to see your profiles.", name)
+				say(out, "✗ Profile %s does not exist. Run icebath profile list to see your profiles.", name)
 				return cli.Exit(1)
 			}
 			collision, err := profile.Collision(alias)
@@ -559,7 +558,7 @@ func (c *commandSet) alias() *cobra.Command {
 				return fail(cmd, err)
 			}
 			if collision != "" {
-				say(out, "✗ No alias named %s was made. %s", alias, strs.Sentence(collision))
+				say(out, "✗ Could not create alias %s. %s", alias, strs.Sentence(collision))
 				return cli.Exit(1)
 			}
 			target := ""
@@ -571,16 +570,16 @@ func (c *commandSet) alias() *cobra.Command {
 				say(out, "⚠ %s", strs.Sentence(err.Error()))
 				return nil
 			}
-			say(out, "✓ Made the alias %s, a command that opens icebath on %s.", path, name)
+			say(out, "✓ Created alias %s to open icebath on %s.", path, name)
 			if onPath, err := profile.AliasesOnPath(); err == nil && !onPath {
 				dir, _ := profile.AliasDir()
-				say(out, "⚠ %s is not on your PATH, so the alias does not work yet.", dir)
+				say(out, "⚠ %s is not in your PATH, so the alias will not work yet.", dir)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&remove, "remove", false, "Remove the alias command instead")
-	cmd.Flags().StringVar(&aliasName, "name", "", "Name of the alias command, instead of the profile's name")
+	cmd.Flags().StringVar(&aliasName, "name", "", "Custom alias command name instead of the profile name")
 	return cmd
 }
 
@@ -590,10 +589,10 @@ func (c *commandSet) rename(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail(cmd, err)
 	}
-	// Windows that work on it follow it to the new name once the user agrees
+	// Confirm before migrating open terminals to the new profile name.
 	if windows := done.GetWindows(); windows > 0 {
-		say(out, "%s They follow it to %s.", elsewhere(done.GetName(), windows), args[1])
-		if !cli.NewConsole(cmd).Confirm("Rename it anyway?", false) {
+		say(out, "%s They will switch to %s.", elsewhere(done.GetName(), windows), args[1])
+		if !cli.NewConsole(cmd).Confirm("Rename anyway?", false) {
 			say(out, "Nothing was renamed.")
 			return nil
 		}
@@ -601,24 +600,24 @@ func (c *commandSet) rename(cmd *cobra.Command, args []string) error {
 			return fail(cmd, err)
 		}
 	}
-	// The default profile keeps its name: it shows the name given, or default again when the name given is empty
+	// Renaming default updates only its display name; empty resets it to default.
 	canon, _ := profile.Normalize(args[0])
 	switch {
 	case canon == profile.Default && done.GetName() == profile.Default:
-		say(out, "✓ The default profile shows as default again.")
+		say(out, "✓ Default profile display name cleared.")
 		return nil
 	case canon == profile.Default:
-		say(out, "✓ The default profile now shows as %s. Its name stays default.", done.GetName())
+		say(out, "✓ Default profile is now displayed as %s (canonical name remains default).", done.GetName())
 		return nil
 	}
 	renamed := done.GetName()
 	report(out, done.GetDone(), done.GetFailed())
-	say(out, "\n✓ Renamed the profile %s to %s.", canon, renamed)
-	say(out, "Its folder is %s.\n", done.GetPath())
+	say(out, "\n✓ Renamed profile %s to %s.", canon, renamed)
+	say(out, "Directory: %s.\n", done.GetPath())
 	return nil
 }
 
-// Writes a profile's archive where asked, otherwise in the folder exports go to, and says where
+// Export saves a profile archive to output (or the default export directory if empty) and returns the profile name and file path.
 func Export(cmd *cobra.Command, service profilev1connect.ProfileServiceClient, name, output string) (string, string, error) {
 	exported, err := service.Export(cmd.Context(), &profilev1.ExportRequest{Name: name})
 	if err != nil {
@@ -641,7 +640,7 @@ func (c *commandSet) export() *cobra.Command {
 			if err != nil {
 				return fail(cmd, err)
 			}
-			say(cmd.OutOrStdout(), "✓ Saved the profile %s to %s.", name, path)
+			say(cmd.OutOrStdout(), "✓ Saved profile %s to %s.", name, path)
 			return nil
 		},
 	}
@@ -661,7 +660,7 @@ func (c *commandSet) importArchive() *cobra.Command {
 			out := cmd.OutOrStdout()
 			data, err := os.ReadFile(fsx.ExpandHome(args[0]))
 			if errors.Is(err, fs.ErrNotExist) {
-				return fail(cmd, errors.New("There is no file at "+args[0]+"."))
+				return fail(cmd, errors.New("File not found: "+args[0]+"."))
 			}
 			if err != nil {
 				return fail(cmd, err)
@@ -670,10 +669,10 @@ func (c *commandSet) importArchive() *cobra.Command {
 			if err != nil {
 				return fail(cmd, err)
 			}
-			say(out, "✓ Imported the profile %s into %s.", imported.GetName(), imported.GetPath())
+			say(out, "✓ Imported profile %s into %s.", imported.GetName(), imported.GetPath())
 			if collision, err := profile.Collision(imported.GetName()); err == nil && collision == "" {
 				if path, err := profile.MakeAlias(imported.GetName(), ""); err == nil {
-					say(out, "  Made the alias %s, a command that opens this profile.", path)
+					say(out, "  Created alias %s to open this profile.", path)
 				} else {
 					say(out, "⚠ %s", strs.Sentence(err.Error()))
 				}
@@ -686,7 +685,7 @@ func (c *commandSet) importArchive() *cobra.Command {
 	return cmd
 }
 
-// Distribution source for the server: a git address as given, a local folder made absolute
+// source returns a git URL as-is or resolves a local directory to an absolute path.
 func source(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	expanded := fsx.ExpandHome(trimmed)
@@ -698,7 +697,7 @@ func source(raw string) string {
 	return trimmed
 }
 
-// Lines of what an install would do, which the command prints and the profiles screen shows
+// PlanLines formats a distribution install plan for CLI output.
 func PlanLines(plan *profilev1.Plan) []string {
 	m := plan.GetManifest()
 	lines := []string{"", "Distribution: " + distribution(m.GetName(), m.GetVersion())}
@@ -718,16 +717,16 @@ func PlanLines(plan *profilev1.Plan) []string {
 	}
 	if plan.GetExisting() {
 		if plan.GetDistribution() {
-			lines = append(lines, "  The profile already exists, and only the distribution's files are replaced.")
+			lines = append(lines, "  This profile already exists; only distribution-owned files will be replaced.")
 		} else {
-			lines = append(lines, "  ⚠ The profile exists already and was not installed from a distribution.",
-				"    Installing here replaces its SOUL.md and mcp.json, and every skill or scheduled job",
-				"    that has the name of one the distribution brings.", "    Your memories, sessions, sign-ins in auth.json and keys file stay,",
-				"    but your own changes to files the distribution owns are lost.")
+			lines = append(lines, "  ⚠ This profile already exists and was not installed from a distribution.",
+				"    Installing here replaces SOUL.md, mcp.json, and any skill or scheduled job",
+				"    matching one in the distribution.", "    Your memories, sessions, auth.json sign-ins, and .env keys stay,",
+				"    but local changes to distribution-owned files will be overwritten.")
 		}
-		// An install replaces the profile settings with the distribution's settings. Only an update leaves them
+		// Fresh installs overwrite config.yaml; updates preserve it unless forced.
 		if !plan.GetPreservesConfig() {
-			lines = append(lines, "  Its settings file config.yaml is replaced with the distribution's when it brings one.")
+			lines = append(lines, "  Settings in config.yaml will be replaced with the distribution copy if included.")
 		}
 	}
 	if len(m.GetEnv()) > 0 {
@@ -739,7 +738,7 @@ func PlanLines(plan *profilev1.Plan) []string {
 			}
 			switch {
 			case r.GetSet():
-				words += ", set already"
+				words += ", already set"
 			case r.GetRequired():
 				words += ", not set yet"
 			}
@@ -751,7 +750,7 @@ func PlanLines(plan *profilev1.Plan) []string {
 		}
 	}
 	if plan.GetHasCron() {
-		lines = append(lines, "", "  This distribution brings scheduled jobs in cron/jobs.json, which run on their schedules while icebath runs.")
+		lines = append(lines, "", "  This distribution includes scheduled jobs in cron/jobs.json, which run while icebath is running.")
 	}
 	return lines
 }
@@ -760,10 +759,9 @@ func (c *commandSet) install() *cobra.Command {
 	var name string
 	var alias, force, yes bool
 	cmd := &cobra.Command{
-		Use:   "install <source>",
-		Short: "Install a ready-made profile from git or a folder",
-		Long: "Installs a profile distribution, a ready-made profile kept in a git repository or a folder. install shows what it will set " +
-			"up and asks first.",
+		Use:     "install <source>",
+		Short:   "Install a ready-made profile from git or a folder",
+		Long:    "Installs a profile distribution from a git repository or local directory, previewing changes and prompting before applying them.",
 		Example: "  icebath profile install https://github.com/you/research-profile\n  icebath profile install ./research-profile --alias",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -794,13 +792,13 @@ func (c *commandSet) install() *cobra.Command {
 					}
 				}
 			}
-			say(out, "\n✓ Installed the profile %s, version %s.", m.GetName(), m.GetVersion())
-			say(out, "  Its folder is %s.", plan.GetTarget())
+			say(out, "\n✓ Installed profile %s (version %s).", m.GetName(), m.GetVersion())
+			say(out, "  Directory: %s.", plan.GetTarget())
 			if len(m.GetEnv()) > 0 {
-				say(out, "  Next, copy .env.EXAMPLE to .env in that folder and fill in the required keys:\n    %s/.env.EXAMPLE", plan.GetTarget())
+				say(out, "  Next, copy .env.EXAMPLE to .env in that directory and fill in the required keys:\n    %s/.env.EXAMPLE", plan.GetTarget())
 			}
 			if plan.GetHasCron() {
-				say(out, "  It brought scheduled jobs in %s/cron/jobs.json, which run on their schedules while icebath runs.", plan.GetTarget())
+				say(out, "  Scheduled jobs were added in %s/cron/jobs.json and run while icebath is running.", plan.GetTarget())
 			}
 			say(out, "\n  Open it with icebath -p %s.", m.GetName())
 			return nil
@@ -833,24 +831,24 @@ func (c *commandSet) update() *cobra.Command {
 				return fail(cmd, err)
 			}
 			if !current.GetFound() {
-				say(out, "✗ %s was not installed from a distribution, because it has no distribution.yaml. Only a profile installed with "+
+				say(out, "✗ %s was not installed from a distribution (missing distribution.yaml). Only profiles installed with "+
 					"icebath profile install can be updated.", canon)
 				return cli.Exit(1)
 			}
 			if !yes {
 				from := current.GetManifest().GetSource()
 				if from == "" {
-					from = "a source icebath did not record"
+					from = "an unrecorded source"
 				}
-				say(out, "\nUpdating %s pulls it again from %s.", canon, from)
-				say(out, "  It is at version %s now.", current.GetManifest().GetVersion())
+				say(out, "\nUpdating %s re-fetches it from %s.", canon, from)
+				say(out, "  Current version: %s.", current.GetManifest().GetVersion())
 				if forceConfig {
-					say(out, "  Because you passed --force-config, its settings file config.yaml is replaced.")
+					say(out, "  Because --force-config was passed, config.yaml will be replaced.")
 				} else {
-					say(out, "  Its settings file config.yaml is not changed. --force-config would replace it.")
+					say(out, "  config.yaml will not be changed (pass --force-config to replace it).")
 				}
-				say(out, "  Its memories, sessions, sign-ins and keys file are not touched.")
-				if !cli.NewConsole(cmd).Agree(fmt.Sprintf("\nUpdate the profile %s now? [y/N] ", canon), false) {
+				say(out, "  Memories, sessions, sign-ins, and .env keys will not be touched.")
+				if !cli.NewConsole(cmd).Agree(fmt.Sprintf("\nUpdate profile %s now? [y/N] ", canon), false) {
 					say(out, "Nothing was updated.")
 					return nil
 				}
@@ -884,7 +882,7 @@ func (c *commandSet) info(cmd *cobra.Command, args []string) error {
 		return fail(cmd, err)
 	}
 	if !found.GetFound() {
-		say(out, "%s was not installed from a distribution, because it has no distribution.yaml.", args[0])
+		say(out, "%s was not installed from a distribution (missing distribution.yaml).", args[0])
 		return nil
 	}
 	for _, line := range InfoLines(found.GetManifest()) {
@@ -893,7 +891,7 @@ func (c *commandSet) info(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// Lines of a distribution's manifest, which the command prints and the profiles screen shows
+// InfoLines formats a distribution manifest for CLI output.
 func InfoLines(m *profilev1.Manifest) []string {
 	facts := [][2]string{{"Distribution", m.GetName()}, {"Version", m.GetVersion()}}
 	for _, row := range [][2]string{{"Description", m.GetDescription()}, {"Author", m.GetAuthor()}, {"License", m.GetLicense()},
@@ -925,13 +923,13 @@ func InfoLines(m *profilev1.Manifest) []string {
 	return append(lines, "")
 }
 
-// Sentence about the other terminals working on a profile, printed before a rename or delete. Empty when there are none
+// elsewhere returns a message listing other terminals using profile name, or empty if none.
 func elsewhere(name string, windows int32) string {
 	switch {
 	case windows == 1:
-		return "Another icebath terminal works on " + name + "."
+		return "Another icebath terminal is using " + name + "."
 	case windows > 1:
-		return fmt.Sprintf("%d other icebath terminals work on %s.", windows, name)
+		return fmt.Sprintf("%d other icebath terminals are using %s.", windows, name)
 	}
 	return ""
 }

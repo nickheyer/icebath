@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// TestPrincipalForms checks that every sender kind builds its principal, and that Kind and Subject read each principal back.
+// TestPrincipalForms verifies Principal construction and Kind/Subject/Prefix accessors.
 func TestPrincipalForms(t *testing.T) {
 	cases := []struct {
 		kind    PrincipalKind
@@ -31,38 +31,37 @@ func TestPrincipalForms(t *testing.T) {
 			t.Errorf("%s.With(%q) = %q, want %q", c.kind, c.subject, got, c.want)
 		}
 		if got.Kind() != c.kind || got.Subject() != c.subject {
-			t.Errorf("%q reads back as kind %q and subject %q, want %q and %q", got, got.Kind(), got.Subject(), c.kind, c.subject)
+			t.Errorf("%q parsed as kind=%q subject=%q, want kind=%q subject=%q", got, got.Kind(), got.Subject(), c.kind, c.subject)
 		}
 		if c.subject != "" && !strings.HasPrefix(string(got), c.kind.Prefix()) {
-			t.Errorf("%q does not start with %s.Prefix() = %q", got, c.kind, c.kind.Prefix())
+			t.Errorf("%q missing prefix %q", got, c.kind.Prefix())
 		}
 	}
 	if CronPrincipal != PrincipalCron.With("") || CronPrincipal.Kind() != PrincipalCron || CronPrincipal.Subject() != "" {
-		t.Errorf("CronPrincipal = %q with kind %q, want only the scheduler kind", CronPrincipal, CronPrincipal.Kind())
+		t.Errorf("CronPrincipal = %q (kind %q), want singleton cron-owner", CronPrincipal, CronPrincipal.Kind())
 	}
 	if PrincipalMessaging.Prefix() != "messaging:" {
 		t.Errorf("PrincipalMessaging.Prefix() = %q, want messaging:", PrincipalMessaging.Prefix())
 	}
 	if strings.HasPrefix(string(PrincipalMessaging.With("slack")), PrincipalLocal.Prefix()) {
-		t.Error("a chat app principal starts with the local prefix")
+		t.Error("messaging principal unexpectedly matched local prefix")
 	}
 }
 
-// TestIdentity checks the identity text rule: empty text, text that is not UTF-8 and text past 1024 characters are invalid_params
-// refusals for the named field, and characters count by code point, not by byte.
+// TestIdentity verifies UTF-8 and 1024-rune length limits for Identity and Principal.Check.
 func TestIdentity(t *testing.T) {
 	refused := []struct {
 		name, value string
 	}{
 		{"empty", ""},
 		{"1025 characters", strings.Repeat("p", 1025)},
-		{"1025 characters past ASCII", strings.Repeat("é", 1025)},
-		{"not UTF-8", "p\xff"},
+		{"1025 non-ASCII characters", strings.Repeat("é", 1025)},
+		{"invalid UTF-8", "p\xff"},
 	}
 	for _, c := range refused {
 		err := Identity("principal_id", c.value)
 		if !errors.Is(err, fault.Refuse(fault.ReasonInvalidParams, "principal_id", "")) {
-			t.Errorf("%s: Identity = %v, want an invalid_params refusal for principal_id", c.name, err)
+			t.Errorf("%s: Identity = %v, want invalid_params for principal_id", c.name, err)
 		}
 	}
 	for _, value := range []string{"p", strings.Repeat("p", 1024), strings.Repeat("é", 1024), "local:host:1", " "} {
@@ -71,14 +70,14 @@ func TestIdentity(t *testing.T) {
 		}
 	}
 	if err := Principal("").Check(); !errors.Is(err, fault.Refuse(fault.ReasonInvalidParams, "principal_id", "")) {
-		t.Errorf("Principal(\"\").Check() = %v, want an invalid_params refusal for principal_id", err)
+		t.Errorf("Principal(\"\").Check() = %v, want invalid_params for principal_id", err)
 	}
 	if err := PrincipalAPI.With("key-1").Check(); err != nil {
-		t.Errorf("an API principal failed Check: %v", err)
+		t.Errorf("API principal Check failed: %v", err)
 	}
 }
 
-// TestRequestID checks that a request id the client sent passes through, and that an empty id becomes a fresh random id.
+// TestRequestID verifies passthrough of non-empty IDs and 32-hex random ID generation when empty.
 func TestRequestID(t *testing.T) {
 	if got := RequestID("req-1"); got != "req-1" {
 		t.Errorf("RequestID(req-1) = %q, want req-1", got)
@@ -90,6 +89,6 @@ func TestRequestID(t *testing.T) {
 		}
 	}
 	if first == second {
-		t.Errorf("two minted request ids are both %q", first)
+		t.Errorf("generated duplicate request IDs %q", first)
 	}
 }

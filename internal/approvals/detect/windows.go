@@ -6,37 +6,31 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// The Windows rules of the hardline floor: power off, format, disk wipe and the recursive delete of a drive root, reachable bare, as from
-// Git Bash, or behind a powershell, pwsh or cmd launcher. Backslashes reach them as /, flattened by the Windows path variant
+// Windows hardline floor rules (shutdown, format, disk wipe, and drive-root deletion) reachable directly or via powershell/pwsh/cmd.
+// Windows path variants normalize backslashes to / before matching.
 const (
-	// A drive root: C:/, C:/* or C:/*.*
+	// Drive root prefix (C:/, C:/*, or C:/*.*).
 	driveRoot = `[a-z]:/+(?:\*(?:\.\*)?)?`
-	// A quoted drive root that ends its shell word past ./, .. and globs, or at a glued redirect such as >nul: "C:\"*.* is the root, and
-	// "C:\"Users\me one word naming a folder below it. A bare root carries each rule's own end
+	// Quoted drive root ending its shell word after optional ./, .., globs, or glued redirections.
 	driveQuoted = `["'](?:` + driveRoot + `)["'](?:(?:\.\.?)?/)*(?:\.\.?)?(?:\*(?:\.\*)?)?(?=\s|$|[)` + "`" + `;|&<>])`
-	// A cmdlet name ends its word: Stop-Computer.ps1 and Clear-Disk-Report name other commands
+	// Word boundary preventing cmdlet prefixes like Stop-Computer.ps1 from matching.
 	cmdletEnd = `(?![\w.\\/-])`
-	// Fails where the same statement holds a bare -WhatIf, which only previews. A quote, variable, splat, subexpression or comment before
-	// it, or a comma right before it (srv1, -WhatIf is an element of a list), voids it, and so does any -WhatIf:<value>; a closing quote
-	// may only end it, as in pwsh -c "... -WhatIf". A bare CR ends the statement too, and the guarded cmdlet named again later voids it: a
-	// quoted newline of pwsh -c is masked to a blank, so -WhatIf<LF>Clear-Disk 1 reaches here as -WhatIf Clear-Disk 1
+	// Negative lookahead matching only when a statement omits an unquoted bare -WhatIf preview flag.
 	psNotWhatIf = `(?!(?=(?:[^\r\n;&|"'` + "`" + `(){}$@#]*[^\r\n;&|"'` + "`" + `(){}$@#\s,])?\s+-whatif(?:\s|["']?$))` +
 		`(?![^\r\n;&|"'` + "`" + `(){}$@#]*-whatif:)(?![^\r\n;&|]*\s(?:clear-disk|(?:restart|stop)-computer)(?![\w.\\/-])))`
-	// Cmdlets whose -WhatIf previews without acting
+	// Cmdlets supporting -WhatIf preview exemptions.
 	psWhatIfGuarded = `(?<![\w.\\/-])(?:clear-disk|(?:restart|stop)-computer)` + cmdletEnd
 )
 
 var (
-	// A guarded cmdlet with no real -WhatIf of its own, read in one statement
+	// Matches a guarded cmdlet lacking a valid -WhatIf in a single statement.
 	whatIfUnguarded = regexp2.MustCompile(dialect(psWhatIfGuarded+psNotWhatIf), regexp2.IgnoreCase)
-	// Any other destructive verb, which voids the preview wherever it is: a masked quoted newline joins its statement onto the guarded
-	// one, so the -WhatIf of pwsh -c "Clear-Disk 0<CR>Format-Volume C -WhatIf" would cover Clear-Disk
+	// Matches any other destructive verb that invalidates a -WhatIf preview across the command.
 	whatIfOtherHardline = regexp2.MustCompile(dialect(`(?<![\w.\\/$-])(?:format-volume|format(?:\.com)?|remove-item|ri|rm|rd|rmdir|del`+
 		`|erase|mkfs(?:\.\w+)?|dd|kill|shutdown|reboot|halt|poweroff|init|telinit|systemctl)(?![\w-])`), regexp2.IgnoreCase)
 )
 
-// Whether every guarded cmdlet only previews: each statement naming one has its own real -WhatIf, and no other destructive verb is
-// anywhere in the command. PowerShell ends a statement at CR, LF, NEL, U+2028 and U+2029 as well as at ; & and |
+// whatIfPreviewIsReal reports whether every guarded cmdlet statement includes its own -WhatIf and no other destructive verb appears.
 func whatIfPreviewIsReal(command string) bool {
 	if matches(whatIfOtherHardline, command) {
 		return false
@@ -49,7 +43,7 @@ func whatIfPreviewIsReal(command string) bool {
 	return true
 }
 
-// Whether r ends a PowerShell statement
+// statementBreak reports whether r terminates a PowerShell statement.
 func statementBreak(r rune) bool {
 	switch r {
 	case '\r', '\n', '\u0085', '\u2028', '\u2029', ';', '&', '|':
@@ -58,18 +52,13 @@ func statementBreak(r rune) bool {
 	return false
 }
 
-// Command position of a Windows rule: cmdpos or a bare CR, which PowerShell reads as a statement break where bash does not, then
-// optionally a powershell, pwsh or cmd launcher with its switches, each with at most one bare value (-ExecutionPolicy Bypass), and an
-// opening quote around the script. -File is not stepped over: its operand is a script path (pwsh -File Stop-Computer.ps1), not code
+// winCmdPos anchors Windows rules at cmdpos or bare CR, optionally followed by a powershell/pwsh/cmd launcher and switches (excluding -File).
 func winCmdPos(cmdpos string) string {
 	return `(?:\r[^\S\r]*|` + cmdpos + `)(?:(?:[^\s;&|"'` + "`" + `]*[\\/])?(?:powershell|pwsh|cmd)(?:\.exe)?` +
 		`(?:[^\S\r\n]+(?:-(?!f(?:i(?:le?)?)?(?:[\s:]|$))|/)[^\s"']+(?:[^\S\r\n]+\w+(?=[^\S\r\n]+[-/"']))?)*[^\S\r\n]+["']?)?`
 }
 
-// The Windows rules of the hardline floor anchored at cmdpos, in upstream's order. Shutdown and Clear-Disk hold their -WhatIf
-// exemption; Format-Volume's -WhatIf does not work, so it has none. The drive-root deletes leave C:/build, a bare C: (the drive's
-// working folder) and a delete a literal PowerShell -Include narrows to the next rules; a , starts or ends a root in a list, as a glued
-// >nul ends it
+// windowsHardlineRules returns Windows hardline rules anchored at cmdpos in evaluation order.
 func windowsHardlineRules(cmdpos string) []rule {
 	win := winCmdPos(cmdpos)
 	return []rule{
@@ -84,8 +73,7 @@ func windowsHardlineRules(cmdpos string) []rule {
 	}
 }
 
-// The two rules with a -WhatIf exemption, without it, by description: what the floor reads when a command names whatif and the preview
-// is not real
+// windowsStrictRules returns strict patterns without -WhatIf exemptions when a command's preview is incomplete.
 func windowsStrictRules(cmdpos string) map[string]string {
 	win := winCmdPos(cmdpos)
 	return map[string]string{

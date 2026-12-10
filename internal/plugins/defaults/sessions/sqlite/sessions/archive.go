@@ -14,8 +14,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// botChatKept is the condition over alias s that keeps the Bot Session out of an archive by filter, by its title alone, since a summary
-// moves the title onto the newest session: an archive on purpose releases the title, which only the archive of that one session may do
+// botChatKept excludes the Bot Session from filtered archiving by title. Compaction moves that title to the newest session, so
+// only explicit single-session archive releases it.
 const botChatKept = `COALESCE(s.title, '') <> '` + sessions.BotChat + `'`
 
 func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) (*sessionsv1.ArchiveResponse, error) {
@@ -30,14 +30,13 @@ func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) 
 		return out, nil
 	}
 	archived := 0
-	// hidden has every session that the archive hid, by the profile that each one was on as it was hidden
+	// hidden maps profile name to newly hidden session IDs for deletion notifications.
 	hidden := map[string][]string{}
 	var kept []*sessionsv1.Session
 	for _, session := range out.GetSessions() {
 		chain, err := s.archive(ctx, session.GetId(), false)
 		if err != nil {
-			// A session that another process took up after the read stays, the way a prune leaves it, and a conversation pinned since the
-			// read stays and counts as pinned
+			// Skip sessions acquired by another process or pinned since listing.
 			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
 				continue
 			}
@@ -58,22 +57,19 @@ func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) 
 	return out, nil
 }
 
-// gather adds the sessions in more to hidden, both by profile
+// gather appends the session IDs in more into hidden by profile.
 func gather(hidden, more map[string][]string) {
 	for profile, ids := range more {
 		hidden[profile] = append(hidden[profile], ids...)
 	}
 }
 
-// errArchivePinned is the refusal of an archive of a listed session whose conversation was pinned after the listing, which the archive
-// leaves as it is
-var errArchivePinned = errors.New("The conversation was pinned after it was listed, so it was not archived.")
+// errArchivePinned is returned when a session in the conversation was pinned after listing.
+var errArchivePinned = errors.New("Conversation was pinned after listing, so it was not archived.")
 
-// archive sets the archived flag on the session and on every other session in its conversation, and returns the conversation by the
-// profile that each session is on, read in the transaction that hides them. A conversation that holds a pinned session refuses with
-// errArchivePinned, because both callers archive what a listing without pinned conversations showed. A deliberate archive clears the
-// record that the idle sweep archived them. With automatic set, the idle sweep records that it archived the sessions it hides, and a
-// session that was archived before keeps the record it has, so a deliberate archive never reads as the sweep's
+// archive marks the session and its lineage as archived and returns hidden session IDs grouped by profile.
+// It fails with errArchivePinned if any member is pinned. When automatic is true, previously unarchived sessions
+// are marked auto_archived while existing auto_archived flags are preserved.
 func (s *store) archive(ctx context.Context, id string, automatic bool) (map[string][]string, error) {
 	var hidden map[string][]string
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -92,7 +88,7 @@ func (s *store) archive(ctx context.Context, id string, automatic bool) (map[str
 		if err != nil {
 			return err
 		}
-		// The check covers every part of the conversation, because another live process may run a newer part than the selected part
+		// Check ownership across the full lineage because another process may hold a newer segment.
 		for _, member := range chain {
 			if err := s.check(ctx, tx, member, false); err != nil {
 				return err
@@ -116,8 +112,7 @@ func (s *store) archive(ctx context.Context, id string, automatic bool) (map[str
 	return hidden, nil
 }
 
-// autoArchive archives sessions idle for longer than the given length, once per interval. The idle sweep never archives a session that a
-// live process runs
+// autoArchive archives sessions idle longer than idle once per interval, skipping live-owned sessions.
 func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) error {
 	at := now()
 	if last, ok, err := s.stamped(ctx, "last_auto_archive"); err != nil {
@@ -147,7 +142,7 @@ func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) e
 		return err
 	}
 	archived := 0
-	// The idle sweep tells no session hook, since a conversation it archived comes back when it is taken up again
+	// Auto-archive skips session deletion hooks because conversations are restored when resumed.
 	for _, session := range stale {
 		if _, err := s.archive(ctx, session.GetId(), true); err != nil {
 			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere || errors.Is(err, errArchivePinned) {

@@ -9,11 +9,10 @@ import (
 	"modernc.org/sqlite"
 )
 
-// SQL function of the store that splits text as the bigram index holds it
+// bigramFunction is the SQLite scalar function name used by the CJK bigram index.
 const bigramFunction = "cjk_bigrams"
 
-// Letters the bigram index splits into overlapping pairs, alpha's: Hangul syllables and jamo, unified ideographs with their extensions and
-// compatibility forms, hiragana and katakana with its phonetic extensions
+// bigramRanges covers CJK Unicode ranges tokenized into bigrams (Hangul, unified ideographs, hiragana, and katakana).
 var bigramRanges = [][2]rune{{0xAC00, 0xD7A3}, {0x1100, 0x11FF}, {0x3130, 0x318F}, {0xA960, 0xA97F}, {0xD7B0, 0xD7FF}, {0x4E00, 0x9FFF},
 	{0x3400, 0x4DBF}, {0xF900, 0xFAFF}, {0x20000, 0x2FA1F}, {0x3040, 0x309F}, {0x30A0, 0x30FF}, {0x31F0, 0x31FF}}
 
@@ -21,8 +20,8 @@ func paired(r rune) bool {
 	return slices.ContainsFunc(bigramRanges, func(span [2]rune) bool { return span[0] <= r && r <= span[1] })
 }
 
-// Text as the bigram index holds it: every run of Chinese, Japanese or Korean letters said as its overlapping pairs, a run of one letter as
-// that letter, each apart from the text around it, so the word tokenizer finds 東京都 as 東京 and 京都. All other text as it is
+// bigrams expands CJK runs into space-delimited overlapping bigrams (or a single character for length 1) so SQLite word tokenization
+// indexes multi-character CJK sequences (for example, 東京都 becomes 東京 京都), leaving non-CJK text unchanged.
 func bigrams(text string) string {
 	if !strings.ContainsFunc(text, paired) {
 		return text
@@ -55,8 +54,7 @@ func bigrams(text string) string {
 	return out.String()
 }
 
-// Whether a word of the query holds a run of one Chinese, Japanese or Korean letter, which the pairs of the bigram index can't find inside a
-// longer run
+// lone reports whether query contains any isolated single CJK character run that bigram matching cannot match inside longer runs.
 func lone(query string) bool {
 	run := 0
 	for _, r := range query + " " {
@@ -72,8 +70,7 @@ func lone(query string) bool {
 	return false
 }
 
-// Query as the bigram index takes it: each word but the operators a quoted phrase of its pairs, which match only where they follow one
-// another as in the word. The quotes of a phrase typed are let go, each of its words then matched alone
+// bigramQuery rewrites non-operator query terms as quoted bigram phrase tokens, stripping existing quotes so adjacent bigrams stay contiguous.
 func bigramQuery(query string) string {
 	var words []string
 	for _, word := range strings.Fields(query) {
@@ -88,8 +85,7 @@ func bigramQuery(query string) string {
 	return strings.Join(words, " ")
 }
 
-// The SQL function of the bigram index, made known to the driver once before the store opens a connection, so every connection, the views
-// and triggers of the index and the shape read from its statements have it
+// registerBigrams registers cjk_bigrams once with the SQLite driver before connections open.
 var registerBigrams = sync.OnceValue(func() error {
 	return sqlite.RegisterDeterministicScalarFunction(bigramFunction, 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		switch text := args[0].(type) {

@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// TestMemberRefused checks the refusal for a room member the member check refused: permission_denied with its own field and detail, a
-// kind of fault.ErrProofRejected, the permission denied code on the wire, and matched by errors.Is only with that field.
+// TestMemberRefused verifies the permission_denied refusal properties and connect code for MemberRefused.
 func TestMemberRefused(t *testing.T) {
 	refused := MemberRefused()
 	if refused.Reason != fault.ReasonPermissionDenied || refused.Field != MemberField || refused.Detail != MemberDetail {
@@ -18,18 +17,18 @@ func TestMemberRefused(t *testing.T) {
 	}
 	var err error = refused
 	if !errors.Is(err, MemberRefused()) || !errors.Is(err, fault.ErrProofRejected) || !errors.Is(err, fault.ErrRefusal) {
-		t.Fatal("the refusal is not a permission_denied refusal of the member check")
+		t.Fatal("refusal does not match MemberRefused, ErrProofRejected, or ErrRefusal")
 	}
 	if errors.Is(fault.Refuse(fault.ReasonPermissionDenied, "principal_id", ""), MemberRefused()) {
-		t.Fatal("a permission_denied refusal of another check matches the member refusal")
+		t.Fatal("permission_denied for another field should not match MemberRefused")
 	}
 	if sent, ok := errors.AsType[*connect.Error](err); !ok || sent.Code() != connect.CodePermissionDenied {
-		t.Fatalf("the refusal carries %v, want the permission denied code", sent)
+		t.Fatalf("connect error = %v, want CodePermissionDenied", sent)
 	}
 	if got, ok := fault.Refused(err); !ok || got != refused {
-		t.Fatalf("fault.Refused found %v, %v; want the refusal itself", got, ok)
+		t.Fatalf("fault.Refused = %v, %v; want %v, true", got, ok, refused)
 	}
 	if GuardSubmit != "submit" || GuardExecute != "execute" {
-		t.Fatalf("operations %q and %q, want submit and execute", GuardSubmit, GuardExecute)
+		t.Fatalf("GuardSubmit=%q GuardExecute=%q, want submit and execute", GuardSubmit, GuardExecute)
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
 
-// Stop phrases of a profile, lower case with blanks dropped
+// StopPhrases returns configured stop phrases in lowercase with empty entries removed.
 func StopPhrases(cfg *config.Config) []string {
 	var phrases []string
 	for _, phrase := range cfg.GetStringSlice(speechconfig.StopPhrases) {
@@ -20,7 +20,7 @@ func StopPhrases(cfg *config.Config) []string {
 	return phrases
 }
 
-// Whether the whole utterance, its punctuation trimmed, is one of the stop phrases
+// StopPhrase reports whether transcript (ignoring surrounding punctuation and case) matches any stop phrase.
 func StopPhrase(phrases []string, transcript string) bool {
 	cleaned := strings.Trim(strings.ToLower(strings.TrimSpace(transcript)), ".,!?;: \t\n\"'")
 	if cleaned == "" {
@@ -34,17 +34,17 @@ func StopPhrase(phrases []string, transcript string) bool {
 	return false
 }
 
-// How alike a capture must be to what was spoken for it to count as the speaker's own sound
+// Minimum similarity ratio to classify a transcript as speaker echo.
 const echoSimilarity = 0.6
 
-// Shortest capture compared piece by piece with what was spoken
+// Minimum transcript length in runes for sliding-window echo matching against longer spoken text.
 const echoFragment = 10
 
 func echoForm(text string) string {
 	return strings.ToLower(strings.Join(strings.FieldsFunc(text, unicode.IsSpace), " "))
 }
 
-// Whether a transcript reads as the speaker's own sound picked up again: alike with what was spoken as a whole, or with a stretch of it
+// Echo reports whether transcript resembles spoken text closely enough to be self-echo.
 func Echo(transcript, spoken string) bool {
 	a, b := []rune(echoForm(transcript)), []rune(echoForm(spoken))
 	if len(a) == 0 || len(b) == 0 {
@@ -64,16 +64,14 @@ func Echo(transcript, spoken string) bool {
 	return false
 }
 
-// Thresholds that a reply's own segment scores are read against: a segment whose no-speech chance is above silentChance and whose mean log
-// probability is below doubtfulLogprob is silence the model wrote words for.
+// Segment confidence thresholds used to filter out hallucinated silence transcripts.
 const (
 	silentChance    = 0.6
 	doubtfulLogprob = -1.0
 )
 
-// Scored returns the transcript of a reply that states its segments with their own scores, the segments the scores mark as silence left
-// out. filtered is true when every segment was silence. scored is false when the reply states no segment scores, and then the reply's
-// text is used as it is.
+// Scored filters segments from a verbose_json reply that fail no_speech_prob and avg_logprob thresholds.
+// Returns filtered=true if all scored segments were silence, or scored=false if no segment scores are present.
 func Scored(reply any) (text string, filtered, scored bool) {
 	object, _ := reply.(map[string]any)
 	segments, _ := object["segments"].([]any)

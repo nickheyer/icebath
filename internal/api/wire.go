@@ -23,10 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// bodyLimit is the size limit in bytes for a request body
+// bodyLimit sets the maximum allowed HTTP request body size in bytes.
 const bodyLimit = 10_000_000
 
-// The failure types below are the error types that an OpenAI client distinguishes
+// OpenAI-compatible error type strings.
 const (
 	invalidRequest = "invalid_request_error"
 	serverError    = "server_error"
@@ -34,8 +34,7 @@ const (
 	rateLimited    = "rate_limit_error"
 )
 
-// allowedMethods and allowedHeaders list the methods and request headers that a page from an allowed website may send. exposedHeaders
-// lists the response headers that such a page may read
+// CORS methods and headers exposed to allowed origins.
 const (
 	allowedMethods = "GET, POST, PATCH, DELETE, OPTIONS"
 	allowedHeaders = "Authorization, Content-Type, Idempotency-Key, Last-Event-ID, X-Icebath-Session-Id, X-Icebath-Session-Key"
@@ -43,11 +42,10 @@ const (
 		"Idempotency-Replayed, Retry-After"
 )
 
-// replayedHeader marks a response that the API gave before to a request sent again under the same idempotency key
+// replayedHeader marks a cached response replayed for a repeated Idempotency-Key.
 const replayedHeader = "Idempotency-Replayed"
 
-// guarded lists the headers that every response carries. They keep a browser from framing, sniffing or running the response, and from
-// sending the referrer
+// guarded sets browser-hardening headers included on every HTTP response.
 var guarded = [][2]string{
 	{"Content-Security-Policy", "default-src 'none';frame-ancestors 'none'"},
 	{"Permissions-Policy", "camera=(), microphone=(), geolocation=()"},
@@ -57,51 +55,47 @@ var guarded = [][2]string{
 	{"Referrer-Policy", "no-referrer"},
 }
 
-// failure is an API error: the HTTP status and the error object that an OpenAI client reads
+// failure represents an OpenAI-formatted API error and HTTP status code.
 type failure struct {
 	Status              int
 	Kind, Code, Message string
-	// Param is the request field that the failure concerns, and it is empty when the failure concerns the whole request
+	// Param identifies the invalid request field, or empty if the error applies to the entire request.
 	Param string
-	// Field and Detail identify the check that refused and why, for a refusal by the session store. Both are empty when the failure is
-	// not such a refusal
+	// Field and Detail identify the failing check and reason when a session store refusal occurs.
 	Field, Detail string
-	// Headers are the response headers that the failure sets, for example when to try again
+	// Headers specifies extra HTTP response headers to include, such as Retry-After.
 	Headers map[string]string
 }
 
 func (f *failure) Error() string { return f.Message }
 
-// invalid returns the failure for a request that the API can't understand, with the message formatted from args
+// invalid returns a 400 invalid_request_error failure with a formatted message.
 func invalid(message string, args ...any) *failure {
 	return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Message: fmt.Sprintf(message, args...)}
 }
 
-// unshaped returns the failure for a request with a JSON field in the wrong type for the route, for example text in place of a list
+// unshaped returns a 400 failure for a JSON field with an unexpected type.
 func unshaped() *failure {
-	return invalid("A request field has the wrong type for this route, such as a string in place of a list. Send each field " +
-		"with the documented type.")
+	return invalid("A request field has the wrong JSON type for this route. Send each field with its documented type.")
 }
 
-// missing returns the not found failure with the code, for a record that the request names and the API does not have
+// missing returns a 404 failure with the given code and formatted message.
 func missing(code, message string, args ...any) *failure {
 	return &failure{Status: http.StatusNotFound, Kind: notFound, Code: code, Message: fmt.Sprintf(message, args...)}
 }
 
-// Write sends the value as the JSON response body with the status
+// Write serializes value as a JSON response body with the given HTTP status.
 func Write(w http.ResponseWriter, status int, value any) {
 	body, err := json.Marshal(value)
 	if err != nil {
-		status, body = http.StatusInternalServerError, []byte(`{"error":{"message":"The answer could not be written.","type":"server_error"}}`)
+		status, body = http.StatusInternalServerError, []byte(`{"error":{"message":"Failed to serialize response.","type":"server_error"}}`)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	w.Write(body)
 }
 
-// fail answers with the failure in the shape that an OpenAI client reads. A refusal by the session store answers with its reason as the
-// code and the status for the reason, and a session store failure answers as storage_unavailable. Any other error is an internal
-// server error. The message never carries a secret
+// fail writes an OpenAI-formatted JSON error response, scrubbing secrets from the message.
 func fail(w http.ResponseWriter, err error) {
 	told, ok := errors.AsType[*failure](err)
 	if !ok {
@@ -126,9 +120,7 @@ func fail(w http.ResponseWriter, err error) {
 	Write(w, told.Status, map[string]any{"error": body})
 }
 
-// stored returns the API failure for an error that the API did not make. A refusal by the session store gives the failure for its
-// reason. A session store failure gives a storage_unavailable failure with status 503, and the client may try again after a second,
-// because a busy or failing store may answer the same request later. Any other error gives an internal server error
+// stored maps storage and refusal errors to HTTP failures, setting Retry-After on transient store errors.
 func stored(err error) *failure {
 	if refusal, refused := fault.Refused(err); refused {
 		return refusedBy(refusal, err)
@@ -140,9 +132,7 @@ func stored(err error) *failure {
 	return &failure{Status: http.StatusInternalServerError, Kind: serverError, Code: "internal_error", Message: err.Error()}
 }
 
-// refusedBy returns the API failure for a refusal by the session store: the reason as its code, the check that fired and why, and the
-// status for the reason. The message is the plain sentence from the service error that err carries. A refusal that a retry clears also
-// asks the client to try again after a second
+// refusedBy maps a session store refusal to its HTTP status and error code, adding Retry-After on retryable codes.
 func refusedBy(refusal *fault.Refusal, err error) *failure {
 	told := &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: refusal.Reason, Message: plain(err), Field: refusal.Field,
 		Detail: refusal.Detail}
@@ -163,8 +153,7 @@ func refusedBy(refusal *fault.Refusal, err error) *failure {
 	return told
 }
 
-// plain returns the sentence from the service error in the chain of err, without the prefixes that wrapping adds. An error with no
-// service error, or with an empty message on it, gives its own text
+// plain extracts the underlying Connect error message without wrapping prefixes, or falls back to err.Error().
 func plain(err error) string {
 	if sent, ok := errors.AsType[*connect.Error](err); ok && sent.Message() != "" {
 		return sent.Message()
@@ -172,24 +161,23 @@ func plain(err error) string {
 	return err.Error()
 }
 
-// Decode reads the JSON request body into the value, up to bodyLimit bytes. A body that is too large, unreadable or not JSON in the
-// shape the route expects gives a failure in the shape that an OpenAI client reads
+// Decode unmarshals a JSON request body up to bodyLimit bytes into into.
 func Decode(w http.ResponseWriter, r *http.Request, into any) error {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimit))
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 		return &failure{Status: http.StatusRequestEntityTooLarge, Kind: invalidRequest, Code: "request_too_large",
-			Message: "The request is over the " + strs.Size(bodyLimit) + " limit. Send less in one request."}
+			Message: "Request exceeds the " + strs.Size(bodyLimit) + " limit. Send less data in one request."}
 	}
 	if err != nil {
-		return invalid("The body of the request could not be read. Send it again.")
+		return invalid("Failed to read request body. Try again.")
 	}
 	if err := json.Unmarshal(data, into); err != nil {
-		return invalid("The request body is not JSON in the shape this route expects. Send its fields as a JSON object.")
+		return invalid("Request body must be a valid JSON object matching this route's schema.")
 	}
 	return nil
 }
 
-// Flag returns a request flag that clients send as a boolean, a number or a word, and otherwise for a value that is none of those
+// Flag parses a boolean, numeric, or string flag value, returning otherwise if unrecognized.
 func Flag(value any, otherwise bool) bool {
 	switch v := value.(type) {
 	case bool:
@@ -207,15 +195,12 @@ func Flag(value any, otherwise bool) bool {
 	return otherwise
 }
 
-// tuning is the reasoning effort and the speed that a request wants from its model, beside the model choice. The speed applies where the
-// provider sells a faster tier, and an empty field leaves that setting unchanged
+// tuning holds per-request reasoning effort and service tier overrides.
 type tuning struct {
 	effort, speed string
 }
 
-// tuned reads the reasoning effort and the speed that a request body wants from its model. Programs send them with the field names of
-// the OpenAI API: reasoning_effort or the effort inside reasoning, and service_tier or fast. The same fields under model_options win over
-// the top level fields
+// tuned extracts reasoning effort and service tier from OpenAI top-level fields or nested model_options.
 func tuned(raw []byte) (tuning, error) {
 	type options struct {
 		Reasoning json.RawMessage `json:"reasoning"`
@@ -250,12 +235,12 @@ func tuned(raw []byte) (tuning, error) {
 		if effort != "" {
 			if !slices.Contains(provider.Efforts, effort) {
 				return tuning{}, &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_reasoning_effort",
-					Param: "reasoning_effort", Message: "The reasoning effort " + effort + " is not a level that models support. Ask for " +
+					Param: "reasoning_effort", Message: "Unsupported reasoning effort " + effort + ". Choose " +
 						strs.Or(provider.Efforts) + "."}
 			}
 			out.effort = effort
 		}
-		// A tier with no meaning here, for example a tier that a program leaves to the provider, changes nothing
+		// Ignore unrecognized or provider-delegated service tiers.
 		switch strings.ToLower(strings.TrimSpace(cast.ToString(asked.Tier))) {
 		case "priority", "fast", "on":
 			out.speed = "fast"
@@ -272,19 +257,19 @@ func tuned(raw []byte) (tuning, error) {
 	return out, nil
 }
 
-// keepalive is the interval between comment lines on a quiet stream, which keep proxies from closing the connection
+// keepalive is the interval between SSE comment lines sent on idle streams to prevent proxy timeouts.
 const keepalive = 15 * time.Second
 
-// stream is a response sent as server-sent events while the API produces it
+// stream writes Server-Sent Events to an HTTP response writer.
 type stream struct {
 	mu      sync.Mutex
 	w       http.ResponseWriter
 	flusher http.Flusher
-	// gone reports that the client stopped reading, so the stream writes nothing more
+	// gone is set after a write failure to suppress further writes.
 	gone bool
 }
 
-// events starts a server-sent event response with the given headers and the headers that every stream sets
+// events starts a server-sent event stream with custom and standard SSE headers.
 func events(w http.ResponseWriter, headers map[string]string) *stream {
 	for name, value := range headers {
 		w.Header().Set(name, value)
@@ -306,7 +291,7 @@ func (s *stream) flush() {
 	}
 }
 
-// send writes one server-sent event: the event name when it is set, then the data, with values encoded as JSON and text sent unchanged.
+// send writes one SSE event, JSON-encoding non-string values.
 func (s *stream) send(name string, data any) bool {
 	var body []byte
 	switch value := data.(type) {
@@ -342,7 +327,7 @@ func (s *stream) send(name string, data any) bool {
 	return true
 }
 
-// numbered sends one event with an id, which a client that reconnects passes back to receive the events after it
+// numbered writes an SSE event with an id for Last-Event-ID resumption.
 func (s *stream) numbered(id int, data any) bool {
 	body, err := json.Marshal(data)
 	if err != nil {
@@ -351,7 +336,7 @@ func (s *stream) numbered(id int, data any) bool {
 	return s.raw("id: " + strconv.Itoa(id) + "\ndata: " + string(body) + "\n\n")
 }
 
-// raw writes the lines unchanged
+// raw writes preformatted SSE lines and flushes.
 func (s *stream) raw(lines string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -366,7 +351,7 @@ func (s *stream) raw(lines string) bool {
 	return true
 }
 
-// beat writes a comment line that clients ignore, which shows that the stream is still open
+// beat writes an SSE keepalive comment.
 func (s *stream) beat() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -381,7 +366,7 @@ func (s *stream) beat() bool {
 	return true
 }
 
-// cors adds the headers that let a page from an allowed website read the response in a browser
+// cors sets CORS response headers when the Origin header matches a configured allowed origin.
 func cors(w http.ResponseWriter, r *http.Request, cfg *config.Config) {
 	origin := r.Header.Get("Origin")
 	allowed := cfg.GetStringSlice(apiconfig.CORSOrigins)

@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "Parallel",
-		About:  "Search and page retrieval for agents, with free access limits",
+		About:  "Agent search and page retrieval with free access limits",
 		Order:  50,
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your Parallel API key.",

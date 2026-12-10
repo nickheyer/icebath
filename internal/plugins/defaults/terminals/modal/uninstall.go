@@ -17,8 +17,7 @@ func registerUninstall(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns each profile's sandbox snapshots stored on Modal, which outlive the profile folder and never expire. Each is deleted
-// with its profile's data.
+// Leftovers returns persisted Modal sandbox snapshots for each profile so uninstall can delete them.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {

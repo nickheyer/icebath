@@ -27,18 +27,18 @@ var (
 	wheelVersion   = regexp.MustCompile(`(?m)^[wW][hH][eE][eE][lL]-[vV][eE][rR][sS][iI][oO][nN][ \t]*:`)
 )
 
-// Files of a cached dist-info folder checked for a torn write, with the header the first must carry
+// dist-info files checked for torn writes, along with any required header pattern.
 var cacheFiles = []struct {
 	name   string
 	header *regexp.Regexp
 }{{"WHEEL", wheelVersion}, {"METADATA", nil}, {"RECORD", nil}}
 
-// Normal form of a package name, the spelling uv's cache uses
+// normalName converts a Python package name to PEP 503 normalized form for uv's cache.
 func normalName(name string) string {
 	return strings.ToLower(pep503.ReplaceAllString(name, "-"))
 }
 
-// Packages uv could not install because their cached copy is corrupt, none for any other failure
+// failedCached parses uv output for package names with corrupt cached wheel or RECORD files.
 func failedCached(output string) map[string]bool {
 	names := map[string]bool{}
 	lowered := strings.ToLower(output)
@@ -65,7 +65,7 @@ func failedCached(output string) map[string]bool {
 	return names
 }
 
-// End of the shortest wheel file name from start, minus one when none ends at a word boundary before a space or parenthesis
+// wheelEnd returns the end offset of the shortest .whl filename starting at start, or -1 if none is found.
 func wheelEnd(text string, start int) int {
 	for i := start; i < len(text); {
 		r, size := utf8.DecodeRuneInString(text[i:])
@@ -83,7 +83,7 @@ func wheelEnd(text string, start int) int {
 	return -1
 }
 
-// The cache's unpacked archive folder when it is a real folder, empty otherwise
+// archiveRoot returns the uv archive-v0 cache directory if it exists as a real directory.
 func archiveRoot(cache string) string {
 	archive := filepath.Join(cache, "archive-v0")
 	if st, err := os.Lstat(archive); err != nil || !st.IsDir() || junction(archive) {
@@ -92,7 +92,7 @@ func archiveRoot(cache string) string {
 	return archive
 }
 
-// Unpacked cache entries uv cannot install from, by package. Read only
+// corruptEntries scans uv's unpacked archive cache and returns corrupt bucket IDs keyed by package name.
 func corruptEntries(cache string) map[string][]string {
 	found := map[string][]string{}
 	archive := archiveRoot(cache)
@@ -123,7 +123,7 @@ func corruptEntries(cache string) map[string][]string {
 	return found
 }
 
-// Packages with a corrupt unpacked cache entry
+// corruptCached returns the set of package names with corrupt entries in the uv cache.
 func corruptCached(cache string) map[string]bool {
 	out := map[string]bool{}
 	for name := range corruptEntries(cache) {
@@ -132,8 +132,8 @@ func corruptCached(cache string) map[string]bool {
 	return out
 }
 
-// Whether a cached file shows a torn write: missing, empty, holding a NUL byte, or never carrying its header. A link or an unreadable file
-// counts as whole
+// torn reports whether a cached file is missing, empty, contains NUL bytes, or is missing its expected header.
+// Symlinks and unreadable files are treated as intact.
 func torn(path string, header *regexp.Regexp) bool {
 	if st, err := os.Lstat(path); err == nil && st.Mode()&fs.ModeSymlink != 0 {
 		return false
@@ -173,7 +173,7 @@ func torn(path string, header *regexp.Regexp) bool {
 	return empty || !seen
 }
 
-// Deletes the corrupt entries of the packages that uv's cache clean left, under uv's cache lock
+// removeCorrupt deletes corrupt unpacked cache entries for names while holding the uv cache lock.
 func removeCorrupt(cache string, names []string) error {
 	archive := archiveRoot(cache)
 	if len(names) == 0 || runtime.GOOS == "windows" || archive == "" {

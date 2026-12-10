@@ -9,17 +9,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The carrier of a Converse reply as it is stored, each block kept as written, so a block that is not rewritten goes back byte for byte
-// with its signature
+// storedCarrier preserves raw JSON blocks so untouched signed blocks remain byte-for-byte identical.
 type storedCarrier struct {
 	Details json.RawMessage   `json:"details,omitempty"`
 	Blocks  []json.RawMessage `json:"blocks,omitempty"`
 }
 
-// Rewrite returns the carrier of a Converse reply without the toolUse blocks of the calls dropped, by id, and with the toolUse block of each
-// call split, by the id it had, replaced by one block per child that is not dropped, under the child's id with the child's input. The
-// reasoning, its signatures, every other block and the order stay as they were, as Converse refuses a tool use that has no result. The
-// carrier as given when it names none of them, nil when nothing is left
+// Rewrite updates stored Converse blocks after tool-call pruning or splitting, removing dropped toolUse blocks and expanding split calls while preserving reasoning and block order.
 func (r *registrant) Rewrite(carrier []byte, dropped map[string]bool, split map[string][]*sessionsv1.ToolCall) []byte {
 	var stored storedCarrier
 	if json.Unmarshal(carrier, &stored) != nil {
@@ -56,7 +52,7 @@ func (r *registrant) Rewrite(carrier []byte, dropped map[string]bool, split map[
 	return out
 }
 
-// usedID returns the toolUseId of a toolUse block, empty for any other block
+// usedID returns the toolUseId of a toolUse block, or empty for other blocks.
 func usedID(raw json.RawMessage) string {
 	var block struct {
 		ToolUse *struct {
@@ -69,8 +65,7 @@ func usedID(raw json.RawMessage) string {
 	return strings.TrimSpace(block.ToolUse.ID)
 }
 
-// splitUse returns the blocks of a split call's toolUse block, one for each child that is not dropped: the block as it was under the child's
-// id with the child's input decoded, named as the call was sent unless the child is another tool than the call itself
+// splitUse expands a split toolUse block into one block per non-dropped child call.
 func splitUse(raw json.RawMessage, children []*sessionsv1.ToolCall, dropped map[string]bool) []json.RawMessage {
 	var block map[string]any
 	if !exact(raw, &block) || block == nil {
@@ -100,7 +95,7 @@ func splitUse(raw json.RawMessage, children []*sessionsv1.ToolCall, dropped map[
 	return out
 }
 
-// holds reports whether the stored details hold any entry
+// holds reports whether stored details contain a non-empty JSON array.
 func holds(details json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(details)
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("[]"))

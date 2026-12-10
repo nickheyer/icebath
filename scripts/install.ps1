@@ -1,50 +1,49 @@
-# Installs icebath on Windows: the release of the channel asked for, checked by the signature of its checksums and by its checksum, its
-# program put in a folder of its own on the user PATH, the Apps and Features entry, and the stamp the program, its updates and its
-# uninstall read. Run it as: irm https://icebath.app | iex
+# Installs icebath on Windows: downloads and verifies the requested release (signature + SHA-256),
+# installs icebath.exe, adds it to the user PATH, registers Apps & Features, and writes the install stamp.
+# Usage: irm https://icebath.app | iex
 # With options: & ([scriptblock]::Create((irm https://icebath.app))) -Channel main
-# On Linux and macOS it runs install.sh, the install of those systems, with the same options. What it writes is defined once in
-# internal/install of icebath (layout.go, env_windows.go, install.go, release.go, keys.go): a change there is made here too.
+# On Linux/macOS, delegates to install.sh with matching options.
+# Keep stamp/layout/key behavior in sync with internal/install/*.go.
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    # Install the newest build of a channel and follow it: stable (the default), main, or a channel of the archive such as canary
+    # Follow a release channel: stable (default), main, or an archive channel such as canary
     [string]$Channel = $env:ICEBATH_INSTALL_CHANNEL,
-    # Install this release, such as 1.4.2
+    # Install a specific release version (e.g., 1.4.2)
     [string]$Version = $env:ICEBATH_VERSION,
-    # Folder of the program, %LOCALAPPDATA%\Programs\icebath when none is given
+    # Install directory (default: %LOCALAPPDATA%\Programs\icebath)
     [string]$Dir = $env:ICEBATH_INSTALL_DIR,
-    # GitHub repository of the releases
+    # GitHub repository URL for releases
     [string]$Repository = $env:ICEBATH_REPO_URL,
-    # Install from the release files of a folder, with no network: the archive, checksums.txt and checksums.txt.sig
+    # Install offline from a directory containing the archive, checksums.txt, and checksums.txt.sig
     [string]$From = $env:ICEBATH_INSTALL_FROM,
-    # Publish the program built in a source checkout of icebath, as setup-icebath.ps1 there does
+    # Install a binary built in a local source checkout (used by setup-icebath.ps1)
     [string]$Checkout = '',
     [string[]]$Without = @(),
     [switch]$SkipBrowser,
     [switch]$SkipComputerUse,
     [switch]$ModifyPath,
-    # Install a release whose signature can't be checked here, by its checksum alone
+    # Skip signature verification and verify by SHA-256 checksum only
     [switch]$InsecureSkipSignature,
-    # Proxy the downloads go through, such as http://proxy:3128; the system's proxy when none is given
+    # HTTP/HTTPS proxy URL (e.g., http://proxy:3128); defaults to system proxy
     [string]$Proxy = '',
-    # Say only what went wrong and how it ended
+    # Suppress non-error output
     [switch]$Quiet
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-# Repository of the releases, the channel archive and the site the scripts are served from
+# Default release repository, channel archive, site URL, and limits (in sync with internal/install)
 $DefaultRepository = 'https://github.com/nickheyer/icebath'
 $ChannelArchive = 'https://raw.githubusercontent.com/nickheyer/icebath/main/releases'
 $Site = 'https://icebath.app'
 $StampName = '.icebath-install'
-# Key of the Apps and Features entry under the user's Uninstall key, as the stamp's apps line names it
+# Registry key name under HKCU\...\Uninstall (referenced by stamp 'apps=' line)
 $AppsName = 'icebath'
-# Most bytes the program in a release archive may have, as internal/install/release.go allows
+# Max allowed binary size inside a release archive (matches internal/install/release.go)
 $ProgramLimit = 1GB
 
-# Keys the releases of icebath are signed with, the same list as internal/install/keys.go: the day each was added, the day after which a
-# release signed by it alone is refused (empty while it is in use), and its PKIX PEM as cosign public-key prints it
+# Trusted release signing keys (must match internal/install/keys.go): Added/Retired dates (YYYY-MM-DD) and PKIX PEM
 $TrustedKeys = @(
     @{ Added = '2026-12-02'; Retired = ''; Pem = @'
 -----BEGIN PUBLIC KEY-----
@@ -54,7 +53,7 @@ Gu2U0jbZgXOTyoh08BHB7gOExFpQGHlt6LBF2fvVFASqJD/ROTqzFoXWAw==
 '@ }
 )
 
-# Only a script run from its file owns its process and may exit; text run by iex runs in the caller's session, whose window stays open
+# Only exit the process when invoked as a file; iex runs in the caller's interactive session
 $script:RunAsFile = [bool]$PSCommandPath
 $script:OnWindows = ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
 $script:Work = $null
@@ -67,13 +66,12 @@ function Write-Good([string]$Text) { if (-not $Quiet) { Write-Host "ok $Text" -F
 function Write-Note([string]$Text) { if (-not $Quiet) { Write-Host "   $Text" } }
 function Write-Warn([string]$Text) { Write-Host "!  $Text" -ForegroundColor Yellow }
 
-# Stops the install with the words of what went wrong; the entry below says them and ends the run
+# Throw an exception caught by the top-level handler to abort installation
 function Stop-Install([string]$Text) { throw [System.Exception]::new($Text) }
 
-# Whether the text matches the shape
 function Test-Shape([string]$Text, [string]$Shape) { return [bool]($Text -cmatch $Shape) }
 
-# Runs install.sh, the install of Linux and macOS, with the options given here: the one beside this script, else the one of the site
+# Delegate to install.sh on Linux/macOS (local file beside this script, or downloaded from $Site)
 function Invoke-UnixInstall {
     $arguments = @()
     if ($Channel) { $arguments += @('--channel', $Channel) }
@@ -96,28 +94,26 @@ function Invoke-UnixInstall {
         $script:Work = New-Work
         $unix = Join-Path $script:Work 'install.sh'
         $answer = Invoke-Http "$Site/install.sh" $unix
-        if ($answer.Status -lt 200 -or $answer.Status -ge 300) { Stop-Install "install.sh could not be downloaded from $Site. $(Get-Unreached $answer)" }
+        if ($answer.Status -lt 200 -or $answer.Status -ge 300) { Stop-Install "Failed to download install.sh from $Site. $(Get-Unreached $answer)" }
     }
     & /bin/sh $unix @arguments
     return $LASTEXITCODE
 }
 
-# The private folder of the downloads, removed when the run ends
+# Create a temporary directory cleaned up on exit
 function New-Work {
     $path = Join-Path ([IO.Path]::GetTempPath()) ('icebath-install-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $path | Out-Null
     return $path
 }
 
-# Words of why nothing answered
 function Get-Unreached($Answer) {
     $why = ''
     if ($Answer.Error) { $why = " ($($Answer.Error))" }
-    return "It can't be reached$why. Check the network of this computer, or pass -Proxy with the proxy it goes through."
+    return "Host unreachable$why. Check your internet connection or pass -Proxy."
 }
 
-# One request into the file: the status of the answer, 0 when nothing answered, its headers, and the error; the rest of a file asked for
-# from the byte given, the token sent to GitHub's API alone, no redirect followed while the script stays on one site
+# Perform one HTTP request into $OutFile. Returns Status (0 on transport failure), Error, and Headers.
 function Invoke-Http([string]$Url, [string]$OutFile, [switch]$Api, [long]$Offset = 0, [switch]$Bar) {
     $request = [Net.HttpWebRequest][Net.WebRequest]::Create($Url)
     $request.UserAgent = 'icebath-install'
@@ -184,7 +180,7 @@ function Invoke-Http([string]$Url, [string]$OutFile, [switch]$Api, [long]$Offset
     }
 }
 
-# Fetches a file whole, five tries with a growing pause, a partial file resumed on the next try: the last answer
+# Download $Url to $OutFile with up to 5 attempts and range resume
 function Receive-File([string]$Url, [string]$OutFile, [switch]$Bar) {
     if (Test-Path -LiteralPath $OutFile) { Remove-Item -LiteralPath $OutFile -Force }
     $answer = $null
@@ -193,7 +189,7 @@ function Receive-File([string]$Url, [string]$OutFile, [switch]$Bar) {
         if ($attempt -gt 1 -and (Test-Path -LiteralPath $OutFile)) { $offset = (Get-Item -LiteralPath $OutFile).Length }
         $answer = Invoke-Http $Url $OutFile -Offset $offset -Bar:$Bar
         if ($answer.Status -ge 200 -and $answer.Status -lt 300) { return $answer }
-        # Asked to resume a file that is whole already
+        # Range not satisfiable (416): file is already complete
         if ($answer.Status -eq 416 -and $offset -gt 0) { $answer.Status = 200; return $answer }
         if ($answer.Status -eq 404 -or $answer.Status -eq 410) { return $answer }
         if ($attempt -lt 5) { Start-Sleep -Seconds $attempt }
@@ -201,19 +197,18 @@ function Receive-File([string]$Url, [string]$OutFile, [switch]$Bar) {
     return $answer
 }
 
-# Fetches a file of a release whole, or stops with the words of why it did not come
+# Download a release asset or abort
 function Receive-ReleaseFile([string]$Url, [string]$OutFile, [string]$What, [switch]$Bar) {
     $answer = Receive-File $Url $OutFile -Bar:$Bar
     if ($answer.Status -ge 200 -and $answer.Status -lt 300) { return }
     if ($answer.Status -eq 404 -or $answer.Status -eq 410) {
-        Stop-Install "The release lists $What, and $($script:RepoWeb) has nothing at its address, so nothing was installed."
+        Stop-Install "Release lists $What, but it returned 404/410 from $($script:RepoWeb); installation aborted."
     }
-    if ($answer.Status -eq 0) { Stop-Install "$What could not be downloaded. $(Get-Unreached $answer)" }
-    Stop-Install "$What could not be downloaded: the answer was $($answer.Status). Run the script again in a while."
+    if ($answer.Status -eq 0) { Stop-Install "Failed to download $What. $(Get-Unreached $answer)" }
+    Stop-Install "Failed to download $What (HTTP $($answer.Status)). Try again later."
 }
 
-# Reads GitHub's API: the JSON it answered, $null for nothing there when Missing is given and for any failure when Soft is; a refused token
-# is left out from then on, and a network that fails is tried five times
+# Query GitHub API and parse JSON; clears invalid token on 401 and retries transient errors up to 5 times
 function Invoke-GitHub([string]$Url, [switch]$Missing, [switch]$Soft) {
     $out = Join-Path $script:Work 'answer.json'
     for ($attempt = 1; ; $attempt++) {
@@ -224,7 +219,7 @@ function Invoke-GitHub([string]$Url, [switch]$Missing, [switch]$Soft) {
             return (Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json)
         }
         if ($status -eq 401 -and $script:Token) {
-            Write-Warn 'GitHub refused the token of GITHUB_TOKEN, so the script asks without it.'
+            Write-Warn 'GitHub rejected GITHUB_TOKEN (401); retrying unauthenticated.'
             $script:Token = ''
             continue
         }
@@ -237,24 +232,24 @@ function Invoke-GitHub([string]$Url, [switch]$Missing, [switch]$Soft) {
                 $reset = $null
                 if ($answer.Headers) { $reset = $answer.Headers['X-RateLimit-Reset'] }
                 if ($reset) { $until = ' until ' + [DateTimeOffset]::FromUnixTimeSeconds([long]$reset).LocalDateTime.ToString('HH:mm') }
-                Stop-Install "GitHub refuses more requests from this computer$until. Set GITHUB_TOKEN to a token of your GitHub account, which GitHub allows far more, and run the script again."
+                Stop-Install "GitHub API rate limit exceeded$until. Set GITHUB_TOKEN and try again."
             }
         }
         if ($status -eq 404) {
             if ($Missing -or $Soft) { return $null }
-            Stop-Install "GitHub has nothing at $Url."
+            Stop-Install "GitHub returned 404 for $Url."
         }
         if (($status -eq 0 -or $status -ge 500) -and $attempt -lt 5) {
             Start-Sleep -Seconds $attempt
             continue
         }
         if ($Soft) { return $null }
-        if ($status -eq 0) { Stop-Install "GitHub can't be reached. $(Get-Unreached $answer)" }
-        Stop-Install "GitHub answered $status for $Url, so the release could not be read. Run the script again in a while."
+        if ($status -eq 0) { Stop-Install "Cannot reach GitHub. $(Get-Unreached $answer)" }
+        Stop-Install "GitHub returned HTTP $status for $Url; try again later."
     }
 }
 
-# The web page and API of the repository an address names, in https form or as ssh gives it, as internal/update reads them
+# Parse GitHub HTTPS or SSH repository URL into web and API endpoints (matches internal/update)
 function Read-Repository([string]$Raw) {
     $Raw = $Raw.Trim()
     if ($Raw -match '^(?:ssh://)?git@([^:/]+)[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') {
@@ -262,18 +257,18 @@ function Read-Repository([string]$Raw) {
     } elseif ($Raw -match '^(https?)://([^/]+)/([^/]+)/([^/]+?)(?:\.git)?/?$') {
         $scheme, $hostname, $owner, $name = $Matches[1], $Matches[2], $Matches[3], $Matches[4]
     } else {
-        Stop-Install "$Raw names no repository: give the address of one, such as $DefaultRepository."
+        Stop-Install "Invalid repository URL '$Raw'; expected e.g. $DefaultRepository."
     }
     if (-not (Test-Shape $owner '^[A-Za-z0-9._-]+$') -or -not (Test-Shape $name '^[A-Za-z0-9._-]+$')) {
-        Stop-Install "$Raw names no repository: give the address of one, such as $DefaultRepository."
+        Stop-Install "Invalid repository URL '$Raw'; expected e.g. $DefaultRepository."
     }
     $api = "$scheme`://$hostname/api/v3/repos/$owner/$name"
     if ($hostname -ieq 'github.com') { $api = "https://api.github.com/repos/$owner/$name" }
-    if ($scheme -eq 'http') { Write-Warn "$scheme`://$hostname/$owner/$name is reached over plain http, where anyone on the way can change what is downloaded." }
+    if ($scheme -eq 'http') { Write-Warn "$scheme`://$hostname/$owner/$name uses plain HTTP; downloads are unencrypted and unauthenticated at transport level." }
     return @{ Web = "$scheme`://$hostname/$owner/$name"; Api = $api; Owner = $owner; Name = $name; Scheme = $scheme }
 }
 
-# Order of two versions by the precedence of semantic versioning, a leading v optional, as Compare of internal/install reads it
+# Compare two semver strings (leading 'v' optional; matches internal/install Compare)
 function Compare-Version([string]$A, [string]$B) {
     $x = Split-Version $A
     $y = Split-Version $B
@@ -311,7 +306,7 @@ function Split-Version([string]$Text) {
     return @{ Core = $numbers; Pre = $pre }
 }
 
-# The architecture of this Windows as releases name it, the native one even under emulation
+# Detect native Windows architecture even under emulation
 function Get-Architecture {
     $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -ErrorAction SilentlyContinue).PROCESSOR_ARCHITECTURE
     if (-not $native) { $native = $env:PROCESSOR_ARCHITECTURE }
@@ -319,32 +314,31 @@ function Get-Architecture {
         'AMD64' { return 'amd64' }
         'ARM64' { return 'arm64' }
     }
-    Stop-Install "icebath has no build for the $native processor of this computer. Its builds are for 64 bit Windows on x64 and ARM64."
+    Stop-Install "Unsupported Windows processor architecture: $native (supported: x64 and ARM64)."
 }
 
-# Name of the release archive of a version, as Archive of internal/install names the full build, the one a release ships
+# Release archive filename for a version and architecture
 function Get-ArchiveName([string]$Tag, [string]$Arch) {
     return "icebath_{0}_windows_{1}.zip" -f ($Tag -replace '^v', ''), $Arch
 }
 
-# Reads and checks a file of the channel archive: pinned by the digest its channel gives, its signature beside it checked when the script
-# carries keys; $null when the archive has no such file
+# Fetch and verify a file from the channel archive (checksum and signature); returns $null on 404/410
 function Read-ArchiveFile([string]$Key, [string]$Digest) {
-    if (-not (Test-Shape $Key '^[A-Za-z0-9._/-]+$') -or $Key.Contains('..')) { Stop-Install "$Key is no file of the channel archive." }
+    if (-not (Test-Shape $Key '^[A-Za-z0-9._/-]+$') -or $Key.Contains('..')) { Stop-Install "Invalid channel archive path: $Key" }
     $out = Join-Path $script:Work ('archive-' + ($Key -replace '[/]', '-'))
     $script:Stay = $true
     try {
         $answer = Receive-File "$ChannelArchive/$Key" $out
         if ($answer.Status -eq 404 -or $answer.Status -eq 410) { return $null }
-        if ($answer.Status -eq 0) { Stop-Install "The channel archive can't be read. $(Get-Unreached $answer)" }
-        if ($answer.Status -lt 200 -or $answer.Status -ge 300) { Stop-Install "The channel archive answered $($answer.Status) for $Key." }
+        if ($answer.Status -eq 0) { Stop-Install "Cannot reach channel archive. $(Get-Unreached $answer)" }
+        if ($answer.Status -lt 200 -or $answer.Status -ge 300) { Stop-Install "Channel archive returned HTTP $($answer.Status) for $Key." }
         if ($Digest -and (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Digest) {
-            Stop-Install "The file $Key of the channel archive is not the one its channel names, so it was not trusted."
+            Stop-Install "Checksum mismatch for channel archive file $Key; aborting."
         }
         if ($TrustedKeys.Count -gt 0 -and -not $InsecureSkipSignature) {
             $answer = Receive-File "$ChannelArchive/$Key.sig" "$out.sig"
-            if ($answer.Status -lt 200 -or $answer.Status -ge 300) { Stop-Install "The file $Key of the channel archive carries no signature, so it was not trusted." }
-            Assert-Signature $out "$out.sig" $null "the file $Key of the channel archive"
+            if ($answer.Status -lt 200 -or $answer.Status -ge 300) { Stop-Install "Channel archive file $Key is missing a .sig signature; aborting." }
+            Assert-Signature $out "$out.sig" $null "channel archive file $Key"
         }
     } finally {
         $script:Stay = $false
@@ -352,35 +346,35 @@ function Read-ArchiveFile([string]$Key, [string]$Digest) {
     return (Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json)
 }
 
-# Reads and checks the record of a channel of the archive, as internal/update/archive.go does
+# Fetch and validate a channel record (matches internal/update/archive.go)
 function Read-ChannelRecord([string]$Name) {
     $record = Read-ArchiveFile "channels/$Name.json" ''
-    if (-not $record) { Stop-Install "There is no channel $Name. The channels are stable, main and those of $ChannelArchive/channels." }
-    if ($record.schema -ne 1) { Stop-Install "The record of the channel $Name is of a kind this script can't read. Install the stable channel first." }
-    if ($record.name -cne $Name) { Stop-Install "The record of the channel $Name names another channel, so it was not trusted." }
-    if ($record.repository -ine "$($script:Repo.Owner)/$($script:Repo.Name)") { Stop-Install "The channel $Name is of another repository than $($script:RepoWeb)." }
-    if ($record.state -cne 'active' -and $record.state -cne 'retired') { Stop-Install "The record of the channel $Name says it is in no state a channel can be." }
+    if (-not $record) { Stop-Install "Unknown channel '$Name'. Available channels: stable, main, or those in $ChannelArchive/channels." }
+    if ($record.schema -ne 1) { Stop-Install "Channel '$Name' uses an unsupported schema version. Update via the stable channel first." }
+    if ($record.name -cne $Name) { Stop-Install "Channel record for '$Name' has mismatched name; aborting." }
+    if ($record.repository -ine "$($script:Repo.Owner)/$($script:Repo.Name)") { Stop-Install "Channel '$Name' belongs to a different repository than $($script:RepoWeb)." }
+    if ($record.state -cne 'active' -and $record.state -cne 'retired') { Stop-Install "Channel '$Name' has an invalid state." }
     if ($record.policy -ceq 'branch') {
         $branch = [string]$record.branch
         if (-not $branch -or $branch.Contains('..') -or $branch.StartsWith('-') -or -not (Test-Shape $branch '^[A-Za-z0-9._/-]+$')) {
-            Stop-Install "The channel $Name follows no branch a release can be built from."
+            Stop-Install "Channel '$Name' references an invalid branch name."
         }
     } elseif ($record.policy -cne 'release') {
-        Stop-Install "The record of the channel $Name says it delivers something this script can't follow."
+        Stop-Install "Channel '$Name' has an unsupported delivery policy."
     }
     foreach ($head in @($record.head, $(if ($record.retired) { $record.retired.head } else { $null }))) {
-        if ($head -and -not (Test-Head $head)) { Stop-Install "The head of the channel $Name does not read." }
+        if ($head -and -not (Test-Head $head)) { Stop-Install "Channel '$Name' has an invalid head reference." }
     }
     return $record
 }
 
-# Whether a head names a manifest of the archive by its digest
+# Validate channel head object (sequence, manifest path, sha256)
 function Test-Head($Head) {
     return ($Head -and [long]$Head.sequence -gt 0 -and (Test-Shape ([string]$Head.manifest) '^channel-builds/[0-9a-f]{32}/build\.json$') -and
         (Test-Shape ([string]$Head.sha256) '^[0-9a-f]{64}$'))
 }
 
-# The newest published release built from the branch, prereleases among them, as internal/update reads them
+# Find the newest published release targeting $Branch (including prereleases)
 function Find-Branched([string]$Branch) {
     $best = $null
     for ($page = 1; $page -le 10; $page++) {
@@ -391,11 +385,11 @@ function Find-Branched([string]$Branch) {
         }
         if ($releases.Count -lt 100) { break }
     }
-    if (-not $best) { Stop-Install "$($script:RepoWeb) has not published a release built from the branch $Branch." }
+    if (-not $best) { Stop-Install "No published release found for branch '$Branch' in $($script:RepoWeb)." }
     return $best.tag_name
 }
 
-# The tag a channel of the archive comes to, a retired one followed to where it sends its followers; the commit its manifest names set
+# Resolve release tag for an archive channel, following retired channel redirects
 function Resolve-ArchiveChannel([string]$Asked) {
     $record = Read-ChannelRecord $Asked
     $terminal, $head, $minimum, $target = $record, $record.head, '', $Asked
@@ -403,46 +397,46 @@ function Resolve-ArchiveChannel([string]$Asked) {
         $destination = [string]$record.retired.destination
         $minimum = [string]$record.retired.minimum
         if (-not (Test-Shape $destination '^[a-z0-9]+(-[a-z0-9]+)*$') -or -not $minimum -or -not (Test-Head $record.retired.head)) {
-            Stop-Install "The channel $Asked is retired without saying where its followers go."
+            Stop-Install "Retired channel '$Asked' is missing a valid destination."
         }
-        if ($destination -ceq $Asked) { Stop-Install "The channel $Asked is retired into itself." }
-        Write-Note "The channel $Asked is retired; its followers go to $destination."
+        if ($destination -ceq $Asked) { Stop-Install "Retired channel '$Asked' points to itself." }
+        Write-Note "Channel '$Asked' is retired; redirecting to '$destination'."
         $script:ChannelName = $destination
         if ($destination -ceq 'stable' -or $destination -ceq 'main') { return (Resolve-Tag $destination) }
         $terminal = Read-ChannelRecord $destination
         if ($terminal.state -cne 'active' -or $terminal.policy -cne 'release' -or -not (Test-Head $terminal.head)) {
-            Stop-Install "The channel $Asked is retired into $destination, which does not deliver releases."
+            Stop-Install "Channel '$Asked' redirects to '$destination', which does not publish releases."
         }
-        if ([long]$record.retired.head.sequence -gt [long]$terminal.head.sequence) { Stop-Install "The channel $Asked is retired into a build $destination never published." }
+        if ([long]$record.retired.head.sequence -gt [long]$terminal.head.sequence) { Stop-Install "Channel '$Asked' references a build sequence newer than '$destination' has published." }
         $head, $target = $record.retired.head, $destination
     }
     if ($terminal.policy -ceq 'branch') { return (Find-Branched ([string]$terminal.branch)) }
-    if (-not (Test-Head $head)) { Stop-Install "The channel $target has not published a build yet." }
+    if (-not (Test-Head $head)) { Stop-Install "Channel '$target' has not published any builds yet." }
     $manifest = Read-ArchiveFile ([string]$head.manifest) ([string]$head.sha256)
-    if (-not $manifest) { Stop-Install "The build the channel $target names is not in the channel archive." }
+    if (-not $manifest) { Stop-Install "Build manifest for channel '$target' is missing from the channel archive." }
     if ($manifest.schema -ne 1 -or $manifest.channel -cne $target -or [long]$manifest.sequence -ne [long]$head.sequence -or
         $manifest.repository -ine "$($script:Repo.Owner)/$($script:Repo.Name)") {
-        Stop-Install "The build the channel $target names is not of that channel, so it was not trusted."
+        Stop-Install "Build manifest for channel '$target' failed validation; aborting."
     }
     $tag, $built = [string]$manifest.tag, [string]$manifest.version
     if (-not (Test-Shape ([string]$manifest.commit) '^[0-9a-f]{40}$') -or -not $tag -or
         -not (Test-Shape ($built -replace '^v', '') '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') -or ($tag -replace '^v', '') -cne ($built -replace '^v', '')) {
-        Stop-Install "The build of the channel $target names no commit, tag and version that agree."
+        Stop-Install "Build manifest for channel '$target' has inconsistent commit, tag, or version."
     }
-    if ($minimum -and (Compare-Version $built $minimum) -lt 0) { Stop-Install "The channel $Asked is retired into $target $built, older than the $minimum it asks for." }
+    if ($minimum -and (Compare-Version $built $minimum) -lt 0) { Stop-Install "Retired channel '$Asked' redirected to $target $built, which is older than minimum version $minimum." }
     $script:Commit = [string]$manifest.commit
     return $tag
 }
 
-# The tag the channel or the version asked for comes to
+# Resolve release tag from explicit -Version or channel name
 function Resolve-Tag([string]$Name) {
     if ($Version) { return "v$Version" }
     switch -CaseSensitive ($Name) {
         'stable' {
             $latest = Invoke-GitHub "$($script:Repo.Api)/releases/latest" -Missing
-            if (-not $latest) { Stop-Install "$($script:RepoWeb) has not published a stable release yet. Pass -Channel main for its newest build." }
+            if (-not $latest) { Stop-Install "No stable release published yet in $($script:RepoWeb). Pass -Channel main for the latest build." }
             if ($latest.draft -or $latest.prerelease -or -not (Test-Shape ([string]$latest.tag_name) '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')) {
-                Stop-Install "The latest release of $($script:RepoWeb), $($latest.tag_name), is no stable release."
+                Stop-Install "Latest release $($latest.tag_name) in $($script:RepoWeb) is not a valid stable release."
             }
             return [string]$latest.tag_name
         }
@@ -451,13 +445,13 @@ function Resolve-Tag([string]$Name) {
     return (Resolve-ArchiveChannel $Name)
 }
 
-# Base64 DER of a PEM, without its armour
+# Decode PEM block to DER bytes
 function ConvertFrom-Pem([string]$Pem) {
     $body = ($Pem -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^-----' }) -join ''
     return [Convert]::FromBase64String($body)
 }
 
-# The r and s of an ASN.1 DER signature of ECDSA P-256, each 32 bytes, as .NET checks one; $null for bytes that are no such signature
+# Convert ASN.1 DER ECDSA P-256 signature to 64-byte raw (r||s) for .NET verification
 function ConvertFrom-DerSignature([byte[]]$Der) {
     if ($Der.Length -lt 8 -or $Der[0] -ne 0x30) { return $null }
     $at = 2
@@ -479,8 +473,7 @@ function ConvertFrom-DerSignature([byte[]]$Der) {
     return $out
 }
 
-# Whether the ECDSA P-256 key of the PEM made the signature of the data: through ImportSubjectPublicKeyInfo where .NET has it, else
-# through the ECCPUBLICBLOB of Windows CNG built from the point at the end of the key
+# Verify ECDSA P-256 signature using ImportSubjectPublicKeyInfo when available, else Windows CNG ECCPUBLICBLOB
 function Test-Ecdsa([byte[]]$Data, [byte[]]$Der, [string]$Pem) {
     $signature = ConvertFrom-DerSignature $Der
     if (-not $signature) { return $false }
@@ -501,7 +494,7 @@ function Test-Ecdsa([byte[]]$Data, [byte[]]$Der, [string]$Pem) {
     try { return $ecdsa.VerifyData($Data, $signature, [Security.Cryptography.HashAlgorithmName]::SHA256) } catch { return $false }
 }
 
-# Whether the Ed25519 key of the PEM made the signature of the file, checked by an openssl on PATH, which .NET has no Ed25519 to stand for
+# Verify Ed25519 signature via openssl on PATH (.NET has no built-in Ed25519 support)
 function Test-Ed25519([string]$File, [string]$SignatureFile, [string]$Pem) {
     $openssl = Get-Command openssl -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $openssl) { return $null }
@@ -512,12 +505,11 @@ function Test-Ed25519([string]$File, [string]$SignatureFile, [string]$Pem) {
     return ($LASTEXITCODE -eq 0)
 }
 
-# Checks the signature of a file against the keys the script trusts, a key retired before the file was published refused: stops with the
-# words of why a signature does not hold
+# Verify base64 signature against $TrustedKeys, rejecting keys retired before $Published
 function Assert-Signature([string]$File, [string]$SignatureFile, $Published, [string]$What) {
     $text = ([IO.File]::ReadAllText($SignatureFile)) -replace '\s', ''
     try { $der = [Convert]::FromBase64String($text) } catch { $der = $null }
-    if (-not $der -or $der.Length -eq 0) { Stop-Install "The signature of $What is not base64, so it was not trusted, and nothing was installed." }
+    if (-not $der -or $der.Length -eq 0) { Stop-Install "Signature for $What is not valid base64; installation aborted." }
     $derFile = Join-Path $script:Work 'signature.der'
     [IO.File]::WriteAllBytes($derFile, $der)
     $data = [IO.File]::ReadAllBytes($File)
@@ -525,7 +517,7 @@ function Assert-Signature([string]$File, [string]$SignatureFile, $Published, [st
     $unchecked = $false
     foreach ($key in $TrustedKeys) {
         $info = ConvertFrom-Pem $key.Pem
-        # The key info of Ed25519: its algorithm 1.3.101.112 (2b 65 70) and a point of 32 bytes
+        # Ed25519 SubjectPublicKeyInfo OID 1.3.101.112 (2b 65 70)
         $isEd25519 = $info.Length -eq 44 -and $info[6] -eq 0x2b -and $info[7] -eq 0x65 -and $info[8] -eq 0x70
         if ($isEd25519) {
             $made = Test-Ed25519 $File $derFile $key.Pem
@@ -540,14 +532,14 @@ function Assert-Signature([string]$File, [string]$SignatureFile, $Published, [st
         }
         return
     }
-    if ($retiredOnly) { Stop-Install "The signature of $What was made with a key retired before it was published, so it was not trusted, and nothing was installed." }
+    if ($retiredOnly) { Stop-Install "Signature for $What used a key retired before publication; installation aborted." }
     if ($unchecked) {
-        Stop-Install "The signature of $What is checked with an Ed25519 key, which needs openssl, and this computer has none on PATH. Install one, such as the openssl of Git for Windows, or run the script with -InsecureSkipSignature to install by the checksum alone."
+        Stop-Install "Signature for $What uses Ed25519, which requires openssl on PATH (e.g., from Git for Windows), or pass -InsecureSkipSignature to verify by checksum only."
     }
-    Stop-Install "The signature of $What was not made by a key this script trusts, so it was not trusted, and nothing was installed."
+    Stop-Install "Signature for $What did not match any trusted key; installation aborted."
 }
 
-# Takes the program alone out of the archive: the one entry icebath.exe at its root or in its one top folder, nothing else written
+# Extract only icebath.exe from the zip archive (root or single top-level directory)
 function Expand-Program([string]$Archive, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
     Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
@@ -561,8 +553,8 @@ function Expand-Program([string]$Archive, [string]$Destination) {
             if ($name.StartsWith('/') -or $parts -contains '..' -or $parts.Count -gt 2) { continue }
             if ($parts[$parts.Count - 1] -ceq 'icebath.exe') { $entry = $candidate; break }
         }
-        if (-not $entry) { Stop-Install "$(Split-Path -Leaf $Archive) holds no icebath.exe, so nothing was installed." }
-        if ($entry.Length -gt $ProgramLimit) { Stop-Install "The program in $(Split-Path -Leaf $Archive) is larger than any program of icebath, so nothing was installed." }
+        if (-not $entry) { Stop-Install "$(Split-Path -Leaf $Archive) does not contain icebath.exe; installation aborted." }
+        if ($entry.Length -gt $ProgramLimit) { Stop-Install "icebath.exe in $(Split-Path -Leaf $Archive) exceeds max size limit; installation aborted." }
         $in = $entry.Open()
         $out = [IO.File]::Open($Destination, [IO.FileMode]::Create, [IO.FileAccess]::Write)
         try { $in.CopyTo($out) } finally { $out.Dispose(); $in.Dispose() }
@@ -571,12 +563,12 @@ function Expand-Program([string]$Archive, [string]$Destination) {
     }
 }
 
-# Whether two PATH entries name one folder, case and a trailing separator aside, as samePath of internal/install compares them
+# Compare directory paths case-insensitively ignoring trailing separators
 function Test-SamePath([string]$A, [string]$B) {
     return $A.TrimEnd('\', '/') -ieq $B.TrimEnd('\', '/')
 }
 
-# Tells the programs of the session that the user's environment changed, as env_windows.go does, so a terminal opened next reads it
+# Broadcast WM_SETTINGCHANGE so new terminals pick up updated user PATH
 function Send-EnvironmentChange {
     if (-not ('IcebathInstall.Environment' -as [type])) {
         Add-Type -Namespace IcebathInstall -Name Environment -MemberDefinition @'
@@ -588,7 +580,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
     [IcebathInstall.Environment]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result) | Out-Null
 }
 
-# Puts the folder first on the user PATH of the registry, the kind of the value kept, and tells the session: whether it added it
+# Prepend $Folder to HKCU\Environment\Path if not already present
 function Add-UserPath([string]$Folder) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     try {
@@ -607,7 +599,7 @@ function Add-UserPath([string]$Folder) {
     return $true
 }
 
-# Whether the user PATH of the registry holds the folder
+# Return whether $Folder is in HKCU\Environment\Path
 function Test-UserPath([string]$Folder) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
     if (-not $key) { return $false }
@@ -622,11 +614,10 @@ function Test-UserPath([string]$Folder) {
     return $false
 }
 
-# Registers icebath in Apps and Features under the user's Uninstall key, as env_windows.go reads and removes it. Its uninstall tells the
-# person where icebath removes itself and opens it, since icebath takes no command line to do it
+# Register Apps & Features entry under HKCU Uninstall key (matches env_windows.go)
 function Register-Apps([string]$Tree, [string]$Shown) {
     $program = Join-Path $Tree 'icebath.exe'
-    $words = 'icebath removes itself from its Uninstall screen. Type /uninstall in the icebath terminal that opens now.'
+    $words = 'To uninstall icebath, type /uninstall in the icebath terminal opening now.'
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $command = "Write-Host '$words'; Start-Process -FilePath '$($program -replace "'", "''")'; Start-Sleep -Seconds 8"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
@@ -647,7 +638,7 @@ function Register-Apps([string]$Tree, [string]$Shown) {
     }
 }
 
-# The stamp of a folder as lines of name and value, as ReadStamp of internal/install reads it
+# Read key=value pairs from .icebath-install stamp
 function Read-Stamp([string]$Tree) {
     $path = Join-Path $Tree $StampName
     $lines = @()
@@ -660,7 +651,7 @@ function Read-Stamp([string]$Tree) {
     return , $lines
 }
 
-# The folder of the program of an icebath that holds a stamp, as install.Of looks for it: the program's folder, else the one above
+# Find directory containing .icebath-install (binary dir or parent)
 function Find-StampedTree([string]$Program) {
     $folder = Split-Path -Parent $Program
     foreach ($candidate in @($folder, (Split-Path -Parent $folder))) {
@@ -669,7 +660,7 @@ function Find-StampedTree([string]$Program) {
     return $null
 }
 
-# Who keeps a program when a package manager does, as internal/install/steward.go tells them; $null for none
+# Identify package manager owning $Program if any; returns $null otherwise
 function Get-Steward([string]$Program) {
     $lower = $Program.ToLowerInvariant()
     foreach ($layout in @(@('\scoop\apps\', 'Scoop'), @('\scoop\shims\', 'Scoop'), @('\microsoft\winget\packages\', 'WinGet'),
@@ -680,8 +671,7 @@ function Get-Steward([string]$Program) {
     return $null
 }
 
-# Puts the program in its folder: a new one in place by a rename, a running one renamed aside first as swap_windows.go names it, which the
-# update sweeps once nothing runs it
+# Install staged binary, renaming any locked running binary aside per swap_windows.go
 function Install-Program([string]$Staged, [string]$Program) {
     if (-not (Test-Path -LiteralPath $Program)) {
         [IO.File]::Move($Staged, $Program)
@@ -700,30 +690,30 @@ function Install-Program([string]$Staged, [string]$Program) {
             [IO.File]::Move($aside, $Program)
             throw
         }
-        Write-Note "An icebath of this folder is running, so the program it runs was set aside as $(Split-Path -Leaf $aside) until it closes."
+        Write-Note "icebath is currently running from this folder; moved existing binary to $(Split-Path -Leaf $aside) for cleanup on next restart."
     }
 }
 
 function Install-Icebath {
     if ($Channel -and (-not (Test-Shape $Channel '^[a-z0-9]+(-[a-z0-9]+)*$') -or $Channel.Length -gt 32)) {
-        Stop-Install "$Channel is no channel name: a channel is named with lower case letters and digits joined by dashes, such as stable, main or canary."
+        Stop-Install "Invalid channel name '$Channel': use up to 32 lowercase alphanumeric characters and hyphens (e.g., stable, main, canary)."
     }
     if ($Version) {
-        # Read by Resolve-Tag, which runs inside this function
+        # Used by Resolve-Tag
         $Version = $Version -replace '^v', ''
         if (-not (Test-Shape $Version '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$')) {
-            Stop-Install "$Version is no version of icebath, such as 1.4.2 or 1.5.0-main.4."
+            Stop-Install "Invalid version '$Version' (expected e.g. 1.4.2 or 1.5.0-main.4)."
         }
     }
     if ($Checkout -and ($From -or $Version -or $Channel)) {
-        Stop-Install '-Checkout publishes the program built in the checkout, which has no release to choose, so leave out -From, -Version and -Channel.'
+        Stop-Install '-Checkout installs a local checkout build; omit -From, -Version, and -Channel.'
     }
     $names = @($Without)
     if ($SkipBrowser) { $names += 'chromium' }
     if ($SkipComputerUse) { $names += 'cua-driver' }
     $leftOut = @()
     foreach ($name in $names) {
-        if (-not (Test-Shape $name '^[a-z0-9][a-z0-9._-]{0,63}$')) { Stop-Install "$name is no name of a program. Programs are named in lower case, such as chromium or cua-driver." }
+        if (-not (Test-Shape $name '^[a-z0-9][a-z0-9._-]{0,63}$')) { Stop-Install "Invalid component name '$name' (expected lowercase identifier such as chromium or cua-driver)." }
         if ($leftOut -cnotcontains $name) { $leftOut += $name }
     }
     if (-not $Repository) { $Repository = $DefaultRepository }
@@ -734,7 +724,7 @@ function Install-Icebath {
     $token = $env:ICEBATH_GITHUB_TOKEN
     if (-not $token) { $token = $env:GITHUB_TOKEN }
     if ($token -and -not (Test-Shape $token '^[A-Za-z0-9_.-]+$')) {
-        Write-Warn 'GITHUB_TOKEN holds characters no GitHub token has, so it is not sent.'
+        Write-Warn 'GITHUB_TOKEN contains invalid characters; ignoring it.'
         $token = ''
     }
     $script:Token = $token
@@ -744,7 +734,7 @@ function Install-Icebath {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     $arch = Get-Architecture
-    # The tree: the checkout, the folder given, an earlier install of the script on the PATH, else the user's Programs folder
+    # Target directory: -Checkout, -Dir, existing script install on PATH, or %LOCALAPPDATA%\Programs\icebath
     $existing = Get-Command icebath -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $existingTree, $existingMethod = $null, ''
     if ($existing) {
@@ -769,16 +759,16 @@ function Install-Icebath {
     if ($ModifyPath -and $existing -and -not (Test-SamePath $existing.Path $program)) {
         $steward = Get-Steward $existing.Path
         if ($existingMethod -ceq 'checkout') {
-            Write-Note "The command icebath ran the source checkout at $existingTree. New terminals run this install; setup-icebath.ps1 there publishes the checkout again."
+            Write-Note "icebath currently points to checkout at $existingTree. New terminals will use this install; run setup-icebath.ps1 there to re-publish the checkout."
         } elseif ($existingMethod -ceq 'script') {
-            Write-Note "Another install of icebath is at $existingTree. Open it and type /uninstall to remove it; new terminals run this one."
+            Write-Note "Another icebath installation exists at $existingTree (run /uninstall in it to remove); new terminals will use this install."
         } elseif ($steward) {
-            Write-Note "$steward installed icebath too, at $($existing.Path). New terminals run this install, as its folder comes first on the user PATH; remove the other with $steward's own command if you no longer want it."
+            Write-Note "Another icebath installation managed by $steward exists at $($existing.Path). New terminals will use this install first on PATH; uninstall the other via $steward if unwanted."
         } else {
-            Write-Note "Another icebath is at $($existing.Path). New terminals run this install, as its folder comes first on the user PATH."
+            Write-Note "Another icebath installation exists at $($existing.Path). New terminals will use this install first on PATH."
         }
     } elseif (Test-Path -LiteralPath $program) {
-        Write-Note "icebath is installed in $tree already, so this install replaces it there."
+        Write-Note "Replacing existing icebath installation in $tree."
     }
 
     $tag = ''
@@ -787,20 +777,20 @@ function Install-Icebath {
         $published = $null
         $digest = ''
         if ($From) {
-            if (-not (Test-Path -LiteralPath $From -PathType Container)) { Stop-Install "$From is no folder. -From names the folder holding the archive of a release, checksums.txt and checksums.txt.sig." }
+            if (-not (Test-Path -LiteralPath $From -PathType Container)) { Stop-Install "$From is not a directory. Pass -From with a directory containing the release archive, checksums.txt, and checksums.txt.sig." }
             if ($Version) {
                 $tag = "v$Version"
                 $archive = Get-ArchiveName $tag $arch
             } else {
                 $prefix = 'icebath'
                 $found = @(Get-ChildItem -LiteralPath $From -File | Where-Object { $_.Name -clike "$($prefix)_*_windows_$arch.zip" })
-                if ($found.Count -eq 0) { Stop-Install "$From holds no archive for windows/$arch, such as $(Get-ArchiveName 'v1.0.0' $arch)." }
-                if ($found.Count -gt 1) { Stop-Install "$From holds the archives of more than one release. Pass -Version to say which one to install." }
+                if ($found.Count -eq 0) { Stop-Install "No windows/$arch release archive found in $From (expected e.g. $(Get-ArchiveName 'v1.0.0' $arch))." }
+                if ($found.Count -gt 1) { Stop-Install "Multiple release archives found in $From; pass -Version to select one." }
                 $archive = $found[0].Name
                 $tag = 'v' + ($archive.Substring($prefix.Length + 1) -split '_')[0]
             }
             foreach ($file in @($archive, 'checksums.txt')) {
-                if (-not (Test-Path -LiteralPath (Join-Path $From $file))) { Stop-Install "$From holds no $file of the release $($tag -replace '^v', '')." }
+                if (-not (Test-Path -LiteralPath (Join-Path $From $file))) { Stop-Install "Missing $file for release $($tag -replace '^v', '') in $From." }
                 Copy-Item -LiteralPath (Join-Path $From $file) -Destination (Join-Path $script:Work $file)
             }
             if (Test-Path -LiteralPath (Join-Path $From 'checksums.txt.sig')) {
@@ -811,21 +801,21 @@ function Install-Icebath {
             $name = $script:ChannelName
             if (-not $name) { $name = 'stable' }
             $tag = Resolve-Tag $name
-            if (-not (Test-Shape $tag '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')) { Stop-Install "The release $tag is named as no version of icebath is." }
+            if (-not (Test-Shape $tag '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')) { Stop-Install "Invalid release tag format: $tag." }
             $release = Invoke-GitHub "$($script:Repo.Api)/releases/tags/$tag" -Missing
-            if (-not $release) { Stop-Install "$($script:RepoWeb) has not published the release $tag. Its releases are listed at $($script:RepoWeb)/releases." }
-            if ($release.draft) { Stop-Install "The release $tag of $($script:RepoWeb) is a draft, which nobody may install yet." }
+            if (-not $release) { Stop-Install "Release $tag not found in $($script:RepoWeb) (see $($script:RepoWeb)/releases)." }
+            if ($release.draft) { Stop-Install "Release $tag in $($script:RepoWeb) is a draft and cannot be installed." }
             $published = $release.published_at
             $archive = Get-ArchiveName $tag $arch
             $assets = @{}
             foreach ($asset in $release.assets) { $assets[[string]$asset.name] = $asset }
-            if (-not $assets.ContainsKey($archive)) { Stop-Install "The release $tag has no build for windows/$arch ($archive). Its files are listed at $($script:RepoWeb)/releases/tag/$tag." }
-            if (-not $assets.ContainsKey('checksums.txt')) { Stop-Install "The release $tag lists no checksums.txt, so its files can't be checked, and nothing was installed." }
+            if (-not $assets.ContainsKey($archive)) { Stop-Install "Release $tag has no windows/$arch asset ($archive); see $($script:RepoWeb)/releases/tag/$tag." }
+            if (-not $assets.ContainsKey('checksums.txt')) { Stop-Install "Release $tag is missing checksums.txt; installation aborted." }
             foreach ($asset in @($assets[$archive], $assets['checksums.txt'], $assets['checksums.txt.sig'])) {
                 if (-not $asset) { continue }
                 $url = [string]$asset.browser_download_url
                 if (-not ($url.StartsWith('https://') -or ($url.StartsWith('http://') -and $script:Repo.Scheme -eq 'http'))) {
-                    Stop-Install "The release $tag names a file at an address the script does not trust."
+                    Stop-Install "Release $tag asset URL uses an untrusted scheme; installation aborted."
                 }
             }
             $digest = ([string]$assets[$archive].digest) -replace '^sha256:', ''
@@ -841,29 +831,29 @@ function Install-Icebath {
             Receive-ReleaseFile $assets[$archive].browser_download_url (Join-Path $script:Work $archive) $archive -Bar
         }
 
-        # The signature of the checksums, then the archive against its checksum and the digest GitHub publishes of it
+        # Verify checksums.txt signature, then verify archive SHA-256 against checksums.txt and GitHub asset digest
         $sums = Join-Path $script:Work 'checksums.txt'
         if ($TrustedKeys.Count -eq 0) {
-            Write-Note 'This script carries no key to check the signature of a release with, so the release is checked by its checksum alone.'
+            Write-Note 'No trusted signing keys configured; verifying release by SHA-256 checksum only.'
         } elseif ($InsecureSkipSignature) {
-            Write-Warn 'The signature of the release is not checked, as -InsecureSkipSignature asks: it is checked by its checksum alone.'
+            Write-Warn 'Skipping signature verification per -InsecureSkipSignature; verifying by SHA-256 checksum only.'
         } elseif (-not (Test-Path -LiteralPath "$sums.sig")) {
-            Stop-Install "The release $($tag -replace '^v', '') is not signed, so nothing was installed. Run the script with -InsecureSkipSignature to install it by its checksum alone."
+            Stop-Install "Release $($tag -replace '^v', '') is unsigned; pass -InsecureSkipSignature to verify by checksum only."
         } else {
-            Assert-Signature $sums "$sums.sig" $published "the release $($tag -replace '^v', '')"
-            Write-Good "The checksums of $($tag -replace '^v', '') carry a signature made with a key this script trusts"
+            Assert-Signature $sums "$sums.sig" $published "release $($tag -replace '^v', '')"
+            Write-Good "Verified signature on checksums for $($tag -replace '^v', '')"
         }
         $want = $null
         foreach ($line in [IO.File]::ReadAllLines($sums)) {
             if ($line.Trim() -match '^([0-9a-fA-F]{64})\s+\*?(\S.*)$' -and $Matches[2].Trim() -ceq $archive) { $want = $Matches[1].ToLowerInvariant(); break }
         }
-        if (-not $want) { Stop-Install "The checksums of $($tag -replace '^v', '') list no $archive, so nothing was installed." }
+        if (-not $want) { Stop-Install "$archive not listed in checksums.txt for $($tag -replace '^v', ''); installation aborted." }
         $got = (Get-FileHash -LiteralPath (Join-Path $script:Work $archive) -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($got -ne $want) { Stop-Install "$archive did not download as its checksum says, so nothing was installed. Run the script again." }
+        if ($got -ne $want) { Stop-Install "SHA-256 mismatch for $archive; download may be corrupted. Try again." }
         if ($digest -and (Test-Shape $digest '^[0-9a-fA-F]{64}$') -and $digest.ToLowerInvariant() -ne $want) {
-            Stop-Install "The checksum of $archive and the digest GitHub publishes of it disagree, so nothing was installed."
+            Stop-Install "Checksum in checksums.txt disagrees with GitHub asset digest for $archive; installation aborted."
         }
-        Write-Good "$archive matches its checksum"
+        Write-Good "Verified SHA-256 checksum for $archive"
 
         New-Item -ItemType Directory -Force -Path $tree | Out-Null
         $staged = Join-Path $tree ".icebath.install.$PID.exe"
@@ -873,15 +863,15 @@ function Install-Icebath {
         } finally {
             if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
         }
-        Write-Good "icebath $($tag -replace '^v', '') is in $tree"
+        Write-Good "Installed icebath $($tag -replace '^v', '') to $tree"
     } elseif (-not (Test-Path -LiteralPath $program)) {
-        Stop-Install "$program is not there. Build it first: setup-icebath.ps1 in the checkout does."
+        Stop-Install "$program not found. Build it first with setup-icebath.ps1."
     }
 
-    # The user PATH, the session's PATH, and the entry of Apps and Features
+    # Update user PATH, current session PATH, and Apps & Features registration
     $userPath = @()
     if ($ModifyPath) {
-        if (Add-UserPath $tree) { Write-Good "The user PATH holds $tree" }
+        if (Add-UserPath $tree) { Write-Good "Added $tree to user PATH" }
         $userPath += $tree
         if (-not (($env:Path -split ';') | Where-Object { Test-SamePath $_ $tree })) { $env:Path = "$tree;$env:Path" }
     }
@@ -891,7 +881,7 @@ function Install-Icebath {
         $apps = $AppsName
     }
 
-    # The stamp, the last file of the install, in the order WriteStamp of internal/install writes it; only a channel the person named is kept
+    # Write .icebath-install stamp (matching internal/install WriteStamp field order)
     $old = Read-Stamp $tree
     $method = 'script'
     $repositoryWeb = $script:RepoWeb
@@ -901,7 +891,7 @@ function Install-Icebath {
         $script:Commit = ''
         $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($git) {
-            # What git says on its error stream is no failure of the install, which Windows PowerShell would take it for under Stop
+            # Prevent stderr output from git from terminating under ErrorActionPreference = Stop
             $ErrorActionPreference = 'Continue'
             $head = [string](& $git.Path -C $Checkout rev-parse HEAD 2>$null | Select-Object -First 1)
             if ($head -and (Test-Shape $head '^[0-9a-f]{40}$')) { $script:Commit = $head }
@@ -933,16 +923,15 @@ function Install-Icebath {
     [IO.File]::WriteAllText($stagedStamp, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $stagedStamp -Destination $stamp -Force
 
-    # What the person does next
-    if ($Checkout) { Write-Good "The command icebath runs the program built in $Checkout" } else { Write-Good "icebath $($tag -replace '^v', '') is installed" }
+    if ($Checkout) { Write-Good "icebath command now points to checkout at $Checkout" } else { Write-Good "icebath $($tag -replace '^v', '') installed" }
     if (-not $ModifyPath -and -not (Test-UserPath $tree)) {
         Write-Output $program
     } elseif ($script:RunAsFile -and $ModifyPath) {
-        Write-Host "`n   Open a new terminal, then run icebath to start.`n"
+        Write-Host "`n   Open a new terminal and run 'icebath' to start.`n"
     } else {
-        Write-Host "`n   Run icebath to start.`n"
+        Write-Host "`n   Run 'icebath' to start.`n"
     }
-    Write-Note 'To remove icebath, open it and type /uninstall.'
+    Write-Note 'To uninstall icebath, open it and type /uninstall.'
 }
 
 $code = 0

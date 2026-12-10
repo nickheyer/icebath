@@ -14,7 +14,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// fencedExec runs the statement in one write of the store and fails the test when it fails
+// fencedExec executes a SQL statement inside a write transaction and fails the test on error.
 func fencedExec(t *testing.T, st *store, query string, args ...any) {
 	t.Helper()
 	err := st.write(t.Context(), func(tx *sql.Tx) error {
@@ -26,7 +26,7 @@ func fencedExec(t *testing.T, st *store, query string, args ...any) {
 	}
 }
 
-// fencedText returns the one value the query reads as text, empty for NULL, and fails the test when the read fails
+// fencedText returns a single scalar string from query (empty for NULL) and fails the test on error.
 func fencedText(t *testing.T, st *store, query string, args ...any) string {
 	t.Helper()
 	db, done, err := st.read(t.Context())
@@ -41,13 +41,13 @@ func fencedText(t *testing.T, st *store, query string, args ...any) string {
 	return value.String
 }
 
-// fenceIn runs the epoch fence of the store inside one of its writes
+// fenceIn runs the epoch fence inside a write transaction.
 func fenceIn(t *testing.T, st *store, epoch authority.Epoch) error {
 	t.Helper()
 	return st.write(t.Context(), func(tx *sql.Tx) error { return st.fence(t.Context(), tx, epoch) })
 }
 
-// staleEpoch fails the test unless err is the stale_epoch refusal of the fence
+// staleEpoch asserts err is a StaleEpoch refusal.
 func staleEpoch(t *testing.T, err error, what string) {
 	t.Helper()
 	var stale *fault.Stale
@@ -56,7 +56,7 @@ func staleEpoch(t *testing.T, err error, what string) {
 	}
 }
 
-// begunEpoch begins an epoch for the store and fails the test when the begin fails
+// begunEpoch starts a new epoch for st and fails the test on error.
 func begunEpoch(t *testing.T, st *store, instance string) authority.Epoch {
 	t.Helper()
 	epoch, err := epochs{st}.BeginEpoch(t.Context(), instance)
@@ -66,7 +66,7 @@ func begunEpoch(t *testing.T, st *store, instance string) authority.Epoch {
 	return epoch
 }
 
-// epochIs fails the test unless the live epoch of the store is want, where 0 means none
+// epochIs asserts the active epoch of st matches want (0 when absent).
 func epochIs(t *testing.T, st *store, want authority.Epoch) {
 	t.Helper()
 	epoch, ok, err := epochs{st}.CurrentEpoch(t.Context())
@@ -75,18 +75,17 @@ func epochIs(t *testing.T, st *store, want authority.Epoch) {
 	}
 }
 
-// A store numbers epochs from 1 and reads back the newest, refuses an instance that is not an identity text before it reads anything,
-// refuses a process without a key, and declares the Fences capability. The fence passes only the live epoch of this process
+// Epochs monotonically increment from 1, validate instance_id and process identity, declare Fences, and fence only active epochs.
 func TestBeginEpochNumbersFromOneAndCurrentEpochReadsIt(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	if !st.Capabilities().Fences {
-		t.Fatal("the store with the epoch fence does not declare Fences")
+		t.Fatal("store does not declare Fences capability")
 	}
 	epochIs(t, st, 0)
 	first, second := begunEpoch(t, st, "instance-a"), begunEpoch(t, st, "instance-b")
 	if first != 1 || second != 2 {
-		t.Fatalf("the first two epochs are %d and %d, want 1 and 2", first, second)
+		t.Fatalf("first two epochs = %d, %d; want 1, 2", first, second)
 	}
 	epochIs(t, st, second)
 	for _, bad := range []string{"", strings.Repeat("x", 1025), "\xff"} {
@@ -98,7 +97,7 @@ func TestBeginEpochNumbersFromOneAndCurrentEpochReadsIt(t *testing.T) {
 	epochIs(t, st, second)
 	widest := begunEpoch(t, st, strings.Repeat("é", authority.IdentityMax))
 	if err := fenceIn(t, st, widest); err != nil {
-		t.Fatalf("the fence refused the live epoch: %v", err)
+		t.Fatalf("fence rejected active epoch: %v", err)
 	}
 	staleEpoch(t, fenceIn(t, st, second), "the fence on a retired epoch")
 	for _, never := range []authority.Epoch{0, -1, widest + 1} {
@@ -106,16 +105,14 @@ func TestBeginEpochNumbersFromOneAndCurrentEpochReadsIt(t *testing.T) {
 	}
 	keyless := epochs{&store{registry: &sessions.Registry{}}}
 	if _, err := keyless.BeginEpoch(t.Context(), "instance"); !errors.Is(err, sessions.ErrNoProcess) {
-		t.Fatalf("a process without a key began an epoch: %v", err)
+		t.Fatalf("keyless BeginEpoch succeeded: %v", err)
 	}
 	if epoch, ok, err := keyless.CurrentEpoch(t.Context()); ok || epoch != 0 || err != nil {
-		t.Fatalf("a process without a key reads epoch %d, %v, %v", epoch, ok, err)
+		t.Fatalf("keyless CurrentEpoch = %d, %v, %v", epoch, ok, err)
 	}
 }
 
-// A begin commits one write, the first one and one that takes over the earlier epoch of this process alike, and a begin that fails after
-// it retired the earlier epoch leaves that epoch live and in the fence (upstream test_begin_epoch_is_one_write,
-// test_real_sqlite_full_aborts_admission_and_epoch_failure_is_atomic)
+// BeginEpoch commits in a single write and leaves the active epoch untouched if the transaction fails after retiring an earlier epoch.
 func TestBeginEpochIsOneWrite(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -126,19 +123,19 @@ func TestBeginEpochIsOneWrite(t *testing.T) {
 	fencedExec(t, st, `CREATE TRIGGER epoch_begin_refused BEFORE INSERT ON runtime_epochs
 		BEGIN SELECT RAISE(ABORT, 'the epoch was refused for the test'); END`)
 	if _, err := (epochs{st}).BeginEpoch(t.Context(), "refused"); err == nil {
-		t.Fatal("a begin whose epoch the store refused succeeded")
+		t.Fatal("BeginEpoch succeeded despite injected trigger failure")
 	}
 	epochIs(t, st, epoch)
 	if err := fenceIn(t, st, epoch); err != nil {
-		t.Fatalf("a failed begin retired the live epoch: %v", err)
+		t.Fatalf("failed BeginEpoch retired active epoch: %v", err)
 	}
 	fencedExec(t, st, `DROP TRIGGER epoch_begin_refused`)
 	if next := begunEpoch(t, st, "after"); next <= epoch {
-		t.Fatalf("the begin after the failed one gave %d, not above %d", next, epoch)
+		t.Fatalf("epoch after failure = %d, want > %d", next, epoch)
 	}
 }
 
-// Epochs belong to one store file, so a store in another settings folder has none
+// Epochs are scoped per store database file.
 func TestEpochsAreScopeLocal(t *testing.T) {
 	t.Parallel()
 	here, _ := openTestStore(t, t.TempDir())
@@ -147,9 +144,7 @@ func TestEpochsAreScopeLocal(t *testing.T) {
 	epochIs(t, there, 0)
 }
 
-// Another live process that begins an epoch leaves this process's epoch valid, its sessions owned and its started turn running, and an
-// epoch of one process never passes the fence of another. When this process begins again, its earlier epoch is retired and the turn of
-// that epoch becomes unknown, while its sessions stay its own and the other process keeps its epoch
+// Concurrent live processes preserve each other's active epochs, sessions, and turns, while self-re-begin retires only the earlier epoch.
 func TestAnotherProcessBeginLeavesThisEpochValid(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -169,45 +164,41 @@ func TestAnotherProcessBeginLeavesThisEpochValid(t *testing.T) {
 		session.GetId(), int64(mine))
 	theirs := begunEpoch(t, second, "second")
 	if theirs <= mine {
-		t.Fatalf("the epoch %d of another process is not above %d", theirs, mine)
+		t.Fatalf("second process epoch %d <= first %d", theirs, mine)
 	}
 	if err := fenceIn(t, first, mine); err != nil {
-		t.Fatalf("another process's begin fenced this process out: %v", err)
+		t.Fatalf("other process's BeginEpoch fenced out live process: %v", err)
 	}
 	if err := fenceIn(t, second, theirs); err != nil {
-		t.Fatalf("the begin left its own process outside the fence: %v", err)
+		t.Fatalf("new epoch failed its own fence: %v", err)
 	}
-	staleEpoch(t, fenceIn(t, first, theirs), "this process writing with the epoch of another")
-	staleEpoch(t, fenceIn(t, second, mine), "another process writing with the epoch of this one")
+	staleEpoch(t, fenceIn(t, first, theirs), "this process writing with another process's epoch")
+	staleEpoch(t, fenceIn(t, second, mine), "another process writing with this process's epoch")
 	if status := fencedText(t, first, `SELECT status FROM admissions WHERE admission_id = 'turn'`); status != "started" {
-		t.Fatalf("another process's begin left the running turn %s", status)
+		t.Fatalf("other process's BeginEpoch altered running turn to %s", status)
 	}
 	if owner := fencedText(t, first, `SELECT owner FROM sessions WHERE id = ?`, session.GetId()); owner != first.self() {
-		t.Fatalf("another process's begin moved the session to %q", owner)
+		t.Fatalf("other process's BeginEpoch moved session owner to %q", owner)
 	}
 	again := begunEpoch(t, first, "first again")
 	if again <= theirs {
-		t.Fatalf("the next epoch %d is not above %d", again, theirs)
+		t.Fatalf("re-begun epoch %d <= %d", again, theirs)
 	}
-	staleEpoch(t, fenceIn(t, first, mine), "a write with the earlier epoch of this process")
+	staleEpoch(t, fenceIn(t, first, mine), "a write with this process's earlier epoch")
 	if err := fenceIn(t, second, theirs); err != nil {
-		t.Fatalf("this process beginning again fenced the other out: %v", err)
+		t.Fatalf("self re-begin fenced out live peer: %v", err)
 	}
 	epochIs(t, first, again)
 	epochIs(t, second, theirs)
 	if status := fencedText(t, first, `SELECT status FROM admissions WHERE admission_id = 'turn'`); status != "unknown" {
-		t.Fatalf("the turn of the earlier epoch is %s, want unknown", status)
+		t.Fatalf("earlier epoch turn status = %s, want unknown", status)
 	}
 	if owner := fencedText(t, first, `SELECT owner FROM sessions WHERE id = ?`, session.GetId()); owner != first.self() {
-		t.Fatalf("beginning again released the session of this process to %q", owner)
+		t.Fatalf("self re-begin changed session owner to %q", owner)
 	}
 }
 
-// When a process that ended is taken over by another process's begin, every late write with its epoch is stale_epoch, and the takeover
-// settles what the epoch left: its started turn becomes unknown and its queued input waits, a passed input settles interrupted, a child
-// and a turn the process issued itself end with their read receipts retired, every other live execution becomes unknown, its locks and
-// leases go, its delivery claims are released or dropped at the cap, and its sessions are released. The work of a third live process,
-// the running delegation unit and subagent of the dead process, and its delivery obligations stay
+// BeginEpoch takeover from a dead process settles its admissions, executions, locks, leases, claims, and sessions while preserving live peers, delegations, subagents, and obligations.
 func TestDeadHolderWriteIsStaleAfterTakeover(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -276,10 +267,10 @@ func TestDeadHolderWriteIsStaleAfterTakeover(t *testing.T) {
 	}
 
 	begunEpoch(t, second, "second")
-	staleEpoch(t, fenceIn(t, first, dead), "the late write of the process that ended")
+	staleEpoch(t, fenceIn(t, first, dead), "the late write from the ended process")
 	epochIs(t, first, 0)
 	if err := fenceIn(t, third, live); err != nil {
-		t.Fatalf("the takeover fenced out a live process: %v", err)
+		t.Fatalf("takeover fenced out live process: %v", err)
 	}
 	expect := func(what, query, want string, args ...any) {
 		t.Helper()
@@ -287,36 +278,36 @@ func TestDeadHolderWriteIsStaleAfterTakeover(t *testing.T) {
 			t.Errorf("%s is %q, want %q", what, got, want)
 		}
 	}
-	expect("the retirement of the dead epoch", `SELECT retired_at IS NOT NULL FROM runtime_epochs WHERE epoch = ?`, "1", int64(dead))
+	expect("retired dead epoch", `SELECT retired_at IS NOT NULL FROM runtime_epochs WHERE epoch = ?`, "1", int64(dead))
 	for id, want := range map[string]string{"started": "unknown", "queued": "queued", "steering": "terminal", "theirs": "started"} {
 		expect("the admission "+id, `SELECT status FROM admissions WHERE admission_id = ?`, want, id)
 	}
-	expect("the passed input", `SELECT outcome || ':' || (settled_at IS NOT NULL) FROM admissions WHERE admission_id = 'steering'`,
+	expect("interrupted input", `SELECT outcome || ':' || (settled_at IS NOT NULL) FROM admissions WHERE admission_id = 'steering'`,
 		"interrupted:1")
 	for id, want := range map[string]string{admitted: "unknown", turn: "terminal", turn + workers.ChildSeparator + "aa": "terminal",
 		"cron-run": "unknown", "finished": "terminal", "their-run": "running"} {
-		expect("the execution "+id, `SELECT status FROM worker_executions WHERE execution_id = ?`, want, id)
+		expect("execution "+id, `SELECT status FROM worker_executions WHERE execution_id = ?`, want, id)
 	}
-	expect("the read receipt of the turn", `SELECT result_json FROM worker_receipts WHERE execution_id = ? AND sequence = 1`, retiredReceipt, turn)
-	expect("the change receipt of the turn", `SELECT result_json FROM worker_receipts WHERE execution_id = ? AND sequence = 2`, `{"count":1}`, turn)
-	expect("the read receipt of the child", `SELECT result_json FROM worker_receipts WHERE execution_id = ?`, retiredReceipt,
+	expect("retired turn read receipt", `SELECT result_json FROM worker_receipts WHERE execution_id = ? AND sequence = 1`, retiredReceipt, turn)
+	expect("preserved turn mutation receipt", `SELECT result_json FROM worker_receipts WHERE execution_id = ? AND sequence = 2`, `{"count":1}`, turn)
+	expect("retired child read receipt", `SELECT result_json FROM worker_receipts WHERE execution_id = ?`, retiredReceipt,
 		turn+workers.ChildSeparator+"aa")
-	expect("the receipt of the unknown execution", `SELECT result_json FROM worker_receipts WHERE execution_id = ?`, `{"messages":[]}`, admitted)
+	expect("unknown execution receipt", `SELECT result_json FROM worker_receipts WHERE execution_id = ?`, `{"messages":[]}`, admitted)
 	for _, table := range []string{"compression_locks", "session_turn_leases"} {
-		expect("the holders of "+table, `SELECT group_concat(holder) FROM `+table, kept+":compress")
+		expect(table+" holders", `SELECT group_concat(holder) FROM `+table, kept+":compress")
 	}
-	expect("the released claim", `SELECT delivery_state || ':' || COALESCE(delivery_claim, '') FROM async_delegations WHERE delegation_id = 'claimed'`,
+	expect("released delivery claim", `SELECT delivery_state || ':' || COALESCE(delivery_claim, '') FROM async_delegations WHERE delegation_id = 'claimed'`,
 		"pending:")
-	expect("the claim at the cap", `SELECT delivery_state || ':' || COALESCE(delivery_claim, '') FROM async_delegations WHERE delegation_id = 'spent'`,
+	expect("capped delivery claim", `SELECT delivery_state || ':' || COALESCE(delivery_claim, '') FROM async_delegations WHERE delegation_id = 'spent'`,
 		"dropped:")
-	expect("the claim of the live process", `SELECT delivery_claim FROM async_delegations WHERE delegation_id = 'theirs'`, kept+":claim")
-	expect("the running unit", `SELECT state FROM async_delegations WHERE delegation_id = 'running'`, "running")
-	expect("the running subagent", `SELECT state FROM resumable_subagents WHERE subagent_id = 'child'`, "running")
-	expect("the owner of the dead process's session", `SELECT owner FROM sessions WHERE id = ?`, "", session)
-	expect("the owner of the live process's session", `SELECT owner FROM sessions WHERE id = ?`, kept, other)
+	expect("live delivery claim", `SELECT delivery_claim FROM async_delegations WHERE delegation_id = 'theirs'`, kept+":claim")
+	expect("running delegation unit", `SELECT state FROM async_delegations WHERE delegation_id = 'running'`, "running")
+	expect("running subagent", `SELECT state FROM resumable_subagents WHERE subagent_id = 'child'`, "running")
+	expect("dead process session owner", `SELECT owner FROM sessions WHERE id = ?`, "", session)
+	expect("live process session owner", `SELECT owner FROM sessions WHERE id = ?`, kept, other)
 }
 
-// A dead owner met by check is released with its epoch, so its late write is stale_epoch even before another process begins an epoch
+// Releasing a dead session owner during check also retires its epoch cleanly.
 func TestReleaseTakesOverTheEpochOfADeadOwner(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -337,15 +328,14 @@ func TestReleaseTakesOverTheEpochOfADeadOwner(t *testing.T) {
 	if err := second.Own(ctx, session.GetId()); err != nil {
 		t.Fatalf("Own() after the owner ended: %v", err)
 	}
-	staleEpoch(t, fenceIn(t, first, dead), "the late write of the released owner")
+	staleEpoch(t, fenceIn(t, first, dead), "the late write from the released owner")
 	if owner := fencedText(t, second, `SELECT owner FROM sessions WHERE id = ?`, session.GetId()); owner != second.self() {
-		t.Fatalf("the session is owned by %q after Own", owner)
+		t.Fatalf("session owner after Own = %q", owner)
 	}
 	epochIs(t, second, 0)
 }
 
-// The housekeeping takeover writes nothing while every epoch holder runs, takes over the epoch of a process that ended, and finds nothing
-// left the next time
+// takeOverEnded ignores live epochs, retires dead processes' epochs, and becomes a no-op on repeat runs.
 func TestTakeOverEndedLeavesLiveEpochs(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -356,7 +346,7 @@ func TestTakeOverEndedLeavesLiveEpochs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := fenceIn(t, first, epoch); err != nil {
-		t.Fatalf("the housekeeping takeover retired a live epoch: %v", err)
+		t.Fatalf("takeOverEnded retired live epoch: %v", err)
 	}
 	if err := firstSelf.Close(); err != nil {
 		t.Fatal(err)
@@ -369,8 +359,7 @@ func TestTakeOverEndedLeavesLiveEpochs(t *testing.T) {
 	staleEpoch(t, fenceIn(t, first, epoch), "the late write after the housekeeping takeover")
 }
 
-// An epoch number is never given twice: numbers grow across processes and begins, also after the reaper deleted the retired epochs and
-// after every row is gone
+// Epoch numbers are never reused across processes or after pruning retired epoch rows.
 func TestEpochNumbersNeverRepeat(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -382,7 +371,7 @@ func TestEpochNumbersNeverRepeat(t *testing.T) {
 	fencedExec(t, first, `DELETE FROM runtime_epochs`)
 	given = append(given, begunEpoch(t, first, "e"), begunEpoch(t, second, "f"))
 	if !slices.IsSorted(given) || len(slices.Compact(slices.Clone(given))) != len(given) {
-		t.Fatalf("the epochs given were %v, each one above the one before", given)
+		t.Fatalf("epochs = %v, expected strictly monotonic sequence", given)
 	}
 	epochIs(t, first, given[4])
 	epochIs(t, second, given[5])

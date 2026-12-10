@@ -18,8 +18,8 @@ import (
 	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
 )
 
-// TestRequestsKeepTheKeyOnTheCamofoxOrigin checks that a call sends the API key to the Camofox address and to a redirect on the same
-// origin, and that a redirect to another host or port gets neither the key nor a Referer, for every redirect status
+// TestRequestsKeepTheKeyOnTheCamofoxOrigin checks that same-origin redirects preserve the API key
+// while cross-origin redirects drop Authorization and Referer.
 func TestRequestsKeepTheKeyOnTheCamofoxOrigin(t *testing.T) {
 	o := listen(t)
 	s := &scope{ctx: context.Background(), cfg: camofoxAt(t, o.home)}
@@ -31,28 +31,27 @@ func TestRequestsKeepTheKeyOnTheCamofoxOrigin(t *testing.T) {
 			}
 			visits := o.taken()
 			if len(visits) != 2 {
-				t.Fatalf("%s, %d: the servers took %+v", c.name, status, visits)
+				t.Fatalf("%s, %d: got %d requests, want 2: %+v", c.name, status, len(visits), visits)
 			}
 			first, next := visits[0], visits[1]
 			if first.path != "/tabs" || first.auth != "Bearer key-secret" || first.query != "userId=user-a" {
-				t.Fatalf("%s, %d: the first request came in the form %+v", c.name, status, first)
+				t.Fatalf("%s, %d: unexpected first request %+v", c.name, status, first)
 			}
 			if next.path != "/next" || next.host != hostOf(t, c.to) || next.method != http.MethodGet {
-				t.Fatalf("%s, %d: the redirect came in the form %+v", c.name, status, next)
+				t.Fatalf("%s, %d: unexpected redirect request %+v", c.name, status, next)
 			}
 			if c.kept && next.auth != "Bearer key-secret" {
-				t.Errorf("%s, %d: a redirect on the Camofox origin lost the key: %+v", c.name, status, next)
+				t.Errorf("%s, %d: same-origin redirect dropped Authorization header: %+v", c.name, status, next)
 			}
 			if !c.kept && (next.auth != "" || next.referer != "") {
-				t.Errorf("%s, %d: a redirect to another origin got a credential: %+v", c.name, status, next)
+				t.Errorf("%s, %d: cross-origin redirect leaked credentials: %+v", c.name, status, next)
 			}
 		}
 	}
 }
 
-// TestTheBodyStaysOnTheCamofoxOrigin checks a POST with a JSON body. A 307 or 308 on the Camofox origin sends the body and the key again.
-// A 307 or 308 off the origin stops with an httpError that shows the target without its query and the Camofox address as written, and
-// the other origin never gets a request. A 301, 302 or 303 turns into a GET without the body, which another origin gets without the key
+// TestTheBodyStaysOnTheCamofoxOrigin verifies POST redirect handling: 307/308 resend on the same origin
+// and fail on cross-origin without leaking query params; 301/302/303 downgrade to GET.
 func TestTheBodyStaysOnTheCamofoxOrigin(t *testing.T) {
 	o := listen(t)
 	s := &scope{ctx: context.Background(), cfg: camofoxAt(t, o.home)}
@@ -64,39 +63,39 @@ func TestTheBodyStaysOnTheCamofoxOrigin(t *testing.T) {
 			visits := o.taken()
 			resent := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect
 			if len(visits) == 0 || visits[0].method != http.MethodPost || visits[0].body != sent || visits[0].auth != "Bearer key-secret" {
-				t.Fatalf("%s, %d: the first request came in the form %+v", c.name, status, visits)
+				t.Fatalf("%s, %d: unexpected initial POST request %+v", c.name, status, visits)
 			}
 			if !c.kept && resent {
 				failure, ok := errors.AsType[*httpError](err)
 				if !ok || failure.status != status || len(visits) != 1 {
-					t.Errorf("%s, %d: the body bound for another origin ended with %v after %+v", c.name, status, err, visits)
+					t.Errorf("%s, %d: cross-origin 307/308 POST got err=%v, visits=%+v; want *httpError after 1 request", c.name, status, err, visits)
 					continue
 				}
-				if !strings.Contains(failure.text, "pointed to "+c.to+"/next,") || strings.Contains(failure.text, "redirect-secret") ||
+				if !strings.Contains(failure.text, "redirecting to "+c.to+"/next,") || strings.Contains(failure.text, "redirect-secret") ||
 					!strings.Contains(failure.text, "${ICEBATH_TEST_CAMOFOX}/tabs") || strings.Contains(failure.text, o.home+"/") {
-					t.Errorf("%s, %d: the refused redirect says %q", c.name, status, failure.text)
+					t.Errorf("%s, %d: unexpected refused redirect error %q", c.name, status, failure.text)
 				}
 				continue
 			}
 			if err != nil || len(visits) != 2 {
-				t.Errorf("%s, %d: the call ended with %v after %+v", c.name, status, err, visits)
+				t.Errorf("%s, %d: unexpected redirect result err=%v, visits=%+v", c.name, status, err, visits)
 				continue
 			}
 			next := visits[1]
 			switch {
 			case resent && (next.method != http.MethodPost || next.body != sent || next.auth != "Bearer key-secret"):
-				t.Errorf("%s, %d: the Camofox origin got the body again in the form %+v", c.name, status, next)
+				t.Errorf("%s, %d: same-origin 307/308 redirect altered POST request: %+v", c.name, status, next)
 			case !resent && (next.method != http.MethodGet || next.body != ""):
-				t.Errorf("%s, %d: the redirect after a POST came in the form %+v", c.name, status, next)
+				t.Errorf("%s, %d: 301/302/303 redirect did not downgrade to GET: %+v", c.name, status, next)
 			case !resent && !c.kept && (next.auth != "" || next.referer != ""):
-				t.Errorf("%s, %d: a redirect to another origin got a credential: %+v", c.name, status, next)
+				t.Errorf("%s, %d: cross-origin redirect leaked credentials: %+v", c.name, status, next)
 			}
 		}
 	}
 }
 
-// TestDirectCallsRefuseRedirects checks that a direct call, which a page script with a secret takes, answers every redirect with an
-// httpError and sends nothing to the target, even on the Camofox origin. A redirect without a Location is an httpError on any call
+// TestDirectCallsRefuseRedirects checks that direct requests fail with *httpError on any redirect
+// and that missing Location headers return *httpError.
 func TestDirectCallsRefuseRedirects(t *testing.T) {
 	o := listen(t)
 	s := &scope{ctx: context.Background(), cfg: camofoxAt(t, o.home)}
@@ -106,30 +105,30 @@ func TestDirectCallsRefuseRedirects(t *testing.T) {
 			_, err := s.request(http.MethodPost, "/tabs", 5, nil, map[string]any{"expression": "secret-script"}, true)
 			failure, ok := errors.AsType[*httpError](err)
 			if visits := o.taken(); !ok || failure.status != status || len(visits) != 1 || visits[0].auth != "Bearer key-secret" {
-				t.Errorf("%s, %d: a direct call ended with %v after %+v", c.name, status, err, visits)
+				t.Errorf("%s, %d: direct call got err=%v, visits=%+v; want *httpError after 1 request", c.name, status, err, visits)
 			}
 		}
 	}
 	o.route(http.StatusFound, "")
 	_, err := s.get("/moved", nil, 5)
 	failure, ok := errors.AsType[*httpError](err)
-	if !ok || failure.status != http.StatusFound || !strings.Contains(failure.text, "with no redirect address") {
-		t.Errorf("a redirect without a Location ended with %v", err)
+	if !ok || failure.status != http.StatusFound || !strings.Contains(failure.text, "without a redirect address") {
+		t.Errorf("redirect without Location got %v, want *httpError", err)
 	}
 }
 
-// TestARedirectLoopIsNotAConnectionFailure checks that a redirect loop on the Camofox origin ends after 10 requests with an error that is
-// not a connectionError, while a call to a closed port gives a connectionError
+// TestARedirectLoopIsNotAConnectionFailure checks that redirect loops do not produce *connectionError,
+// unlike unreachable ports.
 func TestARedirectLoopIsNotAConnectionFailure(t *testing.T) {
 	o := listen(t)
 	s := &scope{ctx: context.Background(), cfg: camofoxAt(t, o.home)}
 	o.route(0, "")
 	_, err := s.get("/loop", nil, 5)
 	if visits := o.taken(); err == nil || len(visits) != 10 {
-		t.Fatalf("a redirect loop ended with %v after %d requests", err, len(visits))
+		t.Fatalf("redirect loop got err=%v after %d requests, want error after 10 requests", err, len(visits))
 	}
 	if _, ok := errors.AsType[*connectionError](err); ok {
-		t.Fatalf("a redirect loop counts as a connection failure: %v", err)
+		t.Fatalf("redirect loop unexpectedly wrapped as connectionError: %v", err)
 	}
 	gone, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -140,12 +139,11 @@ func TestARedirectLoopIsNotAConnectionFailure(t *testing.T) {
 	s = &scope{ctx: context.Background(), cfg: camofoxAt(t, "http://"+at)}
 	_, err = s.get("/tabs", nil, 2)
 	if _, ok := errors.AsType[*connectionError](err); !ok {
-		t.Fatalf("a call to a closed port ended with %v", err)
+		t.Fatalf("closed port request got %v, want *connectionError", err)
 	}
 }
 
-// TestOnlyAnUnansweredRequestIsAConnectionFailure checks unanswered for each stage: a failure before an answer is a connectionError
-// unless the context canceled the call or the answer timed out after the request went out, and a failure after an answer stays unchanged
+// TestOnlyAnUnansweredRequestIsAConnectionFailure checks unanswered across request lifecycle stages.
 func TestOnlyAnUnansweredRequestIsAConnectionFailure(t *testing.T) {
 	refused := &url.Error{Op: "Get", URL: "http://camofox.test/tabs", Err: errors.New("connection refused")}
 	late := &url.Error{Op: "Get", URL: "http://camofox.test/tabs", Err: lapse{}}
@@ -178,12 +176,11 @@ func (lapse) Error() string   { return "i/o timeout" }
 func (lapse) Timeout() bool   { return true }
 func (lapse) Temporary() bool { return true }
 
-// redirects lists every status that Go follows as a redirect
+// redirects lists HTTP redirect status codes followed by Go's HTTP client.
 var redirects = []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
 	http.StatusPermanentRedirect}
 
-// camofoxAt returns the default profile with a synthetic API key and the Camofox address written as ${ICEBATH_TEST_CAMOFOX}, a variable
-// set to the address
+// camofoxAt returns a test config with a synthetic API key and Camofox URL backed by ${ICEBATH_TEST_CAMOFOX}.
 func camofoxAt(t *testing.T, address string) *config.Config {
 	t.Helper()
 	t.Setenv(camofoxconfig.URLEnv, "")
@@ -205,7 +202,7 @@ func camofoxAt(t *testing.T, address string) *config.Config {
 	return cfg
 }
 
-// hostOf returns the host and the port in the address
+// hostOf returns the host:port portion of address.
 func hostOf(t *testing.T, address string) string {
 	t.Helper()
 	parsed, err := url.Parse(address)
@@ -215,20 +212,18 @@ func hostOf(t *testing.T, address string) string {
 	return parsed.Host
 }
 
-// visit is one request that a test server took
+// visit records an HTTP request received by the test server.
 type visit struct {
 	method, host, path, auth, referer, query, body string
 }
 
-// bounce is one redirect target, and whether the API key may follow it
+// bounce describes a redirect target and whether the API key should be forwarded.
 type bounce struct {
 	name, to string
 	kept     bool
 }
 
-// origins serves one handler on loopback at three addresses: home, mapped, which is the home port under its IPv4-mapped IPv6 host, and
-// other, a second port. /tabs answers with the status and the Location from route, /loop redirects to itself, /moved answers 302
-// without a Location, and every other path answers a JSON object
+// origins serves loopback test handlers on two ports plus an IPv4-mapped IPv6 alias.
 type origins struct {
 	home, mapped, other string
 
@@ -238,7 +233,7 @@ type origins struct {
 	visits   []visit
 }
 
-// listen starts the test servers
+// listen starts the loopback test servers.
 func listen(t *testing.T) *origins {
 	t.Helper()
 	o := &origins{}
@@ -255,19 +250,19 @@ func listen(t *testing.T) *origins {
 	return o
 }
 
-// cases returns a redirect target on the Camofox origin and one target for each change of host and port
+// cases returns same-origin, host-mismatch, and port-mismatch redirect targets.
 func (o *origins) cases() []bounce {
 	return []bounce{{"same origin", o.home, true}, {"host", o.mapped, false}, {"port", o.other, false}}
 }
 
-// route sets the status and the Location that /tabs answers with, and forgets the requests taken so far
+// route configures the /tabs status and Location header and clears recorded visits.
 func (o *origins) route(status int, location string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.status, o.location, o.visits = status, location, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns a snapshot of recorded requests.
 func (o *origins) taken() []visit {
 	o.mu.Lock()
 	defer o.mu.Unlock()

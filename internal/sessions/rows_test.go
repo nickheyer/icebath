@@ -8,12 +8,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// A snapshot of a session that did not exist carries nothing, and any snapshot of a session that existed passes
+// TestCooldownSnapshotCheck verifies CooldownSnapshot.Check rejects deadlines or errors on missing sessions.
 func TestCooldownSnapshotCheck(t *testing.T) {
 	until := time.Unix(1767268800, 0)
 	for label, snapshot := range map[string]CooldownSnapshot{
-		"absent with a deadline": {Until: until},
-		"absent with a failure":  {Error: "timed out"},
+		"absent with deadline": {Until: until},
+		"absent with error":    {Error: "timed out"},
 	} {
 		invalidParams(t, snapshot.Check(), "cooldown", label)
 	}
@@ -28,8 +28,7 @@ func TestCooldownSnapshotCheck(t *testing.T) {
 	}
 }
 
-// A delivery is keyed by its delegation id and notice, never its text, an id that holds the separator can't meet another key, and a key
-// needs its id
+// TestOnceKeys verifies DeliveryKey escaping, collision avoidance, and required ID validation.
 func TestOnceKeys(t *testing.T) {
 	for _, pair := range [][3]string{
 		{"d1", "", "delegation:d1:"},
@@ -45,37 +44,37 @@ func TestOnceKeys(t *testing.T) {
 	first, _ := DeliveryKey("a:b", "")
 	second, _ := DeliveryKey("a", "b:")
 	if first == second {
-		t.Errorf("two deliveries share the key %q", first)
+		t.Errorf("keys collided: %q", first)
 	}
 	_, err := DeliveryKey("", "notice")
-	invalidParams(t, err, "delegation_id", "a delivery without its delegation id")
+	invalidParams(t, err, "delegation_id", "delivery without delegation_id")
 	if key, err := CompletionKey("adm-1"); err != nil || key != "completion:adm-1" {
 		t.Errorf("CompletionKey = %q, %v", key, err)
 	}
 	_, err = CompletionKey("")
-	invalidParams(t, err, "admission", "a completion note without its input")
+	invalidParams(t, err, "admission", "completion note without admission")
 }
 
-// A rewind with no turn to take back is an invalid_params refusal that callers find with errors.Is
+// TestRewindTarget verifies ErrRewindTarget fault classification.
 func TestRewindTarget(t *testing.T) {
 	invalidParams(t, ErrRewindTarget, "turn", "ErrRewindTarget")
 	if !errors.Is(ErrRewindTarget, fault.ErrRefusal) {
 		t.Error("ErrRewindTarget is not a refusal")
 	}
 	if !errors.Is(error(ErrRewindTarget), ErrRewindTarget) {
-		t.Error("errors.Is does not find ErrRewindTarget")
+		t.Error("errors.Is failed to match ErrRewindTarget")
 	}
 }
 
-// A failed batch reads as its failure and keeps the outcomes that committed
+// TestBatchError verifies Error(), Unwrap(), and Done preservation on BatchError.
 func TestBatchError(t *testing.T) {
 	failure := errors.New("disk is full")
 	var err error = &BatchError{Done: []Outcome{{ID: 4, Disposition: BatchAppended}}, Err: failure}
 	if !errors.Is(err, failure) || err.Error() != failure.Error() {
-		t.Fatalf("the batch error hides its failure: %v", err)
+		t.Fatalf("BatchError hid underlying error: %v", err)
 	}
 	var batch *BatchError
 	if !errors.As(err, &batch) || len(batch.Done) != 1 || batch.Done[0].ID != 4 {
-		t.Errorf("the batch error lost its outcomes: %+v", batch)
+		t.Errorf("BatchError lost outcomes: %+v", batch)
 	}
 }

@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the host says of itself: the program and the computer it runs on
+// own reports host program and computer diagnostics.
 type own struct {
 	status *Status
 }
@@ -33,20 +33,19 @@ func (o own) Sections(_ context.Context, ask Ask) []Section {
 	return []Section{{Name: Icebath, Rows: o.program(build)}, {Name: Computer, Rows: computer()}}
 }
 
-// What a build says of itself
+// build stores version and VCS metadata for the running binary.
 type build struct {
-	// Version the build was given, empty for a build that was given none
+	// Release version tag, or empty for untagged builds
 	tag string
-	// Commit it was built from, when, and whether the tree had changes not committed
+	// Git commit, build timestamp, and dirty working tree flag
 	commit   string
 	when     time.Time
 	modified bool
-	// Tags it was built with, which leave features out
+	// Build tags that exclude optional features
 	tags []string
 }
 
-// built returns this process's build, read the way the install host reads it, icebath's single version identity: stamped by version
-// control, or given with -X when the build has no stamp, such as a Nix build or one in the image's build stage.
+// built reads build metadata from install.Running.
 func built() build {
 	running := install.Running()
 	b := build{commit: running.Commit, when: running.Time, modified: running.Modified,
@@ -57,7 +56,7 @@ func built() build {
 	return b
 }
 
-// version returns the version in words, or for a build without a version, the commit's git short hash.
+// version returns the release tag or a short development build label.
 func (b build) version() string {
 	switch {
 	case b.tag != "":
@@ -68,8 +67,7 @@ func (b build) version() string {
 	return "development build"
 }
 
-// program returns the program's rows: its version, its full build commit, its Go version, its build features, its location and this
-// process.
+// program builds rows for version, commit, Go runtime, build tags, executable path, and process info.
 func (o own) program(b build) []Row {
 	rows := []Row{{Label: "Version", Value: cmp.Or(b.tag, "Development build")}}
 	if b.commit != "" {
@@ -79,7 +77,7 @@ func (o own) program(b build) []Row {
 		}
 		row := Row{Label: "Commit", Value: commit}
 		if b.modified {
-			row.Value += ", with changes not committed"
+			row.Value += ", with uncommitted changes"
 			row.Mark = Warn
 		}
 		rows = append(rows, row)
@@ -98,7 +96,7 @@ func (o own) program(b build) []Row {
 	return append(rows, Row{Label: "This process", Value: process})
 }
 
-// Row of the features the program was built with, by the tags of its build
+// features returns a row listing active build tags.
 func (b build) features() Row {
 	row := Row{Label: "Built with", Value: "Every feature"}
 	if len(b.tags) > 0 {
@@ -107,8 +105,7 @@ func (b build) features() Row {
 	return row
 }
 
-// Rows of this computer: its system, machine, processors, memory, what it runs inside, and the shell, locale, time zone and proxy this
-// process has
+// computer builds rows for OS, architecture, CPU, memory, GPUs, battery, runtime environment, shell, locale, time zone, and proxy.
 func computer() []Row {
 	system := terminal.Host()
 	if name := distribution(); name != "" {
@@ -161,8 +158,7 @@ func computer() []Row {
 	return rows
 }
 
-// Rows of the graphics processors, discrete ones first: each with its memory and how much of it is free, its driver, the newest CUDA that
-// driver runs and how busy it is. An NVIDIA one no driver of NVIDIA serves said so
+// graphics builds rows for detected GPUs, VRAM, drivers, CUDA version, and utilization.
 func graphics() []Row {
 	found := proc.ReadGPUs()
 	if len(found) == 0 {
@@ -197,19 +193,18 @@ func graphics() []Row {
 		case g.Vendor != proc.NVIDIA:
 		case g.Module == "nouveau":
 			row.Mark = Warn
-			row.Notes = append(row.Notes, "The open nouveau driver does not support CUDA, so local models can only use it through Vulkan. NVIDIA's "+
-				"driver runs them fastest.")
+			row.Notes = append(row.Notes, "The open nouveau driver does not support CUDA, so local models can only use Vulkan. NVIDIA's "+
+				"proprietary driver runs them fastest.")
 		case g.CUDA == "" && g.Driver == "":
 			row.Mark = Warn
-			row.Notes = append(row.Notes, "No driver of NVIDIA answers for it. Install the driver from nvidia.com for local models to run on it.")
+			row.Notes = append(row.Notes, "No NVIDIA driver detected. Install the driver from nvidia.com to run local models on this GPU.")
 		}
 		rows = append(rows, row)
 	}
 	return rows
 }
 
-// Row of the battery: its charge, whether the computer runs on it, charges or is plugged in, how long it lasts and of how many batteries
-// it is, marked by alpha's category of it. false on a computer without one
+// battery builds a status row for battery charge, power state, and health, or returns false if no battery exists.
 func battery() (Row, bool) {
 	b, has := proc.ReadBattery()
 	if !has {
@@ -247,15 +242,15 @@ func battery() (Row, bool) {
 		row.Mark = Off
 	}
 	if b.Category() == proc.BatteryCritical {
-		row.Notes = append(row.Notes, "Plug the computer in: the battery is nearly out.")
+		row.Notes = append(row.Notes, "Plug in the computer: the battery is critically low.")
 	}
 	if b.Saver {
-		row.Notes = append(row.Notes, "The system saves power.")
+		row.Notes = append(row.Notes, "Power saver mode is active.")
 	}
 	return row, true
 }
 
-// Pretty name of the Linux distribution as /etc/os-release gives it, empty elsewhere
+// distribution returns the Linux distribution PRETTY_NAME from /etc/os-release, or an empty string.
 func distribution() string {
 	data, err := os.ReadFile("/etc/os-release")
 	if err != nil {
@@ -269,8 +264,7 @@ func distribution() string {
 	return ""
 }
 
-// Proxy the environment of this process sends requests through, by its host alone and the variable that names it, never the name and
-// password it may hold. One written without a scheme read as http, as Go's requests read it. Empty for none
+// proxied returns the active HTTP/HTTPS proxy scheme, host, and environment variable name without credentials.
 func proxied() string {
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		value := strings.TrimSpace(os.Getenv(name))

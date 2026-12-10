@@ -12,7 +12,7 @@ func registerCli(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// The Google sign-in auth add runs for an Antigravity account, and the one Antigravity keeps on this computer
+// SignIns returns the Google sign-in methods for auth add on Antigravity.
 func (signins) SignIns() []credentials.SignIn {
 	return []credentials.SignIn{antigravitycredentials.SignIn, antigravitycredentials.Borrowed}
 }

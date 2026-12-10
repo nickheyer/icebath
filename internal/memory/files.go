@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Target whose file the path is, false for any other file. The path names it once its links are followed, as a hard link to it, or written
-// in other case on a file system that finds a name in any case, where a write to it lands in the target's file all the same
+// TargetOf returns the memory target matching path (via resolved path, hard link, or case-insensitive filesystem match), or false.
 func (s *Store) TargetOf(path string) (string, bool) {
 	if strings.TrimSpace(path) == "" {
 		return "", false
@@ -38,8 +37,7 @@ func (s *Store) TargetOf(path string) (string, bool) {
 	return "", false
 }
 
-// Whether the file system that holds the path finds a name written in any case: the nearest folder of the path that is there, and that
-// has a letter in its name, is found again under its name with the case of each letter turned
+// caseless reports whether the filesystem containing path is case-insensitive by probing the nearest existing ancestor directory.
 func caseless(path string) bool {
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		if info, err := os.Stat(dir); err == nil {
@@ -54,7 +52,7 @@ func caseless(path string) bool {
 	}
 }
 
-// Text with each upper case letter made lower case and each other letter upper case
+// turnCase swaps the case of every letter in text.
 func turnCase(text string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsUpper(r) {
@@ -64,9 +62,7 @@ func turnCase(text string) string {
 	}, text)
 }
 
-// Ops that turn the target's entries into those the text holds, the text read as the store reads its file: each entry gone a remove pinned
-// to it, in the order the file holds them, then each new entry an add, in the order the text holds them. An entry the text changes is a
-// remove of it and an add of what it became. None when the text holds the entries the file holds, whatever their order
+// OpsTo computes the remove and add operations needed to update target's entries to match text, ignoring order.
 func (s *Store) OpsTo(target, text string) []Op {
 	wanted := strs.Unique(Parse(unified(text)))
 	current := s.Entries(target)
@@ -84,8 +80,7 @@ func (s *Store) OpsTo(target, text string) []Op {
 	return ops
 }
 
-// Why the store refused a change of the target's file, as the model reads it after a write of the whole file, or after a write the gate
-// checked: what was wrong and what to do instead, ending in Nothing was written. Empty for a change it made
+// Refused formats an actionable error message for a rejected target update, or "" if result succeeded.
 func (s *Store) Refused(target string, result Result) string {
 	file := fileOf(s, target)
 	var message string
@@ -93,24 +88,24 @@ func (s *Store) Refused(target string, result Result) string {
 	case Fine:
 		return ""
 	case Unreadable:
-		message = file + " is there but could not be read, and writing it now could lose what it holds. Try again in a moment."
+		message = file + " exists but could not be read, and overwriting it could lose existing data. Try again in a moment."
 	case Invalid:
-		message = "The change holds no entry to add to " + file + " or remove from it."
+		message = "The change contains no entries to add to or remove from " + file + "."
 		if result.Detail != "operations" {
-			message = fmt.Sprintf("Operation %d of the change has no usable %s.", result.At, result.Detail)
+			message = fmt.Sprintf("Operation %d is missing a usable %s.", result.At, result.Detail)
 		}
 	case Flagged:
-		message = prompt.Refusal([]string{result.Detail}) + " The notes in " + file + " go into every prompt."
+		message = prompt.Refusal([]string{result.Detail}) + " Notes in " + file + " are injected into every prompt."
 	case Full:
 		message = fmt.Sprintf("That would put %s at %s of its %s characters. Remove or shorten entries to free at least %s characters, then "+
 			"write it again.", file, strs.Thousands(result.Used), strs.Thousands(result.Limit), strs.Thousands(result.Used-result.Limit))
 	case Emptying:
-		message = "That would remove every entry in " + file + " at once. Keep at least one entry. The last entry left may be removed alone."
+		message = "That would remove every entry in " + file + " at once. Keep at least one entry, or remove a single remaining entry separately."
 	case Stale:
-		message = "An entry the change removes or edits changed in " + file + " since it was read. Read the file again and make the change " +
-			"on what it holds now."
+		message = "An entry targeted for removal or editing in " + file + " changed since it was read. Read the file again and apply the change " +
+			"to the current contents."
 	default:
-		message = "The entry the change edits is not in " + file + " as written. Read the file again and make the change on what it holds now."
+		message = "The target entry is not in " + file + " as written. Read the file again and apply the change to the current contents."
 	}
 	return message + " Nothing was written."
 }

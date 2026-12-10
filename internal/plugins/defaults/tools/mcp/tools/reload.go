@@ -9,11 +9,10 @@ import (
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 )
 
-// Settings of the enabled servers of a profile as they read once every ${NAME} in them is put in, by name: what each server runs with, and
-// what a change of the servers table is measured against
+// entries maps enabled server names to their variable-expanded configuration maps.
 type entries map[string]map[string]any
 
-// Settings of each enabled server among the specs as they read once every ${NAME} in them is put in, by name
+// entriesOf extracts expanded configurations for enabled servers from specs.
 func entriesOf(specs map[string]*spec) entries {
 	out := entries{}
 	for name, s := range specs {
@@ -24,14 +23,13 @@ func entriesOf(specs map[string]*spec) entries {
 	return out
 }
 
-// Whether the entries hold the server with its settings as they read now
+// holds reports whether entries matches s with identical expanded configuration.
 func (e entries) holds(s *spec) bool {
 	held, ok := e[s.Name]
 	return ok && reflect.DeepEqual(held, s.rendered)
 }
 
-// Servers the settings as they read now no longer have or no longer turn on, servers they have that were not applied, and servers whose
-// settings changed since they were applied, each sorted by name
+// drifted compares applied and current entries, returning sorted removed, added, and modified server names.
 func drifted(applied, now entries) (gone, fresh, moved []string) {
 	for name, entry := range applied {
 		switch current, ok := now[name]; {
@@ -52,19 +50,17 @@ func drifted(applied, now entries) (gone, fresh, moved []string) {
 	return gone, fresh, moved
 }
 
-// Whether both hold the same servers with the same settings
+// alike reports whether two entry maps contain identical servers and configurations.
 func alike(a, b entries) bool {
 	gone, fresh, moved := drifted(a, b)
 	return len(gone)+len(fresh)+len(moved) == 0
 }
 
-// Keys of a server's settings that a running server takes up as it runs, with no new connection: which of its tools the agent sees and how
-// each call of them runs, every one read from the server's settings as its tools are built or called. A change of any other key changes
-// how the server is reached or started, so the server connects again
+// policyKeys lists settings that can update on a live server without reconnecting.
 var policyKeys = []string{mcpconfig.Enabled, mcpconfig.Filter, "timeout", "trust", "tool_costs", "spend_limit", "cost_unit",
 	"supports_parallel_tool_calls", "runs_code"}
 
-// Whether two settings of a server differ only under the keys a running server takes up as it runs
+// policyOnly reports whether two configs differ exclusively in hot-reloadable policyKeys.
 func policyOnly(was, now map[string]any) bool {
 	rest := func(entry map[string]any) map[string]any {
 		out := maps.Clone(entry)
@@ -76,12 +72,10 @@ func policyOnly(was, now map[string]any) bool {
 	return reflect.DeepEqual(rest(was), rest(now))
 }
 
-// What the user is told once for each change of the servers settings that waits while tools.mcp.auto_reload is off
-const waitText = "MCP server settings changed and are not in use yet. /reload-mcp connects the servers again. Your next message then " +
-	"sends the whole session again."
+// waitText notifies the user when server settings change while tools.mcp.auto_reload is disabled.
+const waitText = "MCP server settings changed and are not active yet. Run /reload-mcp to reconnect servers, and your next message will send the updated session."
 
-// What the user is told once a change of the servers settings was applied: the servers added, removed, connected again, and changed in what
-// they offer as they run, each list said when it holds a name
+// appliedText summarizes applied server changes by category.
 func appliedText(gone, fresh, again, updated []string) string {
 	text := "MCP server settings changed and were applied."
 	for _, part := range []struct {
@@ -95,8 +89,7 @@ func appliedText(gone, fresh, again, updated []string) string {
 	return text
 }
 
-// Tells following that something the settings of a pool come from changed, at once and waiting on nothing, as a follower of the settings
-// must. A signal that waits already stands for this one
+// signal queues a non-blocking config reload notification for the watcher loop.
 func (m *Manager) signal() {
 	select {
 	case m.changed <- struct{}{}:
@@ -104,8 +97,7 @@ func (m *Manager) signal() {
 	}
 }
 
-// Follows the settings in use, the file every profile shares and the profile in use among them, and starts following: once, as the first
-// pool is made. Nothing follows once the manager closed
+// follow starts watching global and active profile configuration changes on first pool creation.
 func (m *Manager) follow() {
 	unfollow := m.config.Follow(m.signal)
 	m.mu.Lock()
@@ -120,8 +112,7 @@ func (m *Manager) follow() {
 	go m.following()
 }
 
-// Takes up each change of the settings in every pool of a profile's own servers, never in a pool of servers a program lent, whose settings
-// no setting changes, until the manager closes
+// following applies config changes across all profile pools until the manager closes.
 func (m *Manager) following() {
 	defer m.watching.Done()
 	for range m.changed {
@@ -138,12 +129,7 @@ func (m *Manager) following() {
 	}
 }
 
-// Takes up a change of the profile's servers settings, once a discovery applied them: nothing while they read as applied. While
-// tools.mcp.auto_reload is on, the servers the change removed or turned off stop, those it added connect, those it changed connect again
-// with their new settings, and the user is told which. A running server whose settings changed only in which tools the agent sees and how
-// their calls run takes the new settings up as it runs, as upstream's reconcile updates a view policy in place. While the switch is off
-// nothing moves, and the user is told once for each change that it waits for /reload-mcp. Turning the switch on is a change of the
-// settings too, which applies what waited
+// followed reconciles pool servers with updated configuration when auto_reload is enabled, or notifies the user once per pending change when disabled.
 func (p *pool) followed() {
 	p.mu.Lock()
 	idle := p.applied == nil
@@ -162,7 +148,7 @@ func (p *pool) followed() {
 	gone, fresh, moved := drifted(p.applied, now)
 	switch {
 	case len(gone)+len(fresh)+len(moved) == 0:
-		// The settings read as applied again, so nothing waits
+		// Config matches applied state again, so clear any pending notification.
 		p.looked = nil
 		p.mu.Unlock()
 		return
@@ -191,22 +177,21 @@ func (p *pool) followed() {
 		srv.spec = s
 		srv.mu.Unlock()
 	}
-	// The drop has the tools built again, with the settings the running servers took up among them
+	// Rebuild tool definitions to reflect in-place policy updates and dropped servers.
 	p.drop(slices.Concat(gone, fresh, again)...)
 	p.mu.Lock()
 	if p.applied == nil {
-		// Every server stopped meanwhile, so the next discovery applies the settings as they read then
+		// Pool closed concurrently, so let the next discovery apply fresh settings.
 		p.mu.Unlock()
 		return
 	}
-	// A discovery that runs took the settings up before they changed, so the servers connect in a pass of their own. The servers it still
-	// connects are ones the change left as they were, which the note of the change waits for too
+	// Wait for both any prior in-flight pass and the new pass before announcing changes.
 	running := p.run
 	p.applied, p.looked, p.run = now, nil, nil
 	p.mu.Unlock()
 	run := p.discover("")
 	p.m.say(p.cfg, appliedText(gone, fresh, again, updated))
-	// The open sessions of the profile are told what changed once the servers it started connected
+	// Announce changes to open sessions once newly started servers finish connecting.
 	changed := map[string]string{}
 	for change, names := range map[string][]string{changeAdded: fresh, changeRemoved: gone, changeRestarted: again, changeUpdated: updated} {
 		for _, name := range names {
@@ -216,17 +201,14 @@ func (p *pool) followed() {
 	p.announceAfter(p.keepChanges(changed, running, run))
 }
 
-// Keeps the settings a server of the profile runs with now as applied, p.mu held: a server connected, registered from its schema cache
-// or tried again runs with its settings as they read then, so no look at the settings counts them as a change that waits
+// took records s's rendered spec in applied while holding p.mu.
 func (p *pool) took(s *spec) {
 	if p.loan == nil && p.applied != nil && s.Enabled {
 		p.applied[s.Name] = s.rendered
 	}
 }
 
-// Sets the folder the servers work in from now on, that of the first session that asked, and reads what was applied and what the user was
-// told waits in it: a server whose settings were applied as they read in the profile's own folder is applied as they read in the session's,
-// so a ${workspaceFolder} in them is no change of them, while a change that waits keeps waiting
+// settle pins the workspace folder for variable expansion and rebases applied and pending server maps accordingly.
 func (p *pool) settle(workspace string) {
 	p.mu.Lock()
 	kept := p.applied != nil || p.looked != nil
@@ -245,7 +227,7 @@ func (p *pool) settle(workspace string) {
 	p.applied, p.looked = rebased(p.applied, before, after), rebased(p.looked, before, after)
 }
 
-// The entries with each one that is the one before holds replaced by the one after holds, nil for nil
+// rebased replaces entries in kept that still match before with their corresponding entries in after.
 func rebased(kept, before, after entries) entries {
 	if kept == nil {
 		return nil
@@ -260,9 +242,7 @@ func rebased(kept, before, after entries) entries {
 	return out
 }
 
-// Settings a parked server of the profile is tried again with, false while it is turned off or gone from the settings. While
-// tools.mcp.auto_reload is off and its settings changed since they were applied, the settings it ran with, so the change waits as every
-// other one does. Otherwise its settings as they read now, kept as applied
+// revived returns the spec for retrying a parked server (preserving running when auto_reload is off and config changed), or false if removed or disabled.
 func (p *pool) revived(name string, running *spec) (*spec, bool) {
 	s, ok := p.spec(name)
 	if !ok || !s.Enabled {

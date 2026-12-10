@@ -20,9 +20,7 @@ func Register(host *status.Status, up *update.Updater) {
 	host.Register(report{updater: up})
 }
 
-// Sections reports the update state in the icebath section. Every depth shows the channel, the result of the last check, who updates an
-// install that icebath does not update, and any active update. The full report also shows the last update, its unfinished steps and how
-// releases are checked
+// Sections reports update channel, check status, active update, and (in full mode) recent update history.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	st := r.updater.Standing()
 	rows := []status.Row{{Label: "Channel", Value: st.Channel + channelSaid(st.From)}}
@@ -30,12 +28,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	switch o := st.Offer; {
 	case !st.Offered:
 	case o.Failure != "":
-		newest = status.Row{Label: "Newest", Value: "The last look failed " + strs.Relative(o.Checked), Mark: status.Warn,
+		newest = status.Row{Label: "Newest", Value: "Last check failed " + strs.Relative(o.Checked), Mark: status.Warn,
 			Notes: []string{o.Failure}}
 	case o.Newer():
-		newest = status.Row{Label: "Newest", Value: o.Version + " is out", Mark: status.Warn, Notes: []string{o.Said()}}
+		newest = status.Row{Label: "Newest", Value: o.Version + " available", Mark: status.Warn, Notes: []string{o.Said()}}
 	default:
-		newest = status.Row{Label: "Newest", Value: "This is the newest, looked " + strs.Relative(o.Checked), Mark: status.Good}
+		newest = status.Row{Label: "Newest", Value: "Up to date, checked " + strs.Relative(o.Checked), Mark: status.Good}
 	}
 	rows = append(rows, newest)
 	if st.Refusal != "" {
@@ -79,7 +77,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				notes = append(notes, why)
 			}
 		}
-		rows = append(rows, status.Row{Label: "Owed", Value: strings.Join(st.Owed, ", "), Mark: status.Warn, Notes: notes})
+		rows = append(rows, status.Row{Label: "Pending", Value: strings.Join(st.Owed, ", "), Mark: status.Warn, Notes: notes})
 	}
 	if st.Interrupted != "" {
 		rows = append(rows, status.Row{Label: "Interrupted", Value: st.Interrupted, Mark: status.Bad})
@@ -88,31 +86,31 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Icebath, Rows: rows}}
 }
 
-// Logs adds the update log for the settings folder to the debug report in full
+// Logs attaches the update log file to debug reports.
 func (r report) Logs(*config.Config) []status.Log {
 	return []status.Log{{Title: "Updates", Path: r.updater.Log(), Whole: true}}
 }
 
-// Why the install follows its channel, in words after its name
+// channelSaid formats the source of the active channel.
 func channelSaid(from string) string {
 	switch from {
 	case "record":
-		return ", chosen"
+		return " (configured)"
 	case "stamp":
-		return ", given at install"
+		return " (from installer)"
 	}
-	return ", the default"
+	return " (default)"
 }
 
-// Who updates an install that does not update itself
+// updatedBy returns the external manager for installs that do not self-update.
 func updatedBy(st update.Standing) string {
 	if st.Install.Steward != "" {
 		return st.Install.Steward
 	}
-	return "Not by icebath"
+	return "External"
 }
 
-// outcomeMark returns the status mark for an update outcome
+// outcomeMark maps an update outcome to a status mark.
 func outcomeMark(outcome string) status.Mark {
 	switch outcome {
 	case update.Success, update.Current:
@@ -125,7 +123,7 @@ func outcomeMark(outcome string) status.Mark {
 	return status.Plain
 }
 
-// How a release is checked, in words
+// checkedSaid describes how release authenticity is verified.
 func checkedSaid(st update.Standing) string {
 	if st.Install.Steward != "" {
 		return "By " + st.Install.Steward
@@ -133,10 +131,10 @@ func checkedSaid(st update.Standing) string {
 	if install.Keyed() {
 		return "Signature and digests"
 	}
-	return "Digests alone, no key to check signatures"
+	return "Digests only (no signing key)"
 }
 
-// checkedMark returns the status mark for the release check. A check without a signature gets a warning mark
+// checkedMark returns a warning mark when release signatures cannot be verified.
 func checkedMark(st update.Standing) status.Mark {
 	if st.Install.Steward != "" || install.Keyed() {
 		return status.Good

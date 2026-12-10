@@ -14,9 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/uninstall"
 )
 
-// Registers Langfuse: a profile's sessions are traced to a Langfuse project the user owns, after they set its keys and turn it on. Each turn
-// is a trace, each model call a generation, and each tool call, subagent and helper call an observation. A runner service sends them in the
-// background from the data at the hook points
+// Register wires up Langfuse tracing hooks, background exporter, APIs, diagnostics, and settings.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	traced := traces.New(registries.Config, registries.Runner.Host())

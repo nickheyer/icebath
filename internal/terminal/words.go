@@ -10,14 +10,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Whether b is ASCII whitespace, which the sudo and background rewrites split words on
+// space reports whether b is ASCII whitespace used as a token separator.
 func space(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }
 
-// Pieces of the heredoc owner patterns. They read text the way Python's re reads a str pattern without re.ASCII: whitespace, word
-// characters and digits are Unicode's, and re.IGNORECASE folds the dotted capital I (U+0130) and the dotless small i (U+0131) onto i,
-// which Go's (?i) keeps apart
+// Character classes matching Python's Unicode re behavior (including Turkish dotted/dotless I case folding).
 const (
 	blank    = `[` + strs.SpaceClass + `]`
 	solid    = `[^` + strs.SpaceClass + `]`
@@ -25,12 +23,11 @@ const (
 	digit    = `\p{Nd}`
 	dottedI  = `\x{130}\x{131}`
 	letterI  = `[i` + dottedI + `]`
-	// An optional run of directories before a program's name
+	// Optional directory prefix before an executable name.
 	programDir = `(?:[A-Za-z0-9_./` + dottedI + `-]+/)?`
 )
 
-// Wrappers that run the rest of their words and take only numbers and flags, so no option of theirs carries a command string the way
-// env -S, su -c or sudo -s do: timeout with its duration, nice, nohup, stdbuf and ionice, each after an optional directory
+// Command wrappers that take only flags and numeric arguments and cannot execute arbitrary subcommands.
 const valueOnlyWrappers = `(?:` + programDir + `(?:` +
 	`t` + letterI + `meout(?:` + blank + `+(?:-[sk]` + blank + `*[` + wordRune + `.]+|--(?:s` + letterI + `gnal|k` + letterI + `ll-after)=[` +
 	wordRune + `.]+|--?[a-z` + dottedI + `][-a-z` + dottedI + `]*))*` + blank + `+` + digit + `+(?:\.` + digit + `+)?[smhd]?` +
@@ -40,53 +37,43 @@ const valueOnlyWrappers = `(?:` + programDir + `(?:` +
 	`|` + letterI + `on` + letterI + `ce(?:` + blank + `+-[cn]` + blank + `*` + digit + `+)*` +
 	`)` + blank + `+)*`
 
-// The start of a simple command up to its program's name: variable assignments, a bare env, value-only wrappers and a directory, in
-// that order
+// Simple command prefix: env assignments, optional env, value-only wrappers, and optional path.
 const consumerPrefix = `(?i)^` + blank + `*(?:[A-Z_` + dottedI + `][A-Z0-9_` + dottedI + `]*=` + solid + `+` + blank + `+)*(?:env` + blank +
 	`+)?` + valueOnlyWrappers + programDir
 
 var (
-	// Owners whose quoted heredoc bodies the keyword checks may skip: python, osascript and cat. A python or osascript body is code
-	// that can reach a shell (os.system, do shell script), so only checks for things such as a background & read this set
+	// Consumers with quoted heredocs ignored by keyword checks (python and osascript bodies may invoke shells, so only keyword checks skip them).
 	inertConsumer = regexp.MustCompile(consumerPrefix + `(?:python(?:3(?:\.` + digit + `+)*)?|osascr` + letterI + `pt|cat)(?:` + blank + `|$)`)
-	// Owners whose quoted heredoc bodies are data that is written out and never run: cat alone
+	// Consumers with pure-data quoted heredocs (cat only).
 	dataConsumer = regexp.MustCompile(consumerPrefix + `cat(?:` + blank + `|$)`)
-	// Programs a heredoc's owner may pipe into while its body stays data: they print or count text, and no option of theirs runs a
-	// command. Bare names only, as ./grep is whatever that file is. sort, rg, less, more, tee, xargs and the shells are left out for
-	// --compress-program, --pre, the !cmd escapes, the files they write and the commands they run
+	// Safe text-filter commands allowed in pipelines after a heredoc (bare names only, excluding commands that execute subcommands or write files).
 	pipeFilter = regexp.MustCompile(`^` + blank + `*(?:grep|egrep|fgrep|head|tail|uniq|wc|cut|tr|column|jq|cat)(?:` + blank + `|$)`)
 )
 
-// Text on an opener's line that keeps every body of the line visible: substitutions, process substitutions, subshells, groups and
-// function definitions such as python3() { bash; }
+// Line tokens that keep all heredoc bodies on the line visible (substitutions, subshells, braces).
 var openerMarkers = []string{"$(", "`", "<(", ">(", "(", ")", "{", "}"}
 
-// Command with the bodies of heredocs that are provably data blanked, terminator lines too, their line breaks kept. A body python or
-// osascript reads counts as data, which suits checks for keywords such as a background &
+// StripInertHeredocs blanks quoted heredoc bodies and terminators for python, osascript, and cat while preserving line breaks.
 func StripInertHeredocs(command string) string {
 	return replaceRanges(command, inertRanges(command, inertConsumer), true)
 }
 
-// StripInertHeredocs for a scanner looking for forbidden text: only a body cat writes out counts as data, python and osascript bodies stay
+// StripDataHeredocs is like StripInertHeredocs but blanks only cat heredocs.
 func StripDataHeredocs(command string) string {
 	return replaceRanges(command, inertRanges(command, dataConsumer), true)
 }
 
-// Command with the bodies of provably inert heredocs taken out, each terminator line kept, for the approval scanners. python and osascript
-// bodies count too, so this copy is only scanned beside the command itself. A body is removed rather than blanked, as long runs of
-// whitespace slow the scanners' command-start patterns down
+// DropInertHeredocs removes quoted heredoc bodies (keeping terminators) for python, osascript, and cat.
 func DropInertHeredocs(command string) string {
 	return replaceRanges(command, bodiesOnly(command, inertRanges(command, inertConsumer)), false)
 }
 
-// DropInertHeredocs taking out only bodies cat writes out, a copy that may stand for the command
+// DropDataHeredocs removes only quoted cat heredoc bodies while keeping terminators.
 func DropDataHeredocs(command string) string {
 	return replaceRanges(command, bodiesOnly(command, inertRanges(command, dataConsumer)), false)
 }
 
-// Byte offsets [start, end) of every heredoc body, quoted or not, without its terminator line, an unquoted body's backslash line ends
-// joined as bash joins them. false when an opener can't be parsed or a body never ends, so the command's words can't be told from bodies.
-// An opener on the last line with an empty delimiter has an empty body at the end of the text
+// HeredocBodies returns byte spans [start, end) for all heredoc bodies (excluding terminators), or false if unparseable.
 func HeredocBodies(command string) ([][2]int, bool) {
 	var spans [][2]int
 	if !strings.Contains(command, "<<") {
@@ -114,9 +101,7 @@ func HeredocBodies(command string) ([][2]int, bool) {
 	return spans, true
 }
 
-// Each command line that opens heredocs, quoted or not: the line from the simple command owning its first heredoc on, and its bodies
-// joined without their terminator lines. It stops at the first opener it can't parse or body that never ends, so a caller reads it to
-// scan more text, never less
+// HeredocWrites iterates over each logical command line and its joined heredoc bodies, stopping at the first unparseable opener or unterminated body.
 func HeredocWrites(command string) iter.Seq2[string, string] {
 	return func(yield func(string, string) bool) {
 		if !strings.Contains(command, "<<") {
@@ -149,8 +134,7 @@ func HeredocWrites(command string) iter.Seq2[string, string] {
 	}
 }
 
-// Ranges of the provably inert bodies, each with its terminator line, whose owner the consumer pattern accepts. None at all when any
-// opener can't be parsed, has no body line or never ends, as nothing can be proven of the command then
+// inertRanges returns byte spans of inert heredoc bodies and terminators matching consumer, or nil if any opener is unparseable.
 func inertRanges(command string, consumer *regexp.Regexp) [][2]int {
 	last := strings.LastIndex(command, "<<")
 	if last < 0 {
@@ -193,7 +177,7 @@ func inertRanges(command string, consumer *regexp.Regexp) [][2]int {
 	return ranges
 }
 
-// Whether quote-masked text holds an opener marker
+// marked reports whether masked contains any shell grouping or substitution marker.
 func marked(masked string) bool {
 	for _, marker := range openerMarkers {
 		if strings.Contains(masked, marker) {
@@ -203,9 +187,7 @@ func marked(masked string) bool {
 	return false
 }
 
-// Whether the simple command owning the line's first heredoc is one the consumer pattern accepts, and everything after the heredoc on
-// the line is pipes into text filters. Any ;, &&, || or & after it keeps the body visible, as a later command may run what the first
-// one wrote (cat > f; bash "$f")
+// feedsInertOwner reports whether the heredoc's owner matches consumer and any trailing pipeline uses only safe text filters.
 func feedsInertOwner(command string, start, end, opener int, ops []heredocOp, consumer *regexp.Regexp) bool {
 	owner := start
 	var pipes []heredocOp
@@ -238,8 +220,7 @@ func feedsInertOwner(command string, start, end, opener int, ops []heredocOp, co
 	return true
 }
 
-// Each range cut back to its body, the terminator line left in the text: an opener without its terminator would pair with a later
-// heredoc's and hide the commands between them
+// bodiesOnly trims each span to exclude the heredoc terminator line so openers remain paired.
 func bodiesOnly(command string, ranges [][2]int) [][2]int {
 	for i, r := range ranges {
 		ranges[i][1] = lastLine(command, r[0], r[1])
@@ -247,7 +228,7 @@ func bodiesOnly(command string, ranges [][2]int) [][2]int {
 	return ranges
 }
 
-// Where the last line of command[start:end] begins, start when the text holds one line: the terminator line of a heredoc range
+// lastLine returns the start byte offset of the last line in command[start:end].
 func lastLine(command string, start, end int) int {
 	if end-1 <= start {
 		return start
@@ -255,7 +236,7 @@ func lastLine(command string, start, end int) int {
 	return start + strings.LastIndexByte(command[start:end-1], '\n') + 1
 }
 
-// Command with each of the sorted ranges replaced by its line breaks when keep holds, or by nothing
+// replaceRanges removes sorted ranges from command, replacing them with matching newlines when keep is true.
 func replaceRanges(command string, ranges [][2]int, keep bool) string {
 	if len(ranges) == 0 {
 		return command
@@ -274,7 +255,7 @@ func replaceRanges(command string, ranges [][2]int, keep bool) string {
 	return out.String()
 }
 
-// Index just past the backslash aware span opened at cursor
+// spanEnd returns the index past a backslash-aware quoted span starting at cursor.
 func spanEnd(command string, cursor int, closer byte) int {
 	end := cursor + 1
 	for end < len(command) {
@@ -290,7 +271,7 @@ func spanEnd(command string, cursor int, closer byte) int {
 	return end
 }
 
-// Inert quoted spans blanked, double quoted spans holding a substitution kept visible
+// maskQuotes blanks inert quoted spans while preserving double-quoted spans with command substitutions.
 func maskQuotes(command string) string {
 	var out strings.Builder
 	for cursor := 0; cursor < len(command); {
@@ -332,8 +313,7 @@ func maskQuotes(command string) string {
 	return out.String()
 }
 
-// One heredoc an opener names: its delimiter, whether <<- strips the leading tabs of its lines, whether any part of the delimiter is
-// quoted, and where its << stands
+// heredocSpec describes a parsed heredoc delimiter and its options.
 type heredocSpec struct {
 	delimiter string
 	tabs      bool
@@ -341,8 +321,7 @@ type heredocSpec struct {
 	opener    int
 }
 
-// Heredoc opener at index: where it ends and its heredoc. false for no opener, a bare <<, an unterminated quote, a backslash before a
-// line break or the end, and any $ in the delimiter, as bash ends $'E' and $"E" bodies at E, not $E, and the delimiter is never guessed
+// heredocOperator parses a heredoc operator at index, returning false for bare <<, invalid quoting, or $ in the delimiter.
 func heredocOperator(command string, index int) (int, heredocSpec, bool) {
 	if !strings.HasPrefix(command[index:], "<<") || strings.HasPrefix(command[index:], "<<<") {
 		return 0, heredocSpec{}, false
@@ -411,19 +390,18 @@ func heredocOperator(command string, index int) (int, heredocSpec, bool) {
 	return cursor, heredocSpec{delimiter: delimiter.String(), tabs: tabs, quoted: quoted, opener: index}, true
 }
 
-// Whether the & at index belongs to a >&, <& or &> redirection. An & that starts the command counts as one, as upstream reads it
+// fdAmpersand reports whether & at index is part of a file descriptor redirection.
 func fdAmpersand(command string, at int) bool {
 	return at == 0 || command[at-1] == '<' || command[at-1] == '>' || at+1 < len(command) && command[at+1] == '>'
 }
 
-// One unquoted control operator of a command line and where it stands: ;, |, |&, ||, & or &&
+// heredocOp records an unquoted shell control operator and its offset.
 type heredocOp struct {
 	at int
 	op string
 }
 
-// One logical command line read for heredoc openers: where it ends, its heredocs, whether a << could not be read, its control operators,
-// and where the simple command owning its first heredoc begins
+// heredocUnit summarizes a logical command line and its heredoc openers.
 type heredocUnit struct {
 	end     int
 	specs   []heredocSpec
@@ -432,8 +410,7 @@ type heredocUnit struct {
 	owner   int
 }
 
-// The logical command line starting at start, up to its first line break outside quotes and comments. A backslash line break goes on
-// with the line, and a << in a quote, a comment or a here-string opens nothing
+// scanHeredocUnit scans a single logical command line up to an unquoted, uncommented newline.
 func scanHeredocUnit(command string, start int) heredocUnit {
 	unit := heredocUnit{owner: start}
 	cursor := start
@@ -490,7 +467,7 @@ func scanHeredocUnit(command string, start int) heredocUnit {
 	return unit
 }
 
-// Whether a # at cursor starts a comment: at the start of the line, or after whitespace or one of ;&|()
+// commentStarts reports whether # at cursor begins a shell comment.
 func commentStarts(command string, start, cursor int) bool {
 	if cursor == start {
 		return true
@@ -499,14 +476,11 @@ func commentStarts(command string, start, cursor int) bool {
 	return strs.Space(previous) || strings.ContainsRune(";&|()", previous)
 }
 
-// Index after the exact terminator line of a heredoc body read from start, -1 when the body never ends. Each line loses one trailing
-// \n, then one trailing \r, and with tabs its leading tabs. With joins, for an unquoted delimiter, a line ending in an odd run of
-// backslashes loses one and goes on with the next line, as bash joins them: x\ then EOF is the body line xEOF. A start past the
-// end reads as an empty remainder
+// heredocClose returns the byte index after the matching heredoc terminator line, or -1 if unterminated.
 func heredocClose(command string, start int, delimiter string, tabs, joins bool) int {
 	cursor := min(start, len(command))
 	var line []byte
-	// Backslashes that end line
+	// Count of trailing backslashes ending the current line.
 	run := 0
 	for {
 		after := len(command)

@@ -16,14 +16,13 @@ type held struct {
 	runner *runner.Runner
 }
 
-// Registers what the runs nobody types into hold while icebath is paused, and hands the runner the stop: runs wait for their turn,
-// deliveries wait to go, and the runs going on are stopped as a stop comes into force
+// Register registers the pause handler so pausing halts active runs and queues new runs and deliveries.
 func Register(host *pause.Pause, rn *runner.Runner) {
 	host.Register(held{runner: rn})
 	rn.Pausing(host.Held)
 }
 
-// The runs of the profile waiting for their turn, in all and by what started them
+// Holds reports the count of queued background runs for the profile, in total and grouped by source.
 func (h held) Holds(cfg *config.Config) []pause.Hold {
 	waiting := h.runner.Awaiting(cfg.Profile())
 	total := 0
@@ -42,16 +41,16 @@ func (h held) Holds(cfg *config.Config) []pause.Hold {
 	return holds
 }
 
-// Stops the runs going on of the scope of the stop, which features that start runs take as work cut off that waits its turn again
+// Halt stops all active runs matching the pause scope and returns the number stopped.
 func (h held) Halt(_ context.Context, stop pause.Stop) int {
 	why := strs.Capital(stop.Scope()) + " was paused"
 	if since := stop.Since(); since != "" {
 		why += " " + since
 	}
-	return h.runner.Halt(stop.Profile, why+", so the run was stopped. It waits for its turn again where what started it allows.")
+	return h.runner.Halt(stop.Profile, why+", so the run was stopped. Queued work will resume where supported.")
 }
 
-// Wakes the runs and deliveries waiting, each going on once no stop holds its profile
+// Resume wakes queued runs and deliveries after a pause ends.
 func (h held) Resume(context.Context, pause.Stop) {
 	h.runner.Unheld()
 }

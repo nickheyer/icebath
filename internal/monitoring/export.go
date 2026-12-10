@@ -12,21 +12,19 @@ import (
 	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 )
 
-// Most events one request carries
+// batchSize is the maximum events sent per export request.
 const batchSize = 512
 
-// How long the first events that come wait for those that follow them, so they go in one request
+// gather delays export briefly to batch burst events into one request.
 const gather = 2 * time.Second
 
-// Longest the stop of the service gives what is left: the measures once more, the events waiting and this process's stop
+// flushTime bounds the final export flush during shutdown.
 const flushTime = 5 * time.Second
 
-// The work of the monitoring service until the context ends: every registrant that looks at how its feature stands looking every while,
-// and while the export is on the measures sent every interval and the events as they come. As it stops, what is left is sent within the
-// time it has
+// Run runs watchers and exports metrics and queued events until ctx is canceled, flushing pending data on shutdown.
 func (m *Monitoring) Run(ctx context.Context) error {
 	m.secret()
-	// The plan is read again on a change of the settings, never on a timer
+	// Reload the export plan on configuration changes rather than polling.
 	replanned := make(chan struct{}, 1)
 	stop := m.config.Follow(func() {
 		select {
@@ -53,7 +51,7 @@ running:
 		if plan.On {
 			m.sendEvents(ctx, t, plan)
 		}
-		// Only measures to send set a timer. With nothing to send the loop waits for an event or a change
+		// Only schedule a periodic timer when metric export is active.
 		var timer *time.Timer
 		var fire <-chan time.Time
 		if plan.On && plan.Metrics {
@@ -64,7 +62,7 @@ running:
 		case <-ctx.Done():
 			break running
 		case <-m.wake:
-			// The first events of a burst wait a moment for the rest
+			// Coalesce burst events before exporting.
 			select {
 			case <-ctx.Done():
 				break running
@@ -96,7 +94,7 @@ running:
 	return nil
 }
 
-// watching runs the registrants' watchers while the plan has a use for their events.
+// watching manages registered watcher goroutines based on active telemetry demand.
 type watching struct {
 	ctx    context.Context
 	m      *Monitoring
@@ -120,23 +118,22 @@ func (w *watching) set(on bool) {
 	}
 }
 
-// watched reports whether the watchers' events have a use: the export takes events or measures, or /metrics is served.
+// watched reports whether any active export or scrape endpoint requires watchers.
 func (m *Monitoring) watched(plan Plan) bool {
 	return plan.On && (plan.Events || plan.Spans || plan.Logs || plan.Metrics) || m.config.GetBool(monitoringconfig.Scrape)
 }
 
-// One registrant looking at how its feature stands until the context ends, a panic of it said in the log and its looking over
+// watch runs a single Watcher and logs any panic without crashing the service.
 func watch(ctx context.Context, watcher Watcher, tell func(Event)) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error().Str("watcher", fmt.Sprintf("%T", watcher)).Interface("panic", p).Msg("A part of monitoring broke as it looked")
+			log.Error().Str("watcher", fmt.Sprintf("%T", watcher)).Interface("panic", p).Msg("Monitoring watcher panicked")
 		}
 	}()
 	watcher.Watch(ctx, tell)
 }
 
-// Sends the measures as they stand to the collector, and notes how it went. The totals of a send that went are what the next send of
-// delta counts from
+// sendMetrics collects and exports current metrics, advancing delta baselines on success.
 func (m *Monitoring) sendMetrics(ctx context.Context, t *transport, plan Plan, totals *sentTotals) {
 	measures := m.Measure(ctx)
 	request, next := m.metricsRequest(measures, plan.Delta, *totals, time.Now())
@@ -152,8 +149,7 @@ func (m *Monitoring) sendMetrics(ctx context.Context, t *transport, plan Plan, t
 	}
 }
 
-// Sends every event waiting, in batches: the events of the features and the warnings and errors of the log as log records, each as the
-// settings let it, and the events of the features as spans too when the settings say so
+// sendEvents drains queued events in batches as OTLP log records and trace spans.
 func (m *Monitoring) sendEvents(ctx context.Context, t *transport, plan Plan) {
 	for ctx.Err() == nil {
 		batch := m.take(batchSize)
@@ -185,15 +181,14 @@ func (m *Monitoring) sendEvents(ctx context.Context, t *transport, plan Plan) {
 	}
 }
 
-// Sends one request of the signal and notes how it went
+// sent exports one signal batch and records the delivery outcome.
 func (m *Monitoring) sent(ctx context.Context, t *transport, plan Plan, signal string, items int, request proto.Message) {
 	target := plan.Targets[signal]
 	refused, err := t.send(ctx, plan, target, request)
 	m.noted(target, items, refused, err)
 }
 
-// Asks the collector whether it takes a request of each signal the settings send, by a request that carries nothing, once and without
-// trying again: how each went
+// Reach probes collector connectivity for each enabled signal with an empty request.
 func (m *Monitoring) Reach(ctx context.Context) []Tried {
 	plan := m.Plan()
 	plan.Retry = 0
@@ -213,14 +208,14 @@ func (m *Monitoring) Reach(ctx context.Context) []Tried {
 			request = m.tracesRequest(nil)
 		}
 		if request == nil {
-			tried.Skipped, tried.Said = true, "Left out by the settings."
+			tried.Skipped, tried.Said = true, "Disabled in settings."
 			out = append(out, tried)
 			continue
 		}
 		began := time.Now()
 		_, err := t.send(ctx, plan, target, request)
 		tried.Took, tried.Went = time.Since(began), err == nil
-		tried.Said = "Taken."
+		tried.Said = "Accepted."
 		if err != nil {
 			tried.Said = err.Error()
 		}
@@ -229,22 +224,20 @@ func (m *Monitoring) Reach(ctx context.Context) []Tried {
 	return out
 }
 
-// What a test send of one signal came to
+// Tried records the result of probing or testing one export signal.
 type Tried struct {
 	Signal string
-	// Where it went, as a user reads it, and by what protocol
+	// Redacted collector endpoint and transport protocol.
 	Where, Protocol string
-	// The collector took it, otherwise why not. Or the settings leave the signal out, said in Skipped
+	// Delivery outcome: whether the collector accepted it, status detail, or skip flag.
 	Went    bool
 	Said    string
 	Skipped bool
-	// How long it took
+	// Request round-trip duration.
 	Took time.Duration
 }
 
-// Sends what the export would send now, once and without trying again, whether the export is on or not, as a user asks to see that the
-// collector takes it: the measures as they stand, and a test event as a log record and as a span. Each signal the settings leave out is
-// said as skipped
+// Test sends current metrics and a test event once to each enabled signal, returning per-signal results.
 func (m *Monitoring) Test(ctx context.Context) []Tried {
 	plan := m.Plan()
 	plan.Retry = 0
@@ -278,7 +271,7 @@ func (m *Monitoring) Test(ctx context.Context) []Tried {
 			}
 		}
 		if request == nil {
-			tried.Skipped, tried.Said = true, "Left out by the settings."
+			tried.Skipped, tried.Said = true, "Disabled in settings."
 			out = append(out, tried)
 			continue
 		}
@@ -290,9 +283,9 @@ func (m *Monitoring) Test(ctx context.Context) []Tried {
 		case err != nil:
 			tried.Said = err.Error()
 		case refused > 0:
-			tried.Went, tried.Said = true, fmt.Sprintf("Taken, though the collector refused %d of what it carried.", refused)
+			tried.Went, tried.Said = true, fmt.Sprintf("Accepted, though the collector rejected %d items.", refused)
 		default:
-			tried.Went, tried.Said = true, "Taken."
+			tried.Went, tried.Said = true, "Accepted."
 		}
 		out = append(out, tried)
 	}

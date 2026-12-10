@@ -1,5 +1,4 @@
-// The key proxy page, which Sandbox opens as the control for its switch. Turning key hiding on sets the proxy up on a page that shows the
-// progress, and turning it off stops the proxy. The page also starts a stopped proxy, sets it up again, and lists its options
+// Package app provides the key proxy UI screen opened from Sandbox.
 package app
 
 import (
@@ -33,11 +32,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// tokensContext is the keymap context for the proxy stand-in tokens
+// tokensContext is the keymap context for stand-in tokens.
 const tokensContext = "proxy.tokens"
 
 var actions = []keys.Action{
-	{ID: "proxy.reveal", Context: tokensContext, Label: "show", Doc: "Show the stand-in tokens in full, or hide them again", Default: []string{"s"}},
+	{ID: "proxy.reveal", Context: tokensContext, Label: "show", Doc: "Toggle full display of stand-in tokens", Default: []string{"s"}},
 }
 
 type screens struct{}
@@ -78,16 +77,16 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// A value of the switch that hides the keys and whether it hides them
+// switchValue caches a parsed boolean config value.
 type switchValue struct {
 	value string
 	on    bool
 }
 
-// lastSwitch is the last switch value read, which the switch row in Sandbox asks for each time that page paints
+// lastSwitch caches the most recent switch value for Sandbox screen repaints.
 var lastSwitch atomic.Pointer[switchValue]
 
-// switchShown returns the switch row text for a switch value: On or Off, or the variable reference (${NAME}) exactly as written
+// switchShown returns On, Off, or the verbatim ${NAME} variable reference for a switch value.
 func switchShown(value string) string {
 	var written string
 	if yaml.Unmarshal([]byte(value), &written) == nil && config.Referencing(written) {
@@ -96,7 +95,7 @@ func switchShown(value string) string {
 	return strs.OnOff(hidden(value))
 }
 
-// Whether a value of the switch hides the keys
+// hidden reports whether the switch value enables key hiding.
 func hidden(value string) bool {
 	if last := lastSwitch.Load(); last != nil && last.value == value {
 		return last.on
@@ -107,13 +106,13 @@ func hidden(value string) bool {
 	return on
 }
 
-// Screen is the key proxy screen ID
+// Screen is the key proxy screen ID.
 const Screen = "proxy"
 
-// sandboxScreen is the Sandbox screen ID. The Sandbox page opens the key proxy page at the word proxy
+// sandboxScreen is the Sandbox screen ID.
 const sandboxScreen = "sandbox"
 
-// page is the key proxy page for one profile
+// page manages the key proxy UI state for a profile.
 type page struct {
 	kit      *tui.Kit
 	hub      *cards.Hub
@@ -125,15 +124,13 @@ type page struct {
 	status   *egressv1.StatusResponse
 	loaded   bool
 	err      error
-	// asked counts the proxy state reads requested, and taken is the number for the read with the last accepted answer
+	// asked tracks issued status requests, and taken tracks the latest applied response.
 	asked, taken int
-	// A setup leaves the proxy stopped once it is done
+	// stays leaves the proxy stopped after setup completes.
 	stays bool
 }
 
-// row is a page row: the switch, starting, stopping, restarting or reloading the proxy, the rules file, setting the proxy up again with
-// the current tokens or new tokens, whether a setup starts the proxy, the stand-in tokens, an option, or the advanced options row with its
-// cells
+// row represents one row in the key proxy list.
 type row struct {
 	hide, start, again, rotate   bool
 	starts, tokens               bool
@@ -216,7 +213,7 @@ func (p *page) open() tea.Cmd {
 				case r.reload:
 					return p.reload()
 				case r.rules:
-					return tea.Batch(clip.Copy(p.status.GetConfig()), p.hub.Done("Copied the rules file path."))
+					return tea.Batch(clip.Copy(p.status.GetConfig()), p.hub.Done("Copied rules file path."))
 				case r.again:
 					return p.turn(&egressv1.TurnRequest{On: true, Again: true, Stopped: p.stays}, "Setup")
 				case r.rotate:
@@ -240,7 +237,7 @@ func (p *page) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the key proxy...")
+				p.hub.Busy("Loading key proxy status...")
 				return p.load(p.quiet)
 			},
 		},
@@ -251,13 +248,13 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(p.hub.Push(p.list), p.load(nil))
 }
 
-// Whether the keys are hidden, as last read
+// on reports whether key hiding is enabled.
 func (p *page) on() bool { return p.status.GetEnabled() }
 
-// Whether the proxy runs and listens, as last read
+// running reports whether the proxy is running and listening.
 func (p *page) running() bool { return p.status.GetPid() != 0 && p.status.GetListening() }
 
-// Whether the proxy is set up: its settings file, certificate and tokens written
+// configured reports whether proxy settings, CA certificate, and tokens exist.
 func (p *page) configured() bool {
 	return p.status.GetConfig() != "" && p.status.GetAuthority() != "" && len(p.status.GetMappings()) > 0
 }
@@ -283,7 +280,7 @@ func (p *page) rows() []row {
 		rows = append(rows, row{again: true}, row{rotate: true})
 	}
 	rows = append(rows, row{starts: true})
-	// Sandbox shows the options beside the switch as one choice, so only this page gives them their own rows
+	// Sandbox renders options inline beside the switch, so show them as rows here.
 	everyday, rare := p.options.OwnCovered(ironconfig.Key, ironconfig.Enabled)
 	advanced, _, apart := p.options.OwnCoveredAdvanced(ironconfig.Key, ironconfig.Enabled)
 	if !apart {
@@ -328,55 +325,53 @@ func (p *page) cells(r row) []string {
 	return r.cells
 }
 
-// detail returns the lines under the rows about the current row
+// detail returns help lines for the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.hide && p.on() && p.running():
-		return []string{fmt.Sprintf("Docker sandboxes reach providers through the proxy, which runs as process %d on port %d and puts your real "+
-			"keys in on the way out.", p.status.GetPid(), p.status.GetPort()), render.Dim("Turning it off stops the proxy.", t)}
+		return []string{fmt.Sprintf("Docker sandboxes reach providers through the proxy (PID %d, port %d), which injects your real keys on outbound requests.",
+			p.status.GetPid(), p.status.GetPort()), render.Dim("Disabling this stops the proxy.", t)}
 	case r.hide && p.on():
-		return []string{"Docker sandboxes reach providers through the proxy, which puts your real keys in on the way out.",
-			render.Dim("Turning it off stops the proxy.", t)}
+		return []string{"Docker sandboxes reach providers through the proxy, which injects your real keys on outbound requests.",
+			render.Dim("Disabling this stops the proxy.", t)}
 	case r.hide:
-		return []string{"Send Docker sandbox traffic through a proxy on this computer that adds your real API keys on the way out, " +
-			"so a sandbox never holds them.", render.Dim("Turning it on sets the proxy up first, on a page that shows how it goes.", t)}
+		return []string{"Route Docker sandbox traffic through a local proxy that injects API keys on outbound requests so sandboxes never contain them.",
+			render.Dim("Enabling opens a setup progress view.", t)}
 	case r.start:
-		return []string{"Start the proxy with the settings it was set up with, so Docker sandboxes can start."}
+		return []string{"Start the proxy with its saved configuration so Docker sandboxes can launch."}
 	case r.stop:
-		return []string{"Stop the proxy and leave your keys hidden.", render.Dim("Docker sandboxes can't start until it runs again.", t)}
+		return []string{"Stop the proxy while keeping key hiding enabled.", render.Dim("Docker sandboxes cannot launch until the proxy is running again.", t)}
 	case r.restart:
-		return []string{"Stop the proxy and start it again, so it reads changed keys."}
+		return []string{"Restart the proxy to pick up updated API keys."}
 	case r.reload:
-		return []string{"Make the running proxy read its rules again, keeping its connections.", render.Dim("Use it after you edit the rules file.", t)}
+		return []string{"Reload proxy rules without dropping active connections.", render.Dim("Use after editing the rules file.", t)}
 	case r.rules:
-		return []string{"The rules the proxy follows, which you may edit by hand."}
+		return []string{"Proxy rules file (editable manually)."}
 	case r.again:
-		return []string{"Make tokens for the providers you added since, and rewrite the proxy settings.",
-			render.Dim("Tokens you have are kept, so running sandboxes keep working.", t)}
+		return []string{"Create tokens for newly added providers and rewrite proxy settings.",
+			render.Dim("Existing tokens are preserved so running sandboxes keep working.", t)}
 	case r.rotate:
-		return []string{"Make a new token for every provider, and rewrite the proxy settings.",
-			render.Dim("Running sandboxes hold the old tokens, so they must restart.", t)}
+		return []string{"Generate new stand-in tokens for all providers and rewrite proxy settings.",
+			render.Dim("Running sandboxes use old tokens and must be restarted.", t)}
 	case r.starts:
-		return []string{"Whether setting the proxy up starts it once the setup is done.", render.Dim("Off leaves the proxy stopped.", t)}
+		return []string{"Start the proxy automatically after setup completes.", render.Dim("When disabled, the proxy stays stopped after setup.", t)}
 	case r.tokens:
-		return []string{"The stand-in token sandboxes hold for each provider key, and the sites it is swapped for on.",
-			render.Dim("They show in part until you show them in full.", t)}
+		return []string{"Stand-in tokens and target hosts for each provider key.",
+			render.Dim("Tokens are masked until revealed.", t)}
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}
 	return nil
 }
 
-// load reads the proxy state and the options, then draws the page again and runs said
-func (p *page) load(said func() tea.Cmd) tea.Cmd {
-	return tea.Batch(p.readState(said), p.options.Load(nil))
+// load refreshes proxy status and options, then runs after if non-nil.
+func (p *page) load(after func() tea.Cmd) tea.Cmd {
+	return tea.Batch(p.readState(after), p.options.Load(nil))
 }
 
-// readState reads the proxy's state, then draws the page again and runs said, such as to report a change's outcome once the rows show it,
-// while the change's spinner turns until then. An answer that comes after a later read's answer keeps the later status, and a failed read
-// raises its reason once as a toast.
-func (p *page) readState(said func() tea.Cmd) tea.Cmd {
+// readState fetches proxy status, refreshes the list, and runs after while ignoring stale responses.
+func (p *page) readState(after func() tea.Cmd) tea.Cmd {
 	p.asked++
 	asked := p.asked
 	return tui.Async(func() func() tea.Cmd {
@@ -394,15 +389,15 @@ func (p *page) readState(said func() tea.Cmd) tea.Cmd {
 					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 			}
-			if said != nil {
-				cmds = append(cmds, said())
+			if after != nil {
+				cmds = append(cmds, after())
 			}
 			return tea.Batch(cmds...)
 		}
 	})
 }
 
-// Clears the note that says the proxy is being read, unless something else was said since
+// quiet clears the busy message if the page is still waiting.
 func (p *page) quiet() tea.Cmd {
 	if p.hub.Waiting() {
 		p.hub.Quiet()
@@ -410,7 +405,7 @@ func (p *page) quiet() tea.Cmd {
 	return nil
 }
 
-// Stops hiding the keys, the proxy stopped with it
+// off disables key hiding and stops the proxy.
 func (p *page) off() tea.Cmd {
 	p.hub.Busy("Turning off...")
 	return tui.Async(func() func() tea.Cmd {
@@ -419,8 +414,7 @@ func (p *page) off() tea.Cmd {
 	})
 }
 
-// ended shows the outcome of turning key hiding off under the page once the page is read again, and tells the screens that follow the
-// switch for the active profile
+// ended refreshes the page after disabling key hiding and notifies listeners.
 func (p *page) ended(done *egressv1.TurnDone, outcome tui.Outcome) tea.Cmd {
 	switch {
 	case outcome.Err != nil && p.kit.Env.Ctx.Err() != nil:
@@ -433,8 +427,7 @@ func (p *page) ended(done *egressv1.TurnDone, outcome tui.Outcome) tea.Cmd {
 	return tea.Batch(p.load(func() tea.Cmd { return p.hub.Done(done.GetNote()) }), p.changed(done))
 }
 
-// changed tells the screens that follow the switch for the active profile that the switch changed. It returns nil when the page shows
-// another profile or the turn failed
+// changed notifies other screens when the active profile's switch state changes.
 func (p *page) changed(done *egressv1.TurnDone) tea.Cmd {
 	if p.profile != "" || !done.GetOk() {
 		return nil
@@ -442,12 +435,11 @@ func (p *page) changed(done *egressv1.TurnDone) tea.Cmd {
 	return p.kit.Changed(ironconfig.Enabled, strconv.FormatBool(done.GetOn()))
 }
 
-// tones maps each turn line tone to the job page tone that colors the line
+// tones maps turn line tones to job view tones.
 var tones = map[egressv1.Tone]tui.Tone{egressv1.Tone_TONE_STEP: tui.ToneStep, egressv1.Tone_TONE_GOOD: tui.ToneGood,
 	egressv1.Tone_TONE_WARN: tui.ToneWarn, egressv1.Tone_TONE_BAD: tui.ToneBad, egressv1.Tone_TONE_DIM: tui.ToneDim}
 
-// receive runs a server turn to its end and writes each step to out when out is set. It returns how the turn ended, and a turn that ends
-// without a done event counts as a failure
+// receive streams a turn operation to completion, writing events to out when non-nil.
 func (p *page) receive(request *egressv1.TurnRequest, out tui.Output) (*egressv1.TurnDone, tui.Outcome) {
 	request.Profile = p.profile
 	stream, err := p.service.Turn(p.kit.Env.Ctx, request)
@@ -472,13 +464,12 @@ func (p *page) receive(request *egressv1.TurnRequest, out tui.Output) (*egressv1
 		}
 	})
 	if outcome.Err == nil && done == nil {
-		outcome.Err = errors.New("The key proxy stopped answering before it said whether it worked.")
+		outcome.Err = errors.New("Key proxy closed the stream before reporting an outcome.")
 	}
 	return done, outcome
 }
 
-// turn sets the proxy up, or hides the keys, on a job page that shows each step when it arrives. The turn runs to its end even when the
-// user closes the page
+// turn runs a proxy setup or disable operation in a background job view.
 func (p *page) turn(request *egressv1.TurnRequest, title string) tea.Cmd {
 	var done *egressv1.TurnDone
 	return p.kit.Job(p.hub, title, func(out tui.Output) tui.Outcome {
@@ -488,18 +479,17 @@ func (p *page) turn(request *egressv1.TurnRequest, title string) tea.Cmd {
 	}, func() tea.Cmd { return tea.Batch(p.load(nil), p.changed(done)) })
 }
 
-// minted writes to out each token that a setup made, and the provider keys that the proxy cannot cover
+// minted logs generated stand-in tokens and uncovered provider keys.
 func minted(out tui.Output, minted *egressv1.Minted) {
 	for _, m := range minted.GetMappings() {
-		out.Line("A stand-in token for "+m.GetEnv()+".", tui.TonePlain)
+		out.Line("Stand-in token for "+m.GetEnv()+".", tui.TonePlain)
 	}
 	if uncovered := minted.GetUncovered(); len(uncovered) > 0 {
-		out.Line("The proxy can't cover "+strs.And(uncovered)+", whose real keys stay inside the sandbox.", tui.ToneWarn)
+		out.Line("The proxy cannot cover "+strs.And(uncovered)+". Those real keys remain inside the sandbox.", tui.ToneWarn)
 	}
 }
 
-// tokens lists the proxy stand-in tokens: each provider key with the sites where the proxy swaps its token. Tokens show in part until the
-// user shows them in full
+// tokens opens a list of stand-in tokens and their target hosts.
 func (p *page) tokens() tea.Cmd {
 	t := p.kit.Env.Theme
 	mappings := p.status.GetMappings()
@@ -535,7 +525,7 @@ func (p *page) tokens() tea.Cmd {
 				if i < 0 || i >= len(mappings) {
 					return nil
 				}
-				return tea.Batch(clip.Copy(mappings[i].GetToken()), p.hub.Done("Copied the token for "+mappings[i].GetEnv()+"."))
+				return tea.Batch(clip.Copy(mappings[i].GetToken()), p.hub.Done("Copied token for "+mappings[i].GetEnv()+"."))
 			},
 			"proxy.reveal": func(l *cards.List, _ int) tea.Cmd {
 				full = !full
@@ -547,32 +537,32 @@ func (p *page) tokens() tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// start starts the proxy with its current setup, and shows the refusal reason when the proxy does not start
+// start starts the proxy and displays any refusal reason.
 func (p *page) start() tea.Cmd {
 	p.hub.Busy("Starting the proxy...")
 	return tui.Call(p.hub, func() (*egressv1.StartResponse, error) {
 		return p.service.Start(p.kit.Env.Ctx, &egressv1.StartRequest{Profile: p.profile})
 	}, func(started *egressv1.StartResponse) tea.Cmd {
 		if refusal := started.GetRefusal(); refusal != "" {
-			return p.readState(func() tea.Cmd { return p.hub.Fail("The proxy did not start. " + refusal + " " + started.GetHint()) })
+			return p.readState(func() tea.Cmd { return p.hub.Fail("Failed to start proxy. " + refusal + " " + started.GetHint()) })
 		}
 		return p.readState(func() tea.Cmd {
-			return p.hub.Done(fmt.Sprintf("The proxy runs as process %d on port %d.", started.GetPid(), started.GetPort()))
+			return p.hub.Done(fmt.Sprintf("Proxy running (PID %d, port %d).", started.GetPid(), started.GetPort()))
 		})
 	})
 }
 
-// Stops the proxy, leaving the keys hidden
+// stop stops the proxy while keeping key hiding enabled.
 func (p *page) stop() tea.Cmd {
 	p.hub.Busy("Stopping the proxy...")
 	return tui.Call(p.hub, func() (*egressv1.StopResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &egressv1.StopRequest{Profile: p.profile})
 	}, func(*egressv1.StopResponse) tea.Cmd {
-		return p.readState(func() tea.Cmd { return p.hub.Done("The proxy stopped.") })
+		return p.readState(func() tea.Cmd { return p.hub.Done("Proxy stopped.") })
 	})
 }
 
-// Stops the proxy and starts it again
+// restart stops and starts the proxy.
 func (p *page) restart() tea.Cmd {
 	p.hub.Busy("Restarting the proxy...")
 	return tui.Call(p.hub, func() (*egressv1.StopResponse, error) {
@@ -580,12 +570,12 @@ func (p *page) restart() tea.Cmd {
 	}, func(*egressv1.StopResponse) tea.Cmd { return p.start() })
 }
 
-// reload makes the running proxy read its rules again
+// reload instructs the running proxy to reload its rules.
 func (p *page) reload() tea.Cmd {
 	p.hub.Busy("Reloading the rules...")
 	return tui.Call(p.hub, func() (*egressv1.ReloadResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &egressv1.ReloadRequest{Profile: p.profile})
 	}, func(*egressv1.ReloadResponse) tea.Cmd {
-		return p.readState(func() tea.Cmd { return p.hub.Done("The proxy read its rules again.") })
+		return p.readState(func() tea.Cmd { return p.hub.Done("Proxy rules reloaded.") })
 	})
 }

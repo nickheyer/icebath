@@ -1,4 +1,4 @@
-// Package images sniffs, decodes and re-encodes the images a person or a tool hands a model, and finds the image addresses words name.
+// Package images sniffs, decodes, and re-encodes images, and extracts image URLs from text.
 package images
 
 import (
@@ -28,27 +28,27 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/heic"
 )
 
-// Most pixels an image may decode to. A larger one counts as a decompression bomb
+// MaxPixels is the maximum decoded pixel count allowed before rejecting an image as a decompression bomb.
 const MaxPixels = 2 * 89478485
 
-// Image types every vision API reads as they are
+// Universal lists image MIME types accepted directly by vision APIs.
 var Universal = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
 
-// Name endings of the image files and addresses that words name
+// Endings lists recognized image filename extensions.
 var Endings = []string{"png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "heic", "heif", "avif", "ico"}
 
-// Refusal of an image whose size marks it as a decompression bomb
+// Bomb is returned when an image's dimensions exceed MaxPixels.
 type Bomb struct{ Pixels int64 }
 
 func (b *Bomb) Error() string {
 	return fmt.Sprintf("Image size (%d pixels) exceeds limit of %d pixels, could be decompression bomb DOS attack.", b.Pixels, MaxPixels)
 }
 
-// Types the decoders of this package read
+// decodable lists MIME types supported by Decode.
 var decodable = []string{"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff", "image/heic", "image/avif",
 	"image/x-icon"}
 
-// Other names clients send for those types
+// aliases maps alternate client MIME types to canonical decodable types.
 var aliases = map[string]string{
 	"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/x-png": "image/png", "image/x-ms-bmp": "image/bmp",
 	"image/x-bmp": "image/bmp", "image/tif": "image/tiff", "image/heif": "image/heic", "image/heic-sequence": "image/heic",
@@ -56,7 +56,7 @@ var aliases = map[string]string{
 	"image/ico": "image/x-icon",
 }
 
-// The type the bytes are read as: the given one when a decoder of this package reads it, else the one their first bytes say
+// kind resolves the effective MIME type from mime (if decodable) or Sniff(data).
 func kind(data []byte, mime string) string {
 	mime, _, _ = strings.Cut(mime, ";")
 	mime = strings.ToLower(strings.TrimSpace(mime))
@@ -66,7 +66,7 @@ func kind(data []byte, mime string) string {
 	return Sniff(data)
 }
 
-// Type of an image from its first bytes, empty when they are no image this package knows
+// Sniff detects the MIME type of data from its magic bytes, or returns empty if unrecognized.
 func Sniff(data []byte) string {
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
@@ -94,8 +94,7 @@ func Sniff(data []byte) string {
 	return ""
 }
 
-// Type of an ISO base media file by the brands of its ftyp box, read no further than the box's own size: AVIF when an AV1 brand is
-// among them, HEIC for a HEIF brand
+// brand identifies AVIF or HEIC from an ISO base media ftyp box without reading past the box size.
 func brand(data []byte) string {
 	if len(data) < 12 || string(data[4:8]) != "ftyp" {
 		return ""
@@ -121,15 +120,14 @@ func brand(data []byte) string {
 	return ""
 }
 
-// Whether the bytes open as an SVG document: an XML declaration or an svg tag first, and an svg tag in the first 512 bytes
+// svg reports whether data starts with an XML declaration or <svg tag within the first 512 bytes.
 func svg(data []byte) bool {
 	head := bytes.TrimPrefix(data[:min(len(data), 512)], []byte("\xef\xbb\xbf"))
 	head = bytes.ToLower(bytes.TrimLeft(head, " \t\n\r\v\f"))
 	return (bytes.HasPrefix(head, []byte("<?xml")) || bytes.HasPrefix(head, []byte("<svg"))) && bytes.Contains(head, []byte("<svg"))
 }
 
-// Width and height of the image from its headers, its pixels left unread: the canvas of an animation, and the image Decode picks from
-// an icon
+// Size returns image width and height from headers without decoding pixels.
 func Size(data []byte, mime string) (int, int, error) {
 	var config image.Config
 	var err error
@@ -175,7 +173,7 @@ func unknown(mime string) error {
 	return fmt.Errorf("cannot identify image file (%s)", cmp.Or(mime, "unknown type"))
 }
 
-// Refusal of a size over MaxPixels, nil for one within it
+// bounded returns *Bomb if width*height exceeds MaxPixels.
 func bounded(width, height int) error {
 	if pixels := int64(width) * int64(height); pixels > MaxPixels {
 		return &Bomb{Pixels: pixels}
@@ -183,8 +181,7 @@ func bounded(width, height int) error {
 	return nil
 }
 
-// Image the bytes of the type hold: the first frame of an animation drawn on its full canvas, and the largest image of an icon. The type
-// is sniffed when none is given or no decoder reads it. An image over MaxPixels is refused with a *Bomb before its pixels are read
+// Decode decodes data into an image, sniffing the type when mime is empty or unsupported and rejecting sizes over MaxPixels with *Bomb.
 func Decode(data []byte, mime string) (image.Image, error) {
 	mime = kind(data, mime)
 	width, height, err := Size(data, mime)
@@ -220,8 +217,7 @@ func Decode(data []byte, mime string) (image.Image, error) {
 	return nil, unknown(mime)
 }
 
-// PNG bytes of the image of the type: a PNG as it is, any other image's first frame decoded and encoded again. The type is sniffed when
-// none is given or no decoder reads it
+// PNG returns data unchanged if it is already PNG, or decodes and re-encodes the image as PNG.
 func PNG(data []byte, mime string) ([]byte, error) {
 	if Sniff(data) == "image/png" {
 		return data, nil
@@ -237,7 +233,7 @@ func PNG(data []byte, mime string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// The first frame of a GIF drawn on its logical screen
+// firstFrame decodes the first GIF frame onto its full logical canvas.
 func firstFrame(data []byte, width, height int) (image.Image, error) {
 	frame, err := gif.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -253,7 +249,7 @@ type chunk struct {
 	data []byte
 }
 
-// Chunks of a WebP container
+// webpChunks parses RIFF chunks from a WebP container.
 func webpChunks(data []byte) []chunk {
 	var chunks []chunk
 	for at := 12; at+8 <= len(data); {
@@ -268,7 +264,7 @@ func webpChunks(data []byte) []chunk {
 	return chunks
 }
 
-// Canvas of an extended WebP file, false for a simple one
+// webpCanvas extracts the canvas dimensions from an extended VP8X WebP chunk.
 func webpCanvas(data []byte) (image.Point, bool) {
 	for _, c := range webpChunks(data) {
 		if c.kind == "VP8X" && len(c.data) >= 10 {
@@ -286,7 +282,7 @@ func put24(b []byte, v int) {
 	b[0], b[1], b[2] = byte(v), byte(v>>8), byte(v>>16)
 }
 
-// A WebP image, the first frame of an animation drawn on its canvas
+// decodeWebP decodes a static or animated WebP image (first frame only).
 func decodeWebP(data []byte) (image.Image, error) {
 	chunks := webpChunks(data)
 	var canvas image.Point
@@ -317,10 +313,10 @@ func decodeWebP(data []byte) (image.Image, error) {
 		draw.Draw(out, frame.Bounds().Sub(frame.Bounds().Min).Add(offset), frame, frame.Bounds().Min, draw.Over)
 		return out, nil
 	}
-	return nil, errors.New("webp: the animation holds no frame")
+	return nil, errors.New("webp: animation has no frames")
 }
 
-// A still WebP file built from the bitstream chunks of one animation frame
+// still wraps a single WebP animation frame's bitstream chunks into a standalone RIFF WebP container.
 func still(frame []byte, width, height int) []byte {
 	var body bytes.Buffer
 	body.WriteString("WEBP")
@@ -339,7 +335,7 @@ func still(frame []byte, width, height int) []byte {
 	return append(out, body.Bytes()...)
 }
 
-// An image in a HEIF container, read by the decoder of the type its brands say and then by the other, as a HEIF brand may carry AV1
+// isoDecode decodes a HEIC/AVIF container, trying the brand-indicated decoder first and falling back to the other.
 func isoDecode(data []byte, mime string) (image.Image, error) {
 	decoders := []func(io.Reader) (image.Image, error){heic.Decode, func(r io.Reader) (image.Image, error) { return avif.Decode(r) }}
 	if mime == "image/avif" {
@@ -355,7 +351,7 @@ func isoDecode(data []byte, mime string) (image.Image, error) {
 	return nil, err
 }
 
-// Size of an image in a HEIF container, read the way isoDecode reads its pixels
+// isoConfig reads dimensions from a HEIC/AVIF container using the same fallback order as isoDecode.
 func isoConfig(data []byte, mime string) (image.Config, error) {
 	readers := []func(io.Reader) (image.Config, error){heic.DecodeConfig, avif.DecodeConfig}
 	if mime == "image/avif" {
@@ -371,7 +367,7 @@ func isoConfig(data []byte, mime string) (image.Config, error) {
 	return image.Config{}, err
 }
 
-// Compressions of a device-independent bitmap
+// DIB compression method constants.
 const (
 	biRGB            = 0
 	biRLE8           = 1
@@ -382,23 +378,23 @@ const (
 	biAlphaBitfields = 6
 )
 
-// Header of a device-independent bitmap: the pixels of a BMP file and of the bitmap images of an icon
+// bitmap stores parsed DIB header metadata for BMP and ICO images.
 type bitmap struct {
 	width, height int
 	topDown       bool
 	depth         int
 	compression   uint32
-	// Red, green, blue and alpha bits of a pixel of 16 or 32 bits
+	// RGBA bit masks for 16-bit and 32-bit pixels.
 	masks   [4]uint32
 	palette color.Palette
-	// Where the pixels start in the bytes, and how many bytes the header says they take, 0 when it says nothing
+	// Byte offset to pixel data and declared image data length (0 if unspecified).
 	pixels, length int
 }
 
 func le16(b []byte) int    { return int(binary.LittleEndian.Uint16(b)) }
 func le32(b []byte) uint32 { return binary.LittleEndian.Uint32(b) }
 
-// The bitmap of a BMP file
+// fileBitmap parses the DIB header from a BMP file.
 func fileBitmap(data []byte) (*bitmap, error) {
 	if len(data) < 18 || string(data[:2]) != "BM" {
 		return nil, errors.New("bmp: not a BMP file")
@@ -406,8 +402,7 @@ func fileBitmap(data []byte) (*bitmap, error) {
 	return readBitmap(data, 14, int(le32(data[10:])), false)
 }
 
-// The bitmap whose header starts at the offset, its pixels at the offset a BMP file header gives (0 for none). The bitmap of an icon holds
-// its mask below its colors, so its height is half the header's, and its 32-bit pixels carry alpha
+// readBitmap parses a DIB header starting at offset at. For ICO entries, height is halved (mask excluded) and 32-bit pixels retain alpha.
 func readBitmap(data []byte, at, pixels int, icon bool) (*bitmap, error) {
 	if at+4 > len(data) {
 		return nil, errors.New("bmp: truncated header")
@@ -511,7 +506,7 @@ func readBitmap(data []byte, at, pixels int, icon bool) (*bitmap, error) {
 	return b, nil
 }
 
-// Pixels of the bitmap, and whether they carried alpha of their own. Pixels whose alpha is zero everywhere are read as opaque
+// decode extracts bitmap pixels and reports whether non-zero alpha values were present.
 func (b *bitmap) decode(data []byte) (image.Image, bool, error) {
 	pix := data[b.pixels:]
 	switch b.compression {
@@ -583,7 +578,7 @@ func (b *bitmap) decode(data []byte) (image.Image, bool, error) {
 	return out, carried, nil
 }
 
-// The bits of the mask scaled to eight
+// channel extracts and scales a masked bitfield channel to 8 bits.
 func channel(v, mask uint32) uint8 {
 	if mask == 0 {
 		return 0
@@ -596,7 +591,7 @@ func channel(v, mask uint32) uint8 {
 	return uint8(v * 255 / (1<<width - 1))
 }
 
-// Pixels of a run-length compressed bitmap. Pixels the runs skip keep the first color of the palette, and the runs end with the data
+// runs decodes RLE4/RLE8 compressed bitmap pixel data.
 func (b *bitmap) runs(pix []byte) image.Image {
 	out := image.NewPaletted(image.Rect(0, 0, b.width, b.height), b.palette)
 	x, y := 0, 0
@@ -611,7 +606,7 @@ func (b *bitmap) runs(pix []byte) image.Image {
 		x++
 	}
 	four := b.compression == biRLE4
-	// The pixel of a byte at the place in a run: the byte itself, or one of its two halves high first
+	// Extract the full byte (RLE8) or high/low nibble (RLE4) for the pixel index.
 	pixel := func(value byte, place int) byte {
 		switch {
 		case !four:
@@ -662,7 +657,7 @@ func (b *bitmap) runs(pix []byte) image.Image {
 	return out
 }
 
-// An image a bitmap holds as a JPEG or PNG stream, refused with a *Bomb when the stream's image is too large
+// embedded decodes an embedded JPEG or PNG stream inside a BMP after checking MaxPixels.
 func embedded(stream []byte, isPNG bool) (image.Image, error) {
 	decodeConfig, decode := jpeg.DecodeConfig, jpeg.Decode
 	if isPNG {
@@ -678,14 +673,14 @@ func embedded(stream []byte, isPNG bool) (image.Image, error) {
 	return decode(bytes.NewReader(stream))
 }
 
-// One image of an icon file: where its bytes are, and its size and depth
+// entry describes one directory entry in an ICO file.
 type entry struct {
 	start, end           int
 	width, height, depth int
 	png                  bool
 }
 
-// The image of an icon file Decode reads: the largest, and the deepest of those
+// pick selects the largest (and deepest on tie) readable entry from an ICO file.
 func pick(data []byte) (entry, error) {
 	if len(data) < 6 || le16(data) != 0 || le16(data[2:]) != 1 && le16(data[2:]) != 2 {
 		return entry{}, errors.New("ico: not an icon file")
@@ -727,12 +722,12 @@ func pick(data []byte) (entry, error) {
 		}
 	}
 	if !found {
-		return entry{}, errors.New("ico: no image of the icon file can be read")
+		return entry{}, errors.New("ico: no readable image found")
 	}
 	return best, nil
 }
 
-// The image of an icon file that pick chooses, with the transparency of its mask
+// decodeIcon decodes the selected ICO entry and applies its AND mask if needed.
 func decodeIcon(data []byte) (image.Image, error) {
 	e, err := pick(data)
 	if err != nil {
@@ -773,7 +768,7 @@ func decodeIcon(data []byte) (image.Image, error) {
 	return out, nil
 }
 
-// The image as non-premultiplied RGBA pixels
+// nrgba converts img to *image.NRGBA.
 func nrgba(img image.Image) *image.NRGBA {
 	if out, ok := img.(*image.NRGBA); ok {
 		return out
@@ -784,7 +779,7 @@ func nrgba(img image.Image) *image.NRGBA {
 	return out
 }
 
-// Tags of a TIFF directory this package reads itself
+// TIFF IFD tag numbers.
 const (
 	tagWidth        = 256
 	tagHeight       = 257
@@ -809,7 +804,7 @@ const (
 	tagSubsampling  = 530
 )
 
-// The first directory of a TIFF file: each tag's numbers, and its bytes as stored
+// ifd stores parsed integer values and raw bytes from the first TIFF image file directory.
 type ifd struct {
 	data   []byte
 	order  binary.ByteOrder
@@ -817,10 +812,10 @@ type ifd struct {
 	raw    map[uint16][]byte
 }
 
-// Bytes of one value of each field type of a TIFF directory
+// fieldWidths maps TIFF field type codes to byte widths.
 var fieldWidths = map[uint16]int{1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
 
-// The first directory of a TIFF file
+// readIFD parses the first TIFF image file directory.
 func readIFD(data []byte) (*ifd, error) {
 	if len(data) < 8 {
 		return nil, errors.New("tiff: truncated header")
@@ -836,7 +831,7 @@ func readIFD(data []byte) (*ifd, error) {
 	}
 	at := int(order.Uint32(data[4:]))
 	if at < 8 || at > len(data)-2 {
-		return nil, errors.New("tiff: the first directory is outside the file")
+		return nil, errors.New("tiff: first IFD offset out of bounds")
 	}
 	count := int(order.Uint16(data[at:]))
 	if at+2+12*count > len(data) {
@@ -878,12 +873,12 @@ func readIFD(data []byte) (*ifd, error) {
 		d.values[tag] = numbers
 	}
 	if d.first(tagWidth) <= 0 || d.first(tagHeight) <= 0 {
-		return nil, errors.New("tiff: the image has no size")
+		return nil, errors.New("tiff: missing image dimensions")
 	}
 	return d, nil
 }
 
-// The first number of the tag, 0 when the directory lacks it
+// first returns the first integer value for tag, or 0 if absent.
 func (d *ifd) first(tag uint16) int {
 	if values := d.values[tag]; len(values) > 0 {
 		return values[0]
@@ -891,7 +886,7 @@ func (d *ifd) first(tag uint16) int {
 	return 0
 }
 
-// The first page of a TIFF file. JPEG compression is read here, every other one by the TIFF decoder
+// decodeTIFF decodes the first TIFF page, handling JPEG-in-TIFF and fallback interleaved formats.
 func decodeTIFF(data []byte) (image.Image, error) {
 	d, err := readIFD(data)
 	if err != nil {
@@ -911,8 +906,7 @@ func decodeTIFF(data []byte) (image.Image, error) {
 	return nil, err
 }
 
-// The page of a TIFF directory whose samples are interleaved, 1, 2, 4, 8 or 16 bits each: gray, palette, RGB, CMYK or YCbCr, uncompressed
-// or compressed with LZW, Deflate or PackBits. An extra sample beyond the colors is alpha when the directory says so, else left out
+// samples decodes chunky/interleaved TIFF images (1/2/4/8/16-bit gray, palette, RGB, CMYK, or YCbCr) with optional alpha.
 func (d *ifd) samples() (image.Image, error) {
 	depth, perPixel, photometric := cmp.Or(d.first(tagBits), 1), cmp.Or(d.first(tagSamples), 1), d.first(tagPhotometric)
 	colors := map[int]int{0: 1, 1: 1, 2: 3, 3: 1, 5: 4, 6: 3}[photometric]
@@ -922,7 +916,7 @@ func (d *ifd) samples() (image.Image, error) {
 	}
 	palette := d.values[tagColorMap]
 	if photometric == 3 && (depth > 8 || len(palette) < 3<<depth) {
-		return nil, errors.New("tiff: the palette is missing or too short")
+		return nil, errors.New("tiff: missing or truncated palette")
 	}
 	alpha, premultiplied := -1, false
 	if extras := d.values[tagExtras]; len(extras) > 0 && (extras[0] == 1 || extras[0] == 2) && perPixel > colors {
@@ -939,14 +933,14 @@ func (d *ifd) samples() (image.Image, error) {
 		offsets, lengths = d.values[tagTiles], d.values[tagTileBytes]
 		blockWidth, blockHeight = d.first(tagTileWidth), d.first(tagTileHeight)
 		if blockWidth <= 0 || blockHeight <= 0 {
-			return nil, errors.New("tiff: the tiles have no size")
+			return nil, errors.New("tiff: invalid tile dimensions")
 		}
 		across = (width + blockWidth - 1) / blockWidth
 	}
 	if len(offsets) == 0 || len(lengths) < len(offsets) {
-		return nil, errors.New("tiff: the image names no pixel data")
+		return nil, errors.New("tiff: missing pixel data offsets")
 	}
-	// Pixels across and down that share one pair of chroma samples
+	// YCbCr chroma subsampling factors.
 	wide, tall := 1, 1
 	if photometric == 6 {
 		wide, tall = 2, 2
@@ -958,7 +952,7 @@ func (d *ifd) samples() (image.Image, error) {
 		}
 	}
 	top := 1<<depth - 1
-	// The sample at the index of a row as stored, and scaled to eight bits
+	// Read raw sample value at index i and scale to 8 bits.
 	stored := func(line []byte, i int) int {
 		switch depth {
 		case 8:
@@ -1042,7 +1036,7 @@ func (d *ifd) samples() (image.Image, error) {
 	return out, nil
 }
 
-// A color sample premultiplied by its alpha, divided back out
+// unpremultiply reverses premultiplied alpha on a color channel.
 func unpremultiply(v, a uint8) uint8 {
 	if a == 0 {
 		return 0
@@ -1050,7 +1044,7 @@ func unpremultiply(v, a uint8) uint8 {
 	return uint8(min(int(v)*0xff/int(a), 0xff))
 }
 
-// The bytes of one strip or tile, decompressed, of which the page needs the first need
+// block reads and decompresses need bytes from a single TIFF strip or tile.
 func (d *ifd) block(offset, length, need int) ([]byte, error) {
 	if offset < 0 || length <= 0 || offset > len(d.data)-length {
 		return nil, errors.New("tiff: truncated pixel data")
@@ -1080,7 +1074,7 @@ func (d *ifd) block(offset, length, need int) ([]byte, error) {
 	return out, nil
 }
 
-// PackBits runs unpacked, no more than need bytes
+// unpackBits decompresses PackBits-encoded data up to need bytes.
 func unpackBits(raw []byte, need int) []byte {
 	var out []byte
 	for at := 0; at < len(raw) && len(out) < need; {
@@ -1099,7 +1093,7 @@ func unpackBits(raw []byte, need int) []byte {
 	return out
 }
 
-// Samples of rows stored as differences from the sample of the pixel before, summed back
+// predict reverses horizontal differencing (TIFF predictor 2) in place.
 func predict(block []byte, stride, perPixel, depth int, order binary.ByteOrder) {
 	for at := 0; at+stride <= len(block); at += stride {
 		row := block[at : at+stride]
@@ -1115,14 +1109,13 @@ func predict(block []byte, stride, perPixel, depth int, order binary.ByteOrder) 
 	}
 }
 
-// Photometric interpretations of a TIFF page whose JPEG streams hold their samples untransformed
+// TIFF photometric values for untransformed JPEG color samples.
 const (
 	photometricRGB  = 2
 	photometricCMYK = 5
 )
 
-// The page of a JPEG-compressed TIFF directory: one whole stream in the old form, or a stream per strip or tile sharing the directory's
-// tables
+// jpeg decodes JPEG-compressed TIFF pages (single-stream or per-strip/tile with shared tables).
 func (d *ifd) jpeg() (image.Image, error) {
 	photometric := d.first(tagPhotometric)
 	if d.first(tagCompression) == 6 {
@@ -1144,12 +1137,12 @@ func (d *ifd) jpeg() (image.Image, error) {
 		offsets, lengths = tiles, d.values[tagTileBytes]
 		tileWidth, tileHeight = d.first(tagTileWidth), d.first(tagTileHeight)
 		if tileWidth <= 0 {
-			return nil, errors.New("tiff: the tiles have no width")
+			return nil, errors.New("tiff: invalid tile width")
 		}
 		across = (width + tileWidth - 1) / tileWidth
 	}
 	if len(offsets) == 0 || len(lengths) < len(offsets) || tileHeight <= 0 {
-		return nil, errors.New("tiff: the image names no pixel data")
+		return nil, errors.New("tiff: missing pixel data offsets")
 	}
 	canvas := image.NewNRGBA(image.Rect(0, 0, width, height))
 	for i, offset := range offsets {
@@ -1167,13 +1160,13 @@ func (d *ifd) jpeg() (image.Image, error) {
 	return canvas, nil
 }
 
-// One JPEG stream of a TIFF page in the colors the page says, refused with a *Bomb when its image is too large
+// tiffJPEG decodes a spliced TIFF JPEG stream and adjusts CMYK inversion when needed.
 func tiffJPEG(stream []byte, photometric int) (image.Image, error) {
 	img, err := embedded(stream, false)
 	if err != nil {
 		return nil, err
 	}
-	// An Adobe stream stores CMYK inverted and the decoder inverts it back, where a TIFF page stores it plain
+	// Adobe JPEG inverts CMYK values, whereas TIFF stores plain CMYK; undo the decoder's inversion.
 	if cmyk, ok := img.(*image.CMYK); ok && photometric == photometricCMYK {
 		for i, v := range cmyk.Pix {
 			cmyk.Pix[i] = 255 - v
@@ -1182,8 +1175,7 @@ func tiffJPEG(stream []byte, photometric int) (image.Image, error) {
 	return img, nil
 }
 
-// A whole JPEG stream from the tables a TIFF directory shares and one strip or tile. An Adobe marker says the samples of an RGB or CMYK
-// page are stored untransformed, which nothing else in the stream says
+// spliced combines shared TIFF JPEG tables with a strip/tile payload, adding an Adobe APP14 marker for untransformed RGB/CMYK.
 func spliced(tables, piece []byte, photometric int) []byte {
 	out := []byte{0xff, 0xd8}
 	if photometric == photometricRGB || photometric == photometricCMYK {
@@ -1195,20 +1187,19 @@ func spliced(tables, piece []byte, photometric int) []byte {
 	return append(out, bytes.TrimPrefix(piece, []byte{0xff, 0xd8})...)
 }
 
-// Every character that counts as a space in words
+// Whitespace character class for URL extraction.
 const spaces = `\s\x{0B}\x{1C}-\x{1F}\x{85}\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}`
 
 var (
-	// An image address: http or https, a name with an image ending, and a query
+	// Matches HTTP(S) URLs ending in a recognized image extension.
 	addressed = regexp.MustCompile(`(?i)https?://[^` + spaces + `<>"']+?\.(?:` + strings.Join(Endings, "|") + `)(?:\?[^` + spaces +
 		`<>"']*)?`)
-	// Blocks and spans of code, whose addresses name no image for the model
+	// Fenced and inline code patterns excluded from URL extraction.
 	fences = regexp.MustCompile("(?s)```[^\\n]*\\n.*?```")
 	ticks  = regexp.MustCompile("`[^`\\n]+`")
 )
 
-// Image addresses the words name outside their blocks and spans of code, each once in the order named, without the punctuation that ends
-// a sentence after one
+// URLs extracts unique image URLs from text outside code blocks and inline code spans, preserving order.
 func URLs(text string) []string {
 	spans := append(fences.FindAllStringIndex(text, -1), ticks.FindAllStringIndex(text, -1)...)
 	var out []string

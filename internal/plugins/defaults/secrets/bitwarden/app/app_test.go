@@ -12,7 +12,7 @@ func TestAddressCheck(t *testing.T) {
 		"":                             false,
 	} {
 		if got := addressCheck(typed); (got == "") != ok {
-			t.Fatalf("the address %q is judged %q", typed, got)
+			t.Fatalf("addressCheck(%q) = %q, want valid=%t", typed, got, ok)
 		}
 	}
 }

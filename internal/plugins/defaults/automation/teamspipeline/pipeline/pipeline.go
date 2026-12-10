@@ -33,10 +33,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Source the deliveries of the summaries name
+// Source is the runner delivery source identifier for Teams meeting summaries.
 const Source = "teams-pipeline"
 
-// A job given up as not to be tried again, and one tried again later
+// Final marks a permanent job error; Later marks a transient error eligible for retry.
 type (
 	Final struct{ Text string }
 	Later struct{ Text string }
@@ -45,7 +45,7 @@ type (
 func (f *Final) Error() string { return f.Text }
 func (l *Later) Error() string { return l.Text }
 
-// What a summary is made with: the helper models of the profile
+// Helpers bundles external registries used for summarization and delivery.
 type Helpers struct {
 	Tasks       *auxiliary.Registry
 	Providers   *provider.Registry
@@ -53,16 +53,16 @@ type Helpers struct {
 	Credentials *credentials.Registry
 }
 
-// Something that happened in the pipeline, as monitoring is told it
+// Happened describes a pipeline lifecycle event emitted to monitoring.
 type Happened struct {
-	// notified, completed, failed, retrying, delivered or lost
+	// notified, completed, failed, retrying, delivered, or lost
 	Kind    string
 	Profile string
-	// A place did not take a summary
+	// True when a delivery destination failed.
 	Failed bool
 }
 
-// Kinds of what happened
+// Event kinds emitted to monitoring.
 const (
 	HappenedNotified  = "notified"
 	HappenedCompleted = "completed"
@@ -72,13 +72,12 @@ const (
 	HappenedLost      = "lost"
 )
 
-// Counts of the pipeline of a profile since this process started
+// Counts tracks per-profile pipeline counters since process startup.
 type Counts struct {
 	Notified, Completed, Failed, Retrying, Delivered, Undelivered int64
 }
 
-// The pipeline of the profiles: their notifications, jobs and summaries. Its subscriptions are kept, and its notifications taken, by
-// Microsoft Graph
+// Pipeline coordinates Teams meeting notifications, transcript retrieval, summarization, and delivery.
 type Pipeline struct {
 	config  *config.Config
 	host    *runner.Runner
@@ -88,10 +87,10 @@ type Pipeline struct {
 
 	mu     sync.Mutex
 	counts map[string]*Counts
-	// Jobs being run, by id
+	// Active job IDs currently executing.
 	busy map[string]bool
 	told atomic.Pointer[func(Happened)]
-	// Wakes the service when a notification made a job
+	// Wakes the service when a notification creates a job.
 	wake chan struct{}
 }
 
@@ -100,12 +99,12 @@ func New(cfg *config.Config, host *runner.Runner, voices *speech.Speech, graphs 
 		counts: map[string]*Counts{}, busy: map[string]bool{}, wake: make(chan struct{}, 1)}
 }
 
-// Hands over what tells monitoring what happened
+// Telling registers the monitoring callback for pipeline events.
 func (p *Pipeline) Telling(tell func(Happened)) {
 	p.told.Store(&tell)
 }
 
-// Counts what happened and tells monitoring
+// tell increments per-profile counters and emits the event to monitoring.
 func (p *Pipeline) tell(happened Happened) {
 	p.mu.Lock()
 	counts := p.counts[happened.Profile]
@@ -135,7 +134,7 @@ func (p *Pipeline) tell(happened Happened) {
 	}
 }
 
-// Counts of each profile since this process started
+// Counted returns a snapshot of per-profile pipeline counters.
 func (p *Pipeline) Counted() map[string]Counts {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -146,24 +145,22 @@ func (p *Pipeline) Counted() map[string]Counts {
 	return out
 }
 
-// The notification as a job keeps it: as Graph sent it, without the secret it carried or the resource data still encrypted
+// scrubbed copies the raw Graph notification payload with clientState and encryptedContent removed.
 func scrubbed(n graph.Notification) json.RawMessage {
-	var whole map[string]any
-	if json.Unmarshal(n.Raw, &whole) != nil {
+	var raw map[string]any
+	if json.Unmarshal(n.Raw, &raw) != nil {
 		return nil
 	}
-	delete(whole, "clientState")
-	delete(whole, "encryptedContent")
-	data, err := json.Marshal(whole)
+	delete(raw, "clientState")
+	delete(raw, "encryptedContent")
+	data, err := json.Marshal(raw)
 	if err != nil {
 		return nil
 	}
 	return data
 }
 
-// Takes the notifications of the profile's subscriptions, each checked against its secret and taken once by the receiver of Microsoft
-// Graph: each change becomes a job, which the service is woken to run. The news that Microsoft removed a subscription is told, the keeper
-// making it again
+// Notified records incoming Graph notifications as pending jobs, emits monitoring events, and wakes the runner.
 func (p *Pipeline) Notified(ctx context.Context, cfg *config.Config, batch []graph.Notification) error {
 	made := 0
 	err := Update(ctx, cfg, func(state *State) error {
@@ -212,12 +209,12 @@ func jobID() string {
 	return "teams-job-" + hex.EncodeToString(raw)
 }
 
-// Notes the change of the job in the state, the job as kept after it
+// save applies change to job in state.json and updates job with the persisted copy.
 func (p *Pipeline) save(ctx context.Context, cfg *config.Config, job *Job, change func(job *Job)) error {
 	return Update(ctx, cfg, func(state *State) error {
 		kept := state.Jobs[job.ID]
 		if kept == nil {
-			return &Final{Text: "The job " + job.ID + " is no longer kept."}
+			return &Final{Text: "Job " + job.ID + " no longer exists."}
 		}
 		change(kept)
 		kept.Updated = time.Now().UTC()
@@ -226,7 +223,7 @@ func (p *Pipeline) save(ctx context.Context, cfg *config.Config, job *Job, chang
 	})
 }
 
-// Whether the failure passes, so the job is tried again later
+// passing reports whether err is transient and eligible for retry.
 func passing(err error) bool {
 	if _, ok := errors.AsType[*Later](err); ok {
 		return true
@@ -243,13 +240,13 @@ func passing(err error) bool {
 	return strings.Contains(err.Error(), "could not be reached")
 }
 
-// Runs the job of the id through the meeting, its transcript, the summary and the places it goes. Force sends it again to places that
-// took it before. A failure that passes leaves it to be tried again after a wait twice the last, until its tries run out
+// Run executes the summary pipeline for job id, resending to all destinations if force is true.
+// Transient errors schedule an exponential-backoff retry until Retries is exhausted.
 func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force bool) (Job, error) {
 	p.mu.Lock()
 	if p.busy[id] {
 		p.mu.Unlock()
-		return Job{}, errors.New("The job " + id + " runs now.")
+		return Job{}, errors.New("Job " + id + " is already running.")
 	}
 	p.busy[id] = true
 	p.mu.Unlock()
@@ -264,7 +261,7 @@ func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force
 	}
 	kept := state.Jobs[id]
 	if kept == nil {
-		return Job{}, fmt.Errorf("There is no job %s.", id)
+		return Job{}, fmt.Errorf("Job %s not found.", id)
 	}
 	job := *kept
 	ranErr := p.run(ctx, cfg, &job, state, force)
@@ -274,11 +271,11 @@ func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force
 	}
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
-		// Stopped with icebath: taken up again at the next start
+		// Re-queue on cancellation so the job resumes on the next startup.
 		p.save(context.Background(), cfg, &job, func(j *Job) { j.Status = Received })
 		return job, ctx.Err()
 	case ctx.Err() != nil:
-		ranErr = &Later{Text: "The meeting exceeded the run time limit and is retried later."}
+		ranErr = &Later{Text: "The meeting job exceeded the run time limit and will be retried later."}
 	}
 	tries := max(cfg.GetInt(pipelineconfig.Retries), 1)
 	wait := cfg.GetDuration(pipelineconfig.TranscriptWait)
@@ -302,7 +299,7 @@ func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force
 	return job, ranErr
 }
 
-// One run of the job
+// run executes one pipeline pass for job.
 func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state *State, force bool) error {
 	client, err := p.Client(cfg)
 	if err != nil {
@@ -334,7 +331,7 @@ func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state 
 	} else {
 		text = ""
 		if cfg.GetBool(pipelineconfig.TranscriptRequired) || !cfg.GetBool(pipelineconfig.RecordingFallback) {
-			return &Later{Text: "Teams has no transcript of meeting " + meeting.ID + " yet."}
+			return &Later{Text: "Teams does not have a transcript for meeting " + meeting.ID + " yet."}
 		}
 		strategy = "recording_stt_fallback"
 		if text, found, err = p.fromRecording(ctx, cfg, client, job, meeting, scratch); err != nil {
@@ -390,12 +387,12 @@ func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state 
 			problems = append(problems, s.name+": "+strs.Full(err.Error()))
 			continue
 		}
-		// What the place took is kept, so a run again changes it rather than posting the summary twice
+		// Record sink state so retries update the existing target rather than posting duplicates.
 		if err := Update(ctx, cfg, func(state *State) error {
 			state.Sinks[key] = Sink{Record: record, At: time.Now().UTC()}
 			return nil
 		}); err != nil {
-			problems = append(problems, s.name+" took the summary, but what it took could not be kept, so a run again posts it again: "+
+			problems = append(problems, s.name+" accepted the summary, but saving its sink record failed (a retry may repost it): "+
 				strs.Full(err.Error()))
 		}
 	}
@@ -410,13 +407,12 @@ func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state 
 		prune(cfg, state, cfg.GetInt(pipelineconfig.Keep))
 		return nil
 	}); err != nil {
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Meetings over the Teams pipeline's retention limit could not be removed")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Failed to prune expired Teams pipeline jobs")
 	}
 	return nil
 }
 
-// The text of the meeting's newest recording: downloaded, its sound taken out with ffmpeg unless it is sound already, and turned into
-// text by the profile's speech to text
+// fromRecording downloads the newest recording, extracts audio with ffmpeg if needed, and transcribes it.
 func (p *Pipeline) fromRecording(ctx context.Context, cfg *config.Config, client *msgraph.Client, job *Job, m Meeting, scratch string) (string,
 	[]Artifact, error) {
 	if err := p.save(ctx, cfg, job, func(j *Job) { j.Status = Downloading }); err != nil {
@@ -427,7 +423,7 @@ func (p *Pipeline) fromRecording(ctx context.Context, cfg *config.Config, client
 		return "", nil, err
 	}
 	if len(recordings) == 0 {
-		return "", nil, &Later{Text: "Teams has neither a transcript nor a recording of meeting " + m.ID + " yet."}
+		return "", nil, &Later{Text: "Teams has neither a transcript nor a recording for meeting " + m.ID + " yet."}
 	}
 	recording := recordings[0]
 	name := filepath.Base(strs.Filled(recording.Name, recording.ID+".mp4"))
@@ -444,13 +440,13 @@ func (p *Pipeline) fromRecording(ctx context.Context, cfg *config.Config, client
 	default:
 		ffmpeg := p.speech.Job(cfg).FFmpeg(ctx)
 		if ffmpeg == "" {
-			return "", nil, &Later{Text: "Reading a recording needs ffmpeg, which is not on this computer."}
+			return "", nil, &Later{Text: "ffmpeg is required to extract audio from recordings, but it is not installed."}
 		}
 		audio = strings.TrimSuffix(file, filepath.Ext(file)) + ".wav"
 		out, err := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", file, "-vn", "-ac", "1", "-ar", "16000",
 			audio).CombinedOutput()
 		if err != nil {
-			return "", nil, &Later{Text: "ffmpeg could not take the sound out of the recording: " + strs.Line(strings.TrimSpace(string(out)))}
+			return "", nil, &Later{Text: "ffmpeg failed to extract audio from the recording: " + strs.Line(strings.TrimSpace(string(out)))}
 		}
 	}
 	if err := p.save(ctx, cfg, job, func(j *Job) { j.Status = Transcribing }); err != nil {
@@ -458,16 +454,15 @@ func (p *Pipeline) fromRecording(ctx context.Context, cfg *config.Config, client
 	}
 	heard := p.speech.Job(cfg).Transcribe(ctx, audio, "", "teams-pipeline")
 	if !heard.Success {
-		return "", nil, &Later{Text: "The recording could not be turned into text: " + strs.Full(heard.Error)}
+		return "", nil, &Later{Text: "Speech-to-text transcription failed: " + strs.Full(heard.Error)}
 	}
 	if strings.TrimSpace(heard.Text) == "" {
-		return "", nil, &Later{Text: "The speech to text of the recording came back empty."}
+		return "", nil, &Later{Text: "Speech-to-text transcription returned empty text."}
 	}
 	return strings.TrimSpace(heard.Text), []Artifact{recording}, nil
 }
 
-// Fetched is a dry run's findings for a meeting: the meeting, its transcript and the transcript's full text when a transcript exists,
-// its recordings and its call record.
+// Fetched contains the results of a dry-run meeting lookup.
 type Fetched struct {
 	Meeting    Meeting
 	Transcript *Artifact
@@ -476,7 +471,7 @@ type Fetched struct {
 	CallRecord *Artifact
 }
 
-// Looks a meeting up by its id or join address and finds what Teams has of it, keeping nothing
+// Fetch resolves a meeting and retrieves its transcript, recordings, and call record without saving state.
 func (p *Pipeline) Fetch(ctx context.Context, cfg *config.Config, ref Meeting) (Fetched, error) {
 	client, err := p.Client(cfg)
 	if err != nil {
@@ -505,14 +500,14 @@ func (p *Pipeline) Fetch(ctx context.Context, cfg *config.Config, ref Meeting) (
 	return out, err
 }
 
-// Asks for a meeting to be summarized as a notification would: a job made from its id or join address, run by the service
+// Ask queues an on-demand summarization job for a meeting identified by ID or join URL.
 func (p *Pipeline) Ask(ctx context.Context, cfg *config.Config, ref Meeting) (Job, error) {
 	if ref.ID == "" && ref.JoinURL == "" {
-		return Job{}, errors.New("Give the meeting's id or join address.")
+		return Job{}, errors.New("Provide a meeting ID or join URL.")
 	}
 	raw, _ := json.Marshal(map[string]any{"meeting": ref, "asked": time.Now().UTC()})
 	now := time.Now().UTC()
-	// A meeting named by its join address alone is found by it as the job runs
+	// Resolve fills in meeting details during job execution when only a join URL is given.
 	job := Job{ID: jobID(), Event: "asked:" + strs.Filled(ref.ID, ref.JoinURL) + ":" + now.Format(time.RFC3339Nano), Change: "asked",
 		Status: Received, Created: now, Updated: now, Meeting: ref, Notification: raw}
 	err := Update(ctx, cfg, func(state *State) error {

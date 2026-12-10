@@ -14,10 +14,10 @@ import (
 	"time"
 )
 
-// Moment the snapshots of these cases are taken at
+// Fixed timestamp for snapshot tests.
 var noon = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
-// Writes the files of a tree, slash separated paths to their text
+// plant creates files under tree from slash-separated relative paths.
 func plant(t *testing.T, tree string, files map[string]string) {
 	t.Helper()
 	for rel, text := range files {
@@ -31,7 +31,7 @@ func plant(t *testing.T, tree string, files map[string]string) {
 	}
 }
 
-// The files of a tree as text, everything snapshots leave out included
+// everything returns all regular file contents under tree, including excluded paths.
 func everything(t *testing.T, tree string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -54,7 +54,7 @@ func text(files map[string][]byte) map[string]string {
 	return out
 }
 
-// A skills tree: two skills, the usage records, and what snapshots leave out
+// tree creates a sample skills directory with two skills, usage data, and excluded entries.
 func tree(t *testing.T) string {
 	dir := filepath.Join(t.TempDir(), "skills")
 	plant(t, dir, map[string]string{
@@ -71,8 +71,8 @@ func tree(t *testing.T) string {
 	return dir
 }
 
-// What a snapshot of the tree above holds
-var held = map[string]string{
+// Expected files included in a snapshot of tree.
+var expectedSnapshot = map[string]string{
 	"devops/deploy/SKILL.md":       "---\nname: deploy\n---\nship it\n",
 	"devops/deploy/scripts/run.sh": "echo run\n",
 	"notes/SKILL.md":               "---\nname: notes\n---\nold line\n",
@@ -105,25 +105,25 @@ func TestASnapshotTaken(t *testing.T) {
 	}
 	for _, key := range []string{"created_at", "archive_bytes"} {
 		if _, ok := manifest[key]; !ok {
-			t.Errorf("the manifest lacks alpha's %q", key)
+			t.Errorf("manifest missing %q", key)
 		}
 	}
 	files, err := Files(snap)
-	if err != nil || !maps.Equal(text(files), held) {
-		t.Fatalf("held %v, %v", slices.Sorted(maps.Keys(files)), err)
+	if err != nil || !maps.Equal(text(files), expectedSnapshot) {
+		t.Fatalf("archived files = %v, err = %v", slices.Sorted(maps.Keys(files)), err)
 	}
 	again, err := store.Take(skills, "again", "", noon)
 	if err != nil || again.ID != "2026-11-30T12-00-00Z-01" {
-		t.Fatalf("a second in the same second %+v, %v", again, err)
+		t.Fatalf("collision snapshot = %+v, err = %v", again, err)
 	}
 	if got, err := store.Get(snap.ID); err != nil || got.Reason != snap.Reason || got.Run != "abc" {
-		t.Fatalf("read back %+v, %v", got, err)
+		t.Fatalf("Get(%s) = %+v, err = %v", snap.ID, got, err)
 	}
 	if _, err := store.Take(filepath.Join(t.TempDir(), "none"), "x", "", noon); !errors.Is(err, ErrNoTree) {
-		t.Fatalf("a tree that is not there: %v", err)
+		t.Fatalf("Take missing tree: err = %v, want ErrNoTree", err)
 	}
 	if _, err := store.Get("../" + snap.ID); !errors.Is(err, ErrGone) {
-		t.Fatalf("a name that leaves the folder reads %v", err)
+		t.Fatalf("Get traversal path: err = %v, want ErrGone", err)
 	}
 }
 
@@ -145,18 +145,18 @@ func TestASnapshotComparedWithTheTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes := Compare(before, after)
-	var said []string
+	var summary []string
 	for _, c := range changes {
-		said = append(said, c.Kind+" "+c.Path)
+		summary = append(summary, c.Kind+" "+c.Path)
 	}
-	if !slices.Equal(said, []string{"removed devops/deploy/scripts/run.sh", "added fresh/SKILL.md", "changed notes/SKILL.md"}) {
-		t.Fatalf("changes %v", said)
+	if !slices.Equal(summary, []string{"removed devops/deploy/scripts/run.sh", "added fresh/SKILL.md", "changed notes/SKILL.md"}) {
+		t.Fatalf("changes = %v", summary)
 	}
 	if d := changes[2].Diff; !strings.Contains(d, "-old line") || !strings.Contains(d, "+new line") || !strings.Contains(d, "notes/SKILL.md") {
-		t.Fatalf("diff %q", d)
+		t.Fatalf("diff = %q", d)
 	}
 	if len(Compare(before, before)) != 0 {
-		t.Fatal("a copy differs from itself")
+		t.Fatal("identical trees produced non-empty diff")
 	}
 }
 
@@ -169,41 +169,41 @@ func TestASnapshotRestored(t *testing.T) {
 	}
 	plant(t, skills, map[string]string{"notes/SKILL.md": "changed", "fresh/SKILL.md": "made\n", ".archive/notes/SKILL.md": "archived since"})
 	os.RemoveAll(filepath.Join(skills, "devops", "deploy", "scripts"))
-	// One skill: its folder as the snapshot holds it, the rest of the tree as it is
+	// Restore a single skill folder while leaving the rest of the tree untouched.
 	if err := store.Restore(snap, skills, "notes"); err != nil {
 		t.Fatal(err)
 	}
 	now := everything(t, skills)
-	if now["notes/SKILL.md"] != held["notes/SKILL.md"] || now["fresh/SKILL.md"] != "made\n" || now["devops/deploy/scripts/run.sh"] != "" {
-		t.Fatalf("after one skill: %v", now)
+	if now["notes/SKILL.md"] != expectedSnapshot["notes/SKILL.md"] || now["fresh/SKILL.md"] != "made\n" || now["devops/deploy/scripts/run.sh"] != "" {
+		t.Fatalf("after single-skill restore: %v", now)
 	}
 	if err := store.Restore(snap, skills, "nothing/here"); !errors.Is(err, ErrNoFolder) {
-		t.Fatalf("a folder the snapshot does not hold: %v", err)
+		t.Fatalf("restore missing folder: err = %v, want ErrNoFolder", err)
 	}
 	if err := store.Restore(snap, skills, "../outside"); !errors.Is(err, ErrNoFolder) {
-		t.Fatalf("a folder outside the tree: %v", err)
+		t.Fatalf("restore traversal folder: err = %v, want ErrNoFolder", err)
 	}
-	// A skill made since: the snapshot had none there, so putting it back takes it out
+	// Restoring a skill created after the snapshot removes it.
 	if err := store.Restore(snap, skills, "fresh"); err != nil {
 		t.Fatal(err)
 	}
 	if _, made := everything(t, skills)["fresh/SKILL.md"]; made {
-		t.Fatal("a skill made since the snapshot stayed")
+		t.Fatal("skill created after snapshot was not removed")
 	}
 	plant(t, skills, map[string]string{"fresh/SKILL.md": "made\n"})
-	// The whole tree: as the snapshot holds it, what snapshots leave out untouched, a tool's own folder kept where its skill still is
+	// Full restore preserves excluded and transient directories when their parent skill exists.
 	if err := store.Restore(snap, skills, ""); err != nil {
 		t.Fatal(err)
 	}
 	now = everything(t, skills)
-	want := maps.Clone(held)
+	want := maps.Clone(expectedSnapshot)
 	maps.Copy(want, map[string]string{"devops/deploy/node_modules/lib/x.js": "module", ".archive/old/SKILL.md": "archived",
 		".archive/notes/SKILL.md": "archived since", ".hub/lock.json": "{}", ".locks/a.lock": "", ".curator_ledger.jsonl": "{}\n"})
 	if !maps.Equal(now, want) {
-		t.Fatalf("after the whole tree:\n%v\nwant\n%v", now, want)
+		t.Fatalf("after full restore:\n%v\nwant\n%v", now, want)
 	}
 	if entries, _ := os.ReadDir(store.Dir); len(entries) != 1 {
-		t.Fatalf("a restore left %d entries beside the snapshot", len(entries))
+		t.Fatalf("restore left %d entries in store directory", len(entries))
 	}
 }
 
@@ -227,10 +227,10 @@ func TestASnapshotThatEscapesIsRefused(t *testing.T) {
 	f.Close()
 	before := everything(t, skills)
 	if err := store.Restore(snap, skills, ""); err == nil {
-		t.Fatal("a member outside the tree was put back")
+		t.Fatal("expected error restoring archive entry outside tree")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(skills), "evil")); err == nil || !maps.Equal(everything(t, skills), before) {
-		t.Fatal("the tree changed under a refused restore")
+		t.Fatal("tree was modified by rejected restore")
 	}
 }
 
@@ -255,10 +255,10 @@ func TestAMemberBelowALinkIsRefused(t *testing.T) {
 	f.Close()
 	before := everything(t, skills)
 	if err := store.Restore(snap, skills, ""); err == nil {
-		t.Fatal("a member below a link was put back")
+		t.Fatal("expected error restoring archive entry nested under symlink")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(skills), "evil")); err == nil || !maps.Equal(everything(t, skills), before) {
-		t.Fatal("the tree changed under a refused restore")
+		t.Fatal("tree was modified by rejected restore")
 	}
 }
 
@@ -267,15 +267,15 @@ func TestLinksAndWhatSnapshotsLeaveOutComeBack(t *testing.T) {
 	plant(t, skills, map[string]string{"devops/deploy/.locks/held.lock": "held"})
 	link := filepath.Join(skills, "devops", "deploy", "run")
 	if err := os.Symlink(filepath.Join("scripts", "run.sh"), link); err != nil {
-		t.Skip("links can't be made here: ", err)
+		t.Skip("symlinks unsupported: ", err)
 	}
 	store := Store{Dir: filepath.Join(filepath.Dir(skills), ".curator_backups")}
 	snap, err := store.Take(skills, "before", "", noon)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files, err := Files(snap); err != nil || !maps.Equal(text(files), held) {
-		t.Fatalf("held %v, %v: a link or a lock read as a file", slices.Sorted(maps.Keys(files)), err)
+	if files, err := Files(snap); err != nil || !maps.Equal(text(files), expectedSnapshot) {
+		t.Fatalf("Files() = %v, err = %v; symlink or lock was read as regular file", slices.Sorted(maps.Keys(files)), err)
 	}
 	for _, folder := range []string{"devops/deploy", ""} {
 		os.Remove(link)
@@ -283,15 +283,15 @@ func TestLinksAndWhatSnapshotsLeaveOutComeBack(t *testing.T) {
 			t.Fatalf("restoring %q: %v", folder, err)
 		}
 		if target, err := os.Readlink(link); err != nil || target != filepath.Join("scripts", "run.sh") {
-			t.Fatalf("restoring %q, the link reads %q, %v", folder, target, err)
+			t.Fatalf("after restoring %q, link target = %q, err = %v", folder, target, err)
 		}
 		now := everything(t, skills)
 		if now["devops/deploy/.locks/held.lock"] != "held" || now["devops/deploy/node_modules/lib/x.js"] != "module" {
-			t.Fatalf("restoring %q lost what snapshots leave out: %v", folder, now)
+			t.Fatalf("restoring %q lost excluded entries: %v", folder, now)
 		}
 	}
 	if entries, _ := os.ReadDir(store.Dir); len(entries) != 1 {
-		t.Fatalf("the restores left %d entries beside the snapshot", len(entries))
+		t.Fatalf("restores left %d entries in store directory", len(entries))
 	}
 }
 
@@ -314,18 +314,18 @@ func TestSnapshotsPruned(t *testing.T) {
 	}
 	removed, err := store.Prune(2, 0, noon, map[string]bool{ids[0]: true})
 	if err != nil || !slices.Equal(removed, []string{ids[1]}) {
-		t.Fatalf("pruned %v, %v: the protected one kept", removed, err)
+		t.Fatalf("pruned = %v, err = %v; expected protected snapshot to remain", removed, err)
 	}
 	if !fileExists(filepath.Join(store.Dir, "blobs")) || fileExists(filepath.Join(store.Dir, stagingPrefix+"left")) {
-		t.Fatal("pruning took the blobs or left a staging folder")
+		t.Fatal("prune removed blobs directory or failed to clean staging directory")
 	}
 	removed, err = store.Prune(10, 36*time.Hour, noon.Add(4*24*time.Hour), nil)
 	if err != nil || !slices.Equal(removed, []string{ids[0], ids[2]}) {
-		t.Fatalf("pruned by age %v, %v", removed, err)
+		t.Fatalf("pruned by age = %v, err = %v", removed, err)
 	}
 	removed, _ = store.Prune(1, time.Hour, noon.Add(30*24*time.Hour), nil)
 	if listed, _ := store.List(); len(removed) != 0 || len(listed) != 1 || listed[0].ID != ids[3] {
-		t.Fatalf("the newest is not kept whatever its age: removed %v", removed)
+		t.Fatalf("newest snapshot should be kept regardless of age: removed = %v", removed)
 	}
 	if err := store.Remove(ids[3]); err != nil || fileExists(filepath.Join(store.Dir, ids[3])) {
 		t.Fatalf("remove %v", err)

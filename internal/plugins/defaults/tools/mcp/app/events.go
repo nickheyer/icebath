@@ -25,7 +25,7 @@ const eventsScreen = Screen + ".events"
 type subscriptions struct {
 	kit     *tui.Kit
 	service mcpv1connect.McpServiceClient
-	// Profile chosen when the page opened. An empty value means the profile in use
+	// Target profile name. Empty uses the active profile.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -133,8 +133,7 @@ func (s *subscriptions) at(i int) *mcpv1.EventSubscription {
 	return subs[i]
 }
 
-// Approvals for good that no listed subscription covers, for example one kept after its subscription was removed. They fill the rows after
-// the subscriptions
+// lone returns persistent event grants without a matching active subscription.
 func (s *subscriptions) lone() []*mcpv1.EventGrant {
 	var out []*mcpv1.EventGrant
 	for _, grant := range s.events.GetGrants() {
@@ -148,7 +147,7 @@ func (s *subscriptions) lone() []*mcpv1.EventGrant {
 	return out
 }
 
-// Lone approval for good shown on row i, or nil when the row is a subscription or out of range
+// grantAt returns the unattached grant at list index i, or nil.
 func (s *subscriptions) grantAt(i int) *mcpv1.EventGrant {
 	i -= len(s.events.GetSubscriptions())
 	grants := s.lone()
@@ -158,8 +157,7 @@ func (s *subscriptions) grantAt(i int) *mcpv1.EventGrant {
 	return grants[i]
 }
 
-// Reads the subscriptions again. A failed read raises its reason as a toast on the first failure after a good read, so the reads on focus
-// do not repeat it
+// load refreshes subscriptions and shows a failure toast only on the first error after a success.
 func (s *subscriptions) load() tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		events, err := s.service.Events(s.kit.Env.Ctx, &mcpv1.EventsRequest{Profile: s.profile})
@@ -178,12 +176,12 @@ func (s *subscriptions) load() tea.Cmd {
 	})
 }
 
-// Pauses, resumes or removes a subscription, or forgets its approval so the agent asks again, then shows the subscriptions in the answer
+// act performs pause, resume, remove, or forget on a subscription.
 func (s *subscriptions) act(sub *mcpv1.EventSubscription, action string) tea.Cmd {
 	return s.send(&mcpv1.EventActionRequest{Profile: s.profile, Route: sub.GetRoute(), Action: action})
 }
 
-// Sends a change to a subscription or to an approval for good, then shows the subscriptions in the answer
+// send dispatches an event action request and refreshes the list.
 func (s *subscriptions) send(request *mcpv1.EventActionRequest) tea.Cmd {
 	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.EventActionResponse, error) {
@@ -195,7 +193,7 @@ func (s *subscriptions) send(request *mcpv1.EventActionRequest) tea.Cmd {
 	})
 }
 
-// Subscription state text, coloured to match what it means
+// stateOf returns styled subscription status text.
 func stateOf(sub *mcpv1.EventSubscription, kit *tui.Kit) string {
 	t := kit.Env.Theme
 	word := plain(sub.GetState())
@@ -208,12 +206,10 @@ func stateOf(sub *mcpv1.EventSubscription, kit *tui.Kit) string {
 	return render.Bad(word, t)
 }
 
-// Detail lines for a subscription below the rows: what each run does, where the results go, when the agent subscribed, the last delivery,
-// when the server grant expires, runs and refreshes that failed in a row with the next retry time, any problem, and whether the event is
-// always allowed
+// facts formats detail lines for the selected subscription.
 func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 	t := s.kit.Env.Theme
-	// The agent wrote the instructions and the arguments, and the server words its problem, so each is made safe to draw
+	// Sanitize untrusted instructions, arguments, and error text before display.
 	lines := []string{"Each time, a run follows: " + strs.Full(strs.Filled(plain(sub.GetInstructions()), "Summarize what happened.")),
 		"Its results go to " + plain(sub.GetDeliver()) + ". Arguments: " + plain(sub.GetArguments()) + "."}
 	if at := sub.GetCreated(); at != nil {
@@ -224,7 +220,7 @@ func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 	} else {
 		lines = append(lines, "Nothing delivered yet.")
 	}
-	// A grant the server gives for a time, which the refresh loop renews before it runs out
+	// Server grant expiration renewed automatically before expiry.
 	if at := sub.GetRefreshBefore(); at != nil {
 		lines = append(lines, render.Dim(strs.Line("The server's grant expires "+strs.On(at.AsTime()))+", and icebath renews it before then.", t))
 	}
@@ -234,7 +230,7 @@ func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 	if problem := plain(sub.GetProblem()); problem != "" {
 		lines = append(lines, render.Bad(strs.Full(problem), t))
 	}
-	// Server grant refreshes that failed in a row. The refresh loop retries after longer and longer waits
+	// Consecutive failed grant refresh attempts with exponential backoff.
 	if n := sub.GetTries(); n > 0 {
 		tried := "Its last refresh failed"
 		if n > 1 {
@@ -251,8 +247,7 @@ func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 	return lines
 }
 
-// Detail lines for an approval for good that no listed subscription covers: when it was given, where run results would go, and that the
-// agent can subscribe again without asking
+// allowed formats detail lines for an unattached persistent grant.
 func (s *subscriptions) allowed(grant *mcpv1.EventGrant) []string {
 	t := s.kit.Env.Theme
 	given := "This event is always allowed"

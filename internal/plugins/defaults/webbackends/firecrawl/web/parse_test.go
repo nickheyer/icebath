@@ -20,8 +20,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// settings returns the settings of a profile of the test with the Firecrawl section, the web settings that the calls read with private
-// addresses allowed or not, and the values given set. The Firecrawl variables are blank, so the values decide
+// settings builds a test config with Firecrawl registered, private URLs toggled, and environment overrides cleared.
 func settings(t *testing.T, private bool, values map[string]any) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -50,14 +49,12 @@ func settings(t *testing.T, private bool, values map[string]any) *config.Config 
 	return cfg
 }
 
-// hidden reports whether the text holds a line break or a Unicode TAG character
+// hidden reports whether text contains newlines or Unicode TAG characters.
 func hidden(text string) bool {
 	return strings.Contains(text, "\n") || strings.ContainsFunc(text, func(r rune) bool { return r >= 0xE0000 && r <= 0xE007F })
 }
 
-// A refusal of Firecrawl Parse gives Firecrawl's own words the way a failed answer to the client's calls does: on one line, cut to 300
-// characters and with every credential and hidden character masked, even when the words repeat the key of the call. A refusal without
-// words gives its status
+// TestParseRefusalShowsAHead verifies that Firecrawl Parse errors sanitize credentials and hidden characters and fall back to HTTP status codes.
 func TestParseRefusalShowsAHead(t *testing.T) {
 	const secret = "fc-synthetic0123456789"
 	words := refusedBody("Bearer " + secret)
@@ -84,15 +81,15 @@ func TestParseRefusalShowsAHead(t *testing.T) {
 		text := fmt.Sprint(err)
 		head, ok := strings.CutPrefix(text, c.prefix)
 		if err == nil || !ok || head != c.want || utf8.RuneCountInString(head) > 300 {
-			t.Errorf("%d: the refusal reads %q, want %q", c.status, text, c.prefix+c.want)
+			t.Errorf("%d: refusal = %q, want %q", c.status, text, c.prefix+c.want)
 		}
 		if strings.Contains(text, "secretvalue") || strings.Contains(text, "synthetic0123456789") || hidden(text) {
-			t.Errorf("%d: the refusal shows a credential or a hidden character: %q", c.status, text)
+			t.Errorf("%d: refusal leaks credential or hidden character: %q", c.status, text)
 		}
 	}
 }
 
-// A Parse call that could not be made names the address as the settings write it, never the address that a ${NAME} in it comes to
+// TestParseFailureSaysTheAddressAsWritten verifies that Parse errors preserve ${VAR} placeholders without expanding them.
 func TestParseFailureSaysTheAddressAsWritten(t *testing.T) {
 	gone, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -106,12 +103,11 @@ func TestParseFailureSaysTheAddressAsWritten(t *testing.T) {
 	_, err = parse(context.Background(), cfg, []byte("%PDF-1.7"), "scan.pdf")
 	if err == nil || !strings.HasPrefix(err.Error(), "Firecrawl Parse: ") || !strings.Contains(err.Error(), "${ICEBATH_TEST_FIRECRAWL}/v2/parse") ||
 		strings.Contains(err.Error(), at) {
-		t.Fatalf("a call that could not be made says %v", err)
+		t.Fatalf("expected unexpanded URL in error, got %v", err)
 	}
 }
 
-// Parse sends through the client of every call to Firecrawl: a redirect to another origin in a private network is refused, so the server
-// there never gets the call
+// TestParseRedirectsPassTheWebChecks verifies that Parse blocks cross-origin redirects to private addresses.
 func TestParseRedirectsPassTheWebChecks(t *testing.T) {
 	heard := new(atomic.Int32)
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +121,6 @@ func TestParseRedirectsPassTheWebChecks(t *testing.T) {
 	t.Cleanup(server.Close)
 	cfg := settings(t, false, map[string]any{firecrawlconfig.APIKey: "fc-synthetic0123456789", firecrawlconfig.APIURL: server.URL})
 	if markdown, err := parse(context.Background(), cfg, []byte("%PDF-1.7"), "scan.pdf"); err == nil || heard.Load() != 0 {
-		t.Errorf("the redirect gave %q, %v after %d requests to the other origin", markdown, err, heard.Load())
+		t.Errorf("redirect returned (%q, %v) after %d requests to target", markdown, err, heard.Load())
 	}
 }

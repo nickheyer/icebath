@@ -15,31 +15,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Requests one Code Assist turn may take, its first and the continuations it ends on, as Antigravity's backend serves at most
+// assistLegs caps the number of continuation hops per Code Assist turn.
 const assistLegs = 32
 
-// Longest wait of a rate limit that is still one: a longer one is a quota spent until it resets
+// assistRateWait separates short rate limits from exhausted quotas.
 const assistRateWait = 5 * time.Minute
 
-// Reasons Code Assist gives for a quota spent, which lifts when it resets rather than after a short wait
+// assistQuota lists Google ErrorInfo reasons that indicate an exhausted quota.
 var assistQuota = map[string]bool{"QUOTA_EXHAUSTED": true, "QUOTA_ENDPOINT_EXHAUSTED": true, "QUOTA_PRODUCT_EXHAUSTED": true,
 	"QUOTA_RECIPE_EXHAUSTED": true, "INSUFFICIENT_G1_CREDITS_BALANCE": true}
 
-// Reasons Code Assist gives when Google has no room for the model now, which no account of the user changes
+// assistCapacity lists Google ErrorInfo reasons for temporary server capacity exhaustion.
 var assistCapacity = map[string]bool{"MODEL_CAPACITY_EXHAUSTED": true, "MODEL_CAPACITY_EXCEEDED": true, "PREFILL_QUEUE_OVERLOADED": true,
 	"TPU_EXECUTE_ERROR": true, "THROTTLED_TASK_LIMIT": true}
 
-// Wait a Code Assist message names, such as "Your quota will reset after 3s" or "Please retry in 1m30s"
+// assistMessageWait matches retry durations embedded in Code Assist error messages.
 var assistMessageWait = regexp.MustCompile(`(?i)\b(?:after|retry\s+in)\s+((?:\d+(?:\.\d+)?(?:h|ms|m|s))+)`)
 
-// wrap makes the generateContent request of a turn a Code Assist request: its system instruction as the user's, as the API takes it, no
-// service tier, which it has none of, and the envelope of the account's project and the model, which the kind then makes its own
+// wrap packages a generateContent request into a Code Assist envelope with model and project.
 func (c *client) wrap(call *provider.Call, model string, request map[string]any) map[string]any {
 	delete(request, "service_tier")
 	if system, ok := request["systemInstruction"].(map[string]any); ok {
 		system["role"] = "user"
 	}
-	// Code Assist reads a thinking level as the name of its enum
+	// Code Assist expects thinkingLevel in uppercase enum form.
 	generation, _ := request["generationConfig"].(map[string]any)
 	if thinking, ok := generation["thinkingConfig"].(map[string]any); ok {
 		if level, ok := thinking["thinkingLevel"].(string); ok {
@@ -53,14 +52,14 @@ func (c *client) wrap(call *provider.Call, model string, request map[string]any)
 	return envelope
 }
 
-// enveloped returns the envelope with the request one send carries, such as the turn's request with the token of its continuation
+// enveloped clones envelope with a new inner request payload.
 func enveloped(envelope, request map[string]any) map[string]any {
 	out := maps.Clone(envelope)
 	out["request"] = request
 	return out
 }
 
-// unwrapped returns the generateContent answer a Code Assist event carries, its trace id as the answer's id where it names none
+// unwrapped extracts the inner generateContent response from a Code Assist event, using traceId as a fallback responseId.
 func unwrapped(event map[string]any) map[string]any {
 	inner, ok := event["response"].(map[string]any)
 	if !ok {
@@ -73,8 +72,7 @@ func unwrapped(event map[string]any) map[string]any {
 	return inner
 }
 
-// What the details of a Google error say: its ErrorInfo reason and metadata, the wait of its RetryInfo, the quota ids of its QuotaFailure
-// and the first link of its Help
+// assistDetails stores parsed fields from a Google RPC error details array.
 type assistDetails struct {
 	reason   string
 	domain   string
@@ -84,7 +82,7 @@ type assistDetails struct {
 	link     string
 }
 
-// details reads the details of a Google error object
+// details parses ErrorInfo, RetryInfo, QuotaFailure, and Help entries from a Google error object.
 func details(object map[string]any) assistDetails {
 	var out assistDetails
 	list, _ := object["details"].([]any)
@@ -123,7 +121,7 @@ func details(object map[string]any) assistDetails {
 	return out
 }
 
-// googleDuration reads a duration as Google writes one, such as 3.957s, 539.47ms or 1m30s
+// googleDuration parses a Google protobuf duration string.
 func googleDuration(text string) (time.Duration, bool) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -138,8 +136,7 @@ func googleDuration(text string) (time.Duration, bool) {
 	return 0, false
 }
 
-// wait returns how long until the refused request may go again: the RetryInfo's wait, the reset its quota metadata names, the wait its
-// message names, zero when none says
+// wait returns the retry delay from RetryInfo, quota reset metadata, or the error message.
 func (d assistDetails) wait(message string, now time.Time) time.Duration {
 	if d.retry > 0 {
 		return d.retry
@@ -162,7 +159,7 @@ func (d assistDetails) wait(message string, now time.Time) time.Duration {
 	return 0
 }
 
-// Whether a quota id names a daily quota, spent until the day's reset
+// daily reports whether any quota ID represents a daily limit.
 func daily(ids []string) bool {
 	for _, id := range ids {
 		if lower := strings.ToLower(id); strings.Contains(lower, "perday") || strings.Contains(lower, "daily") {
@@ -172,9 +169,7 @@ func daily(ids []string) bool {
 	return false
 }
 
-// assistRefusal reads a refusal of Google's Code Assist API into what icebath does about it: a quota spent sets the model aside on the
-// account until it resets, a short rate limit is waited out, Google out of room for the model is tried again later, an account Google asks
-// to verify or suspended moves to the next account, each with the words of what to do
+// assistRefusal classifies a Code Assist error response and attaches actionable guidance.
 func assistRefusal(failure *provider.APIError, status int, data []byte) *provider.APIError {
 	var payload map[string]any
 	_ = json.Unmarshal(data, &payload)
@@ -197,47 +192,44 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 	case info.reason == "TOS_VIOLATION":
 		failure.Reason, failure.Hints = provider.ReasonAuthPermanent, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind, failure.Rotate, failure.Retry = failure.Reason.Kind(), &yes, &no
-		text += "\n\nGoogle has turned off this service for the account, saying its terms of service were broken. Signing in again won't " +
-			"change that."
+		text += "\n\nGoogle disabled this service for this account due to a Terms of Service violation. Signing in again will not resolve this."
 		if appeal := transport.Text(info.metadata["appeal_url"]); appeal != "" {
-			text += " Google takes appeals at " + appeal + "."
+			text += " Appeals: " + appeal + "."
 		}
 	case info.reason == "VALIDATION_REQUIRED":
 		failure.Reason, failure.Hints = provider.ReasonAuth, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind, failure.Rotate, failure.Retry = failure.Reason.Kind(), &yes, &no
 		link := cmp.Or(info.link, transport.Text(info.metadata["validation_link"]), transport.Text(info.metadata["validation_url"]))
-		text += "\n\nGoogle asks you to verify this account before it serves it."
+		text += "\n\nGoogle requires account verification before using this service."
 		if link != "" {
-			text += " Open " + link + ", finish there, then send your message again."
+			text += " Open " + link + ", complete verification, then retry."
 		}
 	case assistCapacity[info.reason] || status == 503 && strings.Contains(lower, "capacity"):
 		failure.Reason, failure.Hints = provider.ReasonOverloaded, provider.Hints{Retry: true}
 		failure.Kind, failure.Rotate = failure.Reason.Kind(), &no
-		text += "\n\nGoogle has no room for this model right now, which no account of yours changes. Try again in a moment, or pick " +
-			"another model with /model."
+		text += "\n\nGoogle currently has insufficient capacity for this model across all accounts. Try again shortly or switch models with /model."
 	case assistQuota[info.reason] || daily(info.quotas) || wait > assistRateWait:
 		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
-		text += "\n\nThis account's quota for the model is used up" + resetText(wait, now) + ". Other models keep their own quota, so " +
-			"/model can pick one that has some left."
+		text += "\n\nThis account's quota for this model is exhausted" + resetText(wait, now) + ". Other models have separate quotas; " +
+			"switch with /model."
 	case info.reason == "RATE_LIMIT_EXCEEDED" || status == 429 && wait > 0:
 		failure.Reason, failure.Hints = provider.ReasonRateLimit, provider.Hints{Retry: true, Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
 	case status == 429 && (strings.Contains(lower, "exhausted your capacity") || strings.Contains(lower, "quota")):
 		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
-		text += "\n\nThis account's quota for the model is used up. Other models keep their own quota, so /model can pick one that has " +
-			"some left."
+		text += "\n\nThis account's quota for this model is exhausted. Other models have separate quotas; switch with /model."
 	case status == 404:
 		failure.Reason, failure.Hints = provider.ReasonModelNotFound, provider.Hints{Fallback: true}
 		failure.Kind = failure.Reason.Kind()
-		text += "\n\nThis account's Google plan doesn't serve the model. Pick another with /model."
+		text += "\n\nThis account's Google plan does not include this model. Switch models with /model."
 	}
 	failure.Message = text
 	return failure
 }
 
-// When a wait from now ends, as words after the sentence it ends, empty when there is none
+// resetText formats when a quota reset wait ends, or returns empty string if wait <= 0.
 func resetText(wait time.Duration, now time.Time) string {
 	if wait <= 0 {
 		return ""

@@ -11,9 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/status"
 )
 
-// Registers Security guidance: the dangerous code patterns from Anthropic's security-guidance plugin are searched in the content every
-// file-writing tool writes. The profile chooses whether the agent gets the guidance for each match with the write's result, or the write is
-// refused. /security-guidance shows and changes that choice
+// Register wires security guidance hooks, configuration, RPC handlers, and diagnostics.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config, func() []internalconfig.Option {
 		options := make([]internalconfig.Option, len(guidance.Rules))

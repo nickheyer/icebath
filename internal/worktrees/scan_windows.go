@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Hands each running process's folder, read from its process parameters, to see until it says it found what it looked for
+// scan passes each running process's cwd from its process parameters to see until see returns true.
 func scan(see func(pid int, place string) bool) {
 	ids := make([]uint32, 4096)
 	var returned uint32
@@ -25,7 +25,7 @@ func scan(see func(pid int, place string) bool) {
 	}
 }
 
-// Reads memory of another process
+// readRemote reads size bytes from another process's virtual memory.
 func readRemote(process windows.Handle, address, size uintptr) ([]byte, error) {
 	if size == 0 {
 		return nil, errors.New("nothing to read")
@@ -38,7 +38,7 @@ func readRemote(process windows.Handle, address, size uintptr) ([]byte, error) {
 	return buf[:read], nil
 }
 
-// Current folder of the process from its process parameters, through the WOW64 block for a 32 bit process seen from a 64 bit one
+// folderOf reads the current working directory from a process's PEB, handling 32-bit WOW64 processes.
 func folderOf(id uint32) (string, error) {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, id)
 	if err != nil {

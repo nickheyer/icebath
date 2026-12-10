@@ -20,25 +20,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// forBoth, forSearch and forPages are the choice IDs for the service roles: searches and pages, searches only, or pages only
+// Choice IDs for backend role selection.
 const (
 	forBoth   = "both"
 	forSearch = "search"
 	forPages  = "pages"
 )
 
-// useOf maps each service role choice to its webv1.Use value for the server
+// useOf maps role choice IDs to webv1.Use enum values.
 var useOf = map[string]webv1.Use{forBoth: webv1.Use_USE_BOTH, forSearch: webv1.Use_USE_SEARCH, forPages: webv1.Use_USE_PAGES}
 
-// serviceRow is a service page row: the service role, the plan, signing in, an option, or the row that opens the advanced options
+// serviceRow represents a row in a backend's detail page.
 type serviceRow struct {
 	use, plan, signIn bool
 	setting           *configv1.Setting
 	advanced          bool
 }
 
-// uses returns the roles that a service can take, as choices, and the current role. The current role is empty while the service has no
-// role.
+// uses returns available role choices for s and the currently selected role ID.
 func (p *page) uses(s *webv1.Backend) ([]tui.Choice, string) {
 	title := s.GetTitle()
 	var choices []tui.Choice
@@ -51,8 +50,7 @@ func (p *page) uses(s *webv1.Backend) ([]tui.Choice, string) {
 	if s.GetExtract() {
 		choices = append(choices, tui.Choice{ID: forPages, Title: "Pages", Detail: title + " reads pages, and another service answers searches"})
 	}
-	// The current role follows from the settings: a service chosen only for searches or only for pages wins over the service chosen for
-	// both
+	// Per-role overrides take precedence over the global backend setting.
 	name := s.GetName()
 	both := p.state.GetBackend() == name
 	searches := p.state.GetSearchBackend() == name || both && p.state.GetSearchBackend() == ""
@@ -68,7 +66,7 @@ func (p *page) uses(s *webv1.Backend) ([]tui.Choice, string) {
 	return choices, ""
 }
 
-// usedWords returns the title for the choice in use, or an empty string when no choice is in use.
+// usedWords returns the display title for the active role choice.
 func usedWords(choices []tui.Choice, current string) string {
 	for _, c := range choices {
 		if c.ID == current {
@@ -78,7 +76,7 @@ func usedWords(choices []tui.Choice, current string) string {
 	return ""
 }
 
-// needing returns the first plan outside the free tier that needs a key or an address, or nil when no such plan exists
+// needing returns the first non-free plan requiring a credential or server address.
 func needing(s *webv1.Backend) *webv1.Plan {
 	for _, plan := range s.GetPlans() {
 		if plan.GetKey() != "" && plan.GetTier() != webconfig.Free {
@@ -88,8 +86,7 @@ func needing(s *webv1.Backend) *webv1.Plan {
 	return nil
 }
 
-// useFor asks the user to pick the role for a ready service from the roles it can take. For a service that is not ready, it asks for the
-// key or address first, in a two-step job that writes both values only after the user answers the second step.
+// useFor prompts for a backend role, prompting first for a key or address if the backend is not ready.
 func (p *page) useFor(name string) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
@@ -113,7 +110,7 @@ func (p *page) useFor(name string) tea.Cmd {
 	})
 }
 
-// keyField returns the form field for the key or address that a plan needs, with help text that says what to type and where to get it
+// keyField builds the credential or address input field for a plan.
 func keyField(s *webv1.Backend, plan *webv1.Plan) cards.Field {
 	field := cards.Field{ID: "value", Label: "API key", Kind: cards.FieldSecret, Required: true}
 	if plan.GetNeeds() == webv1.Needs_NEEDS_ADDRESS {
@@ -137,8 +134,7 @@ func keyField(s *webv1.Backend, plan *webv1.Plan) cards.Field {
 	return field
 }
 
-// keyed saves the typed key under its setting, then saves the choice, then ends the job. When either save fails, the hub shows the error
-// and nothing more is written.
+// keyed saves the credential setting and backend choice in sequence.
 func (p *page) keyed(key, typed string, request *webv1.ChooseRequest, end func() tea.Cmd) tea.Cmd {
 	request.Profile = p.profile
 	p.hub.Busy("Saving...")
@@ -153,8 +149,7 @@ func (p *page) keyed(key, typed string, request *webv1.ChooseRequest, end func()
 	})
 }
 
-// plans returns the plan choices for a service: every plan that pins a tier, when the service has two or more such plans. Otherwise it
-// returns nil.
+// plans returns selectable tier plans if s offers at least two tiers.
 func plans(s *webv1.Backend) []*webv1.Plan {
 	var out []*webv1.Plan
 	for _, plan := range s.GetPlans() {
@@ -168,7 +163,7 @@ func plans(s *webv1.Backend) []*webv1.Plan {
 	return out
 }
 
-// planTitle returns the title for the current service plan, or Automatic while the key decides the plan
+// planTitle returns the display title for the active plan, or "Automatic".
 func planTitle(s *webv1.Backend) string {
 	for _, plan := range plans(s) {
 		if plan.GetTier() == s.GetTier() {
@@ -178,8 +173,7 @@ func planTitle(s *webv1.Backend) string {
 	return "Automatic"
 }
 
-// planPick asks the user to pick a service plan. A plan that needs a key while the service is not ready asks for the key first, in a
-// two-step job.
+// planPick prompts for a plan tier, collecting a key first if required.
 func (p *page) planPick(name string) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
@@ -188,7 +182,7 @@ func (p *page) planPick(name string) tea.Cmd {
 	choices := []tui.Choice{{ID: webconfig.Auto, Title: "Automatic", Detail: "The free plan without a key, your own plan with one", Verb: "Save"}}
 	current := webconfig.Auto
 	for _, plan := range plans(s) {
-		// A plan that saves at once ends the job. A plan that needs a key while the service is not ready asks for the key next
+		// Plans that require an unconfigured key continue to a second input step.
 		verb := "Save"
 		if plan.GetKey() != "" && plan.GetTier() != webconfig.Free && !s.GetReady() {
 			verb = ""
@@ -219,8 +213,7 @@ func (p *page) planPick(name string) tea.Cmd {
 	})
 }
 
-// servicePage opens a service page over the first view: the service status as a sentence, the service role, the plan, the key or address
-// and the other options.
+// servicePage opens the configuration view for a specific backend.
 func (p *page) servicePage(name string) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
@@ -229,11 +222,10 @@ func (p *page) servicePage(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []serviceRow
 	var view *cards.List
-	// opened reports whether a view is open over the page. When that view closes, the page reads the service again to pick up any change
+	// Tracks whether a child view was opened so the page reloads backend status on return.
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		// When the page is back on top after a view over it closed, it reads the services again, because an option changed in that view
-		// may change them. The options keep their changed values, so the page does not read them again
+		// Reload backend state when returning from a child view (options remain updated in memory).
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !opened || p.hub.Top() != view {
 				return nil
@@ -246,7 +238,7 @@ func (p *page) servicePage(name string) tea.Cmd {
 		Key:     Screen + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The frame's trailer shows the service's use for the agent, so a change in it does not move any row.
+		// Display the backend's current role in the frame status bar.
 		Status:  func() string { return p.serviceStatus(name) },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -314,7 +306,7 @@ func (p *page) servicePage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// signIn returns the provider kind for the service sign-in, or an empty string when the service has no sign-in
+// signIn returns the provider kind for a backend's sign-in flow, or "".
 func signIn(s *webv1.Backend) string {
 	for _, plan := range s.GetPlans() {
 		if plan.GetSignIn() != "" {
@@ -324,7 +316,7 @@ func signIn(s *webv1.Backend) string {
 	return ""
 }
 
-// serviceStatus returns a service page's trailer: what the service does for the agent, or its status.
+// serviceStatus formats the status bar string for a backend page.
 func (p *page) serviceStatus(name string) string {
 	s := p.find(name)
 	switch {
@@ -346,7 +338,7 @@ func (p *page) serviceStatus(name string) string {
 	return s.GetState()
 }
 
-// serviceRows returns the service page rows, and the cells for the advanced options row when the page has that row
+// serviceRows builds the rows and optional advanced-settings summary cells for a backend page.
 func (p *page) serviceRows(name string) ([]serviceRow, []string) {
 	s := p.find(name)
 	if s == nil {
@@ -369,9 +361,7 @@ func (p *page) serviceRows(name string) ([]serviceRow, []string) {
 	return rows, advanced
 }
 
-// serviceOptions returns the service options: the key or address first, then the other settings from the service section only. It also
-// returns the cells for the advanced options row and the function that opens the advanced list. While the advanced options are few, they
-// appear among the other options and the page has no advanced row.
+// serviceOptions returns backend credential and section settings, collapsing advanced options when numerous.
 func (p *page) serviceOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	s := p.find(name)
 	if s == nil {
@@ -397,7 +387,7 @@ func (p *page) serviceOptions(name string) (shown []*configv1.Setting, advanced 
 	return append(shown, rare...), nil, nil
 }
 
-// serviceCells returns the cells for a service page row. The advanced options row uses the given cells.
+// serviceCells formats the table columns for a backend page row.
 func (p *page) serviceCells(name string, r serviceRow, advanced []string) []string {
 	s := p.find(name)
 	t := p.kit.Env.Theme
@@ -415,7 +405,7 @@ func (p *page) serviceCells(name string, r serviceRow, advanced []string) []stri
 	return advanced
 }
 
-// serviceDetail returns the lines under the service page rows about the current row
+// serviceDetail returns detail lines for the selected row on a backend page.
 func (p *page) serviceDetail(name string, r serviceRow) []string {
 	s := p.find(name)
 	if s == nil {
@@ -426,13 +416,13 @@ func (p *page) serviceDetail(name string, r serviceRow) []string {
 	case r.use:
 		lines := []string{"Searches, pages, or both."}
 		if needing(s) != nil && !s.GetUsable() {
-			lines = append(lines, render.Dim("It asks for what "+s.GetTitle()+" needs first.", t))
+			lines = append(lines, render.Dim("Prompts for required "+s.GetTitle()+" credentials first.", t))
 		}
 		return lines
 	case r.plan:
 		return []string{"The " + s.GetTitle() + " plan for the agent."}
 	case r.signIn:
-		return []string{"Sign in at the provider whose account " + s.GetTitle() + " runs on."}
+		return []string{"Sign in to the provider account used by " + s.GetTitle() + "."}
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}

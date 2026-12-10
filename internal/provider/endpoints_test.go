@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// TestModeForURL checks the request format that an address requires: the hosts that take one format, OpenAI's API hosts and their
-// subdomains, the Anthropic paths and the Kimi coding endpoint, and the lookalike hosts and path spoofs that match nothing
+// TestModeForURL verifies API mode detection across known hosts, path suffixes, and spoofed lookalike URLs.
 func TestModeForURL(t *testing.T) {
 	for address, want := range map[string]provider.APIMode{
 		"https://api.openai.com/v1":                        provider.ModeCodexResponses,
@@ -41,8 +40,7 @@ func TestModeForURL(t *testing.T) {
 	}
 }
 
-// TestOfficialCodex checks the Codex backend test against the urlparse reading: the scheme, host and port, the path below
-// /backend-api/codex in its own case, the parameters and trailing slashes that come off, and every address that is not the backend
+// TestOfficialCodex verifies Codex backend URL detection against scheme, host, port, path case, and normalization edge cases.
 func TestOfficialCodex(t *testing.T) {
 	for address, want := range map[string]bool{
 		"https://chatgpt.com/backend-api/codex":               true,
@@ -80,8 +78,7 @@ func TestOfficialCodex(t *testing.T) {
 	}
 }
 
-// TestGeminiAddresses checks the native Gemini test and the native base: the OpenAI-compatible suffix in any case, the Vertex express base,
-// the version segment with any decimal digit, and the default base
+// TestGeminiAddresses verifies native Gemini URL detection and base URL normalization.
 func TestGeminiAddresses(t *testing.T) {
 	for address, want := range map[string]bool{
 		"https://generativelanguage.googleapis.com/v1beta":                              true,

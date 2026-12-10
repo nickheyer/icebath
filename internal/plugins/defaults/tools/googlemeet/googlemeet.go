@@ -13,11 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/tools"
 )
 
-// Registers Google Meet: a bot joins a call by its address, as a guest or with the Google account signed in to its own browser. It waits for
-// admission, writes down the call's captions with the speaker and the time, introduces itself in the call's chat, speaks there in the
-// profile's voice when asked, and leaves. It works here or on a peer. A service in each icebath drives the calls, so they outlive the window
-// that started them. A summary goes to the requested place when the call ends. It adds five tools for the agent, /meet, and the routes
-// another icebath sends its bot through
+// Register registers the Google Meet plugin: agent tools, /meet command, HTTP API, runner, peer routes, and lifecycle hooks.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	calls := meet.New(registries.Config, registries.Browser.Host(), registries.Speech.Host(), registries.Runner.Host(),

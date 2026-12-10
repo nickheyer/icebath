@@ -12,16 +12,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Most bytes the persistent profile keeps as its HTTP cache
+// Maximum HTTP disk cache size in bytes for the persistent browser profile.
 const diskCache = 256 << 20
 
-// Chrome or Chromium of the system, in the order they are looked for
+// System Chrome/Chromium binaries checked in priority order.
 var systemBrowsers = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
 
-// Flags the agent's launch on the screen and the dock icon share: on the screen's X display even under a Wayland session, maximized
+// Browser flags shared between agent launches and the dock icon.
 var SharedArgs = []string{"--test-type", "--ozone-platform=x11", "--start-maximized", fmt.Sprintf("--disk-cache-size=%d", diskCache)}
 
-// Profile folder the screen's browser keeps: browser.user_data_dir, otherwise the screen's own
+// ProfileDir returns the desktop browser profile directory.
 func ProfileDir(cfg *config.Config) string {
 	if pinned := browser.ProfileDir(cfg); pinned != "" {
 		return pinned
@@ -31,8 +31,7 @@ func ProfileDir(cfg *config.Config) string {
 
 func windowed(exe string) bool { return fsx.Executable(exe) && !browser.Headless(exe) }
 
-// Chromium the screen runs: the pinned one, then the packaged one, then the system's, the last two swapped under the AppArmor user namespace
-// rule when not root. Empty when there is none
+// Executable returns the Chromium binary for the desktop (pinned, managed, or system), or empty if none is found.
 func (d *Desktop) Executable(cfg *config.Config) string {
 	if pinned := browser.Pinned(cfg); pinned != "" && windowed(pinned) {
 		return pinned
@@ -64,7 +63,7 @@ func systemBrowser() string {
 	return ""
 }
 
-// Program and profile folder of the dock's Browser icon, false when there is no Chromium
+// dock returns the Chromium binary and profile directory for the dock Browser icon.
 func (d *Desktop) dock(cfg *config.Config) (string, string, bool) {
 	exe := d.Executable(cfg)
 	if exe == "" {
@@ -73,7 +72,7 @@ func (d *Desktop) dock(cfg *config.Config) (string, string, bool) {
 	return exe, ProfileDir(cfg), true
 }
 
-// Command of the dock's Browser icon, reachable through a debugging port, with the sandbox flags a host that needs them takes
+// dockArgv builds the launch command for the dock Browser icon.
 func dockArgv(exe, profile string, bypass bool) []string {
 	argv := append([]string{exe, "--user-data-dir=" + profile, "--remote-debugging-port=0"}, browser.QuietArgs()...)
 	argv = append(argv, SharedArgs...)
@@ -83,7 +82,7 @@ func dockArgv(exe, profile string, bypass bool) []string {
 	return argv
 }
 
-// Exec line of the dock's desktop entry, every argument quoted and escaped as the Desktop Entry spec wants
+// execLine formats the Exec line for the dock desktop entry with Desktop Entry escaping.
 func execLine(exe, profile string, bypass bool) string {
 	var parts []string
 	for _, arg := range dockArgv(exe, profile, bypass) {

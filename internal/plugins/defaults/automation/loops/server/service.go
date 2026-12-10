@@ -23,7 +23,7 @@ type service struct {
 	loops  *Loops
 }
 
-// Makes the loops, serves them to the screens, and gives them back for the runner host and the slash commands
+// Register creates the Loops manager, registers its Connect service, and returns it.
 func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner) *Loops {
 	loops := New(cfg, host)
 	registry.Register(&service{config: cfg, loops: loops})
@@ -72,7 +72,7 @@ func (s *service) List(ctx context.Context, request *loopsv1.ListRequest) (*loop
 			}
 		}
 		if beat := entry.Heartbeat; beat != nil {
-			out.Prompt, out.State, out.Cadence, out.Runs = beat.Prompt, beat.Status, "after "+strs.Span(beat.Interval)+" of quiet", int32(beat.Count)
+			out.Prompt, out.State, out.Cadence, out.Runs = beat.Prompt, beat.Status, "after "+strs.Span(beat.Interval)+" of inactivity", int32(beat.Count)
 			out.Last, out.Running, out.Writable = stamp(beat.Last), beat.Awaiting, beat.Writable
 		}
 		response.Loops = append(response.Loops, out)
@@ -80,7 +80,7 @@ func (s *service) List(ctx context.Context, request *loopsv1.ListRequest) (*loop
 	return response, nil
 }
 
-// Length of time typed for how often a loop or a heartbeat comes back, zero for none typed
+// every parses a duration string, returning 0 if text is blank.
 func every(text string) (time.Duration, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -88,7 +88,7 @@ func every(text string) (time.Duration, error) {
 	}
 	length, ok := runner.Interval(text)
 	if !ok {
-		return 0, refused(fmt.Errorf("%s is not a length of time. Write one such as 5m or 1h.", text))
+		return 0, refused(fmt.Errorf("%s is not a valid duration. Use a value such as 5m or 1h.", text))
 	}
 	return length, nil
 }
@@ -122,16 +122,16 @@ func (s *service) SetHeartbeat(ctx context.Context, request *loopsv1.SetHeartbea
 		return nil, err
 	}
 	if interval == 0 {
-		return nil, refused(errors.New("A heartbeat needs to say how long the session sits idle before it comes back, such as 10m."))
+		return nil, refused(errors.New("A heartbeat requires an idle interval, such as 10m."))
 	}
-	said, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt())
+	msg, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt())
 	if err != nil {
 		return nil, refused(err)
 	}
 	if err := s.loops.Writable(ctx, cfg, request.GetSession(), KindHeartbeat, request.GetWritable()); err != nil {
 		return nil, refused(err)
 	}
-	return &loopsv1.ChangeResponse{Message: said}, nil
+	return &loopsv1.ChangeResponse{Message: msg}, nil
 }
 
 func (s *service) Pause(ctx context.Context, request *loopsv1.LoopRequest) (*loopsv1.ChangeResponse, error) {
@@ -146,18 +146,18 @@ func (s *service) Stop(ctx context.Context, request *loopsv1.LoopRequest) (*loop
 	return s.change(ctx, request, verbStop)
 }
 
-// Pauses, resumes or stops the loop or the heartbeat of the request's session, what the session would be told of it
+// change pauses, resumes, or stops the loop or heartbeat for the requested session.
 func (s *service) change(ctx context.Context, request *loopsv1.LoopRequest, verb string) (*loopsv1.ChangeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
 	if kind := request.GetKind(); kind != KindLoop && kind != KindHeartbeat {
-		return nil, refused(errors.New("Give a loop or a heartbeat."))
+		return nil, refused(errors.New("Specify either loop or heartbeat."))
 	}
-	said, err := s.loops.Control(ctx, cfg, request.GetSession(), request.GetKind(), verb)
+	msg, err := s.loops.Control(ctx, cfg, request.GetSession(), request.GetKind(), verb)
 	if err != nil {
 		return nil, refused(err)
 	}
-	return &loopsv1.ChangeResponse{Message: said}, nil
+	return &loopsv1.ChangeResponse{Message: msg}, nil
 }

@@ -13,23 +13,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Helper task that writes the summaries of the meetings
+// Task is the auxiliary task name for Teams meeting summarization.
 const Task = "teams_meeting_summary"
 
-// What the helper model is told, as alpha told it
+// summaryPrompt instructs the helper model to return structured meeting summary JSON.
 const summaryPrompt = "You summarize meeting transcripts. Return only valid JSON with keys: " +
 	"summary, key_decisions, action_items, risks, confidence, confidence_notes."
 
-// The helper task of the summaries
+// Tasks returns the auxiliary task definitions for the Teams pipeline.
 func Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: Task, Title: "Teams meeting summaries", About: "Summaries of Microsoft Teams meetings from their transcripts",
 		Timeout: 120, Least: time.Minute}}
 }
 
-// prompt gives what the model is handed: the meeting's id and title, its artifacts and its full transcript.
+// prompt formats the user message passed to the summarization model.
 func prompt(m Meeting, transcript string, found []Artifact) string {
 	head := "Meeting ID: " + m.ID
-	// The title and the artifacts are left out when the meeting has none, so no word stands in for them
+	// Omit empty titles and artifacts rather than substituting placeholder text.
 	if title := strings.TrimSpace(m.Subject); title != "" {
 		head += "\nTitle: " + title
 	}
@@ -43,7 +43,7 @@ func prompt(m Meeting, transcript string, found []Artifact) string {
 	return head + "\n\nTranscript:\n" + transcript
 }
 
-// Text items of a list the model gave, the empty ones left out
+// items extracts trimmed non-empty strings from a JSON array.
 func items(value any) []string {
 	list, _ := value.([]any)
 	var out []string
@@ -63,7 +63,7 @@ func items(value any) []string {
 	return out
 }
 
-// The summary the model's reply holds, prose or fences around its JSON ignored. false when it holds none
+// parseSummary extracts a Summary from JSON in reply, ignoring surrounding prose or code fences.
 func parseSummary(reply string) (Summary, bool) {
 	text := strings.TrimSpace(reply)
 	if start, end := strings.Index(text, "{"), strings.LastIndex(text, "}"); start >= 0 && end > start {
@@ -83,8 +83,7 @@ func parseSummary(reply string) (Summary, bool) {
 		Risks: items(fields["risks"]), Confidence: strings.TrimSpace(confidence), Notes: strings.TrimSpace(notes), Model: true}, true
 }
 
-// heuristic makes a summary of the transcript's lines when no model answered: its first three lines as the summary, and every line that
-// decides, acts or warns.
+// heuristic builds a fallback summary from transcript lines when the helper model fails.
 func heuristic(transcript string) Summary {
 	var lines, lowered []string
 	for line := range strings.SplitSeq(transcript, "\n") {
@@ -123,7 +122,7 @@ func heuristic(transcript string) Summary {
 		Notes: "Generated with heuristic fallback because no LLM summary response was available."}
 }
 
-// Summarizes the transcript with the helper model, otherwise as alpha did without one
+// summarize calls the helper model to summarize transcript, falling back to heuristic on failure.
 func summarize(ctx context.Context, client *auxiliary.Client, m Meeting, transcript string, found []Artifact) (Summary, error) {
 	temperature := 0.2
 	reply, err := client.Complete(ctx, auxiliary.Request{Task: Task, Temperature: &temperature, MaxTokens: 900, Messages: []*sessionsv1.Message{
@@ -133,7 +132,7 @@ func summarize(ctx context.Context, client *auxiliary.Client, m Meeting, transcr
 	if ctx.Err() != nil {
 		return Summary{}, ctx.Err()
 	}
-	why := "its reply did not include a summary."
+	why := "model output did not contain valid summary JSON."
 	if err == nil {
 		if parsed, ok := parseSummary(reply); ok {
 			return parsed, nil
@@ -141,13 +140,13 @@ func summarize(ctx context.Context, client *auxiliary.Client, m Meeting, transcr
 	} else {
 		why = strs.Full(err.Error())
 	}
-	// Why the model wrote none goes with the summary, so whoever reads it knows what to put right
+	// Append the failure reason so readers understand why heuristic fallback was used.
 	made := heuristic(transcript)
-	made.Notes += " The meeting summaries helper model did not return a summary: " + why
+	made.Notes += " Helper model did not return a summary: " + why
 	return made, nil
 }
 
-// Title of a summary, otherwise the meeting's id
+// title returns the summary title, falling back to the meeting ID.
 func (s *Summary) title(meeting string) string {
 	if strings.TrimSpace(s.Title) != "" {
 		return s.Title
@@ -155,7 +154,7 @@ func (s *Summary) title(meeting string) string {
 	return "Meeting " + meeting
 }
 
-// bulleted returns a summary list in Markdown. An empty list gives an empty text.
+// bulleted formats list as Markdown bullet points, or "" if empty.
 func bulleted(list []string) string {
 	if len(list) == 0 {
 		return ""
@@ -163,8 +162,7 @@ func bulleted(list []string) string {
 	return "- " + strings.Join(list, "\n- ")
 }
 
-// The summary in Markdown, as alpha wrote it: the title, the summary, decisions, action items, risks and the confidence. A part with
-// nothing in it is left out
+// Markdown renders the summary as Markdown, omitting empty sections.
 func (s *Summary) Markdown(meeting string) string {
 	parts := []string{"# " + s.title(meeting)}
 	for _, part := range []struct{ heading, body string }{{"Summary", strings.TrimSpace(s.Text)}, {"Key Decisions", bulleted(s.Decisions)},
@@ -186,7 +184,7 @@ func (s *Summary) Markdown(meeting string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// The summary in HTML, as the Teams writer of alpha posted it through Graph. A part with nothing in it is left out
+// HTML renders the summary as HTML for Microsoft Teams posting, omitting empty sections.
 func (s *Summary) HTML(meeting string) string {
 	var out strings.Builder
 	out.WriteString("<h2>" + html.EscapeString(s.title(meeting)) + "</h2>")

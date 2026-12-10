@@ -17,18 +17,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/signins/v1/signinsv1connect"
 )
 
-// Time limit for the providers screen to learn the extensions' sign-ins when it opens
+// listWait is the timeout for fetching extension sign-in methods when opening the providers view.
 const listWait = 3 * time.Second
 
-// Connect ways that extension sign-ins add to the providers screen
+// connectors registers extension sign-in options on the providers view.
 type connectors struct{}
 
 func Register(ways *providerapp.Registry) {
 	ways.Register(connectors{})
 }
 
-// Connectors returns a connector for each kind of provider where an extension from the window's profile brings a sign-in. Each sign-in
-// runs on its own page. The result is empty while the server can't list the sign-ins
+// Connectors returns provider connectors for providers supported by profile extension sign-ins.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	client := signinsv1connect.NewSignInServiceClient(conn)
 	ctx, cancel := context.WithTimeout(context.Background(), listWait)
@@ -51,8 +50,7 @@ func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return out
 }
 
-// Runs the sign-in in the server, where its extension runs: says what it says, shows the address to open and the code to type there,
-// tells a person on another computer how the browser comes back to the server, asks what it asks, and answers what the account keeps
+// run executes an interactive sign-in flow against the server and prompts the user as needed.
 func run(client signinsv1connect.SignInServiceClient, method *signinsv1.Method, kind string) func(p *credentials.Prompter) (credentials.Signed,
 	error) {
 	return func(p *credentials.Prompter) (credentials.Signed, error) {
@@ -69,7 +67,7 @@ func run(client signinsv1connect.SignInServiceClient, method *signinsv1.Method, 
 			step, err := stream.Receive()
 			switch {
 			case errors.Is(err, io.EOF):
-				return credentials.Signed{}, errors.New("The sign-in ended before it signed in.")
+				return credentials.Signed{}, errors.New("Sign-in stream closed before completion.")
 			case err != nil && p.Ctx.Err() != nil:
 				return credentials.Signed{}, credentials.ErrCancelled
 			case err != nil:
@@ -78,7 +76,7 @@ func run(client signinsv1connect.SignInServiceClient, method *signinsv1.Method, 
 			for _, line := range step.GetSay() {
 				p.Say("%s", line)
 			}
-			// A browser on another computer comes back to the server through a tunnel, said once before the address to open
+			// Notify remote users once of the tunnel redirect URL before displaying login instructions.
 			if redirect := step.GetRedirect(); redirect != "" && !tunnelled {
 				tunnelled = true
 				p.Tunnel(redirect)

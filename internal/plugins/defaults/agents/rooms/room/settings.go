@@ -13,45 +13,43 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// RoutingEveryone, RoutingLead and RoutingAuto are the routing modes: a user message reaches every member, the lead member only, or the
-// members that a router call picks
+// RoutingEveryone, RoutingLead, and RoutingAuto select which members receive unaddressed user messages.
 const (
 	RoutingEveryone = "everyone"
 	RoutingLead     = "lead"
 	RoutingAuto     = "auto"
 )
 
-// MaxPurpose caps the characters in a room purpose, and MaxNotes caps the bytes in the room notes
+// MaxPurpose caps room purpose characters; MaxNotes caps room notes bytes.
 const (
 	MaxPurpose = 500
 	MaxNotes   = 4 << 10
 )
 
-// pyFields splits the text at every run of the characters Python's str.split counts as whitespace, the ones jsonx.PyStrip trims
+// pyFields splits text on Unicode/control whitespace characters matching jsonx.PyStrip.
 func pyFields(text string) []string {
 	return strings.FieldsFunc(text, func(r rune) bool { return jsonx.PyStrip(string(r)) == "" })
 }
 
-// settle normalizes and checks one settings record: the purpose with its spaces collapsed, the notes trimmed, and a routing mode, with
-// the whitespace Python's str.split and str.strip know, as upstream's validate_context. Lead routing needs a lead member id, and every
-// other routing mode drops the lead. Purpose and notes may be empty, which clears them
+// settle normalizes and validates room settings (collapsing purpose whitespace, trimming notes, checking routing/lead).
+// Empty purpose or notes clears those fields; lead is dropped unless routing is RoutingLead.
 func settle(purpose, notes, routing, lead string) (Settings, error) {
 	if !utf8.ValidString(purpose) || !utf8.ValidString(notes) || !utf8.ValidString(routing) || !utf8.ValidString(lead) {
-		return Settings{}, refuse(causeInvalid, "Room settings are text.")
+		return Settings{}, refuse(causeInvalid, "Room settings must be valid UTF-8.")
 	}
 	purpose = strings.Join(pyFields(purpose), " ")
 	notes = jsonx.PyStrip(notes)
 	switch {
 	case utf8.RuneCountInString(purpose) > MaxPurpose:
-		return Settings{}, refuse(causeInvalid, "A room purpose has %d characters at most.", MaxPurpose)
+		return Settings{}, refuse(causeInvalid, "Room purpose cannot exceed %d characters.", MaxPurpose)
 	case len(notes) > MaxNotes:
-		return Settings{}, refuse(causeInvalid, "Room notes take %d bytes at most.", MaxNotes)
+		return Settings{}, refuse(causeInvalid, "Room notes cannot exceed %d bytes.", MaxNotes)
 	case routing != RoutingEveryone && routing != RoutingLead && routing != RoutingAuto:
-		return Settings{}, refuse(causeInvalid, "A room routes messages to everyone, to its lead, or automatically.")
+		return Settings{}, refuse(causeInvalid, "Routing mode must be everyone, lead, or auto.")
 	case routing != RoutingLead:
 		return Settings{Purpose: purpose, Notes: notes, Routing: routing}, nil
 	case jsonx.PyStrip(lead) == "":
-		return Settings{}, refuse(causeInvalid, "Lead routing needs a lead member.")
+		return Settings{}, refuse(causeInvalid, "Lead routing requires a lead member.")
 	}
 	lead, err := ident(lead, "lead member id")
 	if err != nil {
@@ -60,8 +58,8 @@ func settle(purpose, notes, routing, lead string) (Settings, error) {
 	return Settings{Purpose: purpose, Notes: notes, Routing: routing, Lead: lead}, nil
 }
 
-// latestPayload returns the payload in the newest room event with the kind, below the seq before when before is positive. It reads the
-// log only, so a room that the store does not hold has no such event
+// latestPayload returns the newest event payload of kind before sequence before (if positive).
+// Queries only the event log, returning false if the room or event is absent.
 func latestPayload(ctx context.Context, q sqlitex.Querier, room, kind string, before int64) (Payload, bool, error) {
 	query, args := `SELECT payload FROM events WHERE room_id = ? AND kind = ?`, []any{room, kind}
 	if before > 0 {
@@ -82,8 +80,7 @@ func latestPayload(ctx context.Context, q sqlitex.Querier, room, kind string, be
 	return payload, true, nil
 }
 
-// settingsOf reads the room settings saved last through the querier. A room that never saved settings gets the default settings: an
-// empty purpose and empty notes, with every member reached
+// settingsOf returns the latest saved Settings for room, or defaults (everyone routing) if unset.
 func settingsOf(ctx context.Context, q sqlitex.Querier, room string) (Settings, error) {
 	payload, ok, err := latestPayload(ctx, q, room, KindSettings, 0)
 	if err != nil || !ok {
@@ -92,8 +89,7 @@ func settingsOf(ctx context.Context, q sqlitex.Querier, room string) (Settings, 
 	return payload.(Settings), nil
 }
 
-// LatestPayload returns the payload in the newest room event with the kind, below the seq before when before is positive. A before of 0
-// reads the whole log. It reads the log only, so a room missing from the store gets false
+// LatestPayload returns the newest event payload of kind before sequence before (0 searches all events).
 func (s *Store) LatestPayload(ctx context.Context, room, kind string, before int64) (Payload, bool, error) {
 	var payload Payload
 	var ok bool
@@ -108,7 +104,7 @@ func (s *Store) LatestPayload(ctx context.Context, room, kind string, before int
 	return payload, ok, nil
 }
 
-// Settings returns the newest room settings, or the default settings when the room never saved any
+// Settings returns the current room settings, defaulting to everyone routing if never saved.
 func (s *Store) Settings(ctx context.Context, room string) (Settings, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -123,12 +119,8 @@ func (s *Store) Settings(ctx context.Context, room string) (Settings, error) {
 	return saved, err
 }
 
-// SaveSettings writes the room settings as one room.context_set event by the room itself, under the event id, and resolves inside the
-// same write whatever the save leaves out. A nil routing or lead takes its value from the settings event already stored under the
-// event id when the save is a retry, then from the newest settings event, then from the default settings. The resolved record is
-// normalized and checked. A first save with lead routing needs a lead that is both in seated and on the stored roster. A retry returns
-// the event stored first and true while the resolved record matches it, and ErrEventTaken otherwise, also after the room was disbanded.
-// It returns the resolved record and the event, and refuses ErrNoRoom, ErrExpired, ErrAuthority and ErrFull the way Append does
+// SaveSettings writes a room.context_set system event under event, resolving nil routing/lead from prior state.
+// Replays return the original event and true when the resolved record matches, or ErrEventTaken otherwise.
 func (s *Store) SaveSettings(ctx context.Context, binding Binding, event, purpose, notes string, routing, lead *string,
 	seated []string) (Settings, Event, bool, error) {
 	room, err := ident(binding.Room, "room id")
@@ -139,7 +131,7 @@ func (s *Store) SaveSettings(ctx context.Context, binding Binding, event, purpos
 		return Settings{}, Event{}, false, err
 	}
 	if binding.Epoch < 1 {
-		return Settings{}, Event{}, false, refuse(causeInvalid, "Room settings need the room's host epoch, starting at 1.")
+		return Settings{}, Event{}, false, refuse(causeInvalid, "Room settings require a 1-based host epoch.")
 	}
 	if err := exact(binding.Authority, "host icebath id"); err != nil {
 		return Settings{}, Event{}, false, err
@@ -177,7 +169,7 @@ func (s *Store) SaveSettings(ctx context.Context, binding Binding, event, purpos
 				return err
 			}
 			if !slices.Contains(seated, record.Lead) || found.seats(record.Lead) != nil {
-				return refuse(causeInvalid, "The lead must be a member of this room.")
+				return refuse(causeInvalid, "Lead must be an active member of this room.")
 			}
 		}
 		written, replayed, err = t.append(ctx, Draft{Binding: binding, ID: event, Payload: record}, system())
@@ -190,10 +182,8 @@ func (s *Store) SaveSettings(ctx context.Context, binding Binding, event, purpos
 	return saved, written, replayed, nil
 }
 
-// ClaimRouter takes the one router call claim for the discussion in the room for the owner until the given time, in one write. The
-// store inserts a missing claim, takes over a claim that expired, and leaves an unexpired claim with its holder, the owner included.
-// It reports whether the owner holds the claim after the write. A claim is liveness state, so it never moves with a room to another
-// host
+// ClaimRouter atomically acquires or extends the router lease for (room, discussion) if unclaimed or expired.
+// Returns true if owner owns the claim after the write.
 func (s *Store) ClaimRouter(ctx context.Context, room, discussion, owner string, until time.Time) (bool, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -224,7 +214,7 @@ func (s *Store) ClaimRouter(ctx context.Context, room, discussion, owner string,
 	return claimed, err
 }
 
-// ReleaseRouter deletes the router call claim for the discussion in the room in one write, only while the owner holds the claim
+// ReleaseRouter deletes the router lease for (room, discussion) if currently held by owner.
 func (s *Store) ReleaseRouter(ctx context.Context, room, discussion, owner string) error {
 	room, err := ident(room, "room id")
 	if err != nil {

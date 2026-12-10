@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// How Discord wants sound: 48 kHz stereo in frames of 20 milliseconds, each sample two bytes
+// Discord voice audio format: 48 kHz stereo 16-bit PCM in 20 ms frames.
 const (
 	rate         = 48000
 	channels     = 2
@@ -22,7 +22,7 @@ const (
 	frameBytes   = frameSamples * channels * 2
 )
 
-// What libopus is asked for and told: an encoder for sound of any kind, and the settings of one
+// libopus application mode and encoder control constants.
 const (
 	opusAudio        = 2049
 	opusSetBitrate   = 4002
@@ -34,10 +34,10 @@ const (
 	opusAnySignal    = -1000
 )
 
-// A packet of Opus that plays as silence, sent after speech so what plays it ends cleanly
+// Silent Opus frame sent at the end of speech to close the stream cleanly.
 var silence = []byte{0xf8, 0xff, 0xfe}
 
-// The functions of libopus a call uses
+// opus holds dynamically bound libopus C functions.
 type opus struct {
 	encoderCreate  func(rate, channels, application int32, failure unsafe.Pointer) uintptr
 	encoderDestroy func(state uintptr)
@@ -51,15 +51,13 @@ type opus struct {
 	set            setter
 }
 
-// libopus once it is loaded, which stays loaded for as long as icebath runs. Until then each call that needs it looks for it again, so
-// one installed meanwhile is found without a restart
+// Cached libopus handle. Retries on each call until loaded so newly installed libraries are detected without restarting.
 var (
 	opusLoading sync.Mutex
 	opusLoaded  *opus
 )
 
-// Where libopus may be: beside icebath on Windows, wherever the system keeps libraries, and where Homebrew puts it on a Mac. A place of
-// its own is named only when the file is there, so a computer without it is told how to install it
+// opusPlaces returns candidate shared library paths for libopus on the current platform.
 func opusPlaces() []string {
 	var places []string
 	there := func(path string) {
@@ -93,7 +91,7 @@ func opusPlaces() []string {
 	return places
 }
 
-// How a user gets libopus on this kind of computer
+// opusHint returns OS-specific instructions for installing libopus.
 func opusHint() string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -107,7 +105,7 @@ func opusHint() string {
 	return "Install it with your package manager, such as `sudo apt install libopus0`, then send /voice join again."
 }
 
-// Loads libopus from the first place that holds one with what a call needs, once it is found
+// loadOpus finds and binds libopus from the first usable system location.
 func loadOpus() (*opus, error) {
 	opusLoading.Lock()
 	defer opusLoading.Unlock()
@@ -117,7 +115,7 @@ func loadOpus() (*opus, error) {
 	if !native.Supported {
 		return nil, &Missing{Library: "libopus", Detail: native.ErrUnsupported.Error()}
 	}
-	detail := "it is not installed. " + opusHint()
+	detail := "library is not installed. " + opusHint()
 	for _, place := range opusPlaces() {
 		lib, err := native.Open(place, false)
 		if err != nil {
@@ -140,30 +138,28 @@ func loadOpus() (*opus, error) {
 	return nil, &Missing{Library: "libopus", Detail: detail}
 }
 
-// What libopus says a code it answered with means
+// failure converts a libopus error code to a Go error.
 func (o *opus) failure(code int32) error {
 	return fmt.Errorf("libopus: %s", native.GoString(o.explain(code)))
 }
 
-// Turns sound into the Opus one call sends
+// Encoder encodes 20 ms 48 kHz stereo PCM frames into Opus packets.
 type Encoder interface {
-	// The packet of one frame of 48 kHz stereo sound
 	Encode(pcm []byte) ([]byte, error)
 }
 
-// Turns the Opus one person in a call sends into sound
+// Decoder decodes incoming Opus packets into 48 kHz stereo PCM.
 type Decoder interface {
-	// The 48 kHz stereo sound of one packet
 	Decode(packet []byte) ([]byte, error)
 }
 
-// What makes the encoder of a call and the decoder of each person heard in it
+// Codec constructs Opus encoders and decoders for voice calls.
 type Codec struct {
 	Encoder func() (Encoder, error)
 	Decoder func() (Decoder, error)
 }
 
-// The codec of Discord's calls as libopus gives it, loaded from the computer the first time it is asked for
+// Opus is the default Codec backed by system libopus.
 var Opus = &Codec{
 	Encoder: func() (Encoder, error) { return libEncoder() },
 	Decoder: func() (Decoder, error) { return libDecoder() },
@@ -174,7 +170,7 @@ type encoder struct {
 	state uintptr
 }
 
-// An encoder of speech and music at 128 kbit, mended against the loss of some packets
+// libEncoder creates a 128 kbps libopus encoder with forward error correction enabled.
 func libEncoder() (*encoder, error) {
 	lib, err := loadOpus()
 	if err != nil {
@@ -198,7 +194,7 @@ func libEncoder() (*encoder, error) {
 
 func (e *encoder) Encode(pcm []byte) ([]byte, error) {
 	if len(pcm) < frameBytes {
-		return nil, fmt.Errorf("an audio frame has %d bytes, not the %d bytes for 20 milliseconds", len(pcm), frameBytes)
+		return nil, fmt.Errorf("audio frame has %d bytes, expected at least %d bytes for 20 ms", len(pcm), frameBytes)
 	}
 	out := make([]byte, len(pcm))
 	wrote := e.lib.encode(e.state, unsafe.Pointer(&pcm[0]), frameSamples, unsafe.Pointer(&out[0]), int32(len(out)))
@@ -231,7 +227,7 @@ func libDecoder() (*decoder, error) {
 
 func (d *decoder) Decode(packet []byte) ([]byte, error) {
 	if len(packet) == 0 {
-		return nil, fmt.Errorf("an Opus packet is empty")
+		return nil, fmt.Errorf("Opus packet is empty")
 	}
 	frames := d.lib.frames(unsafe.Pointer(&packet[0]), int32(len(packet)))
 	if frames < 0 {

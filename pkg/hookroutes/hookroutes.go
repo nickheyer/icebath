@@ -1,5 +1,4 @@
-// Routes of webhooks declared in the settings rather than made on a screen: the table of them read into routes, each with what does not
-// read in it said in words that name its key, as alpha refuses a static route that does not read
+// Package hookroutes parses and validates static webhook route definitions from configuration.
 package hookroutes
 
 import (
@@ -13,31 +12,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
 
-// The secret alpha spells a route that takes events with no signature with, which a listener of this computer alone takes
+// NoAuth disables signature verification on loopback-only webhook routes.
 const NoAuth = "INSECURE_NO_AUTH"
 
-// What a route's name may be, as a made webhook's
+// namePattern matches valid webhook route names.
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-// One route as the settings declare it
+// Route represents a parsed and validated static webhook route from settings.
 type Route struct {
-	// Its name as webhooks take it, and the key of the settings it is declared at
+	// Name is the normalized route name; Key is its configuration path.
 	Name, Key string
-	// What a webhook of the name has, as its fields write it
+	// Route configuration fields decoded from settings.
 	Description, Kind, Secret, Scheme, Prompt, Deliver, CronJob, Script, Filters, CoalesceKey string
 	Unsigned, DeliverOnly, Restricted, Enabled, ResourceData                                  bool
 	Events, Skills, Toolsets, Resources, Changes, Writable                                    []string
 	CoalesceWindow, CoalesceMaxWait                                                           float64
-	// The secret came from the shared one, the route setting none of its own
+	// Shared reports whether Secret was inherited from the top-level shared webhook secret.
 	Shared bool
-	// What does not read in it, each a sentence naming the key. None for a route that reads
+	// Problems lists validation errors prefixed with their configuration key.
 	Problems []string
 }
 
-// The routes of the table under the key, in the order of their names: each field read by its kind, a text, a truth, a list of texts or a
-// number, a list also taken as text split by commas as alpha's command line takes it. The secret its own, otherwise the shared one, NoAuth
-// as unsigned. A route of a kind whose events a user's service posts, as posted says, needs a secret unless it takes unsigned events. A
-// reference to a variable the settings could not read, still written ${NAME}, is no secret. What does not read is said, the route kept
+// Parse decodes and validates webhook routes from table under key, falling back to shared when no route secret is provided.
+// Routes for kinds that receive external posts (per posted) require a resolved secret unless unsigned or NoAuth.
 func Parse(key string, table map[string]any, shared string, posted func(kind string) bool) []Route {
 	names := make([]string, 0, len(table))
 	for name := range table {
@@ -52,15 +49,15 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		fields, ok := table[raw].(map[string]any)
 		switch {
 		case !namePattern.MatchString(r.Name):
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: %q can't be a webhook's name. Use lower case letters, digits, hyphens and "+
-				"underscores, starting with a letter or a digit.", at, raw))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: %q is not a valid webhook name. Use lowercase letters, digits, hyphens, and "+
+				"underscores, starting with a letter or digit.", at, raw))
 		case seen[r.Name] != "":
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it has the same webhook name as %s, %s.", at, seen[r.Name], r.Name))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: duplicate webhook name %q (already defined at %s).", at, r.Name, seen[r.Name]))
 		}
 		seen[r.Name] = cmpOr(seen[r.Name], at)
 		if !ok {
 			if table[raw] != nil {
-				r.Problems = append(r.Problems, fmt.Sprintf("%s: a route must be a table with fields such as prompt and deliver, not %s.", at,
+				r.Problems = append(r.Problems, fmt.Sprintf("%s: route must be a mapping with fields such as prompt and deliver, not %s.", at,
 					kindOf(table[raw])))
 			}
 			fields = map[string]any{}
@@ -75,14 +72,14 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		r.Events, r.Skills, r.Toolsets = read.list("events"), read.list("skills"), read.list("toolsets")
 		r.Resources, r.Changes, r.Writable = read.list("resources"), read.list("changes"), read.list("writable")
 		r.CoalesceWindow, r.CoalesceMaxWait = read.number("coalesce_window"), read.number("coalesce_max_wait")
-		// alpha's coalesce block, key, window_seconds and max_wait_seconds, taken where the route writes it so
+		// Support nested coalesce block (key, window_seconds, max_wait_seconds).
 		if block, ok := fields["coalesce"].(map[string]any); ok {
 			nested := reader{at: at + ".coalesce", fields: block, route: &r}
 			r.CoalesceKey = cmpOr(r.CoalesceKey, nested.text("key"))
 			r.CoalesceWindow, r.CoalesceMaxWait = max(r.CoalesceWindow, nested.number("window_seconds")), max(r.CoalesceMaxWait,
 				nested.number("max_wait_seconds"))
 		} else if fields["coalesce"] != nil {
-			read.wrong("coalesce", "a table of key, window_seconds and max_wait_seconds", fields["coalesce"])
+			read.wrong("coalesce", "a mapping of key, window_seconds, and max_wait_seconds", fields["coalesce"])
 		}
 		if r.Kind == "signed" {
 			r.Kind = ""
@@ -93,11 +90,11 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		case string:
 			secret = strings.TrimSpace(v)
 			if secret == "" {
-				r.Problems = append(r.Problems, fmt.Sprintf("%s.secret: it is blank. Write the secret, best as ${NAME} of a variable, or leave "+
-					"the field out for the shared one.", at))
+				r.Problems = append(r.Problems, fmt.Sprintf("%s.secret: secret is blank; set a value (ideally ${NAME}) or omit the field to "+
+					"use the shared secret.", at))
 			}
 		default:
-			read.wrong("secret", "text", v)
+			read.wrong("secret", "a string", v)
 		}
 		if _, given := fields["secret"]; !given {
 			secret, r.Shared = strings.TrimSpace(shared), true
@@ -106,43 +103,43 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		case secret == NoAuth:
 			r.Unsigned = true
 		case strings.Contains(secret, "${"):
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: the secret at %s refers to %s, which the profile does not set, so it is used literally. "+
-				"Set the variable, or a secret store that provides it.", at, secretKey(key, at, r.Shared), secret))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: secret at %s references unset variable %s and will be used literally. Set the "+
+				"variable or configure a secret store.", at, secretKey(key, at, r.Shared), secret))
 		case !r.Unsigned:
 			r.Secret = secret
 		}
 		if posted(r.Kind) && !r.Unsigned && r.Shared && secret == "" {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it has no secret. Set %s.secret, ideally as a ${NAME} variable reference, or the shared %s. "+
-				"For local-only tests, set unsigned.", at, at, strings.TrimSuffix(key, ".routes")+".secret"))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: missing secret. Set %s.secret (ideally as a ${NAME} variable) or %s, or set "+
+				"unsigned for local-only testing.", at, at, strings.TrimSuffix(key, ".routes")+".secret"))
 		}
 		if r.CoalesceKey != "" && (r.DeliverOnly || r.CronJob != "") {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it groups events but delivers them unchanged or runs a scheduled job. Grouping is only "+
-				"for routes that run the agent.", at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: coalescing is only supported for agent routes, not deliver_only or cron_job "+
+				"routes.", at))
 		}
 		if _, known := hooksig.Named(r.Scheme); !known {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s.scheme: there is no scheme of signature %s. Pick %s.", at, r.Scheme,
+			r.Problems = append(r.Problems, fmt.Sprintf("%s.scheme: unknown signature scheme %q; choose from %s.", at, r.Scheme,
 				strings.Join(hooksig.Names(), ", ")))
 		}
 		if r.DeliverOnly && (r.Deliver == "" || r.Deliver == "local") {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it delivers its message unchanged, which needs a delivery target. Set %s.deliver "+
-				"to a target such as telegram or github.", at, at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: deliver_only requires a delivery target. Set %s.deliver to a target such as "+
+				"telegram or github.", at, at))
 		}
 		if r.DeliverOnly && r.CronJob != "" {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it either delivers its message as it is or runs a scheduled job, not both.", at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: deliver_only and cron_job cannot both be enabled.", at))
 		}
 		if r.Filters != "" && !json.Valid([]byte(r.Filters)) {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s.filters: the filters are not valid JSON.", at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s.filters: filters must be valid JSON.", at))
 		}
 		if r.CoalesceKey == "" && (r.CoalesceWindow > 0 || r.CoalesceMaxWait > 0) {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: group waits need a grouping field in %s.coalesce_key, such as "+
-				"pull_request.number.", at, at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: coalesce timeouts require a grouping field in %s.coalesce_key (for example, "+
+				"pull_request.number).", at, at))
 		}
 		out = append(out, r)
 	}
 	return out
 }
 
-// The key the secret of the route is read at: its own, or the shared one where it set none
+// secretKey returns the configuration key where the route's secret was sourced.
 func secretKey(key, at string, shared bool) string {
 	if shared {
 		return strings.TrimSuffix(key, ".routes") + ".secret"
@@ -157,13 +154,13 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// What a value is, as a user reads it
+// kindOf returns a human-readable type label for value in validation errors.
 func kindOf(value any) string {
 	switch value.(type) {
 	case string:
-		return "text"
+		return "a string"
 	case bool:
-		return "a truth"
+		return "a boolean"
 	case []any, []string:
 		return "a list"
 	case int, int64, float64, json.Number:
@@ -172,7 +169,7 @@ func kindOf(value any) string {
 	return fmt.Sprintf("%T", value)
 }
 
-// Reads the fields of one route, each problem said with its key
+// reader decodes fields for one route and appends key-prefixed validation errors.
 type reader struct {
 	at     string
 	fields map[string]any
@@ -180,7 +177,7 @@ type reader struct {
 }
 
 func (r reader) wrong(field, want string, value any) {
-	r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: it is %s, and it takes %s.", r.at, field, kindOf(value), want))
+	r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: expected %s, got %s.", r.at, field, want, kindOf(value)))
 }
 
 func (r reader) text(field string) string {
@@ -192,7 +189,7 @@ func (r reader) text(field string) string {
 	case int, int64, float64, bool, json.Number:
 		return fmt.Sprint(v)
 	default:
-		r.wrong(field, "text", v)
+		r.wrong(field, "a string", v)
 		return ""
 	}
 }
@@ -245,12 +242,12 @@ func (r reader) list(field string) []string {
 			case int, int64, float64, json.Number:
 				add(fmt.Sprint(text))
 			default:
-				r.wrong(field, "a list of texts", v)
+				r.wrong(field, "a list of strings", v)
 				return out
 			}
 		}
 	default:
-		r.wrong(field, "a list of texts", v)
+		r.wrong(field, "a list of strings", v)
 	}
 	return out
 }
@@ -278,10 +275,10 @@ func (r reader) number(field string) float64 {
 	return 0
 }
 
-// A number of seconds, none less than zero
+// least validates that a duration in seconds is non-negative.
 func (r reader) least(field string, n float64) float64 {
 	if n < 0 {
-		r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: the wait can't be less than zero seconds.", r.at, field))
+		r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: duration cannot be negative.", r.at, field))
 		return 0
 	}
 	return n

@@ -22,35 +22,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// rescan is how long a profile's hook folders are cached before their files are read again, so an added or changed folder is picked up
-// within this time, and firing hooks for each reply piece does not read the disk
+// rescan is how long hook folder scans are cached before re-checking disk.
 const rescan = 2 * time.Second
 
-// Where a hook folder comes from
+// Origin of a hook folder.
 const (
-	// The hooks folder of the profile's own folder
+	// FromProfile indicates a hook folder under the active profile directory.
 	FromProfile = "profile"
-	// The hooks folder of the folder every profile shares, which a folder of the profile's of the same name stands in for
+	// FromShared indicates a hook folder under the shared directory, overridden by a profile folder with the same name.
 	FromShared = "shared"
 )
 
-// One hook folder of a profile, as last read, with how it stands
+// Folder describes a discovered hook folder and its approval status.
 type Folder struct {
 	folders.Found
-	// FromProfile or FromShared
+	// FromProfile or FromShared.
 	From string
-	// Turned off by the profile's settings, so it does not run
+	// Disabled by profile configuration.
 	Off bool
-	// Allowed for what HOOK.yaml and the files its command names hold now, so it runs. And allowed for what they held before, so it asks
-	// again
+	// Allowed reflects approval for the current manifest and referenced files; Changed indicates drift since approval.
 	Allowed, Changed bool
-	// When it was allowed, empty when the allowlist does not say or it runs with no approval of its own
+	// Approval timestamp from the allowlist, or empty if unapproved or auto-accepted.
 	ApprovedAt string
-	// It runs though nobody allowed it, because Run without asking lets every hook run
+	// Unasked is true when auto-accept allows the folder without explicit user approval.
 	Unasked bool
 }
 
-// How the folder stands in the words every page and command shows
+// State returns a display label for the folder status.
 func (f Folder) State() string {
 	switch {
 	case f.Err != nil:
@@ -65,13 +63,12 @@ func (f Folder) State() string {
 	return "Not allowed"
 }
 
-// Whether the folder's hook runs on its events
+// Runs reports whether the folder hook is active and permitted to execute.
 func (f Folder) Runs() bool {
 	return f.Err == nil && !f.Off && (f.Allowed || f.Unasked)
 }
 
-// Whether the program the folder's command runs is there and may run: a file named by a path that may be run, otherwise a name found on the
-// PATH of this process
+// Present reports whether the folder command binary exists and is executable.
 func (f Folder) Present() bool {
 	if len(f.Folder.Argv) == 0 {
 		return false
@@ -84,20 +81,20 @@ func (f Folder) Present() bool {
 	return fsx.IsFile(program) && usable(program, true)
 }
 
-// The hook folders of a profile as last read: when, what their files said of themselves then, and what they declared
+// scanned caches the result of scanning hook folders along with file fingerprints.
 type scanned struct {
 	at    time.Time
 	files string
 	found []Folder
 }
 
-// Folders of hook folders of the profile, each with where it comes from: its own, then the one every profile shares
+// roots returns the profile and shared hook folder directories in precedence order.
 func roots(cfg *config.Config) [][2]string {
 	return [][2]string{{FromProfile, filepath.Join(cfg.ProfileDir(cfg.Profile()), folders.Root)},
 		{FromShared, filepath.Join(cfg.Dir(), folders.Root)}}
 }
 
-// Where a hook folder of the profile is dropped: the hooks folder of the profile, then the one every profile shares
+// Roots returns the directories searched for hook folders, profile first then shared.
 func Roots(cfg *config.Config) []string {
 	var out []string
 	for _, root := range roots(cfg) {
@@ -106,16 +103,14 @@ func Roots(cfg *config.Config) []string {
 	return out
 }
 
-// Whether a name is a hook point a shell hook may run on
+// shellPoint reports whether name is a hook point that supports shell hooks.
 func shellPoint(name string) bool {
 	point, ok := hooks.PointOf(name)
 	return ok && !point.NoShell
 }
 
-// What the files of the hook folders say of themselves now: the HOOK.yaml of each folder of both folders of hook folders, and every other
-// file the commands of those read last named, each by its version (fsx.Settled). While one changed a moment ago, as a change right after
-// it may keep its version, the fingerprint ends in the time of the look, so no two looks then are taken for the same files and the folders
-// are read again: a hook changed since it was allowed must never run on what was read of it before
+// looked computes a fingerprint of all HOOK.yaml manifests and referenced command files using fsx.Settled. Unsettled files include a
+// timestamp so the next lookup rescans rather than using a stale cache.
 func looked(cfg *config.Config, last []Folder) string {
 	var b strings.Builder
 	settled := true
@@ -145,8 +140,8 @@ func looked(cfg *config.Config, last []Folder) string {
 	return b.String()
 }
 
-// The hook folders of the profile, read again once their files changed, looked at at most every 2 seconds: those of its own folder, then
-// those of the folder every profile shares that none of its own stands in for by name. What does not read is warned about once
+// scan loads hook folders for the profile, debounced to at most once every 2 seconds unless files change. Profile folders override shared
+// folders with the same name.
 func (r *Registrant) scan(cfg *config.Config) []Folder {
 	now := time.Now()
 	r.mu.Lock()
@@ -183,17 +178,16 @@ func (r *Registrant) scan(cfg *config.Config) []Folder {
 	r.mu.Unlock()
 	for _, f := range found {
 		if f.Err != nil {
-			r.warn(cfg.Profile(), "The hook folder "+f.Dir+" is left out: "+f.Err.Error())
+			r.warn(cfg.Profile(), "Skipping hook folder "+f.Dir+": "+f.Err.Error())
 		}
 		for _, note := range f.Folder.Notes {
-			r.warn(cfg.Profile(), "The hook folder "+f.Dir+": "+note)
+			r.warn(cfg.Profile(), "Hook folder "+f.Dir+": "+note)
 		}
 	}
 	return found
 }
 
-// Every hook folder of the profile with how it stands: off, allowed for what it holds now, changed since it was allowed, or running
-// unasked while Run without asking is on. None while the profile's settings leave hook folders out
+// Folders returns all hook folders configured for the profile along with their enabled and approval state.
 func (r *Registrant) Folders(cfg *config.Config) []Folder {
 	if !cfg.GetBool(shellconfig.Folders) {
 		return nil
@@ -224,7 +218,7 @@ func (r *Registrant) Folders(cfg *config.Config) []Folder {
 	return found
 }
 
-// The hook folder of the name, false for none
+// Folder returns the named hook folder for the profile, or false if not found.
 func (r *Registrant) Folder(cfg *config.Config, name string) (Folder, bool) {
 	for _, f := range r.Folders(cfg) {
 		if f.Base == name {
@@ -234,7 +228,7 @@ func (r *Registrant) Folder(cfg *config.Config, name string) (Folder, bool) {
 	return Folder{}, false
 }
 
-// Approval of each hook folder the allowlist holds, by the folder: the last one given of each
+// folderApprovals indexes allowlist folder entries by directory path, keeping the latest entry per folder.
 func folderApprovals(doc map[string]any) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	list, _ := doc["approvals"].([]any)
@@ -247,7 +241,7 @@ func folderApprovals(doc map[string]any) map[string]map[string]any {
 	return out
 }
 
-// Puts the hook folder on the allowlist for what its HOOK.yaml and the files its command names hold now, in place of any approval of it
+// recordFolder saves an allowlist approval for the current digest of f.
 func (r *Registrant) recordFolder(cfg *config.Config, f Folder) error {
 	entry := map[string]any{"folder": f.Dir, "name": f.Folder.Name, "digest": f.Folder.Digest, "approved_at": stamp(time.Now())}
 	return r.update(cfg, func(doc map[string]any) {
@@ -262,24 +256,23 @@ func (r *Registrant) recordFolder(cfg *config.Config, f Folder) error {
 	})
 }
 
-// Allows the hook folder of the name to run for what its HOOK.yaml and the files its command names hold now, as the hooks screen does; a
-// change of any of them asks again
+// AllowFolder approves the named hook folder for its current manifest and referenced files.
 func (r *Registrant) AllowFolder(cfg *config.Config, name string) error {
 	f, ok := r.Folder(cfg, name)
 	switch {
 	case !ok:
-		return &Refusal{Message: "There is no hook folder " + name + "."}
+		return &Refusal{Message: "Hook folder " + name + " does not exist."}
 	case f.Err != nil:
-		return &Refusal{Message: "The hook folder " + name + " can't be allowed, because " + strs.Lower(f.Err.Error())}
+		return &Refusal{Message: "Cannot allow hook folder " + name + ": " + strs.Lower(f.Err.Error())}
 	}
 	return r.recordFolder(cfg, f)
 }
 
-// Takes every approval of the hook folder of the name off the allowlist, the folder staying where it is. Whether there was one
+// RevokeFolder removes allowlist approvals for the named hook folder and reports whether an approval existed.
 func (r *Registrant) RevokeFolder(cfg *config.Config, name string) (bool, error) {
 	f, ok := r.Folder(cfg, name)
 	if !ok {
-		return false, &Refusal{Message: "There is no hook folder " + name + "."}
+		return false, &Refusal{Message: "Hook folder " + name + " does not exist."}
 	}
 	r.mu.Lock()
 	p := r.state(cfg.Profile())
@@ -303,16 +296,16 @@ func (r *Registrant) RevokeFolder(cfg *config.Config, name string) (bool, error)
 	return removed || held, err
 }
 
-// Turns the hook folder of the name on or off for the profile, the folder and its approval kept either way. What was done, in a sentence
+// SwitchFolder enables or disables the named hook folder for the profile and returns a status message.
 func (r *Registrant) SwitchFolder(cfg *config.Config, name string, on bool) (string, error) {
 	if _, ok := r.Folder(cfg, name); !ok {
-		return "", &Refusal{Message: "There is no hook folder " + name + "."}
+		return "", &Refusal{Message: "Hook folder " + name + " does not exist."}
 	}
 	off := slices.DeleteFunc(slices.Clone(cfg.GetStringSlice(shellconfig.FoldersOff)), func(each string) bool { return each == name })
-	said := "The hook folder " + name + " is on."
+	said := "Hook folder " + name + " is enabled."
 	if !on {
 		off = append(off, name)
-		said = "The hook folder " + name + " is off. It stays where it is and no longer runs."
+		said = "Hook folder " + name + " is disabled. Its files remain on disk, but it will not run."
 	}
 	slices.Sort(off)
 	if err := cfg.Set(shellconfig.FoldersOff, off); err != nil {
@@ -321,8 +314,7 @@ func (r *Registrant) SwitchFolder(cfg *config.Config, name string, on bool) (str
 	return said, nil
 }
 
-// Allows every hook folder of the profile not allowed for what it holds now, as a launch with --accept-hooks does: each recorded on the
-// allowlist, and held for the life of this process when the allowlist could not keep it
+// acceptFolders approves all unapproved hook folders for the profile, holding approvals in memory if the allowlist file is not writable.
 func (r *Registrant) acceptFolders(cfg *config.Config) error {
 	var errs []error
 	var accepted []Folder
@@ -349,7 +341,7 @@ func (r *Registrant) acceptFolders(cfg *config.Config) error {
 	return errors.Join(errs...)
 }
 
-// Records the approval the auto accept setting gives a hook folder whose files the allowlist lacks, once for each digest of them
+// takeFolder records an auto-accept approval once per hook folder digest.
 func (r *Registrant) takeFolder(cfg *config.Config, f Folder) {
 	r.mu.Lock()
 	p := r.state(cfg.Profile())
@@ -366,9 +358,7 @@ func (r *Registrant) takeFolder(cfg *config.Config, f Folder) {
 	log.Info().Msgf("hook folder auto-approved via --accept-hooks / env / config: %s", f.Dir)
 }
 
-// Callbacks of the hook folders of the profile that run: each event of hook folders heard once on each point it stands for, a folder's events
-// that share a point run once for a firing of it, and each hook point a folder names by its own name run as a shell hook of the settings is.
-// A folder that waits to be allowed is warned about once
+// folderHooks builds hook callbacks for active hook folders and logs a one-time warning for unapproved folders.
 func (r *Registrant) folderHooks(cfg *config.Config) []hooks.Hook {
 	var out []hooks.Hook
 	for _, f := range r.Folders(cfg) {
@@ -376,10 +366,10 @@ func (r *Registrant) folderHooks(cfg *config.Config) []hooks.Hook {
 		case f.Err != nil, f.Off:
 			continue
 		case f.Changed && !f.Unasked:
-			r.warn(cfg.Profile(), "The hook folder "+f.Dir+" changed since you allowed it, so it does not run. Allow it again in /hooks.")
+			r.warn(cfg.Profile(), "Hook folder "+f.Dir+" changed after approval and will not run. Re-approve it in /hooks.")
 			continue
 		case !f.Runs():
-			r.warn(cfg.Profile(), "The hook folder "+f.Dir+" is not allowed, so it does not run. Allow it in /hooks, or turn on "+
+			r.warn(cfg.Profile(), "Hook folder "+f.Dir+" is not approved and will not run. Approve it in /hooks or enable "+
 				shellconfig.AutoAccept+".")
 			continue
 		case f.Unasked:
@@ -412,8 +402,7 @@ func (r *Registrant) folderHooks(cfg *config.Config) []hooks.Hook {
 	return out
 }
 
-// Callback of a folder's events of hook folders on one point: for a firing that is one of them, the command run with the event as hook
-// folders read it, and the answer of the hook of a slash command handed back
+// asFolder returns a callback for folder-level events mapped to point.
 func (r *Registrant) asFolder(cfg *config.Config, f Folder, point string, events []folders.Event) func(context.Context,
 	hooks.Event) (*hooks.Result, error) {
 	return func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
@@ -434,8 +423,7 @@ func (r *Registrant) asFolder(cfg *config.Config, f Folder, point string, events
 	}
 }
 
-// Callback of a hook point a folder names by its own name: its command run in the folder as a shell hook of the settings runs, with the
-// event as a shell hook reads it and its answer read as one
+// asShell returns a callback that invokes the folder command using the standard shell hook input/output protocol.
 func (r *Registrant) asShell(cfg *config.Config, f Folder, point string) func(context.Context, hooks.Event) (*hooks.Result, error) {
 	spec := Spec{Event: point, Command: f.Folder.Command, Written: f.Folder.Command, Timeout: f.Folder.Timeout}
 	blocking := false
@@ -452,8 +440,7 @@ func (r *Registrant) asShell(cfg *config.Config, f Folder, point string) func(co
 	}
 }
 
-// Runs the folder's command once in the folder on an event of hook folders, handed on its input the event's name, its context, the folder of
-// the turn and the profile: how it ran, and what it answered when it ended well with a JSON object, as hook folders answer
+// runFolder executes the folder command once with a folder-hook JSON payload and parses any JSON object output.
 func (r *Registrant) runFolder(ctx context.Context, cfg *config.Config, f Folder, fired string, fields map[string]any) (*Run, map[string]any,
 	error) {
 	stdin, err := encode(ordered{{"hook_event_name", fired}, {"context", folders.Context(fired, fields, r.where(cfg, fields))},
@@ -474,8 +461,7 @@ func (r *Registrant) runFolder(ctx context.Context, cfg *config.Config, f Folder
 	return run, answer, nil
 }
 
-// Runs the folder's command once in the folder on a hook point it names by its own name, as a shell hook of the settings runs: how it ran,
-// its answer read as a shell hook's
+// runAsShell executes the folder command once using the standard shell hook payload and directive parser.
 func (r *Registrant) runAsShell(ctx context.Context, cfg *config.Config, f Folder, spec Spec, fields map[string]any) (*Run, error) {
 	stdin, err := encode(input(ctx, cfg, spec.Event, fields), false)
 	if err != nil {
@@ -489,7 +475,7 @@ func (r *Registrant) runAsShell(ctx context.Context, cfg *config.Config, f Folde
 	return run, nil
 }
 
-// First word of a command as a user is shown it, the word as it runs when the command does not read as words
+// shownFirst returns the display binary name from command, falling back to runs if parsing fails.
 func shownFirst(command, runs string) string {
 	words, err := strs.Shell(command)
 	if err != nil || len(words) == 0 {
@@ -498,7 +484,7 @@ func shownFirst(command, runs string) string {
 	return words[0]
 }
 
-// The JSON object a command printed, nil for nothing, no JSON or no object
+// answerOf parses stdout as a JSON object, returning nil if empty or invalid.
 func answerOf(stdout string) map[string]any {
 	var answer map[string]any
 	if json.Unmarshal([]byte(strings.TrimSpace(stdout)), &answer) != nil {
@@ -507,8 +493,7 @@ func answerOf(stdout string) map[string]any {
 	return answer
 }
 
-// Where the session a firing names talks, as the chat apps say: the app, who last wrote there, the chat and its thread and kind; empty
-// for a session no chat talks to, and where no chat apps are handed over
+// where returns the chat context associated with the session in fields, if available.
 func (r *Registrant) where(cfg *config.Config, fields map[string]any) folders.Chat {
 	if r.chats == nil || r.chats.Host() == nil {
 		return folders.Chat{}
@@ -531,19 +516,18 @@ func (r *Registrant) where(cfg *config.Config, fields map[string]any) folders.Ch
 	return folders.Chat{Platform: app, User: person.ID, ID: chat.ID, Thread: chat.Thread, Kind: chat.Kind}
 }
 
-// Runs the hook folder of the name once on a sample of one of its events, the first when none is named, as the hooks screen and the
-// doctor test it: how it ran, its answer as the directive. The run is not counted among its runs
+// TestFolder runs the named hook folder once against a sample payload without updating run statistics.
 func (r *Registrant) TestFolder(ctx context.Context, cfg *config.Config, name, event string) (*Run, error) {
 	f, ok := r.Folder(cfg, name)
 	switch {
 	case !ok:
-		return nil, &Refusal{Message: "There is no hook folder " + name + "."}
+		return nil, &Refusal{Message: "Hook folder " + name + " does not exist."}
 	case f.Err != nil:
-		return nil, &Refusal{Message: "The hook folder " + name + " can't run, because " + strs.Lower(f.Err.Error())}
+		return nil, &Refusal{Message: "Cannot run hook folder " + name + ": " + strs.Lower(f.Err.Error())}
 	}
 	at := slices.IndexFunc(f.Folder.Events, func(e folders.Event) bool { return event == "" || e.Name == event })
 	if at < 0 {
-		return nil, &Refusal{Message: "The hook folder " + name + " does not run on " + event + "."}
+		return nil, &Refusal{Message: "Hook folder " + name + " is not configured for " + event + "."}
 	}
 	chosen := f.Folder.Events[at]
 	point := chosen.Points[0]

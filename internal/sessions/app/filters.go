@@ -17,26 +17,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// rangeTakes refuses a range typed wrong with the forms a range takes.
+// rangeTakes shows valid range syntax examples in validation errors.
 const rangeTakes = "10-200, 10+, -200 or 10"
 
-// endings lists why sessions ended, for the Delete, Archive and Export filters.
-// A filter without one takes every ending.
+// endings lists session end reasons for Delete, Archive, and Export filter choices.
 var endings = []cards.Choice{
 	{Value: sessions.EndNewSession, Label: "New", Meaning: "Left for a new session"},
-	{Value: sessions.EndCompression, Label: "Summarized", Meaning: "Continued in a new session with a summary of this one"},
+	{Value: sessions.EndCompression, Label: "Summarized", Meaning: "Continued in a new session with a summary"},
 	{Value: sessions.EndReset, Label: "Reset", Meaning: "Reset in a chat app"},
 	{Value: sessions.EndSwitch, Label: "Switched", Meaning: "Left for another session in a chat app"},
 	{Value: sessions.EndIdle, Label: "Idle", Meaning: "Sat idle too long in a chat app"},
 	{Value: sessions.EndDaily, Label: "Daily", Meaning: "Started over for the day in a chat app"},
 	{Value: sessions.EndSuspended, Label: "Suspended", Meaning: "Suspended in a chat app"},
 	{Value: sessions.EndResumeExpired, Label: "Expired", Meaning: "Waited too long to be resumed"},
-	{Value: sessions.EndDisbanded, Label: "Disbanded", Meaning: "Its room was disbanded"},
-	{Value: sessions.EndImported, Label: "Imported", Meaning: "Brought in from another agent"},
+	{Value: sessions.EndDisbanded, Label: "Disbanded", Meaning: "Room was disbanded"},
+	{Value: sessions.EndImported, Label: "Imported", Meaning: "Imported from another agent"},
 }
 
-// conditions returns the condition fields for the Delete, Archive and Export filters. The idle field starts with the value in idle.
-// The common fields come first and the rest sit behind the more row.
+// conditions builds the filter form fields for Delete, Archive, and Export dialogs with idle pre-populated.
 func conditions(idle string) []cards.Field {
 	return []cards.Field{
 		{ID: "idle", Label: "Idle", Value: idle, Help: "Sessions last active before this date or idle for longer than this duration."},
@@ -61,8 +59,7 @@ func conditions(idle string) []cards.Field {
 	}
 }
 
-// filtered builds the filter from the condition field values and reports whether it sets any condition besides the idle time. The error
-// identifies the value that is not a time, or the times that no session can match.
+// filtered constructs a Filter from form values and reports whether any condition beyond idle was set.
 func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, error) {
 	text := func(id string) string { return strings.TrimSpace(values[id]) }
 	filter := &sessionsv1.Filter{Profile: s.profile, Title: text("title"), Source: text("source"), Directory: s.path(values["folder"]),
@@ -79,7 +76,7 @@ func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, 
 		}
 		at, ok := sessions.Moment(raw, now, time.Local)
 		if !ok {
-			return nil, false, errors.New("“" + raw + "” is not a time. " + sessions.MomentHelp)
+			return nil, false, errors.New("Invalid time \"" + raw + "\". " + sessions.MomentHelp)
 		}
 		*moment.into = timestamppb.New(at)
 	}
@@ -108,9 +105,7 @@ func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, 
 	return filter, narrowed, nil
 }
 
-// span parses a range into its low and high bounds. 10-200 means between the two numbers, 10+ or 10- means at least 10, -200 means at
-// most 200, and a single number means exactly that number. An open bound is nil, and the third result is false when the text is not a
-// range.
+// span parses a range string ("10-200", "10+", "-200", or "10") into lower and upper bounds.
 func span(text string) (*float64, *float64, bool) {
 	text = strings.ReplaceAll(strings.TrimSpace(text), " ", "")
 	if text == "" {
@@ -143,8 +138,7 @@ func span(text string) (*float64, *float64, bool) {
 	return low, high, true
 }
 
-// whole returns the accepted range forms when the text is not a range of whole numbers, and an empty string when the text is empty or a
-// valid range.
+// whole validates that text is empty or a valid non-negative integer range, returning rangeTakes on error.
 func whole(text string) string {
 	low, high, ok := span(text)
 	for _, bound := range []*float64{low, high} {
@@ -158,8 +152,7 @@ func whole(text string) string {
 	return ""
 }
 
-// spent returns the accepted range forms when the text is not a dollar range, and an empty string when the text is empty or a valid
-// range.
+// spent validates that text is empty or a valid non-negative numeric range, returning rangeTakes on error.
 func spent(text string) string {
 	if _, _, ok := span(text); !ok {
 		return rangeTakes
@@ -167,7 +160,7 @@ func spent(text string) string {
 	return ""
 }
 
-// wholeOf returns the bound as a whole number, or nil when the bound is open.
+// wholeOf converts a float64 bound pointer to an int64 pointer.
 func wholeOf(bound *float64) *int64 {
 	if bound == nil {
 		return nil
@@ -176,8 +169,7 @@ func wholeOf(bound *float64) *int64 {
 	return &n
 }
 
-// path returns the full path for the text the user typed. It expands ~ to the home folder and resolves a relative path against the
-// window working folder. A trailing separator on a typed folder stays on the result.
+// path expands ~ and resolves relative paths against the active working directory, preserving trailing separators.
 func (s *storage) path(text string) string {
 	text = strings.TrimSpace(text)
 	path := fsx.ExpandHome(text)

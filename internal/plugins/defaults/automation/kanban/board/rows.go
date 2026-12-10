@@ -8,7 +8,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
-// Statuses of a task: the columns of the board in their order, then archived, which no column shows
+// Task lifecycle statuses; the first eight correspond to visible board columns.
 const (
 	Triage    = "triage"
 	Todo      = "todo"
@@ -21,18 +21,17 @@ const (
 	Archived  = "archived"
 )
 
-// Every status a task can have, the columns first in board order
+// Statuses lists all valid task statuses in board order.
 var Statuses = []string{Triage, Todo, Scheduled, Ready, Running, Blocked, Review, Done, Archived}
 
-// Kinds of workspace a task works in: a folder of its own the board removes once the task is done, a folder of this computer the task
-// names, or a git worktree
+// Task workspace kinds.
 const (
 	Scratch  = "scratch"
 	Dir      = "dir"
 	Worktree = "worktree"
 )
 
-// Why a task is blocked: it waits on another task, on a user's answer, on something no agent can do, or on a failure that may pass
+// Valid block reasons for blocked tasks.
 const (
 	Dependency = "dependency"
 	NeedsInput = "needs_input"
@@ -40,7 +39,7 @@ const (
 	Transient  = "transient"
 )
 
-// How a run ended, empty while it goes on
+// Task run terminal outcome values.
 const (
 	OutcomeCompleted   = "completed"
 	OutcomeBlocked     = "blocked"
@@ -58,10 +57,10 @@ const (
 	OutcomeInterrupted = "interrupted"
 )
 
-// Outcomes a worker's own call ends its run with
+// Handed: lists run outcomes triggered explicitly by worker tool calls.
 var Handed = []string{OutcomeCompleted, OutcomeBlocked, OutcomeDependency, OutcomeReview, OutcomeChanges, OutcomeScheduled}
 
-// Roles a task of a swarm plays, empty for any other task
+// Swarm task role identifiers.
 const (
 	RoleRoot        = "swarm_root"
 	RoleWorker      = "swarm_worker"
@@ -69,7 +68,7 @@ const (
 	RoleSynthesizer = "swarm_synthesizer"
 )
 
-// Kinds of event a task records. The config package holds them, so screens pick from the same list.
+// Task event kinds re-exported from kanban/config.
 const (
 	EventCreated        = kanbanconfig.EventCreated
 	EventBlocked        = kanbanconfig.EventBlocked
@@ -128,88 +127,88 @@ const (
 	EventGoal           = kanbanconfig.EventGoal
 )
 
-// Most bytes one attachment holds
+// AttachmentLimit is the maximum allowed attachment size in bytes (25 MiB).
 const AttachmentLimit = 25 << 20
 
-// Where a task works: the kind, the folder, and the branch of a worktree
+// Workspace specifies where a task executes.
 type Workspace struct {
 	Kind, Path, Branch string
 }
 
-// A task of a board as the store keeps it
+// Task represents a kanban task record.
 type Task struct {
 	ID, Title, Body string
-	// Profile that runs it, empty for nobody
+	// Assigned profile name, or empty if unassigned.
 	Assignee string
 	Status   string
 	Priority int
-	// Who made it: a profile, a person or the dispatcher
+	// Creator identifier (profile, user, or dispatcher).
 	CreatedBy                   string
 	Created, Started, Completed time.Time
 	Workspace                   Workspace
-	// Claim of the attempt that runs it, empty while none does
+	// Active attempt lock claim, or empty.
 	Claim  string
 	Tenant string
-	// Result the task was closed with, a line kept apart from the summaries of its runs
+	// Final task completion result string.
 	Result string
-	// Key that keeps a second create of the same work from making a second task
+	// Idempotency key preventing duplicate task creation.
 	Key string
-	// Failed runs in a row, and the words of the last
+	// Consecutive failure count and most recent error message.
 	Failures    int
 	LastFailure string
-	// Longest one run may take, none when zero
+	// Maximum runtime per run; zero disables the limit.
 	MaxRuntime time.Duration
-	// Failures in a row after which it is blocked, the setting's when zero
+	// Consecutive failure limit before blocking; zero uses the global setting.
 	MaxRetries int
-	// Last sign of progress of its worker
+	// Timestamp of the latest worker heartbeat.
 	Heartbeat time.Time
-	// Run open now, zero for none
+	// Active run ID, or 0 if inactive.
 	Run    int64
 	Skills []string
-	// Model, provider and reasoning effort its worker is held to, the profile's own when empty
+	// Per-task model, provider, and reasoning effort overrides.
 	Model, Provider, Effort string
-	// Worked in a goal loop, with the most turns it takes, the default when zero
+	// Whether the task runs in a goal loop and optional max turn limit.
 	Goal      bool
 	GoalTurns int
-	// Session it was made from, which its news wake, empty for none
+	// Originating session ID for notifications, or empty.
 	Session          string
 	BlockKind        string
 	BlockRecurrences int
-	// local-only, OWNER/REPO, or the address of a GitHub pull request
+	// Completion contract: local-only, OWNER/REPO, or PR URL.
 	Contract string
-	// When a scheduled task wakes on its own, zero for an unblock alone
+	// Scheduled wake timestamp; zero requires manual unblock.
 	Until time.Time
 	Role  string
-	// Project the task is linked to, by its id, empty for none
+	// Linked project ID, or empty.
 	Project string
-	// Writable lists the folders its worker changes without asking, besides the session's folder.
+	// Extra writable folders granted to the task worker.
 	Writable []string
 }
 
-// One attempt at a task
+// Run represents a single execution attempt for a task.
 type Run struct {
 	ID   int64
 	Task string
-	// Profile it ran as, and the column it was claimed from, ready or review
+	// Profile name and source column (ready or review).
 	Profile, Lane string
 	Claim         string
-	// Worker session, empty before its first turn
+	// Worker session ID, populated once started.
 	Session string
-	// Times it went on in a session an earlier attempt left, and goal turns taken
+	// Session resume count and completed goal turns.
 	Resumes, Turns int
 	MaxRuntime     time.Duration
 	Heartbeat      time.Time
 	Started, Ended time.Time
-	// How it ended, empty while it goes on
+	// Terminal outcome, summary, and error; empty while running.
 	Outcome, Summary, Error string
 	Metadata                map[string]any
 }
 
-// Something that happened to a task
+// Event represents an entry in a task's audit log.
 type Event struct {
 	ID   int64
 	Task string
-	// Title and assignee of the task, filled by the reads that join them
+	// Task title and assignee populated by joined queries.
 	Title, Assignee string
 	Run             int64
 	Kind            string
@@ -217,17 +216,17 @@ type Event struct {
 	At              time.Time
 }
 
-// Words a person or a worker left on a task
+// Comment represents a note posted on a task.
 type Comment struct {
 	ID           int64
 	Task         string
 	Author, Body string
 	At           time.Time
-	// Run of the worker that wrote it on its own task, zero for a person, a planner or a worker of another task
+	// Originating run ID when posted by the task's active worker, otherwise zero.
 	Run int64
 }
 
-// A file kept with a task
+// Attachment represents a file attached to a task.
 type Attachment struct {
 	ID                     int64
 	Task, Name, Path, Type string
@@ -236,52 +235,52 @@ type Attachment struct {
 	At                     time.Time
 }
 
-// A chat or a session that hears what becomes of a task: where, who, how, and how far it heard
+// Subscription tracks a chat or session subscribed to task lifecycle events.
 type Subscription struct {
 	Task string
-	// Chat app the chat is on, or session for a session of a window
+	// Destination channel type (chat app name or PlaceSession).
 	Place string
-	// Chat on the app, or the id of the session
+	// Chat identifier or session ID.
 	Chat, Thread string
-	// dm, group or channel
+	// Chat kind (dm, group, or channel).
 	Kind string
-	// Person who asked, and the server or workspace the chat is part of
+	// Subscriber user and optional server/workspace scope.
 	Person, Scope string
-	// Profile whose connection or session hears it
+	// Profile owning the notification channel or session.
 	Profile string
-	// notify, notify+wake or wake
+	// Delivery mode: notify, notify+wake, or wake.
 	Mode    string
 	Created time.Time
-	// Last event it was told of, and the last it was pinged for
+	// Cursor IDs of the last delivered and last pinged events.
 	Seen, Pinged int64
-	// Deliveries that failed in a row
+	// Consecutive delivery failure count.
 	Failures int
 }
 
-// Places a subscription goes to besides the chat apps
+// PlaceSession identifies local window session subscriptions.
 const PlaceSession = "session"
 
-// Ways a subscription hears of a task
+// Valid subscription delivery modes.
 const (
 	ModeNotify = "notify"
 	ModeBoth   = "notify+wake"
 	ModeWake   = "wake"
 )
 
-// Columns of tasks in the order scanTask reads them
+// SQL columns matching scanTask field order.
 const taskColumns = "id, title, body, assignee, status, priority, created_by, created_at, started_at, completed_at, workspace_kind, " +
 	"workspace_path, branch, claim, tenant, result, idempotency_key, failures, last_failure, max_runtime, max_retries, heartbeat_at, " +
 	"current_run, skills, model, provider, effort, goal, goal_turns, session, block_kind, block_recurrences, contract, scheduled_until, " +
 	"role, project, writable"
 
-// Columns of runs in the order scanRun reads them
+// SQL columns matching scanRun field order.
 const runColumns = "id, task_id, profile, lane, claim, session, resumes, turns, max_runtime, heartbeat_at, started_at, ended_at, " +
 	"outcome, summary, metadata, error"
 
-// A row a read gives, of a query that returned one or of rows read in turn
+// scanner abstracts *sql.Row and *sql.Rows for row scanning helpers.
 type scanner interface{ Scan(dest ...any) error }
 
-// Task of a row read with taskColumns
+// scanTask scans a row selected with taskColumns into a Task.
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var created, runtime int64
@@ -300,14 +299,14 @@ func scanTask(row scanner) (Task, error) {
 	t.Created, t.Started, t.Completed = time.Unix(created, 0), timeOf(started), timeOf(completed)
 	t.MaxRuntime = time.Duration(runtime) * time.Second
 	t.Heartbeat, t.Run, t.Until = timeOf(heartbeat), run.Int64, timeOf(until)
-	// A list that does not read is no skills rather than a task that can't be shown
+	// Ignore malformed skills JSON so the task remains readable.
 	if json.Unmarshal([]byte(skills), &t.Skills) != nil {
 		t.Skills = nil
 	}
 	return t, nil
 }
 
-// Run of a row read with runColumns
+// scanRun scans a row selected with runColumns into a Run.
 func scanRun(row scanner) (Run, error) {
 	var r Run
 	var runtime, started int64
@@ -324,7 +323,7 @@ func scanRun(row scanner) (Run, error) {
 	return r, nil
 }
 
-// Seconds of the time for a column, NULL for the zero time
+// epoch converts a non-zero time.Time to Unix seconds, or nil for SQL NULL.
 func epoch(at time.Time) any {
 	if at.IsZero() {
 		return nil
@@ -332,7 +331,7 @@ func epoch(at time.Time) any {
 	return at.Unix()
 }
 
-// Time of a column of seconds, the zero time for NULL
+// timeOf converts nullable Unix seconds into time.Time.
 func timeOf(seconds sql.NullInt64) time.Time {
 	if !seconds.Valid {
 		return time.Time{}

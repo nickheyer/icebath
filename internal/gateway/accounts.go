@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the process that holds the lock on an account says of it beside the lock: the profile that connects the account and its settings
-// folder, the process, and since when
+// holder stores lock metadata for the profile currently holding a chat account lock.
 type holder struct {
 	Profile string    `json:"profile"`
 	Folder  string    `json:"folder,omitempty"`
@@ -25,14 +24,13 @@ type holder struct {
 	Since   time.Time `json:"since"`
 }
 
-// One lock on an account and the file of what its holder says
+// accountLock pairs an account lock file path with its holder metadata file path.
 type accountLock struct {
 	lock, said string
 }
 
-// accountLocks returns the locks for the account an app is signed in as, by app and account id: one in the settings folder, which every
-// folder user sees, and one for this user, which all of this user's settings folders see, so no two profiles in any folder connect the same
-// account.
+// accountLocks returns the lock and metadata paths for an app account in both the config directory and the shared cache
+// so no two profiles connect the same account.
 func accountLocks(cfg *config.Config, platform, id string) []accountLock {
 	sum := sha256.Sum256([]byte(platform + "\x00" + id))
 	name := platform + "-" + hex.EncodeToString(sum[:8])
@@ -44,14 +42,12 @@ func accountLocks(cfg *config.Config, platform, id string) []accountLock {
 	return out
 }
 
-// AccountLocks returns the folder in this user's icebath cache with the chat account locks that all the user's settings folders share.
+// AccountLocks returns the shared cache directory for chat account locks across all config directories.
 func AccountLocks() string {
 	return filepath.Join(install.Cache(), "gateway-accounts")
 }
 
-// Takes the locks on the account the connection is signed in as, so no two profiles and no two processes connect the same account at once,
-// which every app answers by taking messages from one of them or from neither: nil once the locks are held, or while the connection tells
-// no account. Why the profile may not connect it, said for the user, when another holds it or no lock can be taken
+// claim acquires account locks for the connection's identity so only one profile or process connects an account at a time.
 func (g *Gateway) claim(link *Link, conn Connection) error {
 	identified, ok := conn.(Identified)
 	if !ok {
@@ -62,7 +58,7 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 		return nil
 	}
 	var releases []func()
-	letGo := func() {
+	releaseAll := func() {
 		for _, release := range slices.Backward(releases) {
 			release()
 		}
@@ -71,22 +67,22 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 	for _, held := range accountLocks(g.config, link.Platform.Name, account.ID) {
 		release, free, err := fsx.TryLock(held.lock)
 		if err != nil {
-			letGo()
-			return fmt.Errorf("%s didn't connect: icebath can't write to %s. Make the folder writable and %s reconnects automatically: %w",
+			releaseAll()
+			return fmt.Errorf("%s could not connect: icebath cannot write to %s. Make the directory writable and %s will reconnect automatically: %w",
 				link.Platform.Title, filepath.Dir(held.lock), link.Platform.Title, err)
 		}
 		if !free {
-			letGo()
+			releaseAll()
 			link.mu.Lock()
 			link.refused = account
 			link.mu.Unlock()
 			return g.elsewhere(link, account, held.said)
 		}
 		if err := fsx.Write(held.said, data, 0o600); err != nil {
-			link.Log().Warn().Err(err).Msg("The owner record for a chat app account lock could not be saved")
+			link.Log().Warn().Err(err).Msg("Could not save account lock owner record")
 		}
 		said := held.said
-		// What the holder said goes before the lock does, so it never stands for the next holder
+		// Remove the metadata file before releasing the lock so it never applies to the next holder.
 		releases = append(releases, func() {
 			os.Remove(said)
 			release()
@@ -94,14 +90,12 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 	}
 	link.mu.Lock()
 	link.refused = Person{}
-	link.account = letGo
+	link.account = releaseAll
 	link.mu.Unlock()
 	return nil
 }
 
-// Why the connection is not made again yet: the account it was refused last, which another profile or another process still connects, as
-// two connections of one account disturb each other, such as by taking each other's messages. Nil once that one let go of the account, and
-// when no account was refused
+// waiting returns an error if the connection's previously rejected account is still locked by another profile or process.
 func (g *Gateway) waiting(link *Link) error {
 	link.mu.Lock()
 	account := link.refused
@@ -117,8 +111,7 @@ func (g *Gateway) waiting(link *Link) error {
 	return nil
 }
 
-// Why the account is not the profile's to connect: the profile that connects it already, in this process, another terminal or another
-// settings folder
+// elsewhere formats an error explaining which profile or process already owns the account lock.
 func (g *Gateway) elsewhere(link *Link, account Person, said string) error {
 	title, who := link.Platform.Title, strs.Filled(account.Name, account.ID)
 	var held holder
@@ -128,18 +121,17 @@ func (g *Gateway) elsewhere(link *Link, account Person, said string) error {
 	where := "another terminal"
 	switch {
 	case held.Profile != "" && held.Folder != "" && held.Folder != g.config.Dir():
-		where = "profile " + held.Profile + " in the settings folder " + filepath.Clean(held.Folder)
+		where = "profile " + held.Profile + " in config directory " + filepath.Clean(held.Folder)
 	case held.Profile != "" && held.PID == os.Getpid():
 		where = "profile " + held.Profile
 	case held.Profile != "":
 		where = "profile " + held.Profile + " in another terminal"
 	}
-	return fmt.Errorf("%s account %s is already connected by %s. Only one profile can use an account at a time: turn %s off in one "+
-		"of them, or give each its own account. icebath retries automatically.", title, who, where, title)
+	return fmt.Errorf("%s account %s is already connected by %s. Only one profile can use an account at a time: disable %s in one "+
+		"profile or use separate accounts. icebath will retry automatically.", title, who, where, title)
 }
 
-// Takes the account of each connection that told it only once it was made, and lets go of a connection whose account another profile or
-// another icebath of this computer connects by then
+// signed acquires account locks for connected links after identity resolution and disconnects duplicates.
 func (g *Gateway) signed() {
 	g.mu.Lock()
 	links := make([]*Link, 0, len(g.links))
@@ -161,7 +153,7 @@ func (g *Gateway) signed() {
 	}
 }
 
-// Lets go of the lock on the account the connection was signed in as, so another profile may connect that account
+// letGo releases the account lock for this connection so another profile can connect the account.
 func (l *Link) letGo() {
 	l.mu.Lock()
 	release := l.account

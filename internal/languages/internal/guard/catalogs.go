@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// A speaker's catalogs file by file: by language id, then by domain file name without .yaml, the catalog
+// Files maps a language ID and domain name (without .yaml) to its parsed catalog.
 type Files map[string]map[string]lang.Catalog
 
-// Loads a speaker's catalogs below the root file by file. It also returns the files that do not parse, each with its place and the reason
+// LoadCatalogs loads all YAML catalogs under root/catalogs and returns any read or parse errors.
 func LoadCatalogs(root, catalogs string) (Files, []string) {
 	out := Files{}
 	var problems []string
@@ -52,7 +52,7 @@ func LoadCatalogs(root, catalogs string) (Files, []string) {
 	return out, problems
 }
 
-// Ids for the sixteen languages icebath carries catalogs for
+// Carried returns the IDs of all non-English languages bundled with icebath.
 func Carried() []string {
 	var ids []string
 	for _, known := range lang.Bundled() {
@@ -63,13 +63,12 @@ func Carried() []string {
 	return ids
 }
 
-// The domain file a text belongs in for a language, below the root
+// fileFor returns the relative catalog file path for text in the given language.
 func fileFor(text Said, id string) string {
 	return text.Domain.Catalogs + "/" + id + "/" + text.Domain.Domain + ".yaml"
 }
 
-// Reports each domain file that lacks texts the tree says, for every carried language, with the YAML lines that add them. The catalogs
-// map has each speaker's files by its catalogs folder
+// Missing reports texts found in the Go tree that are missing from any bundled language catalog.
 func Missing(texts []Said, catalogs map[string]Files) []string {
 	var out []string
 	for _, id := range Carried() {
@@ -85,13 +84,13 @@ func Missing(texts []Said, catalogs map[string]Files) []string {
 		for _, at := range slices.Sorted(maps.Keys(missing)) {
 			keys := missing[at]
 			slices.Sort(keys)
-			out = append(out, fmt.Sprintf("%s lacks %d texts, to add and translate:\n%s", at, len(keys), untranslated(keys, id)))
+			out = append(out, fmt.Sprintf("%s is missing %d texts to add and translate:\n%s", at, len(keys), untranslated(keys, id)))
 		}
 	}
 	return out
 }
 
-// YAML lines that add the keys with empty words, with the forms a plural needs in the language
+// untranslated formats missing keys as empty YAML catalog entries for the language.
 func untranslated(keys []string, id string) string {
 	var lines strings.Builder
 	for _, key := range keys {
@@ -108,8 +107,7 @@ func untranslated(keys []string, id string) string {
 	return lines.String()
 }
 
-// Reports each key in a speaker's files that the tree no longer says: no folder in its domain says it, it is not registry copy anywhere
-// in the tree, and structural reports it is not a structural name
+// Unsaid reports catalog keys that are no longer referenced by code, registry text, or structural names.
 func Unsaid(texts []Said, catalogs string, files Files, structural func(key string) bool) []string {
 	saidIn := map[string]map[string]bool{}
 	copies := map[string]bool{}
@@ -130,8 +128,7 @@ func Unsaid(texts []Said, catalogs string, files Files, structural func(key stri
 		for _, name := range slices.Sorted(maps.Keys(files[id])) {
 			for _, key := range slices.Sorted(maps.Keys(files[id][name])) {
 				if !saidIn[name][key] && !copies[key] && !structural(key) {
-					out = append(out, fmt.Sprintf("%s/%s/%s.yaml has %q, and no folder in the %s domain says it now", catalogs, id, name, key,
-						name))
+					out = append(out, fmt.Sprintf("%s/%s/%s.yaml has unused key %q in domain %s", catalogs, id, name, key, name))
 				}
 			}
 		}
@@ -139,7 +136,7 @@ func Unsaid(texts []Said, catalogs string, files Files, structural func(key stri
 	return out
 }
 
-// Reports each plural entry in a speaker's files with forms other than exactly the forms its language's CLDR rules use for whole numbers
+// Unformed reports plural catalog entries whose forms do not match the language's required CLDR integer forms.
 func Unformed(catalogs string, files Files) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(files)) {
@@ -151,8 +148,8 @@ func Unformed(catalogs string, files Files) []string {
 					continue
 				}
 				if has := entry.Named(); !slices.Equal(has, needed) {
-					out = append(out, fmt.Sprintf("%s/%s/%s.yaml: %q has the forms %s, and %s needs %s", catalogs, id, name, key,
-						formNames(has), id, formNames(needed)))
+					out = append(out, fmt.Sprintf("%s/%s/%s.yaml: %q has forms [%s], expected [%s] for %s", catalogs, id, name, key,
+						formNames(has), formNames(needed), id))
 				}
 			}
 		}
@@ -160,10 +157,7 @@ func Unformed(catalogs string, files Files) []string {
 	return out
 }
 
-// Reports each form of a plural entry in a speaker's files that says more than its own words. The check says every form for a count its
-// language gives that form, a whole count where one exists and otherwise a fraction, with arguments matching the kinds the format verbs in
-// its English take. A form must then have none of fmt's marks for an extra argument, a missing argument or an argument with the wrong
-// kind, a form that leaves the count out included. The function n says a plural in a language, and a test gives (*lang.Language).N
+// Misformed reports plural forms that produce fmt error markers (%!) when formatted with sample arguments.
 func Misformed(catalogs string, files Files, n func(l *lang.Language, count any, one, other string, args ...any) string) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(files)) {
@@ -185,12 +179,12 @@ func Misformed(catalogs string, files Files, n func(l *lang.Language, count any,
 				for _, form := range entry.Named() {
 					count, ok := countOf(l, form)
 					if !ok {
-						out = append(out, fmt.Sprintf("%s/%s/%s.yaml: %q has the form %s, and no count takes it in %s", catalogs, id, name, key,
+						out = append(out, fmt.Sprintf("%s/%s/%s.yaml: %q defines form %q, which is unused in %s", catalogs, id, name, key,
 							lang.FormName(form), id))
 						continue
 					}
 					if said := n(l, count, one, other, args...); strings.Contains(said, "%!") {
-						out = append(out, fmt.Sprintf("%s/%s/%s.yaml: the %s form for %q says %q for %v", catalogs, id, name,
+						out = append(out, fmt.Sprintf("%s/%s/%s.yaml: form %s of %q formatted as %q for count %v", catalogs, id, name,
 							lang.FormName(form), key, said, count))
 					}
 				}
@@ -200,9 +194,7 @@ func Misformed(catalogs string, files Files, n func(l *lang.Language, count any,
 	return out
 }
 
-// A count the language's CLDR rules give the form: the smallest whole count up to a thousand, or one of three past a million, otherwise
-// a fraction, since the form other in Russian and Ukrainian is the form for a count with a fraction, which a length of time passes to N
-// (1.5 seconds). False for a form no count takes. lang.Needed gives the same forms, so this covers every form a catalog needs
+// countOf returns a representative integer or decimal count that selects form under the language's CLDR rules.
 func countOf(l *lang.Language, form plural.Form) (any, bool) {
 	counts := make([]int, 0, 1004)
 	for n := range 1001 {
@@ -213,7 +205,7 @@ func countOf(l *lang.Language, form plural.Form) (any, bool) {
 			return n, true
 		}
 	}
-	// Each fraction with the operands the rules read: the whole part, the count of fraction digits, and the fraction digits
+	// Test fractional counts with explicit CLDR operands (integer part, visible digit count, fraction digits).
 	for _, x := range []struct {
 		value            float64
 		whole, digits, f int
@@ -225,18 +217,17 @@ func countOf(l *lang.Language, form plural.Form) (any, bool) {
 	return nil, false
 }
 
-// The argument a format verb reads its width or its precision from, written the way lang.Verbs writes it
+// starred matches explicit argument-indexed width/precision verbs such as %*[1]d.
 var starred = regexp.MustCompile(`\*\[([0-9]+)\]`)
 
-// Arguments for a format, one for each it takes, each matching the kind its format verb formats: a whole number, a fraction, a switch, an
-// error, or words for any other kind
+// standIns builds dummy format arguments matching the types expected by format's verbs.
 func standIns(format string) []any {
 	args := make([]any, lang.Takes(format))
 	for i := range args {
 		args[i] = "x"
 	}
 	for _, verb := range lang.Verbs(format) {
-		// A width or a precision read from an argument reads a whole number
+		// Argument-indexed width and precision flags require an integer.
 		for _, star := range starred.FindAllStringSubmatch(verb.Verb, -1) {
 			if n, err := strconv.Atoi(star[1]); err == nil && n >= 1 && n <= len(args) {
 				args[n-1] = 7
@@ -256,7 +247,7 @@ func standIns(format string) []any {
 	return args
 }
 
-// The form names, joined
+// formNames joins plural form names into a comma-separated string.
 func formNames(forms []plural.Form) string {
 	var names []string
 	for _, form := range forms {
@@ -265,10 +256,8 @@ func formNames(forms []plural.Form) string {
 	return strings.Join(names, ", ")
 }
 
-// Reports what keeps the speakers' files from being whole. Each speaker has exactly the sixteen carried languages, each language with the
-// same domain files. A key in two files for one language, in one speaker or in two, has the same words in both. No English, form or
-// context in a key or at a call site has a character from the key marks (lang.Marked). The catalogs map has each speaker's files by its
-// catalogs folder
+// Whole verifies that all speakers have the 16 required languages, identical domain files,
+// consistent translations per language, and no lang.Marked separator characters.
 func Whole(texts []Said, catalogs map[string]Files) []string {
 	var out []string
 	want := slices.Sorted(slices.Values(Carried()))
@@ -276,7 +265,7 @@ func Whole(texts []Said, catalogs map[string]Files) []string {
 	for _, speaker := range slices.Sorted(maps.Keys(catalogs)) {
 		files := catalogs[speaker]
 		if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
-			out = append(out, fmt.Sprintf("%s has the languages %v, and icebath carries catalogs for %v", speaker, got, want))
+			out = append(out, fmt.Sprintf("%s has languages %v, expected %v", speaker, got, want))
 		}
 		var names []string
 		if ids := slices.Sorted(maps.Keys(files)); len(ids) > 0 {
@@ -284,7 +273,7 @@ func Whole(texts []Said, catalogs map[string]Files) []string {
 		}
 		for _, id := range slices.Sorted(maps.Keys(files)) {
 			if got := slices.Sorted(maps.Keys(files[id])); !slices.Equal(got, names) {
-				out = append(out, fmt.Sprintf("%s/%s has the files %v, and the other languages have %v", speaker, id, got, names))
+				out = append(out, fmt.Sprintf("%s/%s has domain files %v, expected %v", speaker, id, got, names))
 			}
 			if seen[id] == nil {
 				seen[id] = map[string]lang.Entry{}
@@ -293,12 +282,11 @@ func Whole(texts []Said, catalogs map[string]Files) []string {
 				for _, key := range slices.Sorted(maps.Keys(files[id][name])) {
 					entry := files[id][name][key]
 					if before, ok := seen[id][key]; ok && !same(before, entry) {
-						out = append(out, fmt.Sprintf("%s/%s/%s.yaml gives %q other words than another file for the language", speaker, id,
-							name, key))
+						out = append(out, fmt.Sprintf("%s/%s/%s.yaml has conflicting translation for %q", speaker, id, name, key))
 					}
 					seen[id][key] = entry
 					if english, one, context, _ := lang.Parts(key); lang.Marked(english) || lang.Marked(one) || lang.Marked(context) {
-						out = append(out, fmt.Sprintf("%s/%s/%s.yaml: the English for %q has a key mark", speaker, id, name, key))
+						out = append(out, fmt.Sprintf("%s/%s/%s.yaml: key %q contains a reserved lang.Marked character", speaker, id, name, key))
 					}
 				}
 			}
@@ -306,13 +294,13 @@ func Whole(texts []Said, catalogs map[string]Files) []string {
 	}
 	for _, text := range texts {
 		if text.Marked {
-			out = append(out, fmt.Sprintf("%s: the English for %q has a key mark", text.At, text.Key))
+			out = append(out, fmt.Sprintf("%s: key %q contains a reserved lang.Marked character", text.At, text.Key))
 		}
 	}
 	return out
 }
 
-// Whether two entries have the same words
+// same reports whether two catalog entries have identical text and plural forms.
 func same(a, b lang.Entry) bool {
 	return a.Text == b.Text && maps.Equal(a.Forms, b.Forms)
 }

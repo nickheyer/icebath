@@ -17,14 +17,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most threads remembered as gone, past which the memory starts over
+// Maximum deleted thread root IDs cached before clearing.
 const goneKept = 512
 
-// Send posts the message in the chat's thread when the chat has a thread. Its files are uploaded and attached five per post, because the
-// server accepts at most five files per post, and the text and the choices go with the first post. The users that the text mentions are
-// mentioned by their server names, and any other name in the text does not mention anyone, because names in the agent's text are not
-// mentions. A message for a single user is shown only to that user when the server allows the bot to do that, and is posted in the chat
-// otherwise
+// Send uploads files in batches of 5 and posts text and interactive buttons in the target channel or thread.
+// Explicit gateway mentions resolve to @username, and other @mentions in text are suppressed via disable_mentions.
 func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	text, calls := b.called(out.Text, out.Mentions)
 	if out.Private && len(out.Files) == 0 && b.private(ctx, place, out, text) {
@@ -40,8 +37,7 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	}
 	var sent gateway.Sent
 	text, props := linked(text, out.Buttons), b.props(out, calls)
-	// Names and links can take the text past the server's limit, so it is split into several posts, and the choices and files go with
-	// the last
+	// Mention expansion and appended links can exceed MaxPostSize, so split and attach buttons/files to the last post.
 	if parts := b.split(text); len(parts) > 1 {
 		for _, part := range parts[:len(parts)-1] {
 			id, err := b.post(ctx, place, map[string]any{"channel_id": place.ID, "message": part}, out.Role == gateway.Answer)
@@ -69,7 +65,7 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	return sent, nil
 }
 
-// The text with each person it calls written as the server calls them, by their user name, and whether it calls anyone
+// called rewrites explicit gateway.Mention spans to @username and reports whether any mention was applied.
 func (b *bot) called(text string, mentions []gateway.Mention) (string, bool) {
 	calls := false
 	for _, mention := range mentions {
@@ -85,7 +81,7 @@ func (b *bot) called(text string, mentions []gateway.Mention) (string, bool) {
 	return text, calls
 }
 
-// The user name of a person, from the alias that calls them on the server. Empty where none is known
+// handle returns the Mattermost @username (without leading @) from the user's aliases.
 func handle(person gateway.Person) string {
 	for _, alias := range person.Aliases {
 		if name, ok := strings.CutPrefix(alias, "@"); ok && name != "" {
@@ -95,7 +91,7 @@ func handle(person gateway.Person) string {
 	return ""
 }
 
-// What a post carries beside its text: that the names in it call nobody, unless it calls people on purpose, and the choices under it
+// props builds Mattermost post props controlling mention suppression and interactive attachments.
 func (b *bot) props(out gateway.Outgoing, calls bool) map[string]any {
 	props := map[string]any{}
 	if !calls {
@@ -107,7 +103,7 @@ func (b *bot) props(out gateway.Outgoing, calls bool) map[string]any {
 	return props
 }
 
-// The text with the buttons that open an address written under it as links, as a post of Mattermost has no such buttons
+// linked appends URL buttons as Markdown links because Mattermost integration actions do not open external URLs.
 func linked(text string, rows [][]gateway.Button) string {
 	var links []string
 	for _, row := range rows {
@@ -123,8 +119,7 @@ func linked(text string, rows [][]gateway.Button) string {
 	return strings.TrimSpace(text + "\n\n" + strings.Join(links, " · "))
 }
 
-// Shows a message to one person alone: the answer of a slash command at the address the server gave with it, or a post only the user
-// it is for sees, which the server lets a bot make where its account may. False when neither was done, so it is posted in the chat
+// private tries to deliver a message ephemerally via slash command response_url or /posts/ephemeral. It returns false to fall back to a public post.
 func (b *bot) private(ctx context.Context, place gateway.Chat, out gateway.Outgoing, text string) bool {
 	if address := b.answerTo(out.Reply); address != "" {
 		asking, cancel := context.WithTimeout(ctx, callLimit)
@@ -133,7 +128,7 @@ func (b *bot) private(ctx context.Context, place gateway.Chat, out gateway.Outgo
 		if err == nil {
 			return true
 		}
-		b.link.Log().Debug().Err(err).Msg("A slash command's answer could not be shown only to its sender")
+		b.link.Log().Debug().Err(err).Msg("Failed to post ephemeral slash command response")
 	}
 	if out.To.ID == "" {
 		return false
@@ -143,21 +138,19 @@ func (b *bot) private(ctx context.Context, place gateway.Chat, out gateway.Outgo
 		shown["root_id"] = place.Thread
 	}
 	if err := b.call(ctx, http.MethodPost, "/posts/ephemeral", map[string]any{"user_id": out.To.ID, "post": shown}, nil); err != nil {
-		b.link.Log().Debug().Err(err).Msg("A notice could not be shown to a single user, so it is posted in the chat")
+		b.link.Log().Debug().Err(err).Msg("Failed to post ephemeral message, falling back to channel post")
 		return false
 	}
 	return true
 }
 
-// post posts in the chat's thread when the chat has a thread. An answer's thread can be missing because its first post was deleted. The
-// answer then goes to the channel, and its first post there starts with a line that explains the move, because the user is waiting for
-// the answer. Every later answer post goes to the channel too, because a growing reply counts as the answer from its first post. Any other
-// post for a missing thread, such as the reply's status lines, is dropped permanently, because a retry can't fix it
+// post creates a post in place.Thread (when set). If the thread's root post was deleted, answers fall back to the channel with a short
+// notice, while non-answer posts (such as status updates) fail permanently.
 func (b *bot) post(ctx context.Context, place gateway.Chat, body map[string]any, answer bool) (string, error) {
 	var posted post
 	if place.Thread != "" && b.lost(place.Thread) {
 		if !answer {
-			return "", gateway.Refuse(errors.New("The thread the post was for is gone."))
+			return "", gateway.Refuse(errors.New("Target thread root post no longer exists."))
 		}
 		place.Thread = ""
 	}
@@ -173,13 +166,13 @@ func (b *bot) post(ctx context.Context, place gateway.Chat, body map[string]any,
 		b.gone[place.Thread] = true
 		b.mu.Unlock()
 		if !answer {
-			return "", gateway.Refuse(fmt.Errorf("The thread the post was for is gone: %w", err))
+			return "", gateway.Refuse(fmt.Errorf("Target thread root post no longer exists: %w", err))
 		}
 		b.link.Log().Warn().Str("channel", place.ID).Str("thread", place.Thread).
-			Msg("An answer's thread is gone, so the answer is posted in the channel")
+			Msg("Reply thread root was deleted, posting answer to channel instead")
 		delete(body, "root_id")
 		text, _ := body["message"].(string)
-		body["message"] = strings.TrimSpace("The thread this answers is gone, so the answer is posted here.\n\n" + text)
+		body["message"] = strings.TrimSpace("Original thread was deleted, so this reply is posted in the channel.\n\n" + text)
 		err = b.call(ctx, http.MethodPost, "/posts", body, &posted)
 	}
 	if err != nil {
@@ -188,15 +181,14 @@ func (b *bot) post(ctx context.Context, place gateway.Chat, body map[string]any,
 	return posted.ID, nil
 }
 
-// Whether the thread was found gone
+// lost reports whether thread was previously observed as deleted.
 func (b *bot) lost(thread string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.gone[thread]
 }
 
-// Whether the server refused a post for the thread it names, which no longer has its first post. The server names the root of the thread
-// in such a refusal, so one that names the post alone, such as one of a message too long, is none
+// rootless reports whether err indicates the target root_id thread post is missing or invalid.
 func rootless(err error) bool {
 	said := strings.ToLower(err.Error())
 	names := func(words ...string) bool {
@@ -205,8 +197,7 @@ func rootless(err error) bool {
 	return names("root_id", "rootid", "root id", "thread") && names("invalid", "not found", "does not exist", "missing")
 }
 
-// Uploads a file to the channel and gives the id the server keeps it under, again after the wait the server names where it turned the
-// upload away for coming too often
+// upload transfers file to Mattermost, retrying short rate limits.
 func (b *bot) upload(ctx context.Context, place gateway.Chat, file gateway.File) (string, error) {
 	for tries := 1; ; tries++ {
 		id, err := b.uploadOnce(ctx, place, file)
@@ -220,7 +211,7 @@ func (b *bot) upload(ctx context.Context, place gateway.Chat, file gateway.File)
 	}
 }
 
-// Uploads a file to the channel once
+// uploadOnce performs a single multipart file upload to Mattermost.
 func (b *bot) uploadOnce(ctx context.Context, place gateway.Chat, file gateway.File) (string, error) {
 	body, _, err := b.link.Open(ctx, file)
 	if err != nil {
@@ -239,13 +230,12 @@ func (b *bot) uploadOnce(ctx context.Context, place gateway.Chat, file gateway.F
 		return "", err
 	}
 	if len(uploaded.Files) == 0 {
-		return "", errors.New("The Mattermost server did not return a file for the upload.")
+		return "", errors.New("Mattermost upload response did not include a file ID.")
 	}
 	return uploaded.Files[0].ID, nil
 }
 
-// Edit changes the text of a post the bot wrote and the choices under it, the names in it calling only the people it calls on purpose.
-// When names and links take the text past the server's limit, the post takes the first part and the rest goes in new posts after it.
+// Edit patches an existing post with the first split chunk and posts any overflow chunks as follow-up messages.
 func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gateway.Outgoing) error {
 	text, calls := b.called(out.Text, out.Mentions)
 	parts := b.split(linked(text, out.Buttons))
@@ -264,7 +254,7 @@ func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gatew
 	return nil
 }
 
-// split gives the text in parts within the server's post limit, the way the host splits a reply, so no character is lost.
+// split divides text into chunks fitting the server's MaxPostSize rune limit.
 func (b *bot) split(text string) []string {
 	return gateway.Split(text, limitOf(b.link.Config), func(part string) string { return part }, utf8.RuneCountInString)
 }
@@ -273,7 +263,7 @@ func (b *bot) Delete(ctx context.Context, _ gateway.Chat, id string) error {
 	return b.call(ctx, http.MethodDelete, "/posts/"+url.PathEscape(id), nil, nil)
 }
 
-// Shows that the bot is writing, which the server keeps showing for a few seconds
+// Typing sends a typing indicator for the channel or thread.
 func (b *bot) Typing(ctx context.Context, place gateway.Chat) error {
 	body := map[string]any{"channel_id": place.ID}
 	if place.Thread != "" {
@@ -298,7 +288,7 @@ func (b *bot) Unreact(ctx context.Context, _ gateway.Chat, id, emoji string) err
 	return b.call(ctx, http.MethodDelete, "/users/me/posts/"+url.PathEscape(id)+"/reactions/"+url.PathEscape(name), nil, nil)
 }
 
-// Pins a post in its channel
+// Pin pins a post in its channel.
 func (b *bot) Pin(ctx context.Context, _ gateway.Chat, id string) error {
 	return b.call(ctx, http.MethodPost, "/posts/"+url.PathEscape(id)+"/pin", nil, nil)
 }
@@ -307,16 +297,16 @@ func (b *bot) Unpin(ctx context.Context, _ gateway.Chat, id string) error {
 	return b.call(ctx, http.MethodPost, "/posts/"+url.PathEscape(id)+"/unpin", nil, nil)
 }
 
-// A thread of Mattermost is the post it hangs under, so starting one under a post is answering there
+// Thread attaches a thread root post ID to place.
 func (b *bot) Thread(_ context.Context, place gateway.Chat, under, _ string) (gateway.Chat, error) {
 	if under == "" {
-		return gateway.Chat{}, errors.New("A Mattermost thread needs a root post.")
+		return gateway.Chat{}, errors.New("Mattermost thread requires a root post ID.")
 	}
 	place.Thread = under
 	return place, nil
 }
 
-// Reads the bytes of a file a user posted
+// Fetch downloads an attachment file from the Mattermost API.
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, b.base+"/api/v4/files/"+url.PathEscape(file.ID), nil)
 	if err != nil {
@@ -329,7 +319,7 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	}
 	if response.StatusCode/100 != 2 {
 		response.Body.Close()
-		return nil, fmt.Errorf("The Mattermost server answered %s for the file.", response.Status)
+		return nil, fmt.Errorf("Mattermost returned %s while downloading the file.", response.Status)
 	}
 	return response.Body, nil
 }

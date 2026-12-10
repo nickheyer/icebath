@@ -29,13 +29,10 @@ type landers struct {
 	guards    *tools.Registry
 }
 
-// Resolve returns the id that a provider's own listing gives for a model name written in another program's setup, and whether the provider
-// could be listed and lists a match. provider is a provider id in the profile.
+// Resolve maps a source model name to a listed model ID for the given profile provider.
 type Resolve func(ctx context.Context, cfg *config.Config, provider, written string) (id string, ok bool)
 
-// Register adds the landers for the parts of another agent's setup that the agent itself takes: its model and thinking effort, its helper
-// models, its identity in the profile's SOUL.md, and its instruction files in its working folders. resolve turns a model name written in the
-// setup into the id the provider lists. guards refuse an instruction file that leads where the tools may not read.
+// Register adds migration landers for models, SOUL.md identity, and folder instruction files.
 func Register(registry *migrate.Registry, providers *provider.Registry, resolve Resolve, guards *tools.Registry) {
 	l := landers{providers: providers, resolve: resolve, guards: guards}
 	registry.Register(migrate.Landers{
@@ -45,8 +42,7 @@ func Register(registry *migrate.Registry, providers *provider.Registry, resolve 
 	})
 }
 
-// Finds the provider of the profile the model names: one of that name, otherwise the first of that kind, otherwise the first whose title
-// says it; the kind it is of when the profile has none of it yet. Why when icebath knows neither
+// provider resolves a configured provider instance ID or matching provider Spec for name.
 func (l landers) provider(cfg *config.Config, name string) (string, provider.Spec, string) {
 	instances := l.providers.Instances(cfg)
 	if name == "" {
@@ -56,7 +52,7 @@ func (l landers) provider(cfg *config.Config, name string) (string, provider.Spe
 		if len(instances) > 0 {
 			return instances[0].ID, provider.Spec{}, ""
 		}
-		return "", provider.Spec{}, "It has no provider, and the profile has no provider yet."
+		return "", provider.Spec{}, "No provider specified, and the profile has no configured provider yet."
 	}
 	slug := migrate.Slug(name, "")
 	for _, match := range []func(provider.Instance) bool{
@@ -74,12 +70,10 @@ func (l landers) provider(cfg *config.Config, name string) (string, provider.Spe
 	if spec, ok := l.providers.Spec(name); ok {
 		return "", spec, ""
 	}
-	return "", provider.Spec{}, "The profile has no provider " + name + ", and icebath has no provider kind with that name."
+	return "", provider.Spec{}, "The profile has no provider " + name + ", and icebath has no built-in provider with that name."
 }
 
-// Match returns the listed id for a written model name: the row with exactly that id, then the single chat row with an id that contains the
-// name, then the newest by release date among several chat rows with such ids. ok is false when no row contains the name, or when several do
-// and the listing gives none of them a date.
+// Match finds the best catalog model ID for written: exact match, unique chat substring, or newest dated chat match.
 func Match(rows []provider.Facts, written string) (string, bool) {
 	written = strings.TrimSpace(written)
 	if written == "" {
@@ -95,7 +89,7 @@ func Match(rows []provider.Facts, written string) (string, bool) {
 			matched = append(matched, row)
 		}
 	}
-	// A model the provider still serves wins over one it marks deprecated
+	// Prefer non-deprecated models when both active and deprecated models match.
 	if served := slices.DeleteFunc(slices.Clone(matched), func(row provider.Facts) bool { return row.Deprecated }); len(served) > 0 {
 		matched = served
 	}
@@ -117,7 +111,7 @@ func Match(rows []provider.Facts, written string) (string, bool) {
 	return matched[newest].ID, true
 }
 
-// Listed returns a Resolve that reads the provider's listing through the profile's credentials and matches the written name against it.
+// Listed returns a Resolve function backed by the live provider catalog.
 func Listed(providers *provider.Registry, creds *credentials.Registry, catalog *models.Registry) Resolve {
 	return func(ctx context.Context, cfg *config.Config, id, written string) (string, bool) {
 		instance, ok := providers.Instance(cfg, id)
@@ -136,14 +130,13 @@ func Listed(providers *provider.Registry, creds *credentials.Registry, catalog *
 	}
 }
 
-// unlisted returns the note for a model name that did not match a listed model and lands as written.
+// unlisted formats a warning note when a model name cannot be matched against the provider catalog.
 func unlisted(name, provider string) string {
-	return provider + " could not be listed, or does not list a model matching " + name + ", so the name is kept as written. Pick the model " +
+	return provider + " could not be listed, or does not list a model matching " + name + ", so the name is preserved as written. Pick the model " +
 		"with /model once the provider is connected."
 }
 
-// listed resolves the written model name against the listing for the profile's provider id. It returns the name to land and, when the name
-// did not match a listed model, a note about it. With no such provider in the profile yet, the name lands as written.
+// listed resolves name against the provider catalog, returning the original name with a note if unresolved.
 func (l landers) listed(ctx context.Context, cfg *config.Config, id string, spec provider.Spec, name string) (string, string) {
 	title := strs.Filled(spec.DisplayName, spec.Name)
 	if id != "" {
@@ -159,8 +152,7 @@ func (l landers) listed(ctx context.Context, cfg *config.Config, id string, spec
 	return name, unlisted(name, strs.Filled(title, id))
 }
 
-// keys returns the provider and model settings that an imported model lands in: the agent's settings, or the auxiliary settings for the
-// model's helper task.
+// keys returns the config keys for the imported model's provider and model.
 func keys(v migrate.Model) (string, string) {
 	if v.Task == "" {
 		return agentconfig.Provider, agentconfig.Model
@@ -169,7 +161,7 @@ func keys(v migrate.Model) (string, string) {
 	return at + auxiliaryconfig.Provider, at + auxiliaryconfig.Model
 }
 
-// Settings a model of another agent sets, with the values it gives them, the provider being the one of the profile it resolved to
+// sets builds key-value config updates for an imported model and optional agent settings.
 func sets(v migrate.Model, provider string) [][2]any {
 	var out [][2]any
 	if strings.TrimSpace(v.Name) != "" {
@@ -191,8 +183,7 @@ func sets(v migrate.Model, provider string) [][2]any {
 	return out
 }
 
-// landing returns the provider setting's value for a model on the profile's provider id: the id, or for a helper model on the agent's
-// provider, the choice that follows the session's provider.
+// landing returns the provider value to write: id, or auxiliaryconfig.Main when a helper uses the agent's provider.
 func landing(cfg *config.Config, v migrate.Model, id string) string {
 	if v.Task != "" && (v.Provider == "" || id == cfg.GetString(agentconfig.Provider)) {
 		return auxiliaryconfig.Main
@@ -200,7 +191,7 @@ func landing(cfg *config.Config, v migrate.Model, id string) string {
 	return id
 }
 
-// subject returns the start of an imported model's outcome sentence: the agent, or the helper for the model's task.
+// subject returns the action summary prefix for an imported model.
 func subject(v migrate.Model) string {
 	if v.Task == "" {
 		return "The agent answers"
@@ -208,7 +199,7 @@ func subject(v migrate.Model) string {
 	return "The " + v.Task + " helper answers"
 }
 
-// Digest of what the settings of the keys hold now, which tells a later import or an undo whether they changed since
+// holding computes a digest of the current config values for keys.
 func holding(cfg *config.Config, keys []string) string {
 	values := map[string]any{}
 	for _, key := range keys {
@@ -217,7 +208,7 @@ func holding(cfg *config.Config, keys []string) string {
 	return migrate.Digest(values)
 }
 
-// The key each change sets, in their order
+// keysOf extracts config keys from change pairs in order.
 func keysOf(changes [][2]any) []string {
 	var out []string
 	for _, change := range changes {
@@ -226,7 +217,7 @@ func keysOf(changes [][2]any) []string {
 	return out
 }
 
-// Model as a user reads it, its provider first
+// named formats provider and model for display.
 func named(provider, model string) string {
 	if provider == "" {
 		return model
@@ -234,7 +225,7 @@ func named(provider, model string) string {
 	return provider + " / " + model
 }
 
-// What a model thing sets besides the model, in words
+// besides formats non-model agent settings (effort, max turns, run budget) as prose fragments.
 func besides(v migrate.Model) []string {
 	var out []string
 	if v.Effort != "" {
@@ -254,7 +245,7 @@ func (l landers) planModel(ctx context.Context, cfg *config.Config, thing migrat
 	more := besides(v)
 	if strings.TrimSpace(v.Name) == "" {
 		if len(more) == 0 || v.Task != "" {
-			return migrate.Fit{State: migrate.Refused, Why: "It has no model and no agent settings."}
+			return migrate.Fit{State: migrate.Refused, Why: "No model name or agent settings provided."}
 		}
 		changes := sets(v, "")
 		fit := migrate.Fit{To: "Model", Digest: holding(cfg, keysOf(changes)), Does: "The agent answers " + strs.And(more)}
@@ -267,7 +258,7 @@ func (l landers) planModel(ctx context.Context, cfg *config.Config, thing migrat
 		case same:
 			fit.State, fit.Does = migrate.Same, "The agent answers "+strs.And(more)+" already"
 		case written:
-			fit.State, fit.Held, fit.Settles = migrate.Differs, "the profile sets how the agent answers already", []migrate.Settle{migrate.Replace}
+			fit.State, fit.Held, fit.Settles = migrate.Differs, "the profile already configures how the agent answers", []migrate.Settle{migrate.Replace}
 		default:
 			fit.State = migrate.Fresh
 		}
@@ -286,8 +277,8 @@ func (l landers) planModel(ctx context.Context, cfg *config.Config, thing migrat
 	var notes []string
 	if id == "" {
 		target = named(strs.Filled(spec.DisplayName, spec.Name), v.Name)
-		notes = append(notes, "It needs the "+strs.Filled(spec.DisplayName, spec.Name)+" provider, which comes with this setup or is added on "+
-			"the Providers page.")
+		notes = append(notes, "Requires the "+strs.Filled(spec.DisplayName, spec.Name)+" provider (included in this import or added on "+
+			"the Providers page).")
 	}
 	if note != "" {
 		notes = append(notes, note)
@@ -356,16 +347,16 @@ func (l landers) landModel(ctx context.Context, cfg *config.Config, thing migrat
 	return migrate.Landed{Did: migrate.Replaced, Name: modelKey, Before: before, Parts: parts, Digest: holding(cfg, parts), Said: said}, nil
 }
 
-// current returns the provider and model that the profile now sets in an imported model's settings.
+// current formats the active provider and model configured for v.
 func current(cfg *config.Config, v migrate.Model) string {
 	providerKey, modelKey := keys(v)
 	return named(cfg.GetString(providerKey), cfg.GetString(modelKey))
 }
 
-// Puts the settings of the model back as they were before the import, unless they changed since
+// undoModel restores prior model settings if they have not been modified since import.
 func (l landers) undoModel(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	if holding(cfg, landed.Parts) != landed.Digest {
-		return "The agent settings changed after the import, so they were left alone.", nil
+		return "Agent settings changed after the import, so they were left unchanged.", nil
 	}
 	before, _ := landed.Before.(map[string]any)
 	for _, key := range landed.Parts {
@@ -380,12 +371,12 @@ func (l landers) undoModel(_ context.Context, cfg *config.Config, landed migrate
 	return subject(v) + " with " + current(cfg, v) + " again, as before the import.", nil
 }
 
-// Path of the profile's SOUL.md
+// soul returns the path to the active profile's SOUL.md file.
 func soul(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "SOUL.md")
 }
 
-// Text of a file, and whether it is there
+// read returns the file contents and whether the file exists.
 func read(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -394,7 +385,7 @@ func read(path string) (string, bool) {
 	return string(data), true
 }
 
-// Text an identity is written as: its name as the heading, then its text
+// identityText formats an Identity with a markdown heading if needed.
 func identityText(v migrate.Identity) string {
 	text := strings.TrimSpace(v.Text)
 	if v.Name != "" && !strings.HasPrefix(text, "#") {
@@ -406,19 +397,19 @@ func identityText(v migrate.Identity) string {
 func (l landers) planIdentity(_ context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
 	v, _ := thing.Value.(migrate.Identity)
 	if strings.TrimSpace(v.Text) == "" {
-		return migrate.Fit{State: migrate.Refused, Why: "It says nothing."}
+		return migrate.Fit{State: migrate.Refused, Why: "Identity content is empty."}
 	}
 	path := soul(cfg)
 	held, there := read(path)
 	fit := migrate.Fit{To: fsx.Tilde(path), Digest: migrate.Digest(held)}
 	switch {
 	case there && strings.Contains(held, strings.TrimSpace(v.Text)):
-		fit.State, fit.Does = migrate.Same, "SOUL.md says it already"
+		fit.State, fit.Does = migrate.Same, "SOUL.md already contains this identity"
 	case !there || strings.TrimSpace(held) == "" || strings.TrimSpace(held) == strings.TrimSpace(provider.Persona):
-		fit.State, fit.Does = migrate.Fresh, "Writes who the agent is into SOUL.md, in place of the identity it starts with"
+		fit.State, fit.Does = migrate.Fresh, "Writes agent identity to SOUL.md, replacing the default identity"
 	default:
-		fit.State, fit.Held = migrate.Differs, "SOUL.md says who the agent is otherwise"
-		fit.Does, fit.Settles = "Writes who the agent is into SOUL.md", []migrate.Settle{migrate.Replace, migrate.Merge}
+		fit.State, fit.Held = migrate.Differs, "SOUL.md has custom content"
+		fit.Does, fit.Settles = "Writes agent identity to SOUL.md", []migrate.Settle{migrate.Replace, migrate.Merge}
 	}
 	return fit
 }
@@ -428,13 +419,12 @@ func (l landers) landIdentity(_ context.Context, cfg *config.Config, thing migra
 	return write(soul(cfg), soul(cfg), identityText(v), settle, 0o600, "SOUL.md")
 }
 
-// Path of an instruction file in its folder
+// instructions returns the target path for an instruction file within its folder.
 func instructions(v migrate.Instructions) string {
 	return filepath.Join(fsx.ExpandHome(v.Folder), filepath.Base(v.Name))
 }
 
-// The target of the instruction file there, its links followed, and whether the import may read it and write in its place: nothing is
-// there, or the target lies in the folder's project and no guard of the tools refuses reading it
+// admitted resolves symlinks and checks whether the instruction file is inside the project and readable by tools.
 func (l landers) admitted(cfg *config.Config, v migrate.Instructions) (string, bool) {
 	path := instructions(v)
 	if !fsx.Lexists(path) {
@@ -446,26 +436,26 @@ func (l landers) admitted(cfg *config.Config, v migrate.Instructions) (string, b
 func (l landers) planInstructions(_ context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
 	v, _ := thing.Value.(migrate.Instructions)
 	if strings.TrimSpace(v.Folder) == "" {
-		return migrate.Fit{State: migrate.Refused, Why: "Give a target folder to import it."}
+		return migrate.Fit{State: migrate.Refused, Why: "Specify a target folder for the import."}
 	}
 	if !fsx.IsDir(fsx.ExpandHome(v.Folder)) {
-		return migrate.Fit{State: migrate.Refused, Why: "There is no folder " + v.Folder + "."}
+		return migrate.Fit{State: migrate.Refused, Why: "Folder " + v.Folder + " does not exist."}
 	}
 	path := instructions(v)
 	target, ok := l.admitted(cfg, v)
 	if !ok {
-		return migrate.Fit{State: migrate.Refused, To: fsx.Tilde(path), Why: v.Name + " there leads outside the project or to a file the tools " +
-			"may not read, so the import leaves it alone."}
+		return migrate.Fit{State: migrate.Refused, To: fsx.Tilde(path), Why: v.Name + " points outside the project or to a protected file, so " +
+			"the import skipped it."}
 	}
 	held, there := read(target)
 	fit := migrate.Fit{To: fsx.Tilde(path), Digest: migrate.Digest(held)}
 	switch {
 	case there && strings.TrimSpace(held) == strings.TrimSpace(v.Text):
-		fit.State, fit.Does = migrate.Same, v.Name+" says it already"
+		fit.State, fit.Does = migrate.Same, v.Name+" already matches"
 	case !there:
-		fit.State, fit.Does = migrate.Fresh, "Writes "+v.Name+" there, which the agent reads when it works in that folder"
+		fit.State, fit.Does = migrate.Fresh, "Writes "+v.Name+" for the agent to read in that folder"
 	default:
-		fit.State, fit.Held = migrate.Differs, v.Name+" there says otherwise"
+		fit.State, fit.Held = migrate.Differs, v.Name+" has different content"
 		fit.Does, fit.Settles = "Writes "+v.Name+" there", []migrate.Settle{migrate.Replace, migrate.Merge}
 	}
 	return fit
@@ -475,14 +465,13 @@ func (l landers) landInstructions(_ context.Context, cfg *config.Config, thing m
 	v, _ := thing.Value.(migrate.Instructions)
 	target, ok := l.admitted(cfg, v)
 	if !ok {
-		return migrate.Landed{}, errors.New(v.Name + " in " + v.Folder + " leads outside the project or to a file the tools may not read, so " +
-			"the import left it alone.")
+		return migrate.Landed{}, errors.New(v.Name + " in " + v.Folder + " points outside the project or to a protected file, so " +
+			"the import skipped it.")
 	}
 	return write(instructions(v), target, strings.TrimSpace(v.Text)+"\n", settle, 0o644, v.Name)
 }
 
-// Writes a file of text in place of what it held, or after it to merge, keeping what it held for an undo. From is where what it held is
-// read, the path itself or the target of its links
+// write replaces or appends text at path, reading prior content from from for undo tracking.
 func write(path, from, text string, settle migrate.Settle, perm os.FileMode, name string) (migrate.Landed, error) {
 	held, there := read(from)
 	landed := migrate.Landed{Did: migrate.Added, Name: path}
@@ -501,14 +490,14 @@ func write(path, from, text string, settle migrate.Settle, perm os.FileMode, nam
 	return landed, nil
 }
 
-// Puts a file back as it was before the import, or removes one it made, unless it changed since
+// undoFile restores or removes an imported file unless it was modified after import.
 func (l landers) undoFile(_ context.Context, _ *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	held, there := read(landed.Name)
 	if !there {
-		return fsx.Tilde(landed.Name) + " was gone already.", nil
+		return fsx.Tilde(landed.Name) + " was already removed.", nil
 	}
 	if migrate.Digest(held) != landed.Digest {
-		return fsx.Tilde(landed.Name) + " changed after the import, so it was left alone.", nil
+		return fsx.Tilde(landed.Name) + " changed after the import, so it was left unchanged.", nil
 	}
 	if before, ok := landed.Before.(string); ok && landed.Did != migrate.Added {
 		if err := fsx.Replace(landed.Name, []byte(before), 0o600); err != nil {

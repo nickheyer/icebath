@@ -26,7 +26,7 @@ type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Line    string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
-	// Session the words were typed in, which a summary goes to when nothing names a place
+	// Originating session ID for default summary delivery.
 	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -129,7 +129,7 @@ func (x *CommandResponse) GetSaid() string {
 
 type ProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the calls, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -175,7 +175,7 @@ func (x *ProfileRequest) GetProfile() string {
 type NodeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Peer the bot sits in the call on, auto for the one peer that does, this computer when empty
+	// Target peer node ("auto" selects the active peer; empty targets this machine).
 	Node          string `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -229,20 +229,20 @@ type JoinRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Node    string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	// Whole address of the call
+	// Full Google Meet URL.
 	Url string `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
-	// transcribe or speak, the setting when empty
+	// Participation mode ("transcribe" or "speak"); defaults to profile settings if empty.
 	Mode string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
-	// Name the bot joins under, the setting when empty
+	// Bot display name; defaults to profile settings if empty.
 	Name string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
-	// Longest the bot stays, such as 30m. None for no limit, the setting when empty
+	// Maximum call duration (for example, "30m"); "none" disables the limit, empty uses settings.
 	Duration string `protobuf:"bytes,6,opt,name=duration,proto3" json:"duration,omitempty"`
-	// The window of the bot's browser shows, and a summary is made, the settings when unset
+	// Overrides for showing the browser window and generating a post-call summary.
 	Headed  *bool `protobuf:"varint,7,opt,name=headed,proto3,oneof" json:"headed,omitempty"`
 	Summary *bool `protobuf:"varint,8,opt,name=summary,proto3,oneof" json:"summary,omitempty"`
-	// Places the summary goes, the setting and then the session when empty
+	// Summary delivery targets; falls back to settings and then the requesting session.
 	Deliver string `protobuf:"bytes,9,opt,name=deliver,proto3" json:"deliver,omitempty"`
-	// Session that asks for the call, which the summary goes to when nothing names a place
+	// Requesting session ID used for default summary delivery.
 	Session       string `protobuf:"bytes,10,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -412,9 +412,9 @@ type TranscriptRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Node    string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	// Call to read, the current or last one when empty
+	// Target call ID; defaults to the current or most recent call if empty.
 	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Only the last lines, this many. Every line when zero
+	// Number of trailing transcript lines to return; zero returns all lines.
 	Last          int32 `protobuf:"varint,4,opt,name=last,proto3" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -478,57 +478,57 @@ func (x *TranscriptRequest) GetLast() int32 {
 	return 0
 }
 
-// One call of the bot, as the icebath that runs it writes it
+// Call record managed by the executing icebath instance.
 type Call struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Url   string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// transcribe or speak
+	// Participation mode: "transcribe" or "speak".
 	Mode string `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
-	// Name the bot joined under
+	// Display name used in the call.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// waiting, joining, lobby, in_call or left
+	// Call state: "waiting", "joining", "lobby", "in_call", or "left".
 	State string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
-	// Longest it stays in seconds, zero for no limit
+	// Maximum call duration in seconds; zero for no limit.
 	DurationSeconds int64 `protobuf:"varint,6,opt,name=duration_seconds,json=durationSeconds,proto3" json:"duration_seconds,omitempty"`
 	Headed          bool  `protobuf:"varint,7,opt,name=headed,proto3" json:"headed,omitempty"`
-	// A summary is made once it ends, and the places it goes
+	// Post-call summary flag and delivery targets.
 	Summary bool   `protobuf:"varint,8,opt,name=summary,proto3" json:"summary,omitempty"`
 	Deliver string `protobuf:"bytes,9,opt,name=deliver,proto3" json:"deliver,omitempty"`
 	Session string `protobuf:"bytes,10,opt,name=session,proto3" json:"session,omitempty"`
-	// Another icebath asked for it and delivers its summary
+	// True if initiated by a remote icebath instance handling summary delivery.
 	Kept        bool                   `protobuf:"varint,11,opt,name=kept,proto3" json:"kept,omitempty"`
 	Asked       *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=asked,proto3" json:"asked,omitempty"`
 	Joined      *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=joined,proto3" json:"joined,omitempty"`
 	LastCaption *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=last_caption,json=lastCaption,proto3" json:"last_caption,omitempty"`
 	Ended       *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=ended,proto3" json:"ended,omitempty"`
-	// Process of the computer that runs it, and whether that is icebath server
+	// Host process ID and whether it is running as an icebath server.
 	Pid    int32 `protobuf:"varint,16,opt,name=pid,proto3" json:"pid,omitempty"`
 	Server bool  `protobuf:"varint,17,opt,name=server,proto3" json:"server,omitempty"`
-	// Lines written down
+	// Number of captured transcript lines.
 	Lines      int32 `protobuf:"varint,18,opt,name=lines,proto3" json:"lines,omitempty"`
 	Captioning bool  `protobuf:"varint,19,opt,name=captioning,proto3" json:"captioning,omitempty"`
-	// The bot said in the call's chat who it is
+	// True if the bot posted an introduction in the call chat.
 	Announced bool `protobuf:"varint,20,opt,name=announced,proto3" json:"announced,omitempty"`
-	// off, on or unknown
+	// Microphone state: "off", "on", or "unknown".
 	Mic        string `protobuf:"bytes,21,opt,name=mic,proto3" json:"mic,omitempty"`
 	SpeakReady bool   `protobuf:"varint,22,opt,name=speak_ready,json=speakReady,proto3" json:"speak_ready,omitempty"`
-	// page or device, and the device the voice goes into
+	// Audio output route ("page" or "device") and target virtual device name.
 	Route     string                 `protobuf:"bytes,23,opt,name=route,proto3" json:"route,omitempty"`
 	Device    string                 `protobuf:"bytes,24,opt,name=device,proto3" json:"device,omitempty"`
 	Spoken    int32                  `protobuf:"varint,25,opt,name=spoken,proto3" json:"spoken,omitempty"`
 	LastSpoke *timestamppb.Timestamp `protobuf:"bytes,26,opt,name=last_spoke,json=lastSpoke,proto3" json:"last_spoke,omitempty"`
-	// When a person last talked over the bot
+	// Timestamp when a participant last interrupted the bot.
 	BargedIn *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=barged_in,json=bargedIn,proto3" json:"barged_in,omitempty"`
-	// Why it ended, and the last problem it met
+	// Exit reason and last recorded error.
 	Reason string `protobuf:"bytes,28,opt,name=reason,proto3" json:"reason,omitempty"`
 	Error  string `protobuf:"bytes,29,opt,name=error,proto3" json:"error,omitempty"`
-	// Times another icebath took it over
+	// Count of handovers across icebath instances.
 	Resumed     int32 `protobuf:"varint,30,opt,name=resumed,proto3" json:"resumed,omitempty"`
 	SummaryOwed bool  `protobuf:"varint,31,opt,name=summary_owed,json=summaryOwed,proto3" json:"summary_owed,omitempty"`
-	// What became of the summary
+	// Summary delivery status message.
 	SummarySaid string `protobuf:"bytes,32,opt,name=summary_said,json=summarySaid,proto3" json:"summary_said,omitempty"`
-	// Path of the transcript on the computer that runs it
+	// Local transcript file path on the executing machine.
 	TranscriptPath string `protobuf:"bytes,33,opt,name=transcript_path,json=transcriptPath,proto3" json:"transcript_path,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -795,7 +795,7 @@ func (x *Call) GetTranscriptPath() string {
 	return ""
 }
 
-// A call asked of a peer that this profile follows until its summary was delivered here
+// Peer-hosted call tracked locally until summary delivery completes.
 type Followed struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Peer  string                 `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
@@ -803,7 +803,7 @@ type Followed struct {
 	Url   string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
 	Asked *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=asked,proto3" json:"asked,omitempty"`
 	Tried *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=tried,proto3" json:"tried,omitempty"`
-	// Why the last look failed
+	// Error from the last status poll.
 	Problem       string `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -881,28 +881,28 @@ func (x *Followed) GetProblem() string {
 	return ""
 }
 
-// How the bot of the profile stands on this computer
+// Local status of the Google Meet bot.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The bot's own browser holds a Google sign-in, as the last sign-in found it, and when
+	// Cached Google sign-in state and timestamp.
 	SignedIn bool                   `protobuf:"varint,1,opt,name=signed_in,json=signedIn,proto3" json:"signed_in,omitempty"`
 	SignedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=signed_at,json=signedAt,proto3" json:"signed_at,omitempty"`
-	// guest or signed_in, as the settings say
+	// Configured bot identity mode: "guest" or "signed_in".
 	Identity string `protobuf:"bytes,3,opt,name=identity,proto3" json:"identity,omitempty"`
-	// A browser is open for a person to sign in
+	// True if an interactive sign-in browser is currently open.
 	Signing bool `protobuf:"varint,4,opt,name=signing,proto3" json:"signing,omitempty"`
-	// This icebath can start a browser for the bot
+	// True if this instance can launch a browser.
 	Launches bool `protobuf:"varint,5,opt,name=launches,proto3" json:"launches,omitempty"`
-	// What keeps this computer from giving the bot a virtual microphone, empty when nothing does
+	// Reason a virtual microphone cannot be created on this machine, if any.
 	DeviceMissing string `protobuf:"bytes,6,opt,name=device_missing,json=deviceMissing,proto3" json:"device_missing,omitempty"`
-	// Words for the user when nothing of this computer drives calls now, empty when something does
+	// Notice shown when no local process is currently driving calls, if applicable.
 	Unserved string `protobuf:"bytes,7,opt,name=unserved,proto3" json:"unserved,omitempty"`
-	// This icebath drives the profile's call now
+	// True if this instance is actively driving the profile's call.
 	Driving  bool        `protobuf:"varint,8,opt,name=driving,proto3" json:"driving,omitempty"`
 	Followed []*Followed `protobuf:"bytes,9,rep,name=followed,proto3" json:"followed,omitempty"`
-	// People in a chat app may have the bot join, speak and leave
+	// True if chat-app users are permitted to control the bot.
 	FromChats bool `protobuf:"varint,10,opt,name=from_chats,json=fromChats,proto3" json:"from_chats,omitempty"`
-	// Peers of the profile, which the bot may sit in calls on
+	// Configured peer nodes available to host calls.
 	Peers         []string `protobuf:"bytes,11,rep,name=peers,proto3" json:"peers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1017,10 +1017,10 @@ func (x *Standing) GetPeers() []string {
 
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The call, unset for none
+	// Active or most recent call, if any.
 	Call *Call  `protobuf:"bytes,1,opt,name=call,proto3" json:"call,omitempty"`
 	Said string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
-	// Peer the call is on, empty for this computer
+	// Executing peer node name; empty for this machine.
 	Node          string    `protobuf:"bytes,3,opt,name=node,proto3" json:"node,omitempty"`
 	Standing      *Standing `protobuf:"bytes,4,opt,name=standing,proto3" json:"standing,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1193,9 +1193,9 @@ type TranscriptResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Lines []string               `protobuf:"bytes,2,rep,name=lines,proto3" json:"lines,omitempty"`
-	// Lines in all
+	// Total lines in the transcript.
 	Total int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
-	// The call still goes on
+	// True if the call is still active.
 	Live          bool   `protobuf:"varint,4,opt,name=live,proto3" json:"live,omitempty"`
 	Path          string `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`
 	Node          string `protobuf:"bytes,6,opt,name=node,proto3" json:"node,omitempty"`

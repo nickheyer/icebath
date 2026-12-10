@@ -16,42 +16,39 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Replacement of every value a parsed snippet types into a page, whatever its quotes, prefix or type
+// Replacement text for masked string literals typed into a page.
 const typedMaskText = "'***'"
 
-// Helpers of the snippet that type their text into a page, by the position of the text when it is passed positionally
+// Python helpers that type text into a page, mapped to their positional text argument index.
 var typingCalls = map[string]int{"fill_input": 1, "type_text": 0}
 
-// Helpers of the snippet that press one key, by the position of the key when it is passed positionally
+// Python helpers that press a single key, mapped to their positional key argument index.
 var keyCalls = map[string]int{"press_key": 0, "dispatch_key": 1}
 
-// Browser commands that put text into a page, matched by the end of a command string: inserted text, IME composition text, key events
+// CDP method suffixes that insert text or dispatch key events.
 var typingMethods = []string{"insertText", "imeSetComposition", "dispatchKeyEvent"}
 
-// Fields of a key event that tell which key it is, shown only when the event names a key that types no character
+// Key event fields identifying a key, preserved only for non-character key names (e.g., Enter).
 var keyFields = map[string]bool{"code": true, "keyIdentifier": true, "windowsVirtualKeyCode": true, "nativeVirtualKeyCode": true}
 
 var (
-	// A call of a typing or key helper, or a typing command named, each starting a region whose literals are masked in code that does not
-	// parse. A helper name must not follow a letter, digit or underscore, which typingMatches checks
+	// Matches typing/key helpers or CDP typing method names to locate unparsed fallback masking regions.
 	typingCall = regexp.MustCompile(`(?:fill_input|type_text|press_key|dispatch_key)[` + strs.SpaceClass + `]*\(|` +
 		`insertText|imeSetComposition|dispatchKeyEvent`)
-	// el.value = in script, the plain way a snippet sets an input. A == or === comparison is refused by valueAssigns
+	// Matches JS .value = assignments while excluding == and === comparisons via valueAssigns.
 	valueAssign = regexp.MustCompile(`\.value[` + strs.SpaceClass + `]*=`)
 )
 
-// Opening quotes of a literal, the first that matches winning: triple quotes before single ones, and the backslash escaped quotes of a
-// string written inside a string
+// Opening quotes for string literals, ordered longest/escaped first so triple and escaped quotes win.
 var literalQuotes = []string{"'''", `"""`, `\'`, `\"`, "\\`", "'", `"`, "`"}
 
-// Span of the code that is shown masked, and the text shown in its place
+// typedMask defines a source span and its replacement mask string.
 type typedMask struct {
 	start, end int
 	with       string
 }
 
-// Arguments of a browser_exec call as a person sees them: the code with every value it types into a page masked, then every secret shape
-// and held value of the profile masked. Arguments whose code is no text show as given. The handler always gets the code as written
+// shownExec returns browser_exec display arguments with typed values and profile secrets masked, leaving args unmodified.
 func shownExec(cfg *config.Config, args map[string]any) map[string]any {
 	code, ok := args["code"].(string)
 	if !ok {
@@ -66,16 +63,13 @@ func shownExec(cfg *config.Config, args map[string]any) map[string]any {
 	return shown
 }
 
-// Value a param of a browser command that it puts into a page shows as, whatever its type
+// Replacement text for masked CDP parameter values.
 const typedValueText = "***"
 
-// Params of browser commands that hold script the browser runs: the expression Runtime.evaluate runs, the function Runtime.callFunctionOn
-// calls, and the source of a script added to every new document
+// CDP parameter names that contain executable JavaScript.
 var scriptParams = []string{"expression", "functionDeclaration", "source"}
 
-// Arguments of a browser_cdp call as a person sees them: what the command puts into a page masked as the same command is masked in
-// browser_exec code, then every secret shape and held value of the profile masked in the params, field by field. Arguments whose params
-// are no object show as given. The handler always gets them as written
+// shownCDP returns browser_cdp display arguments with typed values and profile secrets masked, leaving args unmodified.
 func shownCDP(cfg *config.Config, args map[string]any) map[string]any {
 	params, ok := args["params"].(map[string]any)
 	if !ok {
@@ -91,10 +85,7 @@ func shownCDP(cfg *config.Config, args map[string]any) map[string]any {
 	return shown
 }
 
-// Params of a browser command with what it puts into a page masked: the text of inserted text and of an IME composition; the text of a
-// key event and its key, with its key codes, unless the key it names types no character; the literal script sets an input's value to or
-// inserts, the script read as raw text as code that does not parse is; and each value handed to a function whose script does either.
-// The params given are left as they are
+// typedParams returns a copy of params with text typed into the page masked.
 func typedParams(method string, params map[string]any) map[string]any {
 	out := maps.Clone(params)
 	if e, ok := commandEntries(method); ok {
@@ -119,8 +110,7 @@ func typedParams(method string, params map[string]any) map[string]any {
 	return out
 }
 
-// Entries a browser command puts into a page, by the end of its method: those of a key event for dispatchKeyEvent, the text for the other
-// typing commands. False for a command that types nothing
+// commandEntries classifies a CDP method suffix into its typed parameter category.
 func commandEntries(method string) (entries, bool) {
 	for _, typing := range typingMethods {
 		if strings.HasSuffix(method, typing) {
@@ -133,8 +123,7 @@ func commandEntries(method string) (entries, bool) {
 	return textEntries, false
 }
 
-// Arguments handed to a function whose script types into a page, each with its value masked: the value and the unserializable value of
-// an argument object, and the whole of an item that is no object
+// typedArguments masks values passed to a CDP functionDeclaration that writes into inputs.
 func typedArguments(values []any) []any {
 	out := make([]any, len(values))
 	for i, value := range values {
@@ -154,19 +143,17 @@ func typedArguments(values []any) []any {
 	return out
 }
 
-// Masks of script a browser command runs, read as raw text as code that does not parse is: every literal of each region that types into
-// a page, and the literal after each .value assignment
+// scriptMasks returns raw-text masks for typing calls and .value assignments in JS code.
 func scriptMasks(script string) []typedMask {
 	return append(unparsed(script), valueMasks(script)...)
 }
 
-// Code of a browser_exec call as a person sees it: every value it types into a page replaced by ***, selectors, URLs and the rest as
-// written. When finding the typed values fails, every string literal of the code is masked, so showing a call never fails
+// maskTyped masks values typed into a page in browser_exec Python code, falling back to all literals if analysis fails.
 func maskTyped(code string) string {
 	return applyMasks(code, masksOf(code, typedMasks))
 }
 
-// Masks find gives of the code, or of every literal in it when find panics or gives a span outside the code
+// masksOf runs find on code and falls back to masking all string literals if find panics or returns invalid spans.
 func masksOf(code string, find func(code string) []typedMask) (masks []typedMask) {
 	defer func() {
 		if recover() != nil {
@@ -182,8 +169,7 @@ func masksOf(code string, find func(code string) []typedMask) (masks []typedMask
 	return masks
 }
 
-// Code with the masks applied in order of their start, the longer first where two start together and the first given where two are the
-// same. A mask starting inside one already applied is dropped
+// applyMasks applies non-overlapping masks sorted by start offset (longest first on ties).
 func applyMasks(code string, masks []typedMask) string {
 	masks = slices.Clone(masks)
 	slices.SortStableFunc(masks, func(a, b typedMask) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(b.end, a.end)) })
@@ -201,14 +187,13 @@ func applyMasks(code string, masks []typedMask) string {
 	return out.String()
 }
 
-// Masks of every value the code types into a page: those its syntax tree gives, or every literal of each typing call region when it does
-// not parse, then the literal after each .value assignment. Code nested deeper than the parser goes has every literal masked instead
+// typedMasks computes masks for values typed into a page using Python AST analysis and .value assignment scanning.
 func typedMasks(code string) []typedMask {
 	var masks []typedMask
 	tree, err := pyast.Parse(code)
 	switch {
 	case errors.Is(err, pyast.ErrTooComplex):
-		// CPython's parser raises MemoryError for source nested this deep, which the display masking answers by masking every literal
+		// CPython raises MemoryError on deeply nested source; fall back to masking all string literals.
 		return literalRegions(code, 0, len(code))
 	case err != nil || tree == nil:
 		masks = unparsed(code)
@@ -218,7 +203,7 @@ func typedMasks(code string) []typedMask {
 	return append(masks, valueMasks(code)...)
 }
 
-// Masks of the literal after each .value assignment of the text
+// valueMasks returns masks for string literals assigned to .value.
 func valueMasks(text string) []typedMask {
 	var masks []typedMask
 	for _, end := range valueAssigns(text) {
@@ -229,9 +214,7 @@ func valueMasks(text string) []typedMask {
 	return masks
 }
 
-// Prefix, opening quote and end of the string literal at start. A backslash escape never ends it, and one that never closes ends at its
-// line break (\r, \r\n or \n, as the parser ends a line), a triple quoted one at the end of the code, with an empty quote. False when no
-// literal starts there
+// literalEnd parses a string literal starting at start, returning its prefix, opening quote, end offset, and success flag.
 func literalEnd(code string, start int) (prefix, quote string, end int, ok bool) {
 	prefix = stringPrefix(code, start)
 	at := start + len(prefix)
@@ -261,8 +244,7 @@ func literalEnd(code string, start int) (prefix, quote string, end int, ok bool)
 	return prefix, "", min(i, len(code)), true
 }
 
-// The f, r, b or u marker of one or two letters that opens a string literal at start, empty for none. Two letters give way to one when no
-// quote follows them, and one letter followed by another marker letter is no prefix
+// stringPrefix returns a 1- or 2-character Python string prefix (f, r, b, u) at start if followed by a quote.
 func stringPrefix(code string, start int) string {
 	letters := 0
 	for letters < 2 && start+letters < len(code) && strings.IndexByte("fFrRbBuU", code[start+letters]) >= 0 {
@@ -276,12 +258,12 @@ func stringPrefix(code string, start int) string {
 	return ""
 }
 
-// Whether a literal can open at the byte: a quote, or the backslash of an escaped quote
+// opensLiteral reports whether c can begin a string literal or escaped quote.
 func opensLiteral(c byte) bool {
 	return c == '\'' || c == '"' || c == '`' || c == '\\'
 }
 
-// End of the # comment at i, its line break excluded
+// skipComment advances past a # comment up to its line break.
 func skipComment(code string, i int) int {
 	if n := strings.IndexAny(code[i:], "\r\n"); n >= 0 {
 		return i + n
@@ -289,7 +271,7 @@ func skipComment(code string, i int) int {
 	return len(code)
 }
 
-// Mask of the string literal at start, its prefix and quotes kept around ***
+// literalMask masks a single string literal starting at start while preserving its prefix and quotes.
 func literalMask(code string, start int) (typedMask, bool) {
 	prefix, quote, end, ok := literalEnd(code, start)
 	if !ok {
@@ -298,8 +280,7 @@ func literalMask(code string, start int) (typedMask, bool) {
 	return typedMask{start, end, prefix + quote + "***" + quote}, true
 }
 
-// Index of the parenthesis that closes the call i sits inside, string literals and comments stepped over, the end of the code when none
-// closes it
+// callEnd returns the index of the closing parenthesis for the call starting at i, skipping string literals and comments.
 func callEnd(code string, i int) int {
 	depth := 1
 	for i < len(code) {
@@ -326,9 +307,7 @@ func callEnd(code string, i int) int {
 	return i
 }
 
-// A mask for every string literal in code[start:end], found by scanning the raw text. Quoted text in a comment is masked too, and a lone
-// quote there (# don't) ends with the comment; a literal that never closes outside a comment leaves the scan out of step, so the rest of
-// the region is masked whole
+// literalRegions masks all string literals in code[start:end], falling back to masking the remaining span on an unclosed literal.
 func literalRegions(code string, start, end int) []typedMask {
 	var out []typedMask
 	i, commentEnd := start, start
@@ -355,8 +334,7 @@ func literalRegions(code string, start, end int) []typedMask {
 	return out
 }
 
-// Spans of the string literals of the code as callEnd steps over them: comments skipped, a literal that never closes ending at its line
-// break
+// literalSpans returns byte ranges for all string literals in code, skipping comments.
 func literalSpans(code string) [][2]int {
 	var spans [][2]int
 	for i := 0; i < len(code); {
@@ -376,7 +354,7 @@ func literalSpans(code string) [][2]int {
 	return spans
 }
 
-// End of the literal span holding the offset, -1 when no literal holds it
+// holdingSpan returns the end offset of the literal span containing at, or -1 if none contains it.
 func holdingSpan(spans [][2]int, at int) int {
 	i, _ := slices.BinarySearchFunc(spans, at, func(span [2]int, at int) int { return cmp.Compare(span[0], at+1) })
 	if i > 0 && at < spans[i-1][1] {
@@ -385,8 +363,7 @@ func holdingSpan(spans [][2]int, at int) int {
 	return -1
 }
 
-// Every literal inside each typing call region of code that does not parse. The region of a typing command named inside a string, as in
-// cdp('Input.insertText', text='...'), starts after that string, so the scan starts in step with the quotes
+// unparsed masks literals inside typing calls in unparseable code.
 func unparsed(code string) []typedMask {
 	var spans [][2]int
 	scanned := false
@@ -404,8 +381,7 @@ func unparsed(code string) []typedMask {
 	return masks
 }
 
-// Spans of every typing call match of the code, left to right and apart, a helper name refused where it follows a letter, digit or
-// underscore (Python's \b before a word)
+// typingMatches finds spans of typing helper calls and CDP typing commands, enforcing a word boundary before helper names.
 func typingMatches(code string) [][2]int {
 	var found [][2]int
 	for i := 0; i < len(code); {
@@ -426,12 +402,12 @@ func typingMatches(code string) [][2]int {
 	return found
 }
 
-// Whether the rune is a word character of Python's regular expressions: a letter, a number or the underscore
+// wordRune reports whether r is a Python regex word character (letter, digit, or underscore).
 func wordRune(r rune) bool {
 	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 }
 
-// Ends of every .value = assignment of the text, past the space after the =, never a == or === comparison
+// valueAssigns returns the start offset after whitespace following each .value = assignment, excluding == and ===.
 func valueAssigns(text string) []int {
 	var ends []int
 	for i := 0; i < len(text); {
@@ -457,37 +433,37 @@ func valueAssigns(text string) []int {
 	return ends
 }
 
-// Whether a string is script that sets an input's value or inserts text
+// scriptTyping reports whether text contains insertText or a .value = assignment.
 func scriptTyping(text string) bool {
 	return strings.Contains(text, "insertText") || len(valueAssigns(text)) > 0
 }
 
-// Spans of every value a parsed snippet types into a page
+// typedValues collects source masks for values typed into a page from a Python AST.
 type typedValues struct {
 	code         string
 	bindings     map[string][]*pyast.Node
 	out          []typedMask
-	followed     map[string]bool     // names whose bound values strings has masked
-	dictFollowed map[dictFollow]bool // names whose bound dicts dictText has read for one kind of entries
+	followed     map[string]bool     // Identifiers already traversed by strings.
+	dictFollowed map[dictFollow]bool // Identifiers already traversed by dictText per entry kind.
 }
 
-// A name dictText follows, with the entries it reads and whether the name is spread
+// dictFollow tracks a visited dict identifier and entry classification.
 type dictFollow struct {
 	name   string
 	e      entries
 	spread bool
 }
 
-// Entries of a params dict, and keywords of a call, that carry what the call puts into a page, by the call the dict goes to
+// entries classifies typed parameters in a call or dict.
 type entries uint8
 
 const (
-	textEntries     entries = iota // text of Input.insertText and Input.imeSetComposition
-	keyEventEntries                // text, unmodifiedText, the key and the key codes of Input.dispatchKeyEvent
-	keyEntries                     // key of press_key and dispatch_key
+	textEntries     entries = iota // text parameter for Input.insertText and Input.imeSetComposition
+	keyEventEntries                // text, unmodifiedText, key, and key code fields for Input.dispatchKeyEvent
+	keyEntries                     // key parameter for press_key and dispatch_key
 )
 
-// Whether an entry or keyword of the name carries what a call of the entries puts into a page
+// typedEntry reports whether name carries typed input for entry category e.
 func typedEntry(name string, e entries) bool {
 	switch e {
 	case textEntries:
@@ -498,8 +474,7 @@ func typedEntry(name string, e entries) bool {
 	return name == "key"
 }
 
-// Spans of every value the parsed code types into a page: the visit of every call, every f-string and t-string, and every chain of
-// binary operations, each once
+// parsedMasks walks tree to mask typed call arguments, f/t-strings, and binary string operations.
 func parsedMasks(tree *pyast.Node, code string) []typedMask {
 	t := &typedValues{code: code, bindings: nameBindings(tree), followed: map[string]bool{}, dictFollowed: map[dictFollow]bool{}}
 	nested := map[*pyast.Node]bool{}
@@ -523,7 +498,7 @@ func parsedMasks(tree *pyast.Node, code string) []typedMask {
 	return t.out
 }
 
-// Visits every node under root, root included, breadth first and parents before their children
+// walk traverses root and all descendants in pre-order.
 func walk(root *pyast.Node, visit func(n *pyast.Node)) {
 	if root == nil {
 		return
@@ -536,12 +511,12 @@ func walk(root *pyast.Node, visit func(n *pyast.Node)) {
 	})
 }
 
-// Masks the span of the node
+// mask appends a mask covering n.
 func (t *typedValues) mask(n *pyast.Node) {
 	t.out = append(t.out, typedMask{n.Start, n.End, typedMaskText})
 }
 
-// Whether a constant is a value a page can be given: a string, bytes or a number, never None, True, False or the ellipsis
+// typable reports whether a constant node represents a typed value (excluding None, True, False, and `...`).
 func (t *typedValues) typable(n *pyast.Node) bool {
 	if n.IsStr || n.Start < 0 || n.Start > n.End || n.End > len(t.code) {
 		return true
@@ -553,8 +528,7 @@ func (t *typedValues) typable(n *pyast.Node) bool {
 	return true
 }
 
-// Masks every string, bytes and number constant of expr, an f-string or t-string whole, and the values bound to each name and attribute
-// name it reads, each name followed once for the whole snippet
+// strings masks constants, f/t-strings, and bound identifier values reachable from expr.
 func (t *typedValues) strings(expr *pyast.Node) {
 	work := []*pyast.Node{expr}
 	for len(work) > 0 {
@@ -576,21 +550,19 @@ func (t *typedValues) strings(expr *pyast.Node) {
 	}
 }
 
-// Whether a key is a string naming one that types no character, such as Enter or Tab
+// namedKey reports whether n is a multi-character key name constant such as "Enter" or "Tab".
 func namedKey(n *pyast.Node) bool {
 	return n != nil && n.Kind == pyast.Constant && n.IsStr && utf8.RuneCountInString(n.Str) > 1
 }
 
-// Masks a key a helper presses or an event names, unless it is a string naming a key: one character is typed text, and any other
-// expression has the values it reads masked
+// key masks a key expression unless it is a multi-character key name constant.
 func (t *typedValues) key(expr *pyast.Node) {
 	if !namedKey(expr) {
 		t.strings(expr)
 	}
 }
 
-// Masks one entry or keyword of a call that puts it into a page: text always, a key unless it names one, and the code and key codes of a
-// key event unless the event names a key
+// entry masks a single call keyword or dict entry for category e.
 func (t *typedValues) entry(name string, value *pyast.Node, e entries, named bool) {
 	switch {
 	case !typedEntry(name, e):
@@ -605,10 +577,7 @@ func (t *typedValues) entry(name string, value *pyast.Node, e entries, named boo
 	}
 }
 
-// Masks the entries of a params dict that carry what a call puts into a page, the dict given literally, by name, spread, merged with |,
-// built by dict(), or returned by a function the snippet defines. Spread says expr is spread with ** into a call or a dict, so it is a
-// params dict for sure: then any other expression whose entries cannot be read (a comprehension, a subscript, a conditional) has every
-// value it reads masked
+// dictText masks typed parameter entries inside dict literals, merges, dict() calls, and bound variables.
 func (t *typedValues) dictText(expr *pyast.Node, e entries, spread bool) {
 	if expr == nil {
 		return
@@ -667,7 +636,7 @@ func (t *typedValues) dictText(expr *pyast.Node, e entries, spread bool) {
 	}
 }
 
-// Whether the key entry of a dict literal names a key that types no character, the last such entry deciding
+// namedKeyIn reports whether the last "key" entry in keys/values is a named key constant.
 func namedKeyIn(keys, values []*pyast.Node) bool {
 	named := false
 	for i := range min(len(keys), len(values)) {
@@ -678,7 +647,7 @@ func namedKeyIn(keys, values []*pyast.Node) bool {
 	return named
 }
 
-// Whether the key keyword of a call names a key that types no character
+// namedKeyword reports whether the last "key" keyword argument is a named key constant.
 func namedKeyword(keywords []*pyast.Node) bool {
 	named := false
 	for _, kw := range keywords {
@@ -689,7 +658,7 @@ func namedKeyword(keywords []*pyast.Node) bool {
 	return named
 }
 
-// Typing command a call names: the method a string argument or keyword value ends in, empty for none
+// typingMethod returns the CDP typing method suffix referenced in args or keywords, or "".
 func typingMethod(args, keywords []*pyast.Node) string {
 	values := slices.Clone(args)
 	for _, kw := range keywords {
@@ -710,9 +679,7 @@ func typingMethod(args, keywords []*pyast.Node) string {
 	return ""
 }
 
-// Masks what a call puts into a page: the text of a typing helper, the key of a key helper, and the text, key and dicts handed to a
-// browser command that inserts text or sends a key event, a splat counting as the value it may carry; and the values a format call puts
-// into script that sets an input's value
+// call masks typed arguments in typing helpers, key helpers, CDP typing commands, and scripted .format() calls.
 func (t *typedValues) call(n *pyast.Node) {
 	fn, args, keywords := nodeAt(n, 0), nodesAt(n, 1), nodesAt(n, 2)
 	name := ""
@@ -762,8 +729,7 @@ func (t *typedValues) call(n *pyast.Node) {
 	}
 }
 
-// Masks the keywords of a typing call that carry what it puts into a page, and the entries of each ** dict; for a browser command, the
-// entries of each dict any other keyword passes
+// keywords masks typed keyword arguments and **kwargs dicts for a typing call.
 func (t *typedValues) keywords(keywords []*pyast.Node, e entries, command bool) {
 	named := e == keyEventEntries && namedKeyword(keywords)
 	for _, kw := range keywords {
@@ -781,8 +747,7 @@ func (t *typedValues) keywords(keywords []*pyast.Node, e entries, command bool) 
 	}
 }
 
-// Whether a string of the snippet is script that sets an input's value or inserts text: a str constant, or a literal part of an f-string
-// or t-string, holding .value = or insertText
+// scripted reports whether n is a string or f/t-string containing .value = or insertText.
 func scripted(n *pyast.Node) bool {
 	if n == nil {
 		return false
@@ -800,8 +765,7 @@ func scripted(n *pyast.Node) bool {
 	return false
 }
 
-// Masks the values of the replacement fields of an f-string or t-string that come after script setting an input's value or inserting
-// text, as in f"el.value = '{pw}'"
+// fields masks interpolation expressions in f-strings and t-strings that follow a script typing prefix.
 func (t *typedValues) fields(n *pyast.Node) {
 	typing := false
 	for _, part := range nodesAt(n, 0) {
@@ -815,8 +779,7 @@ func (t *typedValues) fields(n *pyast.Node) {
 	}
 }
 
-// Masks the operands joined or formatted after script that sets an input's value or inserts text, in a chain of binary operations such
-// as "el.value = '" + pw + "'" or "el.value = '%s'" % pw
+// joined masks operands following a script typing operand in a binary operation chain.
 func (t *typedValues) joined(n *pyast.Node) {
 	typing := false
 	for _, operand := range chainOperands(n) {
@@ -828,7 +791,7 @@ func (t *typedValues) joined(n *pyast.Node) {
 	}
 }
 
-// Operands of a chain of binary operations, left to right
+// chainOperands flattens nested binary operations into left-to-right operands.
 func chainOperands(n *pyast.Node) []*pyast.Node {
 	var out []*pyast.Node
 	stack := []*pyast.Node{n}
@@ -846,9 +809,7 @@ func chainOperands(n *pyast.Node) []*pyast.Node {
 	return out
 }
 
-// Every value bound to each name of the snippet: assignment targets (tuples, attributes and subscripts included), loop and comprehension
-// variables, with ... as, walrus targets and match captures; the parameters of each function and lambda the snippet defines, bound to
-// their defaults and to every argument a call passes; and a function's name, bound to every value it returns or yields
+// nameBindings collects value expressions bound to identifiers across assignments, loops, comprehensions, match captures, and functions.
 func nameBindings(tree *pyast.Node) map[string][]*pyast.Node {
 	out := map[string][]*pyast.Node{}
 	defs := map[string][]*pyast.Node{}
@@ -890,7 +851,7 @@ func nameBindings(tree *pyast.Node) map[string][]*pyast.Node {
 	return out
 }
 
-// Binds every name and attribute name in target to value; a tuple target takes the whole value
+// bindTarget binds all identifiers in target to value.
 func bindTarget(out map[string][]*pyast.Node, target, value *pyast.Node) {
 	if value == nil {
 		return
@@ -902,7 +863,7 @@ func bindTarget(out map[string][]*pyast.Node, target, value *pyast.Node) {
 	})
 }
 
-// Binds each name the patterns of a match statement capture to its subject
+// bindCaptures binds pattern capture names in match to its subject expression.
 func bindCaptures(out map[string][]*pyast.Node, match *pyast.Node) {
 	subject := nodeAt(match, 0)
 	if subject == nil {
@@ -920,7 +881,7 @@ func bindCaptures(out map[string][]*pyast.Node, match *pyast.Node) {
 	}
 }
 
-// Binds every parameter of a function or lambda to each default value it declares
+// bindDefaults binds parameters of def to its default value expressions.
 func bindDefaults(out map[string][]*pyast.Node, def *pyast.Node) {
 	names, values := parameters(argumentsOf(def))
 	for _, value := range values {
@@ -930,7 +891,7 @@ func bindDefaults(out map[string][]*pyast.Node, def *pyast.Node) {
 	}
 }
 
-// Binds a function's name to every value it returns or yields
+// bindReturns binds def's function name to all returned or yielded expressions.
 func bindReturns(out map[string][]*pyast.Node, def *pyast.Node) {
 	if def.Ident == "" {
 		return
@@ -945,8 +906,7 @@ func bindReturns(out map[string][]*pyast.Node, def *pyast.Node) {
 	})
 }
 
-// Binds every parameter of a function or lambda the snippet defines to every argument a call of it passes: a call by the function's name
-// or a method's name, of a name bound to a lambda, or of a lambda written in place
+// bindCalls binds function and lambda parameters to passed call arguments.
 func bindCalls(tree *pyast.Node, out map[string][]*pyast.Node, defs map[string][]*pyast.Node) {
 	walk(tree, func(n *pyast.Node) {
 		fn := nodeAt(n, 0)
@@ -987,7 +947,7 @@ func bindCalls(tree *pyast.Node, out map[string][]*pyast.Node, defs map[string][
 	})
 }
 
-// Arguments node of a function or lambda definition: the first of its fields that holds a node, as the name of a function is no node
+// argumentsOf returns the arguments child node of a function or lambda definition.
 func argumentsOf(def *pyast.Node) *pyast.Node {
 	for _, field := range def.Fields {
 		for _, n := range field {
@@ -999,8 +959,7 @@ func argumentsOf(def *pyast.Node) *pyast.Node {
 	return nil
 }
 
-// Names of the parameters of an arguments node (positional only, positional, *args, keyword only and **kwargs) and its default values
-// (keyword only defaults, then positional ones), by CPython's field order of arguments
+// parameters extracts parameter names and default expressions from an arguments node in CPython field order.
 func parameters(args *pyast.Node) (names []string, values []*pyast.Node) {
 	if args == nil {
 		return nil, nil
@@ -1022,7 +981,7 @@ func parameters(args *pyast.Node) (names []string, values []*pyast.Node) {
 	return names, values
 }
 
-// The one node of field i of n, nil when the field is absent, empty or a list
+// nodeAt returns the single node in field i of n, or nil.
 func nodeAt(n *pyast.Node, i int) *pyast.Node {
 	if i >= 0 && i < len(n.Fields) && len(n.Fields[i]) == 1 {
 		return n.Fields[i][0]
@@ -1030,7 +989,7 @@ func nodeAt(n *pyast.Node, i int) *pyast.Node {
 	return nil
 }
 
-// The nodes of field i of n
+// nodesAt returns the node slice in field i of n.
 func nodesAt(n *pyast.Node, i int) []*pyast.Node {
 	if i >= 0 && i < len(n.Fields) {
 		return n.Fields[i]
@@ -1038,8 +997,7 @@ func nodesAt(n *pyast.Node, i int) []*pyast.Node {
 	return nil
 }
 
-// The one node of the last field of n: a keyword's value, the right operand of a binary operation, the value of an augmented assignment
-// or of a walrus
+// lastNode returns the single node in the last field of n.
 func lastNode(n *pyast.Node) *pyast.Node {
 	return nodeAt(n, len(n.Fields)-1)
 }

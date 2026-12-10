@@ -24,7 +24,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose account it is, the terminal's when empty
+	// Target profile name; defaults to the active terminal profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -70,23 +70,23 @@ func (x *StatusRequest) GetProfile() string {
 type StatusResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	SignedIn bool                   `protobuf:"varint,1,opt,name=signed_in,json=signedIn,proto3" json:"signed_in,omitempty"`
-	// Who signed in: the user id and the name the account shows
+	// Authenticated Spotify user ID and display name.
 	User string `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Permissions the sign-in holds, and those the tools use that it does not
+	// Granted OAuth scopes and required scopes missing from the token.
 	Scopes  []string `protobuf:"bytes,4,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	Missing []string `protobuf:"bytes,5,rep,name=missing,proto3" json:"missing,omitempty"`
-	// When its access token expires. It renews by itself while renewing holds
+	// Access token expiration timestamp; refreshes automatically when renews is true.
 	Expires *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires,proto3" json:"expires,omitempty"`
 	Renews  bool                   `protobuf:"varint,7,opt,name=renews,proto3" json:"renews,omitempty"`
-	// Why Spotify refused to renew it for good, empty while it renews
+	// Permanent token refresh error, if any.
 	Refused string `protobuf:"bytes,8,opt,name=refused,proto3" json:"refused,omitempty"`
-	// What a sign-in needs before it can start, such as the Client ID of an app, empty when it has it
+	// Setup prerequisite blocking sign-in (such as a missing Client ID), if any.
 	Unready string `protobuf:"bytes,9,opt,name=unready,proto3" json:"unready,omitempty"`
-	// Client ID and redirect address a sign-in uses
+	// Configured OAuth Client ID and redirect URI.
 	ClientId string `protobuf:"bytes,10,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
 	Redirect string `protobuf:"bytes,11,opt,name=redirect,proto3" json:"redirect,omitempty"`
-	// Id of a sign-in running now, empty for none
+	// Active sign-in flow ID, if one is in progress.
 	Signing       string `protobuf:"bytes,12,opt,name=signing,proto3" json:"signing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -250,13 +250,13 @@ func (x *PlayerRequest) GetProfile() string {
 	return ""
 }
 
-// A track or an episode
+// Currently playing track or podcast episode.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// track or episode
+	// Media type: "track" or "episode".
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Who made it: the artists of a track, the show of an episode
+	// Creator name: artist(s) for tracks, show name for episodes.
 	By            string `protobuf:"bytes,3,opt,name=by,proto3" json:"by,omitempty"`
 	Album         string `protobuf:"bytes,4,opt,name=album,proto3" json:"album,omitempty"`
 	Uri           string `protobuf:"bytes,5,opt,name=uri,proto3" json:"uri,omitempty"`
@@ -337,17 +337,17 @@ func (x *Item) GetDurationMs() int64 {
 	return 0
 }
 
-// A Spotify Connect device
+// Spotify Connect playback device.
 type Device struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Computer, Smartphone, Speaker and the like, as Spotify names them
+	// Device category reported by Spotify (e.g., "Computer", "Smartphone", "Speaker").
 	Type       string `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`
 	Active     bool   `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
 	Restricted bool   `protobuf:"varint,5,opt,name=restricted,proto3" json:"restricted,omitempty"`
 	Private    bool   `protobuf:"varint,6,opt,name=private,proto3" json:"private,omitempty"`
-	// Volume in percent, -1 for a device that does not say
+	// Volume percentage (0-100), or -1 if unavailable.
 	Volume        int32 `protobuf:"varint,7,opt,name=volume,proto3" json:"volume,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -434,16 +434,16 @@ func (x *Device) GetVolume() int32 {
 
 type PlayerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Spotify is open on a device, so something can play
+	// True if an active Spotify session exists on a device.
 	Active     bool    `protobuf:"varint,1,opt,name=active,proto3" json:"active,omitempty"`
 	Playing    bool    `protobuf:"varint,2,opt,name=playing,proto3" json:"playing,omitempty"`
 	Item       *Item   `protobuf:"bytes,3,opt,name=item,proto3" json:"item,omitempty"`
 	ProgressMs int64   `protobuf:"varint,4,opt,name=progress_ms,json=progressMs,proto3" json:"progress_ms,omitempty"`
 	Device     *Device `protobuf:"bytes,5,opt,name=device,proto3" json:"device,omitempty"`
 	Shuffle    bool    `protobuf:"varint,6,opt,name=shuffle,proto3" json:"shuffle,omitempty"`
-	// off, track or context
+	// Repeat mode: "off", "track", or "context".
 	Repeat string `protobuf:"bytes,7,opt,name=repeat,proto3" json:"repeat,omitempty"`
-	// Album, playlist, artist or show it plays from, empty for none
+	// Playback source (album, playlist, artist, or show), if any.
 	Context       string `protobuf:"bytes,8,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -626,11 +626,11 @@ func (x *DevicesResponse) GetDevices() []*Device {
 type ControlRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// play, pause, toggle, next, previous, volume, shuffle, repeat, seek or transfer
+	// Action: "play", "pause", "toggle", "next", "previous", "volume", "shuffle", "repeat", "seek", or "transfer".
 	Verb string `protobuf:"bytes,2,opt,name=verb,proto3" json:"verb,omitempty"`
-	// What the verb takes: a volume, on or off, a way to repeat, a time to seek to, or what to play
+	// Action parameter: volume level, boolean state, repeat mode, seek position, or media query.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Device to act on, the active one when empty. The device to move to for transfer
+	// Target device; uses the active device if empty, or specifies the destination device for transfer.
 	Device        string `protobuf:"bytes,4,opt,name=device,proto3" json:"device,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -696,7 +696,7 @@ func (x *ControlRequest) GetDevice() string {
 
 type ControlResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What was done, a sentence
+	// Summary of the action performed.
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -786,13 +786,13 @@ func (x *SignInRequest) GetProfile() string {
 type SignInEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Link to open, and the address the browser comes back to
+	// Authorization URL to open and expected callback redirect URI.
 	Link     string `protobuf:"bytes,2,opt,name=link,proto3" json:"link,omitempty"`
 	Redirect string `protobuf:"bytes,3,opt,name=redirect,proto3" json:"redirect,omitempty"`
 	Done     bool   `protobuf:"varint,4,opt,name=done,proto3" json:"done,omitempty"`
-	// Why it failed or stopped, empty for one that signed in
+	// Failure or cancellation reason; empty on success.
 	Error string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
-	// Who signed in
+	// Authenticated user display name.
 	Name          string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1100,7 +1100,7 @@ func (x *SignOutRequest) GetProfile() string {
 
 type SignOutResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A sign-in was there to forget
+	// True if stored credentials existed and were removed.
 	Removed       bool `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

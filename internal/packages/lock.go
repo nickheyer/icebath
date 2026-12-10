@@ -17,25 +17,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Schema of the lock and facts files
+// Schema version for lock.json and facts.json.
 const lockSchema = 1
 
-// Stands for the store's folder inside recorded values, so a moved store still reads
+// Placeholder token for the store root inside persisted environment variables.
 const storeToken = "{{store}}"
 
-// Pins in force: each declaration's own, those the user pinned since over them
+// lockfile combines built-in package pins with user overrides from lock.json.
 type lockfile struct {
-	// File of the user's pins
+	// Path to lock.json.
 	path string
-	// Pins in force, by package
+	// Effective pins keyed by package name.
 	pins map[string]Pin
-	// User pins as read, and the ones this run changed
+	// User pin overrides loaded from disk and keys modified in memory.
 	user    map[string]Pin
 	base    map[string]Pin
 	touched map[string]bool
 }
 
-// Pins in force now
+// lock loads the effective lockfile combining built-in pins with user overrides.
 func (h *Packages) lock() *lockfile {
 	l := &lockfile{path: filepath.Join(h.stateDir(), "lock.json"), pins: map[string]Pin{}, touched: map[string]bool{}}
 	byName, _ := h.index()
@@ -54,10 +54,10 @@ func (h *Packages) lock() *lockfile {
 	return l
 }
 
-// User pins of the lock files read, kept until a file changes
+// Memoized user pins from lock.json.
 var keptPins kept[map[string]Pin]
 
-// User pins of the file, none when it is missing or damaged, a damaged one kept beside it. A map of the caller's own
+// readPins loads user pins from path, backing up corrupt files and returning an empty map on error.
 func readPins(path string) map[string]Pin {
 	pins, err := keptPins.of(path, func() (map[string]Pin, error) {
 		data, err := os.ReadFile(path)
@@ -82,30 +82,30 @@ func readPins(path string) map[string]Pin {
 	return maps.Clone(pins)
 }
 
-// Version pinned for a package, false when it has none
+// version returns the pinned version for name, or false if unpinned.
 func (l *lockfile) version(name string) (string, bool) {
 	p, ok := l.pins[name]
 	return p.Version, ok && p.Version != ""
 }
 
-// Archives of a package for a target in extraction order
+// artifacts returns the pinned archives for name on target in extraction order.
 func (l *lockfile) artifacts(name, target string) Archives {
 	return l.pins[name].For(target)
 }
 
-// Names of every pinned package, sorted
+// names returns sorted names of all pinned packages.
 func (l *lockfile) names() []string {
 	return slices.Sorted(maps.Keys(l.pins))
 }
 
-// Pins a package to a version and its archives, published by save
+// set records an updated pin in memory for persistence by save.
 func (l *lockfile) set(name, version string, artifacts map[string]Archives) {
 	pin := Pin{Version: version, Artifacts: maps.Clone(artifacts)}
 	l.pins[name], l.user[name] = pin, pin
 	l.touched[name] = true
 }
 
-// Drops the user's pin of a package, the pin its declaration carries in force again once save publishes it
+// reset removes the user override for name, restoring declared if present.
 func (l *lockfile) reset(name string, declared Pin) {
 	delete(l.user, name)
 	if declared.Version != "" {
@@ -116,17 +116,17 @@ func (l *lockfile) reset(name string, declared Pin) {
 	l.touched[name] = true
 }
 
-// A pin another writer changed since this run read the file
+// StaleError reports a concurrent modification conflict when saving lock.json.
 type StaleError struct{ Message string }
 
 func (e *StaleError) Error() string { return e.Message }
 
-// Takes the lock a document of the state folder is read, changed and written again under, by every process of the machine
+// lockDocument acquires an exclusive cross-process file lock for a state JSON document.
 func lockDocument(path string) (func(), error) {
 	return fsx.Lock(context.Background(), filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock"), -1)
 }
 
-// Publishes the changed pins under the file's lock, refusing every pin another writer changed meanwhile
+// save writes modified pins to lock.json under a file lock, failing with StaleError on concurrent edits.
 func (l *lockfile) save() error {
 	release, err := lockDocument(l.path)
 	if err != nil {
@@ -138,7 +138,7 @@ func (l *lockfile) save() error {
 	for _, name := range slices.Sorted(maps.Keys(l.touched)) {
 		intended, kept := l.user[name]
 		if now, ok := current[name]; ok && !reflect.DeepEqual(now, l.base[name]) && !reflect.DeepEqual(now, intended) {
-			return &StaleError{Message: fmt.Sprintf("Another icebath changed the %s pin in the meantime, so this pin was not saved. Try again.", name)}
+			return &StaleError{Message: fmt.Sprintf("Another icebath process modified the %s pin; retry the operation.", name)}
 		}
 		if kept {
 			updated[name] = intended
@@ -159,7 +159,7 @@ func (l *lockfile) save() error {
 	return nil
 }
 
-// Writes a document as indented JSON with sorted keys, durably
+// writeJSON atomically writes doc as formatted JSON with unescaped HTML.
 func writeJSON(path string, doc any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -171,8 +171,7 @@ func writeJSON(path string, doc any) error {
 	return fsx.Write(path, buf.Bytes(), 0o600)
 }
 
-// What one install recorded of a package: its entry, version, variables, and the target and archives it came from with a digest of
-// its tree
+// fact records the installed store entry, version, environment, and tree digest for a package.
 type fact struct {
 	Entry     string   `json:"entry"`
 	Version   string   `json:"version"`
@@ -182,26 +181,26 @@ type fact struct {
 	Digest    string   `json:"digest,omitempty"`
 }
 
-// Installed state of a store, written only by the package manager
+// facts stores the persisted package installation records for a store.
 type facts struct {
 	path     string
 	packages map[string]fact
 }
 
-// Facts of a store, missing ones reading as none. Strict refuses a damaged file
+// readFacts loads facts.json from root; when strict is true, corrupt files return an error.
 func readFacts(root string, strict bool) (*facts, error) {
 	f := &facts{path: filepath.Join(root, "facts.json")}
 	return f, f.reload(strict)
 }
 
-// A facts file as read: the packages it records, or its bytes when it is no facts document
+// factsFile represents parsed facts.json data or raw corrupt bytes.
 type factsFile struct {
 	packages map[string]fact
 	damaged  bool
 	data     []byte
 }
 
-// Facts files read, kept until a file changes
+// Memoized facts.json entries.
 var keptFacts kept[factsFile]
 
 func (f *facts) reload(strict bool) error {
@@ -231,7 +230,7 @@ func (f *facts) reload(strict bool) error {
 	}
 	if read.damaged {
 		if strict {
-			return fmt.Errorf("The record of installed programs in %s cannot be read. Delete it, then choose Install in /programs to install and record them again.", f.path)
+			return fmt.Errorf("could not read installed program record %s; delete it and run Install in /programs to rebuild", f.path)
 		}
 		if len(bytes.TrimSpace(read.data)) > 0 {
 			_ = os.WriteFile(strings.TrimSuffix(f.path, ".json")+".corrupt", read.data, 0o666)
@@ -249,7 +248,7 @@ func (f *facts) get(name string) (fact, bool) {
 	return got, ok
 }
 
-// Whether a package's recorded entry is there, of the version and identity expected when they are given
+// installed reports whether name has a matching entry directory on disk.
 func (f *facts) installed(name, root string, version *string, identity *identity) bool {
 	if !f.matches(name, version, identity) {
 		return false
@@ -258,8 +257,7 @@ func (f *facts) installed(name, root string, version *string, identity *identity
 	return err == nil
 }
 
-// Whether a package is recorded with an entry, of the version and identity expected when they are given, for a caller that found the entry
-// there already
+// matches reports whether name's recorded fact matches the expected version and target/artifact identity.
 func (f *facts) matches(name string, version *string, identity *identity) bool {
 	got, ok := f.packages[name]
 	if !ok || got.Entry == "" {
@@ -271,12 +269,12 @@ func (f *facts) matches(name string, version *string, identity *identity) bool {
 	return identity == nil || got.Target == identity.target && slices.Equal(got.Artifacts, identity.digests)
 }
 
-// Recorded variables of a package with the store's folder put back
+// env returns the package's recorded environment with storeToken expanded to root.
 func (f *facts) env(name, root string) Env {
 	return f.packages[name].Env.replace(storeToken, root)
 }
 
-// Records a package, read again and merged so concurrent installs of other packages are kept
+// record merges and writes a package fact to facts.json.
 func (f *facts) record(name string, got fact, root string) error {
 	got.Env = got.Env.replace(root, storeToken)
 	if err := f.reload(true); err != nil {
@@ -286,7 +284,7 @@ func (f *facts) record(name string, got fact, root string) error {
 	return writeJSON(f.path, map[string]any{"schema": lockSchema, "packages": f.packages})
 }
 
-// Drops the facts of packages no longer declared, so gc reclaims their entries
+// forget removes facts for packages where keep returns false.
 func (f *facts) forget(keep func(name string) bool) error {
 	if err := f.reload(true); err != nil {
 		return err
@@ -304,7 +302,7 @@ func (f *facts) forget(keep func(name string) bool) error {
 	return writeJSON(f.path, map[string]any{"schema": lockSchema, "packages": f.packages})
 }
 
-// Entry names the facts hold
+// entries returns the set of active store entry directory names referenced by facts.
 func (f *facts) entries() map[string]bool {
 	out := map[string]bool{}
 	for _, got := range f.packages {
@@ -315,7 +313,7 @@ func (f *facts) entries() map[string]bool {
 	return out
 }
 
-// Target and archive digests a pin installs, which a recorded install must match
+// identity identifies the expected target and artifact SHA-256 digests for a pin.
 type identity struct {
 	target  string
 	digests []string

@@ -12,18 +12,17 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Browsers the agent drives, which a user picks in /browser as the place web pages open: a hosted browser service whose sessions the
-// browser tools drive over the DevTools protocol (Create and Close), or a browser that holds pages of its own (Has and Evaluate), such as
-// one with tools of its own. Running the agent's browsers sees every page it opens and what is typed into them, so the manifest grants the
-// kind browser, which the user agrees to as the extension installs:
+// Browser registers a browser backend selectable in /browser.
+// Backends either launch DevTools-controlled sessions (Create/Close) or evaluate scripts
+// directly on pre-managed pages (Has/Evaluate). Requires the browser kind grant:
 //
 //	grants:
 //	  kinds: [browser]
 //	  net: [api.hostedbrowsers.example]
 //	needs: [HOSTED_BROWSERS_KEY]
 //
-// The vault fills a saved account into a page that holds pages of its own only where the catalog lists the extension as official or
-// verified. As the extension unloads, Cleanup closes every browser it still holds open. A whole extension:
+// Only official or verified catalog extensions receive vault credentials on self-managed pages.
+// Cleanup closes any open browsers when the extension unloads.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -35,7 +34,7 @@ import (
 //					return err
 //				}
 //				if response.Status >= 300 {
-//					return fmt.Errorf("Hosted Browsers answered %d: %s", response.Status, response.Body)
+//					return fmt.Errorf("Hosted Browsers returned %d: %s", response.Status, response.Body)
 //				}
 //				if out == nil {
 //					return nil
@@ -46,7 +45,7 @@ import (
 //				Name: "hostedbrowsers", Title: "Hosted Browsers", About: "Cloud browsers with a live view",
 //				Keys: []extensionsdk.BrowserKey{{Variable: "HOSTED_BROWSERS_KEY", Prompt: "Hosted Browsers API key",
 //					URL: "https://hostedbrowsers.example/keys"}},
-//				Cost: "Browsers cost about $0.10 for each hour they run.",
+//				Cost: "Browsers cost about $0.10 per hour.",
 //				Create: func(ctx context.Context, task string) (*extensionsdk.BrowserSession, error) {
 //					var opened struct{ ID, WebSocket string }
 //					if err := call(ctx, "POST", "/sessions", &opened); err != nil {
@@ -64,38 +63,27 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type Browser struct {
-	// Value of the browser location setting that picks it, in lower case, what a user calls it, and what it offers, for the picker
 	Name  string
 	Title string
 	About string
-	// Keys it reads, which a user sets on its page in /browser
-	Keys []BrowserKey
-	// Picked by its keys alone when the profile chose no place for pages, the lowest first. Never when zero
+	Keys  []BrowserKey
+	// Detect sets auto-selection priority (lowest non-zero wins) when Keys are set and no backend is configured.
 	Detect int
-	// What a user pays for its browsers, whole sentences, shown beside it in /browser. Empty for nothing said
-	Cost string
-	// Opens a browser for the task, answering it with its DevTools address, and closes the browser of an id, whether it closed
-	Create func(ctx context.Context, task string) (*BrowserSession, error)
-	Close  func(ctx context.Context, id string) (bool, error)
-	// Closes every browser it opened that is still open, run as the extension unloads too. nil for a service whose browsers end on their
-	// own
+	// Cost describes pricing in full sentences for the /browser UI.
+	Cost    string
+	Create  func(ctx context.Context, task string) (*BrowserSession, error)
+	Close   func(ctx context.Context, id string) (bool, error)
 	Cleanup func(ctx context.Context) error
-	// How it stands, whether browsers can open there now and the address a user watches its browser at, such as the live view of the
-	// session open now. nil for one that is ready whenever its keys are set
-	State func(ctx context.Context) (BrowserState, error)
-	// Browsers left open on its service that outlive icebath, for an uninstall, and what closes one of them. Both nil for a service that
-	// leaves none
-	Left   func(ctx context.Context) ([]BrowserLeftover, error)
-	Remove func(ctx context.Context, id string) error
-	// For a browser that holds pages of its own, in place of Create and Close: whether it holds a live page for the task, never opening
-	// one, and the value of a script run on that page, any value encoding/json writes. Secret says the script carries a secret, such as a
-	// saved password the vault fills
+	State   func(ctx context.Context) (BrowserState, error)
+	Left    func(ctx context.Context) ([]BrowserLeftover, error)
+	Remove  func(ctx context.Context, id string) error
+	// Has and Evaluate implement page-level control instead of Create and Close.
+	// Secret indicates the script contains sensitive data such as filled passwords.
 	Has      func(ctx context.Context, task string) (bool, error)
 	Evaluate func(ctx context.Context, task, script string, secret bool) (any, error)
 }
 
-// A key a browser service reads: the variable that holds it, what the user is asked it as, the address it is had at, and the key of a
-// setting of the extension that keeps it, which the variable sets over, empty for none
+// BrowserKey describes an API key or credential required by a browser backend.
 type BrowserKey struct {
 	Variable string
 	Prompt   string
@@ -103,8 +91,7 @@ type BrowserKey struct {
 	Setting  string
 }
 
-// A browser opened for a task: the id it is closed by, its label in the logs, the DevTools address the browser tools drive it through,
-// when the service ends it, zero for no set end, and what the service turned on for it, such as proxies or stealth
+// BrowserSession describes an active DevTools browser session.
 type BrowserSession struct {
 	ID       string
 	Name     string
@@ -113,14 +100,14 @@ type BrowserSession struct {
 	Features map[string]bool
 }
 
-// How a browser stands: in a few words, whether browsers can open there now, and the address a user watches it at
+// BrowserState reports whether a browser backend is ready and its optional live-view URL.
 type BrowserState struct {
 	State string
 	Ready bool
 	Watch string
 }
 
-// A browser left open on a service: what Remove closes it by, what it is and where
+// BrowserLeftover describes a persistent remote browser session remaining after exit.
 type BrowserLeftover struct {
 	ID    string
 	Title string
@@ -135,13 +122,13 @@ func (b Browser) bind() (*binding, error) {
 	pages := b.Has != nil || b.Evaluate != nil
 	switch {
 	case pages && (b.Has == nil || b.Evaluate == nil):
-		return nil, fmt.Errorf("browser %s manages its own pages, so it needs functions to report an open page and to run scripts on it", name)
+		return nil, fmt.Errorf("browser %s manages its own pages, so it requires both Has and Evaluate functions", name)
 	case pages && (b.Create != nil || b.Close != nil):
-		return nil, fmt.Errorf("browser %s must either manage its own pages or open browsers driven over DevTools, not both", name)
+		return nil, fmt.Errorf("browser %s must either manage its own pages or open DevTools sessions, not both", name)
 	case !pages && (b.Create == nil || b.Close == nil):
-		return nil, fmt.Errorf("browser %s needs to open browsers and to close them", name)
+		return nil, fmt.Errorf("browser %s requires both Create and Close functions", name)
 	case (b.Left == nil) != (b.Remove == nil):
-		return nil, fmt.Errorf("browser %s that lists the browsers it left open needs to close them too", name)
+		return nil, fmt.Errorf("browser %s must provide both Left and Remove, or neither", name)
 	}
 	spec := &protocolv1.BrowserService{Name: name, Title: b.Title, About: b.About, Detect: count(b.Detect), Cost: strings.TrimSpace(b.Cost),
 		Pages: pages, States: b.State != nil, Cleans: b.Cleanup != nil, Leftovers: b.Left != nil}
@@ -165,7 +152,6 @@ func (b Browser) bind() (*binding, error) {
 		}}, nil
 }
 
-// Serves one request of icebath to the browser
 func (b Browser) serve(ctx context.Context, name string, request proto.Message) (proto.Message, error) {
 	switch asked := request.(type) {
 	case *protocolv1.BrowserCreate:
@@ -177,7 +163,7 @@ func (b Browser) serve(ctx context.Context, name string, request proto.Message) 
 			return nil, err
 		}
 		if opened == nil || opened.DevTools == "" {
-			return nil, fmt.Errorf("browser %s did not open a browser with a DevTools address", name)
+			return nil, fmt.Errorf("browser %s did not return a DevTools URL", name)
 		}
 		out := &protocolv1.BrowserSession{Id: opened.ID, Name: opened.Name, Devtools: opened.DevTools, Features: opened.Features}
 		if !opened.Expires.IsZero() {
@@ -220,7 +206,7 @@ func (b Browser) serve(ctx context.Context, name string, request proto.Message) 
 		}
 		data, err := json.Marshal(value)
 		if err != nil {
-			return nil, fmt.Errorf("browser %s answered a value that encoding/json can't write: %w", name, err)
+			return nil, fmt.Errorf("browser %s returned a non-JSON-serializable value: %w", name, err)
 		}
 		return &protocolv1.BrowserValue{Json: data}, nil
 	case *protocolv1.BrowserLeft:

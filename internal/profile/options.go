@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Record of what a profile imports from other agents, such as Claude Code and Codex, which a profile that keeps syncing them holds a copy of
+// ImportRecord is the filename storing synced agent import metadata (e.g., from Claude Code and Codex).
 const ImportRecord = "import-sync.json"
 
-// Folder of a profile that is there, by its canonical name
+// folder validates name and returns its canonical name and directory path if the profile exists.
 func (p *Profiles) folder(name string) (string, string, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -30,12 +30,12 @@ func (p *Profiles) folder(name string) (string, string, error) {
 	return canon, p.Dir(canon), nil
 }
 
-// Whether the profile gets every skill that comes with icebath, not only the essential ones
+// bundled reports whether dir includes all bundled skills rather than only essential ones.
 func bundled(dir string) bool {
 	return !fsx.Exists(filepath.Join(dir, noSkillsMarker))
 }
 
-// Gives the profile every skill that comes with icebath from its next start on, or only the essential ones: the note of what changed
+// SetBundled enables or disables optional bundled skills for profile name starting on the next startup.
 func (p *Profiles) SetBundled(name string, on bool) (string, error) {
 	canon, dir, err := p.folder(name)
 	if err != nil {
@@ -46,22 +46,21 @@ func (p *Profiles) SetBundled(name string, on bool) (string, error) {
 		if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
-		return fmt.Sprintf("Bundled skills is now On. %s gets every skill that comes with icebath the next time icebath starts.", canon), nil
+		return fmt.Sprintf("Bundled skills is now On. %s will receive all bundled skills on next startup.", canon), nil
 	}
-	if err := seedFile(marker, "Only the essential bundled skills are copied into this profile.\nDelete this file, and the next time icebath "+
-		"starts it copies every bundled skill into this profile.\n", 0o644); err != nil {
+	if err := seedFile(marker, "Only essential bundled skills are copied into this profile.\nDelete this file to copy "+
+		"all bundled skills into this profile on next startup.\n", 0o644); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Bundled skills is now Off. %s keeps the skills it has and gets only the essential ones from now on.", canon), nil
+	return fmt.Sprintf("Bundled skills is now Off. %s keeps existing skills and will only receive essential ones going forward.", canon), nil
 }
 
-// Whether the profile keeps pulling what another profile imports from other agents
+// syncing reports whether dir keeps agent imports synchronized.
 func syncing(dir string) bool {
 	return fsx.IsFile(filepath.Join(dir, ImportRecord))
 }
 
-// Has the profile keep pulling what the profile from imports from other agents, by a copy of its record, or stop: the note of what changed.
-// From is the profile of the window that asks, the one this process started on for none
+// SetSyncImports enables or disables syncing agent imports from profile from (or the startup profile if empty).
 func (p *Profiles) SetSyncImports(name, from string, on bool) (string, error) {
 	canon, dir, err := p.folder(name)
 	if err != nil {
@@ -71,19 +70,19 @@ func (p *Profiles) SetSyncImports(name, from string, on bool) (string, error) {
 		if err := os.Remove(filepath.Join(dir, ImportRecord)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
-		return "Keep syncing imports is now Off for " + canon + ".", nil
+		return "Sync imports is now Off for " + canon + ".", nil
 	}
 	if from == "" {
 		from = p.Start()
 	}
 	if from == canon {
-		return "", &ValueError{"This terminal is on " + canon + ", so there is no other profile to sync imports from. Switch to another first."}
+		return "", &ValueError{"This terminal is using " + canon + ", so there is no other profile to sync imports from. Switch to another profile first."}
 	}
 	if !fsx.IsFile(filepath.Join(p.Dir(from), ImportRecord)) {
-		return "", &ValueError{from + " imports nothing from other agents such as Claude Code or Codex, so there is nothing to keep syncing."}
+		return "", &ValueError{from + " has no agent imports (from Claude Code or Codex) to sync."}
 	}
 	if err := copyFile(p.Dir(from), dir, ImportRecord); err != nil {
 		return "", err
 	}
-	return "Keep syncing imports is now On. " + canon + " pulls what " + from + " imports from other agents.", nil
+	return "Sync imports is now On. " + canon + " will sync agent imports from " + from + ".", nil
 }

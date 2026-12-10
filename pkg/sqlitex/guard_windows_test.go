@@ -8,8 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// guardStat identifies the file at path through a handle opened with zero access rights that shares everything. It reports false when
-// the file is not there
+// guardStat returns the volume serial and file index for path using a zero-access shared handle.
 func guardStat(path string) (guardFile, bool) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -24,9 +23,7 @@ func guardStat(path string) (guardFile, bool) {
 	return guardFstat(int(h))
 }
 
-// guardFree reports whether a new lock owner could take an exclusive lock on the span in the file at path at this moment. A process
-// closing the database must take that lock on the shared range before it removes the log. guardFree takes and gives back an exclusive
-// lock through a new handle, which Windows refuses while any other handle has a lock in the span
+// guardFree reports whether an exclusive lock can be acquired on span in path without contention.
 func guardFree(path string, span guardSpan) (bool, error) {
 	h, _, err := guardOpen(path)
 	if err != nil {
@@ -44,19 +41,16 @@ func guardFree(path string, span guardSpan) (bool, error) {
 	return true, windows.UnlockFileEx(h, 0, uint32(span.length), 0, guardOverlapped(span.start))
 }
 
-// on reports whether the listing entry refers to the file. The unix guard matches its descriptor listing with it, and the tests run the
-// same check here on Windows handles
+// on reports whether d refers to file.
 func (d Descriptor) on(file guardFile) bool { return d.Dev == file.dev && d.Ino == file.ino }
 
-// guardStill reports whether the handle, passed as an int, refers to the file at this moment
+// guardStill reports whether handle fd currently refers to file.
 func guardStill(fd int, file guardFile) bool {
 	now, ok := guardFstat(fd)
 	return ok && now == file
 }
 
-// guardMatching returns the numbers in the listing that refer to the file, checked again at this moment, the way the unix guard checks
-// its descriptor listing. A number closed and opened again since the listing may refer to another file now, so guardMatching leaves that
-// number out
+// guardMatching filters own to handles still referring to file, skipping reused handle values.
 func guardMatching(own []Descriptor, file guardFile) []int {
 	var out []int
 	for _, d := range own {

@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// A receipt whose current target a chat lane among the lanes took over is released: its earlier segments take the lane's identity, the
-// title follows the head, and the receipt goes. A lane outside the list keeps its receipt
+// ReleaseHandedOff migrates earlier segments and deletes the receipt when its target is claimed by a lane in lanes,
+// leaving receipts for other lanes intact.
 func TestReleaseHandedOffMovesTheConversationToTheLane(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -24,7 +24,7 @@ func TestReleaseHandedOffMovesTheConversationToTheLane(t *testing.T) {
 	}
 	fencedExec(t, st, `UPDATE sessions SET session_key = 'tg:42', surface = 'telegram', chat_id = '42' WHERE id = ?`, child)
 	if handed, err := facet.ReleaseHandedOff(t.Context(), epoch, []string{"discord"}); err != nil || len(handed) != 0 {
-		t.Fatalf("ReleaseHandedOff of another lane = %v, %v", handed, err)
+		t.Fatalf("ReleaseHandedOff for other lane = %v, %v", handed, err)
 	}
 	handed, err := facet.ReleaseHandedOff(t.Context(), epoch, []string{"telegram"})
 	if err != nil || handed[owner] != (authority.HandedOff{Row: child, Source: "telegram"}) || len(handed) != 1 {

@@ -2,57 +2,55 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Name is the platform identifier recorded on Telegram sessions.
 const Name = "telegram"
 
-// Settings each profile has for its Telegram bot
+// Configuration keys for a profile's Telegram bot.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Token BotFather gave the bot
+	// Bot token issued by @BotFather.
 	Token = Key + ".token"
-	// Address of the Bot API, Telegram's own unless a server of the user's stands in for it, and the address its files are read from,
-	// either naming where the token goes as TokenMark
+	// Custom Bot API and file download base URLs; optional TokenMark marks where the token is inserted.
 	BaseURL = Key + ".base_url"
 	FileURL = Key + ".base_file_url"
-	// Address Telegram posts the bot's messages to, which turns asking for them into being sent them
+	// Public webhook URL for incoming updates; leave empty to use long polling.
 	WebhookURL = Key + ".webhook_url"
-	// Address and port of this computer the posts are taken on, and the secret each post carries
+	// Local webhook listener address and required secret token header value.
 	WebhookListen = Key + ".webhook_listen"
 	WebhookSecret = Key + ".webhook_secret"
-	// What was written to the bot while it was not connected is dropped as it connects, rather than answered
+	// Discard pending updates queued while the bot was offline.
 	DropPending = Key + ".drop_pending_updates"
-	// Proxy the bot reaches Telegram through, in place of the profile's, the addresses of Telegram's servers tried where the name of the
-	// Bot API can't be reached, whether more of them are asked of DNS over HTTPS then, and how long that may take
+	// Proxy override, fallback Bot API IPv4 addresses, and DNS-over-HTTPS discovery settings.
 	Proxy         = Key + ".proxy_url"
 	Fallbacks     = Key + ".fallback_ips"
 	Discover      = Key + ".discover_ips"
 	DiscoverLimit = Key + ".discover_timeout"
-	// PhotoWait is how long icebath waits for more photos in a burst from a user, so the burst reaches the agent as a single message
+	// PhotoWait is how long consecutive photos are batched before dispatching a single message.
 	PhotoWait = Key + ".media_batch_delay"
-	// The bot's profile says whether icebath runs, and the words it says that with
+	// Bot short-description status indicator settings.
 	Status        = Key + ".status_indicator"
 	StatusOnline  = Key + ".status_online_text"
 	StatusOffline = Key + ".status_offline_text"
-	// A reply shows a preview of the first link in it
+	// Enable link previews in replies.
 	Previews = Key + ".link_previews"
-	// Topics the bot keeps in chats by name, each made in its chat when the chat has none of that name
+	// Managed forum topics created and maintained in configured chats.
 	Topics = Key + ".topics"
-	// A message written to the bot outside any topic of a direct chat is answered in a topic made for it
+	// Automatically create a topic for new direct-message conversations.
 	AutoTopic = Key + ".auto_topic"
-	// A topic of a direct chat takes the title of the session it talks to
+	// Sync direct-chat topic names with session titles.
 	RenameTopics = Key + ".rename_topics"
-	// A reply with a table, a task list, a block that folds or a formula is sent as Markdown that Telegram lays out itself
+	// Send replies with tables, task lists, spoilers, or math via Telegram rich messages.
 	Rich = Key + ".rich_messages"
-	// The draft of such a reply shows it laid out too, while the reply is written
+	// Stream rich formatting in message drafts when Rich is enabled.
 	RichDrafts = Key + ".rich_drafts"
-	// Replies in Chinese, Japanese or Korean are sent that way as well, which some Telegram apps show garbled
+	// Allow rich formatting for CJK replies.
 	RichCJK = Key + ".rich_cjk"
-	// How many commands the menu of the bot under the slash lists, and those it lists first, in their order
+	// Maximum slash-menu commands and priority command ordering.
 	MenuSize  = Key + ".menu_size"
 	MenuFirst = Key + ".menu_first"
 )
 
-// Fields of one topic the bot keeps: what it is called, the chat it is in, the number of one that is there already, and how it looks
+// Field keys for managed topic entries.
 const (
 	TopicName   = "name"
 	TopicChat   = "chat"
@@ -61,21 +59,21 @@ const (
 	TopicIcon   = "icon"
 )
 
-// Colors Telegram gives the icon of a topic, by the names the settings know them under
+// TopicColors maps color names to Telegram forum topic icon color codes.
 var TopicColors = map[string]int{"blue": 7322096, "yellow": 16766590, "violet": 13338331, "green": 9367192, "rose": 16749490, "red": 16478047}
 
-// Address of Telegram's own Bot API
+// DefaultBaseURL is the official Telegram Bot API base URL.
 const DefaultBaseURL = "https://api.telegram.org"
 
-// What an address of the Bot API writes where the token goes
+// TokenMark is the placeholder in custom BaseURL/FileURL values replaced by the bot token.
 const TokenMark = "{token}"
 
-// MenuMost is how many commands Telegram lists in a bot's menu.
+// MenuMost is the maximum number of commands Telegram allows in a bot menu.
 const MenuMost = 100
 
-// Addresses Telegram's own Bot API answers at, tried where its name can't be reached
+// DefaultFallbacks lists known public IPv4 addresses for api.telegram.org.
 var DefaultFallbacks = []string{"149.154.167.220", "149.154.166.110"}
 
-// Commands the menu of the bot lists first, those a user reaches for most
+// DefaultMenuFirst lists priority commands placed at the top of the Telegram bot menu.
 var DefaultMenuFirst = []string{"help", "new", "stop", "status", "egress", "resume", "model", "approve", "deny", "queue", "steer", "background",
 	"btw", "reasoning", "usage", "profile", "whoami"}

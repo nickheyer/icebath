@@ -23,43 +23,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What a connection of the driver does for an online backup and a restore
+// backups is implemented by SQLite driver connections that support online backup and restore.
 type backups interface {
 	NewBackup(dst string) (*sqlite.Backup, error)
 	NewRestore(src string) (*sqlite.Backup, error)
 }
 
 const (
-	// Pages the first step of a copy in steps takes, and the fewest any later step takes
+	// firstStep is the page count for the initial backup step and the minimum for subsequent steps.
 	firstStep = 256
-	// Most pages one step of a copy in steps takes, so a step at a speed measured too high still ends soon
+	// mostStep caps the page count per backup step.
 	mostStep = 1 << 14
-	// Seconds one step of a copy in steps aims to take at the speed of the steps before it, so a cancelled context, or a writer waiting
-	// on a rollback journal database, gets its turn within about that long
+	// stepSeconds is the target duration per backup step for adaptive pacing.
 	stepSeconds = 0.1
-	// Times a write of another connection may start a stepped copy of a rollback journal database over before it is taken in one go or
-	// refused
+	// restarts is the maximum number of rollback-journal backup restarts before deciding whether to copy in a single locked pass.
 	restarts = 20
-	// Longest a copy of a rollback journal database may hold its read lock in one go, so no writer waits on it longer
+	// longestHold is the maximum estimated read-lock duration allowed for a single-step rollback-journal copy.
 	longestHold = 250 * time.Millisecond
-	// Pause before a step SQLite found busy is tried again
+	// busyPause is the retry delay when SQLite reports the database is busy.
 	busyPause = 100 * time.Millisecond
-	// Pause before a step of a rollback journal copy that SQLite found busy is tried again. A writer waiting for the copy's read lock to
-	// go takes the database first, and commits within moments
+	// rollbackPause is the short retry delay for a busy rollback-journal copy so waiting writers commit quickly.
 	rollbackPause = 10 * time.Millisecond
-	// Smallest a database SQLite wrote can be, one page of the least size
+	// leastPage is the minimum valid SQLite database size (one 512-byte page).
 	leastPage = 512
-	// How long a copy staged beside a database has to go unchanged before a later restore of that database takes it for one a stopped
-	// restore left, and removes it
+	// abandonedStaging is the age after which leftover restore staging files from other processes are removed.
 	abandonedStaging = 2 * time.Hour
-	// How long the connection that counts the pages of a snapshot waits for another connection that holds it
+	// snapshotWait is the busy timeout when counting pages in a snapshot.
 	snapshotWait = 5 * time.Second
 )
 
-// URI returns the file: URI SQLite opens the database at path by, with the query after it, such as mode=ro for a read-only open. The path
-// is made absolute with its links followed, and every character a URI gives a meaning of its own is escaped, so a folder whose name holds
-// a ? or a # opens the database in it and not one cut short at that character. The modernc driver reads its own _pragma settings from
-// the query and SQLite ignores them
+// URI builds a file: URI for path with query appended (such as mode=ro).
+// It resolves symlinks and escapes URI-reserved characters (such as '?' and '#').
 func URI(path, query string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -72,7 +66,7 @@ func URI(path, query string) (string, error) {
 	return (&url.URL{Scheme: "file", Path: slashed}).String() + "?" + query, nil
 }
 
-// Whether SQLite answered that another connection holds the database
+// busy reports whether SQLite returned SQLITE_BUSY or SQLITE_LOCKED.
 func busy(err error) bool {
 	var problem *sqlite.Error
 	if !errors.As(err, &problem) {
@@ -82,7 +76,7 @@ func busy(err error) bool {
 	return code == 5 || code == 6
 }
 
-// One connection to the database at the URI, closed with the release
+// open opens a single-connection SQLite pool for uri and returns the connection with a cleanup function.
 func open(ctx context.Context, uri string) (*sql.Conn, func(), error) {
 	db, err := sql.Open("sqlite", uri)
 	if err != nil {
@@ -100,7 +94,7 @@ func open(ctx context.Context, uri string) (*sql.Conn, func(), error) {
 	}, nil
 }
 
-// waitOut waits for the pause, and returns the error of a context that ends first
+// waitOut sleeps for pause or returns early if ctx is canceled.
 func waitOut(ctx context.Context, pause time.Duration) error {
 	timer := time.NewTimer(pause)
 	defer timer.Stop()
@@ -112,23 +106,20 @@ func waitOut(ctx context.Context, pause time.Duration) error {
 	}
 }
 
-// pace is how fast the steps of one copy went: the pages they copied and the seconds they took, the time spent waiting on a busy database
-// left out
+// pace tracks pages copied and active copy duration (excluding busy waits).
 type pace struct {
 	pages   int
 	seconds float64
 }
 
-// rate returns the pages the steps copied a second
+// rate returns the copy speed in pages per second.
 func (p pace) rate() float64 { return float64(p.pages) / max(p.seconds, 1e-6) }
 
-// batch returns the pages of the next step: as many as the steps before it copied in stepSeconds, from firstStep to mostStep
+// batch returns the page count for the next step, clamped to [firstStep, mostStep].
 func (p pace) batch() int32 { return int32(min(max(firstStep, p.rate()*stepSeconds), mostStep)) }
 
-// run steps the backup to its end, the pages of each step given by size, and checks ctx before every step, so a copy stops within one
-// step of its context ending. A step SQLite finds busy is tried again after pause, until wait passed with no step getting through. When
-// first is set, the first step copies one page and first runs right after it; its error ends the backup. The backup is finished
-// whatever happens
+// run drives b to completion using page counts from size, retrying busy errors after pause up to wait.
+// If first is non-nil, the initial step copies one page and runs first before continuing. Always finishes b.
 func run(ctx context.Context, b *sqlite.Backup, wait, pause time.Duration, size func(pace) int32, first func() error) error {
 	var p pace
 	last := -1
@@ -149,7 +140,7 @@ func run(ctx context.Context, b *sqlite.Backup, wait, pause time.Duration, size 
 		case busy(err):
 			if time.Since(since) > wait {
 				b.Finish()
-				return fmt.Errorf("The database stayed busy for %s, so it could not be copied. Try again in a moment.", wait)
+				return fmt.Errorf("The database stayed busy for %s, so it could not be copied. Try again shortly.", wait)
 			}
 			if err := waitOut(ctx, pause); err != nil {
 				b.Finish()
@@ -182,25 +173,19 @@ func run(ctx context.Context, b *sqlite.Backup, wait, pause time.Duration, size 
 	}
 }
 
-// Steps the backup to its end, each step of the pages given, -1 taking the rest in one step, waiting out a database another connection
-// holds until wait passed without a step getting through. The context is checked before every step. The backup is finished whatever
-// happens
+// steps runs b with a fixed page count per step (-1 copies all remaining pages) and finishes b on return.
 func steps(ctx context.Context, b *sqlite.Backup, pages int32, wait time.Duration) error {
 	return run(ctx, b, wait, busyPause, func(pace) int32 { return pages }, nil)
 }
 
-// stayedBusy returns the error of a copy of the database at src that waited wait for another connection holding it
+// stayedBusy formats an error when copying src timed out waiting for locks.
 func stayedBusy(src string, wait time.Duration) error {
-	return fmt.Errorf("The database %s stayed busy for %s, so it could not be copied. Try again in a moment.", filepath.Base(src), wait)
+	return fmt.Errorf("Database %s stayed busy for %s, so it could not be copied. Try again shortly.", filepath.Base(src), wait)
 }
 
-// Copy copies the database at src into a new file at dst through SQLite, as it stands at one moment while other connections go on
-// writing it. A write-ahead log database is read from one snapshot, in steps that never hold a writer up and that a write of another
-// connection never starts over. A rollback journal database is read in steps that let go of its read lock between them, and is refused
-// when copying it whole would hold its writers up for longer than a moment. Every step checks ctx first, so a copy stops within one step
-// of its context ending. Only SQLite reads the file, so a database this process holds open keeps its locks. dst is made for its owner
-// alone, refused when a file or a link is at its name, and removed when the copy fails. Wait is how long a step waits for writers
-// holding the database
+// Copy copies the database at src to a new private file at dst using SQLite online backup.
+// WAL databases are read from a single consistent snapshot. Rollback-journal databases yield between steps unless continuous writes force a bounded single-lock pass.
+// dst must not already exist (including as a symlink) and is removed if Copy fails.
 func Copy(ctx context.Context, src, dst string, wait time.Duration) error {
 	if err := create(dst); err != nil {
 		return err
@@ -234,13 +219,13 @@ func copyInto(ctx context.Context, src, dst string, wait time.Duration) error {
 		if err := pin(ctx, conn, src, wait); err != nil {
 			return err
 		}
-		// The read ends once the copy is through, so the log can be checkpointed past it again
+		// Release the read transaction so WAL checkpoints can advance after the backup.
 		defer conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 	}
 	return conn.Raw(func(driverConn any) error {
 		raw, ok := driverConn.(backups)
 		if !ok {
-			return errors.New("icebath's SQLite driver does not support online backups.")
+			return errors.New("SQLite driver does not support online backups.")
 		}
 		b, err := raw.NewBackup(to)
 		if err != nil {
@@ -253,11 +238,7 @@ func copyInto(ctx context.Context, src, dst string, wait time.Duration) error {
 	})
 }
 
-// writeAhead reports whether the database at src keeps a write-ahead log, from the version byte of its header, which a read through a
-// descriptor of this process takes no lock for. The byte alone decides, so a main file whose first bytes a crash damaged while its log
-// still serves the pages is copied from one snapshot too. Where the header can't be read that way, the connection asks SQLite, waiting
-// out a busy database until wait passed. A database SQLite can't answer for is copied the way a rollback journal database is, which
-// works for both
+// writeAhead reports whether src uses WAL mode by inspecting header byte 18 without taking locks, falling back to PRAGMA journal_mode.
 func writeAhead(ctx context.Context, conn *sql.Conn, src string, wait time.Duration) (bool, error) {
 	if head, ok := headerOf(src, 19); ok {
 		return len(head) == 19 && head[18] == 2, nil
@@ -282,11 +263,7 @@ func writeAhead(ctx context.Context, conn *sql.Conn, src string, wait time.Durat
 	}
 }
 
-// pin begins a read on the connection that lasts until the connection rolls it back, so a copy reads one snapshot of a write-ahead log
-// database from its first step to its last: the writes other connections commit meanwhile neither show in the copy nor start it over,
-// and a reader of the log holds no writer up. The read starts with the schema cookie in the header, which needs no readable schema, so a
-// database whose schema is damaged still copies. A database another connection holds, such as one whose log index another process
-// rebuilds, is waited out until wait passed
+// pin starts a read transaction on conn by querying PRAGMA schema_version so WAL backups read a consistent snapshot.
 func pin(ctx context.Context, conn *sql.Conn, src string, wait time.Duration) error {
 	since := time.Now()
 	for {
@@ -312,9 +289,8 @@ func pin(ctx context.Context, conn *sql.Conn, src string, wait time.Duration) er
 	}
 }
 
-// Copy of a rollback journal database in steps that let go of its read lock between them, so a writer commits between two steps. A write
-// of another connection between two steps starts the copy over, SQLite's own doing. After that happened more than restarts times, the
-// copy is taken in one go when that holds the writers up for no longer than a moment at the speed the steps went, and refused otherwise
+// stepped backs up a rollback-journal database incrementally, releasing the read lock between steps.
+// After restarts concurrent writes reset the backup, it finishes in one step if estimated hold time <= longestHold, or returns an error.
 func stepped(ctx context.Context, src string, b *sqlite.Backup, wait time.Duration) error {
 	var p pace
 	started, last := 0, -1
@@ -363,15 +339,14 @@ func stepped(ctx context.Context, src string, b *sqlite.Backup, wait time.Durati
 		hold := time.Duration(float64(total) / max(p.rate(), 1) * float64(time.Second))
 		if hold > longestHold {
 			b.Finish()
-			return fmt.Errorf("The database %s keeps a rollback journal and is written all the time, so copying it whole would hold its "+
-				"writers up for about %s. Try again when nothing writes it.", filepath.Base(src), hold.Round(100*time.Millisecond))
+			return fmt.Errorf("Database %s uses a rollback journal and is under continuous writes, so copying it in one pass would block writers "+
+				"for about %s. Retry when idle.", filepath.Base(src), hold.Round(100*time.Millisecond))
 		}
 		return run(ctx, b, wait, rollbackPause, func(pace) int32 { return -1 }, nil)
 	}
 }
 
-// Unpublished is the error of a restore that stopped before it changed the database at Path: the step the caller gave it to run first
-// failed with Err, or, with Err nil, the snapshot holds no table, which leaves no moment to run that step in before the pages land
+// Unpublished indicates RestoreWith stopped before modifying Path, either because the pre-restore hook returned Err or because the snapshot contains no tables (Err == nil).
 type Unpublished struct {
 	Path string
 	Err  error
@@ -379,46 +354,32 @@ type Unpublished struct {
 
 func (e *Unpublished) Error() string {
 	if e.Err == nil {
-		return fmt.Sprintf("The snapshot holds no table, so it was not restored over %s. Nothing was changed.", e.Path)
+		return fmt.Sprintf("Snapshot contains no tables, so it was not restored over %s. No changes were made.", e.Path)
 	}
-	return fmt.Sprintf("The restore over %s stopped before it changed anything, because the step before it failed: %s.", e.Path,
+	return fmt.Sprintf("Restore over %s stopped before making changes because the pre-restore hook failed: %s.", e.Path,
 		cited(e.Err))
 }
 
-// Unwrap returns the failure of the step that runs first
+// Unwrap returns the pre-restore hook error.
 func (e *Unpublished) Unwrap() error { return e.Err }
 
-// Restore writes the database at src over the one at dst through SQLite, as RestoreWith does with no step to run first
+// Restore overwrites dst with src via SQLite without a pre-restore hook.
 func Restore(ctx context.Context, src, dst string, wait time.Duration) error {
 	return RestoreWith(ctx, src, dst, wait, nil)
 }
 
-// RestoreWith writes the database at src over the one at dst through SQLite, page by page into the file in place, so it keeps its
-// identity and the connections other processes hold on it read the new pages. src is checked first, as Check does with a limit of 2 GiB,
-// because SQLite copies pages without looking at them: a snapshot that fails the check, or that can't be read at the moment, is refused
-// and dst stays as it was. A dst that is not there is made from a checked copy. Where SQLite can't write the pages, such as over a file
-// that holds no database, the file is replaced by a checked copy staged beside it, which is refused while another process holds it open,
-// while the scan of open files can't rule one out, and while this process holds it open itself: a process left writing the replaced file
-// through its open descriptor would split the database in two. A process whose open files can't be read counts when it runs this program.
-// A staged copy takes the name of dst holding the lock of its first open, which every store takes to open its file, and the holders are
-// looked for again under it, so no connection opens the file between that look and the swap. wait is how long the restore waits for
-// connections holding dst and for that lock.
-//
-// before, when set, runs once right before dst first changes. Over a database in place it runs while the restore holds the write lock of
-// dst and no page has landed, so no other connection can commit to it, and a copy of dst taken there holds every commit it ever
-// acknowledged. A snapshot that holds no table is then refused, because it would land whole in the step before. Where a staged copy takes
-// the place of dst, before runs while the copy waits for the name, and a change before made to src has the copy staged again, so the
-// change lands there as it does in place. When before fails, the restore stops with an *Unpublished and changes nothing. The restored file takes the permissions of src, with its owner's own read and
-// write kept. The context is checked between steps, and a restore it stops changes nothing
+// RestoreWith restores src over dst after verifying src (up to 2 GiB integrity check).
+// It writes pages in place when dst is an existing database, or stages a checked copy for atomic replacement when dst is missing or non-SQLite (refusing if open in another or current process).
+// If before is non-nil, it runs once under the write lock before dst changes. Snapshots with no tables are rejected, and any hook failure returns *Unpublished.
 func RestoreWith(ctx context.Context, src, dst string, wait time.Duration, before func() error) error {
 	switch checked := Check(ctx, src, true, true, stagedLimit); checked.Valid {
 	case Bad:
-		return fmt.Errorf("The snapshot %s did not pass its check, so nothing was restored over %s: %s", src, dst, checked.Message)
+		return fmt.Errorf("Snapshot %s failed verification, so nothing was restored over %s: %s", src, dst, checked.Message)
 	case Unknown:
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return fmt.Errorf("The snapshot %s can't be checked at the moment, so nothing was restored over %s: %s Try again in a moment.", src,
+		return fmt.Errorf("Cannot verify snapshot %s right now, so nothing was restored over %s: %s Try again shortly.", src,
 			dst, checked.Message)
 	}
 	if before != nil {
@@ -441,7 +402,7 @@ func RestoreWith(ctx context.Context, src, dst string, wait time.Duration, befor
 	return replace(ctx, src, dst, wait, before, err)
 }
 
-// pagesOf returns the pages of the database at path, read on a connection that can't write
+// pagesOf returns the page count of path using a read-only connection.
 func pagesOf(ctx context.Context, path string) (int64, error) {
 	var pages int64
 	err := readOnly(ctx, path, snapshotWait, func(conn *sql.Conn) error {
@@ -450,8 +411,7 @@ func pagesOf(ctx context.Context, path string) (int64, error) {
 	return pages, err
 }
 
-// restoreHeld says what keeps a database from being replaced, from the holders Foreign found: the processes that have it open, then what
-// the scan could not inspect
+// restoreHeld formats Holder entries blocking replacement into a human-readable clause.
 func restoreHeld(holders []Holder) string {
 	var pids, unsure []string
 	for _, holder := range holders {
@@ -466,17 +426,16 @@ func restoreHeld(holders []Holder) string {
 	}
 	var parts []string
 	if len(pids) > 0 {
-		parts = append(parts, "the processes "+strings.Join(pids, ", ")+" have it open")
+		parts = append(parts, "PIDs "+strings.Join(pids, ", ")+" have it open")
 	}
 	if len(unsure) > 0 {
-		parts = append(parts, "the scan of open files can't rule out another process, because "+strings.Join(unsure, "; "))
+		parts = append(parts, "the open-file scan cannot rule out another process ("+strings.Join(unsure, "; ")+")")
 	}
 	return strings.Join(parts, " and ")
 }
 
-// Writes the pages of src into dst in place through a connection to dst. Without before, the log of dst is folded into it first. With
-// before, the first step writes one page, which takes the write lock of dst while the file is still untouched on the disk, and before
-// runs there
+// restorePages writes pages from src into dst in place.
+// Without before, it truncates any existing WAL first. With before, the hook runs after writing the first page under the write lock.
 func restorePages(ctx context.Context, src, dst string, wait time.Duration, before func() error) error {
 	to, err := URI(dst, "_pragma=busy_timeout("+strconv.FormatInt(wait.Milliseconds(), 10)+")")
 	if err != nil {
@@ -493,8 +452,7 @@ func restorePages(ctx context.Context, src, dst string, wait time.Duration, befo
 	defer release()
 	var first func() error
 	if before == nil {
-		// A log left beside the file is folded into it, so the pages go over a clean file and not on top of a deep log. One that can't be
-		// is written over all the same
+		// Fold any existing WAL into the main file before overwriting pages.
 		conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	} else {
 		first = func() error {
@@ -507,7 +465,7 @@ func restorePages(ctx context.Context, src, dst string, wait time.Duration, befo
 	err = conn.Raw(func(driverConn any) error {
 		raw, ok := driverConn.(backups)
 		if !ok {
-			return errors.New("icebath's SQLite driver does not support restores.")
+			return errors.New("SQLite driver does not support online restores.")
 		}
 		b, err := raw.NewRestore(from)
 		if err != nil {
@@ -521,25 +479,21 @@ func restorePages(ctx context.Context, src, dst string, wait time.Duration, befo
 	return err
 }
 
-// Carry gives the database at dst, restored from the snapshot at src or staged from it, the permissions of the snapshot, keeping its owner's
-// own read and write, without which the restored store could not be written. A failure is logged, as the pages are restored all the same
+// Carry copies src's permission bits to dst (preserving owner read/write) and logs a warning on failure.
 func Carry(src, dst string) {
 	info, err := os.Stat(src)
 	if err == nil {
 		err = ChmodPinned(fsx.Resolved(dst), carried(info))
 	}
 	if err != nil {
-		log.Warn().Err(err).Str("path", dst).Msg("The restored database could not take the permissions of its snapshot")
+		log.Warn().Err(err).Str("path", dst).Msg("Failed to apply snapshot permissions to restored database")
 	}
 }
 
-// carried returns the permissions a database restored from the snapshot with the info takes: the snapshot's, with its owner's own read
-// and write
+// carried returns info.Mode().Perm() with owner read and write bits set.
 func carried(info fs.FileInfo) fs.FileMode { return info.Mode().Perm() | 0o600 }
 
-// Makes dst, which is not there, from a checked copy of src staged beside it, which takes the name holding the lock of the first open of
-// dst, with before run right before. A database another opener made at the name before the copy could take it gets the pages of src in
-// place instead, with before run there when it has not run yet
+// place creates a missing dst from a verified staged copy of src under the FirstOpen lock, or falls back to restorePages if dst appears concurrently.
 func place(ctx context.Context, src, dst string, wait time.Duration, before func() error) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
@@ -548,7 +502,7 @@ func place(ctx context.Context, src, dst string, wait time.Duration, before func
 	if err != nil {
 		return err
 	}
-	// The copy staged last goes whatever happens: once it took the name, only the journals a check opened beside it are left there
+	// Remove staged (or leftover sidecars after rename) on all return paths.
 	defer func() { Remove(staged) }()
 	made, pending := false, before
 	err = FirstOpen(dst, wait, func(locked bool) error {
@@ -579,10 +533,7 @@ func place(ctx context.Context, src, dst string, wait time.Duration, before func
 	return nil
 }
 
-// Replaces dst, and the journals beside it, with a checked copy of src staged beside it, after restorePages failed with failed. A dst that
-// is a link keeps its place, and the file it leads to is replaced, as SQLite keeps the journals beside that file. Refused while another
-// process or this one holds the file, or while the scans can't rule that out, as found before the copy is staged and again right before
-// the swap, which holds the lock of the first open of dst so no store opens the file in between. before runs under that lock first
+// replace swaps a non-SQLite dst (resolved past symlinks) with a verified staged copy under the FirstOpen lock after checking no process has it open.
 func replace(ctx context.Context, src, dst string, wait time.Duration, before func() error, failed error) error {
 	target := fsx.Resolved(dst)
 	if err := replaceHeld(dst, target, failed); err != nil {
@@ -592,7 +543,7 @@ func replace(ctx context.Context, src, dst string, wait time.Duration, before fu
 	if err != nil {
 		return err
 	}
-	// The copy staged last goes whatever happens: once it took the name, only the journals a check opened beside it are left there
+	// Remove staged (or leftover sidecars after rename) on all return paths.
 	defer func() { Remove(staged) }()
 	err = FirstOpen(dst, wait, func(locked bool) error {
 		if !locked {
@@ -606,8 +557,7 @@ func replace(ctx context.Context, src, dst string, wait time.Duration, before fu
 		if err := replaceHeld(dst, target, failed); err != nil {
 			return err
 		}
-		// The journals beside the file belong to the database it replaces: SQLite would play a log left there into the snapshot at its
-		// next open, and find the database damaged or bring back rows the snapshot never held
+		// Remove old journal sidecars so SQLite does not replay them onto the restored file.
 		for _, journal := range Journals(target) {
 			if err := os.Remove(journal); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
@@ -622,34 +572,30 @@ func replace(ctx context.Context, src, dst string, wait time.Duration, before fu
 	return nil
 }
 
-// replaceHeld returns why the file at target, which dst names, can't be replaced after SQLite could not overwrite it with failed: another
-// process holds it, the scans can't rule that out, or this process holds it. Nil when nothing holds it
+// replaceHeld returns an error if target is open in another process, in this process, or if open files cannot be inspected.
 func replaceHeld(dst, target string, failed error) error {
 	if holders := Foreign(target, func(pid int) bool { return SameProgram(Argv(pid)) }); len(holders) > 0 {
-		return fmt.Errorf("SQLite could not overwrite %s (%s), and the file can't be replaced while %s, so it was not changed. Close the "+
-			"other programs using it, then try again.", dst, cited(failed), restoreHeld(holders))
+		return fmt.Errorf("SQLite could not overwrite %s (%s), and the file cannot be replaced while %s. No changes were made. Close the "+
+			"other programs using it and retry.", dst, cited(failed), restoreHeld(holders))
 	}
 	switch held, known := heldHere(target); {
 	case !known:
-		return fmt.Errorf("SQLite could not overwrite %s (%s), and the file can't be replaced while the files this process has open can't "+
-			"be listed, as one of them may be it, so it was not changed.", dst, cited(failed))
+		return fmt.Errorf("SQLite could not overwrite %s (%s), and the file cannot be replaced because open files in this process cannot "+
+			"be enumerated. No changes were made.", dst, cited(failed))
 	case held:
-		return fmt.Errorf("SQLite could not overwrite %s (%s), and the file can't be replaced while this process still has it open, so it "+
-			"was not changed. Close the sessions and the features using it, then try again.", dst, cited(failed))
+		return fmt.Errorf("SQLite could not overwrite %s (%s), and the file cannot be replaced while open in this process. No changes were "+
+			"made. Close active sessions and features using it, then retry.", dst, cited(failed))
 	}
 	return nil
 }
 
-// openedMeanwhile returns the refusal of a restore whose copy could not take the name of dst, because the lock of its first open stayed
-// held, by a store opening it or by a repair of it
+// openedMeanwhile formats the error when another opener retained the FirstOpen lock for dst across the entire wait.
 func openedMeanwhile(dst string) error {
-	return fmt.Errorf("The restore could not take the place of %s, because another opener held it the whole time, so nothing was changed. "+
-		"Try again in a moment.", dst)
+	return fmt.Errorf("Could not replace %s because another opener retained the lock for the entire wait. No changes were made. "+
+		"Try again shortly.", dst)
 }
 
-// restaged runs before while the copy of src staged beside path waits to take the place of the database dst names, and returns the copy to
-// publish: staged while before left src as it was, and otherwise a fresh checked copy of src staged in its place, so what before wrote into
-// src lands too. The copy returned is the one staged at that moment, also with an error, and a copy replaced by a fresh one goes
+// restaged runs before and re-stages src if before modified src, returning the active staged path even on error.
 func restaged(ctx context.Context, src, dst, path, staged string, wait time.Duration, before func() error) (string, error) {
 	if before == nil {
 		return staged, nil
@@ -673,9 +619,7 @@ func restaged(ctx context.Context, src, dst, path, staged string, wait time.Dura
 	return fresh, nil
 }
 
-// stage copies src through SQLite to a new name beside the database at path, checks the copy as Check does with a limit of 2 GiB, and gives
-// it the permissions of src, with its owner's own read and write. A copy SQLite reads back as anything but whole is removed and refused,
-// as the copy is about to take the database's place. Copies a stopped restore left beside the database go first
+// stage copies src to a temporary file beside path, verifies it up to stagedLimit, and applies src's permissions.
 func stage(ctx context.Context, src, path string, wait time.Duration) (string, error) {
 	reclaim(path)
 	staged := staging(path)
@@ -687,7 +631,7 @@ func stage(ctx context.Context, src, path string, wait time.Duration) (string, e
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		return "", fmt.Errorf("The copy of %s staged beside %s did not pass its check, so nothing was restored: %s", src, path,
+		return "", fmt.Errorf("Staged copy of %s beside %s failed verification. No changes were made: %s", src, path,
 			checked.Message)
 	}
 	if info, err := os.Stat(src); err == nil {
@@ -699,15 +643,13 @@ func stage(ctx context.Context, src, path string, wait time.Duration) (string, e
 	return staged, nil
 }
 
-// Name beside a database a copy of another is written to before it takes the database's place: a dot, the database's name, this
-// process's id, the time and .restore
+// staging returns a unique temporary filename beside path for staging a restore.
 func staging(path string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+strconv.Itoa(os.Getpid())+"."+strconv.FormatInt(time.Now().UnixNano(), 36)+
 		".restore")
 }
 
-// reclaim removes the copies restores staged beside the database at path and left there when they were stopped, with the journals
-// beside them: each file that went unchanged for abandonedStaging. A copy of this process is never one of them, however old
+// reclaim removes stale restore staging files (and their sidecars) created by other PIDs and unmodified for abandonedStaging.
 func reclaim(path string) {
 	dir, prefix := filepath.Dir(path), "."+filepath.Base(path)+"."
 	entries, err := os.ReadDir(dir)
@@ -733,16 +675,14 @@ func reclaim(path string) {
 	}
 }
 
-// Settle flushes the folder of the database at path after a copy took its name, so the name outlives a crash. A failure is logged, as the
-// database is in place all the same
+// Settle fsyncs the parent directory of path after replacing a database and logs a warning on failure.
 func Settle(path string) {
 	if err := captureSync(filepath.Dir(path)); err != nil {
-		log.Warn().Err(err).Str("path", path).Msg("The folder of a database that a copy replaced could not be flushed to the disk")
+		log.Warn().Err(err).Str("path", path).Msg("Failed to sync parent directory after replacing database")
 	}
 }
 
-// Journals returns the paths of the write-ahead log, the shared memory and the rollback journal SQLite keeps beside the database at path,
-// in that order, whether they are there or not
+// Journals returns the WAL, SHM, and rollback journal paths for path in that order.
 func Journals(path string) []string {
 	out := make([]string, len(sidecars))
 	for i, sidecar := range sidecars {
@@ -751,9 +691,7 @@ func Journals(path string) []string {
 	return out
 }
 
-// Footprint returns the bytes the database at path takes with the journals beside it: the main file and each journal that is there. A
-// write-ahead log can hold committed pages the main file lacks yet, so a copy of the database needs room for all of them. The error tells
-// of a main file that is not there or a file that can't be read, and the bytes counted before it come with it
+// Footprint returns the combined byte size of path and any existing journal sidecars.
 func Footprint(path string) (int64, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -773,12 +711,8 @@ func Footprint(path string) (int64, error) {
 	return total, nil
 }
 
-// Publish copies the bytes of the database at src and of each journal beside it to staging names, staging with each journal's ending,
-// then moves the copies to dst and the names beside it. The journals move first and the main file last, because a copy at dst is whole
-// once its main file is there and a reader counts copies by that name. When any step fails, every staged file and every file moved to dst
-// is removed, so a failure leaves no copy that looks whole. Each copy is written for its owner alone, synced to the disk, and keeps the
-// time its original was last changed, and the folder of dst is flushed once the copies took their names. The originals are read as bytes
-// and never opened through SQLite
+// Publish copies src and its sidecars to staging paths with 0600 permissions, fsyncs them, preserves modtimes,
+// and renames sidecars first and the main file last to dst, rolling back newly created files on error.
 func Publish(src, staging, dst string) error {
 	type member struct{ from, staged, to string }
 	members := []member{{src, staging, dst}}
@@ -787,7 +721,7 @@ func Publish(src, staging, dst string) error {
 			members = append(members, member{src + sidecar, staging + sidecar, dst + sidecar})
 		}
 	}
-	// Only the files this publication made are removed when it fails, never a file that was at a staging name before it
+	// Remove only files created by this call on failure, preserving pre-existing staging files.
 	var made, published []string
 	undo := func() {
 		for _, name := range append(made, published...) {
@@ -812,8 +746,7 @@ func Publish(src, staging, dst string) error {
 	return nil
 }
 
-// copyMember copies the bytes of one file to a new file at dst, made for its owner alone and synced, with the modification time of the
-// original
+// copyMember copies src to a new private (0600) file at dst, fsyncs it, and preserves the source modification time.
 func copyMember(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -844,24 +777,17 @@ func copyMember(src, dst string) error {
 	return err
 }
 
-// Digest returns a SHA-256 over every byte of the database at path and of each journal beside it that is there, in the order main file,
-// write-ahead log, shared memory, rollback journal. Each member goes in after a label of its own with its size, so no two different sets
-// of files run together into the same bytes, and a write-ahead log holding frames the main file lacks makes a different digest. Two
-// databases with equal digests are the same image byte for byte. The files are read as bytes and never opened through SQLite
+// Digest computes a SHA-256 hash over the main database file at path and its sidecars (WAL, SHM, journal) using raw file reads.
 func Digest(path string) (string, error) {
 	return digestOf(path, sidecars)
 }
 
-// sourceImage returns a SHA-256 over the bytes of the database a restore reads at path and of its write-ahead log and rollback journal that
-// are there, as Digest takes them, leaving out the shared memory: a write through SQLite changes the image, and a read never does, as a
-// reader writes only the shared memory. It is read while no connection of this process has the database open, so no lock of this process
-// is lost to the close
+// sourceImage hashes the main database file, WAL, and rollback journal (omitting SHM, which readers can modify) while no connection is open.
 func sourceImage(path string) (string, error) {
 	return digestOf(path, []string{"-wal", "-journal"})
 }
 
-// digestOf returns a SHA-256 over every byte of the database at path and of each journal with one of the endings that is there, in the
-// order given, each after a label of its own with its size
+// digestOf hashes path and any existing sidecars in endings, framing each file with its label and byte size.
 func digestOf(path string, endings []string) (string, error) {
 	hash := sha256.New()
 	members := [][2]string{{"main", path}}
@@ -888,14 +814,14 @@ func digestOf(path string, endings []string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// Removes a database and the journals beside it, what is not there counting as removed
+// Remove deletes path and its SQLite sidecar files, ignoring missing files.
 func Remove(path string) {
 	for _, sidecar := range append([]string{""}, sidecars...) {
 		os.Remove(path + sidecar)
 	}
 }
 
-// Whether the name is that of a journal SQLite keeps beside a database, which belongs to it and to no copy of it
+// Sidecar reports whether name has a SQLite journal suffix (.db-wal, .sqlite-shm, etc.).
 func Sidecar(name string) bool {
 	for _, sidecar := range sidecars {
 		if strings.HasSuffix(name, ".db"+sidecar) || strings.HasSuffix(name, ".sqlite"+sidecar) || strings.HasSuffix(name, ".sqlite3"+sidecar) {

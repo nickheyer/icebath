@@ -20,9 +20,8 @@ func registerUninstall(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns the webhook that Telegram stores for each profile's bot when the profile's settings make icebath set a webhook.
-// Telegram keeps posting to that address after icebath is removed, and other programs can't poll the bot until the webhook is deleted, so
-// it is deleted with the profile's data.
+// Leftovers returns any configured Telegram webhook so uninstall removes it when deleting profile data.
+// Leaving a webhook active causes Telegram to keep posting to the old URL and blocks polling.
 func (left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -37,9 +36,8 @@ func (left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lefto
 		hook, err := telegramgateway.Webhook(ctx, of)
 		switch {
 		case err != nil:
-			log.Warn().Err(err).Str("profile", name).Msg("A profile's Telegram webhook could not be checked for an uninstall")
-			// Webhook hides the token in every failure, and the failure says whether Telegram refused the call, the Bot API server
-			// redirected it or nothing answered
+			log.Warn().Err(err).Str("profile", name).Msg("Failed to check Telegram webhook for uninstall")
+			// Webhook scrubs the token from all returned errors.
 			out = append(out, uninstall.Leftover{Title: "Telegram webhook", Part: uninstall.Data, Profile: name,
 				Kept: "The webhook was not checked. " + strs.Full(strs.Line(err.Error()))})
 		case hook != "":

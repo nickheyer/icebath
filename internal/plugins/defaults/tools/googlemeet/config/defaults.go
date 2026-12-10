@@ -57,11 +57,11 @@ func Register(cfg *config.Config) {
 				Default: false, Advanced: true},
 			{Key: Summary, Title: "Summary", About: "Summarize and deliver each call after it ends.", Default: true},
 			{Key: Deliver, Title: "Summary destination", About: "Delivery target for meeting summaries.",
-				Help: "Leave empty to deliver to the originating session.", Default: "",
+				Help: "Leave blank to deliver to the originating session.", Default: "",
 				Empty: true},
 			{Key: FromChats, Title: "Chat control", About: "Allow chat commands to control calls.",
 				Default: true},
-			{Key: Keep, Title: "Transcript limit", About: "Maximum meeting transcripts to keep.", Default: 50,
+			{Key: Keep, Title: "Transcript limit", About: "Maximum meeting transcripts to retain.", Default: 50,
 				Counts: "transcripts", Least: config.Num(1), Advanced: true},
 		},
 	}})

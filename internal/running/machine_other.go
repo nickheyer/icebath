@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// Name Linux keeps for this computer in a file, which tells it from another of the same name. Empty where it keeps none. Android keeps
-// none, and the folders of an app there are of one device alone, so one name stands for it
+// machineID returns the Linux machine ID, or "android" on Android where app storage is device-local.
 func machineID() string {
 	for _, path := range []string{"/etc/machine-id", "/var/lib/dbus/machine-id"} {
 		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
@@ -22,5 +21,5 @@ func machineID() string {
 	return ""
 }
 
-// Linux names its boot in a file bootID reads
+// bootSession returns empty on Linux because bootID reads /proc/sys/kernel/random/boot_id directly.
 func bootSession() string { return "" }

@@ -9,10 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// How often the services are looked at for what changed
+// look is the polling interval for service state transition events.
 const look = 2 * time.Second
 
-// Kinds of event of the runner
+// Runner metric and event names.
 const (
 	died      = "icebath.service.died"
 	started   = "icebath.service.started"
@@ -26,7 +26,7 @@ const (
 	undone    = "icebath.delivery.failed"
 )
 
-// How runs end and deliveries settle, as their labels name them
+// Metric label value sets for run outcomes, service endings, and delivery outcomes.
 var (
 	outcomes = []string{runner.Done, runner.Failed, runner.Stopped, runner.Interrupted}
 	ends     = []string{runner.EndStopped, runner.EndReturned, runner.EndFailed, runner.EndPanicked, runner.EndDown}
@@ -38,30 +38,29 @@ type measures struct {
 	host   *monitoring.Monitoring
 }
 
-// What the runner measures of itself and tells of: its services, the runs going on and how those that ended ended, the work in the
-// background and the deliveries waiting. Told of each run that ended and each delivery that settled, as a follower of the runs
+// Register registers runner metrics, events, and run/delivery observers with monitoring.
 func Register(host *monitoring.Monitoring, rn *runner.Runner) {
 	m := measures{runner: rn, host: host}
 	host.Register(m)
 	rn.Register(m)
 }
 
-// Runs started: none, it follows the runs others start
+// Sources returns nil because monitoring observes runs started by other registrants.
 func (measures) Sources() []runner.Source {
 	return nil
 }
 
-// The services of this icebath as they stand, read once for every measure of a collection
+// here caches the local service status snapshot within a single metric collection cycle.
 func (m measures) here(ctx context.Context) []runner.Standing {
 	return monitoring.Shared(ctx, "runner.here", m.runner.Here)
 }
 
-// The runs and work of this icebath, read once for every measure of a collection
+// load caches the runner load snapshot within a single metric collection cycle.
 func (m measures) load(ctx context.Context) runner.Load {
 	return monitoring.Shared(ctx, "runner.load", m.runner.Load)
 }
 
-// A measure of each service, its value read from how it stands
+// each builds metric points across all local services using read.
 func (m measures) each(read func(runner.Standing) float64) func(ctx context.Context) []monitoring.Point {
 	return func(ctx context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -72,7 +71,7 @@ func (m measures) each(read func(runner.Standing) float64) func(ctx context.Cont
 	}
 }
 
-// One for true, zero for false
+// flag converts a boolean to 1 or 0 for gauge metrics.
 func flag(on bool) float64 {
 	if on {
 		return 1
@@ -80,7 +79,7 @@ func flag(on bool) float64 {
 	return 0
 }
 
-// A measure of each profile, its value read from a count by profile
+// byProfile builds per-profile gauge points from counts.
 func byProfile(counts map[string]int) []monitoring.Point {
 	var out []monitoring.Point
 	for profile, count := range counts {
@@ -93,25 +92,25 @@ func (m measures) Metrics() []monitoring.Metric {
 	service := []monitoring.Label{{Name: "service"}}
 	profile := monitoring.Label{Name: "profile", Opaque: true}
 	return []monitoring.Metric{
-		{Name: "icebath.service.up", About: "Running services in this icebath", Unit: "1", Kind: monitoring.Gauge, Labels: service,
+		{Name: "icebath.service.up", About: "Running services in this icebath process", Unit: "1", Kind: monitoring.Gauge, Labels: service,
 			Read: m.each(func(s runner.Standing) float64 { return flag(s.Up && !s.Stopping) })},
-		{Name: "icebath.service.ready", About: "Ready services in this icebath", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.service.ready", About: "Ready services in this icebath process", Unit: "1", Kind: monitoring.Gauge,
 			Labels: service, Read: m.each(func(s runner.Standing) float64 { return flag(s.Ready) })},
-		{Name: "icebath.service.wanted", About: "Services in this icebath that should be up", Unit: "1", Kind: monitoring.Gauge, Labels: service,
+		{Name: "icebath.service.wanted", About: "Services configured to run in this icebath process", Unit: "1", Kind: monitoring.Gauge, Labels: service,
 			Read: m.each(func(s runner.Standing) float64 { return flag(s.Wanted) })},
-		{Name: "icebath.service.held", About: "Services a user took down", Unit: "1", Kind: monitoring.Gauge, Labels: service,
+		{Name: "icebath.service.held", About: "Services stopped by user", Unit: "1", Kind: monitoring.Gauge, Labels: service,
 			Read: m.each(func(s runner.Standing) float64 { return flag(s.Held) })},
-		{Name: "icebath.service.gone", About: "Services down for good until a user brings them up", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.service.gone", About: "Services permanently stopped until started manually", Unit: "1", Kind: monitoring.Gauge,
 			Labels: service, Read: m.each(func(s runner.Standing) float64 { return flag(s.Gone != "") })},
-		{Name: "icebath.service.unwell", About: "Services that are not well: wanted and not up and ready, or down for good", Unit: "1",
+		{Name: "icebath.service.unwell", About: "Unhealthy services (wanted but not ready, or permanently stopped)", Unit: "1",
 			Kind: monitoring.Gauge, Labels: service, Read: m.each(func(s runner.Standing) float64 { return flag(s.Unwell() != "") })},
-		{Name: "icebath.service.starts", About: "Service starts since this process started", Unit: "{start}",
+		{Name: "icebath.service.starts", About: "Service starts since process startup", Unit: "{start}",
 			Kind: monitoring.Counter, Labels: service, Read: m.each(func(s runner.Standing) float64 { return float64(s.Starts) })},
-		{Name: "icebath.service.deaths", About: "Service crashes since this process started", Unit: "{death}",
+		{Name: "icebath.service.deaths", About: "Service crashes since process startup", Unit: "{death}",
 			Kind: monitoring.Counter, Labels: service, Read: m.each(func(s runner.Standing) float64 { return float64(s.Deaths) })},
-		{Name: "icebath.service.failing", About: "Consecutive service crashes within ten seconds from start", Unit: "{death}",
+		{Name: "icebath.service.failing", About: "Consecutive service crashes within 10s of startup", Unit: "{death}",
 			Kind: monitoring.Gauge, Labels: service, Read: m.each(func(s runner.Standing) float64 { return float64(s.Failing) })},
-		{Name: "icebath.runs.live", About: "Active unattended runs in this icebath, by source and profile", Unit: "{run}",
+		{Name: "icebath.runs.live", About: "Active unattended runs in this icebath process, by source and profile", Unit: "{run}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "source"}, profile},
 			Read: func(ctx context.Context) []monitoring.Point {
 				counts := map[[2]string]int{}
@@ -124,31 +123,31 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.runs.background", About: "Active background work, such as a job's script before its run", Unit: "{task}",
+		{Name: "icebath.runs.background", About: "Active background tasks, such as pre-run job scripts", Unit: "{task}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{profile},
 			Read: func(ctx context.Context) []monitoring.Point { return byProfile(m.load(ctx).Busy) }},
-		{Name: "icebath.deliveries.waiting", About: "Places a result waits to be tried again at", Unit: "{delivery}", Kind: monitoring.Gauge,
+		{Name: "icebath.deliveries.waiting", About: "Pending deliveries awaiting retry", Unit: "{delivery}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{profile},
 			Read:   func(ctx context.Context) []monitoring.Point { return byProfile(m.load(ctx).Retrying) }},
-		{Name: "icebath.runs.ended", About: "Runs that ended, by source, how they ended and why", Unit: "{run}", Kind: monitoring.Counter,
+		{Name: "icebath.runs.ended", About: "Completed runs by source, outcome, and failure cause", Unit: "{run}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{{Name: "source"}, {Name: "outcome", Values: outcomes}, {Name: monitoring.CauseLabel,
 				Values: monitoring.Causes}}, From: runEnded},
-		{Name: "icebath.runs.duration", About: "How long the runs that ended ran, by source and how they ended", Unit: "s",
+		{Name: "icebath.runs.duration", About: "Duration of completed runs by source and outcome", Unit: "s",
 			Kind: monitoring.Histogram, Labels: []monitoring.Label{{Name: "source"}, {Name: "outcome", Values: outcomes}}, From: runEnded,
 			Value: "duration"},
-		{Name: "icebath.deliveries.ended", About: "Result deliveries finished or abandoned, by target kind", Unit: "{delivery}",
+		{Name: "icebath.deliveries.ended", About: "Completed or abandoned deliveries by target kind", Unit: "{delivery}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "kind"}, {Name: "outcome", Values: settles}}, From: delivered},
-		{Name: "icebath.runs.attempts", About: "Run attempts and delivery tries from the ledgers' last day, by kind and status",
+		{Name: "icebath.runs.attempts", About: "Run and delivery attempts over the last 24 hours by kind and status",
 			Unit: "{attempt}", Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "kind", Values: []string{runner.KindRun,
 				runner.KindDelivery}}, {Name: "status", Values: statuses}, profile}, Read: m.attempts},
 	}
 }
 
-// Statuses an attempt stands in, as the ledger keeps them
+// statuses lists all ledger attempt statuses.
 var statuses = []string{runner.AttemptClaimed, runner.AttemptRunning, runner.AttemptCompleted, runner.AttemptFailed, runner.AttemptCancelled,
 	runner.AttemptInterrupted, runner.AttemptUnknown, runner.AttemptMissed}
 
-// The attempts of the last day of each profile whose schedules this icebath runs, as its ledger keeps them, by kind and status
+// attempts tallies 24-hour ledger attempts across profiles claimed by this runner.
 func (m measures) attempts(context.Context) []monitoring.Point {
 	var out []monitoring.Point
 	since := time.Now().Add(-24 * time.Hour)
@@ -170,23 +169,23 @@ func (measures) Happenings() []monitoring.Happening {
 	run := []monitoring.Label{{Name: "source"}, {Name: "outcome", Values: outcomes}, {Name: "profile", Opaque: true}}
 	delivery := []monitoring.Label{{Name: "kind"}, {Name: "outcome", Values: settles}, {Name: "source"}}
 	return []monitoring.Happening{
-		{Name: died, About: "A service died and starts again after a wait", Severity: monitoring.Error,
+		{Name: died, About: "Service crashed and scheduled for restart", Severity: monitoring.Error,
 			Labels: append(service, monitoring.Label{Name: "kind", Values: ends}), Values: []string{"ran", "failing"}},
-		{Name: started, About: "A service started again after it stopped or died", Severity: monitoring.Info, Labels: service},
-		{Name: gone, About: "A service stays down until a user brings it up", Severity: monitoring.Error, Labels: service},
-		{Name: unready, About: "A service is up and no longer does what it is for", Severity: monitoring.Warning, Labels: service},
-		{Name: ready, About: "A service does what it is for again", Severity: monitoring.Info, Labels: service},
-		{Name: held, About: "A user took a service down", Severity: monitoring.Warning, Labels: service},
-		{Name: runEnded, About: "A run nobody typed into ended", Severity: monitoring.Info, Labels: run, Values: []string{"duration"}},
-		{Name: runFailed, About: "A run nobody typed into failed", Severity: monitoring.Error, Labels: run, Values: []string{"duration"}},
-		{Name: delivered, About: "A result was delivered to a place or given up on", Severity: monitoring.Info, Labels: delivery,
+		{Name: started, About: "Service restarted after stopping or crashing", Severity: monitoring.Info, Labels: service},
+		{Name: gone, About: "Service stopped permanently until started manually", Severity: monitoring.Error, Labels: service},
+		{Name: unready, About: "Service is no longer ready", Severity: monitoring.Warning, Labels: service},
+		{Name: ready, About: "Service became ready again", Severity: monitoring.Info, Labels: service},
+		{Name: held, About: "Service stopped by user", Severity: monitoring.Warning, Labels: service},
+		{Name: runEnded, About: "Unattended run ended", Severity: monitoring.Info, Labels: run, Values: []string{"duration"}},
+		{Name: runFailed, About: "Unattended run failed", Severity: monitoring.Error, Labels: run, Values: []string{"duration"}},
+		{Name: delivered, About: "Delivery succeeded or was abandoned", Severity: monitoring.Info, Labels: delivery,
 			Values: []string{"tries"}},
-		{Name: undone, About: "A result could not be delivered to a place", Severity: monitoring.Warning, Labels: delivery,
+		{Name: undone, About: "Delivery failed", Severity: monitoring.Warning, Labels: delivery,
 			Values: []string{"tries"}},
 	}
 }
 
-// Tells of each run as it ended: how it ended and why, and how long it ran
+// Ended emits run completion and failure monitoring events.
 func (m measures) Ended(record runner.Record) {
 	labels := map[string]string{"source": record.Source, "outcome": record.State, "profile": record.Profile}
 	values := map[string]float64{"duration": record.Ended.Sub(record.Started).Seconds()}
@@ -201,7 +200,7 @@ func (m measures) Ended(record runner.Record) {
 	}
 }
 
-// Tells of each place a result was delivered to or given up on: the kind of place alone, never the rest of its address
+// Delivered emits delivery outcome monitoring events using only the target kind (never the full address).
 func (m measures) Delivered(source string, sending runner.Sending) {
 	kind, _, _ := strings.Cut(sending.Address, ":")
 	labels := map[string]string{"kind": strings.ToLower(strings.TrimSpace(kind)), "source": source, "outcome": "delivered"}
@@ -221,11 +220,10 @@ func (m measures) Delivered(source string, sending runner.Sending) {
 	}
 }
 
-// Looks at the services every two seconds and tells what changed since the last look: a death, a start after one, a service down for good,
-// one no longer ready or ready again, one a user took down
+// Watch polls local services every 2 seconds and emits events for crashes, restarts, fatal stops, readiness transitions, and manual stops.
 func (m measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 	last := map[string]runner.Standing{}
-	// Services that were ready once in this process, so the first time one is ready is no event
+	// Track services that have become ready at least once so initial startup readiness does not emit an event.
 	wasReady := map[string]bool{}
 	first := true
 	for {

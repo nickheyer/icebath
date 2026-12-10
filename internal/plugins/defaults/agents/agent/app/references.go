@@ -17,12 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Matches an @ prefix followed by an opening quote that has no closing quote, so the word being completed may contain spaces after the
-// quote
+// openQuote matches an @ prefix with an unclosed quote so completions may contain spaces.
 var openQuote = regexp.MustCompile("^@[A-Za-z][A-Za-z0-9_-]*:[`\"'][^`\"']*$")
 
-// Returns the @ word that ends the prompt while the cursor sits at the prompt end, and the rune offset where the word starts. It returns
-// false when the prompt does not end with an @ word or the cursor is elsewhere
+// mentioned returns the trailing @ reference at the end of the prompt when the cursor is at the end, and its rune offset.
 func (c *chat) mentioned() (string, int, bool) {
 	value := c.composer.Value()
 	if c.composer.Offset() != utf8.RuneCountInString(value) {
@@ -45,9 +43,7 @@ func (c *chat) mentioned() (string, int, bool) {
 	return word, utf8.RuneCountInString(value[:at]), true
 }
 
-// Offers completions for the @ word being typed, read from the server off the UI loop. A word without a prefix gets the prefixes that start
-// with it and its matches, and a word with a prefix gets the paths, commits or values for that prefix. It returns nil when the prompt does
-// not end with an @ word
+// mention requests server completions for the trailing @ reference asynchronously, returning nil if no @ reference is active.
 func (c *chat) mention() tea.Cmd {
 	word, start, ok := c.mentioned()
 	if !ok || c.desk.references == nil {
@@ -75,14 +71,12 @@ func (c *chat) mention() tea.Cmd {
 	})
 }
 
-// offered returns a completion ready for the menu. The label and the note can quote a file name, a commit subject or a value from the
-// workspace, so each goes through offerLabel and safeLine. The text that goes into the prompt is the text the server sent.
+// offered converts a server reference completion into a sanitized menu offer.
 func offered(offer *referencesv1.Offer) cards.Offer {
 	return cards.Offer{Text: offer.GetText(), Display: offerLabel(offer.GetDisplay(), offer.GetText()), Meta: safeLine(offer.GetMeta())}
 }
 
-// offerLabel returns the label a completion shows in the menu: the label given, otherwise the text, through safeLine. A label with no text
-// left after that shows quoted with its escapes spelled out, because the menu would draw the raw text in place of an empty label.
+// offerLabel sanitizes the display label (or raw text) for the completion menu, quoting it if sanitization leaves it empty.
 func offerLabel(display, text string) string {
 	label := cmp.Or(display, text)
 	shown := safeLine(label)
@@ -92,9 +86,7 @@ func offerLabel(display, text string) string {
 	return shown
 }
 
-// attached adds a block under a user's message with the files its @ references attached: those that attached, on one line with the tokens
-// each took, then each that attached nothing, with the reason. The references and the reasons are stored with the message, so they go
-// through safeLine and safe before they are drawn.
+// attached renders the attached and failed @ reference summary block beneath a user message.
 func (d *drawer) attached(message *sessionsv1.Message) {
 	var took []string
 	failed := false

@@ -1,8 +1,6 @@
 package profile
 
-// What this process has under way for a profile that its folder must not move from under, such as a reply being written or a run; empty
-// when nothing is. An update or an uninstall that asks this process to end waits for it to end, and the memory of sessions is let go only
-// while nothing is. What other processes have under way never counts here
+// Busy returns why this process cannot allow any profile directory to move or be deleted right now, or empty if idle.
 func (p *Profiles) Busy() string {
 	names, err := p.List()
 	if err != nil {

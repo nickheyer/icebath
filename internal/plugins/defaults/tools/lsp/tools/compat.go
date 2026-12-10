@@ -20,14 +20,14 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// A compilerOptions key TypeScript 7 removed: with any value, or with one of the texts, lower case, or one of the flags
+// removed describes a compilerOptions value deprecated in TypeScript 6 and removed in TypeScript 7.
 type removed struct {
 	any   bool
 	texts []string
 	flags []bool
 }
 
-// Options TypeScript 6 deprecated and TypeScript 7 removed, by their compilerOptions key
+// Compiler options removed in TypeScript 7, keyed by compilerOptions name.
 var removedInTS7 = map[string]removed{
 	"baseUrl":                      {any: true},
 	"outFile":                      {any: true},
@@ -41,19 +41,19 @@ var removedInTS7 = map[string]removed{
 	"alwaysStrict":                 {flags: []bool{false}},
 }
 
-// Configuration files one verdict reads at most, past which the project counts as needing TypeScript 6
+// Maximum tsconfig files inspected before falling back to TypeScript 6.
 const maxConfigs = 16
 
-// Conditions TypeScript matches, beside default, in the exports and imports of a package an extends names
+// Package export/import conditions matched alongside "default" when resolving tsconfig extends.
 var configConditions = []string{"require", "types", "node"}
 
-// How deep imports that name other packages lead before a resolution gives up
+// Maximum package import resolution depth.
 const maxHops = 8
 
-// UTF-8 byte order mark, which a file may start with
+// UTF-8 byte order mark prefix.
 const byteOrderMark = "\xef\xbb\xbf"
 
-// A path as it stood when a verdict looked at it
+// stamp records file metadata at the time a compatibility check inspected it.
 type stamp struct {
 	path   string
 	size   int64
@@ -70,13 +70,13 @@ func stampOf(path string) (stamp, fs.FileInfo) {
 	return stamp{path: path, size: info.Size(), mod: info.ModTime(), kind: info.Mode().Type(), exists: true}, info
 }
 
-// Whether the path still stands as it did
+// holds reports whether the file metadata still matches the recorded stamp.
 func (s stamp) holds() bool {
 	now, _ := stampOf(s.path)
 	return now.exists == s.exists && now.size == s.size && now.mod.Equal(s.mod) && now.kind == s.kind
 }
 
-// Every path a verdict on a project read or looked for, each as it stood just before, so a file changed while it was read shows as changed
+// consulted records stamps for every path inspected during a compatibility check.
 type consulted struct {
 	seen []stamp
 	hops int
@@ -105,8 +105,7 @@ func (c *consulted) read(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// Whether Python counts a value of a tsconfig or of the settings as true: an empty list or object, an empty text, zero, false and null do
-// not
+// pyTruthy reports whether a value is truthy under Python semantics.
 func pyTruthy(v any) bool {
 	switch v := v.(type) {
 	case nil:
@@ -134,7 +133,7 @@ func pyTruthy(v any) bool {
 	return true
 }
 
-// Whether JavaScript counts a value of a package.json as true: every list and object does, an empty text, zero, false and null do not
+// jsTruthy reports whether a package.json value is truthy under JavaScript semantics.
 func jsTruthy(v any) bool {
 	switch v := v.(type) {
 	case nil:
@@ -150,10 +149,10 @@ func jsTruthy(v any) bool {
 	return true
 }
 
-// Whether a rune is white space as Python's str.isspace sees it, which takes the four ASCII separators beside what Go takes
+// pySpace reports whether r is whitespace under Python's str.isspace.
 func pySpace(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f }
 
-// JSON of tsconfig's JSONC: comments and a comma before a closing bracket left out, everything inside strings kept
+// stripJSONC removes comments and trailing commas from JSONC while preserving string literals.
 func stripJSONC(text string) string {
 	out := make([]byte, 0, len(text))
 	inString := false
@@ -202,7 +201,7 @@ func stripJSONC(text string) string {
 	return string(out)
 }
 
-// A tsconfig or jsconfig file as one JSON object, a UTF-8 byte order mark left out
+// readTSConfig parses a tsconfig.json or jsconfig.json file as a JSON object.
 func (c *consulted) readTSConfig(path string) (map[string]any, error) {
 	raw, err := c.read(path)
 	if err != nil {
@@ -218,7 +217,7 @@ func (c *consulted) readTSConfig(path string) (map[string]any, error) {
 		return nil, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New(path + " holds more than one JSON value")
+		return nil, errors.New(path + " contains multiple JSON values")
 	}
 	object, ok := data.(map[string]any)
 	if !ok {
@@ -227,14 +226,13 @@ func (c *consulted) readTSConfig(path string) (map[string]any, error) {
 	return object, nil
 }
 
-// Whether a spec of extends is a path rather than a package: it starts with a dot or a slash, or is whole, or on Windows starts with a
-// backslash
+// pathSpec reports whether an extends specifier is a filesystem path rather than a package name.
 func pathSpec(spec string) bool {
 	return strings.HasPrefix(spec, ".") || strings.HasPrefix(spec, "/") || filepath.IsAbs(spec) ||
 		runtime.GOOS == "windows" && strings.HasPrefix(spec, `\`)
 }
 
-// Path a configuration names, against the folder of the file naming it. A path rooted without a volume stays on the volume of that folder
+// joined resolves a config path relative to here, preserving the volume on drive-relative Windows paths.
 func joined(here, p string) string {
 	switch {
 	case filepath.IsAbs(p):
@@ -245,9 +243,7 @@ func joined(here, p string) string {
 	return filepath.Join(here, p)
 }
 
-// Files a configuration extends, then those it references: a folder stands for its tsconfig.json, a path that is not there and does not end
-// in .json for the one that does, and a package for the file TypeScript resolves it to. An error for extends that is not a path or a list
-// of them, references that are not a list, or a package found nowhere
+// extendsPaths returns the resolved file paths from a config's extends and references fields.
 func (c *consulted) extendsPaths(config string, data map[string]any) ([]string, error) {
 	here := filepath.Dir(config)
 	var specs []string
@@ -260,20 +256,20 @@ func (c *consulted) extendsPaths(config string, data map[string]any) ([]string, 
 		for _, item := range v {
 			spec, ok := item.(string)
 			if !ok {
-				return nil, errors.New(config + ": extends is not a path or a list of paths")
+				return nil, errors.New(config + ": extends must be a path or a list of paths")
 			}
 			specs = append(specs, spec)
 		}
 	default:
 		if pyTruthy(v) {
-			return nil, errors.New(config + ": extends is not a path or a list of paths")
+			return nil, errors.New(config + ": extends must be a path or a list of paths")
 		}
 	}
 	var references []any
 	if v := data["references"]; pyTruthy(v) {
 		list, ok := v.([]any)
 		if !ok {
-			return nil, errors.New(config + ": references is not a list")
+			return nil, errors.New(config + ": references must be a list")
 		}
 		references = list
 	}
@@ -282,7 +278,7 @@ func (c *consulted) extendsPaths(config string, data map[string]any) ([]string, 
 		if !pathSpec(spec) {
 			path := c.packageConfig(here, spec)
 			if path == "" {
-				return nil, errors.New(config + ": the package " + spec + " it extends is not installed")
+				return nil, errors.New(config + ": extended package " + spec + " is not installed")
 			}
 			found = append(found, path)
 			continue
@@ -313,7 +309,7 @@ func (c *consulted) extendsPaths(config string, data map[string]any) ([]string, 
 	return found, nil
 }
 
-// Whether compilerOptions set an option TypeScript 7 removed. Only a text or a flag is held against the values a key lost
+// usesRemovedOption reports whether compilerOptions uses any option removed in TypeScript 7.
 func usesRemovedOption(options any) bool {
 	set, ok := options.(map[string]any)
 	if !ok {
@@ -341,8 +337,7 @@ func usesRemovedOption(options any) bool {
 	return false
 }
 
-// Whether the project at the root needs TypeScript 6: its tsconfig.json or jsconfig.json, or a file either extends or references, sets an
-// option TypeScript 7 removed, can't be read, or the files are more than one verdict reads. With every path the verdict looked at
+// needsTypeScript6 reports whether root requires TypeScript 6 due to removed compilerOptions, unreadable configs, or exceeding maxConfigs, returning all inspected stamps.
 func needsTypeScript6(root string) (bool, []stamp) {
 	c := &consulted{}
 	var pending []string
@@ -375,9 +370,7 @@ func needsTypeScript6(root string) (bool, []stamp) {
 	return false, c.seen
 }
 
-// Whether the project at the root configures pyright and not ty: a pyrightconfig.json, or a pyright or basedpyright table under tool in
-// pyproject.toml, with neither a ty.toml nor a ty table there. A pyproject.toml that can't be read counts as configuring pyright. With
-// every path the verdict looked at
+// configuresPyright reports whether root configures pyright/basedpyright without ty, returning all inspected stamps.
 func configuresPyright(root string) (bool, []stamp) {
 	c := &consulted{}
 	if c.isFile(filepath.Join(root, "ty.toml")) {
@@ -406,7 +399,7 @@ func configuresPyright(root string) (bool, []stamp) {
 	return config || pyright || based, c.seen
 }
 
-// A JSON object with its keys in the order JavaScript gives them: index keys in ascending order, then the others as written
+// object stores JSON object keys in JavaScript property iteration order (array indices first, then insertion order).
 type object struct {
 	keys   []string
 	values map[string]any
@@ -420,7 +413,7 @@ func (o *object) get(key string) (any, bool) {
 	return v, ok
 }
 
-// Whether a key is one JavaScript orders as an array index
+// indexKey reports whether key is a valid JavaScript array index.
 func indexKey(key string) bool {
 	n, err := strconv.ParseUint(key, 10, 32)
 	return err == nil && n < math.MaxUint32 && strconv.FormatUint(n, 10) == key
@@ -443,7 +436,7 @@ func (o *object) order() []string {
 	return append(indexes, rest...)
 }
 
-// One JSON value with every object kept as an object, a key written twice holding the last value at the place of the first
+// decodeOrdered decodes a JSON value into ordered objects, keeping the last value for duplicate keys.
 func decodeOrdered(dec *json.Decoder) (any, error) {
 	tok, err := dec.Token()
 	if err != nil {
@@ -488,7 +481,7 @@ func decodeOrdered(dec *json.Decoder) (any, error) {
 	return tok, nil
 }
 
-// The package.json in a folder as TypeScript reads it: its fields, none when it does not parse, nil when the folder has none
+// manifest reads package.json in dir, returning an empty object on parse error or nil if missing.
 func (c *consulted) manifest(dir string) *object {
 	path := filepath.Join(dir, "package.json")
 	if !c.isFile(path) {
@@ -511,7 +504,7 @@ func (c *consulted) manifest(dir string) *object {
 	return empty
 }
 
-// Folder of the nearest package.json at or above here, and its fields. Empty when none is found
+// scope finds the nearest enclosing directory containing package.json.
 func (c *consulted) scope(here string) (string, *object) {
 	for _, dir := range walkUp(here) {
 		if fields := c.manifest(dir); fields != nil {
@@ -521,7 +514,7 @@ func (c *consulted) scope(here string) (string, *object) {
 	return "", nil
 }
 
-// Name of a package a spec names, and the path inside it, a scoped name taking two parts
+// packageName splits a package specifier into its package name and subpath.
 func packageName(spec string) (string, string) {
 	i := strings.IndexByte(spec, '/')
 	if strings.HasPrefix(spec, "@") && i >= 0 {
@@ -537,9 +530,7 @@ func packageName(spec string) (string, string) {
 	return spec[:i], spec[i+1:]
 }
 
-// Configuration file an extends naming a package resolves to, as TypeScript resolves it from the folder of the file that names it: the
-// imports of the nearest package for a name starting with #, that package's own name, then each node_modules folder from there up to the
-// top. Empty when none holds it
+// packageConfig resolves a package-based tsconfig extends specifier from here.
 func (c *consulted) packageConfig(here, spec string) string {
 	if spec == "" || c.hops >= maxHops {
 		return ""
@@ -572,7 +563,7 @@ func (c *consulted) packageConfig(here, spec string) string {
 	return ""
 }
 
-// A name starting with # through the imports of the nearest package
+// fromImports resolves a #-prefixed specifier via the nearest package.json imports map.
 func (c *consulted) fromImports(here, spec string) string {
 	if spec == "#" || strings.HasPrefix(spec, "#/") {
 		return ""
@@ -586,7 +577,7 @@ func (c *consulted) fromImports(here, spec string) string {
 	return c.lookup(dir, table, spec, true)
 }
 
-// A name the nearest package gives itself, through its exports
+// fromSelf resolves a self-referencing package specifier via the nearest package.json exports map.
 func (c *consulted) fromSelf(here, spec string) string {
 	dir, fields := c.scope(here)
 	exports, _ := fields.get("exports")
@@ -609,7 +600,7 @@ func (c *consulted) fromSelf(here, spec string) string {
 	return c.fromExports(dir, exports, sub)
 }
 
-// A package spec inside one node_modules folder: the file or folder it names, or what the exports of its package map it to
+// fromModules resolves a package specifier within a node_modules directory.
 func (c *consulted) fromModules(modules, spec string) string {
 	name, rest := packageName(spec)
 	candidate := filepath.Join(modules, filepath.FromSlash(spec))
@@ -644,7 +635,7 @@ func (c *consulted) fromModules(modules, spec string) string {
 	return c.configFolder(candidate, info)
 }
 
-// The candidate as a configuration file: as it is when it ends in .json, then with .json added
+// configFile checks whether candidate or candidate.json exists as a regular file.
 func (c *consulted) configFile(candidate string) string {
 	if strings.HasSuffix(candidate, ".json") && c.isFile(candidate) {
 		return candidate
@@ -655,7 +646,7 @@ func (c *consulted) configFile(candidate string) string {
 	return ""
 }
 
-// The candidate as a folder: the file the tsconfig field of its package.json names, then its tsconfig.json
+// configFolder resolves the tsconfig file inside a package directory.
 func (c *consulted) configFolder(candidate string, info *object) string {
 	if value, _ := info.get("tsconfig"); value != nil {
 		if field, ok := value.(string); ok {
@@ -671,7 +662,7 @@ func (c *consulted) configFolder(candidate string, info *object) string {
 	return c.configFile(filepath.Join(candidate, "tsconfig"))
 }
 
-// Whether every key of the object starts with a dot, or none does
+// dotted reports whether every key in o starts with a dot (when every is true) or none does.
 func dotted(o *object, every bool) bool {
 	for _, k := range o.keys {
 		if strings.HasPrefix(k, ".") != every {
@@ -681,7 +672,7 @@ func dotted(o *object, every bool) bool {
 	return true
 }
 
-// A path inside a package through its exports, . for the package itself
+// fromExports resolves a subpath against a package.json exports entry.
 func (c *consulted) fromExports(dir string, exports any, sub string) string {
 	table, isTable := exports.(*object)
 	if sub == "." {
@@ -703,8 +694,7 @@ func (c *consulted) fromExports(dir string, exports any, sub string) string {
 	return ""
 }
 
-// Order of the keys of exports or imports a name is tried against: the longest part before a star first, a key with a star after the same
-// one without, then the longer key
+// comparePatternKeys orders exports/imports keys by specificity (longest prefix before '*', exact before wildcard, longer key first).
 func comparePatternKeys(a, b string) int {
 	starA, starB := strings.IndexByte(a, '*'), strings.IndexByte(b, '*')
 	baseA, baseB := len(a), len(b)
@@ -731,7 +721,7 @@ func comparePatternKeys(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// A name through a table of exports or imports: the key it is, then the first pattern or folder key that takes it
+// lookup matches name against an exports or imports mapping.
 func (c *consulted) lookup(dir string, table *object, name string, imports bool) string {
 	if !strings.HasSuffix(name, "/") && !strings.Contains(name, "*") {
 		if t, ok := table.get(name); ok {
@@ -761,11 +751,10 @@ func (c *consulted) lookup(dir string, table *object, name string, imports bool)
 	return ""
 }
 
-// Whether a part of a path is one a target of exports or imports may not hold
+// forbiddenPart reports whether a path segment is disallowed in an exports/imports target.
 func forbiddenPart(part string) bool { return part == ".." || part == "." || part == "node_modules" }
 
-// The configuration file a target of exports or imports leads to: a path inside the package ending in .json, the first of a list that
-// resolves, the first condition TypeScript matches that resolves, or for imports a package resolved from the package's folder
+// target resolves an exports/imports target value to a .json config file.
 func (c *consulted) target(dir string, t any, sub string, pattern, imports bool) string {
 	switch t := t.(type) {
 	case string:

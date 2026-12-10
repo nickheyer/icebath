@@ -15,7 +15,7 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               stepfunconfig.Name,
 		DisplayName:        stepfunconfig.Title,
-		Description:        "StepFun's models, with your plan's key",
+		Description:        "StepFun models using your plan key",
 		BaseURL:            stepfunconfig.BaseURL,
 		BaseURLEnv:         stepfunconfig.BaseURLEnv,
 		ModelsURL:          stepfunconfig.ModelsURL,

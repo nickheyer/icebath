@@ -15,16 +15,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Scrollbar is the scrollbar that render draws beside scrolling content, in the rail's last column at a pane's right edge.
+// Scrollbar configures a vertical scrollbar rendered in the right rail.
 type Scrollbar = render.Scrollbar
 
-// ScrollHit is the request that a click on a scrollbar makes.
+// ScrollHit identifies the action triggered by a scrollbar click.
 type ScrollHit = render.ScrollHit
 
-// ScrollPart is a part of a scrollbar, which lights while the pointer is on it.
+// ScrollPart identifies a scrollbar region for hover highlighting.
 type ScrollPart = render.ScrollPart
 
-// Grip is a scrollbar's pointer state, which every scrolling pane keeps beside its bar.
+// Grip tracks pointer hover and drag state for a scrollbar.
 type Grip = render.Grip
 
 const (
@@ -34,49 +34,48 @@ const (
 	ScrollJump     = render.ScrollJump
 )
 
-// detailPane has the wrapped lines under a table, which scroll on their own beside a scrollbar capped with the detail keys.
+// detailPane manages a scrollable detail block below a divider with its own scrollbar.
 type detailPane struct {
 	scroll int
 	owner  int
 	top    int
 	rows   int
 	total  int
-	// grip is the scrollbar's pointer state: the part under the pointer and the thumb held through a drag
+	// grip tracks scrollbar hover and thumb drag state.
 	grip render.Grip
-	// said is the last shown detail, saidW its wrapping width and body its wrapped lines, kept while the detail and the width stay the same
+	// said, saidW, and body cache wrapped detail lines for the current width.
 	saidOK bool
 	said   []string
 	saidW  int
 	body   []string
-	// side has the pane's rows laid beside its scrollbar at the last paint
+	// side caches rows composited with the scrollbar.
 	side render.Scrolled
 }
 
-// by scrolls the pane by n lines, staying within its lines.
+// by scrolls the detail pane by n lines within valid bounds.
 func (d *detailPane) by(n int) {
 	d.scroll = min(max(d.scroll+n, 0), max(d.total-d.rows, 0))
 }
 
-// hide gives the pane zero rows, for a view without a detail, and drops the pointer's light and the held thumb.
+// hide collapses the detail pane and clears scrollbar pointer state.
 func (d *detailPane) hide() {
 	d.rows, d.total = 0, 0
 	d.grip.Drop()
 }
 
-// overflows reports whether the pane has more lines than it shows.
+// overflows reports whether the detail content exceeds visible rows.
 func (d *detailPane) overflows() bool { return d.total > d.rows }
 
-// gutter returns the pane's scrollbar, capped with the pane's paging keys and lit where the pointer is on it.
+// gutter builds the Scrollbar state with detail paging shortcuts and pointer state.
 func (d *detailPane) gutter(env *Env) Scrollbar {
 	return d.grip.On(Scrollbar{Height: d.rows, Total: d.total, Offset: d.scroll, Visible: d.rows, Up: env.Keys.First("detail.scroll.up"),
 		Down: env.Keys.First("detail.scroll.down")})
 }
 
-// lit returns the lit part on the pane's scrollbar, which the views that show the pane keep in their cache keys.
+// lit returns the hovered or dragged scrollbar part for view cache keys.
 func (d *detailPane) lit(env *Env) ScrollPart { return d.gutter(env).Lit() }
 
-// wrap returns the lines of a detail wrapped to the text width of a pane w columns wide, each set at the pane's text column. Tabs become
-// blanks first, because a tab has no width until the terminal draws it and would push the text past its column.
+// wrap wraps detail lines to the pane's text width, expanding tabs to spaces and preserving ANSI styles.
 func (d *detailPane) wrap(lines []string, w int) []string {
 	src := lines
 	if len(lines) > 1 && slices.ContainsFunc(lines, func(s string) bool { return strings.Contains(s, "\x1b[") }) {
@@ -91,7 +90,7 @@ func (d *detailPane) wrap(lines []string, w int) []string {
 	return body
 }
 
-// view returns the pane's lines for row owner, placed top rows down and rows tall, beside a scrollbar while they run past the rows.
+// view renders lines for owner starting at row top, adding a scrollbar when content overflows.
 func (d *detailPane) view(lines []string, owner, top, rows, w int, env *Env) string {
 	if owner != d.owner {
 		d.scroll, d.owner = 0, owner
@@ -110,7 +109,7 @@ func (d *detailPane) view(lines []string, owner, top, rows, w int, env *Env) str
 	return strings.Join(shown, "\n")
 }
 
-// act runs a detail scroll action and reports whether the action was one.
+// act handles detail pane paging actions and reports whether the action was handled.
 func (d *detailPane) act(id string) bool {
 	switch id {
 	case "detail.scroll.down":
@@ -123,18 +122,18 @@ func (d *detailPane) act(id string) bool {
 	return true
 }
 
-// onBar reports whether the cell lies on the pane's scrollbar rail while the pane's lines run past its rows.
+// onBar reports whether (x, y) is on the detail pane's scrollbar rail.
 func (d *detailPane) onBar(x, y, w int) bool {
 	row := y - d.top
 	return d.rows > 0 && d.overflows() && row >= 0 && row < d.rows && x >= w-space.Rail
 }
 
-// grabs reports whether a press at the cell grabs the scrollbar.
+// grabs reports whether pressing (x, y) grabs the detail scrollbar thumb.
 func (d *detailPane) grabs(x, y, w int, env *Env) bool {
 	return d.onBar(x, y, w) && d.gutter(env).OnTrack(y-d.top)
 }
 
-// click pages for a click on a cap and grabs the thumb for a click on the track. It reports whether the click landed in the pane.
+// click handles clicks on the detail scrollbar caps or track, reporting whether (x, y) is inside the pane.
 func (d *detailPane) click(x, y, w int, env *Env) bool {
 	if !d.covers(y) {
 		return false
@@ -152,8 +151,7 @@ func (d *detailPane) click(x, y, w int, env *Env) bool {
 	return true
 }
 
-// drag follows a thumb drag to row y, wherever the pointer is, and reports whether a drag is active. pressed is false when the pointer
-// moved with no button down, and then the thumb is released.
+// drag updates the detail scroll offset during a thumb drag and reports whether a drag is active.
 func (d *detailPane) drag(y int, pressed bool, env *Env) bool {
 	top, held := d.grip.Drag(d.gutter(env), y-d.top, pressed)
 	if held {
@@ -162,15 +160,15 @@ func (d *detailPane) drag(y int, pressed bool, env *Env) bool {
 	return held
 }
 
-// release releases the thumb and reports whether it was held.
+// release ends an active thumb drag and reports whether one was active.
 func (d *detailPane) release() bool { return d.grip.Release() }
 
-// hover puts the pointer on the cell, which lights the part of the scrollbar under it, and reports whether the lit part changed.
+// hover updates scrollbar hover state at (x, y) and reports whether it changed.
 func (d *detailPane) hover(x, y, w int, env *Env) bool {
 	return d.grip.Hover(d.gutter(env), y-d.top, d.onBar(x, y, w))
 }
 
-// wheel scrolls by n for a wheel turn at row y and reports whether the wheel was over the pane.
+// wheel scrolls the detail pane by n when y is over it.
 func (d *detailPane) wheel(y, n int) bool {
 	if !d.covers(y) {
 		return false
@@ -179,23 +177,22 @@ func (d *detailPane) wheel(y, n int) bool {
 	return true
 }
 
-// covers reports whether row y falls on the pane at the last paint.
+// covers reports whether row y falls within the detail pane.
 func (d *detailPane) covers(y int) bool {
 	return d.rows > 0 && y >= d.top && y < d.top+d.rows
 }
 
-// searchBar is the filter row: a glyph, the query edited with the keys that every field shares, a cursor while it takes typing, and a count
-// at the right.
+// searchBar renders the inline filter input row with search glyph and match count.
 type searchBar struct {
 	in     *field.Field
 	active bool
-	// pinned bars always take typing once opened, like a pick list's bar
+	// pinned bars stay active after opening, as in pick lists.
 	pinned bool
-	// room is the query's width in the last view, where its caret was placed
+	// room tracks the query input width from the last render.
 	room int
 }
 
-// input returns the bar's field, made on first use.
+// input lazily initializes and returns the filter field.
 func (b *searchBar) input() *field.Field {
 	if b.in == nil {
 		b.in = field.New("")
@@ -203,25 +200,25 @@ func (b *searchBar) input() *field.Field {
 	return b.in
 }
 
-// Open makes the bar take typing and keeps its current query.
+// Open activates the filter bar for typing.
 func (b *searchBar) Open() { b.active = true }
 
-// Accept keeps the query and stops taking typing, except in a pinned bar.
+// Accept commits the query and stops typing unless pinned.
 func (b *searchBar) Accept() { b.active = b.active && b.pinned }
 
-// Close drops the query and stops taking typing, except in a pinned bar.
+// Close clears the query and deactivates the filter bar unless pinned.
 func (b *searchBar) Close() {
 	b.active = b.active && b.pinned
 	b.in = nil
 }
 
-// Active reports whether the bar takes typing.
+// Active reports whether the filter bar is accepting input.
 func (b *searchBar) Active() bool { return b.active }
 
-// Shown reports whether the bar is open: while it takes typing or has a query.
+// Shown reports whether the filter bar is active or has a query.
 func (b *searchBar) Shown() bool { return b.active || b.Query() != "" }
 
-// Toggle opens the bar for typing, or closes it and drops its query when it is open.
+// Toggle opens the filter bar, or closes and clears it if already open.
 func (b *searchBar) Toggle() {
 	if b.Shown() {
 		b.Close()
@@ -230,8 +227,7 @@ func (b *searchBar) Toggle() {
 	b.Open()
 }
 
-// Contexts returns the keymap contexts while the bar takes typing. The toggle key closes the bar until the first character, and the field
-// keys come last.
+// Contexts returns active keymap contexts for the filter bar.
 func (b *searchBar) Contexts() []string {
 	if b.Query() == "" && !b.pinned {
 		return []string{keys.Search, keys.Filter, keys.Text}
@@ -239,7 +235,7 @@ func (b *searchBar) Contexts() []string {
 	return []string{keys.Search, keys.Text}
 }
 
-// Query returns the search text.
+// Query returns the current filter text.
 func (b *searchBar) Query() string {
 	if b.in == nil {
 		return ""
@@ -247,27 +243,23 @@ func (b *searchBar) Query() string {
 	return b.in.Value()
 }
 
-// Action runs an editing action on the query and reports whether the query changed, with the command that the action needs.
+// Action applies an editing action to the query field.
 func (b *searchBar) Action(id string) (bool, tea.Cmd) {
 	before := b.Query()
 	cmd, _ := b.input().Action(id)
 	return b.Query() != before, cmd
 }
 
-// Take adds typed or pasted text to the query and reports whether the query changed.
+// Take passes typed or pasted input to the query field.
 func (b *searchBar) Take(msg tea.Msg) bool { return b.input().Take(msg) }
 
-// CursorX returns the column the terminal cursor sits at in the bar: the caret in the query, which starts at the pane's text column.
+// CursorX returns the terminal cursor column within the filter bar.
 func (b *searchBar) CursorX() int {
 	_, caret := b.input().Line(max(b.room, 1))
 	return space.Lead + caret
 }
 
-// View returns the bar's row in a pane w columns wide: the search glyph in the mark column, what was typed at the text column, and the count
-// ending at the last text column, a column gap after the room for what was typed. The typed text keeps room for a count room columns wide
-// whether or not a count shows, so the text never moves when the count comes, goes or changes length. A text column too narrow for the
-// count and a typed character leaves the count out, and the typed text takes the full text column. While it takes typing and its list
-// has the keys, it is lit as wide as a highlighted row, with a blank after the count inside the light.
+// View renders the filter bar row with search glyph, query, and right-aligned match count.
 func (b *searchBar) View(w int, count string, room int, keyed bool, t theme.Theme) string {
 	base := lipgloss.NewStyle()
 	lit := b.active && keyed
@@ -296,5 +288,5 @@ func (b *searchBar) View(w int, count string, room int, keyed bool, t theme.Them
 	return glyph + base.Foreground(t.Text).Render(query) + base.Render(strings.Repeat(" ", pad)) + right + base.Render(edgePad)
 }
 
-// Type puts text into the query as if typed, with line breaks folded into spaces.
+// Type inserts text into the filter query.
 func (b *searchBar) Type(text string) { b.input().Insert(text) }

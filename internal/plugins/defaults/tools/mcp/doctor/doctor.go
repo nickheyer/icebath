@@ -21,7 +21,7 @@ func Register(registry *doctor.Registry, manager *tools.Manager) {
 	registry.Register(checks{manager: manager})
 }
 
-// The check of how the MCP servers of the profile stand, and a live check of each server turned on that connects it and lists its tools
+// Checks returns static status checks and live probe checks for enabled MCP servers.
 func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	out := []doctor.Check{{Name: "mcp.servers", Title: "MCP servers", Area: doctor.AreaExtensions, Order: 10, Run: c.servers},
 		{Name: "mcp.events", Title: "MCP event subscriptions", Area: doctor.AreaExtensions, Order: 12, Run: c.subscriptions}}
@@ -38,8 +38,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	return out
 }
 
-// How each server turned on stands: values its settings read that are not set, a sign-in it waits for, a connection that failed, which
-// is made again with every other on repair
+// servers checks enabled MCP servers for missing values, pending sign-ins, and connection failures.
 func (c checks) servers(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	connected := 0
@@ -50,20 +49,20 @@ func (c checks) servers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		name := server.Name
 		switch {
 		case len(server.Missing) > 0:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " reads values that are not set",
-				Detail: strings.Join(server.Missing, ", "), Fix: "Set them on " + name + "'s page in /mcp.", Key: "missing:" + name})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " has unset required values",
+				Detail: strings.Join(server.Missing, ", "), Fix: "Set them on the " + name + " page in /mcp.", Key: "missing:" + name})
 		case server.OAuth && !server.SignedIn:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "MCP server " + name + " waits for a sign-in",
-				Fix: "Sign it in on its page in /mcp.", Key: "sign-in:" + name})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "MCP server " + name + " requires sign-in",
+				Fix: "Sign in on its page in /mcp.", Key: "sign-in:" + name})
 		case server.State == "failed":
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " failed to connect", Detail: strs.Line(server.Error),
-				Fix: "Check " + name + "'s settings in /mcp, or reconnect it with /reload-mcp.", Key: "failed:" + name,
+				Fix: "Check settings for " + name + " in /mcp, or reconnect with /reload-mcp.", Key: "failed:" + name,
 				Repair: func(ctx context.Context) (string, error) {
 					reload := c.manager.Reload(ctx, cfg)
 					if len(reload.Failed) > 0 {
-						return "", fmt.Errorf("These MCP servers still fail to connect: %s.", strs.And(reload.Failed))
+						return "", fmt.Errorf("These MCP servers still failed to connect: %s.", strs.And(reload.Failed))
 					}
-					return "Reconnected the profile's MCP servers", nil
+					return "Reconnected MCP servers", nil
 				}})
 		case server.State == "connected":
 			connected++
@@ -75,7 +74,7 @@ func (c checks) servers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return out, nil
 }
 
-// Whether the server connects with its settings and lists its tools, connected once on its own and let go again
+// answers probes a single enabled MCP server and reports its tool count.
 func (c checks) answers(ctx context.Context, cfg *config.Config, name string) ([]doctor.Finding, error) {
 	settings := c.manager.Stored(cfg, name)
 	if settings == nil {
@@ -89,8 +88,7 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, name string) ([
 	return []doctor.Finding{{Status: doctor.Good, Text: "MCP server " + name + " answers", Detail: "it lists " + strs.Count(len(probe.Tools), "tool")}}, nil
 }
 
-// The subscriptions to events of the servers of the profile: servers that can't deliver to icebath, a subscription whose server is gone,
-// one paused after its runs kept failing, one whose refresh keeps failing
+// subscriptions checks active MCP event subscriptions for delivery issues, missing servers, and paused or failing states.
 func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	subs := c.manager.EventsOf(cfg)
 	if len(subs) == 0 {
@@ -98,7 +96,7 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 	}
 	var out []doctor.Finding
 	if why := c.manager.Unreachable(cfg); why != "" {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP servers can't deliver the events subscribed to", Fix: why, Key: "unreachable"})
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP servers cannot deliver subscribed events", Fix: why, Key: "unreachable"})
 	}
 	servers := map[string]bool{}
 	for _, server := range c.manager.Status(cfg) {
@@ -106,27 +104,27 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 	}
 	fine := 0
 	for _, sub := range subs {
-		what := sub.Event + " of " + sub.Server
+		what := sub.Event + " on " + sub.Server
 		route := sub.Route
 		switch {
 		case !servers[sub.Server]:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The subscription to " + what + " has no server", Key: "gone:" + route,
-				Fix:    "The server is no longer set up, so its events never come. Remove the subscription in /mcp-events.",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Subscription for " + what + " references a removed server", Key: "gone:" + route,
+				Fix:    "This server is no longer configured; remove the subscription in /mcp-events.",
 				Repair: func(ctx context.Context) (string, error) { return c.manager.EventAction(ctx, cfg, route, "remove") }})
 		case sub.Paused == events.ByFailures:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The subscription to " + what + " is paused after its runs kept failing",
-				Key: "failing:" + route, Fix: "Find why its runs fail in /runs, then resume it in /mcp-events.",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Subscription for " + what + " is paused due to repeated run failures",
+				Key: "failing:" + route, Fix: "Inspect run failures in /runs, then resume the subscription in /mcp-events.",
 				Repair: func(ctx context.Context) (string, error) { return c.manager.EventAction(ctx, cfg, route, "resume") }})
 		case sub.Tries > 0:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Refreshing the subscription to " + what + " keeps failing",
-				Detail: strs.Line(sub.Problem), Key: "refresh:" + route, Fix: "Check that the " + sub.Server + " server is connected in /mcp, and " +
-					"that the webhook listener is reachable over HTTPS."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Refreshing subscription for " + what + " is failing",
+				Detail: strs.Line(sub.Problem), Key: "refresh:" + route, Fix: "Verify that " + sub.Server + " is connected in /mcp and " +
+					"the webhook listener is reachable over HTTPS."})
 		default:
 			fine++
 		}
 	}
 	if fine > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(fine, "event subscription", "is", "are") + " kept up"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(fine, "event subscription", "is", "are") + " active"})
 	}
 	return out, nil
 }

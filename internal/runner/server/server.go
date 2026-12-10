@@ -48,7 +48,7 @@ func (s *service) List(ctx context.Context, request *runnerv1.ListRequest) (*run
 	return response, nil
 }
 
-// run returns the run for the app, with its whole reply.
+// run converts a runner.Record to its protobuf representation, including the full reply text.
 func run(record runner.Record, titles map[string]string) *runnerv1.Run {
 	out := &runnerv1.Run{Id: record.ID, Source: record.Source, SourceTitle: titles[record.Source], Title: record.Title,
 		Session: record.Session, State: record.State, Started: timestamppb.New(record.Started), Failure: record.Reply.Failure,
@@ -68,7 +68,7 @@ func run(record runner.Record, titles map[string]string) *runnerv1.Run {
 	return out
 }
 
-// stamped returns the time for the app, or nil when the time is zero.
+// stamped converts at to a protobuf Timestamp, or nil if zero.
 func stamped(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -76,7 +76,7 @@ func stamped(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// attempt returns the ledger attempt for the app.
+// attempt converts a runner.Attempt to its protobuf representation.
 func attempt(a runner.Attempt) *runnerv1.Attempt {
 	return &runnerv1.Attempt{Id: a.ID, Kind: a.Kind, Run: a.Run, Source: a.Source, Origin: a.Origin, Title: a.Title,
 		Number: int32(a.Number), Pid: int32(a.PID), Status: a.Status, Scheduled: stamped(a.Scheduled), Claimed: stamped(a.Claimed),
@@ -230,7 +230,7 @@ func (s *service) Control(_ context.Context, request *runnerv1.ControlRequest) (
 	return &runnerv1.ControlResponse{Done: done}, nil
 }
 
-// waitFor is the service wait when the request has no limit, and waitMost caps a requested limit.
+// waitFor is the default service wait timeout, and waitMost is the maximum allowed limit.
 const (
 	waitFor  = time.Minute
 	waitMost = 10 * time.Minute
@@ -254,8 +254,7 @@ func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*run
 	return response, nil
 }
 
-// Unwell lists the services in this icebath that are not well, for the icebath health report: each service that should be up but is not up
-// and ready, and each service that stays down until the user brings it up.
+// Unwell reports local services that are unhealthy (desired but not ready, or permanently stopped) for server health checks.
 func (s *service) Unwell(context.Context) []server.Problem {
 	var out []server.Problem
 	for _, standing := range s.runner.Here() {
@@ -266,7 +265,7 @@ func (s *service) Unwell(context.Context) []server.Problem {
 	return out
 }
 
-// serviceOf returns the service state for the app and other programs.
+// serviceOf converts a runner.Standing to its protobuf representation.
 func serviceOf(standing runner.Standing) *runnerv1.Service {
 	out := &runnerv1.Service{Name: standing.Name, Title: standing.Title, About: standing.About, Pid: int32(standing.PID),
 		Server: standing.Server, Elsewhere: standing.Elsewhere, Wanted: standing.Wanted, Held: standing.Held, Up: standing.Up,

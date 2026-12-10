@@ -22,13 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the screen ID for the System report on this install.
+// Screen is the screen ID for the System report.
 const Screen = "system"
 
 // systemContext is the keymap context for the report rows.
 const systemContext = "system"
 
-// debugScreen is the screen ID for the debug report, which shares the install report when the user asks for help.
+// debugScreen is the screen ID for sharing debug reports when asking for help.
 const debugScreen = "debug"
 
 var systemKeys = []keys.Action{
@@ -36,12 +36,12 @@ var systemKeys = []keys.Action{
 	{ID: "system.deep", Context: systemContext, Label: "deep", Doc: "Include live service checks, or read local state only",
 		Default: []string{"d"}},
 	{ID: "system.copy", Context: systemContext, Label: "copy", Doc: "Copy the report as text", Default: []string{"c"}},
-	{ID: "system.summary", Context: systemContext, Label: "summary", Doc: "Show the setup summary to paste when you ask for help",
+	{ID: "system.summary", Context: systemContext, Label: "summary", Doc: "Show the setup summary to paste when asking for help",
 		Default: []string{"s"}},
-	{ID: "system.debug", Context: systemContext, Label: "report", Doc: "Make a debug report to share when you ask for help",
+	{ID: "system.debug", Context: systemContext, Label: "report", Doc: "Generate a debug report to share when asking for help",
 		Default: []string{"r"}},
 	{ID: "system.summarycopy", Context: dumpContext, Label: "copy", Doc: "Copy the setup summary", Default: []string{"c"}},
-	{ID: "system.keys", Context: dumpContext, Label: "keys", Doc: "Show the ends of keys in the setup summary, or only whether each is set",
+	{ID: "system.keys", Context: dumpContext, Label: "keys", Doc: "Show partial keys in the setup summary, or only whether each is set",
 		Default: []string{"k"}},
 }
 
@@ -71,38 +71,37 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// page shows the report for one profile: the last requested report, the rows built from it, and whether a read is running.
+// page manages the System status screen state and report fetching.
 type page struct {
 	kit     *tui.Kit
 	service statusv1connect.StatusServiceClient
-	// profile is the reported profile. Empty reports the profile in use.
+	// Target profile (empty uses the active profile)
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// while returns the context for page reads, which ends when the page leaves the screen
+	// Returns a context canceled when the screen closes
 	while func() context.Context
-	// request is the last requested report, and stop cancels its read. asks counts the requested reads, so read drops a result after a
-	// later request replaces it.
+	// Latest report request, cancel func, and sequence counter to discard stale responses
 	request *statusv1.ReportRequest
 	stop    context.CancelFunc
 	asks    int
 	report  *statusv1.ReportResponse
 	reading bool
 	err     error
-	// rows are the rows from the last remake, gen counts the changes to their source, and table caches their cells
+	// Flattened display rows, source generation counter, and cached table cells
 	rows  []row
 	gen   int
 	table table
 }
 
-// row is one page row: one report line, its section, and its nesting depth under other rows.
+// row represents a flattened report row with its parent section and nesting depth.
 type row struct {
 	section *statusv1.Section
 	row     *statusv1.Row
 	depth   int
 }
 
-// table caches the cells from the last build and the gen value that they match.
+// table caches rendered row cells for a given source generation.
 type table struct {
 	gen  int
 	ok   bool
@@ -150,7 +149,7 @@ func (p *page) open(words string) tea.Cmd {
 		Status: p.status,
 		Empty: func() string {
 			if p.reading {
-				// The busy note in the foot spins while the report is read
+				// Spinner in the footer shows progress while loading
 				return ""
 			}
 			return tui.Waiting(true, p.err, "No status lines yet.")
@@ -205,7 +204,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	// A reading ends with the page leaving the screen
+	// Cancel active requests when leaving the screen
 	p.while = p.kit.While(hub)
 	request, summary, keys := asked(p.profile, words)
 	if summary {
@@ -214,9 +213,7 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmd, p.read(request))
 }
 
-// asked parses the words after /system into a report request: all for every section, deep for the checks that also reach out, and any
-// other word for the name or title of one section. It also reports whether the words ask for the setup summary, with dump or summary,
-// and for the key ends in it, with keys.
+// asked parses /system arguments into a report request and summary flags.
 func asked(profile, words string) (*statusv1.ReportRequest, bool, bool) {
 	request := &statusv1.ReportRequest{Profile: profile}
 	summary, keys := false, false
@@ -246,7 +243,7 @@ func (p *page) again() *statusv1.ReportRequest {
 	return &statusv1.ReportRequest{Profile: p.profile, Depth: p.request.GetDepth(), Section: p.request.GetSection()}
 }
 
-// read cancels the active read and reads the requested report. The rows from the last report stay until the new report arrives.
+// read cancels any in-flight request and fetches the requested report while preserving previous rows until updated.
 func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	if p.stop != nil {
 		p.stop()
@@ -264,7 +261,7 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		report, err := p.service.Report(ctx, request)
 		if err == nil && request.GetSection() != "" && len(report.GetSections()) == 0 {
-			// When the request gives a section title, read asks again with the section name
+			// Fall back to matching by section display title if no section name matched
 			if name := p.sectionNamed(ctx, request); name != "" {
 				request.Section = name
 				report, err = p.service.Report(ctx, request)
@@ -294,8 +291,7 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	})
 }
 
-// sectionNamed returns the section name for the title in the request, matched in any case. It reads every report section off the UI loop,
-// and returns an empty string when no title matches.
+// sectionNamed resolves a section display title to its internal section name.
 func (p *page) sectionNamed(ctx context.Context, request *statusv1.ReportRequest) string {
 	every, err := p.service.Report(ctx, &statusv1.ReportRequest{Profile: request.GetProfile(), Depth: statusv1.Depth_DEPTH_FULL})
 	if err != nil {
@@ -309,7 +305,7 @@ func (p *page) sectionNamed(ctx context.Context, request *statusv1.ReportRequest
 	return ""
 }
 
-// remake rebuilds the rows from the report, with each row followed by its child rows, and keeps the cursor in place.
+// remake flattens report sections into rows while preserving cursor position.
 func (p *page) remake() {
 	var rows []row
 	var add func(section *statusv1.Section, in []*statusv1.Row, depth int)
@@ -327,7 +323,7 @@ func (p *page) remake() {
 	p.list.Refresh()
 }
 
-// cells returns the row cells, and rebuilds them only after their source changes.
+// cells returns cached row cells, rebuilding them when the source generation changes.
 func (p *page) cells() [][]string {
 	if p.table.ok && p.table.gen == p.gen {
 		return p.table.rows
@@ -345,7 +341,7 @@ func (p *page) cells() [][]string {
 	return cells
 }
 
-// detail returns the lines under the rows about the selected row: its notes. Its facts give its label, value and section.
+// detail returns the notes for the selected row.
 func (p *page) detail(r row) []string {
 	return r.row.GetNotes()
 }
@@ -372,11 +368,11 @@ func (p *page) status() string {
 	return "Read at " + p.report.GetRead().AsTime().Local().Format(time.TimeOnly)
 }
 
-// signs maps each row mark to the sign that the text report uses. A plain fact has no sign.
+// signs maps status marks to Unicode glyphs for plain-text exports.
 var signs = map[statusv1.Mark]string{statusv1.Mark_MARK_GOOD: "✓", statusv1.Mark_MARK_OFF: "○", statusv1.Mark_MARK_WARN: "⚠",
 	statusv1.Mark_MARK_BAD: "✗"}
 
-// mark returns a row's mark in its color from the theme's glyphs, and empty text for a plain fact.
+// mark renders a row's mark with the appropriate theme glyph and color.
 func mark(m statusv1.Mark, t theme.Theme) string {
 	switch m {
 	case statusv1.Mark_MARK_GOOD:
@@ -391,8 +387,7 @@ func mark(m statusv1.Mark, t theme.Theme) string {
 	return ""
 }
 
-// text renders the report as plain text, the way a copy reads: each section title over its rows, each row with its sign and its notes,
-// child rows indented further, then the note about what was left out.
+// text renders the report as plain text with section headers, glyphs, notes, and indentation.
 func text(report *statusv1.ReportResponse) string {
 	var out strings.Builder
 	var write func(rows []*statusv1.Row, depth int)

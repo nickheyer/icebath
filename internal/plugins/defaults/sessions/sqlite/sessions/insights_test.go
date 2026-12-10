@@ -10,9 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 )
 
-// The usage rows of the insights report carry every attribution row of the sessions asked for as the usage writes kept it: the route with
-// its billing mode, the sums with the billed cost, and the cost status and source the latest report gave, empty where none did. The rows
-// of many ids come from several statements
+// Verifies that Usages returns per-model/task attribution rows, billing fields, cost labels, and empty results for empty IDs.
 func TestInsightsUsagesCarryTheRouteAndTheCostLabels(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -42,16 +40,14 @@ func TestInsightsUsagesCarryTheRouteAndTheCostLabels(t *testing.T) {
 		"q-2 m-b     status=\"\" source=\"\" " + fmt.Sprintf("%+v", insights.Usage{Calls: 1}),
 	}
 	if !slices.Equal(got, want) {
-		t.Fatalf("Usages gave\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Fatalf("Usages:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if rows, err := st.Usages(t.Context(), nil); err != nil || len(rows) != 0 {
-		t.Fatalf("Usages of no id gave %v, %v", rows, err)
+		t.Fatalf("Usages(nil) = %v, %v, want empty", rows, err)
 	}
 }
 
-// The skill calls of the insights report are the calls named among the messages a user sees, read through the index of the assistant rows
-// with tool calls: a name that only shows in the arguments of another tool's call, a rewound message and a session not asked for give no
-// call. The messages by who wrote them count the messages a user sees, where the message counts of MessageStats count every stored row
+// Verifies that Calls filters to display-visible tool calls via assistantCallsIndex and counts display-visible messages by role.
 func TestInsightsCallsReadTheShownSkillCalls(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -65,17 +61,17 @@ func TestInsightsCallsReadTheShownSkillCalls(t *testing.T) {
 	}
 	if len(calls) != 1 || calls[0].Session != "m-cli" || calls[0].Tool != "skill_view" || calls[0].Arguments != `{"name":"alpha"}` ||
 		!calls[0].At.Equal(analyticsAt(analyticsC+2)) {
-		t.Fatalf("Calls gave %+v, want the one shown skill_view call of m-cli", calls)
+		t.Fatalf("Calls = %+v, want single skill_view call from m-cli", calls)
 	}
 	if roles != (insights.Roles{User: 2, Assistant: 3, Tool: 3}) {
-		t.Fatalf("Calls counted the shown messages as %+v, want 2 from the user, 3 from the assistant and 3 tool results", roles)
+		t.Fatalf("Calls roles = %+v, want {User:2 Assistant:3 Tool:3}", roles)
 	}
 	stored, err := st.MessageStats(t.Context(), ids)
 	if err != nil || stored.Total != 11 || *stored.User != 2 || *stored.Assistant != 5 || *stored.Tool != 4 {
-		t.Fatalf("MessageStats gave %+v, %v, want 11 stored messages: 2 from the user, 5 from the assistant and 4 tool results", stored, err)
+		t.Fatalf("MessageStats = %+v, %v, want total=11 user=2 assistant=5 tool=4", stored, err)
 	}
 	if calls, roles, err := st.Calls(t.Context(), ids, nil); err != nil || len(calls) != 0 || roles != (insights.Roles{User: 2, Assistant: 3, Tool: 3}) {
-		t.Fatalf("Calls of no tool name gave %+v, %+v, %v, want no call and the same messages", calls, roles, err)
+		t.Fatalf("Calls with empty names = %+v, %+v, %v, want empty calls with same role counts", calls, roles, err)
 	}
 	db, done, err := st.read(t.Context())
 	if err != nil {

@@ -12,6 +12,6 @@ func TestEveryWeekTheUsageReplyStatesIsShown(t *testing.T) {
 	want := [][2]string{{"five_hour", "Current session"}, {"seven_day", "Current week"}, {"seven_day_family_a", "Family A week"},
 		{"seven_day_family_b", "Family B week"}}
 	if !slices.Equal(got, want) {
-		t.Errorf("the windows are %v", got)
+		t.Errorf("got windows %v, want %v", got, want)
 	}
 }

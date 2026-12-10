@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// TestSameBaseOrigin checks that a stored secret follows a URL change only when the scheme, the host and the effective port all stay
-// the same.
+// TestSameBaseOrigin verifies that credentials match only when scheme, host, and effective port all match.
 func TestSameBaseOrigin(t *testing.T) {
 	cases := []struct {
 		from, to string
@@ -38,8 +37,7 @@ func TestSameBaseOrigin(t *testing.T) {
 	}
 }
 
-// TestBaseOrigin checks the scheme, host name and effective port that each base URL gives, and the zero Origin for a URL without a
-// usable origin.
+// TestBaseOrigin verifies scheme, host, and effective port parsing and zero-Origin fallbacks.
 func TestBaseOrigin(t *testing.T) {
 	cases := []struct {
 		base string
@@ -80,8 +78,7 @@ func TestBaseOrigin(t *testing.T) {
 	}
 }
 
-// TestBaseHost checks the host names of bare and full base URLs, including every case where the URL parser in Go reads a URL
-// differently from urlparse.
+// TestBaseHost verifies host extraction for bare and full base URLs, including Python urlparse edge cases.
 func TestBaseHost(t *testing.T) {
 	cases := []struct {
 		base, want string
@@ -128,8 +125,7 @@ func TestBaseHost(t *testing.T) {
 	}
 }
 
-// TestBasePath checks that the path keeps its percent escapes, loses its trailing slashes and the last segment parameters, and agrees
-// with the host check on bare hosts.
+// TestBasePath verifies path normalization, percent-escape preservation, and parameter stripping.
 func TestBasePath(t *testing.T) {
 	cases := []struct {
 		base, want string
@@ -155,8 +151,7 @@ func TestBasePath(t *testing.T) {
 	}
 }
 
-// TestBaseHostMatches checks that only the domain itself and its subdomains match, never a path segment or a host that merely
-// starts or ends with the domain text.
+// TestBaseHostMatches verifies exact domain and subdomain matching without false positives.
 func TestBaseHostMatches(t *testing.T) {
 	cases := []struct {
 		base, domain string

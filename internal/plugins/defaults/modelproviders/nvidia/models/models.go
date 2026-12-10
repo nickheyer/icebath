@@ -13,8 +13,7 @@ func Register(registry *models.Registry) {
 	registry.Register(models.Listing{Provider: nvidiaconfig.Name, Read: Read})
 }
 
-// Read takes the facts that only NVIDIA's listing states from one listed item: the model's type, and its tool, structured output and
-// thinking support.
+// Read extracts model type, tool support, structured output support, and thinking support from an NVIDIA model entry.
 func Read(item map[string]any, facts *provider.Facts) {
 	model, _ := item["model_type"].(string)
 	switch strings.ToLower(strings.TrimSpace(model)) {

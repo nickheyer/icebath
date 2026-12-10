@@ -5,49 +5,49 @@ package icebath.plugins.loops.v1;
 import "google/protobuf/timestamp.proto";
 
 service LoopsService {
-  // Loops and heartbeats of the profile's sessions
+  // Lists active and past loops and heartbeats across profile sessions.
   rpc List(ListRequest) returns (ListResponse);
-  // Sets a loop on a session in place of the one it had
+  // Configures a recurring loop on a session, replacing any existing loop.
   rpc SetLoop(SetLoopRequest) returns (ChangeResponse);
-  // Sets a heartbeat on a session in place of the one it had
+  // Configures an idle heartbeat on a session, replacing any existing heartbeat.
   rpc SetHeartbeat(SetHeartbeatRequest) returns (ChangeResponse);
-  // Pauses the loop or the heartbeat of a session
+  // Pauses a session's loop or heartbeat.
   rpc Pause(LoopRequest) returns (ChangeResponse);
-  // Goes on with the loop or the heartbeat of a session that was paused
+  // Resumes a paused loop or heartbeat.
   rpc Resume(LoopRequest) returns (ChangeResponse);
-  // Ends the loop or the heartbeat of a session, and its wakeup running
+  // Stops a session's loop or heartbeat and cancels any active wakeup.
   rpc Stop(LoopRequest) returns (ChangeResponse);
 }
 
 message Loop {
   string session = 1;
-  // Title of the session, empty for one with none
+  // Session title, if set.
   string title = 2;
-  // loop or heartbeat
+  // Schedule type: "loop" or "heartbeat".
   string kind = 3;
   string prompt = 4;
-  // active, paused or done
+  // Lifecycle state: "active", "paused", or "done".
   string state = 5;
-  // How often it comes back, in words
+  // Human-readable recurrence interval.
   string cadence = 6;
-  // Wakeups made, and the most it makes, zero for no end
+  // Completed wakeup count and maximum wakeup limit (zero for unlimited).
   int32 runs = 7;
   int32 times = 8;
-  // What ends a loop once the judge finds it met
+  // Stop condition evaluated after each wakeup.
   string until = 9;
-  // When it comes back next, unset when it waits for the session to sit idle or is not on
+  // Next scheduled wakeup time; unset while waiting for idle or inactive.
   google.protobuf.Timestamp next = 10;
   google.protobuf.Timestamp last = 11;
-  // Why it paused or ended
+  // Reason for pause or completion.
   string reason = 12;
-  // A wakeup of it runs now
+  // True if a wakeup execution is currently active.
   bool running = 13;
-  // Folders its wakeups change without asking, besides the session's folder
+  // Additional directories writable by wakeups without prompting, beyond the session directory.
   repeated string writable = 14;
 }
 
 message ListRequest {
-  // Profile of the sessions, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
@@ -58,12 +58,12 @@ message ListResponse {
 message SetLoopRequest {
   string profile = 1;
   string session = 2;
-  // How often it comes back as typed, such as 5m, empty for a loop that sets its own pace
+  // Recurrence interval string (for example, "5m"), or empty for agent-paced loops.
   string every = 3;
   string prompt = 4;
-  // Most wakeups, zero for no end
+  // Maximum wakeup limit; zero for unlimited.
   int32 times = 5;
-  // What ends it once the judge finds it met, empty for none
+  // Stop condition evaluated after each wakeup, if any.
   string until = 6;
   repeated string writable = 7;
 }
@@ -71,21 +71,21 @@ message SetLoopRequest {
 message SetHeartbeatRequest {
   string profile = 1;
   string session = 2;
-  // How long the session sits idle before it comes back, as typed, such as 10m
+  // Idle duration before triggering a heartbeat (for example, "10m").
   string every = 3;
   string prompt = 4;
   repeated string writable = 5;
 }
 
-// The loop or the heartbeat of a session
+// Identifies a loop or heartbeat on a session.
 message LoopRequest {
   string profile = 1;
   string session = 2;
-  // loop or heartbeat
+  // Schedule type: "loop" or "heartbeat".
   string kind = 3;
 }
 
 message ChangeResponse {
-  // What the session would be told of it
+  // Notification text describing the change for the session.
   string message = 1;
 }

@@ -1,6 +1,5 @@
-// Package app draws the Profiles page in the settings menu. The page lists the profiles and marks the profile this terminal uses, opens a
-// page for each profile, adds a profile in steps and exports a profile. /profiles with a name switches this terminal to that profile, and
-// /export exports a profile
+// Package app implements the Profiles settings screen, per-profile action pages,
+// creation/import/distribution flows, and /profiles and /export slash commands.
 package app
 
 import (
@@ -34,9 +33,7 @@ const (
 	ExportScreen = "export"
 )
 
-// Arguments that open the Profiles page at a step: atExport exports the profile in use, atExportTo exports the profile and the file named
-// after the prefix, split into words with shell quoting, atAdd adds a profile, and atProfile opens the page for the profile named after the
-// prefix
+// Sub-navigation targets for opening the Profiles screen at a specific action.
 const (
 	atExport   = "export"
 	atExportTo = "export:"
@@ -74,7 +71,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 					return pages
 				}
 				for _, row := range listed.GetProfiles() {
-					pages = append(pages, tui.Page{Title: label(row), About: "The " + row.GetName() + " profile page",
+					pages = append(pages, tui.Page{Title: label(row), About: "Manage the " + row.GetName() + " profile",
 						Argument: atProfile + row.GetName()})
 				}
 				return pages
@@ -85,7 +82,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Short: "Switch the terminal profile; use /profile for a single session",
 			Slash: []string{"profiles"},
 			Usage: "[<name>]",
-			// Values offers each profile name while the user completes a /profiles line, with the profile label beside the name
+			// Values provides profile name completions for /profiles.
 			Values: func(kit *tui.Kit, _ string, _ []string) []cards.Offer {
 				listed, err := service.List(kit.Env.Ctx, &profilev1.ListRequest{})
 				if err != nil {
@@ -122,26 +119,23 @@ type profiles struct {
 	hub      *cards.Hub
 	list     *cards.List
 	rows     []*profilev1.Profile
-	// aliases maps each profile name to its shell command, read together with the profiles
+	// Maps each profile name to its shell launcher alias.
 	aliases map[string]string
-	// Lists stacked over the first one, refreshed whenever the profiles are read
+	// Secondary profile pages refreshed alongside the main list.
 	views  cards.Watched
 	loaded bool
 	err    error
-	// shown keeps the cells that the first view last gave its list, and listed keeps the profiles behind them. The view gives the list the
-	// same slice again while the profiles and the cells are unchanged
+	// Cached rows and cells to avoid redundant list re-layout when unchanged.
 	shown  [][]string
 	listed []*profilev1.Profile
 }
 
-// label returns the text that lists show for a profile: the display name with the profile name in parentheses, or only the profile name
-// when the profile has no separate display name
+// label formats a profile's display name with its canonical name in parentheses if distinct.
 func label(row *profilev1.Profile) string {
 	return profile.Label(row.GetName(), row.GetDisplayName())
 }
 
-// State of a profile in a word or two: a name that can't be used, the one this terminal uses, the terminals on it, or the one new
-// terminals open with
+// state returns a brief status badge for a profile row.
 func state(row *profilev1.Profile) string {
 	switch {
 	case row.GetUnusable() != "":
@@ -242,7 +236,7 @@ func (p *profiles) open(target string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				// The profiles listed stay while they are read again, with a busy note until they are
+				// Keep current rows visible while reloading in the background.
 				note := p.hub.Busy("Reading the profiles...")
 				return p.load(func() tea.Cmd {
 					p.hub.Over(note)
@@ -272,14 +266,13 @@ func (p *profiles) open(target string) tea.Cmd {
 			p.point(name)
 			return p.page(name)
 		case named:
-			return p.hub.Fail("There is no profile " + name + ".")
+			return p.hub.Fail("Profile " + name + " does not exist.")
 		}
 		return nil
 	}))
 }
 
-// same returns the cells built now, or the earlier cells when the rows and their cells are unchanged. Returning the same slice tells a list
-// that its content did not change, so the list skips filtering, measuring and asking for row panes again
+// same returns cells if rows or cells changed, or the cached slice was to avoid redundant list filtering and measurement.
 func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	if was != nil && slices.Equal(rows, before) && slices.EqualFunc(cells, was, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		return was
@@ -287,7 +280,7 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	return cells
 }
 
-// at returns the profile on row i in the first view, or nil when row i comes after the profile rows
+// at returns the profile at row index i, or nil for non-profile rows.
 func (p *profiles) at(i int) *profilev1.Profile {
 	if i < 0 || i >= len(p.rows) {
 		return nil
@@ -295,8 +288,7 @@ func (p *profiles) at(i int) *profilev1.Profile {
 	return p.rows[i]
 }
 
-// load reads the profiles and the shell commands that open them, draws every list again and runs then. A failed read raises a toast with
-// the reason, which also ends the reading's busy note, and the profiles read before stay listed.
+// load fetches profiles and shell aliases, refreshes all views, and runs then on success.
 func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &profilev1.ListRequest{})
@@ -322,7 +314,7 @@ func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Profile with the name as last read, nil when it is gone
+// find returns the cached profile matching name, or nil if missing.
 func (p *profiles) find(name string) *profilev1.Profile {
 	for _, row := range p.rows {
 		if row.GetName() == name {
@@ -332,7 +324,7 @@ func (p *profiles) find(name string) *profilev1.Profile {
 	return nil
 }
 
-// The profile in use as last read
+// active returns the currently active profile, falling back to default.
 func (p *profiles) active() *profilev1.Profile {
 	for _, row := range p.rows {
 		if row.GetActive() {
@@ -371,25 +363,23 @@ func (p *profiles) listFacts(row *profilev1.Profile) []render.Fact {
 		{Label: "Distribution", Value: dist}, {Label: "Was called", Value: strings.Join(row.GetPreviousNames(), ", ")}}
 }
 
-// use switches this terminal to the profile, then sends every screen the profile values for the settings that the screen follows. Other
-// terminals keep their profile, and new terminals open with the startup profile
+// use switches this terminal to profile name and broadcasts followed setting values to active screens.
 func (p *profiles) use(name string) tea.Cmd {
 	if p.hub != nil && p.hub.Shown() {
 		p.hub.Busy("Switching to " + name + "...")
 	}
-	// The screens are read here on the UI loop, which alone changes them, and their settings off it
+	// Capture followed keys on the UI goroutine before running the RPC asynchronously.
 	followed := tui.Followed(p.kit.Screens())
 	return tui.Async(func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
-		// A switch that would move this terminal off its own server during active work there fails and shows the reason
+		// Abort if active work on the current server blocks switching away.
 		if why := p.kit.Refuses(name, "", "switch"); why != "" {
 			return func() tea.Cmd { return p.fail(why) }
 		}
 		used, err := p.service.Switch(ctx, &profilev1.SwitchRequest{Name: name})
 		var values map[string]string
 		if err == nil {
-			// The values are read for the new profile by name, because this terminal's requests carry the new profile only after the screens
-			// learn about the switch
+			// Query followed setting values explicitly by profile name before screens update their active profile.
 			values = followedOf(ctx, p.settings, followed, used.GetProfile().GetName())
 		}
 		return func() tea.Cmd {
@@ -397,7 +387,7 @@ func (p *profiles) use(name string) tea.Cmd {
 				return p.fail("This terminal did not switch to " + name + ". " + strs.Full(lang.Reason(err)))
 			}
 			now := used.GetProfile().GetName()
-			told := "This terminal now uses " + now + ", and open sessions keep their profile."
+			told := "This terminal switched to " + now + "; open sessions stay on their current profile."
 			cmds := []tea.Cmd{p.kit.Changed(profileconfig.Active, strconv.Quote(now))}
 			for key, value := range values {
 				cmds = append(cmds, p.kit.Changed(key, value))
@@ -410,8 +400,7 @@ func (p *profiles) use(name string) tea.Cmd {
 	})
 }
 
-// followedOf returns, for each setting that the screens follow, the YAML value that the profile uses with every reference resolved. The
-// screens act on this value. A setting that cannot be read is left out
+// followedOf fetches resolved YAML values for each followed setting key on profile, omitting unreadable keys.
 func followedOf(ctx context.Context, settings configv1connect.ConfigServiceClient, followed []string, profile string) map[string]string {
 	values := map[string]string{}
 	for _, key := range followed {
@@ -422,7 +411,7 @@ func followedOf(ctx context.Context, settings configv1connect.ConfigServiceClien
 	return values
 }
 
-// Makes the profile the one new terminals open with, the default one when turned off, then reads the profiles again
+// startup sets row as the default profile for new terminals (or resets to default if already sticky) and reloads the list.
 func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 	name := row.GetName()
 	switch {
@@ -435,9 +424,9 @@ func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 	return tui.Call(p.hub, func() (*profilev1.SetOpeningResponse, error) {
 		return p.service.SetOpening(p.kit.Env.Ctx, &profilev1.SetOpeningRequest{Name: name})
 	}, func(set *profilev1.SetOpeningResponse) tea.Cmd {
-		told := "New terminals now open with " + set.GetProfile().GetName() + ", and open terminals keep their profile."
+		told := "New terminals will open with " + set.GetProfile().GetName() + "; existing terminals stay on their current profile."
 		if set.GetProfile().GetDefault() {
-			told = "New terminals now open with the default profile."
+			told = "New terminals will open with the default profile."
 		}
 		return tea.Batch(p.load(nil), p.hub.Done(told))
 	})

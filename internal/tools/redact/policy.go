@@ -13,46 +13,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The key and value policy every assignment pass shares: which names say a value is a secret, as words of the name, and which values
-// read as a credential rather than a setting, a path, a reference or a sample.
+// Shared key/value policy for assignment redaction: determines which key names indicate secrets
+// and which values represent credentials rather than config literals, paths, references, or placeholders.
 
-// Python's \w inside a character class: a letter, a number or an underscore, in any script
+// Python \w character class (Unicode letters, digits, and underscore).
 const pyWord = `\p{L}\p{N}_`
 
-// A shell variable reference, ${NAME...} or $NAME
+// Shell variable reference ($NAME or ${NAME...}).
 const shellVarRef = `\$(?:\{[A-Za-z_][` + pyWord + `]*[^}]*\}|[A-Za-z_][` + pyWord + `]*)`
 
 var (
-	// Words of a key that say it holds a secret, at word bounds of the key
+	// Secret keywords matched at word boundaries within a key name.
 	keyKeyword = regexp.MustCompile(pyCase(`(?i)(?:api|auth|access|refresh|session|secret)[ _.\\-]?(?:key|token)|token|secret|passwd|password|pass|pw|credential|auth|key`))
-	// Words of a key that say it holds a secret whatever the value: bare token and key are not among them, as they also name model
-	// limits, tensors and cache keys
+	// Strong secret keywords that mask values regardless of value shape (excludes bare "token" and "key",
+	// which commonly name model limits, tensors, or cache keys).
 	strongKeyword = regexp.MustCompile(pyCase(`(?i)(?:api|auth|access|refresh|session|id|bearer)[ _.\\-]?(?:key|token)|key[ _.\\-]?material|secret|passwd|password|pass|pw|credential|auth|bearer`))
-	// Words of a password key, which masks any literal value, a path or variable reference too
+	// Password keywords that mask any literal value, including paths or variable references.
 	passwordKeyword = regexp.MustCompile(`(?i)passwd|password|pass|pw`)
-	// Password words that end a word wherever they start: no word of prose ends in them, so dbpassword is a key and passwordless is not
+	// Password keywords matched at word end regardless of prefix (matches dbpassword, excludes passwordless).
 	passwordWord = regexp.MustCompile(`(?i)passwd|password`)
-	// A value that looks a variable up in code rather than holding one: os.getenv(...), process.env.X, $ENV{X}
+	// Code expressions that look up an env var rather than holding a literal (os.getenv, process.env, $ENV{...}).
 	envLookup = regexp.MustCompile(`^(?:os\.(?:getenv|environ)|process\.env|\$ENV\{)`)
-	// A whole value that is a variable reference, a command substitution start, a home path or an absolute path, interpolations
-	// anywhere after. Python's $ also takes a line break that ends the value
+	// Variable reference, command substitution start, home path, or absolute path (allows trailing newline).
 	pathOrVar   = regexp.MustCompile(`^(?:` + shellVarRef + `|\$\(|~|/)(?:[` + pyWord + `./:-]|` + shellVarRef + `)*\n?\z`)
 	hexText     = regexp.MustCompile(`^[A-Fa-f0-9]+$`)
 	opaqueToken = regexp.MustCompile(`^[A-Za-z0-9_./+=-]+$`)
-	// A sample or switch a qualified key may hold that cannot be its credential: a word shaped <your key>, a boolean, a default
+	// Placeholder or boolean/default literal under a qualified key (e.g., <your key>, true, default).
 	configSample = regexp.MustCompile(pyCase(`(?i)^(?:<[a-z]+(?:[ _-][a-z]+)+>|<(?:key|token|secret|password|value)>|true|false|yes|no|null|none|default)$`))
 )
 
-// Values that are configuration state under any key: redact_secrets: true is a switch, not a credential
+// Configuration literals preserved regardless of key name (e.g., redact_secrets: true).
 var configLiterals = map[string]bool{"true": true, "false": true, "yes": true, "no": true, "on": true, "off": true, "null": true,
 	"none": true}
 
-// Words that, before a closing key word, make a key name a credential: aws_secret_access_key, signing_key, privateKey. The access of an
-// access key id identifies an account, which is never a value to print in a chat
+// Qualifier words preceding "key" that indicate a credential key (e.g., aws_secret_access_key, signing_key, privateKey).
 var keyQualifiers = map[string]bool{"secret": true, "private": true, "signing": true, "encryption": true, "encrypt": true, "master": true,
 	"hmac": true, "symmetric": true, "access": true}
 
-// Keys of mappings whose values are credentials, compared case folded
+// Case-folded mapping keys treated as credentials.
 var reprSecretKeys = map[string]bool{
 	"access_token": true, "refresh_token": true, "id_token": true, "auth_token": true, "token": true, "api_key": true, "apikey": true,
 	"client_secret": true, "secret": true, "password": true, "passwd": true, "private_key": true, "credential": true, "credentials": true,
@@ -60,15 +58,13 @@ var reprSecretKeys = map[string]bool{
 }
 
 var (
-	// Endings of upper case environment names that hold credentials
+	// Uppercase env var suffixes indicating credentials.
 	reprEnvSuffixes = []string{"_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS"}
-	// Endings of mixed and camel case names that hold credentials, case folded, such as UserPassword, sessionToken, clientApiKey. Only
-	// endings, so token_count and password_policy never match
+	// Case-folded suffixes for mixed/camelCase credential field names (suffix-only so token_count does not match).
 	reprCredentialSuffixes = []string{"apikey", "api_key", "token", "secret", "password", "passwd", "credential", "credentials"}
 )
 
-// Whether rune i of the key starts a word: the key's start, a letter after a mark or digit, a camel case hump (clientSecret), or the last
-// capital before lower case of an acronym (APIToken)
+// wordStart reports whether rune i begins a word in s (start, non-letter boundary, camelCase hump, or acronym boundary like APIToken).
 func wordStart(s []rune, i int) bool {
 	if i == 0 {
 		return true
@@ -80,8 +76,7 @@ func wordStart(s []rune, i int) bool {
 	return unicode.IsUpper(cur) && unicode.IsUpper(prev) && i+1 < len(s) && unicode.IsLower(s[i+1])
 }
 
-// Whether a word of the key ends before rune j: the key's end, a mark or digit, a camel case hump (secretKey), and one plural s past it
-// when plural
+// wordEnd reports whether a word ends before rune j in s, optionally allowing a trailing plural 's'.
 func wordEnd(s []rune, j int, plural bool) bool {
 	if j >= len(s) {
 		return true
@@ -93,7 +88,7 @@ func wordEnd(s []rune, j int, plural bool) bool {
 	return plural && (cur == 's' || cur == 'S') && wordEnd(s, j+1, false)
 }
 
-// Whether the pattern matches the key as a word of it, camel case and separators splitting words
+// keyword reports whether re matches a complete word in key (split on camelCase and separators).
 func keyword(key string, re *regexp.Regexp) bool {
 	s := []rune(key)
 	for _, loc := range re.FindAllStringIndex(key, -1) {
@@ -104,7 +99,7 @@ func keyword(key string, re *regexp.Regexp) bool {
 	return false
 }
 
-// Whether password or passwd ends a word of the key, wherever it starts: dbpassword and rootpasswd are credentials, passwordless is not
+// passwordKey reports whether "password" or "passwd" ends a word in key (matching dbpassword, excluding passwordless).
 func passwordKey(key string) bool {
 	s := []rune(key)
 	for _, loc := range passwordWord.FindAllStringIndex(key, -1) {
@@ -115,25 +110,24 @@ func passwordKey(key string) bool {
 	return false
 }
 
-// Whether the key, without its quotes, is a name a tool defines with the keyword glued on, which no word bound sees: libpq's PGPASSWORD,
-// MySQL's MYSQL_PWD and sshpass's SSHPASS. A bare PWD is the shell's working folder
+// gluedEnv reports whether key (ignoring quotes) is a tool-specific compound credential env name (excluding PWD).
 func gluedEnv(key string) bool {
 	key = strings.Trim(key, `"'`)
 	return strings.EqualFold(key, "PGPASSWORD") || strings.EqualFold(key, "MYSQL_PWD") || strings.EqualFold(key, "SSHPASS")
 }
 
-// Whether the key names a secret: API_KEY and DB_PW do, KEYBOARD and secretary do not
+// secretKey reports whether key indicates a secret (matching API_KEY/DB_PW, excluding KEYBOARD/secretary).
 func secretKey(key string) bool {
 	return keyword(key, keyKeyword) || passwordKey(key) || gluedEnv(key)
 }
 
-// Whether a key names a secret, by the words of the key, for callers outside the package that judge a name alone
+// SecretKey reports whether key indicates a secret by its word components.
 func SecretKey(key string) bool {
 	return secretKey(key)
 }
 
-// Whether a value has the shape of a credential: a marker an earlier pass left, long hex, a long opaque token, or twelve characters or
-// more mixing two of lower case, upper case and digits. A short technical value such as CPU or local is no credential for its key alone
+// opaque reports whether value has a credential shape (redaction marker, >=16-char hex, >=20-char token,
+// or >=12 chars mixing at least two of lowercase, uppercase, and digits).
 func opaque(value string) bool {
 	if value == "***" || strings.HasPrefix(value, "«redacted:") {
 		return true
@@ -154,8 +148,7 @@ func opaque(value string) bool {
 	return classes >= 2
 }
 
-// Whether a path segment without dots is sixteen characters or more and mixes lower case, upper case and digits the way a secret does:
-// /home/u/.docker never does, /wJalrXUtnFEMIK7MDENG/... does
+// opaqueSegment reports whether a dotless path segment (>=16 chars) mixes lowercase, uppercase, and digits like a secret.
 func opaqueSegment(segment string) bool {
 	if strings.Contains(segment, ".") || utf8.RuneCountInString(segment) < 16 {
 		return false
@@ -164,8 +157,7 @@ func opaqueSegment(segment string) bool {
 		strings.ContainsAny(segment, "0123456789")
 }
 
-// Lower case words of a field name, camel case humps and every mark splitting them: aws_secret_access_key and awsSecretAccessKey both
-// give aws, secret, access, key
+// keyWords splits a field name on camelCase boundaries and separators into lowercase words.
 func keyWords(key string) []string {
 	var b strings.Builder
 	var prev rune
@@ -181,8 +173,7 @@ func keyWords(key string) []string {
 	})
 }
 
-// Whether a name ending in key has a word before it that says which kind of key it is, a credential: aws_secret_access_key, SECRET_KEY,
-// privateKey, signing_key. A bare key, public_key, hotkey and key_id name cache keys, limits and ids
+// qualifiedKey reports whether key ends in "key" preceded by a credential qualifier (e.g., privateKey, signing_key).
 func qualifiedKey(key string) bool {
 	words := keyWords(key)
 	if len(words) < 2 || words[len(words)-1] != "key" {
@@ -191,7 +182,7 @@ func qualifiedKey(key string) bool {
 	return slices.ContainsFunc(words[:len(words)-1], func(w string) bool { return keyQualifiers[w] })
 }
 
-// Whether every cased character of s is upper case and it has one at least, as Python's str.isupper
+// allUpper reports whether s contains at least one cased rune and all cased runes are uppercase (matching Python str.isupper).
 func allUpper(s string) bool {
 	cased := false
 	for _, c := range s {
@@ -205,8 +196,7 @@ func allUpper(s string) bool {
 	return cased
 }
 
-// Whether a field of a mapping, a JSON object or a Python repr, named key holds a credential: a known name, an upper case environment
-// name or any name ending in a credential word, or a qualified key name
+// SecretField reports whether a mapping key (JSON object or Python repr) represents a credential.
 func SecretField(key string) bool {
 	folded := cases.Fold().String(key)
 	if reprSecretKeys[folded] {
@@ -221,10 +211,9 @@ func SecretField(key string) bool {
 	return qualifiedKey(key)
 }
 
-// Whether assigning the value to the key is a secret to mask. A value that looks a variable up, a marker an earlier pass left and a
-// configuration literal never are; with checkKeyword the key must name a secret. A variable reference or a path keeps under any key but a
-// password one, unless a segment of the path is opaque. Then a password key, a strong keyword, a glued tool name, a qualified key with
-// anything but a sample, or a value of credential shape masks
+// secretAssignment reports whether assigning value to key should be masked.
+// Env lookups, redaction markers, and config literals are skipped. With checkKeyword, key must indicate a secret.
+// Variable references and paths are skipped on non-password keys unless a path segment is opaque.
 func secretAssignment(key, value string, checkKeyword bool) bool {
 	if envLookup.MatchString(value) || value == "***" || strings.HasPrefix(value, "«redacted") || configLiterals[strings.ToLower(value)] {
 		return false
@@ -241,8 +230,7 @@ func secretAssignment(key, value string, checkKeyword bool) bool {
 		opaque(value)
 }
 
-// Read-only commands that fetch a stored secret by its name or path, never one that takes the value as an argument: vault login, gh auth
-// login --with-token and printf do
+// Read-only commands that fetch a stored secret by name/path rather than accepting a secret literal argument.
 var secretReaders = []string{
 	"cat", "printenv", "op read", "op item get", "pass show", "gopass show",
 	"gcloud secrets versions access", "gcloud auth print-access-token",
@@ -251,8 +239,8 @@ var secretReaders = []string{
 	"security find-generic-password", "security find-internet-password", "secret-tool lookup",
 }
 
-// A value that only names where a credential lives: a shell, environment or template reference, a format slot, a read-only fetch of a
-// stored secret, or a docs sample, then any run of closers. The name group marks the forms that are references whatever their body
+// Reference expression matcher: shell/env/template references, format slots, read-only secret commands,
+// or documentation placeholders with optional trailing closing delimiters.
 var referenceValue = func() *regexp2.Regexp {
 	space := `[` + strs.SpaceClass + `]`
 	namePath := `[A-Za-z_$][` + pyWord + `$]*(?:\.[A-Za-z_$][` + pyWord + `$]*)*`
@@ -279,14 +267,13 @@ var referenceValue = func() *regexp2.Regexp {
 }()
 
 var (
-	// The reference anchored where a scan stands
+	// Reference matcher anchored at the current search position.
 	referenceHere = regexp2.MustCompile(`\G(?:`+referenceValue.String()+`)`, regexp2.None)
-	// The reference anchored at both ends, for a value that is nothing else
+	// Reference matcher anchored at both ends for whole-value checks.
 	referenceWhole = regexp2.MustCompile(`\A(?:`+referenceValue.String()+`)\z`, regexp2.None)
 )
 
-// Whether a matched reference is one: a name form always is, an expression form only when no run of eight letters and digits in it is
-// sixteen long or holds a digit, which would be key material written inside the expression
+// reference validates a matched reference, rejecting expression matches with >=16-char or digit-containing >=8-char alphanumeric runs.
 func reference(m *regexp2.Match) bool {
 	if m == nil {
 		return false
@@ -308,8 +295,7 @@ func reference(m *regexp2.Match) bool {
 	return true
 }
 
-// Whether a value, such as one of a header, only names where its credential lives, a reference or a docs sample rather than the
-// credential itself: $TOKEN, ${VAR}, $(gh auth token), {{ secrets.KEY }}, <token>, %s
+// Reference reports whether value is an indirect credential reference or placeholder ($TOKEN, ${VAR}, $(gh auth token), <token>, %s).
 func Reference(value string) bool {
 	m, _ := referenceWhole.FindStringMatch(strings.Trim(strings.TrimFunc(value, strs.Space), `"'`))
 	return reference(m)

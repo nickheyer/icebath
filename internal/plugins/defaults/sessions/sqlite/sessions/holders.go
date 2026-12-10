@@ -21,17 +21,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Process holding the database or one of its logs open, the files it holds as target; or, unsure, what the scan could not inspect, which may
-// hold them, target then saying why it could not, its pid 0 when it names no process
+// holder describes a process holding the database or its sidecars open, or an uninspectable scan target when unsure is true.
 type holder struct {
 	pid    int
 	target string
 	unsure bool
 }
 
-// Other processes holding the database, its write-ahead log, its shared memory or its journal open, on every system sqlitex.Foreign scans.
-// Fails closed: whatever can't be inspected counts. A process whose open files can't be read counts when mayHold finds that it may hold
-// this database
+// foreignHolders returns other processes with the database or its sidecars open, failing closed for uninspectable processes that may have it open.
 func foreignHolders(path string) []holder {
 	found := sqlitex.Foreign(path, mayHold(path))
 	out := make([]holder, len(found))
@@ -41,15 +38,12 @@ func foreignHolders(path string) []holder {
 	return out
 }
 
-// liveWriter reports whether a process other than the caller may be writing the database at path, so a repair, a vacuum or a checkpoint
-// has no proof that it has the file alone: any holder the scan finds, unsure ones included, and otherwise a probe that asks for the file
-// alone and finds it busy. The caller closes the store's own connections first, as the probe counts them too
+// liveWriter reports whether another process may be writing path (any foreign holder, or an exclusive lock probe failing as busy).
 func liveWriter(ctx context.Context, path string) bool {
 	return sqlitex.LiveWriter(ctx, path, mayHold(path))
 }
 
-// mayHold returns the judgement the scan makes of a process whose open files it could not read: whether that process may have the
-// database at path open. The scope it judges by is read once, at the first process it judges
+// mayHold returns a predicate that evaluates whether an uninspectable PID may have path open, caching the scope on first call.
 func mayHold(path string) func(pid int) bool {
 	var once sync.Once
 	var scope holdScope
@@ -59,23 +53,18 @@ func mayHold(path string) func(pid int) bool {
 	}
 }
 
-// holdScope is what decides whether a process whose open files can't be read may hold a store's database
+// holdScope captures the store settings directory, database sidecar paths, and live registered PIDs used to judge uninspectable processes.
 type holdScope struct {
-	// settings is the settings folder of the store with the database, absolute with its links followed, empty when it is not known.
-	// database is the database file, absolute with its links followed
+	// settings is the resolved settings directory for the store owning database, or empty if unknown.
 	settings, database string
-	// family is the database and the files SQLite keeps beside it, each absolute with its links followed
+	// family lists the resolved database and SQLite sidecar file paths.
 	family []string
-	// live has the ids of the live processes in the settings folder's process records, and listed reports whether those records could be
-	// read at all
+	// live tracks PIDs registered in the settings directory's process registry. listed indicates whether the registry was readable.
 	live   map[int]bool
 	listed bool
 }
 
-// heldScope reads what decides whether a process may hold the database at path: the settings folder of the store with that file, the
-// database and the files beside it, and the live processes the folder's process records list. The settings folder is that of a store of
-// this process with the file, otherwise the database's own folder when it keeps process records, where the default database lies. Every
-// icebath process that runs sessions in a folder joins its records before it opens a store
+// heldScope builds the holdScope for path from any open store's config directory or sibling process registry.
 func heldScope(path string) holdScope {
 	database := fsx.Resolved(path)
 	scope := holdScope{database: database, live: map[int]bool{}}
@@ -101,8 +90,7 @@ func heldScope(path string) holdScope {
 	return scope
 }
 
-// storeFolder returns the settings folder of a store of this process that opened the database, the file absolute with its links followed,
-// empty when no store of this process opened it. It takes no lock of a store, so a caller holding one can scan
+// storeFolder returns the config directory for any open in-process store for resolved database, without acquiring store locks.
 func storeFolder(database string) string {
 	for other, at := range heldList() {
 		if at == database {
@@ -112,8 +100,7 @@ func storeFolder(database string) string {
 	return ""
 }
 
-// heldEvidence is what the scan could read of a process whose open files it could not read: its id, its command line and its
-// environment, each nil when it can't be read, and its working folder, empty when it can't be read
+// heldEvidence stores inspectable process metadata (argv, environment, working directory) for an uninspectable-FD process.
 type heldEvidence struct {
 	pid  int
 	argv []string
@@ -121,18 +108,7 @@ type heldEvidence struct {
 	dir  string
 }
 
-// holds decides whether the process may have the store's database open, from the strongest evidence there is, in this order:
-//   - a live process of the store's settings folder may hold it;
-//   - a process whose command line can't be read, or that runs no icebath program, holds no icebath database;
-//   - a command line that names the database or a file beside it holds it;
-//   - the settings folder the process's own environment selects decides, through ICEBATH_HOME and the default folder, when the store's
-//     folder is known;
-//   - a command line that names a path in the settings folder or beside the database holds it;
-//   - an icebath process missing from the folder's process records runs sessions in another folder, and with no records to read there is
-//     no proof of that, so it may hold the database.
-//
-// That is upstream's order of evidence for a holder scoped to another home, on what icebath has in place of its home flags: one settings
-// folder per process, chosen by the environment, and the process records of every folder
+// holds reports whether an uninspectable process may have the database open using process records, argv paths, and ICEBATH_HOME.
 func (h holdScope) holds(e heldEvidence) bool {
 	if h.live[e.pid] {
 		return true
@@ -157,25 +133,22 @@ func (h holdScope) holds(e heldEvidence) bool {
 	return !h.listed
 }
 
-// commandLine returns the process's whole command line, its arguments joined by spaces, on every system sqlitex.Argv reads one on, or
-// the words an unknown command when the system does not give it
+// commandLine returns the space-joined command line for pid, or "unknown command" if unavailable.
 func commandLine(pid int) string {
 	argv := sqlitex.Argv(pid)
 	if len(argv) == 0 {
-		return "an unknown command"
+		return "unknown command"
 	}
 	return strings.TrimSpace(strings.Join(argv, " "))
 }
 
-// icebathProgram reports whether the command line runs an icebath program: one whose base name starts with icebath, without regard to case
-// or a .exe ending, or the program this process runs
+// icebathProgram reports whether argv invokes an icebath binary or matches the current executable.
 func icebathProgram(argv []string) bool {
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe")
 	return strings.HasPrefix(name, "icebath") || sqlitex.SameProgram(argv)
 }
 
-// heldPaths returns the absolute paths a command line names, each with its links followed: every argument that is an absolute path, and
-// the value of every option written as -name=value whose value is one
+// heldPaths extracts and resolves all absolute paths appearing in argv (directly or as -flag=path values).
 func heldPaths(argv []string) []string {
 	var out []string
 	for _, token := range argv {
@@ -192,9 +165,7 @@ func heldPaths(argv []string) []string {
 	return out
 }
 
-// heldSettings returns the settings folder the process's environment selects, absolute with its links followed: the folder ICEBATH_HOME
-// names, otherwise the default folder in the user's config folder, worked out as the process itself works it out. False when the
-// environment can't be read or names no folder
+// heldSettings resolves the config directory from the target process's environment (ICEBATH_HOME or platform default).
 func heldSettings(e heldEvidence) (string, bool) {
 	if e.env == nil {
 		return "", false
@@ -212,8 +183,7 @@ func heldSettings(e heldEvidence) (string, bool) {
 	return fsx.Resolved(found.Root), true
 }
 
-// heldEnv returns the value of the variable in an environment, its name compared without regard to case on Windows, as Windows compares
-// it
+// heldEnv looks up name in env, matching case-insensitively on Windows.
 func heldEnv(env map[string]string, name string) string {
 	if value, ok := env[name]; ok || runtime.GOOS != "windows" {
 		return value
@@ -226,9 +196,7 @@ func heldEnv(env map[string]string, name string) string {
 	return ""
 }
 
-// heldConfig returns the user's config folder as the system names it to a process with the environment, the way os.UserConfigDir names
-// it to this process: %AppData% on Windows, Library/Application Support in the home folder on macOS, and $XDG_CONFIG_HOME when it is
-// absolute, otherwise .config in the home folder, elsewhere. Empty when the environment names none
+// heldConfig returns the user config directory derived from the target process's environment (matching os.UserConfigDir).
 func heldConfig(getenv func(string) string) string {
 	switch runtime.GOOS {
 	case "windows":
@@ -251,16 +219,13 @@ func heldConfig(getenv func(string) string) string {
 	return ""
 }
 
-// heldStores keeps every store of this process that has opened a database, so the holder scan knows the settings folder of a database
-// and a store can tell which others have the same file open: the in-process half of the scan, which the scan of other processes can't
-// see. A store stays listed until it is collected, and its own state says whether it has a file open at the time of asking
+// heldStores tracks open in-process stores by weak pointer so process-holder checks can locate config directories and detect concurrent handles.
 var heldStores = struct {
 	sync.Mutex
 	all map[weak.Pointer[store]]string
 }{all: map[weak.Pointer[store]]string{}}
 
-// holding lists the store among the stores of this process, with the database file at path it opened. The store calls it each time it
-// opens a database, while it holds its mu
+// holding registers this store as using resolved path. Caller must own mu.
 func (s *store) holding(path string) {
 	resolved := fsx.Resolved(path)
 	heldStores.Lock()
@@ -268,8 +233,7 @@ func (s *store) holding(path string) {
 	heldStores.all[weak.Make(s)] = resolved
 }
 
-// heldList returns the stores of this process that heldStores keeps, each with the database file it opened last, absolute with its links
-// followed, and forgets the stores collected
+// heldList returns live in-process stores mapped to their last opened resolved path, pruning garbage-collected entries.
 func heldList() map[*store]string {
 	heldStores.Lock()
 	defer heldStores.Unlock()
@@ -284,10 +248,7 @@ func heldList() map[*store]string {
 	return out
 }
 
-// inProcessHolders returns the other stores of this process that have the database at path open and live. A vacuum and the checkpoint
-// after it retire the generation of the file such a store still holds, so a vacuum counts them as it counts other processes. A store
-// whose file was found replaced or damaged writes nothing more and is not counted: counting it would stop every later vacuum of the path
-// for the rest of the process. The caller holds neither its own mu nor that of another store
+// inProcessHolders returns other active, non-halted stores in this process with path open. Caller must not lock any store mutex.
 func (s *store) inProcessHolders(path string) []holder {
 	resolved := fsx.Resolved(path)
 	var out []holder
@@ -299,14 +260,13 @@ func (s *store) inProcessHolders(path string) []holder {
 		live := other.db != nil && other.halted == nil && fsx.Resolved(other.path) == resolved
 		other.mu.Unlock()
 		if live {
-			out = append(out, holder{pid: os.Getpid(), target: fmt.Sprintf("another session store of this process has %s open", path)})
+			out = append(out, holder{pid: os.Getpid(), target: fmt.Sprintf("another session store in this process has %s open", path)})
 		}
 	}
 	return out
 }
 
-// Processes holding write locks on the database or a file beside it, named by what each lock is, for the log when a write gives up.
-// Where the system keeps no table of file locks, the processes that have those files open, or a line saying that none has
+// lockHolders describes processes holding write locks on path or its sidecars, falling back to open-file descriptors if lock tables are unavailable.
 func lockHolders(path string) []string {
 	if lines, ok := sqlitex.WriteLocks(path); ok {
 		return lines
@@ -314,27 +274,26 @@ func lockHolders(path string) []string {
 	var out []string
 	for _, h := range sqlitex.Foreign(path, nil) {
 		if h.Unsure {
-			out = append(out, "the files other processes have open can't all be read, because "+h.Target)
+			out = append(out, "open files in other processes could not all be inspected: "+h.Target)
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s has %s open", sqlitex.Describe(h.PID), h.Target))
 	}
 	if len(out) == 0 {
-		return []string{"this system names no holder of a file lock, and no other process has the database open"}
+		return []string{"file locks are not listed on this platform, and no other process has the database open"}
 	}
 	return out
 }
 
 func describeHolders(lines []string) string {
 	if len(lines) == 0 {
-		return "no write-class lock held at the deadline (the holder released just before it)"
+		return "no write-class lock active at deadline (the holder released just before it)"
 	}
 	return strings.Join(lines, " | ")
 }
 
-// Refusal of a task that would lose what another process holding the file has yet to write back. A process the scan found holding it is
-// a fault.ErrContention refusal that nothing goes past. What the scan could not inspect is a *sessions.HeldError that the task's force
-// goes past. nil when nothing holds it
+// exclusive checks for other processes with path open, returning fault.ErrContention for confirmed holders or *sessions.HeldError
+// for uninspectable targets unless force is true.
 func exclusive(task, path string, force bool) error {
 	holders := foreignHolders(path)
 	if slices.ContainsFunc(holders, func(h holder) bool { return !h.unsure && h.pid > 0 }) {
@@ -346,9 +305,7 @@ func exclusive(task, path string, force bool) error {
 	return nil
 }
 
-// Refusal of a task that rewrites the store while other processes hold it, the task named as it starts a sentence, such as Freeing space;
-// empty when none do, or when the task is forced to go on past them at the risk the refusal tells. Each process found comes once with the
-// files it has open, and each thing the scan could not inspect once with why
+// refusal formats a multi-line error message listing processes or uninspectable conditions blocking task on path.
 func refusal(task, path string, holders []holder, force bool) string {
 	if force || len(holders) == 0 {
 		return ""
@@ -366,16 +323,16 @@ func refusal(task, path string, holders []holder, force bool) string {
 			held[h.pid] = append(held[h.pid], name)
 		}
 	}
-	lines := []string{fmt.Sprintf("%s did not start, because another process is using %s.", task, path)}
+	lines := []string{fmt.Sprintf("%s did not start because another process is using %s.", task, path)}
 	for _, pid := range slices.Sorted(maps.Keys(held)) {
 		names := held[pid]
 		slices.Sort(names)
 		lines = append(lines, fmt.Sprintf("  %s has %s open.", sqlitex.Describe(pid), strings.Join(names, ", ")))
 	}
 	for _, why := range unsure {
-		lines = append(lines, "  icebath can't prove that nothing else uses the database, because "+strs.Sentence(why))
+		lines = append(lines, "  icebath cannot prove no other process is using the database: "+strs.Sentence(why))
 	}
 	return strings.Join(append(lines,
-		"Changing the database while another process writes to it can stop every agent from replying. Nothing was lost.",
+		"Modifying the database while another process writes to it can prevent agents from replying. Nothing was lost.",
 		"Quit the other icebath terminals and servers first, then try again."), "\n")
 }

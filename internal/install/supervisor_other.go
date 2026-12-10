@@ -2,7 +2,7 @@
 
 package install
 
-// Nothing on this system is known to run icebath as a service
+// supervisor is a stub on platforms without supported service-manager detection.
 func supervisor() Supervisor {
 	return Supervisor{}
 }

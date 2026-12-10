@@ -1,5 +1,4 @@
-// The sandbox command: where the agent's commands run, how each place stands with what to do about what failed, choosing one and setting it
-// up, the same as the page of Sandbox does
+// Package cli implements the icebath sandbox CLI subcommands.
 package cli
 
 import (
@@ -29,13 +28,13 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "sandbox",
 		GroupID: cli.GroupAbilities,
 		Short:   "Show command environments and their status",
-		Long: "Lists where the agent's commands can run, such as this computer, Docker or SSH. It marks the current place and, for a place " +
-			"that can't run, what was checked and what to do. use chooses a place, and setup gets one ready, as /sandbox does.",
+		Long: "Lists available command environments (such as local, Docker, or SSH), marks the active one, and shows check details for unready " +
+			"backends. Use 'use' to select an environment and 'setup' to prepare it, matching /sandbox.",
 		Example: "  icebath sandbox\n  icebath sandbox use docker\n  icebath sandbox setup docker",
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return list(cmd, service, profile) },
 	}
-	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to act for, instead of the one in use")
+	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to target instead of the active profile")
 	root.AddCommand(&cobra.Command{
 		Use:     "use <place>",
 		Short:   "Select the environment for subsequent commands",
@@ -74,7 +73,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Name of the place a word names, by its name or its title
+// resolve matches word against backend names or titles and returns the canonical backend name.
 func resolve(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, profile, word string) (string, error) {
 	listed, err := service.Backends(cmd.Context(), &terminalv1.BackendsRequest{Profile: named(cmd, profile), Folder: here()})
 	if err != nil {
@@ -87,10 +86,10 @@ func resolve(cmd *cobra.Command, service terminalv1connect.BackendServiceClient,
 		}
 		names = append(names, place.GetName())
 	}
-	return "", errors.New("There is no place to run commands named " + word + ". The places are " + strings.Join(names, ", ") + ".")
+	return "", errors.New("Unknown command environment " + word + ". Available: " + strings.Join(names, ", ") + ".")
 }
 
-// Lists the places with their states, then what was checked of each that is not ready and what to do about what failed
+// list prints all backends with their status and any failed check remediation.
 func list(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, profile string) error {
 	c := cli.NewConsole(cmd)
 	listed, err := service.Backends(cmd.Context(), &terminalv1.BackendsRequest{Profile: named(cmd, profile), Folder: here()})
@@ -115,7 +114,7 @@ func list(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, pr
 	c.Table([]string{"", "Place", "Name", "State"}, rows)
 	if variable := listed.GetVariable(); variable != "" {
 		c.Blank()
-		c.Say("⚠ "+variable+" sets the current place and overrides your choice.", cli.Yellow)
+		c.Say("⚠ "+variable+" overrides the configured command environment.", cli.Yellow)
 	}
 	for _, place := range listed.GetBackends() {
 		if place.GetReady() {
@@ -137,7 +136,7 @@ func list(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, pr
 	return nil
 }
 
-// Readies the place, printing each line as it comes and how it ended
+// setup runs backend preparation and streams progress output.
 func setup(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, profile, name string) error {
 	c := cli.NewConsole(cmd)
 	stream, err := service.Prepare(cmd.Context(), &terminalv1.PrepareRequest{Profile: named(cmd, profile), Backend: name, Folder: here()})
@@ -149,29 +148,27 @@ func setup(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, p
 		response, err := stream.Receive()
 		switch {
 		case errors.Is(err, io.EOF):
-			c.Say(c.Tick() + " " + name + " is set up.")
+			c.Say(c.Tick() + " " + name + " is ready.")
 			return nil
 		case err != nil:
 			return err
 		case response.GetDone() && response.GetError() != "":
-			return c.Fail("✗ " + name + " is not set up. " + response.GetError())
+			return c.Fail("✗ " + name + " setup failed. " + response.GetError())
 		case response.GetDone():
-			c.Say(c.Tick() + " " + name + " is set up.")
+			c.Say(c.Tick() + " " + name + " is ready.")
 			return nil
 		}
 		c.Say("  " + response.GetLine())
 	}
 }
 
-// Folder the command was typed in, which a place linked to a project by its folder, such as Vercel, reads the link from. Empty when it
-// can't be read
+// here returns the current working directory for folder-linked backends.
 func here() string {
 	folder, _ := os.Getwd()
 	return folder
 }
 
-// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
-// comes from, the one -p picked
+// named returns the target profile flag value.
 func named(_ *cobra.Command, flag string) string {
 	return flag
 }

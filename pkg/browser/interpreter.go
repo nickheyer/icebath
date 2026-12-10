@@ -8,34 +8,32 @@ import (
 	"unicode/utf8"
 )
 
-// Environment variable a shell launcher's command string reads the URL from, so no character of the URL is ever read as shell syntax
+// urlVariable stores the target URL for shell launchers so URL characters are never parsed as shell syntax.
 const urlVariable = "BROWSER_URL"
 
-// Characters cmd.exe reads as syntax even inside an argument: quoting, variable expansion, escapes, command chaining, redirection and grouping
+// cmdSyntax lists characters that cmd.exe interprets as syntax even inside arguments.
 const cmdSyntax = "\"%!^&|<>()\r\n"
 
-// Error for a URL that a launcher run through cmd.exe could only pass by letting cmd.exe read part of it as syntax
-var errCmdSyntax = errors.New("cmd.exe would read characters of the url as syntax")
+// errCmdSyntax indicates cmd.exe would interpret URL characters as shell syntax.
+var errCmdSyntax = errors.New("cmd.exe would parse URL characters as syntax")
 
-// Command interpreter that reads an argument of a launcher as code
+// interpreter identifies how a command argument is parsed.
 type interpreter uint8
 
 const (
-	// An argument that reaches its program as data
+	// Plain data argument.
 	plain interpreter = iota
-	// sh, bash, dash, zsh, ksh and their kin, csh and tcsh: $NAME expands, '...' and "..." quote
+	// POSIX/csh-family shells ($NAME, '...', "...").
 	posixShell
-	// fish: $NAME expands without word splitting, '...' and "..." quote
+	// fish shell ($NAME without word splitting, '...', "...").
 	fishShell
-	// Windows PowerShell and PowerShell: '...' and "..." quote, the typographic quotes included
+	// PowerShell ('...' and "..." including typographic quotes).
 	powerShell
-	// cmd.exe and the batch files it runs, which parse every argument after them
+	// cmd.exe and batch scripts (parse all subsequent arguments).
 	cmdShell
 )
 
-// Command line of a launcher for target and the environment entries it adds: %s in a shell's command string becomes a reference to
-// urlVariable quoted for where it stands, %s in PowerShell code the URL quoted for where it stands, %s anywhere else the URL itself as part
-// of that one argument. An error wrapping errCmdSyntax when cmd.exe would parse the URL and it holds a character cmd.exe reads as syntax
+// command substitutes target for %s in l.Args according to each argument's interpreter context.
 func (l Launcher) command(target string) (argv, env []string, err error) {
 	argv = slices.Clone(l.Args)
 	kinds := codeKinds(argv)
@@ -61,7 +59,7 @@ func (l Launcher) command(target string) (argv, env []string, err error) {
 	return argv, env, nil
 }
 
-// Environment entries carrying the URL to a shell, listed in WSLENV too so it also crosses between Windows and the Windows Subsystem for Linux
+// urlEnvironment returns env entries exposing target via BROWSER_URL and WSLENV.
 func urlEnvironment(target string) []string {
 	wslenv := urlVariable
 	if existing := os.Getenv("WSLENV"); existing != "" {
@@ -70,12 +68,12 @@ func urlEnvironment(target string) []string {
 	return []string{urlVariable + "=" + target, "WSLENV=" + wslenv}
 }
 
-// Lower case program name of an argument, its directory dropped whether it is written with slashes or backslashes
+// programName returns the lowercased basename of arg, handling both / and \ separators.
 func programName(arg string) string {
 	return strings.ToLower(arg[strings.LastIndexAny(arg, `/\`)+1:])
 }
 
-// Interpreter a program argument names, plain for any other program
+// interpreterOf identifies the interpreter for an executable path or name.
 func interpreterOf(arg string) interpreter {
 	name := programName(arg)
 	if strings.HasSuffix(name, ".bat") || strings.HasSuffix(name, ".cmd") {
@@ -94,7 +92,7 @@ func interpreterOf(arg string) interpreter {
 	return plain
 }
 
-// Interpreter that reads each argument as code, for every interpreter named anywhere in the arguments so that wrappers such as env, nohup or busybox in front of it change nothing; cmd.exe claims every argument after it
+// codeKinds maps each argument index to the interpreter that executes it, accounting for wrapper commands.
 func codeKinds(args []string) []interpreter {
 	kinds := make([]interpreter, len(args))
 	mark := func(kind interpreter, indexes []int) {
@@ -119,7 +117,7 @@ func codeKinds(args []string) []interpreter {
 	return kinds
 }
 
-// Indexes of the arguments a shell at args[at] runs as commands: the command string after a -c option (fish also --command and its -C or --init-command), none when the shell runs a script file or reads standard input
+// shellCode returns argument indices executed as code by a POSIX/fish shell at args[at].
 func shellCode(args []string, at int, fish bool) []int {
 	var code []int
 	command := false
@@ -172,7 +170,7 @@ func shellCode(args []string, at int, fish bool) []int {
 	return code
 }
 
-// Indexes of the arguments PowerShell at args[at] runs as code: everything after -Command, the argument after -CommandWithArgs, every argument from the first positional one for Windows PowerShell, none for a -File script or a .ps1 file pwsh runs positionally. Options are matched as PowerShell matches them, by unambiguous prefix and case-insensitively
+// powerShellCode returns argument indices executed as code by PowerShell at args[at].
 func powerShellCode(args []string, at int) []int {
 	pwsh := strings.TrimSuffix(programName(args[at]), ".exe") == "pwsh"
 	rest := func(from int) []int {
@@ -209,7 +207,7 @@ func powerShellCode(args []string, at int) []int {
 	return nil
 }
 
-// Lower case name of a PowerShell option written with -, -- or /, false for a positional argument
+// powerShellOption returns the lowercased PowerShell option name, or false for positional args.
 func powerShellOption(arg string) (string, bool) {
 	switch {
 	case strings.HasPrefix(arg, "--") && len(arg) > 2:
@@ -222,12 +220,12 @@ func powerShellOption(arg string) (string, bool) {
 	return "", false
 }
 
-// Whether name is a prefix of option and holds at least the given number of characters
+// abbreviates reports whether name is a prefix of option of at least least characters.
 func abbreviates(option, name string, least int) bool {
 	return len(name) >= least && strings.HasPrefix(option, name)
 }
 
-// Whether a PowerShell option takes the next argument as its value
+// powerShellValued reports whether PowerShell option name consumes the following argument.
 func powerShellValued(name string) bool {
 	switch name {
 	case "e", "ec", "ea", "ep", "if", "of", "o", "v", "wd", "w":
@@ -246,7 +244,7 @@ func powerShellValued(name string) bool {
 	return false
 }
 
-// Shell command string with each %s replaced by a reference to urlVariable that stays one word wherever it stands: unquoted, inside single quotes (closed around it) or inside double quotes, command substitutions included. The URL itself never enters the command string, so even a misread quoting context can only mangle it, never run it
+// shellReferenced replaces %s in script with a properly quoted reference to urlVariable.
 func shellReferenced(script string, fish bool) string {
 	var b strings.Builder
 	b.Grow(len(script) + 32)
@@ -270,7 +268,7 @@ func shellReferenced(script string, fish bool) string {
 		if i+1 < len(script) {
 			next = script[i+1]
 		}
-		// Whether the byte after c is taken along with it, an escaped byte or the parenthesis of $(
+		// Whether the next byte is consumed as part of an escape or $( sequence.
 		takeNext := false
 		switch top {
 		case '\'':
@@ -320,7 +318,7 @@ func shellReferenced(script string, fish bool) string {
 	return b.String()
 }
 
-// Reference to urlVariable for a quoting context: unquoted (also inside a command substitution), inside single quotes, inside double quotes
+// shellReference formats a BROWSER_URL variable reference for the active quoting context.
 func shellReference(context byte, fish bool) string {
 	switch {
 	case fish && context == '\'':
@@ -335,7 +333,7 @@ func shellReference(context byte, fish bool) string {
 	return `"${` + urlVariable + `}"`
 }
 
-// PowerShell code with each %s replaced by the URL as a literal for the context it stands in: a single-quoted string outside strings, the URL with its single quotes doubled inside a single-quoted string, the URL with backtick escapes inside a double-quoted string
+// powerShellQuoted replaces %s in code with target quoted for the active PowerShell string context.
 func powerShellQuoted(code, target string) string {
 	var b strings.Builder
 	b.Grow(len(code) + 2*len(target))
@@ -366,7 +364,7 @@ func powerShellQuoted(code, target string) string {
 		b.WriteString(code[i : i+size])
 		i += size
 		next, nextSize := utf8.DecodeRuneInString(code[i:])
-		// Whether the rune after r is taken along with it: an escaped rune, the second quote of a doubled quote, the parenthesis of $(
+		// Whether the next rune is consumed as an escape, doubled quote, or $( sequence.
 		takeNext := false
 		switch top {
 		case '\'':
@@ -413,15 +411,15 @@ func powerShellQuoted(code, target string) string {
 	return b.String()
 }
 
-// The single quote and the typographic quotes PowerShell treats as one
+// isPowerShellSingleQuote reports whether r is an ASCII or typographic single quote.
 func isPowerShellSingleQuote(r rune) bool {
 	return r == '\'' || r == '‘' || r == '’' || r == '‚' || r == '‛'
 }
 
-// The double quote and the typographic quotes PowerShell treats as one
+// isPowerShellDoubleQuote reports whether r is an ASCII or typographic double quote.
 func isPowerShellDoubleQuote(r rune) bool { return r == '"' || r == '“' || r == '”' || r == '„' }
 
-// Text for the inside of a single-quoted PowerShell string, each single quote doubled
+// powerShellSingle escapes single quotes inside a single-quoted PowerShell literal.
 func powerShellSingle(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -433,7 +431,7 @@ func powerShellSingle(s string) string {
 	return b.String()
 }
 
-// Text for the inside of a double-quoted PowerShell string, the escape character, variables and double quotes escaped with a backtick
+// powerShellDouble escapes backticks, variables, and double quotes inside a double-quoted PowerShell literal.
 func powerShellDouble(s string) string {
 	var b strings.Builder
 	for _, r := range s {

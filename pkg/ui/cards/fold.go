@@ -15,18 +15,16 @@ import (
 )
 
 const (
-	// Kind of a chip that stands for pasted text
+	// PasteChip is the chip kind for collapsed pasted text.
 	PasteChip = "paste"
-	// Limits on the paste chips the prompt keeps, the same as alpha: the count of chips and the bytes of text across them. The newest
-	// chip is always kept
+	// Limits on retained paste chips (count and total bytes); the newest chip is always preserved.
 	maxChips     = 32
 	maxChipBytes = 4 << 20
-	// Line limit for the prompt with a paste unfolded into it, kept below the 10,000 lines where the text input cuts off
+	// Line limit for unfolded pastes, kept below the text area's 10,000-line truncation limit.
 	maxUnfolded = 9000
 )
 
-// expanded returns the line to send, with its paste chips expanded, and the line as typed when the two differ. The second value is
-// empty when they match.
+// expanded returns the message with paste chips expanded, plus the display text with labels if it differs.
 func expanded(text string, chips []Chip) (string, string) {
 	var pastes []pasted.Folded
 	for _, chip := range chips {
@@ -41,13 +39,12 @@ func expanded(text string, chips []Chip) (string, string) {
 	return sent, text
 }
 
-// Rune span in the prompt that a label or an unfolded paste covers
+// foldSpan tracks rune offsets [start, end) of a chip label or unfolded paste.
 type foldSpan struct {
 	start, end int
 }
 
-// shiftSpan moves a span across one prompt edit from prev to next, the way alpha does. Typing inside the span or right at its end grows
-// the span, and typing before it moves it. It returns nil when the edit covers the whole span or leaves it empty
+// shiftSpan adjusts span across an edit from prev to next, returning nil if deleted or overwritten.
 func shiftSpan(prev, next []rune, span foldSpan) *foldSpan {
 	if slices.Equal(prev, next) {
 		return &span
@@ -82,8 +79,7 @@ func shiftSpan(prev, next []rune, span foldSpan) *foldSpan {
 	return &foldSpan{start: start, end: end}
 }
 
-// foldBounds returns the line and character counts at which a paste folds, taken from the kit settings. A count with no valid setting
-// keeps alpha's default
+// foldBounds returns line and character collapse thresholds from kit settings or defaults.
 func (c *Composer) foldBounds() (int, int) {
 	lines, chars := pasted.DefaultFoldLines, pasted.DefaultFoldCharacters
 	if c.Settings == nil {
@@ -99,8 +95,7 @@ func (c *Composer) foldBounds() (int, int) {
 	return lines, chars
 }
 
-// chip keeps a chip for text among the prompt chips and returns its label. It reuses the chip with the same text when there is one. A new
-// chip gets a label that no chip with other text uses. The oldest chips past alpha's limits are then dropped
+// chip stores text as a paste chip and returns its unique label, evicting oldest excess chips.
 func (c *Composer) chip(text string) string {
 	for n := 0; ; n++ {
 		if n == 1 {
@@ -119,8 +114,7 @@ func (c *Composer) chip(text string) string {
 	}
 }
 
-// trimChips drops chips until the prompt keeps no more than maxChips chips and maxChipBytes bytes of their text. It first drops the
-// oldest chip with a label missing from the prompt text, and otherwise the oldest chip. The newest chip is never dropped
+// trimChips drops excess chips beyond maxChips or maxChipBytes, preferring unreferenced chips before older ones.
 func (c *Composer) trimChips() {
 	value := c.ta.Value()
 	size := 0
@@ -135,7 +129,7 @@ func (c *Composer) trimChips() {
 	}
 }
 
-// pastesIn returns the paste chips with a label that appears in text
+// pastesIn returns paste chips whose labels appear in text.
 func (c *Composer) pastesIn(text string) []Chip {
 	var out []Chip
 	for _, chip := range c.folded {
@@ -146,8 +140,7 @@ func (c *Composer) pastesIn(text string) []Chip {
 	return out
 }
 
-// retake adds the paste chips that come with an entry put back into the prompt. Each replaces any chip with the same label, so each
-// label in the entry still stands for the paste it had in that entry
+// retake merges paste chips from a recalled entry, replacing existing chips with matching labels.
 func (c *Composer) retake(chips []Chip) {
 	for _, chip := range chips {
 		if chip.Kind != PasteChip || chip.Label == "" {
@@ -159,7 +152,7 @@ func (c *Composer) retake(chips []Chip) {
 	c.trimChips()
 }
 
-// Key that unfolds and folds pastes, the keys after the leader where it has none of its own, empty while none reaches it
+// foldKey returns the shortcut string for toggling paste folding, or empty if unbound.
 func (c *Composer) foldKey() string {
 	if key := c.keys.Display("composer.fold"); key != "" {
 		return key
@@ -167,8 +160,7 @@ func (c *Composer) foldKey() string {
 	return c.keys.Sequence(keys.LeaderID + ".composer.fold")
 }
 
-// Whether a paste folds into a chip at the cursor: it is long enough by the settings, and the cursor is not inside a paste unfolded into
-// the prompt, which the new paste joins instead
+// folds reports whether content meets collapse thresholds and the cursor is not inside an unfolded paste.
 func (c *Composer) folds(content string) bool {
 	lines, chars := c.foldBounds()
 	if !pasted.Folds(pasted.Clean(content), lines, chars) {
@@ -182,8 +174,7 @@ func (c *Composer) folds(content string) bool {
 	return true
 }
 
-// foldAt puts the chip for a paste at the cursor with a space after it, the way alpha does. The prompt from before the paste is recorded,
-// so undo takes the paste back in one edit
+// foldAt inserts a paste chip at the cursor as a single undoable edit and notifies the user.
 func (c *Composer) foldAt(content string, before composerSnap) tea.Cmd {
 	text := pasted.Clean(content)
 	c.ta.InsertString(c.chip(text) + " ")
@@ -199,8 +190,7 @@ func (c *Composer) foldAt(content string, before composerSnap) tea.Cmd {
 	return tea.Batch(c.persist(), wm.Notify(said, wm.Info))
 }
 
-// followUnfolded tracks the paste unfolded into the prompt across the edits made since the last look, the way alpha does. Text typed at
-// the cursor inside the paste or right at its end becomes part of it, and other edits move it or end it
+// followUnfolded updates the unfolded paste span across prompt edits.
 func (c *Composer) followUnfolded() {
 	if c.unfolded == nil {
 		return
@@ -220,7 +210,7 @@ func (c *Composer) followUnfolded() {
 	c.unfolded = shiftSpan(prev, next, span)
 }
 
-// labelSpans returns, in order, the spans of paste chip labels and image labels in value. The prompt edits each label as one unit
+// labelSpans returns sorted, non-overlapping rune spans of paste and image labels in value.
 func (c *Composer) labelSpans(value string) []foldSpan {
 	var found [][2]int
 	for _, chip := range c.folded {
@@ -249,9 +239,7 @@ func (c *Composer) labelSpans(value string) []foldSpan {
 	return out
 }
 
-// atomic moves over or deletes a paste chip label or an image label as one unit. Backspace at the end of a label or inside it deletes
-// the label, and so does delete at its start or inside it. An arrow key next to a label jumps across it. It returns false for other
-// keys, while text is selected, and when the cursor is next to no label
+// atomic moves across or deletes a paste or image label as a single unit, returning false if unhandled.
 func (c *Composer) atomic(id string) (tea.Cmd, bool) {
 	switch id {
 	case "text.delete.back", "text.delete.forward", "text.left", "text.right":
@@ -283,10 +271,7 @@ func (c *Composer) atomic(id string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// TogglePaste handles the paste key on the prompt. A paste unfolded into the prompt folds back into a chip for the text it now contains.
-// When no paste is unfolded, the chip at the cursor, or the last chip in the prompt, unfolds into its text so it can be read and edited.
-// Undo takes back either change in one step. It returns false while a search is open, or when the prompt has no chip and no unfolded paste, so the owner
-// can do what the key does then
+// TogglePaste unfolds a selected or trailing paste chip, or collapses an unfolded paste back into a chip.
 func (c *Composer) TogglePaste() (tea.Cmd, bool) {
 	if c.search != nil {
 		return nil, false
@@ -315,7 +300,7 @@ func (c *Composer) TogglePaste() (tea.Cmd, bool) {
 		}
 	}
 	span, text := spans[pick], chips[pick].Text
-	// The input holds 10,000 lines and cuts what goes past them, so a paste too long for it stays folded and loses nothing
+	// Keep pastes exceeding the text area's 10,000-line limit collapsed to prevent truncation.
 	if lines := strings.Count(now.value, "\n") + strings.Count(text, "\n") + 1; lines > maxUnfolded {
 		count := strings.Count(text, "\n") + 1
 		return wm.Notify(lang.N(count,
@@ -331,8 +316,7 @@ func (c *Composer) TogglePaste() (tea.Cmd, bool) {
 	return c.persist(), true
 }
 
-// refold folds the paste unfolded into the prompt back into a chip for the text it now contains. A paste that overlaps a label stays
-// text, because its chip would carry that label instead of the text behind it
+// refold collapses the unfolded paste back into a chip unless it overlaps an existing label.
 func (c *Composer) refold() tea.Cmd {
 	span := c.unfolded
 	c.unfolded = nil
@@ -354,7 +338,7 @@ func (c *Composer) refold() tea.Cmd {
 	return c.persist()
 }
 
-// foldStatus says how many folded pastes the prompt has and how many lines they cover, or returns an empty string when there are none
+// foldStatus returns a status summary of folded paste chips and total collapsed lines.
 func (c *Composer) foldStatus() string {
 	chips := c.pastesIn(c.ta.Value())
 	if len(chips) == 0 {

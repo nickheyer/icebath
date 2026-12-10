@@ -17,10 +17,10 @@ func Register(srv *server.Server, host *api.API) {
 	srv.Register(&service{api: host})
 }
 
-// Mount does nothing: programs reach the agent through the API's own routes, so the API does not mount any service.
+// Mount is a no-op because the HTTP API exposes raw HTTP routes rather than Connect RPC services.
 func (s *service) Mount(*connect.Server) {}
 
-// Serves the routes of the API beside the services, under the key of the profile a request names but for those open to anyone
+// Routes mounts the HTTP API endpoints onto mux with profile API key middleware.
 func (s *service) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	s.api.Mount(mux, keyed)
 }

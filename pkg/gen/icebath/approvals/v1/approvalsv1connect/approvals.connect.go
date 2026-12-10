@@ -103,21 +103,21 @@ var (
 
 // ApprovalsServiceClient is a client for the icebath.approvals.v1.ApprovalsService service.
 type ApprovalsServiceClient interface {
-	// What the approval rules would do with a command, which is never run
+	// Evaluates approval rules for a command without executing it.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Allowlist entries proposed from the flagged commands the user kept approving
+	// Proposes allowlist entries based on frequently approved flagged commands.
 	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
-	// The allowlist as every page shows it, the kinds of risky action it can hold, and whether a session skips asking
+	// Returns the allowlist entries, supported risky action classes, and session skip status.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds entries to the allowlist
+	// Adds entries to the allowlist.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Takes entries out of the allowlist
+	// Removes entries from the allowlist.
 	Disallow(context.Context, *v1.DisallowRequest) (*v1.DisallowResponse, error)
-	// Puts one allowed command or pattern in the place of another
+	// Replaces an existing allowlist entry with a new command or pattern.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Sets when the agent asks before risky commands, for every session of the profile
+	// Sets the approval mode for all sessions in the profile.
 	Mode(context.Context, *v1.ModeRequest) (*v1.ModeResponse, error)
-	// Skips asking in one session, or asks again
+	// Enables or disables approval prompts for a single session.
 	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
 }
 
@@ -130,21 +130,21 @@ func NewApprovalsServiceClient(client *connect.Client) ApprovalsServiceClient {
 // ApprovalsServiceHandler is an implementation of the icebath.approvals.v1.ApprovalsService
 // service.
 type ApprovalsServiceHandler interface {
-	// What the approval rules would do with a command, which is never run
+	// Evaluates approval rules for a command without executing it.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// Allowlist entries proposed from the flagged commands the user kept approving
+	// Proposes allowlist entries based on frequently approved flagged commands.
 	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
-	// The allowlist as every page shows it, the kinds of risky action it can hold, and whether a session skips asking
+	// Returns the allowlist entries, supported risky action classes, and session skip status.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds entries to the allowlist
+	// Adds entries to the allowlist.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Takes entries out of the allowlist
+	// Removes entries from the allowlist.
 	Disallow(context.Context, *v1.DisallowRequest) (*v1.DisallowResponse, error)
-	// Puts one allowed command or pattern in the place of another
+	// Replaces an existing allowlist entry with a new command or pattern.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Sets when the agent asks before risky commands, for every session of the profile
+	// Sets the approval mode for all sessions in the profile.
 	Mode(context.Context, *v1.ModeRequest) (*v1.ModeResponse, error)
-	// Skips asking in one session, or asks again
+	// Enables or disables approval prompts for a single session.
 	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
 }
 

@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// Google Chat as the terminal host reads it: no backends of its own, and its own variable of the project, which no command of a profile
-// gets
+// Terminal facet for Google Chat; registers no backends and withholds the Chat-specific project env var.
 type registrant struct{}
 
 func Register(registry *terminal.Registry) {
@@ -16,8 +15,7 @@ func Register(registry *terminal.Registry) {
 
 func (registrant) Backends() []terminal.Backend { return nil }
 
-// The variable of Google Chat's own that Project reads before Google Cloud's. The setting is not Private, as programs of the user's own
-// read Google Cloud's project too, so the app keeps its own variable from every command here, as upstream keeps it
+// Withholds GOOGLE_CHAT_PROJECT_ID from subprocesses while leaving GOOGLE_CLOUD_PROJECT visible.
 func (registrant) Withholds(*config.Config) []string {
 	return []string{chatconfig.ProjectEnv}
 }

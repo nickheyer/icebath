@@ -8,17 +8,17 @@ import (
 	"unicode/utf8"
 )
 
-// Runs of digits and of letters a version is made of
+// versionPart matches digit runs or ASCII letter runs in a version string.
 var versionPart = regexp.MustCompile(`\p{Nd}+|[A-Za-z]+`)
 
-// One numeric or alphabetic segment of a version's sort key
+// keyPart represents one numeric or alphabetic segment of a version sort key.
 type keyPart struct {
 	alpha bool
 	num   *big.Int
 	text  string
 }
 
-// Sort key of a version, what follows a + being build metadata no order reads
+// versionKey builds a comparison key from a version string, ignoring "+..." build metadata.
 func versionKey(version string) []keyPart {
 	version, _, _ = strings.Cut(version, "+")
 	var key []keyPart
@@ -38,9 +38,8 @@ func versionKey(version string) []keyPart {
 	return key
 }
 
-// Order of two versions by their sort keys: their numbers compared as numbers, so 1.10 comes after 1.9. A word where the other has a number
-// or has ended starts a prerelease, which comes before its release, so 1.0rc1 comes before 1.0 and 1.0.1; zeros past the end of the other
-// add nothing, so 1.2 is 1.2.0
+// CompareVersions compares two version strings numerically by segment, ignoring build metadata.
+// Alphabetic segments mark prereleases (1.0rc1 < 1.0), and trailing zeros are insignificant (1.2 == 1.2.0).
 func CompareVersions(a, b string) int {
 	ka, kb := versionKey(a), versionKey(b)
 	n := min(len(ka), len(kb))
@@ -61,7 +60,7 @@ func CompareVersions(a, b string) int {
 			}
 		}
 	}
-	// Past the end of the shorter: the first word makes the longer a prerelease of it, the first number past zero a later version
+	// Past the shorter key: an alphabetic segment marks a prerelease, while a nonzero number marks a newer version.
 	rest, longer := kb[n:], -1
 	if len(ka) > n {
 		rest, longer = ka[n:], 1
@@ -77,7 +76,7 @@ func CompareVersions(a, b string) int {
 	return 0
 }
 
-// Major and minor of a version, such as 3.12 of 3.12.4, false when it has fewer than two numbers
+// MinorVersion returns the "major.minor" prefix of version, or false if fewer than two numeric segments exist.
 func MinorVersion(version string) (string, bool) {
 	var nums []string
 	for _, m := range versionPart.FindAllString(version, -1) {

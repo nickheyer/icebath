@@ -29,33 +29,31 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The test runtimes use short waits in place of the long production waits. lookEvery is the pause between two looks at idle rooms,
-// lostFor is how long a lost reply waits for its run record, and heldFor is how long the runtime waits before it starts a new reply for
-// a profile with a moving folder
+// Test runtime intervals overriding production polling, recovery grace, and profile hold durations.
 const (
 	lookEvery = 20 * time.Millisecond
 	lostFor   = 150 * time.Millisecond
 	heldFor   = 300 * time.Millisecond
 )
 
-// patience is how long the test waits for the rooms to reach the expected state, and glance is the pause between two checks
+// patience and glance control polling waits in integration tests.
 const (
 	patience = 30 * time.Second
 	glance   = 5 * time.Millisecond
 )
 
-// wipes is the reason that a member gives the user for the command it wants approved
+// wipes is the test reason given when requesting command approval.
 const wipes = "It removes the room notes."
 
-// person is the user who sends the test messages
+// person is the test message sender.
 var person = room.Actor{Kind: room.ActorUser, ID: "local", Name: "Nick", Profile: "default"}
 
-// keeper is the owner stamp of the test rooms. The runtime works only on rooms that have an owner
+// keeper is the owner stamp used on test rooms.
 const keeper = "uid:1000"
 
-// parked is a point where a run waits until the test releases it or the run stops
+// parked coordinates blocking a scripted run until the test releases it or cancels its context.
 type parked struct {
-	// reached closes when the run arrives, and the test closes release to let the run continue
+	// reached closes when the run arrives, and release is closed by the test to unblock it.
 	reached, release chan struct{}
 }
 
@@ -63,35 +61,30 @@ func park() *parked {
 	return &parked{reached: make(chan struct{}), release: make(chan struct{})}
 }
 
-// act is the script for one run by a member on its profile
+// act configures one scripted reply behavior for a member.
 type act struct {
-	// text is the answer. A failing run gives the failure message in failure and the failure kind in cause instead
+	// text is the success output, while failure and cause simulate a failed run.
 	text, failure, cause string
-	// hold is the point where the run waits before it answers. It is nil when the run answers at once
+	// hold optionally parks the run until released.
 	hold *parked
-	// confirm is a command that the member asks the user to approve before it answers. When the user approves the command, the member
-	// answers with approved. Otherwise it answers with text
+	// confirm triggers an approval prompt, and approved overrides text when granted.
 	confirm, approved string
-	// reads is the base name of a file shared with the member. The member finds the file in its prompt and appends the file content to
-	// its answer. When reads is empty, the member answers without a file
+	// reads is the attachment filename to append to the reply.
 	reads string
 }
 
-// scripted is the test agent in place of the real agent. It creates a session when a run has no session, the same way the real agent
-// does, and each member follows the acts that the test set
+// scripted is a mock runner agent that creates room sessions and replays configured acts.
 type scripted struct {
 	host *runner.Runner
 	gate *approvals.Approvals
-	// seats maps each profile to the member that the profile plays in the test rooms
+	// seats maps profile names to member IDs.
 	seats map[string]string
 
 	mu sync.Mutex
-	// next queues the acts for the next runs by room and member, oldest first, and always is the act a member repeats when its queue
-	// is empty. A member with no act passes
+	// next queues per-room/member acts in FIFO order, and always is the fallback act.
 	next   map[string][]act
 	always map[string]act
-	// drove lists the driven runs in start order. For each try origin, calls counts the drives, began records the last start time and
-	// ran records the session
+	// drove records requests in dispatch order; calls, began, and ran track per-origin metrics.
 	drove []runner.Request
 	calls map[string]int
 	began map[string]time.Time
@@ -152,7 +145,7 @@ func (s *scripted) Drive(ctx context.Context, run *runner.Run) (runner.Reply, er
 		}
 	}
 	if does.confirm != "" {
-		// The script reports every change in the session prompts to the run watcher, the same way the real agent does
+		// Forward session approval changes to run.Watch.
 		s.gate.Watch(session, func() {
 			if run.Watch == nil {
 				return
@@ -178,16 +171,16 @@ func (s *scripted) Drive(ctx context.Context, run *runner.Run) (runner.Reply, er
 		}
 	}
 	if does.reads != "" {
-		// Each file shared with a member arrives in the member prompt on a line with the file path
+		// Shared attachments appear in the prompt on [Shared attachment] file: lines.
 		var data []byte
-		err := fmt.Errorf("it did not receive a file named %s", does.reads)
+		err := fmt.Errorf("missing attachment %s", does.reads)
 		for _, told := range strings.Split(run.Text, "\n") {
 			if path, handed := strings.CutPrefix(told, "[Shared attachment] file: "); handed && filepath.Base(path) == does.reads {
 				data, err = os.ReadFile(path)
 			}
 		}
 		if err != nil {
-			reply.Failure = fmt.Sprintf("The member could not read the file %s: %v.", does.reads, err)
+			reply.Failure = fmt.Sprintf("Failed to read attachment %s: %v.", does.reads, err)
 			return reply, nil
 		}
 		reply.Text += string(data)
@@ -195,21 +188,21 @@ func (s *scripted) Drive(ctx context.Context, run *runner.Run) (runner.Reply, er
 	return reply, nil
 }
 
-// will queues acts for the next runs by the member in the room, after any acts queued earlier
+// will appends acts to the member's queue in room id.
 func (s *scripted) will(id, member string, acts ...act) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.next[id+"/"+member] = append(s.next[id+"/"+member], acts...)
 }
 
-// keeps sets the act that the member in the room repeats on every run with an empty queue
+// keeps sets the fallback act for a member when its queue is empty.
 func (s *scripted) keeps(id, member string, does act) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.always[id+"/"+member] = does
 }
 
-// runs lists the runs by members in the room, in start order
+// runs returns all requests dispatched for room id in start order.
 func (s *scripted) runs(id string) []runner.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -222,7 +215,7 @@ func (s *scripted) runs(id string) []runner.Request {
 	return out
 }
 
-// origins counts the drives for each reply try in the room, by run origin
+// origins returns dispatch counts keyed by run origin for room id.
 func (s *scripted) origins(id string) map[string]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -235,14 +228,14 @@ func (s *scripted) origins(id string) map[string]int {
 	return out
 }
 
-// try returns the drive count for the try with this origin, its last start time and its session
+// try returns the dispatch count, last start timestamp, and session ID for origin.
 func (s *scripted) try(origin string) (int, time.Time, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.calls[origin], s.began[origin], s.ran[origin]
 }
 
-// unsaid lists, by room and member, the members with queued acts that never ran
+// unsaid returns sorted room/member keys that still have unconsumed queued acts.
 func (s *scripted) unsaid() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -256,10 +249,8 @@ func (s *scripted) unsaid() []string {
 	return out
 }
 
-// house is one icebath for the test: settings in a test folder with a profile for each member, the hosts for a rooms runtime, the room
-// store, and the scripted agent in place of the real agent
+// house bundles a temporary config, runner host, room store, and scripted agent for integration tests.
 type house struct {
-	// top is the test that owns the house. Its end closes everything the house runs
 	top    *testing.T
 	config *config.Config
 	host   *runner.Runner
@@ -269,15 +260,15 @@ type house struct {
 	tools  *tools.Registry
 	store  *room.Store
 	agent  *scripted
-	// outside is a test folder apart from the settings, for files that members share
+	// outside is an external temp directory for test attachment files.
 	outside string
 
 	mu sync.Mutex
-	// runtimes lists the runtimes that look at the rooms now. The user reaches the first runtime in the list
+	// runtimes tracks active test runtimes (index 0 serves user operations).
 	runtimes []*Runtime
 }
 
-// build sets up a house in a test folder the way icebath sets itself up, with the profiles default, work and home
+// build initializes an isolated test house with profiles default, work, and home.
 func build(t *testing.T) *house {
 	t.Helper()
 	dir := t.TempDir()
@@ -294,11 +285,11 @@ func build(t *testing.T) *house {
 	host := runner.New(cfg, &toolset.Registry, &stores.Registry, shells)
 	gate := approvals.New(cfg, &auxiliary.Auxiliary{}, points)
 	roomsconfig.Register(cfg)
-	fine(t, "loading the test settings", cfg.Load())
+	fine(t, "loading test settings", cfg.Load())
 	for _, name := range []string{"default", "work", "home"} {
-		fine(t, "making the profile "+name, os.MkdirAll(cfg.ProfileDir(name), 0o700))
+		fine(t, "creating profile "+name, os.MkdirAll(cfg.ProfileDir(name), 0o700))
 	}
-	fine(t, "using the profile default", cfg.Use("default"))
+	fine(t, "selecting profile default", cfg.Use("default"))
 	store := room.New(cfg, host)
 	agent := &scripted{host: host, gate: gate, seats: map[string]string{"default": "ann", "work": "bob", "home": "cy", "late": "dee",
 		"gone": "gus"}, next: map[string][]act{}, always: map[string]act{}, calls: map[string]int{}, began: map[string]time.Time{},
@@ -316,7 +307,7 @@ func build(t *testing.T) *house {
 	return h
 }
 
-// runtime makes a runtime over the house with the short test waits
+// runtime creates an unstarted Runtime using short test intervals.
 func (h *house) runtime() *Runtime {
 	r := New(h.config, h.store, h.host, h.shells, h.gate, h.points, nil, Helpers{})
 	r.idle, r.grace, r.holdFor = lookEvery, lostFor, heldFor
@@ -326,8 +317,7 @@ func (h *house) runtime() *Runtime {
 	return r
 }
 
-// hosted starts a runtime the way icebath starts its rooms runtime: it registers the runtime with the runner host. The host starts the
-// runtime along with everything else that runs while icebath runs, and closes the runtime when icebath stops
+// hosted registers a Runtime with the runner host and starts it.
 func (h *house) hosted() *Runtime {
 	r := h.runtime()
 	h.host.Register(r)
@@ -335,8 +325,7 @@ func (h *house) hosted() *Runtime {
 	return r
 }
 
-// another starts a second runtime over the same rooms, like another icebath on this computer, and keeps it checking the rooms until the
-// test ends
+// another starts an additional concurrent Runtime sharing the same room store.
 func (h *house) another() *Runtime {
 	r := h.runtime()
 	go r.Start(h.top.Context(), h.host)
@@ -344,23 +333,23 @@ func (h *house) another() *Runtime {
 	return r
 }
 
-// closes closes the runtime the way icebath closes it at shutdown, so the runtime stops looking at the rooms
+// closes shuts down runtime r and removes it from the active list.
 func (h *house) closes(t *testing.T, r *Runtime) {
 	t.Helper()
-	fine(t, "closing a rooms runtime", r.Close())
+	fine(t, "closing rooms runtime", r.Close())
 	h.mu.Lock()
 	h.runtimes = slices.DeleteFunc(h.runtimes, func(each *Runtime) bool { return each == r })
 	h.mu.Unlock()
 }
 
-// serving returns the runtime that the user reaches, which is the first runtime still looking at the rooms
+// serving returns the primary active runtime.
 func (h *house) serving() *Runtime {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.runtimes[0]
 }
 
-// wake makes every runtime look at the rooms now
+// wake wakes all active runtimes.
 func (h *house) wake() {
 	h.mu.Lock()
 	all := slices.Clone(h.runtimes)
@@ -370,12 +359,12 @@ func (h *house) wake() {
 	}
 }
 
-// limits returns the discussion limits from the house settings: the rounds and the messages before a discussion pauses
+// limits returns configured discussion round and message limits.
 func (h *house) limits() policy.Limits {
 	return policy.Limits{Rounds: h.config.GetInt(roomsconfig.MaxRounds), Messages: h.config.GetInt(roomsconfig.MaxMessages)}
 }
 
-// fine stops the test with a failure when err is not nil
+// fine fails the test immediately if err is non-nil.
 func fine(t *testing.T, what string, err error) {
 	t.Helper()
 	if err != nil {
@@ -383,15 +372,15 @@ func fine(t *testing.T, what string, err error) {
 	}
 }
 
-// declined records a test failure unless err is the expected refusal
+// declined fails the test if err does not match want.
 func declined(t *testing.T, what string, err, want error) {
 	t.Helper()
 	if !errors.Is(err, want) {
-		t.Errorf("%s: expected the refusal %q, got %v", what, want, err)
+		t.Errorf("%s: expected error %q, got %v", what, want, err)
 	}
 }
 
-// equal records a test failure when got differs from want
+// equal fails the test if got differs from want.
 func equal[T comparable](t *testing.T, what string, got, want T) {
 	t.Helper()
 	if got != want {
@@ -399,7 +388,7 @@ func equal[T comparable](t *testing.T, what string, got, want T) {
 	}
 }
 
-// wait calls look until it reports success, and stops the test with the last value from look when the deadline passes first
+// wait polls look until it returns true or patience expires.
 func (h *house) wait(t *testing.T, what string, look func() (string, bool)) {
 	t.Helper()
 	deadline := time.Now().Add(patience)
@@ -409,89 +398,85 @@ func (h *house) wait(t *testing.T, what string, look func() (string, bool)) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s: expected it within %s, got %s", what, patience, got)
+			t.Fatalf("%s: timed out after %s (last=%s)", what, patience, got)
 		}
 		time.Sleep(glance)
 	}
 }
 
-// reaches waits until a run arrives at its parking point
+// reaches waits until a parked run arrives at place.
 func (h *house) reaches(t *testing.T, place *parked, what string) {
 	t.Helper()
 	select {
 	case <-place.reached:
 	case <-time.After(patience):
-		t.Fatalf("%s: expected it within %s, but the run never arrived", what, patience)
+		t.Fatalf("%s: timed out after %s waiting for run", what, patience)
 	}
 }
 
-// trio returns the three default members for a test room
+// trio returns the three default test members (ann, bob, cy).
 func trio() []room.Member {
 	return []room.Member{{ID: "ann", Profile: "default", Handle: "ann", Name: "Ann"}, {ID: "bob", Profile: "work", Handle: "bob"},
 		{ID: "cy", Profile: "home", Handle: "cy"}}
 }
 
-// room creates a test room with the given id and members, owned by the keeper as a room the user makes is. When no member is given,
-// the room seats the trio
+// room creates an owned test room with id and members (defaults to trio).
 func (h *house) room(t *testing.T, id string, members ...room.Member) room.Room {
 	t.Helper()
 	if len(members) == 0 {
 		members = trio()
 	}
 	seated, err := policy.Seat(members, nil)
-	fine(t, "seating the members for room "+id, err)
+	fine(t, "seating members for room "+id, err)
 	made, fresh, err := h.store.Create(t.Context(), room.Spec{ID: id, Name: "Room " + id, Members: seated,
 		Owner: &room.OwnerClaim{Epoch: 1, Actor: keeper}})
-	fine(t, "making the room "+id, err)
+	fine(t, "creating room "+id, err)
 	if !fresh {
-		t.Fatalf("making the room %s: expected a new room, got an existing room", id)
+		t.Fatalf("creating room %s: expected fresh=true, got existing room", id)
 	}
 	return made
 }
 
-// found reads the current room from the store
+// found loads room id from the store.
 func (h *house) found(t *testing.T, id string) room.Room {
 	t.Helper()
 	found, err := h.store.Room(t.Context(), id, false)
-	fine(t, "reading the room "+id, err)
+	fine(t, "reading room "+id, err)
 	return found
 }
 
-// nudge does what the service does after the user advances a room: it clears the room stall, prepares the room at once and wakes the
-// runtimes. It leaves a preparation that found the room busy to the next look, the same way the service does
+// nudge clears any stall, runs immediate preparation, and wakes all runtimes.
 func (h *house) nudge(t *testing.T, binding room.Binding, after string) {
 	t.Helper()
-	fine(t, "clearing the stall for room "+binding.Room+" after "+after, h.store.Unstall(t.Context(), binding.Room))
+	fine(t, "clearing stall for room "+binding.Room+" after "+after, h.store.Unstall(t.Context(), binding.Room))
 	if err := h.serving().Prepare(t.Context(), binding, false); err != nil && !passing(err) {
-		t.Errorf("preparing the room %s after %s failed: %v", binding.Room, after, err)
+		t.Errorf("preparing room %s after %s failed: %v", binding.Room, after, err)
 	}
 	h.wake()
 }
 
-// say sends a user message to the room the way the service does: it binds the files to the message event, writes the event and
-// advances the room
+// say commits attachments, appends a user message, and prepares the room.
 func (h *house) say(t *testing.T, id, client, text string, files ...room.File) room.Event {
 	t.Helper()
 	ctx := t.Context()
 	found := h.found(t, id)
 	draft, err := policy.Say(found, client, person, "", text, files)
-	fine(t, "wording the message "+client+" for room "+id, err)
+	fine(t, "drafting message "+client+" for room "+id, err)
 	if len(files) > 0 {
 		ids := make([]string, len(files))
 		for i, file := range files {
 			ids[i] = file.ID
 		}
 		_, err := h.store.Commit(ctx, room.Commit{Room: id, Event: draft.ID, Files: ids, Shown: true})
-		fine(t, "binding the files to message "+client+" in room "+id, err)
+		fine(t, "committing files to message "+client+" in room "+id, err)
 	}
 	said, _, err := h.store.Append(ctx, draft)
-	fine(t, "sending the message "+client+" to the room "+id, err)
+	fine(t, "appending message "+client+" in room "+id, err)
 	h.nudge(t, found.Binding(), "a message")
 	return said
 }
 
-// carryOn continues the last paused discussion in the room the way the service does: it fences the event on the log state it read,
-// reads the pause again when another write reached the log first, and advances the room
+// carryOn continues the most recently paused discussion, retrying on concurrent log updates.
 func (h *house) carryOn(t *testing.T, id string) (room.Event, error) {
 	t.Helper()
 	ctx := t.Context()
@@ -518,13 +503,13 @@ func (h *house) carryOn(t *testing.T, id string) (room.Event, error) {
 	return room.Event{}, room.ErrChanged
 }
 
-// events returns every event in the room log, oldest first
+// events returns all events in the room log in chronological order.
 func (h *house) events(t *testing.T, id string) []room.Event {
 	t.Helper()
 	var out []room.Event
 	for after := int64(0); ; {
 		page, err := h.store.Events(t.Context(), id, after, room.PageLimit, false)
-		fine(t, "reading the log for room "+id, err)
+		fine(t, "reading log for room "+id, err)
 		out = append(out, page.Events...)
 		if !page.More {
 			return out
@@ -533,7 +518,7 @@ func (h *house) events(t *testing.T, id string) []room.Event {
 	}
 }
 
-// listed returns the file names that an event lists, in the bracket form that ends a log line
+// listed formats attachment filenames as a bracketed suffix.
 func listed(files []room.File) string {
 	if len(files) == 0 {
 		return ""
@@ -545,7 +530,7 @@ func listed(files []room.File) string {
 	return " [" + strings.Join(names, ", ") + "]"
 }
 
-// line words one log event the way a user reads it: who did what
+// line renders one log event into a compact string for test assertions.
 func line(event room.Event) string {
 	switch said := event.Payload.(type) {
 	case room.Creation:
@@ -579,7 +564,7 @@ func line(event room.Event) string {
 	return event.Kind()
 }
 
-// lines returns the room log the way a user reads it, with one line for each event
+// lines returns all room log events formatted via line.
 func (h *house) lines(t *testing.T, id string) []string {
 	t.Helper()
 	var out []string
@@ -589,9 +574,7 @@ func (h *house) lines(t *testing.T, id string) []string {
 	return out
 }
 
-// log waits until the room log matches the expected lines. It stops the test at once when the log departs from the start of the
-// expected lines, because no later event can repair the difference, and it stops the test when the log does not reach the last
-// expected line in time
+// log polls until the room log matches want, failing immediately on any prefix mismatch or on timeout.
 func (h *house) log(t *testing.T, id, when string, want ...string) {
 	t.Helper()
 	deadline := time.Now().Add(patience)
@@ -610,17 +593,16 @@ func (h *house) log(t *testing.T, id, when string, want ...string) {
 	}
 }
 
-// standing returns the work state of the room, or false when the room is idle
+// standing returns the active work standing for room id, or false if idle.
 func (h *house) standing(t *testing.T, id string) (room.Standing, bool) {
 	t.Helper()
 	standings, err := h.store.Standings(t.Context())
-	fine(t, "reading the room standings", err)
+	fine(t, "reading room standings", err)
 	standing, there := standings[id]
 	return standing, there
 }
 
-// quiet waits until the room is idle: no reply is waiting, running or deferred, no approval is waiting, and no icebath has the room
-// lease
+// quiet waits until room id becomes idle with no pending tasks, approvals, or held leases.
 func (h *house) quiet(t *testing.T, id string) {
 	t.Helper()
 	h.wait(t, "room "+id+" to become idle", func() (string, bool) {
@@ -629,43 +611,43 @@ func (h *house) quiet(t *testing.T, id string) {
 	})
 }
 
-// takes acquires the room lease the way another icebath process does, after the current lease holder releases it
+// takes waits until the room lease is available and acquires it as process.
 func (h *house) takes(t *testing.T, binding room.Binding, process string, ttl time.Duration) room.Lease {
 	t.Helper()
 	var lease room.Lease
-	h.wait(t, "the lease on room "+binding.Room+" to be free for "+process, func() (string, bool) {
+	h.wait(t, "lease on room "+binding.Room+" for "+process, func() (string, bool) {
 		var err error
 		lease, err = h.store.Acquire(t.Context(), binding, process, ttl)
 		if err != nil && !errors.Is(err, room.ErrLeaseHeld) {
-			t.Fatalf("taking the lease for room %s as %s failed: %v", binding.Room, process, err)
+			t.Fatalf("acquiring lease for room %s as %s failed: %v", binding.Room, process, err)
 		}
-		return "the lease still belongs to another icebath", err == nil
+		return "lease still held by another process", err == nil
 	})
 	return lease
 }
 
-// reply returns the newest reply task that the room owes or owed the member
+// reply returns the latest task for member in room id.
 func (h *house) reply(t *testing.T, id, member string) room.Task {
 	t.Helper()
 	tasks, err := h.store.Tasks(t.Context(), id)
-	fine(t, "reading the replies in room "+id, err)
+	fine(t, "reading tasks in room "+id, err)
 	for _, task := range slices.Backward(tasks) {
 		if task.Work.Member == member {
 			return task
 		}
 	}
-	t.Fatalf("room %s replies: expected a reply from %s among %d replies", id, member, len(tasks))
+	t.Fatalf("room %s tasks: missing task for %s among %d tasks", id, member, len(tasks))
 	return room.Task{}
 }
 
-// asked waits until exactly one approval is waiting in the room and returns that approval
+// asked waits until exactly one pending approval exists in room id and returns it.
 func (h *house) asked(t *testing.T, id string) room.Ask {
 	t.Helper()
 	var ask room.Ask
-	h.wait(t, "one approval waiting in room "+id, func() (string, bool) {
+	h.wait(t, "pending approval in room "+id, func() (string, bool) {
 		waiting, err := h.store.Waiting(t.Context(), id)
 		if err != nil || len(waiting) != 1 {
-			return fmt.Sprintf("%d approvals and the error %v", len(waiting), err), false
+			return fmt.Sprintf("%d approvals, err=%v", len(waiting), err), false
 		}
 		ask = waiting[0]
 		return "", true
@@ -673,7 +655,7 @@ func (h *house) asked(t *testing.T, id string) room.Ask {
 	return ask
 }
 
-// record returns the run record that the profile keeps for the ended try with this origin
+// record returns the completed runner record matching origin in profile.
 func (h *house) record(t *testing.T, profile, origin string) runner.Record {
 	t.Helper()
 	for _, record := range h.host.Recent(profile) {
@@ -681,11 +663,11 @@ func (h *house) record(t *testing.T, profile, origin string) runner.Record {
 			return record
 		}
 	}
-	t.Fatalf("ended runs for profile %s: expected a record for try %s", profile, origin)
+	t.Fatalf("recent runs for profile %s: missing record for %s", profile, origin)
 	return runner.Record{}
 }
 
-// Lists the files given to replies that are still in the profile folders
+// Staged temp attachment file paths found under profile room caches.
 func (h *house) handed(t *testing.T) []string {
 	t.Helper()
 	var out []string
@@ -697,14 +679,12 @@ func (h *house) handed(t *testing.T) []string {
 			}
 			return nil
 		})
-		fine(t, "looking for files given to replies in profile "+name, err)
+		fine(t, "scanning temp room files in profile "+name, err)
 	}
 	return out
 }
 
-// TestTheLifeOfTheRooms runs live rooms from a user message to the end of its discussion through the store, the policy, the files and
-// the runner host, with the scripted agent answering for each member. It checks what a user reads in each room log and the work state
-// in each room
+// TestTheLifeOfTheRooms exercises end-to-end room execution from user messages through policy planning, file sharing, stalls, stops, approvals, and multi-runtime recovery.
 func TestTheLifeOfTheRooms(t *testing.T) {
 	h := build(t)
 	ctx := t.Context()
@@ -856,7 +836,7 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 		_, err = h.carryOn(t, "caps")
 		declined(t, "continuing a discussion a sixth time", err, room.ErrInvalid)
 		if err == nil || !strings.Contains(err.Error(), "5 times") {
-			t.Errorf("continuing a discussion a sixth time: expected an error saying that it already continued 5 times, got %v", err)
+			t.Errorf("continuing a discussion a sixth time: expected an error reporting 5 continuations, got %v", err)
 		}
 		h.log(t, "caps", "after a sixth Continue was refused", want...)
 		h.quiet(t, "caps")
@@ -1045,89 +1025,88 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 			t.Errorf("files given to replies after the replies ended: expected none in the profile folders, got %v", left)
 		}
 	})
-	t.Run("a room stalls after three failed preparations and waits until the user retries it", func(t *testing.T) {
+	t.Run("room stalls after three failed preparations and resumes on retry", func(t *testing.T) {
 		stalls := h.room(t, "stalls")
-		// Another icebath ran the room for a while. It took the message, had ann answer with a file and exited before it wrote the reply
-		// event, and the file is no longer bound to that reply
+		// Simulate another process running ann's reply and releasing the file before exiting prior to reply publication.
 		other := h.takes(t, stalls.Binding(), "another-icebath", room.LeaseTTL)
 		draft, err := policy.Say(stalls, "m1", person, "", "@ann share the notes", nil)
-		fine(t, "wording a message", err)
+		fine(t, "drafting message", err)
 		_, _, err = h.store.Append(ctx, draft)
-		fine(t, "sending a message to a room that another icebath runs", err)
+		fine(t, "appending message", err)
 		stalls = h.found(t, "stalls")
 		shot, err := h.store.Snapshot(ctx, "stalls")
-		fine(t, "reading the room snapshot for the policy", err)
+		fine(t, "reading snapshot", err)
 		rosters, err := h.store.Rosters(ctx, "stalls", shot.Events)
-		fine(t, "reading the roster for each event in the snapshot", err)
+		fine(t, "reading event rosters", err)
 		decision, err := policy.Plan(stalls, shot, h.limits(), rosters, room.Settings{Routing: room.RoutingEveryone})
-		fine(t, "planning the reply that the room owes", err)
-		equal(t, "next step for a room with an unanswered message", decision.Kind, policy.Admit)
+		fine(t, "planning next reply", err)
+		equal(t, "plan decision", decision.Kind, policy.Admit)
 		owed, err := h.store.Admit(ctx, decision.Identity, decision.Work, shot.Through)
-		fine(t, "queueing the reply that the room owes", err)
+		fine(t, "admitting reply", err)
 		try, err := h.store.Start(ctx, owed.Identity, other, owed.Cancels)
-		fine(t, "starting the reply as another icebath", err)
+		fine(t, "starting reply on other process", err)
 		owed.Generation = try.Generation
 		_, _, err = h.store.Append(ctx, policy.Started(stalls, owed))
-		fine(t, "writing the reply start event", err)
+		fine(t, "appending start event", err)
 		notes, err := h.store.Put(ctx, room.Upload{Room: "stalls", ID: "notes-1", Name: "notes.txt", Data: []byte("Ship on Friday.\n")})
-		fine(t, "storing the file that the reply shares", err)
+		fine(t, "uploading attachment", err)
 		held := room.Commit{Room: "stalls", Event: policy.ReplyID(owed), Files: []string{notes.ID}, Shown: true}
 		_, err = h.store.Commit(ctx, held)
-		fine(t, "binding the file to the reply", err)
+		fine(t, "committing file to reply", err)
 		_, err = h.store.Settle(ctx, try, "settle:elsewhere", room.Settled, room.Result{Text: "Here are the notes.",
 			Files: []room.File{notes}})
-		fine(t, "ending the reply as another icebath", err)
+		fine(t, "settling reply", err)
 		released, err := h.store.Abort(ctx, "stalls", held.Event, held.Files)
-		fine(t, "releasing the file for an unwritten reply", err)
-		equal(t, "files released for an unwritten reply", released, 1)
-		fine(t, "releasing the room lease as another icebath", h.store.Release(ctx, other))
+		fine(t, "aborting file commitment", err)
+		equal(t, "released files count", released, 1)
+		fine(t, "releasing lease", h.store.Release(ctx, other))
 		h.wake()
-		refusal := "The file notes.txt is no longer held for this message. Attach it again, then send the message again."
+		refusal := "File notes.txt is not bound to this message. Reattach it and resend the message."
 		want := []string{
 			"created",
 			"user: @ann share the notes",
 			"started ann g1",
 			"outage: prepare_failed: Members could not be woken: " + refusal}
-		h.log(t, "stalls", "once the room preparation failed three times", want...)
+		h.log(t, "stalls", "after three preparation failures", want...)
 		stall, err := h.store.Stalled(ctx, "stalls")
-		fine(t, "reading the room stall state", err)
+		fine(t, "reading stall state", err)
 		if !stall.Stalled || stall.Failures != room.StallAfter || stall.Error != refusal {
-			t.Errorf("room after three failed preparations: expected a stall after %d failures for %q, got %+v", room.StallAfter,
+			t.Errorf("stalled room: expected %d failures with %q, got %+v", room.StallAfter,
 				refusal, stall)
 		}
 		standing, _ := h.standing(t, "stalls")
-		equal(t, "stalled flag in the room standing", standing.Stalled, true)
+		equal(t, "stalled flag in room standing", standing.Stalled, true)
 		again := fmt.Sprintf("%s%d", preparation, h.found(t, "stalls").Latest)
 		_, err = h.serving().Retry(ctx, stalls.Binding(), again, 0, 0)
-		declined(t, "retrying the room preparation while the cause still fails", err, room.ErrFiles)
+		declined(t, "retrying preparation while file is uncommitted", err, room.ErrFiles)
 		_, err = h.serving().Retry(ctx, stalls.Binding(), preparation+"newest", 0, 0)
-		declined(t, "retrying a preparation under a name with no event number", err, room.ErrInvalid)
+		declined(t, "retrying preparation with non-numeric seq", err, room.ErrInvalid)
 		stall, err = h.store.Stalled(ctx, "stalls")
-		fine(t, "reading the room stall state after a failed retry", err)
-		equal(t, "stalled flag after another failed retry", stall.Stalled, true)
-		h.log(t, "stalls", "after another failed preparation retry", want...)
+		fine(t, "reading stall state after failed retry", err)
+		equal(t, "stalled flag after failed retry", stall.Stalled, true)
+		h.log(t, "stalls", "after failed preparation retry", want...)
 		_, err = h.store.Commit(ctx, held)
-		fine(t, "binding the file to the reply again", err)
+		fine(t, "re-committing file to reply", err)
 		retried, err := h.serving().Retry(ctx, stalls.Binding(), again, 0, 0)
-		fine(t, "retrying the room preparation after the file binding came back", err)
+		fine(t, "retrying preparation after re-committing file", err)
 		if retried != nil {
-			t.Errorf("task returned by a preparation retry: expected nil, got %+v", retried)
+			t.Errorf("preparation retry result: expected nil task, got %+v", retried)
 		}
 		h.wake()
 		want = append(want,
 			"ann: Here are the notes. [notes.txt]", "settled ann",
 			"rest: settled silent_round")
-		h.log(t, "stalls", "once the room preparation succeeded again", want...)
+		h.log(t, "stalls", "after successful preparation retry", want...)
 		stall, err = h.store.Stalled(ctx, "stalls")
-		fine(t, "reading the room stall state after a successful preparation", err)
+		fine(t, "reading stall state after recovery", err)
 		if stall.Stalled || stall.Failures != 0 {
-			t.Errorf("room after a successful preparation: expected its failure count cleared, got %+v", stall)
+			t.Errorf("recovered room: expected failure count cleared, got %+v", stall)
 		}
 		_, err = h.serving().Retry(ctx, stalls.Binding(), again, 0, 0)
-		declined(t, "retrying the preparation for a room that is not stalled", err, room.ErrTransition)
+		declined(t, "retrying preparation on non-stalled room", err, room.ErrTransition)
 		h.quiet(t, "stalls")
 	})
-	t.Run("a reply that could not start is deferred, then retried on user request or discarded", func(t *testing.T) {
+	t.Run("unstarted reply is deferred and can be retried or discarded", func(t *testing.T) {
 		defers := h.room(t, "defers", room.Member{ID: "ann", Profile: "default", Handle: "ann", Name: "Ann"},
 			room.Member{ID: "dee", Profile: "late", Handle: "dee"}, room.Member{ID: "gus", Profile: "gone", Handle: "gus"})
 		h.agent.will("defers", "ann", act{text: "Here."})
@@ -1136,115 +1115,114 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 			"created",
 			"user: Roll call.",
 			"started ann g1", "ann: Here.", "settled ann",
-			"started dee g1", "deferred dee g1: There is no profile named late, so the run did not start.",
-			"started gus g1", "deferred gus g1: There is no profile named gone, so the run did not start.",
+			"started dee g1", "deferred dee g1: Profile late does not exist, so the reply could not start.",
+			"started gus g1", "deferred gus g1: Profile gone does not exist, so the reply could not start.",
 			"rest: settled silent_round"}
-		h.log(t, "defers", "once two members could not start", want...)
-		h.wait(t, "room defers to have two deferred replies and no lease holder", func() (string, bool) {
+		h.log(t, "defers", "after two members failed to start", want...)
+		h.wait(t, "room defers to have two deferred tasks and no lease", func() (string, bool) {
 			standing, _ := h.standing(t, "defers")
 			return fmt.Sprintf("%+v", standing), standing.Counts[room.Deferred] == 2 && !standing.Held
 		})
 		late := h.reply(t, "defers", "dee")
-		equal(t, "status of a reply that could not start", late.Status, room.Deferred)
-		fine(t, "making the profile late", os.MkdirAll(h.config.ProfileDir("late"), 0o700))
+		equal(t, "unstarted task status", late.Status, room.Deferred)
+		fine(t, "creating profile late", os.MkdirAll(h.config.ProfileDir("late"), 0o700))
 		h.agent.will("defers", "dee", act{text: "Sorry, I am late."})
 		retried, err := h.serving().Retry(ctx, defers.Binding(), late.Task, 0, 0)
-		fine(t, "retrying a deferred reply", err)
+		fine(t, "retrying deferred reply", err)
 		h.wake()
 		if retried == nil || retried.Status != room.Queued {
-			t.Errorf("deferred reply after a retry: expected it queued, got %+v", retried)
+			t.Errorf("retried deferred reply: expected queued, got %+v", retried)
 		}
 		want = append(want, "started dee g2", "dee: Sorry, I am late.", "settled dee")
-		h.log(t, "defers", "once a deferred reply was retried", want...)
+		h.log(t, "defers", "after retrying deferred reply", want...)
 		for origin, count := range h.agent.origins("defers") {
-			equal(t, "run count for try "+origin, count, 1)
+			equal(t, "run count for "+origin, count, 1)
 		}
 		away := h.reply(t, "defers", "gus")
 		discarded, err := h.serving().Discard(ctx, defers.Binding(), away.Task, 0, 0)
-		fine(t, "discarding a deferred reply", err)
+		fine(t, "discarding deferred reply", err)
 		h.wake()
 		if discarded.Status != room.Cancelled || discarded.Cancel != "discard:1" {
-			t.Errorf("discarded reply: expected it cancelled under discard:1, got %s under %q", discarded.Status, discarded.Cancel)
+			t.Errorf("discarded reply: expected cancelled under discard:1, got %s under %q", discarded.Status, discarded.Cancel)
 		}
 		want = append(want, "cancelled gus: stopped")
-		h.log(t, "defers", "once a deferred reply was discarded", want...)
+		h.log(t, "defers", "after discarding deferred reply", want...)
 		twice, err := h.serving().Discard(ctx, defers.Binding(), away.Task, 0, 0)
-		fine(t, "discarding a reply a second time", err)
-		equal(t, "status of a reply discarded twice", twice.Status, room.Cancelled)
+		fine(t, "discarding reply a second time", err)
+		equal(t, "twice-discarded reply status", twice.Status, room.Cancelled)
 		_, err = h.serving().Retry(ctx, defers.Binding(), away.Task, 0, 0)
-		declined(t, "retrying a discarded reply", err, room.ErrTransition)
+		declined(t, "retrying discarded reply", err, room.ErrTransition)
 		h.quiet(t, "defers")
 	})
-	t.Run("a stopping icebath requeues its running reply, and the next icebath takes over its rooms", func(t *testing.T) {
+	t.Run("stopping runtime requeues running reply and next runtime recovers orphaned work", func(t *testing.T) {
 		h.room(t, "moves")
 		place := park()
 		h.agent.will("moves", "ann", act{hold: place}, act{text: "Thought it over."})
 		h.say(t, "moves", "m1", "@ann think it over")
-		h.reaches(t, place, "the ann reply in room moves to start running")
+		h.reaches(t, place, "ann reply in moves to start")
 		h.closes(t, first)
 		waiting := h.reply(t, "moves", "ann")
 		if waiting.Status != room.Queued || waiting.Generation != 1 {
-			t.Errorf("reply that was running when its icebath stopped: expected it queued again after one try, got %s after %d",
+			t.Errorf("requeued reply on shutdown: expected queued at generation 1, got %s at %d",
 				waiting.Status, waiting.Generation)
 		}
 		_, taken, err := h.store.Lease(ctx, "moves")
-		fine(t, "reading the room lease after its icebath stopped", err)
-		equal(t, "whether the stopped icebath still has the room lease", taken, false)
+		fine(t, "reading lease after shutdown", err)
+		equal(t, "lease held after shutdown", taken, false)
 		want := []string{
 			"created",
 			"user: @ann think it over",
 			"started ann g1"}
-		h.log(t, "moves", "once the icebath that ran its reply stopped", want...)
-		// An icebath that exited left a reply running. The lease expires, and no record shows how the reply ended
+		h.log(t, "moves", "after running runtime closed", want...)
+		// Simulate a crashed process leaving a running reply with an expired lease and no run record.
 		lost := h.room(t, "lost")
 		draft, err := policy.Say(lost, "m1", person, "", "@bob are you there?", nil)
-		fine(t, "wording a message", err)
+		fine(t, "drafting message", err)
 		_, _, err = h.store.Append(ctx, draft)
-		fine(t, "sending a message to a room", err)
+		fine(t, "appending message", err)
 		lost = h.found(t, "lost")
 		shot, err := h.store.Snapshot(ctx, "lost")
-		fine(t, "reading the room snapshot for the policy", err)
+		fine(t, "reading snapshot", err)
 		rosters, err := h.store.Rosters(ctx, "lost", shot.Events)
-		fine(t, "reading the roster for each event in the snapshot", err)
+		fine(t, "reading event rosters", err)
 		decision, err := policy.Plan(lost, shot, h.limits(), rosters, room.Settings{Routing: room.RoutingEveryone})
-		fine(t, "planning the reply that the room owes", err)
-		equal(t, "next step for a room with an unanswered message", decision.Kind, policy.Admit)
+		fine(t, "planning next reply", err)
+		equal(t, "plan decision", decision.Kind, policy.Admit)
 		owed, err := h.store.Admit(ctx, decision.Identity, decision.Work, shot.Through)
-		fine(t, "queueing the reply that the room owes", err)
+		fine(t, "admitting reply", err)
 		dead := h.takes(t, lost.Binding(), "an-icebath-that-died", 300*time.Millisecond)
 		try, err := h.store.Start(ctx, owed.Identity, dead, owed.Cancels)
-		fine(t, "starting the reply as an icebath about to die", err)
+		fine(t, "starting reply as crashing process", err)
 		owed.Generation = try.Generation
 		_, _, err = h.store.Append(ctx, policy.Started(lost, owed))
-		fine(t, "writing the reply start event", err)
+		fine(t, "appending start event", err)
 		second := h.another()
 		want = append(want,
 			"started ann g2", "ann: Thought it over.", "settled ann",
 			"rest: settled silent_round")
-		h.log(t, "moves", "once another icebath took over the room", want...)
+		h.log(t, "moves", "after second runtime took over", want...)
 		before, _, session := h.agent.try(room.Origin(waiting.Identity, 1))
 		after, _, resumed := h.agent.try(room.Origin(waiting.Identity, 2))
 		if before != 1 || after != 1 || session == "" || resumed != session {
-			t.Errorf("reply restarted by the icebath that took over its room: expected one run for each try, with the second try in "+
-				"session %q from the first try, got %d and %d runs, with the second try in %q", session, before, after, resumed)
+			t.Errorf("restarted reply sessions: expected 1 run per generation reusing %q, got %d and %d runs (resumed=%q)", session, before, after, resumed)
 		}
-		h.log(t, "lost", "once no record turned up for the reply that a dead icebath left running",
+		h.log(t, "lost", "after missing run record expired into deferral",
 			"created",
 			"user: @bob are you there?",
 			"started bob g1", "deferred bob g1: "+unknownWhy,
 			"rest: settled silent_round")
 		unknown := h.reply(t, "lost", "bob")
-		equal(t, "status of a reply that a dead icebath left running", unknown.Status, room.Deferred)
+		equal(t, "orphaned reply status", unknown.Status, room.Deferred)
 		count, _, _ := h.agent.try(room.Origin(unknown.Identity, 1))
-		equal(t, "runs in this icebath for the try that a dead icebath started", count, 0)
+		equal(t, "local runs for orphaned reply", count, 0)
 		h.agent.will("lost", "bob", act{text: "I am here."})
 		retried, err := second.Retry(ctx, lost.Binding(), unknown.Task, 0, 0)
-		fine(t, "retrying a reply that a dead icebath left running", err)
+		fine(t, "retrying orphaned reply", err)
 		h.wake()
 		if retried == nil || retried.Status != room.Queued {
-			t.Errorf("reply without a run record after a retry: expected it queued, got %+v", retried)
+			t.Errorf("retried orphaned reply: expected queued, got %+v", retried)
 		}
-		h.log(t, "lost", "once the reply was retried",
+		h.log(t, "lost", "after retrying orphaned reply",
 			"created",
 			"user: @bob are you there?",
 			"started bob g1", "deferred bob g1: "+unknownWhy,
@@ -1253,7 +1231,7 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 		h.quiet(t, "moves")
 		h.quiet(t, "lost")
 	})
-	t.Run("two icebaths over the same rooms never run the same reply", func(t *testing.T) {
+	t.Run("concurrent runtimes never execute the same reply twice", func(t *testing.T) {
 		third := h.another()
 		rooms := []string{"pair-1", "pair-2", "pair-3", "pair-4", "pair-5", "pair-6"}
 		for _, id := range rooms {
@@ -1266,7 +1244,7 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 			h.say(t, id, "m1", "Count off.")
 		}
 		for _, id := range rooms {
-			h.log(t, id, "once two icebaths checked the room",
+			h.log(t, id, "after concurrent runtimes completed room",
 				"created",
 				"user: Count off.",
 				"started ann g1", "ann: Said by ann.", "settled ann",
@@ -1274,15 +1252,15 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 				"started cy g1", "cy: Said by cy.", "settled cy",
 				"rest: settled silent_round")
 			calls := h.agent.origins(id)
-			equal(t, "tries run for the replies in room "+id, len(calls), 3)
+			equal(t, "dispatch count in room "+id, len(calls), 3)
 			for origin, count := range calls {
-				equal(t, "run count for try "+origin, count, 1)
+				equal(t, "run count for "+origin, count, 1)
 			}
 			tasks, err := h.store.Tasks(ctx, id)
-			fine(t, "reading the replies in room "+id, err)
+			fine(t, "reading tasks in room "+id, err)
 			for _, task := range tasks {
 				if task.Status != room.Settled || task.Generation != 1 {
-					t.Errorf("the reply from %s in room %s: expected it settled at its first try, got %s after %d", task.Work.Member, id,
+					t.Errorf("task for %s in room %s: expected settled at generation 1, got %s at %d", task.Work.Member, id,
 						task.Status, task.Generation)
 				}
 			}
@@ -1290,16 +1268,16 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 		}
 		h.closes(t, third)
 	})
-	t.Run("moving a profile folder stops and requeues the profile reply and delays new replies for that profile", func(t *testing.T) {
+	t.Run("moving profile directory stops and requeues replies with hold delay", func(t *testing.T) {
 		h.room(t, "relocates")
 		place := park()
 		h.agent.will("relocates", "cy", act{hold: place}, act{text: "It came."})
 		h.say(t, "relocates", "m1", "@cy wait for it")
-		h.reaches(t, place, "the cy reply in room relocates to start running")
+		h.reaches(t, place, "cy reply in relocates to start")
 		running := h.reply(t, "relocates", "cy")
 		asked := time.Now()
-		fine(t, "stopping the replies for profile home", h.serving().Stop("home"))
-		h.log(t, "relocates", "once the reply for the moved profile restarted",
+		fine(t, "stopping profile home replies", h.serving().Stop("home"))
+		h.log(t, "relocates", "after profile move recovery",
 			"created",
 			"user: @cy wait for it",
 			"started cy g1",
@@ -1308,46 +1286,44 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 		before, _, _ := h.agent.try(room.Origin(running.Identity, 1))
 		after, began, _ := h.agent.try(room.Origin(running.Identity, 2))
 		if before != 1 || after != 1 {
-			t.Errorf("tries for a reply after its profile moved: expected one run for each try, got %d and %d", before, after)
+			t.Errorf("tries after profile move: expected 1 run each, got %d and %d", before, after)
 		}
 		if waited := began.Sub(asked); waited < heldFor {
-			t.Errorf("delay before a new reply for the moved profile: expected at least %s, got %s", heldFor, waited)
+			t.Errorf("hold delay for moved profile: expected >= %s, got %s", heldFor, waited)
 		}
 		h.quiet(t, "relocates")
 	})
-	t.Run("nothing remains once every room is idle", func(t *testing.T) {
-		h.wait(t, "every room to become idle", func() (string, bool) {
+	t.Run("no leaked standings, files, or queued acts once idle", func(t *testing.T) {
+		h.wait(t, "all rooms idle", func() (string, bool) {
 			standings, err := h.store.Standings(ctx)
-			return fmt.Sprintf("%+v and the error %v", standings, err), err == nil && len(standings) == 0
+			return fmt.Sprintf("%+v, err=%v", standings, err), err == nil && len(standings) == 0
 		})
 		if left := h.handed(t); len(left) > 0 {
-			t.Errorf("files given to replies: expected none in the profile folders, got %v", left)
+			t.Errorf("leftover temp attachment files: %v", left)
 		}
 		if unsaid := h.agent.unsaid(); len(unsaid) > 0 {
-			t.Errorf("queued member acts: expected every act done, got acts left for %v", unsaid)
+			t.Errorf("unconsumed queued acts: %v", unsaid)
 		}
 	})
 }
 
-// A room with no owner is not worked on: the user's message to it is prepared, so its first reply is queued, and that reply never
-// starts, while the room with an owner that got the same message after it is worked on from the message to the end of its discussion.
-// Every look that worked the room with an owner had the room with no owner due as well
+// TestARoomWithNoOwnerIsNotWorkedOn verifies that unowned rooms prepare initial tasks without dispatching runs while owned rooms execute normally.
 func TestARoomWithNoOwnerIsNotWorkedOn(t *testing.T) {
 	h := build(t)
 	ctx := t.Context()
 	h.hosted()
 	seated, err := policy.Seat(trio(), nil)
-	fine(t, "seating the members for the room with no owner", err)
+	fine(t, "seating members for unowned room", err)
 	_, fresh, err := h.store.Create(ctx, room.Spec{ID: "astray", Name: "Room astray", Members: seated})
-	fine(t, "making the room with no owner", err)
+	fine(t, "creating unowned room", err)
 	if !fresh {
-		t.Fatal("making the room with no owner: expected a new room, got an existing room")
+		t.Fatal("creating unowned room: expected fresh=true, got existing room")
 	}
 	h.say(t, "astray", "m1", "Is anyone here?")
 	h.room(t, "owned")
 	h.agent.will("owned", "ann", act{text: "Here."})
 	h.say(t, "owned", "m1", "Is anyone here?")
-	h.log(t, "owned", "once every member of the room with an owner answered",
+	h.log(t, "owned", "after owned room completed",
 		"created",
 		"user: Is anyone here?",
 		"started ann g1", "ann: Here.", "settled ann",
@@ -1355,15 +1331,15 @@ func TestARoomWithNoOwnerIsNotWorkedOn(t *testing.T) {
 		"started cy g1", "passed cy",
 		"rest: settled silent_round")
 	h.quiet(t, "owned")
-	equal(t, "runs in the room with no owner", len(h.agent.runs("astray")), 0)
+	equal(t, "runs in unowned room", len(h.agent.runs("astray")), 0)
 	tasks, err := h.store.Tasks(ctx, "astray")
-	fine(t, "reading the replies in the room with no owner", err)
+	fine(t, "reading tasks in unowned room", err)
 	if len(tasks) != 1 || tasks[0].Work.Member != "ann" || tasks[0].Status != room.Queued || tasks[0].Generation != 0 {
-		t.Fatalf("replies in the room with no owner: expected the reply from ann queued and never started, got %+v", tasks)
+		t.Fatalf("tasks in unowned room: expected queued generation-0 task for ann, got %+v", tasks)
 	}
 	standing, busy := h.standing(t, "astray")
 	if !busy || standing.Counts[room.Queued] != 1 {
-		t.Errorf("work state of the room with no owner: expected one queued reply, got %+v", standing)
+		t.Errorf("standing in unowned room: expected 1 queued task, got %+v", standing)
 	}
-	h.log(t, "astray", "with its reply never started", "created", "user: Is anyone here?")
+	h.log(t, "astray", "with reply never started", "created", "user: Is anyone here?")
 }

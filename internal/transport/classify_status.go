@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// byStatus reads the refusal by its HTTP status, refined by its words. Another 4xx is a refusal of the request's shape and another 5xx an
-// internal error; a refusal with no status, or one of another status, goes on to the error code
+// byStatus classifies an error based on its HTTP status code and response text.
 func (c *classing) byStatus() (verdict, bool) {
 	switch status := c.status; {
 	case status == 0:
@@ -50,7 +49,7 @@ func (c *classing) byStatus() (verdict, bool) {
 	return verdict{}, false
 }
 
-// overflowing reads a server error that is something else underneath: an empty reply, a full memory, or a context overflow
+// overflowing checks whether a 5xx response masks an empty reply, memory limit, or context overflow.
 func (c *classing) overflowing() (verdict, bool) {
 	switch {
 	case c.has(emptyResponse):
@@ -63,8 +62,7 @@ func (c *classing) overflowing() (verdict, bool) {
 	return verdict{}, false
 }
 
-// bad reads a 400: pictures and tool parts, then the refusals of the request's shape each in the order that keeps one from being read as
-// another, then a bad key, an overflow, and the words other statuses carry. Anything else is a refusal of the request's shape
+// bad classifies HTTP 400 responses, checking media, reasoning, format, auth, overflow, and quota patterns in precedence order.
 func (c *classing) bad() verdict {
 	msg, code := c.message, c.code
 	if oversizedContent(c.body) {
@@ -98,8 +96,8 @@ func (c *classing) bad() verdict {
 		return vOverflow
 	case c.has(invalidBody), code == "invalid_request_body":
 		log.Warn().Str("provider", c.route.Provider).Str("error", strs.Head(msg, 200)).
-			Msg("A 400 refused the message array itself, so it is read as a refusal of the request's shape and not as a context overflow. " +
-				"The session likely holds an assistant message with no content")
+			Msg("HTTP 400 rejected the message array itself, indicating invalid request format rather than context overflow " +
+				"(likely an empty assistant message)")
 		return vFormat
 	case memoryCodes[code]:
 		return vOverloaded
@@ -122,8 +120,7 @@ func (c *classing) bad() verdict {
 	return vBare400
 }
 
-// unauthorized reads a 401: a refused key, unless its words are those of a proxy that could not reach its upstream, which another try
-// answers and no other credential would
+// unauthorized classifies HTTP 401 as an authentication failure unless the response indicates an upstream proxy connection failure.
 func (c *classing) unauthorized() verdict {
 	if c.connectRefusal() {
 		c.log401()
@@ -132,10 +129,8 @@ func (c *classing) unauthorized() verdict {
 	return vAuthRotate
 }
 
-// forbidden reads a 403. A body typed as a permission refusal whose own words name no money refuses access: its region or workspace when
-// it names one, otherwise the provider's policy. Then a spent account, a region, a firewall in front of the provider, the workspace's
-// reasoning policy, a throttle whose words name when it lifts, and an upstream that is down for a while. Anything else is a refused key that
-// another credential does not cure
+// forbidden classifies HTTP 403 responses across permissions, region blocks, billing walls,
+// workspace reasoning policies, and rate/transient limits.
 func (c *classing) forbidden() verdict {
 	if c.permissionRefusal() {
 		if c.region() {
@@ -170,8 +165,7 @@ func (c *classing) forbidden() verdict {
 	return vAuthFallback
 }
 
-// permissionRefusal reports a body whose error type names a refusal of access and whose message names no spent account: a relay may put a
-// billing code on its every 403, which says nothing of a balance
+// permissionRefusal reports whether a 403 error type indicates access denial without billing exhaustion.
 func (c *classing) permissionRefusal() bool {
 	inner := errorPayload(c.body)
 	if !permissionTypes[strings.ToLower(strings.TrimSpace(Text(inner["type"])))] {
@@ -180,17 +174,17 @@ func (c *classing) permissionRefusal() bool {
 	return !containsAny(strings.ToLower(Text(inner["message"])), wall403404...)
 }
 
-// region reports a refusal of the user's country or region
+// region reports whether the error indicates a geographic or country restriction.
 func (c *classing) region() bool {
 	return regionCodes[c.code] || c.has(regionBlocked)
 }
 
-// workspaceReasoning reports a refusal of the reasoning effort by the account's workspace
+// workspaceReasoning reports whether the workspace policy rejects the requested reasoning effort.
 func (c *classing) workspaceReasoning() bool {
 	return WorkspaceReasoningRefusal(c.code) || WorkspaceReasoningRefusal(c.message)
 }
 
-// errorPayload returns the error object of a body, or the body itself when it is the error object
+// errorPayload extracts the nested error object, or falls back to body itself.
 func errorPayload(body map[string]any) map[string]any {
 	if inner, ok := body["error"].(map[string]any); ok && len(inner) > 0 {
 		return inner
@@ -201,14 +195,12 @@ func errorPayload(body map[string]any) map[string]any {
 	return body
 }
 
-// explicitCode returns the code field of a body's error object as written, in lower case, without falling back to its type
+// explicitCode returns the lowercase error.code field without falling back to error.type.
 func explicitCode(body map[string]any) string {
 	return strings.ToLower(strings.TrimSpace(Text(errorPayload(body)["code"])))
 }
 
-// missing reads a 404: a spent account, a policy that excludes every route to the model, a model the provider does not have, or a bare
-// model id the route's catalog knows only under a vendor prefix. Anything else is a wrong address or a passing failure, read as unknown so
-// the provider's own words reach the user
+// missing classifies HTTP 404 responses across billing walls, policy blocks, and unknown models.
 func (c *classing) missing() verdict {
 	switch {
 	case billingCodes[c.code], c.has(wall403404):
@@ -221,8 +213,7 @@ func (c *classing) missing() verdict {
 	return vUnknown
 }
 
-// unprocessable reads a 422, where validating servers report what others report as 400: an oversized picture in a message's content, a
-// context overflow, pictures and tool parts. Anything else is a refusal of the request's shape
+// unprocessable classifies HTTP 422 validation errors for oversized images, context overflow, or format issues.
 func (c *classing) unprocessable() verdict {
 	if oversizedContent(c.body) {
 		return vImageTooLarge
@@ -236,9 +227,7 @@ func (c *classing) unprocessable() verdict {
 	return vFormat
 }
 
-// limited reads a 429: a billing code, an overloaded server, an aggregator's upstream that limited the model while the key stays good, a
-// spent daily or weekly window that names no reset, a wall of the account that is neither a rate limit phrase nor names a reset. Anything
-// else is a rate limit
+// limited classifies HTTP 429 responses across billing limits, server overloads, upstream rate limits, and quota exhaustion.
 func (c *classing) limited() verdict {
 	switch {
 	case billingCodes[c.code]:
@@ -261,8 +250,7 @@ func (c *classing) limited() verdict {
 	return vRateLimit
 }
 
-// server reads a 500 or 502: a refusal of the request's shape that some gateways send as a server error, unless the provider's own server
-// added the refused field, then what an empty reply, a full memory or an overflow look like underneath
+// server classifies HTTP 500/502 responses for misreported validation errors, overflows, or generic server errors.
 func (c *classing) server() verdict {
 	if (c.has(requestValidation) || validation5xxCodes[c.code]) && !c.injected() {
 		return vFormat

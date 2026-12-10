@@ -32,22 +32,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// fake is a Bot API for the test: it gives out the updates once and records every call the bot makes
+// fake is a test Bot API server that serves queued updates once and records API calls.
 type fake struct {
 	t       *testing.T
 	mu      sync.Mutex
 	updates []map[string]any
 	calls   []call
-	// refuse maps a method to the refusals it answers in turn, each used once
+	// refuse maps a method name to a FIFO queue of error responses.
 	refuse map[string][]string
-	// results maps a method to the result it gives in place of the default result
+	// results maps a method name to a custom JSON result override.
 	results map[string]string
 }
 
 type call struct {
-	method string
-	params map[string]any
-	// Name and bytes of a file the call carried
+	method     string
+	params     map[string]any
 	file, body string
 }
 
@@ -117,7 +116,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// of returns the calls to the method that the bot made so far
+// of returns all recorded calls for method.
 func (f *fake) of(method string) []call {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -135,7 +134,7 @@ func connected(t *testing.T, api *fake) (gateway.Connection, *gatewaytest.Heard,
 	return set(t, api, nil)
 }
 
-// set connects a profile with the token and the given setting values
+// set connects a test bot configured with the given settings overrides.
 func set(t *testing.T, api *fake, values map[string]any) (gateway.Connection, *gatewaytest.Heard, *gateway.Link) {
 	t.Helper()
 	server := httptest.NewServer(api)
@@ -145,7 +144,7 @@ func set(t *testing.T, api *fake, values map[string]any) (gateway.Connection, *g
 	cfg := gatewaytest.Config(t, telegramconfig.Register, settings)
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with a token is not ready")
+		t.Fatal("expected platform with token to be ready")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	conn, err := platform.Connect(context.Background(), link)
@@ -178,21 +177,21 @@ func TestReceive(t *testing.T) {
 
 	first := heard.Next(t)
 	if first.ID != "5" || first.Chat.ID != "-100" || first.Chat.Kind != gateway.Group || first.Chat.Thread != "9" || first.Chat.Title != "Team" {
-		t.Errorf("the group message came as %+v", first)
+		t.Errorf("group message = %+v", first)
 	}
 	if first.Text != "what is up" || !first.Mentioned || first.Reply != nil {
-		t.Errorf("the mention came as text %q, mentioned %v, reply %v", first.Text, first.Mentioned, first.Reply)
+		t.Errorf("mention parse: text=%q, mentioned=%v, reply=%v", first.Text, first.Mentioned, first.Reply)
 	}
 	if first.From.ID != "77" || first.From.Name != "Ada L" || len(first.From.Aliases) != 1 || first.From.Aliases[0] != "@ada" {
-		t.Errorf("the sender came as %+v", first.From)
+		t.Errorf("sender = %+v", first.From)
 	}
 
 	second := heard.Next(t)
 	if second.Chat.Kind != gateway.Direct || !second.Mentioned || second.Text != "look" || len(second.Files) != 1 {
-		t.Fatalf("the photo came as %+v", second)
+		t.Fatalf("photo message = %+v", second)
 	}
 	if file := second.Files[0]; file.Kind != gateway.Image || file.ID != "big" || file.Size != 99 {
-		t.Errorf("the photo's file came as %+v", file)
+		t.Errorf("photo file = %+v", file)
 	}
 	body, err := conn.(gateway.Fetcher).Fetch(context.Background(), second.Files[0])
 	if err != nil {
@@ -201,21 +200,21 @@ func TestReceive(t *testing.T) {
 	data, _ := io.ReadAll(body)
 	body.Close()
 	if string(data) != "bytes of photos/one.jpg" {
-		t.Errorf("the photo's bytes came as %q", data)
+		t.Errorf("fetched photo bytes = %q", data)
 	}
 
 	press := heard.Next(t)
 	if press.Press == nil || press.Press.Data != "ap:x:once" || press.Press.Message != "900" || press.Press.Token != "cb1" {
-		t.Errorf("the press came as %+v", press.Press)
+		t.Errorf("button press = %+v", press.Press)
 	}
-	// An edited message arrives with its new content under its first id
+	// Edited messages keep their original message ID.
 	if changed := heard.Next(t); changed.ID != "6" || !changed.Edited || changed.Text != "look again" || changed.Chat.ID != "77" || len(changed.Files) != 1 {
-		t.Errorf("the changed message came as %+v", changed)
+		t.Errorf("edited message = %+v", changed)
 	}
-	// The bot's own message never arrives, and the place the bot left off at is kept for the next start
+	// Own messages are ignored, and the processed update offset is persisted.
 	select {
 	case extra := <-heard.Messages:
-		t.Errorf("the bot's own message arrived: %+v", extra)
+		t.Errorf("unexpected own message: %+v", extra)
 	default:
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -225,12 +224,12 @@ func TestReceive(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the offset kept is %q, want 14", data)
+			t.Fatalf("saved offset = %q, want 15", data)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if hooks := api.of("deleteWebhook"); len(hooks) != 1 {
-		t.Errorf("deleteWebhook was called %d times", len(hooks))
+		t.Errorf("deleteWebhook calls = %d, want 1", len(hooks))
 	}
 }
 
@@ -249,24 +248,24 @@ func TestSend(t *testing.T) {
 	}
 	posts := api.of("sendMessage")
 	if len(posts) != 2 {
-		t.Fatalf("sendMessage was called %d times, want the HTML try and the plain one", len(posts))
+		t.Fatalf("sendMessage calls = %d, want 2 (HTML attempt + plain fallback)", len(posts))
 	}
 	if posts[0].params["parse_mode"] != "HTML" || posts[0].params["text"] != "<b>hi</b> &amp; bye" {
-		t.Errorf("the first try was %v", posts[0].params)
+		t.Errorf("HTML attempt params = %v", posts[0].params)
 	}
 	plain := posts[1].params
 	if _, marked := plain["parse_mode"]; marked || plain["text"] != "hi & bye" {
-		t.Errorf("the plain try was %v", plain)
+		t.Errorf("plain fallback params = %v", plain)
 	}
 	if plain["chat_id"] != float64(-100) || plain["message_thread_id"] != float64(9) || plain["disable_notification"] != true {
-		t.Errorf("the message was addressed as %v", plain)
+		t.Errorf("message addressing params = %v", plain)
 	}
 	if reply, _ := plain["reply_parameters"].(map[string]any); reply["message_id"] != float64(5) {
-		t.Errorf("the message answers %v", plain["reply_parameters"])
+		t.Errorf("reply_parameters = %v", plain["reply_parameters"])
 	}
 	keys, _ := json.Marshal(plain["reply_markup"])
 	if string(keys) != `{"inline_keyboard":[[{"callback_data":"y","text":"Yes"},{"text":"Docs","url":"https://example.com"}]]}` {
-		t.Errorf("the buttons went as %s", keys)
+		t.Errorf("reply_markup = %s", keys)
 	}
 
 	path := filepath.Join(t.TempDir(), "note.ogg")
@@ -278,35 +277,35 @@ func TestSend(t *testing.T) {
 	voices := api.of("sendVoice")
 	if len(voices) != 1 || voices[0].file != "note.ogg" || voices[0].body != "opus" || voices[0].params["caption"] != "listen" ||
 		voices[0].params["chat_id"] != "77" {
-		t.Errorf("the voice message went as %+v", voices)
+		t.Errorf("sendVoice calls = %+v", voices)
 	}
 	if _, topic := voices[0].params["message_thread_id"]; topic {
-		t.Error("the message named the first chat topic, which Telegram refuses")
+		t.Error("sendVoice unexpectedly set message_thread_id for General topic 1")
 	}
 
 	if err := conn.(gateway.Editor).Edit(ctx, place, "900", gateway.Outgoing{Text: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	if edits := api.of("editMessageText"); len(edits) != 1 || edits[0].params["message_id"] != float64(900) {
-		t.Errorf("the edit went as %+v", edits)
+		t.Errorf("editMessageText calls = %+v", edits)
 	}
 	if err := conn.(gateway.Typer).Typing(ctx, place); err != nil {
 		t.Fatal(err)
 	}
-	// A mark on an id that Telegram does not use for messages is refused rather than dropped
+	// Non-numeric message IDs must fail with *gateway.Refusal.
 	if err := conn.(gateway.Reactor).React(ctx, place, "not a number", "👀"); err == nil {
-		t.Error("a mark on no message was taken")
+		t.Error("React with non-numeric ID succeeded unexpectedly")
 	} else if _, refused := err.(*gateway.Refusal); !refused {
-		t.Errorf("a mark on no message gave %v", err)
+		t.Errorf("React error = %v, want *gateway.Refusal", err)
 	}
 	if err := conn.(gateway.Reactor).React(ctx, place, "5", "👀"); err != nil {
 		t.Fatal(err)
 	}
 	if marks := api.of("setMessageReaction"); len(marks) != 1 {
-		t.Errorf("the mark went as %+v", marks)
+		t.Errorf("setMessageReaction calls = %+v", marks)
 	}
 	if who := conn.(gateway.Identified).Identity(); who.ID != "42" || who.Aliases[0] != "@IceBot" {
-		t.Errorf("the bot is %+v", who)
+		t.Errorf("Identity = %+v", who)
 	}
 }
 
@@ -318,10 +317,10 @@ func TestRefusedForGood(t *testing.T) {
 	_, err := conn.Send(context.Background(), gateway.Chat{ID: "77"}, gateway.Outgoing{Text: "hi"})
 	var refused *gateway.Refusal
 	if err == nil || !asRefusal(err, &refused) {
-		t.Fatalf("a blocked bot's send gave %v, want a refusal for good", err)
+		t.Fatalf("blocked bot error = %v, want *gateway.Refusal", err)
 	}
 	if strings.Contains(err.Error(), "TOKEN") {
-		t.Errorf("the failure shows the token: %v", err)
+		t.Errorf("error leaked bot token: %v", err)
 	}
 }
 
@@ -350,11 +349,11 @@ func TestTokenRefused(t *testing.T) {
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "BotFather") {
-		t.Errorf("a token Telegram does not know gave %v", err)
+		t.Errorf("Connect with rejected token = %v", err)
 	}
 }
 
-// connectTo connects a profile with the token to the Bot API address and returns the failure, which every caller expects
+// connectTo attempts to connect to address with token and asserts that it fails.
 func connectTo(t *testing.T, token, address string) error {
 	t.Helper()
 	cfg := gatewaytest.Config(t, telegramconfig.Register, map[string]any{telegramconfig.Token: token, telegramconfig.BaseURL: address})
@@ -363,12 +362,12 @@ func connectTo(t *testing.T, token, address string) error {
 	conn, err := platform.Connect(context.Background(), link)
 	if err == nil {
 		conn.Close()
-		t.Fatal("the bot connected")
+		t.Fatal("expected Connect to fail")
 	}
 	return err
 }
 
-// counting starts a server that counts its requests and answers each with a Bot API success
+// counting starts a server that counts requests and returns a valid getMe response.
 func counting(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	heard := new(atomic.Int32)
@@ -380,8 +379,7 @@ func counting(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	return server, heard
 }
 
-// bouncing starts a server that redirects every request with the status to the same path on the other server, so the next address
-// repeats the token in its path
+// bouncing redirects all requests to the same path on other so the redirect location retains the token path segment.
 func bouncing(t *testing.T, status int, other *httptest.Server) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -391,45 +389,43 @@ func bouncing(t *testing.T, status int, other *httptest.Server) *httptest.Server
 	return server
 }
 
-// The bot never follows a redirect from its Bot API server: the server on the other port never hears from the bot, and the failure gives
-// the redirect target by host and port without the token
+// Verify that Bot API redirects are never followed and errors report the host/port without leaking the token.
 func TestCallsNeverFollowARedirect(t *testing.T) {
 	const token = "123456:redirect-SECRET"
 	for _, status := range []int{http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
 		other, heard := counting(t)
 		err := connectTo(t, token, bouncing(t, status, other).URL)
 		if heard.Load() != 0 {
-			t.Errorf("%d: the other server got %d requests", status, heard.Load())
+			t.Errorf("%d: redirect target received %d requests, want 0", status, heard.Load())
 		}
 		said := err.Error()
 		if strings.Contains(said, token) || strings.Contains(said, "redirect-SECRET") {
-			t.Errorf("%d: the failure shows the token: %s", status, said)
+			t.Errorf("%d: error leaked token: %s", status, said)
 		}
 		if !strings.Contains(said, strings.TrimPrefix(other.URL, "http://")) || !strings.Contains(said, fmt.Sprint(status)) {
-			t.Errorf("%d: the failure does not say where the call went: %s", status, said)
+			t.Errorf("%d: error missing redirect target or status: %s", status, said)
 		}
 	}
 }
 
-// The bot never follows a redirect from its file server, and the download fails with the redirect status
+// Verify that file download redirects are never followed and fail with the redirect status.
 func TestFilesNeverFollowARedirect(t *testing.T) {
 	other, heard := counting(t)
 	files := bouncing(t, http.StatusFound, other)
 	conn, _, _ := set(t, &fake{t: t}, map[string]any{telegramconfig.FileURL: files.URL + "/file/bot"})
 	_, err := conn.(gateway.Fetcher).Fetch(context.Background(), gateway.File{ID: "big", Size: 99})
 	if status, ok := errors.AsType[*gateway.StatusError](err); !ok || status.Code != http.StatusFound {
-		t.Fatalf("the download gave %v, want the redirect status", err)
+		t.Fatalf("Fetch error = %v, want StatusError 302", err)
 	}
 	if heard.Load() != 0 {
-		t.Errorf("the other server got %d requests", heard.Load())
+		t.Errorf("redirect target received %d requests, want 0", heard.Load())
 	}
 	if strings.Contains(err.Error(), "TOKEN") {
-		t.Errorf("the failure shows the token: %v", err)
+		t.Errorf("error leaked token: %v", err)
 	}
 }
 
-// The client for every request with the token returns a redirect as the answer, both on its own and with the ways to Telegram's own Bot
-// API
+// Verify that caller disables redirects both directly and through fallback IP paths.
 func TestCallerRefusesRedirects(t *testing.T) {
 	none := httpx.Env(func(string) string { return "" })
 	quiet := zerolog.Nop()
@@ -445,37 +441,37 @@ func TestCallerRefusesRedirects(t *testing.T) {
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusFound || heard.Load() != 0 {
-			t.Errorf("%s: the client answered %d after the other server got %d requests", name, resp.StatusCode, heard.Load())
+			t.Errorf("%s: status = %d, target requests = %d", name, resp.StatusCode, heard.Load())
 		}
 	}
 }
 
-// scrub takes the token out of every failure text in each escaped form, and the failure keeps its cause
+// Verify that scrub strips raw and escaped token variants while preserving wrapped error causes.
 func TestScrubKeepsTheCause(t *testing.T) {
 	const token = "123456:a b"
 	sent := &url.Error{Op: "Post", URL: "https://api.example.test/bot123456:a%20b/getMe", Err: context.DeadlineExceeded}
 	got := scrub(sent, token)
 	if strings.Contains(got.Error(), "a%20b") || strings.Contains(got.Error(), token) {
-		t.Errorf("the timeout shows the token: %v", got)
+		t.Errorf("timeout error leaked token: %v", got)
 	}
 	if timeout, ok := errors.AsType[net.Error](got); !ok || !timeout.Timeout() || !errors.Is(got, context.DeadlineExceeded) {
-		t.Errorf("the timeout lost its cause: %#v", got)
+		t.Errorf("timeout error lost cause: %#v", got)
 	}
 	answered := fmt.Errorf("wrapped: %w", &wire.Error{Status: http.StatusBadGateway, Body: "no route for token=123456%3Aa+b"})
 	got = scrub(answered, token)
 	if failed, ok := errors.AsType[*wire.Error](got); !ok || strings.Contains(failed.Body, "a+b") {
-		t.Errorf("the service answer lost its type or kept the token: %v", got)
+		t.Errorf("wire.Error lost type or leaked token: %v", got)
 	}
 	if got = scrub(fmt.Errorf("dial /bot%s: refused", token), token); strings.Contains(got.Error(), token) {
-		t.Errorf("a plain failure shows the token: %v", got)
+		t.Errorf("plain error leaked token: %v", got)
 	}
 	clean := errors.New("connection refused")
 	if scrub(clean, token) != clean || scrub(sent, "") != error(sent) {
-		t.Error("a failure without the token changed")
+		t.Error("error without token was modified unexpectedly")
 	}
 }
 
-// A Bot API address that does not answer gives a failure without the token, which still carries the failed request
+// Verify that unreachable Bot API errors omit the token while preserving *url.Error.
 func TestUnreachableFailureHidesTheToken(t *testing.T) {
 	const token = "123456:unreachable-SECRET"
 	closed := httptest.NewServer(http.NotFoundHandler())
@@ -483,15 +479,14 @@ func TestUnreachableFailureHidesTheToken(t *testing.T) {
 	closed.Close()
 	err := connectTo(t, token, address)
 	if strings.Contains(err.Error(), "unreachable-SECRET") {
-		t.Errorf("the failure shows the token: %v", err)
+		t.Errorf("error leaked token: %v", err)
 	}
 	if _, ok := errors.AsType[*url.Error](err); !ok {
-		t.Errorf("the failure lost the failed request: %#v", err)
+		t.Errorf("error lost *url.Error: %#v", err)
 	}
 }
 
-// A refusal with a description that repeats the call address shows the secret nowhere, stays a refusal with its method and code, keeps
-// the bot id and ends as a sentence
+// Verify that echoed paths in API failure descriptions scrub the secret while keeping the bot ID and failure metadata.
 func TestRefusalHidesTheToken(t *testing.T) {
 	const token = "123456:refusal-SECRET-0123456789"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -507,24 +502,23 @@ func TestRefusalHidesTheToken(t *testing.T) {
 	err := connectTo(t, token, server.URL)
 	refused, ok := errors.AsType[*failure](err)
 	if !ok || refused.Method != "deleteWebhook" || refused.Code != http.StatusBadRequest {
-		t.Fatalf("the refusal lost its method or code: %#v", err)
+		t.Fatalf("failure metadata lost: %#v", err)
 	}
 	for _, said := range []string{err.Error(), refused.Description} {
 		if strings.Contains(said, "refusal-SECRET") {
-			t.Errorf("the refusal shows the token: %s", said)
+			t.Errorf("failure leaked secret: %s", said)
 		}
 	}
 	kept := refused.Description
 	if !strings.Contains(kept, "/bot123456:.../deleteWebhook") || !strings.Contains(kept, "%2Fbot123456%3A...%2F") {
-		t.Errorf("the refusal lost the bot id: %s", kept)
+		t.Errorf("failure lost bot ID: %s", kept)
 	}
 	if !strings.HasPrefix(err.Error(), "Telegram refused deleteWebhook: Bad Request") || !strings.HasSuffix(err.Error(), ".") {
-		t.Errorf("the refusal reads %q", err.Error())
+		t.Errorf("unexpected failure text %q", err.Error())
 	}
 }
 
-// scrub takes the secret out of a refusal and out of a path failure in place, so each keeps its type, its cause and the bot id, and it
-// hides the secret in a text that repeats the secret without the bot id
+// Verify that scrub mutates *failure and *fs.PathError in place and scrubs standalone secret strings.
 func TestScrubCleansInPlace(t *testing.T) {
 	const token = "123456:inplace-SECRET-0123456789"
 	refused := &failure{Method: "sendMessage", Code: http.StatusTooManyRequests,
@@ -532,29 +526,28 @@ func TestScrubCleansInPlace(t *testing.T) {
 	got := scrub(refused, token)
 	failed, ok := errors.AsType[*failure](got)
 	if !ok || failed != refused || failed.Description != "Too Many Requests: /bot123456:.../sendMessage" || failed.RetryAfter != 30 {
-		t.Errorf("the refusal came back as %#v", got)
+		t.Errorf("scrubbed failure = %#v", got)
 	}
 	if _, waits := errors.AsType[*gateway.Later](later(got)); !waits {
-		t.Errorf("the flood wait came back as %#v", later(got))
+		t.Errorf("later(got) = %#v, want *gateway.Later", later(got))
 	}
 	read := fmt.Errorf("wrapped: %w", &fs.PathError{Op: "read", Path: "/srv/bot-api/" + token + "/photos/file_1.jpg", Err: fs.ErrClosed})
 	got = scrub(read, token)
 	path, ok := errors.AsType[*fs.PathError](got)
 	if !ok || !errors.Is(got, fs.ErrClosed) || path.Path != "/srv/bot-api/123456:.../photos/file_1.jpg" {
-		t.Errorf("the path failure came back as %#v", got)
+		t.Errorf("scrubbed path error = %#v", got)
 	}
 	if strings.Contains(got.Error(), "inplace-SECRET") {
-		t.Errorf("the path failure shows the token: %v", got)
+		t.Errorf("path error leaked secret: %v", got)
 	}
-	// An address parser that reads the secret as a port quotes the secret without the bot id
+	// URL port parse errors may quote only the secret segment without the bot ID.
 	port := errors.New(`invalid port ":inplace-SECRET-0123456789" after host`)
 	if got = scrub(port, token); strings.Contains(got.Error(), "inplace-SECRET") {
-		t.Errorf("a failure that quotes only the secret shows it: %v", got)
+		t.Errorf("secret-only error leaked secret: %v", got)
 	}
 }
 
-// A refusal text ends as a sentence: a period goes after a description without an end mark, and a blank description gives the code
-// instead
+// Verify that failure.Error terminates descriptions as sentences and falls back to the numeric code.
 func TestRefusalIsASentence(t *testing.T) {
 	for _, c := range []struct {
 		refused failure
@@ -568,13 +561,12 @@ func TestRefusalIsASentence(t *testing.T) {
 		{failure{Method: "getFile", Code: http.StatusBadGateway, Description: " "}, "Telegram refused getFile: 502."},
 	} {
 		if got := c.refused.Error(); got != c.want {
-			t.Errorf("%+v gave %q, want %q", c.refused, got, c.want)
+			t.Errorf("%+v: Error() = %q, want %q", c.refused, got, c.want)
 		}
 	}
 }
 
-// A file that an upload can't open or read fails the call with the file failure, which never claims that Telegram could not be
-// reached, and the call never goes out
+// Verify that local open/read failures during upload abort before sending and surface as *unread rather than network errors.
 func TestUploadFailureIsTheFile(t *testing.T) {
 	api := &fake{t: t}
 	conn, _, _ := connected(t, api)
@@ -590,31 +582,31 @@ func TestUploadFailureIsTheFile(t *testing.T) {
 		err := conn.(*bot).upload(context.Background(), "sendDocument", map[string]string{"chat_id": "7"},
 			[]enclosure{{part: wire.Part{Field: "document", Name: "note.txt"}, open: c.open}}, nil)
 		if err == nil || strings.Contains(err.Error(), "could not be reached") {
-			t.Errorf("%s: the upload gave %v", c.name, err)
+			t.Errorf("%s: unexpected upload error %v", c.name, err)
 		}
 		if _, local := errors.AsType[*unread](err); !local || !errors.Is(err, c.want) {
-			t.Errorf("%s: the upload lost the file failure: %#v", c.name, err)
+			t.Errorf("%s: error lost *unread or cause: %#v", c.name, err)
 		}
 	}
 	if sent := api.of("sendDocument"); len(sent) != 0 {
-		t.Errorf("the Bot API got %d uploads", len(sent))
+		t.Errorf("sendDocument calls = %d, want 0", len(sent))
 	}
 }
 
-// A result of the wrong type fails the call with a sentence about the method, and the decoding failure stays in the chain
+// Verify that malformed result JSON fails with method context while preserving *json.UnmarshalTypeError.
 func TestUnreadableResult(t *testing.T) {
 	api := &fake{t: t, results: map[string]string{"getChat": `"no chat"`}}
 	conn, _, _ := connected(t, api)
 	_, err := conn.(*bot).Describe(context.Background(), "7")
-	if err == nil || !strings.HasPrefix(err.Error(), "Telegram answered getChat with a result that the bot could not read: ") {
-		t.Fatalf("the result gave %v", err)
+	if err == nil || !strings.HasPrefix(err.Error(), "Telegram returned an unreadable result for getChat: ") {
+		t.Fatalf("Describe error = %v", err)
 	}
 	if _, decoded := errors.AsType[*json.UnmarshalTypeError](err); !decoded {
-		t.Errorf("the failure lost the decoding failure: %#v", err)
+		t.Errorf("error lost *json.UnmarshalTypeError: %#v", err)
 	}
 }
 
-// The connected bot sends its calls through the Telegram proxy setting in place of the profile proxy, by the rule in reach
+// Verify that connect routes requests through the configured Telegram proxy.
 func TestConnectUsesTheTelegramProxy(t *testing.T) {
 	blankTelegram(t)
 	api := &fake{t: t}
@@ -630,20 +622,17 @@ func TestConnectUsesTheTelegramProxy(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	if me, hooks := api.of("getMe"), api.of("deleteWebhook"); len(me) != 1 || len(hooks) != 1 {
-		t.Errorf("the proxy got %d getMe and %d deleteWebhook calls", len(me), len(hooks))
+		t.Errorf("proxy calls: getMe=%d, deleteWebhook=%d", len(me), len(hooks))
 	}
 }
 
-// floodRefusal is the Bot API answer to a call that has to wait the seconds given
+// floodRefusal returns a 429 Bot API JSON payload with the given retry_after delay.
 func floodRefusal(seconds int) string {
 	return fmt.Sprintf(`{"ok":false,"error_code":429,"description":"Too Many Requests: retry after %d","parameters":{"retry_after":%d}}`,
 		seconds, seconds)
 }
 
-// A flood wait short enough to sit out fails the call at once with Telegram's refusal and the wait it asked for when the wait would end
-// after the caller's deadline: a call with a second and a half left gets a wait of one second, which the bot sits out for two, and a call
-// within the five seconds that Close gives the offline status gets the longest wait the bot sits out. Neither call waits for its
-// deadline, and neither sends the call again
+// Verify that flood waits exceeding the caller's remaining deadline fail immediately with *failure without retrying.
 func TestFloodWaitPastTheDeadlineFailsAtOnce(t *testing.T) {
 	api := &fake{t: t, refuse: map[string][]string{"getChat": {floodRefusal(1), floodRefusal(floodWait)}}}
 	conn, _, _ := connected(t, api)
@@ -657,10 +646,10 @@ func TestFloodWaitPastTheDeadlineFailsAtOnce(t *testing.T) {
 		cancel()
 		refused, ok := errors.AsType[*failure](err)
 		if !ok || refused.Method != "getChat" || refused.Code != http.StatusTooManyRequests || refused.RetryAfter != c.seconds {
-			t.Errorf("%d: the flood wait gave %#v", c.seconds, err)
+			t.Errorf("%d: error = %#v", c.seconds, err)
 		}
 		if asked := len(api.of("getChat")); ended != nil || asked != i+1 {
-			t.Errorf("%d: the call ended with its context (%v) after %d requests in all", c.seconds, ended, asked)
+			t.Errorf("%d: context err = %v, getChat calls = %d", c.seconds, ended, asked)
 		}
 	}
 }

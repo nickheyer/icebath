@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The bundled skills, category folders of skill folders, packed with their executable bits
+// Embedded bundled skill archive partitioned by category directories with executable bits preserved.
 //
 //go:embed bundled.tar.zst
 var archive []byte
@@ -25,8 +25,8 @@ func registerSkills(registry *skills.Registry) {
 	registry.Register(source{files: skills.Archive(archive)})
 }
 
-// Sources returns the bundled skills, or the skills in the folder set by the profile's bundled skills path instead. It returns nil when
-// that path is not a folder
+// Sources returns either the embedded bundled skills archive or the override directory configured for the profile,
+// returning nil if the configured path is not an existing directory.
 func (s source) Sources(cfg *config.Config) []skills.Source {
 	if dir := strings.TrimSpace(cfg.GetString(bundledconfig.Path)); dir != "" {
 		if !fsx.IsDir(dir) {

@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The settings of the jobs, the schedulers the runner host knows of the profile offered by the setting that picks one
+// Register adds the scheduled jobs settings section and populates available scheduler options.
 func Register(cfg *config.Config, host *runner.Runner) {
 	cfg.Register(config.Sections{{
 		Key:   Key,

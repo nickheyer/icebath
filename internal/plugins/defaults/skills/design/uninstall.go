@@ -15,8 +15,7 @@ func registerUninstall(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns each Impeccable engine icebath downloaded outside its own folders, where Impeccable's launchers expect it, with the
-// stamp that marks it verified. Each is removed with the program.
+// Leftovers returns downloaded Impeccable engine binaries and their verification stamps for uninstallation.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, program := range packs.Downloads(cfg) {

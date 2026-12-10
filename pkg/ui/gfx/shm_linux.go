@@ -9,29 +9,27 @@ import (
 	"time"
 )
 
-// shmDir is the folder that contains POSIX shared memory objects
+// shmDir is the directory for POSIX shared memory segments.
 const shmDir = "/dev/shm/"
 
-// shmPut writes data to the shared memory object with the given name. The terminal unlinks the object after it reads the data.
+// shmPut writes data to /dev/shm/name.
 func shmPut(name string, data []byte) error {
 	return os.WriteFile(shmDir+name, data, 0o600)
 }
 
-// shmLink hard links the shared memory object from under the extra name to. The terminal unlinks the extra name, and the object
-// stays reachable under the first name.
+// shmLink hard-links from to under /dev/shm so the terminal can unlink to while from remains.
 func shmLink(from, to string) error {
 	return os.Link(shmDir+from, shmDir+to)
 }
 
-// shmRemove removes the shared memory object with the given name. It does nothing when the name is empty or the object is
-// already gone.
+// shmRemove removes /dev/shm/name if non-empty.
 func shmRemove(name string) {
 	if name != "" {
 		os.Remove(shmDir + name)
 	}
 }
 
-// shmWorks reports whether this system can create shared memory objects. It writes and removes a probe object to find out.
+// shmWorks probes whether POSIX shared memory files can be created and removed.
 func shmWorks() bool {
 	name := fmt.Sprintf("icebath-%d-probe", os.Getpid())
 	if err := shmPut(name, []byte{0}); err != nil {
@@ -41,7 +39,7 @@ func shmWorks() bool {
 	return true
 }
 
-// shmSweep removes every shared memory object with a name that starts with prefix
+// shmSweep removes all /dev/shm files matching prefix.
 func shmSweep(prefix string) {
 	matches, _ := filepath.Glob(shmDir + prefix + "*")
 	for _, m := range matches {
@@ -49,7 +47,7 @@ func shmSweep(prefix string) {
 	}
 }
 
-// shmReap removes icebath shared memory objects that are older than a minute when the process that created them has exited
+// shmReap deletes stale icebath shared memory segments older than 1 minute whose creator PID has exited.
 func shmReap() {
 	entries, _ := os.ReadDir(shmDir)
 	for _, e := range entries {

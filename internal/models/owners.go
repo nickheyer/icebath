@@ -7,16 +7,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Owner is a provider of the profile whose kept listing has a model
+// Owner identifies another configured provider with a cached listing containing a model.
 type Owner struct {
-	Provider string // the provider's id in the profile
+	Provider string // provider ID in the profile
 	Label    string
-	Model    string // the id as that provider lists it
+	Model    string // model ID as listed by that provider
 }
 
-// Owners returns the profile's providers other than the route's whose kept listing of the current identity lists the model: exactly,
-// then without regard to case, then, for a provider of an aggregator kind (Spec.Aggregator), by the part after its first slash.
-// Providers of a vendor's own kind come before aggregators. Nothing is fetched
+// Owners returns other configured providers with cached listings containing model, with direct providers before aggregators.
 func (m *Models) Owners(cfg *config.Config, route provider.Route, model string) []Owner {
 	model = strings.TrimSpace(model)
 	if m == nil || m.providers == nil || model == "" {
@@ -24,7 +22,7 @@ func (m *Models) Owners(cfg *config.Config, route provider.Route, model string) 
 	}
 	var own, aggregators []Owner
 	for _, instance := range m.providers.Instances(cfg) {
-		// Hidden is a provider whose models the model list offers none of
+		// Skip hidden providers.
 		if instance.ID == route.Provider || !instance.Known || instance.Hidden {
 			continue
 		}
@@ -46,8 +44,7 @@ func (m *Models) Owners(cfg *config.Config, route provider.Route, model string) 
 	return append(own, aggregators...)
 }
 
-// listedAs returns the id of the chat row that is not hidden and names the model: exactly, then without regard to case, then, for an
-// aggregator, by the part of the row's id after its first slash, exactly and then without regard to case
+// listedAs matches model against visible chat rows, checking exact, case-insensitive, and aggregator suffix matches.
 func listedAs(rows []provider.Facts, model string, aggregator bool) (string, bool) {
 	tests := []func(id string) bool{
 		func(id string) bool { return id == model },

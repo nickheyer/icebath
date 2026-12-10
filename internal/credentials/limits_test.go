@@ -12,7 +12,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// A kind whose limits are each model's own
+// limited is a test provider spec with per-model rate limits.
 type limited struct{}
 
 func (limited) Specs() []provider.Spec {
@@ -20,7 +20,7 @@ func (limited) Specs() []provider.Spec {
 		Auth: provider.AuthAPIKey, ModelLimits: true}}
 }
 
-// A provider of the kind with two accounts, and the credentials that route its requests
+// limitedProvider creates a test provider with two rotating accounts.
 func limitedProvider(t *testing.T) (*Credentials, provider.Instance) {
 	t.Helper()
 	dir := t.TempDir()
@@ -44,7 +44,7 @@ func limitedProvider(t *testing.T) (*Credentials, provider.Instance) {
 			t.Fatal(err)
 		}
 	}
-	// The provider moves on to its next account once one reaches a limit
+	// Rotate to the next account when one hits a limit.
 	added, _ := providers.Instance(settings, "limited")
 	if err := added.Settings.Set(providerconfig.OnExhausted, providerconfig.Rotate); err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func limitedProvider(t *testing.T) (*Credentials, provider.Instance) {
 	creds.Register(Keyed{Provider: "limited"})
 	instance, ok := providers.Instance(settings, "limited")
 	if !ok || len(instance.Accounts) != 2 {
-		t.Fatalf("the provider is %+v", instance)
+		t.Fatalf("unexpected provider state: %+v", instance)
 	}
 	return creds, instance
 }
@@ -70,19 +70,19 @@ func TestAModelLimitSetsOnlyThatModelAsideOnTheAccount(t *testing.T) {
 	spent := &provider.APIError{StatusCode: 429, Kind: provider.ErrQuota, RetryAfter: time.Hour, Message: "quota used up"}
 	next, ok := route.Keeper.Recover(ctx, spent)
 	if !ok || next.Account == first || next.APIKey == route.APIKey {
-		t.Fatalf("a spent quota moved to %+v, %v", next, ok)
+		t.Fatalf("expected rotation after quota exhaustion, got %+v, %v", next, ok)
 	}
 	account := Account{Name: first, Provider: instance, Fields: instance.AccountFields(first)}
 	status := creds.Status(account)
 	if until := status.Cooled("pro"); until.Before(time.Now().Add(50*time.Minute)) || status.State == Exhausted || !status.Cooled("flash").IsZero() {
-		t.Errorf("the account is %+v", status)
+		t.Errorf("unexpected account status: %+v", status)
 	}
-	// The model set aside goes out with the other account, and any other model with the first
+	// Cooled model routes to the other account; other models still use the first.
 	if again, err := creds.Route(ctx, instance, "pro", nil); err != nil || again.Account == first {
-		t.Errorf("the model set aside went out with %q, %v", again.Account, err)
+		t.Errorf("cooled model routed to %q, err=%v", again.Account, err)
 	}
 	if other, err := creds.Route(ctx, instance, "flash", nil); err != nil || other.Account != first {
-		t.Errorf("another model went out with %q, %v", other.Account, err)
+		t.Errorf("other model routed to %q instead of %q, err=%v", other.Account, first, err)
 	}
 }
 
@@ -95,15 +95,15 @@ func TestARateLimitOfAModelIsTriedOnceMoreBeforeItIsSetAside(t *testing.T) {
 	}
 	limit := &provider.APIError{StatusCode: 429, Kind: provider.ErrRateLimit, RetryAfter: 30 * time.Second, Message: "slow down"}
 	if _, moved := route.Keeper.Recover(ctx, limit); moved {
-		t.Error("a first rate limit moved on at once")
+		t.Error("expected first rate limit not to rotate immediately")
 	}
 	account := Account{Name: route.Account, Provider: instance, Fields: instance.AccountFields(route.Account)}
 	if !creds.Status(account).Cooled("pro").IsZero() {
-		t.Error("a first rate limit set the model aside")
+		t.Error("expected first rate limit not to cool model")
 	}
 	next, moved := route.Keeper.Recover(ctx, limit)
 	if !moved || next.Account == route.Account || creds.Status(account).Cooled("pro").IsZero() {
-		t.Errorf("a second rate limit moved to %q, %v", next.Account, moved)
+		t.Errorf("expected second rate limit to rotate and cool model, got %q, %v", next.Account, moved)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestModelEntitlementDenialDoesNotBenchEntireAccount(t *testing.T) {
 		Message: "Your subscription does not include model pro"}
 	next, moved := route.Keeper.Recover(ctx, denied)
 	if !moved || next.Account == first {
-		t.Fatalf("entitlement refusal moved to %q, %v", next.Account, moved)
+		t.Fatalf("expected entitlement refusal to rotate, got %q, %v", next.Account, moved)
 	}
 	account := Account{Name: first, Provider: instance, Fields: instance.AccountFields(first)}
 	status := creds.Status(account)

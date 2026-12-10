@@ -1,4 +1,4 @@
-// Connect service of the camofox tools, through which `icebath camofox` reaches the server the profile drives
+// Package server exposes the Connect service backing the icebath camofox CLI commands.
 package server
 
 import (

@@ -10,9 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// mountKind asks the system for the file system of the folder's volume, a drive letter or the share of a path by its UNC name, in lower
-// case. A network share whose file system names none of VMKinds or NetworkKinds, as one the server keeps on NTFS, is RemoteKind. Empty when
-// the system can't answer for the volume
+// mountKind queries the lowercase filesystem name for folder's volume, returning RemoteKind for network drives unless already in VMKinds or NetworkKinds.
 func mountKind(folder string) string {
 	volume := filepath.VolumeName(folder)
 	if volume == "" {

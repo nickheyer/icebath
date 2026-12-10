@@ -7,20 +7,20 @@ import (
 
 const (
 	Key = generationconfig.ImageKey + ".fal"
-	// APIKey is the FAL key. KeyID and KeySecret are a key's ID and secret, used when APIKey is empty
+	// APIKey is the FAL key. KeyID and KeySecret provide separate credentials when APIKey is empty.
 	APIKey    = Key + ".api_key"
 	KeyID     = Key + ".key_id"
 	KeySecret = Key + ".key_secret"
-	// Host of FAL's queue, fal.run when empty
+	// RunHost is the base host for FAL queue requests, defaulting to fal.run when empty.
 	RunHost = Key + ".run_host"
-	// Model is FAL's image model setting. An empty value selects the first text-to-image model in FAL's listing
+	// Model is FAL's image model setting. When unset, it uses the first text-to-image model in FAL's listing.
 	Model = Key + ".model"
-	// UpscaleModel is the endpoint that upscales pictures. An empty value selects the first fitting upscaler in FAL's listing.
+	// UpscaleModel is the image upscaling model. When unset, it uses the first matching upscaler in FAL's listing.
 	UpscaleModel = Key + ".upscale_model"
 
 	VideoKey   = generationconfig.VideoKey + ".fal"
 	VideoModel = VideoKey + ".model"
-	// VideoUpscaleModel is the endpoint that upscales videos. An empty value selects the first fitting video upscaler in FAL's listing.
+	// VideoUpscaleModel is the video upscaling model. When unset, it uses the first matching video upscaler in FAL's listing.
 	VideoUpscaleModel = VideoKey + ".upscale_model"
 )
 
@@ -28,12 +28,11 @@ const (
 	Name     = "fal"
 	KeyLink  = "https://fal.ai/dashboard/keys"
 	QueueRun = "fal.run"
-	// Platform is FAL's Platform API, which lists the models, their prices and their request schemas.
+	// Platform is FAL's Platform API base URL for models, pricing, and schemas.
 	Platform = "https://api.fal.ai/v1"
-	// Schemas is FAL's address for one endpoint's queue OpenAPI document, read when the Platform API does not return a document.
+	// Schemas is FAL's fallback OpenAPI endpoint used when the Platform API does not return a schema.
 	Schemas = "https://fal.ai/api/openapi/queue/openapi.json"
 )
 
-// Upscalers returns FAL's listed upscalers for the kind, image or video, with their titles for the settings. The generate package sets
-// it, because it reads the listing.
+// Upscalers returns FAL upscaler options for the given media kind ("image" or "video"). Populated by the generate package.
 var Upscalers func(values *config.Config, kind string) []config.Option

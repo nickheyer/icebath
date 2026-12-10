@@ -12,7 +12,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The files of the design packs every profile shares, written again from icebath itself whenever they are missing, so never backed up
+// Keeps marks the shared design pack cache as excluded from backups since it is rewritten from embedded data.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: payload.Cache, Shared: true, Kind: backup.Never, Title: "Design skill packs"}}
 }

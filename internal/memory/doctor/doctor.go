@@ -16,7 +16,7 @@ type checks struct {
 	memory *memory.Memory
 }
 
-// Registers the check of the outside service that remembers for the agent
+// Register registers health checks for the external memory service and checkpoint requirements.
 func Register(host *doctor.Doctor, mh *memory.Memory) {
 	host.Register(checks{memory: mh})
 }
@@ -28,8 +28,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether a session can be summarized while Require a checkpoint is on: only a memory service that keeps a durable checkpoint of what a
-// summary folds away lets one go ahead, alpha's fail closed rule, so with any other every long session stops at its window
+// checkpoint verifies that a checkpoint-capable memory service is active when Require a checkpoint is enabled.
 func (c checks) checkpoint(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(contextsconfig.CheckpointRequired) {
 		return nil, nil
@@ -38,20 +37,19 @@ func (c checks) checkpoint(_ context.Context, cfg *config.Config) ([]doctor.Find
 		kind, _ := c.memory.Uses(cfg)
 		return []doctor.Finding{{Status: doctor.Good, Text: kind.Title + " saves a checkpoint before each summary"}}, nil
 	}
-	who := "The agent's notes save"
+	who := "Local notes do"
 	if kind, ok := c.memory.Uses(cfg); ok {
-		who = kind.Title + " saves"
+		who = kind.Title + " does"
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Key: "none",
-		Text: who + " no session checkpoints while Require a checkpoint is on, so sessions are not summarized and long sessions stop",
-		Fix:  "Pick a memory service that saves checkpoints in /memory, or turn Require a checkpoint off.",
+		Text: who + " not save session checkpoints while Require a checkpoint is enabled, so summarization is blocked and long sessions stop",
+		Fix:  "Select a checkpoint-capable memory service in /memory, or disable Require a checkpoint.",
 		Repair: func(context.Context) (string, error) {
-			return "Require a checkpoint is off, so sessions are summarized again", cfg.Set(contextsconfig.CheckpointRequired, false)
+			return "Require a checkpoint disabled; sessions can be summarized again", cfg.Set(contextsconfig.CheckpointRequired, false)
 		}}}, nil
 }
 
-// Whether the memory service the profile names is one icebath has, has what it needs and opens. Nothing to say of a profile that uses the
-// notes alone
+// service verifies that any configured external memory service is available, configured, open, and responsive.
 func (c checks) service(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	own := c.memory.Own(cfg)
 	name := strings.TrimSpace(own.GetString(memoryconfig.Service))
@@ -60,27 +58,27 @@ func (c checks) service(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	}
 	kind, known := c.memory.KindOf(own, name)
 	if !known {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The memory service " + name + " is not available, so the agent only uses " +
-			"its notes", Key: "unknown", Fix: "Choose a memory service in /memory, or install the extension that provides it.",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Memory service " + name + " is unavailable; using local notes only",
+			Key: "unknown", Fix: "Choose a memory service in /memory, or install the extension that provides it.",
 			Repair: func(context.Context) (string, error) {
-				return "The agent only uses its notes", own.Set(memoryconfig.Service, "")
+				return "Switched to local notes only", own.Set(memoryconfig.Service, "")
 			}}}, nil
 	}
 	if kind.Lacks != nil {
 		if lacks := kind.Lacks(own); lacks != "" {
-			return []doctor.Finding{{Status: doctor.Fail, Text: kind.Title + " can't remember for the agent", Detail: strings.TrimSuffix(lacks, "."),
+			return []doctor.Finding{{Status: doctor.Fail, Text: kind.Title + " is missing required configuration", Detail: strings.TrimSuffix(lacks, "."),
 				Fix: lacks + " Set it up in /memory.", Key: "lacks"}}, nil
 		}
 	}
 	if _, ok := c.memory.Service(cfg); !ok {
-		return []doctor.Finding{{Status: doctor.Fail, Text: kind.Title + " does not open", Key: "closed",
+		return []doctor.Finding{{Status: doctor.Fail, Text: kind.Title + " failed to start", Key: "closed",
 			Fix: "Check its settings in /memory. The log has the reason."}}, nil
 	}
-	// A service whose calls keep running past their bound is asked no more until it answers again, so messages go without its recall
+	// Warn when repeated timeouts have opened the circuit breaker for this service.
 	if stuck, skipped := c.memory.Stuck(cfg); stuck > 0 || skipped > 0 {
-		return []doctor.Finding{{Status: doctor.Warn, Text: kind.Title + " keeps running late, so messages go without what it recalls",
-			Detail: strs.Count(stuck, "call") + " running late, " + strs.Count(skipped, "call") + " skipped", Key: "late",
-			Fix: "Check that the service answers. If it is slow, raise Recall time limit under Memory in /settings."}}, nil
+		return []doctor.Finding{{Status: doctor.Warn, Text: kind.Title + " is timing out repeatedly; messages are skipping memory recall",
+			Detail: strs.Count(stuck, "call") + " overdue, " + strs.Count(skipped, "call") + " skipped", Key: "late",
+			Fix: "Check service health. If responses are slow, increase Recall time limit under Memory in /settings."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: kind.Title + " remembers for the agent"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: kind.Title + " is active"}}, nil
 }

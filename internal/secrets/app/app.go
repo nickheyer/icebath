@@ -1,6 +1,4 @@
-// Package app draws the Secret stores page in the settings menu. The page lists each store and its state and opens a page per store to turn
-// the store on or off, set it up, and see the variables it fills and its options. It also sets the order for checking the stores and the
-// options that every store shares
+// Package app implements the Secret stores settings screen, store pages, ordering, and shared options.
 package app
 
 import (
@@ -27,31 +25,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the secret stores screen, which is also the page for the secrets settings area
+// Screen identifies the secret stores screen and settings area.
 const Screen = "secrets"
 
-// OrderOf and VariablesOf are screen arguments that open a page inside the screen. OrderOf opens the store order, and a store name followed
-// by VariablesOf opens the store variables
+// OrderOf and VariablesOf are screen arguments for store ordering and mapped store variables.
 const (
 	OrderOf     = "order"
 	VariablesOf = ":variables"
 )
 
-// Store lists the extras that a store adds to its page beyond the parts that every store has
+// Store defines optional UI customizations for a secret store.
 type Store struct {
-	// Source is the secret store name
+	// Source is the secret store name.
 	Source string
-	// Setup runs the steps that set the store up as a flow on its page. It is nil when the store has nothing to set up
+	// Setup runs the store's interactive setup flow, or nil if none is needed.
 	Setup func(p *Page, source *secretsv1.Source) tea.Cmd
-	// Token replaces the sign-in token for the store and checks the new token before saving it. It is nil when the store has no token
+	// Token runs the store's token replacement flow, or nil if the store has no token.
 	Token func(p *Page, source *secretsv1.Source) tea.Cmd
-	// Parts lists the sections that the store adds under its own section. Each part is a row on the store page that opens the part options
+	// Parts lists sub-sections shown on the store page.
 	Parts []Part
-	// Pickers maps a kind to the picker for store items that settings identify, such as the store accounts
+	// Pickers maps picker keys to item pickers for store settings such as accounts.
 	Pickers map[string]tui.Picker
 }
 
-// Part is a section that a store adds under its own section, and Title is the text that a search matches to find the part page
+// Part identifies a sub-section under a store's settings section.
 type Part struct {
 	Section, Title string
 }
@@ -76,7 +73,7 @@ func (r *Registry) Stores(conn *connect.Client) []Store {
 	return stores
 }
 
-// Stores collects the stores that registrants add to the page
+// Stores aggregates Store UI definitions from registrants.
 type Stores struct {
 	Registry
 }
@@ -121,8 +118,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Page is the page where a store runs its own steps: the kit, the hub and the profile. Done shows a note and reads the stores again after a
-// step changed a store
+// Page provides context to store setup and token flows. Done displays a note and reloads store state.
 type Page struct {
 	Kit     *tui.Kit
 	Hub     *cards.Hub
@@ -130,18 +126,18 @@ type Page struct {
 	page    *page
 }
 
-// Says what was done and reads the stores again
+// Done displays a notification and reloads store state.
 func (p *Page) Done(note string) tea.Cmd {
 	return tea.Batch(p.Hub.Done(note), p.page.load(nil))
 }
 
-// page is the Secret stores page for one profile and the state that every page inside it reads
+// page manages the Secret stores screen state for a profile.
 type page struct {
 	kit      *tui.Kit
 	service  secretsv1connect.SecretServiceClient
 	settings configv1connect.ConfigServiceClient
 	stores   []Store
-	// profile selects the profile for the shown stores. Empty selects the profile in use
+	// profile selects the target profile, or "" for the active profile.
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
@@ -150,16 +146,15 @@ type page struct {
 	state   *secretsv1.SourcesResponse
 	loaded  bool
 	err     error
-	// A view was opened over the first view, which reads again once it is back on top
+	// opened tracks whether a sub-view was pushed so returning reloads the root list.
 	opened bool
-	// asked counts the store reads requested so far. heard is the read number for the last answer taken, and told is the read number for
-	// the refetch that the hub marks with a busy note. told is zero when no refetch is waiting
+	// asked, heard, and told sequence async store loads; told tracks the active reload request.
 	asked, heard, told uint64
-	// note is the number of the busy note that a refetch shows until told answers
+	// note is the hub busy-indicator ID for the active reload.
 	note int
 }
 
-// row is a row in the first view: a store, the store order, an option, or the advanced options row with its cells
+// row represents an item in the root Secret stores list.
 type row struct {
 	source   *secretsv1.Source
 	order    bool
@@ -251,7 +246,7 @@ func (p *page) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.reach(target) }))
 }
 
-// rows lists the rows in the first view
+// rows builds the rows for the root list.
 func (p *page) rows() []row {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -271,8 +266,7 @@ func (p *page) rows() []row {
 	return rows
 }
 
-// areaOptions returns the options that every store shares, the cells for the advanced options row and the function that opens that row.
-// When there are only a few advanced options, it lists them with the others and returns nil cells and a nil open function
+// areaOptions returns shared secret settings and an optional advanced-settings row.
 func (p *page) areaOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Own(secretsconfig.Key)
 	if cells, open, ok := p.options.OwnAdvanced(secretsconfig.Key); ok {
@@ -294,8 +288,7 @@ func (p *page) cells(r row) []string {
 	return r.cells
 }
 
-// standing returns the store state in a few words, colored by that state: On with the number of variables that the store fills, Off, or the
-// requirement that the store needs
+// standing returns a short, color-coded status summary for a store.
 func standing(source *secretsv1.Source, t theme.Theme) string {
 	switch {
 	case !source.GetEnabled():
@@ -306,7 +299,7 @@ func standing(source *secretsv1.Source, t theme.Theme) string {
 	return render.Good("On", t) + " · " + strs.Count(int(source.GetFills()), "variable")
 }
 
-// The stores in the order they are asked, by name
+// orderWords formats store labels in priority order.
 func (p *page) orderWords() string {
 	var labels []string
 	for _, source := range p.state.GetSources() {
@@ -315,7 +308,7 @@ func (p *page) orderWords() string {
 	return strings.Join(labels, ", ")
 }
 
-// detail returns the lines under the rows that describe the current row
+// detail returns description lines for the selected root row.
 func (p *page) detail(r row) []string {
 	switch {
 	case r.source != nil:
@@ -328,7 +321,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// storeAbout returns the store description for the lines under its row, then the requirements that the store lacks
+// storeAbout returns description and missing-prerequisite lines for a store.
 func (p *page) storeAbout(source *secretsv1.Source) []string {
 	var lines []string
 	if info := p.options.Info(source.GetSection()); info != nil {
@@ -344,8 +337,7 @@ func (p *page) storeAbout(source *secretsv1.Source) []string {
 	return lines
 }
 
-// reach opens the page that the target identifies: the store order, the variables for a store, a store page or a store part page. Any other
-// target filters the stores by its words
+// reach navigates to the page identified by target, or filters the root list by target.
 func (p *page) reach(target string) tea.Cmd {
 	if target = strings.TrimSpace(target); target == "" {
 		return nil
@@ -373,16 +365,16 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// Reads the stores, then the option rows, then draws every list again and runs then
+// load fetches current store states and refreshes the UI.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	return p.read(func() (*secretsv1.SourcesResponse, error) {
 		return p.service.Sources(p.kit.Env.Ctx, &secretsv1.SourcesRequest{Profile: p.profile})
 	}, then)
 }
 
-// reload fetches from every store again with a busy note on the hub until the stores answer, then reads them
+// reload forces a fresh fetch across all stores with a busy indicator.
 func (p *page) reload() tea.Cmd {
-	p.note = p.hub.Busy("Fetching from every store again...")
+	p.note = p.hub.Busy("Fetching from all stores...")
 	cmd := p.read(func() (*secretsv1.SourcesResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &secretsv1.ReloadRequest{Profile: p.profile})
 	}, nil)
@@ -390,15 +382,14 @@ func (p *page) reload() tea.Cmd {
 	return cmd
 }
 
-// read reads the stores with call and shows each answer when it arrives, then reads the option rows, draws every list again and runs then.
-// An answer that arrives after the answer to a later read is dropped, but then still runs once the stores are loaded
+// read executes a store query asynchronously, discarding out-of-order responses.
 func (p *page) read(call func() (*secretsv1.SourcesResponse, error), then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
 	return tui.Async(func() func() tea.Cmd {
 		response, err := call()
 		return func() tea.Cmd {
-			// A refetch's busy note ends when it answers, and a note for other work started in the meantime stays
+			// Clear the reload busy note once its response arrives, leaving newer notes intact.
 			if p.told > 0 && at >= p.told {
 				p.told = 0
 				p.hub.Over(p.note)
@@ -418,24 +409,24 @@ func (p *page) read(call func() (*secretsv1.SourcesResponse, error), then func()
 			if err != nil {
 				return p.hub.Fail(lang.Reason(err))
 			}
-			// The option rows join the stores once they are read. The rows themselves show a failure to read them under the view
+			// Load option rows once stores are ready.
 			return p.options.Load(then)
 		}
 	})
 }
 
-// Draws every list of the page again
+// refresh redraws all tracked lists.
 func (p *page) refresh() {
 	p.views.Refresh()
 }
 
-// Keeps a list among those drawn again on every read
+// watch registers view for redraws on store or option updates.
 func (p *page) watch(view *cards.List) {
 	p.views.Add(view)
 	p.options.Watch(view)
 }
 
-// find returns the store with the name from the last read, or nil when that store is gone
+// find returns the named store from the last loaded state, or nil.
 func (p *page) find(name string) *secretsv1.Source {
 	for _, source := range p.state.GetSources() {
 		if source.GetName() == name {
@@ -445,7 +436,7 @@ func (p *page) find(name string) *secretsv1.Source {
 	return nil
 }
 
-// own returns the extras that the named store adds, or a Store with only the name when the store adds nothing
+// own returns UI customizations for the named store.
 func (p *page) own(name string) Store {
 	for _, store := range p.stores {
 		if store.Source == name {
@@ -455,7 +446,7 @@ func (p *page) own(name string) Store {
 	return Store{Source: name}
 }
 
-// change runs a store change with a busy note on the hub, then shows the result note and reads the stores again
+// change runs a store mutation with a busy indicator, displays its note, and reloads store state.
 func (p *page) change(call func() (*secretsv1.ChangeResponse, error), then func() tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, call, func(response *secretsv1.ChangeResponse) tea.Cmd {
@@ -467,7 +458,7 @@ func (p *page) change(call func() (*secretsv1.ChangeResponse, error), then func(
 	})
 }
 
-// steps returns the Page that runs the store steps
+// steps returns the Page context passed to store flows.
 func (p *page) steps() *Page {
 	return &Page{Kit: p.kit, Hub: p.hub, Profile: p.profile, page: p}
 }

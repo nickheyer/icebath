@@ -24,19 +24,19 @@ import (
 )
 
 const (
-	// Most bytes of an image or video read from anywhere
+	// maxMedia caps downloaded or local media file sizes at 50 MiB.
 	maxMedia = 50 << 20
-	// Agent some sites want before they hand out media
+	// Default User-Agent header sent when downloading remote media.
 	browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
 
 var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
 
-// videoTypes maps each video extension that the tool reads to its sent type.
+// videoTypes maps supported video file extensions to MIME types.
 var videoTypes = map[string]string{".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/mov", ".avi": "video/mp4", ".mkv": "video/mp4",
 	".mpeg": "video/mpeg", ".mpg": "video/mpeg"}
 
-// Bytes and type of the image a source names: a data: URL, an http(s) URL, or a file path or file:// URI on this machine
+// resolve loads and sniffs image bytes from a data URL, HTTP(S) URL, file URI, or local path.
 func (r *registrant) resolve(ctx context.Context, call *tools.Call, source string) ([]byte, string, error) {
 	source = strings.TrimSpace(source)
 	var data []byte
@@ -79,7 +79,7 @@ func (r *registrant) resolve(ctx context.Context, call *tools.Call, source strin
 	return nil, "", &prepError{"source is not a recognized image"}
 }
 
-// Bytes of a base64 data: URL, whatever type it claims
+// dataURL decodes a base64-encoded data: URL.
 func dataURL(source string) ([]byte, error) {
 	header, payload, _ := strings.Cut(source, ",")
 	if !strings.Contains(header, ";base64") {
@@ -98,8 +98,7 @@ func dataURL(source string) ([]byte, error) {
 	return data, nil
 }
 
-// file returns a local file's path and bytes, with ~ expanded and relative paths under the working directory. It refuses a file that the
-// tools guard against reads, such as a credential store.
+// file reads a local media file after expanding ~, resolving relative to cwd, and checking read permissions.
 func (r *registrant) file(call *tools.Call, source string) (string, []byte, error) {
 	if len(source) >= 7 && strings.EqualFold(source[:7], "file://") {
 		source = source[7:]
@@ -124,7 +123,7 @@ func (r *registrant) file(call *tools.Call, source string) (string, []byte, erro
 	return path, data, err
 }
 
-// Path with a leading ~ or ~user turned into that home folder
+// home expands a leading ~ or ~user prefix to the corresponding home directory.
 func home(path string) string {
 	if !strings.HasPrefix(path, "~") {
 		return path
@@ -142,11 +141,11 @@ func home(path string) string {
 	return filepath.Join(dir, rest)
 }
 
-// Kind of media a download fetches
+// kind configures download Accept headers and retry behavior for a media type.
 type kind struct {
 	label  string
 	accept string
-	// Retries every failure, not only those a later try may get past
+	// Retry all failures, including non-transient HTTP 4xx errors.
 	stubborn bool
 }
 
@@ -155,12 +154,12 @@ var (
 	videos = kind{label: "Video", accept: "video/*,*/*;q=0.8", stubborn: true}
 )
 
-// refusal refuses a download because retrying would fail the same way.
+// refusal represents a non-retryable download or policy error.
 type refusal struct{ text string }
 
 func (e *refusal) Error() string { return e.text }
 
-// Failed status of a download
+// status represents an HTTP error status returned during media download.
 type status struct {
 	code int
 	url  string
@@ -179,8 +178,7 @@ func (e *status) Error() string {
 	return fmt.Sprintf("%s '%d %s' for url '%s'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/%d", class, e.code, http.StatusText(e.code), e.url, e.code)
 }
 
-// Media at an address, tried up to three times. An image tries again only after a failure that may pass: the network, a rate limit or the
-// server. A video after any
+// download fetches remote media with up to three attempts and exponential backoff.
 func download(ctx context.Context, call *tools.Call, address string, media kind) ([]byte, error) {
 	limit := 60 * time.Second
 	if media == images {
@@ -208,7 +206,7 @@ func download(ctx context.Context, call *tools.Call, address string, media kind)
 	return nil, last
 }
 
-// One try at the media, stopped when no data comes for the time limit
+// fetch performs a single media HTTP request bounded by an idle read timeout.
 func fetch(ctx context.Context, call *tools.Call, address string, media kind, limit time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -273,7 +271,7 @@ func fetch(ctx context.Context, call *tools.Call, address string, media kind, li
 	}
 }
 
-// materialize returns the source's video and its type: a local file, or a file downloaded from an http(s) URL.
+// materialize loads video bytes and MIME type from a local path or HTTP(S) URL.
 func (r *registrant) materialize(ctx context.Context, call *tools.Call, source string) ([]byte, string, error) {
 	invalid := errors.New("Invalid video source. Provide an HTTP/HTTPS URL or a valid local file path.")
 	if path, data, err := r.file(call, source); err == nil {

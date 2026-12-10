@@ -14,19 +14,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folders a scan for repositories nested in a tree doesn't walk into
+// Directories skipped when scanning for nested repositories.
 var opaque = map[string]bool{
 	"node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".pytest_cache": true, ".mypy_cache": true,
 	".ruff_cache": true, ".tox": true, ".next": true, ".turbo": true, ".cache": true, ".gradle": true,
 }
 
-// Refs a worktree keeps of its own, which no branch may hold
+// Worktree-local ref namespaces checked for unmerged commits.
 var ownRefs = []string{"refs/worktree/", "refs/bisect/", "refs/rewritten/"}
 
-// Entries walked in one tree before a repository nested in it can no longer be ruled out
+// Maximum directory entries walked before assuming an ignored subtree may contain a repository.
 const scanEntries = 200_000
 
-// How a removal blocker keeps a tree
+// Removal blocker action codes.
 const (
 	KeepUnarchivable   = "keep-unarchivable"
 	KeepWorktreeRefs   = "keep-worktree-refs"
@@ -34,13 +34,13 @@ const (
 	KeepSubmoduleWork  = "keep-submodule-work"
 )
 
-// Why a tree may not be removed and how it is kept
+// RemovalBlock explains why removing a worktree would lose data.
 type RemovalBlock struct {
 	Action string
 	Reason string
 }
 
-// Environment of the read only runs that check a tree
+// checkEnv returns a lockless, hardened git environment for read-only checks.
 func checkEnv(ctx context.Context, tree string) (map[string]string, error) {
 	env, err := archiveEnv(ctx, tree, "")
 	if err != nil {
@@ -53,14 +53,14 @@ func checkGit(ctx context.Context, tree string, env map[string]string, args ...s
 	return archiveOK(ctx, tree, env, 2*time.Minute, nil, args...)
 }
 
-// Repositories nested in a tree, how many entries the scan walked, and whether it stopped at its limit
+// treeScan records nested repositories found while scanning a worktree.
 type treeScan struct {
 	embedded  []string
 	entries   int
 	truncated bool
 }
 
-// Notes the repositories nested below an ignored folder, links never followed
+// walk recursively searches an ignored directory for nested .git entries without following symlinks.
 func (s *treeScan) walk(tree, start string) {
 	stack := []string{start}
 	for len(stack) > 0 && !s.truncated {
@@ -86,7 +86,7 @@ func (s *treeScan) walk(tree, start string) {
 	}
 }
 
-// Ignored paths of the tree with whole ignored folders as one, through status when ls-files fails on them
+// ignored lists ignored paths in tree, falling back to git status if ls-files fails.
 func ignored(ctx context.Context, tree string, env map[string]string) ([]string, error) {
 	out, err := checkGit(ctx, tree, env, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z")
 	if err == nil {
@@ -114,7 +114,7 @@ func ignored(ctx context.Context, tree string, env map[string]string) ([]string,
 	return paths, nil
 }
 
-// Repositories nested in the tree, ignored or not, the ignored folders walked within the limit of entries
+// scanTree finds nested git repositories in tree (both untracked and ignored directories).
 func scanTree(ctx context.Context, tree string) (*treeScan, error) {
 	env, err := checkEnv(ctx, tree)
 	if err != nil {
@@ -152,7 +152,7 @@ func scanTree(ctx context.Context, tree string) (*treeScan, error) {
 	return s, nil
 }
 
-// Whether the text has a cased letter and every cased letter is lower case
+// lower reports whether s contains at least one cased rune and no uppercase or titlecase runes.
 func lower(s string) bool {
 	cased := false
 	for _, r := range s {
@@ -164,7 +164,7 @@ func lower(s string) bool {
 	return cased
 }
 
-// Blob hash git gives the data as the file of the path, raw or through its filters
+// blobHash computes the git blob hash for data, either raw or through repo filters.
 func blobHash(ctx context.Context, tree string, env map[string]string, data []byte, rel string, raw bool) string {
 	args := []string{"hash-object", "--stdin", "--path=" + rel}
 	if raw {
@@ -177,8 +177,7 @@ func blobHash(ctx context.Context, tree string, env map[string]string, data []by
 	return strings.TrimSpace(result.Stdout)
 }
 
-// Files git was told to overlook, skip-worktree and assume-unchanged, that differ on disk from the index. A sparse file not checked out
-// is no edit
+// hiddenEdits returns files marked skip-worktree or assume-unchanged with on-disk content differing from the index.
 func hiddenEdits(ctx context.Context, tree string, env map[string]string) ([]string, error) {
 	if env == nil {
 		var err error
@@ -234,7 +233,7 @@ func hiddenEdits(ctx context.Context, tree string, env map[string]string) ([]str
 	return edits, nil
 }
 
-// privateRefs returns the worktree's own refs with commits that are unreachable from every branch, tag, remote and archive
+// privateRefs returns worktree-local refs pointing to commits unreachable from any branch, tag, remote, or archive.
 func privateRefs(ctx context.Context, tree string) ([]string, error) {
 	env, err := checkEnv(ctx, tree)
 	if err != nil {
@@ -262,12 +261,10 @@ func privateRefs(ctx context.Context, tree string) ([]string, error) {
 	return private, nil
 }
 
-// Blocker returns why removing the tree would lose something that no branch or archive has: a submodule's work, a nested repository, its
-// own ref, or untracked files too large for its archive. It is nil when removal is safe. Anything that can't be checked keeps the tree,
-// including checks stopped when the context ends.
+// Blocker checks whether removing tree would lose submodules, nested repositories, private refs, or oversized untracked files.
 func Blocker(ctx context.Context, tree string, skipped []Skipped, gitlinks bool) *RemovalBlock {
 	unsure := func(err error) *RemovalBlock {
-		return &RemovalBlock{KeepUnarchivable, "icebath could not check that removing it is safe: " + strings.TrimRight(err.Error(), ".")}
+		return &RemovalBlock{KeepUnarchivable, "cannot verify safe removal: " + strings.TrimRight(err.Error(), ".")}
 	}
 	why, err := SubmoduleWork(ctx, tree, gitlinks)
 	if err != nil {
@@ -281,27 +278,27 @@ func Blocker(ctx context.Context, tree string, skipped []Skipped, gitlinks bool)
 		return unsure(err)
 	}
 	if len(s.embedded) > 0 {
-		return &RemovalBlock{KeepUnarchivable, fmt.Sprintf("it holds the repository %s, which cannot be archived", s.embedded[0])}
+		return &RemovalBlock{KeepUnarchivable, fmt.Sprintf("contains nested repository %s, which cannot be archived", s.embedded[0])}
 	}
 	if s.truncated {
-		return &RemovalBlock{KeepUnarchivable, fmt.Sprintf("it has over %s ignored entries, so a repository inside it cannot be ruled out", strs.Number(scanEntries))}
+		return &RemovalBlock{KeepUnarchivable, fmt.Sprintf("exceeds %s ignored entries, cannot rule out a nested repository", strs.Number(scanEntries))}
 	}
 	refs, err := privateRefs(ctx, tree)
 	if err != nil {
 		return unsure(err)
 	}
 	if len(refs) > 0 {
-		return &RemovalBlock{KeepWorktreeRefs, fmt.Sprintf("its own ref %s holds commits that no branch has", strs.And(refs))}
+		return &RemovalBlock{KeepWorktreeRefs, fmt.Sprintf("worktree ref %s contains commits not on any branch", strs.And(refs))}
 	}
 	if len(skipped) > 0 {
 		var paths []string
 		for _, s := range skipped {
 			paths = append(paths, s.Path)
 		}
-		return &RemovalBlock{KeepLargeUntracked, "untracked files larger than an archive takes: " + strs.And(paths)}
+		return &RemovalBlock{KeepLargeUntracked, "untracked files exceed the archive size limit: " + strs.And(paths)}
 	}
 	return nil
 }
 
-// Why removing a clean tree would lose something no branch holds, nil when it is safe
+// Blocked checks whether removing clean tree would lose data.
 func Blocked(tree string) *RemovalBlock { return Blocker(context.Background(), tree, nil, false) }

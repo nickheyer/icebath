@@ -11,18 +11,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 )
 
-// executions is the facet of the execution ledger: the executions that run agent work for sessions, and the receipt streams they write
-// their sessions through
+// executions manages the worker_executions ledger and receipt streams for active session work.
 type executions struct{ s *store }
 
-// Register inserts a registered execution of the kind on the session under the epoch, at sequence 0, keeping the digest of its secret.
-// An execution id, session id or secret that is not identity text and a kind that is not one of workers.Kinds are invalid_params
-// refusals before the store, also under a stale epoch. In one write it then runs the epoch fence, refuses a session the store does not
-// have as not_found and a generation other than the session's as stale_generation, and answers an existing row of the execution id with
-// itself when its session, generation, kind, epoch and secret are these, which is admission_conflict otherwise: the same registration
-// under a newer epoch is no replay, because only an adoption moves an execution to another epoch. Across the runtime lineage of the
-// session, idle refuses a queued, started or unknown input, any live execution refuses as stale_generation, and an input with an unknown
-// outcome refuses as unknown_execution
+// Register records a registered execution at sequence 0 with its secret digest after validating inputs and epoch fence.
+// Returns the existing record on matching idempotent replay, or refuses if lineage has pending/active work or another active execution.
 func (e executions) Register(ctx context.Context, epoch authority.Epoch, execution, session string, generation authority.Generation,
 	kind workers.Kind, secret string, idle bool) (workers.Record, error) {
 	if _, err := registration(execution, session, kind, secret); err != nil {
@@ -40,8 +33,7 @@ func (e executions) Register(ctx context.Context, epoch authority.Epoch, executi
 	return record, nil
 }
 
-// registration returns the digest a registration keeps of the secret, after the checks it runs before the store: the execution id, the
-// session id and the secret must be identity text and the kind one of workers.Kinds, each else an invalid_params refusal for its field
+// registration validates registration identity fields and returns the normalized secret digest before hitting the store.
 func registration(execution, session string, kind workers.Kind, secret string) (string, error) {
 	if err := authority.Identity("execution_id", execution); err != nil {
 		return "", err
@@ -55,9 +47,8 @@ func registration(execution, session string, kind workers.Kind, secret string) (
 	return workers.SecretDigest(secret)
 }
 
-// registerIn is Register inside a write that the caller runs, so a turn start can claim its session, move the turn generation and
-// register its execution in one transaction. It runs the checks of registration again before the epoch fence, and returns its refusals
-// plain: the caller returns typed(err, session) from its verb
+// registerIn executes Register inside an existing write transaction so turn admission can claim and register atomically.
+// Validates inputs before checking the epoch fence and returns plain errors for the caller to wrap via typed(err, session).
 func (s *store) registerIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoch, execution, session string,
 	generation authority.Generation, kind workers.Kind, secret string, idle bool) (workers.Record, error) {
 	digest, err := registration(execution, session, kind, secret)
@@ -86,7 +77,7 @@ func (s *store) registerIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoc
 		}
 		if !same || old.Session != session || old.Generation != generation || old.Kind != string(kind) || old.Epoch != epoch {
 			return workers.Record{}, fault.Refuse(fault.ReasonAdmissionConflict, "execution_id",
-				"another registration already holds this execution id")
+				"another registration already owns this execution ID")
 		}
 		return old.record()
 	}
@@ -104,7 +95,7 @@ func (s *store) registerIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoc
 		}
 		if waiting {
 			return workers.Record{}, fault.Refuse(fault.ReasonStaleGeneration, "session_id",
-				"inputs wait for the conversation of the session or run in it")
+				"session lineage has pending or active inputs")
 		}
 	}
 	states, err := workerStates(ctx, tx, lineageIDs(lineage))
@@ -113,7 +104,7 @@ func (s *store) registerIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoc
 	}
 	if len(states) > 0 {
 		return workers.Record{}, fault.Refuse(fault.ReasonStaleGeneration, "session_id",
-			"another execution holds the conversation of the session")
+			"another execution owns the session lineage")
 	}
 	unknown, err := admittedIn(ctx, tx, lineage, "unknown")
 	if err != nil {
@@ -121,7 +112,7 @@ func (s *store) registerIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoc
 	}
 	if unknown {
 		return workers.Record{}, fault.Refuse(fault.ReasonUnknownExecution, "session_id",
-			"an input to the conversation of the session has an unknown outcome")
+			"an input in the session lineage has an unknown outcome")
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO worker_executions (execution_id, session_id, kind, owner_epoch, generation, status,
 		adoption_digest) VALUES (?, ?, ?, ?, ?, 'registered', ?)`, execution, session, string(kind), int64(epoch), int64(generation),
@@ -132,13 +123,9 @@ func (s *store) registerIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoc
 		Status: string(workers.StatusRegistered), Digest: digest}.record()
 }
 
-// Adopt moves the execution under the epoch on proof of its secret: the secret a registration kept the digest of, or the claim of a
-// reserved execution. A secret that is not identity text is an invalid_params refusal before the store. In one write it then runs the
-// epoch fence and the assignment, refuses a terminal execution as stale_generation and a secret that does not prove the stored digest
-// as permission_denied, and refuses an execution reserved for an input that another epoch owns as stale_epoch: such an execution reports
-// to the epoch that reserved it and ends with it, so a late handshake can't make the input that takeover left unknown run again with
-// nobody to settle it. The one started or unknown input linked to the session at the generation and the old epoch moves to the epoch as
-// started, where two linked inputs are admission_conflict, and the execution runs under the epoch
+// Adopt transfers an execution to the current epoch after verifying the secret digest and running the epoch fence.
+// Fails if terminal (stale_generation), secret mismatches (permission_denied), or reserved under a different epoch (stale_epoch);
+// moves any matching linked started/unknown admission to the new epoch as started.
 func (e executions) Adopt(ctx context.Context, epoch authority.Epoch, execution, session string, generation authority.Generation,
 	secret string) (workers.Record, error) {
 	if _, err := workers.SecretDigest(secret); err != nil {
@@ -156,8 +143,7 @@ func (e executions) Adopt(ctx context.Context, epoch authority.Epoch, execution,
 	return record, nil
 }
 
-// adoptIn is Adopt inside a write that the caller runs, so an adoption joins the transaction that needs it. It refuses a secret that is
-// not identity text before the epoch fence, and returns its refusals plain: the caller returns typed(err, session) from its verb
+// adoptIn executes Adopt inside an existing write transaction, validating secret before the epoch fence.
 func (s *store) adoptIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoch, execution, session string,
 	generation authority.Generation, secret string) (workers.Record, error) {
 	if _, err := workers.SecretDigest(secret); err != nil {
@@ -210,8 +196,7 @@ func (s *store) adoptIn(ctx context.Context, tx *sql.Tx, epoch authority.Epoch, 
 	return row.record()
 }
 
-// movedOne returns the error of the statement, and a stale_generation refusal for the field when the statement changed a number of
-// rows other than one
+// movedOne turns a SQLite update affecting != 1 row into a stale_generation refusal for field.
 func movedOne(result sql.Result, err error, field, detail string) error {
 	if err != nil {
 		return err
@@ -226,7 +211,7 @@ func movedOne(result sql.Result, err error, field, detail string) error {
 	return nil
 }
 
-// executionOf returns the execution with the id as the shared steps read it, and false when the store has none
+// executionOf scans an execution record by id using shared execution columns, or returns false if not found.
 func executionOf(ctx context.Context, q querier, id string) (executionRow, bool, error) {
 	var r executionRow
 	var epoch, generation int64
@@ -243,20 +228,18 @@ func executionOf(ctx context.Context, q querier, id string) (executionRow, bool,
 	return r, true, nil
 }
 
-// record returns the execution as the contract answers it, without the digest of its secret. The schema keeps a kind, a status and a
-// place in the stream that pass the check, so a row that fails it was written past the store and is refused as storage_unavailable
+// record builds the public workers.Record omitting the secret digest and rejecting invalid persisted enum or stream values.
 func (r executionRow) record() (workers.Record, error) {
 	record := workers.Record{Execution: r.ID, Session: r.Session, Kind: workers.Kind(r.Kind), Epoch: r.Epoch, Generation: r.Generation,
 		Status: workers.Status(r.Status), Sequence: r.Sequence}
 	if err := record.Check(); err != nil {
 		return workers.Record{}, fault.Refuse(fault.ReasonStorageUnavailable, "worker_executions",
-			"a stored execution has a kind, a status or a place in its stream that the store never writes")
+			"a stored execution has an unrecognized kind, status, or stream sequence")
 	}
 	return record, nil
 }
 
-// admittedIn reports whether an input with one of the statuses waits for, runs in or ran in a session of the runtime lineage. The ids go
-// in as one JSON list, and the lookup is one probe of the pending index per session
+// admittedIn reports whether any session in lineage has an admission in statuses via a JSON list and pending-index probe.
 func admittedIn(ctx context.Context, q querier, lineage map[string]bool, statuses ...string) (bool, error) {
 	listed, err := idList(lineage)
 	if err != nil {

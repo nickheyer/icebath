@@ -11,8 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// Keeps excludes the profile's agent desktop folder from every backup, because its browser has the desktop's cookies and saved passwords.
-// It also excludes the installed desktop package record, because that record describes this computer.
+// Keeps excludes the desktop state directory (which contains browser cookies and passwords) and the host package record from backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "bot-desktop", Kind: backup.Never}, {Path: "bot-desktop-packages.txt", Shared: true, Kind: backup.Never}}
 }

@@ -12,16 +12,16 @@ type checks struct {
 	packs *packs.Packs
 }
 
-// Whether others can swap the programs the design packs run as the user: Impeccable's engine, which its checks run on every write
+// registerSecurity registers checks for writable Impeccable engine binaries.
 func registerSecurity(registry *security.Registry, p *packs.Packs) {
 	registry.Register(checks{packs: p})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "design.engine", Title: "The engine of Impeccable", Run: c.engine}}
+	return []security.Check{{Name: "design.engine", Title: "Impeccable engine", Run: c.engine}}
 }
 
-// Whether the engine of Impeccable found here, or the folder it lies in, may be changed by others, while Impeccable is on
+// engine checks whether the active Impeccable engine binary or its parent folder can be modified by other users.
 func (c checks) engine(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !packs.On(cfg, packs.Impeccable) {
 		return nil, nil
@@ -30,5 +30,5 @@ func (c checks) engine(ctx context.Context, cfg *config.Config) ([]security.Find
 	if err != nil || found.Program == "" {
 		return nil, nil
 	}
-	return security.Swappable(found.Program, "engine_", "the engine of Impeccable")
+	return security.Swappable(found.Program, "engine_", "the Impeccable engine")
 }

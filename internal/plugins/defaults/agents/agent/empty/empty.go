@@ -7,39 +7,38 @@ import (
 )
 
 const (
-	// Times a streak of replies with nothing in them is asked again while an attempt costs less than the threshold, and once one costs as
-	// much
+	// Default retry limits for consecutive empty replies: 3 normally, 1 when an attempt reaches the cost threshold.
 	Retries = 3
 	Costly  = 1
-	// Times a reply of reasoning alone is asked to go on to its answer before it counts as nothing
+	// Maximum reasoning-only continuations before counting as an empty reply.
 	Prefills = 2
-	// First wait before a reply is asked again, doubled with each retry up to the longest, each up to half as long again at random
+	// Exponential backoff parameters for empty-reply retries.
 	first   = 5 * time.Second
 	longest = time.Minute
 	jitter  = 0.5
 )
 
-// Dollars one attempt must cost for the streak to be asked again once alone, while no setting says
+// Threshold is the default per-attempt USD cost at or above which retries drop to Costly.
 var Threshold = big.NewRat(1, 4)
 
-// One reply in a streak that came back with nothing in it
+// Attempt records one empty reply in a retry streak.
 type Attempt struct {
-	// Model and provider that answered, and why the model said it stopped
+	// Model, provider, and finish reason reported for the attempt.
 	Model, Provider, Finish string
-	// Counted reports that the reply included its token usage, and Nothing that the usage was zero tokens, reasoning included
+	// Counted reports whether token usage was included; Nothing reports zero generated tokens (including reasoning).
 	Counted, Nothing bool
-	// Something of the reply was seen as it came, such as its reasoning, though it ended with nothing
+	// Seen reports whether any streamed output (such as reasoning) arrived before the empty finish.
 	Seen bool
 }
 
-// The replies with nothing in them of one reply of the agent, in a row, and what they cost
+// Streak tracks consecutive empty replies and their cumulative cost within a turn.
 type Streak struct {
 	attempts []Attempt
 	cost     *big.Rat
 	retries  int
 }
 
-// Records one reply with nothing in it at its cost, nil where it is not known. A streak not asked again yet starts again
+// Record appends an empty-reply attempt and adds its cost if known, starting a fresh streak when retries == 0.
 func (s *Streak) Record(attempt Attempt, cost *big.Rat) {
 	if s.retries == 0 {
 		s.attempts, s.cost = nil, nil
@@ -53,23 +52,23 @@ func (s *Streak) Record(attempt Attempt, cost *big.Rat) {
 	}
 }
 
-// Counts one more time the streak was asked again, and gives the count
+// Retried increments and returns the retry counter.
 func (s *Streak) Retried() int {
 	s.retries++
 	return s.retries
 }
 
-// Times the streak was asked again so far
+// Retries returns the number of retries recorded in the current streak.
 func (s *Streak) Retries() int {
 	return s.retries
 }
 
-// A reply with something in it, or a fallback taking over, ends the streak
+// Reset clears the streak after a non-empty reply or fallback switch.
 func (s *Streak) Reset() {
 	s.attempts, s.cost, s.retries = nil, nil, 0
 }
 
-// What the replies of the streak cost in dollars together, nil where nothing of it is known
+// Cost returns the cumulative USD cost of the streak, or nil if unknown.
 func (s *Streak) Cost() *big.Rat {
 	if s.cost == nil || s.cost.Sign() <= 0 {
 		return nil
@@ -77,9 +76,8 @@ func (s *Streak) Cost() *big.Rat {
 	return s.cost
 }
 
-// Deterministic reports whether the same request keeps returning the same empty reply, so retrying will not help: two or more replies, all
-// from the same model, provider and finish reason, where each reported zero generated tokens, or none reported its usage and nothing from
-// any reply was seen while it streamed. It returns false while the guard is off.
+// Deterministic reports whether two or more consecutive empty replies share the same signature and produced zero tokens or no streamed output.
+// Returns false when the guard is disabled.
 func (s *Streak) Deterministic(on bool) bool {
 	if !on || len(s.attempts) < 2 {
 		return false
@@ -94,8 +92,7 @@ func (s *Streak) Deterministic(on bool) bool {
 	return same && (counted || unseen)
 }
 
-// Times a streak whose last reply cost the amount is asked again: Retries, Costly where one attempt costs the threshold or more; Retries
-// while the guard is off or the cost is not known
+// Budget returns the retry limit: Costly if cost meets threshold when enabled, otherwise Retries.
 func Budget(on bool, cost, threshold *big.Rat) int {
 	if !on || cost == nil || threshold == nil || threshold.Sign() <= 0 {
 		return Retries
@@ -106,7 +103,7 @@ func Budget(on bool, cost, threshold *big.Rat) int {
 	return Retries
 }
 
-// Limit returns the dollar threshold, or Threshold for a number that is not finite or not above zero.
+// Limit converts usd to *big.Rat, falling back to Threshold if non-positive or non-finite.
 func Limit(usd float64) *big.Rat {
 	limit := new(big.Rat)
 	if limit.SetFloat64(usd) == nil || limit.Sign() <= 0 {
@@ -115,7 +112,7 @@ func Limit(usd float64) *big.Rat {
 	return limit
 }
 
-// Wait before the retry of the count, counted from 1: 5 seconds doubled with each up to a minute, up to half as long again at random
+// Wait returns the jittered backoff delay for 1-based retry n (5s doubling up to 1m, plus up to 50% jitter).
 func Wait(n int) time.Duration {
 	delay := min(first<<min(max(n-1, 0), 8), longest)
 	return delay + time.Duration(rand.Float64()*jitter*float64(delay))

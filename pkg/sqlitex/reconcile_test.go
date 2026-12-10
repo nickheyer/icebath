@@ -17,10 +17,10 @@ func TestColumnsAddedWithTheirLinks(t *testing.T) {
 		child string
 		added []string
 	}{
-		"a link of the column's own": {`CREATE TABLE IF NOT EXISTS child (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES parent(id), note TEXT NOT NULL DEFAULT '');`,
+		"inline column REFERENCES": {`CREATE TABLE IF NOT EXISTS child (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES parent(id), note TEXT NOT NULL DEFAULT '');`,
 			[]string{"child.parent_id", "child.note"}},
-		"a link of the table's": {`CREATE TABLE IF NOT EXISTS child (id TEXT PRIMARY KEY, parent_id TEXT, FOREIGN KEY (parent_id) REFERENCES parent(id));`, nil},
-		"a link of two columns": {`CREATE TABLE IF NOT EXISTS child (id TEXT PRIMARY KEY, parent_id TEXT, other TEXT,
+		"table-level FOREIGN KEY": {`CREATE TABLE IF NOT EXISTS child (id TEXT PRIMARY KEY, parent_id TEXT, FOREIGN KEY (parent_id) REFERENCES parent(id));`, nil},
+		"composite FOREIGN KEY": {`CREATE TABLE IF NOT EXISTS child (id TEXT PRIMARY KEY, parent_id TEXT, other TEXT,
 			FOREIGN KEY (parent_id, other) REFERENCES parent(id, id));`, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -38,17 +38,17 @@ func TestColumnsAddedWithTheirLinks(t *testing.T) {
 			}
 			plan, err := Reconcile(ctx, db, want)
 			if tc.added == nil {
-				// A file the link can't be added to is of another layout at once, not after its columns were added without the link
+				// Non-addable foreign keys must fail immediately with *Mismatch without adding partial columns.
 				if _, other := errors.AsType[*Mismatch](err); !other {
-					t.Fatalf("reconciled with the plan %+v and the error %v", plan, err)
+					t.Fatalf("Reconcile = (%+v, %v); expected *Mismatch", plan, err)
 				}
 				return
 			}
 			if err != nil || !slices.Equal(plan.Added, tc.added) {
-				t.Fatalf("added %v with the error %v", plan.Added, err)
+				t.Fatalf("Reconcile added %v (err=%v); expected %v", plan.Added, err, tc.added)
 			}
 			if again, err := Inspect(ctx, db, want); err != nil || len(again.Added)+len(again.Missing)+len(again.Dropped) > 0 {
-				t.Fatalf("the reconciled file still takes %+v, with the error %v", again, err)
+				t.Fatalf("post-reconcile Inspect = (%+v, %v); expected empty plan", again, err)
 			}
 		})
 	}
@@ -59,7 +59,7 @@ func TestColumnDefinitionsRead(t *testing.T) {
 		CHECK (a <> b))`)
 	if len(definitions) != 3 || definitions["check"].text != `"check" TEXT` || definitions["a"].links || !definitions["b"].links ||
 		definitions["a"].collation != "nocase" || !slices.Equal(checks, []string{"a < > b"}) {
-		t.Fatalf("read %+v with the table's rules %v", definitions, checks)
+		t.Fatalf("parseTable = (%+v, %v)", definitions, checks)
 	}
 }
 
@@ -72,9 +72,9 @@ func TestDamagedKinds(t *testing.T) {
 		"database": {append([]byte("SQLite format 3\x00"), make([]byte, 100)...), ""},
 		"empty":    {nil, ""},
 		"zeroed":   {make([]byte, 100000), Zeroed},
-		// A file that only starts with zero bytes holds something else, and is kept under the name that says so
+		// Files that only start with NUL bytes are classified as NotADatabase rather than Zeroed.
 		"starts with zeros": {append(make([]byte, 70000), []byte("notes")...), NotADatabase},
-		"text":              {[]byte("hello, this is no database"), NotADatabase},
+		"text":              {[]byte("hello, not a database"), NotADatabase},
 		"short":             {[]byte("hi"), NotADatabase},
 	} {
 		path := filepath.Join(dir, name)

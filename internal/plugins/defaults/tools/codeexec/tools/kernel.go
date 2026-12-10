@@ -30,19 +30,18 @@ import (
 )
 
 const (
-	// Staging folders of kernels, in the profile's scratch folder, whose pruning takes one a crash left
+	// Staging directory prefix in profile scratch storage.
 	stagingPrefix = "icebath_kernel_"
-	// Longest temp folder a socket is made in, past which /tmp is used, so the socket's path stays within what the system allows
+	// Max directory path length before falling back to /tmp for Unix socket paths.
 	socketDirMax = 50
 )
 
-// What a kernel serves: the session that owns it, the mode, interpreter and folder it runs in, and the tools its module calls
+// key uniquely identifies a persistent session kernel.
 type key struct {
 	owner, mode, python, cwd, tools string
 }
 
-// One cell's tool authority: the call that runs the cell, which every tool call of the cell goes out under, refused once the cell settled,
-// and where the data use limits of what those calls returned are kept
+// authority binds RPC tool dispatch to the currently executing cell.
 type authority struct {
 	ctx    context.Context
 	call   *tools.Call
@@ -53,24 +52,21 @@ type authority struct {
 
 func (a *authority) dispatch(r *registrant, name string, args json.RawMessage) string {
 	if !a.active.Load() {
-		return tools.ErrorResult(errors.New("No active execute_code cell: the cell this kernel call belonged to has settled, so its tool authority is " +
-			"retired."))
+		return tools.ErrorResult(errors.New("No active execute_code cell: the cell for this kernel call has already finished."))
 	}
 	result, uses := r.invoke(a.ctx, a.call, name, args, a.calls.Add(1))
 	a.reads.add(uses)
 	return result
 }
 
-// invoke runs a script's tool call the same way the agent runs tool calls, and returns the full result with the data use limits of what it
-// read
+// invoke executes a tool call from a script and returns its result and data-use labels.
 func (r *registrant) invoke(ctx context.Context, parent *tools.Call, name string, args json.RawMessage, n int64) (string, []string) {
 	call := &tools.Call{Name: name, RawArgs: string(args), ToolCallID: fmt.Sprintf("%s_exec_%d", cmp.Or(parent.ToolCallID, "execute_code"), n),
 		SessionID: parent.SessionID, Env: parent.Env}
 	return r.registry.Invoke(ctx, call), call.DataUse
 }
 
-// Data use limits of what the tool calls of code returned, kept as long as the code can read what they returned: a kernel's for the state
-// all its cells share, so every cell's call carries the limits of what an earlier cell left in it
+// reads tracks data-use labels accumulated across all cells in a persistent kernel.
 type reads struct {
 	mu  sync.Mutex
 	use []string
@@ -85,7 +81,7 @@ func (r *reads) add(uses []string) {
 	r.mu.Unlock()
 }
 
-// Adds the limits kept to those of the call that ran the code
+// onto propagates accumulated data-use labels onto the parent execute_code call.
 func (r *reads) onto(call *tools.Call) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -94,7 +90,7 @@ func (r *reads) onto(call *tools.Call) {
 	}
 }
 
-// Reply of a kernel to one cell, or what the host made of its end
+// reply represents a single cell execution response from the Python kernel.
 type reply struct {
 	Status         string `json:"status"`
 	Stdout         string `json:"stdout"`
@@ -105,7 +101,7 @@ type reply struct {
 	Spill          string `json:"stdout_spill_path"`
 }
 
-// Bytes kept up to a cap, drained as text
+// bounded captures stream output up to a byte cap.
 type bounded struct {
 	mu    sync.Mutex
 	data  []byte
@@ -126,10 +122,10 @@ func (b *bounded) drain() string {
 	return text
 }
 
-// A Python process of this machine keeping one session's state across calls, served tool calls over its socket
+// localKernel manages a persistent local Python process and its RPC socket.
 type localKernel struct {
 	key key
-	// One cell at a time
+	// Serializes cell execution.
 	run sync.Mutex
 
 	mu       sync.Mutex
@@ -144,11 +140,11 @@ type localKernel struct {
 	stop     chan struct{}
 	stopped  sync.Once
 	budget   *budget
-	// Index of the budget's log the running cell's calls start at
+	// Starting index in budget.log for the active cell.
 	cellStart int
 	count     int
 
-	// Under the registrant's lock
+	// Protected by registrant.kernels.mu.
 	attached int
 	pinned   bool
 	used     time.Time
@@ -166,7 +162,7 @@ func newKernel(k key) *localKernel {
 		raw: bounded{limit: maxStdout}, stderr: bounded{limit: maxStderr}}
 }
 
-// Whether a kernel that was started has ended. One still starting has not
+// dead reports whether a started kernel process has exited.
 func (k *localKernel) dead() bool {
 	p := k.proc.Load()
 	if p == nil {
@@ -176,7 +172,7 @@ func (k *localKernel) dead() bool {
 	return exited
 }
 
-// Kills the kernel's process group, closes its socket and removes its staging folder
+// teardown terminates the kernel process tree, closes its socket, and removes its staging directory.
 func (k *localKernel) teardown() {
 	k.stopped.Do(func() { close(k.stop) })
 	if p := k.proc.Load(); p != nil {
@@ -203,7 +199,7 @@ func (k *localKernel) teardown() {
 	}
 }
 
-// Folder a socket is made in, short enough for the length a socket path may have
+// socketDir returns a temporary directory short enough for Unix domain socket path limits.
 func socketDir() string {
 	if runtime.GOOS == "darwin" {
 		return "/tmp"
@@ -214,7 +210,7 @@ func socketDir() string {
 	return "/tmp"
 }
 
-// Listens for the module's calls: on loopback TCP on Windows, otherwise on a socket only its owner may open
+// bind creates the RPC listener on loopback TCP (Windows) or a 0600 Unix socket.
 func (k *localKernel) bind() (string, error) {
 	if windows {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -244,7 +240,7 @@ func (k *localKernel) bind() (string, error) {
 	return path, nil
 }
 
-// Stages the runner and the tools module, opens the socket and starts the kernel as the leader of an owned group
+// spawn writes the runner and tools module, binds RPC, and starts the local kernel process.
 func (r *registrant) spawn(call *tools.Call, k *localKernel, python, cwd string, set []string, maxCalls int) error {
 	cfg := call.Env.Config
 	dir, err := os.MkdirTemp(terminal.Scratch(cfg.ProfileDir(cfg.Profile())), stagingPrefix)
@@ -309,7 +305,7 @@ func (r *registrant) spawn(call *tools.Call, k *localKernel, python, cwd string,
 	return nil
 }
 
-// Serves the module's calls for the kernel's life, each going out under the cell that runs
+// serve handles incoming RPC tool calls for the lifetime of the kernel.
 func (k *localKernel) serve(r *registrant, ln net.Listener) {
 	run := func(_ context.Context, name string, args json.RawMessage) string {
 		a := k.authority.Load()
@@ -325,7 +321,7 @@ func (k *localKernel) serve(r *registrant, ln net.Listener) {
 	}
 }
 
-// Whatever bytes arrive, up to n, nil at the end of the stream
+// readSome reads up to n bytes from f, returning nil on EOF or error.
 func readSome(f *os.File, n int) []byte {
 	p := make([]byte, n)
 	for {
@@ -339,7 +335,7 @@ func readSome(f *os.File, n int) []byte {
 	}
 }
 
-// Splits the kernel's stdout into the replies the sentinel frames and the bytes written past them, which count as the running cell's
+// readStdout demultiplexes sentinel-framed cell replies from raw stdout bytes.
 func (k *localKernel) readStdout(f *os.File) {
 	defer f.Close()
 	marker := []byte("\n" + k.sentinel + " ")
@@ -401,14 +397,14 @@ func (k *localKernel) readStderr(f *os.File) {
 	}
 }
 
-// Kernels of the process, idle ones reaped
+// kernels tracks active local Python kernels and runs the idle reaper.
 type kernels struct {
 	mu      sync.Mutex
 	held    map[key]*localKernel
 	reaping bool
 }
 
-// Kernels nobody uses idle past their limit, taken out of the table. Mu held
+// idle removes and returns unattached kernels that exceed their idle timeout (caller must lock ks.mu).
 func (ks *kernels) idle(now time.Time) []*localKernel {
 	var out []*localKernel
 	for k, kernel := range ks.held {
@@ -420,7 +416,7 @@ func (ks *kernels) idle(now time.Time) []*localKernel {
 	return out
 }
 
-// Tears down every kernel whose owner pick accepts, every kernel when pick is nil
+// shutdown tears down kernels matching pick (or all kernels if pick is nil).
 func (ks *kernels) shutdown(pick func(owner string) bool) {
 	ks.mu.Lock()
 	var doomed []*localKernel
@@ -436,7 +432,7 @@ func (ks *kernels) shutdown(pick func(owner string) bool) {
 	}
 }
 
-// Takes the kernel out of the table when it still holds it, then tears it down
+// discard removes kernel from ks.held and tears it down.
 func (ks *kernels) discard(kernel *localKernel) {
 	ks.mu.Lock()
 	if ks.held[kernel.key] == kernel {
@@ -446,8 +442,7 @@ func (ks *kernels) discard(kernel *localKernel) {
 	kernel.teardown()
 }
 
-// Kernel for the key, a new one when there is none or reset asks for it or the old one died, the idle reaped and the least recently used
-// past the cap of kernels torn down. Whether the state of an old one was lost
+// acquire returns an existing or new kernel for k, evicting idle and LRU unpinned kernels past the cap.
 func (r *registrant) acquire(call *tools.Call, k key, reset, pinned bool) (*localKernel, bool) {
 	cfg := call.Env.Config
 	limit, idle := cfg.GetInt(codeconfig.MaxSessionKernels), cfg.GetDuration(codeconfig.KernelIdleTimeout)
@@ -494,7 +489,7 @@ func (r *registrant) acquire(call *tools.Call, k key, reset, pinned bool) (*loca
 	return kernel, reseted
 }
 
-// Lets the call's hold on the kernel go, tearing it down when it was replaced meanwhile and nobody else holds it
+// detach releases a call's reference to kernel, tearing it down if it was already replaced.
 func (r *registrant) detach(kernel *localKernel) {
 	ks := &r.kernels
 	ks.mu.Lock()
@@ -507,7 +502,7 @@ func (r *registrant) detach(kernel *localKernel) {
 	}
 }
 
-// Starts the reaper once a kernel exists, until none is left
+// startReaper launches the background reaper goroutine if not already running.
 func (r *registrant) startReaper() {
 	ks := &r.kernels
 	ks.mu.Lock()
@@ -519,8 +514,7 @@ func (r *registrant) startReaper() {
 	go r.reap()
 }
 
-// Reaps idle kernels and marks the staging folders of the others fresh, which keeps them from the pruning of the scratch folder that takes
-// those a crash left, as often as the shortest idle limit allows, between 30 seconds and 5 minutes
+// reap periodically stops idle kernels and touches active staging directories to prevent scratch cleanup.
 func (r *registrant) reap() {
 	ks := &r.kernels
 	for {
@@ -557,8 +551,7 @@ func (r *registrant) reap() {
 	}
 }
 
-// Marks the staging folder of a running kernel as written now, so the pruning of the profile's scratch folder, which takes a folder a
-// crash left once it sat idle a day, never takes one a kernel still imports its module from
+// fresh updates the staging directory timestamp so scratch pruning does not delete active kernel files.
 func (k *localKernel) fresh(now time.Time) {
 	k.mu.Lock()
 	dir := k.dir
@@ -568,7 +561,7 @@ func (k *localKernel) fresh(now time.Time) {
 	}
 }
 
-// Options of one cell
+// cellRun configures a single script execution.
 type cellRun struct {
 	python, cwd string
 	set         []string
@@ -577,7 +570,7 @@ type cellRun struct {
 	reset       bool
 }
 
-// Runs the code as one cell of the session's kernel of the mode, interpreter, folder and tools, so its state carries over to the next call
+// local runs code in a persistent local kernel for the session.
 func (r *registrant) local(ctx context.Context, call *tools.Call, code string, c cellRun) string {
 	set := slices.Sorted(slices.Values(c.set))
 	k := key{owner: owner(call), mode: mode(call.Env.Config), python: c.python, cwd: c.cwd, tools: strings.Join(set, "\x00")}
@@ -640,7 +633,7 @@ func (r *registrant) cell(ctx context.Context, call *tools.Call, kernel *localKe
 	return tools.JSON(r.settle(ctx, call, kernel, status, got, c, set, start, reused, reseted)), nil
 }
 
-// Result of a settled cell, the kernel torn down where its state can't be trusted any more
+// settle builds the tool result for a completed cell and tears down the kernel if state is compromised.
 func (r *registrant) settle(ctx context.Context, call *tools.Call, kernel *localKernel, status string, got reply, c cellRun, set []string,
 	start time.Time, reused, reseted bool) result {
 	cfg := call.Env.Config
@@ -699,7 +692,7 @@ func (r *registrant) settle(ctx context.Context, call *tools.Call, kernel *local
 	return res
 }
 
-// Seconds of a limit as messages quote it, without a fraction for a whole number
+// seconds formats a duration in seconds without trailing zeros.
 func seconds(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
 }

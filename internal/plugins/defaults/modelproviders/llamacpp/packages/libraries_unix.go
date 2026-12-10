@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Files of each system library a backend loads, the first part of a name ending in * standing for any version
+// libraryFiles maps backend dependency names to shared library glob patterns.
 var libraryFiles = map[string][]string{
 	"cuda":      {"libcuda.so.1", "libcuda.so"},
 	"vulkan":    {"libvulkan.so.1", "libvulkan.so"},
@@ -21,7 +21,7 @@ var libraryFiles = map[string][]string{
 	"opencl":    {"libOpenCL.so.1", "libOpenCL.so"},
 }
 
-// Whether the system has the library the backends name so, in a folder its loader searches
+// Library reports whether the named system library exists in standard search paths.
 func Library(name string) bool {
 	for _, dir := range libraryDirs() {
 		for _, file := range libraryFiles[name] {
@@ -33,8 +33,7 @@ func Library(name string) bool {
 	return false
 }
 
-// Folders the system's loader searches: those LD_LIBRARY_PATH names, those of ld.so.conf and the files it includes, the usual ones of
-// each architecture, WSL's folder of the Windows driver, ROCm's own, and on Android and Termux the system's and Termux's
+// libraryDirs returns deduplicated directories searched for shared libraries (LD_LIBRARY_PATH, ld.so.conf, standard, WSL, ROCm, and Termux paths).
 func libraryDirs() []string {
 	dirs := filepath.SplitList(os.Getenv("LD_LIBRARY_PATH"))
 	confs, _ := filepath.Glob("/etc/ld.so.conf.d/*.conf")

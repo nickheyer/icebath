@@ -16,7 +16,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               commandcodeconfig.ChatName,
 		Shape:              shape,
 		DisplayName:        commandcodeconfig.ChatTitle,
-		Description:        "Many companies' models behind one API key",
+		Description:        "Multiple providers behind a single API key",
 		SignupURL:          "https://commandcode.ai/",
 		BaseURL:            commandcodeconfig.ChatBaseURL,
 		BaseURLEnv:         commandcodeconfig.ChatBaseURLEnv,
@@ -30,7 +30,7 @@ func (specs) Specs() []provider.Spec {
 	}, {
 		Name:               commandcodeconfig.AnthropicName,
 		DisplayName:        commandcodeconfig.AnthropicTitle,
-		Description:        "Models that answer the Anthropic Messages API, with a CommandCode key",
+		Description:        "Anthropic Messages models via CommandCode",
 		SignupURL:          "https://commandcode.ai/",
 		BaseURL:            commandcodeconfig.AnthropicBaseURL,
 		BaseURLEnv:         commandcodeconfig.AnthropicBaseURLEnv,

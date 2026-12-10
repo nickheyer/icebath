@@ -25,72 +25,69 @@ import (
 )
 
 const (
-	// maxOutput is the memory budget for a job's retained output, in characters: older output is dropped past it, and the processes screen
-	// shows what is retained.
+	// maxOutput is the per-job retained character budget; older output is dropped past this limit.
 	maxOutput = 200_000
-	// Output tail a completion notice carries by default
+	// Default trailing character count included in completion notices.
 	completionChars = 2000
-	// Finished jobs stay listed this long
+	// Retention period for finished jobs.
 	finishedTTL = 30 * time.Minute
-	// Jobs tracked before the oldest finished one is dropped
+	// Maximum tracked jobs before pruning the oldest finished entry.
 	maxJobs = 64
-	// Output read after a stop was asked, past which the reader gives up on a descendant that keeps writing
+	// Maximum post-exit output bytes drained if a descendant leaves stdout open.
 	finalDrainMax = 1 << 20
-	// Wait for the reader's last drain once the direct child exited
+	// Timeout waiting for final drain after the direct child exits.
 	finalDrainWait = time.Second
 )
 
-// Fixed head of the line a background job prints just before its command
+// Prefix of the startup marker line emitted immediately before a background command.
 const startPrefix = "__icebath_start_"
 
-// Purpose a background job's process is kept under in this process's record and stamped with
+// Ledger purpose tag recorded for background job processes.
 const backgroundPurpose = "terminal-background"
 
-// Most start-up output held while the start line is awaited
+// Maximum startup output buffered while waiting for the startup marker.
 const startupHeadMax = 256 * 1024
 
-// Where a job's completion and other notices go, each whole: the text the model reads, the title the user sees and what kind of notice it
-// is. An error when they can't be taken
+// Deliver sends a job notice to its target session.
 type Deliver func(notice tools.Notice) error
 
-// A command running in the background, what process_manage reads, waits on, writes to and kills
+// Job tracks a background command managed by process_manage.
 type Job struct {
 	ID      string
 	Command string
-	// Session that started it, whose agent its notices reach, and the profile it ran for
+	// Owning session ID and profile configuration.
 	Session string
 	Config  *config.Config
 	Cwd     string
 	Pid     int
-	// Its process on this machine, its pseudo terminal, or the environment of the sandbox it runs in
+	// Execution handle: host process, PTY, or sandbox environment.
 	proc *HostProc
 	pty  *ptyProc
 	env  Environment
-	// Start time of its process, to tell it from a later process given the same pid
+	// Process start timestamp to detect PID reuse.
 	start     int64
 	StartedAt time.Time
-	// Process was recovered after icebath restarted, its handles gone
+	// Process recovered after an icebath restart without live handles.
 	Detached bool
-	// Pid is one of this machine, not of a sandbox
+	// True if Pid is a host PID rather than a sandbox PID.
 	hostPid bool
-	// Survives the end of its session
+	// Survives session release.
 	Persist bool
-	// Task of the agent that started it and the tool call that did, empty for one recovered after icebath restarted
+	// Originating agent task and tool call ID; empty for recovered jobs.
 	Task string
 	Call string
-	// Data use limits of the content the turn that wrote its command had read
+	// Data-use restrictions active when the command was issued.
 	DataUse []string
-	// Line naming the subagent that started it, which its notices carry to the agent that delegated to it. Empty for a job of the
-	// session's own agent
+	// Subagent attribution line for notices forwarded to a delegating agent; empty for session-owned jobs.
 	Attribution string
-	// Why pty=true was not honoured
+	// Reason a pty=true request used pipe fallback.
 	ptyFallback string
-	// Started through a wsl launcher, whose pid is the launcher's
+	// True when launched via wsl/wsl.exe.
 	wsl bool
-	// Transient systemd scope it runs in, and whether stopping it failed so a kill must try again
+	// Transient systemd scope unit and whether stopping it failed and needs a retry.
 	unit         string
 	scopePending bool
-	// Held by a write to its stdin from the check of the text to the write, and the text sent to its stdin so far, newest last
+	// Serializes stdin validation and writes; typed tracks recent stdin history.
 	typing sync.Mutex
 	typed  string
 
@@ -98,18 +95,18 @@ type Job struct {
 	exited   bool
 	exitedAt time.Time
 	code     *int
-	// How it ended: exited, killed, lost or failed_start, and what killed it
+	// Exit reason (exited, killed, lost, or failed_start) and termination source.
 	reason string
 	source string
-	// Output kept, masked as it arrives by the scrubber of the profile that started the job, so no cut of it splits a held value
+	// Retained output, masked incrementally by the profile scrubber.
 	output string
 	total  int
 	scrub  *scrubber
-	// Note of the subagent that handed it over
+	// Handoff note provided by a transferring subagent.
 	handoff string
-	// When the reader was first asked for its last drain once the direct child exited, zero before
+	// Timestamp when final drain was first requested after child exit.
 	drainAsked time.Time
-	// Tail the processes screen was last shown and the output it was cut from, by the characters written and the length kept then
+	// Cached ANSI-stripped output for the processes screen, invalidated on change.
 	shown      string
 	shownTotal int
 	shownLen   int
@@ -138,7 +135,7 @@ type Job struct {
 	runSeq, finSeq  int64
 }
 
-// Event set once that others wait on
+// event is a one-shot latch that blocks waiters until set.
 type event struct {
 	once sync.Once
 	ch   chan struct{}
@@ -169,12 +166,12 @@ func (s *event) wait(d time.Duration) bool {
 	}
 }
 
-// Job whose output masks the values held for the profile, bound here as the goroutine that reads it runs for no profile
+// newJob creates a Job configured with a secret scrubber for profile.
 func newJob(id, command, profile string) *Job {
 	return &Job{ID: id, Command: command, reason: "exited", completed: newEvent(), finishRequested: newEvent(), scrub: newScrubber(profile)}
 }
 
-// Keeps what the scrubber releases of the text, everything it held too when final as the output ended
+// appendLocked feeds text through the scrubber (flushing if final) and appends to output within maxOutput.
 func (j *Job) appendLocked(text string, final bool) {
 	text = j.scrub.feed(text)
 	if final {
@@ -193,7 +190,7 @@ func (j *Job) add(text string) {
 	j.mu.Unlock()
 }
 
-// Appends unless the job ended, decided under the lock a kill holds
+// addIfRunning appends text unless the job has already exited.
 func (j *Job) addIfRunning(text string) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -204,7 +201,7 @@ func (j *Job) addIfRunning(text string) bool {
 	return true
 }
 
-// Records an exit without overwriting a kill that raced the reader, the end of the output the scrubber held kept first
+// markExited flushes the scrubber and records exit metadata without overwriting a prior kill.
 func (j *Job) markExited(code *int, reason, source string) {
 	j.appendLocked("", true)
 	j.exited = true
@@ -234,19 +231,17 @@ func (j *Job) readerAlive() bool {
 	}
 }
 
-// A reconcile marked it exited while the reader that owns its output still drains
+// finalizing reports whether exit was reconciled while the output reader is still draining.
 func (j *Job) finalizing() bool {
 	return j.finishRequested.isSet() && !j.completed.isSet() && j.readerAlive()
 }
 
-// Last n characters of the output without ANSI sequences, read under the job's lock
+// tailLocked returns the last n ANSI-stripped characters under j.mu.
 func (j *Job) tailLocked(n int) string {
 	return term.StripANSI(strs.Tail(j.output, n))
 }
 
-// tailNoted returns the last n characters of the output without ANSI sequences, for the model. n is the context budget for the result it
-// goes in: a cut tail starts with a line that says how many earlier characters were omitted, and process_manage log reads them. It is
-// read under the job's lock.
+// tailNoted returns the last n ANSI-stripped characters under j.mu, prepending an omission count when truncated.
 func (j *Job) tailNoted(n int) string {
 	tail := j.tailLocked(n)
 	if omitted := utf8.RuneCountInString(j.output) - n; omitted > 0 {
@@ -255,8 +250,7 @@ func (j *Job) tailNoted(n int) string {
 	return tail
 }
 
-// shownLocked returns the whole retained output without ANSI sequences, for the processes screen. It is stripped again only when the
-// output changed, and kept apart from the output so output that grew since is not held. It is read under the job's lock.
+// shownLocked returns the cached ANSI-stripped retained output under j.mu.
 func (j *Job) shownLocked() string {
 	if j.total != j.shownTotal || len(j.output) != j.shownLen {
 		j.shown, j.shownTotal, j.shownLen = strings.Clone(term.StripANSI(j.output)), j.total, len(j.output)
@@ -264,7 +258,7 @@ func (j *Job) shownLocked() string {
 	return j.shown
 }
 
-// Output a completion carries and the characters cut ahead of it, read under the job's lock
+// completionLocked returns the completion output tail and omitted character count under j.mu.
 func (j *Job) completionLocked() (string, int) {
 	limit := j.completionChars
 	if limit == 0 {
@@ -273,30 +267,29 @@ func (j *Job) completionLocked() (string, int) {
 	return j.tailLocked(limit), max(utf8.RuneCountInString(j.output)-limit, 0)
 }
 
-// Background processes: started by the terminal tool, read by process_manage, kept while they run and for a while after, their
-// completions delivered to the agent of the session that started them
+// Jobs manages active and recently finished background processes and delivers their notices.
 type Jobs struct {
 	t        *Terminal
 	mu       sync.Mutex
 	running  map[string]*Job
 	finished map[string]*Job
 	seq      int64
-	// Completions the agent already read through wait or log
+	// Job IDs with completion output already read via wait or log.
 	marks    sync.Mutex
 	consumed map[string]bool
-	// Jobs started while icebath serves others outlive it and are recovered when it starts again
+	// Allows background jobs to survive server shutdown for recovery on restart.
 	outlive bool
-	// Icebath is stopping, so the jobs it kills tell nobody
+	// Set during shutdown to suppress exit notifications.
 	closing atomic.Bool
 	beating bool
 	watch   globalWatch
 	notes   notices
 	policy  waitPolicy
-	// Transient systemd scopes the background commands of a server systemd runs go in
+	// Transient systemd scopes used under systemd.
 	scopes *scopes
-	// Checkpoint entries of jobs whose process is gone but whose scope could not be stopped, by profile, kept to try again at the next start
+	// Unstopped scopes for dead processes, keyed by profile, retried on next startup.
 	unresolved map[string][]checkpointEntry
-	// Held from the reading of the jobs a checkpoint lists to its write, so the checkpoint written last lists the jobs as they stand last
+	// Serializes checkpoint reads and writes so the latest state wins.
 	saving sync.Mutex
 }
 
@@ -319,14 +312,14 @@ func (r *Jobs) consume(id string) {
 	r.marks.Unlock()
 }
 
-// Whether the agent already read the job's completion through wait or log
+// Consumed reports whether a job's completion was already observed via wait or log.
 func (r *Jobs) Consumed(id string) bool {
 	r.marks.Lock()
 	defer r.marks.Unlock()
 	return r.consumed[id]
 }
 
-// Records the job as running, first insertion order kept, the registry's lock held
+// insertRunning registers j in r.running with an assigned sequence number under r.mu.
 func (r *Jobs) insertRunning(j *Job) {
 	if j.runSeq == 0 {
 		r.seq++
@@ -343,35 +336,35 @@ func (r *Jobs) insertFinished(j *Job) {
 	r.finished[j.ID] = j
 }
 
-// What a background job is started with
+// Launch specifies parameters for starting a background job.
 type Launch struct {
-	// Settings of the profile it runs for
+	// Profile configuration for the job.
 	Config  *config.Config
 	Session string
 	Command string
-	// Folder it runs in
+	// Starting working directory.
 	Cwd string
-	// Environment it runs in, its own processes on this machine when the environment is a Spawner
+	// Execution environment; Spawner implementations run locally on the host.
 	Env Environment
-	// Runs on a pseudo terminal it can be driven through
+	// Run attached to a PTY for interactive input.
 	Pty bool
-	// Survives the end of its session
+	// Survives owning session termination.
 	Persist bool
-	// Where its notices go
+	// Callback for job notifications.
 	Deliver Deliver
-	// Tells the session's agent when it ends, with this many characters of its output, the default for zero
+	// Send a completion notice on exit with up to Chars characters (default when zero).
 	Notify bool
 	Chars  int
-	// Tells the session's agent of the lines of its output holding one of these
+	// Send watch notices for output lines matching any of these patterns.
 	Patterns []string
-	// Variables of this command alone, as Exec.Env sets them
+	// Per-command environment variables.
 	Vars map[string]string
-	// Task of the agent that started it and the tool call that did, as hooks are told
+	// Originating agent task and tool call IDs for hooks.
 	Task string
 	Call string
-	// Data use limits of the content the turn that wrote the command had read, as hooks are told
+	// Data-use restrictions from the originating turn for hooks.
 	DataUse []string
-	// Line naming the subagent that starts it, such as Started by subagent sa-0-1a2b3c4d. Task: "...", empty for the session's own agent
+	// Subagent attribution line (e.g., `Started by subagent sa-0-1a2b3c4d. Task: "..."`), or empty.
 	Attribution string
 }
 
@@ -391,19 +384,17 @@ func (r *Jobs) newJob(s Launch, command string) *Job {
 	return j
 }
 
-// Whether a job's processes die with icebath: its process group, or on Windows its job object (supervisor_windows.go)
+// owns reports whether job processes should terminate when icebath exits.
 func (r *Jobs) owns(persist bool) bool {
 	return !persist && !r.outlive
 }
 
-// Script printing the job's start line, then running the command in a subshell so its own exit prints nothing, the outer shell silenced
-// before it exits. The line goes out in two pieces so traced start-up output never prints it whole
+// backgroundScript emits the two-part startup marker and runs command in a silenced subshell.
 func backgroundScript(id, command string) string {
 	return "set +m; printf '%s%s\\n' " + strs.Quote(startPrefix) + " " + strs.Quote(id+"__") + "; ( :\n" + command + "\n)\n__icebath_rc=$?; exec >/dev/null 2>&1; (exit $__icebath_rc)"
 }
 
-// Starts a background job: a process of this machine when the environment is a Spawner, pipe or pseudo terminal, otherwise a nohup inside
-// the sandbox whose log is polled
+// Spawn starts a background job locally (PTY or pipe) or via nohup inside a non-local sandbox.
 func (r *Jobs) Spawn(ctx context.Context, s Launch) (*Job, error) {
 	spawner, local := s.Env.(Spawner)
 	if !local {
@@ -438,7 +429,7 @@ func (r *Jobs) Spawn(ctx context.Context, s Launch) (*Job, error) {
 			log.Warn().Msgf("PTY spawn failed (%v), falling back to pipe mode", err)
 			if j.unit != "" {
 				if !stopUnit(j.unit) {
-					return nil, fmt.Errorf("The PTY scope could not be reaped, so the command does not fall back to a pipe, where it would run twice: %w", err)
+					return nil, fmt.Errorf("failed to stop PTY systemd scope, refusing pipe fallback to prevent duplicate execution: %w", err)
 				}
 				j.unit, suffix = "", j.ID+"-pipe-fallback"
 			}
@@ -468,7 +459,7 @@ func (c Command) exec() *exec.Cmd {
 	return cmd
 }
 
-// Starts the job on a pseudo terminal of 30 rows by 120 columns, pagers off so it never waits on one
+// startPty launches a 30x120 PTY with pagers disabled.
 func (r *Jobs) startPty(j *Job, command Command) error {
 	env := slices.Clone(command.Env)
 	for _, pager := range []string{"GIT_PAGER", "PAGER"} {
@@ -490,8 +481,7 @@ func (r *Jobs) startPty(j *Job, command Command) error {
 	return nil
 }
 
-// Takes a still running foreground command into the background as a job, its completion notified. soFar is the output so far with the raw
-// end the foreground window held back from masking, which the job's scrubber takes up
+// Adopt promotes a running foreground HostProc to a background job, seeding its scrubber with soFar (including any unmasked trailing buffer).
 func (r *Jobs) Adopt(s Launch, p *HostProc, soFar string) *Job {
 	j := r.newJob(s, s.Command)
 	j.proc, j.Pid, j.hostPid = p, p.Pid(), true
@@ -511,7 +501,7 @@ func (r *Jobs) Adopt(s Launch, p *HostProc, soFar string) *Job {
 	return j
 }
 
-// Starts the job inside a sandbox with nohup, its output, pid and exit status left in files the poller reads
+// spawnInEnv launches a nohup background job inside a remote sandbox and starts log polling.
 func (r *Jobs) spawnInEnv(ctx context.Context, s Launch) (*Job, error) {
 	j := r.newJob(s, s.Command)
 	j.env = s.Env
@@ -544,7 +534,7 @@ func (r *Jobs) spawnInEnv(ctx context.Context, s Launch) (*Job, error) {
 	return j, nil
 }
 
-// Registers the job, then starts its reader, so the reader can't publish a completion of a job the registry does not list
+// track registers j before starting its reader goroutine so exit notices never race registration.
 func (r *Jobs) track(j *Job, reader func()) {
 	j.readerDone = make(chan struct{})
 	r.mu.Lock()
@@ -558,7 +548,7 @@ func (r *Jobs) track(j *Job, reader func()) {
 	r.checkpoint(j.Config)
 }
 
-// Output of a job held back until its start line, which drops whatever the user's start-up files printed ahead of the command
+// startup buffers job output until the startup marker line to discard shell startup noise.
 type startup struct {
 	marker  string
 	head    string
@@ -570,7 +560,7 @@ func newStartup(marker string) *startup {
 	return &startup{marker: marker, passing: marker == ""}
 }
 
-// What to keep of a fresh chunk: nothing until the start line, everything after that line from then on
+// feed discards output before the startup marker and returns command output afterward.
 func (f *startup) feed(text string) string {
 	if f.passing {
 		return f.dropLineEnd(text)
@@ -602,14 +592,14 @@ func (f *startup) dropLineEnd(text string) string {
 	return text
 }
 
-// Start-up output still held when the start line never came, so a shell that died in its start-up files still shows why
+// flush releases buffered startup output if the marker never appeared.
 func (f *startup) flush() string {
 	head := f.head
 	f.passing, f.head = true, ""
 	return head
 }
 
-// Buffers a fresh chunk, then checks the watch patterns
+// ingest appends text to j and scans for watch pattern matches.
 func (r *Jobs) ingest(j *Job, text string, unlessExited bool) {
 	if !unlessExited {
 		j.add(text)
@@ -619,7 +609,7 @@ func (r *Jobs) ingest(j *Job, text string, unlessExited bool) {
 	r.matchPatterns(j, text)
 }
 
-// Reads a pipe job's output until it closes, or shortly after its direct child exited while a descendant holds the pipe open
+// readPipe drains a pipe job's stdout until EOF or idle after child exit.
 func (r *Jobs) readPipe(j *Job) {
 	start := newStartup(j.marker)
 	dec := &decoder{}
@@ -674,7 +664,7 @@ func (r *Jobs) readPipe(j *Job) {
 	})
 }
 
-// Reads a pseudo terminal job's output, answering the terminal queries a program sends it
+// readPty reads a PTY job's output and answers terminal device queries.
 func (r *Jobs) readPty(j *Job) {
 	dec := &decoder{}
 	responder := newQueryResponder(30, 120)
@@ -705,21 +695,21 @@ func (r *Jobs) readPty(j *Job) {
 	r.finishReader(j, dec, start, add, func() error { j.pty.Wait(); return nil }, j.pty.ExitStatus)
 }
 
-// Flushes what the decoder and the start-up filter hold, reaps the child and records its exit
+// finishReader flushes the decoder and startup buffer, waits for exit, and marks the job finished.
 func (r *Jobs) finishReader(j *Job, dec *decoder, start *startup, add func(string), wait func() error, code func() *int) {
 	add(dec.finish())
 	add(start.flush())
 	if err := wait(); err != nil {
 		if code() == nil {
-			log.Warn().Msgf("Wait for %s failed, so the process stays tracked: %v", j.ID, err)
+			log.Warn().Msgf("Wait for %s failed; process stays tracked: %v", j.ID, err)
 			return
 		}
-		log.Warn().Msgf("Wait for %s failed, so its known exit status is recorded: %v", j.ID, err)
+		log.Warn().Msgf("Wait for %s failed; recording known exit status: %v", j.ID, err)
 	}
 	r.finish(j, code(), "exited", "", true)
 }
 
-// Polls a sandbox job's log for new bytes and its pid for its end
+// poll periodically fetches new log bytes and exit status for a sandbox job.
 func (r *Jobs) poll(j *Job, logfile, pid, exit string) {
 	ctx := context.Background()
 	start := newStartup(j.marker)
@@ -762,8 +752,7 @@ func (r *Jobs) poll(j *Job, logfile, pid, exit string) {
 			delta = ""
 		} else {
 			if used < offset {
-				// The log was rotated or cut, so what the job holds no longer lines up with it: the output goes, and with it the end the
-				// scrubber held from the old log
+				// Reset buffered output and scrubber state if the log was truncated or rotated.
 				j.mu.Lock()
 				gone := j.exited
 				if !gone {
@@ -806,7 +795,7 @@ func (r *Jobs) poll(j *Job, logfile, pid, exit string) {
 	}
 }
 
-// Shell command printing a log's size and the offset used, then only the bytes written since offset, cut at a UTF-8 boundary
+// logDelta builds a shell command that reads log bytes since offset on a UTF-8 boundary.
 func logDelta(path string, offset int) string {
 	return fmt.Sprintf("O=%d; ", offset) +
 		fmt.Sprintf("S=$({ wc -c < %s; } 2>/dev/null | tr -dc '0-9'); ", path) +
@@ -823,7 +812,7 @@ func logDelta(path string, offset int) string {
 		fmt.Sprintf(`if [ "$S" -gt "$O" ]; then tail -c +$((O+1)) %s 2>/dev/null | head -c $((S-O)); fi`, path)
 }
 
-// Records a reader's exit under the job's lock and finishes the job
+// finish marks j exited and moves it to finished.
 func (r *Jobs) finish(j *Job, code *int, reason, source string, fromReader bool) {
 	j.mu.Lock()
 	j.markExited(code, reason, source)
@@ -831,7 +820,7 @@ func (r *Jobs) finish(j *Job, code *int, reason, source string, fromReader bool)
 	r.moveToFinished(j, fromReader)
 }
 
-// Moves a job from running to finished. Only the first move publishes its completion
+// moveToFinished transitions j from running to finished and schedules completion notification.
 func (r *Jobs) moveToFinished(j *Job, fromReader bool) bool {
 	r.mu.Lock()
 	_, wasRunning := r.running[j.ID]
@@ -865,7 +854,7 @@ func (r *Jobs) moveToFinished(j *Job, fromReader bool) bool {
 	return wasRunning
 }
 
-// Closes a finished job's pipe and pseudo terminal, more than once harmless
+// releaseHandles closes a finished job's pipe and PTY handles.
 func (r *Jobs) releaseHandles(j *Job, fromReader bool) {
 	if j.proc != nil && j.proc.Output() != nil {
 		j.proc.Output().Close()
@@ -875,14 +864,14 @@ func (r *Jobs) releaseHandles(j *Job, fromReader bool) {
 	}
 }
 
-// Drops finished jobs past their time, then the oldest finished one once too many are tracked, the registry's lock held
+// pruneLocked removes expired and oldest excess finished jobs under r.mu.
 func (r *Jobs) pruneLocked() {
 	var expired []string
 	prunable := map[string]*Job{}
 	for id, j := range r.finished {
 		if !j.scopePending && (!j.finishClaimed || j.completed.isSet()) {
 			prunable[id] = j
-			// A finished job is kept for its time from its end, so one that ran long stays listed once it ends
+			// Measure TTL from exit time so long-running jobs stay visible after completion.
 			j.mu.Lock()
 			ended := j.exitedAt
 			j.mu.Unlock()
@@ -918,7 +907,7 @@ func (r *Jobs) pruneLocked() {
 	r.marks.Unlock()
 }
 
-// Whether the command goes through a wsl launcher, whose pid is the short lived launcher's
+// wslLauncher reports whether command invokes wsl or wsl.exe.
 func wslLauncher(command string) bool {
 	if strings.TrimSpace(command) == "" {
 		return false
@@ -939,7 +928,7 @@ func wslLauncher(command string) bool {
 	return false
 }
 
-// Every job of the sessions, running ones only, for the idle cleanup
+// Running reports whether any active job belongs to one of sessions.
 func (r *Jobs) Running(sessions ...string) bool {
 	r.mu.Lock()
 	jobs := make([]*Job, 0, len(r.running))
@@ -956,9 +945,8 @@ func (r *Jobs) Running(sessions ...string) bool {
 	return false
 }
 
-// Transfer moves one of the session's running jobs to another session, such as a subagent's process that the delegating agent takes over.
-// The other session owns the job after that and is notified when it ends instead of the first session, and the note gives the reason for
-// the transfer. It returns the job, or nil when the session does not own a running job with that id
+// Transfer reassigns a running job from one session to another (e.g., subagent handoff),
+// updating notification delivery and the handoff note.
 func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver, note string) *Job {
 	j := r.Get(cfg, from, id)
 	if j == nil || j.Session != from || j.Exited() {
@@ -975,8 +963,7 @@ func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver
 	return j
 }
 
-// Job of the id or of a unique prefix of it, those finished and kept as receipts of the session included. With cfg, only a job of its
-// profile: another profile's job is never found, nor counted against a prefix
+// Get finds a job by exact ID or unique prefix across active jobs, finished jobs, and saved receipts for cfg's profile.
 func (r *Jobs) Get(cfg *config.Config, session, id string) *Job {
 	if id == "" {
 		return nil
@@ -999,7 +986,7 @@ func (r *Jobs) Get(cfg *config.Config, session, id string) *Job {
 	return r.refresh(j)
 }
 
-// Job whose id starts with the query, a bare tail read as proc_<tail>, never a guess between several
+// prefix matches a job by unique ID prefix (accepting a bare suffix without proc_).
 func (r *Jobs) prefix(cfg *config.Config, session, query string) *Job {
 	query = strings.TrimSpace(query)
 	if !strings.HasPrefix(query, "proc_") {
@@ -1030,13 +1017,12 @@ func (r *Jobs) prefix(cfg *config.Config, session, query string) *Job {
 	return nil
 }
 
-// Whether the job is of the profile of cfg, any job being when there is no cfg
+// ofProfile reports whether j belongs to cfg's profile (true when cfg is nil).
 func ofProfile(cfg *config.Config, j *Job) bool {
 	return cfg == nil || j.Config != nil && j.Config.Profile() == cfg.Profile()
 }
 
-// Checks a job recovered after a restart against its pid: still running, its pid recycled, or gone. nil once it was dropped, a job with
-// a systemd scope kept among the finished so a kill can still stop what is left in it
+// refresh checks a detached job's host PID and transitions exited or recycled jobs (retaining systemd-scoped exited jobs for cleanup).
 func (r *Jobs) refresh(j *Job) *Job {
 	if j == nil || j.Exited() || !j.Detached || !j.hostPid {
 		return j
@@ -1045,7 +1031,7 @@ func (r *Jobs) refresh(j *Job) *Job {
 	case "running":
 		return j
 	case "gone":
-		// Of reads that find it gone at once, the first records the end, which the checkpoint is written for once
+		// Record the transition and update the checkpoint only on the first observation.
 		j.mu.Lock()
 		first := !j.exited
 		if first {
@@ -1073,7 +1059,7 @@ func (r *Jobs) refresh(j *Job) *Job {
 	return j
 }
 
-// Closes a recovered job whose pid now belongs to another process, never signalling that one
+// closeReused closes a recovered job when its PID was reassigned to another process without signaling it.
 func (r *Jobs) closeReused(j *Job) {
 	j.mu.Lock()
 	if j.exited {
@@ -1091,8 +1077,7 @@ func (r *Jobs) closeReused(j *Job) {
 	j.completed.set()
 }
 
-// How a pid recorded with a start time fares, from one look at the process: running, reused by another process, or gone. A start time
-// that is not recorded, or that can't be read, stands for any
+// fate checks a PID and start time, returning "running", "reused", or "gone".
 func fate(pid int, start int64) string {
 	running, current, known := standing(pid)
 	switch {
@@ -1104,9 +1089,7 @@ func fate(pid int, start int64) string {
 	return "reused"
 }
 
-// Flips a local job whose direct child exited while a descendant still holds its pipe, letting the reader finish its drain first: the
-// drain is asked for once and given finalDrainWait from then. With wait the call waits out what is left of that time; without, as a read
-// of a list makes it, it answers what is known now and leaves the job as it is until a call that comes once that time is over
+// reconcile transitions a local job after its child exited with an orphaned pipe, optionally waiting up to finalDrainWait for the reader to finish draining.
 func (r *Jobs) reconcile(j *Job, wait bool) {
 	if j == nil || j.Exited() || j.proc == nil {
 		return
@@ -1136,11 +1119,10 @@ func (r *Jobs) reconcile(j *Job, wait bool) {
 		}
 		j.markExited(&code, "exited", "")
 		j.mu.Unlock()
-		log.Info().Msgf("Reconciled session %s: direct child exited with code %d, and the reader publishes the owned completion after "+
-			"its final drain.", j.ID, code)
+		log.Info().Msgf("Reconciled session %s: direct child exited with code %d; reader will publish completion after final drain.", j.ID, code)
 		return
 	}
-	// Of calls that find it so at once, the first moves it to the finished, which writes the checkpoint once
+	// Move to finished only on the first call that observes the exited child.
 	j.mu.Lock()
 	if j.exited {
 		j.mu.Unlock()

@@ -9,48 +9,44 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Name of the app, which its sessions record as their source
+// Name is the platform identifier recorded on WhatsApp sessions.
 const Name = "whatsapp"
 
-// Settings each profile has for the WhatsApp account it is linked to as a device
+// Configuration keys for the WhatsApp linked-device platform.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Phone number of the account, which the code that links the device is asked for
+	// Account phone number used when requesting a device-linking code.
 	PhoneNumber = Key + ".phone_number"
-	// Whose messages are answered: everyone's who writes to an account kept for the agent, or the user's own notes to themselves
+	// Message routing mode: bot (answer all allowed chats) or self-chat (only notes to self).
 	Mode = Key + ".mode"
-	// Line put before each answer in the chat with oneself, so the agent's words tell apart from the user's own; \n in it breaks the
-	// line
+	// Prefix added to agent replies in self-chat mode; \n inserts a line break.
 	ReplyPrefix = Key + ".reply_prefix"
-	// On an account kept for the agent, what its owner types on its phone in a chat with someone let in goes to the agent too
+	// Forward messages sent from the linked phone in bot mode to the agent.
 	Owner = Key + ".forward_owner_messages"
-	// Messages the agent takes up are marked as read, and voice messages as played
+	// Mark processed messages as read and voice messages as played.
 	ReadReceipts = Key + ".send_read_receipts"
-	// Least time between two messages the account sends
+	// Minimum delay between consecutive outgoing messages.
 	SendGap = Key + ".chunk_delay"
-	// Longest sending one message may take, its file uploaded with it
+	// Maximum time allowed to send one message including media upload.
 	SendTimeout = Key + ".send_timeout"
-	// Most characters one message holds, a longer reply going in parts
+	// Maximum characters per outgoing message before splitting.
 	Longest = Key + ".max_message_length"
-	// Build of WhatsApp Web the device presents when it links and connects, three numbers separated by dots. Empty presents the newest
-	// build, looked up each time the device connects
+	// Pinned WhatsApp Web version (three dot-separated integers); empty fetches the latest version on connect.
 	WebVersion = Key + ".web_version"
 )
 
-// Whose messages are answered
+// Supported WhatsApp operating modes.
 const (
-	// The account is the agent's own: whoever writes to it is answered, as far as the profile lets them in
+	// Bot mode answers allowed incoming messages.
 	ModeBot = "bot"
-	// The account is the user's own: only what they write in the chat with themselves is answered
+	// Self-chat mode answers only messages written in the user's self-chat.
 	ModeSelf = "self-chat"
 )
 
-// Heading of answers in the chat with oneself where the profile sets none of its own
+// DefaultHeading is the default reply prefix in self-chat mode.
 const DefaultHeading = `❆ *icebath*\n────────────`
 
-// The build of WhatsApp Web that the text of Web version pins, and whether it pins one. Text that is empty once trimmed pins none. Any
-// other text is three parts of ASCII digits separated by dots, each part at most the largest number WhatsApp's sign-in carries in one,
-// and anything else is refused: WhatsApp refuses a guessed build again on every try
+// Version parses a pinned WhatsApp Web build (three dot-separated uint32 parts); empty text means unpinned.
 func Version(text string) (build [3]uint32, pinned bool, err error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -73,8 +69,8 @@ func Version(text string) (build [3]uint32, pinned bool, err error) {
 	return build, true, nil
 }
 
-// Refusal of text in Web version that is no build of WhatsApp Web
+// notBuild returns a validation error for an invalid WhatsApp Web version string.
 func notBuild(text string) error {
-	return fmt.Errorf("Web version takes three numbers separated by dots, such as 2.3000.1023456789, and %s is not that. Clear it to use "+
+	return fmt.Errorf("Web version must be three dot-separated numbers such as 2.3000.1023456789, not %s. Clear it to use "+
 		"the current build.", text)
 }

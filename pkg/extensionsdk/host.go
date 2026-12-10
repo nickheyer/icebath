@@ -16,7 +16,6 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// The Host an extension is handed as it loads
 type host struct {
 	peer *peer
 }
@@ -40,7 +39,6 @@ func (h *host) OnUnload(fn func() error) {
 	h.peer.unload = append(h.peer.unload, fn)
 }
 
-// Asks icebath, the answer read into result unless it is nil, a nil context one that never ends
 func (h *host) ask(ctx context.Context, request *protocolv1.Frame, result proto.Message) error {
 	link, err := h.peer.connection()
 	if err != nil {
@@ -70,11 +68,11 @@ func (h *host) Setting(ctx context.Context, key string, def any) (any, error) {
 	if !out.GetSet() {
 		return def, nil
 	}
-	held := out.GetValue().AsInterface()
-	if held == nil {
+	val := out.GetValue().AsInterface()
+	if val == nil {
 		return def, nil
 	}
-	value, err := typed(held, def)
+	value, err := typed(val, def)
 	if err != nil {
 		return def, fmt.Errorf("setting %s is not a %T: %w", key, def, err)
 	}
@@ -82,14 +80,14 @@ func (h *host) Setting(ctx context.Context, key string, def any) (any, error) {
 }
 
 func (h *host) SetSetting(ctx context.Context, key string, value any) error {
-	var held *structpb.Value
+	var pbVal *structpb.Value
 	if value != nil {
 		var err error
-		if held, err = valueOf(value); err != nil {
+		if pbVal, err = valueOf(value); err != nil {
 			return err
 		}
 	}
-	return h.ask(ctx, &protocolv1.Frame{Body: &protocolv1.Frame_SetSetting{SetSetting: &protocolv1.SetSetting{Key: key, Value: held}}}, nil)
+	return h.ask(ctx, &protocolv1.Frame{Body: &protocolv1.Frame_SetSetting{SetSetting: &protocolv1.SetSetting{Key: key, Value: pbVal}}}, nil)
 }
 
 func (h *host) Env(ctx context.Context, name string) (string, bool, error) {
@@ -136,7 +134,6 @@ func (h *host) Fetch(ctx context.Context, request Request) (*Response, error) {
 	return &Response{Status: int(out.GetStatus()), Headers: out.GetHeaders(), Body: out.GetBody()}, nil
 }
 
-// Asks icebath for what a feature of it answers, the request's type naming it, the answer read into result unless it is nil
 func (h *host) request(ctx context.Context, request, result proto.Message) error {
 	asked, err := anypb.New(request)
 	if err != nil {
@@ -146,18 +143,18 @@ func (h *host) request(ctx context.Context, request, result proto.Message) error
 }
 
 func (h *host) RunTool(ctx context.Context, sessionID, cwd, name string, args map[string]any) (string, error) {
-	held, err := structOf(args)
+	pbArgs, err := structOf(args)
 	if err != nil {
 		return "", err
 	}
 	var out protocolv1.Text
-	err = h.request(ctx, &protocolv1.RunTool{Session: sessionID, Name: name, Args: held, Cwd: cwd}, &out)
+	err = h.request(ctx, &protocolv1.RunTool{Session: sessionID, Name: name, Args: pbArgs, Cwd: cwd}, &out)
 	return out.GetText(), err
 }
 
 func (h *host) Send(ctx context.Context, sessionID, text string) error {
 	if strings.TrimSpace(text) == "" {
-		return errors.New("a message needs text")
+		return errors.New("message text is required")
 	}
 	return h.request(ctx, &protocolv1.Send{Session: sessionID, Text: text}, nil)
 }
@@ -168,7 +165,7 @@ func (h *host) On(ctx context.Context, name string) (bool, error) {
 	return out.GetOn(), err
 }
 
-// Writes the line to the extension's own standard error before icebath is connected, which icebath's log of it keeps
+// Log writes to stderr before the host connection is established so icebath captures startup logs.
 func (h *host) Log(level Level, message string) {
 	link, err := h.peer.connection()
 	if err != nil {

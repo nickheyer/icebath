@@ -2,34 +2,32 @@ package config
 
 const (
 	Key = "models"
-	// DevEnabled and DevURL set whether and where models.dev is fetched.
+	// DevEnabled and DevURL control whether and where models.dev is fetched.
 	DevEnabled = Key + ".dev_enabled"
 	DevURL     = Key + ".dev_url"
-	// KeptFor is how many minutes every fetched model list is used.
+	// KeptFor sets how many minutes fetched model lists stay cached.
 	KeptFor = Key + ".kept_for_minutes"
-	// Overrides sets the limits and abilities of models over what the sources state, by provider and then model: a provider's _default
-	// for every model of it, and the _default at the top for a model that no source knows.
+	// Overrides configures per-provider and per-model capability and limit overrides, with _default entries as fallbacks.
 	Overrides = Key + ".overrides"
 )
 
-// The settings of the checks a picked model goes through before it takes effect.
+// Model guard settings evaluated before a model selection takes effect.
 const (
 	GuardsKey = Key + ".guards"
-	// GuardExpensive sets whether a model priced past the limits is confirmed first.
+	// GuardExpensive enables confirmation for models exceeding price limits.
 	GuardExpensive = GuardsKey + ".expensive"
-	// GuardInput and GuardOutput are the dollars for a million tokens read, and a million written, past which a model counts as expensive.
+	// GuardInput and GuardOutput set per-million-token USD thresholds for expensive-model warnings.
 	GuardInput  = GuardsKey + ".expensive_input"
 	GuardOutput = GuardsKey + ".expensive_output"
-	// GuardDeprecated sets whether a model its provider's listing or models.dev marks as deprecated is confirmed first.
+	// GuardDeprecated enables confirmation for deprecated models.
 	GuardDeprecated = GuardsKey + ".deprecated"
-	// GuardSwitch is the token count of a session from which a switch of its model is confirmed first. 0 never confirms.
+	// GuardSwitch sets the session token threshold for model-switch confirmation (0 disables).
 	GuardSwitch = GuardsKey + ".switch_tokens"
-	// GuardAccepted lists the models the user had the guards stop asking about, each provider:model, or a model only for every provider.
+	// GuardAccepted lists approved models as provider:model entries (or bare model IDs for all providers).
 	GuardAccepted = GuardsKey + ".accepted"
 )
 
-// The Model guards defaults: the prices in dollars for a million tokens past which a model is expensive, and the token count from which a
-// switch is confirmed.
+// Default model guard thresholds.
 const (
 	DefaultInputLimit  = 20.0
 	DefaultOutputLimit = 100.0
@@ -39,10 +37,10 @@ const (
 // DefaultDevURL is the public models.dev registry.
 const DefaultDevURL = "https://models.dev/api.json"
 
-// DefaultKeptFor is KeptFor's default in minutes.
+// DefaultKeptFor is the default cache TTL in minutes.
 const DefaultKeptFor = 4 * 60
 
-// The fields an entry of the overrides sets for a model, and the name of the entry for every model of a provider.
+// Override entry field keys and the _default fallback key.
 const (
 	OverrideContext   = "context_window"
 	OverrideTools     = "supports_tools"
@@ -52,8 +50,7 @@ const (
 	OverrideAnswer    = "answer_in_reasoning"
 	OverrideDeveloper = "developer_instructions"
 	OverrideStopCut   = "reports_cut_as_stop"
-	// The request shape: the output cap's field, the leading system message's role, the prompt cache key, the usage of a stream, and
-	// the request parameters left out
+	// Request-shaping override fields.
 	OverrideCapField    = "max_tokens_param"
 	OverrideSystemRole  = "system_role"
 	OverrideCacheKey    = "prompt_cache_key"
@@ -62,7 +59,7 @@ const (
 	EveryModel          = "_default"
 )
 
-// The values OverrideCapField and OverrideSystemRole take.
+// Allowed values for OverrideCapField and OverrideSystemRole.
 const (
 	CapTokens     = "max_tokens"
 	CapCompletion = "max_completion_tokens"

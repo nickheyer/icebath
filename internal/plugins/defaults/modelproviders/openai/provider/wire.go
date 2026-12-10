@@ -30,7 +30,7 @@ func finish(call *provider.Call, body map[string]any) {
 		requested, _ := body["service_tier"].(string)
 		if slices.Contains(fastTiers, strings.ToLower(strings.TrimSpace(requested))) {
 			delete(body, "service_tier")
-			log.Debug().Str("asked", requested).Msg("A fast service tier was left out because OpenAI serves none in the " + region + " region")
+			log.Debug().Str("asked", requested).Msg("omitting fast service_tier; unsupported in region " + region)
 		}
 	}
 	token := strings.TrimSpace(call.Route.APIKey)
@@ -56,7 +56,7 @@ func finish(call *provider.Call, body map[string]any) {
 				body["service_tier"] = effective
 			}
 			if effective != requested {
-				log.Debug().Str("asked", requested).Str("sent", effective).Msg("A Codex service tier was moved to one the model's listing states")
+				log.Debug().Str("asked", requested).Str("sent", effective).Msg("adjusted Codex service_tier to match model listing")
 			}
 		}
 	}

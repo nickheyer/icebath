@@ -17,21 +17,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// cloud is Firecrawl's cloud address.
+// cloud is the default Firecrawl cloud API base URL.
 const cloud = firecrawlconfig.Cloud
 
-// Longest a call to Firecrawl may take, and a scrape it is asked to give up after
+// timeout is the HTTP and scrape timeout for Firecrawl requests.
 const timeout = 60 * time.Second
 
-// client is Firecrawl at an address with its key, called for the settings' profile. The keyless cloud has an empty key. Shown is the
-// address in its written form, which an error shows instead of the address. An empty Shown means the address itself.
+// client calls a Firecrawl instance at base using key. shown is the unexpanded URL displayed in errors.
 type client struct {
 	cfg              *config.Config
 	base, key, shown string
 }
 
-// Posts JSON and returns the JSON answer. A failing status is an error naming it and the start of what Firecrawl said, on one line, cut to
-// 300 characters and with every credential and hidden character masked (mcp.BodyHead), because the model and the user read it
+// post sends a JSON POST request and returns the decoded response or a sanitized HTTP error.
 func (c client) post(ctx context.Context, path string, payload any) (json.RawMessage, error) {
 	header := map[string]string{}
 	if c.key != "" {
@@ -52,7 +50,7 @@ func (c client) post(ctx context.Context, path string, payload any) (json.RawMes
 	return answer, nil
 }
 
-// Search results, five when no limit is given
+// search queries /v2/search with a default limit of 5.
 func (c client) search(ctx context.Context, query string, limit int) ([]web.Hit, error) {
 	if limit <= 0 {
 		limit = 5
@@ -64,7 +62,7 @@ func (c client) search(ctx context.Context, query string, limit int) ([]web.Hit,
 	return hits(answer), nil
 }
 
-// Page scraped in the formats given, Firecrawl asked to give up after the wait when there is one
+// scrape fetches url in the requested formats, passing wait as the server timeout when positive.
 func (c client) scrape(ctx context.Context, url string, formats []string, wait time.Duration) (scraped, metadata, error) {
 	request := map[string]any{"url": url, "formats": formats}
 	if wait > 0 {
@@ -86,7 +84,7 @@ func (c client) scrape(ctx context.Context, url string, formats []string, wait t
 	return body, meta, nil
 }
 
-// Scrape answer, in its data object or at the top
+// scraped represents the content and metadata fields of a Firecrawl scrape response.
 type scraped struct {
 	Markdown scalar          `json:"markdown"`
 	HTML     scalar          `json:"html"`
@@ -96,18 +94,18 @@ type scraped struct {
 // metadata is Firecrawl's metadata for a scraped page.
 type metadata struct {
 	Title scalar `json:"title"`
-	// Where the page ended up after redirects
+	// URL is the final URL after redirects.
 	URL scalar `json:"url"`
-	// URL asked for, in either spelling
+	// SourceURL and SourceSnake capture the requested URL across camelCase and snake_case API variants.
 	SourceURL   scalar `json:"sourceURL"`
 	SourceSnake scalar `json:"source_url"`
-	// The page's own HTTP status in either spelling, and why it failed
+	// StatusCode, StatusSnake, and Error capture origin HTTP status and failure details.
 	StatusCode  any      `json:"statusCode"`
 	StatusSnake any      `json:"status_code"`
 	Error       web.Text `json:"error"`
 }
 
-// Status of the page: statusCode when it is usable, otherwise status_code
+// status returns StatusCode if valid, falling back to StatusSnake.
 func (m metadata) status() any {
 	if _, ok := web.Status(m.StatusCode); ok {
 		return m.StatusCode
@@ -115,13 +113,12 @@ func (m metadata) status() any {
 	return m.StatusSnake
 }
 
-// reason returns why the page failed in Firecrawl's words, on one line, cut to 300 characters and with every credential and hidden
-// character masked (mcp.BodyHead), because the page's error carries it to the model and the user
+// reason returns a sanitized single-line summary of the page extraction error.
 func (m metadata) reason() string {
 	return mcp.BodyHead(m.Error.String())
 }
 
-// hits returns the search results from a v1 answer's data list, or from a v2 answer's web or results list in data or at the top level.
+// hits extracts search results from v1 data arrays or v2 web/results arrays.
 func hits(answer json.RawMessage) []web.Hit {
 	var top struct {
 		Data    json.RawMessage `json:"data"`
@@ -150,7 +147,7 @@ func hits(answer json.RawMessage) []web.Hit {
 	return nil
 }
 
-// rows returns a list's results, without the entries that are not objects.
+// rows decodes hit objects from a JSON array, skipping non-object entries.
 func rows(raw json.RawMessage) []web.Hit {
 	var entries []json.RawMessage
 	if json.Unmarshal(raw, &entries) != nil {
@@ -171,7 +168,7 @@ func rows(raw json.RawMessage) []web.Hit {
 	return found
 }
 
-// position returns Firecrawl's rank for a result as a whole number, with a fraction cut toward zero. It is 0 when the rank is missing.
+// position converts a JSON rank value into an integer, returning 0 if absent.
 func position(value any) int {
 	switch v := value.(type) {
 	case float64:
@@ -186,7 +183,7 @@ func position(value any) int {
 	return 0
 }
 
-// Whether the JSON value is an object, read into v when it is
+// object reports whether raw is a JSON object and unmarshals it into v.
 func object(raw json.RawMessage, v any) bool {
 	raw = bytes.TrimSpace(raw)
 	return len(raw) > 0 && raw[0] == '{' && json.Unmarshal(raw, v) == nil
@@ -197,7 +194,7 @@ func list(raw json.RawMessage) bool {
 	return len(raw) > 0 && raw[0] == '['
 }
 
-// JSON scalar read as text, a string as it is and a number or boolean as written. An array, object or null as nothing
+// scalar unmarshals JSON strings, numbers, and booleans as strings, ignoring other types.
 type scalar string
 
 func (s *scalar) UnmarshalJSON(data []byte) error {

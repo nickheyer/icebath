@@ -9,13 +9,12 @@ import (
 	"time"
 )
 
-// A recognizer of the test's own that hears in feeds, as one of an extension does: the audio it was fed in order, and what it answers each
-// feed with by how much audio it heard
+// ownRecognizer simulates a fed recognizer for tests, recording received audio chunks in order.
 type ownRecognizer struct {
 	mu    sync.Mutex
 	heard []byte
 	feeds int
-	// Answer of a feed by the audio heard so far and whether the audio ended
+	// Returns a Hearing response based on accumulated audio and stream-end state.
 	answer func(heard []byte, end bool) (Hearing, error)
 }
 
@@ -45,7 +44,7 @@ func TestFedHearsPartialAndFinalWords(t *testing.T) {
 	var live Live = fed
 	endpointed, ok := live.(Endpointed)
 	if !ok {
-		t.Fatal("a fed transcription does not say where the speaker stopped")
+		t.Fatal("Fed session does not implement Endpointed")
 	}
 	for i, want := range []string{"hello", "hello wor", "hello world. and"} {
 		fed.Push([]byte{byte('a' + i)})
@@ -61,23 +60,23 @@ func TestFedHearsPartialAndFinalWords(t *testing.T) {
 	select {
 	case <-endpointed.Ended():
 	case <-time.After(2 * time.Second):
-		t.Fatal("the recognizer heard the speaker stop and nothing says so")
+		t.Fatal("Ended channel did not close after endpoint detection")
 	}
 	final := fed.Finish(2)
 	if !final.Success || final.Text != "hello world. and" || final.Provider != "listener" || final.NoSpeech {
-		t.Fatalf("final %+v", final)
+		t.Fatalf("final = %+v", final)
 	}
 	if how, _ := fed.How(); how != ListenHeard {
-		t.Fatalf("ended as %s", how)
+		t.Fatalf("How() = %s, want %s", how, ListenHeard)
 	}
 	own.mu.Lock()
 	defer own.mu.Unlock()
 	if !bytes.Equal(own.heard, []byte("abc")) {
-		t.Fatalf("the recognizer was fed %q, want the pieces in their order", own.heard)
+		t.Fatalf("fed audio = %q, want %q", own.heard, "abc")
 	}
 	fed.Push([]byte("late"))
 	if !bytes.Equal(own.heard, []byte("abc")) {
-		t.Fatal("audio after the end was fed")
+		t.Fatal("audio pushed after Finish was fed to recognizer")
 	}
 }
 
@@ -92,7 +91,7 @@ func TestFedHearsSilence(t *testing.T) {
 	fed.Push(make([]byte, 3200))
 	final := fed.Finish(2)
 	if !final.Success || !final.NoSpeech || final.Text != "" {
-		t.Fatalf("silence came back as %+v", final)
+		t.Fatalf("silence result = %+v", final)
 	}
 }
 
@@ -104,7 +103,7 @@ func TestFedCancelLetsGo(t *testing.T) {
 	fed := Feeding(context.Background(), "listener", func(text string) { partials <- text }, func(ctx context.Context, _ []byte, _ bool) (Hearing, error) {
 		close(held)
 		<-ctx.Done()
-		// An answer that comes after the user stopped is heard by nobody
+		// Responses arriving after cancellation should be ignored.
 		return Hearing{Words: []Words{{Text: "too late", Final: true}}}, nil
 	}, abandoned.Done)
 	fed.Push([]byte{1})
@@ -113,40 +112,40 @@ func TestFedCancelLetsGo(t *testing.T) {
 	abandoned.Wait()
 	final := fed.Finish(1)
 	if final.Success || final.Error != "cancelled" {
-		t.Fatalf("a cancelled transcription finished as %+v", final)
+		t.Fatalf("cancelled result = %+v", final)
 	}
 	if how, _ := fed.How(); how != ListenCancelled {
-		t.Fatalf("ended as %s", how)
+		t.Fatalf("How() = %s, want %s", how, ListenCancelled)
 	}
 	select {
 	case text := <-partials:
-		t.Fatalf("words after the cancel reached the user: %q", text)
+		t.Fatalf("unexpected partial after cancel: %q", text)
 	case <-time.After(100 * time.Millisecond):
 	}
 }
 
 func TestFedFailsAndTimesOut(t *testing.T) {
-	broke := errors.New("The extension listener stopped while its recognizer Listener listened, so the recording is transcribed whole.")
+	broke := errors.New("listener extension stopped mid-stream")
 	fails := Feeding(context.Background(), "listener", nil, func(context.Context, []byte, bool) (Hearing, error) { return Hearing{}, broke }, nil)
 	fails.Push([]byte{1})
 	if final := fails.Finish(2); final.Success || final.Error != broke.Error() {
-		t.Fatalf("a failed recognizer finished as %+v", final)
+		t.Fatalf("failed recognizer result = %+v", final)
 	}
 	if how, _ := fails.How(); how != ListenFailed {
-		t.Fatalf("ended as %s", how)
+		t.Fatalf("How() = %s, want %s", how, ListenFailed)
 	}
 	abandoned := make(chan struct{})
 	slow := Feeding(context.Background(), "listener", nil, func(context.Context, []byte, bool) (Hearing, error) { return Hearing{}, nil },
 		func() { close(abandoned) })
 	if final := slow.Finish(0.2); final.Success || final.Error != "live transcription timed out" {
-		t.Fatalf("a recognizer that never finished came back as %+v", final)
+		t.Fatalf("timed-out recognizer result = %+v", final)
 	}
 	if how, _ := slow.How(); how != ListenTimeout {
-		t.Fatalf("ended as %s", how)
+		t.Fatalf("How() = %s, want %s", how, ListenTimeout)
 	}
 	select {
 	case <-abandoned:
 	case <-time.After(time.Second):
-		t.Fatal("the recognizer was not told the transcription was given up")
+		t.Fatal("abandon callback was not invoked on timeout")
 	}
 }

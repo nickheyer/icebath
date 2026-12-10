@@ -14,23 +14,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// trashPrefix starts the name of every data table that a search index taken out of the file left behind. The store clears such tables in
-// chunks, in the background and in the foreground rebuild, and drops each one once it is empty
+// trashPrefix prefixes renamed FTS shadow tables awaiting incremental chunked deletion and final DROP TABLE.
 const trashPrefix = "fts_trash_"
 
-// trashLike is the LIKE pattern, with ESCAPE '\', that matches the name of every trash table
+// trashLike is the LIKE pattern (ESCAPE '\') matching all trash tables.
 var trashLike = escapeLike(trashPrefix) + "%"
 
-// teardownMarker returns the state_meta key that keeps the highest key cleared so far from the trash table, for a table whose key is one
-// integer column. The clearing reads and moves it in the transaction of each chunk, so two processes never clear the same rows
+// teardownMarker returns the state_meta key tracking the highest integer primary key deleted so far from table.
 func teardownMarker(table string) string {
 	return "fts_teardown_" + table + "_progress"
 }
 
-// trashIndex takes the virtual table of a search index out of the file in place of a drop, in the caller's transaction: its row leaves the
-// schema catalog and its data tables stay as plain tables under trash names. A drop frees every page of the index while it holds the write
-// lock, which takes minutes on a large store; this costs the same for a large index as for an empty one, and the store clears the trash
-// later in chunks. A table that is not a virtual table is dropped, and a table that is not there is left alone
+// trashIndex detaches an FTS virtual table from sqlite_master and renames its shadow tables with trashPrefix so chunked teardown can delete
+// them gradually without holding a long write lock. Non-virtual tables are dropped directly.
 func trashIndex(ctx context.Context, q querier, table string) error {
 	var virtual int
 	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ? AND sql LIKE 'CREATE VIRTUAL TABLE%'`,
@@ -56,7 +52,7 @@ func trashIndex(ctx context.Context, q querier, table string) error {
 	if err := unlist(ctx, q, table); err != nil {
 		return err
 	}
-	// The stamp keeps apart the trash of two indexes taken out before the first one was cleared
+	// Timestamp prefix separates concurrent trash tables created before earlier ones finish clearing.
 	stamp := strconv.FormatInt(time.Now().UnixNano(), 36)
 	for _, shadow := range shadows {
 		if _, err := q.ExecContext(ctx, "ALTER TABLE "+sqlitex.Quote(shadow)+" RENAME TO "+sqlitex.Quote(trashPrefix+stamp+"_"+shadow)); err != nil {
@@ -64,15 +60,12 @@ func trashIndex(ctx context.Context, q querier, table string) error {
 		}
 	}
 	if len(shadows) > 0 {
-		log.Info().Str("index", table).Int("tables", len(shadows)).Msg("Took the session search index out of the file. Its data tables are " +
-			"cleared in steps that leave room for other writes")
+		log.Info().Str("index", table).Int("tables", len(shadows)).Msg("Detached session search index; clearing shadow tables incrementally")
 	}
 	return nil
 }
 
-// unlist deletes the row of the virtual table from the schema catalog with writes to the catalog allowed, moves the schema cookie so every
-// other connection reads the schema again instead of writing into tables that left it, and reloads the schema of this connection, after
-// which the data tables of the table read as plain tables. Writes to the catalog are off again whatever happened
+// unlist removes the virtual table entry from sqlite_master under writable_schema=ON and bumps schema_version so all connections reload.
 func unlist(ctx context.Context, q querier, table string) error {
 	if _, err := q.ExecContext(ctx, "PRAGMA writable_schema=ON"); err != nil {
 		return err
@@ -95,9 +88,7 @@ func unlist(ctx context.Context, q querier, table string) error {
 	return err
 }
 
-// trashChanged takes out each search index whose virtual table in the file differs from the one the schema declares, as drop does, in the
-// caller's transaction before the reconcile runs, so the reconcile never drops a large index while it holds the write lock. searchable
-// then makes the index again, empty, and starts the backfill that fills it from the stored messages
+// trashChanged detaches any search index with virtual table SQL differing from want before schema reconciliation runs.
 func trashChanged(ctx context.Context, q querier, want *sqlitex.Schema) error {
 	for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
 		declared, ok := want.Objects[i.table]
@@ -123,7 +114,7 @@ func trashChanged(ctx context.Context, q querier, want *sqlitex.Schema) error {
 	return nil
 }
 
-// trashTables lists the trash tables in name order, so the oldest trash is cleared first
+// trashTables returns trash table names in ascending order so oldest trash is cleared first.
 func trashTables(ctx context.Context, q querier) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\' ORDER BY name`, trashLike)
 	if err != nil {
@@ -132,14 +123,14 @@ func trashTables(ctx context.Context, q querier) ([]string, error) {
 	return collect(rows)
 }
 
-// trashed reports whether a trash table waits to be cleared
+// trashed reports whether any trash tables remain.
 func trashed(ctx context.Context, q querier) (bool, error) {
 	var found int
 	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE ? ESCAPE '\'`, trashLike).Scan(&found)
 	return found > 0, err
 }
 
-// hasTrash reports, from the store's readers, whether a trash table waits to be cleared
+// hasTrash checks via a reader connection whether any trash tables remain.
 func (s *store) hasTrash(ctx context.Context) (bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -149,8 +140,7 @@ func (s *store) hasTrash(ctx context.Context) (bool, error) {
 	return trashed(ctx, db)
 }
 
-// trashKey returns the key columns of the trash table, rowid for a table without a declared key, and whether the key is one column of
-// type INTEGER, which clearing by a marker of the highest key cleared needs
+// trashKey returns the primary key columns (or rowid) of table and whether the key is a single INTEGER column suitable for marker paging.
 func trashKey(ctx context.Context, q querier, table string) ([]string, bool, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name, type FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk`, table)
 	if err != nil {
@@ -174,7 +164,7 @@ func trashKey(ctx context.Context, q querier, table string) ([]string, bool, err
 	return keys, len(keys) == 1 && strings.EqualFold(strings.TrimSpace(types[0]), "INTEGER"), nil
 }
 
-// trashMark returns the highest key cleared so far from the trash table, zero when nothing was
+// trashMark returns the highest key cleared so far for table, or 0 if unset.
 func trashMark(ctx context.Context, q querier, table string) (int64, error) {
 	raw, _, err := meta(ctx, q, teardownMarker(table))
 	if err != nil {
@@ -184,10 +174,7 @@ func trashMark(ctx context.Context, q querier, table string) (int64, error) {
 	return mark, nil
 }
 
-// clearTrash clears one chunk of the first trash table in one write: the next rows rows of it, or the table itself once it is empty. A
-// table whose key is one integer column is cleared past the marker of the highest key cleared, which the chunk reads and moves in its own
-// transaction, so each chunk reads only the rows it deletes; any other table loses the first rows rows it lists, which suits the small
-// tables with a composite key. It returns whether trash is left to look at, and how many rows it deleted
+// clearTrash deletes up to rows rows from the first trash table (or drops it once empty), returning whether trash remains and the deleted count.
 func (s *store) clearTrash(ctx context.Context, rows int) (bool, int64, error) {
 	var more bool
 	var deleted int64
@@ -224,7 +211,7 @@ func (s *store) clearTrash(ctx context.Context, rows int) (bool, int64, error) {
 		if err != nil {
 			return err
 		}
-		// The window ends at the last row of the next rows rows, or at the highest key left when fewer are left
+		// Window ends at the rows-th key or the max remaining key if fewer rows remain.
 		var upper sql.NullInt64
 		err = tx.QueryRowContext(ctx, `SELECT `+key+` FROM `+quoted+` WHERE `+key+` > ? ORDER BY `+key+` LIMIT 1 OFFSET ?`, from,
 			max(rows, 1)-1).Scan(&upper)
@@ -249,7 +236,7 @@ func (s *store) clearTrash(ctx context.Context, rows int) (bool, int64, error) {
 	return more, deleted, err
 }
 
-// dropTrash drops the trash table once its rows are cleared, which frees the few pages it has left, with its marker when it keeps one
+// dropTrash drops an empty trash table and deletes its progress marker if marked.
 func dropTrash(ctx context.Context, q querier, table string, marked bool) error {
 	if _, err := q.ExecContext(ctx, "DROP TABLE IF EXISTS "+sqlitex.Quote(table)); err != nil {
 		return err
@@ -259,11 +246,11 @@ func dropTrash(ctx context.Context, q querier, table string, marked bool) error 
 			return err
 		}
 	}
-	log.Info().Str("table", table).Msg("Cleared a data table that a replaced session search index left behind")
+	log.Info().Str("table", table).Msg("Dropped empty search index trash table")
 	return nil
 }
 
-// trashRows counts the rows the trash table has left to clear: past its marker for a table that keeps one, all of them otherwise
+// trashRows counts remaining rows to delete in table.
 func (s *store) trashRows(ctx context.Context, table string) (int64, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -287,18 +274,14 @@ func (s *store) trashRows(ctx context.Context, table string) (int64, error) {
 	return count, err
 }
 
-// trashProgress is how far the clearing of the trash got: the table it clears, the place of that table among the tables of the run and
-// their number, the rows the table had left when the clearing reached it, and the rows cleared from it since
+// trashProgress reports chunked deletion progress for one trash table.
 type trashProgress struct {
 	table          string
 	place, tables  int
 	total, cleared int64
 }
 
-// tearDown clears every trash table to the end, at the pace of the pacer: slow in the background, and in the foreground slow only while
-// another holder of the file is there. With tell set, the first look at each table only counts its rows and starts the chunk size over,
-// since a row of one data table costs far more than a row of another, and tell hears after each chunk how far the clearing got and
-// whether the next chunk goes at the slow pace
+// tearDown clears all trash tables using paced write chunks, optionally invoking tell after each chunk.
 func (s *store) tearDown(ctx context.Context, background bool, tell func(trashProgress, bool)) error {
 	p, err := s.pacing(ctx, background)
 	if err != nil {
@@ -318,7 +301,7 @@ func (s *store) tearDown(ctx context.Context, background bool, tell func(trashPr
 				return false, err
 			}
 			if tables[0] != at.table {
-				// The count runs before the table is taken up, so a failed count leaves the progress on the table before it
+				// Count remaining rows before advancing progress so a failed count leaves progress on the prior table.
 				total, err := s.trashRows(ctx, tables[0])
 				if err != nil {
 					return false, err

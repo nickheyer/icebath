@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 )
 
-// How the app is launched from the command line: on a new session, or on a session to resume or continue
+// launch stores parsed CLI options for starting, resuming, or continuing an app session.
 type launch struct {
 	resume     string
 	continuing bool
@@ -33,8 +33,8 @@ type launch struct {
 	keepCwd    bool
 }
 
-// Reads a launch of the app from the arguments: none, -r/--resume SESSION, -c/--continue [NAME], with --no-restore-cwd. false for any
-// other command line
+// parseLaunch parses direct app launch arguments: none, -r/--resume SESSION, or -c/--continue [NAME], optionally with --no-restore-cwd.
+// It returns false when given any other command arguments.
 func parseLaunch(args []string) (launch, bool, error) {
 	var l launch
 	for i := 0; i < len(args); i++ {
@@ -44,7 +44,7 @@ func parseLaunch(args []string) (launch, bool, error) {
 		case "-r", "--resume":
 			if !inline {
 				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-					return l, true, errors.New("--resume needs the id or title of a session, such as icebath -r 3f2a9c.")
+					return l, true, errors.New("--resume requires a session ID or title, such as icebath -r 3f2a9c.")
 				}
 				i++
 				value = args[i]
@@ -65,13 +65,13 @@ func parseLaunch(args []string) (launch, bool, error) {
 		}
 	}
 	if l.resume != "" && l.continuing {
-		return l, true, errors.New("--resume and --continue can't go together. Use one of them.")
+		return l, true, errors.New("--resume and --continue cannot be used together.")
 	}
 	return l, true, nil
 }
 
-// Opens the app for the command line when it is a launch of it: a new session, or the session it resumes or continues. The app says on its
-// way out how to come back to the sessions written to. False for any other command line
+// Launch starts the app for direct launch arguments (a new, resumed, or continued session) and prints any pending server notices afterward.
+// It returns false when given any other CLI command.
 func Launch(ctx context.Context, conn *connect.Client, dir string, args []string, app App) (bool, error) {
 	l, ok, err := parseLaunch(args)
 	if !ok || err != nil {
@@ -79,7 +79,7 @@ func Launch(ctx context.Context, conn *connect.Client, dir string, args []string
 	}
 	service := sessionsv1connect.NewSessionServiceClient(conn)
 	id := ""
-	// The session opens in its own folder. The folder of the process stays as it is
+	// Each session opens in its own directory without modifying the caller process directory.
 	switch {
 	case l.resume != "":
 		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: l.resume, Tip: true})
@@ -97,7 +97,7 @@ func Launch(ctx context.Context, conn *connect.Client, dir string, args []string
 	return true, openApp(ctx, conn, app, id)
 }
 
-// Runs the app on the session, a new session when none, then prints what icebath has to tell the user that nothing showed yet
+// openApp runs app on the given session ID (or a new session if empty) and prints any pending notices afterward.
 func openApp(ctx context.Context, conn *connect.Client, app App, id string) error {
 	if id != "" {
 		ctx = sessions.WithResume(ctx, id)
@@ -107,8 +107,7 @@ func openApp(ctx context.Context, conn *connect.Client, app App, id string) erro
 	return err
 }
 
-// Prints what icebath has to tell the user that nothing showed yet, such as a session database it set aside, each after a warning mark.
-// A server that can't be asked within a few seconds is left alone, as the command's own result already says so
+// Told prints pending session notices (such as a quarantined database) with a warning icon. Timeout or RPC errors are ignored.
 func Told(ctx context.Context, conn *connect.Client, out io.Writer) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -121,8 +120,8 @@ func Told(ctx context.Context, conn *connect.Client, out io.Writer) {
 	}
 }
 
-// Whether -c of the profile continues the session this terminal showed last, as the setting is read for use: a toggle written as ${NAME}
-// is the text its variable holds. On when it can't be read
+// followsTerminal reports whether -c for profile resumes the terminal's last session.
+// It requests the raw resolved value so ${VAR} toggles expand, defaulting to true if unavailable.
 func followsTerminal(ctx context.Context, settings configv1connect.ConfigServiceClient, profile string) bool {
 	request := &configv1.ValueRequest{Profile: profile, Key: sessionsconfig.TerminalContinue, Raw: true}
 	setting, err := settings.Value(ctx, request)
@@ -136,8 +135,7 @@ func followsTerminal(ctx context.Context, settings configv1connect.ConfigService
 	return cast.ToBool(held)
 }
 
-// Session -c continues: the one titled with the name, otherwise the one this terminal showed last when it is of the profile of this run,
-// otherwise the latest one of that profile made here or anywhere
+// continued selects the session to continue with -c: named session first, then the terminal's last session in this profile, then the latest session in the workspace or anywhere.
 func continued(ctx context.Context, conn *connect.Client, service sessionsv1connect.SessionServiceClient, dir, name string) (*sessionsv1.Session, error) {
 	if name != "" {
 		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: name, Tip: true})
@@ -146,15 +144,14 @@ func continued(ctx context.Context, conn *connect.Client, service sessionsv1conn
 		}
 		return response.GetSession(), nil
 	}
-	// The breadcrumb of the terminal is of any profile run in it, and a resolve finds only a session of the profile of this run
+	// Terminal breadcrumbs span all profiles, whereas Resolve matches only sessions in the active profile.
 	if crumb, ok := sessions.Remembered(dir); ok && followsTerminal(ctx, configv1connect.NewConfigServiceClient(conn), client.WindowOf(ctx).Profile()) {
 		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: crumb.SessionID, Tip: true})
 		if err == nil {
 			return response.GetSession(), nil
 		}
 	}
-	// The workspace of the launch is the git checkout the folder it works in lies in, else that folder, so a launch anywhere in a repository
-	// continues the last session of that repository, and with none there the last session anywhere (upstream _resolve_last_session)
+	// Use the git checkout root containing the launch directory as the workspace key, falling back to the directory itself and then any workspace.
 	folder := launching.Folder(ctx)
 	workspace := folder
 	if folder != "" {
@@ -174,5 +171,5 @@ func continued(ctx context.Context, conn *connect.Client, service sessionsv1conn
 			return response.GetSession(), nil
 		}
 	}
-	return nil, errors.New("There is no session to continue. Run icebath to start a session, or icebath sessions list to see your sessions.")
+	return nil, errors.New("No session to continue. Run icebath to start a session, or icebath sessions list to view existing sessions.")
 }

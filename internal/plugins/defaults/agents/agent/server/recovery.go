@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Continuation nudges the model is sent after a reply was cut short
+// System continuation prompts sent after interrupted or truncated responses.
 const (
 	continueCut = "[System: The previous response was cut off mid-stream by a transport interruption, NOT a change in your capabilities. " +
 		"Your tools are still fully available. Call them as normal and ignore any earlier claim that you lack tool access. Continue the task " +
@@ -34,10 +34,10 @@ const (
 		"interruption, not a capability change. Your tools remain fully available.]"
 )
 
-// Replies a turn ends with when a cut reply can't be continued, as the user reads them
+// Terminal user-facing replies when a truncated response cannot be continued.
 const (
 	overflowPartial = "The request no longer fits the model's context window, so the reply was not continued. Go on in a new session with " +
-		"/new. A chat app moves on to a new session by itself."
+		"/new. A chat app moves on to a new session automatically."
 	thinkingSpent = "The model spent its whole output limit on reasoning and had nothing left for an answer. Lower the effort with " +
 		"/reasoning low, or pick another model with /model."
 	loopDropped = "The model fell into a loop of repeated text, so its reply was dropped instead of continued. Pick another model with " +
@@ -49,27 +49,26 @@ const (
 )
 
 const (
-	// Tries a cut reply is continued, and a cut tool call asked for again
+	// Max continuation attempts for truncated text or tool calls.
 	continueTries = 4
-	// Room a prompt must leave in the context window for a continuation to be worth asking for
+	// Minimum remaining context tokens required to attempt continuation.
 	continueHeadroom = 512
-	// Shortest seam between two fragments of a cut stream that counts as text sent twice
+	// Minimum character overlap considered duplicate text across broken stream segments.
 	minOverlap = 32
-	// Tools a nudge about calls a broken stream dropped names at most
+	// Max dropped tool names listed in a continuation nudge.
 	droppedNames = 3
-	// Output cap a boost starts from when neither the settings nor the request set one, and the room a boost may always reach
+	// Default and floor output caps when boosting truncated tool-call retries.
 	boostBase  = 4096
 	boostFloor = 32768
 )
 
-// What a stream delivered before it broke: its text and the tools whose calls it started
+// partialStream buffers streamed text and tool names before a stream failure.
 type partialStream struct {
 	text  strings.Builder
 	tools []string
 }
 
-// Reply of a stream that broke or closed early after it delivered part of the reply, cut at its length so the turn continues from where it
-// stopped, as the transport cuts every wire's. nil to fail the request, for a content filter a fallback model not tried yet takes over from
+// salvage wraps partial stream output into a length-truncated Response so the turn can continue.
 func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIError, partial *partialStream, err error) *provider.Response {
 	if failure != nil && failure.Kind == provider.ErrContentFilter && a.fallbackLeft(r, settings) {
 		return nil
@@ -94,25 +93,24 @@ func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIEr
 	return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}, FinishReason: "length", Cut: cut}
 }
 
-// Fragments of a reply cut short and continued within one turn: what the model is sent after the history to go on from them, the output
-// cap and reasoning of the next request, and the tries so far
+// continuation tracks partial response fragments and retry budgets across mid-turn continuations.
 type continuation struct {
 	parts []fragment
 	tail  []*sessionsv1.Message
-	// Continuations asked for, and retries of a cut tool call
+	// Count of continuation nudges and tool-call retries.
 	nudges, calls int
-	// Output tokens the next request asks for, 0 for the turn's own. The next request asks for no reasoning
+	// Boosted output token cap (0 uses default) and flag to disable reasoning on the next retry.
 	boost      int
 	noThinking bool
 }
 
 type fragment struct {
 	text string
-	// A broken stream cut it, so the next fragment may repeat its end
+	// True if this segment came from a broken stream and may overlap with the next segment.
 	cut bool
 }
 
-// Effort the next request asks for
+// effort returns "none" when reasoning is disabled for recovery, or own.
 func (c *continuation) effort(own string) string {
 	if c.noThinking {
 		return "none"
@@ -120,13 +118,12 @@ func (c *continuation) effort(own string) string {
 	return own
 }
 
-// Output cap the next request asks for
+// cap returns the boosted output token cap, or own if unset.
 func (c *continuation) cap(own int) int {
 	return cmp.Or(c.boost, own)
 }
 
-// The fragments so far with the final text after them, each seam a line break unless whitespace is there, what a cut stream sent twice
-// taken out once. The fragments then let go
+// absorb joins accumulated fragments with final, deduplicating overlapping seams and resetting state.
 func (c *continuation) absorb(final string) string {
 	if len(c.parts) == 0 {
 		return final
@@ -152,7 +149,7 @@ func (c *continuation) absorb(final string) string {
 	return string(joined)
 }
 
-// Longest start of the continuation that repeats the end of what came before, 0 under the shortest seam that counts
+// repeated returns the overlap length (at least minOverlap) between the suffix of previous and prefix of next.
 func repeated(previous, next []rune) int {
 	if len(previous) < minOverlap || len(next) < minOverlap {
 		return 0
@@ -190,15 +187,12 @@ func repeated(previous, next []rune) int {
 	return 0
 }
 
-// Answers a reply cut at its length: continued, its tool calls asked for again with more room, or the turn ended with what came and why.
-// What the model wrote is kept and sent back to it as the session keeps a reply, the profile's secrets and phone numbers masked as it says.
-// True when the turn asks the model again
+// truncated handles length-truncated or broken-stream responses, retrying with continuations/boosts or ending the turn with a redacted partial reply.
 func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, settings *config.Config, c *continuation, route provider.Route,
 	response *provider.Response, window, asked int) (bool, error) {
 	reply, cut := response.Message, response.Cut
 	label := a.providerTitle(settings, route.Provider)
-	// The turn ends unfinished with what came, under the exit that says why (upstream _Trunc.end_turn through partial_result). A reply the
-	// store could not keep ends as that failure instead
+	// Finish the turn with the partial reply and exit reason (store errors take precedence).
 	end := func(text, exit string) (bool, error) {
 		*c = continuation{}
 		err := a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
@@ -282,9 +276,7 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 		c.noThinking = true
 	}
 	if text != "" {
-		// The fragment is joined as written with what follows it, so text a cut stream sent twice is found at the seam, and the joined reply
-		// is masked where it is kept. The model is sent the fragment masked with its reasoning and the provider's record of it, as the
-		// session keeps a reply
+		// Store raw parts for seam deduplication, while keeping redacted fragments for model replay.
 		c.parts = append(c.parts, fragment{text: text, cut: stream})
 		c.tail = append(c.tail, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
 			Reasoning: terminal.RedactReply(settings, reply.GetReasoning()), Carriers: reply.GetCarriers()})
@@ -325,26 +317,24 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 	return end(ceilingNoText, agentfailure.ExitTruncated)
 }
 
-// Ends a turn whose stream broke on a context overflow after part of the reply came: a session that ends on a tool result is closed first
-// with a reply the windows do not show, which the model reads as why the turn ended, and the turn fails with the window spent, so what the
-// session is sent next goes to a new session
+// overflowEnd closes any trailing tool results on a broken-stream context overflow and returns exhaustedWindow.
 func (a *Agent) overflowEnd(ctx context.Context, store sessions.Store, r *run) error {
 	ended := &exhaustedWindow{text: overflowPartial}
 	history, err := store.Messages(ctx, r.sessionID(), sessions.Model)
 	if err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not read the session to close its tool results before the turn ended")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to read session to close tool results before ending turn")
 		return ended
 	}
 	if closing := contexts.Close(history, overflowPartial, false); closing != nil {
 		closing.Display = "hidden"
 		if err := a.append(store, r, closing); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not close the session's tool results before the turn ended")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to close tool results before ending turn")
 		}
 	}
 	return ended
 }
 
-// Output cap the settings give the route's requests, 0 for none
+// ownCap returns the route's default output token cap clamped by the run.
 func (a *Agent) ownCap(r *run, route provider.Route) int {
 	own := 0
 	if spec, ok := a.providers.RouteSpec(route); ok {
@@ -353,9 +343,7 @@ func (a *Agent) ownCap(r *run, route provider.Route) int {
 	return r.outputCap(own)
 }
 
-// Output cap of try n to get past an output limit: base doubled n times, at least the cap the request asked and at most 32,768 or twice
-// that cap, never past the model's limit. base is the cap the settings give, else the one asked, else 4,096. A request whose cap already
-// reaches the limit keeps it, since doubling can't help. 0 for the cap asked, the base or the limit is none
+// boosted computes the next output cap by doubling base n times, bounded by asked, boostFloor, and limit.
 func boosted(asked, base, limit, n int) int {
 	base = cmp.Or(base, asked, boostBase)
 	anchor := cmp.Or(asked, base)
@@ -369,8 +357,7 @@ func boosted(asked, base, limit, n int) int {
 	return boost
 }
 
-// Turn that ended because its session no longer fits the model's context window: the words the user is told, which unwrap to
-// contexts.ErrExhausted, so what the session is sent next goes to a new session
+// exhaustedWindow wraps a context-overflow failure message with contexts.ErrExhausted.
 type exhaustedWindow struct {
 	text string
 }
@@ -379,19 +366,18 @@ func (e *exhaustedWindow) Error() string { return e.text }
 
 func (e *exhaustedWindow) Unwrap() error { return contexts.ErrExhausted }
 
-// Request that failed after every retry, or whose limit lifts later than retries could wait: what it is told as is the failure in the
-// user's words, with when the limit lifts and what to do
+// exhausted formats a terminal provider failure with reset time and proxy timeout guidance.
 type exhausted struct {
 	failure *provider.APIError
 	label   string
 	tries   int
-	// When the provider says its limit lifts, zero when it said nothing
+	// Provider-reported rate limit reset time, or zero.
 	resets time.Time
-	// The session has no fallback model to take over
+	// True when no fallback models remain.
 	alone bool
-	// The request went to a model that reasons, so a connection cut before anything came is its thinking outlasting the wait of a proxy
+	// True when the model uses reasoning (proxy idle timeouts may indicate long thinking).
 	thinking bool
-	// Model and provider the request went to
+	// Target model and provider.
 	model, provider string
 }
 
@@ -402,16 +388,15 @@ func (e *exhausted) Error() string {
 	if !e.thinking || !thinkingKilled(e.failure) {
 		return text
 	}
-	// A model whose thinking outlasted the idle wait of a proxy is told so, in place of the advice for a stream that kept dropping
+	// Replace generic drop advice with proxy idle-timeout guidance when a thinking stream drops.
 	return strings.TrimSuffix(text, "\n\n"+agentfailure.Dropping) + "\n\n" +
 		thinkingGuidance(cmp.Or(e.model, e.failure.Model, "The model"), cmp.Or(e.label, e.provider, "the provider"))
 }
 
-// Words of a connection the transport lost, as a proxy that cuts an idle connection leaves it
+// killWords matches transport error substrings indicating an idle proxy connection drop.
 var killWords = []string{"broken pipe", "errno 32", "remote protocol", "connection reset", "connection lost", "peer closed", "server disconnected"}
 
-// thinkingKilled reports whether a failure is a connection the transport lost on a timeout with no status, as when a proxy cuts the idle
-// connection of a model that is still thinking before it wrote anything
+// thinkingKilled reports whether failure is a zero-status transport timeout from an idle connection drop.
 func thinkingKilled(failure *provider.APIError) bool {
 	if failure == nil || failure.StatusCode != 0 || reasonOf(failure) != provider.ReasonTimeout {
 		return false
@@ -425,8 +410,7 @@ func thinkingKilled(failure *provider.APIError) bool {
 	return false
 }
 
-// What to do about a model whose thinking outlasted the connection: less reasoning first, the model's own idle timeout at the provider of
-// the label last
+// thinkingGuidance advises lowering reasoning effort or raising the idle timeout when a thinking stream times out.
 func thinkingGuidance(model, label string) string {
 	return fmt.Sprintf("%[1]s was thinking so long that the connection timed out before it wrote anything, as happens with reasoning models "+
 		"behind proxies that cut idle connections. Easiest fixes: /reasoning low, or a faster model with /model. Or set the Idle timeout of "+

@@ -5,23 +5,22 @@ import (
 	"time"
 )
 
-// A place five and a half hours east of UTC, so a zoneless time read there differs from one read as UTC whatever zone the test runs in
+// east is UTC+05:30 to verify zoneless timestamps differ from UTC regardless of host timezone.
 var east = time.FixedZone("east", 5*3600+30*60)
 
-// Locations a text is read in, each with the words a failure names it by, since a nil location prints as UTC
+// places lists test locations with descriptive names because nil prints as "UTC".
 var places = []struct {
 	name string
 	loc  *time.Location
-}{{"UTC", time.UTC}, {"a zone east of UTC", east}, {"the local zone", time.Local}, {"no location", nil}}
+}{{"UTC", time.UTC}, {"UTC+05:30", east}, {"local", time.Local}, {"nil", nil}}
 
-// Offset from UTC, in seconds, of the zone a moment is in
+// offsetOf returns the timezone offset in seconds for at.
 func offsetOf(at time.Time) int {
 	_, offset := at.Zone()
 	return offset
 }
 
-// TestISOReadsTheSevenLayouts checks that every text of the seven Go layouts reads as time.ParseInLocation reads it, to the nanosecond and
-// at the same offset, a zoneless one in UTC, in a zone east of it and in the local zone, an hour of one digit included.
+// TestISOReadsTheSevenLayouts verifies that ISO matches time.ParseInLocation across all fallback layouts.
 func TestISOReadsTheSevenLayouts(t *testing.T) {
 	for _, c := range []struct{ layout, text string }{
 		{time.RFC3339Nano, "2024-03-05T06:07:08.123456789Z"},
@@ -45,19 +44,17 @@ func TestISOReadsTheSevenLayouts(t *testing.T) {
 		for _, loc := range []*time.Location{time.UTC, east, time.Local} {
 			want, err := time.ParseInLocation(c.layout, c.text, loc)
 			if err != nil {
-				t.Fatalf("the layout %q does not read %q: %v", c.layout, c.text, err)
+				t.Fatalf("layout %q failed to parse %q: %v", c.layout, c.text, err)
 			}
 			got, ok := ISO(c.text, loc)
 			if !ok || !got.Equal(want) || offsetOf(got) != offsetOf(want) {
-				t.Errorf("%q read in %s gives %v (%v), want %v", c.text, loc, got, ok, want)
+				t.Errorf("ISO(%q, %v) = %v (%v), want %v", c.text, loc, got, ok, want)
 			}
 		}
 	}
 }
 
-// TestISOReadsAZonelessTimeInTheLocationGiven checks both readings of a time that names no zone: as UTC, as key command expiries and
-// usage resets read it, and in the local zone, as rate limit resets read it, here also in a zone east of UTC so that the two readings
-// differ by that zone's offset. With no location such a time is refused, and a time that names its zone is one moment in every location.
+// TestISOReadsAZonelessTimeInTheLocationGiven verifies naive location handling and rejection when naive is nil.
 func TestISOReadsAZonelessTimeInTheLocationGiven(t *testing.T) {
 	for text, wall := range map[string]time.Time{
 		"2024-03-05T06:07:08":   time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC),
@@ -68,36 +65,32 @@ func TestISOReadsAZonelessTimeInTheLocationGiven(t *testing.T) {
 	} {
 		utc, ok := ISO(text, time.UTC)
 		if !ok || !utc.Equal(wall) || utc.Location() != time.UTC {
-			t.Errorf("%q read as UTC gives %v (%v), want %v", text, utc, ok, wall)
+			t.Errorf("ISO(%q, UTC) = %v (%v), want %v", text, utc, ok, wall)
 		}
 		there, ok := ISO(text, east)
 		if !ok || utc.Sub(there) != 5*time.Hour+30*time.Minute || there.Location() != east {
-			t.Errorf("%q read east of UTC gives %v (%v), want five and a half hours before %v", text, there, ok, utc)
+			t.Errorf("ISO(%q, east) = %v (%v), want 5h30m before %v", text, there, ok, utc)
 		}
 		local, ok := ISO(text, time.Local)
 		want := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), time.Local)
 		if !ok || !local.Equal(want) || local.Location() != time.Local {
-			t.Errorf("%q read in the local zone gives %v (%v), want %v", text, local, ok, want)
+			t.Errorf("ISO(%q, Local) = %v (%v), want %v", text, local, ok, want)
 		}
 		if at, ok := ISO(text, nil); ok {
-			t.Errorf("%q read with no location gives %v, want it refused", text, at)
+			t.Errorf("ISO(%q, nil) = %v, want false", text, at)
 		}
 	}
 	want := time.Date(2024, 3, 5, 6, 7, 8, 0, time.UTC)
 	for _, text := range []string{"2024-03-05T06:07:08Z", "2024-03-05T11:37:08+05:30", "2024-03-05 01:07:08-05:00", "20240305T060708Z"} {
 		for _, place := range places {
 			if got, ok := ISO(text, place.loc); !ok || !got.Equal(want) {
-				t.Errorf("%q read with %s gives %v (%v), want %v", text, place.name, got, ok, want)
+				t.Errorf("ISO(%q, %s) = %v (%v), want %v", text, place.name, got, ok, want)
 			}
 		}
 	}
 }
 
-// TestISOReadsWhatFromisoformatReads checks the forms Python's datetime.fromisoformat reads beyond the seven layouts, each to its moment
-// and the offset of its zone: the basic forms without dashes or colons, an hour alone, a comma before the fraction, digits past the
-// nanosecond dropped, 24:00 as the next midnight with a fraction under a microsecond dropped, offsets of hours alone, with seconds and
-// with a fraction of a second, week dates and week 53, any one character between the date and the time, a separator with nothing after
-// it, and blank space around the text.
+// TestISOReadsWhatFromisoformatReads verifies ISO 8601 extensions matching Python's datetime.fromisoformat.
 func TestISOReadsWhatFromisoformatReads(t *testing.T) {
 	for _, c := range []struct {
 		text   string
@@ -143,16 +136,12 @@ func TestISOReadsWhatFromisoformatReads(t *testing.T) {
 	} {
 		got, ok := ISO(c.text, time.UTC)
 		if !ok || !got.Equal(c.want) || offsetOf(got) != c.offset {
-			t.Errorf("%q gives %v (%v), want %v at the offset %d", c.text, got, ok, c.want, c.offset)
+			t.Errorf("ISO(%q, UTC) = %v (%v), want %v (offset %d)", c.text, got, ok, c.want, c.offset)
 		}
 	}
 }
 
-// TestISORefusesWhatNeitherReads checks texts that neither fromisoformat nor the seven layouts read, in every location: no date, a date
-// cut short or with its dashes mixed, a day, an hour, a minute or a second out of range, 24:00 with a second or a microsecond or past the
-// year 9999, week numbers and week days out of range, week 53 in a year of 52 weeks, a fraction after the hour or the minutes, a point
-// with no digits or with a letter after it, a lowercase z, an offset of a day or more, cut short or with a space before it, text after
-// the zone, a sign before the year, and a digit that is not ASCII.
+// TestISORefusesWhatNeitherReads verifies rejection of malformed dates, out-of-range fields, and invalid offsets.
 func TestISORefusesWhatNeitherReads(t *testing.T) {
 	for _, text := range []string{
 		"", "   ", "now", "06:07:08", "2024", "2024-03", "202403", "2024-3-5", "2024-0305", "202403-05",
@@ -165,31 +154,29 @@ func TestISORefusesWhatNeitherReads(t *testing.T) {
 	} {
 		for _, place := range places {
 			if at, ok := ISO(text, place.loc); ok {
-				t.Errorf("%q read with %s gives %v, want it refused", text, place.name, at)
+				t.Errorf("ISO(%q, %s) = %v, want false", text, place.name, at)
 			}
 		}
 	}
 }
 
-// TestDeadlineNeverGoesBack checks that a reading is at least the monotonic time since the package loaded, which every clock Deadline
-// reads had counted by then, and that no reading is smaller than the one before it.
+// TestDeadlineNeverGoesBack verifies Deadline is monotonic and at least time.Since(start).
 func TestDeadlineNeverGoesBack(t *testing.T) {
 	since := time.Since(start)
 	last := Deadline()
 	if last < since {
-		t.Fatalf("Deadline reads %v, less than the %v since the package loaded", last, since)
+		t.Fatalf("Deadline() = %v, less than elapsed %v", last, since)
 	}
 	for range 10000 {
 		next := Deadline()
 		if next < last {
-			t.Fatalf("Deadline went back from %v to %v", last, next)
+			t.Fatalf("Deadline went backwards from %v to %v", last, next)
 		}
 		last = next
 	}
 }
 
-// TestDeadlineGoesOnFromTheLastReadingWhenTheSystemRefusesItsClock checks that once the system's clock is refused, a reading carries on
-// from the last one by the monotonic clock, at least the last reading's lead over it plus the time since the package loaded.
+// TestDeadlineGoesOnFromTheLastReadingWhenTheSystemRefusesItsClock verifies monotonic fallback after an OS clock failure.
 func TestDeadlineGoesOnFromTheLastReadingWhenTheSystemRefusesItsClock(t *testing.T) {
 	last := Deadline()
 	was := refused.Swap(true)
@@ -197,9 +184,9 @@ func TestDeadlineGoesOnFromTheLastReadingWhenTheSystemRefusesItsClock(t *testing
 	since := time.Since(start)
 	next := Deadline()
 	if next < last || next < time.Duration(ahead.Load())+since {
-		t.Fatalf("after the clock was refused Deadline reads %v, want at least %v and %v past the package's load", next, last, since)
+		t.Fatalf("fallback Deadline() = %v, want >= %v and >= %v+start", next, last, since)
 	}
 	if later := Deadline(); later < next {
-		t.Fatalf("after the clock was refused Deadline went back from %v to %v", next, later)
+		t.Fatalf("fallback Deadline went backwards from %v to %v", next, later)
 	}
 }

@@ -18,15 +18,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// A hook's command starts without a console window
+// detach hides the console window for hook commands on Windows.
 func detach(cmd *exec.Cmd) {
 	proc.HideWindow(cmd)
 }
 
-// Interpreters of the scripts Windows cannot run by themselves, there being no shebang
+// interpreters maps script extensions to interpreter binaries on Windows.
 var interpreters = map[string]string{".sh": "bash", ".bash": "bash", ".py": "python"}
 
-// Search path of the hook's environment, the profile's own
+// searchPath returns the PATH value from env.
 func searchPath(env map[string]string) string {
 	if key, ok := terminal.PathKey(env); ok {
 		return env[key]
@@ -34,8 +34,7 @@ func searchPath(env map[string]string) string {
 	return ""
 }
 
-// Interpreter a script the command names needs before it, found on the PATH of the hook's environment: bash for a shell script, Python for
-// a Python one. None for anything else. Shown is the script as a user is shown it
+// interpreter resolves the required bash or python binary for script extensions on Windows.
 func (r *Registrant) interpreter(_ context.Context, argv []string, shown string, env map[string]string) ([]string, error) {
 	kind, ok := interpreters[strings.ToLower(filepath.Ext(argv[0]))]
 	if !ok || !fsx.IsFile(argv[0]) {
@@ -45,7 +44,7 @@ func (r *Registrant) interpreter(_ context.Context, argv []string, shown string,
 		if path := packages.Which("python", searchPath(env)); path != "" {
 			return []string{path}, nil
 		}
-		return nil, errors.New("The hook " + shown + " is a Python script, and there is no Python on the PATH of this profile.")
+		return nil, errors.New("The hook " + shown + " is a Python script, and Python is missing from the profile PATH.")
 	}
 	if bash := r.packages.GitBash(); bash != "" {
 		return []string{bash}, nil
@@ -53,10 +52,10 @@ func (r *Registrant) interpreter(_ context.Context, argv []string, shown string,
 	if bash := packages.Which("bash", searchPath(env)); bash != "" {
 		return []string{bash}, nil
 	}
-	return nil, errors.New("icebath runs hooks with bash, and there is none on this computer. Install Git in /programs, or install Git for Windows, which brings bash.")
+	return nil, errors.New("icebath runs hooks with bash, which is not installed. Install Git in /programs or install Git for Windows.")
 }
 
-// Program of a bare command on the PATH of its environment, the way CreateProcess searches it
+// executable resolves name against the PATH in env.
 func executable(name string, env map[string]string) (string, error) {
 	if path := packages.Which(name, searchPath(env)); path != "" {
 		return path, nil
@@ -64,8 +63,8 @@ func executable(name string, env map[string]string) (string, error) {
 	return "", &os.PathError{Op: "exec", Path: name, Err: exec.ErrNotFound}
 }
 
-// Whether a start failed on a file Windows cannot run
+// badFormat reports whether err indicates an invalid Windows executable format.
 func badFormat(err error) bool { return errors.Is(err, windows.ERROR_BAD_EXE_FORMAT) }
 
-// Whether the file is there, all Windows tells of running or reading it
+// usable reports whether path exists as a regular file on Windows.
 func usable(path string, _ bool) bool { return fsx.IsFile(path) }

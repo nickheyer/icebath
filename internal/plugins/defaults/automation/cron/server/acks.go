@@ -8,7 +8,7 @@ import (
 	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
 )
 
-// The incident as the app shows it, named by its job
+// incidentRecord converts an incident into its protobuf representation.
 func incidentRecord(i *incidents.Incident, name string) *cronv1.Incident {
 	return &cronv1.Incident{Id: i.ID, Job: i.Job, State: i.State, Kind: i.Kind, First: stamp(i.First), Last: stamp(i.Last), Alerted: stamp(i.Alerted),
 		Acked: stamp(i.Acked), Closed: stamp(i.Closed), Error: i.Error, Failures: int32(i.Failures), JobName: name}
@@ -60,7 +60,7 @@ func (s *service) Ack(ctx context.Context, request *cronv1.AckRequest) (*cronv1.
 	return &cronv1.AckResponse{Incident: incidentRecord(i, i.Job), Said: ackSaid(i)}, nil
 }
 
-// What an acknowledgement did, in a sentence
+// ackSaid returns the confirmation message for an acknowledged incident.
 func ackSaid(i *incidents.Incident) string {
-	return "Acknowledged incident " + i.ID + ". Failures with the same error are no longer reported. A failure with another error opens a new incident."
+	return "Acknowledged incident " + i.ID + ". Repeated failures with the same error will not be reported. A different error opens a new incident."
 }

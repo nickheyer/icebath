@@ -23,12 +23,12 @@ func (backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:     "searxng",
 		Title:    "SearXNG",
-		About:    "Free search through a SearXNG server that you run",
+		About:    "Free search on a self-hosted SearXNG server",
 		Settings: []string{searxngconfig.URL},
 		Plans: []web.Plan{{
 			Title:  "Self-hosted",
 			Badge:  "free · self-hosted",
-			About:  "Private search across many engines, on a server that you run",
+			About:  "Private search across multiple engines on a self-hosted server",
 			Key:    searxngconfig.URL,
 			Prompt: "Your SearXNG server address, such as http://localhost:8080",
 			Link:   "https://searx.space/",
@@ -39,7 +39,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 	}}
 }
 
-// base returns the instance address without a trailing slash. It is empty when unset.
+// base returns the instance address without a trailing slash, or "" if unset.
 func base(cfg *config.Config) string {
 	return strings.TrimRight(strings.TrimSpace(cfg.GetString(searxngconfig.URL)), "/")
 }
@@ -51,7 +51,7 @@ type result struct {
 	Score   float64  `json:"score"`
 }
 
-// Searches the instance, rows ordered by descending score
+// search queries the instance and sorts results by descending score.
 func search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	address, shown := web.Address(cfg, searxngconfig.URL, "")
 	if address == "" {
@@ -60,7 +60,7 @@ func search(ctx context.Context, cfg *config.Config, query string, limit int) (*
 	var answer struct {
 		Results []result `json:"results"`
 	}
-	// The instance is shown in its written form, never with a reference's resolved address
+	// Display the configured instance address rather than the resolved target.
 	failure := web.GetJSON(ctx, cfg, "SearXNG", "SearXNG at "+shown, web.Request{
 		URL:     address + "/search",
 		Query:   url.Values{"q": {query}, "format": {"json"}, "pageno": {"1"}},

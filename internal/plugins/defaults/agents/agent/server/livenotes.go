@@ -7,15 +7,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// A note about a plugin that went live while a session runs, kept by the plugin's key so a newer note replaces it
+// liveNote is a queued plugin status note keyed by plugin so newer notes replace older ones.
 type liveNote struct {
 	key  string
 	text string
 }
 
-// queueLive queues a note announced for the open sessions of the profile on every run of the profile here, for the run's next tool result
-// or message: it takes the place of the note of the same key still waiting there and goes last, and an empty note withdraws that note. It
-// returns at once, as the announcer calls it on its own path
+// queueLive replaces or appends a live plugin note on all active runs for profile, or removes it if text is empty.
 func (a *Agent) queueLive(profile, key, text string) {
 	if key == "" {
 		return
@@ -32,8 +30,7 @@ func (a *Agent) queueLive(profile, key, text string) {
 	}
 }
 
-// takeLive gives every note waiting for the session, the oldest first and each apart from the next by a blank line, with every value
-// held for the profile masked, and clears them so each is delivered once. Empty while none waits
+// takeLive returns and clears all pending live notes for r, joined by blank lines and redacted for the profile.
 func (r *run) takeLive() string {
 	r.mu.Lock()
 	notes, profile := r.live, r.profile

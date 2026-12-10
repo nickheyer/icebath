@@ -30,43 +30,43 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// How long a sign-in of Codex's own may wait for the user to finish it
+// Timeout for waiting on user completion during Codex sign-in.
 const signingWait = 10 * time.Minute
 
-// How the Codex app stands for a profile, as the screens, the doctor and the report of the install say it
+// Standing summarizes the Codex binary, configured providers, directories, and live app servers for a profile.
 type Standing struct {
-	// The program and its release, read when asked to look, and why it can't run, empty when it can
+	// Resolved binary path, version string, and any availability error message.
 	Program string
 	Version string
 	Problem string
-	// The program is the one the package manager installed
+	// True when the binary is managed by the icebath package manager.
 	Managed bool
-	// Providers of the profile whose request format is the Codex app, by their names
+	// Provider IDs configured to use the Codex app transport.
 	Providers []string
-	// Folder Codex keeps its threads and settings in, and whose sign-in it uses
+	// Codex home directory and configured authentication mode.
 	Folder string
 	SignIn string
-	// App servers running for the sessions of the profile
+	// Running Codex app server processes for this profile.
 	Live []Live
 }
 
-// One app server running for a session
+// Live describes one active Codex app server process for a session.
 type Live struct {
 	Session string
 	Thread  string
 	Model   string
 	PID     int
-	// It works on a turn now, or waits on tools of icebath's
+	// True while a turn or external tool wait is active.
 	Working bool
-	// Last time it served a request
+	// Timestamp of the last completed turn or tool handover.
 	Served time.Time
-	// Times Codex shortened its thread here, the tokens its last request held and the model's window
+	// Compaction count, last request input tokens, and model context window size.
 	Compactions int
 	Tokens      int64
 	Window      int64
 }
 
-// How the Codex app stands for the profile of the settings. Look reads the program and its release, which runs it
+// Standing inspects Codex app configuration, running servers, and optionally binary availability for cfg.
 func (c *Codex) Standing(ctx context.Context, cfg *config.Config, look bool) Standing {
 	standing := Standing{Providers: c.Providers(cfg), Folder: c.folder(cfg), SignIn: cfg.GetString(codexappconfig.SignIn)}
 	for _, t := range c.threadsOf(cfg.Profile()) {
@@ -100,7 +100,7 @@ func (c *Codex) Standing(ctx context.Context, cfg *config.Config, look bool) Sta
 	return standing
 }
 
-// App servers running for sessions of every profile
+// Running returns the total count of live Codex app server processes across all profiles.
 func (c *Codex) Running() int {
 	running := 0
 	for _, t := range c.threadsOf("") {
@@ -113,7 +113,7 @@ func (c *Codex) Running() int {
 	return running
 }
 
-// Names of the providers of the profile whose request format is the Codex app
+// Providers returns provider IDs in cfg configured to use the Codex app transport.
 func (c *Codex) Providers(cfg *config.Config) []string {
 	var names []string
 	for _, instance := range c.providers.Instances(cfg) {
@@ -124,53 +124,51 @@ func (c *Codex) Providers(cfg *config.Config) []string {
 	return names
 }
 
-// Folder Codex keeps its threads, settings and sign-in in for the profile
+// Folder returns the resolved Codex home directory for cfg.
 func (c *Codex) Folder(cfg *config.Config) string {
 	return c.folder(cfg)
 }
 
-// Log the app servers of the profile write what they say on their standard error to
+// Log returns the Codex app server stderr log path for cfg.
 func Log(cfg *config.Config) string {
 	return logPath(cfg)
 }
 
-// Why Codex can't reach the provider of the route as the profile's Sign-in says it signs in, nil when it can
+// Reachable validates whether Codex can connect to route under the configured Sign-in mode.
 func (c *Codex) Reachable(cfg *config.Config, route provider.Route) error {
 	_, err := c.reaching(cfg, route)
 	return err
 }
 
-// Request formats of providers Codex can't reach, by the words a user knows each by, as Codex reaches models over the OpenAI responses
-// API alone
+// API modes incompatible with Codex (which requires the OpenAI Responses API), mapped to display names.
 var unreachable = map[provider.APIMode]string{provider.ModeAnthropicMessages: "Anthropic messages", provider.ModeBedrockConverse: "Bedrock Converse",
 	provider.ModeGeminiNative: "Gemini generateContent", provider.ModeACP: "the Agent Client Protocol"}
 
-// The words of a request format Codex can't reach a provider by, false for one it can
+// Unreachable reports whether mode is incompatible with Codex and returns its display name.
 func Unreachable(mode provider.APIMode) (string, bool) {
 	format, refused := unreachable[mode]
 	return format, refused
 }
 
-// Key of the request format of a provider of a profile
+// modeKey returns the configuration key for a provider's API mode.
 func modeKey(name string) string {
 	return providerconfig.Key + "." + name + "." + providerconfig.APIMode
 }
 
-// Has the provider of the profile run on the Codex app, or on the request format of its kind again, answering whether anything changed:
-// nothing is written when it already runs as asked. With a session, for that session alone: the session keeps a choice of its own only
-// while it differs from what the session runs with otherwise, an empty format standing for the kind's own
+// Use enables or disables the Codex app transport for a provider in the profile or in a single session.
+// Returns true if configuration changed, or false if the provider already used the requested mode.
 func (c *Codex) Use(ctx context.Context, cfg *config.Config, name, session string, on bool) (bool, error) {
 	instance, ok := c.providers.Instance(cfg, name)
 	if !ok {
-		return false, fmt.Errorf("The profile has no provider named %s. Its providers are in /providers.", name)
+		return false, fmt.Errorf("Profile has no provider named %s. Check configured providers in /providers.", name)
 	}
 	key := modeKey(instance.ID)
 	if session == "" {
-		// The profile's own settings, without the layer of the session the switch may come from
+		// Read base profile settings without session-level overrides.
 		profile := cfg.In(cfg.Profile())
 		held, ok := c.providers.Instance(profile, instance.ID)
 		if !ok {
-			return false, fmt.Errorf("%s is set up for this session alone, not in the profile, so it can be switched for this session only.",
+			return false, fmt.Errorf("%s is configured for this session only and not in the profile.",
 				instance.Label())
 		}
 		if (held.Spec.Mode == provider.ModeCodexAppServer) == on {
@@ -197,7 +195,7 @@ func (c *Codex) Use(ctx context.Context, cfg *config.Config, name, session strin
 	if (running.Spec.Mode == provider.ModeCodexAppServer) == on {
 		return false, nil
 	}
-	// What the session runs with but for a choice of its own: its profile's, or what it took from the profile when it first ran
+	// Clear the session override when it matches what the session would inherit without an explicit setting.
 	without := sessions.OverridesOf(record).Merge(map[string]any{key: nil}, nil).Layer()
 	otherwise, _ := c.providers.Instance(c.config.In(record.GetProfile()).With(without), instance.ID)
 	var value any
@@ -213,16 +211,14 @@ func (c *Codex) Use(ctx context.Context, cfg *config.Config, name, session strin
 	return true, nil
 }
 
-// A session of the profile as its Codex thread would start: the settings it runs with, its profile's with its own over them, the folder
-// it works in, and whether it is offered a tool that runs commands, without which Codex only reads and asks before each command
+// Session stores the effective config, working directory, and command-tool availability for a session.
 type Session struct {
 	Config   *config.Config
 	Folder   string
 	Commands bool
 }
 
-// How the session of the profile would start a Codex thread, read from its record: the tools it is offered as the tools host offers them
-// on its place, its folder handed to the tools only where it is there, so no worktree is made again for a look
+// Session loads the effective configuration, workspace directory, and command-tool flag for session.
 func (c *Codex) Session(ctx context.Context, cfg *config.Config, session string) (Session, error) {
 	store, err := c.sessions.Of(cfg)
 	if err != nil {
@@ -246,22 +242,22 @@ func (c *Codex) Session(ctx context.Context, cfg *config.Config, session string)
 	return seated, nil
 }
 
-// The record of a session of the profile, one of another profile refused as one there is none of
+// owned loads session and verifies it belongs to cfg's active profile.
 func owned(ctx context.Context, cfg *config.Config, store sessions.Store, session string) (*sessionsv1.Session, error) {
 	record, err := store.Get(ctx, session)
 	if err == nil && record.GetProfile() != cfg.Profile() {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no session %s on the %s profile. Your sessions are in /sessions.",
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("Session %s was not found in profile %s. View active sessions in /sessions.",
 			session, cfg.Profile()))
 	}
 	return record, err
 }
 
-// Installs Codex with the package manager, or updates it to the version pinned, answering where its program is
+// Install installs or updates the managed Codex binary via the package manager.
 func (c *Codex) Install(ctx context.Context, cfg *config.Config) (string, error) {
 	return c.packages.Host().Provide(ctx, cfg, codexappconfig.Name)
 }
 
-// What a short-lived app server hears: the end of a sign-in it runs. Every ask of it is refused, as it runs no turn
+// errand handles notifications for short-lived app server processes (such as login completion).
 type errand struct {
 	signed chan appserver.LoginCompleted
 }
@@ -283,14 +279,12 @@ func (e *errand) Request(_ context.Context, method string, _ json.RawMessage) (a
 	return nil, acp.MethodNotFound(method)
 }
 
-// errand starts an app server for a profile task, such as reading Codex's sign-in status. The server uses Codex's own sign-in and folder,
-// does not receive a key, and writes its standard error to the profile's log.
+// errand starts a short-lived app server for profile tasks using Codex's own directory and sign-in.
 func (c *Codex) errand(ctx context.Context, cfg *config.Config) (*appserver.Program, *errand, error) {
 	return c.errandIn(ctx, cfg, c.errandHome(cfg))
 }
 
-// Folder of Codex an errand of the profile runs on: the one its settings name, made when it is missing as Codex does not start on a folder
-// CODEX_HOME names that is not there, otherwise none, so the program finds its own as a thread's program does
+// errandHome returns and ensures the configured Codex directory when explicitly overridden so Codex startup succeeds.
 func (c *Codex) errandHome(cfg *config.Config) string {
 	if strings.TrimSpace(cfg.GetString(codexappconfig.Folder)) != "" {
 		home := c.folder(cfg)
@@ -300,8 +294,7 @@ func (c *Codex) errandHome(cfg *config.Config) string {
 	return ""
 }
 
-// An app server for an errand of the profile on the threads and sign-in of the folder of Codex named, the one Codex finds itself when empty.
-// A read or a removal never installs Codex: one it is missing for says so
+// errandIn starts a short-lived app server against home without installing Codex if missing.
 func (c *Codex) errandIn(ctx context.Context, cfg *config.Config, home string) (*appserver.Program, *errand, error) {
 	command, err := c.find(ctx, cfg, false)
 	if err != nil {
@@ -310,7 +303,7 @@ func (c *Codex) errandIn(ctx context.Context, cfg *config.Config, home string) (
 	return c.errandFrom(ctx, cfg, home, command)
 }
 
-// An app server for an errand of the profile on the folder of Codex named, started from the program given
+// errandFrom launches and tracks a short-lived app server from command with home as CODEX_HOME.
 func (c *Codex) errandFrom(ctx context.Context, cfg *config.Config, home, command string) (*appserver.Program, *errand, error) {
 	if _, err := c.release(ctx, cfg, command); err != nil {
 		return nil, nil, err
@@ -333,7 +326,7 @@ func (c *Codex) errandFrom(ctx context.Context, cfg *config.Config, home, comman
 	if err != nil {
 		return nil, nil, err
 	}
-	// No app server outlives icebath: one started as icebath went ends at once, any other is ended by Close while it runs
+	// Track errand processes under mu so Close terminates any running errands on shutdown.
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -354,26 +347,25 @@ func (c *Codex) errandFrom(ctx context.Context, cfg *config.Config, home, comman
 	return prog, e, nil
 }
 
-// Whether icebath is on its way out, so no app server starts
+// closing reports whether the Codex transport is shutting down.
 func (c *Codex) closing() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.closed
 }
 
-// The account Codex's own sign-in signs in, as Codex says it
+// Account describes the current Codex authentication state and rate limits.
 type Account struct {
-	// Signed in, and with what: a ChatGPT plan with its email, or an API key
+	// True when signed in or when Codex requires no OpenAI authentication.
 	Signed bool
 	Kind   string
 	Email  string
 	Plan   string
-	// The limits of a ChatGPT plan as Codex read them, nil when it read none
+	// Latest ChatGPT plan rate-limit snapshot, or nil if unavailable.
 	Limits *appserver.RateLimitSnapshot
 }
 
-// The account in words: a ChatGPT plan, an API key or another kind of account Codex names, with its email. Empty when signed in with no
-// account, as the model provider Codex's own settings name takes no OpenAI sign-in
+// Said formats the account authentication method, plan, and email for display.
 func (a Account) Said() string {
 	var said string
 	switch a.Kind {
@@ -396,7 +388,7 @@ func (a Account) Said() string {
 	return said
 }
 
-// What Codex's own sign-in is for the profile, read from a short-lived app server
+// Account queries Codex for its current sign-in state and rate limits.
 func (c *Codex) Account(ctx context.Context, cfg *config.Config) (Account, error) {
 	prog, _, err := c.errand(ctx, cfg)
 	if err != nil {
@@ -407,7 +399,7 @@ func (c *Codex) Account(ctx context.Context, cfg *config.Config) (Account, error
 	defer cancel()
 	var read appserver.AccountResponse
 	if err := prog.Call(asking, appserver.MethodAccountRead, map[string]any{}, &read); err != nil {
-		return Account{}, errandFailed(cfg, "say whose sign-in it holds", err)
+		return Account{}, errandFailed(cfg, "read Codex account status", err)
 	}
 	account := Account{Signed: read.Account != nil || !read.RequiresOpenAIAuth}
 	if read.Account != nil {
@@ -422,29 +414,28 @@ func (c *Codex) Account(ctx context.Context, cfg *config.Config) (Account, error
 	return account, nil
 }
 
-// A sign-in of Codex's own the user makes: where they sign in, or the code they type there, which ends in the background
+// Signing contains the login URL and optional device code for an interactive Codex sign-in flow.
 type Signing struct {
 	URL  string
 	Code string
 }
 
-// Sign-ins of Codex's own running, by profile, so a new one or a sign-out ends the one before
+// signings tracks active interactive Codex login flows per profile.
 type signings struct {
 	mu   sync.Mutex
 	held map[string]*signin
 }
 
-// A sign-in that waits on the user: the app server that runs it and the id Codex gave it
+// signin stores the app server and login ID for an in-progress sign-in flow.
 type signin struct {
 	prog  *appserver.Program
 	login string
 }
 
-// How long Codex is given to stop a sign-in that has not finished before its app server ends
+// Grace period for canceling an in-progress login before closing its app server.
 const loginStopWait = 5 * time.Second
 
-// Ends a sign-in that has not finished: Codex is asked to stop it, which closes the page a browser sign-in is served at, then its app server
-// ends
+// end cancels the pending login flow and terminates its app server.
 func (s *signin) end() {
 	if s.login != "" && s.prog.Alive() {
 		asking, cancel := context.WithTimeout(context.Background(), loginStopWait)
@@ -454,7 +445,7 @@ func (s *signin) end() {
 	s.prog.Close()
 }
 
-// Ends the sign-in of the profile that still waits on the user, when one does
+// endSigning cancels any pending sign-in flow for profile.
 func (c *Codex) endSigning(profile string) {
 	c.signing.mu.Lock()
 	running := c.signing.held[profile]
@@ -465,9 +456,7 @@ func (c *Codex) endSigning(profile string) {
 	}
 }
 
-// Starts a sign-in of Codex's own for the profile, in a browser on this computer or by a code typed on another device, Codex installed for it
-// when the settings allow. A sign-in of the profile before it ends first, as a browser sign-in holds the address its page is served at. The
-// app server that runs it stays until the user finished or the wait ran out
+// SignIn starts a browser or device-code login flow for Codex, replacing any prior pending login for the profile.
 func (c *Codex) SignIn(ctx context.Context, cfg *config.Config, device bool) (Signing, error) {
 	command, err := c.program(ctx, cfg)
 	if err != nil {
@@ -487,7 +476,7 @@ func (c *Codex) SignIn(ctx context.Context, cfg *config.Config, device bool) (Si
 	var started appserver.LoginResponse
 	if err := prog.Call(asking, appserver.MethodAccountLogin, appserver.LoginParams{Type: kind}, &started); err != nil {
 		prog.Close()
-		return Signing{}, errandFailed(cfg, "start the sign-in", err)
+		return Signing{}, errandFailed(cfg, "start sign-in", err)
 	}
 	running := &signin{prog: prog, login: strings.TrimSpace(started.LoginID)}
 	signing, err := signingOf(started, device)
@@ -530,22 +519,21 @@ func (c *Codex) SignIn(ctx context.Context, cfg *config.Config, device bool) (Si
 	return signing, nil
 }
 
-// Where the user signs in and the code they type there, as Codex gave them: a web address, and a short code of plain characters that a sign-in
-// by code can't be without. Anything else is no sign-in a user can finish
+// signingOf validates the login URL and device code returned by Codex.
 func signingOf(started appserver.LoginResponse, device bool) (Signing, error) {
 	signing := Signing{URL: strings.TrimSpace(cmp.Or(started.AuthURL, started.VerificationURL)), Code: strings.TrimSpace(started.UserCode)}
 	address, err := url.Parse(signing.URL)
 	switch {
 	case err != nil, address.Scheme != "https" && address.Scheme != "http", address.Host == "", strings.ContainsFunc(signing.URL, unicode.IsSpace),
 		strings.ContainsFunc(signing.URL, unicode.IsControl):
-		return Signing{}, errors.New("Codex gave no web address to sign in at, so the sign-in was stopped. Update Codex in /programs and try again.")
+		return Signing{}, errors.New("Codex did not return a valid login URL, so sign-in was canceled. Update Codex in /programs and retry.")
 	case device && signing.Code == "", len(signing.Code) > 64, strings.ContainsFunc(signing.Code, unicode.IsControl):
-		return Signing{}, errors.New("Codex gave no code to type at its sign-in page, so the sign-in was stopped. Update Codex in /programs and try again.")
+		return Signing{}, errors.New("Codex did not return a valid device code, so sign-in was canceled. Update Codex in /programs and retry.")
 	}
 	return signing, nil
 }
 
-// Signs Codex's own sign-in out for the profile. A sign-in still waiting on the user ends first, so it can't sign Codex in again after
+// SignOut cancels any pending sign-in flow and signs out Codex's own account for the profile.
 func (c *Codex) SignOut(ctx context.Context, cfg *config.Config) error {
 	c.endSigning(cfg.Profile())
 	prog, _, err := c.errand(ctx, cfg)
@@ -561,7 +549,7 @@ func (c *Codex) SignOut(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-// What Codex brings of its own beside icebath's tools: its plugins and its MCP servers
+// Extras lists installed Codex plugins and Codex-managed MCP servers.
 type Extras struct {
 	Plugins []Plugin
 	Servers []Server
@@ -570,25 +558,24 @@ type Extras struct {
 type Plugin struct {
 	Name, Marketplace string
 	Enabled           bool
-	// Whether Codex says it can be used, as Codex wrote it, empty from a release that says nothing of it
+	// Availability string reported by Codex (empty on older Codex releases).
 	Available string
 }
 
-// Id Codex knows the plugin by
+// ID returns the marketplace-qualified plugin identifier.
 func (p Plugin) ID() string {
 	return p.Name + "@" + p.Marketplace
 }
 
-// Whether Codex says the plugin can be used: AVAILABLE in any case, or nothing, from a release that says nothing of it
+// Usable reports whether Codex marks the plugin as available.
 func (p Plugin) Usable() bool {
 	return p.Available == "" || strings.EqualFold(p.Available, "AVAILABLE")
 }
 
-// Marketplace Codex names its own, which a plugin of a marketplace listed with no name is of
+// Default marketplace ID used when Codex omits the marketplace name.
 const unnamedMarketplace = "openai-curated"
 
-// The plugins installed as plugin/list lists them, the first listed of an id kept, what Codex says of whether each can be used masked for
-// the profile, as the screens show it
+// listedPlugins normalizes installed plugins from plugin/list, deduplicating by ID and redacting availability text.
 func listedPlugins(cfg *config.Config, list appserver.PluginList) []Plugin {
 	var out []Plugin
 	seen := map[string]bool{}
@@ -612,13 +599,13 @@ func listedPlugins(cfg *config.Config, list appserver.PluginList) []Plugin {
 
 type Server struct {
 	Name string
-	// Tools it offers, how its sign-in stands, how it runs and why it failed, as Codex says them
+	// Exposed tool count, authentication status, runtime status, and startup error message.
 	Tools       int
 	Auth, State string
 	Failure     string
 }
 
-// Codex's own plugins and MCP servers for the profile, read from a short-lived app server. What could not be read is said in the error
+// Extras queries Codex for installed plugins and Codex-managed MCP servers, returning partial results alongside joined errors.
 func (c *Codex) Extras(ctx context.Context, cfg *config.Config) (Extras, error) {
 	prog, _, err := c.errand(ctx, cfg)
 	if err != nil {
@@ -631,14 +618,14 @@ func (c *Codex) Extras(ctx context.Context, cfg *config.Config) (Extras, error) 
 	var problems []error
 	var plugins appserver.PluginList
 	if err := prog.Call(asking, appserver.MethodPluginList, map[string]any{}, &plugins); err != nil {
-		problems = append(problems, errandFailed(cfg, "list its plugins", err))
+		problems = append(problems, errandFailed(cfg, "list plugins", err))
 	}
 	extras.Plugins = listedPlugins(cfg, plugins)
 	cursor := ""
 	for range 20 {
 		var servers appserver.MCPServerList
 		if err := prog.Call(asking, appserver.MethodMCPServerStatus, appserver.ListParams{Cursor: cursor}, &servers); err != nil {
-			problems = append(problems, errandFailed(cfg, "list its MCP servers", err))
+			problems = append(problems, errandFailed(cfg, "list MCP servers", err))
 			break
 		}
 		for _, server := range servers.Data {
@@ -653,7 +640,7 @@ func (c *Codex) Extras(ctx context.Context, cfg *config.Config) (Extras, error) 
 	return extras, errors.Join(problems...)
 }
 
-// The Codex threads the sessions of the profile are bound to, by session, each with the folder Codex keeps it in
+// Threads returns bound Codex thread metadata keyed by session ID for the profile.
 func (c *Codex) Threads(ctx context.Context, cfg *config.Config) (map[string]Bound, error) {
 	store, err := c.sessions.Of(cfg)
 	if err != nil {
@@ -673,8 +660,7 @@ func (c *Codex) Threads(ctx context.Context, cfg *config.Config) (map[string]Bou
 	return out, nil
 }
 
-// Ends the app servers running for the sessions of the profile and waits until each ended, answering how many ran. An error when one still
-// ran past the wait, or ctx ended first
+// Stop terminates all live Codex app servers for the profile and waits for them to exit.
 func (c *Codex) Stop(ctx context.Context, cfg *config.Config) (int, error) {
 	var running []*appserver.Program
 	for _, t := range c.threadsOf(cfg.Profile()) {
@@ -688,7 +674,7 @@ func (c *Codex) Stop(ctx context.Context, cfg *config.Config) (int, error) {
 		select {
 		case <-prog.Done():
 		case <-gone.C:
-			return len(running), fmt.Errorf("An app server of the Codex app still ran %s after it was ended.", goneWait)
+			return len(running), fmt.Errorf("Codex app server did not exit within %s of shutdown.", goneWait)
 		case <-ctx.Done():
 			return len(running), ctx.Err()
 		}
@@ -696,9 +682,8 @@ func (c *Codex) Stop(ctx context.Context, cfg *config.Config) (int, error) {
 	return len(running), nil
 }
 
-// Forget removes the given Codex threads for the profile's sessions from their Codex folders, using a separate app server for each
-// folder, and clears them from the saved sessions. A Codex release that does not delete threads archives them, and the archive file
-// is then deleted. It returns the number removed, and the error lists the threads that could not be removed.
+// Forget removes the given Codex threads for the profile's sessions from their Codex directories
+// and clears them from saved sessions. Older Codex releases fall back to archiving and deleting the archive file.
 func (c *Codex) Forget(ctx context.Context, cfg *config.Config, threads map[string]Bound) (int, error) {
 	if len(threads) == 0 {
 		return 0, nil
@@ -711,7 +696,7 @@ func (c *Codex) Forget(ctx context.Context, cfg *config.Config, threads map[stri
 			}
 		}
 	}
-	// A thread is removed once the app server that had it open ended, so nothing writes it again after
+	// Wait for running app servers to exit so they do not rewrite deleted thread files.
 	ended := time.NewTimer(goneWait)
 	defer ended.Stop()
 	for _, prog := range ending {
@@ -735,13 +720,13 @@ func (c *Codex) Forget(ctx context.Context, cfg *config.Config, threads map[stri
 	for home, held := range byFolder {
 		prog, _, err := c.errandIn(ctx, cfg, home)
 		if err != nil {
-			problems = append(problems, fmt.Errorf("The Codex threads in %s were left, as Codex did not start: %v", home, err))
+			problems = append(problems, fmt.Errorf("Failed to delete Codex threads in %s because Codex did not start: %v", home, err))
 			continue
 		}
 		for session, thread := range held {
 			if err := forgetThread(ctx, prog, home, thread.ID); err != nil {
-				problems = append(problems, fmt.Errorf("The Codex thread of the session %s was left: %v", session,
-					errandFailed(cfg, "remove it", err)))
+				problems = append(problems, fmt.Errorf("Failed to delete Codex thread for session %s: %v", session,
+					errandFailed(cfg, "delete thread", err)))
 				continue
 			}
 			gone++
@@ -752,7 +737,7 @@ func (c *Codex) Forget(ctx context.Context, cfg *config.Config, threads map[stri
 	return gone, errors.Join(problems...)
 }
 
-// Deletes the thread, or for a release that deletes none, archives it and removes the file Codex archived it to
+// forgetThread deletes a thread via thread/delete, falling back to archiving and removing the archive file on older Codex releases.
 func forgetThread(ctx context.Context, prog *appserver.Program, home, id string) error {
 	asking, cancel := context.WithTimeout(ctx, askWait)
 	defer cancel()
@@ -760,16 +745,16 @@ func forgetThread(ctx context.Context, prog *appserver.Program, home, id string)
 	if err == nil {
 		return nil
 	}
-	// A release before thread/delete refuses it as a request it does not know
+	// Older Codex releases without thread/delete return method-not-found or invalid-request.
 	if refused, ok := errors.AsType[*acp.Error](err); !ok || refused.Code != appserver.CodeMethodNotFound && refused.Code != appserver.CodeInvalidRequest {
 		return err
 	}
 	if err := prog.Call(asking, appserver.MethodThreadArchive, appserver.ThreadNamed{ThreadID: id}, nil); err != nil {
 		return err
 	}
-	// The id is Codex's, so it names a file of the archive only as a plain word of it, never a pattern or a path of its own
+	// Validate thread ID format before scanning archived_sessions filenames.
 	if !threadID.MatchString(id) {
-		return fmt.Errorf("Codex archived the thread, but its id %q is no plain name, so its archived file was left.", id)
+		return fmt.Errorf("Codex archived the thread, but ID %q is not a safe identifier, so the archive file was retained.", id)
 	}
 	folder := filepath.Join(home, "archived_sessions")
 	entries, err := os.ReadDir(folder)
@@ -788,5 +773,5 @@ func forgetThread(ctx context.Context, prog *appserver.Program, home, id string)
 	return errors.Join(problems...)
 }
 
-// What a thread id of Codex is made of
+// Valid Codex thread ID pattern safe for substring filename matching.
 var threadID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,}$`)

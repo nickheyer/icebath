@@ -8,18 +8,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Text of the setting under the key as the settings write it, trimmed, every ${NAME} kept: what a message or a log says of its value, never
-// the value of a variable it names
+// Written returns the trimmed raw config string for key, preserving ${NAME} placeholders for logs and messages.
 func Written(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cast.ToString(cfg.Written(key)))
 }
 
-// Texts the settings gave, each as it is read for use, by the text as the settings write it, every ${NAME} kept: what a message or a log
-// that names what the settings gave says in its place, so no variable's value is ever said for a reference to it. Made as Said{}
+// Said maps resolved config values back to their raw written strings (preserving ${NAME} placeholders) for messages and logs.
 type Said map[string]string
 
-// Adds what one setting gave as it is read for use and as it is written: item by item where both hold as many, otherwise every item read
-// for use said as all that is written. An item that reads as it is written adds nothing
+// Add records mappings from used values to written values. When slice lengths match, values pair 1:1; otherwise each used value maps to the joined written values.
 func (s Said) Add(used, written []string) {
 	if len(written) == 0 {
 		return
@@ -36,8 +33,7 @@ func (s Said) Add(used, written []string) {
 	}
 }
 
-// Texts of the items of a list as they read for use, in order, learning each as the item it came from is written: what a reader of a list
-// setting hands on, with every text it reads as said as the settings write it
+// Items extracts the used values from items in order and records their raw written mappings.
 func (s Said) Items(items []config.Item) []string {
 	var used []string
 	for _, item := range items {
@@ -47,14 +43,14 @@ func (s Said) Items(items []config.Item) []string {
 	return used
 }
 
-// Text of the setting under the key as it is read for use, trimmed, adding it as the settings write it
+// Text returns the trimmed resolved config string for key and records its raw written mapping.
 func (s Said) Text(cfg *config.Config, key string) string {
 	used := strings.TrimSpace(cfg.GetString(key))
 	s.Add([]string{used}, []string{Written(cfg, key)})
 	return used
 }
 
-// The text as a user is told it: as the settings write it when they gave it, otherwise as it is
+// Say returns the raw written form for text if recorded, or text unchanged.
 func (s Said) Say(text string) string {
 	if told, ok := s[text]; ok {
 		return told
@@ -62,7 +58,7 @@ func (s Said) Say(text string) string {
 	return text
 }
 
-// Texts as a user is told them, each as Say says it
+// All applies Say to each string in texts.
 func (s Said) All(texts []string) []string {
 	out := make([]string, len(texts))
 	for i, text := range texts {

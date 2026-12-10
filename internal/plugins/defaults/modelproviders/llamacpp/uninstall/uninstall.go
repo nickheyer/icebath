@@ -22,8 +22,7 @@ func Register(registry *uninstall.Registry, e *engine.Engine) {
 	registry.Register(left{engine: e})
 }
 
-// Leftovers returns the local model server, which runs apart from icebath and is stopped when the program is removed, and the local model
-// files when the Models folder setting puts them outside the settings folder, which are removed with every profile's data.
+// Leftovers reports the running local server and external models directory for cleanup during uninstall.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	if r, ok := l.engine.Running(); ok {
@@ -31,7 +30,7 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 			Runs: true, Remove: func(context.Context) error {
 				l.engine.Stop(cfg)
 				if _, ok := l.engine.Running(); ok {
-					return errors.New("It was still running after it was asked to stop.")
+					return errors.New("Local model server did not stop.")
 				}
 				return nil
 			}})
@@ -46,8 +45,7 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 	return out
 }
 
-// ours returns what icebath put in the models folder: the folder itself when it contains nothing else, otherwise the model files and the
-// companion file folder. Anything else the user keeps there stays.
+// ours returns paths managed by icebath inside dir, leaving user files untouched.
 func (l left) ours(dir string) []string {
 	ours := map[string]bool{l.engine.AssetsDir(): true}
 	for _, m := range l.engine.Models() {

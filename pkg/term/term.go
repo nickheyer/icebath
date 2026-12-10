@@ -15,7 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Cursor shape a program asks for through DECSCUSR
+// CursorShape identifies the cursor style requested via DECSCUSR.
 type CursorShape int
 
 const (
@@ -24,7 +24,7 @@ const (
 	CursorBar
 )
 
-// Something the program did that the host shows or acts on outside the grid
+// EventKind identifies a host-facing terminal event.
 type EventKind int
 
 const (
@@ -36,38 +36,38 @@ const (
 	EventProgress
 )
 
-// One queued host event with the text it carries
+// Event is a queued host-facing terminal event.
 type Event struct {
 	Kind EventKind
 	Text string
 	Body string
 }
 
-// Settings for a new emulator
+// Options configures a new Emulator.
 type Options struct {
-	// Rows kept above the screen, none when zero
+	// Scrollback sets the scrollback capacity in rows (0 disables scrollback).
 	Scrollback int
-	// Receives every answer the program asked for, such as cursor position reports
+	// Reply receives emulator responses such as cursor position reports.
 	Reply io.Writer
-	// Colors reported for the default text, background and cursor
+	// Fg, Bg, and Cursor set default colors reported to OSC 10/11/12 queries.
 	Fg, Bg, Cursor color.Color
-	// Name and version answered to XTVERSION
+	// Version sets the name and version returned for XTVERSION queries.
 	Version string
 }
 
-// Scrollback rows a terminal keeps when no setting gives a count
+// DefaultScrollback is the default scrollback capacity in rows.
 const DefaultScrollback = 10000
 
-// Limit on how long a synchronized update may hold back frames before they show again
+// syncLimit is the maximum duration a synchronized update can pause rendering.
 const syncLimit = time.Second
 
-// Bytes of output parsed each time the lock is taken, so a host drawing the grid waits for one slice at most and never for a whole burst
+// parseSlice limits bytes parsed per lock acquisition so rendering threads do not stall on large bursts.
 const parseSlice = 1 << 10
 
-// Events a host may leave untaken before the oldest go, since a host out of sight takes nothing until it is in sight again
+// maxEvents caps queued host events, dropping oldest events when full.
 const maxEvents = 64
 
-// Mode flags the program sets and resets
+// modes tracks active ANSI and DEC private terminal modes.
 type modes struct {
 	cursorKeys     bool
 	keypadApp      bool
@@ -100,7 +100,7 @@ type modes struct {
 	urgentBell     bool
 }
 
-// Terminal emulator holding a main grid with scrollback and an alternate grid, safe for one writer and many readers
+// Emulator is a thread-safe VT/xterm terminal state machine with main/alternate grids and scrollback.
 type Emulator struct {
 	mu     sync.Mutex
 	parser *ansi.Parser
@@ -109,10 +109,10 @@ type Emulator struct {
 	alt    *screen
 	scr    *screen
 	back   ring
-	// Absolute number of the first row still in the scrollback
+	// Absolute row index of the oldest retained scrollback row.
 	first uint64
 	modes modes
-	// Level of xterm modifyOtherKeys
+	// Active xterm modifyOtherKeys level.
 	modifyKeys int
 	title      string
 	icon       string
@@ -120,29 +120,29 @@ type Emulator struct {
 	icons      []string
 	cwd        string
 	host       string
-	// Palette entries programs changed through OSC 4
+	// Palette overrides set via OSC 4.
 	palette [256]color.Color
-	// Default colors programs set through OSC 10, 11 and 12
+	// Default color overrides set via OSC 10, 11, and 12.
 	fg, bg, cursorColor color.Color
 	opts                Options
 	shape               CursorShape
-	// Last printed rune joins the next one into its cell
+	// True when the previous rune joins with the next into one cell.
 	joiner bool
 	events []Event
 	gen    uint64
 	syncAt time.Time
-	// Progress state and value from the last OSC 9;4 report
+	// Progress state and percentage from the latest OSC 9;4 report.
 	progress struct {
 		state int
 		value int
 	}
-	// Selective erase protection the pen writes with
+	// Selective-erase protection flag applied to printed cells.
 	protect bool
-	// running is true between a shell's command start mark and its next prompt or end mark.
+	// running is true between an OSC 133 command-start mark and the next prompt or end mark.
 	running bool
 }
 
-// Builds an emulator of w columns by h rows
+// New creates a w-by-h Emulator configured with o.
 func New(w, h int, o Options) *Emulator {
 	w, h = max(w, 1), max(h, 1)
 	e := &Emulator{w: w, h: h, opts: o}
@@ -169,7 +169,7 @@ func defaultModes() modes {
 	return modes{autowrap: true, showCursor: true, blinkCursor: true, noEcho: true, allowWide: true}
 }
 
-// Feeds program output through the parser a slice at a time, releasing the lock between slices for a host waiting to draw
+// Write parses p in chunks, yielding the lock between slices for concurrent renderers.
 func (e *Emulator) Write(p []byte) (int, error) {
 	n := len(p)
 	for len(p) > 0 {
@@ -180,31 +180,31 @@ func (e *Emulator) Write(p []byte) (int, error) {
 		e.mu.Unlock()
 		p = p[k:]
 		if len(p) > 0 {
-			// A host the unlock woke takes the lock before the next slice does
+			// Yield so a waiting renderer can acquire the lock before the next chunk.
 			runtime.Gosched()
 		}
 	}
 	return n, nil
 }
 
-// Feeds program output given as a string
+// WriteString writes s to the emulator.
 func (e *Emulator) WriteString(s string) (int, error) { return e.Write([]byte(s)) }
 
-// Counter that moves whenever output arrived, so a host knows when to draw again
+// Generation returns a monotonic counter incremented on state changes.
 func (e *Emulator) Generation() uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.gen
 }
 
-// Grid width in columns and height in rows
+// Size returns the terminal width in columns and height in rows.
 func (e *Emulator) Size() (int, int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.w, e.h
 }
 
-// Changes the grid to w by h, rewrapping the main screen and its scrollback to the new width
+// Resize updates the grid to w by h, reflowing the main screen and scrollback.
 func (e *Emulator) Resize(w, h int) {
 	w, h = max(w, 1), max(h, 1)
 	e.mu.Lock()
@@ -218,7 +218,7 @@ func (e *Emulator) Resize(w, h int) {
 	e.gen++
 }
 
-// Replaces the rows the scrollback keeps
+// SetScrollback updates the scrollback capacity to n rows.
 func (e *Emulator) SetScrollback(n int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -227,14 +227,14 @@ func (e *Emulator) SetScrollback(n int) {
 	e.gen++
 }
 
-// Replaces the colors answered for the default text, background and cursor
+// SetDefaults updates the default foreground, background, and cursor colors.
 func (e *Emulator) SetDefaults(fg, bg, cursor color.Color) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.opts.Fg, e.opts.Bg, e.opts.Cursor = fg, bg, cursor
 }
 
-// Forgets every row above the screen
+// ClearScrollback discards all scrollback rows.
 func (e *Emulator) ClearScrollback() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -243,14 +243,14 @@ func (e *Emulator) ClearScrollback() {
 	e.gen++
 }
 
-// Rows above the screen
+// ScrollbackLen returns the number of rows currently in scrollback.
 func (e *Emulator) ScrollbackLen() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.back.n
 }
 
-// Absolute number of the first screen row, growing by one for every row pushed above it
+// Base returns the absolute row index of the top visible screen row.
 func (e *Emulator) Base() uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -259,7 +259,7 @@ func (e *Emulator) Base() uint64 {
 
 func (e *Emulator) base() uint64 { return e.first + uint64(e.back.n) }
 
-// Takes every event queued since the last call
+// Events returns and clears all queued host events.
 func (e *Emulator) Events() []Event {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -268,21 +268,21 @@ func (e *Emulator) Events() []Event {
 	return out
 }
 
-// Grid changes and events for a host to read once output arrived, taken together under the lock
+// Changes snapshots screen state and queued events under a single lock.
 type Changes struct {
-	// Rows that ever scrolled above the screen, counting rows the scrollback dropped
+	// Scrolled is the total count of rows ever scrolled off the top, including evicted rows.
 	Scrolled uint64
-	// Rows in the scrollback
+	// Scrollback is the current number of rows in scrollback.
 	Scrollback int
-	// Whether the alternate screen shows
+	// Alt reports whether the alternate screen is active.
 	Alt bool
-	// Progress state and percent from the last OSC 9;4 report, state zero when no progress shows
+	// Progress and Percent contain the latest OSC 9;4 progress state and percentage.
 	Progress, Percent int
-	// Events queued since the last take
+	// Events contains events queued since the previous Take.
 	Events []Event
 }
 
-// Takes the events queued since the last take and reads the scroll counts, screen mode and progress under the same lock
+// Take atomically drains queued events and returns current screen metrics.
 func (e *Emulator) Take() Changes {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -291,8 +291,7 @@ func (e *Emulator) Take() Changes {
 	return c
 }
 
-// Queues an event for the host. A bell, title, directory or progress replaces one of its kind still queued, as only the last of those says
-// anything, and past the most kept the oldest go
+// emit queues a host event, coalescing repeatable status events and capping the queue at maxEvents.
 func (e *Emulator) emit(ev Event) {
 	switch ev.Kind {
 	case EventBell, EventTitle, EventCwd, EventProgress:
@@ -306,14 +305,14 @@ func (e *Emulator) emit(ev Event) {
 	}
 }
 
-// Window title set by the program, empty until the program sets a title
+// Title returns the window title set by the program, or "".
 func (e *Emulator) Title() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.title
 }
 
-// Working directory the program reported through OSC 7, empty when it reported none or one on another host
+// Cwd returns the local working directory reported via OSC 7, or "".
 func (e *Emulator) Cwd() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -323,10 +322,10 @@ func (e *Emulator) Cwd() string {
 	return e.cwd
 }
 
-// Name of this machine, read once, as every burst of output asks where the shell is
+// hostname caches the local hostname lookup.
 var hostname = sync.OnceValues(os.Hostname)
 
-// Reports whether a file URL host refers to this machine, an empty host counting as local
+// localHost reports whether host refers to the local machine.
 func localHost(host string) bool {
 	switch host {
 	case "", "localhost", "127.0.0.1", "[::1]":
@@ -340,27 +339,27 @@ func localHost(host string) bool {
 	return strings.EqualFold(host, name) || strings.EqualFold(host, short)
 }
 
-// Reports whether the alternate screen is shown
+// AltScreen reports whether the alternate screen is active.
 func (e *Emulator) AltScreen() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.modes.alt
 }
 
-// Running reports whether the shell marked a command as started and has not marked that command as ended.
-// Only shells that send OSC 133 marks set it, so false proves nothing.
+// Running reports whether an OSC 133 command is currently marked active.
+// Only shells that send OSC 133 marks set this flag, so false is inconclusive.
 func (e *Emulator) Running() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.running
 }
 
-// Whether the program tracks the mouse in any mode
+// tracking reports whether any mouse tracking mode is enabled.
 func (e *Emulator) tracking() bool {
 	return e.modes.x10Mouse || e.modes.mouseNormal || e.modes.mouseButton || e.modes.mouseAny
 }
 
-// Kitty keyboard flags in force on the shown screen
+// kittyFlags returns the active Kitty keyboard flags on the visible screen.
 func (e *Emulator) kittyFlags() int {
 	if n := len(e.scr.kitty); n > 0 {
 		return e.scr.kitty[n-1]
@@ -368,7 +367,7 @@ func (e *Emulator) kittyFlags() int {
 	return 0
 }
 
-// Reports whether a synchronized update holds the picture, which it may for a second at most
+// Synchronized reports whether synchronized output mode is active (auto-expiring after syncLimit).
 func (e *Emulator) Synchronized() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -378,14 +377,14 @@ func (e *Emulator) Synchronized() bool {
 	return e.modes.sync
 }
 
-// Progress state and value from the last OSC 9;4 report, state zero when no progress shows
+// Progress returns the latest OSC 9;4 progress state and percentage.
 func (e *Emulator) Progress() (state, value int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.progress.state, e.progress.value
 }
 
-// Where the cursor is, whether it shows, its shape and blink, and the color the program gave it
+// Cursor describes the current cursor position, visibility, shape, blink, and color.
 type Cursor struct {
 	X, Y    int
 	Visible bool
@@ -394,7 +393,7 @@ type Cursor struct {
 	Color   color.Color
 }
 
-// Current cursor position, visibility, shape, blink and color
+// Cursor returns the current cursor state.
 func (e *Emulator) Cursor() Cursor {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -402,7 +401,7 @@ func (e *Emulator) Cursor() Cursor {
 	return Cursor{X: min(c.x, e.w-1), Y: c.y, Visible: e.modes.showCursor, Shape: e.shape, Blink: e.modes.blinkCursor, Color: e.cursorColor}
 }
 
-// Returns everything to its starting state, keeping the scrollback
+// Reset restores emulator state to defaults while preserving scrollback.
 func (e *Emulator) Reset() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -427,7 +426,7 @@ func (e *Emulator) reset() {
 	e.emit(Event{Kind: EventProgress})
 }
 
-// Row at an absolute number, scrollback or screen, false when it is gone or past the bottom
+// row returns the Line at absolute row index abs, or false if out of range.
 func (e *Emulator) row(abs uint64) (*Line, bool) {
 	if abs < e.first {
 		return nil, false
@@ -443,7 +442,7 @@ func (e *Emulator) row(abs uint64) (*Line, bool) {
 	return nil, false
 }
 
-// Copy of the row at an absolute number, false when it is gone or past the bottom
+// Row returns a copy of the Line at absolute row index abs, or false if out of range.
 func (e *Emulator) Row(abs uint64) (Line, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -454,14 +453,14 @@ func (e *Emulator) Row(abs uint64) (Line, bool) {
 	return l.clone(), true
 }
 
-// Total rows that ever scrolled above the screen, counting rows the scrollback dropped
+// Scrolled returns the total count of rows ever scrolled above the screen.
 func (e *Emulator) Scrolled() uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.first + uint64(e.back.n)
 }
 
-// Adds a row leaving the top of the main screen to the scrollback, dropping the row while the alternate screen shows
+// pushBack appends a row to scrollback when on the main screen.
 func (e *Emulator) pushBack(l Line) {
 	if e.scr != e.main {
 		return
@@ -471,9 +470,7 @@ func (e *Emulator) pushBack(l Line) {
 	}
 }
 
-// Moves a row leaving the top of the main screen into the scrollback unchanged and returns as many cells for the row that takes its place
-// on the screen. With a full scrollback the dropped row gives its cells when its width matches, so a screen that keeps scrolling reuses
-// dropped rows instead of making new ones
+// scrollOut pushes a row to scrollback and returns a reusable cell slice (or a fresh one) for the new screen row.
 func (e *Emulator) scrollOut(l Line) []uv.Cell {
 	w := len(l.Cells)
 	gone, dropped := e.back.evict(l)
@@ -487,7 +484,7 @@ func (e *Emulator) scrollOut(l Line) []uv.Cell {
 	return newLine(w).Cells
 }
 
-// Fixed size ring buffer keeping the newest rows up to its capacity
+// ring is a fixed-capacity circular buffer of Line values.
 type ring struct {
 	buf   []Line
 	start int
@@ -496,14 +493,13 @@ type ring struct {
 
 func newRing(capacity int) ring { return ring{buf: make([]Line, capacity)} }
 
-// Adds a row, reporting whether the oldest was dropped to make room
+// push appends l, returning true if the oldest row was evicted.
 func (r *ring) push(l Line) bool {
 	_, dropped := r.evict(l)
 	return dropped
 }
 
-// Adds a row, returning the row pushed out and true when one leaves: the oldest row once the ring is full, or the added row when the ring
-// has no capacity
+// evict appends l and returns any evicted row and true when full or zero-capacity.
 func (r *ring) evict(l Line) (Line, bool) {
 	if len(r.buf) == 0 {
 		return l, true
@@ -519,12 +515,12 @@ func (r *ring) evict(l Line) (Line, bool) {
 	return Line{}, false
 }
 
-// Row i counted from the oldest
+// at returns row i counted from the oldest entry.
 func (r *ring) at(i int) *Line { return &r.buf[(r.start+i)%len(r.buf)] }
 
 func (r *ring) clear() { r.start, r.n = 0, 0 }
 
-// Rows oldest first
+// all returns all buffered rows from oldest to newest.
 func (r *ring) all() []Line {
 	out := make([]Line, 0, r.n)
 	for i := 0; i < r.n; i++ {
@@ -533,7 +529,7 @@ func (r *ring) all() []Line {
 	return out
 }
 
-// Replaces the capacity keeping the newest rows, reporting how many were dropped
+// setCap resizes the ring while retaining the newest rows, returning the evicted count.
 func (r *ring) setCap(capacity int) int {
 	rows := r.all()
 	dropped := 0
@@ -549,7 +545,7 @@ func (r *ring) setCap(capacity int) int {
 	return dropped
 }
 
-// Replaces every row, newest last, dropping the oldest beyond the capacity
+// replace loads rows into the ring, discarding oldest rows beyond capacity.
 func (r *ring) replace(rows []Line) int {
 	r.start, r.n = 0, 0
 	dropped := 0
@@ -561,28 +557,28 @@ func (r *ring) replace(rows []Line) int {
 	return dropped
 }
 
-// Paint options a host passes to Draw
+// View configures rendering options for Draw.
 type View struct {
-	// Rows scrolled back into the scrollback, zero to show the live screen
+	// Scroll is the number of scrollback rows to scroll up (0 shows the live screen).
 	Scroll int
-	// Theme colors for the sixteen ANSI colors, a nil entry leaving the terminal default
+	// Colors overrides the 16 ANSI palette colors (nil uses the terminal default).
 	Colors [16]color.Color
-	// Colors cells take when the program swaps them through reverse video or a selection covers them
+	// Fg and Bg supply default colors for reverse-video and selection highlights.
 	Fg, Bg color.Color
-	// Highlight colors of selected cells
+	// SelFg and SelBg set highlight colors for selected cells.
 	SelFg, SelBg color.Color
 	Selection    *Selection
-	// Matches lit as search matches, in the order of their rows
+	// Matches lists search matches in row order.
 	Matches []Match
 	MatchFg color.Color
 	MatchBg color.Color
-	// Match lit as the current one
+	// Current highlights the active search match.
 	Current *Match
 	CurFg   color.Color
 	CurBg   color.Color
 }
 
-// Matches on one row out of matches in the order of their rows
+// rowMatches returns the slice of matches on row using binary search.
 func rowMatches(ms []Match, row uint64) []Match {
 	i := sort.Search(len(ms), func(i int) bool { return ms[i].Row >= row })
 	j := i
@@ -592,7 +588,7 @@ func rowMatches(ms []Match, row uint64) []Match {
 	return ms[i:j]
 }
 
-// Paints the visible rows into the buffer, the scrollback above the screen when scrolled
+// Draw renders visible screen and scrollback rows into buf according to v.
 func (e *Emulator) Draw(buf *uv.Buffer, v View) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -630,7 +626,7 @@ func (e *Emulator) Draw(buf *uv.Buffer, v View) {
 	}
 }
 
-// Paints selection and match highlights over one drawn row
+// light applies search match and selection highlights to one rendered row.
 func (e *Emulator) light(out uv.Line, abs uint64, l *Line, v View) {
 	paint := func(from, to int, fg, bg color.Color) {
 		for x := max(from, 0); x <= to && x < len(out); x++ {
@@ -655,7 +651,7 @@ func (e *Emulator) light(out uv.Line, abs uint64, l *Line, v View) {
 	}
 }
 
-// Style with palette colors mapped to the theme, program palette changes and reverse video applied
+// resolve maps cell palette colors to theme/OSC overrides and applies reverse video.
 func (e *Emulator) resolve(st uv.Style, v View) uv.Style {
 	st.Fg = e.color(st.Fg, v)
 	st.Bg = e.color(st.Bg, v)
@@ -679,7 +675,7 @@ func (e *Emulator) resolve(st uv.Style, v View) uv.Style {
 	return st
 }
 
-// Resolves a cell color to a concrete color, an indexed one through the program palette then the theme
+// color resolves an indexed or basic color through the OSC 4 palette and theme Colors.
 func (e *Emulator) color(c color.Color, v View) color.Color {
 	var i int
 	switch c := c.(type) {
@@ -701,7 +697,7 @@ func (e *Emulator) color(c color.Color, v View) color.Color {
 	return c
 }
 
-// Writes an answer to the Reply writer, dropping it when Reply is nil
+// reply writes s to Reply when non-nil.
 func (e *Emulator) reply(s string) {
 	if e.opts.Reply == nil || s == "" {
 		return

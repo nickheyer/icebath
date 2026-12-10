@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of an answer of Google's read
+// Maximum response body size read from Google APIs.
 const maxReply = 1 << 20
 
 // RequestHeaders resolves headers when a request is sent, so a provider can refresh its client identity.
@@ -32,8 +32,8 @@ func requestHeaders(ctx context.Context, env httpx.Env, dynamic RequestHeaders, 
 	return header
 }
 
-// send makes one call of Google's through the proxy of the environment and reads its answer whole. A plain call goes as its program's own
-// client sends it, over HTTP/1.1 alone with no ALPN and with the headers given alone; any other asks for JSON as icebath's sign-ins do
+// send executes an HTTP request using environment proxy settings and reads the full response.
+// Plain requests use HTTP/1.1 without ALPN and send only explicit headers; non-plain requests default Accept to application/json.
 func send(ctx context.Context, env httpx.Env, plain bool, timeout time.Duration, method, address string, body []byte, header map[string]string) (
 	*credentials.Reply, error) {
 	var reader io.Reader
@@ -63,7 +63,7 @@ func send(ctx context.Context, env httpx.Env, plain bool, timeout time.Duration,
 		return nil, err
 	}
 	if len(data) > maxReply {
-		return nil, fmt.Errorf("The answer from %s was larger than %s, so it was not read.", request.URL.Host, strs.Size(float64(maxReply)))
+		return nil, fmt.Errorf("response from %s exceeded %s limit", request.URL.Host, strs.Size(float64(maxReply)))
 	}
 	return &credentials.Reply{Status: response.StatusCode, Header: response.Header, Body: data}, nil
 }

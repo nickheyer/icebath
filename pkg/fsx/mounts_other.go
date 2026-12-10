@@ -2,7 +2,7 @@
 
 package fsx
 
-// mountKind returns no kind, since this code asks these systems for none
+// mountKind returns an empty string on platforms without filesystem type detection.
 func mountKind(string) string {
 	return ""
 }

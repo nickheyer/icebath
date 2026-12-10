@@ -42,10 +42,10 @@ import (
 )
 
 var (
-	// A png that has not come by then will not. A hidden tab answers jpeg within a few seconds
+	// Timeout bounds for PNG and JPEG screenshot captures.
 	pngDeadline  = 10 * time.Second
 	jpegDeadline = 60 * time.Second
-	// One round trip a helper makes unless it names its own
+	// Default per-call timeout for browser helper IPC requests.
 	helperDeadline = 5 * time.Second
 )
 
@@ -59,19 +59,19 @@ const (
 	noDeadline     = time.Duration(1 << 62)
 )
 
-// Pages that belong to the browser itself
+// internalPrefixes lists internal browser URL schemes.
 var internalPrefixes = []string{"chrome://", "chrome-untrusted://", "devtools://", "chrome-extension://", "about:"}
 
 func internalURL(u string) bool {
 	return slices.ContainsFunc(internalPrefixes, func(p string) bool { return strings.HasPrefix(u, p) })
 }
 
-// Blank page a launcher shows while the agent starts, never a work tab
+// startupPage reports whether a tab is a launcher placeholder page.
 func startupPage(title, u string) bool {
 	return strings.HasPrefix(title, "Starting agent ") && (u == "" || u == "about:blank" || strings.HasPrefix(u, "about:blank#"))
 }
 
-// The browser one browser_exec session drives: its connection, its tab and the events kept between calls
+// execSession stores the persistent DevTools connection, attached tab, and buffered events for browser_exec.
 type execSession struct {
 	mu        sync.Mutex
 	conn      *browser.DevTools
@@ -84,11 +84,11 @@ type execSession struct {
 	eventMu   sync.Mutex
 	dialog    map[string]any
 	events    []browser.Event
-	// browser.tab_marker of the profile the current call runs for
+	// Cached browser.tab_marker setting for the active profile.
 	marker bool
 }
 
-// Every browser_exec session by profile and name
+// execSessions tracks browser_exec sessions by profile and session name.
 type execSessions struct {
 	mu      sync.Mutex
 	byKey   map[string]*execSession
@@ -111,7 +111,7 @@ func (e *execSessions) of(key, profile string) *execSession {
 	return s
 }
 
-// Closes the connections of every session, only those of one profile when it is named
+// close disconnects all sessions, or only those belonging to profile if non-empty.
 func (e *execSessions) close(profile string) {
 	e.mu.Lock()
 	var closing []*execSession
@@ -142,7 +142,7 @@ func (s *execSession) disconnect() {
 	s.eventMu.Unlock()
 }
 
-// Keeps every event for drain_events, follows the open dialog and marks the tab again after a load
+// onEvent buffers CDP events, tracks JS dialogs, and reapplies the tab marker on page load.
 func (s *execSession) onEvent(ev browser.Event) {
 	s.eventMu.Lock()
 	defer s.eventMu.Unlock()
@@ -165,8 +165,7 @@ func (s *execSession) onEvent(ev browser.Event) {
 	}
 }
 
-// Connects to the endpoint in the environment, such as the profile's, unless the session holds a live connection to it. A failure gives
-// the endpoint and the dial failure through mask, which masks an endpoint text for the profile (the registrant's sayer)
+// connect dials endpoint unless already connected, redacting endpoint details in any error via mask.
 func (s *execSession) connect(ctx context.Context, env httpx.Env, endpoint string, mask func(string) string) error {
 	if s.conn != nil && s.conn.Alive() && s.endpoint == endpoint {
 		return nil
@@ -174,8 +173,7 @@ func (s *execSession) connect(ctx context.Context, env httpx.Env, endpoint strin
 	s.disconnect()
 	conn, err := browser.Dial(ctx, env, endpoint, execMaxMessage)
 	if err != nil {
-		// The websocket library repeats the whole endpoint in a parse failure, key and all, so the failure text goes through mask too.
-		// The only caller reads the text and never unwraps the failure
+		// Mask the error text too because the WebSocket library echoes malformed URLs verbatim.
 		return fmt.Errorf("the browser at %s could not be reached: %s", mask(endpoint), mask(err.Error()))
 	}
 	s.conn, s.endpoint = conn, endpoint
@@ -191,7 +189,7 @@ var (
 	unmarkTab = "if(document.title.startsWith('" + tabGlyph + " '))document.title=document.title.slice(3)"
 )
 
-// Answers the helper calls of one browser_exec call on a session
+// helperRun handles browser helper IPC calls for a single browser_exec invocation.
 type helperRun struct {
 	ctx       context.Context
 	s         *execSession
@@ -201,7 +199,7 @@ type helperRun struct {
 	ownTab    bool
 }
 
-// A round trip that missed its deadline, raised in the code as TimeoutError
+// helperTimeout represents an IPC CDP call timeout mapped to Python TimeoutError.
 type helperTimeout string
 
 func (e helperTimeout) Error() string { return string(e) }
@@ -218,7 +216,7 @@ func (r *helperRun) send(session, method string, params any, timeout time.Durati
 	return raw, err
 }
 
-// Round trip on the attached tab, on the browser for Target methods, decoded into out when given
+// call sends a CDP command on the attached tab (or browser-level for Target.* methods) and decodes the result into out.
 func (r *helperRun) call(method string, params any, out any) error {
 	session := r.s.session
 	if strings.HasPrefix(method, "Target.") {
@@ -240,7 +238,7 @@ func (r *helperRun) sleep(d time.Duration) error {
 	}
 }
 
-// Pages of the browser, the startup page left out and its own pages only when asked
+// listTabs returns open page targets, excluding startup placeholders and optionally internal browser pages.
 func (r *helperRun) listTabs(includeChrome bool) ([]map[string]any, error) {
 	var out struct {
 		TargetInfos []targetInfo `json:"targetInfos"`
@@ -258,7 +256,7 @@ func (r *helperRun) listTabs(includeChrome bool) ([]map[string]any, error) {
 	return tabs, nil
 }
 
-// The attached tab: not_attached before any attach, cdp_disconnected when the browser can't describe it
+// currentTab returns metadata for the currently attached tab.
 func (r *helperRun) currentTab() (map[string]any, error) {
 	if r.s.target == "" {
 		return nil, errors.New("not_attached")
@@ -273,7 +271,7 @@ func (r *helperRun) currentTab() (map[string]any, error) {
 	return map[string]any{"targetId": t.TargetID, "target_id": t.TargetID, "url": t.URL, "title": t.Title}, nil
 }
 
-// Attaches to a tab, moving the marker, and answers its session
+// switchTab attaches to target, transfers the tab marker, and returns its CDP session ID.
 func (r *helperRun) switchTab(target string, activate bool) (string, error) {
 	if r.s.marker && r.s.session != "" {
 		r.call("Runtime.evaluate", map[string]any{"expression": unmarkTab}, nil)
@@ -306,7 +304,7 @@ func (r *helperRun) switchTab(target string, activate bool) (string, error) {
 	return r.s.session, nil
 }
 
-// Keeps the session on a live tab, a named session on a shared browser on a tab of its own
+// ensureTab keeps the session attached to an active tab, opening a dedicated tab for private/named sessions.
 func (r *helperRun) ensureTab() error {
 	tabs, err := r.listTabs(true)
 	if err != nil {
@@ -347,21 +345,20 @@ func (r *helperRun) openTab(background bool) error {
 	return err
 }
 
-// A value JSON can't carry: NaN, the infinities, negative zero or a BigInt
+// unserializable represents a JS value that cannot be represented in JSON (NaN, Infinity, -0, BigInt).
 type unserializable string
 
-// snippet returns an expression on one line, cut to 160 characters with "..." for the error the model reads: the model wrote the full
-// expression, so the error only identifies it.
+// snippet truncates expr to a single 160-character line for error messages.
 func snippet(expr string) string {
 	return strs.Fit(strings.ReplaceAll(strings.TrimSpace(expr), "\n", `\n`), 160, "...")
 }
 
-// Value of a Runtime.evaluate, its exception raised with its line, column and the expression
+// evaluate runs Runtime.evaluate on session and formats JS exceptions with line, column, and snippet.
 func (r *helperRun) evaluate(session, expr string, await bool) (any, error) {
 	raw, err := r.send(session, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true, "awaitPromise": await}, helperDeadline)
 	var timeout helperTimeout
 	if errors.As(err, &timeout) {
-		return nil, fmt.Errorf("Runtime.evaluate timed out. The expression: %s", snippet(expr))
+		return nil, fmt.Errorf("Runtime.evaluate timed out for expression: %s", snippet(expr))
 	}
 	if err != nil {
 		return nil, err
@@ -380,7 +377,7 @@ func (r *helperRun) evaluate(session, expr string, await bool) (any, error) {
 		if line, col := resp.Details["lineNumber"], resp.Details["columnNumber"]; line != nil && col != nil {
 			where = fmt.Sprintf(" at line %v, column %v", line, col)
 		}
-		return nil, fmt.Errorf("JavaScript evaluation failed%s: %s. The expression: %s", where, exceptionText(resp.Result, resp.Details), snippet(expr))
+		return nil, fmt.Errorf("JavaScript evaluation failed%s: %s. Expression: %s", where, exceptionText(resp.Result, resp.Details), snippet(expr))
 	}
 	if value, ok := resp.Result["value"]; ok {
 		return value, nil
@@ -393,7 +390,7 @@ func (r *helperRun) evaluate(session, expr string, await bool) (any, error) {
 	return nil, nil
 }
 
-// What a thrown evaluation says: the description, value or class of the exception, otherwise the text of its details
+// exceptionText extracts a human-readable message from Runtime.evaluate exception details.
 func exceptionText(result map[string]json.RawMessage, details map[string]any) string {
 	var description any
 	if raw, ok := result["description"]; ok {
@@ -421,7 +418,7 @@ func exceptionText(result map[string]json.RawMessage, details map[string]any) st
 	return "JavaScript evaluation failed"
 }
 
-// Evaluates in the page awaiting promises, a return at the top level run again inside a function
+// js evaluates expr in the page while awaiting promises, wrapping top-level return statements in a function if needed.
 func (r *helperRun) js(session, expr string) (any, error) {
 	value, err := r.evaluate(session, expr, true)
 	if err != nil && strings.Contains(err.Error(), "Illegal return statement") {
@@ -430,7 +427,7 @@ func (r *helperRun) js(session, expr string) (any, error) {
 	return value, err
 }
 
-// Truth of an evaluated value as the code would judge it
+// jsTruthy evaluates truthiness of a raw JSON CDP result.
 func jsTruthy(value any) bool {
 	raw, ok := value.(json.RawMessage)
 	if !ok {
@@ -448,7 +445,7 @@ func quoteJS(s string) string {
 	return string(data)
 }
 
-// Polls an expression until its value passes or the timeout passes
+// poll evaluates expr repeatedly until pass returns true or timeout elapses.
 func (r *helperRun) poll(expr string, timeout float64, pass func(any) bool) (bool, error) {
 	deadline := time.Now().Add(time.Duration(timeout * float64(time.Second)))
 	for time.Now().Before(deadline) {
@@ -476,7 +473,7 @@ func (r *helperRun) waitForElement(selector string, timeout float64, visible boo
 	return r.poll(check, timeout, jsTruthy)
 }
 
-// Named keys with their virtual key code, physical code and text
+// namedKeys maps special key names to virtual key codes, physical codes, and text.
 var namedKeys = map[string]struct {
 	vk   int
 	code string
@@ -488,11 +485,11 @@ var namedKeys = map[string]struct {
 	"PageUp": {33, "PageUp", ""}, "PageDown": {34, "PageDown", ""},
 }
 
-// Key codes dispatch_key gives a DOM KeyboardEvent, any other single character its code point
+// domKeyCodes maps special key names to DOM KeyboardEvent keyCode values.
 var domKeyCodes = map[string]int{"Enter": 13, "Tab": 9, "Escape": 27, "Backspace": 8, " ": 32, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39,
 	"ArrowDown": 40}
 
-// Physical key and virtual key code of the punctuation a US keyboard types without Shift
+// punctuationKeys maps unshifted US keyboard punctuation runes to physical codes and virtual key codes.
 var punctuationKeys = map[rune]struct {
 	code string
 	vk   int
@@ -501,13 +498,13 @@ var punctuationKeys = map[rune]struct {
 	'\\': {"Backslash", 220}, ';': {"Semicolon", 186}, '\'': {"Quote", 222}, ',': {"Comma", 188}, '.': {"Period", 190}, '/': {"Slash", 191},
 }
 
-// Characters a US keyboard types with Shift, and the character of the same key
+// shiftedChars maps shifted US keyboard symbols to their unshifted base characters.
 var shiftedChars = map[rune]rune{
 	'~': '`', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', '_': '-', '+': '=',
 	'{': '[', '}': ']', '|': '\\', ':': ';', '"': '\'', '<': ',', '>': '.', '?': '/',
 }
 
-// Physical code, virtual key and Shift need of a printable character on a US keyboard, false for one it has no key for
+// printableKey returns the physical code, virtual key code, and shift state for a printable US keyboard character.
 func printableKey(char rune) (string, int, bool, bool) {
 	unshifted, shifted := char, false
 	if base, ok := shiftedChars[char]; ok {
@@ -527,7 +524,7 @@ func printableKey(char rune) (string, int, bool, bool) {
 	return "", 0, false, false
 }
 
-// The key down, character and key up events a keyboard sends for one key
+// pressKey dispatches keyDown, char (if printable), and keyUp CDP key events.
 func (r *helperRun) pressKey(key string, modifiers int) error {
 	vk, code, text := 0, key, ""
 	runes := []rune(key)
@@ -563,7 +560,7 @@ func (r *helperRun) pressKey(key string, modifiers int) error {
 	return r.call("Input.dispatchKeyEvent", base("keyUp"), nil)
 }
 
-// Focuses an input, clears it, types the text key by key and fires the events frameworks listen for
+// fillInput focuses an input, optionally clears it, types text key-by-key, and dispatches input/change events.
 func (r *helperRun) fillInput(selector, text string, clear bool, timeout float64) error {
 	notFound := fmt.Errorf("fill_input: element not found: %s", pyQuote(selector))
 	if timeout > 0 {
@@ -619,7 +616,7 @@ func (r *helperRun) fillInput(selector, text string, clear bool, timeout float64
 	return err
 }
 
-// Text in quotes the way the code would print it
+// pyQuote formats s as a Python-style quoted string literal.
 func pyQuote(s string) string {
 	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
 		return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"`
@@ -627,7 +624,7 @@ func pyQuote(s string) string {
 	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", `\'`) + "'"
 }
 
-// The kept events, oldest first
+// drainEvents returns and clears all buffered CDP events.
 func (r *helperRun) drainEvents() []browser.Event {
 	r.s.eventMu.Lock()
 	defer r.s.eventMu.Unlock()
@@ -636,7 +633,7 @@ func (r *helperRun) drainEvents() []browser.Event {
 	return out
 }
 
-// Waits until no request of the tab is in flight and no network event came for the idle window
+// waitNetworkIdle waits until no tab network requests are inflight and network activity is idle for idleMS.
 func (r *helperRun) waitNetworkIdle(timeout, idleMS float64) (bool, error) {
 	deadline := time.Now().Add(time.Duration(timeout * float64(time.Second)))
 	last := time.Now()
@@ -672,7 +669,7 @@ func (r *helperRun) waitNetworkIdle(timeout, idleMS float64) (bool, error) {
 	return false, nil
 }
 
-// Navigates the tab, naming the workspace's domain skills of the host when asked
+// gotoURL navigates the active tab and optionally returns matching domain-skills files from the workspace.
 func (r *helperRun) gotoURL(target string, domainSkills bool) (any, error) {
 	var out map[string]any
 	if err := r.call("Page.navigate", map[string]any{"url": target}, &out); err != nil {
@@ -705,7 +702,7 @@ func (r *helperRun) gotoURL(target string, domainSkills bool) (any, error) {
 	return out, nil
 }
 
-// Opens or reuses a blank tab, navigates it and brings it forward on a browser nobody watches
+// newTab opens or reuses a blank tab, navigates to target, and activates it when r.activate is true.
 func (r *helperRun) newTab(target string) (any, error) {
 	id, err := r.openOrReuse(target)
 	if err != nil {
@@ -748,7 +745,7 @@ func (r *helperRun) openOrReuse(target string) (string, error) {
 	return out.TargetID, nil
 }
 
-// Moves to a real tab when the attached one is the browser's own or gone, nothing when the browser holds none
+// ensureRealTab switches to a non-internal tab if the current tab is internal or missing.
 func (r *helperRun) ensureRealTab() (any, error) {
 	tabs, err := r.listTabs(false)
 	if err != nil || len(tabs) == 0 {
@@ -763,7 +760,7 @@ func (r *helperRun) ensureRealTab() (any, error) {
 	return tabs[0], nil
 }
 
-// Evaluates in the tab, or in an iframe target attached for the call and let go after
+// jsIn evaluates expr in the active tab or a temporarily attached iframe target.
 func (r *helperRun) jsIn(expr, target string) (any, error) {
 	if target == "" {
 		return r.js(r.s.session, expr)
@@ -791,7 +788,7 @@ func (r *helperRun) jsIn(expr, target string) (any, error) {
 	return value, nil
 }
 
-// Brings the tab forward when the page says it is hidden, capturing anyway on any failure
+// frontIfHidden activates the current tab if its visibilityState is hidden.
 func (r *helperRun) frontIfHidden() {
 	var state struct {
 		Result struct {
@@ -807,7 +804,7 @@ func (r *helperRun) frontIfHidden() {
 	}
 }
 
-// Saves a screenshot of the tab, a png within its deadline otherwise a jpeg, shrunk to max_dim when asked
+// captureScreenshot captures a PNG screenshot (falling back to JPEG on timeout) and optionally scales it to maxDim.
 func (r *helperRun) captureScreenshot(path string, full json.RawMessage, maxDim float64) (string, error) {
 	if path == "" {
 		if err := os.MkdirAll(r.shotDir, 0o700); err != nil {
@@ -862,7 +859,7 @@ func (r *helperRun) captureScreenshot(path string, full json.RawMessage, maxDim 
 	return path, nil
 }
 
-// Writes the capture, a jpeg made a png when the path says png, since callers trust the extension
+// writeShot writes screenshot bytes to path, converting JPEG captures to PNG when the path ends in .png.
 func writeShot(data []byte, path, format string) error {
 	if format == "jpeg" && strings.HasSuffix(strings.ToLower(path), ".png") {
 		img, _, err := image.Decode(bytes.NewReader(data))
@@ -878,7 +875,7 @@ func writeShot(data []byte, path, format string) error {
 	return fsx.Write(path, data, 0o644)
 }
 
-// Shrinks the image file to fit a square of the side, kept in the format its extension names
+// shrinkFile resizes an image file so its longest side fits within side while preserving format.
 func shrinkFile(path string, side int) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -937,7 +934,7 @@ func opaqueImage(img image.Image) bool {
 	return false
 }
 
-// Arguments of one helper call as the code bound them, by parameter name
+// helperArgs stores JSON-encoded arguments passed from Python helper calls.
 type helperArgs map[string]json.RawMessage
 
 func (a helperArgs) str(key string) string {
@@ -960,7 +957,7 @@ func (a helperArgs) truthy(key string) bool {
 	return config.Truthy(v)
 }
 
-// Raw argument, JSON null when the code left it out
+// raw returns the raw JSON argument or "null" if omitted.
 func (a helperArgs) raw(key string) json.RawMessage {
 	if v, ok := a[key]; ok {
 		return v
@@ -968,7 +965,7 @@ func (a helperArgs) raw(key string) json.RawMessage {
 	return json.RawMessage("null")
 }
 
-// Target id of an id, or of a tab the helpers answered, empty for None
+// target extracts a target ID string from a string or tab object argument.
 func (a helperArgs) target(key string) string {
 	var v any
 	json.Unmarshal(a[key], &v)
@@ -985,7 +982,7 @@ func (a helperArgs) target(key string) string {
 	return ""
 }
 
-// Runs one helper the code called and answers the value it hands back
+// helper dispatches a single Python helper call and returns its result.
 func (r *helperRun) helper(name string, a helperArgs) (any, error) {
 	switch name {
 	case "cdp":
@@ -1151,12 +1148,12 @@ func (r *helperRun) helper(name string, a helperArgs) (any, error) {
 	return nil, fmt.Errorf("%s is not a browser helper", pyQuote(name))
 }
 
-// Every helper the preamble defines that Go answers
+// servedHelpers lists all browser helper names exposed to Python.
 var servedHelpers = []string{"cdp", "drain_events", "goto_url", "page_info", "click_at_xy", "type_text", "fill_input", "press_key", "scroll",
 	"capture_screenshot", "list_tabs", "current_tab", "activate_tab", "switch_tab", "new_tab", "close_tab", "ensure_real_tab", "iframe_target",
 	"wait_for_load", "wait_for_element", "wait_for_network_idle", "js", "dispatch_key", "upload_file"}
 
-// Reply line of one request: its value, or the error the code raises
+// answer executes a JSON-RPC helper request and returns the serialized JSON reply.
 func (r *helperRun) answer(line []byte) []byte {
 	var req struct {
 		Helper string     `json:"helper"`
@@ -1189,7 +1186,7 @@ func (r *helperRun) answer(line []byte) []byte {
 	return data
 }
 
-// Error reply naming the exception the code raises, with the errno of a file system failure
+// errorReply maps a Go error to a Python exception payload, including OSError errno details.
 func errorReply(err error) map[string]any {
 	var timeout helperTimeout
 	if errors.As(err, &timeout) {
@@ -1207,7 +1204,7 @@ func errorReply(err error) map[string]any {
 	return map[string]any{"error": err.Error(), "type": "RuntimeError"}
 }
 
-// Answers each request line of the child until it closes its end or stops reading the replies. A line it never ended is no request
+// serve reads newline-delimited helper requests from requests and writes replies until EOF or write failure.
 func (r *helperRun) serve(requests io.Reader, replies io.Writer) {
 	var failed error
 	split := lines.New(func(line string) {

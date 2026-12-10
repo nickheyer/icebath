@@ -65,7 +65,7 @@ func (x *AccountsRequest) GetProfile() string {
 	return ""
 }
 
-// One account op knows: its sign-in address, which op --account takes, and the email it signs in with
+// Local 1Password account entry (sign-in address for --account and account email).
 type Account struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
@@ -121,7 +121,7 @@ func (x *Account) GetEmail() string {
 type AccountsResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Accounts []*Account             `protobuf:"bytes,1,rep,name=accounts,proto3" json:"accounts,omitempty"`
-	// The op program was not found, or could not list the accounts and said why
+	// Flags whether op is missing and any error returned while listing accounts.
 	BinaryMissing bool   `protobuf:"varint,2,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -181,7 +181,7 @@ func (x *AccountsResponse) GetError() string {
 
 type StateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose store is read, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -280,19 +280,19 @@ type StateResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Account string                 `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
-	// Variable holding a service account token, and whether it holds one
+	// Environment variable name for the service account token and whether a value is set.
 	TokenEnv string `protobuf:"bytes,3,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
 	TokenSet bool   `protobuf:"varint,4,opt,name=token_set,json=tokenSet,proto3" json:"token_set,omitempty"`
 	Override bool   `protobuf:"varint,5,opt,name=override,proto3" json:"override,omitempty"`
-	// Seconds resolved values are reused for
+	// Cache TTL in seconds for resolved secret values.
 	CacheTtl int64 `protobuf:"varint,6,opt,name=cache_ttl,json=cacheTtl,proto3" json:"cache_ttl,omitempty"`
-	// op program found and its version, empty when there is none
+	// Resolved op binary path and version; empty when not found.
 	Binary  string `protobuf:"bytes,7,opt,name=binary,proto3" json:"binary,omitempty"`
 	Version string `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`
-	// Path of the program the settings pin, empty for one found on the search path
+	// Pinned op binary path from settings; empty when resolved via PATH.
 	BinaryPath string       `protobuf:"bytes,9,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
 	References []*Reference `protobuf:"bytes,10,rep,name=references,proto3" json:"references,omitempty"`
-	// Who op is signed in as with no token, empty when it is not or a token is set
+	// Signed-in identity when using interactive CLI auth; empty if signed out or using a token.
 	Session       string `protobuf:"bytes,11,opt,name=session,proto3" json:"session,omitempty"`
 	EnvPath       string `protobuf:"bytes,12,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -416,10 +416,10 @@ func (x *StateResponse) GetEnvPath() string {
 type SetupRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Account op signs in to without a token, empty for the one it uses by default
+	// Account address used when authenticating without a token; empty uses the default account.
 	Account  string `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
 	TokenEnv string `protobuf:"bytes,3,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	// Service account token to keep in the keys file, empty to use the one kept or the sign-in of op
+	// Service account token to save in the keys file; empty reuses the stored token or CLI session.
 	Token         string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
 	BinaryPath    string `protobuf:"bytes,5,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -497,16 +497,16 @@ type SetupResponse struct {
 	Version  string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
 	Account  string                 `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
 	TokenEnv string                 `protobuf:"bytes,4,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	// A new token was kept in the .env, one already in the environment is used, or neither
+	// Flags indicating whether a new token was written to .env or an existing environment token was used.
 	SavedToken bool `protobuf:"varint,5,opt,name=saved_token,json=savedToken,proto3" json:"saved_token,omitempty"`
 	EnvToken   bool `protobuf:"varint,6,opt,name=env_token,json=envToken,proto3" json:"env_token,omitempty"`
-	// Who op is signed in as, empty when it is not
+	// Verified identity string; empty when not signed in.
 	Identity string `protobuf:"bytes,7,opt,name=identity,proto3" json:"identity,omitempty"`
 	EnvPath  string `protobuf:"bytes,8,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
-	// The op program was not found, at the path given when there is one, and nothing was changed
+	// True if op was not found (no changes were applied).
 	BinaryMissing bool   `protobuf:"varint,9,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
 	BinaryPath    string `protobuf:"bytes,10,opt,name=binary_path,json=binaryPath,proto3" json:"binary_path,omitempty"`
-	// op is not signed in with the token or the account, and nothing was changed
+	// True if authentication failed for the token or account (no changes were applied).
 	NotSignedIn   bool `protobuf:"varint,11,opt,name=not_signed_in,json=notSignedIn,proto3" json:"not_signed_in,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -681,9 +681,9 @@ func (x *TokenRequest) GetVerify() bool {
 
 type TokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Who op signs in as with the token, when it was checked
+	// Verified identity for the token when verification ran.
 	Identity string `protobuf:"bytes,1,opt,name=identity,proto3" json:"identity,omitempty"`
-	// op refused the token, or could not be found to check it, and nothing was kept
+	// Flags indicating whether op rejected the token or was missing (no changes were applied).
 	Rejected      bool   `protobuf:"varint,2,opt,name=rejected,proto3" json:"rejected,omitempty"`
 	BinaryMissing bool   `protobuf:"varint,3,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
 	EnvPath       string `protobuf:"bytes,4,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`

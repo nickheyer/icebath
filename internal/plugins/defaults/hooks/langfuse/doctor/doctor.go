@@ -28,8 +28,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether the keys of the profile's Langfuse project are set and read as keys while sending is on, and whether something keeps sending
-// off that the user may not know of. Nothing for a profile that never set Langfuse up
+// keys validates configured Langfuse project keys and export flags.
 func (c checks) keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	target := traces.Of(cfg)
 	set := target.Public != "" || target.Secret != ""
@@ -37,35 +36,34 @@ func (c checks) keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		if !set {
 			return nil, nil
 		}
-		return []doctor.Finding{{Status: doctor.Note, Text: "Langfuse keys are set, and sending traces is off", Key: "off",
-			Fix: "Turn it on with /langfuse on when the sessions of this profile should go to Langfuse."}}, nil
+		return []doctor.Finding{{Status: doctor.Note, Text: "Langfuse keys are configured, but trace export is disabled", Key: "off",
+			Fix: "Run /langfuse on to enable trace export for this profile."}}, nil
 	}
 	var out []doctor.Finding
 	if target.Public == "" || target.Secret == "" {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Sending traces to Langfuse is on, and a key of the project is missing",
-			Fix: "Set both keys under Langfuse in the settings, or turn it off with /langfuse off.", Key: "missing"})
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Langfuse trace export is enabled, but a project key is missing",
+			Fix: "Set both keys in Langfuse settings, or disable tracing with /langfuse off.", Key: "missing"})
 	}
 	for _, problem := range target.Problems {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "A key of the Langfuse project can't be used", Detail: problem,
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Invalid Langfuse project key", Detail: problem,
 			Fix: strs.Full(problem), Key: problem})
 	}
 	for _, warning := range target.Warnings {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Something set for Langfuse looks wrong", Detail: warning, Fix: strs.Full(warning),
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Langfuse configuration warning", Detail: warning, Fix: strs.Full(warning),
 			Key: warning})
 	}
 	if target.Off != "" && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Sending traces to Langfuse is on, and none are sent", Detail: target.Off,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Langfuse trace export is enabled, but tracing is paused", Detail: target.Off,
 			Fix: strs.Full(target.Off), Key: "stopped"})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Both keys of the Langfuse project are set and read as keys",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Langfuse project keys are configured",
 			Detail: target.Public + " at " + target.Shown})
 	}
 	return out, nil
 }
 
-// How sending went in this icebath: the keys refused, the last send failed, observations dropped unsent, batches waiting on disk, the
-// service that sends not running
+// export checks recent export failures, dropped observations, spooled batches, and service status.
 func (c checks) export(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	standing := c.traces.Standing(cfg)
 	if !standing.On && standing.Spooled == 0 {
@@ -74,44 +72,43 @@ func (c checks) export(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	var out []doctor.Finding
 	switch {
 	case standing.Keys:
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Langfuse refused the keys of the project", Detail: standing.Failure,
-			Fix: "Copy both keys again from the project's settings in Langfuse, and check that Address names the Langfuse they are of.", Key: "refused"})
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Langfuse rejected the project keys", Detail: standing.Failure,
+			Fix: "Re-copy both keys from your Langfuse project settings and verify the Address URL.", Key: "refused"})
 	case standing.Failure != "":
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The last send of traces to Langfuse failed", Detail: standing.Failure,
-			Fix: "icebath tries it again for as long as Retry for says. Check that Address under Langfuse in the settings is right and that " +
-				"Langfuse answers there.", Key: "failing"})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Last Langfuse trace export failed", Detail: standing.Failure,
+			Fix: "Batches retry until Retry window expires. Verify Address in Langfuse settings and network connectivity.", Key: "failing"})
 	}
 	if standing.Dropped > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Count(int(standing.Dropped), "observation") + " of traces were dropped unsent",
-			Fix: "Raise Queue or Retry for under Langfuse in the settings, or fix what keeps Langfuse from taking them.", Key: "dropped"})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Count(int(standing.Dropped), "observation") + " dropped unsent",
+			Fix: "Increase Queue or Retry window in Langfuse settings, or resolve export errors.", Key: "dropped"})
 	}
 	if standing.Spooled > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Count(standing.Spooled, "batch") + " of traces wait on disk for Langfuse",
-			Fix: "They are sent once Langfuse takes them, or dropped after a week.", Key: "spooled", Repair: func(ctx context.Context) (string, error) {
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Count(standing.Spooled, "batch") + " spooled on disk waiting for export",
+			Fix: "Spooled batches export once Langfuse is reachable, or expire after 7 days.", Key: "spooled", Repair: func(ctx context.Context) (string, error) {
 				sent, err := c.traces.Send(ctx, cfg.Profile())
 				if err != nil {
 					return "", err
 				}
-				return "Langfuse took " + strs.Count(sent, "observation") + ".", nil
+				return "Exported " + strs.Count(sent, "observation") + " to Langfuse.", nil
 			}})
 	}
 	if standing.On && !standing.Running && c.host != nil {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The service that sends the traces to Langfuse does not run",
-			Fix: "Bring it up with /services up langfuse.", Key: "down", Repair: func(context.Context) (string, error) {
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Langfuse export service is stopped",
+			Fix: "Start it with /services up langfuse.", Key: "down", Repair: func(context.Context) (string, error) {
 				return c.host.Control(traces.Name, runner.VerbUp, 0)
 			}})
 	}
 	if len(out) == 0 && standing.On {
-		text := "Nothing failed sending traces to Langfuse"
+		text := "Langfuse trace export is healthy"
 		if standing.Sent > 0 {
-			text = "Langfuse takes the traces sent"
+			text = "Langfuse trace export is succeeding"
 		}
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: text, Detail: strs.Count(int(standing.Sent), "observation") + " taken"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: text, Detail: strs.Count(int(standing.Sent), "observation") + " exported"})
 	}
 	return out, nil
 }
 
-// Whether the profile's Langfuse takes what is sent with its keys, asked by a request that carries no span. Nothing while sending is off
+// reach verifies connectivity and authentication against the configured Langfuse endpoint.
 func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	target := traces.Of(cfg)
 	if !target.Enabled || target.Public == "" || target.Secret == "" {
@@ -119,14 +116,14 @@ func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	}
 	took, err := c.traces.Reach(ctx, cfg)
 	if err == nil {
-		return []doctor.Finding{{Status: doctor.Good, Text: "Langfuse takes what is sent with the keys of the project",
+		return []doctor.Finding{{Status: doctor.Good, Text: "Langfuse endpoint accepts the configured project keys",
 			Detail: target.Shown + ", " + strs.Span(took)}}, nil
 	}
-	text, fix, key := "Langfuse can't be reached", "Check that Address under Langfuse in the settings is right, and that this computer reaches it.", "unreached"
+	text, fix, key := "Langfuse is unreachable", "Verify Address in Langfuse settings and check network connectivity.", "unreached"
 	if code := traces.Answer(err); code == http.StatusUnauthorized || code == http.StatusForbidden {
-		text, fix, key = "Langfuse refused the keys of the project", "Copy both keys again from the project's settings in Langfuse.", "refused"
+		text, fix, key = "Langfuse rejected the project keys", "Re-copy both keys from your Langfuse project settings.", "refused"
 	} else if code != 0 {
-		text, key = "Langfuse did not take what was sent", "answered"
+		text, key = "Langfuse rejected the test request", "answered"
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Text: text, Detail: doctor.Said(err), Fix: fix, Key: key}}, nil
 }

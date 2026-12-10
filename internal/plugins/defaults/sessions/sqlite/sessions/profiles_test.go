@@ -7,11 +7,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// TestRekeyAndClearCarryTheChatRecords checks that a profile rename moves the chat topics and the final replies owed to the profile's
-// chats to the new name with their chat keys, that a topic the new name keeps for the same chat refuses the rename and changes nothing,
-// and that a profile delete removes the topics and abandons the replies still undelivered, leaving a delivered one and the replies of a
-// profile whose name only starts with the same letters as they were (upstream test_rekey_moves_delivery_obligations_to_the_new_name,
-// test_rekey_topic_binding_collision_writes_nothing, test_purge_abandons_unfinished_replies_and_leaves_delivered_history)
+// Verifies that Rekey moves chat topics and delivery obligations, rejects topic collisions atomically, and Clear abandons undelivered obligations.
 func TestRekeyAndClearCarryTheChatRecords(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -40,18 +36,18 @@ func TestRekeyAndClearCarryTheChatRecords(t *testing.T) {
 			"sent|home|agent:home:telegram:dm:7 stray|work_x|agent:work_x:telegram:dm:9 tagged|home|telegram:dm:42",
 	} {
 		if got := fencedText(t, st, query); got != want {
-			t.Fatalf("%s reads %q after the rename, want %q", query, got, want)
+			t.Fatalf("%s returned %q after rename, want %q", query, got, want)
 		}
 	}
 	fencedExec(t, st, `INSERT INTO telegram_topic_modes (profile, chat_id, user_id, activated_at, updated_at) VALUES ('play', '7', 'u', 1, 1)`)
-	if err := st.Rekey(ctx, "home", "play"); err == nil || !strings.Contains(err.Error(), `keep topics for the chat "7"`) {
-		t.Fatalf("a rename onto a profile with a topic of the same chat gave %v", err)
+	if err := st.Rekey(ctx, "home", "play"); err == nil || !strings.Contains(err.Error(), `configure topics for chat "7"`) {
+		t.Fatalf("renaming onto colliding topic returned %v", err)
 	}
 	if got := fencedText(t, st, `SELECT profile FROM sessions WHERE id = ?`, made.GetId()); got != "home" {
-		t.Fatalf("the refused rename moved the session to %s", got)
+		t.Fatalf("refused rename moved session to %s", got)
 	}
 	if got := fencedText(t, st, `SELECT group_concat(profile) FROM delivery_obligations WHERE obligation_id IN ('owed', 'tagged')`); got != "home,home" {
-		t.Fatalf("the refused rename moved the owed replies to %s", got)
+		t.Fatalf("refused rename moved obligations to %s", got)
 	}
 	if err := st.Clear(ctx, "home"); err != nil {
 		t.Fatal(err)
@@ -59,12 +55,12 @@ func TestRekeyAndClearCarryTheChatRecords(t *testing.T) {
 	for _, query := range []string{`SELECT COUNT(*) FROM telegram_topic_modes WHERE profile = 'home'`,
 		`SELECT COUNT(*) FROM telegram_topic_bindings WHERE profile = 'home'`} {
 		if n := readCount(t, st, query); n != 0 {
-			t.Fatalf("%s counts %d after the profile delete", query, n)
+			t.Fatalf("%s returned %d after profile clear", query, n)
 		}
 	}
-	// An abandoned reply takes the time of the delete, so the ledger's retention counts from it; the others keep theirs
+	// Abandoned obligations update updated_at for retention tracking; others keep their timestamps.
 	if got := fencedText(t, st, `SELECT group_concat(obligation_id || '|' || state || '|' || (updated_at > 1), ' ') FROM (SELECT * FROM
 		delivery_obligations ORDER BY obligation_id)`); got != "keyed|abandoned|1 owed|abandoned|1 sent|delivered|0 stray|pending|0 tagged|abandoned|1" {
-		t.Fatalf("the replies after the profile delete read %q", got)
+		t.Fatalf("obligations after profile clear = %q", got)
 	}
 }

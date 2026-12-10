@@ -21,9 +21,10 @@ transport:
 
 auth:
   type: oauth
-  # Asked for at install. Secrets are kept among the profile's MCP values
-  # (tools.mcp.env), which the server's settings name as ${VAR}; values that
-  # are no secret, such as the client id below, are written into its settings.
+  # Prompted at install. Secrets are stored in the profile's MCP values
+  # (tools.mcp.env) and referenced in the server's settings as ${VAR}.
+  # Non-secret values, such as the client ID below, are written directly into
+  # settings.
   env:
     - name: ASANA_CLIENT_ID
       prompt: "The Client ID of your Asana MCP app, under OAuth in the developer console"
@@ -33,17 +34,17 @@ auth:
   oauth:
     client_id: "${ASANA_CLIENT_ID}"
     client_secret: "${ASANA_CLIENT_SECRET}"
-    # Asana matches the redirect URL exactly; localhost and 127.0.0.1 are not
+    # Asana matches the redirect URL exactly: localhost and 127.0.0.1 are not
     # interchangeable. Register http://localhost:27890/callback on the app.
     redirect_host: localhost
     redirect_port: 27890
 
 post_install: >-
-  Asana needs an MCP app of your own. In the developer console at
-  https://app.asana.com/0/my-apps, create an app of the type MCP app. Under
+  Asana requires your own MCP app. In the developer console at
+  https://app.asana.com/0/my-apps, create an MCP app. Under
   OAuth, set its Redirect URL to exactly http://localhost:27890/callback.
   Under Manage distribution, allow each workspace you will use.
 
-  Then give its Client ID and Client secret as ASANA_CLIENT_ID and
-  ASANA_CLIENT_SECRET. The sign-in comes back to localhost, so approve it in
+  Then enter its Client ID and Client secret as ASANA_CLIENT_ID and
+  ASANA_CLIENT_SECRET. Sign-in redirects to localhost, so approve it in
   a browser on this computer.

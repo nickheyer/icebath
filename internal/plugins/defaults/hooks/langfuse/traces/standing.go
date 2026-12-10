@@ -9,17 +9,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How the traces of one profile stand: where they go and with what, how sending went, and what is open and waiting in this icebath
+// Standing summarizes Langfuse configuration, runtime counters, and exporter status.
 type Standing struct {
 	Target
 	Counts
-	// Turns, subagents and helper calls open in this icebath, of every profile
+	// Active traced turns, subagents, and helper calls across all profiles.
 	Open int
-	// The service that sends them runs in this icebath
+	// True when the Langfuse exporter service is running.
 	Running bool
 }
 
-// How the traces of the profile stand now
+// Standing returns the current Langfuse status for cfg.
 func (t *Traces) Standing(cfg *config.Config) Standing {
 	out := Standing{Target: Of(cfg), Counts: t.Counts(cfg.Profile()), Open: t.Open()}
 	if t.runs != nil {
@@ -32,39 +32,38 @@ func (t *Traces) Standing(cfg *config.Config) Standing {
 	return out
 }
 
-// What the traces carry of what sessions say, in words a user reads
+// Carried returns a short description of the active capture mode.
 func Carried(mode string) string {
 	switch mode {
 	case langfuseconfig.CaptureMetadata:
-		return "the kind and size of what they say, and none of its text"
+		return "types and sizes only, no text"
 	case langfuseconfig.CaptureFull:
-		return "all they say, only your own keys masked"
+		return "full text, with only your own keys masked"
 	}
-	return "what they say, with keys, passwords, emails and phone numbers masked"
+	return "text with keys, passwords, emails, and phone numbers masked"
 }
 
-// What leaves this computer while the profile sends traces, and to where, as one sentence
+// Leaves returns a summary of data exported to Langfuse while enabled.
 func Leaves(target Target) string {
-	return "The prompts, replies, tool calls and their results of the sessions of this profile leave this computer for " + target.Shown +
-		", carrying " + Carried(target.Capture) + "."
+	return "Session prompts, replies, tool calls, and results for this profile are exported to " + target.Shown +
+		", containing " + Carried(target.Capture) + "."
 }
 
-// Turns sending on or off for the profile: on only once both keys are set and read as keys, the words then saying what leaves and to where;
-// off at once, saying that what was sent stays in the project
+// Switch enables or disables Langfuse trace export for cfg and returns a status summary.
 func Switch(cfg *config.Config, on bool) (string, error) {
 	if !on {
 		if err := cfg.Set(langfuseconfig.Enabled, false); err != nil {
 			return "", err
 		}
 		target := Of(cfg)
-		return "Langfuse is off for the profile " + cfg.Profile() + ". Nothing more leaves for " + target.Shown + ", and the traces sent " +
-			"already stay in your Langfuse project.", nil
+		return "Langfuse is disabled for profile " + cfg.Profile() + ". No further traces will be sent to " + target.Shown +
+			"; previously exported traces remain in your Langfuse project.", nil
 	}
 	target := Of(cfg)
 	switch {
 	case target.Public == "" || target.Secret == "":
-		return "", errors.New("Both keys of the Langfuse project are needed before traces can be sent. Set the public key and the secret " +
-			"key under Langfuse in the settings, then turn it on.")
+		return "", errors.New("Both Langfuse project keys are required before enabling trace export. Set the public and secret keys in " +
+			"Langfuse settings first.")
 	case len(target.Problems) > 0:
 		return "", errors.New(target.Problems[0])
 	}
@@ -72,15 +71,15 @@ func Switch(cfg *config.Config, on bool) (string, error) {
 		return "", err
 	}
 	target = Of(cfg)
-	words := []string{"Langfuse is on for the profile " + cfg.Profile() + ".", Leaves(target)}
+	words := []string{"Langfuse is enabled for profile " + cfg.Profile() + ".", Leaves(target)}
 	if !target.On {
 		words = append(words, strs.Full(target.Off))
 	}
 	if target.Sample < 1 {
-		words = append(words, "Only some of the messages answered are traced, as Share traced says.")
+		words = append(words, "Sampling is active according to Sample rate.")
 	}
 	if target.EndUser {
-		words = append(words, "The traces of chat apps name the user who wrote, by the id the app gives them.")
+		words = append(words, "Chat traces include unmasked platform sender IDs.")
 	}
 	return strings.Join(words, " "), nil
 }

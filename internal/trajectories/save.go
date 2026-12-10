@@ -26,25 +26,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// Files the trajectories of sessions go to as their replies end: those that ended in an answer, and the others
+// Default JSONL filenames for saved session trajectories.
 const (
 	Samples  = "trajectory_samples.jsonl"
 	Failures = "failed_trajectories.jsonl"
 )
 
-// Folder returns the absolute folder the profile's trajectories are saved in.
+// Folder returns the absolute directory where profile trajectories are saved.
 func Folder(cfg *config.Config) string {
 	return cfg.GetPath(trajectoriesconfig.Folder)
 }
 
-// Whether the profile saves the trajectory of a session each time one of its replies ends
+// Saving reports whether trajectory saving is enabled for cfg.
 func Saving(cfg *config.Config) bool {
 	return cfg.GetBool(trajectoriesconfig.Save)
 }
 
-// Saves the trajectory of the session as the reply that just ended leaves it: the session's messages as the ShareGPT turns training tools
-// read, headed by the tools it was offered, with its model and whether the reply ended in an answer, every secret masked. Added as one line
-// to the samples of the profile, or its failures
+// Turn exports transcript as a masked ShareGPT trajectory entry and appends it to Samples or Failures.
 func (t *Trajectories) Turn(cfg *config.Config, transcript *sessionsv1.Transcript, definitions []map[string]any, model string,
 	completed bool) error {
 	turns, err := export.Trajectory(transcript, definitions)
@@ -71,8 +69,7 @@ func (t *Trajectories) Turn(cfg *config.Config, transcript *sessionsv1.Transcrip
 	return nil
 }
 
-// Adds one line to a file of trajectories under the lock of the file itself, which other programs appending to it take too, so lines of
-// several writers never mix. The file made the owner's alone in a folder that is too
+// Append appends line to path under an advisory file lock, creating the parent directory and file with owner-only permissions.
 func Append(path string, line []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -96,13 +93,13 @@ func Append(path string, line []byte) error {
 	return f.Close()
 }
 
-// Files of trajectories the profile keeps: the sessions saved, what the compressions wrote, then those of every feature, each once
+// Kept returns all trajectory files for the profile: session logs, compressed outputs, and plugin files.
 func (t *Trajectories) Kept(cfg *config.Config) []File {
 	dir := Folder(cfg)
 	var out []File
 	for _, own := range []File{
-		{Path: filepath.Join(dir, Samples), Title: "Sessions that ended in an answer", Kind: KindTurns, Name: "sessions/" + Samples},
-		{Path: filepath.Join(dir, Failures), Title: "Sessions that did not", Kind: KindFailed, Name: "sessions/" + Failures},
+		{Path: filepath.Join(dir, Samples), Title: "Completed sessions", Kind: KindTurns, Name: "sessions/" + Samples},
+		{Path: filepath.Join(dir, Failures), Title: "Incomplete sessions", Kind: KindFailed, Name: "sessions/" + Failures},
 	} {
 		if fsx.IsFile(own.Path) {
 			out = append(out, own)
@@ -117,7 +114,7 @@ func (t *Trajectories) Kept(cfg *config.Config) []File {
 	return out
 }
 
-// A file of trajectories as a listing shows it
+// Listed describes a trajectory file with its size, line count, and modification time.
 type Listed struct {
 	File
 	Size     int64
@@ -125,7 +122,7 @@ type Listed struct {
 	Modified time.Time
 }
 
-// The file with its size, the trajectories it holds and when it last changed. false for one that is gone
+// List stats file and counts its JSONL lines; returns false if the file is missing.
 func List(file File) (Listed, bool) {
 	info, err := os.Stat(file.Path)
 	if err != nil || info.IsDir() {
@@ -154,7 +151,7 @@ func List(file File) (Listed, bool) {
 	return out, true
 }
 
-// Bytes the profile's files of trajectories hold in all
+// Size returns the total byte size of all trajectory files for cfg.
 func (t *Trajectories) Size(cfg *config.Config) int64 {
 	var total int64
 	for _, file := range t.Kept(cfg) {
@@ -165,15 +162,14 @@ func (t *Trajectories) Size(cfg *config.Config) int64 {
 	return total
 }
 
-// Sends a file of trajectories the profile keeps to the user's Hugging Face dataset of trajectories at the path its feature names, each
-// line masked of what must not leave this computer, the profile's secrets among it. What a user is told of it, and whether it went
+// Upload redacts secrets from a profile trajectory file and uploads it to the user's Hugging Face dataset.
 func (t *Trajectories) Upload(ctx context.Context, cfg *config.Config, path string, public bool, token string) (string, bool, error) {
 	path = filepath.Clean(fsx.ExpandHome(strings.TrimSpace(path)))
-	// The files are listed once, as a session saved meanwhile can add one ahead of the file found
+	// Snapshot Kept once so concurrent Turn writes cannot shift file ordering.
 	kept := t.Kept(cfg)
 	i := slices.IndexFunc(kept, func(f File) bool { return f.Path == path })
 	if i < 0 {
-		return "", false, fmt.Errorf("%s is not one of the profile's trajectory files. The files are listed on the Trajectories screen.", path)
+		return "", false, fmt.Errorf("%s is not a trajectory file for this profile. View files on the Trajectories screen.", path)
 	}
 	file := kept[i]
 	data, err := os.ReadFile(path)
@@ -189,8 +185,8 @@ func (t *Trajectories) Upload(ctx context.Context, cfg *config.Config, path stri
 		}
 		decoded, err := jsonx.Decode([]byte(line))
 		if err != nil {
-			return "", false, errors.New("Nothing was uploaded because one line in the file is not JSON, so its secrets could not be masked " +
-				"safely. Fix the file, then upload it again.")
+			return "", false, errors.New("Upload aborted because a line in the file is not valid JSON, so secrets cannot be safely masked. " +
+				"Fix the file and retry.")
 		}
 		masked, err := jsonx.Encode(export.Mask(decoded, mask))
 		if err != nil {

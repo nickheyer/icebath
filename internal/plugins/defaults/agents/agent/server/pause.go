@@ -7,13 +7,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
-// Hands over the emergency stop: why the replies of a profile may not start while icebath is paused, the notice of the stop. Empty while
-// nothing holds the profile
+// Pausing registers a callback returning the active pause reason for a profile, or empty when unpaused.
 func (a *Agent) Pausing(held func(profile string) string) {
 	a.pausing.Store(&held)
 }
 
-// Why a turn of the run may not start now, the notice of the stop that holds its profile. Empty while nothing holds it
+// paused returns the active pause notice preventing turns for r's profile, or empty.
 func (a *Agent) paused(r *run) string {
 	held := a.pausing.Load()
 	if held == nil {
@@ -22,8 +21,7 @@ func (a *Agent) paused(r *run) string {
 	return (*held)(r.profileName())
 }
 
-// Stops the replies going on in the sessions of the profile, every profile's for an empty one, as /stop stops the reply of one session, as
-// a stop of icebath comes into force. How many it stopped. The message each answered stays in its session
+// Halt stops active turns for profile (or all profiles if empty) and returns the count stopped.
 func (a *Agent) Halt(profile string) int {
 	a.mu.Lock()
 	runs := slices.Collect(maps.Values(a.runs))

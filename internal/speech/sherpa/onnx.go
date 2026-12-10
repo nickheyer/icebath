@@ -10,24 +10,23 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// Model is what an ONNX model file states about itself: its exporter's metadata, its graph's input shapes, and whether its weights are
-// stored as 8 bit integers.
+// Model describes metadata, input tensors, and weight quantization in an ONNX model file.
 type Model struct {
-	// Metadata is the file's metadata_props, key to value.
+	// Metadata contains the file's metadata_props entries.
 	Metadata map[string]string
-	// Inputs are the graph's inputs in the order the file lists them, the weights it stores left out.
+	// Inputs lists graph inputs in file order, excluding initializer weights.
 	Inputs []Tensor
-	// Quantized is true when the file stores more weight bytes as 8 bit integers than in any other type.
+	// Quantized is true when 8-bit integer weight bytes exceed all other weight types.
 	Quantized bool
 }
 
-// Tensor is one graph input: its name and its dimensions, -1 for a dimension the file leaves open.
+// Tensor describes one graph input tensor; -1 indicates an open dimension.
 type Tensor struct {
 	Name string
 	Dims []int64
 }
 
-// Last returns the tensor's last dimension, 0 when the file leaves it open or does not state any dimensions.
+// Last returns the tensor's last dimension, or 0 if unspecified or open.
 func (t Tensor) Last() int64 {
 	if len(t.Dims) == 0 || t.Dims[len(t.Dims)-1] < 0 {
 		return 0
@@ -35,7 +34,7 @@ func (t Tensor) Last() int64 {
 	return t.Dims[len(t.Dims)-1]
 }
 
-// Field numbers of the ONNX protobuf messages this reader walks (onnx.proto).
+// Field numbers in onnx.proto.
 const (
 	modelGraph    = 7
 	modelMetadata = 14
@@ -55,10 +54,10 @@ const (
 	weightInt8    = 3
 )
 
-// weightData lists a stored tensor's data fields: float, int32, int64, raw, double and uint64 data.
+// weightData lists tensor data field numbers for float, int32, int64, raw, double, and uint64.
 var weightData = map[protowire.Number]bool{4: true, 5: true, 7: true, 9: true, 10: true, 11: true}
 
-// ReadModel reads what the ONNX file at the path states about itself. Weight data is skipped, never read.
+// ReadModel parses metadata and input shapes from an ONNX file without loading weight data.
 func ReadModel(path string) (Model, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -92,13 +91,13 @@ func ReadModel(path string) (Model, error) {
 	return model, nil
 }
 
-// span is a stretch of the file that holds protobuf fields.
+// span represents a byte range containing protobuf fields.
 type span struct {
 	r       io.ReaderAt
 	at, end int64
 }
 
-// field is one protobuf field: its number, its varint value, and for a length delimited field, the span of its bytes.
+// field represents a decoded protobuf field.
 type field struct {
 	num   protowire.Number
 	typ   protowire.Type
@@ -106,7 +105,7 @@ type field struct {
 	inner span
 }
 
-var errTruncated = errors.New("the data ends inside a field")
+var errTruncated = errors.New("unexpected end of data inside field")
 
 func (s *span) varint() (uint64, error) {
 	var buf [binary.MaxVarintLen64]byte
@@ -146,7 +145,7 @@ func (s *span) next() (field, error) {
 			s.at += int64(n)
 		}
 	default:
-		return field{}, fmt.Errorf("wire type %d is not read", f.typ)
+		return field{}, fmt.Errorf("unsupported wire type %d", f.typ)
 	}
 	if err == nil && s.at > s.end {
 		err = errTruncated
@@ -154,10 +153,10 @@ func (s *span) next() (field, error) {
 	return f, err
 }
 
-// text reads the span as text, refusing one longer than a megabyte.
+// text reads the span as a UTF-8 string up to 1 MiB.
 func (s span) text() (string, error) {
 	if s.end-s.at > 1<<20 {
-		return "", errors.New("a text field is over a megabyte")
+		return "", errors.New("text field exceeds 1 MiB")
 	}
 	buf := make([]byte, s.end-s.at)
 	if _, err := s.r.ReadAt(buf, s.at); err != nil && !errors.Is(err, io.EOF) {
@@ -225,7 +224,7 @@ func (s span) graph(model *Model) error {
 	return nil
 }
 
-// weight reads a stored tensor's name, element type and the bytes its data takes, without reading the data.
+// weight reads a stored tensor's name, type, and data size without loading the weights.
 func (s span) weight() (name string, kind uint64, size int64, err error) {
 	for s.at < s.end {
 		f, err := s.next()
@@ -269,7 +268,7 @@ func (s span) value() (Tensor, error) {
 	return tensor, nil
 }
 
-// dims reads a TypeProto's tensor dimensions. It returns nil when the type is not a tensor or does not state a shape.
+// dims reads tensor dimensions from a TypeProto message, returning nil if absent.
 func (s span) dims() ([]int64, error) {
 	for s.at < s.end {
 		f, err := s.next()

@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// services draws through the Meta Model API's OpenAI-compatible images endpoint, with the models the Meta provider's listing gives.
+// services generates images through the Meta Model API OpenAI-compatible images endpoint.
 type services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
@@ -30,27 +30,26 @@ func Register(registry *generation.Registry, providers *provider.Registry, creds
 	registry.Register(&services{providers: providers, creds: creds, models: m})
 }
 
-// route returns the profile's Meta provider key and address. The provider is added when a Meta key is first found for it.
+// route resolves the Meta provider credentials and base URL for the profile.
 func (s *services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
 	route, ok := s.creds.Kind(ctx, s.providers, cfg, metaaiprovider.Name)
 	return shaped(route), ok
 }
 
-// view returns the profile's stored Meta provider for the pickers, with nothing renewed or added.
+// view reads the stored Meta provider route for pickers without refreshing credentials.
 func (s *services) view(cfg *config.Config) provider.Route {
 	route, _ := s.creds.KindView(s.providers, cfg, metaaiprovider.Name)
 	return shaped(route)
 }
 
-// shaped returns the route, with Meta's own address when the route has no address.
+// shaped normalizes the Meta provider route and applies the default base URL if unset.
 func shaped(route provider.Route) provider.Route {
 	route.BaseURL = strings.TrimRight(strs.Filled(route.BaseURL, metaaiprovider.BaseURL), "/")
 	route.Spec = metaaiprovider.Name
 	return route
 }
 
-// list returns Meta's image list for the route: the Meta provider's model listing, each row with the facts that the listing and the
-// models.dev registry state.
+// list builds a generation.Listing from the Meta provider's models merged with models.dev metadata.
 func (s *services) list(cfg *config.Config, route provider.Route) generation.Listing {
 	return generation.Listing{Service: metaaiconfig.Name, Name: "image", Source: []string{route.BaseURL, route.APIKey},
 		Read: func(ctx context.Context) ([]generation.Model, error) { return shaping.Rows(ctx, s.models, cfg, route) }}
@@ -65,7 +64,7 @@ func (s *services) Services(*config.Config) []generation.Service {
 		},
 		Setup: generation.Setup{Badge: "paid", Prompt: "Meta Model API key", Link: "https://api.meta.ai", Providers: []string{metaaiprovider.Name}},
 		Images: &generation.Images{
-			About:   "Images from the Meta Model API, needs a Meta API key",
+			About:   "Images from the Meta Model API using a Meta API key",
 			Section: metaaiconfig.Key,
 			Model:   metaaiconfig.Model,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
@@ -81,8 +80,7 @@ func (s *services) Services(*config.Config) []generation.Service {
 	}}
 }
 
-// draw draws from text through Meta's OpenAI-compatible images API and keeps the picture in the cache under the type its bytes show. The
-// request is sent the plain way, and a refusal that says how to shape it is kept for the model and the request sent once more.
+// draw generates an image from text via Meta's OpenAI-compatible API, retrying once if an API error reveals a parameter constraint.
 func (s *services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	prompt, aspect := strings.TrimSpace(request.Prompt), generation.Aspect(request.Aspect)
@@ -91,8 +89,8 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	route, ok := s.route(ctx, cfg)
 	if !ok {
-		return generation.Call{Provider: metaaiconfig.Name, Aspect: aspect}.Fail(metaaiprovider.MetaModelAPIKeyEnv+" not set. The user connects Meta in "+
-			"/providers, or picks another image service with /images.", "auth_required")
+		return generation.Call{Provider: metaaiconfig.Name, Aspect: aspect}.Fail(metaaiprovider.MetaModelAPIKeyEnv+" is not set. Connect Meta in "+
+			"/providers or select another image service with /images.", "auth_required")
 	}
 	list := s.list(cfg, route)
 	model := strings.TrimSpace(request.Model)

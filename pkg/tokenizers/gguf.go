@@ -16,13 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
 )
 
-// The metadata of a GGUF model file: every key of its header with its value, read without its tensors (ggml's docs/gguf.md)
+// GGUF stores header metadata parsed from a GGUF model file without reading tensor data.
 type GGUF struct {
 	Version int
 	Meta    map[string]any
 }
 
-// Value types of GGUF metadata
+// GGUF metadata value type tags.
 const (
 	ggufUint8 = iota
 	ggufInt8
@@ -39,7 +39,7 @@ const (
 	ggufFloat64
 )
 
-// Reads the header of a GGUF file
+// ReadGGUFFile opens path and parses its GGUF header metadata.
 func ReadGGUFFile(path string) (*GGUF, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -53,14 +53,14 @@ func ReadGGUFFile(path string) (*GGUF, error) {
 	return g, nil
 }
 
-// Reads the header of a GGUF stream, its metadata whole
+// ReadGGUF parses the GGUF header and all metadata key-value pairs from r.
 func ReadGGUF(r io.Reader) (*GGUF, error) {
 	var magic [4]byte
 	if _, err := io.ReadFull(r, magic[:]); err != nil {
-		return nil, fmt.Errorf("tokenizers: the file is too short for a GGUF header: %w", err)
+		return nil, fmt.Errorf("tokenizers: file too short for GGUF header: %w", err)
 	}
 	if string(magic[:]) != "GGUF" {
-		return nil, errors.New("tokenizers: the file is not a GGUF model, whose first bytes are GGUF")
+		return nil, errors.New("tokenizers: file is not a GGUF model (missing GGUF magic)")
 	}
 	var version uint32
 	if err := binary.Read(r, binary.LittleEndian, &version); err != nil {
@@ -83,7 +83,7 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 			return "", err
 		}
 		if n > 1<<30 {
-			return "", fmt.Errorf("tokenizers: a GGUF string of %d bytes", n)
+			return "", fmt.Errorf("tokenizers: GGUF string length %d exceeds limit", n)
 		}
 		b := make([]byte, n)
 		_, err = io.ReadFull(r, b)
@@ -148,7 +148,7 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 				return nil, err
 			}
 			if n > 1<<28 {
-				return nil, fmt.Errorf("tokenizers: a GGUF array of %d values", n)
+				return nil, fmt.Errorf("tokenizers: GGUF array length %d exceeds limit", n)
 			}
 			if inner == ggufUint8 || inner == ggufInt8 {
 				b := make([]byte, n)
@@ -163,7 +163,7 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 			}
 			return out, nil
 		}
-		return nil, fmt.Errorf("tokenizers: GGUF value type %d is not one the format defines", kind)
+		return nil, fmt.Errorf("tokenizers: unsupported GGUF value type %d", kind)
 	}
 	if _, err := count(); err != nil {
 		return nil, err
@@ -190,13 +190,13 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 	return g, nil
 }
 
-// A string value
+// String returns the string metadata value for key, or "".
 func (g *GGUF) String(key string) string {
 	s, _ := g.Meta[key].(string)
 	return s
 }
 
-// A whole number value
+// Int returns the integer metadata value for key.
 func (g *GGUF) Int(key string) (int, bool) {
 	switch v := g.Meta[key].(type) {
 	case int64:
@@ -207,7 +207,7 @@ func (g *GGUF) Int(key string) (int, bool) {
 	return 0, false
 }
 
-// A boolean value
+// Bool returns the boolean metadata value for key.
 func (g *GGUF) Bool(key string) (bool, bool) {
 	v, ok := g.Meta[key].(bool)
 	return v, ok
@@ -218,19 +218,19 @@ func (g *GGUF) list(key string) []any {
 	return v
 }
 
-// Architecture returns the model architecture that the file states under general.architecture.
+// Architecture returns the model architecture under general.architecture.
 func (g *GGUF) Architecture() string { return g.String("general.architecture") }
 
-// The context length the model was trained for, 0 when the file says none
+// ContextLength returns the model context length, or 0 if unset.
 func (g *GGUF) ContextLength() int {
 	n, _ := g.Int(g.Architecture() + ".context_length")
 	return n
 }
 
-// The chat template the file carries, empty for none
+// ChatTemplate returns the template stored at tokenizer.chat_template, or "".
 func (g *GGUF) ChatTemplate() string { return g.String("tokenizer.chat_template") }
 
-// The Hugging Face repositories the model was made from, the source first and its base models after, as org/name
+// Repos returns deduplicated Hugging Face org/name repositories from source and base model metadata URLs.
 func (g *GGUF) Repos() []string {
 	var out []string
 	add := func(address string) {
@@ -238,7 +238,7 @@ func (g *GGUF) Repos() []string {
 		if err != nil || u.Host != "huggingface.co" && !strings.HasSuffix(u.Host, ".huggingface.co") {
 			return
 		}
-		// The owner and the name are words of the hub, never a step up or a folder of their own
+		// Ensure owner and model segments are valid Hugging Face identifiers, not traversal or extra path components.
 		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 		if len(parts) >= 2 && hubWord(parts[0]) && hubWord(parts[1]) {
 			repo := parts[0] + "/" + parts[1]
@@ -259,8 +259,7 @@ func (g *GGUF) Repos() []string {
 	return out
 }
 
-// Whether a part of a repository's address is the owner or the name of one: letters, digits, dots, dashes and underscores, from a letter
-// or a digit
+// hubWord reports whether part is a valid Hugging Face owner or repository name segment.
 func hubWord(part string) bool {
 	if part == "" || !isAlnum(part[0]) {
 		return false
@@ -277,7 +276,7 @@ func isAlnum(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
-// Token types of a GGUF vocabulary, as SentencePiece numbers its kinds
+// GGUF SentencePiece token types.
 const (
 	ggufNormal      = 1
 	ggufUnknown     = 2
@@ -287,11 +286,8 @@ const (
 	ggufByte        = 6
 )
 
-// Tokenizer returns the file's tokenizer, read with llama.cpp's rules for the vocabulary type in tokenizer.ggml.model: an embedded
-// tokenizer.json in full, a byte-level BPE vocabulary (gpt2) cut by the split rules for the pre-tokenizer in tokenizer.ggml.pre, a
-// SentencePiece BPE vocabulary (llama), a SentencePiece unigram vocabulary (t5) and a WordPiece vocabulary (bert). The type selects the
-// algorithm and its text switches. Special token ids, and whether they frame a sequence, come from the file only: a file without them
-// frames nothing.
+// Tokenizer builds a Snapshot tokenizer from embedded tokenizer.json or GGUF tokenizer.ggml.* metadata.
+// It supports embedded tokenizer.json, gpt2 byte-level BPE, llama SentencePiece BPE, t5 SentencePiece Unigram, and bert WordPiece.
 func (g *GGUF) Tokenizer() (*Snapshot, error) {
 	template := map[string]string{}
 	if t := g.ChatTemplate(); t != "" {
@@ -314,7 +310,7 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 	kind := g.String("tokenizer.ggml.model")
 	tokens := g.list("tokenizer.ggml.tokens")
 	if len(tokens) == 0 {
-		return nil, fmt.Errorf("tokenizers: the GGUF file has no vocabulary")
+		return nil, fmt.Errorf("tokenizers: GGUF file has an empty vocabulary")
 	}
 	texts := make([]string, len(tokens))
 	for i, t := range tokens {
@@ -356,7 +352,7 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 	case "bert":
 		snapshot.Tokenizer, err = g.wpm(texts, types)
 	default:
-		return nil, fmt.Errorf("tokenizers: the GGUF file's tokenizer has the kind %q, which icebath only reads from the model's own files", kind)
+		return nil, fmt.Errorf("tokenizers: GGUF tokenizer kind %q is only supported via external tokenizer files", kind)
 	}
 	if err != nil {
 		return nil, err
@@ -364,18 +360,18 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 	return snapshot, nil
 }
 
-// id returns the token id that the file states under the key, when the vocabulary has that id.
+// id returns the token ID stored under key if it is within the vocabulary bounds.
 func (g *GGUF) id(texts []string, key string) (int, bool) {
 	id, ok := g.Int(key)
 	return id, ok && id >= 0 && id < len(texts)
 }
 
-// ggufRoles maps each special token role to the key a GGUF file states its id under.
+// ggufRoles maps special token roles to GGUF metadata keys.
 var ggufRoles = map[string]string{"bos": "tokenizer.ggml.bos_token_id", "eos": "tokenizer.ggml.eos_token_id",
 	"unk": "tokenizer.ggml.unknown_token_id", "sep": "tokenizer.ggml.seperator_token_id", "pad": "tokenizer.ggml.padding_token_id",
 	"cls": "tokenizer.ggml.cls_token_id", "mask": "tokenizer.ggml.mask_token_id"}
 
-// roles returns the special tokens by role, for each role with an id in the file.
+// roles returns a map of role names to special token strings for keys present in the file.
 func (g *GGUF) roles(texts []string) map[string]string {
 	out := map[string]string{}
 	for role, key := range ggufRoles {
@@ -386,8 +382,7 @@ func (g *GGUF) roles(texts []string) map[string]string {
 	return out
 }
 
-// The special and user defined tokens of a vocabulary, as llama.cpp cuts them out of a text: user defined ones always, control and
-// unknown ones when the text's special tokens are read
+// ggufSpecials builds a matcher for GGUF control, unknown, and user-defined tokens.
 func ggufSpecials(texts []string, types []int) *matcher {
 	m := newMatcher()
 	for id, kind := range types {
@@ -401,8 +396,7 @@ func ggufSpecials(texts []string, types []int) *matcher {
 	return m
 }
 
-// A SentencePiece BPE vocabulary: BPE over pieces and scores, a space put before the text and, unless the scheme says first, after every
-// special token. This is what llama.cpp's SPM tokenizer does
+// spm builds a llama.cpp-style SentencePiece BPE tokenizer with prefix-space handling.
 func (g *GGUF) spm(texts []string, types []int, before, after []int, prefix, removeSpaces, first bool) (Tokenizer, error) {
 	scores := g.list("tokenizer.ggml.scores")
 	pieces := make([]sentencepiece.Piece, len(texts))
@@ -429,7 +423,7 @@ func (g *GGUF) spm(texts []string, types []int, before, after []int, prefix, rem
 		after: after, roles: g.roles(texts)}, nil
 }
 
-// A SentencePiece unigram vocabulary with the precompiled map the file carries
+// ugm builds a SentencePiece Unigram tokenizer using the file's precompiled character map.
 func (g *GGUF) ugm(texts []string, types []int, before, after []int, prefix, removeSpaces bool) (Tokenizer, error) {
 	scores := g.list("tokenizer.ggml.scores")
 	pieces := make([]sentencepiece.Piece, len(texts))
@@ -457,12 +451,12 @@ func (g *GGUF) ugm(texts []string, types []int, before, after []int, prefix, rem
 		roles: g.roles(texts)}, nil
 }
 
-// Encodes with a SentencePiece model built from a GGUF vocabulary between the special tokens it cuts out
+// ggufPieces encodes and decodes text using a GGUF-backed SentencePiece processor and special-token matcher.
 type ggufPieces struct {
 	model         *sentencepiece.Processor
 	special       *matcher
 	before, after []int
-	// A space put before the text, and after special tokens unless first is set. Whole leaves it to the model's own normalizer
+	// prefix prepends a space before text (and after specials unless first is true); whole delegates normalization to SentencePiece.
 	prefix, first, whole bool
 	texts                []string
 	types                []int
@@ -547,7 +541,7 @@ func (t *ggufPieces) Size() int { return len(t.texts) }
 
 func (t *ggufPieces) Roles() map[string]string { return t.roles }
 
-// A byte-level BPE vocabulary with the file's merges, cut first by the split rules for the file's stated pre-tokenizer
+// bpe builds a byte-level BPE tokenizer from GGUF tokens, merges, and pre-tokenizer split rules.
 func (g *GGUF) bpe(texts []string, types []int, before, after []int) (Tokenizer, error) {
 	stated := g.String("tokenizer.ggml.pre")
 	if stated == "" {
@@ -555,7 +549,7 @@ func (g *GGUF) bpe(texts []string, types []int, before, after []int) (Tokenizer,
 	}
 	pre, ok := ggufPre[stated]
 	if !ok {
-		return nil, fmt.Errorf("tokenizers: the GGUF file's pre-tokenizer %q is one icebath reads only from the model's own files", stated)
+		return nil, fmt.Errorf("tokenizers: GGUF pre-tokenizer %q is only supported via external tokenizer files", stated)
 	}
 	vocab := make(map[string]int, len(texts))
 	for i, text := range texts {
@@ -566,7 +560,7 @@ func (g *GGUF) bpe(texts []string, types []int, before, after []int) (Tokenizer,
 		line, _ := m.(string)
 		left, right, ok := strings.Cut(line, " ")
 		if !ok {
-			return nil, fmt.Errorf("tokenizers: the GGUF merge %q is not two tokens", line)
+			return nil, fmt.Errorf("tokenizers: GGUF merge %q must contain two tokens", line)
 		}
 		merges = append(merges, [2]string{left, right})
 	}
@@ -603,9 +597,8 @@ func (g *GGUF) bpe(texts []string, types []int, before, after []int) (Tokenizer,
 	return t, nil
 }
 
-// A WordPiece vocabulary: llama.cpp stores word starts with ▁ before them and continuations bare, which become WordPiece's bare starts and
-// ## continuations again. The unknown token is the file's stated unknown token, otherwise the first token with the unknown type. The
-// classification and separator tokens frame a sequence when the file states both.
+// wpm builds a WordPiece tokenizer from GGUF tokens, converting ▁-prefixed word starts and bare continuations
+// back into standard WordPiece tokens (bare starts and ##-prefixed continuations).
 func (g *GGUF) wpm(texts []string, types []int) (Tokenizer, error) {
 	vocab := make(map[string]int, len(texts))
 	for i, text := range texts {

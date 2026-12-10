@@ -1,5 +1,4 @@
-// The Chromium the browser tools and the Bot Desktop run: Chrome for Testing, or Playwright's mirror where it builds none, laid out the way
-// Playwright finds its browsers
+// Package packages declares the Chromium package using Chrome for Testing or Playwright mirror builds.
 package packages
 
 import (
@@ -18,7 +17,7 @@ import (
 //go:embed lock.json
 var lock []byte
 
-// Where the builds come from: Chrome for Testing by its platform name, Playwright's own builds where it has none
+// Base CDN URL for Chrome for Testing and Playwright Chromium builds.
 const cdn = "https://cdn.playwright.dev"
 
 var (
@@ -26,26 +25,26 @@ var (
 	mirror  = map[string]string{"linux-arm64": "linux-arm64"}
 )
 
-// File Playwright writes into a browser it finished installing
+// Marker file expected by Playwright after browser installation.
 const complete = "INSTALLATION_COMPLETE"
 
 func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{chromium(packages.Pins(lock)[browser.Chromium])}})
 }
 
-// Version is the Playwright revision, a plus, and the Chrome for Testing version
+// chromium returns the package definition for a pinned "revision+chromeVersion" string.
 func chromium(pin packages.Pin) packages.Package {
-	gaps := map[string]string{packages.Android: "Chromium has no build for Android"}
+	gaps := map[string]string{packages.Android: "Chromium is not available for Android"}
 	for target := range packages.Musl {
-		gaps[target] = "Chromium has no build for Linux systems built on musl, such as Alpine"
+		gaps[target] = "Chromium is not available for musl Linux systems such as Alpine"
 	}
 	return packages.Package{
-		Name: browser.Chromium, About: "The browser the agent browses with", Feature: "Browser", Optional: true, Default: true, OffPath: true, Gaps: gaps, Pin: pin,
-		// The image lays its Chromium out at build and names it in this file, the one it runs and never installs again
+		Name: browser.Chromium, About: "Browser used by the agent", Feature: "Browser", Optional: true, Default: true, OffPath: true, Gaps: gaps, Pin: pin,
+		// Pre-installed Chromium path inside container images.
 		Baked: browser.Baked,
-		// Windows on Arm runs the x64 build
+		// Windows on ARM runs the x64 build.
 		Emulated: []string{"win32-arm64"},
-		// The archive's own folder is what Playwright looks for under the entry
+		// Preserve the top-level directory from the archive for Playwright.
 		Nested: true,
 		Entry: func(version, _ string) string {
 			revision, _, _ := strings.Cut(version, "+")
@@ -59,7 +58,7 @@ func chromium(pin packages.Pin) packages.Package {
 			if platform, ok := mirror[target]; ok {
 				return []string{fmt.Sprintf("%s/dbazure/download/playwright/builds/chromium/%s/chromium-%s.zip", cdn, revision, platform)}, nil
 			}
-			return nil, fmt.Errorf("Chromium has no download for %s", target)
+			return nil, fmt.Errorf("No Chromium download available for %s", target)
 		},
 		Locate: executable,
 		Stage: func(b *packages.Build) error {
@@ -74,14 +73,14 @@ func chromium(pin packages.Pin) packages.Package {
 			}
 			return standard()
 		},
-		// Playwright finds the browser by the store folder that holds the entry
+		// Playwright resolves browsers relative to the parent store directory.
 		Env: func(entry, _ string) packages.Env {
 			return packages.Env{Vars: map[string]string{"PLAYWRIGHT_BROWSERS_PATH": filepath.Dir(entry)}}
 		},
 	}
 }
 
-// First browser program under the entry in path order, whichever folder the archive put it in, never entering a folder that is a link
+// executable returns the first matching browser binary under entry without following symlinks.
 func executable(entry, target string) string {
 	names := []string{"chrome", "chromium", "Google Chrome for Testing", "Chromium"}
 	if strings.HasPrefix(target, "win32") {

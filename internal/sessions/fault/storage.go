@@ -6,68 +6,58 @@ import (
 	"connectrpc.com/connect/v2"
 )
 
-// ReasonBusy is the StoreError reason for an overloaded store: a write that waited its whole patience for its turn.
+// ReasonBusy is the StoreError reason when a write times out waiting for lock contention.
 const ReasonBusy = "busy"
 
 var (
-	// ErrTransient is a store failure that may succeed when the same operation runs again: disk I/O, an exhausted pool or contention
+	// ErrTransient indicates a store failure that may succeed on retry (disk I/O, pool exhaustion, or lock contention).
 	ErrTransient = &Kind{parent: ErrPersistence, cause: CauseDisk, code: connect.CodeUnavailable, text: "The session database could " +
 		"not finish the write, so nothing was saved. Try again."}
-	// ErrContention is another writer holding the store or a lock on it. A wait and a retry may succeed, and it is the one transient
-	// failure a waiter polls through. A kind of ErrTransient
+	// ErrContention indicates lock contention from another writer; callers may wait and retry.
 	ErrContention = &Kind{parent: ErrTransient, cause: CauseLocked, text: "The session database is busy with another writer, so " +
 		"nothing was saved. Try again in a moment."}
-	// ErrDiskFull is a filesystem with no space left for another write. A kind of ErrTransient
-	ErrDiskFull = &Kind{parent: ErrTransient, cause: CauseDisk, code: connect.CodeResourceExhausted, text: "The disk that holds the " +
-		"session database is full, so icebath can't save to it. Free some space, then try again."}
-	// ErrPermanent is a store failure that the same operation will meet again: constraint breakage, damage or an unsupported schema
+	// ErrDiskFull indicates the filesystem has no remaining space for writes.
+	ErrDiskFull = &Kind{parent: ErrTransient, cause: CauseDisk, code: connect.CodeResourceExhausted, text: "The disk containing the " +
+		"session database is full, so icebath cannot save to it. Free some space, then try again."}
+	// ErrPermanent indicates a non-transient store failure such as constraint violations, corruption, or schema errors.
 	ErrPermanent = &Kind{parent: ErrPersistence, code: connect.CodeInternal, text: "The session database failed in a way that trying " +
 		"again won't fix. Check it with Repair in /storage."}
-	// ErrCorrupt is a store that reported damage. The operation did nothing. A kind of ErrPermanent
+	// ErrCorrupt indicates database damage.
 	ErrCorrupt = &Kind{parent: ErrPermanent, cause: CauseCorrupt, code: connect.CodeDataLoss, text: "The session database is damaged, " +
 		"so nothing was saved. Repair it in /storage."}
-	// ErrQuarantined is structural damage. The handle refuses every write for the rest of its life and the store health is latched,
-	// and the agent sets its unsaved messages aside on this failure and on ErrReplaced. A kind of ErrCorrupt
+	// ErrQuarantined indicates structural database damage; the handle latches read-only and agents stash unsaved messages.
 	ErrQuarantined = &Kind{parent: ErrCorrupt, text: "The session database is damaged beyond its search index, so icebath saves " +
 		"nothing more to it. Repair it in /storage."}
-	// ErrMalformedSchema is a schema catalog that is malformed but repairable. The stored rows are intact and the health is not
-	// latched. A kind of ErrCorrupt
+	// ErrMalformedSchema indicates repairable schema catalog corruption; session rows remain intact.
 	ErrMalformedSchema = &Kind{parent: ErrCorrupt, text: "The session database schema is damaged, but the sessions in it are intact. " +
 		"Repair it in /storage."}
-	// ErrIndexCorrupt is damage confined to the search index. The stored rows are intact, the health is not latched, and an index
-	// rebuild recovers. A kind of ErrCorrupt
+	// ErrIndexCorrupt indicates damage confined to the FTS search index; rebuilding the index recovers.
 	ErrIndexCorrupt = &Kind{parent: ErrCorrupt, cause: CauseIndex, text: "The session search index is damaged, but the messages are " +
 		"intact. Rebuild it with Repair in /storage."}
-	// ErrDrift is a store that lags the declared schema, with a table or column missing that a browse could not add. Only physical
-	// admin operations return it. A kind of ErrPermanent
-	ErrDrift = &Kind{parent: ErrPermanent, text: "The session database lacks tables or columns that icebath needs, and they could " +
+	// ErrDrift indicates missing schema tables or columns that a read-only open could not add (returned by admin operations).
+	ErrDrift = &Kind{parent: ErrPermanent, text: "The session database is missing required tables or columns, and they could " +
 		"not be added. Repair it in /storage."}
-	// ErrUnavailable is a store that cannot be reached or opened at all, so the operation outcome cannot be reported
-	ErrUnavailable = &Kind{parent: ErrPersistence, code: connect.CodeUnavailable, text: "icebath can't reach or open the session " +
-		"database. Check that its folder exists and that your user can write to it, then try again."}
-	// ErrReplaced is a database file replaced underneath a live handle. The handle is fenced and the process opens the store again,
-	// and the agent sets its unsaved messages aside on this failure
+	// ErrUnavailable indicates the store cannot be reached or opened.
+	ErrUnavailable = &Kind{parent: ErrPersistence, code: connect.CodeUnavailable, text: "icebath cannot reach or open the session " +
+		"database. Check that its folder exists and is writable, then try again."}
+	// ErrReplaced indicates the database file was replaced under an open handle; the handle is fenced and agents stash unsaved messages.
 	ErrReplaced = &Kind{parent: ErrPersistence, cause: CauseReplaced, code: connect.CodeFailedPrecondition, text: "The session " +
-		"database was replaced while icebath had it open, so icebath saves nothing more to it. Restart icebath so it opens the file " +
-		"that is there now."}
-	// ErrDeletedWAL is a live process holding a deleted write-ahead log generation. A write through this handle would split the log,
-	// so writes stop until every holder exits. A kind of ErrReplaced
-	ErrDeletedWAL = &Kind{parent: ErrReplaced, cause: CauseDeletedWAL, text: "Another icebath process still holds an old copy of " +
-		"the session database write-ahead log, so icebath stopped saving to keep the file safe. Nothing is lost. Quit every icebath " +
-		"process, then start icebath again, and keep the -wal file."}
+		"database was replaced while icebath had it open, so icebath saves nothing more to it. Restart icebath to open the new file."}
+	// ErrDeletedWAL indicates another live process is using a deleted WAL generation; writes stop to avoid splitting the log.
+	ErrDeletedWAL = &Kind{parent: ErrReplaced, cause: CauseDeletedWAL, text: "Another icebath process still has an old write-ahead " +
+		"log file open, so icebath stopped saving to keep the file safe. Nothing was lost. Quit all icebath processes, keep the " +
+		"-wal file, and restart icebath."}
 )
 
-// StoreError is a store failure that translates a driver error into a kind under ErrTransient, ErrPermanent, ErrUnavailable or
-// ErrReplaced. A store returns a StoreError in place of every driver error, so no driver error crosses the store boundary without
-// its kind, and errors.As still finds the driver error in its chain.
+// StoreError wraps a driver error into a fault Kind while preserving the underlying driver error for errors.As.
 type StoreError struct {
-	// Kind is the class of the failure. A nil Kind is ErrPermanent, the store answer for a failure it cannot place
+	// Kind classifies the failure; nil defaults to ErrPermanent.
 	Kind *Kind
-	// Text replaces the usual sentence for Kind when it is set
+	// Text overrides the default error message for Kind when non-empty.
 	Text string
-	// Reason is ReasonBusy for an overloaded store
+	// Reason is ReasonBusy for lock-contention timeouts.
 	Reason string
-	// Err is the driver error the failure translates
+	// Err is the wrapped driver error.
 	Err error
 }
 
@@ -81,7 +71,7 @@ func (e *StoreError) Error() string {
 func (e *StoreError) Is(target error) bool { return e.class().Is(target) }
 func (e *StoreError) Cause() Cause         { return e.class().Cause() }
 
-// Unwrap returns the service error for the failure, then the driver error when there is one.
+// Unwrap returns the Connect error and, if present, the underlying driver error.
 func (e *StoreError) Unwrap() []error {
 	wire := e.class().wire(e.Error())
 	if e.Err == nil {
@@ -97,20 +87,18 @@ func (e *StoreError) class() *Kind {
 	return e.Kind
 }
 
-// Contention returns ErrContention with ReasonBusy for a write that gave up waiting for another writer, with the text the user reads
-// and the driver error.
+// Contention constructs an ErrContention StoreError with ReasonBusy.
 func Contention(text string, err error) *StoreError {
 	return &StoreError{Kind: ErrContention, Text: text, Reason: ReasonBusy, Err: err}
 }
 
-// Drift is a store that lags the declared schema and could not catch up, returned by physical admin operations only.
+// Drift indicates the store schema lags behind the declared schema (returned by physical admin operations).
 type Drift struct {
-	// Text is the sentence the user reads. The usual sentence of ErrDrift applies when it is empty
+	// Text overrides ErrDrift's default message when non-empty.
 	Text string
-	// Owned reports whether a live process owns the store, so the browse left the store unwritten and restarting that process brings
-	// the store up to date
+	// Owned reports whether a live process owns the store so restarting it will apply migrations.
 	Owned bool
-	// Err is the error the drift check met, when there is one
+	// Err is the underlying check error, if any.
 	Err error
 }
 
@@ -124,7 +112,7 @@ func (e *Drift) Error() string {
 func (e *Drift) Is(target error) bool { return ErrDrift.Is(target) }
 func (e *Drift) Cause() Cause         { return ErrDrift.Cause() }
 
-// Unwrap returns the service error for the drift, then the error the check met when there is one.
+// Unwrap returns the Connect error and, if present, the underlying check error.
 func (e *Drift) Unwrap() []error {
 	wire := ErrDrift.wire(e.Error())
 	if e.Err == nil {
@@ -133,8 +121,8 @@ func (e *Drift) Unwrap() []error {
 	return []error{wire, e.Err}
 }
 
-// StoreFailure reports whether err is a store failure that a settlement retry loop runs again: a kind under ErrTransient, ErrPermanent,
-// ErrUnavailable or ErrReplaced. A chain that has a Refusal is never one, because a refusal is a verdict and not a failure.
+// StoreFailure reports whether err is a retriable storage error (Transient, Permanent, Unavailable, or Replaced)
+// and not a Refusal verdict.
 func StoreFailure(err error) bool {
 	if errors.Is(err, ErrRefusal) {
 		return false

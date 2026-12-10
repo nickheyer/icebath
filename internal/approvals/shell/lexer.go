@@ -1,5 +1,4 @@
-// Package shell reads shell text as it is written, never running it: quotes, escapes, substitutions, comments, wrappers and carried
-// command strings are told apart so the approval rules see the words a shell would run.
+// Package shell lexes shell commands without executing them so approval rules see the tokens a shell runs.
 package shell
 
 import (
@@ -8,57 +7,53 @@ import (
 	"unsafe"
 )
 
-// Work one detection call may spend, and how deep its walkers may nest
+// Detection budget limits and maximum walker recursion depth.
 const (
-	// Steps every detection call may take whatever its length: one per character lexed or handed to a word split. Ordinary scripts cost
-	// under ten steps per character, so only the super-linear rescans of a pathological command run the budget out
+	// Maximum scan steps per detection call (normal scripts use under 10 steps per character).
 	MaxScanUnits = 4_000_000
-	// Steps each character of the command adds to its budget
+	// Additional scan steps granted per character in the command.
 	UnitsPerChar = 16
-	// Walker recursion levels one detection call may nest, above what a Python reader of the same text reaches before it gives up
+	// Maximum walker recursion depth per detection call.
 	MaxNesting = 1000
 )
 
 var (
-	// A detection call ran out of its budget before it read the whole command
-	ErrSpent = errors.New("The command is too long or complex to read fully.")
-	// A walker nested past MaxNesting
-	ErrDeep = errors.New("The command nests deeper than icebath reads.")
+	// ErrSpent indicates the command exceeded the scan step budget.
+	ErrSpent = errors.New("command is too long or complex to scan fully")
+	// ErrDeep indicates walker nesting exceeded MaxNesting.
+	ErrDeep = errors.New("command nesting exceeds maximum depth")
 )
 
-// Shell text read as written, never run. The zero Lexer reads without a bound; New bounds one detection call, and a bounded Lexer is used
-// only inside its Run. Not safe for concurrent use
+// Lexer scans shell syntax without executing it.
+// A zero Lexer is unbounded, while New bounds one detection call and is not safe for concurrent use.
 type Lexer struct {
 	b *budget
 }
 
-// What one detection call may still spend, how deep its walkers sit, and the answers it already paid for
+// budget tracks remaining scan steps, recursion depth, and memoized results.
 type budget struct {
 	left  int
 	depth int
-	// Substitution ends by text and start: the character at start tells a $( from a backtick. ends holds them by the text's content, as
-	// a repeat of an equal text built twice still hits, and known by the text's identity, so a repeat lookup of the same string skips
-	// hashing all of it
+	// Substitution end offsets keyed by text content and string identity for fast repeat lookups.
 	ends  map[string]map[int]int
 	known map[textID]map[int]int
-	// Deobfuscate's answers by word
+	// Memoized Deobfuscate results.
 	plain map[string]string
 }
 
-// Identity of a string: where its bytes sit and how many there are. A key holds the bytes alive, so no other text reuses the address
-// while the budget lives
+// textID identifies a string slice by data pointer and byte length, keeping keys alive so addresses are not reused.
 type textID struct {
 	data *byte
 	n    int
 }
 
-// Panic values Run turns into ErrSpent and ErrDeep
+// Panic sentinels recovered by Run into ErrSpent and ErrDeep.
 type (
 	spentPanic struct{}
 	deepPanic  struct{}
 )
 
-// Lexer bounding one detection call on command: MaxScanUnits plus UnitsPerChar for each character of it
+// New returns a Lexer bounded to MaxScanUnits plus UnitsPerChar per rune in command.
 func New(command string) Lexer {
 	return Lexer{&budget{
 		left:  MaxScanUnits + UnitsPerChar*utf8.RuneCountInString(command),
@@ -68,8 +63,8 @@ func New(command string) Lexer {
 	}}
 }
 
-// Runs fn, nil when it finished, ErrSpent when it ran out of the budget and ErrDeep when it nested past MaxNesting. A Run inside another
-// on the same Lexer answers for its own fn first, and the budget stays spent for every later step. Any other panic goes on up
+// Run executes fn and converts budget or depth panics into ErrSpent or ErrDeep.
+// Budget usage persists across calls, and unrelated panics are re-panicked.
 func (l Lexer) Run(fn func()) (err error) {
 	if l.b == nil {
 		fn()
@@ -94,7 +89,7 @@ func (l Lexer) Run(fn func()) (err error) {
 	return nil
 }
 
-// One walker nesting level deeper; past MaxNesting the walk ends and Run answers ErrDeep
+// Enter increments the walker nesting depth and panics with deepPanic past MaxNesting.
 func (l Lexer) Enter() {
 	if l.b == nil {
 		return
@@ -105,14 +100,14 @@ func (l Lexer) Enter() {
 	l.b.depth++
 }
 
-// One walker nesting level back out
+// Leave decrements the walker nesting depth.
 func (l Lexer) Leave() {
 	if l.b != nil && l.b.depth > 0 {
 		l.b.depth--
 	}
 }
 
-// Takes n steps off the budget, ending the walk once it is spent
+// spend deducts n units from the scan budget and panics with spentPanic if exhausted.
 func (l Lexer) spend(n int) {
 	if l.b == nil {
 		return
@@ -123,7 +118,7 @@ func (l Lexer) spend(n int) {
 	}
 }
 
-// The substitution ends already found in text, found once by its content and kept by its identity after that
+// endsOf returns the memoized substitution end-offset map for text.
 func (b *budget) endsOf(text string) map[int]int {
 	id := textID{unsafe.StringData(text), len(text)}
 	if ends, ok := b.known[id]; ok {
@@ -138,8 +133,7 @@ func (b *budget) endsOf(text string) map[int]int {
 	return ends
 }
 
-// Answer of find for the substitution at start of text, remembered for the detection call: a fresh answer costs the steps find takes, and
-// every call, fresh or repeat, one more
+// memoEnd returns the cached substitution end offset for start in text, computing it with find if absent.
 func (l Lexer) memoEnd(text string, start int, find func(string, int) int) int {
 	if l.b == nil {
 		return find(text, start)

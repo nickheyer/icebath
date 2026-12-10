@@ -22,31 +22,30 @@ import (
 // Keymap context for a sign-in in progress
 const signinContext = "spotify.signin"
 
-// How often an open sign-in page checks whether it is still on screen
+// Polling interval checking whether the sign-in page is still visible
 const watchEvery = 2 * time.Second
 
-// One sign-in to Spotify on a hub page. The user opens the link in this computer's browser, copies it, or pastes the address the browser
-// ended on, until Spotify answers, the sign-in fails, or the page leaves and stops it
+// Manages an in-progress Spotify sign-in page, allowing open, copy, or manual redirect paste
 type signing struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service spotifyv1connect.SpotifyServiceClient
 	page    *cards.Page
-	// Profile to sign in. An empty value means the window's profile
+	// Target profile name. Empty uses the window's profile
 	profile  string
 	id       string
 	link     string
 	redirect string
 	ended    bool
-	// The sign-in stopped because its page left the screen
+	// True if the sign-in was canceled when the page closed
 	halted bool
 	cancel context.CancelFunc
 	since  time.Time
-	// Run once the sign-in ended, given the signed-in account name or the failure reason
+	// Callback invoked with the account name or failure message when sign-in finishes
 	done func(name, failure string) tea.Cmd
 }
 
-// Signs the profile in on a page pushed on the hub, opening the link in the browser on this computer as soon as the link arrives
+// Pushes the Spotify sign-in page and opens the authorization link in the local browser
 func signin(kit *tui.Kit, hub *cards.Hub, service spotifyv1connect.SpotifyServiceClient, profile string,
 	done func(name, failure string) tea.Cmd) tea.Cmd {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
@@ -80,18 +79,18 @@ func signin(kit *tui.Kit, hub *cards.Hub, service spotifyv1connect.SpotifyServic
 	return hub.Push(s.page)
 }
 
-// Page lines: the link and what the sign-in waits for, or a note that it stopped
+// Renders the sign-in page body
 func (s *signing) lines(int) []string {
 	t := s.kit.Env.Theme
-	// The sign-in stopped when this page left the screen, and a toast reported it. When the page shows again, it says what to do
+	// Show instructions if the user returns after closing the page
 	if s.halted {
 		return []string{render.Dim("Go back and sign in again.", t)}
 	}
 	if s.link == "" {
-		return []string{cards.Spinning("Starting the sign-in...", s.since, t)}
+		return []string{cards.Spinning("Starting sign-in...", s.since, t)}
 	}
-	wait := "icebath waits for Spotify to send your browser back to " + s.redirect + ". If your browser runs on a different computer, " +
-		"that page doesn't load, so paste the address it ended on."
+	wait := "Waiting for Spotify to redirect your browser to " + s.redirect + ". If your browser is on another machine, " +
+		"that page won't load, so paste the final redirect URL instead."
 	waiting := cards.Spinning(wait, s.since, t)
 	if s.ended {
 		waiting = render.Dim(wait, t)
@@ -99,7 +98,7 @@ func (s *signing) lines(int) []string {
 	return render.Blocks([]string{"Open this link, sign in to Spotify and allow icebath:", render.Warm(s.link, t)}, []string{waiting})
 }
 
-// Runs a page key action while the sign-in still runs, and does nothing once it stopped
+// Runs a key action only if the sign-in flow is still active
 func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	if s.halted {
 		return nil
@@ -107,7 +106,7 @@ func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	return act()
 }
 
-// Reads the sign-in events: shows and opens the link, then reports how the sign-in ended
+// Streams sign-in progress events, opens the browser link, and reports completion
 func (s *signing) run(ctx context.Context) {
 	defer s.cancel()
 	finish := func(name, failure string) {
@@ -151,7 +150,7 @@ func (s *signing) run(ctx context.Context) {
 	}
 }
 
-// Checks every few seconds until the sign-in ends, and stops it once its page is off screen
+// Cancels the sign-in flow if the page leaves the screen
 func (s *signing) watch(ctx context.Context) {
 	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
@@ -170,7 +169,7 @@ func (s *signing) watch(ctx context.Context) {
 	}
 }
 
-// Stops a sign-in that has not ended, on the UI loop, tells the server, and says in a toast that it stopped
+// Cancels an active sign-in flow on the UI loop and notifies the server
 func (s *signing) halt() tea.Cmd {
 	if s.ended {
 		return nil
@@ -178,16 +177,16 @@ func (s *signing) halt() tea.Cmd {
 	s.ended, s.halted = true, true
 	s.cancel()
 	if s.id == "" {
-		return s.hub.Done("Stopped signing in to Spotify.")
+		return s.hub.Done("Canceled Spotify sign-in.")
 	}
 	id := s.id
 	return tui.Async(func() func() tea.Cmd {
 		s.service.CancelSignIn(context.WithoutCancel(s.kit.Env.Ctx), &spotifyv1.CancelSignInRequest{Profile: s.profile, Id: id})
-		return func() tea.Cmd { return s.hub.Done("Stopped signing in to Spotify.") }
+		return func() tea.Cmd { return s.hub.Done("Canceled Spotify sign-in.") }
 	})
 }
 
-// Opens the link in the browser on this computer, telling the hub when it could not
+// Opens the authorization link in the local browser
 func (s *signing) open() tea.Cmd {
 	link := s.link
 	if link == "" {
@@ -197,45 +196,44 @@ func (s *signing) open() tea.Cmd {
 		err := browser.Open(s.kit.Env.Ctx, link)
 		return func() tea.Cmd {
 			if err != nil {
-				return s.hub.Fail("The browser didn't open. Copy the link and open it yourself.")
+				return s.hub.Fail("Could not open the browser. Copy the link and open it manually.")
 			}
 			return nil
 		}
 	})
 }
 
-// Copies the link, telling the hub how that went
+// Copies the authorization link to the clipboard
 func (s *signing) copy() tea.Cmd {
 	link := s.link
 	if link == "" {
 		return nil
 	}
-	s.hub.Busy("Copying the link...")
+	s.hub.Busy("Copying link...")
 	return tui.Async(func() func() tea.Cmd {
 		ok := clip.WriteText(s.kit.Env.Ctx, link)
 		return func() tea.Cmd {
 			if !ok {
-				return s.hub.Fail("Couldn't copy the link. Select it on screen and copy it yourself.")
+				return s.hub.Fail("Could not copy the link. Select it on screen and copy it manually.")
 			}
-			return s.hub.Done("Copied the link.")
+			return s.hub.Done("Copied link.")
 		}
 	})
 }
 
-// Asks for the address the browser ended on and passes it to the sign-in
+// Prompts for the final browser redirect URL and submits it to the server
 func (s *signing) paste() tea.Cmd {
 	if s.id == "" {
 		return nil
 	}
 	id := s.id
-	field := cards.Field{Label: "Address", Help: "The address your browser showed after you allowed icebath. It counts even if the page " +
-		"there did not load."}
-	return s.kit.Ask(s.hub, "Paste the address", field, "Send", func(text string) tea.Cmd {
-		s.hub.Busy("Sending the address...")
+	field := cards.Field{Label: "Address", Help: "The final URL shown in your browser after authorizing icebath, even if the page failed to load."}
+	return s.kit.Ask(s.hub, "Paste redirect URL", field, "Send", func(text string) tea.Cmd {
+		s.hub.Busy("Submitting redirect URL...")
 		return tui.Call(s.hub, func() (*spotifyv1.PasteResponse, error) {
 			return s.service.Paste(s.kit.Env.Ctx, &spotifyv1.PasteRequest{Profile: s.profile, Id: id, Pasted: text})
 		}, func(*spotifyv1.PasteResponse) tea.Cmd {
-			s.hub.Busy("Sent the address. Finishing the sign-in...")
+			s.hub.Busy("Submitted URL. Finishing sign-in...")
 			return nil
 		})
 	})

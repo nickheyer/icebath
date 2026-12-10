@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 )
 
-// TestRefreshLogsToolNamesSafely checks the warning for the tools a server changed: the names it added and removed show without the
-// credential and the TAG characters the server put in them, each still named, as every other name a server sent is logged.
+// TestRefreshLogsToolNamesSafely verifies that tool-change warnings redact credentials and strip TAG characters from added/removed names.
 func TestRefreshLogsToolNamesSafely(t *testing.T) {
 	schema := map[string]any{"type": "object"}
 	transport := &answering{out: make(chan *mcp.Message, 4), results: map[string]any{mcp.MethodToolsList: map[string]any{"tools": []any{
@@ -27,9 +26,9 @@ func TestRefreshLogsToolNamesSafely(t *testing.T) {
 	added, _ := fields["added"].(string)
 	removed, _ := fields["removed"].(string)
 	if !strings.HasPrefix(added, "fresh ") || !strings.HasPrefix(removed, "gone ") {
-		t.Errorf("the warning names the tools added as %q and removed as %q", added, removed)
+		t.Errorf("logged added=%q removed=%q", added, removed)
 	}
 	if strings.Contains(added+removed, "secretvalue") || tagged(added+removed) {
-		t.Errorf("the warning logs the credential or a TAG character: added %q, removed %q", added, removed)
+		t.Errorf("warning leaked credential or TAG character: added=%q removed=%q", added, removed)
 	}
 }

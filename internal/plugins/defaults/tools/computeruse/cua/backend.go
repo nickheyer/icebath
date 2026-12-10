@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One interactable element of a capture, its bounds x, y, width and height in the screen's own pixels
+// Element represents an interactable UI element from a capture, with bounds [x, y, width, height] in screen pixels.
 type Element struct {
 	Index    int
 	Role     string
@@ -31,29 +31,29 @@ type Element struct {
 	App      string
 	PID      int
 	WindowID int
-	// Capability the driver minted for the element in this snapshot, empty when it mints none
+	// Token is the capability token issued for this element in the current snapshot, if any.
 	Token string
 }
 
-// A screenshot, the element map, or both, as the mode asked
+// Capture contains a screenshot, an element map, or both, depending on the requested capture mode.
 type Capture struct {
 	Mode   string
 	Width  int
 	Height int
-	// Base64 screenshot and its type, empty when there is none
+	// Base64-encoded screenshot and MIME type, or empty if omitted.
 	Image string
 	Mime  string
-	// Bytes of the screenshot
+	// Decoded byte size of the screenshot.
 	Bytes    int
 	Elements []Element
 	App      string
 	Title    string
 	Note     string
-	// Cap of the accessibility walk, zero for none
+	// Maximum element count for the accessibility walk, or 0 if uncapped.
 	AXMax int
 }
 
-// What an action came to: whether the driver took it, and its verdict of what happened
+// Action records the outcome of a driver action and any verification metadata.
 type Action struct {
 	OK         bool
 	Action     string
@@ -68,7 +68,7 @@ type Action struct {
 	Code       *string
 }
 
-// How input is delivered: in the background, or with the window fronted, the persistent bring_to_front first when asked
+// Delivery specifies how input is delivered (background or foreground, optionally raising the target window first).
 type Delivery struct {
 	Mode  string
 	Front bool
@@ -98,23 +98,23 @@ type Scroll struct {
 	Delivery
 }
 
-// A session of the driver one icebath session drives the desktop through, sticking to the window its last capture or focus picked
+// Backend manages a cua-driver session for one icebath session, tracking the active target window from the last capture or focus.
 type Backend struct {
 	driver  *Driver
 	config  *config.Config
 	Mode    string
 	daemon  *daemon
 	session *session
-	// Window input goes to, and the app it belongs to
+	// Active target window PID, window ID, and application name.
 	pid, window *int
 	app         string
-	// Element tokens of the last snapshot by index
+	// Element tokens from the most recent snapshot, keyed by element index.
 	tokens map[int]string
-	// Label the driver knows this run by
+	// Session label sent to cua-driver for this backend.
 	label string
 }
 
-// Backend in the permission mode, with a daemon of its own outside the standard one
+// Backend creates a driver backend for the given permission mode, using a dedicated daemon for non-standard modes.
 func (d *Driver) Backend(cfg *config.Config, mode string) (*Backend, error) {
 	if mode != cuconfig.Standard && mode != cuconfig.Bounded && mode != cuconfig.Unrestricted {
 		return nil, fmt.Errorf("unsupported cua-driver permission mode: %s", mode)
@@ -133,19 +133,19 @@ func (d *Driver) Backend(cfg *config.Config, mode string) (*Backend, error) {
 	return b, nil
 }
 
-// App input goes to, empty before a capture or focus picked one
+// App returns the currently targeted application name, or empty if none is selected.
 func (b *Backend) App() string { return b.app }
 
-// Exact window input goes to, nil before one was picked
+// Target returns the currently targeted PID and window ID, or nil if none is selected.
 func (b *Backend) Target() (pid, window *int) { return b.pid, b.window }
 
-// Checks the contract, starts the private daemon and the session, then declares the run's label and applies the profile's settings
+// Start verifies the driver contract, starts any private daemon and MCP session, and configures session settings.
 func (b *Backend) Start(ctx context.Context) error {
 	sandboxed, _, err := b.driver.Sandboxed(ctx, b.config)
 	if err != nil {
 		return err
 	}
-	// The driver inside the terminal backend's sandbox comes with its image, so only one of this machine is readied and checked
+	// Sandboxed desktop images bundle cua-driver, so only host-side drivers need installation and contract checks.
 	if sandboxed == nil {
 		override := b.driver.Override(b.config) != ""
 		if !override {
@@ -158,7 +158,7 @@ func (b *Backend) Start(ctx context.Context) error {
 			return err
 		}
 		if !c.Ready {
-			hint := "Update it on the page of cua-driver in /programs, or choose Check there, which installs it again."
+			hint := "Update it on the cua-driver page in /programs, or select Check there to reinstall it."
 			if override {
 				hint = "Update the binary selected by " + cuconfig.DriverCommandEnv + " or remove that override."
 			}
@@ -189,7 +189,7 @@ func (b *Backend) Start(ctx context.Context) error {
 	return nil
 }
 
-// Ends the driver session, then closes it and stops the private daemon even when a step fails
+// Stop ends the driver session, closes the client, and stops any private daemon.
 func (b *Backend) Stop() error {
 	if b.session.started.Load() {
 		b.quietly(context.Background(), "end_session failed (continuing teardown)", "end_session", map[string]any{"session": b.label})
@@ -201,7 +201,7 @@ func (b *Backend) Stop() error {
 	return nil
 }
 
-// A call whose failure is only logged
+// quietly invokes a driver tool and logs any failure at debug level.
 func (b *Backend) quietly(ctx context.Context, what, name string, args map[string]any) {
 	out, err := b.session.call(ctx, name, args, 30*time.Second)
 	if err != nil {
@@ -211,7 +211,7 @@ func (b *Backend) quietly(ctx context.Context, what, name string, args map[strin
 	}
 }
 
-// Forgets the window input goes to and the tokens of its snapshot, so a failed lookup can't misroute input
+// clear resets the active target window and element tokens to prevent misrouting input after a failed lookup.
 func (b *Backend) clear() {
 	b.pid, b.window, b.app = nil, nil, ""
 	b.tokens = map[int]string{}
@@ -237,7 +237,7 @@ func refuseCoded(action, message, code, delivery string) *Action {
 	return a
 }
 
-// One driver action, the element's token attached where the driver takes it, the session label put in, the verdict read off the reply
+// action executes a driver tool call with the active element token and session label, returning its parsed Action verdict.
 func (b *Backend) action(ctx context.Context, name string, args map[string]any, label bool) *Action {
 	if index, ok := args["element_index"].(int); ok {
 		if token := b.tokens[index]; token != "" && (b.session.takes(name, "element_token") || b.session.supports("accessibility.element_tokens", name)) {
@@ -272,7 +272,7 @@ func (b *Backend) action(ctx context.Context, name string, args map[string]any, 
 	return verdict(name, !out.IsError, message, meta, out.Structured, delivery)
 }
 
-// Action lifting the driver's verdict off its structured reply, the flattened copy second
+// verdict builds an Action from the driver's structured reply and flattened metadata.
 func verdict(name string, ok bool, message string, meta, structured map[string]any, delivery *string) *Action {
 	raw := func(key string) any {
 		if v, has := structured[key]; has {
@@ -301,7 +301,7 @@ func verdict(name string, ok bool, message string, meta, structured map[string]a
 		Escalation: escalation, Path: text(raw("path")), Degraded: boolean(raw("degraded")), Delivery: delivery, Code: text(code)}
 }
 
-// Brings the window to the front so foreground input lands on it
+// bringToFront raises the target window so foreground input can reach it.
 func (b *Backend) bringToFront(ctx context.Context, pid int, window *int) *Action {
 	args := map[string]any{"pid": pid}
 	if window != nil {
@@ -310,7 +310,7 @@ func (b *Backend) bringToFront(ctx context.Context, pid int, window *int) *Actio
 	return b.action(ctx, "bring_to_front", args, false)
 }
 
-// Whole-screen and desktop-shell intents of the app argument
+// Aliases and patterns for full-screen capture, desktop-shell targets, and window titles.
 var (
 	fullScreen      = []string{"screen", "fullscreen", "full screen", "all"}
 	desktopWindows  = []string{"progman", "workerw", "program manager", "shell_traywnd", "taskbar", "finder", "desktop", "dock"}
@@ -320,14 +320,14 @@ var (
 )
 
 const (
-	noDesktopWindow = "<no desktop or shell window found for app=%s. cua-driver captures one window at a time and has no whole-virtual-desktop " +
-		"or per-monitor capture. Call list_apps or capture(app='<AppName>') to target a specific window instead. On Windows the taskbar is " +
-		"'Shell_TrayWnd' and the desktop is 'Progman'.>"
+	noDesktopWindow = "<no desktop or shell window found for app=%s. cua-driver captures one window at a time and does not support " +
+		"full-virtual-desktop or per-monitor capture. Call list_apps or capture(app='<AppName>') to target a specific window instead. On Windows " +
+		"the taskbar is 'Shell_TrayWnd' and the desktop is 'Progman'.>"
 	noAppMatch = "<no on-screen window matched app=%s. Call list_apps to see available app names or bundle IDs (macOS reports localized names, such as " +
 		"'計算機' instead of 'Calculator', and some Linux or Qt apps only resolve via list_apps metadata)>"
-	noDesktopImage = "<get_desktop_state did not return an image. The driver may predate the desktop capture lane, so try capture(app='<AppName>') for a " +
+	noDesktopImage = "<get_desktop_state did not return an image. The driver may predate desktop capture support, so try capture(app='<AppName>') for a " +
 		"specific window>"
-	fullScreenNote = "full-screen capture has no interactable elements. To act on what you see, call capture(app='<AppName>') for that app's " +
+	fullScreenNote = "full-screen capture does not include interactable elements. To act on what you see, call capture(app='<AppName>') for that app's " +
 		"clickable element list, or capture(app='desktop') for the desktop shell (wallpaper icons and taskbar) with elements"
 	noTarget         = "No active window. Call capture() first."
 	noFront          = "The connected cua-driver does not advertise the standalone bring_to_front tool."
@@ -335,7 +335,7 @@ const (
 		"verified rung without assuming the reported package version describes the live schema."
 )
 
-// Text of a row's field, the default when it lacks the field
+// field returns the formatted value of w[key], or def if absent.
 func field(w map[string]any, key, def string) string {
 	if v, has := w[key]; has {
 		return show(v)
@@ -343,7 +343,7 @@ func field(w map[string]any, key, def string) string {
 	return def
 }
 
-// The authorization daemon's own window, whatever its app name's spacing
+// selfWindow reports whether w belongs to cua-driver itself regardless of app name punctuation or spacing.
 func selfWindow(w map[string]any) bool {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(field(w, "app_name", ""))) {
@@ -354,8 +354,8 @@ func selfWindow(w map[string]any) bool {
 	return b.String() == "cuadriver"
 }
 
-// Best window of a front first list: on screen, not the driver's own, on Linux no shell helper and the X11 active window when the z order says
-// nothing
+// pick selects the best target window from a front-to-back list, preferring on-screen non-driver windows and falling back to X11
+// _NET_ACTIVE_WINDOW on Linux when z-order is flat.
 func (b *Backend) pick(windows []map[string]any, requested, exact bool) map[string]any {
 	var pool []map[string]any
 	for _, w := range windows {
@@ -388,7 +388,7 @@ func (b *Backend) pick(windows []map[string]any, requested, exact bool) map[stri
 	return windows[0]
 }
 
-// X11 active window of the display the driver acts on, read inside the terminal backend's sandbox when the screen lives there
+// activeWindow queries _NET_ACTIVE_WINDOW for the display targeted by the driver, running inside the sandbox if needed.
 func (b *Backend) activeWindow() (int64, bool) {
 	ctx := context.Background()
 	argv, env := []string{"xprop", "-root", "_NET_ACTIVE_WINDOW"}, b.driver.Env(b.config)
@@ -408,7 +408,7 @@ func (b *Backend) activeWindow() (int64, bool) {
 	return xpropActive(out.stdout)
 }
 
-// Whether the graphical session is locked as loginctl says, unknown off Linux or when it can't tell
+// locked reports whether the Linux graphical session is locked according to loginctl, returning false, false if unknown.
 func locked() (bool, bool) {
 	if !linux {
 		return false, false
@@ -438,7 +438,7 @@ func locked() (bool, bool) {
 	return true, true
 }
 
-// One line saying why window discovery found nothing, of the display the driver acts on
+// emptyDiscovery returns a diagnostic message explaining why no windows were found.
 func (b *Backend) emptyDiscovery() string {
 	if lock, known := locked(); known && lock {
 		return "The desktop session is locked (loginctl LockedHint=yes), which hides the windows and freezes the apps. Unlock the screen."
@@ -447,13 +447,13 @@ func (b *Backend) emptyDiscovery() string {
 		return "No DISPLAY is set, so X11 and XWayland can't be reached from this process."
 	}
 	if darwin {
-		return "Window discovery did not find any windows. On macOS this usually means there is no display to share, as on a Mac without a screen or " +
-			"with its panel asleep. Wake the display or attach a monitor or an HDMI dummy, then run Health in /computer."
+		return "Window discovery did not find any windows. On macOS, this usually means no display is active (for example, a headless Mac or " +
+			"asleep panel). Wake the display or attach a monitor or HDMI dummy plug, then run Health in /computer."
 	}
-	return "Window discovery did not find any windows. Run Health in /computer, which checks the display and accessibility."
+	return "Window discovery did not find any windows. Run Health in /computer to check display and accessibility status."
 }
 
-// Forgets the target when a step of a capture failed
+// disarm clears the active target if err is non-nil and returns err.
 func (b *Backend) disarm(err error) error {
 	if err != nil {
 		b.clear()
@@ -466,7 +466,7 @@ func (b *Backend) failedCapture(mode, message string) *Capture {
 	return &Capture{Mode: mode, Title: message}
 }
 
-// A capture step whose failure, of the transport or of the driver, disarms the target
+// captureCall invokes a capture tool and disarms the target if the transport or driver returns an error.
 func (b *Backend) captureCall(ctx context.Context, name string, args map[string]any) (*envelope, error) {
 	out, err := b.session.call(ctx, name, args, 30*time.Second)
 	if err != nil {
@@ -482,7 +482,7 @@ func (b *Backend) captureCall(ctx context.Context, name string, args map[string]
 	return out, nil
 }
 
-// Fetches through the CLI once after an empty MCP result, nil when that failed too
+// refetch retries a capture tool via the CLI transport after an empty MCP response.
 func (b *Backend) refetch(ctx context.Context, name string, args map[string]any, timeout time.Duration, what, warning string) *envelope {
 	log.Warn().Msg(warning)
 	out, err := b.session.viaCLI(ctx, name, args, timeout)
@@ -514,7 +514,7 @@ func (b *Backend) fetch(ctx context.Context, name string, args map[string]any, t
 	return out, nil
 }
 
-// Rows of list_windows, front first by z order, ties in the driver's order
+// sortedWindows extracts and sorts list_windows rows front-to-back by z_index, preserving driver order on ties.
 func sortedWindows(e *envelope) []map[string]any {
 	rows := ingest(windowsOf(e))
 	slices.SortStableFunc(rows, func(a, b map[string]any) int { return cmpFloat(zValue(b["z_index"]), zValue(a["z_index"])) })
@@ -531,17 +531,17 @@ func cmpFloat(a, b float64) int {
 	return 0
 }
 
-// Windows on screen, front first, fetched through the CLI when MCP gives none
+// ListWindows returns on-screen windows front-to-back, falling back to CLI if MCP returns an empty list.
 func (b *Backend) ListWindows(ctx context.Context) ([]map[string]any, error) {
 	out, err := b.fetch(ctx, "list_windows", map[string]any{"on_screen_only": true, "session": b.label}, 20*time.Second, "list_windows",
-		func(e *envelope) bool { return len(sortedWindows(e)) == 0 }, "cua-driver list_windows did not return any windows over MCP, so they are fetched again over the CLI transport")
+		func(e *envelope) bool { return len(sortedWindows(e)) == 0 }, "cua-driver list_windows returned no windows over MCP; retrying over CLI")
 	if err != nil {
 		return nil, err
 	}
 	return sortedWindows(out), nil
 }
 
-// Windows of an app by its exact name, then a list_apps name, bundle id or pid, then a part of a name, then the titles of nameless windows
+// match filters windows by exact app name, list_apps metadata (bundle ID, name, PID), partial name, or title for unnamed windows.
 func (b *Backend) match(ctx context.Context, windows []map[string]any, app string) []map[string]any {
 	wanted := strings.ToLower(strings.TrimSpace(app))
 	name := func(w map[string]any) string { return strings.ToLower(field(w, "app_name", "")) }
@@ -612,7 +612,7 @@ func isDesktop(w map[string]any, names []string) bool {
 	return slices.ContainsFunc(names, func(n string) bool { return strings.Contains(hay, n) })
 }
 
-// Windows a capture may take, or the empty capture saying why there are none
+// candidates resolves candidate windows for a capture, returning a failed Capture with a diagnostic message if none match.
 func (b *Backend) candidates(ctx context.Context, mode, app string, pid, window *int) ([]map[string]any, *Capture, error) {
 	if pid != nil || window != nil {
 		if pid == nil || window == nil {
@@ -660,7 +660,7 @@ func (b *Backend) candidates(ctx context.Context, mode, app string, pid, window 
 	return nil, b.failedCapture(mode, fmt.Sprintf(noAppMatch, "'"+app+"'")), nil
 }
 
-// get_window_state arguments for the target with the profile's cap on the accessibility walk
+// stateArgs builds arguments for get_window_state using the current target and configured max_elements limit.
 func (b *Backend) stateArgs() map[string]any {
 	args := map[string]any{"pid": deref(b.pid), "window_id": deref(b.window), "session": b.label}
 	if limit := max(b.config.GetInt(cuconfig.AXMaxElements), 0); limit != 0 {
@@ -676,7 +676,7 @@ func deref(p *int) any {
 	return *p
 }
 
-// Tree and window title of a get_window_state reply
+// treeOf extracts the accessibility tree text and window title from a get_window_state envelope.
 func treeOf(e *envelope) (string, string) {
 	data, _ := e.Data.(string)
 	_, tree, _ := strings.Cut(data, "\n")
@@ -693,7 +693,7 @@ func emptyState(e *envelope) bool {
 	return len(e.Images) == 0 && len(elements) == 0 && shot == "" && strings.TrimSpace(tree) == ""
 }
 
-// Pixels only: the screenshot tool, then get_window_state, then the CLI
+// vision captures a screenshot-only view, trying screenshot, then get_window_state over MCP, then CLI fallback.
 func (b *Backend) vision(ctx context.Context) (string, string, string, error) {
 	image, mime, title := "", "", ""
 	if b.session.has("screenshot") || !b.session.discovered() {
@@ -713,7 +713,7 @@ func (b *Backend) vision(ctx context.Context) (string, string, string, error) {
 	}
 	if image == "" {
 		if out := b.refetch(ctx, "get_window_state", b.stateArgs(), 30*time.Second, "vision screenshot",
-			fmt.Sprintf("cua-driver vision capture did not return an image over MCP (window_id=%s), so it is fetched again over the CLI transport",
+			fmt.Sprintf("cua-driver vision capture returned no image over MCP (window_id=%s); retrying over CLI",
 				show(deref(b.window)))); out != nil &&
 			len(out.Images) > 0 {
 			image, mime = out.Images[0], "image/png"
@@ -722,10 +722,10 @@ func (b *Backend) vision(ctx context.Context) (string, string, string, error) {
 	return image, mime, title, nil
 }
 
-// Accessibility tree and screenshot of the target, its element tokens kept for the input that follows
+// state fetches the accessibility tree and screenshot for the target, caching element tokens for subsequent input.
 func (b *Backend) state(ctx context.Context) (string, string, []Element, string, error) {
 	out, err := b.fetch(ctx, "get_window_state", b.stateArgs(), 30*time.Second, "get_window_state", emptyState,
-		fmt.Sprintf("cua-driver get_window_state returned an empty result over MCP (pid=%s window_id=%s), so it is fetched again over the CLI transport",
+		fmt.Sprintf("cua-driver get_window_state returned empty over MCP (pid=%s window_id=%s); retrying over CLI",
 			show(deref(b.pid)), show(deref(b.window))))
 	if err != nil {
 		return "", "", nil, "", err
@@ -747,7 +747,7 @@ func (b *Backend) state(ctx context.Context) (string, string, []Element, string,
 	return image, mime, elements, title, nil
 }
 
-// Captures the front window, the app's, or an exact window, in som, ax or vision mode, making it the target of input
+// Capture captures the frontmost, matching app, or specified window in som, ax, or vision mode and sets it as the input target.
 func (b *Backend) Capture(ctx context.Context, mode, app string, pid, window *int) (*Capture, error) {
 	if pid != nil && *pid <= 0 {
 		pid = nil
@@ -789,7 +789,7 @@ func (b *Backend) Capture(ctx context.Context, mode, app string, pid, window *in
 	return c, nil
 }
 
-// Composited whole screen through get_desktop_state, the driver's capture scope switched to the desktop and back
+// fullScreen captures the composited desktop via get_desktop_state, temporarily switching capture_scope to desktop.
 func (b *Backend) fullScreen(ctx context.Context, mode string) (*Capture, error) {
 	b.clear()
 	previous := ""
@@ -837,7 +837,7 @@ func (b *Backend) fullScreen(ctx context.Context, mode string) (*Capture, error)
 	return c, nil
 }
 
-// Running apps: the structured list, the shapes older drivers reply in, those of the windows, then the text listing
+// ListApps returns running applications from structured output, window metadata, or text-line fallback.
 func (b *Backend) ListApps(ctx context.Context) ([]any, error) {
 	out, err := b.session.call(ctx, "list_apps", map[string]any{"session": b.label}, 30*time.Second)
 	if err != nil {
@@ -860,7 +860,7 @@ func (b *Backend) ListApps(ctx context.Context) ([]any, error) {
 	return apps, nil
 }
 
-// Makes the app's window the target, raising it only through the separately approved bring_to_front
+// FocusApp targets an application's front window, optionally raising it with bring_to_front.
 func (b *Backend) FocusApp(ctx context.Context, app string, raise bool) (*Action, error) {
 	windows, err := b.ListWindows(ctx)
 	if err != nil {
@@ -889,7 +889,7 @@ func (b *Backend) FocusApp(ctx context.Context, app string, raise bool) (*Action
 	return focused, nil
 }
 
-// Base arguments of an input action on the target, or the refusal when there is none
+// inputArgs constructs base target arguments for an input action, or returns a refusal if no target is active.
 func (b *Backend) inputArgs(action string, window bool) (*Action, map[string]any) {
 	if b.pid == nil || window && b.window == nil {
 		return refuse(action, noTarget), nil
@@ -901,7 +901,7 @@ func (b *Backend) inputArgs(action string, window bool) (*Action, map[string]any
 	return nil, args
 }
 
-// Addressing of an input action: the first form given, with the window. Refused when none is and missing says so
+// address applies the first matching target selector (element or coordinate) and window_id, or returns a refusal.
 func (b *Backend) address(tool string, args map[string]any, forms []struct {
 	what  string
 	extra func() map[string]any
@@ -930,7 +930,7 @@ type form = struct {
 
 func fixed(m map[string]any) func() map[string]any { return func() map[string]any { return m } }
 
-// One rung of delivery: foreground where the live schema takes it, bring_to_front run first when asked
+// deliver executes an input action with background or foreground delivery, calling bring_to_front first if requested.
 func (b *Backend) deliver(ctx context.Context, action string, args map[string]any, d Delivery) *Action {
 	switch d.Mode {
 	case "", "background":
@@ -963,7 +963,7 @@ func (b *Backend) deliver(ctx context.Context, action string, args map[string]an
 	return result
 }
 
-// Click or double click by element index or by point, with the button checked against the driver's choices
+// Click performs a single or double mouse click on an element index or coordinate.
 func (b *Backend) Click(ctx context.Context, c Click) *Action {
 	refusal, args := b.inputArgs("click", false)
 	if refusal != nil {
@@ -995,7 +995,7 @@ func (b *Backend) Click(ctx context.Context, c Click) *Action {
 	return b.deliver(ctx, tool, args, c.Delivery)
 }
 
-// Drag between two elements or two points
+// Drag drags between two element indices or two coordinate pairs.
 func (b *Backend) Drag(ctx context.Context, d Drag) *Action {
 	refusal, args := b.inputArgs("drag", false)
 	if refusal != nil {
@@ -1014,7 +1014,7 @@ func (b *Backend) Drag(ctx context.Context, d Drag) *Action {
 	return b.deliver(ctx, "drag", args, d.Delivery)
 }
 
-// Scroll by wheel ticks, one to fifty, at an element or a point when the driver takes points
+// Scroll scrolls by 1 to 50 wheel ticks at an element or coordinate.
 func (b *Backend) Scroll(ctx context.Context, s Scroll) *Action {
 	refusal, args := b.inputArgs("scroll", false)
 	if refusal != nil {
@@ -1040,7 +1040,7 @@ func (b *Backend) Scroll(ctx context.Context, s Scroll) *Action {
 	return b.deliver(ctx, "scroll", args, s.Delivery)
 }
 
-// Types the text into the target window
+// Type types text into the active target window.
 func (b *Backend) Type(ctx context.Context, text string, d Delivery) *Action {
 	refusal, args := b.inputArgs("type_text", true)
 	if refusal != nil {
@@ -1050,7 +1050,7 @@ func (b *Backend) Type(ctx context.Context, text string, d Delivery) *Action {
 	return b.deliver(ctx, "type_text", args, d)
 }
 
-// Presses a key, or a combination through hotkey
+// Key presses a single key or modifier combination in the active target window.
 func (b *Backend) Key(ctx context.Context, keys string, d Delivery) *Action {
 	refusal, args := b.inputArgs("key", true)
 	if refusal != nil {
@@ -1068,7 +1068,7 @@ func (b *Backend) Key(ctx context.Context, keys string, d Delivery) *Action {
 	return b.deliver(ctx, "press_key", args, d)
 }
 
-// Sets the value of an element, a popup's option included
+// SetValue sets an element's value via the accessibility API.
 func (b *Backend) SetValue(ctx context.Context, value string, element *int) *Action {
 	refusal, args := b.inputArgs("set_value", true)
 	if refusal != nil {
@@ -1081,7 +1081,7 @@ func (b *Backend) SetValue(ctx context.Context, value string, element *int) *Act
 	return b.action(ctx, "set_value", args, true)
 }
 
-// Waits the seconds asked, nought to thirty
+// Wait pauses for the requested duration, clamped to 0..30 seconds.
 func (b *Backend) Wait(ctx context.Context, seconds float64) *Action {
 	select {
 	case <-ctx.Done():

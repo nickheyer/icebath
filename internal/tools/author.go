@@ -10,24 +10,24 @@ import (
 )
 
 const (
-	// Most characters an author's id or name keeps
+	// MaxAuthorField is the maximum rune length for an author's ID or display name.
 	MaxAuthorField = 200
-	// Most messages bots may send one another in a row that an author's hops count
+	// MaxHops is the upper bound on consecutive bot-to-bot message hops tracked in Author.Hops.
 	MaxHops = 1000
 )
 
-// Who wrote the message a turn answers, read per turn: a chat app's user, a bot of this or another install, or a relayed teammate
+// Author identifies the sender of a message: a chat user, a local or remote bot, or a relayed teammate.
 type Author struct {
-	// bot:<profile> for a bot of this install, bot:<origin>/<profile> for one of another, the chat app's user id elsewhere
+	// Format: "bot:<profile>" for local bots, "bot:<origin>/<profile>" for remote bots, or the chat platform user ID.
 	ID   string `json:"id,omitempty"`
 	Name string `json:"name,omitempty"`
 	Bot  bool   `json:"bot,omitempty"`
-	// Messages bots sent one another in a row up to this one, 0 for a message no chain of bots carried
+	// Consecutive bot-to-bot message hops preceding this message (0 for non-bot origins).
 	Hops int `json:"hops,omitempty"`
 }
 
-// The author of an untrusted record of one, such as a relay or another install hands over: the id, name and origin cleaned, hops kept only
-// from 1 to MaxHops, and a bare bot:<profile> id qualified with the origin. false when neither an id nor a name is left
+// CleanAuthor sanitizes an untrusted author record, clamping hops to [1, MaxHops] and qualifying bare bot:<profile> IDs with origin.
+// Returns false if both ID and Name are empty after cleaning.
 func CleanAuthor(id, name string, bot bool, hops int, origin string) (Author, bool) {
 	author := Author{ID: authorField(id), Name: authorField(name), Bot: bot}
 	if author.ID == "" && author.Name == "" {
@@ -42,8 +42,7 @@ func CleanAuthor(id, name string, bot bool, hops int, origin string) (Author, bo
 	return author, true
 }
 
-// Id of a bot author: bot:<profile> for a bot of this install, bot:<origin>/<profile> for one of another, whose origin is the relay's
-// connection or the sending machine's name
+// BotID formats a bot author ID as "bot:<profile>" locally, or "bot:<origin>/<profile>" when origin is non-empty.
 func BotID(profile, origin string) string {
 	if origin = strings.TrimSpace(origin); origin != "" {
 		return "bot:" + origin + "/" + profile
@@ -51,8 +50,7 @@ func BotID(profile, origin string) string {
 	return "bot:" + profile
 }
 
-// This machine's name as the origin of a bot author's id, cleaned as an author's field and with no slash, which would split the id in the
-// wrong place. Empty when it is not known
+// LocalOrigin returns the sanitized local hostname (with slashes removed) for qualifying bot IDs, or "" on error.
 func LocalOrigin() string {
 	host, err := os.Hostname()
 	if err != nil {
@@ -61,7 +59,7 @@ func LocalOrigin() string {
 	return strings.ReplaceAll(authorField(host), "/", "")
 }
 
-// Name the turns of a bot author share, a2a:<id>. Empty for a person or a bot with no id
+// Key returns the routing key "a2a:<id>" for a bot with an ID, or "" for human users and unidentified bots.
 func (a Author) Key() string {
 	if !a.Bot || a.ID == "" {
 		return ""
@@ -69,8 +67,8 @@ func (a Author) Key() string {
 	return "a2a:" + a.ID
 }
 
-// An author's field with control, surrogate, private use and unassigned characters and broken bytes left out, format characters such as
-// joiners kept so emoji sequences and names survive, trimmed of space and cut to MaxAuthorField characters
+// authorField strips control, surrogate, private-use, unassigned, and invalid UTF-8 runes while preserving format joiners,
+// then trims whitespace and truncates to MaxAuthorField runes.
 func authorField(text string) string {
 	var kept strings.Builder
 	for i := 0; i < len(text); {

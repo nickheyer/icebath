@@ -13,18 +13,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// Proves the guard on the Go files in a testdata folder below the root, read with the facts as a separate tree with the folder as its only
-// domain. Each line with a "// want" mark yields exactly the mark's yields, and every other line yields nothing. Returns a report for
-// each line that yields something else
+// Proof runs the guard analyzer on a testdata directory and compares findings against "// want" line annotations.
 func Proof(root, folder string, facts Facts) ([]string, error) {
 	facts.Domains = []Domain{{Folder: folder, Domain: "guard"}}
 	tr, err := Read(root, folder, facts, nil, nil)
 	if err != nil {
-		return nil, fmt.Errorf("the testdata could not be read as a tree: %w", err)
+		return nil, fmt.Errorf("read testdata tree: %w", err)
 	}
 	var out []string
 	for _, unread := range tr.Unread {
-		out = append(out, unread+": this testdata file does not parse")
+		out = append(out, unread+": failed to parse testdata file")
 	}
 	got := map[string][]string{}
 	for _, text := range tr.Texts {
@@ -40,7 +38,7 @@ func Proof(root, folder string, facts Facts) ([]string, error) {
 		return nil, err
 	}
 	if len(want) == 0 {
-		return nil, fmt.Errorf("%s has no marks, so it proves nothing", folder)
+		return nil, fmt.Errorf("%s has no // want annotations", folder)
 	}
 	places := map[string]bool{}
 	for place := range got {
@@ -54,13 +52,13 @@ func Proof(root, folder string, facts Facts) ([]string, error) {
 		slices.Sort(yields)
 		slices.Sort(marks)
 		if !slices.Equal(yields, marks) {
-			out = append(out, fmt.Sprintf("%s yields %q, and its mark wants %q", place, yields, marks))
+			out = append(out, fmt.Sprintf("%s produced %q, expected %q", place, yields, marks))
 		}
 	}
 	return out, nil
 }
 
-// The yields each marked line in a testdata folder wants, by file:line below the root
+// marked collects "// want" expectations indexed by relative file:line.
 func marked(root, folder string) (map[string][]string, error) {
 	out := map[string][]string{}
 	err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(folder)), func(at string, entry fs.DirEntry, err error) error {
@@ -93,8 +91,7 @@ func marked(root, folder string) (map[string][]string, error) {
 	return out, err
 }
 
-// The yields one mark wants, its parts apart by semicolons: message, plural and context with their English and context words, and
-// loose, untyped and outside alone
+// marks parses a semicolon-separated "// want" annotation into expected guard findings.
 func marks(mark string) ([]string, error) {
 	var out, words []string
 	flush := func() error {
@@ -113,7 +110,7 @@ func marks(mark string) ([]string, error) {
 		case (kind == "loose" || kind == "untyped" || kind == "outside") && len(args) == 0:
 			out = append(out, kind)
 		default:
-			return fmt.Errorf("%q is not a mark", strings.Join(append([]string{kind}, args...), " "))
+			return fmt.Errorf("invalid // want annotation %q", strings.Join(append([]string{kind}, args...), " "))
 		}
 		return nil
 	}

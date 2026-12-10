@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// Request headers carrying the window's profile, its id, and whether its sessions run without asking
+// Request headers carrying the window's profile, ID, and unattended-mode flag.
 const (
 	ProfileHeader = "Icebath-Profile"
 	WindowHeader  = "Icebath-Window"
@@ -26,11 +26,10 @@ type (
 	yoloKey     struct{}
 )
 
-// Shape of a window id: hex digits, so it can name a file
+// windowID validates hex window IDs safe for use in file names.
 var windowID = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
 
-// Puts the window's profile, id, own-connection flag and yolo flag in the request context, and fills an empty profile field of a request
-// with the window's profile
+// windowed populates the request context with window metadata and fills an empty request profile field.
 func windowed(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		info, ok := connect.CallInfoForServerContext(ctx)
@@ -54,25 +53,25 @@ func windowed(next connect.ServerFunc) connect.ServerFunc {
 	}
 }
 
-// Id of the window a request came from, empty when it names none
+// WindowID returns the request's window ID, or empty if absent.
 func WindowID(ctx context.Context) string {
 	id, _ := ctx.Value(windowIDKey{}).(string)
 	return id
 }
 
-// Whether the request came through this process's own connection rather than over the network
+// Own reports whether the request arrived over an in-process connection rather than the network.
 func Own(ctx context.Context) bool {
 	own, _ := ctx.Value(ownKey{}).(bool)
 	return own
 }
 
-// Whether the window the request came from runs its sessions without asking
+// Yolo reports whether the request's window runs sessions without confirmation prompts.
 func Yolo(ctx context.Context) bool {
 	on, _ := ctx.Value(yoloKey{}).(bool)
 	return on
 }
 
-// Stream of a request of a window, whose messages that name no profile take the window's
+// profiled wraps a ServerStream to inject the window's profile into incoming messages with an empty profile field.
 type profiled struct {
 	connect.ServerStream
 	profile string
@@ -88,7 +87,7 @@ func (p *profiled) Receive(msg any) error {
 	return nil
 }
 
-// Sets the message's own field named profile, when it is one text and empty, to the profile
+// fill sets a singular string "profile" field to profile if currently empty.
 func fill(message protoreflect.Message, profile string) {
 	field := message.Descriptor().Fields().ByName("profile")
 	if field == nil || field.Kind() != protoreflect.StringKind || field.IsList() || field.IsMap() {
@@ -99,34 +98,31 @@ func fill(message protoreflect.Message, profile string) {
 	}
 }
 
-// Profile the window a request came from is on, empty for a caller that names none
+// Window returns the request's window profile, or empty if unset.
 func Window(ctx context.Context) string {
 	profile, _ := ctx.Value(windowKey{}).(string)
 	return profile
 }
 
-// Whether the request came over the network from another process
+// Remote reports whether the request arrived from another process over the network.
 func Remote(ctx context.Context) bool {
 	return !Own(ctx)
 }
 
-// AttendPauseMost is the pause limit for a window that opens its attending stream again after the stream broke, such as while its server
-// restarts or its network drops for a moment.
+// AttendPauseMost is the reconnect grace window for a client after a stream drops during a server restart or brief network outage.
 const AttendPauseMost = 30 * time.Second
 
-// windowGrace is how long another process's window stays live after its last stream closed. It is twice the pause limit a window keeps to
-// before it attends again (AttendPauseMost), so a terminal that is still connected and opens its stream again is never taken for gone.
+// windowGrace is how long a remote window stays marked live after its last stream closes (2x AttendPauseMost to allow reconnects).
 const windowGrace = 2 * AttendPauseMost
 
-// Windows are the windows connected to this server. A window is live while one of its streams is open. Another process's window stays
-// live for windowGrace after that, and this process's own window stays live while the process runs.
+// Windows tracks active client windows. In-process windows stay live for the process lifetime. Remote windows stay live while streaming or within windowGrace.
 type Windows struct {
 	mu sync.Mutex
-	// Open streams per window id
+	// Active stream counts per window ID.
 	open map[string]int
-	// Windows of this process
+	// In-process window IDs.
 	own map[string]bool
-	// Grace timers per window id
+	// Disconnect grace timers per window ID.
 	leaving map[string]*time.Timer
 	gone    []func(id string)
 }
@@ -135,7 +131,7 @@ func newWindows() *Windows {
 	return &Windows{open: map[string]int{}, own: map[string]bool{}, leaving: map[string]*time.Timer{}}
 }
 
-// Whether the window is live
+// Live reports whether the window is currently connected or within its disconnect grace period.
 func (w *Windows) Live(id string) bool {
 	if id == "" {
 		return false
@@ -145,14 +141,14 @@ func (w *Windows) Live(id string) bool {
 	return w.own[id] || w.open[id] > 0 || w.leaving[id] != nil
 }
 
-// Calls fn with the id of each window that goes away
+// OnGone registers a callback invoked with the ID of each expired window.
 func (w *Windows) OnGone(fn func(id string)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.gone = append(w.gone, fn)
 }
 
-// Counts an open stream of the window until the returned leave is called. Own marks a window of this process
+// Attend increments the active stream count for window id and returns a function to release it. Set own for in-process windows.
 func (w *Windows) Attend(id string, own bool) (leave func()) {
 	if id == "" {
 		return func() {}
@@ -171,7 +167,7 @@ func (w *Windows) Attend(id string, own bool) (leave func()) {
 	return func() { once.Do(func() { w.leave(id) }) }
 }
 
-// Counts a closed stream. When another process's window has none left, its grace timer starts
+// leave decrements the stream count for id and starts the grace timer when a remote window has no remaining streams.
 func (w *Windows) leave(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -187,7 +183,7 @@ func (w *Windows) leave(id string) {
 	w.leaving[id] = timer
 }
 
-// Reports the window gone unless a stream came back or a newer timer replaced this one
+// expire notifies OnGone listeners if no stream reconnected and the grace timer was not superseded.
 func (w *Windows) expire(id string, mine func() *time.Timer) {
 	w.mu.Lock()
 	if w.open[id] > 0 || w.leaving[id] != mine() {

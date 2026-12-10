@@ -22,15 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Least time the guards before a command get, whatever the command's own timeout
+// guardFloor is the minimum timeout allocated to pre-execution guards.
 const guardFloor = 30 * time.Second
 
-// Largest script the lifecycle guard reads through the backend
+// scriptBytes caps the script size read through the backend for lifecycle checks.
 const scriptBytes = 1024 * 1024
 
-// Result refusing the command by a guard that runs before it, empty when it may run: the server's lifecycle, the workdir, and where the
-// command touches this machine's files, the checkout icebath runs from and the skills the user locked. The guards get the command's
-// timeout, at least half a minute, and a guard that runs past it refuses the command
+// guard runs pre-execution checks (lifecycle, workdir, self-repo, locked skills) and returns a refusal JSON string or "".
 func (r *registrant) guard(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string, timeout time.Duration) string {
 	limit := max(timeout, guardFloor)
 	done := make(chan string, 1)
@@ -71,8 +69,7 @@ func (r *registrant) guards(ctx context.Context, call *tools.Call, lease *termin
 	return ""
 }
 
-// Reads a script the command runs through the session's backend, when it is not on this machine: its text, false when it can't be read
-// or holds a NUL
+// script returns a reader that fetches script content via the backend, returning false on error or binary NUL bytes.
 func script(ctx context.Context, lease *terminal.Lease, cwd string) func(path string) (string, bool) {
 	return func(path string) (string, bool) {
 		res, err := lease.Env.Execute(ctx, fmt.Sprintf("head -c %d < %s", scriptBytes+1, strs.Quote(path)), terminal.Exec{Cwd: cwd})
@@ -83,7 +80,7 @@ func script(ctx context.Context, lease *terminal.Lease, cwd string) func(path st
 	}
 }
 
-// Result refusing the command when the approvals won't let it run, and the note of how it was let through after it was flagged
+// approve checks command approval policy and returns (refusalJSON, approvalNote).
 func (r *registrant) approve(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command, cwd string) (string, string) {
 	if call.Env.Command == nil {
 		return failure("Command not run: no approval system can check it in this session.", -1, "blocked"), ""
@@ -96,22 +93,22 @@ func (r *registrant) approve(ctx context.Context, call *tools.Call, lease *termi
 	if refusal := verdict.Refusal; refusal != nil {
 		return tools.JSON(result{ExitCode: ptr(-1), Error: &refusal.Message, Status: "blocked", UserSummary: refusal.Summary}), ""
 	}
-	// A message the user sent while the command waited for their approval is no reason to put the command aside
+	// Ignore user messages that arrived while waiting for approval so the approved command still runs.
 	if verdict.User && call.Env.Yield != nil {
 		call.Env.Yield()
 	}
 	return "", verdict.Note
 }
 
-// What a decision made ahead is made on, without the folder an earlier command may move, which the floor reads again as the command runs
+// preparedKey builds the cache key for a pre-approved command without cwd, which is re-checked at execution.
 func preparedKey(command, workdir string, isolated bool) string {
 	return command + "\x00" + workdir + "\x00" + strconv.FormatBool(isolated)
 }
 
-// Outcomes of the refusals of the rules no answer lets through, which read the folder and the settings as the command runs
+// floorOutcomes lists refusal outcomes that must always be re-evaluated in the actual execution directory.
 var floorOutcomes = []string{"hardline", "user_deny"}
 
-// Approval of the call's command decided before the reply's commands run, nothing run or made; false for a call refused before approval
+// prepare pre-evaluates command approval before execution without running commands or mutating state.
 func (r *registrant) prepare(ctx context.Context, call *tools.Call) (tools.Prepared, bool) {
 	env := call.Env
 	if env == nil || env.Config == nil || env.Command == nil {
@@ -145,7 +142,7 @@ func (r *registrant) prepare(ctx context.Context, call *tools.Call) (tools.Prepa
 	return tools.Prepared{Key: preparedKey(command, req.workdir, backend.Isolated), Verdict: verdict}, true
 }
 
-// Folder a command of the session would start in now, read without a place to run it
+// startsIn resolves the initial working directory for a command before a backend lease is acquired.
 func (r *registrant) startsIn(cfg *config.Config, session, dir, workdir string) string {
 	folder := cmp.Or(r.host.Folder(cfg, session), dir)
 	switch {
@@ -157,7 +154,7 @@ func (r *registrant) startsIn(cfg *config.Config, session, dir, workdir string) 
 	return filepath.Join(folder, workdir)
 }
 
-// Decision made ahead for the call, taken once; false for one the policy in force now or the floor at the real folder must judge again
+// prepared consumes a cached pre-approval if still valid under current policy and hardline checks.
 func (r *registrant) prepared(ctx context.Context, call *tools.Call, key, command, cwd string, isolated bool) (tools.Verdict, bool) {
 	p := call.Prepared
 	call.Prepared = nil
@@ -183,7 +180,7 @@ func (r *registrant) prepared(ctx context.Context, call *tools.Call, key, comman
 	case slices.Contains(floorOutcomes, refusal.Outcome):
 		return floor, true
 	case v.User:
-		// A command too complex to read to the end stands on the user's answer, never on the reviewer's
+		// Commands too complex to scan completely still respect explicit user approval, not smart approval.
 		return v, true
 	}
 	return tools.Verdict{}, false

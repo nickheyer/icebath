@@ -1,6 +1,4 @@
-// Memory services the code of the extensions of a profile registers, each picked as the profile's memory service as one of icebath's own
-// is. They are listed from the extensions the host made for the profile, so listing starts nothing. A call of one starts its extension
-// again when it stopped, and a new process of the extension takes the service up as it is first asked
+// Package memory registers memory services provided by profile extensions.
 package memory
 
 import (
@@ -26,11 +24,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the memory services of extensions, as a call names it
+// kind identifies the MemoryProvider extension spec.
 var kind = extensions.KindOf(&protocolv1.MemoryProvider{})
 
-// Longest a service may take to open, to recall for a message, to keep what it is handed, to build its part of the prompt and to say
-// whether a tool of it can run
+// Call timeouts for opening, recalling, syncing, prompt building, and tool checks.
 const (
 	openLimit   = 30 * time.Second
 	recallLimit = 20 * time.Second
@@ -39,10 +36,10 @@ const (
 	checkLimit  = 5 * time.Second
 )
 
-// Event of each call of a memory service of an extension
+// called is the monitoring event name for extension memory service calls.
 const called = "icebath.extensions.memory.call"
 
-// Calls of a memory service, as the measures name them
+// calls lists monitored memory service operations.
 var calls = []string{"open", "recall", "sync", "ended", "compacted", "checkpoint", "wrote", "prompt", "tool", "close", "turn", "queue",
 	"delegated"}
 
@@ -53,18 +50,16 @@ type services struct {
 
 func Register(registry *memory.Registry, kinds *extensions.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "memory service", Spec: &protocolv1.MemoryProvider{}, Grant: "memory",
-		Trust: "Is the agent's memory: reads what you and the agent say in every session of the profile, and what the agent keeps in " +
-			"its notes.", Private: true}}})
+		Trust: "Acts as agent memory, reading all profile session messages and agent notes.", Private: true}}})
 	s := services{host: kinds.Host(), measures: measures}
 	registry.Register(s)
 	measures.Register(s)
 }
 
-// No service is fixed, every one comes and goes with its extension
+// Kinds returns nil because extension memory services are loaded dynamically via Live.
 func (services) Kinds() []memory.Kind { return nil }
 
-// Services the extensions the host made for the profile registered, running or stopped, in the order of their extensions' names: a name
-// once, and only a name a setting's key can hold
+// Live returns memory services from profile extensions in extension name order.
 func (s services) Live(profile string) []memory.Kind {
 	guests := s.host.Known(profile)
 	slices.SortFunc(guests, func(a, b *extensions.Guest) int { return strings.Compare(a.Extension().Name, b.Extension().Name) })
@@ -83,10 +78,10 @@ func (s services) Live(profile string) []memory.Kind {
 	return out
 }
 
-// The service one registration of an extension brings, as the memory host lists it
+// kind builds a memory.Kind from an extension MemoryProvider spec.
 func (s services) kind(e *extensions.Extension, profile string, item extensions.Item[*protocolv1.MemoryProvider], name string) memory.Kind {
 	spec, title := item.Spec, e.Title()
-	out := memory.Kind{Name: name, Title: cmp.Or(spec.GetTitle(), name), About: cmp.Or(spec.GetAbout(), "From the extension "+title),
+	out := memory.Kind{Name: name, Title: cmp.Or(spec.GetTitle(), name), About: cmp.Or(spec.GetAbout(), "From "+title+" extension"),
 		Site: spec.GetSite(), Checkpoints: spec.GetCheckpoints()}
 	for _, key := range spec.GetSettings() {
 		if config.Named(key) {
@@ -96,12 +91,12 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 	needs := spec.GetNeeds()
 	out.Lacks = func(cfg *config.Config) string {
 		if variable := extensions.Unset(cfg, needs); variable != "" {
-			return fmt.Sprintf("It needs %s set, which the extension %s reads.", variable, title)
+			return fmt.Sprintf("Requires %s to be set for extension %s.", variable, title)
 		}
 		for _, guest := range s.host.Known(profile) {
 			if guest.Extension().Name == e.Name {
 				if held := guest.Held(); held != nil {
-					return fmt.Sprintf("The extension %s stopped too often, so it remembers nothing until you start it again in /extensions: %s",
+					return fmt.Sprintf("Extension %s crashed too often and is disabled until restarted in /extensions: %s",
 						title, strs.Lower(strs.Full(held.Error())))
 				}
 			}
@@ -127,7 +122,7 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 		}
 		out.Tools = append(out.Tools, def)
 	}
-	// What it says of itself in the prompt is built only while its extension runs, so a prompt built to be looked at starts nothing
+	// Build dynamic prompt sections only when the extension is already running.
 	out.Prompt = func(cfg *config.Config) string {
 		if !spec.GetPromptBuilt() {
 			return spec.GetPrompt()
@@ -143,8 +138,7 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 		}
 		return built.GetText()
 	}
-	// Opened behind the caller, which holds the memory of every profile while it opens a service: the extension readies what it remembers
-	// with meanwhile, and takes the service up itself on the first call of a process that was not told
+	// Open asynchronously so profile initialization does not block. The extension handles lazy init on first call.
 	out.Open = func(cfg *config.Config) (memory.Service, error) {
 		opened := &service{of: s, config: cfg, extension: e.Name, key: item.Key, spec: spec}
 		s.host.Go(func() {
@@ -152,7 +146,7 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 			defer cancel()
 			opened.call(ctx, "open", &protocolv1.MemoryOpen{}, nil, openLimit)
 		})
-		// A service handed what a compaction folds away, durably or as best it can, is a Checkpointer. The kind's Checkpoints says durably
+		// Wrap services that accept pre-compression checkpoints as Checkpointers.
 		if spec.GetCheckpoints() || spec.GetPreCompress() {
 			return checkpointing{opened}, nil
 		}
@@ -161,23 +155,22 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 	return out
 }
 
-// Memory service of an extension open for one profile. It names its extension rather than holding its code, so every call reaches the
-// code that runs now, started again when it stopped or replaced by an update
+// service proxies memory operations to a profile extension by name.
 type service struct {
 	of        services
 	config    *config.Config
 	extension string
 	key       string
-	// What the registration says the service takes, such as being told of each turn
+	// Capabilities declared by the extension spec.
 	spec *protocolv1.MemoryProvider
 }
 
-// A service that keeps a checkpoint of a session before the session's context is compacted
+// checkpointing wraps service to implement memory.Checkpointer.
 type checkpointing struct {
 	*service
 }
 
-// Asks the extension's service one thing, its extension started when it does not run, and counts how it went
+// call invokes the extension memory service, starting it if needed, and records metrics.
 func (s *service) call(ctx context.Context, what string, request, result proto.Message, limit time.Duration) error {
 	began := time.Now()
 	guest, err := s.of.host.Up(s.config, s.extension)
@@ -188,7 +181,7 @@ func (s *service) call(ctx context.Context, what string, request, result proto.M
 	return err
 }
 
-// Exchanges as the protocol carries them
+// exchanges converts memory.Exchange slices to protobuf.
 func exchanges(conversation []memory.Exchange) []*protocolv1.MemoryExchange {
 	out := make([]*protocolv1.MemoryExchange, len(conversation))
 	for i, exchange := range conversation {
@@ -203,7 +196,7 @@ func (s *service) Recall(ctx context.Context, session string, ask memory.Ask) (s
 	return recalled.GetText(), err
 }
 
-// Tells the extension a turn of the session begins, when its registration takes turns
+// Started notifies the extension at turn start if declared.
 func (s *service) Started(ctx context.Context, session string, turn memory.Turn) error {
 	if !s.spec.GetTurns() {
 		return nil
@@ -213,7 +206,7 @@ func (s *service) Started(ctx context.Context, session string, turn memory.Turn)
 		recallLimit)
 }
 
-// Has the extension recall in the background for the session's next turn, when its registration queues recalls
+// Queue schedules background recall for the next turn if declared.
 func (s *service) Queue(ctx context.Context, session string, ask memory.Ask) error {
 	if !s.spec.GetQueues() {
 		return nil
@@ -221,7 +214,7 @@ func (s *service) Queue(ctx context.Context, session string, ask memory.Ask) err
 	return s.call(ctx, "queue", &protocolv1.MemoryQueue{Session: session, Query: ask.Query, Message: ask.Message}, nil, keepLimit)
 }
 
-// Tells the extension of the work of a subagent of the session once it ended, when its registration takes delegations
+// Delegated notifies the extension of completed subagent work if declared.
 func (s *service) Delegated(ctx context.Context, session string, delegation memory.Delegation) error {
 	if !s.spec.GetDelegations() {
 		return nil
@@ -248,7 +241,7 @@ func (s *service) Wrote(ctx context.Context, session string, write memory.Write)
 		nil, keepLimit)
 }
 
-// Hands a call of one of its tools to the extension, the failure said as the tool's result
+// Handle dispatches a memory tool call to the extension.
 func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	args := &structpb.Struct{}
 	if raw := strings.TrimSpace(call.RawArgs); raw != "" && raw != "null" {
@@ -269,7 +262,7 @@ func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	return answer.GetText()
 }
 
-// Lets the extension close what it holds while its code runs. Code that stopped holds nothing, so it is not started for this
+// Close closes the memory service if the extension is currently running.
 func (s *service) Close() error {
 	guest, ok := s.of.host.Runs(s.config.Profile(), s.extension)
 	if !ok {
@@ -290,7 +283,7 @@ func (c checkpointing) Checkpoint(ctx context.Context, session string, conversat
 	return kept.GetText(), err
 }
 
-// Tells monitoring how one call went
+// told emits monitoring events for extension memory service calls.
 func (s services) told(what string, began time.Time, err error) {
 	host := s.measures.Host()
 	if host == nil {
@@ -305,7 +298,7 @@ func (s services) told(what string, began time.Time, err error) {
 }
 
 func (services) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: called, About: "A call of a memory service an extension brings", Severity: monitoring.Info,
+	return []monitoring.Happening{{Name: called, About: "Extension memory service call completed", Severity: monitoring.Info,
 		Labels: []monitoring.Label{{Name: "call", Values: calls}, {Name: "outcome", Values: []string{"ok", "failed"}}},
 		Values: []string{"duration"}}}
 }
@@ -313,9 +306,9 @@ func (services) Happenings() []monitoring.Happening {
 func (services) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "call", Values: calls}, {Name: "outcome", Values: []string{"ok", "failed"}}}
 	return []monitoring.Metric{
-		{Name: "icebath.extensions.memory.calls", About: "Calls of the memory services extensions bring", Unit: "{call}", Kind: monitoring.Counter,
+		{Name: "icebath.extensions.memory.calls", About: "Calls to extension memory services", Unit: "{call}", Kind: monitoring.Counter,
 			Labels: labels, From: called},
-		{Name: "icebath.extensions.memory.call.duration", About: "How long a call of a memory service an extension brings took", Unit: "s",
+		{Name: "icebath.extensions.memory.call.duration", About: "Duration of extension memory service calls", Unit: "s",
 			Kind: monitoring.Histogram, Labels: labels, From: called, Value: "duration"},
 	}
 }

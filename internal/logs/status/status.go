@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The report lists the processes that ended without stopping within this span
+// lately limits unexpected exit reporting to the past week.
 const lately = 7 * 24 * time.Hour
 
 type report struct {
@@ -26,8 +26,7 @@ func Register(host *status.Status, lg *logs.Logs) {
 	host.Register(report{logs: lg})
 }
 
-// Named returns the log files that every feature lists for the install report. The logs host lists those files and keeps each within its
-// size
+// Named returns a callback listing feature-owned logs for status and rotation.
 func Named(host *status.Status) func(cfg *config.Config) []logs.Named {
 	return func(cfg *config.Config) []logs.Named {
 		var out []logs.Named
@@ -38,10 +37,8 @@ func Named(host *status.Status) func(cfg *config.Config) []logs.Named {
 	}
 }
 
-// Sections returns the logs section for the install report. The full report gives the logs folders, what the logs keep and how, each
-// icebath log with its size and last write, the crash reports and the processes that ended without stopping. Every depth reports a log
-// that can't be written and a process that ended without stopping lately. A process that recorded why it ended gets a row apart from the
-// processes that were killed, crashed or lost power
+// Sections builds the Logs status section, reporting active write failures, unexpected exits from the past week, and log configuration and
+// sizes.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	var rows []status.Row
@@ -72,11 +69,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		rows = append(rows, row)
 	}
 	if len(stopped) > 0 {
-		row := status.Row{Label: "Processes that ended themselves", Value: strs.Count(len(stopped), "process") + " in the last week",
-			Mark: status.Warn, Notes: []string{"Each process recorded why it ended, and the reason is under it. startup-watchdog.log in the " +
-				"logs folder has the goroutine stacks for each stalled server start."}}
+		row := status.Row{Label: "Recorded exits", Value: strs.Count(len(stopped), "process") + " in the last week",
+			Mark: status.Warn, Notes: []string{"Each process recorded an exit reason shown below. Check startup-watchdog.log in the logs " +
+				"folder for stalled start stacks."}}
 		for _, exit := range stopped {
-			said := "started " + exit.Started.Local().Format(time.DateTime) + ", ended itself " +
+			said := "started " + exit.Started.Local().Format(time.DateTime) + ", exited " +
 				cmp.Or(exit.Exited, exit.Found).Local().Format(time.DateTime)
 			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said,
 				Notes: []string{exit.Why() + "."}})
@@ -118,8 +115,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Logs, Rows: append([]status.Row{files}, rows...)}}
 }
 
-// terminal returns the On the terminal setting. For Auto, it adds what the terminal shows in this process at the current Detail level:
-// the whole log, only warnings and errors, or nothing
+// terminal formats the Terminal output setting, including the effective level for Auto.
 func (r report) terminal(cfg *config.Config) string {
 	said := status.Chosen(cfg, logsconfig.Terminal)
 	if cfg.GetString(logsconfig.Terminal) != logsconfig.Auto {
@@ -127,21 +123,20 @@ func (r report) terminal(cfg *config.Config) string {
 	}
 	switch some, all := r.logs.Shown(cfg); {
 	case all:
-		return said + ", which shows the whole log now"
+		return said + " (full log)"
 	case some:
-		return said + ", which shows warnings and errors now"
+		return said + " (warnings and errors)"
 	}
-	return said + ", which shows nothing now"
+	return said + " (disabled)"
 }
 
-// apart lists in words the parts that also write their records to a separate file
+// apart joins configured component log names into a comma-separated list.
 func apart(cfg *config.Config) string {
 	parts := slices.Sorted(slices.Values(cfg.GetStringSlice(logsconfig.Apart)))
 	return strings.Join(parts, ", ")
 }
 
-// Logs returns the logs that the debug report carries: the icebath log in full and the last warnings and errors, for the profile and for
-// the shared folder, and the end of the crash reports
+// Logs returns the log files included in a debug report.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	mine, own := r.logs.FolderOf(cfg.Profile()), r.logs.Folder()
 	out := []status.Log{
@@ -149,8 +144,8 @@ func (r report) Logs(cfg *config.Config) []status.Log {
 		{Title: "Warnings and errors", Path: filepath.Join(mine, logs.Errors), Lines: 100},
 	}
 	if own != mine {
-		out = append(out, status.Log{Title: "icebath, of no profile", Path: filepath.Join(own, logs.Main), Whole: true},
-			status.Log{Title: "Warnings and errors, of no profile", Path: filepath.Join(own, logs.Errors), Lines: 100})
+		out = append(out, status.Log{Title: "icebath (shared)", Path: filepath.Join(own, logs.Main), Whole: true},
+			status.Log{Title: "Warnings and errors (shared)", Path: filepath.Join(own, logs.Errors), Lines: 100})
 	}
 	return append(out, status.Log{Title: "Crash reports", Path: filepath.Join(own, logs.Crashes), Lines: 200})
 }

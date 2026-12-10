@@ -23,43 +23,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a post holds on a server that has not said, which every server takes. Most files one post carries. And most buttons a question
-// is offered with, past which its choices are a menu, as the server draws a row of buttons of the width of the post
+// Default post length limit, max attachments per post, and max inline buttons before switching to a select menu.
 const (
 	safeLimit    = 4000
 	filesPerPost = 5
 	mostButtons  = 5
 )
 
-// A picture written into Markdown, which Mattermost shows best as its bare address, previewed under the post
+// Matches Markdown images so Mattermost renders them as bare previewed URLs.
 var picture = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
 
-// Writes the Markdown of a reply as Mattermost shows it: a picture as its bare address, and the rest as it was written, but for what
-// Mattermost has no way for, such as a line of small type, which is written as a plain line
+// render converts Markdown to Mattermost formatting with bare image URLs.
 func render(markdown string) string {
 	return markup.Render(picture.ReplaceAllString(markdown, "$2"), markup.Native)
 }
 
-// Longest a call of the server may take, and how long what it tells of a user is remembered
+// API request timeout and cached user lookup TTL.
 const (
 	callLimit = 30 * time.Second
 	knownFor  = 30 * time.Minute
 )
 
-// How long the socket may stay silent before it counts as fallen, the server sending a ping well within that
+// WebSocket idle read timeout (well above Mattermost's ping interval).
 const silence = 2 * time.Minute
 
-// How often a call the server turns away for coming too often is made, and the longest wait it may ask for that is waited out here
+// Rate-limit retry attempts and max Retry-After duration to sleep inline.
 const (
 	throttleTries = 3
 	throttleWait  = 30 * time.Second
 )
 
-const hint = "You are on Mattermost. Markdown renders in full: bold, italic, struck text, headings, lists, quotes, links, tables, code " +
-	"and blocks of code with a language for highlighting. To send a file, put MEDIA:/absolute/path on its own line, and it is " +
-	"attached to the post."
+const hint = "You are on Mattermost. Full Markdown is supported (bold, italic, strikethrough, headings, lists, blockquotes, links, " +
+	"tables, inline code, and syntax-highlighted code blocks). To send a file, put MEDIA:/absolute/path on its own line to attach it " +
+	"to the post."
 
-// Most a post holds on each server, by its address, as the server said when a bot of a profile last connected to it
+// Cached server MaxPostSize values keyed by server base URL.
 var limits = struct {
 	sync.Mutex
 	of map[string]int
@@ -84,19 +82,18 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// Address of the server the profile names, without the slash at its end
+// server returns the normalized Mattermost server base URL.
 func server(cfg *config.Config) string {
 	return strings.TrimRight(strings.TrimSpace(cfg.GetString(mattermostconfig.URL)), "/")
 }
 
-// Whether the profile's prompts and questions have buttons and menus, which only a profile whose server posts their presses to icebath
-// has. Every other answers by reactions, keycaps and words
+// choicesOf reports interactive button/menu support when PublicURL is configured; otherwise reactions are used.
 func choicesOf(cfg *config.Config) (bool, int, bool) {
 	pressable := actionsOf(cfg) != ""
 	return pressable, mostButtons, pressable
 }
 
-// Most a post holds on the server of the profile, as the server said when the bot last connected to it
+// limitOf returns the cached MaxPostSize for the configured Mattermost server, or safeLimit.
 func limitOf(cfg *config.Config) int {
 	limits.Lock()
 	defer limits.Unlock()
@@ -106,19 +103,17 @@ func limitOf(cfg *config.Config) int {
 	return safeLimit
 }
 
-// A profile's bot on a Mattermost server
+// bot manages a Mattermost bot connection.
 type bot struct {
 	link        *gateway.Link
 	base, token string
 	client      *http.Client
-	// Who the bot is on the server
+	// Bot user ID and username.
 	id, username string
 
 	mu     sync.Mutex
 	people map[string]known
-	// Tokens the server sends with the slash commands of the bot, the addresses that show the answer of a command typed lately to the
-	// one who typed it alone, by the id the command came in under, the presses whose answer the server waits for, by their token, and
-	// the threads found gone, whose first post was taken out
+	// Slash command tokens, response_url map, pending button presses, and deleted thread root IDs.
 	tokens  map[string]bool
 	answers map[string]string
 	presses map[string]*waiting
@@ -142,7 +137,7 @@ type user struct {
 	Bot       bool   `json:"is_bot"`
 }
 
-// A post as the server keeps it
+// Mattermost post API object.
 type post struct {
 	ID       string         `json:"id"`
 	UserID   string         `json:"user_id"`
@@ -163,7 +158,7 @@ type post struct {
 	} `json:"metadata"`
 }
 
-// A mark someone set on a post or took off it
+// Mattermost reaction event payload.
 type reaction struct {
 	User    string `json:"user_id"`
 	Post    string `json:"post_id"`
@@ -171,8 +166,7 @@ type reaction struct {
 	Channel string `json:"channel_id"`
 }
 
-// connect signs the bot in, reads the server's post length limit, accepts the server's posts on the bot's own port when the profile sets an
-// actions listener, and opens the server's socket, which stays open until the connection ends
+// connect authenticates the bot, loads server limits, starts any standalone action listener, and opens the WebSocket loop.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	b := &bot{link: link, base: server(link.Config), token: strings.TrimSpace(link.Config.GetString(mattermostconfig.Token)),
 		client: link.Client(0), people: map[string]known{}, tokens: map[string]bool{}, answers: map[string]string{},
@@ -180,13 +174,13 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	var me user
 	if err := b.call(ctx, http.MethodGet, "/users/me", nil, &me); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status == http.StatusUnauthorized {
-			return nil, errors.New("The Mattermost server does not take the bot's token. Copy it again into Token in /settings mattermost.")
+			return nil, errors.New("Mattermost rejected the bot token. Update Token in /settings mattermost.")
 		}
 		if wait, limited := throttled(err); limited {
-			return nil, &gateway.Later{Err: fmt.Errorf("The Mattermost server at %s is rate limiting the bot for %s.", b.base,
+			return nil, &gateway.Later{Err: fmt.Errorf("Mattermost server at %s is rate-limiting requests for %s.", b.base,
 				strs.Span(wait)), Until: time.Now().Add(wait)}
 		}
-		return nil, fmt.Errorf("The Mattermost server at %s could not be reached: %w", b.base, err)
+		return nil, fmt.Errorf("Unable to reach Mattermost server at %s: %w", b.base, err)
 	}
 	b.id, b.username = me.ID, me.Username
 	b.configured(ctx)
@@ -206,7 +200,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	b.learn(ctx)
 	conn, err := b.open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("The Mattermost server socket could not be opened: %w", err)
+		return nil, fmt.Errorf("Failed to connect to Mattermost WebSocket: %w", err)
 	}
 	running, stop := context.WithCancel(link.Context())
 	b.stop = stop
@@ -221,7 +215,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			}
 			return b.open(ctx)
 		}, b.listen, func(err error, wait time.Duration) {
-			link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The Mattermost server socket dropped")
+			link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Mattermost WebSocket disconnected")
 		})
 		if err != nil {
 			link.Lost(err)
@@ -230,11 +224,11 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return b, nil
 }
 
-// Reads how long a post may be on the server, which the replies of every profile that names the server are split to
+// configured queries and caches MaxPostSize from the Mattermost client config endpoint.
 func (b *bot) configured(ctx context.Context) {
 	var told map[string]string
 	if err := b.call(ctx, http.MethodGet, "/config/client?format=old", nil, &told); err != nil {
-		b.link.Log().Debug().Err(err).Msg("The Mattermost server did not return its post length limit")
+		b.link.Log().Debug().Err(err).Msg("Failed to fetch Mattermost max post length")
 		return
 	}
 	if most, err := strconv.Atoi(strings.TrimSpace(told["MaxPostSize"])); err == nil && most > 0 {
@@ -244,7 +238,7 @@ func (b *bot) configured(ctx context.Context) {
 	}
 }
 
-// Opens the server's socket and signs in on it
+// open dials the Mattermost WebSocket and sends the authentication challenge.
 func (b *bot) open(ctx context.Context) (*websocket.Conn, error) {
 	address := "ws" + strings.TrimPrefix(b.base, "http") + "/api/v4/websocket"
 	conn, err := wire.Dial(ctx, b.link.Env(), address, nil)
@@ -259,7 +253,7 @@ func (b *bot) open(ctx context.Context) (*websocket.Conn, error) {
 	return conn, nil
 }
 
-// Reads what the socket tells until it falls
+// listen reads WebSocket events until the connection closes.
 func (b *bot) listen(_ context.Context, conn *websocket.Conn) error {
 	for {
 		conn.SetReadDeadline(time.Now().Add(silence))
@@ -283,8 +277,7 @@ func (b *bot) listen(_ context.Context, conn *websocket.Conn) error {
 			return err
 		}
 		if event.Error != nil && event.Error.Status == http.StatusUnauthorized {
-			return &wire.Fatal{Err: errors.New("The Mattermost server took the bot's token away. Copy a new one into Token in /settings " +
-				"mattermost.")}
+			return &wire.Fatal{Err: errors.New("Mattermost revoked the bot token. Update Token in /settings mattermost.")}
 		}
 		var p post
 		switch event.Event {
@@ -296,13 +289,13 @@ func (b *bot) listen(_ context.Context, conn *websocket.Conn) error {
 			json.Unmarshal([]byte(event.Data.Mentions), &mentions)
 			b.arrived(p, event.Data.ChannelType, event.Data.ChannelName, mentions, false)
 		case "post_edited", "post_deleted":
-			// Word that a post was changed or taken back says nothing of its channel but the id, so what kind the channel is gets asked
+			// Edit/delete events omit channel type and display name, so resolve channel metadata asynchronously.
 			if json.Unmarshal([]byte(event.Data.Post), &p) != nil || p.ID == "" || p.Channel == "" {
 				continue
 			}
 			go b.altered(p, event.Event == "post_deleted")
 		case "reaction_added", "reaction_removed":
-			// The bot's own marks are the host's doing, which it has no need to hear of
+			// Ignore reactions added or removed by the bot itself.
 			var r reaction
 			if json.Unmarshal([]byte(event.Data.Reaction), &r) != nil || r.Post == "" || r.User == "" || r.User == b.id {
 				continue
@@ -312,7 +305,7 @@ func (b *bot) listen(_ context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// The chat of a channel as the server tells it, otherwise one of several people, where nothing answers a post that does not name the bot
+// place returns gateway.Chat metadata for channel, falling back to a generic channel if Describe fails.
 func (b *bot) place(ctx context.Context, channel string) gateway.Chat {
 	place, err := b.Describe(ctx, channel)
 	if err != nil {
@@ -321,7 +314,7 @@ func (b *bot) place(ctx context.Context, channel string) gateway.Chat {
 	return place
 }
 
-// Tells the host of a post its writer changed, as it stands now, or of one that was taken back
+// altered forwards post edits and deletions to the gateway link.
 func (b *bot) altered(p post, gone bool) {
 	asking, cancel := context.WithTimeout(b.link.Context(), callLimit)
 	defer cancel()
@@ -334,14 +327,13 @@ func (b *bot) altered(p post, gone bool) {
 	b.arrived(p, kind, place.Title, nil, true)
 }
 
-// Tells the host of a mark someone set on a post or took off it, in the channel of the post and the thread it is in, which the post read
-// from the server tells
+// reacted resolves channel and thread context for a reaction event and forwards it to the gateway link.
 func (b *bot) reacted(r reaction, removed bool) {
 	asking, cancel := context.WithTimeout(b.link.Context(), callLimit)
 	defer cancel()
 	var on post
 	if err := b.call(asking, http.MethodGet, "/posts/"+url.PathEscape(r.Post), nil, &on); err != nil {
-		b.link.Log().Debug().Str("post", r.Post).Err(err).Msg("The post a mark was set on could not be read")
+		b.link.Log().Debug().Str("post", r.Post).Err(err).Msg("Failed to fetch post for reaction event")
 	}
 	channel := strs.Filled(r.Channel, on.Channel)
 	if channel == "" {
@@ -353,7 +345,7 @@ func (b *bot) reacted(r reaction, removed bool) {
 		Reaction: &gateway.Reaction{Message: r.Post, Emoji: emojiOf(r.Emoji), Removed: removed}})
 }
 
-// The thread a post is in, none for a post of the channel itself or one that can't be read
+// threadOf returns the root_id of post id, or "" if it is a top-level post or lookup fails.
 func (b *bot) threadOf(ctx context.Context, id string) string {
 	var p post
 	if id == "" || b.call(ctx, http.MethodGet, "/posts/"+url.PathEscape(id), nil, &p) != nil {
@@ -362,11 +354,10 @@ func (b *bot) threadOf(ctx context.Context, id string) string {
 	return p.Root
 }
 
-// A name that calls someone in a post
+// Pattern matching @username mentions in post text.
 var called = regexp.MustCompile(`(^|\s)@([a-zA-Z0-9._-]+)`)
 
-// Hands a post people wrote to the host: the bot's own and the notes the server writes into a channel are left out. Edited says its
-// writer changed it since it was first handed over
+// arrived converts an incoming Mattermost post into a gateway.Message, filtering self and system posts.
 func (b *bot) arrived(p post, kind, title string, mentions []string, edited bool) {
 	if p.UserID == b.id || p.Type != "" || p.ID == "" {
 		return
@@ -391,7 +382,7 @@ func (b *bot) arrived(p post, kind, title string, mentions []string, edited bool
 			out.Others = true
 		}
 	}
-	// The name that calls the bot is no part of what the user asks, nor is the comma or colon that follows it at the start
+	// Strip bot @mentions and leading punctuation from the message text.
 	out.Text = strings.TrimLeft(called.ReplaceAllStringFunc(p.Message, func(mention string) string {
 		if name := called.FindStringSubmatch(mention)[2]; strings.EqualFold(strings.TrimRight(name, "."), b.username) {
 			out.Mentioned = true
@@ -421,7 +412,7 @@ func (b *bot) arrived(p post, kind, title string, mentions []string, edited bool
 	b.link.Receive(out)
 }
 
-// The user of the id as the server knows them
+// person fetches and caches Mattermost user metadata.
 func (b *bot) person(id string) gateway.Person {
 	b.mu.Lock()
 	found, ok := b.people[id]
@@ -447,13 +438,12 @@ func (b *bot) person(id string) gateway.Person {
 	return person
 }
 
-// What every call of the server's API carries: the bot's token
+// header returns the Bearer authorization header for Mattermost API calls.
 func (b *bot) header() http.Header {
 	return http.Header{"Authorization": {"Bearer " + b.token}}
 }
 
-// Calls the server's API with a JSON body, none for nil, the answer read into out. A call the server turns away for coming too often is
-// made again once the wait it names is over, where that is soon
+// call sends an authenticated Mattermost API v4 request, retrying short rate limits.
 func (b *bot) call(ctx context.Context, method, path string, body, out any) error {
 	for tries := 1; ; tries++ {
 		asking, cancel := context.WithTimeout(ctx, callLimit)
@@ -469,7 +459,7 @@ func (b *bot) call(ctx context.Context, method, path string, body, out any) erro
 	}
 }
 
-// How long the server asks to be left alone, for a call it turned away for coming too often: the seconds it names, at least one
+// throttled extracts the retry duration from a 429 Too Many Requests response.
 func throttled(err error) (time.Duration, bool) {
 	failed, ok := errors.AsType[*wire.Error](err)
 	if !ok || failed.Status != http.StatusTooManyRequests {
@@ -483,18 +473,17 @@ func throttled(err error) (time.Duration, bool) {
 	return time.Second, true
 }
 
-// Wraps a refusal no later try mends, a channel or a post that is gone or one the bot may not write in, so the host gives the message up,
-// and says how long the server asks to be left alone for a call it turned away for coming too often
+// settled wraps permanent 403/404 errors as non-retryable and formats 429 rate-limit messages.
 func settled(err error) error {
 	if wait, limited := throttled(err); limited {
-		return fmt.Errorf("The Mattermost server is rate limiting the bot for %s: %w", strs.Span(wait), err)
+		return fmt.Errorf("Mattermost rate limit active for %s: %w", strs.Span(wait), err)
 	}
 	if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusNotFound) {
 		var said struct {
 			Message string `json:"message"`
 		}
 		json.Unmarshal([]byte(failed.Body), &said)
-		return gateway.Refuse(fmt.Errorf("Mattermost refused it: %s", strs.Filled(said.Message, http.StatusText(failed.Status))))
+		return gateway.Refuse(fmt.Errorf("Mattermost rejected the request: %s", strs.Filled(said.Message, http.StatusText(failed.Status))))
 	}
 	return err
 }
@@ -512,7 +501,7 @@ func (b *bot) Close() error {
 	return nil
 }
 
-// What the server knows of a channel
+// Describe fetches metadata for a Mattermost channel ID.
 func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	var channel struct {
 		ID      string `json:"id"`

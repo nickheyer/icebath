@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access ntfy has: a topic tells nothing of who publishes to it, so the topic itself stands for the sender
+// Access control shape for ntfy topics.
 var Shape = access.Shape{Env: "NTFY", ID: "the name of a topic"}
 
 func Register(cfg *config.Config) {

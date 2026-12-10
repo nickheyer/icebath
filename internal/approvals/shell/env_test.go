@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Words of the command as the carrier walk hands them to EnvSplit
+// envTokens splits a command into segment tokens for EnvSplit tests.
 func envTokens(t *testing.T, command string) []string {
 	t.Helper()
 	tokens, ok := SegmentTokens(command, 0)
@@ -57,7 +57,7 @@ func TestSplitEnvReadsEnvsOwnQuotesAndEscapes(t *testing.T) {
 		{"printf ok # bash -c sudo", []string{"printf", "ok"}},
 		{`printf %s \${IGNORED}`, []string{"printf", "%s", "${IGNORED}"}},
 		{`"it's"`, []string{"it's"}},
-		// Bytes that are no UTF-8 reach the word as they are
+		// Bytes that are not valid UTF-8 are preserved verbatim.
 		{"a\xffb c", []string{"a\xffb", "c"}},
 	}
 	for _, c := range cases {
@@ -68,7 +68,7 @@ func TestSplitEnvReadsEnvsOwnQuotesAndEscapes(t *testing.T) {
 	}
 	for _, payload := range []string{"${NAME}", `"${NAME}"`, `"a\cb"`, `a\qb`, "'unclosed", `a\`, `"a`, "$"} {
 		if got, ok := SplitEnv(payload); ok {
-			t.Errorf("SplitEnv(%q) = %q, want it refused", payload, got)
+			t.Errorf("SplitEnv(%q) = %q, want failure", payload, got)
 		}
 	}
 }
@@ -83,25 +83,25 @@ func TestSplitEnvUnresolvedKeepsExpansionsAsData(t *testing.T) {
 		{"${SYNTHETIC}", []string{}},
 		{"${SYNTHETIC}sudo -n id -u", []string{"sudo", "-n", "id", "-u"}},
 		{"${SYNTHETIC}${OTHER}sudo -n id -u", []string{"sudo", "-n", "id", "-u"}},
-		// env ignores a comment word and everything after \c, so a bare $ there is no error
+		// env ignores comments and text after \c, so a bare $ there is valid.
 		{"${SYNTHETIC} sudo -n id -u # $IGNORED", []string{"sudo", "-n", "id", "-u"}},
 		{`${SYNTHETIC} sudo -n id -u \c $IGNORED`, []string{"sudo", "-n", "id", "-u"}},
 		{"su${SYNTHETIC}do -n id -u", []string{"sudo", "-n", "id", "-u"}},
-		// env reads on past an assignment, and the empty expansion after it vanishes
+		// env skips assignments and empty expansions before the executable.
 		{"A=${SYNTHETIC} ${OTHER} sudo -n id -u", []string{"sudo", "-n", "id", "-u"}},
 		{`"${SYNTHETIC}sudo" -n id -u`, []string{"sudo", "-n", "id", "-u"}},
 		{`${SYNTHETIC}""sudo -n id -u`, []string{"sudo", "-n", "id", "-u"}},
-		// A NUL, digits and a NUL written in the string are data: a number past the last expansion stands for nothing
+		// Literal NUL-delimited digits out of range expand to empty strings.
 		{"${SYNTHETIC} sudo \x009\x00", []string{"sudo", ""}},
 		{"${A} ${B} sudo x\x00" + string(rune(0x661)) + "\x00y", []string{"sudo", "x${B}y"}},
 		{"${A} sudo \x00" + string(rune(0x663)) + "\x00", []string{"sudo", ""}},
-		// A quote keeps a word whose expansions are empty
+		// Quotes preserve words with empty expansions.
 		{`"${SYNTHETIC}" sudo -n id`, []string{"${SYNTHETIC}", "sudo", "-n", "id"}},
 		{`${SYNTHETIC}"" sudo -n id -u`, []string{"${SYNTHETIC}", "sudo", "-n", "id", "-u"}},
 		{`''${SYNTHETIC} sudo -n id -u`, []string{"${SYNTHETIC}", "sudo", "-n", "id", "-u"}},
 		{`${SYNTHETIC}""${OTHER} sudo -n id -u`, []string{"${SYNTHETIC}${OTHER}", "sudo", "-n", "id", "-u"}},
 		{"'${SYNTHETIC}' sudo", []string{"${SYNTHETIC}", "sudo"}},
-		// A separator after an expansion is data of its word
+		// Separators after an expansion remain part of the same word.
 		{"true ${SYNTHETIC}; sudo -n id", []string{"true", "${SYNTHETIC};", "sudo", "-n", "id"}},
 		{`printf %s \${IGNORED} sudo`, []string{"printf", "%s", "${IGNORED}", "sudo"}},
 	}
@@ -113,21 +113,21 @@ func TestSplitEnvUnresolvedKeepsExpansionsAsData(t *testing.T) {
 	}
 	for _, payload := range []string{"$SYNTHETIC sudo", "${1} sudo", "${A sudo", "'${A} sudo", `${A}\`, `"${A}\c"`, `${A} \q`} {
 		if got, ok := (Lexer{}).SplitEnvUnresolved(payload); ok {
-			t.Errorf("SplitEnvUnresolved(%q) = %q, want it refused", payload, got)
+			t.Errorf("SplitEnvUnresolved(%q) = %q, want failure", payload, got)
 		}
 	}
 }
 
 func TestSplitEnvUnresolvedChargesThePayloadAndTheMarkedString(t *testing.T) {
-	// Both readings of a string with no expansion cost its length, so half the budget of an empty command is exactly spent
+	// Both passes charge the payload length, so half the empty-command budget is the exact threshold.
 	half := MaxScanUnits / 2
 	l := New("")
 	if err := l.Run(func() { l.SplitEnvUnresolved(strings.Repeat("a", half)) }); err != nil {
-		t.Fatalf("a string of %d characters spent the budget: %v", half, err)
+		t.Fatalf("string of %d chars exceeded budget: %v", half, err)
 	}
 	l = New("")
 	if err := l.Run(func() { l.SplitEnvUnresolved(strings.Repeat("a", half+1)) }); !errors.Is(err, ErrSpent) {
-		t.Fatalf("a string of %d characters gave %v, want %v", half+1, err, ErrSpent)
+		t.Fatalf("string of %d chars returned %v, want %v", half+1, err, ErrSpent)
 	}
 }
 
@@ -182,13 +182,13 @@ func TestEnvSplitProjectsTheCommandEnvRuns(t *testing.T) {
 		{"env -i echo --split-string reboot", "", false},
 		{"env FOO=1 echo --split-string reboot", "", false},
 		{"env -i", "", false},
-		// An empty split string runs nothing, which is a projection of its own
+		// Empty split strings execute nothing.
 		{"env -S", "", true},
 		{"env -S ''", "", true},
-		// Literal separators stay quoted: only a real shell -c carrier turns them into code
+		// Literal separators stay quoted so only shell -c turns them into code.
 		{"env -S 'printf %s; sudo -n id'", "printf '%s;' sudo -n id", true},
 		{"env -S 'printf %s' 'sudo -n id'", "printf %s 'sudo -n id'", true},
-		// The literal projection reads no ${NAME}
+		// Literal EnvSplit does not evaluate ${NAME}.
 		{"env -S '${SYNTHETIC}' sudo -n id -u", "", false},
 	}
 	for _, c := range cases {
@@ -199,7 +199,7 @@ func TestEnvSplitProjectsTheCommandEnvRuns(t *testing.T) {
 	}
 	got, ok := Lexer{}.EnvSplit([]string{"env", "-S", `"it's"`}, false, nil)
 	if want := `'it'"'"'s'`; !ok || got != want {
-		t.Errorf(`EnvSplit of a split string "it's" = %q, %v, want %q`, got, ok, want)
+		t.Errorf(`EnvSplit("it's") = %q, %v, want %q`, got, ok, want)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestEnvSplitUnresolvedReadsTheExecutableEnvRuns(t *testing.T) {
 		{"env -S 'true ${SYNTHETIC}; sudo -n id'", "true '${SYNTHETIC};' sudo -n id", true},
 		{"env -S '$SYNTHETIC sudo -n id'", "", false},
 		{"env -S 'printf %s \\${IGNORED} sudo'", "printf %s '${IGNORED}' sudo", true},
-		// Eight re-readings of a leading option are still read through
+		// Up to eight nested leading-option splits are evaluated.
 		{"env " + strings.Repeat("-S '${SYNTHETIC}' ", 8) + "-S 'sudo -n id -u'", "sudo -n id -u", true},
 	}
 	for _, c := range cases {
@@ -232,19 +232,19 @@ func TestEnvSplitUnresolvedReadsTheExecutableEnvRuns(t *testing.T) {
 
 func TestEnvSplitCapsTheReadingsOfLeadingOptions(t *testing.T) {
 	tokens := envTokens(t, "env "+strings.Repeat("-S '${SYNTHETIC}' ", 9)+"-S 'sudo -n id -u'")
-	// The ninth reading still starts with an option: it goes to capped, and the reading before it is what env is read to run
+	// The ninth split still starts with an option, so it is recorded in capped.
 	var capped []string
 	got, ok := Lexer{}.EnvSplit(tokens, true, &capped)
 	if want := `-S '${SYNTHETIC}' -S 'sudo -n id -u'`; !ok || got != want {
-		t.Errorf("EnvSplit past the cap = %q, %v, want %q", got, ok, want)
+		t.Errorf("EnvSplit past cap = %q, %v, want %q", got, ok, want)
 	}
 	if want := []string{`-S 'sudo -n id -u'`}; !slices.Equal(capped, want) {
 		t.Errorf("capped = %q, want %q", capped, want)
 	}
-	// Without a cap to fill, the last reading is joined as it is
+	// When capped is nil, the final split is joined directly.
 	got, ok = Lexer{}.EnvSplit(tokens, true, nil)
 	if want := `-S 'sudo -n id -u'`; !ok || got != want {
-		t.Errorf("EnvSplit past the cap without capped = %q, %v, want %q", got, ok, want)
+		t.Errorf("EnvSplit past cap (nil capped) = %q, %v, want %q", got, ok, want)
 	}
 }
 
@@ -252,7 +252,7 @@ func TestDecimalDigitReadsEveryScriptAsPythonDoes(t *testing.T) {
 	cases := map[rune]int{
 		'0': 0, '7': 7, 'a': -1, '-': -1,
 		0x661: 1, 0x669: 9, 0xff13: 3, 0x1d7ce: 0, 0x1d7d8: 0, 0x1d7e1: 9, 0x116da: 0, 0x116e3: 9,
-		// Superscripts are digits to str.isdigit but no decimal digits, and U+11DE0 is a digit CPython does not know
+		// Superscripts and CPython-unsupported digits are not treated as decimal digits.
 		0xb2: -1, 0x2460: -1, 0x11de0: -1,
 	}
 	for r, want := range cases {

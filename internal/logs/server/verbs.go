@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the log of every record, which a read naming none reads
+// mainLog is the default log name when none is specified.
 const mainLog = "icebath"
 
-// Records a read gives at most, and as many as each place shows when none are asked for: a read of the service, the terminal app, any other place
+// Default and maximum line counts for log reads across callers.
 const (
 	linesMost    = 5000
 	defaultLines = 500
@@ -31,27 +31,27 @@ const (
 	chatLines    = 30
 )
 
-// The words of /logs as the sessions and the chat apps run them, answered in text a user reads
+// Verbs implements /logs commands and shared log read queries.
 type Verbs struct {
 	config *config.Config
 	logs   *logs.Logs
 }
 
-// Who runs words of /logs
+// From describes the caller context for a /logs invocation.
 type From struct {
-	// Settings of the session the words were typed in, of its profile
+	// Config is the active profile's configuration.
 	Config *config.Config
-	// Typed in the terminal app, on the computer icebath runs on, where every log of the profile and of the icebath folder is read
+	// Here indicates the local terminal app, granting access to shared and profile logs.
 	Here bool
-	// A person a chat app limits to some of its commands
+	// Limited restricts remote non-admin users from reading logs.
 	Limited bool
 }
 
-// What /logs takes
+// usage describes /logs flags and positional arguments.
 const usage = "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] [--search <words>] [--older]"
 
-// The words of /logs a user uses, each with what it does
-const guide = "**/logs** — read icebath and service logs.\n" +
+// guide is the help response returned by /logs help.
+const guide = "**/logs** - read icebath and service logs.\n" +
 	"\n" +
 	"  `/logs`                  Recent icebath log entries\n" +
 	"  `/logs list`             Log files, sizes and modification times\n" +
@@ -65,21 +65,21 @@ const guide = "**/logs** — read icebath and service logs.\n" +
 	"\n" +
 	"In chat apps, only command admins can read logs, limited to this profile. Secrets, email addresses and phone numbers are masked. Use the terminal app's Logs screen to follow live output."
 
-// What words of /logs ask for
+// Asked stores parsed arguments for a /logs command.
 type Asked struct {
-	// The list of the logs rather than the records of one
+	// List requests the log file catalog instead of reading log entries.
 	List bool
-	// Log named, the log of icebath when empty
+	// File specifies the target log, defaulting to mainLog when empty.
 	File string
-	// Records asked for, the place's own count when zero
+	// Count sets the maximum lines to return, defaulting per caller when zero.
 	Count int
-	// The files the log turned over to are read too
+	// Older includes rotated log files in the query.
 	Older bool
-	// Filter as the words give it: a level, a part, a session, a time and words
+	// Filter criteria for log entries.
 	Level, Component, Session, Since, Search string
 }
 
-// Reads the words of /logs. A usage error a user reads for words it does not take
+// Ask parses a /logs command line into Asked.
 func Ask(line string) (Asked, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -95,7 +95,7 @@ func Ask(line string) (Asked, error) {
 	if lines := given.Value("lines"); lines != "" {
 		n, err := strconv.Atoi(lines)
 		if err != nil || n <= 0 {
-			return Asked{}, given.Wrong("--lines takes a count of records, such as 50.")
+			return Asked{}, given.Wrong("--lines requires a positive integer count, such as 50.")
 		}
 		asked.Count = n
 	}
@@ -109,19 +109,19 @@ func Ask(line string) (Asked, error) {
 		case asked.File == "" && !asked.List:
 			asked.File = word
 		default:
-			return Asked{}, given.Wrong("/logs reads one log at a time, so " + strs.Typed(word) + " is a word too many.")
+			return Asked{}, given.Wrong("/logs reads one log at a time: unexpected argument " + strs.Typed(word) + ".")
 		}
 	}
 	return asked, nil
 }
 
-// The filter the words ask for. An error a user reads for a level or a time they say wrong
+// filter converts Asked filter fields into a logs.Filter.
 func (a Asked) filter() (logs.Filter, error) {
 	filter := logs.Filter{Component: strings.TrimSpace(a.Component), Session: strings.TrimSpace(a.Session), Search: a.Search}
 	if strings.TrimSpace(a.Level) != "" {
 		level, ok := logs.Weight(a.Level)
 		if !ok {
-			return logs.Filter{}, fmt.Errorf("%s is not a level. Use debug, info, warn or error.", strconv.Quote(a.Level))
+			return logs.Filter{}, fmt.Errorf("%s is not a valid log level. Use debug, info, warn, or error.", strconv.Quote(a.Level))
 		}
 		filter.Level = level
 	}
@@ -135,8 +135,7 @@ func (a Asked) filter() (logs.Filter, error) {
 	return filter, nil
 }
 
-// What a read found: the log, the words as they came to, its records, whether more pass before them, and where following it goes on from
-// in each of its files
+// reading captures the matched log, effective query, records, truncation flag, and file offsets.
 type reading struct {
 	file    logs.Log
 	asked   Asked
@@ -145,19 +144,18 @@ type reading struct {
 	ends    []int64
 }
 
-// Reads the records the words ask for of a log of the profile of the settings: here, on the computer icebath runs on, every log; from
-// elsewhere only the files inside the folder of the profile. Count is the place's own for words that ask for none
+// read queries records from the target log, restricting remote callers to files inside the profile folder.
 func (v *Verbs) read(cfg *config.Config, asked Asked, here bool, count int) (reading, error) {
 	name := cmp.Or(strings.TrimSpace(asked.File), mainLog)
 	file, found := v.logs.Find(cfg, name)
 	if !found {
-		return reading{}, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no log named %s. /logs list shows the logs for the "+
-			"profile %s.", strs.Typed(name), cfg.Profile()))
+		return reading{}, connect.NewError(connect.CodeNotFound, fmt.Sprintf("Log %s not found. Run /logs list to see logs for profile %s.",
+			strs.Typed(name), cfg.Profile()))
 	}
 	if !here {
 		if file, found = logs.Inside(cfg, file); !found {
-			return reading{}, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is stored outside the profile's folder, so it "+
-				"can only be read in the terminal app on icebath's own computer.", file.Title))
+			return reading{}, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is outside the profile folder and can only be "+
+				"read in the local terminal app.", file.Title))
 		}
 	}
 	filter, err := asked.filter()
@@ -185,9 +183,7 @@ func (v *Verbs) read(cfg *config.Config, asked Asked, here bool, count int) (rea
 	return reading{file: file, asked: asked, records: records, cut: cut, ends: ends}, nil
 }
 
-// Run runs a /logs line and returns its answer, or an error the user reads. Outside the terminal app, the logs are read only when the
-// settings allow it, only by a user allowed to run every command there, only from the profile's folder, and with every secret, email
-// address and phone number masked.
+// Run executes a /logs command and returns formatted output, enforcing remote admin access and secret redaction outside the terminal app.
 func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -199,11 +195,11 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	cfg := from.Config
 	if !from.Here {
 		if cfg.GetString(logsconfig.Chats) == logsconfig.Nobody {
-			return "", errors.New("Logs can only be read in the terminal app on icebath's own computer. Read from other places under Logs in " +
-				"/settings lets the command admins read them here.")
+			return "", errors.New("Logs can only be read in the local terminal app. Enable Remote access under Logs in /settings to allow " +
+				"command admins to read them here.")
 		}
 		if from.Limited {
-			return "", errors.New("Only the command admins may read the logs here.")
+			return "", errors.New("Only command admins can read logs here.")
 		}
 	}
 	asked, err := Ask(line)
@@ -227,14 +223,14 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	return v.shown(cfg, from.Here, read), nil
 }
 
-// shown returns a read's records as a reply: what was read, then one line per record. A chat app splits a long reply into several messages.
+// shown formats log read results as markdown, masking secrets and personal identifiers when not running locally.
 func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	head := "**" + read.file.Title + "**, " + described(read)
 	if len(read.records) == 0 {
 		if read.file.Written.IsZero() {
-			return head + "\n\nNothing is written in it yet."
+			return head + "\n\nLog is empty."
 		}
-		return head + "\n\nNo record matches."
+		return head + "\n\nNo matching records."
 	}
 	lines := make([]string, len(read.records))
 	for i, record := range read.records {
@@ -246,11 +242,11 @@ func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	return head + "\n```\n" + redact.Shared(strings.Join(lines, "\n"), v.logs.Known(cfg)...) + "\n```"
 }
 
-// What a read read, in words: how many records and which
+// described summarizes the active query filters and record count for the response header.
 func described(read reading) string {
-	said := "the last " + strs.Count(len(read.records), "record")
+	said := "last " + strs.Count(len(read.records), "record")
 	if read.asked.Older {
-		said += " of it and the files it turned over to"
+		said += " including rotated files"
 	}
 	if level := read.asked.Level; level != "" {
 		if weight, ok := logs.Weight(level); ok {
@@ -258,22 +254,21 @@ func described(read reading) string {
 		}
 	}
 	if part := strings.TrimSpace(read.asked.Component); part != "" {
-		said += ", of " + part
+		said += ", component " + part
 	}
 	if session := strings.TrimSpace(read.asked.Session); session != "" {
-		said += ", of the session " + session
+		said += ", session " + session
 	}
 	if since := strings.TrimSpace(read.asked.Since); since != "" {
 		said += ", since " + since
 	}
 	if search := strings.TrimSpace(read.asked.Search); search != "" {
-		said += ", holding " + strconv.Quote(search)
+		said += ", matching " + strconv.Quote(search)
 	}
 	return said
 }
 
-// list returns the profile's logs as a reply, each with its size and last write time: every log when here is true, otherwise only the logs
-// inside the profile's folder
+// list formats the profile's available logs with sizes and modification times.
 func (v *Verbs) list(cfg *config.Config, here bool) string {
 	var out strings.Builder
 	out.WriteString("**" + cfg.Profile() + " logs**\n\n")
@@ -289,7 +284,7 @@ func (v *Verbs) list(cfg *config.Config, here bool) string {
 			line += " " + file.Title
 		}
 		if file.Written.IsZero() {
-			line += ": not written yet"
+			line += ": empty"
 		} else {
 			line += ": " + strs.Size(float64(file.Size)) + ", written " + file.Written.Local().Format("2006-01-02 15:04")
 		}
@@ -298,6 +293,6 @@ func (v *Verbs) list(cfg *config.Config, here bool) string {
 		}
 		out.WriteString(line + "\n")
 	}
-	out.WriteString("\n/logs <log> reads one, such as /logs errors 50 --since 1h.")
+	out.WriteString("\nUse /logs <log> to read a log, for example: /logs errors 50 --since 1h.")
 	return out.String()
 }

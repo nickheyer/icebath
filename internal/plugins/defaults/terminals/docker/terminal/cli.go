@@ -17,27 +17,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Container runtime the sandboxes of a profile run on: its docker or podman program and the environment the program runs in, the
-// profile's own, whose variables name the daemon, the context and the client settings it reaches
+// engine identifies a Docker or Podman executable and its profile-scoped environment.
 type engine struct {
 	program string
 	env     map[string]string
-	// The program as a user is told it: as the setting that names it writes it, every ${NAME} kept
+	// Executable path formatted using the unexpanded config value.
 	shown string
 }
 
-// Runtime of the profile, its program found on the search path of the profile's environment, empty when there is none
+// engine resolves the Docker or Podman binary and environment for cfg.
 func (r *registrant) engine(cfg *config.Config) engine {
 	env := r.host.ChildEnv(cfg, nil)
 	program := sandbox.Docker(cfg, env)
 	return engine{program: program, env: env, shown: sandbox.Told(cfg, program)}
 }
 
-// Variables that pick the daemon a runtime reaches and the settings of its client, which tell the runtimes of two profiles apart
+// Environment variables that distinguish daemon connections and client configurations.
 var daemonVariables = []string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "CONTAINER_HOST",
 	"CONTAINER_CONNECTION", "HOME"}
 
-// Key of the daemon the runtime reaches, what is learned of it is kept under
+// daemon returns a unique cache key for the daemon targeted by this engine.
 func (e engine) daemon() string {
 	key := e.program
 	for _, name := range daemonVariables {
@@ -46,7 +45,7 @@ func (e engine) daemon() string {
 	return key
 }
 
-// Environment of the program carrying the values, which travel through it rather than its command line
+// environ merges values into the engine environment for child processes.
 func (e engine) environ(values map[string]string) []string {
 	if len(values) == 0 {
 		return proc.Environ(e.env)
@@ -56,12 +55,12 @@ func (e engine) environ(values map[string]string) []string {
 	return proc.Environ(env)
 }
 
-// Runs the program with the arguments to its end, its output captured
+// capture runs the engine with args and returns captured output.
 func (e engine) capture(ctx context.Context, timeout time.Duration, args ...string) (*terminal.Captured, error) {
 	return terminal.Capture(ctx, append([]string{e.program}, args...), timeout, e.environ(nil))
 }
 
-// Name of the runtime a program is, as the user knows it
+// runtimeName returns "Podman" or "Docker" based on the executable.
 func runtimeName(program string) string {
 	if sandbox.Podman(program) {
 		return "Podman"
@@ -69,7 +68,7 @@ func runtimeName(program string) string {
 	return "Docker"
 }
 
-// How to bring the runtime back up
+// startHint returns instructions to start the container runtime.
 func startHint(program string) string {
 	if runtimeName(program) == "Podman" {
 		return "Run `podman machine start`, then try again."
@@ -77,7 +76,7 @@ func startHint(program string) string {
 	return "Start Docker, then try again."
 }
 
-// Output of a query of the runtime, nil with a debug line when it could not run, or exited non-zero when nonzero names that failure
+// query runs the engine command and logs debug messages on execution or non-zero exit failures.
 func (e engine) query(ctx context.Context, timeout time.Duration, fail, nonzero string, args ...string) *terminal.Captured {
 	captured, err := e.capture(ctx, timeout, args...)
 	if err != nil {
@@ -91,10 +90,10 @@ func (e engine) query(ctx context.Context, timeout time.Duration, fail, nonzero 
 	return captured
 }
 
-// Characters a docker label value can't hold
+// Pattern matching characters disallowed in Docker label values.
 var labelBad = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 
-// A value made safe for a docker label, at most 63 characters
+// label sanitizes value to a valid 63-character Docker label.
 func label(value string) string {
 	out := labelBad.ReplaceAllString(value, "_")
 	if len(out) > 63 {
@@ -106,8 +105,7 @@ func label(value string) string {
 	return out
 }
 
-// Profile label of the profile's containers, which reuse and the orphan sweep look for: the profile's name, or for a shared name that
-// name with a digest of it, the same for every profile
+// identity returns the profile label used for container reuse and orphan cleanup.
 func identity(cfg *config.Config, shared string) string {
 	if shared == "" {
 		return label(cfg.Profile())
@@ -120,7 +118,7 @@ func identity(cfg *config.Config, shared string) string {
 	return name + "-" + hex.EncodeToString(digest[:])[:12]
 }
 
-// First twelve characters of a container id, as logs name it
+// short truncates a container ID to 12 characters for logging.
 func short(id string) string {
 	return id[:min(12, len(id))]
 }

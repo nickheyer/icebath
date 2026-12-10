@@ -23,42 +23,39 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Talks to the user for a sign-in that runs in the front end: on the app's sign-in page, or at a command's terminal
+// Prompter connects interactive sign-in flows with the UI or CLI terminal.
 type Prompter struct {
 	Ctx context.Context
-	// Takes each line the sign-in prints while it runs
+	// Output writer for status lines during sign-in.
 	Out io.Writer
-	// Asks for a line of text, masked when secret. false once the user gave up
+	// Prompts for a line of input (masked when secret is true); returns false if canceled.
 	Ask func(label string, secret bool) (string, bool)
-	// Shows the address to open and the code to type there, the code empty when there is none
+	// Displays the verification URL and optional device code.
 	Show func(link, code string)
-	// Opens an address in this computer's browser
+	// Opens a URL in the local browser.
 	Open func(link string) error
-	// Whether the sign-in may open the browser without being asked
+	// Whether the flow may open a browser automatically.
 	Browser bool
-	// How long one step may wait. Zero leaves each step to the flow's own limit
+	// Step timeout override; zero uses the flow default.
 	Timeout time.Duration
-	// Named options for the sign-in: browser to pick its browser flow, key for a key or key file given with the command, and those For
-	// declares for the kind it signs in
+	// Named flow options (such as browser, key, or provider-specific options declared in For).
 	Options map[string]string
-	// The sign-in runs at a command's terminal rather than on the app's sign-in page, so it may say what only a terminal does, such as
-	// how ctrl+c stops it
+	// True when running in an interactive CLI terminal rather than a GUI page.
 	Terminal bool
-	// Settings below the account's provider, by their names there. The front end reads them before the sign-in starts
+	// Provider settings read by the frontend before sign-in begins.
 	Settings map[string]string
-	// Looks up variables on the computer where the sign-in runs, in the environment the front end gives it: its requests' proxy and
-	// authorities come from them, and anything else the sign-in reads on that computer. The profile's own values come in Settings
+	// Environment lookup on the client host for proxy, CA, and system variables.
 	Env httpx.Env
-	// The account's profile, by the front end's name for it. Empty means the window's own profile
+	// Target profile name; if empty, uses the active window's profile.
 	Profile string
 }
 
-// Option returns the sign-in option with the name, trimmed.
+// Option returns the trimmed sign-in option value for name.
 func (p *Prompter) Option(name string) string {
 	return strings.TrimSpace(p.Options[name])
 }
 
-// Wait returns the timeout the sign-in was given, otherwise the fallback the flow passes.
+// Wait returns the configured sign-in timeout, or fallback if unset.
 func (p *Prompter) Wait(fallback time.Duration) time.Duration {
 	if p.Timeout > 0 {
 		return p.Timeout
@@ -66,55 +63,51 @@ func (p *Prompter) Wait(fallback time.Duration) time.Duration {
 	return fallback
 }
 
-// Says one line
+// Say prints a formatted line to p.Out.
 func (p *Prompter) Say(format string, args ...any) {
 	fmt.Fprintf(p.Out, format+"\n", args...)
 }
 
-// Result of a sign-in: the fields to keep in the account, by their names below it, and the identity it signed in as
+// Signed holds the account fields and identity produced by a successful sign-in.
 type Signed struct {
 	Fields map[string]any
-	// An email or a user name, which gives a new account its name when the user gave it none
+	// Email or username used as the default account name when none is given.
 	Identity string
 }
 
-// Way to sign in an account at a kind, run in the front end: the terminal app's connectors and the auth add command offer it. A plugin
-// describes its sign-in through these fields, and the core commands read only the fields
+// SignIn defines an interactive authentication flow exposed in connectors and auth add.
 type SignIn struct {
-	// Kind of provider it signs in, by the name of its spec
+	// Provider spec name.
 	Spec string
-	// Shown as the way to connect, such as "Subscription account"
+	// Display label for the connector option (e.g., "Subscription account").
 	Title string
-	// Name auth add --type takes it by: oauth for a sign-in, api-key for a key given some other way
+	// Flow type selector for auth add --type (e.g., oauth or api-key).
 	Type string
 	Run  func(p *Prompter) (Signed, error)
-	// Other kinds that sign in their accounts through this OAuth sign-in, each with the options it runs with for that kind. auth add asked
-	// to sign in at one of them runs this sign-in and keeps the account at a provider with Spec as its kind
+	// Additional provider specs that authenticate via this OAuth flow with preset options.
 	For map[string]map[string]string
-	// Help for the browser flow this sign-in offers beside its device code, which auth add --browser picks. Empty when it offers one flow
-	// alone
+	// Help text for the --browser flow when offered alongside device code.
 	Browser string
-	// auth add with no --type picks this sign-in only at a terminal someone types in, and takes an API key from a script
+	// Requires an interactive terminal when auth add runs without --type.
 	Attended bool
-	// A new sign-in to an identity ends the older session at the vendor, so auth add warns when another account at the provider signs in
-	// as that identity
+	// True if signing in with an identity invalidates existing sessions for that identity.
 	Exclusive bool
-	// Tells how an account at the kind signs in outside icebath, which auth add says when asked for an OAuth sign-in the kind lacks
+	// Instructions shown when a provider signs in externally rather than via OAuth.
 	Elsewhere string
-	// Variables a credential may come from that other programs also read, each with the words auth list adds to that credential's state
+	// Env vars shared with external tools, mapped to status descriptions for auth list.
 	Shared map[string]string
 }
 
-// Names auth add --type takes the two common ways to sign in by
+// Standard sign-in type names accepted by auth add --type.
 const (
 	OAuth  = "oauth"
 	APIKey = "api-key"
 )
 
-// Variables that mark a session where the browser runs on another machine, so a sign-in can't open one nor be reached by its redirect
+// remote lists environment variables indicating an SSH or remote workspace without a local browser.
 var remote = []string{"SSH_CLIENT", "SSH_TTY", "CLOUD_SHELL", "CODESPACES", "CODESPACE_NAME", "GITPOD_WORKSPACE_ID", "REPL_ID", "STACKBLITZ"}
 
-// Whether this runs where the user's browser is not
+// Remote reports whether the current process is running in a remote session without a local browser.
 func Remote() bool {
 	for _, name := range remote {
 		if os.Getenv(name) != "" {
@@ -124,7 +117,7 @@ func Remote() bool {
 	return false
 }
 
-// Says what the sign in waits for, and at a terminal how to stop it
+// Pending prints a status message and appends a Ctrl+C hint in terminal sessions.
 func (p *Prompter) Pending(text string) {
 	if p.Terminal {
 		text += " Press ctrl+c to stop."
@@ -132,23 +125,22 @@ func (p *Prompter) Pending(text string) {
 	p.Say("%s", text)
 }
 
-// Tells the user where to go and what code to type there: through Show on a page that shows them itself, otherwise in lines. Then opens the
-// address when the sign-in is allowed to
+// Instructions displays the verification URL and optional code, then opens the browser if allowed.
 func (p *Prompter) Instructions(link, code string) {
 	if p.Show != nil {
 		p.Show(link, code)
 	} else {
 		p.Say("")
 		p.Say("To continue:")
-		p.Say("  1. Open this address in your browser: %s", link)
+		p.Say("  1. Open this URL in your browser: %s", link)
 		if code != "" {
-			p.Say("  2. When the page asks for a code, type: %s", code)
+			p.Say("  2. Enter this code when prompted: %s", code)
 		}
 	}
-	p.OpenBrowser(link, "  The address is open in your browser.", "  Your browser could not be opened, so open the address yourself.")
+	p.OpenBrowser(link, "  Opened in your browser.", "  Could not open browser automatically; open the URL manually.")
 }
 
-// Opens the address in this computer's browser when the sign in may and one is here, saying how that went
+// OpenBrowser opens link in the local browser when enabled and not remote, printing opened or failed.
 func (p *Prompter) OpenBrowser(link, opened, failed string) {
 	if !p.Browser || Remote() || p.Open == nil {
 		return
@@ -160,9 +152,9 @@ func (p *Prompter) OpenBrowser(link, opened, failed string) {
 	p.Say("%s", opened)
 }
 
-// Local server that takes the answer a browser sign-in sends back
+// Callback runs a temporary local HTTP server to receive OAuth redirect responses.
 type Callback struct {
-	// Address where the provider sends the browser back
+	// Redirect URI registered with the OAuth provider.
 	Redirect string
 	listener net.Listener
 	server   *http.Server
@@ -170,7 +162,7 @@ type Callback struct {
 	answer   chan url.Values
 }
 
-// Listens on the loopback port for the redirect to the path, refusing when the port is taken with the code given. Port 0 takes any
+// Listen starts an HTTP callback server on host:port and path, using busy as the error code if the port is unavailable.
 func Listen(host string, port int, path, name, busy string) (*Callback, error) {
 	c, err := listen(host, port, path, name, busy, nil)
 	if err != nil {
@@ -180,13 +172,12 @@ func Listen(host string, port int, path, name, busy string) (*Callback, error) {
 	return c, nil
 }
 
-// Local server on the loopback port that takes the redirect to the path, over TLS when secure is set, refusing when the port is taken with
-// the code given
+// listen starts the local callback server, optionally over TLS.
 func listen(host string, port int, path, name, busy string, secure *tls.Config) (*Callback, error) {
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
-		return nil, &AuthError{Code: busy, Message: fmt.Sprintf("icebath could not wait for the sign-in's answer on %s:%d, because another program "+
-			"may be using that port. Close it, then try again.", host, port), Err: err}
+		return nil, &AuthError{Code: busy, Message: fmt.Sprintf("Cannot listen for sign-in callback on %s:%d because another program "+
+			"is using that port. Close it and try again.", host, port), Err: err}
 	}
 	c := &Callback{listener: listener, answer: make(chan url.Values, 1)}
 	c.server = &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -195,9 +186,9 @@ func listen(host string, port int, path, name, busy string, secure *tls.Config) 
 			return
 		}
 		query := r.URL.Query()
-		page := "<h1>You are signed in to %s.</h1>You can close this tab and go back to icebath."
+		page := "<h1>You are signed in to %s.</h1>You can close this tab and return to icebath."
 		if query.Get("error") != "" {
-			page = "<h1>The sign-in to %s did not finish.</h1>Close this tab and go back to icebath to see why."
+			page = "<h1>Sign-in to %s failed.</h1>Close this tab and return to icebath for details."
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, "<html><body>"+page+"</body></html>", html.EscapeString(name))
@@ -206,15 +197,14 @@ func listen(host string, port int, path, name, busy string, secure *tls.Config) 
 	served := listener
 	if secure != nil {
 		served = tls.NewListener(listener, secure)
-		// A browser that at first refuses this computer's certificate ends its handshake, and that failure is not worth a log line
+		// Suppress handshake errors from browsers initially rejecting the self-signed certificate.
 		c.server.ErrorLog = log.New(io.Discard, "", 0)
 	}
 	go c.server.Serve(served)
 	return c, nil
 }
 
-// Waits for the browser to come back, at most the timeout, and stops listening. The answer's code once its state is the one sent, for a
-// sign-in that sent one
+// Wait blocks until the browser redirects back, timeout elapses, or ctx is canceled, and validates state and code.
 func (c *Callback) Wait(ctx context.Context, timeout time.Duration, state, provider string) (string, error) {
 	defer c.Close()
 	timer := time.NewTimer(max(timeout, 5*time.Second))
@@ -224,32 +214,32 @@ func (c *Callback) Wait(ctx context.Context, timeout time.Duration, state, provi
 	case <-ctx.Done():
 		return "", errors.Join(ErrCancelled, ctx.Err())
 	case <-timer.C:
-		return "", Failed(provider, "callback_timeout", "The browser did not come back in time, so the sign-in stopped. Start it again.", false, nil)
+		return "", Failed(provider, "callback_timeout", "Sign-in timed out waiting for the browser callback. Try again.", false, nil)
 	case query = <-c.answer:
 	}
 	if failure := query.Get("error"); failure != "" {
-		return "", Failed(provider, "authorization_denied", "The provider refused the sign-in. It said: "+
+		return "", Failed(provider, "authorization_denied", "Provider denied sign-in: "+
 			strings.TrimSuffix(strs.Filled(query.Get("error_description"), failure), ".")+".", false, nil)
 	}
 	if state != "" && subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(state)) != 1 {
-		return "", Failed(provider, "state_mismatch", "The browser's answer did not come from this sign-in, so it was refused. Start the sign-in again.",
+		return "", Failed(provider, "state_mismatch", "Browser callback state did not match this sign-in session. Try signing in again.",
 			false, nil)
 	}
 	code := strings.TrimSpace(query.Get("code"))
 	if code == "" {
-		return "", Failed(provider, "no_code", "The browser's response did not include a code. Start the sign-in again.", false, nil)
+		return "", Failed(provider, "no_code", "Browser callback did not include an authorization code. Try signing in again.", false, nil)
 	}
 	return code, nil
 }
 
-// Stops listening
+// Close shuts down the callback server.
 func (c *Callback) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	c.server.Shutdown(ctx)
 }
 
-// Tells a person on a remote session how to tunnel the redirect to this machine before opening the address
+// Tunnel prints SSH port-forwarding instructions for remote sessions before opening the sign-in URL.
 func (p *Prompter) Tunnel(redirect string) {
 	if !Remote() {
 		return
@@ -263,28 +253,28 @@ func (p *Prompter) Tunnel(redirect string) {
 	target := user + "@" + strs.Filled(host, "<this-host>")
 	port := parsed.Port()
 	p.Say("")
-	p.Say("Your browser is on another computer, so it needs a tunnel to send the sign-in's answer back to this one.")
-	p.Say("icebath waits for the answer at %s. Before you open the address, run this in a new terminal on the computer your browser is on:", redirect)
+	p.Say("Your browser is on another computer, so forward the callback port over SSH before opening the URL.")
+	p.Say("icebath is listening on %s. Run this in a new terminal on your local machine:", redirect)
 	p.Say("")
 	p.Say("  ssh -N -L %s:127.0.0.1:%s %s", port, port, target)
 	p.Say("")
 	p.Say("Through a jump host, run this instead:")
 	p.Say("  ssh -N -L %s:127.0.0.1:%s -J <jump-user>@<jump-host> %s", port, port, target)
 	p.Say("")
-	p.Say("Then open the address in that browser.")
+	p.Say("Then open the URL in your browser.")
 }
 
-// One RFC 8628 token poll: what to post, how long the code lives and how often to ask
+// Poll configures an RFC 8628 device-code token polling loop.
 type Poll struct {
 	Provider string
 	Post     func() (*Reply, error)
 	Expires  time.Duration
 	Interval time.Duration
-	// Checks the answer that granted the sign in
+	// Optional hook to validate the granted token response.
 	Granted func(payload map[string]any) error
 }
 
-// Run polls for a device code's token: pending and slow_down set its pace, a throttling edge is waited out, and any other error ends it.
+// Run polls the device-code token endpoint until granted, denied, expired, or canceled.
 func (p Poll) Run(ctx context.Context) (map[string]any, error) {
 	deadline := time.Now().Add(max(p.Expires, time.Second))
 	interval := max(p.Interval, time.Second)
@@ -297,7 +287,7 @@ func (p Poll) Run(ctx context.Context) (map[string]any, error) {
 			}
 			return nil, err
 		}
-		// Some servers answer a pending code with 200 and the error in the body
+		// Some servers return HTTP 200 with an error field in the JSON body while pending.
 		if granted, _ := reply.JSON(); reply.Status == http.StatusOK && (Text(granted["error"]) == "" || Text(granted["access_token"]) != "") {
 			payload, err := reply.JSON()
 			if err != nil {
@@ -325,8 +315,8 @@ func (p Poll) Run(ctx context.Context) (map[string]any, error) {
 				}
 				continue
 			}
-			return nil, Failed(p.Provider, "device_token_failed", fmt.Sprintf("While waiting for your approval, the provider gave an answer icebath "+
-				"could not read, with HTTP status %d. Try again later.", status), false, nil)
+			return nil, Failed(p.Provider, "device_token_failed", fmt.Sprintf("While waiting for approval, the provider returned an unreadable "+
+				"response (HTTP %d). Try again later.", status), false, nil)
 		}
 		backoff, unavailable = 0, 0
 		switch code := Text(payload["error"]); code {
@@ -347,15 +337,15 @@ func (p Poll) Run(ctx context.Context) (map[string]any, error) {
 		case "expired_token":
 			return nil, Failed(p.Provider, Expired, "The code expired before you approved the sign-in.", false, nil)
 		case "access_denied":
-			return nil, Failed(p.Provider, "access_denied", "The sign-in was turned down at the provider, so nothing was saved.", false, nil)
+			return nil, Failed(p.Provider, "access_denied", "Sign-in was denied by the provider; nothing was saved.", false, nil)
 		default:
-			return nil, Failed(p.Provider, "device_token_failed", "The provider ended the sign-in. It said: "+
+			return nil, Failed(p.Provider, "device_token_failed", "Provider rejected sign-in: "+
 				strings.TrimSuffix(strs.Filled(Text(payload["error_description"]), code, reply.Text()), ".")+".", false, nil)
 		}
 	}
 	message := "The sign-in was not approved in time."
 	if unavailable != 0 {
-		message += fmt.Sprintf(" The provider was answering with HTTP status %d.", unavailable)
+		message += fmt.Sprintf(" The provider returned HTTP status %d.", unavailable)
 	}
 	return nil, Failed(p.Provider, Expired, message, false, nil)
 }

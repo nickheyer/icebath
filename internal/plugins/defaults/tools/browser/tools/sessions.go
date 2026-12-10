@@ -22,42 +22,42 @@ import (
 )
 
 const (
-	// Suffix of the key of the local browser beside a cloud one, for private addresses
+	// Key suffix for local sidecar browser sessions handling private URLs alongside a cloud session.
 	localSuffix = "::local"
-	// Most times an idle session's teardown may fail before it is dropped anyway
+	// Maximum teardown failures before forcefully dropping an idle session.
 	maxCleanupFailures = 3
-	// Most times a session is made again while a /browser connect published another endpoint
+	// Maximum session creation retries when /browser connect updates the live endpoint mid-flight.
 	staleRetries = 2
-	// How often the janitor reaps what crashed processes left
+	// Interval between orphan process reap passes.
 	orphanEvery = 300 * time.Second
 )
 
-// A browser one task drives: where it runs, its endpoint and what it is
+// session represents an active browser session for a task.
 type session struct {
 	name string
-	// Id the cloud service closes it by, empty for one of this machine
+	// Cloud provider session ID, or "" for local sessions.
 	cloud string
 	cdp   string
-	// local, lightpanda, real_profile, sandbox, cdp_override, and what a cloud service turned on
+	// Feature flags such as local, lightpanda, real_profile, sandbox, cdp_override, and cloud features.
 	features map[string]bool
-	// Key of the launched browser it runs on, and whether that browser serves other keys too
+	// Launcher key and whether this browser process is shared across keys.
 	launcher string
 	shared   bool
 	expires  time.Time
-	// Made on this machine because the cloud service failed, and why
+	// True when this session fell back to local Chromium after a cloud failure.
 	fallback        bool
 	fallbackReason  string
 	fallbackService string
-	// Why the user's own profile could not serve it
+	// Reason the user's real browser profile could not be used.
 	realNote string
 	key      string
 	owner    string
 	cfg      *config.Config
-	// Backend the profile named when it was made: an attached endpoint, a cloud service or this machine
+	// Backend specifier active when the session was created (cdp override, cloud provider, or local).
 	backend string
 }
 
-// Every session this process keeps, when each was last used and how many of its teardowns failed
+// sessions tracks active browser sessions, last activity timestamps, owning configs, and cleanup failures.
 type sessions struct {
 	mu       sync.Mutex
 	order    []string
@@ -90,14 +90,12 @@ func (s *sessions) del(key string) {
 	}
 }
 
-// Variables of every browser process: the profile's child environment without credentials, the Bot Desktop's display, loopback past
-// any proxy and a temp folder short enough for Chromium's sockets
+// childEnv builds the subprocess environment for browsers with desktop display, loopback NO_PROXY, and a short TMPDIR.
 func (r *registrant) childEnv(ctx context.Context, cfg *config.Config) map[string]string {
 	return browserEnv(r.desktop.Env(ctx, cfg, r.terminal.ChildEnv(cfg, nil)))
 }
 
-// Variables of a browser of the user's own that /browser connect starts: the profile's child environment without credentials in the
-// user's own home and on their own display, loopback past any proxy and a short temp folder
+// personalEnv builds the subprocess environment for user-launched /browser connect browsers on their own display.
 func (r *registrant) personalEnv(cfg *config.Config) map[string]string {
 	env := r.terminal.ChildEnv(cfg, nil)
 	if real := env["ICEBATH_REAL_HOME"]; real != "" {
@@ -106,7 +104,7 @@ func (r *registrant) personalEnv(cfg *config.Config) map[string]string {
 	return browserEnv(env)
 }
 
-// The environment with loopback past any proxy and a temp folder short enough for Chromium's sockets
+// browserEnv configures NO_PROXY loopback exclusions and a short TMPDIR for Chromium Unix sockets.
 func browserEnv(env map[string]string) map[string]string {
 	for _, name := range []string{"NO_PROXY", "no_proxy"} {
 		hosts := strings.Split(env[name], ",")
@@ -121,7 +119,7 @@ func browserEnv(env map[string]string) map[string]string {
 	return env
 }
 
-// Temp folder whose paths fit a unix socket address
+// shortTemp returns a temporary directory short enough for Unix domain socket paths.
 func shortTemp() string {
 	if tmp := os.TempDir(); runtime.GOOS == "windows" || len(tmp) <= 64 {
 		return tmp
@@ -129,7 +127,7 @@ func shortTemp() string {
 	return "/tmp"
 }
 
-// Whether a local session shares the Bot Desktop's screen: its display is up, or a user's hold still fences it
+// sharesScreen reports whether s is a local session sharing the Bot Desktop display.
 func (r *registrant) sharesScreen(ctx context.Context, cfg *config.Config, s *session) bool {
 	if s == nil || !s.features["local"] {
 		return false
@@ -141,10 +139,9 @@ func (r *registrant) sharesScreen(ctx context.Context, cfg *config.Config, s *se
 }
 
 const takenOver = "A human took over the agent desktop while this browser command ran, so its result was discarded. Tell the user what you " +
-	"need, and retry once they hand back."
+	"need, and retry once they release control."
 
-// Runs work under the Bot Desktop's lease when the session shares its screen: refused while a user holds it, voided when one took it
-// meanwhile. The refusal as the result
+// fenced runs work under the Bot Desktop lease when s shares its display, aborting if a human takes control.
 func (r *registrant) fenced(ctx context.Context, cfg *config.Config, s *session, work func() (any, error)) (any, map[string]any, error) {
 	if !r.sharesScreen(ctx, cfg, s) {
 		out, err := work()
@@ -161,7 +158,7 @@ func (r *registrant) fenced(ctx context.Context, cfg *config.Config, s *session,
 	return out, nil, err
 }
 
-// The fence's refusal as JSON, its code before the error once a takeover voided the result
+// refusalJSON serializes a desktop fence refusal, ordering code before error after a mid-command takeover.
 func refusalJSON(refusal map[string]any) string {
 	if msg, _ := refusal["error"].(string); strings.HasPrefix(msg, "A human took over the agent desktop while this browser command ran") {
 		return orderedJSON(refusal, "success", "code", "error")
@@ -169,14 +166,14 @@ func refusalJSON(refusal map[string]any) string {
 	return orderedJSON(refusal, "success", "error", "code")
 }
 
-// Fresh session named prefix and ten hex digits
+// newSession creates a session with a random suffix under prefix.
 func newSession(prefix, cdp string, features map[string]bool) *session {
 	return &session{name: prefix + "_" + strs.Random(5), cdp: cdp, features: features}
 }
 
 func sidecar(key string) bool { return strings.HasSuffix(key, localSuffix) }
 
-// Task a session key is of, without the local suffix or the profile tag
+// ownerOf strips any ::local suffix and profile tag from a session key.
 func ownerOf(key string) string {
 	key = strings.TrimSuffix(key, localSuffix)
 	if i := strings.LastIndex(key, "@"); i >= 0 {
@@ -185,7 +182,7 @@ func ownerOf(key string) string {
 	return key
 }
 
-// Session of the task by its exact key, otherwise the first not on the side it owns. nil for none
+// sessionFor returns the primary active session for task, or nil if none exists.
 func (r *registrant) sessionFor(task string) *session {
 	task = cmp.Or(task, "default")
 	r.sessions.mu.Lock()
@@ -201,7 +198,7 @@ func (r *registrant) sessionFor(task string) *session {
 	return nil
 }
 
-// Key, launch options and whether the browser is shared, for the Bot Desktop's profile while its screen is up
+// screenTarget returns the shared launcher key and options for the Bot Desktop profile when its display is active.
 func (r *registrant) screenTarget(ctx context.Context, cfg *config.Config) (string, launchOptions, bool) {
 	if published, _ := r.desktop.Published(ctx, cfg); published["DISPLAY"] == "" {
 		return "", launchOptions{}, false
@@ -210,7 +207,7 @@ func (r *registrant) screenTarget(ctx context.Context, cfg *config.Config) (stri
 	return "profile:" + dir, launchOptions{exe: r.desktop.Executable(cfg), dir: dir, extra: slices.Clone(botdesktop.SharedArgs)}, true
 }
 
-// Launcher key, options and whether a persistent profile shares one Chromium across keys
+// launchTarget returns the launcher key, options, and sharing flag for a local Chromium launch.
 func (r *registrant) launchTarget(ctx context.Context, cfg *config.Config, key string) (string, launchOptions, bool) {
 	if target, opts, ok := r.screenTarget(ctx, cfg); ok {
 		return target, opts, true
@@ -221,7 +218,7 @@ func (r *registrant) launchTarget(ctx context.Context, cfg *config.Config, key s
 	return key, launchOptions{ephemeral: true}, false
 }
 
-// Local Chromium where the Bot Desktop policy puts it, a sandbox placement making a sandbox session
+// createChromium starts a local or sandbox Chromium session according to Bot Desktop placement.
 func (r *registrant) createChromium(ctx context.Context, cfg *config.Config, key string) (*session, error) {
 	where, err := r.desktop.Place(ctx, cfg)
 	if err != nil {
@@ -244,7 +241,7 @@ func (r *registrant) createChromium(ctx context.Context, cfg *config.Config, key
 	return s, nil
 }
 
-// Lightpanda session, private networks blocked unless the browser and the terminal are both local
+// createLightpanda starts a Lightpanda session, blocking private networks unless both browser and terminal are local.
 func (r *registrant) createLightpanda(ctx context.Context, cfg *config.Config, key string) (*session, error) {
 	s := newSession("lp", "", map[string]bool{"local": true, "lightpanda": true})
 	server, failure := r.launchLightpanda(ctx, cfg, s.name, !r.localBackend(cfg))
@@ -256,14 +253,14 @@ func (r *registrant) createLightpanda(ctx context.Context, cfg *config.Config, k
 	return s, nil
 }
 
-// Local session: the user's own profile when allowed and it loads, otherwise a fresh browser carrying why it did not
+// createLocal starts a local session, trying the user's real profile first if permitted.
 func (r *registrant) createLocal(ctx context.Context, cfg *config.Config, key string, allowReal bool) (*session, error) {
 	note := ""
 	if allowReal {
 		cdp, failure := r.realProfileCDP(ctx, cfg)
 		switch {
 		case failure != "":
-			log.Warn().Msgf("real-profile unavailable for %s, using a fresh browser: %s", key, failure)
+			log.Warn().Msgf("real-profile unavailable for %s; falling back to a fresh browser: %s", key, failure)
 			note = fallbackNote(failure)
 		case cdp != "":
 			s := newSession("rp", cdp, map[string]bool{"local": true, "real_profile": true})
@@ -286,14 +283,14 @@ func (r *registrant) createLocal(ctx context.Context, cfg *config.Config, key st
 	return s, nil
 }
 
-// Cloud session, a failure of the service falling back to a local one marked as such
+// createCloud starts a cloud browser session, falling back to local Chromium if creation fails.
 func (r *registrant) createCloud(ctx context.Context, cfg *config.Config, key string, p *browser.Provider) (*session, error) {
 	opened, err := p.Create(ctx, cfg, key)
 	if err == nil && (opened == nil || opened.CDP == "" && opened.ID == "") {
 		err = fmt.Errorf("Cloud provider returned invalid session: %v", opened)
 	}
 	if err != nil {
-		log.Warn().Msgf("Cloud provider %s failed (%s), so %s falls back to the local Chromium", p.Title, err, key)
+		log.Warn().Msgf("Cloud provider %s failed (%s); falling back to local Chromium for %s", p.Title, err, key)
 		local, localErr := r.createLocal(ctx, cfg, key, true)
 		if localErr != nil {
 			return nil, fmt.Errorf("Cloud provider %s failed (%s) and local fallback also failed (%s)", p.Title, err, localErr)
@@ -311,7 +308,7 @@ func (r *registrant) createCloud(ctx context.Context, cfg *config.Config, key st
 	return s, nil
 }
 
-// Fresh session for the key: an attached endpoint first, then the forced local one beside a cloud browser, then the cloud service, then local
+// createFor selects and creates a session in priority order: attached override, forced local, cloud provider, or local.
 func (r *registrant) createFor(ctx context.Context, cfg *config.Config, key string, forceLocal bool) (*session, error) {
 	if override := r.override(ctx, cfg); override != "" && !forceLocal {
 		log.Info().Msg("Created CDP browser session for " + key)
@@ -330,8 +327,7 @@ func (r *registrant) createFor(ctx context.Context, cfg *config.Config, key stri
 	return r.createCloud(ctx, cfg, key, cloud)
 }
 
-// Backend the profile names for the key now, read without the network: the attached endpoint, otherwise the cloud service, otherwise this
-// machine
+// backendOf returns the current backend identifier for key without network access.
 func (r *registrant) backendOf(cfg *config.Config, key string) string {
 	if sidecar(key) {
 		return "local"
@@ -345,7 +341,7 @@ func (r *registrant) backendOf(cfg *config.Config, key string) string {
 	return "local"
 }
 
-// Whether a local session's process is gone, or its shared launcher key now names another endpoint
+// dead reports whether a local session's underlying process has exited or its endpoint changed.
 func (r *registrant) dead(ctx context.Context, cfg *config.Config, s *session) bool {
 	switch {
 	case s.features["lightpanda"]:
@@ -360,7 +356,7 @@ func (r *registrant) dead(ctx context.Context, cfg *config.Config, s *session) b
 	return false
 }
 
-// The key's live session that has not expired, otherwise the old one torn down and a replacement another call made meanwhile. nil for none
+// reuse returns an active, valid session for key, or tears down an expired or switched session.
 func (r *registrant) reuse(ctx context.Context, cfg *config.Config, key string) *session {
 	r.sessions.mu.Lock()
 	existing := r.sessions.get(key)
@@ -373,7 +369,7 @@ func (r *registrant) reuse(ctx context.Context, cfg *config.Config, key string) 
 		return existing
 	}
 	if moved {
-		log.Info().Msg("Replacing the browser session for " + key + ": the profile's browser backend changed")
+		log.Info().Msg("Replacing browser session for " + key + " because the profile backend changed")
 	} else {
 		log.Info().Msg("Replacing expired or dead browser session for " + key)
 	}
@@ -387,7 +383,7 @@ func (r *registrant) reuse(ctx context.Context, cfg *config.Config, key string) 
 	return nil
 }
 
-// Session of the key, made when it has none. One made while a /browser connect published another endpoint is made again
+// info returns or creates the session for key, retrying if /browser connect changes the endpoint mid-flight.
 func (r *registrant) info(ctx context.Context, cfg *config.Config, key string) (*session, error) {
 	key = cmp.Or(key, "default")
 	r.startJanitor(cfg)
@@ -419,7 +415,7 @@ func (r *registrant) info(ctx context.Context, cfg *config.Config, key string) (
 		if published != nil {
 			break
 		}
-		log.Info().Msg("Browser endpoint changed during session creation for " + key + ", so it is created again")
+		log.Info().Msg("Browser endpoint changed while creating session for " + key + "; recreating")
 		r.releaseBackend(ctx, cfg, built)
 	}
 	if !published.features["local"] {
@@ -428,7 +424,7 @@ func (r *registrant) info(ctx context.Context, cfg *config.Config, key string) (
 	return published, nil
 }
 
-// Notes the key was just used, and the profile it serves the first time
+// touch updates the last activity timestamp and owner config for key.
 func (r *registrant) touch(cfg *config.Config, key string) {
 	r.sessions.mu.Lock()
 	defer r.sessions.mu.Unlock()
@@ -438,7 +434,7 @@ func (r *registrant) touch(cfg *config.Config, key string) {
 	}
 }
 
-// Profile the key's session serves, the one given when none was noted
+// ownerCfg returns the config associated with key, falling back to cfg.
 func (r *registrant) ownerCfg(cfg *config.Config, key string) *config.Config {
 	r.sessions.mu.Lock()
 	defer r.sessions.mu.Unlock()
@@ -461,7 +457,7 @@ func (r *registrant) forgetKey(key string, activity, record bool) {
 	delete(r.sessions.failures, key)
 }
 
-// Whether another session than this one runs on the launcher key
+// launcherInUse reports whether another active session shares launcher.
 func (r *registrant) launcherInUse(launcher string, s *session) bool {
 	r.sessions.mu.Lock()
 	defer r.sessions.mu.Unlock()
@@ -473,7 +469,7 @@ func (r *registrant) launcherInUse(launcher string, s *session) bool {
 	return false
 }
 
-// Lets the session's browser go: its cloud browser closed, its Lightpanda stopped, its Chromium stopped unless another session uses it
+// releaseBackend closes or stops the browser backing s unless shared with another session.
 func (r *registrant) releaseBackend(ctx context.Context, cfg *config.Config, s *session) {
 	if s.cloud != "" {
 		if cloud, err := r.browser.Cloud(cfg); err == nil && cloud != nil && cloud.Close != nil {
@@ -494,7 +490,7 @@ func (r *registrant) releaseBackend(ctx context.Context, cfg *config.Config, s *
 	}
 }
 
-// Tears down the session of the exact key, its supervisor first
+// cleanupOne stops the supervisor and tears down the session for key.
 func (r *registrant) cleanupOne(ctx context.Context, cfg *config.Config, key string) {
 	r.supervisors.stop(key)
 	r.sessions.mu.Lock()
@@ -508,7 +504,7 @@ func (r *registrant) cleanupOne(ctx context.Context, cfg *config.Config, key str
 	}
 }
 
-// Closes every session of the task, the local one beside it and those of every profile tag
+// cleanupTask tears down all sessions belonging to task, including sidecar sessions.
 func (r *registrant) cleanupTask(ctx context.Context, cfg *config.Config, task string) {
 	task = cmp.Or(task, "default")
 	var keys []string
@@ -533,7 +529,7 @@ func (r *registrant) cleanupTask(ctx context.Context, cfg *config.Config, task s
 	}
 }
 
-// Closes one profile's sessions, supervisors and browser_exec connections
+// cleanupProfile closes all sessions, supervisors, and browser_exec connections for cfg's profile.
 func (r *registrant) cleanupProfile(ctx context.Context, cfg *config.Config) {
 	var keys []string
 	r.sessions.mu.Lock()
@@ -550,7 +546,7 @@ func (r *registrant) cleanupProfile(ctx context.Context, cfg *config.Config) {
 	r.execs.close(cfg.Profile())
 }
 
-// Closes every session under its own profile and stops everything this process launched
+// cleanupAll closes all active sessions and stops all browsers launched by this process.
 func (r *registrant) cleanupAll(ctx context.Context) {
 	r.sessions.mu.Lock()
 	keys := slices.Clone(r.sessions.order)
@@ -564,7 +560,7 @@ func (r *registrant) cleanupAll(ctx context.Context) {
 	r.stopAllLightpanda()
 }
 
-// Reaps the Chromium and Lightpanda processes whose owner is gone, in every profile a session serves
+// reapOrphans reaps exited processes' orphaned Chromium and Lightpanda instances across active profiles.
 func (r *registrant) reapOrphans() int {
 	r.sessions.mu.Lock()
 	var profiles []*config.Config
@@ -585,7 +581,7 @@ func (r *registrant) reapOrphans() int {
 	return reaped
 }
 
-// Closes one idle session under its owner, dropping it anyway after the third failure
+// cleanupIdle closes an inactive session, dropping it forcibly after maxCleanupFailures.
 func (r *registrant) cleanupIdle(ctx context.Context, key string, elapsed time.Duration) {
 	owner := r.ownerCfg(r.config, key)
 	log.Info().Msgf("Cleaning up inactive session %s (inactive for %ds)", key, int(elapsed.Seconds()))
@@ -610,7 +606,7 @@ func (r *registrant) cleanupIdle(ctx context.Context, key string, elapsed time.D
 		log.Warn().Msgf("Error cleaning up inactive session %s (attempt %d/%d): %s", key, failures, maxCleanupFailures, err)
 		return
 	}
-	log.Error().Msgf("Browser cleanup failed %d times for %s, so it is reaped by force: %s", failures, key, err)
+	log.Error().Msgf("Browser cleanup failed %d times for %s; forcing removal: %s", failures, key, err)
 	r.supervisors.stop(key)
 	r.sessions.mu.Lock()
 	s := r.sessions.get(key)
@@ -621,7 +617,7 @@ func (r *registrant) cleanupIdle(ctx context.Context, key string, elapsed time.D
 	}
 }
 
-// Closes the sessions idle past their profile's inactivity timeout, a person holding the shared screen counting as use
+// cleanupInactive closes sessions exceeding their profile's inactivity timeout unless a human controls the shared screen.
 func (r *registrant) cleanupInactive(ctx context.Context) {
 	now := time.Now()
 	r.sessions.mu.Lock()
@@ -644,7 +640,7 @@ func (r *registrant) cleanupInactive(ctx context.Context) {
 	}
 }
 
-// Starts the janitor once: idle sessions closed every thirty seconds, orphans reaped at its start and every five minutes
+// startJanitor starts the background idle-session and orphan cleanup loop once.
 func (r *registrant) startJanitor(cfg *config.Config) {
 	r.sessions.mu.Lock()
 	defer r.sessions.mu.Unlock()
@@ -673,7 +669,7 @@ func (r *registrant) startJanitor(cfg *config.Config) {
 	}()
 }
 
-// Runs work so one failure of a teardown never stops the rest, logging it
+// quietly runs work and logs any panic without interrupting teardown.
 func (r *registrant) quietly(label string, work func()) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -683,7 +679,7 @@ func (r *registrant) quietly(label string, work func()) {
 	work()
 }
 
-// Closes this process's browsers and reaps the orphans of crashed processes, once, as icebath exits
+// emergency closes all active sessions and reaps orphans on icebath shutdown.
 func (r *registrant) emergency(ctx context.Context) {
 	r.sessions.mu.Lock()
 	if r.sessions.done {

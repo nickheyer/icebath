@@ -4,40 +4,40 @@ import "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cro
 
 const (
 	Key = "cron"
-	// The agent may schedule jobs with the cronjob tool. And every job it makes starts paused, waiting for a person
+	// Allow the agent to schedule jobs via the cronjob tool, and start agent-created jobs paused pending approval.
 	AgentScheduling = Key + ".allow_agent_scheduling"
 	AgentPaused     = Key + ".agent_jobs_paused"
-	// Runs missed while icebath was off run once on its return
+	// Run missed scheduled executions once when icebath restarts.
 	CatchUp = Key + ".catch_up_missed"
-	// How late a run of this icebath's own clock may still start, beyond which it is skipped to the next
+	// Maximum delay before the built-in clock skips a late run to the next occurrence.
 	Grace = Key + ".grace"
-	// How long an outside scheduler may leave a run unfired before this icebath fires it, alpha's misfire grace. Zero for never
+	// Misfire grace window before icebath fires a run missed by an external scheduler (0 disables fallback).
 	Misfire = Key + ".misfire_grace"
-	// How long a finished one-time job stays listed
+	// Retention duration for completed one-time jobs in listings.
 	Retention = Key + ".completed_retention"
-	// Outputs of runs kept for each job
+	// Number of saved run outputs retained per job.
 	Outputs = Key + ".output_retention"
-	// Failures in a row after which the user is told to look at the job, and the least time between two such alerts
+	// Consecutive failure threshold for user alerts and minimum interval between repeat alerts.
 	Nudge       = Key + ".failure_nudge_threshold"
 	RepeatAlert = Key + ".failure_repeat_alert"
-	// Results carry a heading naming the job
+	// Prepend a job name heading to delivered results.
 	Wrap = Key + ".wrap_response"
-	// Model and provider of jobs that name none, the main model's when empty
+	// Default model and provider for jobs without explicit overrides (falls back to the main model).
 	Model    = Key + ".model"
 	Provider = Key + ".model_provider"
-	// How fast the provider serves the runs of jobs that name no speed: normal, slow, fast or ultrafast
+	// Default provider processing speed for jobs (normal, slow, fast, or ultrafast).
 	Speed = Key + ".speed"
-	// Longest a job's script may run
+	// Maximum execution duration for job pre-run scripts.
 	Script = Key + ".script_timeout"
-	// How often the scheduler looks for jobs due
+	// Scheduler polling interval for due jobs.
 	Tick = Key + ".tick"
-	// What a job needs, its skills and toolsets, is checked before it runs
+	// Verify required skills and toolsets before running a job.
 	Preflight = Key + ".preflight"
-	// What decides when the jobs run: the clock of this icebath, or an outside scheduler by its name
+	// Scheduler source controlling job timing (the built-in clock or an external scheduler name).
 	Scheduler = Key + ".scheduler"
-	// A run that could not reach its model before the model answered runs again 5, 15 and 30 minutes later, never past the next run
+	// Retry unreachable model errors after 5, 15, and 30 minutes before the next scheduled run.
 	RetryUnreachable = Key + ".retry_unreachable"
 )
 
-// Name of the clock of this icebath, which decides when the jobs run unless Scheduler names another
+// Builtin is the built-in scheduler clock name used when Scheduler does not specify an external clock.
 const Builtin = clocks.Builtin

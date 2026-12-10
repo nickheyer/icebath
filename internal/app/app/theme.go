@@ -13,9 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// themeScreen is the /theme screen, named after the alpha command. It sets the Color mode setting to auto, light or dark, which picks
-// between the light-background style and the main style to match the terminal background, or always picks one of them. With no argument,
-// it reports the style in use and the reason
+// themeScreen handles /theme [auto|light|dark], updating color mode or reporting the active style and terminal background.
 func themeScreen(settings configv1connect.ConfigServiceClient) tui.Screen {
 	return tui.Screen{
 		ID:    "theme",
@@ -33,21 +31,20 @@ func themeScreen(settings configv1connect.ConfigServiceClient) tui.Screen {
 			case appconfig.ModeAuto, appconfig.ModeLight, appconfig.ModeDark:
 				return keep(kit, settings, appconfig.Mode, strconv.Quote(mode))
 			}
-			return kit.WM.Toast(mode+" is not a theme mode. Give auto, light or dark.", wm.Warn, wm.DefaultToastTTL)
+			return kit.WM.Toast("Invalid theme mode "+mode+". Use auto, light, or dark.", wm.Warn, wm.DefaultToastTTL)
 		},
 	}
 }
 
-// Returns the /theme reply with no argument: a sentence with the style in use and the background that the terminal reported, dark or
-// light, or a note that the terminal did not report its background
+// Formats the active style and detected terminal background for /theme with no arguments.
 func wearing(kit *tui.Kit) string {
-	worn := strs.Capital(kit.Worn())
-	dark, told := kit.Dark()
+	active := strs.Capital(kit.Worn())
+	dark, known := kit.Dark()
 	switch {
-	case !told:
-		return worn + " is in use, and your terminal did not report its background."
+	case !known:
+		return "Using " + active + " (terminal background unknown)."
 	case dark:
-		return worn + " is in use, and your terminal has a dark background."
+		return "Using " + active + " (dark terminal background)."
 	}
-	return worn + " is in use, and your terminal has a light background."
+	return "Using " + active + " (light terminal background)."
 }

@@ -8,14 +8,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Color theme an extension ships: the extension, its name and the text of its file
+// Style represents a color theme file bundled with an extension.
 type Style struct {
 	Extension string
 	Name      string
 	Data      []byte
 }
 
-// Color themes the extensions of the profile that are on ship, each file read again only once it changed
+// Styles returns all theme files from enabled extensions in cfg's profile, caching unchanged files.
 func (h *Extensions) Styles(cfg *config.Config) []Style {
 	var out []Style
 	read := map[string]bool{}
@@ -28,12 +28,12 @@ func (h *Extensions) Styles(cfg *config.Config) []Style {
 			}
 		}
 	}
-	// Styles of extensions turned off or gone are let go of
+	// Evict styles belonging to disabled or removed extensions.
 	h.styles.keep(Folder(cfg), read)
 	return out
 }
 
-// Name of a style by its file, when the file gives none
+// styleName derives the fallback theme name from a style filename.
 func styleName(file string) string {
 	return strings.TrimSuffix(path.Base(filepath.ToSlash(file)), path.Ext(file))
 }

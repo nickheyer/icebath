@@ -6,53 +6,49 @@ import (
 	"sync/atomic"
 )
 
-// A request of the service manager that runs this process, as attend answers it
+// Control request sent by the service manager.
 type control int
 
 const (
-	// The service manager asks which phase the program is in
+	// Status query from the service manager.
 	interrogate control = iota
-	// The service manager asks the program to stop, for a stop of the service or for the shutdown of the computer
+	// Stop or system shutdown request.
 	halt
 )
 
-// Where the program that the service manager runs stands, as attend reports it
+// Lifecycle phase reported to the service manager.
 type phase int
 
 const (
-	// The program is about to run
+	// Service initialization in progress.
 	starting phase = iota
-	// The program runs
+	// Service is active and handling requests.
 	serving
-	// The service manager asked the program to stop, and the program has not ended yet
+	// Shutdown requested; waiting for program exit.
 	halting
 )
 
-// Closed once the service manager that runs this process asked it to stop
+// Closed when the service manager requests shutdown.
 var stopping = make(chan struct{})
 
-// Guards the close of a stop channel, which a request of the service manager and the end of its dispatcher can both close
+// Serializes closing a stop channel.
 var shutting sync.Mutex
 
-// Tells the service manager that runs this process that the process stopped, and returns once the service manager took the report or a
-// bound passed. Set while a Windows service runs the program, nil on every other system
+// Callback registered under a Windows service to send the final Stopped report before Exit.
 var leaving atomic.Pointer[func()]
 
-// Closed once the service manager that runs this process asked it to stop, or once its dispatcher ended while the program ran. Only a
-// Windows service is asked this way, so on every other system the channel stays open
+// Stopping returns a channel that closes when the Windows service manager requests shutdown.
 func Stopping() <-chan struct{} {
 	return stopping
 }
 
-// Ends the process with the code. When the service manager that runs the process asked it to stop, the service manager hears first that
-// the process stopped, so the end is the stop it asked for and never a failure that the recovery actions of the service answer with a
-// restart. Any other end stays a failure to the service manager, which starts the server again after the startup watchdog's exit
+// Exit sends a final Stopped notification to the Windows service manager on requested shutdown, preventing recovery restarts.
 func Exit(code int) {
 	depart(stopping)
 	os.Exit(code)
 }
 
-// Tells the service manager that the process stopped once the stop channel closed and a report is set. Does nothing otherwise
+// depart invokes the exit report callback if stopped is already closed.
 func depart(stopped <-chan struct{}) {
 	select {
 	case <-stopped:
@@ -64,7 +60,7 @@ func depart(stopped <-chan struct{}) {
 	}
 }
 
-// Closes the stop channel unless it is closed already
+// shut closes stopped idempotently under shutting.
 func shut(stopped chan struct{}) {
 	shutting.Lock()
 	defer shutting.Unlock()
@@ -75,10 +71,8 @@ func shut(stopped chan struct{}) {
 	}
 }
 
-// Runs the program for a service manager and answers its requests until the program returned. attend reports starting, runs the program
-// on a goroutine of its own and reports serving. A request that kind does not know gets no answer. interrogate is answered with the phase
-// the program is in. halt closes stopped, which the program ends on, the first time and reports halting each time. A closed requests
-// channel is read no more
+// attend runs program while processing service control requests until program returns.
+// Unknown requests are ignored; halt closes stopped once and reports halting.
 func attend[R any](program func(), requests <-chan R, kind func(R) (control, bool), report func(phase), stopped chan struct{}) {
 	report(starting)
 	done := make(chan struct{})

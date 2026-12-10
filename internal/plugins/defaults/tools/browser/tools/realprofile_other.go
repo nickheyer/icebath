@@ -2,8 +2,8 @@
 
 package tools
 
-// No Windows Shell to ask on this host
+// shellProgID is unused on non-Windows hosts.
 func shellProgID(string) string { return "" }
 
-// No Windows registry on this host
+// registryProgID is unused on non-Windows hosts.
 func registryProgID() string { return "" }

@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// What the egress proxy of the profile keeps: its settings, its certificate and the keys it hands the services on the profile's behalf
+// Keeps returns the profile proxy directory included in backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "proxy", Kind: backup.Secret, Title: "Egress proxy"}}
 }

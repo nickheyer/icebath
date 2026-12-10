@@ -1,31 +1,31 @@
 package config
 
-// Settings each profile has for its own work on the board
+// Profile-scoped settings for kanban board interactions.
 const (
 	Key = "kanban"
-	// The agent may list, add, link and unblock tasks
+	// Allow the agent to list, add, link, and unblock tasks.
 	Tools = Key + ".tools"
-	// A task made in a session or a chat app is followed there
+	// Subscribe the originating session or chat to task updates.
 	Follow = Key + ".follow"
-	// A worker that stops before it handed its task back is sent back
+	// Resume workers that stop before returning their task.
 	StopNudge = Key + ".stop_nudge"
-	// Times a worker goes on in its session after a failure that may pass
+	// Retry limit in the same worker session after transient failures.
 	Recovery = Key + ".turn_recovery"
 )
 
-// Settings of how the shared board starts tasks, kept once for every profile
+// Global dispatch settings shared across all profiles.
 const (
 	DispatchKey = "kanban_dispatch"
 	Enabled     = DispatchKey + ".enabled"
 	Interval    = DispatchKey + ".interval"
 	Folder      = DispatchKey + ".folder"
-	// Failed runs in a row before a task is blocked
+	// Consecutive failed runs before blocking a task.
 	FailureLimit = DispatchKey + ".failure_limit"
-	// Running tasks at most: on this computer, of one profile, started in one pass
+	// Concurrency limits: global, per profile, and per scheduling pass.
 	MaxInProgress = DispatchKey + ".max_in_progress"
 	PerProfile    = DispatchKey + ".per_profile"
 	MaxSpawn      = DispatchKey + ".max_spawn"
-	// Profile of ready tasks nobody was given, and the profiles tasks may start as
+	// Fallback assignee for unassigned tasks and allowed worker profiles.
 	DefaultAssignee  = DispatchKey + ".default_assignee"
 	Profiles         = DispatchKey + ".profiles"
 	Review           = DispatchKey + ".review"
@@ -43,7 +43,7 @@ const (
 	Retention        = DispatchKey + ".follow_retention"
 )
 
-// Settings of the warnings the board raises on tasks, kept once for every profile
+// Global health warning thresholds shared across all profiles.
 const (
 	HealthKey   = "kanban_health"
 	Failures    = HealthKey + ".failures"
@@ -55,7 +55,7 @@ const (
 	Lost        = HealthKey + ".lost"
 )
 
-// Helper tasks of the board
+// Background helper task identifiers.
 const (
 	SpecifyTask   = "triage_specifier"
 	DecomposeTask = "kanban_decomposer"

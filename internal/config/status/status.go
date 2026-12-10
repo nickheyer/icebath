@@ -23,14 +23,13 @@ func Register(host *status.Status) {
 	host.Register(report{})
 }
 
-// The settings of the profile in the full report: the files they are kept in and what else sets them, then every setting changed from its
-// default, section by section, each as it is written and where it comes from, a secret only by its ends
+// Sections returns the full settings status report: config sources and non-default settings grouped by section, with secrets redacted.
 func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
 	}
 	cfg := ask.Config
-	files := status.Row{Label: "Settings", Value: "The profile's config.yaml"}
+	files := status.Row{Label: "Settings", Value: "Profile config.yaml"}
 	shared, own := cfg.Files()
 	if own != "" {
 		files.Rows = append(files.Rows, status.Row{Label: "This profile", Value: kept(own)})
@@ -47,20 +46,20 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	files.Rows = append(files.Rows, env)
 	if system := cfg.ManagedSystem(); system != "" {
 		files.Rows = append(files.Rows, status.Row{Label: "Managed by", Value: system,
-			Notes: []string{"The settings it pins can't be changed here."}})
+			Notes: []string{"Pinned settings cannot be changed here."}})
 	}
 	declarer, declared := cfg.Declarer()
 	if pinned := cfg.ManagedKeys(); len(pinned) > 0 {
-		row := status.Row{Label: "Pinned by your administrator", Value: strs.Count(len(pinned), "setting")}
+		row := status.Row{Label: "Pinned by administrator", Value: strs.Count(len(pinned), "setting")}
 		if declared {
 			row.Label = "Declared by " + declarer.By
-			row.Notes = []string{strs.Filled(declarer.Settings, declarer.By) + " declares them, and they can't be changed here."}
+			row.Notes = []string{"Declared in " + strs.Filled(declarer.Settings, declarer.By) + "; cannot be changed here."}
 		}
 		files.Rows = append(files.Rows, row)
 	}
 	if variables := cfg.ManagedEnv(); declared && len(variables) > 0 {
 		files.Rows = append(files.Rows, status.Row{Label: "Variables declared", Value: strs.Count(len(variables), "variable"),
-			Notes: []string{strs.Filled(declarer.Environment, declarer.By) + " declares them, over every other."}})
+			Notes: []string{"Declared in " + strs.Filled(declarer.Environment, declarer.By) + "; overrides all other sources."}})
 	}
 	changed := status.Row{Label: "Changed"}
 	count := 0
@@ -96,16 +95,15 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Settings, Rows: []status.Row{files, changed}}}
 }
 
-// The file and whether it is there
+// kept annotates path if the file does not yet exist on disk.
 func kept(path string) string {
 	if !fsx.Exists(path) {
-		return path + ", not made yet"
+		return path + " (not created yet)"
 	}
 	return path
 }
 
-// shown returns the whole value written on one line: a list by its items, a table by its entry count and names, a duration in words, and
-// an address without the parts that may carry a key (security.Shown).
+// shown formats value on a single line, summarizing maps and redacting URL userinfo, queries, and secret path segments via security.Shown.
 func shown(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -115,8 +113,7 @@ func shown(value any) string {
 	case time.Duration:
 		return strs.Span(v)
 	case string:
-		// An address goes without its user info, query and fragment, with long path segments and every known secret shape masked,
-		// because a service may take its key in any of them
+		// Strip userinfo, query strings, fragments, and long/secret path segments from URLs.
 		if u, err := url.Parse(strings.TrimSpace(v)); err == nil && u.Host != "" {
 			return security.Shown(v)
 		}

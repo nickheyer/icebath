@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Prints a line for each command under `icebath mcp`: its usage, then its short description
+// commands prints usage and short descriptions for all subcommands under icebath mcp.
 func (r *run) commands(root *cobra.Command) {
 	var rows [][2]string
 	width := 0
@@ -42,7 +42,7 @@ func (r *run) commands(root *cobra.Command) {
 	}
 }
 
-// Why a call to the service failed, as a sentence in the command's language
+// reason returns a human-readable error message for an RPC failure.
 func (r *run) reason(err error) string { return strs.Full(rpcerr.Reason(r.Context(), err)) }
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -53,7 +53,7 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// One command's terminal and the service it asks
+// run wraps CLI console helpers and the MCP service client.
 type run struct {
 	*cli.Console
 	service mcpv1connect.McpServiceClient
@@ -139,7 +139,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Command that adds a custom server: its flags, the name, and the command's arguments after --args or --
+// add builds the cobra command for adding a custom MCP server.
 func add(with func(do func(r *run, args []string) error) func(*cobra.Command, []string) error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <name> (--url <endpoint> | --command <cmd> [--args <arg>...])",
@@ -173,10 +173,10 @@ func add(with func(do func(r *run, args []string) error) func(*cobra.Command, []
 		}
 		positionals := flags.Args()
 		if len(positionals) == 0 {
-			return errors.New("Give a name for the server, such as icebath mcp add github --command npx.")
+			return errors.New("Provide a server name, such as icebath mcp add github --command npx.")
 		}
 		if len(positionals) > 1 {
-			return errors.New("Give one name only, not also " + strings.Join(positionals[1:], " ") + ". Put the command's arguments after --args.")
+			return errors.New("Provide only one server name (extra arguments: " + strings.Join(positionals[1:], " ") + "). Put command arguments after --args.")
 		}
 		a := addArgs{name: positionals[0], args: rest}
 		a.url, _ = flags.GetString("url")
@@ -208,7 +208,7 @@ func (r *run) servers() ([]*mcpv1.Server, error) {
 	return servers, nil
 }
 
-// Server with the name, or nil after printing that no server has the name and listing the names in use
+// lookup finds a configured server by name, or prints available server names if missing.
 func (r *run) lookup(name string) (*mcpv1.Server, error) {
 	servers, err := r.servers()
 	if err != nil {
@@ -221,7 +221,7 @@ func (r *run) lookup(name string) (*mcpv1.Server, error) {
 		}
 		names = append(names, server.GetName())
 	}
-	r.Failure("No MCP server is called “" + name + "”.")
+	r.Failure("Unknown MCP server “" + name + "”.")
 	if len(names) > 0 {
 		r.Info("Your servers: " + strings.Join(names, ", "))
 	} else {
@@ -305,8 +305,7 @@ func (r *run) remove(name string) error {
 	return nil
 }
 
-// Header value to show with its credential hidden. A value that is only variable references, or a scheme word and one reference, is
-// shown unchanged. Any other value shows its scheme word followed by stars when it starts with one, otherwise only stars
+// redactHeader masks header credentials while preserving variable references and auth scheme prefixes.
 func redactHeader(value string) string {
 	if strings.TrimSpace(regexp.MustCompile(`\$\{[^}]*\}`).ReplaceAllString(value, "")) == "" ||
 		regexp.MustCompile(`^(?i:bearer|basic|token)\s+\$\{[^}]*\}\s*$`).MatchString(value) {
@@ -382,7 +381,7 @@ func (r *run) test(name string) error {
 	return nil
 }
 
-// KEY=VALUE arguments turned into env entries for a stdio server. A malformed argument is refused with an error
+// parseEnv parses KEY=VALUE flags into env config entries.
 func parseEnv(raw []string) ([]any, error) {
 	var out []any
 	for _, item := range raw {
@@ -392,10 +391,10 @@ func parseEnv(raw []string) ([]any, error) {
 		}
 		key, value, ok := strings.Cut(text, "=")
 		if !ok {
-			return nil, fmt.Errorf("“%s” is not a variable. Give --env as NAME=value.", text)
+			return nil, fmt.Errorf("Invalid --env value “%s”: expected NAME=value.", text)
 		}
 		if key = strings.TrimSpace(key); key == "" {
-			return nil, fmt.Errorf("“%s” has no variable name. Give --env as NAME=value.", text)
+			return nil, fmt.Errorf("Invalid --env value “%s”: missing variable name (expected NAME=value).", text)
 		}
 		if !envNameRE.MatchString(key) {
 			return nil, fmt.Errorf("“%s” is not a valid variable name. Use letters, digits and underscores, and do not start with a digit.", key)
@@ -413,7 +412,7 @@ func anyList(items []string) []any {
 	return out
 }
 
-// Warns about every issue the service finds in a server's settings, and reports whether the settings passed
+// checked validates server settings via the service and warns about any detected issues.
 func (r *run) checked(name string, settings map[string]any) (bool, error) {
 	response, err := r.service.Check(r.Context(), &mcpv1.CheckRequest{Name: name, Settings: encode(settings)})
 	if err != nil {
@@ -441,7 +440,7 @@ func (r *run) save(name string, settings map[string]any) bool {
 	return len(response.GetIssues()) == 0
 }
 
-// Probes a server and adds it with the tools picked, or offers to save it turned off when it can't be reached
+// add probes and saves a new custom server, offering to save it disabled if unreachable.
 func (r *run) add(a addArgs) error {
 	name, url, command, args := a.name, a.url, a.command, a.args
 	settings := map[string]any{}
@@ -455,7 +454,7 @@ func (r *run) add(a addArgs) error {
 		return cli.Exit(1)
 	}
 	if url == "" && command == "" {
-		r.Failure("Give the server with --url <endpoint> or --command <cmd>.")
+		r.Failure("Specify --url <endpoint> or --command <cmd>.")
 		r.Info("For example:")
 		r.Info(`  icebath mcp add ink --url "https://mcp.ml.ink/mcp"`)
 		r.Info("  icebath mcp add github --command npx --args @modelcontextprotocol/server-github")
@@ -536,7 +535,7 @@ func (r *run) add(a addArgs) error {
 	return nil
 }
 
-// Sets up an HTTP server's sign-in, with OAuth or a bearer token. False when the user cancelled
+// httpAuth configures OAuth or bearer header authentication for an HTTP server.
 func (r *run) httpAuth(name, url, auth string, settings map[string]any) (bool, error) {
 	r.Blank()
 	if auth == "oauth" {
@@ -584,7 +583,7 @@ func (r *run) httpAuth(name, url, auth string, settings map[string]any) (bool, e
 	return true, nil
 }
 
-// Asks whether to keep every tool, none, or a pick. The count kept, false when cancelled
+// chooseTools prompts the user to enable all, none, or a subset of discovered tools.
 func (r *run) chooseTools(name string, found []*mcpv1.ToolSummary, settings map[string]any) (int, bool) {
 	r.Blank()
 	r.Success(fmt.Sprintf("Connected to %s, which offers %s:", name, strs.Count(len(found), "tool")))
@@ -624,8 +623,7 @@ func (r *run) chooseTools(name string, found []*mcpv1.ToolSummary, settings map[
 	return len(names), true
 }
 
-// Signs in to a server over the service: shows the link, opens it here and takes the address the browser ended on when it is pasted.
-// Whether it signed in
+// signin runs an OAuth login flow via the service, opening the browser and accepting pasted callback URLs.
 func (r *run) signin(name, flow string, settings map[string]any) bool {
 	request := &mcpv1.LoginRequest{Name: name, Flow: flow}
 	if settings != nil {
@@ -662,7 +660,7 @@ func (r *run) signin(name, flow string, settings map[string]any) bool {
 		select {
 		case <-r.Context().Done():
 			r.Blank()
-			r.Failure("The sign-in stopped, as you interrupted it.")
+			r.Failure("Sign-in cancelled.")
 			return false
 		case got := <-lines:
 			r.Took()
@@ -681,7 +679,7 @@ func (r *run) signin(name, flow string, settings map[string]any) bool {
 				case err := <-failed:
 					r.Failure("Could not sign in. " + r.reason(err))
 				default:
-					r.Failure("The sign-in ended without saying whether it worked.")
+					r.Failure("Sign-in ended without a result.")
 				}
 				return false
 			}
@@ -710,7 +708,7 @@ func (r *run) signin(name, flow string, settings map[string]any) bool {
 	}
 }
 
-// Reports how a sign in ended, whether it signed in
+// signedIn prints the outcome of an OAuth login flow and returns whether it succeeded.
 func (r *run) signedIn(name string, event *mcpv1.LoginEvent) bool {
 	switch {
 	case event.GetNoToken():
@@ -737,15 +735,15 @@ func (r *run) signedIn(name string, event *mcpv1.LoginEvent) bool {
 	return true
 }
 
-// Signs in to a configured OAuth server from scratch, in the browser or on another device. Whether it signed in
+// reauthServer runs OAuth re-authentication for a configured HTTP OAuth server.
 func (r *run) reauthServer(server *mcpv1.Server, flow string) bool {
 	name := server.GetName()
 	if server.GetUrl() == "" {
-		r.Failure(fmt.Sprintf("The MCP server %s runs on this computer and has no address, so it has no sign-in.", name))
+		r.Failure(fmt.Sprintf("MCP server %s runs locally and has no URL, so it does not use sign-in.", name))
 		return false
 	}
 	if server.GetAuth() != "oauth" {
-		r.Failure(fmt.Sprintf("The MCP server %s does not sign in with OAuth: its Sign-in is %s.", name, cmp.Or(server.GetAuth(), "Headers only")))
+		r.Failure(fmt.Sprintf("MCP server %s does not use OAuth (current auth: %s).", name, cmp.Or(server.GetAuth(), "Headers only")))
 		r.Info("Set its Connection to An address with sign-in on its page in /mcp.")
 		return false
 	}
@@ -807,7 +805,7 @@ func (r *run) reauth(name string, all bool) error {
 	return r.login(name, "")
 }
 
-// Whether any tool filter entry matches the tool: a literal name equal to it, or a glob with * ? and [...]
+// matches reports whether tool matches any literal name or glob pattern.
 func matches(tool string, patterns []string) bool {
 	for _, pattern := range patterns {
 		if strings.ContainsAny(pattern, "*?[") {
@@ -874,8 +872,7 @@ func globMatch(p, s []rune) bool {
 	return len(s) == 0
 }
 
-// Exclude list after a checklist edit: its globs kept, the literal names of the tools turned back on dropped and those turned off added,
-// with a warning for tools a glob still keeps off
+// rebuildExclude updates an exclude list from checklist selections while preserving glob patterns.
 func (r *run) rebuildExclude(name string, exclude, tools []string, chosen map[int]bool) []string {
 	var globs []string
 	literals := map[string]bool{}
@@ -916,7 +913,7 @@ func (r *run) rebuildExclude(name string, exclude, tools []string, chosen map[in
 	})...)
 }
 
-// Picks a server's tools from a checklist over the tools it lists
+// configure runs an interactive checklist to update allowed tools for a server.
 func (r *run) configure(name string) error {
 	if !r.Interactive() {
 		return errors.New("Choosing a server's tools needs an interactive terminal.")
@@ -985,7 +982,7 @@ func (r *run) configure(name string) error {
 	return nil
 }
 
-// Status words for each row in the picker
+// Picker row status labels.
 const (
 	statusAvailable      = "Not installed"
 	statusDisabled       = "Installed, off"
@@ -994,7 +991,7 @@ const (
 	statusCustomDisabled = "Your own, off"
 )
 
-// Picker row: a catalog entry, or a custom server when entry is nil
+// pickerRow represents a catalog entry or custom server in the interactive picker.
 type pickerRow struct {
 	name, description, status string
 	entry                     *mcpv1.Entry
@@ -1085,7 +1082,7 @@ func (r *run) catalog() error {
 	return nil
 }
 
-// Picker that shows the catalog and the custom servers and acts on each row picked, until it is left. A printed list off a terminal
+// picker runs an interactive loop to install or manage MCP servers.
 func (r *run) picker() error {
 	for {
 		rows, future, err := r.rows()
@@ -1110,7 +1107,7 @@ func (r *run) picker() error {
 	}
 }
 
-// Installs, turns on or offers what can be done to the row picked, by its state
+// act performs the selected action for a catalog or custom picker row.
 func (r *run) act(row pickerRow) error {
 	configure := func() error {
 		if err := r.configure(row.name); err != nil && !errors.As(err, new(cli.Exit)) {
@@ -1238,13 +1235,12 @@ func (r *run) installName(name string) error {
 	return cli.Exit(1)
 }
 
-// Error that stops an install. The caller prints it as the reason the install failed
+// installFailure represents a non-fatal installation error displayed to the user.
 type installFailure string
 
 func (f installFailure) Error() string { return string(f) }
 
-// Installs a catalog entry. It clones the repository, asks for the credentials, saves the settings, signs in when the entry needs it, then
-// picks the tools. Whether it installed
+// install runs catalog installation for entry, formatting installFailure errors.
 func (r *run) install(entry *mcpv1.Entry, verb string) (bool, error) {
 	err := r.installEntry(entry)
 	if failure, ok := errors.AsType[installFailure](err); ok {
@@ -1370,10 +1366,7 @@ func (r *run) installEntry(entry *mcpv1.Entry) error {
 	return nil
 }
 
-// Sets the tool filter for a freshly installed entry. When the manifest leaves tools out, the earlier exclude list or the manifest's is
-// kept without asking, unless the entry had an include list before. Otherwise, the user picks from the tools the server lists, starting
-// from the earlier filter or the manifest's choice, and an earlier exclude list stays an exclude list. Without a terminal, or when the
-// server can't be reached, the earlier filter or the manifest's choice stays
+// selectTools configures the initial tool filter after installing a catalog entry.
 func (r *run) selectTools(entry *mcpv1.Entry, prior *mcpv1.Server) error {
 	r.Blank()
 	name := entry.GetName()

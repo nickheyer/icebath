@@ -16,32 +16,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long the files of a folder as completion listed them are taken as they stand
+// Duration a directory file-listing cache remains fresh.
 const listingKept = 5 * time.Second
 
-// Paths after @file: the entries of the folder the typed path names whose names start as its last part does, folders ending with a slash
-// so taking one lists it next
+// Completes @file: paths matching the typed prefix, appending a trailing slash to directories.
 func (b *builtin) files(_ context.Context, ask references.Ask, typed string, limit int) []references.Offer {
 	return entries(ask, "file", typed, limit, false)
 }
 
-// Paths after @folder: the folders of the folder the typed path names whose names start as its last part does
+// Completes @folder: paths matching the typed prefix.
 func (b *builtin) folders(_ context.Context, ask references.Ask, typed string, limit int) []references.Offer {
 	return entries(ask, "folder", typed, limit, true)
 }
 
-// One entry of the folder a typed path names, as completion offers it
+// Entry describes a directory entry offered during path completion.
 type Entry struct {
-	// The path as it was typed up to the entry's folder, then its name, a folder's ending with the separator so taking it lists it next
+	// Typed prefix plus entry name, with a trailing separator for directories.
 	Path   string
 	Name   string
 	Folder bool
 	Size   int64
 }
 
-// Entries of the folder a typed path names whose names start as its last part does, at most limit, folders first then by name: from the
-// folder given, from the home with ~, or whole. Hidden entries and the folders broad scans skip are listed once their name is begun; only
-// folders when asked
+// Entries lists up to limit entries under typed's directory matching its basename prefix, directories first. Hidden and skipped directories appear only once typed begins matching them.
 func Entries(folder, typed string, limit int, folders bool) []Entry {
 	dir, part := filepath.Split(typed)
 	search := fsx.ExpandHome(dir)
@@ -92,8 +89,7 @@ func Entries(folder, typed string, limit int, folders bool) []Entry {
 	return found
 }
 
-// Entries of the folder a typed path names as offers after the prefix, in the style it was typed: from the session's folder, from the home
-// with ~, or whole. Quoted as it was, or once a name holds a space
+// Formats directory entries as reference completion offers, quoting paths that contain spaces.
 func entries(ask references.Ask, prefix, typed string, limit int, folders bool) []references.Offer {
 	quote := ""
 	if typed != "" && strings.IndexByte("`\"'", typed[0]) >= 0 {
@@ -115,7 +111,7 @@ func entries(ask references.Ask, prefix, typed string, limit int, folders bool) 
 		}
 		closing := mark
 		if one.Folder {
-			// A folder stays open in its quotes, so what is typed next goes on inside them
+			// Keep directory quotes unclosed so the user can continue typing inside them.
 			closing = ""
 		}
 		offer.Text = "@" + prefix + ":" + mark + named + closing
@@ -124,8 +120,7 @@ func entries(ask references.Ask, prefix, typed string, limit int, folders bool) 
 	return out
 }
 
-// Files and folders of the session's folder a word typed after an @ with no prefix matches by name: the name itself, its start, a part of
-// it, a part of the path, then its letters in order. Files offered as @file and folders as @folder
+// Fuzzy-matches workspace files and directories for bare @ queries, returning @file and @folder offers.
 func (b *builtin) matches(ctx context.Context, ask references.Ask, typed string, limit int) []references.Offer {
 	if ask.Folder == "" {
 		return nil
@@ -173,13 +168,12 @@ func (b *builtin) matches(ctx context.Context, ask references.Ask, typed string,
 	return out
 }
 
-// Whether a slash separated path has a hidden part
+// Reports whether any segment of a slash-separated path is hidden.
 func hidden(rel string) bool {
 	return slices.ContainsFunc(strings.Split(rel, "/"), func(part string) bool { return strings.HasPrefix(part, ".") })
 }
 
-// How well a path matches a word, higher better and 0 for no match: its name the word, starting with it, holding it, the path holding it,
-// then the word's letters in order in the name, more so where they start its parts
+// Scores how well rel matches word (0 = no match, higher = stronger match).
 func scored(rel, word string) int {
 	if word == "" {
 		return 1
@@ -217,7 +211,7 @@ func scored(rel, word string) int {
 	return 25
 }
 
-// Files of the folder as completion lists them, looked at again once the last look is older than a few seconds
+// Returns cached project file paths for folder, refreshing if older than listingKept.
 func (b *builtin) project(ctx context.Context, folder string) []string {
 	b.mu.Lock()
 	kept, ok := b.listed[folder]

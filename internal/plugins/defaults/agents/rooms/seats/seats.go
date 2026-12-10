@@ -23,19 +23,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a run of a reply whose icebath went away before it ended is looked for among the runs of its profile before it is told as
-// cut off
+// lostGrace is how long an untracked guest run stays open before being marked cut off after an unexpected shutdown.
 const lostGrace = time.Minute
 
-// Why a reply run here for a room elsewhere was stopped by this icebath
+// Cancellation reasons applied by this instance when halting remote guest runs.
 const (
-	supersededWhy = "The room was taken over by another icebath, so the reply asked by the one before was stopped."
-	revokedWhy    = "The seat in the room was given back, so its reply was stopped."
-	cutWhy        = "The reply was cut off as this icebath stopped before it ended."
+	supersededWhy = "The room was claimed by another icebath, cancelling runs from the prior host."
+	revokedWhy    = "The member seat grant was revoked, cancelling the run."
+	cutWhy        = "The reply was interrupted because this icebath stopped before completion."
 )
 
-// The seats profiles of this computer hold in rooms other icebaths host: the grants this icebath gives for them, the replies those rooms
-// ask of them, run here as runs of each profile, and the files those replies are handed and share
+// Seats manages guest room memberships hosted on remote icebaths for local profiles, handling seat grants, dispatches, approvals, and file transfers.
 type Seats struct {
 	config *config.Config
 	store  *room.Store
@@ -44,18 +42,18 @@ type Seats struct {
 	gate   *approvals.Approvals
 
 	mu sync.Mutex
-	// Replies running in this icebath, by the id of their run here
+	// running maps active guest run IDs to their in-flight execution state.
 	running map[string]*guest
 }
 
-// A reply running in this icebath for a room elsewhere
+// guest tracks an active local run executing for a remote room.
 type guest struct {
 	run room.GuestRun
-	// Settings of the profile that answers
+	// settings holds the target profile's configuration.
 	settings *config.Config
 
 	mu sync.Mutex
-	// Session the run is in, and the approvals it waits on as they last changed
+	// session and prompts track the backing runner session and pending approval prompts.
 	session string
 	prompts []runner.Approval
 }
@@ -64,7 +62,7 @@ func New(cfg *config.Config, store *room.Store, host *runner.Runner, shells *ter
 	return &Seats{config: cfg, store: store, host: host, shells: shells, gate: gate, running: map[string]*guest{}}
 }
 
-// What this icebath offers of the profile as a member of rooms of other icebaths now
+// Catalog returns the current guest capabilities and reachability advertised for the active profile.
 func (s *Seats) Catalog(ctx context.Context, cfg *config.Config) (link.Catalog, error) {
 	installation, err := s.store.Authority(ctx)
 	if err != nil {
@@ -73,7 +71,7 @@ func (s *Seats) Catalog(ctx context.Context, cfg *config.Config) (link.Catalog, 
 	return link.CatalogOf(s.host.Settings(cfg.Profile()), installation), nil
 }
 
-// A refusal of a seat, with the code the icebath that asked reads it by
+// Refused represents a seat request rejection paired with a machine-readable wire code.
 type Refused struct {
 	Code string
 	Err  error
@@ -82,16 +80,13 @@ type Refused struct {
 func (r *Refused) Error() string { return r.Err.Error() }
 func (r *Refused) Unwrap() error { return r.Err }
 
-// Refusals of a request of a seat
+// Sentinel refusal errors returned for stale policies or catalogs.
 var (
-	errPolicy = &Refused{Code: link.CodePolicy, Err: errors.New("The profile's permissions changed since it was seated, so the room has to seat " +
-		"it again.")}
-	errCatalog = &Refused{Code: link.CodeCatalog, Err: errors.New("This icebath's offer for the profile changed since it was seated. " +
-		"Take the new offer, then ask again.")}
+	errPolicy  = &Refused{Code: link.CodePolicy, Err: errors.New("Profile permissions changed since seating; the room must re-invite this member.")}
+	errCatalog = &Refused{Code: link.CodeCatalog, Err: errors.New("Profile capabilities changed since seating; refresh the grant before retrying.")}
 )
 
-// The claims of the grant once it checks out for the profile of the request and allows the permission: signed by this icebath, in its
-// time, of this profile, not revoked and the seat still reserved for it
+// authorize validates the seat grant token, checks permission and installation binding, and verifies the seat has not been revoked.
 func (s *Seats) authorize(ctx context.Context, cfg *config.Config, token, permission string) (link.Claims, error) {
 	secret, err := s.store.Secret(ctx)
 	if err != nil {
@@ -106,7 +101,7 @@ func (s *Seats) authorize(ctx context.Context, cfg *config.Config, token, permis
 		return link.Claims{}, err
 	}
 	if claims.Profile != cfg.Profile() || claims.Installation != installation {
-		return link.Claims{}, &Refused{Code: link.CodeGrant, Err: errors.New("The grant is for another profile or another icebath.")}
+		return link.Claims{}, &Refused{Code: link.CodeGrant, Err: errors.New("Grant does not match the target profile or icebath instance.")}
 	}
 	revoked, err := s.store.Revoked(ctx, claims.Scope(), time.UnixMilli(claims.Issued))
 	if err != nil {
@@ -122,16 +117,14 @@ func (s *Seats) authorize(ctx context.Context, cfg *config.Config, token, permis
 	return claims, nil
 }
 
-// What an invitation of a room asks, as the icebath that hosts the room sends it
+// Invitation carries the parameters sent by a remote room host when seating a local profile.
 type Invitation struct {
 	Room, Home, Authority string
 	Epoch                 int64
 	Member                string
 }
 
-// Seats the profile of the request in the room of the invitation: the seat reserved for the room as hosted at its epoch, which stops the
-// replies run for it at an older epoch, and the grant of the seat with what this icebath offers of the profile. Refused while the profile
-// can't be reached by other icebaths, and when a newer host of the room holds the seat
+// Invite seats the local profile into a remote room at the given epoch, superseding older-epoch runs and issuing a signed grant token.
 func (s *Seats) Invite(ctx context.Context, cfg *config.Config, invitation Invitation) (link.Invited, error) {
 	catalog, err := s.Catalog(ctx, cfg)
 	if err != nil {
@@ -155,23 +148,22 @@ func (s *Seats) Invite(ctx context.Context, cfg *config.Config, invitation Invit
 	}
 	if err := s.store.Reserve(ctx, claims.Guest()); err != nil {
 		if errors.Is(err, room.ErrReauthorize) {
-			return link.Invited{}, &Refused{Code: link.CodeReauthorize, Err: errors.New("A newer host for that room has the " +
-				"profile's seat, so the request from the older host was refused.")}
+			return link.Invited{}, &Refused{Code: link.CodeReauthorize, Err: errors.New("Seat is already held by a newer room host epoch.")}
 		}
 		return link.Invited{}, err
 	}
 	s.supersede(ctx, claims)
 	log.Info().Str("room", claims.Room).Str("member", claims.Member).Str("profile", claims.Profile).Str("authority", claims.Authority).
-		Int64("epoch", claims.Epoch).Msg("A profile was seated in a room on another icebath")
+		Int64("epoch", claims.Epoch).Msg("Seated local profile in remote room")
 	return link.Invited{Grant: token, Profile: claims.Profile, Catalog: catalog, Expires: time.UnixMilli(claims.Expires),
 		Horizon: time.UnixMilli(claims.Horizon)}, nil
 }
 
-// Stops the replies the profile runs for the room as it was hosted at an epoch before the claims', which no later host takes
+// supersede cancels any active local guest runs belonging to earlier host epochs of the same room.
 func (s *Seats) supersede(ctx context.Context, claims link.Claims) {
 	runs, err := s.store.GuestRuns(ctx, claims.Room, claims.Profile)
 	if err != nil {
-		log.Warn().Err(err).Str("room", claims.Room).Msg("A room's replies from before its host change could not be listed")
+		log.Warn().Err(err).Str("room", claims.Room).Msg("Failed to list prior-epoch guest runs for cancellation")
 		return
 	}
 	for _, run := range runs {
@@ -181,7 +173,7 @@ func (s *Seats) supersede(ctx context.Context, claims link.Claims) {
 	}
 }
 
-// The grant checked out, with what this icebath offers of its profile now
+// Capabilities validates token and returns the verified claims alongside the current profile catalog.
 func (s *Seats) Capabilities(ctx context.Context, cfg *config.Config, token string) (link.Claims, link.Catalog, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayStatus)
 	if err != nil {
@@ -191,8 +183,7 @@ func (s *Seats) Capabilities(ctx context.Context, cfg *config.Config, token stri
 	return claims, catalog, err
 }
 
-// A new grant of the seat that starts replies for another day, within the time the old one serves. Refused once what the profile may do
-// changed since it was seated
+// Refresh renews a dispatch grant token within the seat's horizon if the profile policy has not changed.
 func (s *Seats) Refresh(ctx context.Context, cfg *config.Config, token string) (link.Invited, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayDispatch)
 	if err != nil {
@@ -214,8 +205,7 @@ func (s *Seats) Refresh(ctx context.Context, cfg *config.Config, token string) (
 	renewed.ID, renewed.Issued = "grant-"+strs.Random(16), now.UnixMilli()
 	renewed.Expires = min(now.Add(link.DispatchTTL).UnixMilli(), claims.Horizon)
 	if renewed.Expires <= renewed.Issued {
-		return link.Invited{}, &Refused{Code: link.CodeReauthorize, Err: errors.New("The grant has expired, so the room has to seat the " +
-			"member again.")}
+		return link.Invited{}, &Refused{Code: link.CodeReauthorize, Err: errors.New("Seat grant horizon has expired; re-invite required.")}
 	}
 	fresh, err := link.Issue(secret, renewed)
 	if err != nil {
@@ -225,7 +215,7 @@ func (s *Seats) Refresh(ctx context.Context, cfg *config.Config, token string) (
 		Horizon: time.UnixMilli(renewed.Horizon)}, nil
 }
 
-// Revokes every grant of the seat issued so far, and stops the replies running for it. A seat revoked before is revoked again
+// Revoke invalidates all prior grants for the seat and cancels any active runs in that scope.
 func (s *Seats) Revoke(ctx context.Context, cfg *config.Config, token string) error {
 	secret, err := s.store.Secret(ctx)
 	if err != nil {
@@ -236,7 +226,7 @@ func (s *Seats) Revoke(ctx context.Context, cfg *config.Config, token string) er
 		return &Refused{Code: link.CodeGrant, Err: err}
 	}
 	if claims.Profile != cfg.Profile() {
-		return &Refused{Code: link.CodeGrant, Err: errors.New("The grant is for another profile.")}
+		return &Refused{Code: link.CodeGrant, Err: errors.New("Grant does not belong to the target profile.")}
 	}
 	if err := s.store.Revoke(ctx, claims.Scope(), claims.Guest(), time.UnixMilli(claims.Horizon)); err != nil {
 		return err
@@ -253,7 +243,7 @@ func (s *Seats) Revoke(ctx context.Context, cfg *config.Config, token string) er
 	return nil
 }
 
-// Opens or takes up again a file of a reply the room hands the seat
+// Offer starts or resumes a staged file upload for a guest run.
 func (s *Seats) Offer(ctx context.Context, cfg *config.Config, token string, file link.Handed) (room.GuestFile, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayDispatch)
 	if err != nil {
@@ -263,7 +253,7 @@ func (s *Seats) Offer(ctx context.Context, cfg *config.Config, token string, fil
 		SHA256: file.SHA256})
 }
 
-// Takes one chunk of a file of the seat at the offset given
+// Chunk appends a byte chunk to a staged guest upload at offset.
 func (s *Seats) Chunk(ctx context.Context, cfg *config.Config, token, id string, offset int64, data []byte) (room.GuestFile, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayDispatch)
 	if err != nil {
@@ -272,7 +262,7 @@ func (s *Seats) Chunk(ctx context.Context, cfg *config.Config, token, id string,
 	return s.store.ChunkGuest(ctx, claims.Scope(), id, offset, data)
 }
 
-// One chunk of a file a reply of the seat shared, from the offset given
+// Read returns a byte slice from a guest run's output file starting at offset.
 func (s *Seats) Read(ctx context.Context, cfg *config.Config, token, id string, offset int64) ([]byte, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayStatus)
 	if err != nil {
@@ -282,15 +272,12 @@ func (s *Seats) Read(ctx context.Context, cfg *config.Config, token, id string, 
 	return data, err
 }
 
-// What a run of a reply for a room elsewhere is started as among the runs of its profile
+// origin returns the runner origin identifier used to correlate a guest run with its host session.
 func origin(scope, task string, generation int64) string {
 	return "guest/" + scope[:24] + "/" + task + "/" + strconv.FormatInt(generation, 10)
 }
 
-// Starts the reply the dispatch asks of the profile, as a run of the profile in the hidden session it answers the room in, with the
-// files the room handed it. The run as it stands, and whether the same try was asked before, which gives the run it started then. A
-// dispatch made under another key than its try, for another seat than its grant, or under a policy or an offer of the profile that
-// changed is refused, and so is one whose files did not all come
+// Dispatch launches a local runner execution for a remote room task attempt, enforcing idempotency, policy/catalog checks, and uploaded file completeness.
 func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key string, dispatch link.Dispatch) (room.GuestRun, bool, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayDispatch)
 	if err != nil {
@@ -300,7 +287,7 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 		return room.GuestRun{}, false, err
 	}
 	if key != dispatch.Key() {
-		return room.GuestRun{}, false, errors.New("The reply was sent under another Idempotency-Key than its try, " + dispatch.Key() + ".")
+		return room.GuestRun{}, false, errors.New("Idempotency-Key does not match expected task attempt key " + dispatch.Key() + ".")
 	}
 	scope := claims.Scope()
 	digest := dispatch.Digest()
@@ -367,24 +354,21 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 	}
 	kept.Status = room.GuestRunning
 	if err := s.store.TellGuest(ctx, kept); err != nil {
-		log.Warn().Err(err).Str("room", kept.Room).Str("run", kept.Run).Msg("A reply for a room on another icebath could not be marked as running")
+		log.Warn().Err(err).Str("room", kept.Room).Str("run", kept.Run).Msg("Failed to mark guest run as running")
 	}
 	log.Info().Str("room", kept.Room).Str("member", kept.Member).Str("profile", kept.Profile).Str("run", kept.Run).
-		Msg("A profile is answering in a room on another icebath")
+		Msg("Dispatched local profile run for remote room")
 	return kept, false, nil
 }
 
-// Takes back a run of a reply that never started, so the same try asked again starts it again
+// drop deletes a guest run record that failed to dispatch so the same attempt can be retried.
 func (s *Seats) drop(ctx context.Context, run room.GuestRun) {
 	if err := s.store.DropGuest(ctx, run.Run); err != nil {
-		log.Warn().Err(err).Str("run", run.Run).Msg("A reply for a room on another icebath did not start and could not be rolled back")
+		log.Warn().Err(err).Str("run", run.Run).Msg("Failed to roll back guest run after dispatch error")
 	}
 }
 
-// The session the profile of the seat answers the room in, empty when it has none or the one it had is no longer a session of the
-// profile made for a room: the next reply starts a session of its own, so a reply never runs in a session that is not the room's. A
-// session that no longer carries the room's title, as after the room was renamed, takes the title again and is hidden. A title that could
-// not be given is logged, and the reply runs in the session all the same, since the seat finds it by its runs and not by its title
+// sessionOf validates and updates the hidden runner session for a guest profile, returning "" if a fresh session is needed.
 func (s *Seats) sessionOf(ctx context.Context, claims link.Claims, session, title string) string {
 	if session == "" {
 		return ""
@@ -399,19 +383,17 @@ func (s *Seats) sessionOf(ctx context.Context, claims link.Claims, session, titl
 		return ""
 	case held.GetSource() != room.Source:
 		log.Warn().Str("room", claims.Room).Str("member", claims.Member).Str("session", session).Str("source", held.GetSource()).
-			Msg("The session a profile answered a room on another icebath in is not a session made for a room, so its next reply starts a " +
-				"session of its own")
+			Msg("Existing session does not belong to rooms source; starting a fresh session")
 		return ""
 	}
 	if _, err := sessions.Label(ctx, kept, held, title, room.Source); err != nil {
 		log.Warn().Str("room", claims.Room).Str("member", claims.Member).Str("session", session).Err(err).
-			Msg("The session a profile answers a room on another icebath in could not take the room's title")
+			Msg("Failed to update guest room session title")
 	}
 	return session
 }
 
-// Told each thing the session of a reply does: the session it goes on in and the approvals it waits on are kept, for the room that
-// asked to read and answer
+// watched persists session continuity and pending approval prompts reported by an active guest run.
 func (s *Seats) watched(g *guest, step runner.Step) {
 	if !step.Prompted && step.Continued == "" {
 		return
@@ -432,11 +414,11 @@ func (s *Seats) watched(g *guest, step runner.Step) {
 	}
 	g.mu.Unlock()
 	if err := s.store.TellGuest(context.Background(), run); err != nil {
-		log.Warn().Err(err).Str("run", run.Run).Msg("The wait state for a reply in a room on another icebath could not be recorded")
+		log.Warn().Err(err).Str("run", run.Run).Msg("Failed to persist guest run wait state")
 	}
 }
 
-// The approvals as the room that asked is told them: once and deny of those each takes, both where it names neither
+// asks converts runner approval prompts into the GuestAsk format expected by remote rooms.
 func asks(prompts []runner.Approval) []room.GuestAsk {
 	out := make([]room.GuestAsk, 0, len(prompts))
 	for _, prompt := range prompts {
@@ -459,8 +441,7 @@ func asks(prompts []runner.Approval) []room.GuestAsk {
 	return out
 }
 
-// Notes how a reply for a room elsewhere ended: completed with its text and the files its MEDIA: tags share kept for the room to pull,
-// failed with why, or cancelled as stopped, with why the host stopped it. The files it was handed go
+// ended finalizes an active guest run when the runner completes.
 func (s *Seats) ended(g *guest, reply runner.Reply, current string) {
 	s.mu.Lock()
 	delete(s.running, g.run.Run)
@@ -468,41 +449,40 @@ func (s *Seats) ended(g *guest, reply runner.Reply, current string) {
 	s.conclude(context.Background(), g.run, g.settings, reply, cmp.Or(reply.Session, current, g.session))
 }
 
-// Ends the run of a reply by what came of it
+// conclude records the terminal status, error, output text, and shared files of a finished guest run, then deletes staged inputs.
 func (s *Seats) conclude(ctx context.Context, run room.GuestRun, settings *config.Config, reply runner.Reply, session string) {
 	run.Session, run.Approvals, run.Cause, run.Halt = session, nil, reply.Cause, reply.Halt
 	switch {
 	case reply.Stopped || reply.Halt != "":
-		run.Status, run.Error = room.GuestCancelled, strs.Filled(reply.Failure, "The reply was stopped before it ended.")
+		run.Status, run.Error = room.GuestCancelled, strs.Filled(reply.Failure, "The reply was stopped before completion.")
 	case strings.TrimSpace(reply.Failure) != "":
 		run.Status, run.Error = room.GuestFailed, reply.Failure
 	default:
 		run.Status = room.GuestCompleted
 		clean, shared, err := files.Gather(ctx, s.host, s.shells, settings, session, reply.Text)
 		if err != nil {
-			run.Status, run.Error = room.GuestFailed, "The reply's shared files could not be read: "+strs.Sentence(err.Error())
+			run.Status, run.Error = room.GuestFailed, "Failed to read shared output files: "+strs.Sentence(err.Error())
 			break
 		}
 		staged, err := s.store.StageGuest(ctx, run.Scope, run.Run, shared)
 		if err != nil {
-			run.Status, run.Error = room.GuestFailed, "The reply's shared files could not be stored: "+strs.Sentence(err.Error())
+			run.Status, run.Error = room.GuestFailed, "Failed to store shared output files: "+strs.Sentence(err.Error())
 			break
 		}
 		run.Output, run.Files = clean, staged
 	}
 	if err := files.Forget(settings, run.Scope, run.Run); err != nil {
-		log.Warn().Err(err).Str("run", run.Run).Msg("Input files for a reply in a room on another icebath were not cleaned up")
+		log.Warn().Err(err).Str("run", run.Run).Msg("Failed to clean up guest run input files")
 	}
 	if err := s.store.TellGuest(ctx, run); err != nil {
-		log.Warn().Err(err).Str("run", run.Run).Msg("The outcome for a reply in a room on another icebath could not be recorded")
+		log.Warn().Err(err).Str("run", run.Run).Msg("Failed to record guest run outcome")
 		return
 	}
 	log.Info().Str("room", run.Room).Str("member", run.Member).Str("run", run.Run).Str("came", run.Status).
-		Msg("A reply for a room on another icebath finished")
+		Msg("Guest run for remote room finished")
 }
 
-// How the run of a reply of the seat stands: as this icebath follows it, otherwise found among the runs of its profile, otherwise, once its
-// icebath went away before it ended, cut off
+// Status returns the current state of a guest run, reconciling interrupted runs from runner history or lostGrace timeout.
 func (s *Seats) Status(ctx context.Context, cfg *config.Config, token, id string) (room.GuestRun, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayStatus)
 	if err != nil {
@@ -525,7 +505,7 @@ func (s *Seats) Status(ctx context.Context, cfg *config.Config, token, id string
 	}
 	for _, record := range s.host.Recent(run.Profile) {
 		if record.Source == room.Source && record.Origin == run.Origin {
-			// A run its icebath left cut off, which the keeper did not take up again, ends as cut, which the room's icebath reads as such
+			// Finalize runs from prior runner processes using recent retained state.
 			reply := record.Reply
 			s.conclude(ctx, run, s.host.Settings(run.Profile), reply, cmp.Or(reply.Session, record.Session))
 			return s.store.GuestRun(ctx, claims.Scope(), id)
@@ -538,8 +518,7 @@ func (s *Seats) Status(ctx context.Context, cfg *config.Config, token, id string
 	return run, nil
 }
 
-// The run of the try of the task of the seat, as Status tells it: what a room that lost the answer of its dispatch asks. ErrNoTask for a
-// try this icebath never took
+// Try returns the status of a previously dispatched task attempt, or ErrNoTask if unknown.
 func (s *Seats) Try(ctx context.Context, cfg *config.Config, token, task string, generation int64) (room.GuestRun, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayStatus)
 	if err != nil {
@@ -555,7 +534,7 @@ func (s *Seats) Try(ctx context.Context, cfg *config.Config, token, task string,
 	return s.Status(ctx, cfg, token, run.Run)
 }
 
-// Stops the run of a reply of the seat, saying why, wherever on this computer it goes on, and how it stands
+// Stop cancels an active guest run and marks it stopping.
 func (s *Seats) Stop(ctx context.Context, cfg *config.Config, token, id, why string) (room.GuestRun, error) {
 	claims, err := s.authorize(ctx, cfg, token, link.MayStop)
 	if err != nil {
@@ -565,7 +544,7 @@ func (s *Seats) Stop(ctx context.Context, cfg *config.Config, token, id, why str
 	if err != nil || room.GuestOver(run.Status) {
 		return run, err
 	}
-	s.host.CancelOf(run.Profile, room.Source, run.Origin, strs.Filled(strs.Full(why), "The room stopped the reply."))
+	s.host.CancelOf(run.Profile, room.Source, run.Origin, strs.Filled(strs.Full(why), "The room cancelled the reply."))
 	run.Status = room.GuestStopping
 	if err := s.store.TellGuest(ctx, run); err != nil {
 		return room.GuestRun{}, err
@@ -573,14 +552,14 @@ func (s *Seats) Stop(ctx context.Context, cfg *config.Config, token, id, why str
 	return s.store.GuestRun(ctx, claims.Scope(), id)
 }
 
-// Answers an approval a run of a reply of the seat waits on, in the session it asked in
+// Approve resolves a pending tool approval prompt for an active guest run.
 func (s *Seats) Approve(ctx context.Context, cfg *config.Config, token, id, request, choice string) error {
 	claims, err := s.authorize(ctx, cfg, token, link.MayApprove)
 	if err != nil {
 		return err
 	}
 	if choice != approvals.Once && choice != approvals.Deny {
-		return errors.New("A room answers an approval with once or deny.")
+		return errors.New("Approval choice must be once or deny.")
 	}
 	run, err := s.store.GuestRun(ctx, claims.Scope(), id)
 	if err != nil {

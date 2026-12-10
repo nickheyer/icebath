@@ -25,12 +25,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// keptTree returns a finished spawn tree with one subagent
+// keptTree returns a finished spawn tree containing one subagent.
 func keptTree() *agentv1.SpawnTree {
 	return &agentv1.SpawnTree{Subagents: []*agentv1.Subagent{{Kind: "complete", Id: "child-1"}}}
 }
 
-// keptFiles returns every file below root, relative to root with forward slashes
+// keptFiles returns all files below root, sorted and relative to root with forward slashes.
 func keptFiles(t *testing.T, root string) []string {
 	t.Helper()
 	var found []string
@@ -49,8 +49,7 @@ func keptFiles(t *testing.T, root string) []string {
 	return found
 }
 
-// TestTreesDir checks the folder where a session keeps its spawn trees, which takes the session id as its name in the profile's
-// spawn-trees folder, and a refusal for every id that can't be a folder name there
+// TestTreesDir verifies session spawn-tree directory resolution and invalid ID rejection.
 func TestTreesDir(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	t.Cleanup(func() { cfg.Close() })
@@ -64,27 +63,26 @@ func TestTreesDir(t *testing.T) {
 	separator := string(filepath.Separator)
 	for _, id := range []string{"", ".", "..", "../x", "a/b", "/x", ".." + separator + "x", "a" + separator + "b"} {
 		if dir, ok := a.treesDir("work", id); ok {
-			t.Errorf("treesDir(%q) = %q, which is not refused", id, dir)
+			t.Errorf("treesDir(%q) = %q, expected rejection", id, dir)
 		}
 	}
 }
 
-// TestTreeFoldersLayout checks that the layout the sessions registry removes lists the folder that treesDir gives for each session, in
-// the profile that the settings set, and an empty list when treesDir refuses the id
+// TestTreeFoldersLayout verifies the artifact layout registered for deleting/pruning session spawn-tree folders.
 func TestTreeFoldersLayout(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	t.Cleanup(func() { cfg.Close() })
 	a := &Agent{config: cfg}
 	layouts := treeFolders{}.Leaves(cfg.In("work"))
 	if len(layouts) != 1 {
-		t.Fatalf("the spawn tree folders have %d layouts, want 1", len(layouts))
+		t.Fatalf("got %d spawn tree folder layouts, want 1", len(layouts))
 	}
 	layout := layouts[0]
 	if root := filepath.Join(cfg.ProfileDir("work"), "spawn-trees"); layout.Dir != root || len(layout.Files) != 0 || len(layout.Runs) != 0 {
-		t.Fatalf("the layout is %+v, want only folders in %s", layout, root)
+		t.Fatalf("layout = %+v, want folders only under %s", layout, root)
 	}
 	if got := (treeFolders{}).Stores(); len(got) != 0 {
-		t.Fatalf("the spawn tree folders declare the stores %v", got)
+		t.Fatalf("spawn tree folders declared unexpected stores %v", got)
 	}
 	for _, id := range []string{"20261208_120000_abcdef", "a..b", "", ".", "..", "../x", "a/b"} {
 		var want []string
@@ -92,21 +90,20 @@ func TestTreeFoldersLayout(t *testing.T) {
 			want = []string{dir}
 		}
 		if got := layout.Paths(id); !slices.Equal(got, want) {
-			t.Errorf("the layout names %v for %q, want %v", got, id, want)
+			t.Errorf("layout.Paths(%q) = %v, want %v", id, got, want)
 		}
 	}
 }
 
-// TestDeletedRemovesTrees checks that a delete through the sessions registry removes the session's spawn tree folder with every tree in
-// it, that an archive, a delete in another profile and a delete for another session keep it, and that an id that can't be a folder name
-// saves nothing
+// TestDeletedRemovesTrees checks that session delete/prune removes its spawn trees while archives,
+// other profiles, and other sessions remain intact, and invalid session IDs are rejected.
 func TestDeletedRemovesTrees(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	t.Cleanup(func() { cfg.Close() })
 	host := sessions.New(cfg, nil)
 	host.Register(treeFolders{})
-	// The host has no store, so each save keeps its tree on the run's profile
+	// Without a registered store, saveTree writes under the run's profile.
 	a := &Agent{config: cfg, sessions: &host.Registry}
 	r := &run{profile: "work"}
 	var want []string
@@ -117,19 +114,19 @@ func TestDeletedRemovesTrees(t *testing.T) {
 		}
 		folder, _ := a.treesDir("work", id)
 		if filepath.Dir(path) != folder {
-			t.Fatalf("the tree for %s went to %s, outside %s", id, path, folder)
+			t.Fatalf("tree for %s saved at %s, outside %s", id, path, folder)
 		}
 		want = append(want, "spawn-trees/"+id+"/"+filepath.Base(path), "spawn-trees/"+id+"/"+treesIndex)
 	}
 	for _, id := range []string{"../x", "a/b", "..", ".", ""} {
 		if path, err := a.saveTree(r, id, keptTree()); connect.CodeOf(err) != connect.CodeInvalidArgument || path != "" {
-			t.Errorf("saving a tree for %q gives %q and %v, want a refusal", id, path, err)
+			t.Errorf("saveTree(%q) = %q, %v; want InvalidArgument", id, path, err)
 		}
 	}
 	profile := cfg.ProfileDir("work")
 	slices.Sort(want)
 	if got := keptFiles(t, profile); !slices.Equal(got, want) {
-		t.Fatalf("the saved trees are %v, want %v", got, want)
+		t.Fatalf("saved trees = %v, want %v", got, want)
 	}
 	listed := func(id string) int {
 		trees, _ := a.treesOf(r, id, false, 0)
@@ -140,24 +137,23 @@ func TestDeletedRemovesTrees(t *testing.T) {
 	host.Deleted(ctx, settings, []string{"s1"}, "archive", "s1")
 	host.Deleted(ctx, cfg.In("home"), []string{"s1"}, "delete", "s1")
 	if listed("s1") != 1 {
-		t.Fatal("an archive, or a delete in another profile, removed the trees of s1")
+		t.Fatal("archive or delete in another profile removed s1 trees")
 	}
 	host.Deleted(ctx, settings, []string{"s1"}, "delete", "s1")
 	folder, _ := a.treesDir("work", "s1")
 	if _, err := os.Lstat(folder); !errors.Is(err, fs.ErrNotExist) || listed("s1") != 0 {
-		t.Fatalf("a delete of s1 left its folder %s: %v", folder, err)
+		t.Fatalf("delete of s1 left folder %s: %v", folder, err)
 	}
 	if listed("s2") != 1 {
-		t.Fatal("a delete of s1 removed the trees of s2")
+		t.Fatal("delete of s1 removed s2 trees")
 	}
 	host.Deleted(ctx, settings, []string{"s2"}, "prune", "")
 	if got := keptFiles(t, profile); len(got) != 0 || listed("s2") != 0 {
-		t.Fatalf("a prune of s2 left %v", got)
+		t.Fatalf("prune of s2 left files %v", got)
 	}
 }
 
-// placed is a store with sessions on profiles, which a test moves the way the store moves a session to another profile. looked runs once,
-// inside the next read, after the read found the profile
+// placed is a mock store tracking session profiles across moves. looked runs once inside the next Get after reading the profile.
 type placed struct {
 	sessions.Store
 	mu       sync.Mutex
@@ -182,8 +178,7 @@ func (p *placed) Get(_ context.Context, id string) (*sessionsv1.Session, error) 
 	return &sessionsv1.Session{Id: id, Profile: profile}, nil
 }
 
-// move moves the session to the profile the way the store does: the files stay still from before the profile changes until they
-// followed the session
+// move simulates a store profile move while synchronizing artifact transfers via host.Moving().
 func (p *placed) move(host *sessions.Sessions, cfg *config.Config, id, profile string) {
 	defer host.Moving()()
 	p.mu.Lock()
@@ -193,8 +188,7 @@ func (p *placed) move(host *sessions.Sessions, cfg *config.Config, id, profile s
 	host.Moved(cfg.In(was), cfg.In(profile), []string{id})
 }
 
-// placedAgent returns an agent over a store that has the sessions s1 and s2 on the profile default, the host that declares the spawn
-// tree folders, and a run that says default the whole time, the way a run says until the move that the store made reaches it
+// placedAgent creates an agent, mock store, and run initially on the "default" profile before any store move updates the run.
 func placedAgent(t *testing.T) (*Agent, *run, *sessions.Sessions, *placed, *config.Config) {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -209,15 +203,14 @@ func placedAgent(t *testing.T) (*Agent, *run, *sessions.Sessions, *placed, *conf
 	return &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}, &run{profile: "default"}, host, store, cfg
 }
 
-// treeAt returns a spawn tree with one subagent that finished at the minute, so each tree keeps its own file
+// treeAt returns a spawn tree timestamped at minute so each tree uses a distinct file.
 func treeAt(minute int) *agentv1.SpawnTree {
 	tree := keptTree()
 	tree.Finished = timestamppb.New(time.Date(2026, time.December, 8, 12, minute, 0, 0, time.UTC))
 	return tree
 }
 
-// waitsOnLock reports whether a goroutine is parked on the lock call that state names, such as sync.RWMutex.Lock, inside the function
-// that frame names, such as (*Registry).Moving
+// waitsOnLock reports whether any goroutine is blocked in state (e.g. "sync.RWMutex.Lock") inside frame (e.g. "(*Registry).Moving").
 func waitsOnLock(state, frame string) bool {
 	buf := make([]byte, 1<<16)
 	for {
@@ -237,7 +230,7 @@ func waitsOnLock(state, frame string) bool {
 	return false
 }
 
-// indexLines returns how many trees the index of the session folder lists
+// indexLines returns the number of entries in the session's spawn-tree index file.
 func indexLines(t *testing.T, folder string) int {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(folder, treesIndex))
@@ -247,8 +240,7 @@ func indexLines(t *testing.T, folder string) int {
 	return strings.Count(string(data), "\n")
 }
 
-// TestSaveTreeFollowsMovedSession checks that a tree saved after its session moved to another profile goes to the profile that has the
-// session now, beside the tree that the move carried there, even while the run still says the profile that the session left
+// TestSaveTreeFollowsMovedSession verifies that saveTree writes to the session's current store profile even if the run still holds the prior profile.
 func TestSaveTreeFollowsMovedSession(t *testing.T) {
 	a, r, host, store, cfg := placedAgent(t)
 	first, err := a.saveTree(r, "s1", treeAt(1))
@@ -256,7 +248,7 @@ func TestSaveTreeFollowsMovedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if folder, _ := a.treesDir("default", "s1"); filepath.Dir(first) != folder {
-		t.Fatalf("the tree saved on default went to %s, outside %s", first, folder)
+		t.Fatalf("tree on default saved at %s, outside %s", first, folder)
 	}
 	store.move(host, cfg, "s1", "work")
 	second, err := a.saveTree(r, "s1", treeAt(2))
@@ -265,31 +257,29 @@ func TestSaveTreeFollowsMovedSession(t *testing.T) {
 	}
 	folder, _ := a.treesDir("work", "s1")
 	if filepath.Dir(second) != folder {
-		t.Fatalf("the tree saved after the move went to %s, outside %s", second, folder)
+		t.Fatalf("tree after move saved at %s, outside %s", second, folder)
 	}
 	want := []string{"s1/" + filepath.Base(first), "s1/" + filepath.Base(second), "s1/" + treesIndex}
 	slices.Sort(want)
 	if got := keptFiles(t, treesRoot(cfg, "work")); !slices.Equal(got, want) {
-		t.Fatalf("the spawn trees on work are %v, want %v", got, want)
+		t.Fatalf("spawn trees on work = %v, want %v", got, want)
 	}
 	if got := indexLines(t, folder); got != 2 {
-		t.Fatalf("the index on work lists %d trees, want both", got)
+		t.Fatalf("index on work has %d trees, want 2", got)
 	}
 	if got := keptFiles(t, treesRoot(cfg, "default")); len(got) != 0 {
-		t.Fatalf("the profile that the session left keeps the spawn trees %v", got)
+		t.Fatalf("default profile still has spawn trees %v", got)
 	}
 	if trees, _ := a.treesOf(&run{profile: "work"}, "s1", false, 0); len(trees) != 2 {
-		t.Fatalf("the session lists %d trees on work, want both", len(trees))
+		t.Fatalf("session listed %d trees on work, want 2", len(trees))
 	}
 }
 
-// TestMoveWaitsForSaveTree checks that a move that starts while a tree is being saved waits until the tree is written, and then carries
-// the tree with the session, so the tree never stays behind on the profile that the session left
+// TestMoveWaitsForSaveTree verifies that an in-flight move waits for saveTree to finish before transferring artifacts to the target profile.
 func TestMoveWaitsForSaveTree(t *testing.T) {
 	a, r, host, store, cfg := placedAgent(t)
 	moved := make(chan struct{})
-	// The move starts while the tree is being saved, right after the read found the session on default. The read goes on once the move
-	// waits on the lock, or once the move is over when nothing holds it back, so the order is the same on every run
+	// Start the move during saveTree right after resolving the session profile, waiting for the lock for deterministic ordering.
 	store.looked = func() {
 		go func() {
 			defer close(moved)
@@ -312,38 +302,36 @@ func TestMoveWaitsForSaveTree(t *testing.T) {
 	unread := store.looked != nil
 	store.mu.Unlock()
 	if unread {
-		t.Fatal("the tree was saved without reading the profile that has the session")
+		t.Fatal("saveTree did not query session store for profile")
 	}
 	<-moved
 	if folder, _ := a.treesDir("default", "s2"); filepath.Dir(path) != folder {
-		t.Fatalf("the tree went to %s while the session was on default", path)
+		t.Fatalf("tree written to %s while session was on default", path)
 	}
 	want := []string{"s2/" + filepath.Base(path), "s2/" + treesIndex}
 	slices.Sort(want)
 	if got := keptFiles(t, treesRoot(cfg, "work")); !slices.Equal(got, want) {
-		t.Fatalf("the spawn trees on work are %v, want the tree saved during the move %v", got, want)
+		t.Fatalf("spawn trees on work = %v, want %v", got, want)
 	}
 	if got := keptFiles(t, treesRoot(cfg, "default")); len(got) != 0 {
-		t.Fatalf("the tree saved during the move stayed behind on default with %v", got)
+		t.Fatalf("default profile still has %v after move", got)
 	}
 }
 
-// TestSaveTreeRefusesDeletedSession checks that a tree for a session that the store does not have any more is refused as not found, and
-// that no profile gets a folder for it
+// TestSaveTreeRefusesDeletedSession verifies that saveTree returns CodeNotFound for deleted sessions without creating directories.
 func TestSaveTreeRefusesDeletedSession(t *testing.T) {
 	a, r, _, _, cfg := placedAgent(t)
 	if path, err := a.saveTree(r, "gone", keptTree()); connect.CodeOf(err) != connect.CodeNotFound || path != "" {
-		t.Fatalf("saving a tree for a deleted session gives %q and %v, want a refusal as not found", path, err)
+		t.Fatalf("saveTree(deleted) = %q, %v; want CodeNotFound", path, err)
 	}
 	for _, profile := range []string{"default", "work"} {
 		if _, err := os.Lstat(filepath.Join(cfg.ProfileDir(profile), "spawn-trees")); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("a refused tree made the spawn-trees folder on %s: %v", profile, err)
+			t.Fatalf("rejected saveTree created spawn-trees dir on %s: %v", profile, err)
 		}
 	}
 }
 
-// hooked declares no files beside the store. The first time it is asked for its layouts on the profile on, which a move to that profile
-// asks while it holds the files still, it runs start
+// hooked is a no-op Sessions artifact provider that invokes start once when queried for profile on during a move.
 type hooked struct {
 	on    string
 	once  sync.Once
@@ -359,9 +347,7 @@ func (h *hooked) Leaves(cfg *config.Config) []sessions.Artifacts {
 	return nil
 }
 
-// TestSaveTreeWaitsForMove checks, over a SQLite store, that a tree saved while the store moves its session to another profile waits for
-// the move, from the commit until the folders followed the session, and then goes to the profile that has the session, beside the tree
-// that the move carried there
+// TestSaveTreeWaitsForMove verifies over SQLite that a saveTree called mid-move waits for artifact transfer to complete before writing to the target profile.
 func TestSaveTreeWaitsForMove(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
@@ -375,7 +361,7 @@ func TestSaveTreeWaitsForMove(t *testing.T) {
 	host.Running(self)
 	ctx := t.Context()
 	a := &Agent{ctx: ctx, config: cfg, sessions: &host.Registry}
-	// The run says default the whole time, the way a run says until the move that the store made reaches it
+	// Keep run.profile stale ("default") to verify store lookup determines the final target profile.
 	r := &run{profile: "default"}
 	var id string
 	type saved struct {
@@ -385,8 +371,7 @@ func TestSaveTreeWaitsForMove(t *testing.T) {
 	during := make(chan saved, 1)
 	sqliteconfig.Register(cfg)
 	sqlitesessions.Register(&host.Registry, cfg)
-	// The save starts during the move, after the commit and before the folders follow the session. The move goes on once the save waits
-	// on the lock, or once the save is over when nothing holds it back, so the order is the same on every run
+	// Start saveTree mid-move and wait for it to block on the registry lock before letting the move proceed.
 	host.Register(&hooked{on: "work", start: func() {
 		over := make(chan struct{})
 		go func() {
@@ -427,7 +412,7 @@ func TestSaveTreeWaitsForMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	if folder, _ := a.treesDir("default", id); filepath.Dir(first) != folder {
-		t.Fatalf("the tree saved on default went to %s, outside %s", first, folder)
+		t.Fatalf("initial tree saved at %s, outside %s", first, folder)
 	}
 	if err := store.Move(ctx, id, "work"); err != nil {
 		t.Fatal(err)
@@ -438,17 +423,17 @@ func TestSaveTreeWaitsForMove(t *testing.T) {
 	}
 	folder, _ := a.treesDir("work", id)
 	if filepath.Dir(got.path) != folder {
-		t.Fatalf("the tree saved during the move went to %s, outside %s", got.path, folder)
+		t.Fatalf("mid-move tree saved at %s, outside %s", got.path, folder)
 	}
 	want := []string{id + "/" + filepath.Base(first), id + "/" + filepath.Base(got.path), id + "/" + treesIndex}
 	slices.Sort(want)
 	if kept := keptFiles(t, treesRoot(cfg, "work")); !slices.Equal(kept, want) {
-		t.Fatalf("the spawn trees on work are %v, want %v", kept, want)
+		t.Fatalf("spawn trees on work = %v, want %v", kept, want)
 	}
 	if lines := indexLines(t, folder); lines != 2 {
-		t.Fatalf("the index on work lists %d trees, want both", lines)
+		t.Fatalf("index on work has %d trees, want 2", lines)
 	}
 	if kept := keptFiles(t, treesRoot(cfg, "default")); len(kept) != 0 {
-		t.Fatalf("the profile that the session left keeps the spawn trees %v", kept)
+		t.Fatalf("default profile still has spawn trees %v", kept)
 	}
 }

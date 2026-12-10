@@ -12,13 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Lines of a paste the tests fold: five, alpha's least
+// Five lines of test text matching the test fold threshold.
 const fivePasted = "The quick brown fox jumps over\nthe lazy dog again and again\nline three\nline four\nthe very last line of it"
 
-// Its chip, its line and character counts
+// Expected chip label for fivePasted.
 const fiveLabel = "[[ [5 lines · 105 characters] ]]"
 
-// sentBy runs a composer command the way the program would and returns the lines it sent
+// sentBy runs a composer command synchronously and collects emitted SubmitMsg values.
 func sentBy(c *Composer, cmd tea.Cmd) []SubmitMsg {
 	if cmd == nil {
 		return nil
@@ -38,13 +38,13 @@ func sentBy(c *Composer, cmd tea.Cmd) []SubmitMsg {
 	return nil
 }
 
-// recorded keeps sent prompts in memory, like the app history
+// recorded is an in-memory prompt history for testing.
 type recorded struct{ entries []Entry }
 
 func (r *recorded) Entries() []Entry { return append([]Entry(nil), r.entries...) }
 func (r *recorded) Add(e Entry)      { r.entries = append(r.entries, e) }
 
-// foldComposer returns a focused composer that sends every line exactly as typed and folds pastes at alpha's limits
+// foldComposer returns a focused literal composer configured with a 5-line fold threshold.
 func foldComposer() *Composer {
 	c := stashComposer()
 	c.Literal = true
@@ -54,13 +54,13 @@ func foldComposer() *Composer {
 }
 
 func TestFoldUnfoldSend(t *testing.T) {
-	t.Run("a long paste goes in as its chip and goes whole with the message", func(t *testing.T) {
+	t.Run("long paste collapses to chip and expands on send", func(t *testing.T) {
 		c := foldComposer()
 		history := &recorded{}
 		c.History = history
 		c.Update(tea.PasteMsg{Content: fivePasted + "\n"})
 		if c.Value() != fiveLabel+" " {
-			t.Fatalf("the prompt is %q", c.Value())
+			t.Fatalf("prompt = %q", c.Value())
 		}
 		c.Insert("explain this")
 		sent := sentBy(c, c.Send())
@@ -68,15 +68,15 @@ func TestFoldUnfoldSend(t *testing.T) {
 			t.Fatalf("sent %+v", sent)
 		}
 		if entries := history.Entries(); len(entries) != 1 || len(entries[0].Chips) != 1 || entries[0].Chips[0].Text != fivePasted {
-			t.Fatalf("the history keeps %+v", entries)
+			t.Fatalf("history entries = %+v", entries)
 		}
-		// The entry recalled brings its chip back, and goes whole again
+		// Recalling the history entry restores its chip and expands on send.
 		c.Action("composer.history.prev")
 		if sent := sentBy(c, c.Send()); len(sent) != 1 || sent[0].Text != fivePasted+" explain this" {
-			t.Fatalf("the recalled entry sent %+v", sent)
+			t.Fatalf("recalled send = %+v", sent)
 		}
 	})
-	t.Run("a chip survives a reopened window, kept in the draft and in the stash", func(t *testing.T) {
+	t.Run("chip persists across restarts in draft and stash", func(t *testing.T) {
 		dir := t.TempDir()
 		reopened := func() *Composer {
 			look, _ := theme.Named(stylefile.DefaultName)
@@ -93,11 +93,11 @@ func TestFoldUnfoldSend(t *testing.T) {
 		again := reopened()
 		settle(again, again.Bind("session-1"))
 		if again.Value() != fiveLabel+" in the draft" {
-			t.Fatalf("the draft came back as %q", again.Value())
+			t.Fatalf("restored draft = %q", again.Value())
 		}
 		if sent := sentBy(again, again.Send()); len(sent) != 1 || sent[0].Text != fivePasted+" in the draft" ||
 			sent[0].Shown != fiveLabel+" in the draft" {
-			t.Fatalf("the draft sent %+v", sent)
+			t.Fatalf("draft send = %+v", sent)
 		}
 		stashed := reopened()
 		settle(stashed, stashed.StashIn(dir, "session-2"))
@@ -107,65 +107,65 @@ func TestFoldUnfoldSend(t *testing.T) {
 		settle(back, back.StashIn(dir, "session-2"))
 		settle(back, back.Action("composer.stash"))
 		if back.Value() != fiveLabel+" " {
-			t.Fatalf("the stash brought back %q", back.Value())
+			t.Fatalf("unstashed prompt = %q", back.Value())
 		}
 		if sent := sentBy(back, back.Send()); len(sent) != 1 || sent[0].Text != fivePasted || sent[0].Shown != fiveLabel {
-			t.Fatalf("the stash sent %+v", sent)
+			t.Fatalf("stash send = %+v", sent)
 		}
 	})
-	t.Run("a short paste stays text", func(t *testing.T) {
+	t.Run("short paste stays inline", func(t *testing.T) {
 		c := foldComposer()
 		c.Update(tea.PasteMsg{Content: "two\nlines"})
 		if c.Value() != "two\nlines" {
-			t.Fatalf("the prompt is %q", c.Value())
+			t.Fatalf("prompt = %q", c.Value())
 		}
 	})
-	t.Run("the key unfolds the chip and folds the edited text back", func(t *testing.T) {
+	t.Run("toggle key unfolds chip and refolds edited text", func(t *testing.T) {
 		c := foldComposer()
 		c.Update(tea.PasteMsg{Content: fivePasted})
 		if _, ok := c.TogglePaste(); !ok || c.Value() != fivePasted+" " {
 			t.Fatalf("unfolded into %q", c.Value())
 		}
-		// Text typed at the end of the paste joins it, and so does a paste at that spot, which does not fold into a chip
+		// Appending text or pasting inside an unfolded paste merges into it without folding.
 		c.Insert("\nand one more")
 		c.Update(tea.PasteMsg{Content: "\nl1\nl2\nl3\nl4\nl5"})
 		if strings.Contains(c.Value(), "[[") {
-			t.Fatalf("a paste inside the unfolded one was folded: %q", c.Value())
+			t.Fatalf("paste inside unfolded text was folded: %q", c.Value())
 		}
 		if _, ok := c.TogglePaste(); !ok {
-			t.Fatal("the unfolded paste did not fold back")
+			t.Fatal("unfolded paste failed to refold")
 		}
 		folded := fivePasted + "\nand one more\nl1\nl2\nl3\nl4\nl5"
 		if c.Value() != pasted.Label(folded, 0)+" " {
-			t.Fatalf("folded back into %q", c.Value())
+			t.Fatalf("refolded value = %q", c.Value())
 		}
 		if sent := sentBy(c, c.Send()); len(sent) != 1 || sent[0].Text != folded {
 			t.Fatalf("sent %+v", sent)
 		}
 		if _, ok := foldComposer().TogglePaste(); ok {
-			t.Fatal("a prompt with no chip took the key")
+			t.Fatal("TogglePaste succeeded with no chips present")
 		}
 	})
-	t.Run("a chip is deleted and crossed as one, and undo brings it back whole", func(t *testing.T) {
+	t.Run("chip deletes and navigates atomically and undoes cleanly", func(t *testing.T) {
 		c := foldComposer()
 		c.Insert("see ")
 		c.Update(tea.PasteMsg{Content: fivePasted})
 		c.Action("text.left")
 		c.Action("text.left")
 		if c.Offset() != len([]rune("see ")) {
-			t.Fatalf("two lefts from after the chip went to %d", c.Offset())
+			t.Fatalf("cursor offset = %d, want %d", c.Offset(), len([]rune("see ")))
 		}
 		c.Action("text.right")
 		c.Action("text.delete.back")
 		if c.Value() != "see  " {
-			t.Fatalf("one backspace left %q", c.Value())
+			t.Fatalf("prompt after backspace = %q, want %q", c.Value(), "see  ")
 		}
 		c.Action("text.undo")
 		if sent := sentBy(c, c.Send()); len(sent) != 1 || sent[0].Text != "see "+fivePasted {
-			t.Fatalf("after undo sent %+v", sent)
+			t.Fatalf("send after undo = %+v", sent)
 		}
 	})
-	t.Run("several pastes in one message, alike ones told apart", func(t *testing.T) {
+	t.Run("multiple pastes differentiate identical counts", func(t *testing.T) {
 		c := foldComposer()
 		other := strings.Replace(fivePasted, "line three", "line THREE", 1)
 		c.Update(tea.PasteMsg{Content: fivePasted})
@@ -174,17 +174,17 @@ func TestFoldUnfoldSend(t *testing.T) {
 		c.Update(tea.PasteMsg{Content: fivePasted})
 		second := strings.Replace(fiveLabel, " characters]", " characters #2]", 1)
 		if want := fiveLabel + " and " + second + " " + fiveLabel + " "; c.Value() != want {
-			t.Fatalf("the prompt is %q, want %q", c.Value(), want)
+			t.Fatalf("prompt = %q, want %q", c.Value(), want)
 		}
 		sent := sentBy(c, c.Send())
 		if len(sent) != 1 || sent[0].Text != fivePasted+" and "+other+" "+fivePasted {
 			t.Fatalf("sent %+v", sent)
 		}
-		// The transcript reads the pastes back from the message as typed and as sent
+		// Verify pasted.Unfolded recovers all paste chips from Shown and Text.
 		pastes, ok := pasted.Unfolded(sent[0].Shown, sent[0].Text)
 		if !ok || len(pastes) != 3 || pastes[0].Text != fivePasted || pastes[1].Text != other || pastes[1].Label != second ||
 			pastes[2].Text != fivePasted {
-			t.Fatalf("read back %+v, %v", pastes, ok)
+			t.Fatalf("unfolded = %+v, ok = %v", pastes, ok)
 		}
 	})
 }

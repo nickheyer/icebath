@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the extensions say of their settings, the catalog's address and the limits they wait for, is said as the settings write it, ${NAME}
-// and all, while what they use reads the variable
+// Verify settingText and limitText preserve ${NAME} variable references while GetString and GetDuration expand them.
 func TestSettingsAreSaidAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: extensionsconfig.Key, Title: "Extensions", Settings: []config.Setting{
@@ -35,15 +34,15 @@ func TestSettingsAreSaidAsWritten(t *testing.T) {
 	}
 	if cfg.GetString(extensionsconfig.CatalogURL) != "https://catalog.example.com/index.json" ||
 		cfg.GetDuration(extensionsconfig.LoadLimit) != 45*time.Second {
-		t.Fatal("the settings are not read for use")
+		t.Fatal("settings did not expand environment variables")
 	}
 	if got := settingText(cfg, extensionsconfig.CatalogURL); got != "${ICEBATH_TEST_CATALOG}" {
-		t.Fatalf("the catalog is shown as %q", got)
+		t.Fatalf("catalog displayed as %q, want ${ICEBATH_TEST_CATALOG}", got)
 	}
 	if got := limitText(cfg, extensionsconfig.LoadLimit); got != "${ICEBATH_TEST_LIMIT}" {
-		t.Fatalf("the start limit is shown as %q", got)
+		t.Fatalf("start limit displayed as %q, want ${ICEBATH_TEST_LIMIT}", got)
 	}
 	if got := limitText(cfg, extensionsconfig.DownloadLimit); got != strs.Span(time.Minute) {
-		t.Fatalf("the download limit is shown as %q", got)
+		t.Fatalf("download limit displayed as %q, want %q", got, strs.Span(time.Minute))
 	}
 }

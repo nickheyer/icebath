@@ -5,9 +5,9 @@ const (
 	LazyInstalls = Key + ".allow_lazy_installs"
 )
 
-// Settings of the commands of the programs on the PATH of this computer, kept once for every profile
+// Global settings for linking managed program commands onto PATH.
 const (
 	PathKey = "packages_path"
-	// The commands of the programs installed are linked into the folder of commands on the user's PATH, which the image does always
+	// LinkPrograms links installed program commands into the PATH directory (always enabled in container images)
 	LinkPrograms = PathKey + ".link_programs"
 )

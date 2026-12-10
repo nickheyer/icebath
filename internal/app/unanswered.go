@@ -12,17 +12,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// askAgainScreen identifies the screen with the key that retries every call that the server did not answer in time
+// askAgainScreen identifies the screen action that retries timed-out server requests.
 const askAgainScreen = "ask_again"
 
-// RequestWait returns how long the window waits for its server to answer a request, from the Request timeout setting. Zero removes the limit
+// RequestWait returns the configured server RPC timeout, or 0 for unlimited.
 func (a *App) RequestWait() time.Duration {
 	return a.config.GetDuration(appconfig.RequestWait)
 }
 
-// Unanswered asks the user whether to retry a call that the server did not answer in time. A warning shows the call, the wait and the key
-// that retries the call. Unanswered returns false when the user does not press that key while the warning is on screen, or when the window
-// closes. It also returns false at once for a call made before the window runs or with no window at all
+// Unanswered prompts the user to retry a timed-out server RPC and waits up to calls.Offered for confirmation.
+// Returns false immediately when the TUI is not running.
 func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	a.mu.Lock()
 	kit := a.kit
@@ -35,14 +34,12 @@ func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	a.asked = append(a.asked, answer)
 	a.asking.Unlock()
 	defer a.unask(answer)
-	// The Said text warns that a call that changes something may have taken effect already, so the user decides on a retry with that
-	// knowledge
+	// timed.Said() warns if a mutating request may already have taken effect on the server.
 	text := timed.Said()
 	if key := kit.Env.Keys.Reach("open." + askAgainScreen); key != "" {
 		text += " Press " + key + " to retry."
 	}
-	// A separate goroutine sends the warning to the UI loop because Send blocks until the loop takes the message. A call made on that loop
-	// then waits only for its answer
+	// Dispatch the toast from a separate goroutine so Send blocks only until the UI loop accepts it.
 	go kit.Apply(func() tea.Cmd { return kit.WM.Toast(text, wm.Warn, calls.Offered) })
 	timer := time.NewTimer(calls.Offered)
 	defer timer.Stop()
@@ -55,7 +52,7 @@ func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	return false
 }
 
-// unask removes the answer channel for one call from the calls that wait on the user
+// unask removes a timed-out call channel from the pending retry list.
 func (a *App) unask(answer chan bool) {
 	a.asking.Lock()
 	defer a.asking.Unlock()
@@ -67,14 +64,14 @@ func (a *App) unask(answer chan bool) {
 	}
 }
 
-// unanswered reports whether a call waits for the user to choose a retry
+// unanswered reports whether any timed-out RPC is awaiting retry confirmation.
 func (a *App) unanswered() bool {
 	a.asking.Lock()
 	defer a.asking.Unlock()
 	return len(a.asked) > 0
 }
 
-// askAgain answers yes to every call that waits on the user, so each call retries
+// askAgain confirms retries for all pending timed-out RPCs.
 func (a *App) askAgain() {
 	a.asking.Lock()
 	defer a.asking.Unlock()
@@ -87,8 +84,7 @@ func (a *App) askAgain() {
 	a.asked = nil
 }
 
-// againScreen returns the screen with the key that retries the calls that the server did not answer in time. The screen is ready while a
-// call waits on the user
+// againScreen returns the action screen bound to retry pending timed-out server requests.
 func (a *App) againScreen() tui.Screen {
 	return tui.Screen{ID: askAgainScreen, Title: "Ask again", Short: "Retry the timed-out server request",
 		Actions: []keys.Action{keys.Leading("", "open."+askAgainScreen, "ask again", "Retry the timed-out server request", "W")},

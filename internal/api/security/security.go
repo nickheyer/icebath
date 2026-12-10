@@ -13,65 +13,62 @@ import (
 
 type checks struct{}
 
-// Who can reach the agent of a profile over the HTTP API: programs of other computers with its key, and pages of any website a browser
-// opens
+// Register adds HTTP API exposure and CORS security checks.
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "api.reach", Title: "Who can reach the API", Run: reach},
-		{Name: "api.websites", Title: "Websites that call the API", Run: websites},
+		{Name: "api.reach", Title: "Remote API access", Run: reach},
+		{Name: "api.websites", Title: "Allowed CORS origins", Run: websites},
 	}
 }
 
-// Length of the key icebath makes for the API, under which a key was set by hand
+// Minimum length for an auto-generated API key; shorter keys were set manually.
 const made = 64
 
-// Whether the API of the profile answers programs on other computers: anyone who reaches the server and holds the key of the profile runs
-// the agent, and its commands, as the user
+// reach checks whether the profile's HTTP API is exposed on a non-loopback address or uses a short manual API key.
 func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	key := cfg.Getenv(serverconfig.APIKeyVariable)
 	if !cfg.GetBool(apiconfig.Enabled) || len(key) < serverconfig.APIKeyLength || !security.Listening(cfg.GetString(serverconfig.Address)) {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.Medium, Title: "Programs on other computers can run the profile's agent",
-		About: "The HTTP API for the profile " + cfg.Profile() + " listens on the server address, which other computers can reach, so any " +
-			"program with its key can run the agent and its commands as you.",
-		Fix: "Turn Answer programs off in the API settings if no remote program needs it, or restrict the server to this " +
-			"computer in /server.",
-		Repairs: "Turns Answer programs off for the profile, so the API refuses programs until you turn it on again.",
+	finding := security.Finding{Severity: security.Medium, Title: "Remote clients can run the profile's agent",
+		About: "The HTTP API for profile " + cfg.Profile() + " listens on a network-accessible server address, so any " +
+			"client with its API key can run the agent and execute commands as you.",
+		Fix:     "Disable the API in /settings api if remote access is unnecessary, or bind the server to loopback in /server.",
+		Repairs: "Disables the HTTP API for this profile until re-enabled.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(apiconfig.Enabled, false); err != nil {
 				return "", err
 			}
-			return "The API for the profile " + cfg.Profile() + " now refuses programs.", nil
+			return "Disabled the HTTP API for profile " + cfg.Profile() + ".", nil
 		}}
 	if len(key) < made {
 		finding.Severity = security.High
-		finding.About += " Its key is shorter than a generated key, so it is easier to guess."
-		finding.Fix += " Or remove " + serverconfig.APIKeyVariable + " from the profile's .env, and icebath generates a long key."
+		finding.About += " The API key is shorter than a generated 64-character key and easier to guess."
+		finding.Fix += " You can also remove " + serverconfig.APIKeyVariable + " from the profile's .env so icebath generates a longer key."
 	}
 	return []security.Finding{finding}, nil
 }
 
-// Whether any website may call the API of the profile from a browser: a page open in your browser that learns the key runs the agent
+// websites checks whether wildcard CORS origins allow any browser page to call the profile's API.
 func websites(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	origins := cfg.GetStringSlice(apiconfig.CORSOrigins)
 	if !cfg.GetBool(apiconfig.Enabled) || !slices.ContainsFunc(origins, func(o string) bool { return strings.TrimSpace(o) == "*" }) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Any website may call the profile's API",
-		About: "Websites in the API settings contains a star, so any website open in a browser on this computer may call the agent, and " +
-			"a website that learns the profile's key can run it.",
-		Fix:     "List only the websites that need the API under Websites in the API settings.",
-		Repairs: "Takes the star out of Websites, keeping the websites listed by name.",
+	return []security.Finding{{Severity: security.Medium, Title: "Any website can call the profile's API",
+		About: "Allowed origins in /settings api includes \"*\", allowing any open browser page that obtains the profile's API key " +
+			"to call the agent.",
+		Fix:     "List only specific trusted origins under Allowed origins in /settings api.",
+		Repairs: "Removes \"*\" from Allowed origins while keeping explicitly listed origins.",
 		Repair: func(context.Context) (string, error) {
 			kept := slices.DeleteFunc(slices.Clone(origins), func(o string) bool { return strings.TrimSpace(o) == "*" })
 			if err := cfg.Set(apiconfig.CORSOrigins, kept); err != nil {
 				return "", err
 			}
-			return "Only the websites listed by name may call the API now.", nil
+			return "Removed wildcard origin; only explicitly listed origins may call the API.", nil
 		}}}, nil
 }

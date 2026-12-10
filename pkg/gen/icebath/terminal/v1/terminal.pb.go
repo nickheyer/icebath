@@ -25,19 +25,19 @@ type Process struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// Session that started it, and the profile it runs for
+	// Owning session ID and profile.
 	SessionId string `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Profile   string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// running or exited
+	// Process status: "running" or "exited".
 	Status string `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
-	// How it ended: exited, killed, lost or failed_start
+	// Exit reason: "exited", "killed", "lost", or "failed_start".
 	CompletionReason string `protobuf:"bytes,6,opt,name=completion_reason,json=completionReason,proto3" json:"completion_reason,omitempty"`
 	HasExitCode      bool   `protobuf:"varint,7,opt,name=has_exit_code,json=hasExitCode,proto3" json:"has_exit_code,omitempty"`
 	ExitCode         int32  `protobuf:"varint,8,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	UptimeSeconds    int64  `protobuf:"varint,9,opt,name=uptime_seconds,json=uptimeSeconds,proto3" json:"uptime_seconds,omitempty"`
-	// Seconds since it ended
+	// Elapsed seconds since exit.
 	SinceExitSeconds int64 `protobuf:"varint,10,opt,name=since_exit_seconds,json=sinceExitSeconds,proto3" json:"since_exit_seconds,omitempty"`
-	// Newest part of its output
+	// Trailing output lines.
 	OutputTail    string `protobuf:"bytes,11,opt,name=output_tail,json=outputTail,proto3" json:"output_tail,omitempty"`
 	Cwd           string `protobuf:"bytes,12,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	Pid           int32  `protobuf:"varint,13,opt,name=pid,proto3" json:"pid,omitempty"`
@@ -168,12 +168,11 @@ func (x *Process) GetPid() int32 {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Session whose processes to list, every session's of the profile when empty
+	// Filter by session ID. Lists all sessions in the profile when empty.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// One process alone, in whichever session of the profile it runs: the one of this id, or the one whose id starts with it. None when no
-	// process or several match
+	// Exact process ID or unique prefix within the profile. Returns empty if unmatched or ambiguous.
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile whose processes to list, such as the one of the session a window shows: the terminal's when empty, otherwise the one in use
+	// Target profile. Defaults to the terminal profile or active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -276,9 +275,9 @@ func (x *ListResponse) GetProcesses() []*Process {
 
 type KillRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of the process, or the start of one, in whichever session of the profile it runs
+	// Process ID or unique prefix within the profile.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile of the process: the terminal's when empty, otherwise the one in use
+	// Target profile. Defaults to the terminal profile or active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -330,7 +329,7 @@ func (x *KillRequest) GetProfile() string {
 
 type KillResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// killed, already_exited, not_found or error
+	// Result status: "killed", "already_exited", "not_found", or "error".
 	Status        string `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -383,9 +382,9 @@ func (x *KillResponse) GetError() string {
 
 type StopRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Session whose running processes stop, those of the profile started outside a session when empty
+	// Target session ID. Stops profile processes started outside any session when empty.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile whose processes stop: the terminal's when empty, otherwise the one in use
+	// Target profile. Defaults to the terminal profile or active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -482,15 +481,15 @@ func (x *StopResponse) GetKilled() int32 {
 type Check struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What was checked, in a few words, such as Docker daemon
+	// Check name (e.g., "Docker daemon").
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// What was found, a sentence. Empty when the state says it all
+	// Detailed finding, or empty if state is self-explanatory.
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
-	// How it stands in a word or two, such as Running or Not set
+	// Short status label (e.g., "Running", "Not set").
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// What to do about it when it failed, in a user's words
+	// Remediation instructions when the check failed.
 	Fix string `protobuf:"bytes,5,opt,name=fix,proto3" json:"fix,omitempty"`
-	// Key of the setting that fixes it, empty when the fix is outside icebath
+	// Setting key to resolve the issue, or empty if external.
 	Setting       string `protobuf:"bytes,6,opt,name=setting,proto3" json:"setting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -570,26 +569,26 @@ func (x *Check) GetSetting() string {
 
 type Backend struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Value of terminal.backend that picks it
+	// Backend identifier used in terminal.backend.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// The profile's commands run on it
+	// True if this is the active backend for the profile.
 	Selected bool     `protobuf:"varint,4,opt,name=selected,proto3" json:"selected,omitempty"`
 	Checks   []*Check `protobuf:"bytes,6,rep,name=checks,proto3" json:"checks,omitempty"`
-	// Key of the section of its own settings, empty when it has none
+	// Settings section key, or empty if none.
 	Section string `protobuf:"bytes,8,opt,name=section,proto3" json:"section,omitempty"`
-	// Has something to get ready before commands run there, such as an image to build
+	// True if the backend requires preparation (e.g., building an image) before running commands.
 	Prepares bool `protobuf:"varint,9,opt,name=prepares,proto3" json:"prepares,omitempty"`
-	// How it stands in the state words: Ready, Needs setup or Can't run
+	// Status summary: "Ready", "Needs setup", or "Can't run".
 	State string `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
-	// Commands can run there now
+	// True if commands can run on this backend immediately.
 	Ready bool `protobuf:"varint,11,opt,name=ready,proto3" json:"ready,omitempty"`
-	// This computer lacks what it needs, such as its program, so nothing on its page makes it run
+	// True if required host dependencies are missing and cannot be fixed via settings.
 	Missing bool `protobuf:"varint,12,opt,name=missing,proto3" json:"missing,omitempty"`
-	// What keeps it from running, a sentence. Empty while it is ready
+	// Blocking reason, or empty if ready.
 	Why string `protobuf:"bytes,13,opt,name=why,proto3" json:"why,omitempty"`
-	// What getting it ready does, a sentence. Empty when it needs nothing readied
+	// Description of the preparation step, or empty if none is needed.
 	Readies       string `protobuf:"bytes,14,opt,name=readies,proto3" json:"readies,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -711,9 +710,9 @@ func (x *Backend) GetReadies() string {
 
 type BackendsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to look at, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder the terminal works in, which a place checks for what it links there, such as a Vercel project
+	// Working directory used to detect project-linked backend configurations.
 	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -767,7 +766,7 @@ type BackendsResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Backends []*Backend             `protobuf:"bytes,2,rep,name=backends,proto3" json:"backends,omitempty"`
-	// Environment variable that names the backend in use over the settings, empty when none does
+	// Environment variable overriding the configured backend, or empty if unset.
 	Variable      string `protobuf:"bytes,3,opt,name=variable,proto3" json:"variable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -827,9 +826,9 @@ func (x *BackendsResponse) GetVariable() string {
 type UseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Backend string                 `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
-	// Profile whose commands run there, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder the terminal works in, which the place is checked from
+	// Working directory for backend validation.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -888,9 +887,9 @@ func (x *UseRequest) GetFolder() string {
 
 type UseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What changed, in one or two sentences
+	// Summary of the configuration change.
 	Note string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
-	// A variable of the environment names another backend, which the profile's commands still run on
+	// True if an environment variable override still selects a different backend.
 	Held          bool `protobuf:"varint,2,opt,name=held,proto3" json:"held,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -943,10 +942,9 @@ func (x *UseResponse) GetHeld() bool {
 type PrepareRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Backend string                 `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
-	// Profile whose settings the backend is readied for, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder the terminal or command that asked works in, which a backend linked to a project by its folder, such as Vercel, reads the link
-	// from. None read when empty
+	// Working directory for resolving project-linked backend settings, or empty to skip.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1005,9 +1003,9 @@ func (x *PrepareRequest) GetFolder() string {
 
 type PrepareResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A line of how it goes
+	// Progress output line.
 	Line string `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
-	// Set on the last message: how it ended, an error when it failed
+	// True on the final message; error is populated on failure.
 	Done          bool   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1065,18 +1063,18 @@ func (x *PrepareResponse) GetError() string {
 	return ""
 }
 
-// A sudo password asked
+// Pending sudo password prompt.
 type SudoAsk struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile and session of the work that asks, the session empty for work of none
+	// Originating profile and session ID (empty if not tied to a session).
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	// What runs with sudo, the secrets it holds masked and what could hide part of it made visible
+	// Sanitized sudo command with secrets redacted.
 	Command string `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
-	// When it was asked, in unix milliseconds
+	// Request timestamp in Unix milliseconds.
 	At int64 `protobuf:"varint,5,opt,name=at,proto3" json:"at,omitempty"`
-	// Asked again, as sudo turned down the password given for it before
+	// True if re-prompting after an incorrect password.
 	Again         bool `protobuf:"varint,6,opt,name=again,proto3" json:"again,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1156,10 +1154,9 @@ func (x *SudoAsk) GetAgain() bool {
 
 type SudoAsksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose asks the terminal hears: the terminal's when empty, otherwise the one in use
+	// Target profile. Defaults to the terminal profile or active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Ids of the asks the terminal shows already, as it listens again after its listening ended: each that no longer waits is told settled,
-	// so the terminal takes its prompt away
+	// Prompt IDs already displayed by the client on reconnect; any no longer pending are emitted immediately in "settled".
 	Shown         []string `protobuf:"bytes,2,rep,name=shown,proto3" json:"shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1280,12 +1277,12 @@ type isSudoAsksResponse_Event interface {
 }
 
 type SudoAsksResponse_Ask struct {
-	// An ask as it comes, the asks that wait already first
+	// Pending or newly issued sudo prompt.
 	Ask *SudoAsk `protobuf:"bytes,1,opt,name=ask,proto3,oneof"`
 }
 
 type SudoAsksResponse_Settled struct {
-	// The id of an ask answered or given up
+	// ID of a prompt that was answered or cancelled.
 	Settled string `protobuf:"bytes,2,opt,name=settled,proto3,oneof"`
 }
 
@@ -1297,7 +1294,7 @@ type AnswerSudoRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Password string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
-	// Profile of the work that asked: the terminal's when empty, otherwise the one in use
+	// Target profile. Defaults to the terminal profile or active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1356,7 +1353,7 @@ func (x *AnswerSudoRequest) GetProfile() string {
 
 type AnswerSudoResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// No ask of the id waits any more, as another terminal answered it or it was given up
+	// True if the prompt was already resolved or cancelled.
 	Gone          bool `protobuf:"varint,1,opt,name=gone,proto3" json:"gone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

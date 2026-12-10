@@ -19,30 +19,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest single line a stdio server may write
+// Maximum single line size accepted from a stdio server.
 const maxLineBytes = 64 << 20
 
-// Keeps the process groups of servers dying with icebath, however it ends
+// Owner tracks child process groups that should exit with icebath.
 type Owner interface {
 	Own(pgids ...int)
 	Release(pgids ...int)
 }
 
-// Child process a stdio transport starts
+// StdioParams configures a child-process stdio transport.
 type StdioParams struct {
 	Command string
 	Args    []string
-	// Whole environment of the child, which the caller builds from the environment of the profile it runs for, never from this process's;
-	// this machine's variables alone when nil
+	// Full child environment built from the profile environment, or the host environment if nil.
 	Env map[string]string
 	Cwd string
-	// Receives the child's stderr, discarded when nil
+	// Writer receiving child stderr, or discarded if nil.
 	Stderr io.Writer
-	// Covers the child's group while it runs, nil for none
+	// Optional process group tracker.
 	Owner Owner
 }
 
-// Server run as a child process speaking newline framed JSON-RPC on its stdin and stdout
+// StdioTransport runs an MCP server as a child process over newline-delimited JSON-RPC on stdin/stdout.
 type StdioTransport struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
@@ -59,7 +58,7 @@ type StdioTransport struct {
 
 func StartStdio(p StdioParams) (*StdioTransport, error) {
 	if p.Command == "" {
-		return nil, errors.New("A server on this computer needs a command that starts it.")
+		return nil, errors.New("local MCP server requires a command")
 	}
 	env := p.Env
 	if env == nil {
@@ -93,7 +92,7 @@ func StartStdio(p StdioParams) (*StdioTransport, error) {
 	return t, nil
 }
 
-// Decodes stdout lines into messages until the child closes it
+// pump reads stdout lines and decodes JSON-RPC messages until stdout closes.
 func (t *StdioTransport) pump(stdout io.Reader) {
 	defer close(t.recv)
 	reader := bufio.NewReaderSize(stdout, 1<<20)
@@ -102,7 +101,7 @@ func (t *StdioTransport) pump(stdout io.Reader) {
 		if len(bytes.TrimSpace(line)) > 0 {
 			msgs, derr := DecodeMessages(bytes.ToValidUTF8(line, []byte("�")))
 			if derr != nil {
-				t.setErr(fmt.Errorf("The server sent a line that is not MCP: %w", derr))
+				t.setErr(fmt.Errorf("invalid MCP message from server: %w", derr))
 			}
 			for _, m := range msgs {
 				select {
@@ -114,7 +113,7 @@ func (t *StdioTransport) pump(stdout io.Reader) {
 		}
 		if err != nil {
 			if err == io.EOF {
-				err = errors.New("The connection closed.")
+				err = errors.New("connection closed")
 			}
 			t.setErr(err)
 			return
@@ -131,7 +130,7 @@ func longLine(r *bufio.Reader) ([]byte, error) {
 			return buf, err
 		}
 		if len(buf) > maxLineBytes {
-			return nil, fmt.Errorf("The server sent a line larger than %s.", strs.Size(float64(maxLineBytes)))
+			return nil, fmt.Errorf("server sent a line exceeding %s", strs.Size(float64(maxLineBytes)))
 		}
 	}
 }
@@ -152,13 +151,13 @@ func (t *StdioTransport) Send(_ context.Context, msg *Message) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	if t.closed {
-		return errors.New("The connection closed.")
+		return errors.New("connection closed")
 	}
 	if !t.Alive() {
-		return errors.New("The connection closed.")
+		return errors.New("connection closed")
 	}
 	if _, err := t.stdin.Write(append(data, '\n')); err != nil {
-		return fmt.Errorf("The connection closed, as its pipe broke: %w", err)
+		return fmt.Errorf("connection closed (broken pipe): %w", err)
 	}
 	return nil
 }
@@ -184,7 +183,7 @@ func (t *StdioTransport) Alive() bool {
 	}
 }
 
-// Ends stdin, gives the child two seconds to leave, then ends its whole group
+// Close closes stdin, waits 2 seconds for exit, then terminates the process group.
 func (t *StdioTransport) Close() error {
 	t.writeMu.Lock()
 	if t.closed {

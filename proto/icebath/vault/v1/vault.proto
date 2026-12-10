@@ -2,83 +2,81 @@ syntax = "proto3";
 
 package icebath.vault.v1;
 
-// The autofill vault: accounts, cards and addresses the agent may fill in for the user, kept in an encrypted file of the profile or in the
-// password managers it reads, never shown to the agent
+// Manages encrypted autofill items (accounts, cards, and addresses) stored locally or in external password managers without exposing secrets to the agent.
 service VaultService {
-  // Every item of the unlocked sources, the password managers and whether each is used, where the vault key lives and the kinds of items
+  // Lists unlocked vault items, password manager sources, key storage location, and item schemas.
   rpc List(ListRequest) returns (ListResponse);
-  // Saves an item in the profile's own vault
+  // Adds a new item to the profile's local vault.
   rpc Add(AddRequest) returns (AddResponse);
-  // One item with the fields its page shows, the secret ones never with their values
+  // Returns an item's editable fields without exposing secret values.
   rpc Item(ItemRequest) returns (ItemResponse);
-  // Changes one field of an item of the profile's own vault
+  // Updates a single field on a local vault item.
   rpc Change(ChangeRequest) returns (AddResponse);
-  // Removes an item of the profile's own vault
+  // Deletes an item from the profile's local vault.
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Starts or stops using a password manager
+  // Enables or disables an external password manager source.
   rpc SetSource(SetSourceRequest) returns (SetSourceResponse);
-  // Moves the vault key to the OS keychain or back to its file, proving the copy before the original goes
+  // Migrates the vault encryption key between the OS keychain and file storage after verifying the copy.
   rpc MoveKey(MoveKeyRequest) returns (Key);
-  // Unlocks a password manager with its master password for this session of icebath
+  // Unlocks a password manager source for the current session using its master password.
   rpc Unlock(UnlockRequest) returns (UnlockResponse);
-  // Locks a password manager again, every one for no name
+  // Locks one password manager source, or all sources when name is empty.
   rpc Lock(LockRequest) returns (LockResponse);
 }
 
 message ListRequest {
-  // Profile whose vault is read, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Only the items of the profile's own vault and the names of the password managers, with no item of a manager, no state and no key,
-  // which take time to find
+  // Return only local vault items and source names, skipping slow external queries, source states, and key info.
   bool bare = 2;
 }
 
-// One item the agent may fill in, never its secret
+// Autofill item metadata without secret values.
 message Item {
   string handle = 1;
-  // Name of the source it comes from
+  // Originating source name.
   string source = 2;
-  // login, payment or address
+  // Item category: login, payment, or address.
   string kind = 3;
   string label = 4;
   string identifier = 5;
   string origin = 6;
-  // Kept in the profile's own vault, so it can be removed here
+  // True if stored in the local profile vault and editable here.
   bool local = 7;
   bool otp = 8;
 }
 
-// One password manager: on, off or missing, whether it waits to be unlocked, and whether it works with no unlock at all
+// External password manager integration status.
 message Source {
   string name = 1;
   string display_name = 2;
   string state = 3;
   bool locked = 4;
   bool ready = 5;
-  // Why the source is not available and what to do, empty for the usual words
+  // Unavailability reason and setup instructions; empty when available or using default guidance.
   string missing = 6;
 }
 
-// Where the key of the profile's own vault lives: file, keychain, or none before the first item
+// Encryption key storage location: file, keychain, or none before the first item is created.
 message Key {
   string storage = 1;
   string path = 2;
   string service = 3;
   string account = 4;
-  // Where the first key is made while there is none, file or keychain
+  // Configured default target for new keys: file or keychain.
   string configured = 5;
-  // Keychain of this computer, or why there is none
+  // OS keychain backend name, or an unavailability reason.
   string keychain = 6;
-  // Keychain copy a move back to the file could not remove yet
+  // Keychain entry remaining if deletion failed during migration back to file storage.
   string keychain_left = 7;
 }
 
-// One field of an item of a kind besides its label and site
+// Schema definition for an item field beyond label and origin.
 message Field {
   string key = 1;
   bool required = 2;
   bool secret = 3;
-  // Values it takes, empty for free text
+  // Allowed enum values; empty for free-form text.
   repeated string choices = 4;
 }
 
@@ -89,7 +87,7 @@ message Kind {
 
 message ListResponse {
   repeated Item items = 1;
-  // Display names of the password managers that wait to be unlocked
+  // Display names of password managers currently locked.
   repeated string locked = 2;
   repeated Source sources = 3;
   Key key = 4;
@@ -113,7 +111,7 @@ message ItemRequest {
   string handle = 2;
 }
 
-// One field of an item as its page shows it: its value when it is no secret, otherwise only whether one is kept
+// Field state for display: plaintext value for non-secrets, or presence flag for secrets.
 message Value {
   Field field = 1;
   string value = 2;
@@ -122,16 +120,16 @@ message Value {
 
 message ItemResponse {
   Item item = 1;
-  // Every field of its kind for an item of the profile's own vault, none for one of a password manager
+  // All schema fields for local items; empty for external password manager items.
   repeated Value values = 2;
 }
 
 message ChangeRequest {
   string profile = 1;
   string handle = 2;
-  // label for its name, origin for its site, otherwise a field of its kind
+  // Field name ("label", "origin", or a schema field key).
   string field = 3;
-  // Empty takes an optional field away
+  // Empty string clears an optional field.
   string value = 4;
 }
 
@@ -156,7 +154,7 @@ message SetSourceResponse {
 
 message MoveKeyRequest {
   string profile = 1;
-  // keychain or file
+  // Target storage backend: "keychain" or "file".
   string to = 2;
 }
 

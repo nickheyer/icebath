@@ -14,7 +14,7 @@ type measures struct {
 	loops  *server.Loops
 }
 
-// What the loops measure of themselves: the loops and the heartbeats of each profile's sessions
+// Register registers loop and heartbeat count metrics per profile.
 func Register(registry *monitoring.Registry, cfg *config.Config, loops *server.Loops) {
 	registry.Register(measures{config: cfg, loops: loops})
 }

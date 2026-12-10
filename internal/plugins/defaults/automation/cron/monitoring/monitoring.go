@@ -10,23 +10,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// How often the ends of the runs of jobs are looked at
+// Poll interval for forwarding job run completions and incident state changes to metrics.
 const look = 2 * time.Second
 
-// Kinds of event of the scheduled jobs
+// Cron monitoring event names.
 const (
 	ended    = "icebath.cron.job.ended"
 	failed   = "icebath.cron.job.failed"
 	incident = "icebath.cron.incident"
 )
 
-// States and kinds of failure of an incident, as their labels name them
+// Metric label values for incident states and failure kinds.
 var (
 	incidentStates = []string{"detected", "alerted", "resolved", "closed"}
 	failureKinds   = []string{"rate_limit", "timeout", "auth", "delivery", "config", "script", "agent", "unknown"}
 )
 
-// How a run of a job ends, as the label names it
+// Metric label values for job run outcomes.
 var statuses = []string{"ok", "error", "silent", "no_change", "stopped"}
 
 type measures struct {
@@ -35,20 +35,18 @@ type measures struct {
 	host      *runner.Runner
 }
 
-// What the scheduled jobs measure of themselves and tell of, as alpha's cron gauges did: the scheduler's heartbeat and its last tick that
-// read every profile, runs late made up and skipped, the jobs on, running and overdue, whether their folder takes writes, and each run of
-// a job as it ends
+// Register adds scheduled job gauges, counters, histograms, and event watchers.
 func Register(registry *monitoring.Registry, cfg *config.Config, scheduler *server.Scheduler, host *runner.Runner) {
 	registry.Register(measures{config: cfg, scheduler: scheduler, host: host})
 }
 
-// What one profile's jobs say, as a collection reads it once
+// profiled stores aggregated job counts and store writability for a single profile.
 type profiled struct {
 	enabled, running, overdue int
 	writable                  bool
 }
 
-// The jobs of every profile whose schedules this icebath runs, by profile, read once for every measure of a collection
+// profiles collects job counts across all scheduled profiles once per scrape.
 func (m measures) profiles(ctx context.Context) map[string]profiled {
 	return monitoring.Shared(ctx, "cron.profiles", func() map[string]profiled {
 		out := map[string]profiled{}
@@ -77,7 +75,7 @@ func (m measures) profiles(ctx context.Context) map[string]profiled {
 	})
 }
 
-// A measure of each profile, read from what its jobs say
+// each builds a metric reader from a per-profile summary field.
 func (m measures) each(read func(profiled) float64) func(ctx context.Context) []monitoring.Point {
 	return func(ctx context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -88,7 +86,7 @@ func (m measures) each(read func(profiled) float64) func(ctx context.Context) []
 	}
 }
 
-// past measures the seconds since the moment the pulse names. A zero moment or one still to come measures 0.
+// past measures seconds elapsed since the timestamp returned by read, or 0 if zero or in the future.
 func past(read func(server.Pulse) time.Time, pulse func() server.Pulse) func(context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
 		at := read(pulse())
@@ -99,7 +97,7 @@ func past(read func(server.Pulse) time.Time, pulse func() server.Pulse) func(con
 	}
 }
 
-// A total of each profile, read from a count of the pulse by profile
+// counted builds a metric reader from a per-profile pulse counter map.
 func counted(read func(server.Pulse) map[string]int, pulse func() server.Pulse) func(context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -121,9 +119,9 @@ func (m measures) Metrics() []monitoring.Metric {
 	}
 	pulse := m.scheduler.Pulse
 	return []monitoring.Metric{
-		{Name: "icebath.cron.scheduler.overdue", About: "How late the scheduler's planned look is, 0 while it is on time or waits for a change",
+		{Name: "icebath.cron.scheduler.overdue", About: "Seconds past planned scheduler check (0 if on time or idle)",
 			Unit: "s", Kind: monitoring.Gauge, Read: past(func(p server.Pulse) time.Time { return p.Next }, pulse)},
-		{Name: "icebath.cron.scheduler.failing_for", About: "How long the scheduler has failed to read the jobs, 0 while it reads them",
+		{Name: "icebath.cron.scheduler.failing_for", About: "Seconds since the scheduler began failing to read jobs (0 if healthy)",
 			Unit: "s", Kind: monitoring.Gauge, Read: past(func(p server.Pulse) time.Time {
 				if p.Fault == "" {
 					return time.Time{}
@@ -145,11 +143,11 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.cron.jobs.enabled", About: "Jobs on that run on their own", Unit: "{job}", Kind: monitoring.Gauge, Labels: labels,
+		{Name: "icebath.cron.jobs.enabled", About: "Enabled scheduled jobs", Unit: "{job}", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(p profiled) float64 { return float64(p.enabled) })},
 		{Name: "icebath.cron.jobs.running", About: "Jobs with an active run", Unit: "{job}", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(p profiled) float64 { return float64(p.running) })},
-		{Name: "icebath.cron.jobs.overdue", About: "Jobs past their time by more than they may be late", Unit: "{job}", Kind: monitoring.Gauge,
+		{Name: "icebath.cron.jobs.overdue", About: "Jobs overdue past their grace window", Unit: "{job}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(p profiled) float64 { return float64(p.overdue) })},
 		{Name: "icebath.cron.store.writable", About: "Whether each profile's jobs folder is writable", Unit: "1", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(p profiled) float64 { return flag(p.writable) })},
@@ -185,7 +183,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.cron.retries.pending", About: "Jobs waiting to run again after their model could not be reached", Unit: "{job}",
+		{Name: "icebath.cron.retries.pending", About: "Jobs queued for retry after an unreachable model error", Unit: "{job}",
 			Kind: monitoring.Gauge, Labels: labels, Read: func(context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for _, name := range m.host.Scheduled() {
@@ -217,7 +215,7 @@ func (measures) Happenings() []monitoring.Happening {
 	}
 }
 
-// Looks at the ends of the runs of jobs and the changes of their incidents every two seconds and tells each since the last look
+// Watch polls scheduler run completions and incident transitions every 2 seconds and emits monitoring events.
 func (m measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 	seen, changed := 0, 0
 	for _, end := range m.scheduler.Pulse().Ends {

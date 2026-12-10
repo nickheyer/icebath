@@ -38,31 +38,30 @@ import (
 )
 
 const (
-	// Smallest side of a screenshot providers take
+	// Minimum pixel dimension accepted by vision providers.
 	minImageSide = 8
-	// Characters of a label the result shows the model, its budget for a screen of many elements: a longer label is marked
-	// label_truncated, and the full elements go to a file the result names
+	// Maximum label length included inline before truncating and spilling the full element list to disk.
 	maxLabel = 120
-	// Files of each cache kept, the oldest pruned
+	// Maximum number of files retained per cache directory.
 	maxCacheFiles = 20
-	// Longest side of a screenshot the vision model is sent
+	// Maximum image dimension sent to auxiliary vision models.
 	maxVisionSide = 1456
 )
 
 const (
-	// Lead of the first line of a capture's summary, and the words of its note that the screen did not change
+	// Summary header prefix and unchanged-screen marker parsed by ReadSummary.
 	captureLead   = "capture mode="
 	unchangedNote = "screen unchanged since the previous capture"
 )
 
-// Lines of a capture's summary a reader takes apart: its first, the count of elements, and each element listed
+// Patterns matching capture summary lines for ReadSummary.
 var (
 	summaryHead    = regexp.MustCompile(`^` + captureLead + `(\S*) (\d+)x(\d+)(?: app=(.*?))?(?: window='(.*)')?$`)
 	summaryCount   = regexp.MustCompile(`^([\d,]+) interactable elements?:$`)
 	summaryElement = regexp.MustCompile(`^  #(\d+) (.*?) '(.*)' @ `)
 )
 
-// A capture as the session shows it: the window captured, its size, the elements listed of all there are and whether the screen was unchanged
+// Screen summarizes a captured window, its dimensions, element list, and unchanged status.
 type Screen struct {
 	Mode      string    `json:"mode"`
 	App       string    `json:"app"`
@@ -74,15 +73,14 @@ type Screen struct {
 	Unchanged bool      `json:"screen_unchanged"`
 }
 
-// An element of a capture: its number, what it is and its label
+// Control summarizes an interactable element from a capture.
 type Control struct {
 	Index int    `json:"index"`
 	Role  string `json:"role"`
 	Label string `json:"label"`
 }
 
-// The capture a result's summary text tells of, as the model that sees the screenshot reads it in place of the fields. false for a text
-// that holds none
+// ReadSummary parses a Screen summary from capture text output, returning false if not present.
 func ReadSummary(text string) (Screen, bool) {
 	var s Screen
 	found := false
@@ -112,7 +110,7 @@ const visionPrompt = "Describe what is visible in this desktop application scree
 	"title if visible, the overall layout, any labelled buttons, menus or text fields, and any prominent text content the user would need to know " +
 	"about. Do not invent details that are not actually visible.\n\nAX/SOM index for cross-reference:\n"
 
-// Type of a capture's screenshot, the driver's or sniffed from its start, and the extension its file takes
+// format determines the screenshot MIME type and file extension.
 func format(c *cua.Capture) (string, string) {
 	mime := c.Mime
 	if mime == "" {
@@ -129,7 +127,7 @@ func format(c *cua.Capture) (string, string) {
 
 func unknownBounds(b [4]int) bool { return b == [4]int{} }
 
-// What a result shows of an element: its label capped, unknown bounds as none
+// element formats a cua.Element for JSON output with label truncation.
 func element(e cua.Element) map[string]any {
 	out := map[string]any{"index": e.Index, "role": e.Role, "label": strs.Head(e.Label, maxLabel), "app": e.App, "bounds": nil}
 	if !unknownBounds(e.Bounds) {
@@ -141,8 +139,7 @@ func element(e cua.Element) map[string]any {
 	return out
 }
 
-// lines returns a summary line for each element up to the most, then how many more there are and how to narrow the capture. Each line's
-// label keeps 60 characters with "..." for the model's budget, because the elements beside the summary have the full label.
+// lines formats up to most element summary lines, truncating labels at 60 characters.
 func lines(elements []cua.Element, most int) []string {
 	var out []string
 	for i, e := range elements {
@@ -164,7 +161,7 @@ func lines(elements []cua.Element, most int) []string {
 	return out
 }
 
-// Scale and note when the element bounds reach more than five percent past the screenshot, being in the screen's own pixels
+// boundsHint computes the DPI scale factor and a coordinate note when element bounds exceed image dimensions by >5%.
 func boundsHint(elements []cua.Element, width, height int) (float64, string) {
 	if len(elements) == 0 || width <= 0 || height <= 0 {
 		return 0, ""
@@ -181,7 +178,7 @@ func boundsHint(elements []cua.Element, width, height int) (float64, string) {
 	return math.Round(max(float64(maxX)/float64(width), float64(maxY)/float64(height))*100) / 100, note
 }
 
-// Float as Python prints it, whole ones with .0
+// pyFloat formats f in Python float style, keeping a trailing .0 for whole numbers.
 func pyFloat(f float64) string {
 	text := strconv.FormatFloat(f, 'f', -1, 64)
 	if !strings.ContainsAny(text, ".e") {
@@ -190,14 +187,14 @@ func pyFloat(f float64) string {
 	return text
 }
 
-// A capture as the model is handed it: the summary, the fields of its JSON form, and the screenshot itself when the model sees it
+// view contains the formatted capture summary, JSON fields, and optional media attachment.
 type view struct {
 	summary string
 	fields  map[string]any
 	media   *sessionsv1.Media
 }
 
-// The view's result, the screenshot handed to the model beside the summary when it sees it
+// render attaches any screenshot media to tc and returns the text or JSON response.
 func (v *view) render(tc *tools.Call) string {
 	if v.media != nil {
 		tc.Media = append(tc.Media, v.media)
@@ -206,8 +203,7 @@ func (v *view) render(tc *tools.Call) string {
 	return tools.JSON(v.fields)
 }
 
-// Result of a capture: what it shows, an unchanged screen left out, the screenshot handed to a model that sees it or described by the
-// vision model to one that does not
+// respond formats a capture into a view, omitting repeated screenshots or routing through auxiliary vision when needed.
 func (r *registrant) respond(ctx context.Context, tc *tools.Call, c *cua.Capture, most int) *view {
 	cfg := tc.Env.Config
 	visible := c.Elements[:min(most, len(c.Elements))]
@@ -292,7 +288,7 @@ func (r *registrant) respond(ctx context.Context, tc *tools.Call, c *cua.Capture
 	}
 	mime, _ := format(c)
 	unchanged := withImage && tc.SessionID != "" && r.unchanged(tc.SessionID, digest(c), [2]string{c.App, c.Title})
-	// The user sees a thumbnail of each new screen under the call
+	// Attach a display thumbnail for new captures.
 	if withImage && !unchanged {
 		if small, kind := tools.Thumbnail(raw); small != nil {
 			tc.Display = generation.DataURL(kind, small)
@@ -322,13 +318,13 @@ func (r *registrant) respond(ctx context.Context, tc *tools.Call, c *cua.Capture
 	return &view{summary: fields["summary"].(string), fields: fields}
 }
 
-// Digest of a screenshot and its type, telling one frame from another
+// digest returns a SHA-256 hex digest identifying the screenshot MIME type and image payload.
 func digest(c *cua.Capture) string {
 	sum := sha256.Sum256([]byte(c.Mime + ":" + c.Image))
 	return hex.EncodeToString(sum[:])
 }
 
-// New file of a cache folder of the profile, readable by its owner alone, the oldest files of the pattern pruned to make room
+// cacheFile prepares a 0700 cache subdirectory, prunes old matching files, and returns a new file path.
 func cacheFile(cfg *config.Config, sub, name, pattern string) (string, error) {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(sub))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -341,7 +337,7 @@ func cacheFile(cfg *config.Config, sub, name, pattern string) (string, error) {
 	return filepath.Join(dir, name), nil
 }
 
-// Removes the oldest files of the pattern until one more fits under the cap
+// prune deletes the oldest files matching pattern so at most limit-1 remain.
 func prune(dir, pattern string, limit int) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -370,7 +366,7 @@ func prune(dir, pattern string, limit int) {
 	}
 }
 
-// Path a cache file is named by to the session's commands
+// visible maps a host cache path to the path visible to the session.
 func visible(env *tools.Env, path string) string {
 	if env.Visible != nil {
 		return env.Visible(path)
@@ -378,7 +374,7 @@ func visible(env *tools.Env, path string) string {
 	return path
 }
 
-// Copy of the screenshot among the profile's images, for surfaces that attach it. Empty when it could not be saved
+// persist saves a copy of the capture screenshot to the profile image cache and returns its visible path.
 func (r *registrant) persist(cfg *config.Config, env *tools.Env, c *cua.Capture) string {
 	_, ext := format(c)
 	path, err := cacheFile(cfg, "cache/images", "computer_use_"+strs.Random(16)+ext, "computer_use_*.*")
@@ -395,7 +391,7 @@ func (r *registrant) persist(cfg *config.Config, env *tools.Env, c *cua.Capture)
 	return visible(env, path)
 }
 
-// The whole element tree with untruncated labels in a file read_file and search_files can open. Empty when it could not be written
+// spillElements writes the full element list to a JSON cache file and returns its visible path.
 func (r *registrant) spillElements(cfg *config.Config, env *tools.Env, c *cua.Capture) string {
 	elements := make([]map[string]any, len(c.Elements))
 	for i, e := range c.Elements {
@@ -416,7 +412,7 @@ func (r *registrant) spillElements(cfg *config.Config, env *tools.Env, c *cua.Ca
 	return visible(env, path)
 }
 
-// Screenshot shrunk to fit the longest side, with how to map positions back. The bytes as they are when they fit or can't be decoded
+// shrink downscales raw to fit maxVisionSide and returns coordinate scaling instructions if resized.
 func shrink(raw []byte, ext string) ([]byte, string) {
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -453,7 +449,7 @@ func shrink(raw []byte, ext string) ([]byte, string) {
 	return buf.Bytes(), fmt.Sprintf("Screenshot downscaled from %dx%d to %dx%d for vision. %s", w, h, nw, nh, strs.Capital(clause))
 }
 
-// What the vision model sees in the screenshot, for a main model that can't look itself. Empty when it could not be asked
+// describe sends the screenshot to the auxiliary vision model and returns its text description.
 func (r *registrant) describe(ctx context.Context, tc *tools.Call, raw []byte, c *cua.Capture, summary string) string {
 	if raw == nil || tc.Env.Aux == nil {
 		return ""
@@ -468,7 +464,7 @@ func (r *registrant) describe(ctx context.Context, tc *tools.Call, raw []byte, c
 	analysis, err := tc.Env.Aux.Complete(ctx, auxiliary.Request{Task: auxiliaryconfig.Vision, Messages: auxiliary.Prompt("", prompt,
 		&sessionsv1.Media{MimeType: mime, Data: raw}), Temperature: &temperature})
 	if err != nil {
-		log.Warn().Msgf("computer_use: auxiliary.vision pre-analysis failed (%v), so the caller does not get aux analysis", err)
+		log.Warn().Msgf("computer_use: auxiliary.vision pre-analysis failed: %v", err)
 		return ""
 	}
 	return strings.TrimSpace(analysis)

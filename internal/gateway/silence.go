@@ -6,27 +6,27 @@ import (
 	"unicode/utf8"
 )
 
-// The word the agent answers with alone to leave a message without a reply, as the agent is told it
+// silenceWord is the sentinel token the agent outputs alone to suppress a reply.
 const silenceWord = "[SILENT]"
 
-// Every way of writing that word that is read as it, in capitals
+// silenceWords lists accepted uppercase variants of silenceWord.
 var silenceWords = []string{silenceWord, "SILENT", "NO_REPLY", "NO REPLY", "[静默]", "静默", "[沉默]", "沉默"}
 
-// Longest text read as the word for staying silent
+// silenceLimit is the maximum rune count considered for a silence token.
 const silenceLimit = 64
 
-// What the chat is sent in place of a reply left out where one was waited for
-const unexpectedSilence = "The agent chose to say nothing, though this message was written to it. Send it again, or word it another way."
+// unexpectedSilence is posted when the agent outputs a silence token for a message requiring a reply.
+const unexpectedSilence = "The agent returned no reply for this message. Send it again or rephrase it."
 
-// What the agent is told of staying silent in a chat where it may leave any message alone, and in a chat of several people
+// Instructions appended to system prompts when silent replies are permitted.
 const (
-	silenceAny  = "You may leave a message in this chat unanswered: reply with only " + silenceWord + ", and nothing is posted."
-	silenceSome = "Not every message in this chat is meant for you. When a message that does not mention you does not need an answer, reply with " +
-		"only " + silenceWord + ", and nothing is posted."
+	silenceAny  = "You may skip replying in this chat by responding with only " + silenceWord + "."
+	silenceSome = "Not every message in this chat is addressed to you. When an unmentioned message needs no reply, respond with only " +
+		silenceWord + "."
 )
 
-// The text as the words for staying silent are compared: in capitals, a run of blank space as one space, and both without the marks of
-// punctuation around it, brackets aside, so a word a model wrote in bold or closed with a full stop is still read
+// bare returns normalized uppercase candidates for text with outer punctuation stripped (keeping brackets),
+// or nil if text is empty or exceeds silenceLimit.
 func bare(text string) []string {
 	text = strings.TrimSpace(text)
 	if count := utf8.RuneCountInString(text); count == 0 || count > silenceLimit {
@@ -42,7 +42,7 @@ func bare(text string) []string {
 	return []string{plain(text), plain(stripped)}
 }
 
-// Whether the text is the word for staying silent and nothing else
+// silent reports whether text consists solely of a recognized silence token.
 func silent(text string) bool {
 	for _, form := range bare(text) {
 		for _, word := range silenceWords {
@@ -54,7 +54,7 @@ func silent(text string) bool {
 	return false
 }
 
-// Whether the text may yet grow into the word for staying silent, being the start of one
+// silentSoFar reports whether text is a non-empty prefix of any recognized silence token.
 func silentSoFar(text string) bool {
 	for _, form := range bare(text) {
 		for _, word := range silenceWords {
@@ -66,7 +66,7 @@ func silentSoFar(text string) bool {
 	return false
 }
 
-// The text before its last line, and that line, blank space after the text aside. No text before for a single line
+// lastLine splits text (ignoring trailing whitespace) into the prefix before the final newline and the final line.
 func lastLine(text string) (before, line string) {
 	text = strings.TrimRightFunc(text, unicode.IsSpace)
 	at := strings.LastIndex(text, "\n")
@@ -76,8 +76,7 @@ func lastLine(text string) (before, line string) {
 	return strings.TrimRightFunc(text[:at], unicode.IsSpace), text[at+1:]
 }
 
-// A reply without the word for staying silent that closes it on a line of its own, which a model adds to a reply it did write. The word
-// alone is left as it is
+// unmarked strips a trailing silence-token line from a multi-line reply while leaving standalone tokens intact.
 func unmarked(text string) string {
 	if before, line := lastLine(text); strings.TrimSpace(before) != "" && silent(line) {
 		return before
@@ -85,8 +84,7 @@ func unmarked(text string) string {
 	return text
 }
 
-// What of a reply being written the chat may be shown: nothing while it may yet be the word for staying silent alone, and none of a last
-// line that may yet become that word
+// unsaid returns the streamable prefix of text, withholding potential silence tokens until disambiguated.
 func unsaid(text string) string {
 	if silentSoFar(text) {
 		return ""
@@ -97,8 +95,8 @@ func unsaid(text string) string {
 	return text
 }
 
-// What the chat is sent for a message the agent wrote: nothing for the word for staying silent, unless it ends a reply the chat waited
-// for, which is said in its place. Any other text without that word closing it
+// voiced normalizes a completed agent reply for delivery, suppressing silent replies when permitted
+// or substituting unexpectedSilence when a reply was required.
 func (r *route) voiced(text string, interim bool) string {
 	if !silent(text) {
 		return unmarked(text)

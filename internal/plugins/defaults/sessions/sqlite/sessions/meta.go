@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// meta returns the value of a state_meta key, and false when the key is absent
+// meta returns the state_meta value for key, or false if unset.
 func meta(ctx context.Context, q querier, key string) (string, bool, error) {
 	var value sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT value FROM state_meta WHERE key = ?`, key).Scan(&value)
@@ -27,22 +27,20 @@ func setMeta(ctx context.Context, q querier, key, value string) error {
 	return err
 }
 
-// querier runs statements on the database or in a transaction
+// querier executes SQL statements against a database or transaction.
 type querier = sqlitex.Querier
 
-// now returns the current time in seconds since the epoch, which is how the store keeps times
+// now returns the current Unix timestamp in seconds with sub-second precision.
 func now() float64 {
 	return seconds(time.Now())
 }
 
-// seconds returns the time in seconds since the epoch. The whole seconds and the nanoseconds are added as two floats, so the one rounding
-// of the sum lands on the float nearest the time, and fromSeconds of the answer gives back that time for every float the column holds
+// seconds converts t to float64 Unix seconds so round-trips through fromSeconds remain exact.
 func seconds(t time.Time) float64 {
 	return float64(t.Unix()) + float64(t.Nanosecond())/1e9
 }
 
-// fromSeconds returns the time of a number of seconds since the epoch, its fraction rounded to the nearest nanosecond, so seconds of the
-// answer is the number again
+// fromSeconds converts float64 Unix seconds to time.Time, rounding the fractional part to the nearest nanosecond.
 func fromSeconds(value float64) time.Time {
 	whole, fraction := math.Modf(value)
 	return time.Unix(int64(whole), int64(math.Round(fraction*1e9)))

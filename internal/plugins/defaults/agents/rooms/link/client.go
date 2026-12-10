@@ -15,55 +15,53 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Codes an icebath refuses a request of a seat with, which say what the icebath that asked does next
+// Error codes returned for seat requests.
 const (
-	// The grant is not one this icebath signed, or past its time
+	// CodeGrant indicates the grant signature is invalid or expired.
 	CodeGrant = "invalid_room_grant"
-	// The grant was revoked, or a newer host of the room holds the seat: the member is seated again
+	// CodeReauthorize indicates the grant was revoked or superseded by a newer room host.
 	CodeReauthorize = "room_reauthorization_required"
-	// What the profile may do changed since it was seated: the member is seated again
+	// CodePolicy indicates the profile policy changed since seating.
 	CodePolicy = "room_policy_changed"
-	// The offer of the profile changed in a way a dispatch can't follow, such as its address: the room takes the new offer
+	// CodeCatalog indicates the profile catalog changed incompatibly, such as its URL.
 	CodeCatalog = "room_catalog_changed"
-	// The icebath holds fewer bytes of a file than the chunk starts at
+	// CodeOffset indicates the server has fewer bytes than the uploaded chunk offset.
 	CodeOffset = "attachment_offset"
 )
 
-// Times a file is offered again when the icebath of the member lost its place in it
+// Maximum file upload retries when the server loses chunk position.
 const sendTries = 4
 
-// The scheme of the Authorization header a request of a seat carries its grant under
+// Scheme is the Authorization header scheme carrying a room seat grant.
 const Scheme = "IcebathRoom"
 
-// One seat as the icebath of the member reaches it for a room: the address of the profile there, the grant, and the environment of the
-// profile here the requests are made in
+// Seat identifies a remote room member endpoint, grant token, and outbound HTTP environment.
 type Seat struct {
 	URL, Grant string
 	Env        httpx.Env
 }
 
-// Makes the call with the grant of the seat
+// call sends an authenticated peer request for the seat.
 func (s Seat) call(ctx context.Context, call peers.Call, out any) error {
-	call.Auth, call.Env, call.Name = Scheme+" "+s.Grant, s.Env, "The member's icebath"
+	call.Auth, call.Env, call.Name = Scheme+" "+s.Grant, s.Env, "Member icebath"
 	return peers.Exchange(ctx, s.URL, call, out)
 }
 
-// Whether the failure says the member is to be seated again: its grant revoked or superseded, past its time, or what it may do changed
+// Reauthorize reports whether err requires re-seating the member due to an expired, revoked, or outdated grant or policy.
 func Reauthorize(err error) bool {
 	failure, ok := errors.AsType[*peers.Failure](err)
 	return ok && (failure.Status == http.StatusUnauthorized || failure.Status == http.StatusForbidden) &&
 		(failure.Code == CodeGrant || failure.Code == CodeReauthorize || failure.Code == CodePolicy)
 }
 
-// What a room asks of the icebath of a member it seats
+// Invitation requests a remote profile to join a room.
 type Invitation struct {
 	Room, Home, Authority string
 	Epoch                 int64
 	Member                string
 }
 
-// What the icebath of a member answered an invitation: the grant of the seat and its times, the profile there that answers, and what it
-// offers of that profile
+// Invited contains the grant token, profile catalog, and validity windows returned for an Invitation.
 type Invited struct {
 	Grant   string    `json:"grant"`
 	Profile string    `json:"profile"`
@@ -72,25 +70,25 @@ type Invited struct {
 	Horizon time.Time `json:"horizon"`
 }
 
-// Asks the bot of the peer to take the seat in the room, with the key of the peer: the grant and the catalog its icebath gives, checked
+// Invite requests a remote peer to seat a member in the room and validates the returned grant and catalog.
 func Invite(ctx context.Context, target peers.Target, invitation Invitation) (Invited, error) {
 	var invited Invited
 	if err := target.Call(ctx, peers.Call{Method: http.MethodPost, Path: "/v1/room-members/invitations", Body: invitation}, &invited); err != nil {
 		return Invited{}, err
 	}
 	if invited.Grant == "" {
-		return Invited{}, fmt.Errorf("The peer %s did not return a seat grant.", target)
+		return Invited{}, fmt.Errorf("Peer %s did not return a seat grant.", target)
 	}
 	if err := invited.Catalog.Check(); err != nil {
 		return Invited{}, err
 	}
 	if invited.Catalog.Policy.Profile != invited.Profile {
-		return Invited{}, fmt.Errorf("The peer %s granted the seat for one profile but described another.", target)
+		return Invited{}, fmt.Errorf("Peer %s granted a seat for one profile but described another.", target)
 	}
 	return invited, nil
 }
 
-// The catalog the icebath of the member offers now, which the grant also proves it takes
+// Probe fetches and validates the remote profile current catalog.
 func (s Seat) Probe(ctx context.Context) (Catalog, error) {
 	var answer struct {
 		Catalog Catalog `json:"catalog"`
@@ -101,7 +99,7 @@ func (s Seat) Probe(ctx context.Context) (Catalog, error) {
 	return answer.Catalog, answer.Catalog.Check()
 }
 
-// A grant renewed for starting replies for another while, within the time the grant serves, with the catalog offered now
+// Refresh renews the seat grant within its status horizon and returns the updated catalog.
 func (s Seat) Refresh(ctx context.Context) (Invited, error) {
 	var renewed Invited
 	if err := s.call(ctx, peers.Call{Method: http.MethodPost, Path: "/v1/room-members/grants/refresh", Body: map[string]any{}},
@@ -109,25 +107,24 @@ func (s Seat) Refresh(ctx context.Context) (Invited, error) {
 		return Invited{}, err
 	}
 	if renewed.Grant == "" {
-		return Invited{}, errors.New("The member's icebath did not return a renewed grant.")
+		return Invited{}, errors.New("Member icebath did not return a renewed grant.")
 	}
 	return renewed, renewed.Catalog.Check()
 }
 
-// Revokes the grant of the seat at the icebath of the member, which takes nothing of the seat from then on
+// Revoke invalidates the seat grant on the remote instance.
 func (s Seat) Revoke(ctx context.Context) error {
 	return s.call(ctx, peers.Call{Method: http.MethodPost, Path: "/v1/room-members/grants/revoke", Body: map[string]any{}}, nil)
 }
 
-// What the icebath of a member holds of a file it was offered
+// held tracks upload progress for a file offered to a remote instance.
 type held struct {
 	ID       string `json:"id"`
 	Received int64  `json:"received"`
 	Complete bool   `json:"complete"`
 }
 
-// Hands one file of a reply to the icebath of the member before the reply is asked for, in chunks from what it holds already, the whole
-// checked against its digest there. A file whose chunks it lost the place of is offered again a few times
+// Send uploads a dispatch attachment in chunks before dispatching the reply, retrying if chunk offsets drift.
 func (s Seat) Send(ctx context.Context, file Handed, data []byte) error {
 	var got held
 	for range sendTries {
@@ -135,7 +132,7 @@ func (s Seat) Send(ctx context.Context, file Handed, data []byte) error {
 			return err
 		}
 		if got.ID == "" || got.Received < 0 || got.Received > file.Size {
-			return errors.New("The member's icebath sent an invalid answer to a file offer.")
+			return errors.New("Member icebath returned an invalid file upload response.")
 		}
 		lost := false
 		for !got.Complete && !lost {
@@ -154,10 +151,10 @@ func (s Seat) Send(ctx context.Context, file Handed, data []byte) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("The member's icebath kept losing its position in %s, so the file was not transferred.", file.Name)
+	return fmt.Errorf("Member icebath repeatedly lost its upload offset for %s, so the transfer failed.", file.Name)
 }
 
-// A file a reply shared at the icebath of the member, as its status lists it
+// Shared describes a file produced by a remote member reply.
 type Shared struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -167,10 +164,10 @@ type Shared struct {
 	SHA256 string `json:"sha256"`
 }
 
-// The bytes of a file a reply shared, pulled in chunks and checked against its digest
+// Pull downloads a shared reply file in chunks and verifies its SHA-256 digest.
 func (s Seat) Pull(ctx context.Context, file Shared) ([]byte, error) {
 	if file.Size <= 0 || file.Size > room.MaxFileBytes || !digest(file.SHA256) {
-		return nil, fmt.Errorf("The member's icebath sent an invalid listing for %s.", file.Name)
+		return nil, fmt.Errorf("Member icebath sent invalid metadata for %s.", file.Name)
 	}
 	data := make([]byte, 0, file.Size)
 	for int64(len(data)) < file.Size {
@@ -183,23 +180,23 @@ func (s Seat) Pull(ctx context.Context, file Shared) ([]byte, error) {
 		}
 		piece, err := base64.StdEncoding.DecodeString(chunk.Data)
 		if err != nil || len(piece) == 0 || int64(len(data)+len(piece)) > file.Size {
-			return nil, fmt.Errorf("The member's icebath sent %s in out-of-order pieces.", file.Name)
+			return nil, fmt.Errorf("Member icebath sent invalid or oversized chunks for %s.", file.Name)
 		}
 		data = append(data, piece...)
 	}
 	if PromptDigest(string(data)) != file.SHA256 {
-		return nil, fmt.Errorf("%s does not match its listed sha256 digest.", file.Name)
+		return nil, fmt.Errorf("%s does not match its listed SHA-256 digest.", file.Name)
 	}
 	return data, nil
 }
 
-// What the icebath of a member answered a dispatch: the run that answers it, and whether it took the dispatch before
+// Admitted is the response from dispatching a run for a member reply.
 type Admitted struct {
 	Run      string `json:"run"`
 	Replayed bool   `json:"replayed"`
 }
 
-// Asks the icebath of the member for the reply, under the key of its try, so a second send of the same try is the same run
+// Dispatch starts a reply run on the remote member using an idempotency key for the attempt.
 func (s Seat) Dispatch(ctx context.Context, dispatch Dispatch) (Admitted, error) {
 	var admitted Admitted
 	if err := s.call(ctx, peers.Call{Method: http.MethodPost, Path: "/v1/room-members/runs", Body: dispatch,
@@ -207,41 +204,40 @@ func (s Seat) Dispatch(ctx context.Context, dispatch Dispatch) (Admitted, error)
 		return Admitted{}, err
 	}
 	if !identifier(admitted.Run) {
-		return Admitted{}, errors.New("The member's icebath accepted the reply but did not return a run id.")
+		return Admitted{}, errors.New("Member icebath accepted the dispatch but did not return a run ID.")
 	}
 	return admitted, nil
 }
 
-// How a reply stands at the icebath of its member
+// Standing describes the current state of a remote reply run.
 type Standing struct {
 	Run string `json:"run"`
-	// queued, running, waiting_for_approval, stopping, completed, failed or cancelled
+	// Status is one of queued, running, waiting_for_approval, stopping, completed, failed, or cancelled.
 	Status string `json:"status"`
-	// What it answered once it ended, the files it shared, and why it failed
+	// Final output text, shared files, and error message.
 	Output string   `json:"output"`
 	Error  string   `json:"error"`
 	Files  []Shared `json:"files"`
-	// Approvals it waits on, the oldest first
+	// Pending approval requests, oldest first.
 	Approvals []room.GuestAsk `json:"approvals"`
-	// Kind of the failure of the provider that ended it, and why the host stopped it, as the run there has them
+	// Provider failure cause and host stop reason.
 	Cause string `json:"cause,omitempty"`
 	Halt  string `json:"halt,omitempty"`
 }
 
-// Whether the reply is over
+// Over reports whether the run has reached a terminal status.
 func (s Standing) Over() bool {
 	return room.GuestOver(s.Status)
 }
 
-// How the run stands
+// Status fetches the current state of run.
 func (s Seat) Status(ctx context.Context, run string) (Standing, error) {
 	var standing Standing
 	err := s.call(ctx, peers.Call{Path: "/v1/room-members/runs/" + url.PathEscape(run)}, &standing)
 	return standing, err
 }
 
-// The run the icebath of the member took for the try of the task, false when it took none, which a room that lost the answer of its
-// dispatch asks before it sends the try again
+// Try looks up an existing run for a task attempt, returning false if the remote instance has no matching record.
 func (s Seat) Try(ctx context.Context, task string, generation int64) (Standing, bool, error) {
 	var standing Standing
 	err := s.call(ctx, peers.Call{Path: "/v1/room-members/tries/" + url.PathEscape(task) + "/" + strconv.FormatInt(generation, 10)},
@@ -252,7 +248,7 @@ func (s Seat) Try(ctx context.Context, task string, generation int64) (Standing,
 	return standing, err == nil, err
 }
 
-// Stops the run, saying why, and how it stands after
+// Stop cancels a running task with reason and returns its updated state.
 func (s Seat) Stop(ctx context.Context, run, why string) (Standing, error) {
 	var standing Standing
 	err := s.call(ctx, peers.Call{Method: http.MethodPost, Path: "/v1/room-members/runs/" + url.PathEscape(run) + "/stop",
@@ -260,7 +256,7 @@ func (s Seat) Stop(ctx context.Context, run, why string) (Standing, error) {
 	return standing, err
 }
 
-// Answers an approval the run waits on
+// Approve submits a decision for a pending approval request on run.
 func (s Seat) Approve(ctx context.Context, run, request, choice string) error {
 	return s.call(ctx, peers.Call{Method: http.MethodPost, Path: "/v1/room-members/runs/" + url.PathEscape(run) + "/approval",
 		Body: map[string]any{"request": request, "choice": choice}}, nil)

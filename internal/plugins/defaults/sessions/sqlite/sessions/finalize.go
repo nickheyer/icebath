@@ -14,32 +14,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// recoveredSource is the source of a stand-in session, which a partial rescue makes for the messages whose session row it lost
+// recoveredSource identifies stand-in sessions synthesized during partial rescue for orphaned messages.
 const recoveredSource = "recovered"
 
-// standInTitle is the title of the nth stand-in session. The number skips every title that a session already has, so no two sessions
-// share a title
+// standInTitle formats synthetic stand-in session titles. Numbering skips existing titles to avoid duplicates.
 const standInTitle = "[recovered %d] session metadata was unreadable"
 
-// remadeKeys selects the state_meta keys that belong to the database file and its search indexes and not to the sessions: the backfill,
-// detach and deferral markers of the search indexes and the identity of the file. A rescued database makes its own, so the damaged file's
-// keys never stay in it
+// remadeKeys selects state_meta entries specific to the database file and FTS index lifecycle (regenerated after rescue).
 const remadeKeys = `key GLOB 'fts_*' OR key = 'db_file_generation'`
 
-// clearedTimes lists the session times that may be empty, which a rescue empties when the damage left a value outside the trust window
+// clearedTimes lists nullable session timestamp columns cleared during rescue if outside the valid time window.
 var clearedTimes = []string{"ended_at", "last_activity_at", "last_read_at", "compression_failure_cooldown_until", "compression_recovery_deadline"}
 
-// keyRef is one foreign key of the rescued database: the child table with its columns, and the parent table with the columns they name.
-// A child row whose key names no parent row has its columns cleared when the key is clearable, which it is when every column takes NULL
-// and none is part of the primary key. Otherwise the row is deleted
+// keyRef describes a foreign key relationship from child to parent. clearable is true when columns are nullable and outside the primary key.
 type keyRef struct {
 	child, parent string
 	from, to      []string
 	clearable     bool
 }
 
-// counter is the key of the rescue report that counts the child rows this foreign key cleared or deleted. The links from a session to
-// its parent and to its prompts keep the names the upstream report gives them
+// counter returns the report metric key for child rows cleared or deleted under this foreign key, preserving upstream session metric names.
 func (r keyRef) counter() string {
 	switch {
 	case r.clearable && r.child == "sessions" && r.parent == "sessions":
@@ -52,8 +46,7 @@ func (r keyRef) counter() string {
 	return r.child + "_removed"
 }
 
-// dangling is the SQL condition for a row of the child table whose key names no row of the parent table. A key with a NULL in any of
-// its columns names nothing, which is how SQLite checks a foreign key too
+// dangling builds a SQL predicate matching child rows with non-NULL foreign key columns missing a matching parent row.
 func (r keyRef) dangling() string {
 	child := sqlitex.Quote(r.child)
 	var set, match []string
@@ -66,8 +59,7 @@ func (r keyRef) dangling() string {
 		strings.Join(match, " AND ") + ")"
 }
 
-// unused is the SQL condition for a row of the parent table that no child row names through this foreign key. SQLite reads the keys the
-// child rows name once for the whole statement, so a child column without an index is not read again for each parent row
+// unused builds a SQL predicate matching parent rows unreferenced by any child row (using NOT IN so SQLite scans child once).
 func (r keyRef) unused() string {
 	parent := sqlitex.Quote(r.parent)
 	keys, named, set := make([]string, len(r.from)), make([]string, len(r.from)), make([]string, len(r.from))
@@ -80,7 +72,7 @@ func (r keyRef) unused() string {
 		" AS child_row WHERE " + strings.Join(set, " AND ") + ")"
 }
 
-// keyRefs reads every foreign key that the ordinary tables of the database declare, by child table in name order
+// keyRefs reads all foreign key definitions across ordinary database tables, sorted by child table name.
 func keyRefs(ctx context.Context, q querier) ([]keyRef, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
 		AND COALESCE(sql, '') NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name`)
@@ -102,8 +94,7 @@ func keyRefs(ctx context.Context, q querier) ([]keyRef, error) {
 	return refs, nil
 }
 
-// tableRefs reads the foreign keys that the table declares, in the order the table declares them. A key that names no parent columns
-// names the parent's primary key
+// tableRefs returns declared foreign keys for table (defaulting omitted parent columns to the parent's primary key).
 func tableRefs(ctx context.Context, q querier, table string) ([]keyRef, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name, "notnull" <> 0 OR pk > 0 FROM pragma_table_info(?)`, table)
 	if err != nil {
@@ -168,7 +159,7 @@ func tableRefs(ctx context.Context, q querier, table string) ([]keyRef, error) {
 			return nil, err
 		}
 		if len(key) != len(r.from) {
-			return nil, fmt.Errorf("the foreign key from %s to %s names no columns, and the primary key of %s has %d", r.child, r.parent, r.parent,
+			return nil, fmt.Errorf("foreign key from %s to %s omits parent columns while %s primary key has %d", r.child, r.parent, r.parent,
 				len(key))
 		}
 		refs[i].to = key
@@ -176,7 +167,7 @@ func tableRefs(ctx context.Context, q querier, table string) ([]keyRef, error) {
 	return refs, nil
 }
 
-// rowsChanged runs the statement and returns how many rows it changed itself, leaving out the rows its triggers changed
+// rowsChanged executes stmt and returns direct row modifications excluding trigger side effects.
 func rowsChanged(ctx context.Context, q querier, query string, args ...any) (int64, error) {
 	result, err := q.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -185,7 +176,7 @@ func rowsChanged(ctx context.Context, q querier, query string, args ...any) (int
 	return result.RowsAffected()
 }
 
-// rescueTx runs fn in one transaction on the rescued database and commits it, or rolls it back when fn fails
+// rescueTx runs fn inside a transaction on the rescued database and commits on success or rolls back on failure.
 func rescueTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -198,12 +189,9 @@ func rescueTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error 
 	return tx.Commit()
 }
 
-// finalize puts the rescued database at output in order and returns, by step, how many rows each step changed. A partial rescue first
-// keeps the messages whose session row it lost under a stand-in session, then clears every link that names a row the rescue lost and
-// deletes every row that belongs to one, which keep keeps beside the new database. Every rescue then deletes the prompts that no session
-// uses, resets the settings and the display notes that are not JSON, mends the times outside the trust window, gives every message whose
-// first copy was lost the place of its earliest kept copy, clears the owners and the conversation ids that name a lost session, rebuilds
-// the search indexes and the counts, and leaves out the markers and the change feed that belong to the damaged file or to the rescue itself
+// finalize post-processes a rescued database at output: synthesizes stand-in sessions and reconciles orphans (when partial), prunes
+// unused system prompts, resets invalid JSON metadata, repairs out-of-window timestamps, resets broken display slots, clears runtime owners,
+// fixes broken conversation links, rebuilds FTS indexes and session counts, and clears transient metadata and change feed entries.
 func finalize(ctx context.Context, output string, partial bool, keep *keeper) (map[string]int64, error) {
 	if err := registerFunctions(); err != nil {
 		return nil, err
@@ -229,7 +217,7 @@ func finalize(ctx context.Context, output string, partial bool, keep *keeper) (m
 		}
 	}
 	err = rescueTx(ctx, db, func(tx *sql.Tx) error {
-		// A prompt stays while any link of a session names it
+		// Retain system prompts referenced by at least one session.
 		var kept []string
 		for _, r := range refs {
 			if r.parent == "system_prompts" {
@@ -243,7 +231,7 @@ func finalize(ctx context.Context, output string, partial bool, keep *keeper) (m
 			}
 			counts["system_prompts_removed"] += n
 		}
-		// The damage can leave JSON that the store's own SQL refuses to change, so settings and display notes that are not JSON are reset
+		// Reset invalid JSON that store triggers/constraints would otherwise reject on update.
 		for _, step := range []struct{ key, query string }{
 			{"model_config_reset", `UPDATE sessions SET model_config = '{}' WHERE model_config IS NOT NULL AND json_valid(model_config) = 0`},
 			{"display_metadata_reset", `UPDATE messages SET display_metadata = NULL WHERE display_metadata IS NOT NULL
@@ -264,7 +252,7 @@ func finalize(ctx context.Context, output string, partial bool, keep *keeper) (m
 			return err
 		}
 		counts["display_slots_reset"] = n
-		// No process owns a session of a new database, and a conversation id that names a lost session names the session itself again
+		// Clear runtime session owners and repair conversation_id values referencing missing sessions.
 		for _, step := range []struct{ key, query string }{
 			{"owners_cleared", `UPDATE sessions SET owner = '', owner_since = NULL WHERE owner <> '' OR owner_since IS NOT NULL`},
 			{"conversations_mended", `UPDATE sessions SET conversation_id = id WHERE conversation_id = ''
@@ -286,8 +274,7 @@ func finalize(ctx context.Context, output string, partial bool, keep *keeper) (m
 		for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
 			statements = append(statements, `INSERT INTO `+i.table+`(`+i.table+`) VALUES ('rebuild')`)
 		}
-		// The counts go before the change feed is emptied, because the triggers of every session they update write to the feed. The feed
-		// and its numbering start over, so a watcher of the new database starts from its first change
+		// Clearing the change feed after count recalculations removes rows appended by session update triggers.
 		statements = append(statements, `UPDATE sessions SET message_count = (SELECT COUNT(*) FROM messages AS m WHERE m.session_id = sessions.id
 			AND m.active = 1), tool_call_count = COALESCE((SELECT SUM(json_array_length(m.tool_calls)) FROM messages AS m
 			WHERE m.session_id = sessions.id AND m.active = 1 AND json_valid(m.tool_calls)), 0)`, recountStored,
@@ -305,11 +292,8 @@ func finalize(ctx context.Context, output string, partial bool, keep *keeper) (m
 	return counts, nil
 }
 
-// cleanOrphans reconciles, in the transaction, the rows that name a row a partial rescue lost. Stand-in sessions come first, so no message
-// is ever deleted for the lack of its session row. Then every clearable link to a lost row is cleared, every row of a foreign key that
-// can't be cleared is deleted until no deletion leaves another row without its parent, and so is every compression lock of a lost
-// session. keep keeps every deleted row beside the new database with the row it lost, so the rescue drops none of them.
-// total_removed_or_relinked counts what was cleared or deleted, and leaves out the stand-ins, which keep rows
+// cleanOrphans reconciles dangling foreign-key references after partial rescue by synthesizing stand-in sessions for orphaned messages,
+// clearing nullable references, cascading deletes for non-nullable rows (archiving deleted rows via keep), and pruning orphaned compression locks.
 func cleanOrphans(ctx context.Context, tx *sql.Tx, refs []keyRef, counts map[string]int64, keep *keeper) error {
 	if err := standIns(ctx, tx, counts); err != nil {
 		return err
@@ -341,7 +325,7 @@ func cleanOrphans(ctx context.Context, tx *sql.Tx, refs []keyRef, counts map[str
 			if r.clearable {
 				continue
 			}
-			n, err := keptDelete(ctx, tx, keep, r.child, r.dangling(), "the "+r.parent+" row it names was lost")
+			n, err := keptDelete(ctx, tx, keep, r.child, r.dangling(), "referenced "+r.parent+" row was lost")
 			if err != nil {
 				return err
 			}
@@ -353,7 +337,7 @@ func cleanOrphans(ctx context.Context, tx *sql.Tx, refs []keyRef, counts map[str
 		}
 	}
 	n, err := keptDelete(ctx, tx, keep, "compression_locks", `NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.id = compression_locks.session_id)`,
-		"the sessions row it names was lost")
+		"referenced sessions row was lost")
 	if err != nil {
 		return err
 	}
@@ -366,8 +350,7 @@ func cleanOrphans(ctx context.Context, tx *sql.Tx, refs []keyRef, counts map[str
 	return nil
 }
 
-// keptDelete deletes, in the transaction, the rows of the table that the condition selects, after keep took each with its row id and why
-// it goes, and returns how many it deleted
+// keptDelete archives matching rows via keep with their rowid and removal reason before deleting them, returning the deleted row count.
 func keptDelete(ctx context.Context, tx *sql.Tx, keep *keeper, table, where, why string) (int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT rowid, * FROM `+sqlitex.Quote(table)+` WHERE `+where)
 	if err != nil {
@@ -401,7 +384,7 @@ func keptDelete(ctx context.Context, tx *sql.Tx, keep *keeper, table, where, why
 	return rowsChanged(ctx, tx, `DELETE FROM `+sqlitex.Quote(table)+` WHERE `+where)
 }
 
-// refsCounters returns the report keys of the foreign keys, each once, in the order of the keys
+// refsCounters returns deduplicated report keys for refs in slice order.
 func refsCounters(refs []keyRef) []string {
 	var keys []string
 	seen := map[string]bool{}
@@ -414,11 +397,8 @@ func refsCounters(refs []keyRef) []string {
 	return keys
 }
 
-// standIns makes, in the transaction, a stand-in session for every session id that messages name and no session row has, so the messages
-// stay. The earliest messages get the first stand-in. A stand-in starts at its earliest message, has the source recovered and a title
-// no session has, and belongs to the profile that the kept rows give it: a session that continues or descends from it, its local receipt,
-// its chat topic or a delegation it sent. With none of those, it takes the profile with the most kept sessions, and the default profile
-// when no session was kept
+// standIns creates stand-in sessions for missing session IDs referenced by messages, ordered by earliest message and inferring profile
+// from related sessions, receipts, topics, delegations, majority profile, or default.
 func standIns(ctx context.Context, tx *sql.Tx, counts map[string]int64) error {
 	counts["sessions_reconstructed"], counts["messages_retained"] = 0, 0
 	rows, err := tx.QueryContext(ctx, `SELECT m.session_id, MIN(m.timestamp), COUNT(*) FROM messages AS m WHERE m.session_id IS NOT NULL
@@ -457,7 +437,7 @@ func standIns(ctx context.Context, tx *sql.Tx, counts map[string]int64) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	// The titles of the stand-ins that earlier rescues made are read once, since no index orders the sessions by title alone
+	// Reading existing placeholder titles once avoids repeated scans since no title index exists.
 	rows, err = tx.QueryContext(ctx, `SELECT title FROM sessions WHERE title LIKE ?`, strings.Replace(standInTitle, "%d", "%", 1))
 	if err != nil {
 		return err
@@ -494,7 +474,7 @@ func standIns(ctx context.Context, tx *sql.Tx, counts map[string]int64) error {
 			return err
 		}
 		if n != 1 {
-			return fmt.Errorf("the stand-in session for the messages of %s was not made", o.id)
+			return fmt.Errorf("failed to create placeholder session for messages in %s", o.id)
 		}
 		counts["sessions_reconstructed"]++
 		counts["messages_retained"] += o.count
@@ -502,17 +482,14 @@ func standIns(ctx context.Context, tx *sql.Tx, counts map[string]int64) error {
 	return nil
 }
 
-// trusted is the SQL condition for a time in the trust window. A value that is not a number, which damage can leave, is outside it
+// trusted returns the SQL predicate matching timestamps within the valid storage range (non-numeric values evaluate false).
 func trusted(column string) string {
 	return column + " BETWEEN " + strconv.FormatFloat(sessions.InstantFloor, 'f', -1, 64) + " AND " +
 		strconv.FormatFloat(sessions.InstantCeiling, 'f', -1, 64)
 }
 
-// repairTimes mends, in the transaction, every time of a message or a session outside the trust window, and returns how many it mended.
-// The damage can decode a cell as a number far outside any date, which would pin the session at the top of every list and break every
-// reader that turns it into a date. A message takes the time of the nearest message before it in its session with a trusted time, so
-// the order stays, then that of the nearest one after it, then the start of its session, then at. A session starts at its earliest
-// message, else at at, and an empty-able session time outside the window is emptied
+// repairTimes replaces out-of-window timestamps on messages (using nearest prior/next message or session start) and sessions,
+// clearing optional session timestamp columns when corrupted.
 func repairTimes(ctx context.Context, tx *sql.Tx, at float64) (int64, error) {
 	n, err := rowsChanged(ctx, tx, `UPDATE messages SET timestamp = COALESCE(
 		(SELECT p.timestamp FROM messages AS p WHERE p.session_id = messages.session_id AND p.id < messages.id AND `+trusted("p.timestamp")+`
@@ -539,11 +516,7 @@ func repairTimes(ctx context.Context, tx *sql.Tx, at float64) (int64, error) {
 	return repaired, nil
 }
 
-// reslot gives, in the transaction, every message whose display slot does not name a kept row of the same message the place of its
-// earliest kept copy, and returns how many slots it changed. The slot of a row is the id of the first row the session stored of its
-// message, so a rescue that lost that first row would leave the slot naming nothing. Each such message has its slots set again the way
-// an insert sets them: the earliest kept row of the message in the session gets NULL, and every later row its id, so the message keeps
-// one place and shows once
+// reslot reassigns display_slot values for message_uid groups missing their anchor row so the first surviving copy stores NULL and later copies point to it.
 func reslot(ctx context.Context, tx *sql.Tx) (int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT m.session_id, m.message_uid FROM messages AS m WHERE m.display_slot IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM messages AS earliest WHERE earliest.id = m.display_slot AND earliest.session_id = m.session_id

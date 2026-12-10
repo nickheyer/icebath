@@ -342,66 +342,63 @@ type SessionServiceClient interface {
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Finds the session in a profile that an id, the start of an id or a title identifies
+	// Resolves a session in a profile by exact ID, unique ID prefix, or title.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Pins, archives or hides a session, or takes that back
+	// Updates pinned, archived, hidden, or read state on a session.
 	Mark(context.Context, *v1.MarkRequest) (*v1.MarkResponse, error)
-	// Copies a session into a new one that goes its own way from there
+	// Creates a new independent session branched from an existing session.
 	Branch(context.Context, *v1.BranchRequest) (*v1.BranchResponse, error)
-	// Finds messages in past sessions that match words
+	// Full-text searches messages across past sessions.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Messages the user sent in a session, newest first, for picking one to rewind to
+	// Lists user prompts sent in a session in reverse chronological order for rewinding.
 	Prompts(context.Context, *v1.PromptsRequest) (*v1.PromptsResponse, error)
-	// One page of a session's messages in the order a person reads them: the messages sent to the model, the messages shown to a person or
-	// every stored message, of the session alone or of its whole compression lineage
+	// Returns a paginated slice of session messages ("active", "display", or "all"), optionally across the full compression lineage.
 	Page(context.Context, *v1.PageRequest) (*v1.PageResponse, error)
-	// One shown message of a session with its whole content, such as a tool result that a page cut to its preview
+	// Returns the complete content of a single display message (e.g., an untruncated tool result).
 	Expand(context.Context, *v1.ExpandRequest) (*v1.ExpandResponse, error)
-	// The prompts a person sent in a session and the sessions it continues, oldest first, a page at a time
+	// Lists user prompts across a session and its continuations in chronological order.
 	Timeline(context.Context, *v1.TimelineRequest) (*v1.TimelineResponse, error)
-	// The page of shown messages that starts at one prompt of the timeline
+	// Returns a display message page anchored at a specific timeline prompt.
 	Jump(context.Context, *v1.JumpRequest) (*v1.JumpResponse, error)
-	// A stored session's shown messages with the compaction handoffs among them, read without running the session: polled forward from a
-	// cursor, or paged back from the newest message
+	// Reads stored display messages and compaction handoffs directly from disk via cursor polling or reverse pagination.
 	Stored(context.Context, *v1.StoredRequest) (*v1.StoredResponse, error)
-	// Sessions with their messages, for writing them out
+	// Exports matching sessions and their messages.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
+	// Exports sessions to files or uploads a trace to Hugging Face, streaming step-by-step progress.
 	Save(context.Context, *v1.SaveRequest) (SessionServiceSaveClientStream, error)
-	// Brings back into a profile the sessions from a JSONL export that the store does not have yet, and reports how far it got
+	// Imports missing sessions from a JSONL export into a profile, streaming progress.
 	Restore(context.Context, *v1.RestoreRequest) (SessionServiceRestoreClientStream, error)
-	// Lists the other coding agents on the server's computer with conversations that icebath imports
+	// Lists external coding agents on the server host with importable conversations.
 	Importers(context.Context, *v1.ImportersRequest) (*v1.ImportersResponse, error)
-	// Lists the conversations from one of those agents on the server's computer, newest first
+	// Lists importable conversations from an external coding agent, newest first.
 	Importable(context.Context, *v1.ImportableRequest) (*v1.ImportableResponse, error)
-	// Imports the conversation in another agent's session file on the server's computer, unless the profile imported it before
+	// Imports an external agent session file into a profile if not already imported.
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
-	// Deletes the sessions a filter matches, or lists them on a dry run
+	// Deletes sessions matching a filter, or lists candidates on a dry run.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Archives the sessions a filter matches, or lists them on a dry run
+	// Archives sessions matching a filter, or lists candidates on a dry run.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ArchiveResponse, error)
 	Stats(context.Context, *v1.StatsRequest) (*v1.StatsResponse, error)
-	// Work on the store itself: tidying, rebuilding the search index, repairs, recovery, its journal mode
+	// Performs store maintenance tasks (optimization, index rebuild, repair, recovery, or journal mode switch).
 	Maintain(context.Context, *v1.MaintainRequest) (SessionServiceMaintainClientStream, error)
-	// Makes sessions build their system prompt again on their next turn
+	// Marks sessions to rebuild their system prompt on the next turn.
 	RefreshPrompts(context.Context, *v1.RefreshPromptsRequest) (*v1.RefreshPromptsResponse, error)
-	// Finds, and clears with apply, stored system prompts built with fewer tools than the session has
+	// Detects and optionally clears stored system prompts built with an incomplete tool set.
 	RepairPrompts(context.Context, *v1.RepairPromptsRequest) (*v1.RepairPromptsResponse, error)
-	// Lists the turns a session lost when the server stopped mid-turn
+	// Lists incomplete turns interrupted by a server crash or stop.
 	Lost(context.Context, *v1.LostRequest) (*v1.LostResponse, error)
-	// Acknowledges lost turns so the session runs again
+	// Discards lost turns so the session can accept new inputs.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Tells the watcher whenever sessions are made, changed or deleted
+	// Streams notifications when sessions are created, updated, or deleted.
 	Watch(context.Context, *v1.WatchRequest) (SessionServiceWatchClientStream, error)
-	// What icebath has to tell you once, such as a session database it set aside
+	// Returns one-time pending store notices (e.g., quarantined database files).
 	Notices(context.Context, *v1.NoticesRequest) (*v1.NoticesResponse, error)
-	// Sums up the sessions a profile started over the last days: their use, their models, tools and folders, and when they ran
+	// Aggregates session usage, models, tools, directories, and activity trends over recent days.
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
-	// What the sessions of a profile used since a moment, as the rows the usage dashboard reads: by day, by model, in total, by model and
-	// provider from the sessions and from their model calls, and by helper task
+	// Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
 	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
 }
 
@@ -496,66 +493,63 @@ type SessionServiceHandler interface {
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Finds the session in a profile that an id, the start of an id or a title identifies
+	// Resolves a session in a profile by exact ID, unique ID prefix, or title.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Pins, archives or hides a session, or takes that back
+	// Updates pinned, archived, hidden, or read state on a session.
 	Mark(context.Context, *v1.MarkRequest) (*v1.MarkResponse, error)
-	// Copies a session into a new one that goes its own way from there
+	// Creates a new independent session branched from an existing session.
 	Branch(context.Context, *v1.BranchRequest) (*v1.BranchResponse, error)
-	// Finds messages in past sessions that match words
+	// Full-text searches messages across past sessions.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Messages the user sent in a session, newest first, for picking one to rewind to
+	// Lists user prompts sent in a session in reverse chronological order for rewinding.
 	Prompts(context.Context, *v1.PromptsRequest) (*v1.PromptsResponse, error)
-	// One page of a session's messages in the order a person reads them: the messages sent to the model, the messages shown to a person or
-	// every stored message, of the session alone or of its whole compression lineage
+	// Returns a paginated slice of session messages ("active", "display", or "all"), optionally across the full compression lineage.
 	Page(context.Context, *v1.PageRequest) (*v1.PageResponse, error)
-	// One shown message of a session with its whole content, such as a tool result that a page cut to its preview
+	// Returns the complete content of a single display message (e.g., an untruncated tool result).
 	Expand(context.Context, *v1.ExpandRequest) (*v1.ExpandResponse, error)
-	// The prompts a person sent in a session and the sessions it continues, oldest first, a page at a time
+	// Lists user prompts across a session and its continuations in chronological order.
 	Timeline(context.Context, *v1.TimelineRequest) (*v1.TimelineResponse, error)
-	// The page of shown messages that starts at one prompt of the timeline
+	// Returns a display message page anchored at a specific timeline prompt.
 	Jump(context.Context, *v1.JumpRequest) (*v1.JumpResponse, error)
-	// A stored session's shown messages with the compaction handoffs among them, read without running the session: polled forward from a
-	// cursor, or paged back from the newest message
+	// Reads stored display messages and compaction handoffs directly from disk via cursor polling or reverse pagination.
 	Stored(context.Context, *v1.StoredRequest) (*v1.StoredResponse, error)
-	// Sessions with their messages, for writing them out
+	// Exports matching sessions and their messages.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
+	// Exports sessions to files or uploads a trace to Hugging Face, streaming step-by-step progress.
 	Save(context.Context, *v1.SaveRequest, SessionServiceSaveServerStream) error
-	// Brings back into a profile the sessions from a JSONL export that the store does not have yet, and reports how far it got
+	// Imports missing sessions from a JSONL export into a profile, streaming progress.
 	Restore(context.Context, *v1.RestoreRequest, SessionServiceRestoreServerStream) error
-	// Lists the other coding agents on the server's computer with conversations that icebath imports
+	// Lists external coding agents on the server host with importable conversations.
 	Importers(context.Context, *v1.ImportersRequest) (*v1.ImportersResponse, error)
-	// Lists the conversations from one of those agents on the server's computer, newest first
+	// Lists importable conversations from an external coding agent, newest first.
 	Importable(context.Context, *v1.ImportableRequest) (*v1.ImportableResponse, error)
-	// Imports the conversation in another agent's session file on the server's computer, unless the profile imported it before
+	// Imports an external agent session file into a profile if not already imported.
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
-	// Deletes the sessions a filter matches, or lists them on a dry run
+	// Deletes sessions matching a filter, or lists candidates on a dry run.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Archives the sessions a filter matches, or lists them on a dry run
+	// Archives sessions matching a filter, or lists candidates on a dry run.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ArchiveResponse, error)
 	Stats(context.Context, *v1.StatsRequest) (*v1.StatsResponse, error)
-	// Work on the store itself: tidying, rebuilding the search index, repairs, recovery, its journal mode
+	// Performs store maintenance tasks (optimization, index rebuild, repair, recovery, or journal mode switch).
 	Maintain(context.Context, *v1.MaintainRequest, SessionServiceMaintainServerStream) error
-	// Makes sessions build their system prompt again on their next turn
+	// Marks sessions to rebuild their system prompt on the next turn.
 	RefreshPrompts(context.Context, *v1.RefreshPromptsRequest) (*v1.RefreshPromptsResponse, error)
-	// Finds, and clears with apply, stored system prompts built with fewer tools than the session has
+	// Detects and optionally clears stored system prompts built with an incomplete tool set.
 	RepairPrompts(context.Context, *v1.RepairPromptsRequest) (*v1.RepairPromptsResponse, error)
-	// Lists the turns a session lost when the server stopped mid-turn
+	// Lists incomplete turns interrupted by a server crash or stop.
 	Lost(context.Context, *v1.LostRequest) (*v1.LostResponse, error)
-	// Acknowledges lost turns so the session runs again
+	// Discards lost turns so the session can accept new inputs.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Tells the watcher whenever sessions are made, changed or deleted
+	// Streams notifications when sessions are created, updated, or deleted.
 	Watch(context.Context, *v1.WatchRequest, SessionServiceWatchServerStream) error
-	// What icebath has to tell you once, such as a session database it set aside
+	// Returns one-time pending store notices (e.g., quarantined database files).
 	Notices(context.Context, *v1.NoticesRequest) (*v1.NoticesResponse, error)
-	// Sums up the sessions a profile started over the last days: their use, their models, tools and folders, and when they ran
+	// Aggregates session usage, models, tools, directories, and activity trends over recent days.
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
-	// What the sessions of a profile used since a moment, as the rows the usage dashboard reads: by day, by model, in total, by model and
-	// provider from the sessions and from their model calls, and by helper task
+	// Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
 	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
 }
 

@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/retaindb"
 )
 
-// Registers the built-in notes, then the outside memory services in the order the Memory screen lists them
+// Register registers the built-in notes plugin followed by external memory backends in Memory screen order.
 func Register(registries *plugins.Registries) {
 	notes.Register(registries)
 	retaindb.Register(registries)

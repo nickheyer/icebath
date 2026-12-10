@@ -12,9 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Has the helper model of task specs write up the triage task as a spec a worker picks up, then moves it to todo with its new title and
-// body, on as its parents allow, the author named as who did. A reply that holds no JSON is taken as the body whole. The helper session
-// runs as the planner profile of the settings, otherwise the default, which is also the author when none is given
+// Specify uses the helper model to rewrite a triage task into an actionable spec and promotes it to todo (or ready if unblocked).
+// Non-JSON responses are saved directly as the task body.
 func (t *Triage) Specify(ctx context.Context, store *board.Store, id, author string) Outcome {
 	task, reason := t.waiting(ctx, store, id)
 	if reason != "" {
@@ -23,10 +22,10 @@ func (t *Triage) Specify(ctx context.Context, store *board.Store, id, author str
 	_, known := t.roster()
 	as := pick(known, profile.Default, t.config.GetString(kanbanconfig.Planner))
 	reply, reason := t.ask(ctx, as, question{task: kanbanconfig.SpecifyTask, title: "Task specs", board: store.Slug(), id: task.ID,
-		display: "Writing up task " + task.ID, instructions: specifyPrompt, text: specifyAsk(fieldsOf(task))})
+		display: "Specifying task " + task.ID, instructions: specifyPrompt, text: specifyAsk(fieldsOf(task))})
 	if reason != "" {
 		log.Info().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).
-			Msg("The helper model did not write up a triage task")
+			Msg("Helper model failed to specify triage task")
 		return Outcome{Task: task.ID, Reason: reason}
 	}
 	var title, body string

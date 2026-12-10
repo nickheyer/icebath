@@ -32,7 +32,7 @@ func (specs) Specs() []provider.Spec {
 		Name:                      antigravityconfig.Name,
 		SignIn:                    true,
 		DisplayName:               antigravityconfig.Title,
-		Description:               "The models of your Google AI Pro or Ultra plan, signed in as Antigravity signs in",
+		Description:               "Models included with your Google AI Pro or Ultra plan via Antigravity",
 		SignupURL:                 "https://one.google.com/about/google-ai-plans/",
 		BaseURL:                   antigravityconfig.BaseURL,
 		BaseURLEnv:                antigravityconfig.BaseURLEnv,
@@ -51,21 +51,21 @@ func (specs) Specs() []provider.Spec {
 		Codes: map[string]provider.Reason{"unavailable": provider.ReasonOverloaded, "deadline_exceeded": provider.ReasonTimeout,
 			"internal": provider.ReasonServerError},
 		Settings: []config.Setting{
-			{Key: antigravityconfig.SignInFlow, Title: "Sign-in method", About: "How you sign in to your Google account.",
-				Help:    "Automatic uses a browser on this computer when one can open here, and pasting the address the browser ends on otherwise.",
+			{Key: antigravityconfig.SignInFlow, Title: "Sign-in method", About: "How to sign in to your Google account.",
+				Help:    "Automatic opens a local browser when possible and falls back to pasting the redirect URL.",
 				Default: codeassist.FlowAuto, Options: config.Options(
-					config.Option{Value: codeassist.FlowAuto, Title: "Automatic", About: "A browser on this computer when possible"},
-					config.Option{Value: codeassist.FlowBrowser, Title: "Browser", About: "A browser on this computer comes back to icebath"},
-					config.Option{Value: codeassist.FlowPaste, Title: "Paste", About: "Sign in anywhere and paste the address the browser ends on"})},
+					config.Option{Value: codeassist.FlowAuto, Title: "Automatic", About: "Open local browser when available"},
+					config.Option{Value: codeassist.FlowBrowser, Title: "Browser", About: "Open local browser and redirect back"},
+					config.Option{Value: codeassist.FlowPaste, Title: "Paste", About: "Sign in elsewhere and paste the redirect URL"})},
 			{Key: antigravityconfig.Project, Title: "Project", About: "Google Cloud project for requests.",
-				Help: "Leave empty to use the one Google gives your account.", Default: "", Empty: true},
-			{Key: antigravityconfig.UseCredits, Title: "AI credits", About: "Spend your plan's Google AI credits once a model's quota runs out.",
-				Help: "Only models Google lets credits pay for spend them.", Default: false},
-			{Key: antigravityconfig.UserAgent, Title: "User agent", About: "User agent of the requests.",
-				Help: "Leave empty to discover Antigravity's latest release automatically. An explicit value applies to API and sign-in requests.", Default: "", Empty: true,
+				Help: "Leave empty to use the default project for your account.", Default: "", Empty: true},
+			{Key: antigravityconfig.UseCredits, Title: "AI credits", About: "Spend Google AI credits when a model's quota runs out.",
+				Help: "Applies only to models eligible for Google AI credit billing.", Default: false},
+			{Key: antigravityconfig.UserAgent, Title: "User agent", About: "User-Agent header for requests.",
+				Help: "Leave empty to detect the latest Antigravity release automatically. Explicit values apply to API and sign-in calls.", Default: "", Empty: true,
 				Advanced: true},
-			{Key: antigravityconfig.PromptRewrites, Title: "Prompt rewrites", About: "Text of the system prompt rewritten before it is sent.",
-				Help:    "One per line, as text => what it becomes. Google answers some agents' own wording with false quota errors.",
+			{Key: antigravityconfig.PromptRewrites, Title: "Prompt rewrites", About: "System prompt text replacements applied before sending.",
+				Help:    "One per line, formatted as old => new. Some default phrases trigger false quota errors.",
 				Default: Rewrites, Split: config.SplitLines, Advanced: true, Entry: &config.Entry{Noun: "rewrite"}},
 		},
 		Account: codeassist.AccountSettings(),
@@ -77,7 +77,7 @@ func requestHeaders(call *provider.Call) map[string]string {
 	return map[string]string{"User-Agent": antigravitycredentials.UserAgent(call.Context, call.Settings.Getenv, agent)}
 }
 
-// extraBody returns the request's thinking config in the native API's camel case
+// extraBody converts Gemini thinking settings into the native API's thinking_config field.
 func extraBody(call *provider.Call) map[string]any {
 	if thinking := provider.GeminiThinking(call.Facts, call.Ask); thinking != nil {
 		return map[string]any{"thinking_config": thinking}
@@ -94,7 +94,7 @@ var Rewrites = []string{
 	"https://hermes-agent.nousresearch.com" + antigravityconfig.RewriteArrow,
 }
 
-// rewrite gives the system instruction the provider's rewrites, each in the order written, a line with no arrow taking its text out
+// rewrite applies configured text replacements to systemInstruction parts in order.
 func rewrite(call *provider.Call, request map[string]any) {
 	rules := Rewrites
 	if call.Settings.Stored(antigravityconfig.PromptRewrites) != nil {
@@ -118,40 +118,33 @@ func rewrite(call *provider.Call, request map[string]any) {
 	}
 }
 
-// Maker of the models the backend serves as its own, as its listing states it
+// own is the vendor name for Google's own models.
 const own = "google"
 
-// signs reports whether the request's model takes its thinking back as its maker's own thought parts, each with its signature, as the maker
-// its facts state says
+// signs reports whether the model requires signed thinking blocks.
 func signs(call *provider.Call) bool {
 	return antigravitymodels.Signs(call.Facts.Vendor, call.Kind)
 }
 
-// foreign reports whether the request's model is of a maker other than the backend's own, as its facts state it. A model of a maker no
-// source states counts as the backend's own
+// foreign reports whether the model comes from a third-party vendor.
 func foreign(call *provider.Call) bool {
 	maker := strings.TrimSpace(call.Facts.Vendor)
 	return maker != "" && !strings.EqualFold(maker, own)
 }
 
-// tools says how the request's model takes the schemas of tools: strict for every model, and for a model whose maker signs its thinking
-// flattened and with a required stand-in property in every object that requires nothing, as the validated function calling it is sent
-// with insists on. Any other model goes without the stand-ins until a refusal of a schema that requires nothing teaches the wire to send
-// them
+// tools configures strict schema validation, flattening, and placeholders for signed-thinking models.
 func tools(call *provider.Call) provider.Schemas {
 	signed := signs(call)
 	return provider.Schemas{Strict: true, Flatten: signed, Placeholders: signed}
 }
 
-// Thinking budgets of a model whose maker signs its thinking, by the effort asked
+// Thinking token budgets mapped by effort level for signed-thinking models.
 var budgets = map[string]int{"minimal": 1024, "low": 4096, "medium": 16384, "high": 32768, "xhigh": 49152, "max": 63999}
 
-// Least budget such a model thinks with, below which thinking is left out
+// leastBudget is the minimum thinking budget allowed. Lower values disable thinking.
 const leastBudget = 1024
 
-// shape makes a request Antigravity's: the variant of its model at the effort asked, the thinking its maker takes, the validated function
-// calling of a model whose maker signs its thinking, the turns the backend insists on for any other model, and the ids and labels of its
-// conversation
+// shape adapts a Code Assist request for Antigravity, selecting the model variant, thinking config, tool validation, and session metadata.
 func shape(call *provider.Call, envelope, request map[string]any) {
 	asked, _ := envelope["model"].(string)
 	effort := call.Facts.Reasoned(call.Ask, provider.GeminiFields).Effort
@@ -177,8 +170,7 @@ func shape(call *provider.Call, envelope, request map[string]any) {
 	}
 }
 
-// signedThinking gives a model whose maker signs its thinking that thinking as a budget below its output cap, or none: when the budget
-// would be below the least, or when a turn of tool calls in the history has no signed thinking, which such a model refuses beside thinking
+// signedThinking converts thinkingLevel to a capped thinkingBudget, or omits it when below leastBudget or when tool turns lack signatures.
 func signedThinking(call *provider.Call, request, generation map[string]any) {
 	thinking, ok := generation["thinkingConfig"].(map[string]any)
 	if !ok {
@@ -212,7 +204,7 @@ func signedThinking(call *provider.Call, request, generation map[string]any) {
 	thinking["thinkingBudget"], thinking["includeThoughts"] = budget, true
 }
 
-// Whether a model turn of the history calls tools without signed thinking first
+// unsignedCalls reports whether any model turn contains a functionCall without a signed thought.
 func unsignedCalls(request map[string]any) bool {
 	contents, _ := request["contents"].([]map[string]any)
 	for _, content := range contents {
@@ -237,8 +229,7 @@ func unsignedCalls(request map[string]any) bool {
 	return false
 }
 
-// validated turns on the validated function calling a model whose maker signs its thinking is sent with, unless the request calls no tools
-// or asks for JSON
+// validated enables VALIDATED function calling mode unless tools are absent or JSON output is requested.
 func validated(request, generation map[string]any) {
 	if request["tools"] == nil || generation["responseMimeType"] != nil {
 		return
@@ -251,7 +242,7 @@ func validated(request, generation map[string]any) {
 	request["toolConfig"] = map[string]any{"functionCallingConfig": map[string]any{"mode": "VALIDATED"}}
 }
 
-// dropEmpty takes out the empty text parts a model whose maker signs its thinking refuses, and the turns left with none
+// dropEmpty removes blank text parts and any turns left empty, which signed-thinking models reject.
 func dropEmpty(request map[string]any) {
 	contents, _ := request["contents"].([]map[string]any)
 	kept := contents[:0]
@@ -270,7 +261,7 @@ func dropEmpty(request map[string]any) {
 	request["contents"] = kept
 }
 
-// bookend starts and ends the turns with the user's, as the backend insists on for a model whose maker does not sign its thinking
+// bookend ensures non-signed models start and end contents with user turns.
 func bookend(request map[string]any) {
 	contents, _ := request["contents"].([]map[string]any)
 	pad := func() map[string]any {
@@ -285,11 +276,10 @@ func bookend(request map[string]any) {
 	request["contents"] = contents
 }
 
-// Namespace of the ids a conversation's cascade and trajectory are made from
+// UUID v5 namespace for deriving deterministic cascade and trajectory IDs.
 var conversations = uuid.MustParse("4f0c3f86-9a5e-4c84-9a4b-5d1ad5a7e0c2")
 
-// What icebath keeps of each conversation's requests: when the last went out, whether it used a model whose maker signs its thinking, and
-// whether it used a model of a maker other than the backend's own
+// Per-session request tracking state.
 type kept struct {
 	last           int64
 	signed, others bool
@@ -300,11 +290,10 @@ var (
 	held   = map[string]*kept{}
 )
 
-// Most conversations whose requests are kept, beyond which the oldest are let go
+// heldMost caps the in-memory session cache size.
 const heldMost = 4096
 
-// conversation gives the request the ids and labels of its conversation: a cascade and a trajectory made from icebath's session, a request
-// id of the step it is at, a session id hashed from the cascade, and the labels Antigravity's requests carry
+// conversation attaches Antigravity cascade, trajectory, session, and label metadata to the request.
 func conversation(call *provider.Call, envelope, request map[string]any, wire string, signed bool) {
 	session := strings.TrimSpace(call.SessionID)
 	if session == "" {
@@ -355,7 +344,7 @@ func conversation(call *provider.Call, envelope, request map[string]any, wire st
 	request["labels"] = labels
 }
 
-// The step of the conversation a request is at: the model turns that said something and the tool results given back
+// steps counts non-empty model turns and function responses in the conversation.
 func steps(request map[string]any) int {
 	contents, _ := request["contents"].([]map[string]any)
 	n := 0
@@ -373,7 +362,7 @@ func steps(request map[string]any) int {
 	return n
 }
 
-// accountUsage reads the share left of each model's quota as Antigravity lists it, and the plan the account is on
+// accountUsage fetches per-model quota fractions and plan details from Antigravity.
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
 	if strings.TrimSpace(route.APIKey) == "" {
 		return nil, nil

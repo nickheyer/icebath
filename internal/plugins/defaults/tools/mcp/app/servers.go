@@ -26,18 +26,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How often the open page reads the server states again, so a server that connects or fails shows the change
+// Polling interval for refreshing server connection states while the page is open.
 const refresh = 3 * time.Second
 
-// Page headings: servers set up here, servers from extensions, then the options
+// Group headings for the servers list.
 const (
 	ownGroup       = "Yours"
 	extensionGroup = "Extensions"
 	optionsGroup   = "Options"
 )
 
-// Page listing the MCP servers in one profile: every server with its state, a row to add a server, actions to reconnect all servers and
-// sign in to each, a page per server, and the MCP options
+// servers manages the MCP servers list view, server subpages, and options for a profile.
 type servers struct {
 	kit      *tui.Kit
 	service  mcpv1connect.McpServiceClient
@@ -47,27 +46,27 @@ type servers struct {
 	list     *cards.List
 	options  *configapp.Rows
 	rows     []*mcpv1.Server
-	// Names of the values the profile keeps
+	// Names of values stored in the profile.
 	kept   []string
 	loaded bool
 	failed error
-	// Servers by name, the sorted names of every value stored or read, and the state of each value, all rebuilt whenever the servers are read
+	// Lookup tables rebuilt whenever server status is refreshed.
 	byName map[string]*mcpv1.Server
 	names  []string
 	states map[string]int
-	// Rows as last listed
+	// Currently rendered rows.
 	shown []row
-	// Lists opened over the page that show servers, read again with it
+	// Child list views refreshed alongside the main list.
 	views cards.Watched
-	// Server to select once the servers are read again
+	// Server name to select after the next refresh.
 	focus string
-	// The page reads the servers again while it is on screen
+	// True while the polling loop is active.
 	watching bool
-	// Server reads requested so far and the newest read applied, so a read that answers after a later read is dropped
+	// Request generation counters used to drop out-of-order responses.
 	asked, heard int
 }
 
-// A page row: a server, the add server row, the all values row, an action on every server, an option or the advanced options row
+// row represents an entry in the MCP servers list.
 type row struct {
 	server   *mcpv1.Server
 	add      bool
@@ -77,7 +76,7 @@ type row struct {
 	advanced bool
 }
 
-// Something a row does, its name, what it does and the word on its button
+// step defines an action row in the servers list.
 type step struct {
 	title, about, verb string
 	run                func(l *cards.List) tea.Cmd
@@ -90,7 +89,7 @@ func (s *servers) open(argument string) tea.Cmd {
 		Glyph:   t.Glyphs.MCP,
 		Key:     Screen,
 		Context: cards.HubContext,
-		// Page keys work on every row, including keys the footer has no room for
+		// Share page actions across all rows.
 		Shared:  []string{serversContext},
 		Primary: "hub.use",
 		Pick:    true,
@@ -127,8 +126,7 @@ func (s *servers) open(argument string) tea.Cmd {
 			return s.options.Facts(s.shown[i].setting)
 		},
 		Empty: func() string { return tui.Waiting(s.loaded, s.failed, "") },
-		// When the list is back on screen, for example after a view over it closed, it reads the servers again and keeps watching them. While
-		// the first read is still running, it only starts watching
+		// Refresh servers and resume polling on focus; if initial load is still running, only resume polling.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !s.loaded {
 				return s.watch()
@@ -176,9 +174,7 @@ func (s *servers) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, s.options.Load(nil), s.read("", then), s.watch())
 }
 
-// Returns the page rows: the servers set up here, then the extension servers, the add server row, the all values row, the actions on every
-// server while the page has servers, then the options and the advanced options row. It also returns the advanced options row's cells when
-// the page has that row
+// order returns the ordered list rows (user servers, extension servers, actions, and settings) and advanced row cells.
 func (s *servers) order() ([]row, []string) {
 	if !s.loaded || s.failed != nil {
 		return nil, nil
@@ -210,7 +206,7 @@ func (s *servers) order() ([]row, []string) {
 	return rows, advanced
 }
 
-// Names of the enabled servers that sign in with OAuth
+// oauth returns names of enabled servers that use OAuth.
 func (s *servers) oauth() []string {
 	var names []string
 	for _, server := range s.rows {
@@ -221,8 +217,7 @@ func (s *servers) oauth() []string {
 	return names
 }
 
-// Heading for a row: servers go under their own group and options under the options heading. Other rows get an empty heading, so they
-// sit with the servers above them
+// group returns the section heading for row r.
 func (s *servers) group(r row) string {
 	switch {
 	case r.server != nil && r.server.GetExtension() != "":
@@ -235,8 +230,7 @@ func (s *servers) group(r row) string {
 	return ""
 }
 
-// Returns the cells for a row: a server's name and state, the add server row, an action's title, an option in the Settings layout, and
-// the given cells for the advanced options row
+// cells formats table cells for row r.
 func (s *servers) cells(r row, advanced []string) []string {
 	t := s.kit.Env.Theme
 	switch {
@@ -245,7 +239,7 @@ func (s *servers) cells(r row, advanced []string) []string {
 	case r.add:
 		return []string{"Add", render.Dim(t.Glyphs.Forward, t), ""}
 	case r.values:
-		return []string{"Values", render.Dim(t.Glyphs.Forward, t), render.Dim(strs.Count(len(s.kept), "value")+" kept", t)}
+		return []string{"Values", render.Dim(t.Glyphs.Forward, t), render.Dim(strs.Count(len(s.kept), "value")+" stored", t)}
 	case r.act != nil:
 		return []string{r.act.title, "", ""}
 	case r.setting != nil:
@@ -254,7 +248,7 @@ func (s *servers) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// Server state text from the service, coloured to match what it means
+// stateWord returns styled status text for server.
 func stateWord(server *mcpv1.Server, t theme.Theme) string {
 	word := plain(server.GetShown())
 	switch word {
@@ -268,7 +262,7 @@ func stateWord(server *mcpv1.Server, t theme.Theme) string {
 	return word
 }
 
-// Detail lines under the list for the selected row, never repeating what the row or the first line already says
+// explain returns detail lines for the selected row.
 func (s *servers) explain(r row) []string {
 	switch {
 	case r.server != nil:
@@ -279,7 +273,7 @@ func (s *servers) explain(r row) []string {
 	return nil
 }
 
-// Returns the line under the list for a server: what went wrong. The server facts follow
+// detail returns the server error line, if present.
 func (s *servers) detail(server *mcpv1.Server) []string {
 	if e := plain(server.GetError()); e != "" {
 		return []string{render.Bad(strs.Full(e), s.kit.Env.Theme)}
@@ -287,12 +281,11 @@ func (s *servers) detail(server *mcpv1.Server) []string {
 	return nil
 }
 
-// Returns a server's labeled values: its address or the command that runs it, the tools it offers and those the agent can use, the values
-// it lacks, its sign-in, its requests to the agent's model and to you, and the extension it comes with
+// serverFacts returns labeled metadata facts for server, sanitized for display.
 func serverFacts(server *mcpv1.Server, t theme.Theme) []render.Fact {
-	// The command is quoted for a shell, so a word with a space in it shows as one word
+	// Quote command arguments so paths with spaces display as single tokens.
 	command, tools, allowed, missing, signed := "", "", "", "", ""
-	// Every value comes from the server's settings, the extension that brought it, or the server itself, so each is made safe to draw
+	// Sanitize server-supplied strings before rendering.
 	if c := server.GetCommand(); c != "" {
 		command = plain(strs.Quote(append([]string{c}, server.GetArgs()...)...))
 	}
@@ -324,8 +317,7 @@ func serverFacts(server *mcpv1.Server, t theme.Theme) []render.Fact {
 		{Label: "Extension", Value: plain(server.GetExtension())}}
 }
 
-// Buttons for the selected row. A server row gets open, enable or disable, test, remove for a server set up here, and add. Any other row
-// gets its own action and add
+// hints returns footer action hints for row i.
 func (s *servers) hints(i int) []wm.Hint {
 	add := wm.Hint{Action: "hub.add", Label: "add"}
 	if i < 0 || i >= len(s.shown) {
@@ -354,8 +346,7 @@ func (s *servers) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, add}
 }
 
-// Runs enter on a row: it opens a server's page, adds a server, opens all values, runs the row's action, changes an option or opens the
-// advanced options
+// use handles the primary Enter action on row r.
 func (s *servers) use(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.server != nil:
@@ -373,7 +364,7 @@ func (s *servers) use(l *cards.List, r row) tea.Cmd {
 	return open()
 }
 
-// Runs ctrl+d on a row: removes a server set up here after asking, or puts a changed option back to its default
+// removeRow handles Ctrl+D on row r to remove a custom server or reset a setting.
 func (s *servers) removeRow(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.server != nil:
@@ -384,7 +375,7 @@ func (s *servers) removeRow(l *cards.List, r row) tea.Cmd {
 	return nil
 }
 
-// Wraps an action so it runs on the server in the selected row and does nothing on any other row
+// with wraps a server row action and ignores non-server rows.
 func (s *servers) with(act func(l *cards.List, server *mcpv1.Server) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(l *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(s.shown) || s.shown[i].server == nil {
@@ -394,12 +385,10 @@ func (s *servers) with(act func(l *cards.List, server *mcpv1.Server) tea.Cmd) fu
 	}
 }
 
-// Reads the servers again and selects the named server
+// load refreshes the server list and focuses the named server.
 func (s *servers) load(focus string) tea.Cmd { return s.read(focus, nil) }
 
-// Reads the servers again, puts the named server under the cursor, then runs then. A read that answers after a later read is dropped,
-// and then runs with the later read's results. A failed read raises its reason as a toast when a then waits on it and on the first
-// failure after a good read, so the watch's reads do not repeat it
+// read fetches the server list, updates focus, and invokes then, discarding stale out-of-order responses.
 func (s *servers) read(focus string, then func() tea.Cmd) tea.Cmd {
 	if focus != "" {
 		s.focus = focus
@@ -437,8 +426,7 @@ func (s *servers) read(focus string, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the servers again every few seconds while the page is on screen. It stops once the page leaves the screen, and the page list
-// starts it again when it comes back into view, so a page the menu shows again keeps following its servers
+// watch starts periodic server polling while the page is visible.
 func (s *servers) watch() tea.Cmd {
 	if s.watching {
 		return nil
@@ -463,8 +451,7 @@ func (s *servers) tick() tea.Cmd {
 	})
 }
 
-// Stores the servers just read, sorted by name, along with the lookups the rows and value lists use: each server by name, and every
-// value stored or read with its state
+// take stores sorted servers and rebuilds lookup maps and value states.
 func (s *servers) take(response *mcpv1.ListResponse) {
 	s.rows, s.kept = response.GetServers(), response.GetKept()
 	slices.SortStableFunc(s.rows, func(a, b *mcpv1.Server) int {
@@ -484,12 +471,12 @@ func (s *servers) take(response *mcpv1.ListResponse) {
 	}
 }
 
-// Server with this name as last read, or nil when no server has that name
+// find returns the cached server with the given name, or nil.
 func (s *servers) find(name string) *mcpv1.Server {
 	return s.byName[name]
 }
 
-// Turns a server on or off for new sessions
+// toggle enables or disables a server for new sessions.
 func (s *servers) toggle(server *mcpv1.Server) tea.Cmd {
 	enabled := !server.GetEnabled()
 	s.hub.Busy("Saving...")
@@ -504,7 +491,7 @@ func (s *servers) toggle(server *mcpv1.Server) tea.Cmd {
 	})
 }
 
-// Connects to a server once and counts its tools
+// test probes a server connection and displays its tool count.
 func (s *servers) test(server *mcpv1.Server) tea.Cmd {
 	s.hub.Busy("Connecting to " + plain(server.GetName()) + "...")
 	return tui.Call(s.hub, func() (*mcpv1.ProbeResponse, error) {
@@ -512,7 +499,7 @@ func (s *servers) test(server *mcpv1.Server) tea.Cmd {
 	}, func(r *mcpv1.ProbeResponse) tea.Cmd {
 		if !r.GetOk() {
 			failed := "Couldn't connect to " + server.GetName() + "."
-			// A server that answered the handshake connected, and failed after it, such as while it listed its tools
+			// Handshake succeeded; failure occurred afterward (e.g., listing tools).
 			if r.GetInitialized() {
 				failed = server.GetName() + " connected, then failed."
 			}
@@ -522,7 +509,7 @@ func (s *servers) test(server *mcpv1.Server) tea.Cmd {
 	})
 }
 
-// Asks before removing a server set up here along with its sign-in and the files it downloaded, then removes it
+// remove prompts for confirmation and deletes a custom server along with its sign-in and downloaded files.
 func (s *servers) remove(l *cards.List, server *mcpv1.Server) tea.Cmd {
 	if extension := server.GetExtension(); extension != "" {
 		return s.hub.Fail(server.GetName() + " comes with the extension " + extension + ", so it can't be removed. Turn it off instead.")
@@ -539,8 +526,7 @@ func (s *servers) remove(l *cards.List, server *mcpv1.Server) tea.Cmd {
 	return nil
 }
 
-// Reconnects every server in the profile so open sessions get the changes, asking first while Confirm is on. The /reload-mcp command
-// follows the same rule
+// reload reconnects all servers, prompting for confirmation when ReloadConfirm is enabled.
 func (s *servers) reload(l *cards.List) tea.Cmd {
 	run := func() tea.Cmd {
 		s.hub.Busy("Connecting the servers again...")
@@ -551,7 +537,7 @@ func (s *servers) reload(l *cards.List) tea.Cmd {
 			if r.GetServers() == 0 {
 				told = "No server is connected now."
 			}
-			// Servers that reconnected, were added or were removed, under the same labels as /reload-mcp
+			// Group changed servers under the same headings as /reload-mcp.
 			for _, change := range []struct {
 				label string
 				names []string
@@ -576,7 +562,7 @@ func (s *servers) reload(l *cards.List) tea.Cmd {
 	case confirm == nil:
 		return ask()
 	case appkit.Shown(confirm.GetValue()):
-		// A Confirm value written as a reference is resolved off the screen loop before deciding
+		// Resolve env-referenced Confirm values off the UI loop.
 		return tui.Call(s.hub, func() (string, error) {
 			return appkit.Used(s.kit.Env.Ctx, s.settings, mcpconfig.ReloadConfirm, s.profile)
 		}, func(used string) tea.Cmd {
@@ -591,14 +577,14 @@ func (s *servers) reload(l *cards.List) tea.Cmd {
 	return ask()
 }
 
-// Signs in to a server, in the browser on this computer or with a code on another device
+// signin opens the OAuth sign-in flow for server using the specified browser or device flow.
 func (s *servers) signin(server *mcpv1.Server, flow string) tea.Cmd {
 	return signin(s.kit, s.hub, s.service, &mcpv1.LoginRequest{Profile: s.profile, Name: server.GetName(), Flow: flow}, "", true, func(event *mcpv1.LoginEvent) tea.Cmd {
 		return tea.Batch(s.signedIn(server.GetName(), event), s.load(""))
 	})
 }
 
-// Signs in to each server in turn, starting the next sign-in once the previous one ended
+// signinAll runs OAuth sign-in sequentially for each server in names.
 func (s *servers) signinAll(names []string) tea.Cmd {
 	if len(names) == 0 {
 		return nil
@@ -612,7 +598,7 @@ func (s *servers) signinAll(names []string) tea.Cmd {
 	})
 }
 
-// Note telling how a sign-in ended
+// signedIn displays a toast summarizing the OAuth sign-in result.
 func (s *servers) signedIn(name string, event *mcpv1.LoginEvent) tea.Cmd {
 	switch {
 	case event.GetError() != "":
@@ -623,7 +609,7 @@ func (s *servers) signedIn(name string, event *mcpv1.LoginEvent) tea.Cmd {
 	return s.hub.Done("Signed in to " + name + ". It offers " + strs.Count(int(event.GetTools()), "tool") + ".")
 }
 
-// Reasons as sentences, one after another
+// sentences joins strings as space-separated complete sentences.
 func sentences(reasons []string) string {
 	out := make([]string, len(reasons))
 	for i, reason := range reasons {

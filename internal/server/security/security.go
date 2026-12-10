@@ -19,8 +19,7 @@ import (
 
 type checks struct{}
 
-// Who can reach icebath server and with what: an address other computers reach over plain HTTP, and a password short enough to guess; and
-// icebath still root in its container image once it started
+// Register adds security checks for unencrypted remote listen addresses, weak server passwords, and root container execution.
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
@@ -33,8 +32,7 @@ func (checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Whether icebath runs as root in its container image once it started, rather than as the account of the image it becomes: kept root by
-// the variable that asks it to, which a command run once may set but a container should not
+// root warns when a container runs as root instead of switching to the container image user.
 func root(context.Context, *config.Config) ([]security.Finding, error) {
 	if _, marked, _ := install.Marker(); !marked || os.Geteuid() != 0 {
 		return nil, nil
@@ -48,8 +46,7 @@ func root(context.Context, *config.Config) ([]security.Finding, error) {
 	return []security.Finding{finding}, nil
 }
 
-// Whether icebath server listens where other computers reach it: everything it serves crosses the network unencrypted, the password of
-// the server and the keys of the HTTP API with it
+// address warns when the server listens on a non-loopback address over unencrypted HTTP.
 func address(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listen := cfg.GetString(serverconfig.Address)
 	if !security.Listening(listen) {
@@ -73,10 +70,10 @@ func address(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		}}}, nil
 }
 
-// Fewest kinds of character a password is made of that is no word or run
+// varied is the minimum number of distinct characters required in a strong password.
 const varied = 6
 
-// Whether the password apps connect with is short or plain enough to guess, as one set by hand may be
+// password warns when a manually configured server password is too short or lacks character variety.
 func password(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	token := cfg.GetString(serverconfig.Token)
 	if token == "" || len(token) >= serverconfig.APIKeyLength && kinds(token) >= varied {
@@ -98,7 +95,7 @@ func password(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	return []security.Finding{finding}, nil
 }
 
-// How many different characters the text is made of
+// kinds returns the number of distinct runes in text.
 func kinds(text string) int {
 	seen := map[rune]bool{}
 	for _, r := range text {

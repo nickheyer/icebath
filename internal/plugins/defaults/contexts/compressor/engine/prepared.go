@@ -19,13 +19,13 @@ import (
 )
 
 const (
-	// Share below the trigger where the provider's count starts a summary in the background
+	// prepareBand is the fraction below threshold at which background summary preparation starts.
 	prepareBand = 0.12
-	// Wait after a background summary failed before another starts
+	// failedPassBackoff is the cooldown after a failed background summary pass before retrying.
 	failedPassBackoff = 60 * time.Second
 )
 
-// Message as a background summary saw it: its shape, its durable id and a digest of its text where no id vouches for it
+// identity fingerprints a message using its structural shape plus UID or content digest.
 type identity struct{ shape, uid, digest string }
 
 func identityOf(m *sessionsv1.Message) identity {
@@ -42,7 +42,7 @@ func identityOf(m *sessionsv1.Message) identity {
 	return id
 }
 
-// Arguments of every call of a reply, run together
+// argumentsText concatenates tool call argument payloads for hashing.
 func argumentsText(m *sessionsv1.Message) string {
 	var b strings.Builder
 	for _, c := range m.GetToolCalls() {
@@ -51,14 +51,14 @@ func argumentsText(m *sessionsv1.Message) string {
 	return b.String()
 }
 
-// Window a background summary covers: the session, its bounds and the messages up to its end
+// window records the session, slice bounds, and message identities covered by a background pass.
 type window struct {
 	session    string
 	start, end int
 	identities []identity
 }
 
-// Why the window can't replace the middle of the messages with the head ending at start, empty when it can
+// mismatch returns a reason why w cannot be spliced into messages at session/start, or empty string if valid.
 func (w window) mismatch(messages []*sessionsv1.Message, session string, start int) string {
 	switch {
 	case w.session != session:
@@ -84,8 +84,7 @@ func (w window) mismatch(messages []*sessionsv1.Message, session string, start i
 	return ""
 }
 
-// Summary a background pass made, with the window it covers and what its calls left: the model that answered, a summarising model that
-// failed before the main model stood in and how, and the figures of its calls
+// preparedSummary stores the completed output and telemetry of a background summary pass.
 type preparedSummary struct {
 	window
 	summary        string
@@ -96,14 +95,14 @@ type preparedSummary struct {
 	record         contexts.Record
 }
 
-// Background pass running, cancelled when what it covers is no longer wanted
+// pass tracks an in-flight background summary goroutine and its foreground wait callbacks.
 type pass struct {
 	window
 	cancel context.CancelFunc
 	done   chan struct{}
 	mu     sync.Mutex
 	reason string
-	// Progress and prompt reading of the compaction waiting on the pass, which its summary call feeds
+	// Callbacks forwarded to a foreground Compress call awaiting this pass.
 	progress func()
 	reading  func(spent time.Duration)
 }
@@ -135,18 +134,18 @@ func (p *pass) read(spent time.Duration) {
 	}
 }
 
-// Summaries prepared ahead of the next compaction of one session
+// preparedState manages background summary preparation for a single session.
 type preparedState struct {
 	mu         sync.Mutex
 	entry      *preparedSummary
 	pending    *pass
 	retryAfter time.Time
-	// A memory provider hands compactions context of its own, which a summary prepared without it would lack
+	// Disables background preparation when a memory provider supplies compaction context.
 	needsMemory bool
 	boundaries  int
 }
 
-// Drops the summary prepared and stops a pass running
+// discard clears any cached or running background summary and cancels its goroutine.
 func (p *preparedState) discard(reason string) {
 	p.mu.Lock()
 	entry, pending := p.entry, p.pending
@@ -175,7 +174,7 @@ func (p *preparedState) discard(reason string) {
 	}
 }
 
-// Whether no pass may start now for the session
+// prepareBlocked reports whether background preparation should not start now.
 func (c *compressor) prepareBlocked(env *contexts.Env, origin string) bool {
 	st := c.prepared
 	if st == nil || !c.s.enabled || c.s.micro || env.Native {
@@ -197,7 +196,7 @@ func (c *compressor) prepareBlocked(env *contexts.Env, origin string) bool {
 	return time.Now().Before(c.cooldownUntil) || time.Now().Before(retryAfter)
 }
 
-// Starts summarising the middle in the background once the session nears the trigger and no summary is prepared yet
+// Prepare starts a background summary pass when token usage enters prepareBand below threshold and no pass is active.
 func (c *compressor) Prepare(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, origin string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -227,7 +226,7 @@ func (c *compressor) Prepare(ctx context.Context, env *contexts.Env, messages []
 	default:
 		return
 	}
-	// The pass outlives the turn on the agent's context it is handed, and ends when the agent closes
+	// Tie pass lifetime to the agent context so shutdown cancels background work cleanly.
 	passCtx, cancel := context.WithCancel(ctx)
 	token := &pass{window: window{session: c.session, start: start, end: end, identities: identities(working, end)}, cancel: cancel, done: make(chan struct{})}
 	st.mu.Lock()
@@ -241,7 +240,7 @@ func (c *compressor) Prepare(ctx context.Context, env *contexts.Env, messages []
 	st.mu.Unlock()
 	focus := deriveFocus(profileOf(env), working)
 	turns := scan.turns
-	// The pass tells nobody of itself: its headway and prompt reading reach only a compaction that waits on it
+	// Suppress notifications and forward progress/reading only while a compaction awaits this pass.
 	passEnv := *env
 	passEnv.Progress, passEnv.Reading, passEnv.Notify = token.touch, token.read, nil
 	go c.run(passCtx, &passEnv, worker, turns, focus, token, origin)
@@ -255,7 +254,7 @@ func identities(messages []*sessionsv1.Message, end int) []identity {
 	return out
 }
 
-// Copy of the summarising state that keeps nothing with the session, for a pass in the background
+// worker creates an isolated compressor copy for background summarization without mutating session state.
 func (c *compressor) worker(env *contexts.Env) *compressor {
 	worker := &compressor{s: c.s, session: c.session, route: c.route, window: c.window, reserve: c.reserve, threshold: c.threshold, tailBudget: c.tailBudget,
 		maxSummary: c.maxSummary, previous: c.previous, hasUser: c.hasUser, fallenBack: c.fallenBack, lastAuxModel: c.lastAuxModel, env: env, slots: c.slots,
@@ -271,7 +270,7 @@ func (c *compressor) worker(env *contexts.Env) *compressor {
 	return worker
 }
 
-// Runs the summary of the pass and keeps it while the pass still holds the slot
+// run executes a background summary pass and stores the result if still active.
 func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compressor, turns []*sessionsv1.Message, focus string, token *pass, origin string) {
 	st := c.prepared
 	var entry *preparedSummary
@@ -295,7 +294,7 @@ func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compres
 	}()
 	log.Info().Msgf("prepared compaction: pass started session=%s origin=%s window=%d-%d turns=%d",
 		token.session, origin, token.start, token.end, len(turns))
-	// The copy is the pass's own, whose lock summarize lets go for each call of the summariser
+	// worker is private to this goroutine; summarize unlocks worker.mu during network calls.
 	worker.mu.Lock()
 	summary, err := worker.summarize(ctx, env, worker.attempt, turns, focus, "", false, pinned{}, false)
 	worker.mu.Unlock()
@@ -318,13 +317,12 @@ func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compres
 			time.Since(started).Seconds())
 	default:
 		log.Warn().Msgf("prepared compaction: pass failed session=%s after %.1fs: %s", token.session, time.Since(started).Seconds(),
-			cmp.Or(worker.lastError, "summariser returned nothing"))
+			cmp.Or(worker.lastError, "summary model returned empty output"))
 	}
 }
 
-// Summary prepared for the window of the messages starting at start, waiting for a pass still running that covers it, its headway and
-// prompt reading counted as the compaction's of the env. nil for a fresh compaction, one a memory provider adds context to, or none that
-// fits. Called with the lock held, which a wait lets go
+// takePrepared returns a matching prepared summary for messages[start:], awaiting an active pass if needed, or nil on miss.
+// Caller must hold c.mu; await releases c.mu while waiting.
 func (c *compressor) takePrepared(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, start int, fresh, memory bool) *preparedSummary {
 	st := c.prepared
 	if st == nil {
@@ -375,7 +373,7 @@ func (c *compressor) takePrepared(ctx context.Context, env *contexts.Env, messag
 	st.entry = nil
 	st.mu.Unlock()
 	if pending != nil {
-		// Done already, or superseded by this compaction: nothing is paid for it any more
+		// Cancel any remaining pass that is now superseded or completed.
 		why := "superseded"
 		if reason == waitExpired || reason == waitCancelled {
 			why = reason
@@ -392,16 +390,14 @@ func (c *compressor) takePrepared(ctx context.Context, env *contexts.Env, messag
 	return entry
 }
 
-// Why a compaction stopped waiting on a running pass, besides the pass ending
+// Reasons await stopped waiting for a background pass before completion.
 const (
 	waitExpired   = "running pass did not finish in time"
 	waitCancelled = "host cancelled the wait"
 )
 
-// Waits once for the running pass, its streaming counted as the progress of the compaction of the env and its prompt reading as that
-// compaction's, until it ends, the compaction is given up, or the deadline passes: the host's own when its context has one, otherwise the
-// summary task's time limit pushed back by each stretch the pass spends reading its prompt. Called with the lock held, which it lets go
-// while it waits
+// await blocks until pending completes, ctx cancels, or the pass timeout expires (extended by prompt-reading callbacks).
+// Caller must hold c.mu; releases c.mu while waiting.
 func (c *compressor) await(ctx context.Context, env *contexts.Env, pending *pass) (*preparedSummary, string) {
 	limit := c.bounds().pass
 	if env != nil && env.Aux != nil {
@@ -464,8 +460,7 @@ func (c *compressor) await(ctx context.Context, env *contexts.Env, pending *pass
 	return entry, ""
 }
 
-// Leaves the compressor as an inline summary would have: the prepared summary the base of the next one, the main model that stood in for
-// the summarising model told as the inline summary tells it, and the figures of its calls in the record
+// adopt applies a prepared summary's output, fallback metadata, and telemetry record to the compressor.
 func (c *compressor) adopt(prepared *preparedSummary) {
 	c.succeeded(prepared.body)
 	c.lastAuxModel = cmp.Or(prepared.model, c.lastAuxModel)

@@ -23,7 +23,7 @@ func (specs) Specs() []provider.Spec {
 		Shape:              shape,
 		RequestHeaders:     headers,
 		DisplayName:        qwenoauthconfig.Title,
-		Description:        "Models through your Qwen account, with no API key",
+		Description:        "Qwen models using your Qwen OAuth account",
 		BaseURL:            base,
 		BaseURLEnv:         qwenoauthconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base),
@@ -37,10 +37,10 @@ func (specs) Specs() []provider.Spec {
 		ModelsDevID:        "alibaba",
 		Account: []config.Setting{
 			{Key: qwenoauthconfig.AccessToken, Title: "Access token", About: "Your Qwen sign-in token.", Default: "", Secret: true, Internal: true},
-			{Key: qwenoauthconfig.RefreshToken, Title: "Refresh token", About: "Your token that renews the sign-in before it expires.", Default: "", Secret: true,
+			{Key: qwenoauthconfig.RefreshToken, Title: "Refresh token", About: "Token used to refresh the sign-in before expiration.", Default: "", Secret: true,
 				Internal: true},
-			{Key: qwenoauthconfig.ResourceURL, Title: "Resource", About: "The sign-in's host.", Default: "", Internal: true},
-			{Key: qwenoauthconfig.Expiry, Title: "Sign-in expiry", About: "When the access token expires.", Help: "A time in Unix milliseconds.", Default: 0,
+			{Key: qwenoauthconfig.ResourceURL, Title: "Resource", About: "Host URL associated with the sign-in.", Default: "", Internal: true},
+			{Key: qwenoauthconfig.Expiry, Title: "Sign-in expiry", About: "Access token expiration time.", Help: "Timestamp in Unix milliseconds.", Default: 0,
 				Internal: true},
 		},
 	}}

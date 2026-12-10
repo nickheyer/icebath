@@ -1,6 +1,4 @@
-// Package extensions is the host of the extensions a profile installs: the catalog that offers them, the forms their code runs in, the
-// kinds of things that code registers, the extensions of each profile's extensions folder with what they registered, installing, updating
-// and removing them, and what they may ask of icebath under the grants of their manifests
+// Package extensions manages profile-installed and project-local extensions, their runtimes, registrations, manifests, packs, and host requests.
 package extensions
 
 import (
@@ -26,14 +24,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// What adds to the host: the forms the code of extensions runs in, and the kinds of things that code registers. One may also answer
-// requests that code makes of icebath (Answerer)
+// Registrant supplies extension runtimes and registration kinds, and may optionally implement Answerer to handle host requests.
 type Registrant interface {
 	Runtimes() []Runtime
 	Kinds() []Kind
 }
 
-// Forms, kinds and answers fixed once they are registered
+// Parts is a static Registrant implementation with fixed runtimes, kinds, and request handlers.
 type Parts struct {
 	Run   []Runtime
 	Take  []Kind
@@ -44,80 +41,75 @@ func (p Parts) Runtimes() []Runtime { return p.Run }
 func (p Parts) Kinds() []Kind       { return p.Take }
 func (p Parts) Answers() []Answer   { return p.Serve }
 
-// Kind of thing the code of an extension registers, such as a tool: what a user calls one, and the message one holds, whose type names
-// the kind in the protocol
+// Kind defines a capability type that extension code can register (such as a tool or command).
 type Kind struct {
 	Noun string
 	Spec proto.Message
-	// Each is a slash command, shown with its slash
+	// Slash marks command-style registrations displayed with a leading slash.
 	Slash bool
-	// Word the grants of a manifest name under kinds for its code to bring the kind, which reaches far enough to be a matter of trust, such
-	// as being the agent's memory. Empty for a kind every extension brings
+	// Grant token required under manifest grants.kinds, or empty if unrestricted.
 	Grant string
-	// What an extension that brings the kind may do, one sentence a user reads where it is installed, on its page and in the audit
+	// Single-sentence description of what this kind permits, shown during install, on the extension page, and in audits.
 	Trust string
-	// Taken only from an extension installed from the catalog at an official or verified entry
+	// Vetted restricts registration to official or verified catalog extensions.
 	Vetted bool
-	// Each serves one session at a time, so an extension a project keeps may bring it to the sessions working in that project alone
+	// Project allows project-local extensions to register this kind for sessions in that project.
 	Project bool
-	// Its variables are icebath's alone, as those of icebath's own of the kind are, such as a chat app's or a provider's: no command the
-	// agent runs gets a variable an extension that brings it declares as its own, and no passthrough list gives one. An extension brings a
-	// kind of trust its manifest grants, and any other kind its code offered to register
+	// Private withholds env vars declared by extensions registering this kind from agent shell commands and env passthrough lists.
 	Private bool
-	// What is wrong with one registration of the kind that its spec reading does not say, a whole sentence each that a validation and
-	// Doctor tell whoever wrote the extension, such as a voice that streams at no rate. nil for a kind with nothing more to check
+	// Optional validator returning user-facing error sentences for an invalid registration spec beyond protobuf decoding.
 	Faults func(spec proto.Message) []string
 }
 
-// Name of the kind in the protocol, the full name of the type of its spec
+// Name returns the full protobuf message name for this kind's spec.
 func (k Kind) Name() string { return string(k.Spec.ProtoReflect().Descriptor().FullName()) }
 
-// Name of the kind whose spec is of the message's type
+// KindOf returns the full protobuf message name for spec.
 func KindOf(spec proto.Message) string { return string(spec.ProtoReflect().Descriptor().FullName()) }
 
-// Runs the code of extensions of one form
+// Runtime starts extension processes for a given execution format.
 type Runtime interface {
-	// Form it runs, as a manifest's runtime names it
+	// Name returns the runtime identifier used in extension manifests.
 	Name() string
-	// Starts the extension's code, the frames of the protocol read from and written to the process it answers
+	// Start launches the extension process and returns a frame stream.
 	Start(ctx context.Context, spec Spec) (Process, error)
 }
 
-// What a runtime starts
+// Spec describes the launch configuration passed to a Runtime.
 type Spec struct {
 	Name string
-	// Profile it runs for, the folder it is installed in and its own data folder
+	// Profile, extension directory, and extension data directory.
 	Profile   string
 	Dir, Data string
 	Entry     []string
-	// Environment of a program, as NAME=value
+	// Process environment variables formatted as NAME=value.
 	Env []string
-	// Command a program runs under, such as a sandbox
+	// Optional wrapper command prefix (such as a sandbox launcher).
 	Launcher []string
-	// Most memory of a module, and the longest one call into it may run
+	// Module memory cap in MB and per-call timeout limit.
 	MemoryMB  int
 	CallLimit time.Duration
-	// Cache of the profile's compiled modules, closed with the host
+	// Per-profile compiled module cache, closed with the host.
 	Cache *Cache
-	// Where what the extension writes to its standard error goes
+	// Destination for extension stderr output.
 	Log io.Writer
 }
 
-// Code of one extension as it runs
+// Process represents a running extension instance communicating over protocol frames.
 type Process interface {
-	// Frames the extension sends, and those sent to it
+	// Frame stream I/O with the extension process.
 	io.Reader
 	io.Writer
-	// Ends it, its unload given the time it had
+	// Stop terminates the process after its unload grace period.
 	Stop() error
-	// Closed once it ended, with why
+	// Done closes when the process exits; Err returns the exit reason.
 	Done() <-chan struct{}
 	Err() error
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Extensions host when this registry is nested inside it.
 	host *Extensions
 }
 
@@ -125,12 +117,12 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins reach the extensions each profile installed
+// Host returns the parent Extensions host for a nested registry.
 func (r *Registry) Host() *Extensions {
 	return r.host
 }
 
-// Every form some registrant runs, in the order they were registered
+// Runtimes returns all registered runtimes in registration order.
 func (r *Registry) Runtimes() []Runtime {
 	var out []Runtime
 	for _, registrant := range r.registrants {
@@ -139,7 +131,7 @@ func (r *Registry) Runtimes() []Runtime {
 	return out
 }
 
-// Every kind some registrant takes, in the order they were registered
+// Kinds returns all registered capability kinds in registration order.
 func (r *Registry) Kinds() []Kind {
 	var out []Kind
 	for _, registrant := range r.registrants {
@@ -148,7 +140,7 @@ func (r *Registry) Kinds() []Kind {
 	return out
 }
 
-// Runtime of the form, false when no registrant runs it
+// Runtime looks up a registered runtime by name.
 func (r *Registry) Runtime(name string) (Runtime, bool) {
 	for _, runtime := range r.Runtimes() {
 		if runtime.Name() == name {
@@ -158,7 +150,7 @@ func (r *Registry) Runtime(name string) (Runtime, bool) {
 	return nil, false
 }
 
-// Forms of code some registrant runs
+// Forms returns the names of all registered runtimes.
 func (r *Registry) Forms() []string {
 	var out []string
 	for _, runtime := range r.Runtimes() {
@@ -167,59 +159,53 @@ func (r *Registry) Forms() []string {
 	return out
 }
 
-// The extensions of every profile, the code they run and what it registered
+// Extensions manages installed and project-local extensions across profiles.
 type Extensions struct {
 	Registry
 	config *config.Config
-	// What the host serves extensions with itself: the guard of the files the profile's tools may read and write, the scan of installs, the
-	// stores that say which profile each session is of, the environment of a profile's programs and the toolchain that builds extensions of
-	// source
+	// Core services exposed to extensions and install workflows.
 	tools    *tools.Registry
 	skills   *skills.Registry
 	sessions *sessions.Registry
 	terminal *terminal.Terminal
 	packages *packages.Packages
-	// Requests extensions make that features answer: who hears of each, and how often each extension asks each
+	// Tracks host request callbacks and rate limits.
 	requests requests
 	mu       sync.Mutex
-	// Extensions running, by profile and name
+	// Active guest processes keyed by profile and extension name.
 	guests map[guestKey]*Guest
-	// Compiled modules of each profile
+	// Per-profile compiled module caches.
 	caches map[string]*Cache
-	// Told whenever how the extensions of a profile stand changed, such as one turned on, started or failing to start, what one registered
-	// or an update found, by the number each was added under
+	// State change subscribers keyed by registration ID.
 	listeners map[int]func(profile string)
 	listened  int
-	// Inspections of sources waiting for the user's answer, by token
+	// Pending install/update reviews keyed by token.
 	reviews map[string]*review
-	// Packs read and waiting for the user's word, by token
+	// Pending pack reviews keyed by token.
 	packed map[string]*packReview
-	// What the code of each extension used of its grants, what it offered to register and its calls that ran out of time
+	// Runtime diagnostics: consumed grants, offered registrations, and call timeouts.
 	used used
-	// Slash commands of the profile, which a validation tells an extension's commands that are taken from. nil until main hands them over
+	// Callback returning profile slash commands for collision checks during validation.
 	commands func(cfg *config.Config) []slash.Command
-	// The extensions of the projects sessions work in: their guests, what was asked of the user and when each project was worked in
+	// Project-local extension state, agreements, and guests.
 	projects placing
-	// Updates the last checks found, by profile and name
+	// Cached update check results keyed by profile and extension name.
 	updates map[guestKey]Available
-	// Profiles the host looks after in the background, each given its default extensions once as it is first seen and checked for updates
-	// as often as its settings say: the one in use, one switched to or made, and every one whose extensions were asked for, as a window of
-	// another process asks for those of the profile it works on
+	// Profiles actively managed by background provisioning and update checks.
 	attended map[string]bool
-	// Fetches and installs under way in each profile's folder, which its folder must not move or go from under
+	// Active fetch/install counts per profile to prevent concurrent rename or delete.
 	busy map[string]int
-	// Settings of the requests being served that some extension asked as part of a load, by how many requests read each
+	// Reference count of configs currently used inside an extension load request.
 	askers map[*config.Config]int
-	// Extensions as last read from their folders, the styles as last read, and the catalog documents as last read from the files they are
-	// kept in, each read again once its files changed
+	// File-backed caches for extension folders, styles, and catalog documents.
 	folders  folders
 	styles   byFile[[]byte]
 	catalogs byFile[document]
-	// Ended as the host closes, stopping what it runs in the background
+	// Host lifecycle context and background task tracking.
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
-	// roused wakes the update loop on an install, a removal, a settings change or a project's extensions starting
+	// Wakes the background update and idle-sweep loop.
 	roused chan struct{}
 }
 
@@ -237,16 +223,16 @@ func New(cfg *config.Config, toolset *tools.Registry, sk *skills.Registry, tm *t
 	h.Registry.host = h
 	h.Registry.Register(Parts{Take: own})
 	cfg.Register(sections{host: h})
-	// The commands of a profile go without the variables its extensions of a private kind declare as their own
+	// Withhold private extension variables from child commands.
 	tm.Register(&keeper{host: h, last: map[string]map[string][]string{}})
-	// Looks after the profile in use as the sessions start, then checks the extensions of every profile looked after for updates
+	// Start background provisioning and update checks when sessions start.
 	stores.OnStart(h.Start)
-	// The extensions of a project end once the last session working there is closed or deleted
+	// Stop project extensions when the last session in that project closes.
 	stores.OnRelease(h.released)
 	return h
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, wiring nested registries back to this host.
 func (h *Extensions) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -254,7 +240,7 @@ func (h *Extensions) Register(registrant Registrant) {
 	h.Registry.Register(registrant)
 }
 
-// Settings of the profile with the name, the one in use for none
+// Config returns the configuration for profile, or the active profile if empty.
 func (h *Extensions) Config(profile string) *config.Config {
 	if profile == "" {
 		return h.config
@@ -262,8 +248,7 @@ func (h *Extensions) Config(profile string) *config.Config {
 	return h.config.In(profile)
 }
 
-// Adds a function told the profile whenever how its extensions stand changed, such as what they registered, until the function it answers
-// runs
+// Listen subscribes fn to extension state change notifications and returns an unsubscribe function.
 func (h *Extensions) Listen(fn func(profile string)) (stop func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -277,7 +262,7 @@ func (h *Extensions) Listen(fn func(profile string)) (stop func()) {
 	}
 }
 
-// Tells the listeners, in the order they were added, that how the extensions of the profile stand changed
+// changed notifies all listeners that extension state changed for profile.
 func (h *Extensions) changed(profile string) {
 	h.mu.Lock()
 	ids := slices.Sorted(maps.Keys(h.listeners))
@@ -291,7 +276,7 @@ func (h *Extensions) changed(profile string) {
 	}
 }
 
-// Runs fn behind the caller, waited for as the host closes. Nothing once the host is closing, so none is added while it waits
+// Go runs fn in the background if the host is still active, tracked by the shutdown wait group.
 func (h *Extensions) Go(fn func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -300,7 +285,7 @@ func (h *Extensions) Go(fn func()) {
 	}
 }
 
-// Stops the extensions of every profile as icebath exits, each given its unload, and closes the caches of compiled modules
+// Close stops all extension processes across all profiles and closes module caches.
 func (h *Extensions) Close() error {
 	h.mu.Lock()
 	h.cancel()
@@ -326,8 +311,7 @@ func (h *Extensions) Close() error {
 	return errors.Join(errs...)
 }
 
-// Stops the extensions of a profile, looks after it no longer, lets go of the reviews waiting for it with what they staged and closes its
-// cache of compiled modules, before its folder moves or once it is deleted
+// Stop stops all extensions for profile, clears pending reviews, and closes its module cache before moving or deleting the profile.
 func (h *Extensions) Stop(profile string) error {
 	h.mu.Lock()
 	var guests []*Guest
@@ -342,7 +326,7 @@ func (h *Extensions) Stop(profile string) error {
 	delete(h.caches, profile)
 	h.mu.Unlock()
 	h.drop(profile)
-	// What was read of the profile's folder goes with it
+	// Evict cached directory and catalog entries for this profile.
 	cfg := h.Config(profile)
 	h.folders.keep(Folder(cfg), nil)
 	h.styles.keep(Folder(cfg), nil)
@@ -358,7 +342,7 @@ func (h *Extensions) Stop(profile string) error {
 	return errors.Join(errs...)
 }
 
-// Marks a fetch, a check for updates or an install under way in the profile's folder until the function it answers runs
+// working marks a fetch, update check, or install in progress for profile until the returned callback runs.
 func (h *Extensions) working(profile string) func() {
 	h.mu.Lock()
 	h.busy[profile]++
@@ -372,18 +356,18 @@ func (h *Extensions) working(profile string) func() {
 	}
 }
 
-// Why the profile's folder must not move or go now, empty when it may: extensions are being fetched into it
+// Holds returns a user-facing reason if profile cannot be renamed or deleted right now.
 func (h *Extensions) Holds(profile string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.busy[profile] > 0 {
-		return fmt.Sprintf("Extensions for the profile %s are being fetched. Wait for that to finish before you rename or delete the profile.",
+		return fmt.Sprintf("Extensions for profile %s are currently downloading. Wait for that to finish before renaming or deleting the profile.",
 			profile)
 	}
 	return ""
 }
 
-// Lets go of a deleted profile's extensions, the reviews waiting for it and the updates found for them. Its folder goes with the profile
+// Delete stops a deleted profile's extensions and clears its pending reviews and update state.
 func (h *Extensions) Delete(profile string) error {
 	err := h.Stop(profile)
 	h.mu.Lock()
@@ -396,7 +380,7 @@ func (h *Extensions) Delete(profile string) error {
 	return err
 }
 
-// Moves the updates found for a profile's extensions to its new name once its folder moved. Its extensions start again under that name
+// Move re-keys cached update entries after a profile is renamed.
 func (h *Extensions) Move(old, renamed string) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -409,7 +393,7 @@ func (h *Extensions) Move(old, renamed string) ([]string, error) {
 	return nil, nil
 }
 
-// Stops one extension of a profile, which starts again the next time it is needed
+// stopOne stops a single running extension guest for profile.
 func (h *Extensions) stopOne(profile, name string) error {
 	h.mu.Lock()
 	guest := h.guests[guestKey{profile, name}]
@@ -423,7 +407,7 @@ func (h *Extensions) stopOne(profile, name string) error {
 	return err
 }
 
-// Cache of the compiled modules of the profile, made the first time a module of it starts
+// cache returns or creates the compiled module cache for cfg's profile.
 func (h *Extensions) cache(cfg *config.Config) *Cache {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -436,7 +420,7 @@ func (h *Extensions) cache(cfg *config.Config) *Cache {
 	return cache
 }
 
-// Compiled code of the modules of one profile: its folder, and what the runtime of modules keeps open of it until the host closes it
+// Cache holds an opened runtime module cache handle for one profile until closed.
 type Cache struct {
 	Dir     string
 	mu      sync.Mutex
@@ -445,8 +429,7 @@ type Cache struct {
 	closed  bool
 }
 
-// What the runtime keeps open of the folder, made by open the first time with what lets it go as the cache closes. nil once the cache
-// closed or when open fails
+// Hold lazily opens the module cache via open and returns the cached handle, or nil if closed or opening fails.
 func (c *Cache) Hold(open func(dir string) (held any, release func() error, err error)) any {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -21,16 +21,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// TitleChars is the character limit for a bot's title.
+// TitleChars is the maximum length of a bot's title.
 const TitleChars = 80
 
-// How long what a peer told of its bots is taken as it stands before the peer is asked again
+// Cache duration for peer bot rosters before re-querying the peer
 const peerFresh = 30 * time.Second
 
-// Longest a peer is waited for as it is asked for its bots
+// Timeout for querying a peer's bot roster
 const peerWait = 10 * time.Second
 
-// reserved lists words that bot aliases can't use because they address everyone, the user or the default profile
+// Aliases reserved for broadcast or user references rather than specific bots
 var reserved = strs.Set("all", "everyone", "user", "default", mail.DefaultHandle)
 
 var (
@@ -39,50 +39,48 @@ var (
 	handled   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
-// A bot as its teammates and the Bots screen know it
+// Bot describes a local or peer bot on the roster.
 type Bot struct {
-	// Profile of this icebath that is the bot, empty for a bot of a peer
+	// Local profile name for this bot, empty for peer bots
 	Profile string
-	// Peer of the profile asking that the bot lives on, empty for a bot of this icebath. And its handle there
+	// Peer name and remote handle for a peer bot, empty for local bots
 	Peer, There string
-	// What it is addressed by with an @ before it: icebath for the default profile, the name of any other, and the peer, a slash and the
-	// handle there for a bot of a peer
+	// Addressable handle without the leading @ (e.g. "icebath", profile name, or "peer/handle")
 	Handle string
-	// What a user reads for it: its title, otherwise the display name of its profile, otherwise its handle
+	// Display name: title, profile display name, or handle
 	Name string
-	// Title it shows as a bot, as set
+	// Configured bot title
 	Title string
-	// One line of what it is, as its teammates read it: its display name, its title and the description of its profile
+	// Single-line summary combining profile display name, title, and description
 	Role        string
 	Description string
-	// The bot of the profile the peer stands for, which the peer's name alone addresses
+	// Whether this is the peer's own profile bot, addressable by peer name without a handle
 	Own bool
-	// Its Bot Session is told who its teammates are and may message them
+	// Whether this bot's Bot Session receives teammate rules and can message teammates
 	Teammate bool
 }
 
-// A peer of the profile whose bots could not be read, and why
+// Unreached describes a peer for which the bot roster could not be fetched.
 type Unreached struct {
 	Peer, Why string
 }
 
-// Whether the text has the shape of the handle of a bot of this icebath
+// Handled reports whether handle is a valid local bot handle.
 func Handled(handle string) bool {
 	return handled.MatchString(handle)
 }
 
-// The bots of this icebath and of the peers of each profile: the profiles that are bots, read from their profile.yaml, and what each peer
-// tells of its own, asked of it again once what it told is half a minute old
+// Roster tracks local bot profiles and cached peer bot listings.
 type Roster struct {
 	config *config.Config
 	peers  *peers.Peers
 	store  *mail.Store
 	mu     sync.Mutex
-	// What each peer of each profile told of its bots last, by the profile and the peer
+	// Cached peer roster responses keyed by "<profile>\x00<peer>"
 	told map[string]telling
 }
 
-// What a peer told of its bots, or why it could not be asked, and when
+// Cached peer roster lookup result and timestamp
 type telling struct {
 	bots    []Bot
 	icebath string
@@ -94,7 +92,7 @@ func New(cfg *config.Config, host *peers.Peers, store *mail.Store) *Roster {
 	return &Roster{config: cfg, peers: host, store: store, told: map[string]telling{}}
 }
 
-// The bot of the profile of this icebath, false for a profile that is no bot
+// Here returns the local Bot for the named profile, or false if the profile is missing or not registered as a bot.
 func (r *Roster) Here(name string) (Bot, bool) {
 	if name != profile.Default && !r.config.Exists(name) {
 		return Bot{}, false
@@ -113,7 +111,7 @@ func (r *Roster) Here(name string) (Bot, bool) {
 		Teammate: r.config.In(name).GetBool(botsconfig.Teammates)}, true
 }
 
-// Role returns one line of what a bot is: the parts that are set joined by dashes, whole on one line.
+// Role formats non-empty bot metadata parts into a single-line summary.
 func Role(parts ...string) string {
 	var kept []string
 	for _, part := range parts {
@@ -124,11 +122,11 @@ func Role(parts ...string) string {
 	return strs.Line(strings.Join(kept, " — "))
 }
 
-// The bots of this icebath, the default profile first and the others by name
+// Local returns all local bots, with the default profile first followed by the remaining profiles in name order.
 func (r *Roster) Local() ([]Bot, error) {
 	names, err := profile.Names(r.config)
 	if err != nil {
-		return nil, fmt.Errorf("This computer's profiles could not be listed: %s Check that the profiles folder is readable.",
+		return nil, fmt.Errorf("Could not list local profiles: %s Check that the profiles folder is readable.",
 			strs.Sentence(err.Error()))
 	}
 	var out []Bot
@@ -140,13 +138,13 @@ func (r *Roster) Local() ([]Bot, error) {
 	return out, nil
 }
 
-// Names of the profiles of this computer, the default one first
+// Profiles returns all local profile names, with the default profile first.
 func (r *Roster) Profiles() ([]string, error) {
 	return profile.Names(r.config)
 }
 
-// The bots of the peers of the profile of the settings, each peer in the order of their names, and the peers whose bots could not be read
-// with why. A peer is asked at most once in half a minute, and waited for ten seconds at most
+// Abroad returns all bots advertised by the profile's peers and any peers that could not be reached.
+// Results are cached for peerFresh and each peer query times out after peerWait.
 func (r *Roster) Abroad(ctx context.Context, cfg *config.Config) ([]Bot, []Unreached) {
 	if r.peers == nil {
 		return nil, nil
@@ -173,7 +171,7 @@ func (r *Roster) Abroad(ctx context.Context, cfg *config.Config) ([]Bot, []Unrea
 	return out, unreached
 }
 
-// Names of the peers of the profile of the settings, none when they can't be read
+// Peers returns the configured peer names for cfg's profile, or nil if peers cannot be read.
 func (r *Roster) Peers(cfg *config.Config) []string {
 	if r.peers == nil {
 		return nil
@@ -189,26 +187,25 @@ func (r *Roster) Peers(cfg *config.Config) []string {
 	return names
 }
 
-// What a bot of another icebath is as the routes of the bots tell it
+// Told is the wire representation of a bot returned by a peer's /api/bots endpoint.
 type Told struct {
 	Handle      string `json:"handle"`
 	Name        string `json:"name"`
 	Title       string `json:"title,omitempty"`
 	Role        string `json:"role,omitempty"`
 	Description string `json:"description,omitempty"`
-	// It is the bot of the profile the key of the asking icebath is of
+	// Whether this bot belongs to the profile associated with the caller's peer key
 	Own bool `json:"own,omitempty"`
 }
 
-// What the routes of the bots answer of the bots of an icebath
+// Roll is the response payload returned by /api/bots.
 type Roll struct {
-	// Id of that icebath among the bots of others
+	// Instance ID of the responding icebath
 	Icebath string `json:"icebath"`
 	Bots    []Told `json:"bots"`
 }
 
-// What the peer of the profile tells of its bots: kept for half a minute, then asked again. The id of its icebath kept as the peer's,
-// so a message it sends is known as from that peer
+// Fetches and caches a peer's bot list for peerFresh, recording its icebath instance ID for sender attribution.
 func (r *Roster) ask(ctx context.Context, cfg *config.Config, name string) telling {
 	key := cfg.Profile() + "\x00" + name
 	r.mu.Lock()
@@ -239,7 +236,7 @@ func (r *Roster) ask(ctx context.Context, cfg *config.Config, name string) telli
 			}
 			if r.store != nil && roll.Icebath != "" {
 				if err := r.store.Kin(ctx, cfg.Profile(), name, roll.Icebath); err != nil {
-					log.Debug().Str("profile", cfg.Profile()).Str("peer", name).Err(err).Msg("A peer's icebath id was not saved")
+					log.Debug().Str("profile", cfg.Profile()).Str("peer", name).Err(err).Msg("Could not save peer icebath ID")
 				}
 			}
 		}
@@ -250,15 +247,14 @@ func (r *Roster) ask(ctx context.Context, cfg *config.Config, name string) telli
 	return fresh
 }
 
-// Forgets what every peer told of its bots, so the next read asks them again
+// Forget clears all cached peer bot rosters so the next lookup refreshes them.
 func (r *Roster) Forget() {
 	r.mu.Lock()
 	r.told = map[string]telling{}
 	r.mu.Unlock()
 }
 
-// The peer of the profile of the settings whose icebath told the id: from what the peers told before, otherwise after asking each of them
-// again. false when none of them is that icebath
+// Kinsman resolves an icebath instance ID to the configured peer name for cfg's profile, refreshing peer rosters if needed.
 func (r *Roster) Kinsman(ctx context.Context, cfg *config.Config, icebath string) (string, bool) {
 	if icebath == "" || r.store == nil {
 		return "", false
@@ -284,8 +280,7 @@ func (r *Roster) Kinsman(ctx context.Context, cfg *config.Config, icebath string
 	return "", false
 }
 
-// Alias forms of a friendly name: in lower case, every run of other characters a dash, and every such run taken out, the forms that
-// address everyone, the user or the default profile left out
+// Aliases returns normalized slug forms of value, excluding reserved names.
 func Aliases(value string) []string {
 	name := strings.ToLower(strings.TrimSpace(value))
 	var out []string
@@ -297,15 +292,14 @@ func Aliases(value string) []string {
 	return out
 }
 
-// No bot answers to the words given
-var ErrNoBot = errors.New("No bot answers to that name. /bots lists the bots.")
+// ErrNoBot is returned when no bot matches the requested name or handle.
+var ErrNoBot = errors.New("No bot matches that name. Use /bots to list available bots.")
 
-// The bot of this icebath the words name: by its handle, with or without the @, by the name of its profile, otherwise by the one bot whose
-// title or display name reads as the words; ErrNoBot, in words that name them, when none does
-func Find(bots []Bot, words string) (Bot, error) {
-	want := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(words), "@"))
+// Find matches query against local bots by handle, profile name, or unique title/display-name alias.
+func Find(bots []Bot, query string) (Bot, error) {
+	want := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(query), "@"))
 	if want == "" {
-		return Bot{}, errors.New("Give the bot's handle, such as @" + mail.DefaultHandle + ".")
+		return Bot{}, errors.New("Provide the bot's handle, such as @" + mail.DefaultHandle + ".")
 	}
 	for _, bot := range bots {
 		if bot.Handle == want || bot.Profile != "" && bot.Profile == want {
@@ -329,20 +323,19 @@ func Find(bots []Bot, words string) (Bot, error) {
 	case 1:
 		return hits[0], nil
 	case 0:
-		return Bot{}, fmt.Errorf("No bot answers to %s. %w", strs.Typed(words), ErrNoBot)
+		return Bot{}, fmt.Errorf("No bot matches %s. %w", strs.Typed(query), ErrNoBot)
 	}
 	handles := make([]string, len(hits))
 	for i, bot := range hits {
 		handles[i] = "@" + bot.Handle
 	}
-	return Bot{}, fmt.Errorf("%d bots match %s. Use a handle: %s.", len(hits), strs.Typed(words), strs.Or(handles))
+	return Bot{}, fmt.Errorf("%d bots match %s. Use a handle: %s.", len(hits), strs.Typed(query), strs.Or(handles))
 }
 
-// The bot the words name among the bots of this icebath and those of the peers of the profile of the settings: a handle of a bot here, the
-// peer and a handle there as peer/handle or handle@peer, or the name of a peer alone for the bot of the profile it stands for. A bot of a
-// peer is found by what the peer told. One it did not tell of is taken as named, which the peer refuses when it has none of that handle
-func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, words string) (Bot, error) {
-	want := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(words), "@"))
+// Resolve finds a local or peer bot by handle, name, peer/handle, handle@peer, or bare peer name.
+// If an unreachable peer is addressed with a valid handle, returns a target bot so delivery can attempt/queue it.
+func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, query string) (Bot, error) {
+	want := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(query), "@"))
 	peer, there := "", ""
 	switch {
 	case strings.Contains(want, "/"):
@@ -359,15 +352,15 @@ func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, words string) 
 		if err == nil || !errors.Is(err, ErrNoBot) || r.peers == nil {
 			return found, err
 		}
-		// A word that names no bot here may name a peer, whose own bot it addresses
+		// Fall back to matching a bare peer name for its default bot
 		if _, perr := r.peers.Peer(cfg, want); perr != nil {
 			return Bot{}, err
 		}
 		peer = want
 	}
 	if _, err := r.peers.Peer(cfg, peer); err != nil {
-		return Bot{}, fmt.Errorf("No peer %s is known to the profile %s, so it has no bot %s. /peers lists its peers.", strs.Typed(peer),
-			cfg.Profile(), strs.Typed(words))
+		return Bot{}, fmt.Errorf("Peer %s is not configured for profile %s, so %s cannot be resolved. Use /peers to list peers.",
+			strs.Typed(peer), cfg.Profile(), strs.Typed(query))
 	}
 	told := r.ask(ctx, cfg, peer)
 	for _, bot := range told.bots {
@@ -377,23 +370,24 @@ func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, words string) 
 	}
 	if there == "" {
 		if told.why != "" {
-			return Bot{}, fmt.Errorf("The bots on the peer %s could not be read, so its default bot is unknown. %s Use %s/<handle>.", peer,
+			return Bot{}, fmt.Errorf("Could not fetch bots from peer %s, so its default bot is unknown. %s Use %s/<handle>.", peer,
 				told.why, peer)
 		}
-		return Bot{}, fmt.Errorf("The peer %s has no default bot. Use %s/<handle> for one of its bots.", peer, peer)
+		return Bot{}, fmt.Errorf("Peer %s does not have a default bot. Use %s/<handle> for one of its bots.", peer, peer)
 	}
 	if !Handled(there) {
-		return Bot{}, fmt.Errorf("%s is not a valid bot handle. A handle is a lower case name, such as %s.", strs.Typed(there),
+		return Bot{}, fmt.Errorf("%s is not a valid bot handle. Handles must be lowercase names, such as %s.", strs.Typed(there),
 			mail.DefaultHandle)
 	}
 	if told.why == "" {
-		return Bot{}, fmt.Errorf("The peer %s has no bot %s. Its bots are %s.", peer, strs.Typed(there), strs.Or(handles(told.bots)))
+		return Bot{}, fmt.Errorf("Peer %s does not have a bot named %s. Available bots: %s.", peer, strs.Typed(there),
+			strs.Or(handles(told.bots)))
 	}
-	// The peer did not answer: the message goes as named, and waits for the peer to take it or refuse it
+	// Peer is unreachable, so pass the target through for the relay to queue or refuse
 	return Bot{Peer: peer, There: there, Handle: peer + "/" + there, Name: peer + "/" + there}, nil
 }
 
-// Handles of the bots, each with its @
+// Formats bot handles with a leading @, returning ["none"] if empty.
 func handles(bots []Bot) []string {
 	out := make([]string, len(bots))
 	for i, bot := range bots {
@@ -405,7 +399,7 @@ func handles(bots []Bot) []string {
 	return out
 }
 
-// Path of the routes of a bot of the icebath a peer reaches, under its handle there
+// Route builds a peer bot HTTP API path for the given remote handle and path segments.
 func Route(there string, rest ...string) string {
 	path := "/api/bots"
 	if there != "" {

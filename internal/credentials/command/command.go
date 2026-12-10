@@ -1,5 +1,4 @@
-// Key commands: a provider's key printed by a command line of the user's, run through the shell of the system and kept until shortly
-// before it expires
+// Package command executes user-configured key commands through the system shell and caches tokens until near expiry.
 package command
 
 import (
@@ -27,43 +26,42 @@ import (
 )
 
 const (
-	// A kept token counts as spent this long before it expires, so no request goes out with a token that dies on the way
+	// Refresh cached tokens this long before expiry to avoid sending expiring tokens.
 	leeway = time.Minute
-	// Longest a command may run. A helper answers from its own cache in milliseconds, so one this slow hangs
+	// Maximum execution duration for a key command.
 	mintLimit = 15 * time.Second
-	// Shortest time a token is kept, for one that lives less than the leeway
+	// Minimum cache lifetime for short-lived tokens.
 	floor = 5 * time.Second
-	// Time a token is kept when its command states no expiry, after which the command runs again
+	// Default cache lifetime when the command does not specify an expiry.
 	unstated = 15 * time.Minute
-	// Time the output is still read once the command ended or was stopped, for a process it left behind that holds the output open
+	// Wait duration for stdout draining after the main command process exits.
 	drain = time.Second
-	// Most a command may print, far more than any token
+	// Maximum stdout size accepted from a key command.
 	most = 1 << 20
 )
 
-// What a command that prints a key must print, as its failures say
+// contract describes expected key command stdout formatting in error messages.
 const contract = "It must print only the token, or JSON with an access_token field."
 
-// Byte order mark in UTF-8, which a command may print before its text and no token holds
+// mark is the UTF-8 BOM prefix stripped before parsing command output.
 const mark = "\xef\xbb\xbf"
 
-// Failure of a key command to give a usable token, or why it was not run. Its text names the provider and never the command or anything
-// the command printed, either of which may hold a secret
+// Error reports a key command failure without exposing the command line or stdout/stderr secrets.
 type Error struct{ Provider, Text string }
 
 func (e *Error) Error() string { return e.Text }
 
-// Failure of the key command of the provider titled label, the sentence going on from the provider's name
+// fail builds an Error prefixed with the provider name.
 func fail(label, rest string) *Error {
-	return &Error{Provider: label, Text: "The key command of " + named(label) + " " + rest}
+	return &Error{Provider: label, Text: "Key command for " + named(label) + " " + rest}
 }
 
-// Provider as a sentence names it: by its label, or as this provider when it has none
+// named returns label or a generic fallback when empty.
 func named(label string) string {
 	return cmp.Or(strings.TrimSpace(label), "this provider")
 }
 
-// Text as a sentence, a full stop added when it ends without one
+// sentence ensures s ends with terminal punctuation.
 func sentence(s string) string {
 	if strings.HasSuffix(s, ".") || strings.HasSuffix(s, "!") || strings.HasSuffix(s, "?") {
 		return s
@@ -71,29 +69,27 @@ func sentence(s string) string {
 	return s + "."
 }
 
-// Token a key command prints, kept until a minute before it expires, or 15 minutes when the command states no expiry
+// Source caches tokens minted by a key command until shortly before expiration.
 type Source struct {
 	line, label string
 	env         func() map[string]string
 	refuse      func() string
-	// One mint at a time: a caller holds the slot while it reads the kept token and mints, and a caller waiting for it leaves when its
-	// context ends
+	// Serializes mint operations while allowing waiting callers to cancel via context.
 	slot chan struct{}
-	// Guards the kept token, which Forget drops without waiting for a mint
+	// Protects cached token and expiration without blocking Forget during a mint.
 	mu    sync.Mutex
 	token string
-	// Reading of clock.Deadline from which the kept token counts as spent
+	// Monotonic clock.Deadline after which the cached token is considered expired.
 	expires time.Duration
 }
 
-// Source of the command line for the provider titled label. env gives the environment the command runs in, read at each mint, this
-// process's own when env is nil. refuse says why the command may not run now, empty when it may, and nil never refuses
+// New creates a token Source for command line and provider label.
+// env provides the execution environment per mint (or process env if nil); refuse blocks execution when returning a non-empty reason.
 func New(line, label string, env func() map[string]string, refuse func() string) *Source {
 	return &Source{line: strings.TrimSpace(line), label: strings.TrimSpace(label), env: env, refuse: refuse, slot: make(chan struct{}, 1)}
 }
 
-// The token: the kept one while it lasts, otherwise the one the command prints now. One mint runs at a time, and a caller waiting for
-// another's mint leaves when ctx ends. refuse is asked before each mint, and a reason it gives ends the call with nothing started
+// Token returns a cached valid token or runs the key command under ctx.
 func (s *Source) Token(ctx context.Context) (string, error) {
 	select {
 	case s.slot <- struct{}{}:
@@ -113,7 +109,7 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	if s.env != nil {
 		env = s.env()
 	}
-	// The lifetime runs from when the command was asked, so a suspend while it runs spends the token rather than starting it over
+	// Measure lifetime from invocation start so system suspend counts against token validity.
 	started := clock.Deadline()
 	token, ttl, err := Mint(ctx, s.line, s.label, env)
 	if err != nil {
@@ -128,7 +124,7 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 		expires = math.MaxInt64
 	}
 	if clock.Deadline() >= expires {
-		return "", fail(s.label, "printed a token that had expired by the time it finished. The next request runs it again.")
+		return "", fail(s.label, "returned a token that expired before finishing. The next request will run it again.")
 	}
 	s.mu.Lock()
 	s.token, s.expires = token, expires
@@ -137,34 +133,31 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	if ttl > 0 {
 		event = event.Dur("lifetime", ttl)
 	}
-	event.Msg("The key command printed a new token")
+	event.Msg("Key command generated a new token")
 	return token, nil
 }
 
-// The kept token while it lasts
+// kept returns the cached token if present and unexpired.
 func (s *Source) kept() (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.token, s.token != "" && clock.Deadline() < s.expires
 }
 
-// Drops the kept token, so the next Token runs the command again, as after the provider refused the token. A mint running meanwhile
-// still keeps what it gets, which is newer than the token dropped
+// Forget invalidates the cached token so the next Token call re-executes the command.
 func (s *Source) Forget() {
 	s.mu.Lock()
 	s.token, s.expires = "", 0
 	s.mu.Unlock()
 }
 
-// Identity a cache of what the token reads is kept by, the same however often the token changes
+// Identity returns a stable cache identifier for the command independent of token rotation.
 func (s *Source) Identity() string { return "cmd:" + s.line }
 
-// Runs the command line once through the shell of the system and reads its answer: the token, and how long it lives, zero when the
-// command states no expiry. env is the whole environment the command runs in, this process's own when nil. The command reads from the
-// null device, and it is stopped with every process it started once it runs 15 seconds or ctx ends
+// Mint runs line once via the system shell and returns the parsed token and lifetime.
 func Mint(ctx context.Context, line, label string, env map[string]string) (string, time.Duration, error) {
 	if strings.TrimSpace(line) == "" {
-		return "", 0, fail(label, "is blank, so it gives no key.")
+		return "", 0, fail(label, "is blank and cannot produce a key.")
 	}
 	limit, cancel := context.WithTimeout(ctx, mintLimit)
 	defer cancel()
@@ -172,41 +165,40 @@ func Mint(ctx context.Context, line, label string, env map[string]string) (strin
 	if env != nil {
 		cmd.Env = proc.Environ(env)
 	}
-	// Stdin stays nil, the null device, so a command that asks for input ends at once rather than waiting. What it writes to stderr is
-	// read and dropped, so a talkative command never blocks, and never shown, as it may hold a secret
+	// Keep stdin nil (null device) so interactive prompts fail immediately, and discard stderr to avoid blocking or leaking secrets.
 	out := &output{}
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, io.Discard, drain
 	if err := run(cmd); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return "", 0, failure(ctx, limit, cmd, label, err)
 	}
 	if out.over {
-		return "", 0, fail(label, "printed more than 1 MiB, far more than any key. "+contract)
+		return "", 0, fail(label, "output exceeded 1 MiB. "+contract)
 	}
 	return read(strings.TrimPrefix(strings.ToValidUTF8(out.kept.String(), string(unicode.ReplacementChar)), mark), label)
 }
 
-// Error of a command that did not end well: the caller's own end, the time limit, how the command exited, or why it never ran
+// failure maps command execution errors into redacted Error values.
 func failure(ctx, limit context.Context, cmd *exec.Cmd, label string, err error) error {
 	exit, exited := errors.AsType[*exec.ExitError](err)
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case limit.Err() != nil:
-		return fail(label, fmt.Sprintf("took longer than %d seconds, so it was stopped.", int(mintLimit/time.Second)))
+		return fail(label, fmt.Sprintf("timed out after %d seconds and was stopped.", int(mintLimit/time.Second)))
 	case exited && proc.ExitCode(exit.ProcessState) < 0:
-		return fail(label, fmt.Sprintf("was ended by signal %d. Run it yourself to see why.", -proc.ExitCode(exit.ProcessState)))
+		return fail(label, fmt.Sprintf("terminated by signal %d. Run it manually to inspect.", -proc.ExitCode(exit.ProcessState)))
 	case exited:
-		return fail(label, fmt.Sprintf("exited with status %d. Run it yourself to see why, for example to sign in to its service again.",
+		return fail(label, fmt.Sprintf("exited with status %d. Run it manually to inspect or re-authenticate.",
 			proc.ExitCode(exit.ProcessState)))
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
-		return fail(label, "could not run, because the shell "+cmd.Path+" is missing.")
+		return fail(label, "could not run because shell "+cmd.Path+" was not found.")
 	case errors.Is(err, fs.ErrPermission):
-		return fail(label, "could not run, because the shell "+cmd.Path+" may not be started.")
+		return fail(label, "could not run because shell "+cmd.Path+" is not executable.")
 	}
-	return fail(label, "could not run, because the shell "+cmd.Path+" did not start.")
+	return fail(label, "could not run because shell "+cmd.Path+" failed to start.")
 }
 
-// What a command prints, kept up to the most any answer needs and only marked past it
+// output buffers stdout up to most bytes and flags overflow.
 type output struct {
 	kept bytes.Buffer
 	over bool
@@ -221,33 +213,31 @@ func (o *output) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Token and lifetime in what a command printed: the access_token of one JSON object, with the expiry the object states, or else the one
-// line printed. A line among others is never taken, as a banner or a warning sent as the key fails later and further from its cause
+// read extracts a single-line token and optional expiry from JSON or plain-text command output.
 func read(printed, label string) (string, time.Duration, error) {
 	if trim(printed) == "" {
-		return "", 0, fail(label, "printed nothing. "+contract)
+		return "", 0, fail(label, "produced empty output. "+contract)
 	}
 	if strings.HasPrefix(strings.TrimLeftFunc(printed, space), "{") {
 		if fields, ok := object(printed); ok {
 			token := trim(text(fields["access_token"]))
 			switch {
 			case token == "":
-				return "", 0, fail(label, "printed JSON with no token in its access_token field. "+contract)
+				return "", 0, fail(label, "returned JSON without a token in access_token. "+contract)
 			case strings.ContainsAny(token, "\r\n"):
-				return "", 0, fail(label, "printed JSON whose access_token field holds more than one line. "+contract)
+				return "", 0, fail(label, "returned JSON with a multi-line access_token field. "+contract)
 			}
 			return token, expiry(fields), nil
 		}
 	}
 	token := trim(printed)
 	if strings.ContainsAny(token, "\r\n") {
-		return "", 0, fail(label, "printed more than one line. "+contract)
+		return "", 0, fail(label, "returned multi-line output. "+contract)
 	}
 	return token, 0, nil
 }
 
-// Fields of printed text that is one JSON object, numbers kept as written, read as Python's json reads it, which also takes the words
-// NaN, Infinity and -Infinity for numbers. false for any other text
+// object parses a single JSON object while preserving numeric literals and Python json constants (NaN, Infinity, -Infinity).
 func object(printed string) (map[string]any, bool) {
 	decoder := json.NewDecoder(strings.NewReader(lenient(printed)))
 	decoder.UseNumber()
@@ -259,12 +249,10 @@ func object(printed string) (map[string]any, bool) {
 	return fields, errors.Is(err, io.EOF)
 }
 
-// The words Python's json reads as numbers that JSON has none for, each with the JSON a field read here takes the same way: Infinity and
-// -Infinity as numbers past the largest float, and NaN as the text Python's str() writes for it, which is neither a number above zero
-// nor a time
+// constants maps non-standard Python json numeric literals to valid JSON tokens.
 var constants = [...][2]string{{"-Infinity", "-1e999"}, {"Infinity", "1e999"}, {"NaN", `"nan"`}}
 
-// Printed text with each of those words outside a JSON string put in its JSON form
+// lenient rewrites unquoted Python json constants (NaN, Infinity, -Infinity) to valid JSON equivalents.
 func lenient(printed string) string {
 	var b strings.Builder
 	quoted, escaped := false, false
@@ -292,8 +280,7 @@ next:
 	return b.String()
 }
 
-// How long a token lives by the JSON it came in: expires_in seconds when that is a number above zero, otherwise the time until the first
-// of expiry and expiresOn that is an ISO 8601 time still to come, a time with no zone read as UTC. Zero when none says
+// expiry extracts token lifetime from expires_in (seconds) or ISO-8601 expiry/expiresOn fields (defaulting naive timestamps to UTC).
 func expiry(fields map[string]any) time.Duration {
 	if number, ok := fields["expires_in"].(json.Number); ok {
 		if seconds, err := number.Float64(); (err == nil || errors.Is(err, strconv.ErrRange)) && seconds > 0 {
@@ -311,7 +298,7 @@ func expiry(fields map[string]any) time.Duration {
 	return 0
 }
 
-// Duration of a number of seconds above zero: never zero, and the longest a duration holds for a number past it
+// lifetime converts positive seconds into a non-zero time.Duration, clamping overflow to math.MaxInt64.
 func lifetime(seconds float64) time.Duration {
 	if span := seconds * float64(time.Second); span < float64(math.MaxInt64) {
 		return max(time.Duration(span), 1)
@@ -319,9 +306,7 @@ func lifetime(seconds float64) time.Duration {
 	return math.MaxInt64
 }
 
-// Text of a JSON value as Python's str() writes the value json.loads gives for it: a string as it is, true as True, a number as decimal
-// writes it. Empty for what Python counts as false (null, false, zero and an empty string) and for an array or an object, which hold no
-// token
+// text formats a JSON value matching Python str() semantics, returning "" for falsy values, arrays, or objects.
 func text(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -336,9 +321,7 @@ func text(value any) string {
 	return ""
 }
 
-// A JSON number as Python's str() writes it: an integer by its digits, any other number as the shortest decimal that reads back as the
-// same float, with an exponent for one below 1e-4 or from 1e16 up, and inf past the largest float. Empty for zero, which Python counts as
-// false
+// decimal formats a json.Number matching Python str(int)/str(float) rules, returning "" for zero.
 func decimal(number json.Number) string {
 	written := number.String()
 	if !strings.ContainsAny(written, ".eE") {
@@ -369,8 +352,8 @@ func decimal(number json.Number) string {
 	return fixed
 }
 
-// Text without the white space Python's str.strip takes off its ends
+// trim strips leading and trailing Python whitespace characters.
 func trim(s string) string { return strings.TrimFunc(s, space) }
 
-// Whether Python counts the character as white space: Unicode's, and the four separator controls below the space
+// space reports whether r is Unicode whitespace or an ASCII separator control character (0x1c-0x1f).
 func space(r rune) bool { return unicode.IsSpace(r) || '\x1c' <= r && r <= '\x1f' }

@@ -9,26 +9,21 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// A token split by control or zero width characters (sk-abc\x1bdef..., ghp_abc\n123...) or wrapped in terminal colour codes
-// (\x1b[32msk-...\x1b[0m) escapes the contiguous matchers. The split pass matches on a shadow copy of the text with that noise taken out
-// and masks the span of the original each match maps back to, the noise taken out of what the mask is given.
+// Noise-split token redaction: matches vendor tokens interrupted by control/zero-width characters or ANSI color sequences
+// against a noise-stripped shadow copy of the text, then masks the mapped spans in the original text.
 
-// Control and zero width characters, which split a token without being seen
+// control reports whether r is a control or zero-width rune that can split a token invisibly.
 func control(r rune) bool {
 	return r <= 0x1f || r == 0x7f || r >= 0x200b && r <= 0x200f || r >= 0x2028 && r <= 0x202f || r == 0x2060 || r == 0xfeff
 }
 
-// Whether a rune may stand in a token of any carried pattern: the union of their body classes, the / of 1//0 and the + and / of base64
-// glc_ tokens among them. = is not, so a KEY=value separator never lets a match run on; only base64 padding at a token's end may be it
+// bodyRune reports whether r can appear inside a built-in vendor token body (excluding '=', which ends KEY=value names).
 func bodyRune(r rune) bool {
 	return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("_-.+/", r)
 }
 
-// Runes of the complete escape sequence that starts at rune i, 0 for none: a 7 or 8 bit CSI, an nF escape such as the ESC ( B of
-// tput sgr0, SS2 or SS3 with the character after it (ESC O A), or ESC 7, 8, =, > or M. Taking out only the ESC would leave [32m or (B
-// glued to a token's head, whose last letter defeats the left bound of the matchers. A sequence is read only where an introducer stands,
-// so an orphan ESC never makes the live text up to a later sequence noise, and string sequences (OSC, DCS) are not read, as an
-// unterminated one would make every ESC read to the end of the text
+// escapeAt returns the rune length of a complete terminal escape sequence at r[i] (7/8-bit CSI, nF, SS2/SS3, or ESC 7/8/=/ >/M),
+// or 0 if none. Orphan ESCs and unterminated string sequences (OSC/DCS) are skipped to avoid swallowing live text.
 func escapeAt(r []rune, i int) int {
 	csi := -1
 	switch {
@@ -71,17 +66,17 @@ func escapeAt(r []rune, i int) int {
 	return 0
 }
 
-// A text with its noise taken out: whole escape sequences and lone control characters
+// shadow maps a noise-stripped rune sequence back to the original runes.
 type shadow struct {
-	// The text without its noise
+	// Noise-stripped text.
 	*runes
-	// Whether each rune of the original is noise
+	// Per-rune mask indicating noise in the original text.
 	noise []bool
-	// Rune of the original each rune of the shadow is
+	// Original rune index for each rune in the shadow.
 	orig []int
 }
 
-// The text with its noise taken out
+// shade strips terminal escape sequences and control characters from text.
 func shade(text string) shadow {
 	return shadeOf(textRunes(text))
 }
@@ -111,14 +106,13 @@ func shadeOf(o *runes) shadow {
 	return sh
 }
 
-// A span of runes of a text a pass masks, and whether it is plain: a contiguous token that the contiguous pass masks, which the split pass
-// masks only as part of a span that is not
+// span represents a matched rune range [start, end); plain marks contiguous matches left to the contiguous pass unless overlapped.
 type span struct {
 	start, end int
 	plain      bool
 }
 
-// The spans in order with overlapping ones merged; a merged span is plain only when all its parts are
+// union sorts and merges overlapping spans; a merged span is plain only if all merged spans are plain.
 func union(spans []span) []span {
 	slices.SortFunc(spans, func(a, b span) int {
 		if c := cmp.Compare(a.start, b.start); c != 0 {
@@ -148,10 +142,8 @@ func boolRank(b bool) int {
 	return 0
 }
 
-// Each match of a matcher of p in s, left to right as finditer gives them, and after each the first match that starts inside it and runs
-// past its end: in 1//0...log-sk-abc.<key> the 1//0 match ends at the dot while the sk- inside it runs on through <key>, which finditer
-// never sees. The search from inside a match steps over the matches it holds (sk-...-hf_<key>-x_1//0...) and stops at the first that
-// runs past it or starts after it; each search starts past the last, so the scan stays linear
+// swallowed yields each left-to-right match of re in s plus any match starting inside it that extends past its end,
+// scanning in linear time.
 func (p *prefixes) swallowed(re *regexp2.Regexp, s *runes, yield func(m *regexp2.Match) bool) {
 	m := p.next(re, s, 0)
 	for m != nil {
@@ -163,7 +155,7 @@ func (p *prefixes) swallowed(re *regexp2.Regexp, s *runes, yield func(m *regexp2
 		for pos := m.RuneIndex + 1; ; {
 			inner := p.next(re, s, pos)
 			if inner == nil || inner.RuneIndex >= end {
-				// The first match at or past the end is the one finditer gives next
+				// First match starting at or after end is the next top-level match.
 				after = inner
 				break
 			}
@@ -180,13 +172,8 @@ func (p *prefixes) swallowed(re *regexp2.Regexp, s *runes, yield func(m *regexp2
 	}
 }
 
-// Text with the tokens of p split by noise masked by the mask given, the noise taken out of what it is given. A span is replaced only
-// when its live characters are all token characters and no KEY= name follows it, so a match never takes prose in. Both matchers find
-// candidates on the shadow: the glued one finds a token glued to an identifier (log-1//0...) and drops those the contiguous pass would
-// keep (scikit-learn), judged on the live text up to the first tab or line break, which that pass never reads across
-// (task_sk-learn<TAB>Installed2024Version stays whole); the plain one finds what one skipped glued run can swallow, so a pass never masks
-// less than either matcher alone. Overlapping spans mask as one, and a span that ends inside a plain glued token the contiguous pass would
-// mask takes that token in, which the contiguous pass would no longer see whole
+// maskSplit masks tokens split by control/escape noise using with, stripping noise from the masked value.
+// Combines plain and glued candidates (merging overlaps and plain glued spans that intersect split spans).
 func maskSplit(text string, with func(string) string, p *prefixes) string {
 	if !strings.ContainsFunc(text, func(r rune) bool { return control(r) || r == 0x9b }) {
 		return text
@@ -228,11 +215,8 @@ func maskSplit(text string, with func(string) string, p *prefixes) string {
 	return b.String()
 }
 
-// The spans of the original to mask for each match of the matcher on the shadow, appended to spans. A span that crosses a line break and
-// whose raw text already holds a plain token is a complete token followed by another line (ghp_<token>\nbutton keeps button), so it is
-// never joined across the break: it is clipped to its first line, which masks only when it is a token split by noise
-// (sk-<head>\x1b<mid>\n... must not show <mid>) or glued to noise on its left (\x1b[32msk-<token>\n..., where the escape's last letter
-// defeats the contiguous pass's left bound). A clean first line with a clean left edge is the contiguous pass's
+// candidates appends original-text spans for shadow matches of re, filtering non-opaque glued identifiers,
+// preventing merges across line breaks when line 1 already contains a clean token, and rejecting non-body runes or KEY= prefixes.
 func candidates(spans []span, o *runes, sh shadow, p *prefixes, re *regexp2.Regexp, glued bool) []span {
 	p.swallowed(re, sh.runes, func(m *regexp2.Match) bool {
 		bodyStart, bodyEnd := m.RuneIndex, m.RuneIndex+m.RuneLength
@@ -275,8 +259,7 @@ func candidates(spans []span, o *runes, sh shadow, p *prefixes, re *regexp2.Rege
 	return spans
 }
 
-// Text with every token of p's glued matcher masked by the mask given, the swallowed ones included, but a glued identifier whose body is
-// not opaque; overlapping tokens mask as one span
+// maskPrefixes masks all non-skipped glued matches (including swallowed overlaps) using with, merging overlapping spans.
 func maskPrefixes(text string, with func(string) string, p *prefixes) string {
 	o := textRunes(text)
 	var spans []span

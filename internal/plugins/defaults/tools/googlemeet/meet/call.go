@@ -19,26 +19,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Addresses of Google Meet the bot joins, as alpha allowed them: a meeting code, a lookup or a new meeting, nothing else
+// Matches supported Google Meet URLs (meeting code, lookup link, or /new).
 var meetURL = regexp.MustCompile(`^https://meet\.google\.com/([a-z0-9]{3,}-[a-z0-9]{3,}-[a-z0-9]{3,}|lookup/[^/?#]+|new)(?:[/?#](?s:.*))?$`)
 
-// The meeting code of an address
+// Extracts the xxx-yyyy-zzz meeting code from a Google Meet URL.
 var meetingCode = regexp.MustCompile(`meet\.google\.com/([a-z0-9]{3,}-[a-z0-9]{3,}-[a-z0-9]{3,})`)
 
-// Shape of the id of a call: the meeting code, or meet and a time, then when it was asked for
+// Matches call IDs formatted as <code_or_timestamp>-YYYYMMDDTHHMMSS.
 var callID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}-[0-9]{8}T[0-9]{6}$`)
 
-// Whether the text is the id of a call, which names a folder of the profile and nothing outside it
+// ValidID reports whether id is a safe, well-formed call directory name.
 func ValidID(id string) bool {
 	return callID.MatchString(id)
 }
 
-// Whether the address is one of Google Meet the bot may open
+// Allowed reports whether address is a permitted Google Meet URL.
 func Allowed(address string) bool {
 	return meetURL.MatchString(strings.TrimSpace(address))
 }
 
-// Code of the meeting of the address, otherwise the start of a lookup or new meeting stamped with the time
+// Returns the meeting code from address, or a timestamped fallback identifier.
 func codeOf(address string) string {
 	if m := meetingCode.FindStringSubmatch(address); m != nil {
 		return m[1]
@@ -46,43 +46,43 @@ func codeOf(address string) string {
 	return "meet-" + strconv.FormatInt(time.Now().Unix(), 10)
 }
 
-// What a call is asked to be: written when it is asked for, read by the icebath that runs it
+// Ask specifies a requested Google Meet call configuration.
 type Ask struct {
-	// Id of the call: the meeting code and when it was asked for
+	// Call identifier combining meeting code and request timestamp.
 	ID  string `json:"id"`
 	URL string `json:"url"`
 	// transcribe or speak
 	Mode string `json:"mode"`
-	// Name the bot joins under
+	// Display name used when joining as a guest.
 	Name string `json:"name"`
-	// Longest it stays, zero for no limit
+	// Maximum call duration; zero uses no limit.
 	Duration time.Duration `json:"duration,omitempty"`
 	Headed   bool          `json:"headed,omitempty"`
-	// A summary is made once it ends, and the places it goes
+	// Whether to generate and deliver a post-call summary.
 	Summary bool   `json:"summary"`
 	Deliver string `json:"deliver,omitempty"`
-	// Session that asked for it, which a summary goes to when it names no place
+	// Requesting session ID used as the default summary destination.
 	Session string    `json:"session,omitempty"`
 	Asked   time.Time `json:"asked"`
-	// Another icebath asked for it over the API: its summary is kept here for that icebath to fetch and deliver
+	// True when requested by a peer so this host retains the summary for retrieval.
 	Kept bool `json:"kept,omitempty"`
 }
 
-// States of a call
+// Call lifecycle states.
 const (
-	// Asked for, and no icebath runs it yet
+	// Queued and awaiting a runner.
 	Waiting = "waiting"
-	// The browser opens the meeting and asks to join
+	// Opening the meeting page and requesting entry.
 	Joining = "joining"
-	// In the lobby, waiting to be let in
+	// Waiting in the meeting lobby for admission.
 	Lobby = "lobby"
-	// Let in: captions are written down
+	// Admitted to the call and transcribing captions.
 	InCall = "in_call"
-	// Ended, for the reason it gives
+	// Call ended with a recorded Reason.
 	Left = "left"
 )
 
-// Why a call ended, as alpha named the reasons and more
+// Call termination reasons.
 const (
 	ReasonAsked     = "asked"
 	ReasonDuration  = "duration_expired"
@@ -99,63 +99,63 @@ const (
 	ReasonForgotten = "forgotten"
 )
 
-// Reasons a call ends for, in the order monitoring lists them
+// Reasons lists all valid termination reasons in monitoring metric order.
 var Reasons = []string{ReasonAsked, ReasonDuration, ReasonLobby, ReasonDenied, ReasonRefused, ReasonExpired, ReasonEnded, ReasonRemoved,
 	ReasonPageLost, ReasonFailed, ReasonStopped, ReasonReplaced, ReasonForgotten}
 
-// How a call stands, as the icebath that runs it writes it
+// Status records the persisted state of a Google Meet call.
 type Status struct {
 	Ask
 	State string `json:"state"`
-	// Process of this computer that runs it, and whether that is icebath server
+	// Local runner PID and whether it runs in icebath server.
 	PID    int  `json:"pid,omitempty"`
 	Server bool `json:"server,omitempty"`
-	// When it was let in, when the last caption came, when it ended
+	// Call lifecycle timestamps.
 	Joined      time.Time `json:"joined,omitzero"`
 	LastCaption time.Time `json:"last_caption,omitzero"`
 	Ended       time.Time `json:"ended,omitzero"`
-	// Lines written down so far
+	// Number of transcript lines written.
 	Lines int `json:"lines"`
-	// Captions were turned on, and the bot said in the chat who it is
+	// Caption tracking and chat announcement flags.
 	Captioning bool `json:"captioning,omitempty"`
 	Announced  bool `json:"announced,omitempty"`
-	// How the microphone stands: off, on or unknown
+	// Microphone state: off, on, or unknown.
 	Mic string `json:"mic,omitempty"`
-	// Speaking: ready, through what, into which device, what was said and when, when a person cut it short last
+	// Speech playback state and counters.
 	SpeakReady bool      `json:"speak_ready,omitempty"`
 	Route      string    `json:"route,omitempty"`
 	Device     string    `json:"device,omitempty"`
 	Spoken     int       `json:"spoken,omitempty"`
 	LastSpoke  time.Time `json:"last_spoke,omitzero"`
 	BargedIn   time.Time `json:"barged_in,omitzero"`
-	// Why it ended, and the last problem it met, a sentence
+	// Termination reason and most recent error message.
 	Reason string `json:"reason,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// The icebath that runs it now took it over from another, so many times
+	// Number of times another process resumed this call.
 	Resumed int `json:"resumed,omitempty"`
-	// The summary is owed, and what became of it once made
+	// Pending summary flag and delivery outcome.
 	SummaryOwed bool   `json:"summary_owed,omitempty"`
 	SummarySaid string `json:"summary_said,omitempty"`
 }
 
-// Folder of the calls of the profile
+// Returns the profile's Google Meet data directory.
 func folder(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "meet")
 }
 
-// File of the call the profile wants now
+// Returns the path to the active call request file.
 func activePath(cfg *config.Config) string { return filepath.Join(folder(cfg), "active.json") }
 
-// Lock the icebath that runs the profile's call holds while it does
+// Returns the path to the active call lock file.
 func lockPath(cfg *config.Config) string { return filepath.Join(folder(cfg), "bot.lock") }
 
-// Folder of the Chromium profile the bot signs in to Google with
+// BrowserFolder returns the Chromium profile directory for signed-in sessions.
 func BrowserFolder(cfg *config.Config) string { return filepath.Join(folder(cfg), "browser") }
 
-// Folder of one call
+// Returns the storage directory for a single call.
 func callDir(cfg *config.Config, id string) string { return filepath.Join(folder(cfg), "calls", id) }
 
-// Files of a call: how it stands, what was said, what waits to be spoken and what was
+// Paths for a call's status, transcript, pending speech queue, and spoken history.
 func statusPath(cfg *config.Config, id string) string {
 	return filepath.Join(callDir(cfg, id), "status.json")
 }
@@ -169,7 +169,7 @@ func saidPath(cfg *config.Config, id string) string {
 	return filepath.Join(callDir(cfg, id), "said.jsonl")
 }
 
-// Reads JSON of a file into out, false when it is missing or does not read
+// Unmarshals JSON from path into out, returning false on missing or invalid files.
 func readJSON(path string, out any) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -178,7 +178,7 @@ func readJSON(path string, out any) bool {
 	return json.Unmarshal(data, out) == nil
 }
 
-// Writes JSON into a file whole, owner-only
+// Atomically writes value as owner-only indented JSON.
 func writeJSON(path string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -187,21 +187,21 @@ func writeJSON(path string, value any) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// The call the profile wants now, false for none
+// Reads the active call request, returning false if none is active.
 func active(cfg *config.Config) (Ask, bool) {
 	var ask Ask
 	ok := readJSON(activePath(cfg), &ask) && ask.ID != ""
 	return ask, ok
 }
 
-// How the call of the id stands, false when it was never written
+// Reads the saved status for call id, returning false if unavailable.
 func status(cfg *config.Config, id string) (Status, bool) {
 	var st Status
 	ok := readJSON(statusPath(cfg, id), &st) && st.ID != ""
 	return st, ok
 }
 
-// Ids of the calls the profile keeps, newest first
+// Returns saved call IDs for the profile sorted newest first.
 func calls(cfg *config.Config) []string {
 	entries, err := os.ReadDir(filepath.Join(folder(cfg), "calls"))
 	if err != nil {
@@ -233,7 +233,7 @@ func calls(cfg *config.Config) []string {
 	return out
 }
 
-// Drops the oldest calls past the number the profile keeps, never the one it wants now
+// Removes old call directories beyond the retention limit, preserving any active call.
 func prune(cfg *config.Config, keep int) {
 	current, _ := active(cfg)
 	for i, id := range calls(cfg) {
@@ -244,10 +244,10 @@ func prune(cfg *config.Config, keep int) {
 	}
 }
 
-// Mark some editors put at the start of a text file
+// UTF-8 byte order mark.
 var byteOrderMark = string(rune(0xfeff))
 
-// Lines of a transcript, blank ones left out
+// Reads non-empty lines from a transcript file.
 func readLines(path string) ([]string, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -268,12 +268,12 @@ func readLines(path string) ([]string, error) {
 	return out, scan.Err()
 }
 
-// Writes a file of a call whole, owner-only
+// Atomically writes body to a call file with 0600 permissions.
 func writeFile(dir, name, body string) error {
 	return fsx.Write(filepath.Join(dir, name), []byte(body), 0o600)
 }
 
-// Appends one line to a transcript, owner-only
+// Appends a single line to the transcript file with 0600 permissions.
 func appendLine(path, line string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

@@ -13,35 +13,34 @@ import (
 	"time"
 )
 
-// Suffix of the file beside a signed file that holds its signature
+// SignatureSuffix is the file extension for detached signature files.
 const SignatureSuffix = ".sig"
 
-// Whether this build carries a key to check the signature of a release with. Without one a release is checked by its digests alone
+// Keyed reports whether this build includes any trusted release-signing keys.
 func Keyed() bool {
 	return len(trusted) > 0
 }
 
-// What this build checks a release by, as a user reads it
+// Checked returns a user-facing summary of how this build verifies releases.
 func Checked() string {
 	if Keyed() {
-		return "Releases are checked by the signature of their checksums, made with a key this build trusts, and by their digests."
+		return "Releases are verified using trusted signatures on their checksums and SHA-256 digests."
 	}
-	return "This build has no release signing key, so releases are verified only by digest."
+	return "This build does not include a release signing key; releases are verified by digest only."
 }
 
-// Checks the signature of data, published at the time: base64 as cosign writes it, of ECDSA P-256 over the SHA-256 of the data or of
-// Ed25519 over the data, made by a key this build trusts that was not retired by then. An error a user reads when no such key made it
+// Verify validates signature over data against non-retired trusted ECDSA P-256 or Ed25519 keys at published time.
 func Verify(what string, data, signature []byte, published time.Time) error {
 	if !Keyed() {
-		return fmt.Errorf("This build has no key to verify the signature on %s.", what)
+		return fmt.Errorf("This build does not include a signing key to verify %s.", what)
 	}
 	text := strings.TrimSpace(string(signature))
 	if text == "" {
-		return fmt.Errorf("The signature of %s is empty, so it was not trusted.", what)
+		return fmt.Errorf("Signature for %s is empty and untrusted.", what)
 	}
 	sig, err := base64.StdEncoding.DecodeString(text)
 	if err != nil {
-		return fmt.Errorf("The signature of %s is not base64, so it was not trusted.", what)
+		return fmt.Errorf("Signature for %s is not valid base64 and untrusted.", what)
 	}
 	digest := sha256.Sum256(data)
 	var retired bool
@@ -49,7 +48,7 @@ func Verify(what string, data, signature []byte, published time.Time) error {
 	for _, key := range trusted {
 		public, err := parseKey(key.PEM)
 		if err != nil {
-			broken = append(broken, fmt.Sprintf("the key added %s is invalid: %v", key.Added.Format(time.DateOnly), err))
+			broken = append(broken, fmt.Sprintf("key added %s is invalid: %v", key.Added.Format(time.DateOnly), err))
 			continue
 		}
 		var ok bool
@@ -70,18 +69,18 @@ func Verify(what string, data, signature []byte, published time.Time) error {
 	}
 	switch {
 	case retired:
-		return fmt.Errorf("The signature of %s was made with a key this build retired before it was published, so it was not trusted.", what)
+		return fmt.Errorf("%s was signed with a key retired before its publication date and is untrusted.", what)
 	case len(broken) == len(trusted):
-		return fmt.Errorf("No key this build trusts reads (%s), so the signature of %s can't be checked.", strings.Join(broken, "; "), what)
+		return fmt.Errorf("All trusted keys failed to parse (%s); cannot verify %s.", strings.Join(broken, "; "), what)
 	}
-	return fmt.Errorf("The signature of %s was not made by a key this build trusts, so it was not trusted.", what)
+	return fmt.Errorf("%s is not signed by a trusted key.", what)
 }
 
-// Public key of PKIX PEM, ECDSA P-256 or Ed25519
+// parseKey decodes a PKIX PEM ECDSA P-256 or Ed25519 public key.
 func parseKey(text string) (any, error) {
 	block, _ := pem.Decode([]byte(text))
 	if block == nil {
-		return nil, errors.New("it is not PEM")
+		return nil, errors.New("not valid PEM")
 	}
 	public, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
@@ -90,11 +89,11 @@ func parseKey(text string) (any, error) {
 	switch k := public.(type) {
 	case *ecdsa.PublicKey:
 		if k.Curve.Params().Name != "P-256" {
-			return nil, fmt.Errorf("an ECDSA key on the %s curve rather than P-256", k.Curve.Params().Name)
+			return nil, fmt.Errorf("ECDSA curve %s is unsupported; expected P-256", k.Curve.Params().Name)
 		}
 		return k, nil
 	case ed25519.PublicKey:
 		return k, nil
 	}
-	return nil, fmt.Errorf("a %T rather than ECDSA P-256 or Ed25519", public)
+	return nil, fmt.Errorf("unsupported key type %T; expected ECDSA P-256 or Ed25519", public)
 }

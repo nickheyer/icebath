@@ -11,24 +11,20 @@ import (
 	"testing"
 )
 
-// The module every import path of the tree starts with
+// testModule is the repository Go module prefix.
 const testModule = "github.com/nickheyer/icebath/v2"
 
-// The packages under the sessions host that a file of package room may import: the authority contract and the error family, which hold
-// no store and call none
+// testContracts lists the session contract packages that package room may import without creating a store dependency.
 var testContracts = []string{testModule + "/internal/sessions/authority", testModule + "/internal/sessions/fault"}
 
-// The files of package room that may open a transaction on the rooms file: the store's own write, read and preparation, and the member
-// guard, which runs its check inside the transaction it holds
+// testOpeners lists the package room files permitted to open database transactions.
 var testOpeners = []string{"store.go", "guard.go"}
 
-// No file of package room but its tests reaches the session store, so no rooms write transaction can call it, and a member guard that
-// holds the session store writer and then the rooms store writer takes them in an order that has no way back (ruling 3.3). The files
-// import neither the sessions host nor the sessions plugin, and only the store and the member guard open a transaction on the rooms
-// file
+// TestNoRoomsWriteReachesTheSessionStore verifies that non-test files in package room never import the session store or plugin, and only
+// store.go and guard.go open database transactions, preventing lock inversion with MemberGuard.
 func TestNoRoomsWriteReachesTheSessionStore(t *testing.T) {
 	names, err := filepath.Glob("*.go")
-	testOK(t, "listing the files of package room", err)
+	testOK(t, "listing package room files", err)
 	files := token.NewFileSet()
 	read := 0
 	for _, name := range names {
@@ -43,11 +39,11 @@ func TestNoRoomsWriteReachesTheSessionStore(t *testing.T) {
 		read++
 		for _, spec := range parsed.Imports {
 			path, err := strconv.Unquote(spec.Path.Value)
-			testOK(t, "reading an import of "+name, err)
+			testOK(t, "reading import in "+name, err)
 			host := path == testModule+"/internal/sessions" || strings.HasPrefix(path, testModule+"/internal/sessions/") &&
 				!slices.Contains(testContracts, path)
 			if host || strings.HasPrefix(path, testModule+"/internal/plugins/defaults/sessions/") {
-				t.Errorf("%s imports %s, so a rooms write could reach the session store", name, path)
+				t.Errorf("%s imports %s, which could reach the session store from a room write", name, path)
 			}
 		}
 		if slices.Contains(testOpeners, name) {
@@ -64,12 +60,12 @@ func TestNoRoomsWriteReachesTheSessionStore(t *testing.T) {
 			}
 			switch picked.Sel.Name {
 			case "Begin", "BeginTx":
-				t.Errorf("%s opens a transaction at %s, which only the store and the member guard may do", name, files.Position(call.Pos()))
+				t.Errorf("%s opens a transaction at %s; only store.go and guard.go may do so", name, files.Position(call.Pos()))
 			case "Exec", "ExecContext":
 				for _, arg := range call.Args {
 					if text, ok := arg.(*ast.BasicLit); ok && text.Kind == token.STRING && strings.HasPrefix(strings.ToUpper(strings.Trim(
 						text.Value, "`\" \n")), "BEGIN") {
-						t.Errorf("%s begins a transaction at %s, which only the store and the member guard may do", name,
+						t.Errorf("%s begins a transaction at %s; only store.go and guard.go may do so", name,
 							files.Position(call.Pos()))
 					}
 				}
@@ -78,9 +74,9 @@ func TestNoRoomsWriteReachesTheSessionStore(t *testing.T) {
 		})
 	}
 	if read == 0 {
-		t.Fatal("no file of package room was read")
+		t.Fatal("no package room files were parsed")
 	}
 	for _, name := range testOpeners {
-		testTrue(t, "the package has the file "+name, slices.Contains(names, name))
+		testTrue(t, "package includes "+name, slices.Contains(names, name))
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A name as Claude Code writes it into the names of an MCP server's tools, every character but letters and digits an underscore
+// toolPart normalizes an MCP server name to Claude Code's tool-name segment format.
 func toolPart(name string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
@@ -21,8 +21,7 @@ func toolPart(name string) string {
 	}, name)
 }
 
-// The server with the rules of Claude Code's settings that deny it applied: off when a rule denies it whole, the tools a rule denies left
-// out
+// denying applies Claude Code server and tool denial rules to server and returns an explanatory note.
 func (r *reading) denying(server migrate.Server) (migrate.Server, string) {
 	prefix := "mcp__" + toolPart(server.Name)
 	var tools []string
@@ -31,7 +30,7 @@ func (r *reading) denying(server migrate.Server) (migrate.Server, string) {
 		switch {
 		case strings.EqualFold(rule, prefix) || strings.EqualFold(rule, prefix+"__*"):
 			server.Off = true
-			return server, "Claude Code's settings denied it, so it comes off."
+			return server, "Disabled in Claude Code settings; importing as disabled."
 		case len(rule) > len(prefix)+2 && strings.EqualFold(rule[:len(prefix)+2], prefix+"__"):
 			tool := rule[len(prefix)+2:]
 			if !slices.Contains(server.Exclude, tool) {
@@ -41,12 +40,12 @@ func (r *reading) denying(server migrate.Server) (migrate.Server, string) {
 		}
 	}
 	if len(tools) > 0 {
-		return server, "Claude Code's settings denied its tools " + strings.Join(tools, ", ") + ", which stay out."
+		return server, "Excluded tools denied in Claude Code settings: " + strings.Join(tools, ", ") + "."
 	}
 	return server, ""
 }
 
-// A thing of a server, the rules that deny it applied, under the key given or the one of its name, with what the user should know of it
+// server registers an MCP server migration item after applying denial rules and optional key/note overrides.
 func (r *reading) server(server migrate.Server, from, option, key, note string) {
 	server, said := r.denying(server)
 	thing := migrate.ServerThing(server, from, option)
@@ -57,8 +56,7 @@ func (r *reading) server(server migrate.Server, from, option, key, note string) 
 	r.add(thing)
 }
 
-// Your MCP servers, of its state and of its settings, the state's first. Those of the projects it worked in, its own of each and those of
-// each project's .mcp.json, those Claude Code was not told to start coming off
+// servers imports global and per-project MCP servers from state and settings files.
 func (r *reading) servers() {
 	seen := map[string]bool{}
 	for _, source := range []struct {
@@ -81,12 +79,12 @@ func (r *reading) servers() {
 		for _, server := range migrate.ServersOf(migrate.Table(settings, "mcpServers")) {
 			r.server(server, fsx.Tilde(r.statePath)+", projects."+project+".mcpServers."+server.Name, optProjects,
 				"server/"+slug+"/"+migrate.Slug(server.Name, "server"),
-				"Claude Code started it in "+fsx.Tilde(project)+" alone; here every session of the profile has it.")
+				"Scoped to "+fsx.Tilde(project)+" in Claude Code; available across all profile sessions in icebath.")
 		}
 		path := filepath.Join(project, ".mcp.json")
 		file, err := migrate.ReadJSON(path)
 		if err != nil {
-			r.note(err.Error() + ", so the servers of that project stay out.")
+			r.note(err.Error() + "; skipping project MCP servers.")
 			continue
 		}
 		enabled := append(migrate.Texts(settings["enabledMcpjsonServers"]), migrate.Texts(r.settings["enabledMcpjsonServers"])...)
@@ -96,20 +94,19 @@ func (r *reading) servers() {
 				server.Off = true
 			}
 			r.server(server, fsx.Tilde(path)+", mcpServers."+server.Name, optProjects, "server/"+slug+"/"+migrate.Slug(server.Name, "server"),
-				"The project "+fsx.Tilde(project)+" shares it; here every session of the profile has it.")
+				"Shared by project "+fsx.Tilde(project)+"; available across all profile sessions in icebath.")
 		}
 	}
 }
 
-// Text with the folders of a plugin in place of the variables Claude Code puts them in: CLAUDE_PLUGIN_ROOT its own folder, and
-// CLAUDE_PLUGIN_DATA the folder it keeps the plugin's data in, plugins/data/<id> of Claude Code's folder
+// rooted substitutes CLAUDE_PLUGIN_ROOT and CLAUDE_PLUGIN_DATA placeholders in text.
 func (r *reading) rooted(text string, plugin installed) string {
 	data := filepath.Join(r.root, "plugins", "data", dataName(plugin.id))
 	return strings.NewReplacer("${CLAUDE_PLUGIN_ROOT}", plugin.dir, "$CLAUDE_PLUGIN_ROOT", plugin.dir, "${CLAUDE_PLUGIN_DATA}", data,
 		"$CLAUDE_PLUGIN_DATA", data).Replace(text)
 }
 
-// Name of the folder Claude Code keeps a plugin's data in: its id, each character but letters, digits, _ and - a dash
+// dataName sanitizes a plugin ID into the directory name used under plugins/data.
 func dataName(id string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
@@ -119,9 +116,7 @@ func dataName(id string) string {
 	}, id)
 }
 
-// The servers of a plugin as Claude Code loads them, each named for the plugin: those of its .mcp.json, then those its manifest gives in
-// order, a file of servers or the servers themselves, a later one of a name in place of an earlier. A bundle, a program packed for Claude
-// Code to unpack, is said and left
+// pluginServers imports MCP servers declared in a plugin .mcp.json and manifest, noting packed bundles that must be unpacked manually.
 func (r *reading) pluginServers(plugin installed, manifest map[string]any, from string) {
 	type found struct {
 		server migrate.Server
@@ -142,7 +137,7 @@ func (r *reading) pluginServers(plugin installed, manifest map[string]any, from 
 	}
 	read := func(path string) {
 		if file, err := migrate.ReadJSON(path); err != nil {
-			r.note(err.Error() + ", so the servers of the plugin " + plugin.id + " it holds stay out.")
+			r.note(err.Error() + "; skipping MCP servers for plugin " + plugin.id + ".")
 		} else if file != nil {
 			take(file, fsx.Tilde(path))
 		}
@@ -154,8 +149,7 @@ func (r *reading) pluginServers(plugin installed, manifest map[string]any, from 
 			take(v, from+", mcpServers")
 		case string:
 			if ending := strings.ToLower(path.Ext(v)); ending == ".mcpb" || ending == ".dxt" {
-				r.left("The plugin " + plugin.id + " brings an MCP server packed as " + v + ", which Claude Code unpacks itself: add the " +
-					"server on the MCP servers page once it is unpacked.")
+				r.left("Plugin " + plugin.id + " includes a packed MCP bundle (" + v + "); unpack it and add the server on the MCP servers page.")
 			} else if at := inside(plugin.dir, v); at != "" {
 				read(at)
 			}
@@ -171,6 +165,6 @@ func (r *reading) pluginServers(plugin installed, manifest map[string]any, from 
 		for variable, value := range server.Env {
 			server.Env[variable] = r.rooted(value, plugin)
 		}
-		r.server(server, at, optPlugins, "", "It comes of the plugin "+plugin.id+".")
+		r.server(server, at, optPlugins, "", "Provided by plugin "+plugin.id+".")
 	}
 }

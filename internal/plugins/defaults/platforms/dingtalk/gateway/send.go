@@ -19,46 +19,46 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest file DingTalk takes
+// uploadLimit is the maximum DingTalk attachment upload size.
 const uploadLimit = 20 << 20
 
-// How long after its last change the card of a reply is closed when nothing says the reply is whole, and how many cards are remembered
+// Streaming card inactivity auto-close timeout and maximum cached cards.
 const (
 	closeAfter = 5 * time.Minute
 	mostCards  = 500
 )
 
-// What the id of a message starts with, by how it was sent: into a group, to one person, or as a card
+// Message ID prefixes distinguishing group, direct, and streaming card messages.
 const (
 	toGroup  = "g|"
 	toPerson = "o|"
 	asCard   = "c|"
 )
 
-// The mark DingTalk draws a robot's reaction as
+// DingTalk built-in reaction emotion identifiers.
 const (
 	emotionID         = "2659900"
 	emotionBackground = "im_bg_1"
 )
 
-// The card of a reply
+// card tracks an active or finalized DingTalk streaming AI card.
 type card struct {
 	timer   *time.Timer
 	content string
-	// The card was closed, after which it is changed as a whole rather than written on
+	// closed indicates the card is finalized and future edits must use the instance update endpoint.
 	closed bool
 }
 
-// Wraps a refusal no later try mends, a chat the robot is not in or a person out of its reach, so the host gives the message up
+// settled marks 4xx client errors (except 429 and 401) as permanent gateway refusals.
 func settled(err error) error {
 	if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status/100 == 4 && failed.Status != http.StatusTooManyRequests &&
 		failed.Status != http.StatusUnauthorized {
-		return gateway.Refuse(fmt.Errorf("DingTalk refused it: %s", said(failed)))
+		return gateway.Refuse(fmt.Errorf("DingTalk error: %s", said(failed)))
 	}
 	return err
 }
 
-// Where a chat is written to: the group it is, or the staff id of the user it is with
+// target resolves chat into either a group conversation flag or a direct-message staff ID.
 func (r *robot) target(chat gateway.Chat) (group bool, staff string, err error) {
 	r.mu.Lock()
 	known, ok := r.chats[chat.ID]
@@ -69,16 +69,15 @@ func (r *robot) target(chat gateway.Chat) (group bool, staff string, err error) 
 	case ok && known.Staff != "":
 		return false, known.Staff, nil
 	case ok:
-		return false, "", gateway.Refuse(errors.New("DingTalk did not say who that chat is with, so nothing can be sent there before they " +
-			"write again."))
+		return false, "", gateway.Refuse(errors.New("DingTalk has not identified this user yet; wait for them to send a message first."))
 	case strings.HasPrefix(chat.ID, "cid"):
 		return true, "", nil
 	}
-	// A chat the robot never heard from, named by a staff id, is the chat with that person
+	// Treat unknown non-group chat IDs as direct staff IDs.
 	return false, chat.ID, nil
 }
 
-// Posts one message of the kind into the chat and gives the id it can be taken back by
+// say sends a DingTalk message of msgKey kind and returns its prefixed ID.
 func (r *robot) say(ctx context.Context, chat gateway.Chat, kind string, param map[string]any) (string, error) {
 	group, staff, err := r.target(chat)
 	if err != nil {
@@ -97,13 +96,12 @@ func (r *robot) say(ctx context.Context, chat gateway.Chat, kind string, param m
 	err = r.call(ctx, http.MethodPost, "/v1.0/robot/oToMessages/batchSend", map[string]any{"robotCode": r.code, "userIds": []string{staff},
 		"msgKey": kind, "msgParam": string(encoded)}, &sent)
 	if err == nil && len(sent.Invalid) > 0 {
-		return "", gateway.Refuse(fmt.Errorf("DingTalk knows nobody with the staff id %s.", staff))
+		return "", gateway.Refuse(fmt.Errorf("Unknown DingTalk staff ID %s.", staff))
 	}
 	return toPerson + sent.Key, settled(err)
 }
 
-// title returns the message's notification title: its full first line, without Markdown markup. DingTalk does not document a limit for
-// a markdown message's title.
+// title returns the message's notification title (the first non-empty plain-text line). DingTalk documents no length limit.
 func title(text string) string {
 	for _, line := range strings.Split(markup.Render(text, markup.Plain), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
@@ -113,8 +111,7 @@ func title(text string) string {
 	return "Message"
 }
 
-// The text of a message with its choices under it as links: tapping one writes its label into the chat as the user, which is how
-// DingTalk lets a robot's message be answered with a tap. What each label sends back is remembered until one is tapped
+// withChoices appends dtmd:// button links to text and returns the label-to-callback-data map.
 func (r *robot) withChoices(chat gateway.Chat, text string, rows [][]gateway.Button) (string, map[string]string) {
 	data := map[string]string{}
 	var lines []string
@@ -133,8 +130,7 @@ func (r *robot) withChoices(chat gateway.Chat, text string, rows [][]gateway.But
 	return strings.TrimSpace(text + "\n\n" + strings.Join(lines, "\n\n")), data
 }
 
-// Send posts the message: its text with its choices as links, then each file by its kind. When the links take the text past messageLimit,
-// the text is sent first on its own and the choices follow in another message, so nothing is cut.
+// Send posts text (with optional button links) and attachments, splitting buttons into a follow-up message if needed.
 func (r *robot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	if out.Text != "" || len(out.Buttons) > 0 {
@@ -168,11 +164,11 @@ func (r *robot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoin
 	return sent, nil
 }
 
-// Uploads a file and posts the message that shows it: a picture as a picture, a voice message as one, and anything else as a document
+// file uploads an attachment (or uses an external image URL) and sends the corresponding DingTalk message.
 func (r *robot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (string, error) {
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	picture := file.Kind == gateway.Image || file.Kind == gateway.Sticker || file.Kind == gateway.Animation
-	// A picture with an address of its own is shown by that address
+	// External image URLs can be embedded directly without uploading.
 	if file.Path == "" && picture {
 		return r.say(ctx, chat, "sampleImageMsg", map[string]any{"photoURL": file.URL})
 	}
@@ -182,7 +178,7 @@ func (r *robot) file(ctx context.Context, chat gateway.Chat, file gateway.File) 
 	}
 	defer body.Close()
 	if size > uploadLimit {
-		return "", gateway.Refuse(fmt.Errorf("The file is %s, more than the %s DingTalk takes.", strs.Size(float64(size)), strs.Size(uploadLimit)))
+		return "", gateway.Refuse(fmt.Errorf("File size %s exceeds DingTalk's %s limit.", strs.Size(float64(size)), strs.Size(uploadLimit)))
 	}
 	ending := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
 	kind := "file"
@@ -209,7 +205,7 @@ func (r *robot) file(ctx context.Context, chat gateway.Chat, file gateway.File) 
 		return "", settled(err)
 	}
 	if uploaded.Code != 0 || uploaded.Media == "" {
-		return "", gateway.Refuse(fmt.Errorf("DingTalk would not take the file: %s.", strs.Filled(uploaded.Message, strconv.Itoa(uploaded.Code))))
+		return "", gateway.Refuse(fmt.Errorf("DingTalk rejected file upload: %s.", strs.Filled(uploaded.Message, strconv.Itoa(uploaded.Code))))
 	}
 	switch kind {
 	case "image":
@@ -222,7 +218,7 @@ func (r *robot) file(ctx context.Context, chat gateway.Chat, file gateway.File) 
 		"fileType": strs.Filled(ending, "file")})
 }
 
-// Takes back a message the robot posted
+// Delete recalls a previously sent group or direct DingTalk message.
 func (r *robot) Delete(ctx context.Context, chat gateway.Chat, target string) error {
 	if key, ok := strings.CutPrefix(target, toGroup); ok {
 		return settled(r.call(ctx, http.MethodPost, "/v1.0/robot/groupMessages/recall", map[string]any{"robotCode": r.code,
@@ -232,27 +228,27 @@ func (r *robot) Delete(ctx context.Context, chat gateway.Chat, target string) er
 		return settled(r.call(ctx, http.MethodPost, "/v1.0/robot/otoMessages/batchRecall", map[string]any{"robotCode": r.code,
 			"processQueryKeys": []string{key}}, nil))
 	}
-	return gateway.Refuse(errors.New("DingTalk can't delete a posted card."))
+	return gateway.Refuse(errors.New("DingTalk cannot recall a posted card."))
 }
 
-// Sets or takes off the robot's mark on a message
+// emotion adds or recalls a reaction emoji on a DingTalk message.
 func (r *robot) emotion(ctx context.Context, chat gateway.Chat, target, emoji, action string) error {
 	return settled(r.call(ctx, http.MethodPost, "/v1.0/robot/emotion/"+action, map[string]any{"robotCode": r.code, "openMsgId": target,
 		"openConversationId": chat.ID, "emotionType": 2, "emotionName": emoji, "textEmotion": map[string]string{"emotionId": emotionID,
 			"emotionName": emoji, "text": emoji, "backgroundId": emotionBackground}}, nil))
 }
 
-// Marks a message with the emoji
+// React adds an emoji reaction to target.
 func (r *robot) React(ctx context.Context, chat gateway.Chat, target, emoji string) error {
 	return r.emotion(ctx, chat, target, emoji, "reply")
 }
 
-// Takes the robot's mark off a message
+// Unreact removes an emoji reaction from target.
 func (r *robot) Unreact(ctx context.Context, chat gateway.Chat, target, emoji string) error {
 	return r.emotion(ctx, chat, target, emoji, "recall")
 }
 
-// Writes the text of a reply into its card, and has the card closed a while after the last change
+// write updates a streaming or finalized AI card and resets its auto-close timer.
 func (r *robot) write(ctx context.Context, id, content string) error {
 	r.mu.Lock()
 	shown := r.cards[id]
@@ -292,13 +288,13 @@ func (r *robot) write(ctx context.Context, id, content string) error {
 	return nil
 }
 
-// Writes on a card that is open, the last time to close it
+// stream sends a streaming update (and optional finalize flag) to an open AI card.
 func (r *robot) stream(ctx context.Context, id, content string, last bool) error {
 	return r.call(ctx, http.MethodPut, "/v1.0/card/streaming", map[string]any{"outTrackId": id, "guid": strs.Random(24), "key": "content",
 		"content": content, "isFull": true, "isFinalize": last, "isError": false}, nil)
 }
 
-// Closes the card of a reply nothing was written on for a while, so DingTalk no longer shows it as being written
+// close finalizes an AI card after inactivity so DingTalk stops showing a typing indicator.
 func (r *robot) close(id string) {
 	r.mu.Lock()
 	shown := r.cards[id]
@@ -312,19 +308,18 @@ func (r *robot) close(id string) {
 	ctx, cancel := context.WithTimeout(r.link.Context(), callLimit)
 	defer cancel()
 	if err := r.stream(ctx, id, content, true); err != nil {
-		r.link.Log().Warn().Err(err).Msg("A reply's card could not be closed")
+		r.link.Log().Warn().Err(err).Msg("Failed to finalize DingTalk streaming card")
 	}
 }
 
-// Posts the message. The text of a reply that is still being written goes into a card, which is written on as the reply grows; where
-// DingTalk gives no card, as for a person whose staff id it never told, the text is posted as any other
+// Send streams growing text replies in an AI card when possible, falling back to standard messages on error.
 func (c cardRobot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	if !out.Growing || out.Text == "" || len(out.Buttons) > 0 {
 		return c.robot.Send(ctx, chat, out)
 	}
 	id, err := c.open(ctx, chat, out.Text)
 	if err != nil {
-		c.link.Log().Warn().Err(err).Msg("A reply could not be shown in a card and is posted as one message")
+		c.link.Log().Warn().Err(err).Msg("Failed to open DingTalk streaming card; falling back to standard message")
 		return c.robot.Send(ctx, chat, out)
 	}
 	sent := gateway.Sent{IDs: []string{asCard + id}}
@@ -336,7 +331,7 @@ func (c cardRobot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outg
 	return sent, nil
 }
 
-// Makes a card from the profile's template, puts it into the chat and writes the text on it
+// open creates and delivers a new AI card instance and writes its initial text.
 func (c cardRobot) open(ctx context.Context, chat gateway.Chat, text string) (string, error) {
 	group, staff, err := c.target(chat)
 	if err != nil {
@@ -361,7 +356,7 @@ func (c cardRobot) open(ctx context.Context, chat gateway.Chat, text string) (st
 	return id, c.write(ctx, id, text)
 }
 
-// Closes the card of a reply that took its last form, so DingTalk no longer shows it as being written
+// Settle finalizes a streaming AI card once the reply is complete.
 func (c cardRobot) Settle(_ context.Context, _ gateway.Chat, target string) error {
 	if id, ok := strings.CutPrefix(target, asCard); ok {
 		c.close(id)
@@ -369,11 +364,11 @@ func (c cardRobot) Settle(_ context.Context, _ gateway.Chat, target string) erro
 	return nil
 }
 
-// Changes the text of a reply's card
+// Edit updates the content of a streaming AI card.
 func (c cardRobot) Edit(ctx context.Context, _ gateway.Chat, target string, out gateway.Outgoing) error {
 	id, ok := strings.CutPrefix(target, asCard)
 	if !ok || len(out.Buttons) > 0 {
-		return gateway.Refuse(errors.New("DingTalk only allows edits to a posted reply's card."))
+		return gateway.Refuse(errors.New("DingTalk only supports editing streaming cards."))
 	}
 	return c.write(ctx, id, out.Text)
 }

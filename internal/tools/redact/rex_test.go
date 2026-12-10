@@ -9,11 +9,10 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// Longest one run of a hostile input may take. Each input is sized so that its linear run takes 20 ms at most on a slow machine, a
-// thousand times under this, while a scan that backtracks without bound on it runs for minutes, so the bound trips on nothing but that
+// Maximum runtime budget for adversarial linear-time regression tests (actual linear runs take <=20ms).
 const linearBound = 20 * time.Second
 
-// Fails the test when the run of the hostile input took longer than linearBound
+// linearRun fails the test if run exceeds linearBound.
 func linearRun(t *testing.T, what string, run func()) {
 	t.Helper()
 	start := time.Now()
@@ -23,8 +22,7 @@ func linearRun(t *testing.T, what string, run func()) {
 	}
 }
 
-// A substitution splices the text by the byte spans of its matches, multi-byte text before and between them kept whole, and a match the
-// callback gives back as it found it keeps its bytes, even ones that are not UTF-8
+// sub splices replacements by byte span across multibyte UTF-8 and invalid UTF-8 bytes.
 func TestSubSplicesByByteSpans(t *testing.T) {
 	re := regexp2.MustCompile(`k(?<n>[0-9]+)`, regexp2.None)
 	got := sub(re, "é k12 ü k3 \xff k45", func(m *regexp2.Match) string {
@@ -38,44 +36,43 @@ func TestSubSplicesByByteSpans(t *testing.T) {
 		t.Errorf("sub gave %q, not %q", got, want)
 	}
 	if text := "nothing \xff here"; sub(re, text, func(*regexp2.Match) string { return "x" }) != text {
-		t.Errorf("sub changed a text with no match")
+		t.Errorf("sub modified non-matching text")
 	}
 }
 
-// A fullmatch tries every way the pattern can match the whole text, as Python's does, not only the first match a search gives; the twin
-// keeps every option the pattern was declared with, and the pattern itself still searches unanchored
+// full tests all alternation branches against both ends while preserving compile options and unanchored search on .re.
 func TestFullMatchesTheWholeText(t *testing.T) {
 	alternatives := wholeOf(`a|ab`, regexp2.None)
 	if !full(alternatives, "ab") {
-		t.Errorf("full refused ab, which the second alternative matches whole")
+		t.Errorf("full rejected ab for alternation a|ab")
 	}
 	if full(alternatives, "abc") || full(alternatives, "ab\n") || full(alternatives, "") {
-		t.Errorf("full took a text with more than a match")
+		t.Errorf("full matched partial/trailing text")
 	}
 	if found, _ := alternatives.re.MatchString("xx ab yy"); !found {
-		t.Errorf("the pattern of a whole no longer searches")
+		t.Errorf("unanchored search failed on whole.re")
 	}
 	if !full(wholeOf(`secret`, regexp2.IgnoreCase), "SeCrEt") {
-		t.Errorf("full lost the case folding the pattern was declared with")
+		t.Errorf("full dropped IgnoreCase option")
 	}
 	posix := wholeOf(`[[:digit:]]+`, regexp2.RE2)
 	if !full(posix, "123") || full(posix, "d:]") {
-		t.Errorf("full lost the RE2 syntax the pattern was declared with")
+		t.Errorf("full dropped RE2 option")
 	}
 	if full(wholeOf(`[[:digit:]]+`, regexp2.None), "123") {
-		t.Errorf("a pattern declared without RE2 syntax read a POSIX class")
+		t.Errorf("pattern without RE2 option matched POSIX class")
 	}
 	commented := wholeOf("ab # a comment", regexp2.IgnorePatternWhitespace)
 	if !full(commented, "ab") || full(commented, "ab # a comment") {
-		t.Errorf("full lost a pattern that ends on a comment of its free spacing mode")
+		t.Errorf("full failed on free-spacing pattern ending with a comment")
 	}
 	inline := wholeOf("(?x) ab # a comment")
 	if !full(inline, "ab") {
-		t.Errorf("full lost a pattern whose inline free spacing mode ends on a comment")
+		t.Errorf("full failed on inline (?x) pattern ending with a comment")
 	}
 }
 
-// A group gives its text and byte span, a numbered group by its number, and one that took no part in the match gives -1
+// group returns matched text and byte offsets for named and numbered groups, and -1 for unmatched groups.
 func TestGroupGivesTextAndByteSpan(t *testing.T) {
 	re := regexp2.MustCompile(`(?<word>[a-z]+)(?<digits>[0-9]+)?`, regexp2.None)
 	m, _ := re.FindStringMatch("ü abc")
@@ -83,7 +80,7 @@ func TestGroupGivesTextAndByteSpan(t *testing.T) {
 		t.Errorf("group gave %q at %d to %d", text, start, end)
 	}
 	if text, start, end := group(m, "digits"); text != "" || start != -1 || end != -1 {
-		t.Errorf("a group that took no part gave %q at %d to %d", text, start, end)
+		t.Errorf("unmatched group returned %q [%d, %d)", text, start, end)
 	}
 	if text, start, _ := group(m, "0"); text != "abc" || start != 3 {
 		t.Errorf("group 0 gave %q at %d", text, start)
@@ -95,9 +92,7 @@ func TestGroupGivesTextAndByteSpan(t *testing.T) {
 	}
 }
 
-// A case folding pattern takes the dotless and the dotted i for an i as Python's re.IGNORECASE does: an i written alone or as an escape,
-// a class or range holding one, negated or not. Escapes, group names, conditions, comments and a group that turns folding off keep as
-// written, and the rewritten patterns compile and match with regexp2 and with Go's regexp
+// pyCase folds 'i'/'I' to include Turkish 'ı' and 'İ' in literals and classes while preserving escapes, comments, and (?-i:...).
 func TestPyCaseFoldsTheTurkishI(t *testing.T) {
 	const turkish = `[iI\x{131}\x{130}]`
 	for expr, want := range map[string]string{
@@ -131,41 +126,41 @@ func TestPyCaseFoldsTheTurkishI(t *testing.T) {
 	scheme := regexp2.MustCompile(pyCase(`\Amariadb(?:\+[a-z0-9]+)?\z`), regexp2.IgnoreCase)
 	for _, name := range []string{"mariadb", "MARIADB", "MAR" + dotted + "ADB", "mar" + dotless + "adb", "mariadb+dr" + dotless + "ver"} {
 		if ok, _ := scheme.MatchString(name); !ok {
-			t.Errorf("the folded scheme refused %q", name)
+			t.Errorf("folded scheme rejected %q", name)
 		}
 	}
 	if ok, _ := scheme.MatchString("marxadb"); ok {
-		t.Errorf("the folded scheme took marxadb")
+		t.Errorf("folded scheme matched marxadb")
 	}
-	// A hyphen that ends a class stays a character of it, and the class takes nothing else in but the two letters
+	// Trailing hyphen inside a character class stays literal alongside the Turkish I characters.
 	host := regexp2.MustCompile(pyCase(`\A[A-Za-z0-9.-]+\z`), regexp2.IgnoreCase)
 	for _, name := range []string{"prod-01.westus.logic.azure.com", "a-b", "s" + dotless + "te-1." + dotted + "o"} {
 		if ok, _ := host.MatchString(name); !ok {
-			t.Errorf("the folded host class refused %q", name)
+			t.Errorf("folded host class rejected %q", name)
 		}
 	}
 	for _, other := range []string{"a/b", "a:b", "a?b", "a=b", "a_b", "a@b"} {
 		if ok, _ := host.MatchString(other); ok {
-			t.Errorf("the folded host class took %q", other)
+			t.Errorf("folded host class matched %q", other)
 		}
 	}
 	negated := regexp2.MustCompile(pyCase(`\A[^a-z]\z`), regexp2.IgnoreCase)
 	for _, r := range []string{dotless, dotted, "I"} {
 		if ok, _ := negated.MatchString(r); ok {
-			t.Errorf("a negated class of the letters took %q", r)
+			t.Errorf("negated class matched %q", r)
 		}
 	}
 	login := regexp.MustCompile(pyCase(`(?i)^login$`))
 	if !login.MatchString("LOG"+dotted+"N") || !login.MatchString("log"+dotless+"n") || login.MatchString("logon") {
-		t.Errorf("the folded Go pattern misread a login")
+		t.Errorf("folded Go regexp misclassified login")
 	}
 	kept := regexp2.MustCompile(pyCase(`\A(?-i:i)\z`), regexp2.IgnoreCase)
 	if ok, _ := kept.MatchString(dotted); ok {
-		t.Errorf("a group that turns folding off took the dotted i")
+		t.Errorf("(?-i:i) matched dotted I")
 	}
 }
 
-// Runes decoded once map every match back to the bytes of the text, and a search from any rune still sees what stands before it
+// runes maps rune-based matches back to exact byte offsets and preserves lookbehinds across resume offsets.
 func TestRunesMapMatchesToBytes(t *testing.T) {
 	s := textRunes("ü-ab ab")
 	re := regexp2.MustCompile(`(?<!-)ab`, regexp2.None)
@@ -177,10 +172,10 @@ func TestRunesMapMatchesToBytes(t *testing.T) {
 		t.Errorf("span gave %d to %d", start, end)
 	}
 	if s.find(re, 2) == nil || s.find(re, 2).RuneIndex != 5 {
-		t.Errorf("a search from rune 2 did not see the dash before the first ab")
+		t.Errorf("search from rune 2 missed preceding dash before first ab")
 	}
 	if s.find(re, len(s.r)+1) != nil {
-		t.Errorf("a search past the end found a match")
+		t.Errorf("search past end returned a match")
 	}
 	if got := runeText([]rune("é" + zeroWidth + "x")); got.slice(1, 3) != zeroWidth+"x" || len(got.at) != 4 {
 		t.Errorf("runeText gave %q with %v", got.text, got.at)

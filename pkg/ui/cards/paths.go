@@ -15,82 +15,73 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// PathKind is the kind of path in a field, which tab completes
+// PathKind specifies how tab completion resolves paths in a form field.
 type PathKind int
 
 const (
-	// No path: tab goes on to the next field
+	// PathNone disables path completion.
 	PathNone PathKind = iota
-	// A file, offered among the files and folders in the folder typed so far
+	// PathFile completes files and folders relative to the typed directory.
 	PathFile
-	// A folder, offered only among folders
+	// PathFolder completes folders only.
 	PathFolder
-	// A program: a bare name offered among the programs on PATH, anything else as a file
+	// PathProgram completes bare executable names on PATH or filesystem paths.
 	PathProgram
 )
 
 const (
-	// folderFresh is how long the entries read from a folder for path completion are offered unchanged. After that, the entries are read
-	// again in the background
+	// folderFresh is how long cached directory entries stay fresh before background refresh.
 	folderFresh = 2 * time.Second
-	// folderKept is how long a folder stays kept after the last completion request for it
+	// folderKept is how long unused directory entries remain cached.
 	folderKept = time.Minute
-	// folderMost is the maximum number of entries read from one folder for path completion, so a folder with millions of files neither takes
-	// long to read nor uses much memory. A folder with more entries is completed from the first entries that the system lists
+	// folderMost caps the number of directory entries read per folder.
 	folderMost = 100_000
-	// folderBatch is the number of folder entries read at a time
+	// folderBatch is the ReadDir batch size when scanning directories.
 	folderBatch = 1024
 )
 
-// Folders keeps the folders read off the UI loop for path completion, one set for each place that completes paths. It offers the entries
-// that each folder had at its last read at once, reads them again in the background once they are older than folderFresh, and releases a
-// folder when no completion requested it for folderKept, through a sweep that runs while any folder is kept
+// Folders caches directory listings off the UI loop for path completion, refreshing stale entries in the background and expiring unused ones.
 type Folders struct {
 	mu       sync.Mutex
 	read     map[string]*folder
 	sweeping bool
 }
 
-// folder is one folder from its last read
+// folder caches a single directory's entries and scan timestamps.
 type folder struct {
-	// Entries sorted by name, so those a word starts are found by halving
+	// Sorted by name for binary search prefix matching.
 	entries []pathEntry
-	// at is the time of the last read, or zero before the first read, and asked is the time of the last completion request
+	// at is the last read time (zero if unread); asked is the last request time.
 	at, asked time.Time
-	// reading reports whether the folder is being read
+	// reading reports whether a background scan is in flight.
 	reading bool
 }
 
-// pathEntry is one folder entry: its name, whether it is a folder, and whether it is a program that may be run
+// pathEntry represents a cached directory entry.
 type pathEntry struct {
 	name      string
 	dir, exec bool
 }
 
-// FolderRead goes to the card that completes paths after its requested folder was read, so a completion that waited on the folder
-// completes again
+// FolderRead notifies a card that an awaited directory scan finished.
 type FolderRead struct {
 	Card wm.Card
 }
 
 func (m FolderRead) Addressee() wm.Card { return m.Card }
 
-// Offers returns the tab completions for the path that a word starts, from the folders at their last read: the entries in the word's
-// folder with names that start with the text after its last slash, hidden entries only once a dot is typed, and folders with a trailing
-// slash, up to limit entries. A word that starts with ~/ is in the home folder, a lone ~ is the home folder, and any other relative word is
-// in base. A bare word for a program gets the programs on PATH that it starts. ready is false while the word needs a folder that was never
-// read. The read command reads unread or stale folders off the UI loop, then notifies the card
+// Offers returns matching path completions for word relative to base, or triggers an async scan if required directories are not cached.
 func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit int) (offers []Offer, ready bool, read tea.Cmd) {
 	if kind == PathProgram && word != "" && !strings.ContainsAny(word, `/\~`) {
 		dirs := filepath.SplitList(os.Getenv("PATH"))
 		listed, ready, read := f.list(card, dirs)
 		return programs(word, dirs, listed, limit), ready, read
 	}
-	// The home folder typed as ~ alone is completed to the folder it stands for
+	// Complete bare "~" to "~/".
 	if word == "~" {
 		return []Offer{{Text: "~/", Display: "~/"}}, true, nil
 	}
-	// A word in the home folder, ~/ or ~\ on Windows, is a word that ExpandHome expands
+	// Expand home-relative prefixes (~/ or ~\ on Windows).
 	target := fsx.ExpandHome(word)
 	if target == word && !filepath.IsAbs(word) {
 		target = base + string(filepath.Separator) + word
@@ -121,8 +112,7 @@ func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit i
 	return offers, true, read
 }
 
-// list returns the folder entries from the last reads, whether every folder was read, and the command that reads the folders that are
-// unread or stale, or nil when no folder needs a read
+// list returns cached directory entries, whether all directories are ready, and a command to scan unread or stale directories.
 func (f *Folders) list(card wm.Card, dirs []string) (map[string][]pathEntry, bool, tea.Cmd) {
 	now := time.Now()
 	f.mu.Lock()
@@ -131,7 +121,7 @@ func (f *Folders) list(card wm.Card, dirs []string) (map[string][]pathEntry, boo
 		f.read = map[string]*folder{}
 	}
 	f.forget(now)
-	// The sweep releases the folders requested now a while after the last request, whether or not another completion comes
+	// Schedule periodic cache eviction while entries are cached.
 	if !f.sweeping {
 		f.sweeping = true
 		time.AfterFunc(folderKept, f.sweep)
@@ -175,8 +165,7 @@ func (f *Folders) list(card wm.Card, dirs []string) (map[string][]pathEntry, boo
 	}
 }
 
-// forget removes the folders that completions have not requested within folderKept, but keeps a folder that is still being read until its
-// read ends
+// forget evicts cached directories not requested within folderKept unless a scan is in flight.
 func (f *Folders) forget(now time.Time) {
 	for dir, held := range f.read {
 		if !held.reading && now.Sub(held.asked) > folderKept {
@@ -185,8 +174,7 @@ func (f *Folders) forget(now time.Time) {
 	}
 }
 
-// sweep removes the folders that completions have not requested recently. It repeats while any folder is kept and stops when the list is
-// empty
+// sweep periodically evicts stale cached directories until the cache is empty.
 func (f *Folders) sweep() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -198,7 +186,7 @@ func (f *Folders) sweep() {
 	time.AfterFunc(folderKept, f.sweep)
 }
 
-// readFolder returns up to folderMost folder entries sorted by name, or nil when the folder can't be read
+// readFolder reads up to folderMost entries from dir, sorted by name, returning nil on read error.
 func readFolder(dir string) []pathEntry {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -224,14 +212,13 @@ func readFolder(dir string) []pathEntry {
 	return out
 }
 
-// startOf returns the index of the first entry, in entries sorted by name, with a name that sorts at or after prefix. The entries with
-// names that start with prefix begin there
+// startOf returns the index of the first entry in entries sorting at or after prefix.
 func startOf(entries []pathEntry, prefix string) int {
 	at, _ := slices.BinarySearchFunc(entries, prefix, func(e pathEntry, prefix string) int { return strings.Compare(e.name, prefix) })
 	return at
 }
 
-// programs returns the programs in the PATH folders, in PATH order, with names that start with word, each name once
+// programs returns unique executable offers from PATH directories matching word.
 func programs(word string, dirs []string, listed map[string][]pathEntry, limit int) []Offer {
 	var offers []Offer
 	seen := map[string]bool{}

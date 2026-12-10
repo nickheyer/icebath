@@ -35,16 +35,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Windows ahead of expiry in which keys are renewed: when they may still be used, and past which they may not
+// Renewal windows before credential expiry: advisory refreshes proactively, mandatory blocks stale use.
 const (
 	advisory  = 15 * time.Minute
 	mandatory = 10 * time.Minute
 )
 
-// The chain walked to its end with no source answering
+// ErrNoCredentials is returned when no source in the AWS credential chain yields credentials.
 var ErrNoCredentials = errors.New("No AWS sign-in was found. Run `aws sso login` or `aws configure`, or set AWS_PROFILE.")
 
-// Failure of one source of the chain, naming it
+// Error describes a credential resolution error from a specific AWS chain source.
 type Error struct {
 	Source  string
 	Message string
@@ -59,15 +59,15 @@ func (e *Error) Error() string {
 	return message
 }
 
-// Where each source of the chain takes AWS credentials from, said after "came"
+// sourceWords maps AWS chain source keys to human-readable descriptions appended to error messages.
 var sourceWords = map[string]string{"env": "from environment variables", "custom-process": "from credential_process", "sso": "from AWS SSO",
-	"container-role": "from the container's role", "iam-role": "from the instance's role", "assume-role": "from an assumed role",
+	"container-role": "from the container role", "iam-role": "from the instance role", "assume-role": "from an assumed role",
 	"assume-role-with-web-identity": "from a web identity role", "shared-credentials-file": "from the AWS credentials file",
 	"config-file": "from the AWS config file"}
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// Error answer of an AWS API
+// ServiceError represents an error response from an AWS STS or SSO API call.
 type ServiceError struct {
 	Operation  string
 	StatusCode int
@@ -79,7 +79,7 @@ func (e *ServiceError) Error() string {
 	return fmt.Sprintf("AWS refused %s with %s: %s", e.Operation, e.Code, strings.TrimSuffix(strings.TrimSpace(e.Message), ".")+".")
 }
 
-// Source of keys, renewing them as they near expiry
+// Provider retrieves and optionally refreshes AWS credentials.
 type Provider interface {
 	Retrieve(ctx context.Context) (Keys, error)
 }
@@ -88,7 +88,7 @@ type static struct{ keys Keys }
 
 func (s static) Retrieve(context.Context) (Keys, error) { return s.keys, nil }
 
-// Keys of one source kept until the advisory window, renewed inside it, and refused inside the mandatory one when the renewal fails
+// refreshing caches temporary AWS keys and refreshes them inside the advisory/mandatory expiry windows.
 type refreshing struct {
 	mu    sync.Mutex
 	fetch func(ctx context.Context) (Keys, error)
@@ -128,30 +128,27 @@ func (r *refreshing) Retrieve(ctx context.Context) (Keys, error) {
 	return r.keys, nil
 }
 
-// What a chain is asked for, as an AWS SDK session takes it
+// Options configures AWS credential and endpoint resolution for a Chain.
 type Options struct {
-	// Profile of the shared config, AWS_PROFILE and then default when empty. Naming one turns the environment's keys off
+	// AWS profile name; defaults to AWS_PROFILE or "default". Setting this disables env var keys.
 	Profile string
-	// Explicit shared credentials and config files, overriding AWS_SHARED_CREDENTIALS_FILE / AWS_CONFIG_FILE and turning env keys off
+	// Explicit shared credentials and config file paths; setting either disables env var keys.
 	CredentialsFile string
 	ConfigFile      string
-	// Leaves the instance metadata service out
+	// Disables EC2 Instance Metadata Service lookups.
 	NoIMDS bool
-	// Asks for an MFA code a role names, nil to refuse one as NoMFA does
+	// Prompts for an MFA token when assuming a role with mfa_serial; nil uses NoMFA.
 	MFA func(ctx context.Context, prompt string) (string, error)
-	// Reads a variable of the profile's environment, such as its config.View's LookupEnv, which also names the proxy and authorities of the
-	// chain's requests. None for nil
+	// Reads profile-scoped environment variables including proxy and CA settings; nil disables env lookups.
 	Lookup func(name string) (string, bool)
-	// Every variable a credential_process is given, the profile's on purpose since it signs in for the profile. This machine's alone when
-	// nil
+	// Returns the full environment map passed to credential_process; nil uses the machine environment.
 	Environ func() map[string]string
-	// The caller's own switches of FIPS and dual-stack hosts, which win over AWS's variables and profile keys as a setting of the client
-	// does. nil leaves each to them. Switch names where they are set, as a sentence says it after "asked by"
+	// Explicit FIPS and dual-stack overrides that take precedence over env vars and AWS profile settings.
 	FIPS, DualStack *bool
 	Switch          string
 }
 
-// The default chain of one session: walked once, then renewed through the source that answered
+// Chain resolves AWS credentials using the standard SDK chain and reuses the winning provider.
 type Chain struct {
 	s      *session
 	mu     sync.Mutex
@@ -172,7 +169,7 @@ func NewChain(opts Options) *Chain {
 	return &Chain{s: &session{opts: opts, http: httpx.Client(Getenv(opts.Lookup), 0)}}
 }
 
-// Variable reader of a lookup, empty for one it has no value of: the environment the requests of a chain are made in
+// Getenv adapts a Lookup callback into an httpx.Env getter.
 func Getenv(lookup func(name string) (string, bool)) httpx.Env {
 	return func(name string) string {
 		value, _ := lookup(name)
@@ -199,20 +196,18 @@ func (c *Chain) Retrieve(ctx context.Context) (Keys, error) {
 	return source.Retrieve(ctx)
 }
 
-// Region the session's environment or profile names, empty when neither does
+// Region returns the configured AWS region from environment variables or the active profile.
 func (c *Chain) Region() string {
 	return strings.TrimSpace(c.s.setting("AWS_DEFAULT_REGION", "region"))
 }
 
-// Profile in use
+// Profile returns the active AWS profile name.
 func (c *Chain) Profile() string {
 	return c.s.profileName()
 }
 
-// Link of the chain a request would take, named as the walk of Retrieve names it, read from the variables and the shared files alone: no
-// service is asked and no program runs, so a look at a sign-in never waits on the network or spends a renewal. The link the walk took once
-// a request walked it. Maybe while only the instance metadata service could answer, which only the walk of a request asks. Empty when no
-// link would
+// Planned returns the credential chain source name predicted from local env vars and shared AWS files without network or process calls.
+// Returns maybe=true when IMDS is the only remaining candidate.
 func (c *Chain) Planned() (string, bool) {
 	c.mu.Lock()
 	name := c.name
@@ -260,24 +255,24 @@ func (c *Chain) Planned() (string, bool) {
 	return "", false
 }
 
-// What a link of the chain signs in through, as a sentence names it after "through" or "the sign-in of"
+// Title returns a human-readable label for a credential chain source name.
 func Title(link string) string {
 	return cmp.Or(titles[link], link)
 }
 
 var titles = map[string]string{"env": "AWS_ACCESS_KEY_ID", "custom-process": "credential_process", "sso": "AWS SSO",
-	"container-role": "the container's AWS role", "iam-role": "the instance's AWS role", "assume-role": "an AWS role",
+	"container-role": "the container AWS role", "iam-role": "the instance AWS role", "assume-role": "an AWS role",
 	"assume-role-with-web-identity": "an AWS web identity", "shared-credentials-file": "the AWS credentials file",
 	"config-file": "the AWS config file"}
 
-// Session over the environment and the shared config files
+// session caches parsed AWS config/credentials files and file change stamps for one Chain.
 type session struct {
 	opts   Options
 	http   *http.Client
 	once   sync.Once
 	files  *files
 	failed error
-	// When the shared files last changed as they were read, and whether both had settled then (fsx.Settled)
+	// File version stamp and settled flag captured when shared files were loaded.
 	read    string
 	settled bool
 }
@@ -320,8 +315,7 @@ func (s *session) shared() (*files, error) {
 	return s.files, s.failed
 }
 
-// Version of each shared file as fsx.Version stamps it, so a change to either is seen, a file put in its place too. And whether both had
-// settled (fsx.Settled), as a write in place within the same tick of the file's times leaves its version as it was
+// changed returns the combined version stamp of the shared config files and whether both are settled.
 func (s *session) changed() (string, bool) {
 	var out strings.Builder
 	all := true
@@ -333,15 +327,14 @@ func (s *session) changed() (string, bool) {
 	return out.String(), all
 }
 
-// Whether a shared file changed since the chain read them, or had changed too lately then for its version to tell a later write, so a
-// chain built again reads what they say now
+// Stale reports whether the shared AWS config or credentials files changed or were unsettled when read.
 func (c *Chain) Stale() bool {
 	c.s.shared()
 	now, _ := c.s.changed()
 	return !c.s.settled || now != c.s.read
 }
 
-// Values of a profile, the config and credentials files merged. An unknown named profile is an error and an absent default is empty
+// profile returns the merged config and credentials map for name.
 func (s *session) profile(name string) (map[string]string, error) {
 	f, err := s.shared()
 	if err != nil {
@@ -353,10 +346,10 @@ func (s *session) profile(name string) (map[string]string, error) {
 	if name == "default" {
 		return map[string]string{}, nil
 	}
-	return nil, &Error{Message: fmt.Sprintf("Your AWS config has no profile named %s.", name)}
+	return nil, &Error{Message: fmt.Sprintf("Your AWS config does not define profile %s.", name)}
 }
 
-// A setting from its variable, otherwise from the profile in use
+// setting returns variable from env if set, otherwise key from the active AWS profile.
 func (s *session) setting(variable, key string) string {
 	if variable != "" {
 		if v, ok := s.opts.Lookup(variable); ok {
@@ -372,8 +365,7 @@ func (s *session) setting(variable, key string) string {
 
 func truthy(v string) bool { return strings.EqualFold(strings.TrimSpace(v), "true") }
 
-// Endpoint configured for a service, by its identifier such as bedrock_runtime, and where it came from: its variable, the global one, the
-// profile's services section, then its endpoint_url, as AWS orders them. None while configured endpoints are ignored
+// endpoint returns the configured custom endpoint URL and its source for service, following AWS precedence.
 func (s *session) endpoint(service string) (string, string) {
 	snake := strings.ReplaceAll(strings.ToLower(service), "-", "_")
 	if v, ok := s.opts.Lookup("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"); ok {
@@ -396,18 +388,17 @@ func (s *session) endpoint(service string) (string, string) {
 	if section := p["services"]; section != "" {
 		if f, err := s.shared(); err == nil {
 			if svc, ok := f.services[section][snake]; ok && svc["endpoint_url"] != "" {
-				return svc["endpoint_url"], "endpoint_url of " + snake + " in the services section " + section + " of your AWS config"
+				return svc["endpoint_url"], "endpoint_url for " + snake + " in services section " + section + " of your AWS config"
 			}
 		}
 	}
 	if v := p["endpoint_url"]; v != "" {
-		return v, "endpoint_url of the AWS profile " + s.profileName()
+		return v, "endpoint_url in AWS profile " + s.profileName()
 	}
 	return "", ""
 }
 
-// What the session asks of AWS's hosts: each switch the caller set, otherwise its variable, otherwise its key in the AWS profile in use. An
-// error naming where a switch was read when it is neither true nor false
+// choice resolves FIPS and dual-stack endpoint flags and their configuration sources.
 func (s *session) choice() (Choice, error) {
 	var c Choice
 	var err error
@@ -420,8 +411,7 @@ func (s *session) choice() (Choice, error) {
 	return c, nil
 }
 
-// One switch and where it was read: the caller's own, otherwise its variable, otherwise its key in the AWS profile in use; off, from
-// nowhere, when none sets it
+// flag resolves a single boolean endpoint option from caller override, env var, or AWS profile key.
 func (s *session) flag(own *bool, variable, key string) (bool, string, error) {
 	if own != nil {
 		return *own, s.opts.Switch, nil
@@ -435,7 +425,7 @@ func (s *session) flag(own *bool, variable, key string) (bool, string, error) {
 		return false, "", nil
 	}
 	if v := strings.TrimSpace(p[key]); v != "" {
-		where := key + " of the AWS profile " + s.profileName()
+		where := key + " in AWS profile " + s.profileName()
 		on, err := Flag(where, v)
 		return on, where, err
 	}
@@ -456,7 +446,7 @@ func (s *session) locate(service Service, region string) (Endpoint, error) {
 	return Resolve(service, region, choice, configured, from)
 }
 
-// What the chain asks of AWS's hosts, FIPS and dual-stack, and where each ask was read
+// Choice returns the resolved FIPS and dual-stack options and their configuration sources.
 func (c *Chain) Choice() (Choice, error) {
 	return c.s.choice()
 }
@@ -467,18 +457,18 @@ func (c *Chain) Endpoint(service Service, region string) (Endpoint, error) {
 	return c.s.locate(service, region)
 }
 
-// The shared config and credentials files
+// files holds parsed AWS config, credentials, merged profiles, SSO sessions, and service overrides.
 type files struct {
 	profiles, credentials, merged, sso map[string]map[string]string
 	services                           map[string]map[string]map[string]string
 }
 
-// Path set in a variable, with the variables of the session's environment expanded and a leading ~ standing for the home its HOME names
+// expand expands environment variables and a leading ~ in path.
 func expand(path string, getenv func(string) string) string {
 	return fsx.ExpandFrom(os.Expand(path, getenv), getenv)
 }
 
-// One of the shared files: the path its variable sets, otherwise its place in ~/.aws
+// file resolves override or falls back to ~/.aws/<name>.
 func file(override, name string, getenv func(string) string) string {
 	if override != "" {
 		return expand(override, getenv)
@@ -486,7 +476,7 @@ func file(override, name string, getenv func(string) string) string {
 	return fsx.ExpandFrom(filepath.Join("~", ".aws", name), getenv)
 }
 
-// Reads both shared files, a missing one as empty, the variables of the session's environment expanded in the paths they set
+// load parses the shared AWS config and credentials files, treating missing files as empty.
 func load(configOverride, credentialsOverride string, getenv func(string) string) (*files, error) {
 	out := &files{profiles: map[string]map[string]string{}, credentials: map[string]map[string]string{}, merged: map[string]map[string]string{},
 		sso: map[string]map[string]string{}, services: map[string]map[string]map[string]string{}}
@@ -539,7 +529,7 @@ func clone(m map[string]string) map[string]string {
 	return out
 }
 
-// One INI document: its sections in order, their values, and the one level of nesting the AWS config has
+// ini represents a parsed INI file with section order, flat options, and one-level nested blocks.
 type ini struct {
 	order  []string
 	flat   map[string]map[string]string
@@ -561,10 +551,10 @@ func readINI(path string) (*ini, error) {
 			return doc, nil
 		}
 	}
-	return nil, &Error{Message: fmt.Sprintf("The AWS config file %s can't be read.", path), Err: err}
+	return nil, &Error{Message: fmt.Sprintf("Cannot read AWS config file %s.", path), Err: err}
 }
 
-// Values of each section of an INI text by configparser's rules, the AWS config's format and gcloud's, the names of values lowercased
+// Sections parses INI text using Python configparser rules and returns lowercased option maps per section.
 func Sections(text string) (map[string]map[string]string, error) {
 	doc, err := parseINI(text)
 	if err != nil {
@@ -575,7 +565,7 @@ func Sections(text string) (map[string]map[string]string, error) {
 
 var option = regexp.MustCompile(`^(.*?)\s*([=:])\s*(.*)$`)
 
-// configparser's rules: duplicates refused, DEFAULT inherited, indented lines continuing an option
+// parseINI parses INI text using Python configparser rules (no duplicates, DEFAULT inheritance, indented continuations).
 func parseINI(text string) (*ini, error) {
 	type section struct{ values map[string][]string }
 	sections := map[string]*section{}
@@ -657,7 +647,7 @@ func parseINI(text string) (*ini, error) {
 					}
 					k, v, ok := strings.Cut(line, "=")
 					if !ok {
-						return nil, fmt.Errorf("The nested line %q of your AWS config file has no value. Write it as name = value.", line)
+						return nil, fmt.Errorf("Nested line %q in your AWS config file is missing '='. Write it as name = value.", line)
 					}
 					sub[strings.TrimSpace(k)] = strings.TrimSpace(v)
 				}
@@ -670,7 +660,7 @@ func parseINI(text string) (*ini, error) {
 	return doc, nil
 }
 
-// Words of a command line as the platform splits them: the C runtime's rules on Windows, a POSIX shell's elsewhere
+// split parses a credential_process command string using Windows CRT or POSIX shell splitting rules.
 func split(command string) ([]string, error) {
 	if runtime.GOOS != "windows" {
 		return strs.Shell(command)
@@ -710,7 +700,7 @@ func split(command string) ([]string, error) {
 		}
 	}
 	if quoted {
-		return nil, fmt.Errorf("A quote is not closed in the AWS credential command: %s", command)
+		return nil, fmt.Errorf("Unclosed quote in AWS credential_process command: %s", command)
 	}
 	flush()
 	if started {
@@ -719,7 +709,7 @@ func split(command string) ([]string, error) {
 	return words, nil
 }
 
-// Timestamp as AWS services and tools write them
+// parseTime parses common AWS credential expiration timestamp formats into UTC.
 func parseTime(v string) (time.Time, error) {
 	v = strings.TrimSpace(v)
 	if strings.HasSuffix(v, "UTC") {
@@ -730,17 +720,16 @@ func parseTime(v string) (time.Time, error) {
 			return t.UTC(), nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("The time %q in AWS credentials can't be read.", v)
+	return time.Time{}, fmt.Errorf("Cannot parse timestamp %q in AWS credentials.", v)
 }
 
-// One source of the chain, a nil provider when it doesn't apply
+// link represents one credential source in the AWS resolution chain.
 type link struct {
 	name string
 	load func(ctx context.Context, s *session) (Provider, error)
 }
 
-// Walks the chain: the environment's keys, an assumed role, web identity, SSO, the credentials file, credential_process, the config
-// file, the container's role and the instance's role. The source that answered and its name
+// resolve walks the AWS credential chain in SDK order and returns the first matching provider and its source name.
 func resolve(ctx context.Context, s *session) (Provider, string, error) {
 	useEnv := s.opts.Profile == "" && s.opts.CredentialsFile == "" && s.opts.ConfigFile == ""
 	profile := s.profileName()
@@ -768,7 +757,7 @@ func resolve(ctx context.Context, s *session) (Provider, string, error) {
 	return nil, "", ErrNoCredentials
 }
 
-// Sources of one profile: web identity, SSO, the credentials file, credential_process and the config file
+// profiled returns the profile-scoped credential links after env and assume-role.
 func profiled(profile string, noEnv bool) []link {
 	return []link{
 		{"assume-role-with-web-identity", func(ctx context.Context, s *session) (Provider, error) { return webIdentity(s, profile, noEnv) }},
@@ -791,7 +780,7 @@ func profiled(profile string, noEnv bool) []link {
 	}
 }
 
-// Keys of the AWS_ variables, renewed from them when they say when they expire. Half a pair is an error
+// fromEnv loads AWS credentials from environment variables, requiring both access key ID and secret key.
 func fromEnv(s *session) (Provider, error) {
 	if s.env("AWS_ACCESS_KEY_ID") == "" {
 		return nil, nil
@@ -829,7 +818,7 @@ func fromEnv(s *session) (Provider, error) {
 	return renewing(read, &keys), nil
 }
 
-// Keys a section holds, nil without an access key and an error with half a pair
+// section reads static credentials from an INI profile map.
 func section(values map[string]string, source string) (Provider, error) {
 	key := values["aws_access_key_id"]
 	if key == "" {
@@ -850,7 +839,7 @@ func pair(p map[string]string) bool {
 	return p["aws_access_key_id"] != "" && p["aws_secret_access_key"] != ""
 }
 
-// Keys a profile's credential_process prints, its version 1 JSON
+// process returns a credential provider backed by a profile's credential_process command.
 func process(ctx context.Context, s *session, profile string) (Provider, error) {
 	p, err := s.profile(profile)
 	if err != nil {
@@ -871,7 +860,7 @@ func process(ctx context.Context, s *session, profile string) (Provider, error) 
 	return renewing(fetch, &keys), nil
 }
 
-// Runs a credential_process until it ends or ctx does, the pipes an orphan keeps open closed a second after
+// run executes credential_process and parses its version 1 JSON credential output.
 func run(ctx context.Context, s *session, command string) (Keys, error) {
 	argv, err := split(command)
 	if err != nil {
@@ -905,7 +894,7 @@ func run(ctx context.Context, s *session, command string) (Keys, error) {
 		if v, ok := raw["Version"]; ok {
 			gave = fmt.Sprintf("version %v", v)
 		}
-		return Keys{}, &Error{Source: "custom-process", Message: fmt.Sprintf("The AWS credential_process gave %s, but only version 1 is understood.", gave)}
+		return Keys{}, &Error{Source: "custom-process", Message: fmt.Sprintf("AWS credential_process returned %s; only version 1 is supported.", gave)}
 	}
 	for _, key := range []string{"AccessKeyId", "SecretAccessKey"} {
 		if _, ok := raw[key]; !ok {
@@ -933,14 +922,12 @@ type stsKeys struct {
 	Expiration      string `xml:"Expiration"`
 }
 
-// Regions the global STS endpoint answers for under sts_regional_endpoints legacy
+// legacyGlobal lists regions served by the global STS endpoint when sts_regional_endpoints is legacy.
 var legacyGlobal = map[string]bool{"ap-northeast-1": true, "ap-south-1": true, "ap-southeast-1": true, "ap-southeast-2": true, "aws-global": true,
 	"ca-central-1": true, "eu-central-1": true, "eu-north-1": true, "eu-west-1": true, "eu-west-2": true, "eu-west-3": true, "sa-east-1": true,
 	"us-east-1": true, "us-east-2": true, "us-west-1": true, "us-west-2": true}
 
-// STS endpoint of the session, whose region its requests are signed for: a configured one, the legacy global host where no region is set or
-// sts_regional_endpoints legacy names the region and neither FIPS nor dual-stack is asked, otherwise the host of the region AWS publishes
-// of what they ask
+// sts resolves the STS endpoint and signing region for the session.
 func (s *session) sts() (Endpoint, error) {
 	region := strings.TrimSpace(s.setting("AWS_DEFAULT_REGION", "region"))
 	signing := region
@@ -961,13 +948,12 @@ func (s *session) sts() (Endpoint, error) {
 	return Resolve(STS, signing, choice, "", "")
 }
 
-// STS endpoint the chain's requests go to, with the region they are signed for
+// STS returns the resolved AWS STS endpoint and signing region for the chain.
 func (c *Chain) STS() (Endpoint, error) {
 	return c.s.sts()
 }
 
-// Addresses an AWS SSO sign-in of the chain's profile calls in its sso_region: the portal that gives its keys and the OIDC service that
-// renews it. An error in words when the profile names no sso_region or AWS publishes no host of what is asked
+// SSO resolves the AWS SSO portal and OIDC endpoints for the chain's profile.
 func (c *Chain) SSO() (Endpoint, Endpoint, error) {
 	s := c.s
 	f, err := s.shared()
@@ -980,7 +966,7 @@ func (c *Chain) SSO() (Endpoint, Endpoint, error) {
 		region = cmp.Or(f.sso[name]["sso_region"], region)
 	}
 	if strings.TrimSpace(region) == "" {
-		return Endpoint{}, Endpoint{}, &Error{Source: "sso", Message: fmt.Sprintf("The AWS profile %s has no sso_region.", s.profileName())}
+		return Endpoint{}, Endpoint{}, &Error{Source: "sso", Message: fmt.Sprintf("AWS profile %s is missing sso_region.", s.profileName())}
 	}
 	portal, err := s.locate(SSO, region)
 	if err != nil {
@@ -990,7 +976,7 @@ func (c *Chain) SSO() (Endpoint, Endpoint, error) {
 	return portal, oidc, err
 }
 
-// Posts one STS action, signed with the keys given unless none are
+// call executes a signed or unsigned STS form-POST action.
 func (s *session) call(ctx context.Context, action string, params url.Values, signer *Keys) ([]byte, error) {
 	at, err := s.sts()
 	if err != nil {
@@ -1042,7 +1028,7 @@ func fromSTS(c stsKeys, source string) (Keys, error) {
 		keys.Expires = t
 	}
 	if !keys.Valid() {
-		return Keys{}, &Error{Source: source, Message: "AWS STS answered without credentials."}
+		return Keys{}, &Error{Source: source, Message: "AWS STS returned incomplete credentials."}
 	}
 	return keys, nil
 }
@@ -1051,7 +1037,7 @@ func sessionName() string {
 	return fmt.Sprintf("botocore-session-%d", time.Now().Unix())
 }
 
-// Role profiles, following source_profile chains and refusing a loop
+// roles resolves AssumeRole profiles while detecting circular source_profile chains.
 type roles struct {
 	s       *session
 	visited []string
@@ -1075,7 +1061,7 @@ func (r *roles) load(ctx context.Context, profile string) (Provider, error) {
 	return r.assume(ctx, profile)
 }
 
-// Keys of the profile's role, assumed with the keys of its source profile or credential source and an MFA code when it names one
+// assume builds a refreshing AssumeRole credential provider for profile.
 func (r *roles) assume(ctx context.Context, profile string) (Provider, error) {
 	f, _ := r.s.shared()
 	p := f.merged[profile]
@@ -1083,14 +1069,14 @@ func (r *roles) assume(ctx context.Context, profile string) (Provider, error) {
 	credentialSource, hasCredential := p["credential_source"]
 	switch {
 	case hasSource && hasCredential:
-		return nil, &Error{Message: fmt.Sprintf("The AWS profile %q sets both source_profile and credential_source. Keep only one.", profile)}
+		return nil, &Error{Message: fmt.Sprintf("AWS profile %q sets both source_profile and credential_source. Keep only one.", profile)}
 	case !hasSource && !hasCredential:
-		return nil, &Error{Source: "assume-role", Message: "The AWS profile sets role_arn without source_profile or credential_source. Add one of them."}
+		return nil, &Error{Source: "assume-role", Message: "AWS profile sets role_arn without source_profile or credential_source. Add one of them."}
 	case hasCredential:
 		switch strings.ToLower(credentialSource) {
 		case "environment", "ec2instancemetadata", "ecscontainer":
 		default:
-			return nil, &Error{Message: fmt.Sprintf("The AWS credential_source %q is not one that AWS knows.", credentialSource)}
+			return nil, &Error{Message: fmt.Sprintf("AWS credential_source %q is not supported.", credentialSource)}
 		}
 	default:
 		if err := r.check(profile, sourceProfile); err != nil {
@@ -1124,14 +1110,14 @@ func (r *roles) assume(ctx context.Context, profile string) (Provider, error) {
 	cache := cliCache(params, p["role_session_name"], r.s.env)
 	calls := 0
 	return renewing(func(ctx context.Context) (Keys, error) {
-		// A role that needs an MFA code takes the keys the AWS CLI kept of it once a user typed the code there
+		// For MFA-protected roles, check the AWS CLI cache before prompting or failing.
 		if mfa {
 			if keys, ok := cliKeys(cache); ok {
 				return keys, nil
 			}
 			if calls > 0 {
-				return Keys{}, &Error{Message: "The AWS credentials can't be renewed without an MFA code. Run `aws sts get-caller-identity` " +
-					"with this AWS profile again. It asks for the code and caches new role keys for icebath."}
+				return Keys{}, &Error{Message: "AWS credentials cannot be renewed without an MFA code. Run `aws sts get-caller-identity` " +
+					"with this AWS profile again to prompt for the code and cache new role keys."}
 			}
 		}
 		calls++
@@ -1165,9 +1151,7 @@ func (r *roles) assume(ctx context.Context, profile string) (Provider, error) {
 	}, nil), nil
 }
 
-// File the AWS CLI keeps the keys of a role in once it assumed it, named as botocore names it: the sha1 of the arguments of AssumeRole as
-// Python writes them in JSON with sorted keys, the role session name left out when the profile names none, in the home the environment's
-// HOME names
+// cliCache computes the botocore-compatible AWS CLI role cache file path for params and session.
 func cliCache(params url.Values, session string, getenv func(string) string) string {
 	args := map[string]string{}
 	for key := range params {
@@ -1192,7 +1176,7 @@ func cliCache(params url.Values, session string, getenv func(string) string) str
 	return fsx.ExpandFrom(filepath.Join("~", ".aws", "cli", "cache", hex.EncodeToString(sum[:])+".json"), getenv)
 }
 
-// Text as Python's json.dumps writes it, every character outside printable ASCII escaped
+// pythonQuote encodes text using Python json.dumps escaping rules (escaping non-ASCII as \uXXXX).
 func pythonQuote(text string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -1225,7 +1209,7 @@ func pythonQuote(text string) string {
 	return b.String()
 }
 
-// Keys of a role the AWS CLI kept in the file, false when there are none or they are past the window renewals start in
+// cliKeys loads cached AssumeRole credentials from the AWS CLI cache if valid and outside the mandatory renewal window.
 func cliKeys(path string) (Keys, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -1251,23 +1235,23 @@ func cliKeys(path string) (Keys, bool) {
 	return keys, true
 }
 
-// Refuses a source profile that doesn't exist or leads back to one visited
+// check verifies that source exists and does not create a source_profile cycle.
 func (r *roles) check(parent, source string) error {
 	f, _ := r.s.shared()
 	p, ok := f.merged[source]
 	if !ok {
-		return &Error{Message: fmt.Sprintf("The AWS profile %q uses the source_profile %q, which does not exist.", parent, source)}
+		return &Error{Message: fmt.Sprintf("AWS profile %q references missing source_profile %q.", parent, source)}
 	}
 	for _, seen := range r.visited {
 		if seen == source && (source != parent || !pair(p)) {
-			return &Error{Message: fmt.Sprintf("Your AWS profiles reference each other in a loop: %s leads back to %s. Give one of them "+
-				"its own credentials.", strings.Join(r.visited, ", "), source)}
+			return &Error{Message: fmt.Sprintf("AWS profiles form a cycle: %s leads back to %s. Configure direct credentials on one of them.",
+				strings.Join(r.visited, ", "), source)}
 		}
 	}
 	return nil
 }
 
-// Keys of a source profile: its own keys or sources, otherwise a role it assumes in turn
+// from resolves credentials for a source_profile, recursing into nested AssumeRole chains.
 func (r *roles) from(ctx context.Context, profile string) (Provider, error) {
 	f, _ := r.s.shared()
 	p := f.merged[profile]
@@ -1281,7 +1265,7 @@ func (r *roles) from(ctx context.Context, profile string) (Provider, error) {
 				return found, nil
 			}
 		}
-		return nil, &Error{Message: fmt.Sprintf("The AWS source profile %q has no credentials. Add them.", profile)}
+		return nil, &Error{Message: fmt.Sprintf("AWS source_profile %q has no credentials configured.", profile)}
 	}
 	return r.assume(ctx, profile)
 }
@@ -1301,12 +1285,12 @@ func (r *roles) credentialSource(ctx context.Context, name, profile string) (Pro
 		return nil, err
 	}
 	if found == nil {
-		return nil, &Error{Source: name, Message: "The credential_source for the AWS profile " + profile + " returned nothing."}
+		return nil, &Error{Source: name, Message: "credential_source for AWS profile " + profile + " returned no credentials."}
 	}
 	return found, nil
 }
 
-// Keys of a role assumed with a web identity token, from the environment first then the profile
+// webIdentity loads credentials via AssumeRoleWithWebIdentity using env vars or profile config.
 func webIdentity(s *session, profile string, noEnv bool) (Provider, error) {
 	p, err := s.profile(profile)
 	if err != nil {
@@ -1326,8 +1310,7 @@ func webIdentity(s *session, profile string, noEnv bool) (Provider, error) {
 	}
 	role := get("role_arn", "AWS_ROLE_ARN")
 	if role == "" {
-		return nil, &Error{Message: "The AWS profile or environment uses a web identity but has no role. Set role_arn in the " +
-			"profile, or set AWS_ROLE_ARN."}
+		return nil, &Error{Message: "AWS profile or environment configures web identity without a role. Set role_arn or AWS_ROLE_ARN."}
 	}
 	name := get("role_session_name", "AWS_ROLE_SESSION_NAME")
 	return renewing(func(ctx context.Context) (Keys, error) {
@@ -1354,19 +1337,19 @@ func webIdentity(s *session, profile string, noEnv bool) (Provider, error) {
 
 var ssoRequired = []string{"sso_start_url", "sso_region", "sso_role_name", "sso_account_id"}
 
-// An SSO token that aws sso login renews: missing, unreadable, expired or refused
+// LoginNeeded indicates that the AWS SSO login token is missing, expired, or rejected.
 type LoginNeeded struct {
 	Profile string
 	Err     error
 }
 
 func (e *LoginNeeded) Error() string {
-	return fmt.Sprintf("The AWS SSO sign-in for the profile %s has expired. Run `aws sso login --profile %s`.", e.Profile, e.Profile)
+	return fmt.Sprintf("AWS SSO sign-in for profile %s has expired. Run `aws sso login --profile %s`.", e.Profile, e.Profile)
 }
 
 func (e *LoginNeeded) Unwrap() error { return e.Err }
 
-// Role keys of an SSO profile, legacy or of an sso-session
+// sso loads role credentials from an AWS SSO or sso-session profile.
 func sso(s *session, profile string) (Provider, error) {
 	f, err := s.shared()
 	if err != nil {
@@ -1383,11 +1366,11 @@ func sso(s *session, profile string) (Provider, error) {
 	if name, ok := p["sso_session"]; ok {
 		session, ok := f.sso[name]
 		if !ok {
-			return nil, &Error{Message: fmt.Sprintf("Your AWS config has no sso-session named %q.", name)}
+			return nil, &Error{Message: fmt.Sprintf("Your AWS config does not define sso-session %q.", name)}
 		}
 		for k, v := range session {
 			if prior, ok := resolved[k]; ok && prior != v {
-				return nil, &Error{Message: fmt.Sprintf("Your AWS profile sets %s to %s, but its sso-session sets it to %s. Make them the same.", k, prior, v)}
+				return nil, &Error{Message: fmt.Sprintf("AWS profile sets %s=%s, conflicting with sso-session value %s.", k, prior, v)}
 			}
 			resolved[k] = v
 		}
@@ -1401,7 +1384,7 @@ func sso(s *session, profile string) (Provider, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, &Error{Message: fmt.Sprintf("The AWS profile %q uses SSO but lacks %s.", profile, strings.Join(missing, ", "))}
+		return nil, &Error{Message: fmt.Sprintf("AWS SSO profile %q is missing required keys: %s.", profile, strings.Join(missing, ", "))}
 	}
 	tokens := &ssoTokens{s: s, profile: profile, start: resolved["sso_start_url"], region: resolved["sso_region"], session: resolved["session_name"]}
 	return renewing(func(ctx context.Context) (Keys, error) {
@@ -1413,7 +1396,7 @@ func sso(s *session, profile string) (Provider, error) {
 	}, nil), nil
 }
 
-// Token aws sso login keeps in its cache
+// ssoToken represents the JSON token payload cached by `aws sso login`.
 type ssoToken struct {
 	AccessToken           string `json:"accessToken"`
 	ExpiresAt             string `json:"expiresAt"`
@@ -1423,26 +1406,24 @@ type ssoToken struct {
 	RegistrationExpiresAt string `json:"registrationExpiresAt,omitempty"`
 }
 
-// Cache file of the token, by the sha1 of the session's name or of the start URL of a legacy profile, in the home the environment's HOME
-// names
+// cacheFile returns the ~/.aws/sso/cache path for the session name or legacy start URL.
 func cacheFile(start, session string, getenv func(string) string) string {
 	sum := sha1.Sum([]byte(cmp.Or(session, start)))
 	return fsx.ExpandFrom(filepath.Join("~", ".aws", "sso", "cache", hex.EncodeToString(sum[:])+".json"), getenv)
 }
 
-// Token of one SSO profile, an sso-session one renewed through sso-oidc inside the advisory window
+// ssoTokens manages reading and refreshing cached AWS SSO access tokens.
 type ssoTokens struct {
 	s                               *session
 	profile, start, region, session string
 }
 
-// Longest a renewal of an SSO token waits for another icebath renewing the same one
+// ssoLockWait is the maximum time to wait for another process refreshing the same SSO cache file.
 const ssoLockWait = 30 * time.Second
 
 type viewingKey struct{}
 
-// Context of a look at a sign-in, such as the page of a provider, under which an SSO token about to expire is read as it is kept and never
-// renewed, so a look never spends a refresh token the AWS CLI or another icebath shares, the next request renewing it
+// Viewing marks ctx as a read-only inspection so expiring SSO tokens are not refreshed during status checks.
 func Viewing(ctx context.Context) context.Context {
 	return context.WithValue(ctx, viewingKey{}, true)
 }
@@ -1452,22 +1433,22 @@ func viewing(ctx context.Context) bool {
 	return looked
 }
 
-// The cached token as aws sso login keeps it, with the whole file it is in
+// read loads and validates the cached SSO token JSON file at path.
 func (t *ssoTokens) read(path string) (ssoToken, map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return ssoToken{}, nil, &Error{Message: fmt.Sprintf("There is no AWS SSO sign-in for %s. Run `aws sso login`.", cmp.Or(t.session, t.start)),
+		return ssoToken{}, nil, &Error{Message: fmt.Sprintf("No AWS SSO sign-in found for %s. Run `aws sso login`.", cmp.Or(t.session, t.start)),
 			Err: &LoginNeeded{Profile: t.profile, Err: err}}
 	}
 	var raw map[string]any
 	var tok ssoToken
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return ssoToken{}, nil, &Error{Message: "The AWS SSO sign-in can't be read. Run `aws sso login`. " + err.Error(),
+		return ssoToken{}, nil, &Error{Message: "Cannot read AWS SSO sign-in cache. Run `aws sso login`. " + err.Error(),
 			Err: &LoginNeeded{Profile: t.profile, Err: err}}
 	}
 	json.Unmarshal(data, &tok)
 	if tok.AccessToken == "" || tok.ExpiresAt == "" {
-		return ssoToken{}, nil, &Error{Message: fmt.Sprintf("The AWS SSO sign-in for %s can't be read. Run `aws sso login`.", t.start),
+		return ssoToken{}, nil, &Error{Message: fmt.Sprintf("Incomplete AWS SSO sign-in cache for %s. Run `aws sso login`.", t.start),
 			Err: &LoginNeeded{Profile: t.profile}}
 	}
 	return tok, raw, nil
@@ -1484,7 +1465,7 @@ func (t *ssoTokens) token(ctx context.Context) (string, error) {
 	}
 	expires, err := parseTime(tok.ExpiresAt)
 	if err != nil {
-		return "", &Error{Message: "The AWS SSO sign-in can't be read. Run `aws sso login`. " + err.Error(), Err: &LoginNeeded{Profile: t.profile, Err: err}}
+		return "", &Error{Message: "Cannot parse AWS SSO sign-in expiry. Run `aws sso login`. " + err.Error(), Err: &LoginNeeded{Profile: t.profile, Err: err}}
 	}
 	if time.Until(expires) < advisory && !viewing(ctx) {
 		if tok, err = t.renew(ctx, path, tok); err != nil {
@@ -1494,16 +1475,14 @@ func (t *ssoTokens) token(ctx context.Context) (string, error) {
 	}
 	if !expires.After(time.Now()) {
 		if viewing(ctx) && renewable(tok) {
-			return "", &Error{Source: "sso", Message: "The AWS SSO sign-in ran out. The next request to AWS renews it."}
+			return "", &Error{Source: "sso", Message: "AWS SSO sign-in expired and will be renewed on the next AWS request."}
 		}
-		return "", &Error{Source: "sso", Message: "The AWS SSO sign-in has expired and could not be renewed. Run `aws sso login`.", Err: &LoginNeeded{Profile: t.profile}}
+		return "", &Error{Source: "sso", Message: "AWS SSO sign-in expired and could not be renewed. Run `aws sso login`.", Err: &LoginNeeded{Profile: t.profile}}
 	}
 	return tok.AccessToken, nil
 }
 
-// Renews the token in the cache under a lock beside it, reading the cache again once the lock is held: a token another icebath, or the AWS
-// CLI, renewed meanwhile is taken as it is, so its refresh token is never spent twice. The token as the cache holds it after, the one read
-// before while another icebath holds the lock past the wait
+// renew refreshes the cached SSO token under a file lock, returning any token refreshed concurrently by another process.
 func (t *ssoTokens) renew(ctx context.Context, path string, read ssoToken) (ssoToken, error) {
 	release, err := fsx.Lock(ctx, path+".lock", ssoLockWait)
 	if err != nil {
@@ -1541,7 +1520,7 @@ func (t *ssoTokens) renew(ctx context.Context, path string, read ssoToken) (ssoT
 	return fresh, nil
 }
 
-// Whether the cached token keeps what renews it at sso-oidc, its client still registered
+// renewable reports whether tok has a refresh token and an active client registration.
 func renewable(tok ssoToken) bool {
 	if tok.RefreshToken == "" || tok.ClientID == "" || tok.ClientSecret == "" || tok.RegistrationExpiresAt == "" {
 		return false
@@ -1550,8 +1529,7 @@ func renewable(tok ssoToken) bool {
 	return err == nil && registered.After(time.Now())
 }
 
-// Renews the cached token with its refresh token at sso-oidc, false when it can't. An error when FIPS or dual-stack asks a host of OIDC
-// that AWS does not publish in the token's region, which no renewal elsewhere may stand in for
+// refresh exchanges tok's refresh token at sso-oidc for a new access token.
 func (t *ssoTokens) refresh(ctx context.Context, tok ssoToken) (ssoToken, bool, error) {
 	if !renewable(tok) {
 		return ssoToken{}, false, nil
@@ -1583,7 +1561,7 @@ func (t *ssoTokens) refresh(ctx context.Context, tok ssoToken) (ssoToken, bool, 
 		ExpiresAt: time.Now().Add(time.Duration(out.ExpiresIn * float64(time.Second))).UTC().Format(time.RFC3339)}, true, nil
 }
 
-// Role keys the SSO portal gives the token for one account and role
+// roleKeys exchanges the SSO access token for temporary STS credentials for account and role.
 func (s *session) roleKeys(ctx context.Context, profile, region, account, role, token string) (Keys, error) {
 	at, err := s.locate(SSO, region)
 	if err != nil {
@@ -1602,7 +1580,7 @@ func (s *session) roleKeys(ctx context.Context, profile, region, account, role, 
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
-		return Keys{}, &Error{Source: "sso", Message: "The AWS SSO sign-in for this profile has expired or no longer works. Run `aws sso login " +
+		return Keys{}, &Error{Source: "sso", Message: "AWS SSO sign-in for this profile has expired or been revoked. Run `aws sso login " +
 			"--profile " + profile + "`.", Err: &LoginNeeded{Profile: profile}}
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -1632,7 +1610,7 @@ func (s *session) roleKeys(ctx context.Context, profile, region, account, role, 
 
 var containerHosts = map[string]bool{"169.254.170.2": true, "169.254.170.23": true, "fd00:ec2::23": true, "localhost": true}
 
-// Keys of the ECS or EKS container's role, from its relative or full URI with its authorization token
+// container loads credentials from the ECS or EKS container credential endpoint.
 func container(ctx context.Context, s *session) (Provider, error) {
 	if !s.has("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") && !s.has("AWS_CONTAINER_CREDENTIALS_FULL_URI") {
 		return nil, nil
@@ -1648,8 +1626,8 @@ func container(ctx context.Context, s *session) (Provider, error) {
 		}
 		h := u.Hostname()
 		if ip := net.ParseIP(h); !(ip != nil && ip.IsLoopback()) && !containerHosts[h] {
-			return nil, &Error{Source: "container-role", Message: fmt.Sprintf("AWS credentials are read only from this computer or from "+
-				"169.254.170.2, 169.254.170.23, fd00:ec2::23 or localhost, not from %s.", h)}
+			return nil, &Error{Source: "container-role", Message: fmt.Sprintf("AWS container credentials must come from loopback or "+
+				"169.254.170.2, 169.254.170.23, fd00:ec2::23, or localhost, not %s.", h)}
 		}
 	}
 	fetch := func(ctx context.Context) (Keys, error) {
@@ -1666,7 +1644,7 @@ func container(ctx context.Context, s *session) (Provider, error) {
 		}
 		if token != "" || s.has("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE") || s.has("AWS_CONTAINER_AUTHORIZATION_TOKEN") {
 			if strings.ContainsAny(token, "\r\n") {
-				return Keys{}, &Error{Source: "container-role", Message: "The container's AWS token can't be sent, because it holds characters a request can't carry."}
+				return Keys{}, &Error{Source: "container-role", Message: "AWS container authorization token contains invalid newline characters."}
 			}
 			headers["Authorization"] = token
 		}
@@ -1706,12 +1684,12 @@ func containerOnce(ctx context.Context, client *http.Client, full string, header
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Keys{}, fmt.Errorf("AWS credentials could not be read from the container's metadata service: %w", err)
+		return Keys{}, fmt.Errorf("Failed to read AWS credentials from container metadata service: %w", err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return Keys{}, fmt.Errorf("The container's metadata service answered with HTTP status %d instead of AWS credentials: %s", resp.StatusCode, string(data))
+		return Keys{}, fmt.Errorf("Container metadata service returned HTTP %d: %s", resp.StatusCode, string(data))
 	}
 	var out struct {
 		AccessKeyID     string `json:"AccessKeyId"`
@@ -1720,7 +1698,7 @@ func containerOnce(ctx context.Context, client *http.Client, full string, header
 		Expiration      string `json:"Expiration"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		return Keys{}, errors.New("The container's metadata service gave AWS credentials that can't be read.")
+		return Keys{}, errors.New("Container metadata service returned unreadable AWS credentials.")
 	}
 	keys := Keys{AccessKeyID: out.AccessKeyID, SecretAccessKey: out.SecretAccessKey, SessionToken: out.Token, Source: "container-role"}
 	if out.Expiration != "" {
@@ -1733,7 +1711,7 @@ func containerOnce(ctx context.Context, client *http.Client, full string, header
 	return keys, nil
 }
 
-// Instance metadata service of the session: its endpoint, timeout, attempts and whether it or its version 1 is off
+// imds holds EC2 Instance Metadata Service settings for the session.
 type imds struct {
 	endpoint   string
 	timeout    time.Duration
@@ -1759,7 +1737,7 @@ func (s *session) imds() imds {
 	return c
 }
 
-// Keys of the instance's role over IMDSv2, nil when metadata is off or answers nothing usable
+// instance loads IAM role credentials via IMDSv2 (with optional v1 fallback), or returns nil if disabled or unavailable.
 func instance(ctx context.Context, s *session) (Provider, error) {
 	cfg := s.imds()
 	if cfg.off {
@@ -1772,13 +1750,13 @@ func instance(ctx context.Context, s *session) (Provider, error) {
 	return renewing(func(ctx context.Context) (Keys, error) {
 		keys, ok := cfg.fetch(ctx, s.http)
 		if !ok {
-			return Keys{}, &Error{Source: "iam-role", Message: "The instance metadata service did not return AWS credentials."}
+			return Keys{}, &Error{Source: "iam-role", Message: "Instance metadata service did not return AWS credentials."}
 		}
 		return keys, nil
 	}, &keys), nil
 }
 
-// Session token of IMDSv2 with a six hour lifetime. None on 403, 404 and 405, where version 1 may still answer
+// token fetches an IMDSv2 session token, returning false without error on 403/404/405 so v1 fallback can proceed.
 func (c imds) token(ctx context.Context, client *http.Client) (string, bool, error) {
 	for i := 0; i < c.attempts; i++ {
 		capped, cancel := context.WithTimeout(ctx, c.timeout)
@@ -1806,7 +1784,7 @@ func (c imds) token(ctx context.Context, client *http.Client) (string, bool, err
 		case http.StatusNotFound, http.StatusForbidden, http.StatusMethodNotAllowed:
 			return "", false, nil
 		case http.StatusBadRequest:
-			return "", false, errors.New("The instance metadata service refused the request for AWS credentials.")
+			return "", false, errors.New("Instance metadata service rejected the AWS credentials request.")
 		}
 	}
 	return "", false, nil
@@ -1839,7 +1817,7 @@ func (c imds) get(ctx context.Context, client *http.Client, path, token string, 
 	return nil, false
 }
 
-// The role's name then its keys, an expiry inside the renewal window pushed out a little so a stale instance keeps working
+// fetch retrieves the IAM role name and credentials from IMDS, extending near-expiry TTLs to keep stale credentials usable briefly.
 func (c imds) fetch(ctx context.Context, client *http.Client) (Keys, bool) {
 	token, haveToken, err := c.token(ctx, client)
 	if err != nil || !haveToken && c.v1Off {
@@ -1878,16 +1856,14 @@ func (c imds) fetch(ctx context.Context, client *http.Client) (Keys, bool) {
 
 // ---- probes ----
 
-// Refusal of the MFA code a role names, for a chain that signs requests where no terminal is its own to ask on, such as the server's under
-// the windows it serves: the code is typed at the AWS CLI instead, whose kept keys of the role the chain takes
+// NoMFA rejects MFA prompts during non-interactive request signing, directing users to cache credentials via AWS CLI.
 func NoMFA(context.Context, string) (string, error) {
-	return "", errors.New("This AWS profile needs an MFA code, which icebath can't ask for while it signs a request. Run `aws sts " +
-		"get-caller-identity` with this AWS profile to enter the code and cache the role keys for icebath, or pick an AWS profile " +
+	return "", errors.New("This AWS profile requires an MFA code, which icebath cannot prompt for while signing requests. Run `aws sts " +
+		"get-caller-identity` with this AWS profile to enter the code and cache the role keys, or choose an AWS profile " +
 		"without mfa_serial.")
 }
 
-// ARN of the principal the keys sign as, from STS GetCallerIdentity at the STS endpoint given, signed for its region, asked through the
-// proxy and authorities of the environment, the profile's
+// Identity calls STS GetCallerIdentity at at and returns the caller ARN.
 func Identity(ctx context.Context, env httpx.Env, keys Keys, at Endpoint) (string, error) {
 	body := []byte("Action=GetCallerIdentity&Version=2011-06-15")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, at.URL+"/", bytes.NewReader(body))
@@ -1908,7 +1884,7 @@ func Identity(ctx context.Context, env httpx.Env, keys Keys, at Endpoint) (strin
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("AWS could not say who these credentials belong to, and answered with HTTP status %d.", resp.StatusCode)
+		return "", fmt.Errorf("Failed to identify AWS credentials (HTTP status %d).", resp.StatusCode)
 	}
 	var parsed struct {
 		Arn string `xml:"GetCallerIdentityResult>Arn"`
@@ -1917,13 +1893,12 @@ func Identity(ctx context.Context, env httpx.Env, keys Keys, at Endpoint) (strin
 		return "", err
 	}
 	if parsed.Arn == "" {
-		return "", errors.New("AWS answered without saying who these credentials belong to.")
+		return "", errors.New("AWS GetCallerIdentity returned an empty ARN.")
 	}
 	return parsed.Arn, nil
 }
 
-// Names of the profiles of the shared config and credentials files, those the variables name or else those in ~/.aws, in order of the
-// alphabet. None when neither can be read
+// SharedProfiles returns sorted profile names from the shared AWS config and credentials files, or nil on error.
 func SharedProfiles(getenv func(string) string) []string {
 	shared, err := load(getenv("AWS_CONFIG_FILE"), getenv("AWS_SHARED_CREDENTIALS_FILE"), getenv)
 	if err != nil {

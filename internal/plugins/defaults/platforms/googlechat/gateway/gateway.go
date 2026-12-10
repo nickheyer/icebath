@@ -26,34 +26,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit keeps a message under Google Chat's documented 4,096 character limit for a message's text. The host splits a longer
-// reply into several messages.
+// messageLimit stays under Google Chat's 4,096-character limit; longer replies are split by the gateway.
 const messageLimit = 4000
 
-// Longest a call of Google's may take, and how long one read of the subscription waits for something to arrive
+// API request and Pub/Sub pull timeouts.
 const (
 	callLimit = 60 * time.Second
 	pullLimit = 2 * time.Minute
 )
 
-// Largest post of Google's that is read, and how many queued events one read takes
+// Maximum HTTP webhook payload size and Pub/Sub pull batch size.
 const (
 	maxPost   = 4 << 20
 	pullBatch = 20
 )
 
-// What the service account may do with its token, and what a user's sign-in lets the agent do as them
+// OAuth scopes for the service account and per-user file uploads.
 const (
 	botScopes = "https://www.googleapis.com/auth/chat.bot https://www.googleapis.com/auth/pubsub"
 	userScope = "https://www.googleapis.com/auth/chat.messages.create"
 )
 
-const hint = "You are in Google Chat. Bold, italic, struck text, code, blocks of code and links are shown. Headings become bold lines " +
-	"and tables are shown as a block of plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: " +
-	"it is sent as the user you answer once they allowed that by writing /setup-files, and a picture with a public address is " +
-	"shown without that."
+const hint = "You are in Google Chat. Bold, italic, strikethrough, inline code, code blocks, and links are supported. Headings render as bold lines " +
+	"and tables render as plain text blocks. Keep replies concise. To send a local file, put MEDIA:/absolute/path on its own line " +
+	"(requires the user to authorize uploads via /setup-files); public image URLs work without authorization."
 
-// Markdown as Google Chat shows it, whose links are written in angle brackets
+// Google Chat markdown dialect using <url|text> links.
 var dialect = func() markup.Dialect {
 	d := markup.Stars
 	d.Link = func(text, address string) string {
@@ -83,7 +81,7 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// The key of a service account as Google hands it out
+// Google Cloud service account JSON key fields.
 type serviceAccount struct {
 	Email    string `json:"client_email"`
 	Key      string `json:"private_key"`
@@ -92,7 +90,7 @@ type serviceAccount struct {
 	Project  string `json:"project_id"`
 }
 
-// A profile's Chat app
+// app manages a Google Chat connection.
 type app struct {
 	link                        *gateway.Link
 	account                     serviceAccount
@@ -103,30 +101,28 @@ type app struct {
 	clientID, clientSecret      string
 	authURL, tokenURL, tokenURI string
 	client                      *http.Client
-	// Token the app acts with as its service account
+	// Service account access token.
 	token *wire.Token
-	// Keys Google signs its posts with, by the address they are published at
+	// Public key caches keyed by JWKS path.
 	keys map[string]*wire.Keys
-	// Address of this computer Google's posts are taken on
+	// Local HTTP listener address for push webhooks.
 	address string
 
 	mu sync.Mutex
-	// Address of the user who wrote last in each chat, as whom a file for the chat is sent
+	// Last sender email per space, tried first when uploading files.
 	senders map[string]string
-	// Tokens of the people who allowed the agent to send files as them, by their addresses
+	// Per-user OAuth tokens keyed by email address.
 	users map[string]*wire.Token
-	// Sign-ins that were started and wait for the code Google gives the user
+	// Active PKCE OAuth flows keyed by user email.
 	pending map[string]signIn
 	stop    context.CancelFunc
 	done    chan struct{}
-	// The messages that say a reply is being written by chat, empty while one is posted, and what the bot does now in each chat, which
-	// such a message says in place of the thinking words
+	// Active placeholder message names and status text keyed by space and thread.
 	typing map[string]string
 	status map[string]string
 }
 
-// Reads the service account's key, signs the app in, which says whether Google takes the key, and starts reading the subscription or
-// taking Google's posts
+// connect authenticates the service account and starts Pub/Sub pulling and HTTP event handling.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	a := &app{link: link, api: strings.TrimRight(cfg.GetString(chatconfig.APIURL), "/"),
@@ -139,7 +135,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		tokenURL: cfg.GetString(chatconfig.TokenURL),
 		client:   link.Client(0), keys: map[string]*wire.Keys{}, senders: map[string]string{}, users: map[string]*wire.Token{},
 		pending: map[string]signIn{}, done: make(chan struct{}), typing: map[string]string{}, status: map[string]string{}}
-	// A choice of a card names what Google calls when it is pressed: the address of an app Google posts to, any name for one it queues for
+	// Card actions require the HTTP endpoint URL for push apps, or any identifier for Pub/Sub apps.
 	a.function = "icebath"
 	if strings.HasPrefix(a.audience, "https://") {
 		a.function = a.audience
@@ -151,17 +147,17 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	a.token = &wire.Token{Fetch: a.signIn}
 	if _, err := a.token.Get(ctx); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status/100 == 4 {
-			return nil, fmt.Errorf("Google does not take the service account's key: %s. Make a new key and put it into Service account in "+
+			return nil, fmt.Errorf("Google rejected the service account key: %s. Create a new key and update Service account in "+
 				"/settings google chat.", strs.Line(failed.Body))
 		}
-		return nil, fmt.Errorf("Google can't be reached to sign the app in: %w. Check that this computer reaches the internet.", err)
+		return nil, fmt.Errorf("Unable to reach Google to authenticate the app: %w. Check your internet connection.", err)
 	}
 	if name := strings.TrimSpace(cfg.GetString(chatconfig.Subscription)); name != "" {
 		a.subscription = name
 		if !strings.HasPrefix(name, "projects/") {
 			project := strs.Filled(strings.TrimSpace(cfg.GetString(chatconfig.Project)), a.account.Project)
 			if project == "" {
-				return nil, errors.New("The subscription is named by its short name and no project is known. Set Project in " +
+				return nil, errors.New("Subscription uses a short name without a project ID. Set Project in " +
 					"/settings google chat.")
 			}
 			a.subscription = "projects/" + project + "/subscriptions/" + name
@@ -188,52 +184,52 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return a, nil
 }
 
-// Why the subscription can't be read, in words that say what to do about it
+// unreadable formats an actionable error when reading the Pub/Sub subscription fails.
 func (a *app) unreadable(err error) error {
 	failed, ok := errors.AsType[*wire.Error](err)
 	switch {
 	case ok && failed.Status == http.StatusNotFound:
-		return fmt.Errorf("There is no Pub/Sub subscription %s. Check Subscription in /settings google chat.", a.subscription)
+		return fmt.Errorf("Pub/Sub subscription %s was not found. Check Subscription in /settings google chat.", a.subscription)
 	case ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusUnauthorized):
-		return fmt.Errorf("The service account %s may not read %s. Grant it the role Pub/Sub Subscriber on the subscription.",
+		return fmt.Errorf("Service account %s lacks permission to read %s. Grant it the Pub/Sub Subscriber role on the subscription.",
 			a.account.Email, a.subscription)
 	}
-	return fmt.Errorf("The subscription %s can't be read: %w. It is read again after a wait.", a.subscription, err)
+	return fmt.Errorf("Failed to read subscription %s: %w. Retrying after backoff.", a.subscription, err)
 }
 
-// Reads the key of the service account: the JSON itself, or the file the setting names
+// load parses the service account JSON key from raw JSON or a file path.
 func (a *app) load(value string) error {
 	value = strings.TrimSpace(value)
 	data := []byte(value)
 	if !strings.HasPrefix(value, "{") {
 		var err error
 		if data, err = os.ReadFile(fsx.ExpandHome(value)); err != nil {
-			return fmt.Errorf("The service account's key file can't be read: %w. Check Service account in /settings google chat.",
+			return fmt.Errorf("Unable to read the service account key file: %w. Check Service account in /settings google chat.",
 				err)
 		}
 	}
 	if err := json.Unmarshal(data, &a.account); err != nil || a.account.Email == "" || a.account.Key == "" {
-		return errors.New("The service account's key is not a Google service account JSON key. Download the key again as JSON.")
+		return errors.New("Invalid service account JSON key. Download a fresh JSON key from Google Cloud.")
 	}
 	block, _ := pem.Decode([]byte(a.account.Key))
 	if block == nil {
-		return errors.New("The service account's key has no private key.")
+		return errors.New("Service account key is missing a PEM private key.")
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		if parsed, err = x509.ParsePKCS1PrivateKey(block.Bytes); err != nil {
-			return errors.New("The service account's private key can't be read.")
+			return errors.New("Unable to parse the service account private key.")
 		}
 	}
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
-		return errors.New("The service account's private key type is not supported for Google signing.")
+		return errors.New("Unsupported service account private key type; an RSA key is required.")
 	}
 	a.key = key
 	return nil
 }
 
-// Asks Google for a token of the service account, against a claim the account's key signs
+// signIn exchanges a signed JWT assertion for a service account access token.
 func (a *app) signIn(ctx context.Context) (string, time.Duration, error) {
 	now := time.Now()
 	assertion, err := wire.Sign(wire.Claims{"iss": a.account.Email, "scope": botScopes, "aud": a.tokenURI, "iat": now.Unix(),
@@ -244,7 +240,7 @@ func (a *app) signIn(ctx context.Context) (string, time.Duration, error) {
 	return a.grant(ctx, a.tokenURI, url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {assertion}})
 }
 
-// Posts a form to an address of Google's that hands out tokens and gives the token with how long it is good for
+// grant posts an OAuth token request and returns the access token and its lifetime.
 func (a *app) grant(ctx context.Context, address string, form url.Values) (string, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -263,12 +259,12 @@ func (a *app) grant(ctx context.Context, address string, form url.Values) (strin
 	return granted.Token, time.Duration(granted.Seconds) * time.Second, nil
 }
 
-// Calls Google with the app's token, once more with a new token when Google no longer takes the one kept
+// call sends an authenticated API request using the app's service account token.
 func (a *app) call(ctx context.Context, method, address string, body, out any) error {
 	return a.as(ctx, a.token, method, address, body, out)
 }
 
-// Calls Google with a token, the app's or a user's
+// as sends an authenticated API request with the given token, refreshing once on 401.
 func (a *app) as(ctx context.Context, token *wire.Token, method, address string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -286,8 +282,7 @@ func (a *app) as(ctx context.Context, token *wire.Token, method, address string,
 	}
 }
 
-// Reads the subscription until the connection ends: each event is handled and then taken off the queue, and a read that fails is tried
-// again after a wait. A subscription that is gone, or that the app may no longer read, ends the connection
+// pull streams and acknowledges messages from the Pub/Sub subscription until canceled or access is lost.
 func (a *app) pull(ctx context.Context) {
 	defer close(a.done)
 	failed := 0
@@ -310,7 +305,7 @@ func (a *app) pull(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// A read that waited its whole time with nothing to hear is no failure
+		// Timeout with no messages is expected during long-polling.
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			if answer, ok := errors.AsType[*wire.Error](err); ok {
 				switch answer.Status {
@@ -323,7 +318,7 @@ func (a *app) pull(ctx context.Context) {
 			}
 			failed++
 			wait := wire.Backoff(failed, time.Minute)
-			a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The subscription could not be read")
+			a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Failed to pull Pub/Sub subscription")
 			if !wire.Sleep(ctx, wait) {
 				return
 			}
@@ -339,13 +334,13 @@ func (a *app) pull(ctx context.Context) {
 		}
 		if len(done) > 0 {
 			if err := a.call(ctx, http.MethodPost, a.pubsub+"/v1/"+a.subscription+":acknowledge", map[string]any{"ackIds": done}, nil); err != nil {
-				a.link.Log().Warn().Err(err).Msg("Events that were read could not be taken off the subscription")
+				a.link.Log().Warn().Err(err).Msg("Failed to acknowledge Pub/Sub messages")
 			}
 		}
 	}
 }
 
-// The keys published at an address of Google's
+// published returns the cached JWKS key set for path.
 func (a *app) published(path string) *wire.Keys {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -355,11 +350,10 @@ func (a *app) published(path string) *wire.Keys {
 	return a.keys[path]
 }
 
-// Checks the token a post carries: signed by Google as the service account Chat posts as, and meant for this app. An app set to name
-// its address gets a token of Google's sign-in that names the account, and one set to name its project a token the account signed itself
+// admit verifies the Google Chat bearer JWT against the expected signer and audience.
 func (a *app) admit(ctx context.Context, token string) error {
 	if token == "" {
-		return errors.New("the post has no token")
+		return errors.New("missing bearer token")
 	}
 	issuer := wire.Peek(token).Text("iss")
 	if issuer == a.signer {
@@ -368,12 +362,12 @@ func (a *app) admit(ctx context.Context, token string) error {
 			return err
 		}
 		if !claims.For(a.audience) {
-			return errors.New("the token is meant for another app")
+			return errors.New("token audience mismatch")
 		}
 		return nil
 	}
 	if issuer != "https://accounts.google.com" && issuer != "accounts.google.com" {
-		return errors.New("the token was not issued by Google")
+		return errors.New("token was not issued by Google")
 	}
 	claims, err := a.published("/oauth2/v3/certs").Verify(ctx, token)
 	if err != nil {
@@ -381,27 +375,26 @@ func (a *app) admit(ctx context.Context, token string) error {
 	}
 	verified, _ := claims["email_verified"].(bool)
 	if !claims.For(a.audience) || claims.Text("email") != a.signer || !verified {
-		return errors.New("the token is not Google Chat's for this app")
+		return errors.New("token is not authorized for this app")
 	}
 	return nil
 }
 
-// Takes one post of Google's, which must carry a token Google signed for this app. An app that reads its queue alone, with nobody
-// named that Google's posts are meant for, takes none
+// Posted handles an incoming Google Chat HTTP webhook request.
 func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 	if a.audience == "" {
-		http.Error(w, "This app reads Google's queue and does not accept posts.", http.StatusNotFound)
+		http.Error(w, "This app uses Pub/Sub and does not accept HTTP posts.", http.StatusNotFound)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost))
 	if err != nil || r.Method != http.MethodPost {
-		http.Error(w, "Google Chat posts here.", http.StatusBadRequest)
+		http.Error(w, "Method not allowed; send a POST request.", http.StatusBadRequest)
 		return
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
 	if err := a.admit(r.Context(), token); err != nil {
-		a.link.Log().Warn().Err(err).Msg("A post that was not Google Chat's was turned away")
-		http.Error(w, "The token is not Google Chat's for this app.", http.StatusUnauthorized)
+		a.link.Log().Warn().Err(err).Msg("Rejected unauthenticated Google Chat webhook request")
+		http.Error(w, "Invalid or unauthorized Google Chat bearer token.", http.StatusUnauthorized)
 		return
 	}
 	a.event(body)
@@ -409,7 +402,7 @@ func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "{}")
 }
 
-// The app as the account of its service it is signed in with, which no other app has
+// Identity returns the bot's service account identity.
 func (a *app) Identity() gateway.Person {
 	return gateway.Person{ID: a.account.Email, Name: a.account.Email, Bot: true}
 }

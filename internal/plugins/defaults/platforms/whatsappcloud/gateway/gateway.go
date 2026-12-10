@@ -22,8 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// WhatsApp's documented limits: 4,096 characters in a text message, 1,024 in a caption and in an interactive message's body, 3 reply
-// buttons, and 10 rows in a list. The host splits a longer reply into several messages.
+// WhatsApp Cloud API limits: 4,096 characters per text message, 1,024 per caption or interactive body, 3 reply buttons, and 10 list rows.
 const (
 	messageLimit = 4096
 	captionLimit = 1024
@@ -32,31 +31,27 @@ const (
 	mostRows     = 10
 )
 
-// Longest a call of the Graph API may take, and an upload
+// Request and media upload timeouts for Graph API calls.
 const (
 	callLimit   = 30 * time.Second
 	uploadLimit = 5 * time.Minute
 )
 
-// WhatsApp's documented limits for conversational commands: 30 commands, 32 characters in a name and 256 in a description. A description
-// can't be split, so a longer one is cut at the limit with "...".
+// WhatsApp Cloud API limits for conversational commands: 30 commands, 32-character names, and 256-character descriptions truncated with "...".
 const (
 	mostCommands = 30
 	commandName  = 32
 	commandAbout = 256
 )
 
-// How many times a call Meta turned away for now is made again, the longest wait before one that is sat out, a longer one failing the
-// call for the host to send again later, and the least wait once Meta said messages to one person came too fast, as it takes one
-// every six seconds
+// Retry limits and backoff constants for transient Graph API rate limits (including 6-second pair rate limit).
 const (
 	callTries   = 3
 	longestWait = 30 * time.Second
 	pairGap     = 6 * time.Second
 )
 
-// Largest post of Meta's that is read, how many people are known, how many messages are kept by their ids for the replies that answer
-// them, and how many ids of the messages of posts are known so a post Meta sends again is taken once
+// Webhook payload size cap and bounded cache sizes for contacts, message IDs, and deduplication.
 const (
 	maxPost  = 4 << 20
 	lastKept = 4096
@@ -64,40 +59,38 @@ const (
 	seenKept = 4096
 )
 
-// final lists the Graph API refusal codes that a retry can't fix: the number is not on WhatsApp, the user last wrote more than a day ago
-// so only a template can be sent, the user blocked the number, or WhatsApp does not accept the message type
+// final lists Graph API error codes that retrying cannot resolve (invalid number, expired 24-hour window, blocked, unsupported type).
 var final = map[int]bool{131026: true, 131047: true, 131049: true, 131051: true, 131021: true, 131030: true, 130472: true}
 
-// Codes of the Graph API's refusals that pass: too many calls of the app, of the business account or of the number, too many messages
-// to one person, and Meta's side down for a while
+// Transient Graph API error codes for rate limits and server errors.
 var busy = map[int]bool{4: true, 80007: true, 130429: true, 131056: true, 2: true, 131016: true, 133004: true}
 
-// Code of the refusal of any message but a template once a day passed since the user last wrote
+// Graph API error code indicating the 24-hour customer service window has expired.
 const lapsed = 131047
 
-// What a token Meta does not take is told as, as connecting and as sending
-var errToken = errors.New("Meta does not take the access token. Make a new one and put it into Access token in " +
+// Error returned when Meta rejects the configured access token.
+var errToken = errors.New("Meta rejected the access token. Generate a new one and update Access token in " +
 	"/settings whatsapp business.")
 
-// What the agent is told of writing on WhatsApp, by whether a template tells a person that a message waits for them to write again
+// hint returns the platform system prompt instructions, noting whether a re-engagement template is configured.
 func hint(template bool) string {
-	late := "A message sent later than that, such as a scheduled one, does not reach them."
+	late := "Messages sent outside that window (such as scheduled messages) will not be delivered."
 	if template {
-		late = "A message sent later than that, such as a scheduled one, waits for them to write again, and an approved template tells " +
-			"them that something waits."
+		late = "Messages sent outside that window (such as scheduled messages) are queued until they reply, and an approved template " +
+			"notifies them."
 	}
-	return "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's own marks: bold, italic, struck text, code and code " +
-		"blocks show, headings become bold lines, links are written out with their address, and tables are shown as a block of plain text. " +
-		"Keep replies short and conversational, because people read them on a phone. To send a file, put MEDIA:/absolute/path on its own " +
-		"line: images, audio and video show in the chat, with [[audio_as_voice]] an audio file is sent as a voice message, and other " +
-		"files arrive as documents. WhatsApp takes messages to a person only within a day of the last one they wrote. " + late
+	return "You are on WhatsApp. Standard Markdown is converted to WhatsApp formatting: bold, italic, strikethrough, inline code, and " +
+		"code blocks render; headings become bold lines; links include their URL; tables render as plain text blocks. Keep replies " +
+		"short and conversational for mobile reading. To send a file, put MEDIA:/absolute/path on its own line: images, audio, and video " +
+		"display inline, [[audio_as_voice]] sends audio as a voice message, and other files are sent as documents. WhatsApp delivers " +
+		"free-form messages only within 24 hours of the user's last message. " + late
 }
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:         cloudconfig.Name,
 		Title:        "WhatsApp Business",
-		About:        "A business number on Meta's Cloud API",
+		About:        "WhatsApp Business number on Meta Cloud API",
 		VoiceFormat:  "ogg",
 		Limit:        messageLimit,
 		Render:       func(markdown string) string { return markup.Render(markdown, markup.Stars) },
@@ -118,58 +111,54 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's number on the Cloud API
+// number manages a profile's WhatsApp Business Cloud API connection.
 type number struct {
 	link *gateway.Link
-	// Start of every call's address, the id of the number and the token calls carry
+	// Graph API base URL, phone number ID, and bearer token.
 	base, id, token string
 	secret, verify  string
 	client          *http.Client
-	// Id of the business account whose posts alone are taken, any account's when empty
+	// Optional WhatsApp Business account ID filter; empty accepts any WABA.
 	business string
-	// Template sent once a day passed since a person last wrote, the code of its language, and whether the start of the message that
-	// waits fills its variable
+	// Re-engagement template name, language code, and whether to include queued reply text in its variable.
 	template, language string
 	fills              bool
-	// A message shows a preview of the first link in it
+	// Enable URL link previews in outgoing text messages.
 	previews bool
-	// Address of this computer Meta's posts are taken on, the path they are posted to, and the path that answers whether they are taken
+	// Webhook listener address, webhook path, and health check path.
 	address, path, health string
 
 	mu sync.Mutex
-	// The number as people see it, digits alone, and the name WhatsApp shows for it
+	// Digits-only display phone number and verified business name.
 	display, name string
-	// People who wrote to the number, by their numbers
+	// Known senders keyed by phone number.
 	people map[string]*writer
-	// Messages kept a while by their ids, the ids oldest first, and how many messages the number posted, which orders them (receive.go)
+	// Bounded FIFO cache of recent incoming and outgoing messages for quotes and retries.
 	said  map[string]*kept
 	ids   []string
 	order int64
-	// Ids of the messages of posts seen lately, the ids oldest first
+	// Bounded deduplication cache of recently processed incoming message IDs.
 	seen  map[string]bool
 	posts []string
-	// Messages that wait for each person to write again, and the people whose waiting messages are being posted now, each with what is
-	// closed once they all went (send.go)
+	// Queued messages waiting for 24-hour window re-engagement and active flush completion channels.
 	held     map[string][]pending
 	flushing map[string]chan struct{}
-	// How many messages of people were handed on, how many came again, and how many posts were refused for their signature
+	// Counters for accepted messages, deduplicated webhook retries, and rejected signatures.
 	accepted, duplicates, forged int
-	// The connection is closing, so no more waiting messages begin to be posted
+	// Prevents starting new flushes once Close begins.
 	closed bool
-	// Writes the messages that wait one after another, so the last written is the last kept
+	// Serializes writes to the queued-messages file.
 	saving sync.Mutex
-	// Postings of the messages that waited for people and of the templates that tell people something waits, which Close waits for so
-	// what did not go is kept
+	// Tracks active queue flushes and template sends so Close waits for completion.
 	flushes sync.WaitGroup
 }
 
-// What is known of a user who wrote to the number: what they are called, and their last message, which telling them the number is
-// writing marks as read
+// writer tracks a sender's display name and most recent message ID for read receipts.
 type writer struct {
 	name, last string
 }
 
-// Checks the token against the number and takes Meta's posts on the address the settings name
+// connect verifies the Graph API credentials and starts the webhook HTTP server.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	n := &number{link: link, id: strings.TrimSpace(cfg.GetString(cloudconfig.PhoneNumberID)),
@@ -189,7 +178,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		return nil, err
 	}
 	if n.health == n.path {
-		return nil, fmt.Errorf("Webhook path and Health path are both %s, so one of them would never be reached. Give each its own path "+
+		return nil, fmt.Errorf("Webhook path and Health path are both set to %s, so one would be unreachable. Use distinct paths "+
 			"in /settings whatsapp business.", n.path)
 	}
 	var found struct {
@@ -202,60 +191,58 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		case ok && refused.untrusted():
 			return nil, errToken
 		case ok && refused.Code == 100:
-			// A phone number put in place of the id of the number is the usual mistake
-			return nil, fmt.Errorf("Meta does not know a number with the id %s that the access token reaches. Put the id shown below the phone "+
-				"number on your Meta app's API Setup page into Number id in /settings whatsapp business.", n.id)
+			// Common error: entering the phone number instead of the Graph API phone number ID.
+			return nil, fmt.Errorf("Meta could not find phone number ID %s with this access token. Enter the ID shown below the phone "+
+				"number on your Meta app's API Setup page in Number ID under /settings whatsapp business.", n.id)
 		case ok && refused.passes() && refused.Wait > longestWait:
-			// Meta asked for a longer wait than a call sits out, so the next try waits as long
-			waited := fmt.Errorf("Meta asked WhatsApp Business to wait before it calls again. %s", strs.Full(err.Error()))
+			// Back off via gateway.Later when Meta requests a wait longer than callTries covers.
+			waited := fmt.Errorf("Meta asked WhatsApp Business to wait before retrying. %s", strs.Full(err.Error()))
 			return nil, &gateway.Later{Err: waited, Until: time.Now().Add(refused.Wait)}
 		}
 		return nil, err
 	}
 	n.display, n.name = digits(found.Display), strings.TrimSpace(found.Name)
-	// Messages that waited for people to write again when the number was connected last still wait
+	// Restore any messages queued for re-engagement across restarts.
 	n.load()
 	if n.address, err = link.Serve(cfg.GetString(cloudconfig.WebhookListen), link.Written(cloudconfig.WebhookListen),
 		http.HandlerFunc(n.serve)); err != nil {
 		return nil, err
 	}
-	// Meta's posts are taken only once both words that prove them are set, which the user is told until they are
+	// Warn until both App secret and Verify token are configured so webhook signatures can be verified.
 	switch {
 	case n.secret == "" && n.verify == "":
-		link.Tell("WhatsApp Business does not accept messages until App secret and Verify token are set in /settings whatsapp business.")
+		link.Tell("WhatsApp Business cannot accept messages until App secret and Verify token are set in /settings whatsapp business.")
 	case n.secret == "":
-		link.Tell("WhatsApp Business does not accept messages until App secret is set in /settings whatsapp business.")
+		link.Tell("WhatsApp Business cannot accept messages until App secret is set in /settings whatsapp business.")
 	case !secretLike(n.secret):
-		link.Tell("App secret in /settings whatsapp business is not a Meta app secret, which has 32 digits and letters from a to f, so " +
-			"Meta's posts are not accepted. Copy it again from your Meta app's App settings, Basic.")
+		link.Tell("App secret in /settings whatsapp business is not a valid 32-character hex Meta app secret, so incoming webhooks are " +
+			"rejected. Copy it again from your Meta app's App settings > Basic.")
 	case n.verify == "":
-		link.Tell("Meta can't set up the WhatsApp Business address until Verify token is set in /settings whatsapp business.")
+		link.Tell("Meta cannot verify the WhatsApp Business webhook until Verify token is set in /settings whatsapp business.")
 	default:
 		link.Tell("")
 	}
 	return n, nil
 }
 
-// Whether the text reads as the secret of a Meta app: 32 hex digits, in either case
+// secretLike reports whether secret looks like a 32-character hexadecimal Meta app secret.
 func secretLike(secret string) bool {
 	return len(secret) == 32 && strings.IndexFunc(strings.ToLower(secret), func(r rune) bool {
 		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
 	}) < 0
 }
 
-// pathOf gives the address path a setting has. A value that is not a valid path is an error that names the setting and gives the
-// default path as an example
+// pathOf validates a relative URL path setting and returns an error naming the setting and default example if invalid.
 func pathOf(value, example, title string) (string, error) {
 	parsed, err := url.Parse(value)
 	if err != nil || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", fmt.Errorf("%q is not a valid path, so WhatsApp Business does not accept posts. Write %s in /settings whatsapp business "+
-			"as a path such as %s.", value, title, example)
+		return "", fmt.Errorf("%q is not a valid path, so WhatsApp Business cannot accept webhooks. Set %s in /settings whatsapp business "+
+			"to a path such as %s.", value, title, example)
 	}
 	return parsed.Path, nil
 }
 
-// Takes what arrives at the address of this computer: Meta's posts at the webhook path, and at the health path the question whether
-// they are taken, which a tunnel or a proxy in front of the address asks
+// serve dispatches webhook and health check requests on the local listener.
 func (n *number) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case n.path:
@@ -267,11 +254,11 @@ func (n *number) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Answers whether Meta's posts are taken here: what the number needs for them, and how many were taken, came again or were forged
+// healthy returns webhook readiness and message counters for local health checks.
 func (n *number) healthy(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "The address's health check uses GET.", http.StatusMethodNotAllowed)
+		http.Error(w, "Health checks require GET or HEAD.", http.StatusMethodNotAllowed)
 		return
 	}
 	n.mu.Lock()
@@ -287,8 +274,7 @@ func (n *number) healthy(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(health)
 }
 
-// Waits for what is being posted of the messages that waited for people and of the templates that tell of them, which stops as the
-// connection ends and keeps what did not go
+// Close waits for active queue flushes and template sends to finish, preserving unsent queued messages.
 func (n *number) Close() error {
 	n.mu.Lock()
 	n.closed = true
@@ -298,7 +284,7 @@ func (n *number) Close() error {
 	return nil
 }
 
-// The number as WhatsApp knows it: its id, the name WhatsApp shows for it and the phone number people write to
+// Identity returns the WhatsApp Business number's bot identity.
 func (n *number) Identity() gateway.Person {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -311,12 +297,11 @@ func (n *number) Identity() gateway.Person {
 	return person
 }
 
-// What WhatsApp tells of a chat, which is one user's: the user of the number, by the name they last wrote under, otherwise the number
+// Describe returns chat metadata for a recipient phone number, using the cached contact name if known.
 func (n *number) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	id = recipient(id)
 	if id == "" {
-		return gateway.Chat{}, gateway.Refuse(errors.New("A WhatsApp chat is addressed by the user's phone number, with the " +
-			"country code."))
+		return gateway.Chat{}, gateway.Refuse(errors.New("A WhatsApp chat requires the user's phone number with country code."))
 	}
 	chat := gateway.Chat{ID: id, Kind: gateway.Direct, Title: id}
 	if digits(id) == id {
@@ -330,8 +315,7 @@ func (n *number) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return chat, nil
 }
 
-// Lists the commands a user may run as those WhatsApp shows once a slash is typed in the chat with the number: as many as it shows,
-// each name that fits it, with what the command does. One picked there arrives as a message that is the command with its slash
+// Menu registers slash commands with WhatsApp conversational automation within platform limits.
 func (n *number) Menu(ctx context.Context, commands []gateway.Command) error {
 	listed := []map[string]any{}
 	for _, command := range commands {
@@ -347,8 +331,7 @@ func (n *number) Menu(ctx context.Context, commands []gateway.Command) error {
 	return n.call(ctx, http.MethodPost, "/"+n.id+"/conversational_automation", map[string]any{"commands": listed}, nil)
 }
 
-// The user a chat names as WhatsApp takes them: a phone number written with a plus, spaces, dashes, dots or brackets as its digits
-// alone, any other id as it is
+// recipient normalizes a formatted phone number to bare digits, leaving non-numeric IDs unchanged.
 func recipient(id string) string {
 	id = strings.TrimSpace(id)
 	if bare := strings.NewReplacer("+", "", " ", "", "-", "", ".", "", "(", "", ")", "").Replace(id); bare != "" && digits(bare) == bare {
@@ -357,7 +340,7 @@ func recipient(id string) string {
 	return id
 }
 
-// The digits of the text, in their order
+// digits extracts ASCII digits from text.
 func digits(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
@@ -367,30 +350,30 @@ func digits(text string) string {
 	}, text)
 }
 
-// A call the Graph API refused
+// refusal represents a Graph API error response.
 type refusal struct {
 	Status  int
 	Code    int
 	Message string
-	// How long Meta asked to be left alone, zero when it named no wait
+	// Retry delay requested by Meta, if any.
 	Wait time.Duration
 }
 
 func (r *refusal) Error() string {
-	return fmt.Sprintf("WhatsApp refused it: %s", strs.Filled(r.Message, strconv.Itoa(r.Status)))
+	return fmt.Sprintf("WhatsApp rejected the request: %s", strs.Filled(r.Message, strconv.Itoa(r.Status)))
 }
 
-// Whether the refusal passes, so the call may well work when it is made again: Meta turned it away as too many came, or failed on its side
+// passes reports whether the refusal is transient (rate limit or 5xx) and eligible for retry.
 func (r *refusal) passes() bool {
 	return !final[r.Code] && (busy[r.Code] || r.Status == http.StatusTooManyRequests || r.Status >= 500)
 }
 
-// Whether Meta does not take the token the call carried, as it was made again or taken away
+// untrusted reports whether Meta rejected the access token.
 func (r *refusal) untrusted() bool {
 	return r.Code == 190 || r.Status == http.StatusUnauthorized
 }
 
-// Headers every call of the Graph API carries: the token
+// header returns the Bearer authorization header for Graph API requests.
 func (n *number) header() http.Header {
 	return http.Header{"Authorization": {"Bearer " + n.token}}
 }
@@ -402,8 +385,7 @@ func (n *number) call(ctx context.Context, method, path string, body, out any) e
 	})
 }
 
-// Makes a call of the Graph API, each try within the limit, and makes it again a few times while Meta turns it away for now: after the wait
-// Meta asks for, otherwise one that doubles from two seconds, as long as that wait is short. The failure as what the Graph API said of it
+// again executes a Graph API call with retries and backoff on transient errors.
 func (n *number) again(ctx context.Context, limit time.Duration, call func(ctx context.Context) error) error {
 	for try := 1; ; try++ {
 		bounded, cancel := context.WithTimeout(ctx, limit)
@@ -424,14 +406,14 @@ func (n *number) again(ctx context.Context, limit time.Duration, call func(ctx c
 			return err
 		}
 		n.link.Log().Debug().Int("code", failed.Code).Int("status", failed.Status).Dur("wait", wait).
-			Msg("WhatsApp turned a call away for now, so it is made again")
+			Msg("WhatsApp rate-limited request; retrying")
 		if !wire.Sleep(ctx, wait) {
 			return err
 		}
 	}
 }
 
-// The failure as what the Graph API said of it, one no later try mends wrapped so the host gives the message up
+// refused parses a Graph API error body and marks permanent errors with gateway.Refuse.
 func refused(err error) error {
 	failed, ok := errors.AsType[*wire.Error](err)
 	if !ok {
@@ -455,23 +437,22 @@ func refused(err error) error {
 	return out
 }
 
-// Reads the bytes of a file a user sent or the number posted: the Graph API names where they are, and hands them out to the token
-// alone. A read the address turned away tells its status, so the host reads again where that may pass
+// Fetch resolves a WhatsApp media ID to its download URL and streams the file with Bearer authentication.
 func (n *number) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var found struct {
 		URL string `json:"url"`
 	}
-	// An id of the Graph API is letters and digits alone, so nothing a message names can reach another part of it
+	// Restrict file IDs to safe characters to prevent path traversal on the Graph API request.
 	if file.ID == "" || strings.IndexFunc(file.ID, func(r rune) bool {
 		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r == '-')
 	}) >= 0 {
-		return nil, gateway.Refuse(fmt.Errorf("%q is not a WhatsApp file id.", file.ID))
+		return nil, gateway.Refuse(fmt.Errorf("%q is not a valid WhatsApp file ID.", file.ID))
 	}
 	if err := n.call(ctx, http.MethodGet, "/"+file.ID, nil, &found); err != nil {
 		return nil, err
 	}
 	if found.URL == "" {
-		return nil, errors.New("WhatsApp did not return an address for the file.")
+		return nil, errors.New("WhatsApp did not return a download URL for the file.")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, found.URL, nil)
 	if err != nil {
@@ -484,8 +465,8 @@ func (n *number) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, e
 	}
 	if response.StatusCode/100 != 2 {
 		response.Body.Close()
-		// The address carries what lets it be read in its query, which the failure leaves out
-		address := "the address WhatsApp named"
+		// Strip query parameters from the URL so short-lived auth tokens are not logged.
+		address := "the WhatsApp download URL"
 		if parsed, err := url.Parse(found.URL); err == nil {
 			parsed.User, parsed.RawQuery, parsed.Fragment = nil, "", ""
 			address = parsed.String()

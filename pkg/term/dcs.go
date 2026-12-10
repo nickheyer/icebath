@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Carries out a device control string
+// dcs dispatches a Device Control String sequence.
 func (e *Emulator) dcs(cmd ansi.Cmd, params ansi.Params, data []byte) {
 	e.joiner = false
 	inter, final := cmd.Intermediate(), cmd.Final()
@@ -27,7 +27,7 @@ func (e *Emulator) dcs(cmd ansi.Cmd, params ansi.Params, data []byte) {
 	}
 }
 
-// Answers a status string request for the pen, the regions, the cursor style or the protection
+// requestStatus responds to a DECRQSS status string query.
 func (e *Emulator) requestStatus(what string) {
 	s := e.scr
 	var value string
@@ -75,7 +75,7 @@ func (e *Emulator) requestStatus(what string) {
 	e.reply("\x1bP1$r" + value + "\x1b\\")
 }
 
-// Terminfo capabilities answered to XTGETTCAP, the keys as the legacy encoder sends them
+// termcaps maps terminfo capability names for XTGETTCAP responses.
 var termcaps = map[string]string{
 	"TN": "xterm-256color", "name": "xterm-256color", "Co": "256", "colors": "256", "RGB": "8/8/8", "Tc": "", "Su": "", "Smulx": "\x1b[4:%p1%dm",
 	"setrgbf": "\x1b[38:2:%p1%d:%p2%d:%p3%dm", "setrgbb": "\x1b[48:2:%p1%d:%p2%d:%p3%dm",
@@ -88,7 +88,7 @@ var termcaps = map[string]string{
 	"kmous": "\x1b[M", "XM": "\x1b[?1006;1000%?%p1%{1}%=%th%el%;", "Ms": "\x1b]52;%p1%s;%p2%s\x07", "fullkbd": "",
 }
 
-// Answers a termcap query naming capabilities in hex, each known one with its value and the rest as invalid
+// termcap responds to an XTGETTCAP query with hex-encoded capability values.
 func (e *Emulator) termcap(query string) {
 	for _, name := range strings.Split(query, ";") {
 		raw, err := hex.DecodeString(name)

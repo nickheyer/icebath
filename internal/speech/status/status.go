@@ -18,8 +18,7 @@ func Register(host *status.Status, sp *speech.Speech) {
 	host.Register(report{speech: sp})
 }
 
-// The voice the agent reads with, the recognizer that hears the user and the wake word, in the full report: each with whether it can
-// work as the profile has it set up
+// Sections reports voice, recognizer, and wake word status in the full status output.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -27,32 +26,32 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	job := r.speech.Job(cfg)
 	name := cfg.GetString(speechconfig.TTSProvider)
-	voice := status.Row{Label: "Voice", Value: name, Mark: status.Bad, Notes: []string{"This icebath has no voice with that name."}}
+	voice := status.Row{Label: "Voice", Value: name, Mark: status.Bad, Notes: []string{"Unrecognized voice name."}}
 	if found, ok := r.speech.Voice(cfg, name); ok {
 		voice = status.Row{Label: "Voice", Value: found.Title, Mark: status.Good}
 		if found.Ready != nil && !found.Ready(job) {
 			voice.Value, voice.Mark = found.Title+", not ready", status.Warn
-			voice.Notes = []string{"It lacks its key or its engine. Set it up in /voice."}
+			voice.Notes = []string{"Missing API key or engine. Configure it in /voice."}
 		}
 	}
 	if cfg.GetBool(speechconfig.SpeakReplies) {
 		replies := "Read aloud"
 		if cfg.GetString(speechconfig.SpeakScope) == speechconfig.ScopeVoiceOnly {
-			replies = "Read aloud, in chats only the replies to voice"
+			replies = "Read aloud, voice replies only in chats"
 		}
 		voice.Rows = append(voice.Rows, status.Row{Label: "Replies", Value: replies})
 	}
 	hearing := status.Row{Label: "Recognizer", Value: "Turned off", Mark: status.Off}
 	if cfg.GetBool(speechconfig.STTEnabled) {
-		// The recognizer that hears now, Automatic resolved to the service it stands for
+		// Resolve Automatic to the active recognizer.
 		heard := job.Recognition(ctx)
 		switch h := heard.Hindrance; {
 		case h == nil:
 			hearing = status.Row{Label: "Recognizer", Value: heard.Recognizer.Title, Mark: status.Good}
 		case heard.Recognizer.Name == "" && heard.Chosen != "":
-			hearing = status.Row{Label: "Recognizer", Value: heard.Chosen, Mark: status.Bad, Notes: []string{"This icebath has no recognizer with that name."}}
+			hearing = status.Row{Label: "Recognizer", Value: heard.Chosen, Mark: status.Bad, Notes: []string{"Unrecognized recognizer name."}}
 		case heard.Recognizer.Name == "":
-			hearing = status.Row{Label: "Recognizer", Value: "None ready", Mark: status.Bad, Notes: []string{"Set one up in /voice."}}
+			hearing = status.Row{Label: "Recognizer", Value: "None ready", Mark: status.Bad, Notes: []string{"Configure a recognizer in /voice."}}
 		default:
 			hearing = status.Row{Label: "Recognizer", Value: heard.Recognizer.Title, Mark: status.Warn,
 				Notes: []string{strs.Full(cmp.Or(heard.Standing.Missing, h.Sentence()))}}
@@ -64,7 +63,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			Mark: status.Good}
 		if provider := cfg.GetString(speechconfig.WakeProvider); provider != speechconfig.AutoWake {
 			if engine, ok := r.speech.Engine(cfg, provider); ok {
-				wake.Value += ", heard by " + engine.Title
+				wake.Value += " (" + engine.Title + ")"
 			}
 		}
 	}

@@ -13,18 +13,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The steps below are the shared transaction steps of the runtime authority: the epoch fence, the session and admission row reads, the
-// steering transfer, the queued replacement binding, the mutation receipt replay, the worker assignment checks, the tombstone reads and
-// the exact retry of an input to a deleted session. Each runs inside the transaction of the verb that calls it, and its refusals are
-// errors from package fault
+// Shared transaction helpers for runtime authority checks: epoch fencing, admission/session lookups,
+// steer transfers, replacement bindings, receipt replay, worker assignments, and retired-session retries.
+// Each runs within the caller's transaction and returns errors from package fault.
 
-// earnsFences gives the store the Fences capability, because every fenced verb checks the epoch inside its write transaction
+// earnsFences marks store as implementing Fences.
 func (*store) earnsFences() {}
 
-// fence refuses a write that carries an epoch this process does not hold, with a *fault.Stale of kind stale_epoch: an epoch no process
-// began on the file, an epoch that was retired, or the epoch of another process. A fenced verb runs it inside its write transaction and
-// then runs check for each session it writes, so the epoch and the owner of the session agree. A read that answers only an epoch holder
-// runs it on its read connection
+// fence rejects writes if the epoch is unknown, retired, or owned by another process, returning *fault.Stale (stale_epoch).
+// Fenced verbs check this inside the transaction alongside per-session ownership, and fenced reads check it on the read connection.
 func (s *store) fence(ctx context.Context, q querier, epoch authority.Epoch) error {
 	var holder string
 	var retired sql.NullFloat64
@@ -34,21 +31,19 @@ func (s *store) fence(ctx context.Context, q querier, epoch authority.Epoch) err
 	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return stale("no process began this epoch on the session store")
+		return stale("epoch not registered on session store")
 	case err != nil:
 		return err
 	case retired.Valid:
-		return stale("the epoch was retired")
+		return stale("epoch was retired")
 	case holder != s.self():
-		return stale("another process holds the epoch")
+		return stale("epoch owned by another process")
 	}
 	return nil
 }
 
-// typed returns err in its authority class when err is a plain refusal of the shared steps or of a body they run: a fence reason becomes a
-// *fault.Stale, unknown_execution a *fault.UnknownExecution for the session, and permission_denied a *fault.ProofRejected, each with the
-// field and the detail of the refusal. An error already typed, every other refusal and every store failure come back unchanged. A verb of
-// the runtime authority returns typed(err, session) for the session it acts on
+// typed converts raw *fault.Refusal authority codes into typed fault errors (*fault.Stale, *fault.UnknownExecution,
+// or *fault.ProofRejected), leaving already-typed errors and storage errors unchanged.
 func typed(err error, session string) error {
 	refusal, ok := err.(*fault.Refusal)
 	if !ok {
@@ -65,48 +60,45 @@ func typed(err error, session string) error {
 	return err
 }
 
-// runtimeOf returns the revision and the turn generation of the session, and a not_found refusal when the store has no such session
+// runtimeOf returns the session's runtime revision and turn generation, or a not_found refusal if missing.
 func runtimeOf(ctx context.Context, q querier, id string) (authority.Revision, authority.Generation, error) {
 	var revision, generation int64
 	err := q.QueryRowContext(ctx, `SELECT runtime_revision, runtime_generation FROM sessions WHERE id = ?`, id).Scan(&revision, &generation)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, fault.Refuse(fault.ReasonNotFound, "session_id", "no session has this id")
+		return 0, 0, fault.Refuse(fault.ReasonNotFound, "session_id", "session not found")
 	}
 	return authority.Revision(revision), authority.Generation(generation), err
 }
 
-// ledgerRow is one input on the admission ledger as the shared steps read it: a live row of admissions, or the tombstone that a delete
-// left in retired_admissions of a settled input of the deleted session. A tombstone reads as a terminal input with an empty payload, no
-// lineage, a compacted result and its retirement time
+// ledgerRow represents a live row in admissions or a retired tombstone in retired_admissions.
 type ledgerRow struct {
 	Seq       int64
 	ID        string
 	Request   string
 	Principal authority.Principal
 	Session   string
-	// Lineage and Payload are the stored JSON texts: the sessions the input ran through, oldest first, and the input itself
+	// Lineage and Payload store raw JSON for traversed session IDs (oldest first) and admission payload.
 	Lineage, Payload string
 	Digest           string
 	Intent           string
 	Status           string
-	// Outcome is empty until the input settles
+	// Outcome is empty until settlement.
 	Outcome string
-	// Epoch and Generation are the fence of the turn that took the input, each NULL until a claim sets it
+	// Epoch and Generation identify the claiming turn, or NULL while queued.
 	Epoch, Generation sql.NullInt64
-	// Created is 0 for a tombstone
+	// Created is 0 for tombstones.
 	Created  float64
 	Started  sql.NullFloat64
 	Attempts int64
 	Result   sql.NullString
 	Settled  sql.NullFloat64
-	// Compacted is set once a compaction pass visited the settled input: its stored result lost its transcript copies, or it had no stored
-	// result or none that decodes
+	// Compacted is true once compaction pruned result transcript copies or when no decodable result exists.
 	Compacted bool
-	// Retired is when a delete moved the input to the tombstones, and 0 for a live row
+	// Retired is the retirement timestamp for tombstones, or 0 for live rows.
 	Retired float64
 }
 
-// ledgerColumns and tombstoneColumns select a live row of admissions and a row of retired_admissions in the order scanLedger reads
+// ledgerColumns and tombstoneColumns select matching column projections for scanLedger.
 const (
 	ledgerColumns = `seq, admission_id, request_id, principal_id, session_id, lineage_json, payload_json, payload_digest, intent, status,
 	COALESCE(outcome, ''), owner_epoch, generation, created_at, started_at, attempts, result_json, settled_at, compacted, 0`
@@ -114,7 +106,7 @@ const (
 	COALESCE(outcome, ''), owner_epoch, generation, 0, NULL, 0, result_json, NULL, 1, retired_at`
 )
 
-// scanLedger reads one row that ledgerColumns or tombstoneColumns selected
+// scanLedger scans a row projected by ledgerColumns or tombstoneColumns.
 func scanLedger(scan func(dest ...any) error) (ledgerRow, error) {
 	var r ledgerRow
 	var principal string
@@ -124,18 +116,16 @@ func scanLedger(scan func(dest ...any) error) (ledgerRow, error) {
 	return r, err
 }
 
-// admission returns the row as callers read it, with the stored payload read back the way a digest reads it, so an int stays an int and
-// a lone surrogate stays. A stored payload that is not a JSON object, and a stored intent or status outside the words the ledger writes,
-// are refused as storage_unavailable
+// admission decodes a ledgerRow into an authority.Admission using loose JSON decoding to preserve integer and surrogate forms.
 func (r ledgerRow) admission() (authority.Admission, error) {
 	value, err := jsonx.DecodeLoose([]byte(r.Payload))
 	payload, object := value.(*jsonx.Object)
 	if err != nil || !object {
-		return authority.Admission{}, fault.Refuse(fault.ReasonStorageUnavailable, "payload_json", "the stored payload of an input is not a JSON object")
+		return authority.Admission{}, fault.Refuse(fault.ReasonStorageUnavailable, "payload_json", "stored admission payload is not a JSON object")
 	}
 	if authority.AdmissionIntent(r.Intent).Check() != nil || authority.AdmissionStatus(r.Status).Check() != nil {
 		return authority.Admission{}, fault.Refuse(fault.ReasonStorageUnavailable, "status",
-			"the stored intent or status of an input is not one the ledger writes")
+			"stored admission intent or status is invalid")
 	}
 	a := authority.Admission{
 		Seq:        r.Seq,
@@ -166,16 +156,16 @@ func (r ledgerRow) admission() (authority.Admission, error) {
 	return a, nil
 }
 
-// lineage returns the sessions the input ran through, oldest first
+// lineage decodes the session IDs traversed by the admission in chronological order.
 func (r ledgerRow) lineage() ([]string, error) {
 	var ids []string
 	if err := json.Unmarshal([]byte(r.Lineage), &ids); err != nil {
-		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "lineage_json", "the stored lineage of an input is not a list of session ids")
+		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "lineage_json", "stored admission lineage is not a JSON session list")
 	}
 	return ids, nil
 }
 
-// admissionRow returns the input with the admission id: its live row, else the tombstone a delete left of it, else a not_found refusal
+// admissionRow loads a live admission or its retired tombstone by ID, returning not_found if neither exists.
 func admissionRow(ctx context.Context, q querier, id string) (ledgerRow, error) {
 	r, err := scanLedger(q.QueryRowContext(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE admission_id = ?`, id).Scan)
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -186,12 +176,12 @@ func admissionRow(ctx context.Context, q querier, id string) (ledgerRow, error) 
 	case err != nil:
 		return ledgerRow{}, err
 	case !found:
-		return ledgerRow{}, fault.Refuse(fault.ReasonNotFound, "admission_id", "no input has this admission id")
+		return ledgerRow{}, fault.Refuse(fault.ReasonNotFound, "admission_id", "admission not found")
 	}
 	return r, nil
 }
 
-// retiredAdmission returns the tombstone of the input with the admission id, and false when a delete left none
+// retiredAdmission loads a retired tombstone by admission ID, returning false if absent.
 func retiredAdmission(ctx context.Context, q querier, id string) (ledgerRow, bool, error) {
 	r, err := scanLedger(q.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM retired_admissions WHERE admission_id = ?`, id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -200,9 +190,8 @@ func retiredAdmission(ctx context.Context, q querier, id string) (ledgerRow, boo
 	return r, err == nil, err
 }
 
-// retireAdmissionWorkers ends the executions of the turn that took the settled input: those on the session the input was sent to and
-// those on the session its lineage reached last, where a reset or a summary moved the turn, at the generation of the input and the
-// epoch given. An execution that never wrote its finish has its descendants ended and its read receipts retired with it
+// retireAdmissionWorkers marks worker executions for the settled turn's original and final lineage sessions as terminal
+// and compacts any unfinished executions' descendants and receipts.
 func retireAdmissionWorkers(ctx context.Context, tx *sql.Tx, row ledgerRow, owner authority.Epoch) error {
 	lineage, err := row.lineage()
 	if err != nil {
@@ -231,15 +220,14 @@ func retireAdmissionWorkers(ctx context.Context, tx *sql.Tx, row ledgerRow, owne
 	return err
 }
 
-// cancelQueued settles the queued input as cancelled
+// cancelQueued settles a queued admission as cancelled.
 func cancelQueued(ctx context.Context, tx *sql.Tx, admission string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE admissions SET status = 'terminal', outcome = ?, settled_at = ? WHERE admission_id = ?`,
 		string(authority.OutcomeCancelled), now(), admission)
 	return err
 }
 
-// requeueTransfer returns a steering transfer that is still bound to the claim to its place in the queue, which its seq keeps, and
-// reports whether it did
+// requeueTransfer restores an undelivered steering admission bound to claim back to queued at its original seq.
 func requeueTransfer(ctx context.Context, tx *sql.Tx, admission string, claim authority.Fence) (bool, error) {
 	moved, err := tx.ExecContext(ctx, `UPDATE admissions SET status = 'queued', outcome = NULL, generation = NULL, settled_at = NULL
 		WHERE admission_id = ? AND status = 'terminal' AND outcome = ? AND owner_epoch = ? AND generation = ?`,
@@ -251,9 +239,8 @@ func requeueTransfer(ctx context.Context, tx *sql.Tx, admission string, claim au
 	return n == 1, err
 }
 
-// settleSteerTransfers settles the steering transfers bound to the claim, inside the write that settles the claim with the outcome.
-// Transfers holds each admission id with whether its text reached the agent of the claim. A delivered text settles steered when the
-// claim completed and interrupted under any other outcome, and is never replayed. A text that was not delivered returns to the queue
+// settleSteerTransfers settles steering admissions bound to claim: delivered transfers settle as steered (on completion)
+// or interrupted (otherwise), while undelivered transfers return to queued.
 func settleSteerTransfers(ctx context.Context, tx *sql.Tx, claim authority.Fence, transfers map[string]bool,
 	outcome authority.AdmissionOutcome) error {
 	settled := authority.OutcomeInterrupted
@@ -276,8 +263,7 @@ func settleSteerTransfers(ctx context.Context, tx *sql.Tx, claim authority.Fence
 	return nil
 }
 
-// replacementKey returns the state_meta key that binds a replacing input, by its sender, session and request id, to the queued input it
-// retired
+// replacementKey computes the state_meta key mapping a replacement request to the queued admission it replaced.
 func replacementKey(principal authority.Principal, session, request string) (string, error) {
 	digest, err := authority.Fingerprint(session, map[string]any{"principal": string(principal), "request": request})
 	if err != nil {
@@ -286,15 +272,15 @@ func replacementKey(principal authority.Principal, session, request string) (str
 	return replacementPrefix + digest, nil
 }
 
-// retireReplaced cancels the queued input that a replacing input takes the place of, inside the write that admits the replacement at
-// the end of the queue, and binds the replacement to it. An input that is no longer queued is refused as admission_started
+// retireReplaced cancels a still-queued admission being replaced and binds it to the replacement key,
+// failing with admission_started if already claimed or terminal.
 func retireReplaced(ctx context.Context, tx *sql.Tx, admission, binding string) error {
 	row, err := admissionRow(ctx, tx, admission)
 	if err != nil {
 		return err
 	}
 	if row.Status != "queued" {
-		return fault.Refuse(fault.ReasonAdmissionStarted, "admission_id", "the input to replace has left the queue")
+		return fault.Refuse(fault.ReasonAdmissionStarted, "admission_id", "admission to replace is no longer queued")
 	}
 	if err := cancelQueued(ctx, tx, admission); err != nil {
 		return err
@@ -302,21 +288,20 @@ func retireReplaced(ctx context.Context, tx *sql.Tx, admission, binding string) 
 	return setMeta(ctx, tx, binding, admission)
 }
 
-// checkReplaced refuses the exact replay of a replacement as admission_conflict unless the binding names the input it retired
+// checkReplaced verifies on replay that binding points to admission, failing with admission_conflict otherwise.
 func checkReplaced(ctx context.Context, q querier, admission, binding string) error {
 	bound, found, err := meta(ctx, q, binding)
 	switch {
 	case err != nil:
 		return err
 	case !found || bound != admission:
-		return fault.Refuse(fault.ReasonAdmissionConflict, "replacement", "this request id replaced another queued input")
+		return fault.Refuse(fault.ReasonAdmissionConflict, "replacement", "request ID already replaced a different queued admission")
 	}
 	return nil
 }
 
-// replayReceipt returns the stored result of the receipted change with the fingerprint, and false when no change with it committed. A
-// stored receipt is the JSON object {"digest": <digest of the change>, "result": <its result>}. A change with the same fingerprint and
-// another digest is another request under a spent request id, refused as admission_conflict
+// replayReceipt returns the stored mutation receipt for fingerprint if digest matches, failing with
+// admission_conflict when a different mutation reuses the same request ID.
 func replayReceipt(ctx context.Context, q querier, fingerprint, digest string) (json.RawMessage, bool, error) {
 	var stored string
 	err := q.QueryRowContext(ctx, `SELECT receipt_json FROM mutation_receipts WHERE fingerprint = ?`, fingerprint).Scan(&stored)
@@ -331,28 +316,27 @@ func replayReceipt(ctx context.Context, q querier, fingerprint, digest string) (
 		Result json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(stored), &receipt); err != nil {
-		return nil, false, fault.Refuse(fault.ReasonStorageUnavailable, "receipt_json", "a stored change receipt is not a JSON object")
+		return nil, false, fault.Refuse(fault.ReasonStorageUnavailable, "receipt_json", "stored mutation receipt is not a JSON object")
 	}
 	if receipt.Digest != digest {
-		return nil, false, fault.Refuse(fault.ReasonAdmissionConflict, "receipt", "this request id was already used for another change")
+		return nil, false, fault.Refuse(fault.ReasonAdmissionConflict, "receipt", "request ID was already used for a different mutation")
 	}
 	return receipt.Result, true, nil
 }
 
-// executionRow is a worker execution as the shared steps read it
+// executionRow stores worker_executions fields needed by shared authority checks.
 type executionRow struct {
 	ID, Session, Kind string
 	Epoch             authority.Epoch
 	Generation        authority.Generation
 	Status            string
-	// Digest is the digest of the adoption secret, which only the adoption proof reads and no answer carries
+	// Digest stores the adoption-secret hash verified only during proof checks.
 	Digest string
-	// Sequence is the place in the stream of the last receipt the execution committed
+	// Sequence is the last committed receipt stream sequence number.
 	Sequence int64
 }
 
-// workerAssignment returns the execution, refused as not_found when the store has none with the id, as permission_denied when it
-// belongs to another session, and as stale_generation when the generation is not the one of the execution and of its session
+// workerAssignment loads a worker execution and verifies its session and current turn generation.
 func workerAssignment(ctx context.Context, q querier, execution, session string, generation authority.Generation) (executionRow, error) {
 	var r executionRow
 	var epoch, turn int64
@@ -360,18 +344,18 @@ func workerAssignment(ctx context.Context, q querier, execution, session string,
 		FROM worker_executions WHERE execution_id = ?`, execution).Scan(&r.ID, &r.Session, &r.Kind, &epoch, &turn, &r.Status, &r.Digest, &r.Sequence)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return executionRow{}, fault.Refuse(fault.ReasonNotFound, "execution_id", "no execution has this id")
+		return executionRow{}, fault.Refuse(fault.ReasonNotFound, "execution_id", "execution not found")
 	case err != nil:
 		return executionRow{}, err
 	}
 	r.Epoch, r.Generation = authority.Epoch(epoch), authority.Generation(turn)
 	if r.Session != session {
 		return executionRow{}, &fault.ProofRejected{Entity: "execution", ID: execution, Field: "session_id",
-			Detail: "the execution belongs to another session"}
+			Detail: "execution belongs to another session"}
 	}
 	if r.Generation != generation {
 		return executionRow{}, &fault.Stale{Kind: fault.StaleGeneration, Entity: "execution", ID: execution, Field: "generation",
-			Detail: "the execution runs another turn"}
+			Detail: "execution belongs to another turn"}
 	}
 	_, current, err := runtimeOf(ctx, q, session)
 	if err != nil {
@@ -379,13 +363,13 @@ func workerAssignment(ctx context.Context, q querier, execution, session string,
 	}
 	if current != generation {
 		return executionRow{}, &fault.Stale{Kind: fault.StaleGeneration, Entity: "session", ID: session, Field: "generation",
-			Detail: "the session moved on to a newer turn"}
+			Detail: "session advanced to a newer turn"}
 	}
 	return r, nil
 }
 
-// linkedWorkerAdmission returns the input whose turn the claim runs on the session, with one of the statuses: an input sent to the
-// session, or one whose lineage reached it. It returns nil when no input matches, and refuses more than one as admission_conflict
+// linkedWorkerAdmission returns the admission matching claim and statuses on session or its lineage,
+// or nil if absent, failing with admission_conflict if multiple match.
 func linkedWorkerAdmission(ctx context.Context, q querier, session string, claim authority.Fence, statuses ...string) (*ledgerRow, error) {
 	args := append([]any{int64(claim.Generation), int64(claim.Epoch)}, strings2any(statuses)...)
 	args = append(args, session, session)
@@ -413,15 +397,11 @@ func linkedWorkerAdmission(ctx context.Context, q querier, session string, claim
 	case 1:
 		return &found[0], nil
 	}
-	return nil, fault.Refuse(fault.ReasonAdmissionConflict, "admission", "more than one input owns the turn of this execution")
+	return nil, fault.Refuse(fault.ReasonAdmissionConflict, "admission", "multiple admissions claim the same execution turn")
 }
 
-// retryRetired answers an input sent to a session that a delete retired, from the retired copy of the input, on one read under the
-// epoch fence. It runs Input.Prepare first, so the digest leaves out the client stamp as at admission. It returns nil when the session is
-// not retired, and the caller admits the input on the live session. For a retired session it returns the retired copy with the same
-// sender and request id, refuses as not_found when the delete kept none, and refuses with authority.AdmittedConflict when the kept input
-// had another payload or intent. It finds an identity and authorizes nothing: the caller checks the sender's grant before it runs, and
-// writes nothing on its answer
+// retryRetired looks up a retired-session tombstone matching in's principal, session, and request ID under the epoch fence.
+// It returns nil when the session is not retired, not_found when no matching tombstone exists, or authority.AdmittedConflict on digest mismatch.
 func (s *store) retryRetired(ctx context.Context, in authority.Input) (*authority.Admission, error) {
 	_, digest, err := in.Prepare()
 	if err != nil {
@@ -446,7 +426,7 @@ func (s *store) retryRetired(ctx context.Context, in authority.Input) (*authorit
 		AND request_id = ?`, string(in.Principal), in.Session, in.Request).Scan)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, fault.Refuse(fault.ReasonNotFound, "request_id", "the deleted session kept no input with this request id")
+		return nil, fault.Refuse(fault.ReasonNotFound, "request_id", "no tombstone found for request ID in retired session")
 	case err != nil:
 		return nil, err
 	case row.Digest != digest:

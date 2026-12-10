@@ -15,11 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a finding the user was told of goes untold again
+// remind is the minimum interval between repeated notifications for the same finding.
 const remind = 24 * time.Hour
 
-// Audits every profile whose settings ask for it once a long-lived server starts, in the background, and again every while its settings
-// say as long as the server runs: each finding that stands goes to the log, and the user on the profile is told of the serious ones
+// Start runs periodic background security audits for profiles with an audit interval configured.
 func (s *Security) Start(ctx context.Context) {
 	s.mu.Lock()
 	began := s.started
@@ -30,7 +29,7 @@ func (s *Security) Start(ctx context.Context) {
 	}
 	names, err := profile.Names(s.config)
 	if err != nil {
-		log.Warn().Err(err).Msg("The profiles could not be listed, so the security audit did not run")
+		log.Warn().Err(err).Msg("Failed to list profiles; background security audit disabled")
 		return
 	}
 	due := map[string]time.Time{}
@@ -51,7 +50,7 @@ func (s *Security) Start(ctx context.Context) {
 	}
 }
 
-// The soonest time a profile is due to be audited again. false when none is
+// soonest returns the earliest scheduled audit time in due.
 func soonest(due map[string]time.Time) (time.Time, bool) {
 	var next time.Time
 	for _, at := range due {
@@ -83,20 +82,19 @@ func (s *Security) round(ctx context.Context, due map[string]time.Time) {
 		}
 		report, err := s.Audit(ctx, cfg, Audit{})
 		if err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("The security audit could not keep its report")
+			log.Warn().Str("profile", name).Err(err).Msg("Failed to save security audit report")
 		}
 		s.said(cfg, report, logged)
 		due[name] = time.Now().Add(every)
 	}
 }
 
-// Says what the audit of a profile found: every finding that stands in the log, those every profile shares once a round, and the serious
-// ones the user on the profile was not told of within a day to that person
+// said logs open findings and notifies the user once per remind interval for findings meeting the notify threshold.
 func (s *Security) said(cfg *config.Config, report Report, logged map[string]bool) {
 	for _, check := range report.Checks {
 		if check.Failure != "" && !logged["failed:"+check.Name] {
 			logged["failed:"+check.Name] = check.Global
-			log.Warn().Str("profile", cfg.Profile()).Str("check", check.Name).Msg("A security audit check could not run: " + check.Failure)
+			log.Warn().Str("profile", cfg.Profile()).Str("check", check.Name).Msg("Security check failed: " + check.Failure)
 		}
 	}
 	standing := report.Standing()
@@ -134,17 +132,16 @@ func (s *Security) said(cfg *config.Config, report Report, logged map[string]boo
 		times[found.ID] = now
 	}
 	if err := tellingKept(cfg, times, now.Add(-remind)); err != nil {
-		log.Debug().Err(err).Msg("The security audit notice time could not be saved")
+		log.Debug().Err(err).Msg("Failed to save security notification timestamp")
 	}
 }
 
-// What the user is told of findings the audit came to on its own, the most serious first: what it is, how many more stand, and where to
-// see them all
+// Told formats a concise notification message for background audit findings.
 func Told(findings []Found, standing int) string {
 	first := slices.MaxFunc(findings, func(a, b Found) int { return int(a.Severity) - int(b.Severity) })
-	text := fmt.Sprintf("The security audit found that %s, which is %s.", strs.Lower(first.Title), first.Severity)
+	text := fmt.Sprintf("Security audit found a %s issue: %s.", first.Severity, strs.Lower(first.Title))
 	if more := standing - 1; more > 0 {
-		text += fmt.Sprintf(" It found %s besides.", strs.Count(more, "other thing"))
+		text += fmt.Sprintf(" %s also found.", strs.Count(more, "more issue"))
 	}
-	return text + " Type /security to see what to do about each."
+	return text + " Type /security to review remediation steps."
 }

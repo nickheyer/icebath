@@ -8,18 +8,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/vault"
 )
 
-// Pause between the keys of a retype, about a fast person's pace: a mask processes keystrokes as they arrive, so a value typed one
-// character at a time keeps what a bulk insert loses
+// typePerKey is the delay between keystrokes during key-by-key retyping so input masks can process each key.
 const typePerKey = 60 * time.Millisecond
 
-// The refusals of insertText that name a page move, by their code, as the error type and the words a fill reports
+// insertRefusals maps supervisor insertText movement error codes to tool error types and messages.
 var insertRefusals = map[string][2]string{
 	"session_changed": {"supervisor_required", movedWhileTyping},
 	"document_changed": {"page_navigated", "The page navigated after the focus check, before the value could be typed. Nothing further was " +
 		"typed. Retry once the page settles."},
 }
 
-// Whether two controls sit in the same form, formless ones together
+// sameForm reports whether two controls belong to the same form, or are both formless.
 func sameForm(a, b *int) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -27,11 +26,7 @@ func sameForm(a, b *int) bool {
 	return *a == *b
 }
 
-// The username, email or phone control of a login's identifier, none without an identifier. With a password field only a control of the
-// password's form is a candidate, a formless password taking only formless ones, so a newsletter or search box elsewhere is never the
-// identifier. The best classified candidate wins, and without one the single other text box of that form the classifier does not
-// exclude, since a framework's phone box often says nothing to score. On a step with no password field yet the best classified control
-// of the page takes it, formless first. A saved phone number reads back as tel, the one token that lets a mask regroup its digits
+// identifierFill selects the username, email, or phone control for a login identifier.
 func identifierFill(all []classified, raw []any, password []fill, identifier, kind string) []fill {
 	if identifier == "" {
 		return nil
@@ -52,8 +47,7 @@ func identifierFill(all []classified, raw []any, password []fill, identifier, ki
 			}
 		}
 	}
-	// A box enter_code would write a code into is not the identifier unless the page declares a login token on it: a code box of type
-	// tel would otherwise outscore a labelled username box
+	// Exclude code fields unless explicitly annotated as a login token so type=tel code boxes do not outscore username fields.
 	var fields []classified
 	for _, c := range all {
 		if c.token != "username" && c.token != "email" && c.token != "tel" {
@@ -90,8 +84,7 @@ func identifierFill(all []classified, raw []any, password []fill, identifier, ki
 	return []fill{{box, token("username"), identifier}}
 }
 
-// The only text box of the form outside taken that is neither excluded from logins nor a code box, false when there is none or more than
-// one: ambiguous, so nothing is filled rather than guessed
+// singleBox returns the sole non-excluded text/tel/email input index on form not in taken, or false if zero or multiple match.
 func singleBox(raw []any, form *int, taken map[int]bool) (int, bool) {
 	var candidates []int
 	for _, entry := range raw {
@@ -114,9 +107,7 @@ func singleBox(raw []any, form *int, taken map[int]bool) (int, bool) {
 	return candidates[0], true
 }
 
-// The supervisor that types a login's identifier as trusted input, nil to write every value by script: a page holder owns its page and
-// has no DevTools channel, an operation whose channel moved is refused by its first script, and a frame anywhere on the page can take
-// focus between the check and the keystroke
+// typist returns the supervisor for trusted keystroke typing, or nil when a page holder or frame requires script writes.
 func (v *vaultCall) typist() *supervisor {
 	p, _, refusal := v.channel()
 	if refusal != nil || p != nil {
@@ -132,13 +123,9 @@ func (v *vaultCall) typist() *supervisor {
 	return s
 }
 
-// Fills a login's identifier with trusted typing, which a framework-controlled input accepts where it reverts a script write. Input goes
-// to whatever holds focus, so focus is asserted before every insert, once per field and before every key of a retype, every insert goes
-// to the page session the operation checked and the document the focus check ran on, and each field is read back after it. A focus that
-// drifted or a value the page reverted ends the whole fill, nothing further typed. The scripted fills (the password, select controls) go
-// by the guarded script write on their stamped controls, never by keystroke. Answers ok with the count, or ok false with the refusal
+// trustedTyping types login identifiers via CDP Input.insertText with focus and document checks, writing scripted fields via fillJS.
 func (v *vaultCall) trustedTyping(s *supervisor, typed, scripted []fill, origin, nonce string, secret map[string]string) map[string]any {
-	// The latest script's failure, and the document it ran on
+	// Track the latest script error and document counter.
 	var failure map[string]any
 	document := -1
 	abort := func(kind, message string) map[string]any {
@@ -161,10 +148,9 @@ func (v *vaultCall) trustedTyping(s *supervisor, typed, scripted []fill, origin,
 		return abort("fill_unverified", "The browser has no attached page to type into, so nothing was written.")
 	}
 	session := v.pin.session
-	// Types into the document the focus check ran on (at): one that committed since is refused by the supervisor
+	// Insert text into the document verified by the focus check.
 	insert := func(value string, at int) map[string]any {
-		// The admissions every secret script gets at its write: the channel the origin check ran on, and the screen a human can have
-		// taken since
+		// Re-verify the pinned channel and desktop lease before every write.
 		if _, _, refusal := v.channel(); refusal != nil {
 			return abort("supervisor_required", movedWhileTyping)
 		}
@@ -178,9 +164,9 @@ func (v *vaultCall) trustedTyping(s *supervisor, typed, scripted []fill, origin,
 		if r, known := insertRefusals[text(got["code"])]; known {
 			return abort(r[0], r[1])
 		}
-		return abort("fill_unverified", "The browser refused the trusted input for one field: "+cmp.Or(text(got["error"]), "input failed"))
+		return abort("fill_unverified", "The browser rejected trusted input for a field: "+cmp.Or(text(got["error"]), "input failed"))
 	}
-	// The page holding the stamps must still be on the bound origin: the tab can have navigated between the inspection and the first key
+	// Verify the tab is still on the bound origin before writing.
 	if checked := run(originCheckJS(origin)); checked["ok"] != true {
 		return abort("origin_changed", "Refused: the page navigated away from the bound origin ("+origin+") before the value could be typed (now "+
 			"on "+cmp.Or(text(checked["found"]), "unknown")+"). Nothing was written.")
@@ -198,7 +184,7 @@ func (v *vaultCall) trustedTyping(s *supervisor, typed, scripted []fill, origin,
 		n, _ := integer(wrote["filled"])
 		filled += n
 	}
-	// Types one field, reads it back, and retypes it key by key when a mask mangled it. nil when the field holds the value
+	// field types a single field, verifies the value, and falls back to key-by-key typing if an input mask altered it.
 	field := func(f fill) map[string]any {
 		one := []fill{f}
 		holds := func(checked map[string]any) bool {
@@ -238,8 +224,7 @@ func (v *vaultCall) trustedTyping(s *supervisor, typed, scripted []fill, origin,
 		if holds(verified) {
 			return nil
 		}
-		// A bulk insert lands wrong in a masked field: clear it and type one key at a time, focus asserted before every key, since a page
-		// can move it after the first and the rest would land wherever it went. Only the first key may focus the field again
+		// Retype character-by-character if bulk insert failed, re-verifying focus before each keystroke without refocusing after the first.
 		run(clearJS(one, nonce, origin))
 		for i, r := range []rune(f.Value) {
 			if aborted := key(string(r), i == 0); aborted != nil {
@@ -256,7 +241,7 @@ func (v *vaultCall) trustedTyping(s *supervisor, typed, scripted []fill, origin,
 		if holds(run(fillVerifyJS(one, nonce, origin, false))) {
 			return nil
 		}
-		return abort("fill_reverted", "The page rejected the value: the field did not hold it after it was typed key by key. Nothing is filled.")
+		return abort("fill_reverted", "The page rejected the value: the field did not retain it after key-by-key typing. Nothing is filled.")
 	}
 	for _, f := range typed {
 		if aborted := field(f); aborted != nil {

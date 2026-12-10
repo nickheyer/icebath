@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Browser makes primp 2.0.1 impersonates
+// family identifies a browser family impersonated by primp 2.0.1.
 type family int
 
 const (
@@ -18,7 +18,7 @@ const (
 	firefox
 )
 
-// One browser primp impersonates, with the client hints a Chromium based one sends
+// profile defines a browser version and Chromium Client Hints header value.
 type profile struct {
 	family  family
 	version string
@@ -69,7 +69,7 @@ var profiles = []profile{
 	{firefox, "151", ""},
 }
 
-// Operating system primp puts a browser on
+// system identifies a target operating system for browser impersonation.
 type system int
 
 const (
@@ -80,10 +80,10 @@ const (
 	iOS
 )
 
-// platforms are the client hint values for each system.
+// platforms maps system values to Sec-CH-UA-Platform header values.
 var platforms = [...]string{`"Windows"`, `"macOS"`, `"Linux"`, `"Android"`, `"iOS"`}
 
-// impersonate returns a random browser's headers, the same way primp's random impersonation sends them.
+// impersonate returns headers for a randomly selected browser profile and OS.
 func impersonate() http.Header {
 	return profiles[rand.IntN(len(profiles))].header(system(rand.IntN(len(platforms))))
 }
@@ -161,7 +161,7 @@ func (p profile) userAgent(os system) string {
 		}
 		return desktop(os, "10_15_7", p.version)
 	case edge:
-		// Edge 147 sends its full build and another phone
+		// Edge 147 uses a specific full build version and device model.
 		build, phone := p.version+".0.0.0", "Pixel 3 XL"
 		if p.version == "147" {
 			build, phone = "147.0.3912.51", "SM-G973F"
@@ -174,7 +174,7 @@ func (p profile) userAgent(os system) string {
 		}
 		return desktop(os, "10_15_7", p.version) + " Edg/" + build
 	case opera:
-		// Opera runs the Chromium 16 versions past its own
+		// Opera's Chromium version is 16 ahead of its Opera version.
 		version, _ := strconv.Atoi(p.version)
 		chromium := strconv.Itoa(version + 16)
 		switch os {
@@ -201,14 +201,14 @@ func (p profile) userAgent(os system) string {
 	case android:
 		return "Mozilla/5.0 (Android 14; Mobile; rv:" + version + ") Gecko/" + version + " Firefox/" + version
 	}
-	// Firefox for iOS moved to iOS 18.2 at 149
+	// Firefox for iOS switched to iOS 18.2 starting at version 149.
 	if number, _ := strconv.Atoi(p.version); number < 149 {
 		return "Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/" + version + " Mobile/15E148 Safari/605.1"
 	}
 	return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/" + version + " Mobile/15E148 Safari/605.1.15"
 }
 
-// desktop returns a Chromium-based browser's user agent on a desktop system.
+// desktop returns a desktop Chromium user-agent string.
 func desktop(os system, mac, chromium string) string {
 	platform := "X11; Linux x86_64"
 	switch os {

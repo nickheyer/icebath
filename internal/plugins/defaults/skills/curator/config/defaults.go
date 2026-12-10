@@ -26,7 +26,7 @@ func Register(cfg *config.Config) {
 			{Key: ArchiveTTL, Title: "Archive retention", About: "How long to keep archived skills before deletion.", Default: time.Duration(0),
 				Unit: 24 * time.Hour, Empty: true, Advanced: true},
 			{Key: Consolidate, Title: "Merge", About: "Use a model to merge overlapping skills.",
-				Help: "Disable to only mark stale skills and archive unused ones.", Default: false, Slash: "curator"},
+				Help: "Disable to only mark stale skills and archive unused skills.", Default: false, Slash: "curator"},
 			{Key: PruneBuiltins, Title: "Include bundled", About: "Allow archiving unused bundled skills.", Default: false, Advanced: true},
 		},
 	}, {
@@ -37,7 +37,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: BackupEnabled, Title: "Enabled", About: "Back up skills before each run that changes them.",
 				Help: "Compare changes or restore individual skills or the full snapshot.", Default: true},
-			{Key: BackupKeep, Title: "Snapshot limit", About: "Maximum skill snapshots to retain.", Default: 2, Counts: "snapshots",
+			{Key: BackupKeep, Title: "Retention limit", About: "Maximum skill snapshots to retain.", Default: 2, Counts: "snapshots",
 				Least: config.Num(1)},
 			{Key: BackupAge, Title: "Retention", About: "How long to keep snapshots. The newest is always retained.", Default: time.Duration(0),
 				Unit: 24 * time.Hour, Empty: true, Advanced: true},

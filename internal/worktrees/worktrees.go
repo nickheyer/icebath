@@ -1,7 +1,4 @@
-// Package worktrees is the git worktrees sessions work in apart from the user's checkout: made under .worktrees of a repository on a
-// branch of their own, locked for the process or the session using them, archived to a ref before an idle one holding work is removed,
-// restored from that ref, and reclaimed along with the branches merged upstream. Features that work in trees add to their upkeep through
-// hooks: why they still need a tree, what they let go of before one is removed, the repositories they keep and what they reclaim after
+// Package worktrees manages isolated git worktrees for sessions, including creation, locking, archiving, restoration, and cleanup.
 package worktrees
 
 import (
@@ -16,15 +13,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a feature that works in trees adds to their upkeep, each part left nil when it has none
+// Hooks integrates external features with worktree lifecycle checks and cleanup.
 type Hooks struct {
-	// Why the feature still needs the tree, such as a scheduled job that runs in it. Empty when it doesn't
+	// Returns a non-empty reason if the worktree must be kept, or empty if safe to remove
 	Holds func(ctx context.Context, tree string) string
-	// Lets go of what the feature keeps rooted in the tree, such as language servers, before the tree is removed
+	// Releases feature state (such as language servers) rooted in tree before removal
 	Release func(tree string)
-	// Hears of a repository a tree was made or restored in, such as to keep its trees pruned on a schedule
+	// Notifies the feature when a worktree is created or restored in repo
 	Recorded func(ctx context.Context, repo string)
-	// Reclaims what the feature keeps for checkouts that are gone, once trees were pruned
+	// Reclaims feature state for removed checkouts after pruning
 	Reclaim func(ctx context.Context)
 }
 
@@ -34,7 +31,7 @@ type Registrant interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in
+	// Parent Worktrees host
 	host *Worktrees
 }
 
@@ -42,12 +39,12 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins make, archive and reclaim trees
+// Host returns the parent Worktrees instance owning this registry.
 func (r *Registry) Host() *Worktrees {
 	return r.host
 }
 
-// Hooks of every registrant, run in turn
+// Hooks returns a combined Hooks implementation invoking all registered hooks.
 func (r *Registry) Hooks() Hooks {
 	return Hooks{
 		Holds: func(ctx context.Context, tree string) string {
@@ -87,13 +84,13 @@ func (r *Registry) Hooks() Hooks {
 type Worktrees struct {
 	Registry
 	config *config.Config
-	// Store whose sessions say whether a tree is still worked in
+	// Session store checked when determining active worktrees
 	sessions *sessions.Sessions
-	// Terminal whose environment of each profile the runs of git and gh that reach a remote start from
+	// Terminal used to build per-profile environments for remote git and gh calls
 	terminal *terminal.Terminal
-	// Origin's branches of each repository as the reads of the worktrees found them lately
+	// Short-lived cache of remote branch heads per repository
 	origins origins
-	// The git discovery of the pins of running subagent records, kept a short while (LivePins)
+	// Short-lived cache of subagent pin git discovery (LivePins)
 	memo pinCache
 }
 
@@ -104,13 +101,12 @@ func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal)
 	return w
 }
 
-// Environment of the runs of git that reach a remote for the profile, such as a fetch: its own, its proxies and authorities among them,
-// that never prompts or reads the user's config. The runs that stay in the repository take this machine's variables alone
+// remote builds a non-interactive git environment for remote operations using the profile's child environment.
 func (w *Worktrees) remote(ctx context.Context, cfg *config.Config) map[string]string {
 	return git.Env(ctx, w.terminal.ChildEnv(cfg, nil))
 }
 
-// Environment of the gh command asking GitHub for the profile: its own with its GitHub token, which gh signs in with
+// github builds a non-interactive environment for gh CLI calls with the profile's GitHub tokens.
 func (w *Worktrees) github(cfg *config.Config) map[string]string {
 	extra := map[string]string{"GH_PROMPT_DISABLED": "1"}
 	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
@@ -121,7 +117,7 @@ func (w *Worktrees) github(cfg *config.Config) map[string]string {
 	return w.terminal.ChildEnv(cfg, extra)
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, attaching nested registries to this Worktrees host.
 func (w *Worktrees) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = w
@@ -129,21 +125,20 @@ func (w *Worktrees) Register(registrant Registrant) {
 	w.Registry.Register(registrant)
 }
 
-// Settings of the profile the archive and the sweep follow
+// Settings stores profile configuration for worktree archiving and sweeping.
 type Settings struct {
-	// Idle trees holding work are archived and removed
+	// Archive and remove idle worktrees containing uncommitted or unpushed work
 	ArchiveDirty bool
-	// Largest untracked file in MB an archive takes, any for zero
+	// Maximum untracked file size in MB included in archives (0 disables limit)
 	ArchiveMaxFileMB float64
-	// Days an archive is kept, for good for zero, and that length in words as a user is told it: as the settings write it when they name
-	// a variable, so no log shows the variable's value
+	// Archive retention in days (0 keeps forever) and unexpanded display text
 	ArchiveRetentionDays float64
 	ArchiveRetention     string
-	// GB every tree together may take, any for zero
+	// Maximum total disk usage in GB across all worktrees (0 disables limit)
 	MaxTotalGB float64
 }
 
-// Settings of the profile, none below zero as their bounds keep them
+// Settings reads and normalizes worktree settings from cfg.
 func (w *Worktrees) Settings(cfg *config.Config) Settings {
 	days := cfg.GetDuration(worktreesconfig.ArchiveRetention).Hours() / 24
 	retention := strs.Counted(days, "days")
@@ -159,10 +154,10 @@ func (w *Worktrees) Settings(cfg *config.Config) Settings {
 	}
 }
 
-// Whether the sweep acts as the pruner before archives: nothing is archived and no size is kept
+// Classic reports whether both archiving and disk limits are disabled.
 func (s Settings) Classic() bool { return !s.ArchiveDirty && s.MaxTotalGB == 0 }
 
-// Folder of the profile, where its record of trees, its cache of merge verdicts and its archives of untracked files are kept
+// profileDir returns the configuration directory for the active profile.
 func profileDir(cfg *config.Config) string {
 	return cfg.ProfileDir(cfg.Profile())
 }

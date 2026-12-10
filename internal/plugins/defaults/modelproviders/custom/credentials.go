@@ -12,7 +12,7 @@ func registerCredentials(registry *credentials.Registry) {
 	registry.Register(source{})
 }
 
-// API key of the account, otherwise of the variable the endpoint names
+// Credential resolves the account's saved API key or falls back to the configured environment variable.
 func (source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != customconfig.Name {
 		return credentials.Credential{}, false

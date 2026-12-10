@@ -10,66 +10,57 @@ import (
 	"golang.org/x/text/feature/plural"
 )
 
-// A text icebath says to a person: the English it is written in at its site and its arguments, said in a user's language where it
-// reaches them. Its English is its name: a catalog of a language holds the language's words under it. The zero Text says nothing
+// Text represents a localizable message or plain string with formatting arguments, rendered in the target language on output.
 type Text struct {
-	// The format as written, the other form of a text whose words follow a count
+	// Source format string (also used as the "other" plural form).
 	english string
-	// The form for one, and the count that picks the form, of a text whose words follow a count
+	// Singular form and selector value for plural messages.
 	one    string
 	count  any
 	plural bool
-	// Word that tells apart two ways one English is said, empty for the one way
+	// Optional disambiguation context for identical English strings.
 	context string
-	// Data that reads the same in every language, never formatted
+	// True for unformatted literal strings passed through without translation.
 	plain bool
 	args  []any
 }
 
-// A message: its English as a format of fmt verbs (%s, %d, %[2]s) and its arguments. An argument that is a Text, an Arg or an error is
-// said in the language the message is said in, written with %s or %v. Any other is data and is written as fmt writes it
+// T creates a localizable message from an English fmt format string and arguments. Text, Arg, and error arguments are localized recursively.
 func T(english string, args ...any) Text {
 	return Text{english: english, args: args}
 }
 
-// A message whose words follow a count, such as one session and three sessions: the count picks the form by the plural rules of the
-// language it is said in, one and other being the English forms. The count is not an argument unless it is given among the args too
+// N creates a pluralized message whose form is selected by count. Include count in args as well if it should appear in the output.
 func N(count any, one, other string, args ...any) Text {
 	return Text{english: other, one: one, count: count, plural: true, args: args}
 }
 
-// A message whose English is said two ways, such as Off as a state and as a command: a lower case word chosen at the site tells this way
-// apart from the others, so a language says each its own way
+// As creates a message disambiguated by context when the same English string needs distinct translations.
 func As(context, english string, args ...any) Text {
 	return Text{english: english, context: context, args: args}
 }
 
-// Data that reads the same in every language, such as a path or a name a user gave, where a text is asked for
+// Plain wraps an untranslatable literal string (such as a file path or user-entered name) as a Text.
 func Plain(text string) Text {
 	return Text{english: text, plain: true}
 }
 
-// Marks a key is read back by, which no English, form or context of a site holds: the opening and closing marks of a context at the end
-// of a key, and the mark between the one and the other form of a text whose words follow a count. A text of any number of lines is never
-// taken for a plural, as only the mark makes one
+// Delimiters used to encode plural and context metadata into catalog keys.
 const (
 	ContextOpen  = " ⟨"
 	ContextClose = "⟩"
 	PluralMark   = " ⟨plural⟩ "
 )
 
-// Whether a text holds a character the marks of a key are made of, which no English, form or context of a site may hold, as a key made of
-// it would read back as another
+// Marked reports whether text contains delimiter characters reserved for catalog keys.
 func Marked(text string) bool { return strings.ContainsAny(text, "⟨⟩") }
 
-// Key a catalog keeps the text's words under: its English. The English one form, the plural mark and the other form of a text whose
-// words follow a count. The English and its context in the marks of a context for a text said with one. Empty for data. Parts reads it
-// back
+// Key returns the catalog lookup key for t, or "" for plain text.
 func (t Text) Key() string {
 	return Key(t.english, t.one, t.context, t.plural, t.plain)
 }
 
-// Key of a text with the English, the one form of a plural, the context, whether it is a plural and whether it is data
+// Key constructs a catalog lookup key from message components, returning "" when plain is true.
 func Key(english, one, context string, plural, plain bool) string {
 	switch {
 	case plain:
@@ -82,8 +73,7 @@ func Key(english, one, context string, plural, plain bool) string {
 	return english
 }
 
-// What a key stands for, as Key made it: its English, the other form of a plural. The one form and whether it is a plural. The context of
-// a text said with one. A key with no mark is its English whatever it holds, line breaks among them
+// Parts decodes a catalog key produced by Key back into its English text, singular form, context, and plural flag.
 func Parts(key string) (english, one, context string, plural bool) {
 	if one, other, ok := strings.Cut(key, PluralMark); ok {
 		return other, one, "", true
@@ -94,14 +84,13 @@ func Parts(key string) (english, one, context string, plural bool) {
 	return key, "", "", false
 }
 
-// Whether the text says nothing
+// Empty reports whether t has no source text.
 func (t Text) Empty() bool { return t.english == "" && t.one == "" }
 
-// The text in English, as its site writes it, every argument said in English too
+// String renders t in English.
 func (t Text) String() string { return English.Say(t) }
 
-// The text said in the language: the language's own words under its key where a layer of the language holds them, otherwise the English;
-// every argument said in the language
+// in renders t in l, falling back to English if no catalog entry exists.
 func (t Text) in(l *Language) string {
 	if t.plain {
 		return t.english
@@ -119,7 +108,7 @@ func (t Text) in(l *Language) string {
 	return formatted(format, said(l, t.args))
 }
 
-// The arguments as the language says them: texts, forms and errors in it, data as it is
+// Resolve localizable arguments (Text, Arg, error) in l.
 func said(l *Language, args []any) []any {
 	if len(args) == 0 {
 		return nil
@@ -140,11 +129,7 @@ func said(l *Language, args []any) []any {
 	return out
 }
 
-// formatted formats the arguments. It writes %w as %v because the message already has the wrapped error's text, and writes every percent
-// sign that does not start a placeholder the way fmt writes a literal percent, so "70% of" stays 70% of in English and in every language's
-// translation. The format gets only the arguments up to the last argument that its placeholders use, including those that its widths and
-// precisions read, so a form that leaves out the last arguments, such as a plural form without a count (Arabic's forms for one and two),
-// shows only its words instead of fmt's extra-argument mark
+// formatted renders format with args using fmt.Sprintf, converting %w to %v, escaping literal '%' signs, and trimming trailing unused args (for plural forms that omit the count).
 func formatted(format string, args []any) string {
 	most := 0
 	format = rewritten(format, func(found percent) string {
@@ -166,15 +151,13 @@ func formatted(format string, args []any) string {
 	return fmt.Sprintf(format, args...)
 }
 
-// An error a user reads: a message said in their language where it reaches them, and the errors its %w verbs wrap behind it. Its
-// Error is the English
+// Error is a localizable error backed by a Text message and optional wrapped errors.
 type Error struct {
 	text    Text
 	wrapped []error
 }
 
-// Errorf returns an error for the user: a full sentence that says what happened and what to do, formatted like fmt.Errorf. Each %w wraps
-// its argument, which errors.Is and errors.As then find
+// Errorf constructs a localizable Error from a format string and arguments, wrapping any %w error arguments for errors.Is and errors.As.
 func Errorf(english string, args ...any) error {
 	e := &Error{text: T(english, args...)}
 	for _, verb := range Verbs(english) {
@@ -188,16 +171,16 @@ func Errorf(english string, args ...any) error {
 	return e
 }
 
-// The English of the error
+// Error returns the English error string.
 func (e *Error) Error() string { return e.text.String() }
 
-// The errors the message wraps
+// Unwrap returns the wrapped errors.
 func (e *Error) Unwrap() []error { return e.wrapped }
 
-// The message of the error, which a user's language says
+// Text returns the underlying localizable message.
 func (e *Error) Text() Text { return e.text }
 
-// Errors of the chain of err, outermost first
+// chain walks err and its unwrapped errors in pre-order.
 func chain(err error, each func(error)) {
 	if err == nil {
 		return
@@ -213,7 +196,7 @@ func chain(err error, each func(error)) {
 	}
 }
 
-// How a text is kept on disk: its English and arguments, so it is said again later in whatever language reads it
+// textJSON is the JSON wire representation of Text.
 type textJSON struct {
 	English string    `json:"english,omitempty"`
 	One     string    `json:"one,omitempty"`
@@ -224,7 +207,7 @@ type textJSON struct {
 	Args    []argJSON `json:"args,omitempty"`
 }
 
-// One argument of a text kept on disk, by its kind
+// argJSON encodes a single typed argument in textJSON.
 type argJSON struct {
 	S *string  `json:"s,omitempty"`
 	I *int64   `json:"i,omitempty"`
@@ -235,8 +218,7 @@ type argJSON struct {
 	A *Arg     `json:"a,omitempty"`
 }
 
-// The argument as it is kept: a text, a form, a number, a truth or text, an error by its message or its English, anything else as fmt
-// writes it
+// Convert an argument into its JSON-serializable representation.
 func kept(arg any) argJSON {
 	switch a := arg.(type) {
 	case nil:
@@ -273,7 +255,7 @@ func kept(arg any) argJSON {
 	return argJSON{S: &text}
 }
 
-// The argument kept on disk, as it was given
+// value restores the decoded argument value.
 func (a argJSON) value() any {
 	switch {
 	case a.S != nil:
@@ -307,7 +289,7 @@ func (t Text) MarshalJSON() ([]byte, error) {
 }
 
 func (t *Text) UnmarshalJSON(data []byte) error {
-	// A text kept as a string is data that reads the same in every language
+	// Plain JSON strings decode as untranslatable literal text.
 	var plain string
 	if err := json.Unmarshal(data, &plain); err == nil {
 		*t = Plain(plain)
@@ -315,7 +297,7 @@ func (t *Text) UnmarshalJSON(data []byte) error {
 	}
 	var in textJSON
 	if err := json.Unmarshal(data, &in); err != nil {
-		return fmt.Errorf("reading a kept text: %w", err)
+		return fmt.Errorf("decoding lang.Text: %w", err)
 	}
 	*t = Text{english: in.English, one: in.One, plural: in.Plural, context: in.Context, plain: in.Plain}
 	if in.Count != nil {

@@ -9,9 +9,7 @@ import (
 	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
 )
 
-// Microsoft posts the change notifications of a profile's subscriptions, and the news of the subscriptions themselves, to the API, which
-// takes them without the API's key: each proves itself by the secret of its subscription, and a new subscription's address is checked by
-// its validation token first. The health route tells whether the receiver takes them
+// Register mounts unauthenticated Microsoft Graph webhook and health HTTP routes; requests authenticate via subscription secrets and IP allowlists.
 func Register(host *api.API, graph *msgraph.Graph) {
 	host.Register(routes{graph: graph})
 }

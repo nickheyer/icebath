@@ -27,39 +27,36 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// The program the interpreter of the runtime's environment runs: the bridge between icebath and nemo_relay, carried by icebath and written
-// into the environment
+// Embedded Python bridge script run inside the NeMo Relay environment.
 //
 //go:embed nemo_relay_bridge.py
 var source []byte
 
-// sha256 of the bridge this build carries, which the bridge reports of itself at the handshake
+// Digest is the SHA-256 hex digest of the embedded bridge script verified during handshake.
 var Digest = func() string {
 	sum := sha256.Sum256(source)
 	return hex.EncodeToString(sum[:])
 }()
 
-// Version of the protocol between icebath and the bridge
+// Protocol is the JSON-RPC bridge protocol version.
 const Protocol = 1
 
-// Purpose the ledger of the profile records a runtime under
+// Purpose identifies NeMo Relay child processes in the process ledger.
 const Purpose = "nemo-relay"
 
-// Lines of what the runtime wrote to its standard error last that are kept to say why it ended, how long it is given to end on its own once
-// nothing more is written to it, and how long its handshake may take
+// Runtime stderr tail buffer size, shutdown grace period, and handshake timeout.
 const (
 	tailLines  = 40
 	closeGrace = 3 * time.Second
 	helloWait  = 30 * time.Second
 )
 
-// Where the bridge is written into the environment of the interpreter: share/icebath of the environment
+// Place returns the bridge script path inside the runtime's Python environment.
 func Place(python string) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(python)), "share", "icebath", "nemo_relay_bridge.py")
 }
 
-// Writes the bridge of this build into the environment of the interpreter unless the file there is it already, whole or not at all, so a
-// runtime starting meanwhile reads the old one or the new one: the file's path
+// Write writes the embedded bridge script atomically if missing or outdated and returns its path.
 func Write(python string) (string, error) {
 	path := Place(python)
 	if held, err := os.ReadFile(path); err == nil && bytes.Equal(held, source) {
@@ -68,8 +65,7 @@ func Write(python string) (string, error) {
 	return path, fsx.Write(path, source, 0o644)
 }
 
-// What starts a runtime: the interpreter of the environment, the folder it runs in, its environment, the log its standard error goes to,
-// and the settings of the profile it runs for
+// Launch configures how a NeMo Relay runtime process is started.
 type Launch struct {
 	Python string
 	Dir    string
@@ -78,16 +74,15 @@ type Launch struct {
 	Config *config.Config
 }
 
-// A runtime icebath started, through the terminal host so it dies with icebath however icebath ends: the interpreter running the bridge,
-// the connection to it, and what it last wrote to its standard error
+// Child manages a running NeMo Relay Python bridge subprocess.
 type Child struct {
 	proc *terminal.HostProc
 	conn *acp.Conn
 	in   io.WriteCloser
 	log  *logx.LineWriter
-	// What it answered the handshake with
+	// Handshake response from the bridge.
 	Hello Hello
-	// Closed once the interpreter ended
+	// Closed once the child process exits.
 	done chan struct{}
 	once sync.Once
 
@@ -95,12 +90,11 @@ type Child struct {
 	tail []string
 }
 
-// Starts the interpreter on the bridge written into its environment, with its standard streams held by icebath, has it answer the handshake
-// and serves what it asks through the handler until it ends
+// Start launches the Python bridge subprocess, attaches logs, and completes the protocol handshake.
 func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Handler, initialize Initialize) (*Child, error) {
 	script, err := Write(l.Python)
 	if err != nil {
-		return nil, fmt.Errorf("The bridge of NeMo Relay could not be written into its environment: %w", err)
+		return nil, fmt.Errorf("Failed to write NeMo Relay bridge script: %w", err)
 	}
 	cmd := exec.Command(l.Python, "-I", "-B", script)
 	cmd.Dir, cmd.Env = l.Dir, proc.Environ(l.Env)
@@ -169,12 +163,12 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	initialize.Protocol = Protocol
 	if err := c.conn.Call(hello, MethodInitialize, initialize, &c.Hello); err != nil {
 		c.Close()
-		return nil, c.failed("answer its handshake", err)
+		return nil, c.failed("complete handshake", err)
 	}
 	switch {
 	case c.Hello.Protocol != Protocol:
 		c.Close()
-		return nil, fmt.Errorf("The bridge of NeMo Relay speaks protocol %d and icebath speaks %d.", c.Hello.Protocol, Protocol)
+		return nil, fmt.Errorf("NeMo Relay bridge protocol mismatch: got %d, want %d.", c.Hello.Protocol, Protocol)
 	case c.Hello.Bridge != Digest:
 		c.Close()
 		return nil, &Stale{Path: script}
@@ -182,14 +176,14 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	return c, nil
 }
 
-// The bridge the runtime ran is not the one this build carries, such as one another icebath wrote meanwhile
+// Stale indicates the running bridge script does not match this binary's embedded copy.
 type Stale struct{ Path string }
 
 func (e *Stale) Error() string {
-	return "The bridge of NeMo Relay at " + e.Path + " is not the one this icebath carries."
+	return "NeMo Relay bridge at " + e.Path + " does not match this icebath build."
 }
 
-// Keeps the last lines the runtime wrote to its standard error, each written to its log too
+// listen streams runtime stderr to the log file and retains a redacted tail buffer.
 func (c *Child) listen(r io.ReadCloser, read chan struct{}) {
 	defer close(read)
 	defer r.Close()
@@ -200,7 +194,7 @@ func (c *Child) listen(r io.ReadCloser, read chan struct{}) {
 		if c.log != nil {
 			c.log.Write([]byte(line + "\n"))
 		}
-		// What is kept to say why it ended is shown on screens and in failures, masked as its log line is
+		// Redact captured tail lines before surfacing them in UI or error messages.
 		c.mu.Lock()
 		if c.tail = append(c.tail, redact.LogLine(redact.Logged(line))); len(c.tail) > tailLines {
 			c.tail = c.tail[len(c.tail)-tailLines:]
@@ -212,7 +206,7 @@ func (c *Child) listen(r io.ReadCloser, read chan struct{}) {
 	}
 }
 
-// Asks the runtime and waits for its answer, read into result unless that is nil. A refusal is an *acp.Error
+// Call sends an RPC request to the bridge and returns an *acp.Error on remote refusal.
 func (c *Child) Call(ctx context.Context, method string, params, result any) error {
 	err := c.conn.Call(ctx, method, params, result)
 	if err == nil || ctx.Err() != nil {
@@ -221,15 +215,15 @@ func (c *Child) Call(ctx context.Context, method string, params, result any) err
 	if _, refused := errors.AsType[*acp.Error](err); refused {
 		return err
 	}
-	return c.failed("answer "+method, err)
+	return c.failed("handle "+method, err)
 }
 
-// Closed once the runtime ended
+// Done returns a channel closed when the child process exits.
 func (c *Child) Done() <-chan struct{} {
 	return c.done
 }
 
-// Whether the runtime still runs
+// Alive reports whether the child process is still running.
 func (c *Child) Alive() bool {
 	select {
 	case <-c.done:
@@ -239,13 +233,12 @@ func (c *Child) Alive() bool {
 	}
 }
 
-// Process id of the runtime
+// PID returns the child process ID.
 func (c *Child) PID() int {
 	return c.proc.Pid()
 }
 
-// Why the runtime ended, as far as it said: the end of what it wrote to its standard error, otherwise the code it ended with. Empty while
-// it runs and said nothing
+// Said returns the buffered stderr tail or exit code after the process exits.
 func (c *Child) Said() string {
 	select {
 	case <-c.done:
@@ -258,12 +251,12 @@ func (c *Child) Said() string {
 		return text
 	}
 	if code, ended := c.proc.Poll(); ended {
-		return fmt.Sprintf("it ended with exit code %d", code)
+		return fmt.Sprintf("exited with code %d", code)
 	}
 	return ""
 }
 
-// The end of what the runtime wrote to its standard error, every line of it for zero
+// Tail returns the last lines of buffered stderr, or all lines if lines <= 0.
 func (c *Child) Tail(lines int) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -274,31 +267,30 @@ func (c *Child) Tail(lines int) string {
 	return strings.Join(kept, "\n")
 }
 
-// A failure of the runtime to do what it was asked, with what it said
+// failed enriches an RPC or transport error with process exit diagnostics.
 func (c *Child) failed(doing string, err error) error {
 	if !errors.Is(err, acp.ErrClosed) && c.Alive() {
-		return fmt.Errorf("The NeMo Relay runtime did not %s: %v.", doing, strings.TrimRight(err.Error(), "."))
+		return fmt.Errorf("NeMo Relay runtime failed to %s: %v.", doing, strings.TrimRight(err.Error(), "."))
 	}
 	said := c.Said()
 	if said == "" {
-		return fmt.Errorf("The NeMo Relay runtime ended before it could %s.", doing)
+		return fmt.Errorf("NeMo Relay runtime exited before it could %s.", doing)
 	}
 	return &Ended{Doing: doing, Said: said}
 }
 
-// The runtime ended before it answered
+// Ended indicates the NeMo Relay runtime exited unexpectedly.
 type Ended struct {
 	Doing string
-	// The end of what it wrote to its standard error, otherwise how it ended
+	// Buffered stderr tail or exit code description.
 	Said string
 }
 
 func (e *Ended) Error() string {
-	return fmt.Sprintf("The NeMo Relay runtime ended before it could %s. It said: %s", e.Doing, e.Said)
+	return fmt.Sprintf("NeMo Relay runtime exited before it could %s: %s", e.Doing, e.Said)
 }
 
-// Ends the conversation and the runtime: nothing more is written to it, which it ends on, and one that goes on is ended with everything it
-// started
+// Close closes the bridge connection and terminates the subprocess tree after a grace period.
 func (c *Child) Close() {
 	c.once.Do(func() {
 		if c.conn != nil {

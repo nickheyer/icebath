@@ -27,34 +27,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest file Google Chat takes
+// Maximum file upload size accepted by Google Chat.
 const uploadLimit = 200 << 20
 
-// Where Google sends a person back after they signed in: an address nothing answers, which the user copies from their browser
+// Loopback OAuth redirect URI copied from the browser address bar during /setup-files.
 const redirect = "http://localhost:1"
 
-// Command a user allows the agent to send files as them with
+// Slash command users run to authorize file uploads.
 const setupCommand = "/setup-files"
 
-// How long a sign-in that was started waits for its code
+// Lifetime of a pending OAuth PKCE authorization state.
 const signInFor = 15 * time.Minute
 
-// A sign-in that was started and waits for the code Google gives the user
+// Pending PKCE authorization flow.
 type signIn struct {
 	state, verifier string
 	at              time.Time
 }
 
-// Wraps a refusal no later try mends, a space the app is not in or may not write in, so the host gives the message up
+// settled marks permanent 4xx Google Chat API errors as non-retryable.
 func settled(err error) error {
 	if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusNotFound ||
 		failed.Status == http.StatusBadRequest) {
-		return gateway.Refuse(fmt.Errorf("Google Chat refused it: %s", strs.Sentence(refusal(failed))))
+		return gateway.Refuse(fmt.Errorf("Google Chat rejected the request: %s", strs.Sentence(refusal(failed))))
 	}
 	return err
 }
 
-// What Google said went wrong, in its own words where it gave any
+// refusal extracts the error message from a Google API error response.
 func refusal(failed *wire.Error) string {
 	var body struct {
 		Error struct {
@@ -66,7 +66,7 @@ func refusal(failed *wire.Error) string {
 	return strs.Line(strs.Filled(body.Error.Message, body.Description, failed.Error()))
 }
 
-// The choices under a message as a card of buttons, nil for none
+// card builds a Google Chat cardsV2 button widget from button rows.
 func (a *app) card(rows [][]gateway.Button) []map[string]any {
 	var buttons []map[string]any
 	for _, row := range rows {
@@ -86,7 +86,7 @@ func (a *app) card(rows [][]gateway.Button) []map[string]any {
 		{"buttonList": map[string]any{"buttons": buttons}}}}}}}}
 }
 
-// Posts a message into the space with the token given, in the thread of the chat where it has one
+// create posts a message to a space (and thread, if set) using the given token.
 func (a *app) create(ctx context.Context, token *wire.Token, chat gateway.Chat, body map[string]any) (string, error) {
 	address := a.api + "/v1/" + chat.ID + "/messages"
 	if chat.Thread != "" {
@@ -102,14 +102,14 @@ func (a *app) create(ctx context.Context, token *wire.Token, chat gateway.Chat, 
 	return posted.Name, nil
 }
 
-// Posts the message: its text with its choices as a card, then each file the way Google takes files
+// Send delivers message text, buttons, and file attachments to a Google Chat space.
 func (a *app) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	if !strings.HasPrefix(chat.ID, "spaces/") {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not a Google Chat space. A space is written as spaces/ and its id.", chat.ID))
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not a valid Google Chat space ID (expected spaces/<id>).", chat.ID))
 	}
 	var sent gateway.Sent
 	if out.Text != "" || len(out.Buttons) > 0 {
-		// The message that said a reply is being written becomes the reply, where it is still there
+		// Reuse the placeholder typing message when present.
 		if shown := a.taken(chat); shown != "" && a.Edit(ctx, chat, shown, out) == nil {
 			sent.IDs = append(sent.IDs, shown)
 		} else {
@@ -134,7 +134,7 @@ func (a *app) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// Changes a message the app posted to the text and choices given
+// Edit updates a previously sent message's text and card buttons.
 func (a *app) Edit(ctx context.Context, _ gateway.Chat, target string, out gateway.Outgoing) error {
 	body := map[string]any{"text": out.Text, "cardsV2": []map[string]any{}}
 	if card := a.card(out.Buttons); card != nil {
@@ -143,13 +143,12 @@ func (a *app) Edit(ctx context.Context, _ gateway.Chat, target string, out gatew
 	return settled(a.call(ctx, http.MethodPatch, a.api+"/v1/"+target+"?updateMask=text,cardsV2", body, nil))
 }
 
-// Where the message that says a reply is being written is kept: by the space and the thread
+// writingIn returns the map key for a space and optional thread.
 func writingIn(chat gateway.Chat) string {
 	return chat.ID + "|" + chat.Thread
 }
 
-// Shows that a reply is being written, as Google Chat has no sign of writing of its own: a message that says so is posted once, and
-// the reply takes its place. A profile that turns the sign of writing off is asked for none, so none is posted
+// Typing posts a temporary status message because Google Chat has no native typing indicator.
 func (a *app) Typing(ctx context.Context, chat gateway.Chat) error {
 	if !strings.HasPrefix(chat.ID, "spaces/") {
 		return nil
@@ -168,7 +167,7 @@ func (a *app) Typing(ctx context.Context, chat gateway.Chat) error {
 	if err != nil || !wanted {
 		delete(a.typing, writingIn(chat))
 		a.mu.Unlock()
-		// A reply that came while the message was posted needs it no longer
+		// Delete the placeholder if the reply finished before creation returned.
 		if err == nil {
 			a.call(ctx, http.MethodDelete, a.api+"/v1/"+name, nil, nil)
 		}
@@ -179,8 +178,7 @@ func (a *app) Typing(ctx context.Context, chat gateway.Chat) error {
 	return nil
 }
 
-// What the message that says a reply is being written says in the chat: what the bot does now, otherwise the thinking words of the profile,
-// the app's own where it set none. The lock held
+// says returns the current status or typing placeholder text (caller must hold a.mu).
 func (a *app) says(chat gateway.Chat) string {
 	if doing := a.status[writingIn(chat)]; doing != "" {
 		return "icebath " + doing
@@ -188,9 +186,7 @@ func (a *app) says(chat gateway.Chat) string {
 	return strs.Filled(a.link.ThinkingWords(), chatconfig.ThinkingWords)
 }
 
-// Shows what the bot does now in the message that says a reply is being written, which goes back to the thinking words once the text
-// is empty. Google Chat has no line of its own for it, so nothing else shows it. Without such a message, as for a profile that turned
-// the sign of writing off, nothing is shown
+// ShowStatus updates the typing placeholder message with the current activity.
 func (a *app) ShowStatus(ctx context.Context, chat gateway.Chat, text string) error {
 	if !strings.HasPrefix(chat.ID, "spaces/") {
 		return nil
@@ -203,14 +199,14 @@ func (a *app) ShowStatus(ctx context.Context, chat gateway.Chat, text string) er
 	}
 	name, says := a.typing[writingIn(chat)], a.says(chat)
 	a.mu.Unlock()
-	// None is shown yet, or one is being posted, which says the status itself
+	// Skip patching if no placeholder message exists yet.
 	if name == "" {
 		return nil
 	}
 	return settled(a.call(ctx, http.MethodPatch, a.api+"/v1/"+name+"?updateMask=text", map[string]any{"text": says}, nil))
 }
 
-// The message of the chat that says a reply is being written, which is the chat's no longer. Empty where there is none yet
+// taken pops and returns the active placeholder message name for chat.
 func (a *app) taken(chat gateway.Chat) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -219,8 +215,7 @@ func (a *app) taken(chat gateway.Chat) string {
 	return name
 }
 
-// Takes back the message that said a reply is being written once the agent has nothing more to write in the chat, as no reply took
-// its place
+// Finished deletes any leftover typing placeholder message.
 func (a *app) Finished(ctx context.Context, chat gateway.Chat) {
 	a.mu.Lock()
 	delete(a.status, writingIn(chat))
@@ -230,15 +225,15 @@ func (a *app) Finished(ctx context.Context, chat gateway.Chat) {
 	}
 }
 
-// Takes back a message the app posted
+// Delete removes a message posted by the app.
 func (a *app) Delete(ctx context.Context, _ gateway.Chat, target string) error {
 	return settled(a.call(ctx, http.MethodDelete, a.api+"/v1/"+target, nil, nil))
 }
 
-// What Google Chat tells of a space: its name, and whether it is a chat with one person
+// Describe fetches metadata for a Google Chat space.
 func (a *app) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	if !strings.HasPrefix(id, "spaces/") {
-		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("%q is not a Google Chat space. A space is written as spaces/ and its id.", id))
+		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("%q is not a valid Google Chat space ID (expected spaces/<id>).", id))
 	}
 	var found space
 	if err := a.call(ctx, http.MethodGet, a.api+"/v1/"+id, nil, &found); err != nil {
@@ -247,7 +242,7 @@ func (a *app) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	return place(found, ""), nil
 }
 
-// The spaces the app is in
+// Chats lists all Google Chat spaces the app belongs to.
 func (a *app) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	var out []gateway.Chat
 	for page := ""; ; {
@@ -267,8 +262,7 @@ func (a *app) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	}
 }
 
-// Sends one file. A file with an address of its own is shown by that address, a picture as a picture. A file of this computer is put
-// into the space as a user who allowed that, the one who wrote last there before the others
+// file sends a single attachment using a public URL or an authorized user's OAuth token.
 func (a *app) file(ctx context.Context, chat gateway.Chat, file gateway.File) (string, error) {
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	if file.Path == "" {
@@ -283,24 +277,24 @@ func (a *app) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		return "", err
 	}
 	if info.Size() > uploadLimit {
-		return "", gateway.Refuse(fmt.Errorf("The file is %s, more than the %s Google Chat takes.", strs.Size(float64(info.Size())),
+		return "", gateway.Refuse(fmt.Errorf("File size (%s) exceeds Google Chat's %s upload limit.", strs.Size(float64(info.Size())),
 			strs.Size(uploadLimit)))
 	}
 	if info.Size() == 0 {
-		return "", gateway.Refuse(errors.New("The file is empty, and Google Chat does not accept empty files."))
+		return "", gateway.Refuse(errors.New("Cannot upload an empty file to Google Chat."))
 	}
 	a.mu.Lock()
 	last := a.senders[chat.ID]
 	a.mu.Unlock()
 	people := a.allowed()
-	// The user who wrote last in the chat is tried first, as a file is sent as someone who is in the space
+	// Prefer the most recent sender in this space since uploads require space membership.
 	sort.SliceStable(people, func(i, j int) bool { return people[i] == last && people[j] != last })
 	kind := strs.Filled(file.MIME, mime.TypeByExtension(strings.ToLower(filepath.Ext(name))), "application/octet-stream")
 	for _, email := range people {
 		token := a.user(email)
 		reference, err := a.upload(ctx, token, chat, file.Path, name, kind)
 		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusUnauthorized || failed.Status == http.StatusForbidden) {
-			// Someone who is not in the space, or who took their leave back, is no one to send as here
+			// Skip users outside the space or with revoked tokens.
 			continue
 		}
 		if err != nil {
@@ -309,14 +303,14 @@ func (a *app) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		return a.create(ctx, token, chat, map[string]any{"attachment": []map[string]any{{"attachmentDataRef": reference}}})
 	}
 	if a.clientID == "" || a.clientSecret == "" {
-		return "", gateway.Refuse(errors.New("Google Chat only accepts files from users, not apps. To send files, set Sign-in client " +
-			"and Sign-in secret in /settings google chat, then write " + setupCommand + " to the app in a direct chat."))
+		return "", gateway.Refuse(errors.New("Google Chat only accepts file uploads from users, not apps. Set OAuth client ID " +
+			"and OAuth client secret in /settings google chat, then run " + setupCommand + " in a direct chat."))
 	}
-	return "", gateway.Refuse(errors.New("Google Chat only accepts files from users, not apps. Write " + setupCommand +
-		" to the app in a direct chat to let it send files as you."))
+	return "", gateway.Refuse(errors.New("Google Chat only accepts file uploads from users, not apps. Run " + setupCommand +
+		" in a direct chat to authorize uploads as you."))
 }
 
-// Puts the bytes of a file into the space as the user of the token, and gives what a message names the file by
+// upload transfers a file to a Google Chat space using a user's OAuth token and returns the attachment data reference.
 func (a *app) upload(ctx context.Context, token *wire.Token, chat gateway.Chat, path, name, kind string) (json.RawMessage, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -351,20 +345,20 @@ func (a *app) upload(ctx context.Context, token *wire.Token, chat gateway.Chat, 
 	return uploaded.Reference, nil
 }
 
-// Folder the sign-ins of the people who allowed the agent to send files as them are kept in
+// Directory storing per-user OAuth refresh tokens.
 func (a *app) usersFolder() string {
 	return filepath.Join(a.link.Folder(), "users")
 }
 
-// Characters of an address that are no part of the name of the file its sign-in is kept in
+// Pattern of characters sanitized from email filenames.
 var unfit = regexp.MustCompile(`[^a-z0-9._@-]+`)
 
-// File the sign-in of the user of the address is kept in
+// File path for a user's stored OAuth credentials.
 func (a *app) userPath(email string) string {
 	return filepath.Join(a.usersFolder(), unfit.ReplaceAllString(strings.ToLower(email), "_")+".json")
 }
 
-// Addresses of the people who allowed the agent to send files as them
+// Returns emails with stored upload authorization.
 func (a *app) allowed() []string {
 	entries, _ := os.ReadDir(a.usersFolder())
 	var out []string
@@ -376,13 +370,13 @@ func (a *app) allowed() []string {
 	return out
 }
 
-// What is kept of a user's sign-in
+// Persisted per-user OAuth refresh token.
 type kept struct {
 	Email   string `json:"email"`
 	Refresh string `json:"refresh_token"`
 }
 
-// The token of a user who allowed the agent to send files as them, renewed from what is kept of their sign-in
+// Returns a refreshing OAuth token for an authorized user.
 func (a *app) user(email string) *wire.Token {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -402,8 +396,7 @@ func (a *app) user(email string) *wire.Token {
 	return token
 }
 
-// Answers the command a user allows the agent to send files as them with: it says how things stand, starts a sign-in, takes the code
-// Google gave the user, or takes the leave back
+// Command handles the /setup-files slash command for authorizing or revoking user file uploads.
 func (a *app) Command(ctx context.Context, message gateway.Message) (string, bool) {
 	fields := strings.Fields(message.Text)
 	if len(fields) == 0 || !strings.EqualFold(fields[0], setupCommand) {
@@ -417,21 +410,19 @@ func (a *app) Command(ctx context.Context, message gateway.Message) (string, boo
 	}
 	switch {
 	case message.Chat.Kind != gateway.Direct:
-		return "Write " + setupCommand + " to me in a direct chat, because the answer has your private code.", true
+		return "Run " + setupCommand + " in a direct chat so the authorization link stays private.", true
 	case email == "":
-		return "Google Chat did not say what your address is, so I can't send files as you.", true
+		return "Google Chat did not provide your email address, so file uploads cannot be authorized.", true
 	case a.clientID == "" || a.clientSecret == "":
-		return "Sending files is not set up here. Whoever runs this agent sets Sign-in client and Sign-in secret in its settings for " +
-			"Google Chat first.", true
+		return "File uploads are not configured. Set OAuth client ID and OAuth client secret in Google Chat settings first.", true
 	}
 	argument := strings.TrimSpace(strings.TrimSpace(message.Text)[len(fields[0]):])
 	switch strings.ToLower(argument) {
 	case "":
 		if _, err := os.Stat(a.userPath(email)); err == nil {
-			return "I may send files as " + email + ". Write " + setupCommand + " revoke to take that back.", true
+			return "File uploads are authorized as " + email + ". Run " + setupCommand + " revoke to remove access.", true
 		}
-		return "Google Chat takes files from a person and not from an app, so I send files as you once you allow it. Write " +
-			setupCommand + " start to begin.", true
+		return "Google Chat only accepts file uploads from users, not apps. Run " + setupCommand + " start to authorize uploads as you.", true
 	case "start":
 		verifier, state := strs.Token(64), strs.Token(24)
 		challenge := sha256.Sum256([]byte(verifier))
@@ -441,30 +432,30 @@ func (a *app) Command(ctx context.Context, message gateway.Message) (string, boo
 		query := url.Values{"response_type": {"code"}, "client_id": {a.clientID}, "redirect_uri": {redirect}, "scope": {userScope},
 			"state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
 			"access_type": {"offline"}, "prompt": {"consent"}, "login_hint": {email}}
-		return "Open this address and allow what it asks:\n\n" + a.authURL + "?" + query.Encode() + "\n\nYour browser then lands on a page " +
-			"that does not load. Copy that page's full address and write it to me after " + setupCommand + ".", true
+		return "Open this URL and grant access:\n\n" + a.authURL + "?" + query.Encode() + "\n\nYour browser will redirect to a page " +
+			"that does not load. Copy its full URL from the address bar and send it after " + setupCommand + ".", true
 	case "revoke":
 		return a.revoke(ctx, email), true
 	}
 	return a.exchange(ctx, email, argument), true
 }
 
-// Turns the code Google gave a person into a sign-in that is kept, and says how that went
+// exchange trades the authorization code for a refresh token and stores it for email.
 func (a *app) exchange(ctx context.Context, email, pasted string) string {
 	a.mu.Lock()
 	started, ok := a.pending[email]
 	a.mu.Unlock()
 	if !ok || time.Since(started.at) > signInFor {
-		return "You have no sign-in waiting for a code. Write " + setupCommand + " start to begin one."
+		return "No authorization flow is pending. Run " + setupCommand + " start first."
 	}
 	code, state := pasted, ""
 	if parsed, err := url.Parse(pasted); err == nil && parsed.Query().Get("code") != "" {
 		code, state = parsed.Query().Get("code"), parsed.Query().Get("state")
 	} else if parsed != nil && parsed.Query().Get("error") != "" {
-		return "Google did not allow it: " + parsed.Query().Get("error") + ". Write " + setupCommand + " start to try again."
+		return "Google denied the request: " + parsed.Query().Get("error") + ". Run " + setupCommand + " start to try again."
 	}
 	if state != "" && state != started.state {
-		return "That address belongs to an earlier sign-in, not your latest. Write " + setupCommand + " start to begin again."
+		return "That URL belongs to an earlier authorization attempt. Run " + setupCommand + " start to try again."
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirect}, "client_id": {a.clientID},
 		"client_secret": {a.clientSecret}, "code_verifier": {started.verifier}}
@@ -472,7 +463,7 @@ func (a *app) exchange(ctx context.Context, email, pasted string) string {
 	defer cancel()
 	request, err := http.NewRequestWithContext(reading, http.MethodPost, a.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "The sign-in could not be finished: " + strs.Full(err.Error())
+		return "Failed to complete authorization: " + strs.Full(err.Error())
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var granted struct {
@@ -480,33 +471,33 @@ func (a *app) exchange(ctx context.Context, email, pasted string) string {
 	}
 	if err := wire.Do(a.client, request, &granted); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok {
-			return "Google did not take the code: " + refusal(failed) + ". It may have run out. Write " + setupCommand + " start to try again."
+			return "Google rejected the authorization code: " + refusal(failed) + ". It may have expired; run " + setupCommand + " start to try again."
 		}
-		return "Google could not be reached to finish the sign-in: " + strs.Full(err.Error())
+		return "Failed to reach Google to complete authorization: " + strs.Full(err.Error())
 	}
 	if granted.Refresh == "" {
-		return "Google gave nothing to keep the sign-in by. Write " + setupCommand + " start to try again."
+		return "Google did not return a refresh token. Run " + setupCommand + " start to try again."
 	}
 	data, _ := json.MarshalIndent(kept{Email: email, Refresh: granted.Refresh}, "", "  ")
 	if err := os.MkdirAll(a.usersFolder(), 0o700); err == nil {
 		err = fsx.Write(a.userPath(email), data, 0o600)
 	}
 	if err != nil {
-		return "The sign-in could not be kept: " + strs.Full(err.Error())
+		return "Failed to save authorization: " + strs.Full(err.Error())
 	}
 	a.mu.Lock()
 	delete(a.pending, email)
 	delete(a.users, email)
 	a.mu.Unlock()
-	return "I may now send files as " + email + ". Write " + setupCommand + " revoke to take that back."
+	return "File uploads are now authorized as " + email + ". Run " + setupCommand + " revoke to remove access."
 }
 
-// Takes back a user's leave to send files as them, at Google and here
+// revoke deletes stored credentials and revokes the refresh token at Google.
 func (a *app) revoke(ctx context.Context, email string) string {
 	var saved kept
 	data, err := os.ReadFile(a.userPath(email))
 	if err != nil || json.Unmarshal(data, &saved) != nil {
-		return "I may not send files as " + email + ", so there is nothing to take back."
+		return "File uploads are not currently authorized for " + email + "."
 	}
 	reading, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -517,7 +508,7 @@ func (a *app) revoke(ctx context.Context, email string) string {
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		err = wire.Do(a.client, request, nil)
 	}
-	// A sign-in Google no longer knows is taken back already
+	// Treat 400 Bad Request as already revoked on Google's side.
 	if failed, ok := errors.AsType[*wire.Error](err); err != nil && !(ok && failed.Status == http.StatusBadRequest) {
 		told = false
 	}
@@ -526,8 +517,8 @@ func (a *app) revoke(ctx context.Context, email string) string {
 	delete(a.users, email)
 	a.mu.Unlock()
 	if !told {
-		return "I no longer send files as " + email + ". Google could not be notified, so also revoke the access in your Google account, " +
-			"under Security, Third-party access."
+		return "Revoked file upload access for " + email + ". Google could not be notified, so also remove access in your Google account " +
+			"under Security -> Third-party access."
 	}
-	return "I no longer send files as " + email + "."
+	return "Revoked file upload access for " + email + "."
 }

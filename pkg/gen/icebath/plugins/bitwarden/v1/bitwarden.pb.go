@@ -23,7 +23,7 @@ const (
 
 type StateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose store is read, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -69,20 +69,20 @@ func (x *StateRequest) GetProfile() string {
 type StateResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Variable holding the access token, and whether it holds one
+	// Environment variable name for the access token and whether it is currently set.
 	TokenEnv  string `protobuf:"bytes,2,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
 	TokenSet  bool   `protobuf:"varint,3,opt,name=token_set,json=tokenSet,proto3" json:"token_set,omitempty"`
 	ProjectId string `protobuf:"bytes,4,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	// Address of another region or of a server of the user's own, empty for the US cloud
+	// Regional or self-hosted Bitwarden server URL, or empty for US cloud.
 	ServerUrl string `protobuf:"bytes,5,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
 	Override  bool   `protobuf:"varint,6,opt,name=override,proto3" json:"override,omitempty"`
-	// Seconds fetched secrets are reused for
+	// Cache TTL in seconds for fetched secrets.
 	CacheTtl    int64 `protobuf:"varint,7,opt,name=cache_ttl,json=cacheTtl,proto3" json:"cache_ttl,omitempty"`
 	AutoInstall bool  `protobuf:"varint,8,opt,name=auto_install,json=autoInstall,proto3" json:"auto_install,omitempty"`
-	// bws program and its version, empty when it is not installed
+	// Path and version of the bws binary, or empty if not installed.
 	Binary  string `protobuf:"bytes,9,opt,name=binary,proto3" json:"binary,omitempty"`
 	Version string `protobuf:"bytes,10,opt,name=version,proto3" json:"version,omitempty"`
-	// The profile's .env, where the token is kept
+	// Path to the profile .env file where the token is stored.
 	EnvPath       string `protobuf:"bytes,11,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -195,7 +195,7 @@ func (x *StateResponse) GetEnvPath() string {
 	return ""
 }
 
-// Why Bitwarden refused, and what that usually means: region for a token of another Bitwarden region, token for a wrong or revoked one
+// Error details from Bitwarden, including inferred cause ("region" for regional mismatch, "token" for invalid or revoked token).
 type Failure struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -294,11 +294,11 @@ func (x *ValidateRequest) GetProfile() string {
 
 type ValidateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Why the token was not checked, empty when it was
+	// Reason validation was skipped, or empty if executed.
 	Skipped string   `protobuf:"bytes,1,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	Passed  bool     `protobuf:"varint,2,opt,name=passed,proto3" json:"passed,omitempty"`
 	Failure *Failure `protobuf:"bytes,3,opt,name=failure,proto3" json:"failure,omitempty"`
-	// The token does not look like a Secrets Manager access token, one starting 0.
+	// True if the token does not match the expected Secrets Manager token format (starting with "0.").
 	OddToken      bool `protobuf:"varint,4,opt,name=odd_token,json=oddToken,proto3" json:"odd_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -581,7 +581,7 @@ func (x *Project) GetName() string {
 type ProjectsResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Projects []*Project             `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
-	// Why the projects could not be listed, unset when they were
+	// Error details if listing projects failed; unset on success.
 	Failure       *Failure `protobuf:"bytes,2,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -699,7 +699,7 @@ func (x *SetupRequest) GetProjectId() string {
 	return ""
 }
 
-// What the next fetch does with one secret: export, override, skip_set, skip_token, skip_protected or skip_invalid
+// Planned secret action on next fetch: export, override, skip_set, skip_token, skip_protected, or skip_invalid.
 type Row struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -866,18 +866,18 @@ func (x *TokenRequest) GetVerify() bool {
 
 type TokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Projects the token sees, when it was checked
+	// Number of accessible projects when verification ran.
 	Projects int32 `protobuf:"varint,1,opt,name=projects,proto3" json:"projects,omitempty"`
-	// Configured project the token does not see, empty when it sees it or there is none
+	// Configured project ID not visible to this token, or empty if visible or unset.
 	HiddenProject string `protobuf:"bytes,2,opt,name=hidden_project,json=hiddenProject,proto3" json:"hidden_project,omitempty"`
 	EnvPath       string `protobuf:"bytes,3,opt,name=env_path,json=envPath,proto3" json:"env_path,omitempty"`
 	TokenEnv      string `protobuf:"bytes,4,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
-	// The store is off, so the token is kept for when it is turned on
+	// True if the store is currently disabled and the token was saved for future use.
 	Disabled bool `protobuf:"varint,5,opt,name=disabled,proto3" json:"disabled,omitempty"`
-	// Why Bitwarden refused the token, nothing being kept, unset when it was accepted
+	// Rejection details when Bitwarden rejected the token (nothing saved); unset on acceptance.
 	Failure  *Failure `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
 	OddToken bool     `protobuf:"varint,7,opt,name=odd_token,json=oddToken,proto3" json:"odd_token,omitempty"`
-	// The bws program is missing, so the token could not be checked and nothing was kept
+	// True if the bws binary is missing, preventing verification and saving.
 	BinaryMissing bool `protobuf:"varint,8,opt,name=binary_missing,json=binaryMissing,proto3" json:"binary_missing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

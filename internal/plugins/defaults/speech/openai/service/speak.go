@@ -9,18 +9,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
-// charsPerToken is the characters one token of text is counted as, when a refusal states a text limit in tokens.
+// charsPerToken estimates characters per token when an API error reports a token limit.
 const charsPerToken = 4
 
-// Voices returns the list of the voices that the service's refusals listed as accepted for the model.
+// Voices returns the persisted list of accepted voices learned from error responses for model.
 func (c Catalog) Voices(model string) speech.List {
 	return speech.List{Service: c.Service, Name: "voices " + model, Source: []string{c.address()}}
 }
 
-// Speak sends one speech request with the model and reads the refusal. When the service refuses the voice, the voices listed in the refusal
-// are saved as the model's voices, and when the user did not set a voice (chosen), the first listed voice is sent once more. When the text
-// is over the model's limit, the limit is saved for the model, and when path is a file, the text is spoken again in pieces under the limit
-// and joined.
+// Speak sends a TTS request and handles text-limit or voice rejections, splitting oversized text and retrying with learned accepted voices
+// when no voice was configured.
 func (c Catalog) Speak(ctx context.Context, job *speech.Job, model, voice string, chosen bool, text, path string,
 	send func(ctx context.Context, voice, text, path string) error) error {
 	whole := func(voice string) error {
@@ -37,7 +35,7 @@ func (c Catalog) Speak(ctx context.Context, job *speech.Job, model, voice string
 			return err
 		}
 		job.Learn(c.Site(), model, func(learned *speech.Row) { learned.Chars = most })
-		log.Info().Msgf("%s refused %d characters of text and stated a %d character limit, so the text is spoken in pieces", c.Service,
+		log.Info().Msgf("%s rejected %d characters (limit %d); splitting into chunks", c.Service,
 			utf8.RuneCountInString(text), most)
 		return Pieces(ctx, job, text, path, most, func(ctx context.Context, piece, out string) error { return send(ctx, voice, piece, out) })
 	}
@@ -52,12 +50,11 @@ func (c Catalog) Speak(ctx context.Context, job *speech.Job, model, voice string
 	if !chosen || len(refusal.Accepted) == 0 || refusal.Accepted[0] == voice {
 		return err
 	}
-	log.Info().Msgf("%s refused the voice %q and listed the voices it accepts, so the voice %s is used", c.Service, voice, refusal.Accepted[0])
+	log.Info().Msgf("%s rejected voice %q; retrying with accepted voice %s", c.Service, voice, refusal.Accepted[0])
 	return whole(refusal.Accepted[0])
 }
 
-// Voice returns the voice to speak with: the setting's voice, otherwise the first voice that the service's refusals listed for the model,
-// otherwise an empty voice. The service then uses its default voice, or refuses the request and lists the voices it accepts.
+// Voice returns the configured voice, the first learned voice for model, or "" to use the server default.
 func (c Catalog) Voice(ctx context.Context, job *speech.Job, setting, model string) string {
 	if voice := job.Text(setting, ""); voice != "" {
 		return voice

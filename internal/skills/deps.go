@@ -10,18 +10,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A Python set the scripts of a skill run on, as it stands on this computer
+// PythonSet describes a Python environment required by a skill's scripts.
 type PythonSet struct {
-	// Name the skill gives it, which installing it takes, and what a user calls it
+	// Identifier used in dependencies and display title.
 	Name, Title string
-	// Its interpreter, empty while it is not installed
+	// Path to the Python interpreter, or empty if not installed.
 	Python string
-	// Why it can't be installed on this computer, empty when it can
+	// Reason this environment cannot be installed on this host, or empty if supported.
 	Unsupported string
 }
 
-// The Python set a dependency of a skill names, read without installing anything. false for one naming a program or nothing icebath
-// declares
+// pythonSet looks up a Python environment dependency without installing it, returning false for regular packages or unknown entries.
 func (s *Scope) pythonSet(dep string) (PythonSet, bool) {
 	pm := s.registry.shared().packages
 	if pm == nil {
@@ -39,13 +38,12 @@ func (s *Scope) pythonSet(dep string) (PythonSet, bool) {
 	return set, true
 }
 
-// Python sets the scripts of a skill run on, as the dependencies of its frontmatter name them, each once, read without installing anything
+// PythonSets returns deduplicated Python environments declared in fm dependencies without installing them.
 func (s *Scope) PythonSets(fm Frontmatter) []PythonSet {
 	return pythonSets(fm, s.pythonSet)
 }
 
-// Reads the Python sets of many skills one after another, as PythonSets does, each dependency looked up on this computer once however many
-// skills name it
+// PythonSetsOnce returns a cached lookup function for resolving PythonSets across multiple skills.
 func (s *Scope) PythonSetsOnce() func(fm Frontmatter) []PythonSet {
 	type found struct {
 		set PythonSet
@@ -65,7 +63,7 @@ func (s *Scope) PythonSetsOnce() func(fm Frontmatter) []PythonSet {
 	}
 }
 
-// Python sets of the dependencies a frontmatter names, each once, as find finds each
+// pythonSets resolves deduplicated Python environments from fm dependencies using find.
 func pythonSets(fm Frontmatter, find func(dep string) (PythonSet, bool)) []PythonSet {
 	var out []PythonSet
 	for _, dep := range fm.List("deps") {
@@ -76,11 +74,8 @@ func pythonSets(fm Frontmatter, find func(dep string) (PythonSet, bool)) []Pytho
 	return out
 }
 
-// Provides what a skill declares it needs where its commands run, answering the interpreter of the first Python set ready, which
-// ${ICEBATH_PYTHON} becomes, and a note naming what could not be had and how to get it, empty when all is there. On this machine the
-// programs of the package manager and the Python sets are installed when missing and the profile lets features download what they need,
-// and any other program is looked for on the search path of the skill's commands. A remote backend can use nothing of this machine, so
-// the note says to set them up there
+// provide prepares declared skill dependencies in the execution environment, returning the Python interpreter path
+// for ${ICEBATH_PYTHON} and a note describing any missing or failed dependencies.
 func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (string, string) {
 	pm := s.registry.shared().packages
 	python := ""
@@ -94,12 +89,12 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 			switch {
 			case s.Remote != "":
 			case set.Unsupported != "":
-				notes = append(notes, "Its scripts need "+set.Title+", which can't be installed on this computer: "+strs.Full(set.Unsupported))
+				notes = append(notes, "Its scripts require "+set.Title+", which cannot be installed on this machine: "+strs.Full(set.Unsupported))
 			default:
 				got, err := pm.UseExtra(ctx, s.Config, dep)
 				switch {
 				case err != nil:
-					notes = append(notes, "Its scripts need "+set.Title+", which is not ready. "+cause(err)+" Ask the user to install it on the "+
+					notes = append(notes, "Its scripts require "+set.Title+", which is not installed. "+cause(err)+" Ask the user to install it on the "+
 						skill+" page in /skills.")
 				case python == "":
 					python = got
@@ -140,12 +135,12 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 		if len(missing) == 1 {
 			them = "it"
 		}
-		notes = append(notes, "It needs "+strs.And(missing)+", which this computer does not have. Install "+them+", then load the skill again.")
+		notes = append(notes, "This skill requires "+strs.And(missing)+", which is missing on this machine. Install "+them+" and reload the skill.")
 	}
 	if s.Remote != "" {
 		if len(sets) > 0 {
-			notes = append(notes, "Its scripts need "+strs.And(sets)+", which icebath installs on this computer, where commands run in "+
-				s.Remote+" can't reach it. Follow the skill's instructions to set them up inside "+s.Remote+".")
+			notes = append(notes, "Its scripts require "+strs.And(sets)+", which icebath installs locally where commands in "+
+				s.Remote+" cannot reach them. Follow the skill's instructions to install them in "+s.Remote+".")
 		}
 		if len(programs) > 0 {
 			notes = append(notes, "Commands run on "+s.Remote+", so "+strs.And(programs)+" must be installed there.")
@@ -154,7 +149,7 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 	return python, strings.Join(notes, " ")
 }
 
-// Why an install failed, in a sentence, leaving out what to do about it, which the page of the skill offers
+// cause extracts a concise sentence explaining an installation failure.
 func cause(err error) string {
 	if ie, ok := errors.AsType[*packages.InstallError](err); ok && strings.TrimSpace(ie.Cause) != "" {
 		return strs.Full(ie.Cause)
@@ -162,8 +157,7 @@ func cause(err error) string {
 	return strs.Full(err.Error())
 }
 
-// What the user can do about a failed install, as a sentence after its cause, for a program no page offers to install: empty when the
-// failure says nothing they can act on
+// remedy formats an actionable installation remedy sentence if one is present.
 func remedy(err error) string {
 	if ie, ok := errors.AsType[*packages.InstallError](err); ok {
 		if text := strings.TrimSpace(ie.Remedy); text != "" && !strings.EqualFold(text, "none") {
@@ -173,7 +167,7 @@ func remedy(err error) string {
 	return ""
 }
 
-// Whether a program is on the search path of the commands run for the skill
+// onPath reports whether a binary is available in the skill command environment's PATH.
 func (s *Scope) onPath(name string) bool {
 	return s.which(name, s.environment()) != ""
 }

@@ -26,57 +26,57 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What docker says of a container removed behind icebath's back
+// Output substrings indicating a container was removed externally.
 var goneMarkers = []string{"No such container", "is not running", "no such container"}
 
-// A Docker container and the bash its commands run in, the runner under the environment's shell
+// container manages a Docker container and its interactive bash session.
 type container struct {
 	terminal.HostProcs
 	r     *registrant
 	spec  *terminal.Spec
 	shell *terminal.Shell
-	// Runtime the container runs on, in the environment of the profile it was made for
+	// Container runtime configured for the profile.
 	docker engine
 	o      *options
-	// Flags of docker run that hold whatever the image: user, writable folders, resources, proxy host, mounts, variables, extra flags
+	// Base docker run flags excluding security flags.
 	args []string
-	// The container runs as the host user
+	// Run container with the host user's UID and GID.
 	asUser bool
-	// Writable folders and mounts, what reuse tells containers apart by beside the image
+	// Mount and tmpfs flags used in container fingerprint matching.
 	fixed []string
-	// Variables set at docker run, those of the settings merged with the proxy's
+	// Environment variables applied at docker run.
 	runEnv map[string]string
-	// Variables and unset names of the commands of a login shell, fixed when the container was made
+	// Environment variables and unset names captured for login shells.
 	initEnv   map[string]string
 	initUnset []string
-	// Sandbox folders of the host bound at /root and /workspace when sandbox files are kept
+	// Persistent host directories bound at /root and /workspace.
 	binds []bind
-	// Host folder mounted for the session and where the container sees it
+	// Host working directory and its container mount point.
 	hostCwd, mount string
-	// Labels for an egress setup, kept to find the container again
+	// Egress proxy label hash stored for container matching.
 	egress string
 
 	mu    sync.Mutex
 	id    string
 	image string
-	// The image as the settings write it, every ${NAME} kept: what a log or a message says of it
+	// Unexpanded image name used in logs and error messages.
 	shown string
-	// The image's entry point is the s6 overlay's init
+	// True when the image entrypoint is s6-overlay init.
 	s6     bool
 	labels map[string]string
-	// Teardown in flight
+	// Signals background cleanup completion.
 	cleanup chan struct{}
-	// Held while the container is made again
+	// Serializes container recreation.
 	recovering sync.Mutex
 }
 
-// The environment's shell over its container
+// environment wraps a terminal shell backed by a Docker container.
 type environment struct {
 	*terminal.Shell
 	box *container
 }
 
-// Makes the container of the environment, or finds the one an earlier run left, and takes the snapshot of its login shell
+// create starts or attaches to a Docker container and initializes its shell.
 func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.Environment, error) {
 	cfg := spec.Config
 	o, err := readOptions(cfg, terminal.Task(cfg, name, spec.Key))
@@ -156,8 +156,7 @@ func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.
 	return &environment{Shell: c.shell, box: c}, nil
 }
 
-// Builds the image when it is icebath's own, then reuses the container an earlier run left or runs a new one, and gives back to root what
-// was handed to the host user
+// start ensures the sandbox image exists, reuses or creates the container, and reclaims host-owned files.
 func (c *container) start(ctx context.Context, cwd string) error {
 	cfg := c.spec.Config
 	c.mu.Lock()
@@ -169,7 +168,7 @@ func (c *container) start(ctx context.Context, cwd string) error {
 	s6 := initEntrypoint(ctx, c.docker, image)
 	if s6 {
 		log.Info().Str("image", shown).
-			Msg("Docker: image uses /init (s6-overlay) as entrypoint, so --init is left out and /run is mounted with exec.")
+			Msg("Docker: image uses /init (s6-overlay) as entrypoint; omitting --init and mounting /run with exec")
 	}
 	if c.o.snap {
 		log.Warn().Msg(dockerconfig.SnapCompat + ": running without --init and no-new-privileges (snap Docker under AppArmor)")
@@ -198,7 +197,7 @@ func (c *container) start(ctx context.Context, cwd string) error {
 	return nil
 }
 
-// Progress of an image build: its steps logged as they start, every other line at debug
+// buildLog logs image build progress lines.
 func buildLog(line string, headline bool) {
 	if headline {
 		log.Info().Msg(line)
@@ -207,7 +206,7 @@ func buildLog(line string, headline bool) {
 	log.Debug().Msg(line)
 }
 
-// Flags of docker run: the security ones the image and user decide, then the rest
+// runArgs prepends security flags to the container's base docker run arguments.
 func (c *container) runArgs() []string {
 	c.mu.Lock()
 	s6 := c.s6
@@ -215,8 +214,7 @@ func (c *container) runArgs() []string {
 	return append(securityArgs(c.asUser, s6, c.o.snap), c.args...)
 }
 
-// Words of a command of the runtime or of its flags as a user is told them: the program, the image and what the settings gave each as
-// the settings write it, every ${NAME} kept, the rest as they are
+// told formats command arguments using unexpanded config expressions where available.
 func (c *container) told(words []string) []string {
 	c.mu.Lock()
 	image, shown := c.image, c.shown
@@ -235,8 +233,7 @@ func (c *container) told(words []string) []string {
 	return out
 }
 
-// Mounts of the settings' volumes and the session's folder, and the writable sandbox folders: folders of the host kept between runs when
-// sandbox files are kept, small in-memory ones otherwise
+// mounts configures user volumes, host working directory mounts, and persistent or tmpfs sandbox directories.
 func (c *container) mounts() (volumes, writable []string, err error) {
 	volumes = volumeArgs(c.o.volumes, c.o.said)
 	explicit := workspaceTaken(volumes)
@@ -288,8 +285,7 @@ func (c *container) mounts() (volumes, writable []string, err error) {
 	return volumes, writable, nil
 }
 
-// Read only mounts of the files and folders the sandbox is handed, those not there as they should be left out. Words learn each mount
-// a setting names as the setting writes it
+// readonly builds read-only -v flags for credential files and skill folders, recording unexpanded display forms.
 func readonly(files, folders []terminal.Mount, words terminal.Said) []string {
 	var args []string
 	mount := func(m terminal.Mount, kind, problem string) {
@@ -335,7 +331,7 @@ func (c *container) set(id string) {
 	c.mu.Unlock()
 }
 
-// The container's id, forgotten as it goes
+// take clears and returns the current container ID.
 func (c *container) take() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -344,7 +340,7 @@ func (c *container) take() string {
 	return id
 }
 
-// Labels of the container as filters of docker ps
+// filters returns docker ps label filters for matching containers.
 func (c *container) filters() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -357,11 +353,11 @@ func (c *container) filters() []string {
 	return filters
 }
 
-// Container an earlier run left with the same labels, a running one first, with its state
+// find searches for an existing container matching the current labels, preferring running ones.
 func (c *container) find(ctx context.Context) (string, string, bool) {
 	args := append(append([]string{"ps", "-a"}, c.filters()...), "--format", "{{.ID}}\t{{.State}}")
-	captured := c.docker.query(ctx, 10*time.Second, "docker ps probe failed, so a fresh container is started",
-		"docker ps probe returned nonzero, so a fresh container is started", args...)
+	captured := c.docker.query(ctx, 10*time.Second, "docker ps probe failed; starting a fresh container",
+		"docker ps probe returned nonzero; starting a fresh container", args...)
 	if captured == nil {
 		return "", "", false
 	}
@@ -382,8 +378,7 @@ func (c *container) find(ctx context.Context) (string, string, bool) {
 	return first, firstState, first != ""
 }
 
-// Reuses the container an earlier run left: one on another image only when the image was chosen and can be had, one of an air-gapped
-// sandbox only when it has no network, started again when it stopped
+// attach reuses an existing matching container, checking image pinning and network isolation.
 func (c *container) attach(ctx context.Context) bool {
 	id, state, ok := c.find(ctx)
 	if !ok {
@@ -404,29 +399,26 @@ func (c *container) attach(ctx context.Context) bool {
 			Str("profile", profile).Logger()
 		switch {
 		case !c.o.pinned:
-			about.Warn().Msg("Existing container runs another image, because the default Docker image changed. The existing sandbox is " +
-				"kept. Approve the switch by setting Image on the Docker page of /sandbox (files in /root and /workspace carry over), or " +
-				"set it to the image the sandbox runs to keep it and stop this notice.")
+			about.Warn().Msg("Existing container uses a different image because the default Docker image changed. Keeping existing sandbox. " +
+				"Set Image on the Docker page of /sandbox to switch (files in /root and /workspace are preserved), or set it to the " +
+				"current image to silence this warning.")
 		case !imageReady(ctx, c.docker, image, shown):
-			about.Warn().Msg("Existing container runs another image, and the Docker image could not be pulled, so the current sandbox is " +
-				"kept until it can.")
+			about.Warn().Msg("Existing container uses a different image, and the new image could not be pulled; keeping current sandbox.")
 		default:
-			return remove(about, "Existing container runs another image than Image on the Docker page, so it is removed and a fresh one "+
-				"started.")
+			return remove(about, "Existing container image differs from configured Image; removing and starting a fresh container.")
 		}
 	}
 	if !c.o.network {
 		if mode := inspectValue(ctx, c.docker, id, "{{.HostConfig.NetworkMode}}", "docker inspect NetworkMode"); mode != "none" {
 			about := log.With().Str("container", short(id)).Str("mode", cmp.Or(mode, "unknown")).Str("task", task).Str("profile", profile).
 				Logger()
-			return remove(about, "Existing container has a network while Network is off on the Docker page, so it is removed and a fresh one "+
-				"started.")
+			return remove(about, "Existing container has network access while Network is disabled on the Docker page; removing and starting a fresh container.")
 		}
 	}
 	if state != "running" {
 		if err := c.resume(ctx, id); err != nil {
 			log.Warn().Str("container", short(id)).Str("state", state).Err(err).
-				Msg("Failed to start existing container, so a fresh container is started.")
+				Msg("Failed to start existing container; starting a fresh container.")
 			return false
 		}
 	}
@@ -435,7 +427,7 @@ func (c *container) attach(ctx context.Context) bool {
 	return true
 }
 
-// One value docker inspect formats of the container, empty when it can't say
+// inspectValue reads a single formatted field from docker inspect.
 func inspectValue(ctx context.Context, docker engine, id, format, what string) string {
 	captured := docker.query(ctx, 10*time.Second, what+" failed", what+" returned nonzero", "inspect", "--format", format, id)
 	if captured == nil {
@@ -444,8 +436,7 @@ func inspectValue(ctx context.Context, docker engine, id, format, what string) s
 	return strings.TrimSpace(captured.Stdout)
 }
 
-// Whether the image is there to run: icebath's own built, another found locally or pulled. Shown is the image as the settings write it,
-// what the log says of it
+// imageReady ensures the configured image is available locally or pulled.
 func imageReady(ctx context.Context, docker engine, image, shown string) bool {
 	if sandbox.Default(image) {
 		if err := sandbox.Ensure(ctx, docker.program, docker.env, image, buildLog); err != nil {
@@ -465,7 +456,7 @@ func imageReady(ctx context.Context, docker engine, image, shown string) bool {
 	return captured.Code == 0
 }
 
-// Starts a stopped container again
+// resume restarts a stopped container.
 func (c *container) resume(ctx context.Context, id string) error {
 	argv := []string{c.docker.program, "start", id}
 	captured, err := c.docker.capture(ctx, 30*time.Second, argv[1:]...)
@@ -475,8 +466,7 @@ func (c *container) resume(ctx context.Context, id string) error {
 	return captured.Err(argv)
 }
 
-// docker run of the container: detached, with tini as its init unless the image or snap Docker keeps it out, its labels, the folder it
-// starts in, every flag, and sleep for ever
+// runCommand builds the full docker run command line.
 func (c *container) runCommand(name, workdir string) []string {
 	c.mu.Lock()
 	s6, image := c.s6, c.image
@@ -500,7 +490,7 @@ func (c *container) runCommand(name, workdir string) []string {
 	return append(argv, image, "sleep", "infinity")
 }
 
-// Runs a new container, removing what a failed run left
+// run starts a new container and cleans up if startup fails.
 func (c *container) run(ctx context.Context, cwd string) (string, error) {
 	name := "icebath-" + strs.Random(4)
 	argv := c.runCommand(name, cwd)
@@ -519,20 +509,19 @@ func (c *container) run(ctx context.Context, cwd string) (string, error) {
 	return id, nil
 }
 
-// Variables handed each command, the forwarded ones and those the skills of the sessions read, with the names to unset
+// forwarded returns environment variables and unset names for each command.
 func (c *container) forwarded() (map[string]string, []string) {
 	_, values := c.spec.Skills(c.r.skills)
 	return c.spec.Terminal.Forward(c.spec.Config, values, c.o.forward...)
 }
 
-// Names of the variables handed each command, kept out of the shell's snapshot
+// names returns forwarded and unset variable names excluded from the shell snapshot.
 func (c *container) names() []string {
 	values, unset := c.forwarded()
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Starts bash in the container through docker exec, the variables handed to it named on the command line and valued through the client's
-// environment, the profile's own
+// Run executes bash inside the container via docker exec with profile-scoped environment variables.
 func (c *container) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
 	id := c.current()
 	if id == "" {
@@ -563,7 +552,7 @@ func (c *container) Run(_ context.Context, script string, login bool, _ time.Dur
 	return p, nil
 }
 
-// Runs a teardown in the background, waited on by WaitCleanup and when icebath stops
+// background runs cleanup work asynchronously and tracks completion for WaitCleanup.
 func (c *container) background(work func()) {
 	done := make(chan struct{})
 	c.mu.Lock()
@@ -575,8 +564,8 @@ func (c *container) background(work func()) {
 	})
 }
 
-// Leaves a container later runs reuse running, stripped of setuid bits, otherwise stops it, hands its sandbox files back to the host user
-// and removes it. Force removes either
+// Cleanup strips privileges on reusable containers, or stops, restores host ownership, and removes ephemeral ones.
+// Force removes the container regardless of reuse settings.
 func (c *container) Cleanup(force bool) error {
 	id := c.take()
 	if id == "" {
@@ -591,7 +580,7 @@ func (c *container) Cleanup(force bool) error {
 	return nil
 }
 
-// Stops the container, hands its sandbox files back to the host user and removes it
+// remove stops the container, restores host file ownership, and removes it.
 func (r *registrant) remove(ctx context.Context, cfg *config.Config, docker engine, id string, binds []bind) {
 	if _, err := docker.capture(ctx, 30*time.Second, "stop", "-t", "10", id); err != nil {
 		log.Warn().Str("container", short(id)).Err(err).Msg("docker stop timed out / failed")
@@ -604,8 +593,7 @@ func (r *registrant) remove(ctx context.Context, cfg *config.Config, docker engi
 	}
 }
 
-// Runs the command, once more when its container was removed behind icebath's back and made again, after moving the container to the
-// image the settings chose since it was made
+// Execute runs a command, handling pinned image switches and recovering if the container was removed externally.
 func (e *environment) Execute(ctx context.Context, command string, opts terminal.Exec) (*terminal.Result, error) {
 	if err := e.box.follow(ctx); err != nil {
 		return nil, err
@@ -620,18 +608,18 @@ func (e *environment) Execute(ctx context.Context, command string, opts terminal
 	return result, nil
 }
 
-// Makes a container that was removed behind icebath's back again, when its sandbox is one later runs reuse
+// RecoverGone recreates a reusable container if it was removed externally.
 func (e *environment) RecoverGone(ctx context.Context, output string) bool {
 	gone := slices.ContainsFunc(goneMarkers, func(marker string) bool { return strings.Contains(output, marker) })
 	return gone && e.box.o.reuse && e.box.recreate(ctx)
 }
 
-// Finds the container again, or runs a new one, and takes the snapshot of its shell again
+// recreate finds or creates a replacement container and reinitializes the shell.
 func (c *container) recreate(ctx context.Context) bool {
 	c.recovering.Lock()
 	defer c.recovering.Unlock()
 	old := c.take()
-	log.Warn().Str("container", short(old)).Msg("Container appears to be gone, so it is recovered")
+	log.Warn().Str("container", short(old)).Msg("Container appears to be gone; recreating")
 	if id, state, ok := c.find(ctx); ok {
 		if state == "running" {
 			c.set(id)
@@ -663,12 +651,11 @@ func (c *container) recreate(ctx context.Context) bool {
 	return true
 }
 
-// Moves the container to the image the settings chose since it was made: the old one stopped, its files handed back and removed, a new
-// one run on the image, whose /root and /workspace carry over when sandbox files are kept
+// follow replaces the container when Image changes and pinning is enabled.
 func (c *container) follow(ctx context.Context) error {
 	cfg := c.spec.Config
 	want := strings.TrimSpace(cfg.GetString(dockerconfig.Image))
-	// The image as the settings write it, what the log and a failure say of it
+	// Use the unexpanded image expression in logs and errors.
 	told := terminal.Written(cfg, dockerconfig.Image)
 	c.mu.Lock()
 	image, shown := c.image, c.shown
@@ -681,21 +668,20 @@ func (c *container) follow(ctx context.Context) error {
 	if c.current() == "" {
 		return nil
 	}
-	log.Info().Str("from", shown).Str("to", told).Msg("Image on the Docker page changed, so the sandbox moves to it")
+	log.Info().Str("from", shown).Str("to", told).Msg("Image on the Docker page changed; recreating sandbox")
 	c.r.remove(ctx, cfg, c.docker, c.take(), c.binds)
 	c.mu.Lock()
 	c.image, c.shown = want, told
 	c.mu.Unlock()
 	if err := c.start(ctx, c.shell.Cwd()); err != nil {
-		return fmt.Errorf("moving the Docker sandbox to %s: %w", told, err)
+		return fmt.Errorf("moving Docker sandbox to %s: %w", told, err)
 	}
 	c.shell.Init(ctx)
 	c.shell.MarkRecreated()
 	return nil
 }
 
-// Stops a workspace's container when it goes idle rather than removing it, so the workspace's next session starts it again. Any other
-// is cleaned up
+// StopIdle stops idle workspace containers for later reuse instead of deleting them.
 func (e *environment) StopIdle() error {
 	c := e.box
 	if !workspaceTask.MatchString(c.o.task) {
@@ -716,7 +702,7 @@ func (e *environment) StopIdle() error {
 	return nil
 }
 
-// Waits for the teardown in flight
+// WaitCleanup waits for any in-flight background cleanup to finish.
 func (e *environment) WaitCleanup(timeout time.Duration) {
 	e.box.mu.Lock()
 	done := e.box.cleanup
@@ -730,17 +716,17 @@ func (e *environment) WaitCleanup(timeout time.Duration) {
 	}
 }
 
-// Container of the environment and the program that runs it
+// Box returns the container ID and runtime binary path.
 func (e *environment) Box() (string, string) {
 	return e.box.current(), e.box.docker.program
 }
 
-// Environment of the profile the docker of ExecPrefix runs in, which names the daemon the container is on
+// ExecEnv returns a copy of the profile's Docker environment map.
 func (e *environment) ExecEnv() map[string]string {
 	return maps.Clone(e.box.docker.env)
 }
 
-// docker exec into the container as the user, stdin kept open when interactive
+// ExecPrefix returns a docker exec prefix for the running container.
 func (e *environment) ExecPrefix(user string, interactive bool) ([]string, error) {
 	id := e.box.current()
 	if id == "" {

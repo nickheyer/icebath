@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Things a feature does in a chat of the profile's apps beside the agent's own replies, such as an extension, by the word it names each by
+// Errand action names supported by Gateway.Carry and Gateway.Can.
 const (
 	ErrandPost     = "post"
 	ErrandEdit     = "edit"
@@ -30,54 +30,54 @@ const (
 	ErrandVoice    = "voice"
 )
 
-// Every thing a feature may do in a chat, in the order a list of what an app has says them
+// Errands lists all supported errand actions in display order.
 var Errands = []string{ErrandPost, ErrandFiles, ErrandVoice, ErrandEdit, ErrandDelete, ErrandReact, ErrandUnreact, ErrandTyping, ErrandPin,
 	ErrandUnpin, ErrandThread, ErrandRename, ErrandTopic, ErrandDescribe, ErrandHistory}
 
-// What each thing is, as the refusal of an app that has no way to do it says it
+// errandWords maps each errand action to a verb phrase for error messages.
 var errandWords = map[string]string{ErrandPost: "post messages", ErrandFiles: "post files", ErrandVoice: "post voice messages",
-	ErrandEdit: "change messages a bot posted", ErrandDelete: "take messages back", ErrandReact: "mark messages with an emoji",
-	ErrandUnreact: "take marks off messages", ErrandTyping: "show that a reply is being written", ErrandPin: "pin messages",
+	ErrandEdit: "edit bot messages", ErrandDelete: "delete messages", ErrandReact: "react to messages",
+	ErrandUnreact: "remove reactions", ErrandTyping: "send typing indicators", ErrandPin: "pin messages",
 	ErrandUnpin: "unpin messages", ErrandThread: "start threads", ErrandRename: "rename threads", ErrandTopic: "find threads by name",
-	ErrandDescribe: "describe a chat", ErrandHistory: "read earlier messages"}
+	ErrandDescribe: "describe a chat", ErrandHistory: "read message history"}
 
-// One thing a feature does in a chat of the profile's apps: the place, by an aim as Post takes it, what it does, and what that takes
+// Errand describes a non-reply chat action performed via Gateway.Carry.
 type Errand struct {
 	Aim  string
 	Kind string
-	// Message acted on: the one changed, taken back, marked or pinned, the one a thread starts under, the one history reads before
+	// Target message ID for edits, deletions, reactions, pins, thread creation, or history pagination.
 	Message string
-	// Text posted or put in place of a message, the emoji of a mark, the name of a thread or a topic
+	// Message text, edit replacement text, reaction emoji, or thread/topic name.
 	Text string
-	// Files posted, paths of this computer, and whether one audio file goes as a voice message
+	// Local file paths to upload. Voice sends a single audio file as a voice message.
 	Files []string
 	Voice bool
-	// Messages history reads at most
+	// Maximum messages to return for ErrandHistory.
 	Limit int
 }
 
-// What came of an errand
+// Carried is the outcome of Gateway.Carry.
 type Carried struct {
 	Place Place
-	// Ids of the messages posted, or of the message acted on
+	// Message IDs created or modified.
 	Sent []string
-	// What the app knows of the chat, for describe
+	// Chat metadata returned by ErrandDescribe.
 	Chat Chat
-	// Messages read, newest last, for history
+	// Messages returned by ErrandHistory, oldest first.
 	Messages []Message
 }
 
-// The app of the place has no way to do what was asked, a sentence that names the app
+// Unable indicates that the target platform does not support the requested errand.
 type Unable struct{ App, Kind string }
 
 func (u Unable) Error() string {
-	return fmt.Sprintf("%s has no way to %s that icebath can use.", u.App, strs.Filled(errandWords[u.Kind], u.Kind))
+	return fmt.Sprintf("%s cannot %s.", u.App, strs.Filled(errandWords[u.Kind], u.Kind))
 }
 
-// Most messages history reads at once
+// historyMost caps the number of messages returned by ErrandHistory.
 const historyMost = 200
 
-// What the app of the connection can do of the errands, in the order Errands says them
+// can returns the errand actions supported by p and conn in Errands order.
 func (p Platform) can(conn Connection) []string {
 	var out []string
 	for _, kind := range Errands {
@@ -88,7 +88,7 @@ func (p Platform) can(conn Connection) []string {
 	return out
 }
 
-// Whether the app of the connection can do the errand
+// has reports whether p and conn support the named errand.
 func (p Platform) has(conn Connection, kind string) bool {
 	switch kind {
 	case ErrandPost:
@@ -131,7 +131,7 @@ func (p Platform) has(conn Connection, kind string) bool {
 	return false
 }
 
-// The place an aim names on the profile's apps and the connection there, which must be up
+// aimedAt resolves aim to a connected link, place, and live connection.
 func (g *Gateway) aimedAt(ctx context.Context, profile, aim string) (*Link, Place, Connection, error) {
 	cfg := g.settings(profile)
 	link, chat, home, err := g.aimed(ctx, cfg, aim)
@@ -147,7 +147,7 @@ func (g *Gateway) aimedAt(ctx context.Context, profile, aim string) (*Link, Plac
 	return link, place, conn, nil
 }
 
-// What the app of the place an aim names can do of the errands, and the place
+// Can returns the resolved destination and supported errand actions for aim.
 func (g *Gateway) Can(ctx context.Context, profile, aim string) (Place, []string, error) {
 	link, place, conn, err := g.aimedAt(ctx, profile, aim)
 	if err != nil {
@@ -156,10 +156,7 @@ func (g *Gateway) Can(ctx context.Context, profile, aim string) (Place, []string
 	return place, link.Platform.can(conn), nil
 }
 
-// Does one errand in the place an aim names on the profile's apps, through the connection of its app as the agent's own replies go: what
-// is posted checked as the agent's posts are, the files of this computer as the profile's guards and what may go to a chat allow. Text
-// put in the chat, the words of a message changed or the name of a thread, has every secret in it masked, as all text a chat is sent
-// has. An app with no way to do it answers an Unable
+// Carry executes a chat errand on the target platform, enforcing file guards and secret redaction.
 func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Carried, error) {
 	link, place, conn, err := g.aimedAt(ctx, profile, errand.Aim)
 	if err != nil {
@@ -179,7 +176,7 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 	}
 	needs := func(what string, given string) error {
 		if strings.TrimSpace(given) == "" {
-			return fmt.Errorf("Give the %s to %s.", what, errandWords[errand.Kind])
+			return fmt.Errorf("Missing %s to %s.", what, errandWords[errand.Kind])
 		}
 		return nil
 	}
@@ -193,7 +190,7 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 			markdown += "\n" + asVoice
 		}
 		if strings.TrimSpace(markdown) == "" {
-			return out, errors.New("A post needs text or a file.")
+			return out, errors.New("A post requires text or a file.")
 		}
 		posted, err := g.Post(ctx, profile, "", errand.Aim, markdown)
 		out.Place, out.Sent = posted.Place, posted.Sent.IDs
@@ -244,7 +241,7 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 		if err := needs("name", errand.Text); err != nil {
 			return out, err
 		}
-		// A topic of the name is made where the chat has none, so the name is masked as a name the chat is shown
+		// Topic may create a new topic, so redact any secrets in its name.
 		topic, err := conn.(Topical).Topic(ctx, chat, terminal.RedactChat(link.Config, errand.Text))
 		if err == nil {
 			out.Place.Chat, out.Place.Target = topic, target(platform, topic)
@@ -262,12 +259,10 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 		out.Messages, err = conn.(Historian).History(ctx, chat, min(limit, historyMost), errand.Message)
 		return out, err
 	}
-	return out, fmt.Errorf("%q is not a supported chat action. Use one of %s.", errand.Kind, strings.Join(Errands, ", "))
+	return out, fmt.Errorf("%q is not a supported chat action. Valid actions: %s.", errand.Kind, strings.Join(Errands, ", "))
 }
 
-// Puts a message into the session of the chat the aim names as if the user who last wrote there had sent it: what the profile lets
-// in, its rules and the routing of the chat decide what comes of it, as for any message that arrives. Who put it is logged. Refused where
-// nobody the profile knows wrote in that chat yet
+// Inject injects a synthetic user message into aim's session on behalf of the most recent sender in that chat.
 func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Place, error) {
 	cfg := g.settings(profile)
 	link, chat, home, err := g.aimed(ctx, cfg, aim)
@@ -277,7 +272,7 @@ func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Pl
 	platform := link.Platform
 	place := Place{App: platform.Name, AppTitle: platform.Title, Chat: chat, Home: home, Target: target(platform, chat)}
 	if strings.TrimSpace(text) == "" {
-		return place, errors.New("A message put into a chat needs text.")
+		return place, errors.New("Injected message requires non-empty text.")
 	}
 	g.mu.Lock()
 	routes := make([]*route, 0, len(g.routes))
@@ -296,9 +291,9 @@ func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Pl
 		r.mu.Unlock()
 	}
 	if person.ID == "" {
-		return place, fmt.Errorf("No one has written in that %s chat yet, so the message can't be sent on a user's behalf.", platform.Title)
+		return place, fmt.Errorf("No user has sent a message in that %s chat yet, so the message cannot be attributed to a sender.", platform.Title)
 	}
-	link.Log().Info().Str("chat", chat.ID).Str("by", by).Msg("A message was put into a chat's session as if its person had sent it")
+	link.Log().Info().Str("chat", chat.ID).Str("by", by).Msg("Injected synthetic message into chat session")
 	link.Receive(Message{Chat: chat, From: person, Text: text, Mentioned: true, Time: time.Now()})
 	return place, nil
 }

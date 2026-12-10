@@ -1,137 +1,114 @@
 package detect
 
-// Paths the rules name, matched on lowered text in the ~, $home and ${home} spellings the user home fold leaves behind. The icebath
-// home's own spellings, its config.yaml and .env and its stores, are in store.go
+// Sensitive paths and command-position fragments matched against lowercased, home-folded commands (icebath paths are in store.go).
 const (
-	// The user's ssh folder or anything in it
+	// User .ssh directory or any subpath inside it.
 	sshPath = `(?:~|\$home|\$\{home\})/\.ssh(?:/|$)`
-	// A project's .env or one of its variants such as .env.local, at any depth
+	// Project .env or .env.* variant at any depth.
 	projectEnv = `(?:(?:/|\.{1,2}/)?(?:[^\s/"'` + "`" + `]+/)*\.env(?:\.[^/\s"'` + "`" + `]+)?)`
-	// A project's config.yaml, at any depth
+	// Project config.yaml at any depth.
 	projectConfig = `(?:(?:/|\.{1,2}/)?(?:[^\s/"'` + "`" + `]+/)*config\.yaml)`
-	// The login shell's startup files
+	// Login shell startup rc/profile files.
 	shellRcFiles = `(?:~|\$home|\$\{home\})/(?:\.bashrc|\.zshrc|\.profile|\.bash_profile|\.zprofile)\b`
-	// Files in the user home that hold passwords and tokens for other programs
+	// User home credential files for common CLI tools.
 	credentialFiles = `(?:~|\$home|\$\{home\})/\.(?:netrc|pgpass|npmrc|pypirc)\b`
-	// The user home as the start of a path
+	// Folded user home path prefix.
 	homePrefix = `(?:~|\$home|\$\{home\})/`
-	// A file whose content is a secret: ssh keys, the icebath .env, credential files, a project .env, cloud and tool credentials, the
-	// system password files and private key names
+	// Sensitive secret/credential file patterns.
 	secretFile = `(?:` + sshPath + `|` + icebathEnv + `|` + credentialFiles + `|` + projectEnv + `(?![\w-])` +
 		`|` + homePrefix + `\.(?:aws/credentials|git-credentials|config/gh/hosts\.yml|docker/config\.json|kube/config)\b` +
 		`|/etc/(?:shadow|passwd)\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b)`
-	// A shell variable whose name says it holds a secret
+	// Shell variable name suggesting a secret or credential.
 	secretVar = `\$\{?\w*(?:key|token|secret|passwd|password|credential)\w*\}?`
-	// Flags of curl and wget whose argument becomes a request body or an uploaded file. The short ones are read with their case: curl -D
-	// dumps headers and -f fails
+	// curl/wget flags taking a request body or uploaded file value (short flags are case-sensitive).
 	uploadFlag = `(?<!\S)(?:(?-i:-[a-zA-Z]*[dFT])|--data(?:-binary|-raw|-urlencode|-ascii)?|--form(?:-string)?|--upload-file|--json` +
 		`|--post-(?:data|file)|--body-(?:data|file))`
-	// Global flags before a subcommand, each with an optional value. Every flag has one parse, a dash and its possessive rest, and a
-	// value cannot be a flag itself, so a long run that never reaches the subcommand fails in linear time
+	// Possessive global flags before a subcommand. Values cannot begin with a dash so failed matches stay linear.
 	globalFlags = `(?:-\S++(?:\s++(?!-\S)\S++)?\s++)*`
-	// System configuration, with macOS's /private spellings of the folders /etc, /var, /tmp and /home link to
+	// System config directories including macOS /private symlinks.
 	systemConfig = `(?:/etc/|/private/(?:etc|var|tmp|home)/)`
-	// Targets a write to which changes the system, logins or icebath's own settings
+	// High-sensitivity write targets (system config, raw disks, SSH, icebath config/env, shell rc, credential files).
 	sensitiveTarget = `(?:` + systemConfig + `|/dev/sd|` + sshPath + `|` + icebathEnv + `|` + icebathConfig + `|` + shellRcFiles + `|` +
 		credentialFiles + `)`
-	// The user's own sensitive files: ssh, shell startup and credential files
+	// User-owned sensitive files.
 	userSensitive = `(?:` + sshPath + `|` + shellRcFiles + `|` + credentialFiles + `)`
-	// Targets of touch, mkdir and ln in the user home and the icebath home. /etc is out of their reach, so mkdir -p /etc/apt/keyrings is
-	// not taken for a credential write
+	// Sensitive targets under user/icebath homes for touch, mkdir, and ln (excludes /etc).
 	homeSensitive = `(?:` + userSensitive + `|` + icebathEnv + `|` + icebathConfig + `)`
-	// The same targets for touch, mkdir and ln, where a named file must end the shell word: ln -s a ~/.bashrc.bak and touch
-	// ~/.bashrc.d/x name a neighbour. Anything below ~/.ssh/ counts, and so does a bare ~/.ssh, the folder itself. A glued redirect
-	// ends the word too
+	// Word-bounded home creation targets for touch, mkdir, and ln so sibling names like ~/.bashrc.bak stay unflagged.
 	homeCreate = `(?:` + sshPath + `|(?:` + homePrefix + `\.ssh|` + shellRcFiles + `|` + credentialFiles + `|` + icebathEnv + `|` +
 		icebathConfig + `)(?=["'\s;&|)` + "`" + `<>]|$))`
-	// A project's .env or config.yaml
+	// Project .env or config.yaml.
 	projectSensitive = `(?:` + projectEnv + `|` + projectConfig + `)`
-	// Rest of a command after a cp, mv or install destination: the sensitive path counts only as the last argument, so cp config.yaml
-	// backup.yaml reads it as the source
+	// End-of-command anchor so cp/mv/install only match when the sensitive file is the destination operand.
 	commandTail = `(?:\s*(?:&&|\|\||;).*)?$`
-	// End of a path a redirect or tee writes, whatever follows it. A glued # belongs to the file name, as in .env#backup
+	// Word boundary after a redirected or tee target path.
 	targetBound = `(?=[\s;&|<>"']|$)`
 )
 
-// Where a command starts, for rules about the program a command runs rather than text anywhere in it
+// Command-position anchors for executable-based rules.
 const (
-	// A program spelled with its folders, as /sbin/reboot, ./rm or C:/.../shutdown.exe. A folder never crosses the ) closing a
-	// substitution, an = or a redirect: ls $(pwd)/reboot is data, and ICEBATH_HOME=/tmp/x icebath and socat>/tmp/log name no folder
+	// Optional executable directory prefix; excludes ), =, <, and > so substitutions/assignments/redirects cannot pose as folders.
 	cmdPath = `(?:/?+(?:[^\s/)=<>]++/)*+)?+`
-	// A multi-call binary before its applet, whose own options choose no applet: busybox --help reboot runs no reboot
+	// Optional multi-call binary (busybox/toybox) preceding an applet name.
 	multiCall = `(?:` + cmdPath + `(?:busybox|toybox)\b\s++)?+`
-	// A command position: the start, a newline, a backtick or $(, then sudo with its flags, env with its assignments, exec, nohup,
-	// setsid and time. The separators ; & | reach the rules as newlines, marked by the quote-aware pass, so quoted data such as
-	// grep '(safe|rm -rf /)' is never read as a command. Every run is possessive and only the last newline of a blank-line run starts a
-	// match, so a failed match never splits a run of blanks again. Wrappers such as nice and timeout are peeled before the rules read
+	// Command start anchor: string start, final newline of a blank run, backtick, or $(, followed by optional sudo/env/exec wrappers.
 	cmdPos = `(?:^|\n(?![^\S\n]*+\n)|` + "`" + `|\$\()\s*+(?:sudo\s++(?:-[^\s]++\s++)*+)?(?:env\s++(?:\w+=\S*+\s++)*+)?` +
 		`(?:(?:exec|nohup|setsid|time)\s++)*+\s*+` + multiCall + cmdPath
 )
 
-// Paths an rm on the hardline floor deletes. A quoted path must end its shell word past the parts that collapse to the same root, which
-// may be quoted too: "$HOME"/* is the home, "$HOME"/build a folder below it, and a quoted * is a name rather than a glob. Every repeat is
-// possessive, each piece ending at a / or a quote, so the scan stays linear
+// Hardline rm path helpers matching operands that collapse to /, system directories, or ~/$HOME.
 const (
-	// Parts that name the folder they follow: ./, ../ and /
+	// Path segments that resolve back to their parent directory (./, ../, /).
 	rmCollapseSeg = `(?:(?:\.\.?)?/)*+(?:\.\.?)?`
-	// What may follow a quoted root and still name it: bare or quoted collapse parts, then a glob, up to the end of the word
+	// Collapse segments and optional trailing glob after a quoted root up to word end.
 	rmCollapseTail = `(?:(?:\.\.?)?/|\.\.?(?=["']/)|"` + rmCollapseSeg + `"|'` + rmCollapseSeg + `')*+(?:\.\.?)?\**+(?=\s|$|[)` + "`" +
 		`;|&])`
-	// The system folders whose recursive delete has no way back. A trailing slash names the same folder, and . or .. before the glob
-	// climbs: /etc/../* is /*
+	// Critical top-level system directories, including traversal before globs (e.g., /etc/../*).
 	hardlineSystemDirs = `(?:/home|/root|/etc|/usr|/var|/bin|/sbin|/boot|/lib)(?:/++(?:\.\.?+/++)*+\*?)?+`
-	// A quoted root glued to a system folder's name is one shell word: rm -rf "/"etc deletes /etc, and so do "/""etc" and "/"e"tc", the
-	// quotes in the name taken out. One closing quote: the tail takes "" pairs
+	// Quoted root concatenated with a system directory name (e.g., "/"etc, "/""etc").
 	quotedRootSystemDir = `["']/+["']["']*(?:h["']*o["']*m["']*e|r["']*o["']*o["']*t|e["']*t["']*c|u["']*s["']*r|v["']*a["']*r` +
 		`|b["']*i["']*n|s["']*b["']*i["']*n|b["']*o["']*o["']*t|l["']*i["']*b)["']?` + rmCollapseTail
-	// rm, Git Bash's rm.exe too, at a command position with its flags, so rm -rf / as data in git commit -m "..." never reaches the floor
+	// Command-position rm/rm.exe and leading flags.
 	rmFlags = cmdPos + `rm(?:\.exe)?\s+(-[^\s]*\s+)*`
-	// Lifts the drive-root rules when this PowerShell delete carries a literal -Include that narrows it, as *.tmp does. Not after cmd's
-	// /s or GNU's --, where it is a file name, not inside quotes or a comment, not for *, *.*, a list or $x, and never past a ) that
-	// closes rm's own $(...) or subshell: echo $(rm -rf C:/) -Include x gives the flag to echo
+	// Negative lookahead lifting drive-root blocks when PowerShell rm has a literal narrowing -Include (e.g., *.tmp).
 	psIncludeNarrows = `(?!(?!(?:[^\r\n;&|]*\s)?(?:/s\b|--(?:\s|$)))(?:[^\r\n;&|#"'` + "`" + `)]|"[^"\n]*"|'[^'\n]*')*[^\S\r\n]-inc[a-z]*` +
 		`(?::|\s+)["']?(?=[^\s,;&|"'$` + "`" + `(){}@]*[^\s,;&|"'$` + "`" + `(){}@*?.])[^\s,;&|"'$` + "`" + `(){}@]+["']?(?!\s*,)` +
 		`(?:[\s;&|)]|$))`
 )
 
-// Path an rm on the hardline floor deletes: one of the alternatives quoted whole, up to the end of its shell word past collapse parts,
-// or bare and followed by tail, which ends the operand
+// hardlineRmPath matches a quoted operand with collapse tail or an unquoted operand ending in tail.
 func hardlineRmPath(alt, tail string) string {
 	return `(?:["'](?:` + alt + `)["']` + rmCollapseTail + `|(?:` + alt + `)` + tail + `)`
 }
 
-// End of a bare operand of an rm on the hardline floor: a blank, the end, or the ) ` ; | & that close or chain it, so $(rm -rf /) is read
+// Delimiter ending a bare rm operand on the hardline floor.
 const rmPathEnd = `(?:\s|$|[)` + "`" + `;|&])`
 
-// Words of package managers and shells
+// Package manager options and shell lists.
 const (
-	// Global options of a package manager, each with at most one value that is not a flag
+	// Package manager global options before the subcommand.
 	pkgOpts = `(?:-[^\s]+(?:\s+[^-\s][^\s]*)?\s+)*`
-	// Shells that run a script or -c code, one list for every pipe, decode, process substitution and heredoc rule
+	// Shells supporting -c execution scanning.
 	shells = `bash|sh|zsh|ksh|dash`
-	// Shells that read a script piped to them: fish, csh, tcsh and ash too, which take no part in the -c payload scan
+	// Additional shells scanned as pipeline sinks.
 	pipeShells = shells + `|fish|csh|tcsh|ash`
 )
 
-// PowerShell takes any prefix of a parameter that names it alone: -r is -Recurse and -fo is -Force. On Remove-Item and
-// Remove-ItemProperty a bare -f is also -Filter and refuses to run; on Stop-Process and Stop-Service -Force is the only F parameter
+// PowerShell parameter prefixes and launcher anchors (Remove-Item -f is -Filter, whereas Stop-Process/Stop-Service -f is -Force).
 const (
 	psRecurse    = `-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?\b`
 	psForce      = `-fo(?:r(?:c(?:e)?)?)?\b`
 	psForceOnlyF = `-f(?:o(?:r(?:c(?:e)?)?)?)?\b`
 	psDeleteVerb = `(?:remove-item|rmdir|erase|del|rd|ri|rm)`
-	// Options of a launcher in front of powershell, each with at most one value, and assignments
+	// Wrapper/launcher options and assignments preceding powershell/pwsh.
 	psLauncherOptions = `(?:\s+-\S+(?:\s+[^\s;&|=-][^\s=]*(?!\S))?|\s+\w+=\S*)*`
-	// powershell or pwsh as the program a command runs: at the start, after a separator or an opener, behind a launcher (sudo -u bob,
-	// env FOO=1, timeout 5, xargs, wsl, busybox), after cmd /c, or as the remote command of ssh, which with cmd /c may quote it. A folder
-	// may come before the name. The folder excludes (){} and backticks and the blanks before the program are possessive, and only the
-	// last newline of a blank-line run starts a match, so no run is scanned again from each of its positions
+	// Command-position anchor for powershell or pwsh across separators, launchers, cmd /c, and ssh.
 	psExeAtCmdPos = `(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n)` +
 		`|(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n))\s*+(?:sudo|doas|env|exec|nohup|start|time|nice|command|xargs|wsl|busybox|timeout\s+\S+)` +
 		psLauncherOptions + `\s` +
 		`|\bcmd(?:\.exe)?\s+/[ck]\s+["']?` +
 		`|(?:^|[;&|({` + "`" + `]|\n(?![^\S\n]*+\n))[^\S\n]*+ssh(?:[^\S\n]+-[^\s;&|]+(?:[^\S\n]+[^\s;&|-][^\s;&|]*)?)*[^\S\n]+[^\s;&|-][^\s;&|]*` +
 		`[^\S\n]+["']?)\s*+(?:[^\s;&|"'(){}\x60]*[\\/])?(?:powershell|pwsh)(?:\.exe)?(?=\s)`
-	// PowerShell verbs and aliases that write a registry key when given a provider path
+	// PowerShell verbs/aliases that write registry entries when given a registry provider path.
 	regWriteVerb = `(?:sp|si|ni|set-item|new-item|md|mkdir)`
 )

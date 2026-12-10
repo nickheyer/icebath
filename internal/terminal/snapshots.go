@@ -14,31 +14,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Longest a change to a snapshot store waits for its lock
+// Maximum wait time for acquiring the snapshot store file lock.
 const snapshotsLock = 10 * time.Second
 
-// Ids of the filesystem snapshots a cloud backend took of its sandboxes, by the key of the environment each was taken for, kept in a
-// JSON file of the profile folder so a later session of the same key starts from it
+// Snapshots persists cloud backend filesystem snapshot IDs by environment key in the profile directory.
 type Snapshots struct {
 	path string
 }
 
-// Store of the profile in the file of the name
+// NewSnapshots creates a snapshot store at the named file in the profile directory.
 func NewSnapshots(cfg *config.Config, name string) Snapshots {
 	return Snapshots{path: filepath.Join(cfg.ProfileDir(cfg.Profile()), name)}
 }
 
-// Snapshot id kept for the key, empty when there is none
+// Get returns the stored snapshot ID for key, or "" if none.
 func (s Snapshots) Get(key string) string {
 	return s.read()[key]
 }
 
-// Keeps the snapshot id for the key
+// Set stores id for key.
 func (s Snapshots) Set(key, id string) error {
 	return s.update(func(ids map[string]string) { ids[key] = id })
 }
 
-// Forgets the snapshot of the key while it is still the one of the id, whichever it is when the id is empty
+// Delete removes the snapshot for key if id is empty or matches the current value.
 func (s Snapshots) Delete(key, id string) error {
 	return s.update(func(ids map[string]string) {
 		if current, ok := ids[key]; ok && (id == "" || current == id) {
@@ -47,12 +46,12 @@ func (s Snapshots) Delete(key, id string) error {
 	})
 }
 
-// Every snapshot id kept, by the key it was taken for, none when the file can't be read
+// All returns a copy of all stored snapshot IDs by key.
 func (s Snapshots) All() map[string]string {
 	return s.read()
 }
 
-// Ids of the file, none when it can't be read
+// read loads snapshot IDs from disk, returning an empty map if unreadable.
 func (s Snapshots) read() map[string]string {
 	ids := map[string]string{}
 	if data, err := os.ReadFile(s.path); err == nil {
@@ -68,7 +67,7 @@ func (s Snapshots) read() map[string]string {
 	return ids
 }
 
-// Read, change and write of the file under its lock across processes, unlocked when the lock can't be had
+// update applies change to the snapshot store under a cross-process file lock.
 func (s Snapshots) update(change func(map[string]string)) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err

@@ -5,24 +5,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/references"
 )
 
-// Names of the events of a message whose references were expanded and of each of its references
+// Event names for reference expansion outcomes.
 const (
 	expanded  = "icebath.references.expanded"
 	reference = "icebath.references.reference"
 )
 
 var (
-	// Prefixes counted by name, the built-in ones. A plugin's is counted as other
+	// Built-in prefix names tracked explicitly; plugin prefixes map to "other".
 	kinds = []string{"diff", "staged", "file", "folder", "git", "url"}
-	// What became of a message, and of one reference
+	// Outcome label values for messages and individual references.
 	sent     = []string{"sent", "refused"}
 	attached = []string{"attached", "failed"}
 )
 
 type measures struct{}
 
-// What the references of messages measure: the messages that held them by whether they were sent, the references by prefix and by
-// whether they attached, and the tokens a message attached. Each message and each of its references told as an event
+// Register adds reference expansion metrics and event observers.
 func Register(host *monitoring.Monitoring, rf *references.References) {
 	host.Register(measures{})
 	rf.Observing(func(said references.Expanded) {
@@ -43,12 +42,12 @@ func Register(host *monitoring.Monitoring, rf *references.References) {
 
 func (measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.references.messages", About: "Messages whose @ references were expanded, by whether they were sent", Unit: "{message}",
+		{Name: "icebath.references.messages", About: "Messages with expanded @ references, by outcome", Unit: "{message}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome", Values: sent}}, From: expanded},
-		{Name: "icebath.references.references", About: "Message references by prefix and by whether they attached", Unit: "{reference}",
+		{Name: "icebath.references.references", About: "Message references by prefix and attachment outcome", Unit: "{reference}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "kind", Values: kinds}, {Name: "outcome", Values: attached}},
 			From: reference},
-		{Name: "icebath.references.tokens", About: "Tokens attached by a message's references", Unit: "{token}", Kind: monitoring.Histogram,
+		{Name: "icebath.references.tokens", About: "Tokens attached by message references", Unit: "{token}", Kind: monitoring.Histogram,
 			Labels: []monitoring.Label{{Name: "outcome", Values: sent}}, From: expanded, Value: "tokens",
 			Bounds: []float64{100, 500, 1000, 5000, 10000, 25000, 50000, 100000, 250000}},
 	}
@@ -58,7 +57,7 @@ func (measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
 		{Name: expanded, About: "A message's @ references were expanded", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "outcome", Values: sent}}, Values: []string{"tokens", "references"}},
-		{Name: reference, About: "One @ reference in a message attached its target or failed", Severity: monitoring.Info,
+		{Name: reference, About: "An @ reference in a message attached its target or failed", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "kind", Values: kinds}, {Name: "outcome", Values: attached}}},
 	}
 }

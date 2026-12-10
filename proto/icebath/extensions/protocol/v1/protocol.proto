@@ -6,16 +6,15 @@ import "google/protobuf/any.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 
-// One frame between icebath and the code of an extension. On a program's standard input and output each frame follows its size as a
-// varint, in a module each is one call. A request has an id its reply answers with, a notice has none and is never answered
+// Single protocol frame exchanged between icebath and an extension. Over stdio each frame is length-prefixed with a varint; in-process modules pass one frame per call. Requests include an id matched by the corresponding reply; notifications omit ids and receive no reply.
 message Frame {
   int64 id = 1;
   oneof body {
-    // icebath asks the extension
+    // Requests sent from icebath to the extension.
     Load load = 2;
     Unload unload = 3;
     Call call = 4;
-    // The extension asks icebath
+    // Requests and notifications sent from the extension to icebath.
     Changed changed = 5;
     GetSetting get_setting = 6;
     SetSetting set_setting = 7;
@@ -28,70 +27,67 @@ message Frame {
     Emit emit = 17;
     Lookup lookup = 18;
     Log log = 19;
-    // A request a feature of icebath answers, such as a question to the user of a session
+    // Generic request dispatched to an icebath feature (e.g., prompting a session user).
     Ask ask = 23;
-    // Either side
+    // Bidirectional control messages.
     Reply reply = 20;
     Cancel cancel = 21;
   }
-  // Requests that travel as an Ask
+  // Legacy request types now routed through Ask.
   reserved 14, 15, 16;
   reserved "run_tool", "send", "complete";
-  // Request of the other side this one is asked as part of, by its id there, such as an event an extension emits as it answers a call of
-  // icebath; 0 for one asked on its own
+  // Peer request id that triggered this frame (e.g., an event emitted while handling an icebath Call), or 0 if unsolicited.
   int64 cause = 22;
 }
 
-// What icebath tells the extension as it loads it, answered with Registrations
+// Initialization payload sent to an extension on load; expects a Registrations reply.
 message Load {
-  // Version of the protocol icebath speaks
+  // Protocol version supported by icebath.
   int32 protocol = 1;
   string name = 2;
   string version = 3;
-  // Folder it is installed in, its own data folder and the profile it runs for
+  // Installation directory, extension data directory, and active profile name.
   string dir = 4;
   string data = 5;
   string profile = 6;
 }
 
-// The extension is about to end, its unload callbacks run first. Answered with nothing
+// Shutdown notification instructing the extension to run unload callbacks; expects an empty reply.
 message Unload {}
 
-// Everything the extension registered, answering Load
+// Full set of extension registrations returned in response to Load.
 message Registrations {
-  // Version of the protocol the extension speaks
+  // Protocol version supported by the extension.
   int32 protocol = 1;
   repeated Registration registrations = 2;
 }
 
-// One thing the extension registered
+// Single capability registered by an extension.
 message Registration {
-  // Unique among the registrations of its kind
+  // Unique identifier within the registration kind.
   string key = 1;
-  // What it is, a message whose type names its kind, such as Tool
+  // Capability specification message; its type determines the registration kind (e.g., Tool).
   google.protobuf.Any spec = 2;
 }
 
-// The registrations of the extension changed after it loaded, the whole set again. A notice
+// Notification replacing the extension's full registration set after initialization.
 message Changed {
   Registrations registrations = 1;
 }
 
-// One request of a registration: its kind by the full name of its spec's type, its key, and what is asked, a message its kind serves
+// Invocation of a registered capability, identified by spec type full name and registration key.
 message Call {
   string kind = 1;
   string key = 2;
   google.protobuf.Any request = 3;
 }
 
-// One request of the extension that a feature of icebath answers, the full name of its message's type naming it, such as AskUser; answered
-// with the message that request names, or why it failed. A request with a field timeout, a google.protobuf.Duration, is given that long
-// within the bounds icebath keeps for it, its own default when unset
+// Feature request from an extension, dispatched by the request message's full type name (e.g., AskUser). An optional timeout field (google.protobuf.Duration) overrides the default within icebath bounds.
 message Ask {
   google.protobuf.Any request = 1;
 }
 
-// Answer of a request: its result, a message the request names, or why it failed
+// Response to a request containing either a result message or an error.
 message Reply {
   google.protobuf.Any result = 1;
   Error error = 2;
@@ -102,44 +98,44 @@ message Error {
   Code code = 2;
 }
 
-// What kind of failure a request met
+// Error classification for a failed request.
 enum Code {
   CODE_UNSPECIFIED = 0;
-  // The grants of the manifest do not allow it
+  // Blocked by extension manifest permissions.
   CODE_DENIED = 1;
-  // No such registration or request
+  // Unknown registration or request type.
   CODE_UNKNOWN = 2;
-  // The code that served it failed
+  // Handler execution failed.
   CODE_FAILED = 3;
-  // Asked more often than icebath answers it, so asking again later may do
+  // Rate limit exceeded; callers may retry later.
   CODE_LIMITED = 4;
-  // Nothing can answer it now, such as a question in a session nobody watches, so asking again may do once that changed
+  // Target currently unavailable (e.g., prompting an unattended session); callers may retry if conditions change.
   CODE_UNAVAILABLE = 5;
 }
 
-// The caller of the request with the id went away. A notice
+// Notification that the caller cancelled the request with the given id.
 message Cancel {
   int64 id = 1;
 }
 
-// One setting the extension keeps, answered with Setting
+// Reads an extension setting; expects a Setting reply.
 message GetSetting {
   string key = 1;
 }
 
 message Setting {
-  // Whether it is declared or was set, and its value
+  // Indicates whether the setting is declared or explicitly set, along with its value.
   bool set = 1;
   google.protobuf.Value value = 2;
 }
 
-// Keeps one setting of the extension, a value of none clearing it. Answered with nothing
+// Updates or clears (when value is null/unset) an extension setting; expects an empty reply.
 message SetSetting {
   string key = 1;
   google.protobuf.Value value = 2;
 }
 
-// A variable the manifest grants or names as one it needs, answered with Variable
+// Reads an environment variable permitted or declared by the manifest; expects a Variable reply.
 message GetEnv {
   string name = 1;
 }
@@ -149,7 +145,7 @@ message Variable {
   bool set = 2;
 }
 
-// A file the grants allow reading, answered with File
+// Reads a file permitted by manifest grants; expects a File reply.
 message ReadFile {
   string path = 1;
 }
@@ -158,13 +154,13 @@ message File {
   bytes data = 1;
 }
 
-// A file the grants allow writing, answered with nothing
+// Writes a file permitted by manifest grants; expects an empty reply.
 message WriteFile {
   string path = 1;
   bytes data = 2;
 }
 
-// A folder the grants allow reading, answered with Folder
+// Lists entries in a directory permitted by manifest grants; expects a Folder reply.
 message ListFolder {
   string path = 1;
 }
@@ -179,18 +175,18 @@ message FolderEntry {
   int64 size = 3;
 }
 
-// A file the grants allow writing, removed. Answered with nothing
+// Deletes a file permitted by manifest grants; expects an empty reply.
 message RemoveFile {
   string path = 1;
 }
 
-// An HTTP request to a host the grants name, answered with Response
+// Performs an HTTP request to a host permitted by manifest grants; expects a Response reply.
 message Fetch {
   string method = 1;
   string url = 2;
   map<string, string> headers = 3;
   bytes body = 4;
-  // Longest the request may take, 30 seconds when unset
+  // Request timeout; defaults to 30 seconds when unset.
   google.protobuf.Duration timeout = 5;
 }
 
@@ -200,56 +196,47 @@ message Response {
   bytes body = 3;
 }
 
-// Runs a tool of the agent for a session, its approvals and rules deciding as for the agent's own call, for a manifest whose requests
-// name tools. Asked as an Ask, answered with Text
+// Executes an agent tool within a session under the session's approval rules (requires "tools" manifest permission). Sent via Ask; returns Text.
 message RunTool {
   string session = 1;
   string name = 2;
   google.protobuf.Struct args = 3;
-  // Working folder of the session as icebath told it, the session's own when empty, the extension's data folder with no session
+  // Working directory override; defaults to the session's working directory or the extension's data directory if no session is specified.
   string cwd = 4;
-  // Longest the tool may run, 2 minutes when unset and 10 at most
+  // Execution timeout; defaults to 2 minutes when unset (maximum 10 minutes).
   google.protobuf.Duration timeout = 5;
 }
 
-// Sends text to a session as the user's next message, for a manifest whose requests name messages. Asked as an Ask, answered with
-// nothing
+// Enqueues text into a session as the user's next message (requires "messages" manifest permission). Sent via Ask; expects an empty reply.
 message Send {
   string session = 1;
   string text = 2;
 }
 
-// One question to a helper model of the profile, for a manifest whose requests name models. Asked as an Ask, answered with CompleteAnswer.
-// With a schema the answer is one JSON value that follows it: asked of the model by the provider's own structured output where its route
-// takes one and in words where not, read out of what the model said, checked against the schema and sent back once to be mended before it
-// is answered. A refusal of the model, or an answer cut before its JSON ended, is refused in words. With pictures it goes to the helper
-// task of questions of extensions with pictures, whose settings pick a model that sees them, refused in words when none is set up
+// Sends a completion prompt to a profile helper model (requires "models" manifest permission). Sent via Ask; returns CompleteAnswer. When schema is set, enforces structured JSON output (retried once for validation errors); requests with images route to a vision-capable helper model.
 message Complete {
   string system = 1;
   string prompt = 2;
   int32 max_tokens = 3;
-  // Longest the answer may take, the helper task's own limit when unset and 10 minutes at most
+  // Request timeout; defaults to the helper task's configured limit when unset (maximum 10 minutes).
   google.protobuf.Duration timeout = 4;
-  // JSON schema of an object or any JSON value the answer follows, unset for text, and the name the model is told it by
+  // Optional JSON schema constraining the response (returns plain text when unset) and schema identifier passed to the model.
   google.protobuf.Struct schema = 5;
   string schema_name = 6;
-  // Pictures the question is about, at most 16 and 20 MB in all
+  // Attached images (at most 16 images and 20 MB total).
   repeated CompleteImage images = 7;
-  // Session of the profile the call is for, whose usage counts it. None for a call of the extension's own
+  // Optional session ID for token usage attribution; omitted for extension-internal calls.
   string session = 8;
 }
 
-// A picture of a question: its bytes and their type, such as image/png, told from the bytes when unset. Or the path of a file the grants of
-// the manifest let the extension read, its own data folder among them
+// Image attachment specified either by inline bytes (with optional MIME type such as "image/png") or a manifest-permitted file path.
 message CompleteImage {
   string mime = 1;
   bytes data = 2;
   string path = 3;
 }
 
-// What a helper model answered: its text, the JSON alone for a question with a schema, and that JSON read. Why it stopped. The provider
-// and model that answered. The tokens it took, those of them read from or written to the provider's cache, those of the answer and those
-// the model thought with. And the dollars it cost where the price of its model is known
+// Helper model completion result, including text/JSON output, stop reason, provider/model IDs, token counts, and optional cost in USD.
 message CompleteAnswer {
   string text = 1;
   google.protobuf.Value json = 2;
@@ -268,10 +255,10 @@ message Text {
   string text = 1;
 }
 
-// An event under the extension's name for the extensions of the profile that hear it, answered with Count
+// Emits a named event under the extension's namespace to subscribing profile extensions; expects a Count reply.
 message Emit {
   string event = 1;
-  // What the event carries, as the extension encodes it
+  // Extension-encoded event payload.
   bytes payload = 2;
 }
 
@@ -279,7 +266,7 @@ message Count {
   int32 count = 1;
 }
 
-// Whether another extension of the profile is installed and on, answered with Found
+// Checks whether another extension in the profile is installed and enabled; expects a Found reply.
 message Lookup {
   string name = 1;
 }
@@ -288,7 +275,7 @@ message Found {
   bool on = 1;
 }
 
-// A line for icebath's log. A notice
+// Writes an entry to the icebath log (notification).
 message Log {
   Level level = 1;
   string message = 2;
@@ -302,39 +289,35 @@ enum Level {
   LEVEL_ERROR = 4;
 }
 
-// Questions to the user of a session of the profile, shown as asked by the extension wherever the session is shown: the terminal app, a
-// chat app, an editor or a run of the HTTP API. For a manifest whose requests name questions. Asked as an Ask, answered with UserAnswers
-// once every question is answered or skipped, the user dismissed them or the time ran out. Where nobody can answer, such as a run nobody
-// watches, it is refused as unavailable
+// Presents 1-10 questions to the user watching a session (requires "questions" manifest permission). Sent via Ask; returns UserAnswers or fails with CODE_UNAVAILABLE in unattended sessions.
 message AskUser {
   string session = 1;
-  // One to ten, asked at once
+  // List of 1 to 10 questions presented together.
   repeated UserQuestion questions = 2;
-  // Longest the user is waited for, 5 minutes when unset and an hour at most
+  // Wait timeout; defaults to 5 minutes when unset (maximum 1 hour).
   google.protobuf.Duration timeout = 3;
 }
 
-// One question to the user
+// Single prompt question presented to the user.
 message UserQuestion {
-  // Stable within the set, the key of its answer. Its place in the set, from 1, when empty
+  // Stable key identifying this question's answer; defaults to its 1-based index if empty.
   string id = 1;
-  // Short heading of the question, and the question itself
+  // Short heading and full question text.
   string header = 2;
   string text = 3;
-  // Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
+  // Selectable options (recommended option first), or empty for free-text input.
   repeated string choices = 4;
-  // Any number of the choices may be picked
+  // Allows selecting multiple choices when true.
   bool many = 5;
-  // The answer is a secret, such as a password: masked as it is typed, never shown again, and never logged or kept by icebath
+  // Masks input and prevents logging or persistence (e.g., for passwords).
   bool secret = 6;
 }
 
-// The user's answers to a set of questions
+// User responses to an AskUser prompt.
 message UserAnswers {
-  // Answers by question id: the picked choices or the typed text, no values for a question skipped. A question with no entry was never
-  // answered
+  // Selected choices or entered text keyed by question id (empty values for skipped questions; absent if unanswered).
   map<string, UserAnswer> answers = 1;
-  // How the set ended: submitted, cancelled when the user dismissed it, or timed_out, the answers locked before kept either way
+  // Completion outcome: "submitted", "cancelled", or "timed_out" (preserves any answers locked before dismissal/timeout).
   string outcome = 2;
 }
 
@@ -342,134 +325,124 @@ message UserAnswer {
   repeated string values = 1;
 }
 
-// A question to the agent of a session of the profile about the session as it stands, answered without touching the session or
-// what waits to be sent to it: over the session's own last request with the question after it, which keeps the provider's prompt cache,
-// tools refused, otherwise by the helper model of side questions over a transcript of it. Its tokens are counted to the session as a side
-// question of the extension. For a manifest whose requests name side_questions. Asked as an Ask, answered with SideAnswer
+// Asks a side question against a session's current state without modifying the session or queued messages (requires "side_questions" manifest permission). Sent via Ask; returns SideAnswer.
 message SideQuestion {
   string session = 1;
-  // 4096 characters at most
+  // Question text (maximum 4096 characters).
   string question = 2;
-  // Most tokens of an answer over a transcript, 2048 when unset
+  // Maximum output tokens for transcript-based fallback answers; defaults to 2048 when unset.
   int32 max_tokens = 3;
-  // Longest the answer may take, a minute when unset and 3 minutes at most
+  // Request timeout; defaults to 1 minute when unset (maximum 3 minutes).
   google.protobuf.Duration timeout = 4;
 }
 
 message SideAnswer {
   string text = 1;
-  // It was answered over the session's own request rather than a transcript
+  // True if answered by forking the session's cached request rather than summarizing a transcript.
   bool forked = 2;
-  // Tokens it took
+  // Token usage counts.
   int64 input = 3;
   int64 output = 4;
   int64 cache_read = 5;
   int64 cache_write = 6;
 }
 
-// Where the subagents of the profile may run, each with whether it can run them now. For a manifest whose requests name delegation. Asked
-// as an Ask, answered with DelegationMethodList
+// Lists available subagent execution backends for the profile (requires "delegation" manifest permission). Sent via Ask; returns DelegationMethodList.
 message DelegationMethods {}
 
 message DelegationMethodList {
-  // The one the profile uses by default first, the rest by name
+  // Active default method first, followed by remaining methods ordered by name.
   repeated DelegationMethod methods = 1;
 }
 
-// One place subagents run
+// Subagent execution backend description.
 message DelegationMethod {
-  // As the delegation setting names it, what a user calls it, and what it does
+  // Configuration identifier, display title, and summary.
   string name = 1;
   string title = 2;
   string summary = 3;
-  // It can run subagents now, and why not when it can't
+  // Indicates whether the backend can currently run subagents, and why if unavailable.
   bool available = 4;
   string reason = 5;
-  // Keys of the settings it reads
+  // Configuration keys read by this method.
   repeated string keys = 6;
 }
 
-// Sets where the subagents of the profile's new sessions run, by the name of the method. With now the session named also takes it from
-// its next message. For a manifest whose requests name delegation. Asked as an Ask, answered with nothing
+// Sets the subagent execution method for new sessions (and optionally the specified session starting on its next message; requires "delegation" manifest permission). Sent via Ask; expects an empty reply.
 message SetDelegationMethod {
   string name = 1;
   string session = 2;
   bool now = 3;
 }
 
-// Runs the agent of a session of the profile in the background over the session's last request, which keeps the provider's prompt cache,
-// with tools of the extension alone and every approval denied. Its tokens are counted to the session as the extension's. For a manifest
-// whose requests name session_forks. Asked as an Ask, answered with Fork
+// Runs a background agent fork over a session's last request using only extension-registered tools and no interactive approvals (requires "session_forks" manifest permission). Sent via Ask; returns Fork.
 message SessionFork {
   string session = 1;
-  // What the fork is to do, 8192 characters at most
+  // Fork prompt (maximum 8192 characters).
   string prompt = 2;
-  // Tools it may call, of those the extension registered and those the user grants it. Any other call is denied
+  // Permitted tool names (subset of extension-registered and user-granted tools); other calls are denied.
   repeated string tools = 3;
-  // Rounds of model calls, 8 when unset, from 1 to 16
+  // Maximum model call rounds (1 to 16; defaults to 8 when unset).
   int32 max_iterations = 4;
-  // Input tokens it may spend, at most the bound the user sets for background reviews, which applies when unset
+  // Input token budget, capped by the user's background review limit.
   int64 input_budget = 5;
-  // Helper task of the extension whose model runs it, the session's own model when empty
+  // Extension helper task model used to run the fork, or empty to use the session's model.
   string task = 6;
-  // Longest it may run in seconds, no limit when unset and 1800 at most
+  // Execution timeout in seconds (unlimited when unset; maximum 1800).
   double timeout_seconds = 7;
 }
 
-// A fork of a session the extension started, as it stands
+// Current state of an extension-started session fork.
 message Fork {
   string id = 1;
-  // deferred, running, ok, cancelled, superseded, timeout, budget_exhausted, error, or refused: with the reason after the colon
+  // Status: "deferred", "running", "ok", "cancelled", "superseded", "timeout", "budget_exhausted", "error", or "refused: <reason>".
   string outcome = 2;
-  // Its final text, empty until it ends
+  // Final response text, or empty until completion.
   string result = 3;
-  // Tools it called, in order
+  // Tool names invoked in execution order.
   repeated string actions = 4;
 }
 
-// A fork the extension started, by its id. Answered with Fork
+// Queries an extension-started session fork by id; expects a Fork reply.
 message ForkLook {
   string id = 1;
 }
 
-// Waits until a fork the extension started ended. Answered with Fork, still running when the time ran out first
+// Waits for an extension-started session fork to complete; returns Fork (still running if timeout elapses first).
 message ForkWait {
   string id = 1;
-  // Longest it waits, in seconds
+  // Maximum wait time in seconds.
   double timeout_seconds = 2;
 }
 
-// Cancels a fork the extension started. Answered with Fork
+// Cancels an extension-started session fork; expects a Fork reply.
 message ForkCancel {
   string id = 1;
 }
 
-// Calls a tool of an MCP server of the profile as the agent calls it, through the servers' own call with its checks: the trust of the
-// server, its spending limit, its circuit breaker, its sign in. Only a server, or a server's tool, the user allows the extension under
-// Allowed in its settings. For a manifest whose requests name mcp. The call goes for the session named, whose approvals ask the user where
-// a call needs it, and for none where nobody can be asked, so such a call is refused. Asked as an Ask, answered with McpResult
+// Invokes a profile MCP server tool subject to server trust, spend limits, circuit breakers, auth, and extension allowlists (requires "mcp" manifest permission). Sent via Ask; returns McpResult.
 message McpCall {
   string session = 1;
   string server = 2;
-  // The tool's own name, as the server lists it
+  // Server-declared tool name.
   string tool = 3;
   google.protobuf.Struct arguments = 4;
-  // Longest the call may take, 30 seconds when unset, from 1 second to 10 minutes
+  // Call timeout (1 second to 10 minutes; defaults to 30 seconds when unset).
   google.protobuf.Duration timeout = 5;
 }
 
-// What a tool of an MCP server gave
+// Result returned by an MCP server tool invocation.
 message McpResult {
-  // Text of its result, or why the call failed in words
+  // Result text or failure message.
   string text = 1;
   bool failed = 2;
-  // Structured content the tool gave, unset when it gave none
+  // Structured JSON content returned by the tool, or unset if none.
   google.protobuf.Value structured = 3;
-  // The result as icebath hands it the model, an object of JSON
+  // Raw JSON object passed to the model.
   string raw = 4;
 }
 
-// The tools of the MCP servers the user allows the extension, as the servers offer them now. Asked as an Ask, answered with McpTools
+// Lists currently available MCP server tools allowed for this extension. Sent via Ask; returns McpTools.
 message McpList {}
 
 message McpTools {
@@ -478,53 +451,48 @@ message McpTools {
 
 message McpTool {
   string server = 1;
-  // The tool's own name, which McpCall names it by, and what a user calls it
+  // Tool identifier used by McpCall, display title, and description.
   string name = 2;
   string title = 3;
   string about = 4;
-  // The server marks it read-only, so it changes nothing
+  // True if the server marks the tool as read-only.
   bool read_only = 5;
 }
 
-// Starts a subagent for a session of the profile in the background, through the agent's own delegation: its pause, depth and budget, the
-// placement of its model on the profile's providers, the session's approvals and rules, never a tool the session is not offered. For a
-// manifest whose requests name subagents. Asked as an Ask, answered with Subagent. The extension follows the subagents it starts by their
-// id. The life of every subagent of the session is heard on the hook points subagent_start, subagent_progress and subagent_stop, which a
-// Hook of the extension subscribes to
+// Spawns a background subagent for a session under standard delegation limits, model placement, and approval rules (requires "subagents" manifest permission). Sent via Ask; returns Subagent. Lifecycle events fire on subagent_start, subagent_progress, and subagent_stop hooks.
 message SubagentStart {
   string session = 1;
-  // What it is to do, self-contained, and the background it needs
+  // Self-contained task goal and supporting context.
   string goal = 2;
   string context = 3;
-  // Toolsets it may use, of those the session is offered. Every one a subagent may use when empty
+  // Allowed toolsets from those available to the session; empty permits all subagent-eligible toolsets.
   repeated string toolsets = 4;
-  // Provider of the profile and model it runs on, the delegation's own placement when both are empty
+  // Target provider and model override; defaults to delegation placement when both are empty.
   string provider = 5;
   string model = 6;
-  // leaf, or orchestrator to let it start subagents of its own where the settings allow. Leaf when empty
+  // Subagent role: "leaf" (default) or "orchestrator" (allowed to spawn child subagents if settings permit).
   string role = 7;
-  // JSON Schema its final answer must satisfy, unset for free text
+  // Optional JSON Schema constraining the final output; unset for free text.
   google.protobuf.Struct output_schema = 8;
-  // Its result goes into the session too, as the agent's own background subagents' results do, so the agent goes on from it. To the
-  // extension alone when false
+  // Delivers the subagent result into the parent session conversation when true; restricts delivery to the extension when false.
   bool report = 9;
 }
 
-// A subagent the extension started in the session, by its id. Answered with Subagent
+// Queries an extension-started subagent in a session by id; expects a Subagent reply.
 message SubagentLook {
   string session = 1;
   string id = 2;
 }
 
-// Waits until a subagent the extension started ended. Answered with Subagent, done false when the time ran out first
+// Waits for an extension-started subagent to finish; returns Subagent (with done=false if the timeout elapses first).
 message SubagentWait {
   string session = 1;
   string id = 2;
-  // Longest it waits, a minute when unset and an hour at most
+  // Wait timeout; defaults to 1 minute when unset (maximum 1 hour).
   google.protobuf.Duration timeout = 3;
 }
 
-// Guidance a subagent the extension started reads at its next step. Answered with SubagentSteered
+// Sends steering guidance read by an extension-started subagent on its next step; expects a SubagentSteered reply.
 message SubagentSteer {
   string session = 1;
   string id = 2;
@@ -533,38 +501,38 @@ message SubagentSteer {
 
 message SubagentSteered {
   bool taken = 1;
-  // Why it was not taken
+  // Reason steering was rejected, if taken is false.
   string reason = 2;
 }
 
-// Stops a subagent the extension started, what it did so far kept as its result. Answered with Subagent
+// Stops an extension-started subagent while preserving partial progress as its result; expects a Subagent reply.
 message SubagentStop {
   string session = 1;
   string id = 2;
 }
 
-// A subagent the extension started, as it stands
+// Status snapshot of an extension-started subagent.
 message Subagent {
   string id = 1;
-  // Delegation it is of, its own session while it runs, its goal, role and model
+  // Parent delegation id, subagent session id, goal, role, and model.
   string delegation = 2;
   string session = 3;
   string goal = 4;
   string role = 5;
   string model = 6;
-  // queued, running, completed, failed, error, timeout or interrupted
+  // State: "queued", "running", "completed", "failed", "error", "timeout", or "interrupted".
   string state = 7;
-  // Tool calls it started, the one it runs now and what it does
+  // Total tool calls started, currently running tool name, and current activity summary.
   int32 tool_calls = 8;
   string tool = 9;
   string doing = 10;
-  // Seconds since 1970 it started at
+  // Start timestamp in Unix epoch seconds.
   int64 started = 11;
-  // It ended, and what it came to: its own final report, or why it failed
+  // Completion flag, final summary, and error message on failure.
   bool done = 12;
   string summary = 13;
   string error = 14;
-  // Its model calls, how long it ran in seconds, its tokens, and the dollars it cost when known
+  // Model API call count, runtime duration in seconds, token counts, and optional cost in USD.
   int32 api_calls = 15;
   double duration = 16;
   int64 input_tokens = 17;
@@ -572,110 +540,96 @@ message Subagent {
   optional double cost = 19;
 }
 
-// Acts in a chat of a chat app the profile is connected to, beyond the messages Send puts into sessions, through the connection of the app
-// as the agent's own replies go: what is posted checked as the agent's posts are, files as the profile's guards and what may go to a
-// chat allow. For a manifest whose requests name chats, in the chats the user allows the extension under Allowed in its settings; asked
-// as an Ask, answered with PlatformActed. An app with no way to do it is refused as unknown, in words that name the app
+// Performs an action in a connected chat platform channel subject to profile guards and extension allowlists (requires "chats" manifest permission). Sent via Ask; returns PlatformActed or CODE_UNKNOWN if unsupported.
 message PlatformAct {
-  // The chat: an app alone for its home chat, or app:chat by its id or name, with :thread after it. None for places
+  // Target chat: "<app>" for home chat or "<app>:<chat>[:<thread>]" by ID/name; empty for "places".
   string place = 1;
-  // abilities (what the app of the chat can do of the rest), places (the chats the extension may act in), post, edit, delete, react,
-  // unreact, typing, pin, unpin, thread, rename, topic, describe or history
+  // Action: "abilities", "places", "post", "edit", "delete", "react", "unreact", "typing", "pin", "unpin", "thread", "rename", "topic", "describe", or "history".
   string action = 2;
-  // Message acted on: the one changed, taken back, marked or pinned, the one a thread starts under, the one history reads before; for
-  // react and unreact the last one a user wrote in the chat when empty
+  // Target message ID for edit/delete/react/unreact/pin/unpin/thread/history (defaults to the last user message for react/unreact when empty).
   string message = 3;
-  // Text posted or put in place of a message, the emoji of a mark, the name of a thread or a topic
+  // Message text, replacement text, reaction emoji, thread name, or topic.
   string text = 4;
-  // Files posted, paths the grants of the manifest let the extension read. Voice posts one audio file as a voice message
+  // Manifest-permitted file paths to attach; voice=true sends a single audio file as a voice message.
   repeated string files = 5;
   bool voice = 6;
-  // Messages history reads at most, 50 when unset and 200 at most
+  // Maximum messages returned by "history" (defaults to 50 when unset; maximum 200).
   int32 limit = 7;
-  // Longest it may take, 30 seconds when unset and 5 minutes at most
+  // Action timeout; defaults to 30 seconds when unset (maximum 5 minutes).
   google.protobuf.Duration timeout = 8;
 }
 
 message PlatformActed {
-  // The chat acted in, a thread or topic one started or found among them
+  // Target chat, newly created thread, or topic.
   PlatformPlace place = 1;
-  // Ids of the messages posted, or of the message acted on
+  // IDs of posted or modified messages.
   repeated string messages = 2;
-  // What the app of the chat can do, as the actions name it, for abilities
+  // Supported action names for the target platform ("abilities" action).
   repeated string abilities = 3;
-  // Chats the extension may act in, for places
+  // Permitted chats available to the extension ("places" action).
   repeated PlatformPlace places = 4;
-  // Messages written in the chat before, newest last, for history
+  // Recent chat messages ordered oldest to newest ("history" action).
   repeated PlatformMessage history = 5;
 }
 
-// A chat of a chat app
+// Chat platform channel or thread descriptor.
 message PlatformPlace {
-  // The app, and what a user calls it
+  // Platform identifier and display title.
   string app = 1;
   string app_title = 2;
-  // What names the chat in a request
+  // Canonical target string used in requests.
   string place = 3;
   string chat = 4;
   string thread = 5;
-  // What the app calls it, and direct, group or channel where it tells
+  // Channel display title and type ("direct", "group", or "channel" when available).
   string title = 6;
   string kind = 7;
-  // It is the chat results go to when a delivery names the app alone
+  // True if this is the default chat used when specifying only the platform name.
   bool home = 8;
 }
 
-// A message written in a chat
+// Message entry from chat history.
 message PlatformMessage {
   string id = 1;
-  // Who wrote it, by name and by their id on the app, and whether a bot did
+  // Sender display name, platform user ID, and bot flag.
   string from = 2;
   string from_id = 3;
   bool bot = 4;
   string text = 5;
-  // Seconds since 1970 it was written at
+  // Creation timestamp in Unix epoch seconds.
   int64 time = 6;
 }
 
-// Puts a message into the session of a chat as if the user who last wrote there had sent it, so the agent answers it there as any
-// message: what the profile lets in, its rules and the routing of the chat decide what comes of it. A strong right, for a manifest whose
-// requests name inject, in the chats the user allows the extension under Allowed in its settings. Asked as an Ask, answered with
-// PlatformPlace
+// Injects a message into a chat's session as if sent by the most recent user there, triggering normal agent processing (requires "inject" manifest permission and chat allowlist entry). Sent via Ask; returns PlatformPlace.
 message InjectMessage {
   string place = 1;
   string text = 2;
 }
 
-// Where a session of the profile works: its folder, the git repository and branch there, the worktree it is, and the project the folder
-// lies in. For a manifest whose requests name folders. Asked as an Ask, answered with SessionWhere. A move of a session's folder, by a
-// user's /cd, into a project or a worktree or at an extension's request, is heard on the hook point on_session_move, which a Hook of the
-// extension subscribes to
+// Queries a session's working directory, Git repository/branch, worktree status, and enclosing project (requires "folders" manifest permission). Sent via Ask; returns SessionWhere. Directory changes trigger the on_session_move hook.
 message SessionFolder {
   string session = 1;
 }
 
-// Moves a session of the profile to work in another folder, under the rules of a user's /cd from a chat app: a folder that is there, that
-// the profile's guard of the tools lets be read, inside the one the session works in or of a project, for a session whose folder no one
-// else names, such as one a code editor shows. Its commands follow. For a manifest whose requests name cd. Asked as an Ask, answered with
-// SessionWhere
+// Changes a session's working directory under /cd rules (readable path within current directory or a project, when not locked by an editor; requires "cd" manifest permission). Sent via Ask; returns SessionWhere.
 message SessionCd {
   string session = 1;
-  // Whole, or relative to the folder the session works in
+  // Absolute path or path relative to the session's current working directory.
   string folder = 2;
 }
 
 message SessionWhere {
   string folder = 1;
-  // Root of the git repository the folder lies in and its branch, empty outside one
+  // Git repository root path and active branch, or empty outside a Git repository.
   string git_root = 2;
   string git_branch = 3;
-  // The folder is a worktree of the repository whose main checkout is named, rather than that checkout
+  // True if folder is a Git worktree rather than the main checkout, with repository naming the main checkout.
   bool worktree = 4;
   string repository = 5;
-  // Project the folder lies in, by its id and name, and the project's main folder. Empty for none
+  // Enclosing project ID, name, and main directory, or empty if none.
   string project_id = 6;
   string project = 7;
   string project_folder = 8;
-  // What the user is told of the move, line by line, for SessionCd
+  // Status lines describing the directory change for SessionCd.
   repeated string lines = 9;
 }

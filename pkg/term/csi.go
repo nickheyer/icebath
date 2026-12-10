@@ -10,25 +10,25 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Answer to a primary device attributes request, a VT220 with columns, selective erase and color
+// primaryDA is the VT220 primary device attributes response.
 const primaryDA = "\x1b[?62;1;6;9;15;22c"
 
-// Answer to a secondary device attributes request, an xterm of a version programs trust for modern features
+// secondaryDA is the xterm secondary device attributes response.
 const secondaryDA = "\x1b[>41;380;0c"
 
-// Answer to a tertiary device attributes request, a unit with no serial
+// tertiaryDA is the tertiary device attributes response with a zeroed unit ID.
 const tertiaryDA = "\x1bP!|00000000\x1b\\"
 
-// Kitty keyboard flag stack depth a screen keeps, the oldest dropped beyond it
+// kittyDepth is the maximum depth of the per-screen Kitty keyboard flag stack.
 const kittyDepth = 16
 
-// Pixel size a cell is reported as by window and mouse reports
+// Cell pixel dimensions reported by window and mouse pixel queries.
 const (
 	cellPixelW = 8
 	cellPixelH = 16
 )
 
-// Carries out a control sequence
+// csi dispatches a CSI control sequence.
 func (e *Emulator) csi(cmd ansi.Cmd, params ansi.Params) {
 	e.joiner = false
 	first := func(def int) int {
@@ -142,7 +142,7 @@ func (e *Emulator) csi(cmd ansi.Cmd, params ansi.Params) {
 	}
 }
 
-// Parameter i, or def when it is missing or zero
+// paramOr returns parameter i, or def if missing or zero.
 func paramOr(params ansi.Params, i, def int) int {
 	v, _, ok := params.Param(i, def)
 	if !ok || v == 0 {
@@ -151,7 +151,7 @@ func paramOr(params ansi.Params, i, def int) int {
 	return v
 }
 
-// Row relative to the origin the cursor moves against
+// relRow converts an absolute row to an origin-relative row when origin mode is active.
 func (e *Emulator) relRow(y int) int {
 	if e.scr.cur.origin {
 		return y - e.scr.top
@@ -159,7 +159,7 @@ func (e *Emulator) relRow(y int) int {
 	return y
 }
 
-// Column relative to the origin the cursor moves against
+// relCol converts an absolute column to an origin-relative column when origin and margin modes are active.
 func (e *Emulator) relCol(x int) int {
 	if e.scr.cur.origin && e.modes.margins {
 		return x - e.scr.left
@@ -167,7 +167,7 @@ func (e *Emulator) relCol(x int) int {
 	return x
 }
 
-// Prints the last printed grapheme n more times
+// repeat repeats the last printed grapheme n times.
 func (e *Emulator) repeat(n int) {
 	cell := e.lastCell()
 	if cell == nil {
@@ -181,7 +181,7 @@ func (e *Emulator) repeat(n int) {
 	}
 }
 
-// Clears the tab stop at the cursor for 0 and every tab stop for 3
+// clearTabs clears the tab stop at the cursor (mode 0) or all tab stops (mode 3).
 func (e *Emulator) clearTabs(mode int) {
 	s := e.scr
 	switch mode {
@@ -196,7 +196,7 @@ func (e *Emulator) clearTabs(mode int) {
 	}
 }
 
-// Sets the scroll region from top to bottom, one based, and homes the cursor
+// setScrollRegion sets the 1-based top and bottom scroll margins and homes the cursor.
 func (e *Emulator) setScrollRegion(top, bot int) {
 	s := e.scr
 	top, bot = min(max(top, 1), e.h), min(max(bot, 1), e.h)
@@ -207,7 +207,7 @@ func (e *Emulator) setScrollRegion(top, bot int) {
 	e.moveTo(0, 0)
 }
 
-// Sets the left and right margins, one based, and homes the cursor
+// setMargins sets the 1-based left and right margins and homes the cursor.
 func (e *Emulator) setMargins(left, right int) {
 	s := e.scr
 	left, right = min(max(left, 1), e.w), min(max(right, 1), e.w)
@@ -218,7 +218,7 @@ func (e *Emulator) setMargins(left, right int) {
 	e.moveTo(0, 0)
 }
 
-// Answers a device status report request
+// deviceStatus responds to a DSR query.
 func (e *Emulator) deviceStatus(kind int) {
 	switch kind {
 	case 5:
@@ -229,7 +229,7 @@ func (e *Emulator) deviceStatus(kind int) {
 	}
 }
 
-// Carries out a window operation, answering the size and title queries and keeping the title stack
+// windowOp handles XTWINOPS queries and title stack operations.
 func (e *Emulator) windowOp(params ansi.Params) {
 	op, _, _ := params.Param(0, 0)
 	arg, _, _ := params.Param(1, 0)
@@ -268,7 +268,7 @@ func (e *Emulator) windowOp(params ansi.Params) {
 	}
 }
 
-// Carries out a control sequence with an intermediate byte
+// csiIntermediate dispatches a CSI sequence with an intermediate byte.
 func (e *Emulator) csiIntermediate(inter, final byte, params ansi.Params) {
 	first, _, _ := params.Param(0, 0)
 	switch {
@@ -298,7 +298,7 @@ func (e *Emulator) csiIntermediate(inter, final byte, params ansi.Params) {
 	}
 }
 
-// Sets the cursor shape and blink from DECSCUSR
+// setCursorStyle sets the cursor shape and blink state from DECSCUSR.
 func (e *Emulator) setCursorStyle(n int) {
 	switch n {
 	case 0, 1:
@@ -316,7 +316,7 @@ func (e *Emulator) setCursorStyle(n int) {
 	}
 }
 
-// Returns modes, margins, the pen and the cursor to their defaults without touching the screen
+// softReset resets modes, margins, pen style, and cursor state without clearing the screen.
 func (e *Emulator) softReset() {
 	s := e.scr
 	e.modes.insert, e.modes.cursorKeys, e.modes.keypadApp, e.modes.newline = false, false, false, false
@@ -334,7 +334,7 @@ func (e *Emulator) softReset() {
 	e.modes.blinkCursor = true
 }
 
-// Answers a checksum request for a rectangle with the sum of its characters, as DECRQCRA asks
+// checksum responds to a DECRQCRA rectangular checksum query.
 func (e *Emulator) checksum(params ansi.Params) {
 	id, _, _ := params.Param(0, 0)
 	top := max(paramOr(params, 2, 1), 1)
@@ -356,7 +356,7 @@ func (e *Emulator) checksum(params ansi.Params) {
 	e.reply(fmt.Sprintf("\x1bP%d!~%04X\x1b\\", id, -sum))
 }
 
-// Carries out a control sequence with the ? prefix, the DEC private modes and their reports
+// csiPrivate dispatches a DEC private CSI sequence (? prefix).
 func (e *Emulator) csiPrivate(inter, final byte, params ansi.Params) {
 	first, _, _ := params.Param(0, 0)
 	switch {
@@ -389,7 +389,7 @@ func (e *Emulator) csiPrivate(inter, final byte, params ansi.Params) {
 	}
 }
 
-// Answers a DEC private device status request
+// privateStatus responds to a DEC private DSR query.
 func (e *Emulator) privateStatus(kind int) {
 	switch kind {
 	case 6:
@@ -416,7 +416,7 @@ func (e *Emulator) privateStatus(kind int) {
 	}
 }
 
-// Carries out a control sequence with the > prefix, the xterm key modifier settings, version query and kitty push
+// csiGreater dispatches a > prefixed CSI sequence (key modifiers, XTVERSION, Kitty push).
 func (e *Emulator) csiGreater(inter, final byte, params ansi.Params) {
 	first, _, _ := params.Param(0, 0)
 	if inter != 0 {
@@ -451,7 +451,7 @@ func (e *Emulator) csiGreater(inter, final byte, params ansi.Params) {
 	}
 }
 
-// Carries out a control sequence with the = prefix, the tertiary attributes and the kitty flag set
+// csiEquals dispatches an = prefixed CSI sequence (tertiary DA, Kitty flags).
 func (e *Emulator) csiEquals(inter, final byte, params ansi.Params) {
 	first, _, _ := params.Param(0, 0)
 	if inter != 0 {
@@ -468,7 +468,7 @@ func (e *Emulator) csiEquals(inter, final byte, params ansi.Params) {
 	}
 }
 
-// Pushes kitty keyboard flags on the shown screen
+// pushKitty pushes Kitty keyboard flags onto the active screen stack.
 func (e *Emulator) pushKitty(flags int) {
 	s := e.scr
 	s.kitty = append(s.kitty, flags&ansi.KittyAllFlags)
@@ -477,7 +477,7 @@ func (e *Emulator) pushKitty(flags int) {
 	}
 }
 
-// Pops n kitty keyboard flag entries off the shown screen
+// popKitty pops n entries from the active screen Kitty keyboard stack.
 func (e *Emulator) popKitty(n int) {
 	s := e.scr
 	n = max(n, 1)
@@ -488,7 +488,7 @@ func (e *Emulator) popKitty(n int) {
 	s.kitty = s.kitty[:len(s.kitty)-n]
 }
 
-// Replaces, adds or removes kitty keyboard flags on the top of the stack
+// setKitty updates the top entry of the Kitty keyboard flag stack.
 func (e *Emulator) setKitty(flags, mode int) {
 	s := e.scr
 	flags &= ansi.KittyAllFlags
@@ -506,7 +506,7 @@ func (e *Emulator) setKitty(flags, mode int) {
 	}
 }
 
-// Sets or resets ANSI modes
+// setModes sets or resets ANSI modes.
 func (e *Emulator) setModes(params ansi.Params, on bool) {
 	params.ForEach(0, func(_, mode int, _ bool) {
 		switch mode {
@@ -522,7 +522,7 @@ func (e *Emulator) setModes(params ansi.Params, on bool) {
 	})
 }
 
-// Sets or resets DEC private modes
+// setPrivateModes sets or resets DEC private modes.
 func (e *Emulator) setPrivateModes(params ansi.Params, on bool) {
 	params.ForEach(0, func(_, mode int, _ bool) {
 		e.setPrivateMode(mode, on)
@@ -610,7 +610,7 @@ func (e *Emulator) setPrivateMode(mode int, on bool) {
 	}
 }
 
-// Answers a mode request with whether the mode is set, reset, fixed or unknown
+// reportMode replies with a DECRPM mode status report.
 func (e *Emulator) reportMode(mode int, private bool) {
 	value := e.modeValue(mode, private)
 	if private {
@@ -620,7 +620,7 @@ func (e *Emulator) reportMode(mode int, private bool) {
 	e.reply(fmt.Sprintf("\x1b[%d;%d$y", mode, value))
 }
 
-// DECRPM value of a mode, 1 set, 2 reset, 3 always set, 4 always reset and 0 unknown
+// modeValue returns the DECRPM status code (1=set, 2=reset, 3=always set, 4=always reset, 0=unknown).
 func (e *Emulator) modeValue(mode int, private bool) int {
 	flag := func(on bool) int {
 		if on {
@@ -707,7 +707,7 @@ func (e *Emulator) modeValue(mode int, private bool) int {
 	return 0
 }
 
-// Hex digits of a string, as XTGETTCAP names and values travel
+// hexOf uppercase-hex-encodes s for XTGETTCAP responses.
 func hexOf(s string) string {
 	var sb strings.Builder
 	for _, b := range []byte(s) {

@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words /system takes
+// Usage string for the /system slash command.
 const usage = "[all|deep] [section] | dump [keys]"
 
-// Session source of the terminal app, where a report shows each secret by its ends
+// Platform identifier for the local terminal UI, where partial secret characters are shown.
 const app = "tui"
 
 type commands struct {
@@ -26,12 +26,11 @@ func Register(registry *slash.Slash, su *status.Status) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "system", Usage: usage, Help: "Show the install status: icebath, models, chat apps, the server and more", Run: c.system},
+		{Name: "system", Usage: usage, Help: "Show installation status for icebath, models, chat apps, and the server", Run: c.system},
 	}
 }
 
-// The report of the install as the profile of the session has it: a line or two of each feature with no words, every section with all,
-// the checks that reach out with deep, and one section when named. Read anywhere but the terminal app, each secret shows only as set
+// system handles the /system slash command for brief, full, deep, or section-filtered reports.
 func (c commands) system(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -47,7 +46,7 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 	if len(given.Words) > 0 && strings.EqualFold(given.Words[0], "dump") {
 		return c.dump(ctx, call, given)
 	}
-	// The words that name no depth name the section, a title of several words among them
+	// Remaining words form the requested section name or title
 	depth := status.Brief
 	var named []string
 	for _, word := range given.Words {
@@ -75,37 +74,35 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 		}
 	}
 	if section != "" && len(report.Sections) == 0 {
-		return slash.Answered("", given.Wrong("No section is named "+section+". Sections: "+sections()+"."))
+		return slash.Answered("", given.Wrong("Unknown section "+section+". Available sections: "+sections()+"."))
 	}
 	text := report.Markdown()
 	if depth == status.Brief {
-		text += "\nType /system all for every section, /system deep to ask services how they answer too, or /system and a section's name."
+		text += "\nRun /system all for all sections, /system deep to include live service checks, or /system <section>."
 	}
 	return text, nil
 }
 
-// The setup summary to paste when asking for help, in a block a session shows as it is: each key only as set, its ends with keys, which only
-// the terminal app shows, as a chat may be read by others and keeps what it is sent
+// dump handles /system dump, masking secrets unless keys is specified in the terminal app.
 func (c commands) dump(ctx context.Context, call *slash.Call, given slash.Given) (string, error) {
 	keys := false
 	for _, word := range given.Words[1:] {
 		if !strings.EqualFold(word, "keys") {
-			return slash.Answered("", given.Wrong("/system dump takes keys alone after it."))
+			return slash.Answered("", given.Wrong("Invalid argument; /system dump only accepts keys."))
 		}
 		keys = true
 	}
 	if keys && call.Platform != app {
-		return slash.Answered("", given.Wrong("Key suffixes are only shown in the terminal app. Send /system dump for the summary with "+
-			"each key shown as set."))
+		return slash.Answered("", given.Wrong("Partial keys are only shown in the terminal app. Run /system dump to show each key as set."))
 	}
-	said := "Paste this when you ask for help. Keys and passwords only show as set, and anything else that looks like a secret is masked."
+	said := "Paste this when asking for help. Keys and passwords only show as set, and other detected secrets are masked."
 	if keys {
-		said = "Keys show by their first and last four characters, so share this only with someone you trust."
+		said = "Keys show their first and last four characters, so share this only with someone you trust."
 	}
 	return "```\n" + c.status.Dump(ctx, call.Config, keys) + "```\n\n" + said, nil
 }
 
-// Names of the sections every install has, as a user types them
+// sections returns a comma-separated list of standard section names.
 func sections() string {
 	var names []string
 	for _, section := range status.Named() {
@@ -114,8 +111,7 @@ func sections() string {
 	return strings.Join(names, ", ")
 }
 
-// Name of the section a user typed the title of, in any case, such as chat apps for chats. Among the sections of the report too, for
-// those of a name of their own
+// titled resolves a section display title or name to its canonical section name.
 func titled(ctx context.Context, su *status.Status, cfg *config.Config, typed string) (string, bool) {
 	for _, section := range status.Named() {
 		if strings.EqualFold(section.Title, typed) {

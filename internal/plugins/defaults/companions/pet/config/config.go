@@ -2,13 +2,12 @@ package config
 
 import "time"
 
-// DefaultSleep is how long nothing happens before the pet falls asleep, unless Sleep says otherwise.
+// DefaultSleep is the inactivity timeout before the pet falls asleep.
 const DefaultSleep = 10 * time.Minute
 
 const (
 	Key = "pet"
-	// Enabled through Look are the pet's settings: whether it shows, the chosen pet, its rendering, its size and text width, its sleep
-	// delay, and whether it follows activity.
+	// Companion widget settings.
 	Enabled = Key + ".enabled"
 	Chosen  = Key + ".chosen"
 	Drawing = Key + ".drawing"
@@ -16,9 +15,9 @@ const (
 	Width   = Key + ".width"
 	Sleep   = Key + ".sleep"
 	Look    = Key + ".look"
-	// Index is the pet index's address, the source for installing pets.
+	// Index is the pet catalog URL.
 	Index = Key + ".index"
-	// Hatch has the /hatch settings: the image service, the style, the first looks to pick from, and the looking poses.
+	// Hatching configuration settings.
 	Hatch        = Key + ".hatch"
 	HatchService = Hatch + ".service"
 	HatchStyle   = Hatch + ".style"
@@ -26,8 +25,8 @@ const (
 	HatchLooking = Hatch + ".looking"
 )
 
-// MostLooks is the limit for a hatch's first looks.
+// MostLooks is the maximum number of initial look candidates per hatch.
 const MostLooks = 4
 
-// Kind of thing Chosen names, which the Pets screen registers its picker under: the installed pets
+// PickPet is the picker key registered by the Pets screen.
 const PickPet = "pet"

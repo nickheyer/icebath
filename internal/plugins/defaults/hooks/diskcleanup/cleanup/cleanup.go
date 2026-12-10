@@ -1,5 +1,4 @@
-// The files the agent made that disk cleanup tracks for each profile, and their safe deletion: the record of what is tracked, the rules of
-// what may be tracked and when it goes, and the runs that delete what is due
+// Package cleanup tracks temporary agent-created files per profile and safely deletes expired entries.
 package cleanup
 
 import (
@@ -23,8 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// Folder of a profile the record and the audit log are kept in, the record, the copy of it kept before each change, the lock its changes
-// take, and the audit log
+// File and directory names for the disk cleanup tracking store, backup, lock, and audit log.
 const (
 	Folder  = "disk-cleanup"
 	File    = "tracked.json"
@@ -33,10 +31,10 @@ const (
 	LogFile = "cleanup.log"
 )
 
-// Longest a change of the record waits for another process changing it
+// held is the lock timeout when updating the tracking record.
 const held = 30 * time.Second
 
-// Kinds of what is tracked, as alpha names them
+// Tracked file categories.
 const (
 	Temp       = "temp"
 	Test       = "test"
@@ -47,43 +45,42 @@ const (
 	Other      = "other"
 )
 
-// Every kind a tracked path may be of
+// Categories lists all valid tracked file categories.
 var Categories = []string{Temp, Test, Research, Download, Browser, CronOutput, Other}
 
-// One path the cleanup tracks
+// Entry represents a single tracked file or directory.
 type Entry struct {
-	// Links followed, as it was tracked
+	// Resolved path with symlinks expanded.
 	Path     string    `json:"path"`
 	At       time.Time `json:"timestamp"`
 	Category string    `json:"category"`
-	// Bytes it held as icebath last left it, every file below it for a folder
+	// Byte size when last recorded (recursive for directories).
 	Size int64 `json:"size"`
 	Dir  bool  `json:"dir,omitempty"`
-	// When it last changed as icebath last left it, the newest change below it for a folder: a person changing it moves this, and the
-	// cleanup leaves it alone from then on
+	// Last modification timestamp recorded by icebath. User edits bump mtime and prevent deletion.
 	Modified time.Time `json:"modified"`
-	// Folder it was tracked under, which its deletion never leaves
+	// Allowed root directory under which the path was tracked.
 	Root string `json:"root"`
-	// Tool that made it, or manual for one a user tracked
+	// Creating tool name, or "manual" for user-tracked paths.
 	By      string `json:"by,omitempty"`
 	Session string `json:"session,omitempty"`
 }
 
-// What one run of the cleanup did
+// Run summarizes the results of a cleanup pass.
 type Run struct {
 	At time.Time `json:"at"`
-	// What started it: session_end, schedule or person
+	// Trigger source: session_end, schedule, or person.
 	Why     string `json:"why"`
 	Deleted int    `json:"deleted"`
 	Folders int    `json:"folders"`
 	Freed   int64  `json:"freed"`
-	// What it left in place and stopped tracking, and why, sentences
+	// Paths skipped and untracked with explanations.
 	Kept []string `json:"kept,omitempty"`
-	// Deletions that failed, sentences
+	// Deletion error descriptions.
 	Errors []string `json:"errors,omitempty"`
 }
 
-// The record of a profile: what is tracked, what the cleanup freed since the record began, its last run and when the schedule last ran
+// Record stores tracked entries and cumulative cleanup statistics for a profile.
 type Record struct {
 	Entries   []Entry   `json:"entries"`
 	Freed     int64     `json:"freed"`
@@ -92,24 +89,24 @@ type Record struct {
 	Scheduled time.Time `json:"scheduled,omitzero"`
 }
 
-// Disk cleanup of every profile
+// Cleanup manages tracked file records and cleanup execution across profiles.
 type Cleanup struct {
 	config *config.Config
-	// What every feature keeps for a profile, as the Backup contract has it, which the cleanup never tracks
+	// Backup registry used to identify protected profile files.
 	kept *backup.Backup
 	mu   sync.Mutex
-	// Profiles whose run goes on now
+	// Profiles currently running cleanup.
 	running map[string]bool
-	// Audit log of each profile, open while icebath runs
+	// Open audit log files keyed by log path.
 	logs map[string]*logx.File
-	// Profiles whose record did not read and came back from its copy or started again, and when, since the process started
+	// Profiles with a corrupt tracking file restored or reset since startup.
 	mended map[string]Mend
 }
 
-// What happened to a record that did not read
+// Mend records recovery details when a tracking file fails to parse.
 type Mend struct {
 	At time.Time
-	// It came back from its copy, otherwise it started again
+	// True if restored from backup, false if reset empty.
 	Copy bool
 }
 
@@ -117,22 +114,22 @@ func New(cfg *config.Config, kept *backup.Backup) *Cleanup {
 	return &Cleanup{config: cfg, kept: kept, running: map[string]bool{}, logs: map[string]*logx.File{}, mended: map[string]Mend{}}
 }
 
-// Folder of the record of the profile of the settings
+// Dir returns the disk cleanup directory for the active profile.
 func Dir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), Folder)
 }
 
-// File of the record of the profile of the settings
+// Path returns the tracking JSON file path for the active profile.
 func Path(cfg *config.Config) string {
 	return filepath.Join(Dir(cfg), File)
 }
 
-// Audit log of the profile of the settings
+// LogPath returns the audit log path for the active profile.
 func LogPath(cfg *config.Config) string {
 	return filepath.Join(Dir(cfg), LogFile)
 }
 
-// Appends a stamped line to the audit log of the profile, masked as every log line is. A log that can't be written loses the line
+// Log appends a timestamped, redacted entry to the profile's cleanup audit log.
 func (c *Cleanup) Log(cfg *config.Config, message string) {
 	path := LogPath(cfg)
 	c.mu.Lock()
@@ -145,7 +142,7 @@ func (c *Cleanup) Log(cfg *config.Config, message string) {
 	file.Write([]byte("[" + time.Now().UTC().Format(time.DateTime) + "] " + redact.Logged(message) + "\n"))
 }
 
-// Closes the audit logs, as icebath exits
+// Close closes all open audit log files.
 func (c *Cleanup) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -157,9 +154,9 @@ func (c *Cleanup) Close() error {
 	return errors.Join(errs...)
 }
 
-// The record as a file holds it, false when the file does not parse
+// parse decodes a tracking JSON file, stripping any UTF-8 BOM.
 func parse(data []byte) (Record, bool) {
-	// A byte order mark a program that saved the file in UTF-8 put first
+	// Strip optional UTF-8 BOM.
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	var record Record
 	if err := json.Unmarshal(data, &record); err != nil {
@@ -168,8 +165,7 @@ func parse(data []byte) (Record, bool) {
 	return record, true
 }
 
-// The record of the profile: none for a profile that tracked nothing yet. Read back from its copy when the file does not parse, otherwise
-// begun again, either said in the audit log and kept for the doctor
+// Load reads the profile's tracking record, falling back to the backup file or an empty record on corruption.
 func (c *Cleanup) Load(cfg *config.Config) (Record, error) {
 	path := Path(cfg)
 	data, err := os.ReadFile(path)
@@ -184,12 +180,12 @@ func (c *Cleanup) Load(cfg *config.Config) (Record, error) {
 	}
 	if kept, err := os.ReadFile(filepath.Join(Dir(cfg), copied)); err == nil {
 		if record, ok := parse(kept); ok {
-			c.Log(cfg, "WARN: tracked.json corrupted — restored from .bak")
+			c.Log(cfg, "WARN: tracked.json corrupted, restored from .bak")
 			c.mend(cfg, true)
 			return record, nil
 		}
 	}
-	c.Log(cfg, "WARN: tracked.json corrupted, no backup — starting fresh")
+	c.Log(cfg, "WARN: tracked.json corrupted with no backup, starting fresh")
 	c.mend(cfg, false)
 	return Record{}, nil
 }
@@ -200,7 +196,7 @@ func (c *Cleanup) mend(cfg *config.Config, copy bool) {
 	c.mended[cfg.Profile()] = Mend{At: time.Now(), Copy: copy}
 }
 
-// How the record of the profile last failed to read since the process started, false when it never did
+// Mended returns recovery metadata if the profile's tracking file was repaired since startup.
 func (c *Cleanup) Mended(profile string) (Mend, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -208,7 +204,7 @@ func (c *Cleanup) Mended(profile string) (Mend, bool) {
 	return m, ok
 }
 
-// Keeps the record of the profile, the one before it copied beside it first
+// save writes record atomically after copying any existing file to .bak.
 func save(cfg *config.Config, record Record) error {
 	if record.Entries == nil {
 		record.Entries = []Entry{}
@@ -226,7 +222,7 @@ func save(cfg *config.Config, record Record) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// change edits the profile's record under its cross-process lock, and saves the record when change returns nil
+// change acquires the cross-process lock, loads the record, applies change, and saves the result.
 func (c *Cleanup) change(ctx context.Context, cfg *config.Config, change func(record *Record) error) error {
 	release, err := fsx.Lock(ctx, filepath.Join(Dir(cfg), lock), held)
 	if err != nil {
@@ -243,7 +239,7 @@ func (c *Cleanup) change(ctx context.Context, cfg *config.Config, change func(re
 	return save(cfg, record)
 }
 
-// Whether the folder of the record of the profile takes writes, why not as an error
+// Writable verifies that the profile's disk cleanup directory can be created and written to.
 func Writable(cfg *config.Config) error {
 	dir := Dir(cfg)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -258,7 +254,7 @@ func Writable(cfg *config.Config) error {
 	return os.Remove(name)
 }
 
-// What a path holds as icebath leaves it: its bytes, every file below it for a folder, and its newest change
+// measure returns the byte size, latest modification time, and directory flag for path.
 func measure(path string) (size int64, modified time.Time, dir bool, err error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -287,9 +283,7 @@ func measure(path string) (size int64, modified time.Time, dir bool, err error) 
 	return size, modified, true, err
 }
 
-// Tracks the path for the profile under the category, guessed from where it lies and its name when empty: refused, with the reason in the
-// audit log, for one that is not there, lies outside every folder the cleanup may track in, or that it must never track. A path tracked
-// already is noted as icebath leaves it now. The entry, and whether it was tracked again
+// Track adds or updates a path in the profile's tracking record, rejecting missing, out-of-bounds, or protected paths.
 func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category, by, session, cwd string) (Entry, bool, error) {
 	if category != "" && !slices.Contains(Categories, category) {
 		c.Log(cfg, fmt.Sprintf("WARN: unknown category %q, using \"other\"", category))
@@ -302,7 +296,7 @@ func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category,
 	}
 	root, ok := c.rootOf(cfg, resolved, cwd)
 	if !ok {
-		c.Log(cfg, fmt.Sprintf("REJECT: %s (outside the folders disk cleanup may track in)", resolved))
+		c.Log(cfg, fmt.Sprintf("REJECT: %s (outside allowed cleanup directories)", resolved))
 		return Entry{}, false, nil
 	}
 	if guessed := c.guess(ctx, cfg, resolved, root); category == "" {
@@ -339,8 +333,7 @@ func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category,
 	return entry, fresh, nil
 }
 
-// Notes a tracked path as icebath leaves it now, after a tool of the agent wrote it again, so a later deletion knows the change was the
-// agent's. Whether the path was tracked
+// Refresh updates stored size and mtime for a tracked path after an agent tool writes to it.
 func (c *Cleanup) Refresh(ctx context.Context, cfg *config.Config, path string) (bool, error) {
 	resolved := fsx.Resolved(fsx.ExpandHome(path))
 	record, err := c.Load(cfg)
@@ -361,7 +354,7 @@ func (c *Cleanup) Refresh(ctx context.Context, cfg *config.Config, path string) 
 	return err == nil, err
 }
 
-// Stops tracking the path without deleting it. How many entries went
+// Forget removes matching entries from tracking without deleting files and returns the removed count.
 func (c *Cleanup) Forget(ctx context.Context, cfg *config.Config, path string) (int, error) {
 	resolved := fsx.Resolved(fsx.ExpandHome(path))
 	removed := 0
@@ -380,7 +373,7 @@ func (c *Cleanup) Forget(ctx context.Context, cfg *config.Config, path string) (
 	return removed, nil
 }
 
-// A size as a user reads it, with one decimal in B, KB, MB, GB, TB or PB
+// Size formats a byte count using binary units (B, KB, MB, GB, TB, PB).
 func Size(n int64) string {
 	value := float64(n)
 	for _, unit := range []string{"B", "KB", "MB", "GB", "TB"} {

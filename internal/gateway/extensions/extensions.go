@@ -19,10 +19,10 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Word of the setting of the chats the user allows an extension: an app for every chat of it, or app:chat for one chat
+// word is the config key for allowed chats in extension permissions.
 const word = "chats"
 
-// Characters of a message an extension posts or puts into a chat, and files it posts at once
+// mostText and mostFiles limit extension message length and attachment count per request.
 const (
 	mostText  = 40_000
 	mostFiles = 10
@@ -32,26 +32,24 @@ type answers struct {
 	gateway *gateway.Gateway
 }
 
-// What the chat apps answer the code of extensions: what an extension does in a chat beside the messages it sends to sessions, and a
-// message it puts into a chat's session as if its person had sent it, each in the chats the user allows it alone
+// Register registers extension host handlers for chat actions and message injection in allowed chats.
 func Register(host *extensions.Extensions, gw *gateway.Gateway) {
 	a := answers{gateway: gw}
 	allow := []config.Setting{{Key: word, Title: "Chats", About: "Chats where it may act, or an app name for all that app's chats.",
-		Help:    "For example, telegram for all Telegram chats, or slack:C0123ABC for one Slack channel by id or name.",
+		Help:    "For example, telegram for all Telegram chats, or slack:C0123ABC for one Slack channel by ID or name.",
 		Default: []string{}, Split: config.SplitCommas, Entry: &config.Entry{Noun: "chat"}}}
 	host.Register(extensions.Parts{Serve: []extensions.Answer{
 		{Request: &protocolv1.PlatformAct{}, Name: "platform_act", Grant: "chats", Noun: "actions in your chats",
-			Trust: "Acts as the bot in the chats you allow: posts, edits, deletes, marks and pins messages, starts threads " +
-				"and reads what was written there.",
+			Trust: "Acts as the bot in allowed chats: posts, edits, deletes, reacts to, and pins messages, starts threads, " +
+				"and reads chat history.",
 			Starts: true, Limit: 30 * time.Second, Most: 5 * time.Minute, Often: 120, Together: 4, Allow: allow, Lacks: a.lacks, Serve: a.act},
-		{Request: &protocolv1.InjectMessage{}, Name: "inject_message", Grant: "inject", Noun: "messages put into your chats",
-			Trust: "Injects messages into the allowed chats' sessions as if the last sender had written them. The " +
-				"agent then answers in that chat.",
+		{Request: &protocolv1.InjectMessage{}, Name: "inject_message", Grant: "inject", Noun: "messages injected into your chats",
+			Trust:  "Injects messages into allowed chat sessions as if the last sender wrote them, triggering an agent reply.",
 			Strong: true, Starts: true, Limit: 30 * time.Second, Often: 20, Together: 2, Allow: allow, Lacks: a.lacks, Serve: a.inject},
 	}})
 }
 
-// Whether the user's list allows the chat: its app whole, or the chat by its id or as a request names it, a thread of it among it
+// allowed reports whether list permits access to place by app, target, chat ID, or chat title.
 func allowed(list []string, place gateway.Place) bool {
 	return slices.ContainsFunc(list, func(item string) bool {
 		item = strings.TrimSpace(item)
@@ -67,20 +65,20 @@ func allowed(list []string, place gateway.Place) bool {
 	})
 }
 
-// The chat a request names, refused unless the user allows the extension in it
+// chat resolves aim and verifies that the extension is permitted to access it.
 func (a answers) chat(ctx context.Context, asker extensions.Asker, aim string) (gateway.Place, []string, error) {
 	place, can, err := a.gateway.Can(ctx, asker.Config.Profile(), aim)
 	if err != nil {
 		return place, nil, err
 	}
 	if !allowed(asker.Allowed(word), place) {
-		return place, nil, wire.Denied("%s may not act in %s on %s. Allow it under Allowed in the extension's settings in /extensions.",
+		return place, nil, wire.Denied("%s is not permitted to act in %s on %s. Allow it under Allowed in extension settings via /extensions.",
 			asker.Title(), placeName(place), place.AppTitle)
 	}
 	return place, can, nil
 }
 
-// What a user calls the chat of a place
+// placeName returns a human-readable label for place.
 func placeName(place gateway.Place) string {
 	switch {
 	case place.Home:
@@ -91,7 +89,7 @@ func placeName(place gateway.Place) string {
 	return "the chat " + place.Chat.ID
 }
 
-// One thing the extension does in a chat it is allowed: what the app can, the chats it may act in, or an errand of the gateway
+// act handles platform_act requests in allowed chats.
 func (a answers) act(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.PlatformAct)
 	profile := asker.Config.Profile()
@@ -117,7 +115,7 @@ func (a answers) act(ctx context.Context, asker extensions.Asker, request proto.
 	case utf8.RuneCountInString(asked.GetText()) > mostText:
 		return nil, fmt.Errorf("Extension posts are limited to %d characters.", mostText)
 	case len(asked.GetFiles()) > mostFiles:
-		return nil, fmt.Errorf("An extension posts %d files at once at most.", mostFiles)
+		return nil, fmt.Errorf("Extensions can post at most %d files per request.", mostFiles)
 	}
 	var files []string
 	for _, path := range asked.GetFiles() {
@@ -146,7 +144,7 @@ func (a answers) act(ctx context.Context, asker extensions.Asker, request proto.
 	return out, nil
 }
 
-// Puts a message into the session of a chat the extension is allowed, as if its person had sent it
+// inject inserts a message into an allowed chat session as if the last sender wrote it.
 func (a answers) inject(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.InjectMessage)
 	if utf8.RuneCountInString(asked.GetText()) > mostText {
@@ -163,14 +161,13 @@ func (a answers) inject(ctx context.Context, asker extensions.Asker, request pro
 	return placeOf(injected), nil
 }
 
-// A place in the protocol's words
+// placeOf converts a gateway.Place to its protobuf representation.
 func placeOf(place gateway.Place) *protocolv1.PlatformPlace {
 	return &protocolv1.PlatformPlace{App: place.App, AppTitle: place.AppTitle, Place: place.Target, Chat: place.Chat.ID, Thread: place.Chat.Thread,
 		Title: place.Chat.Title, Kind: place.Chat.Kind, Home: place.Home}
 }
 
-// Apps the user allows the extension that the profile has not turned on with all they need to connect, in a sentence. Empty when it
-// has them all
+// lacks reports allowed chat apps that are disabled or unconfigured in this profile.
 func (a answers) lacks(cfg *config.Config, e *extensions.Extension) string {
 	var missing []string
 	for _, item := range cfg.GetStringSlice(extensionsconfig.Allow(e.Name, word)) {
@@ -186,6 +183,6 @@ func (a answers) lacks(cfg *config.Config, e *extensions.Extension) string {
 	if len(missing) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s may act in chats on %s, which this profile has not set up or has turned off.", e.Title(),
+	return fmt.Sprintf("%s is permitted in chats on %s, which is disabled or not configured in this profile.", e.Title(),
 		strings.Join(missing, ", "))
 }

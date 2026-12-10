@@ -118,8 +118,7 @@ func (r *Keyed[K, V]) MustRegister(items ...V) {
 	}
 }
 
-// AddDynamic registers a runtime source whose entries are queried after static
-// items and shadowed by any matching static key.
+// AddDynamic registers a runtime source queried after static items, with matching static keys taking precedence.
 func (r *Keyed[K, V]) AddDynamic(fn func() []V) {
 	if fn == nil {
 		return

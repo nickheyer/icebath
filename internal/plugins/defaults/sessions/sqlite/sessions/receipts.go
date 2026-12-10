@@ -12,30 +12,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// operation is one operation of a receipt stream. It runs inside the receipt transaction on the session the write addresses, with the
-// payload read afresh from its canonical text on every attempt of the write, so row state a failed attempt stamped never reaches the next
-// one. It writes through tx and never commits, and a refusal it returns rolls back everything the attempt wrote and leaves the sequence
-// free. Its result is a value with the form of a JSON object, such as a map, a *jsonx.Object or a record with its own JSON form, which
-// the receipt stores and answers every exact resend of the write with
+// operation executes a single receipt-stream command inside tx against session using a fresh decoded payload.
+// Failed attempts roll back cleanly without leaving partial state, and returned JSON object values are cached for replays.
 type operation func(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error)
 
-// receipt runs the operation name of ops with the payload as sent, as the write at at of a receipt stream, and answers the stored result.
-// It is the one receipt transaction every receipted worker verb runs, so the order below is the order of every one of them.
+// receipt runs operation name from ops idempotently within a worker receipt stream and returns the stored JSON result.
 //
-// Before the store: a sequence below 1, an operation ops does not hold, and a payload that is not a JSON object, holds a value JSON has
-// no form for or is longer than workers.MaxPayload bytes are invalid_params refusals. Then, in one write that waits on the write lock as
-// long as a transcript write does: the epoch fence (stale_epoch); the assignment, which resolves an identical committed publication
-// still addressed to the parent it left onto the current session of the execution, and refuses a missing execution as not_found, an
-// execution of another session as permission_denied and a generation other than the execution's and the session's as stale_generation;
-// an execution another epoch owns (stale_epoch), which only an adoption moves; a receipt already committed at the sequence, which answers
-// its stored result without running anything when its digest is this one, refuses admission_conflict when it differs, refuses
-// storage_unavailable when its stored answer is not JSON text, and refuses stale_generation when the execution ended and retired it; an
-// execution that takes no new receipt (stale_generation); a sequence other than the last one plus 1 (invalid_params); the owner check of
-// the session; then the operation. Its result, the receipt with the digest
-// of the payload, the new last sequence and the status running, or terminal for execution.finish, commit together, and the revision of
-// the addressed session moves by one when the operation changed a row, which execution.finish always counts as. A finish retires the
-// live descendants of the execution and shrinks the read receipts of each. A replay and a first answer are the same bytes, and the
-// sessions the write changed are told to the watchers of this process once it committed
+// Validation and transaction sequence:
+//  1. Pre-transaction checks: positive sequence, known operation, valid JSON object payload <= workers.MaxPayload bytes.
+//  2. Inside the lock: epoch fence, assignment check (resolving replayed publications via receipt lineage), execution epoch match,
+//     idempotent replay / digest conflict / retired check at sequence, writable status, sequential order (last_sequence + 1), ownership.
+//  3. Operation execution, receipt persistence, runtime_revision increment on mutation/finish, descendant cleanup on finish, and watcher notifications.
 func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw json.RawMessage,
 	ops map[string]operation) (json.RawMessage, error) {
 	if err := at.Check(); err != nil {
@@ -43,7 +30,7 @@ func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw 
 	}
 	run, ok := ops[name]
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "operation", "the stream runs no operation of this name here")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "operation", "unsupported receipt stream operation")
 	}
 	encoded, digest, err := receiptDigest(at.Session, name, raw)
 	if err != nil {
@@ -62,7 +49,7 @@ func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw 
 		}
 		if row.Epoch != at.Epoch {
 			return &fault.Stale{Kind: fault.StaleEpoch, Entity: "execution", ID: at.Execution, Field: "epoch",
-				Detail: "another epoch owns the execution, and only an adoption moves it"}
+				Detail: "another epoch owns the execution; adopt before writing"}
 		}
 		var stored, result string
 		switch err := tx.QueryRowContext(ctx, `SELECT payload_digest, result_json FROM worker_receipts WHERE execution_id = ? AND sequence = ?`,
@@ -70,11 +57,11 @@ func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw 
 		case err == nil:
 			switch {
 			case stored != digest:
-				return fault.Refuse(fault.ReasonAdmissionConflict, "sequence", "another payload was written at this place in the stream")
+				return fault.Refuse(fault.ReasonAdmissionConflict, "sequence", "a different payload was already written at this sequence")
 			case !json.Valid([]byte(result)):
-				return fault.Refuse(fault.ReasonStorageUnavailable, "result_json", "the stored answer at this place in the stream is not JSON text")
+				return fault.Refuse(fault.ReasonStorageUnavailable, "result_json", "stored receipt result is not valid JSON")
 			case isRetired(result):
-				return fault.Refuse(fault.ReasonStaleGeneration, "sequence", "the execution ended and retired the receipt of this read")
+				return fault.Refuse(fault.ReasonStaleGeneration, "sequence", "execution ended and retired this receipt")
 			}
 			answer = result
 			return nil
@@ -82,10 +69,10 @@ func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw 
 			return err
 		}
 		if !workers.Status(row.Status).Writable() {
-			return fault.Refuse(fault.ReasonStaleGeneration, "execution_id", "the execution takes no more writes")
+			return fault.Refuse(fault.ReasonStaleGeneration, "execution_id", "execution no longer accepts writes")
 		}
 		if at.Sequence != row.Sequence+1 {
-			return fault.Refuse(fault.ReasonInvalidParams, "sequence", "a receipt follows the last one of its stream by 1")
+			return fault.Refuse(fault.ReasonInvalidParams, "sequence", "sequence must follow last receipt by 1")
 		}
 		if err := s.check(ctx, tx, at.Session, false); err != nil {
 			return err
@@ -101,7 +88,7 @@ func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw 
 		value, err := jsonx.DecodeLoose([]byte(encoded))
 		payload, object := value.(*jsonx.Object)
 		if err != nil || !object {
-			return fault.Refuse(fault.ReasonInvalidParams, "payload", "the payload is not a JSON object")
+			return fault.Refuse(fault.ReasonInvalidParams, "payload", "payload must be a JSON object")
 		}
 		out, err := run(ctx, tx, at.Session, payload)
 		if err != nil {
@@ -127,7 +114,7 @@ func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw 
 			string(status), at.Execution); err != nil {
 			return err
 		}
-		// A read leaves the revision where it was, so a change a client built on what it read before is not refused for nothing
+		// Leave runtime_revision unchanged for read-only operations so optimistic client writes are not invalidated.
 		if after != before || finished {
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET runtime_revision = runtime_revision + 1 WHERE id = ?`, at.Session); err != nil {
 				return err
@@ -150,14 +137,11 @@ func (s *store) receipt(ctx context.Context, at workers.Ident, name string, raw 
 	return json.RawMessage(answer), nil
 }
 
-// receiptDigest reads the payload of a write as sent and returns its canonical text, which the operation decodes afresh on every attempt,
-// and the receipt digest of the operation on the session over it. A payload that is not JSON text, not an object, holds a value JSON has
-// no form for or is longer than workers.MaxPayload bytes is an invalid_params refusal. A lone surrogate in the text stays a lone
-// surrogate, so a split surrogate pair and its character are two payloads
+// receiptDigest canonicalizes payload JSON and computes its operation digest while preserving lone surrogates.
 func receiptDigest(session, operation string, raw json.RawMessage) (encoded, digest string, err error) {
 	value, err := jsonx.DecodeLoose(raw)
 	if err != nil {
-		return "", "", fault.Refuse(fault.ReasonInvalidParams, "payload", "the payload is not JSON text")
+		return "", "", fault.Refuse(fault.ReasonInvalidParams, "payload", "payload must be valid JSON")
 	}
 	if encoded, err = workers.Encode(value); err != nil {
 		return "", "", err
@@ -168,12 +152,8 @@ func receiptDigest(session, operation string, raw json.RawMessage) (encoded, dig
 	return encoded, digest, nil
 }
 
-// receiptAssignment returns the execution a write at at runs against. Only an identical publication that already committed at the
-// sequence and moved the execution away from at.Session resolves to the session the execution is on now: its resend, which the stream
-// sends after an unknown outcome still addressed to the parent, then replays. Every other write is checked against at.Session, so a
-// publication resent to the session it moved the execution to is checked like any other request there. The check refuses a missing
-// execution as not_found, an execution of another session as permission_denied and a generation other than the execution's and the
-// session's as stale_generation
+// receiptAssignment resolves the target session and execution row for a receipt write,
+// routing replayed publication requests matching a committed assignment parent to the execution's current session.
 func receiptAssignment(ctx context.Context, q querier, at workers.Ident, digest string) (executionRow, error) {
 	var stored string
 	var parent sql.NullString
@@ -195,13 +175,11 @@ func receiptAssignment(ctx context.Context, q querier, at workers.Ident, digest 
 	return workerAssignment(ctx, q, at.Execution, at.Session, at.Generation)
 }
 
-// assignmentParent is the JSON path, quoted for SQL, of the session a publication receipt records that the execution left
+// assignmentParent is the JSON SQL path extracting the source parent session from a publication receipt.
 const assignmentParent = `'$.` + workers.AssignmentKey + `.parent'`
 
-// ClaimOrigin returns the session the claim of the execution is bound to: the parent that the publication receipt of the execution with
-// the lowest sequence records, and session unchanged when no receipt of the execution records a move. It is one read that checks nothing,
-// takes no epoch and writes nothing, so an unknown or empty execution id answers session, and after two publications the claim stays on
-// the session the execution started on
+// ClaimOrigin returns the root session bound to an execution's claim (the parent recorded in its earliest
+// publication receipt, or session unchanged if no publication moved it).
 func (e executions) ClaimOrigin(ctx context.Context, execution, session string) (string, error) {
 	origin := session
 	err := e.s.readRetrying(ctx, func(db *sql.DB) error {
@@ -225,21 +203,15 @@ func (e executions) ClaimOrigin(ctx context.Context, execution, session string) 
 	return origin, nil
 }
 
-// PublicationTarget returns the session a write at at addresses, which the owner reads before it serves the write. An operation other
-// than compression.publish answers at.Session without a read, and its payload is not read either. For a publication, operation and payload
-// serve the digest alone, taken over the payload as sent: when the receipt at at.Sequence has that digest and records a move away from
-// at.Session, the assignment check runs against the session the execution is on now, and otherwise against at.Session. The check refuses
-// a missing execution as not_found, an execution of another session as permission_denied and a generation other than the execution's and
-// the session's as stale_generation, in that order, and the session it passed is the answer. A payload that a receipt can't hold, a list
-// or one past workers.MaxPayload, matches no receipt, so its request is checked against at.Session like any other. A payload that is not
-// JSON text is an invalid_params refusal. The epoch of at is not read, nothing is written, and the reads see one view of the store
+// PublicationTarget resolves the destination session before handling a write: non-publication operations return
+// at.Session directly, while compression.publish retries redirect matching committed receipts to the current session.
 func (e executions) PublicationTarget(ctx context.Context, at workers.Ident, operation string, payload json.RawMessage) (string, error) {
 	if operation != workers.OpCompressionPublish {
 		return at.Session, nil
 	}
 	value, err := jsonx.DecodeLoose(payload)
 	if err != nil {
-		return "", fault.Refuse(fault.ReasonInvalidParams, "payload", "the payload is not JSON text")
+		return "", fault.Refuse(fault.ReasonInvalidParams, "payload", "payload must be valid JSON")
 	}
 	digest, err := authority.Fingerprint(at.Session, map[string]any{"operation": operation, "payload": value})
 	if err != nil {
@@ -262,24 +234,22 @@ func (e executions) PublicationTarget(ctx context.Context, at workers.Ident, ope
 	return target, nil
 }
 
-// finishExecution is the operation execution.finish: it takes an empty payload, which anything else refuses as invalid_params, and
-// answers {"status": "terminal"}. The receipt transaction makes the execution terminal with it, retires its live descendants, shrinks
-// its read receipts and moves the revision of the session
+// finishExecution handles execution.finish, requiring an empty payload and returning terminal status.
 func finishExecution(_ context.Context, _ *sql.Tx, _ string, payload *jsonx.Object) (any, error) {
 	if payload.Len() != 0 {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "payload", "execution.finish takes an empty payload")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "payload", "execution.finish requires an empty payload")
 	}
 	return map[string]any{"status": string(workers.StatusTerminal)}, nil
 }
 
-// newestChange returns the sequence number of the newest change the store recorded, 0 when it has none
+// newestChange returns the highest change sequence number in changes, or 0 if empty.
 func newestChange(ctx context.Context, tx *sql.Tx) (int64, error) {
 	var seq int64
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM changes`).Scan(&seq)
 	return seq, err
 }
 
-// changedSince returns the sessions whose changes the store recorded after the change with the sequence number, each once
+// changedSince returns unique session IDs recorded in changes after seq.
 func changedSince(ctx context.Context, tx *sql.Tx, seq int64) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM changes WHERE seq > ?`, seq)
 	if err != nil {

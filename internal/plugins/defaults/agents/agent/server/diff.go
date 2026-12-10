@@ -15,22 +15,22 @@ import (
 )
 
 const (
-	// Longest one git step of a diff may take, twice that for the diff itself
+	// diffTimeout bounds each git command, and the full patch uses twice this limit.
 	diffTimeout = 15 * time.Second
 )
 
-// Words /diff takes for what it compares, the working tree against the index when none is given
+// diffModes maps /diff mode flags to internal mode names, and the default compares the working tree against the index.
 var diffModes = map[string]string{"staged": "staged", "--staged": "staged", "cached": "staged", "--cached": "staged", "all": "all", "--all": "all",
 	"head": "all", "session": "session"}
 
-// What a diff found: its stat, its patch, the files git does not track, or why it could not be read
+// workingDiff stores diff stat, patch text, untracked files, or an error message.
 type workingDiff struct {
 	stat, patch string
 	untracked   []string
 	failure     string
 }
 
-// Runs git in the folder with an environment that never prompts, pages or runs hooks, diffs never through drivers or text conversion
+// diffGit runs git without external diff drivers or textconv filters.
 func diffGit(ctx context.Context, dir string, env map[string]string, timeout time.Duration, args ...string) (*git.Result, error) {
 	if len(args) > 0 && args[0] == "diff" {
 		args = slices.Insert(slices.Clone(args), 1, "--no-ext-diff", "--no-textconv")
@@ -38,7 +38,7 @@ func diffGit(ctx context.Context, dir string, env map[string]string, timeout tim
 	return git.Run(ctx, dir, env, timeout, nil, append([]string{"-c", "core.quotePath=false"}, args...)...)
 }
 
-// Why git could not run, as the user reads it
+// gitFailure formats a user-facing error message for a failed git invocation.
 func gitFailure(err error) string {
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
@@ -50,8 +50,7 @@ func gitFailure(err error) string {
 	return "git failed. " + strs.Full(err.Error())
 }
 
-// Changes of the git checkout the folder is in: of the working tree against the index, of the index against HEAD (staged), or of both
-// (all). The paths given alone when there are any, otherwise with the files git does not track rendered as new ones
+// collect gathers git diff stat, patch, and untracked files for dir in the given mode.
 func collect(ctx context.Context, dir, mode string, paths []string) workingDiff {
 	env := git.Env(ctx, nil)
 	inside, err := git.Run(ctx, dir, env, 5*time.Second, nil, "rev-parse", "--is-inside-work-tree")
@@ -109,8 +108,7 @@ func collect(ctx context.Context, dir, mode string, paths []string) workingDiff 
 	return out
 }
 
-// Shows the changes of the session's folder: its git changes in the mode the words name, or with session everything changed since the
-// oldest checkpoint the session keeps; --stat for the summary alone, and paths to show only those
+// Diff returns the git or session-checkpoint changes for a session, supporting staged, all, session, --stat, and path filters.
 func (a *Agent) Diff(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -163,7 +161,7 @@ func (a *Agent) Diff(ctx context.Context, id, argument string) (string, error) {
 	return rendered(found, summary), nil
 }
 
-// rendered returns the stat, every untracked file and the full patch as a chat message.
+// rendered formats the diff stat, untracked files, and patch as Markdown.
 func rendered(d workingDiff, summary bool) string {
 	if d.stat == "" && d.patch == "" && len(d.untracked) == 0 {
 		return "No changes to show."
@@ -177,7 +175,7 @@ func rendered(d workingDiff, summary bool) string {
 		for _, file := range d.untracked {
 			lines = append(lines, "+ "+file)
 		}
-		parts = append(parts, "**New files that git does not track**\n```\n"+strings.Join(lines, "\n")+"\n```")
+		parts = append(parts, "**Untracked files**\n```\n"+strings.Join(lines, "\n")+"\n```")
 	}
 	if !summary && d.patch != "" {
 		parts = append(parts, "```diff\n"+d.patch+"\n```")

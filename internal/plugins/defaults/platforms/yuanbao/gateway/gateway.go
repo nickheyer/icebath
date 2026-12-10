@@ -26,11 +26,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is the most characters icebath puts in one Yuanbao message. The host splits a longer reply into several messages.
+// messageLimit is the maximum characters per Yuanbao message before the host splits longer replies.
 const messageLimit = 4000
 
-// How long a call of Yuanbao's service and a request over the socket may take, how often the socket is checked, and how many checks
-// may go unanswered before the socket counts as fallen
+// HTTP, WebSocket request, and keepalive ping/pong timeouts and thresholds.
 const (
 	callLimit   = 15 * time.Second
 	answerLimit = 30 * time.Second
@@ -39,42 +38,41 @@ const (
 	mostMissed  = 2
 )
 
-// How long the parts of one message are waited for, which Yuanbao tells of one after another, what the id of a group's chat starts
-// with, and what the address of a chat with one person may start with
+// Multi-frame incoming message merge window and chat ID prefixes.
 const (
 	gatherFor = 1500 * time.Millisecond
 	group     = "group:"
 	direct    = "direct:"
 )
 
-// What Yuanbao calls a failure of signing in that the next try may mend, and how often it is tried
+// Retryable sign-in error code and maximum sign-in attempts.
 const (
 	signAgain = 10099
 	signTries = 4
 )
 
-// Members of a group asked for at once, and how long the members asked for are taken as they were
+// Group member pagination size and roster cache duration.
 const (
 	pageSize  = 200
 	rosterFor = 5 * time.Minute
 )
 
-// Codes the socket closes with that no later try mends, such as a bot another program connected or one that was removed
+// WebSocket close codes indicating permanent failures (e.g. bot deleted or replaced by another client).
 var fatalCloses = map[int]bool{4012: true, 4013: true, 4014: true, 4018: true, 4019: true, 4021: true}
 
-// What the bot tells Yuanbao an answer is: being written, or done
+// Typing heartbeat states sent to Yuanbao.
 const (
 	writing = 1
 	written = 2
 )
 
-// Role of whoever made the bot, which tells them apart from the other people of a group
+// Role assigned to the bot creator in group chats.
 const owner = "owner"
 
-const hint = "You are on Yuanbao (腾讯元宝), Tencent's assistant app. Markdown renders: code blocks, tables, bold and italic. To send a " +
-	"file, put MEDIA:/absolute/path on its own line: images show in the chat and other files arrive as documents, up to 50 MB. A " +
-	"sticker a user sends reads as [emoji: name]. To send a sticker, find it with yb_search_sticker and send it with yb_send_sticker, " +
-	"never as an image you made. In a group, write @ and a member's name from yb_query_group_members to call them."
+const hint = "You are on Yuanbao (腾讯元宝), Tencent's assistant app. Markdown renders code blocks, tables, bold, and italic. To send a " +
+	"file, put MEDIA:/absolute/path on its own line: images display inline and other files are sent as documents, up to 50 MB. Incoming " +
+	"stickers appear as [emoji: name]. To send a sticker, search with yb_search_sticker and send with yb_send_sticker; never generate " +
+	"an image instead. In a group, write @ followed by a member's name from yb_query_group_members to mention them."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -83,8 +81,7 @@ func Register(registry *gateway.Registry) {
 		About: "Your Tencent Yuanbao bot",
 		Limit: messageLimit,
 		Hint:  hint,
-		// The id of a group's chat has a colon in it, and Yuanbao has no threads for an address to name. A chat with one person may be
-		// named with the word for it before the id, as the tools of Yuanbao name it
+		// Group chat IDs include a colon; direct chat IDs may optionally carry a direct: prefix.
 		Address: func(address string) gateway.Chat {
 			return gateway.Chat{ID: strings.TrimPrefix(strings.TrimSpace(address), direct)}
 		},
@@ -96,37 +93,36 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// What a request over the socket was answered with
+// reply holds a correlated WebSocket response frame.
 type reply struct {
 	head head
 	data []byte
 }
 
-// The parts of one message that arrived so far, and what hands them on once no more come
+// gathered buffers split incoming frames from one sender until the flush timer fires.
 type gathered struct {
 	frames [][]byte
 	timer  *time.Timer
 }
 
-// The members of a group as they were last asked for
+// roster caches a group's member list and fetch timestamp.
 type roster struct {
 	members []member
 	at      time.Time
 }
 
-// A member of a group: the id Yuanbao knows them by, what the group calls them, what they call themselves, and the kind of member
-// Yuanbao numbers them as
+// member represents a Yuanbao group member.
 type member struct {
 	ID, Name, Nick string
 	Role           int64
 }
 
-// An answer being written in a chat, and when the host last said it still is
+// beating tracks the last typing refresh time for an active chat reply.
 type beating struct {
 	asked time.Time
 }
 
-// A profile's bot in Yuanbao
+// bot manages a profile's Yuanbao WebSocket connection and API client.
 type bot struct {
 	link                    *gateway.Link
 	app, secret, api, route string
@@ -134,23 +130,23 @@ type bot struct {
 	client                  *http.Client
 	token                   *wire.Token
 
-	// The socket that is open, and what keeps two frames from being written at once
+	// Active WebSocket connection and write mutex.
 	conn  *websocket.Conn
 	write sync.Mutex
 
 	mu sync.Mutex
-	// Who the bot is and what its sign-in says it signs in as, as Yuanbao named them
+	// Bot account ID and source returned at sign-in.
 	id, source string
-	// What waits for an answer over the socket, by the id the request went out under
+	// Pending request/response channels keyed by frame ID.
 	pending map[string]chan reply
-	// Parts of messages still being gathered, by who wrote them and where
+	// Split incoming message frames buffered by sender and group.
 	gathering map[string]*gathered
 	rosters   map[string]roster
-	// Chats an answer is being written in, by their ids
+	// Active typing heartbeat trackers keyed by chat ID.
 	beating map[string]*beating
-	// A chat with one person was made the home chat, which no later chat replaces
+	// True once a direct chat has been recorded as the home chat.
 	homed bool
-	// Commands that steer the session, by every name each answers to, as the host last handed the commands of the profile
+	// Steering command names and aliases (lowercase, without leading slash).
 	steering map[string]bool
 	stop     context.CancelFunc
 	done     chan struct{}
@@ -189,11 +185,11 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 				first = nil
 				return conn, nil
 			}
-			// A new socket is bound with a new sign-in, as Yuanbao binds a token to one socket at a time
+			// Drop the cached token on reconnect because Yuanbao binds each token to one socket at a time.
 			b.token.Drop()
 			return b.dial(ctx)
 		}, b.serve, func(err error, wait time.Duration) {
-			link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The connection to Yuanbao fell")
+			link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Yuanbao WebSocket disconnected; reconnecting")
 		})
 		if err != nil {
 			link.Lost(err)
@@ -202,19 +198,19 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return b, nil
 }
 
-// The time as Yuanbao's sign-in wants it, on Beijing's clock
+// stamp formats a timestamp in Beijing time (UTC+8) as required by Yuanbao sign-in.
 func stamp(now time.Time) string {
 	return now.In(time.FixedZone("", 8*3600)).Format("2006-01-02T15:04:05") + "+08:00"
 }
 
-// What signs a request for a token: the nonce, the time, the app's id and its secret, keyed by the secret
+// signature computes the HMAC-SHA256 request signature for Yuanbao sign-in.
 func signature(nonce, timestamp, app, secret string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(nonce + timestamp + app + secret))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// What the system icebath runs on is called in the headers Yuanbao reads
+// system returns the OS name formatted for Yuanbao request headers.
 func system() string {
 	if runtime.GOOS == "windows" {
 		return "win32"
@@ -222,7 +218,7 @@ func system() string {
 	return runtime.GOOS
 }
 
-// Signs the bot in with Yuanbao's service, which gives the token its socket and its files go by and says who the bot is
+// signIn fetches a short-lived auth token and bot identity from the Yuanbao HTTP API.
 func (b *bot) signIn(ctx context.Context) (string, time.Duration, error) {
 	header := http.Header{"X-AppVersion": {provider.Version()}, "X-OperationSystem": {system()}, "X-Instance-Id": {instance},
 		"X-Bot-Version": {provider.Version()}}
@@ -248,7 +244,7 @@ func (b *bot) signIn(ctx context.Context) (string, time.Duration, error) {
 			"nonce": nonce, "signature": signature(nonce, timestamp, b.app, b.secret), "timestamp": timestamp}, &answer)
 		cancel()
 		if err != nil {
-			return "", 0, fmt.Errorf("Yuanbao could not be asked to sign the bot in: %w", err)
+			return "", 0, fmt.Errorf("failed to request Yuanbao sign-in token: %w", err)
 		}
 		if answer.Code == signAgain && try < signTries {
 			if !wire.Sleep(ctx, time.Second) {
@@ -257,11 +253,11 @@ func (b *bot) signIn(ctx context.Context) (string, time.Duration, error) {
 			continue
 		}
 		if answer.Code != 0 || answer.Data.Token == "" {
-			return "", 0, &wire.Fatal{Err: fmt.Errorf("Yuanbao does not take the bot's app id and secret: %s. Check them in /settings yuanbao.",
+			return "", 0, &wire.Fatal{Err: fmt.Errorf("Yuanbao rejected the bot app ID and secret: %s. Check them in /settings yuanbao.",
 				strs.Filled(answer.Message, fmt.Sprintf("code %d", answer.Code)))}
 		}
 		b.mu.Lock()
-		// The account the sign-in names is the bot, and the one the settings name stands for a bot whose sign-in names none
+		// Fall back to configured BotID if sign-in omits bot_id.
 		b.id, b.source = strs.Filled(answer.Data.Bot, b.id), answer.Data.Source
 		b.mu.Unlock()
 		life := time.Duration(answer.Data.Duration) * time.Second
@@ -272,7 +268,7 @@ func (b *bot) signIn(ctx context.Context) (string, time.Duration, error) {
 	}
 }
 
-// Who the bot is and what its sign-in says it signs in as, empty while the sign-in said nothing of it
+// self returns the current bot ID and sign-in source.
 func (b *bot) self() (id, source string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -298,17 +294,17 @@ func (b *bot) Close() error {
 	return nil
 }
 
-// The end of a socket Yuanbao closed for a reason no later try mends, nil for an end of any other kind
+// closedForGood wraps fatal WebSocket close errors as wire.Fatal so the reconnect loop stops.
 func closedForGood(err error) error {
 	closed, ok := errors.AsType[*websocket.CloseError](err)
 	if !ok || !fatalCloses[closed.Code] {
 		return nil
 	}
-	return &wire.Fatal{Err: fmt.Errorf("Yuanbao closed the bot's connection for good: %s. Check in the Yuanbao app that the bot is still "+
-		"there and that no other program connects it.", strs.Filled(closed.Text, fmt.Sprintf("code %d", closed.Code)))}
+	return &wire.Fatal{Err: fmt.Errorf("Yuanbao closed the bot connection permanently: %s. Verify in the Yuanbao app that the bot still "+
+		"exists and no other client is connected.", strs.Filled(closed.Text, fmt.Sprintf("code %d", closed.Code)))}
 }
 
-// Opens the socket and binds the bot to it with the token of its sign-in. A token Yuanbao no longer takes is asked for again once
+// dial connects the WebSocket and sends the auth-bind frame, retrying once with a fresh token on bind failure.
 func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 	for try := 0; ; try++ {
 		token, err := b.token.Get(ctx)
@@ -317,7 +313,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 		}
 		conn, err := wire.Dial(ctx, b.link.Env(), b.socketURL, nil)
 		if err != nil {
-			return nil, fmt.Errorf("The connection to Yuanbao could not be opened: %w", err)
+			return nil, fmt.Errorf("failed to open Yuanbao WebSocket: %w", err)
 		}
 		conn.SetReadLimit(8 << 20)
 		id, source := b.self()
@@ -338,7 +334,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 				if fatal := closedForGood(err); fatal != nil {
 					return nil, fatal
 				}
-				return nil, fmt.Errorf("Yuanbao did not take the bot's connection: %w", err)
+				return nil, fmt.Errorf("Yuanbao rejected the bot connection: %w", err)
 			}
 			h, body, ok := unframe(data)
 			if kind != websocket.BinaryMessage || !ok || h.Type != asResponse || h.Command != cmdBind {
@@ -348,11 +344,11 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 			if code := answer.number(1); code != 0 || answer.text(3) == "" {
 				conn.Close()
 				if try == 0 {
-					// The token may have run out early, so the bot signs in again
+					// Token may have expired early; refresh and retry bind.
 					b.token.Drop()
 					break
 				}
-				return nil, fmt.Errorf("Yuanbao did not bind the bot to its connection: %s.", strs.Filled(answer.text(2), fmt.Sprintf("code %d", code)))
+				return nil, fmt.Errorf("Yuanbao rejected the bot bind request: %s.", strs.Filled(answer.text(2), fmt.Sprintf("code %d", code)))
 			}
 			conn.SetReadDeadline(time.Time{})
 			return conn, nil
@@ -360,11 +356,11 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 	}
 }
 
-// Yuanbao took the bot's connection away for another, which no later try mends while the other stands
-var errKicked = errors.New("Yuanbao gave the bot's connection to another program that connected the same bot. Stop that program so " +
-	"icebath keeps the bot.")
+// Error returned when another client connects the same Yuanbao bot and replaces this session.
+var errKicked = errors.New("Another client connected the same Yuanbao bot and replaced this session. Stop the other client to keep this " +
+	"bot connected.")
 
-// Fails everything that waits for an answer on a socket that is gone
+// fail clears the active WebSocket connection and closes all pending request waiters.
 func (b *bot) fail() {
 	b.write.Lock()
 	b.conn = nil
@@ -377,7 +373,7 @@ func (b *bot) fail() {
 	}
 }
 
-// Writes one frame to the socket that is open
+// send writes one binary frame to the active WebSocket connection.
 func (b *bot) send(data []byte) error {
 	b.write.Lock()
 	defer b.write.Unlock()
@@ -388,8 +384,7 @@ func (b *bot) send(data []byte) error {
 	return b.conn.WriteMessage(websocket.BinaryMessage, data)
 }
 
-// Reads one socket until it fails: answers go to what waits for them, what Yuanbao tells of is gathered and handed on, and the socket
-// is checked with a ping that Yuanbao answers. A socket Yuanbao closed for good, or handed to another program, ends the connection
+// serve runs the WebSocket read loop and keepalive ping loop until error, kickout, or fatal close.
 func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 	b.write.Lock()
 	b.conn = conn
@@ -404,7 +399,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 		for {
 			select {
 			case <-serving.Done():
-				// Closing the socket ends the read that waits on it
+				// Closing the socket unblocks ReadMessage.
 				conn.Close()
 				return
 			case <-ticker.C:
@@ -456,7 +451,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// Sends a request over the socket and waits for its answer
+// request sends a request frame and waits for the correlated response frame.
 func (b *bot) request(ctx context.Context, h head, data []byte) (reply, error) {
 	if h.ID == "" {
 		h.ID = strs.Random(24)
@@ -486,21 +481,21 @@ func (b *bot) request(ctx context.Context, h head, data []byte) (reply, error) {
 		return reply{}, ctx.Err()
 	case <-time.After(answerLimit):
 		forget()
-		return reply{}, errors.New("Yuanbao did not answer in time.")
+		return reply{}, errors.New("Yuanbao request timed out.")
 	}
 }
 
-// Yuanbao answered a request with a failure
+// refusal represents an application-level error returned in a Yuanbao response frame.
 type refusal struct {
 	code int64
 	said string
 }
 
 func (r *refusal) Error() string {
-	return fmt.Sprintf("Yuanbao refused the request with code %d: %s.", r.code, strs.Filled(r.said, "no reason given"))
+	return fmt.Sprintf("Yuanbao rejected the request (code %d): %s.", r.code, strs.Filled(r.said, "no reason given"))
 }
 
-// Asks Yuanbao's chat service one thing and reads its answer, which says in its first fields whether the request failed
+// ask sends a proxy request and checks response status and return code.
 func (b *bot) ask(ctx context.Context, command string, data []byte) (fields, error) {
 	got, err := b.request(ctx, head{Type: asRequest, Command: command, Module: proxy}, data)
 	if err != nil {
@@ -516,8 +511,7 @@ func (b *bot) ask(ctx context.Context, command string, data []byte) (fields, err
 	return answer, nil
 }
 
-// The members of a group, asked of Yuanbao when they were not asked for lately: page after page, each where Yuanbao says the next one
-// starts, until it says the list is complete or a page holds less than was asked for
+// members returns cached or paginated group members from Yuanbao.
 func (b *bot) members(ctx context.Context, code string) []member {
 	b.mu.Lock()
 	known, ok := b.rosters[code]
@@ -553,27 +547,26 @@ func (b *bot) members(ctx context.Context, code string) []member {
 	return out
 }
 
-// A group as Yuanbao tells of it: what it is called, who owns it and how many are in it
+// Group summarizes Yuanbao group metadata.
 type Group struct {
 	Name           string
 	Owner, OwnedBy string
 	Members        int64
 }
 
-// A member of a group: the id Yuanbao knows them by, what they are called there, and what kind of member they are, a person, Yuanbao's
-// own assistant or a bot
+// Member describes a member of a Yuanbao group.
 type Member struct {
 	ID, Name, Kind string
 }
 
-// What Yuanbao numbers the kinds of member as
+// Member role IDs mapped to role names.
 var kinds = []string{"unknown", "user", "yuanbao_ai", "bot"}
 
-// What the bot does beside chatting, which the agent's tools of Yuanbao ask of the profile's connection
+// Bot exposes Yuanbao group queries to the Yuanbao toolset.
 type Bot interface {
-	// What Yuanbao says of the group of the code
+	// Group returns metadata for the given group code.
 	Group(ctx context.Context, code string) (Group, error)
-	// Everyone in the group of the code
+	// Members lists all members of the given group code.
 	Members(ctx context.Context, code string) ([]Member, error)
 }
 
@@ -584,19 +577,19 @@ func (b *bot) Group(ctx context.Context, code string) (Group, error) {
 	}
 	info, ok := parse(answer.bytes(3))
 	if !ok {
-		return Group{}, errors.New("Yuanbao did not return the group.")
+		return Group{}, errors.New("Yuanbao returned an empty group payload.")
 	}
 	return Group{Name: info.text(1), Owner: info.text(2), OwnedBy: info.text(3), Members: info.number(4)}, nil
 }
 
 func (b *bot) Members(ctx context.Context, code string) ([]Member, error) {
-	// The members are asked for again, so someone who just joined is among them
+	// Bypass the roster cache so newly joined members appear immediately.
 	b.mu.Lock()
 	delete(b.rosters, code)
 	b.mu.Unlock()
 	listed := b.members(ctx, code)
 	if listed == nil {
-		return nil, errors.New("Yuanbao would not list the members of the group.")
+		return nil, errors.New("Failed to list Yuanbao group members.")
 	}
 	out := make([]Member, 0, len(listed))
 	for _, one := range listed {
@@ -609,7 +602,7 @@ func (b *bot) Members(ctx context.Context, code string) ([]Member, error) {
 	return out, nil
 }
 
-// What a group is called, as Yuanbao says
+// Describe returns chat metadata, fetching the group title from Yuanbao for group chats.
 func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	code, grouped := strings.CutPrefix(id, group)
 	if !grouped {
@@ -626,8 +619,7 @@ func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	return chat, nil
 }
 
-// Keeps which commands of the profile steer the session, by every name each answers to, as the host hands them and again whenever they
-// change, so that in a group only whoever made the bot gives those
+// Menu records steering slash commands so non-owners can be blocked from running them in group chats.
 func (b *bot) Menu(_ context.Context, commands []gateway.Command) error {
 	steering := map[string]bool{}
 	for _, one := range commands {
@@ -646,8 +638,7 @@ func (b *bot) Menu(_ context.Context, commands []gateway.Command) error {
 	return nil
 }
 
-// The word of the command the text starts with, in small letters and without its slash, and whether that command steers the session.
-// Until the host handed the commands of the profile no command is known to steer, so every one goes on as it would
+// steers parses a leading slash command and reports whether it is a registered steering command.
 func (b *bot) steers(text string) (string, bool) {
 	words := strings.Fields(text)
 	if len(words) == 0 || !strings.HasPrefix(words[0], "/") {
@@ -659,21 +650,18 @@ func (b *bot) steers(text string) (string, bool) {
 	return word, word != "" && b.steering[word]
 }
 
-// Refuses a command that steers the session of a group to anyone but whoever made the bot, who alone gives those there. Every other
-// command goes on
+// Command restricts steering commands in group chats to the bot owner.
 func (b *bot) Command(_ context.Context, said gateway.Message) (string, bool) {
 	word, steering := b.steers(said.Text)
 	if said.Chat.Kind != gateway.Group || !steering || slices.Contains(said.From.Roles, owner) {
 		return "", false
 	}
 	b.link.Log().Info().Str("chat", said.Chat.ID).Str("from", said.From.ID).Str("command", word).
-		Msg("A command that steers a group's session was refused to someone who did not make the bot")
+		Msg("Rejected group steering command from non-owner")
 	return "⚠️ /" + word + " is only available to the creator in private chat mode.", true
 }
 
-// Makes the chat the home chat, which the results of scheduled jobs go to, once someone the profile lets in writes to the bot there:
-// a group's chat while there is none, and a chat with one person in the place of a group's. No later chat replaces a chat
-// with one person
+// home sets the default home chat for scheduled jobs when an allowed sender messages the bot (preferring direct chats over groups).
 func (b *bot) home(chat gateway.Chat, from gateway.Person) {
 	key := gatewayconfig.Home(yuanbaoconfig.Name)
 	set := strings.TrimSpace(b.link.Config.GetString(key))
@@ -692,6 +680,6 @@ func (b *bot) home(chat gateway.Chat, from gateway.Person) {
 		b.mu.Unlock()
 	}
 	if err := b.link.Config.Set(key, chat.ID); err != nil {
-		b.link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A chat could not be made the home chat")
+		b.link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Failed to persist Yuanbao home chat")
 	}
 }

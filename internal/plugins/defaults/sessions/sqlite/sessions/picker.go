@@ -12,18 +12,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The reads behind the session picker and the lookups beside it: the sessions of a workspace, the facts a picker row shows, the session
-// that holds each conversation now and the sessions of one subagent
+// Queries for the session picker: workspace filtering, session summary facts, current segment resolution, and subagent sessions.
 
-// pickerReplyRows is how many of a session's newest assistant rows with text the picker reads for the latest reply a person is shown
+// pickerReplyRows limits how many recent non-empty assistant rows are scanned per session for the displayed reply preview.
 const pickerReplyRows = 8
 
 func (s *store) InWorkspace(ctx context.Context, ids []string, workspace string) ([]string, error) {
 	if len(ids) == 0 || strings.TrimSpace(workspace) == "" {
 		return nil, nil
 	}
-	// A folder matches itself and every folder under it with either separator. A workspace of separators alone is the root of its disk,
-	// which every path under it starts with
+	// Match exact directories or subtrees across both path separators; separator-only workspaces match disk roots.
 	prefix := strings.TrimRight(workspace, `/\`)
 	under, beside := escapeLike(prefix)+"/%", escapeLike(prefix)+`\\%`
 	if prefix == "" {
@@ -89,7 +87,7 @@ func (s *store) Picker(ctx context.Context, roots, segments, replies []string) (
 	return facts, nil
 }
 
-// pickerRoots reads into the map where each session with one of the ids was opened: its working directory and git repo root
+// pickerRoots populates each session's working directory and git repository root.
 func pickerRoots(ctx context.Context, q querier, ids []string, into map[string]sessions.PickerRoot) error {
 	if len(ids) == 0 {
 		return nil
@@ -115,8 +113,7 @@ func pickerRoots(ctx context.Context, q querier, ids []string, into map[string]s
 	return rows.Err()
 }
 
-// pickerSegments reads into the map the picker columns of each session with one of the ids: the preview a listing shows, the git branch,
-// the pin and how recently the session was active, the zero time when no time of the session is trusted
+// pickerSegments populates preview, git branch, pin status, and trusted LastActive timestamp per session.
 func pickerSegments(ctx context.Context, q querier, ids []string, into map[string]sessions.PickerSegment) error {
 	if len(ids) == 0 {
 		return nil
@@ -148,19 +145,15 @@ func pickerSegments(ctx context.Context, q querier, ids []string, into map[strin
 	return rows.Err()
 }
 
-// pickerActive returns the SQL expression for how recently the session under the alias was active, by the rule of LastActive: the later of
-// its activity time and the time of its newest stored message, each counted only when it lies in the trust window, else its start when
-// that lies in the window, and NULL when no time does
+// pickerActive returns the SQL expression for trusted LastActive: max(last_activity_at, max message timestamp) within
+// trust bounds, falling back to trusted started_at or NULL.
 func pickerActive(alias string) string {
 	return `COALESCE((SELECT MAX(act.v) FROM (SELECT ` + alias + `.last_activity_at AS v UNION ALL SELECT (SELECT MAX(m.timestamp) FROM messages m
 		WHERE m.session_id = ` + alias + `.id AND ` + trusted("m.timestamp") + `)) AS act WHERE ` + trusted("act.v") + `),
 		CASE WHEN ` + trusted(alias+".started_at") + ` THEN ` + alias + `.started_at END)`
 }
 
-// pickerReply returns, shaped as a preview, the newest reply of the session that a display read shows with text, among its newest
-// assistant rows that a person is shown: live or folded by a compaction in place, with text, and neither hidden nor the notice of a failed
-// turn. A reply that calls tools counts with the text a display read shows of it, so a bare tool marker shows nothing (unmarked). It
-// reports false when none of those rows shows any text
+// pickerReply formats a preview of the newest visible assistant reply (including tool-calling replies with text, excluding bare tool markers).
 func pickerReply(ctx context.Context, q querier, id string) (string, bool, error) {
 	rows, err := q.QueryContext(ctx, `SELECT content, COALESCE(api_content, ''), summary, COALESCE(tool_calls, '') FROM messages WHERE session_id = ?
 		AND role = 'assistant' AND `+displayable("messages")+` AND content IS NOT NULL AND content <> ''
@@ -185,8 +178,7 @@ func pickerReply(ctx context.Context, q querier, id string) (string, bool, error
 	return "", false, rows.Err()
 }
 
-// replyPreview shapes the text a reply shows as a preview. A reply that calls tools is work in progress and never a handoff, so its text is
-// shaped whole even when it opens the way a summary does, which the preview of any other text leaves out
+// replyPreview formats reply text as a preview; tool-calling replies skip handoff truncation rules.
 func replyPreview(text string, calls bool) string {
 	if calls && sessions.IsSummary(text) {
 		return strs.Line(text)
@@ -194,8 +186,7 @@ func replyPreview(text string, calls bool) string {
 	return preview(text)
 }
 
-// replyShown returns the text a display read shows of a stored assistant reply: its own text, or for a reply that carries a summary
-// handoff the text the handoff wraps, and nothing for a handoff alone
+// replyShown extracts displayed text from an assistant reply, unwrapping summary handoff envelopes or returning "" for bare handoffs.
 func replyShown(m *sessionsv1.Message) string {
 	if !contexts.IsSummary(m) {
 		return m.GetText()
@@ -216,8 +207,7 @@ func (s *store) Segments(ctx context.Context, ids []string) (map[string]string, 
 		return nil, err
 	}
 	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
-		// The receipt of a local conversation is found by its own id, and its target column comes before the settings frozen with it, so
-		// the read never loads them
+		// Look up receipt by session ID primary key; target column precedes settings JSON so settings are not loaded.
 		found, err := segmentFacts(ctx, tx, asked)
 		if err != nil {
 			return err
@@ -244,18 +234,17 @@ func (s *store) Segments(ctx context.Context, ids []string) (map[string]string, 
 	return out, nil
 }
 
-// segmentFact is what Segments reads of one session: its id, its end reason and the session its local receipt names, empty without one
+// segmentFact holds a session's ID, end_reason, and local conversation receipt target.
 type segmentFact struct {
 	id, reason, target string
 }
 
-// segmentFactsQuery reads the segment facts of the sessions whose ids the parameter holds as a JSON list. The receipt of each is found by
-// its primary key, the session's own id
+// segmentFactsQuery fetches segment facts for a JSON array of session IDs via receipt primary keys.
 const segmentFactsQuery = `SELECT s.id, COALESCE(s.end_reason, ''),
 	COALESCE((SELECT NULLIF(r.target_id, '') FROM session_receipts r WHERE r.session_id = s.id), '')
 	FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))`
 
-// segmentFacts reads the segment facts of the sessions whose ids are in asked
+// segmentFacts returns segment facts indexed by session ID for asked.
 func segmentFacts(ctx context.Context, q querier, asked string) ([]segmentFact, error) {
 	rows, err := q.QueryContext(ctx, segmentFactsQuery, asked)
 	if err != nil {

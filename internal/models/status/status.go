@@ -19,13 +19,12 @@ type report struct {
 	models *models.Models
 }
 
-// What a model picked goes through before it takes effect
+// Register registers the model guard status section.
 func Register(host *status.Status, m *models.Models) {
 	host.Register(report{models: m})
 }
 
-// The guards of picks in the full report: what each asks before, what runs nobody watches do, the models not asked about, and what the
-// guards said and were answered since icebath started
+// Sections reports configured model guard limits, approved models, and runtime warning tallies.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -59,7 +58,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	for _, n := range warned {
 		total += n
 	}
-	row.Value = "Nothing warned of since icebath started"
+	row.Value = "No warnings since icebath started"
 	if total > 0 {
 		row.Value = strs.Count(total, "warning") + " since icebath started"
 		said := status.Row{Label: "Responses"}

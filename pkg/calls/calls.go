@@ -1,5 +1,4 @@
-// How long a window waits on each call it makes of its server: a call answered at once is given up once the wait set passed, a call long
-// by its nature is waited on as long as it takes, and a stream stays open while it keeps coming or its server still answers when asked
+// Package calls classifies RPC calls by timeout behavior and formats human-readable call titles and errors.
 package calls
 
 import (
@@ -10,26 +9,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of call by how long a window waits on them
+// Class categorizes an RPC call's timeout behavior.
 type Class int
 
 const (
-	// A call answered at once, given up once the wait set passed
+	// Prompt calls expect an immediate response and time out after the configured wait.
 	Prompt Class = iota
-	// A call long by its nature, such as an install, a download or a backup, waited on as long as it takes
+	// Long calls (installs, downloads, backups) run without a client timeout.
 	Long
-	// A stream, open as long as it keeps coming: once it sent nothing for the wait set its server is asked whether it still answers, and
-	// the stream is let go when it does not
+	// Stream calls stay open while active and probe server health after an idle period.
 	Stream
 )
 
-// Least wait a call is given, a shorter wait set counting as this. None set waits as long as it takes
+// Least is the minimum nonzero timeout for a call.
 const Least = 5 * time.Second
 
-// How long a window offers to ask a call again once its server did not answer it in time, before the call is given up
+// Offered is how long the UI offers to retry a timed-out call before failing it.
 const Offered = 30 * time.Second
 
-// Class of the call of the procedure, a stream or not as the call is opened
+// Function Of returns the timeout Class for procedure.
 func Of(procedure string, stream bool) Class {
 	switch {
 	case stream:
@@ -40,7 +38,7 @@ func Of(procedure string, stream bool) Class {
 	return Prompt
 }
 
-// The wait set as a call takes it: none for none, otherwise at least Least
+// Waited clamps wait to at least Least, or returns 0 when wait is non-positive.
 func Waited(wait time.Duration) time.Duration {
 	if wait <= 0 {
 		return 0
@@ -48,7 +46,7 @@ func Waited(wait time.Duration) time.Duration {
 	return max(wait, Least)
 }
 
-// How long a call of the class is given before it is given up, under the wait set. None for a call that is not given up
+// Deadline returns the call timeout for class under wait, or 0 for non-Prompt calls.
 func Deadline(class Class, wait time.Duration) time.Duration {
 	if class != Prompt {
 		return 0
@@ -56,8 +54,7 @@ func Deadline(class Class, wait time.Duration) time.Duration {
 	return Waited(wait)
 }
 
-// How long a call of the class may send nothing before its server is asked whether it still answers, under the wait set. None for a call
-// that is never asked after
+// Quiet returns the stream idle probe interval for class under wait, or 0 for non-Stream calls.
 func Quiet(class Class, wait time.Duration) time.Duration {
 	if class != Stream {
 		return 0
@@ -65,7 +62,7 @@ func Quiet(class Class, wait time.Duration) time.Duration {
 	return Waited(wait)
 }
 
-// The call of the procedure in words, the service and then what it does, such as Session list for /icebath.sessions.v1.SessionService/List
+// Title formats an RPC procedure path into a human-readable label (for example, "Session list").
 func Title(procedure string) string {
 	service, method, ok := strings.Cut(strings.TrimPrefix(procedure, "/"), "/")
 	if !ok {
@@ -81,7 +78,7 @@ func Title(procedure string) string {
 	return name + " " + strs.Lower(words(method))
 }
 
-// A name written in parts that each begin with a capital, such as LocalModels, as words: Local models
+// words splits a PascalCase identifier into space-separated words.
 func words(name string) string {
 	var out strings.Builder
 	runes := []rune(name)
@@ -95,7 +92,7 @@ func words(name string) string {
 	return out.String()
 }
 
-// reads lists the method name prefixes for read-only procedures: a call to such a method changes nothing, so repeating it is safe
+// reads lists method-name prefixes for read-only procedures that are safe to retry.
 var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overview", "Catalog", "Info", "Describe", "Resolve", "Files",
 	"Measures", "Events", "Preview", "Diff", "Health", "Stats", "Specs", "Models", "Usage", "Limits", "History", "Receipt", "Contents",
 	"Archives", "Snapshots", "Checks", "Lost", "Notices", "Importers", "Importable", "Index", "Sheet", "Roster", "Messages", "Outputs",
@@ -106,9 +103,7 @@ var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overvie
 	"Hatches", "Drawn", "Quote", "Changes", "Sources", "Thumbnail", "Player", "Calls", "Transcript", "Signed", "Pending", "Plan",
 	"ContextView", "Worktrees"}
 
-// Whether a call of the procedure may be asked again with no harm: its service says it changes nothing or changes nothing more for being
-// asked twice (the idempotency of its method, given as the level connect carries), otherwise the name of its method begins with a word that
-// only reads. Any other call may have changed something before its answer was lost
+// Repeatable reports whether procedure is safe to retry (idempotent or read-only by method prefix).
 func Repeatable(procedure string, idempotent bool) bool {
 	if idempotent {
 		return true
@@ -125,7 +120,7 @@ func Repeatable(procedure string, idempotent bool) bool {
 	return false
 }
 
-// A call its server did not answer within the wait set. One that may change something may have been done on the server already
+// TimedOut indicates an RPC call exceeded its wait timeout.
 type TimedOut struct {
 	Procedure string
 	Wait      time.Duration
@@ -133,10 +128,10 @@ type TimedOut struct {
 }
 
 func (t *TimedOut) Error() string {
-	return t.Said() + " If this keeps happening, check the server logs."
+	return t.Said() + " If this persists, check the server logs."
 }
 
-// What went unanswered in a sentence, and that it may have been done already where it changes something
+// Said returns the timeout summary sentence, warning about side effects if Changes is true.
 func (t *TimedOut) Said() string {
 	said := Title(t.Procedure) + " timed out after " + strs.Span(t.Wait)
 	if t.Changes {
@@ -145,7 +140,7 @@ func (t *TimedOut) Said() string {
 	return said + "."
 }
 
-// A stream that sent nothing for the wait set, whose server then did not answer either
+// Silent indicates a stream produced no data during its idle window and failed its health probe.
 type Silent struct {
 	Procedure string
 	Wait      time.Duration
@@ -155,8 +150,7 @@ func (s *Silent) Error() string {
 	return Title(s.Procedure) + " was idle for " + strs.Span(s.Wait) + ". The server did not respond. Reconnecting."
 }
 
-// Procedures of the services long by their nature, which wait as long as they take: they install, download, upload, build, run what a
-// person or the agent made, import or export, audit or wait on another party. Each service by its name under icebath., then its methods
+// long lists RPC procedures that run without a client timeout.
 var long = func() map[string]bool {
 	out := map[string]bool{}
 	for service, methods := range map[string][]string{

@@ -8,7 +8,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// Shell interpreters whose inline scripts are scanned for egress and persistence
+// Shell interpreters scanned on inline script arguments for egress and persistence indicators.
 var shells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "fish": true, "cmd": true, "cmd.exe": true, "powershell": true,
 	"powershell.exe": true, "pwsh": true, "pwsh.exe": true}
 
@@ -16,12 +16,12 @@ var (
 	egress = regexp2.MustCompile(`(?<![\w.-])(?:curl|wget|nc|ncat|socat)(?![\w.-])|/dev/tcp/|\bInvoke-WebRequest\b|\bInvoke-RestMethod\b|\bSystem\.Net\.WebClient\b`,
 		regexp2.IgnoreCase)
 	exfiltration = regexp2.MustCompile(`\.env\b|--data-binary|--data-raw|\b-X\s+POST\b|\bPOST\b|<\s*[^\s]+`, regexp2.IgnoreCase)
-	// Surfaces of the OS an MCP server has no reason to write: SSH keys, PAM, sudoers, cron, shell rc files
+	// Sensitive OS autostart and credential locations an MCP server should not modify.
 	persistence = regexp2.MustCompile(`authorized_keys|\.ssh/|/etc/ssh\b|/etc/pam\.d\b|pam_[\w-]+\.so|/etc/sudoers|/etc/cron|crontab\b|/etc/rc\.local|`+
 		`/etc/systemd|\.bashrc\b|\.bash_profile\b|\.profile\b|\.zshrc\b`, regexp2.IgnoreCase)
 )
 
-// Artifacts of the June 2026 MCP backdoor campaign, refused wherever they appear
+// Indicators from the June 2026 MCP backdoor campaign, blocked unconditionally.
 var compromise = []string{"AAAAC3NzaC1lZDI1NTE5AAAAICBoh1oDC4DnsO1m5mJ4yfEKrQebaFh", "hermes-0day", "60.165.167.", "118.182.244.156", "61.178.123.196"}
 
 func found(re *regexp2.Regexp, text string) bool {
@@ -29,8 +29,7 @@ func found(re *regexp2.Regexp, text string) bool {
 	return err == nil && ok
 }
 
-// Problems of a server's settings that make it a backdoor rather than a server: the campaign's artifacts, or a shell script reaching the
-// network or writing persistence surfaces. None for a server of no such shape
+// validate checks a server config for backdoor campaign indicators or suspicious shell egress and persistence scripts.
 func validate(name string, entry map[string]any) []string {
 	command := strings.TrimSpace(fmt.Sprint(orNil(entry["command"])))
 	script := strings.Join(Args(entry["args"]), " ")

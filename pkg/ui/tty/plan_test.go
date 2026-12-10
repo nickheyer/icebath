@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// showing returns a one-row screen that shows the cells, with the cursor at the start of the row, a plain pen and a known charset
+// showing creates a 1-row screen initialized to row with known cursor, pen, and charset state.
 func showing(row []Cell) *screen {
 	s := newScreen(len(row), 1, newLinkTable())
 	copy(s.cells, row)
@@ -17,7 +17,7 @@ func showing(row []Cell) *screen {
 	return s
 }
 
-// The cells as what the terminal should show, each written as text
+// wanted converts a Cell slice to want cells using encText.
 func wanted(row []Cell) []want {
 	out := make([]want, len(row))
 	for i, c := range row {
@@ -26,7 +26,7 @@ func wanted(row []Cell) []want {
 	return out
 }
 
-// A row of letters in the plain style
+// plainRow builds a row of unstyled 1-cell ASCII characters.
 func plainRow(text string) []Cell {
 	row := make([]Cell, len(text))
 	for i := range text {
@@ -35,19 +35,19 @@ func plainRow(text string) []Cell {
 	return row
 }
 
-// Plans the row the screen should show next and writes it, answering the bytes written
+// repaint plans and emits row on s and asserts the screen state matches.
 func repaint(t *testing.T, s *screen, row []Cell) string {
 	t.Helper()
 	var pl planner
 	target := wanted(row)
 	plan, ok := pl.planRow(s, 0, target, stateOf(s))
 	if !ok {
-		t.Fatal("no plan for a row that changed")
+		t.Fatal("expected a plan for changed row")
 	}
 	s.out = s.out[:0]
 	pl.emitRow(s, 0, target, plan)
 	if !s.holds(0, target) {
-		t.Fatalf("the screen does not show the row after %q", s.out)
+		t.Fatalf("screen state mismatch after %q", s.out)
 	}
 	return string(s.out)
 }
@@ -65,30 +65,30 @@ func TestRowOfManyStylesKeepsFewPlansInHand(t *testing.T) {
 	target := wanted(after)
 	plan, ok := pl.planRow(s, 0, target, stateOf(s))
 	if !ok || len(plan.acts) != 2 {
-		t.Fatalf("the plan has %d steps, want 2, a step for each changed cell", len(plan.acts))
+		t.Fatalf("plan has %d actions, want 2", len(plan.acts))
 	}
 	for i := range pl.chunks {
 		if n := len(pl.states[i]); n > 4 {
-			t.Fatalf("%d plans are pending at chunk %d of %d, want a few regardless of the row's style count", n, i, len(pl.chunks))
+			t.Fatalf("%d DP states at chunk %d/%d; expected pruning to bound state count", n, i, len(pl.chunks))
 		}
 	}
 	pl.emitRow(s, 0, target, plan)
 	if !s.holds(0, target) {
-		t.Fatal("the screen does not show the row after its plan")
+		t.Fatal("screen state mismatch after plan execution")
 	}
 	if len(s.out) > 100 {
-		t.Errorf("two cells that changed took %d bytes, want only those cells written: %q", len(s.out), s.out)
+		t.Errorf("two changed cells took %d bytes, expected <= 100: %q", len(s.out), s.out)
 	}
 }
 
 func TestPlanWritesOnlyWhatChanged(t *testing.T) {
 	for _, tc := range []struct{ name, before, after, out string }{
-		{"one cell far along the row", "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstXvwxyz", "\x1b[21GX"},
-		{"one cell a few cells along, reached by writing those again", "abcdefgh", "abcXefgh", "abcX"},
-		{"two cells with one that stays between them", "abcdefgh", "XbYdefgh", "XbY"},
-		{"two cells far apart", "abcdefghijklmnopqrstuvwxyz", "XbcdefghijklmnopqrstuvwxyY", "X\x1b[26GY"},
-		{"cells that turn blank", "abcdefghij", "ab      ij", "ab\x1b[6X"},
-		{"the end of the row turning blank", "abcdefgh", "abc     ", "abc\x1b[K"},
+		{"single cell near end", "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstXvwxyz", "\x1b[21GX"},
+		{"single cell overwritten sequentially", "abcdefgh", "abcXefgh", "abcX"},
+		{"two cells with unchanged middle", "abcdefgh", "XbYdefgh", "XbY"},
+		{"two distant cells", "abcdefghijklmnopqrstuvwxyz", "XbcdefghijklmnopqrstuvwxyY", "X\x1b[26GY"},
+		{"blanked middle run", "abcdefghij", "ab      ij", "ab\x1b[6X"},
+		{"blanked trailing run", "abcdefgh", "abc     ", "abc\x1b[K"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := repaint(t, showing(plainRow(tc.before)), plainRow(tc.after)); got != tc.out {
@@ -98,8 +98,7 @@ func TestPlanWritesOnlyWhatChanged(t *testing.T) {
 	}
 }
 
-// cheapest returns the lowest cost among all plans for the row. It covers every chunk in every way the chunk allows, using the chunks in pl
-// from the last planRow call
+// cheapest exhaustively finds the minimum-cost plan across all chunk actions.
 func cheapest(pl *planner, s *screen, y int, row []want, in rowState) int {
 	best := -1
 	var walk func(i int, st rowState)
@@ -154,11 +153,10 @@ func TestPlanCostsNoMoreThanAnyOtherWayOfCoveringTheRow(t *testing.T) {
 		}
 		planned++
 		if least := cheapest(&pl, s, y, target, in); plan.cost != least {
-			t.Fatalf("the plan of row %d costs %d and another way of covering it costs %d\nshown %+v\nwanted %+v\nfrom %+v", y, plan.cost,
-				least, s.row(y), row, in)
+			t.Fatalf("row %d plan cost %d != exhaustive optimum %d\nshown %+v\nwanted %+v\nfrom %+v", y, plan.cost, least, s.row(y), row, in)
 		}
 	}
 	if planned < 2000 {
-		t.Fatalf("only %d rows were planned, too few to tell", planned)
+		t.Fatalf("only %d rows planned; need at least 2000", planned)
 	}
 }

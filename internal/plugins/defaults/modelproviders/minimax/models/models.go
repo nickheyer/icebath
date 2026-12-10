@@ -16,14 +16,13 @@ import (
 
 const (
 	timeout = 8 * time.Second
-	// pagesRead is the most pages one listing follows, so a reply that always says it has more ends.
+	// pagesRead caps pagination to prevent infinite loops.
 	pagesRead = 20
-	// anthropicVersion is the Anthropic API version the Anthropic compatible listing is asked with.
+	// anthropicVersion is the anthropic-version header sent to the listing endpoint.
 	anthropicVersion = "2023-06-01"
 )
 
-// listing reads the models listing at a MiniMax route's address: the Anthropic compatible listing under its /v1 path, or the OpenAI
-// compatible listing for a route on MiniMax's /v1 address. Each kind lists its own region's and sign-in's models.
+// listing fetches paginated model metadata from MiniMax's Anthropic- or OpenAI-compatible models endpoint.
 type listing struct {
 	name string
 }
@@ -38,7 +37,7 @@ func (l listing) Kinds() []string {
 	return []string{l.name}
 }
 
-// List returns every model the route's MiniMax address lists, following every page, with every fact each row states.
+// List fetches all paginated model entries from the MiniMax route.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
@@ -62,12 +61,12 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 		}
 		data, err := models.GetJSON(ctx, env.Config, address, timeout, headers)
 		if err != nil {
-			log.Debug().Err(err).Str("url", route.Address.Put(target)).Msg("MiniMax's model list could not be read")
+			log.Debug().Err(err).Str("url", route.Address.Put(target)).Msg("Failed to fetch MiniMax model listing")
 			return nil, false
 		}
 		page, last, ok := Page(data)
 		if !ok {
-			log.Debug().Str("url", route.Address.Put(target)).Msg("MiniMax's model list has no data array")
+			log.Debug().Str("url", route.Address.Put(target)).Msg("MiniMax model listing response missing data array")
 			return nil, false
 		}
 		rows = append(rows, page...)
@@ -79,8 +78,7 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return rows, true
 }
 
-// Page returns the rows on one page from a models listing, and the id that the next page starts after, which is empty on the last
-// page. ok is false when the reply has no data array.
+// Page parses one page of a model listing and returns the next pagination cursor, or ok=false if data is missing.
 func Page(data any) (rows []provider.Facts, after string, ok bool) {
 	reply, _ := data.(map[string]any)
 	items, ok := reply["data"].([]any)

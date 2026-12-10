@@ -16,13 +16,12 @@ import (
 
 type landers struct{}
 
-// What another agent remembered, added to the agent's notes or to what it knows of the user: each entry once, within the limit of the
-// file, an entry the scan of memory flags left out
+// Register registers the migration lander for importing external memory entries into Notes or About you.
 func Register(host *migrate.Migrate) {
 	host.Register(migrate.Landers{{Kind: migrate.Memory{}.Kind(), Plan: landers{}.plan, Land: landers{}.land, Undo: landers{}.undo}})
 }
 
-// File of memory the thing goes to
+// target returns the memory target corresponding to v.
 func target(v migrate.Memory) string {
 	if v.User {
 		return memory.User
@@ -30,12 +29,12 @@ func target(v migrate.Memory) string {
 	return memory.Notes
 }
 
-// An entry as two entries that say the same are compared
+// folded normalizes whitespace and case for duplicate detection.
 func folded(entry string) string {
 	return strings.ToLower(strings.Join(strings.Fields(entry), " "))
 }
 
-// Entries of the thing the file holds none of yet, each once, and those of them that fit within its limit after what it holds
+// fresh returns deduplicated new entries not yet in target and the subset that fits within the character limit.
 func fresh(store *memory.Store, at string, entries []string) (all, fitting []string) {
 	held, used := store.Held(at)
 	known := map[string]bool{}
@@ -75,23 +74,23 @@ func (landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing) 
 	all, fitting := fresh(store, at, v.Entries)
 	switch {
 	case len(all) == 0:
-		fit.State, fit.Does = migrate.Same, memory.Title(at)+" holds every entry already"
+		fit.State, fit.Does = migrate.Same, memory.Title(at)+" already contains every entry"
 	case len(fitting) == 0:
 		fit.State = migrate.Refused
-		fit.Why = fmt.Sprintf("%s is full: none of its %s fits its limit of %s characters. Raise the limit in /settings memory, then "+
-			"bring it in again.", memory.Title(at), strs.Count(len(all), "new entry"), strs.Thousands(store.Limit(at)))
+		fit.Why = fmt.Sprintf("%s is full: none of the %s fit within the %s-character limit. Increase the limit in /settings memory and retry.",
+			memory.Title(at), strs.Count(len(all), "new entry"), strs.Thousands(store.Limit(at)))
 	default:
 		fit.State = migrate.Fresh
 		fit.Does = "Adds " + strs.Count(len(fitting), "entry") + " to " + memory.Title(at)
 		if left := len(all) - len(fitting); left > 0 {
-			fit.Note = joined(fit.Note, fmt.Sprintf("%s more exceed its %s character limit. Raise it in /settings memory to bring "+
-				"them in too.", strs.Count(left, "entry"), strs.Thousands(store.Limit(at))))
+			fit.Note = joined(fit.Note, fmt.Sprintf("%s more exceed the %s-character limit. Increase the limit in /settings memory to import them.",
+				strs.Count(left, "entry"), strs.Thousands(store.Limit(at))))
 		}
 	}
 	return fit
 }
 
-// Two sentences as one text
+// joined concatenates two non-empty sentences with a space.
 func joined(a, b string) string {
 	if a == "" {
 		return b
@@ -119,7 +118,7 @@ func (landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thing
 			landed := migrate.Landed{Did: migrate.Merged, Name: at, Parts: entries,
 				Said: "Added " + strs.Count(len(entries), "entry") + " to " + memory.Title(at) + "."}
 			if len(flagged) > 0 {
-				landed.Said += " " + strs.Count(len(flagged), "entry") + " the scan of memory flags stayed out."
+				landed.Said += " Skipped " + strs.Count(len(flagged), "entry") + " flagged by safety scan."
 			}
 			return landed, nil
 		case memory.Flagged:
@@ -128,14 +127,14 @@ func (landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thing
 		case memory.Full:
 			entries = entries[:len(entries)-1]
 		default:
-			return migrate.Landed{}, fmt.Errorf("%s could not take the entries: %s.", memory.Title(at), strs.Filled(result.Detail, "it refused them"))
+			return migrate.Landed{}, fmt.Errorf("%s rejected the entries: %s.", memory.Title(at), strs.Filled(result.Detail, "unknown error"))
 		}
 	}
-	return migrate.Landed{}, fmt.Errorf("No entry could come into %s: %s.", memory.Title(at), strs.Filled(strings.Join(flagged, "; "),
-		"it has no room"))
+	return migrate.Landed{}, fmt.Errorf("no entries could be imported into %s: %s", memory.Title(at), strs.Filled(strings.Join(flagged, "; "),
+		"insufficient space"))
 }
 
-// Takes out the entries the import added that are still there as it added them
+// undo removes entries added by the import that remain unchanged on disk.
 func (landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	store := memory.StoreOf(cfg)
 	held := store.Entries(landed.Name)
@@ -152,5 +151,5 @@ func (landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Land
 			removed++
 		}
 	}
-	return "Took " + strs.Count(removed, "entry") + " out of " + memory.Title(landed.Name) + ".", nil
+	return "Removed " + strs.Count(removed, "entry") + " from " + memory.Title(landed.Name) + ".", nil
 }

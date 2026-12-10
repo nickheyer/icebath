@@ -40,7 +40,7 @@ var (
 
 // PromptServiceClient is a client for the icebath.prompt.v1.PromptService service.
 type PromptServiceClient interface {
-	// Size of the system prompt and the tool schemas a new session would be sent, part by part
+	// Returns the byte and character breakdown of the system prompt and tool schemas for a new session.
 	Size(context.Context, *v1.SizeRequest) (*v1.SizeResponse, error)
 }
 
@@ -52,7 +52,7 @@ func NewPromptServiceClient(client *connect.Client) PromptServiceClient {
 
 // PromptServiceHandler is an implementation of the icebath.prompt.v1.PromptService service.
 type PromptServiceHandler interface {
-	// Size of the system prompt and the tool schemas a new session would be sent, part by part
+	// Returns the byte and character breakdown of the system prompt and tool schemas for a new session.
 	Size(context.Context, *v1.SizeRequest) (*v1.SizeResponse, error)
 }
 

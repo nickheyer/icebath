@@ -23,32 +23,30 @@ import (
 )
 
 const (
-	// Days the live transcripts of a delegation are kept unless a stored subagent session still names them
+	// liveRetention is how long delegation live transcripts are kept unless a stored subagent session still references them.
 	liveRetention = 7 * 24 * time.Hour
-	// liveResultMax is the character limit for a tool result's transcript line. A result is output long by nature, and the transcript is an
-	// activity feed for the user and the parent model, so its line keeps the start and counts the characters left out, and the subagent's
-	// session, which the spawn tree opens, keeps the full result. Every other line is complete
+	// liveResultMax caps tool result lines in the live transcript (the full result stays in the subagent session).
 	liveResultMax = 400
-	// Characters of streamed reply buffered before they are written as a line
+	// liveStreamFlush is the streamed reply buffer size in bytes before flushing a transcript line.
 	liveStreamFlush = 4000
 	liveTimeFormat  = "2006-01-02 15:04:05"
 )
 
-// Folder the live transcripts of the profile's delegations are kept in, one folder each
+// liveRoot returns the directory storing live transcripts for the active profile's delegations.
 func liveRoot(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "delegation", "live")
 }
 
-// Append only log of one subagent's work that its parent and the user can follow while it runs. Its first failed write silences it
+// transcript is an append-only activity log for a running subagent, where the first write failure disables further writes.
 type transcript struct {
 	path string
 	mu   sync.Mutex
 	ok   bool
-	// Streamed reply not yet written
+	// Unflushed streamed reply text.
 	stream strings.Builder
 }
 
-// clipped returns the text on one line, cut to the limit and followed by the count of characters left out.
+// clipped formats text onto a single line truncated to limit runes, appending the omitted character count.
 func clipped(text string, limit int) string {
 	text = strs.Line(text)
 	if n := utf8.RuneCountInString(text); n > limit {
@@ -57,7 +55,7 @@ func clipped(text string, limit int) string {
 	return text
 }
 
-// Transcript of one task with its header and kickoff line written, one with no path when it could not be made
+// newTranscript creates a task transcript file and writes its header and kickoff line, returning an inactive transcript on error.
 func newTranscript(cfg *config.Config, delegation string, index int, goal, brief string) *transcript {
 	t := &transcript{}
 	dir := filepath.Join(liveRoot(cfg), delegation)
@@ -85,7 +83,7 @@ func newTranscript(cfg *config.Config, delegation string, index int, goal, brief
 	return t
 }
 
-// Appends one timestamped line of the role, its secrets always masked, the transcript written as every log of icebath is
+// event appends one timestamped, secret-redacted line for role to the transcript.
 func (t *transcript) event(cfg *config.Config, role, text string) {
 	if t == nil {
 		return
@@ -105,14 +103,14 @@ func (t *transcript) event(cfg *config.Config, role, text string) {
 	}
 }
 
-// line appends the text on one line under the role, nothing for blank text.
+// line appends non-empty text as a single line under role.
 func (t *transcript) line(cfg *config.Config, role, text string) {
 	if text = strs.Line(text); text != "" {
 		t.event(cfg, role, text)
 	}
 }
 
-// Buffers streamed reply text, written as one line once enough of it gathered or the next step comes
+// streamed buffers delta text and flushes it as an assistant line once liveStreamFlush is reached.
 func (t *transcript) streamed(cfg *config.Config, delta string) {
 	if t == nil || delta == "" {
 		return
@@ -164,7 +162,7 @@ func (t *transcript) started(cfg *config.Config, goal string) {
 	t.event(cfg, "start", strs.Line(goal))
 }
 
-// Completion line: status, duration and summary
+// completed writes the final status, duration, and optional summary to the transcript.
 func (t *transcript) completed(cfg *config.Config, status string, duration float64, summary string) {
 	parts := []string{"status=" + cmp.Or(status, "?"), fmt.Sprintf("duration=%ss", strconv.FormatFloat(duration, 'f', -1, 64))}
 	if summary != "" {
@@ -173,7 +171,7 @@ func (t *transcript) completed(cfg *config.Config, status string, duration float
 	t.marker(cfg, strings.Join(parts, " "))
 }
 
-// End line carrying the exit reason and error the completion line lacks
+// finalize appends the terminal status, exit reason, and error to the transcript.
 func (t *transcript) finalize(cfg *config.Config, e *entry) {
 	parts := []string{"end status=" + cmp.Or(e.Status, "?")}
 	if e.ExitReason != "" {
@@ -188,7 +186,7 @@ func (t *transcript) finalize(cfg *config.Config, e *entry) {
 	t.marker(cfg, strings.Join(parts, " "))
 }
 
-// Manifest of one delegation: every task's goal, its log and how it stands
+// manifest records metadata, task goals, log paths, and statuses for a delegation.
 type manifest struct {
 	Delegation string         `json:"delegation_id"`
 	Started    string         `json:"started"`
@@ -208,9 +206,7 @@ type manifestTask struct {
 	Model      string `json:"model,omitempty"`
 }
 
-// transcripts creates a transcript for each of a delegation's tasks, and the delegation's manifest, after pruning old delegation folders
-// not referenced by any stored subagent session. It returns the delegation id and the writers, with an empty path for each writer that
-// could not be created.
+// transcripts prunes expired delegation directories and creates live transcripts and a manifest for tasks, returning the delegation ID and writers.
 func (a *Agent) transcripts(ctx context.Context, cfg *config.Config, tasks []*task, model, provider string) (string, []*transcript) {
 	a.pruneLive(ctx, cfg)
 	id := "deleg_" + strs.Random(4)
@@ -245,7 +241,7 @@ func writeManifest(cfg *config.Config, m manifest) {
 	}
 }
 
-// Sets the status of each task the results name, stamping the delegation completed unless it settles early
+// updateManifest updates task statuses in manifest.json and stamps completion time when completed is true.
 func updateManifest(cfg *config.Config, delegation string, results []*entry, completed bool) {
 	if delegation == "" {
 		return
@@ -288,7 +284,7 @@ func updateManifest(cfg *config.Config, delegation string, results []*entry, com
 	writeManifest(cfg, m)
 }
 
-// Removes the delegation folders older than the retention that no stored subagent session still names
+// pruneLive removes delegation directories older than liveRetention that no stored subagent session references.
 func (a *Agent) pruneLive(ctx context.Context, cfg *config.Config) {
 	root := liveRoot(cfg)
 	entries, err := os.ReadDir(root)
@@ -315,7 +311,7 @@ func (a *Agent) pruneLive(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// Delegation folders the stored subagent sessions name as theirs
+// namedTranscripts returns the set of transcript directories referenced by stored subagent sessions.
 func (a *Agent) namedTranscripts(ctx context.Context) (map[string]bool, error) {
 	store, err := a.store()
 	if err != nil {

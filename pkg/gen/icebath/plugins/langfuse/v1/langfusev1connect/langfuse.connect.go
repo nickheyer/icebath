@@ -67,13 +67,13 @@ var (
 
 // LangfuseServiceClient is a client for the icebath.plugins.langfuse.v1.LangfuseService service.
 type LangfuseServiceClient interface {
-	// How the traces of the profile stand: where they go, what they carry and how sending went
+	// Returns Langfuse tracing configuration, destination details, and delivery statistics for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Turns sending the traces of the profile on or off
+	// Enables or disables Langfuse tracing for a profile.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Sends one trace of no content to the profile's Langfuse now, to see that it takes what is sent
+	// Sends an empty test trace to verify connectivity and credentials for the profile's Langfuse endpoint.
 	Test(context.Context, *v1.ProfileRequest) (*v1.TestResponse, error)
-	// Sends what waits for the profile now, whether it is due or not
+	// Immediately flushes all queued traces for a profile.
 	Flush(context.Context, *v1.ProfileRequest) (*v1.ChangeResponse, error)
 }
 
@@ -86,13 +86,13 @@ func NewLangfuseServiceClient(client *connect.Client) LangfuseServiceClient {
 // LangfuseServiceHandler is an implementation of the icebath.plugins.langfuse.v1.LangfuseService
 // service.
 type LangfuseServiceHandler interface {
-	// How the traces of the profile stand: where they go, what they carry and how sending went
+	// Returns Langfuse tracing configuration, destination details, and delivery statistics for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Turns sending the traces of the profile on or off
+	// Enables or disables Langfuse tracing for a profile.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Sends one trace of no content to the profile's Langfuse now, to see that it takes what is sent
+	// Sends an empty test trace to verify connectivity and credentials for the profile's Langfuse endpoint.
 	Test(context.Context, *v1.ProfileRequest) (*v1.TestResponse, error)
-	// Sends what waits for the profile now, whether it is due or not
+	// Immediately flushes all queued traces for a profile.
 	Flush(context.Context, *v1.ProfileRequest) (*v1.ChangeResponse, error)
 }
 

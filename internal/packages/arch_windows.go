@@ -10,7 +10,7 @@ import (
 
 var isWow64Process2 = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsWow64Process2")
 
-// Whether the machine is arm64 under the x64 emulation this process runs in
+// emulatedOnArm64 reports whether this Windows process is running under x64 emulation on ARM64.
 func emulatedOnArm64() bool {
 	if isWow64Process2.Find() == nil {
 		var process, native uint16

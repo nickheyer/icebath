@@ -24,37 +24,32 @@ import (
 
 const toolset = "terminal"
 
-// Names of the terminal tools, which the views in a window name too
+// Tool names registered by the terminal plugin.
 const (
 	Terminal = "terminal"
 	Process  = "process_manage"
 )
 
-// Heading the Tools screen lists the terminal tools under
+// Group heading for terminal tools in the UI.
 const group = "Terminal"
 
 type registrant struct {
-	host *terminal.Terminal
-	// Approvals and command guards every tool shares
+	host      *terminal.Terminal
 	approvals *approvals.Approvals
-	// Skills of the session, whose locks the terminal honours
-	skills *skills.Registry
-	// Settings of the profile in use, which the schemas quote limits from
-	config *config.Config
-	// Spill folders already pruned of old files
+	skills    *skills.Registry
+	config    *config.Config
+	// Spill directories already pruned of expired files.
 	pruned sync.Map
-	// Tools of every plugin, whose registrants keeping verification evidence hear of each command run in the foreground
-	tools *tools.Registry
-	// Hook points whose transform_terminal_output hooks may replace a command's output before the model reads it
-	hooks *hooks.Hooks
-	// Folder each command that ran on this machine started in, by the identity of its call's arguments, until Worked takes it
+	tools  *tools.Registry
+	hooks  *hooks.Hooks
+	// Local start directory per call argument map pointer, consumed by Worked.
 	started sync.Map
 }
 
 func Register(registry *tools.Registry, cfg *config.Config, host *terminal.Terminal, checks *approvals.Approvals, catalog *skills.Registry,
 	points *hooks.Hooks) {
 	registry.Register(&registrant{host: host, config: cfg, approvals: checks, skills: catalog, tools: registry, hooks: points})
-	// A background process whose notice cut its output points the agent at the log action of this plugin's process tool
+	// Point truncated background process notifications to process_manage.
 	host.Logging(Process)
 }
 
@@ -75,57 +70,52 @@ func (r *registrant) Tools() []tools.Def {
 			Check:          func(env *tools.Env) bool { return r.host.CheckFor(env) == nil },
 			Lacks:          r.lacks,
 			MaxResultChars: 100_000,
-			// A command that exits non zero is ordinary output, and one that succeeds is progress
-			Effect:   tools.Mutates,
-			Fallible: true,
-			Search:   tools.Listed,
-			// Works with no skill, so the skills index names it as a first resort
-			Basic: true,
-			// The door to running what the agent writes: tools that run code are offered only beside it
-			Runs:    tools.RunsCommands,
-			Prepare: r.prepare,
-			Worked:  r.worked,
-			Summary: commandSummary,
-			// A command's output is long text: a cut keeps the result's JSON object with the output cut short and the exit code and status
+			Effect:         tools.Mutates,
+			Fallible:       true,
+			Search:         tools.Listed,
+			Basic:          true,
+			Runs:           tools.RunsCommands,
+			Prepare:        r.prepare,
+			Worked:         r.worked,
+			Summary:        commandSummary,
+			// Truncate long output inside the JSON envelope while preserving exit code and status fields.
 			Preview: tools.Preview{Long: true, Bodies: []string{"output", "stdout", "stderr"},
 				Scalars: []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}},
 		},
 		{
-			Name:    Process,
-			Toolset: toolset,
-			Title:   "Processes",
-			About:   "Check on, answer or stop commands running in the background",
-			Group:   group,
-			Icon:    tools.IconOutput,
-			Subject: "session_id",
-			Schema:  processSchema,
-			Handler: r.process,
-			// Polled for a process's output and state, so repeating it is no sign of being stuck
+			Name:     Process,
+			Toolset:  toolset,
+			Title:    "Processes",
+			About:    "Check on, answer or stop commands running in the background",
+			Group:    group,
+			Icon:     tools.IconOutput,
+			Subject:  "session_id",
+			Schema:   processSchema,
+			Handler:  r.process,
 			Effect:   tools.Mutates,
 			Fallible: true,
 			Polls:    true,
 			Search:   tools.Rare,
-			// It writes into the input of programs running in the background, a shell among them, so it goes with the terminal
+			// Writes stdin to background processes including shells, so classify alongside code-execution tools.
 			Runs:    tools.RunsCode,
 			Summary: processSummary,
 		},
 	}
 }
 
-// Most characters of the line a pruned result is kept as, under the shortest result a prune cuts down so no later prune cuts the line
+// summaryChars caps compact summary lines below the truncation threshold.
 const summaryChars = 199
 
-// The exit code a command's result gives, read in its text so a result cut short still gives it
+// exitCode extracts the exit_code field even from truncated JSON result text.
 var exitCode = regexp.MustCompile(`"exit_code"\s*:\s*(-?\d+)`)
 
-// Line a pruned result of a command is kept as: the command, its exit code and how many lines it printed, and the last line that says
-// anything when it failed
+// commandSummary builds a single-line summary of a terminal call with exit code, line count, and last non-empty output line on failure.
 func commandSummary(args map[string]any, content string, _, lines int) string {
 	code := "?"
 	if m := exitCode.FindStringSubmatch(content); m != nil {
 		code = m[1]
 	}
-	// Lines are counted on the output the JSON object wraps, and a failed command keeps its last line that says anything
+	// Count lines from the wrapped JSON output field.
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(content), &payload)
 	var output []string
@@ -150,8 +140,7 @@ func commandSummary(args map[string]any, content string, _, lines int) string {
 	return ran
 }
 
-// Line a pruned result of a background process call is kept as: the action and the process, and how it failed when it did, a process
-// that exited with a code other than 0 failing unless it was killed
+// processSummary builds a single-line summary for a process_manage call.
 func processSummary(args map[string]any, content string, _, _ int) string {
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(content), &payload)
@@ -164,7 +153,7 @@ func processSummary(args map[string]any, content string, _, _ int) string {
 	return "[process] " + tools.SummaryText(args, "action", "?") + " session=" + tools.SummaryText(args, "session_id", "?") + tail
 }
 
-// Lines of a text as Python's str.splitlines cuts them: at every line boundary it knows, a boundary at the end making no empty line
+// splitLines splits text on Unicode line boundaries matching Python's str.splitlines.
 func splitLines(text string) []string {
 	var lines []string
 	start := 0
@@ -189,23 +178,23 @@ func splitLines(text string) []string {
 	return lines
 }
 
-// Text on one line: its lines joined by spaces
+// oneLine joins lines of text with spaces.
 func oneLine(text string) string {
 	return strings.Join(splitLines(text), " ")
 }
 
-// Waits for the session's background processes that notify on completion, so a one-shot session answers their ends before it ends
+// Linger waits for background processes with completion notifications to finish before ending a session.
 func (r *registrant) Linger(ctx context.Context, _ *tools.Env, session string, deadline time.Time) (bool, bool) {
 	waited, running := r.host.Jobs.Linger(ctx, session, deadline)
 	return len(waited) > 0, len(running) > 0
 }
 
-// Where a background process's notices go, each whole, nil where nothing can reach the session later
+// deliver returns the async notification callback for env, or nil if unsupported.
 func deliver(env *tools.Env) terminal.Deliver {
 	return env.Notify
 }
 
-// What the terminal tools lack to run: the reason the profile's terminal backend can't run
+// lacks reports why the configured terminal backend is unavailable.
 func (r *registrant) lacks(env *tools.Env) string {
 	if err := r.host.CheckFor(env); err != nil {
 		return err.Error()
@@ -213,7 +202,7 @@ func (r *registrant) lacks(env *tools.Env) string {
 	return ""
 }
 
-// The group of the terminal tools, whose options are the area of where commands run
+// Groups registers the Terminal settings group.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: group, Area: terminalconfig.Key, Order: 20}}
 }

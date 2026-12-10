@@ -19,17 +19,16 @@ type packs struct {
 	hub    *hub.Hub
 }
 
-// The skills hub as the packs of extensions reach it: a skill a pack names found, fetched, set aside, scanned, placed and recorded by the
-// hub's own pipeline, the skills it installed listed for an export and removed with the pack that brought them
+// Register adds the skills hub extension backend so packs can find, install, list, and remove skills.
 func Register(registry *extensions.Registry, skillset *skills.Registry, h *hub.Hub) {
 	registry.Register(packs{skills: skillset, hub: h})
 }
 
-// The hub brings no form of code and no kind of registration
+// The skills hub provides no extension runtimes or custom kinds.
 func (packs) Runtimes() []extensions.Runtime { return nil }
 func (packs) Kinds() []extensions.Kind       { return nil }
 
-// Lines of what the hub said that went wrong or warn, kept as it says them
+// Collects warning and error lines emitted by hub operations.
 func heard(lines *[]string) hub.Say {
 	return func(line hub.Line) {
 		if line.Tone == hub.Bad || line.Tone == hub.Warn {
@@ -40,7 +39,7 @@ func heard(lines *[]string) hub.Say {
 	}
 }
 
-// Why the hub did not do what it was asked: the last thing that went wrong as it said it, otherwise the words given
+// Returns the last recorded hub error message, or fallback if none was captured.
 func failure(lines []string, otherwise string) error {
 	if len(lines) > 0 {
 		return errors.New(strs.Full(lines[len(lines)-1]))
@@ -56,7 +55,7 @@ func (p packs) Find(ctx context.Context, cfg *config.Config, id string) (extensi
 		return extensions.Skill{}, err
 	}
 	if meta == nil {
-		return extensions.Skill{}, failure(lines, "No source of the skills hub has "+id+".")
+		return extensions.Skill{}, failure(lines, "Skill "+id+" was not found in any skills hub source.")
 	}
 	skill := extensions.Skill{ID: cmp.Or(meta.Identifier, id), Name: meta.Name, Source: meta.Source, Trust: meta.Trust}
 	installed := p.hub.InstalledIDs(scope)
@@ -79,9 +78,9 @@ func (p packs) Get(ctx context.Context, cfg *config.Config, id string) (extensio
 		skill.Installed = true
 		return skill, nil
 	case attempt.Outcome != hub.Installed:
-		return extensions.Skill{}, failure(lines, "The skills hub did not install "+id+".")
+		return extensions.Skill{}, failure(lines, "Failed to install skill "+id+" from the skills hub.")
 	}
-	// The name it was placed under, as the hub's lock records it
+	// Look up the installed skill name recorded in the hub lockfile.
 	for _, held := range p.Held(cfg) {
 		if held.ID == skill.ID {
 			return held, nil

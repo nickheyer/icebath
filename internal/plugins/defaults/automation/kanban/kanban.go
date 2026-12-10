@@ -17,9 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
 )
 
-// Registers the shared task board: the boards every profile shares, the dispatcher that starts each ready task through the runner host as
-// a session on the task's profile, the kanban tools workers and planners call, the chats that follow tasks, /kanban, the board routes for
-// programs over the HTTP API, and the binding between boards and projects
+// Register initializes and wires the shared kanban board, dispatcher, tools, slash commands, HTTP API, and integrations.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	registerAuxiliary(registries.Auxiliary)

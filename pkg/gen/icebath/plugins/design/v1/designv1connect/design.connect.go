@@ -76,16 +76,15 @@ var (
 
 // DesignServiceClient is a client for the icebath.plugins.design.v1.DesignService service.
 type DesignServiceClient interface {
-	// How the design packs stand for the profile: each pack on or off with what its project says of it, Impeccable's engine, Hallmark's
-	// lint, and the checks that ran since icebath started
+	// Returns design pack status, Impeccable engine availability, Hallmark lint settings, and runtime check tallies.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Switches one pack on or off for the profile
+	// Enables or disables a design pack for the profile.
 	Pack(context.Context, *v1.PackRequest) (*v1.PackResponse, error)
-	// Where Impeccable's engine is, downloaded and checked first when asked
+	// Locates the Impeccable engine binary, optionally downloading and verifying it.
 	Engine(context.Context, *v1.EngineRequest) (*v1.EngineResponse, error)
-	// Where Hallmark's lint runs: in every project, or in the projects listed
+	// Configures where Hallmark lint runs (globally or per project).
 	Lint(context.Context, *v1.LintRequest) (*v1.LintResponse, error)
-	// Runs words of /design, /hallmark-install or /hallmark-install-hook and gives what they answered
+	// Executes a /design, /hallmark-install, or /hallmark-install-hook command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -97,16 +96,15 @@ func NewDesignServiceClient(client *connect.Client) DesignServiceClient {
 
 // DesignServiceHandler is an implementation of the icebath.plugins.design.v1.DesignService service.
 type DesignServiceHandler interface {
-	// How the design packs stand for the profile: each pack on or off with what its project says of it, Impeccable's engine, Hallmark's
-	// lint, and the checks that ran since icebath started
+	// Returns design pack status, Impeccable engine availability, Hallmark lint settings, and runtime check tallies.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Switches one pack on or off for the profile
+	// Enables or disables a design pack for the profile.
 	Pack(context.Context, *v1.PackRequest) (*v1.PackResponse, error)
-	// Where Impeccable's engine is, downloaded and checked first when asked
+	// Locates the Impeccable engine binary, optionally downloading and verifying it.
 	Engine(context.Context, *v1.EngineRequest) (*v1.EngineResponse, error)
-	// Where Hallmark's lint runs: in every project, or in the projects listed
+	// Configures where Hallmark lint runs (globally or per project).
 	Lint(context.Context, *v1.LintRequest) (*v1.LintResponse, error)
-	// Runs words of /design, /hallmark-install or /hallmark-install-hook and gives what they answered
+	// Executes a /design, /hallmark-install, or /hallmark-install-hook command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

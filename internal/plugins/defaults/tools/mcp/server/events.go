@@ -29,23 +29,23 @@ func (s *service) EventAction(ctx context.Context, request *mcpv1.EventActionReq
 	if err != nil {
 		return nil, err
 	}
-	var said string
+	var notice string
 	switch {
 	case request.GetRoute() != "":
-		said, err = s.manager.EventAction(ctx, cfg, request.GetRoute(), request.GetAction())
+		notice, err = s.manager.EventAction(ctx, cfg, request.GetRoute(), request.GetAction())
 	case request.GetAction() == "forget":
-		// An approval for good no subscription shows, such as one whose subscription was removed since, is named by its server and event
-		said, err = s.manager.Revoke(ctx, cfg, request.GetServer(), request.GetEvent())
+		// Permanent approvals without an active subscription are identified by server and event.
+		notice, err = s.manager.Revoke(ctx, cfg, request.GetServer(), request.GetEvent())
 	default:
-		err = errors.New("Give the event subscription to change.")
+		err = errors.New("Specify the event subscription to update.")
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
-	return &mcpv1.EventActionResponse{Said: said, Events: s.events(cfg)}, nil
+	return &mcpv1.EventActionResponse{Said: notice, Events: s.events(cfg)}, nil
 }
 
-// The event subscriptions of the profile as the screens and commands show them, with the approvals for good and why servers can't deliver
+// events builds the profile's event subscription, permanent grant, and server-error response.
 func (s *service) events(cfg *config.Config) *mcpv1.EventsResponse {
 	state := s.manager.Subscriptions(cfg)
 	out := &mcpv1.EventsResponse{Unreachable: s.manager.Unreachable(cfg)}
@@ -64,7 +64,7 @@ func (s *service) events(cfg *config.Config) *mcpv1.EventsResponse {
 	return out
 }
 
-// Instant as a message carries it, none for zero or for a grant that never ends
+// instant converts at to a protobuf timestamp, returning nil for zero or permanent timestamps.
 func instant(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() || at.Equal(events.Never) {
 		return nil

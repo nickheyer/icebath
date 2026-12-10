@@ -11,9 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
-// Starts a server again through the supervisor that runs it, which stops the old program and starts the new one: systemd without waiting
-// for the restart, so a server restarting itself is stopped after it asked, the system's own through sudo as it runs here. Launchd by
-// kicking the job, which ends the running one first
+// restart restarts a supervised server via systemd, launchd, or runit.
 func restart(ctx context.Context, sup install.Supervisor, self bool, sudo func(ctx context.Context, argv []string) ([]string, string,
 	error)) error {
 	switch sup.Kind {
@@ -35,11 +33,11 @@ func restart(ctx context.Context, sup install.Supervisor, self bool, sudo func(c
 		if sup.Name == "" {
 			break
 		}
-		// A server ending itself is started again by runsv, as a service it wants up. Another is restarted and waited for
+		// Terminate self so runsv restarts the process; restart other services directly.
 		if self {
 			return system(ctx, "sv", "term", filepath.Join(sup.Scope, sup.Name))
 		}
 		return system(ctx, "sv", "restart", filepath.Join(sup.Scope, sup.Name))
 	}
-	return errors.New("No service manager this icebath knows runs that server.")
+	return errors.New("No supported service manager found for this server.")
 }

@@ -25,26 +25,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Sources and providers the hub's commands filter by
+// Supported source filter values for hub CLI commands
 var sourceChoices = []string{"all", "official", "skills-sh", "well-known", "github", "clawhub", "lobehub", "browse-sh", "nvidia", "openai", "anthropic",
 	"huggingface", "voltagent", "gstack", "minimax"}
 
 func checkSource(source string) error {
 	if !slices.Contains(sourceChoices, source) {
-		return fmt.Errorf("--source takes one of %s, not “%s”.", strings.Join(sourceChoices, ", "), source)
+		return fmt.Errorf("--source must be one of %s, not “%s”.", strings.Join(sourceChoices, ", "), source)
 	}
 	return nil
 }
 
-// Colors of the lines of the hub by their tone
+// ANSI styles for each hub output tone
 var tones = map[skillsv1.Tone][]string{skillsv1.Tone_TONE_DIM: {cli.Dim}, skillsv1.Tone_TONE_GOOD: {cli.Bold, cli.Green},
 	skillsv1.Tone_TONE_WARN: {cli.Yellow}, skillsv1.Tone_TONE_BAD: {cli.Bold, cli.Red}, skillsv1.Tone_TONE_HEADING: {cli.Bold},
 	skillsv1.Tone_TONE_ACCENT: {cli.Bold, cli.Cyan}}
 
-// Marks of the lines of the hub that went well, warn or went wrong, put before the text after its indent as the pages of the app put them
+// Status prefixes prepended after indentation for success, warning, and error lines
 var marks = map[skillsv1.Tone]string{skillsv1.Tone_TONE_GOOD: "✓ ", skillsv1.Tone_TONE_WARN: "⚠ ", skillsv1.Tone_TONE_BAD: "✗ "}
 
-// Prints a line of the hub in the colors and with the mark of its tone, each of its lines marked
+// Prints formatted lines styled and prefixed according to tone.
 func say(c *cli.Console, tone skillsv1.Tone, format string, args ...any) {
 	if len(args) > 0 {
 		format = fmt.Sprintf(format, args...)
@@ -57,7 +57,7 @@ func say(c *cli.Console, tone skillsv1.Tone, format string, args ...any) {
 	}
 }
 
-// Prints a line the hub's server wrote
+// Renders a streamed hub output line.
 func show(c *cli.Console, l *skillsv1.Line) {
 	if l != nil {
 		say(c, l.GetTone(), "%s", l.GetText())
@@ -74,12 +74,12 @@ func panel(c *cli.Console, title string, lines ...string) {
 	}
 }
 
-// Number in words
+// Formats an integer count for display.
 func number(n int32) string {
 	return strs.Number(float64(n))
 }
 
-// How many updates wait, in a clause
+// Formats the pending update count clause.
 func waiting(n int) string {
 	if n == 0 {
 		return "no update is waiting"
@@ -87,11 +87,11 @@ func waiting(n int) string {
 	return strs.Agreeing(n, "update", "is waiting", "are waiting")
 }
 
-// State of a skill an update check found, in words
+// Formats a hub skill update status string.
 func checkState(status string) string {
 	switch status {
 	case "update_available":
-		return "Update waiting"
+		return "Update available"
 	case "up_to_date":
 		return "Up to date"
 	case "orphaned":
@@ -99,12 +99,12 @@ func checkState(status string) string {
 	case "invalid_install":
 		return "Not installed properly"
 	case "unavailable":
-		return "Source out of reach"
+		return "Source unreachable"
 	}
 	return status
 }
 
-// Trust of a row, the label given for an official skill
+// Formats the trust column, returning official for built-in hub skills.
 func trustCell(skill *skillsv1.HubSkill, official string) string {
 	if skill.GetSource() == "official" {
 		return official
@@ -147,7 +147,7 @@ func browse(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				}
 				if a := response.GetAnswered(); a != nil && c.Colored() {
 					done = append(done, a.GetSource()+" "+number(a.GetCount()))
-					fmt.Fprintf(c.Out(), "\r\033[KAsking the registries for skills... Answered: %s", strings.Join(done, ", "))
+					fmt.Fprintf(c.Out(), "\r\033[KQuerying skill registries... Responded: %s", strings.Join(done, ", "))
 				}
 				if response.GetPage() != nil {
 					result = response.GetPage()
@@ -160,7 +160,7 @@ func browse(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				if source != "all" && !slices.Contains([]string{"official", "skills-sh", "well-known", "github", "clawhub", "lobehub", "browse-sh"}, source) {
 					say(c, skillsv1.Tone_TONE_DIM, "%s has no skills in the skills hub right now.", source)
 				} else {
-					say(c, skillsv1.Tone_TONE_DIM, "The skills hub did not find any skills. The registries may be unreachable, so try again later.")
+					say(c, skillsv1.Tone_TONE_DIM, "No skills found. The registries may be unreachable; try again later.")
 				}
 				return nil
 			}
@@ -183,15 +183,15 @@ func renderBrowse(c *cli.Console, page *skillsv1.BrowsePage, source string) {
 	say(c, skillsv1.Tone_TONE_HEADING, "%s skills, page %s/%s", label, number(page.GetPage()), number(page.GetPages()))
 	loaded := strs.Count(int(page.GetTotal()), "skill") + " found"
 	if n := len(page.GetTimedOut()); n > 0 {
-		loaded += ", and " + strs.Count(n, "source") + " still answering"
+		loaded += ", with " + strs.Count(n, "source") + " still responding"
 	}
 	say(c, skillsv1.Tone_TONE_DIM, "%s.", loaded)
 	if page.GetOfficial() > 0 && page.GetPage() == 1 {
-		say(c, skillsv1.Tone_TONE_ACCENT, "%s from icebath are first.", strs.Count(int(page.GetOfficial()), "optional skill"))
+		say(c, skillsv1.Tone_TONE_ACCENT, "%s from icebath listed first.", strs.Count(int(page.GetOfficial()), "optional skill"))
 	}
 	fmt.Fprintln(c.Out())
 	table := tabwriter.NewWriter(c.Out(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "Number\tName\tWhat it does\tFrom\tTrust\tIdentifier")
+	fmt.Fprintln(table, "Number\tName\tDescription\tFrom\tTrust\tIdentifier")
 	for i, skill := range page.GetSkills() {
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", strs.Number(float64(int(page.GetStart())+i+1)), skill.GetName(), strs.Line(skill.GetDescription()),
 			skill.GetLabel(), trustCell(skill, "Official"), skill.GetIdentifier())
@@ -199,7 +199,7 @@ func renderBrowse(c *cli.Console, page *skillsv1.BrowsePage, source string) {
 	table.Flush()
 	var nav []string
 	if page.GetPage() > 1 {
-		nav = append(nav, fmt.Sprintf("--page %s for the page before", number(page.GetPage()-1)))
+		nav = append(nav, fmt.Sprintf("--page %s for the previous page", number(page.GetPage()-1)))
 	}
 	if page.GetPage() < page.GetPages() {
 		nav = append(nav, fmt.Sprintf("--page %s for the next page", number(page.GetPage()+1)))
@@ -217,7 +217,7 @@ func renderBrowse(c *cli.Console, page *skillsv1.BrowsePage, source string) {
 		say(c, skillsv1.Tone_TONE_DIM, "  Skills by source: %s.", strings.Join(parts, ", "))
 	}
 	if late := page.GetTimedOut(); len(late) > 0 {
-		say(c, skillsv1.Tone_TONE_WARN, "  These sources answered too slowly and were left out: %s. Run the command again to get them from the saved copy.",
+		say(c, skillsv1.Tone_TONE_WARN, "  Timed-out sources (omitted): %s. Re-run to check cached results.",
 			strings.Join(late, ", "))
 	}
 	say(c, skillsv1.Tone_TONE_DIM, "Preview a skill with icebath skills inspect <identifier>, install it with icebath skills install <identifier>, or search with "+
@@ -229,10 +229,9 @@ func search(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	var limit int
 	var asJSON bool
 	command := &cobra.Command{
-		Use:   "search <query>",
-		Short: "Search the skill registries",
-		Long: "Searches every skill registry for the words you give and lists what matches. Then preview a skill with inspect, or install it " +
-			"with install.",
+		Use:     "search <query>",
+		Short:   "Search the skill registries",
+		Long:    "Searches all skill registries for the given query and lists matching skills. Preview with inspect or install with install.",
 		Example: "  icebath skills search \"pdf forms\"\n  icebath skills search docker --source openai --json",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -260,12 +259,12 @@ func search(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				return encoder.Encode(rows)
 			}
 			if len(response.GetSkills()) == 0 {
-				say(c, skillsv1.Tone_TONE_DIM, "No skill matches “%s”. Try other words, or icebath skills browse to see every skill.", args[0])
+				say(c, skillsv1.Tone_TONE_DIM, "No skill matches “%s”. Try a different query, or run icebath skills browse to list all skills.", args[0])
 				return nil
 			}
 			say(c, skillsv1.Tone_TONE_HEADING, "%s found:", strs.Count(len(response.GetSkills()), "skill"))
 			table := tabwriter.NewWriter(c.Out(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(table, "Name\tWhat it does\tFrom\tTrust\tIdentifier")
+			fmt.Fprintln(table, "Name\tDescription\tFrom\tTrust\tIdentifier")
 			for _, skill := range response.GetSkills() {
 				fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", skill.GetName(), strs.Line(skill.GetDescription()), skill.GetLabel(), trustCell(skill, "Official"),
 					skill.GetIdentifier())
@@ -282,7 +281,7 @@ func search(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	return command
 }
 
-// What one install asks
+// Flags for installing a hub skill.
 type installOptions struct {
 	category, name        string
 	force, yes, reinstall bool
@@ -290,8 +289,7 @@ type installOptions struct {
 
 var categoryName = regexp.MustCompile(`^[a-z][a-z0-9_/-]*$`)
 
-// Installs a skill: fetched, quarantined and scanned by the server, then the name, category and yes asked here when needed. Failed when
-// it was not installed
+// Stages, scans, and prompts to install a skill, returning the final outcome.
 func installSkill(c *cli.Console, service skillsv1connect.SkillsServiceClient, identifier string, o installOptions) (skillsv1.Outcome, error) {
 	ctx := c.Context()
 	request := &skillsv1.StageRequest{Scope: here(ctx), Identifier: identifier, Category: o.category, Name: o.name, Force: o.force, Yes: o.yes,
@@ -310,8 +308,8 @@ func installSkill(c *cli.Console, service skillsv1connect.SkillsServiceClient, i
 		switch final.GetOutcome() {
 		case skillsv1.Outcome_OUTCOME_NEEDS_NAME:
 			fmt.Fprintln(c.Out())
-			say(c, skillsv1.Tone_TONE_WARN, "The SKILL.md at %s does not give a skill name, and its address does not give a usable name either.", pending.GetUrl())
-			say(c, skillsv1.Tone_TONE_HEADING, "Give the skill a name of lower case letters, digits, dashes and underscores, starting with a letter.")
+			say(c, skillsv1.Tone_TONE_WARN, "The SKILL.md at %s has no skill name, and none could be derived from the URL.", pending.GetUrl())
+			say(c, skillsv1.Tone_TONE_HEADING, "Enter a skill name using lowercase letters, digits, hyphens, and underscores, starting with a letter.")
 			name, ok := c.Answer("Name: ")
 			if !ok || name == "" {
 				say(c, skillsv1.Tone_TONE_DIM, "Nothing was installed.")
@@ -322,13 +320,13 @@ func installSkill(c *cli.Console, service skillsv1connect.SkillsServiceClient, i
 		case skillsv1.Outcome_OUTCOME_STAGED:
 			return commit(c, service, pending)
 		}
-		// The lines of the hub say what stopped the install, and the command how to go past it
+		// Hub output explains any block; hint at override flags when applicable.
 		switch {
 		case !final.GetForceable() || o.force:
 		case final.GetOutcome() == skillsv1.Outcome_OUTCOME_FAILED:
 			say(c, skillsv1.Tone_TONE_DIM, "Add --force to install it anyway.")
 		default:
-			say(c, skillsv1.Tone_TONE_DIM, "Add --reinstall to install it again with the scan still deciding, or --force to install it again regardless of the scan's findings.")
+			say(c, skillsv1.Tone_TONE_DIM, "Add --reinstall to reinstall with security scanning, or --force to bypass scan blocks.")
 		}
 		return final.GetOutcome(), nil
 	}
@@ -339,7 +337,7 @@ func drain[R any](receive func() (*R, error), parts func(*R) (*skillsv1.Line, bo
 	for {
 		response, err := receive()
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("The server stopped answering before it was done. Run the command again.")
+			return nil, errors.New("The server closed the stream before finishing. Run the command again.")
 		}
 		if err != nil {
 			return nil, err
@@ -352,7 +350,7 @@ func drain[R any](receive func() (*R, error), parts func(*R) (*skillsv1.Line, bo
 	}
 }
 
-// Asks the category of a skill at a URL, then for the yes to install. Installs it or drops it
+// Prompts for category and confirmation before committing or discarding a staged skill.
 func commit(c *cli.Console, service skillsv1connect.SkillsServiceClient, pending *skillsv1.Pending) (skillsv1.Outcome, error) {
 	ctx := c.Context()
 	discard := func() (skillsv1.Outcome, error) {
@@ -363,14 +361,14 @@ func commit(c *cli.Console, service skillsv1connect.SkillsServiceClient, pending
 	if pending.GetAskCategory() {
 		fmt.Fprintln(c.Out())
 		if existing := pending.GetCategories(); len(existing) > 0 {
-			say(c, skillsv1.Tone_TONE_HEADING, "Type a category to put the skill in, one you have or a new one, or press enter to put it in no category.")
+			say(c, skillsv1.Tone_TONE_HEADING, "Enter an existing or new category for the skill, or press Enter to leave it uncategorized.")
 			say(c, skillsv1.Tone_TONE_DIM, "Your categories: %s", strings.Join(existing, ", "))
 		} else {
-			say(c, skillsv1.Tone_TONE_HEADING, "Type a category to put the skill in, or press enter to put it straight in %s/<name>/.", pending.GetSkillsDir())
+			say(c, skillsv1.Tone_TONE_HEADING, "Enter a category for the skill, or press Enter to place it directly in %s/<name>/.", pending.GetSkillsDir())
 		}
 		answer, _ := c.Answer("Category: ")
 		if answer != "" && !categoryName.MatchString(answer) {
-			say(c, skillsv1.Tone_TONE_DIM, "“%s” can't be a category, so the skill goes in no category.", answer)
+			say(c, skillsv1.Tone_TONE_DIM, "“%s” is not a valid category; leaving the skill uncategorized.", answer)
 			answer = ""
 		}
 		category = answer
@@ -382,14 +380,14 @@ func commit(c *cli.Console, service skillsv1connect.SkillsServiceClient, pending
 	files := fmt.Sprintf("Its files go in %s/%s%s/.", pending.GetSkillsDir(), where, pending.GetName())
 	fmt.Fprintln(c.Out())
 	if pending.GetOfficial() {
-		panel(c, "Optional skill from icebath", "icebath makes this skill. It comes with icebath, and it is off until you install it.", "",
+		panel(c, "Optional skill from icebath", "Built-in optional skill from icebath. It stays disabled until installed.", "",
 			"Installing copies it into your skills folder, where the agent can use it.", "", files)
 	} else {
-		panel(c, "A skill from someone else", "You install this skill at your own risk.", "",
-			"A skill can hold instructions that change what the agent does, shell commands and scripts.",
-			"The scan does not catch everything, so read the files once they are installed.", "", files)
+		panel(c, "Third-party skill", "Install third-party skills at your own risk.", "",
+			"Skills can contain agent instructions, shell commands, and scripts.",
+			"Automated scans are not exhaustive; review the installed files.", "", files)
 	}
-	if !c.Agree(fmt.Sprintf("Install the skill %s, so the agent can use it? [y/N] ", pending.GetName()), false) {
+	if !c.Agree(fmt.Sprintf("Install skill %s? [y/N] ", pending.GetName()), false) {
 		say(c, skillsv1.Tone_TONE_DIM, "Nothing was installed.")
 		return discard()
 	}
@@ -410,8 +408,8 @@ func install(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "install <identifier>",
 		Short: "Install a skill",
-		Long: "Installs a skill by its identifier, such as openai/skills/skill-creator, by its name, or from a SKILL.md file's address. " +
-			"icebath scans the skill for risks first and asks before it installs.",
+		Long: "Installs a skill by identifier (such as openai/skills/skill-creator), name, or SKILL.md URL after scanning and " +
+			"confirmation.",
 		Example: "  icebath skills install openai/skills/skill-creator\n" +
 			"  icebath skills install https://example.com/skills/report/SKILL.md --name report",
 		Args: cobra.ExactArgs(1),
@@ -461,9 +459,9 @@ func inspect(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			if tags := skill.GetTags(); len(tags) > 0 {
 				info = append(info, "Tags: "+strings.Join(tags, ", "))
 			}
-			panel(c, "The skill "+skill.GetName(), append(info, skill.GetDetails()...)...)
+			panel(c, "Skill: "+skill.GetName(), append(info, skill.GetDetails()...)...)
 			if preview := final.GetPreview(); preview != "" {
-				panel(c, "The start of its SKILL.md", preview)
+				panel(c, "SKILL.md preview", preview)
 				say(c, skillsv1.Tone_TONE_DIM, "  Install it with icebath skills install %s.", skill.GetIdentifier())
 			}
 			fmt.Fprintln(c.Out())
@@ -504,10 +502,10 @@ func check(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				}
 			}
 			table.Flush()
-			say(c, skillsv1.Tone_TONE_DIM, "Checked %s, and %s.", strs.Count(len(rows), "skill"), waiting(updates))
+			say(c, skillsv1.Tone_TONE_DIM, "Checked %s (%s).", strs.Count(len(rows), "skill"), waiting(updates))
 			if len(orphaned) > 0 {
-				say(c, skillsv1.Tone_TONE_WARN, "These skills' folders are missing or are not folders: %s. When the folder is gone, remove the old "+
-					"record with icebath skills uninstall <name>.", strings.Join(orphaned, ", "))
+				say(c, skillsv1.Tone_TONE_WARN, "Missing or invalid skill folders: %s. Remove stale records with: icebath skills uninstall <name>.",
+					strings.Join(orphaned, ", "))
 			}
 			return nil
 		},
@@ -667,23 +665,23 @@ func snapshot(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	return root
 }
 
-// Adds a snapshot's taps and installs its skills, each asked about unless forced. Fails when one was not installed
+// Adds snapshot sources and installs listed skills, prompting unless forced.
 func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient, input string, force bool) error {
 	path := filepath.Clean(input)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		say(c, skillsv1.Tone_TONE_BAD, "There is no file at %s.", path)
+		say(c, skillsv1.Tone_TONE_BAD, "File not found: %s.", path)
 		return cli.Exit(1)
 	}
 	if err != nil {
 		return err
 	}
 	if !utf8.Valid(data) {
-		return fmt.Errorf("The snapshot %s can't be read, because it is not text.", path)
+		return fmt.Errorf("Snapshot %s is not valid UTF-8 text.", path)
 	}
 	snap, err := hub.ReadSnapshot(data)
 	if err != nil {
-		say(c, skillsv1.Tone_TONE_BAD, "%s is not a snapshot, because it does not hold valid JSON.", path)
+		say(c, skillsv1.Tone_TONE_BAD, "%s is not a valid JSON snapshot.", path)
 		return cli.Exit(1)
 	}
 	ctx := c.Context()
@@ -711,7 +709,7 @@ func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient,
 		label := cmp.Or(skill.Name, skill.Identifier)
 		say(c, skillsv1.Tone_TONE_HEADING, "%s", label)
 		o := installOptions{category: skill.Category, force: force}
-		// A skill at an address keeps the name it was installed by, which its SKILL.md may not give
+		// Preserve the user-assigned name for URL-installed skills when SKILL.md omits a name.
 		if skill.Source == "url" {
 			o.name = skill.Name
 		}
@@ -724,7 +722,7 @@ func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient,
 		}
 	}
 	if len(failed) > 0 {
-		say(c, skillsv1.Tone_TONE_BAD, "Not every skill in the snapshot was installed. These were not, for the reasons above: %s.", strings.Join(failed, ", "))
+		say(c, skillsv1.Tone_TONE_BAD, "Some snapshot skills failed to install (see above): %s.", strings.Join(failed, ", "))
 		return cli.Exit(1)
 	}
 	say(c, skillsv1.Tone_TONE_GOOD, "Installed every skill in the snapshot.")
@@ -733,12 +731,12 @@ func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient,
 
 func taps(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	root := &cobra.Command{Use: "tap", Short: "Add or remove skill sources",
-		Long: "A skill source is a GitHub repository that holds skills. icebath searches your sources along with the registries it knows.",
+		Long: "A skill source is a GitHub repository containing skills. icebath searches your sources alongside built-in registries.",
 		Args: cobra.NoArgs}
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List your skill sources",
-		Long:  "Lists the GitHub repositories you added as skill sources, with the folder in each that holds the skills.",
+		Long:  "Lists added GitHub skill sources and their skill folder paths.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -780,9 +778,9 @@ func taps(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			}
 			switch {
 			case !response.GetChanged():
-				say(c, skillsv1.Tone_TONE_WARN, "%s is a skill source already.", args[0])
+				say(c, skillsv1.Tone_TONE_WARN, "%s is already a skill source.", args[0])
 			case slices.ContainsFunc(known.GetTaps(), func(tap *skillsv1.SkillTap) bool { return tap.GetRepo() == args[0] }):
-				say(c, skillsv1.Tone_TONE_GOOD, "The skill source %s now reads its skills from %s.", args[0], strings.Trim(folder, "/ ")+"/")
+				say(c, skillsv1.Tone_TONE_GOOD, "Updated source %s to read skills from %s.", args[0], strings.Trim(folder, "/ ")+"/")
 			default:
 				say(c, skillsv1.Tone_TONE_GOOD, "Added the skill source %s.", args[0])
 			}
@@ -805,7 +803,7 @@ func taps(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			if response.GetChanged() {
 				say(c, skillsv1.Tone_TONE_GOOD, "Removed the skill source %s.", args[0])
 			} else {
-				say(c, skillsv1.Tone_TONE_BAD, "%s is not one of your skill sources.", args[0])
+				say(c, skillsv1.Tone_TONE_BAD, "%s is not in your skill sources.", args[0])
 			}
 			return nil
 		},
@@ -815,16 +813,16 @@ func taps(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 }
 
 func trust(service skillsv1connect.SkillsServiceClient, action string) *cobra.Command {
-	short := "Load the skills that a project keeps in its own folder"
-	long := "Trusts a project, so icebath loads the skills it keeps in .icebath/skills or .agents/skills."
+	short := "Trust a project directory to load its skills"
+	long := "Trusts a project so icebath loads skills from .icebath/skills or .agents/skills."
 	if action == "untrust" {
 		short = "Stop loading a project's skills"
-		long = "Takes back your trust in a project, so icebath no longer loads the skills it keeps in its own folder."
+		long = "Revokes trust for a project so its local skills no longer load."
 	}
 	return &cobra.Command{
 		Use:   action + " [path]",
 		Short: short,
-		Long:  long + " The project is the folder you give, or else the git checkout you are in.",
+		Long:  long + " Targets the given path, or the current git repository root if omitted.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)

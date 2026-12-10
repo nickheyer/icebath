@@ -15,33 +15,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// States of an import as the record keeps it
+// Import states stored in the profile record.
 const (
-	// Things are being taken in, or the import was cut short while they were
+	// Import is in progress or was interrupted.
 	Running = "running"
 	Done    = "done"
-	// Taken back
+	// Import was undone.
 	Undone = "undone"
 )
 
-// What a profile brought in from other agent programs, which a profile that keeps syncing them holds a copy of
+// Record stores a profile's import history and renamed source directories.
 type Record struct {
 	Version int `json:"version"`
-	// When the profile was told of the setups found at its first start, zero before
+	// Timestamp when the startup import offer was shown.
 	Offered time.Time `json:"offered,omitzero"`
 	Imports []Import  `json:"imports"`
-	// Folders of programs put aside at the user's ask
+	// Source directories renamed by cleanup.
 	Cleaned []Aside `json:"cleaned,omitempty"`
 }
 
-// One import into a profile, with what the user asked of it so a later import asks the same
+// Import records a single import run and its original options for future re-imports.
 type Import struct {
 	ID     string    `json:"id"`
 	Source string    `json:"source"`
 	Title  string    `json:"title"`
 	Place  string    `json:"place"`
 	At     time.Time `json:"at"`
-	// Which snapshot was taken before it, empty for none
+	// Pre-import snapshot ID, or empty if none.
 	Snapshot string            `json:"snapshot,omitempty"`
 	With     []string          `json:"with,omitempty"`
 	Without  []string          `json:"without,omitempty"`
@@ -51,29 +51,29 @@ type Import struct {
 	Keys     bool              `json:"keys,omitempty"`
 	Settle   Settle            `json:"settle,omitempty"`
 	State    string            `json:"state"`
-	// What the import did with each thing it saw, by the thing's key
+	// Per-item outcomes keyed by item key.
 	Things map[string]Held `json:"things"`
-	// When it was taken back
+	// Timestamp when this import was undone.
 	Undone time.Time `json:"undone,omitzero"`
 }
 
-// What an import did with one thing
+// Held records the outcome and state of one item in an import.
 type Held struct {
 	Kind  Kind   `json:"kind"`
 	Title string `json:"title"`
-	// What the thing was at its source as the import saw it, summed up
+	// Source digest when imported.
 	Digest string `json:"digest"`
-	// The user left it
+	// Excluded by user choice.
 	Left bool `json:"left,omitempty"`
-	// What landing it did, nil for one left, one held already and one that failed
+	// Recorded write details (nil if skipped, identical, or failed).
 	Landed *Landed `json:"landed,omitempty"`
-	// Why it failed
+	// Failure reason if landing failed.
 	Failed string `json:"failed,omitempty"`
-	// Place of it among the things the import landed, from 1, which an undo goes back through last first
+	// 1-based import order used to undo items in reverse.
 	Turn int `json:"turn,omitempty"`
 }
 
-// A program's folder put aside at the user's ask
+// Aside records a source directory renamed by Clean.
 type Aside struct {
 	Source string    `json:"source"`
 	Title  string    `json:"title"`
@@ -82,25 +82,25 @@ type Aside struct {
 	At     time.Time `json:"at"`
 }
 
-// Version of the record this build writes
+// Current schema version for import records.
 const recordVersion = 1
 
-// Path of the record of the profile of the settings
+// Returns the path to cfg's import record file.
 func recordPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), profile.ImportRecord)
 }
 
-// Folder the imports of the profile keep files for the user in, one folder for each import
+// Returns the base directory holding per-import saved files.
 func importsFolder(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "migrate")
 }
 
-// Where one import of the profile of the settings keeps files for the user
+// Folder returns the directory for saved files belonging to import id.
 func Folder(cfg *config.Config, id string) string {
 	return filepath.Join(importsFolder(cfg), id)
 }
 
-// Reads the record of the profile of the settings, an empty one when it has none
+// Read loads cfg's import record, returning an empty record if none exists.
 func Read(cfg *config.Config) (Record, error) {
 	data, err := os.ReadFile(recordPath(cfg))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -111,12 +111,12 @@ func Read(cfg *config.Config) (Record, error) {
 	}
 	var record Record
 	if err := json.Unmarshal(data, &record); err != nil {
-		return Record{}, fmt.Errorf("The record of imports %s can't be read: %s. Move it aside to start a new one.", recordPath(cfg), err)
+		return Record{}, fmt.Errorf("Failed to parse import record %s: %s. Rename or remove it to start fresh.", recordPath(cfg), err)
 	}
 	return record, nil
 }
 
-// Writes the record of the profile of the settings, the owner alone reading it
+// Writes the profile's import record with 0600 permissions.
 func write(cfg *config.Config, record Record) error {
 	record.Version = recordVersion
 	data, err := json.MarshalIndent(record, "", "  ")
@@ -126,7 +126,7 @@ func write(cfg *config.Config, record Record) error {
 	return fsx.Replace(recordPath(cfg), append(data, '\n'), 0o600)
 }
 
-// Imports of the source from the place, oldest first
+// Record.Of returns all imports matching source and place, oldest first.
 func (r Record) Of(source, place string) []Import {
 	var out []Import
 	for _, i := range r.Imports {
@@ -137,7 +137,7 @@ func (r Record) Of(source, place string) []Import {
 	return out
 }
 
-// Whether two places are one, a pasted reply only the same as another
+// Reports whether two source paths refer to the same location (empty matches only empty).
 func samePlace(a, b string) bool {
 	if a == "" || b == "" {
 		return a == b
@@ -145,8 +145,7 @@ func samePlace(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-// What the profile holds of the source and place as its imports left it: the things of every import not taken back, a later one over an
-// earlier, each with the import that did it
+// Standing merges item records across active imports for source and place, newest overriding older.
 func (r Record) Standing(source, place string) map[string]Held {
 	out := map[string]Held{}
 	for _, i := range r.Of(source, place) {
@@ -155,7 +154,7 @@ func (r Record) Standing(source, place string) map[string]Held {
 		}
 		for key, held := range i.Things {
 			if before, ok := out[key]; ok && held.Landed == nil && held.Failed == "" && !held.Left {
-				// Held already as an earlier import left it: what that import did stands
+				// Preserve Landed metadata from the earlier import that originally wrote this item.
 				held.Landed = before.Landed
 			}
 			out[key] = held
@@ -164,7 +163,7 @@ func (r Record) Standing(source, place string) map[string]Held {
 	return out
 }
 
-// The newest import of the source and place that is not taken back, false for none
+// Last returns the most recent non-undone import for source and place.
 func (r Record) Last(source, place string) (Import, bool) {
 	imports := r.Of(source, place)
 	for i := len(imports) - 1; i >= 0; i-- {
@@ -175,7 +174,7 @@ func (r Record) Last(source, place string) (Import, bool) {
 	return Import{}, false
 }
 
-// Sets the import of its id in the record, adding it when the record has none of that id
+// Upserts i in the record by ID.
 func (r *Record) put(i Import) {
 	at := slices.IndexFunc(r.Imports, func(each Import) bool { return each.ID == i.ID })
 	if at < 0 {
@@ -185,7 +184,7 @@ func (r *Record) put(i Import) {
 	r.Imports[at] = i
 }
 
-// Finds the import of the id, false for none
+// Import looks up an import by ID.
 func (r Record) Import(id string) (Import, bool) {
 	at := slices.IndexFunc(r.Imports, func(each Import) bool { return each.ID == id })
 	if at < 0 {
@@ -194,7 +193,7 @@ func (r Record) Import(id string) (Import, bool) {
 	return r.Imports[at], true
 }
 
-// Every place the imports of the record came from, each source and place once, the newest import of each first
+// Places returns the latest import for each unique source and place, newest first.
 func (r Record) Places() []Import {
 	var out []Import
 	for i := len(r.Imports) - 1; i >= 0; i-- {

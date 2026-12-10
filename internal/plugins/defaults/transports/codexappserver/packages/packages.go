@@ -1,4 +1,4 @@
-// Programs the Codex app runs: codex, from the archives OpenAI publishes with each release, each checked by its digest
+// Package packages registers the downloadable Codex CLI binary package and verifies release digests.
 package packages
 
 import (
@@ -16,18 +16,17 @@ import (
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 )
 
-// Where Codex is made and released, the one place every download of it comes from, and the start of the tag of each release
+// GitHub repository and tag prefix for official Codex releases.
 const (
 	repository = "openai/codex"
 	Releases   = "https://github.com/" + repository + "/releases"
 	tagged     = "rust-v"
 )
 
-// What a release of Codex is named, after the start of its tag: a version, which the address of its archives and the folder it is kept in
-// are made of, so a tag of any other shape is none
+// release matches semantic version tags stripped of the release tag prefix.
 var release = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$`)
 
-// Archive each target installs, after codex- in its name: the static Linux builds serve glibc and musl alike
+// archives maps target triples to Codex release archive suffixes (musl builds run on both glibc and musl Linux).
 var archives = map[string]string{
 	"darwin-arm64":     "aarch64-apple-darwin.tar.gz",
 	"darwin-x64":       "x86_64-apple-darwin.tar.gz",
@@ -48,7 +47,7 @@ func Register(registry *packages.Registry) {
 
 func codex(pin packages.Pin) packages.Package {
 	return packages.Package{
-		Name: codexappconfig.Name, About: "Does the agent's work as the Codex app", Feature: "Codex app", Pin: pin, Optional: true,
+		Name: codexappconfig.Name, About: "Runs agent sessions through the Codex CLI", Feature: "Codex app", Pin: pin, Optional: true,
 		Ecosystem: "npm", Project: "@openai/codex",
 		Gaps:   map[string]string{packages.Android: "Codex does not publish an Android build"},
 		Binary: map[string]string{"posix": "codex", "win32": "codex.exe"},
@@ -58,7 +57,7 @@ func codex(pin packages.Pin) packages.Package {
 				return nil, fmt.Errorf("Codex does not publish a build for %s.", target)
 			}
 			if !release.MatchString(version) {
-				return nil, fmt.Errorf("%q is no release of Codex.", version)
+				return nil, fmt.Errorf("%q is not a valid Codex release version.", version)
 			}
 			return []string{fmt.Sprintf("%s/download/%s%s/codex-%s", Releases, tagged, version, archive)}, nil
 		},
@@ -68,7 +67,7 @@ func codex(pin packages.Pin) packages.Package {
 		},
 		Digest: func(cfg *config.Config, version, url string) (string, error) {
 			if !release.MatchString(version) {
-				return "", fmt.Errorf("%q is no release of Codex.", version)
+				return "", fmt.Errorf("%q is not a valid Codex release version.", version)
 			}
 			digests, err := packages.GitHubDigests(cfg, repository, tagged+version)
 			if err != nil {
@@ -80,10 +79,10 @@ func codex(pin packages.Pin) packages.Package {
 	}
 }
 
-// Names the one program an archive holds codex, as the archives carry the build's target in its name
+// stage renames the target-suffixed binary extracted from the archive to codex or codex.exe.
 func stage(b *packages.Build) error {
 	if len(b.Archives) == 0 {
-		return fmt.Errorf("The lock file does not pin a %s archive for %s.", codexappconfig.Name, b.Target)
+		return fmt.Errorf("lock file does not pin a %s archive for %s", codexappconfig.Name, b.Target)
 	}
 	name := path.Base(b.Archives[0].URL)
 	for _, suffix := range []string{".tar.gz", ".zip"} {
@@ -95,7 +94,7 @@ func stage(b *packages.Build) error {
 	}
 	from := filepath.Join(b.Dir, name)
 	if info, err := os.Lstat(from); err != nil || !info.Mode().IsRegular() {
-		return packages.Failure(codexappconfig.Name, "Its archive does not hold the program "+name+".", "")
+		return packages.Failure(codexappconfig.Name, "Archive is missing binary "+name+".", "")
 	}
 	to := filepath.Join(b.Dir, program)
 	if err := os.Rename(from, to); err != nil {

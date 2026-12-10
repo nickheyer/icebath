@@ -40,7 +40,7 @@ var (
 
 // AppServiceClient is a client for the icebath.app.v1.AppService service.
 type AppServiceClient interface {
-	// Color themes the profile keeps in its skins folder, which the app draws with beside its own
+	// Returns custom color themes from the profile's skins directory.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
 }
 
@@ -52,7 +52,7 @@ func NewAppServiceClient(client *connect.Client) AppServiceClient {
 
 // AppServiceHandler is an implementation of the icebath.app.v1.AppService service.
 type AppServiceHandler interface {
-	// Color themes the profile keeps in its skins folder, which the app draws with beside its own
+	// Returns custom color themes from the profile's skins directory.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
 }
 

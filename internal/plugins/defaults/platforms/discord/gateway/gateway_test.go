@@ -11,7 +11,7 @@ import (
 	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
 )
 
-// A bot that never dials Discord: what its gateway would have told it is put into its state by hand
+// offline creates a test bot with pre-populated guild, channel, and DM state without dialing Discord.
 func offline(t *testing.T, values map[string]any) (*bot, *gatewaytest.Heard) {
 	t.Helper()
 	settings := map[string]any{discordconfig.Token: "TOKEN"}
@@ -21,7 +21,7 @@ func offline(t *testing.T, values map[string]any) (*bot, *gatewaytest.Heard) {
 	cfg := gatewaytest.Config(t, discordconfig.Register, settings)
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with a token is not ready")
+		t.Fatal("profile with token should be ready")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	session, err := discordgo.New("Bot TOKEN")
@@ -53,23 +53,22 @@ func TestArrived(t *testing.T) {
 		Flags: discordgo.MessageFlagsIsVoiceMessage}, false)
 	got := heard.Next(t)
 	if got.Chat.ID != "c" || got.Chat.Thread != "t" || got.Chat.Kind != gateway.Channel || got.Chat.Scope != "g" || got.Chat.Title != "#general" {
-		t.Errorf("a message of a thread came in %+v", got.Chat)
+		t.Errorf("unexpected thread chat: %+v", got.Chat)
 	}
 	if got.Text != "hello @bob and <@&5>" || !got.Mentioned || got.Others {
-		t.Errorf("the mention came as %q, mentioned %v, others %v", got.Text, got.Mentioned, got.Others)
+		t.Errorf("unexpected text/mention state: text=%q, mentioned=%v, others=%v", got.Text, got.Mentioned, got.Others)
 	}
 	if got.From.Name != "Countess" || got.From.Aliases[0] != "ada" || len(got.From.Roles) != 1 || got.From.Roles[0] != "r1" {
-		t.Errorf("the sender came as %+v", got.From)
+		t.Errorf("unexpected sender: %+v", got.From)
 	}
 	if len(got.Files) != 2 || got.Files[0].Kind != gateway.Image || got.Files[1].Kind != gateway.Voice || got.Files[1].Seconds != 2 {
-		t.Errorf("the attachments came as %+v", got.Files)
+		t.Errorf("unexpected attachments: %+v", got.Files)
 	}
 
-	// Pinging a role that only the bot has mentions the bot, the bot's own messages and Discord's system notes never arrive, and a direct
-	// chat does not need a name
+	// Managed bot role mentions trigger Mentioned, own messages and system join notices are ignored, and DMs always count as mentioned.
 	b.arrived(&discordgo.Message{ID: "m2", ChannelID: "c", GuildID: "g", Author: ada, Content: "<@&botrole> ping", MentionRoles: []string{"botrole"}}, false)
 	if got := heard.Next(t); !got.Mentioned || got.Chat.Thread != "" || got.Chat.ID != "c" {
-		t.Errorf("a role mention came as %+v", got)
+		t.Errorf("unexpected role mention result: %+v", got)
 	}
 	b.arrived(&discordgo.Message{ID: "m3", ChannelID: "c", GuildID: "g", Author: session(b).State.User, Content: "mine"}, false)
 	b.arrived(&discordgo.Message{ID: "m4", ChannelID: "c", GuildID: "g", Author: ada, Type: discordgo.MessageTypeGuildMemberJoin}, false)
@@ -77,29 +76,29 @@ func TestArrived(t *testing.T) {
 		Author: session(b).State.User, Content: "earlier"}}, false)
 	direct := heard.Next(t)
 	if direct.ID != "m5" || direct.Chat.Kind != gateway.Direct || !direct.Mentioned || direct.Reply == nil || !direct.Reply.Own {
-		t.Errorf("the direct message came as %+v", direct)
+		t.Errorf("unexpected direct message: %+v", direct)
 	}
 }
 
 func session(b *bot) *discordgo.Session { return b.session }
 
-// A message its writer changed arrives as one that was changed, and one taken back as one that is gone
+// TestChangedAndDeleted verifies that edited and deleted messages map to Edited and Withdrawn flags.
 func TestChangedAndDeleted(t *testing.T) {
 	b, heard := offline(t, nil)
 	ada := &discordgo.User{ID: "7", Username: "ada"}
 	b.arrived(&discordgo.Message{ID: "m1", ChannelID: "d", Author: ada, Content: "hello again"}, true)
 	if got := heard.Next(t); got.ID != "m1" || !got.Edited || got.Text != "hello again" || got.Chat.ID != "d" {
-		t.Errorf("the changed message came as %+v", got)
+		t.Errorf("unexpected edited message: %+v", got)
 	}
 	b.deleted("t", "g", "m2")
 	if got := heard.Next(t); got.ID != "m2" || !got.Withdrawn || got.Chat.ID != "c" || got.Chat.Thread != "t" || got.Text != "" {
-		t.Errorf("the message taken back came as %+v", got)
+		t.Errorf("unexpected deleted message: %+v", got)
 	}
 	b.deleted("", "g", "m3")
 	b.deleted("c", "g", "")
 	select {
 	case stray := <-heard.Messages:
-		t.Errorf("a message of no chat or no id was taken back: %+v", stray)
+		t.Errorf("unexpected deletion event with missing chat or ID: %+v", stray)
 	default:
 	}
 }
@@ -109,7 +108,7 @@ func TestAttachmentLimit(t *testing.T) {
 	b.arrived(&discordgo.Message{ID: "m", ChannelID: "d", Author: &discordgo.User{ID: "7", Username: "ada"},
 		Attachments: []*discordgo.MessageAttachment{{URL: "https://cdn/big.zip", Filename: "big.zip", Size: 11}}}, false)
 	if got := heard.Next(t); len(got.Files) != 0 || got.Text == "" {
-		t.Errorf("a file past the limit came as %+v", got)
+		t.Errorf("unexpected result for oversized attachment: %+v", got)
 	}
 }
 
@@ -122,12 +121,12 @@ func TestComponents(t *testing.T) {
 	want := `[{"components":[{"label":"Yes","style":2,"disabled":false,"custom_id":"y","type":2},` +
 		`{"label":"Docs","style":5,"disabled":false,"url":"https://example.com","type":2}],"type":1}]`
 	if string(data) != want {
-		t.Errorf("the buttons are %s, want %s", data, want)
+		t.Errorf("got %s, want %s", data, want)
 	}
 	if components(nil) != nil {
-		t.Error("no buttons gave rows")
+		t.Error("expected nil components for empty input")
 	}
 	if got := target(gateway.Chat{ID: "c", Thread: "t"}); got != "t" {
-		t.Errorf("a thread is posted to %q", got)
+		t.Errorf("target for thread = %q, want t", got)
 	}
 }

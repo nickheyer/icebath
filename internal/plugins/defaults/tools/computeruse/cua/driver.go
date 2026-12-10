@@ -1,5 +1,4 @@
-// cua-driver, the program computer use drives the desktop through: where it is, whether it keeps the contract icebath needs, what readies it
-// once it installs and the sessions of it a backend holds
+// Package cua manages cua-driver discovery, contract verification, installation setup, and MCP sessions.
 package cua
 
 import (
@@ -38,27 +37,27 @@ const (
 	linux   = runtime.GOOS == "linux"
 )
 
-// Variable opting the driver into Wayland directly
+// Env var enabling direct Wayland support in cua-driver.
 const waylandVar = "CUA_DRIVER_RS_ENABLE_WAYLAND"
 
-// Platforms the driver runs on
+// Supported reports whether cua-driver supports the current OS.
 func Supported() bool { return darwin || windows || linux }
 
-// The driver of this machine, as each profile picks it: the managed driver is one per machine, and a profile may name its own program
+// Driver locates, verifies, and launches cua-driver for a profile.
 type Driver struct {
 	host     *terminal.Terminal
 	packages *packages.Packages
-	// Each profile's own screen, which the driver acts on while it runs, from inside the terminal backend's sandbox when it lives there
+	// Per-profile desktop target, which may run inside a sandboxed environment.
 	Desktop *botdesktop.Desktop
 
 	mu sync.Mutex
-	// Contract of the binary last checked, by its path, change time and size, for thirty seconds
+	// Cached contract verification result, keyed by binary path and mtime/size fingerprint for 30s.
 	checked struct {
 		fingerprint string
 		at          time.Time
 		contract    Contract
 	}
-	// Whether the driver last asked takes --no-overlay
+	// Cached --no-overlay flag support for the last queried binary.
 	overlay struct {
 		command string
 		known   bool
@@ -66,18 +65,17 @@ type Driver struct {
 	}
 }
 
-// The driver, which the package manager readies with Settle each time a user installs it
+// New creates a Driver for host, package manager pm, and desktop.
 func New(host *terminal.Terminal, pm *packages.Packages, desktop *botdesktop.Desktop) *Driver {
 	return &Driver{host: host, packages: pm, Desktop: desktop}
 }
 
-// Program the profile names in place of the managed driver, empty for none
+// Override returns the profile's custom driver binary path, or empty to use the managed driver.
 func (d *Driver) Override(cfg *config.Config) string {
 	return cfg.GetPath(cuconfig.DriverCommand)
 }
 
-// Binary of the driver as a user is told it: the profile's override as the settings write it when they name a variable in it and the
-// binary is the one it names, so nothing told shows the variable's value. The binary itself else
+// Shown returns the display path for binary, preserving unexpanded env var references from settings.
 func (d *Driver) Shown(cfg *config.Config, binary string) string {
 	written, ok := cfg.Written(cuconfig.DriverCommand).(string)
 	if !ok || !config.Referencing(written) || d.Override(cfg) == "" {
@@ -89,8 +87,7 @@ func (d *Driver) Shown(cfg *config.Config, binary string) string {
 	return strings.TrimSpace(written)
 }
 
-// Binary of the profile's driver: the program given or the profile's override, found on the search path of the driver's environment when
-// it is a bare name, otherwise the managed one. Empty when there is none, never installing
+// Command resolves the driver executable path from given, the profile override, or the managed package without installing.
 func (d *Driver) Command(cfg *config.Config, given string) (string, error) {
 	configured := cmp.Or(strings.TrimSpace(given), d.Override(cfg))
 	if configured != "" {
@@ -112,18 +109,16 @@ func separators() string {
 	return "/"
 }
 
-// Whether a driver is there to run for the profile, its override or the managed one
+// Installed reports whether a driver binary is available for the profile.
 func (d *Driver) Installed(cfg *config.Config) (bool, error) {
 	binary, err := d.Command(cfg, "")
 	return binary != "", err
 }
 
-// Guidance for a missing driver
+// InstallHint instructs the user how to install a missing cua-driver.
 const InstallHint = "cua-driver is not installed. Install it in /programs."
 
-// Variables of the driver's children: this machine's child environment for the profile with the display of its Bot Desktop while it runs,
-// the driver's telemetry off unless the profile allows it, no update check of its own, and Wayland directly when asked for on a Wayland
-// session
+// Env builds the child process environment for cua-driver, including display, telemetry, and Wayland flags.
 func (d *Driver) Env(cfg *config.Config) map[string]string {
 	env := d.Desktop.Env(context.Background(), cfg, d.host.ChildEnv(cfg, telemetry(cfg)))
 	if linux && env["WAYLAND_DISPLAY"] != "" && cfg.GetBool(cuconfig.NativeWayland) {
@@ -132,7 +127,7 @@ func (d *Driver) Env(cfg *config.Config) map[string]string {
 	return env
 }
 
-// Variables keeping the driver's telemetry off unless the profile allows it, and its own update check off
+// telemetry returns environment variables disabling update checks and configuring telemetry per profile.
 func telemetry(cfg *config.Config) map[string]string {
 	vars := map[string]string{cupackages.UpdateCheck: "false"}
 	if cfg.GetBool(cuconfig.Telemetry) {
@@ -143,36 +138,34 @@ func telemetry(cfg *config.Config) map[string]string {
 	return vars
 }
 
-// Command of this machine that runs the driver's MCP server on the profile's screen inside the terminal backend's sandbox, the screen
-// started first, and the variables of this machine it runs with, those of the profile the sandbox's client reads. nil for a screen on
-// this machine
+// Sandboxed returns the host command and environment to launch cua-driver inside the desktop sandbox, or nil if running on host.
 func (d *Driver) Sandboxed(ctx context.Context, cfg *config.Config) ([]string, map[string]string, error) {
 	return d.Desktop.Command(ctx, cfg, []string{"cua-driver", "mcp", "--no-overlay"}, telemetry(cfg), "host cua-driver", true)
 }
 
-// Whether the driver acts on Linux: on this machine, or always inside the terminal backend's sandbox
+// Linux reports whether the driver targets a Linux environment (host or sandboxed).
 func (d *Driver) Linux(cfg *config.Config) bool {
 	return linux || d.Desktop.InSandbox(cfg)
 }
 
-// Display a driver started now acts on, which a kept backend must still match
+// Display returns the DISPLAY value for the profile's current environment.
 func (d *Driver) Display(cfg *config.Config) string {
 	return d.Env(cfg)["DISPLAY"]
 }
 
-// How a short run of a program ended, its output as text with every line ending a newline
+// completed stores the exit code and normalized stdout/stderr from a short command execution.
 type completed struct {
 	code           int
 	stdout, stderr string
 }
 
-// A program that could not be started at all
+// spawnError wraps an error starting a subprocess.
 type spawnError struct{ err error }
 
 func (e *spawnError) Error() string { return e.err.Error() }
 func (e *spawnError) Unwrap() error { return e.err }
 
-// A program killed at its deadline
+// timeoutError indicates a subprocess exceeded its execution deadline.
 type timeoutError struct {
 	argv    []string
 	timeout time.Duration
@@ -186,8 +179,7 @@ func textOf(b []byte) string {
 	return strings.ReplaceAll(strings.ReplaceAll(strings.ToValidUTF8(string(b), "�"), "\r\n", "\n"), "\r", "\n")
 }
 
-// Runs a short probe with its output captured, killed at the deadline, the negated signal number for one a signal ended. env nil runs a
-// program of this machine that acts for no profile with the variables of the machine alone
+// run executes argv with a timeout and captures normalized output; a nil env uses the base machine environment.
 func run(ctx context.Context, argv []string, timeout time.Duration, env map[string]string, stdin io.Reader) (*completed, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -217,12 +209,12 @@ func run(ctx context.Context, argv []string, timeout time.Duration, env map[stri
 	return &completed{code: code, stdout: textOf(stdout.Bytes()), stderr: textOf(stderr.Bytes())}, nil
 }
 
-// Runs one verb of the driver with the profile's driver environment
+// run invokes the driver binary with the profile's driver environment.
 func (d *Driver) run(ctx context.Context, cfg *config.Config, binary string, timeout time.Duration, args ...string) (*completed, error) {
 	return run(ctx, append([]string{binary}, args...), timeout, d.Env(cfg), nil)
 }
 
-// Object a verb printed as JSON, nil when it failed, printed nothing or no object
+// object runs a driver subcommand and parses its stdout as a JSON object, returning nil on error.
 func (d *Driver) object(ctx context.Context, cfg *config.Config, binary string, timeout time.Duration, args ...string) map[string]any {
 	out, err := d.run(ctx, cfg, binary, timeout, args...)
 	if err != nil || out.code != 0 {
@@ -239,7 +231,7 @@ func object(text string) map[string]any {
 	return obj
 }
 
-// What a driver must be to work with icebath: 0.20 or newer, with these flags on these verbs
+// Minimum cua-driver version and required subcommand flags.
 var (
 	contractMin  = [3]int{0, 20, 0}
 	contractArgs = []struct {
@@ -253,7 +245,7 @@ var (
 	semver = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$`)
 )
 
-// Whether the driver keeps the contract, and why not
+// Contract reports whether a cua-driver binary satisfies icebath's version and CLI flag requirements.
 type Contract struct {
 	Ready   bool
 	Binary  string
@@ -261,7 +253,7 @@ type Contract struct {
 	Reason  string
 }
 
-// Arguments of a manifest's MCP launch when every one is text
+// launchArgs extracts string CLI arguments from manifest mcp_invocation.
 func launchArgs(invocation any) ([]string, bool) {
 	inv, ok := invocation.(map[string]any)
 	if !ok {
@@ -282,27 +274,27 @@ func launchArgs(invocation any) ([]string, bool) {
 	return out, true
 }
 
-// Why a manifest breaks the contract, empty when it keeps it
+// manifestReason validates a driver manifest against minimum version and required flags, returning "" if valid.
 func manifestReason(manifest map[string]any) string {
 	if manifest == nil {
-		return "it did not say what it can do"
+		return "missing manifest output"
 	}
 	version, _ := manifest["binary_version"].(string)
 	m := semver.FindStringSubmatch(strings.TrimSpace(version))
 	if m == nil {
-		return "it did not report its version"
+		return "missing binary_version in manifest"
 	}
 	for i := range 3 {
 		n, _ := strconv.Atoi(m[i+1])
 		if n != contractMin[i] {
 			if n < contractMin[i] {
-				return "computer use needs cua-driver 0.20.0 or newer"
+				return "requires cua-driver 0.20.0 or newer"
 			}
 			break
 		}
 	}
 	if args, ok := launchArgs(manifest["mcp_invocation"]); !ok || len(args) == 0 {
-		return "it did not say how to start it"
+		return "missing mcp_invocation args in manifest"
 	}
 	advertised := map[string]map[string]bool{}
 	subcommands, _ := manifest["subcommands"].([]any)
@@ -332,14 +324,14 @@ func manifestReason(manifest map[string]any) string {
 		}
 	}
 	if len(missing) > 0 {
-		return "it lacks options icebath needs: " + strings.Join(missing, ", ")
+		return "missing required CLI options: " + strings.Join(missing, ", ")
 	}
 	return ""
 }
 
-// Reads the driver's manifest and checks it against the contract
+// check runs cua-driver manifest and validates the result against the runtime contract.
 func (d *Driver) check(ctx context.Context, cfg *config.Config, binary string) Contract {
-	c := Contract{Binary: binary, Reason: "it is not installed"}
+	c := Contract{Binary: binary, Reason: "driver is not installed"}
 	if binary == "" {
 		return c
 	}
@@ -350,10 +342,10 @@ func (d *Driver) check(ctx context.Context, cfg *config.Config, binary string) C
 	out, err := d.run(ctx, cfg, binary, timeout, "manifest")
 	switch {
 	case err != nil:
-		c.Reason = "it did not answer when asked what it can do: " + err.Error()
+		c.Reason = "failed to query manifest: " + err.Error()
 		return c
 	case out.code != 0:
-		lines := strings.Split(strings.TrimSpace(cmp.Or(out.stderr, out.stdout, "it failed when asked what it can do")), "\n")
+		lines := strings.Split(strings.TrimSpace(cmp.Or(out.stderr, out.stdout, "manifest command failed")), "\n")
 		c.Reason = lines[len(lines)-1]
 		return c
 	}
@@ -366,7 +358,7 @@ func (d *Driver) check(ctx context.Context, cfg *config.Config, binary string) C
 	return c
 }
 
-// Contract of the binary, the selected one when empty, kept thirty seconds while the binary stays the same file
+// Contract checks and caches the driver's runtime contract for 30s while the binary file remains unchanged.
 func (d *Driver) Contract(ctx context.Context, cfg *config.Config, binary string) (Contract, error) {
 	if binary == "" {
 		var err error
@@ -374,7 +366,7 @@ func (d *Driver) Contract(ctx context.Context, cfg *config.Config, binary string
 			return Contract{}, err
 		}
 	}
-	// A binary that changed too lately for its version to tell a later write in place (fsx.Settled) is checked each time until it settles
+	// Skip caching until fsx.Settled reports the binary mtime is stable so in-place writes are not missed.
 	version, settled := fsx.Settled(binary)
 	if binary == "" || version == "" || !settled {
 		return d.check(ctx, cfg, binary), nil
@@ -394,14 +386,14 @@ func (d *Driver) Contract(ctx context.Context, cfg *config.Config, binary string
 	return c, nil
 }
 
-// Forgets the contract last checked, before an install reads the binary again
+// forget invalidates the cached contract check.
 func (d *Driver) forget() {
 	d.mu.Lock()
 	d.checked.fingerprint = ""
 	d.mu.Unlock()
 }
 
-// Where readying the driver tells the user what it does: notes and warnings, as lines of the install in their tones
+// Printer forwards post-install setup messages and warnings to a package Reporter.
 type Printer struct {
 	r packages.Reporter
 }
@@ -409,13 +401,13 @@ type Printer struct {
 func (p Printer) Info(text string)    { p.r.Line(text, packages.ToneDim) }
 func (p Printer) Warning(text string) { p.r.Line(text, packages.ToneWarn) }
 
-// Prints the warning, answering false as a failed step does
+// fail logs a warning and returns false.
 func (p Printer) fail(message string) bool {
 	p.Warning(message)
 	return false
 }
 
-// tail prints every line a run printed on stderr, otherwise on stdout, each whole.
+// tail logs non-empty lines from stderr (or stdout if stderr is empty).
 func (p Printer) tail(out *completed) {
 	for _, line := range strings.Split(strings.TrimSpace(cmp.Or(out.stderr, out.stdout)), "\n") {
 		if line != "" {
@@ -424,8 +416,7 @@ func (p Printer) tail(out *completed) {
 	}
 }
 
-// Readies the driver a user installed for this computer: it must keep the contract icebath needs, then gets what its platform needs, the
-// logon task on Windows and the signed app registered with Launch Services on macOS. A failure says what is left to do
+// Settle verifies the installed driver contract and completes platform setup (Windows logon task or macOS Launch Services registration).
 func (d *Driver) Settle(ctx context.Context, cfg *config.Config, binary string, r packages.Reporter) error {
 	p := Printer{r: r}
 	d.forget()
@@ -434,26 +425,26 @@ func (d *Driver) Settle(ctx context.Context, cfg *config.Config, binary string, 
 		return err
 	}
 	if !c.Ready {
-		return errors.New("cua-driver cannot be used yet: " + cmp.Or(c.Reason, "it does not offer everything icebath needs") + ". See why with Health in /computer.")
+		return errors.New("cua-driver is not ready yet: " + cmp.Or(c.Reason, "missing required capabilities") + ". Run Health in /computer for details.")
 	}
 	if windows && !d.repairAutostart(ctx, cfg, p, binary) {
-		return errors.New("cua-driver works, but it could not be set up to start when you sign in to Windows.")
+		return errors.New("cua-driver is installed, but Windows sign-in autostart setup failed.")
 	}
 	if darwin {
 		app := appPath(binary)
 		if app == "" {
-			return errors.New("Computer use on macOS needs the signed CuaDriver app, and this cua-driver is not signed.")
+			return errors.New("Computer use on macOS requires the signed CuaDriver.app bundle, which was not found.")
 		}
 		if err := d.verifyApp(ctx, cfg, app); err != nil {
-			return errors.New("The CuaDriver app could not be registered with macOS. " + strs.Full(err.Error()))
+			return errors.New("Could not register CuaDriver.app with macOS Launch Services. " + strs.Full(err.Error()))
 		}
 		out, err := run(ctx, []string{lsregister, "-f", app}, 15*time.Second, nil, nil)
 		if err != nil {
-			return errors.New("The CuaDriver app could not be registered with macOS. " + strs.Full(err.Error()))
+			return errors.New("Could not register CuaDriver.app with macOS Launch Services. " + strs.Full(err.Error()))
 		}
 		if out.code != 0 {
 			p.tail(out)
-			return errors.New("The CuaDriver app could not be registered with macOS. The lines above say why.")
+			return errors.New("Could not register CuaDriver.app with macOS Launch Services. See output above for details.")
 		}
 	}
 	platformNotes(p)
@@ -462,7 +453,7 @@ func (d *Driver) Settle(ctx context.Context, cfg *config.Config, binary string, 
 
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-// What a ready install says of its platform
+// platformNotes prints platform-specific guidance after installation.
 func platformNotes(p Printer) {
 	switch {
 	case windows:
@@ -470,13 +461,11 @@ func platformNotes(p Printer) {
 	case linux:
 		p.Warning("Computer use on Linux is new and may not always work.")
 	default:
-		p.Warning("Grant computer use its macOS permissions if you have not yet: Accessibility and Screen Recording, in System Settings › " +
-			"Privacy & Security.")
+		p.Warning("Grant Accessibility and Screen Recording permissions in System Settings > Privacy & Security if not already enabled.")
 	}
 }
 
-// Whether the driver's cursor overlay is hidden: the profile's choice, otherwise on macOS, and on Linux without a Wayland session on the
-// display the driver acts on
+// noOverlay reports whether the driver cursor overlay should be disabled via config or platform defaults.
 func (d *Driver) noOverlay(cfg *config.Config) bool {
 	switch strings.ToLower(strings.TrimSpace(cfg.GetString(cuconfig.NoOverlay))) {
 	case cuconfig.OverlayOff, "yes", "on", "1":
@@ -491,7 +480,7 @@ func (d *Driver) noOverlay(cfg *config.Config) bool {
 	return wsl() || env["DISPLAY"] == "" || env["XDG_SESSION_TYPE"] != "wayland" && env["WAYLAND_DISPLAY"] == ""
 }
 
-// Whether this Linux runs under Windows
+// wsl reports whether the current process is running inside Windows Subsystem for Linux.
 func wsl() bool {
 	if !linux {
 		return false
@@ -503,7 +492,7 @@ func wsl() bool {
 	return err == nil && strings.Contains(strings.ToLower(string(version)), "microsoft")
 }
 
-// Whether the driver's help names --no-overlay, asked once for the driver last asked about
+// takesNoOverlay checks and caches whether binary accepts the --no-overlay flag.
 func (d *Driver) takesNoOverlay(ctx context.Context, cfg *config.Config, binary string) bool {
 	d.mu.Lock()
 	if d.overlay.known && d.overlay.command == binary {
@@ -522,7 +511,7 @@ func (d *Driver) takesNoOverlay(ctx context.Context, cfg *config.Config, binary 
 	return takes
 }
 
-// Arguments with --no-overlay after them when the profile hides the overlay and the driver takes the flag
+// overlaid appends --no-overlay to args when configured and supported by binary.
 func (d *Driver) overlaid(ctx context.Context, cfg *config.Config, args []string, binary string) []string {
 	out := slices.Clone(args)
 	if d.noOverlay(cfg) && d.takesNoOverlay(ctx, cfg, binary) {
@@ -533,7 +522,7 @@ func (d *Driver) overlaid(ctx context.Context, cfg *config.Config, args []string
 
 var windowsAbsolute = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
-// Path of a Windows program under WSL's drive mounts, any other path as it is
+// wslPath translates a Windows drive path to a /mnt/<drive>/... path under WSL.
 func wslPath(path string) string {
 	if !windowsAbsolute.MatchString(path) || !wsl() {
 		return path
@@ -547,7 +536,7 @@ func wslPath(path string) string {
 	return strings.Join(parts, "/")
 }
 
-// Command and arguments starting the driver's stdio MCP server as its manifest says, the mcp verb of the binary when it says nothing usable
+// launch returns the command and arguments to start the driver's stdio MCP server from its manifest or fallback.
 func (d *Driver) launch(ctx context.Context, cfg *config.Config, binary string) (string, []string) {
 	manifest := d.object(ctx, cfg, binary, 6*time.Second, "manifest")
 	args, ok := launchArgs(manifest["mcp_invocation"])

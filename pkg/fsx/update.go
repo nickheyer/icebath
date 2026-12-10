@@ -13,37 +13,32 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Longest an update waits for another process or goroutine changing the same file
+// updateWait is the default lock acquisition timeout for Update.
 const updateWait = 10 * time.Second
 
-// Longest UpdateKeep waits for another writer of the same file, as long as a writer of a .env file waits, since another program of the same
-// install may be changing it too
+// keepWait is the lock acquisition timeout for UpdateKeep (longer for shared config files such as .env).
 const keepWait = 15 * time.Second
 
-// How long after a file or folder last changed another change may still leave its version as it is: a write in place of the same size, or
-// an entry made and another removed, within the same tick of the times its file system keeps, two seconds on the coarsest (FAT)
+// unsettled is the timestamp granularity margin (2s on FAT) within which two edits could share a timestamp.
 const unsettled = 2 * time.Second
 
-// Path of the lock file that guards the file at path
+// LockPath returns the sibling lock file path for path.
 func LockPath(path string) string {
 	return path + ".lock"
 }
 
-// Changes the file at path under the lock beside it. Change gets the file's bytes, nil when it is missing, and returns the new bytes,
-// which are written whole with perm. A file change returns unchanged is not written. The lock is waited for up to ten seconds, across
-// goroutines and processes alike
+// Update runs change under LockPath(path) and atomically writes any modified bytes with perm.
+// Missing files pass nil to change.
 func Update(path string, perm os.FileMode, change func(old []byte) ([]byte, error)) error {
 	return update(path, updateWait, change, func(next []byte) error { return Write(path, next, perm) })
 }
 
-// Update that writes the new bytes as Keep writes them: an existing file keeps its mode, setgid included, without the bits for others
-// unless others keeps them, and a new file gets perm. The lock is waited for up to fifteen seconds
+// UpdateKeep behaves like Update but waits up to keepWait and writes via Keep to preserve existing file permissions.
 func UpdateKeep(path string, perm os.FileMode, others bool, change func(old []byte) ([]byte, error)) error {
 	return update(path, keepWait, change, func(next []byte) error { return Keep(path, next, perm, others) })
 }
 
-// Changes the file at path under the lock beside it, waited for up to wait: change gets its bytes, nil when it is missing, and save writes
-// the bytes change returns unless they are the bytes the file holds
+// update acquires LockPath(path) up to wait, passes existing file bytes to change, and saves only if created or modified.
 func update(path string, wait time.Duration, change func(old []byte) ([]byte, error), save func(next []byte) error) error {
 	release, err := Lock(context.Background(), LockPath(path), wait)
 	if err != nil {
@@ -65,8 +60,7 @@ func update(path string, wait time.Duration, change func(old []byte) ([]byte, er
 	return save(next)
 }
 
-// Changes the JSON file at path under its lock: change edits the value read from it, the zero value when the file is missing or empty,
-// and the value is written back indented. An error from change writes nothing
+// UpdateJSON loads JSON from path (or a zero T if missing/empty), passes it to change under lock, and writes indented JSON back.
 func UpdateJSON[T any](path string, perm os.FileMode, change func(value *T) error) error {
 	return Update(path, perm, func(old []byte) ([]byte, error) {
 		var value T
@@ -86,7 +80,7 @@ func UpdateJSON[T any](path string, perm os.FileMode, change func(value *T) erro
 	})
 }
 
-// Changes the YAML file at path under its lock as UpdateJSON changes a JSON file
+// UpdateYAML loads YAML from path (or a zero T if missing/empty), passes it to change under lock, and writes YAML back.
 func UpdateYAML[T any](path string, perm os.FileMode, change func(value *T) error) error {
 	return Update(path, perm, func(old []byte) ([]byte, error) {
 		var value T
@@ -102,7 +96,8 @@ func UpdateYAML[T any](path string, perm os.FileMode, change func(value *T) erro
 	})
 }
 
-// Value of the JSON file at path, the zero value when it is missing or empty. Reads take no lock, since every write replaces the file whole
+// ReadJSON reads and decodes JSON from path, returning a zero T if missing or empty.
+// No lock is taken because writes atomically replace the file.
 func ReadJSON[T any](path string) (T, error) {
 	var value T
 	data, err := os.ReadFile(path)
@@ -121,21 +116,14 @@ func ReadJSON[T any](path string) (T, error) {
 	return value, nil
 }
 
-// Version of the file or folder at path as a reader compares it, from one look at it: its modification time and size, and what tells a
-// file put in its place apart (its device and inode and its change time, on Windows its volume and file index). Empty when it is missing.
-// Within one tick of the times the file system keeps, two writes in place of the same size, entries of a folder made and removed, or two
-// replacements by rename whose second file takes the number the first freed can read the same: a reader that keeps what it read by the
-// version takes Settled. A file in a folder rewritten in place moves no time of the folder
+// Version returns a stat-based identity stamp for path, or empty if missing.
+// Callers caching across coarse filesystem timestamp ticks should prefer Settled.
 func Version(path string) string {
 	stamp, _ := version(path)
 	return stamp
 }
 
-// Version of the file or folder at path as Version gives it, and whether its last change is far enough from now (past the coarsest tick of
-// the times file systems keep) that any change from now on moves it: a change now takes a time near now, which differs from one that far
-// before or after it. A reader that keeps what it read by the version reads it again while it is not settled: what it read may already be
-// older than the file though the version is the same. A time set ahead, as by an archive unpacked from a computer whose clock ran ahead,
-// counts as settled rather than leaving the file unsettled until that time. A missing file is settled
+// Settled returns Version(path) and whether its modification time is outside the unsettled timestamp window (missing files count as settled).
 func Settled(path string) (string, bool) {
 	stamp, changed := version(path)
 	if stamp == "" {
@@ -145,9 +133,8 @@ func Settled(path string) (string, bool) {
 	return stamp, age >= unsettled || age <= -unsettled
 }
 
-// Whether another handle holds the lock of the lock file at path now. A missing file is held by nobody. The file is never made, and a
-// lock taken to test it is let go at once. The file is opened for writing where this process may, as a network file system locks a
-// file for one holder only through a handle that can write, and nothing is written
+// Locked reports whether another descriptor currently holds the advisory lock on path (returns false if missing).
+// Opens read-write when possible because some network filesystems only allow locking on writable descriptors.
 func Locked(path string) (bool, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|noFollow, 0)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

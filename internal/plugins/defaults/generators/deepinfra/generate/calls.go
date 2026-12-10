@@ -22,8 +22,7 @@ const (
 
 var videoEnded = strs.Set("completed", "succeeded", "failed", "error", "cancelled", "canceled")
 
-// draw draws, or edits the pictures it is given, through DeepInfra's OpenAI-compatible images API. The request is sent the plain way, and
-// a refusal that says how to shape it is kept for the model and the request sent once more.
+// draw generates or edits images via DeepInfra's OpenAI-compatible images API, learning request constraints from refusals and retrying once.
 func (s *services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	prompt, aspect := strings.TrimSpace(request.Prompt), generation.Aspect(request.Aspect)
@@ -34,8 +33,8 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	route, ok := s.route(ctx, cfg)
 	if !ok {
-		return generation.Call{Provider: deepinfraconfig.Name, Aspect: aspect}.Fail("DEEPINFRA_API_KEY not set. The user connects DeepInfra in /providers, or picks "+
-			"another image service with /images.", "auth_required")
+		return generation.Call{Provider: deepinfraconfig.Name, Aspect: aspect}.Fail("DEEPINFRA_API_KEY is not set. Connect DeepInfra in /providers, or "+
+			"select another image service with /images.", "auth_required")
 	}
 	list := s.list(cfg, route, generation.Image)
 	model := strings.TrimSpace(request.Model)
@@ -49,8 +48,8 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 	row := s.row(ctx, cfg, route, generation.Image, model)
 	sources := request.Sources(-1)
 	if _, refused := row.Refused[shaping.Edits]; len(sources) > 0 && (refused || !shaping.Takes(row, "image")) {
-		return call.Fail(fmt.Sprintf("The DeepInfra model %s does not edit pictures, so image_url and reference_image_urls are not accepted. Pick a model "+
-			"that edits pictures in /images.", model), "modality_unsupported")
+		return call.Fail(fmt.Sprintf("DeepInfra model %s does not support image editing, so image_url and reference_image_urls are not accepted. "+
+			"Select an editing model in /images.", model), "modality_unsupported")
 	}
 	var uploads []generation.Upload
 	for _, source := range sources {
@@ -71,13 +70,13 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 		notes = nil
 		sent, cut := shaping.Prompt(known, prompt)
 		if cut {
-			notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", known.Prompt))
+			notes = append(notes, fmt.Sprintf("prompt was truncated to the model's %d character limit", known.Prompt))
 		}
 		body = map[string]any{"model": model, "prompt": sent, "size": generation.Size(aspect, known.Sizes), "n": 1}
 		shaping.Apply(known, body)
 		used = uploads
 		if most := known.References; most > 0 && len(used) > most {
-			notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(used), "image"), most))
+			notes = append(notes, fmt.Sprintf("%s supplied, but this model accepts %d, so extras were dropped", strs.Count(len(used), "image"), most))
 			used = used[:most]
 		}
 		var err error
@@ -122,7 +121,7 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 	return call.Made(path, modality, extra)
 }
 
-// text returns a request field's value as text, empty when it was not sent.
+// text formats a request field value as a string, or returns "" if nil.
 func text(value any) string {
 	if value == nil {
 		return ""
@@ -130,8 +129,7 @@ func text(value any) string {
 	return fmt.Sprint(value)
 }
 
-// videoBody returns a video request shaped by the model's known facts: each value moved to the nearest listed value, and each field that
-// a refusal refused changed or left out.
+// videoBody builds a video request payload adjusted to the model's known constraints and learned refusal rules.
 func videoBody(known generation.Model, model string, request generation.VideoRequest) map[string]any {
 	body := map[string]any{"model": model, "prompt": request.Prompt}
 	if aspect := strings.TrimSpace(request.Aspect); aspect != "" {
@@ -166,7 +164,7 @@ func videoBody(known generation.Model, model string, request generation.VideoReq
 	return body
 }
 
-// nearestLength returns the listed length nearest the requested length, the shorter length on a tie.
+// nearestLength returns the listed duration closest to asked, preferring shorter durations on a tie.
 func nearestLength(asked int, listed []int) int {
 	best := listed[0]
 	for _, candidate := range listed[1:] {
@@ -184,8 +182,7 @@ func abs(n int) int {
 	return n
 }
 
-// Makes a video through the OpenAI compatible videos API: creates the job, polls it to its end and keeps its output in the cache, the
-// delivery address when that can't be done
+// makeVideo creates and polls a video job via the OpenAI-compatible videos API, saving the output locally or returning its URL on download failure.
 func (s *services) makeVideo(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	cfg := job.Config
 	call := generation.Call{Provider: deepinfraconfig.Name}
@@ -262,7 +259,7 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 		if delivery == "" {
 			return call.Fail(fmt.Sprintf("deepinfra video job succeeded but no output could be retrieved: %v", err), "empty_response")
 		}
-		log.Debug().Msgf("The DeepInfra video could not be saved here (%v), so its URL is returned", err)
+		log.Debug().Msgf("Failed to cache DeepInfra video (%v), returning remote URL", err)
 		path = delivery
 	}
 	modality := "text"
@@ -277,8 +274,7 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 	return made
 }
 
-// poll reads a created job again every five seconds until it ends, telling whoever watches the job its status. It fails when fifteen
-// minutes pass first.
+// poll checks video job status every five seconds until completion or the 15-minute timeout.
 func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, video map[string]any) (map[string]any, error) {
 	var err error
 	deadline := time.Now().Add(videoPollFor)
@@ -287,7 +283,7 @@ func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, vi
 			return nil, fmt.Errorf("video job %s did not reach a terminal status within %ds (last status=%s)", strs.Filled(generation.Text(video, "id"), "?"),
 				int(videoPollFor.Seconds()), generation.Text(video, "status"))
 		}
-		job.Report(-1, "The video is "+strs.Filled(strings.ReplaceAll(generation.Text(video, "status"), "_", " "), "queued")+" at DeepInfra")
+		job.Report(-1, "Video is "+strs.Filled(strings.ReplaceAll(generation.Text(video, "status"), "_", " "), "queued")+" at DeepInfra")
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -300,7 +296,7 @@ func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, vi
 	return video, nil
 }
 
-// describe returns a job error as text, with an object's code and message first.
+// describe formats a job error value as text, placing code and message first.
 func describe(failed any) string {
 	object, ok := failed.(map[string]any)
 	if !ok {

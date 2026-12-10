@@ -10,9 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// An approval prompt as its chat shows it: the message that carries its buttons, what it says, the answers it takes and when it was
-// shown, the emoji the bot set on it for its answers, where the app has no buttons, whether a settle observer closes it with its reason,
-// whether an answer in this chat is waiting on the agent, and any settle reason heard meanwhile
+// shownPrompt tracks an approval prompt posted in a chat, its choices, reaction seeds, and whether an answer is in flight.
 type shownPrompt struct {
 	message, text string
 	choices       []Choice
@@ -23,15 +21,14 @@ type shownPrompt struct {
 	settled       string
 }
 
-// Optional approval-card operations implemented by an agent that enforces card authority, lifts deny-only once posted, and reports
-// settle reasons
+// cardAgent is an optional Agent interface for enforcing card authority, toggling deny-only mode, and observing settlement.
 type cardAgent interface {
 	ApproveCard(ctx context.Context, session, id, choice, by string, may func(approvals.Authority) bool) error
 	RestrictCard(session, id string, restricted bool)
 	ObserveCard(session, id string, observe func(reason string)) bool
 }
 
-// mayAnswer reports whether a chat member's press, word or reaction may answer a prompt with the recorded authority
+// mayAnswer returns a predicate checking whether a chat member is authorized to submit choice for an approval prompt.
 func mayAnswer(from Person, choice string) func(approvals.Authority) bool {
 	actor := strings.TrimSpace(from.ID)
 	deny := approvals.Canonical(choice) == approvals.Deny
@@ -55,37 +52,36 @@ func mayAnswer(from Person, choice string) func(approvals.Authority) bool {
 	}
 }
 
-// Closing line shown in the chat for each reason a prompt left the approval queue without being answered in this chat
+// settledOutcome returns the closing status text for an approval prompt resolved outside this chat.
 func settledOutcome(reason string) string {
 	switch reason {
 	case approvals.SettledResolved:
 		return "No longer waiting: answered elsewhere."
 	case approvals.SettledTimeout:
-		return "No longer waiting: no answer came in time."
+		return "No longer waiting: timed out."
 	case approvals.SettledInterrupted:
-		return "No longer waiting: the turn stopped before an answer came."
+		return "No longer waiting: the turn stopped before an answer arrived."
 	case approvals.SettledClosed:
-		return "No longer waiting: the session closed before an answer came."
+		return "No longer waiting: the session closed before an answer arrived."
 	case approvals.SettledUndelivered:
 		return "No longer waiting: the prompt could not be delivered."
 	}
-	return "No longer waiting: answered elsewhere, or no answer came in time."
+	return "No longer waiting: answered elsewhere or timed out."
 }
 
-// Words a user answers a waiting approval prompt with in place of a button, each with the answer it stands for
+// spokenAnswers maps text keywords and reactions to the approval choices they represent.
 var spokenAnswers = map[string]string{"approve": approvals.Once, "approved": approvals.Once, "yes": approvals.Once, "y": approvals.Once,
 	"ok": approvals.Once, "okay": approvals.Once, "confirm": approvals.Once, "allow": approvals.Once, "👍": approvals.Once,
 	"always": approvals.Always, "session": approvals.Session, "deny": approvals.Deny, "denied": approvals.Deny, "no": approvals.Deny,
 	"n": approvals.Deny, "reject": approvals.Deny, "cancel": approvals.Deny, "👎": approvals.Deny}
 
-// The word a prompt in a chat with no buttons names for each answer, which the chat takes as that answer
+// answerWords maps approval choices to the text keywords shown when buttons are unavailable.
 var answerWords = map[string]string{approvals.Once: "yes", approvals.Session: "session", approvals.Always: "always", approvals.Deny: "no"}
 
-// How the button of each answer looks where the app colours its buttons
+// answerStyles maps approval choices to button styles on platforms that support button colors.
 var answerStyles = map[string]string{approvals.Once: ButtonGo, approvals.Always: ButtonMain, approvals.Deny: ButtonStop}
 
-// The emoji that stand for each answer of an approval prompt on an app with no buttons, the one the bot sets under a prompt first and
-// those that say the same after it: the bot sets the first of them the app takes as a reaction, and a user answers with any of them
+// answerEmoji lists accepted reaction emoji per approval choice, ordered with the bot's seed reaction first.
 var answerEmoji = map[string][]string{
 	approvals.Once:    {"✅", "☑" + selector, "✔" + selector, "👍"},
 	approvals.Session: {"🌀"},
@@ -93,8 +89,7 @@ var answerEmoji = map[string][]string{
 	approvals.Deny:    {"❌", "❎", "👎"},
 }
 
-// Every emoji a user answers a waiting approval prompt with by setting it on the prompt, each with the answer it stands for, written
-// without the mark that asks for an emoji's coloured form
+// reactionAnswers maps stripped reaction emoji (without variation selector U+FE0F) to approval choices.
 var reactionAnswers = func() map[string]string {
 	out := map[string]string{}
 	for choice, emojis := range answerEmoji {
@@ -105,8 +100,7 @@ var reactionAnswers = func() map[string]string {
 	return out
 }()
 
-// The emoji the bot sets under a prompt for the answer on the app of the connection, the first of those that stand for it the app takes;
-// empty where it takes none of them, and the answer is named by its word alone
+// answerMark returns the first supported reaction emoji for choice on conn, or empty if none is supported.
 func answerMark(conn Connection, choice string) string {
 	for _, emoji := range answerEmoji[choice] {
 		if takes(conn, emoji) {
@@ -116,8 +110,7 @@ func answerMark(conn Connection, choice string) string {
 	return ""
 }
 
-// Whether the app of the connection takes the emoji as a reaction: any emoji where the connection names none, otherwise those it names,
-// with or without the mark that asks for an emoji's coloured form
+// takes reports whether conn accepts emoji as a reaction, ignoring variation selector U+FE0F.
 func takes(conn Connection, emoji string) bool {
 	marked, ok := conn.(Marked)
 	if !ok {
@@ -131,8 +124,7 @@ func takes(conn Connection, emoji string) bool {
 	return slices.ContainsFunc(marks, func(mark string) bool { return strings.ReplaceAll(mark, selector, "") == plain })
 }
 
-// The emoji that answers each choice of a question by its place, set under the question on an app with no buttons: the keycaps of one to
-// ten, then the letters A and B for eleven and twelve
+// keycaps lists keycap emoji for options 1-10 and regional letters A-B for options 11-12.
 var keycaps = func() []string {
 	var out []string
 	for n := '1'; n <= '9'; n++ {
@@ -141,7 +133,7 @@ var keycaps = func() []string {
 	return append(out, string(rune(0x1F51F)), string(rune(0x1F170))+selector, string(rune(0x1F171))+selector)
 }()
 
-// The place among the choices a keycap emoji stands for, false for any other emoji
+// keycapOf returns the zero-based option index for a keycap emoji, or false if emoji is not a keycap.
 func keycapOf(emoji string) (int, bool) {
 	emoji = strings.ReplaceAll(emoji, selector, "")
 	for i, keycap := range keycaps {
@@ -152,7 +144,7 @@ func keycapOf(emoji string) (int, bool) {
 	return 0, false
 }
 
-// Sets the emoji under a message of the bot, on an app whose connection marks messages: those it could set
+// seed adds reaction emoji under a bot message on platforms that support reactions, returning the emoji that succeeded.
 func (g *Gateway) seed(ctx context.Context, link *Link, chat Chat, message string, emojis []string) []string {
 	conn, err := link.connection()
 	if err != nil || message == "" {
@@ -165,7 +157,7 @@ func (g *Gateway) seed(ctx context.Context, link *Link, chat Chat, message strin
 	var set []string
 	for _, emoji := range emojis {
 		if err := reactor.React(ctx, chat, message, emoji); err != nil {
-			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("An emoji to answer with could not be set under a message")
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not add reaction option under message")
 			continue
 		}
 		set = append(set, emoji)
@@ -173,7 +165,7 @@ func (g *Gateway) seed(ctx context.Context, link *Link, chat Chat, message strin
 	return set
 }
 
-// Takes the emoji the bot set under a message off again, once what they answered was answered
+// unseed removes bot-added reaction options from message after the prompt is resolved.
 func (g *Gateway) unseed(ctx context.Context, link *Link, chat Chat, message string, emojis []string) {
 	if len(emojis) == 0 {
 		return
@@ -189,7 +181,7 @@ func (g *Gateway) unseed(ctx context.Context, link *Link, chat Chat, message str
 	}
 }
 
-// Keeps how the chat shows the prompt of an approval, so it is closed where it stands once it was answered
+// opened records an approval prompt posted in a chat so it can be edited when resolved.
 func (g *Gateway) opened(r *route, approval Approval, text, message string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -199,8 +191,7 @@ func (g *Gateway) opened(r *route, approval Approval, text, message string) {
 	r.prompts[approval.ID] = &shownPrompt{message: message, text: text, choices: approval.Choices, at: clock()}
 }
 
-// Closes the prompt of the id where the chat shows it, when the chat still shows it open and no answer in this chat is waiting on the
-// agent. When an answer in this chat is waiting on the agent, the settle reason is kept so the prompt closes with it if the agent refuses
+// closed removes buttons and appends the outcome to an open prompt, or defers settlement while an answer is in flight.
 func (g *Gateway) closed(ctx context.Context, link *Link, r *route, id, outcome string) {
 	r.mu.Lock()
 	shown := r.prompts[id]
@@ -218,13 +209,12 @@ func (g *Gateway) closed(ctx context.Context, link *Link, r *route, id, outcome 
 	g.shut(ctx, link, r, shown, outcome)
 }
 
-// shut closes a prompt where the chat shows it, on an app that can edit messages: its buttons are removed and its outcome is added under
-// it, so nobody presses an answer that no longer counts.
+// shut updates a posted prompt message to remove its buttons and show the final outcome.
 func (g *Gateway) shut(ctx context.Context, link *Link, r *route, shown *shownPrompt, outcome string) {
 	if shown == nil || shown.message == "" {
 		return
 	}
-	// The emoji the bot set under it to answer with go
+	// Remove bot-seeded reaction options.
 	g.unseed(ctx, link, r.chat(), shown.message, shown.seeded)
 	conn, err := link.connection()
 	if err != nil {
@@ -241,33 +231,29 @@ func (g *Gateway) shut(ctx context.Context, link *Link, r *route, shown *shownPr
 	r.posting.Lock()
 	defer r.posting.Unlock()
 	chat := r.chat()
-	// The message with the buttons shows the prompt's last part. When the outcome fits after it, so the earlier parts stay as posted, that
-	// message shows its part with the outcome. Otherwise it keeps its part without the buttons, and the outcome goes in a new message, so
-	// none of the prompt is lost.
+	// Append the outcome to the final message chunk if it fits without changing earlier chunks; otherwise post it as a follow-up message.
 	last, extra := before[len(before)-1], link.split(outcome)
 	if len(after) == len(before) && slices.Equal(after[:len(after)-1], before[:len(before)-1]) {
 		last, extra = after[len(after)-1], nil
 	}
 	if err := editor.Edit(ctx, chat, shown.message, Outgoing{Text: last}); err != nil {
-		link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("An answered prompt could not be closed in its chat")
+		link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not update resolved prompt in chat")
 	}
 	for _, part := range extra {
 		if _, err := conn.Send(ctx, chat, Outgoing{Text: part, Silent: true}); err != nil {
-			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("An answered prompt's outcome could not be posted in its chat")
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not post resolved prompt outcome in chat")
 			return
 		}
 	}
 }
 
-// What comes of a pressed answer of an approval prompt: the answer goes to the agent, the prompt is closed saying what was answered and
-// by whom, and the press is answered where the app waits for one, with why when the answer did not count
+// decided forwards a button press on an approval prompt to the agent, updates the prompt message, and acknowledges the press.
 func (g *Gateway) decided(ctx context.Context, link *Link, r *route, agent Agent, session string, message Message, id, choice string) error {
 	g.acknowledge(ctx, link, *message.Press, g.settled(ctx, link, r, agent, session, message.From, id, choice))
 	return nil
 }
 
-// Takes a message that is nothing but a word answering the approval prompt that waits longest in the chat, such as yes or deny, as that
-// answer: true when it was one. A word the prompt has no such answer for, or a chat no prompt waits in, leaves the message to the agent
+// spoken checks whether message is a single approval keyword for the oldest matching pending prompt in the chat.
 func (g *Gateway) spoken(ctx context.Context, link *Link, r *route, agent Agent, message Message) bool {
 	choice, ok := spokenAnswers[strings.ToLower(strings.TrimSpace(message.Text))]
 	if !ok || len(message.Files) > 0 {
@@ -292,11 +278,9 @@ func (g *Gateway) spoken(ctx context.Context, link *Link, r *route, agent Agent,
 	return true
 }
 
-// Gives the agent an answer to the approval prompt of the id and closes the prompt where the chat shows it, saying what was answered
-// and by whom. Why the answer did not count, empty when it did: the prompt waits no more in this chat, such as one of another user's
-// session in a chat that keeps people apart, or the agent would not take the answer, which leaves the prompt open
+// settled submits a chat answer for an approval prompt, updates the prompt message on success, and returns any rejection error text.
 func (g *Gateway) settled(ctx context.Context, link *Link, r *route, agent Agent, session string, from Person, id, choice string) string {
-	// The prompt is this answer's to close from here on, whatever the agent tells of it meanwhile
+	// Mark the prompt as in flight so concurrent settlement events defer closing it.
 	r.mu.Lock()
 	waiting, shown := r.prompted[id], r.prompts[id]
 	if !waiting {

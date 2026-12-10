@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
 )
 
-// The image Modal builds is the one its variable names, and is told as the setting writes it
+// Verify that imageShown preserves unexpanded variable references in the Modal image setting.
 func TestTheImageIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -32,13 +32,13 @@ func TestTheImageIsToldAsWritten(t *testing.T) {
 	}
 	t.Cleanup(func() { cfg.Close() })
 	if image(cfg) != sandbox.Image || imageShown(cfg) != sandbox.Image {
-		t.Fatalf("with no image Modal builds %s, told as %s", image(cfg), imageShown(cfg))
+		t.Fatalf("unexpected default image=%s, shown=%s", image(cfg), imageShown(cfg))
 	}
 	t.Setenv("ICEBATH_TEST_IMAGE", "registry.example/never-shown:1")
 	if err := cfg.Set(modalconfig.Image, "${ICEBATH_TEST_IMAGE}"); err != nil {
 		t.Fatal(err)
 	}
 	if image(cfg) != "registry.example/never-shown:1" || imageShown(cfg) != "${ICEBATH_TEST_IMAGE}" {
-		t.Fatalf("Modal builds %s, told as %s", image(cfg), imageShown(cfg))
+		t.Fatalf("unexpected image=%s, shown=%s", image(cfg), imageShown(cfg))
 	}
 }

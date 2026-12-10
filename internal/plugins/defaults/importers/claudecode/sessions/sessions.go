@@ -1,4 +1,4 @@
-// Conversations of Claude Code on this computer, read from the JSONL files it keeps for each project, for icebath to import
+// Package sessions imports Claude Code conversation transcripts from project JSONL files.
 package sessions
 
 import (
@@ -13,7 +13,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Name an imported conversation keeps as its source
+// Name identifies Claude Code as the source of imported sessions.
 const Name = "claude"
 
 type registrant struct{}
@@ -29,27 +29,25 @@ func (registrant) Importers() []sessions.Importer {
 	return []sessions.Importer{{Name: Name, Title: "Claude Code", Root: root, Files: files, Owns: owns, Parse: parse}}
 }
 
-// Folder of the projects of Claude Code: under the folder CLAUDE_CONFIG_DIR of the profile names, otherwise under .claude in the home
-// folder of the profile
+// root returns the Claude Code projects directory under CLAUDE_CONFIG_DIR or ~/.claude.
 func root(getenv func(string) string) string {
 	return filepath.Join(fsx.ExpandFrom(cmp.Or(strings.TrimSpace(getenv("CLAUDE_CONFIG_DIR")), "~/.claude"), getenv), "projects")
 }
 
-// Session files of every project, one folder deep
+// files returns JSONL transcript paths one directory below root.
 func files(root string) []string {
 	paths, _ := filepath.Glob(filepath.Join(root, "*", "*.jsonl"))
 	return paths
 }
 
-// Whether a path is a session file of Claude Code: inside its projects, in a .claude folder, or a JSONL file whose path names Claude
+// owns reports whether path appears to be a Claude Code session transcript.
 func owns(path, root string) bool {
 	slashed := filepath.ToSlash(path)
 	return fsx.Within(path, root) || strings.Contains(slashed, "/.claude/") ||
 		strings.HasSuffix(slashed, ".jsonl") && strings.Contains(strings.ToLower(slashed), "claude")
 }
 
-// The conversation of a session file: its turns as icebath messages, tool calls, their results and reasoning kept, side chains and the
-// notes Claude Code writes for itself left out
+// parse decodes a Claude Code JSONL transcript, skipping sidechain and meta entries.
 func parse(path string) (*sessions.Imported, error) {
 	objects, modified, err := sessions.Lines(path)
 	if err != nil {
@@ -79,7 +77,7 @@ func parse(path string) (*sessions.Imported, error) {
 	return f, nil
 }
 
-// Messages of one Claude Code message: text and tool calls of a reply, results of tools and the text of a person
+// messages converts a Claude Code message payload into icebath session messages.
 func messages(message map[string]any) []*sessionsv1.Message {
 	role := transport.Text(message["role"])
 	if role != "user" && role != "assistant" {
@@ -124,7 +122,7 @@ func messages(message map[string]any) []*sessionsv1.Message {
 	return out
 }
 
-// Text of a tool result, its parts joined
+// result extracts plain text from a tool_result content string or block array.
 func result(content any) string {
 	if text, ok := content.(string); ok {
 		return text

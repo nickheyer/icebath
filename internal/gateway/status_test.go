@@ -8,22 +8,22 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// How the connection of each app stands is told as the connection has it, with what it waits on the user for
+// Verify platform status reporting, enable/disable listing, and profile-specific hints.
 func TestHowTheChatAppsStand(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	link.Tell("Enter the code 1234 on your phone.")
 	statuses := g.Statuses("default")
 	if len(statuses) != 1 {
-		t.Fatalf("%d chat apps stand", len(statuses))
+		t.Fatalf("status count = %d, want 1", len(statuses))
 	}
 	if s := statuses[0]; s.Platform.Name != "testapp" || !s.Wanted || s.State != Connected || s.Note != "Enter the code 1234 on your phone." || s.Profile != "default" {
-		t.Errorf("the app stands as %+v", s)
+		t.Errorf("status = %+v", s)
 	}
 	link.Tell("")
 	if s := g.Statuses("default")[0]; s.Note != "" {
-		t.Errorf("a connection that needs nothing more still says %q", s.Note)
+		t.Errorf("cleared note = %q, want empty", s.Note)
 	}
-	// An app that is turned off is listed as one the profile does not want, with what a user calls it
+	// Disabled apps appear as unwanted with their display title.
 	type listed struct {
 		title string
 		set   bool
@@ -33,28 +33,28 @@ func TestHowTheChatAppsStand(t *testing.T) {
 		return out
 	}
 	if got := apps(); len(got) != 1 || got[0] != (listed{"Test App", true}) {
-		t.Errorf("the chat apps are listed as %+v", got)
+		t.Errorf("Apps = %+v", got)
 	}
 	if err := cfg.Set(gatewayconfig.Enabled("testapp"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got := apps(); len(got) != 1 || got[0] != (listed{"Test App", false}) {
-		t.Errorf("with the app turned off the chat apps are listed as %+v", got)
+		t.Errorf("Apps after disable = %+v", got)
 	}
 	if s := g.Statuses("default")[0]; s.Wanted {
-		t.Errorf("an app that is turned off stands as %+v", s)
+		t.Errorf("disabled app status = %+v", s)
 	}
-	// What an app says of writing there is the same for every profile unless the app says otherwise
+	// Hints fall back to Hint unless HintOf overrides them per profile.
 	plain := Platform{Hint: "Write plainly."}
 	if plain.Told(cfg) != "Write plainly." {
-		t.Errorf("an app's advice is %q", plain.Told(cfg))
+		t.Errorf("plain hint = %q", plain.Told(cfg))
 	}
-	own := Platform{Hint: "never said", HintOf: func(values *config.Config) string { return "Write as " + values.Profile() + "." }}
+	own := Platform{Hint: "never shown", HintOf: func(values *config.Config) string { return "Write as " + values.Profile() + "." }}
 	if own.Told(cfg) != "Write as default." {
-		t.Errorf("an app's advice for a profile is %q", own.Told(cfg))
+		t.Errorf("profile hint = %q", own.Told(cfg))
 	}
 	if options := g.Options(cfg)(); len(options) != 1 || options[0].Value != "testapp" || options[0].Title != "Test App" {
-		t.Errorf("the chat apps as choices are %+v", options)
+		t.Errorf("Options = %+v", options)
 	}
 }
 

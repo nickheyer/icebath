@@ -1,7 +1,6 @@
 package meet
 
-// Watches the captions of the call and queues each line with its speaker, as alpha's bot did: the region of captions found by alpha's
-// selectors, rows of a speaker and a text, the region's last line when no row reads
+// Observes Meet live captions via MutationObserver and queues speaker/text entries for draining.
 const captionObserverJS = `
 (() => {
   if (window.__icebathMeetInstalled) return true;
@@ -55,16 +54,14 @@ const captionObserverJS = `
 })()
 `
 
-// Turns captions on with the key Meet gives them, as alpha's bot did
+// Enables live captions using Meet's 'c' keyboard shortcut.
 const enableCaptionsJS = "(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', " +
 	"{ key: 'c', code: 'KeyC', keyCode: 67, which: 67, bubbles: true }));return true})()"
 
-// The lines of captions queued since the last drain
+// Drains and returns queued caption entries.
 const drainJS = "window.__icebathMeetDrain ? window.__icebathMeetDrain() : []"
 
-// Where the bot stands in the meeting, read from the page: expired (nobody answered the knock), refused (Meet refused the knock), denied
-// (the host said no, or there is no such meeting), removed, ended, lobby (waiting to be let in), in (let in), empty while the page says
-// nothing of it yet. The words of a refusal and an end are checked before those of the lobby, which some of them leave on the page
+// Inspects DOM text and controls to detect call state: expired, refused, denied, removed, ended, lobby, in, or empty.
 const standingJS = `
 (() => {
   const text = (document.body && document.body.innerText) || '';
@@ -82,8 +79,7 @@ const standingJS = `
 })()
 `
 
-// Answers the notice Meet shows every joiner of a call another notetaker records, its own Join now, never its Leave: true when one was
-// answered
+// Dismisses Meet's notetaker recording notice by clicking "Join now", returning true if clicked.
 const noticeJS = `
 (() => {
   const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'));
@@ -97,7 +93,7 @@ const noticeJS = `
 })()
 `
 
-// Leaves the call: alpha's button, then the other ways Meet offers to leave, a dialog's own last
+// Clicks Meet's leave button or dialog confirmation button.
 const leaveJS = `
 (() => {
   const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -114,7 +110,7 @@ const leaveJS = `
 })()
 `
 
-// Opens the chat panel of the call when it is closed, and marks its composer and send button for the bot's own input: what it found
+// Opens the call chat panel if needed and marks the message input and send button.
 const chatJS = `
 (() => {
   const shown = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden'; };
@@ -147,8 +143,7 @@ const chatJS = `
 })()
 `
 
-// The microphone of the page as a voice the bot feeds, put in before Meet's own scripts run: a stream of WebAudio that carries silence
-// until the bot plays speech into it, PCM pieces as they stream or whole clips, stopped at once when a user speaks over it
+// Injects a WebAudio MediaStream microphone override before page load to stream bot speech.
 const voiceJS = `
 (() => {
   if (window.__icebathVoice) return;
@@ -226,8 +221,7 @@ const voiceJS = `
 })();
 `
 
-// Finds the first element a locator names, by CSS or by its role and accessible name as alpha's resolver did, and runs one step on it:
-// count, visible, point (where to click once it can be clicked) or fill (focused and selected for the text to go in)
+// Resolves an element by CSS or ARIA role/name and performs count, visible, point, or fill.
 const locatorJS = `(spec, op) => {
   const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const styleHidden = (el) => { const st = getComputedStyle(el); return st.visibility === 'hidden' || st.visibility === 'collapse'; };
@@ -292,5 +286,5 @@ const locatorJS = `(spec, op) => {
   return {ok: false, reason: 'unknown op ' + op};
 }`
 
-// The browser the bot drives says it is an ordinary Chrome, as alpha's did
+// Standard Chrome user-agent string used for Meet sessions.
 const userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"

@@ -16,19 +16,19 @@ import (
 	"strings"
 )
 
-// Where the releases of icebath are published
+// Repository is the upstream GitHub URL for icebath releases.
 const Repository = "https://github.com/nickheyer/icebath"
 
-// Asset of every release listing the sha256 and the name of each other asset, two spaces between
+// Checksums is the release asset filename containing SHA-256 digests.
 const Checksums = "checksums.txt"
 
-// Most bytes a program in a release archive may have, so a broken archive can't fill the disk
+// Maximum extracted binary size (1 GiB) to guard against corrupt archives.
 const programLimit = 1 << 30
 
-// Line of a checksums file: the digest, then the name, a star before it for a file read as bytes
+// Pattern matching a SHA-256 checksum line.
 var checksumLine = regexp.MustCompile(`^([0-9a-fA-F]{64})\s+\*?(\S.*)$`)
 
-// Name of the release archive of a version for an OS and architecture: icebath_1.4.2_linux_amd64.tar.gz, a zip on Windows
+// Archive returns the release archive filename for version, goos, and goarch.
 func Archive(version, goos, goarch string) string {
 	name := "icebath_" + strings.TrimPrefix(version, "v") + "_" + goos + "_" + goarch
 	if goos == "windows" {
@@ -37,7 +37,7 @@ func Archive(version, goos, goarch string) string {
 	return name + ".tar.gz"
 }
 
-// File name of the program on the OS
+// ProgramName returns the executable filename for goos.
 func ProgramName(goos string) string {
 	if goos == "windows" {
 		return "icebath.exe"
@@ -45,10 +45,10 @@ func ProgramName(goos string) string {
 	return "icebath"
 }
 
-// Name of a release archive of any OS and architecture, and the version it holds
+// Pattern extracting the version from a release archive filename.
 var archiveName = regexp.MustCompile(`^icebath_([0-9][^_]*)_[a-z0-9]+_[a-z0-9]+\.(?:tar\.gz|zip)$`)
 
-// Versions the release archives a checksums file lists hold, each once in the order first listed: one for the checksums of one release
+// Versions extracts unique release versions listed in checksums file body in order of appearance.
 func Versions(body []byte) []string {
 	var out []string
 	scanner := bufio.NewScanner(strings.NewReader(string(body)))
@@ -64,7 +64,7 @@ func Versions(body []byte) []string {
 	return out
 }
 
-// sha256 a checksums file gives the name, in lower case. Empty when it lists no such name
+// ChecksumOf returns the lowercase SHA-256 digest for name from checksums file body, or empty if absent.
 func ChecksumOf(body []byte, name string) string {
 	scanner := bufio.NewScanner(strings.NewReader(string(body)))
 	for scanner.Scan() {
@@ -75,12 +75,11 @@ func ChecksumOf(body []byte, name string) string {
 	return ""
 }
 
-// Unpacks the program of a release archive for the OS into the folder, the archive's other files left in it: the program at the archive's
-// root or inside its one top folder, a regular file and nothing else. The path of the program unpacked
+// Unpack extracts the icebath binary from archive into dir for goos and returns the extracted path.
 func Unpack(archive, dir, goos string) (string, error) {
 	name := ProgramName(goos)
 	dest := filepath.Join(dir, name)
-	// Whether a member of the archive is the program
+	// Match the target binary at archive root or one directory deep.
 	wanted := func(member string) bool {
 		member = strings.TrimPrefix(path.Clean(strings.ReplaceAll(member, `\`, "/")), "./")
 		parts := strings.Split(member, "/")
@@ -95,10 +94,10 @@ func Unpack(archive, dir, goos string) (string, error) {
 	}
 	if err != nil {
 		os.Remove(dest)
-		return "", fmt.Errorf("The release archive %s could not be unpacked: %w", filepath.Base(archive), err)
+		return "", fmt.Errorf("Failed to unpack release archive %s: %w", filepath.Base(archive), err)
 	}
 	if !found {
-		return "", fmt.Errorf("The release archive %s has no %s.", filepath.Base(archive), name)
+		return "", fmt.Errorf("Release archive %s does not contain %s.", filepath.Base(archive), name)
 	}
 	if err := os.Chmod(dest, 0o755); err != nil {
 		return "", err
@@ -106,7 +105,7 @@ func Unpack(archive, dir, goos string) (string, error) {
 	return dest, nil
 }
 
-// Writes the first member of a gzipped tarball the test wants to dest. Whether one was found
+// unpackTar extracts the first matching regular file from a .tar.gz archive to dest.
 func unpackTar(archive, dest string, wanted func(string) bool) (bool, error) {
 	in, err := os.Open(archive)
 	if err != nil {
@@ -131,13 +130,13 @@ func unpackTar(archive, dest string, wanted func(string) bool) (bool, error) {
 			continue
 		}
 		if header.Typeflag != tar.TypeReg {
-			return false, fmt.Errorf("its %s is not a regular file", header.Name)
+			return false, fmt.Errorf("%s is not a regular file", header.Name)
 		}
 		return true, writeLimited(dest, tr)
 	}
 }
 
-// Writes the first member of a zip the test wants to dest. Whether one was found
+// unpackZip extracts the first matching regular file from a .zip archive to dest.
 func unpackZip(archive, dest string, wanted func(string) bool) (bool, error) {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
@@ -149,7 +148,7 @@ func unpackZip(archive, dest string, wanted func(string) bool) (bool, error) {
 			continue
 		}
 		if !member.Mode().IsRegular() {
-			return false, fmt.Errorf("its %s is not a regular file", member.Name)
+			return false, fmt.Errorf("%s is not a regular file", member.Name)
 		}
 		r, err := member.Open()
 		if err != nil {
@@ -162,7 +161,7 @@ func unpackZip(archive, dest string, wanted func(string) bool) (bool, error) {
 	return false, nil
 }
 
-// Writes what the reader gives to a new file at dest, flushed, refusing more than a program may have
+// writeLimited copies up to programLimit bytes from r to dest and syncs to disk.
 func writeLimited(dest string, r io.Reader) error {
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
 	if err != nil {
@@ -170,7 +169,7 @@ func writeLimited(dest string, r io.Reader) error {
 	}
 	n, err := io.Copy(out, io.LimitReader(r, programLimit+1))
 	if err == nil && n > programLimit {
-		err = errors.New("its program is larger than any icebath program")
+		err = errors.New("binary exceeds maximum allowed size")
 	}
 	if err == nil {
 		err = out.Sync()

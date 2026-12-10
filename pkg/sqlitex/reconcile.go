@@ -12,8 +12,7 @@ import (
 	"modernc.org/sqlite"
 )
 
-// What reconciling a database with its schema takes: the tables it lacks, which the store's DDL makes. The columns added, as table.column;
-// the objects dropped for that DDL to make again
+// Plan describes the changes needed to reconcile a database with its target schema.
 type Plan struct {
 	Missing []string
 	Added   []string
@@ -21,17 +20,16 @@ type Plan struct {
 	adds    []string
 }
 
-// Why a database is not of its schema and can't be made so in place
+// Mismatch reports why a database schema is incompatible with the expected schema and cannot be migrated in place.
 type Mismatch struct {
 	Reasons []string
 }
 
 func (m *Mismatch) Error() string {
-	return "The database has another layout, because " + strings.Join(m.Reasons, ", and ") + "."
+	return "Database schema is incompatible because " + strings.Join(m.Reasons, ", and ") + "."
 }
 
-// What reconciling the database the querier reaches with the schema takes, changing nothing: a *Mismatch saying why when it is not of the
-// schema and can't be made so in place
+// Inspect compares the schema in q against want without modifying the database, returning *Mismatch if incompatible.
 func Inspect(ctx context.Context, q Querier, want *Schema) (Plan, error) {
 	have, err := Read(ctx, q)
 	if err != nil {
@@ -44,10 +42,8 @@ func Inspect(ctx context.Context, q Querier, want *Schema) (Plan, error) {
 	return p, err
 }
 
-// Brings the database the transaction writes to into the shape of the schema where SQLite can do it in place: the columns it lacks are
-// added as declared, and its views, triggers, indexes and virtual tables whose statement differs from the declared one, or that the schema
-// does not declare, are dropped for the store's DDL to make again. Tables it lacks are left to that DDL too. A database that is not of the
-// schema gets a *Mismatch, and the caller rolls the transaction back
+// Reconcile migrates tx toward want in place by adding compatible columns and dropping obsolete or modified non-table objects so DDL can recreate them.
+// Missing tables are left for the caller's DDL; incompatible schemas return *Mismatch so the caller can roll back.
 func Reconcile(ctx context.Context, tx Querier, want *Schema) (Plan, error) {
 	p, err := Inspect(ctx, tx, want)
 	if err != nil {
@@ -56,7 +52,7 @@ func Reconcile(ctx context.Context, tx Querier, want *Schema) (Plan, error) {
 	for i, statement := range p.adds {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			if refused(err) {
-				return p, &Mismatch{Reasons: []string{"the column " + p.Added[i] + " can't be added: " + strings.TrimSuffix(err.Error(), ".")}}
+				return p, &Mismatch{Reasons: []string{"column " + p.Added[i] + " cannot be added: " + strings.TrimSuffix(err.Error(), ".")}}
 			}
 			return p, err
 		}
@@ -73,7 +69,7 @@ func Reconcile(ctx context.Context, tx Querier, want *Schema) (Plan, error) {
 	return p, nil
 }
 
-// Whether SQLite turned a statement down for what it says rather than for the state of the file
+// refused reports whether SQLite rejected a statement due to SQL semantics or constraints (SQLITE_ERROR or SQLITE_CONSTRAINT).
 func refused(err error) bool {
 	var problem *sqlite.Error
 	if !errors.As(err, &problem) {
@@ -83,13 +79,13 @@ func refused(err error) bool {
 	return code == 1 || code == 19
 }
 
-// What reconciling the database with the schema takes, and why it can't be done in place
+// plan computes the migration Plan and incompatibility reasons between have and want.
 func (want *Schema) plan(ctx context.Context, q Querier, have *Schema) (Plan, []string, error) {
 	var p Plan
 	var reasons []string
 	shared := false
 	for _, name := range slices.Sorted(maps.Keys(want.Tables)) {
-		// A view, trigger, index or virtual table where a table goes holds nothing of its own
+		// Drop any non-table object colliding with an expected table name.
 		if o, ok := have.Objects[name]; ok {
 			p.Dropped = append(p.Dropped, o)
 		}
@@ -106,12 +102,12 @@ func (want *Schema) plan(ctx context.Context, q Querier, have *Schema) (Plan, []
 		reasons = append(reasons, why...)
 	}
 	if !shared && len(have.Tables) > 0 && len(want.Tables) > 0 {
-		reasons = append(reasons, "it holds other tables and none of those it should")
+		reasons = append(reasons, "it contains unrelated tables and none of the expected tables")
 	}
 	for _, name := range slices.Sorted(maps.Keys(want.Objects)) {
 		w := want.Objects[name]
 		if _, ok := have.Tables[name]; ok {
-			reasons = append(reasons, "the table "+name+" exists where the "+noun(w.Type)+" with that name belongs")
+			reasons = append(reasons, "table "+name+" conflicts with expected "+noun(w.Type))
 			continue
 		}
 		if h, ok := have.Objects[name]; ok && (h.Type != w.Type || Normalize(h.SQL) != Normalize(w.SQL)) {
@@ -125,7 +121,7 @@ func (want *Schema) plan(ctx context.Context, q Querier, have *Schema) (Plan, []
 			p.Dropped = append(p.Dropped, h)
 		}
 	}
-	// Triggers go first, as they may use the views and tables dropped after them
+	// Drop triggers first because they may reference views or tables dropped later.
 	rank := map[string]int{Trigger: 0, View: 1, Index: 2, Virtual: 3}
 	slices.SortStableFunc(p.Dropped, func(a, b Object) int { return cmp.Compare(rank[a.Type], rank[b.Type]) })
 	return p, reasons, nil
@@ -138,22 +134,22 @@ func noun(kind string) string {
 	return kind
 }
 
-// Why the table the database has can't replace the declared one, the columns it lacks and SQLite can add planned
+// compare compares target table w against existing table h, appending addable columns to p and returning any incompatibility reasons.
 func (w *Table) compare(ctx context.Context, q Querier, h *Table, p *Plan) ([]string, error) {
 	var why []string
 	say := func(format string, args ...any) { why = append(why, fmt.Sprintf(format, args...)) }
 	if w.WithoutRowid != h.WithoutRowid || w.Strict != h.Strict {
-		say("the table %s stores its rows another way", w.Name)
+		say("table %s uses different row storage options", w.Name)
 	}
 	if !slices.Equal(w.Key, h.Key) {
-		say("the table %s is keyed by other columns", w.Name)
+		say("table %s has a different primary key", w.Name)
 	}
 	if !slices.Equal(w.Unique, h.Unique) {
-		say("the table %s keeps other columns unique", w.Name)
+		say("table %s has different UNIQUE constraints", w.Name)
 	}
 	for _, check := range h.Checks {
 		if !slices.Contains(w.Checks, check) {
-			say("the table %s checks its rows by a rule it should not have", w.Name)
+			say("table %s has an unexpected CHECK constraint", w.Name)
 			break
 		}
 	}
@@ -173,7 +169,7 @@ func (w *Table) compare(ctx context.Context, q Querier, h *Table, p *Plan) ([]st
 				p.adds = append(p.adds, "ALTER TABLE "+Quote(w.Name)+" ADD COLUMN "+c.Definition)
 				added = append(added, name)
 			} else {
-				say("the column %s in the table %s is missing and can't be added", c.Name, w.Name)
+				say("column %s in table %s is missing and cannot be added", c.Name, w.Name)
 			}
 			continue
 		}
@@ -182,15 +178,15 @@ func (w *Table) compare(ctx context.Context, q Querier, h *Table, p *Plan) ([]st
 			return nil, err
 		}
 		if reason != "" {
-			say("the column %s in the table %s %s", c.Name, w.Name, reason)
+			say("column %s in table %s %s", c.Name, w.Name, reason)
 		}
 	}
 	for _, hc := range h.Columns {
 		if !declared[strings.ToLower(hc.Name)] && hc.Hidden == 0 && hc.NotNull && hc.Default == "" && hc.Key == 0 {
-			say("the table %s has a column %s that every row must fill", w.Name, hc.Name)
+			say("table %s has an extra NOT NULL column %s without a default", w.Name, hc.Name)
 		}
 	}
-	// Foreign keys of the columns to be added come with them
+	// Inline REFERENCES constraints on newly added columns are created alongside those columns.
 	var links, heldLinks []string
 	for _, link := range w.Foreign {
 		if !allIn(link.From, added) {
@@ -201,15 +197,12 @@ func (w *Table) compare(ctx context.Context, q Querier, h *Table, p *Plan) ([]st
 		heldLinks = append(heldLinks, link.Text)
 	}
 	if !slices.Equal(links, heldLinks) {
-		say("the table %s links to other tables", w.Name)
+		say("table %s has different foreign keys", w.Name)
 	}
 	return why, nil
 }
 
-// Whether ALTER TABLE ADD COLUMN can add the declared column: outside the primary key and every UNIQUE constraint, not generated as stored,
-// with a constant default, a default that is not null when it must be filled, and, when it links to another table, by a REFERENCES of its
-// own definition and with no default. A link the table declares apart from the column, alone or with other columns, can't be added to a
-// table that is there
+// addable reports whether c can be added via ALTER TABLE ADD COLUMN (non-key, non-unique, non-stored-generated, constant/non-null default when required, and inline REFERENCES without default).
 func (w *Table) addable(c Column) bool {
 	name := strings.ToLower(c.Name)
 	switch {
@@ -228,41 +221,40 @@ func (w *Table) addable(c Column) bool {
 	return true
 }
 
-// How the column the database has differs from the declared one in a way the store's statements can't live with, empty when it does not
+// differs returns a short incompatibility phrase if existing column hc differs incompatibly from declared column c.
 func (w *Table) differs(ctx context.Context, q Querier, h *Table, c, hc Column) (string, error) {
 	switch {
 	case w.Strict && !strings.EqualFold(c.Type, hc.Type), affinity(c.Type) != affinity(hc.Type):
-		return "holds another kind of value", nil
+		return "has an incompatible column type", nil
 	case c.Hidden != hc.Hidden:
-		return "is worked out another way", nil
+		return "has a different generated mode", nil
 	case c.Collation != hc.Collation:
-		return "compares text another way", nil
+		return "has a different collation", nil
 	case c.Default != hc.Default:
-		return "has another default", nil
+		return "has a different default value", nil
 	case c.Auto != hc.Auto || w.alias(c) != h.alias(hc):
-		return "is numbered another way", nil
+		return "has different autoincrement behavior", nil
 	case !c.NotNull && hc.NotNull:
-		return "must always be filled", nil
+		return "must allow NULL values", nil
 	case c.NotNull && !hc.NotNull:
 		var empty bool
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+Quote(h.Name)+` WHERE `+Quote(hc.Name)+` IS NULL)`).Scan(&empty); err != nil {
 			return "", err
 		}
 		if empty {
-			return "is left empty in some rows", nil
+			return "contains NULL values", nil
 		}
 	}
 	return "", nil
 }
 
-// Whether the column stands for the rowid: the one column of the primary key of a table with rowids, of the type INTEGER exactly, not
-// declared DESC on its own
+// alias reports whether c is an explicit INTEGER PRIMARY KEY alias for rowid.
 func (w *Table) alias(c Column) bool {
 	return !w.WithoutRowid && len(w.Key) == 1 && w.Key[0] == strings.ToLower(c.Name) && strings.EqualFold(strings.TrimSpace(c.Type), "INTEGER") &&
 		!c.Descending
 }
 
-// Affinity SQLite gives a column of the declared type
+// affinity returns the SQLite type affinity for a declared column type.
 func affinity(declared string) string {
 	t := strings.ToUpper(declared)
 	switch {

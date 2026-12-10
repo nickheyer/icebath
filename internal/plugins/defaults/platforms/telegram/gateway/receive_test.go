@@ -17,7 +17,7 @@ import (
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 )
 
-// answering sets the file path that the fake Bot API gives for every later getFile call
+// answering configures the fake Bot API server's next getFile file_path response.
 func (f *fake) answering(t *testing.T, path string) {
 	t.Helper()
 	result, err := json.Marshal(map[string]string{"file_path": path})
@@ -32,7 +32,7 @@ func (f *fake) answering(t *testing.T, path string) {
 	f.results["getFile"] = string(result)
 }
 
-// fetchAll fetches a file through the connected bot and reads every byte
+// fetchAll downloads a test file via Fetch and returns its contents.
 func fetchAll(conn gateway.Connection) (string, error) {
 	body, err := conn.(gateway.Fetcher).Fetch(context.Background(), gateway.File{ID: "big", Size: 99})
 	if err != nil {
@@ -43,8 +43,7 @@ func fetchAll(conn gateway.Connection) (string, error) {
 	return string(data), err
 }
 
-// A Bot API server on this computer gets its file read from disk only inside the folder named after the token. Every other local path
-// goes to the file address, where the fake Bot API answers with the path it got, so no byte of the local file reaches the bot
+// Verify local Bot API disk reads are restricted to files inside the bot token directory.
 func TestFetchReadsOnlyTheTokenFolder(t *testing.T) {
 	api := &fake{t: t}
 	conn, _, _ := set(t, api, nil)
@@ -70,19 +69,19 @@ func TestFetchReadsOnlyTheTokenFolder(t *testing.T) {
 	} {
 		api.answering(t, path)
 		if got, err := fetchAll(conn); err != nil || got != want {
-			t.Errorf("%s: the bot read %q, %v, want %q", path, got, err, want)
+			t.Errorf("%s: Fetch = %q, %v; want %q", path, got, err, want)
 		}
 	}
 }
 
-// A file address that can't be parsed and a file server that does not answer both give a failure without the token
+// Verify unparseable file paths and unreachable file servers fail without leaking the bot token.
 func TestFetchFailuresHideTheToken(t *testing.T) {
 	api := &fake{t: t}
 	conn, _, _ := set(t, api, nil)
-	// The parser quotes the whole file address when it refuses the address
+	// URL parse errors quote the full request URL.
 	api.answering(t, "photos/%zz.jpg")
 	if _, err := fetchAll(conn); err == nil || strings.Contains(err.Error(), "TOKEN") {
-		t.Errorf("the file address that can't be parsed gave %v", err)
+		t.Errorf("invalid file path error leaked token or succeeded: %v", err)
 	}
 	closed := httptest.NewServer(http.NotFoundHandler())
 	address := closed.URL
@@ -90,14 +89,14 @@ func TestFetchFailuresHideTheToken(t *testing.T) {
 	conn, _, _ = set(t, &fake{t: t}, map[string]any{telegramconfig.FileURL: address + "/file/bot"})
 	_, err := fetchAll(conn)
 	if err == nil || strings.Contains(err.Error(), "TOKEN") {
-		t.Errorf("the file server that does not answer gave %v", err)
+		t.Errorf("unreachable file server error leaked token or succeeded: %v", err)
 	}
 	if _, ok := errors.AsType[*url.Error](err); !ok {
-		t.Errorf("the failure lost the failed request: %#v", err)
+		t.Errorf("error lost *url.Error: %#v", err)
 	}
 }
 
-// A file in the token folder reads its bytes, and a failure to read or close it, which includes the file path, does not show the token
+// Verify onDisk read and close errors scrub the bot token from file paths.
 func TestOnDiskHidesTheToken(t *testing.T) {
 	const token = "123456-disk-SECRET"
 	path := filepath.Join(t.TempDir(), token, "photos", "file_1.jpg")
@@ -113,7 +112,7 @@ func TestOnDiskHidesTheToken(t *testing.T) {
 	}
 	body := onDisk{file: opened, token: token}
 	if data, err := io.ReadAll(body); err != nil || string(data) != "disk bytes" {
-		t.Fatalf("the file read %q, %v", data, err)
+		t.Fatalf("read = %q, %v", data, err)
 	}
 	if err := body.Close(); err != nil {
 		t.Fatal(err)
@@ -121,12 +120,12 @@ func TestOnDiskHidesTheToken(t *testing.T) {
 	_, read := body.Read(make([]byte, 8))
 	for name, err := range map[string]error{"read": read, "close": body.Close()} {
 		if err == nil || strings.Contains(err.Error(), "disk-SECRET") {
-			t.Errorf("a %s after the close gave %v", name, err)
+			t.Errorf("%s after close leaked secret or succeeded: %v", name, err)
 		}
 	}
 }
 
-// served accepts an absolute path with a name after the token folder and no .. part, with either separator
+// Verify served accepts only absolute paths under the token directory with no traversal segments.
 func TestServed(t *testing.T) {
 	root := t.TempDir()
 	sep := string(filepath.Separator)

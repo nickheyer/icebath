@@ -15,8 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
-// The three tools of tool search as the tools host registers them, with a description of tool_search that names no session's tools: a
-// request carries them only as its session's assembly makes them
+// bridging registers the three tool-search bridge tools (tool_search, tool_describe, tool_call) with placeholder descriptions;
+// per-session assembly replaces them with session-specific descriptions.
 type bridging struct {
 	host *Registry
 }
@@ -25,7 +25,7 @@ func (b bridging) Tools() []Def {
 	return b.host.bridges(searchDescription(0, "", toolsearch.None), 5)
 }
 
-// Description of tool_search for that many tools found by search, with the listing of them in the form it took
+// searchDescription builds the tool_search description for count deferred tools and the formatted listing.
 func searchDescription(count int, listing string, form toolsearch.Form) string {
 	description := "Search additional tools that are loaded on demand. "
 	if count > 0 {
@@ -54,10 +54,10 @@ func searchDescription(count int, listing string, form toolsearch.Form) string {
 	return description + "\n\n" + listing
 }
 
-// The three tools of tool search, tool_search with the description given and the number of matches a search returns when none is asked for
+// bridges returns the three tool-search bridge Defs using the given tool_search description and default result limit.
 func (r *Registry) bridges(description string, limit int) []Def {
 	return []Def{{
-		Name: SearchTool, Toolset: SearchTool, Title: "Tool search", About: "Find the tools kept out of the agent's messages", Group: "Tool search",
+		Name: SearchTool, Toolset: SearchTool, Title: "Tool search", About: "Search deferred tools not listed in the prompt", Group: "Tool search",
 		Icon: IconSearch, Search: Listed, Effect: ReadOnly, Parallel: true,
 		Schema: Schema(description, []string{"queries"}, map[string]any{
 			"queries": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
@@ -67,7 +67,7 @@ func (r *Registry) bridges(description string, limit int) []Def {
 		}),
 		Handler: r.searchTool,
 	}, {
-		Name: DescribeTool, Toolset: SearchTool, Title: "Tool schemas", About: "Read how to call tools found by search", Icon: IconRead,
+		Name: DescribeTool, Toolset: SearchTool, Title: "Tool schemas", About: "Load schemas for tools found by search", Icon: IconRead,
 		Search: Listed, Effect: ReadOnly, Parallel: true,
 		Schema: Schema(fmt.Sprintf("Load the full JSON schemas for tools returned by `%s`. ", SearchTool)+
 			fmt.Sprintf("Required before `%s` if a tool's parameters are unknown. ", CallTool)+
@@ -78,10 +78,9 @@ func (r *Registry) bridges(description string, limit int) []Def {
 		Handler: r.describeTool,
 	}, {
 		Name: CallTool, Toolset: SearchTool, Title: "Tool call", About: "Run tools found by search", Search: Listed,
-		// A tool_call of several tools is stored under its own name with the result of each in it, so it stays whole. One of a single tool is
-		// stored under that tool's name and is cut as that tool's results are
+		// Batched tool_call entries are stored under tool_call with all results, while single-tool calls unwrap to that tool's name.
 		Preview: Preview{Whole: true},
-		// A person sees each tool it runs with the arguments that tool shows, so what a tool hides stays hidden behind tool search
+		// Mask sensitive arguments using the target tool's Shown function.
 		Shown: r.shownCalls,
 		Schema: Schema("Invoke deferred tools: `calls` is an array of {name, arguments}, one entry per "+
 			"invocation (batch independent calls, and results come back in order). Arguments match "+
@@ -105,7 +104,7 @@ func (r *Registry) bridges(description string, limit int) []Def {
 	}}
 }
 
-// What tool search found for the session of the env: what its assembly found, otherwise what the tools the env is offered give
+// reach returns the active search scope for env, assembling it from offered tools if not yet populated.
 func (r *Registry) reach(env *Env) *searched {
 	if env.search != nil {
 		return env.search
@@ -116,8 +115,7 @@ func (r *Registry) reach(env *Env) *searched {
 	return fresh.search
 }
 
-// Answers a tool_search: for each query the names of the tools found, at most the limit asked for within its bounds, and once each the
-// source, description and required arguments of every tool found. A query that found nothing is told the sources there are
+// searchTool handles tool_search requests, returning matching tool names, metadata, and available sources for empty queries.
 func (r *Registry) searchTool(_ context.Context, call *Call) string {
 	scope := r.reach(call.Env)
 	queries, refusal := texts(call.Args, "queries", false, toolsearch.MostQueries, "Retry with fewer, more targeted queries.")
@@ -159,7 +157,7 @@ func (r *Registry) searchTool(_ context.Context, call *Call) string {
 	return encoded(jsonx.NewObject("queries", asked, "total_available", catalog.Len(), "results", results, "tools", records))
 }
 
-// What a search result says of one tool it found: where it comes from, its description and the arguments a call must give
+// record builds the search summary entry for a matched tool.
 func record(entry toolsearch.Entry) *jsonx.Object {
 	required := []any{}
 	for _, name := range entry.Required {
@@ -169,8 +167,7 @@ func record(entry toolsearch.Entry) *jsonx.Object {
 		"required", required)
 }
 
-// Answers a tool_describe: the description and parameters of each tool search finds that it names, why it can't for a tool the session
-// reaches otherwise, and the names no tool has
+// describeTool handles tool_describe requests, returning sanitized descriptions and parameter schemas for deferred tools.
 func (r *Registry) describeTool(_ context.Context, call *Call) string {
 	scope := r.reach(call.Env)
 	names, refusal := texts(call.Args, "names", true, toolsearch.MostNames, "Retry with fewer names per call.")
@@ -181,7 +178,7 @@ func (r *Registry) describeTool(_ context.Context, call *Call) string {
 	var missing []any
 	for _, name := range names {
 		if scope.found(name) {
-			// The parameters as a request would send them, sanitized as every tool's are, so a call names the keys it was shown
+			// Sanitize parameters to match the definitions sent to the model.
 			function := scope.deferred[name].For(call.Env)
 			description, _ := function["description"].(string)
 			parameters := schema.Make(function["parameters"]).Parameters
@@ -205,8 +202,7 @@ func (r *Registry) describeTool(_ context.Context, call *Call) string {
 	return encoded(result)
 }
 
-// A list of texts the call's argument holds, a single text read as a list of one, blanks left out and repeats too when dedupe is set; else
-// the error the model reads: none given, or more than most
+// texts extracts a non-empty list of trimmed strings (up to most items) from args[key], accepting a single string or slice.
 func texts(args map[string]any, key string, dedupe bool, most int, hint string) ([]string, string) {
 	var raw []any
 	switch value := args[key].(type) {
@@ -241,12 +237,12 @@ func texts(args map[string]any, key string, dedupe bool, most int, hint string) 
 	return out, ""
 }
 
-// A result of the error the model reads, its text as it is
+// refuse returns a JSON error payload for a bridged tool validation failure.
 func refuse(text string) string {
 	return JSON(map[string]string{"error": text})
 }
 
-// A result as JSON with its keys in the order they were set
+// encoded marshals value to JSON while preserving key insertion order.
 func encoded(value any) string {
 	data, err := jsonx.Encode(value)
 	if err != nil {
@@ -255,18 +251,18 @@ func encoded(value any) string {
 	return string(data)
 }
 
-// One tool a tool_call runs
+// Bridged represents one resolved entry inside a tool_call invocation.
 type Bridged struct {
 	Name string
-	// The tool, and the arguments it is given as a JSON object coerced to its schema
+	// Target tool definition and coerced JSON argument string.
 	Def       Def
 	Arguments string
-	// Why it does not run, a result the model reads. Empty when it runs
+	// Error JSON payload if this entry cannot run, or "" if valid.
 	Refusal string
 }
 
-// What a tool_call of the session of the env runs, read from its arguments as the model wrote them: each tool it names with its arguments,
-// or why that one does not run, checked against the tool's schema before it runs. Else why the call runs nothing, a result the model reads
+// Bridged parses and validates tool_call arguments against the active deferred tools in env.
+// Returns either the per-entry resolutions or a top-level JSON error payload.
 func (r *Registry) Bridged(env *Env, arguments string) ([]Bridged, string) {
 	calls, refusal := toolsearch.Calls(cmp.Or(strings.TrimSpace(arguments), "{}"))
 	if refusal == "" && len(calls) > toolsearch.MostCalls {
@@ -307,8 +303,7 @@ func (r *Registry) Bridged(env *Env, arguments string) ([]Bridged, string) {
 	return out, ""
 }
 
-// Runs each tool a tool_call names through the run given, as a call of it would run, under an id of its own, the results joined in order;
-// the pictures and what is shown of each are the call's
+// bridged executes each valid entry in a tool_call via run and aggregates outputs, media, data use, and display text.
 func (r *Registry) bridged(call *Call, run func(def Def, inner *Call) string) string {
 	raw := call.RawArgs
 	if raw == "" && call.Args != nil {
@@ -340,7 +335,7 @@ func (r *Registry) bridged(call *Call, run func(def Def, inner *Call) string) st
 	return Joined(names, results)
 }
 
-// Id one tool of a tool_call runs under: the call's own for its only tool, the call's with the place of the tool after it otherwise
+// EntryID derives the sub-call ID for entry at in a batch of size total; single-entry batches reuse id unchanged.
 func EntryID(id string, at, of int) string {
 	if of <= 1 || id == "" {
 		return id
@@ -348,7 +343,7 @@ func EntryID(id string, at, of int) string {
 	return id + "." + strconv.Itoa(at+1)
 }
 
-// Results of the tools one tool_call ran, in their order: the only result as it is, otherwise each under a line with its place and its tool
+// Joined formats ordered tool_call results; single-entry batches return the result directly, and multi-entry batches add [i/N] headers.
 func Joined(names, results []string) string {
 	if len(results) == 1 {
 		return results[0]
@@ -363,8 +358,7 @@ func Joined(names, results []string) string {
 	return b.String()
 }
 
-// The tool a call runs and the arguments it gives it, as a user is shown the call and the hooks hear of it: the one tool a tool_call
-// runs and its arguments, any other call as it is
+// Called unwraps a single-entry tool_call into its target tool name and arguments for display and hooks; other calls are returned unchanged.
 func Called(name, arguments string) (string, string) {
 	if name != CallTool {
 		return name, arguments
@@ -376,8 +370,7 @@ func Called(name, arguments string) (string, string) {
 	return calls[0].Name, calls[0].Arguments
 }
 
-// The call as a user is shown it and hears of it: a tool_call of one tool as a call of that tool under the same id and uid, whose Shown
-// is what the tool_call's own Shown gives that tool, any other as it is
+// Shown unwraps a single-entry tool_call into the target ToolCall (preserving ID, UID, and redacted Shown arguments).
 func Shown(call *sessionsv1.ToolCall) *sessionsv1.ToolCall {
 	name, arguments := Called(call.GetName(), call.GetArguments())
 	if name == call.GetName() {
@@ -385,7 +378,7 @@ func Shown(call *sessionsv1.ToolCall) *sessionsv1.ToolCall {
 	}
 	bridged := &sessionsv1.ToolCall{Id: call.GetId(), Name: name, Arguments: arguments, Uid: call.GetUid()}
 	if shown := call.GetShown(); shown != "" {
-		// The shown calls keep the form of the written ones and name the same tool; were they ever not to, nothing of the arguments shows
+		// Fall back to empty arguments if the redacted payload changed tool names unexpectedly.
 		bridged.Shown = "{}"
 		if inner, args := Called(call.GetName(), shown); inner == name {
 			bridged.Shown = args
@@ -394,8 +387,7 @@ func Shown(call *sessionsv1.ToolCall) *sessionsv1.ToolCall {
 	return bridged
 }
 
-// Why the session can't call the tool of the name directly, as the model reads it: one tool search finds, a tool of the search while it
-// is off, one turned off, one that lacks what it needs, one the session is not offered. Empty for a name no tool has
+// Unoffered returns a model-facing explanation if name is registered but cannot be called directly in env, or "" if unknown.
 func (r *Registry) Unoffered(env *Env, name string) string {
 	if scope := env.search; scope != nil && scope.found(name) {
 		return fmt.Sprintf("'%s' is a deferred tool: its schema is not loaded, so it cannot be called directly. The tool was NOT invoked. ", name) +
@@ -416,7 +408,7 @@ func (r *Registry) Unoffered(env *Env, name string) string {
 	return unavailable(name)
 }
 
-// Why a tool the session reaches through tool_call is not one, as the model reads it
+// unbridged explains why a tool cannot be invoked via tool_call.
 func (r *Registry) unbridged(env *Env, scope *searched, name string) string {
 	if _, deferred := scope.deferred[name]; scope.listed[name] || deferred && !scope.on {
 		return fmt.Sprintf("'%s' is a directly-listed tool, not a deferred one. Call it directly instead of via %s.", name, CallTool)
@@ -442,8 +434,7 @@ func (r *Registry) unbridged(env *Env, scope *searched, name string) string {
 		"(e.g. mcp__<server>__{tool}).%s", name, CallTool, SearchTool, hint)
 }
 
-// Why a tool that exists is not the session's, as the model reads it: turned off for the profile, of another profile, lacking what it
-// needs, or running code while the session is offered no tool that runs commands. Empty when none of those holds
+// lacked returns a model-facing reason why def cannot run in env (disabled, wrong profile, missing setup, or withheld code execution), or "".
 func (r *Registry) lacked(env *Env, def Def) string {
 	switch {
 	case disabledSet(env.Config)[def.Name]:
@@ -456,8 +447,7 @@ func (r *Registry) lacked(env *Env, def Def) string {
 		return fmt.Sprintf("'%s' needs setup before it can run (toolset '%s'). The tool was NOT invoked. %s Ask the user to set it up, then retry.",
 			def.Name, def.Toolset, why)
 	}
-	// A tool that runs code is held back while the session is offered no tool that runs commands, by its settings or by what offered it
-	// its tools
+	// Code-execution tools are withheld when the session has no command-execution tool available.
 	if def.Runs == RunsCode {
 		if said := env.withheld[def.Name]; said != "" {
 			return said
@@ -469,24 +459,23 @@ func (r *Registry) lacked(env *Env, def Def) string {
 	return ""
 }
 
-// Why a tool the session is not offered can't be called, as the model reads it
+// unavailable returns a generic model-facing refusal for tools outside the current execution context.
 func unavailable(name string) string {
 	return fmt.Sprintf("'%s' is not available in this execution context. Don't retry it. State the assumption and proceed with the work.", name)
 }
 
-// What tool search did for a session, as the host tells it: tool_search with how many queries it asked and how many found nothing, or
-// tool_call with how many tools it named and how many of them it refused
+// Told reports tool_search query counts or tool_call invocation counts to the host monitoring callback.
 type Told struct {
 	Tool              string
 	Asked, Unanswered int
 }
 
-// Hands what tool search did to a function, such as the monitoring that counts searches, which the host tells as it happens
+// Telling registers a callback to receive tool-search and tool-call usage events.
 func (t *Tools) Telling(tell func(Told)) {
 	t.telling.Store(&tell)
 }
 
-// Tells the function the host was handed what tool search did, when it was handed one
+// tell emits a Told event if a monitoring callback is registered on the root host.
 func (r *Registry) tell(told Told) {
 	root := r.root()
 	if root.host == nil {

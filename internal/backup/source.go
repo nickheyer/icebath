@@ -11,16 +11,16 @@ import (
 	"strings"
 )
 
-// What a backup is read from: an archive, or the folder of a snapshot
+// source abstracts reading members from either a zip archive or a snapshot directory.
 type source interface {
-	// The member of the name
+	// open opens a member by its backup path.
 	open(name string) (io.ReadCloser, error)
-	// Names of every member, the manifest and its signature among them
+	// names lists all entries present in the source, including manifest and signature files.
 	names() []string
 	close() error
 }
 
-// An archive read from its file
+// zipped reads backup members from a zip archive.
 type zipped struct {
 	file  *zip.ReadCloser
 	files map[string]*zip.File
@@ -29,7 +29,7 @@ type zipped struct {
 func (z *zipped) open(name string) (io.ReadCloser, error) {
 	f, ok := z.files[name]
 	if !ok {
-		return nil, fmt.Errorf("The archive has no %s.", name)
+		return nil, fmt.Errorf("Archive does not contain %s.", name)
 	}
 	return f.Open()
 }
@@ -46,19 +46,19 @@ func (z *zipped) close() error {
 	return z.file.Close()
 }
 
-// The folder of a snapshot
+// folder reads backup members from an uncompressed snapshot directory.
 type folder struct {
 	dir string
 }
 
 func (f folder) open(name string) (io.ReadCloser, error) {
 	if !filepath.IsLocal(filepath.FromSlash(name)) {
-		return nil, fmt.Errorf("The snapshot names %s, which lies outside it.", name)
+		return nil, fmt.Errorf("Snapshot path %s escapes the snapshot directory.", name)
 	}
 	return os.Open(filepath.Join(f.dir, filepath.FromSlash(name)))
 }
 
-// Where the member of the name lies in the folder
+// path resolves a relative backup member name inside the snapshot directory.
 func (f folder) path(name string) string {
 	return filepath.Join(f.dir, filepath.FromSlash(name))
 }
@@ -80,11 +80,11 @@ func (folder) close() error {
 	return nil
 }
 
-// The backup at the path: the folder of a snapshot, or an archive
+// openSource opens a backup zip archive or snapshot directory at path.
 func openSource(path string) (source, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("There is no backup at %s.", path)
+		return nil, fmt.Errorf("Backup not found at %s.", path)
 	}
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ func openSource(path string) (source, error) {
 	}
 	file, err := zip.OpenReader(path)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a readable archive: %s.", path, strings.TrimSuffix(err.Error(), "."))
+		return nil, fmt.Errorf("%s is not a valid backup archive: %s.", path, strings.TrimSuffix(err.Error(), "."))
 	}
 	z := &zipped{file: file, files: map[string]*zip.File{}}
 	for _, f := range file.File {
@@ -105,7 +105,7 @@ func openSource(path string) (source, error) {
 	return z, nil
 }
 
-// Reads the whole of a small member, such as the manifest, at most limit bytes
+// readAll reads up to limit bytes from member name, failing if the member exceeds limit.
 func readAll(src source, name string, limit int64) ([]byte, error) {
 	r, err := src.open(name)
 	if err != nil {
@@ -117,19 +117,19 @@ func readAll(src source, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s of the backup is larger than any icebath writes.", name)
+		return nil, fmt.Errorf("Backup member %s exceeds maximum allowed size.", name)
 	}
 	return data, nil
 }
 
-// Largest manifest read, past any a backup of many files holds
+// manifestLimit caps manifest reads at 256 MiB.
 const manifestLimit = 256 << 20
 
-// The manifest of the backup and who signed it. An archive without one is none icebath made
+// read parses and verifies the manifest and optional signature from src.
 func (b *Backup) read(src source) (*Manifest, Signer, error) {
 	data, err := readAll(src, manifestName, manifestLimit)
 	if err != nil {
-		return nil, Unsigned, errors.New("This is not an icebath backup. It has no manifest.")
+		return nil, Unsigned, errors.New("Not an icebath backup: missing manifest.")
 	}
 	signature, err := readAll(src, signatureName, 4096)
 	if err != nil {

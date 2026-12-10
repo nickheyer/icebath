@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-// An answer of server-sent events written as it is made, which stops writing once the reader went
+// Events writes Server-Sent Events (SSE) to an HTTP response until the client disconnects.
 type Events struct {
 	mu      sync.Mutex
 	w       http.ResponseWriter
@@ -16,7 +16,7 @@ type Events struct {
 	gone    bool
 }
 
-// Begins an answer of events: the headers of a stream no proxy holds back, status 200, sent at once
+// NewEvents writes SSE response headers with status 200 and returns an Events stream.
 func NewEvents(w http.ResponseWriter) *Events {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -35,8 +35,7 @@ func (e *Events) flush() {
 	}
 }
 
-// Send sends one event: its name when the name is not empty, and its data, with text sent unchanged and any other value as JSON. It
-// returns false after the reader disconnects
+// Send writes an SSE event (marshaling non-string data as JSON) and returns false once the client disconnects.
 func (e *Events) Send(name string, data any) bool {
 	var body string
 	switch value := data.(type) {
@@ -60,7 +59,7 @@ func (e *Events) Send(name string, data any) bool {
 	return e.write(out.String())
 }
 
-// Says the stream still lives, as a line no reader takes as an event
+// Beat writes an SSE keepalive comment and returns false once the client disconnects.
 func (e *Events) Beat() bool {
 	return e.write(": keepalive\n\n")
 }

@@ -14,19 +14,19 @@ import (
 	"time"
 )
 
-// Where Microsoft publishes the keys its identity platform signs tokens with, which turn over daily
+// KeysAddress is the Microsoft identity platform OpenID JWKS endpoint.
 const KeysAddress = "https://login.microsoftonline.com/common/discovery/v2.0/keys"
 
-// The app of Microsoft Graph's change notifications, which every validation token names as the one that asked for it
+// Publisher is the Microsoft Graph change-notification application ID.
 const Publisher = "0bf30f3b-4a52-48df-9a82-234910c4a086"
 
-// How far the clocks of this computer and Microsoft may differ when a token's times are checked
+// skew is the allowed clock skew when validating token timestamps.
 const skew = 5 * time.Minute
 
-// Signing keys of Microsoft's identity platform, by their key id
+// Keys maps JWKS key IDs to RSA public keys.
 type Keys map[string]*rsa.PublicKey
 
-// The RSA keys of a JSON Web Key Set, as Microsoft publishes them
+// ParseKeys parses RSA public keys from a Microsoft JWKS JSON payload.
 func ParseKeys(data []byte) (Keys, error) {
 	var set struct {
 		Keys []struct {
@@ -37,7 +37,7 @@ func ParseKeys(data []byte) (Keys, error) {
 		} `json:"keys"`
 	}
 	if err := json.Unmarshal(data, &set); err != nil {
-		return nil, fmt.Errorf("Microsoft's signing keys are invalid: %w", err)
+		return nil, fmt.Errorf("invalid Microsoft signing keys: %w", err)
 	}
 	keys := Keys{}
 	for _, key := range set.Keys {
@@ -59,12 +59,12 @@ func ParseKeys(data []byte) (Keys, error) {
 		keys[key.ID] = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: exponent}
 	}
 	if len(keys) == 0 {
-		return nil, errors.New("Microsoft did not publish an RSA signing key")
+		return nil, errors.New("no RSA signing keys found in Microsoft JWKS")
 	}
 	return keys, nil
 }
 
-// Claims of a validation token that its check reads
+// claims contains the JWT claims verified by CheckToken.
 type claims struct {
 	Audience  any     `json:"aud"`
 	Issuer    string  `json:"iss"`
@@ -76,7 +76,7 @@ type claims struct {
 	NotBefore float64 `json:"nbf"`
 }
 
-// The audiences a token names, one or a list
+// audiences returns the token's aud claim values.
 func (c claims) audiences() []string {
 	switch v := c.Audience.(type) {
 	case string:
@@ -93,13 +93,12 @@ func (c claims) audiences() []string {
 	return nil
 }
 
-// Checks a validation token of a batch of rich notifications as Graph asks: signed with RS256 by a key of Microsoft's, within its time, for
-// one of the apps, issued by Microsoft for its tenant (one of the tenants when any is named), and asked for by Graph's change
-// notifications. The tenant it was issued for, or what is wrong with it
+// CheckToken verifies a Graph notification JWT signature, lifetime, audience, Microsoft issuer, tenant, and publisher app, returning the
+// tenant ID.
 func CheckToken(token string, keys Keys, apps, tenants []string, now time.Time) (string, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", errors.New("the validation token is not a JSON web token")
+		return "", errors.New("validation token is not a valid JWT")
 	}
 	var header struct {
 		Algorithm string `json:"alg"`
@@ -107,52 +106,52 @@ func CheckToken(token string, keys Keys, apps, tenants []string, now time.Time) 
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil || json.Unmarshal(raw, &header) != nil {
-		return "", errors.New("the validation token's header is invalid")
+		return "", errors.New("validation token header is invalid")
 	}
 	if header.Algorithm != "RS256" {
-		return "", fmt.Errorf("the validation token is signed with %s, not RS256", header.Algorithm)
+		return "", fmt.Errorf("validation token uses algorithm %s, want RS256", header.Algorithm)
 	}
 	key := keys[header.Key]
 	if key == nil {
-		return "", errors.New("the validation token is signed with a key Microsoft does not publish")
+		return "", errors.New("validation token signed with unknown key")
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return "", errors.New("the validation token's signature is invalid")
+		return "", errors.New("validation token signature is invalid")
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], signature) != nil {
-		return "", errors.New("the signature of the validation token does not match Microsoft's key")
+		return "", errors.New("validation token signature verification failed")
 	}
 	var c claims
 	raw, err = base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || json.Unmarshal(raw, &c) != nil {
-		return "", errors.New("the validation token's claims are invalid")
+		return "", errors.New("validation token claims are invalid")
 	}
 	switch {
 	case c.Expires == 0 || now.After(time.Unix(int64(c.Expires), 0).Add(skew)):
-		return "", errors.New("the validation token has expired")
+		return "", errors.New("validation token has expired")
 	case c.NotBefore != 0 && now.Add(skew).Before(time.Unix(int64(c.NotBefore), 0)):
-		return "", errors.New("the validation token is not valid yet")
+		return "", errors.New("validation token is not valid yet")
 	}
 	if !slices.ContainsFunc(c.audiences(), func(audience string) bool {
 		return slices.ContainsFunc(apps, func(app string) bool { return app != "" && strings.EqualFold(app, audience) })
 	}) {
-		return "", errors.New("the validation token was issued for another app")
+		return "", errors.New("validation token audience does not match configured apps")
 	}
 	tenant := strings.ToLower(strings.TrimSpace(c.Tenant))
 	if tenant == "" || (c.Issuer != "https://sts.windows.net/"+tenant+"/" && c.Issuer != "https://login.microsoftonline.com/"+tenant+"/v2.0") {
-		return "", errors.New("the validation token was not issued by Microsoft for its tenant")
+		return "", errors.New("validation token issuer does not match its tenant")
 	}
 	if len(tenants) > 0 && !slices.ContainsFunc(tenants, func(t string) bool { return strings.EqualFold(strings.TrimSpace(t), tenant) }) {
-		return "", errors.New("the validation token was issued for a tenant that is not in the batch")
+		return "", errors.New("validation token tenant is not in the expected list")
 	}
 	caller := c.Party
 	if c.Version == "1.0" {
 		caller = c.App
 	}
 	if !strings.EqualFold(caller, Publisher) {
-		return "", errors.New("the validation token was not asked for by Microsoft Graph's change notifications")
+		return "", errors.New("validation token was not issued for Microsoft Graph change notifications")
 	}
 	return tenant, nil
 }

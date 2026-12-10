@@ -31,18 +31,16 @@ import (
 )
 
 const (
-	// reread is how often the shown pet's sheet and the profile's hatches are read again, so a pet changed on the server or a hatch started
-	// in another terminal shows here too. The pet's settings are not reread, because the kit follows their changes from every terminal.
+	// reread is the polling interval for syncing pet sheets and active hatches across terminals; settings sync via ConfigService.
 	reread = 30 * time.Second
-	// dozing is the time between two looks at the session while the pet sleeps, and idling the time between two while its box is hidden or
-	// it has no sheet. Neither draws anything until the pet changes.
+	// dozing and idling are the polling intervals while the pet is asleep or hidden.
 	dozing = 600 * time.Millisecond
 	idling = time.Second
-	// heart is how long a heart shows beside the pet's title after a fond message.
+	// heart is how long the heart indicator remains visible after a positive user message.
 	heart = 650 * time.Millisecond
 )
 
-// settings has the pet's settings that the window follows.
+// settings stores the pet configuration values tracked by the companion window.
 type settings struct {
 	on    bool
 	pick  string
@@ -59,59 +57,52 @@ func (s *settings) chosen(value string)  { s.pick = text(value) }
 func (s *settings) size(value string)    { s.scale = pet.Clamp(cast.ToFloat64(held(value))) }
 func (s *settings) width(value string)   { s.cols = max(cast.ToInt(held(value)), 0) }
 
-// drawing takes the Rendering setting's value, automatic when it is empty, so the pet's pictures and the protocol worked out for them
-// always follow the same mode.
+// drawing parses the Rendering setting, defaulting empty values to automatic.
 func (s *settings) drawing(value string) {
 	s.way = cmp.Or(strings.ToLower(text(value)), pictures.Auto)
 }
 
-// sleep takes the Sleep delay setting's value in minutes, and keeps the delay before it when the value is not a valid duration.
+// sleep parses the Sleep delay setting in minutes, retaining the previous value on invalid input.
 func (s *settings) sleep(value string) {
 	if length, ok := config.Length(held(value), time.Minute); ok {
 		s.nap = length
 	}
 }
 
-// held returns a setting's value decoded from YAML.
+// held decodes a YAML-encoded setting value.
 func held(value string) any {
 	var out any
 	yaml.Unmarshal([]byte(value), &out)
 	return out
 }
 
-// text returns a setting's YAML value as trimmed text. It returns "" for an empty value.
+// text decodes a YAML-encoded setting value as trimmed text.
 func text(value string) string {
 	return strings.TrimSpace(cast.ToString(held(value)))
 }
 
-// companion is one terminal's pet beside the focused window: its box, its drawing method and its clock.
+// companion manages the pet widget, rendering protocol, and animation loop for one terminal connection.
 type companion struct {
 	service  petv1connect.PetServiceClient
 	settings configv1connect.ConfigServiceClient
 	kit      *tui.Kit
 	set      settings
-	// name, title and revision describe the pet read last, sheet is its decoded sheet and bounds is the box that every frame fits. The sheet
-	// is nil before one is read and while no pet is installed. counts and rows are the sheet's frames per row and its row names, read with
-	// it off the UI loop for /pet info.
+	// Current pet metadata, decoded sprite sheet, bounding box, and layout counts (decoded off the UI loop for /pet info).
 	name, title, revision string
 	sheet                 *pet.Sheet
 	bounds                image.Rectangle
 	counts                map[string]int
 	rows                  []string
-	// ways is the number of Look frames on the sheet: zero, the sixteen looking directions, or those and the frame facing front. head is
-	// the Look frame the head shows, and -1 while the pet shows its mood's moves.
+	// Total Look frames on the sheet and the active head pose index (-1 when playing mood animations).
 	ways, head int
-	// reading is set while the sheet is read, and polled is when the sheet and the hatches were last read.
+	// True while a sheet fetch is in progress, and timestamp of the last poll.
 	reading bool
 	polled  time.Time
-	// looks has the looks made so far by what each was made for, and making has those being made off the UI loop.
+	// Cached looks keyed by configuration, and looks currently being built off the UI loop.
 	looks  map[lookKey]*look
 	making map[lookKey]bool
-	// proto is the looks' protocol. shown is the look in the box, state its mood, frame its frame, and posed whether
-	// shown is a head pose. A shown look made for an older key stays in the box until its replacement is made, so the box never empties or
-	// jumps while a look is made. version moves each time the box's rows change: another look or state, the title, the heart, the sleeping
-	// mark, and every text-block look's frame. A kitty or positional look's frame moves only its picture, which the kit writes
-	// without drawing the window again. reported has the name, method and protocol that report last compared.
+	// Active rendering state and current look. An existing look remains displayed until its replacement is ready; text-block frames
+	// increment version to trigger a redraw, while graphics-protocol frames update pixels directly.
 	proto    gfx.Protocol
 	state    pet.State
 	frame    int
@@ -122,39 +113,35 @@ type companion struct {
 		name, way string
 		proto     gfx.Protocol
 	}
-	// card is the focused session window, and seat is the screen cell where that window last drew the rows beside it, which looking.go
-	// works out where the pet looks from. owed is set from a request to draw the window until the window is drawn, so a window that is not
-	// drawn, such as one on another workspace or behind a zoomed window, stops the pet's frames.
+	// Focused session card, last rendered anchor cell for head tracking, and pending redraw flag.
 	card wm.Card
 	seat struct {
 		x, y int
 		ok   bool
 	}
 	owed bool
-	// gen is the clock's generation: an older generation's clock stops at its next beat.
+	// Clock generation counter; older timer callbacks exit when incremented.
 	gen int
-	// since is when the window started showing the pet, and hearts is set while the heart shows. fond.said is when the user sent the last
-	// message read, and fond.found reports that the message was fond.
+	// Timestamp when the companion appeared, heart indicator state, and last checked user message.
 	since  time.Time
 	hearts bool
 	fond   struct {
 		said  time.Time
 		found bool
 	}
-	// told is what the server was last told about how the pet is drawn.
+	// Last rendering capability string sent to the server.
 	told string
-	// boxed and hatchBoxed cache the pet's box and the hatch box as last drawn, with their version and style.
+	// Cached rendered boxes for the pet and active hatch.
 	boxed, hatchBoxed struct {
 		ok      bool
 		version uint64
 		style   theme.ID
 		rows    []string
 	}
-	// hatch is the followed hatch, with its box above the pet's box, and pages has the open Hatch pages showing it.
+	// Active hatch tracker and open Hatch page subscribers.
 	hatch watching
 	pages map[*hatchPage]bool
-	// inset is where the pet's box was last laid among the rows beside the window: its columns in from the widest row, its rows down from
-	// the first, under the hatch box and the gap, and whether it was laid at all.
+	// Last layout offset and visibility of the pet box beside the transcript.
 	inset struct {
 		x, y  int
 		shown bool
@@ -167,20 +154,19 @@ func newCompanion(conn *connect.Client) *companion {
 		set: settings{scale: pet.DefaultScale, way: pictures.Auto, nap: petconfig.DefaultSleep, look: true}}
 }
 
-// start takes the kit as the app starts, acts on the settings and follows the profile's running hatch.
+// start initializes the companion and begins polling settings and hatches.
 func (c *companion) start(kit *tui.Kit) tea.Cmd {
 	c.kit, c.since, c.polled = kit, time.Now(), time.Now()
 	return tea.Batch(c.changed(), c.hatches())
 }
 
-// changed acts on the pet's settings after one of them changed: it puts the pet away, or reads the chosen pet's sheet, and
-// restarts the clock at once, so a pet turned on, resized or drawn another way shows without waiting for the next beat.
+// changed applies updated pet settings immediately, hiding the pet or reloading its sheet and resetting the clock.
 func (c *companion) changed() tea.Cmd {
 	if c.kit == nil {
 		return nil
 	}
 	c.version++
-	// A changed setting changes the drawing report, so the next step sends it again
+	// Clear reported capabilities so the next step sends an updated report.
 	c.reported.name, c.reported.way = "", ""
 	var cmds []tea.Cmd
 	if c.off() {
@@ -193,8 +179,7 @@ func (c *companion) changed() tea.Cmd {
 	return tea.Batch(append(cmds, c.tick(c.gen))...)
 }
 
-// load reads the chosen pet's sheet off the UI loop, its bytes only when they changed, and decodes it there with the bounds and counts
-// that the window needs. The look in the box stays until the new sheet's first look is made.
+// load fetches and decodes the selected pet sheet off the UI loop if the revision changed.
 func (c *companion) load() tea.Cmd {
 	if c.reading {
 		return nil
@@ -228,7 +213,7 @@ func (c *companion) load() tea.Cmd {
 			about := response.GetPet()
 			renamed := about.GetTitle() != c.title
 			c.name, c.title = about.GetName(), about.GetTitle()
-			// A pet chosen while this one was read is read next
+			// Reload if the selected pet changed while this fetch was in flight.
 			var again tea.Cmd
 			if c.set.pick != "" && c.set.pick != c.name && !c.off() {
 				again = c.load()
@@ -247,19 +232,17 @@ func (c *companion) load() tea.Cmd {
 	})
 }
 
-// off reports whether the pet is put away or set to draw with no method at all.
+// off reports whether the pet is disabled or rendering is set to Off.
 func (c *companion) off() bool { return !c.set.on || c.set.way == pictures.Off }
 
-// forget drops the pet read last, because no pet is installed.
+// forget clears the cached pet when no pet is installed.
 func (c *companion) forget() tea.Cmd {
 	c.drop()
 	c.name, c.title, c.revision, c.sheet, c.counts, c.rows = "", "", "", nil, nil, nil
 	return c.touch()
 }
 
-// tick is one clock beat: it takes the focused session window, reads the sheet and the hatches again every reread, moves the pet
-// on one frame and sets the next beat. A pet that moves beats every pet.Frame. A sleeping pet, a hidden box and a pet without a sheet beat
-// slower and draw nothing until they change, and a pet put away beats only to read the hatches.
+// tick advances one animation beat, polling sheets and hatches periodically and pacing beats by visibility and sleep state.
 func (c *companion) tick(gen int) tea.Cmd {
 	if gen != c.gen {
 		return nil
@@ -277,7 +260,7 @@ func (c *companion) tick(gen int) tea.Cmd {
 			cmds = append(cmds, c.load())
 		}
 	}
-	// The pace is read before the pet moves, because a move asks for the window to be drawn
+	// Compute wait duration before stepping, since stepping may schedule a redraw.
 	wait := reread
 	if !c.off() {
 		vis := c.visible()
@@ -296,9 +279,7 @@ func (c *companion) tick(gen int) tea.Cmd {
 	return tea.Batch(append(cmds, tui.After(c.kit.Env.Ctx, wait, func() tea.Cmd { return c.tick(gen) }))...)
 }
 
-// visible reports whether the pet's box is on the screen: the window laid the box beside its transcript the last time it was drawn, no
-// overlay covers the stage, the window is open on the active workspace and neither behind a zoomed window nor a hidden tab, and it was
-// drawn since the pet last asked for that.
+// visible reports whether the pet box is currently visible on the active workspace without overlays or occlusion.
 func (c *companion) visible() bool {
 	if !c.inset.shown || c.owed || c.kit.WM.HasOverlay() {
 		return false
@@ -307,8 +288,7 @@ func (c *companion) visible() bool {
 	return holder != nil && ws == c.kit.WM.Active() && !c.kit.WM.Covered(c.card)
 }
 
-// protocol returns the protocol that the kit picks for the pet's Rendering setting: the requested protocol when the terminal draws it,
-// the terminal's best protocol for automatic, and None for text blocks.
+// protocol returns the graphics protocol selected for the current Rendering setting.
 func (c *companion) protocol() gfx.Protocol {
 	if c.set.way == pictures.Off {
 		return gfx.None
@@ -316,11 +296,7 @@ func (c *companion) protocol() gfx.Protocol {
 	return c.kit.Env.Graphics.Pick(c.set.way).Protocol
 }
 
-// step moves the pet on: it works out the state the session puts it in, asks for that state's look and the head pose, and with advance
-// set moves the look in the box on one frame. A look still being made leaves the box unchanged, so the box keeps its size and its state
-// until the new look is ready, and one look's frame numbers never index another look. Only the clock's beat advances, so one beat moves
-// the pet one frame, and only a visible box moves. The window is drawn again only when the box's rows changed, which a kitty
-// or positional look never does: such a frame costs only the picture's own bytes.
+// step updates the pet's mood, head pose, and animation frame, building missing looks asynchronously.
 func (c *companion) step(advance bool) tea.Cmd {
 	c.proto = c.protocol()
 	var cmds []tea.Cmd
@@ -352,7 +328,7 @@ func (c *companion) step(advance bool) tea.Cmd {
 	}
 	switch {
 	case moved == nil:
-		// The look shown keeps moving until the new state's look is made
+		// Keep animating the current look until the new state's look finishes building.
 		if advance {
 			c.advance()
 		}
@@ -375,8 +351,7 @@ func (c *companion) step(advance bool) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// advance moves the look in the box on one frame, around to the first after the last. Only a text-block frame changes the box's rows and
-// draws the window again. A head pose stays still, a single-frame look has nothing to move, and a hidden box costs nothing.
+// advance increments the animation frame and triggers a redraw only when text-block rows changed.
 func (c *companion) advance() {
 	if c.posed || c.shown.count() < 2 || !c.visible() {
 		return
@@ -387,7 +362,7 @@ func (c *companion) advance() {
 	}
 }
 
-// display puts the look in the box at the frame, for the state, and closes the look it replaces when no key keeps that look any more.
+// display switches the active look and closes the replaced one if no longer cached.
 func (c *companion) display(l *look, state pet.State, frame int, posed bool) {
 	if old := c.shown; old != nil && old != l && !c.kept(old) {
 		old.close()
@@ -397,7 +372,7 @@ func (c *companion) display(l *look, state pet.State, frame int, posed bool) {
 	c.version++
 }
 
-// kept reports whether the look is among the looks kept for the current key.
+// kept reports whether l is still referenced in the looks cache.
 func (c *companion) kept(l *look) bool {
 	for _, made := range c.looks {
 		if made == l {
@@ -407,7 +382,7 @@ func (c *companion) kept(l *look) bool {
 	return false
 }
 
-// activity returns the session's activity in the window beside the pet. It reports false when the window does not report one.
+// activity returns the focused window's session activity, or false if unavailable.
 func (c *companion) activity() (tui.Activity, bool) {
 	doing, ok := c.card.(tui.Doing)
 	if !ok {
@@ -416,8 +391,7 @@ func (c *companion) activity() (tui.Activity, bool) {
 	return doing.Doing(), true
 }
 
-// signals returns the signals that move the pet, read from the session's activity: what the session does, and whether the user's
-// last message to it was fond.
+// signals converts session activity and message sentiment into pet.Signals.
 func (c *companion) signals(now time.Time, a tui.Activity, doing bool) pet.Signals {
 	if !doing {
 		return pet.Signals{Last: c.since}
@@ -436,16 +410,14 @@ func (c *companion) signals(now time.Time, a tui.Activity, doing bool) pet.Signa
 	return s
 }
 
-// key returns the key for the state's look with the current sheet, settings and terminal.
+// key builds the cache key for state under the current sheet, settings, and terminal.
 func (c *companion) key(state pet.State) lookKey {
 	key := lookKey{revision: c.revision, state: state, proto: c.proto, scale: c.set.scale, width: c.set.cols}
 	key.cw, key.ch = c.kit.Env.Graphics.Cell()
 	return key
 }
 
-// lookFor returns the state's look for the current key, and nil while it is made off the UI loop. Looks made for an older key are
-// closed, except the one in the box, which stays until show replaces it. A look made for a key that changed while it was made is closed
-// as it arrives.
+// lookFor returns the cached look for state, or starts building it asynchronously and evicts stale cache entries.
 func (c *companion) lookFor(state pet.State) (*look, tea.Cmd) {
 	key := c.key(state)
 	for made, l := range c.looks {
@@ -478,7 +450,7 @@ func (c *companion) lookFor(state pet.State) (*look, tea.Cmd) {
 	})
 }
 
-// drop closes every look and empties the box, because the pet was put away or is gone.
+// drop closes all cached looks and clears the displayed box.
 func (c *companion) drop() {
 	if c.shown != nil && !c.kept(c.shown) {
 		c.shown.close()
@@ -491,8 +463,7 @@ func (c *companion) drop() {
 	c.version++
 }
 
-// holder returns the card that the window manager places for the session window, the window itself or the tabs it is in, and its
-// workspace. It returns nil when the window closed.
+// holder returns the window manager card (or enclosing tab container) and workspace for the focused session.
 func (c *companion) holder() (wm.Card, *wm.Workspace) {
 	if c.card == nil {
 		return nil, nil
@@ -511,12 +482,12 @@ func (c *companion) holder() (wm.Card, *wm.Workspace) {
 	return nil, nil
 }
 
-// inside reports whether the first box lies inside the second.
+// inside reports whether box a fits completely within box b.
 func inside(a, b wm.Box) bool {
 	return a.X >= b.X && a.Y >= b.Y && a.X+a.W <= b.X+b.W && a.Y+a.H <= b.Y+b.H
 }
 
-// touch draws the session window beside the pet again.
+// touch requests a redraw of the focused session window.
 func (c *companion) touch() tea.Cmd {
 	if holder, _ := c.holder(); holder != nil {
 		c.owed = true
@@ -525,7 +496,7 @@ func (c *companion) touch() tea.Cmd {
 	return nil
 }
 
-// report tells the server how this terminal draws the pet, once that changed, for the doctor and the status report.
+// report sends terminal rendering capabilities to the server when changed.
 func (c *companion) report() tea.Cmd {
 	if c.name == "" {
 		return nil
@@ -557,8 +528,7 @@ func (c *companion) report() tea.Cmd {
 	})
 }
 
-// Seated takes the screen cell where the focused window drew the rows beside its transcript, or that it did not draw them, each time the
-// window is drawn.
+// Seated records the anchor cell where the focused window last rendered the companion rows.
 func (c *companion) Seated(x, y int, shown bool) {
 	c.seat.x, c.seat.y, c.seat.ok = x, y, shown
 	c.owed = false
@@ -567,9 +537,7 @@ func (c *companion) Seated(x, y int, shown bool) {
 	}
 }
 
-// Rows returns the rows beside the focused window's transcript: the hatch box while a hatch runs, then space.Gap blank rows, then
-// the pet's box. The pet's box gives way whole when the stack does not fit beside the transcript, and the plain style does not show the pet, because
-// that style never draws pictures. Where the pet's box lies in the stack is kept for working out where the pet looks.
+// Rows returns the hatch and pet boxes rendered beside the focused transcript, omitting the pet box if it overflows.
 func (c *companion) Rows(place string, width, rows int, t theme.Theme) []string {
 	if place != toolsapp.Beside {
 		return nil
@@ -585,7 +553,7 @@ func (c *companion) Rows(place string, width, rows int, t theme.Theme) []string 
 	return stack
 }
 
-// widest returns the widest row's columns.
+// widest returns the maximum display width across rows.
 func widest(rows []string) int {
 	cols := 0
 	for _, row := range rows {
@@ -594,8 +562,7 @@ func widest(rows []string) int {
 	return cols
 }
 
-// fitting returns the stack beside a transcript with the width and rows: the kept boxes, then space.Gap blank rows and the boxes that may
-// give way. When the whole stack does not fit, the boxes that may give way are left out whole and the kept boxes stay.
+// fitting appends boxes below kept with a gap, returning only kept if the combined block does not fit.
 func fitting(boxes, kept []string, width, rows int) []string {
 	stack := slices.Clone(kept)
 	if len(stack) > 0 && len(boxes) > 0 {
@@ -608,8 +575,7 @@ func fitting(boxes, kept []string, width, rows int) []string {
 	return stack
 }
 
-// Version returns the count that moves each time the boxes beside the transcript change, pictures that the terminal finished laying out
-// included.
+// Version returns a monotonic version including completed terminal image layouts.
 func (c *companion) Version() uint64 {
 	if c.kit == nil {
 		return c.version
@@ -617,25 +583,20 @@ func (c *companion) Version() uint64 {
 	return c.version + c.kit.Env.Graphics.Laid()
 }
 
-// Animate and Awake report that the pet moves on its own clock, never on the window's frames.
+// Animate and Awake report that the companion uses its own timer instead of the window's animation loop.
 func (c *companion) Animate(float64) bool { return false }
 func (c *companion) Awake() bool          { return false }
 
-// boxPadX is the number of blank columns between a box's side and its content, and boxPadY the number of blank rows between its top or
-// bottom and its content.
+// Padding columns and rows inside companion boxes.
 const (
 	boxPadX = space.InsetX
 	boxPadY = space.InsetY
 )
 
-// edgeRoom returns the columns that a title may take in the top edge of a box inner columns wide inside: the edge less one rule column
-// at each end, so a title never meets a corner.
+// edgeRoom returns the available top-border width for a title, excluding one rule column per corner.
 func edgeRoom(inner int) int { return max(inner-2, 0) }
 
-// edgeTitle returns the title for a box's top edge, room columns at most, with a blank at each side so the rule never touches the words.
-// The lead and the tail always show when they fit, such as the pet's heart and its sleeping zZ. The name between them shows whole, or as
-// its first few words that fit, and is left out when not even its first word fits. Nothing is cut mid-word, and it
-// returns "" when nothing fits.
+// edgeTitle fits the title between lead and tail within room, truncating on word boundaries if needed.
 func edgeTitle(room int, lead, name, tail string) string {
 	words := strings.Fields(name)
 	for n := len(words); n >= 0; n-- {
@@ -653,9 +614,7 @@ func edgeTitle(room int, lead, name, tail string) string {
 	return ""
 }
 
-// framed returns a titled frame's rows around the lines, inner columns wide inside, with boxPadX blank columns beside the lines and
-// boxPadY blank rows above and under them. The title sits in the top edge with a rule column between it and each corner. The callers keep
-// every line within the room inside the padding, so the frame always has the same width.
+// framed renders a bordered box around lines with title in the top edge and internal padding.
 func framed(title string, lines []string, inner int, t theme.Theme) []string {
 	edge := lipgloss.NewStyle().Foreground(t.Steel)
 	border := t.Border
@@ -676,10 +635,7 @@ func framed(title string, lines []string, inner int, t theme.Theme) []string {
 	return append(rows, edge.Render(border.BottomLeft+strings.Repeat(border.Bottom, inner)+border.BottomRight))
 }
 
-// box returns the pet's box: a frame titled with the pet's name, a heart before it a moment after a fond message and zZ after it while the
-// pet sleeps, around the look's block of cells with boxPadX blank columns at each side and boxPadY blank rows above and under it. The block
-// is always the look's full size, so the box keeps one size whatever the picture shows, and the title never changes its width. It returns
-// nil while no look is shown or the look has nothing to draw.
+// box renders the framed pet widget with mood indicators and cached layout.
 func (c *companion) box(t theme.Theme) []string {
 	l := c.shown
 	if l.count() == 0 || c.off() || c.sheet == nil {

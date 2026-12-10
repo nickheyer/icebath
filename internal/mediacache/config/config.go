@@ -2,6 +2,6 @@ package config
 
 const (
 	Key = "media"
-	// How long a file of the media caches is kept once nothing touched it, for good when zero
+	// Retention duration for unused cached media files; 0 disables expiration.
 	Retention = Key + ".retention"
 )

@@ -5,7 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The loops start the wakeups of the sessions' loops and heartbeats, looked for every little while as the server runs
+// registerRunner registers the loops scheduler as a background runner service.
 func registerRunner(registry *runner.Registry, loops *server.Loops) {
 	registry.Register(loops)
 }

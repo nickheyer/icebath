@@ -18,8 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One sign-in to Spotify running in a browser: the link the user opens, and the browser coming back to this computer or the address it
-// ended on pasted, until the sign-in is kept, fails or is stopped
+// In-progress Spotify browser OAuth PKCE sign-in session
 type Signing struct {
 	ID       string
 	Profile  string
@@ -28,65 +27,62 @@ type Signing struct {
 	callback *credentials.Callback
 	cancel   context.CancelFunc
 	done     chan struct{}
-	// What it came to, set before done closes
+	// Final credentials or error, populated before done is closed
 	signin Signin
 	err    error
 }
 
-// Closed once the sign-in ended, kept, failed or stopped
+// Returns a channel closed when the sign-in completes, fails, or is canceled
 func (s *Signing) Done() <-chan struct{} {
 	return s.done
 }
 
-// What the sign-in came to once it ended: the sign-in kept, or why there is none
+// Returns the completed credentials or error after Done closes
 func (s *Signing) Result() (Signin, error) {
 	return s.signin, s.err
 }
 
-// Hands the sign-in the address the browser ended on, for a browser that could not reach this computer
+// Submits a pasted browser redirect URL for headless or remote sign-in flows
 func (s *Signing) Deliver(pasted string) error {
 	return s.callback.Deliver(pasted)
 }
 
-// Stops the sign-in while it waits
+// Cancels the in-progress sign-in flow
 func (s *Signing) Cancel() {
 	s.cancel()
 }
 
-// Why Spotify would refuse the redirect address, in sentences. Empty for one it takes. Spotify takes http only on the loopback addresses
-// written as numbers and https on any address, wants the port named and refuses localhost
+// Validates redirect as an explicit loopback IP URL with a port, returning a user-facing error if invalid
 func Unusable(redirect string) string {
 	address, err := url.Parse(strings.TrimSpace(redirect))
 	switch {
 	case strings.TrimSpace(redirect) == "":
-		return "No redirect address is set. Set Redirect address to " + spotifyconfig.DefaultRedirect + " in /spotify."
+		return "No redirect address is configured. Set Redirect address to " + spotifyconfig.DefaultRedirect + " in /spotify."
 	case err != nil || address.Host == "":
-		return "The redirect address " + redirect + " can't be read. Write it as " + spotifyconfig.DefaultRedirect + "."
+		return "The redirect address " + redirect + " is invalid. Use " + spotifyconfig.DefaultRedirect + "."
 	case strings.EqualFold(address.Hostname(), "localhost"):
-		return "Spotify refuses localhost in a redirect address. Write 127.0.0.1 in its place: " + spotifyconfig.DefaultRedirect + "."
+		return "Spotify rejects localhost in redirect addresses. Use 127.0.0.1 instead: " + spotifyconfig.DefaultRedirect + "."
 	case address.Scheme != "http" && address.Scheme != "https":
 		return "The redirect address " + redirect + " must start with http:// or https://."
 	case address.Port() == "":
 		return "The redirect address " + redirect + " must include a port, such as " + spotifyconfig.DefaultRedirect + "."
 	case address.Hostname() != "127.0.0.1" && address.Hostname() != "::1":
-		return "The redirect address " + redirect + " must point to this computer as 127.0.0.1, so the browser comes back to icebath."
+		return "The redirect address " + redirect + " must point to 127.0.0.1 so the browser returns to icebath."
 	}
 	return ""
 }
 
-// What a sign-in of the profile needs before it can start, in sentences. Empty when it has it
+// Returns setup instructions if cfg is missing required Spotify client configuration
 func Unready(cfg *config.Config) string {
 	redirect := strings.TrimSpace(cfg.GetString(spotifyconfig.Redirect))
 	if strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID)) == "" {
-		return "Spotify signs you in through your own app. Create an app at " + spotifyconfig.Dashboard + " with the redirect address " +
+		return "Spotify requires your own app credentials. Create an app at " + spotifyconfig.Dashboard + " with redirect address " +
 			cmp.Or(redirect, spotifyconfig.DefaultRedirect) + " and Web API checked, then set its Client ID in /spotify."
 	}
 	return Unusable(redirect)
 }
 
-// Starts a sign-in of the profile in a browser, stopping one already running for it: the redirect address of the settings listened on, the
-// link made with PKCE and a state, then left to run until the browser comes back, the address it ended on is pasted, Sign-in wait passes
-// or it is stopped. A sign-in kept replaces the one before
+// Starts a PKCE browser sign-in flow for cfg's profile, canceling any conflicting listener first
 func (a *Accounts) SignIn(cfg *config.Config) (*Signing, error) {
 	if why := Unready(cfg); why != "" {
 		return nil, credentials.Failed(Provider, "signin_unready", why, false, nil)
@@ -94,7 +90,7 @@ func (a *Accounts) SignIn(cfg *config.Config) (*Signing, error) {
 	profile := cfg.Profile()
 	clientID := strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID))
 	redirect := strings.TrimSpace(cfg.GetString(spotifyconfig.Redirect))
-	// The sign-in running for the profile goes, and so does one of another profile waiting on the same address, whose port this one takes
+	// Cancel any existing flow for this profile or using the same callback port
 	a.mu.Lock()
 	var stopped []string
 	for name, running := range a.running {
@@ -133,7 +129,7 @@ func (a *Accounts) SignIn(cfg *config.Config) (*Signing, error) {
 	return s, nil
 }
 
-// Waits for the browser, swaps the code for tokens, reads who signed in and keeps it all
+// Awaits the OAuth callback, exchanges the authorization code for tokens, and stores the credentials
 func (a *Accounts) finish(ctx context.Context, cfg *config.Config, s *Signing, wait time.Duration, state string, signin Signin,
 	verifier string) (Signin, error) {
 	code, err := s.callback.Wait(ctx, wait, state, Provider)
@@ -162,8 +158,7 @@ func (a *Accounts) finish(ctx context.Context, cfg *config.Config, s *Signing, w
 	return signin, nil
 }
 
-// Who the new sign-in is of, read from GET /me. Spotify refusing it is the sign-in failing, as no call of the tools would go through: most
-// often the account is not among the users of the app, or the app's owner has no Premium. A /me that can't be reached leaves the names empty
+// Fetches the authenticated user's ID and display name from GET /me, failing if Spotify rejects the app or user
 func (a *Accounts) me(ctx context.Context, cfg *config.Config, signin Signin) (string, string, error) {
 	base := apiBase(cfg)
 	answer, err := web.Send(ctx, cfg, web.Request{URL: base + "/me", Header: map[string]string{"Authorization": "Bearer " + signin.Access},
@@ -173,11 +168,10 @@ func (a *Accounts) me(ctx context.Context, cfg *config.Config, signin Signin) (s
 	}
 	if answer.Status == http.StatusForbidden || answer.Status == http.StatusUnauthorized {
 		detail, _ := said(answer.Body)
-		message := "Spotify signed you in, but refuses the Client ID's app for this account. Add your Spotify account under User " +
-			"Management for the app at " + spotifyconfig.Dashboard + ", and check that the app owner's account has Premium, which " +
-			"Spotify requires"
+		message := "Spotify signed you in, but rejected the Client ID's app for this account. Add your Spotify account under User " +
+			"Management for the app at " + spotifyconfig.Dashboard + ", and verify that the app owner has Spotify Premium"
 		if detail != "" {
-			message += ". Spotify said: " + strings.TrimSuffix(detail, ".")
+			message += ". Spotify error: " + strings.TrimSuffix(detail, ".")
 		}
 		return "", "", credentials.Failed(Provider, "app_refused", message+".", false, nil)
 	}
@@ -191,7 +185,7 @@ func (a *Accounts) me(ctx context.Context, cfg *config.Config, signin Signin) (s
 	return who.ID, who.Name, nil
 }
 
-// Running sign-in of the profile by its id, false once it ended or for another
+// Returns the active sign-in flow for profile, optionally matching id
 func (a *Accounts) Signing(profile, id string) (*Signing, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -202,7 +196,7 @@ func (a *Accounts) Signing(profile, id string) (*Signing, bool) {
 	return s, true
 }
 
-// Stops the sign-in running for the profile, if one is, and waits a moment for it to let go of the port it listens on
+// Cancels an active sign-in flow for profile and waits briefly for its listener to close
 func (a *Accounts) Stop(profile string) {
 	a.mu.Lock()
 	s := a.running[profile]
@@ -220,7 +214,7 @@ func (a *Accounts) Stop(profile string) {
 	}
 }
 
-// Lets go of a sign-in that ended, unless another took its place
+// Removes a completed sign-in flow unless replaced by a newer one
 func (a *Accounts) forget(s *Signing) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -229,7 +223,7 @@ func (a *Accounts) forget(s *Signing) {
 	}
 }
 
-// Stops every sign-in running, as icebath exits
+// Cancels all active sign-in flows on shutdown
 func (a *Accounts) Close() error {
 	a.mu.Lock()
 	running := make([]*Signing, 0, len(a.running))
@@ -243,19 +237,19 @@ func (a *Accounts) Close() error {
 	return nil
 }
 
-// What a failed sign-in comes to as a user reads it: why, and what to do
+// Formats a sign-in error into a user-facing message
 func Said(err error) string {
 	if err == nil {
 		return ""
 	}
 	switch {
 	case credentials.Cancelled(err):
-		return "The sign-in to Spotify stopped before it finished."
+		return "Spotify sign-in was canceled before completion."
 	case credentials.Unreachable(err):
-		return "icebath could not reach Spotify, so the sign-in stopped. Check your internet connection or proxy, then sign in again."
+		return "icebath could not reach Spotify, so sign-in stopped. Check your internet connection or proxy, then try again."
 	}
 	if failure, ok := errors.AsType[*credentials.AuthError](err); ok {
 		return strs.Full(failure.Message)
 	}
-	return fmt.Sprintf("The sign-in to Spotify failed: %s", strs.Full(err.Error()))
+	return fmt.Sprintf("Spotify sign-in failed: %s", strs.Full(err.Error()))
 }

@@ -10,8 +10,8 @@ const (
 	Speed         = Key + "." + speechconfig.ServiceSpeed
 	CleanText     = Key + ".clean_text"
 	MaxTextLength = Key + "." + speechconfig.MaxTextLength
-	// Python set the engine runs in
+	// Extra is the optional Python package set required by KittenTTS.
 	Extra = "kittentts"
-	// DefaultLimit is the character limit for one request when its setting is unset
+	// DefaultLimit is the default per-request character limit for KittenTTS.
 	DefaultLimit = 2000
 )

@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of the debug report, the paste services it may list read each time they are shown
+// Register registers debug report configuration settings and dynamic paste service options.
 func Register(cfg *config.Config, services func() []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:    Key,

@@ -1,6 +1,6 @@
 package proc
 
-// Memory of this computer as the system tells it, in bytes: in all, and free for new work
+// Memory reports total and available physical memory in bytes.
 type Memory struct {
 	Total, Available int64
 }

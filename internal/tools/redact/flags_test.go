@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// The text as each surface that masks command line flags gives it back: a forced pass, a forced file read, the output of a command that
-// is no file read, and egress
+// flagSurfaces runs text through forced, forced-read, non-secret command, and egress redaction modes.
 func flagSurfaces(text, command string) []string {
 	return []string{
 		Shapes(text, Mode{Force: true}),
@@ -16,8 +15,7 @@ func flagSurfaces(text, command string) []string {
 	}
 }
 
-// A dash before a credential word in source or prose is no flag: a single dash right after a closer is code, and a flag of a list that
-// is followed by the next flag, a key of a mapping or a word is no secret
+// Single dashes immediately following closing delimiters in code, and flag lists or mapping keys, are not treated as secret flags.
 func TestFlagsDashWordsOfCodeAreNoFlags(t *testing.T) {
 	for _, text := range []string{
 		`X}-token context.", +`,
@@ -39,8 +37,8 @@ func TestFlagsDashWordsOfCodeAreNoFlags(t *testing.T) {
 	}
 }
 
-// A secret given as a flag is masked on every surface wherever the flag stands: after a separator, a gutter, a closer when it has two
-// dashes, a comma, a slash, and as quoted items of an argument list, the flag itself kept
+// Secret flags are masked across all modes regardless of preceding separators, gutters, double dashes,
+// commas, slashes, or quoted argv lists while preserving the flags.
 func TestFlagsCommandLineSecretsMasked(t *testing.T) {
 	for _, c := range [][2]string{
 		{"--token abc123", "abc123"},
@@ -68,7 +66,7 @@ func TestFlagsCommandLineSecretsMasked(t *testing.T) {
 			}
 			if !strings.Contains(out, "-token") && !strings.Contains(out, "-password") && !strings.Contains(out, "--api-key") &&
 				!strings.Contains(out, `"-p"`) {
-				t.Errorf("surface %d lost the flag of %q: %q", i, c[0], out)
+				t.Errorf("surface %d dropped flag from %q: %q", i, c[0], out)
 			}
 		}
 	}

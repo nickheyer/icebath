@@ -1,5 +1,5 @@
-// Secret stores API keys and other variables come from, such as Bitwarden Secrets Manager and 1Password, and the environment each profile
-// reads through them: its own .env and what its stores supply over this process's environment
+// Package secrets loads API keys and environment variables from external secret stores
+// such as Bitwarden Secrets Manager and 1Password.
 package secrets
 
 import (
@@ -21,17 +21,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest one fetch of a store may take unless its timeout_seconds says otherwise
+// FetchTimeout is the default timeout for fetching from a secret store.
 const FetchTimeout = 120 * time.Second
 
 const (
-	// Phase of the startup watchdog's progress lease that a store fetch takes
+	// storesPhase is the startup watchdog lease phase for secret store fetches.
 	storesPhase = "secret_stores"
-	// Time between two renewals of the lease of a fetch whose timeout runs past one lease, which the watchdog caps at 15 minutes
+	// leaseRenew is the renewal interval for store fetches exceeding one 15-minute watchdog lease.
 	leaseRenew = 10 * time.Minute
 )
 
-// Kind of failure of a fetch, which picks the fix a user is told
+// Failure categorizes a secret store fetch error to determine the remediation hint.
 type Failure string
 
 const (
@@ -46,80 +46,77 @@ const (
 	Internal      Failure = "internal"
 )
 
-// How a store hands its secrets over
+// Store shapes.
 const (
-	// Variables bound one by one to references in the store, such as op:// ones
+	// Mapped binds individual variables to store references such as op://.
 	Mapped = "mapped"
-	// Every secret of a project, each under its own name
+	// Bulk loads all secrets from a project under their own names.
 	Bulk = "bulk"
 )
 
-// Fix of each kind of failure when a store names none of its own, {name} standing for the store
+// Default remediation hints per failure kind when a store provides none ({name} expands to the store name).
 var remedies = map[Failure]string{
 	NotConfigured: "Finish setting it up in /secrets.",
-	BinaryMissing: "Set it up again in /secrets, which installs the program it needs.",
+	BinaryMissing: "Set it up again in /secrets to install the required program.",
 	AuthFailed:    "Set it up again in /secrets to sign in.",
-	AuthExpired:   "The sign-in has expired. Set it up again in /secrets to sign in.",
+	AuthExpired:   "Sign-in expired. Set it up again in /secrets to sign in.",
 	Network:       "Check your network connection, then fetch again in /secrets.",
-	Timeout:       "If the store is only slow, raise its Timeout in /secrets.",
+	Timeout:       "If the store is slow, increase its Timeout in /secrets.",
 }
 
-// What a store is, fixed for it
+// Spec describes a secret store's metadata and configuration.
 type Spec struct {
-	// Name of its section, secrets.<name>, and of its subcommand
+	// Name is the config section key (secrets.<name>) and subcommand name.
 	Name string
-	// Name in status lines, and the short one variables are said to come from
+	// Label is the display name, and Short is the abbreviated source name.
 	Label, Short string
 	Shape        string
-	// Scheme of the references it resolves, such as op for op://, owned by one store only, a reference of it a user reads as an example,
-	// and a sentence saying where a user finds one
+	// Scheme is the unique URI scheme (e.g., op for op://), Example is a sample reference, and Find explains where to locate one.
 	Scheme, Example, Find string
-	// Setting of its section naming the variable that holds its own credential, and that variable unless the setting names another; no
-	// store may overwrite it
+	// TokenSetting and TokenEnv identify the setting and env var holding the store's credential, which cannot be overwritten.
 	TokenSetting, TokenEnv string
-	// Fix of a kind of failure, {name} standing for the store and {token_env} for the variable of its credential
+	// Hints overrides default failure remedies; {name} and {token_env} are expanded.
 	Hints map[Failure]string
 }
 
-// One fetch of a store's secrets for a profile
+// Fetch provides inputs for a single store fetch.
 type Fetch struct {
-	// Settings of the profile, read without the stores, so a fetch never waits on itself
+	// Config is the profile's plain config, read without secret stores to prevent recursion.
 	Config *config.Config
-	// Variables the profile has without any store: its .env over this process's environment
+	// Env contains the profile's environment variables without secret stores.
 	Env map[string]string
-	// Nothing kept from an earlier ask stands in for asking: a fetch neither reads nor writes the caches of what the store holds, and a store
-	// asked what it lacks asks again what it keeps of how it stands, keeping the new answer
+	// Fresh bypasses cached values and forces re-checking store readiness.
 	Fresh bool
 }
 
-// What one fetch got
+// Result contains the output of a single store fetch.
 type Result struct {
-	// Values by variable
+	// Secrets maps variable names to resolved values.
 	Secrets  map[string]string
 	Warnings []string
-	// Why it failed, empty when it did not
+	// Error contains the failure message, or "" on success.
 	Error string
 	Kind  Failure
-	// Helper program it ran
+	// Binary is the helper executable that ran.
 	Binary string
 }
 
 func (r Result) OK() bool { return r.Error == "" }
 
-// Result failing with the error of the kind
+// Failed constructs an error Result with the given message and failure kind.
 func Failed(text string, kind Failure) Result {
 	return Result{Secrets: map[string]string{}, Error: text, Kind: kind}
 }
 
-// Store of secrets a plugin brings
+// Source represents a secret store plugin.
 type Source interface {
 	Spec() Spec
-	// Resolves the store's secrets for the profile. A failure is a Result, never a panic
+	// Fetch resolves the store's secrets for the profile, returning errors in Result rather than panicking.
 	Fetch(ctx context.Context, fetch Fetch) Result
 }
 
-// Store that fetches with settings of its own beyond its credential, such as the project a bulk store pulls: the key of the first of them
-// the profile leaves empty, empty once it is configured
+// Configurable is implemented by stores requiring settings beyond their credential.
+// Unconfigured returns the first missing setting key.
 type Configurable interface {
 	Unconfigured(cfg *config.Config) string
 }
@@ -128,22 +125,20 @@ type Registrant interface {
 	Sources() []Source
 }
 
-// Registrant whose stores come and go as it runs, such as those the extensions of a profile offer: its Sources has none, and the stores it
-// offers a profile are listed again on every read, one whose name, shape or scheme can't be used left out rather than refused as a mistake
-// of the code. Listing reads no setting or variable and starts nothing, since the stores are listed while a variable is being looked up
+// Live is implemented by registrants with stores discovered dynamically at runtime (for example, from extensions).
 type Live interface {
 	Registrant
 	Live(profile string) []Source
 }
 
-// Sources fixed once they are registered
+// Sources is a static slice of registered stores.
 type Sources []Source
 
 func (s Sources) Sources() []Source { return s }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the parent Secrets instance (nil on the root registry).
 	host *Secrets
 }
 
@@ -151,7 +146,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Stores fixed once they are registered, those of the registries nested in this one among them
+// Sources returns statically registered stores, including nested registries.
 func (r *Registry) Sources() []Source {
 	var sources []Source
 	for _, registrant := range r.registrants {
@@ -160,7 +155,7 @@ func (r *Registry) Sources() []Source {
 	return sources
 }
 
-// Stores the live registrants offer the profile now, those of the registries nested in this one among them
+// Live returns dynamically discovered stores for the profile.
 func (r *Registry) Live(profile string) []Source {
 	var sources []Source
 	for _, registrant := range r.registrants {
@@ -171,12 +166,12 @@ func (r *Registry) Live(profile string) []Source {
 	return sources
 }
 
-// Host the registry is nested in, through which plugins fetch from other stores and read a profile's environment
+// Host returns the parent Secrets instance for plugins.
 func (r *Registry) Host() *Secrets {
 	return r.host
 }
 
-// The secret stores and the environment of every profile
+// Secrets manages secret stores and resolved environments across profiles.
 type Secrets struct {
 	Registry
 	config *config.Config
@@ -184,22 +179,22 @@ type Secrets struct {
 	once    sync.Once
 	sources []Source
 
-	// Held through each Export, before the lock of any scope
+	// exporting serializes Export calls before any scope lock is acquired.
 	exporting sync.Mutex
 
 	mu sync.Mutex
-	// The stores are asked, from Serve on, and where the user on a profile is told what they did
+	// serving is set by Serve, and teller delivers user notifications.
 	serving bool
 	teller  Teller
-	// Context the fetches a read starts run under, which carries the startup watchdog, nil before Within
+	// base is the process context (carrying the startup watchdog), nil before Within.
 	base context.Context
-	// What the stores supplied each profile, by profile
+	// scopes caches fetched secret results per profile.
 	scopes map[string]*scope
-	// Profiles told what the first fetch of their stores did
+	// told tracks profiles that have already received an initial fetch error notification.
 	told map[string]bool
-	// Credentials whose stray characters were already said, by profile and name
+	// warned tracks credentials already reported for non-ASCII characters.
 	warned map[string]bool
-	// Stores of live registrants left out that were already said, by profile and name
+	// left tracks invalid live-registrant stores already logged.
 	left map[string]bool
 }
 
@@ -212,7 +207,7 @@ func New(cfg *config.Config) *Secrets {
 	return h
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, attaching nested registries to this host.
 func (h *Secrets) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -222,8 +217,7 @@ func (h *Secrets) Register(registrant Registrant) {
 
 var sourceName = regexp.MustCompile(`^[a-z0-9_]*[a-z0-9][a-z0-9_]*$`)
 
-// Every store of the profile: those fixed at registration in the order they are registered, checked once every plugin registered so a store
-// with a bad name or shape, a name or scheme taken twice, is a mistake of the code, then those the live registrants offer it now
+// all validates and caches statically registered stores, then appends active live stores for the profile.
 func (h *Secrets) all(cfg *config.Config) []Source {
 	h.once.Do(func() {
 		names, schemes := map[string]bool{}, map[string]string{}
@@ -249,8 +243,7 @@ func (h *Secrets) all(cfg *config.Config) []Source {
 	return h.withLive(cfg.Profile(), h.sources)
 }
 
-// The stores fixed at registration with those the live registrants offer the profile now, each live one that can't be used left out and
-// said once
+// withLive appends valid live stores for profile, logging and skipping invalid entries once.
 func (h *Secrets) withLive(profile string, fixed []Source) []Source {
 	live := h.Registry.Live(profile)
 	if len(live) == 0 {
@@ -274,7 +267,7 @@ func (h *Secrets) withLive(profile string, fixed []Source) []Source {
 			h.mu.Unlock()
 			if !told {
 				log.Warn().Str("store", spec.Name).Str("profile", profile).
-					Msg("An extension's secret store was skipped because its name, shape or scheme is invalid")
+					Msg("Skipped an extension secret store due to an invalid name, shape, or scheme")
 			}
 			continue
 		}
@@ -287,8 +280,7 @@ func (h *Secrets) withLive(profile string, fixed []Source) []Source {
 	return out
 }
 
-// Has the stores of a profile fetched again the next time a variable of it is read, for stores that came or went, such as those of an
-// extension that started or stopped, and for a fetch the user asked for. What a store that fails in that fetch set the time before stays
+// Refresh marks the profile's secret scope stale so the next read re-fetches stores while retaining prior values on failure.
 func (h *Secrets) Refresh(profile string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -297,7 +289,7 @@ func (h *Secrets) Refresh(profile string) {
 	}
 }
 
-// Store of the profile with the name
+// Source returns the store with the given name for the profile.
 func (h *Secrets) Source(cfg *config.Config, name string) (Source, bool) {
 	for _, source := range h.all(cfg) {
 		if source.Spec().Name == name {
@@ -307,8 +299,7 @@ func (h *Secrets) Source(cfg *config.Config, name string) (Source, bool) {
 	return nil, false
 }
 
-// Every store: those secrets.sources names first, in its order, then the others in the order they are registered. The stores are listed
-// once and found by name in that list, each name being one store's alone
+// Ordered returns all stores in secrets.sources order, followed by remaining stores in registration order.
 func (h *Secrets) Ordered(cfg *config.Config) []Source {
 	all := h.all(cfg)
 	named := make(map[string]Source, len(all))
@@ -320,7 +311,7 @@ func (h *Secrets) Ordered(cfg *config.Config) []Source {
 	var order []Source
 	var unknown []string
 	placed := map[string]bool{}
-	// A name no store has is said as the order writes the item it reads from, every ${NAME} kept
+	// Preserve ${NAME} syntax when logging unknown store names.
 	for _, item := range cfg.Items(secretsconfig.Sources) {
 		for _, name := range item.Used {
 			name = strings.TrimSpace(name)
@@ -341,7 +332,7 @@ func (h *Secrets) Ordered(cfg *config.Config) []Source {
 		for i, source := range all {
 			known[i] = source.Spec().Name
 		}
-		log.Warn().Msgf("secrets.sources names %s: %s (known: %s)", strs.Count(len(unknown), "unknown source"), strings.Join(unknown, ", "),
+		log.Warn().Msgf("secrets.sources lists %s: %s (known: %s)", strs.Count(len(unknown), "unknown source"), strings.Join(unknown, ", "),
 			cmp.Or(strings.Join(known, ", "), "none"))
 	}
 	for _, source := range all {
@@ -353,8 +344,7 @@ func (h *Secrets) Ordered(cfg *config.Config) []Source {
 	return order
 }
 
-// Every store in the order a fetch asks them: those that fill named variables first, so a variable bound to a reference wins over one a store
-// holds among all its secrets, then the others, each kind in its place in Ordered
+// Asked returns stores in fetch order: mapped stores first so explicit references override bulk stores, preserving Ordered within each shape.
 func (h *Secrets) Asked(cfg *config.Config) []Source {
 	ordered := h.Ordered(cfg)
 	var out []Source
@@ -368,7 +358,7 @@ func (h *Secrets) Asked(cfg *config.Config) []Source {
 	return out
 }
 
-// Whether the store has every setting it fetches with, its credential aside, and the key of the first one missing when it has not
+// Configured reports whether source has all required non-credential settings, returning the first missing key if not.
 func (h *Secrets) Configured(cfg *config.Config, source Source) (bool, string) {
 	if c, ok := source.(Configurable); ok {
 		if missing := c.Unconfigured(cfg); missing != "" {
@@ -378,17 +368,17 @@ func (h *Secrets) Configured(cfg *config.Config, source Source) (bool, string) {
 	return true, ""
 }
 
-// Whether the profile turned the store on
+// Enabled reports whether the store is enabled for the profile.
 func (h *Secrets) Enabled(cfg *config.Config, name string) bool {
 	return cfg.GetBool(secretsconfig.Of(name, secretsconfig.Enabled))
 }
 
-// Whether the store's values replace those the shell or the .env set already
+// Overrides reports whether the store replaces existing shell or .env variables.
 func (h *Secrets) Overrides(cfg *config.Config, name string) bool {
 	return cfg.GetBool(secretsconfig.Of(name, secretsconfig.Override))
 }
 
-// Variable holding the store's own credential for the profile
+// TokenEnv returns the environment variable name holding the store's credential.
 func (h *Secrets) TokenEnv(cfg *config.Config, spec Spec) string {
 	if spec.TokenSetting != "" {
 		if named := strings.TrimSpace(cfg.GetString(secretsconfig.Of(spec.Name, spec.TokenSetting))); named != "" {
@@ -398,8 +388,7 @@ func (h *Secrets) TokenEnv(cfg *config.Config, spec Spec) string {
 	return spec.TokenEnv
 }
 
-// Variable holding the store's own credential for the profile as a user wrote its name, every ${NAME} kept: what a user is shown of it,
-// where TokenEnv is the variable read
+// WrittenTokenEnv returns the unexpanded credential variable setting for display.
 func (h *Secrets) WrittenTokenEnv(cfg *config.Config, spec Spec) string {
 	if spec.TokenSetting != "" {
 		if named := strings.TrimSpace(cast.ToString(cfg.Written(secretsconfig.Of(spec.Name, spec.TokenSetting)))); named != "" {
@@ -409,8 +398,7 @@ func (h *Secrets) WrittenTokenEnv(cfg *config.Config, spec Spec) string {
 	return spec.TokenEnv
 }
 
-// Variables holding the stores' own credentials for the profile, each once in the order of the stores, such as the token of a 1Password
-// service account: the one credential that unlocks every other secret, which no command the agent runs gets
+// CredentialEnv returns deduplicated credential variable names across all stores so commands do not inherit them.
 func (h *Secrets) CredentialEnv(cfg *config.Config) []string {
 	var names []string
 	for _, source := range h.all(cfg) {
@@ -425,8 +413,7 @@ func (h *Secrets) CredentialEnv(cfg *config.Config) []string {
 	return names
 }
 
-// Text a user gave a setting of a store as the store reads it, each ${NAME} standing for the variable it names among those the profile
-// has without its stores, as a fetch reads its settings. A reference to a variable that is not set stays as it is written
+// Expand resolves ${NAME} references in text against the profile's unscoped environment, keeping unset references as written.
 func Expand(cfg *config.Config, text string) string {
 	return cast.ToString(cfg.Plain().Expanded(text))
 }
@@ -440,7 +427,7 @@ func (h *Secrets) timeout(cfg *config.Config, name string) time.Duration {
 	return time.Duration(seconds * float64(time.Second))
 }
 
-// Fix of a failure of the store, empty when there is none to tell, the variable of its credential named as its setting is written
+// Remedy returns the user-facing remediation hint for a store failure, keeping {token_env} as written.
 func (h *Secrets) Remedy(cfg *config.Config, spec Spec, kind Failure) string {
 	if kind == "" {
 		return ""
@@ -449,7 +436,7 @@ func (h *Secrets) Remedy(cfg *config.Config, spec Spec, kind Failure) string {
 	return strings.TrimSpace(strings.NewReplacer("{name}", spec.Name, "{token_env}", h.WrittenTokenEnv(cfg, spec)).Replace(hint))
 }
 
-// Fetches the store's secrets for the profile within its timeout, the variables it reads being the profile's without any store
+// Fetch runs a store fetch within its timeout using the profile's unscoped environment.
 func (h *Secrets) Fetch(ctx context.Context, cfg *config.Config, source Source, fresh bool) Result {
 	plain := cfg.Plain()
 	return h.fetch(ctx, source, Fetch{Config: plain, Env: h.unscoped(plain, gaps(plain)), Fresh: fresh})
@@ -460,7 +447,7 @@ func (h *Secrets) fetch(ctx context.Context, source Source, fetch Fetch) Result 
 	timeout := h.timeout(fetch.Config, spec.Name)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// The startup watchdog waits as long as the fetch may take, the lease renewed while a timeout past one lease runs
+	// Lease the startup watchdog for the fetch timeout, renewing periodically for longer fetches.
 	deadline, _ := ctx.Deadline()
 	startup := launch.StartupOf(ctx)
 	startup.Lease(time.Until(deadline), storesPhase)
@@ -480,19 +467,15 @@ func (h *Secrets) fetch(ctx context.Context, source Source, fetch Fetch) Result 
 			}
 			return result
 		case <-ctx.Done():
-			return Failed(fmt.Sprintf("%s did not answer within %s, so icebath went on without it.", spec.Label, strs.Span(timeout)), Timeout)
+			return Failed(fmt.Sprintf("%s did not respond within %s, so icebath continued without it.", spec.Label, strs.Span(timeout)), Timeout)
 		case <-renew:
 			startup.Lease(time.Until(deadline), storesPhase)
 		}
 	}
 }
 
-// Judge of what the next fetch would do with each variable the store hands the profile, as a fetch judges it, given the variables the
-// profile has without its stores: skip_invalid for a name no variable can have; skip_token for the store's own credential;
-// skip_protected for one no store sets (another store's credential, one of the launch alone, and while the settings come from Remote
-// Config where they come from and which bearer goes to its plane); skip_set for one set already that the store does not replace or that
-// secrets.preserve_existing keeps; override for one it replaces; export for the rest. A reference a store resolves, such as an op:// one
-// left in the .env, is no value the store's would replace
+// Judge returns a classifier for how the next fetch will handle each variable
+// (export, override, skip_set, skip_token, skip_protected, or skip_invalid).
 func (h *Secrets) Judge(cfg *config.Config, spec Spec, existing map[string]string) func(name string) string {
 	tokenEnv, override, preserve := h.TokenEnv(cfg, spec), h.Overrides(cfg, spec.Name), h.preserved(cfg)
 	protected := h.protectedEnv(cfg, h.enabled(cfg))
@@ -515,7 +498,7 @@ func (h *Secrets) Judge(cfg *config.Config, spec Spec, existing map[string]strin
 	}
 }
 
-// Variables the profile has without its stores, to judge what a store would replace
+// Existing returns the profile's unscoped environment variables for evaluating store overrides.
 func (h *Secrets) Existing(cfg *config.Config) map[string]string {
 	return h.unscoped(cfg, gaps(cfg))
 }

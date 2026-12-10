@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Program running on a pseudo terminal
+// Process represents a child process attached to a PTY.
 type Process struct {
 	cmd  *exec.Cmd
 	pty  *os.File
@@ -24,7 +24,7 @@ type Process struct {
 	exit Exit
 }
 
-// Starts the command on a fresh pseudo terminal of the given size
+// startProcess launches command c attached to a new PTY of size cols by rows.
 func startProcess(c Command, cols, rows int) (*Process, error) {
 	master, slave, err := OpenPty()
 	if err != nil {
@@ -51,7 +51,7 @@ func startProcess(c Command, cols, rows int) (*Process, error) {
 	return p, nil
 }
 
-// Waits for the program and records how it ended
+// wait waits for the child process to exit and records its Exit status.
 func (p *Process) wait() {
 	err := p.cmd.Wait()
 	var exit Exit
@@ -71,19 +71,19 @@ func (p *Process) wait() {
 	close(p.done)
 }
 
-// Output of the program
+// Read reads output from the PTY.
 func (p *Process) Read(b []byte) (int, error) { return p.pty.Read(b) }
 
-// Input to the program
+// Write writes input to the PTY.
 func (p *Process) Write(b []byte) (int, error) { return p.pty.Write(b) }
 
-// Tells the program the terminal is cols by rows
+// Resize updates the PTY window size to cols by rows.
 func (p *Process) Resize(cols, rows int) error { return setSize(p.pty, cols, rows) }
 
-// Process id of the program
+// Pid returns the child process ID.
 func (p *Process) Pid() int { return p.cmd.Process.Pid }
 
-// Working directory of the program as the kernel knows it, empty where that cannot be read
+// Cwd returns the child process working directory from /proc, or "" if unavailable.
 func (p *Process) Cwd() string {
 	dir, err := os.Readlink("/proc/" + strconv.Itoa(p.Pid()) + "/cwd")
 	if err != nil {
@@ -92,7 +92,7 @@ func (p *Process) Cwd() string {
 	return dir
 }
 
-// Hangs up the terminal, then kills the program and everything under it when it lingers
+// Close closes the PTY and kills the process tree if it does not exit within closeGrace.
 func (p *Process) Close() {
 	p.pty.Close()
 	select {
@@ -104,7 +104,7 @@ func (p *Process) Close() {
 	<-p.done
 }
 
-// Shell named by SHELL, otherwise the plain shell of the system
+// defaultShell returns $SHELL if it exists, or the system default shell.
 func defaultShell() string {
 	if sh := os.Getenv("SHELL"); sh != "" && fsx.Exists(sh) {
 		return sh
@@ -112,7 +112,7 @@ func defaultShell() string {
 	return proc.Shell()
 }
 
-// Sets the terminal size the kernel reports to the program
+// setSize applies the window size to the PTY file descriptor.
 func setSize(f *os.File, cols, rows int) error {
 	ws := &unix.Winsize{Col: uint16(cols), Row: uint16(rows), Xpixel: uint16(cols * cellPixelW), Ypixel: uint16(rows * cellPixelH)}
 	return unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ, ws)

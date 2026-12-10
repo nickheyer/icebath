@@ -20,48 +20,41 @@ import (
 )
 
 const (
-	// RetiredSuffix comes between the database file name and the capture time in the name of the folder that CaptureRetired makes beside
-	// the database, so a backup or a sweep can tell such a folder by its name
+	// RetiredSuffix separates the database filename from the capture timestamp in CaptureRetired backup directories.
 	RetiredSuffix = ".retired-wal-"
-	// RetiredManifest is the name of the manifest in a capture folder
+	// RetiredManifest is the manifest filename inside a capture directory.
 	RetiredManifest = "manifest.json"
-	// RetiredVersion is the layout version that a manifest records
+	// RetiredVersion is the manifest schema version.
 	RetiredVersion = 1
-	// RetiredImageMax is the largest database file a capture copies whole, so the folder holds a database and its log that open together.
-	// A larger file keeps only its header in the capture: unlike the removed log, the database file outlives the process at its path, and
-	// a copy of several gigabytes on the way out of a process is a worse failure than a capture with the header alone
+	// RetiredImageMax is the maximum database size copied in full during a capture; larger databases save only the header.
 	RetiredImageMax = 512 << 20
-	// captureChunk is the most bytes one read moves while a capture copies a file
+	// captureChunk is the buffer size per read while copying a captured file.
 	captureChunk = 8 << 20
-	// capturePartial ends the name of a capture folder while CaptureRetired still fills it, and capturePart ends the name of a file while
-	// it is copied
+	// capturePartial and capturePart mark in-progress capture directories and files.
 	capturePartial = ".partial"
 	capturePart    = ".part"
 )
 
-// captureNote is the note a manifest carries for whoever finds the capture
-const captureNote = "Frames in the captured write-ahead log were committed by the retired generation. Whether they belong on top of the " +
-	"database file now at the path is a decision for the person who runs this computer. Copy the captured database and log into a " +
-	"folder of their own and inspect that copy before anything else."
+// captureNote explains how to inspect a captured WAL generation in manifest.json.
+const captureNote = "Frames in the captured write-ahead log were committed by the retired generation. Inspect a copy of the captured database " +
+	"and log in a separate directory before deciding whether to apply them to the live database."
 
-// CaptureError is the error CaptureRetired returns when the retired generation could not be kept. Nothing was closed, moved or
-// truncated, and the descriptors that keep the generation stay open, so the caller can run the capture again
+// CaptureError reports that CaptureRetired could not save the retired WAL generation. Open descriptors remain untouched so the caller can retry.
 type CaptureError struct {
-	// Path is the database
+	// Path is the database file path.
 	Path string
-	// Text says what failed, as a sentence
+	// Text describes the failure.
 	Text string
-	// Err is the system error behind the failure, nil when there was none
+	// Err is the underlying system error, if any.
 	Err error
 }
 
 func (e *CaptureError) Error() string { return e.Text }
 
-// Unwrap returns the system error behind the failure
+// Unwrap returns the underlying system error.
 func (e *CaptureError) Unwrap() error { return e.Err }
 
-// capturedFile records one file a capture copied from a descriptor of this process. The fields follow the order of their JSON keys, so
-// the manifest lists its keys sorted
+// capturedFile records metadata for a file copied from an open descriptor. Fields are ordered alphabetically by JSON key.
 type capturedFile struct {
 	Bytes    int64    `json:"bytes"`
 	File     string   `json:"file"`
@@ -69,8 +62,7 @@ type capturedFile struct {
 	SHA256   string   `json:"sha256"`
 }
 
-// capturedMain records the database file at the path at the moment of the capture: copied whole, or its header alone above
-// RetiredImageMax. Identity is null when the system gives the file no usable identity
+// capturedMain records the main database file at capture time (copied in full or header-only above RetiredImageMax). Identity is nil if unavailable.
 type capturedMain struct {
 	Bytes    int64     `json:"bytes"`
 	File     string    `json:"file"`
@@ -81,9 +73,7 @@ type capturedMain struct {
 	Size     int64     `json:"size"`
 }
 
-// captureManifest is the manifest of one capture. AtPath records the log files at the path when the capture ran, which belong to a newer
-// writer when one started since. SHM is null when the shared memory could not be copied: SQLite builds it again from the log, which is
-// what matters
+// captureManifest describes a single WAL generation capture. AtPath records files at the database path during capture; SHM is nil if the shared memory file could not be copied.
 type captureManifest struct {
 	CapturedAt string              `json:"captured_at"`
 	Database   string              `json:"database"`
@@ -99,28 +89,19 @@ type captureManifest struct {
 	WAL        capturedFile        `json:"wal"`
 }
 
-// CaptureRetired keeps, on disk and for good, the generation of the write-ahead log of the database at path that this process still holds
-// open after the path stopped naming it, and returns the folder it made. The frames committed only in that log live in an open file
-// that the system drops with the last descriptor on it, so stopping the writers would lose them. sidecars is what SidecarIdentities
-// recorded for the handle: the log is found by that identity among this process's own descriptors and never by its path, so a removed
-// log of another owner, or a newer log made at the same path, is never taken for it. probe is the prober that reads the live database
-// for the handle, so the copy of the main file never closes a descriptor on it.
-//
-// The folder sits beside the database as <name>.retired-wal-<UTC time>-<pid>, numbered when that name is taken. It holds the log, the
-// shared memory when it is still open here, the database file as it is at the path now, or its header alone above RetiredImageMax, and
-// manifest.json with every identity, size and SHA-256 digest. Every file is written in full and flushed before its final name is given,
-// and the folder gets its name last, so a folder with its final name is complete. Nothing is merged, and nothing is closed, moved or
-// truncated. trigger names the moment of the capture for the manifest, such as halt or close. The error is a *CaptureError
+// CaptureRetired saves the unlinked WAL generation still open in this process for path and returns the capture directory path.
+// It locates the log by sidecar identity from OwnDescriptors rather than path, uses probe to read the main file without releasing
+// locks, writes files atomically with manifest.json, and leaves all open descriptors untouched. trigger records the event (e.g. halt or close).
 func CaptureRetired(probe *Prober, path string, sidecars map[string]Identity, trigger string) (string, error) {
 	wal, ok := sidecars["-wal"]
 	if !ok || wal == (Identity{}) {
-		return "", &CaptureError{Path: path, Text: fmt.Sprintf("There is no record of which write-ahead log the database %s used, and "+
-			"icebath won't guess the log by its pathname, so the retired log was not captured.", path)}
+		return "", &CaptureError{Path: path, Text: fmt.Sprintf("No recorded write-ahead log identity exists for %s; refusing to guess "+
+			"by pathname, so the retired log was not captured.", path)}
 	}
 	walFD, ok := captureDescriptor(wal)
 	if !ok {
-		return "", &CaptureError{Path: path, Text: fmt.Sprintf("This process no longer holds the retired write-ahead log %d:%d of the "+
-			"database %s, so it could not be captured.", wal.Dev, wal.Ino, path)}
+		return "", &CaptureError{Path: path, Text: fmt.Sprintf("This process no longer has an open descriptor for the retired write-ahead "+
+			"log %d:%d of %s, so it could not be captured.", wal.Dev, wal.Ino, path)}
 	}
 	now := time.Now().UTC()
 	final := captureFolder(path, now)
@@ -145,8 +126,7 @@ func CaptureRetired(probe *Prober, path string, sidecars map[string]Identity, tr
 	return final, nil
 }
 
-// captureFolder returns the path of a new capture folder beside the database: <name>.retired-wal-<UTC time>-<pid>, with -1, -2 and on
-// added while that folder, or its staging folder, is already there
+// captureFolder returns a unique capture directory path beside path: <name>.retired-wal-<UTC time>-<pid> with a numeric suffix if needed.
 func captureFolder(path string, now time.Time) string {
 	dir := filepath.Dir(path)
 	stem := filepath.Base(path) + RetiredSuffix + now.UTC().Format("20060102-150405") + "-" + strconv.Itoa(os.Getpid())
@@ -157,8 +137,7 @@ func captureFolder(path string, now time.Time) string {
 	return final
 }
 
-// captureInto fills the staging folder: the log, the shared memory when it is still open here, the main file or its header, then the
-// manifest
+// captureInto populates staging with the WAL, optional SHM, main database (or header), and manifest.json.
 func captureInto(probe *Prober, path, staging string, sidecars map[string]Identity, wal Identity, walFD int, trigger string,
 	now time.Time) error {
 	base := filepath.Base(path)
@@ -202,12 +181,12 @@ func captureInto(probe *Prober, path, staging string, sidecars map[string]Identi
 	return fsx.Write(filepath.Join(staging, RetiredManifest), out.Bytes(), 0o600)
 }
 
-// captureMain records the database file at the path through the prober: copied whole up to RetiredImageMax, its header alone above it
+// captureMain reads the main database through probe, copying it in full up to RetiredImageMax or saving only its header above that limit.
 func captureMain(probe *Prober, path, staging string) (capturedMain, error) {
 	header, ok := probe.Read(path, 0, HeaderSize)
 	if !ok {
-		return capturedMain{}, &CaptureError{Path: path, Text: fmt.Sprintf("The header of the database file %s can't be read, so the "+
-			"retired write-ahead log was not captured.", path)}
+		return capturedMain{}, &CaptureError{Path: path, Text: fmt.Sprintf("Cannot read the header of %s, so the retired write-ahead log "+
+			"was not captured.", path)}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -248,9 +227,7 @@ func captureMain(probe *Prober, path, staging string) (capturedMain, error) {
 	return main, nil
 }
 
-// captureDescriptor returns this process's descriptor on the file with the identity. It looks at identities only, never at paths, and the
-// descriptor stays owned by the connection that opened it: the capture only reads from it. False when this process has none, or when the
-// system gives no way to list a process's descriptors
+// captureDescriptor finds this process's open file descriptor matching id without using file paths.
 func captureDescriptor(id Identity) (int, bool) {
 	own, ok := OwnDescriptors()
 	if !ok {
@@ -264,9 +241,7 @@ func captureDescriptor(id Identity) (int, bool) {
 	return 0, false
 }
 
-// captureFrom copies the file behind a descriptor of this process into dest with positioned reads, after checking that the descriptor
-// still refers to the file with the identity, and checks that again after the copy, so a descriptor number closed and given to another
-// file meanwhile is never copied as a file of the database at path
+// captureFrom copies the file behind fd into dest using positioned reads, verifying the file identity before and after copying.
 func captureFrom(path string, fd int, id Identity, dest string) (capturedFile, error) {
 	held, size, err := sidecarStat(fd)
 	if err != nil || held != id {
@@ -288,16 +263,13 @@ func captureFrom(path string, fd int, id Identity, dest string) (capturedFile, e
 	return copied, nil
 }
 
-// captureGone is the error for a descriptor that no longer refers to the file a capture of the database at path copies into dest
+// captureGone returns a *CaptureError indicating that fd no longer refers to the expected file.
 func captureGone(path, dest string, id Identity, err error) *CaptureError {
-	return &CaptureError{Path: path, Text: fmt.Sprintf("This process no longer holds the file %d:%d that %s was to be copied from, so the "+
-		"retired write-ahead log of the database %s was not captured.", id.Dev, id.Ino, filepath.Base(dest), path), Err: err}
+	return &CaptureError{Path: path, Text: fmt.Sprintf("This process no longer has file %d:%d open to copy %s, so the retired "+
+		"write-ahead log of %s was not captured.", id.Dev, id.Ino, filepath.Base(dest), path), Err: err}
 }
 
-// captureCopy writes size bytes, read through read in chunks of at most captureChunk bytes, into dest, for a capture of the database at
-// path. The bytes go to a file named dest with capturePart added, which is flushed and then renamed to dest. A read that ends early
-// removes the part file and returns a *CaptureError, because a short copy under a manifest that looks whole would let the caller give up
-// the open log while the system still drops it at exit
+// captureCopy streams size bytes from read into a temporary part file, fsyncs, verifies the byte count, and renames to dest.
 func captureCopy(path string, read func(off int64, n int) ([]byte, error), dest string, size int64) (capturedFile, error) {
 	part := dest + capturePart
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -324,8 +296,8 @@ func captureCopy(path string, read func(off int64, n int) ([]byte, error), dest 
 		err = closed
 	}
 	if err == nil && done != size {
-		err = &CaptureError{Path: path, Text: fmt.Sprintf("Only %d of the %d bytes of %s could be read, so the retired write-ahead log "+
-			"is not fully captured. The open log stays as it is, so the capture can run again.", done, size, filepath.Base(dest))}
+		err = &CaptureError{Path: path, Text: fmt.Sprintf("Read only %d of %d bytes from %s; the retired write-ahead log capture is "+
+			"incomplete and can be retried.", done, size, filepath.Base(dest))}
 	}
 	if err == nil {
 		err = os.Rename(part, dest)
@@ -337,10 +309,7 @@ func captureCopy(path string, read func(off int64, n int) ([]byte, error), dest 
 	return capturedFile{Bytes: done, File: filepath.Base(dest), SHA256: hex.EncodeToString(digest.Sum(nil))}, nil
 }
 
-// captureSync flushes the entries of a folder the capture made or renamed in, so the names outlive a crash. The live database is never
-// opened here: a descriptor on the folder carries none of the locks SQLite keeps on the database file. Windows flushes a rename with the
-// files and opens no folder for writing, so it has nothing to flush, and a file system that can't flush a folder answers EINVAL, which
-// counts as flushed
+// captureSync fsyncs dir on Unix so directory entries survive a crash without opening database files.
 func captureSync(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -359,12 +328,11 @@ func captureSync(dir string) error {
 	return err
 }
 
-// captureFailed returns err when it is a *CaptureError already, and otherwise a *CaptureError that says the capture could not be written
-// under the folder
+// captureFailed returns err if it is already a *CaptureError, or wraps it in a new *CaptureError.
 func captureFailed(path, folder string, err error) error {
 	if failed, ok := errors.AsType[*CaptureError](err); ok {
 		return failed
 	}
-	return &CaptureError{Path: path, Text: fmt.Sprintf("The retired write-ahead log of the database %s could not be written under %s: %s.",
+	return &CaptureError{Path: path, Text: fmt.Sprintf("Failed to write the retired write-ahead log for %s under %s: %s.",
 		path, folder, err), Err: err}
 }

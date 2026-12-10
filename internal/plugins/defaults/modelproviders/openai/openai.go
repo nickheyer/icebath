@@ -14,7 +14,7 @@ func (signins) SignIns() []credentials.SignIn {
 	return []credentials.SignIn{openaicredentials.SignIn, openaicredentials.Borrowed}
 }
 
-// Register registers the unified OpenAI provider, credentials, model listings, CLI sign-ins, and TUI connectors.
+// Register registers the OpenAI provider, credentials, model listings, and CLI sign-ins.
 func Register(registries *plugins.Registries) {
 	provider.Register(registries.Provider)
 	openaicredentials.Register(registries.Credentials)

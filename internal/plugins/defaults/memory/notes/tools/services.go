@@ -12,13 +12,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// The tools every kind of outside service brings, each offered while the profile uses its kind and handled by the service open for the
-// calling session's profile, under the heading of memory: those of the fixed kinds, and those of the kinds each profile readied has of its
-// own, such as one its extensions bring
+// services exposes tools provided by active external memory services.
 type services struct {
 	memory *memory.Registry
 	mu     sync.Mutex
-	// Profiles whose sessions readied their tools, whose own kinds' tools are listed
+	// Profiles with prepared sessions, used to list profile-specific memory services.
 	profiles map[string]bool
 }
 
@@ -48,7 +46,7 @@ func (s *services) Tools() []tools.Def {
 	return defs
 }
 
-// Tools of the kind, offered to the sessions of the profile given alone when one is
+// defs wraps a memory kind's tools for a specific profile (or all profiles when empty).
 func (s *services) defs(host *memory.Memory, kind memory.Kind, profile string) []tools.Def {
 	var defs []tools.Def
 	for _, def := range kind.Tools {
@@ -71,7 +69,7 @@ func (s *services) defs(host *memory.Memory, kind memory.Kind, profile string) [
 				}
 			}
 			if used, ok := host.Uses(env.Config); !ok || used.Name != kind.Name {
-				return "It needs " + kind.Title + " picked as the memory service."
+				return "Requires " + kind.Title + " to be selected as the memory service."
 			}
 			if lacks != nil {
 				return lacks(env)
@@ -84,28 +82,28 @@ func (s *services) defs(host *memory.Memory, kind memory.Kind, profile string) [
 	return defs
 }
 
-// Hands a call of the kind's tool to the service open for the calling session's profile
+// handle dispatches a memory service tool call to the profile's active service.
 func (s *services) handle(host *memory.Memory, kind memory.Kind) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
 		if !slices.ContainsFunc(kind.Tools, func(def tools.Def) bool { return def.Name == call.Name }) {
-			return tools.ErrorResult(errors.New(kind.Title + " has no tool " + call.Name + "."))
+			return tools.ErrorResult(errors.New("Unknown " + kind.Title + " tool: " + call.Name + "."))
 		}
 		if used, ok := host.Uses(call.Env.Config); !ok || used.Name != kind.Name {
-			return tools.ErrorResult(errors.New(kind.Title + " is not the memory service of this profile."))
+			return tools.ErrorResult(errors.New(kind.Title + " is not the memory service for this profile."))
 		}
 		service, ok := host.Service(call.Env.Config)
 		if !ok {
-			return tools.ErrorResult(errors.New(kind.Title + " could not be opened, so the tool can't be used now."))
+			return tools.ErrorResult(errors.New(kind.Title + " is unavailable, so the tool cannot run right now."))
 		}
 		handler, ok := service.(memory.Handler)
 		if !ok {
-			return tools.ErrorResult(errors.New(kind.Title + " takes no tool calls, so " + call.Name + " can't be used."))
+			return tools.ErrorResult(errors.New(kind.Title + " does not handle tool calls, so " + call.Name + " cannot run."))
 		}
 		return handler.Handle(ctx, call)
 	}
 }
 
-// The group of the tools of memory, whose options are the area of memory
+// Groups returns the tool group for external memory services.
 func (*services) Groups() []tools.Group {
 	return []tools.Group{{Title: memory.Group, Area: memoryconfig.Key, Order: 115}}
 }

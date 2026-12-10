@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The chat app host methods the service calls
+// host defines the gateway operations used by the Connect service.
 type host interface {
 	Statuses(profile string) []gateway.Status
 	Reconnect(profile, platform string) error
@@ -39,8 +39,8 @@ func (s *service) Mount(services *connect.Server) {
 	gatewayv1connect.RegisterGatewayServiceHandler(services, s)
 }
 
-// Connection state in the terms clients display. An app that is only on by default and lacks settings is off for the user, and an app
-// the user turned on that lacks settings is incomplete
+// state maps a gateway status to its protobuf State.
+// Default-enabled apps without credentials appear as OFF; user-enabled apps missing settings appear as INCOMPLETE.
 func state(cfg *config.Config, status gateway.Status) gatewayv1.State {
 	switch {
 	case !status.Wanted && !gateway.Chosen(cfg, status.Platform):
@@ -56,7 +56,7 @@ func state(cfg *config.Config, status gateway.Status) gatewayv1.State {
 	case gateway.Failed:
 		return gatewayv1.State_STATE_FAILED
 	}
-	// Without a connection here, the app is either about to connect in this icebath or connected by another icebath
+	// Apps without a local connection are either starting locally or connected in another process.
 	if status.Here {
 		return gatewayv1.State_STATE_CONNECTING
 	}
@@ -72,7 +72,7 @@ func (s *service) List(ctx context.Context, request *gatewayv1.ListRequest) (*ga
 	for _, status := range s.gateway.Statuses(cfg.Profile()) {
 		app := &gatewayv1.App{Name: status.Platform.Name, Title: status.Platform.Title, About: status.Platform.About, State: state(cfg, status),
 			Section: gatewayconfig.Platform(status.Platform.Name)}
-		// The last report from a closed connection is irrelevant for an app that is off or lacks settings
+		// Ignore stale connection diagnostics for disabled or unconfigured apps.
 		if status.Wanted {
 			app.Problem, app.Note, app.Needs = status.Problem, status.Note, status.Needs
 			if remedy := status.Remedy; remedy != nil {
@@ -96,7 +96,7 @@ func (s *service) Reconnect(ctx context.Context, request *gatewayv1.ReconnectReq
 	if err != nil {
 		return nil, err
 	}
-	// The user fixes whatever the host refuses, so the refusal keeps the host wording
+	// Preserve host error text so the user sees why the reconnect was refused.
 	if err := s.gateway.Reconnect(cfg.Profile(), request.GetApp()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -110,12 +110,12 @@ func (s *service) Turn(ctx context.Context, request *gatewayv1.TurnRequest) (*ga
 	}
 	platform, ok := s.gateway.Platform(cfg, request.GetApp())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no chat app named %s.", request.GetApp()))
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("Unknown chat app %s.", request.GetApp()))
 	}
 	if err := cfg.Set(gatewayconfig.Enabled(platform.Name), request.GetOn()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	// The connection is made or closed now rather than at the host's next look
+	// Apply the connection state change immediately instead of waiting for the next poll.
 	s.gateway.Keep()
 	return &gatewayv1.TurnResponse{}, nil
 }
@@ -127,9 +127,9 @@ func (s *service) Chats(ctx context.Context, request *gatewayv1.ChatsRequest) (*
 	}
 	platform, ok := s.gateway.Platform(cfg, request.GetApp())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no chat app named %s.", request.GetApp()))
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("Unknown chat app %s.", request.GetApp()))
 	}
-	// The app named is the only one asked for its chats
+	// Query chats only for the requested platform.
 	response := &gatewayv1.ChatsResponse{}
 	for _, place := range s.gateway.PlacesOf(ctx, cfg.Profile(), platform) {
 		response.Chats = append(response.Chats, &gatewayv1.Chat{Address: strings.TrimPrefix(place.Target, platform.Name+":"),

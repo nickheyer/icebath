@@ -8,15 +8,13 @@ import (
 	"time"
 )
 
-// TestFloodPolicy checks the upstream flood vectors: the flood_control form and the own wording of a chat app are floods and other
-// failures are not, and the earliest resend is the time of the refusal plus the wait the app asked for, counted from the Unix epoch for
-// a row without a time.
+// TestFloodPolicy verifies flood-control detection and FloodNotBefore timestamp calculation.
 func TestFloodPolicy(t *testing.T) {
 	if !IsFlood("flood_control:12") || !IsFlood("Flood control exceeded. Retry in 7 seconds") {
-		t.Fatal("a flood refusal does not read as a flood")
+		t.Fatal("IsFlood returned false for valid rate-limit error")
 	}
 	if IsFlood("send_path_degraded") || IsFlood("") {
-		t.Fatal("a failure without flood wording reads as a flood")
+		t.Fatal("IsFlood returned true for non-flood error")
 	}
 	cases := []struct {
 		updated time.Time
@@ -34,9 +32,7 @@ func TestFloodPolicy(t *testing.T) {
 	}
 }
 
-// TestFloodWait checks how the wait is read: the seconds after flood_control: as Python's float() reads them, the seconds the own wording
-// names with any decimal digits and spaces, the default for a wait that is missing, not a number or not above zero, and the longest
-// duration for a wait past it.
+// TestFloodWait verifies retry delay parsing across flood_control: prefixes, platform error strings, non-ASCII digits, and invalid inputs.
 func TestFloodWait(t *testing.T) {
 	cases := []struct {
 		failure string
@@ -74,27 +70,27 @@ func TestFloodWait(t *testing.T) {
 		}
 	}
 	if FloodWaitDefault != 60*time.Second {
-		t.Fatalf("FloodWaitDefault = %v, want 60 s", FloodWaitDefault)
+		t.Fatalf("FloodWaitDefault = %v, want 60s", FloodWaitDefault)
 	}
 }
 
-// TestFloodFailure checks the failure a refused send returns, and that the flood rules read back the wait it names.
+// TestFloodFailure verifies FloodFailure formatting and round-tripping through IsFlood and FloodWait.
 func TestFloodFailure(t *testing.T) {
 	if got := FloodFailure(12 * time.Second); got != "flood_control:12" {
-		t.Fatalf("FloodFailure(12 s) = %q", got)
+		t.Fatalf("FloodFailure(12s) = %q", got)
 	}
 	if got := FloodFailure(3500 * time.Millisecond); got != "flood_control:3.5" {
-		t.Fatalf("FloodFailure(3.5 s) = %q", got)
+		t.Fatalf("FloodFailure(3.5s) = %q", got)
 	}
 	for _, wait := range []time.Duration{time.Second, 90 * time.Second, 1250 * time.Millisecond, 15 * time.Minute} {
 		failure := FloodFailure(wait)
 		if !IsFlood(failure) || FloodWait(failure) != wait {
-			t.Errorf("%q reads as flood %v with the wait %v, want a flood of %v", failure, IsFlood(failure), FloodWait(failure), wait)
+			t.Errorf("%q: IsFlood=%v FloodWait=%v, want true and %v", failure, IsFlood(failure), FloodWait(failure), wait)
 		}
 	}
 }
 
-// TestObligationVocabulary pins the obligation states in the order of the schema, the states still owed, the limits and the markers.
+// TestObligationVocabulary pins obligation states, limits, and recovery marker formatting.
 func TestObligationVocabulary(t *testing.T) {
 	want := []ObligationState{"pending", "attempting", "delivered", "failed", "abandoned"}
 	if !slices.Equal(ObligationStates(), want) {
@@ -103,27 +99,26 @@ func TestObligationVocabulary(t *testing.T) {
 	for _, state := range want {
 		owed := state == ObligationPending || state == ObligationAttempting || state == ObligationFailed
 		if state.Owed() != owed || !state.Valid() {
-			t.Errorf("%s: owed %v, valid %v; want owed %v and valid", state, state.Owed(), state.Valid(), owed)
+			t.Errorf("%s: Owed=%v Valid=%v; want Owed=%v Valid=true", state, state.Owed(), state.Valid(), owed)
 		}
 	}
 	if ObligationState("sent").Valid() || ObligationState("").Owed() {
-		t.Fatal("a state outside the vocabulary reads as valid or owed")
+		t.Fatal("invalid obligation state reported valid or owed")
 	}
 	if ObligationMaxAttempts != 3 || ObligationStaleAfter != 86400*time.Second || ObligationRetention != 7*86400*time.Second ||
 		ObligationMaxRows != 500 {
-		t.Fatalf("limits %d, %v, %v, %d; want 3, a day, a week and 500", ObligationMaxAttempts, ObligationStaleAfter, ObligationRetention,
+		t.Fatalf("limits=%d,%v,%v,%d; want 3,24h,168h,500", ObligationMaxAttempts, ObligationStaleAfter, ObligationRetention,
 			ObligationMaxRows)
 	}
 	markers := []string{ObligationRestartMarker, ObligationReconnectedMarker, ObligationFloodMarker}
 	for i, marker := range markers {
 		if !strings.HasSuffix(marker, "\n\n") || strings.TrimSpace(marker) == "" || slices.Index(markers, marker) != i {
-			t.Errorf("marker %q must be its own text, ending in a blank line before the reply", marker)
+			t.Errorf("marker %q must be distinct, non-blank, and end with \\n\\n", marker)
 		}
 	}
 }
 
-// TestObligationProfile checks that a profile is stored and compared without the spaces at its ends, and as the default profile when
-// nothing else is left.
+// TestObligationProfile verifies whitespace trimming and default fallback in ObligationProfile.
 func TestObligationProfile(t *testing.T) {
 	cases := map[string]string{"": "default", "default": "default", " bot ": "bot", "   ": "default", " bot　": "bot",
 		"main": "main"}
@@ -137,18 +132,18 @@ func TestObligationProfile(t *testing.T) {
 	}
 }
 
-// TestObligationError checks that a send failure is kept as valid UTF-8 and cut to 500 characters, counting characters and not bytes.
+// TestObligationError verifies UTF-8 normalization and 500-rune truncation in ObligationError.
 func TestObligationError(t *testing.T) {
 	if got := ObligationError(strings.Repeat("x", 600)); got != strings.Repeat("x", 500) {
-		t.Fatalf("a long error kept %d characters, want 500", len(got))
+		t.Fatalf("truncated length = %d runes, want 500", len(got))
 	}
 	if got := ObligationError(strings.Repeat("é", 600)); got != strings.Repeat("é", 500) {
-		t.Fatalf("a long error of two-byte characters kept %d bytes, want 500 characters", len(got))
+		t.Fatalf("truncated multi-byte string length = %d bytes, want 500 runes", len(got))
 	}
 	if got := ObligationError("bad \xff byte"); got != "bad � byte" {
 		t.Fatalf("ObligationError of a bad byte = %q", got)
 	}
 	if got := ObligationError("send_path_degraded"); got != "send_path_degraded" || ObligationErrorMax != 500 {
-		t.Fatalf("a short error became %q", got)
+		t.Fatalf("ObligationError = %q", got)
 	}
 }

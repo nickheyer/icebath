@@ -2,21 +2,21 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Platform identifier recorded as the session source.
 const Name = "ntfy"
 
-// Settings each profile has for its topic on an ntfy server
+// Profile settings for the ntfy topic.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Address of the server, and the token of an account on it when its topics are protected
+	// ntfy server URL and optional authentication token.
 	Server = Key + ".server_url"
 	Token  = Key + ".token"
-	// Topic people publish to, and the topic answers are published on when it is another
+	// Topic for incoming messages and optional separate topic for outgoing replies.
 	Topic   = Key + ".topic"
 	Publish = Key + ".publish_topic"
-	// Answers are published as Markdown, which the ntfy apps show formatted
+	// Send outgoing replies with Markdown formatting enabled.
 	Markdown = Key + ".markdown"
 )
 
-// The public ntfy server
+// Default public ntfy server URL.
 const DefaultServer = "https://ntfy.sh"

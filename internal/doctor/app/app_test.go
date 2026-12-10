@@ -128,6 +128,6 @@ func TestRemakePreservesSelectionAcrossRerun(t *testing.T) {
 	p.running = false
 	p.remake()
 	if p.list.Index() != 1 {
-		t.Fatalf("after rerun index = %d, want 1 (kept on dismissed finding)", p.list.Index())
+		t.Fatalf("after rerun index = %d, want 1 (stayed on dismissed finding)", p.list.Index())
 	}
 }

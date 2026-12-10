@@ -10,19 +10,19 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// Sign-in with a Claude Pro or Max subscription: the link opened, the code pasted back
+// Subscription signs in with a Claude Pro or Max subscription via browser and code paste.
 var Subscription = credentials.SignIn{Spec: anthropicconfig.Name, Title: "Claude subscription", Type: credentials.OAuth, Run: subscription}
 
-// Setup token claude setup-token printed, pasted
+// Pasted accepts a token copied from claude setup-token.
 var Pasted = credentials.SignIn{Spec: anthropicconfig.Name, Title: "Setup token from claude setup-token", Type: setupToken, Run: pasted}
 
-// Setup token from running claude setup-token in this terminal, pasted when the Claude CLI isn't here
+// SetupToken runs claude setup-token in the terminal, falling back to manual paste if the CLI is missing.
 var SetupToken = credentials.SignIn{Spec: anthropicconfig.Name, Title: "Setup token from claude setup-token", Type: setupToken, Run: run}
 
-// Claude Code's own sign-in on this computer, used as it renews it
+// ClaudeCode links the local Claude Code sign-in on this machine.
 var ClaudeCode = credentials.SignIn{Spec: anthropicconfig.Name, Title: "Claude Code sign-in on this computer", Type: "claude-code", Run: borrowed}
 
-// Name auth add --type takes the setup token by
+// setupToken is the auth add --type identifier for setup tokens.
 const setupToken = "setup-token"
 
 func subscription(p *credentials.Prompter) (credentials.Signed, error) {
@@ -52,7 +52,7 @@ func subscription(p *credentials.Prompter) (credentials.Signed, error) {
 	return credentials.Signed{Fields: fields, Identity: identity}, nil
 }
 
-// Fields of an account holding a setup token, any sign-in of its own cleared so the token is the one used
+// tokenFields stores a setup token while clearing any OAuth refresh fields.
 func tokenFields(token string) credentials.Signed {
 	return credentials.Signed{Fields: map[string]any{anthropicconfig.OAuthToken: token, anthropicconfig.Token: nil, anthropicconfig.RefreshToken: nil,
 		anthropicconfig.TokenExpires: nil}}
@@ -65,7 +65,7 @@ func pasted(p *credentials.Prompter) (credentials.Signed, error) {
 		return credentials.Signed{}, credentials.ErrCancelled
 	}
 	if token = strings.TrimSpace(token); token == "" {
-		return credentials.Signed{}, errors.New("No token was entered, so nothing was added.")
+		return credentials.Signed{}, errors.New("No token entered, so no account was added.")
 	}
 	return tokenFields(token), nil
 }
@@ -82,14 +82,13 @@ func run(p *credentials.Prompter) (credentials.Signed, error) {
 		if p.Ctx.Err() != nil {
 			return credentials.Signed{}, credentials.ErrCancelled
 		}
-		p.Say("claude setup-token did not leave a token behind, so paste the one it printed.")
+		p.Say("claude setup-token did not save a token. Paste the printed token.")
 		return pasted(p)
 	}
 	return tokenFields(token), nil
 }
 
-// Account that uses the sign-in Claude Code keeps, as Claude Code renews it. The sign-in is read by the server, on its computer and with
-// the account's environment, so the server is the one that looks for it as it keeps the account, and refuses one it does not find
+// borrowed creates an account backed by the local Claude Code sign-in, resolved by the server.
 func borrowed(*credentials.Prompter) (credentials.Signed, error) {
 	return credentials.Signed{Fields: map[string]any{providerconfig.Program: claudeCode}}, nil
 }

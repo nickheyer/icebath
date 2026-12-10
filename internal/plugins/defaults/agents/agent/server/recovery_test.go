@@ -14,14 +14,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The text every reply of the session stops in, at the output limit: a key and a phone number the session keeps masked
+// Test reply containing an API key and phone number to verify redaction.
 var (
 	cutKey   = "ghp_" + strings.Repeat("Z", 36)
 	cutPhone = "+15551234567"
 	cutReply = "The deploy key is " + cutKey + " and the on-call phone is " + cutPhone + "."
 )
 
-// Wire whose every reply of a session stops at the output limit, which keeps the text of each reply the session sent back to the model
+// cutting stubs a stream that always hits the output limit and records replayed assistant messages.
 type cutting struct {
 	mu   sync.Mutex
 	sent []string
@@ -54,9 +54,7 @@ func (c cutter) Stream(_ context.Context, request *provider.Request, _ provider.
 	return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: cutReply}, FinishReason: "length"}, nil
 }
 
-// A reply that stays cut at the output limit after every continuation is kept with its key masked, as the session keeps every reply, and
-// each part of it the model is asked to go on from is sent back masked the same way. Its phone number is masked too, unless the profile
-// shows phone numbers in replies (upstream tests/gateway/test_chat_egress_phone_opt_in.py)
+// Verify truncated replies and continuation fragments redact API keys and optionally redact phone numbers.
 func TestAReplyCutAtItsLengthIsKeptMasked(t *testing.T) {
 	for _, shown := range []bool{false, true} {
 		name := "phone numbers masked"
@@ -96,7 +94,7 @@ func TestAReplyCutAtItsLengthIsKeptMasked(t *testing.T) {
 			select {
 			case <-ended:
 			case <-time.After(15 * time.Second):
-				t.Fatal("the reply cut at its length never ended")
+				t.Fatal("truncated reply did not finish within 15s")
 			}
 			messages, err := store.Messages(ctx, id, sessions.Model)
 			if err != nil {
@@ -109,24 +107,24 @@ func TestAReplyCutAtItsLengthIsKeptMasked(t *testing.T) {
 				}
 			}
 			if kept == nil {
-				t.Fatalf("the session kept no reply of %d messages", len(messages))
+				t.Fatalf("no assistant message found among %d messages", len(messages))
 			}
-			// Masked as the session keeps a reply: the key always, the phone number unless the profile shows it
+			// Keys are always redacted. Phones are redacted unless RedactPhones is disabled.
 			masked := func(text string) bool {
 				return !strings.Contains(text, cutKey) && strings.Contains(text, cutPhone) == shown && strings.Contains(text, "The deploy key is ")
 			}
 			if kept.GetFinishReason() != "length" || !masked(kept.GetText()) {
-				t.Errorf("the session kept the reply %q, which ended on %q", kept.GetText(), kept.GetFinishReason())
+				t.Errorf("stored reply = %q (finish_reason=%q), want redacted reply with finish_reason=length", kept.GetText(), kept.GetFinishReason())
 			}
 			w.mu.Lock()
 			sent := append([]string(nil), w.sent...)
 			w.mu.Unlock()
 			if len(sent) == 0 {
-				t.Fatal("the model was never sent the part of the reply it goes on from")
+				t.Fatal("expected replayed continuation fragments in provider requests")
 			}
 			for _, text := range sent {
 				if !masked(text) {
-					t.Errorf("the model goes on from %q", text)
+					t.Errorf("unredacted continuation fragment sent to model: %q", text)
 				}
 			}
 		})

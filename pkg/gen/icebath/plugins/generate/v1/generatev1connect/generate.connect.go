@@ -67,13 +67,13 @@ var (
 
 // GenerateServiceClient is a client for the icebath.plugins.generate.v1.GenerateService service.
 type GenerateServiceClient interface {
-	// Services of a kind with how each stands, the one chosen, and whether the agent makes things of the kind
+	// Lists generation services for a media kind along with readiness status and active selection.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Models of one service, read live where the service lists its own
+	// Lists available models for a generation service, fetching live where supported.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Uses a service for a kind, the model it has kept as it was. The first service that is ready for none
+	// Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready service when empty.
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
-	// Turns the making of videos on or off
+	// Enables or disables video generation.
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)
 }
 
@@ -86,13 +86,13 @@ func NewGenerateServiceClient(client *connect.Client) GenerateServiceClient {
 // GenerateServiceHandler is an implementation of the icebath.plugins.generate.v1.GenerateService
 // service.
 type GenerateServiceHandler interface {
-	// Services of a kind with how each stands, the one chosen, and whether the agent makes things of the kind
+	// Lists generation services for a media kind along with readiness status and active selection.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Models of one service, read live where the service lists its own
+	// Lists available models for a generation service, fetching live where supported.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Uses a service for a kind, the model it has kept as it was. The first service that is ready for none
+	// Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready service when empty.
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
-	// Turns the making of videos on or off
+	// Enables or disables video generation.
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)
 }
 

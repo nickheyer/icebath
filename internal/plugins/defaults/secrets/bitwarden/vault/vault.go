@@ -22,27 +22,24 @@ import (
 // timeout is the time limit for one bw call
 const timeout = 30 * time.Second
 
-// masterEnv is the variable that passes the master password to bw. icebath sets it on the bw process only.
+// masterEnv is the child-only environment variable used to pass the master password to bw.
 const masterEnv = "ICEBATH_BW_MASTER"
 
-// errorChars is the most characters of the error text from bw that an error quotes, so a flood of output from bw never fills a warning
+// errorChars limits how many characters of bw error output are quoted in returned errors.
 const errorChars = 200
 
-// kept lists the profile variables that a bw process sees: where bw runs and keeps its data, and the proxy and certificate authorities
-// bw uses to reach Bitwarden
+// kept lists the profile environment variables forwarded to bw for data directories, proxies, and TLS roots.
 var kept = []string{"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME",
 	"BITWARDENCLI_APPDATA_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
 	"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// Register adds Bitwarden Password Manager to the vault registry as a source of website accounts. icebath reads the accounts through the
-// bw program after the user unlocks the vault.
+// Register adds Bitwarden Password Manager to the vault registry for reading website accounts via the bw CLI.
 func Register(registry *vault.Registry) {
 	registry.Register(vault.Backends{{Name: bitwardenconfig.Name, Title: "Bitwarden", Installed: installed,
 		Open: func(cfg *config.Config) vault.Manager { return manager{cfg: cfg} }}})
 }
 
-// binary returns the path to the bw program that the profile sets, otherwise the bw program on the search path in the profile
-// environment at this moment. The path is empty when neither exists.
+// binary returns the configured bw path or searches PATH in the profile environment.
 func binary(cfg *config.Config) string {
 	if pinned := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary)); pinned != "" {
 		return filepath.Clean(pinned)
@@ -50,7 +47,7 @@ func binary(cfg *config.Config) string {
 	return secrets.Which("bw", cfg.Getenv("PATH"))
 }
 
-// installed reports whether the bw program exists: the program file that the profile sets, otherwise a bw program on the search path
+// installed reports whether the configured or PATH-discovered bw executable exists on disk.
 func installed(cfg *config.Config) bool {
 	path := binary(cfg)
 	return path != "" && fsx.IsFile(path)
@@ -66,7 +63,7 @@ func (m manager) bw() (string, error) {
 	if found := binary(m.cfg); found != "" {
 		return found, nil
 	}
-	return "", errors.New("bw, the Bitwarden command line tool, is not installed. Install it, or set Program in /settings under Autofill vault › Bitwarden.")
+	return "", errors.New("bw, the Bitwarden CLI, is not installed. Install it or set Program under Autofill vault › Bitwarden in /settings.")
 }
 
 func (m manager) env(session string) map[string]string {
@@ -82,8 +79,7 @@ func (m manager) env(session string) map[string]string {
 	return env
 }
 
-// Unlock mints a session key with the master password. The password reaches bw through masterEnv, a variable set on the bw process
-// only.
+// Unlock unlocks the vault using the master password via masterEnv and returns a session key.
 func (m manager) Unlock(ctx context.Context, master string) (string, error) {
 	bw, err := m.bw()
 	if err != nil {
@@ -103,9 +99,7 @@ func (m manager) Unlock(ctx context.Context, master string) (string, error) {
 	return token, nil
 }
 
-// unlockError returns the error for an unlock without a session key. The error text from bw loses its CSI and OSC sequences through
-// term.ScrubANSI, which also removes an OSC that bw left open, and jsonx.PyStrip trims both ends the way Python's str.strip does. Only
-// the first errorChars characters of what is left count, for the sign-in check too.
+// unlockError scrubs ANSI CSI/OSC sequences and whitespace, trims to errorChars, and maps unauthenticated bw errors to a login hint.
 func unlockError(stderr string) error {
 	detail := strs.Head(jsonx.PyStrip(term.ScrubANSI(stderr)), errorChars)
 	if strings.Contains(strings.ToLower(detail), "not logged in") {
@@ -117,7 +111,7 @@ func unlockError(stderr string) error {
 	return fmt.Errorf("Bitwarden did not unlock: %s", strs.Sentence(detail))
 }
 
-// run returns the output of one bw call, and vault.ErrLocked for a locked or expired session
+// run executes bw with the given session key, returning vault.ErrLocked when the session is locked or expired.
 func (m manager) run(ctx context.Context, session string, args ...string) (string, error) {
 	if session == "" {
 		return "", vault.ErrLocked
@@ -137,8 +131,7 @@ func (m manager) run(ctx context.Context, session string, args ...string) (strin
 	return out.Stdout, nil
 }
 
-// runError returns the error for a failed bw call: vault.ErrLocked when the error text mentions a lock or a session anywhere, otherwise
-// the first errorChars characters of the error text without its CSI and OSC sequences, which term.ScrubANSI removes
+// runError maps locked/session errors to vault.ErrLocked and otherwise returns a truncated ANSI-scrubbed error.
 func runError(stderr string) error {
 	detail := term.ScrubANSI(stderr)
 	if lowered := strings.ToLower(detail); strings.Contains(lowered, "locked") || strings.Contains(lowered, "session") {
@@ -147,7 +140,7 @@ func runError(stderr string) error {
 	return fmt.Errorf("bw stopped with an error: %s", strs.Sentence(strs.Head(detail, errorChars)))
 }
 
-// Items returns every login account with an address, and drops each address that is set to never match
+// Items lists all login items with URLs, omitting URIs configured to never match (match == 5).
 func (m manager) Items(ctx context.Context, session string) ([]vault.Item, error) {
 	text, err := m.run(ctx, session, "list", "items")
 	if err != nil {
@@ -170,7 +163,7 @@ func (m manager) Items(ctx context.Context, session string) ([]vault.Item, error
 		text = "[]"
 	}
 	if err := json.Unmarshal([]byte(text), &listed); err != nil {
-		return nil, fmt.Errorf("bw printed a list of items icebath can't read: %v.", err)
+		return nil, fmt.Errorf("failed to parse bw item list: %w", err)
 	}
 	out := []vault.Item{}
 	for _, entry := range listed {

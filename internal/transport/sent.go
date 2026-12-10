@@ -12,23 +12,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// What a client of the host puts on the context of each request it streams, on which Send records every attempt of the request as it
-// finally goes out, after each registrant standing on the wire and each middleware changed it
+// attempts tracks outgoing HTTP attempts on the request context for Send to populate Sent records.
 type attempts struct {
-	// Client the attempts go out through, whose route each attempt is recorded with
+	// Client supplying the route recorded on each outgoing attempt.
 	client  provider.Client
 	request *provider.Request
 	mu      sync.Mutex
-	// The attempt that went out last, nil before one did
+	// Most recent outgoing attempt, or nil if none has been sent.
 	last *provider.Sent
 }
 
 type recordingKey struct{}
 
-// record keeps the attempt the call and its body make as it goes out: its route and API, its address with any credential in it masked, its
-// headers but the credentials, its body as JSON with the encoding undone, when it went, what it asks of the provider's prompt cache and
-// reasoning, what each registrant standing on the wire did to it, and the data use limits of its content. It tells the request's Sending.
-// Nil records nothing
+// record captures the final outgoing request metadata, scrubbed headers, decoded body,
+// attempt features, middleware trace, and data-use limits, and notifies request.Sending.
 func (r *attempts) record(call *http.Request, body []byte, trace []map[string]any) {
 	if r == nil {
 		return
@@ -61,16 +58,15 @@ func (r *attempts) record(call *http.Request, body []byte, trace []map[string]an
 	}
 }
 
-// sent returns the attempt that went out last, nil when none did
+// sent returns the most recent recorded attempt, or nil if none was sent.
 func (r *attempts) sent() *provider.Sent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.last
 }
 
-// Client that records each attempt of a request its wire sends through Send, tells the request's Sending of each as it goes out, and sets
-// the response to the attempt it answers. A wire that sends nothing through Send, such as a program run on this computer, leaves the
-// response's Sent nil
+// recorded wraps a client to attach attempt tracking to the context and set response.Sent on completion.
+// Transports that do not go through Send (such as local subprocesses) leave response.Sent nil.
 type recorded struct {
 	client provider.Client
 }
@@ -90,17 +86,17 @@ func (r *recorded) Stream(ctx context.Context, request *provider.Request, fn pro
 	return response, err
 }
 
-// A count goes out through no attempt of the request, so nothing is recorded for it
+// Count bypasses attempt recording because no request is sent through Send.
 func (r *recorded) Count(ctx context.Context, request *provider.Request) (int, error) {
 	return counted(ctx, r.client, request)
 }
 
-// An estimate sends nothing, so nothing is recorded for it
+// Wired bypasses attempt recording because token estimation is local.
 func (r *recorded) Wired(ctx context.Context, request *provider.Request) (int, bool) {
 	return WiredTokens(ctx, r.client, request)
 }
 
-// An estimate of replayed reasoning sends nothing, so nothing is recorded for it
+// Replayed bypasses attempt recording because reasoning token estimation is local.
 func (r *recorded) Replayed(ctx context.Context, request *provider.Request) []int {
 	return ReplayedTokens(ctx, r.client, request)
 }

@@ -18,39 +18,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Keys of the presets the launch flags of the policy become
+// flagKeys maps launch CLI flags to llama-server presets.ini keys.
 var flagKeys = map[string]string{"-c": "ctx-size", "-b": "batch-size", "-ub": "ubatch-size", "-ctk": "cache-type-k", "-ctv": "cache-type-v",
 	"-fa": "flash-attn", "-ot": "override-tensor", "--spec-type": "spec-type", "--spec-draft-n-max": "spec-draft-n-max"}
 
-// Marker of the comment each model's decision is kept in, which a reading of the presets takes back
+// decisionMarker prefixes the JSON comment storing each model's sizing decision in presets.ini.
 const decisionMarker = "# icebath-decision: "
 
-// Bytes the draft model's own cache and buffers take beside the model
+// draftContext reserves KV cache and compute buffer bytes for a companion draft model.
 const draftContext = int64(512) << 20
 
-// Bytes of a prompt cache Windows' shared memory may keep beside a model, at the most and at the least worth keeping
+// promptCacheMax and promptCacheMin bound Windows shared-memory prompt cache RAM.
 const (
 	promptCacheMax = int64(8) << 30
 	promptCacheMin = int64(512) << 20
 )
 
-// What the server is told of one model: the window it gets, whether its weights spill to the computer's memory, the layers on the graphics,
-// or why it is refused. And the keys of its section in order
+// Preset stores the server configuration and sizing metadata for a single model.
 type Preset struct {
 	ID      string `json:"model_id"`
 	Window  int    `json:"window"`
 	Spilled bool   `json:"spilled"`
-	// Layers on the graphics and in all, 0 in all for a model whose every layer is on them
+	// Offloaded GPU layer count and total layers.
 	Layers  int    `json:"gpu_layers,omitempty"`
 	Of      int    `json:"layers,omitempty"`
 	Refusal string `json:"refusal,omitempty"`
-	// Why the window is what it is
+	// Human-readable explanation for the chosen window.
 	Reason string   `json:"reason,omitempty"`
 	Keys   []string `json:"-"`
 	Values []string `json:"-"`
 }
 
-// Sets a key, keeping its first place
+// set updates key in place or appends it.
 func (p *Preset) set(key, value string) {
 	if i := slices.Index(p.Keys, key); i >= 0 {
 		p.Values[i] = value
@@ -59,14 +58,14 @@ func (p *Preset) set(key, value string) {
 	p.Keys, p.Values = append(p.Keys, key), append(p.Values, value)
 }
 
-// Sets a key only where it is not set
+// fill sets key only if not already present.
 func (p *Preset) fill(key, value string) {
 	if !slices.Contains(p.Keys, key) {
 		p.set(key, value)
 	}
 }
 
-// What a key is set to, empty when it is not set
+// Value returns the preset value for key, or empty if unset.
 func (p *Preset) Value(key string) string {
 	if i := slices.Index(p.Keys, key); i >= 0 {
 		return p.Values[i]
@@ -74,7 +73,7 @@ func (p *Preset) Value(key string) string {
 	return ""
 }
 
-// The flags of the policy that are its keys, every other flag left out
+// flags imports recognized launch flags from args.
 func (p *Preset) flags(args []string) {
 	for i := 0; i < len(args); i++ {
 		key, ok := flagKeys[args[i]]
@@ -86,7 +85,7 @@ func (p *Preset) flags(args []string) {
 	}
 }
 
-// Window a model was given to grow to, by id, from the file every icebath of the settings folder shares
+// windows loads persisted per-model context window overrides from windows.json.
 func (e *Engine) windows() map[string]int {
 	out := map[string]int{}
 	if data, err := os.ReadFile(filepath.Join(e.Dir(), "windows.json")); err == nil {
@@ -95,7 +94,7 @@ func (e *Engine) windows() map[string]int {
 	return out
 }
 
-// Keeps the window a model grew to, or forgets it with 0
+// setWindow persists or clears a model's context window override.
 func (e *Engine) setWindow(model string, window int) {
 	all := e.windows()
 	if window <= 0 {
@@ -108,13 +107,12 @@ func (e *Engine) setWindow(model string, window int) {
 	}
 	if data, err := json.MarshalIndent(all, "", "  "); err == nil {
 		if err := fsx.Write(filepath.Join(e.Dir(), "windows.json"), data, 0o644); err != nil {
-			log.Warn().Err(err).Msg("The window a local model grew to could not be kept")
+			log.Warn().Err(err).Msg("Failed to save model context window override")
 		}
 	}
 }
 
-// Window a model is asked to launch with: the settings' for every model, otherwise the one it grew to, otherwise none, which leaves it to
-// the policy
+// asked returns the configured or persisted context window override for model, or 0 for automatic.
 func (e *Engine) asked(model string) int {
 	if window := e.config.GetInt(llamacppconfig.Context); window > 0 {
 		return window
@@ -122,9 +120,7 @@ func (e *Engine) asked(model string) int {
 	return e.windows()[model]
 }
 
-// preset returns what the server is told of one model on the budget: its plan at the window it fits or is asked for, narrowed to what the
-// graphics have free beside other programs now, with its projector and draft model, its sampling defaults, and on the CPU's engine no
-// layers on the graphics. A model whose architecture the build in use refused is refused until the engine is updated.
+// preset builds the server preset for model under capacity and live budgets.
 func (e *Engine) preset(model Model, b Budget, live *Budget, residents, build int, backend string) (*Preset, error) {
 	header, profile, err := e.read(model.Path)
 	if err != nil {
@@ -152,7 +148,7 @@ func (e *Engine) preset(model Model, b Budget, live *Budget, residents, build in
 	if saving && decision.Window > Floor {
 		narrowed := *decision
 		narrowed.Window = max(min(Floor, profile.Trained), Floor/2)
-		narrowed.Reason = fmt.Sprintf("the floor of %dK, as the computer runs on battery", narrowed.Window/1024)
+		narrowed.Reason = fmt.Sprintf("minimum %dK window while on battery", narrowed.Window/1024)
 		decision = &narrowed
 	}
 	draft, hasDraft := e.companionDraft(model, build)
@@ -224,14 +220,13 @@ func (e *Engine) preset(model Model, b Budget, live *Budget, residents, build in
 	return out, nil
 }
 
-// needsText says that a model's architecture needs a newer engine build, with the update path.
+// needsText formats the engine update prompt for a model with a rejected architecture.
 func needsText(model Model) string {
-	return fmt.Sprintf("%s needs llama.cpp %s or newer for its %s architecture. Update the engine in Programs.", model.ID, model.Needs,
+	return fmt.Sprintf("%s requires llama.cpp %s or newer for the %s architecture. Update the engine in Programs.", model.ID, model.Needs,
 		model.Facts.Architecture)
 }
 
-// Layers of a dense model whose weights spill that the graphics hold beside its cache and the runtime: what is left of the graphics'
-// memory over the bytes of one layer's weights
+// gpuLayers computes how many dense model layers fit in remaining GPU memory alongside KV cache and overhead.
 func gpuLayers(p Profile, d *Decision, b Budget, overhead int64) int {
 	layers := len(p.Layers)
 	if layers == 0 {
@@ -242,23 +237,21 @@ func gpuLayers(p Profile, d *Decision, b Budget, overhead int64) int {
 	return int(max(0, min(int64(layers), room/per)))
 }
 
-// draftFits reports whether a draft model fits beside the model without shrinking its window or moving its buffers off the graphics.
+// draftFits reports whether a companion draft model fits without shrinking the target window or spilling GPU buffers.
 func (e *Engine) draftFits(draft Profile, plan Plan, d *Decision, b Budget) bool {
 	need := Footprint(draft, d.Window, false, Overhead+logits(draft.Vocab, false, false))
 	return Footprint(plan.Profile, d.Window, true, plan.Overhead)+need <= b.Usable+b.RAM &&
 		ContextBytes(plan.Profile, d.Window, true)+plan.Overhead+need <= b.Usable
 }
 
-// ownDrafting is whether a model drafts tokens with heads of its own and the speculative decoding type that runs them, and the bytes the
-// runtime and its projector take beside it.
+// ownDrafting describes self-drafting capabilities and fixed overhead for a model.
 type ownDrafting struct {
 	drafts bool
 	kind   string
 	fixed  int64
 }
 
-// drafting returns whether a model drafts tokens with heads of its own, as its header states layers that predict past the next token and
-// the engine in use lists draft-mtp, and the bytes the runtime and its projector on disk take beside it.
+// drafting checks whether a model supports MTP self-drafting and computes fixed overhead from its projector.
 func (e *Engine) drafting(model Model, header *gguf.Header) ownDrafting {
 	out := ownDrafting{fixed: Overhead}
 	if info, err := os.Stat(model.Projector); model.Projector != "" && err == nil {
@@ -270,16 +263,14 @@ func (e *Engine) drafting(model Model, header *gguf.Header) ownDrafting {
 	return out
 }
 
-// companion is a draft model kept beside a model: its path, the speculative decoding type that runs it, its bytes and its profile.
+// companion describes a valid companion draft model on disk.
 type companion struct {
 	path, kind string
 	size       int64
 	profile    Profile
 }
 
-// companionDraft returns the draft model kept beside a model when the build in use runs its architecture. Its speculative decoding type is
-// the one the build lists under the draft's own architecture, otherwise draft-mtp for a file of heads that predict past the next token,
-// otherwise the engine's plain draft.
+// companionDraft returns the companion draft model for model if supported by the active build.
 func (e *Engine) companionDraft(model Model, build int) (companion, bool) {
 	if model.Draft == "" {
 		return companion{}, false
@@ -300,7 +291,7 @@ func (e *Engine) companionDraft(model Model, build int) (companion, bool) {
 	return c, true
 }
 
-// Plan of a model on the budget at the window asked for, its profile as loaded. false for one whose header does not read
+// launch computes the launch Plan for model at the requested window.
 func (e *Engine) launch(model Model, b Budget, asked int) (Plan, bool) {
 	header, profile, err := e.read(model.Path)
 	if err != nil {
@@ -310,7 +301,7 @@ func (e *Engine) launch(model Model, b Budget, asked int) (Plan, bool) {
 	return PlanLaunch(Loaded(profile, b), b, own.drafts, own.fixed, asked), true
 }
 
-// Bytes a model holds at the window its plan gives it, false for one whose header does not read or that is refused
+// footprint returns the planned memory usage in bytes for model.
 func (e *Engine) footprint(model Model, b Budget) (int64, bool) {
 	plan, ok := e.launch(model, b, e.asked(model.ID))
 	if !ok || plan.Decision == nil {
@@ -319,7 +310,7 @@ func (e *Engine) footprint(model Model, b Budget) (int64, bool) {
 	return Footprint(plan.Profile, plan.Decision.Window, true, plan.Overhead), true
 }
 
-// Bytes a model holds at a window, its weights, cache and runtime; 0 for one whose header does not read
+// Held estimates memory usage in bytes for model at window.
 func (e *Engine) Held(model Model, b Budget, window int) int64 {
 	plan, ok := e.launch(model, b, window)
 	if !ok {
@@ -331,8 +322,7 @@ func (e *Engine) Held(model Model, b Budget, window int) int64 {
 	return Footprint(plan.Profile, window, true, plan.Overhead)
 }
 
-// Window a model can grow to on the budget: the one Context size sets where it is set, the floor's on battery when saving power, otherwise
-// the largest rung of its ladder the computer holds; 0 for one whose header does not read or that is refused
+// Reach returns the maximum context window model can reach on budget.
 func (e *Engine) Reach(model Model, b Budget) int {
 	asked := e.config.GetInt(llamacppconfig.Context)
 	plan, ok := e.launch(model, b, asked)
@@ -355,7 +345,7 @@ func (e *Engine) Reach(model Model, b Budget) int {
 	return reach
 }
 
-// Models the server may hold at once: the settings' most, fewer while the largest model would not fit that many times on the graphics
+// admitted caps the maximum simultaneously loaded models based on configured limit and GPU memory.
 func (e *Engine) admitted(build int) int {
 	most := max(1, e.config.GetInt(llamacppconfig.ModelsMax))
 	b := e.Budget(true)
@@ -377,12 +367,12 @@ func (e *Engine) admitted(build int) int {
 	return int(max(1, min(int64(most), b.Usable/largest)))
 }
 
-// Path of the presets the server is started with
+// PresetsPath returns the path to presets.ini.
 func (e *Engine) PresetsPath() string {
 	return filepath.Join(e.Dir(), "presets.ini")
 }
 
-// Decisions for every model of the folder on the capacity of this computer, narrowed to the memory free now
+// plan computes presets for all valid local models against capacity and live free memory.
 func (e *Engine) plan(residents, build int, backend string) []*Preset {
 	capacity := e.Budget(true)
 	live := e.launchBudget(capacity, 0)
@@ -393,7 +383,7 @@ func (e *Engine) plan(residents, build int, backend string) []*Preset {
 		}
 		p, err := e.preset(model, capacity, &live, residents, build, backend)
 		if err != nil {
-			log.Warn().Str("model", model.ID).Err(err).Msg("A local model was left out of the presets")
+			log.Warn().Str("model", model.ID).Err(err).Msg("Skipped local model in presets")
 			continue
 		}
 		out = append(out, p)
@@ -401,7 +391,7 @@ func (e *Engine) plan(residents, build int, backend string) []*Preset {
 	return out
 }
 
-// Text of the presets: the decision of each model in a comment, a section for each model that is not refused
+// render formats presets into INI text with embedded decision metadata comments.
 func render(presets []*Preset) string {
 	var b strings.Builder
 	for _, p := range presets {
@@ -420,12 +410,12 @@ func render(presets []*Preset) string {
 	return b.String()
 }
 
-// Writes the presets of every model of the folder, owner-only. The path
+// writePresets writes presets.ini with owner-only permissions and logs any refusals.
 func (e *Engine) writePresets(build, residents int, backend string) (string, error) {
 	presets := e.plan(residents, build, backend)
 	path := e.PresetsPath()
 	if err := fsx.Write(path, []byte(render(presets)), 0o600); err != nil {
-		return "", fmt.Errorf("The presets of the local models could not be written to %s: %w", path, err)
+		return "", fmt.Errorf("Failed to write model presets to %s: %w", path, err)
 	}
 	for _, p := range presets {
 		if p.Refusal != "" {
@@ -435,7 +425,7 @@ func (e *Engine) writePresets(build, residents int, backend string) (string, err
 	return path, nil
 }
 
-// What the running server was told of each model, read back from the presets, by model id
+// Decisions parses presets.ini back into Preset records keyed by model ID.
 func (e *Engine) Decisions() map[string]Preset {
 	out := map[string]Preset{}
 	data, err := os.ReadFile(e.PresetsPath())
@@ -465,7 +455,7 @@ func (e *Engine) Decisions() map[string]Preset {
 	return out
 }
 
-// Plans the windows again against the memory free now while no model is loaded, and has the server read them when they changed
+// refit replans presets against current free memory when idle and reloads the server if presets changed.
 func (e *Engine) refit(ctx context.Context, r Record) bool {
 	listed, err := e.Listed(ctx, r)
 	if err != nil {
@@ -481,18 +471,17 @@ func (e *Engine) refit(ctx context.Context, r Record) bool {
 		return false
 	}
 	if err := fsx.Write(e.PresetsPath(), []byte(text), 0o600); err != nil {
-		log.Warn().Err(err).Msg("The presets of the local models could not be written")
+		log.Warn().Err(err).Msg("Failed to write updated model presets")
 		return false
 	}
 	if err := e.reload(ctx, r); err != nil {
-		log.Warn().Err(err).Msg("The local model server did not read its presets again")
+		log.Warn().Err(err).Msg("Failed to reload updated model presets")
 		return false
 	}
 	return true
 }
 
-// Grows the window of the model before a request that fills the one it has: the next rung where the computer holds it, the server told and
-// the model loaded again at it. Nothing for a session that fits, a model at its trained window, or a computer on battery that saves power
+// grow expands a model's context window to the next rung when token count approaches capacity and hardware permits.
 func (e *Engine) grow(ctx context.Context, r Record, model Model, tokens int, tell func(string)) error {
 	if tokens <= 0 || e.config.GetInt(llamacppconfig.Context) > 0 || e.battery() != llamacppconfig.BatteryFull {
 		return nil
@@ -526,12 +515,12 @@ func (e *Engine) grow(ctx context.Context, r Record, model Model, tokens int, te
 		e.setWindow(model.ID, decision.Window)
 		return nil
 	}
-	tell(fmt.Sprintf("Giving %s a larger window, %dK, and loading it again.", model.ID, growth.Next/1024))
-	log.Info().Str("model", model.ID).Msg("The window of a local model grows " + growth.Reason)
+	tell(fmt.Sprintf("Expanding %s context window to %dK and reloading.", model.ID, growth.Next/1024))
+	log.Info().Str("model", model.ID).Msg("Expanding local model context window " + growth.Reason)
 	return e.reload(ctx, r)
 }
 
-// How long ago a time was, the longest there is for none
+// since returns elapsed time since at, or MaxDuration if at is zero.
 func since(at time.Time) time.Duration {
 	if at.IsZero() {
 		return time.Duration(1<<63 - 1)

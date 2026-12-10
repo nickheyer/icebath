@@ -113,23 +113,23 @@ var (
 
 // SpotifyServiceClient is a client for the icebath.plugins.spotify.v1.SpotifyService service.
 type SpotifyServiceClient interface {
-	// How the Spotify account of the profile stands: signed in or not, as whom, with which permissions, and what a sign-in needs
+	// Returns Spotify authentication status, user identity, permissions, and setup requirements.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// What plays on the account now, and on which device
+	// Returns current playback state and active device.
 	Player(context.Context, *v1.PlayerRequest) (*v1.PlayerResponse, error)
-	// The Spotify Connect devices of the account
+	// Lists available Spotify Connect devices.
 	Devices(context.Context, *v1.DevicesRequest) (*v1.DevicesResponse, error)
-	// Changes what plays: play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or a move to another device
+	// Executes a playback control action (play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or transfer).
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
-	// Signs the profile in to Spotify in a browser: the link to open first, then how it ended
+	// Starts a browser OAuth flow, streaming the login URL followed by the completion result.
 	SignIn(context.Context, *v1.SignInRequest) (SpotifyServiceSignInClientStream, error)
-	// Hands a sign-in the address the browser ended on, for a browser that could not reach the server
+	// Completes an OAuth flow manually using a pasted redirect URL when the browser cannot reach the server.
 	Paste(context.Context, *v1.PasteRequest) (*v1.PasteResponse, error)
-	// Stops a sign-in still waiting
+	// Cancels an in-progress sign-in flow.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
-	// Forgets the sign-in of the profile
+	// Clears stored Spotify credentials for the profile.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
-	// Runs words of /spotify and gives what they answered
+	// Executes a /spotify slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -162,23 +162,23 @@ func (s SpotifyServiceSignInClientStream) Close() error {
 // SpotifyServiceHandler is an implementation of the icebath.plugins.spotify.v1.SpotifyService
 // service.
 type SpotifyServiceHandler interface {
-	// How the Spotify account of the profile stands: signed in or not, as whom, with which permissions, and what a sign-in needs
+	// Returns Spotify authentication status, user identity, permissions, and setup requirements.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// What plays on the account now, and on which device
+	// Returns current playback state and active device.
 	Player(context.Context, *v1.PlayerRequest) (*v1.PlayerResponse, error)
-	// The Spotify Connect devices of the account
+	// Lists available Spotify Connect devices.
 	Devices(context.Context, *v1.DevicesRequest) (*v1.DevicesResponse, error)
-	// Changes what plays: play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or a move to another device
+	// Executes a playback control action (play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or transfer).
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
-	// Signs the profile in to Spotify in a browser: the link to open first, then how it ended
+	// Starts a browser OAuth flow, streaming the login URL followed by the completion result.
 	SignIn(context.Context, *v1.SignInRequest, SpotifyServiceSignInServerStream) error
-	// Hands a sign-in the address the browser ended on, for a browser that could not reach the server
+	// Completes an OAuth flow manually using a pasted redirect URL when the browser cannot reach the server.
 	Paste(context.Context, *v1.PasteRequest) (*v1.PasteResponse, error)
-	// Stops a sign-in still waiting
+	// Cancels an in-progress sign-in flow.
 	CancelSignIn(context.Context, *v1.CancelSignInRequest) (*v1.CancelSignInResponse, error)
-	// Forgets the sign-in of the profile
+	// Clears stored Spotify credentials for the profile.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
-	// Runs words of /spotify and gives what they answered
+	// Executes a /spotify slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

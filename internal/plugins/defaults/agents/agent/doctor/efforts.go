@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Every entry of Reasoning by model whose effort is none of the ladder nor an entry of a provider's own tier: such an entry is passed over,
-// so its model thinks as Reasoning effort says rather than as the entry meant
+// efforts flags entries in Reasoning by model that have an unrecognized effort level.
 func efforts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	table, _ := cfg.Get(agentconfig.ReasoningOverrides).(map[string]any)
 	var out []doctor.Finding

@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// failedWith returns the status, the headers and the error object that fail writes for err
+// failedWith invokes fail on err and returns the resulting HTTP status, headers, and JSON error object.
 func failedWith(t *testing.T, err error) (int, http.Header, map[string]any) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
@@ -23,18 +23,17 @@ func failedWith(t *testing.T, err error) (int, http.Header, map[string]any) {
 		Error map[string]any `json:"error"`
 	}
 	if decodeErr := json.Unmarshal(recorder.Body.Bytes(), &body); decodeErr != nil || body.Error == nil {
-		t.Fatalf("the answer for %v is %q", err, recorder.Body.String())
+		t.Fatalf("invalid error payload for %v: %q", err, recorder.Body.String())
 	}
 	return recorder.Code, recorder.Header(), body.Error
 }
 
-// crossed returns the service error for err the way a client receives it from another process: the code, the message and the details
-// stay, and the chain in this process is gone
+// crossed simulates a Connect error transmitted across an RPC boundary (preserving code, message, and details without Go error chain).
 func crossed(t *testing.T, err error) error {
 	t.Helper()
 	local, ok := errors.AsType[*connect.Error](err)
 	if !ok {
-		t.Fatalf("%v has no service error", err)
+		t.Fatalf("expected *connect.Error in %v", err)
 	}
 	sent := connect.NewError(local.Code(), local.Message())
 	for _, detail := range local.Details() {
@@ -43,8 +42,8 @@ func crossed(t *testing.T, err error) error {
 	return sent.WithRemote()
 }
 
-// TestRefusalsAnswerWithTheirReason checks the status, type, code, field, detail and message that an HTTP client reads for a refusal by
-// the session store, made in this process or received from another one, and the retry header on the refusals that a retry clears.
+// TestRefusalsAnswerWithTheirReason verifies HTTP status, error type, code, field, detail, message, and Retry-After headers
+// for local and remote session store refusals.
 func TestRefusalsAnswerWithTheirReason(t *testing.T) {
 	cases := []struct {
 		reason string
@@ -80,17 +79,17 @@ func TestRefusalsAnswerWithTheirReason(t *testing.T) {
 		for _, err := range []error{fmt.Errorf("admit: %w", refusal), fmt.Errorf("call: %w", crossed(t, refusal))} {
 			status, headers, told := failedWith(t, err)
 			if status != c.status || told["type"] != c.kind || told["code"] != c.reason || told["param"] != nil {
-				t.Errorf("%s (%v) answers %d %v %v %v, want %d %s %s", c.reason, err, status, told["type"], told["code"], told["param"],
+				t.Errorf("%s (%v) returned %d %v %v %v, want %d %s %s", c.reason, err, status, told["type"], told["code"], told["param"],
 					c.status, c.kind, c.reason)
 			}
 			if told["field"] != "session_id" || told["detail"] != "s1 refused the request" {
-				t.Errorf("%s (%v) answers the field %v and the detail %v", c.reason, err, told["field"], told["detail"])
+				t.Errorf("%s (%v) returned field=%v detail=%v", c.reason, err, told["field"], told["detail"])
 			}
 			if told["message"] != refusal.Error() {
-				t.Errorf("%s (%v) answers the message %q, want %q", c.reason, err, told["message"], refusal.Error())
+				t.Errorf("%s (%v) returned message %q, want %q", c.reason, err, told["message"], refusal.Error())
 			}
 			if got := headers.Get("Retry-After"); got != c.retry {
-				t.Errorf("%s (%v) answers Retry-After %q, want %q", c.reason, err, got, c.retry)
+				t.Errorf("%s (%v) returned Retry-After %q, want %q", c.reason, err, got, c.retry)
 			}
 		}
 	}
@@ -115,19 +114,19 @@ func TestRefusalsAnswerWithTheirReason(t *testing.T) {
 	for _, c := range typed {
 		status, _, told := failedWith(t, c.err)
 		if status != c.status || told["code"] != c.code || told["message"] != c.err.Error() {
-			t.Errorf("%v answers %d %v %q, want %d %s", c.err, status, told["code"], told["message"], c.status, c.code)
+			t.Errorf("%v returned %d %v %q, want %d %s", c.err, status, told["code"], told["message"], c.status, c.code)
 		}
 		if field, has := told["field"]; c.field == "" && has || c.field != "" && field != c.field {
-			t.Errorf("%v answers the field %v, want %q", c.err, field, c.field)
+			t.Errorf("%v returned field %v, want %q", c.err, field, c.field)
 		}
 	}
 	if _, _, told := failedWith(t, fault.Refuse(fault.ReasonSessionBusy, "", "")); told["field"] != nil || told["detail"] != nil {
-		t.Errorf("a refusal without a field or a detail answers %v", told)
+		t.Errorf("refusal without field or detail returned %v", told)
 	}
 }
 
-// TestStoreFailuresAnswerUnavailable checks that a session store failure answers as storage_unavailable with status 503, the store's
-// sentence and a retry after a second, and never with the driver error.
+// TestStoreFailuresAnswerUnavailable verifies that session store failures return 503 storage_unavailable with Retry-After: 1
+// and never expose the raw driver error.
 func TestStoreFailuresAnswerUnavailable(t *testing.T) {
 	driver := errors.New("database is locked")
 	full := &fault.StoreError{Kind: fault.ErrDiskFull, Err: driver}
@@ -142,49 +141,48 @@ func TestStoreFailuresAnswerUnavailable(t *testing.T) {
 		{&fault.StoreError{Kind: fault.ErrUnavailable}, fault.ErrUnavailable.Error()},
 		{&fault.StoreError{Kind: fault.ErrDeletedWAL}, fault.ErrDeletedWAL.Error()},
 		{&fault.Drift{Err: driver}, fault.ErrDrift.Error()},
-		{fault.ErrUnavailable.With("The session database can't be opened."), "The session database can't be opened."},
+		{fault.ErrUnavailable.With("The session database cannot be opened."), "The session database cannot be opened."},
 	}
 	for _, c := range failures {
 		status, headers, told := failedWith(t, c.err)
 		if status != http.StatusServiceUnavailable || told["type"] != serverError || told["code"] != fault.ReasonStorageUnavailable ||
 			headers.Get("Retry-After") != "1" {
-			t.Errorf("%v answers %d %v %v with Retry-After %q", c.err, status, told["type"], told["code"], headers.Get("Retry-After"))
+			t.Errorf("%v returned %d %v %v with Retry-After=%q", c.err, status, told["type"], told["code"], headers.Get("Retry-After"))
 		}
 		if told["message"] != c.message || told["field"] != nil || told["detail"] != nil {
-			t.Errorf("%v answers %v, want the message %q", c.err, told, c.message)
+			t.Errorf("%v returned %v, want message %q", c.err, told, c.message)
 		}
 	}
 }
 
-// TestOtherFailuresKeepTheirAnswer checks that an API failure and an error outside the session store answer as before, and that no
-// answer carries a secret from the error.
+// TestOtherFailuresKeepTheirAnswer verifies standard API failures, plain errors, and secret redaction in error messages.
 func TestOtherFailuresKeepTheirAnswer(t *testing.T) {
-	status, headers, told := failedWith(t, missing("route_not_found", "The API serves nothing at %s.", "/v1/nowhere"))
+	status, headers, told := failedWith(t, missing("route_not_found", "No route matches %s.", "/v1/nowhere"))
 	if status != http.StatusNotFound || told["type"] != notFound || told["code"] != "route_not_found" ||
-		told["message"] != "The API serves nothing at /v1/nowhere." || headers.Get("Retry-After") != "" {
-		t.Errorf("a missing route answers %d %v", status, told)
+		told["message"] != "No route matches /v1/nowhere." || headers.Get("Retry-After") != "" {
+		t.Errorf("missing route returned %d %v", status, told)
 	}
 	if _, has := told["field"]; has {
-		t.Errorf("a missing route answers a field: %v", told)
+		t.Errorf("missing route unexpectedly included field: %v", told)
 	}
 	limited := &failure{Status: http.StatusTooManyRequests, Kind: rateLimited, Code: "rate_limit_exceeded", Param: "model",
 		Message: "Too many requests.", Headers: map[string]string{"Retry-After": "7"}}
 	if status, headers, told := failedWith(t, limited); status != http.StatusTooManyRequests || told["param"] != "model" ||
 		headers.Get("Retry-After") != "7" {
-		t.Errorf("an API failure answers %d %v with Retry-After %q", status, told, headers.Get("Retry-After"))
+		t.Errorf("rate-limited failure returned %d %v with Retry-After=%q", status, told, headers.Get("Retry-After"))
 	}
 	if status, _, told := failedWith(t, errors.New("The worker stopped.")); status != http.StatusInternalServerError ||
 		told["type"] != serverError || told["code"] != "internal_error" || told["message"] != "The worker stopped." {
-		t.Errorf("a plain error answers %d %v", status, told)
+		t.Errorf("plain error returned %d %v", status, told)
 	}
 
 	secret := "ghp_" + strings.Repeat("a1", 18)
 	for _, err := range []error{
-		errors.New("The provider refused the key " + secret + "."),
+		errors.New("The provider rejected key " + secret + "."),
 		fault.Contention("The store at "+secret+" is busy.", nil),
 	} {
 		if _, _, told := failedWith(t, err); strings.Contains(fmt.Sprint(told["message"]), secret) {
-			t.Errorf("%v answers the secret in %q", err, told["message"])
+			t.Errorf("%v leaked secret in %q", err, told["message"])
 		}
 	}
 }

@@ -104,9 +104,8 @@ const (
 	KindDelivery = "delivery"
 )
 
-// The Attempt status constants record an attempt's progress: claimed and not started, running, or the way it ended. A delivery try is
-// claimed while icebath sends it, then completed when the place took it, failed when the place refused it, and unknown when icebath ended
-// during the send.
+// Attempt status values in the ledger. Delivery attempts are claimed while sending, completed on success, failed on refusal, and unknown
+// if icebath exited mid-send.
 const (
 	AttemptClaimed     = "claimed"
 	AttemptRunning     = "running"
@@ -133,59 +132,55 @@ type Attempt struct {
 	Status string
 	// Scheduled is the schedule occurrence that the attempt serves. It is zero when no schedule started the run
 	Scheduled time.Time
-	// The Claimed, Started and Finished times record when the attempt was taken, started and ended. Progress is the last time it showed
-	// progress
+	// Attempt lifecycle and heartbeat timestamps are stored in Claimed, Started, Finished, and Progress.
 	Claimed, Started, Finished, Progress time.Time
-	// Error is why the attempt failed, Halt is why the host stopped it, and Cause is the provider failure kind that ended it. Reason is the
-	// failure reason or the turn's own code that ended it, for example rate_limit or truncated
+	// Error is the failure message, Halt is the host stop reason, and Cause is the provider error kind. Reason is the failure or turn
+	// termination reason (for example, rate_limit or truncated).
 	Error, Halt, Cause, Reason string
-	// Exit is the exit code from the program that the run ran. Exited is false when the agent answered the run instead
+	// Exit is the subprocess exit code. Exited is false if the agent answered without running a subprocess.
 	Exit   int
 	Exited bool
-	// Input and Output count the tokens that the model read and wrote for the attempt, and Cost is their price
+	// Input and Output count tokens consumed, and Cost is the total USD cost.
 	Input, Output int64
 	Cost          float64
-	// Session is the latest session for the run: the requested or new session, then each continuation after a compression. It is empty
-	// when the run never had a session
+	// Session is the latest session ID for the run after any continuations, or empty if none.
 	Session string
-	// Address is the destination for a delivery try, and Delivery is the id for the queued result that the try sends. Outcome is how the
-	// try ended: delivered, waiting, given up or unknown. For a run, Outcome sums up the delivery results
+	// Address is the destination for a delivery attempt, and Delivery is the queued item ID. Outcome summarizes delivery status.
 	Address, Delivery, Outcome string
 }
 
-// Query filters a ledger read. An empty field matches every attempt, and the read lists the newest attempts first.
+// Query filters ledger attempt reads. Empty fields match all rows, and results are newest first.
 type Query struct {
-	// Kind, Run, Source, Origin and Status each match one column exactly
+	// Kind, Run, Source, Origin, and Status match the corresponding columns exactly.
 	Kind, Run, Source, Origin, Status string
-	// Session matches the attempts with this latest session id
+	// Session matches attempts with this latest session ID.
 	Session string
-	// Before keeps only the attempts claimed before this time, for the page after a page already read. Zero keeps every attempt
+	// Before restricts results to attempts claimed before this timestamp for pagination.
 	Before time.Time
-	// Limit caps the number of attempts read: up to 500, and 100 when zero
+	// Limit caps returned attempts (up to 500, defaulting to 100 when zero).
 	Limit int
-	// Offset skips this many matching attempts first, for the next page by count
+	// Offset skips the first Offset matching rows.
 	Offset int
 }
 
-// mostRead caps the attempts that one read returns, and defaultRead is the count when a query has no limit.
+// Query result limits.
 const (
 	mostRead    = 500
 	defaultRead = 100
 )
 
-// chainChunk caps the session ids in one IN list, well below the SQLite limit on bound values.
+// chainChunk caps session IDs per SQL IN clause below the SQLite parameter limit.
 const chainChunk = 500
 
-// ledgers keeps each profile's open ledger. A ledger opens on first use and closes when its profile moves or is deleted, and when icebath
-// stops.
+// ledgers caches open SQLite handles per profile until profile removal or runner shutdown.
 type ledgers struct {
 	mu   sync.Mutex
 	open map[string]*sql.DB
-	// closed is set once closeLedgers closed every ledger, and no ledger opens after that
+	// closed prevents opening new ledger handles after closeLedgers runs.
 	closed bool
 }
 
-// stamp returns the time in the ledger layout, or NULL when the time is zero.
+// stamp formats at for ledger storage, returning nil for zero times.
 func stamp(at time.Time) any {
 	if at.IsZero() {
 		return nil
@@ -193,7 +188,7 @@ func stamp(at time.Time) any {
 	return at.UTC().Format(stampLayout)
 }
 
-// unstamp returns the time that the ledger kept, or zero when the value is NULL or does not parse.
+// unstamp parses a ledger timestamp string, returning zero if NULL or invalid.
 func unstamp(kept sql.NullString) time.Time {
 	if !kept.Valid {
 		return time.Time{}
@@ -205,20 +200,19 @@ func unstamp(kept sql.NullString) time.Time {
 	return at
 }
 
-// ledger returns the profile's ledger and opens it on first use. It refuses a profile that does not exist, so a ledger read never creates
-// the folder for a deleted profile again.
+// ledger opens or returns the SQLite database for profile, refusing nonexistent profiles so reads never recreate deleted directories.
 func (r *Runner) ledger(profile string) (*sql.DB, error) {
 	l := &r.ledgers
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
-		return nil, errors.New("icebath is stopping, so the ledger of runs is closed.")
+		return nil, errors.New("icebath is stopping, so the run ledger is closed.")
 	}
 	if db := l.open[profile]; db != nil {
 		return db, nil
 	}
 	if !r.config.Exists(profile) {
-		return nil, fmt.Errorf("There is no profile named %s, so it has no ledger of runs.", profile)
+		return nil, fmt.Errorf("Profile %s does not exist.", profile)
 	}
 	settings := r.Settings(profile)
 	journal := ledgerJournal{mode: settings.GetString(runnerconfig.LedgerJournal), chosen: settings.Configured(runnerconfig.LedgerJournal)}
@@ -273,12 +267,10 @@ func (r *Runner) closeLedgers() error {
 	return errors.Join(errs...)
 }
 
-// openLedger opens the ledger in a profile's runs folder with the journal the profile's settings name, and creates the file with owner-only
-// permissions. A damaged ledger, or a ledger with another layout, moves to a backup file and a new ledger starts. That check runs under the
-// first-open lock, so only one icebath on this computer runs it at a time.
+// openLedger opens or creates the SQLite ledger in folder under the first-open lock, moving corrupted or incompatible databases to a backup.
 func openLedger(folder string, journal ledgerJournal) (*sql.DB, error) {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nil, fmt.Errorf("The run ledger folder %s can't be created: %s", folder, strs.Full(err.Error()))
+		return nil, fmt.Errorf("Failed to create run ledger folder %s: %s", folder, strs.Full(err.Error()))
 	}
 	path := filepath.Join(folder, ledgerFile)
 	var db *sql.DB
@@ -293,7 +285,7 @@ func openLedger(folder string, journal ledgerJournal) (*sql.DB, error) {
 				if err != nil {
 					return err
 				}
-				log.Error().Str("path", path).Str("backup", backup).Msg("The ledger of runs was damaged, so it was moved aside and a new one starts")
+				log.Error().Str("path", path).Str("backup", backup).Msg("Run ledger was corrupted, moved to backup, and replaced with a new database")
 			}
 		}
 		var err error
@@ -306,26 +298,24 @@ func openLedger(folder string, journal ledgerJournal) (*sql.DB, error) {
 			return err
 		}
 		log.Warn().Str("path", path).Str("backup", backup).
-			Msg("The ledger of runs has another layout, so it was moved aside and a new one starts")
+			Msg("Run ledger has an incompatible schema, moved to backup, and replaced with a new database")
 		db, err = connectLedger(path, journal)
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("The ledger of runs %s could not be opened: %s", path, strs.Full(err.Error()))
+		return nil, fmt.Errorf("Failed to open run ledger %s: %s", path, strs.Full(err.Error()))
 	}
 	return db, nil
 }
 
-// connectLedger opens connections to the ledger at the path with the journal named. Every write takes the write lock when it begins and
-// waits while another icebath writes, and every commit reaches the disk before it returns. shapeLedger checks the file and brings it to the
-// ledger schema in one transaction, so another icebath never sees a half-made ledger.
+// connectLedger configures SQLite connection pragmas and initializes the schema via shapeLedger.
 func connectLedger(path string, journal ledgerJournal) (*sql.DB, error) {
-	// The file gets owner-only permissions before SQLite first opens it, regardless of the umask
+	// Set owner-only permissions before SQLite creates the file regardless of umask.
 	if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
 		f.Close()
 	}
 	pragmas := []string{"busy_timeout(10000)", "synchronous(FULL)", "journal_size_limit(8388608)", "foreign_keys(1)"}
-	// A checkpoint on macOS waits until the disk holds its pages, since a plain fsync there promises neither that nor their order
+	// Ensure macOS flushes checkpoints to disk rather than relying on plain fsync.
 	if runtime.GOOS == "darwin" {
 		pragmas = append(pragmas, "checkpoint_fullfsync(1)")
 	}
@@ -345,15 +335,14 @@ func connectLedger(path string, journal ledgerJournal) (*sql.DB, error) {
 	return db, nil
 }
 
-// shapeLedger readies an open ledger. It refuses a file that another program created, inspects the layout before it changes anything, puts
-// the file in the journal named as the file system allows, then sets the schema and the application id in one transaction.
+// shapeLedger validates the SQLite application_id, configures journal mode, and reconciles the schema in one transaction.
 func shapeLedger(ctx context.Context, db *sql.DB, path string, journal ledgerJournal) error {
 	var id int64
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
 		return err
 	}
 	if id != 0 && id != ledgerApplication {
-		return fmt.Errorf("The file %s is not an icebath ledger. Move it away, then start icebath again.", path)
+		return fmt.Errorf("File %s is not an icebath ledger. Move or remove it, then restart icebath.", path)
 	}
 	want, err := sqlitex.Declare(ctx, ledgerSchema)
 	if err != nil {
@@ -382,63 +371,56 @@ func shapeLedger(ctx context.Context, db *sql.DB, path string, journal ledgerJou
 	return tx.Commit()
 }
 
-// ledgerJournal is the journal that the profile's settings name for its ledger, and whether the user chose it rather than leaving the
-// default
+// ledgerJournal records the configured journal mode and whether the user explicitly chose it.
 type ledgerJournal struct {
 	mode   string
 	chosen bool
 }
 
-// rollback reports whether the journal named is a rollback journal. Any value but runnerconfig.JournalDelete names a write-ahead log
+// rollback reports whether the configured journal mode is delete (rollback journal). Any other value selects WAL.
 func (j ledgerJournal) rollback() bool {
 	return strings.EqualFold(strings.TrimSpace(j.mode), runnerconfig.JournalDelete)
 }
 
-// setJournal puts the open ledger, on a file system of the kind given, in the journal named. A rollback journal replaces a write-ahead log
-// only while no other connection has the ledger open, since leaving the log needs the file to itself, so a ledger another icebath has open
-// keeps its log until icebath opens it with no other icebath using it. A write-ahead log never starts on a folder shared with a virtual
-// machine, nor on a network file system unless the user chose it, and a ledger that has one there keeps it with a warning. A file system
-// that refuses a write-ahead log leaves the ledger in the journal it has. The ledger works in either journal, so a journal it can't take
-// is logged and the ledger opens anyway.
+// setJournal configures the SQLite journal mode according to settings and filesystem safety. WAL is avoided on VM shared folders and
+// defaulted to rollback mode on network filesystems unless explicitly requested, because switching out of WAL requires exclusive access.
 func setJournal(ctx context.Context, db *sql.DB, path, kind string, journal ledgerJournal) {
 	if journal.rollback() {
 		if mode, err := rollbackJournal(ctx, db); err != nil || mode != runnerconfig.JournalDelete {
-			log.Warn().Str("path", path).Str("mode", mode).Err(err).Msg("The run ledger could not switch to a rollback journal and keeps the " +
-				"journal it has. A ledger another icebath has open switches when icebath opens it with no other icebath using it")
+			log.Warn().Str("path", path).Str("mode", mode).Err(err).Msg("Run ledger could not switch to rollback journal mode and will retain " +
+				"its current journal mode until opened exclusively")
 		}
 		return
 	}
 	var current string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&current); err != nil {
-		log.Debug().Str("path", path).Err(err).Msg("The run ledger's journal could not be read, so the ledger keeps the journal it has")
+		log.Debug().Str("path", path).Err(err).Msg("Failed to read run ledger journal mode, keeping current mode")
 		return
 	}
 	vm, network := slices.Contains(fsx.VMKinds, kind), slices.Contains(fsx.NetworkKinds, kind)
 	switch {
 	case strings.EqualFold(current, runnerconfig.JournalWAL):
 		if vm || network {
-			log.Warn().Str("path", path).Str("kind", kind).Msg("The run ledger keeps its write-ahead log on a folder shared with a virtual " +
-				"machine or over a network, where the log can damage the ledger or hold it up. Pick Rollback journal for Ledger journal in " +
-				"/settings under Runs, then start icebath again with no other icebath using the ledger")
+			log.Warn().Str("path", path).Str("kind", kind).Msg("Run ledger is using WAL on a VM shared folder or network drive, which can " +
+				"corrupt or stall the database. Select Rollback journal for Ledger journal in /settings under Runs, then restart icebath " +
+				"exclusively.")
 		}
 	case vm:
-		log.Warn().Str("path", path).Str("kind", kind).Msg("The run ledger is in a folder shared with a virtual machine, where a write-ahead " +
-			"log damages it without warning, so the ledger keeps a rollback journal")
+		log.Warn().Str("path", path).Str("kind", kind).Msg("Run ledger is in a VM shared folder where WAL can cause silent corruption, " +
+			"so rollback journal mode is used")
 	case network && !journal.chosen:
-		log.Warn().Str("path", path).Str("kind", kind).Msg("The run ledger is on a network file system, where a write-ahead log can hold " +
-			"it up, so the ledger keeps a rollback journal. Pick Write-ahead log for Ledger journal in /settings under Runs to use one there")
+		log.Warn().Str("path", path).Str("kind", kind).Msg("Run ledger is on a network file system where WAL can stall, so rollback " +
+			"journal mode is used. Select Write-ahead log for Ledger journal in /settings under Runs to override.")
 	default:
 		var mode string
 		err := db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode)
 		if err != nil || !strings.EqualFold(mode, runnerconfig.JournalWAL) {
-			log.Debug().Str("path", path).Str("mode", mode).Msg("The run ledger's file system does not support a write-ahead log")
+			log.Debug().Str("path", path).Str("mode", mode).Msg("Run ledger file system does not support WAL mode")
 		}
 	}
 }
 
-// rollbackJournal switches the ledger to a rollback journal on one connection that waits for no other, and returns the journal the ledger
-// is in after the switch. A connection of another icebath then makes the switch fail at once, instead of the switch being tried between
-// that icebath's writes. The connection waits for other writers again once the switch is done.
+// rollbackJournal switches the database to DELETE journal mode without waiting on concurrent connections, restoring busy_timeout afterward.
 func rollbackJournal(ctx context.Context, db *sql.DB) (string, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -455,13 +437,13 @@ func rollbackJournal(ctx context.Context, db *sql.DB) (string, error) {
 	var mode string
 	err = conn.QueryRowContext(ctx, "PRAGMA journal_mode=DELETE").Scan(&mode)
 	if _, kept := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", wait)); kept != nil {
-		// A connection that would not wait for another icebath's writes leaves the pool, which opens one that waits in its place
+		// Drop the connection from the pool if restoring busy_timeout failed so future callers get a fresh connection.
 		conn.Raw(func(any) error { return driver.ErrBadConn })
 	}
 	return strings.ToLower(mode), err
 }
 
-// write runs the work in one transaction on the profile's ledger. The transaction takes the write lock when it begins.
+// write executes work inside a transaction on profile's ledger.
 func (r *Runner) write(profile string, work func(tx *sql.Tx) error) error {
 	db, err := r.ledger(profile)
 	if err != nil {
@@ -478,15 +460,14 @@ func (r *Runner) write(profile string, work func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// ledgered writes the work into the profile's ledger and logs a failure. The ledger records the runs, and a run never waits on the ledger.
+// ledgered executes work on profile's ledger and logs errors without blocking run execution.
 func (r *Runner) ledgered(profile, what string, work func(tx *sql.Tx) error) {
 	if err := r.write(profile, work); err != nil {
-		log.Warn().Str("profile", profile).Str("what", what).Err(err).Msg("The ledger of runs could not keep an attempt")
+		log.Warn().Str("profile", profile).Str("what", what).Err(err).Msg("Failed to write run ledger entry")
 	}
 }
 
-// placed writes the current run session into the run's attempt when the run moves to a new session, so RunOf and Runs find the run while
-// it is active and after an icebath that stopped cut it off. It does nothing before the attempt is in the ledger.
+// placed updates the run attempt's session column when the run transitions to a new session.
 func (r *Runner) placed(run *Run) {
 	session := run.Current()
 	if session == "" || run.try == "" {
@@ -606,7 +587,7 @@ func (r *Runner) RunOf(ctx context.Context, cfg *config.Config, session string) 
 	return newestIn(ctx, db, chain, nil)
 }
 
-// newestIn returns the newest run attempt with a session among the ids. A non-nil before keeps only the attempts claimed at or before
+// newestIn returns the newest run attempt with a session among the ids. A non-nil before retains only the attempts claimed at or before
 // that ledger time. It returns false when no attempt matches.
 func newestIn(ctx context.Context, db *sql.DB, ids []string, before any) (Attempt, bool, error) {
 	var newest Attempt
@@ -673,7 +654,7 @@ func (r *Runner) Runs(ctx context.Context, cfg *config.Config, source, origin st
 	if origin != "" {
 		where, args = where+" AND origin = ?", append(args, origin)
 	}
-	// The window keeps the newest attempt with a session for each run, so a run that icebath took up again counts once
+	// Retain only the latest attempt with a session per run ID to deduplicate recovered runs.
 	statement := "SELECT " + attemptColumns + " FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY run ORDER BY attempt DESC, claimed_at DESC, " +
 		"id DESC) AS nth FROM attempts WHERE " + where + ") WHERE nth = 1 ORDER BY claimed_at DESC, id DESC LIMIT ? OFFSET ?"
 	batch := min(limit+offset, mostRead)
@@ -697,7 +678,7 @@ func (r *Runner) Runs(ctx context.Context, cfg *config.Config, source, origin st
 		for _, s := range present {
 			kept[s.GetId()] = true
 		}
-		// A run with a deleted session never counts toward the offset, so the offset counts only listed runs
+		// Skip deleted sessions before applying offset so pagination counts only live runs.
 		var listed []Attempt
 		for _, a := range page {
 			switch {
@@ -765,7 +746,7 @@ func (r *Runner) Tally(profile string, since time.Time) (map[[2]string]int, erro
 	return out, rows.Err()
 }
 
-// ClaimedProfiles returns the profiles with a schedule claim by this icebath, sorted. Reading the list never takes a claim.
+// ClaimedProfiles returns the sorted list of profiles with active schedule claims on this runner.
 func (r *Runner) ClaimedProfiles() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -787,7 +768,7 @@ func (r *Runner) Missed(cfg *config.Config, source, origin, title string, count 
 	})
 }
 
-// prune deletes the ended attempts beyond the age and the count that the profile keeps, oldest first, and the settled deliveries beyond
+// prune deletes ended attempts beyond the profile's age and count retention limits, oldest first, and finished deliveries beyond
 // the same limits. A delivery that waits, or that icebath sends now, is never deleted.
 func (r *Runner) prune(cfg *config.Config) {
 	r.ledgered(cfg.Profile(), "prune", func(tx *sql.Tx) error {

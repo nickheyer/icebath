@@ -11,8 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A store refusal carries a reason below: the bounded wire code that callers and clients compare as a string. Application code may also
-// refuse with its own codes through the same Refusal type.
+// Refusal wire reason codes returned by the state authority. Application code may also supply custom codes via Refusal.
 const (
 	ReasonAdmissionConflict    = "admission_conflict"
 	ReasonAdmissionStarted     = "admission_started"
@@ -30,124 +29,118 @@ const (
 	ReasonStaleGeneration      = "stale_generation"
 	ReasonStorageUnavailable   = "storage_unavailable"
 	ReasonUnknownExecution     = "unknown_execution"
-	// The worker contract refuses with the next three reasons
+	// Worker contract refusal reasons.
 	ReasonProducerNotStarted  = "producer_not_started"
 	ReasonWorkerNotLive       = "worker_not_live"
 	ReasonUnsupportedProducer = "unsupported_producer"
-	// ReasonChainMoved refuses an API binding when the conversation chain moved during the bind
+	// ReasonChainMoved refuses an API binding when the conversation chain moved during binding.
 	ReasonChainMoved = "chain_moved"
-	// ReasonSessionDeleted refuses an exclusive create for a session id that a delete retired for good
+	// ReasonSessionDeleted refuses an exclusive create for a permanently retired session ID.
 	ReasonSessionDeleted = "session_deleted"
 )
 
-// fieldLimit and detailLimit cap the printable characters that a refusal field and detail keep, below the client frame limit
+// fieldLimit and detailLimit cap printable characters retained in Refusal.Field and Refusal.Detail.
 const (
 	fieldLimit  = 80
 	detailLimit = 160
 )
 
-// The refusal kinds below and Refusal.Error share these sentences
+// Shared user-facing error messages for refusal kinds and Refusal.Error.
 const (
 	refusedText        = "icebath refused the request, so nothing was changed. Check the request, then try again."
-	staleText          = "The session moved on since the request was made, so nothing was changed. Try again."
-	staleEpochText     = "This icebath process lost its claim to the session store, so nothing was written. Try again."
-	staleGenText       = "The session moved on to a newer turn, so this late write was dropped."
+	staleText          = "The session state changed since the request was made, so nothing was changed. Try again."
+	staleEpochText     = "This icebath process lost its lease on the session store, so nothing was written. Try again."
+	staleGenText       = "The session advanced to a newer turn, so this late write was dropped."
 	revisionText       = "The session changed since it was read, so nothing was changed. Reload the session, then try again."
 	unknownText        = "A turn in this session stopped without a known outcome, so nothing was changed. Use /continue or /discard first."
 	deniedText         = "The request is not allowed for this session, so nothing was changed."
-	unsettledText      = "The session still has work running or work with an unknown outcome, so it was not handed off. Try again later."
-	sessionDeletedText = "That session was deleted, and its id can't be used again. Start a new session instead."
+	unsettledText      = "The session still has active work or an unknown outcome, so it was not handed off. Try again later."
+	sessionDeletedText = "That session was deleted and its ID cannot be reused. Start a new session instead."
 )
 
 var (
-	// ErrRefusal is a refusal by the state authority: a verdict on a request, not a store failure. A refusal is never retried as a
-	// store failure
+	// ErrRefusal is a state-authority verdict error and is never retried as a store failure.
 	ErrRefusal = &Kind{parent: ErrPersistence, code: connect.CodeFailedPrecondition, text: refusedText}
-	// ErrStale is an operation that carried a fence value the store has moved past. Nothing was done. A kind of ErrRefusal
+	// ErrStale indicates an operation presented a fence value that the store has advanced past.
 	ErrStale = &Kind{parent: ErrRefusal, code: connect.CodeAborted, text: staleText}
-	// ErrStaleEpoch is a fence on a retired process epoch. A kind of ErrStale
+	// ErrStaleEpoch indicates a fence check failed on a retired process epoch.
 	ErrStaleEpoch = &Kind{parent: ErrStale, text: staleEpochText}
-	// ErrStaleGeneration is a fence on a turn generation the session has moved past. A kind of ErrStale
+	// ErrStaleGeneration indicates a fence check failed on an outdated turn generation.
 	ErrStaleGeneration = &Kind{parent: ErrStale, text: staleGenText}
-	// ErrRevisionConflict is a fence on a session revision that changed since the caller read it. A kind of ErrStale
+	// ErrRevisionConflict indicates a fence check failed on an outdated session revision.
 	ErrRevisionConflict = &Kind{parent: ErrStale, text: revisionText}
-	// ErrUnknownExecution is started work with an unknown fate that blocks the operation. Only an explicit resolution or a verified
-	// worker adoption clears it. A kind of ErrRefusal
+	// ErrUnknownExecution indicates started work with an unknown outcome blocks the operation until resolved or adopted.
 	ErrUnknownExecution = &Kind{parent: ErrRefusal, text: unknownText}
-	// ErrProofRejected is a possession proof that did not match the stored evidence. Nothing was done. A kind of ErrRefusal
+	// ErrProofRejected indicates a possession proof did not match stored evidence.
 	ErrProofRejected = &Kind{parent: ErrRefusal, code: connect.CodePermissionDenied, text: deniedText}
-	// ErrHandoffUnsettled is a settled handoff refused while durable work still owns the session lineage. Nothing was written. A kind
-	// of ErrRefusal
+	// ErrHandoffUnsettled indicates a handoff was refused while durable work still owns the session lineage.
 	ErrHandoffUnsettled = &Kind{parent: ErrRefusal, text: unsettledText}
-	// ErrRetired is a create for a session id that a delete retired for good. A kind of ErrRefusal
+	// ErrRetired indicates an exclusive create targeted a permanently deleted session ID.
 	ErrRetired = &Kind{parent: ErrRefusal, code: connect.CodeAlreadyExists, text: sessionDeletedText}
 )
 
-// Refusal is a refusal by the state authority. Reason is the wire code callers compare, and Field and Detail identify the check that
-// fired and why, so a client and a log can tell the many checks behind one reason apart. Refuse cuts Field and Detail to one printable
-// line of at most 80 and 160 characters, and the service error applies the same cut to a Refusal built as a literal.
+// Refusal represents a state-authority rejection with a wire reason, field, and detail.
+// Refuse sanitizes Field and Detail to single printable lines capped at 80 and 160 characters.
 type Refusal struct {
 	Reason, Field, Detail string
 	kind                  *Kind
 }
 
-// Refuse returns a refusal with the reason and with field and detail cut to one printable line.
+// Refuse constructs a Refusal with sanitized single-line Field and Detail values.
 func Refuse(reason, field, detail string) *Refusal {
 	return &Refusal{Reason: reason, Field: line(field, fieldLimit), Detail: line(detail, detailLimit)}
 }
 
-// Error returns the sentence for the reason. A client reads Field and Detail from the service error.
+// Error returns the user-facing message for Reason.
 func (r *Refusal) Error() string {
 	switch r.Reason {
 	case ReasonAdmissionConflict:
-		return "A different input already used this request id, so this input was not accepted. Send it again with a new request id."
+		return "A different input already used this request ID, so this input was rejected. Retry with a new request ID."
 	case ReasonAdmissionStarted:
-		return "That queued input already started, so it can't be changed or withdrawn."
+		return "That queued input has already started, so it cannot be modified or withdrawn."
 	case ReasonInvalidParams:
-		return "The request is not valid, so nothing was changed. Check what was sent, then try again."
+		return "The request is invalid, so nothing was changed. Check the parameters and try again."
 	case ReasonNotFound:
-		return "The session or record the request asks for does not exist, so nothing was changed."
+		return "The requested session or record does not exist, so nothing was changed."
 	case ReasonOwnershipConflict:
 		return "Another icebath process owns the session store, so nothing was changed. Try again after it stops."
 	case ReasonPermissionDenied:
 		return deniedText
 	case ReasonQueueFull:
-		return "This session has a full input queue, so this input was not queued. Send it again after the session catches up."
+		return "This session's input queue is full, so this input was rejected. Try again after the queue drains."
 	case ReasonRevisionConflict:
 		return revisionText
 	case ReasonCoordinationRequired:
-		return "Only the icebath process that runs this session can make that change, so nothing was changed. Make the change there."
+		return "Only the icebath process running this session can make that change, so nothing was changed."
 	case ReasonSessionBusy:
-		return "The session is busy with a turn or a summary, so nothing was changed. Try again once it finishes."
+		return "The session is busy with a turn or summary, so nothing was changed. Try again once it finishes."
 	case ReasonSessionIdle:
-		return "The session has no running turn to take that input, so nothing was changed. Send it as a new message instead."
+		return "The session has no active turn for that input, so nothing was changed. Send it as a new message instead."
 	case ReasonSessionPinned:
-		return "The delete would remove a pinned chat, so nothing was deleted. Unpin the chat, then delete it again."
+		return "Cannot delete a pinned session. Unpin the session first, then try again."
 	case ReasonStaleEpoch:
 		return staleEpochText
 	case ReasonStaleGeneration:
 		return staleGenText
 	case ReasonStorageUnavailable:
-		return "The session store is unavailable right now, so nothing was changed. Try again in a moment."
+		return "The session store is currently unavailable, so nothing was changed. Try again shortly."
 	case ReasonUnknownExecution:
 		return unknownText
 	case ReasonProducerNotStarted:
-		return "That input has not started running, so its worker can't report on it yet."
+		return "That input has not started running yet, so its worker cannot report on it."
 	case ReasonWorkerNotLive:
 		return "The worker for that turn is no longer running, so nothing was changed."
 	case ReasonUnsupportedProducer:
-		return "This session can't run that type of worker, so nothing was started."
+		return "This session cannot run that worker type, so nothing was started."
 	case ReasonChainMoved:
-		return "The conversation moved to another session while it was being bound, so nothing was changed. Try again."
+		return "The conversation moved to another session while binding, so nothing was changed. Try again."
 	case ReasonSessionDeleted:
 		return sessionDeletedText
 	}
 	return r.class().text
 }
 
-// Is reports whether target is a kind above the refusal, or a Refusal with the same reason and with an empty or equal field and
-// detail. Reason stale_epoch, stale_generation or revision_conflict is a kind under ErrStale, unknown_execution is ErrUnknownExecution
-// and permission_denied is ErrProofRejected, which is the typing the authority facade gives a plain refusal.
+// Is matches ancestor kinds or another Refusal with matching Reason and non-empty matching Field/Detail.
 func (r *Refusal) Is(target error) bool {
 	if other, ok := target.(*Refusal); ok {
 		return other.Reason == r.Reason &&
@@ -159,7 +152,7 @@ func (r *Refusal) Is(target error) bool {
 
 func (r *Refusal) Cause() Cause { return r.class().Cause() }
 
-// Unwrap returns the service error for the refusal, which carries the reason, the field and the detail as a sessionsv1.Refusal detail.
+// Unwrap returns a Connect error with a sessionsv1.Refusal detail.
 func (r *Refusal) Unwrap() error {
 	refused := connect.NewError(r.answer(), r.Error())
 	detail, err := connectproto.NewErrorDetail(&sessionsv1.Refusal{
@@ -173,7 +166,7 @@ func (r *Refusal) Unwrap() error {
 	return refused.WithDetail(detail)
 }
 
-// class returns the refusal kind: the kind that the typed form set, otherwise the kind for the reason
+// class returns the explicit Kind or maps known refusal reasons to their Kind.
 func (r *Refusal) class() *Kind {
 	if r.kind != nil {
 		return r.kind
@@ -193,10 +186,8 @@ func (r *Refusal) class() *Kind {
 	return ErrRefusal
 }
 
-// Refused returns the refusal that err carries, and true when it carries one. An error that this process made gives the Refusal in its
-// chain. An error that came over the wire gives a Refusal rebuilt from the first sessionsv1.Refusal detail on a service error in its
-// chain: the reason, field and detail that the peer sent, cut the way Refuse cuts them, and the kind for the reason. An error with
-// neither gives nil and false.
+// Refused extracts a *Refusal from err, either directly from the local error chain or by decoding
+// the first sessionsv1.Refusal detail attached to a Connect error.
 func Refused(err error) (*Refusal, bool) {
 	if refusal, ok := errors.AsType[*Refusal](err); ok {
 		return refusal, true
@@ -222,7 +213,7 @@ func Refused(err error) (*Refusal, bool) {
 	return rebuilt, rebuilt != nil
 }
 
-// answer returns the service code for the reason, and the kind's code for a reason of application code
+// answer returns the Connect status code for r.Reason, falling back to the Kind's code.
 func (r *Refusal) answer() connect.Code {
 	switch r.Reason {
 	case ReasonInvalidParams:
@@ -248,8 +239,7 @@ func (r *Refusal) answer() connect.Code {
 	return r.class().answer()
 }
 
-// line returns text in the form that log lines and client frames use. Whitespace runs fold into one space, the ends are trimmed, other
-// characters that do not print drop, and the result keeps at most limit characters.
+// line normalizes text to a single trimmed printable line capped at limit runes.
 func line(text string, limit int) string {
 	folded := strings.Join(strings.FieldsFunc(text, blank), " ")
 	printed := strings.Map(func(r rune) rune {
@@ -264,30 +254,29 @@ func line(text string, limit int) string {
 	return printed
 }
 
-// blank reports whether upstream's whitespace split breaks at r: a Unicode space or one of the four ASCII separators from 0x1c to 0x1f
+// blank reports whether r is a Unicode space or an ASCII separator (0x1c-0x1f).
 func blank(r rune) bool {
 	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
 }
 
-// StaleKind is the fence that refused an operation. Its value is the refusal reason.
+// StaleKind identifies the fence that rejected an operation.
 type StaleKind string
 
 const (
-	// StaleEpoch is a fence on a retired process epoch
+	// StaleEpoch indicates a retired process epoch.
 	StaleEpoch StaleKind = ReasonStaleEpoch
-	// StaleGeneration is a fence on a turn generation the session has moved past
+	// StaleGeneration indicates an outdated turn generation.
 	StaleGeneration StaleKind = ReasonStaleGeneration
-	// RevisionConflict is a fence on a session revision that changed since the caller read it
+	// RevisionConflict indicates an outdated session revision.
 	RevisionConflict StaleKind = ReasonRevisionConflict
 )
 
-// Stale is an authority operation that carried a fence value the store has moved past. Nothing was done. Kind identifies the fence and
-// sets the reason, and Entity and ID identify the record the fence guards: the epoch, a session, an admission or a worker execution.
-// errors.As finds the Refusal in its chain.
+// Stale indicates an authority operation presented an outdated fence value.
+// errors.As matches *Refusal in its chain.
 type Stale struct {
 	Kind       StaleKind
 	Entity, ID string
-	// Field and Detail identify the check that fired and why, cut the way a Refusal cuts them
+	// Field and Detail identify the failed check and reason.
 	Field, Detail string
 }
 
@@ -298,8 +287,8 @@ func (e *Stale) refusal() *Refusal {
 	return Refuse(string(e.Kind), e.Field, e.Detail)
 }
 
-// UnknownExecution is started work with an unknown fate that blocks the operation, with reason unknown_execution. Only an explicit
-// resolution or a verified worker adoption clears it. errors.As finds the Refusal in its chain.
+// UnknownExecution indicates started work with an unknown outcome blocks the operation.
+// errors.As matches *Refusal in its chain.
 type UnknownExecution struct {
 	Entity, ID    string
 	Field, Detail string
@@ -312,8 +301,8 @@ func (e *UnknownExecution) refusal() *Refusal {
 	return Refuse(ReasonUnknownExecution, e.Field, e.Detail)
 }
 
-// ProofRejected is a possession proof, such as an adoption secret digest or a terminal receipt proof, that did not match the stored
-// evidence, with reason permission_denied. Nothing was done. errors.As finds the Refusal in its chain.
+// ProofRejected indicates a possession proof did not match stored evidence.
+// errors.As matches *Refusal in its chain.
 type ProofRejected struct {
 	Entity, ID    string
 	Field, Detail string
@@ -326,9 +315,8 @@ func (e *ProofRejected) refusal() *Refusal {
 	return Refuse(ReasonPermissionDenied, e.Field, e.Detail)
 }
 
-// HandoffUnsettled is a settled handoff refused while durable work still owns the session lineage. Nothing was written. Reason is
-// unknown_execution for an admission or worker execution with an unknown outcome, and session_busy for queued or started work, a live
-// worker, a live turn lease or a live summary lock. errors.As finds the Refusal in its chain.
+// HandoffUnsettled indicates a handoff was refused while durable work owns the session lineage.
+// errors.As matches *Refusal in its chain.
 type HandoffUnsettled struct {
 	Reason string
 }
@@ -340,9 +328,8 @@ func (e *HandoffUnsettled) refusal() *Refusal {
 	return &Refusal{Reason: e.Reason, kind: ErrHandoffUnsettled}
 }
 
-// Retired is a create for a session id that a delete retired for good. Reason is the code the refusing operation answers:
-// session_deleted for an exclusive create, which an empty Reason means, and not_found for a plain create. errors.As finds the Refusal
-// in its chain.
+// Retired indicates a create targeted a permanently deleted session ID.
+// Reason defaults to ReasonSessionDeleted when empty; errors.As matches *Refusal in its chain.
 type Retired struct {
 	Session, Reason string
 }

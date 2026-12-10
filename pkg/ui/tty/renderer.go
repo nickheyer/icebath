@@ -13,14 +13,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// handshakeLimit is how long the first paint waits for the terminal to answer the handshake before it paints with the capabilities known
-// so far
+// handshakeLimit caps how long the initial render waits for handshake replies before painting.
 const handshakeLimit = time.Second
 
-// Shortest wait for a width probe before its cells are painted provisionally, raised to four round trips once measured
+// probeFloor is the minimum timeout for a width probe before painting provisionally.
 const probeFloor = 250 * time.Millisecond
 
-// Width probe or capability probe awaiting its cursor report
+// probe tracks an in-flight width or capability query awaiting a cursor position report.
 type probe struct {
 	key    probeKey
 	x, y   int
@@ -28,7 +27,7 @@ type probe struct {
 	sentAt time.Time
 }
 
-// probeWidth, probeREP, probeSized and probeForeign identify the question that a cursor report answers
+// Probe types matched against incoming cursor position reports.
 const (
 	probeWidth = iota
 	probeREP
@@ -36,10 +35,9 @@ const (
 	probeForeign
 )
 
-// Renderer turns views into terminal bytes for one terminal, measuring the widths it draws before trusting them.
+// Renderer converts Bubble Tea views into minimal terminal escape sequences.
 type Renderer struct {
-	// Held by whoever writes to the terminal from before it works out its bytes until they are written, so no two writes mix and a hold
-	// waits for the frame on its way out. Taken before mu, never after it
+	// writing serializes writes to r.out and blocks Hold until in-flight writes finish; always acquired before mu.
 	writing sync.Mutex
 	mu      sync.Mutex
 	out     io.Writer
@@ -51,14 +49,11 @@ type Renderer struct {
 	frame  Frame
 	tgt    []want
 	prev   []want
-	// settled marks each row with a complete target built from the current frame row, with every width known and no cell written blind.
-	// retarget makes the next frame build every row again, and tty sets it after it learns or forgets a width. synced reports whether the
-	// terminal shows every row the way its target wants after the last paint
+	// Per-row readiness flags and frame synchronization state.
 	settled  []bool
 	retarget bool
 	synced   bool
-	// undone is the byte sequence that undoes the current session. Flush builds it after each frame and passes a copy to the guard when it
-	// changes
+	// undone caches the session undo sequence passed to the guard when it changes.
 	undone []byte
 
 	view       *tea.View
@@ -73,8 +68,7 @@ type Renderer struct {
 	entered    bool
 	repaint    bool
 	visibleCur bool
-	// erased reports whether tty erased the whole screen since the last frame that the terminal accepted. The FrameStat for the next
-	// accepted frame reports it in Erased
+	// erased records whether the full screen was cleared since the last accepted frame.
 	erased bool
 
 	shaking        bool
@@ -94,43 +88,39 @@ type Renderer struct {
 	err       error
 	held      bool
 	awaitView bool
-	// Mirror of awaitView the event loop reads without the lock
+	// waiting mirrors awaitView for lock-free reads from the event loop.
 	waiting   atomic.Bool
 	restore   []byte
 	onRestore func([]byte)
-	// Failed writes since the last one the terminal took
+	// fails counts consecutive write errors.
 	fails int
-	// Told once when the writes failed often enough in a row for the terminal to count as gone
+	// onDead is invoked once when consecutive write errors reach deadWriteLimit.
 	onDead func(error)
-	// onFrame receives the timing for every frame written. It is nil when no listener measures frames
+	// onFrame receives timing metrics for each written frame.
 	onFrame func(FrameStat)
-	// viewTook is the time that the model took to build the view that waits for the next write
+	// viewTook accumulates view-build duration until the next written frame.
 	viewTook time.Duration
 
-	// pics are the pictures the view shows by screen position. next stores the pictures given for the view being composed, which take
-	// effect with it once given is set. drawn lists the pictures on the terminal's screen, and work is the frame's plan for them.
+	// pics and next store current and staged screen-positioned images; drawn and work track live placements.
 	pics, next Pictures
 	given      bool
 	drawn      []Picture
 	work       pictureWork
-	// swapped marks the frame rows with kitty cells, which are built again when the swaps change
+	// swapped marks rows containing kitty image cells so swap updates force a row rebuild.
 	swapped []bool
-	// forget returns the bytes that delete the images the pictures gave the terminal, written when the session is given back. sweep returns
-	// the bytes that delete them without knowing them, which the guard writes if the program dies. Either is nil when unset.
+	// forget and sweep supply image-cleanup bytes on release and guard crash recovery.
 	forget func() []byte
 	sweep  func() string
 }
 
-// Show takes the pictures that the view being composed shows by screen position. They take effect with that view, so a frame never draws
-// them over another view's cells.
+// Show stages screen-positioned images to take effect with the next composed view.
 func (r *Renderer) Show(pics Pictures) {
 	r.mu.Lock()
 	r.next, r.given = pics, true
 	r.mu.Unlock()
 }
 
-// install takes the pictures given for the view that takes effect. Kitty cell rows are built again once the colors that move their frames
-// changed. Called with the lock held.
+// install applies staged pictures and invalidates kitty cell rows if color swaps changed. Caller must hold mu.
 func (r *Renderer) install() {
 	if !r.given {
 		return
@@ -145,7 +135,7 @@ func (r *Renderer) install() {
 	r.pics, r.next, r.given = r.next, Pictures{}, false
 }
 
-// Renderer writing to the terminal, sized w by h
+// NewRenderer creates a Renderer for a w x h terminal writing to out.
 func NewRenderer(out io.Writer, w, h int) *Renderer {
 	links := newLinkTable()
 	r := &Renderer{out: out, parse: newParser(links), widths: newWidths(), w: w, h: h,
@@ -154,7 +144,7 @@ func NewRenderer(out io.Writer, w, h int) *Renderer {
 	return r
 }
 
-// Signals the frame loop that there is something to write
+// poke wakes the flush loop.
 func (r *Renderer) poke() {
 	select {
 	case r.wake <- struct{}{}:
@@ -162,10 +152,10 @@ func (r *Renderer) poke() {
 	}
 }
 
-// Render takes the view to show next. A later view replaces any earlier view that the renderer has not drawn
+// Render queues view v for the next frame, replacing any undrawn earlier view.
 func (r *Renderer) Render(v tea.View) { r.render(v, 0) }
 
-// render takes the view to show next with the time the model took to build it.
+// render queues view v and records the duration spent building it.
 func (r *Renderer) render(v tea.View, took time.Duration) {
 	r.mu.Lock()
 	r.view = &v
@@ -203,11 +193,10 @@ func (r *Renderer) renderCells(v tea.View, lines []uv.Line, seq uint64, took tim
 	r.poke()
 }
 
-// awaiting reports whether the renderer has no view that it may draw, for example after a resize, so the host composes the next view at
-// once. It reads an atomic copy without the lock, because a write to a slow terminal may keep the lock for a while
+// awaiting reports without locking whether the renderer is waiting for a new view (such as after resize).
 func (r *Renderer) awaiting() bool { return r.waiting.Load() }
 
-// Takes bytes another writer meant for the terminal, written ahead of the next frame, noting the queries among them
+// Write queues raw bytes ahead of the next frame and tracks embedded queries.
 func (r *Renderer) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	r.pass = append(r.pass, p...)
@@ -217,7 +206,7 @@ func (r *Renderer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Adds the cursor and device attribute queries of foreign bytes to the reply queues in the order the terminal answers
+// noteQueries records foreign CPR and DA1 queries so their replies are not consumed as renderer probes.
 func (r *Renderer) noteQueries(p []byte) {
 	for i := 0; i+2 < len(p); i++ {
 		if p[i] != 0x1b || p[i+1] != '[' {
@@ -254,8 +243,7 @@ func (r *Renderer) SetProfile(p colorprofile.Profile) {
 	r.poke()
 }
 
-// Resize takes a new terminal size, repainting everything at the next frame. The last view's pictures lie where the old size put them,
-// so none is drawn until a view at the new size gives its own pictures.
+// Resize updates the terminal dimensions and queues a full repaint, clearing stale pictures until a new view arrives.
 func (r *Renderer) Resize(w, h int) {
 	r.mu.Lock()
 	if w != r.w || h != r.h {
@@ -272,8 +260,7 @@ func (r *Renderer) Resize(w, h int) {
 	r.poke()
 }
 
-// Hold stops writing frames until Unhold, while another program uses the terminal. Hold waits until a frame on its way to the terminal is
-// written in full, so no part of that frame follows after the hold starts
+// Hold pauses frame writes after any in-flight write completes.
 func (r *Renderer) Hold() {
 	r.writing.Lock()
 	defer r.writing.Unlock()
@@ -282,7 +269,7 @@ func (r *Renderer) Hold() {
 	r.mu.Unlock()
 }
 
-// Lets frames flow again, the session entered again at the next write
+// Unhold resumes frame writes and schedules a full repaint.
 func (r *Renderer) Unhold() {
 	r.mu.Lock()
 	r.held = false
@@ -291,7 +278,7 @@ func (r *Renderer) Unhold() {
 	r.poke()
 }
 
-// Clears the terminal and repaints the whole frame at the next write
+// Clear schedules a full screen clear and repaint.
 func (r *Renderer) Clear() {
 	r.mu.Lock()
 	r.repaint = true
@@ -299,8 +286,7 @@ func (r *Renderer) Clear() {
 	r.poke()
 }
 
-// Reply takes a terminal answer and reports whether the answer belongs to a query that tty sent. The filter keeps such answers from the
-// model
+// Reply consumes terminal responses matching renderer probes and reports whether msg was handled.
 func (r *Renderer) Reply(msg tea.Msg) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -324,7 +310,7 @@ func (r *Renderer) Reply(msg tea.Msg) bool {
 	return false
 }
 
-// Notes that the terminal answers, a silent one measured from then on and painted again
+// heard marks the terminal as responsive and triggers a repaint if it had previously timed out.
 func (r *Renderer) heard() {
 	r.answered = true
 	if r.silent {
@@ -332,7 +318,7 @@ func (r *Renderer) heard() {
 	}
 }
 
-// Takes a cursor report, learning the width a probe measured
+// cursorReport consumes an in-flight probe's cursor position report.
 func (r *Renderer) cursorReport(x, y int) bool {
 	if len(r.probes) == 0 {
 		return false
@@ -367,7 +353,7 @@ func (r *Renderer) cursorReport(x, y int) bool {
 	return true
 }
 
-// Takes a device attributes answer, the end of the handshake when it answers tty's query
+// deviceAttributes consumes an in-flight DA1 reply and ends the handshake when ours.
 func (r *Renderer) deviceAttributes() bool {
 	if len(r.da1) == 0 {
 		return false
@@ -382,16 +368,15 @@ func (r *Renderer) deviceAttributes() bool {
 	return ours
 }
 
-// Bytes that open the session, the handshake queries, alternate screen and autowrap off
+// handshake appends initial terminal capability queries and mode probes.
 func (r *Renderer) handshake(b []byte, now time.Time) []byte {
 	b = append(b, ansi.RequestModeSynchronizedOutput...)
 	b = append(b, ansi.RequestModeUnicodeCore...)
 	b = append(b, ansi.SetModeUnicodeCore...)
-	// The light and dark mode setting makes a supporting terminal report every later switch between light and dark, and the request asks
-	// for the current mode
+	// Enable and query terminal light/dark mode notifications.
 	b = append(b, ansi.SetModeLightDark...)
 	b = append(b, ansi.RequestLightDarkReport...)
-	// The name and version query identifies a terminal built on xterm.js, which paces mouse wheel steps differently
+	// Query terminal name/version to detect xterm.js wheel pacing.
 	b = append(b, ansi.RequestNameVersion...)
 	y := r.scratchRow()
 	x := r.scratchCol()
@@ -410,10 +395,10 @@ func (r *Renderer) handshake(b []byte, now time.Time) []byte {
 	return b
 }
 
-// scratchRow returns the row for writing probes: the last row, so a report never looks like a modified F3 key
+// scratchRow returns the bottom row for width probes to avoid modified F3 key ambiguity.
 func (r *Renderer) scratchRow() int { return max(r.h-1, 0) }
 
-// scratchCol returns the column where probes start. On a single-row screen the column moves past the F3 ambiguity
+// scratchCol returns the probe start column, shifted past column 16 on single-row screens.
 func (r *Renderer) scratchCol() int {
 	if r.h > 1 {
 		return 0
@@ -421,7 +406,7 @@ func (r *Renderer) scratchCol() int {
 	return min(16, max(r.w-1, 0))
 }
 
-// How long a width probe may stay unanswered before its cells are painted provisionally
+// probeLimit returns the timeout before a width probe is treated as provisional.
 func (r *Renderer) probeLimit() time.Duration {
 	if r.rtt < 0 {
 		return probeFloor

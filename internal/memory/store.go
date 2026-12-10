@@ -20,18 +20,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The two files of the built-in memory
+// Built-in memory target identifiers.
 const (
 	Notes = "memory"
 	User  = "user"
 )
 
-// Targets in the order the prompt and the screen show them
+// Targets returns the built-in memory targets in display order.
 func Targets() []string {
 	return []string{User, Notes}
 }
 
-// Name of the target's file as a user reads it
+// Title returns the user-facing title for target.
 func Title(target string) string {
 	if target == User {
 		return "About you"
@@ -39,15 +39,15 @@ func Title(target string) string {
 	return "Notes"
 }
 
-// What the target's file holds, as a user reads it
+// About returns a short user-facing description for target.
 func About(target string) string {
 	if target == User {
-		return "The agent's notes on who you are and how you work"
+		return "Agent notes on who you are and how you work"
 	}
-	return "The agent's notes on your setup, its tools and lessons learned"
+	return "Agent notes on your setup, tools, and lessons learned"
 }
 
-// Heading of the target's block of the system prompt
+// Heading returns the system prompt section heading for target.
 func Heading(target string) string {
 	if target == User {
 		return "About the user"
@@ -55,84 +55,84 @@ func Heading(target string) string {
 	return "Your notes"
 }
 
-// Separator of the entries of a file
+// Delimiter separates entries stored in a memory markdown file.
 const Delimiter = "\n§\n"
 
-// Actions of an op
+// Operation action names for Store mutations.
 const (
 	OpAdd    = "add"
 	OpPatch  = "patch"
 	OpRemove = "remove"
 )
 
-// Longest a write waits for another process holding the file
+// lockWait caps how long a write waits for another process holding the file lock.
 const lockWait = 10 * time.Second
 
-// What went wrong with a change of the store, Fine when nothing did
+// Problem identifies why a Store mutation failed, or Fine on success.
 type Problem int
 
 const (
 	Fine Problem = iota
-	// The file is there but could not be read or decoded, so writing it could lose what it holds
+	// Unreadable indicates the target file exists but could not be read or decoded as UTF-8.
 	Unreadable
-	// An op the store does not take, such as one of an unknown action or one missing its text. Detail names the field
+	// Invalid indicates a malformed operation (e.g., unknown action or missing text), with Detail identifying the field.
 	Invalid
-	// Text the strict scan flags. Detail names the pattern
+	// Flagged indicates content matched a strict prompt-injection rule, with Detail reporting the matched pattern.
 	Flagged
-	// The change would grow the file past its limit. Used is what it would hold
+	// Full indicates the change would exceed the character limit, with Used storing the resulting size.
 	Full
-	// The text of the op is in no entry. Closest holds the entries sharing most of its words
+	// NoMatch indicates Old matched no entry. Closest holds near matches.
 	NoMatch
-	// The text of the op is in several entries. Matches holds them
+	// Ambiguous indicates Old matched multiple distinct entries. Matches lists them.
 	Ambiguous
-	// The span is in the entry more than once. Count says how often
+	// Repeated indicates Old appeared multiple times within the matched entry. Count gives the occurrence count.
 	Repeated
-	// The patch leaves the entry as it was
+	// Unchanged indicates a patch produced no change to the entry.
 	Unchanged
-	// The entry a staged write or the screen picked changed since
+	// Stale indicates a pinned entry changed on disk since the operation was staged or read.
 	Stale
-	// The batch would remove every entry, which only a remove of the last one alone may
+	// Emptying indicates a batch would remove all remaining entries (only a single removal of the last entry is allowed).
 	Emptying
 )
 
-// One entry a change patched: as it was and as it is now
+// Patched records the before and after text of a patched entry.
 type Patched struct {
 	Before, After string
 }
 
-// What a change of the store came to
+// Result describes the outcome and details of a Store operation batch.
 type Result struct {
 	Problem Problem
-	// Op of a batch the problem is with, counted from 1, and its action; 0 for a problem of the whole change
+	// At is the 1-based operation index for per-op failures, or 0 for batch-wide failures.
 	At     int
 	Action string
-	// Text the op named, and the field an invalid op lacks or the pattern flagged text matched
+	// Old is the unmatched text and Detail specifies the invalid field or matched threat pattern.
 	Old, Detail string
-	// Times a repeated span is in its entry
+	// Count is the number of matches found when Problem is Repeated.
 	Count int
-	// Entries the change was made against, those closest to what the op named and those it matched
+	// Entries, Closest, and Matches report current entries, fuzzy suggestions, and ambiguous matches.
 	Entries, Closest, Matches []string
-	// Characters the file holds after the change, or would hold, and its limit
+	// Used and Limit track character usage against the target limit.
 	Used, Limit int
-	// Entry each destructive op of the batch picked, empty for an add
+	// Picked records the full entry selected by each destructive operation.
 	Picked []string
-	// What the change did
+	// Applied additions, patches, and removals.
 	Added   []string
 	Patches []Patched
 	Removed []string
-	// An add of an entry already there, which changed nothing
+	// Duplicate is true when adding an entry that already exists made no change.
 	Duplicate bool
 }
 
-// Whether the change was made, or may be
+// OK reports whether the operation succeeded.
 func (r Result) OK() bool { return r.Problem == Fine }
 
-// Whether the problem is one of making room or of picking an entry, which a turn retrying the memory tool counts
+// Consolidating reports whether the error is recoverable by retrying (such as freeing space or disambiguating).
 func (r Result) Consolidating() bool {
 	return !r.OK() && r.Problem != Unreadable && r.Problem != Flagged
 }
 
-// What the user is shown of a change the store refused, one sentence that begins Not saved. Empty for a change it made
+// Shown returns a single-sentence user-facing failure reason starting with "Not saved", or "" on success.
 func (r Result) Shown() string {
 	var why string
 	switch r.Problem {
@@ -143,32 +143,32 @@ func (r Result) Shown() string {
 	case Flagged:
 		why = "the text looks like it could steer the agent."
 	case Full:
-		why = "it would hold " + strs.Thousands(r.Used) + " of " + strs.Thousands(r.Limit) + " characters, so the agent makes room first."
+		why = "it would use " + strs.Thousands(r.Used) + " of " + strs.Thousands(r.Limit) + " characters, so the agent must make room first."
 	case Emptying:
 		why = "it would empty the file."
 	case Stale:
-		why = "the entry it changes was changed since."
+		why = "the target entry changed since it was read."
 	case Invalid:
 		why = "the change was incomplete."
 	default:
-		why = "the entry it changes was not found as written."
+		why = "the target entry was not found as written."
 	}
 	return "Not saved because " + why
 }
 
-// One change of a batch
+// Op describes a single add, patch, or remove operation on a memory target.
 type Op struct {
 	Action  string `json:"action"`
 	Content string `json:"content,omitempty"`
 	Old     string `json:"old_text,omitempty"`
-	// Whole entry the op edits alone, as a staged write or the screen picked it, the text of the op looked for inside it
+	// Pinned locks a staged or UI-initiated edit to a specific full entry.
 	Pinned string `json:"pinned,omitempty"`
 }
 
-// Whether the op deletes text: a patch or a remove
+// Destructive reports whether the operation modifies or deletes an existing entry.
 func (o Op) Destructive() bool { return o.Action == OpPatch || o.Action == OpRemove }
 
-// The change the op makes to its entry as a user reads it: the entry before, empty for an add, and after, empty for a remove
+// Change returns the entry text before and after applying the operation.
 func (o Op) Change() (before, after string) {
 	switch o.Action {
 	case OpAdd:
@@ -179,17 +179,16 @@ func (o Op) Change() (before, after string) {
 	return o.Pinned, strings.TrimSpace(strings.Replace(o.Pinned, o.Old, o.Content, 1))
 }
 
-// The built-in memory of one profile: MEMORY.md and USER.md in its memories folder, each a list of entries within a character limit. Every
-// change holds the file's lock, which other processes and every other change of this one wait for
+// Store manages a profile's MEMORY.md and USER.md files under per-file advisory locks.
 type Store struct {
 	Dir                    string
 	MemoryLimit, UserLimit int
 	MemoryOn, UserOn       bool
-	// How long a write held for the user waits before it is dropped, none for until it is answered
+	// PendingExpiry configures how long unreviewed staged writes remain queued (0 disables expiration).
 	PendingExpiry time.Duration
 }
 
-// Store of the profile of the settings
+// StoreOf builds a Store configured for cfg's profile.
 func StoreOf(cfg *config.Config) *Store {
 	return &Store{
 		Dir:           filepath.Join(cfg.ProfileDir(cfg.Profile()), "memories"),
@@ -208,7 +207,7 @@ func positive(value, fallback int) int {
 	return fallback
 }
 
-// Whether writes to the target are on
+// Enabled reports whether writes to target are enabled.
 func (s *Store) Enabled(target string) bool {
 	if target == User {
 		return s.UserOn
@@ -216,7 +215,7 @@ func (s *Store) Enabled(target string) bool {
 	return s.MemoryOn
 }
 
-// Files whose writes are on, in the order the tool's schema names them
+// On returns enabled targets in tool-schema order.
 func (s *Store) On() []string {
 	var on []string
 	for _, target := range []string{Notes, User} {
@@ -227,7 +226,7 @@ func (s *Store) On() []string {
 	return on
 }
 
-// Path of the target's file
+// Path returns the filesystem path for target.
 func (s *Store) Path(target string) string {
 	if target == User {
 		return filepath.Join(s.Dir, "USER.md")
@@ -235,7 +234,7 @@ func (s *Store) Path(target string) string {
 	return filepath.Join(s.Dir, "MEMORY.md")
 }
 
-// Most characters the target may hold
+// Limit returns the character limit for target.
 func (s *Store) Limit(target string) int {
 	if target == User {
 		return s.UserLimit
@@ -243,32 +242,31 @@ func (s *Store) Limit(target string) int {
 	return s.MemoryLimit
 }
 
-// Entries of the target on disk, none when it can't be read
+// Entries returns a copy of target's entries from disk, or nil if unreadable.
 func (s *Store) Entries(target string) []string {
 	return slices.Clone(s.file(target).entries)
 }
 
-// Characters the target holds
+// Count returns the character count currently used by target.
 func (s *Store) Count(target string) int { return s.file(target).used }
 
-// Entries of the target on disk and the characters they hold, none when it can't be read
+// Held returns target's entries and current character count.
 func (s *Store) Held(target string) ([]string, int) {
 	file := s.file(target)
 	return slices.Clone(file.entries), file.used
 }
 
-// What one file of notes holds: its entries and the characters they hold, and when it last changed, zero when it is not there
+// notesFile holds cached parsed entries, character count, and modification time for a note file.
 type notesFile struct {
 	entries  []string
 	used     int
 	modified time.Time
 }
 
-// Files of notes as last read, by path
+// notesRead caches parsed note files by path.
 var notesRead parsed[notesFile]
 
-// The target's file as it stands, read again only when it changed since it was last read. A file that can't be read holds nothing and is
-// read again each time, so it is seen once it can be
+// file loads and caches target's entries when the file version has settled on disk.
 func (s *Store) file(target string) notesFile {
 	path := s.Path(target)
 	version, settled := fsx.Settled(path)
@@ -291,15 +289,13 @@ func (s *Store) file(target string) notesFile {
 	return file
 }
 
-// Files of one kind read and parsed, kept by path while each keeps the version it had when it was read (fsx.Settled), so a read of one
-// that did not change since is answered without reading it. Only a read of a settled file is kept, as one changed a moment ago may change
-// again without its version moving. What is kept is never changed, so it is shared with every caller
+// parsed caches immutable parsed file values keyed by path and settled fsx version.
 type parsed[T any] struct {
 	mu    sync.Mutex
 	files map[string]parsedFile[T]
-	// Paths kept, the one asked for longest ago first
+	// order tracks LRU eviction order from oldest to most recently used.
 	order []string
-	// Moves whenever a file is forgotten, so a parse begun before a write of this process is not kept after it
+	// generation increments on invalidation to prevent stale reads from populating the cache after a write.
 	generation uint64
 }
 
@@ -308,16 +304,15 @@ type parsedFile[T any] struct {
 	value   T
 }
 
-// Most files each kind of parse keeps
+// parsedFiles caps the number of cached parsed files per cache instance.
 const parsedFiles = 64
 
-// The file at the path as it stands
+// look stats path.
 func look(path string) (os.FileInfo, error) {
 	return os.Stat(path)
 }
 
-// What the file at the path held when it had the version given, false when it was not kept, changed since or is not settled; the
-// generation a parse of it begun here is kept under
+// get returns the cached value for path if settled and matching version, along with the current generation.
 func (p *parsed[T]) get(path, version string, settled bool) (T, bool, uint64) {
 	p.mu.Lock()
 	kept, ok := p.files[path]
@@ -333,8 +328,7 @@ func (p *parsed[T]) get(path, version string, settled bool) (T, bool, uint64) {
 	return kept.value, true, generation
 }
 
-// Keeps what the file at the path held when it had the version given, unless a file was forgotten since the generation the parse began
-// in. Past the most kept, the file asked for longest ago goes
+// put stores a parsed value for path if the cache generation has not advanced since reading.
 func (p *parsed[T]) put(path, version string, value T, generation uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -352,7 +346,7 @@ func (p *parsed[T]) put(path, version string, value T, generation uint64) {
 	}
 }
 
-// Drops what was kept of the file at the path, which this process just wrote
+// forget invalidates any cached entry for path and advances the cache generation.
 func (p *parsed[T]) forget(path string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -361,13 +355,12 @@ func (p *parsed[T]) forget(path string) {
 	p.order = slices.DeleteFunc(p.order, func(kept string) bool { return kept == path })
 }
 
-// Moves the path to the end of the order, the lock held
+// touch moves path to the end of the LRU list. Caller must hold p.mu.
 func (p *parsed[T]) touch(path string) {
 	p.order = append(slices.DeleteFunc(p.order, func(kept string) bool { return kept == path }), path)
 }
 
-// Block of the system prompt for the target: its heading, how full it is and its entries, any entry the strict scan flags left out; empty
-// for no entries
+// Block formats target's entries as a system prompt section, omitting flagged entries, or returns "" if empty.
 func (s *Store) Block(target string) string {
 	file := s.file(target)
 	entries := file.entries
@@ -380,24 +373,23 @@ func (s *Store) Block(target string) string {
 		shown[i] = sanitize(entry, name)
 	}
 	content := strings.Join(shown, Delimiter)
-	// How full the file is, as the limit counts it, whatever notes stand in for entries left out
+	// Report character utilization based on stored entries regardless of any redacted placeholders.
 	limit := s.Limit(target)
 	used := file.used
 	return fmt.Sprintf("## %s (%d%% full, %s of %s characters)\n\n%s", Heading(target), min(100, used*100/max(limit, 1)),
 		strs.Thousands(used), strs.Thousands(limit), content)
 }
 
-// Entry as the prompt carries it, a note in place of one the strict scan flags
+// sanitize replaces entries flagged by the strict threat scan with a user-visible warning placeholder.
 func sanitize(entry, file string) string {
 	pattern := Threat(entry)
 	if pattern == "" {
 		return entry
 	}
-	return fmt.Sprintf("[An entry in %s was left out: it matches %s, a pattern of text that could steer the agent. The user can remove it on "+
-		"the Memory screen.]", file, pattern)
+	return fmt.Sprintf("[Omitted an entry in %s matching %s, a pattern that could steer the agent. You can remove it on the Memory screen.]", file, pattern)
 }
 
-// Pattern of the strict scan the text matches, empty for text that may be kept
+// Threat returns the first strict prompt-injection pattern matched by text, or "".
 func Threat(text string) string {
 	found := prompt.Threats(text, prompt.Strict)
 	if len(found) == 0 {
@@ -406,22 +398,22 @@ func Threat(text string) string {
 	return found[0]
 }
 
-// Applies add, patch and remove ops at once, all or none, the limit checked on what they make together
+// Apply atomically validates and applies ops to target under the file lock.
 func (s *Store) Apply(ctx context.Context, target string, ops []Op) (Result, error) {
 	return s.batch(ctx, target, ops, true)
 }
 
-// Entry each destructive op of the batch picks now, read under the lock, or the problem applying it would meet. Nothing is written
+// Resolve validates ops and identifies target entries under lock without modifying disk.
 func (s *Store) Resolve(ctx context.Context, target string, ops []Op) (Result, error) {
 	return s.batch(ctx, target, ops, false)
 }
 
-// Adds an entry, as the Memory screen adds one
+// Add appends a single entry to target.
 func (s *Store) Add(ctx context.Context, target, text string) (Result, error) {
 	return s.Apply(ctx, target, []Op{{Action: OpAdd, Content: text}})
 }
 
-// Puts the text in place of the whole entry, as the Memory screen edits one. An emptied entry is removed
+// Set replaces entry with text in target, or removes entry if text is blank.
 func (s *Store) Set(ctx context.Context, target, entry, text string) (Result, error) {
 	if strings.TrimSpace(text) == "" {
 		return s.Remove(ctx, target, entry)
@@ -429,7 +421,7 @@ func (s *Store) Set(ctx context.Context, target, entry, text string) (Result, er
 	return s.Apply(ctx, target, []Op{{Action: OpPatch, Old: entry, Content: strings.TrimSpace(text), Pinned: entry}})
 }
 
-// Removes the whole entry, as the Memory screen removes one
+// Remove deletes entry from target.
 func (s *Store) Remove(ctx context.Context, target, entry string) (Result, error) {
 	return s.Apply(ctx, target, []Op{{Action: OpRemove, Old: entry, Pinned: entry}})
 }
@@ -491,7 +483,7 @@ func (s *Store) batch(ctx context.Context, target string, ops []Op, commit bool)
 		err := fsx.Replace(path, []byte(strings.Join(working, Delimiter)), 0o600)
 		notesRead.forget(path)
 		if err != nil {
-			return Result{}, fmt.Errorf("%s could not be written: %w", filepath.Base(path), err)
+			return Result{}, fmt.Errorf("failed to write %s: %w", filepath.Base(path), err)
 		}
 		fresh := slices.Clone(out.Added)
 		for _, patch := range out.Patches {
@@ -502,7 +494,7 @@ func (s *Store) batch(ctx context.Context, target string, ops []Op, commit bool)
 	return out, nil
 }
 
-// Applies one op of a batch to the working entries, recording what it did in the result. The problem it met, Fine when it went
+// apply executes one operation against working and records the change in out, returning Fine on success.
 func apply(working *[]string, op Op, out *Result, at int) Result {
 	content, old := op.Content, op.Old
 	if op.Action != OpPatch {
@@ -556,7 +548,7 @@ func apply(working *[]string, op Op, out *Result, at int) Result {
 	if n := occurrences(entry, old); n > 1 {
 		return Result{Problem: Repeated, Old: old, Count: n}
 	}
-	// Trimmed as the file gives every entry back, so what the change counts and reports is what is read again
+	// Trim whitespace on the patched entry to match the canonical format parsed from disk.
 	patched := strings.TrimSpace(strings.Replace(entry, old, content, 1))
 	if patched == entry {
 		return Result{Problem: Unchanged, Old: old}
@@ -577,7 +569,7 @@ func pick(entries []string, at []int) []string {
 	return out
 }
 
-// Times the span is in the text, overlapping ones counted
+// occurrences counts occurrences of span in text, including overlapping matches.
 func occurrences(text, span string) int {
 	n := 0
 	for i := 0; i+len(span) <= len(text); i++ {
@@ -588,13 +580,13 @@ func occurrences(text, span string) int {
 	return n
 }
 
-// Quote and dash characters a model types differently from the stored entry
+// folds normalizes smart quotes and dashes to ASCII equivalents for fuzzy matching.
 var folds = map[rune]rune{
 	'"': '\'', '`': '\'', 0x2018: '\'', 0x2019: '\'', 0x201a: '\'', 0x201b: '\'', 0x201c: '\'', 0x201d: '\'', 0x201e: '\'', 0x201f: '\'',
 	0x2010: '-', 0x2011: '-', 0x2012: '-', 0x2013: '-', 0x2014: '-', 0x2015: '-', 0x2212: '-',
 }
 
-// Text with quotes, dashes and runs of space folded, which old_text is matched by when it is not found as typed
+// fold normalizes quotes, dashes, and whitespace for fallback substring matching.
 func fold(text string) string {
 	text = strings.ReplaceAll(text, `\n`, " ")
 	return strs.Line(strings.Map(func(r rune) rune {
@@ -607,7 +599,7 @@ func fold(text string) string {
 
 func alnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// Indexes of the entries old names: a whole entry first, otherwise those holding it exactly, otherwise as folded
+// matches returns indices of entries matching old: exact full match first, then exact substring, then folded match.
 func matches(entries []string, old string) []int {
 	var whole, exact []int
 	for i, entry := range entries {
@@ -637,7 +629,7 @@ func matches(entries []string, old string) []int {
 	return out
 }
 
-// Lower case words of the text
+// Words returns the set of lowercase alphanumeric/underscore tokens in text.
 func Words(text string) map[string]bool {
 	out := map[string]bool{}
 	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !alnum(r) && r != '_' }) {
@@ -646,7 +638,7 @@ func Words(text string) map[string]bool {
 	return out
 }
 
-// Up to three entries sharing most of the text's words, those sharing under a third left out
+// closest returns up to 3 entries sharing at least 30% of old's word tokens.
 func closest(entries []string, old string) []string {
 	wanted := Words(old)
 	if len(wanted) == 0 {
@@ -684,7 +676,7 @@ func closest(entries []string, old string) []string {
 	return near
 }
 
-// Text of the file and whether it could be read: a missing file reads as empty, one that exists and can't be read or decoded does not
+// readFile reads and normalizes path as UTF-8. Missing files return ("", true), while unreadable or invalid UTF-8 files return ("", false).
 func readFile(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -699,13 +691,13 @@ func readFile(path string) (string, bool) {
 	return unified(string(data)), true
 }
 
-// Text as the store reads it: a leading byte order mark dropped and every line break a newline
+// unified strips any leading UTF-8 BOM and normalizes line endings to LF.
 func unified(text string) string {
 	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// Entries of the text of a file: split on the whole delimiter, so a bare section sign stays, each trimmed and none empty
+// Parse splits raw file content on Delimiter, trimming whitespace and dropping empty entries.
 func Parse(raw string) []string {
 	var out []string
 	for _, part := range strings.Split(raw, Delimiter) {
@@ -716,7 +708,7 @@ func Parse(raw string) []string {
 	return out
 }
 
-// Characters the entries hold as the file keeps them
+// size returns the total rune count of entries joined by Delimiter.
 func size(entries []string) int { return runes(strings.Join(entries, Delimiter)) }
 
 func runes(text string) int { return utf8.RuneCountInString(text) }

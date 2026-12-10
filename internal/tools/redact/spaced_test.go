@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// Config secrets written key = value have only their value masked: quoted and unquoted, INI sections, TOML dotted keys with a comment
-// after, a line number gutter with a CRLF ending, the one blank of api key, a dotted key after a plain word, and export
+// Spaced config assignments mask only their values across INI/TOML sections, comments, gutters, CRLF, "api key", and export.
 func TestSpacedMasksConfigSecrets(t *testing.T) {
 	mask := func(string) string { return "MASK" }
 	for text, want := range map[string]string{
@@ -34,8 +33,7 @@ func TestSpacedMasksConfigSecrets(t *testing.T) {
 	}
 }
 
-// Through the shapes a spaced config secret is masked at a boundary that forces masking and in a read of a file that holds secrets, and
-// a quoted value with blanks inside is masked whole; the keys stay
+// Shapes masks spaced config secrets in Force and Secret modes, including multiword quoted values, while preserving keys.
 func TestSpacedThroughShapes(t *testing.T) {
 	for text, secret := range map[string]string{
 		"password = \"hunter2\"\n":                               "hunter2",
@@ -55,7 +53,7 @@ func TestSpacedThroughShapes(t *testing.T) {
 	}
 	for _, key := range []string{"password", "db_password", "DB_PASSWORD", "client_secret"} {
 		if got := Shapes(key+" = \"hunter 2 horse\"\n", Mode{}); strings.Contains(got, "hunter") || strings.Contains(got, "horse") {
-			t.Errorf("the quoted value of %s kept a word: %q", key, got)
+			t.Errorf("quoted value of %s leaked a word: %q", key, got)
 		}
 	}
 	out := Shapes("db.password = Sup3rS3cret!\npassword = \"An0therS3cret!\"\nexport password = Th1rdS3cret!\n", Mode{})
@@ -65,12 +63,11 @@ func TestSpacedThroughShapes(t *testing.T) {
 		}
 	}
 	if !strings.Contains(out, "db.password") {
-		t.Errorf("the dotted key is gone from %q", out)
+		t.Errorf("dotted key missing from %q", out)
 	}
 }
 
-// Source code that spaces its = the same way stays byte for byte: calls, attribute paths, literals of code, empty and message strings,
-// keys that only mention a credential, comparisons, arrows, concatenation and template references. So does prose and ==
+// Source code, prose, and comparisons using spaced '=' remain unchanged.
 func TestSpacedKeepsSourceCode(t *testing.T) {
 	for _, line := range []string{
 		`password = getpass.getpass("Password: ")`,
@@ -117,8 +114,7 @@ func TestSpacedKeepsSourceCode(t *testing.T) {
 	}
 }
 
-// Where a key names a secret: a bare key with no dot or blank but that of api.key or api key, and a dotted key with the word after a
-// first part or before a later dot
+// spacedKey validates bare keys (allowing only api.key / "api key") and dotted keys with non-empty segments.
 func TestSpacedKey(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -146,7 +142,7 @@ func TestSpacedKey(t *testing.T) {
 	}
 }
 
-// Which unquoted values are code and which quoted ones are config secrets
+// codeExpression, quotedSecret, and keyTail distinguish code expressions from config secrets.
 func TestSpacedValueShapes(t *testing.T) {
 	for _, c := range []struct {
 		key, value string
@@ -166,7 +162,7 @@ func TestSpacedValueShapes(t *testing.T) {
 		{"token", "self.x1y2z3w4v5u6t7s8", true},
 		{"secret", "a1b2c3d4e5f6a7b8c9d0e1f2", false},
 		{"token", "a1b2c3d4e5f6a7b8c9d0", false},
-		// A superscript two is a digit as Python's str.isdigit reads it, so the name holds one
+		// Python str.isdigit treats superscript '²' (U+00B2) as a digit.
 		{"token", "AbCdEfGhIjKlMnOp" + string(rune(0x00b2)), false},
 		{"x", "Zq8xR2vT9pL4mN7k!", false},
 		{"API Key", "9f8e7d6c5b4a39281706f5e4d3c2b1a0", false},
@@ -213,7 +209,7 @@ func TestSpacedValueShapes(t *testing.T) {
 	}
 }
 
-// Long runs of key characters, the one blank of api key repeated, and a gutter before a long key are each tried once
+// Long keyword runs, repeated "api key." segments, and guttered keys scan in linear time.
 func TestSpacedLinearOnLongKeywordRuns(t *testing.T) {
 	for _, text := range []string{
 		strings.Repeat("password", 1500) + strings.Repeat(".", 1500) + " = ",
@@ -222,16 +218,16 @@ func TestSpacedLinearOnLongKeywordRuns(t *testing.T) {
 		strings.Repeat("api key.", 10000) + " = ",
 		strings.Repeat("password", 12000) + `. = "hunter2"`,
 	} {
-		linearRun(t, fmt.Sprintf("the spaced pass over a run of %d characters", len(text)), func() {
+		linearRun(t, fmt.Sprintf("spaced pass over %d characters", len(text)), func() {
 			if got := spaced(text, Ends); got != text {
-				t.Errorf("spaced changed a run of %d characters", len(text))
+				t.Errorf("spaced modified %d-char run", len(text))
 			}
 		})
 	}
 }
 
-// Python's IGNORECASE reads the dotted capital I and the dotless i as i, so a bare key a Turkish locale cased is a key like any other. The
-// one blank of api key also joins an API KEY whose I is dotted, and that key is still no api key, as Python's lower() of its API is no api
+// Python IGNORECASE folds Turkish 'İ' and 'ı' to 'i' for bare keys and underscores,
+// while "APİ KEY" (with space) is excluded because Python lower() does not fold İ to plain 'i'.
 func TestSpacedReadsIAsPythonIgnorecase(t *testing.T) {
 	dotted, dotless := string(rune(0x130)), string(rune(0x131))
 	mask := func(string) string { return "MASK" }
@@ -239,7 +235,7 @@ func TestSpacedReadsIAsPythonIgnorecase(t *testing.T) {
 		"SERV" + dotted + "CE_PASSWORD = \"S3cretVal\"\n":           "SERV" + dotted + "CE_PASSWORD = \"MASK\"\n",
 		"  5|serv" + dotless + "ce_password = 'x9Kp2LmQ'\r\n":       "  5|serv" + dotless + "ce_password = 'MASK'\r\n",
 		"AP" + dotted + " KEY = 9f8e7d6c5b4a39281706f5e4d3c2b1a0\n": "AP" + dotted + " KEY = 9f8e7d6c5b4a39281706f5e4d3c2b1a0\n",
-		// The key word gate of the config passes reads the dotted capital I of API as an i too
+		// Config keyword gate also folds dotted 'İ' in API_KEY to 'i'.
 		"AP" + dotted + "_KEY = 9f8e7d6c5b4a39281706f5e4d3c2b1a0\n": "AP" + dotted + "_KEY = MASK\n",
 	} {
 		if got := spaced(text, mask); got != want {
@@ -247,12 +243,12 @@ func TestSpacedReadsIAsPythonIgnorecase(t *testing.T) {
 		}
 	}
 	if m, _ := spacedAnchored.FindStringMatch("AP" + dotted + " KEY = 9f8e7d6c5b4a39281706f5e4d3c2b1a0\n"); m == nil {
-		t.Errorf("spacedAnchored took no key of an API KEY whose I is dotted")
+		t.Errorf("spacedAnchored missed API KEY with dotted I")
 	} else if name, _, _ := group(m, "name"); name != "AP"+dotted+" KEY" {
-		t.Errorf("spacedAnchored took %q as the key of an API KEY whose I is dotted", name)
+		t.Errorf("spacedAnchored extracted %q for API KEY with dotted I", name)
 	}
 	got := Shapes("SERV"+dotted+"CE_PASSWORD = \"hunter 2 horse\"\n", Mode{})
 	if strings.Contains(got, "hunter") || strings.Contains(got, "horse") {
-		t.Errorf("the quoted value of a Turkish cased key kept a word: %q", got)
+		t.Errorf("quoted value under Turkish-cased key leaked a word: %q", got)
 	}
 }

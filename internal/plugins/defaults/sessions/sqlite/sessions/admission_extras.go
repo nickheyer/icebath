@@ -21,27 +21,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The steps the admission ledger runs inside the writes of other verbs: the extras an admission write runs before its insert (the queued
-// input it replaces or supersedes, the target claim of an API turn, the /retry rewrite of the transcript, the member check of a hosted
-// room and the queued completion it folds in), the boundary that closes a turn its settlement or resolution ends without its own last
-// word, and the codec of the result a settled input keeps
+// Admission write-path helpers: pre-insert extras (replacement, superseding, API target claim,
+// /retry transcript rewrite, hosted membership check, queued completion fold), turn-boundary
+// closing notices, and settled result compaction/decoding.
 
 const (
-	// ledgerFailedTurn is the display kind of the boundary that closes a turn which ended without its own last word. A client draws the
-	// row as a notice from icebath, and the model reads it as the end of the turn
+	// ledgerFailedTurn is the display kind for a turn-closing boundary message. Clients render it
+	// as an icebath notice, and the model treats it as the end of the turn.
 	ledgerFailedTurn = "failed_turn"
-	// ledgerHedged is the boundary text for a turn whose effects nobody knows
+	// ledgerHedged is the default boundary notice when turn effects are uncertain.
 	ledgerHedged = "This turn did not finish. Some of its actions may already have run, so check what they did before you send it again."
-	// ledgerChainCap bounds the walk from a session to the newest session along its line of summaries
+	// ledgerChainCap limits traversal along a session's compression continuation chain.
 	ledgerChainCap = 100
-	// ledgerFolded is the text a queued completion keeps once a later input folds it in, because its output rides that input
+	// ledgerFolded replaces the text of a queued completion folded into a later batch.
 	ledgerFolded = "[folded into a later completion batch]"
 )
 
-// admissionExtras returns the checks an admission write runs after its queue cap and its gate and before its insert, in the order the
-// contract fixes: the queued input the input replaces, the queued input it supersedes, the target claim of an API turn, the /retry
-// rewrite of the transcript, the member check of a hosted room and the queued completion it folds in. held collects the release of the
-// member check, which runs once the write ended, and touched collects the sessions whose record or transcript a check wrote
+// admissionExtras returns a transaction callback that runs pre-insert checks in contract order:
+// replacement, superseding, API target claim, /retry transcript rewrite, hosted membership guard,
+// and completion folding. It records guard release callbacks in held and modified session IDs in touched.
 func (s *store) admissionExtras(ctx context.Context, in authority.Input, held *[]func(), touched *[]string) func(tx *sql.Tx) error {
 	return func(tx *sql.Tx) error {
 		if in.Replaces != "" {
@@ -72,7 +70,7 @@ func (s *store) admissionExtras(ctx context.Context, in authority.Input, held *[
 			*touched = append(*touched, session)
 		}
 		if in.Hosted != nil {
-			// The member check shares the snapshot of this write, so a revocation can't land between the check and the commit
+			// Run the membership check under the transaction snapshot so revocation cannot race commit.
 			if err := s.fence(ctx, tx, in.Epoch); err != nil {
 				return err
 			}
@@ -91,8 +89,7 @@ func (s *store) admissionExtras(ctx context.Context, in authority.Input, held *[
 	}
 }
 
-// supersedeQueued cancels the queued input on the session that a new input takes the place of, inside the write that admits the new one.
-// An input that is no longer queued on the session ran or settled first, so the new input is refused as stale_generation for field
+// supersedeQueued cancels a queued admission on the session, or returns stale_generation for field if it already left the queue.
 func supersedeQueued(ctx context.Context, tx *sql.Tx, admission, session, field string) error {
 	moved, err := tx.ExecContext(ctx, `UPDATE admissions SET status = 'terminal', outcome = ?, settled_at = ? WHERE admission_id = ? AND session_id = ?
 		AND status = 'queued'`, string(authority.OutcomeCancelled), now(), admission, session)
@@ -102,14 +99,13 @@ func supersedeQueued(ctx context.Context, tx *sql.Tx, admission, session, field 
 	if n, err := moved.RowsAffected(); err != nil || n == 1 {
 		return err
 	}
-	return fault.Refuse(fault.ReasonStaleGeneration, field, "the queued input left the queue of the session before this input came")
+	return fault.Refuse(fault.ReasonStaleGeneration, field, "queued input is no longer in the session queue")
 }
 
-// foldQueued folds the queued completion into the input being admitted. The completion must still be queued on the session with no
-// queued input after it but those the fold skips, else the input is refused as stale_generation. The completion is cancelled, its text
-// becomes the folded marker, and its automation record drops its identities, which ride the new input in their place
+// foldQueued absorbs a queued completion into the incoming admission if no unskipped queued inputs follow it.
+// It cancels the target, replaces its text with ledgerFolded, and clears its automation identities.
 func foldQueued(ctx context.Context, tx *sql.Tx, fold authority.QueuedFold, session string) error {
-	stale := fault.Refuse(fault.ReasonStaleGeneration, "fold", "the completion to fold in is no longer the last input queued for the session")
+	stale := fault.Refuse(fault.ReasonStaleGeneration, "fold", "completion to fold is no longer the last queued input for the session")
 	var seq int64
 	var payload string
 	err := tx.QueryRowContext(ctx, `SELECT seq, payload_json FROM admissions WHERE admission_id = ? AND session_id = ? AND status = 'queued'`,
@@ -152,8 +148,7 @@ func foldQueued(ctx context.Context, tx *sql.Tx, fold authority.QueuedFold, sess
 	return err
 }
 
-// automationOf returns the automation record a payload carries: local_automation_v1, else the automation of native_text_v1, and nil
-// when it carries neither as a JSON object
+// automationOf returns the local_automation_v1 or native_text_v1.automation JSON object from payload, or nil if absent.
 func automationOf(payload *jsonx.Object) *jsonx.Object {
 	if local := payload.Value("local_automation_v1"); jsonx.Truthy(local) {
 		object, _ := local.(*jsonx.Object)
@@ -167,10 +162,8 @@ func automationOf(payload *jsonx.Object) *jsonx.Object {
 	return nil
 }
 
-// claimAPITarget spends the request id of an API turn on its session, inside the admission write. One request id of an API client names
-// one session: a row of the same sender that carries the request id for another session refuses the input as admission_conflict, and so
-// does a retired row of the sender when the request id is the client's own key. The settings of the target go into the model config of
-// the session under api_settings in the same write, for the later turns the session runs without a payload of their own
+// claimAPITarget binds an API request ID to a single session and writes target settings into sessions.model_config.api_settings.
+// Conflicting admissions (or retired rows when ClientKey is set) fail with admission_conflict.
 func claimAPITarget(ctx context.Context, tx *sql.Tx, in authority.Input) error {
 	settings, err := authority.StoredObject(in.Target.Settings)
 	if err != nil {
@@ -186,7 +179,7 @@ func claimAPITarget(ctx context.Context, tx *sql.Tx, in authority.Input) error {
 			string(in.Principal), in.Request, in.Session).Scan(&one)
 		switch {
 		case err == nil:
-			return fault.Refuse(fault.ReasonAdmissionConflict, "request_id", "this request id already names another session")
+			return fault.Refuse(fault.ReasonAdmissionConflict, "request_id", "request ID is already assigned to another session")
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
@@ -196,9 +189,8 @@ func claimAPITarget(ctx context.Context, tx *sql.Tx, in authority.Input) error {
 	return err
 }
 
-// rewriteIn runs the /retry rewrite of the transcript inside the admission write and returns the session it rewrote. A refusal and a
-// failure of the database that rewriteRefusedBy does not name come back as they are, and any other failure of the rewrite is a
-// *authority.RetryRewriteRefused, so the input is refused and nothing is written
+// rewriteIn applies a /retry transcript rewrite within the admission transaction and returns the target session ID.
+// Refusals, context errors, and storage errors not in rewriteRefusedBy pass through directly; other errors wrap in RetryRewriteRefused.
 func (s *store) rewriteIn(ctx context.Context, tx *sql.Tx, rewrite authority.TranscriptRewrite) (string, error) {
 	var session string
 	var err error
@@ -222,10 +214,7 @@ func (s *store) rewriteIn(ctx context.Context, tx *sql.Tx, rewrite authority.Tra
 	return "", &authority.RetryRewriteRefused{Session: session, Err: err}
 }
 
-// rewriteRefusedBy reports whether SQLite refused a statement of the rewrite for what the statement wrote and not for the state of the
-// database: a constraint, a mismatched type, a value too big, a misused or out of range binding, or an internal error. Upstream's
-// _retry_rewrite lets only Python's OperationalError through, which SQLite's contention and file errors raise, and refuses the others as
-// the rewrite's own. A damaged file goes through as well, so the store latches the damage
+// rewriteRefusedBy reports whether err is a SQLite constraint or binding error caused by the rewrite payload rather than DB state.
 func rewriteRefusedBy(problem *sqlite.Error) bool {
 	switch problem.Code() & 0xff {
 	case sqlite3.SQLITE_INTERNAL, sqlite3.SQLITE_NOTFOUND, sqlite3.SQLITE_TOOBIG, sqlite3.SQLITE_CONSTRAINT, sqlite3.SQLITE_MISMATCH,
@@ -235,10 +224,8 @@ func rewriteRefusedBy(problem *sqlite.Error) bool {
 	return false
 }
 
-// rewindCarrier rewinds the transcript of the session to the message a /retry sends again and keeps the summary handoff that message
-// carries, as a hidden row the model reads with the message's data use. It applies only while the active message ids are still the ones the
-// caller planned with, the message is an active user message that carries a summary handoff, and what it says besides the handoff is still
-// the text given
+// rewindCarrier rewinds the session transcript to the target user message while preserving its summary handoff as a hidden model-only row.
+// It verifies that active message IDs match r.Active and that the message content matches r.Content.
 func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.CarrierRewind) error {
 	if err := s.ledgerGuards(ctx, tx, r.Session); err != nil {
 		return err
@@ -262,11 +249,11 @@ func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.Carri
 		return err
 	}
 	if target.GetRole() != sessionsv1.Role_ROLE_USER {
-		return errors.New("The message to send again is not one the user sent, so the conversation can't go back to it.")
+		return errors.New("target message is not a user message, so the conversation cannot rewind to it")
 	}
 	said := ""
 	if live := contexts.Unwrap(target); live != nil {
-		// A retry sends what the user typed of a message a pre_llm_call hook withheld, never its stand-in text
+		// Compare against the original user text when a pre_llm_call hook withheld the message.
 		said = strings.TrimSpace(cmp.Or(live.GetWithheld(), contexts.Text(live)))
 	}
 	if said != strings.TrimSpace(r.Content) {
@@ -277,10 +264,9 @@ func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.Carri
 		handoff = contexts.HandoffOnly(contexts.Text(target))
 	}
 	if handoff == "" {
-		return errors.New("The message to send again carries no summary of the earlier conversation to keep.")
+		return errors.New("target message does not contain an earlier conversation summary to preserve")
 	}
-	// The message and every later row go the way a rewind takes them back: the active rows by id, and the folded rows, with the twins and
-	// the copies a compaction made, by place
+	// Rewind the target message and all following rows (active by ID, compacted/rewound copies by slot).
 	if _, err := takeBack(ctx, tx, r.Session, r.Row, r.Row); err != nil {
 		return err
 	}
@@ -292,7 +278,7 @@ func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.Carri
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET rewind_count = rewind_count + 1 WHERE id = ?`, r.Session); err != nil {
 		return err
 	}
-	// The notices shown after the messages taken back stay, placed after the last message kept
+	// Preserve session notes placed after the rewound messages by moving them after the last remaining message.
 	if _, err := tx.ExecContext(ctx, `UPDATE session_notes SET after_id = ? WHERE session_id = ? AND after_id >= ?`, r.Row-1, r.Session,
 		r.Row); err != nil {
 		return err
@@ -300,10 +286,8 @@ func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.Carri
 	return recount(ctx, tx, r.Session)
 }
 
-// replaceActive replaces the active messages of the transcript of the session with the messages given, while the active message ids are
-// still the ones the caller planned with, the way a live replace does (upstream replace_messages_in_transaction with active_only): the
-// active rows are deleted and the rows a compaction or a prune folded stay, the notices shown after the deleted rows stay where they were
-// shown, a message whose first row went keeps one place, and the messages given are stored as active rows
+// replaceActive replaces all active messages in the session with r.Messages when the active IDs match r.Active.
+// Inactive compacted/pruned rows and session notes remain in place.
 func (s *store) replaceActive(ctx context.Context, tx *sql.Tx, r authority.ActiveReplace) error {
 	if err := s.ledgerGuards(ctx, tx, r.Session); err != nil {
 		return err
@@ -328,7 +312,7 @@ func (s *store) replaceActive(ctx context.Context, tx *sql.Tx, r authority.Activ
 	}
 	for _, m := range r.Messages {
 		if m == nil {
-			return errors.New("A message of the transcript to write in place of the active one is missing.")
+			return errors.New("replacement transcript contains a nil message")
 		}
 		copied := proto.Clone(m).(*sessionsv1.Message)
 		copied.Compacted, copied.Removed = false, false
@@ -339,12 +323,8 @@ func (s *store) replaceActive(ctx context.Context, tx *sql.Tx, r authority.Activ
 	return recount(ctx, tx, r.Session)
 }
 
-// ledgerGuards refuses a rewrite of the transcript of the session while it can't take one, in the order of upstream's
-// _check_transcript_write_guards: a missing session (sessions.ErrNotFound), a live summary lock on the session, a live turn lease on its
-// conversation, a session a summary ended (*fault.CompressionClosed, with the tip of its compression chain), and last a session another
-// live process runs. A lock or a lease that expired, or whose holder process ended, is deleted in the same write. A summary ended the
-// session only when it has an end time with that reason, as upstream's _ended_by_compression reads it. None of these is a refusal, so
-// rewriteIn hands each back as a *authority.RetryRewriteRefused, as upstream's _retry_rewrite does
+// ledgerGuards verifies that the session can accept a transcript rewrite: it must exist, have no active
+// compression lock, no active turn lease, not be closed by compression (with non-null ended_at), and pass ownership checks.
 func (s *store) ledgerGuards(ctx context.Context, tx *sql.Tx, session string) error {
 	var reason sql.NullString
 	var conversation string
@@ -379,7 +359,7 @@ func (s *store) ledgerGuards(ctx context.Context, tx *sql.Tx, session string) er
 	return s.check(ctx, tx, session, false)
 }
 
-// sameActive refuses with fault.RewindHistoryChanged unless the active message ids of the session, in order, are the ones given
+// sameActive fails with fault.RewindHistoryChanged unless active message IDs in session match want in order.
 func sameActive(ctx context.Context, tx *sql.Tx, session string, want []int64) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM messages WHERE session_id = ? AND active = 1 ORDER BY id`, session)
 	if err != nil {
@@ -395,8 +375,8 @@ func sameActive(ctx context.Context, tx *sql.Tx, session string, want []int64) e
 	return nil
 }
 
-// ledgerChain returns the session and every session that took over its conversation after a summary, oldest first, one compressionStep
-// at a time. A missing session is not_found, and a line that leads back into itself or runs past ledgerChainCap is admission_conflict
+// ledgerChain returns session and its compression continuation chain in oldest-first order.
+// Missing sessions fail with not_found; cycles or chains exceeding ledgerChainCap fail with admission_conflict.
 func ledgerChain(ctx context.Context, q querier, session string) ([]string, error) {
 	if _, _, err := runtimeOf(ctx, q, session); err != nil {
 		return nil, err
@@ -410,23 +390,18 @@ func ledgerChain(ctx context.Context, q querier, session string) ([]string, erro
 		case child == "":
 			return chain, nil
 		case slices.Contains(chain, child):
-			return nil, fault.Refuse(fault.ReasonAdmissionConflict, "session_id", "the line of summaries of the session leads back into itself")
+			return nil, fault.Refuse(fault.ReasonAdmissionConflict, "session_id", "session compression chain contains a cycle")
 		}
 		chain = append(chain, child)
 	}
-	return nil, fault.Refuse(fault.ReasonAdmissionConflict, "session_id", "the line of summaries of the session is longer than icebath follows")
+	return nil, fault.Refuse(fault.ReasonAdmissionConflict, "session_id", "session compression chain exceeds maximum length")
 }
 
-// ledgerBoundary closes the turn of the input the way a failed turn is closed, inside the write that settles or resolves it, on the
-// current transcript: the newest session along the line of summaries from the session the conversation of the input routes to now. It
-// returns the session it wrote, and an empty string when it wrote nothing.
-//
-// The tail is the newest active message that is not a session marker or a system message. A tail that the user sent, and an assistant
-// tail with tool calls that got no result, leave the turn open, and its input would join the request of the next turn. With forced
-// unset, an open tail gets the boundary with the notice and a closed tail or no tail gets nothing. With forced set, the boundary is
-// written also on a closed tail, because the transcript must say why the turn ended; when after is set and the tail is a failed-turn
-// boundary above that transcript mark, the boundary belongs to this turn, and its text and display metadata take the notice and display
-// in place of a second boundary
+// ledgerBoundary writes or updates a failed-turn boundary message on the newest continuation of the
+// routed session, returning the written session ID or "" if no boundary was written.
+// If forced is false, a boundary is written only when the active non-system tail is an open turn (user
+// message or assistant message with tool calls). If forced is true and after is set with a trailing
+// failed_turn boundary above after, that boundary is updated in place instead of inserting a second one.
 func ledgerBoundary(ctx context.Context, tx *sql.Tx, row ledgerRow, notice string, forced bool, after *int64, display any) (string, error) {
 	start, err := physicalTarget(ctx, tx, row.Session)
 	if err != nil {
@@ -474,9 +449,7 @@ func ledgerBoundary(ctx context.Context, tx *sql.Tx, row ledgerRow, notice strin
 	return target, recount(ctx, tx, target)
 }
 
-// boundaryDisplay returns the display metadata of a boundary as its column keeps it, the way upstream's _encode_display_metadata writes
-// it: none for a value Python reads as false, text is read as the JSON it holds, and a value that is no JSON object then is none too, so
-// display metadata that can't be drawn never fails the settlement that writes the boundary
+// boundaryDisplay encodes boundary display metadata as JSON, returning nil for falsy or non-object values.
 func boundaryDisplay(display any) (any, error) {
 	if !jsonx.Truthy(display) {
 		return nil, nil
@@ -498,9 +471,8 @@ func boundaryDisplay(display any) (any, error) {
 	return text, nil
 }
 
-// ledgerResult returns the text a settled input stores of its result: the result kept to what a replay and the accounting read, with
-// the reply stored once, as canonical JSON in valid UTF-8. payload is the stored payload of the input, whose text anchors the messages
-// of the turn. The result is read as an object by resultObject, which refuses any other value as invalid_params
+// ledgerResult encodes a turn result as compacted canonical UTF-8 JSON for storage, anchored to the
+// input payload's text field. Non-object results fail with invalid_params.
 func ledgerResult(result any, payload string) (string, error) {
 	object, err := resultObject(result)
 	if err != nil {
@@ -517,15 +489,10 @@ func ledgerResult(result any, payload string) (string, error) {
 	return authority.StoredText(stored), nil
 }
 
-// resultObject returns the result a settlement or a resolution stores, as a JSON object. An object is returned as it is. A list is read
-// the way Python's dict() reads one, which the upstream store applies to every result it keeps: each item is one pair of a key and its
-// value, written as a list of two values, a text of two characters or an object with two keys, and a later pair whose key equals an
-// earlier key replaces the value in the place the earlier key holds, so the empty list is the empty object. Keys compare the way Python
-// compares them, so true, 1 and 1.0 are one key, and a key that is not a text is written the way JSON writes its value. Every other
-// value, an item that is not a pair, a key that is a list or an object, and keys that can't be sorted together (a text beside a key that
-// is not a text, or null beside any other key) are refused as invalid_params
+// resultObject normalizes a turn result (JSON object or list of key-value pairs) into a JSON object,
+// matching Python dict() semantics, or fails with invalid_params.
 func resultObject(result any) (*jsonx.Object, error) {
-	refused := fault.Refuse(fault.ReasonInvalidParams, "result", "the result of a turn is not a JSON object or a list of key and value pairs")
+	refused := fault.Refuse(fault.ReasonInvalidParams, "result", "turn result is not a JSON object or list of key-value pairs")
 	data, err := authority.Canonical(result)
 	if err != nil {
 		return nil, refused
@@ -583,9 +550,7 @@ func resultObject(result any) (*jsonx.Object, error) {
 	return out, nil
 }
 
-// resultPair returns the key and the value of one item of a result list read as a pair, the way Python iterates the item: a list of two
-// values gives them in order, a text of two characters gives each character, and an object with two keys gives its two keys. Any other
-// item is no pair
+// resultPair extracts a (key, value) pair from a 2-element list, 2-character string, or 2-key object.
 func resultPair(item any) (any, any, bool) {
 	switch v := item.(type) {
 	case []any:
@@ -604,8 +569,7 @@ func resultPair(item any) (any, any, bool) {
 	return nil, nil, false
 }
 
-// resultChars splits a text that jsonx.DecodeLoose read into its Python characters: each UTF-8 character, and each lone surrogate in the
-// three bytes UTF-8 would use for it, the form DecodeLoose gives a lone surrogate and a byte that is not UTF-8
+// resultChars splits text into Python characters, keeping 3-byte WTF-8 lone surrogates from DecodeLoose intact.
 func resultChars(text string) []string {
 	var out []string
 	for i := 0; i < len(text); {
@@ -620,11 +584,8 @@ func resultChars(text string) []string {
 	return out
 }
 
-// compactResult keeps of a result what a replay and the accounting read, and never the history before the turn. The messages of an
-// agent result run from the start of the session, so they are cut to the ones after the user message of this turn, which the turn index
-// names or the text of the input finds, and the user row the model saw is kept apart when it differs from the text. A result made by a
-// summary keeps its messages, because they are the only record of the history the summary rewrote. The tool list goes too: it is the
-// same for every turn and no reader of a stored result uses it
+// compactResult trims pre-turn history and redundant tool definitions from a turn result while keeping
+// the current turn suffix, any distinct user row, and compressed result messages intact.
 func compactResult(result *jsonx.Object, said any) *jsonx.Object {
 	out := result.Clone()
 	inner, ok := out.Value("result").(*jsonx.Object)
@@ -652,7 +613,7 @@ func compactResult(result *jsonx.Object, said any) *jsonx.Object {
 				value.Set("_turn_user_row", kept)
 			}
 		}
-		// The recovery notes of the turn are later user rows of the same turn, and no reader takes a new turn from them
+		// Turn recovery notes are subsequent user rows in the same turn and do not start a new turn.
 		value.Set("_messages_are_turn_suffix", true)
 		value.Delete("current_turn_user_idx")
 	}
@@ -660,16 +621,15 @@ func compactResult(result *jsonx.Object, said any) *jsonx.Object {
 	return out
 }
 
-// roleOf returns the role of a message of a result, empty for a value that is not a message
+// roleOf returns the message role string, or "" if message is not an object with a string role.
 func roleOf(message any) string {
 	object, _ := message.(*jsonx.Object)
 	role, _ := object.Value("role").(string)
 	return role
 }
 
-// reanchor finds the user message of this turn in the messages of a result, after a summary rebuilt them: the last user message whose
-// text is the text of the input, else the last message the user wrote. A passed input started no turn, and a summary handoff is never
-// the turn, so neither is taken. It returns -1 when no message is the user's
+// reanchor locates the current turn's user message in messages by matching said (or falling back to
+// the last non-steer, non-handoff user message), returning -1 if none qualifies.
 func reanchor(messages []any, said any) int {
 	fallback := -1
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -698,8 +658,7 @@ func reanchor(messages []any, said any) int {
 	return fallback
 }
 
-// userTurn returns what the user wrote in a user message of a result, and false for a message icebath wrote: one with a display kind,
-// or a summary handoff with nothing of the user beside it. A message that carries a summary handoff and the user's text gives the text
+// userTurn extracts the user text from a non-display user message, returning false for internal messages or bare handoffs.
 func userTurn(m *jsonx.Object, kind string) (any, bool) {
 	if kind != "" {
 		return nil, false
@@ -717,9 +676,7 @@ func userTurn(m *jsonx.Object, kind string) (any, bool) {
 	return strings.TrimSpace(contexts.Text(live)), true
 }
 
-// encodeResult stores the reply of a result once. When the last assistant message of the turn is exactly final_response, its content is
-// stored as null and the result gets _stored {"v": 1, "reply_ref": <the index of that message>}, so a retirement that drops the
-// messages keeps the reply. A result that already has _stored keeps it escaped as {"v": 1, "raw": <the value>}
+// encodeResult deduplicates final_response against the trailing assistant message content using _stored metadata.
 func encodeResult(result *jsonx.Object) *jsonx.Object {
 	if stored, ok := result.Get("_stored"); ok {
 		out := result.Clone()
@@ -761,14 +718,13 @@ func encodeResult(result *jsonx.Object) *jsonx.Object {
 	return out
 }
 
-// loadResult reads a stored result back: the envelope encodeResult wrote is opened again, with the reply put back into its message or
-// the escaped value put back, and any other stored result is returned as stored. A stored result that is not a JSON object is refused as
-// storage_unavailable
+// loadResult decodes a stored result JSON string and reverses any _stored envelope encoding.
+// Non-object values fail with storage_unavailable.
 func loadResult(text string) (*jsonx.Object, error) {
 	value, err := jsonx.DecodeLoose([]byte(text))
 	result, ok := value.(*jsonx.Object)
 	if err != nil || !ok {
-		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "result_json", "the stored result of an input is not a JSON object")
+		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "result_json", "stored input result is not a JSON object")
 	}
 	envelope, ok := result.Value("_stored").(*jsonx.Object)
 	if !ok {

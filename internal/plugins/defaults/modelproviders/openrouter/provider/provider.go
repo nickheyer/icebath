@@ -30,7 +30,7 @@ func (specs) Specs() []provider.Spec {
 		Resolve:            resolve,
 		Carriers:           []string{"reasoning_content", "reasoning", "reasoning_details"},
 		DisplayName:        openrouterconfig.Title,
-		Description:        "Many companies' models behind one API key or OpenRouter sign-in",
+		Description:        "Models from multiple providers behind one API key or OpenRouter sign-in",
 		SignupURL:          "https://openrouter.ai/keys",
 		BaseURL:            openrouterconfig.BaseURL,
 		BaseURLEnv:         openrouterconfig.BaseURLEnv,
@@ -53,17 +53,16 @@ func (specs) Specs() []provider.Spec {
 	}}
 }
 
-// resolve gives one provider's refusals the hints that read its routing and its address
+// resolve binds the OpenRouter error classifier to the resolved settings and base URL.
 func resolve(spec provider.Spec, settings config.View) provider.Spec {
 	spec.Classify = hinted(settings, spec.BaseURL)
 	return spec
 }
 
-// The data use limit that asks the provider to keep nothing of the request
+// zeroRetention requests zero data retention from upstream providers.
 const zeroRetention = "zero_retention"
 
-// requestBody returns the fields extraBody gives, with the routing the request's data use limits ask laid over the routing the settings
-// give: no provider that collects data, and only providers that keep nothing when a limit asks that
+// requestBody merges extraBody with provider routing constraints required by DataUse limits.
 func requestBody(call *provider.Call) map[string]any {
 	fields := extraBody(call)
 	policy := dataPolicy(call.DataUse)
@@ -79,8 +78,7 @@ func requestBody(call *provider.Call) map[string]any {
 	return fields
 }
 
-// pinned returns what the request's data use limits ask, which every request of the call keeps whatever changes it on the way: the
-// routing in its body, and its answer kept out of OpenRouter's response cache when a limit asks that nothing of it is kept
+// pinned returns body and header overrides enforced across middleware for DataUse limits.
 func pinned(call *provider.Call) map[string]any {
 	policy := dataPolicy(call.DataUse)
 	if len(policy) == 0 {
@@ -93,7 +91,7 @@ func pinned(call *provider.Call) map[string]any {
 	return fields
 }
 
-// dataPolicy returns the routing fields OpenRouter honours for the data use limits, nil for none
+// dataPolicy returns OpenRouter provider routing constraints for DataUse limits, or nil if none apply.
 func dataPolicy(limits []string) map[string]any {
 	if !slices.ContainsFunc(limits, func(limit string) bool { return strings.TrimSpace(limit) != "" }) {
 		return nil
@@ -105,7 +103,7 @@ func dataPolicy(limits []string) map[string]any {
 	return policy
 }
 
-// keepsNothing reports whether a data use limit asks the provider to keep nothing of the request
+// keepsNothing reports whether limits include zero_retention.
 func keepsNothing(limits []string) bool {
 	return slices.ContainsFunc(limits, func(limit string) bool { return strings.EqualFold(strings.TrimSpace(limit), zeroRetention) })
 }

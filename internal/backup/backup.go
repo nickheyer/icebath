@@ -1,7 +1,5 @@
-// Backup and restore of an installation: full backups of every profile or some into one signed archive, quick snapshots of what icebath
-// can't work without, the backups taken on a schedule and before an update, their verification, and their restore into this
-// installation or another, every running icebath of this computer taking the restored files up again. What each feature keeps, and what
-// of it a backup holds, the feature says through a registrant
+// Package backup implements signed backup archives, quick state snapshots, scheduled backups,
+// pre-update backups, integrity verification, and live-reloading restores.
 package backup
 
 import (
@@ -34,23 +32,22 @@ type ScheduleState interface {
 	HasScheduled() bool
 }
 
-// What a backup does with what a feature keeps
+// Kind classifies how a path is handled by backups, snapshots, and restores.
 type Kind int
 
 const (
-	// Full backups only: what the feature made or the user put there, such as skills or logs, and what no entry names
+	// Data is included only in full archives (for example, skills or logs) and can be excluded via settings.
 	Data Kind = iota
-	// Every backup, the quick snapshots and the one before an update among them: what the feature can't work without
+	// State is included in all backups, including snapshots and pre-update backups.
 	State
-	// Credentials, such as a key or the session of a chat app: every backup that stays on this computer, a full backup only while Keys and
-	// passwords is on. Restored for the owner alone
+	// Secret holds credentials (for example, API keys or chat app sessions); excluded from bare archives
+	// and always restored with 0600 permissions.
 	Secret
-	// No backup, and a restore never writes over it: caches, programs fetched again, locks, sockets, what only this computer's processes
-	// read, and keys no one should carry off by accident, such as one kept beside the store it opens
+	// Never is excluded from all backups and never overwritten on restore (caches, locks, sockets, local keys).
 	Never
 )
 
-// Word a manifest names the kind by
+// String returns the manifest string label for k.
 func (k Kind) String() string {
 	switch k {
 	case State:
@@ -63,7 +60,7 @@ func (k Kind) String() string {
 	return "data"
 }
 
-// Kind a manifest names by the word, data for a word it does not know
+// kindOf parses a manifest kind string, defaulting unknown values to Data.
 func kindOf(word string) Kind {
 	switch word {
 	case "state":
@@ -76,76 +73,71 @@ func kindOf(word string) Kind {
 	return Data
 }
 
-// A file or folder a feature keeps. A folder holds everything below it. A more specific entry below it decides for what it names
+// Kept declares a file or directory tree managed by a feature for backup classification.
+// More specific subpaths override broader parent rules.
 type Kept struct {
-	// Slash separated, below the profile's folder, or below the folder every profile shares when Shared. A whole path for a place outside
-	// icebath's folder, kept under the user's home or where it is. A part of * stands for any one name
+	// Slash-separated path relative to the profile directory, the shared root (when Shared is true),
+	// or an absolute/tilde-prefixed external path. Supports '*' single-segment wildcards.
 	Path   string
 	Shared bool
 	Kind   Kind
-	// A SQLite database, or a folder of them: copied through SQLite while it is in use, checked before it is restored, restored into the
-	// file in use so its holders keep it
+	// Database marks a SQLite database (or directory of databases) to copy via SQLite online backup,
+	// verify before restore, and restore into the live file in place.
 	Database bool
-	// What a user calls it, such as Sessions or File checkpoints: entries of kind Data with a title can be left out of archives in the
-	// settings, and what a backup lists is said by these titles. Empty for what is listed with the feature's other files
+	// Title is the user-facing category name shown in content previews and exclusion settings.
 	Title string
-	// It holds credentials among what is no credential, such as keys among the settings: an archive without keys and passwords holds it
-	// as the feature's Scrubber gives it
+	// Mixed indicates a non-database file containing both credentials and configuration,
+	// scrubbed/rekeyed via Scrubber during bare archive backup/restore.
 	Mixed bool
 }
 
-// What a restore wrote over: the profiles whose folders it restored, and whether what every profile shares
+// Scope identifies which profiles and shared data were overwritten by a restore.
 type Scope struct {
 	Profiles []string
 	Shared   bool
 }
 
-// Whether the scope names the profile
+// Has reports whether profile is included in s.
 func (s Scope) Has(profile string) bool {
 	return slices.Contains(s.Profiles, profile)
 }
 
 type Registrant interface {
-	// What the feature keeps for the profile of the settings, what it keeps once for every profile marked Shared. Read quickly, no I/O
+	// Keeps returns the backup rules for cfg's profile (must be fast and avoid I/O).
 	Keeps(cfg *config.Config) []Kept
 }
 
-// Registrant that checks its databases beyond what SQLite finds of them, such as the tables a store needs
+// Checker performs feature-level validation on SQLite databases beyond SQLite's own integrity check.
 type Checker interface {
-	// Why the database at the path, which is what at names (its path below its part as Keeps names it, whether it is shared, its title)
-	// or a copy of it, can't be used for the profile of the settings. Empty when it can, and for what the feature does not keep
+	// Check returns a problem description if the database at path is invalid for cfg, or "" if valid.
 	Check(ctx context.Context, cfg *config.Config, at Kept, path string) string
 }
 
-// Registrant that holds what it keeps open or in memory
+// Restorer coordinates closing and reloading open handles around a restore.
 type Restorer interface {
-	// Lets go of what the scope names before a restore in this icebath writes over it: closes its databases, stops writing its files
+	// Release closes databases and pauses file writes for scope before files are overwritten.
 	Release(scope Scope) error
-	// Takes up again what the scope names once a restore wrote over it, in this icebath or in another one of this computer: opens its
-	// databases again, drops what it read of its files before
+	// Restored reopens databases and reloads state after a local or cross-process restore overwrites scope.
 	Restored(scope Scope) error
 }
 
-// Registrant that keeps credentials inside files beside what is no credential, which it named Mixed
+// Scrubber strips and restores embedded credentials inside Mixed files.
 type Scrubber interface {
-	// What the file, which is what at names, holds once the credentials in it are taken out, for an archive that holds none. The data as
-	// it is for what the feature does not keep
+	// Scrub returns data with credentials removed for secret-free archives.
 	Scrub(cfg *config.Config, at Kept, data []byte) []byte
-	// What the file of an archive without keys becomes once the credentials of the one in use, live, are put back where it holds none, so
-	// a restore of it keeps the keys this computer has. The data as it is for what the feature does not keep
+	// Rekey merges credentials from live into restored data when restoring a secret-free archive.
 	Rekey(cfg *config.Config, at Kept, data, live []byte) []byte
 }
 
-// Registrant whose databases hold records a user counts, so a restore that leaves fewer says so
+// Counter counts domain records in a database so restores can warn when record counts shrink.
 type Counter interface {
-	// How many records the database at the path holds, which is what at names, and what they are in the plural. false for what the
-	// feature does not keep, or a database that can't be counted
+	// Count returns the record count and plural noun for the database at path, or false if uncountable.
 	Count(ctx context.Context, at Kept, path string) (int64, string, bool)
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the owning Backup instance, or nil on standalone registries.
 	host *Backup
 }
 
@@ -153,7 +145,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins reach the backups
+// Host returns the owning Backup instance for plugins registered through this registry.
 func (r *Registry) Host() *Backup {
 	return r.host
 }
@@ -166,7 +158,7 @@ func (r *Registry) Keeps(cfg *config.Config) []Kept {
 	return kept
 }
 
-// Every registrant, those of nested registries in their place
+// all returns all leaf registrants, flattening nested registries.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
 	for _, registrant := range r.registrants {
@@ -179,7 +171,7 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// Every registrant with the ability, looked for in nested registries too
+// capable returns all registrants implementing T across nested registries.
 func capable[T any](r *Registry) []T {
 	var out []T
 	for _, registrant := range r.all() {
@@ -190,14 +182,13 @@ func capable[T any](r *Registry) []T {
 	return out
 }
 
-// Refusal of a backup or a restore while another one goes on in this icebath or another
-var ErrBusy = errors.New("Another backup or restore is running. Try again once it finishes.")
+// ErrBusy is returned when another backup or restore operation already holds the lock.
+var ErrBusy = errors.New("Another backup or restore is already running. Try again once it finishes.")
 
-// How long a backup or a restore asked for by a user waits for one going on
+// busyWait bounds how long interactive backup/restore requests wait on an active lock.
 const busyWait = 250 * time.Millisecond
 
-// The backups of every profile of this installation: the archives, the snapshots, the schedule, the backup before an update and the
-// restores, of what every feature says it keeps
+// Backup manages archives, snapshots, schedules, pre-update backups, verification, and restores.
 type Backup struct {
 	Registry
 	config   *config.Config
@@ -205,9 +196,9 @@ type Backup struct {
 	runner   ScheduleState
 
 	mu sync.Mutex
-	// Restore mark this icebath took up last, so a restore of another icebath is taken up once, and one of this icebath not again
+	// seen tracks the timestamp of the last restore marker processed by this process.
 	seen int64
-	// The mark was read once, so the restores before this icebath started are not taken up as new
+	// marked records whether the initial restore marker check has completed.
 	marked bool
 }
 
@@ -218,7 +209,7 @@ func New(cfg *config.Config, pr ProfileStore, rn ScheduleState) *Backup {
 	return b
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register attaches a registrant to the Backup host.
 func (b *Backup) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = b
@@ -226,11 +217,10 @@ func (b *Backup) Register(registrant Registrant) {
 	b.Registry.Register(registrant)
 }
 
-// Pause between looks at the restore mark and the schedule
+// tick is the polling interval for cross-process restore markers and scheduled backups.
 const tick = 5 * time.Second
 
-// The work of backups while icebath runs, which the service of backups does until the context ends: every few seconds the restores
-// another icebath made are taken up, and a backup the schedule owes is taken
+// Tend periodically checks for cross-process restores and runs due scheduled backups until ctx is canceled.
 func (b *Backup) Tend(ctx context.Context) error {
 	for {
 		timer := time.NewTimer(tick)
@@ -245,7 +235,7 @@ func (b *Backup) Tend(ctx context.Context) error {
 	}
 }
 
-// What archives of the profile may leave out: the titles of what its features keep as data, each once
+// leftOut returns sorted config options for Data titles that can be excluded from archives.
 func (b *Backup) leftOut(values *config.Config) []config.Option {
 	var options []config.Option
 	for _, kept := range b.Keeps(values) {
@@ -258,29 +248,27 @@ func (b *Backup) leftOut(values *config.Config) []config.Option {
 	return options
 }
 
-// Folder of the settings every profile shares, the root of the installation
+// root returns the shared icebath configuration directory.
 func (b *Backup) root() string {
 	return b.config.Dir()
 }
 
-// Folder icebath keeps what backups need beside the settings: the signing key, the restore mark, the record of the schedule, the lock of
-// backups and restores, and the archives when Folder names no other
+// own returns the internal backups metadata directory for signing keys, locks, marks, and default archives.
 func (b *Backup) own() string {
 	return filepath.Join(b.root(), "backups")
 }
 
-// Folder archives are written to and looked for in
+// Folder returns the configured directory for backup archives.
 func (b *Backup) Folder() string {
 	return b.config.GetPath(backupconfig.Folder)
 }
 
-// Folder of the quick snapshots
+// SnapshotFolder returns the directory where quick snapshots are stored.
 func (b *Backup) SnapshotFolder() string {
 	return filepath.Join(b.root(), "state-snapshots")
 }
 
-// Folders outside icebath's folder where this installation keeps backups, for an uninstall to offer removing or keeping: the folder of
-// archives when the settings point it elsewhere. None while backups stay in icebath's folder, which goes with it
+// Outside returns backup directories located outside the main icebath directory (for uninstall cleanup prompts).
 func (b *Backup) Outside() []string {
 	folder := b.Folder()
 	if fsx.Within(fsx.Resolved(folder), fsx.Resolved(b.root())) {
@@ -292,8 +280,7 @@ func (b *Backup) Outside() []string {
 	return []string{folder}
 }
 
-// Runs the work holding the lock of backups and restores every icebath of this computer takes, waiting up to wait for one going on:
-// ErrBusy when it did not end in time
+// exclusive runs work under the cross-process backup lock, returning ErrBusy if wait expires.
 func (b *Backup) exclusive(ctx context.Context, wait time.Duration, work func() error) error {
 	if err := os.MkdirAll(b.own(), 0o700); err != nil {
 		return err
@@ -309,10 +296,7 @@ func (b *Backup) exclusive(ctx context.Context, wait time.Duration, work func() 
 	return work()
 }
 
-// Names of what a backup or a restore writes for a moment, each with the pid of the process that writes it. An archive is written into a
-// folder a person chose, so the file it is written through and the folder the copies of its databases are taken in carry icebath's name, and
-// nothing another program keeps there is ever taken for theirs. A snapshot being written, and a file a restore stages beside its place with
-// the journals SQLite keeps of it, lie in folders of icebath's own
+// Temporary staging filename patterns stamped with the owning process PID.
 var (
 	archiveName = regexp.MustCompile(`^\.icebath-backup-([0-9]+)-.+\.partial$`)
 	stageName   = regexp.MustCompile(`^\.icebath-backup-([0-9]+)-stage-[0-9]+$`)
@@ -320,8 +304,7 @@ var (
 	stagedName  = regexp.MustCompile(`^\..*\.([0-9]+)-[0-9]+\.restore(?:-wal|-shm|-journal)?$`)
 )
 
-// Removes from the folder what a backup or a restore cut short left there, by the names it writes for a moment: each whose process no longer
-// runs, or is this one, which holds the lock of backups and restores and has not begun writing any
+// sweepLeft removes abandoned temporary files in dir belonging to the current process or exited PIDs.
 func sweepLeft(dir string, names ...*regexp.Regexp) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

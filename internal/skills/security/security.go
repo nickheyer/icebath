@@ -19,8 +19,7 @@ type checks struct {
 	skills *skills.Registry
 }
 
-// Whether a skill the hub installed holds what its guard calls dangerous, scanned again as alpha's skills audit with its deep scan does:
-// the guard learns new attacks after a skill was installed, and a skill's scripts run as the user
+// Register registers a hub skill security check that re-scans installed skills with the deep scanner.
 func Register(host *security.Security, registry *skills.Registry) {
 	host.Register(checks{skills: registry})
 }
@@ -48,8 +47,7 @@ func (c checks) hub(ctx context.Context, cfg *config.Config) ([]security.Finding
 		if !fsx.Within(fsx.Resolved(folder), root) || !fsx.IsDir(folder) {
 			continue
 		}
-		// Scanned as the skill it is, from where it came, judged by the trust its record gives it: a record without one is judged as
-		// community, never by what the publisher's identifier would earn
+		// Scan using the skill's recorded source and trust level (defaulting to community if missing).
 		verdict, err := c.skills.ScanSkill(ctx, cfg, folder, cmp.Or(entry.Identifier, entry.Source), cmp.Or(entry.Trust, "community"))
 		if err != nil {
 			unscanned = append(unscanned, name)
@@ -59,21 +57,21 @@ func (c checks) hub(ctx context.Context, cfg *config.Config) ([]security.Finding
 		if verdict.Level != "dangerous" && verdict.Allowed {
 			continue
 		}
-		// A caution the skill's trust does not let through, such as a read of a key its commands never receive, weighs less than danger
-		severity, title := security.High, "The guard calls the skill "+name+" dangerous"
+		// Caution-level findings (such as ungranted key reads) have lower severity than dangerous findings.
+		severity, title := security.High, "Security guard flagged skill "+name+" as dangerous"
 		if verdict.Level != "dangerous" {
-			severity, title = security.Medium, "The guard advises caution with the skill "+name
+			severity, title = security.Medium, "Security guard advised caution for skill "+name
 		}
 		out = append(out, security.Finding{Key: name, Severity: severity, Title: title,
-			About: strs.Full(cmp.Or(verdict.Reason, "Its scan found content that blocks installs.")) + " " + strings.TrimSpace(verdict.Report) +
-				" The skill came from " + cmp.Or(entry.Identifier, entry.Source) + ", and the agent follows it and runs its scripts as you.",
-			Fix: "Remove the skill in /skills unless you read it and trust it."})
+			About: strs.Full(cmp.Or(verdict.Reason, "The scanner blocked this skill from installation.")) + " " + strings.TrimSpace(verdict.Report) +
+				" Source: " + cmp.Or(entry.Identifier, entry.Source) + ". The agent follows this skill and executes its scripts as the current user.",
+			Fix: "Remove the skill via /skills unless you have reviewed and trust it."})
 	}
 	if scanned > 0 {
 		security.Looked(ctx, "Scanned "+strs.Count(scanned, "skill")+" from the hub")
 	}
 	if len(unscanned) > 0 {
-		security.Looked(ctx, "Could not scan "+strs.And(unscanned)+", so the guard says nothing of them")
+		security.Looked(ctx, "Could not scan "+strs.And(unscanned)+"; no guard verdict available")
 	}
 	return out, nil
 }

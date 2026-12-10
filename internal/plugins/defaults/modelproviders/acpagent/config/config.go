@@ -3,7 +3,7 @@ package config
 const (
 	Name  = "acp"
 	Title = "ACP agent"
-	// Address that stands for the program in the places that show where a provider answers, as no address is ever called
+	// MarkerURL identifies ACP agent providers in displays since no network endpoint is called.
 	MarkerURL   = "acp://agent"
 	SignInFiles = "sign_in_files"
 )

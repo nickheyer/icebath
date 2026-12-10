@@ -11,8 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words that run their arguments as a command, so after them, with any options or values, the next word may be one. The list is
-// closed on purpose: a word missing here excuses an argument a rule flagged, a word added only keeps the finding
+// Wrapper commands that execute a trailing command argument; missing an entry suppresses
+// argument exemptions conservatively, whereas adding one keeps findings active.
 var transparentPrefixes = map[string]bool{
 	"sudo": true, "doas": true, "su": true, "runuser": true, "env": true, "nohup": true, "nice": true, "ionice": true, "time": true,
 	"timeout": true, "stdbuf": true, "chrt": true, "taskset": true, "setsid": true, "unbuffer": true, "exec": true, "command": true,
@@ -21,16 +21,16 @@ var transparentPrefixes = map[string]bool{
 	"ssh": true, "docker": true, "podman": true, "kubectl": true, "systemd-run": true, "caffeinate": true,
 }
 
-// Reserved words of the shell, which are never the command a line runs
+// Shell reserved keywords that do not represent executed commands.
 var shellKeywords = map[string]bool{
 	"if": true, "then": true, "else": true, "elif": true, "fi": true, "do": true, "done": true, "while": true, "until": true, "!": true,
 	"{": true, "}": true, "esac": true, "coproc": true,
 }
 
-// A variable assignment at the start of a word, such as NAME=, NAME+= or NAME[key]=
+// assignmentWord matches leading shell variable assignments such as NAME=, NAME+=, or NAME[key]=.
 var assignmentWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=`)
 
-// Lower case of a word as Python's str.lower gives it
+// lowerWord lowercases word using Unicode rules matching Python str.lower.
 func lowerWord(word string) string {
 	for i := 0; i < len(word); i++ {
 		if word[i] >= utf8.RuneSelf {
@@ -40,22 +40,22 @@ func lowerWord(word string) string {
 	return strings.ToLower(word)
 }
 
-// The words of the simple command a chain of backslash continued lines is building, read one line at a time. Unquoted text splits
-// on blanks; ; & | ( ) and backticks start a new command; a redirect and its target are not words. broken marks what the reader does
-// not follow, a comment or a substitution inside double quotes, and every state it cannot settle answers that a command may follow
+// shellWords tracks words in a backslash-continued shell command across lines.
+// Unquoted whitespace delimits tokens, separators reset command state, and redirects skip targets;
+// broken marks unparsed constructs such as comments or double-quoted command substitutions.
 type shellWords struct {
 	words []string
 	word  []rune
-	// A word started, though it may still be empty, as after ""
+	// True once a token starts, including empty quoted strings like "".
 	inWord bool
-	// The quote open, 0 for none
+	// Active quote character, or 0 when unquoted.
 	quote rune
-	// A redirect waits for its target
+	// True while waiting for the next token to consume a redirect target.
 	redirect bool
 	broken   bool
 }
 
-// Reads one more piece of the chain
+// feed parses another backslash-continued line fragment.
 func (s *shellWords) feed(text string) {
 	runes := []rune(text)
 	for i := 0; i < len(runes) && !s.broken; {
@@ -67,7 +67,7 @@ func (s *shellWords) feed(text string) {
 	}
 }
 
-// Whether the first word of the line, continued onto the chain, is an argument of a real command
+// argumentNext reports whether the leading token on line is an argument to a prior command.
 func (s *shellWords) argumentNext(line string) bool {
 	first, _ := utf8.DecodeRuneInString(line)
 	if s.broken || s.quote != 0 || s.redirect || s.inWord && (line == "" || !strs.Space(first)) {
@@ -91,7 +91,7 @@ func (s *shellWords) add(r ...rune) {
 	s.inWord = true
 }
 
-// Ends the word read so far, which was the target of a redirect waiting for one
+// endWord commits the current token unless it belongs to a pending redirect target.
 func (s *shellWords) endWord() {
 	if s.inWord && !s.redirect {
 		s.words = append(s.words, string(s.word))
@@ -101,7 +101,7 @@ func (s *shellWords) endWord() {
 	s.word, s.inWord = nil, false
 }
 
-// Reads unquoted text at the index and returns the index after what it read
+// bare scans unquoted shell runes starting at i and returns the next index.
 func (s *shellWords) bare(text []rune, i int) int {
 	switch ch := text[i]; {
 	case ch == '\\':
@@ -114,7 +114,7 @@ func (s *shellWords) bare(text []rune, i int) int {
 		s.endWord()
 		return i + 1
 	case ch == '#' && !s.inWord:
-		// A comment, which bash does not continue, so the chain ends here
+		// Bash comments cannot span line continuations, so terminate tracking.
 		s.broken = true
 		return len(text)
 	case ch == '<' || ch == '>' || ch == '&' && i+1 < len(text) && text[i+1] == '>':
@@ -136,7 +136,7 @@ func (s *shellWords) bare(text []rune, i int) int {
 	}
 }
 
-// Reads quoted text at the index and returns the index after what it read
+// quoted scans quoted shell runes starting at i and returns the next index.
 func (s *shellWords) quoted(text []rune, i int) int {
 	switch ch := text[i]; {
 	case ch == s.quote:
@@ -154,8 +154,8 @@ func (s *shellWords) quoted(text []rune, i int) int {
 	}
 }
 
-// Lines, from 1, whose first word is an argument of the command a backslash at the end of the line above continues. A rule whose
-// line start alternative stands for a command scans such a line without that alternative, so the excuse only clears a finding
+// continuedLines returns 1-based line numbers where the leading token continues as an argument
+// to a preceding command via trailing backslashes, letting rules drop false-positive command-position hits.
 func continuedLines(lines []string) map[int]bool {
 	out := map[int]bool{}
 	words, continued := &shellWords{}, false

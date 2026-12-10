@@ -1,6 +1,4 @@
-// Package acp speaks the Agent Client Protocol, which editors and agents talk to each other in: JSON-RPC 2.0 messages, one to a line,
-// over a stream both ends read and write. It holds the connection, the messages of the protocol and the names of its methods, for an
-// agent that serves an editor and for a client that drives an agent alike
+// Package acp implements the Agent Client Protocol over newline-delimited JSON-RPC 2.0 streams for both clients and agents.
 package acp
 
 import (
@@ -8,10 +6,10 @@ import (
 	"fmt"
 )
 
-// Version of the protocol the package speaks
+// ProtocolVersion is the ACP version implemented by this package.
 const ProtocolVersion = 1
 
-// Methods an agent answers
+// Agent JSON-RPC method names.
 const (
 	MethodInitialize             = "initialize"
 	MethodAuthenticate           = "authenticate"
@@ -28,7 +26,7 @@ const (
 	MethodSessionSetConfigOption = "session/set_config_option"
 )
 
-// Methods a client answers
+// Client JSON-RPC method names.
 const (
 	MethodSessionUpdate            = "session/update"
 	MethodSessionRequestPermission = "session/request_permission"
@@ -42,10 +40,10 @@ const (
 	MethodTerminalKill             = "terminal/kill"
 )
 
-// Notification either end sends to say it no longer waits for the answer to a request it made
+// MethodCancelRequest cancels an in-flight request.
 const MethodCancelRequest = "$/cancel_request"
 
-// Why a prompt stopped being answered
+// Prompt stop reasons.
 const (
 	StopEndTurn         = "end_turn"
 	StopMaxTokens       = "max_tokens"
@@ -54,7 +52,7 @@ const (
 	StopCancelled       = "cancelled"
 )
 
-// How a call of a tool stands
+// Tool call lifecycle states.
 const (
 	ToolPending    = "pending"
 	ToolInProgress = "in_progress"
@@ -62,7 +60,7 @@ const (
 	ToolFailed     = "failed"
 )
 
-// What kind of work a call of a tool is, which decides how an editor shows it
+// Tool call categories for editor display.
 const (
 	KindRead       = "read"
 	KindEdit       = "edit"
@@ -76,7 +74,7 @@ const (
 	KindOther      = "other"
 )
 
-// What an answer to a request for permission does
+// Permission decision outcomes.
 const (
 	AllowOnce    = "allow_once"
 	AllowAlways  = "allow_always"
@@ -84,7 +82,7 @@ const (
 	RejectAlways = "reject_always"
 )
 
-// How a step of a plan stands, and how much it matters
+// Plan entry statuses and priority levels.
 const (
 	PlanPending    = "pending"
 	PlanInProgress = "in_progress"
@@ -94,7 +92,7 @@ const (
 	PriorityLow    = "low"
 )
 
-// Codes of the failures a request is answered with: those of JSON-RPC, and the protocol's own
+// JSON-RPC and ACP error codes.
 const (
 	CodeParseError       = -32700
 	CodeInvalidRequest   = -32600
@@ -106,7 +104,7 @@ const (
 	CodeRequestCancelled = -32800
 )
 
-// A failure a request is answered with
+// Error represents a JSON-RPC 2.0 error response.
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -122,32 +120,32 @@ func (e *Error) Error() string {
 	return e.Message
 }
 
-// The other end has no such method
+// MethodNotFound returns an error indicating method is unsupported.
 func MethodNotFound(method string) *Error {
 	return &Error{Code: CodeMethodNotFound, Message: "Method not found", Data: map[string]any{"method": method}}
 }
 
-// What a request was sent with can't be what the method takes, for the reason given
+// InvalidParams returns an invalid-parameters error with details.
 func InvalidParams(why string) *Error {
 	return &Error{Code: CodeInvalidParams, Message: "Invalid params", Data: map[string]any{"details": why}}
 }
 
-// The request failed on this end, for the reason given
+// InternalError returns an internal error with details.
 func InternalError(why string) *Error {
 	return &Error{Code: CodeInternalError, Message: "Internal error", Data: map[string]any{"details": why}}
 }
 
-// The agent takes no requests of sessions until the client authenticated
+// AuthRequired returns an authentication-required error with details.
 func AuthRequired(why string) *Error {
 	return &Error{Code: CodeAuthRequired, Message: "Authentication required", Data: map[string]any{"details": why}}
 }
 
-// There is no such session, file or other thing the request names
+// NotFound returns a resource-not-found error for URI.
 func NotFound(what string) *Error {
 	return &Error{Code: CodeResourceNotFound, Message: "Resource not found", Data: map[string]any{"uri": what}}
 }
 
-// The failure as the other end is told it: one of the protocol as it is, anything else as a failure of this end
+// failure converts err into an *Error, wrapping non-protocol errors as internal errors.
 func failure(err error) *Error {
 	if told, ok := errors.AsType[*Error](err); ok {
 		return told
@@ -155,14 +153,14 @@ func failure(err error) *Error {
 	return InternalError(err.Error())
 }
 
-// The stream ended or was closed while an answer was waited for
-var ErrClosed = errors.New("The connection to the other end closed.")
+// ErrClosed indicates the underlying connection was closed.
+var ErrClosed = errors.New("connection closed")
 
-// A message is longer than a line may be
+// TooLong indicates an incoming message exceeded the maximum line length.
 type TooLong struct {
 	Limit int
 }
 
 func (e *TooLong) Error() string {
-	return fmt.Sprintf("A message from the other end is over the %d byte limit.", e.Limit)
+	return fmt.Sprintf("message exceeds %d byte limit", e.Limit)
 }

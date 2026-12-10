@@ -22,19 +22,19 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A file of trajectories, one JSON line each
+// JSONL trajectory file metadata.
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// What a user calls it
+	// Display title.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What made it: turns and failed for the sessions saved, batch for a batch's, compressed for a compression's
+	// Source kind: "turns" or "failed" (session saves), "batch", or "compressed".
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	Size int64  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
-	// Trajectories it holds
+	// Number of trajectory lines in the file.
 	Lines    int64                  `protobuf:"varint,5,opt,name=lines,proto3" json:"lines,omitempty"`
 	Modified *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=modified,proto3" json:"modified,omitempty"`
-	// Path an upload puts it at in the dataset
+	// Target path within the Hugging Face dataset.
 	Name          string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -121,7 +121,7 @@ func (x *File) GetName() string {
 
 type FilesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the files, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -167,10 +167,10 @@ func (x *FilesRequest) GetProfile() string {
 type FilesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Files []*File                `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
-	// Each session's trajectory is saved as its replies end, and the folder they go to
+	// Whether automatic session saving is enabled and the output directory.
 	Saving bool   `protobuf:"varint,2,opt,name=saving,proto3" json:"saving,omitempty"`
 	Folder string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
-	// What a compression takes when it names nothing, as the settings say
+	// Default compression options from settings.
 	Defaults      *CompressOptions `protobuf:"bytes,4,opt,name=defaults,proto3" json:"defaults,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -289,11 +289,11 @@ func (x *SaveRequest) GetOn() bool {
 type UploadRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// File of trajectories to send
+	// Path to the trajectory file to upload.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// A dataset made for it is public, private otherwise
+	// Create a public dataset when true; private otherwise.
 	Public bool `protobuf:"varint,3,opt,name=public,proto3" json:"public,omitempty"`
-	// Token to send it with, the profile's own when empty
+	// Hugging Face API token; defaults to the profile token when empty.
 	Token         string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -359,7 +359,7 @@ func (x *UploadRequest) GetToken() string {
 
 type UploadResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a user is told of it, and whether it went
+	// Status message and whether the upload succeeded.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	Sent          bool   `protobuf:"varint,2,opt,name=sent,proto3" json:"sent,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -410,23 +410,23 @@ func (x *UploadResponse) GetSent() bool {
 	return false
 }
 
-// What a compression shrinks and how
+// Configuration options for a trajectory compression job.
 type CompressOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// File or folder of JSONL files of trajectories
+	// Input JSONL file or directory of trajectory files.
 	Input string `protobuf:"bytes,1,opt,name=input,proto3" json:"input,omitempty"`
-	// File or folder the compressed ones go to, beside the input with the name ending of the settings when empty
+	// Output file or directory; defaults to a sibling path using the configured suffix when empty.
 	Output string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
-	// Tokenizer the tokens are counted with, the budget and the size of a summary. The settings' when empty or zero
+	// Tokenizer name, target token budget, and summary token size; empty or 0 uses settings defaults.
 	Tokenizer string `protobuf:"bytes,3,opt,name=tokenizer,proto3" json:"tokenizer,omitempty"`
 	Target    int32  `protobuf:"varint,4,opt,name=target,proto3" json:"target,omitempty"`
 	Summary   int32  `protobuf:"varint,5,opt,name=summary,proto3" json:"summary,omitempty"`
-	// Percent of the trajectories compressed, chosen at random with the seed. Every one when zero
+	// Percentage of trajectories to sample randomly using seed; 0 compresses all trajectories.
 	Sample float64 `protobuf:"fixed64,6,opt,name=sample,proto3" json:"sample,omitempty"`
 	Seed   int64   `protobuf:"varint,7,opt,name=seed,proto3" json:"seed,omitempty"`
-	// Only counts and plans, asking for no summary and writing no trajectory
+	// Dry-run mode; computes counts and plan without generating summaries or writing output.
 	Dry bool `protobuf:"varint,8,opt,name=dry,proto3" json:"dry,omitempty"`
-	// Provider and model of the profile, provider:model, every summary is asked of. The helper models of Trajectory summaries when empty
+	// Summarization model as "provider:model"; empty uses the configured Trajectory summaries helper models.
 	Model         string `protobuf:"bytes,9,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -525,7 +525,7 @@ func (x *CompressOptions) GetModel() string {
 	return ""
 }
 
-// What a compression came to, as compression_metrics.json says it
+// Aggregated compression statistics from compression_metrics.json.
 type Metrics struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Total           int32                  `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
@@ -547,7 +547,7 @@ type Metrics struct {
 	SummaryErrors   int32                  `protobuf:"varint,17,opt,name=summary_errors,json=summaryErrors,proto3" json:"summary_errors,omitempty"`
 	SuccessRate     float64                `protobuf:"fixed64,18,opt,name=success_rate,json=successRate,proto3" json:"success_rate,omitempty"`
 	DurationSeconds float64                `protobuf:"fixed64,19,opt,name=duration_seconds,json=durationSeconds,proto3" json:"duration_seconds,omitempty"`
-	// Spread of the ratios and of the tokens saved of the trajectories compressed
+	// Min, max, and median compression ratios and token savings across compressed trajectories.
 	RatioMin      float64 `protobuf:"fixed64,20,opt,name=ratio_min,json=ratioMin,proto3" json:"ratio_min,omitempty"`
 	RatioMax      float64 `protobuf:"fixed64,21,opt,name=ratio_max,json=ratioMax,proto3" json:"ratio_max,omitempty"`
 	RatioMedian   float64 `protobuf:"fixed64,22,opt,name=ratio_median,json=ratioMedian,proto3" json:"ratio_median,omitempty"`
@@ -767,23 +767,23 @@ type Job struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Options *CompressOptions       `protobuf:"bytes,2,opt,name=options,proto3" json:"options,omitempty"`
-	// running, stopped, done, failed, or cut when the icebath that ran it ended first
+	// Job state: "running", "stopped", "done", "failed", or "cut".
 	State   string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=ended,proto3" json:"ended,omitempty"`
 	Reason  string                 `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Trajectories in all and those that ended, and how
+	// Total trajectory count and completion counts by outcome.
 	Total      int32 `protobuf:"varint,7,opt,name=total,proto3" json:"total,omitempty"`
 	Done       int32 `protobuf:"varint,8,opt,name=done,proto3" json:"done,omitempty"`
 	Compressed int32 `protobuf:"varint,9,opt,name=compressed,proto3" json:"compressed,omitempty"`
 	Skipped    int32 `protobuf:"varint,10,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	Failed     int32 `protobuf:"varint,11,opt,name=failed,proto3" json:"failed,omitempty"`
 	Timeouts   int32 `protobuf:"varint,12,opt,name=timeouts,proto3" json:"timeouts,omitempty"`
-	// Trajectories being compressed now, and the summaries asked for
+	// Active in-flight trajectory count and total summary requests.
 	InFlight  int32    `protobuf:"varint,13,opt,name=in_flight,json=inFlight,proto3" json:"in_flight,omitempty"`
 	Summaries int32    `protobuf:"varint,14,opt,name=summaries,proto3" json:"summaries,omitempty"`
 	Metrics   *Metrics `protobuf:"bytes,15,opt,name=metrics,proto3" json:"metrics,omitempty"`
-	// What it writes: the file or folder, and the file of its metrics
+	// Output file or directory path and metrics JSON file path.
 	Output        string `protobuf:"bytes,16,opt,name=output,proto3" json:"output,omitempty"`
 	MetricsFile   string `protobuf:"bytes,17,opt,name=metrics_file,json=metricsFile,proto3" json:"metrics_file,omitempty"`
 	Here          bool   `protobuf:"varint,18,opt,name=here,proto3" json:"here,omitempty"`

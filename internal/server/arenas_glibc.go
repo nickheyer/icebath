@@ -11,15 +11,14 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// Parameter of mallopt that caps the arenas the allocator of glibc makes
+// arenaMax is the mallopt parameter (M_ARENA_MAX) that caps glibc allocator arenas.
 const arenaMax = -8
 
-// Most a cap on arenas may be, the largest count a C int holds
+// arenasMost is the maximum arena cap supported by a C int.
 const arenasMost = 1<<31 - 1
 
-// Caps the arenas the allocator of glibc makes for this process, where the process holds that allocator: at what MALLOC_ARENA_MAX or the
-// arena tunable of GLIBC_TUNABLES says when one was set after the process started, otherwise at the setting. One the process started with
-// is glibc's own to read, which it did, so it is said and left as it is
+// capArenas limits glibc allocator arenas for this process unless already configured at startup.
+// Values set in GLIBC_TUNABLES or MALLOC_ARENA_MAX before startup take precedence. Post-startup env values or setting apply via mallopt.
 func capArenas(setting int, limits *Limits) {
 	if version, err := purego.Dlsym(purego.RTLD_DEFAULT, "gnu_get_libc_version"); err != nil || version == 0 {
 		return
@@ -47,7 +46,7 @@ func capArenas(setting int, limits *Limits) {
 	if set {
 		count, ok := arenaCount(now)
 		if !ok {
-			limits.ArenasWhy = "MALLOC_ARENA_MAX is " + strconv.Quote(now) + ", which is not an arena count, so glibc's arenas are not capped."
+			limits.ArenasWhy = "MALLOC_ARENA_MAX is " + strconv.Quote(now) + ", which is not a valid arena count, so glibc arenas were not capped."
 			return
 		}
 		asked, by = count, byVariable
@@ -55,17 +54,16 @@ func capArenas(setting int, limits *Limits) {
 	if asked <= 0 {
 		return
 	}
-	// Both are C ints, the parameter a negative one, handed over as the registers take them
+	// Both arguments are C ints, and mallopt expects a negative parameter code.
 	param, count := int32(arenaMax), int32(asked)
 	if done, _, _ := purego.SyscallN(mallopt, uintptr(param), uintptr(count)); int32(done) == 0 {
-		limits.ArenasWhy = "glibc refused to cap its allocator arenas at " + strconv.Itoa(asked) + "."
+		limits.ArenasWhy = "glibc refused to cap allocator arenas at " + strconv.Itoa(asked) + "."
 		return
 	}
 	limits.Arenas, limits.ArenasBy = asked, by
 }
 
-// Value of the arena cap a lookup of the environment gives: the arena tunable of GLIBC_TUNABLES first, as glibc reads it, then
-// MALLOC_ARENA_MAX
+// arenaVariable reads the arena limit from GLIBC_TUNABLES (glibc.malloc.arena_max) first, then MALLOC_ARENA_MAX.
 func arenaVariable(lookup func(name string) (string, bool)) (string, bool) {
 	tunables, _ := lookup("GLIBC_TUNABLES")
 	for item := range strings.SplitSeq(tunables, ":") {
@@ -76,7 +74,7 @@ func arenaVariable(lookup func(name string) (string, bool)) (string, bool) {
 	return lookup(byVariable)
 }
 
-// Count of arenas a value holds, false for one that is no whole number from 1 up to what a C int holds
+// arenaCount parses a positive arena count within C int range.
 func arenaCount(value string) (int, bool) {
 	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 	if err != nil || n <= 0 || n > arenasMost {
@@ -85,7 +83,7 @@ func arenaCount(value string) (int, bool) {
 	return int(n), true
 }
 
-// Variables the process started with, as the kernel kept them. nil where they can't be read
+// startEnviron reads the initial process environment from /proc/self/environ, returning nil if unreadable.
 func startEnviron() map[string]string {
 	data, err := os.ReadFile("/proc/self/environ")
 	if err != nil {

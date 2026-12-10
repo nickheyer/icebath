@@ -13,7 +13,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// A Firecrawl address the settings name by a reference is asked at the address the variable names, and an error says it as written
+// TestTheAddressIsSaidAsWritten verifies that ${NAME} placeholders are expanded for requests but preserved in error messages.
 func TestTheAddressIsSaidAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -47,10 +47,10 @@ func TestTheAddressIsSaidAsWritten(t *testing.T) {
 		}
 	}
 	if base(cfg) != "http://"+at || shownBase(cfg) != "${ICEBATH_TEST_FIRECRAWL}" {
-		t.Fatalf("the address is %s, shown as %s", base(cfg), shownBase(cfg))
+		t.Fatalf("base is %s, shownBase is %s", base(cfg), shownBase(cfg))
 	}
 	_, err = create(context.Background(), cfg, "task")
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_FIRECRAWL}/v2/browser") || strings.Contains(err.Error(), at) {
-		t.Fatalf("a browser that could not be made says %v", err)
+		t.Fatalf("unexpected error from create: %v", err)
 	}
 }

@@ -12,26 +12,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// The delivery obligations in delivery_obligations: the verbs of sessions.Deliveries, which the gateway calls around each final reply it
-// sends, and the sweeps that take up a reply left owed, when a process starts and when an app connection comes back. Every write waits
-// at most authority.LedgerPatience for the store, and every read the same bound. The owner of a row is the process key of the process
-// that recorded or claimed it, and NULL for a reply that a stopped process left behind.
+// delivery_obligations tracks final replies owed to chats across startup and reconnect sweeps. Every read and write waits at most
+// authority.LedgerPatience. Row owners are process keys (NULL when left behind by a stopped process).
 
-// deliveries is the facet that keeps the final replies owed to chats
+// deliveries stores final replies pending delivery to chats.
 type deliveries struct{ s *store }
 
-// obligColumns lists the columns of a delivery_obligations row in the order scanOblig reads them, with an empty text for each NULL
+// obligColumns lists delivery_obligations columns in scanOblig order, substituting empty strings for NULL values.
 const obligColumns = `obligation_id, session_key, platform, chat_id, COALESCE(thread_id, ''), content, profile, state, attempts, created_at,
 	updated_at, COALESCE(owner, ''), COALESCE(last_error, '')`
 
-// obligOwed is the condition of a row still owed to its chat: the states for which authority.ObligationState.Owed reports true
+// obligOwed matches rows still pending delivery (where authority.ObligationState.Owed is true).
 const obligOwed = `state IN ('pending', 'attempting', 'failed')`
 
-// obligStamp sets updated_at to the time it is given, or to a microsecond past the stored time when the time given is not later, so
-// every write moves the time that Retry compares, also when the clock stepped back or two writes read the same clock
+// obligStamp advances updated_at to at or past the stored value so Retry detects subsequent writes even if the clock steps backward.
 const obligStamp = `updated_at = MAX(?, updated_at + 0.000001)`
 
-// obligRow is a delivery_obligations row as scanOblig reads it, with the error of its last send in failure
+// obligRow represents a delivery_obligations row returned by scanOblig, with the last send error in failure.
 type obligRow struct {
 	obligation       authority.Obligation
 	state            authority.ObligationState
@@ -40,7 +37,7 @@ type obligRow struct {
 	owner, failure   string
 }
 
-// scanOblig reads one row of obligColumns
+// scanOblig scans one row ordered by obligColumns.
 func scanOblig(scan func(dest ...any) error) (obligRow, error) {
 	var r obligRow
 	var state string
@@ -51,7 +48,7 @@ func scanOblig(scan func(dest ...any) error) (obligRow, error) {
 	return r, err
 }
 
-// queryOblig runs a query over obligColumns and returns its rows
+// queryOblig runs a query over obligColumns and returns matching rows.
 func queryOblig(ctx context.Context, q querier, query string, args ...any) ([]obligRow, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -69,15 +66,12 @@ func queryOblig(ctx context.Context, q querier, query string, args ...any) ([]ob
 	return out, rows.Err()
 }
 
-// spent reports whether a sweep at the time given abandons the row: it spent authority.ObligationMaxAttempts sends, or it was recorded
-// more than authority.ObligationStaleAfter before that time
+// spent reports whether the row exhausted authority.ObligationMaxAttempts or expired past authority.ObligationStaleAfter by at.
 func (r obligRow) spent(at float64) bool {
 	return r.attempts >= authority.ObligationMaxAttempts || at-r.created > authority.ObligationStaleAfter.Seconds()
 }
 
-// claimed returns the row as the claim of a sweep: one more attempt, the error the row had before the claim, and the marker for its cause
-// when the send needs one. A flood refusal takes the flood marker and a claim after a reconnect the reconnect marker, and a claim of the
-// boot sweep for any other cause takes none, because the restart marker the caller sends applies to it
+// claimed builds an ObligationClaim with one added attempt, the prior error, and a cause marker when applicable (flood or reconnect).
 func (r obligRow) claimed(marked, runtime, flood bool) authority.ClaimedObligation {
 	claim := authority.ClaimedObligation{Obligation: r.obligation, Attempts: r.attempts + 1, NeedsMarker: marked, Runtime: runtime,
 		LastError: r.failure}
@@ -91,7 +85,7 @@ func (r obligRow) claimed(marked, runtime, flood bool) authority.ClaimedObligati
 	return claim
 }
 
-// obligCheck checks the id, session key, chat app and chat of the obligation with authority.Identity, before a verb opens a transaction
+// obligCheck validates obligation ID, session key, platform, and chat ID before opening a transaction.
 func obligCheck(obligation authority.Obligation) error {
 	for _, field := range []struct{ name, value string }{{"obligation_id", obligation.ID}, {"session_key", obligation.SessionKey},
 		{"platform", obligation.Platform}, {"chat_id", obligation.Chat}} {
@@ -102,7 +96,7 @@ func obligCheck(obligation authority.Obligation) error {
 	return nil
 }
 
-// obligClock returns the time given, and the clock of the store for the zero time
+// obligClock returns at if non-zero, or the current store time.
 func obligClock(t time.Time) time.Time {
 	if t.IsZero() {
 		return time.Now()
@@ -110,9 +104,7 @@ func obligClock(t time.Time) time.Time {
 	return t
 }
 
-// obligPrune deletes the delivered and abandoned rows not updated within authority.ObligationRetention before the time given, and then,
-// past authority.ObligationMaxRows rows, the oldest updated rows: delivered ones first, then abandoned ones, then the rest. A table full
-// of owed rows loses its oldest owed rows, so the table never grows past the cap
+// obligPrune removes expired delivered/abandoned rows and trims excess rows past authority.ObligationMaxRows (delivered, then abandoned, then oldest).
 func obligPrune(ctx context.Context, tx *sql.Tx, at float64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_obligations WHERE state IN ('delivered', 'abandoned') AND updated_at < ?`,
 		at-authority.ObligationRetention.Seconds()); err != nil {
@@ -131,7 +123,7 @@ func obligPrune(ctx context.Context, tx *sql.Tx, at float64) error {
 	return err
 }
 
-// obligChange runs the statement inside the write and reports whether it changed exactly the one row it names
+// obligChange executes a statement inside the write transaction and reports whether exactly one row changed.
 func obligChange(ctx context.Context, tx *sql.Tx, query string, args ...any) (bool, error) {
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -140,29 +132,26 @@ func obligChange(ctx context.Context, tx *sql.Tx, query string, args ...any) (bo
 	return asyncChanged(result)
 }
 
-// obligAbandoned logs the rows that a sweep abandoned, once its write committed
+// obligAbandoned logs rows abandoned during a sweep after the transaction commits.
 func obligAbandoned(rows []obligRow) {
 	for _, r := range rows {
 		log.Warn().Str("obligation", r.obligation.ID).Str("platform", r.obligation.Platform).Str("profile", r.obligation.Profile).
 			Int("attempts", r.attempts).
-			Msg("A reply owed to a chat used up its sends or grew too old, so it was abandoned and is not sent again")
+			Msg("Pending chat reply exceeded max attempts or age and was abandoned")
 	}
 }
 
-// write runs fn in one write transaction that waits at most authority.LedgerPatience for the store
+// write runs fn inside a write transaction bounded by authority.LedgerPatience.
 func (d deliveries) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return d.s.writeWithin(ctx, authority.LedgerPatience, fn)
 }
 
-// read runs fn on one reader of the store within authority.LedgerPatience, as readWithin gives it. A disk I/O error runs fn again, so fn
-// sets every answer it gives from its start
+// read runs fn on a store reader within authority.LedgerPatience, retrying on disk I/O errors.
 func (d deliveries) read(ctx context.Context, fn func(q querier) error) error {
 	return d.s.readWithin(ctx, authority.LedgerPatience, fn)
 }
 
-// Record records the obligation before its first send: pending, no attempt spent, owned by this process and stamped now, in place of an
-// earlier row with its id. The same write prunes the table. The refusals of the obligation's identity texts, and sessions.ErrNoProcess
-// for a process without a key, come before the write.
+// Record inserts a pending obligation owned by this process and prunes the table, validating inputs and process identity beforehand.
 func (d deliveries) Record(ctx context.Context, obligation authority.Obligation) error {
 	if err := obligCheck(obligation); err != nil {
 		return err
@@ -182,7 +171,7 @@ func (d deliveries) Record(ctx context.Context, obligation authority.Obligation)
 		case err != nil:
 			return err
 		default:
-			// The row it replaces may carry a time the clock has not reached, and Retry must see the new row as a change
+			// Replaced rows may have future timestamps; ensure updated_at still advances for Retry.
 			updated = max(updated, prior+0.000001)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO delivery_obligations (obligation_id, session_key, platform, chat_id,
@@ -195,8 +184,7 @@ func (d deliveries) Record(ctx context.Context, obligation authority.Obligation)
 	})
 }
 
-// RecordCrashLeft records a reply that a stopped process saved but never recorded, attempting and with no owner, unless a row with the
-// id exists or a row with the same session key and content was recorded at or after since. A zero since counts every row.
+// RecordCrashLeft records an unowned attempting reply saved by a stopped process unless a matching ID or recent entry at or after since exists.
 func (d deliveries) RecordCrashLeft(ctx context.Context, obligation authority.Obligation, since time.Time) error {
 	if err := obligCheck(obligation); err != nil {
 		return err
@@ -218,23 +206,22 @@ func (d deliveries) RecordCrashLeft(ctx context.Context, obligation authority.Ob
 	})
 }
 
-// MarkAttempting marks the obligation attempting while its send runs, clears its error and stamps it, whoever owns it.
+// MarkAttempting sets an obligation to attempting, clears its error, and updates its timestamp.
 func (d deliveries) MarkAttempting(ctx context.Context, id string) error {
 	return d.mark(ctx, id, authority.ObligationAttempting, "")
 }
 
-// MarkDelivered marks the obligation delivered, clears its error and stamps it, whoever owns it.
+// MarkDelivered sets an obligation to delivered, clears its error, and updates its timestamp.
 func (d deliveries) MarkDelivered(ctx context.Context, id string) error {
 	return d.mark(ctx, id, authority.ObligationDelivered, "")
 }
 
-// MarkFailed marks the obligation failed with the error of its send and stamps it, whoever owns it.
+// MarkFailed sets an obligation to failed with its error message and updates its timestamp.
 func (d deliveries) MarkFailed(ctx context.Context, id, failure string) error {
 	return d.mark(ctx, id, authority.ObligationFailed, failure)
 }
 
-// mark sets the state of the obligation and its error, the way authority.ObligationError keeps failure and NULL when that is empty, and
-// stamps it, whoever owns it. An id that authority.Identity refuses is refused before the write
+// mark updates an obligation's state and error message (storing NULL when empty), validating id before writing.
 func (d deliveries) mark(ctx context.Context, id string, state authority.ObligationState, failure string) error {
 	if err := authority.Identity("obligation_id", id); err != nil {
 		return err
@@ -247,8 +234,7 @@ func (d deliveries) mark(ctx context.Context, id string, state authority.Obligat
 	})
 }
 
-// ReleaseRuntimeClaim returns an attempting row of this process to failed with the error, the attempt of its claim refunded, never below
-// zero, and answers whether it did. A process without a key answers false without touching the store.
+// ReleaseRuntimeClaim returns an attempting row owned by this process to failed, decrementing its attempts (minimum zero).
 func (d deliveries) ReleaseRuntimeClaim(ctx context.Context, id, failure string) (bool, error) {
 	if err := authority.Identity("obligation_id", id); err != nil {
 		return false, err
@@ -271,7 +257,7 @@ func (d deliveries) ReleaseRuntimeClaim(ctx context.Context, id, failure string)
 	return released, nil
 }
 
-// Owners returns the distinct owners of the owed rows, sorted, with an empty string for the rows no process owns.
+// Owners returns sorted distinct owners across pending obligations ("" for unowned rows).
 func (d deliveries) Owners(ctx context.Context) ([]string, error) {
 	var out []string
 	err := d.read(ctx, func(q querier) error {
@@ -289,9 +275,7 @@ func (d deliveries) Owners(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// Recover is the boot sweep over the owed rows of gone owners, the oldest recorded first, in one write that reads the rows again: each is
-// abandoned when spent, left alone when the sweep does not reach its app connection, adopted while a flood wait runs, and claimed for this
-// process otherwise. sessions.ErrNoProcess refuses a process without a key before the write.
+// Recover sweeps pending obligations belonging to gone owners, abandoning spent rows, adopting flood-waited rows, and claiming ready ones.
 func (d deliveries) Recover(ctx context.Context, sweep sessions.DeliverySweep) ([]authority.ClaimedObligation, error) {
 	self := d.s.self()
 	if self == "" {
@@ -309,7 +293,7 @@ func (d deliveries) Recover(ctx context.Context, sweep sessions.DeliverySweep) (
 			return err
 		}
 		for _, r := range rows {
-			// A row of this process, or of an owner the caller did not judge gone, belongs to a live process
+			// Rows owned by this process or an owner not marked gone belong to a live process.
 			if r.owner == self || !sweep.Gone(r.owner) {
 				continue
 			}
@@ -321,7 +305,7 @@ func (d deliveries) Recover(ctx context.Context, sweep sessions.DeliverySweep) (
 				abandoned = append(abandoned, r)
 				continue
 			}
-			// A claim spends an attempt, which a row this process cannot send would lose for nothing
+			// Skip claiming rows we cannot dispatch so we do not waste an attempt.
 			if !sweep.Reaches(r.obligation.Platform, r.obligation.Profile) {
 				continue
 			}
@@ -342,9 +326,7 @@ func (d deliveries) Recover(ctx context.Context, sweep sessions.DeliverySweep) (
 	return claimed, nil
 }
 
-// recoverRow takes up one owed row of a gone owner inside the boot sweep, which already abandoned the row when it was spent and left it
-// alone when this process cannot send it. A failed row that a flood refused is adopted while the wait of the chat app runs, and any
-// other row is claimed, each guarded on the owner the sweep read. It reports false when the row changed hands since that read
+// recoverRow claims or adopts a non-spent obligation from a gone owner if its owner has not changed since the read.
 func recoverRow(ctx context.Context, tx *sql.Tx, r obligRow, self string, when time.Time) (authority.ClaimedObligation, bool, error) {
 	flood := r.state == authority.ObligationFailed && authority.IsFlood(r.failure)
 	if flood {
@@ -355,17 +337,15 @@ func recoverRow(ctx context.Context, tx *sql.Tx, r obligRow, self string, when t
 				NotBefore: notBefore}, took, err
 		}
 	}
-	// The claim starts a send, so the row leaves pending or failed for attempting in the same update, and a flood row drops the refusal
-	// whose wait is over
+	// Claiming transitions pending or failed rows to attempting, clearing expired flood errors.
 	took, err := obligChange(ctx, tx, `UPDATE delivery_obligations SET owner = ?, state = 'attempting', attempts = attempts + 1,
 		last_error = CASE WHEN ? THEN NULL ELSE last_error END, `+obligStamp+` WHERE obligation_id = ? AND COALESCE(owner, '') = ?`,
 		self, boolInt(flood), seconds(when), r.obligation.ID, r.owner)
-	// A pending row that never spent an attempt was never sent, so it goes out plainly
+	// A pending row with zero attempts was never sent, so omit any reconnect marker.
 	return r.claimed(r.state != authority.ObligationPending || r.attempts > 0, false, flood), took, err
 }
 
-// RetryCandidates returns the failed rows of this process on the chat app with the profile, the oldest recorded first. A process without
-// a key reads nothing without touching the store.
+// RetryCandidates returns failed obligations owned by this process for the given platform and profile, oldest first.
 func (d deliveries) RetryCandidates(ctx context.Context, platform, profile string) ([]authority.RetryCandidate, error) {
 	if err := authority.Identity("platform", platform); err != nil {
 		return nil, err
@@ -401,9 +381,7 @@ func (d deliveries) RetryCandidates(ctx context.Context, platform, profile strin
 	return out, nil
 }
 
-// Retry is the runtime sweep of one app connection over the due items, in their order, in one write that reads the rows again: a row
-// still as its candidate read it is abandoned when spent, left alone before its time, and claimed for another send with a marker
-// otherwise. A process without a key, and no due items, return nothing without touching the store.
+// Retry sweeps due failed obligations for one platform connection, abandoning spent rows and claiming ready ones with reconnect markers.
 func (d deliveries) Retry(ctx context.Context, platform, profile string, when time.Time,
 	due []authority.RetryDue) ([]authority.ClaimedObligation, error) {
 	if err := authority.Identity("platform", platform); err != nil {
@@ -430,11 +408,11 @@ func (d deliveries) Retry(ctx context.Context, platform, profile string, when ti
 		}
 		for _, item := range due {
 			r, ok := current[item.ID]
-			// Only this process instance and this app connection retry the row, so a reused pid or another bot never sends it
+			// Only this process and platform connection may retry the row.
 			if !ok || r.owner != self || r.obligation.Profile != expected {
 				continue
 			}
-			// A row that changed since the candidate read is left for the next read, which decides its time again
+			// Skip rows modified since RetryCandidates; the next scan will re-evaluate them.
 			if !fromSeconds(r.updated).Equal(item.Updated) || r.failure != item.LastError || r.attempts != item.Attempts {
 				continue
 			}
@@ -452,7 +430,7 @@ func (d deliveries) Retry(ctx context.Context, platform, profile string, when ti
 			if when.Before(item.NotBefore) {
 				continue
 			}
-			// The claim is a fresh attempt, so the error of the last one goes
+			// Clear prior error when claiming a new send attempt.
 			took, err := obligChange(ctx, tx, `UPDATE delivery_obligations SET state = 'attempting', attempts = attempts + 1, last_error = NULL,
 				`+obligStamp+` WHERE obligation_id = ? AND state = 'failed' AND owner = ?`, at, r.obligation.ID, self)
 			if err != nil {
@@ -471,8 +449,7 @@ func (d deliveries) Retry(ctx context.Context, platform, profile string, when ti
 	return claimed, nil
 }
 
-// Failed returns the failed rows of this process, the oldest recorded first. A process without a key reads nothing without touching the
-// store.
+// Failed returns failed obligations owned by this process, oldest first.
 func (d deliveries) Failed(ctx context.Context) ([]authority.FailedObligation, error) {
 	self := d.s.self()
 	if self == "" {

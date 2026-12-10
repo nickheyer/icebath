@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of the browser, the cloud services offered to the profile of the values as given
+// Register registers browser settings and dynamic cloud provider options.
 func Register(cfg *config.Config, services func(values *config.Config) []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -21,13 +21,13 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 					return append([]config.Option{{Value: Local, Title: LocalTitle, About: "A browser on this computer"},
 						{Value: Auto, Title: AutoTitle, About: "Use a configured cloud browser, otherwise a local browser"}}, services(values)...)
 				}},
-			{Key: Engine, Title: "Engine", About: "Which engine the local browser runs on.", Default: Chromium, Options: config.Options(
-				config.Option{Value: Chromium, Title: "Chromium", About: "The standard browser, which most sites expect"},
+			{Key: Engine, Title: "Engine", About: "Local browser engine to use.", Default: Chromium, Options: config.Options(
+				config.Option{Value: Chromium, Title: "Chromium", About: "Standard browser for general site compatibility"},
 				config.Option{Value: Lightpanda, Title: "Lightpanda", About: "Lightweight headless browser"},
 			)},
 			{Key: Headed, Title: "Window", About: "Show the browser window.", Default: false},
 			{Key: UseRealProfile, Title: "Profile", About: "Let the agent use a copy of your own browser profile and sign-ins.", Default: false},
-			{Key: RealProfileAutoclose, Title: "Autoclose", About: "Offer to close your browser to unlock its profile.",
+			{Key: RealProfileAutoclose, Title: "Autoclose", About: "Offer to close your browser to unlock the profile.",
 				Help: "Closing the browser loses unsaved tabs. Only matters while Profile is on.", Default: false, Advanced: true},
 			{Key: TabMarker, Title: "Marker", About: "Mark the agent's active tab.", Default: true,
 				Env: []string{TabMarkerEnv}, Advanced: true},
@@ -39,13 +39,13 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 				)},
 			{Key: PrivateURLs, Title: "Private", About: "Allow remote browsers to open local and private network addresses.",
 				Help: "A browser on this computer may always open them.", Default: false, Advanced: true},
-			{Key: LocalForPrivate, Title: "Fallback", About: "Open private addresses in the local browser when pages open in a cloud browser.",
+			{Key: LocalForPrivate, Title: "Fallback", About: "Open private addresses in the local browser when using a cloud browser.",
 				Default: true, Advanced: true},
 			{Key: RealProfilePin, Title: "Source", About: "Browser profile to copy for the agent.",
 				Help: "Missing profiles cannot be copied. Leave empty to use the most recent profile.", Default: "", Empty: true, Picks: PickProfile,
 				Advanced: true},
 			{Key: UserDataDir, Title: "Folder", About: "Folder for per-session browser profiles.",
-				Help: "Empty makes a new one for each session.", Default: "", Empty: true, Path: &config.Path{Kind: config.PathFolder},
+				Help: "Leave blank to create a new profile for each session.", Default: "", Empty: true, Path: &config.Path{Kind: config.PathFolder},
 				Advanced: true},
 			{Key: CDPURL, Title: "Address", About: "Connect to an existing browser at this URL.",
 				Default: "", Env: []string{CDPURLEnv}, Custom: true},
@@ -60,13 +60,13 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 			{Key: DialogTimeout, Title: "Wait", About: "How long a pop-up waits for an answer before it is dismissed.", Default: 5 * time.Minute,
 				Min: config.Bound(time.Second), DefaultBelow: true, Advanced: true},
 			{Key: ExecWorkspace, Title: "Workspace", About: "Workspace for browser task files.",
-				Help: "Empty makes a new one for each task.", Default: "", Empty: true, Env: []string{ExecWorkspaceEnv},
+				Help: "Leave blank to create a new workspace for each task.", Default: "", Empty: true, Env: []string{ExecWorkspaceEnv},
 				Path: &config.Path{Kind: config.PathFolder}, Advanced: true},
 			{Key: SnapshotThreshold, Title: "Snapshot", About: "Snapshot size to return before saving the remainder to a file.",
 				Help: "The agent can page through that file.", Default: 15000, Counts: "characters", Least: config.Num(1000), Advanced: true},
-			{Key: RestrictEvaluate, Title: "Restrict", About: "Block page scripts from reading cookies, storage and form values or accessing the network.",
+			{Key: RestrictEvaluate, Title: "Restrict", About: "Block page scripts from reading cookies, storage, form values, or network data.",
 				Default: false, Advanced: true},
-			{Key: AllowUnsafeEvaluate, Title: "Unsafe", About: "Allow access to cookies, storage and form values while Restrict is enabled.",
+			{Key: AllowUnsafeEvaluate, Title: "Unsafe", About: "Allow access to cookies, storage, and form values while Restrict is enabled.",
 				Default: false, Advanced: true},
 		},
 	}})

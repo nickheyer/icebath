@@ -1,5 +1,4 @@
-// Package launch is what features do around the app as the command line opens it: flags of the launch they add, and their work before
-// the app runs and once it ends, such as a git worktree the launch's sessions work in
+// Package launch manages CLI launch flags and lifecycle hooks that wrap terminal app execution (such as git worktrees).
 package launch
 
 import (
@@ -20,12 +19,12 @@ import (
 
 type folderKey struct{}
 
-// Context of a launch that works in the folder, such as a worktree, without changing the process's working folder
+// WithFolder returns a context carrying dir as the launch working directory without changing the process directory.
 func WithFolder(ctx context.Context, dir string) context.Context {
 	return context.WithValue(ctx, folderKey{}, dir)
 }
 
-// Folder the launch works in: the one WithFolder set, otherwise the process's working folder. Empty when neither can be read
+// Folder returns the launch working directory from ctx, falling back to os.Getwd or empty string.
 func Folder(ctx context.Context) string {
 	if dir, ok := ctx.Value(folderKey{}).(string); ok && dir != "" {
 		return dir
@@ -37,26 +36,25 @@ func Folder(ctx context.Context) string {
 	return dir
 }
 
-// A flag of the launch
+// Flag defines a CLI launch flag.
 type Flag struct {
-	// Spellings, such as -w and --worktree
+	// Names lists flag spellings such as -w and --worktree.
 	Names []string
 	Help  string
-	// What the value it takes names, such as "names", for a flag given as -s NAME or --skills=NAME, as often as wanted. Empty for a flag
-	// that takes none
+	// Value specifies the flag argument placeholder (for example "names"), or is empty for boolean flags.
 	Value string
 }
 
-// Given maps each given launch flag, by its first spelling, to its values in the order they were given.
+// Given maps each provided launch flag's primary spelling to its values in argument order.
 type Given map[string][]string
 
-// Whether the flag was given
+// Has reports whether the named flag was provided.
 func (g Given) Has(name string) bool {
 	_, ok := g[name]
 	return ok
 }
 
-// Values the flag was given, each comma separated list split and blanks left out. None when it was not given
+// Values returns comma-split, trimmed non-empty values for name, or nil if absent.
 func (g Given) Values(name string) []string {
 	var out []string
 	for _, value := range g[name] {
@@ -69,7 +67,7 @@ func (g Given) Values(name string) []string {
 	return out
 }
 
-// Copy with the flag given, its values after those it holds
+// With returns a copy of g with values appended to name.
 func (g Given) With(name string, values ...string) Given {
 	out := Given{}
 	for key, held := range g {
@@ -79,13 +77,13 @@ func (g Given) With(name string, values ...string) Given {
 	return out
 }
 
-// Runs the app, the next feature's work around it included
+// Run continues launch execution inside Around hooks.
 type Run func(ctx context.Context) error
 
 type Registrant interface {
-	// Flags of the launch the feature takes
+	// Flags returns the launch flags supported by this registrant.
 	Flags() []Flag
-	// Runs the app, doing around it what the flags given, by their first spelling, and the settings ask of the feature
+	// Around wraps app execution according to the parsed launch flags and config.
 	Around(ctx context.Context, conn *connect.Client, given Given, run Run) error
 }
 
@@ -105,7 +103,7 @@ func (r *Registry) Flags() []Flag {
 	return flags
 }
 
-// Runs the app inside the work of every registrant, the first registered outermost
+// Around wraps run in all registered hooks, with the first registered running outermost.
 func (r *Registry) Around(ctx context.Context, conn *connect.Client, given Given, run Run) error {
 	for _, registrant := range slices.Backward(r.registrants) {
 		next := run
@@ -114,8 +112,8 @@ func (r *Registry) Around(ctx context.Context, conn *connect.Client, given Given
 	return run(ctx)
 }
 
-// Takes the registered flags out of a launch of the app, a command line that starts with a flag or is empty, by their first spelling, a
-// flag that takes a value with the word after it or what follows its = sign. Any other command line as it is, none taken
+// Take extracts registered launch flags from leading flag arguments, normalizing by primary spelling. Non-flag leading commands are
+// returned unchanged.
 func (r *Registry) Take(args []string) ([]string, Given) {
 	given := Given{}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -144,7 +142,7 @@ func (r *Registry) Take(args []string) ([]string, Given) {
 				i++
 				given[flag.Names[0]] = append(given[flag.Names[0]], args[i])
 			default:
-				// A flag left without its value is given empty, so what reads it can say so
+				// Record a missing trailing value as an empty slice so callers detect the flag.
 				given[flag.Names[0]] = given[flag.Names[0]]
 			}
 			break
@@ -156,13 +154,12 @@ func (r *Registry) Take(args []string) ([]string, Given) {
 	return rest, given
 }
 
-// Context carrying the flags of the launch taken ahead of a command, such as icebath -w chat, which the command runs the work around it
-// with
+// WithGiven returns a context carrying launch flags parsed ahead of a command.
 func WithGiven(ctx context.Context, given Given) context.Context {
 	return context.WithValue(ctx, givenKey{}, given)
 }
 
-// Flags of the launch the context carries, by their first spelling. None when it carries none
+// From returns the launch flags stored in ctx, or nil if absent.
 func From(ctx context.Context) Given {
 	given, _ := ctx.Value(givenKey{}).(Given)
 	return given
@@ -173,7 +170,7 @@ type givenKey struct{}
 type Launch struct {
 	Registry
 	config *config.Config
-	// The process's cleanup runs, whose own watchdog the one a stop signal armed leaves the process to
+	// cleaning is true once shutdown cleanup starts, transferring watchdog responsibility.
 	cleaning atomic.Bool
 }
 
@@ -182,13 +179,12 @@ func New(cfg *config.Config) *Launch {
 	return &Launch{config: cfg}
 }
 
-// Ends the process should it still run twice the exit watchdog after the stop signal ctx ends with, unless its cleanup runs by then; kill
-// ends the commands it started first
+// Signaled arms a 2x exit watchdog when ctx is canceled unless cleanup starts first, using kill to terminate child commands.
 func (l *Launch) Signaled(ctx context.Context, kill func()) {
 	context.AfterFunc(ctx, func() { l.watchdog(2*l.config.GetDuration(launchconfig.ExitWatchdog), true, kill) })
 }
 
-// Ends the process should its cleanup, which begins now, still run after the exit watchdog. Kill ends the commands it started first
+// Cleaning marks shutdown as active and arms the exit watchdog, using kill to terminate child commands.
 func (l *Launch) Cleaning(kill func()) {
 	l.cleaning.Store(true)
 	l.watchdog(l.config.GetDuration(launchconfig.ExitWatchdog), false, kill)

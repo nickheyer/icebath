@@ -30,9 +30,9 @@ type service struct {
 	config *config.Config
 	skills *skills.Registry
 	taken  skills.TakenIn
-	// The skills hub: its registries, its guard, and the skills it installs
+	// Skills hub client for registries, security scanning, and installs
 	hub *hub.Hub
-	// Places commands run, which say whether a profile's commands run off this computer
+	// Terminal registry used to detect whether profile commands run remotely
 	terminal *terminal.Registry
 }
 
@@ -41,7 +41,7 @@ func Register(registry *server.Registry, cfg *config.Config, skillset *skills.Re
 	registry.Register(&service{config: cfg, skills: skillset, taken: taken, hub: skillsHub, terminal: backends})
 }
 
-// Python sets a skill's scripts run on, as they stand on this computer, read by what reads them for the whole listing
+// Converts a skill's required Python environments into RPC status messages.
 func pythonSets(read func(skills.Frontmatter) []skills.PythonSet, fm skills.Frontmatter) []*skillsv1.PythonSet {
 	var out []*skillsv1.PythonSet
 	for _, set := range read(fm) {
@@ -54,7 +54,7 @@ func (s *service) Mount(services *connect.Server) {
 	skillsv1connect.RegisterSkillsServiceHandler(services, s)
 }
 
-// Scope a request is about, the profile's built in skills synced
+// Resolves the request's profile scope and ensures built-in skills are synced.
 func (s *service) scope(ctx context.Context, scope *skillsv1.Scope) (*skills.Scope, error) {
 	cfg, err := server.Profile(ctx, s.config, scope.GetProfile())
 	if err != nil {
@@ -64,7 +64,7 @@ func (s *service) scope(ctx context.Context, scope *skillsv1.Scope) (*skills.Sco
 	return out, out.Seed(ctx)
 }
 
-// Where a skill comes from and how far it is trusted
+// Returns the source and trust level for a skill entry.
 func source(e skills.Entry, lock *skills.Lock, manifest map[string]bool) (string, string) {
 	if entry := lock.Installed[e.Load]; entry != nil {
 		return "hub", cmp.Or(entry.Trust, "community")
@@ -123,7 +123,7 @@ func (s *service) List(ctx context.Context, request *skillsv1.ListRequest) (*ski
 	if backend, err := s.terminal.Host().Configured(scope.Config); err == nil && backend.Remote {
 		response.Remote = backend.Title
 	}
-	// How skills stand in the app asked about, and the Python sets they run on, each read once for the whole listing
+	// Precompute surface state and Python environment availability once per listing.
 	standing := scope.Standing(request.GetSurface())
 	sets := scope.PythonSetsOnce()
 	for _, e := range scope.Loadable(true) {
@@ -157,7 +157,7 @@ func (s *service) List(ctx context.Context, request *skillsv1.ListRequest) (*ski
 	return response, nil
 }
 
-// Categories of the skills in the order they are listed, those in none last, each with how many of its skills are on in the app asked about
+// Groups skills into sorted categories (uncategorized last) with enabled counts.
 func categories(rows []*skillsv1.Skill) []*skillsv1.Category {
 	byName := map[string]*skillsv1.Category{}
 	for _, row := range rows {
@@ -187,7 +187,7 @@ func categories(rows []*skillsv1.Skill) []*skillsv1.Category {
 	return out
 }
 
-// Skills turned off everywhere, or on the surface alone
+// Returns the set of disabled skill names globally or for a single surface.
 func (s *service) disabled(scope *skills.Scope, surface string) map[string]bool {
 	if surface == "" {
 		return namesSet(scope.Config.GetStringSlice(skillsconfig.Disabled))
@@ -239,9 +239,9 @@ func (s *service) row(e skills.Entry, lock *skills.Lock, builtin, modified map[s
 	if command, ok := commands[slug]; ok && command.Name == e.Name {
 		row.Command = slug
 	} else if slug != "" && taken(slug) {
-		row.CommandNote = "Its slash command /" + slug + " is taken by another command"
+		row.CommandNote = "Slash command /" + slug + " conflicts with another command"
 	} else if slug != "" && row.Enabled {
-		row.CommandNote = "Its slash command /" + slug + " is taken by another skill"
+		row.CommandNote = "Slash command /" + slug + " conflicts with another skill"
 	}
 	if record := usage[e.Load]; record != nil {
 		row.UseCount, row.ViewCount, row.PatchCount = record.UseCount, record.ViewCount, record.PatchCount
@@ -258,7 +258,7 @@ func (s *service) Show(ctx context.Context, request *skillsv1.ShowRequest) (*ski
 	if err != nil {
 		return nil, err
 	}
-	// The page reads how the skill stands, installing nothing it needs
+	// Inspect skill metadata without installing missing dependencies.
 	scope.Peek = true
 	view := scope.View(ctx, request.GetName(), "", false)
 	if !view.OK() {
@@ -345,7 +345,7 @@ func (s *service) Toggle(ctx context.Context, request *skillsv1.ToggleRequest) (
 	return response, nil
 }
 
-// What turning skills on or off did, in a sentence: the one skill asked about, or how many changed and which
+// Formats a summary message describing which skills were enabled or disabled.
 func turned(request *skillsv1.ToggleRequest, changed []string) string {
 	state, place := "off", ""
 	if request.GetEnabled() {
@@ -359,17 +359,16 @@ func turned(request *skillsv1.ToggleRequest, changed []string) string {
 	names := request.GetNames()
 	switch {
 	case len(names) == 1 && len(changed) == 0:
-		return names[0] + " is " + state + place + " already."
+		return names[0] + " is already " + state + place + "."
 	case len(names) == 1:
 		return names[0] + " is now " + state + place + "."
 	case len(changed) == 0:
-		return "Those skills are " + state + place + " already."
+		return "Those skills are already " + state + place + "."
 	}
 	return "Turned " + state + " " + strs.Count(len(changed), "skill") + place + ": " + strs.And(changed) + "."
 }
 
-// What still keeps skills that were turned on from the agent, as a sentence after what was done, empty when nothing does: one turned on in
-// every app stays off in an app it was turned off in alone, and one turned on in one app stays off while it is off in every app
+// Appends a note if newly enabled skills remain overridden by a global or per-app disable rule.
 func (s *service) held(scope *skills.Scope, request *skillsv1.ToggleRequest) string {
 	if !request.GetEnabled() {
 		return ""
@@ -385,9 +384,9 @@ func (s *service) held(scope *skills.Scope, request *skillsv1.ToggleRequest) str
 		case !among(s.disabled(scope, "")):
 			return ""
 		case len(names) == 1:
-			return " It stays off all the same, because it is off in every app."
+			return " However, it remains disabled globally."
 		}
-		return " Some of them stay off all the same, because they are off in every app."
+		return " However, some remain disabled globally."
 	}
 	var places []string
 	for _, known := range skills.Surfaces {
@@ -399,9 +398,9 @@ func (s *service) held(scope *skills.Scope, request *skillsv1.ToggleRequest) str
 	case len(places) == 0:
 		return ""
 	case len(names) == 1:
-		return " It stays off in " + strs.And(places) + ", where it was turned off alone."
+		return " However, it remains disabled specifically in " + strs.And(places) + "."
 	}
-	return " Some of them stay off in " + strs.And(places) + ", where they were turned off alone."
+	return " However, some remain disabled specifically in " + strs.And(places) + "."
 }
 
 func synced(result *skills.Synced) *skillsv1.Synced {
@@ -415,7 +414,7 @@ func synced(result *skills.Synced) *skillsv1.Synced {
 	}
 }
 
-// What a sync copied and updated, in a sentence
+// Formats a summary of copied and updated built-in skills.
 func did(result *skills.Synced) string {
 	copied, updated := len(result.Copied), len(result.Updated)
 	switch {
@@ -426,7 +425,7 @@ func did(result *skills.Synced) string {
 	case updated > 0:
 		return "Updated " + strs.Count(updated, "built-in skill") + "."
 	}
-	return "Every built-in skill is here already."
+	return "All built-in skills are already present."
 }
 
 func (s *service) Reset(ctx context.Context, request *skillsv1.ResetRequest) (*skillsv1.ResetResponse, error) {
@@ -504,9 +503,9 @@ func (s *service) OptOut(ctx context.Context, request *skillsv1.OptOutRequest) (
 		if err != nil {
 			return nil, err
 		}
-		said := "icebath already copies built-in skills into this profile."
+		said := "Built-in skill syncing is already enabled for this profile."
 		if response.GetChanged() {
-			said = "icebath copies built-in skills into this profile again."
+			said = "Re-enabled built-in skill syncing for this profile."
 		}
 		response.Synced, response.Message = synced(result), said+" "+did(result)
 	}

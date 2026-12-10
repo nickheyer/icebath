@@ -6,7 +6,7 @@ const (
 	Name   = "elevenlabs"
 	KeyEnv = "ELEVENLABS_API_KEY"
 	Link   = "https://elevenlabs.io/"
-	// Page where a key is made
+	// KeysLink is the ElevenLabs API key management page.
 	KeysLink = "https://elevenlabs.io/app/settings/api-keys"
 )
 
@@ -29,7 +29,7 @@ const (
 	LanguageCode   = STT + ".language_code"
 	Diarize        = STT + ".diarize"
 	TagAudioEvents = STT + ".tag_audio_events"
-	// RealtimeModelID is the setting for the model of live transcription.
+	// RealtimeModelID is the setting key for the live transcription model.
 	RealtimeModelID = STT + ".realtime_model_id"
 	DefaultSTTBase  = "https://api.elevenlabs.io/v1"
 	STTBaseURLEnv   = "ELEVENLABS_STT_BASE_URL"

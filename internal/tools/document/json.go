@@ -8,24 +8,24 @@ import (
 	"unicode/utf8"
 )
 
-// Deepest nesting of arrays and objects read
+// maxDepth limits JSON array/object nesting depth.
 const maxDepth = 10000
 
-// JSON value as Jupyter writes it, NaN and Infinity included, with its object keys in document order
+// node represents a parsed JSON value (including Jupyter NaN/Infinity literals), preserving object key order.
 type node struct {
-	// '"' string, '[' array, '{' object, 'n' null, 'v' number, boolean, NaN or Infinity
+	// '"' string, '[' array, '{' object, 'n' null, 'v' number, boolean, NaN, or Infinity.
 	kind byte
-	// Text as written
+	// Raw source token text.
 	raw string
-	// Value of a string
+	// Decoded string value.
 	str   string
 	items []*node
-	// Keys of an object in the order they first appear, a repeated key keeping its last value
+	// Object keys in first-seen order; duplicate keys retain the last value.
 	keys    []string
 	members map[string]*node
 }
 
-// Member of an object, nil when absent or when n is no object
+// get returns the object member for key, or nil if absent or not an object.
 func (n *node) get(key string) *node {
 	if n == nil || n.kind != '{' {
 		return nil
@@ -33,12 +33,12 @@ func (n *node) get(key string) *node {
 	return n.members[key]
 }
 
-// Whether n is an object holding the key
+// has reports whether n is an object containing key.
 func (n *node) has(key string) bool {
 	return n.get(key) != nil
 }
 
-// Items of an array and whether n is one
+// array returns the elements of n and whether n is an array.
 func (n *node) array() ([]*node, bool) {
 	if n == nil || n.kind != '[' {
 		return nil, false
@@ -46,7 +46,7 @@ func (n *node) array() ([]*node, bool) {
 	return n.items, true
 }
 
-// Value of a string and whether n is one
+// text returns the string value of n and whether n is a string.
 func (n *node) text() (string, bool) {
 	if n == nil || n.kind != '"' {
 		return "", false
@@ -54,14 +54,14 @@ func (n *node) text() (string, bool) {
 	return n.str, true
 }
 
-// Reader of one JSON text, its errors placing the problem by line and column
+// jsonReader parses a single JSON value and reports errors with line and column numbers.
 type jsonReader struct {
 	text  string
 	pos   int
 	depth int
 }
 
-// The one value of a JSON text, nothing but space around it
+// parseJSON parses a single top-level JSON value from text.
 func parseJSON(text string) (*node, error) {
 	r := &jsonReader{text: text}
 	r.space()
@@ -76,7 +76,7 @@ func parseJSON(text string) (*node, error) {
 	return v, nil
 }
 
-// Problem at an offset of the text, with its line and its column in characters
+// fail returns an error formatted with 1-based line and column for offset.
 func (r *jsonReader) fail(offset int, problem string) error {
 	head := r.text[:offset]
 	line := 1 + strings.Count(head, "\n")
@@ -84,7 +84,7 @@ func (r *jsonReader) fail(offset int, problem string) error {
 	return fmt.Errorf("%s (line %d, column %d)", problem, line, column)
 }
 
-// Problem of the character at offset, or of the end of the text, in its context
+// unexpected reports an invalid character or unexpected EOF error at offset.
 func (r *jsonReader) unexpected(offset int, context string) error {
 	if offset >= len(r.text) {
 		return r.fail(len(r.text), "unexpected end of input "+context)
@@ -92,7 +92,7 @@ func (r *jsonReader) unexpected(offset int, context string) error {
 	return r.fail(offset, "invalid character "+quoteChar(r.text, offset)+" "+context)
 }
 
-// Character at offset quoted for a message
+// quoteChar formats the byte or rune at offset for error messages.
 func quoteChar(text string, offset int) string {
 	switch c := text[offset]; {
 	case c == '\'':
@@ -153,7 +153,7 @@ func (r *jsonReader) value() (*node, error) {
 	return nil, r.unexpected(r.pos, "looking for beginning of value")
 }
 
-// Enters an array or object, refusing nesting past the limit
+// enter increments nesting depth and enforces maxDepth.
 func (r *jsonReader) enter() error {
 	if r.depth++; r.depth > maxDepth {
 		return r.fail(r.pos, "exceeded max depth")
@@ -259,7 +259,7 @@ func (r *jsonReader) array() (*node, error) {
 	}
 }
 
-// Reads the literal word, naming the character it expected where the text departs from it
+// literal matches a fixed literal token starting at r.pos.
 func (r *jsonReader) literal(word string) error {
 	for i := 0; i < len(word); i++ {
 		if p := r.pos + i; p >= len(r.text) || r.text[p] != word[i] {
@@ -270,7 +270,7 @@ func (r *jsonReader) literal(word string) error {
 	return nil
 }
 
-// Reads a number: optional minus, integer part without leading zeros, optional fraction and exponent
+// number scans a JSON numeric literal.
 func (r *jsonReader) number() error {
 	t, i := r.text, r.pos
 	if t[i] == '-' {
@@ -310,8 +310,7 @@ func (r *jsonReader) number() error {
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-// Reads the string whose opening quote is at pos, one the text ends inside reported at that quote, an unpaired surrogate escape
-// becoming a replacement character
+// str parses a quoted JSON string starting at r.pos, replacing unpaired UTF-16 surrogates with U+FFFD.
 func (r *jsonReader) str() (string, error) {
 	t, quote := r.text, r.pos
 	var b strings.Builder
@@ -372,7 +371,7 @@ func (r *jsonReader) str() (string, error) {
 	}
 }
 
-// Rune of the four hex digits at offset, with -1; otherwise the offset of the first character that is no hex digit
+// hex4 parses four hex digits at offset, returning (rune, -1) on success or the failing offset.
 func hex4(text string, offset int) (rune, int) {
 	var c rune
 	for k := offset; k < offset+4; k++ {

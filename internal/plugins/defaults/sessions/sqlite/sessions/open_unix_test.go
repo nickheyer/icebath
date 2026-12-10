@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// A path that reaches the settings folder ICEBATH_HOME named when the tests started through a link is refused as the folder itself is,
-// and a path through a link to a folder beside it passes
+// Symlinks targeting the ICEBATH_HOME folder recorded at test startup are refused just like direct paths, while symlinks
+// to sibling folders pass.
 func TestALinkIntoTheHomeTheVariableNamedIsRefused(t *testing.T) {
 	root := t.TempDir()
 	home, beside := filepath.Join(root, "home"), filepath.Join(root, "beside")

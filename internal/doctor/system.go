@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the doctor checks of this computer, which no feature brings: the disk, the temporary folder, the trust of certificates, the file
-// system the icebath folder is on, and what this operating system asks of icebath
+// system registers host-level checks (disk, temp folder, TLS certificates, filesystem, and OS specifics).
 type system struct{}
 
 func (system) Checks(*config.Config) []Check {
@@ -28,16 +27,16 @@ func (system) Checks(*config.Config) []Check {
 	}
 }
 
-// Free space below which a volume icebath keeps files on is low, and below which it is full enough that writes fail soon
+// Disk free-space thresholds for warnings and critical errors.
 const (
 	lowDisk  = 2 << 30
 	fullDisk = 200 << 20
 )
 
-// Free space on the volumes of the icebath folder and of the profile's, said once for a volume both are on
+// disk checks available space on the volumes hosting config, profile, and temp folders.
 func disk(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	var out []Finding
-	// Volumes said already, by what they hold
+	// Track checked volumes by (free, total) to avoid duplicate findings.
 	seen := map[[2]int64]bool{}
 	for _, dir := range []string{cfg.Dir(), cfg.ProfileDir(cfg.Profile()), os.TempDir()} {
 		free, total, ok := fsx.Disk(existing(dir))
@@ -48,20 +47,20 @@ func disk(_ context.Context, cfg *config.Config) ([]Finding, error) {
 		said := strs.Size(float64(free)) + " free of " + strs.Size(float64(total))
 		switch {
 		case free < fullDisk:
-			out = append(out, Finding{Status: Fail, Text: "The disk holding " + dir + " is nearly full", Detail: said, Key: "full:" + dir,
-				Fix: "Free some space on that disk: sessions, caches and downloads stop being written once it fills."})
+			out = append(out, Finding{Status: Fail, Text: "Disk hosting " + dir + " is nearly full", Detail: said, Key: "full:" + dir,
+				Fix: "Free disk space on that volume because sessions, caches, and downloads fail once full."})
 		case free < lowDisk:
-			out = append(out, Finding{Status: Warn, Text: "The disk holding " + dir + " is low", Detail: said, Key: "low:" + dir,
-				Fix: "Free some space on that disk, or let icebath delete old sessions in /autoprune."})
+			out = append(out, Finding{Status: Warn, Text: "Disk hosting " + dir + " is low on space", Detail: said, Key: "low:" + dir,
+				Fix: "Free disk space on that volume or enable automatic session pruning in /autoprune."})
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, Finding{Status: Good, Text: "The disks icebath writes to have room"})
+		out = append(out, Finding{Status: Good, Text: "Sufficient disk space available"})
 	}
 	return out, nil
 }
 
-// The folder itself, or the nearest folder above it that is there
+// existing returns dir or its nearest existing ancestor folder.
 func existing(dir string) string {
 	for dir != "" && !fsx.Exists(dir) {
 		parent := filepath.Dir(dir)
@@ -73,34 +72,33 @@ func existing(dir string) string {
 	return dir
 }
 
-// Whether a file can be made and taken away in the temporary folder, which programs icebath runs write to
+// temp verifies that files can be created and deleted in the system temporary folder.
 func temp(_ context.Context, _ *config.Config) ([]Finding, error) {
 	dir := os.TempDir()
 	file, err := os.CreateTemp(dir, "icebath-doctor-*")
 	if err != nil {
-		return []Finding{{Status: Fail, Text: "Files can't be made in the temporary folder", Detail: Said(err), Key: "unwritable",
-			Fix: "Make " + dir + " writable by the user icebath runs as, or point TMPDIR at a folder that is."}}, nil
+		return []Finding{{Status: Fail, Text: "Cannot create files in temporary folder", Detail: Said(err), Key: "unwritable",
+			Fix: "Make " + dir + " writable for the icebath user, or set TMPDIR to a writable folder."}}, nil
 	}
 	name := file.Name()
 	file.Close()
 	if err := os.Remove(name); err != nil {
-		return []Finding{{Status: Warn, Text: "Files made in the temporary folder can't be taken away", Detail: Said(err), Key: "sticky",
-			Fix: "Give the user icebath runs as the right to delete its own files in " + dir + "."}}, nil
+		return []Finding{{Status: Warn, Text: "Cannot delete files in temporary folder", Detail: Said(err), Key: "sticky",
+			Fix: "Ensure the icebath user can delete its files in " + dir + "."}}, nil
 	}
-	return []Finding{{Status: Good, Text: "The temporary folder takes files", Detail: dir}}, nil
+	return []Finding{{Status: Good, Text: "Temporary folder is writable", Detail: dir}}, nil
 }
 
-// Variables naming files of certificates to trust, as Go, OpenSSL, Python's requests, curl and Node read them
+// Environment variables specifying custom CA certificate bundles.
 var authorityFiles = []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"}
 
-// Whether this system's authorities can be read and every file and folder of certificates the profile's environment names holds some, as
-// every request over TLS trusts them
+// certificates verifies system CA roots and any configured custom CA files or folders.
 func certificates(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	var out []Finding
 	if runtime.GOOS != "windows" {
 		if _, err := x509.SystemCertPool(); err != nil {
-			out = append(out, Finding{Status: Fail, Text: "The system certificates can't be read", Detail: Said(err), Key: "system",
-				Fix: "Install the system certificates, such as the ca-certificates package, or point SSL_CERT_FILE at a PEM bundle."})
+			out = append(out, Finding{Status: Fail, Text: "System certificates are unreadable", Detail: Said(err), Key: "system",
+				Fix: "Install system CA certificates (such as the ca-certificates package), or set SSL_CERT_FILE to a PEM bundle."})
 		}
 	}
 	for _, name := range authorityFiles {
@@ -112,10 +110,10 @@ func certificates(_ context.Context, cfg *config.Config) ([]Finding, error) {
 		switch {
 		case err != nil:
 			out = append(out, Finding{Status: Fail, Text: name + " points to an unreadable file", Detail: Said(err), Key: "unread:" + name,
-				Fix: "Point " + name + " at a PEM bundle of certificates, or take it out of the environment."})
+				Fix: "Point " + name + " to a PEM certificate bundle, or unset it."})
 		case !pemCertificates(data):
-			out = append(out, Finding{Status: Fail, Text: name + " points to a file without certificates", Detail: path, Key: "empty:" + name,
-				Fix: "Point " + name + " at a PEM bundle of certificates, or take it out of the environment."})
+			out = append(out, Finding{Status: Fail, Text: name + " points to a file with no valid certificates", Detail: path, Key: "empty:" + name,
+				Fix: "Point " + name + " to a PEM certificate bundle, or unset it."})
 		}
 	}
 	for _, dir := range filepath.SplitList(cfg.Getenv("SSL_CERT_DIR")) {
@@ -124,16 +122,16 @@ func certificates(_ context.Context, cfg *config.Config) ([]Finding, error) {
 		}
 		if _, err := os.ReadDir(dir); err != nil {
 			out = append(out, Finding{Status: Fail, Text: "SSL_CERT_DIR points to an unreadable folder", Detail: Said(err), Key: "dir:" + dir,
-				Fix: "Point SSL_CERT_DIR at a folder of PEM certificates, or take it out of the environment."})
+				Fix: "Point SSL_CERT_DIR to a folder of PEM certificates, or unset it."})
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, Finding{Status: Good, Text: "The trusted certificates can be read"})
+		out = append(out, Finding{Status: Good, Text: "Trusted certificates are readable"})
 	}
 	return out, nil
 }
 
-// Whether the data holds at least one PEM certificate that parses
+// pemCertificates reports whether data contains at least one valid PEM certificate.
 func pemCertificates(data []byte) bool {
 	for {
 		var block *pem.Block
@@ -149,22 +147,21 @@ func pemCertificates(data []byte) bool {
 	}
 }
 
-// Whether the icebath folder is on a file system where databases are safe, and, in a container, outlives the container
+// filesystem warns if the icebath folder resides on a shared network filesystem or inside an ephemeral container layer.
 func filesystem(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	var out []Finding
 	dir := cfg.Dir()
 	if kind := Shared(existing(dir)); kind != "" {
-		out = append(out, Finding{Status: Warn, Text: "The icebath folder is on a " + kind + " file system", Detail: dir, Key: "shared",
-			Fix: "Keep the icebath folder on a local disk (set ICEBATH_HOME). Session, job and board databases can " +
-				"be damaged on file systems where file locks do not work across computers."})
+		out = append(out, Finding{Status: Warn, Text: "icebath folder is on a " + kind + " filesystem", Detail: dir, Key: "shared",
+			Fix: "Store the icebath folder on a local disk (via ICEBATH_HOME). Session, job, and board databases can corrupt when file " +
+				"locks are unreliable across hosts."})
 	}
 	if layered(existing(dir)) {
-		out = append(out, Finding{Status: Warn, Text: "The icebath folder is inside the container itself", Detail: dir, Key: "container",
-			Fix: "Mount a volume at " + dir + ", or set ICEBATH_HOME to a folder on one: what is kept inside the container goes when it is " +
-				"made again."})
+		out = append(out, Finding{Status: Warn, Text: "icebath folder is inside an ephemeral container layer", Detail: dir, Key: "container",
+			Fix: "Mount a persistent volume at " + dir + ", or set ICEBATH_HOME to a mounted volume so data survives container restarts."})
 	}
 	if len(out) == 0 {
-		out = append(out, Finding{Status: Good, Text: "The icebath folder is on a file system that keeps it safe"})
+		out = append(out, Finding{Status: Good, Text: "icebath folder is on a local persistent filesystem"})
 	}
 	return out, nil
 }

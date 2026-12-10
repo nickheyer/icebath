@@ -29,9 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Telegram's documented Bot API limits: 4,096 characters in a message and 1,024 in a caption, counted in UTF-16 units, 200 characters in
-// a callback query answer, 120 in the bot's short description, 100 buttons under one message and 10 pictures in one album. The host
-// splits a longer reply into several messages.
+// Telegram Bot API limits: UTF-16 message/caption lengths, callback alert length, short description length, buttons, and album size.
 const (
 	messageLimit     = 4096
 	captionLimit     = 1024
@@ -41,37 +39,35 @@ const (
 	albumMost        = 10
 )
 
-// Telegram keeps a request for new messages open for pollSeconds, and the request may take pollSlack longer than that
+// Long-polling timeout and HTTP request slack.
 const (
 	pollSeconds = 50
 	pollSlack   = 15 * time.Second
 )
 
-// callLimit bounds an ordinary Bot API call, and uploadLimit bounds a call that uploads a file
+// API request timeouts for standard calls and file uploads.
 const (
 	callLimit   = 30 * time.Second
 	uploadLimit = 5 * time.Minute
 )
 
-// albumWait is how long the bot waits after the latest picture in an album before it passes the album on as one message
+// albumWait bounds how long the bot waits for additional photos in a Telegram media group.
 const albumWait = 1200 * time.Millisecond
 
-// A text with pasteFloor UTF-16 units or more is likely a part that the Telegram app cut from a longer paste. Such a text waits pasteWait
-// for the next part, and once a shorter part arrives, the parts wait pasteSettle more before the bot passes them on together
+// Thresholds for coalescing split multi-message pastes from Telegram clients.
 const (
 	pasteFloor  = 4000
 	pasteWait   = 1500 * time.Millisecond
 	pasteSettle = 300 * time.Millisecond
 )
 
-// A call that Telegram asks to wait floodWait seconds or less waits and tries again, up to floodTries times
+// Maximum short flood-wait duration and retry count handled inline per API call.
 const (
 	floodWait  = 5
 	floodTries = 3
 )
 
-// fetchLimit and sendLimit cap the files the bot downloads from and uploads to Telegram's servers, and localSendLimit and localFetchLimit
-// cap them on a Bot API server that the user runs
+// File size caps for official Bot API servers vs. self-hosted local Bot API servers.
 const (
 	fetchLimit      = 20 << 20
 	sendLimit       = 50 << 20
@@ -79,25 +75,22 @@ const (
 	localFetchLimit = 2000 << 20
 )
 
-// refreshEvery is how often the bot asks Telegram who it is, because BotFather may give it another handle. offsetFor bounds the age for a
-// saved update offset: after a week without updates Telegram numbers them again from a lower number
+// Identity refresh interval and max age for persisted update offsets.
 const (
 	refreshEvery = 5 * time.Minute
 	offsetFor    = 6 * 24 * time.Hour
 )
 
-// updates lists the update kinds the bot asks Telegram for: new and edited messages and channel posts, button presses, the stop button on
-// a draft reply, business account connections and their messages, inline queries after the bot's handle, and emoji reactions
+// updates lists the Bot API update types requested during polling or webhook setup.
 var updates = []string{"message", "edited_message", "channel_post", "edited_channel_post", "callback_query", "stopped_message_generation",
 	"business_connection", "business_message", "edited_business_message", "deleted_business_messages", "inline_query", "message_reaction"}
 
-const hint = "You are on Telegram. Standard Markdown is shown as rich text: bold, italic, struck text, code, blocks of code, links and " +
-	"quotes all render, tables are shown as a block of plain text, so prefer short lists to wide tables. Keep replies conversational. A " +
-	"long one is split into several messages. To send a file, put MEDIA:/absolute/path on its own line: images show as photos, audio " +
-	"plays in the chat, and when the reply has [[audio_as_voice]], an audio file is sent as a voice message. Other files arrive as documents."
+const hint = "You are on Telegram. Standard Markdown renders as rich text: bold, italic, strikethrough, inline code, code blocks, links, " +
+	"and quotes are formatted, while tables render as plain text blocks, so prefer short lists over wide tables. Keep replies conversational, " +
+	"and long messages are split automatically. To send a file, put MEDIA:/absolute/path on its own line: images send as photos, audio " +
+	"plays inline (or as a voice note with [[audio_as_voice]]), and other files send as documents."
 
-// Register adds Telegram to the chat apps. sounds, nil when the computer has no speech, reads the size and length for each video the bot
-// sends and takes the still image that Telegram shows before the video plays
+// Register adds the Telegram platform to the gateway registry.
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	registry.Register(gateway.Platform{
 		Name:        telegramconfig.Name,
@@ -126,74 +119,58 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	})
 }
 
-// A profile's bot on Telegram
+// bot manages a profile's Telegram Bot API connection.
 type bot struct {
 	link *gateway.Link
-	// base starts every call address and files starts every file address, both with the token in them. token stays out of every failure
+	// base and files embed the bot token, and token is scrubbed from all returned errors.
 	base, files, token string
-	// client sends every request that carries the token (caller)
-	client *http.Client
-	// Who the bot is, which never changes
-	id int64
-	// local is true when the bot talks to a Bot API server that the user runs, which takes larger files and may serve them from its disk
-	local bool
-	// speech reads the videos the bot sends, and is nil when the computer has no speech
+	client             *http.Client
+	id                 int64
+	// local is true when talking to a self-hosted Bot API server.
+	local  bool
 	speech *speech.Speech
 
-	// topics keeps the forum topics the bot knows in its chats, with the direct chats kept for commands, in the profile's session store
-	// (topics.go), and riches keeps the text the bot posted in each rich message (rich.go)
 	topics *topics
 	riches *sayings
 
-	// plain is set once the Bot API refused rich messages, and plainDrafts once it refused rich message drafts. The bot tries neither
-	// again while it is connected
+	// Latched when the Bot API server rejects rich message methods so they are not retried.
 	plain, plainDrafts atomic.Bool
 
-	mu sync.Mutex
-	// The bot's handle and name, which BotFather may change while the bot runs
+	mu             sync.Mutex
 	username, name string
-	// BotFather gave the bot topics in its direct chats
-	threaded bool
-	// held keeps messages back for a moment while more parts may join them, by what they wait for. joined maps each message that joined
-	// another, by chat and id, to the message id it joined, and joining keeps those keys oldest first (receive.go)
+	threaded       bool
+	// Pending batched media/paste messages and aliased joined message IDs (receive.go).
 	held    map[string]*held
 	joined  map[string]string
 	joining []string
-	// opened keeps the topics people just made in their direct chats, by chat and person, and reminded keeps when each direct chat kept for
-	// commands last got that reminder (topics.go)
+	// Newly created direct-chat topics and lobby reminder timestamps (topics.go).
 	opened   map[string]opening
 	reminded map[string]time.Time
-	// answering says, by business connection, whether the bot may answer in the chats that the business account owns
+	// Business connection reply permissions keyed by business_connection_id.
 	answering map[string]bool
-	// turns orders the posts in each chat, rests lists the chats where typing stays hidden for a while with the end time (pace.go), and
-	// retyped keeps when each chat place last showed the bot typing again after a post (send.go)
+	// Per-chat rate pacing and typing backoff state (pace.go, send.go).
 	turns   map[string]*turn
 	rests   map[string]time.Time
 	retyped map[string]time.Time
-	// commands lists the commands a user may run and menu lists those the menu shows. spelled maps each listed command name to the name it
-	// has elsewhere, and forums marks the forums that got the menu since it changed (menu.go)
+	// Slash-command menu state and sanitized-to-original command name mapping (menu.go).
 	commands []gateway.Command
 	menu     []listing
 	spelled  map[string]string
 	forums   map[int64]bool
-	// moved maps a group's old chat id to its new chat id after Telegram upgraded the group to a supergroup
+	// Old group chat IDs mapped to their migrated supergroup chat IDs.
 	moved map[string]string
-	// Telegram limits the data a button carries, so a button with longer data carries a short word instead. carried maps each such word to
-	// its data, and carrying keeps the words oldest first
+	// Short callback tokens mapped to full button payload data (exceeding Telegram's 64-byte limit).
 	carried  map[string]string
 	carrying []string
-	// presses has each pressed button's chat and message by its callback query id, for an answer too long for a toast (send.go).
+	// Callback query metadata keyed by token for long acknowledgement replies (send.go).
 	presses map[string]pressed
-	// stop cancels the update requests, and done is closed once they ended
-	stop context.CancelFunc
-	done chan struct{}
-	// hooks is set when Telegram posts updates to the bot's webhook instead of answering requests for them, and secret is the value every
-	// post must carry
-	hooks  bool
-	secret string
+	stop    context.CancelFunc
+	done    chan struct{}
+	hooks   bool
+	secret  string
 }
 
-// answer is the JSON body of every Bot API answer
+// answer is the JSON envelope returned by Telegram Bot API calls.
 type answer struct {
 	OK          bool            `json:"ok"`
 	Result      json.RawMessage `json:"result"`
@@ -205,23 +182,21 @@ type answer struct {
 	} `json:"parameters"`
 }
 
-// failure is a call that the Bot API refused
+// failure represents an error response from the Telegram Bot API.
 type failure struct {
 	Method      string
 	Code        int
 	Description string
-	// RetryAfter is how many seconds Telegram asks the bot to wait, and Migrated is the supergroup chat id after Telegram upgraded a group
-	RetryAfter int
-	Migrated   int64
+	RetryAfter  int
+	Migrated    int64
 }
 
-// Error gives the method and the description, or the code when the description is blank, and ends as a sentence
+// Error formats the Bot API method name and error description.
 func (f *failure) Error() string {
 	return fmt.Sprintf("Telegram refused %s: %s", f.Method, strs.Sentence(strs.Filled(f.Description, strconv.Itoa(f.Code))))
 }
 
-// final reports whether no later try mends the failure: a chat that is gone, a bot that was blocked or removed, a message that no longer
-// exists, a file too large for Telegram or a file that Telegram could not read
+// final reports whether retrying the failed Bot API call will not succeed.
 func (f *failure) final() bool {
 	said := strings.ToLower(f.Description)
 	switch {
@@ -240,27 +215,26 @@ func (f *failure) final() bool {
 	return false
 }
 
-// topicless reports whether the failure says that the topic a post went to is gone
+// topicless reports whether the failure indicates a deleted or missing forum topic.
 func (f *failure) topicless() bool {
 	said := strings.ToLower(f.Description)
 	return f.Code == http.StatusBadRequest && (strings.Contains(said, "message thread not found") || strings.Contains(said, "topic_deleted"))
 }
 
-// call sends a Bot API method call with its parameters in a JSON body and reads the result into out. A short flood wait is sat out (do)
+// call invokes a Telegram Bot API JSON method and decodes its result into out.
 func (b *bot) call(ctx context.Context, method string, params, out any) error {
 	return b.do(ctx, method, callLimit, func(ctx context.Context, into *answer) error {
 		return wire.JSON(ctx, b.client, http.MethodPost, b.base+"/"+method, nil, params, into)
 	}, out)
 }
 
-// enclosure is a file that a call uploads: the form part it goes in, and open, which opens the file bytes again for each try
+// enclosure pairs a multipart form field definition with a factory to reopen the file across retries.
 type enclosure struct {
 	part wire.Part
 	open func() (io.ReadCloser, error)
 }
 
-// upload calls a method that uploads files, with the parameters sent as form fields. A file that can't be opened or read fails the call
-// as an unread
+// upload invokes a Bot API method using multipart/form-data file uploads.
 func (b *bot) upload(ctx context.Context, method string, fields map[string]string, files []enclosure, out any) error {
 	return b.do(ctx, method, uploadLimit, func(ctx context.Context, into *answer) error {
 		parts := make([]wire.Part, 0, len(files))
@@ -278,8 +252,7 @@ func (b *bot) upload(ctx context.Context, method string, fields map[string]strin
 	}, out)
 }
 
-// unread is a failure to open or read a file that a call uploads. The failure happens on this computer before the call goes out, so do
-// returns it without the token and never says that Telegram could not be reached
+// unread wraps local file open/read errors during upload so they are not reported as Telegram network errors.
 type unread struct {
 	err error
 }
@@ -288,12 +261,12 @@ func (u *unread) Error() string { return u.err.Error() }
 
 func (u *unread) Unwrap() error { return u.err }
 
-// uploading reads a file that a call uploads and returns each read failure as an unread
+// uploading wraps an upload io.Reader to tag non-EOF read errors as *unread.
 type uploading struct {
 	io.Reader
 }
 
-// Read reads from the file. The end of the file comes back as io.EOF itself, because io.Copy compares the end by value
+// Read delegates to the underlying reader while preserving io.EOF by identity for io.Copy.
 func (r uploading) Read(into []byte) (int, error) {
 	n, err := r.Reader.Read(into)
 	if err != nil && err != io.EOF {
@@ -302,17 +275,14 @@ func (r uploading) Read(into []byte) (int, error) {
 	return n, err
 }
 
-// do runs one call within the limit and reads the Telegram answer. A flood wait of floodWait seconds or less that ends before the
-// context's deadline is sat out, up to floodTries times. A longer wait, or one that would outlast the deadline, fails the call at once with
-// Telegram's refusal, because every post to that chat waits on the call, and the host tries again later. Each failure that do returns,
-// other than the end of the context, goes through scrub, so no failure text and no log line built from one shows the token
+// do executes a Bot API call within limit, handling short inline flood waits and scrubbing the bot token from all errors.
 func (b *bot) do(ctx context.Context, method string, limit time.Duration, send func(ctx context.Context, into *answer) error, out any) error {
 	for try := 0; ; try++ {
 		bounded, cancel := context.WithTimeout(ctx, limit)
 		var got answer
 		err := send(bounded, &got)
 		cancel()
-		// Telegram answers a refusal with an unsuccessful status and JSON that says why
+		// Telegram returns JSON error details even on non-2xx HTTP statuses.
 		if failed, ok := errors.AsType[*wire.Error](err); ok && json.Unmarshal([]byte(failed.Body), &got) == nil && got.Description != "" {
 			err = nil
 		}
@@ -327,7 +297,7 @@ func (b *bot) do(ctx context.Context, method string, limit time.Duration, send f
 				return nil
 			}
 			if err := json.Unmarshal(got.Result, out); err != nil {
-				return fmt.Errorf("Telegram answered %s with a result that the bot could not read: %w", method, scrub(err, b.token))
+				return fmt.Errorf("Telegram returned an unreadable result for %s: %w", method, scrub(err, b.token))
 			}
 			return nil
 		}
@@ -335,7 +305,7 @@ func (b *bot) do(ctx context.Context, method string, limit time.Duration, send f
 			Migrated: got.Parameters.Migrated}
 		if refused.Code == http.StatusTooManyRequests && refused.RetryAfter > 0 && refused.RetryAfter <= floodWait && try < floodTries {
 			wait := time.Duration(refused.RetryAfter)*time.Second + time.Second
-			// A wait that would end after the caller's deadline fails the call at once with the refusal, as a longer wait does
+			// Return the rate-limit error immediately if waiting would exceed the caller's deadline.
 			if deadline, set := ctx.Deadline(); !set || time.Until(deadline) > wait {
 				if !wire.Sleep(ctx, wait) {
 					return ctx.Err()
@@ -343,12 +313,12 @@ func (b *bot) do(ctx context.Context, method string, limit time.Duration, send f
 				continue
 			}
 		}
-		// A server or a proxy in front of it may repeat the call address, and so the token, in the description
+		// Scrub in case a proxy or server echoes the request path containing the bot token.
 		return scrub(refused, b.token)
 	}
 }
 
-// later marks a flood wait too long for a call to sit out, so the host waits until the time Telegram asked for before it tries again
+// later wraps a 429 failure in *gateway.Later so the host retries after the requested RetryAfter delay.
 func later(err error) error {
 	if refused, ok := errors.AsType[*failure](err); ok && refused.Code == http.StatusTooManyRequests && refused.RetryAfter > 0 {
 		return &gateway.Later{Err: err, Until: time.Now().Add(time.Duration(refused.RetryAfter) * time.Second)}
@@ -356,11 +326,7 @@ func later(err error) error {
 	return err
 }
 
-// caller returns the client for every request that carries the bot token. The token sits in the path for every call and every file, so
-// the client refuses every redirect and returns the redirect answer itself: Go's default policy writes the address into the Referer
-// header for the next request and keeps the path that the server sends, and either one would give the token to another server.
-// Telegram's Bot API never redirects a call or a file download. With ways, the client dials Telegram's own Bot API at the other addresses
-// that ways finds when its host name fails
+// caller returns an HTTP client for Bot API requests that disables redirects so the token in the path is never leaked.
 func caller(env httpx.Env, ways *paths) *http.Client {
 	transport := httpx.Transport(env)
 	if ways != nil {
@@ -370,9 +336,7 @@ func caller(env httpx.Env, ways *paths) *http.Client {
 	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// redirected returns the failure for a call that the Bot API server at base answered with a redirect, which the client never follows: it
-// says where the server sent the call, by scheme, host and port only, and asks the user to set that address. Every other failure comes
-// back unchanged
+// redirected formats a 3xx Bot API response into an actionable error showing only scheme, host, and port.
 func redirected(err error, base string) error {
 	failed, ok := errors.AsType[*wire.Error](err)
 	if !ok || failed.Status/100 != 3 {
@@ -386,21 +350,14 @@ func redirected(err error, base string) error {
 			}
 		}
 	}
-	return fmt.Errorf("the Bot API server redirected the call to %s with status %d. The bot never follows a redirect, because its token is "+
-		"in every address, so set Address in /settings telegram to where the server redirects.", where, failed.Status)
+	return fmt.Errorf("the Bot API server redirected the request to %s with status %d. Redirects are never followed because the bot token "+
+		"is in the URL. Set Address in /settings telegram to the redirect target.", where, failed.Status)
 }
 
-// secretLeast is the minimum length for the secret after the colon in a bot token. scrub hides a secret this long or longer and leaves
-// the bot id, and hides the whole token when the secret is shorter, because a short part could match ordinary words in a failure text
+// secretLeast is the minimum secret length after ':' required to scrub only the secret while preserving the public bot ID.
 const secretLeast = 8
 
-// scrub returns the failure without the token, which every call address and every file address carry. It takes the token out in place
-// from the address in an *url.Error, the body in a *wire.Error, the description in a refusal (failure) and the path in an *fs.PathError,
-// so the failure keeps its cause: a timeout still counts as a timeout, a refusal keeps its code and a closed file still counts as closed.
-// A failure that still shows the token in its text after that becomes its text with the token cut out. scrub hides the secret after the
-// colon, which also covers a text that repeats only the secret, and leaves the bot id in place, because the bot id is the bot's public
-// user id. scrub hides the whole token when it has no colon or a secret under secretLeast characters. scrub hides the plain form and each
-// escaped form that an address path, path segment or query gives it
+// scrub removes the bot token (and its URL-escaped variants) from error URLs, bodies, descriptions, and paths while preserving error types.
 func scrub(err error, token string) error {
 	if err == nil || token == "" {
 		return err
@@ -429,27 +386,25 @@ func scrub(err error, token string) error {
 	return err
 }
 
-// cloaked is a failure whose own text still showed the bot token after its parts were cleaned, such as a wrapping error that fixed its
-// text when it was made. It reads as the text without the token and unwraps to the failure, so a caller still finds the cause and its type
+// cloaked wraps an error with a pre-formatted message that contained the bot token, preserving its unwrap chain.
 type cloaked struct {
 	text  string
 	cause error
 }
 
-// Error returns the text without the token
+// Error returns the token-scrubbed error string.
 func (c *cloaked) Error() string { return c.text }
 
-// Unwrap returns the failure the text came from
+// Unwrap returns the underlying error.
 func (c *cloaked) Unwrap() error { return c.cause }
 
-// connect signs the bot in and starts its updates: Telegram posts them to the webhook address when the profile sets a webhook address, and
-// the bot asks for them otherwise
+// connect authenticates the Telegram bot and starts either webhook serving or long polling.
 func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (gateway.Connection, error) {
 	token := strings.TrimSpace(link.Config.GetString(telegramconfig.Token))
 	base, files := addresses(link.Config.GetString(telegramconfig.BaseURL), link.Config.GetString(telegramconfig.FileURL), token)
 	own := telegrams(base)
 	discover := link.Config.GetBool(telegramconfig.Discover)
-	// The Telegram proxy and the other addresses for Telegram's own Bot API come from reach, which the webhook calls use too
+	// Reuse the Telegram proxy and fallback IP routes across both API calls and webhooks.
 	env, ways := reach(link.Config, link.Env(), base, link.Log())
 	b := &bot{link: link, base: base, files: files, token: token, client: caller(env, ways), local: !own, speech: sounds,
 		held: map[string]*held{}, joined: map[string]string{}, opened: map[string]opening{}, reminded: map[string]time.Time{},
@@ -459,9 +414,9 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	id, err := b.who(ctx)
 	if err != nil {
 		if refused, ok := errors.AsType[*failure](err); ok && (refused.Code == http.StatusUnauthorized || refused.Code == http.StatusNotFound) {
-			return nil, errors.New("Telegram does not know the bot's token. Copy it again from @BotFather into Token in /settings telegram.")
+			return nil, errors.New("Telegram rejected the bot token. Copy it again from @BotFather into Token in /settings telegram.")
 		}
-		// Telegram's own address did not answer at all, so the row offers to look its addresses up
+		// Offer DNS-over-HTTPS fallback discovery when api.telegram.org is unreachable.
 		if _, answered := errors.AsType[*failure](err); !answered && own && !discover && ctx.Err() == nil {
 			link.Offers(gateway.Remedy{Key: telegramconfig.Discover, State: "Can't reach Telegram",
 				Ask: "Telegram does not answer from this network. Ask Google and Cloudflare for its addresses, and connect again?"})
@@ -479,7 +434,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 		}
 		close(b.done)
 	} else {
-		// Telegram answers update requests only while the bot has no webhook
+		// Polling requires clearing any previously registered webhook.
 		if err := b.call(ctx, "deleteWebhook", map[string]any{"drop_pending_updates": drop}, nil); err != nil {
 			stop()
 			return nil, later(err)
@@ -487,13 +442,13 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 		go b.poll(running)
 	}
 	go b.refresh(running)
-	// The bot makes the topics that the settings list while updates come in, because Telegram may take a while to make each topic
+	// Create configured topics asynchronously because topic creation can be slow.
 	go b.keepTopics(running)
 	b.status(ctx, true)
 	return b, nil
 }
 
-// status sets the bot's short description to say whether icebath runs, when the settings ask for it
+// status updates the bot's short description to indicate online/offline state when enabled.
 func (b *bot) status(ctx context.Context, online bool) {
 	cfg := b.link.Config
 	if !cfg.GetBool(telegramconfig.Status) {
@@ -503,14 +458,14 @@ func (b *bot) status(ctx context.Context, online bool) {
 	if online {
 		said = cfg.GetString(telegramconfig.StatusOnline)
 	}
-	// Telegram limits the short description to 120 characters and it can't be split, so a longer status text is cut to fit
+	// Truncate to Telegram's 120-character short description limit.
 	if err := b.call(ctx, "setMyShortDescription", map[string]any{"short_description": strs.Fit(strs.Line(said), shortDescription, "...")},
 		nil); err != nil {
-		b.link.Log().Debug().Err(err).Msg("Telegram did not take the status of the bot")
+		b.link.Log().Debug().Err(err).Msg("Failed to update bot short description")
 	}
 }
 
-// who asks Telegram who the bot is, keeps its handle, its name and whether it has topics in its direct chats, and returns its id
+// who queries getMe to refresh the bot's username, display name, and direct-chat topic capability.
 func (b *bot) who(ctx context.Context) (int64, error) {
 	var me struct {
 		ID        int64  `json:"id"`
@@ -527,7 +482,7 @@ func (b *bot) who(ctx context.Context) (int64, error) {
 	return me.ID, nil
 }
 
-// refresh asks Telegram who the bot is every few minutes until the connection ends, so the bot learns a handle that BotFather changed
+// refresh periodically polls getMe so username changes made in @BotFather are picked up.
 func (b *bot) refresh(ctx context.Context) {
 	tick := time.NewTicker(refreshEvery)
 	defer tick.Stop()
@@ -538,27 +493,24 @@ func (b *bot) refresh(ctx context.Context) {
 		case <-tick.C:
 		}
 		if _, err := b.who(ctx); err != nil && ctx.Err() == nil {
-			b.link.Log().Debug().Err(err).Msg("Telegram did not say who the bot is")
+			b.link.Log().Debug().Err(err).Msg("Failed to refresh bot profile")
 		}
 	}
 }
 
-// handle returns the bot's handle, which people write after an at sign
+// handle returns the bot's current Telegram username without a leading '@'.
 func (b *bot) handle() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.username
 }
 
-// offsetPath returns the profile file that keeps the offset after the last update the bot took, so an update that Telegram sends again
-// after a restart is not answered twice. The file name has the bot id, so a profile that gets another bot starts over
+// offsetPath returns the file storing the last processed update offset for this bot ID.
 func (b *bot) offsetPath() string {
 	return filepath.Join(b.link.Folder(), "offset-"+strconv.FormatInt(b.id, 10))
 }
 
-// poll asks Telegram for updates until the connection ends, and Telegram keeps each request open until updates arrive. After a failure the
-// bot waits before it asks again, longer after each failure in a row. A token that Telegram revoked or another program that asks with
-// the same token ends the connection. The saved offset is used again unless it is older than offsetFor
+// poll long-polls Telegram getUpdates until ctx is canceled or the token is revoked or conflicted.
 func (b *bot) poll(ctx context.Context) {
 	defer close(b.done)
 	var offset int64
@@ -581,16 +533,16 @@ func (b *bot) poll(ctx context.Context) {
 			if refused, ok := errors.AsType[*failure](err); ok {
 				switch refused.Code {
 				case http.StatusUnauthorized:
-					b.link.Lost(errors.New("Telegram took the bot's token away. Copy a new one from @BotFather into Token in /settings telegram."))
+					b.link.Lost(errors.New("Telegram revoked the bot token. Copy a new token from @BotFather into Token in /settings telegram."))
 					return
 				case http.StatusConflict:
-					b.link.Lost(errors.New("Another program asks Telegram for this bot's messages. Stop it, or give this profile its own bot."))
+					b.link.Lost(errors.New("Another client is already polling Telegram for this bot token. Stop it or configure a separate bot token."))
 					return
 				}
 			}
 			failed++
-			b.link.Log().Warn().Err(err).Msg("Telegram could not be asked for messages")
-			// When Telegram asks for a longer wait than the backoff, the bot waits that long
+			b.link.Log().Warn().Err(err).Msg("Failed to poll Telegram updates")
+			// Honor Telegram's retry_after when it exceeds exponential backoff.
 			wait := wire.Backoff(failed, time.Minute)
 			if refused, ok := errors.AsType[*failure](err); ok && refused.Code == http.StatusTooManyRequests {
 				wait = max(wait, time.Duration(refused.RetryAfter)*time.Second)
@@ -613,9 +565,7 @@ func (b *bot) poll(ctx context.Context) {
 	}
 }
 
-// hooked asks Telegram to post the bot's updates to the hook address and serves them at the listen address that the settings give. Every
-// post carries a secret, which is the profile secret or a random secret, so nobody else can post as Telegram. With drop, Telegram drops
-// the updates that wait for the bot
+// hooked starts the local webhook listener and registers the webhook URL and secret token with Telegram.
 func (b *bot) hooked(ctx context.Context, hook string, drop bool) error {
 	b.secret, b.hooks = strs.Filled(b.link.Config.GetString(telegramconfig.WebhookSecret), strs.Random(16)), true
 	path := "/"
@@ -632,38 +582,37 @@ func (b *bot) hooked(ctx context.Context, hook string, drop bool) error {
 	return b.call(ctx, "setWebhook", params, nil)
 }
 
-// Posted accepts one Telegram post, which must have the secret. A bot that asks Telegram for its messages does not accept posts
+// Posted handles an incoming Telegram webhook update after verifying the secret token header.
 func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	if !b.hooks {
-		http.Error(w, "This bot asks Telegram for its messages and does not accept posts.", http.StatusNotFound)
+		http.Error(w, "This bot uses long polling and does not accept webhook requests.", http.StatusNotFound)
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "Telegram posts here.", http.StatusMethodNotAllowed)
+		http.Error(w, "Method not allowed.", http.StatusMethodNotAllowed)
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Telegram-Bot-Api-Secret-Token")), []byte(b.secret)) != 1 {
-		http.Error(w, "The secret is wrong.", http.StatusForbidden)
+		http.Error(w, "Invalid webhook secret.", http.StatusForbidden)
 		return
 	}
 	var u update
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&u); err != nil {
-		http.Error(w, "That is not a Telegram update.", http.StatusBadRequest)
+		http.Error(w, "Invalid Telegram update payload.", http.StatusBadRequest)
 		return
 	}
 	b.took(u)
 	w.WriteHeader(http.StatusOK)
 }
 
-// Identity returns who the bot is on Telegram
+// Identity returns the bot's Telegram identity.
 func (b *bot) Identity() gateway.Person {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return gateway.Person{ID: strconv.FormatInt(b.id, 10), Name: b.name, Aliases: []string{"@" + b.username}, Bot: true}
 }
 
-// Close first passes on the messages held back for more parts, because the saved offset counts them as taken, and then ends the update
-// requests. A webhook stays set, so updates wait at Telegram until the bot connects again
+// Close flushes pending batched messages, updates offline status, and stops polling while leaving webhooks registered.
 func (b *bot) Close() error {
 	b.flush()
 	leaving, cancel := context.WithTimeout(context.WithoutCancel(b.link.Context()), 5*time.Second)

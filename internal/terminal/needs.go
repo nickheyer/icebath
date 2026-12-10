@@ -13,17 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Generated media goes to remote sandboxes while it is this recent
+// Maximum age for generated media synced to remote sandboxes.
 const generatedRecent = 24 * time.Hour
 
-// Folders a sandbox's copy of a skill folder leaves out: version control, environments, caches and icebath's own bookkeeping
+// Directories excluded when copying skill directories into sandboxes.
 var uncopied = map[string]bool{
 	".git": true, ".github": true, ".hub": true, ".archive": true, ".curator_backups": true, ".locks": true, ".icebath-dist": true,
 	".venv": true, "venv": true, "node_modules": true, "site-packages": true, "__pycache__": true, ".tox": true, ".nox": true,
 	".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".restore-backups": true,
 }
 
-// Sessions the environment serves: those it was held for, and the one it was made for
+// sessions returns all session IDs associated with the environment.
 func (s *Spec) sessions() []string {
 	sessions := s.Terminal.Sessions(s.Key)
 	if s.Session != "" && !slices.Contains(sessions, s.Session) {
@@ -32,9 +32,7 @@ func (s *Spec) sessions() []string {
 	return sessions
 }
 
-// What the skills of the sessions the environment serves need of it: the skill folders of the profile and of the project the session
-// works in, and the credential files and the values of the variables the skills those sessions loaded need, credentials icebath itself
-// manages refused
+// Skills collects skill directories, credential files, and filtered environment variables required by the environment's sessions.
 func (s *Spec) Skills(skillset *skills.Registry) (Skills, map[string]string) {
 	scope := skillset.Scope(s.Config, s.Folder)
 	external, shown := scope.ExternalWritten()
@@ -46,7 +44,7 @@ func (s *Spec) Skills(skillset *skills.Registry) (Skills, map[string]string) {
 	return needs, s.variables(skillset)
 }
 
-// Values of the variables the skills the environment's sessions loaded need, credentials icebath itself manages refused
+// variables returns merged skill environment variables with managed secrets excluded.
 func (s *Spec) variables(skillset *skills.Registry) map[string]string {
 	values := map[string]string{}
 	for _, session := range s.sessions() {
@@ -56,15 +54,12 @@ func (s *Spec) variables(skillset *skills.Registry) map[string]string {
 	return s.Terminal.skillValues(s.Config, values)
 }
 
-// Environment of a command the environment runs on this machine: the host's child environment from the profile's own with the toolchain
-// of the client of the session it was made for in place of its own, the variables the skills of its sessions need passed through
+// ChildEnv builds the host command environment using the session client's toolchain and skill-requested variables.
 func (s *Spec) ChildEnv(skillset *skills.Registry) map[string]string {
 	return s.Terminal.childEnv(s.Config, s.Terminal.Client(s.Config, s.Session).Toolchain(s.Config.Environ()), nil, s.variables(skillset))
 }
 
-// Every file a remote backend keeps a copy of in its sandbox under base, its profile folder there: the credential files Handed names,
-// which go up but never come back, then the files of the folders it names one by one, a skill folder's without the folders a copy leaves
-// out, generated media only while recent, links inside them never
+// SyncFiles enumerates local files to sync under base in a remote sandbox, skipping excluded skill subdirs and stale generated media.
 func SyncFiles(cfg *config.Config, base string, needs Skills) []SyncFile {
 	base = strings.TrimRight(base, "/")
 	files, folders := Handed(cfg, base, needs)
@@ -100,13 +95,13 @@ func SyncFiles(cfg *config.Config, base string, needs Skills) []SyncFile {
 	return out
 }
 
-// Environment that keeps copies of the profile's files in its sandbox. One that does says so by having this too
+// Syncer is implemented by environments that sync profile files into a sandbox.
 type Syncer interface {
-	// Pushes the host files that changed into the sandbox now, however recently it last did
+	// SyncFiles immediately pushes modified host files into the sandbox.
 	SyncFiles()
 }
 
-// Brings the copies every kept environment of the profile holds up to date, before a path into them is handed out
+// push invokes SyncFiles on all cached environments for cfg's profile.
 func (t *Terminal) push(cfg *config.Config) {
 	t.mu.Lock()
 	var syncers []Syncer

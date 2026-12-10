@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Age past which a lock or a temp file git writes is taken as left by a git that died: a healthy fetch is done in minutes
+// StaleAge is the age threshold after which git locks and temp files are treated as abandoned.
 const StaleAge = 10 * time.Minute
 
-// Index locks of the object store a killed git leaves, each failing every later write of its file
+// objectLocks lists lock files that block subsequent git object-store writes if left behind.
 var objectLocks = []string{
 	"objects/info/commit-graph.lock",
 	"objects/info/commit-graphs/commit-graph-chain.lock",
@@ -30,13 +30,13 @@ var objectLocks = []string{
 	"objects/pack/multi-pack-index.d/multi-pack-index-chain.lock",
 }
 
-// Temp files git writes in objects/pack and renames away once a write succeeds
+// tempPacks lists temporary pack file prefixes written in objects/pack.
 var tempPacks = []string{"tmp_pack_", "tmp_idx_", "tmp_rev_", "tmp_mtimes_", ".tmp-"}
 
-// Temp a split commit graph write killed before its rename leaves in objects/info/commit-graphs
+// tempGraph is the prefix for temporary split commit-graph files.
 const tempGraph = "tmp_graph_"
 
-// Whether a process name is git or one of its helpers, such as git-remote-https
+// program reports whether name refers to git or a git helper binary.
 func program(name string) bool {
 	name = strings.TrimSpace(name)
 	if i := strings.LastIndexAny(name, `\/`); i >= 0 {
@@ -46,7 +46,7 @@ func program(name string) bool {
 	return name == "git" || strings.HasPrefix(name, "git-")
 }
 
-// Whether any git may be running on this machine, true whenever the look cannot tell
+// Running reports whether any git process appears active on the system (defaulting to true if detection fails).
 func Running() bool {
 	switch runtime.GOOS {
 	case "linux", "android":
@@ -90,7 +90,7 @@ func Running() bool {
 	return true
 }
 
-// Removes the files the candidates name that are older than the age, skipping all of them while any git runs. The paths removed
+// sweep removes candidate files older than age when no git process is running, returning the removed paths.
 func sweep(dir string, age time.Duration, skip string, candidates func() []string) []string {
 	if !fsx.IsDir(dir) {
 		return nil
@@ -105,7 +105,7 @@ func sweep(dir string, age time.Duration, skip string, candidates func() []strin
 		info, err := os.Stat(path)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
-				log.Warn().Err(err).Msg("Could not clear " + path + " (skipping)")
+				log.Warn().Err(err).Msg("Failed to remove stale git file " + path)
 			}
 			continue
 		}
@@ -116,7 +116,7 @@ func sweep(dir string, age time.Duration, skip string, candidates func() []strin
 			os.Chmod(path, 0o666)
 		}
 		if err := os.Remove(path); err != nil {
-			log.Warn().Err(err).Msg("Could not clear " + path + " (skipping)")
+			log.Warn().Err(err).Msg("Failed to remove stale git file " + path)
 			continue
 		}
 		removed = append(removed, path)
@@ -125,7 +125,7 @@ func sweep(dir string, age time.Duration, skip string, candidates func() []strin
 	return removed
 }
 
-// Pack folder of a checkout or of a bare repository
+// packDir returns the objects/pack directory for a working tree or bare repository.
 func packDir(repo string) string {
 	if fsx.IsDir(filepath.Join(repo, ".git")) {
 		return filepath.Join(repo, ".git", "objects", "pack")
@@ -133,8 +133,7 @@ func packDir(repo string) string {
 	return filepath.Join(repo, "objects", "pack")
 }
 
-// Removes the temp packs of aborted transfers and the temps of killed commit graph writes, older than the age, of a checkout or a bare
-// repository while no git runs. The paths removed
+// SweepTemp removes temporary pack and commit-graph files older than age when no git process is running.
 func SweepTemp(repo string, age time.Duration) []string {
 	packs := packDir(repo)
 	graphs := filepath.Join(filepath.Dir(packs), "info", "commit-graphs")
@@ -155,7 +154,7 @@ func SweepTemp(repo string, age time.Duration) []string {
 	})
 }
 
-// Removes the stale index locks of the object store under a git folder while no git runs. The paths removed
+// SweepObjectLocks removes stale object-store lock files under gitDir when no git process is running.
 func SweepObjectLocks(gitDir string) []string {
 	return sweep(gitDir, StaleAge, "git process running, skipping stale-lock sweep", func() []string {
 		paths := make([]string, len(objectLocks))
@@ -166,8 +165,7 @@ func SweepObjectLocks(gitDir string) []string {
 	})
 }
 
-// Gives every pack of a partial clone without a promisor marker one, so git fetches the objects it lacks rather than failing. How many
-// were marked
+// MarkPromisor creates missing .promisor marker files for partial-clone packs and returns the count created.
 func MarkPromisor(repo string) int {
 	packs, _ := filepath.Glob(filepath.Join(packDir(repo), "pack-*.pack"))
 	marked := 0

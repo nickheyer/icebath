@@ -18,15 +18,14 @@ func Register(host *status.Status, sk *skills.Skills) {
 	host.Register(report{skills: sk})
 }
 
-// The skills of the profile: how many the agent can load in the brief report. How many are turned off and where they come from in the
-// full one
+// Sections returns skill counts and pending approval change status for the profile.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	scope := r.skills.Scope(ask.Config, "")
 	loadable := scope.Loadable(false)
 	every := scope.Loadable(true)
-	row := status.Row{Label: "Skills", Value: strs.Count(len(loadable), "skill") + " the agent can load"}
+	row := status.Row{Label: "Skills", Value: strs.Count(len(loadable), "skill") + " loadable"}
 	if off := len(every) - len(loadable); off > 0 {
-		row.Value += ", " + strs.Number(float64(off)) + " turned off"
+		row.Value += ", " + strs.Number(float64(off)) + " disabled"
 	}
 	rows := []status.Row{row}
 	if held := waiting(scope.Home()); held != nil {
@@ -35,7 +34,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Extensions, Rows: rows}}
 	}
-	// Skills of each folder they were found in, in the order the folders were met
+	// Group loadable skill counts by root directory in discovery order.
 	var roots []string
 	counts := map[string]int{}
 	for _, entry := range loadable {
@@ -50,18 +49,18 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Extensions, Rows: rows}}
 }
 
-// The row of the changes to skills and to the agent's notes held for approval, nil while none waits
+// waiting builds a status row for pending skill and agent note changes, or nil if none exist.
 func waiting(home string) *status.Row {
 	var parts []string
 	var notes []string
-	for _, queue := range []struct{ subsystem, of string }{{pending.Skills, "to skills"}, {pending.Memory, "to the agent's notes"}} {
+	for _, queue := range []struct{ subsystem, of string }{{pending.Skills, "to skills"}, {pending.Memory, "to agent notes"}} {
 		records, unreadable, err := pending.Of(home, queue.subsystem).List()
 		if err != nil {
-			notes = append(notes, "The changes "+queue.of+" held for approval can't be read: "+strs.Sentence(err.Error()))
+			notes = append(notes, "Pending changes "+queue.of+" could not be read: "+strs.Sentence(err.Error()))
 			continue
 		}
 		if unreadable > 0 {
-			notes = append(notes, strs.Count(unreadable, "file")+" of the changes "+queue.of+" held for approval can't be read.")
+			notes = append(notes, strs.Count(unreadable, "unreadable file")+" in pending changes "+queue.of+".")
 		}
 		if len(records) > 0 {
 			parts = append(parts, strs.Count(len(records), "change")+" "+queue.of)

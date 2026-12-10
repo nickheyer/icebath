@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The verbose listing gives each model's window, features, sampling parameters and quantization.
+// Read extracts context window, features, sampling parameters, and quantization from a verbose listing.
 func TestReadVerboseListing(t *testing.T) {
 	var reply struct {
 		Data []any `json:"data"`
@@ -35,12 +35,12 @@ func TestReadVerboseListing(t *testing.T) {
 	}
 }
 
-// Nebius's own endpoint is listed verbosely, any other address at its models path.
+// target uses the verbose models URL for the default endpoint and appends /models for custom URLs.
 func TestTarget(t *testing.T) {
 	if got := target(""); got != nebiustokenfactoryconfig.ModelsURL {
-		t.Fatalf("target of the default = %q", got)
+		t.Fatalf("default target = %q", got)
 	}
 	if got := target("https://proxy.example.test/v1/"); got != "https://proxy.example.test/v1/models" {
-		t.Fatalf("target of a proxy = %q", got)
+		t.Fatalf("proxy target = %q", got)
 	}
 }

@@ -17,17 +17,17 @@ const (
 	name  = "parallel"
 	title = "Parallel"
 	site  = "https://parallel.ai"
-	// keyEnv is the key's environment variable, which failures mention
+	// keyEnv is the environment variable name included in setup and error messages.
 	keyEnv     = "PARALLEL_API_KEY"
 	missingKey = keyEnv + " environment variable not set. Get your API key at " + site
-	// maxResults is the API's result limit for a search
+	// maxResults is the maximum number of results requested in a search.
 	maxResults = 20
 )
 
 type backends struct {
-	// transports has the API transports by their source profile transport, kept between calls
+	// transports caches HTTP transports keyed by base config transport.
 	transports *sync.Map
-	// session is the free plan's rate limit correlation id, new for each run and never saved
+	// session is a per-process correlation ID sent on free-tier MCP requests.
 	session string
 }
 
@@ -39,7 +39,7 @@ func (b backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:     name,
 		Title:    title,
-		About:    "Search tuned for agents, and page reading, free with limits",
+		About:    "Agent-tuned search and page extraction, free with rate limits",
 		Settings: []string{parallelconfig.APIKey, parallelconfig.BaseURL, parallelconfig.SearchMode, parallelconfig.Headers},
 		Plans: []web.Plan{
 			{
@@ -51,7 +51,7 @@ func (b backends) Backends(*config.Config) []web.Backend {
 			{
 				Title:  "Paid plan",
 				Badge:  "paid",
-				About:  "Your API key, with no slowdowns",
+				About:  "Use your API key for higher rate limits",
 				Tier:   webconfig.Paid,
 				Key:    parallelconfig.APIKey,
 				Prompt: "Parallel API key",
@@ -74,7 +74,7 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(parallelconfig.APIKey))
 }
 
-// mode returns the set search mode, or agentic when the setting is empty or unknown to the API.
+// mode returns the configured Parallel search mode, defaulting to agentic.
 func mode(cfg *config.Config) string {
 	switch mode := strings.ToLower(strings.TrimSpace(cfg.GetString(parallelconfig.SearchMode))); mode {
 	case parallelconfig.Agentic, parallelconfig.OneShot, parallelconfig.Fast:
@@ -95,7 +95,7 @@ type extractRequest struct {
 	FullContent bool     `json:"full_content"`
 }
 
-// Search with the query as both the objective and the one query, its results with their excerpts
+// search queries Parallel's /v1beta/search endpoint.
 func (b backends) search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	token := key(cfg)
 	if token == "" {
@@ -113,7 +113,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 	return web.Found(hits), nil
 }
 
-// found returns a search answer's hits in the SDK model format.
+// found decodes a Parallel search response into web.Hit results.
 func found(body []byte) ([]web.Hit, error) {
 	var answer struct {
 		Results json.RawMessage `json:"results"`
@@ -142,7 +142,7 @@ func found(body []byte) ([]web.Hit, error) {
 	return hits, nil
 }
 
-// extract returns each page's full content, or its excerpts without full content, then the pages that Parallel could not read, from its errors.
+// extract fetches page content for urls via /v1beta/extract and appends per-URL errors.
 func (b backends) extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	token := key(cfg)
 	if token == "" {
@@ -159,7 +159,7 @@ func (b backends) extract(ctx context.Context, cfg *config.Config, urls []string
 	return pages, nil
 }
 
-// read returns an extract answer's pages in the SDK model format.
+// read decodes a Parallel extract response into web.Page entries.
 func read(body []byte) ([]*web.Page, error) {
 	var answer struct {
 		Results json.RawMessage `json:"results"`

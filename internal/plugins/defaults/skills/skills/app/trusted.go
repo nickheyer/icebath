@@ -15,8 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// trusted opens the trusted projects list. Each trusted folder has its own skills, and enter stops trusting the folder after a question.
-// One row asks for a folder to trust, and another row trusts the session project while that project is not trusted
+// trusted opens the Trusted Projects subpage to add or remove project skill directories.
 func (s *screen) trusted() tea.Cmd {
 	t := s.kit.Env.Theme
 	folders := func() []string { return s.state.GetTrusted() }
@@ -28,7 +27,7 @@ func (s *screen) trusted() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"Project folders with skills that load for sessions working in them."}
+			return []string{"Project directories with local skills loaded for matching sessions."}
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -45,9 +44,9 @@ func (s *screen) trusted() tea.Cmd {
 		Detail: func(i int) []string {
 			switch n := len(folders()); {
 			case i < n:
-				return []string{"Its skills load from its " + strs.And(skills.ProjectSkillDirs()) + " folders."}
+				return []string{"Loads skills from " + strs.And(skills.ProjectSkillDirs()) + "."}
 			case i == n:
-				return []string{"One of your project folders, such as ~/code/project."}
+				return []string{"Add a project directory, such as ~/code/project."}
 			}
 			if a := s.trustThis(); a != nil {
 				return []string{a.about}
@@ -93,14 +92,12 @@ func (s *screen) trusted() tea.Cmd {
 	return s.hub.Push(list)
 }
 
-// addFolder asks for a project folder to trust, with tab completion, then trusts the folder and selects it on the list. The server resolves
-// the folder on its own computer and against its own home folder, so the selected row is the row that the server added, regardless of the
-// resolved path
+// addFolder prompts for a project directory, trusts it, and selects the newly added entry.
 func (s *screen) addFolder(list *cards.List) tea.Cmd {
 	field := cards.Field{Label: "Folder", Path: cards.PathFolder, Check: func(typed string) string {
-		// A folder named through a variable, such as ${PROJECTS}/web, is kept as written and found by the server
+		// Preserve paths referencing environment variables (such as ${PROJECTS}/web) for server-side expansion.
 		if strings.TrimSpace(typed) != "" && !config.Referencing(typed) && !absolute(typed) {
-			return "Enter the folder's full path, starting with / or ~, such as ~/code/project."
+			return "Enter a full path starting with / or ~, such as ~/code/project."
 		}
 		return ""
 	}}
@@ -112,12 +109,12 @@ func (s *screen) addFolder(list *cards.List) tea.Cmd {
 	})
 }
 
-// untrusting is the question asked before the trusted folder stops giving its own skills
+// untrusting builds the confirmation prompt before untrusting a project directory.
 func untrusting(folder string) cards.Question {
-	return cards.Question{Text: "Stop trusting " + plain(folder) + "? Its own skills no longer load.", Verb: "Stop trusting"}
+	return cards.Question{Text: "Stop trusting " + plain(folder) + "? Its local skills will no longer load.", Verb: "Stop trusting"}
 }
 
-// Stops trusting a folder after the question
+// Prompts to untrust a project directory.
 func (s *screen) untrust(l *cards.List, folder string) tea.Cmd {
 	l.Confirm(untrusting(folder), func() tea.Cmd { return s.trust(folder, true, nil) })
 	return nil

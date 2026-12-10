@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A folder whose name holds the characters a URI gives a meaning of its own: ?, # and an escape, with ? left out on Windows, which allows
-// no ? in a name
+// oddFolder creates a directory with URI-reserved characters (?, #, and %20) in its name.
 func oddFolder(t *testing.T) string {
 	t.Helper()
 	name := "a#b%20c"
@@ -26,8 +25,7 @@ func oddFolder(t *testing.T) string {
 	return dir
 }
 
-// A store of the bots on settings kept in a folder of such a name, its file opened, made and readied, then closed. The folder of the
-// settings
+// oddStore initializes and closes a bots store inside an oddFolder directory.
 func oddStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	dir := oddFolder(t)
@@ -43,8 +41,7 @@ func oddStore(t *testing.T) (*Store, string) {
 	return s, dir
 }
 
-// The file of the bots in a folder of such a name is made and readied where it is, and SQLite makes no file cut short at the first of those
-// characters
+// Verify that the bots store opens and initializes databases in paths containing URI-special characters.
 func TestTheStoreOpensItsFileInAFolderOfAnyName(t *testing.T) {
 	s, dir := oddStore(t)
 	uri, err := sqlitex.URI(s.Path(), "mode=ro")
@@ -59,12 +56,12 @@ func TestTheStoreOpensItsFileInAFolderOfAnyName(t *testing.T) {
 	var id int64
 	var icebath string
 	if err := db.QueryRow("PRAGMA application_id").Scan(&id); err != nil || id != application {
-		t.Fatalf("the file %s has the application id %d, %v; want the bots' %d", s.Path(), id, err, application)
+		t.Fatalf("database %s has application_id %d (err %v), want %d", s.Path(), id, err, application)
 	}
 	if err := db.QueryRow(`SELECT value FROM meta WHERE name = 'icebath'`).Scan(&icebath); err != nil || icebath == "" {
-		t.Fatalf("the file %s keeps no id of this icebath: %q, %v", s.Path(), icebath, err)
+		t.Fatalf("database %s missing icebath instance ID: %q (err %v)", s.Path(), icebath, err)
 	}
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), "a")); err == nil {
-		t.Fatal("SQLite made a file named as the folder cut short at #")
+		t.Fatal("SQLite created a truncated file before # in the path")
 	}
 }

@@ -13,7 +13,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// walked returns every file under root, relative to root with forward slashes
+// walked returns all file paths under root as slash-separated relative paths.
 func walked(t *testing.T, root string) []string {
 	t.Helper()
 	var found []string
@@ -31,7 +31,7 @@ func walked(t *testing.T, root string) []string {
 	return found
 }
 
-// keptTexts returns the text of each message that the set-aside file at path keeps, in file order
+// keptTexts reads message Text fields from a JSONL file in order.
 func keptTexts(t *testing.T, path string) []string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -42,15 +42,14 @@ func keptTexts(t *testing.T, path string) []string {
 	for line := range strings.SplitSeq(strings.TrimSuffix(string(data), "\n"), "\n") {
 		var message sessionsv1.Message
 		if err := protojson.Unmarshal([]byte(line), &message); err != nil {
-			t.Fatalf("%s has the line %q: %v", path, line, err)
+			t.Fatalf("%s invalid JSON line %q: %v", path, line, err)
 		}
 		texts = append(texts, message.GetText())
 	}
 	return texts
 }
 
-// TestDivertRefusesIDsOutsideItsFolder checks that an id with a separator or a parent step makes Divert refuse before it writes
-// anything, so no file lands outside the set-aside folder and no folder is made.
+// TestDivertRefusesIDsOutsideItsFolder verifies Divert rejects path-traversal IDs before creating directories or files.
 func TestDivertRefusesIDsOutsideItsFolder(t *testing.T) {
 	separator := string(filepath.Separator)
 	for _, id := range []string{"../x", "../../escaped", "a/b", "/rooted", ".." + separator + "x", "a" + separator + "b",
@@ -58,19 +57,18 @@ func TestDivertRefusesIDsOutsideItsFolder(t *testing.T) {
 		root := t.TempDir()
 		path, err := Divert(filepath.Join(root, "home"), id, &sessionsv1.Message{Text: "kept"})
 		if err == nil || path != "" {
-			t.Errorf("Divert(%q) gives %q and %v, want a refusal", id, path, err)
+			t.Errorf("Divert(%q) = (%q, %v), want error", id, path, err)
 		}
 		if got := walked(t, root); len(got) != 0 {
-			t.Errorf("Divert(%q) wrote %v", id, got)
+			t.Errorf("Divert(%q) created %v", id, got)
 		}
 		if name, ok := (Filename{After: ".jsonl"}).For(strings.TrimSpace(id)); ok {
-			t.Errorf("the set-aside file for %q is %q, which is not refused", id, name)
+			t.Errorf("Filename.For(%q) accepted unsafe name %q", id, name)
 		}
 	}
 }
 
-// TestDivertKeepsMessages checks the file that Divert appends to for each id it accepts: the file the delete step removes, one JSON
-// line for each message, and every later call appending to it.
+// TestDivertKeepsMessages verifies Divert appends messages as JSON lines and ignores empty IDs or empty slices.
 func TestDivertKeepsMessages(t *testing.T) {
 	for _, id := range []string{"s1", "20261208_120000_abcdef", " padded ", "..", "a..b", "api-0123456789abcdef"} {
 		dir := t.TempDir()
@@ -78,19 +76,19 @@ func TestDivertKeepsMessages(t *testing.T) {
 		want := filepath.Join(dir, "set-aside", trimmed+".jsonl")
 		path, err := Divert(dir, id, &sessionsv1.Message{Text: "first"}, &sessionsv1.Message{Text: "second"})
 		if err != nil || path != want {
-			t.Fatalf("Divert(%q) gives %q and %v, want %q", id, path, err, want)
+			t.Fatalf("Divert(%q) = (%q, %v), want %q", id, path, err, want)
 		}
 		if again, err := Divert(dir, id, &sessionsv1.Message{Text: "third"}); err != nil || again != want {
-			t.Fatalf("Divert(%q) again gives %q and %v, want %q", id, again, err, want)
+			t.Fatalf("second Divert(%q) = (%q, %v), want %q", id, again, err, want)
 		}
 		if got := keptTexts(t, path); !slices.Equal(got, []string{"first", "second", "third"}) {
-			t.Errorf("the set-aside file for %q keeps %q", id, got)
+			t.Errorf("keptTexts(%q) = %q, want [first second third]", id, got)
 		}
 		if got := setAsideIn(dir).Paths(trimmed); !slices.Equal(got, []string{want}) {
-			t.Errorf("the set-aside layout lists %v for %q, want %q", got, id, want)
+			t.Errorf("setAsideIn.Paths(%q) = %v, want [%q]", id, got, want)
 		}
 		if got := walked(t, dir); !slices.Equal(got, []string{"set-aside/" + trimmed + ".jsonl"}) {
-			t.Errorf("Divert(%q) wrote %v", id, got)
+			t.Errorf("Divert(%q) created %v", id, got)
 		}
 	}
 	for _, c := range []struct {
@@ -99,15 +97,15 @@ func TestDivertKeepsMessages(t *testing.T) {
 	}{{"", []*sessionsv1.Message{{Text: "kept"}}}, {"   ", []*sessionsv1.Message{{Text: "kept"}}}, {"s1", nil}} {
 		dir := t.TempDir()
 		if path, err := Divert(dir, c.id, c.messages...); path != "" || err != nil {
-			t.Errorf("Divert(%q) with %d messages gives %q and %v, want nothing", c.id, len(c.messages), path, err)
+			t.Errorf("Divert(%q, %d msgs) = (%q, %v), want empty", c.id, len(c.messages), path, err)
 		}
 		if got := walked(t, dir); len(got) != 0 {
-			t.Errorf("Divert(%q) with %d messages wrote %v", c.id, len(c.messages), got)
+			t.Errorf("Divert(%q, %d msgs) created %v", c.id, len(c.messages), got)
 		}
 	}
 }
 
-// TestFilenameFor checks the file name written around a session id, and that an id leaving the folder is refused for every name.
+// TestFilenameFor verifies Filename.For formats valid IDs and rejects unsafe names.
 func TestFilenameFor(t *testing.T) {
 	cases := []struct {
 		name Filename
@@ -126,7 +124,7 @@ func TestFilenameFor(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got, ok := c.name.For(c.id); got != c.want || ok != c.ok {
-			t.Errorf("%+v.For(%q) = %q, %v, want %q, %v", c.name, c.id, got, ok, c.want, c.ok)
+			t.Errorf("%+v.For(%q) = (%q, %v), want (%q, %v)", c.name, c.id, got, ok, c.want, c.ok)
 		}
 	}
 }

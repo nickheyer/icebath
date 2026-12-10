@@ -17,12 +17,11 @@ func Register(registry *status.Registry, loops *server.Loops) {
 	registry.Register(report{loops: loops})
 }
 
-// The loops and heartbeats of the profile's sessions: how many at every depth, each with its session, how it stands, how often and when
-// next in the full report
+// Sections reports loop and heartbeat counts (brief) or per-session details (full) for the profile.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	entries, err := r.loops.List(ctx, ask.Config)
 	if err != nil {
-		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Loops", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Loops", Value: "Unavailable", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	if len(entries) == 0 {

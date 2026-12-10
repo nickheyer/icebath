@@ -1,4 +1,4 @@
-// Microsoft Edge's read aloud voices
+// Package service provides Microsoft Edge read-aloud text-to-speech.
 package service
 
 import (
@@ -22,12 +22,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// deadline is the time limit for an Edge synthesis.
+// deadline is the timeout for a single Edge synthesis request.
 const deadline = 60 * time.Second
 
-// These are the keys for voice facts that only this plugin reads.
+// Extra metadata keys stored on Edge voice rows.
 const (
-	// spelling is the voice's full service spelling, which a synthesis request uses.
+	// spelling is the full service voice identifier used in synthesis requests.
 	spelling = "name"
 	// status is GA, Preview or Deprecated.
 	status = "status"
@@ -50,8 +50,7 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// voices is the list of voices that Edge offers now, read through the profile's proxy. Each row has the short name for the setting, the
-// language, traits, full service spelling and release status.
+// voices fetches the Edge voice catalog and maps each entry to a speech.Row.
 func voices(client *edgetts.Client, job *speech.Job) speech.List {
 	return speech.List{Service: config.Name, Name: "voices", Read: func(ctx context.Context) ([]speech.Row, error) {
 		listed, err := client.Voices(ctx, job.Config.Getenv)
@@ -73,8 +72,7 @@ func voices(client *edgetts.Client, job *speech.Job) speech.List {
 	}}
 }
 
-// language returns the profile's language: its language setting, otherwise its speech recognition language, otherwise the computer's
-// language.
+// language returns the preferred language from profile settings, STT language, or system locale.
 func language(job *speech.Job) string {
 	for _, value := range []string{job.Text(languagesconfig.Use, ""), job.Text(speechconfig.Language, ""), languages.Told()} {
 		if code := lang.Normalize(value); code != "" && code != "c" && code != "posix" {
@@ -84,8 +82,7 @@ func language(job *speech.Job) string {
 	return ""
 }
 
-// fallback returns the voice for an empty Voice setting: the first generally available voice with the profile's language as its locale,
-// then the first with the profile's language, then the first generally available voice, in Edge's order.
+// fallback selects a default GA voice matching code by exact locale, then base language, then any GA voice.
 func fallback(rows []speech.Row, code string) (speech.Row, bool) {
 	available := func(row speech.Row) bool {
 		stated := listing.Text(row.Extra[status])
@@ -105,9 +102,8 @@ func fallback(rows []speech.Row, code string) (speech.Row, bool) {
 	return speech.Row{}, false
 }
 
-// voice returns the configured voice in the service's full spelling, which Edge's list gives for each short name. With an empty Voice
-// setting it is the first voice for the profile's language. A voice the list does not include is refused, and when the list can't be read
-// the voice is sent as written, for the service to judge.
+// voice resolves the configured voice (or picks a fallback when empty) to its full Edge voice identifier.
+// If the voice list cannot be fetched, the configured value is passed through directly.
 func voice(ctx context.Context, client *edgetts.Client, job *speech.Job) (string, error) {
 	chosen := job.Text(config.Voice, "")
 	rows, err := job.Rows(ctx, voices(client, job), false)
@@ -115,10 +111,10 @@ func voice(ctx context.Context, client *edgetts.Client, job *speech.Job) (string
 		row, ok := fallback(rows, language(job))
 		if !ok {
 			if err != nil {
-				return "", speech.Misconfigured(fmt.Sprintf("No Edge voice is set, and the Edge voice list could not be read: %v. Set Voice (%s).", err,
+				return "", speech.Misconfigured(fmt.Sprintf("No Edge voice is configured, and the voice list failed to load: %v. Set Voice (%s).", err,
 					config.Voice))
 			}
-			return "", speech.Misconfigured(fmt.Sprintf("No Edge voice is set, and Edge does not list any available voices. Set Voice (%s).", config.Voice))
+			return "", speech.Misconfigured(fmt.Sprintf("No Edge voice is configured, and no available Edge voices were returned. Set Voice (%s).", config.Voice))
 		}
 		chosen = row.ID
 	}
@@ -135,10 +131,10 @@ func voice(ctx context.Context, client *edgetts.Client, job *speech.Job) (string
 	if len(rows) == 0 {
 		return chosen, nil
 	}
-	return "", speech.Misconfigured(fmt.Sprintf("%s is not a valid Edge voice. Pick a voice from the Voice setting's list (%s).", chosen, config.Voice))
+	return "", speech.Misconfigured(fmt.Sprintf("%s is not a valid Edge voice. Choose a voice from the Voice list (%s).", chosen, config.Voice))
 }
 
-// Edge rate of a speed, a signed whole percentage
+// rate formats a speed multiplier as an Edge signed percentage string (e.g. +25%).
 func rate(speed float64) string {
 	return fmt.Sprintf("%+d%%", int(math.RoundToEven((speed-1.0)*100)))
 }
@@ -158,7 +154,7 @@ func synthesize(ctx context.Context, client *edgetts.Client, job *speech.Job, re
 	var audio bytes.Buffer
 	if err := client.Synthesize(bounded, job.Config.Getenv, request.Text, options, &audio); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return "", errors.New("Edge TTS did not finish within 60 seconds")
+			return "", errors.New("Edge TTS timed out after 60 seconds")
 		}
 		return "", err
 	}

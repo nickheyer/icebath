@@ -9,13 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Most notices kept at once. The oldest go first
+// noticesKept is the maximum number of notices retained in memory.
 const noticesKept = 200
 
-// How long a notice is kept
+// noticeLife is how long a notice is retained before expiration.
 const noticeLife = 24 * time.Hour
 
-// One notice, for one profile or for every profile when profile is empty
+// notice represents a single message targeting a profile or all profiles when profile is empty.
 type notice struct {
 	seq     uint64
 	profile string
@@ -23,20 +23,18 @@ type notice struct {
 	at      time.Time
 }
 
-// Notices stores notices per profile with a read mark per reader, so each window shows each notice once and a command never consumes a
-// window's notice
+// Notices stores per-profile notices with per-reader read cursors so CLI commands do not consume window notices.
 type Notices struct {
 	mu    sync.Mutex
 	next  uint64
 	kept  []notice
 	read  map[string]uint64
 	heard []func(profile string)
-	// What masks the secrets of a notice's profile, every profile's for one told to all, as a reader takes it. nil for nothing
+	// Optional secret-masking hook invoked when reading notices.
 	mask func(profile, text string) string
 }
 
-// Has every notice masked by mask as a reader takes it, as it leaves the process then: by the secrets of its profile, those of every
-// profile for one told to all. mask is called holding no lock
+// Masking sets a callback that masks secrets in notices for the given profile (or all profiles when empty). The callback runs outside the lock.
 func (n *Notices) Masking(mask func(profile, text string) string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -47,17 +45,15 @@ func newNotices() *Notices {
 	return &Notices{read: map[string]uint64{}}
 }
 
-// Adds a notice for the profile, or for every profile when it is empty. A duplicate still kept is skipped. A notice can quote what a
-// server or another program said, and every client shows it, a command on its terminal too, so it loses every escape sequence and
-// control character that could clear the screen, retitle the window or hide a line, and its Unicode TAG characters, which a terminal
-// shows as nothing and a model reads as text
+// Tell records a notice for profile, or all profiles if empty, stripping terminal escape sequences, control characters, and Unicode TAG characters.
+// Unread duplicates are ignored.
 func (n *Notices) Tell(profile, text string) {
 	text = strings.TrimSpace(term.StripTags(term.SanitizeDisplay(text)))
 	if text == "" {
 		return
 	}
 	n.mu.Lock()
-	// A repeat no reader has read yet is the same notice. One a reader read already is told again, as a new notice
+	// Skip duplicates that have not been read yet. Re-queue duplicates already seen by a reader.
 	if i := slices.IndexFunc(n.kept, func(k notice) bool { return k.profile == profile && k.text == text }); i >= 0 {
 		if !n.seen(n.kept[i]) {
 			n.mu.Unlock()
@@ -77,19 +73,19 @@ func (n *Notices) Tell(profile, text string) {
 	}
 }
 
-// Same as Tell, for features that take a teller with this method name
+// TellIn is an alias for Tell matching the notifier interface.
 func (n *Notices) TellIn(profile, text string) {
 	n.Tell(profile, text)
 }
 
-// Calls fn with the profile of each new notice
+// OnTell registers a callback invoked with the target profile whenever a notice is added.
 func (n *Notices) OnTell(fn func(profile string)) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.heard = append(n.heard, fn)
 }
 
-// Whether a reader read the notice already, n.mu held
+// seen reports whether any reader for k.profile has already read k. Callers must hold n.mu.
 func (n *Notices) seen(k notice) bool {
 	for key, mark := range n.read {
 		if mark >= k.seq && strings.HasSuffix(key, "\x00"+k.profile) {
@@ -99,8 +95,7 @@ func (n *Notices) seen(k notice) bool {
 	return false
 }
 
-// Unread notices of the profile and of every profile, oldest first, marked read for the reader. An empty reader, such as a command, marks
-// nothing
+// Read returns unread notices for profile and global notices in order, advancing the reader's cursor unless reader is empty.
 func (n *Notices) Read(profile, reader string) []string {
 	n.mu.Lock()
 	n.kept = slices.DeleteFunc(n.kept, func(k notice) bool { return time.Since(k.at) > noticeLife })

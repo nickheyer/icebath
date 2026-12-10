@@ -1,6 +1,4 @@
-// Chat apps the code of the extensions of a profile registers: each connects an account of the profile's on an app icebath has no
-// adapter of its own for, and is asked over and over what arrived there. The settings list them while they are read, so listing starts
-// nothing: the host of the chat apps starts the extensions of a profile as it connects the profile's apps
+// Package platforms registers chat platform adapters implemented by profile extensions.
 package platforms
 
 import (
@@ -34,38 +32,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the chat apps of extensions, as a call names it
+// kind identifies the ChatApp extension spec.
 var kind = extensions.KindOf(&protocolv1.ChatApp{})
 
-// How long one ask for what arrived may wait, and the shortest pause between two asks that brought nothing
+// pollLimit and pollPause configure long-poll timeout and minimum backoff for inbound chat events.
 const (
 	pollLimit = 2 * time.Minute
 	pollPause = 250 * time.Millisecond
 )
 
-// Largest file whose bytes go to the extension beside its path, for one that can't read the files of this computer
+// inlineLimit is the maximum file size sent inline alongside its path.
 const inlineLimit = 8 << 20
 
-// Most bytes of speech one ask carries, a longer piece going in several, and how long one such ask may take
+// speechPiece and speechLimit bound streamed audio chunk size and RPC timeout.
 const (
 	speechPiece = 256 << 10
 	speechLimit = 30 * time.Second
 )
 
-// Largest post of an app handed to its extension, and how long the extension may take to answer one, within what apps wait for an answer
+// postLimit and postWait bound incoming webhook payload size and processing timeout.
 const (
 	postLimit = 32 << 20
 	postWait  = 25 * time.Second
 )
 
-// Place of the sections of the chat apps of extensions among those of every chat app, after the apps of icebath's own
+// order places extension chat platform sections after built-in platforms.
 const order = 300
 
-// Word of the grants of a manifest whose extension brings chat apps, and what one may do, as the user is told
+// Grant key and user-facing trust description for chat app extensions.
 const (
 	grant = "chats"
-	trust = "Connects a chat app to the agent: it reads every reply the agent writes there and says who wrote each message, which decides " +
-		"who the agent answers."
+	trust = "Connects a chat platform to the agent, reading agent replies and identifying message senders for access control."
 )
 
 type apps struct {
@@ -84,7 +81,7 @@ func Register(registry *gateway.Registry, cfg *config.Config, kinds *extensions.
 	cfg.Register(sections{host: host})
 }
 
-// What an extension registered as a chat app, with the extension that did and the name the app goes by
+// registered describes a ChatApp registered by an extension.
 type registered struct {
 	guest *extensions.Guest
 	key   string
@@ -92,8 +89,7 @@ type registered struct {
 	name  string
 }
 
-// Chat apps the guests registered, in their order: a name once, only a name a setting's key can hold, and none whose key a section or a
-// setting of icebath's own has, such as a chat app of icebath's or the settings every chat app shares
+// offered returns valid extension chat apps from guests, skipping invalid, duplicate, or built-in names.
 func offered(cfg *config.Config, guests []*extensions.Guest) []registered {
 	var out []registered
 	taken := map[string]bool{}
@@ -110,7 +106,7 @@ func offered(cfg *config.Config, guests []*extensions.Guest) []registered {
 	return out
 }
 
-// Name of a chat app as its settings are keyed by: lower case, with what is no letter, digit or underscore taken out
+// name normalizes a chat app identifier to lowercase alphanumeric and underscores.
 func name(key string, spec *protocolv1.ChatApp) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
@@ -120,30 +116,29 @@ func name(key string, spec *protocolv1.ChatApp) string {
 	}, strings.ToLower(strings.TrimSpace(cmp.Or(spec.GetName(), key))))
 }
 
-// What of access a chat app of an extension has, as its registration says
+// shape builds access-control capabilities from a ChatApp spec.
 func shape(name string, spec *protocolv1.ChatApp) access.Shape {
 	return access.Shape{Env: gatewayconfig.Env(name), Groups: spec.GetGroups(), Mentions: spec.GetMentions(), Bots: spec.GetBots(),
 		ID: spec.GetId(), Trusted: spec.GetTrusted()}
 }
 
-// What a user calls the app
+// title returns the display title for the chat app.
 func (r registered) title() string {
 	return cmp.Or(r.spec.GetTitle(), r.name)
 }
 
-// What the app is, the extension it comes from where it says nothing of itself
+// about returns the chat app description, defaulting to its extension name.
 func (r registered) about() string {
-	return cmp.Or(r.spec.GetAbout(), "From the extension "+r.guest.Extension().Title())
+	return cmp.Or(r.spec.GetAbout(), "From "+r.guest.Extension().Title()+" extension")
 }
 
-// has lists the shared chat app settings that the app supports. An app that does not need any variables stays off until the user turns
-// it on, because turning it on sets it up
+// has builds shared chat app capability flags. Apps without required env vars stay disabled until configured.
 func (r registered) has() gatewayconfig.Has {
 	spec := r.spec
 	has := gatewayconfig.Has{Reactions: spec.GetReacts(), ReactionsOn: spec.GetReacts() && spec.GetReactionsOn(), Silent: spec.GetSilent(),
 		Threads: spec.GetThreads(), Off: len(spec.GetNeeds()) == 0, Quotes: spec.GetQuotes(), Private: spec.GetPrivate(), Tasks: spec.GetTasks(),
 		Words: spec.GetWords(), Display: displays(spec.GetDisplay())}
-	// A tier the settings have none of leaves the defaults every app has
+	// Unknown tier values fall back to default settings.
 	switch tier := strings.TrimSpace(spec.GetTier()); tier {
 	case gatewayconfig.TierHigh, gatewayconfig.TierMedium, gatewayconfig.TierLow, gatewayconfig.TierMinimal:
 		has.Tier = tier
@@ -151,7 +146,7 @@ func (r registered) has() gatewayconfig.Has {
 	return has
 }
 
-// The words each setting of how a chat shows the work on a reply may hold, for those that hold words
+// allowed lists valid string values for display settings.
 var allowed = map[string][]string{
 	gatewayconfig.LeafProgress: {gatewayconfig.ProgressOff, gatewayconfig.ProgressNew, gatewayconfig.ProgressAll,
 		gatewayconfig.ProgressVerbose, gatewayconfig.ProgressLog},
@@ -163,13 +158,12 @@ var allowed = map[string][]string{
 		gatewayconfig.FooterLatency, gatewayconfig.FooterFolder},
 }
 
-// Settings of how a chat shows the work on a reply that are on or off
+// switches lists boolean display settings.
 var switches = []string{gatewayconfig.LeafCleanup, gatewayconfig.LeafStreaming, gatewayconfig.LeafInterim, gatewayconfig.LeafBusyDetail,
 	gatewayconfig.LeafSteerAck, gatewayconfig.LeafReasoning, gatewayconfig.LeafThinking, gatewayconfig.LeafFriendly,
 	gatewayconfig.LeafQuietWarnings, gatewayconfig.LeafFooter, gatewayconfig.LeafTyping}
 
-// displays returns the app's own defaults for how its chats show the work on a reply, each kept only where it is a valid value for its
-// setting: on or off, one of the setting's words, the words shown while the agent thinks, or some of the footer fields.
+// displays extracts valid default display overrides from a ChatApp spec.
 func displays(given *structpb.Struct) map[string]any {
 	out := map[string]any{}
 	for leaf, value := range given.AsMap() {
@@ -200,8 +194,7 @@ func displays(given *structpb.Struct) map[string]any {
 	return out
 }
 
-// Sections of the settings of the chat apps of the extensions of the profile that run now: whether each is on, where it delivers to,
-// what of the settings every chat app shares it has, and who may write there
+// Prefixes returns config key prefixes for extension chat platform settings.
 func (sections) Prefixes() []string {
 	return []string{gatewayconfig.Key}
 }
@@ -216,7 +209,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Chat apps of the extensions of the profile, each extension started first
+// Platforms returns gateway adapters for profile extension chat apps.
 func (a apps) Platforms(cfg *config.Config) []gateway.Platform {
 	var out []gateway.Platform
 	for _, app := range offered(cfg, a.host.Guests(cfg)) {
@@ -225,7 +218,7 @@ func (a apps) Platforms(cfg *config.Config) []gateway.Platform {
 	return out
 }
 
-// The app as the host connects it
+// platform converts a registered extension chat app into a gateway.Platform.
 func (r registered) platform() gateway.Platform {
 	spec, guest, key := r.spec, r.guest, r.key
 	needs := spec.GetNeeds()
@@ -235,7 +228,7 @@ func (r registered) platform() gateway.Platform {
 	out.MostButtons, out.Lists = int(spec.GetMostButtons()), spec.GetChoiceLists()
 	out.MostFiles, out.SharedThreads = int(spec.GetMostFiles()), spec.GetSharedThreads()
 	out.Ready = func(cfg *config.Config) bool { return cfg != nil && extensions.Unset(cfg, needs) == "" }
-	// Choices are pressed and picked from only where the profile set the app's variable for them, such as where the app's presses arrive
+	// Enable interactive buttons and lists only when the required environment variable is set.
 	if variable := strings.TrimSpace(spec.GetChoicesVariable()); variable != "" {
 		buttons, most, lists := out.Buttons, out.MostButtons, out.Lists
 		out.ChoicesOf = func(cfg *config.Config) (bool, int, bool) {
@@ -243,7 +236,7 @@ func (r registered) platform() gateway.Platform {
 			return buttons && on, most, lists && on
 		}
 	}
-	// The profile's value of the app's variable for the most a message holds goes before what the app registered
+	// Let the configured environment variable override the registered message length limit.
 	if variable, limit := strings.TrimSpace(spec.GetLimitVariable()), out.Limit; variable != "" {
 		out.LimitOf = func(cfg *config.Config) int {
 			if n, err := strconv.Atoi(strings.TrimSpace(cfg.Getenv(variable))); err == nil && n >= 0 {
@@ -272,14 +265,14 @@ func (r registered) platform() gateway.Platform {
 	case protocolv1.ChatCount_CHAT_COUNT_BYTES:
 		out.Measure = markup.Bytes
 	}
-	// An address can't be cut at its first colon to tell the chat from the thread where the ids of chats hold colons
+	// Skip colon splitting when chat IDs contain colons.
 	if spec.GetColons() {
 		out.Address = func(address string) gateway.Chat { return gateway.Chat{ID: strings.TrimSpace(address)} }
 	}
 	if signin := spec.GetSignIn(); signin != nil && strings.TrimSpace(signin.GetProvider()) != "" {
 		out.SignIn = r.signIn(signin)
 	}
-	// The app's posts come to an address of its own too where a setting of the extension names one
+	// Register an HTTP webhook route if the app declares a listen setting.
 	var listen string
 	if setting := strings.TrimSpace(spec.GetListen()); spec.GetWebhook() && setting != "" && config.Named(setting) {
 		listen = extensionsconfig.Of(guest.Extension().Name, setting)
@@ -302,8 +295,7 @@ func (r registered) platform() gateway.Platform {
 	return out
 }
 
-// The app's sign-in at its provider as the profile's variables hold it, read only from variables the manifest names, so no key of the
-// profile the user never let the extension read is handed to another feature
+// signIn reads OAuth credentials only from manifest-declared readable variables.
 func (r registered) signIn(signin *protocolv1.ChatSignIn) func(cfg *config.Config) (gateway.SignIn, bool) {
 	var readable []string
 	if m := r.guest.Extension().Manifest; m != nil {
@@ -323,18 +315,17 @@ func (r registered) signIn(signin *protocolv1.ChatSignIn) func(cfg *config.Confi
 	}
 }
 
-// Writes the Markdown of a reply the way the dialect's app shows it
+// rendered wraps markdown rendering for the chat dialect.
 func rendered(dialect markup.Dialect) func(markdown string) string {
 	return func(markdown string) string { return markup.Render(markdown, dialect) }
 }
 
-// soundless reports whether recordings on the app are never heard: the app declares it, and does not play speech or join rooms, because
-// an app that plays speech is heard regardless of its recording setting
+// soundless reports whether audio is disabled and the app neither plays speech nor joins voice rooms.
 func soundless(spec *protocolv1.ChatApp) bool {
 	return spec.GetSoundless() && !spec.GetTalks() && !spec.GetRooms()
 }
 
-// Has the extension connect the account, and starts asking it what arrived
+// connect connects the chat app, starts event polling, and returns a connection with declared capabilities.
 func connect(ctx context.Context, link *gateway.Link, guest asker, key string, spec *protocolv1.ChatApp) (gateway.Connection, error) {
 	h := &hosted{link: link, guest: guest, key: key, spec: spec, done: make(chan struct{})}
 	if running, ok := guest.(*extensions.Guest); ok {
@@ -351,8 +342,7 @@ func connect(ctx context.Context, link *gateway.Link, guest asker, key string, s
 	running, stop := context.WithCancel(link.Context())
 	h.stop = stop
 	go h.poll(running)
-	// What the host does with a reply while it is written depends on what the app can do with a message it posted, and what it asks of
-	// a prompt on whether the app marks messages
+	// Wrap the connection with optional Editor, Deleter, and Reactor interfaces.
 	e, d, r := editor{h}, deleter{h}, reactor{h}
 	switch edits, deletes, reacts := spec.GetEdits(), spec.GetDeletes(), spec.GetReacts(); {
 	case edits && deletes && reacts:
@@ -373,18 +363,18 @@ func connect(ctx context.Context, link *gateway.Link, guest asker, key string, s
 	return h, nil
 }
 
-// The extension a chat app is asked through: started first when it does not run, or asked only while it runs
+// asker abstracts extension RPC calls.
 type asker interface {
 	Call(ctx context.Context, kind, key string, request, result proto.Message, limit time.Duration) error
 	Ask(ctx context.Context, kind, key string, request, result proto.Message, limit time.Duration) error
 }
 
-// A profile's account on a chat app an extension connects
+// hosted manages an active extension chat app connection.
 type hosted struct {
 	link  *gateway.Link
 	guest asker
 	key   string
-	// What the app said of itself as its extension registered it, and what a user calls that extension
+	// Spec metadata and user-facing extension title.
 	spec     *protocolv1.ChatApp
 	from     string
 	identity gateway.Person
@@ -392,11 +382,11 @@ type hosted struct {
 	done     chan struct{}
 
 	mu sync.Mutex
-	// Answers to what the app asked, which go with the next ask of what arrived
+	// Queued query responses sent on the next poll.
 	answers []*protocolv1.ChatAnswer
 }
 
-// Why a connection fell or was refused, with how long no try mends it where the app says
+// later wraps connection errors with optional retry delay.
 func later(why string, wait time.Duration) error {
 	err := errors.New(strs.Full(why))
 	if wait <= 0 {
@@ -405,15 +395,14 @@ func later(why string, wait time.Duration) error {
 	return &gateway.Later{Err: err, Until: time.Now().Add(wait)}
 }
 
-// What an app may do beside what every app does, each given to a connection whose app registered it: change a message it posted, take
-// one back, and mark messages with emoji
+// Optional capability mixins embedded based on ChatApp spec flags.
 type (
 	editor  struct{ *hosted }
 	deleter struct{ *hosted }
 	reactor struct{ *hosted }
 )
 
-// A connection of an app with some of those, as many kinds as there are sets of them
+// Concrete connection wrappers implementing subsets of Editor, Deleter, and Reactor.
 type (
 	editing struct {
 		*hosted
@@ -450,14 +439,12 @@ type (
 	}
 )
 
-// Asks the extension's chat app one thing
+// ask invokes the extension chat app.
 func (h *hosted) ask(ctx context.Context, request, result proto.Message, limit time.Duration) error {
 	return h.guest.Call(ctx, kind, h.key, request, result, limit)
 }
 
-// Asks the extension over and over what arrived, until the connection ends: each message is handed to the host, a chat a user opened
-// is readied, what the connection needs of the user is told, what the app asks is answered with the next ask, and a connection the
-// extension says fell, or one whose extension failed, ends
+// poll continuously fetches inbound events, dispatches messages and queries, and reports lost connections.
 func (h *hosted) poll(ctx context.Context) {
 	defer close(h.done)
 	for ctx.Err() == nil {
@@ -471,7 +458,7 @@ func (h *hosted) poll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// An extension that failed, or ended and started again, no longer holds the connection, so it is made again
+		// Extension restarts drop connection state, so report the connection as lost.
 		if err != nil {
 			h.link.Lost(h.fell(err))
 			return
@@ -485,7 +472,7 @@ func (h *hosted) poll(ctx context.Context) {
 		for _, message := range events.GetMessages() {
 			h.link.Receive(arrived(message))
 		}
-		// A room that closed by itself puts its chat back to text alone
+		// Closing a voice room reverts the chat to text-only mode.
 		for _, chat := range events.GetHung() {
 			h.link.Hung(place(chat))
 		}
@@ -500,8 +487,7 @@ func (h *hosted) poll(ctx context.Context) {
 			return
 		}
 		wait := events.GetWait().AsDuration()
-		// An ask that came back at once with nothing is not asked again at once, whatever the extension says. One that asked something
-		// is asked again at once with the answers
+		// Pause briefly after fast empty polls, and poll immediately when answering queries.
 		switch {
 		case len(events.GetQueries()) > 0:
 			wait = 0
@@ -514,21 +500,21 @@ func (h *hosted) poll(ctx context.Context) {
 	}
 }
 
-// Why the connection fell when its extension failed to answer what arrived, naming the extension, with when it connects again
+// fell formats a connection-lost error naming the extension and recovery condition.
 func (h *hosted) fell(err error) error {
-	return fmt.Errorf("%s that connects %s stopped answering: %s It connects again once the extension runs.", h.named(), h.link.Platform.Title,
+	return fmt.Errorf("%s connecting %s stopped responding: %s It will reconnect once the extension runs.", h.named(), h.link.Platform.Title,
 		strs.Full(err.Error()))
 }
 
-// The extension that connects the account as the user is told of it, by its title where it is known
+// named returns the user-facing extension label.
 func (h *hosted) named() string {
 	if h.from == "" {
 		return "The extension"
 	}
-	return "The extension " + h.from
+	return "Extension " + h.from
 }
 
-// Answers what the app asked: whether the profile lets the user in the chat, or the sessions the user may take up there
+// answer resolves access checks and resumable session queries from the extension.
 func (h *hosted) answer(ctx context.Context, query *protocolv1.ChatQuery) *protocolv1.ChatAnswer {
 	out := &protocolv1.ChatAnswer{Id: query.GetId()}
 	chat, from := place(query.GetChat()), person(query.GetPerson())
@@ -553,18 +539,18 @@ func person(p *protocolv1.ChatPerson) gateway.Person {
 		Language: strings.TrimSpace(p.GetLanguage())}
 }
 
-// The user as the extension is told of them
+// who converts a gateway.Person to protobuf.
 func who(p gateway.Person) *protocolv1.ChatPerson {
 	return &protocolv1.ChatPerson{Id: p.ID, Name: p.Name, Aliases: p.Aliases, Bot: p.Bot, Roles: p.Roles, Language: p.Language}
 }
 
-// The chat a message arrived in, one of one person where the app says nothing of its kind
+// place converts a protobuf ChatPlace to gateway.Chat, defaulting kind to Direct.
 func place(c *protocolv1.ChatPlace) gateway.Chat {
 	return gateway.Chat{ID: c.GetId(), Kind: cmp.Or(c.GetKind(), gateway.Direct), Title: c.GetTitle(), Thread: c.GetThread(),
 		Topic: c.GetTopic(), Scope: c.GetScope()}
 }
 
-// The chat an app tells of in answer to one asked of it: what it leaves out is the chat's as it was asked of
+// answered merges updated chat fields onto the baseline chat.
 func answered(asked gateway.Chat, told *protocolv1.ChatPlace) gateway.Chat {
 	return gateway.Chat{ID: cmp.Or(told.GetId(), asked.ID), Kind: cmp.Or(told.GetKind(), asked.Kind),
 		Title: cmp.Or(told.GetTitle(), asked.Title), Thread: cmp.Or(told.GetThread(), asked.Thread), Topic: told.GetTopic(),
@@ -586,7 +572,7 @@ func filed(f gateway.File) *protocolv1.ChatFile {
 		Caption: f.Caption}
 }
 
-// A message as the host takes it
+// arrived converts a protobuf ChatMessage to gateway.Message.
 func arrived(m *protocolv1.ChatMessage) gateway.Message {
 	out := gateway.Message{ID: m.GetId(), Chat: place(m.GetChat()), From: person(m.GetFrom()), Text: m.GetText(), Mentioned: m.GetMentioned(),
 		Others: m.GetOthers(), Joined: m.GetJoined(), Edited: m.GetEdited(), Withdrawn: m.GetWithdrawn(), Stop: m.GetStop(),
@@ -609,7 +595,7 @@ func arrived(m *protocolv1.ChatMessage) gateway.Message {
 	return out
 }
 
-// A message that arrived as the extension is handed it back
+// written converts a gateway.Message to protobuf.
 func written(m gateway.Message) *protocolv1.ChatMessage {
 	out := &protocolv1.ChatMessage{Id: m.ID, Chat: placed(m.Chat), From: who(m.From), Text: m.Text, Mentioned: m.Mentioned, Others: m.Others,
 		Joined: m.Joined, Edited: m.Edited, Withdrawn: m.Withdrawn, Stop: m.Stop, Spoken: m.Spoken, Cut: m.Cut, Private: m.Private,
@@ -633,8 +619,7 @@ func pressed(p gateway.Press) *protocolv1.ChatPress {
 	return &protocolv1.ChatPress{Data: p.Data, Message: p.Message, Token: p.Token}
 }
 
-// What the host posts as the extension takes it. A file goes by its path, with its bytes beside it when they are few, since some
-// extensions can't read the files of this computer
+// outgoing converts gateway.Outgoing to protobuf, inlining files up to inlineLimit.
 func outgoing(out gateway.Outgoing) *protocolv1.ChatOutgoing {
 	message := &protocolv1.ChatOutgoing{Text: out.Text, Reply: out.Reply, Silent: out.Silent, Growing: out.Growing, Role: out.Role,
 		Private: out.Private}
@@ -665,7 +650,7 @@ func outgoing(out gateway.Outgoing) *protocolv1.ChatOutgoing {
 	return message
 }
 
-// A choice as the extension takes it
+// choice converts a gateway.Button to protobuf.
 func choice(button gateway.Button) *protocolv1.ChatButton {
 	return &protocolv1.ChatButton{Label: button.Label, Data: button.Data, Url: button.URL, Style: button.Style}
 }
@@ -680,13 +665,13 @@ func (h *hosted) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 	return gateway.Sent{IDs: sent.GetIds(), Thread: sent.GetThread()}, nil
 }
 
-// Shows that an answer is being written, where the app shows such a thing
+// Typing sends a typing indicator if supported by the app.
 func (h *hosted) Typing(ctx context.Context, chat gateway.Chat) error {
 	if !h.spec.GetTyping() {
 		return nil
 	}
 	typing := &protocolv1.ChatTyping{Chat: placed(chat)}
-	// An app that shows words of its own is handed those the profile set
+	// Supply configured thinking words when supported.
 	if h.spec.GetWords() {
 		typing.Words = h.link.ThinkingWords()
 	}
@@ -701,20 +686,18 @@ func (r reactor) Unreact(ctx context.Context, chat gateway.Chat, target, emoji s
 	return r.optional(r.ask(ctx, &protocolv1.ChatReact{Chat: placed(chat), Target: target, Emoji: emoji, Remove: true}, nil, 0))
 }
 
-// The only emoji the app takes as marks, any when it names none
+// Marks returns allowed reaction emojis, or nil if unrestricted.
 func (r reactor) Marks() []string { return r.spec.GetMarks() }
 
-// Shows the reply being written in the chat's draft, which an app without drafts refuses, so the reply grows the way it otherwise does
+// Draft updates the chat draft text if supported.
 func (h *hosted) Draft(ctx context.Context, chat gateway.Chat, text string) error {
 	if !h.spec.GetDrafts() {
-		return fmt.Errorf("%s shows no drafts.", h.link.Platform.Title)
+		return fmt.Errorf("%s does not support drafts.", h.link.Platform.Title)
 	}
 	return h.ask(ctx, &protocolv1.ChatDraft{Chat: placed(chat), Text: text}, nil, 0)
 }
 
-// Has the app draw the Markdown of a whole reply itself, where it draws Markdown: posted, or in the place of the message into. What came
-// of it is the extension's answer. A call that failed with no answer of the extension's may have posted it with the answer lost, which
-// is said as done with the failure, so the reply is never posted twice. An app that draws none has nothing of it to show
+// Rich sends or updates a rich markdown message. RPC failures after unknown delivery return done=true to avoid duplicate sends.
 func (h *hosted) Rich(ctx context.Context, chat gateway.Chat, into, markdown string, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	if !h.spec.GetRich() {
 		return gateway.Sent{}, false, nil
@@ -732,39 +715,38 @@ func (h *hosted) Rich(ctx context.Context, chat gateway.Chat, into, markdown str
 	}
 	sent := gateway.Sent{IDs: shown.GetIds(), Thread: shown.GetThread()}
 	if failure := strings.TrimSpace(shown.GetFailure()); failure != "" {
-		return sent, shown.GetDone(), errors.New(h.named() + " could not show the reply in " + h.link.Platform.Title + ": " + strs.Full(failure))
+		return sent, shown.GetDone(), errors.New(h.named() + " failed to render the reply in " + h.link.Platform.Title + ": " + strs.Full(failure))
 	}
 	return sent, shown.GetDone(), nil
 }
 
-// Has the app draw the Markdown of the reply being written in the chat's draft, where it draws its drafts so: whether it did
+// DraftRich renders a markdown draft if supported.
 func (h *hosted) DraftRich(ctx context.Context, chat gateway.Chat, markdown string) bool {
 	if !h.spec.GetRichDrafts() {
 		return false
 	}
 	var shown protocolv1.ChatRichShown
 	if err := h.ask(ctx, &protocolv1.ChatRichDraft{Chat: placed(chat), Markdown: markdown}, &shown, 0); err != nil {
-		h.link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A chat app did not draw a draft as Markdown, so it is shown the usual way")
+		h.link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Chat app failed to render markdown draft, falling back to plain text")
 		return false
 	}
 	return shown.GetDone()
 }
 
-// Hands what the app posted over HTTP to the extension as it arrived and answers what the extension answers, where the app takes posts;
-// one that takes none is refused as the HTTP API refuses a connection without them
+// Posted forwards incoming HTTP webhook requests to the extension.
 func (h *hosted) Posted(w http.ResponseWriter, r *http.Request) {
 	title := h.link.Platform.Title
 	if !h.spec.GetWebhook() {
-		http.Error(w, title+" takes nothing posted over HTTP, so the post was not handed on.", http.StatusServiceUnavailable)
+		http.Error(w, title+" does not accept HTTP webhooks.", http.StatusServiceUnavailable)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, postLimit+1))
 	switch {
 	case err != nil:
-		http.Error(w, "The post to "+title+" could not be read: "+strs.Full(err.Error()), http.StatusBadRequest)
+		http.Error(w, "Failed to read request to "+title+": "+strs.Full(err.Error()), http.StatusBadRequest)
 		return
 	case len(body) > postLimit:
-		http.Error(w, fmt.Sprintf("The post to %s is larger than %d MB, so it was not handed on.", title, postLimit>>20),
+		http.Error(w, fmt.Sprintf("Request to %s exceeds %d MB limit.", title, postLimit>>20),
 			http.StatusRequestEntityTooLarge)
 		return
 	}
@@ -773,14 +755,14 @@ func (h *hosted) Posted(w http.ResponseWriter, r *http.Request) {
 	for name, values := range r.Header {
 		post.Headers[name] = strings.Join(values, ", ")
 	}
-	// The address it was posted to is part of what a signature of it covers
+	// Preserve Host header for webhook signature verification.
 	if r.Host != "" {
 		post.Headers["Host"] = r.Host
 	}
 	var answer protocolv1.ChatPosted
 	if err := h.ask(r.Context(), post, &answer, postWait); err != nil {
-		h.link.Log().Warn().Err(err).Msg("The extension of a chat app did not take what the app posted")
-		http.Error(w, "The extension that connects "+title+" did not take the post: "+strs.Full(err.Error()), http.StatusBadGateway)
+		h.link.Log().Warn().Err(err).Msg("Extension failed to handle chat webhook")
+		http.Error(w, "Extension connecting "+title+" failed to handle webhook: "+strs.Full(err.Error()), http.StatusBadGateway)
 		return
 	}
 	for name, value := range answer.GetHeaders() {
@@ -794,7 +776,7 @@ func (h *hosted) Posted(w http.ResponseWriter, r *http.Request) {
 	w.Write(answer.GetBody())
 }
 
-// An app that answers no such request has no such thing, which is no failure
+// optional ignores CODE_UNKNOWN errors for unsupported optional RPCs.
 func (h *hosted) optional(err error) error {
 	if answered, ok := errors.AsType[*sdkwire.Error](err); ok && answered.Code == protocolv1.Code_CODE_UNKNOWN {
 		return nil
@@ -802,19 +784,18 @@ func (h *hosted) optional(err error) error {
 	return err
 }
 
-// Tells the app the agent has nothing more to write in the chat, where the app waits for a whole reply
+// Finished notifies the app when a full reply completes.
 func (h *hosted) Finished(ctx context.Context, chat gateway.Chat) {
 	if h.spec.GetFinishes() {
 		h.ask(ctx, &protocolv1.ChatFinished{Chat: placed(chat)}, nil, 0)
 	}
 }
 
-// Reads the bytes of a file a user sent: one named by an id through the extension, and one with an address from there where the app
-// reads none itself
+// Fetch downloads an attachment by ID via the extension, or from its URL if unsupported.
 func (h *hosted) Fetch(ctx context.Context, f gateway.File) (io.ReadCloser, error) {
 	if !h.spec.GetFetches() {
 		if f.URL == "" {
-			return nil, gateway.Refuse(errors.New("the app gave no way to read it"))
+			return nil, gateway.Refuse(errors.New("the app provided no way to fetch this file"))
 		}
 		body, _, err := h.link.Open(ctx, f)
 		return body, err
@@ -827,10 +808,10 @@ func (h *hosted) Fetch(ctx context.Context, f gateway.File) (io.ReadCloser, erro
 	return io.NopCloser(bytes.NewReader(got.GetData())), nil
 }
 
-// What the app knows of the chat of the id, where it tells such a thing
+// Describe fetches chat metadata if supported.
 func (h *hosted) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	if !h.spec.GetDescribes() {
-		return gateway.Chat{}, fmt.Errorf("%s tells nothing of its chats.", h.link.Platform.Title)
+		return gateway.Chat{}, fmt.Errorf("%s does not support describing chats.", h.link.Platform.Title)
 	}
 	var known protocolv1.ChatPlace
 	if err := h.ask(ctx, &protocolv1.ChatDescribe{Id: id}, &known, 0); err != nil {
@@ -839,7 +820,7 @@ func (h *hosted) Describe(ctx context.Context, id string) (gateway.Chat, error) 
 	return answered(gateway.Chat{ID: id}, &known), nil
 }
 
-// The chats the account is in, none where the app lists none
+// Chats lists available chats if supported.
 func (h *hosted) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	if !h.spec.GetLists() {
 		return nil, nil
@@ -855,8 +836,7 @@ func (h *hosted) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	return out, nil
 }
 
-// Starts a thread in the chat, under the message given or on its own, where the app has threads. None where it has not, so the chat is
-// answered in place
+// Thread creates or opens a thread in chat, returning an empty chat if unsupported.
 func (h *hosted) Thread(ctx context.Context, chat gateway.Chat, under, name string) (gateway.Chat, error) {
 	if !h.spec.GetThreads() {
 		return gateway.Chat{}, nil
@@ -868,12 +848,12 @@ func (h *hosted) Thread(ctx context.Context, chat gateway.Chat, under, name stri
 	return answered(chat, &thread), nil
 }
 
-// Whether a talk that begins in a chat of one person goes into a thread made for it
+// ThreadsDirect reports whether direct chats automatically open a thread.
 func (h *hosted) ThreadsDirect(gateway.Chat) bool {
 	return h.spec.GetThreads() && h.spec.GetDirectThreads()
 }
 
-// Gives the thread of the chat another name, where the app has threads
+// Rename renames a thread if supported.
 func (h *hosted) Rename(ctx context.Context, chat gateway.Chat, from, to string) error {
 	if !h.spec.GetThreads() {
 		return nil
@@ -881,8 +861,7 @@ func (h *hosted) Rename(ctx context.Context, chat gateway.Chat, from, to string)
 	return h.optional(h.ask(ctx, &protocolv1.ChatRename{Chat: placed(chat), From: from, To: to}, nil, 0))
 }
 
-// The thread a name stands for in the chat, made when the chat has none of that name, where the app knows its threads by name. The chat
-// as it is where it does not
+// Topic resolves or creates a named topic thread, returning chat unchanged if unsupported.
 func (h *hosted) Topic(ctx context.Context, chat gateway.Chat, name string) (gateway.Chat, error) {
 	if !h.spec.GetTopics() {
 		return chat, nil
@@ -896,8 +875,7 @@ func (h *hosted) Topic(ctx context.Context, chat gateway.Chat, name string) (gat
 	return found, nil
 }
 
-// Messages written in the chat before, newest last, at most so many and only those before the message given. None where the app reads
-// none
+// History fetches prior messages before a given message ID if supported.
 func (h *hosted) History(ctx context.Context, chat gateway.Chat, limit int, before string) ([]gateway.Message, error) {
 	if !h.spec.GetHistory() {
 		return nil, nil
@@ -917,7 +895,7 @@ func (h *hosted) History(ctx context.Context, chat gateway.Chat, limit int, befo
 	return out, nil
 }
 
-// Answers the press of a choice, where the app has choices to press
+// Acknowledge responds to an interactive button press if supported.
 func (h *hosted) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
 	if !h.spec.GetButtons() {
 		return nil
@@ -925,7 +903,7 @@ func (h *hosted) Acknowledge(ctx context.Context, press gateway.Press, text stri
 	return h.optional(h.ask(ctx, &protocolv1.ChatAcknowledge{Press: pressed(press), Text: text}, nil, 0))
 }
 
-// Tells the app a message that showed a reply took its last form, where the app shows a message as still being written until then
+// Settle marks a message as finalized if supported.
 func (h *hosted) Settle(ctx context.Context, chat gateway.Chat, id string) error {
 	if !h.spec.GetSettles() {
 		return nil
@@ -933,20 +911,20 @@ func (h *hosted) Settle(ctx context.Context, chat gateway.Chat, id string) error
 	return h.optional(h.ask(ctx, &protocolv1.ChatSettle{Chat: placed(chat), Target: id}, nil, 0))
 }
 
-// Has the app answer a command of its own, where it has commands: what is posted in answer, and whether the command was the app's
+// Command lets the app handle a slash command before routing to the agent.
 func (h *hosted) Command(ctx context.Context, message gateway.Message) (string, bool) {
 	if !h.spec.GetCommands() {
 		return "", false
 	}
 	var commanded protocolv1.ChatCommanded
 	if err := h.ask(ctx, &protocolv1.ChatCommand{Message: written(message)}, &commanded, 0); err != nil {
-		h.link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A chat app did not answer a command, so the agent is sent it")
+		h.link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("Chat app failed to handle command, passing to agent")
 		return "", false
 	}
 	return commanded.GetReply(), commanded.GetHandled()
 }
 
-// Hands the app the commands a user may run in its chats, where the app has a menu of commands
+// Menu publishes the command menu to the app if supported.
 func (h *hosted) Menu(ctx context.Context, commands []gateway.Command) error {
 	if !h.spec.GetMenu() {
 		return nil
@@ -959,7 +937,7 @@ func (h *hosted) Menu(ctx context.Context, commands []gateway.Command) error {
 	return h.optional(h.ask(ctx, menu, nil, 0))
 }
 
-// Sets the line of the chat that says what the bot does, where the app has one
+// ShowStatus updates the chat status line if supported.
 func (h *hosted) ShowStatus(ctx context.Context, chat gateway.Chat, text string) error {
 	if !h.spec.GetStatusLine() {
 		return nil
@@ -967,10 +945,10 @@ func (h *hosted) ShowStatus(ctx context.Context, chat gateway.Chat, text string)
 	return h.optional(h.ask(ctx, &protocolv1.ChatStatus{Chat: placed(chat), Text: text}, nil, 0))
 }
 
-// Shows the tool calls of the reply under way in the chat as a card of tasks, where the app shows such cards
+// Tasks displays active tool calls as a task card if supported.
 func (h *hosted) Tasks(ctx context.Context, chat gateway.Chat, title string, tasks []gateway.Task) error {
 	if !h.spec.GetTasks() {
-		return fmt.Errorf("%s shows no cards of tasks.", h.link.Platform.Title)
+		return fmt.Errorf("%s does not support task cards.", h.link.Platform.Title)
 	}
 	card := &protocolv1.ChatTasks{Chat: placed(chat), Title: title}
 	for _, task := range tasks {
@@ -986,14 +964,14 @@ func (h *hosted) Tasks(ctx context.Context, chat gateway.Chat, title string, tas
 	return nil
 }
 
-// Settles the card of tasks of the reply that ended in the chat, where the app shows such cards
+// TasksDone closes the active task card when the reply finishes.
 func (h *hosted) TasksDone(ctx context.Context, chat gateway.Chat) {
 	if h.spec.GetTasks() {
 		h.ask(ctx, &protocolv1.ChatTasksDone{Chat: placed(chat)}, nil, 0)
 	}
 }
 
-// Opens what plays the speech of one reply in the chat, where the app plays speech and does so for the chat now
+// Talk opens an audio stream for playing spoken replies in chat.
 func (h *hosted) Talk(ctx context.Context, chat gateway.Chat) (gateway.Talk, bool) {
 	if !h.spec.GetTalks() {
 		return nil, false
@@ -1001,20 +979,20 @@ func (h *hosted) Talk(ctx context.Context, chat gateway.Chat) (gateway.Talk, boo
 	var talking protocolv1.ChatTalking
 	if err := h.ask(ctx, &protocolv1.ChatTalk{Chat: placed(chat)}, &talking, speechLimit); err != nil || talking.GetTalk() == "" {
 		if err != nil {
-			h.link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A chat app would not take the speech of a reply")
+			h.link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Chat app refused audio playback stream")
 		}
 		return nil, false
 	}
 	return &speech{app: h, talk: talking.GetTalk()}, true
 }
 
-// The speech of one reply as the extension's app takes it
+// speech streams synthesized audio chunks to an extension chat app.
 type speech struct {
 	app  *hosted
 	talk string
 }
 
-// Sends the app one piece of the speech
+// say sends one speech chunk and checks whether playback was interrupted.
 func (s *speech) say(piece *protocolv1.ChatSpeech) error {
 	ctx, cancel := context.WithTimeout(s.app.link.Context(), speechLimit)
 	defer cancel()
@@ -1023,7 +1001,7 @@ func (s *speech) say(piece *protocolv1.ChatSpeech) error {
 	if err := s.app.ask(ctx, piece, &spoken, speechLimit); err != nil {
 		return err
 	}
-	// Someone talked over the reply, so the rest of it is read aloud no more
+	// Stop sending remaining audio if interrupted by speech.
 	if spoken.GetCut() {
 		return gateway.ErrTalkCut
 	}
@@ -1049,7 +1027,7 @@ func (s *speech) Close(cut bool) error {
 	return s.say(&protocolv1.ChatSpeech{End: true, Cut: cut})
 }
 
-// Whether the app has no rooms people talk in, as its extension registered it
+// Roomless reports whether the app has no voice rooms.
 func (h *hosted) Roomless() bool { return !h.spec.GetRooms() }
 
 func room(r *protocolv1.ChatRoom) gateway.Room {
@@ -1060,7 +1038,7 @@ func room(r *protocolv1.ChatRoom) gateway.Room {
 	return out
 }
 
-// Has the app join the room the user is in, with what is said there arriving as messages of the chat
+// Join enters the user's current voice room.
 func (h *hosted) Join(ctx context.Context, chat gateway.Chat, person gateway.Person) (gateway.Room, error) {
 	var joined protocolv1.ChatRoom
 	if err := h.ask(ctx, &protocolv1.ChatJoin{Chat: placed(chat), Person: who(person)}, &joined, 0); err != nil {
@@ -1077,7 +1055,7 @@ func (h *hosted) Leave(ctx context.Context, chat gateway.Chat) (bool, error) {
 	return left.GetLeft(), nil
 }
 
-// The room the bot is in for the chat, as the app tells it when asked
+// Room returns the active voice room state for chat.
 func (h *hosted) Room(chat gateway.Chat) (gateway.Room, bool) {
 	if h.Roomless() {
 		return gateway.Room{}, false
@@ -1091,7 +1069,7 @@ func (h *hosted) Room(chat gateway.Chat) (gateway.Room, bool) {
 	return room(&in), true
 }
 
-// Tells an app that speaks aloud how far the work on a reply got, where it lets the people listening know
+// Working notifies voice-enabled apps of reply progress.
 func (h *hosted) Working(ctx context.Context, chat gateway.Chat, stage int) {
 	if !h.spec.GetTalks() && !h.spec.GetRooms() {
 		return

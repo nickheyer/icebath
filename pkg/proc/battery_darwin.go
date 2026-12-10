@@ -12,8 +12,7 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// The internal battery as IOKit's power sources describe it, read without cgo, otherwise as pmset, which every macOS has, tells it; and
-// whether Low Power Mode is on. None on a Mac without one
+// readBattery reads internal battery state via IOKit (without cgo) or falls back to pmset, plus Low Power Mode state.
 func readBattery() (Battery, bool) {
 	b, has, read := iokitBattery()
 	if !read {
@@ -25,7 +24,7 @@ func readBattery() (Battery, bool) {
 	return b, has
 }
 
-// What pmset says of the internal batteries: the property lists of pmset -g ps -xml, IOKit's own keys, otherwise the lines of pmset -g batt
+// pmsetRead queries battery status via pmset XML output or falls back to plain-text pmset -g batt.
 func pmsetRead() (Battery, bool) {
 	if b, has, read := pmsetSources(pmset("-g", "ps", "-xml")); read {
 		return b, has
@@ -33,7 +32,7 @@ func pmsetRead() (Battery, bool) {
 	return pmsetBattery(pmset("-g", "batt"))
 }
 
-// What /usr/bin/pmset prints with the arguments within a few seconds, empty when it fails
+// pmset runs /usr/bin/pmset with a short timeout and returns stdout, or "" on failure.
 func pmset(args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -44,20 +43,20 @@ func pmset(args ...string) string {
 	return string(out)
 }
 
-// CFString encoding of UTF-8 and the CFNumber type of a signed 32-bit number, as CoreFoundation's headers give them
+// CoreFoundation constants for UTF-8 CFString encoding and 32-bit signed CFNumber.
 const (
 	cfUTF8  = 0x08000100
 	cfInt32 = 3
 )
 
-// The functions of CoreFoundation and IOKit the battery is read with, by their addresses
+// Resolved CoreFoundation and IOKit symbol addresses for battery queries.
 type powerCalls struct {
 	stringCreate, stringValue, arrayCount, arrayAt, dictValue, numberValue, booleanValue, typeID, release uintptr
 	numberType, booleanType, stringType                                                                   uintptr
 	sourcesInfo, sourcesList, sourceDescription                                                           uintptr
 }
 
-// The functions as loaded once, false when a framework or one of them can't be
+// powerFrameworks loads CoreFoundation and IOKit symbols once, returning false if unavailable.
 var powerFrameworks = sync.OnceValues(func() (powerCalls, bool) {
 	foundation, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
@@ -99,7 +98,7 @@ var powerFrameworks = sync.OnceValues(func() (powerCalls, bool) {
 	return calls, true
 })
 
-// The first internal battery of IOKit's power sources and how many there are. Read false when IOKit could not be asked, so pmset is
+// iokitBattery queries IOKit power sources for internal batteries. Returns read=false if IOKit could not be queried.
 func iokitBattery() (b Battery, has, read bool) {
 	defer func() {
 		if recover() != nil {

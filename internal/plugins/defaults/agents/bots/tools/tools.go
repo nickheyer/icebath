@@ -18,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Toolset of the message tool
+// Toolset identifier for bot messaging tools
 const toolset = "bots"
 
-// The tool a bot messages another bot with, from its Bot Session alone
+// Implements the message_agent tool available inside Bot Sessions
 type registrant struct {
 	relay *relay.Relay
 	bots  *roster.Roster
@@ -48,7 +48,7 @@ func (r registrant) Tools() []tools.Def {
 			"was not delivered. Relay it to the user then. COMPOSE the message yourself: write what YOU want to say to that bot, lead "+
 			"with the point and include the concrete ask or result. Never paste the user's words verbatim: paraphrase the actionable "+
 			"substance, and keep private content of a one-to-one chat private. Message one clearly relevant teammate when it genuinely "+
-			"helps the user's goal. Don't fan out to several unless the user explicitly asked. Pick the recipient from the teammate "+
+			"helps the user's goal. Do not fan out to several unless the user explicitly asked. Pick the recipient from the teammate "+
 			"roster in your system prompt (names and roles). Never use this to answer a message a teammate sent you: your reply is "+
 			"delivered automatically.", []string{"target", "message"}, map[string]any{
 			"target": tools.Property("string", "Who to message: a teammate's handle from your roster, such as 'researcher' or "+
@@ -66,10 +66,10 @@ func (r registrant) Tools() []tools.Def {
 			return ok
 		},
 		Lacks: func(*tools.Env) string {
-			return "It is available in a bot's Bot Session when Teammate rules is on, under Bots in /settings."
+			return "Available in a bot's Bot Session when Teammate rules is enabled under Bots in /settings."
 		},
 		Effect: tools.Mutates,
-		// The answer is the record of a message handed to another bot, its delivery id and status, so it is never cut
+		// Preserve the full JSON delivery acknowledgement in transcripts
 		Preview: tools.Preview{Whole: true},
 	}}
 }
@@ -79,8 +79,7 @@ type input struct {
 	Message string `json:"message"`
 }
 
-// What the tool answers when it sent nothing, with the reason in a word, and the teammates and peers to pick from when the target was
-// the trouble
+// Formats a JSON error response for the tool, optionally including valid teammate and peer lists.
 func refused(why, reason string, mates, peers []string) string {
 	answer := map[string]any{"error": why, "reason": reason}
 	if mates != nil {
@@ -92,7 +91,7 @@ func refused(why, reason string, mates, peers []string) string {
 	return tools.JSON(answer)
 }
 
-// Delivers the message to the bot the target names, under the name and handle of the bot of this Bot Session, its answer to come back here
+// Validates and enqueues a message from the active Bot Session to the target local or peer bot.
 func (r registrant) send(ctx context.Context, call *tools.Call, in input) (string, error) {
 	cfg := call.Env.Config
 	me, ok := r.bots.Here(cfg.Profile())
@@ -100,7 +99,7 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 		return refused(roster.Tool+" is only available in a bot's Bot Session, and this session is not one. Do not retry.", "not_bot_chat",
 			nil, nil), nil
 	}
-	// Only the session that holds the Bot Session title speaks for the bot, whatever settings a clone or an archived one carries
+	// Only the active Bot Session holding the title can send, not cloned or archived sessions
 	if chat, err := r.relay.Chat(ctx, cfg.Profile(), false); err == nil && (chat == nil || chat.GetId() != call.SessionID) {
 		return refused(roster.Tool+" is only available in a bot's Bot Session, and this session is not one. Do not retry.", "not_bot_chat",
 			nil, nil), nil
@@ -141,15 +140,15 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	case err != nil:
 		return refused(strs.Full(err.Error()), mail.NoBot, mates, peers), nil
 	case bot.Peer == "" && bot.Profile == me.Profile:
-		return refused("You can't message yourself. Pick a teammate from the roster.", "self", nil, nil), nil
+		return refused("You cannot message yourself. Pick a teammate from the roster.", "self", nil, nil), nil
 	}
-	// The recipient by the author id a turn its message starts there carries
+	// Key the exchange chain by the recipient's author ID
 	key := tools.BotID(bot.Profile, "")
 	if bot.Peer != "" {
 		key = tools.BotID(bot.There, bot.Peer)
 	}
 	chains := r.relay.Chains()
-	// A turn that answers a notice icebath sent itself goes on with the exchange rather than ending it as a person's message does
+	// Replies to system notices continue the exchange chain rather than resetting it like user messages
 	if call.Env.Notice {
 		if err := chains.Woke(ctx, me.Profile, hooks.TurnOf(ctx).ID, mail.ChainGuardOf(cfg)); err != nil {
 			return refused(strs.Full(err.Error())+" The message was NOT sent, so it is safe to send it again.", "not_sent", nil, nil), nil
@@ -169,16 +168,16 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	if admission.Quiet[key] && !strings.Contains(body, roster.NoReply) {
 		message = roster.NoReply + " " + body
 	}
-	// The bot that receives a message marked as needing no answer sends nothing back, whoever marked it
+	// Suppress return replies whenever the NoReply marker is present
 	quiet := strings.Contains(message, roster.NoReply)
 	release := func() {
 		if err := chains.Release(context.WithoutCancel(ctx), admission, key); err != nil {
-			log.Warn().Str("to", key).Err(err).Msg("A bot message that was not sent could not be taken back from its exchange")
+			log.Warn().Str("to", key).Err(err).Msg("Could not release unsent bot message from exchange chain")
 		}
 	}
 	if n := utf8.RuneCountInString(message); n > mail.MaxMessage {
 		release()
-		return refused(fmt.Sprintf("message too long (%d characters with the %s mark > %d). Send the essentials, and share large "+
+		return refused(fmt.Sprintf("message too long (%d characters with %s > %d). Send the essentials, and share large "+
 			"content as a file path instead.", n, roster.NoReply, mail.MaxMessage), "invalid", nil, nil), nil
 	}
 	from := mail.Author{Kind: mail.FromBot, Profile: me.Profile, Handle: me.Handle, Name: me.Name, Session: call.SessionID,
@@ -195,11 +194,11 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	}
 	if quiet {
 		return tools.JSON(map[string]any{"status": mail.Queued, "delivery_id": sent.ID, "to": "@" + bot.Handle, "expects_reply": false,
-			"detail": "Sent to @" + bot.Handle + " as a message that needs no answer: no reply comes back and nothing will wake you for it. " +
-				"Do NOT wait, poll or resend. Finish your reply now."}), nil
+			"detail": "Sent to @" + bot.Handle + " with no reply expected: nothing will be returned or wake you for it. " +
+				"Do NOT wait, poll, or resend. Finish your reply now."}), nil
 	}
 	return tools.JSON(map[string]any{"status": mail.Queued, "delivery_id": sent.ID, "to": "@" + bot.Handle,
-		"detail": "Message queued for @" + bot.Handle + ": this acknowledges the handoff, not a reply. Do NOT wait, poll or resend. Finish " +
-			"your reply now. The bot's answer arrives in this session in a separate message, or you get a note that it was not delivered " +
-			"(report that, because the message was NOT answered)."}), nil
+		"detail": "Message queued for @" + bot.Handle + ": this acknowledges the handoff, not a reply. Do NOT wait, poll, or resend. Finish " +
+			"your reply now. The bot's answer will arrive in this session as a separate message, or you will receive a non-delivery notice " +
+			"(report that if it happens, because the message was NOT answered)."}), nil
 }

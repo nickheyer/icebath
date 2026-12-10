@@ -15,52 +15,34 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The repair of a message that names a stored row, which a worker's transcript append and AppendBatch run in their write before they store
-// the message (upstream transcript_repair.py). A message names a row by its Id, or by its Uid with the Version a read of the row gave it,
-// and is then never stored again: the row takes what the message changed when the row is still what the message last read, a blank reply
-// takes the message's text, and a row another writer changed is lent back to the caller as it is stored. A message marked Restored that
-// replays an active row of its uid as stored names that row too. The display slot of a row is written by its insert and never updated, so a
-// repair in place leaves every row at its place
+// In-place message repair for transcript appends (AppendBatch and worker transcript.append).
+// Messages referencing an existing row by ID, or by UID plus version, update or adopt that row
+// instead of inserting a duplicate. display_slot is immutable after insert.
 
-// lentPart names the part of a stored row that an append lends to the message that named the row, for the caller to take in place of
-// what it sent
+// lentPart identifies which fields from a stored row are returned to the caller as canonical data.
 type lentPart int
 
 const (
-	// Nothing is lent
+	// lentNone indicates no canonical data needs to be returned.
 	lentNone lentPart = iota
-	// The whole row as stored: another writer changed the row the message named with its version
+	// lentRow returns the entire stored row after a version conflict.
 	lentRow
-	// The stored text alone: a message without a version named a reply that another writer had filled
+	// lentText returns only stored content after an unversioned assistant message finds existing text.
 	lentText
-	// The display kind, the refusal notice and the fields of drawn that the row holds and the message lacked
+	// lentDisplay returns display metadata fields (display, refused, drawn) missing from the incoming message.
 	lentDisplay
 )
 
-// rowOutcome is what an append did with one message: the outcome a batch append returns, with the stored row it lent in Canonical, the
-// part of the row that is, whether the append changed a stored row in place, and whether that change changed the number of tool calls
+// rowOutcome describes the result of repairing or adopting a single message during append.
 type rowOutcome struct {
 	sessions.Outcome
 	part         lentPart
 	wrote, calls bool
 }
 
-// mendRow resolves a message of an append that names a stored row of the session and repairs or adopts that row inside the caller's write.
-// It reports false when the message names no row the session holds, and insert then stores it as new. A message with an Id names the row
-// that addressedRow finds, and one with a Uid and a Version the newest active row of its role with that uid. Then:
-//
-//   - With a version that the row no longer has, another writer changed the row after the message was read: nothing is written and the
-//     row as stored is lent whole (BatchAdopted).
-//   - With the row's version, the message is the newer state of the row: the columns the message owns are written over the row when one of
-//     them differs, a token count of 0 keeping the stored one, and the display kind, refusal notice and fields of drawn the message lacks
-//     are lent from the row (BatchRepaired).
-//   - Without a version, a reply whose stored text is blank takes the message's text, compared with the text it holds in the same
-//     statement, so a stream cut off before its text was stored is filled in (BatchRepaired). A reply with stored text was filled by
-//     another writer, and its text alone is lent (BatchAdopted). A row of another role is left as it is (BatchRepaired).
-//
-// Before the row is written, each call of the message that lost its uid takes the uid the row holds for the same call (keepCallUIDs), and a
-// call the message added gets a new one. Last the message takes the row state of the row as stored (takeRowIdentity). A message without an
-// Id or a Version but marked Restored, with a uid, is replayedRow's
+// mendRow resolves an incoming message against an existing row in session id, returning false if no target exists.
+// Versioned messages update in place if versions match or adopt the stored row on conflict; unversioned
+// assistant messages fill blank stored content or adopt existing text; Restored messages with matching content are skipped.
 func mendRow(ctx context.Context, q querier, id string, m *sessionsv1.Message) (rowOutcome, bool, error) {
 	var row *sessionsv1.Message
 	var err error
@@ -106,12 +88,8 @@ func mendRow(ctx context.Context, q querier, id string, m *sessionsv1.Message) (
 	return out, true, nil
 }
 
-// addressedRow returns the stored row a message names by its id: the row with that id in the session while it is active, else the one
-// active copy of it that a compaction made, with the uid, the role, every column the message owns and the text sent, display kind,
-// platform id, admission and once key of the row alike, and the refusal notice and fields of drawn as a read gives them alike, else the row
-// itself. A time is no identity here, since a copy takes the time it was stored at, and of the display metadata a copy keeps only the
-// refusal notice and the fields of drawn, so those are the parts compared. It returns nil for an id the session does not hold and for a row
-// of another role
+// addressedRow finds the target row for message in session id, falling back to an identical active
+// compaction copy if the original row was folded. Returns nil if absent or of a different role.
 func addressedRow(ctx context.Context, q querier, id string, message int64, r sessionsv1.Role) (*sessionsv1.Message, error) {
 	var active int
 	err := q.QueryRowContext(ctx, `SELECT active FROM messages WHERE id = ? AND session_id = ? AND role = ?`, message, id, roles[r]).Scan(&active)
@@ -144,7 +122,7 @@ func addressedRow(ctx context.Context, q querier, id string, message int64, r se
 	if err != nil || len(copies) == 0 {
 		return original, err
 	}
-	// The display metadata is compared as a read gives it, so a copy whose insert wrote a value of the original in its stored form matches
+	// Compare decoded display metadata fields because compaction inserts values in canonical stored form.
 	var alike *sessionsv1.Message
 	for _, copied := range copies {
 		row, err := one(ctx, q, copied)
@@ -165,8 +143,7 @@ func addressedRow(ctx context.Context, q querier, id string, message int64, r se
 	return alike, nil
 }
 
-// currentRow returns the newest active row of the session with the role and the uid, the row that holds the message now, and nil when no
-// active row holds it. A message that only resembles a stored one carries no version, so it never comes here
+// currentRow returns the newest active row in session id matching role r and uid, or nil if none exists.
 func currentRow(ctx context.Context, q querier, id string, r sessionsv1.Role, uid string) (*sessionsv1.Message, error) {
 	rows, err := query(ctx, q, `SELECT `+messageColumns+` FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND message_uid = ?
 		ORDER BY id DESC LIMIT 1`, id, roles[r], uid)
@@ -176,10 +153,8 @@ func currentRow(ctx context.Context, q querier, id string, r sessionsv1.Role, ui
 	return rows[0], nil
 }
 
-// replayedRow reports whether a message marked Restored, without an Id or a Version, is a stored message handed to the append again: one of
-// the active rows of the session with its role and uid replays as the message does (sameAsStored). Such a message is not stored again and
-// takes the row state of the newest of those rows (BatchRepaired). A restored message that differs from each of them was edited since it
-// was read, and is stored as new
+// replayedRow matches a Restored message without ID or Version against active rows sharing its role and UID.
+// Matching rows adopt the newest row's identity without re-inserting; modified messages are inserted as new.
 func replayedRow(ctx context.Context, q querier, id string, m *sessionsv1.Message) (rowOutcome, bool, error) {
 	rows, err := query(ctx, q, `SELECT `+messageColumns+` FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND message_uid = ?
 		ORDER BY id DESC`, id, roles[m.GetRole()], m.GetUid())
@@ -194,12 +169,8 @@ func replayedRow(ctx context.Context, q querier, id string, m *sessionsv1.Messag
 	return rowOutcome{Outcome: sessions.Outcome{ID: newest.GetId(), Disposition: sessions.BatchRepaired, Version: newest.GetVersion()}}, true, nil
 }
 
-// sameAsStored reports whether the message replays as the stored row: the columns the message owns and the text sent to the model are the
-// row's. A token count of 0, an unset summary flag, no absorbed uids and calls without uids stand for the row's, because a message rebuilt
-// from the store may leave them out. The reasoning of a message of a role other than assistant stands for the row's too, because insert
-// keeps reasoning on an assistant message alone, so storing the message again would store none. Its text matches when it is the row's text
-// as a load of the transcript hands it out (loadedText), and the message's own text is never trimmed, so text that differs from that is an
-// edit
+// sameAsStored reports whether m matches row on owned columns and sent text, treating omitted
+// tokens, summary, absorbed UIDs, tool call UIDs, and non-assistant reasoning as matching row.
 func sameAsStored(m, row *sessionsv1.Message) bool {
 	probe := proto.CloneOf(m)
 	if probe.GetTokens() == 0 {
@@ -231,17 +202,8 @@ func sameAsStored(m, row *sessionsv1.Message) bool {
 	return rowVersion(probe) == row.GetVersion() && probe.GetSent() == row.GetSent()
 }
 
-// rewriteRow writes the columns the message owns over the stored row when one of them or the commentary differs, a token count of 0
-// keeping the stored one, and returns the row as stored after the write, or the row itself when nothing differs. The columns are encoded as
-// insert encodes them, so the version of the row read back is the version of the message: reasoning is kept on an assistant message alone,
-// as insert keeps it on a
-// copy, and the call id, tool name, effect disposition, finish reason and reasoning are written as UTF-8, the form a TEXT column keeps, with
-// each byte that is no UTF-8 made the replacement character the way the text is (upstream _serialized_message_row). The commentary goes with
-// the reasoning, so the row takes the message's, none for a role other than assistant (upstream writes codex_message_items with the owned
-// columns). A typed ask kept in the display metadata names the text it was taken from, and the typed text of a withheld message stands
-// behind the stand-in text, so a new text removes the ask and takes the typed text the message gives, none when it gives none. Every
-// other key of the display metadata, the display kind, the text sent, the platform id, the uids, the time, the state and the display slot
-// of the row stay
+// rewriteRow updates owned columns and commentary on row from m when any value differs,
+// preserving existing non-zero token counts and display fields unrelated to text changes.
 func rewriteRow(ctx context.Context, q querier, id string, row, m *sessionsv1.Message) (*sessionsv1.Message, error) {
 	probe := proto.CloneOf(m)
 	if probe.GetTokens() == 0 {
@@ -276,9 +238,8 @@ func rewriteRow(ctx context.Context, q querier, id string, row, m *sessionsv1.Me
 	return one(ctx, q, row.GetId())
 }
 
-// repairedDisplay returns the display_metadata column of the row as rewriteRow leaves it: the commentary of the message, and with a new
-// text no typed ask and the typed text of the message. Metadata that is no JSON object stays as it is while the repair has nothing to set
-// in it, and otherwise starts over from an empty object
+// repairedDisplay returns updated display_metadata JSON for rewriteRow, updating commentary
+// and clearing typed_ask / syncing withheld_prompt when content changes.
 func repairedDisplay(ctx context.Context, q querier, row, m *sessionsv1.Message, retexted bool) (any, error) {
 	held, raw, err := heldDisplay(ctx, q, row.GetId())
 	if err != nil {
@@ -306,8 +267,7 @@ func repairedDisplay(ctx context.Context, q querier, row, m *sessionsv1.Message,
 	return after, nil
 }
 
-// fillBlank writes the message's text over a reply whose stored text is blank, while the row still holds that text, and returns the row as
-// stored after the write, or the row itself when nothing was written. Nothing is written when the texts are already alike
+// fillBlank updates blank assistant content in place using an optimistic compare on existing content.
 func fillBlank(ctx context.Context, q querier, id string, row, m *sessionsv1.Message) (*sessionsv1.Message, error) {
 	text := storedText(m.GetText())
 	if text == row.GetText() {
@@ -324,8 +284,7 @@ func fillBlank(ctx context.Context, q querier, id string, row, m *sessionsv1.Mes
 	return one(ctx, q, row.GetId())
 }
 
-// displayLent returns the display kind, refusal notice and fields of drawn of the stored row that the message lacks, for the caller to
-// take, and nil when the row holds none of those the message lacks
+// displayLent returns stored display fields (display, refused, and drawn fields) absent from m, or nil if none.
 func displayLent(m, row *sessionsv1.Message) *sessionsv1.Message {
 	lent := &sessionsv1.Message{}
 	if m.GetDisplay() == "" {
@@ -358,15 +317,13 @@ func displayLent(m, row *sessionsv1.Message) *sessionsv1.Message {
 	return lent
 }
 
-// takeRowIdentity gives the message the row state of the stored row that holds it: the id, time and version of the row, and the identity
-// the row holds (restoreRowIdentity), since the stored identity wins over the message's
+// takeRowIdentity copies authoritative row state (ID, time, version, and identity) from row onto m.
 func takeRowIdentity(m, row *sessionsv1.Message) {
 	m.Id, m.Time, m.Version = row.GetId(), row.GetTime(), row.GetVersion()
 	restoreRowIdentity(m, row)
 }
 
-// lendRows sets on the annotation of each message of a worker's append the part of the stored row the append lent to the message, the
-// outcomes in the order of the messages
+// lendRows serializes canonical row outcomes onto worker annotations in message order.
 func lendRows(notes []workers.Annotation, done []rowOutcome) error {
 	for i, o := range done {
 		if i >= len(notes) {
@@ -381,10 +338,7 @@ func lendRows(notes []workers.Annotation, done []rowOutcome) error {
 	return nil
 }
 
-// lentObject returns the part of the stored row an append lent as the JSON object the worker wire carries, nil when it lent none: a whole
-// row as the protojson object of the message with the proto field names, the stored text as {"text", "_content_only": true}, and the
-// display kind, refusal notice and fields of drawn that the row holds under their proto field names ("display", "refused", "data_use",
-// "withheld", "reasoning_tokens", "unread_excerpt", "commentary", "category") beside "_metadata_only": true
+// lentObject encodes the canonical fields of o as JSON for the worker wire protocol, or nil if none.
 func lentObject(o rowOutcome) (json.RawMessage, error) {
 	switch o.part {
 	case lentRow:

@@ -1,36 +1,35 @@
 package tools
 
-// How a set of questions to the user ended
+// Outcomes for a user clarification prompt.
 const (
-	// The user answered or skipped every question
+	// User answered or skipped every question.
 	Submitted = "submitted"
-	// The user dismissed the questions, those answered before kept
+	// User dismissed the prompt (prior answers are preserved).
 	Cancelled = "cancelled"
-	// No answer came in time, those answered before kept
+	// Prompt timed out before completion (prior answers are preserved).
 	TimedOut = "timed_out"
-	// No one could be asked, the notice saying why
+	// Prompt could not be delivered (Notice explains why).
 	Undelivered = "undelivered"
 )
 
-// Question to the user, one of the set Env.Clarify asks at once
+// Question represents a single prompt item presented by Env.Clarify.
 type Question struct {
-	// Stable within the set, the key of its answer
+	// Unique identifier within the prompt set, used as the key in Reply.Answers.
 	ID   string
 	Text string
-	// Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
+	// Selectable options (recommended first), or empty for free-text input.
 	Choices []string
-	// Whether any number of the choices may be picked
+	// Allows selecting multiple choices.
 	MultiSelect bool
-	// The answer is a secret, such as a password: masked as it is typed and never shown again
+	// Masks typed input and prevents storing or displaying the answer in plaintext.
 	Secret bool
 }
 
-// How the questions ended and the answers given
+// Reply contains the outcome and user responses for a clarification prompt.
 type Reply struct {
-	// Answers by question id: the picked choices or the typed text, empty for a question the user skipped. A question with no entry was never
-	// answered
+	// Selected choices or typed text keyed by Question.ID. Skipped questions map to an empty slice, and unanswered questions are omitted.
 	Answers map[string][]string
 	Outcome string
-	// Why the questions ended without being submitted, for the model
+	// Explanation for the model when Outcome is not Submitted.
 	Notice string
 }

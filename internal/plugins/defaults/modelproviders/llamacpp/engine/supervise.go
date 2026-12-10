@@ -18,24 +18,21 @@ import (
 )
 
 const (
-	// How often the supervisor looks at the server, at the idle models, and at the windows the free memory allows
+	// Intervals for server health monitoring, idle model sweeping, and preset refitting.
 	watchEvery = 2 * time.Second
 	SweepEvery = 2 * time.Minute
 	refitEvery = 30 * time.Second
-	// standbyEvery pauses a retry after the supervise lock failed to open.
+	// standbyEvery delays retries when opening supervise.lock fails.
 	standbyEvery = 15 * time.Second
-	// How long a server runs well before the waits of its restarts start over
+	// settled resets restart backoff after the server stays healthy for this duration.
 	settled = 10 * time.Minute
 )
 
-// Waits before each start of a server that died, the last one repeated
+// Backoff delays before restarting a crashed server.
 var restarts = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, time.Minute}
 
-// Keeps the server of the settings folder well while this icebath supervises it, which one icebath of the folder does at a time, the others
-// waiting their turn: a server that died started again after a wait growing with each death, on the next backend of the ladder when its
-// own does not start. Models nothing asked for past their idle time unloaded. The server stopped once nothing was loaded past its time, or
-// on battery when the models pause. The windows planned again as the free memory moves. The catalog read again from Hugging Face every
-// few hours. As it ends it leaves the server to the other icebaths of the folder, and stops it when none is left
+// Supervise manages the shared server lifecycle across icebath processes, restarting crashed instances, unloading idle models,
+// refitting presets, and stopping when idle or on battery.
 func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 	lock := filepath.Join(e.Dir(), "supervise.lock")
 	var release func()
@@ -46,7 +43,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 			continue
 		}
 		if err == nil {
-			// Another icebath supervises, so this one waits in the system for its turn
+			// Another icebath process owns supervision. Wait for the lock.
 			e.setUnready("")
 			held, err = fsx.AwaitLock(ctx, lock)
 			if err == nil {
@@ -57,7 +54,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 				return nil
 			}
 		}
-		e.setUnready("The local models can't be supervised here: " + err.Error())
+		e.setUnready("Cannot supervise local models: " + err.Error())
 		pause := time.NewTimer(standbyEvery)
 		select {
 		case <-ctx.Done():
@@ -68,16 +65,15 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 	}
 	defer release()
 	defer e.leave(cfg)
-	// Every icebath writes the record by a rename and removes it whole, which a name watch hears on every system without opening the file
+	// Watch server.json by filename since processes replace or remove it atomically.
 	watch := fsx.NewNameWatch(e.recordPath())
 	defer watch.Close()
 	var deaths int
 	var lastDeath, empty, swept, refitted, refreshed time.Time
-	// recorded starts true so the first look comes after watchEvery, as for a server that already runs
+	// Start true so the first tick runs after watchEvery even if a server is already running.
 	recorded := true
 	for {
-		// A live server's death, its idle time, the battery and the free memory tell nothing, so a record keeps the period. Without one, a
-		// trusted watch wakes the supervisor once a record is written
+		// Poll periodically while a server is recorded. Otherwise rely on the file watcher if trusted.
 		var timer *time.Timer
 		var due <-chan time.Time
 		if recorded || !watch.Trusted() {
@@ -101,7 +97,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 			empty = time.Time{}
 			continue
 		}
-		// The catalog is read again from Hugging Face only while local models are in use, once it is older than its freshness
+		// Refresh the Hugging Face catalog periodically while local models are active.
 		if time.Since(refreshed) > time.Hour {
 			refreshed = time.Now()
 			go e.offers(ctx, cfg, true)
@@ -114,16 +110,16 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 			deaths++
 			lastDeath = time.Now()
 			e.noteDeath()
-			log.Warn().Int("pid", r.PID).Dur("wait", wait).Msg("The local model server ended, and starts again")
-			e.setUnready(fmt.Sprintf("The local model server ended, and starts again in %s.", wait))
+			log.Warn().Int("pid", r.PID).Dur("wait", wait).Msg("Local model server exited unexpectedly, scheduling restart")
+			e.setUnready(fmt.Sprintf("Local model server exited unexpectedly. Restarting in %s.", wait))
 			select {
 			case <-ctx.Done():
 				return nil
 			case <-time.After(wait):
 			}
 			if _, err := e.Start(ctx, cfg, nil); err != nil {
-				e.setUnready("The local model server could not start again: " + err.Error())
-				log.Warn().Err(err).Msg("The local model server could not start again")
+				e.setUnready("Failed to restart local model server: " + err.Error())
+				log.Warn().Err(err).Msg("Failed to restart local model server")
 				e.forget()
 			} else {
 				e.setUnready("")
@@ -132,7 +128,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 		}
 		e.setUnready("")
 		if e.battery() == llamacppconfig.BatteryPause {
-			log.Info().Msg("The local model server stops while the computer runs on battery")
+			log.Info().Msg("Stopping local model server on battery power")
 			e.Stop(cfg)
 			continue
 		}
@@ -147,7 +143,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 		case empty.IsZero():
 			empty = time.Now()
 		case e.config.GetDuration(llamacppconfig.IdleStop) > 0 && time.Since(empty) > e.config.GetDuration(llamacppconfig.IdleStop):
-			log.Info().Msg("The local model server stops, as no model was loaded for its idle time")
+			log.Info().Msg("Stopping idle local model server")
 			e.Stop(cfg)
 			continue
 		}
@@ -162,10 +158,10 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 					continue
 				}
 				if err := e.Unload(ctx, r, m.ID); err != nil {
-					log.Warn().Err(err).Str("model", m.ID).Msg("An idle local model could not be unloaded")
+					log.Warn().Err(err).Str("model", m.ID).Msg("Failed to unload idle local model")
 					continue
 				}
-				log.Info().Str("model", m.ID).Msg("A local model nothing asked for was unloaded")
+				log.Info().Str("model", m.ID).Msg("Unloaded idle local model")
 			}
 		}
 		if !busy && time.Since(refitted) > refitEvery {
@@ -175,7 +171,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 	}
 }
 
-// Leaves the server to the other icebath servers of the settings folder, one of which supervises it next, or stops it when none runs
+// leave stops the managed server if no other icebath server process remains active.
 func (e *Engine) leave(cfg *config.Config) {
 	if _, ok := e.Running(); !ok {
 		return
@@ -185,11 +181,11 @@ func (e *Engine) leave(cfg *config.Config) {
 			return
 		}
 	}
-	log.Info().Msg("The local model server stops with the last icebath that uses it")
+	log.Info().Msg("Stopping local model server as last icebath instance exits")
 	e.Stop(cfg)
 }
 
-// Why the supervision is not well now, empty when it is
+// Unready returns the current supervision error message, or empty when healthy.
 func (e *Engine) Unready() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -202,7 +198,7 @@ func (e *Engine) setUnready(text string) {
 	e.mu.Unlock()
 }
 
-// Times the server ended without being stopped, the newest 50, which every icebath of the folder reads
+// Deaths returns timestamps of the last 50 unexpected server exits.
 func (e *Engine) Deaths() []time.Time {
 	var out []time.Time
 	if data, err := os.ReadFile(filepath.Join(e.Dir(), "deaths.json")); err == nil {
@@ -211,7 +207,7 @@ func (e *Engine) Deaths() []time.Time {
 	return out
 }
 
-// Keeps that the server ended without being stopped
+// noteDeath appends the current timestamp to deaths.json, keeping the newest 50.
 func (e *Engine) noteDeath() {
 	deaths := append(e.Deaths(), time.Now())
 	deaths = deaths[max(0, len(deaths)-50):]
@@ -220,6 +216,6 @@ func (e *Engine) noteDeath() {
 		err = fsx.Write(filepath.Join(e.Dir(), "deaths.json"), data, 0o644)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("That the local model server ended could not be kept")
+		log.Warn().Err(err).Msg("Failed to record server exit timestamp")
 	}
 }

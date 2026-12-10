@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Corner is the corner of the rows that Lay puts a stack of rows over.
+// Corner specifies which corner of the base rows receives an overlay stack.
 type Corner int
 
 const (
@@ -17,9 +17,8 @@ const (
 	BottomRight
 )
 
-// Lay returns the rows at the width with the stack over the corner. Each covered row splits at the stack's edge: the stack's row takes the
-// columns it covers, and the row keeps the rest. This composes the two without cutting any text out of the stack. The caller sizes the stack to fit
-// the rows, and stack rows past the last row only guard against a taller stack. It leaves the given rows unchanged.
+// Lay composites stack onto the given corner of rows at width without mutating rows,
+// truncating or padding each covered base line around the overlay row.
 func Lay(rows, stack []string, corner Corner, width int) []string {
 	out := slices.Clone(rows)
 	stack = stack[:min(len(stack), len(out))]
@@ -45,9 +44,8 @@ func Lay(rows, stack []string, corner Corner, width int) []string {
 	return out
 }
 
-// Beside returns boxes side by side at the right of rows at the width, with gap blank columns between each two boxes, the inset that
-// windows keep between each other. A box shorter than the tallest box is padded with blank rows, and a row narrower than its box's widest
-// row is padded with blanks, so the next box lines up.
+// Beside arranges boxes side by side, right-aligned within width with gap spaces between boxes,
+// padding shorter boxes and narrower rows so columns align.
 func Beside(boxes [][]string, width, gap int) []string {
 	tall := 0
 	for _, box := range boxes {

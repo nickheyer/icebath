@@ -31,25 +31,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Insights is the screen that sums up recent sessions for a profile. insightsContext is the keymap context for the insights page.
+// Insights is the screen ID for profile usage insights. insightsContext is its keymap context.
 const (
 	Insights        = "insights"
 	insightsContext = "insights"
 )
 
-// insightSpans lists the day spans the page shows. The days key steps to the next span in this list.
+// insightSpans lists selectable day spans cycled by the days action.
 var insightSpans = []int{7, 30, 90, 365}
 
-// insightDefault is the day span when the page opens.
 const insightDefault = 30
-
-// insightBar is the width of the longest chart bar.
 const insightBar = 30
-
-// insightWidth is the layout width for a saved report.
 const insightWidth = 110
 
-// Choice of every place, which the place picker offers first
+// everyPlace represents all session sources in the source picker.
 const everyPlace = ""
 
 func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
@@ -77,13 +72,13 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 			for _, word := range strings.Fields(rest) {
 				if n, err := strconv.Atoi(word); err == nil {
 					if n <= 0 {
-						return kit.WM.Toast("/insights takes a number of days of 1 or more.", wm.Warn, wm.DefaultToastTTL)
+						return kit.WM.Toast("/insights requires at least 1 day.", wm.Warn, wm.DefaultToastTTL)
 					}
 					days = n
 					continue
 				}
 				if place != everyPlace {
-					return kit.WM.Toast("/insights accepts only one source filter.", wm.Warn, wm.DefaultToastTTL)
+					return kit.WM.Toast("/insights accepts at most one source filter.", wm.Warn, wm.DefaultToastTTL)
 				}
 				place = word
 			}
@@ -104,12 +99,11 @@ type insightsPage struct {
 	hub   *cards.Hub
 	page  *cards.Page
 	found *sessionsv1.InsightsResponse
-	// reading is the running read's busy note number, gen counts the reads so an older read's answer is dropped, and stop ends the running
-	// read when a newer read starts or the dialog closes. Stop is nil while no read runs
+	// reading tracks the active busy indicator ID, gen discards stale responses, and stop cancels the in-flight request.
 	reading int
 	gen     int
 	stop    context.CancelFunc
-	// drawn caches the last drawn lines with the response, width and look that produced them
+	// drawn caches rendered lines for the last (found, width, theme) tuple.
 	drawn struct {
 		found *sessionsv1.InsightsResponse
 		width int
@@ -152,7 +146,6 @@ func (p *insightsPage) open() tea.Cmd {
 		},
 	})
 	p.hub = p.kit.Hub(Insights, p.page)
-	// Closing the dialog stops a running read and drops its answer
 	p.hub.OnClose(func() tea.Cmd {
 		p.end()
 		return nil
@@ -160,7 +153,7 @@ func (p *insightsPage) open() tea.Cmd {
 	return tea.Batch(p.kit.WM.ShowOverlay(p.hub), p.load())
 }
 
-// end stops the running read, if any, so its answer is dropped.
+// end cancels any in-flight request and advances gen so stale responses are ignored.
 func (p *insightsPage) end() {
 	p.gen++
 	if p.stop != nil {
@@ -180,8 +173,7 @@ func (p *insightsPage) title() string {
 	return title
 }
 
-// placeTitle returns the source title from the last answer, or name when the answer does not list that source. A source is stored text,
-// so the title shows as one line that is safe to draw.
+// placeTitle returns the sanitized display title for source name, falling back to sanitized name.
 func (p *insightsPage) placeTitle(name string) string {
 	for _, source := range p.found.GetSources() {
 		if strings.EqualFold(source.GetName(), name) || strings.EqualFold(source.GetTitle(), name) {
@@ -191,7 +183,7 @@ func (p *insightsPage) placeTitle(name string) string {
 	return plain(name)
 }
 
-// next returns the span after the current span in insightSpans, or the first span when the current span is not in the list.
+// next returns the next day span in insightSpans after p.days.
 func (p *insightsPage) next() int {
 	for i, days := range insightSpans {
 		if days == p.days {
@@ -201,12 +193,11 @@ func (p *insightsPage) next() int {
 	return insightSpans[0]
 }
 
-// pickPlace offers every source for the sessions in the span and shows the sessions from the picked source. While a source is picked,
-// the empty key shows every source again.
+// pickPlace prompts the user to select a source filter or clear it to show all sources.
 func (p *insightsPage) pickPlace() tea.Cmd {
 	choices := p.places()
 	if len(choices) == 0 {
-		return p.hub.Say("Nothing to filter by.", cards.NoteInfo)
+		return p.hub.Say("No sources to filter by.", cards.NoteInfo)
 	}
 	show := func(place string) tea.Cmd {
 		p.place = place
@@ -217,24 +208,20 @@ func (p *insightsPage) pickPlace() tea.Cmd {
 	return p.kit.PickAsked(p.hub, ask, "Source", nil, "show", choices, p.place, func(choice tui.Choice) tea.Cmd { return show(choice.ID) })
 }
 
-// places returns a choice for each source in the span, titled as one line that is safe to draw, with the source name kept as its ID for
-// the request.
+// places builds sanitized source picker choices, retaining the active filter even if absent from the current span.
 func (p *insightsPage) places() []tui.Choice {
 	var choices []tui.Choice
 	for _, source := range p.found.GetSources() {
 		choices = append(choices, tui.Choice{ID: source.GetName(), Title: cmp.Or(plain(source.GetTitle()), plain(source.GetName())),
 			Detail: strs.Count(int(source.GetCount()), "session") + ", " + strs.Count(int(source.GetMessages()), "message")})
 	}
-	// The picked source stays in the list even when the span has no sessions from that source, so the user can still open the list and
-	// show every source again
 	if p.place != everyPlace && !slices.ContainsFunc(choices, func(choice tui.Choice) bool { return choice.ID == p.place }) {
 		choices = append(choices, tui.Choice{ID: p.place, Title: p.placeTitle(p.place)})
 	}
 	return choices
 }
 
-// load reads the stretch's insights off the UI thread, with a busy note in the foot in the meantime. A read that still runs is stopped,
-// because its stretch is no longer the requested stretch. A failed read raises a toast, and the page keeps what was read before.
+// load fetches insights asynchronously, canceling any previous request and preserving existing data on error.
 func (p *insightsPage) load() tea.Cmd {
 	p.end()
 	gen, days, place := p.gen, p.days, p.place
@@ -255,7 +242,7 @@ func (p *insightsPage) load() tea.Cmd {
 				return p.hub.Fail(lang.Reason(err))
 			}
 			p.found = found
-			// The answer counted the requested place by its name, which replaces the user's typed place
+			// Canonicalize p.place to the resolved source name returned by the server.
 			p.place = found.GetSource()
 			p.page.Retitle(p.title())
 			return nil
@@ -263,8 +250,7 @@ func (p *insightsPage) load() tea.Cmd {
 	})
 }
 
-// lines returns the page's lines at the width: the last read's content, drawn once for each width and look and returned unchanged. A
-// running read shows in the foot, and a failed one in a toast, so the lines never move for either.
+// lines returns cached rendered lines for width w and the active theme.
 func (p *insightsPage) lines(w int) []string {
 	t := p.kit.Env.Theme
 	if p.drawn.found != p.found || p.drawn.width != w || p.drawn.look != t.ID() {
@@ -273,13 +259,12 @@ func (p *insightsPage) lines(w int) []string {
 	return p.drawn.lines
 }
 
-// body returns the lines for the read insights at width w, or nil before the first read.
+// body renders the insights report lines for found at width w, or nil if found is nil.
 func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.Theme) []string {
 	if found == nil {
 		return nil
 	}
-	// The profile, the sources, the models, the tools, the skills, the folders and the session titles are stored text, so each shows as
-	// one line that is safe to draw
+	// Sanitize stored text fields (profile, sources, models, tools, skills, folders, titles) for safe terminal rendering.
 	scope := plain(found.GetProfile()) + ", last " + strs.Count(int(found.GetDays()), "day")
 	if found.GetSource() != "" {
 		scope += ", " + p.placeTitle(found.GetSource()) + " only"
@@ -303,7 +288,7 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 		lines = append(lines, said)
 	}
 	if stored, shown := found.GetStoredMessages(), found.GetUserMessages()+found.GetAssistantMessages()+found.GetToolMessages(); stored > shown {
-		said := fmt.Sprintf("Stored: %s, %s user, %s assistant, %s tool results, with those rewound and hidden",
+		said := fmt.Sprintf("Stored: %s, %s user, %s assistant, %s tool results, including rewound and hidden",
 			strs.Count(int(stored), "message"), strs.Number(float64(found.GetStoredUserMessages())),
 			strs.Number(float64(found.GetStoredAssistantMessages())), strs.Number(float64(found.GetStoredToolMessages())))
 		if found.GetSkillsRead() < found.GetSessions() {
@@ -334,9 +319,8 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 			Tokens: source.GetTokens(), Cost: source.GetCost()}
 	}
 	tools := tallied("Tools", found.GetTools(), "Tool", "Calls", false, w, t)
-	results := tallied("Tool results stored", found.GetToolResults(), "Tool", "Results", false, w, t)
+	results := tallied("Stored tool results", found.GetToolResults(), "Tool", "Results", false, w, t)
 	if found.GetToolsRead() < found.GetSessions() {
-		// The calls and the stored results of the tools are both read from the newest sessions
 		sampled := render.Dim("Sampled from the newest "+strs.Count(int(found.GetToolsRead()), "session")+".", t)
 		if len(tools) > 0 {
 			tools = append(tools, sampled)
@@ -356,8 +340,7 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 	return render.Blocks(blocks...)
 }
 
-// costLines returns the session cost lines: the estimate for the calls with a known price, the amount the providers billed, a note on
-// the calls with no price instead of counting them as free, and a note on the calls that a subscription covered.
+// costLines formats estimated cost, provider-billed cost, and notes for unpriced or subscription-covered calls.
 func costLines(found *sessionsv1.InsightsResponse, t theme.Theme) []string {
 	var lines []string
 	if found.GetCost() > 0 {
@@ -367,18 +350,17 @@ func costLines(found *sessionsv1.InsightsResponse, t theme.Theme) []string {
 		lines = append(lines, "Provider billed: "+strs.Money(found.GetActual())+" (reported)")
 	}
 	if n := found.GetUnpriced(); n > 0 {
-		lines = append(lines, render.Dim("Prices are unknown for "+strs.Count(int(n), "call")+" in "+
-			strs.Count(int(found.GetUnpricedSessions()), "session")+", so these sums leave out their cost.", t))
+		lines = append(lines, render.Dim("Pricing unavailable for "+strs.Count(int(n), "call")+" across "+
+			strs.Count(int(found.GetUnpricedSessions()), "session")+", so their cost is excluded.", t))
 	}
 	if n := found.GetIncluded(); n > 0 {
-		lines = append(lines, render.Dim("A subscription covered "+strs.Count(int(n), "call")+" in "+
-			strs.Count(int(found.GetIncludedSessions()), "session")+", without per-token billing.", t))
+		lines = append(lines, render.Dim("Covered by subscription: "+strs.Count(int(n), "call")+" across "+
+			strs.Count(int(found.GetIncludedSessions()), "session")+" (no per-token billing).", t))
 	}
 	return lines
 }
 
-// modelCost returns the model cost text for its table cell, and reports whether that amount covers only some model calls. The text is
-// empty when no call has a price, and "included" when a subscription covered every call.
+// modelCost formats the table cost cell and reports whether only some calls had known pricing.
 func modelCost(m *sessionsv1.ModelInsight) (string, bool) {
 	switch {
 	case m.GetCalls() > 0 && m.GetUnpriced() >= m.GetCalls():
@@ -391,8 +373,7 @@ func modelCost(m *sessionsv1.ModelInsight) (string, bool) {
 	return strs.Money(m.GetCost()), false
 }
 
-// modelTable returns the usage table for each model and provider, most tokens first, with a cost column and a note when some calls
-// have no price.
+// modelTable renders per-model usage and cost breakdown.
 func modelTable(models []*sessionsv1.ModelInsight, w int, t theme.Theme) []string {
 	if len(models) == 0 {
 		return nil
@@ -419,13 +400,12 @@ func modelTable(models []*sessionsv1.ModelInsight, w int, t theme.Theme) []strin
 	}
 	lines := strings.Split(render.Table(columns, rows, w, t), "\n")
 	if part {
-		lines = append(lines, render.Dim("* Some calls to this model have an unknown price, so they are not in the cost.", t))
+		lines = append(lines, render.Dim("* Some calls to this model have unknown pricing and are excluded from the cost.", t))
 	}
 	return render.Section("Models", lines, t)
 }
 
-// skillLines returns two sections: the skills the agent loaded and changed through the skill tools, the most used first with each one's
-// trend, then the profile's unused skills.
+// skillLines renders used skills with trend sparklines and unused skills.
 func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) [][]string {
 	var lines []string
 	if used := skills.GetUsed(); len(used) > 0 {
@@ -441,7 +421,7 @@ func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) [][]stri
 		said := fmt.Sprintf("%s and %s across %s.", strs.Count(int(skills.GetLoads()), "load"), strs.Count(int(skills.GetEdits()), "change"),
 			strs.Count(len(used), "skill"))
 		if step := skills.GetStep(); step > 1 {
-			said += " Each trend mark is " + strs.Count(int(step), "day") + "."
+			said += " Each trend step covers " + strs.Count(int(step), "day") + "."
 		}
 		lines = append(lines, render.Dim(said, t))
 	}
@@ -453,7 +433,7 @@ func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) [][]stri
 	for _, skill := range unused {
 		last := "Never used"
 		if at := skill.GetLast(); at != nil {
-			last = "Last used " + strs.When(at.AsTime()) + ", " + strs.Count(int(skill.GetUses()), "use") + " in all"
+			last = "Last used " + strs.When(at.AsTime()) + ", " + strs.Count(int(skill.GetUses()), "use") + " total"
 		}
 		rows = append(rows, []string{plain(skill.GetName()), render.Dim(last, t)})
 	}
@@ -461,7 +441,7 @@ func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) [][]stri
 	return [][]string{render.Section("Skills", lines, t), render.Section("Unused skills", idle, t)}
 }
 
-// The sessions that stood out, laid out as a table: the longest, and those with the most messages, tokens and tool calls
+// notableLines renders the notable sessions table (longest, most messages, most tokens, most tool calls).
 func notableLines(notable []*sessionsv1.NotableSession, w int, t theme.Theme) []string {
 	if len(notable) == 0 {
 		return nil
@@ -492,8 +472,7 @@ func notableLines(notable []*sessionsv1.NotableSession, w int, t theme.Theme) []
 	return render.Section("Notable sessions", strings.Split(render.Table(columns, rows, w, t), "\n"), t)
 }
 
-// export asks where to save the read insights, then saves them. A file ending in .json gets the service answer as JSON, and any other
-// file gets the page text.
+// export prompts for an output file path and writes insights as JSON (for .json) or plain text.
 func (p *insightsPage) export() tea.Cmd {
 	found := p.found
 	if found == nil {
@@ -504,9 +483,8 @@ func (p *insightsPage) export() tea.Cmd {
 		name += "-" + source
 	}
 	field := cards.Field{ID: "file", Label: "File", Value: name + ".md", Required: true, Select: true, Path: cards.PathFile,
-		Help: "A name or a path. A name ending in .json is saved as JSON, anything else as text. A bare name goes in the app's " +
-			"working folder."}
-	return p.kit.Ask(p.hub, "Save the insights", field, "Save", func(text string) tea.Cmd {
+		Help: "Filename or path. Files ending in .json save as JSON, and other paths save as text. Relative names save in the working folder."}
+	return p.kit.Ask(p.hub, "Save insights", field, "Save", func(text string) tea.Cmd {
 		path := fsx.ExpandHome(strings.TrimSpace(text))
 		if !filepath.IsAbs(path) {
 			base := ""
@@ -532,14 +510,13 @@ func (p *insightsPage) export() tea.Cmd {
 			data = []byte(strings.Join(written, "\n") + "\n")
 		}
 		if err := fsx.Write(path, data, 0o644); err != nil {
-			return p.hub.Fail("The insights were not saved: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
+			return p.hub.Fail("Failed to save insights: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 		}
-		return p.hub.Done("Saved the insights to " + fsx.Tilde(path) + ".")
+		return p.hub.Done("Saved insights to " + fsx.Tilde(path) + ".")
 	})
 }
 
-// perDay returns the sessions started each day as a row of bars of eight heights, cut to the newest days that fit the width, with the first
-// and last day under its ends, space.Gap rows under the bars so the dates never touch them.
+// perDay renders daily session counts as a sparkline with first and last day labels.
 func perDay(days []*sessionsv1.Tally, w int, t theme.Theme) []string {
 	if len(days) == 0 {
 		return nil
@@ -557,7 +534,7 @@ func perDay(days []*sessionsv1.Tally, w int, t theme.Theme) []string {
 	return render.Blocks([]string{render.Cool(render.Spark(counts, t), t)}, []string{render.Dim(ends, t)})
 }
 
-// shortDay returns an insights date in short form, such as Jul 5.
+// shortDay formats an ISO date string as "Jan 2".
 func shortDay(date string) string {
 	if at, err := time.ParseInLocation(time.DateOnly, date, time.Local); err == nil {
 		return at.Format("Jan 2")
@@ -565,8 +542,7 @@ func shortDay(date string) string {
 	return plain(date)
 }
 
-// hours returns the sessions started at each hour of the day as bars, with every sixth hour under its bar, space.Gap rows under the bars
-// so the hours never touch them.
+// hours renders hourly session start counts as a sparkline with 6-hour axis labels.
 func hours(counts []int64, t theme.Theme) []string {
 	if len(counts) != 24 {
 		return nil
@@ -578,7 +554,7 @@ func hours(counts []int64, t theme.Theme) []string {
 	return render.Blocks([]string{render.Cool(render.Spark(counts, t), t)}, []string{render.Dim(render.Axis(len(counts), ticks...), t)})
 }
 
-// weekdays returns the sessions started on each day of the week as a table of bars, Monday first.
+// weekdays renders a Monday-first table of session counts by day of week.
 func weekdays(counts []int64, w int, t theme.Theme) []string {
 	if len(counts) != 7 {
 		return nil
@@ -596,9 +572,7 @@ func weekdays(counts []int64, w int, t theme.Theme) []string {
 	return strings.Split(render.Table([]render.Column{{}, {}, {Right: true}}, rows, w, t), "\n")
 }
 
-// tallied returns the tallies as a table under heading, largest count first, with a bar for each tally share. Its count column is titled
-// counts, such as Sessions, Calls or Results. A table of sessions gives each tally's tokens and cost, and any other table its share. It
-// returns nil when the list is empty.
+// tallied renders a tally list as a sectioned table (showing tokens and cost when sessions is true, otherwise share percentage).
 func tallied(heading string, tallies []*sessionsv1.Tally, name, counts string, sessions bool, w int, t theme.Theme) []string {
 	if len(tallies) == 0 {
 		return nil
@@ -611,7 +585,6 @@ func tallied(heading string, tallies []*sessionsv1.Tally, name, counts string, s
 	}
 	var rows [][]string
 	for _, tally := range tallies {
-		// A tally names a stored tool, source or folder, so the name shows as one line that is safe to draw
 		label := plain(tally.GetName())
 		if !sessions {
 			rows = append(rows, []string{label, strs.Number(float64(tally.GetCount())), fmt.Sprintf("%.1f%%", tally.GetShare()),

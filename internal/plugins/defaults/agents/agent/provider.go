@@ -7,13 +7,12 @@ import (
 
 type primary struct{}
 
-// Declares the settings new sessions take their provider and model from, those of the effort models think with and the model shortcuts,
-// which are the agent's, so other features follow them without naming them
+// registerProvider exposes the agent's default provider, model, reasoning effort, and alias config keys.
 func registerProvider(registry *provider.Registry) {
 	registry.Register(primary{})
 }
 
-// Kinds of provider it gives: none, it only owns the model of new sessions
+// Specs returns nil because the agent only supplies default session model settings.
 func (primary) Specs() []provider.Spec {
 	return nil
 }
@@ -22,13 +21,12 @@ func (primary) Primary() (string, string) {
 	return agentconfig.Provider, agentconfig.Model
 }
 
-// Declares the settings of the effort the profile's model thinks with and of the efforts by model, which are the agent's, so a helper task
-// with no effort of its own follows them without naming them
+// EffortKeys returns the default and per-model reasoning effort config keys.
 func (primary) EffortKeys() (string, string) {
 	return agentconfig.ReasoningEffort, agentconfig.ReasoningOverrides
 }
 
-// Declares the table of model shortcuts, which is the agent's, so every route that names a model may name a shortcut
+// ShortcutsKey returns the config key for the model alias table.
 func (primary) ShortcutsKey() string {
 	return agentconfig.Aliases
 }

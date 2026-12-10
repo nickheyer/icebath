@@ -14,44 +14,41 @@ import (
 	pkgregistry "github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
-// Registrant is what a plugin registers with the host: a Lister that reads a provider's listing, a Guard that judges a pick, or both. Kinds
-// names the provider kinds it answers for, and nil stands for every kind. A registry registered into the host's own hands its registrants
-// over.
+// Registrant is a model plugin (Lister, Guard, or both). Kinds returns supported provider kinds, or nil for all.
 type Registrant interface {
 	Kinds() []string
 }
 
-// serves reports whether the registrant answers for the kind: one of the kinds it names, or any kind when it names none.
+// serves reports whether registrant handles kind.
 func serves(registrant Registrant, kind string) bool {
 	kinds := registrant.Kinds()
 	return kinds == nil || slices.Contains(kinds, kind)
 }
 
-// Env is what a registrant is asked about: the route, the settings of its profile, and the host that reaches everything else known.
+// Env provides context, config, route, and Models host access to registrants.
 type Env struct {
 	Host   *Models
 	Config *config.Config
 	Route  provider.Route
-	// Refresh asks the registrant to read the provider again now, regardless of what is cached.
+	// Refresh forces registrants to bypass caches and query the provider.
 	Refresh bool
 }
 
-// Cache returns the path of the profile's cache file with the name.
+// Cache returns the path to a named cache file in the active profile.
 func (e *Env) Cache(name string) string {
 	return e.Host.of(e.Config).file(name)
 }
 
-// Registry holds the registrants of the host.
+// Registry stores model registrants for a Models host.
 type Registry struct {
 	registrants pkgregistry.List[Registrant]
-	// host is the host the registry belongs to, set on the host's own registry.
+	// host is the owning Models instance on the root registry.
 	host *Models
-	// into is the registry this one was registered into, which holds its registrants. It is nil for the host's own.
+	// into redirects nested registries to the root registry.
 	into *Registry
 }
 
-// Register adds a registrant to the host's one list. A registry registered into another hands over its registrants once, then registers
-// into the host and answers as the host does, so no list is nested in another.
+// Register adds a registrant, flattening nested Registry instances into the root registry.
 func (r *Registry) Register(registrant Registrant) {
 	root := r.root()
 	if nested, ok := registrant.(*Registry); ok {
@@ -66,12 +63,12 @@ func (r *Registry) Register(registrant Registrant) {
 	root.registrants.Register(registrant)
 }
 
-// Kinds returns nil, as the host asks each registrant a registry hands over about its own kinds.
+// Kinds returns nil so a nested registry's registrants are queried per their own kinds.
 func (r *Registry) Kinds() []string {
 	return nil
 }
 
-// root returns the registry that has every registrant: the host's own, which every registry registered into it answers through.
+// root returns the root Registry owning all registered components.
 func (r *Registry) root() *Registry {
 	for r.into != nil {
 		r = r.into
@@ -79,7 +76,7 @@ func (r *Registry) root() *Registry {
 	return r
 }
 
-// Host returns the host the registry belongs to, through which plugins reach the listings, facts and prices of models.
+// Host returns the Models instance that owns this registry.
 func (r *Registry) Host() *Models {
 	if r == nil {
 		return nil
@@ -87,15 +84,13 @@ func (r *Registry) Host() *Models {
 	return r.root().host
 }
 
-// Former is a Lister that answers for the routes of one request format before the Listers of their kinds, such as a program that serves
-// the models of its own sign-in regardless of the provider's kind. It is not asked about a route of another format.
+// Former is a Lister that handles routes of a specific API mode ahead of kind-specific Listers.
 type Former interface {
 	Lister
 	Format() provider.APIMode
 }
 
-// ServerProber identifies an inference server at an unclaimed local endpoint, asking with the headers given, which carry the route's key
-// in the form the route sends it.
+// ServerProber identifies an inference server at an unclaimed local endpoint.
 type ServerProber interface {
 	ProbeServer(ctx context.Context, cfg *config.Config, base string, headers map[string]string) (kind string, hit bool, timedOut bool)
 }
@@ -115,9 +110,7 @@ type ModelProber interface {
 	ProbeModel(ctx context.Context, env *Env, serverKind string) (provider.Facts, bool)
 }
 
-// list returns the listing of the route: from the Former of its request format that answers, otherwise from the first other Lister of its
-// kind that answers, otherwise from the first Lister of the kind that claims the host of the route's address, asked about the route as
-// it is, with its own key and address. Each registrant is asked only about the kinds it answers for.
+// list resolves the route's model listing using matching Formers, kind Listers, or host-claiming Listers.
 func (r *Registry) list(ctx context.Context, env *Env) ([]provider.Facts, bool) {
 	registrants := r.root().registrants.All()
 	kind := env.Route.Spec
@@ -142,12 +135,11 @@ func (r *Registry) list(ctx context.Context, env *Env) ([]provider.Facts, bool) 
 	if claimed == "" || claimed == kind {
 		return nil, false
 	}
-	// A registrant for every kind was asked already, so only those that name the claiming kind are asked again
+	// Wildcard registrants were already queried; re-check only registrants explicitly naming claimed.
 	return firstListing(ctx, env, registrants, func(registrant Registrant) bool { return slices.Contains(registrant.Kinds(), claimed) })
 }
 
-// firstListing returns the rows of the first Lister among the registrants that is not a Former, that asks takes, and that answers for the
-// route.
+// firstListing returns rows from the first non-Former Lister matching asks.
 func firstListing(ctx context.Context, env *Env, registrants []Registrant, asks func(registrant Registrant) bool) ([]provider.Facts, bool) {
 	for _, registrant := range registrants {
 		if _, former := registrant.(Former); former || !asks(registrant) {
@@ -202,9 +194,7 @@ func (r *Registry) modelProbers() []ModelProber {
 	return out
 }
 
-// Models is the host's knowledge of the models of every provider: their listings and facts, the models.dev registry, the windows and
-// prices providers state, what replies and refusals taught, what requests cost and what accounts may still spend. Each profile keeps its
-// own caches in its folder.
+// Models manages model catalogs, capabilities, context limits, learned facts, pricing, and guards across profiles.
 type Models struct {
 	Registry
 	providers *provider.Registry
@@ -212,13 +202,13 @@ type Models struct {
 	mu       sync.Mutex
 	profiles map[string]*state
 	devs     map[string]*devRegistry
-	// kinds caches the kind each address was found to be of.
+	// kinds caches detected provider kinds by base URL.
 	kinds map[string]kindOf
-	// tally counts what the guards said and were answered in this process.
+	// tally tracks guard warning and response counts in this process.
 	tally tally
 }
 
-// New returns the host, its settings registered.
+// New creates a Models host and registers its configuration and built-in guards.
 func New(cfg *config.Config, providers *provider.Registry) *Models {
 	modelsconfig.Register(cfg, providerconfig.PickProvider)
 	m := &Models{providers: providers, profiles: map[string]*state{}, devs: map[string]*devRegistry{}}
@@ -227,12 +217,12 @@ func New(cfg *config.Config, providers *provider.Registry) *Models {
 	return m
 }
 
-// Register adds a registrant. A registry registered into the host reaches it through Host.
+// Register adds a registrant to the Models host.
 func (m *Models) Register(registrant Registrant) {
 	m.Registry.Register(registrant)
 }
 
-// of returns the in-memory state of the settings' profile, created on first use.
+// of returns or creates the in-memory state for the active profile.
 func (m *Models) of(cfg *config.Config) *state {
 	dir := cfg.ProfileDir(cfg.Profile())
 	m.mu.Lock()
@@ -245,18 +235,17 @@ func (m *Models) of(cfg *config.Config) *state {
 	return s
 }
 
-// file returns the path of the profile's cache file with the name.
+// file returns the path to a named cache file in the profile.
 func (s *state) file(name string) string {
 	return filepath.Join(s.dir, "cache", name)
 }
 
-// env returns what a registrant is asked about the route on the settings' profile.
+// env builds an Env for registrant calls.
 func (m *Models) env(cfg *config.Config, route provider.Route, refresh bool) *Env {
 	return &Env{Host: m, Config: cfg, Route: route, Refresh: refresh}
 }
 
-// Spec returns the route's kind as its provider has it, its settings resolved, or the kind as its plugin registers it for a route of no
-// provider.
+// Spec returns the resolved provider.Spec for route.
 func (m *Models) Spec(route provider.Route) provider.Spec {
 	spec, _ := m.providers.RouteSpec(route)
 	return spec

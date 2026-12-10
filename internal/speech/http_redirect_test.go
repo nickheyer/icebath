@@ -14,10 +14,8 @@ import (
 	"time"
 )
 
-// TestSendKeepsTheKeyOnItsOrigin checks that Send sends the service key headers and the body to the first address and to a 307 or 308
-// on the same origin, that a 307 or 308 to another port or host comes back as the answer before the other server gets anything and that
-// Failed reports it with the redirect address, and that a 302 or 303 to another origin reaches it as a GET without the body, the key
-// headers and the Referer
+// TestSendKeepsTheKeyOnItsOrigin verifies that Send forwards credential headers and request bodies only on same-origin
+// redirects (307/308), stops cross-origin 307/308 redirects with a *StatusError, and strips body/credentials/Referer on 302/303.
 func TestSendKeepsTheKeyOnItsOrigin(t *testing.T) {
 	o := serveSpeech(t)
 	keys := map[string]string{"xi-api-key": "key-a", "Authorization": "Bearer key-b"}
@@ -40,30 +38,30 @@ func TestSendKeepsTheKeyOnItsOrigin(t *testing.T) {
 			}
 			hops := o.taken()
 			if len(hops) == 0 || hops[0].body != "audio-a" || !keyed(hops[0]) {
-				t.Fatalf("%s %d: the first request came in the form %+v", c.name, status, hops)
+				t.Fatalf("%s %d: unexpected initial request %+v", c.name, status, hops)
 			}
 			refused, isStatus := errors.AsType[*StatusError](failure)
 			bodied := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect
 			switch {
 			case c.kept && bodied:
 				if failure != nil || len(hops) != 2 || hops[1].method != http.MethodPost || hops[1].body != "audio-a" || !keyed(hops[1]) {
-					t.Errorf("%s %d: the redirect on the origin came to %+v: %v", c.name, status, hops, failure)
+					t.Errorf("%s %d: same-origin redirect hops = %+v, err = %v", c.name, status, hops, failure)
 				}
 			case bodied:
 				if !isStatus || refused.Status != status || refused.Location != c.to || len(hops) != 1 ||
 					!strings.Contains(failure.Error(), "Redirect Error") || !strings.Contains(failure.Error(), c.to+" on another origin") {
-					t.Errorf("%s %d: the post bound for another origin came to %+v: %v", c.name, status, hops, failure)
+					t.Errorf("%s %d: cross-origin bodied redirect hops = %+v, err = %v", c.name, status, hops, failure)
 				}
 			case failure != nil || len(hops) != 2 || hops[1].method != http.MethodGet || hops[1].body != "":
-				t.Errorf("%s %d: the redirect came to %+v: %v", c.name, status, hops, failure)
+				t.Errorf("%s %d: redirect hops = %+v, err = %v", c.name, status, hops, failure)
 			case keyed(hops[1]) != c.kept:
-				t.Errorf("%s %d: the redirect came in the form %+v", c.name, status, hops[1])
+				t.Errorf("%s %d: unexpected redirect credential state: %+v", c.name, status, hops[1])
 			case !c.kept && (hops[1].header.Get("xi-api-key") != "" || hops[1].header.Get("Authorization") != "" || hops[1].referer != ""):
-				t.Errorf("%s %d: the other origin got a credential: %+v", c.name, status, hops[1])
+				t.Errorf("%s %d: leaked credential or Referer to other origin: %+v", c.name, status, hops[1])
 			}
 		}
 	}
-	// A redirect without an address is a failure without a redirect address
+	// A redirect without a Location header fails with an empty Location field.
 	o.route(http.StatusMultipleChoices, "")
 	response, err := Send(context.Background(), nil, http.MethodPost, o.home+"/start", []byte("audio-a"), keys, 10*time.Second)
 	if err != nil {
@@ -72,18 +70,17 @@ func TestSendKeepsTheKeyOnItsOrigin(t *testing.T) {
 	refused, isStatus := errors.AsType[*StatusError](Failed(response))
 	if !isStatus || refused.Status != http.StatusMultipleChoices || refused.Location != "" ||
 		!strings.HasPrefix(refused.Error(), "300 Redirect Error: Multiple Choices for url: "+o.home+"/start") {
-		t.Errorf("a redirect without an address failed with %v", refused)
+		t.Errorf("redirect without Location failed with %v", refused)
 	}
 }
 
-// speechHop is one request that a test server took
+// speechHop records a single HTTP request received by a test server.
 type speechHop struct {
 	method, path, referer, body string
 	header                      http.Header
 }
 
-// speechOrigins serves one handler at three loopback addresses: home, mapped (the home port under its IPv4-mapped IPv6 host, another
-// host on the same port) and other (a second port). /start answers the routed redirect, and every other path answers {}
+// speechOrigins serves one handler across three loopback URLs: home, mapped (IPv4-mapped IPv6 on the same port), and other (different port).
 type speechOrigins struct {
 	home, mapped, other string
 
@@ -93,7 +90,7 @@ type speechOrigins struct {
 	hops   []speechHop
 }
 
-// serveSpeech starts the two test servers on loopback
+// serveSpeech starts the two loopback test servers.
 func serveSpeech(t *testing.T) *speechOrigins {
 	t.Helper()
 	o := &speechOrigins{}
@@ -110,15 +107,14 @@ func serveSpeech(t *testing.T) *speechOrigins {
 	return o
 }
 
-// route sets the redirect status and address, and forgets the requests taken so far. An empty address answers the status without a
-// Location
+// route configures the redirect status and target for /start and clears recorded hops.
 func (o *speechOrigins) route(status int, to string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.status, o.to, o.hops = status, to, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns the requests recorded since the last route call.
 func (o *speechOrigins) taken() []speechHop {
 	o.mu.Lock()
 	defer o.mu.Unlock()

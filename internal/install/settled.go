@@ -10,19 +10,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File of the settings folder that says, by install and by part of icebath, which install the first start settled there: what the first
-// start after an install owes is owed again once an installer runs again or a package manager puts another version in place
+// SettledName is the settings file tracking which post-install tasks have completed per install ID and component.
 const SettledName = "settled.json"
 
-// Longest a part waits for another process of this settings folder that writes the record
+// Maximum time to wait for the settled file lock.
 const settledWait = 10 * time.Second
 
-// Path of the record
+// settledPath returns the path to settled.json in settings.
 func settledPath(settings string) string {
 	return filepath.Join(settings, SettledName)
 }
 
-// Mark of the install a part settled, by install and part
+// settledRecord maps install ID and component name to the completed install marker.
 type settledRecord map[string]map[string]string
 
 func readSettled(settings string) settledRecord {
@@ -34,9 +33,7 @@ func readSettled(settings string) settledRecord {
 	return record
 }
 
-// Mark of the install of this process that what its first start owes keys on: when its installer finished, as its stamp says, otherwise,
-// for a program a package manager or an image holds, the version and commit of this build, so each version it puts in place owes once.
-// Empty for an install that owes nothing, such as a program built and copied by hand
+// mark returns the unique install marker (installer timestamp or version@commit) used to detect post-install work, or empty for unmanaged builds.
 func (i Install) mark() string {
 	if i.Tree != "" && !i.Stamp.Completed.IsZero() {
 		return i.Stamp.Completed.UTC().Format(time.RFC3339)
@@ -49,14 +46,13 @@ func (i Install) mark() string {
 	return ""
 }
 
-// Whether the first start after the install owes the part something in the settings folder: an installer finished, or a package manager
-// put this version in place, and no start of this settings folder settled it for the part yet
+// Owed reports whether post-install tasks for part still need to run in settings.
 func (i Install) Owed(settings, part string) bool {
 	mark := i.mark()
 	return mark != "" && readSettled(settings)[i.ID][part] != mark
 }
 
-// Records that the part settled what the install owed it in the settings folder, until an installer finishes again
+// Settle marks post-install tasks for part as completed in settings.
 func (i Install) Settle(ctx context.Context, settings, part string) error {
 	mark := i.mark()
 	if mark == "" {

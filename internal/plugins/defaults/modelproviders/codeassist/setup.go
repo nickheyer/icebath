@@ -11,37 +11,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Tiers of Code Assist that Google names in every client
+// Standard Code Assist tier identifiers.
 const (
 	FreeTier     = "free-tier"
 	LegacyTier   = "legacy-tier"
 	StandardTier = "standard-tier"
 )
 
-// How a program sets an account up
+// Rules controls provider-specific onboarding behavior during Code Assist setup.
 type Rules struct {
-	// Onboards the free tier without a project, as Gemini CLI does, since Google refuses one there
+	// Onboard the free tier without specifying a project ID (used by Gemini CLI).
 	FreeWithoutProject bool
-	// Projects Google gives that stand for none
+	// Placeholder project IDs treated as unset.
 	Placeholders []string
-	// Tier an account joins when Google offers it none first: the legacy tier, in which the user names the project, for an empty one
+	// Fallback tier ID when no default tier is offered; empty defaults to LegacyTier.
 	Fallback string
 }
 
-// What the setup of an account found: the project its requests are made for, its tier, and the plan it is on as Google names it
+// Account contains the provisioned Code Assist project, tier, and plan details.
 type Account struct {
 	Project string
 	Tier    string
-	// Name of the account's tier, and of the paid plan it is on, such as Google AI Ultra
+	// Human-readable tier and subscription plan names.
 	TierName, Plan string
-	// AI credits the plan holds, by credit type
+	// Available AI credits keyed by credit type.
 	Credits map[string]string
 }
 
-// Failure of a setup that only the user can fix, in words that say how
+// SetupError is an actionable setup error that requires user intervention.
 type SetupError struct {
 	Message string
-	// Link where the user fixes it, such as a page that verifies the account
+	// Optional URL where the user can resolve the issue (e.g., account verification).
 	Link string
 	Err  error
 }
@@ -50,13 +50,12 @@ func (e *SetupError) Error() string { return e.Message }
 
 func (e *SetupError) Unwrap() error { return e.Err }
 
-// Setup finds the account's Code Assist project and tier, onboarding it when it has none yet, as the program does: in the project the
-// user asked for when they asked for one
+// Setup resolves or provisions the account's Code Assist project, tier, and plan.
 func (a API) Setup(ctx context.Context, env httpx.Env, token, wanted string, rules Rules) (Account, error) {
 	wanted = strings.TrimSpace(wanted)
 	if wanted != "" && strings.Trim(wanted, "0123456789") == "" {
-		return Account{}, &SetupError{Message: fmt.Sprintf("The Google Cloud project %q is a project number. Give its project ID instead, such as "+
-			"my-project-123.", wanted)}
+		return Account{}, &SetupError{Message: fmt.Sprintf("%q is a Google Cloud project number. Provide the project ID instead (for example, "+
+			"my-project-123).", wanted)}
 	}
 	load, err := a.LoadCodeAssist(ctx, env, token, wanted)
 	if err != nil {
@@ -96,7 +95,7 @@ func (a API) Setup(ctx context.Context, env httpx.Env, token, wanted string, rul
 		return Account{}, a.ineligible(load)
 	}
 	paid := load.Paid
-	// The plan of an account is only said once the project asked about is its own
+	// Plan details are only returned when querying with the account's assigned project.
 	if paid == nil && account.Project != wanted {
 		if again, err := a.LoadCodeAssist(ctx, env, token, account.Project); err == nil {
 			paid = again.Paid
@@ -112,8 +111,7 @@ func (a API) Setup(ctx context.Context, env httpx.Env, token, wanted string, rul
 	return account, nil
 }
 
-// The tier an account without one joins: the one Google offers it first, else the program's fallback, else the legacy tier, in which the
-// user names the project
+// onboardTier selects the tier to onboard: the default allowed tier, the configured fallback, or LegacyTier.
 func onboardTier(load Load, fallback string) Tier {
 	for _, tier := range load.Allowed {
 		if tier.Default {
@@ -126,19 +124,18 @@ func onboardTier(load Load, fallback string) Tier {
 	return Tier{ID: LegacyTier, UserProject: true}
 }
 
-// Error of an account Google asks to verify first, nil for any other
+// validation returns a SetupError if any ineligible tier requires account verification.
 func validation(load Load) *SetupError {
 	for _, tier := range load.Ineligible {
 		if tier.ReasonCode == "VALIDATION_REQUIRED" && tier.ValidationURL != "" {
-			return &SetupError{Message: "Google asks you to verify this account before it serves it: " + strings.TrimSuffix(cmp.Or(tier.Reason,
+			return &SetupError{Message: "Google requires account verification before enabling Code Assist: " + strings.TrimSuffix(cmp.Or(tier.Reason,
 				"account validation required"), ".") + ". Open " + tier.ValidationURL + ", finish there, then sign in again.", Link: tier.ValidationURL}
 		}
 	}
 	return nil
 }
 
-// Error of an account that has no project and can't be given one: the reasons Google gives for each tier it can't join, or that it needs a
-// project of the user's own
+// ineligible builds an error explaining why the account could not be provisioned with a Code Assist project.
 func (a API) ineligible(load Load) error {
 	var reasons []string
 	for _, tier := range load.Ineligible {
@@ -146,16 +143,16 @@ func (a API) ineligible(load Load) error {
 			reasons = append(reasons, reason)
 		}
 	}
-	text := "This account needs a Google Cloud project of your own for Code Assist. Set the provider's Project setting to its project ID, " +
-		"then sign in again."
+	text := "This account requires your own Google Cloud project for Code Assist. Set the provider's Project setting to your project ID " +
+		"and sign in again."
 	if len(reasons) > 0 {
-		text = "Google won't serve this account through " + a.Program + ": " + strings.Join(reasons, "; ") + ". If it is a Google Workspace or " +
-			"Google Cloud account, set the provider's Project setting to your project ID, then sign in again."
+		text = "Google cannot enable " + a.Program + " for this account: " + strings.Join(reasons, "; ") + ". For Google Workspace or " +
+			"Google Cloud accounts, set the provider's Project setting to your project ID and sign in again."
 	}
 	return &SetupError{Message: text}
 }
 
-// setupFailure words a refused setup call: an account Google asks to verify, one whose access Google turned off, or the call's own failure
+// setupFailure translates API refusal errors into actionable SetupError messages when possible.
 func (a API) setupFailure(err error) error {
 	var refusal *Refusal
 	if !errors.As(err, &refusal) {
@@ -163,26 +160,26 @@ func (a API) setupFailure(err error) error {
 	}
 	switch refusal.Reason {
 	case "VALIDATION_REQUIRED":
-		text := "Google asks you to verify this account before it serves it."
+		text := "Google requires account verification before enabling Code Assist."
 		if refusal.Link != "" {
 			text += " Open " + refusal.Link + ", finish there, then sign in again."
 		}
 		return &SetupError{Message: text, Link: refusal.Link, Err: err}
 	case "TOS_VIOLATION":
-		text := "Google has turned off " + a.Program + " for this account, saying its terms of service were broken."
+		text := "Google has disabled " + a.Program + " for this account due to a terms-of-service violation."
 		if refusal.Link != "" {
-			text += " Google takes appeals at " + refusal.Link + "."
+			text += " Submit an appeal at " + refusal.Link + "."
 		}
 		return &SetupError{Message: text, Link: refusal.Link, Err: err}
 	}
 	if refusal.Status == 403 && strings.Contains(strings.ToLower(refusal.Message), "has not been used in project") {
-		return &SetupError{Message: "Google refused the project, because the Gemini for Google Cloud API isn't turned on in it. Turn it on in the " +
-			"Google Cloud console, or clear the provider's Project setting, then sign in again.", Err: err}
+		return &SetupError{Message: "The Gemini for Google Cloud API is not enabled in this project. Enable it in the " +
+			"Google Cloud console or clear the provider's Project setting, then sign in again.", Err: err}
 	}
-	return fmt.Errorf("Google's Code Assist API refused to set up this account: %w", err)
+	return fmt.Errorf("Google Code Assist setup failed: %w", err)
 }
 
-// The address loadCodeAssist asks setup calls to go to, used only when it is Google's own over HTTPS, empty otherwise
+// safeEndpoint validates an alternate endpoint URL, allowing only HTTPS *.googleapis.com hosts.
 func safeEndpoint(address string) string {
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	host, ok := strings.CutPrefix(address, "https://")

@@ -14,7 +14,7 @@ type checks struct {
 	packages *packages.Packages
 }
 
-// What the package manager installed: the packages it holds, which the audit asks OSV about, and the store of programs others could change
+// Register adds package security checks and vulnerability component reporting.
 func Register(host *security.Security, manager *packages.Packages) {
 	host.Register(checks{packages: manager})
 }
@@ -23,8 +23,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "packages.store", Title: "Installed programs", Global: true, Run: c.store}}
 }
 
-// Every package of the programs, the Python sets and environments and the Node folders the package manager installed for the profile, each
-// put right by an update of what holds it
+// Components reports installed package dependencies for vulnerability auditing.
 func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Component, error) {
 	found, err := c.packages.Dependencies(cfg)
 	var out []security.Component
@@ -32,14 +31,14 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 		component := security.Component{Ecosystem: d.Ecosystem, Name: d.Name, Version: d.Version, Source: d.Of, Global: d.Shared}
 		names, what := []string{d.Update}, d.Of
 		if d.Update == "" {
-			names, what = nil, "everything the package manager installed, including the Node packages for the profile's features"
+			names, what = nil, "all managed packages and profile Node packages"
 		}
 		component.Fix = "Update " + what + " in /programs."
 		component.Repairs = "Updates " + what + " to the newest versions."
 		component.Repair = func(ctx context.Context) (string, error) {
 			if ok, err := c.packages.Update(ctx, cfg, names, nil); err != nil || !ok {
 				if err == nil {
-					err = fmt.Errorf("Updating %s did not finish. Its steps are in the /programs history.", what)
+					err = fmt.Errorf("Updating %s did not finish. See /programs history for details.", what)
 				}
 				return "", err
 			}
@@ -50,8 +49,7 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 	return out, err
 }
 
-// Whether others can change the store of the programs icebath installed, or put another in its place: a program changed there runs as you
-// the next time a feature starts it
+// store checks whether other local users can modify the shared program store or its parent directories.
 func (c checks) store(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	root := c.packages.Fetched()[0]
 	var out []security.Finding
@@ -60,34 +58,33 @@ func (c checks) store(_ context.Context, cfg *config.Config) ([]security.Finding
 		return nil, err
 	}
 	if reach.Write {
-		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can change the programs icebath installed",
-			About: fmt.Sprintf("%s may change %s, where the programs icebath runs for its features are kept, so they can swap one for "+
-				"their own, which then runs as you.", reach.Subject(), root),
-			Fix: "Let only you change " + root + ".", Repairs: "Takes the right to change " + root + " away from everyone but you.",
+		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Other users can modify installed programs",
+			About: fmt.Sprintf("%s can write to %s, which stores programs icebath runs as your user.", reach.Subject(), root),
+			Fix:   "Restrict write access on " + root + " to your user.", Repairs: "Removes write access on " + root + " for other users.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Unwritable(root); err != nil {
 					return "", err
 				}
-				return "Only you may change " + root + " now.", nil
+				return "Restricted write access on " + root + " to your user.", nil
 			}})
 	}
 	above, err := security.Replaceable(root)
 	if err != nil {
 		return nil, err
 	}
-	// A folder of icebath's own that others may change is told by the check of the icebath folder
+	// Permissions on the icebath directory are checked separately.
 	if above != "" && !fsx.Within(fsx.Resolved(above), fsx.Resolved(cfg.Dir())) {
-		finding := security.Finding{Key: "above", Severity: security.High, Title: "Others can replace icebath's program store",
-			About: fmt.Sprintf("Others may change the contents of %s, which contains %s, so they can swap icebath's programs for their own.",
+		finding := security.Finding{Key: "above", Severity: security.High, Title: "Other users can replace the icebath program store",
+			About: fmt.Sprintf("Other users can modify %s, which contains %s, allowing them to replace icebath-managed programs.",
 				above, root),
-			Fix: "Let only you change what is in " + above + ", or keep the programs elsewhere with ICEBATH_RUNTIME_DIR."}
+			Fix: "Restrict write access on " + above + " to your user, or relocate it with ICEBATH_RUNTIME_DIR."}
 		if security.Owned(above) {
-			finding.Repairs = "Takes the right to change what is in " + above + " away from everyone but you."
+			finding.Repairs = "Removes write access on " + above + " for other users."
 			finding.Repair = func(context.Context) (string, error) {
 				if err := security.Unwritable(above); err != nil {
 					return "", err
 				}
-				return "Only you may change what is in " + above + " now.", nil
+				return "Restricted write access on " + above + " to your user.", nil
 			}
 		}
 		out = append(out, finding)

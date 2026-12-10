@@ -1,9 +1,9 @@
-// Command wheels writes the PyPI distributions of icebath-cli for a stable release: a wheel for every program the release archives
-// hold, the program itself as the script pip, pipx and uv put on PATH, tagged for the platform the program file says it runs on,
-// and the sdist, which builds the program from the release's source with Go where no wheel fits. The workflow of PyPI runs it in the
-// checkout of the tag once the release's files are checked: RELEASE_DIR is the folder of checksums.txt, the archives and the source archive
-// (dist/release by default), RELEASE_TAG the tag (the version checksums.txt names by default), WHEELS_DIR the folder it writes (dist/wheels
-// by default)
+// Command wheels builds PyPI wheel and sdist distributions for a stable release of icebath-cli.
+//
+// Environment variables:
+//   - RELEASE_DIR: directory containing checksums.txt, binary archives, and source tarball (default "dist/release")
+//   - RELEASE_TAG: stable release tag vX.Y.Z (default parsed from checksums.txt)
+//   - WHEELS_DIR: output directory for built distributions (default "dist/wheels")
 package main
 
 import (
@@ -26,35 +26,34 @@ func main() {
 	}
 }
 
-// Writes a wheel for every archive of the release and the sdist of its source, saying the path of each
+// write builds a wheel for each release archive and one sdist, printing each output path.
 func write() error {
 	dir := cmp.Or(os.Getenv("RELEASE_DIR"), "dist/release")
 	out := cmp.Or(os.Getenv("WHEELS_DIR"), "dist/wheels")
 	sums, err := os.ReadFile(filepath.Join(dir, install.Checksums))
 	if err != nil {
-		return fmt.Errorf("The release's %s can't be read from %s: %v.", install.Checksums, dir, err)
+		return fmt.Errorf("read %s from %s: %v", install.Checksums, dir, err)
 	}
 	tag := os.Getenv("RELEASE_TAG")
 	if tag == "" {
 		versions := install.Versions(sums)
 		if len(versions) != 1 {
-			return fmt.Errorf("The %s names %d versions of icebath, so RELEASE_TAG must say which release it is.", install.Checksums,
-				len(versions))
+			return fmt.Errorf("%s lists %d versions; set RELEASE_TAG to select one", install.Checksums, len(versions))
 		}
 		tag = "v" + versions[0]
 	}
 	if !install.Stable(tag) {
-		return fmt.Errorf("%s is not a stable release tag vX.Y.Z, and only stable releases go to PyPI.", tag)
+		return fmt.Errorf("%s is not a stable release tag (expected vX.Y.Z)", tag)
 	}
 	version := strings.TrimPrefix(tag, "v")
 	license, err := os.ReadFile("LICENSE")
 	if err != nil {
-		return fmt.Errorf("The checkout's LICENSE can't be read: %v.", err)
+		return fmt.Errorf("read LICENSE: %v", err)
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	// An archive of this version, and the OS and architecture of its program
+	// Match release archives for this version and extract GOOS/GOARCH.
 	archive := regexp.MustCompile(`^icebath_` + regexp.QuoteMeta(version) + `_([a-z0-9]+)_([a-z0-9]+)\.(?:tar\.gz|zip)$`)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -77,17 +76,17 @@ func write() error {
 		fmt.Println(path)
 	}
 	if len(built) == 0 {
-		return fmt.Errorf("%s has no archive for icebath %s.", dir, version)
+		return fmt.Errorf("no release archives found for icebath %s in %s", version, dir)
 	}
-	// The release's source archive, goreleaser's git archive of the tag under its default name
+	// Verify the GoReleaser source tarball before packaging the sdist.
 	source := filepath.Join(dir, "icebath-"+version+".tar.gz")
 	if err := checked(source, sums); err != nil {
 		return err
 	}
-	// The commit of the release, which every program of it names alike
+	// Ensure all release binaries were built from the same commit.
 	first := built[0]
 	if i := slices.IndexFunc(built, func(b install.Build) bool { return b.Commit != first.Commit }); i >= 0 {
-		return fmt.Errorf("The release's programs report two commits, %s and %s.", first.Commit, built[i].Commit)
+		return fmt.Errorf("mismatched build commits across release binaries: %s vs %s", first.Commit, built[i].Commit)
 	}
 	path, err := writeSdist(out, version, source, first)
 	if err != nil {
@@ -97,25 +96,24 @@ func write() error {
 	return nil
 }
 
-// Whether the file has the digest the checksums of the release give it. An error that says how it does not
+// checked verifies that path matches its SHA-256 digest in sums.
 func checked(path string, sums []byte) error {
 	name := filepath.Base(path)
 	want := install.ChecksumOf(sums, name)
 	if want == "" {
-		return fmt.Errorf("The release's %s does not list %s.", install.Checksums, name)
+		return fmt.Errorf("%s is not listed in %s", name, install.Checksums)
 	}
 	got, err := fsx.Digest(path)
 	if err != nil {
-		return fmt.Errorf("The file %s can't be read: %v.", name, err)
+		return fmt.Errorf("read %s: %v", name, err)
 	}
 	if got != want {
-		return fmt.Errorf("The file %s has the sha256 %s, and the %s gives %s.", name, got, install.Checksums, want)
+		return fmt.Errorf("%s sha256 mismatch: got %s, want %s (%s)", name, got, want, install.Checksums)
 	}
 	return nil
 }
 
-// Writes the wheel of the program of one archive: the archive checked against the checksums, its program taken out and read, which must be
-// the build of the version for the OS and architecture the archive names. The program's build and the wheel's path
+// wheelOf verifies archive, validates its binary metadata against version/goos/goarch, and writes a platform wheel.
 func wheelOf(archive string, sums []byte, version, goos, goarch, out string, license []byte) (install.Build, string, error) {
 	if err := checked(archive, sums); err != nil {
 		return install.Build{}, "", err
@@ -134,7 +132,7 @@ func wheelOf(archive string, sums []byte, version, goos, goarch, out string, lic
 		return install.Build{}, "", err
 	}
 	if b.OS != goos || b.Arch != goarch || strings.TrimPrefix(b.Version, "v") != version {
-		return install.Build{}, "", fmt.Errorf("The program in %s is icebath %s for %s/%s, not %s for %s/%s.", filepath.Base(archive), b.Version,
+		return install.Build{}, "", fmt.Errorf("%s contains icebath %s (%s/%s), expected %s (%s/%s)", filepath.Base(archive), b.Version,
 			b.OS, b.Arch, version, goos, goarch)
 	}
 	tags, err := platformTags(program, goos, goarch)

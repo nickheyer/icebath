@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How often an events page reads new events while it is the top view
+// eventsEvery is the polling interval for new events while the events page is active.
 const eventsEvery = time.Second
 
-// eventKinds returns the kinds of event a task records, each said in words, for the events to be narrowed to.
+// eventKinds returns labeled filter choices for all task event kinds.
 func eventKinds() []cards.Choice {
 	choices := make([]cards.Choice, len(kanbanconfig.EventKinds))
 	for i, kind := range kanbanconfig.EventKinds {
@@ -32,11 +32,10 @@ func eventKinds() []cards.Choice {
 	return choices
 }
 
-// Cap on how many events an events page keeps, dropping the oldest events first
+// eventsKept caps how many recent events the view retains.
 const eventsKept = 1000
 
-// Events page for the board or for one task: the newest events at once, then each new event while the page is the top view. Enter
-// opens an event in full and, on the board's page, edit narrows the events by the profile their tasks go to, the tenant and the kind
+// events opens a live event feed for the board or a single task, with optional filtering by assignee, tenant, and kind.
 func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 	t := p.kit.Env.Theme
 	board, id, title := p.board, "", p.name()+" events"
@@ -45,15 +44,15 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 	}
 	var (
 		events []*kanbanv1.Event
-		// Each event's row and detail lines, made once when the event arrives, and the look they were made in
+		// Cached row cells, detail lines, and theme ID for rendered events.
 		rows    [][]string
 		details [][]string
 		look    theme.ID
 		cursor  int64
-		// Narrowing for the board's events: their tasks' profile and tenant, and the event kinds
+		// Active filters for board-wide events: assignee profile, tenant, and event kinds.
 		assignee, tenant string
 		kinds            []string
-		// How many times the page started over, so an older read is dropped, and whether a read for this round is running
+		// Reload generation to discard stale responses, and in-flight fetch flag.
 		round   int
 		reading bool
 		ticking bool
@@ -63,9 +62,9 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 	)
 	entire := func(e *kanbanv1.Event) []string { return eventLines(e, p.kit.Env.Theme) }
 	facts := eventFacts
-	// An event's payload is long text, so its row leaves it to the detail pane, which shows it in full
+	// Show only summary columns in the table row; full payload renders in the detail pane.
 	cells := func(e *kanbanv1.Event) []string { return eventCells(e, task == nil, p.kit.Env.Theme) }
-	// Makes the row and the lines of every event again, in the look of now
+	// Rebuild all cached rows and details using the current theme.
 	remake := func() {
 		look = p.kit.Env.Theme.ID()
 		rows, details = make([][]string, len(events)), make([][]string, len(events))
@@ -73,8 +72,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 			rows[i], details[i] = cells(e), entire(e)
 		}
 	}
-	// Adds the events read after the events already held, keeping only the last eventsKept events, and makes the row and lines for each new
-	// event once. The rows go in a new slice, so the list can tell them from the rows it held
+	// Append newly fetched events, trim to eventsKept, and allocate a fresh rows slice.
 	keep := func(fresh []*kanbanv1.Event) {
 		all := slices.Concat(events, fresh)
 		drop := max(0, len(all)-eventsKept)
@@ -107,8 +105,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 				if !loaded {
 					p.hub.Quiet()
 				}
-				// A read without new events or a failure, after a read that did not fail either, changes nothing on the page. The first
-				// failure after a good read raises its reason as a toast, so the watch's reads do not repeat it.
+				// Skip UI refresh if nothing changed; surface only the first error per failure streak.
 				changed := !loaded || err != nil || failed != nil
 				told := err != nil && failed == nil
 				loaded, failed = true, err
@@ -133,11 +130,10 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		round++
 		events, rows, details, cursor, reading, loaded, failed = nil, nil, nil, 0, false, false, nil
 		list.Refresh()
-		p.hub.Busy("Reading the events...")
+		p.hub.Busy("Loading events...")
 		return read()
 	}
-	// Reads the new events each little while the page is the view on top. Only the tick ends the chain and clears the flag, so a page that
-	// leaves the top and comes back before the tick wakes keeps a single chain
+	// Poll for new events while this list is the top view; only the active timer clears ticking.
 	var tick func() tea.Cmd
 	tick = func() tea.Cmd {
 		return tui.Behind(func() func() tea.Cmd {
@@ -158,12 +154,12 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 			people = append(people, cards.Choice{Value: name, Label: plain(name)})
 		}
 		form := cards.NewForm(p.kit.Env, cards.FormSpec{
-			Title: "Which events",
+			Title: "Filter events",
 			Fields: []cards.Field{
 				{ID: "assignee", Label: "Assigned to", Kind: cards.FieldChoice, Value: assignee, Choices: people, Unset: true, Says: plain},
 				{ID: "tenant", Label: "Tenant", Value: tenant},
 				{ID: "kinds", Label: "Event types", Kind: cards.FieldList, Value: cards.ItemsValue(kinds), Choices: eventKinds(),
-					Help: "Leave empty for every kind."},
+					Help: "Leave empty to show all event types."},
 			},
 			Submit: "Show",
 			Pick:   p.choose,
@@ -187,7 +183,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		Primary: "hub.use",
 		Follow:  true,
 		Columns: columns,
-		// The rows made when the events arrived, returned as the same slice until new events arrive or the look changes
+		// Return cached rows until new events arrive or the theme changes.
 		Rows: func() [][]string {
 			if look != p.kit.Env.Theme.ID() {
 				remake()
@@ -209,7 +205,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		Status: func() string { return narrowing() + " · following new events" },
 		Empty: func() string {
 			if !loaded {
-				// The hub's foot shows the first read's spinner.
+				// The hub footer shows the initial loading spinner.
 				return ""
 			}
 			return tui.Waiting(loaded, failed, "No events yet.")
@@ -251,12 +247,11 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		},
 	})
 	list.ToggleDetail()
-	p.hub.Busy("Reading the events...")
+	p.hub.Busy("Loading events...")
 	return p.hub.Push(list)
 }
 
-// eventLines returns the lines that show an event in full: its kind and time, its task and title, then its payload. The board, the task's
-// worker and the payload wrote these words, so each reads safe to draw
+// eventLines builds sanitized detail lines for an event.
 func eventLines(e *kanbanv1.Event, t theme.Theme) []string {
 	lines := []string{render.Heading(plain(e.GetKind()), t) + render.Dim(" · "+timeOf(e.GetAt()).Local().Format("2006-01-02 15:04:05"), t),
 		strings.TrimSpace(plain(e.GetTask()) + " " + plain(e.GetTitle()))}
@@ -266,7 +261,7 @@ func eventLines(e *kanbanv1.Event, t theme.Theme) []string {
 	return lines
 }
 
-// eventFacts returns an event's assignee and attempt, which the kit lays out under its lines
+// eventFacts returns sanitized assignee and attempt facts for an event.
 func eventFacts(e *kanbanv1.Event) []render.Fact {
 	attempt := ""
 	if e.GetRun() != 0 {
@@ -275,8 +270,7 @@ func eventFacts(e *kanbanv1.Event) []render.Fact {
 	return []render.Fact{{Label: "Assignee", Value: plain(e.GetAssignee())}, {Label: "Attempt", Value: attempt}}
 }
 
-// eventCells returns an event's row: when it happened and its kind, after the task's title or id on the board's events page (every), each
-// safe to draw
+// eventCells builds sanitized table row cells for an event.
 func eventCells(e *kanbanv1.Event, every bool, t theme.Theme) []string {
 	row := []string{render.Dim(timeOf(e.GetAt()).Local().Format("15:04:05"), t), plain(e.GetKind())}
 	if every {
@@ -285,8 +279,7 @@ func eventCells(e *kanbanv1.Event, every bool, t theme.Theme) []string {
 	return row
 }
 
-// narrowed says which of the board's events the page shows: those of the tasks for a profile and a tenant, and only some kinds, each safe
-// to draw, or every event
+// narrowed formats a summary of active event filters, or "all events" when unfiltered.
 func narrowed(assignee, tenant string, kinds []string) string {
 	var parts []string
 	if assignee != "" {
@@ -299,12 +292,12 @@ func narrowed(assignee, tenant string, kinds []string) string {
 		parts = append(parts, "only "+plain(strings.Join(kinds, ", ")))
 	}
 	if len(parts) == 0 {
-		return "every event"
+		return "all events"
 	}
 	return strings.Join(parts, " · ")
 }
 
-// An event's payload as JSON, empty when the payload is blank, {} or null
+// carried returns the event's JSON payload, or empty if blank, {}, or null.
 func carried(e *kanbanv1.Event) string {
 	if payload := strings.TrimSpace(e.GetPayload()); payload != "{}" && payload != "null" {
 		return payload

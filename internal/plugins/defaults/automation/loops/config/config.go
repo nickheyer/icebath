@@ -2,11 +2,11 @@ package config
 
 const (
 	Key = "loops"
-	// Most wakeups one loop makes before it pauses, when it sets no number of runs of its own
+	// Default maximum wakeups before a loop pauses when no explicit --times limit is set.
 	MaxTicks = Key + ".max_ticks"
-	// Shortest time between two wakeups of a loop with an interval
+	// Minimum allowed interval between fixed-interval loop wakeups.
 	MinInterval = Key + ".min_interval"
-	// Shortest and longest wait a loop with no interval chooses
+	// Minimum and maximum backoff delays for auto-paced loops without a fixed interval.
 	Floor   = Key + ".paced_floor"
 	Ceiling = Key + ".paced_ceiling"
 )

@@ -18,17 +18,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How soon a check held back by On battery is tried again
+// Retry interval when background update checks are deferred on battery power.
 const updateTick = time.Minute
 
-// Newer files a check found for an installed extension
+// Available describes an available update for an installed extension.
 type Available struct {
-	// What it is at, and what the source is at now: commits, or digests for one copied from a folder
+	// Current and available commit SHAs (or folder digests for local-folder installs).
 	From, To string
 	Checked  time.Time
 }
 
-// Updates the last checks found for the extensions of the profile, by name
+// Updates returns cached available updates for cfg's profile keyed by extension name.
 func (h *Extensions) Updates(cfg *config.Config) map[string]Available {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -41,8 +41,8 @@ func (h *Extensions) Updates(cfg *config.Config) map[string]Available {
 	return out
 }
 
-// Looks for newer files of every installed extension of the profile, keeping what it found. A source that can't be reached is left as it
-// was, and the catalog is read only when an extension came from it
+// CheckUpdates checks every installed extension's source for updates and updates the cached results.
+// Unreachable sources preserve their prior status; the catalog is only queried if at least one extension came from it.
 func (h *Extensions) CheckUpdates(ctx context.Context, cfg *config.Config) (map[string]Available, error) {
 	defer h.working(cfg.Profile())()
 	installed := h.Installed(cfg)
@@ -51,7 +51,7 @@ func (h *Extensions) CheckUpdates(ctx context.Context, cfg *config.Config) (map[
 	if slices.ContainsFunc(installed, func(e *Extension) bool { return e.Record.Source == FromCatalog }) {
 		entries, _, catalogErr = h.Offered(ctx, cfg, true)
 	}
-	// The catalog counts as asked while a copy of it was kept, which the entries then come from
+	// Treat the catalog as usable if a cached/embedded fallback supplied entries.
 	catalog := catalogErr == nil || len(entries) > 0
 	moved := false
 	for _, e := range installed {
@@ -77,8 +77,7 @@ func (h *Extensions) CheckUpdates(ctx context.Context, cfg *config.Config) (map[
 	return h.Updates(cfg), catalogErr
 }
 
-// What newer files the source of an extension has, found false when it has none, and asked false when the source could not be asked,
-// such as a repository out of reach or a folder that is gone
+// newer checks e's upstream source for a newer commit or digest, returning asked=false if the source could not be queried.
 func (h *Extensions) newer(ctx context.Context, cfg *config.Config, e *Extension, entries []Entry, catalog bool) (available Available, found,
 	asked bool) {
 	now := time.Now()
@@ -117,8 +116,7 @@ func (h *Extensions) newer(ctx context.Context, cfg *config.Config, e *Extension
 	return Available{}, false, true
 }
 
-// Commit an ls-remote of the ref answered, the one a clone of the ref checks out: the branch of that name, otherwise the commit its tag
-// points at rather than the tag itself, otherwise the first ref it named, such as HEAD
+// remoteCommit resolves the checked-out commit SHA from git ls-remote output for ref (preferring branches, then peeled tags).
 func remoteCommit(stdout, ref string) string {
 	found := map[string]string{}
 	var first string
@@ -130,11 +128,11 @@ func remoteCommit(stdout, ref string) string {
 	return cmp.Or(found["refs/heads/"+ref], found["refs/tags/"+ref+"^{}"], found["refs/tags/"+ref], found[ref], first)
 }
 
-// Fetches the extension again from where it came from and inspects it as an install does, the review replacing the installed extension
+// Update fetches and stages the latest version of extension name from its recorded install source for user review.
 func (h *Extensions) Update(ctx context.Context, cfg *config.Config, name string) (*Review, error) {
 	e, ok := h.Extension(cfg, name)
 	if !ok {
-		return nil, fmt.Errorf("No extension is called %s.", name)
+		return nil, fmt.Errorf("Extension %s is not installed.", name)
 	}
 	switch e.Record.Source {
 	case FromCatalog:
@@ -146,7 +144,7 @@ func (h *Extensions) Update(ctx context.Context, cfg *config.Config, name string
 			if err != nil {
 				return nil, err
 			}
-			return nil, fmt.Errorf("The catalog no longer lists %s, so it can't be updated. Remove it and install it again from where it is now.",
+			return nil, fmt.Errorf("%s is no longer listed in the catalog and cannot be updated. Remove it and reinstall from its repository.",
 				e.Title())
 		}
 		return h.Inspect(ctx, cfg, e.Record.Entry, "")
@@ -159,23 +157,22 @@ func (h *Extensions) Update(ctx context.Context, cfg *config.Config, name string
 	case FromFolder:
 		return h.Inspect(ctx, cfg, e.Record.URL, "")
 	}
-	return nil, fmt.Errorf("%s has no record of where it came from, so it can't be updated. Remove it and install it again.", name)
+	return nil, fmt.Errorf("%s has no recorded install source and cannot be updated. Remove and reinstall it.", name)
 }
 
-// Whether a review can be installed without asking: nothing more is granted, nothing was found, nothing is missing and nothing is built
+// Quiet reports whether an update review can be auto-applied without prompting the user.
 func (r *Review) Quiet() bool {
 	return !r.Widened && !r.Dangerous && !r.Caution && len(r.Missing) == 0 && !r.Builds
 }
 
-// Start checks each attended profile's installed extensions for updates as often as its settings say, and puts quiet ones in. It sleeps
-// until the earliest check or project idle end is due, and an install, a removal, a settings change or a project's extensions starting
-// wake it. It stops with the sessions or the host.
+// Start runs the background loop that checks attended profiles for extension updates, auto-applies quiet updates,
+// and stops idle project-local extension processes.
 func (h *Extensions) Start(ctx context.Context) {
 	h.Go(func() {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(h.ctx, cancel)()
-		// Each attended profile's settings wake the loop when they change
+		// Subscribe to config changes for each attended profile so setting updates wake the loop.
 		follows := map[string]func(){}
 		defer func() {
 			for _, stop := range follows {
@@ -203,21 +200,20 @@ func (h *Extensions) Start(ctx context.Context) {
 					soon(due)
 					continue
 				}
-				// The check and the updates it puts in fetch new versions with nobody asking, so they wait for the computer to be plugged
-				// in as On battery says of downloads
-				if power.Held(cfg, power.Downloads, "The extension update check for "+profile) {
+				// Defer unattended update checks when battery policy pauses background downloads.
+				if power.Held(cfg, power.Downloads, "Extension update check for "+profile) {
 					soon(time.Now().Add(updateTick))
 					continue
 				}
 				checked[profile] = time.Now()
-				// A catalog out of reach leaves the updates of other sources found, which go in all the same
+				// Continue applying updates from other sources even if the catalog is unreachable.
 				h.CheckUpdates(ctx, cfg)
 				if cfg.GetBool(extensionsconfig.AutoApply) {
 					h.applyQuiet(ctx, cfg)
 				}
 				soon(checked[profile].Add(every))
 			}
-			// The code of a project's extensions ends once no session worked in the project for its idle time
+			// Stop project extensions for projects that have exceeded the idle timeout.
 			h.sweepPlaces()
 			if at, ok := h.placesDue(); ok {
 				soon(at)
@@ -243,7 +239,7 @@ func (h *Extensions) Start(ctx context.Context) {
 	})
 }
 
-// rouse wakes the update loop, once however often it is called before the loop looks.
+// rouse wakes the background update and idle-sweep loop.
 func (h *Extensions) rouse() {
 	select {
 	case h.roused <- struct{}{}:
@@ -251,12 +247,12 @@ func (h *Extensions) rouse() {
 	}
 }
 
-// Puts in every update found that asks nothing of the user
+// applyQuiet installs all available updates that do not require user approval.
 func (h *Extensions) applyQuiet(ctx context.Context, cfg *config.Config) {
 	for name := range h.Updates(cfg) {
 		review, err := h.Update(ctx, cfg, name)
 		if err != nil {
-			log.Warn().Str("extension", name).Str("profile", cfg.Profile()).Err(err).Msg("An extension update could not be fetched")
+			log.Warn().Str("extension", name).Str("profile", cfg.Profile()).Err(err).Msg("Failed to fetch extension update")
 			continue
 		}
 		if !review.Quiet() {
@@ -264,7 +260,7 @@ func (h *Extensions) applyQuiet(ctx context.Context, cfg *config.Config) {
 			continue
 		}
 		if _, err := h.Install(ctx, cfg, review.Token, nil, false); err != nil {
-			log.Warn().Str("extension", name).Str("profile", cfg.Profile()).Err(err).Msg("An extension update could not be put in")
+			log.Warn().Str("extension", name).Str("profile", cfg.Profile()).Err(err).Msg("Failed to install extension update")
 		}
 	}
 }

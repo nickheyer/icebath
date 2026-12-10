@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
-// browserSettings returns the settings of a profile of the test's own with the browser section. The administrator's folder is one of the
-// test's own, and the variable that sets the browser address is blank, because a variable that is not blank decides the address
+// browserSettings creates an isolated profile config with browser settings registered and CDP env cleared.
 func browserSettings(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -30,8 +29,7 @@ func browserSettings(t *testing.T) *config.Config {
 	return cfg
 }
 
-// The finding for a browser reached over plain HTTP names the address as the settings write it: a ${NAME} reference in place of the key
-// its variable holds, whole or in the path, and an address written out without its user info, its query and its long path segments
+// Verify that plain-HTTP CDP findings preserve ${VAR} references and redact credentials and long path segments.
 func TestAttachShowsNoKey(t *testing.T) {
 	const key = "plum4417"
 	long := strings.Repeat("k", 40)
@@ -52,16 +50,16 @@ func TestAttachShowsNoKey(t *testing.T) {
 		}
 		found, err := attach(t.Context(), cfg)
 		if err != nil || len(found) != 1 || found[0].Severity != security.High {
-			t.Fatalf("%s: the check found %+v, %v", c.written, found, err)
+			t.Fatalf("%s: got %+v, err=%v", c.written, found, err)
 		}
 		about := found[0].About
 		if !strings.HasPrefix(about, c.want) || strings.Contains(about, key) || strings.Contains(about, long) {
-			t.Errorf("%s: the finding reads %q, want it to start %q without the key", c.written, about, c.want)
+			t.Errorf("%s: got %q, want prefix %q without key", c.written, about, c.want)
 		}
 	}
 }
 
-// A browser on this computer, written as a reference or as an address, gives no finding
+// Verify that loopback CDP addresses produce no security findings.
 func TestAttachKeepsQuietOnLoopback(t *testing.T) {
 	t.Setenv("ICEBATH_TEST_CDP", "http://127.0.0.1:9222/plum4417")
 	for _, written := range []string{"${ICEBATH_TEST_CDP}", "ws://localhost:9222/devtools/browser/plum4417"} {
@@ -70,7 +68,7 @@ func TestAttachKeepsQuietOnLoopback(t *testing.T) {
 			t.Fatal(err)
 		}
 		if found, err := attach(t.Context(), cfg); err != nil || len(found) != 0 {
-			t.Errorf("%q: the check found %+v, %v", written, found, err)
+			t.Errorf("%q: got %+v, err=%v", written, found, err)
 		}
 	}
 }

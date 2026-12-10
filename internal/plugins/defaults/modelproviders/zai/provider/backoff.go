@@ -12,17 +12,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// overloadShort counts the Z.AI overload retries that keep the caller's own wait, and overloadLong lists the long schedule waits after
-// those retries
+// overloadShort is the number of initial Z.AI overload retries using the caller's backoff, followed by overloadLong waits.
 const overloadShort = 3
 
 var overloadLong = []time.Duration{30 * time.Second, 60 * time.Second, 90 * time.Second, 120 * time.Second}
 
-// overloadCode is the error code in a Z.AI refusal for an overloaded model
+// overloadCode is the Z.AI error code returned when a model is overloaded.
 const overloadCode = "1305"
 
-// Retry n of Z.AI's 429 overload (code 1305), which lifts within minutes: the caller's own wait for the first three, then 30, 60, 90 and
-// 120 seconds with a fifth of each again at random, the request retried until the whole schedule ran
+// backoff retries Z.AI 429 overload errors (code 1305) using the caller's wait for the first overloadShort attempts, then 30s-120s
+// with up to 20% jitter.
 func backoff(route provider.Route, _ provider.Facts, failure *provider.APIError, attempt int, wait time.Duration) (provider.Retry, bool) {
 	if !overloaded(route, failure) {
 		return provider.Retry{}, false
@@ -33,10 +32,10 @@ func backoff(route provider.Route, _ provider.Facts, failure *provider.APIError,
 	}
 	base := overloadLong[min(attempt-overloadShort-1, len(overloadLong)-1)]
 	return provider.Retry{Wait: base + time.Duration(rand.Float64()*0.2*float64(base)), Retries: retries,
-		Reason: "Z.AI is still overloaded, so each wait grows while it passes.", Policy: "zai_overload_long"}, true
+		Reason: "Z.AI is still overloaded; increasing retry delay.", Policy: "zai_overload_long"}, true
 }
 
-// overloaded reports whether the refusal is a temporary overload on one of Z.AI's own endpoints, in any region or plan.
+// overloaded reports whether failure is a temporary overload on an official Z.AI endpoint.
 func overloaded(route provider.Route, failure *provider.APIError) bool {
 	if failure == nil || failure.StatusCode != http.StatusTooManyRequests || !official(route.BaseURL) {
 		return false
@@ -45,7 +44,7 @@ func overloaded(route provider.Route, failure *provider.APIError) bool {
 	return failure.Code == overloadCode || strings.Contains(text, overloadCode) || strings.Contains(text, "temporarily overloaded")
 }
 
-// Whether the address is on the host of one of Z.AI's endpoints, rather than a proxy in front of them
+// official reports whether base matches an official Z.AI endpoint host rather than a proxy.
 func official(base string) bool {
 	host := httpx.BaseHost(base)
 	return host != "" && slices.ContainsFunc(zaiconfig.Endpoints, func(endpoint zaiconfig.Endpoint) bool {

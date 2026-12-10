@@ -10,7 +10,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// Settings of the profile default with the tools settings registered, its file holding the line given under tools, nothing when empty
+// settings creates a test config for the default profile with an optional tools YAML line.
 func settings(t *testing.T, line string) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -37,7 +37,7 @@ func settings(t *testing.T, line string) *config.Config {
 	return cfg
 }
 
-// The row of phone numbers in replies says they are masked, as they are unless the profile turns them off, and warns when they are shown
+// Verify phone-number redaction status reflects the profile setting and warns when disabled.
 func TestPhoneNumbersInRepliesAreReportedAsTheProfileSetsThem(t *testing.T) {
 	for line, want := range map[string]status.Row{
 		"":                            {Label: "Phone numbers in replies", Value: "Masked", Mark: status.Good},
@@ -46,10 +46,10 @@ func TestPhoneNumbersInRepliesAreReportedAsTheProfileSetsThem(t *testing.T) {
 	} {
 		row := phones(settings(t, line))
 		if row.Label != want.Label || row.Value != want.Value || row.Mark != want.Mark {
-			t.Errorf("with %q the row reads %+v", line, row)
+			t.Errorf("with %q: got row %+v", line, row)
 		}
 		if shown := want.Mark == status.Warn; shown != (len(row.Notes) > 0) {
-			t.Errorf("with %q the row has the notes %q", line, row.Notes)
+			t.Errorf("with %q: got notes %q", line, row.Notes)
 		}
 	}
 }

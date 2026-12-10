@@ -18,17 +18,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Longest a quick question to a helper program may take, such as its version
+// probeTimeout caps quick helper CLI probes such as version checks.
 const probeTimeout = 5 * time.Second
 
-// What a helper program printed and how it ended
+// Output captures a helper command's stdout, stderr, and exit code.
 type Output struct {
 	Stdout, Stderr string
 	Code           int
 }
 
-// Runs a helper program with exactly the variables given, those of this machine alone for none, its output as text. A timeout fails with
-// the message given, a program that would not start with the label
+// Run executes argv with the given env (or the machine environment if nil) and returns its UTF-8 output.
 func Run(ctx context.Context, argv []string, env map[string]string, timeout time.Duration, label, timedOut string, stdin io.Reader) (Output, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -51,18 +50,18 @@ func Run(ctx context.Context, argv []string, env map[string]string, timeout time
 		return out, nil
 	}
 	if err != nil {
-		return Output{}, fmt.Errorf("icebath can't start %s: %v.", label, err)
+		return Output{}, fmt.Errorf("icebath cannot start %s: %v", label, err)
 	}
 	return out, nil
 }
 
-// Words of a helper's failure that say which kind it is, the first rule to match winning
+// Rule maps substrings in helper failure output to a Failure kind.
 type Rule struct {
 	Kind  Failure
 	Words []string
 }
 
-// Kind of a helper's failure by its text, internal when no rule matches
+// Classify maps helper error text to the first matching Failure kind, defaulting to Internal.
 func Classify(text string, rules []Rule) Failure {
 	lowered := strings.ToLower(text)
 	for _, rule := range rules {
@@ -73,29 +72,28 @@ func Classify(text string, rules []Rule) Failure {
 	return Internal
 }
 
-// Longest a program found or missed on a search path stands before the path is searched again, so one installed meanwhile is soon found
+// lookAgain caches executable lookups briefly so newly installed binaries are found quickly.
 const lookAgain = 2 * time.Second
 
-// Most lookups of programs and versions of programs kept at once
+// Maximum cached binary lookups and version strings.
 const lookupsKept, versionsKept = 32, 16
 
-// A program looked up by its name on a search path
+// lookup keys a binary search by executable name and PATH.
 type lookup struct{ name, path string }
 
-// Where a lookup found its program, empty for nowhere, and when
+// sighting records a cached executable path and lookup timestamp.
 type sighting struct {
 	found string
 	at    time.Time
 }
 
-// Programs looked up within lookAgain, by lookup
+// sightings caches recent executable lookups.
 var sightings = struct {
 	mu   sync.Mutex
 	held map[lookup]sighting
 }{held: map[lookup]sighting{}}
 
-// Program of the name on the search path as packages.Which finds it, empty when there is none. The answer stands for lookAgain, so the
-// several reads of one page search the path once
+// Which returns the path of name on path, caching results for lookAgain.
 func Which(name, path string) string {
 	key := lookup{name: name, path: path}
 	sightings.mu.Lock()
@@ -118,21 +116,20 @@ func Which(name, path string) string {
 	return found
 }
 
-// What a program said of its version, with the version of its file taken before it was asked (fsx.Settled)
+// said caches a binary's version output alongside its file state.
 type said struct {
 	file string
 	text string
 }
 
-// Versions programs run with the variables of this machine alone said, by their path. A program is asked again once its file changes
+// versions caches binary version strings when run with the default machine environment.
 var versions = struct {
 	mu   sync.Mutex
 	held map[string]said
 }{held: map[string]said{}}
 
-// First line of what the program says of its version, "version unknown" when it says nothing or fails. A program run with the variables
-// of this machine alone says the same of the same file, so what it said is kept until its file changes. A file changed a moment ago is
-// asked on each call, as a change right after it may keep its version, and what it said then is not kept
+// Version returns the first line of --version output for binary, or "version unknown" on failure.
+// Results with nil env are cached until the file changes.
 func Version(ctx context.Context, binary string, env map[string]string) string {
 	file, settled := fsx.Settled(binary)
 	keep := env == nil && file != ""
@@ -156,7 +153,7 @@ func Version(ctx context.Context, binary string, env map[string]string) string {
 	return text
 }
 
-// First line of what the program says of its version when asked, "version unknown" when it says nothing or fails
+// askVersion runs binary --version and returns its first non-empty output line.
 func askVersion(ctx context.Context, binary string, env map[string]string) string {
 	out, err := Run(ctx, []string{binary, "--version"}, env, probeTimeout, binary, binary+" --version timed out", nil)
 	if err != nil || out.Code != 0 {

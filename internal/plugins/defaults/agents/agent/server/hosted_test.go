@@ -13,15 +13,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// hostedOwner is the owner of the room the inputs of these tests come from, which a member's input is admitted for
+// hostedOwner is the principal owning the room in these tests.
 const hostedOwner = authority.Principal("uid:1000")
 
-// hostedRequest is the request id of the try of a room member's reply these tests admit an input under
+// hostedRequest is the admission request ID for a room member reply attempt.
 const hostedRequest = `hosted:[{"room_id":"room-1","task_id":"task-1","thread_id":"thread-1","turn_id":"turn-1"},1]`
 
-// roomCheck is the member check of a room as the rooms store hands one to a member's reply. It counts what is asked of it: the readies,
-// each operation held, and each hold let go. While refusing is set it refuses every operation as the rooms store refuses a member, and
-// while broken is set it can't open the rooms
+// roomCheck stubs a room membership guard, tracking Ready, Hold, and release calls.
 type roomCheck struct {
 	mu       sync.Mutex
 	refusing bool
@@ -52,14 +50,14 @@ func (c *roomCheck) Hold(_ context.Context, operation string) (func(), error) {
 	}, nil
 }
 
-// asked returns how often the check was readied, the operations it held, and how many holds were let go
+// asked returns the Ready count, held operations, and release count.
 func (c *roomCheck) asked() (int, []string, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.readied, slices.Clone(c.held), c.released
 }
 
-// hostedRow returns the row of the ledger the room member's input holds in the rig's session, nil for none
+// hostedRow returns the ledger admission row for hostedRequest in the rig's session, or nil if absent.
 func hostedRow(t *testing.T, rig *ledgerRig) *authority.Admission {
 	t.Helper()
 	row, err := rig.store.Ledger().Find(t.Context(), hostedOwner, rig.id, hostedRequest)
@@ -69,34 +67,31 @@ func hostedRow(t *testing.T, rig *ledgerRig) *authority.Admission {
 	return row
 }
 
-// A refusal of the member check is said in words that carry its detail, which the room reads from the failure of its member's run, also
-// wrapped. The input of a room member the ledger did not admit for another reason is refused too, said with why, so it never runs
-// without its check
+// TestMemberRefusalsAreSaidWithTheirDetail verifies that member-check refusals and check errors preserve detail and fail the turn.
 func TestMemberRefusalsAreSaidWithTheirDetail(t *testing.T) {
 	for _, refused := range []error{authority.MemberRefused(), fmt.Errorf("admitting: %w", authority.MemberRefused())} {
 		if got := refusalOf(refused); got != errMemberRefused {
-			t.Errorf("%v is said as %q", refused, got)
+			t.Errorf("refusalOf(%v) = %q, want errMemberRefused", refused, got)
 		}
 		if !refusedFor(refused) {
-			t.Errorf("%v does not end its input's turn", refused)
+			t.Errorf("refusedFor(%v) = false, want true", refused)
 		}
 	}
 	if !strings.Contains(errMemberRefused.Error(), authority.MemberDetail) {
-		t.Errorf("a member refusal is said as %q, which does not carry its detail", errMemberRefused)
+		t.Errorf("errMemberRefused = %q, missing detail %q", errMemberRefused, authority.MemberDetail)
 	}
 	broken := errors.New("The rooms file can't be opened.")
 	failed := &unchecked{broken}
 	if !refusedFor(failed) || !errors.Is(failed, broken) {
-		t.Error("an input whose member check could not run reads as one the ledger may run without its row")
+		t.Error("unchecked error must fail the turn and wrap its underlying error")
 	}
-	if said := refusalOf(failed).Error(); !strings.Contains(said, "could not check") || !strings.Contains(said, broken.Error()) {
-		t.Errorf("an input whose member check could not run is said as %q", said)
+	if msg := refusalOf(failed).Error(); !strings.Contains(msg, "Could not verify") || !strings.Contains(msg, broken.Error()) {
+		t.Errorf("refusalOf(unchecked) = %q, missing context or cause", msg)
 	}
 }
 
-// The input of a room member is admitted for the room's owner under the request id of the member's try, behind the member check of the
-// room, and its turn runs once the check passes: as it queues behind a reply in progress, and as its turn begins when the run that sends
-// it asks settings of its turn. Every hold of the check is let go
+// TestAMemberInputIsAdmittedBehindItsCheck verifies that hosted inputs are admitted behind the room guard for both queued and direct-run
+// paths and release all guard locks.
 func TestAMemberInputIsAdmittedBehindItsCheck(t *testing.T) {
 	t.Run("as it queues", func(t *testing.T) {
 		rig := ledgered(t, false)
@@ -108,7 +103,7 @@ func TestAMemberInputIsAdmittedBehindItsCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 		if end := turnOver(t, tk); end.err != nil || end.reply != "ok" {
-			t.Fatalf("the member's turn ended with %q, %v", end.reply, end.err)
+			t.Fatalf("member turn ended with %q, %v", end.reply, end.err)
 		}
 		hostedAdmitted(t, rig, check, "From the room.")
 	})
@@ -119,38 +114,35 @@ func TestAMemberInputIsAdmittedBehindItsCheck(t *testing.T) {
 			Text: "From the room.", Instructions: "Answer as a member of the room.", Principal: hostedOwner, RequestID: hostedRequest,
 			Hosted: check}})
 		if err != nil || reply.Text != "ok" || reply.Failure != "" {
-			t.Fatalf("the member's run ended as %+v, %v", reply, err)
+			t.Fatalf("member run ended as %+v, %v", reply, err)
 		}
 		hostedAdmitted(t, rig, check, "From the room.")
 	})
 }
 
-// hostedAdmitted checks that the member's input with the text holds its row for the room's owner under the request id of the try, that
-// its turn completed, and that the check was readied, held for the admission and let go every time it was held
+// hostedAdmitted verifies that the hosted input was admitted once, completed, and released all guard locks.
 func hostedAdmitted(t *testing.T, rig *ledgerRig, check *roomCheck, text string) {
 	t.Helper()
 	row := hostedRow(t, rig)
 	if row == nil || row.Principal != hostedOwner || row.Request != hostedRequest || textIn(row.Payload) != text ||
 		row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeCompleted {
-		t.Fatalf("the member's input left %s", described(rig.rows(t)))
+		t.Fatalf("unexpected member admission state: %s", described(rig.rows(t)))
 	}
 	if mine := saying(rig.rows(t), text); mine == nil || mine.ID != row.ID {
-		t.Errorf("the member's input was admitted more than once: %s", described(rig.rows(t)))
+		t.Errorf("member input admitted more than once: %s", described(rig.rows(t)))
 	}
 	readied, held, released := check.asked()
 	if readied == 0 || !slices.Contains(held, authority.GuardSubmit) || released != len(held) {
-		t.Errorf("the member check was readied %d times, held for %v and let go %d times", readied, held, released)
+		t.Errorf("guard readied=%d ops=%v released=%d", readied, held, released)
 	}
 }
 
-// The input of a room member the member check refuses is not admitted and starts no turn: its turn ends with the refusal in words that
-// carry its detail, as the message queues and as its turn begins. One whose check can't run is not admitted either, and its turn ends
-// with why
+// TestAMemberInputTheCheckRefusesIsNotAdmitted verifies that rejected or failing room checks block admission and surface their error.
 func TestAMemberInputTheCheckRefusesIsNotAdmitted(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		check *roomCheck
-		says  string
+		want  string
 	}{
 		{"refused", &roomCheck{refusing: true}, authority.MemberDetail},
 		{"the rooms can't be opened", &roomCheck{broken: errors.New("The rooms file can't be opened.")}, "The rooms file can't be opened."},
@@ -163,8 +155,8 @@ func TestAMemberInputTheCheckRefusesIsNotAdmitted(t *testing.T) {
 				t.Fatal(err)
 			}
 			end := turnOver(t, tk)
-			if end.err == nil || !strings.Contains(end.err.Error(), c.says) {
-				t.Fatalf("the member's turn ended with %v, want words that say %q", end.err, c.says)
+			if end.err == nil || !strings.Contains(end.err.Error(), c.want) {
+				t.Fatalf("member turn ended with %v, want substring %q", end.err, c.want)
 			}
 			hostedRefused(t, rig, c.check)
 		})
@@ -174,17 +166,16 @@ func TestAMemberInputTheCheckRefusesIsNotAdmitted(t *testing.T) {
 			reply, err := rig.a.Drives(nil).Drive(t.Context(), &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id,
 				Text: "From the room.", Instructions: "Answer as a member of the room.", Principal: hostedOwner, RequestID: hostedRequest,
 				Hosted: check}})
-			if err != nil || !strings.Contains(reply.Failure, c.says) {
-				t.Fatalf("the member's run ended as %+v, %v, want a failure that says %q", reply, err, c.says)
+			if err != nil || !strings.Contains(reply.Failure, c.want) {
+				t.Fatalf("member run ended as %+v, %v, want failure containing %q", reply, err, c.want)
 			}
 			hostedRefused(t, rig, check)
 		})
 	}
 }
 
-// The inputs of a room member that a process which took the session before left in its ledger are left to the room when this process
-// takes the session: their member check lived in that process, so a queued one leaves the queue, and the turn of one that was cut short
-// is resolved, so it holds the session's queue for no turn. Neither runs here
+// TestARoomMembersInputsAreLeftToTheRoom verifies that stale hosted inputs from a previous owner are cancelled or finalized on takeover
+// without running.
 func TestARoomMembersInputsAreLeftToTheRoom(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -197,49 +188,48 @@ func TestARoomMembersInputsAreLeftToTheRoom(t *testing.T) {
 		row, created, err := rig.store.Ledger().Admit(ctx, authority.Input{Epoch: epoch, Principal: hostedOwner, Session: rig.id,
 			Request: request, Payload: map[string]any{"text": text}})
 		if err != nil || !created {
-			t.Fatalf("the member's input %q was not admitted: %v", text, err)
+			t.Fatalf("admit(%q) failed: %v", text, err)
 		}
 		return row
 	}
 	cut := admitted(hostedRequest, "Cut short.")
 	claimed, _, err := rig.store.Ledger().Claim(ctx, epoch, rig.id, nil, authority.HeadAt(cut.ID))
 	if err != nil || claimed == nil {
-		t.Fatalf("the member's input was not claimed: %v", err)
+		t.Fatalf("claim failed: %v", err)
 	}
 	if _, err := rig.store.Ledger().MarkUnknown(ctx, claimed.Fence(), cut.ID, nil); err != nil {
-		t.Fatalf("the member's turn was not cut short: %v", err)
+		t.Fatalf("mark unknown failed: %v", err)
 	}
 	waited := admitted(hostedRequest+":2", "Waited.")
 	rig.run(t)
 	if got := rig.row(t, waited.ID); got.Status != authority.AdmissionTerminal || got.Outcome != authority.OutcomeCancelled {
-		t.Errorf("the member's queued input is %s %s once the session was taken", got.Status, got.Outcome)
+		t.Errorf("queued hosted input status=%s outcome=%s, want terminal cancelled", got.Status, got.Outcome)
 	}
 	if got := rig.row(t, cut.ID); got.Status != authority.AdmissionTerminal {
-		t.Errorf("the member's turn cut short is %s once the session was taken", got.Status)
+		t.Errorf("cut-short hosted turn status=%s, want terminal", got.Status)
 	}
 	if lost, err := cutOff(ctx, rig.store, rig.id); err != nil || len(lost) != 0 {
-		t.Errorf("the session waits on %s, %v once the member's inputs were left to the room", described(lost), err)
+		t.Errorf("cutOff() = %s, %v; want empty", described(lost), err)
 	}
 	if rig.wire.count() != 0 {
-		t.Errorf("the member's inputs started %d turns", rig.wire.count())
+		t.Errorf("hosted inputs started %d turns, want 0", rig.wire.count())
 	}
 }
 
-// hostedRefused checks that the member's input holds no row of the ledger, that no turn reached the provider, and that the check let go
-// every hold it gave
+// hostedRefused verifies that a rejected hosted input did not create a ledger row, start a turn, or leak guard locks.
 func hostedRefused(t *testing.T, rig *ledgerRig, check *roomCheck) {
 	t.Helper()
 	if row := hostedRow(t, rig); row != nil {
-		t.Errorf("the member's refused input was admitted: %s", described(rig.rows(t)))
+		t.Errorf("refused hosted input was admitted: %s", described(rig.rows(t)))
 	}
 	if rig.wire.count() != 0 {
-		t.Errorf("the member's refused input started %d turns", rig.wire.count())
+		t.Errorf("refused hosted input started %d turns, want 0", rig.wire.count())
 	}
 	readied, held, released := check.asked()
 	if readied == 0 {
-		t.Error("the member check was never readied")
+		t.Error("member check Ready was never called")
 	}
 	if !check.refusing && released != len(held) || check.refusing && released != 0 {
-		t.Errorf("the member check was held for %v and let go %d times", held, released)
+		t.Errorf("member check ops=%v released=%d", held, released)
 	}
 }

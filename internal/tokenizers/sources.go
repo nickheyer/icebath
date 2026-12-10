@@ -24,24 +24,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
-// Catalog is what the host reads about a route's model: the facts that the model's sources state, the kind of the route's provider, and
-// the tokens one image costs the model as its provider's usage taught. *models.Models is one.
+// Catalog provides model metadata, provider specs, and learned image token costs for a route (implemented by *models.Models).
 type Catalog interface {
 	Facts(ctx context.Context, cfg *config.Config, route provider.Route) provider.Facts
 	Spec(route provider.Route) provider.Spec
 	ImageCost(cfg *config.Config, route provider.Route) (int, bool)
 }
 
-// resolution is a route's candidate tokenizers, before the hub is asked about their repositories, and the time they were found.
+// resolution caches candidate tokenizers for a route along with the lookup timestamp.
 type resolution struct {
 	sources []Source
 	at      time.Time
 }
 
-// How long the tokenizers found for a route's model are used before its facts are read again
+// resolvedFor is the cache TTL for resolved route tokenizer candidates.
 const resolvedFor = time.Minute
 
-// How many routes the tokenizers found are kept for before the oldest are dropped
+// resolvedKept is the maximum number of cached route resolutions.
 const resolvedKept = 512
 
 // hubPart matches a hub repository's owner or name.
@@ -53,17 +52,13 @@ func routeKey(cfg *config.Config, route provider.Route) string {
 		"\x00")
 }
 
-// Tokenizers returns the tokenizers the route's model counts with, the most exact first, reading its facts and asking the hub about its
-// repositories now where they are not known yet.
+// Tokenizers returns ordered candidate tokenizers for the route's model, resolving metadata and hub availability synchronously.
 func (t *Tokenizers) Tokenizers(ctx context.Context, cfg *config.Config, route provider.Route) []Source {
 	return t.sources(ctx, cfg, route, true)
 }
 
-// sources returns the route's tokenizers, the most exact first: the repository in the model's facts, then the plugins' sources (a model
-// file on this computer, a tokenizer that an extension declares), then the model's owner/name id as a hub repository, then the encoding
-// that the route's kind declares for all its models. A repository is used only after it is saved on this computer or the hub answered
-// that it has a tokenizer file icebath reads. With wait set, unknown facts and answers are read now. Without it, nothing waits: they are
-// read in the background and count after that.
+// sources returns ordered candidate tokenizers for route (model facts repo, plugin sources, owner/name repo, then provider encoding).
+// When wait is false, uncached metadata and hub checks run in the background without blocking.
 func (t *Tokenizers) sources(ctx context.Context, cfg *config.Config, route provider.Route, wait bool) []Source {
 	key := routeKey(cfg, route)
 	t.mu.Lock()
@@ -81,7 +76,7 @@ func (t *Tokenizers) sources(ctx context.Context, cfg *config.Config, route prov
 		candidates = known.sources
 		t.resolve(cfg, route, key)
 	default:
-		// Until the model's facts are read, what is known without reading them counts
+		// Use non-blocking candidates until model facts finish loading.
 		candidates = t.candidates(ctx, cfg, route, provider.Facts{})
 		t.resolve(cfg, route, key)
 	}
@@ -94,7 +89,7 @@ func (t *Tokenizers) sources(ctx context.Context, cfg *config.Config, route prov
 	return out
 }
 
-// facts returns what the sources state about the route's model, nothing when the host has no catalog.
+// facts returns model metadata from the catalog, or a minimal Facts entry if no catalog is configured.
 func (t *Tokenizers) facts(ctx context.Context, cfg *config.Config, route provider.Route) provider.Facts {
 	if t.catalog == nil {
 		return provider.Facts{ID: route.Model}
@@ -102,7 +97,7 @@ func (t *Tokenizers) facts(ctx context.Context, cfg *config.Config, route provid
 	return t.catalog.Facts(ctx, cfg, route)
 }
 
-// candidates returns the route's candidate tokenizers in the order that sources gives, each once.
+// candidates builds a deduplicated list of candidate tokenizers in priority order.
 func (t *Tokenizers) candidates(ctx context.Context, cfg *config.Config, route provider.Route, facts provider.Facts) []Source {
 	var out []Source
 	add := func(s Source) {
@@ -130,7 +125,7 @@ func (t *Tokenizers) candidates(ctx context.Context, cfg *config.Config, route p
 	return out
 }
 
-// remember keeps the tokenizers found for a route, the oldest dropped when too many routes are kept.
+// remember caches resolved tokenizer candidates for key, evicting expired entries when full.
 func (t *Tokenizers) remember(key string, sources []Source) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -144,7 +139,7 @@ func (t *Tokenizers) remember(key string, sources []Source) {
 	t.resolved[key] = resolution{sources: sources, at: time.Now()}
 }
 
-// resolve finds the route's tokenizers in the background, unless another resolve for the route is running.
+// resolve refreshes candidate tokenizers for key in the background if not already in progress.
 func (t *Tokenizers) resolve(cfg *config.Config, route provider.Route, key string) {
 	t.mu.Lock()
 	if t.resolving[key] {
@@ -164,14 +159,13 @@ func (t *Tokenizers) resolve(cfg *config.Config, route provider.Route, key strin
 	}()
 }
 
-// RepoSource returns the source of a hub repository written as owner/name, with an optional revision after an @, framed by its own chat
-// template. ok is false for text that is not a repository.
+// RepoSource parses an owner/name[@revision] hub repository string into a Template-framed Source.
 func RepoSource(stated string) (Source, bool) {
 	repo, revision, ok := hubRepo(stated)
 	return Source{Repo: repo, Revision: revision, Chat: Template}, ok
 }
 
-// hubRepo reads a hub repository written as owner/name, with an optional revision after an @.
+// hubRepo parses an owner/name[@revision] string into repository name and revision.
 func hubRepo(stated string) (string, string, bool) {
 	stated = strings.TrimSpace(stated)
 	if !repoName.MatchString(stated) {
@@ -181,7 +175,7 @@ func hubRepo(stated string) (string, string, bool) {
 	return repo, revision, true
 }
 
-// listedRepo returns the model's id as a hub repository when the id is exactly owner/name: a maker and a model.
+// listedRepo extracts a hub repository ID when id is formatted as owner/name.
 func listedRepo(id string) (string, bool) {
 	owner, name, ok := strings.Cut(strings.TrimSpace(id), "/")
 	if !ok || !hubPart.MatchString(owner) || !hubPart.MatchString(name) {
@@ -190,8 +184,7 @@ func listedRepo(id string) (string, bool) {
 	return owner + "/" + name, true
 }
 
-// encodingSource returns the source of a tiktoken encoding by its name, framed as OpenAI's cookbook counts a chat where the cookbook counts
-// chats in the encoding, and as the text of each part otherwise.
+// encodingSource returns a Source for the named tiktoken encoding using OpenAI cookbook or plain framing.
 func encodingSource(name string) (Source, bool) {
 	spec, ok := tiktoken.Lookup(strings.TrimSpace(name))
 	if !ok {
@@ -203,18 +196,17 @@ func encodingSource(name string) (Source, bool) {
 	return Source{Encoding: spec.Name, Chat: OpenAI}, true
 }
 
-// hubCheck is the hub's answer about a repository: whether it has a tokenizer file icebath reads, and when it answered. Unanswered marks
-// a check that did not get an answer, which is tried again soon and never saved.
+// hubCheck records whether a hub repository contains readable tokenizer files. Unanswered entries are transient and not persisted.
 type hubCheck struct {
 	Readable   bool      `json:"readable"`
 	At         time.Time `json:"at"`
 	Unanswered bool      `json:"-"`
 }
 
-// How long the hub's answer that a repository has no tokenizer file icebath reads is trusted
+// recheckAfter is how long a negative hub check result is cached.
 const recheckAfter = 24 * time.Hour
 
-// Name of the file in icebath's tokenizer folder that keeps the hub's answers about repositories
+// checksName is the filename storing cached hub availability checks.
 const checksName = "hub-checks.json"
 
 // fresh reports whether the answer is recent enough to use without asking the hub again.
@@ -228,30 +220,30 @@ func (c hubCheck) fresh() bool {
 	return time.Since(c.At) < recheckAfter
 }
 
-// hubChecks keeps the hub's answers about repositories, loaded from icebath's folder once.
+// hubChecks caches and persists hub repository availability results.
 type hubChecks struct {
 	mu       sync.Mutex
 	loaded   bool
 	answers  map[string]hubCheck
 	checking map[string]bool
-	// looked keeps whether each repository folder had its files saved in full, and when the folder was read
+	// looked caches whether each repository directory is complete on disk.
 	looked map[string]folderLook
-	// saving serializes the answer file writes.
+	// saving serializes writes to the availability cache file.
 	saving sync.Mutex
 }
 
-// folderLook is whether a repository folder had its files saved in full, and when the folder was read.
+// folderLook caches the completeness check result and timestamp for a repository directory.
 type folderLook struct {
 	whole bool
 	at    time.Time
 }
 
-// hubBase returns the profile's hub address for tokenizer downloads.
+// hubBase returns the configured hub base URL.
 func hubBase(cfg *config.Config) string {
 	return strings.TrimRight(cmp.Or(cfg.GetString(tokenizersconfig.Hub), tokenizersconfig.HubURL), "/")
 }
 
-// hubHeaders returns a hub request's headers: the profile's hub token, when the profile has a token.
+// hubHeaders returns authorization headers for hub requests when a token is configured.
 func hubHeaders(cfg *config.Config) map[string]string {
 	headers := map[string]string{}
 	if token := cmp.Or(cfg.Getenv("HF_TOKEN"), cfg.Getenv("HUGGING_FACE_HUB_TOKEN")); token != "" {
@@ -260,15 +252,14 @@ func hubHeaders(cfg *config.Config) map[string]string {
 	return headers
 }
 
-// hubFolder returns the folder that keeps a repository's tokenizer files at a revision.
+// hubFolder returns the local cache directory for a repository and revision.
 func (t *Tokenizers) hubFolder(repo, revision string) string {
-	// The hub reads the names of repositories in any case, so one repository is kept once however a provider writes it
+	// Hub repository names are case-insensitive, so lowercase the path to avoid duplicate caches.
 	return filepath.Join(t.Folder(), "hub", filepath.FromSlash(strings.ToLower(repo)), sanitize(cmp.Or(revision, "main")))
 }
 
-// published reports whether a repository source is kept on this computer or the hub answered that it has a tokenizer file icebath reads.
-// The hub is asked only while Offer downloads is on, since nothing could be downloaded otherwise. With wait set, it is asked now. Without
-// it, it is asked in the background and an older answer is used until then.
+// published reports whether a repository is cached locally or confirmed by the hub to contain supported tokenizer files.
+// Hub queries require Offer downloads to be enabled. When wait is false, stale checks trigger a background refresh.
 func (t *Tokenizers) published(ctx context.Context, cfg *config.Config, s Source, wait bool) bool {
 	if t.held(s) != nil || t.saved(s) {
 		return true
@@ -295,10 +286,10 @@ func (t *Tokenizers) published(ctx context.Context, cfg *config.Config, s Source
 	return known && check.Readable
 }
 
-// How long a look at a repository's saved files is trusted before the folder is read again
+// lookedFor is how long a local cache completeness check is cached in memory.
 const lookedFor = time.Minute
 
-// saved reports whether the source's repository files are saved in full on this computer. The folder is read at most once a minute.
+// saved reports whether all required files for s are cached on disk, rate-limiting filesystem checks to once per minute.
 func (t *Tokenizers) saved(s Source) bool {
 	folder := t.hubFolder(s.Repo, s.Revision)
 	t.checks.mu.Lock()
@@ -318,7 +309,7 @@ func (t *Tokenizers) saved(s Source) bool {
 	return whole
 }
 
-// answer returns the hub's last answer under the key, loading the answers kept in the folder the first time.
+// answer returns the cached hub check for key, loading persisted results on first call.
 func (h *hubChecks) answer(folder, key string) (hubCheck, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -338,7 +329,7 @@ func (h *hubChecks) answer(folder, key string) (hubCheck, bool) {
 	return check, ok
 }
 
-// start marks a check under the key as running, false when one already is.
+// start marks key as actively checking and returns false if a check is already running.
 func (h *hubChecks) start(key string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -359,7 +350,7 @@ func (h *hubChecks) done(key string) {
 	delete(h.checking, key)
 }
 
-// record keeps an answer and saves every answered one to the folder.
+// record stores a hub check result and persists non-transient entries to disk.
 func (h *hubChecks) record(folder, key string, check hubCheck) {
 	h.mu.Lock()
 	if h.answers == nil {
@@ -385,12 +376,11 @@ func (h *hubChecks) record(folder, key string, check hubCheck) {
 		err = fsx.Write(filepath.Join(folder, checksName), data, 0o644)
 	}
 	if err != nil {
-		log.Debug().Err(err).Msg("The model hub's answers about tokenizer repositories could not be saved")
+		log.Debug().Err(err).Msg("failed to persist hub tokenizer availability cache")
 	}
 }
 
-// ask asks the hub which files a repository has at the source's revision, and records whether one of them is a tokenizer file icebath
-// reads.
+// ask queries the hub API for the files in s at its revision and records whether any supported tokenizer exists.
 func (t *Tokenizers) ask(ctx context.Context, cfg *config.Config, s Source, key string) hubCheck {
 	target := hubBase(cfg) + "/api/models/" + s.Repo + "/revision/" + url.PathEscape(cmp.Or(s.Revision, "main"))
 	answer, err := models.GetJSON(ctx, cfg, target, 15*time.Second, hubHeaders(cfg))

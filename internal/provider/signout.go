@@ -12,19 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a sign-out did
+// SignedOut summarizes the result of signing out of a provider.
 type SignedOut struct {
 	Said string
-	// Variables cleared from the profile's keys file, and the keys of the settings that chose the provider and were reset
+	// Cleared lists env variables removed from the keys file, and Reset lists cleared provider selection keys.
 	Cleared, Reset []string
 }
 
-// The most sign-ins from other programs a sign-out of everything leaves out one after another, beside the provider's variables
+// outsidePrograms caps how many external program sign-ins SignOut disables in a single pass.
 const outsidePrograms = 8
 
-// Signs the profile out of a provider named by its id or its kind, with no id the one a setting keeping the choice of provider names.
-// outside names the source of a credential from outside the accounts that the provider still finds once its accounts are gone, "" for
-// none: the provider server hands it over (PV cannot import CR), and SignOut leaves each such source out with SetOutside
+// SignOut removes accounts and disables external credentials for provider id (or the active primary provider if id is empty).
+// outside returns the active external credential source remaining after accounts are removed, or empty if none.
 func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, all bool,
 	outside func(instance Instance) string) (SignedOut, error) {
 	keys := r.choosing()
@@ -38,11 +37,11 @@ func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, a
 			}
 		}
 		if !found {
-			return SignedOut{Said: "No provider is chosen for new sessions, so there is nothing to sign out of. Name the provider to sign out of."}, nil
+			return SignedOut{Said: "No provider is selected for new sessions, so there is nothing to sign out of. Specify a provider name."}, nil
 		}
 	} else if instance, found = r.outOf(cfg, name); !found {
 		if spec, ok := r.Spec(strings.ReplaceAll(name, " ", "-")); ok && !spec.Hidden {
-			return SignedOut{Said: "The profile has no " + spec.Label() + " provider, so there is nothing to sign out of."}, nil
+			return SignedOut{Said: "No " + spec.Label() + " provider in this profile, so there is nothing to sign out of."}, nil
 		}
 		return SignedOut{}, r.noneNamed(cfg, name)
 	}
@@ -51,8 +50,8 @@ func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, a
 	var titles, named, off []string
 	switch {
 	case !all && instance.Rotate:
-		return done, fmt.Errorf("%s takes turns between several accounts, so signing out of one would leave the rest in use. Remove an account in "+
-			"/providers, or sign out of everything at %s.", label, label)
+		return done, fmt.Errorf("%s rotates across multiple accounts; signing out of one would leave the others active. Remove an account in "+
+			"/providers, or sign out of all accounts for %s.", label, label)
 	case !all && instance.Account != "":
 		title := instance.AccountTitle(instance.Account)
 		removed, err := r.RemoveAccount(ctx, cfg, instance.ID, instance.Account)
@@ -64,9 +63,9 @@ func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, a
 		if after, ok := r.Instance(cfg, instance.ID); ok && len(after.Accounts) > 0 {
 			said := []string{removal(titles, done.Cleared, named)}
 			if after.Account != "" {
-				said = append(said, label+" now uses the account "+after.AccountTitle(after.Account)+".")
+				said = append(said, label+" now uses "+after.AccountTitle(after.Account)+".")
 			}
-			said = append(said, label+" still has "+strs.Count(len(after.Accounts), "account")+". The choice of provider for new sessions is unchanged.")
+			said = append(said, label+" still has "+strs.Count(len(after.Accounts), "account")+". The default provider for new sessions is unchanged.")
 			done.Said = strings.Join(said, " ")
 			return done, nil
 		}
@@ -81,8 +80,7 @@ func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, a
 			}
 			titles = append(titles, title)
 		}
-		// Each credential the provider still finds outside its accounts is left out in turn, until it finds no more: a variable in the
-		// profile's environment, its keys file or a secret store, or another program's sign-in. One it leaves out already ends the turns
+		// Disable any remaining external credentials or environment keys until none remain.
 		for range len(instance.Spec.KeyEnvNames()) + outsidePrograms {
 			now, ok := r.Instance(cfg, instance.ID)
 			if !ok || outside == nil {
@@ -138,7 +136,7 @@ func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, a
 	}
 	var phrases []string
 	for _, key := range reset {
-		// A variable the setting reads still names the provider once the file names it no more
+		// Re-check whether an environment variable still sets the provider after clearing the config file.
 		if strings.EqualFold(strings.TrimSpace(cfg.GetString(key)), instance.ID) {
 			kept = append(kept, key)
 			continue
@@ -150,29 +148,29 @@ func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, a
 	if still != "" {
 		line := label + " still uses " + sourceWords(still) + "."
 		if !all {
-			line += " Sign out of everything at " + label + " to turn that off too."
+			line += " Sign out of all accounts for " + label + " to disable that too."
 		}
 		after = append(after, line)
 	}
 	if len(phrases) > 0 {
-		line := strs.And(phrases) + " no longer names " + label + "."
+		line := strs.And(phrases) + " no longer selects " + label + "."
 		if len(phrases) > 1 {
-			line = strs.And(phrases) + " no longer name " + label + "."
+			line = strs.And(phrases) + " no longer select " + label + "."
 		}
 		if slices.Contains(done.Reset, primary) {
-			line += " Pick the model for new sessions with /model, or connect another provider in /providers."
+			line += " Pick a model for new sessions with /model, or connect another provider in /providers."
 		}
 		after = append(after, line)
 	}
 	after = append(after, refused...)
 	for _, key := range kept {
-		after = append(after, choiceTitle(cfg, key)+" still names "+label+", as it is set outside the settings file.")
+		after = append(after, choiceTitle(cfg, key)+" still selects "+label+" because it is set outside the settings file.")
 	}
 	if len(phrases) == 0 && len(refused) == 0 && len(kept) == 0 {
-		after = append(after, "The choice of provider for new sessions is unchanged.")
+		after = append(after, "The default provider for new sessions is unchanged.")
 	}
 	if len(titles) == 0 && len(off) == 0 && len(done.Reset) == 0 {
-		done.Said = strings.Join(append([]string{label + " has no account to remove."}, after...), " ")
+		done.Said = strings.Join(append([]string{"No accounts to remove for " + label + "."}, after...), " ")
 		return done, nil
 	}
 	said := []string{"Signed out of " + label + "."}
@@ -190,7 +188,7 @@ func (r *Registry) SignOut(ctx context.Context, cfg *config.Config, id string, a
 	return done, nil
 }
 
-// Keys of the settings that keep the profile's choice of provider: the one new sessions take theirs from first, then those registrants keep
+// choosing returns provider selection config keys, starting with the primary session provider key.
 func (r *Registry) choosing() []string {
 	var keys []string
 	if key, _, ok := r.Primary(); ok && key != "" {
@@ -204,8 +202,7 @@ func (r *Registry) choosing() []string {
 	return keys
 }
 
-// Provider of the profile a name means, providers turned off among them: the one with the name as its id, otherwise the first of the kind
-// the name or an alias of a kind names
+// outOf resolves name as a provider ID or spec name/alias, including disabled providers.
 func (r *Registry) outOf(cfg *config.Config, name string) (Instance, bool) {
 	id := strings.ToLower(strings.TrimSpace(name))
 	if id == "" {
@@ -229,7 +226,7 @@ func (r *Registry) outOf(cfg *config.Config, name string) (Instance, bool) {
 	return Instance{}, false
 }
 
-// Refusal of a name that is neither a provider of the profile nor a kind of provider, with the closest names of either
+// noneNamed returns a not-found error with fuzzy suggestions for an unknown provider name.
 func (r *Registry) noneNamed(cfg *config.Config, name string) error {
 	var known []string
 	for _, spec := range r.Specs() {
@@ -245,14 +242,14 @@ func (r *Registry) noneNamed(cfg *config.Config, name string) error {
 	if near := diff.Close(strings.ToLower(name), slices.Compact(known), 3, 0.5); len(near) > 0 {
 		hint = " Did you mean " + strs.Or(near) + "?"
 	}
-	return fmt.Errorf("The profile has no provider named %s.%s", name, hint)
+	return fmt.Errorf("Profile has no provider named %s.%s", name, hint)
 }
 
-// Sentence saying which accounts a sign-out removed, the variables it cleared from the keys file with them and what else named them
+// removal formats a summary sentence for removed accounts, cleared env keys, and cleared references.
 func removal(titles, cleared, named []string) string {
-	line := "Removed the account " + titles[0]
+	line := "Removed account " + titles[0]
 	if len(titles) > 1 {
-		line = "Removed the accounts " + strs.And(titles)
+		line = "Removed accounts " + strs.And(titles)
 	}
 	if len(cleared) > 0 {
 		line += " and cleared " + strs.And(cleared) + " from your keys file"
@@ -263,23 +260,23 @@ func removal(titles, cleared, named []string) string {
 	case len(titles) == 1:
 		line += " " + Cleared(named)
 	default:
-		line += " They were cleared from " + strs.And(named) + "."
+		line += " Cleared them from " + strs.And(named) + "."
 	}
 	return line
 }
 
-// A credential found outside the accounts as a user reads it, by the variable or the program it comes from
+// sourceWords formats an external credential source for display.
 func sourceWords(source string) string {
 	if config.EnvName(source) {
 		return "the API key in " + source
 	}
-	return "the " + source + " sign-in on this computer"
+	return "the " + source + " sign-in on this machine"
 }
 
-// Setting that keeps a choice of provider as a user reads it: its title and its section's, its key when no section declares it
+// choiceTitle returns a readable label for a config key ("Setting in Section", or key if unregistered).
 func choiceTitle(cfg *config.Config, key string) string {
 	if section, setting, ok := cfg.Setting(key); ok {
-		return setting.Title + " of " + section.Title
+		return setting.Title + " in " + section.Title
 	}
 	return key
 }

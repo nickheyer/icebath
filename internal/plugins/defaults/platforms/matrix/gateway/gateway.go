@@ -33,29 +33,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes the text of a message holds, as it goes twice into an event, plain and as HTML, and an event of Matrix holds 65536 bytes
-// at most, more again once it is encrypted. Most bytes of the content of an event sent, past which its HTML is left out. And how many
-// of the events, marks and threads of the account are remembered
+// Default text size limit, JSON content limit before dropping HTML, and bounded event-tracking cache size.
 const (
 	messageLimit = matrixconfig.MessageLimit
 	contentLimit = 45000
 	ownKept      = 2048
 )
 
-// Longest a call of the homeserver may take, and how long Matrix shows that the account is writing
+// API request timeout and Matrix typing indicator duration.
 const (
 	callLimit = 60 * time.Second
 	typingFor = 12 * time.Second
 )
 
-const hint = "You are on Matrix. Markdown is shown as formatted text: bold, italic, struck text, text hidden between || and ||, " +
-	"headings, lists, quotes, links, code and blocks of code, and math between dollar signs where the app renders math. Tables are shown as " +
-	"a block of plain text. Writing @ and a room member's name, or their Matrix id such as @name:server, mentions " +
-	"them. To send a file, put MEDIA:/absolute/path on its own line, and it is uploaded into the room, where images, sound and " +
-	"video play in place."
+const hint = "You are on Matrix. Markdown renders as formatted text (bold, italic, strikethrough, ||spoilers||, headings, lists, " +
+	"blockquotes, links, inline code, code blocks, and LaTeX math where supported). Tables render as plain text blocks. Mention room " +
+	"members with @name or @user:server. To send a file, put MEDIA:/absolute/path on its own line; images, audio, and video render inline."
 
-// What the agent is told besides where the profile lets a reply call on everyone in a room
-const roomHint = " Writing @room calls on everyone in the room."
+// Additional prompt hint appended when @room mentions are enabled.
+const roomHint = " Writing @room notifies everyone in the room."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -65,7 +61,7 @@ func Register(registry *gateway.Registry) {
 		VoiceFormat: "ogg",
 		Limit:       messageLimit,
 		Measure:     func(text string) int { return len(text) },
-		// The profile may hold messages to less, never to more than an event of Matrix takes
+		// Profiles can lower the per-message split limit below Matrix's 64 KB ceiling.
 		LimitOf: func(cfg *config.Config) int { return cfg.GetInt(matrixconfig.Longest) },
 		Hint:    hint,
 		HintOf: func(cfg *config.Config) string {
@@ -74,8 +70,7 @@ func Register(registry *gateway.Registry) {
 			}
 			return hint
 		},
-		// A room is named with a colon before its server, so the thread of an address is what follows the colon before a dollar sign,
-		// which the id of the message a thread hangs under starts with
+		// Parse optional ":$eventID" suffix as a thread root ID.
 		Address: func(address string) gateway.Chat {
 			if at := strings.LastIndex(address, ":$"); at > 0 {
 				return gateway.Chat{ID: strings.TrimSpace(address[:at]), Thread: strings.TrimSpace(address[at+1:])}
@@ -83,7 +78,7 @@ func Register(registry *gateway.Registry) {
 			return gateway.Chat{ID: strings.TrimSpace(address)}
 		},
 		Access: matrixconfig.Shape,
-		// An access token says whose it is. A password needs the account named
+		// Access token login resolves UserID automatically; password login requires UserID.
 		Ready: func(cfg *config.Config) bool {
 			token := strings.TrimSpace(cfg.GetString(matrixconfig.AccessToken)) != ""
 			password := cfg.GetString(matrixconfig.Password) != "" && strings.TrimSpace(cfg.GetString(matrixconfig.UserID)) != ""
@@ -93,61 +88,57 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's account on a Matrix homeserver
+// account manages a Matrix homeserver client and sync loop.
 type account struct {
 	link   *gateway.Link
 	client *mautrix.Client
 	syncer *syncer
 	keys   *keys
 	db     *sql.DB
-	// Where the sync stood as the connection opened, and whether what its first sync brings from before since is the rooms' history,
-	// which is nobody's message to the agent
+	// Initial sync token and cutoff timestamp used to filter historical messages on connect.
 	first  string
 	missed bool
 	since  time.Time
-	// Name the account shows, as it was when the connection opened
+	// Bot display name captured at connect time.
 	name string
-	// Reads the HTML of a message as Markdown
+	// HTML-to-Markdown converter for incoming formatted messages.
 	reader *format.HTMLParser
-	// Ends with the connection, and what closing it waits for: the sync, and the work started beside it
+	// Lifecycle context and WaitGroup for background sync and decrypt workers.
 	running context.Context
 	stop    context.CancelFunc
 	done    chan struct{}
 	work    sync.WaitGroup
 
 	mu sync.Mutex
-	// What is known of each room, dropped as the sync tells of a change of its name or its people
+	// Cached room metadata, invalidated on name, alias, or membership changes.
 	rooms map[id.RoomID]facts
-	// Rooms the account's m.direct names as direct chats
+	// Rooms marked as direct chats in m.direct account data.
 	direct map[id.RoomID]bool
-	// Rooms with when the account joined them, before which a room's events are its history, and the rooms being joined now
+	// Room join timestamps for filtering pre-join history, plus in-flight joins.
 	joined  map[id.RoomID]time.Time
 	joining map[id.RoomID]bool
-	// Messages the files people sent lately came in, by the id the host fetches each with, which say where the bytes are and how they
-	// are decrypted
+	// Recent incoming file message payloads keyed by file ID for Fetch.
 	files map[string]*event.MessageEventContent
-	// Events the account sent, whom each of its messages called on, and the events by which it changed each
+	// Bounded caches of sent event IDs, mentions, and edit event IDs.
 	own    memory[id.EventID, bool]
 	called memory[id.EventID, event.Mentions]
 	edits  memory[id.EventID, []id.EventID]
-	// Marks the account set on messages, by message and emoji, each the event that takes it back when redacted
+	// Bot reaction event IDs keyed by "<targetEventID> <emoji>" for unreact redactions.
 	marks memory[string, id.EventID]
-	// Threads by the message they hang under, with whether the account takes part in each
+	// Thread participation cache keyed by thread root event ID.
 	threads memory[id.EventID, bool]
-	// Who wrote the messages handed to the host or posted by the account, by id, and where. And the marks people set, as they were handed
-	// to the host, by the event that set each
+	// Bounded caches of message senders/threads and received reactions for redaction handling.
 	origins   memory[id.EventID, origin]
 	reactions memory[id.EventID, gateway.Message]
-	// Commands a user may run in the chats, by each name they answer to
+	// Known slash command names and aliases normalized to lowercase.
 	commands map[string]bool
-	// Largest file the homeserver takes, read once, none when it does not say
+	// Homeserver max upload size (-1 if unlimited, 0 if unknown).
 	most int64
-	// Rooms where the account shows it is writing, each with what ends the showing
+	// Active typing indicator cancel channels keyed by room ID.
 	typing map[id.RoomID]<-chan struct{}
 }
 
-// The database of the account's keys and of where its sync stands, matrix.db in the folder. The path is escaped, so a folder of any name
-// opens the file in it
+// keyFile opens the SQLite database for sync state and encryption keys in folder.
 func keyFile(folder string) (*sql.DB, error) {
 	uri, err := sqlitex.URI(filepath.Join(folder, "matrix.db"), "_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&"+
 		"_pragma=journal_mode(WAL)")
@@ -157,20 +148,20 @@ func keyFile(folder string) (*sql.DB, error) {
 	return sql.Open("sqlite", uri)
 }
 
-// Signs the account in with a device of its own, sets up the keys of encrypted rooms and starts syncing
+// connect authenticates with the homeserver, initializes E2EE, and starts the sync loop.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	user := id.UserID(strings.TrimSpace(cfg.GetString(matrixconfig.UserID)))
 	token := strings.TrimSpace(cfg.GetString(matrixconfig.AccessToken))
 	client, err := mautrix.NewClient(strings.TrimSpace(cfg.GetString(matrixconfig.Homeserver)), user, token)
 	if err != nil {
-		return nil, fmt.Errorf("The homeserver address can't be used: %w", err)
+		return nil, fmt.Errorf("Invalid Matrix homeserver URL: %w", err)
 	}
 	web := link.Client(0)
 	web.Transport = paced{next: web.Transport}
 	client.Client = web
 	client.Log = zerolog.Nop()
-	// A call the homeserver turns away for being busy, or fails on its own side, is tried again after the wait it asks for
+	// Retry transient 429/5xx responses using the server's Retry-After delay.
 	client.DefaultHTTPRetries = 3
 	a := &account{link: link, client: client, rooms: map[id.RoomID]facts{}, direct: map[id.RoomID]bool{}, joined: map[id.RoomID]time.Time{},
 		joining: map[id.RoomID]bool{}, files: map[string]*event.MessageEventContent{}, typing: map[id.RoomID]<-chan struct{}{},
@@ -189,7 +180,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	fail := func(err error) (gateway.Connection, error) {
 		a.stop()
 		a.db.Close()
-		// A homeserver that turned the account away for calling too often is called again once the wait it asked for is over
+		// Surface rate-limit retry delays to the gateway scheduler.
 		if wait := later(err); wait > 0 {
 			return nil, &gateway.Later{Err: err, Until: time.Now().Add(wait)}
 		}
@@ -203,10 +194,10 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		who, err := client.Whoami(ctx)
 		if err != nil {
 			if errors.Is(err, mautrix.MUnknownToken) {
-				return fail(errors.New("The homeserver does not take the access token. Put a new one, or the password, into " +
+				return fail(errors.New("Homeserver rejected the access token. Set a valid access token or password in " +
 					"/settings matrix."))
 			}
-			return fail(fmt.Errorf("The homeserver could not be reached: %w", err))
+			return fail(fmt.Errorf("Unable to reach Matrix homeserver: %w", err))
 		}
 		client.UserID, client.DeviceID = who.UserID, who.DeviceID
 		a.device(ctx)
@@ -220,19 +211,16 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	if err := a.setup(ctx, store, login); err != nil {
 		switch {
 		case errors.Is(err, mautrix.MForbidden):
-			return fail(errors.New("The homeserver does not take the account's password. Put the right one into Password in " +
-				"/settings matrix."))
+			return fail(errors.New("Homeserver rejected the account password. Update Password in /settings matrix."))
 		case later(err) > 0:
-			return fail(fmt.Errorf("The homeserver turned the account away for calling it too often: %w.", err))
+			return fail(fmt.Errorf("Homeserver rate-limited login: %w.", err))
 		}
-		return fail(fmt.Errorf("The keys of encrypted rooms could not be set up: %w.", err))
+		return fail(fmt.Errorf("Failed to initialize Matrix encryption: %w.", err))
 	}
-	// Where the last sync left off is kept with the keys: with none, or where the profile skips what it missed, what the first sync brings
-	// from before the minute it connected in is the rooms' history, which is nobody's message to the agent. With one, what was written
-	// since is still read. Later syncs bring what is new, whatever the clock of this computer says
+	// Skip historical messages on initial sync when no next_batch is stored or SkipMissed is enabled.
 	a.first, _ = client.Store.LoadNextBatch(ctx, client.UserID)
 	a.missed, a.since = a.first == "" || cfg.GetBool(matrixconfig.SkipMissed), time.Now().Add(-time.Minute)
-	// A device its account verified is trusted by the account's other devices, which then share the keys of encrypted rooms with it
+	// Verify this device and unlock key backups when a recovery key is configured.
 	a.keys.trust(ctx)
 	if shown, err := client.GetOwnDisplayName(ctx); err == nil && shown != nil {
 		a.name = shown.DisplayName
@@ -257,14 +245,13 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return a, nil
 }
 
-// Finds the device of an access token whose homeserver did not name it: the one the profile names, otherwise the account's only device. One
-// the profile names that is not the token's is said in the log, as a token can only ever speak for its own device
+// device resolves the device ID for token-based logins when /whoami omits it.
 func (a *account) device(ctx context.Context) {
 	named := id.DeviceID(strings.TrimSpace(a.link.Config.GetString(matrixconfig.DeviceID)))
 	switch {
 	case a.client.DeviceID != "" && named != "" && named != a.client.DeviceID:
 		a.link.Log().Warn().Stringer("named", named).Stringer("token", a.client.DeviceID).
-			Msg("The device in /settings matrix does not match the access token's device, so the token's device is used")
+			Msg("Configured Device ID does not match the access token's device; using the token's device")
 	case a.client.DeviceID == "":
 		a.client.DeviceID = named
 	}
@@ -281,13 +268,11 @@ func (a *account) device(ctx context.Context) {
 	}
 }
 
-// The sync of the account as mautrix runs it, but a sync that falls is said in the log and waited out longer each time it falls again,
-// and at least as long as the homeserver asks. One no wait mends, a token the homeserver took away or never got or an account it shut,
-// ends the sync
+// syncer wraps mautrix.DefaultSyncer with exponential backoff and permanent token/deactivation error handling.
 type syncer struct {
 	*mautrix.DefaultSyncer
 	link *gateway.Link
-	// Syncs that fell in a row
+	// Consecutive failed sync attempts.
 	failed int
 }
 
@@ -302,12 +287,11 @@ func (s *syncer) OnFailedSync(_ *mautrix.RespSync, err error) (time.Duration, er
 	}
 	s.failed++
 	wait := max(wire.Backoff(s.failed, time.Minute), later(err))
-	s.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The sync with the homeserver fell")
+	s.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Matrix sync failed")
 	return wait, nil
 }
 
-// Syncs with the homeserver until the connection ends, starting again after a wait each time the sync stops. A token the homeserver
-// took away or never got, and an account it shut, end the connection, as no wait mends them
+// sync runs the Matrix /sync loop until canceled or an unrecoverable auth error occurs.
 func (a *account) sync(ctx context.Context) {
 	defer close(a.done)
 	failed := 0
@@ -319,28 +303,26 @@ func (a *account) sync(ctx context.Context) {
 		}
 		switch {
 		case errors.Is(err, mautrix.MUnknownToken), errors.Is(err, mautrix.MMissingToken):
-			a.link.Lost(errors.New("The homeserver signed the account's device out. Put a new access token, or the password, into " +
-				"/settings matrix."))
+			a.link.Lost(errors.New("Homeserver invalidated the session. Update Access token or Password in /settings matrix."))
 			return
 		case errors.Is(err, mautrix.MUserDeactivated):
-			a.link.Lost(errors.New("The homeserver deactivated the account. Set another account in /settings matrix."))
+			a.link.Lost(errors.New("Matrix account has been deactivated. Configure another account in /settings matrix."))
 			return
 		}
 		if time.Since(began) > time.Minute {
 			failed = 0
 		}
 		failed++
-		// A homeserver that turned the sync away for coming too often is left alone for as long as it asked
+		// Respect homeserver rate-limit delays before restarting sync.
 		wait := max(wire.Backoff(failed, time.Minute), later(err))
-		a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The sync with the homeserver stopped")
+		a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Matrix sync stopped unexpectedly")
 		if !wire.Sleep(ctx, wait) {
 			return
 		}
 	}
 }
 
-// How long the homeserver asked to be left alone, as it turned a call away for coming too often. None for another failure or where it
-// did not say
+// later extracts the server-requested retry delay from an M_LIMIT_EXCEEDED error.
 func later(err error) time.Duration {
 	var refused mautrix.HTTPError
 	if !errors.As(err, &refused) || !errors.Is(err, mautrix.MLimitExceeded) {
@@ -359,7 +341,7 @@ func later(err error) time.Duration {
 	return 0
 }
 
-// Runs work beside the sync, bound to the connection, which closing waits for
+// background runs work tracked by a.work under the connection lifecycle context.
 func (a *account) background(work func(ctx context.Context)) {
 	a.work.Add(1)
 	go func() {
@@ -368,7 +350,7 @@ func (a *account) background(work func(ctx context.Context)) {
 	}()
 }
 
-// The account, by its id, the name it shows and the name of its id, each of which a message calls it by after an at sign
+// Identity returns the bot's Matrix user ID, display name, and localpart alias.
 func (a *account) Identity() gateway.Person {
 	return gateway.Person{ID: string(a.client.UserID), Name: strs.Filled(a.name, a.client.UserID.Localpart()),
 		Aliases: []string{a.client.UserID.Localpart()}, Bot: true}
@@ -390,8 +372,7 @@ func (a *account) Close() error {
 	return a.db.Close()
 }
 
-// What carries the calls of the homeserver. A refusal for calling too often that says how long to wait in its body alone, as Matrix's
-// retry_after_ms, is given that wait as Retry-After too, which is the wait the client sits out before it tries again
+// paced translates Matrix JSON retry_after_ms bodies on 429 responses into Retry-After headers for mautrix retries.
 type paced struct {
 	next http.RoundTripper
 }
@@ -420,25 +401,25 @@ func (p paced) RoundTrip(request *http.Request) (*http.Response, error) {
 	return response, nil
 }
 
-// Who wrote a message, and the thread it was written in, empty outside one
+// Message sender and optional thread root ID.
 type origin struct {
 	sender id.UserID
 	thread string
 }
 
-// Values remembered by key, the oldest let go once more than ownKept are. Read and changed with the account's lock held
+// memory is a bounded FIFO cache holding at most ownKept entries (caller must hold a.mu).
 type memory[K comparable, V any] struct {
 	values map[K]V
 	order  []K
 }
 
-// The value kept for the key, false for none
+// get returns the cached value for key, if present.
 func (m *memory[K, V]) get(key K) (V, bool) {
 	value, ok := m.values[key]
 	return value, ok
 }
 
-// Keeps the value for the key
+// put inserts or updates key, evicting the oldest entry if the cache exceeds ownKept.
 func (m *memory[K, V]) put(key K, value V) {
 	if m.values == nil {
 		m.values = map[K]V{}
@@ -453,7 +434,7 @@ func (m *memory[K, V]) put(key K, value V) {
 	m.values[key] = value
 }
 
-// Lets go of the value kept for the key
+// drop removes key from the cache.
 func (m *memory[K, V]) drop(key K) {
 	if _, ok := m.values[key]; !ok {
 		return

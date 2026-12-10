@@ -25,11 +25,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// saveChunk caps how many printed bytes one save message carries.
+// saveChunk caps the byte size of each SaveResponse data chunk.
 const saveChunk = 1 << 20
 
-// restoreBatch is how many sessions a restore imports at a time, more when a compression chain runs past the batch, since a batch takes a
-// chain whole.
+// restoreBatch is the target session count per Restore import batch; compaction chains stay in a single batch.
 const restoreBatch = 20
 
 func (s *service) Export(ctx context.Context, request *sessionsv1.ExportRequest) (*sessionsv1.ExportResponse, error) {
@@ -45,8 +44,7 @@ func (s *service) Export(ctx context.Context, request *sessionsv1.ExportRequest)
 	request.Filter = filter
 	limit := int64(s.config.GetInt(sessionsconfig.MaxExportMessages))
 	capped := request.GetCapped() && limit > 0
-	// A session too long to build in memory is refused from its count, before any of it is read. The refusal carries its own service
-	// error, so it goes back unchanged
+	// Pre-check session size before loading into memory when capped is requested.
 	if capped {
 		listed, _, err := sessions.ListBare(ctx, store, request.GetFilter())
 		if err != nil {
@@ -72,10 +70,8 @@ func (s *service) Export(ctx context.Context, request *sessionsv1.ExportRequest)
 	return &sessionsv1.ExportResponse{Transcripts: transcripts}, nil
 }
 
-// Import stores the transcripts as sessions, each in the profile it names or in the profile in use. The whole import is checked before
-// anything is written, as one import payload: more than sessions.ImportMaxSessions transcripts, or any transcript the payload checks
-// refuse, refuses the import with an invalid argument error whose sessionsv1.ImportErrors detail names every refused transcript. With
-// once set, a conversation of another agent that its profile already has is left out and named in existing.
+// Import validates all transcripts up front and stores them into their target profiles.
+// When once is set, previously imported third-party conversations are skipped and returned in Existing.
 func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest) (*sessionsv1.ImportResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -83,7 +79,7 @@ func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest)
 	}
 	for _, transcript := range request.GetTranscripts() {
 		if transcript.GetSession() == nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "The transcript has no session, so nothing was imported.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "Transcript has no session; nothing was imported.")
 		}
 	}
 	if err := export.Check(request.GetTranscripts()); err != nil {
@@ -91,7 +87,7 @@ func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest)
 	}
 	var transcripts []*sessionsv1.Transcript
 	var existing []string
-	// kept caches the stored sessions per profile and source, indexed by import origin, so each pair is listed once per import
+	// Cache imported session holdings per (profile, source) to list each pair at most once.
 	kept := map[[2]string]*sessions.Held{}
 	for _, transcript := range request.GetTranscripts() {
 		profile, err := s.profile(ctx, transcript.GetSession().GetProfile())
@@ -111,21 +107,19 @@ func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest)
 	}
 	response := &sessionsv1.ImportResponse{}
 	if len(transcripts) > 0 {
-		// The loop above set the profile on every transcript, so the default profile given to the store is empty
+		// Profiles are already resolved on each transcript above, so pass "" as default profile.
 		if response, err = store.Import(ctx, "", transcripts); err != nil {
 			return nil, failure(err)
 		}
-		// The checkpoints of a provider's own compaction that a newer live reply shadows are shed once every row of the import is in
+		// Prune shadowed provider compaction checkpoints once all rows are stored.
 		export.ShedImported(ctx, store, s.transports, response.GetIds())
 	}
-	// The store finds the conversations of other agents that another import stored while this one ran, in the same write as the import
+	// Merge pre-existing matches with any concurrent duplicates detected during store.Import.
 	response.Existing = append(existing, response.GetExisting()...)
 	return response, nil
 }
 
-// held returns the stored session id in the transcript's profile that an earlier import made from the same conversation, and true when
-// there is one. A transcript that did not come from another agent gives false. The stored sessions for each profile and source are
-// listed once, the first time a transcript needs them, without their previews, and cached in kept for the rest of the import.
+// held looks up the existing session ID for a previously imported transcript, caching entries per (profile, source).
 func (s *service) held(ctx context.Context, store sessions.Store, kept map[[2]string]*sessions.Held,
 	transcript *sessionsv1.Transcript) (string, bool, error) {
 	imported, ok := sessions.ImportedOf(transcript)
@@ -147,9 +141,7 @@ func (s *service) held(ctx context.Context, store sessions.Store, kept map[[2]st
 	return id, found, nil
 }
 
-// Save exports the sessions the request asks for, from the request's profile: to files on the server, down the stream when the
-// output is -, or to Hugging Face. It streams each line the export reports, and a failure ends the stream with a line in the
-// request's language.
+// Save streams session export progress, stdout chunks, or dry-run matches for the requested profile.
 func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, stream sessionsv1connect.SessionServiceSaveServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -173,10 +165,10 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 		}
 		r.ID, base = session.GetId(), cmp.Or(session.GetDirectory(), base)
 	}
-	// A relative output path goes under the named session's working folder, otherwise under the base folder in the request
+	// Resolve relative output paths against the session working directory or request base directory.
 	if output := fsx.ExpandHome(r.Output); output != "" && output != "-" && !filepath.IsAbs(output) {
 		if base == "" {
-			return connect.NewError(connect.CodeInvalidArgument, "Give the file's absolute path, because the session has no working folder.")
+			return connect.NewError(connect.CodeInvalidArgument, "Provide an absolute path because the session has no working directory.")
 		}
 		joined := filepath.Join(base, output)
 		if strings.HasSuffix(output, "/") || strings.HasSuffix(output, string(filepath.Separator)) {
@@ -195,8 +187,7 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 	return stream.Send(&sessionsv1.SaveResponse{Done: true})
 }
 
-// Importers lists every importer the plugins offer, each with the folder it reads on this computer for the requested profile, or for the
-// profile in use when the request leaves the profile empty.
+// Importers lists registered third-party session importers and their configured directories.
 func (s *service) Importers(ctx context.Context, request *sessionsv1.ImportersRequest) (*sessionsv1.ImportersResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -209,13 +200,12 @@ func (s *service) Importers(ctx context.Context, request *sessionsv1.ImportersRe
 	return response, nil
 }
 
-// described turns an importer into the choice a user picks from, with the folder it reads for the profile.
+// described converts an Importer into its protobuf summary for cfg.
 func described(importer sessions.Importer, cfg *config.Config) *sessionsv1.Importer {
 	return &sessionsv1.Importer{Name: importer.Name, Title: importer.Title, Folder: importer.Root(cfg.Getenv)}
 }
 
-// Importable lists the conversations the named importer finds in the folder it reads for the requested profile, or for the profile in
-// use when the request leaves the profile empty.
+// Importable lists discoverable sessions for the named importer in the requested profile.
 func (s *service) Importable(ctx context.Context, request *sessionsv1.ImportableRequest) (*sessionsv1.ImportableResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -223,7 +213,7 @@ func (s *service) Importable(ctx context.Context, request *sessionsv1.Importable
 	}
 	importer, ok := s.sessions.Importer(request.GetImporter())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "icebath does not import sessions from an agent named "+request.GetImporter()+".")
+		return nil, connect.NewError(connect.CodeNotFound, "No session importer registered for "+request.GetImporter()+".")
 	}
 	root := importer.Root(cfg.Getenv)
 	response := &sessionsv1.ImportableResponse{Folder: root}
@@ -234,8 +224,7 @@ func (s *service) Importable(ctx context.Context, request *sessionsv1.Importable
 	return response, nil
 }
 
-// Adopt imports the conversation in the file with the named importer, or with the one importer that claims the path. When several
-// importers claim it, it lists them to choose from, and when no importer claims it, it lists every importer.
+// Adopt imports a session file using the specified or matching importer, returning Choices if ambiguous.
 func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (*sessionsv1.AdoptResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -243,13 +232,13 @@ func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (
 	}
 	path := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(request.GetPath())))
 	if !fsx.IsFile(path) {
-		return nil, connect.NewError(connect.CodeNotFound, "There is no file at "+request.GetPath()+".")
+		return nil, connect.NewError(connect.CodeNotFound, "File not found: "+request.GetPath()+".")
 	}
 	claimed := s.sessions.Claim(path, cfg.Getenv)
 	if name := request.GetImporter(); name != "" {
 		importer, ok := s.sessions.Importer(name)
 		if !ok {
-			return nil, connect.NewError(connect.CodeNotFound, "icebath does not import sessions from an agent named "+name+".")
+			return nil, connect.NewError(connect.CodeNotFound, "No session importer registered for "+name+".")
 		}
 		claimed = []sessions.Importer{importer}
 	}
@@ -266,10 +255,10 @@ func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (
 	importer := claimed[0]
 	f, err := importer.Parse(path)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "The file "+path+" can't be read. "+strs.Sentence(err.Error()))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Cannot read "+path+". "+strs.Sentence(err.Error()))
 	}
 	if f.Turns() == 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, path+" has no messages between you and the agent.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, path+" has no messages.")
 	}
 	imported, err := s.Import(ctx, &sessionsv1.ImportRequest{Transcripts: []*sessionsv1.Transcript{f.Transcript(importer.Title, cfg.Profile())},
 		Once: true})
@@ -283,17 +272,13 @@ func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (
 	case len(imported.GetIds()) > 0:
 		response.SessionId = imported.GetIds()[0]
 	default:
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "The session was not imported.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Session was not imported.")
 	}
 	return response, nil
 }
 
-// Restore reads a JSONL backup and imports the sessions the store does not have yet into the requested profile, a batch at a time. The
-// file is read a line at a time, twice, so it is never in memory whole. The first read checks every line as an import payload entry, each
-// run of at most sessions.ImportMaxSessions lines one payload, and a line that can't be restored refuses the whole backup before anything
-// is written: each such line is streamed as a warning that names it and why. The second read imports the sessions, each after the
-// session it came from, with a compression chain in one batch. It streams its progress, and a failure ends the stream with a line in the
-// request's language.
+// Restore validates a JSONL backup in a first streaming pass, then imports missing sessions in dependency-ordered
+// batches during a second pass while streaming progress to the client.
 func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreRequest, stream sessionsv1connect.SessionServiceRestoreServerStream) error {
 	profile, err := s.profile(ctx, request.GetProfile())
 	if err != nil {
@@ -312,16 +297,16 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return fail("The file " + path + " can't be read. " + strs.Sentence(err.Error()))
+		return fail("Cannot read " + path + ". " + strs.Sentence(err.Error()))
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return fail("The file " + path + " can't be read. " + strs.Sentence(err.Error()))
+		return fail("Cannot read " + path + ". " + strs.Sentence(err.Error()))
 	}
 	backup, err := export.ReadBackup(file, info.Size())
 	if err != nil {
-		return fail("The file " + path + " can't be read. " + strs.Sentence(err.Error()))
+		return fail("Cannot read " + path + ". " + strs.Sentence(err.Error()))
 	}
 	if problems := backup.Problems; len(problems) > 0 {
 		for _, problem := range problems {
@@ -330,14 +315,14 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 			}
 		}
 		if len(problems) == 1 {
-			return fail("Nothing was restored, because 1 line of " + path + " can't be restored as it is. Fix or remove it, then restore again.")
+			return fail("Restore aborted: 1 line in " + path + " is invalid. Fix or remove it and try again.")
 		}
-		return fail("Nothing was restored, because " + strs.Count(len(problems), "line") + " of " + path + " can't be restored as they are. " +
-			"Fix or remove them, then restore again.")
+		return fail("Restore aborted: " + strs.Count(len(problems), "line") + " in " + path + " are invalid. " +
+			"Fix or remove them and try again.")
 	}
 	total := backup.Sessions()
 	if total == 0 {
-		return stream.Send(&sessionsv1.RestoreResponse{Line: path + " has no sessions.", Tone: sessionsv1.Tone_TONE_WARN, Done: true})
+		return stream.Send(&sessionsv1.RestoreResponse{Line: path + " contains no sessions.", Tone: sessionsv1.Tone_TONE_WARN, Done: true})
 	}
 	restored, there, detached, done := 0, 0, 0, 0
 	var sent error
@@ -370,16 +355,16 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 	lines := []string{"Restored " + strs.Count(restored, "session") + " into " + profile + "."}
 	switch {
 	case there == 1:
-		lines = append(lines, "  1 session already existed and was not changed.")
+		lines = append(lines, "  1 session already existed and was skipped.")
 	case there > 1:
-		lines = append(lines, "  "+strs.Count(there, "session")+" already existed and were not changed.")
+		lines = append(lines, "  "+strs.Count(there, "session")+" already existed and were skipped.")
 	}
 	switch {
 	case detached == 1:
-		lines = append(lines, "  1 session was restored on its own, because the session it came from is in neither the backup nor "+profile+".")
+		lines = append(lines, "  1 session was restored without its parent because the parent is missing from both the backup and "+profile+".")
 	case detached > 1:
-		lines = append(lines, "  "+strs.Count(detached, "session")+" were restored on their own, because the sessions they came from are in "+
-			"neither the backup nor "+profile+".")
+		lines = append(lines, "  "+strs.Count(detached, "session")+" were restored without their parents because those parents are missing from "+
+			"both the backup and "+profile+".")
 	}
 	for i, line := range lines {
 		tone := sessionsv1.Tone_TONE_UNSPECIFIED
@@ -393,8 +378,7 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 	return stream.Send(&sessionsv1.RestoreResponse{Done: true})
 }
 
-// saving is the export output of a save on the server. It sends each line, the printed bytes and the dry run preview down the stream, and
-// keeps the first send failure.
+// saving adapts export.Out to a SaveResponse stream, latching the first send error.
 type saving struct {
 	stream sessionsv1connect.SessionServiceSaveServerStream
 	err    error
@@ -422,7 +406,7 @@ func (o *saving) Print(data []byte) error {
 
 func (o *saving) Preview(_ *sessionsv1.Filter, matches []*sessionsv1.Session) {
 	if len(matches) == 0 {
-		o.send(&sessionsv1.SaveResponse{Line: "No session matches, so nothing would be saved."})
+		o.send(&sessionsv1.SaveResponse{Line: "No matching sessions; nothing would be saved."})
 		return
 	}
 	o.send(&sessionsv1.SaveResponse{Matches: matches})

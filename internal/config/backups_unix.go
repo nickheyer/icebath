@@ -8,8 +8,7 @@ import (
 	"syscall"
 )
 
-// Whether the folder at the path, or the nearest folder above it that exists, belongs to another account than the one icebath runs as,
-// which may then refuse what this one writes there. A link is followed, as a write through it is
+// foreign reports whether path or its nearest existing parent directory is owned by another UID than the current process.
 func foreign(path string) bool {
 	for {
 		info, err := os.Stat(path)

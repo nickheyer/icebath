@@ -17,7 +17,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               kilocodeconfig.Name,
 		Carriers:           []string{"reasoning_content", "reasoning", "reasoning_details"},
 		DisplayName:        kilocodeconfig.Title,
-		Description:        "Many companies' models behind one API key",
+		Description:        "Models from multiple providers behind one API key",
 		BaseURL:            base,
 		BaseURLEnv:         kilocodeconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base),

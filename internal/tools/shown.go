@@ -16,10 +16,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Arguments of a call as a person sees them. For a tool with Shown they are read as the JSON object the tool receives, handed to Shown,
-// and written back the way the model wrote them: the keys in the order the model gave them, each key once, and every value Shown left
-// alone spelled as the model spelled it. Arguments Shown hides nothing of come back as they are. Arguments that are no JSON object show
-// as {}, and so do the arguments of a Shown that fails, so nothing of them leaks. A tool without Shown shows them as the model wrote them
+// ShownArguments formats call arguments for display using d.Shown while preserving key order and raw literal formatting
+// for unmodified values. Non-object inputs or failing Shown functions return "{}" so sensitive data never leaks.
 func (d Def) ShownArguments(cfg *config.Config, arguments string) (shown string) {
 	if d.Shown == nil {
 		return arguments
@@ -34,14 +32,14 @@ func (d Def) ShownArguments(cfg *config.Config, arguments string) (shown string)
 	if json.Unmarshal([]byte(text), &args) != nil || args == nil {
 		return "{}"
 	}
-	// Shown gets a copy, so what it changes in place never reads as the arguments it was handed
+	// Pass a deep copy so in-place mutations inside Shown remain detectable.
 	if out, ok := respell(text, args, d.project(cfg, cloned(args).(map[string]any))); ok {
 		return out
 	}
 	return "{}"
 }
 
-// What Shown makes of the arguments, an object of none when it gives nothing back
+// project runs d.Shown and normalizes nil returns to an empty map.
 func (d Def) project(cfg *config.Config, args map[string]any) map[string]any {
 	if shown := d.Shown(cfg, args); shown != nil {
 		return shown
@@ -49,11 +47,10 @@ func (d Def) project(cfg *config.Config, args map[string]any) map[string]any {
 	return map[string]any{}
 }
 
-// Message with the Shown of each tool call set from ShownArguments where the call's tool has Shown and what it shows differs from the
-// arguments, and cleared on every other call: a clone when a call changes, otherwise the message itself. The arguments stay as the model
-// wrote them
+// Show returns a cloned message with ToolCall.Shown populated (or cleared) based on registered Shown hooks,
+// or the original message pointer if nothing changed. Model-sent Arguments remain untouched.
 func (r *Registry) Show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
-	// A message a pre_llm_call hook withheld shows what the user typed, which no model is sent
+	// Restore raw user text when a pre_llm_call hook replaced the model-visible prompt.
 	if typed := message.GetWithheld(); typed != "" && message.GetRole() == sessionsv1.Role_ROLE_USER {
 		shown := proto.CloneOf(message)
 		shown.Text = typed
@@ -86,7 +83,7 @@ func (r *Registry) Show(cfg *config.Config, message *sessionsv1.Message) *sessio
 	return shown
 }
 
-// Tools whose arguments carry what no one may see, by name: of the tools of one name, the first that has Shown
+// hiding indexes registered tools that define a Shown filter, keeping the first per tool name.
 func (r *Registry) hiding() map[string]Def {
 	out := map[string]Def{}
 	for _, def := range r.root().Tools() {
@@ -97,9 +94,8 @@ func (r *Registry) hiding() map[string]Def {
 	return out
 }
 
-// Shown of tool_call. Each call in its arguments that names a tool whose arguments carry what no one may see holds them as that tool shows
-// them, in every form tool search reads the calls in, a tool_call run by a tool_call included. A list of calls written as text that holds
-// no JSON may name such a tool, so it shows as an empty list. Everything else stays as the model wrote it
+// shownCalls implements Shown for tool_call, masking nested tool invocations in all supported payload shapes
+// while leaving unmasked calls intact. Unparseable stringified call lists collapse to "[]".
 func (r *Registry) shownCalls(cfg *config.Config, args map[string]any) map[string]any {
 	hiding := r.hiding()
 	if len(hiding) == 0 {
@@ -113,9 +109,7 @@ func (r *Registry) shownCalls(cfg *config.Config, args map[string]any) map[strin
 	return shown
 }
 
-// One call of a tool_call as a person sees it. For a call that names a tool whose arguments carry what no one may see: a copy holding the
-// arguments as that tool shows them, arguments that are neither a JSON object nor text holding one shown as an object of none, and true.
-// Any other call as it is
+// showCall applies the target tool's Shown filter to a single call map, returning the updated map and whether it matched.
 func showCall(cfg *config.Config, hiding map[string]Def, call map[string]any) (map[string]any, bool) {
 	name, _ := call["name"].(string)
 	def, ok := hiding[strings.TrimSpace(name)]
@@ -129,7 +123,7 @@ func showCall(cfg *config.Config, hiding map[string]Def, call map[string]any) (m
 	case string:
 		shown["arguments"] = def.ShownArguments(cfg, arguments)
 	case nil:
-		// Tool search reads no arguments as an object of none, which Shown may add to
+		// Normalize nil arguments to {} so Shown can inspect or populate defaults.
 		if projected := def.project(cfg, map[string]any{}); len(projected) > 0 {
 			shown["arguments"] = projected
 		}
@@ -139,8 +133,7 @@ func showCall(cfg *config.Config, hiding map[string]Def, call map[string]any) (m
 	return shown, true
 }
 
-// Calls of a tool_call as a person sees them, in the form the model wrote them: a list of calls, one call, or text holding either. True
-// when they changed: they hold a call that names a tool whose arguments carry what no one may see, or they are text that holds no JSON
+// showListed recursively masks tool_call entries across slices, single call objects, or JSON-encoded strings.
 func showListed(cfg *config.Config, hiding map[string]Def, listed any) (any, bool) {
 	switch v := listed.(type) {
 	case []any:
@@ -180,7 +173,7 @@ func showListed(cfg *config.Config, hiding map[string]Def, listed any) (any, boo
 	return listed, false
 }
 
-// Copy of a value decoded from JSON whose objects and lists are its own, so a change to the copy leaves the value as it was
+// cloned deep-copies JSON-decoded maps and slices so mutations do not affect the source value.
 func cloned(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
@@ -199,9 +192,7 @@ func cloned(value any) any {
 	return value
 }
 
-// JSON of a value read from the text, which may have changed since: the text itself while the value is still the one read, no object of
-// the text names a key twice and the text is valid UTF-8, otherwise the value spelled the way the text spells it (spelled.write). False
-// when the text holds no JSON value or the value can't be written as JSON
+// respell re-encodes value while preserving the original JSON formatting, key order, and unmodified scalar spellings from text.
 func respell(text string, read, value any) (string, bool) {
 	tree, repeated, err := spell([]byte(text))
 	if err != nil {
@@ -217,10 +208,9 @@ func respell(text string, read, value any) (string, bool) {
 	return strings.ToValidUTF8(out.String(), string(utf8.RuneError)), true
 }
 
-// JSON value as the text it was read from spells it: a scalar's own text, an object's keys in the order they first appear with the last
-// value of each, which is the one a decoder keeps, or a list's items
+// spelled captures the structure and raw scalar tokens of a parsed JSON document.
 type spelled struct {
-	// '{' for an object, '[' for a list, 0 for a scalar
+	// '{' for objects, '[' for arrays, 0 for scalars.
 	kind    byte
 	text    []byte
 	keys    []string
@@ -228,23 +218,22 @@ type spelled struct {
 	items   []*spelled
 }
 
-// Reads the JSON value of the text, and whether an object of it names a key twice
+// spell parses text into a spelled syntax tree and reports whether any object contained duplicate keys.
 func spell(text []byte) (*spelled, bool, error) {
 	r := speller{decoder: json.NewDecoder(bytes.NewReader(text)), text: text}
 	tree, err := r.read()
 	return tree, r.repeated, err
 }
 
-// Reader of the values of one JSON text
+// speller tracks state while scanning a JSON token stream.
 type speller struct {
 	decoder *json.Decoder
 	text    []byte
-	// An object of the text names a key twice
+	// True if any object defined the same key more than once.
 	repeated bool
 }
 
-// Next value of the text. A scalar's text is what lies between the end of the token before it and its own end, with the space, colon or
-// comma in front cut off
+// read parses the next JSON value from the decoder, capturing raw scalar slices without leading delimiters.
 func (r *speller) read() (*spelled, error) {
 	start := min(r.decoder.InputOffset(), int64(len(r.text)))
 	token, err := r.decoder.Token()
@@ -289,9 +278,7 @@ func (r *speller) read() (*spelled, error) {
 	return &spelled{text: bytes.TrimLeft(r.text[start:end], " \t\r\n:,")}, nil
 }
 
-// Writes the value as JSON the way the text it was read from spells it: an object's keys in the order the text gives them, each once,
-// then the keys the value added in sorted order; a list's items in their places; and a scalar the value still holds as the text writes
-// it. Whatever changed is written anew
+// write serializes value preserving original key order, added keys (sorted), array positions, and unchanged scalar spellings.
 func (s *spelled) write(out *bytes.Buffer, value any) error {
 	switch v := value.(type) {
 	case map[string]any:
@@ -349,7 +336,7 @@ func (s *spelled) write(out *bytes.Buffer, value any) error {
 		out.WriteByte(']')
 		return nil
 	}
-	// The text is decoded again to compare, so a scalar is written as the text spells it only where that text holds this very value
+	// Re-decode the original scalar token so formatting is preserved only when the underlying value is equal.
 	var was any
 	if s.kind == 0 && json.Unmarshal(s.text, &was) == nil && reflect.DeepEqual(was, value) {
 		out.Write(s.text)
@@ -358,7 +345,7 @@ func (s *spelled) write(out *bytes.Buffer, value any) error {
 	return encodeInto(out, value)
 }
 
-// Writes the key of an object's member and its colon, after a comma when members came before it
+// writeKey encodes an object key and trailing colon, prefixed with a comma when before > 0.
 func writeKey(out *bytes.Buffer, key string, before int) error {
 	if before > 0 {
 		out.WriteByte(',')
@@ -370,7 +357,7 @@ func writeKey(out *bytes.Buffer, key string, before int) error {
 	return nil
 }
 
-// Writes the value as JSON on one line, with no escapes for HTML
+// encodeInto writes value as compact single-line JSON without HTML escaping.
 func encodeInto(out *bytes.Buffer, value any) error {
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)

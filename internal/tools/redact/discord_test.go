@@ -7,22 +7,22 @@ import (
 )
 
 const (
-	// A Discord bot token whose user id 123456789012345678 encodes to its first segment
+	// Discord bot token encoding user ID 123456789012345678 in base64.
 	botToken = "MTIzNDU2Nzg5MDEyMzQ1Njc4.GxAbCd.7Zq1rJ8mN0pQ2sT4uV6wX8yA0bC2dE4f"
-	// A token of the discontinued mfa. form, its 84 characters after the dot
+	// Legacy mfa. bot token with an 84-character secret suffix.
 	mfaBotToken = "mfa." + "VkO_2G4Qv3T--NO--lWetW_tjND-toY_XyGMTCsGrhkGRlEjJ1nHPvKIhQEB" + "Zq1rJ8mN0pQ2sT4uV6wX8yA0"
 )
 
-// Every token masks to *** so a test sees exactly what was masked
+// discordStars replaces matched Discord tokens with "***" to verify exact match spans.
 func discordStars(string) string { return "***" }
 
-// A token for the user id led by lead, its first segment built from the id the way a real token encodes its bot's id
+// botTokenFor builds a synthetic Discord token for a user ID starting with lead.
 func botTokenFor(lead string) string {
 	head := strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(lead+"12345678901234567")), "=")
 	return head + ".GxAbCd.7Zq1rJ8mN0pQ2sT4uV6wX8yA0bC2dE4fGh"
 }
 
-// A bare token, one as a JSON value under a key that names no secret, and the mfa. form mask whole
+// Bare tokens, JSON string values, and mfa. tokens are masked completely.
 func TestDiscordTokensMask(t *testing.T) {
 	for text, want := range map[string]string{
 		"connecting with " + botToken:              "connecting with ***",
@@ -38,13 +38,13 @@ func TestDiscordTokensMask(t *testing.T) {
 	for _, mode := range []Mode{{}, {Force: true}} {
 		for _, text := range []string{"connecting with " + botToken, `{"value": "` + botToken + `"}`, mfaBotToken} {
 			if got := Shapes(text, mode); strings.Contains(got, "7Zq1rJ8mN0pQ") || strings.Contains(got, "VkO_2G4Qv3T") {
-				t.Errorf("Shapes(%q, %+v) kept the token: %q", text, mode, got)
+				t.Errorf("Shapes(%q, %+v) leaked token: %q", text, mode, got)
 			}
 		}
 	}
 }
 
-// A run after mfa. shorter than a real secret is a dotted name, kept in a file read and in code
+// Dotted identifiers starting with "mfa." shorter than 84 chars are preserved in file reads and code mode.
 func TestDiscordMFADottedNamesKeep(t *testing.T) {
 	for _, text := range []string{
 		"    ok = mfa.verify_totp_code_for_user(user, code)\n",
@@ -62,7 +62,7 @@ func TestDiscordMFADottedNamesKeep(t *testing.T) {
 	}
 }
 
-// A long dotted CamelCase identifier fits the shape, but its first segment decodes to no snowflake, so code stays as it is
+// Long dotted CamelCase identifiers are ignored when the first segment does not decode to a Discord snowflake.
 func TestDiscordShapeAloneKeeps(t *testing.T) {
 	for _, text := range []string{
 		"MyVeryLongModuleNameHere.Config.SomeExtremelyLongAttributeName_value",
@@ -80,45 +80,43 @@ func TestDiscordShapeAloneKeeps(t *testing.T) {
 	}
 }
 
-// Ids led by 1, 2, 4, 7 and 9 encode to M, N and O: each token masks in terminal output, in a file read with the mark that keeps
-// nothing, and in a log line
+// User IDs starting with 1, 2, 4, 7, and 9 encode to M, N, and O; all mask across terminal, file read, and log outputs.
 func TestDiscordEveryIDLeadMasks(t *testing.T) {
 	for _, lead := range []string{"1", "2", "4", "7", "9"} {
 		token := botTokenFor(lead)
 		if got := discord(`{"token": "`+token+`"}`, discordStars); got != `{"token": "***"}` {
-			t.Errorf("the token of an id led by %s gave %q", lead, got)
+			t.Errorf("token with leading digit %s gave %q", lead, got)
 		}
 		terminal := Command("", `{"token": "`+token+`"}`, "cat bot.json", Mode{}, nil)
 		read := Shapes("token: "+token+"\n", Mode{Read: true})
 		logged := Logged("connecting with " + token)
 		for _, out := range []string{terminal, read, logged} {
 			if strings.Contains(out, token) || strings.Contains(out, "7Zq1rJ8mN0pQ") {
-				t.Errorf("the token of an id led by %s survived: %q", lead, out)
+				t.Errorf("token with leading digit %s leaked: %q", lead, out)
 			}
 		}
 		if !strings.Contains(read, "redacted-secret") {
-			t.Errorf("a file read of the token of an id led by %s gave %q, not the mark that keeps nothing", lead, read)
+			t.Errorf("file read of token with leading digit %s gave %q, want redacted-secret marker", lead, read)
 		}
 	}
 }
 
-// A git sha, a UUID and dotted text led by N whose first segment is too long stay byte for byte
+// Git SHAs, UUIDs, and dotted N-prefixed identifiers with an oversized first segment remain unchanged.
 func TestDiscordNearbyShapesKeep(t *testing.T) {
 	text := "commit 9fceb02d0ae598e95dc970b74767f19372d61af8\n" +
 		"id 550e8400-e29b-41d4-a716-446655440000\n" +
 		"NotADiscordTokenButLongEnough.Abcdef.ThisIsJustADottedIdentifierHere\n"
 	if got := discord(text, discordStars); got != text {
-		t.Errorf("discord changed the text to %q", got)
+		t.Errorf("discord modified text to %q", got)
 	}
 	if got := Command("", text, "git log", Mode{}, nil); got != text {
-		t.Errorf("the output of git log changed to %q", got)
+		t.Errorf("git log output modified to %q", got)
 	}
 }
 
-// A token glued to an escape spelling, a percent code or a colour masks, the text on its left kept; mfa. after an escape spelling
-// counts as standing at a word start
+// Tokens preceded by escape sequences, percent-encoding, or ANSI colors are masked while preserving the prefix.
 func TestDiscordTokensAfterEscapesMask(t *testing.T) {
-	// A JSON spelling of a blank: a backslash, u and four hex digits
+	// JSON escape for an ASCII space.
 	space := `\` + "u0020"
 	for _, left := range []string{`\n`, `\t`, "%0A", space, "\x1b[31m", `\x1b[0m`} {
 		if got, want := discord("line"+left+botToken, discordStars), "line"+left+"***"; got != want {
@@ -138,8 +136,7 @@ func TestDiscordTokensAfterEscapesMask(t *testing.T) {
 	}
 }
 
-// An escape spelling counts before mfa. only when it starts within the twelve characters before it: a raw colour code and an escaped one
-// of twelve characters do, an escaped one of thirteen leaves the letter it ends in glued to mfa.
+// Escape sequences before mfa. act as boundaries only when starting within 12 characters.
 func TestDiscordMFAEscapeReach(t *testing.T) {
 	for left, masked := range map[string]bool{"\x1b[38;5;196m": true, `\x1b[1;31;4m`: true, `\x1b[1;31;42m`: false} {
 		want := "line" + left + mfaBotToken
@@ -152,9 +149,9 @@ func TestDiscordMFAEscapeReach(t *testing.T) {
 	}
 }
 
-// A dot that ends the run is punctuation: a token at the end of a sentence masks and what follows it stays
+// Trailing dots at the end of a sentence are treated as punctuation and preserved after the mask.
 func TestDiscordTokensAtSentenceEndMask(t *testing.T) {
-	// The last tail is the one character horizontal ellipsis, U+2026
+	// Last tail is Unicode U+2026 horizontal ellipsis.
 	for _, tail := range []string{".", "...", ". Next sentence.", ".\n", string(rune(0x2026))} {
 		for _, token := range []string{botToken, mfaBotToken} {
 			if got, want := discord("Bot token: "+token+tail, discordStars), "Bot token: ***"+tail; got != want {
@@ -169,8 +166,7 @@ func TestDiscordTokensAtSentenceEndMask(t *testing.T) {
 	}
 }
 
-// A dot that a token character follows continues a dotted name, and mfa. glued to a word or a dot stands inside one: neither form
-// claims them
+// Dotted continuations (<token>.attr) and mfa. preceded by an identifier character or dot are ignored.
 func TestDiscordDottedContinuationKeeps(t *testing.T) {
 	for _, text := range []string{botToken + ".attr", mfaBotToken + ".attr", "x." + mfaBotToken, "schema" + mfaBotToken} {
 		if got := discord(text, discordStars); got != text {
@@ -182,8 +178,7 @@ func TestDiscordDottedContinuationKeeps(t *testing.T) {
 	}
 }
 
-// The segment lengths bound each form: a first segment of 23 to 28 characters, a second of 6 or 7, a third of 27 or more, and exactly 84
-// after mfa.
+// Segment lengths enforce exact bounds: 23-28, 6-7, and >=27 for ID tokens, and 84 chars for mfa. tokens.
 func TestDiscordSegmentLengths(t *testing.T) {
 	head := strings.Split(botToken, ".")[0]
 	third := strings.Split(botToken, ".")[2]
@@ -208,8 +203,7 @@ func TestDiscordSegmentLengths(t *testing.T) {
 	}
 }
 
-// The first segment counts only when it decodes to 17 to 20 ASCII digits; a segment one character past a whole base64 quantum is no
-// base64
+// First segment must decode to 17-20 ASCII digits; invalid base64 lengths (mod 4 == 1) are rejected.
 func TestDiscordSnowflake(t *testing.T) {
 	encode := func(id string) string {
 		return strings.TrimRight(base64.URLEncoding.EncodeToString([]byte(id)), "=")
@@ -231,12 +225,12 @@ func TestDiscordSnowflake(t *testing.T) {
 	}
 }
 
-// Runs of candidate letters, of first segments with no second and of mfa. with no secret scan in time linear in the text
+// Non-matching candidate prefixes scan in linear time.
 func TestDiscordScansLinear(t *testing.T) {
 	text := strings.Repeat("MNOm", 50000) + strings.Repeat("M"+strings.Repeat("a", 23)+".", 20000) + strings.Repeat("mfa.", 20000)
-	linearRun(t, "the scan of 780,000 candidate characters", func() {
+	linearRun(t, "scanning 780,000 candidate characters", func() {
 		if got := discord(text, discordStars); got != text {
-			t.Errorf("a text of candidate letters with no token changed")
+			t.Errorf("candidate text without tokens was modified")
 		}
 	})
 }

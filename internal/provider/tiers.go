@@ -13,20 +13,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Speed tiers a request can ask for, as their words and the tiers they stand for: normal is none
+// Speed tier aliases and categories; normal tiers map to empty string.
 var (
 	normalTiers = map[string]bool{"": true, "normal": true, "default": true, "standard": true, "off": true, "none": true}
 	tierWords   = map[string]string{"fast": "priority", "priority": "priority", "on": "priority", "ultrafast": "ultrafast", "ultra": "ultrafast",
 		"auto": "auto", "cold": "cold", "slow": "flex", "flex": "flex"}
-	// staticTiers lists the tiers that a request asks for directly, without their own window.
+	// staticTiers lists per-request service tiers without time windows.
 	staticTiers = map[string]bool{"priority": true, "ultrafast": true, "flex": true}
-	// Tiers that ask for the fast one for a while: after each message a user sends, and on a session's first reply alone
+	// boundedTiers lists window-scoped fast tiers.
 	boundedTiers = map[string]bool{"auto": true, "cold": true}
-	// Tiers a request asks for, in the order every list of them takes
+	// requestTiers defines canonical ordering for per-request tiers.
 	requestTiers = []string{"priority", "ultrafast", "flex"}
 )
 
-// Tier a word asks for, empty for the normal tier. An error for a word that names none
+// Tier parses a speed tier name, returning empty for normal or an error if unrecognized.
 func Tier(word string) (string, error) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if normalTiers[word] {
@@ -41,15 +41,15 @@ func Tier(word string) (string, error) {
 
 type unknownTier struct{ word string }
 
-func (e *unknownTier) Error() string { return "There is no service tier named " + e.word + "." }
+func (e *unknownTier) Error() string { return "Unknown service tier " + e.word + "." }
 
-// Whether the tier is one a single request asks for: priority, ultrafast or flex
+// StaticTier reports whether tier is a per-request tier (priority, ultrafast, or flex).
 func StaticTier(tier string) bool { return staticTiers[tier] }
 
-// Whether the tier asks for the fast one for a while rather than with every request, auto or cold
+// BoundedTier reports whether tier is a window-scoped fast tier (auto or cold).
 func BoundedTier(tier string) bool { return boundedTiers[tier] }
 
-// Word a tier is shown by
+// TierWord returns the display name for tier.
 func TierWord(tier string) string {
 	switch tier {
 	case "priority":
@@ -62,8 +62,7 @@ func TierWord(tier string) string {
 	return tier
 }
 
-// TierOfMode returns the tier a request asks for that a speed or service mode of Facts.Modes stands for, by the mode's name: priority for
-// fast or priority, ultrafast, flex for flex or slow. Empty for a mode that is no tier a request asks for.
+// TierOfMode maps a Facts.Modes key to its canonical per-request tier, or empty if unsupported.
 func TierOfMode(name string) string {
 	if tier := tierWords[strings.ToLower(strings.TrimSpace(name))]; staticTiers[tier] {
 		return tier
@@ -71,8 +70,7 @@ func TierOfMode(name string) string {
 	return ""
 }
 
-// TierMode returns the mode that a source lists for the tier: the one named as the tier first, then one whose name stands for it. ok is
-// false when no source lists the tier for the model.
+// TierMode returns the Mode matching tier in f.Modes, or false if unavailable.
 func (f Facts) TierMode(tier string) (Mode, bool) {
 	if mode, ok := f.Modes[tier]; ok {
 		return mode, true
@@ -85,10 +83,7 @@ func (f Facts) TierMode(tier string) (Mode, bool) {
 	return Mode{}, false
 }
 
-// FirstParty reports whether the route goes to its kind's own API, the one the speed and service modes that models.dev states for the
-// kind's models describe. With the kind as its plugin registers it, that is a route with no address of its own, one at the origin of the
-// address the kind registers, and for a kind whose address is not the user's to give, one at an address its Native names. A route anywhere
-// else, such as a proxy, a relay of the kind's API or another host below the kind's own, takes the facts Relayed gives
+// FirstParty reports whether route targets the registered vendor API directly rather than a proxy or relay.
 func (r *Registry) FirstParty(route Route) bool {
 	if strings.TrimSpace(route.BaseURL) == "" {
 		return true
@@ -103,15 +98,13 @@ func (r *Registry) FirstParty(route Route) bool {
 	return registered.Native(route.BaseURL)
 }
 
-// Relayed returns the facts that models.dev states for a model as they hold on a route that is not first party: without the speed and
-// service modes, which describe the vendor's own API, so TierMode and Tiers list none and TierFields asks a tier with the API's plain
-// fields, which the provider's refusal then teaches about
+// Relayed returns a copy of f with first-party Modes cleared so relayed routes fall back to standard tier fields and learned refusals.
 func (f Facts) Relayed() Facts {
 	f.Modes = nil
 	return f
 }
 
-// Tiers returns the tiers that a source lists for the model, in the order priority, ultrafast, flex.
+// Tiers returns supported per-request tiers in canonical order (priority, ultrafast, flex).
 func (f Facts) Tiers() []string {
 	var tiers []string
 	for _, tier := range requestTiers {
@@ -122,10 +115,7 @@ func (f Facts) Tiers() []string {
 	return tiers
 }
 
-// TierFields returns the request fields that ask for the tier for the model over the API, with the headers the tier needs under
-// extra_headers: the fields and headers a source lists for the tier, otherwise the API's plain field for it, so the provider's answer or
-// refusal says whether the model has the tier. nil for a tier no single request asks for, for an API that takes no tier, and once the
-// provider refused the tier for the model.
+// TierFields returns request body fields (and extra_headers) to request tier on mode, or nil if unsupported or refused.
 func TierFields(facts Facts, mode APIMode, tier string) map[string]any {
 	if !staticTiers[tier] || facts.TierRefused(mode, tier) {
 		return nil
@@ -133,8 +123,7 @@ func TierFields(facts Facts, mode APIMode, tier string) map[string]any {
 	return tierBody(facts, mode, tier)
 }
 
-// TierRefused reports whether the provider refused the tier for the model: a refusal kept for the tier itself while it holds, or one of a
-// field the tier is asked with that changes what the tier's fields ask.
+// TierRefused reports whether tier or any of its request fields has an active refusal in f.Refused.
 func (f Facts) TierRefused(mode APIMode, tier string) bool {
 	if _, ok := f.Remedy(TierRefusal(tier)); ok {
 		return true
@@ -147,7 +136,7 @@ func (f Facts) TierRefused(mode APIMode, tier string) bool {
 	return !reflect.DeepEqual(f.ApplyRefused(remedied), asked)
 }
 
-// tierBody returns the fields that ask for the tier, those a source lists or the API's plain ones, refusals aside.
+// tierBody returns request fields for tier from f.Modes or API defaults, ignoring refusals.
 func tierBody(facts Facts, mode APIMode, tier string) map[string]any {
 	if listed, ok := facts.TierMode(tier); ok && len(listed.Body) > 0 {
 		body, _ := clone(listed.Body).(map[string]any)
@@ -171,10 +160,10 @@ func tierBody(facts Facts, mode APIMode, tier string) map[string]any {
 	return map[string]any{"service_tier": tier}
 }
 
-// Fields of a request that name a tier in the shapes of the APIs' plain fields
+// tierKeys lists standard request body keys that select a service tier.
 var tierKeys = []string{"service_tier", "speed", "serviceTier"}
 
-// Whether the request fields name a tier themselves, any tier, normal included
+// NamesTier reports whether extra contains any standard service tier field.
 func NamesTier(extra map[string]any) bool {
 	for _, key := range tierKeys {
 		if _, ok := extra[key]; ok {
@@ -184,8 +173,7 @@ func NamesTier(extra map[string]any) bool {
 	return false
 }
 
-// AskedTier returns the tier the request fields ask for in the shapes of the APIs' plain fields: speed fast, service_tier, or serviceTier's
-// type. Empty for none. Facts.AskedTier reads the fields a source lists for a tier too.
+// AskedTier extracts the canonical tier from standard request fields, or returns empty if none is set.
 func AskedTier(extra map[string]any) string {
 	if speed, _ := extra["speed"].(string); speed != "" {
 		if tier := TierOfMode(speed); tier != "" {
@@ -203,8 +191,7 @@ func AskedTier(extra map[string]any) string {
 	return ""
 }
 
-// AskedTier returns the tier the request fields ask for: the tier of a mode a source lists whose every field the request carries, otherwise
-// the one the APIs' plain fields ask for. Empty for none.
+// AskedTier extracts the canonical tier requested in extra using f.Modes first, then standard tier fields.
 func (f Facts) AskedTier(extra map[string]any) string {
 	for _, name := range slices.Sorted(maps.Keys(f.Modes)) {
 		tier, body := TierOfMode(name), f.Modes[name].Body
@@ -225,7 +212,7 @@ func (f Facts) AskedTier(extra map[string]any) string {
 	return AskedTier(extra)
 }
 
-// The request fields with every field that names a tier in the shapes of the APIs' plain fields taken out, so they ask for the usual one
+// WithoutTier returns a copy of extra with standard service tier fields removed.
 func WithoutTier(extra map[string]any) map[string]any {
 	out := maps.Clone(extra)
 	for _, key := range tierKeys {
@@ -234,8 +221,7 @@ func WithoutTier(extra map[string]any) map[string]any {
 	return out
 }
 
-// WithoutTier returns the request fields with every field that names a tier taken out, so they ask for the usual one: the plain fields, and
-// each field and header a source lists for a tier of the model.
+// WithoutTier returns a copy of extra with both standard tier fields and model-specific f.Modes fields/headers removed.
 func (f Facts) WithoutTier(extra map[string]any) map[string]any {
 	out := WithoutTier(extra)
 	for _, mode := range f.Modes {
@@ -265,8 +251,7 @@ func (f Facts) WithoutTier(extra map[string]any) map[string]any {
 	return out
 }
 
-// TierPrice returns what a million tokens cost at the tier: the price a source lists with the tier, otherwise the model's price taken at
-// the share of the tier that the kind's TierShares give. ok is false when neither is known.
+// TierPrice returns per-million-token pricing for tier from f.Modes or by scaling f.Price with shares[tier].
 func (f Facts) TierPrice(tier string, shares map[string]string) (Price, bool) {
 	if mode, ok := f.TierMode(tier); ok && mode.Price != nil {
 		return *mode.Price, true
@@ -281,7 +266,7 @@ func (f Facts) TierPrice(tier string, shares map[string]string) (Price, bool) {
 	return f.Price.Scaled(share)
 }
 
-// Scaled returns the price with every amount taken at the share, a decimal such as 0.5 for half. ok is false for a share that is no number.
+// Scaled multiplies all price fields in p by decimal multiplier share, or returns false if share is not a valid number.
 func (p Price) Scaled(share string) (Price, bool) {
 	factor, ok := new(big.Rat).SetString(strings.TrimSpace(share))
 	if !ok {
@@ -310,18 +295,13 @@ func (p Price) Scaled(share string) (Price, bool) {
 	return out, true
 }
 
-// Knower answers what the models host knows of models: the model a provider of the profile lands on when none is picked, and everything
-// known about a route's model. *models.Models is one.
+// Knower provides model defaults and resolved metadata facts (implemented by *models.Models).
 type Knower interface {
 	DefaultModel(cfg *config.Config, instance Instance) string
 	Facts(ctx context.Context, cfg *config.Config, route Route) Facts
 }
 
-// Untiered reports where the speed a place asks for (its Speed setting, by its word) has no tier on the route its requests take, which then
-// go at the usual tier: the provider and the model the place names, otherwise the main ones of the profile, as Primary names their
-// settings, the provider's default model for none. A tier has none once the provider refused it for the model. It returns the model and
-// the provider's title for what is said of it. false for normal speed, a speed that asks for no tier with every request, a tier not
-// refused, or a route that can't be told from the settings.
+// Untiered reports whether the requested speed tier (word) is unsupported or refused on the target route, returning the resolved model and provider label.
 func (r *Registry) Untiered(ctx context.Context, cfg *config.Config, known Knower, name, model, word string) (string, string, bool) {
 	tier, err := Tier(word)
 	if err != nil || !StaticTier(tier) {

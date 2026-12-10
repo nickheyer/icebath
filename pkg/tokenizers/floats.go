@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-// Powers of ten from 1e0 to 1e308, each the double nearest it, as serde_json's table holds them
+// powersOfTen stores the nearest float64 for 1e0 through 1e308, matching serde_json's lookup table.
 var powersOfTen = func() (table [309]float64) {
 	for i := range table {
 		table[i], _ = strconv.ParseFloat("1e"+strconv.Itoa(i), 64)
@@ -13,9 +13,8 @@ var powersOfTen = func() (table [309]float64) {
 	return table
 }()
 
-// A JSON number as serde_json reads it on its default path: the digits gathered into a whole number, then multiplied or divided by a
-// power of ten, rounding twice. Hugging Face tokenizers read Unigram scores this way, and the scores decide the best path, so reading them
-// correctly rounded would move ids (tokenizers' tk-serialize/src/vendored.rs)
+// serdeFloat parses a JSON number using serde_json's default path (accumulating digits then scaling by a power of ten).
+// Hugging Face Unigram tokenizers parse scores this way, where slight rounding differences can alter Viterbi token IDs.
 func serdeFloat(literal string) float64 {
 	s := literal
 	i := 0

@@ -7,8 +7,7 @@ import (
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 )
 
-// Register adds the OpenRouter settings. offers lists the values that OpenRouter's listing or refusals state for one request field, such
-// as aspect_ratio or quality, for the configured image model. That field's setting offers them.
+// Register adds OpenRouter image and video settings, using offers to populate dynamic field options.
 func Register(cfg *config.Config, offers func(values *config.Config, field string) []config.Option) {
 	offered := func(field string) func(values *config.Config) []config.Option {
 		return func(values *config.Config) []config.Option { return offers(values, field) }

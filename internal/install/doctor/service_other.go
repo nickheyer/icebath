@@ -2,8 +2,7 @@
 
 package doctor
 
-// No service manager of this system has recovery actions to read: install.Supervised reports the kind install.Service on Windows alone,
-// so judged never asks here
+// restartsOnFailure is a stub on non-Windows platforms where install.Service is unused.
 func restartsOnFailure(string) (bool, error) {
 	return false, nil
 }

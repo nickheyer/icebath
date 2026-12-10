@@ -60,7 +60,7 @@ func searchSchema() map[string]any {
 	}
 }
 
-// row returns one compact voice with its traits, which a library voice has at its top level and an account voice has under its labels.
+// row normalizes a library or account voice object into a compact map.
 func row(voice map[string]any) map[string]any {
 	labels, _ := voice["labels"].(map[string]any)
 	out := map[string]any{"voice_id": voice["voice_id"], "name": voice["name"]}
@@ -93,7 +93,7 @@ func row(voice map[string]any) map[string]any {
 	return out
 }
 
-// page returns a page cursor's whole number. It is 0 when there is no cursor.
+// page parses a numeric page cursor, returning 0 if empty.
 func page(text string) int {
 	if text == "" {
 		return 0
@@ -137,7 +137,7 @@ func params(source, query string, picked [][2]string, useCase, order, cursor str
 	return "/v1/shared-voices", values, nil
 }
 
-// next returns the next page's cursor. It is nil when the source has no more pages.
+// next returns the next page cursor, or nil if no further pages exist.
 func next(source string, body map[string]any, cursor string) any {
 	if !speech.Held(body["has_more"]) {
 		return nil
@@ -228,8 +228,7 @@ func find(ctx context.Context, job *speech.Job, query map[string]any) (map[strin
 	return result, nil
 }
 
-// listVoices returns the account's voices, then the library's most used voices, by voice id with each voice's name. It returns the reason
-// when neither list could be read.
+// listVoices returns account voices followed by popular library voices, or an error if both requests fail.
 func listVoices(ctx context.Context, job *speech.Job) ([]speech.Pick, error) {
 	var picks []speech.Pick
 	seen := map[string]bool{}

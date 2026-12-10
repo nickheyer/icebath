@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
-// Settings of a profile nobody set anything up in, with every chat app registered, and the registries they registered in
+// registered creates a clean profile config with all chat platform plugins registered.
 func registered(t *testing.T) (*config.Config, *plugins.Registries) {
 	t.Helper()
 	dir := t.TempDir()
@@ -33,7 +33,7 @@ func registered(t *testing.T) (*config.Config, *plugins.Registries) {
 		Terminal: &terminal.Registry{}, Packages: &packages.Registry{}, Speech: &speech.Registry{},
 		Security: &security.Registry{}, Tokenizers: &tokenizers.Registry{}, Uninstall: &uninstall.Registry{}}
 	Register(registries)
-	// The variables of whoever runs the test set nothing up here
+	// Clear host environment variables so the test runs against an unconfigured profile.
 	for _, section := range cfg.Sections() {
 		for _, setting := range section.Settings {
 			for _, variable := range setting.Env {
@@ -51,8 +51,8 @@ func registered(t *testing.T) (*config.Config, *plugins.Registries) {
 	return cfg, registries
 }
 
-// An unconfigured profile does not connect any chat app. An app that needs settings waits for them, and an app without required settings
-// stays off until the user turns it on, because turning it on links an account by a code or starts a server
+// TestNoAppConnectsBeforeItIsSetUp verifies that an unconfigured profile does not connect any chat platform.
+// Platforms requiring settings remain idle until configured; others stay disabled until explicitly enabled.
 func TestNoAppConnectsBeforeItIsSetUp(t *testing.T) {
 	cfg, registries := registered(t)
 	apps := registries.Gateway.Platforms(cfg)
@@ -62,17 +62,16 @@ func TestNoAppConnectsBeforeItIsSetUp(t *testing.T) {
 	for _, app := range apps {
 		on := cfg.GetBool(gatewayconfig.Enabled(app.Name))
 		if on && (app.Ready == nil || app.Ready(cfg)) {
-			t.Errorf("%s connects in a profile nobody set anything up in", app.Title)
+			t.Errorf("%s connects in an unconfigured profile", app.Title)
 		}
-		// An app that waits for something to be set is on already, so setting it is all it takes
+		// A platform waiting for required settings is enabled by default so configuring it suffices.
 		if !on && app.Ready != nil && !app.Ready(cfg) {
-			t.Errorf("%s is off and needs something set as well", app.Title)
+			t.Errorf("%s is disabled and also requires configuration", app.Title)
 		}
 	}
 }
 
-// Every tool the chat apps register reaches a provider with schemas it takes: no keyword whose value must be a list or an object holds
-// null or a value of another kind, as each tool declares its schema and as the model is sent it
+// TestToolSchemasHoldNoNull verifies that every platform tool schema marshals without null or wrong-typed array/object keywords.
 func TestToolSchemasHoldNoNull(t *testing.T) {
 	_, registries := registered(t)
 	var defs []tools.Def
@@ -82,12 +81,12 @@ func TestToolSchemasHoldNoNull(t *testing.T) {
 		}
 	}
 	if len(defs) == 0 {
-		t.Fatal("the chat apps register no tools")
+		t.Fatal("chat platforms registered zero tools")
 	}
 	for _, def := range defs {
 		if parameters, ok := def.Schema["parameters"]; ok {
 			for _, fault := range faults("parameters", decoded(t, parameters)) {
-				t.Errorf("%s declares null or a value of another kind at %s", def.Name, fault)
+				t.Errorf("%s declares null or wrong type at %s", def.Name, fault)
 			}
 		}
 	}
@@ -95,13 +94,13 @@ func TestToolSchemasHoldNoNull(t *testing.T) {
 		function, _ := decoded(t, definition["function"]).(map[string]any)
 		if parameters, ok := function["parameters"]; ok {
 			for _, fault := range faults("parameters", parameters) {
-				t.Errorf("%s is sent with null or a value of another kind at %s", function["name"], fault)
+				t.Errorf("%s sends null or wrong type at %s", function["name"], fault)
 			}
 		}
 	}
 }
 
-// Value as JSON reads it back
+// decoded round-trips value through JSON.
 func decoded(t *testing.T, value any) any {
 	t.Helper()
 	raw, err := json.Marshal(value)
@@ -115,8 +114,7 @@ func decoded(t *testing.T, value any) any {
 	return out
 }
 
-// Places in a schema as JSON decodes it where a keyword whose value must be a list or an object holds null or a value of another kind, or
-// an enum or a union holds nothing, each by its path. A schema that is neither an object nor a flag is such a place itself
+// faults returns JSON paths in schema where list/object keywords have null or mismatched types, or where enums/unions are empty.
 func faults(path string, schema any) []string {
 	node, ok := schema.(map[string]any)
 	if !ok {

@@ -22,26 +22,24 @@ type landers struct {
 	manager *tools.Manager
 }
 
-// MCP servers of another agent's setup, each through the way every server is saved here: its name and shape checked for an attack, the
-// package a launcher runs checked for malware, and its secrets kept among the values servers name as ${NAME}, which the settings show as a
-// mask and commands never see
+// Register registers migration landers for MCP servers, validating names, commands, packages, and ${NAME} secret placeholders.
 func Register(registry *migrate.Registry, manager *tools.Manager) {
 	l := landers{manager: manager}
 	registry.Register(migrate.Landers{{Kind: migrate.Server{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// Longest the malware check of a server's package may take while a plan is made
+// Maximum time allowed for checking a server package for malware during planning.
 const checking = 12 * time.Second
 
-// Characters a name of a value may not hold
+// Characters disallowed in environment variable names.
 var valueChars = regexp.MustCompile(`[^A-Z0-9_]+`)
 
-// Name of the value a secret of a server is kept under: the server's name and the secret's, so two servers never share one
+// valueName returns the scoped secret variable name for a server and key so two servers do not collide.
 func valueName(server, name string) string {
 	return strings.Trim(valueChars.ReplaceAllString(strings.ToUpper("MCP_"+server+"_"+name), "_"), "_")
 }
 
-// Name of the server here: its own when the settings take it, otherwise one made of it
+// serverName returns a valid MCP server name from v.Name.
 func serverName(v migrate.Server) string {
 	name := strings.ToLower(strings.TrimSpace(v.Name))
 	if config.Named(name) {
@@ -50,7 +48,7 @@ func serverName(v migrate.Server) string {
 	return migrate.Slug(v.Name, "server")
 }
 
-// Turns the server into the settings that keep it, its secrets named as ${NAME}, with the values those names stand for beside
+// settings converts a migrated server into its config map and a separate map of ${NAME} secret values.
 func settings(name string, v migrate.Server) (map[string]any, map[string]string) {
 	out := map[string]any{}
 	values := map[string]string{}
@@ -63,7 +61,7 @@ func settings(name string, v migrate.Server) (map[string]any, map[string]string)
 		for header, value := range v.SecretHeaders {
 			variable := valueName(name, header)
 			values[variable] = value
-			// A bearer token keeps its word in the header and its token alone in the value
+			// Store only the raw token in the secret variable while keeping the "Bearer " prefix in the header.
 			if token, ok := strings.CutPrefix(value, "Bearer "); ok && strings.EqualFold(header, "authorization") {
 				values[variable] = token
 				headers[header] = "Bearer ${" + variable + "}"
@@ -134,15 +132,14 @@ func anyList(values []string) []any {
 	return out
 }
 
-// Why the server can't be saved: a name or a shape the servers refuse, settings that look like an attack once their values are put in, or
-// a package its launcher runs that OSV lists as malware. Empty when it can
+// refused returns an error description if the server fails validation, looks malicious, or launches a known-malicious OSV package.
 func (l landers) refused(ctx context.Context, cfg *config.Config, name string, v migrate.Server, out map[string]any,
 	values map[string]string) string {
 	if issues := l.manager.Check(name, out); len(issues) > 0 {
 		return strings.Join(issues, " ")
 	}
 	if issues := l.manager.Attacks(cfg, name, out, values); len(issues) > 0 {
-		return "Its settings look like an attack: " + strings.Join(issues, " ")
+		return "Unsafe server settings: " + strings.Join(issues, " ")
 	}
 	if v.Command != "" {
 		ctx, stop := context.WithTimeout(ctx, checking)
@@ -154,7 +151,7 @@ func (l landers) refused(ctx context.Context, cfg *config.Config, name string, v
 	return ""
 }
 
-// What a server is as the profile keeps it, for comparing: its settings, its values left out
+// digest returns a comparison digest for a stored server configuration, excluding secret values.
 func digest(held map[string]any) string {
 	if held == nil {
 		return ""
@@ -172,7 +169,7 @@ func (l landers) plan(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	held := l.manager.Stored(cfg, name)
 	fit := migrate.Fit{To: "MCP servers › " + name, Digest: digest(held)}
 	if v.Command != "" {
-		fit.Note = "Its package is checked for malware again each time it starts."
+		fit.Note = "The package is checked for malware each time the server starts."
 	}
 	given := 0
 	for _, value := range values {
@@ -181,22 +178,22 @@ func (l landers) plan(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		}
 	}
 	if given > 0 {
-		fit.Note = strings.TrimSpace(fit.Note + " Its " + strs.Count(given, "secret") + " are kept among the values of MCP servers, " +
-			"never shown and never given to commands.")
+		fit.Note = strings.TrimSpace(fit.Note + " Stores " + strs.Count(given, "secret") + " as masked MCP server values, " +
+			"hidden from display and commands.")
 	}
 	switch {
 	case held == nil:
 		fit.State, fit.Does = migrate.Fresh, "Adds the MCP server "+name
 	case same(held, out):
-		fit.State, fit.Does = migrate.Same, "The MCP server "+name+" is set so already"
+		fit.State, fit.Does = migrate.Same, "MCP server "+name+" already matches these settings"
 	default:
-		fit.State, fit.Held = migrate.Differs, "an MCP server "+name+" set otherwise"
+		fit.State, fit.Held = migrate.Differs, "existing MCP server "+name+" with different settings"
 		fit.Does, fit.Settles = "Imports the MCP server "+name, []migrate.Settle{migrate.Replace, migrate.Rename}
 	}
 	return fit
 }
 
-// Whether the server the profile keeps is the one the settings make: its arguments, kept as one line a shell splits, read as words
+// same reports whether a stored server config matches out, splitting string args into tokens if needed.
 func same(held, out map[string]any) bool {
 	kept := maps.Clone(held)
 	if line, ok := kept[mcpconfig.Args].(string); ok {
@@ -207,7 +204,7 @@ func same(held, out map[string]any) bool {
 	return config.Equal(kept, out)
 }
 
-// A name of the server no server of the profile has, from the one it has: name-imported, then numbered
+// free returns an unused server name derived from name by appending "-imported" and a numeric suffix if needed.
 func (l landers) free(cfg *config.Config, name string) string {
 	taken := l.manager.StoredNames(cfg)
 	candidate := name + "-imported"
@@ -235,7 +232,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		return migrate.Landed{}, errors.New(strs.Sentence(why))
 	}
 	for _, variable := range slices.Sorted(maps.Keys(values)) {
-		// A secret that came without its value is named in the settings, for the user to give on the server's page
+		// Skip empty secret placeholders so the user can fill them in on the server page.
 		if values[variable] == "" {
 			continue
 		}
@@ -261,14 +258,14 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	return landed, nil
 }
 
-// Removes a server the import added, or sets one it changed back, with the values it kept for it. Unless it changed since
+// undo reverts an added or replaced server and clears its stored secret values unless the config changed after import.
 func (l landers) undo(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	held := l.manager.Stored(cfg, landed.Name)
 	if held == nil {
-		return "The MCP server " + landed.Name + " was gone already.", nil
+		return "MCP server " + landed.Name + " is already removed.", nil
 	}
 	if digest(held) != landed.Digest {
-		return "The MCP server " + landed.Name + " changed after the import, so it was left alone.", nil
+		return "MCP server " + landed.Name + " was modified after import and was left unchanged.", nil
 	}
 	if before, ok := landed.Before.(map[string]any); ok && landed.Did == migrate.Replaced {
 		issues, err := l.manager.Save(cfg, landed.Name, before)

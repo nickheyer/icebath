@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/status"
 )
 
-// The Changed rows give each address without its user info, its query and its long path segments, alone and in a list, and every other
-// text on one line as it is written
+// Changed rows strip userinfo, queries, and long path segments from URLs (both scalar and list items) while preserving other single-line text.
 func TestChangedAddressesShowNoKey(t *testing.T) {
 	const key = "fig5521"
 	long := strings.Repeat("t", 40)
@@ -46,13 +45,13 @@ func TestChangedAddressesShowNoKey(t *testing.T) {
 	}
 	sections := report{}.Sections(t.Context(), status.Ask{Config: cfg, Depth: status.Full})
 	if len(sections) != 1 || len(sections[0].Rows) != 2 || sections[0].Rows[1].Label != "Changed" {
-		t.Fatalf("the report gave %+v", sections)
+		t.Fatalf("report returned %+v", sections)
 	}
-	// The sections that every settings folder has may show as changed too, when this computer's variables set them
+	// Shared sections may also appear under Changed if overridden by environment variables.
 	changed := sections[0].Rows[1]
 	at := slices.IndexFunc(changed.Rows, func(row status.Row) bool { return row.Value == "svc" })
 	if at < 0 {
-		t.Fatalf("the Changed row lists %+v", changed.Rows)
+		t.Fatalf("Changed rows = %+v, missing svc", changed.Rows)
 	}
 	got := map[string]string{}
 	for _, row := range changed.Rows[at].Rows {
@@ -66,14 +65,14 @@ func TestChangedAddressesShowNoKey(t *testing.T) {
 		"Listen":  "127.0.0.1:8443",
 	} {
 		if got[label] != want {
-			t.Errorf("%s reads %q, want %q", label, got[label], want)
+			t.Errorf("%s = %q, want %q", label, got[label], want)
 		}
 		if strings.Contains(got[label], key) || strings.Contains(got[label], long) {
-			t.Errorf("%s shows the key: %q", label, got[label])
+			t.Errorf("%s leaked key: %q", label, got[label])
 		}
 	}
-	// A list of text, as a variable or a pin may give one, shows each item the same way
+	// String slices (from environment variables or pins) redact each URL item the same way.
 	if got := shown([]string{"https://a.example.test/?key=" + key, "a plain word"}); got != "https://a.example.test/, a plain word" {
-		t.Errorf("a list of text reads %q", got)
+		t.Errorf("shown(slice) = %q", got)
 	}
 }

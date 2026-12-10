@@ -4,20 +4,20 @@ import terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 
 const (
 	Key = terminalconfig.Key + ".vercel_sandbox"
-	// Image sandboxes start from, a Vercel managed image or a VCR repository[:tag]
+	// Base container image or VCR repository[:tag] for new sandboxes.
 	Image = Key + ".image"
-	// Language runtime, which Vercel deprecated, replacing the image when set
+	// Deprecated language runtime setting; overrides Image when set.
 	Runtime = Key + ".runtime"
-	// Access token and the project and team it acts for
+	// Authentication token, project ID, and team ID.
 	Token     = Key + ".token"
 	ProjectID = Key + ".project_id"
 	TeamID    = Key + ".team_id"
-	// Development token whose claims name the project and team
+	// Development OIDC token containing project and team claims.
 	OIDCToken = Key + ".oidc_token"
 )
 
-// Image a sandbox starts from when the setting names none
+// DefaultImage is the base image used when Image is unset.
 const DefaultImage = "vercel/sandbox/universal:latest"
 
-// Runtimes the runtime setting may name
+// Runtimes lists supported values for the deprecated Runtime setting.
 var Runtimes = []string{"node24", "node22", "python3.13"}

@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Extra keys a listed row carries, for the API note.
+// Extra metadata keys attached to Hugging Face model rows.
 const (
 	// ExtraProviders is the list of inference providers that serve the model live.
 	ExtraProviders = "providers"
@@ -20,18 +20,17 @@ const (
 	ExtraProviderName = "provider_name"
 	// ExtraQuantization is the weight format the provider serves, such as fp8.
 	ExtraQuantization = "quantization"
-	// ExtraLatency is the provider's time to the first token in milliseconds, ExtraThroughput its tokens a second, and ExtraUptime its
-	// share of the last day it was up, in percent.
+	// ExtraLatency, ExtraThroughput, and ExtraUptime store time-to-first-token (ms), tokens/s, and 24h uptime percentage.
 	ExtraLatency    = "first_token_latency_ms"
 	ExtraThroughput = "throughput"
 	ExtraUptime     = "uptime_last_day_percent"
 	// ExtraAuthor is true when the provider is the model's author.
 	ExtraAuthor = "is_model_author"
-	// ExtraReasoningOn is whether the model reasons when a request does not say.
+	// ExtraReasoningOn reports whether reasoning is enabled by default.
 	ExtraReasoningOn = "reasoning_default_enabled"
 )
 
-// listing reads the Hugging Face router's models listing.
+// listing fetches models from the Hugging Face inference router.
 type listing struct{}
 
 func Register(registry *models.Registry) {
@@ -42,9 +41,7 @@ func (listing) Kinds() []string {
 	return []string{huggingfaceconfig.Name}
 }
 
-// List returns every model the router lists. Each model's row states what all its live inference providers state in common, and a
-// hidden row for each provider, under the router's id for that provider (the model id, a colon and the provider), states that
-// provider's own window, output cap, abilities and price.
+// List returns router models with common capabilities across live providers, plus hidden "<model>:<provider>" rows with provider-specific limits, capabilities, and pricing.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	items, ok := models.Fetch(ctx, env.Config, env.Route, "")
 	if !ok {
@@ -53,7 +50,7 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return Rows(items), true
 }
 
-// Rows returns the rows for the items in a router models reply: one for each model, followed by its providers' hidden rows.
+// Rows converts Hugging Face router model entries into model rows followed by per-provider hidden rows.
 func Rows(items []any) []provider.Facts {
 	var rows []provider.Facts
 	for _, raw := range items {
@@ -79,10 +76,9 @@ type served struct {
 	temperate  provider.Tri
 }
 
-// Model returns the facts for one listed model, given the generic reader's facts: the model's row, then a hidden row for each live
-// provider.
+// Model builds the aggregated model row and one hidden row per live inference provider.
 func Model(item map[string]any, facts provider.Facts) []provider.Facts {
-	// The router's ids are hub repositories.
+	// Router model IDs map directly to Hugging Face Hub repositories.
 	facts.Repo = facts.ID
 	extra := map[string]any{}
 	if reasoning, ok := item["reasoning"].(map[string]any); ok {
@@ -105,8 +101,7 @@ func Model(item map[string]any, facts provider.Facts) []provider.Facts {
 			live = append(live, one)
 		}
 	}
-	// The generic reader takes the first window and price anywhere in the item, which belong to one provider, so the model's window and
-	// price come from every live provider below.
+	// Clear window, max output, and price from the generic reader so they can be aggregated across all live providers.
 	facts.Window, facts.MaxOutput, facts.Price = 0, 0, nil
 	if stated && len(live) == 0 {
 		facts.Hidden = true
@@ -123,7 +118,7 @@ func Model(item map[string]any, facts provider.Facts) []provider.Facts {
 			prices = append(prices, one.facts.Price)
 		}
 		extra[ExtraProviders] = names
-		// A request for the model may land on any live provider, so the model takes what every one of them takes.
+		// Compute minimum limits and shared capabilities across all live providers since requests may route to any of them.
 		facts.Window, facts.MaxOutput = least(windows), least(outputs)
 		facts.Tools, facts.Structured, facts.Temperature = common(tools), common(structured), common(temperate)
 		facts.Price = same(prices)
@@ -146,7 +141,7 @@ func Model(item map[string]any, facts provider.Facts) []provider.Facts {
 	return rows
 }
 
-// serving returns what one provider entry states. ok is false when the entry has no provider.
+// serving parses a single inference provider entry, returning false if provider is missing.
 func serving(entry map[string]any) (served, bool) {
 	name := text(entry["provider"])
 	if name == "" {
@@ -193,7 +188,7 @@ func serving(entry map[string]any) (served, bool) {
 	return one, true
 }
 
-// priced returns a provider's price in USD for a million tokens: zero for a free provider, nil when the entry does not state a price.
+// priced returns per-million-token USD pricing for a provider entry, or nil if unspecified.
 func priced(entry map[string]any) *provider.Price {
 	if free, _ := entry["is_free"].(bool); free {
 		return &provider.Price{Input: "0", Output: "0", Version: models.FromProvider}
@@ -213,7 +208,7 @@ func priced(entry map[string]any) *provider.Price {
 	return &price
 }
 
-// least returns the smallest positive size, 0 when none is stated.
+// least returns the smallest positive integer in sizes, or 0 if none is positive.
 func least(sizes []int) int {
 	out := 0
 	for _, size := range sizes {
@@ -224,7 +219,7 @@ func least(sizes []int) int {
 	return out
 }
 
-// common returns what every provider states alike, unknown when one does not state it or they differ.
+// common returns the shared Tri value if all providers agree and none are unknown.
 func common(stated []provider.Tri) provider.Tri {
 	if len(stated) == 0 || stated[0] == provider.Unknown {
 		return provider.Unknown
@@ -237,7 +232,7 @@ func common(stated []provider.Tri) provider.Tri {
 	return stated[0]
 }
 
-// same returns the price every provider states alike, nil when a provider does not state a price or the prices differ.
+// same returns the shared Price if all providers specify identical pricing, or nil otherwise.
 func same(prices []*provider.Price) *provider.Price {
 	if len(prices) == 0 || prices[0] == nil {
 		return nil
@@ -256,7 +251,7 @@ func text(v any) string {
 	return strings.TrimSpace(s)
 }
 
-// words returns the lower case texts in a decoded list.
+// words returns trimmed, lowercased non-empty strings from a decoded JSON slice.
 func words(list []any) []string {
 	out := make([]string, 0, len(list))
 	for _, item := range list {
@@ -267,7 +262,7 @@ func words(list []any) []string {
 	return out
 }
 
-// whole returns a positive whole number from a decoded JSON number, 0 otherwise.
+// whole converts a positive JSON number to int, or returns 0.
 func whole(v any) int {
 	if n, ok := v.(float64); ok && n > 0 {
 		return int(n)

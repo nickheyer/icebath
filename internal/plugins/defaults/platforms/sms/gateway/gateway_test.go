@@ -19,7 +19,7 @@ import (
 	smsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/sms/config"
 )
 
-// A Twilio of the test's own, which keeps the messages the number sends
+// fake is a test Twilio server that records outgoing messages.
 type fake struct {
 	mu   sync.Mutex
 	sent []url.Values
@@ -51,7 +51,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Posts to the number's address as Twilio does, signed with the token over the public address
+// deliver sends a signed Twilio webhook POST to the local listener.
 func deliver(t *testing.T, address, public, token string, form url.Values) int {
 	t.Helper()
 	names := make([]string, 0, len(form))
@@ -85,7 +85,7 @@ func TestSMS(t *testing.T) {
 		smsconfig.PhoneNumber: "+1555", smsconfig.WebhookListen: "127.0.0.1:0", smsconfig.WebhookURL: public, smsconfig.BaseURL: server.URL})
 	platform := gatewaytest.Platform(t, Register)
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with an account, a token and a number is not ready")
+		t.Fatal("expected platform with account SID, auth token, and phone number to be ready")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	conn, err := platform.Connect(context.Background(), link)
@@ -96,22 +96,22 @@ func TestSMS(t *testing.T) {
 	form := url.Values{"From": {"+1777"}, "To": {"+1555"}, "Body": {"hello there"}, "MessageSid": {"SM1"}, "NumMedia": {"1"},
 		"MediaUrl0": {server.URL + "/media/1"}, "MediaContentType0": {"image/jpeg"}}
 	if status := deliver(t, n.address, public, "WRONG", form); status != http.StatusForbidden {
-		t.Errorf("a post signed with another token was answered %d", status)
+		t.Errorf("invalid signature status = %d, want 403", status)
 	}
 	if status := deliver(t, n.address, public, "TOKEN", form); status != http.StatusOK {
-		t.Fatalf("a signed post was answered %d", status)
+		t.Fatalf("valid signature status = %d, want 200", status)
 	}
 	got := heard.Next(t)
 	if got.ID != "SM1" || got.Chat.ID != "+1777" || got.Chat.Kind != gateway.Direct || got.Text != "hello there" || len(got.Files) != 1 ||
 		got.Files[0].Kind != gateway.Image {
-		t.Fatalf("the text message came as %+v", got)
+		t.Fatalf("received message = %+v", got)
 	}
 	body, err := n.Fetch(context.Background(), got.Files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "picture" {
-		t.Errorf("the picture's bytes came as %q", data)
+		t.Errorf("fetched media = %q, want %q", data, "picture")
 	}
 
 	sent, err := n.Send(context.Background(), got.Chat, gateway.Outgoing{Text: "hi back", Files: []gateway.File{{URL: "https://example.com/a.png"}}})
@@ -120,18 +120,18 @@ func TestSMS(t *testing.T) {
 	}
 	if out := api.sent[0]; out.Get("From") != "+1555" || out.Get("To") != "+1777" || out.Get("Body") != "hi back" ||
 		out.Get("MediaUrl") != "https://example.com/a.png" {
-		t.Errorf("the answer went as %v", out)
+		t.Errorf("sent form = %v", out)
 	}
-	for name, out := range map[string]gateway.Outgoing{"a file of this computer": {Files: []gateway.File{{Path: "/tmp/x.png", Name: "x.png"}}}} {
+	for name, out := range map[string]gateway.Outgoing{"local file": {Files: []gateway.File{{Path: "/tmp/x.png", Name: "x.png"}}}} {
 		if _, err := n.Send(context.Background(), got.Chat, out); err == nil {
-			t.Errorf("%s was sent", name)
+			t.Errorf("%s succeeded unexpectedly", name)
 		} else if _, ok := err.(*gateway.Refusal); !ok {
-			t.Errorf("%s gave %v, want a refusal for good", name, err)
+			t.Errorf("%s returned %v, want *gateway.Refusal", name, err)
 		}
 	}
 	if _, err := n.Send(context.Background(), gateway.Chat{ID: "+1000"}, gateway.Outgoing{Text: "x"}); err == nil {
-		t.Error("a number that is no phone was sent to")
+		t.Error("invalid phone number succeeded unexpectedly")
 	} else if _, ok := err.(*gateway.Refusal); !ok {
-		t.Errorf("a number that is no phone gave %v, want a refusal for good", err)
+		t.Errorf("invalid phone number returned %v, want *gateway.Refusal", err)
 	}
 }

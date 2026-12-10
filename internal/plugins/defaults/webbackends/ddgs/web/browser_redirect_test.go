@@ -22,9 +22,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// TestEngineRedirectsStayOffPrivateAddresses checks a browser with private addresses refused and the engine on loopback, which the
-// browser asks like the address of a search engine. A redirect on the engine's origin is followed, and a redirect to another scheme, host
-// or port on loopback is refused before its target gets a request
+// TestEngineRedirectsStayOffPrivateAddresses verifies that same-origin redirects succeed while cross-origin redirects to loopback are blocked before dialing.
 func TestEngineRedirectsStayOffPrivateAddresses(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, false)
@@ -38,22 +36,20 @@ func TestEngineRedirectsStayOffPrivateAddresses(t *testing.T) {
 		status, _, err := b.send(context.Background(), http.MethodGet, o.home+"/start", [][2]string{{"q", "words"}}, nil)
 		hops := o.taken()
 		blocked, refused := errors.AsType[*web.BlockedError](err)
-		want := "The search engine redirected the request to " + to.Host +
-			", which is a private or internal address or one icebath cannot check, so icebath did not follow the redirect."
+		want := "Blocked redirect to " + to.Host +
+			", which is a private, internal, or unverifiable address."
 		switch {
 		case c.origin && (err != nil || status != http.StatusOK || len(hops) != 2):
-			t.Errorf("%s: a redirect on the engine's origin ended with %d, %v after %+v", c.name, status, err, hops)
+			t.Errorf("%s: same-origin redirect got status %d, err %v after %+v", c.name, status, err, hops)
 		case !c.origin && (!refused || len(hops) != 1):
-			t.Errorf("%s: a redirect into a private network ended with %v after %+v", c.name, err, hops)
+			t.Errorf("%s: private redirect got %v after %+v", c.name, err, hops)
 		case !c.origin && blocked.Message != want:
-			t.Errorf("%s: the refusal says %q", c.name, blocked.Message)
+			t.Errorf("%s: blocked message = %q, want %q", c.name, blocked.Message, want)
 		}
 	}
 }
 
-// TestEngineRedirectsKeepTheBrowser checks a browser whose settings allow private addresses, so each loopback target stands in for a
-// public address. Every redirect is followed. The browser headers go to every hop, the Referer goes only on the engine's origin, and the
-// jar sends the engine's cookies to each hop on the engine's host, the way a browser scopes cookies
+// TestEngineRedirectsKeepTheBrowser verifies redirect header, Referer, and cookie scoping when private addresses are permitted.
 func TestEngineRedirectsKeepTheBrowser(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, true)
@@ -64,26 +60,26 @@ func TestEngineRedirectsKeepTheBrowser(t *testing.T) {
 		o.route(c.to)
 		status, text, err := b.send(context.Background(), http.MethodGet, o.home+"/start", [][2]string{{"q", "words"}}, nil)
 		if err != nil || status != http.StatusOK || text != "ok" {
-			t.Fatalf("%s: the search answered %d %q: %v", c.name, status, text, err)
+			t.Fatalf("%s: search returned %d %q: %v", c.name, status, text, err)
 		}
 		hops := o.taken()
 		if len(hops) != 2 {
-			t.Fatalf("%s: the servers took %+v", c.name, hops)
+			t.Fatalf("%s: expected 2 hops, got %+v", c.name, hops)
 		}
 		first, next := hops[0], hops[1]
 		if first.path != "/start" || first.cookie != "pref=dark" || first.header.Get("User-Agent") != b.header.Get("User-Agent") {
-			t.Fatalf("%s: the first request came in the form %+v", c.name, first)
+			t.Fatalf("%s: unexpected first request %+v", c.name, first)
 		}
 		to, err := url.Parse(c.to)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if next.path != "/next" || next.host != to.Host || next.secure != (to.Scheme == "https") || next.query.Get("q") != "words" {
-			t.Fatalf("%s: the redirect came in the form %+v", c.name, next)
+			t.Fatalf("%s: unexpected redirect request %+v", c.name, next)
 		}
 		for _, name := range []string{"User-Agent", "Accept", "Accept-Language", "Sec-Fetch-Mode"} {
 			if next.header.Get(name) != b.header.Get(name) {
-				t.Errorf("%s: the redirect lost the browser header %s: %+v", c.name, name, next)
+				t.Errorf("%s: redirect missing header %s: %+v", c.name, name, next)
 			}
 		}
 		referer, cookie := "", ""
@@ -94,13 +90,12 @@ func TestEngineRedirectsKeepTheBrowser(t *testing.T) {
 			cookie = "pref=dark"
 		}
 		if next.referer != referer || next.cookie != cookie {
-			t.Errorf("%s: the redirect took the Referer %q and the cookies %q", c.name, next.referer, next.cookie)
+			t.Errorf("%s: redirect got Referer %q and Cookie %q, want %q and %q", c.name, next.referer, next.cookie, referer, cookie)
 		}
 	}
 }
 
-// TestTheFormStaysOnTheEngineOrigin checks that a 307 answer to a search form sends the form again on the engine's origin, and that a
-// 307 to another origin is the answer the browser reads, with no request to that origin, even where the settings allow its address
+// TestTheFormStaysOnTheEngineOrigin verifies that 307 redirects repost form bodies only on the same origin and stop without forwarding to another origin.
 func TestTheFormStaysOnTheEngineOrigin(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, true)
@@ -112,15 +107,14 @@ func TestTheFormStaysOnTheEngineOrigin(t *testing.T) {
 		switch {
 		case c.origin && (err != nil || status != http.StatusOK || len(hops) != 2 || hops[1].path != "/next" ||
 			hops[1].method != http.MethodPost || hops[1].body != "q=words"):
-			t.Errorf("%s: the form on the engine's origin came to %+v: %d, %v", c.name, hops, status, err)
+			t.Errorf("%s: same-origin form redirect got %+v (status %d, err %v)", c.name, hops, status, err)
 		case !c.origin && (err != nil || status != http.StatusTemporaryRedirect || len(hops) != 1):
-			t.Errorf("%s: the form bound for another origin came to %+v: %d, %v", c.name, hops, status, err)
+			t.Errorf("%s: cross-origin form redirect got %+v (status %d, err %v)", c.name, hops, status, err)
 		}
 	}
 }
 
-// TestEngineRedirectsStopAtTheLimit checks that a browser follows a redirect loop on the engine's origin for 10 requests with its
-// headers, then stops with an error that is not a BlockedError
+// TestEngineRedirectsStopAtTheLimit verifies that redirect loops stop after 10 requests with a non-BlockedError.
 func TestEngineRedirectsStopAtTheLimit(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, false)
@@ -129,21 +123,19 @@ func TestEngineRedirectsStopAtTheLimit(t *testing.T) {
 	_, _, err := b.send(context.Background(), http.MethodGet, o.home+"/loop", nil, nil)
 	hops := o.taken()
 	if err == nil || len(hops) != 10 {
-		t.Fatalf("a redirect loop ended with %v after %d requests", err, len(hops))
+		t.Fatalf("redirect loop returned %v after %d requests", err, len(hops))
 	}
 	if _, ok := errors.AsType[*web.BlockedError](err); ok {
-		t.Fatalf("a redirect loop was refused as a blocked address: %v", err)
+		t.Fatalf("redirect loop returned BlockedError: %v", err)
 	}
 	for i, hop := range hops {
 		if hop.path != "/loop" || hop.header.Get("User-Agent") != b.header.Get("User-Agent") {
-			t.Fatalf("request %d of the loop came in the form %+v", i, hop)
+			t.Fatalf("loop request %d unexpected: %+v", i, hop)
 		}
 	}
 }
 
-// TestHopsOffTheEngineOriginAreCheckedAtConnect checks the browser transport with private addresses refused: the engine's address goes
-// through, a hop to another origin cannot connect to a private address even where it got past the redirect check, and a hop back on the
-// engine's origin goes through again
+// TestHopsOffTheEngineOriginAreCheckedAtConnect verifies that the transport blocks private dial targets on cross-origin hops while allowing same-origin requests.
 func TestHopsOffTheEngineOriginAreCheckedAtConnect(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, false)
@@ -166,23 +158,21 @@ func TestHopsOffTheEngineOriginAreCheckedAtConnect(t *testing.T) {
 	o.route("")
 	first, err := ask(o.home+"/first", nil)
 	if err != nil {
-		t.Fatalf("the engine's address failed: %v", err)
+		t.Fatalf("engine request failed: %v", err)
 	}
 	away, err := ask(o.other+"/away", first)
 	if _, ok := errors.AsType[*web.BlockedError](err); !ok {
-		t.Fatalf("a hop to another origin connected to a private address: %v", err)
+		t.Fatalf("cross-origin private hop succeeded or returned non-BlockedError: %v", err)
 	}
 	if _, err := ask(o.home+"/back", away); err != nil {
-		t.Fatalf("a hop back on the engine's origin failed: %v", err)
+		t.Fatalf("same-origin return hop failed: %v", err)
 	}
 	if taken := o.taken(); len(taken) != 2 || taken[0].path != "/first" || taken[1].path != "/back" {
-		t.Fatalf("the servers took %+v", taken)
+		t.Fatalf("unexpected requests recorded: %+v", taken)
 	}
 }
 
-// TestEngineRedirectsStayOnTheSearchProxy checks a browser behind the search's own proxy. A redirect on the engine's origin goes through
-// the proxy with no address check, a redirect to a private address is refused while the settings refuse those, and once the settings
-// allow it the hop goes through the proxy too, without the Referer, and never to the address itself, where nothing listens
+// TestEngineRedirectsStayOnTheSearchProxy verifies redirect handling through a search proxy, including blocking private targets unless PrivateURLs is enabled.
 func TestEngineRedirectsStayOnTheSearchProxy(t *testing.T) {
 	cfg := settings(t, false)
 	p := &forward{}
@@ -203,11 +193,11 @@ func TestEngineRedirectsStayOnTheSearchProxy(t *testing.T) {
 	status, err := send("http://engine.invalid/next")
 	if taken := p.taken(); err != nil || status != http.StatusOK ||
 		!slices.Equal(taken, []string{"engine.invalid/start", "engine.invalid/next"}) {
-		t.Fatalf("a redirect on the engine's origin ended with %d, %v after %v", status, err, taken)
+		t.Fatalf("same-origin proxy redirect got %d, %v after %v", status, err, taken)
 	}
 	_, err = send("http://127.0.0.1:1/next")
 	if _, ok := errors.AsType[*web.BlockedError](err); !ok || !slices.Equal(p.taken(), []string{"engine.invalid/start"}) {
-		t.Fatalf("a redirect into a private network ended with %v after %v", err, p.taken())
+		t.Fatalf("private proxy redirect got %v after %v", err, p.taken())
 	}
 	if err := cfg.Set(webconfig.PrivateURLs, true); err != nil {
 		t.Fatal(err)
@@ -215,16 +205,14 @@ func TestEngineRedirectsStayOnTheSearchProxy(t *testing.T) {
 	status, err = send("http://127.0.0.1:1/next")
 	if taken := p.taken(); err != nil || status != http.StatusOK ||
 		!slices.Equal(taken, []string{"engine.invalid/start", "127.0.0.1:1/next"}) {
-		t.Fatalf("an allowed redirect ended with %d, %v after %v", status, err, taken)
+		t.Fatalf("allowed private proxy redirect got %d, %v after %v", status, err, taken)
 	}
 	if referers := p.referers(); !slices.Equal(referers, []string{"http://engine.invalid/", ""}) {
-		t.Fatalf("the proxy took the Referers %q", referers)
+		t.Fatalf("proxy recorded Referers %q", referers)
 	}
 }
 
-// settings returns the default profile with the web settings that web.SafeURL and web.Client read, and with no proxy in the environment,
-// so every request of a search without its own proxy goes straight to loopback. The private argument sets whether the web checks allow
-// private addresses
+// settings returns a test config with PrivateURLs set to private and environment proxy variables cleared.
 func settings(t *testing.T, private bool) *config.Config {
 	t.Helper()
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
@@ -245,8 +233,7 @@ func settings(t *testing.T, private bool) *config.Config {
 	return cfg
 }
 
-// connected returns the connections of one search for the settings, through the proxy when it is not nil, and closes their idle
-// connections as the test ends
+// connected creates a search transport and registers idle-connection cleanup on t.
 func connected(t *testing.T, cfg *config.Config, proxy *url.URL) *http.Transport {
 	t.Helper()
 	connections := transport(cfg, proxy)
@@ -254,14 +241,13 @@ func connected(t *testing.T, cfg *config.Config, proxy *url.URL) *http.Transport
 	return connections
 }
 
-// redirect is one redirect target, whether it is on the engine's origin, and whether the jar scopes the engine's cookies to its host
+// redirect describes a redirect target, whether it matches the engine origin, and whether cookies apply.
 type redirect struct {
 	name, to    string
 	origin, jar bool
 }
 
-// cases returns a redirect on the engine's origin and one redirect for each change of scheme, host and port. Cookies ignore the scheme
-// and the port, so only the change of host leaves the engine's cookies behind
+// cases returns test redirects covering same-origin and scheme, host, and port changes.
 func (o *origins) cases() []redirect {
 	return []redirect{
 		{"same origin", o.home + "/next", true, true},
@@ -271,7 +257,7 @@ func (o *origins) cases() []redirect {
 	}
 }
 
-// hop is one request that a test server took
+// hop records one HTTP request received by a test server.
 type hop struct {
 	secure                                    bool
 	method, host, path, referer, cookie, body string
@@ -279,9 +265,7 @@ type hop struct {
 	query                                     url.Values
 }
 
-// origins serves one handler at four addresses on loopback. home is plain HTTP, secure is TLS on the same port, mapped is the home port
-// under its IPv4-mapped IPv6 host, and other is plain HTTP on a second port. /start redirects to the address in to with the query passed
-// along, /post answers 307 with the address in to, so the form goes again, /loop redirects to itself, and every other path answers ok
+// origins serves a single test handler over HTTP, HTTPS, IPv4-mapped IPv6, and a second port.
 type origins struct {
 	home, secure, mapped, other string
 
@@ -290,7 +274,7 @@ type origins struct {
 	hops []hop
 }
 
-// serve starts the test servers and trusts their TLS certificate through SSL_CERT_FILE, which every client in the profile reads
+// serve starts the loopback test servers and configures SSL_CERT_FILE to trust the TLS listener.
 func serve(t *testing.T) *origins {
 	t.Helper()
 	o := &origins{}
@@ -329,14 +313,14 @@ func serve(t *testing.T) *origins {
 	return o
 }
 
-// route sets where /start and /post redirect, and forgets the requests taken so far
+// route sets the redirect target for /start and /post and clears recorded hops.
 func (o *origins) route(to string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.to, o.hops = to, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns the hops recorded since the last route call.
 func (o *origins) taken() []hop {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -367,8 +351,7 @@ func (o *origins) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// forward stands in for the search's proxy: it takes each request in the absolute form a client sends to a proxy, answers /start with a
-// redirect to the address in to and every other path with ok, and keeps the host and path and the Referer of each request
+// forward mocks an HTTP proxy that redirects /start requests and records each target and Referer.
 type forward struct {
 	mu       sync.Mutex
 	to       string
@@ -376,21 +359,21 @@ type forward struct {
 	referred []string
 }
 
-// route sets where /start redirects, and forgets the requests taken so far
+// route sets the redirect target for /start and clears recorded requests.
 func (f *forward) route(to string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.to, f.asked, f.referred = to, nil, nil
 }
 
-// taken returns the host and path of each request that the proxy took since the last route
+// taken returns the host and path of each request received since the last route call.
 func (f *forward) taken() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.asked)
 }
 
-// referers returns the Referer of each request that the proxy took since the last route
+// referers returns the Referer header of each request received since the last route call.
 func (f *forward) referers() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -411,7 +394,7 @@ func (f *forward) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "ok")
 }
 
-// side is one half of a shared port: a listener for the connections that sniff passes to it
+// side is a net.Listener half fed connections by sniff.
 type side struct {
 	net.Listener
 	conns chan net.Conn
@@ -441,8 +424,7 @@ func (s *side) pass(conn net.Conn) {
 	}
 }
 
-// sniff passes each connection on the shared listener to the sealed side when its first byte starts a TLS handshake, and to the
-// cleartext side otherwise
+// sniff routes TLS ClientHello connections to sealed and plaintext connections to cleartext.
 func sniff(shared net.Listener, cleartext, sealed *side) {
 	for {
 		conn, err := shared.Accept()
@@ -467,7 +449,7 @@ func sniff(shared net.Listener, cleartext, sealed *side) {
 	}
 }
 
-// peeked is a connection that reads the byte that sniff looked at first, then the rest
+// peeked wraps a net.Conn with a buffered reader containing the peeked first byte.
 type peeked struct {
 	net.Conn
 	reader *bufio.Reader

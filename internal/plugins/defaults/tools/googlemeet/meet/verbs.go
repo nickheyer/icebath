@@ -9,18 +9,18 @@ import (
 	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
 )
 
-// What a verb tells of a call, wherever the bot sits in it
+// Told contains the result of a local or peer Meet command.
 type Told struct {
 	Status Status
-	// A call was found
+	// True if a matching call was found.
 	Found bool
-	// Words for the user, such as that nothing runs the bot now
+	// Additional status note for the user.
 	Said string
-	// Peer the bot sits in the call on, empty for this computer
+	// Target peer name. Empty targets the local host.
 	Node string
 }
 
-// Asks for the call here or on the peer the node names
+// JoinAt joins a call locally or on the specified peer.
 func (m *Meet) JoinAt(ctx context.Context, cfg *config.Config, node string, joining Invite) (Told, error) {
 	target, err := m.Target(ctx, cfg, node)
 	if err != nil {
@@ -34,8 +34,7 @@ func (m *Meet) JoinAt(ctx context.Context, cfg *config.Config, node string, join
 		return Told{Status: answer.Status, Found: true, Said: answer.Said, Node: target.String()}, nil
 	}
 	if !m.browser.Launches() {
-		return Told{}, errors.New("No browser can be started by this icebath, so the bot can't join here. Turn the browser tools on, or " +
-			"give a peer that can join calls.")
+		return Told{}, errors.New("Cannot start a browser locally, so the bot cannot join here. Enable browser tools or specify a peer.")
 	}
 	st, said, err := m.Join(cfg, joining)
 	if err != nil {
@@ -43,13 +42,13 @@ func (m *Meet) JoinAt(ctx context.Context, cfg *config.Config, node string, join
 	}
 	if st.Mode == meetconfig.Speak && cfg.GetString(meetconfig.VoiceRoute) == meetconfig.Device {
 		if missing := DeviceMissing(ctx); missing != "" {
-			said = strings.TrimSpace(said + " " + missing + " The bot speaks through the call page in the meantime.")
+			said = strings.TrimSpace(said + " " + missing + " Speaking through the call page in the meantime.")
 		}
 	}
 	return Told{Status: st, Found: true, Said: said}, nil
 }
 
-// How the profile's call stands here or on the peer the node names
+// StatusAt returns the current or last call status locally or from a peer.
 func (m *Meet) StatusAt(ctx context.Context, cfg *config.Config, node string) (Told, error) {
 	target, err := m.Target(ctx, cfg, node)
 	if err != nil {
@@ -70,7 +69,7 @@ func (m *Meet) StatusAt(ctx context.Context, cfg *config.Config, node string) (T
 	return told, nil
 }
 
-// What was said in a call here or on the peer the node names
+// TranscriptAt returns call transcript lines locally or from a peer.
 func (m *Meet) TranscriptAt(ctx context.Context, cfg *config.Config, node, id string, last int) (Transcript, string, error) {
 	target, err := m.Target(ctx, cfg, node)
 	if err != nil {
@@ -84,7 +83,7 @@ func (m *Meet) TranscriptAt(ctx context.Context, cfg *config.Config, node, id st
 	return out, "", err
 }
 
-// Has the bot say the text in the call here or on the peer the node names
+// SayAt queues speech text locally or on the specified peer.
 func (m *Meet) SayAt(ctx context.Context, cfg *config.Config, node, text string) (string, error) {
 	target, err := m.Target(ctx, cfg, node)
 	if err != nil {
@@ -96,7 +95,7 @@ func (m *Meet) SayAt(ctx context.Context, cfg *config.Config, node, text string)
 	return m.Say(ctx, cfg, text)
 }
 
-// Has the bot leave the call here or on the peer the node names
+// LeaveAt stops the active call locally or on the specified peer.
 func (m *Meet) LeaveAt(ctx context.Context, cfg *config.Config, node string) (Told, error) {
 	target, err := m.Target(ctx, cfg, node)
 	if err != nil {
@@ -116,7 +115,7 @@ func (m *Meet) LeaveAt(ctx context.Context, cfg *config.Config, node string) (To
 	return Told{Status: st, Found: true}, nil
 }
 
-// Calls kept here or on the peer the node names, newest first
+// CallsAt lists saved calls locally or on the specified peer, newest first.
 func (m *Meet) CallsAt(ctx context.Context, cfg *config.Config, node string) ([]Status, string, error) {
 	target, err := m.Target(ctx, cfg, node)
 	if err != nil {

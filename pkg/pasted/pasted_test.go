@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// Five lines of pasted text, enough to fold into a chip at the default limits
+// fivePasted is a five-line paste exceeding the default folding threshold.
 const fivePasted = "The quick brown fox jumps over\nthe lazy dog again and again\nline three\nline four\nthe very last line of it"
 
-// The chip label for fivePasted, with its line and character counts
+// fiveLabel is the chip label generated for fivePasted.
 const fiveLabel = "[[ [5 lines · 105 characters] ]]"
 
 func TestWhatFolds(t *testing.T) {
@@ -26,15 +26,15 @@ func TestWhatFolds(t *testing.T) {
 		{strings.Repeat("x\n", 50), 0, 2000, false},
 	} {
 		if got := Folds(step.text, step.lines, step.chars); got != step.folds {
-			t.Errorf("%q at %d lines and %d characters folds %v, want %v", step.text[:min(len(step.text), 20)], step.lines, step.chars, got,
+			t.Errorf("Folds(%q, %d, %d) = %v, want %v", step.text[:min(len(step.text), 20)], step.lines, step.chars, got,
 				step.folds)
 		}
 	}
 	if got := Clean("a\nb\n\n\n"); got != "a\nb" {
-		t.Errorf("the line breaks at the end were kept: %q", got)
+		t.Errorf("Clean trailing newlines = %q, want %q", got, "a\nb")
 	}
 	if got := Clean("\n\n"); got != "\n\n" {
-		t.Errorf("a paste with nothing but line breaks was emptied: %q", got)
+		t.Errorf("Clean newline-only input = %q, want %q", got, "\n\n")
 	}
 }
 
@@ -49,68 +49,68 @@ func TestLabel(t *testing.T) {
 		strings.Repeat("row\n", 1499) + "row": "[[ [1.5k lines · 5999 characters] ]]",
 	} {
 		if got := Label(text, 0); got != want {
-			t.Errorf("%q is labelled %q, want %q", text[:min(len(text), 20)], got, want)
+			t.Errorf("Label(%q, 0) = %q, want %q", text[:min(len(text), 20)], got, want)
 		}
 		if !labelPattern.MatchString(Label(text, 0)) {
-			t.Errorf("the paste label for %q does not match the label pattern", text[:min(len(text), 20)])
+			t.Errorf("Label(%q, 0) did not match labelPattern", text[:min(len(text), 20)])
 		}
 	}
-	// A number above 1 goes after the counts, and a number of 0 or 1 is left out
+	// Indices above 1 append #n; 0 and 1 omit the suffix.
 	if got, want := Label(fivePasted, 2), "[[ [5 lines · 105 characters #2] ]]"; got != want || !labelPattern.MatchString(got) {
-		t.Errorf("the second label is %q, want %q", got, want)
+		t.Errorf("Label(..., 2) = %q, want %q", got, want)
 	}
 	if got := Label(fivePasted, 1); got != fiveLabel {
-		t.Errorf("the label numbered 1 is %q, want %q", got, fiveLabel)
+		t.Errorf("Label(..., 1) = %q, want %q", got, fiveLabel)
 	}
 }
 
 func TestExpand(t *testing.T) {
 	other := Label("x\ny\nz\nw\nv", 0)
 	pastes := []Folded{{Label: fiveLabel, Text: fivePasted}, {Label: other, Text: "see " + fiveLabel}}
-	// Each label goes back to its paste in one pass, so the label inside the second paste stays a label
+	// Expand replaces labels in a single pass, so labels inside pasted text remain unexpanded.
 	if got, want := Expand(other+" and "+fiveLabel, pastes), "see "+fiveLabel+" and "+fivePasted; got != want {
-		t.Errorf("expanded into %q, want %q", got, want)
+		t.Errorf("Expand() = %q, want %q", got, want)
 	}
 	if got := Expand("keep "+fiveLabel, nil); got != "keep "+fiveLabel {
-		t.Errorf("a label with no paste given was expanded into %q", got)
+		t.Errorf("Expand() with nil pastes = %q", got)
 	}
 	if got := Expand("abc", []Folded{{Text: "x"}}); got != "abc" {
-		t.Errorf("an empty label was expanded into %q", got)
+		t.Errorf("Expand() with empty label = %q", got)
 	}
-	// Expanding the pastes that Unfolded finds gives back the message as sent
+	// Expanding recovered Unfolded pastes reconstructs the sent message.
 	shown := "look at " + fiveLabel + " and " + other
 	sent := "look at " + fivePasted + " and x\ny\nz\nw\nv"
 	if found, ok := Unfolded(shown, sent); !ok || Expand(shown, found) != sent {
-		t.Errorf("read back %+v, %v, expanding into %q", found, ok, Expand(shown, found))
+		t.Errorf("Unfolded() = %+v, %v; Expand() = %q", found, ok, Expand(shown, found))
 	}
 }
 
 func TestUnfolded(t *testing.T) {
 	shown := "look at " + fiveLabel + " and say"
 	if pastes, ok := Unfolded(shown, "look at "+fivePasted+" and say"); !ok || len(pastes) != 1 || pastes[0].Text != fivePasted {
-		t.Fatalf("read back %+v, %v", pastes, ok)
+		t.Fatalf("Unfolded() = %+v, %v", pastes, ok)
 	}
-	// A paste that contains the text between two labels still comes back in full
+	// Recover a paste with text containing the literal separator between two labels.
 	tricky := "one and two\nthree\nfour\nfive\nsix and"
 	both := Label(tricky, 0) + " and " + Label("x\ny\nz\nw\nv", 0)
 	if pastes, ok := Unfolded(both, tricky+" and x\ny\nz\nw\nv"); !ok || len(pastes) != 2 || pastes[0].Text != tricky {
-		t.Fatalf("read back %+v, %v", pastes, ok)
+		t.Fatalf("Unfolded() = %+v, %v", pastes, ok)
 	}
-	// A short paste with a long paste's label in its text comes back by its own line count
+	// Recover a short paste that embeds a long-paste label using its own line count.
 	quoted := "see " + fiveLabel + "\na\nb\nc\nd"
 	if pastes, ok := Unfolded("x "+Label(quoted, 0)+" y", "x "+quoted+" y"); !ok || len(pastes) != 1 || pastes[0].Text != quoted {
-		t.Fatalf("read back %+v, %v", pastes, ok)
+		t.Fatalf("Unfolded() = %+v, %v", pastes, ok)
 	}
-	// A one-character paste comes back by its singular count
+	// Recover a single-character paste using singular count wording.
 	if pastes, ok := Unfolded("a "+Label(" ", 0)+" b", "a "+" "+" b"); !ok || len(pastes) != 1 || pastes[0].Text != " " {
-		t.Fatalf("read back %+v, %v", pastes, ok)
+		t.Fatalf("Unfolded() = %+v, %v", pastes, ok)
 	}
 	for _, sent := range []string{"", "look at something else and say", "look at " + fivePasted, "say look at " + fivePasted + " and say"} {
 		if _, ok := Unfolded(shown, sent); ok {
-			t.Errorf("%q was read as the message typed", sent)
+			t.Errorf("Unfolded(%q) unexpectedly matched", sent)
 		}
 	}
 	if _, ok := Unfolded("no label here", "no label here"); ok {
-		t.Error("a message with no chip was read as one")
+		t.Error("expected false when message contains no chip label")
 	}
 }

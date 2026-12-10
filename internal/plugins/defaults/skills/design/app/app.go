@@ -1,5 +1,5 @@
-// The Design skills screen lists each pack with its project description and switches it on and off, finds or downloads the Impeccable
-// engine, runs the Hallmark checks before Hallmark is switched on, and shows the pack settings and their checks
+// Package app implements the Design skills screen for enabling packs, installing the Impeccable engine, running Hallmark checks,
+// and inspecting settings.
 package app
 
 import (
@@ -33,9 +33,9 @@ const Screen = "design"
 const designContext = "design"
 
 var designKeys = []keys.Action{
-	{ID: "design.engine", Context: designContext, Label: "install", Doc: "Find Impeccable's engine, or download it and check it",
+	{ID: "design.engine", Context: designContext, Label: "install", Doc: "Find or download and verify the Impeccable engine",
 		Default: []string{"e"}},
-	{ID: "design.hallmark", Context: designContext, Label: "check Hallmark", Doc: "Check Hallmark's themes and references, then switch it on",
+	{ID: "design.hallmark", Context: designContext, Label: "check Hallmark", Doc: "Verify Hallmark themes and references, then enable Hallmark",
 		Default: []string{"h"}},
 }
 
@@ -72,7 +72,7 @@ type row struct {
 	advanced bool
 }
 
-// The Design skills screen for one profile
+// page renders the Design skills screen for a profile.
 type page struct {
 	kit      *tui.Kit
 	service  designv1connect.DesignServiceClient
@@ -172,7 +172,7 @@ func (p *page) open(words string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the design skills...")
+				p.hub.Busy("Loading design skills...")
 				return tea.Batch(p.options.Load(nil), p.load())
 			},
 			"design.engine":   func(*cards.List, int) tea.Cmd { return p.engine() },
@@ -184,7 +184,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Reading the design skills...")
+	p.hub.Busy("Loading design skills...")
 	cmds := []tea.Cmd{cmd, p.options.Load(nil), p.load()}
 	if words != "" {
 		cmds = append(cmds, p.command("design "+words))
@@ -192,20 +192,17 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// drawable returns text from a design pack, the Impeccable engine, Node or the design service that is safe to draw with its line breaks
-// kept. term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
-// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
-// never shows.
+// drawable sanitizes text from design packs, Node, or the Impeccable engine for safe terminal rendering while preserving newlines.
 func drawable(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+// plain normalizes text to a single line safe for terminal rendering.
 func plain(text string) string {
 	return strs.Line(drawable(text))
 }
 
-// packFacts returns a pack's labeled values: its author, license, homepage and skills, and the Node it runs on, safe to draw
+// packFacts returns metadata facts for a pack, including the Node path for Hallmark.
 func packFacts(pack *designv1.Pack, node string) []render.Fact {
 	skills := make([]string, len(pack.GetSkills()))
 	for i, skill := range pack.GetSkills() {
@@ -215,7 +212,7 @@ func packFacts(pack *designv1.Pack, node string) []render.Fact {
 		{Label: "Homepage", Value: plain(pack.GetHomepage())}, {Label: "Skills", Value: strings.Join(skills, ", ")}, {Label: "Node", Value: plain(node)}}
 }
 
-// order returns the rows: the packs, the Impeccable engine, then the settings besides the pack switches, and the advanced settings row
+// order builds the list rows: packs, Impeccable engine, settings, and advanced settings.
 func (p *page) order() []row {
 	if !p.loaded {
 		return nil
@@ -237,7 +234,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// trailer returns the frame's trailer: the packs' serving folder.
+// trailer returns the footer text showing the pack cache folder.
 func (p *page) trailer() string {
 	if !p.loaded || p.err != nil || p.status.GetFolder() == "" {
 		return ""
@@ -245,7 +242,7 @@ func (p *page) trailer() string {
 	return "Served from " + plain(p.status.GetFolder())
 }
 
-// cells returns the cells for a row
+// cells formats the columns for a row.
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -253,7 +250,7 @@ func (p *page) cells(r row) []string {
 		return []string{plain(r.pack.GetTitle()), p.kit.Mark(true, r.pack.GetOn()), ""}
 	case r.engine:
 		e := p.status.GetEngine()
-		state := render.Warm("Not on this computer", t)
+		state := render.Warm("Not installed", t)
 		if e.GetProgram() != "" {
 			state = "Installed"
 		}
@@ -264,12 +261,12 @@ func (p *page) cells(r row) []string {
 	return p.advanced
 }
 
-// Sentences that say where an engine was found, by source
-var sources = map[string]string{"named": "The program the settings name.", "bundled": "The build the skill ships.",
-	"home": "Installed in your home folder by Impeccable's installer.", "cached": "A download checked against the skill's pinned digest.",
-	"path": "Found on the search path.", "downloaded": "Downloaded and checked just now."}
+// sources describes where an Impeccable engine binary was located.
+var sources = map[string]string{"named": "Configured in settings.", "bundled": "Bundled with the skill.",
+	"home": "Installed in your home folder by Impeccable's installer.", "cached": "Cached download verified against the skill's pinned digest.",
+	"path": "Found on PATH.", "downloaded": "Downloaded and verified."}
 
-// detail returns the lines under the list about the selected row
+// detail returns detail lines for the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -277,7 +274,7 @@ func (p *page) detail(r row) []string {
 		pack := r.pack
 		lines := []string{drawable(pack.GetAbout())}
 		if pack.GetName() == "hallmark" && p.status.GetNode() == "" {
-			lines = append(lines, render.Warm("Node is not installed. Hallmark's scripts and lint need it, and checking Hallmark installs it.", t))
+			lines = append(lines, render.Warm("Node is not installed. Hallmark scripts and lint require it, and checking Hallmark installs it.", t))
 		}
 		return lines
 	case r.engine:
@@ -290,7 +287,7 @@ func (p *page) detail(r row) []string {
 			lines = append(lines, render.Warm(drawable(e.GetError()), t))
 		}
 		if !p.status.GetChecks() {
-			lines = append(lines, render.Dim("Impeccable's checks on the agent's writing are off.", t))
+			lines = append(lines, render.Dim("Impeccable edit checks are disabled.", t))
 		}
 		return lines
 	case r.setting != nil:
@@ -299,8 +296,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// engineFacts returns the Impeccable engine's labeled values: its program, the engine the skill pins with its asset and store, the checks
-// it passed, and its counts since icebath started. Each check and each count reads safe to draw on a line of its own.
+// engineFacts returns metadata facts for the Impeccable engine and recent check counts.
 func (p *page) engineFacts() []render.Fact {
 	e := p.status.GetEngine()
 	var tallies []string
@@ -340,7 +336,7 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, engine}
 }
 
-// Reads the design skills status
+// load fetches the design skills status.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &designv1.StatusRequest{Profile: p.profile})
@@ -359,10 +355,10 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Switches one pack on or off
+// toggle enables or disables a pack.
 func (p *page) toggle(pack *designv1.Pack) tea.Cmd {
 	on := !pack.GetOn()
-	p.hub.Busy("Switching " + plain(pack.GetTitle()) + "...")
+	p.hub.Busy("Updating " + plain(pack.GetTitle()) + "...")
 	return tui.Call(p.hub, func() (*designv1.PackResponse, error) {
 		return p.service.Pack(p.kit.Env.Ctx, &designv1.PackRequest{Profile: p.profile, Name: pack.GetName(), On: on})
 	}, func(*designv1.PackResponse) tea.Cmd {
@@ -370,38 +366,36 @@ func (p *page) toggle(pack *designv1.Pack) tea.Cmd {
 		if on {
 			word = "on"
 		}
-		return tea.Batch(p.hub.Done(pack.GetTitle()+" is "+word+"."), p.options.Load(nil), p.load())
+		return tea.Batch(p.hub.Done(pack.GetTitle()+" is now "+word+"."), p.options.Load(nil), p.load())
 	})
 }
 
-// Finds Impeccable's engine, or downloads it and checks it
+// engine locates or downloads and verifies the Impeccable engine.
 func (p *page) engine() tea.Cmd {
-	p.hub.Busy("Getting Impeccable's engine...")
+	p.hub.Busy("Checking Impeccable engine...")
 	return tui.Call(p.hub, func() (*designv1.EngineResponse, error) {
 		return p.service.Engine(p.kit.Env.Ctx, &designv1.EngineRequest{Profile: p.profile, Install: true})
 	}, func(response *designv1.EngineResponse) tea.Cmd {
 		e := response.GetEngine()
 		if e.GetProgram() == "" {
-			return tea.Batch(p.hub.Fail(cmp.Or(e.GetError(), "Impeccable's engine could not be found or downloaded.")), p.load())
+			return tea.Batch(p.hub.Fail(cmp.Or(e.GetError(), "Impeccable engine could not be found or downloaded.")), p.load())
 		}
-		return tea.Batch(p.hub.Done("Impeccable's engine is "+e.GetProgram()+"."), p.load())
+		return tea.Batch(p.hub.Done("Impeccable engine: "+e.GetProgram()+"."), p.load())
 	})
 }
 
-// show shows a long answer on its own page, which wraps it to its width.
+// show opens a detail page for long command output.
 func (p *page) show(title, text string) tea.Cmd {
 	return p.hub.Push(p.answered(title, text))
 }
 
-// answered returns the page for a long answer of the design service under title. The answer quotes pack files, Node and the engine, so
-// it and its title are made safe to draw, and a carriage return in it breaks the line
+// answered builds a wrapped page for long command output, sanitizing text from packs, Node, and the engine.
 func (p *page) answered(title, text string) *cards.Page {
 	lines := strings.Split(render.Untab(drawable(text)), "\n")
 	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: plain(title), Key: Screen + ":said", Lines: func(int) []string { return lines }})
 }
 
-// Runs a /design line or a Hallmark install command on the screen: a short answer shows along the bottom, a longer one on its own
-// page
+// command executes a /design or Hallmark install command, showing single-line output in the status bar or opening a page for multi-line output.
 func (p *page) command(line string) tea.Cmd {
 	p.hub.Busy("Running /" + line + "...")
 	return tui.Call(p.hub, func() (*designv1.CommandResponse, error) {

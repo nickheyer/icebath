@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Ways to add a profile, and how a new one starts
+// Creation methods and starting-point options for the add-profile flow.
 const (
 	wayMake    = "make"
 	wayImport  = "import"
@@ -33,17 +33,13 @@ const (
 	startAll      = "all"
 )
 
-// adding keeps the answers collected so far in the flow that adds a profile, and whether a copy takes over the chat apps from the source
-// profile
+// adding stores answers collected across the multi-step add-profile flow.
 type adding struct {
 	way, name, start, from string
 	channels               bool
 }
 
-// add starts the flow that adds a profile in steps. The flow asks how to add the profile, then its name. For a new profile, it then asks for
-// the starting point, then either the built-in skills to include or the profile to copy, when there are several, and whether its chat apps
-// come too. An import asks for the file, and an install asks for the distribution source and shows what the distribution brings. Only the
-// last step creates the profile, gives it its own shell command and selects it on the list
+// add starts the interactive flow for creating, importing, or installing a profile.
 func (p *profiles) add() tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Add a profile")
 	a := &adding{}
@@ -58,7 +54,7 @@ func (p *profiles) add() tea.Cmd {
 	})
 }
 
-// Asks the name of the new profile: needed for a new one, otherwise the name the file or the distribution gives when left empty
+// askName prompts for the new profile name (optional for imports and distributions, which can infer it).
 func (p *profiles) askName(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "name", Label: "Profile name", Required: a.way == wayMake, Help: "Lowercase letters, digits and dashes.",
 		Check: p.checkName(a.way != wayMake)}
@@ -74,7 +70,7 @@ func (p *profiles) askName(flow *tui.Flow, a *adding) tea.Cmd {
 	})
 }
 
-// Why a name typed for a new profile can't be it, empty when it can: one a profile has already, or one no profile can have
+// checkName validates a proposed profile name, rejecting invalid or duplicate names.
 func (p *profiles) checkName(optional bool) func(string) string {
 	return func(typed string) string {
 		typed = strings.TrimSpace(typed)
@@ -86,13 +82,13 @@ func (p *profiles) checkName(optional bool) func(string) string {
 		case err != nil:
 			return lang.Reason(err)
 		case p.find(canon) != nil:
-			return "There is a profile named " + canon + " already."
+			return "Profile " + canon + " already exists."
 		}
 		return ""
 	}
 }
 
-// Asks what a new profile starts from, then the profile it copies when there is a choice of them
+// askStart prompts for the initial configuration source when creating a new profile.
 func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 	starts := []tui.Choice{
 		{ID: startNothing, Title: "Nothing", Detail: "Default settings and no keys"},
@@ -100,7 +96,7 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 		{ID: startBare, Title: "Settings only", Detail: "Copy settings and skills without keys or sign-ins"},
 		{ID: startAll, Title: "Full copy", Detail: "Copy settings, keys and files without session history"},
 	}
-	return flow.Pick("What "+a.name+" starts from.", starts, startNothing, func(choice tui.Choice) tea.Cmd {
+	return flow.Pick("Starting point for "+a.name+".", starts, startNothing, func(choice tui.Choice) tea.Cmd {
 		a.start = choice.ID
 		if a.start == startNothing {
 			return p.askSkills(flow, a)
@@ -114,7 +110,7 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 		for _, row := range p.rows {
 			choice := tui.Choice{ID: row.GetName(), Title: label(row)}
 			if row.GetActive() {
-				choice.Detail = "The profile this terminal uses"
+				choice.Detail = "Current terminal profile"
 				sources = slices.Insert(sources, 0, choice)
 				continue
 			}
@@ -127,8 +123,7 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 	})
 }
 
-// askChannels asks whether a copy takes over the source profile's chat apps, then creates the copy. An app's bot answers one profile at a
-// time, so a copy leaves the apps unless asked, and a transfer is refused while they are connected
+// askChannels asks whether to transfer chat app channels from the source profile before creating the copy.
 func (p *profiles) askChannels(flow *tui.Flow, a *adding, bare bool) tea.Cmd {
 	choices := []tui.Choice{
 		{ID: "leave", Title: "Leave", Detail: "Bots stay with " + a.from},
@@ -140,19 +135,18 @@ func (p *profiles) askChannels(flow *tui.Flow, a *adding, bare bool) tea.Cmd {
 	})
 }
 
-// Asks whether a new profile starts with every built-in skill or only the essential ones, then makes it
+// askSkills prompts whether to include all built-in skills or only essential ones, then creates the profile.
 func (p *profiles) askSkills(flow *tui.Flow, a *adding) tea.Cmd {
 	choices := []tui.Choice{
-		{ID: "all", Title: "Built-in skills", Detail: "Every skill that comes with icebath"},
-		{ID: "essential", Title: "Essential", Detail: "Only the skills icebath needs. Copy the others later in /skills"},
+		{ID: "all", Title: "Built-in skills", Detail: "All skills bundled with icebath"},
+		{ID: "essential", Title: "Essential", Detail: "Only required skills; copy others later in /skills"},
 	}
 	return flow.PickVerb("Skills for "+a.name, choices, "all", "Add", func(choice tui.Choice) tea.Cmd {
 		return p.create(flow, a, false, choice.ID == "essential")
 	})
 }
 
-// create makes the profile from the flow answers and gives it its own shell command. It ends the flow with the new profile selected and
-// reports what was seeded in it. A refusal appears under the current step, which stays open
+// create submits the profile creation request, creates its shell command, and finishes the flow.
 func (p *profiles) create(flow *tui.Flow, a *adding, bare, essential bool) tea.Cmd {
 	request := &profilev1.CreateRequest{Name: a.name, NoCredentials: bare || a.start == startNothing, NoSkills: essential}
 	if a.start != startNothing {
@@ -172,14 +166,13 @@ func (p *profiles) create(flow *tui.Flow, a *adding, bare, essential bool) tea.C
 	})
 }
 
-// made is a profile that was just added together with its shell command: the profile name, the seeded items and notes, and every failure
-// on the way
+// made holds the result of creating/importing a profile and its shell command.
 type made struct {
 	name         string
 	told, failed []string
 }
 
-// added ends the flow, selects the new profile on the list, and reports the result along with every failure on the way
+// added closes the flow, selects the new profile, and displays completion or warning messages.
 func (p *profiles) added(flow *tui.Flow, name, told string, failed ...string) tea.Cmd {
 	p.hub.Quiet()
 	said := p.hub.Done(told)
@@ -192,7 +185,7 @@ func (p *profiles) added(flow *tui.Flow, name, told string, failed ...string) te
 	}), said)
 }
 
-// Asks for the file to import, then imports it
+// askFile prompts for an exported profile archive path and imports it.
 func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "file", Label: "File", Required: true, Path: cards.PathFile,
 		Help: "Choose an exported profile (.tar.gz)."}
@@ -202,7 +195,7 @@ func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 		return tui.Call(p.hub, func() (made, error) {
 			data, err := os.ReadFile(path)
 			if errors.Is(err, fs.ErrNotExist) {
-				return made{}, errors.New("There is no file at " + path + ".")
+				return made{}, errors.New("File not found: " + path + ".")
 			}
 			if err != nil {
 				return made{}, err
@@ -219,10 +212,10 @@ func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 	})
 }
 
-// Asks where the distribution comes from, then shows what installing it would do, as the last step
+// askSource prompts for a distribution Git URL or local directory and displays the install plan.
 func (p *profiles) askSource(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "source", Label: "Distribution", Required: true, Path: cards.PathFolder,
-		Help: "Enter a Git URL or choose a folder containing distribution.yaml."}
+		Help: "Enter a Git URL or choose a directory containing distribution.yaml."}
 	return flow.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		typed := strings.TrimSpace(values["source"])
 		p.hub.Busy("Reading the distribution...")
@@ -231,7 +224,7 @@ func (p *profiles) askSource(flow *tui.Flow, a *adding) tea.Cmd {
 			source string
 		}
 		return tui.Call(p.hub, func() (planned, error) {
-			// A local folder goes to the server as an absolute path, and a git address goes verbatim
+			// Send local paths as absolute paths; pass git URLs verbatim.
 			source := typed
 			if expanded := fsx.ExpandHome(typed); fsx.IsDir(expanded) {
 				if abs, err := filepath.Abs(expanded); err == nil {
@@ -247,31 +240,29 @@ func (p *profiles) askSource(flow *tui.Flow, a *adding) tea.Cmd {
 	})
 }
 
-// planLines returns an install's lines at width w: the distribution, where it comes from and goes, what it replaces, and the scheduled jobs
-// it adds.
+// planLines formats the distribution install plan summary, overwrite warnings, and cron notice.
 func planLines(plan *profilev1.Plan, w int, t theme.Theme) []string {
 	var existing, cron []string
 	if plan.GetExisting() {
 		if plan.GetDistribution() {
-			existing = append(existing, "A profile with that name already exists. Only this distribution's files are replaced.")
+			existing = append(existing, "A profile with this name already exists. Only this distribution's files will be replaced.")
 		} else {
-			existing = append(existing, render.Warm("A profile with that name already exists, and it is not a distribution. Its SOUL.md, its "+
-				"mcp.json, and any skill or scheduled job with a matching name are replaced. Your memories, sessions, sign-ins and keys file stay.", t))
+			existing = append(existing, render.Warm("A profile with this name already exists and is not a distribution. Its SOUL.md, "+
+				"mcp.json, and matching skills or scheduled jobs will be replaced. Memories, sessions, sign-ins, and .env are preserved.", t))
 		}
-		// An install writes the distribution settings over the profile settings. Only an update keeps the profile settings
+		// Fresh installs overwrite config.yaml; updates preserve it unless forced.
 		if !plan.GetPreservesConfig() {
-			existing = append(existing, render.Warm("Its settings in config.yaml are replaced with the distribution's when it brings them.", t))
+			existing = append(existing, render.Warm("Settings in config.yaml will be replaced with the distribution's copy if included.", t))
 		}
 	}
 	if plan.GetHasCron() {
-		cron = []string{render.Warm("It brings scheduled jobs, which run on their schedules while icebath runs. They are in /cron.", t)}
+		cron = []string{render.Warm("Includes scheduled jobs that run while icebath is running (see /cron).", t)}
 	}
 	where := render.Facts([]render.Fact{{Label: "From", Value: plan.GetProvenance()}, {Label: "Goes to", Value: filepath.Clean(plan.GetTarget())}}, w, t)
 	return render.Blocks(manifestLines(plan.GetManifest(), w, t), where, existing, cron)
 }
 
-// planPage returns the last step of installing a distribution: what it would do, installed with enter, and a profile with that name
-// replaced after a question. The flow ends with the selected profile and, when there is a next step, that step in the note.
+// planPage builds the confirmation page for installing a distribution.
 func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name string) *cards.Page {
 	t := p.kit.Env.Theme
 	m := plan.GetManifest()
@@ -296,10 +287,10 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 			done := i.plan
 			told := "Installed " + done.GetManifest().GetName() + version(done.GetManifest().GetVersion()) + "."
 			if len(done.GetManifest().GetEnv()) > 0 {
-				told += " It uses keys, so fill in .env.EXAMPLE in " + filepath.Clean(done.GetTarget()) + " and save it as .env."
+				told += " Fill in .env.EXAMPLE in " + filepath.Clean(done.GetTarget()) + " and save it as .env."
 			}
 			if done.GetHasCron() {
-				told += " It brought scheduled jobs, which run on their schedules while icebath runs. They are in /cron."
+				told += " Included scheduled jobs run while icebath is running (see /cron)."
 			}
 			return p.added(flow, filepath.Base(done.GetTarget()), told, i.failed)
 		})
@@ -316,8 +307,8 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 				if !plan.GetExisting() {
 					return install()
 				}
-				page.Confirm(cards.Question{Text: "Replace " + filepath.Base(plan.GetTarget()) + " with " + m.GetName() + "? The distribution's files " +
-					"are overwritten, and your sessions, memories and keys stay.", Verb: "Replace"}, install)
+				page.Confirm(cards.Question{Text: "Replace " + filepath.Base(plan.GetTarget()) + " with " + m.GetName() + "? Distribution files " +
+					"will be overwritten, while your sessions, memories, and keys stay.", Verb: "Replace"}, install)
 				return nil
 			},
 		},

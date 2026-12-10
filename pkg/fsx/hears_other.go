@@ -2,5 +2,5 @@
 
 package fsx
 
-// NameWatchHearsWrites is true here, because a name watch hears writes in place through the folder.
+// NameWatchHearsWrites is true because directory watches report in-place file writes on this platform.
 const NameWatchHearsWrites = true

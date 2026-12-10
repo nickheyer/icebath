@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// heard is one request that a loopback test server took: the method, the path, the headers and the body
+// heard records an HTTP request received by a loopback test server.
 type heard struct {
 	method string
 	path   string
@@ -22,13 +22,13 @@ type heard struct {
 	body   string
 }
 
-// ear records the requests that a loopback test server takes
+// ear captures incoming requests on a loopback test server.
 type ear struct {
 	mu    sync.Mutex
 	heard []heard
 }
 
-// record keeps the request with its body
+// record stores the incoming request method, path, headers, and body.
 func (e *ear) record(r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	e.mu.Lock()
@@ -36,15 +36,14 @@ func (e *ear) record(r *http.Request) {
 	e.heard = append(e.heard, heard{method: r.Method, path: r.URL.Path, header: r.Header.Clone(), body: string(body)})
 }
 
-// taken returns the recorded requests
+// taken returns a snapshot of recorded requests.
 func (e *ear) taken() []heard {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]heard(nil), e.heard...)
 }
 
-// TestSendRefusesRedirects checks that a submit and a poll send the xAI key to the xAI address, and that every redirect status ends the
-// request with that status, so the server on the other origin never gets a request
+// TestSendRefusesRedirects verifies that send rejects all 3xx redirects without forwarding xAI credentials to another host.
 func TestSendRefusesRedirects(t *testing.T) {
 	const prompt = `{"prompt":"a lake at dawn"}`
 	var other ear
@@ -67,27 +66,27 @@ func TestSendRefusesRedirects(t *testing.T) {
 			body         []byte
 		}{{http.MethodPost, "/videos/generations", []byte(prompt)}, {http.MethodGet, "/videos/job-a", nil}} {
 			got, raw, err := send(context.Background(), none, c.method, xai.URL+c.path, "key-a", c.body, 10*time.Second)
-			said := fmt.Sprintf("answered with a redirect, HTTP %d.", status)
+			said := fmt.Sprintf("returned a redirect (HTTP %d)", status)
 			if err == nil || got != status || raw != nil || !strings.Contains(err.Error(), said) {
-				t.Errorf("%d %s: send answered status %d and %q with %v", status, c.method, got, raw, err)
+				t.Errorf("%d %s: send returned status=%d body=%q err=%v", status, c.method, got, raw, err)
 			}
 		}
 		xai.Close()
 		asked := home.taken()
 		if len(asked) != 2 {
-			t.Fatalf("%d: the xAI server took %d requests", status, len(asked))
+			t.Fatalf("%d: xAI server received %d requests, want 2", status, len(asked))
 		}
 		for _, hop := range asked {
 			if hop.header.Get("Authorization") != "Bearer key-a" {
-				t.Errorf("%d: the xAI server took %s %s with %v", status, hop.method, hop.path, hop.header)
+				t.Errorf("%d: xAI server request %s %s missing auth header: %v", status, hop.method, hop.path, hop.header)
 			}
 		}
 		submitted := asked[0]
 		if submitted.method != http.MethodPost || submitted.header.Get("X-Idempotency-Key") == "" || submitted.body != prompt {
-			t.Errorf("%d: the submit came to the xAI server as %+v", status, submitted)
+			t.Errorf("%d: unexpected submit request: %+v", status, submitted)
 		}
 	}
 	if leaked := other.taken(); len(leaked) != 0 {
-		t.Errorf("the server on the other origin took %+v", leaked)
+		t.Errorf("redirect target unexpectedly received requests: %+v", leaked)
 	}
 }

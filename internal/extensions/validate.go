@@ -33,66 +33,59 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// The icebath module that a Go extension requires for the extensionsdk
+// Go module path required by Go extensions using the extensionsdk.
 const sdkModule = "github.com/nickheyer/icebath/v2"
 
-// Report lists the findings from validating an extension folder or a pack, for the user writing it
+// Report summarizes validation findings for an extension directory or pack file.
 type Report struct {
-	// The absolute path that was validated, and whether it is a pack
+	// Validated absolute path and whether the target is a pack file.
 	Path string
 	Pack bool
-	// The name and title from the manifest. Empty when the manifest leaves them out
+	// Extension or pack name and title from the manifest, if present.
 	Name, Title string
-	// The grants an install shows for the extension. Empty when a pack was validated
+	// Permission summary lines for an extension (empty for packs).
 	Allows []string
-	// The names the code registered during a trial run, keyed by the word a user calls each kind. Empty when the extension brings only
-	// files, or when its code did not load
+	// Capabilities registered during the validation trial run, keyed by kind noun.
 	Registered map[string][]string
 	Findings   []manifests.Finding
 }
 
-// Whether an install refuses what was validated
+// Refused reports whether any finding has level manifests.Refused.
 func (r *Report) Refused() bool {
 	return slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Level == manifests.Refused })
 }
 
-// Commanding gives the validation a way to list the slash commands in a profile, so it can warn when an extension takes a command name
-// that another command has
+// Commanding registers a callback returning profile slash commands so validation can detect command name conflicts.
 func (h *Extensions) Commanding(commands func(cfg *config.Config) []slash.Command) {
 	h.commands = commands
 }
 
-// Validate checks an extension folder or a pack file for the user writing it, against everything an install refuses or warns about.
-// For a folder it checks the manifest key by key at the lines they are on, that the code is there and in the right form, the SDK the
-// source uses, the notes from examiners, the style files, the scan, the names the extension takes, and a trial run that checks what the
-// code registers against what the manifest declares and grants. For a pack it checks every key, pin and seed. The path is absolute or
-// under ~
+// Validate checks an extension directory or pack file against all install and runtime rules without modifying the profile.
 func (h *Extensions) Validate(ctx context.Context, cfg *config.Config, path string) (*Report, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, errors.New("Give the absolute path to an extension folder or a pack file.")
+		return nil, errors.New("Specify an absolute path to an extension folder or pack file.")
 	}
 	whole, ok := localFolder(path)
 	if !ok {
-		// The server may run in another folder than the window, so a path is named whole
-		return nil, errors.New("Give an absolute folder or file path, such as ~/code/my-extension.")
+		// The server may run in a different working directory than the client, so require an absolute path.
+		return nil, errors.New("Specify an absolute path, such as ~/code/my-extension.")
 	}
 	info, err := os.Stat(whole)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("There is nothing at %s.", whole)
+		return nil, fmt.Errorf("Path not found: %s.", whole)
 	case info.Mode().IsRegular() && (filepath.Base(whole) == ManifestFile || filepath.Base(whole) == portableFile):
 		whole = filepath.Dir(whole)
 	case info.Mode().IsRegular():
 		return h.validatePack(ctx, cfg, whole)
 	case !info.IsDir():
-		return nil, fmt.Errorf("%s is neither a folder nor a file.", whole)
+		return nil, fmt.Errorf("%s is neither a directory nor a regular file.", whole)
 	}
 	return h.validateFolder(ctx, cfg, whole)
 }
 
-// manifestShape gives the manifest shape the host reads, built from the Manifest type, with the shapes for the types that read themselves
-// given separately
+// manifestShape builds the YAML validation schema from Manifest, supplying custom shapes for types with custom unmarshalers.
 func manifestShape() *manifests.Shape {
 	scalar := &manifests.Shape{Text: true}
 	return manifests.ShapeOf(reflect.TypeFor[Manifest](), map[reflect.Type]*manifests.Shape{
@@ -105,8 +98,7 @@ func manifestShape() *manifests.Shape {
 	})
 }
 
-// manifestRules gives the manifest rules this build knows: the format it reads, the forms of code it runs, the slot kinds, the grant words
-// for its kinds and answers, the words it keeps for itself under an extension section, and the folders where a grant path may start
+// manifestRules constructs validation rules from the runtimes, grants, and version supported by this build.
 func (h *Extensions) manifestRules() manifests.Rules {
 	var kinds, requests []string
 	for _, kind := range h.Kinds() {
@@ -124,7 +116,7 @@ func (h *Extensions) manifestRules() manifests.Rules {
 		Roots:    []string{"$ICEBATH_HOME", "$EXTENSION_DIR", "$EXTENSION_DATA"}, Version: provider.Version()}
 }
 
-// Validates an extension's folder
+// validateFolder validates an extension directory's manifest, styles, skills, examiners, binaries/SDK, security scan, name collisions, and trial run.
 func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir string) (*Report, error) {
 	r := &Report{Path: dir}
 	add := func(file string, line int, level manifests.Level, format string, args ...any) {
@@ -140,14 +132,13 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 	m, err := ReadManifest(dir)
 	if err != nil {
 		if !r.Refused() {
-			add(ManifestFile, 0, manifests.Refused, "An install refuses it: %s", strs.Full(err.Error()))
+			add(ManifestFile, 0, manifests.Refused, "Install would reject this extension: %s", strs.Full(err.Error()))
 		}
 		return r, nil
 	}
 	r.Name, r.Title, r.Allows = m.Name, cmp.Or(m.Title, m.Name), h.Allows(m)
 	if !m.Code() && len(m.Commands)+len(m.Skills)+len(m.Styles)+len(m.Locales)+len(m.Servers)+len(m.Jobs) == 0 {
-		add(ManifestFile, 0, manifests.Warned, "It has no code, commands, skills, styles, language packs, MCP servers or jobs, "+
-			"so it adds nothing.")
+		add(ManifestFile, 0, manifests.Warned, "Extension has no code, commands, skills, styles, locales, MCP servers, or jobs.")
 	}
 	for _, file := range m.Styles {
 		style, err := readStyle(dir, file)
@@ -156,11 +147,11 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 			if refusal, ok := errors.AsType[*stylefile.Error](err); ok {
 				line = refusal.Line
 			}
-			add(file, line, manifests.Refused, "The style %s can't be used. %s", file, strs.Full(err.Error()))
+			add(file, line, manifests.Refused, "Invalid style %s: %s", file, strs.Full(err.Error()))
 			continue
 		}
 		for _, unread := range style.Unread {
-			said := fmt.Sprintf("The style %s sets %s, which style files do not have, so it is left out.", file, unread.Key)
+			said := fmt.Sprintf("Style %s sets unknown key %s, which will be ignored.", file, unread.Key)
 			if near := manifests.Nearest(unread.Key, unread.Known); near != "" {
 				said += " Did you mean " + near + "?"
 			}
@@ -169,12 +160,12 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 	}
 	for _, folder := range m.Skills {
 		if !fsx.IsDir(filepath.Join(dir, filepath.FromSlash(folder))) {
-			add(ManifestFile, 0, manifests.Warned, "Its skills folder %s does not exist.", folder)
+			add(ManifestFile, 0, manifests.Warned, "Skills directory %s does not exist.", folder)
 		}
 	}
 	notes, err := h.Examine(cfg, m, dir)
 	if err != nil {
-		add(ManifestFile, 0, manifests.Refused, "An install refuses it: %s", strs.Full(err.Error()))
+		add(ManifestFile, 0, manifests.Refused, "Install would reject this extension: %s", strs.Full(err.Error()))
 	}
 	for _, note := range notes {
 		add(ManifestFile, 0, manifests.Noted, "%s", strs.Full(note))
@@ -194,8 +185,7 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 	return r, nil
 }
 
-// portableFindings reports where an Agent Plugins manifest may install differently from what its writer means: JSON that can't be parsed,
-// at its line, the keys icebath reads, and MCP servers over SSE, which the format leaves out
+// portableFindings checks an Agent Plugins plugin.json manifest for JSON syntax errors, ignored keys, and missing metadata.
 func (h *Extensions) portableFindings(dir string, add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	for _, file := range []string{portableFile, ".claude-plugin/" + portableFile} {
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
@@ -208,29 +198,28 @@ func (h *Extensions) portableFindings(dir string, add func(file string, line int
 			if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 				line = bytes.Count(data[:min(int(syntax.Offset), len(data))], []byte("\n")) + 1
 			}
-			add(file, line, manifests.Refused, "It is not JSON icebath can read: %s", strs.Full(err.Error()))
+			add(file, line, manifests.Refused, "Invalid JSON: %s", strs.Full(err.Error()))
 			return
 		}
-		add(file, 0, manifests.Noted, "It is read as an Agent Plugins manifest. icebath uses its name, version, description, "+
-			"author, homepage, repository, license and keywords, its commands and skills folders, and the servers in its mcp.json.")
+		add(file, 0, manifests.Noted, "Loaded as an Agent Plugins manifest (using name, version, description, author, homepage, "+
+			"repository, license, keywords, commands, skills, and mcp.json servers).")
 		read := []string{"name", "version", "description", "author", "homepage", "repository", "license", "keywords"}
 		for key := range doc {
 			if !slices.Contains(read, key) {
-				add(file, 0, manifests.Noted, "It has the key %s, which icebath does not read.", key)
+				add(file, 0, manifests.Noted, "Key %s is ignored by icebath.", key)
 			}
 		}
 		for _, field := range []string{"version", "description"} {
 			if _, ok := doc[field]; !ok {
-				add(file, 0, manifests.Warned, "It has no %s, which the catalog, its review and its page show.", field)
+				add(file, 0, manifests.Warned, "Missing %s, which is shown in the catalog and extension details.", field)
 			}
 		}
 		return
 	}
-	add(ManifestFile, 0, manifests.Refused, "The folder has no %s or %s, so it is not an extension.", ManifestFile, portableFile)
+	add(ManifestFile, 0, manifests.Refused, "Missing %s or %s; directory is not an extension.", ManifestFile, portableFile)
 }
 
-// codeFindings checks that the extension code is there and in the form its runtime starts, and what the source requires from the icebath
-// SDK. It returns whether an install builds the code from Go source
+// codeFindings verifies the extension entrypoint binary or Go module setup and reports whether install must build from source.
 func (h *Extensions) codeFindings(dir string, m *Manifest, add func(file string, line int, level manifests.Level, format string,
 	args ...any)) bool {
 	if !m.Code() {
@@ -242,16 +231,15 @@ func (h *Extensions) codeFindings(dir string, m *Manifest, add func(file string,
 	switch {
 	case !fsx.Exists(entry) && source:
 		builds = true
-		add("go.mod", 0, manifests.Noted, "Its entry %s is not there, so an install builds it from its Go source with Go, which icebath "+
-			"fetches.", m.Entry[0])
+		add("go.mod", 0, manifests.Noted, "Entry %s is absent; installation will compile it from Go source.", m.Entry[0])
 	case !fsx.Exists(entry):
-		add(ManifestFile, 0, manifests.Refused, "It has no %s, the file its manifest says starts it, and no go.mod to build it from.",
+		add(ManifestFile, 0, manifests.Refused, "Missing declared entry %s and no go.mod found to build it from source.",
 			m.Entry[0])
 	default:
 		if why := entryForm(entry, m.Runtime); why != "" {
-			add(m.Entry[0], 0, manifests.Refused, "Its entry %s %s", m.Entry[0], why)
+			add(m.Entry[0], 0, manifests.Refused, "Entry %s %s", m.Entry[0], why)
 		} else if m.Runtime == Program && goruntime.GOOS != "windows" && !fsx.Executable(entry) {
-			add(m.Entry[0], 0, manifests.Warned, "Its entry %s may not be run, so it can't start: make it executable.", m.Entry[0])
+			add(m.Entry[0], 0, manifests.Warned, "Entry %s is not executable; set executable permissions before running.", m.Entry[0])
 		}
 	}
 	if source {
@@ -260,12 +248,11 @@ func (h *Extensions) codeFindings(dir string, m *Manifest, add func(file string,
 	return builds
 }
 
-// entryForm says why the file can't start in the given form, in a sentence that follows the file name. Empty when it can. The form wasm
-// takes a WebAssembly module, and the form program takes a program built for this system or a script that says what runs it
+// entryForm validates the magic header of path for the declared runtime, returning empty if valid.
 func entryForm(path, form string) string {
 	file, err := os.Open(path)
 	if err != nil {
-		return "can't be read: " + strs.Sentence(err.Error())
+		return "cannot be read: " + strs.Sentence(err.Error())
 	}
 	defer file.Close()
 	head := make([]byte, 4)
@@ -273,7 +260,7 @@ func entryForm(path, form string) string {
 	head = head[:n]
 	if form == Wasm {
 		if !bytes.Equal(head, []byte{0x00, 0x61, 0x73, 0x6d}) {
-			return "is not a WebAssembly module. Build it with GOOS=wasip1 GOARCH=wasm, or point the entry at the module."
+			return "is not a valid WebAssembly module; build with GOOS=wasip1 GOARCH=wasm or update entry."
 		}
 		return ""
 	}
@@ -283,12 +270,12 @@ func entryForm(path, form string) string {
 	case goruntime.GOOS == "linux" && bytes.Equal(head, []byte{0x7f, 'E', 'L', 'F'}):
 	case goruntime.GOOS == "darwin" && machO(head):
 	default:
-		return "can't run on this computer. It is built for another system, or is not a program."
+		return "cannot run on this system (wrong architecture/OS or not a valid executable)."
 	}
 	return ""
 }
 
-// machO says whether the first bytes in a file start a macOS program, built for one architecture or for several
+// machO reports whether head starts with a Mach-O single-arch or universal binary magic header.
 func machO(head []byte) bool {
 	for _, magic := range [][]byte{{0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf}, {0xce, 0xfa, 0xed, 0xfe}, {0xcf, 0xfa, 0xed, 0xfe},
 		{0xca, 0xfe, 0xba, 0xbe}} {
@@ -299,16 +286,14 @@ func machO(head []byte) bool {
 	return false
 }
 
-// A go.mod requirement, alone on its line or inside a require block, and a module replace
+// go.mod dependency and replace directive patterns and pseudo-version pattern.
 var (
-	goRequire = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
-	goReplace = regexp.MustCompile(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)(?:\s+v[^\s]*)?\s+=>\s+([^\s]+)`)
-	// A module version made from a commit, such as v0.0.0-20250101000000-abcdef012345
+	goRequire     = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
+	goReplace     = regexp.MustCompile(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)(?:\s+v[^\s]*)?\s+=>\s+([^\s]+)`)
 	pseudoVersion = regexp.MustCompile(`-[0-9]{14}-[0-9a-f]{12}$`)
 )
 
-// sdkFindings notes what a Go extension's go.mod requires from the icebath module, which carries the extensionsdk: nothing at all, a
-// version newer than this icebath, a commit, or a local copy in place of the module
+// sdkFindings checks the extensionsdk dependency version and replace directives in go.mod.
 func sdkFindings(path string, add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -330,51 +315,48 @@ func sdkFindings(path string, add func(file string, line int, level manifests.Le
 	this := provider.Version()
 	switch {
 	case version == "":
-		add("go.mod", 0, manifests.Noted, "It does not require %s, so it does not use the extensionsdk and implements extension protocol "+
-			"version %d directly.", sdkModule, wire.Version)
+		add("go.mod", 0, manifests.Noted, "Does not require %s; implements extension protocol version %d directly.",
+			sdkModule, wire.Version)
 	case replaced != "":
-		add("go.mod", line, manifests.Noted, "It builds against the copy of icebath at %s in place of %s.", replaced, version)
+		add("go.mod", line, manifests.Noted, "Uses local icebath replace %s instead of %s.", replaced, version)
 	case pseudoVersion.MatchString(version):
-		add("go.mod", line, manifests.Noted, "It requires icebath at a commit, %s, rather than a release.", version)
+		add("go.mod", line, manifests.Noted, "Pins icebath to commit pseudo-version %s rather than a release.", version)
 	case this != "dev" && strs.CompareVersions(strings.TrimPrefix(version, "v"), strings.TrimPrefix(this, "v")) > 0:
-		add("go.mod", line, manifests.Warned, "It is built with the extensionsdk from icebath %s, which is newer than this icebath (%s). "+
-			"Some requests may be unsupported. Build it against %s or older.", version, this, this)
+		add("go.mod", line, manifests.Warned, "Built against extensionsdk %s, which is newer than this icebath (%s); some requests may be unsupported.",
+			version, this)
 	}
 }
 
-// scanFindings runs the install scan over the folder the way an install runs it on a community source
+// scanFindings runs the security scanner in community trust mode.
 func (h *Extensions) scanFindings(ctx context.Context, cfg *config.Config, dir string, m *Manifest,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	verdict, scanned, err := h.skills.Scan(ctx, cfg, dir, "community")
 	switch {
 	case err != nil:
-		add(ManifestFile, 0, manifests.Warned, "The scan of installs could not run: %s", strs.Full(err.Error()))
+		add(ManifestFile, 0, manifests.Warned, "Security scan failed: %s", strs.Full(err.Error()))
 		return
 	case !scanned:
-		add(ManifestFile, 0, manifests.Noted, "No scan of installs is part of this build, so nothing was scanned.")
+		add(ManifestFile, 0, manifests.Noted, "Security scanner is not available in this build; scan skipped.")
 		return
 	case !cfg.GetBool(extensionsconfig.Scan):
-		add(ManifestFile, 0, manifests.Noted, "Scan is off in this profile's settings, so installs here skip it. Other profiles still scan.")
+		add(ManifestFile, 0, manifests.Noted, "Security scan is disabled in this profile, though other profiles still scan.")
 	}
 	report := strings.TrimSpace(verdict.Report)
 	switch {
 	case !verdict.Allowed:
-		add(ManifestFile, 0, manifests.Refused, "The install scan found something dangerous in %s. An install is refused "+
-			"unless forced: %s", m.Name, report)
+		add(ManifestFile, 0, manifests.Refused, "Security scan flagged dangerous content in %s; installation blocked unless forced: %s",
+			m.Name, report)
 	case verdict.Level != "safe":
-		add(ManifestFile, 0, manifests.Warned, "The scan of installs finds something to look at in %s, which its review shows: %s", m.Name,
-			report)
+		add(ManifestFile, 0, manifests.Warned, "Security scan flagged caution items in %s: %s", m.Name, report)
 	}
 }
 
-// takenFindings warns when the extension takes a name that another tool or command has: tools from icebath or from other extensions, and
-// slash commands in the profile. The commands its code registered count when given. An installed extension with the same name does not
-// count against itself
+// takenFindings warns on tool or slash command name collisions with existing profile tools and commands.
 func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered []string,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	for _, tool := range m.Adds.Tools {
 		if def, ok := h.tools.Def(tool); ok && def.Toolset != m.Name {
-			add(ManifestFile, 0, manifests.Warned, "The tool %s is a name another tool has, so one of the two is left out.", tool)
+			add(ManifestFile, 0, manifests.Warned, "Tool name %s collides with an existing tool; one will be shadowed.", tool)
 		}
 	}
 	if h.commands == nil {
@@ -393,7 +375,7 @@ func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered [
 	}
 	taken := map[string]bool{}
 	for _, command := range h.commands(cfg) {
-		// A project command yields its name to every other command, so the extension keeps the name
+		// Project-scoped commands yield to extension commands.
 		if len(command.Folders) > 0 {
 			continue
 		}
@@ -409,24 +391,19 @@ func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered [
 	}
 	for _, name := range strs.Unique(names) {
 		if taken[name] {
-			add(ManifestFile, 0, manifests.Warned, "The command /%s clashes with another command in the profile, so the extension's command is "+
-				"skipped.", name)
+			add(ManifestFile, 0, manifests.Warned, "Command /%s conflicts with an existing profile command and will be skipped.", name)
 		}
 	}
 }
 
-// tryOut runs a staged copy of the folder through the real runtime and reads what the code registers while it loads, building the copy
-// from Go source first when it needs building. No request from the code reaches the network, files outside its folder and data, the
-// profile's variables, saved settings or icebath features, and each request is noted. The registrations are checked against the kinds this
-// build takes, the trust kinds its grants list, keys registered twice, and the tools and hooks the manifest says it adds. It returns the
-// names registered, by kind
+// tryOut executes a staged copy of the extension in an isolated trial run and validates its offered registrations.
 func (h *Extensions) tryOut(ctx context.Context, cfg *config.Config, dir string, m *Manifest, builds bool,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) map[string][]string {
 	base := filepath.Join(cacheFolder(cfg, "trials"), strs.Random(12))
 	defer os.RemoveAll(base)
 	files := filepath.Join(base, "files")
 	if err := copyFolder(dir, files); err != nil {
-		add(ManifestFile, 0, manifests.Refused, "Its folder could not be copied to try it out: %s", strs.Full(err.Error()))
+		add(ManifestFile, 0, manifests.Refused, "Failed to copy extension directory for trial run: %s", strs.Full(err.Error()))
 		return nil
 	}
 	if builds {
@@ -441,12 +418,11 @@ func (h *Extensions) tryOut(ctx context.Context, cfg *config.Config, dir string,
 	err := g.ensure(ctx, true)
 	g.Stop()
 	if err != nil {
-		add(m.Entry[0], 0, manifests.Refused, "It failed to load in a trial run: %s", strs.Full(err.Error()))
+		add(m.Entry[0], 0, manifests.Refused, "Failed to load in trial run: %s", strs.Full(err.Error()))
 		return nil
 	}
 	if m.Runtime == Program {
-		add(m.Entry[0], 0, manifests.Noted, "A program can reach the network and local files directly, so a trial run only blocks "+
-			"its requests to icebath.")
+		add(m.Entry[0], 0, manifests.Noted, "Native program extensions can access network and files directly; trial mode only blocks icebath host requests.")
 	}
 	e.trial.mu.Lock()
 	offered, asked := slices.Clone(e.trial.offered), slices.Clone(e.trial.asked)
@@ -459,9 +435,7 @@ func (h *Extensions) tryOut(ctx context.Context, cfg *config.Config, dir string,
 	return registered
 }
 
-// offeredFindings checks what the code offered to register against the kinds this build takes, the manifest grants, the keys within each
-// kind and what the manifest says it adds. It returns the names registered by the noun for each kind, and the names of the commands
-// registered
+// offeredFindings checks registrations offered by extension code against host kinds, grants, duplicates, and manifest adds declarations.
 func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registration,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) (map[string][]string, []string) {
 	m := e.Manifest
@@ -475,7 +449,7 @@ func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registr
 	for _, registration := range offered {
 		spec := registration.GetSpec()
 		if spec == nil {
-			add(m.Entry[0], 0, manifests.Warned, "It registers %s with nothing in it, which is left out.", registration.GetKey())
+			add(m.Entry[0], 0, manifests.Warned, "Registration %s has a nil spec and will be ignored.", registration.GetKey())
 			continue
 		}
 		name := string(spec.MessageName())
@@ -483,30 +457,29 @@ func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registr
 		key := registration.GetKey()
 		switch {
 		case !ok:
-			add(m.Entry[0], 0, manifests.Warned, "It registers %s, of %s, which no kind of this icebath takes, so it is left out.", key, name)
+			add(m.Entry[0], 0, manifests.Warned, "Registration %s uses unsupported spec %s and will be ignored.", key, name)
 			continue
 		case key == "":
-			add(m.Entry[0], 0, manifests.Warned, "It registers a %s with no key, which is left out.", kind.Noun)
+			add(m.Entry[0], 0, manifests.Warned, "Registered a %s with an empty key; ignoring.", kind.Noun)
 			continue
 		case seen[name+"\n"+key]:
-			add(m.Entry[0], 0, manifests.Warned, "It registers the %s %s twice, so the second is left out.", kind.Noun, key)
+			add(m.Entry[0], 0, manifests.Warned, "Duplicate %s registration key %s; ignoring duplicate.", kind.Noun, key)
 			continue
 		case kind.Grant != "" && !slices.Contains(m.Grants.Kinds, kind.Grant):
-			add(ManifestFile, 0, manifests.Warned, "It registers the %s %s, which its grants must name under kinds as %s for an install to "+
-				"take it.", kind.Noun, key, kind.Grant)
+			add(ManifestFile, 0, manifests.Warned, "Registers %s %s, which requires %q under grants.kinds to activate.", kind.Noun, key, kind.Grant)
 		case kind.Vetted:
-			add(ManifestFile, 0, manifests.Noted, "Its %s %s is taken only from an extension the catalog lists as official or verified.",
-				kind.Noun, key)
+			add(ManifestFile, 0, manifests.Noted, "%s %s is only accepted from official or verified catalog extensions.",
+				strs.Capital(kind.Noun), key)
 		}
 		seen[name+"\n"+key] = true
 		message := kind.Spec.ProtoReflect().New().Interface()
 		if err := spec.UnmarshalTo(message); err != nil {
-			add(m.Entry[0], 0, manifests.Warned, "Its %s %s is invalid: %s", kind.Noun, key, strs.Full(err.Error()))
+			add(m.Entry[0], 0, manifests.Warned, "Invalid %s %s spec: %s", kind.Noun, key, strs.Full(err.Error()))
 			continue
 		}
 		if kind.Faults != nil {
 			for _, fault := range kind.Faults(message) {
-				add(m.Entry[0], 0, manifests.Warned, "Its %s %s: %s", kind.Noun, key, strs.Lower(strs.Full(fault)))
+				add(m.Entry[0], 0, manifests.Warned, "Invalid %s %s: %s", kind.Noun, key, strs.Lower(strs.Full(fault)))
 			}
 		}
 		shown := key
@@ -528,22 +501,20 @@ func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registr
 	}{{"tool", m.Adds.Tools, tools}, {"hook", m.Adds.Hooks, hooks}} {
 		for _, declared := range check.declared {
 			if !slices.Contains(check.actually, declared) {
-				add(ManifestFile, 0, manifests.Warned, "It says it adds the %s %s, which its code did not register as it loaded.", check.noun,
+				add(ManifestFile, 0, manifests.Warned, "Manifest declares %s %s in adds, but extension code did not register it.", check.noun,
 					declared)
 			}
 		}
 		for _, actual := range check.actually {
 			if check.noun == "tool" && !slices.Contains(check.declared, actual) {
-				add(ManifestFile, 0, manifests.Warned, "Its code registers the tool %s, which adds.tools does not list, so its review and the "+
-					"catalog do not say it.", actual)
+				add(ManifestFile, 0, manifests.Warned, "Extension registers tool %s, which is missing from adds.tools in the manifest.", actual)
 			}
 		}
 	}
 	return registered, commands
 }
 
-// Declared checks the registrations a running extension offered against what its manifest declares and grants, giving a sentence for
-// each mismatch and none when they agree. It is the Plugin Doctor in alpha for an installed extension
+// Declared checks registrations offered by a running extension against its manifest declarations and grants.
 func (h *Extensions) Declared(e *Extension) []string {
 	if e.Manifest == nil || !e.Manifest.Code() {
 		return nil
@@ -557,18 +528,17 @@ func (h *Extensions) Declared(e *Extension) []string {
 	return out
 }
 
-// The entry the catalog pulled that names the extension or its repository, false when none does
+// PulledFrom checks whether e matches a removed catalog entry by name or repository URL.
 func PulledFrom(removed []Removed, e *Extension) (Removed, bool) {
 	return pulled(removed, cmp.Or(e.Record.Entry, e.Name), e.Record.URL)
 }
 
-// Told says in sentences that an extension with the title was pulled from the catalog, on the day the document gives, and why
+// Told returns a user-facing notice explaining when and why r was removed from the catalog.
 func (r Removed) Told(title string) string {
 	return r.told(title)
 }
 
-// validatePack validates a pack file: every reading refusal at its line, each extension against the saved catalog, and each seed against
-// the setting that the installed extension with its name declares.
+// validatePack validates a pack YAML file against syntax rules, the catalog, and installed extension setting schemas.
 func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path string) (*Report, error) {
 	r := &Report{Path: path, Pack: true}
 	file := filepath.Base(path)
@@ -591,24 +561,24 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 	}
 	r.Name, r.Title = pack.Name, pack.Name
 	if pack.Version == "" {
-		add(0, manifests.Warned, "The pack has no version, so its record and page leave the version blank.")
+		add(0, manifests.Warned, "Pack has no version.")
 	}
 	if pack.Description == "" {
-		add(0, manifests.Noted, "The pack has no description.")
+		add(0, manifests.Noted, "Pack has no description.")
 	}
 	entries, removed, catalogErr := h.Offered(ctx, cfg, false)
 	if catalogErr != nil && len(entries) == 0 {
-		add(0, manifests.Noted, "The catalog could not be read, so its entries were not checked: %s", strs.Full(catalogErr.Error()))
+		add(0, manifests.Noted, "Catalog unavailable; skipping catalog entry checks: %s", strs.Full(catalogErr.Error()))
 	}
 	for _, entry := range pack.Extensions {
 		if entry.Repo != "" {
 			address := entry.Address()
 			switch {
 			case strings.HasPrefix(address, "http://"):
-				add(0, manifests.Refused, "The extension %s is fetched over http, which an install refuses: use https or ssh.", entry.Shown())
+				add(0, manifests.Refused, "Extension %s uses http; use https or ssh instead.", entry.Shown())
 			case !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "ssh://") && !strings.HasPrefix(address, "git@"):
-				add(0, manifests.Refused, "The extension %s has no fetchable repository. Give owner/repo or a git address.",
-					entry.Shown())
+				add(0, manifests.Refused, "Extension %s has an invalid repository %q; specify owner/repo or a git URL.",
+					entry.Shown(), entry.Repo)
 			}
 			if gone, ok := pulled(removed, "", address); ok {
 				add(0, manifests.Refused, "%s", gone.told(entry.Shown()))
@@ -622,20 +592,20 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 		at := slices.IndexFunc(entries, func(e Entry) bool { return e.Name == entry.Name })
 		switch {
 		case at < 0 && len(entries) > 0:
-			add(0, manifests.Refused, "The catalog has no extension named %s. Set its repository under repo.", entry.Name)
+			add(0, manifests.Refused, "Catalog has no extension named %s; specify its repository under repo.", entry.Name)
 		case at < 0:
 		case entries[at].Commit != entry.Ref:
-			add(0, manifests.Noted, "The pack pins %s at %s, and the catalog reviewed %s, so it installs as any repository does and the "+
-				"catalog's update is offered after.", entry.Name, entry.Ref, entries[at].Commit)
+			add(0, manifests.Noted, "Pack pins %s at %s instead of catalog-reviewed commit %s, so it installs with community trust and will offer an update afterward.",
+				entry.Name, entry.Ref, entries[at].Commit)
 		case entries[at].Problem() != "":
-			add(0, manifests.Warned, "%s can't be installed here. %s", entry.Name, entries[at].Problem())
+			add(0, manifests.Warned, "%s cannot be installed here: %s", entry.Name, entries[at].Problem())
 		}
 	}
 	for _, seed := range pack.Seeds {
 		if !slices.ContainsFunc(pack.Extensions, func(e packs.Entry) bool { return e.Name == seed.Extension }) &&
 			!h.Has(cfg, seed.Extension) {
-			add(0, manifests.Noted, "The pack seeds settings for %s, which is not in the catalog, so they are set when an extension with that "+
-				"name is installed from its repository.", seed.Extension)
+			add(0, manifests.Noted, "Pack seeds settings for %s, which is not listed in plugins; they apply only if %s is already installed.",
+				seed.Extension, seed.Extension)
 		}
 		installed, ok := h.Extension(cfg, seed.Extension)
 		if !ok || installed.Manifest == nil {
@@ -644,21 +614,19 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 		for _, key := range seed.Keys {
 			spec := slices.IndexFunc(installed.Manifest.Settings, func(s SettingSpec) bool { return s.Key == key })
 			if spec < 0 {
-				add(0, manifests.Warned, "The pack seeds %s for %s, but the installed %s has no such setting.", key, seed.Extension,
-					seed.Extension)
+				add(0, manifests.Warned, "Pack seeds %s for %s, which is not declared by the installed extension.", key, seed.Extension)
 				continue
 			}
 			declared := setting(seed.Extension, installed.Manifest.Settings[spec])
 			if declared.Secret {
-				add(0, manifests.Refused, "The pack seeds %s for %s, which is a secret setting. Packs never set secrets.", key, seed.Extension)
+				add(0, manifests.Refused, "Pack seeds secret setting %s for %s; packs cannot set secrets.", key, seed.Extension)
 			} else if _, err := declared.Check(asDeclared(declared, seed.Values[key])); err != nil {
-				add(0, manifests.Warned, "The pack seeds %s for %s with an invalid value: %s", key, seed.Extension,
-					strs.Full(err.Error()))
+				add(0, manifests.Warned, "Pack seeds invalid value for %s (%s): %s", key, seed.Extension, strs.Full(err.Error()))
 			}
 		}
 	}
 	if len(pack.Skills) > 0 {
-		add(0, manifests.Noted, "The skills hub looks up its %s at install time and scans each one.",
+		add(0, manifests.Noted, "The skills hub resolves and scans %s at install time.",
 			strs.Count(len(pack.Skills), "skill"))
 	}
 	return r, nil

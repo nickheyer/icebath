@@ -24,71 +24,70 @@ import (
 
 type checks struct{}
 
-// Registers the checks of the settings: the config files, the keys they hold and the .env of the profile
+// Register adds configuration checks for config files, keys, variables, .env, and managed pins.
 func Register(host *doctor.Doctor) {
 	host.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "config.backend", Title: "Where settings are kept", Area: doctor.AreaSettings, Order: 10, Run: backend},
+		{Name: "config.backend", Title: "Config storage", Area: doctor.AreaSettings, Order: 10, Run: backend},
 		{Name: "config.files", Title: "Config files", Area: doctor.AreaSettings, Order: 20, Run: files},
 		{Name: "config.keys", Title: "Settings", Area: doctor.AreaSettings, Order: 30, Run: keys},
 		{Name: "config.variables", Title: "Settings variables", Area: doctor.AreaSettings, Order: 35, Run: variables},
 		{Name: "config.env", Title: "Keys file", Area: doctor.AreaSettings, Order: 40, Run: env},
-		{Name: "config.pins", Title: "Administrator's settings", Area: doctor.AreaSettings, Order: 50, Run: pins},
-		{Name: "config.shadowed", Title: "Settings that don't take", Area: doctor.AreaSettings, Order: 60, Run: shadowed},
+		{Name: "config.pins", Title: "Managed settings", Area: doctor.AreaSettings, Order: 50, Run: pins},
+		{Name: "config.shadowed", Title: "Overridden settings", Area: doctor.AreaSettings, Order: 60, Run: shadowed},
 	}
 }
 
-// Whether the settings of the profile can be read where they are kept: the backend the variable names, and Remote Config when it is
-// that, with the administrator's config.yaml it leaves out, and whether this run leaves the settings files out
+// backend validates the configured settings backend, Remote Config connectivity, and ignored-config flags.
 func backend(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	name, err := cfg.Backend()
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The settings backend variable has an unknown value",
-			Detail: doctor.Said(err), Fix: "Set " + config.BackendEnv + " to file or remote, or take it out of the environment.", Key: "variable"}}, nil
+			Detail: doctor.Said(err), Fix: "Set " + config.BackendEnv + " to file or remote, or unset it.", Key: "variable"}}, nil
 	}
 	var out []doctor.Finding
 	if cfg.Ignored() {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "This run leaves your settings files out", Detail: config.IgnoreEnv,
-			Fix: "Start icebath without " + config.IgnoreEnv + " set to use your settings files and let the doctor repair them.", Key: "ignored"})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Settings files are ignored for this run", Detail: config.IgnoreEnv,
+			Fix: "Start icebath without " + config.IgnoreEnv + " to use your settings files and let /doctor repair them.", Key: "ignored"})
 	}
 	if name != "remote" {
 		return out, nil
 	}
 	if err := cfg.Usable(cfg.Profile()); err != nil {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Remote Config can't serve this profile's settings", Detail: doctor.Said(err),
-			Fix: "Check the Remote Config address and credentials in the environment, and that the service responds.", Key: "remote"})
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Remote Config cannot serve this profile's settings", Detail: doctor.Said(err),
+			Fix: "Verify the Remote Config URL and credentials in the environment, and check that the service responds.", Key: "remote"})
 	} else {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The settings come from Remote Config", Detail: cfg.RemoteState()})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Settings are loaded from Remote Config", Detail: cfg.RemoteState()})
 	}
 	if path := cfg.IgnoredPins(); path != "" {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The administrator's config.yaml has no effect", Detail: path,
-			Fix: fmt.Sprintf("Remove %s. While %s is remote, settings and locks come only from the remote settings.", path, config.BackendEnv),
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Managed config.yaml has no effect", Detail: path,
+			Fix: fmt.Sprintf("Remove %s. While %s is set to remote, settings and locks come only from Remote Config.", path, config.BackendEnv),
 			Key: "ignored-pins"})
 	}
 	return out, nil
 }
 
-// A config file of one scope, as the checks name it
+// scope identifies a config file scope and its display title.
 type scope struct {
 	path   string
 	global bool
 	title  string
 }
 
-// The config files of the profile: the one every profile shares, and its own when its settings are kept in a file
+// scopes returns the shared config file and, when file-backed, the profile's own config file.
 func scopes(cfg *config.Config) []scope {
 	shared, own := cfg.Files()
-	out := []scope{{path: shared, global: true, title: "The config.yaml every profile shares"}}
+	out := []scope{{path: shared, global: true, title: "Shared config.yaml"}}
 	if own != "" {
-		out = append(out, scope{path: own, title: "The config.yaml for profile " + cfg.Profile()})
+		out = append(out, scope{path: own, title: "Profile " + cfg.Profile() + " config.yaml"})
 	}
 	return out
 }
 
-// Whether each config file reads and parses. One that does not is repaired with the newest copy of it that did, the broken one kept
+// files checks that each config file is readable and parses as valid YAML, offering backup restoration if broken.
 func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, file := range scopes(cfg) {
@@ -97,11 +96,11 @@ func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			fix := "Run the Config files check in /doctor again in a moment, as a read can fail while another program holds the file."
+			fix := "Run the Config files check in /doctor again in a moment; another process may have locked the file."
 			if errors.Is(err, fs.ErrPermission) {
-				fix = "Give the user icebath runs as the right to read and write " + file.path + "."
+				fix = "Grant read and write permissions on " + file.path + " to the user running icebath."
 			}
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: file.title + " can't be read", Detail: doctor.Said(err),
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: file.title + " cannot be read", Detail: doctor.Said(err),
 				Fix: fix + meanwhile(cfg, file.global), Key: "unreadable:" + file.path})
 			continue
 		}
@@ -109,24 +108,24 @@ func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		if problem == nil {
 			continue
 		}
-		finding := doctor.Finding{Status: doctor.Fail, Text: file.title + " does not parse", Detail: doctor.Said(problem),
-			Fix: "Open " + file.path + " in Settings files in /settings and fix it, then run the Config files check in /doctor again." +
+		finding := doctor.Finding{Status: doctor.Fail, Text: file.title + " failed to parse", Detail: doctor.Said(problem),
+			Fix: "Open " + file.path + " under Settings files in /settings and fix it, then re-run the Config files check in /doctor." +
 				meanwhile(cfg, file.global), Key: "broken:" + file.path}
 		if good := goodCopy(file.path); good != "" {
 			path := file.path
-			finding.Fix = "Fix " + path + " in Settings files in /settings, or let the doctor put back the last copy that parsed." +
+			finding.Fix = "Fix " + path + " under Settings files in /settings, or let /doctor restore the last working backup." +
 				meanwhile(cfg, file.global)
 			finding.Repair = func(context.Context) (string, error) { return restore(cfg, path, good) }
 		}
 		out = append(out, finding)
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The config files read and parse"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All config files are readable and valid"})
 	}
 	return out, nil
 }
 
-// What icebath runs on until the config file of the scope reads and parses again, said after a fix, empty while it serves its own settings
+// meanwhile describes which fallback settings icebath uses until a broken config file is repaired.
 func meanwhile(cfg *config.Config, global bool) string {
 	failed, ok := errors.AsType[*config.ReadError](cfg.Failed(global))
 	if !ok {
@@ -134,14 +133,14 @@ func meanwhile(cfg *config.Config, global bool) string {
 	}
 	switch failed.Fallback {
 	case config.LastGood:
-		return " Until then icebath uses the settings it had before the edit."
+		return " Until then, icebath uses the settings from before the edit."
 	case config.GoodCopy:
-		return " Until then icebath uses the last settings that worked."
+		return " Until then, icebath uses the last working settings."
 	}
-	return " Until then icebath uses the default settings."
+	return " Until then, icebath uses the default settings."
 }
 
-// Newest copy of a config file that parses, empty when there is none
+// goodCopy returns the newest valid backup for path, or "".
 func goodCopy(path string) string {
 	for _, copied := range config.Backups(path, config.Good) {
 		if data, err := os.ReadFile(copied); err == nil && config.Problem(data) == nil {
@@ -151,8 +150,7 @@ func goodCopy(path string) string {
 	return ""
 }
 
-// Puts the good copy in place of the broken file, keeping a copy of the broken one for the user to compare. The file keeps its mode as
-// every write of the settings keeps it: without the bits for others, unless something else decides the modes of the install
+// restore replaces path with good while preserving the broken file as a corrupt backup.
 func restore(cfg *config.Config, path, good string) (string, error) {
 	data, err := os.ReadFile(good)
 	if err != nil {
@@ -162,24 +160,21 @@ func restore(cfg *config.Config, path, good string) (string, error) {
 	if err := fsx.Keep(path, data, 0o600, profile.Settled(cfg).Kept != ""); err != nil {
 		return "", err
 	}
-	said := "Put back " + filepath.Base(good) + " as " + path
+	said := "Restored " + filepath.Base(good) + " to " + path
 	if kept != "" {
-		said += ", the broken file kept as " + kept
+		said += "; saved broken file as " + kept
 	}
 	return said, nil
 }
 
-// keys reports config file keys that are not settings, keys in the wrong file, and values that do not read as they are written, each entry
-// of a table whose entries are known things, one value or named fields among them. The repairs remove a key that is not a setting, move a
-// key to the right file, write a list or a table written as one text as one, keep the items a list reads, and put back the default of a
-// value nothing reads
+// keys checks config files for unknown keys, misplaced scopes, and unparseable or invalid values, offering automated repairs.
 func keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, file := range scopes(cfg) {
-		// A file that does not read or parse is served from a fallback, which is not what it holds, and refuses every repair
+		// Broken files run on fallback state, so repairing keys directly would overwrite unrelated config.
 		if _, broken := errors.AsType[*config.ReadError](cfg.Failed(file.global)); broken {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: file.title + " is not checked until it reads and parses",
-				Fix: "Fix it as the Config files check in /doctor says, then run this check again.", Key: "unchecked:" + file.path})
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: file.title + " was skipped until it parses",
+				Fix: "Fix the error reported by the Config files check in /doctor, then re-run this check.", Key: "unchecked:" + file.path})
 			continue
 		}
 		j := judge{cfg: cfg, file: &file}
@@ -188,12 +183,12 @@ func keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every config file key is a valid setting with a valid value"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All config file keys and values are valid"})
 	}
 	return out, nil
 }
 
-// Calls see on every key of the tree that is a setting, inside a table setting, or no setting at all, going into the sections it names
+// walk visits every setting, table setting, or unknown key in tree in sorted key order.
 func walk(cfg *config.Config, tree map[string]any, prefix string, see func(key string, value any)) {
 	names := make([]string, 0, len(tree))
 	for name := range tree {
@@ -219,41 +214,40 @@ func walk(cfg *config.Config, tree map[string]any, prefix string, see func(key s
 	}
 }
 
-// How the values of one place are judged: as a config file of the profile holds them, which the repairs change, or as the administrator
-// pins them, which only fix says how to change
+// judge validates keys and values for a file scope or managed pins.
 type judge struct {
 	cfg *config.Config
-	// File the values are kept in, nil for the values the administrator pins or a system declares
+	// file is the config file being checked, or nil for managed pins.
 	file *scope
-	// What to do about the pinned value under a key, for the pins
+	// fix returns remediation instructions for pinned keys.
 	fix func(key string) string
 }
 
-// Repair of a value nothing reads, and what a fix offers it as after "let the doctor"
+// reset describes an automated repair for an invalid setting value.
 type reset struct {
 	offer string
 	run   func(context.Context) (string, error)
 }
 
-// What is wrong with one key of a file, nothing for a setting in its own file that reads as it is written
+// key validates a single key in a config file for existence, scope placement, and value validity.
 func (j judge) key(key string, value any) []doctor.Finding {
 	cfg, file := j.cfg, j.file
-	name, ref := "The config.yaml for profile "+cfg.Profile(), key+"@profile"
+	name, ref := "The "+cfg.Profile()+" profile config.yaml", key+"@profile"
 	if file.global {
 		name, ref = "The shared config.yaml", key+"@shared"
 	}
 	_, setting, known := cfg.Setting(key)
 	switch {
 	case !known:
-		return []doctor.Finding{{Status: doctor.Warn, Text: name + " contains " + key + ", which is not a setting", Key: "stray:" + ref,
-			Fix: "Take " + key + " out of " + file.path + ", or correct its name. /settings lists every setting.",
+		return []doctor.Finding{{Status: doctor.Warn, Text: name + " contains unknown key " + key, Key: "stray:" + ref,
+			Fix: "Remove " + key + " from " + file.path + ", or fix its spelling. See /settings for valid keys.",
 			Repair: func(context.Context) (string, error) {
-				return "Took " + key + " out of " + file.path, cfg.Drop(file.global, key)
+				return "Removed " + key + " from " + file.path, cfg.Drop(file.global, key)
 			}}}
 	case cfg.Global(key) != file.global:
-		where := "each profile's config.yaml"
+		where := "a profile config.yaml"
 		if cfg.Global(key) {
-			where = "the config.yaml every profile shares"
+			where = "the shared config.yaml"
 		}
 		return []doctor.Finding{{Status: doctor.Warn, Text: name + " contains " + key + ", which is only read from " + where,
 			Key: "misplaced:" + ref, Fix: "Move " + key + " from " + file.path + " to " + where + ".",
@@ -269,14 +263,13 @@ func (j judge) key(key string, value any) []doctor.Finding {
 	return j.value(setting, key, setting.Title, place(setting), value, j.restoring(key))
 }
 
-// What is wrong with one value written for a setting, or for a field of an entry of a table, judged first as the reader reads it and then
-// by the setting and the owner of its key. where is where a person changes it by hand, reset the repair of a value nothing reads
+// value validates a setting or table-entry field against environment expansion, type parsing, and owner rules.
 func (j judge) value(setting config.Setting, key, label, where string, value any, reset reset) []doctor.Finding {
-	// A table whose entries are judged field by field says a reference that stands for nothing at the field that holds it
+	// Tables validated field by field report unresolved references on the specific field rather than the parent table.
 	if j.file != nil && !fielded(setting) {
 		if unset := j.cfg.Unset(setting, value); unset != "" {
-			return []doctor.Finding{j.finding(doctor.Warn, label+" refers to a variable that is not set", key+": "+unset, "unset",
-				"Set the variable, or change "+key+" in "+where+".", key, nil)}
+			return []doctor.Finding{j.finding(doctor.Warn, label+" references an unset variable", key+": "+unset, "unset",
+				"Define the variable, or update "+key+" in "+where+".", key, nil)}
 		}
 	}
 	taken, set, whole := setting.Taken(j.read(value))
@@ -310,8 +303,7 @@ func (j judge) value(setting config.Setting, key, label, where string, value any
 	return nil
 }
 
-// Value as the reader reads it: with the variables its references name put in for a file, as written for a pin, whose references nothing
-// reads
+// read returns value with variable references expanded for config files, or verbatim for pins.
 func (j judge) read(value any) any {
 	if j.file == nil {
 		return value
@@ -319,8 +311,7 @@ func (j judge) read(value any) any {
 	return j.cfg.Expanded(value)
 }
 
-// Why a value the reader reads nothing of, or not all of, can't be read: what the setting says of it, the path it names, a reference a pin
-// holds, or the owner of its key. nil for a value that only writes nothing, such as blank text where blank is no value
+// unread diagnoses why value cannot be parsed or accepted by setting, returning nil for benign empty values.
 func (j judge) unread(setting config.Setting, key string, value any) error {
 	if text, ok := value.(string); ok && setting.Kind() == config.List {
 		if items, listed := setting.Listed(text); listed {
@@ -335,7 +326,7 @@ func (j judge) unread(setting config.Setting, key string, value any) error {
 		return err
 	}
 	if text, ok := value.(string); ok && j.file == nil && config.Referencing(text) && setting.Supplies == nil {
-		return fmt.Errorf("A pinned value is read as it is written, so %s stands for nothing.", text)
+		return fmt.Errorf("Pinned values are read verbatim, so %s is not expanded.", text)
 	}
 	read := j.read(value)
 	if guarded, err := setting.Check(read); err == nil {
@@ -344,8 +335,7 @@ func (j judge) unread(setting config.Setting, key string, value any) error {
 	return j.cfg.Refused(key, read)
 }
 
-// A list or a table written as one text that starts as JSON does, which the reader reads whole: a note, as it works, with a repair that
-// writes the list or the table in its place, every reference in it kept as written. Nothing for a pin
+// written emits a note when a list or map is stored as a JSON-encoded string and offers to rewrite it natively.
 func (j judge) written(setting config.Setting, key, label, text string) []doctor.Finding {
 	if j.file == nil {
 		return nil
@@ -372,19 +362,17 @@ func (j judge) written(setting config.Setting, key, label, text string) []doctor
 		return nil
 	}
 	what, size := container(setting), count(setting, value)
-	return []doctor.Finding{j.finding(doctor.Note, label+" is written as one text, which icebath reads as "+size, key, "text",
-		"Write it as a "+what+" in "+j.path()+", or let the doctor write it so.", key, j.writing(key, value, "as a "+what+" of "+size))}
+	return []doctor.Finding{j.finding(doctor.Note, label+" is written as a string, which icebath parses as "+size, key, "text",
+		"Write it as a "+what+" in "+j.path()+", or let /doctor convert it.", key, j.writing(key, value, "as a "+what+" with "+size))}
 }
 
-// Text that starts as a JSON list or table does but is none, which the reader reads as no list and no table, though YAML reads it as one:
-// a warning with a repair that writes what YAML reads in its place, the items the setting takes kept. nil when YAML reads no such list or
-// table from it, or nothing in it the setting takes
+// quoted emits a warning when a quoted string looks like a YAML/JSON list or map that failed native parsing.
 func (j judge) quoted(setting config.Setting, key, label, where, text string, reset reset) []doctor.Finding {
 	var parsed any
 	if yaml.Unmarshal([]byte(text), &parsed) != nil {
 		return nil
 	}
-	// What the repair writes, every reference kept as written, and what the owner of the key judges, as the reader reads it
+	// Preserve variable references in the repaired value while validating the expanded value.
 	var value, read any
 	switch held := parsed.(type) {
 	case []any:
@@ -422,13 +410,12 @@ func (j judge) quoted(setting config.Setting, key, label, where, text string, re
 		detail += ": '" + strs.Line(text) + "'"
 	}
 	what := container(setting)
-	return []doctor.Finding{j.finding(doctor.Warn, label+" is written as text icebath can't read as a "+what+", so the default applies", detail,
-		"quoted", "Write it as a "+what+" in "+j.path()+", or let the doctor write it so.", key,
-		j.writing(key, value, "as a "+what+" of "+count(setting, value)))}
+	return []doctor.Finding{j.finding(doctor.Warn, label+" is written as a string that icebath cannot parse as a "+what+", so the default applies", detail,
+		"quoted", "Write it as a "+what+" in "+j.path()+", or let /doctor convert it.", key,
+		j.writing(key, value, "as a "+what+" with "+count(setting, value)))}
 }
 
-// A list the reader reads only some items of: the items it leaves out said, and a repair that writes the items it reads, every reference
-// kept as written. nil when it reads none of them, which leaves the list to its default
+// partial emits a warning when a list contains invalid items alongside valid ones and offers to strip the invalid items.
 func (j judge) partial(setting config.Setting, key, label, where string, value any) []doctor.Finding {
 	items, ok := value.([]any)
 	if text, isText := value.(string); isText {
@@ -453,15 +440,14 @@ func (j judge) partial(setting config.Setting, key, label, where string, value a
 		for i, item := range left {
 			words[i] = fmt.Sprint(item)
 		}
-		detail += ": it does not take " + strs.And(words)
+		detail += ": invalid items: " + strs.And(words)
 	}
-	return []doctor.Finding{j.finding(doctor.Warn, label+" holds items it does not take", detail, "items",
-		"Change "+key+" in "+where+", or let the doctor take out the items it does not take.", key,
-		j.writing(key, checked, "with the "+count(setting, checked)+" it takes"))}
+	return []doctor.Finding{j.finding(doctor.Warn, label+" contains invalid items", detail, "items",
+		"Update "+key+" in "+where+", or let /doctor remove the invalid items.", key,
+		j.writing(key, checked, "with "+count(setting, checked)))}
 }
 
-// Items of a list the setting reads, each judged on its own as the reader judges it, the first of two equal ones kept, and the items it
-// leaves out
+// kept partitions list items into valid deduplicated items and rejected items.
 func (j judge) kept(setting config.Setting, items []any) (kept, left []any) {
 	for _, item := range items {
 		_, set, whole := setting.Taken([]any{j.read(item)})
@@ -475,14 +461,13 @@ func (j judge) kept(setting config.Setting, items []any) (kept, left []any) {
 	return kept, left
 }
 
-// A value the setting or the owner of its key refuses, which the reader does not read as written
+// refused builds a warning finding for a value rejected by its setting or key owner.
 func (j judge) refused(label, key, where string, err error, reset reset) doctor.Finding {
-	return j.finding(doctor.Warn, label+" holds a value it does not take", key+": "+doctor.Said(err), "refused",
-		"Change "+key+" in "+where+", or let the doctor "+reset.offer+".", key, reset.run)
+	return j.finding(doctor.Warn, label+" has an invalid value", key+": "+doctor.Said(err), "refused",
+		"Update "+key+" in "+where+", or let /doctor "+reset.offer+".", key, reset.run)
 }
 
-// Each entry of a table whose entries are known things, one value or named fields: a name none of the things has, which nothing reads, an
-// entry that is no set of named values while its fields are named, which reads as empty, and each declared field judged as the field it is
+// entries validates each entry of a structured table setting by entry name and declared fields.
 func (j judge) entries(table config.Setting, key string, held map[string]any) []doctor.Finding {
 	if !byEntry(table) {
 		return nil
@@ -506,7 +491,7 @@ func (j judge) entries(table config.Setting, key string, held map[string]any) []
 			if field.Supplies == nil {
 				field.Supplies = table.Supplies
 			}
-			out = append(out, j.value(field, at, field.Title+" for the "+noun(table)+" "+name, place(table), value, j.removing(at))...)
+			out = append(out, j.value(field, at, field.Title+" for "+noun(table)+" "+name, place(table), value, j.removing(at))...)
 		case table.Things():
 			out = append(out, j.fields(table, at, name, "", entry, value)...)
 		}
@@ -514,8 +499,7 @@ func (j judge) entries(table config.Setting, key string, held map[string]any) []
 	return out
 }
 
-// The fields one entry of named fields holds, or a group of its fields, each judged as the field it is. A value that is no set of named
-// values reads as an empty entry
+// fields validates all declared fields and nested field groups of a table entry.
 func (j judge) fields(table config.Setting, at, name, group string, entry *config.Entry, value any) []doctor.Finding {
 	if value == nil {
 		return nil
@@ -542,36 +526,34 @@ func (j judge) fields(table config.Setting, at, name, group string, entry *confi
 		if field.Supplies == nil {
 			field.Supplies = table.Supplies
 		}
-		out = append(out, j.value(field, fieldAt, field.Title+" for the "+noun(table)+" "+name, place(table), held[part],
+		out = append(out, j.value(field, fieldAt, field.Title+" for "+noun(table)+" "+name, place(table), held[part],
 			j.defaulting(fieldAt, field, held))...)
 	}
 	return out
 }
 
-// An entry, or a group of an entry's fields, that is no set of named values while its fields are named. Text that holds one as JSON or
-// YAML writes it is written as one by the repair, anything else is taken out
+// shapeless reports a table entry or field group that is not a map, offering JSON/YAML conversion or removal.
 func (j judge) shapeless(table config.Setting, at, name, group string, entry *config.Entry, value any) doctor.Finding {
 	subject := "The " + noun(table) + " " + name + " in " + table.Title
 	if group != "" {
-		subject = "The " + strings.TrimSuffix(group, ".") + " fields of the " + noun(table) + " " + name
+		subject = "The " + strings.TrimSuffix(group, ".") + " fields for " + noun(table) + " " + name
 	}
-	detail := at + ": it is a set of " + strs.And(fieldNames(entry)) + "."
+	detail := at + ": expected a map with fields " + strs.And(fieldNames(entry)) + "."
 	if text, ok := value.(string); ok && structuredFor(config.Table, text) {
 		var parsed any
 		if yaml.Unmarshal([]byte(text), &parsed) == nil {
 			if named, isTable := parsed.(map[string]any); isTable {
-				return j.finding(doctor.Warn, subject+" is written as one text rather than as a set of named values", detail, "text",
-					"Write it as a set of named values in "+j.path()+", or let the doctor write it so.", at,
-					j.writing(at, named, "as a set of named values"))
+				return j.finding(doctor.Warn, subject+" is written as a string instead of a map", detail, "text",
+					"Write it as a map in "+j.path()+", or let /doctor convert it.", at,
+					j.writing(at, named, "as a map"))
 			}
 		}
 	}
-	return j.finding(doctor.Warn, subject+" is "+kindOf(value)+", so it reads as empty", detail, "shape",
-		"Write it as a set of named values in "+j.path()+", or let the doctor take it out.", at, j.removing(at).run)
+	return j.finding(doctor.Warn, subject+" is "+kindOf(value)+", so it is treated as empty", detail, "shape",
+		"Write it as a map in "+j.path()+", or let /doctor remove it.", at, j.removing(at).run)
 }
 
-// An entry under a name none of the known things of the table has, which nothing reads: said with the nearest name, and taken out by the
-// repair
+// unknown reports an unrecognized table entry name with a close-match suggestion when available.
 func (j judge) unknown(table config.Setting, at, name string, names []config.Option) doctor.Finding {
 	values := make([]string, len(names))
 	for i, option := range names {
@@ -580,18 +562,17 @@ func (j judge) unknown(table config.Setting, at, name string, names []config.Opt
 	nouns := strs.Plural(noun(table))
 	detail := at
 	if len(values) > 0 {
-		detail += ": the " + nouns + " are " + strs.And(values) + "."
+		detail += ": valid " + nouns + " are " + strs.And(values) + "."
 	}
-	fix := "Rename it to one of the " + nouns + " in " + j.path() + ", or let the doctor take it out."
+	fix := "Rename it to a valid " + noun(table) + " in " + j.path() + ", or let /doctor remove it."
 	if near := nearest(name, values); near != "" {
-		fix = "Rename it to " + near + " in " + j.path() + " if that is the " + noun(table) + " you meant, or let the doctor take it out."
+		fix = "Rename it to " + near + " in " + j.path() + " if intended, or let /doctor remove it."
 	}
-	return j.finding(doctor.Warn, table.Title+" holds "+name+", which is not one of the "+nouns+", so nothing reads it", detail, "entry", fix,
+	return j.finding(doctor.Warn, table.Title+" contains unknown "+noun(table)+" "+name+", which is ignored", detail, "entry", fix,
 		at, j.removing(at).run)
 }
 
-// Finding about the value under a key: with the fix and the repair of a file, with what the administrator does about it and no repair for
-// a pin
+// finding constructs a doctor.Finding, substituting admin fix instructions and omitting repairs for pinned values.
 func (j judge) finding(status doctor.Status, text, detail, name, fix, key string, repair func(context.Context) (string, error)) doctor.Finding {
 	finding := doctor.Finding{Status: status, Text: text, Detail: detail, Key: name + ":" + j.ref(key)}
 	if j.file == nil {
@@ -602,7 +583,7 @@ func (j judge) finding(status doctor.Status, text, detail, name, fix, key string
 	return finding
 }
 
-// Name of a finding about the key within its check: the key with the file it is in, the key alone for a pin
+// ref formats the finding key suffix with its config scope.
 func (j judge) ref(key string) string {
 	switch {
 	case j.file == nil:
@@ -613,7 +594,7 @@ func (j judge) ref(key string) string {
 	return key + "@profile"
 }
 
-// Path of the file the values are kept in, empty for the pins
+// path returns the config file path for file scopes, or "" for pins.
 func (j judge) path() string {
 	if j.file == nil {
 		return ""
@@ -621,13 +602,13 @@ func (j judge) path() string {
 	return j.file.path
 }
 
-// Repair that puts the default of a setting back by taking its key out of the file
+// restoring returns a repair that drops key from the config file to restore its default.
 func (j judge) restoring(key string) reset {
 	if j.file == nil {
 		return reset{}
 	}
 	cfg, global := j.cfg, j.file.global
-	return reset{offer: "put its default back", run: func(context.Context) (string, error) {
+	return reset{offer: "restore its default", run: func(context.Context) (string, error) {
 		if err := cfg.Drop(global, key); err != nil {
 			return "", err
 		}
@@ -635,28 +616,27 @@ func (j judge) restoring(key string) reset {
 	}}
 }
 
-// Repair that takes the key out of the file through the owner of the key
+// removing returns a repair that deletes key via cfg.Change.
 func (j judge) removing(key string) reset {
 	if j.file == nil {
 		return reset{}
 	}
 	cfg, path := j.cfg, j.file.path
-	return reset{offer: "take it out", run: func(context.Context) (string, error) {
+	return reset{offer: "remove it", run: func(context.Context) (string, error) {
 		if err := cfg.Change(key, nil); err != nil {
 			return "", err
 		}
-		return "Took " + key + " out of " + path, nil
+		return "Removed " + key + " from " + path, nil
 	}}
 }
 
-// Repair that puts the default of a field of an entry back: the field taken out of the file, or written as its default where it is all
-// its entry holds, so the entry stays
+// defaulting returns a repair that resets a table field to its default while preserving single-field entries.
 func (j judge) defaulting(key string, field config.Setting, entry map[string]any) reset {
 	if j.file == nil {
 		return reset{}
 	}
 	cfg, global, alone := j.cfg, j.file.global, len(entry) == 1
-	return reset{offer: "put its default back", run: func(context.Context) (string, error) {
+	return reset{offer: "restore its default", run: func(context.Context) (string, error) {
 		var err error
 		if alone {
 			err = cfg.Set(key, field.DefaultValue())
@@ -670,7 +650,7 @@ func (j judge) defaulting(key string, field config.Setting, entry map[string]any
 	}}
 }
 
-// Repair that writes the value under the key through the owner of the key, saying how it wrote it
+// writing returns a repair that updates key to value and reports the format summary.
 func (j judge) writing(key string, value any, how string) func(context.Context) (string, error) {
 	if j.file == nil {
 		return nil
@@ -680,12 +660,11 @@ func (j judge) writing(key string, value any, how string) func(context.Context) 
 		if err := cfg.Change(key, value); err != nil {
 			return "", err
 		}
-		return "Wrote " + key + " " + how + " in " + path, nil
+		return "Updated " + key + " " + how + " in " + path, nil
 	}
 }
 
-// Where a person changes the setting by hand: the command that changes it, its row in /settings, or Settings files in /settings for one
-// that a page of its own changes or that no list shows
+// place returns the UI location or slash command where a user edits setting.
 func place(setting config.Setting) string {
 	switch {
 	case setting.Slash != "":
@@ -696,7 +675,7 @@ func place(setting config.Setting) string {
 	return "/settings"
 }
 
-// Whether the entries of a table are judged one by one: they are known things, one value each, or sets of named fields
+// byEntry reports whether a table setting validates its entries individually.
 func byEntry(setting config.Setting) bool {
 	if setting.Kind() != config.Table || setting.Entry == nil {
 		return false
@@ -704,24 +683,24 @@ func byEntry(setting config.Setting) bool {
 	return setting.Entry.Names != nil || oneValue(setting.Entry) || setting.Things()
 }
 
-// Whether the entries of a table are judged field by field: each is one value, or a set of named fields
+// fielded reports whether a table setting validates individual entry values or declared fields.
 func fielded(setting config.Setting) bool {
 	return setting.Kind() == config.Table && (oneValue(setting.Entry) || setting.Things())
 }
 
-// Whether each entry of a table is one value, its single field declared with no key
+// oneValue reports whether a table entry consists of a single unnamed value field.
 func oneValue(entry *config.Entry) bool {
 	return entry != nil && len(entry.Fields) == 1 && entry.Fields[0].Key == ""
 }
 
-// Whether the name is one of the known things, in any case where the names of the table ignore case
+// listed reports whether name matches any option in names, optionally case-insensitively.
 func listed(names []config.Option, name string, ignoreCase bool) bool {
 	return slices.ContainsFunc(names, func(option config.Option) bool {
 		return option.Value == name || ignoreCase && strings.EqualFold(option.Value, name)
 	})
 }
 
-// What one entry or one item of the setting is called: its noun, otherwise entry for a table and item for a list
+// noun returns the item/entry noun for setting.
 func noun(setting config.Setting) string {
 	if setting.Entry != nil && setting.Entry.Noun != "" {
 		return setting.Entry.Noun
@@ -732,15 +711,15 @@ func noun(setting config.Setting) string {
 	return "item"
 }
 
-// What the setting holds, as a finding names it: a list, or a set of named values
+// container returns a human-readable container type label ("map" or "list") for setting.
 func container(setting config.Setting) string {
 	if setting.Kind() == config.Table {
-		return "set of named values"
+		return "map"
 	}
 	return "list"
 }
 
-// How many items or entries a list or a table holds, with its noun
+// count formats the element count of value using setting's item noun.
 func count(setting config.Setting, value any) string {
 	switch held := value.(type) {
 	case []string:
@@ -753,7 +732,7 @@ func count(setting config.Setting, value any) string {
 	return strs.Count(0, noun(setting))
 }
 
-// Keys of the fields of an entry as a config.yaml writes them, a group of fields once by its name
+// fieldNames returns the top-level field keys declared in entry.
 func fieldNames(entry *config.Entry) []string {
 	var out []string
 	for _, field := range entry.Fields {
@@ -764,24 +743,24 @@ func fieldNames(entry *config.Entry) []string {
 	return out
 }
 
-// What a value is, as a finding says it
+// kindOf returns a human-readable type description for value.
 func kindOf(value any) string {
 	switch value.(type) {
 	case []any:
 		return "a list"
 	case map[string]any:
-		return "a set of named values"
+		return "a map"
 	case string:
-		return "text"
+		return "a string"
 	case bool:
-		return "true or false"
+		return "a boolean"
 	case int, int64, uint64, float64:
 		return "a number"
 	}
-	return "something else"
+	return "an unsupported type"
 }
 
-// Whether text starts as a JSON list does for a list, or as a JSON table does for a table
+// structuredFor reports whether text begins with a JSON delimiter matching kind.
 func structuredFor(kind config.Kind, text string) bool {
 	trimmed := strings.TrimSpace(text)
 	switch kind {
@@ -793,13 +772,12 @@ func structuredFor(kind config.Kind, text string) bool {
 	return false
 }
 
-// Whether a value of the setting holds a secret that a finding must not show
+// secret reports whether value contains secret data that diagnostics should redact.
 func secret(setting config.Setting, value any) bool {
 	return setting.Secret || !config.Equal(config.Masked(setting, value), value)
 }
 
-// Name among the names nearest the one written, as a person mistypes it: at most two letters added, taken away or changed, in any case.
-// Empty when none is that near
+// nearest returns the closest candidate within edit distance 2 (case-insensitive), or "".
 func nearest(name string, names []string) string {
 	best, least := "", 3
 	for _, candidate := range names {
@@ -810,7 +788,7 @@ func nearest(name string, names []string) string {
 	return best
 }
 
-// Letters added, taken away or changed that turn one word into the other
+// edits computes the Levenshtein edit distance between strings a and b.
 func edits(a, b string) int {
 	from, to := []rune(a), []rune(b)
 	row := make([]int, len(to)+1)
@@ -833,15 +811,14 @@ func edits(a, b string) int {
 	return row[len(to)]
 }
 
-// Settings a variable decides with a value the setting or the owner of its key does not take, which leaves the setting on its default or
-// on a value it calls invalid whatever its file holds. The repair takes the variable out of the profile's .env when that is what sets it
+// variables reports environment variables that override settings with invalid values, offering removal when set in the profile .env.
 func variables(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	path, dotenv := cfg.EnvPath(), cfg.Dotenv()
 	for _, section := range cfg.Sections() {
 		for _, setting := range section.Settings {
 			source, variable := cfg.Source(setting)
-			// The backend check says what is wrong with the variable that names where the settings are kept
+			// BackendEnv is checked separately by the backend check.
 			if source != config.FromEnvironment || variable == config.BackendEnv {
 				continue
 			}
@@ -857,37 +834,37 @@ func variables(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 				}
 				detail = doctor.Said(err)
 			}
-			finding := doctor.Finding{Status: doctor.Warn, Text: variable + " sets " + setting.Title + " to a value it does not take",
+			finding := doctor.Finding{Status: doctor.Warn, Text: variable + " sets " + setting.Title + " to an invalid value",
 				Detail: detail, Key: "variable:" + variable + ":" + setting.Key}
 			origin := cfg.EnvOrigin(variable)
 			_, inDotenv := dotenv[variable]
 			switch {
 			case origin != "" && origin == strs.Lower(cfg.Pinner()):
-				finding.Fix = "Ask whoever manages this computer to change " + variable + " in the administrator's .env."
+				finding.Fix = "Ask your administrator to update " + variable + " in the managed .env."
 				if declarer, ok := cfg.Declarer(); ok {
 					declarer.Settings = declarer.Environment
-					finding.Fix = declared(declarer, "Change "+variable)
+					finding.Fix = declared(declarer, "Update "+variable)
 				}
 			case origin != "":
-				finding.Fix = "Change " + variable + " in " + origin + ", or take it out there."
+				finding.Fix = "Update or unset " + variable + " in " + origin + "."
 			case inDotenv && path != "":
-				finding.Fix = "Change " + variable + " in " + path + ", or let the doctor take it out."
+				finding.Fix = "Update " + variable + " in " + path + ", or let /doctor remove it."
 				finding.Repair = func(context.Context) (string, error) {
 					if _, err := cfg.RemoveEnv(variable); err != nil {
 						return "", err
 					}
-					said := "Took " + variable + " out of " + path
+					said := "Removed " + variable + " from " + path
 					if source, still := cfg.Source(setting); source == config.FromEnvironment {
-						return said + ", but " + still + " is set outside it, so it still decides " + setting.Title + ".", nil
+						return said + ", but " + still + " is still set externally and overrides " + setting.Title + ".", nil
 					}
-					return said + ", so " + setting.Title + " reads its setting again.", nil
+					return said + ", so " + setting.Title + " now uses its configured value.", nil
 				}
 			default:
-				where := "the environment icebath starts in"
+				where := "the process environment"
 				if _, ok := cfg.LookupProcess(variable); !ok {
-					where = "the .env beside icebath or the profile's .op.env"
+					where = "the project .env or the profile .op.env"
 				}
-				finding.Fix = "Change " + variable + " in " + where + ", or take it out."
+				finding.Fix = "Update or unset " + variable + " in " + where + "."
 			}
 			out = append(out, finding)
 		}
@@ -895,8 +872,7 @@ func variables(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 	return out, nil
 }
 
-// Whether the .env of the profile reads, and its lines that set nothing as the grammar of a .env reads them: a name with no =, a quote
-// never closed, words after a closing quote
+// env validates that the profile's .env file is readable and flags non-comment lines without valid assignments.
 func env(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	path := cfg.EnvPath()
 	if path == "" {
@@ -907,29 +883,29 @@ func env(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, nil
 	case err != nil:
-		fix := "Run the Keys file check in /doctor again in a moment, as a read can fail while another program holds the file."
+		fix := "Run the Keys file check in /doctor again in a moment; another process may have locked the file."
 		if errors.Is(err, fs.ErrPermission) {
-			fix = "Give the user icebath runs as the right to read and write " + path + "."
+			fix = "Grant read and write permissions on " + path + " to the user running icebath."
 		}
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile's keys file can't be read", Detail: doctor.Said(err), Fix: fix,
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile's keys file cannot be read", Detail: doctor.Said(err), Fix: fix,
 			Key: "unreadable"}}, nil
 	}
 	text := config.Recoded(data)
 	malformed := config.Malformed(text)
 	var out []doctor.Finding
 	for _, n := range idle(text) {
-		fix := fmt.Sprintf("Write line %d of %s as NAME=value, or take it out.", n, path)
+		fix := fmt.Sprintf("Format line %d of %s as NAME=value, or remove it.", n, path)
 		if slices.Contains(malformed, n) {
-			fix = fmt.Sprintf("Close every quote on line %d of %s and put nothing after a closing quote but a comment, or take the line out.",
+			fix = fmt.Sprintf("Close any open quotes on line %d of %s and allow only comments after closing quotes, or remove the line.",
 				n, path)
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("Line %d of the keys file sets nothing", n), Detail: path,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("Line %d of the keys file has no valid assignment", n), Detail: path,
 			Fix: fix, Key: fmt.Sprintf("line:%d", n)})
 	}
 	return out, nil
 }
 
-// Lines of a .env text, counted from 1, that no assignment reads and that are neither blank nor a comment, lines ending at \r\n, \n or \r
+// idle returns 1-based line numbers in .env text that are non-empty, non-comment, and not part of any parsed assignment.
 func idle(text []byte) []int {
 	starts := []int{0}
 	for i := 0; i < len(text); i++ {
@@ -961,7 +937,7 @@ func idle(text []byte) []int {
 	return out
 }
 
-// Line, counted from 0, that the byte at the offset is on, by where each line starts
+// lineOf returns the 0-based line index containing byte offset.
 func lineOf(starts []int, offset int) int {
 	n, found := slices.BinarySearch(starts, offset)
 	if !found {
@@ -970,23 +946,22 @@ func lineOf(starts []int, offset int) int {
 	return n
 }
 
-// Values the administrator pins, or a system such as NixOS declares, that no setting takes or that do not read as they are written, which
-// icebath ignores, each entry of a table among them
+// pins validates managed or declaratively pinned keys and values.
 func pins(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
-	pinner, fix := "The administrator's settings", func(key string) string {
-		return "Ask whoever manages this computer to correct " + key + " in the administrator's config.yaml."
+	pinner, fix := "Managed settings", func(key string) string {
+		return "Ask your administrator to fix " + key + " in the managed config.yaml."
 	}
 	if declarer, ok := cfg.Declarer(); ok {
 		pinner, fix = declarer.By+"'s settings", func(key string) string {
-			return declared(declarer, "Correct "+key)
+			return declared(declarer, "Fix "+key)
 		}
 	}
 	j := judge{cfg: cfg, fix: fix}
 	walk(cfg, cfg.Pins(), "", func(key string, value any) {
 		_, setting, known := cfg.Setting(key)
 		if !known {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: pinner + " pin " + key + ", which is not a setting", Fix: fix(key),
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: pinner + " define unknown key " + key, Fix: fix(key),
 				Key: "stray:" + key})
 			return
 		}
@@ -995,7 +970,7 @@ func pins(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	return out, nil
 }
 
-// What a user does about a value a system declares: the change, where it is declared, and the command that puts it in place
+// declared formats remediation instructions for settings managed by a declarative system such as NixOS.
 func declared(declarer config.Declarer, change string) string {
 	words := change
 	if declarer.Settings != "" {
@@ -1008,8 +983,7 @@ func declared(declarer config.Declarer, change string) string {
 	return words + "."
 }
 
-// Values the profile's own settings or those every profile shares hold under a key the administrator pins or a system declares: a change
-// a person made that never takes, as the pin wins over it. Repair takes the value out of the file that holds it
+// shadowed reports user config values overridden by managed pins and offers to remove the shadowed entries.
 func shadowed(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	by := "the administrator"
@@ -1023,17 +997,17 @@ func shadowed(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		}
 		global := cfg.Global(key)
 		where, _ := cfg.Destination(key)
-		fix := "Take " + key + " out of " + where + ", since " + by + " decides it."
+		fix := "Remove " + key + " from " + where + ", since " + by + " manages it."
 		if isDeclared {
-			fix = "Take " + key + " out of " + where + ". " + declared(declarer, "Change it")
+			fix = "Remove " + key + " from " + where + ". " + declared(declarer, "Update it")
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Your settings hold " + key + ", which " + by + " decides, so your value " +
-			"is not used", Detail: where, Key: "held:" + key, Fix: fix,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Your settings define " + key + ", which is overridden by " + by,
+			Detail: where, Key: "held:" + key, Fix: fix,
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Drop(global, key); err != nil {
 					return "", err
 				}
-				return "Took " + key + " out of " + where + ".", nil
+				return "Removed " + key + " from " + where + ".", nil
 			}})
 	}
 	return out, nil

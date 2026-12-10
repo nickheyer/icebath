@@ -15,52 +15,50 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of what a run of a peer is asked, and most characters of an Idempotency-Key a run takes
+// Request limits for remote peer runs.
 const (
 	maxText   = 256 << 10
 	maxRunKey = 255
 )
 
-// How long a check of a peer waits for its answer
+// checkWait is the timeout for peer capability and health checks
 const checkWait = 15 * time.Second
 
-// A run started at a peer and left going
+// Started describes a newly started or replayed remote run.
 type Started struct {
 	Target, Session, Run, Status string
-	// Idempotency-Key it was started under: the same key again gives this run
+	// Idempotency key used to start or replay the run
 	Key      string
 	Replayed bool
-	// The peer keeps its replay across a restart, so the key gives the run even after the peer started again
+	// Durable reports whether the peer persists idempotency keys across restarts
 	Durable bool
 }
 
-// How a run of a peer stands
+// Standing describes the current status of a remote run.
 type Standing struct {
 	Target, Run, Status, Session string
-	// What the run answered, once it ended, and why it failed
+	// Final output on completion, or error message on failure
 	Output, Error string
-	// Approvals it waits on
+	// Number of pending approvals
 	Waiting int
 }
 
-// What a peer told of itself as it was checked
+// Health reports peer connectivity, authentication, and supported capabilities.
 type Health struct {
 	Peer string
-	// It answered, and took the key kept for it
+	// Reached and Keyed indicate whether the server responded and accepted the API key
 	Reached, Keyed bool
-	// Version of icebath it runs, and the profile its key is of
+	// Remote icebath version and authenticated profile name
 	Version, Profile string
-	// What the features of this icebath do with a peer that it serves, and what it does not, each in words that follow can, such as
-	// seat its profiles in your rooms
+	// Capability descriptions supported and unsupported by the peer
 	Serves, Lacks []string
-	// How long it took to answer
+	// Round-trip check latency
 	Took time.Duration
-	// Why it could not be reached or refused the key, empty when it took it
+	// Error message when unreachable or unauthorized
 	Problem string
 }
 
-// Starts a run of the profile of a peer that answers the text, in a session made for it or in the session of the peer named, and leaves
-// it going: the run, which Status and Stop follow. The same key again gives the run it started, one made when the key is empty
+// Run starts a background run on the target peer and returns immediately with its run ID.
 func (p *Peers) Run(ctx context.Context, cfg *config.Config, spec, text, key, session string) (Started, error) {
 	target, err := p.Target(cfg, spec)
 	if err != nil {
@@ -69,16 +67,16 @@ func (p *Peers) Run(ctx context.Context, cfg *config.Config, spec, text, key, se
 	text = strings.TrimSpace(text)
 	switch {
 	case text == "":
-		return Started{}, errors.New("Write what the peer is to answer after it.")
+		return Started{}, errors.New("Enter a prompt to send to the peer.")
 	case len(text) > maxText:
-		return Started{}, fmt.Errorf("A peer run prompt has %d KiB at most.", maxText>>10)
+		return Started{}, fmt.Errorf("Peer prompt cannot exceed %d KiB.", maxText>>10)
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
 		key = "peer-" + strs.Random(16)
 	}
 	if len(key) > maxRunKey || strings.ContainsFunc(key, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
-		return Started{}, fmt.Errorf("A run is started under a key of 1 to %d letters, digits or marks with no space among them.", maxRunKey)
+		return Started{}, fmt.Errorf("Idempotency key must be 1 to %d printable ASCII characters without spaces.", maxRunKey)
 	}
 	body := map[string]any{"input": text}
 	if session = strings.TrimSpace(session); session != "" {
@@ -94,11 +92,11 @@ func (p *Peers) Run(ctx context.Context, cfg *config.Config, spec, text, key, se
 		return Started{}, err
 	}
 	if started.Run == "" {
-		return Started{}, fmt.Errorf("The peer %s started the run but did not return its id.", target)
+		return Started{}, fmt.Errorf("Peer %s started the run without returning a run ID.", target)
 	}
 	out := Started{Target: target.String(), Session: session, Run: started.Run, Status: strs.Filled(started.Status, "started"), Key: key,
 		Replayed: started.Replayed, Durable: p.durable(ctx, target)}
-	// A run in a session of its own is told the session the peer made for it
+	// Populate the session ID assigned by the peer when none was requested.
 	if out.Session == "" {
 		if standing, err := p.standing(ctx, target, started.Run); err == nil {
 			out.Session = standing.Session
@@ -107,7 +105,7 @@ func (p *Peers) Run(ctx context.Context, cfg *config.Config, spec, text, key, se
 	return out, nil
 }
 
-// Whether the peer says it keeps the replay of a run across a restart
+// durable reports whether the target peer persists idempotency keys across restarts.
 func (p *Peers) durable(ctx context.Context, target Target) bool {
 	var told struct {
 		Features struct {
@@ -123,7 +121,7 @@ func (p *Peers) durable(ctx context.Context, target Target) bool {
 	return told.Features.Runs.Supported && told.Features.Runs.Durable
 }
 
-// A run of a peer as its answer tells it
+// told decodes the JSON run payload returned by a peer.
 type told struct {
 	Run       string           `json:"run_id"`
 	Status    string           `json:"status"`
@@ -133,22 +131,22 @@ type told struct {
 	Approvals []map[string]any `json:"approvals"`
 }
 
-// The run as Standing says it
+// standing converts the peer response into a Standing.
 func (t told) standing(target Target) Standing {
 	return Standing{Target: target.String(), Run: t.Run, Status: t.Status, Session: t.Session, Output: t.Output, Error: t.Error,
 		Waiting: len(t.Approvals)}
 }
 
-// The id of a run as typed, refused when there is none
+// runID validates and trims a non-empty run ID.
 func runID(run string) (string, error) {
 	run = strings.TrimSpace(run)
 	if run == "" {
-		return "", errors.New("Give the run id.")
+		return "", errors.New("Specify a run ID.")
 	}
 	return run, nil
 }
 
-// How the run of the target stands as the peer tells it
+// standing fetches the current status of run from target.
 func (p *Peers) standing(ctx context.Context, target Target, run string) (Standing, error) {
 	var answer told
 	if err := target.Call(ctx, Call{Path: "/v1/runs/" + url.PathEscape(run)}, &answer); err != nil {
@@ -157,7 +155,7 @@ func (p *Peers) standing(ctx context.Context, target Target, run string) (Standi
 	return answer.standing(target), nil
 }
 
-// How a run of a peer stands, with what it answered once it ended
+// Status fetches the current status and output of a remote run.
 func (p *Peers) Status(ctx context.Context, cfg *config.Config, spec, run string) (Standing, error) {
 	target, err := p.Target(cfg, spec)
 	if err != nil {
@@ -169,7 +167,7 @@ func (p *Peers) Status(ctx context.Context, cfg *config.Config, spec, run string
 	return p.standing(ctx, target, run)
 }
 
-// Stops a run of a peer, and tells how it stands. One that ended already is told as it ended
+// Stop requests cancellation of a remote run and returns its updated status.
 func (p *Peers) Stop(ctx context.Context, cfg *config.Config, spec, run string) (Standing, error) {
 	target, err := p.Target(cfg, spec)
 	if err != nil {
@@ -186,8 +184,7 @@ func (p *Peers) Stop(ctx context.Context, cfg *config.Config, spec, run string) 
 	return answer.standing(target), nil
 }
 
-// Asks the peer what it is and whether it takes the key kept for it: its version, the profile its key is of, and whether it takes room
-// members and shared rooms. A peer that can't be reached or refuses the key is told as a problem rather than failing
+// Check probes a peer's connectivity, authentication, and capability endpoints.
 func (p *Peers) Check(ctx context.Context, cfg *config.Config, spec string) (Health, error) {
 	target, err := p.Target(cfg, spec)
 	if err != nil {
@@ -206,8 +203,7 @@ func (p *Peers) Check(ctx context.Context, cfg *config.Config, spec string) (Hea
 		health.Reached = failure.Status != 0
 		health.Problem = failure.Error()
 		if failure.Status == http.StatusUnauthorized {
-			health.Problem = fmt.Sprintf("The peer %s rejected its stored key. Enter its profile's key on the Peers screen.",
-				target)
+			health.Problem = fmt.Sprintf("Peer %s rejected the stored API key. Update its key on the Peers screen.", target)
 		}
 		return health, nil
 	}

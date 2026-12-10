@@ -16,10 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// canonical lists the tables that recovery copies, parents first: the transcripts and what each session keeps beside them, then the
-// display, authority, worker, coordination and gateway tables, whose rows are durable facts (an unknown turn that blocks its session, a
-// deleted id that is never used again, the receipt that answers a sent request again), then the store's own keys. A copied epoch is
-// retired, so no process writes under it in the new database. The change feed is left out (runtimeTables in recover.go)
+// canonical lists tables copied during database recovery in parent-first order;
+// runtime_epochs are retired on copy and the change feed is omitted.
 var canonical = []string{"system_prompts", "sessions", "messages", "session_model_usage", "session_notes", "session_delegations",
 	"message_reactions", "conversation_generations",
 	"runtime_epochs", "admissions", "retired_sessions", "retired_admissions", "retired_workers", "session_receipts", "session_receipt_segments",
@@ -29,63 +27,53 @@ var canonical = []string{"system_prompts", "sessions", "messages", "session_mode
 	"gateway_routing", "gateway_hygiene_state", "delivery_obligations", "telegram_topic_modes", "telegram_topic_bindings",
 	"state_meta"}
 
-// salvageQueries caps the range queries that a partial salvage makes on one table.
+// salvageQueries caps range queries per table during partial salvage.
 const salvageQueries = 10000
 
-// copyRule changes how a rescue copies the rows of one table. Keep is a SQL test on the source row, true for a row to copy. A row that
-// Keep leaves out is counted as excluded when the new database makes its value again, and as refused with Reason when Lost is set,
-// because the new database can't hold it. Values gives the SQL expression over the source row that a column takes in place of its stored
-// value. Needs lists the columns without which the table can't be copied at all
+// copyRule configures per-table filtering, rejection reporting, column overrides, required columns, and conflict replacement.
 type copyRule struct {
 	Keep   string
 	Lost   bool
 	Reason string
 	Values map[string]string
 	Needs  []string
-	// Replace copies a row over a row of the same key that the new database already holds, where every other table keeps the row there
+	// Replace overwrites matching keys in the destination instead of ignoring conflicts.
 	Replace bool
-	// Made lists, for the report, the rows that the new database makes itself and that Keep leaves out
+	// Made lists state_meta keys omitted from copying because the destination regenerates them.
 	Made []string
 }
 
-// copyRules returns the rule of each table that is not copied as it is. at is the time of the rescue in whole seconds, which every epoch
-// the damaged database had not retired takes as its retirement. A whole number reads back as exactly the same value, so the rescue finds
-// the epochs it retired by that time
+// copyRules returns per-table copy rules; at is the recovery timestamp used to retire open runtime_epochs.
 func copyRules(at int64) map[string]copyRule {
 	return map[string]copyRule{
-		// The search indexes keep their progress markers and the file keeps its generation (remadeKeys in finalize.go), and the session
-		// list keeps its counter, all of which the new database makes again. A row without a key is copied, because no rule names it
+		// Skip search backfill markers, file generation, and list revision so the destination rebuilds them.
 		"state_meta": {Keep: `COALESCE(NOT (` + remadeKeys + ` OR key = '` + listRevisionKey + `'), 1)`, Replace: true,
 			Needs: []string{"key", "value"}, Made: []string{"fts_*", "db_file_generation", listRevisionKey}},
-		// The new database indexes the session that each routing entry names, and SQLite refuses an entry that is not JSON there
+		// Skip invalid JSON routing entries because idx_routing_session requires valid JSON.
 		"gateway_routing": {Keep: `COALESCE(json_valid(entry_json, 6), 0)`, Lost: true,
-			Reason: "the routing entry is not JSON, which the new database refuses"},
-		// No process writes under an epoch of the damaged database again
+			Reason: "routing entry is not valid JSON"},
+		// Retire all open epochs from the damaged database.
 		"runtime_epochs": {Values: map[string]string{"retired_at": `COALESCE("retired_at", ` + strconv.FormatInt(at, 10) + `)`}},
 	}
 }
 
-// refusedCodes are the SQLite result codes for an insert that fails for its own row alone, while the new database stays writable: an
-// error a function raised over the value (SQLITE_ERROR, such as text that an indexed JSON function can't read), a value too big
-// (SQLITE_TOOBIG), a constraint (SQLITE_CONSTRAINT) and a value of the wrong type for its column (SQLITE_MISMATCH, such as text for a
-// row id). Every other failure stops the rescue
+// refusedCodes lists SQLite primary result codes (ERROR, TOOBIG, CONSTRAINT, MISMATCH) indicating a row-level insert failure.
 var refusedCodes = []int{1, 18, 19, 20}
 
-// refusedRow reports whether the new database refused one row for the row itself
+// refusedRow reports whether err is a row-level insert failure.
 func refusedRow(err error) bool {
 	c, ok := code(err)
 	return ok && slices.Contains(refusedCodes, c&0xff)
 }
 
-// skipped records a range of row ids that a partial salvage could not read, and the error that stopped it.
+// skipped records a rowid range omitted during salvage and its error.
 type skipped struct {
 	Low   int64  `json:"low"`
 	High  int64  `json:"high"`
 	Error string `json:"error"`
 }
 
-// appendSkipped records the range of row ids as skipped for the reason. A range right after or right before the last range, with the
-// same reason, joins it, so the report lists one entry for a run of rows and not one for each row, in either order of the salvage
+// appendSkipped records a skipped rowid range, merging adjacent ranges with the same error.
 func appendSkipped(ranges []skipped, low, high int64, reason string) []skipped {
 	if n := len(ranges); n > 0 && ranges[n-1].Error == reason {
 		last := &ranges[n-1]
@@ -101,7 +89,7 @@ func appendSkipped(ranges []skipped, low, high int64, reason string) []skipped {
 	return append(ranges, skipped{Low: low, High: high, Error: reason})
 }
 
-// skippedSpan returns how many row ids the ranges cover together, held at the largest count when the sum is larger
+// skippedSpan returns the total rowid count covered by ranges, saturating at math.MaxUint64.
 func skippedSpan(ranges []skipped) uint64 {
 	var total uint64
 	for _, r := range ranges {
@@ -114,13 +102,12 @@ func skippedSpan(ranges []skipped) uint64 {
 	return total
 }
 
-// rowidMiddle returns the row id halfway from low to high, rounded down, with no overflow over the whole row id range
+// rowidMiddle returns the midpoint between low and high without integer overflow.
 func rowidMiddle(low, high int64) int64 {
 	return low + int64((uint64(high)-uint64(low))/2)
 }
 
-// salvageEdge is one search from the readable edge of a table out to its damaged edge: the edge, how many reads it took, whether a clean
-// read proved that no row lies past Bound, and the bound it found, the end of the row id range when no read proved one
+// salvageEdge records an outward probe from a readable edge toward a damaged edge.
 type salvageEdge struct {
 	Edge   string `json:"edge"`
 	Probes int    `json:"probes"`
@@ -128,9 +115,7 @@ type salvageEdge struct {
 	Bound  int64  `json:"bound"`
 }
 
-// salvageBounds is where a salvage finds the row ids of a table. Empty is a table that reads as having no rows, and Unavailable one where
-// no edge could be read at all. Aggregate names the edges that MIN and MAX of the row id gave when an ordered read of the edge failed,
-// and Fallback the edges that took the end of the row id range, each narrowed by its search in Probes
+// salvageBounds records the readable or bounded rowid range for a table.
 type salvageBounds struct {
 	Low         int64         `json:"low"`
 	High        int64         `json:"high"`
@@ -142,10 +127,8 @@ type salvageBounds struct {
 	Probes      []salvageEdge `json:"edge_probes,omitempty"`
 }
 
-// rowidBounds finds the lowest and the highest readable row id of the table without reading the whole table. An ordered read of one row
-// walks the table from its edge and fails on a damaged edge page, so an edge it can't read comes next from MIN and MAX of the row id,
-// which SQLite may answer from an index. An edge still unknown takes the end of the row id range, and a search outward from the readable
-// edge narrows it, so the salvage never spends its range queries on a range where no row can be
+// rowidBounds determines the lowest and highest readable rowids without scanning the full table,
+// falling back to MIN/MAX and outward galloping.
 func rowidBounds(ctx context.Context, in *sql.DB, table string) salvageBounds {
 	b := salvageBounds{Errors: []string{}, Fallback: []string{}}
 	var edges [2]*int64
@@ -210,10 +193,7 @@ func rowidBounds(ctx context.Context, in *sql.DB, table string) salvageBounds {
 	return b
 }
 
-// gallopEdge searches outward from the readable anchor for a bound past which the table has no row: toward higher row ids when high is
-// set, else toward lower ones. Each read asks for the first row past an offset that doubles every time. A clean answer of no row there
-// caps the bound, a row found moves the search on from that row, and a read that fails only widens the offset, so the search takes about
-// 64 reads at most. A search that reaches the end of the row id range keeps that end as its bound
+// gallopEdge probes outward from anchor using doubling offsets to bound where readable rows end.
 func gallopEdge(ctx context.Context, in *sql.DB, table string, high bool, anchor int64) salvageEdge {
 	query := `SELECT rowid FROM ` + sqlitex.Quote(table) + ` WHERE rowid > ? ORDER BY rowid ASC LIMIT 1`
 	probe := salvageEdge{Edge: "high", Bound: math.MaxInt64}
@@ -245,16 +225,14 @@ func gallopEdge(ctx context.Context, in *sql.DB, table string, high bool, anchor
 	return probe
 }
 
-// copiedRow is one source row read for a copy: its row id, its values in the order of the copied columns, and whether the table's rule
-// keeps it
+// copiedRow holds a scanned source rowid, column values, and keep-filter result.
 type copiedRow struct {
 	id     int64
 	values []any
 	keep   bool
 }
 
-// tableCopy copies the rows of one table from the source into the new database, one transaction for each chunk, and records what it did
-// in the table's report
+// tableCopy copies rows from source into destination in chunk transactions and updates report.
 type tableCopy struct {
 	ctx      context.Context
 	in, out  *sql.DB
@@ -264,18 +242,16 @@ type tableCopy struct {
 	report   *copyReport
 	progress sessions.Progress
 	told     time.Time
-	// The statements over the source: a range of row ids in order, one row by its row id. Each reads the row id, then the columns, then
-	// the rule's test
+	// Source queries returning (rowid, columns..., keep).
 	ranged, exact string
-	// The statement that writes one row into the new database
+	// Destination insert statement.
 	insert  string
 	columns int
-	// fromHigh takes the upper half of a failed range first. A salvage whose low edge is damaged starts at the end of the row id range,
-	// where every read lands on the damaged edge, so the rows next to the readable high edge are copied before the query limit runs out
+	// fromHigh descends from the upper half first when the low edge is damaged so readable tail rows copy before hitting salvageQueries.
 	fromHigh bool
 }
 
-// newTableCopy prepares the copy of the shared columns of the table under its rule
+// newTableCopy builds a tableCopy for the shared columns of table under rule.
 func newTableCopy(ctx context.Context, in, out *sql.DB, table string, columns []string, chunk int, rule copyRule, report *copyReport,
 	progress sessions.Progress) *tableCopy {
 	read := make([]string, len(columns))
@@ -303,7 +279,7 @@ func newTableCopy(ctx context.Context, in, out *sql.DB, table string, columns []
 		columns: len(columns)}
 }
 
-// scanRow reads the current source row
+// scanRow scans one source row into a copiedRow.
 func (c *tableCopy) scanRow(scan func(dest ...any) error) (copiedRow, error) {
 	row := copiedRow{values: make([]any, c.columns)}
 	var keep sql.NullBool
@@ -320,10 +296,8 @@ func (c *tableCopy) scanRow(scan func(dest ...any) error) (copiedRow, error) {
 	return row, nil
 }
 
-// stream copies the rows with row ids from low to high in order, chunk by chunk, each chunk in its own transaction. It returns the row id
-// of the last row it read and wrote, nil when it read none, and the read error that stopped it, nil when it read every row. The rows read
-// before a read error are written, because a failed step never takes back a row that SQLite already gave. The last error is a failure of
-// the new database or of the context, which stops the rescue
+// stream copies rows between low and high in chunk transactions, returning the last written rowid,
+// any source read error, and any fatal destination or context error.
 func (c *tableCopy) stream(low, high int64) (*int64, error, error) {
 	rows, err := c.in.QueryContext(c.ctx, c.ranged, low, high)
 	if err != nil {
@@ -366,8 +340,7 @@ func (c *tableCopy) stream(low, high int64) (*int64, error, error) {
 	}
 }
 
-// commit writes the rows in one transaction. A row the rule leaves out is counted, a row the new database refuses for itself is recorded
-// as a skipped row, and any other failure of the new database is returned
+// commit writes batch in a single transaction, recording excluded and rejected rows.
 func (c *tableCopy) commit(batch []copiedRow) error {
 	if len(batch) == 0 {
 		return nil
@@ -398,7 +371,7 @@ func (c *tableCopy) commit(batch []copiedRow) error {
 		switch {
 		case err != nil && refusedRow(err):
 			refused++
-			skips = appendSkipped(skips, row.id, row.id, "the new database refused the row: "+err.Error())
+			skips = appendSkipped(skips, row.id, row.id, "destination database refused the row: "+err.Error())
 		case err != nil:
 			return err
 		default:
@@ -406,7 +379,7 @@ func (c *tableCopy) commit(batch []copiedRow) error {
 				copied++
 			} else {
 				refused++
-				skips = appendSkipped(skips, row.id, row.id, "the new database refused the row, because it breaks a rule of its table")
+				skips = appendSkipped(skips, row.id, row.id, "destination database refused the row due to a table constraint")
 			}
 		}
 	}
@@ -421,14 +394,12 @@ func (c *tableCopy) commit(batch []copiedRow) error {
 	}
 	if time.Since(c.told) >= time.Second {
 		c.told = time.Now()
-		c.progress(fmt.Sprintf("  %s: %s rows so far", c.table, strs.Number(float64(c.report.CopiedRows))), sessions.ToneSaid)
+		c.progress(fmt.Sprintf("  %s: %s rows copied", c.table, strs.Number(float64(c.report.CopiedRows))), sessions.ToneSaid)
 	}
 	return nil
 }
 
-// copyExact reads the one row with the row id and writes it. A scan of a range of one row has to step past that row to end, and that
-// step fails when the next cell is damaged, so a read by the exact row id finds a row that such a scan loses. It reports false when the
-// read fails, true when it wrote the row or found no row there. The error is a failure of the new database or of the context
+// copyExact reads and commits a single row by exact rowid lookup to recover rows adjacent to damaged B-tree cells.
 func (c *tableCopy) copyExact(id int64) (bool, error) {
 	c.report.RangeQueries++
 	row, err := c.scanRow(c.in.QueryRowContext(c.ctx, c.exact, id).Scan)
@@ -450,16 +421,14 @@ func (c *tableCopy) copyExact(id int64) (bool, error) {
 	return true, nil
 }
 
-// copyRange copies the rows with row ids from low to high. On a read error it goes on after the last row it wrote, halves what is left
-// until one row id is left, and reads that one by its exact row id. After salvageQueries range queries it records what is left as
-// skipped. The error is a failure of the new database or of the context
+// copyRange copies rows between low and high, bisecting failed ranges down to exact lookups until salvageQueries is reached.
 func (c *tableCopy) copyRange(low, high int64) error {
 	if low > high {
 		return nil
 	}
 	if c.report.RangeQueries >= salvageQueries {
 		c.report.QueryLimit = true
-		c.report.Skipped = appendSkipped(c.report.Skipped, low, high, "the salvage reached its limit of "+strs.Number(salvageQueries)+" range queries")
+		c.report.Skipped = appendSkipped(c.report.Skipped, low, high, "salvage reached limit of "+strs.Number(salvageQueries)+" range queries")
 		return nil
 	}
 	c.report.RangeQueries++
@@ -494,10 +463,7 @@ func (c *tableCopy) copyRange(low, high int64) error {
 	return c.copyRange(half+1, high)
 }
 
-// copyReport is the copy result for one table: how it was copied, rows in the source, rows copied, rows the rescue left out because the
-// new database makes them again, the columns copied, the status, any error, the skipped row id ranges, and how many rows the new database
-// refused. A salvage also reports its range queries, the rows found by their exact row id, the row id bounds it found, how many row ids
-// the skipped ranges cover and whether it stopped at its query limit.
+// copyReport summarizes the copy outcome, counts, skipped rowid ranges, and bounds for one table.
 type copyReport struct {
 	Mode           string         `json:"mode"`
 	SourceRows     int64          `json:"source_rows"`
@@ -517,18 +483,14 @@ type copyReport struct {
 	MadeKeys       []string       `json:"excluded_keys,omitempty"`
 }
 
-// Modes of a table copy: every row in one pass, row id ranges that go around what can't be read, or rows rebuilt from the raw pages of a
-// table whose layout can't be read, which can't be counted against the damaged table
+// Table recovery copy modes.
 const (
 	straightCopy     = "copy"
 	rangeSalvage     = "rowid_range_salvage"
 	lostAndFoundMode = "lost_and_found_salvage"
 )
 
-// carriedLedger is what a rescue keeps of the ledgers beside their rows: the epochs it retired, the epochs whose started inputs and live
-// executions it settled the way a takeover settles them, and the highest number each numbered table had handed out, which the new
-// database keeps so that no epoch, input, message or note number is handed out twice. Error says what of the damaged file could not be
-// read for the numbers
+// carriedLedger records epochs retired or settled and sequence floors preserved during recovery.
 type carriedLedger struct {
 	Retired   []int64          `json:"retired_epochs"`
 	Settled   []int64          `json:"settled_epochs"`
@@ -536,9 +498,7 @@ type carriedLedger struct {
 	Error     string           `json:"sequence_error,omitempty"`
 }
 
-// copyCanonical copies the rows in every canonical table from source into a new database at output with the current schema, and commits
-// each chunk in its own transaction. A partial salvage copies around the row ranges that can't be read. A failure of the new database or
-// of the context stops the copy with an error; what the source can't give is recorded in the table's report
+// copyCanonical copies all canonical tables from source into a fresh database at output, using range salvage when partial is true.
 func (s *store) copyCanonical(ctx context.Context, source, output string, chunk int, partial bool, progress sessions.Progress) (map[string]*copyReport,
 	carriedLedger, error) {
 	if err := secure(output, true); err != nil {
@@ -572,8 +532,7 @@ func (s *store) copyCanonical(ctx context.Context, source, output string, chunk 
 	defer in.Close()
 	at := time.Now().Unix()
 	rules := copyRules(at)
-	// The session list counter only goes up, so a list that read the damaged database's counter reads the new database as changed. A
-	// counter that can't be read counts as 0, and the new database's own count stands
+	// Advance sessions_list_revision above the source value so list pollers observe the recovered database as updated.
 	var listed int64
 	in.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM state_meta WHERE key = ?`, listRevisionKey).Scan(&listed)
 	reports := map[string]*copyReport{}
@@ -597,15 +556,15 @@ func (s *store) copyCanonical(ctx context.Context, source, output string, chunk 
 	return reports, state, err
 }
 
-// toldCopy sends the line for a copied table to progress
+// toldCopy emits a progress summary line for a copied table.
 func toldCopy(table string, report *copyReport, progress sessions.Progress) {
 	switch {
 	case report.Status == "missing":
-		progress("  "+table+" is not in the damaged database.", sessions.ToneSaid)
+		progress("  "+table+" is missing from the damaged database.", sessions.ToneSaid)
 	case report.Status == "failed":
-		progress("  "+table+" could not be copied: "+strs.Sentence(report.Error), sessions.ToneWarn)
+		progress("  "+table+" copy failed: "+strs.Sentence(report.Error), sessions.ToneWarn)
 	case report.Uncounted:
-		progress(fmt.Sprintf("  %s: %s rows, while the rows in the damaged table could not be counted", table, strs.Number(float64(report.CopiedRows))),
+		progress(fmt.Sprintf("  %s: %s rows copied (source row count unavailable)", table, strs.Number(float64(report.CopiedRows))),
 			sessions.ToneWarn)
 	case report.Status == "partial":
 		progress(fmt.Sprintf("  %s: %s of %s rows. %s", table, strs.Number(float64(report.CopiedRows)), strs.Number(float64(report.SourceRows)),
@@ -616,9 +575,7 @@ func toldCopy(table string, report *copyReport, progress sessions.Progress) {
 	}
 }
 
-// copyTable copies one table under its rule: in one pass, or with partial set by row id ranges around what can't be read. The status is
-// missing for a table the source does not have, failed when nothing could be copied, partial when rows were lost, and complete when every
-// row was copied or left out to be made again. The error is a failure of the new database or of the context
+// copyTable copies one table according to rule, using range salvage when partial is true.
 func copyTable(ctx context.Context, in, out *sql.DB, table string, chunk int, partial bool, rule copyRule,
 	progress sessions.Progress) (*copyReport, error) {
 	report := &copyReport{Mode: straightCopy, Columns: []string{}, MadeKeys: rule.Made}
@@ -627,12 +584,12 @@ func copyTable(ctx context.Context, in, out *sql.DB, table string, chunk int, pa
 	}
 	rows, err := in.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
 	if err != nil {
-		report.Status, report.Error = "failed", "the columns of the damaged table could not be read: "+err.Error()
+		report.Status, report.Error = "failed", "failed to read columns from damaged table: "+err.Error()
 		return report, ctx.Err()
 	}
 	have, err := collect(rows)
 	if err != nil {
-		report.Status, report.Error = "failed", "the columns of the damaged table could not be read: "+err.Error()
+		report.Status, report.Error = "failed", "failed to read columns from damaged table: "+err.Error()
 		return report, ctx.Err()
 	}
 	if len(have) == 0 {
@@ -655,22 +612,22 @@ func copyTable(ctx context.Context, in, out *sql.DB, table string, chunk int, pa
 	for _, needed := range rule.Needs {
 		switch {
 		case !slices.Contains(have, needed):
-			report.Status, report.Error = "failed", fmt.Sprintf("the damaged table lacks the column %s, and has %s", needed, strings.Join(have, ", "))
+			report.Status, report.Error = "failed", fmt.Sprintf("damaged table is missing required column %s (has %s)", needed, strings.Join(have, ", "))
 			return report, nil
 		case !slices.Contains(want, needed):
-			report.Status, report.Error = "failed", "the new table lacks the column "+needed
+			report.Status, report.Error = "failed", "destination table is missing required column "+needed
 			return report, nil
 		}
 	}
 	if len(report.Columns) == 0 {
-		report.Status, report.Error = "failed", "the damaged table and the new table share no column"
+		report.Status, report.Error = "failed", "damaged and destination tables share no columns"
 		return report, nil
 	}
 	if err := in.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+sqlitex.Quote(table)).Scan(&report.SourceRows); err != nil {
 		report.SourceRows, report.Uncounted = 0, true
 	}
 	c := newTableCopy(ctx, in, out, table, report.Columns, chunk, rule, report, progress)
-	// Rows lost from a table that kept some are a partial copy, and a table that kept none failed
+	// Treat partial row loss as partial if any rows were copied, or failed otherwise.
 	lost := "failed"
 	if !partial {
 		_, readErr, err := c.stream(math.MinInt64, math.MaxInt64)
@@ -684,7 +641,7 @@ func copyTable(ctx context.Context, in, out *sql.DB, table string, chunk int, pa
 		case readErr != nil:
 			report.Status, report.Error = lost, readErr.Error()
 		case len(report.Skipped) > 0:
-			report.Status, report.Error = lost, strs.Count(int(report.Rejected), "row")+" refused by the new database"
+			report.Status, report.Error = lost, strs.Count(int(report.Rejected), "row")+" rejected by destination database"
 		case !report.Uncounted && report.CopiedRows+report.Excluded != report.SourceRows:
 			report.Status = "partial"
 			report.Error = fmt.Sprintf("copied %s of %s readable rows", strs.Number(float64(report.CopiedRows+report.Excluded)),
@@ -700,11 +657,11 @@ func copyTable(ctx context.Context, in, out *sql.DB, table string, chunk int, pa
 	}
 	report.Bounds = &bounds
 	if bounds.Unavailable {
-		report.Status, report.Error = "failed", "could not find a range of row ids to salvage: "+strings.Join(bounds.Errors, "; ")
+		report.Status, report.Error = "failed", "failed to determine rowid bounds for salvage: "+strings.Join(bounds.Errors, "; ")
 		return report, nil
 	}
 	c.fromHigh = slices.Contains(bounds.Fallback, "low") && !slices.Contains(bounds.Fallback, "high")
-	// A table that reads as empty has nothing to copy, and the count says whether rows were there all the same
+	// Skip range copy when bounds indicate an empty table.
 	if !bounds.Empty {
 		if err := c.copyRange(bounds.Low, bounds.High); err != nil {
 			return report, err
@@ -716,10 +673,10 @@ func copyTable(ctx context.Context, in, out *sql.DB, table string, chunk int, pa
 	}
 	switch {
 	case len(report.Skipped) > 0:
-		report.Status, report.Error = lost, strs.Count(len(report.Skipped), "row id range")+" skipped"
+		report.Status, report.Error = lost, strs.Count(len(report.Skipped), "rowid range")+" skipped"
 	case !report.Uncounted && report.CopiedRows+report.Excluded != report.SourceRows:
 		report.Status = "partial"
-		report.Error = fmt.Sprintf("copied %s and left out %s of %s rows", strs.Number(float64(report.CopiedRows)), strs.Number(float64(report.Excluded)),
+		report.Error = fmt.Sprintf("copied %s and excluded %s of %s rows", strs.Number(float64(report.CopiedRows)), strs.Number(float64(report.Excluded)),
 			strs.Number(float64(report.SourceRows)))
 	default:
 		report.Status = "complete"
@@ -727,10 +684,7 @@ func copyTable(ctx context.Context, in, out *sql.DB, table string, chunk int, pa
 	return report, nil
 }
 
-// retireRescued settles the ledgers of the new database the way a takeover settles a process that ended: every epoch the damaged
-// database had not retired is retired at the time of the rescue (copyRules), and every epoch that still owns a started input or a live
-// execution is settled, so the input becomes unknown and the execution unknown or terminal. No process owns an epoch of the damaged
-// database, so nothing it started can go on unseen, and a cut-off turn blocks its session until it is continued or discarded
+// retireRescued records retired epochs and settles in-flight admissions and worker executions as unknown or terminal.
 func retireRescued(ctx context.Context, out *sql.DB, at int64) (carriedLedger, error) {
 	state := carriedLedger{Retired: []int64{}, Settled: []int64{}}
 	tx, err := out.BeginTx(ctx, nil)
@@ -769,10 +723,7 @@ func retireRescued(ctx context.Context, out *sql.DB, at int64) (carriedLedger, e
 	return state, tx.Commit()
 }
 
-// carrySequences raises the number each numbered table of the new database hands out next to at least the number the damaged database
-// had reached, which can be above every copied row when rows were deleted or lost. It returns the numbers it carried, and what of the
-// damaged numbers could not be read, in which case the new database goes on from the highest copied row alone. The error is a failure of
-// the new database
+// carrySequences preserves sqlite_sequence floors from the source database so autoincrement IDs do not regress.
 func carrySequences(ctx context.Context, in, out *sql.DB) (map[string]int64, string, error) {
 	floors := map[string]int64{}
 	problem := ""
@@ -801,8 +752,7 @@ func carrySequences(ctx context.Context, in, out *sql.DB) (map[string]int64, str
 	return floors, problem, floorSequences(ctx, out, floors)
 }
 
-// floorSequences raises, in one transaction, the number each table of floors hands out next in the new database to at least the number
-// floors gives it. The error is a failure of the new database
+// floorSequences updates sqlite_sequence in out to at least each value in floors.
 func floorSequences(ctx context.Context, out *sql.DB, floors map[string]int64) error {
 	tx, err := out.BeginTx(ctx, nil)
 	if err != nil {

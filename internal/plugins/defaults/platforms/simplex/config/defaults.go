@@ -8,8 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access SimpleX has: groups whose members hold roles and can name the profile, and people known by the number the program
-// gives each contact, as SimpleX itself gives nobody an id
+// Shape defines SimpleX Chat access capabilities.
 var Shape = access.Shape{Env: "SIMPLEX", Groups: true, Mentions: true, Roles: true, ID: "a contact number from simplex-chat"}
 
 func Register(cfg *config.Config) {

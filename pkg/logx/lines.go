@@ -7,22 +7,20 @@ import (
 	"sync"
 )
 
-// Most bytes of a line held while its end has not come, past which what came is written as a line of its own
+// lineMost is the maximum buffered line length before flushing a partial line.
 const lineMost = 64 << 10
 
-// What a program writes to its standard output or error, written on as whole lines, each put through rewrite: a secret is masked whole
-// rather than in the halves two writes split it into, and the lines of several programs writing one log never mix. A failure to write on
-// is never the program's: the file keeps why it failed
+// LineWriter splits output into complete lines, applies rewrite to each line, and forwards to next without propagating write errors.
 type LineWriter struct {
 	next    io.Writer
 	rewrite func(line string) string
 
 	mu sync.Mutex
-	// What came after the last line break
+	// Trailing bytes after the last newline.
 	rest []byte
 }
 
-// Writer of the lines a program writes to next, each through rewrite, which gets a line without its line break and may return several
+// Lines returns a LineWriter that transforms each line with rewrite before writing to next.
 func Lines(next io.Writer, rewrite func(line string) string) *LineWriter {
 	return &LineWriter{next: next, rewrite: rewrite}
 }
@@ -52,13 +50,13 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Puts one line through rewrite into out, with its line break
+// line transforms a single line via rewrite and writes it with a trailing newline to out.
 func (w *LineWriter) line(out *bytes.Buffer, line []byte) {
 	out.WriteString(strings.TrimSuffix(w.rewrite(strings.TrimSuffix(string(line), "\r")), "\n"))
 	out.WriteByte('\n')
 }
 
-// Writes what came after the last line break as a line of its own
+// Flush writes any remaining buffered bytes as a line.
 func (w *LineWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -71,7 +69,7 @@ func (w *LineWriter) Flush() {
 	w.next.Write(out.Bytes())
 }
 
-// Writes what is left as a line, and closes next when it closes
+// Close flushes remaining bytes and closes next if it implements io.Closer.
 func (w *LineWriter) Close() error {
 	w.Flush()
 	if closer, ok := w.next.(io.Closer); ok {

@@ -10,17 +10,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// invalidParams fails the test unless err is an invalid_params refusal for the field
+// invalidParams fails the test unless err is an invalid_params refusal for field.
 func invalidParams(t *testing.T, err error, field, label string) {
 	t.Helper()
 	refusal, ok := fault.Refused(err)
 	if !ok || refusal.Reason != fault.ReasonInvalidParams || refusal.Field != field {
-		t.Errorf("%s: got %v, want an invalid_params refusal for %s", label, err, field)
+		t.Errorf("%s: got %v, want invalid_params refusal for %s", label, err, field)
 	}
 }
 
-// A cursor token is the base64url text without padding of ["m1",position,durable,view,tag], and its tag is the first 32 hex characters
-// of the SHA-256 hash of the lineage root
+// TestCursorToken verifies unpadded base64url cursor encoding, decoding, and SHA-256 lineage tag truncation.
 func TestCursorToken(t *testing.T) {
 	root := "session-root"
 	sum := sha256.Sum256([]byte(root))
@@ -35,35 +34,35 @@ func TestCursorToken(t *testing.T) {
 	}
 	decoded, err := DecodeCursor(want)
 	if err != nil || decoded != cursor {
-		t.Fatalf("DecodeCursor gave %+v, %v; want %+v", decoded, err, cursor)
+		t.Fatalf("DecodeCursor(%q) = %+v, %v; want %+v", want, decoded, err, cursor)
 	}
 	padded := base64.URLEncoding.EncodeToString([]byte(`["m1",7,3,"display","` + tag + `"]`))
 	if decoded, err := DecodeCursor(padded); err != nil || decoded != cursor {
-		t.Errorf("a padded token gave %+v, %v; want %+v", decoded, err, cursor)
+		t.Errorf("DecodeCursor(padded) = %+v, %v; want %+v", decoded, err, cursor)
 	}
 }
 
-// A cursor of a very long session id stays short and still names its lineage, and a cursor of another lineage does not
+// TestCursorLineage verifies that cursors for long session IDs stay within cursorChars and match only their own lineage.
 func TestCursorLineage(t *testing.T) {
 	root := strings.Repeat("a-long-session-id-", 200)
 	cursor := CursorFor(1<<62, 1<<62, All, root)
 	token := cursor.Encode()
 	if len(token) > 512 {
-		t.Fatalf("the token has %d characters, more than the 512 a read accepts", len(token))
+		t.Fatalf("token length = %d, exceeds maximum 512", len(token))
 	}
 	decoded, err := DecodeCursor(token)
 	if err != nil || decoded != cursor {
-		t.Fatalf("DecodeCursor gave %+v, %v; want %+v", decoded, err, cursor)
+		t.Fatalf("DecodeCursor = %+v, %v; want %+v", decoded, err, cursor)
 	}
 	if !decoded.Of([]string{"other", root}) {
-		t.Error("the cursor does not name the lineage of its root")
+		t.Error("cursor did not match its own lineage")
 	}
 	if decoded.Of([]string{"other", root + "x"}) || decoded.Of(nil) {
-		t.Error("the cursor names a lineage it was not made for")
+		t.Error("cursor matched an unrelated lineage")
 	}
 }
 
-// Every token the store did not give out fails with the same invalid_params refusal
+// TestDecodeCursorRefuses verifies that malformed or invalid cursor tokens fail with invalid_params.
 func TestDecodeCursorRefuses(t *testing.T) {
 	tag := LineageTag("s")
 	encoded := func(json string) string { return base64.RawURLEncoding.EncodeToString([]byte(json)) }
@@ -93,11 +92,11 @@ func TestDecodeCursorRefuses(t *testing.T) {
 	}
 	spaced := encoded(`[ "m1" , 1 , 2 , "active" , "` + tag + `" ]`)
 	if cursor, err := DecodeCursor(spaced); err != nil || cursor != (Cursor{Position: 1, Durable: 2, View: Model, Tag: tag}) {
-		t.Errorf("a token with JSON spaces gave %+v, %v", cursor, err)
+		t.Errorf("DecodeCursor(spaced) = %+v, %v", cursor, err)
 	}
 }
 
-// The parts of a read that do not go together are refused with the part named, and the reads that do go together pass
+// TestReadCheck verifies Read.Check rejects incompatible parameters and accepts valid combinations.
 func TestReadCheck(t *testing.T) {
 	limit := 10
 	cursor := CursorFor(5, 5, Display, "s")
@@ -115,7 +114,7 @@ func TestReadCheck(t *testing.T) {
 		"a cursor without latest":   {Read{View: Display, Before: &cursor}, "before"},
 		"a cursor of another view":  {Read{View: All, Latest: true, Before: &cursor}, "before"},
 		"a cursor after a message":  {Read{After: 3, Before: &active}, "before"},
-		"a cursor that is not one":  {Read{View: Display, Latest: true, Before: &bad}, "before"},
+		"invalid cursor":            {Read{View: Display, Latest: true, Before: &bad}, "before"},
 		"a zero preview length":     {Read{Previews: &Previews{}}, "tool_preview_chars"},
 		"a negative preview length": {Read{Previews: &Previews{Chars: -1}}, "tool_preview_chars"},
 	} {
@@ -133,7 +132,7 @@ func TestReadCheck(t *testing.T) {
 	}
 }
 
-// The view words are the ones clients send, and a word that names no view is not one
+// TestViewWords verifies View.Word and ViewOf round-tripping and invalid input handling.
 func TestViewWords(t *testing.T) {
 	for view, word := range map[View]string{Model: "active", Display: "display", All: "all"} {
 		if got := view.Word(); got != word {
@@ -144,9 +143,9 @@ func TestViewWords(t *testing.T) {
 		}
 	}
 	if _, ok := ViewOf("shown"); ok {
-		t.Error("ViewOf found a view for a word that names none")
+		t.Error("ViewOf accepted unknown view name")
 	}
 	if word := View(9).Word(); word != "" {
-		t.Errorf("a value that is not a view has the word %q", word)
+		t.Errorf("invalid View.Word() = %q, want empty", word)
 	}
 }

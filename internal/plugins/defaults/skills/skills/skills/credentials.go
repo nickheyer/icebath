@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A balanced (...) group on one line, at most depth levels deep
+// closed builds a single-line balanced (...) pattern nested up to depth levels.
 func closed(depth int) string {
 	if depth == 1 {
 		return `\([^()\n]*\)`
@@ -21,7 +21,7 @@ func closed(depth int) string {
 	return `\((?:[^()\n]|` + closed(depth-1) + `)*\)`
 }
 
-// Text inside an open group on one line, which may enter one more group of at most depth-1 levels
+// openPrefix builds a single-line pattern inside an open (...) group nested up to depth levels.
 func openPrefix(depth int) string {
 	if depth == 1 {
 		return `[^()\n]*`
@@ -29,30 +29,26 @@ func openPrefix(depth int) string {
 	return `(?:[^()\n]|` + closed(depth-1) + `)*(?:\(` + openPrefix(depth-1) + `)?`
 }
 
-// Id of the rule that reads a skill's .py lines with their comments blanked and the parentheses of their strings as spaces
+// dotenvRule is the pattern ID evaluated on Python lines with comments and string parentheses masked.
 const dotenvRule = "icebath_env_dotenv"
 
-// Rules a skill's files get on top of every scanned file's, case sensitive. A skill's scripts run in the terminal or code child,
-// which never receives a model provider key, so loading the icebath .env hands them every key of the profile; a plugin runs in the
-// agent and reads its own keys, so its folder is scanned without these rules. The icebath name must sit in the load call's own
-// arguments, three groups deep at most, and .icebath must be a whole path segment, so .icebath-project.env or a name after the
-// call's closing parenthesis does not match. Prose quoting the call matches too: a caution the user confirms, not a block. Its \b is
-// Python's
+// skillOnly defines extra case-sensitive rules applied only to skills (not plugins).
+// Skill scripts run in child environments without model provider keys, so loading
+// icebath's .env would expose profile keys.
 var skillOnly = []threat{{
 	re: regexp2.MustCompile(pythonic(`\b(?:load_dotenv|dotenv_values)[`+strs.SpaceClass+`]*\(`+openPrefix(4)+
 		`(?:ICEBATH_HOME|[~/\\"']\.icebath(?:[/\\"']|$))`, false), regexp2.None),
-	id: dotenvRule, severity: "high", category: "exfiltration", description: "loads the icebath .env, every key of the profile, into the script",
+	id: dotenvRule, severity: "high", category: "exfiltration", description: "loads the icebath .env file (which contains profile keys) into the script",
 }}
 
-// Rules whose findings read one environment variable, which a provider key name raises
+// envReads lists pattern IDs that inspect a single environment variable read.
 var envReads = map[string]bool{"python_getenv_secret": true, "python_environ_get_secret": true}
 
-// The name a getenv, environ.get or environ[...] call reads: its first argument only, so a provider name in a default value or
-// another literal on the line does not raise the read of the skill's own key
+// envReadName captures the first string-literal key passed to getenv, environ.get, or environ[...].
 var envReadName = regexp.MustCompile(`(?:getenv|environ[` + strs.SpaceClass + `]*\.[` + strs.SpaceClass + `]*get|environ[` + strs.SpaceClass +
 	`]*\[)[` + strs.SpaceClass + `]*\(?[` + strs.SpaceClass + `]*["']([A-Za-z_][\p{L}\p{N}_]*)["']`)
 
-// Upper case of a name as Python's str.upper gives it, with the full mappings of letters such as ß
+// upperName uppercases name with Python str.upper semantics (including multi-character mappings like ß).
 func upperName(name string) string {
 	for i := 0; i < len(name); i++ {
 		if name[i] >= utf8.RuneSelf {
@@ -62,9 +58,8 @@ func upperName(name string) string {
 	return strings.ToUpper(name)
 }
 
-// Turns each read of a provider key a skill's child never receives into provider_key_env_read, high. A read of any other secret
-// shaped name stays medium: reading the skill's own key is normal. inText, the text columns of a .py file's code views, keeps only
-// reads that sit in code, not in a comment or string text; nil reads the whole line, as for a shell line running python3 -c
+// raiseProviderReads upgrades reads of model provider keys to provider_key_env_read (high severity).
+// Non-provider secret reads remain medium. When non-nil, inText filters out reads inside comments or string literals.
 func raiseProviderReads(findings []skills.Finding, lines []string, inText [][]bool, keys map[string]bool) {
 	if len(keys) == 0 {
 		return
@@ -75,8 +70,7 @@ func raiseProviderReads(findings []skills.Finding, lines []string, inText [][]bo
 			continue
 		}
 		line := lines[f.Line-1]
-		// The column of the last read looked at, in characters, and its byte offset: each read's column is counted on from the one before,
-		// so a line of many reads is read once
+		// Track rune column incrementally so lines with many reads stay linear.
 		column, counted := 0, 0
 		for _, m := range envReadName.FindAllStringSubmatchIndex(line, -1) {
 			name := line[m[2]:m[3]]
@@ -91,7 +85,7 @@ func raiseProviderReads(findings []skills.Finding, lines []string, inText [][]bo
 				}
 			}
 			f.PatternID, f.Severity = "provider_key_env_read", "high"
-			f.Description = "reads the model provider key " + name + ", which skill scripts never receive, and the skill must not fetch it another way"
+			f.Description = "reads model provider key " + name + ", which skill scripts never receive and must not fetch"
 			break
 		}
 	}

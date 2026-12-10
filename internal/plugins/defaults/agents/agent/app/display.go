@@ -35,44 +35,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// displaying is how this terminal's windows show their transcripts and their facts by the Session display settings, and the detail level
-// that /detail --session gave a single window.
+// displaying stores terminal-wide transcript and status display settings.
 type displaying struct {
 	timestamps bool
 	density    string
 	detail     string
 	progress   string
-	// Where the status line sits, and the facts it says
+	// Status bar placement and visible fact fields.
 	at     string
 	fields []string
-	// ticks counts the changes to the Status line settings and identifies the session clock that is still wanted. clocking is that count plus
-	// one while its clock runs, and 0 while no clock runs. Each window keeps the time it showed last
+	// Settings change counter and active clock generation (clocking == ticks+1 when running).
 	ticks, clocking int
-	// battery reports whether the status line shows the battery. power is this computer's battery as last read off the UI loop, powered
-	// reports whether the computer has a battery, and polls counts the readings started, so only the latest reading is applied
+	// Battery indicator state and polling counter.
 	battery bool
 	power   proc.Battery
 	powered bool
 	polls   int
-	// How every part folds and each on its own, whether reasoning shows whole, and the strftime format of the times
+	// Part folding, full reasoning toggle, and strftime timestamp format.
 	folds    string
 	sections map[string]string
 	full     bool
 	format   string
-	// titled reports whether the terminal title and tab follow the front session. stated reports whether icebath tells the terminal when that
-	// session works or waits on the user
+	// Terminal window title and status reporting flags.
 	titled, stated bool
 }
 
-// displayLook has the display settings that change how every transcript part is drawn, besides the width and the look: the times beside
-// messages and their format, the room between parts, the tool lines and whether reasoning shows in full
+// displayLook caches transcript-affecting display options for redraw comparisons.
 type displayLook struct {
 	timestamps, full          bool
 	density, progress, format string
 }
 
-// fold returns how a transcript part starts in the window: the fold set for that part, otherwise the fold set for every part, otherwise the
-// fold that the detail level gives, from the window's own level when set and the terminal level otherwise
+// fold returns the initial fold state for a transcript part.
 func (c *chat) fold(part string) string {
 	if set := c.desk.display.sections[part]; set != "" {
 		return set
@@ -96,14 +90,13 @@ func (c *chat) fold(part string) string {
 	return display.FoldFolded
 }
 
-// refolded folds the calls and subagents in the window the way their parts start, and draws them again
+// refolded resets tool and subagent folds to their defaults and triggers a redraw.
 func (c *chat) refolded() {
 	c.expanded = c.fold(agentconfig.PartTools) == display.FoldOpen
 	c.refold(":call", ":result", "spawn")
 }
 
-// reasoned adds the rows of reasoning open in the transcript, laid out from the block's mark column: its first rows and a fold for the
-// rest right under them unless Whole reasoning is on, and all of them once that fold opens.
+// reasoned renders reasoning lines, collapsing long blocks unless full reasoning is enabled.
 func (d *drawer) reasoned(id string, lines []string) {
 	c := d.c
 	if c.desk.display.full || len(lines) <= preview {
@@ -120,17 +113,16 @@ func (d *drawer) reasoned(id string, lines []string) {
 	d.foldText(strconv.Itoa(len(lines)-preview)+" more lines", more, false)
 }
 
-// batteryEvery is the interval between battery reads while the status line shows the battery, the same interval that alpha uses
+// batteryEvery is the polling interval for battery status when enabled.
 const batteryEvery = 30 * time.Second
 
-// displayed returns how the window draws its transcript parts under the Session display settings and the window's own detail level
+// displayed returns the current displayLook for this window.
 func (c *chat) displayed() displayLook {
 	return displayLook{timestamps: c.desk.display.timestamps, density: c.desk.display.density, progress: c.toolLines(),
 		full: c.desk.display.full, format: c.desk.display.format}
 }
 
-// toolLines returns which tool calls get a line in the window: none while the tool calls are hidden, otherwise the tool lines that the
-// detail level sets when the level is a preset, otherwise the Tool lines setting. The window's own detail level wins over the terminal level
+// toolLines returns the effective tool progress mode for this window.
 func (c *chat) toolLines() string {
 	if c.fold(agentconfig.PartTools) == display.FoldHidden {
 		return display.ProgressOff
@@ -145,10 +137,10 @@ func (c *chat) toolLines() string {
 	return cmp.Or(c.desk.display.progress, display.ProgressAll)
 }
 
-// verbose reports whether every call and result in the window shows open, with its input and output
+// verbose reports whether tool calls render expanded with input and output.
 func (c *chat) verbose() bool { return c.toolLines() == display.ProgressVerbose }
 
-// Whether a call gets a line: none with the tool lines off, one only where the tool changes from the call before it with them at new
+// shows reports whether tool call k in entry e should render a line.
 func (d *drawer) shows(e *entry, k int) bool {
 	switch d.c.toolLines() {
 	case display.ProgressOff:
@@ -160,16 +152,15 @@ func (d *drawer) shows(e *entry, k int) bool {
 	return true
 }
 
-// roomy reports whether space.Gap rows go between the blocks inside a part, which only the comfortable density puts there.
+// roomy reports whether comfortable spacing separates blocks inside a part.
 func (d *drawer) roomy() bool {
 	return cmp.Or(d.c.desk.display.density, display.DensityComfortable) == display.DensityComfortable
 }
 
-// spaced reports whether space.Gap rows go between the parts of the transcript, which every density but the dense one puts there.
+// spaced reports whether spacing separates transcript parts.
 func (c *chat) spaced() bool { return c.desk.display.density != display.DensityDense }
 
-// stamp puts the message's send time on its own row at space.Lead right over the part's first row while the timestamps show, so the
-// message's rows keep their columns. The time labels the message, so it sits directly over the message.
+// stamp prepends a formatted timestamp row above user and assistant messages when enabled.
 func (d *drawer) stamp(i int) {
 	message := d.c.log.entries[i].message
 	role := message.GetRole()
@@ -192,8 +183,7 @@ func (d *drawer) stamp(i int) {
 	}
 }
 
-// detailed applies a detail level, the terminal level or the window's own level, to how the window folds reasoning and calls. A custom level
-// changes nothing
+// detailed applies a preset detail level to reasoning and tool fold states.
 func (c *chat) detailed(level string) {
 	preset, ok := display.Preset(level)
 	if !ok {
@@ -204,7 +194,7 @@ func (c *chat) detailed(level string) {
 	c.refolded()
 }
 
-// adopt gives a new window the terminal detail level and the folds for its parts
+// adopt initializes a new window with the terminal's detail level and fold settings.
 func (d *desk) adopt(c *chat) {
 	if preset, ok := display.Preset(d.display.detail); ok {
 		c.thinking = preset.Reasoning
@@ -212,8 +202,7 @@ func (d *desk) adopt(c *chat) {
 	c.expanded = c.fold(agentconfig.PartTools) == display.FoldOpen
 }
 
-// displayFollows returns the handlers for the Session display settings. Each handler records the new value and redraws what the change
-// affects. A new detail level refolds every window without its own level, and the battery is read periodically while the status line shows it
+// displayFollows returns setting-change handlers for Session display options.
 func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 	word := func(value string) string {
 		var text string
@@ -242,7 +231,7 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 		agentconfig.StatusBar: func(kit *tui.Kit, value string) tea.Cmd {
 			d.display.at = cmp.Or(word(value), display.StatusBottom)
 			d.display.ticks++
-			// The facts move between the bar and the windows, so the bar and every window are drawn again
+			// Move facts between the top bar and windows, triggering redraws.
 			d.at(kit).restatus()
 			cmds := []tea.Cmd{d.clock(d.display.ticks)}
 			for _, c := range d.chats {
@@ -292,7 +281,7 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 		agentconfig.Battery: func(kit *tui.Kit, value string) tea.Cmd {
 			d.display.battery = app.On(value)
 			d.display.polls++
-			// A battery turned off leaves the facts at once. One turned on joins them once it is read
+			// Clear battery facts immediately when disabled. Poll asynchronously when enabled.
 			if !d.display.battery {
 				return d.at(kit).refacted()
 			}
@@ -301,8 +290,7 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 	}
 }
 
-// readBattery reads the battery off the UI loop while the status line shows it, then again every batteryEvery. A reading from an earlier
-// switch-on changes nothing
+// readBattery polls battery status off the UI thread on batteryEvery intervals.
 func (d *desk) readBattery(poll int) tea.Cmd {
 	if !d.display.battery || poll != d.display.polls {
 		return nil
@@ -324,8 +312,7 @@ func (d *desk) readBattery(poll int) tea.Cmd {
 	})
 }
 
-// refacted redraws the places that show the facts after a fact changed outside a window message: the bar while Status line puts the facts
-// there, and each window's edge, content or panel (factsChanged).
+// refacted redraws the top bar and affected windows after a fact changes.
 func (d *desk) refacted() tea.Cmd {
 	if d.display.at == display.StatusTop {
 		d.restatus()
@@ -337,8 +324,7 @@ func (d *desk) refacted() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// factsChanged redraws a window's facts after one of them changed. While the facts or the open panel show in the window's content, the
-// window is drawn again. Otherwise only the frame is drawn again: the window manager paints the top edge from Line and keeps the content.
+// factsChanged redraws a window's content or frame when its facts update.
 func (c *chat) factsChanged() tea.Cmd {
 	if c.panel != nil || c.factsIn() {
 		return c.kit.WM.Touch(c)
@@ -349,8 +335,7 @@ func (c *chat) factsChanged() tea.Cmd {
 	return nil
 }
 
-// batteryText returns the battery text for the status line: alpha's mark for a plugged-in or unplugged computer, the charge, and the
-// category for a low charge, which the bar dial also shows in its colour. It returns an empty string when the battery is off or missing
+// batteryText formats the battery icon, charge percentage, and low-charge label for the status line.
 func (d *desk) batteryText() string {
 	if !d.display.battery || !d.display.powered {
 		return ""
@@ -370,8 +355,7 @@ func (d *desk) batteryText() string {
 	return text
 }
 
-// batteryStyle returns the battery dial colour for alpha's battery category: good as good, warn as hot, bad and critical as bad, and an
-// unknown charge as dim
+// batteryStyle returns the status bar segment style for the current battery state.
 func (d *desk) batteryStyle() wm.SegmentStyle {
 	switch d.display.power.Category() {
 	case proc.BatteryGood:
@@ -384,11 +368,10 @@ func (d *desk) batteryStyle() wm.SegmentStyle {
 	return wm.Dim
 }
 
-// The battery in a sentence, as /battery status says it: its charge, whether the computer runs on it, charges or is plugged in, how long
-// it lasts and whether the system saves power
+// batteryWords formats a sentence describing the current battery status for /battery status.
 func batteryWords(b proc.Battery, has bool) string {
 	if !has {
-		return "This computer has no battery icebath can read."
+		return "No readable battery detected."
 	}
 	charge := ""
 	if b.Percent >= 0 {
@@ -397,33 +380,30 @@ func batteryWords(b proc.Battery, has bool) string {
 	var said string
 	switch {
 	case b.Draining && b.Left > 0:
-		said = "The computer runs on its battery" + charge + ", " + strs.Rounded(b.Left) + " left."
+		said = "On battery" + charge + ", " + strs.Rounded(b.Left) + " remaining."
 	case b.Draining:
-		said = "The computer runs on its battery" + charge + "."
+		said = "On battery" + charge + "."
 	case b.Charging:
-		said = "The computer is plugged in and charging" + charge + "."
+		said = "Plugged in and charging" + charge + "."
 	case b.Plugged:
-		said = "The computer is plugged in" + charge + "."
+		said = "Plugged in" + charge + "."
 	case charge != "":
-		said = "The battery is" + charge + "."
+		said = "Battery" + charge + "."
 	default:
-		said = "The system does not tell the battery's charge."
+		said = "Battery charge unknown."
 	}
 	if b.Saver {
-		said += " The system saves power."
+		said += " Power saver mode active."
 	}
 	return said
 }
 
-// maskedTitle returns the session title as the terminal and its notifications show it: the values the session's profile holds and any
-// text that looks like a secret masked whatever the profile says. The terminal's current profile stands in for the session's before the
-// session exists, and the values of every profile are masked where neither is known
+// maskedTitle returns the session title with profile secrets redacted.
 func (c *chat) maskedTitle() string {
 	return redact.Text(cmp.Or(c.on(), c.desk.here), c.Title(), redact.Mode{Force: true})
 }
 
-// terminalTitle returns the terminal tab title while the session is the front session: ⚠ while it waits on the user, ⏳ while it works and
-// ◇ otherwise, then the masked session title cut to forty columns, the model, and the project name only
+// terminalTitle formats the terminal window title with status icon, masked title, model, and project.
 func (c *chat) terminalTitle() string {
 	mark := "◇"
 	switch {
@@ -432,13 +412,12 @@ func (c *chat) terminalTitle() string {
 	case c.log.busy:
 		mark = "⏳"
 	}
-	// The model and the project come with the session's state, so they go through safeLine like the title (nameWith)
+	// Sanitize model and project strings from session state.
 	state := c.log.state
 	return tty.Title(mark, c.maskedTitle(), safeLine(state.GetModel()), safeLine(state.GetProject()))
 }
 
-// terminal sets the terminal tab title from the front session and reports the session activity to the terminal, following the Terminal
-// title and Terminal status settings. It runs each time the front session, its title or its activity changes, and when those settings change
+// terminal updates the terminal window title and status indicator from the front session.
 func (d *desk) terminal() {
 	if d.kit == nil {
 		return
@@ -454,9 +433,7 @@ func (d *desk) terminal() {
 	d.restate()
 }
 
-// restate reports the front session activity to the terminal through the Program Status Protocol while Terminal status is on: blocked on
-// the user for an approval or for answers, working while it replies, and idle otherwise. While there is no front session or the setting is
-// off, it clears the earlier status
+// restate reports the front session state via the Program Status Protocol.
 func (d *desk) restate() {
 	c := d.front
 	if !d.display.stated || c == nil {
@@ -475,15 +452,14 @@ func (d *desk) restate() {
 	d.kit.WM.SetStatus(&status)
 }
 
-// fact is one status line fact: the field name that Status facts uses for it, its words, and its dial colour on the bar. A zero style means
-// dim. about has the words the facts panel adds after the fact, empty for none
+// fact represents a status line item with its field name, text, style, and detail description.
 type fact struct {
 	field, text string
 	style       wm.SegmentStyle
 	about       string
 }
 
-// says reports whether Status facts names any of the facts.
+// says reports whether any of fields is enabled in Status facts.
 func (d *desk) says(fields ...string) bool {
 	for _, field := range fields {
 		if slices.Contains(d.display.fields, field) {
@@ -493,11 +469,7 @@ func (d *desk) says(fields ...string) bool {
 	return false
 }
 
-// facts returns the session facts that Status facts lists, most important first: the profile, the model with its provider, the account
-// where the provider has more than one account, the context used, the cost, the conversation time, the effort, the speed, the mixture,
-// skipped approvals, the project, the summaries, the cache hit share with the prompt cache's state, the latency and writing speed for the
-// last finished reply, the background tasks, the stashed messages and the battery. It builds them again only after one of their inputs
-// changed
+// facts builds and caches the ordered list of status facts for this session.
 func (c *chat) facts() []fact {
 	d := c.desk
 	now := time.Now()
@@ -509,8 +481,7 @@ func (c *chat) facts() []fact {
 	}
 	state := c.log.state
 	var out []fact
-	// A fact can quote the model, the provider, the account, the mixture or the project from the session's state, so every fact goes
-	// through safeLine, and so do the words the facts panel adds after it
+	// Sanitize session-derived fact text and detail descriptions.
 	explained := func(field, text, about string, style wm.SegmentStyle) {
 		if text = safeLine(text); text != "" && d.says(field) {
 			out = append(out, fact{field: field, text: text, style: style, about: safeLine(about)})
@@ -521,8 +492,7 @@ func (c *chat) facts() []fact {
 	if key.profile != "" && key.profile != d.here {
 		add(agentconfig.FieldProfile, "@"+key.profile)
 	}
-	// The model and its provider, then what runs it in its place (a fallback, a mixture, voice), " for this reply" while a pick for one reply
-	// runs, and the model a pick for the next reply waits with
+	// Format model, provider, routing source, and one-shot overrides.
 	model := strings.Join(slices.DeleteFunc([]string{servedModel(state), cmp.Or(state.GetProviderTitle(), state.GetProvider()),
 		state.GetRouteFrom()}, func(part string) bool { return part == "" }), " · ")
 	if model != "" && state.GetModelFrom() == "once" {
@@ -539,8 +509,7 @@ func (c *chat) facts() []fact {
 			styled(agentconfig.FieldAccount, "account "+account, wm.Cool)
 		}
 	}
-	// The context shows as a share and in tokens, or only one of the two when Status facts lists only that field (alpha's context,
-	// context_pct and context_detail)
+	// Render context usage as percentage, token counts, or both according to Status facts.
 	share := d.says(agentconfig.FieldContext, agentconfig.FieldContextShare)
 	tokens := d.says(agentconfig.FieldContext, agentconfig.FieldContextTokens)
 	if text, style := contextDial(state, share, tokens); text != "" {
@@ -550,7 +519,7 @@ func (c *chat) facts() []fact {
 		add(agentconfig.FieldCost, money(cost))
 	}
 	add(agentconfig.FieldDuration, key.clock)
-	// The effort, and that it is the model's own where Reasoning by model gives it
+	// Format reasoning effort and indicate model-specific overrides.
 	forModel := ""
 	if state.GetEffortFrom() == "model" {
 		forModel = " for this model"
@@ -562,7 +531,7 @@ func (c *chat) facts() []fact {
 	default:
 		add(agentconfig.FieldEffort, strings.ToLower(effortTitle(effort))+forModel)
 	}
-	// The speed its requests ask for: fast or ultrafast with each, automatic speed fast while its window is open, first reply speed the same
+	// Format response speed tier and active fast windows.
 	switch speed := state.GetSpeed(); {
 	case speed == provider.SpeedAuto && key.fast:
 		add(agentconfig.FieldSpeed, "auto fast")
@@ -592,8 +561,7 @@ func (c *chat) facts() []fact {
 		}
 		styled(agentconfig.FieldCompressions, "summarized "+times(int(n)), style)
 	}
-	// The prompt cache's state follows the cache hit in the hit's colour, and stands alone in its own colour before the first hit: live and
-	// the time left in good, cold in hot
+	// Style prompt cache status according to hit rate and cache warmth.
 	cache := state.GetPromptCache()
 	switch hit := state.GetCacheHit(); {
 	case hit > 0:
@@ -616,7 +584,7 @@ func (c *chat) facts() []fact {
 		}
 		explained(agentconfig.FieldCacheHit, "cache "+key.cache, cacheAbout(cache, true), style)
 	}
-	// The last finished reply sets the pace, which stays through the next reply
+	// Show latency and token rate from the last completed reply.
 	if c.log.latency > 0 {
 		add(agentconfig.FieldLatency, strconv.FormatFloat(c.log.latency, 'f', 1, 64)+"s/call")
 	}
@@ -638,9 +606,7 @@ func (c *chat) facts() []fact {
 	return out
 }
 
-// factsKey has the inputs for the window facts: the state, whether a reply runs, the stashed messages, the battery, the conversation clock,
-// the status line settings, the provider account count, the profile, the look, whether a fast window is open and the prompt cache's state
-// with its time left as worked out when the facts were asked for
+// factsKey captures all inputs that determine the cached facts list.
 type factsKey struct {
 	state          *agentv1.State
 	busy, stashing bool
@@ -654,9 +620,7 @@ type factsKey struct {
 	cache          string
 }
 
-// cacheWords returns the prompt cache's state beside the cache hit at now: live and the time left until it goes cold, in whole minutes and
-// <1m in the last minute, cold once it went cold, and nothing while its state is not known. The time is worked out from the state's own
-// moment each time the facts are drawn
+// cacheWords formats the prompt cache state and remaining TTL.
 func cacheWords(cache *agentv1.PromptCache, now time.Time) string {
 	cold := promptcache.Gone.String()
 	switch cache.GetState() {
@@ -675,28 +639,26 @@ func cacheWords(cache *agentv1.PromptCache, now time.Time) string {
 	return ""
 }
 
-// cacheAbout returns what the facts panel says after the prompt cache's state while that state is known: how long the provider keeps the
-// cache and whether it moves to 1h, how sure that is, until when the cache is warm for certain, when a request last read or wrote it, what
-// icebath learned of how the route caches, and whether keep-alives stopped
+// cacheAbout formats detail metadata explaining prompt cache retention, timing, and learned rules.
 func cacheAbout(cache *agentv1.PromptCache, known bool) string {
 	if !known {
 		return ""
 	}
 	var parts []string
 	if tier := strings.TrimSpace(cache.GetTier()); tier != "" {
-		kept := "kept " + tier
+		retained := "retained " + tier
 		switch promptcache.Confidence(cache.GetConfidence()) {
 		case promptcache.Proven:
-			kept += " as the provider's reply said"
+			retained += " confirmed by provider"
 		case promptcache.Declared:
-			kept += " as the request asked"
+			retained += " requested"
 		case promptcache.Assumed:
-			kept += " by estimate"
+			retained += " estimated"
 		}
 		if cache.GetTierPending() {
-			kept += ", then 1h after the first pause over 5 minutes"
+			retained += ", then 1h after the first pause over 5 minutes"
 		}
-		parts = append(parts, kept)
+		parts = append(parts, retained)
 	}
 	if until, set := knownTime(cache.GetGuaranteedUntil()); set {
 		parts = append(parts, "warm for certain until "+clockAt(until, time.Now()))
@@ -709,11 +671,11 @@ func cacheAbout(cache *agentv1.PromptCache, known bool) string {
 	case promptcache.RuleNoCache:
 		parts = append(parts, "this route never reads its cache back")
 	case promptcache.RuleWriteOnHit:
-		parts = append(parts, "this route writes the whole prompt again on every hit")
+		parts = append(parts, "this route re-sends the full prompt on every hit")
 	case promptcache.RuleShortLived:
-		parts = append(parts, "this route keeps its cache too briefly to keep it warm")
+		parts = append(parts, "this route expires its cache too quickly to stay warm")
 	default:
-		parts = append(parts, "learned of this route: "+learned)
+		parts = append(parts, "learned for this route: "+learned)
 	}
 	if cache.GetWarmingOff() {
 		parts = append(parts, "keep-alives stopped after they missed the cache")
@@ -721,9 +683,7 @@ func cacheAbout(cache *agentv1.PromptCache, known bool) string {
 	return strings.Join(parts, " · ")
 }
 
-// servedModel returns the session's model as its facts name it: the model the last call asked for and the model that served it where the
-// provider named another, such as a deployment behind a routing proxy or the fallback in place of the main model, otherwise the session's
-// model
+// servedModel formats the requested and served model names when they differ.
 func servedModel(state *agentv1.State) string {
 	model := state.GetModel()
 	asked, served := cmp.Or(state.GetRequestedModel(), model), cmp.Or(state.GetServedModel(), model)
@@ -733,16 +693,14 @@ func servedModel(state *agentv1.State) string {
 	return asked + " → " + served
 }
 
-// Where the size of the session's context comes from, as State.context_source names it: the provider's count of the newest request, that
-// count with the messages since counted here, or a count made here alone
+// Context size source identifiers matching State.context_source.
 const (
 	sizedByProvider     = "provider_usage"
 	sizedByProviderPlus = "provider_usage_plus_estimate"
 	sizedHere           = "local_estimate"
 )
 
-// contextAbout returns what the facts panel says after the context dial: who counted the size the dial shows, and how the window behind it
-// is known, pinned by a setting or assumed because the model publishes none
+// contextAbout formats detail metadata describing how context usage and limits were determined.
 func contextAbout(state *agentv1.State) string {
 	var parts []string
 	estimated := state.GetContextEstimated()
@@ -771,7 +729,7 @@ func contextAbout(state *agentv1.State) string {
 	return strings.Join(parts, " · ")
 }
 
-// saidFacts caches the window facts from the last build, and the same facts in the top edge colours
+// saidFacts caches the built facts and their styled top-edge strings.
 type saidFacts struct {
 	ok    bool
 	key   factsKey
@@ -779,13 +737,13 @@ type saidFacts struct {
 	line  []string
 }
 
-// fastNow reports whether the session speed has an open fast window
+// fastNow reports whether a fast-speed window is currently active.
 func (c *chat) fastNow() bool {
 	until := c.log.state.GetFastUntil()
 	return until != nil && until.AsTime().After(time.Now())
 }
 
-// lineFacts returns the window facts painted in the top edge colours
+// lineFacts returns the cached facts styled for the window border.
 func (c *chat) lineFacts() []string {
 	facts := c.facts()
 	if c.factsSaid.line != nil || len(facts) == 0 {
@@ -800,7 +758,7 @@ func (c *chat) lineFacts() []string {
 	return line
 }
 
-// A fact in the colour its dial has on the bar
+// paint styles a fact according to its segment style.
 func paint(f fact, t theme.Theme) string {
 	switch f.style {
 	case wm.Cool:
@@ -815,9 +773,7 @@ func paint(f fact, t theme.Theme) string {
 	return render.Dim(f.text, t)
 }
 
-// timeText returns the session's time for its facts: the running time since its conversation started, and empty while the start is
-// unknown. The time keeps every part it reached (render.Clock), so a session that runs for hours shows its time to the second, just like
-// in its first minute (I2).
+// timeText formats the elapsed duration since the session started.
 func (c *chat) timeText(now time.Time) string {
 	started, known := knownTime(c.log.state.GetStarted())
 	if !known {
@@ -826,12 +782,7 @@ func (c *chat) timeText(now time.Time) string {
 	return render.Clock(now.Sub(started))
 }
 
-// clock redraws, each second, every place where the shown session time changed: the window's frame while the time shows on its
-// top edge, its content while its facts or its facts panel show there, and the bar while it shows the focused window's time. A frame
-// drawn again for its edge redraws nothing in the window's content, so a ticking clock redraws only the cells that show the time. A clock
-// for an earlier setting stops on its own, and no clock runs while the facts are off with no panel open or while Status facts leaves the
-// time out. The clock never stops while the settings stay the same, however long a session runs or sits idle, and one clock runs at a
-// time.
+// clock starts a 1-second ticker to keep displayed session durations updated.
 func (d *desk) clock(tick int) tea.Cmd {
 	if tick != d.display.ticks || d.display.clocking == tick+1 || !d.timed() {
 		return nil
@@ -840,8 +791,7 @@ func (d *desk) clock(tick int) tea.Cmd {
 	return d.ticked(tick)
 }
 
-// timed reports whether a session's time shows anywhere: Status facts includes the time, and the facts show on the windows or on the bar,
-// or a facts panel is open.
+// timed reports whether any view displays session duration.
 func (d *desk) timed() bool {
 	if !d.says(agentconfig.FieldDuration) {
 		return false
@@ -852,7 +802,7 @@ func (d *desk) timed() bool {
 	return slices.ContainsFunc(d.chats, func(c *chat) bool { return c.panel != nil })
 }
 
-// ticked is the clock's next second (clock).
+// ticked advances the 1-second session duration timer.
 func (d *desk) ticked(tick int) tea.Cmd {
 	return tui.After(d.kit.Env.Ctx, time.Second, func() tea.Cmd {
 		if tick != d.display.ticks || !d.timed() {
@@ -862,8 +812,7 @@ func (d *desk) ticked(tick int) tea.Cmd {
 			return nil
 		}
 		cmds := []tea.Cmd{d.ticked(tick)}
-		// Skip clock redraws while an overlay covers or focuses the screen so modal typing and cursor
-		// blink are never disrupted; c.timedText stays unchanged so the first tick after closing updates immediately.
+		// Skip clock redraws while a modal overlay is open so cursor blink is uninterrupted.
 		if d.kit != nil && d.kit.WM.Overlay() != nil {
 			return tea.Batch(cmds...)
 		}
@@ -894,8 +843,7 @@ func (d *desk) ticked(tick int) tea.Cmd {
 	})
 }
 
-// Bottom edge of a window that may not write its session: who runs the session and the button that clones it. Any other window keeps its
-// buttons there
+// Footer returns the owner notice and Clone button for read-only windows.
 func (c *chat) Footer(int) wm.FooterLine {
 	if !c.readOnly() {
 		return wm.FooterLine{}
@@ -909,18 +857,13 @@ func (c *chat) Footer(int) wm.FooterLine {
 		Spans: []wm.FooterSpan{{X0: 0, X1: ansi.StringWidth(button), Right: true, Action: "session.clone"}}}
 }
 
-// Line returns the window's top edge line beside its title: the session activity, which always shows where it fits, then every fact that
-// the window shows itself (ownFacts). The window manager puts the facts on the edge only when they all fit there in full beside the title and
-// the activity, and otherwise the window shows them in its content (FactsInside), so at every width every fact shows in full.
+// Line returns the top-border activity and facts line for the window.
 func (c *chat) Line() wm.Line {
 	_, painted := c.ownFacts()
 	return wm.Line{Doing: c.doing(), Facts: painted, Action: "session.facts"}
 }
 
-// ownFacts returns the facts that the window shows itself, on its top edge or in its content, and the same facts in the edge's colours.
-// It follows the Status line setting. While the facts sit on the windows, it returns every fact. While they sit on the bar, the focused
-// window shows the facts that the bar leaves out for want of room, so a fact never leaves the screen when the bar is full. While the
-// facts are off, it returns none, and the facts panel shows them.
+// ownFacts returns the facts displayed on this window rather than the top bar.
 func (c *chat) ownFacts() ([]fact, []string) {
 	switch cmp.Or(c.desk.display.at, display.StatusBottom) {
 	case display.StatusBottom:
@@ -942,20 +885,17 @@ func (c *chat) ownFacts() ([]fact, []string) {
 	return nil, nil
 }
 
-// factKey returns the key for a fact's dial on the bar. The bar reports with it whether it left the dial out (wm.Model.BarHides).
+// factKey returns the status bar segment key for a fact field.
 func factKey(field string) string { return "fact:" + field }
 
-// factsInside records where a window's facts sit, from the window manager's last call (FactsInside), and their last layout in the
-// window's content.
+// factsInside caches inline fact block layout and height reservations.
 type factsInside struct {
-	// rows has, for each content width, the most rows that the facts have needed in the content, and ticks counts the Status line
-	// settings in force then: a change to those settings starts the reservations over. width is the last width the window manager gave.
-	// at and shown are the window rows that the facts took in the last drawing, and at is -1 while the facts showed on the edge.
+	// Maximum row height reserved per width, current settings generation, and rendered screen coordinates.
 	rows      map[int]int
 	ticks     int
 	width     int
 	at, shown int
-	// drawn has the last laid out fact rows and the inputs for that layout.
+	// Cached fact lines and layout inputs.
 	drawn struct {
 		ok    bool
 		width int
@@ -965,12 +905,7 @@ type factsInside struct {
 	}
 }
 
-// FactsInside tells the window manager where the window's facts sit, before it draws the window's content w columns wide. The rule: the
-// facts sit on the top edge while they all fit there whole beside the title and the session's activity (fit), and otherwise in the
-// window's content, above the prompt, wrapped over as many rows as they need. Once the facts needed the content at a width, they stay
-// there at that width, on the most rows that they have needed at that width. So the transcript never moves when a fact grows, appears or
-// leaves, or when the activity changes. Only new Status line settings lay them out again. It reports whether the content
-// changed.
+// FactsInside reserves inline content rows when facts overflow the window border.
 func (c *chat) FactsInside(w int, fit bool) (inside, changed bool) {
 	k := &c.inside
 	was := c.factsIn()
@@ -988,10 +923,10 @@ func (c *chat) FactsInside(w int, fit bool) (inside, changed bool) {
 	return inside, inside != was
 }
 
-// factsIn reports whether the window's facts sit in its content at the width it was last told.
+// factsIn reports whether facts currently render inside the window content.
 func (c *chat) factsIn() bool { return c.inside.rows[c.inside.width] > 0 }
 
-// factsBlock returns the rows the window's facts take in its content w columns wide. It returns nil while the facts sit on the top edge.
+// factsBlock returns inline fact rows when facts overflow the border, or nil.
 func (c *chat) factsBlock(w int) []string {
 	k := &c.inside
 	if !c.factsIn() {
@@ -1002,9 +937,7 @@ func (c *chat) factsBlock(w int) []string {
 	return lines
 }
 
-// factLines returns the window's own facts laid out for its content w columns wide: from space.Lead to the last text column, short of the
-// scrollbar's rail. Each fact sits whole after the previous fact where it fits on that row, with " · " between two facts on a row, and a
-// fact wider than a row wraps at its words onto its own rows, so no fact is ever cut. Each fact keeps its colour on every row.
+// factLines wraps and styles inline fact items to fit width w.
 func (c *chat) factLines(w int) []string {
 	facts, _ := c.ownFacts()
 	t := c.kit.Env.Theme
@@ -1051,16 +984,15 @@ func (c *chat) factLines(w int) []string {
 	return lines
 }
 
-// lineSep separates two facts on a row inside the window, the same separator as on the top edge.
+// lineSep separates inline facts on the same row.
 const lineSep = " · "
 
-// onFacts reports whether a window row showed the window's facts in its last drawing. A click there opens the facts panel.
+// onFacts reports whether window row y lies within the inline facts block.
 func (c *chat) onFacts(y int) bool {
 	return c.inside.at >= 0 && c.inside.shown > 0 && y >= c.inside.at && y < c.inside.at+c.inside.shown
 }
 
-// doing returns the session activity, the tokens the running reply wrote, the active subagents and the voice status in the top edge colour:
-// cool during normal activity, and warm when a subagent cap or pause holds new launches back.
+// doing formats the window activity string (status, output tokens, subagents, and voice).
 func (c *chat) doing() string {
 	flow := ""
 	if c.log.busy && c.desk.says(agentconfig.FieldReplyTokens) {
@@ -1086,7 +1018,7 @@ func (c *chat) doing() string {
 	return render.Cool(text, t)
 }
 
-// restated redraws the window, and also the bar while the bar shows the front window facts, after a fact changed outside a window message
+// restated refreshes the window and top bar after an async fact update.
 func (c *chat) restated() tea.Cmd {
 	if c.desk.front == c && c.desk.display.at == display.StatusTop {
 		c.desk.restatus()
@@ -1094,7 +1026,7 @@ func (c *chat) restated() tea.Cmd {
 	return c.kit.WM.Touch(c)
 }
 
-// fastClosing redraws the window the moment its fast speed window closes, so the speed fact changes then and not at some later redraw
+// fastClosing schedules a redraw when the active fast-speed window expires.
 func (c *chat) fastClosing() tea.Cmd {
 	until := c.log.state.GetFastUntil()
 	if until == nil {
@@ -1106,7 +1038,7 @@ func (c *chat) fastClosing() tea.Cmd {
 		return nil
 	}
 	return tui.After(c.kit.Env.Ctx, wait+10*time.Millisecond, func() tea.Cmd {
-		// A newer state set another window, which schedules its own
+		// Ignore if a newer state updated the deadline.
 		if !c.log.state.GetFastUntil().AsTime().Equal(at) {
 			return nil
 		}
@@ -1114,9 +1046,7 @@ func (c *chat) fastClosing() tea.Cmd {
 	})
 }
 
-// countAccounts reads how many accounts the session's provider has once its provider changed, which says whether the account is a fact
-// worth showing. A read that failed is made again with the next state, and the count read before stays meanwhile, so the account fact
-// never leaves for a server that did not answer once (I3).
+// countAccounts fetches the provider's account count to decide whether to show the account fact.
 func (c *chat) countAccounts(provider string) tea.Cmd {
 	if provider == "" || provider == c.counted {
 		return nil
@@ -1138,8 +1068,7 @@ func (c *chat) countAccounts(provider string) tea.Cmd {
 	})
 }
 
-// Asks the server what a window with no session yet would start with, so its facts show from the moment it opens: the profile, the
-// provider and model, the effort, the speed, the mixture and the account
+// preview fetches initial session defaults for an empty draft window so its facts appear immediately.
 func (c *chat) preview() tea.Cmd {
 	on, ctx := c.on(), c.kit.Env.Ctx
 	return tui.AsyncTo(c, func() func() tea.Cmd {
@@ -1161,7 +1090,7 @@ func (c *chat) preview() tea.Cmd {
 	})
 }
 
-// toggleFacts opens the session's facts panel on the window, or closes the panel when it is open. The clock runs while the panel is open.
+// toggleFacts opens or closes the session facts panel.
 func (c *chat) toggleFacts() tea.Cmd {
 	if c.panel != nil {
 		panel := c.panel
@@ -1169,12 +1098,11 @@ func (c *chat) toggleFacts() tea.Cmd {
 		return c.kit.WM.DismissCard(panel)
 	}
 	c.panel = &factsSheet{chat: c}
-	// The panel says the session's time even while the facts are off, so the clock runs while it is open
+	// Run the clock while the panel is open so elapsed time stays live.
 	return tea.Batch(c.kit.WM.Attach(c, c.panel), c.desk.clock(c.desk.display.ticks), c.panel.readFiles())
 }
 
-// readFiles asks the server which context files the session's prompt looks for and what became of each, which the panel lists after the
-// facts. A window with no session yet lists none, and an answer for a panel closed meanwhile or for another session is dropped
+// readFiles fetches prompt context file statuses for the open facts panel.
 func (f *factsSheet) readFiles() tea.Cmd {
 	c := f.chat
 	if c.id == "" {
@@ -1196,8 +1124,7 @@ func (f *factsSheet) readFiles() tea.Cmd {
 	})
 }
 
-// fileRows returns a fact for each context file the session's prompt looks for: its mark and name, then its size and what became of it in
-// plain words, in the colour of what became of it
+// fileRows formats context file statuses as fact items for the panel.
 func fileRows(files []*agentv1.ContextFile) []fact {
 	if len(files) == 0 {
 		return nil
@@ -1218,26 +1145,23 @@ func fileRows(files []*agentv1.ContextFile) []fact {
 	return rows
 }
 
-// factsContext is the keymap context for a session's facts panel.
+// factsContext is the keymap context for the facts panel.
 const factsContext = "agent.facts"
 
-// factsSheet is the panel on the window with the session's activity, every session fact and the context files its prompt looks for. It
-// stays open until a second click on the facts or esc closes it.
+// factsSheet displays full session activity, facts, and context files in a scrollable panel.
 type factsSheet struct {
 	chat *chat
-	// made is true once the rows exist, and width, look, doing and facts record their inputs: the width, the look, the session's activity
-	// and the facts.
+	// Cached layout inputs and rendered rows.
 	made  bool
 	width int
 	look  theme.ID
 	doing string
 	facts factsKey
 	rows  []string
-	// files are the context files the session's prompt looks for as the server last listed them, read counts its answers and shown the
-	// answers the rows were made with
+	// Latest loaded context files and version counters.
 	files       []*agentv1.ContextFile
 	read, shown int
-	// scroll scrolls the rows beside the panel's scrollbar while they run past the panel's height
+	// Scroll state for the facts panel.
 	scroll sheetScroll
 }
 
@@ -1249,20 +1173,18 @@ func (f *factsSheet) ClosesItself() bool { return true }
 
 func (f *factsSheet) FitIn(w, h int) (int, int) { return w, min(len(f.lines(w)), h) }
 
-// Grabs reports whether a press on the cell grabs the thumb on the panel's scrollbar, so the drag moves the thumb.
+// Grabs reports whether (x, y) is on the scrollbar thumb.
 func (f *factsSheet) Grabs(x, y int) bool { return f.scroll.scroll.Grabs(x, y) }
 
-// Hover lights the part of the panel's scrollbar under the pointer and reports whether that changed.
+// Hover updates scrollbar hover state and reports whether it changed.
 func (f *factsSheet) Hover(x, y int) bool { return f.scroll.hover(x, y) }
 
-// View returns the panel's visible rows beside a scrollbar while they run past the panel's height, so every fact can be reached.
+// View renders visible panel rows beside a scrollbar.
 func (f *factsSheet) View(w, h int) string {
 	return f.scroll.view(f.lines(w), nil, -1, w, h, f.chat.kit.Env.Theme)
 }
 
-// lines returns the panel's rows w columns wide: the session's activity, then every fact Status facts names, wherever the Status line puts
-// the facts and while it turns them off, then the context files the session's prompt looks for, each fact complete with the words the panel
-// adds after it and wrapped from space.Lead to the panel's last text column.
+// lines renders and caches wrapped activity, facts, and context file rows.
 func (f *factsSheet) lines(w int) []string {
 	c := f.chat
 	doing := c.doing()
@@ -1275,7 +1197,7 @@ func (f *factsSheet) lines(w int) []string {
 	if f.made && f.width == w && f.look == t.ID() && f.doing == doing && f.facts == key && f.shown == f.read {
 		return f.rows
 	}
-	// Each fact is wrapped as plain words and every row painted in its colour, so a fact that wraps keeps its colour on every row
+	// Wrap plain text per fact and tint each wrapped line so color persists across wraps.
 	listed := fileRows(f.files)
 	shown := make([]fact, 0, len(facts)+len(listed)+1)
 	if doing != "" {
@@ -1315,16 +1237,14 @@ func (f *factsSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return f, nil
 }
 
-// statusDials puts the focused session's facts on the bar as dials while Status line puts the facts there, the least important first so
-// the bar drops it first. Each dial has its fact's key, so the focused window shows every fact that the bar leaves out for want of room
-// (ownFacts), and a click on a dial opens the facts panel. The dials are made with the bar's status, once for each change.
+// statusDials adds the focused session's facts to the top status bar.
 func (d *desk) statusDials(status *wm.Status) {
 	if d.display.at != display.StatusTop || d.front == nil {
 		return
 	}
 	facts := d.front.facts()
 	for i := len(facts) - 1; i >= 0; i-- {
-		// The bar already shows the window profile, so the session profile shows only when it differs from the window profile
+		// Omit the session profile dial when it matches the active terminal profile.
 		if facts[i].field == agentconfig.FieldProfile && facts[i].text == "@"+d.here {
 			continue
 		}
@@ -1333,18 +1253,15 @@ func (d *desk) statusDials(status *wm.Status) {
 	}
 }
 
-// Says what a switch did in a toast without injecting synthetic messages into the transcript.
+// tell displays a status toast without injecting messages into the transcript.
 func (d *desk) tell(kit *tui.Kit, _, said string, level wm.Level) tea.Cmd {
 	return kit.WM.Toast(said, level, wm.DefaultToastTTL)
 }
 
-// One setting to save, its key and its value as YAML
+// written pairs a config key with its YAML-encoded value.
 type written struct{ key, value string }
 
-// keepDisplay saves the settings one after the other, each in the place that keeps its key: the Session display settings once for every
-// profile, and the reasoning display that a detail level sets with them for the window profile. Every window then follows the saved values,
-// and a toast reports the outcome in one line. A refused write stops the saving and reports the reason, and the settings saved before it
-// stay saved
+// keepDisplay saves display settings sequentially, notifies windows, and shows a toast.
 func (d *desk) keepDisplay(kit *tui.Kit, echo, said string, writes ...written) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		ctx := kit.Env.Ctx
@@ -1366,14 +1283,14 @@ func (d *desk) keepDisplay(kit *tui.Kit, echo, said string, writes ...written) t
 				cmds = append(cmds, kit.Changed(w.key, w.value))
 			}
 			if err != nil {
-				return tea.Batch(append(cmds, d.tell(kit, echo, "The change was not saved. "+strs.Full(lang.Reason(err)), wm.Error))...)
+				return tea.Batch(append(cmds, d.tell(kit, echo, "Could not save change. "+strs.Full(lang.Reason(err)), wm.Error))...)
 			}
 			return tea.Batch(append(cmds, d.tell(kit, echo, said, wm.Success))...)
 		}
 	})
 }
 
-// The word for a switch that is on or off
+// onOff formats a boolean as "on" or "off".
 func onOff(on bool) string {
 	if on {
 		return "on"
@@ -1381,9 +1298,7 @@ func onOff(on bool) string {
 	return "off"
 }
 
-// switches returns the slash commands that change the window display, with alpha's short names: /timestamps, /statusbar with the facts to
-// show, /battery, /density, /detail with --session for only the focused window, and /verbose. Each command reports the new value in one
-// line and saves the value for every profile, so every window follows
+// switches defines display slash commands (/timestamps, /statusbar, /battery, /density, /detail, /verbose).
 func (d *desk) switches() []tui.Screen {
 	screen := func(id, title, short, usage string, words []string, run func(d *desk, kit *tui.Kit, echo, argument string) tea.Cmd) tui.Screen {
 		return tui.Screen{ID: id, Group: tui.GroupApp, Order: 84, Title: title, Short: short, Slash: words[:1], Aliases: words[1:], Usage: usage,
@@ -1419,15 +1334,14 @@ func (d *desk) turnTimestamps(kit *tui.Kit, echo, argument string) tea.Cmd {
 	return d.keepDisplay(kit, echo, "Timestamps are "+onOff(next)+".", written{agentconfig.Timestamps, strconv.FormatBool(next)})
 }
 
-// turnStatusBar answers /statusbar: it moves the facts to the bar, the windows or nowhere, or with fields sets the facts shown, and with
-// fields all shows every fact again.
+// turnStatusBar handles /statusbar placement and field filtering.
 func (d *desk) turnStatusBar(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if rest, ok := strings.CutPrefix(argument, "fields"); ok && (rest == "" || rest[0] == ' ') {
 		return d.turnFields(kit, echo, strings.TrimSpace(rest))
 	}
 	next, ok := toggle.StatusBar(argument, cmp.Or(d.display.at, display.StatusBottom))
 	if !ok {
-		return d.tell(kit, echo, "Usage: /statusbar ["+strings.Join(toggle.StatusWords, "|")+"], or /statusbar fields and the facts to show.", wm.Warn)
+		return d.tell(kit, echo, "Usage: /statusbar ["+strings.Join(toggle.StatusWords, "|")+"] or /statusbar fields <fact,...|all>.", wm.Warn)
 	}
 	said := map[string]string{display.StatusTop: "Session facts show on the bar, and in the focused window when the bar is full.",
 		display.StatusBottom: "Session facts show on each window's border, and above the prompt when the border is full.",
@@ -1435,19 +1349,18 @@ func (d *desk) turnStatusBar(kit *tui.Kit, echo, argument string) tea.Cmd {
 	return d.keepDisplay(kit, echo, said, written{agentconfig.StatusBar, strconv.Quote(next)})
 }
 
-// turnFields answers /statusbar fields: it shows the named facts, separated by commas or spaces, or every fact for all. With no names, it
-// reports the facts that show and every fact that can show
+// turnFields handles /statusbar fields to list or set displayed fact fields.
 func (d *desk) turnFields(kit *tui.Kit, echo, named string) tea.Cmd {
 	known := agentconfig.FieldNames()
 	if strings.EqualFold(named, "all") {
 		every, _ := yaml.Marshal(known)
-		return d.keepDisplay(kit, echo, "Every session fact shows.", written{agentconfig.StatusFields, string(every)})
+		return d.keepDisplay(kit, echo, "Showing all session facts.", written{agentconfig.StatusFields, string(every)})
 	}
-	// Each fact once, in the order first named
+	// Deduplicate fields while preserving order.
 	var fields []string
 	for _, field := range strings.FieldsFunc(strings.ToLower(named), func(r rune) bool { return r == ',' || r == ' ' }) {
 		if !slices.Contains(known, field) {
-			return d.tell(kit, echo, "There is no fact called "+field+". The facts are "+strings.Join(known, ", ")+".", wm.Warn)
+			return d.tell(kit, echo, "Unknown fact "+field+". Available facts: "+strings.Join(known, ", ")+".", wm.Warn)
 		}
 		if !slices.Contains(fields, field) {
 			fields = append(fields, field)
@@ -1455,15 +1368,15 @@ func (d *desk) turnFields(kit *tui.Kit, echo, named string) tea.Cmd {
 	}
 	if len(fields) == 0 {
 		if len(d.display.fields) == 0 {
-			return d.tell(kit, echo, "No fact shows. The facts are "+strings.Join(known, ", ")+".", wm.Info)
+			return d.tell(kit, echo, "No facts shown. Available facts: "+strings.Join(known, ", ")+".", wm.Info)
 		}
-		return d.tell(kit, echo, "Showing "+strings.Join(d.display.fields, ", ")+". The facts are "+strings.Join(known, ", ")+".", wm.Info)
+		return d.tell(kit, echo, "Showing "+strings.Join(d.display.fields, ", ")+". Available facts: "+strings.Join(known, ", ")+".", wm.Info)
 	}
 	value, _ := yaml.Marshal(fields)
 	return d.keepDisplay(kit, echo, "Showing "+strings.Join(fields, ", ")+".", written{agentconfig.StatusFields, string(value)})
 }
 
-// /battery: says the battery and whether the status line says it, or turns it on or off
+// turnBattery handles /battery status and toggle subcommands.
 func (d *desk) turnBattery(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if word := strings.ToLower(argument); word == "status" || word == "show" {
 		state := onOff(d.display.battery)
@@ -1493,8 +1406,7 @@ func (d *desk) turnDensity(kit *tui.Kit, echo, argument string) tea.Cmd {
 	return d.keepDisplay(kit, echo, "Density is "+next+".", written{agentconfig.Density, strconv.Quote(next)})
 }
 
-// turnDetail answers /detail: it reports the detail level, or sets the level with its tool lines and reasoning display for every window,
-// or with --session for only the focused window, which keeps that level until the window closes
+// turnDetail handles /detail to report or update terminal-wide or session-scoped detail levels.
 func (d *desk) turnDetail(kit *tui.Kit, echo, argument string) tea.Cmd {
 	level, session, ok := toggle.Detail(argument)
 	usage := "Usage: /detail [" + strings.Join(display.Details, "|") + "] [" + toggle.SessionScope + "]."
@@ -1525,8 +1437,7 @@ func (d *desk) turnDetail(kit *tui.Kit, echo, argument string) tea.Cmd {
 		written{agentconfig.ToolProgress, strconv.Quote(preset.Progress)}, written{agentconfig.Thinking, strconv.Quote(preset.Reasoning)})
 }
 
-// turnProgress answers /verbose: it sets which tool calls get a line, and with no argument it moves to the next setting, like alpha. The
-// window detail level becomes custom unless the tool lines and the folds match a preset level
+// turnProgress handles /verbose to report, cycle, or set tool call line verbosity.
 func (d *desk) turnProgress(kit *tui.Kit, echo, argument string) tea.Cmd {
 	now := cmp.Or(d.display.progress, display.ProgressAll)
 	if preset, ok := display.Preset(d.display.detail); ok {

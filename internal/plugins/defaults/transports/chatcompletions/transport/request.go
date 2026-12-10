@@ -19,41 +19,38 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// prepared is one request shaped for the wire: its body, address and headers, the call that its kind hooks receive, and the data that
-// icebath needs to read its answer
+// prepared stores the resolved request payload, headers, provider specs, and tracking metadata for one request.
 type prepared struct {
 	request *provider.Request
 	call    *provider.Call
 	spec    provider.Spec
-	// The kind claiming the address. It may differ from the route kind when a user-defined provider points at a known host
+	// Provider spec claiming the base URL, which can differ from spec for custom providers pointing at known hosts.
 	hosted provider.Spec
 	body   map[string]any
 	url    string
 	header http.Header
 	tokens int
-	// Requests the provider may spread the output budget of the body's extra_body over, which the stale limit of a request that isn't
-	// streamed is multiplied by
+	// Number of output budget hops across extra_body settings, used to scale non-streaming stale timeouts.
 	hops int
-	// The original tool name for each sent tool name
+	// Maps sent tool aliases back to original tool names.
 	aliases map[string]string
 	limits  transport.Limits
 	refused transport.Refused
-	// The facts known about the model, which the replies and refusals to this request extend
+	// Mutable model facts updated from responses and refusals.
 	known *transport.Model
-	// Fields the kinds declare their replies carry beside the text, opaque ones and those holding reasoning
+	// Provider-declared opaque and reasoning text carrier fields across registered specs.
 	opaque, texts []string
-	// The route's server streams its progress through a long prompt when asked, and so stays on streaming
+	// Server supports streaming prompt progress notifications and remains in streaming mode.
 	progress bool
-	// The route's server renders a request with the model's chat template and tokenizes that prompt, which a count reads
+	// Server supports /apply-template and /tokenize for request token counting.
 	templated    bool
 	nativeGemini bool
-	// The route's server runs on this network
+	// Target server is local to this machine or LAN.
 	local    bool
 	settings config.View
 }
 
-// kind returns the route kind that the provider instance resolved with its settings, otherwise the kind that the provider plugin
-// registers for the route
+// kind resolves the provider spec from the route, active instance, or registry.
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if c.route.Resolved != nil {
 		return *c.route.Resolved
@@ -65,14 +62,12 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// prepare shapes the request for the wire from the facts known about its model. After a refusal teaches icebath something, the rebuild
-// passes the updated facts in known. Otherwise prepare reads the current facts from the models host.
+// prepare shapes the request using known model facts or current facts from the models registry.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	return c.build(ctx, request, known, false)
 }
 
-// shape returns the request with what its wire is built from: the facts known about its model, the route's kind and the kind claiming its
-// address, the provider's settings, and the call that the kind hooks receive. known is nil to read the current facts from the models host
+// shape initializes the prepared metadata, provider specs, and call context before building the payload.
 func (c *client) shape(ctx context.Context, request *provider.Request, known *transport.Model) *prepared {
 	cfg := cmp.Or(request.Config, c.r.config)
 	if known == nil {
@@ -84,8 +79,7 @@ func (c *client) shape(ctx context.Context, request *provider.Request, known *tr
 	if claimed := c.r.models.Kind(c.route.BaseURL); claimed != "" && claimed != spec.Name {
 		hosted, _ = c.r.providers.Spec(claimed)
 	}
-	// A kind that has every replayed turn carry reasoning_content states it in the request's facts as a refusal would teach it, so a refusal
-	// never teaches the wire to drop it. The setting that asks the same is applied with the fields the route reads (replaying)
+	// Mark EchoesReasoning in facts so refusal handling never learns to drop reasoning_content.
 	if spec.EchoesReasoning || hosted.EchoesReasoning {
 		known.Facts.Refuse(transport.EchoField(reasoningContent), provider.RemedyOn)
 	}
@@ -117,9 +111,7 @@ func (c *client) shape(ctx context.Context, request *provider.Request, known *tr
 	return p
 }
 
-// server reports what the route's server does that its kind declares: whether it streams its progress through a long prompt when asked,
-// and whether it renders and tokenizes a request with the model's chat template. The route's kind or the kind claiming its address says
-// so, or a probe of the server on this network found a kind that says so
+// server detects whether the target server supports prompt progress streaming and chat-template token counting.
 func (c *client) server(ctx context.Context, p *prepared) (progress, templated bool) {
 	progress = p.spec.ProgressStream || p.hosted.ProgressStream
 	templated = p.spec.TemplateCount || p.hosted.TemplateCount
@@ -135,8 +127,7 @@ func (c *client) server(ctx context.Context, p *prepared) (progress, templated b
 	return progress || ok && probed.ProgressStream, templated || ok && probed.TemplateCount
 }
 
-// build shapes the request as prepare does. A request sent again at the usual tier passes usual, and then none of its fields asks for a
-// tier
+// build constructs the request body, headers, timeouts, and refusal state; usual strips service tier fields for fallback retries.
 func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
 	p := c.shape(ctx, request, known)
 	cfg, spec, hosted, settings, call, known := p.call.Config, p.spec, p.hosted, p.settings, p.call, p.known
@@ -169,8 +160,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	} else if limit <= 0 {
 		limit = spec.DefaultMaxTokens
 	}
-	// The kind's cap field, else that of the kind claiming the address. A stated or refusal-taught rename of the field is applied with the
-	// other refusals below
+	// Use the spec's cap field or fallback to the hosted spec before applying learned renames.
 	capField := cmp.Or(spec.CapField, hosted.CapField, "max_tokens")
 	if limit > 0 {
 		body[capField] = known.OutputCap(limit, 0)
@@ -186,8 +176,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	}
 	headers := headerTable(top["extra_headers"])
 	delete(top, "extra_headers")
-	// A route whose prompt cache keeps one server slot for each conversation is pinned to the slot of the request's own key, whatever header
-	// of that name the kind added
+	// Pin prompt cache slot affinity for routes configured with slot keys.
 	if slot := c.r.registry.SlotKeyed(c.route, known.Facts); slot != "" {
 		if key := slotKey(call); key != "" {
 			headers[slot] = key
@@ -198,7 +187,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": format.Name, "schema": format.Schema,
 			"strict": format.Strict}}
 	}
-	// The fields the provider's settings add go over the kind's, and the request's own go over them
+	// Layer provider settings and per-request extra_body over spec defaults.
 	provided := transport.ExtraBody(settings, request.Model)
 	nested, _ := request.Extra["extra_body"].(map[string]any)
 	maps.Copy(extra, provided)
@@ -208,7 +197,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 			return key != "thinking_config" && key != "thinkingConfig" && key != "max_output_tokens"
 		})
 	}
-	// A model that takes no extra_body, as a source states it, gets none of the fields it holds, from whichever source
+	// Drop extra_body fields when the model facts forbid extra_body.
 	if !known.Facts.Sends("extra_body") {
 		clear(extra)
 	}
@@ -222,8 +211,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 			body[key] = value
 		}
 	}
-	// A tier the provider refused for the model, or any tier once the request goes again at the usual one, is left out whichever source
-	// asked it: the kind's fields, the provider's extra_body, the request's own or those it nests in extra_body
+	// Strip refused service tiers, or all tier fields when retrying on the standard tier.
 	if tier := known.Facts.AskedTier(body); usual || tier != "" && known.Facts.TierRefused(provider.ModeChatCompletions, tier) {
 		body = known.Facts.WithoutTier(body)
 		if left, ok := known.Facts.WithoutTier(map[string]any{"extra_headers": headers})["extra_headers"].(map[string]string); ok {
@@ -248,7 +236,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		body, _ = grammarless(body)
 	}
 	body = known.Facts.ApplyRefused(body)
-	// Only an output budget the extra_body fields set counts, at the value the body sends, which a field of the request's own may replace
+	// Compute output hops only when extra_body configures max_output_tokens.
 	if _, budgeted := extra["max_output_tokens"]; budgeted {
 		p.hops = transport.OutputHops(map[string]any{"max_output_tokens": body["max_output_tokens"]})
 	}
@@ -271,8 +259,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	return p, nil
 }
 
-// developer returns the messages with the leading system message sent as a developer message when the model takes its instructions that
-// way, before the role refusals taught for the model are applied, so a refusal of the developer role still sends it as it teaches
+// developer converts a leading system role to developer when DeveloperInstructions is enabled, before role-refusal rewrites.
 func developer(messages []map[string]any, facts provider.Facts) []map[string]any {
 	if facts.DeveloperInstructions != provider.Yes || len(messages) == 0 || messages[0]["role"] != "system" {
 		return messages
@@ -283,8 +270,7 @@ func developer(messages []map[string]any, facts provider.Facts) []map[string]any
 	return out
 }
 
-// thinks reports whether the body asks for thoughts that count against its output cap, for example through a thinking config that enables
-// thoughts. The caller then raises the cap to the model's maximum output.
+// thinks reports whether the body enables thinking tokens that count against the output cap.
 func thinks(body map[string]any) bool {
 	configs := []any{body["thinking_config"], body["thinkingConfig"]}
 	if google, ok := body["google"].(map[string]any); ok {
@@ -324,8 +310,7 @@ func thinks(body map[string]any) bool {
 	return false
 }
 
-// defaulted returns the reasoning for a request without a reasoning setting: the kind default, unless a source says the model does not
-// reason
+// defaulted returns the spec default reasoning ask unless model facts indicate the model does not support reasoning.
 func (c *client) defaulted(spec provider.Spec, call *provider.Call) provider.Ask {
 	if spec.DefaultReasoning == nil {
 		return provider.Ask{}
@@ -340,14 +325,14 @@ func (c *client) defaulted(spec provider.Spec, call *provider.Call) provider.Ask
 	return ask
 }
 
-// Whether the request carries pictures
+// images reports whether any message attaches an image media item.
 func images(messages []*sessionsv1.Message) bool {
 	return slices.ContainsFunc(messages, func(m *sessionsv1.Message) bool {
 		return slices.ContainsFunc(m.GetMedia(), func(media *sessionsv1.Media) bool { return strings.HasPrefix(media.GetMimeType(), "image/") })
 	})
 }
 
-// instructions returns the text of the leading system or developer message. Prompt cache keys come from this text
+// instructions extracts the leading system or developer message text used to derive prompt cache keys.
 func instructions(messages []map[string]any) string {
 	if len(messages) == 0 || messages[0]["role"] != "system" && messages[0]["role"] != "developer" {
 		return ""
@@ -359,7 +344,7 @@ func instructions(messages []map[string]any) string {
 	return string(raw)
 }
 
-// headerTable returns the headers that an extra_headers field holds, by name, leaving out a header without a value
+// headerTable extracts non-nil header values from an extra_headers map.
 func headerTable(value any) map[string]string {
 	out := map[string]string{}
 	switch table := value.(type) {
@@ -375,9 +360,7 @@ func headerTable(value any) map[string]string {
 	return out
 }
 
-// headers builds the request headers in this order: the icebath user agent, the route headers, the kind headers, the headers from the kind
-// claiming the route address, the extra transport and provider headers, the session affinity header, the headers that keep a fresh request
-// out of the response cache, then the credential. It returns a user-facing error for an added provider header that cannot be sent.
+// headers assembles request headers from the user agent, route, specs, extra provider headers, cache-bypass headers, and credentials.
 func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	h.Set("User-Agent", provider.UserAgent("IcebathAgent"))
@@ -411,8 +394,7 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	return h, nil
 }
 
-// uncached sets the headers that the route's kind and the kind claiming its address declare to keep a request out of their response cache,
-// over every header of that name the request carries
+// uncached sets cache-bypass headers declared by the route and hosted provider specs.
 func uncached(h http.Header, p *prepared) {
 	for _, kind := range []provider.Spec{p.spec, p.hosted} {
 		for name, value := range kind.ResponseCacheOff {
@@ -421,11 +403,10 @@ func uncached(h http.Header, p *prepared) {
 	}
 }
 
-// Joins a fork's tag to the cache scope it came from, as transport.Forked writes the scope of a fork
+// Separator between a parent cache scope and a fork suffix (matches transport.Forked).
 const forkJoin = "::"
 
-// slotKey returns the key a request pins a route's cache slot by: its affinity, which is the key of the work the context carries, else its
-// cache scope. A fork's own scope goes over both, so a fork never takes the slot of the session it came from
+// slotKey returns the cache slot affinity key, preferring forked scopes over session affinity to avoid slot collisions.
 func slotKey(call *provider.Call) string {
 	if strings.Contains(call.Scope, forkJoin) {
 		return call.Scope

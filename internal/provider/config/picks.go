@@ -5,29 +5,28 @@ import (
 	"strings"
 )
 
-// Kinds of thing a setting's value names, by the name the providers screen registers a picker under: a setting declares one in Picks
+// Picker kinds declared in Setting.Picks.
 const (
-	// A model, kept with the provider that runs it
+	// PickModel selects a model paired with its provider.
 	PickModel = "model"
-	// A provider of the profile, by its name there
+	// PickProvider selects a configured provider ID.
 	PickProvider = "provider"
-	// An account of a provider, by its name under the provider's accounts
+	// PickAccount selects an account under a provider.
 	PickAccount = "account"
 )
 
-// Kind of thing a setting's Picks names, what follows the kind after a colon left out: model for model:openrouter
+// Kind returns the picker kind from a Picks string (e.g., "model" from "model:openrouter").
 func Kind(picks string) string {
 	kind, _, _ := strings.Cut(picks, ":")
 	return kind
 }
 
-// Picks of a model of the kinds of provider, or of the providers named, alone, as a setting declares it: model:openrouter for the models of
-// OpenRouter, model:openai,xai for those of either provider kind
+// ModelOf builds a model picker specification restricted to the given provider kinds or IDs.
 func ModelOf(kinds ...string) string {
 	return PickModel + ":" + strings.Join(kinds, ",")
 }
 
-// Kinds of provider or names of providers an ask's Of names, as ModelOf writes them. None for every provider
+// Of: parses a comma-separated list of provider kinds or IDs.
 func Of(of string) []string {
 	var out []string
 	for _, each := range strings.Split(of, ",") {
@@ -38,21 +37,20 @@ func Of(of string) []string {
 	return out
 }
 
-// Keys of the values a picker is handed in Ask.Values and hands to Done when a screen asks for itself, with no setting. A model picker
-// handed an effort asks how hard the picked model thinks too, and hands it back under the same key, empty for the model's own
+// Keys exchanged in picker Ask.Values and Done results.
 const (
 	AskProvider = "provider"
 	AskModel    = "model"
 	AskAccount  = "account"
 	AskEffort   = "effort"
-	// Of the switch of a session's model: the model it ran on and the tokens it holds, handed to the guards of the models host
+	// Active session model and context token count passed to model guards.
 	AskFrom = "from"
 	AskHeld = "held"
-	// Handed back with a model the guards warned of: the token of the user's confirmation, which what keeps the pick takes
+	// Confirmation token returned after accepting a model guard warning.
 	AskConfirmed = "confirmed"
 )
 
-// Provider a key of one provider's settings belongs to, such as anthropic for providers.anthropic.default_model. Empty for any other key
+// Owner returns the provider ID for a provider-scoped setting key, or empty otherwise.
 func Owner(key string) string {
 	parts := strings.Split(strings.ToLower(key), ".")
 	if len(parts) < 3 || parts[0] != Key {
@@ -61,10 +59,7 @@ func Owner(key string) string {
 	return parts[1]
 }
 
-// Key of the provider kept with a model or an account at the key, as one choice: beside <prefix>.model, or <prefix>.<word>_model, the key
-// <prefix>.provider, or <prefix>.<word>_provider. The same for an account. The prefix is kept as the key spells it, as it may hold a name
-// a user gave, such as the entry of a table. Empty for a key of one provider's settings, whose provider is the one it belongs to, and
-// for a key that names no model or account
+// Beside returns the sibling provider setting key for a model or account setting key, preserving the prefix.
 func Beside(key string) string {
 	if Owner(key) != "" {
 		return ""
@@ -85,7 +80,7 @@ func Beside(key string) string {
 	return ""
 }
 
-// Item of a list of models, such as fallback models: the provider's name and the model, as provider:model
+// Pair formats a provider and model as "provider:model", or just model if provider is empty.
 func Pair(provider, model string) string {
 	if provider == "" {
 		return model
@@ -93,9 +88,7 @@ func Pair(provider, model string) string {
 	return provider + ":" + model
 }
 
-// Provider and model of an item of a list of models, kept as "<provider id>:<model>": the part before the first colon is a provider only
-// where isProvider says it is the id of one, so a model whose name holds a colon, such as model-a:large, stays whole. No provider for an item
-// that names a model alone
+// Split separates "<provider>:<model>" when isProvider recognizes the prefix before the first colon.
 func Split(item string, isProvider func(id string) bool) (provider, model string) {
 	item = strings.TrimSpace(item)
 	if before, after, ok := strings.Cut(item, ":"); ok && isProvider(strings.TrimSpace(before)) {
@@ -104,11 +97,10 @@ func Split(item string, isProvider func(id string) bool) (provider, model string
 	return "", item
 }
 
-// Most characters of a key made from a name
+// Maximum length of a generated config key.
 const keyLength = 40
 
-// Key a name a user gave is kept under, the one rule for providers and accounts: lower case letters and digits, every other run of
-// characters one dash, at most 40 characters. Numbered from 2 when taken, the fallback when the name holds no letter or digit
+// KeyOf converts a display name into a unique lowercase slug up to 40 characters.
 func KeyOf(name, fallback string, taken func(key string) bool) string {
 	var out strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(name)) {

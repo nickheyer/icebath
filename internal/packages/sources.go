@@ -14,14 +14,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/termux"
 )
 
-// Registry the pins record npm tarballs against
+// Default npm registry URL recorded in package pins.
 const npmPublic = "https://registry.npmjs.org/"
 
-// Download of a pinned archive: npm tarballs from the registry the environment's user set, an archive of Termux's repository from the mirror
-// the phone's pkg uses with the other mirrors after it, the same bytes checked by the same hash
+// pinnedSource builds a download Source for a pinned archive, applying npm registry overrides and Termux mirror fallbacks.
 func pinnedSource(env httpx.Env, rawURL, dest, sha string) (Source, error) {
 	if !fullSHA256.MatchString(sha) {
-		return Source{}, errors.New("A pinned download needs its whole SHA-256 in lower case.")
+		return Source{}, errors.New("pinned download requires a full lowercase SHA-256 digest")
 	}
 	source := Source{URL: npmRegistryURL(env, rawURL), Dest: dest, SHA256: sha}
 	if filename, ok := termuxPool(rawURL); ok {
@@ -34,7 +33,7 @@ func pinnedSource(env httpx.Env, rawURL, dest, sha string) (Source, error) {
 	return source, nil
 }
 
-// Path of an archive of Termux's repository under any mirror, from its address on the origin. false for any other address
+// termuxPool extracts the pool relative path from an upstream Termux archive URL.
 func termuxPool(rawURL string) (string, bool) {
 	rest, ok := strings.CutPrefix(rawURL, termux.Upstream+"/")
 	if !ok || !strings.HasPrefix(rest, "pool/") {
@@ -43,8 +42,7 @@ func termuxPool(rawURL string) (string, bool) {
 	return rest, true
 }
 
-// Registry npm resolves from in the environment, such as the profile's: its npm_config_registry, otherwise the registry of the npmrc its
-// npm_config_userconfig names or of the user's own, otherwise the public one
+// npmRegistry returns the configured npm registry URL from env or .npmrc, defaulting to npmPublic.
 func npmRegistry(env httpx.Env) string {
 	value := strings.TrimSpace(cmp.Or(env("npm_config_registry"), env("NPM_CONFIG_REGISTRY")))
 	if value == "" {
@@ -69,7 +67,7 @@ func npmRegistry(env httpx.Env) string {
 	return npmPublic
 }
 
-// A public npm registry address moved onto the registry the environment's user set, any other address unchanged
+// npmRegistryURL rewrites public npm tarball URLs to use the configured registry mirror.
 func npmRegistryURL(env httpx.Env, rawURL string) string {
 	if rest, ok := strings.CutPrefix(rawURL, npmPublic); ok {
 		return npmRegistry(env) + rest

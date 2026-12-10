@@ -2,27 +2,25 @@ package sessions
 
 import "strings"
 
-// listFields lists the session columns that a session list shows. A change to any of them moves the session list revision
+// listFields lists session columns shown in session listings; changes to these columns advance sessions_list_revision.
 var listFields = []string{"id", "profile", "source", "surface", "session_key", "display_name", "model", "parent_session_id", "relation",
 	"started_at", "ended_at", "end_reason", "message_count", "tool_call_count", "cwd", "git_branch", "git_repo_root", "title", "title_source",
 	"archived", "pinned", "hidden", "last_read_at", "handoff_state", "project_id", "owner"}
 
-// listInsert, listDelete and listUpdate are the triggers that move the session list revision when a session is added, when a session is
-// deleted and when a write changes a listed column
+// Trigger names that maintain sessions_list_revision on session insert, delete, and listed-column updates.
 const (
 	listInsert = "sessions_list_revision_insert"
 	listDelete = "sessions_list_revision_delete"
 	listUpdate = "sessions_list_revision_update"
 )
 
-// listTriggers lists the three triggers that move the session list revision. The revision is current only while all three exist
+// listTriggers lists all triggers required for sessions_list_revision to stay accurate.
 var listTriggers = []string{listInsert, listDelete, listUpdate}
 
-// housekeepingSchema is the schema fragment for the triggers that move the session list revision, a state_meta counter that moves whenever
-// the session list changes. An update that writes a listed column with its stored value leaves the revision unchanged
+// housekeepingSchema creates triggers that increment sessions_list_revision in state_meta when session list entries change.
 var housekeepingSchema = listRevisionSchema()
 
-// listRevisionSchema returns the statements that make the three list revision triggers over the listed columns
+// listRevisionSchema returns DDL for the three sessions_list_revision triggers over listFields.
 func listRevisionSchema() string {
 	changed := make([]string, len(listFields))
 	for i, field := range listFields {

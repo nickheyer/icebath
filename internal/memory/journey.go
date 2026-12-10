@@ -19,51 +19,51 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One thing the agent learned: a skill it wrote or uses, or an entry of its notes
+// Node represents an item learned by the agent: a skill or a memory entry.
 type Node struct {
-	// skill:<name>, or memory: or user: and the fingerprint of the entry
+	// ID is "skill:<name>" for skills or "<target>:<fingerprint>" for memory entries.
 	ID   string
 	Kind string
 	Name string
-	// Description of a skill, the whole entry of the notes
+	// Detail is the skill description or full memory entry text.
 	Detail string
-	// Category of a skill, the file of an entry
+	// Category is the skill category or memory target name.
 	Category string
-	// State of a skill: active, stale or archived
+	// State is the skill lifecycle state: active, stale, or archived.
 	State  string
 	When   time.Time
 	Uses   int64
 	Pinned bool
-	// Names of the skills it is tied to: those a skill names as related, those an entry shares words with
+	// Related lists linked skill names (explicitly declared for skills, keyword-matched for entries).
 	Related []string
-	// File it lives in
+	// Path is the backing file path.
 	Path string
 }
 
-// Kinds of node
+// Node kind constants.
 const (
 	NodeSkill  = "skill"
 	NodeMemory = "memory"
 )
 
-// How many skills of a category the journey has
+// Category summarizes the skill count for a category in the journey.
 type Category struct {
 	Name  string
 	Count int
 }
 
-// What the agent learned, newest first, and how it ties together
+// Journey aggregates learned skills and memory entries with links and timeline events.
 type Journey struct {
 	Nodes []Node
-	// Ties between nodes, each counted from the node that names it
+	// Edges is the total count of outgoing node links.
 	Edges int
-	// Categories of the skills, most first
+	// Categories lists skill categories sorted by descending count.
 	Categories []Category
-	// What happened along the way, the marks of its timeline, oldest first
+	// Events lists chronological timeline events, oldest first.
 	Events []Event
 }
 
-// Words of an entry or a skill that tie them, at least four letters long
+// tokens extracts lowercase words of at least 4 characters for matching memory entries to skills.
 func tokens(text string) map[string]bool {
 	out := map[string]bool{}
 	for word := range Words(text) {
@@ -74,8 +74,7 @@ func tokens(text string) map[string]bool {
 	return out
 }
 
-// Journey returns the profile's journey: the skills that show learning, the agent's own skills or used skills, and every notes entry in
-// full.
+// Journey returns the profile's learned skills (managed, used, or patched) and memory entries, sorted newest first.
 func (m *Memory) Journey(cfg *config.Config) Journey {
 	scope := m.skills.Scope(cfg, "")
 	usage, _ := scope.Usage()
@@ -96,7 +95,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 			Category: category, State: cmp.Or(record.State, skills.StateActive), Uses: record.UseCount, Pinned: record.Pinned, Path: entry.Path,
 			When: learned(record, entry.Path), Related: strs.Unique(entry.Frontmatter.Related())})
 	}
-	// The skills each word of a skill's name and description is in, read once for every entry
+	// Index skill keywords by node slice index for entry matching.
 	holding := map[string][]int{}
 	for i, skill := range skillNodes {
 		for word := range tokens(skill.Name + " " + skill.Detail) {
@@ -105,7 +104,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 	}
 	shared := make([]int, len(skillNodes))
 	store := StoreOf(cfg)
-	// Each entry is dated by its own writing where the record kept it, otherwise by the last change of its file
+	// Prefer per-entry creation timestamps, falling back to the file modification time.
 	stamps := store.Written()
 	for _, target := range Targets() {
 		path := store.Path(target)
@@ -131,8 +130,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 			journey.Nodes = append(journey.Nodes, node)
 		}
 	}
-	// A skill may name as related one the journey does not hold, such as one never used, or itself, neither of which ties it to another
-	// node, so both are left out
+	// Drop self-links and links to skills not present in the journey.
 	held := map[string]bool{}
 	for _, skill := range skillNodes {
 		held[skill.Name] = true
@@ -156,7 +154,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 	return journey
 }
 
-// When a skill was learned: made, otherwise first seen, otherwise its file's time
+// learned returns the best-known timestamp for when a skill was created or first observed.
 func learned(record *skills.Record, path string) time.Time {
 	for _, stamp := range []string{record.CreatedAt, record.FirstSeenAt} {
 		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
@@ -169,16 +167,16 @@ func learned(record *skills.Record, path string) time.Time {
 	return time.Time{}
 }
 
-// Short digest of an entry that names it however the file around it changes
+// fingerprint computes a short stable hex digest for a memory entry.
 func fingerprint(entry string) string {
 	sum := sha256.Sum256([]byte(entry))
 	return hex.EncodeToString(sum[:6])
 }
 
-// Refusal of a node that is no longer there
-var ErrNoNode = errors.New("That is no longer there. Open the journey again.")
+// ErrNoNode is returned when a requested skill or memory entry no longer exists.
+var ErrNoNode = errors.New("That item no longer exists. Reopen the journey to refresh.")
 
-// The file and entry a memory node names, the entry found by its fingerprint
+// entryOf resolves a memory node ID to its target and entry text.
 func entryOf(cfg *config.Config, id string) (string, string, error) {
 	target, print, ok := strings.Cut(id, ":")
 	if !ok || target != Notes && target != User {
@@ -192,7 +190,7 @@ func entryOf(cfg *config.Config, id string) (string, string, error) {
 	return "", "", ErrNoNode
 }
 
-// The skill a skill node names, and its SKILL.md
+// skillOf resolves a skill node ID to its skill name and SKILL.md path.
 func (m *Memory) skillOf(cfg *config.Config, id string) (string, string, error) {
 	name, ok := strings.CutPrefix(id, NodeSkill+":")
 	if !ok {
@@ -206,10 +204,10 @@ func (m *Memory) skillOf(cfg *config.Config, id string) (string, string, error) 
 	return "", "", ErrNoNode
 }
 
-// Most bytes of a SKILL.md the journey reads: the most characters a skill may hold, each in its longest encoding
+// maxSkill caps how many bytes of a SKILL.md file are read into memory.
 const maxSkill = skills.MaxContent * utf8.UTFMax
 
-// NodeText returns a node's whole text, the notes entry or the skill's SKILL.md, and whether the node is a skill.
+// NodeText returns the full text of a node (SKILL.md or memory entry) and whether it is a skill.
 func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 	if strings.HasPrefix(id, NodeSkill+":") {
 		name, path, err := m.skillOf(cfg, id)
@@ -235,8 +233,7 @@ func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 	return entry, false, err
 }
 
-// Puts the text in place of the node, as the user wrote it: the whole SKILL.md of a skill through the skill tools, so the change is logged,
-// or the entry of the notes. What the store answered for an entry
+// EditNode replaces the full text of a skill or memory entry.
 func (m *Memory) EditNode(ctx context.Context, cfg *config.Config, id, text string) (Result, error) {
 	if strings.HasPrefix(id, NodeSkill+":") {
 		name, _, err := m.skillOf(cfg, id)
@@ -266,8 +263,7 @@ func (m *Memory) EditNode(ctx context.Context, cfg *config.Config, id, text stri
 	return StoreOf(cfg).Set(ctx, target, entry, text)
 }
 
-// Removes the node: the entry from the notes, or the skill to the archive, a pinned skill left as it is. What became of it for a skill,
-// what the store answered for an entry
+// DeleteNode removes a memory entry or archives a non-pinned skill.
 func (m *Memory) DeleteNode(ctx context.Context, cfg *config.Config, id string) (string, Result, error) {
 	if strings.HasPrefix(id, NodeSkill+":") {
 		name, _, err := m.skillOf(cfg, id)

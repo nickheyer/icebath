@@ -12,9 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// A session reviews what to remember on its own by default, as upstream's background_review is on: the switch the review's tick reads is
-// on, and the turns between reviews are a number that starts one, so a new profile reviews its memory every so many turns without a
-// setting changed
+// Verifies that automatic memory reviews are enabled by default for new profiles.
 func TestMemoryReviewsStartOnTheirOwnByDefault(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -34,12 +32,12 @@ func TestMemoryReviewsStartOnTheirOwnByDefault(t *testing.T) {
 	}
 	enabled := auxiliary.Task{Name: memoryconfig.ReviewTask}.Key(memoryconfig.ReviewEnabled)
 	if _, setting, ok := cfg.Setting(enabled); !ok || setting.Default != true {
-		t.Fatalf("the switch of automatic memory reviews is %+v (registered: %v), want on by default", setting, ok)
+		t.Fatalf("automatic memory review setting = %+v (registered: %v), want default true", setting, ok)
 	}
 	if !cfg.GetBool(enabled) {
-		t.Fatal("a new profile does not review its memory on its own")
+		t.Fatal("expected automatic memory reviews enabled on a new profile")
 	}
 	if every := cfg.GetInt(memoryconfig.NudgeInterval); every != 10 {
-		t.Fatalf("a review starts every %d turns, want 10", every)
+		t.Fatalf("review interval = %d turns, want 10", every)
 	}
 }

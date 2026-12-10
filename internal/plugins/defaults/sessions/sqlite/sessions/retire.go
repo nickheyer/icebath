@@ -14,20 +14,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The steps below decide which sessions one live execution holds against other work, and retire the executions an explicit reset leaves
-// behind. A terminal transition itself runs endExecution or compactTerminal, which retire the descendants and shrink the read receipts.
-// Each step runs on the transaction or the read connection of the verb that calls it
+// Runtime lineage resolution and orphan execution retirement helpers. A terminal transition calls
+// endExecution or compactTerminal directly inside the caller's transaction or read connection.
 
-// lineageRounds is how many compression steps the runtime lineage walks out from its first sessions at most. A walk still finding new
-// sessions after that many rounds is refused as storage_unavailable
+// lineageRounds caps BFS traversal depth across compression links before failing with storage_unavailable.
 const lineageRounds = 1000
 
-// runtimeLineage returns the sessions that a live execution on the session with the id holds against other work: the session itself;
-// the session its local conversation routes to now, when the id is the creation id of one; the local conversation whose lineage lists
-// the session, with the session that conversation routes to now; and every session the compression steps reach from those, both ways,
-// one step per round. A registration, the claim of an input and a settled handoff each look for live work across the whole set, so a
-// worker on the session a local conversation moved to holds the inputs sent to the conversation, and a worker on a compressed session
-// holds its continuation. A local receipt whose lineage does not validate, and a walk past lineageRounds, are storage_unavailable
+// runtimeLineage returns the full set of sessions constrained by a live execution on id: id itself,
+// its current physical target, any owning conversation and its target, and all reachable compression
+// ancestors and descendants within lineageRounds steps.
 func runtimeLineage(ctx context.Context, q querier, id string) (map[string]bool, error) {
 	target, err := physicalTarget(ctx, q, id)
 	if err != nil {
@@ -66,15 +61,11 @@ func runtimeLineage(ctx context.Context, q querier, id string) (map[string]bool,
 		frontier = reached
 	}
 	return nil, fault.Refuse(fault.ReasonStorageUnavailable, "session_id",
-		"the compression chain of the session runs past the steps the store walks")
+		"session compression chain exceeds the traversal limit")
 }
 
-// lineageOwner returns the creation id of the local conversation that the runtime lineage of the session with the id joins: the chat id
-// of the session when the receipt under that id lists the session in its lineage, and the session itself when it has no other chat id,
-// when the chat id has no receipt and when the receipt does not list it. The receipt is read as storedReceipt reads it, so a receipt
-// under the chat id whose stored lineage is not a list of session ids is storage_unavailable: an execution never passes the work of its
-// own conversation because the receipt of that conversation is broken, while reads, ends and deletes of the session go through
-// receiptOwner, which reads such a receipt as listing nothing
+// lineageOwner returns the owning local conversation ID for id if the session's chat_id receipt
+// lists id in its lineage; otherwise it returns id. Propagates storage_unavailable if the receipt's lineage is invalid.
 func lineageOwner(ctx context.Context, q querier, id string) (string, error) {
 	var chat string
 	err := q.QueryRowContext(ctx, `SELECT COALESCE(chat_id, '') FROM sessions WHERE id = ?`, id).Scan(&chat)
@@ -94,9 +85,8 @@ func lineageOwner(ctx context.Context, q querier, id string) (string, error) {
 	return id, nil
 }
 
-// liveWorkers returns the statuses of the live executions across the runtime lineage of the session with the id: registered, running
-// and unknown, each once. An empty set means no execution holds the lineage. A worker that is unknown blocks the inputs of the
-// conversation until it is adopted or resolved, and any other live worker makes them wait
+// liveWorkers returns the distinct live execution statuses (registered, running, unknown)
+// across the runtime lineage of id. An empty map means no live execution blocks the lineage.
 func liveWorkers(ctx context.Context, q querier, id string) (map[string]bool, error) {
 	lineage, err := runtimeLineage(ctx, q, id)
 	if err != nil {
@@ -105,22 +95,19 @@ func liveWorkers(ctx context.Context, q querier, id string) (map[string]bool, er
 	return workerStates(ctx, q, lineageIDs(lineage))
 }
 
-// lineageIDs returns the sessions of a runtime lineage in sorted order
+// lineageIDs returns the sorted session IDs in lineage.
 func lineageIDs(lineage map[string]bool) []string {
 	return slices.Sorted(maps.Keys(lineage))
 }
 
-// idList returns the sessions of a runtime lineage as one JSON list in sorted order, the form json_each reads, so a long lineage needs no
-// more than one bound value
+// idList marshals the sorted session IDs of lineage as a JSON array for parameterized json_each queries.
 func idList(lineage map[string]bool) (string, error) {
 	listed, err := json.Marshal(lineageIDs(lineage))
 	return string(listed), err
 }
 
-// discardOrphans ends every unknown execution on the sessions that no admission reserved, inside the write of an explicit reset: such an
-// execution ran work the process issued itself, which is issued again from its own record, so its side effects are never replayed. The
-// execution becomes terminal with its descendants and its read receipts retired. An execution reserved for an admission stays unknown,
-// because only the resolution of its input settles it, and a registered or running execution stays a refusal of the reset itself
+// discardOrphans terminates unknown non-admission executions on ids during an explicit reset.
+// Admission-reserved executions remain unknown until resolved, and registered or running executions block reset.
 func discardOrphans(ctx context.Context, tx *sql.Tx, ids []string) error {
 	for _, id := range ids {
 		rows, err := tx.QueryContext(ctx, `SELECT execution_id FROM worker_executions WHERE session_id = ? AND status = 'unknown'
@@ -144,8 +131,7 @@ func discardOrphans(ctx context.Context, tx *sql.Tx, ids []string) error {
 	return nil
 }
 
-// isRetired reports whether a stored receipt result is the retired marker that compactReceipts leaves of a read receipt once its execution
-// ended. The text is read back and compared as JSON, so the spacing it was stored with does not matter
+// isRetired reports whether a stored receipt result is the {"retired": true} marker written by compactReceipts.
 func isRetired(result string) bool {
 	value, err := jsonx.DecodeLoose([]byte(result))
 	return err == nil && jsonx.Equal(value, jsonx.NewObject("retired", true))

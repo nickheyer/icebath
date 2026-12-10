@@ -1,6 +1,6 @@
 package vault
 
-// Generic password of the login keychain under the entry's service and account
+// readForeign reads a generic password from the macOS login keychain.
 func readForeign(entry Foreign) (string, bool, error) {
 	if entry.Service == "" {
 		return "", false, nil

@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Keys of the counts a refresh of one session's prompt or of those of one profile moves up, both under one start
+// Metric key prefixes incremented when refreshing a session prompt or profile prompts.
 const (
 	refreshKeys    = "prompt_refresh."
 	refreshSession = refreshKeys + "epoch:"
@@ -41,7 +41,7 @@ func systemPrompt(ctx context.Context, q querier, id string) (string, error) {
 	return prompt.String, err
 }
 
-// Names of the tools the session was offered with its stored prompt, none when it stored none
+// offeredTools returns tool names offered with the session's stored prompt, or nil if unset.
 func offeredTools(ctx context.Context, q querier, id string) ([]string, error) {
 	var pinned sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT tool_names FROM sessions WHERE id = ?`, id).Scan(&pinned)
@@ -71,7 +71,7 @@ func (s *store) SetSystemPrompt(ctx context.Context, id, prompt string, tools []
 	return err
 }
 
-// Keeps the prompt once by its hash however many sessions send it, with the tools it was built for. An empty prompt clears it
+// storePrompt deduplicates the prompt by hash with its offered tools, or clears it when empty.
 func storePrompt(ctx context.Context, q querier, id, prompt string, tools []string) error {
 	var hash, pin any
 	if prompt != "" {
@@ -99,10 +99,8 @@ func storePrompt(ctx context.Context, q querier, id, prompt string, tools []stri
 	return err
 }
 
-// storeToolPin keeps the tool pin of the session, the JSON text of the tools its prompt was built with, once by its hash in system_prompts
-// beside the prompts however many sessions pin it, and names that row in tools_hash. A nil pin clears the pin of the session. The prompts
-// and pins that no session names any more go, as they go when a prompt is stored, and a session the store does not have is
-// sessions.ErrNotFound. The tool pin of a worker (session.tools) and of the store's own verb share it
+// storeToolPin deduplicates the session's JSON tool pin in system_prompts by hash and links it via tools_hash.
+// A nil pin clears it, orphan rows are deleted, and an unknown session ID returns sessions.ErrNotFound.
 func storeToolPin(ctx context.Context, q querier, id string, pin []byte) error {
 	var hash any
 	if pin != nil {
@@ -123,9 +121,7 @@ func storeToolPin(ctx context.Context, q querier, id string, pin []byte) error {
 	return err
 }
 
-// unusedPrompts deletes the stored prompts and the stored tool lists that no session names any more. Both live in system_prompts: a
-// session names its prompt in system_prompt_hash and the tool list of that prompt in tools_hash, and a row that either column of any
-// session names stays
+// unusedPrompts deletes prompt and tool-pin rows no longer referenced by any session.
 const unusedPrompts = `DELETE FROM system_prompts WHERE hash NOT IN (SELECT system_prompt_hash FROM sessions WHERE system_prompt_hash IS NOT NULL)
 	AND hash NOT IN (SELECT tools_hash FROM sessions WHERE tools_hash IS NOT NULL)`
 
@@ -149,7 +145,7 @@ func (s *store) RefreshProfile(ctx context.Context, profile string) (int64, int6
 	return s.askRebuild(ctx, refreshProfile+profile, " AND profile = ?", []any{profile})
 }
 
-// Moves the count at the key past every count of a refresh, returning how many sessions the condition takes hold a prompt and the new count
+// askRebuild advances the refresh counter at key and returns the count of matching sessions with stored prompts.
 func (s *store) askRebuild(ctx context.Context, key, condition string, args []any) (int64, int64, error) {
 	var held, epoch int64
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -175,7 +171,7 @@ func (s *store) RepairPrompts(ctx context.Context, request *sessionsv1.RepairPro
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		out.Cleared = nil
 		for _, finding := range out.GetFindings() {
-			// The prompt of a session another live process runs is left to that process, which rebuilds it once asked to
+			// Active sessions owned by another live process rebuild their own prompt on request.
 			if err := s.check(ctx, tx, finding.GetId(), false); err != nil {
 				if errors.As(err, new(*sessions.Elsewhere)) {
 					continue
@@ -195,8 +191,7 @@ func (s *store) RepairPrompts(ctx context.Context, request *sessionsv1.RepairPro
 	return out, err
 }
 
-// Stored prompts missing the guidance the tools they were built with call for, of the session the request names, otherwise of every session
-// of its profile, otherwise of every session
+// findPrompts lists stored prompts missing guidance for their configured tools, scoped by session, profile, or all sessions.
 func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromptsRequest, expected func(tools []string) []string) (*sessionsv1.RepairPromptsResponse, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -213,7 +208,7 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 			out.Empty = true
 			return out, nil
 		}
-		out.Findings = append(out.Findings, &sessionsv1.PromptFinding{Id: id, Reason: "You named this session", PromptChars: int64(utf8.RuneCountInString(prompt))})
+		out.Findings = append(out.Findings, &sessionsv1.PromptFinding{Id: id, Reason: "Selected session", PromptChars: int64(utf8.RuneCountInString(prompt))})
 	} else {
 		of, args := "", []any{}
 		if profile := request.GetProfile(); profile != "" {
@@ -236,7 +231,7 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 			finding := &sessionsv1.PromptFinding{Id: id, PromptChars: int64(utf8.RuneCountInString(prompt))}
 			var tools []string
 			if pin == "" || json.Unmarshal([]byte(pin), &tools) != nil {
-				finding.Reason = "The list of tools saved with it is missing or can't be read"
+				finding.Reason = "Saved tool list is missing or unreadable"
 				out.Unverifiable = append(out.Unverifiable, finding)
 				continue
 			}
@@ -247,7 +242,7 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 				}
 			}
 			if len(missing) > 0 {
-				finding.Reason = "It lacks the advice for tools it has: " + strings.Join(missing, ", ")
+				finding.Reason = "Missing guidance for configured tools: " + strings.Join(missing, ", ")
 				out.Findings = append(out.Findings, finding)
 			}
 		}

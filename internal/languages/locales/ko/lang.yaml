@@ -1,10 +1,9 @@
-# Korean words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "카탈로그가 읽을 수 있는 YAML이 아닙니다: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "카탈로그는 각 텍스트를 해당 번역어에 대응시키는데, %d번째 줄에는 다른 내용이 있습니다."
-"%q is in the catalog twice, the second time on line %d.": "%q이(가) 카탈로그에 두 번 있습니다. 두 번째는 %d번째 줄입니다."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "%d번째 줄은 %q에 %q라는 형태를 주지만, 복수형에는 zero, one, two, few, many, other만 있고 각각 번역어가 있습니다."
-"%q on line %d has no words for other, which every plural needs.": "%[2]d번째 줄의 %[1]q에는 모든 복수형에 필요한 other 번역어가 없습니다."
-"%q on line %d holds neither words nor the forms of a plural.": "%[2]d번째 줄의 %[1]q에는 번역어도 복수형도 없습니다."
+"The catalog is not valid YAML: %w": "카탈로그가 올바른 YAML 형식이 아닙니다: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "카탈로그는 YAML 매핑이어야 하지만 %d번째 줄은 매핑이 아닙니다."
+"Duplicate catalog key %q on line %d.": "카탈로그 키 %q이(가) %d번째 줄에서 중복되었습니다."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "%d번째 줄의 %q 항목에 잘못된 복수형 %q이(가) 지정되었습니다. 올바른 형식은 zero, one, two, few, many, other입니다."
+"Plural entry %q on line %d is missing the required 'other' form.": "%[2]d번째 줄의 복수형 항목 %[1]q에 필수 'other' 형식이 없습니다."
+"Entry %q on line %d must be a string or a plural-form mapping.": "%[2]d번째 줄의 %[1]q 항목은 문자열이거나 복수형 매핑이어야 합니다."
 "%s day ⟨plural⟩ %s days":
   other: "%s일"
 "%s hour ⟨plural⟩ %s hours":

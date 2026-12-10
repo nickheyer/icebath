@@ -1,4 +1,4 @@
-// MiniMax voices, of its global service or its China one
+// Package service provides MiniMax text-to-speech for global and mainland China regions.
 package service
 
 import (
@@ -29,7 +29,7 @@ var (
 	official  = map[string]map[string]bool{"global": strs.Set("api.minimax.io", "api.minimax.chat"), "cn": strs.Set("api.minimaxi.com")}
 )
 
-// label is the service name that unexpected listing replies are logged under.
+// label is the service name used in unexpected-response logs.
 const label = "MiniMax"
 
 // emotion is the row kind for an emotion that a model accepts.
@@ -53,7 +53,7 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// Region, endpoint and key chosen together: the region set, otherwise global, or China when only a China key is set
+// runtime stores the resolved MiniMax region, API endpoint, and API key.
 type runtime struct {
 	region, endpoint, key string
 }
@@ -85,8 +85,7 @@ func route(job *speech.Job) (runtime, error) {
 	return runtime{region: region, endpoint: endpoint, key: key}, nil
 }
 
-// grouped returns the address with the account group from the Group setting, otherwise from MINIMAX_GROUP_ID, unless the address has a
-// group already.
+// grouped appends the GroupId query parameter if configured and not already present.
 func grouped(job *speech.Job, address string) string {
 	group := strs.Filled(job.Text(config.GroupID, ""), job.Getenv(config.GroupEnv))
 	if group == "" || strings.Contains(address, "GroupId=") {
@@ -99,7 +98,7 @@ func grouped(job *speech.Job, address string) string {
 	return address + separator + "GroupId=" + group
 }
 
-// voiceAddress returns the URL for MiniMax's voice list, on the speech endpoint's host and API version.
+// voiceAddress derives the get_voice endpoint URL from the TTS endpoint.
 func voiceAddress(endpoint string) (string, error) {
 	parsed, err := url.Parse(endpoint)
 	if err != nil {
@@ -109,8 +108,7 @@ func voiceAddress(endpoint string) (string, error) {
 	return parsed.String(), nil
 }
 
-// voices is the list of the voices MiniMax offers the account: its cloned and designed voices, then the system voices, each with
-// MiniMax's description.
+// voices fetches cloned, generated, and system voices from MiniMax.
 func voices(job *speech.Job) speech.List {
 	rt, _ := route(job)
 	return speech.List{Service: config.Name, Name: "voices", Source: []string{rt.endpoint, rt.key},
@@ -169,20 +167,19 @@ func voices(job *speech.Job) speech.List {
 		}}
 }
 
-// models is the list of speech models that MiniMax accepts. MiniMax does not publish this list, so it contains the models its refusals listed.
+// models returns the cached list of MiniMax TTS models learned from API error responses.
 func models(job *speech.Job) speech.List {
 	rt, _ := route(job)
 	return speech.List{Service: config.Name, Name: speech.KindSpeech, Source: []string{rt.endpoint, rt.key}}
 }
 
-// emotions is the list of the emotions MiniMax accepts with the model, which its refusals listed.
+// emotions returns the cached list of supported emotions for model learned from API error responses.
 func emotions(job *speech.Job, model string) speech.List {
 	rt, _ := route(job)
 	return speech.List{Service: config.Name, Name: emotion, Source: []string{rt.endpoint, rt.key, model}}
 }
 
-// model returns the Model setting, otherwise the first model MiniMax's refusals listed, otherwise empty, which sends the request without a
-// model.
+// model returns the Model setting, the first learned model, or "" to omit the model field.
 func model(job *speech.Job) string {
 	if set := job.Text(config.Model, ""); set != "" {
 		return set
@@ -194,11 +191,11 @@ func model(job *speech.Job) string {
 	return ""
 }
 
-// failure is a reply with a nonzero base_resp status, and MiniMax's message.
+// failure represents an error returned in MiniMax's base_resp object.
 type failure struct {
 	Code    string
 	Message string
-	// Refusal is the reply read as a refusal: the field it names and the values it lists as accepted.
+	// Refusal contains parsed field and accepted-value details from the error text.
 	Refusal listing.Refusal
 }
 
@@ -206,7 +203,7 @@ func (f *failure) Error() string {
 	return fmt.Sprintf("MiniMax TTS API error (code %s): %s", f.Code, f.Message)
 }
 
-// refused returns the failure for a reply with a nonzero base_resp status. It is nil when the status is 0.
+// refused checks base_resp.status_code and returns a *failure if nonzero.
 func refused(result map[string]any) error {
 	base, _ := result["base_resp"].(map[string]any)
 	status, present := base["status_code"]
@@ -223,8 +220,7 @@ func refused(result map[string]any) error {
 	return &failure{Code: speech.Text(status), Message: message, Refusal: listing.Read(0, speech.Text(result))}
 }
 
-// payload returns the body of a speech request: t2a_v2's with the voice settings, otherwise the legacy one. The model and the emotion are
-// sent only when they are set.
+// payload builds the JSON request body for either t2a_v2 or legacy endpoints.
 func payload(job *speech.Job, request speech.Request, modern bool, model, voice string) map[string]any {
 	speed, _ := job.Speed(request, config.Speed)
 	body := map[string]any{"text": request.Text}
@@ -245,9 +241,7 @@ func payload(job *speech.Job, request speech.Request, modern bool, model, voice 
 	return body
 }
 
-// judge reads the refusal for a speech request sent with the model. When a refusal about the model or the emotion lists the values that
-// MiniMax accepts, they are kept as that list. It returns the error to report and, when the Model setting is empty and the refusal lists
-// a model, the model for the next attempt.
+// judge inspects a MiniMax failure, caches accepted models or emotions, and returns a retry model if Model is unset.
 func judge(job *speech.Job, sent string, err error) (string, error) {
 	refusal, ok := errors.AsType[*failure](err)
 	if !ok {
@@ -256,7 +250,7 @@ func judge(job *speech.Job, sent string, err error) (string, error) {
 	switch {
 	case refusal.Refusal.Names("emotion") && job.Text(config.Emotion, "") != "":
 		job.Taught(emotions(job, sent), emotion, refusal.Refusal.Accepted)
-		return "", speech.Misconfigured(fmt.Sprintf("MiniMax refused the emotion: %s. Set Emotion (%s) to an emotion the model accepts, or leave it empty.",
+		return "", speech.Misconfigured(fmt.Sprintf("MiniMax rejected the emotion: %s. Set Emotion (%s) to a supported emotion, or leave it empty.",
 			refusal.Message, config.Emotion))
 	case refusal.Refusal.Names("model"):
 		job.Taught(models(job), speech.KindSpeech, refusal.Refusal.Accepted)
@@ -267,13 +261,12 @@ func judge(job *speech.Job, sent string, err error) (string, error) {
 				}
 			}
 		}
-		return "", speech.Misconfigured(fmt.Sprintf("MiniMax refused the model: %s. Set Model (%s) to a model MiniMax accepts.", refusal.Message, config.Model))
+		return "", speech.Misconfigured(fmt.Sprintf("MiniMax rejected the model: %s. Set Model (%s) to a supported model.", refusal.Message, config.Model))
 	}
 	return "", err
 }
 
-// Speech through t2a_v2, which answers hex audio in JSON, or a legacy endpoint answering audio. Told apart by the address. A refusal that
-// lists the models MiniMax accepts, while the Model setting is empty, sends the request once more with the first of them
+// synthesize generates speech via t2a_v2 (JSON hex audio) or legacy audio endpoints, retrying once if an unset model is rejected with alternatives.
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	rt, err := route(job)
 	if err != nil {
@@ -293,7 +286,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 		}
 		next, failed := judge(job, chosen, err)
 		if next != "" && attempt == 0 {
-			log.Info().Msgf("MiniMax refused the speech model and listed the accepted models, so the speech request is sent again with %s", next)
+			log.Info().Msgf("MiniMax rejected the speech model; retrying with suggested model %s", next)
 			chosen = next
 			continue
 		}
@@ -353,8 +346,7 @@ func send(ctx context.Context, job *speech.Job, rt runtime, address string, mode
 	return "", errors.New("MiniMax TTS did not return any audio data")
 }
 
-// unexpected returns the failure for a reply that is neither audio nor a JSON object: its status when it failed, otherwise its content
-// type and size.
+// unexpected builds an HTTP status or unexpected Content-Type error for non-audio, non-JSON responses.
 func unexpected(response *http.Response, kind string, size int) error {
 	if response.StatusCode >= 400 {
 		reason := strings.TrimSpace(strings.TrimPrefix(response.Status, strconv.Itoa(response.StatusCode)))

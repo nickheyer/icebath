@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// An old default's removal carried over to the package that replaced it
+// Maps retired default package names to their replacements.
 var retired = map[string]string{"agent-browser": "chromium"}
 
-// Current name of a default package
+// canonicalDefault returns the current package name for a potentially retired default.
 func canonicalDefault(name string) string {
 	if successor, ok := retired[name]; ok {
 		return successor
@@ -25,14 +25,12 @@ func canonicalDefault(name string) string {
 	return name
 }
 
-// What one profile chose of the programs of this computer: the defaults it removed, which its installs skip, and the programs and Python sets
-// it uses, which stay on this computer while it does
+// choices tracks the default packages a profile opted out of and the packages and Python sets it uses.
 type choices struct {
 	removed, used map[string]bool
 }
 
-// Folder of what a profile keeps of the programs: its choices, its past runs and the folders its features installed Node packages in; the
-// shared state folder while no profile is in use
+// own returns the profile's package state directory, or the shared state directory when no profile is active.
 func (h *Packages) own(profile string) string {
 	if profile == "" {
 		return h.stateDir()
@@ -40,15 +38,15 @@ func (h *Packages) own(profile string) string {
 	return filepath.Join(h.config.ProfileDir(profile), "programs")
 }
 
-// File of a profile's choices
+// choicesPath returns the path to a profile's choices.json file.
 func (h *Packages) choicesPath(profile string) string {
 	return filepath.Join(h.own(profile), "choices.json")
 }
 
-// Choices of the profiles read, kept until a record changes. Every caller only reads them, a change made to copies of them
+// Memoized choices.json records; callers must clone maps before mutating.
 var keptChoices kept[choices]
 
-// Choices of a profile, a damaged record refusing rather than installing again what the profile removed or deleting what it uses
+// choicesOf loads a profile's choices, returning an error if the file is corrupt.
 func (h *Packages) choicesOf(profile string) (choices, error) {
 	path := h.choicesPath(profile)
 	return keptChoices.of(path, func() (choices, error) {
@@ -65,7 +63,7 @@ func (h *Packages) choicesOf(profile string) (choices, error) {
 			err = json.Unmarshal(data, &doc)
 		}
 		if err != nil {
-			return c, Failure("Programs", fmt.Sprintf("The record in %s cannot be read: %v", path, err), "Fix or delete the file, then try again.")
+			return c, Failure("Programs", fmt.Sprintf("Could not read %s: %v", path, err), "Fix or delete the file, then try again.")
 		}
 		for _, name := range doc.Removed {
 			c.removed[canonicalDefault(name)] = true
@@ -77,7 +75,7 @@ func (h *Packages) choicesOf(profile string) (choices, error) {
 	})
 }
 
-// Changes a profile's choices under the record's lock, by every process of the machine, writing only on change
+// choose updates a profile's choices under a file lock, writing only when modified.
 func (h *Packages) choose(profile string, change func(c choices)) error {
 	if profile == "" {
 		return nil
@@ -107,13 +105,12 @@ func (h *Packages) choose(profile string, change func(c choices)) error {
 		"used": slices.Sorted(maps.Keys(updated.used))})
 }
 
-// One profile using one program or Python set, as this process last recorded it
+// use identifies a recorded package or Python set usage for a profile.
 type use struct {
 	profile, name string
 }
 
-// Records that the profile of the settings uses a program or Python set, so it stays on this computer while it does. Once a process for
-// each, a failure to record only logged
+// uses records that the active profile uses name, once per process.
 func (h *Packages) uses(cfg *config.Config, name string) {
 	if cfg == nil || cfg.Profile() == "" {
 		return
@@ -124,13 +121,13 @@ func (h *Packages) uses(cfg *config.Config, name string) {
 		return
 	}
 	if err := h.choose(profile, func(c choices) { c.used[name] = true }); err != nil {
-		log.Warn().Msgf("packages: could not record that the profile %s uses %s: %v", profile, name, err)
+		log.Warn().Msgf("packages: failed to record %s usage for profile %s: %v", name, profile, err)
 		return
 	}
 	h.remembered.Store(key, true)
 }
 
-// Names of the profiles of this computer
+// profiles returns sorted names of all valid local profiles.
 func (h *Packages) profiles() []string {
 	found, _ := filepath.Glob(h.config.ProfileDir("*"))
 	var out []string
@@ -143,8 +140,7 @@ func (h *Packages) profiles() []string {
 	return out
 }
 
-// Whether a profile with the choices uses a program or Python set: one icebath needs, a default it kept, or one it installed or a feature of
-// it ran
+// usedWith reports whether a profile with choices c uses name.
 func (h *Packages) usedWith(c choices, name string) bool {
 	if c.used[name] {
 		return true
@@ -156,8 +152,7 @@ func (h *Packages) usedWith(c choices, name string) bool {
 	return !p.Optional || p.Default && !c.removed[name]
 }
 
-// What the profiles of this computer but the one named chose, and whether the choices of one of them do not read, which counts as that
-// profile using everything, so nothing it may use is deleted
+// elsewhere loads choices for all other profiles; unreadable files set blind=true so shared packages are preserved.
 func (h *Packages) elsewhere(profile string) ([]choices, bool) {
 	var out []choices
 	blind := false
@@ -175,13 +170,13 @@ func (h *Packages) elsewhere(profile string) ([]choices, bool) {
 	return out, blind
 }
 
-// Whether a profile other than the one named uses a program or Python set, which keeps it on this computer
+// usedElsewhere reports whether any other profile uses name.
 func (h *Packages) usedElsewhere(profile, name string) bool {
 	others, blind := h.elsewhere(profile)
 	return blind || slices.ContainsFunc(others, func(c choices) bool { return h.usedWith(c, name) })
 }
 
-// Optional defaults among the names this machine carries, leaving out gaps and those the profile removed
+// defaults filters names to supported optional default packages not removed by the profile.
 func (h *Packages) defaults(names []string, removed map[string]bool) []string {
 	target := CurrentTarget()
 	var out []string
@@ -193,7 +188,7 @@ func (h *Packages) defaults(names []string, removed map[string]bool) []string {
 	return out
 }
 
-// Required packages of the names this machine carries: neither optional nor internal, and built for it
+// required filters names to supported non-optional, non-internal packages.
 func (h *Packages) required(names []string) ([]string, error) {
 	target := CurrentTarget()
 	var out []string

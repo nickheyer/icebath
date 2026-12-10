@@ -7,10 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// Keeps a file in the room for a message sent next, under the id of the upload, one the store makes for it when empty: the same bytes
-// again under that id give the file kept the first time. Kept for the time an upload is, until the message that lists it is written. Of a
-// copy, kept here until its home takes it with the message queued for it. room.ErrOwner refuses a room the caller does not own, before any
-// byte is kept
+// Upload stores a file in the room for an upcoming message under the upload ID (generated if empty); duplicate IDs reuse the stored file.
+// For replicas, keeps the upload locally until synced with the host. Returns room.ErrOwner if the caller does not own the room.
 func (v *Verbs) Upload(ctx context.Context, from From, upload room.Upload) (room.File, error) {
 	if copied, ok, err := v.copyOf(ctx, upload.Room, false); err != nil {
 		return room.File{}, err
@@ -24,8 +22,8 @@ func (v *Verbs) Upload(ctx context.Context, from From, upload room.Upload) (room
 	return v.store.Put(ctx, upload)
 }
 
-// The file of a message of the room and its bytes, as whoever reads the room reads them. Of a copy, as its home sent them, otherwise asked
-// of the home. room.ErrOwner refuses a room the caller does not own, before any file of it is read
+// Download retrieves a message file and its bytes from the room, or fetches them from the host for a replica.
+// Returns room.ErrOwner if the caller does not own the room.
 func (v *Verbs) Download(ctx context.Context, from From, id, file string) (room.File, []byte, error) {
 	if copied, ok, err := v.copyOf(ctx, id, true); err != nil {
 		return room.File{}, nil, err

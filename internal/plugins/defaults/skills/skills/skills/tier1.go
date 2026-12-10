@@ -22,19 +22,19 @@ import (
 )
 
 const (
-	// The SkillEvaluator command looked up on the path
+	// Binary name searched on PATH for advisory checks.
 	evaluator = "skillevaluator"
-	// tier1Checks lists the SkillEvaluator checks that run at install: they do not need a key and always give the same answer
+	// tier1Checks lists deterministic checks executed at install without API keys.
 	tier1Checks = "pii,unicode,lint,license,security"
-	// Longest one run may take
+	// Maximum execution time for a single evaluator run.
 	tier1Timeout = 120 * time.Second
 )
 
-// Checks whose findings may be a real credential
+// secretChecks lists check names indicating potentially exposed credentials.
 var secretChecks = map[string]bool{"database_credentials": true, "hardcoded_secrets": true, "jwt_tokens": true, "webhook_urls": true,
 	"aws_identifiers": true, "github_tokens": true, "private_keys": true}
 
-// One SkillEvaluator finding, as much of it as an install shows
+// tier1Finding stores a single SkillEvaluator diagnostic displayed during install.
 type tier1Finding struct {
 	check, validator, severity, message, file string
 	line                                      int64
@@ -42,7 +42,7 @@ type tier1Finding struct {
 
 func (f tier1Finding) secret() bool { return secretChecks[f.check] }
 
-// File and line of the finding, the file alone without a line, ? without either
+// location formats the finding as file:line, file alone, or "?" when unavailable.
 func (f tier1Finding) location() string {
 	switch {
 	case f.file != "" && f.line != 0:
@@ -53,21 +53,22 @@ func (f tier1Finding) location() string {
 	return "?"
 }
 
-// What one SkillEvaluator run found
+// tier1Report stores parsed findings and incomplete validator names from one run.
 type tier1Report struct {
 	findings []tier1Finding
-	// Validators that did not finish, which give no opinion
+	// Validators that did not complete.
 	incomplete []string
 }
 
-// Findings that may be a real credential first, then the rest
+// ordered returns findings sorted with potential credential findings first.
 func (r tier1Report) ordered() []tier1Finding {
 	secrets := slices.DeleteFunc(slices.Clone(r.findings), func(f tier1Finding) bool { return !f.secret() })
 	return append(secrets, slices.DeleteFunc(slices.Clone(r.findings), tier1Finding.secret)...)
 }
 
-// Runs SkillEvaluator's quick checks over a skill folder in the environment given, its report written in a folder of its own under
-// scratch. false with why when it is not installed or gives no report, an error only for a report that is not UTF-8
+// tier1 runs deterministic SkillEvaluator checks on dir inside a temporary scratch directory.
+// It returns available=false when the tool is missing or fails to produce a report,
+// and an error only when the generated report contains invalid UTF-8.
 func tier1(ctx context.Context, dir, scratch string, env map[string]string) (tier1Report, bool, string, error) {
 	path, _ := terminal.PathKey(env)
 	program := packages.Which(evaluator, env[path])
@@ -98,7 +99,7 @@ func tier1(ctx context.Context, dir, scratch string, env map[string]string) (tie
 	}
 	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
 	if !utf8.Valid(data) {
-		return tier1Report{}, false, "", errors.New("the SkillEvaluator report is not UTF-8")
+		return tier1Report{}, false, "", errors.New("SkillEvaluator report is not valid UTF-8")
 	}
 	var doc struct {
 		Results []struct {
@@ -143,17 +144,17 @@ func tier1(ctx context.Context, dir, scratch string, env map[string]string) (tie
 	return report, true, "", nil
 }
 
-// text gives the report for the user: every finding, with possible credentials first.
+// text formats the advisory report for terminal display with possible secrets first.
 func (r tier1Report) text() string {
 	var lines []string
 	if len(r.findings) == 0 {
 		if len(r.incomplete) > 0 {
-			lines = append(lines, "The quick advice check found nothing in the checks that ran.")
+			lines = append(lines, "Advisory check found no issues in completed checks.")
 		} else {
-			lines = append(lines, "The quick advice check found nothing.")
+			lines = append(lines, "Advisory check found no issues.")
 		}
 	} else {
-		lines = append(lines, fmt.Sprintf("The quick advice check found %s. They are only advice, so check them before you rely on this skill.", strs.Count(len(r.findings), "thing")))
+		lines = append(lines, fmt.Sprintf("Advisory check found %s. Review these warnings before relying on this skill.", strs.Count(len(r.findings), "item")))
 		shown := r.ordered()
 		for _, f := range shown {
 			label := strs.Capital(f.severity) + " risk"
@@ -164,12 +165,12 @@ func (r tier1Report) text() string {
 		}
 	}
 	if len(r.incomplete) > 0 {
-		lines = append(lines, fmt.Sprintf("  These checks did not run, so they say nothing: %s.", strings.Join(r.incomplete, ", ")))
+		lines = append(lines, fmt.Sprintf("  Incomplete checks (skipped or failed): %s.", strings.Join(r.incomplete, ", ")))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Says the advisory SkillEvaluator report of a quarantined skill when skills.tier1_advisory is on. It never blocks the install
+// advise prints the non-blocking advisory SkillEvaluator report for a quarantined skill when enabled.
 func (r *run) advise(ctx context.Context, dir string) {
 	if !r.cfg.GetBool(skillsconfig.Tier1Advisory) {
 		return
@@ -188,14 +189,14 @@ func (r *run) advise(ctx context.Context, dir string) {
 	if secrets {
 		tone = Bad
 	}
-	// The line saying what the check found carries the tone, the findings under it read plain
-	r.line(Heading, "Quick advice check")
+	// Highlight the summary line while leaving individual finding lines plain.
+	r.line(Heading, "Advisory check")
 	found, findings, _ := strings.Cut(text, "\n")
 	r.line(tone, found)
 	if findings != "" {
 		r.line(Plain, findings)
 	}
 	if secrets {
-		r.line(Bad, "The lines above may hold secrets. Check them before you use this skill.")
+		r.line(Bad, "Lines above may contain secrets. Review them before using this skill.")
 	}
 }

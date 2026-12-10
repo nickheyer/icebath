@@ -35,7 +35,7 @@ func (s *service) List(ctx context.Context, request *slashv1.ListRequest) (*slas
 		return nil, err
 	}
 	response := &slashv1.ListResponse{}
-	// The help of each command in the language of the request, by its structural name, otherwise by its English
+	// Localize each command's usage and help text for the request locale.
 	said := lang.Of(ctx)
 	for _, command := range s.slash.Commands(cfg) {
 		if surface := request.GetSurface(); surface != "" && slices.Contains(command.Off, surface) || !command.Of(request.GetFolder()) {
@@ -57,8 +57,7 @@ func (s *service) List(ctx context.Context, request *slashv1.ListRequest) (*slas
 	return response, nil
 }
 
-// What the line offers as it is typed, in the session, folder and app the request names. The help of each command in the language of the
-// request
+// Complete returns completion offers for the input line in the requested session, directory, and surface, with localized help text.
 func (s *service) Complete(ctx context.Context, request *slashv1.CompleteRequest) (*slashv1.CompleteResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

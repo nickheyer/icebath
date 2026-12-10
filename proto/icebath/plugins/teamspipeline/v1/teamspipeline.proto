@@ -5,39 +5,39 @@ package icebath.plugins.teamspipeline.v1;
 import "google/protobuf/timestamp.proto";
 
 service TeamsPipelineService {
-  // How the summaries of the profile's Teams meetings stand, and what keeps them from working
+  // Returns Microsoft Teams meeting pipeline status and configuration errors.
   rpc Status(ProfileRequest) returns (StatusResponse);
-  // The meetings of the profile, the most recently changed first
+  // Lists meeting pipeline jobs, ordered by most recently updated.
   rpc Jobs(JobsRequest) returns (JobsResponse);
-  // One meeting, with its summary and where it went
+  // Returns a single meeting job with its summary and delivery results.
   rpc Job(JobRequest) returns (JobResponse);
-  // Tries a meeting again now
+  // Re-runs a meeting pipeline job immediately.
   rpc Run(JobRequest) returns (JobResponse);
-  // Turns the summaries on or off
+  // Enables or disables the Teams meeting pipeline.
   rpc Switch(SwitchRequest) returns (StatusResponse);
-  // Renews the subscriptions that end soon and makes those missing
+  // Renews expiring Microsoft Graph subscriptions and creates missing ones.
   rpc Maintain(ProfileRequest) returns (SaidResponse);
-  // Runs the words typed after /teams-pipeline at this computer
+  // Executes a /teams-pipeline subcommand string on the server.
   rpc Command(CommandRequest) returns (SaidResponse);
 }
 
 message ProfileRequest {
-  // Profile of the meetings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
 message JobsRequest {
   string profile = 1;
-  // Status of the meetings listed, every one when empty
+  // Filter by job status; returns all statuses when empty.
   string status = 2;
   int32 limit = 3;
 }
 
 message JobRequest {
   string profile = 1;
-  // Id of the job, or of its meeting
+  // Job ID or Teams meeting ID.
   string id = 2;
-  // Sends the summary again to places that took it
+  // Re-send summaries even to targets that already received delivery.
   bool force = 3;
 }
 
@@ -55,23 +55,22 @@ message SaidResponse {
   string said = 1;
 }
 
-// A subscription Microsoft tells of the meetings through
+// Microsoft Graph change-notification subscription.
 message Subscription {
   string id = 1;
   string resource = 2;
   string change = 3;
-  // active, expired or missing_remote
+  // Subscription state: active, expired, or missing_remote.
   string status = 4;
   google.protobuf.Timestamp expires = 5;
   google.protobuf.Timestamp renewed = 6;
   google.protobuf.Timestamp last_notice = 7;
 }
 
-// One meeting's way through the pipeline
+// Processing state for a single Teams meeting.
 message Job {
   string id = 1;
-  // received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing, delivering, completed,
-  // failed or retry_scheduled
+  // Pipeline state: received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing, delivering, completed, failed, or retry_scheduled.
   string status = 2;
   string meeting_id = 3;
   string title = 4;
@@ -80,33 +79,33 @@ message Job {
   google.protobuf.Timestamp next = 7;
   google.protobuf.Timestamp created = 8;
   google.protobuf.Timestamp updated = 9;
-  // transcript_first or recording_stt_fallback
+  // Processing strategy: transcript_first or recording_stt_fallback.
   string strategy = 10;
   string error = 11;
-  // The summary in Markdown, empty before one was made
+  // Markdown summary text; empty until generated.
   string summary = 12;
-  // What each place said, as place: what it said
+  // Delivery results formatted as "<target>: <message>".
   repeated string delivered = 13;
   google.protobuf.Timestamp start = 14;
   google.protobuf.Timestamp end = 15;
   repeated string participants = 16;
 }
 
-// How the summaries of a profile stand
+// Overall Teams pipeline health and configuration state.
 message Standing {
   bool enabled = 1;
-  // Whose app registration reaches Microsoft Graph, its organisation and client id, and what is missing of it
+  // App registration source, Microsoft Graph tenant ID, client ID, and missing fields.
   string from = 2;
   string tenant = 3;
   string client = 4;
   string missing = 5;
-  // Where Microsoft posts, and whether the secret its posts carry is set
+  // Webhook notification URL and whether a client secret is configured.
   string notify = 6;
   bool secret = 7;
   repeated string resources = 8;
   string deliver = 9;
   repeated Subscription subscriptions = 10;
-  // Meetings by status, as status: count
+  // Job counts keyed by status.
   map<string, int32> jobs = 11;
   repeated string problems = 12;
   repeated string warnings = 13;

@@ -23,12 +23,11 @@ import (
 const (
 	// emptyPageChars is the character count below which a page counts as empty.
 	emptyPageChars = 20
-	// Empty pages that raise the coverage warning: at least two, and a fifth of the pages or ten of them
+	// Thresholds for triggering the PDF extraction coverage warning.
 	coverageMinEmpty      = 2
 	coverageMinRatio      = 0.2
 	coverageAbsoluteEmpty = 10
-	// Gaps the coverage warning lists before summing up the rest, and characters of the text before a gap that label it, a cut label ending
-	// in "...": the warning is a note in the model's context beside the document's text
+	// Limits for gap entries and preceding-context snippets in coverage warnings.
 	gapMapMaxEntries = 20
 	gapContextChars  = 60
 	pageScanTimeout  = 20 * time.Second
@@ -37,13 +36,13 @@ const (
 	ocrReadTimeout   = 120 * time.Second
 )
 
-// Whether the search path of the environment, this machine's when nil, has every tool local OCR of scanned PDF pages needs
+// LocalOCR reports whether all required local OCR binaries exist on PATH (using host env if nil).
 func LocalOCR(env map[string]string) bool {
 	_, missing := ocrBinaries(env)
 	return len(missing) == 0
 }
 
-// Environment of the commands of a read: the one given, the session's, otherwise this machine's variables alone
+// commands returns env if non-nil, or the host environment.
 func commands(env map[string]string) map[string]string {
 	if env == nil {
 		return proc.Machine()
@@ -51,14 +50,14 @@ func commands(env map[string]string) map[string]string {
 	return env
 }
 
-// Search path of the environment, this machine's when nil
+// searchPath returns the PATH value from env (or host env if nil).
 func searchPath(env map[string]string) string {
 	env = commands(env)
 	key, _ := terminal.PathKey(env)
 	return env[key]
 }
 
-// Paths of the OCR tools found on the search path of the environment and the names of those missing
+// ocrBinaries locates pdftoppm, pdftotext, and tesseract on PATH and returns missing binary names.
 func ocrBinaries(env map[string]string) (map[string]string, []string) {
 	found := map[string]string{}
 	var missing []string
@@ -73,7 +72,7 @@ func ocrBinaries(env map[string]string) (map[string]string, []string) {
 	return found, missing
 }
 
-// Command of a read, run in its environment with no console window of its own
+// command builds an exec.Cmd configured with u.Env and hidden console window.
 func (u Using) command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = proc.Environ(commands(u.Env))
@@ -81,8 +80,7 @@ func (u Using) command(ctx context.Context, bin string, args ...string) *exec.Cm
 	return cmd
 }
 
-// Text of a PDF whose listed pages, every page when none are listed, have no text layer: read by the hosted service when there is one,
-// otherwise by local OCR, otherwise the warning saying the content is missing, why OCR did not run and how to recover the pages
+// scanned extracts text from scanned PDF pages via u.Parse or local OCR, falling back to a needs-OCR warning.
 func scanned(ctx context.Context, data []byte, name string, pages []int, using Using) (string, error) {
 	hosted := ""
 	if parse := using.Parse; parse != nil {
@@ -105,7 +103,7 @@ func scanned(ctx context.Context, data []byte, name string, pages []int, using U
 	return needsOCR(name, pages, hosted, err.Error()), nil
 }
 
-// Warning standing in for a PDF's missing pages: which pages, every page when none are named, why OCR did not run and how to recover them
+// needsOCR formats a warning listing unreadable scanned pages, OCR failures, and manual recovery steps.
 func needsOCR(name string, pages []int, hostedError, localError string) string {
 	lead := "[NEEDS OCR: no page in this PDF has a text layer, so its content is MISSING below. "
 	if len(pages) > 0 {
@@ -126,7 +124,7 @@ func needsOCR(name string, pages []int, hostedError, localError string) string {
 		strs.Quote(name) + " $TMPDIR/page` and inspect via vision_analyze, or check whether an OCR skill is available (skills_list).]\n"
 }
 
-// Every page of a PDF as text, the listed pages or all of them when none are listed read by tesseract and the rest by pdftotext
+// ocr runs tesseract on scanned pages (or all pages if pages is empty) and pdftotext on remaining pages.
 func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, error) {
 	bins, missing := ocrBinaries(using.Env)
 	switch len(missing) {
@@ -151,7 +149,7 @@ func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, er
 	}
 	texts := pageTexts(ctx, using, pdf)
 	if len(texts) == 0 {
-		return "", errors.New("pdftotext could not list the PDF's pages")
+		return "", errors.New("pdftotext could not extract PDF pages")
 	}
 	scannedPages := make(map[int]bool, len(pages))
 	last := len(texts)
@@ -174,11 +172,11 @@ func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, er
 		}
 		fmt.Fprintf(&b, "## Page %d\n\n%s\n\n", n, strings.TrimSpace(text))
 	}
-	return "[OCR: pages " + strings.Join(read, ", ") + " of this PDF have no text layer and were read by tesseract, " +
-		"so their text may hold recognition errors]\n" + strings.TrimRight(b.String(), "\n") + "\n", nil
+	return "[OCR: pages " + strings.Join(read, ", ") + " had no text layer and were processed with tesseract; text may contain OCR errors]\n" +
+		strings.TrimRight(b.String(), "\n") + "\n", nil
 }
 
-// Languages tesseract reads with: English when installed, otherwise every installed language but script detection
+// tesseractLanguages returns "eng" if installed, or all installed tesseract languages except "osd".
 func tesseractLanguages(ctx context.Context, using Using, bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, ocrRenderTimeout)
 	defer cancel()
@@ -203,7 +201,7 @@ func tesseractLanguages(ctx context.Context, using Using, bin string) (string, e
 	return strings.Join(langs, "+"), nil
 }
 
-// Text of one page rendered by pdftoppm and read by tesseract
+// tesseractPage renders page n via pdftoppm and runs tesseract on the image.
 func tesseractPage(ctx context.Context, using Using, bins map[string]string, langs, pdf, dir string, n int) (string, error) {
 	page := strconv.Itoa(n)
 	img := filepath.Join(dir, "page"+page)
@@ -224,12 +222,12 @@ func tesseractPage(ctx context.Context, using Using, bins map[string]string, lan
 	return decodeUTF8(stdout.Bytes()), nil
 }
 
-// Last line a failed command wrote, otherwise how it failed
+// commandFailure returns the last non-empty output line or err.Error().
 func commandFailure(err error, output []byte) string {
 	return cmp.Or(strs.Last(decodeUTF8(output)), err.Error())
 }
 
-// Text pdftotext finds on each page of the PDF file, nil when it is missing or fails
+// pageTexts runs pdftotext and splits output by form-feed into per-page strings, or returns nil.
 func pageTexts(ctx context.Context, using Using, file string) []string {
 	bin := packages.Which("pdftotext", searchPath(using.Env))
 	if bin == "" {
@@ -243,7 +241,7 @@ func pageTexts(ctx context.Context, using Using, file string) []string {
 	if err := cmd.Run(); err != nil || stdout.Len() == 0 {
 		return nil
 	}
-	// Every page ends in a form feed, the last one leaving an empty piece
+	// Drop trailing empty slice after final form-feed.
 	pages := strings.Split(decodeUTF8(stdout.Bytes()), "\f")
 	if strings.TrimSpace(pages[len(pages)-1]) == "" {
 		pages = pages[:len(pages)-1]
@@ -254,7 +252,7 @@ func pageTexts(ctx context.Context, using Using, file string) []string {
 	return pages
 }
 
-// Warning heading a PDF's text when many of its pages yielded none, each gap labeled by the text before it. Empty otherwise
+// coverage returns a warning header if a PDF has significant gaps of pages without extractable text.
 func coverage(ctx context.Context, data []byte, name string, using Using) string {
 	file, remove, err := temporary(using.Scratch, data, ".pdf")
 	if err != nil {
@@ -286,7 +284,7 @@ func coverage(ctx context.Context, data []byte, name string, using Using) string
 		"vision_analyze tool, or use the ocr-and-documents skill (marker-pdf) for bulk OCR of large ranges.]\n"
 }
 
-// Runs of empty pages, one line each labeled by the text of the last page before it that has some, the runs past the cap summed up
+// gapMap formats contiguous empty-page ranges with preceding-page context snippets.
 func gapMap(counts []int, texts []string, empty []int) string {
 	var runs [][2]int
 	for _, page := range empty {
@@ -323,7 +321,7 @@ func gapMap(counts []int, texts []string, empty []int) string {
 	return strings.Join(lines, "\n")
 }
 
-// Private temporary file in the folder, the system's own when empty, holding the bytes, and its remover
+// temporary writes data to a temporary file in dir (or OS temp dir) and returns its path and cleanup func.
 func temporary(dir string, data []byte, suffix string) (string, func(), error) {
 	f, err := os.CreateTemp(dir, "icebath-*"+suffix)
 	if err != nil {

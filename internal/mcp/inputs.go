@@ -13,13 +13,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Input rounds one request may take before the server is taken to loop
+// Maximum input rounds allowed per request before aborting.
 const inputRounds = 16
 
-// How often a request waiting on a browser step is tried again, the server maybe never reporting it finished
+// Retry interval while waiting on a pending URL elicitation.
 const urlRetryEvery = 10 * time.Second
 
-// Request held up by browser steps the user declined, dismissed or did not finish in time
+// URLElicitationError reports a request blocked on a browser step that was declined, canceled, or timed out.
 type URLElicitationError struct {
 	Server  string
 	Method  string
@@ -28,23 +28,20 @@ type URLElicitationError struct {
 	Wait    time.Duration
 }
 
-// Error returns a sentence with the server, the request and each browser step link in the form shownLinks gives, because the server sent
-// the links
+// Error formats the server name, method, and redacted or excerpted URLs for the elicitation failure.
 func (e *URLElicitationError) Error() string {
 	links := shownLinks(e.URLs)
 	switch e.Outcome {
 	case "pending":
-		return fmt.Sprintf("MCP server '%s' needs the browser step at %s finished before it can answer %s. The user accepted it, but the server has not reported it finished within %ds. Call it again once the user says the page is done.",
+		return fmt.Sprintf("MCP server '%s' requires finishing the browser step at %s before %s can complete. The user accepted it, but the server has not reported completion within %ds. Retry once the user confirms completion.",
 			e.Server, links, e.Method, int(e.Wait.Seconds()))
 	case "cancel":
-		return fmt.Sprintf("MCP server '%s' needs the browser step at %s before it can answer %s, and the user dismissed the request to open it.", e.Server, links, e.Method)
+		return fmt.Sprintf("MCP server '%s' requires the browser step at %s before %s can complete; the user dismissed the prompt.", e.Server, links, e.Method)
 	}
-	return fmt.Sprintf("MCP server '%s' needs the browser step at %s before it can answer %s, and the user declined to open it.", e.Server, links, e.Method)
+	return fmt.Sprintf("MCP server '%s' requires the browser step at %s before %s can complete; the user declined to open it.", e.Server, links, e.Method)
 }
 
-// shownLinks returns the links a server sent, joined for an error that a person or a model reads. A web link takes the form ShownLink
-// gives, which keeps it whole and percent-encodes every character that does not show, and then goes through Redact, which masks the
-// credentials in it. Any other text goes through excerpt
+// shownLinks formats server-supplied URLs for display, redacting valid HTTP/HTTPS URLs and excerpting other values.
 func shownLinks(links []string) string {
 	shown := make([]string, len(links))
 	for i, raw := range links {
@@ -57,24 +54,24 @@ func shownLinks(links []string) string {
 	return strings.Join(shown, ", ")
 }
 
-// Revision of a session on per request revisions, false on a handshake revision or before negotiation
+// modern reports the active protocol version if the session uses per-request revisions.
 func (s *Session) modern() (string, bool) {
 	v := s.ProtocolVersion()
 	return v, v != "" && !handshakeVersion(v)
 }
 
-// Adds the per request revision, client identity and capabilities to a request's _meta
+// stamp writes per-request protocol version, clientInfo, and clientCapabilities into params._meta.
 func (s *Session) stamp(msg *Message, version string) error {
 	params := map[string]json.RawMessage{}
 	if len(msg.Params) > 0 && string(msg.Params) != "null" {
 		if err := json.Unmarshal(msg.Params, &params); err != nil {
-			return fmt.Errorf("Could not prepare the request %s: %w", msg.Method, err)
+			return fmt.Errorf("failed to prepare request %s: %w", msg.Method, err)
 		}
 	}
 	meta := map[string]json.RawMessage{}
 	if raw, ok := params["_meta"]; ok && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &meta); err != nil {
-			return fmt.Errorf("Could not prepare the request %s: %w", msg.Method, err)
+			return fmt.Errorf("failed to prepare request %s: %w", msg.Method, err)
 		}
 	}
 	for key, value := range map[string]any{
@@ -97,7 +94,7 @@ func (s *Session) stamp(msg *Message, version string) error {
 	return err
 }
 
-// One request under a fresh id, asking for progress with the id as token when given a sink
+// roundTrip sends one request with a fresh ID and registers any progress callback.
 func (s *Session) roundTrip(ctx context.Context, method string, params map[string]any, progress ProgressFunc) (json.RawMessage, error) {
 	id := nextID()
 	body := maps.Clone(params)
@@ -127,8 +124,7 @@ func (s *Session) roundTrip(ctx context.Context, method string, params map[strin
 	return result, nil
 }
 
-// A request the server may answer with input required or URL elicitation required, each fulfilled and the request sent again until the
-// final answer
+// callWithInputs executes a request and resolves any input_required or URL elicitation rounds until completion.
 func (s *Session) callWithInputs(ctx context.Context, method string, params map[string]any, progress ProgressFunc, out any) error {
 	accepted := map[string]bool{}
 	var deadline time.Time
@@ -148,7 +144,7 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 		}
 		if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &head); err != nil {
-				return fmt.Errorf("The server's response to %s cannot be read: %w", method, err)
+				return fmt.Errorf("invalid response from server for %s: %w", method, err)
 			}
 		}
 		switch head.ResultType {
@@ -157,15 +153,15 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 				return nil
 			}
 			if err := json.Unmarshal(raw, out); err != nil {
-				return fmt.Errorf("The server's response to %s cannot be read: %w", method, err)
+				return fmt.Errorf("invalid response from server for %s: %w", method, err)
 			}
 			return nil
 		case "input_required":
 		default:
-			return fmt.Errorf("The MCP server %s answered %s with the unknown result type “%s”.", s.opts.Name, method, excerpt(head.ResultType))
+			return fmt.Errorf("MCP server %s returned unknown result type for %s: “%s”.", s.opts.Name, method, excerpt(head.ResultType))
 		}
 		if round+1 >= inputRounds {
-			return fmt.Errorf("The MCP server %s still asked for more input after %d input rounds for %s.", s.opts.Name, inputRounds, method)
+			return fmt.Errorf("MCP server %s exceeded %d input rounds for %s.", s.opts.Name, inputRounds, method)
 		}
 		if params, err = s.fulfill(ctx, method, raw, params); err != nil {
 			return err
@@ -173,8 +169,7 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 	}
 }
 
-// fulfill answers every input request in an input required answer, and returns the params for the next round, with the answers and the
-// echoed state in them. An error shows the key for the input through excerpt, because the server chose the key
+// fulfill resolves all entries in an input_required response and returns updated params for the next round.
 func (s *Session) fulfill(ctx context.Context, method string, raw json.RawMessage, params map[string]any) (map[string]any, error) {
 	var asked struct {
 		Requests map[string]struct {
@@ -184,17 +179,17 @@ func (s *Session) fulfill(ctx context.Context, method string, raw json.RawMessag
 		State *string `json:"requestState"`
 	}
 	if err := json.Unmarshal(raw, &asked); err != nil {
-		return nil, fmt.Errorf("The server's input request for %s cannot be read: %w", method, err)
+		return nil, fmt.Errorf("invalid input request from server for %s: %w", method, err)
 	}
 	if len(asked.Requests) == 0 && asked.State == nil {
-		return nil, fmt.Errorf("The MCP server %s asked for input to %s without saying what it needs.", s.opts.Name, method)
+		return nil, fmt.Errorf("MCP server %s requested input for %s with no inputRequests or requestState.", s.opts.Name, method)
 	}
 	responses := map[string]any{}
 	for _, key := range slices.Sorted(maps.Keys(asked.Requests)) {
 		request := asked.Requests[key]
 		answer, err := s.input(ctx, request.Method, request.Params)
 		if err != nil {
-			return nil, fmt.Errorf("The MCP server %s asked for the input %s to %s in a form icebath cannot read: %w", s.opts.Name, excerpt(key), method, err)
+			return nil, fmt.Errorf("MCP server %s requested invalid input %s for %s: %w", s.opts.Name, excerpt(key), method, err)
 		}
 		responses[key] = answer
 	}
@@ -213,13 +208,12 @@ func (s *Session) fulfill(ctx context.Context, method string, raw json.RawMessag
 	return next, nil
 }
 
-// input answers one input request through the elicitor or the sampler that this client declared. A method this client never declared is
-// refused with the method name through excerpt, because the server chose the name
+// input dispatches one server input request to the configured Elicitor or Sampler.
 func (s *Session) input(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	switch method {
 	case MethodElicit:
 		if s.opts.Elicitor == nil {
-			return nil, errors.New("elicitation/create was asked although elicitation is turned off for this server, so it was never declared")
+			return nil, errors.New("server requested elicitation/create but elicitation is disabled")
 		}
 		var p ElicitParams
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -232,7 +226,7 @@ func (s *Session) input(ctx context.Context, method string, raw json.RawMessage)
 		return result, nil
 	case MethodCreateMessage:
 		if s.opts.Sampler == nil {
-			return nil, errors.New("sampling/createMessage was asked although sampling is turned off for this server, so it was never declared")
+			return nil, errors.New("server requested sampling/createMessage but sampling is disabled")
 		}
 		var p CreateMessageParams
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -244,11 +238,10 @@ func (s *Session) input(ctx context.Context, method string, raw json.RawMessage)
 		}
 		return result, nil
 	}
-	return nil, fmt.Errorf("%s was asked, which this client does not declare", excerpt(method))
+	return nil, fmt.Errorf("server requested unsupported input method %s", excerpt(method))
 }
 
-// awaitURLs puts each new browser step in a URL elicitation required error to the user, then waits until the server reports them finished
-// or the retry interval passes
+// awaitURLs prompts the user for each new URL elicitation and waits until the server reports completion or the retry interval elapses.
 func (s *Session) awaitURLs(ctx context.Context, method string, rpc *RPCError, accepted map[string]bool, deadline *time.Time) error {
 	var data struct {
 		Elicitations []ElicitParams `json:"elicitations"`
@@ -258,7 +251,7 @@ func (s *Session) awaitURLs(ctx context.Context, method string, rpc *RPCError, a
 	}
 	tracker, ok := s.opts.Elicitor.(URLTracker)
 	if !ok {
-		return fmt.Errorf("The MCP server %s needs a step in the browser, but asking you is turned off for this server: %w", s.opts.Name, rpc)
+		return fmt.Errorf("MCP server %s requires a browser step, but elicitation is disabled: %w", s.opts.Name, rpc)
 	}
 	var waits []<-chan struct{}
 	var links []string
@@ -266,7 +259,7 @@ func (s *Session) awaitURLs(ctx context.Context, method string, rpc *RPCError, a
 		e := &data.Elicitations[i]
 		links = append(links, e.URL)
 		if e.Mode != "url" || e.ElicitationID == "" {
-			return fmt.Errorf("The MCP server %s asked for a step in the browser in a form icebath cannot use: %w", s.opts.Name, rpc)
+			return fmt.Errorf("MCP server %s sent an invalid URL elicitation request: %w", s.opts.Name, rpc)
 		}
 		if accepted[e.ElicitationID] && tracker.Done(e.ElicitationID) == nil {
 			accepted[e.ElicitationID] = false

@@ -21,8 +21,7 @@ import (
 	weixinconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/weixin/config"
 )
 
-// An iLink service of the test's own: it links an account once the code was asked about twice, hands out what the test queues, keeps
-// the files put to it and what is sent
+// fake is a test iLink HTTP server that confirms QR linking on the second poll and records sent messages and uploads.
 type fake struct {
 	url string
 
@@ -116,32 +115,32 @@ func TestWeixin(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	a := conn.(*account)
-	// An account that is not linked yet asks for a code and tells the user where to scan it. Once they did, what it is known by is kept
+	// Unlinked accounts request a QR code, notify the user, and save credentials once confirmed.
 	select {
 	case told := <-heard.Told:
 		if !strings.Contains(told, "https://example.com/scan/CODE") {
-			t.Errorf("the user was told %q", told)
+			t.Errorf("got QR prompt %q", told)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the user was never told where to scan the code")
+		t.Fatal("timed out waiting for QR prompt")
 	}
 	select {
 	case told := <-heard.Told:
 		if told != "" {
-			t.Errorf("after the link the user is still told %q", told)
+			t.Errorf("got non-empty prompt after link: %q", told)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the link was never finished")
+		t.Fatal("timed out waiting for link confirmation")
 	}
 	kept, err := os.ReadFile(filepath.Join(link.Folder(), "account.json"))
 	if err != nil || !strings.Contains(string(kept), `"token": "TOKEN"`) || !strings.Contains(string(kept), "bot@im.bot") {
-		t.Fatalf("the linked account is kept as %s, %v", kept, err)
+		t.Fatalf("saved account.json = %s, %v", kept, err)
 	}
 	if who := a.Identity(); who.ID != "bot@im.bot" {
-		t.Errorf("the account says it is %+v", who)
+		t.Errorf("Identity() = %+v", who)
 	}
 
-	// A picture a user sends is kept encrypted, with its key in the message
+	// Incoming images arrive encrypted with their key in the message.
 	key := bytes.Repeat([]byte{3}, 16)
 	api.mu.Lock()
 	api.stored = seal(key, []byte("jpeg bytes"))
@@ -158,23 +157,23 @@ func TestWeixin(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "12" || got.Chat.ID != "ada@im.wechat" || got.Chat.Kind != gateway.Direct || got.From.ID != "ada@im.wechat" ||
 		got.Text != "[In answer to: Bob the plan]\nlook at this" {
-		t.Errorf("the message came as %+v", got)
+		t.Errorf("direct message = %+v", got)
 	}
 	if len(got.Files) != 1 || got.Files[0].Kind != gateway.Image {
-		t.Fatalf("the picture came as %+v", got.Files)
+		t.Fatalf("image files = %+v", got.Files)
 	}
 	body, err := a.Fetch(context.Background(), got.Files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "jpeg bytes" {
-		t.Errorf("the picture's bytes came as %q", data)
+		t.Errorf("fetched image = %q", data)
 	}
 	if voice := heard.Next(t); voice.Chat.ID != "room@chatroom" || voice.Chat.Kind != gateway.Group || voice.Text != "call me" || len(voice.Files) != 0 {
-		t.Errorf("the group's voice message came as %+v", voice)
+		t.Errorf("group voice message = %+v", voice)
 	}
 
-	// An answer goes out with what the user's last message carried, and again without it when the service says that ran out
+	// Replies include the user's context token and fall back to omitting it when expired.
 	ctx := context.Background()
 	if sent, err := a.Send(ctx, got.Chat, gateway.Outgoing{Text: "nice"}); err != nil || sent.ID() == "" {
 		t.Fatalf("Send = %v, %v", sent, err)
@@ -191,67 +190,67 @@ func TestWeixin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Where the messages were read up to is kept once they were handed on, which the test may be ahead of
+	// Wait for the async poll loop to persist the sync cursor.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		cursor, _ := os.ReadFile(filepath.Join(link.Folder(), "sync"))
 		if string(cursor) == "c1" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Errorf("where the messages were read up to is kept as %q", cursor)
+			t.Errorf("sync cursor = %q, want c1", cursor)
 			break
 		}
 	}
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	if len(api.sent) != 2 {
-		t.Fatalf("%d messages were taken, want the text and the file", len(api.sent))
+		t.Fatalf("sent %d messages, want 2 (text and file)", len(api.sent))
 	}
 	text := api.sent[0]
 	if text["to_user_id"] != "ada@im.wechat" || text["context_token"] != "CTX" || text["message_type"] != float64(2) || text["message_state"] != float64(2) ||
 		text["item_list"].([]any)[0].(map[string]any)["text_item"].(map[string]any)["text"] != "nice" {
-		t.Errorf("the text went as %v", text)
+		t.Errorf("sent text = %v", text)
 	}
 	header := api.headers[0]
 	if header.Get("Authorization") != "Bearer TOKEN" || header.Get("AuthorizationType") != "ilink_bot_token" || header.Get("iLink-App-Id") != "bot" ||
 		header.Get("X-WECHAT-UIN") == "" {
-		t.Errorf("the service was called with %v", header)
+		t.Errorf("request headers = %v", header)
 	}
 	shown := api.sent[1]["item_list"].([]any)[0].(map[string]any)
 	item := shown["file_item"].(map[string]any)
 	if api.sent[1]["context_token"] != nil || shown["type"] != float64(4) || item["file_name"] != "report.pdf" || item["len"] != "15" ||
 		item["media"].(map[string]any)["encrypt_query_param"] != "WHERE" {
-		t.Errorf("the file went as %v", api.sent[1])
+		t.Errorf("sent file = %v", api.sent[1])
 	}
-	// The file is put encrypted with the key the service was told, which the message carries written in hex
+	// Uploaded files are encrypted with the hex-encoded key sent to the upload endpoint.
 	encoded, _ := base64.StdEncoding.DecodeString(item["media"].(map[string]any)["aes_key"].(string))
 	own, _ := hex.DecodeString(string(encoded))
 	plain, err := blocks(own, api.stored, true)
 	if err != nil || !bytes.HasPrefix(plain, []byte("%PDF-1.4 report")) || api.uploaded["aeskey"] != string(encoded) || api.uploaded["rawsize"] != float64(15) ||
 		api.uploaded["filesize"] != float64(16) || api.uploaded["media_type"] != float64(3) {
-		t.Errorf("the file was put as %q after %v: %v", plain, api.uploaded, err)
+		t.Errorf("decrypted upload = %q after %v: %v", plain, api.uploaded, err)
 	}
 	if len(api.typed) != 1 || api.typed[0]["typing_ticket"] != "TICKET" || api.typed[0]["ilink_user_id"] != "ada@im.wechat" {
-		t.Errorf("writing was shown as %v", api.typed)
+		t.Errorf("typing requests = %v", api.typed)
 	}
 	if contexts, _ := os.ReadFile(filepath.Join(link.Folder(), "contexts.json")); strings.Contains(string(contexts), "CTX") == false {
-		t.Errorf("what the user's message carried is kept as %s", contexts)
+		t.Errorf("contexts.json = %s, want CTX", contexts)
 	}
 }
 
 func TestWeixinKeys(t *testing.T) {
 	raw := bytes.Repeat([]byte{7}, 16)
-	for name, encoded := range map[string]string{"the bytes": base64.StdEncoding.EncodeToString(raw),
-		"the bytes in hex": base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(raw)))} {
+	for name, encoded := range map[string]string{"raw bytes": base64.StdEncoding.EncodeToString(raw),
+		"hex bytes": base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(raw)))} {
 		if key, err := fileKey(encoded); err != nil || !bytes.Equal(key, raw) {
-			t.Errorf("a key that comes as %s reads as %x, %v", name, key, err)
+			t.Errorf("fileKey(%s) = %x, %v", name, key, err)
 		}
 	}
 	if _, err := fileKey(base64.StdEncoding.EncodeToString([]byte("short"))); err == nil {
-		t.Error("a key of no length WeChat uses was taken")
+		t.Error("fileKey accepted invalid key length")
 	}
 	sealed := seal(raw, []byte("sixteen byte msg"))
 	if len(sealed) != 32 {
-		t.Errorf("a message of a whole block is sealed into %d bytes, want it padded by a block", len(sealed))
+		t.Errorf("sealed length = %d, want 32 (full-block PKCS#7 padding)", len(sealed))
 	}
 }

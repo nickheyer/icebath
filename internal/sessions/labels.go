@@ -11,40 +11,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// titleNumber is the room FitTitle leaves in a title for the number NextTitle puts after a title another session holds: a space, "#" and
-// up to six digits
+// titleNumber reserves 8 runes (" #" + up to 6 digits) so numbered titles stay within MaxTitle.
 const titleNumber = 8
 
-// labelTries caps the writes Label makes for one label. A title another session took first and an epoch another begin of this process
-// retired first each cost one more write
+// labelTries bounds retries on title conflicts or stale epochs in Label.
 const labelTries = 4
 
-// Labels titles and hides the sessions a feature keeps for itself, such as the session a member of a room answers in. The feature finds
-// such a session by the id it noted, never by its title, so a label names the session to a person who looks at it and never moves a
-// reply to another session.
+// Labels assigns human-readable titles to hidden internal sessions.
 type Labels interface {
-	// LabelHidden gives the session the title as SanitizeTitle gives it, as a user title so no automatic title replaces it, and hides
-	// every session of its conversation from the session lists, in one write under the epoch fence. An empty title clears the title. A
-	// session the store does not have takes nothing and gives no error. An epoch this process does not hold is refused with a *fault.Stale
-	// of kind stale_epoch, also for a session the store does not have. A title another session of the profile holds is refused with a
-	// *TitleConflict that names that session, a new title for a bot's hidden Bot Session with a *BotChatLocked, and a session of the
-	// conversation that another live process runs with *Elsewhere. Each refusal writes nothing. An id that is not an identity text is
-	// refused as invalid_params for session_id, and a title SanitizeTitle refuses comes back as SanitizeTitle words it, both before the
-	// store is read.
+	// LabelHidden sets a sanitized user title and hides the session's conversation under epoch.
+	// Returns *TitleConflict, *BotChatLocked, *Elsewhere, or *fault.Stale on conflict, and invalid_params on malformed input.
 	LabelHidden(ctx context.Context, epoch authority.Epoch, id, title string) error
 }
 
-// FitTitle returns the title in the form a session keeps it, short enough that a number after it still fits: control and invisible
-// characters dropped and whitespace collapsed as SanitizeTitle does, and a title longer than MaxTitle less the room for the number cut,
-// with "..." ending it. A run title made from a name of any length then always makes a session, also one numbered because another session
-// of the profile has the title.
+// FitTitle sanitizes and truncates title so appending a disambiguation number stays within MaxTitle runes.
 func FitTitle(title string) string {
-	title = titleInvisible.ReplaceAllString(titleControl.ReplaceAllString(strings.ToValidUTF8(title, "�"), ""), "")
+	title = titleInvisible.ReplaceAllString(titleControl.ReplaceAllString(strings.ToValidUTF8(title, "\ufffd"), ""), "")
 	return strs.Fit(strs.Line(title), MaxTitle-titleNumber, "...")
 }
 
-// Labeled reports whether the session carries the title, or the title with the number NextTitle gives it when another session of the
-// profile holds the title.
+// Labeled reports whether session already has title or its numbered form ("<title> #<n>").
 func Labeled(session *sessionsv1.Session, title string) bool {
 	held := session.GetTitle()
 	if held == title {
@@ -54,11 +40,7 @@ func Labeled(session *sessionsv1.Session, title string) bool {
 	return numbered && base == title
 }
 
-// Label gives the session the title as its label and returns the title the session carries afterwards. A session that is Labeled with
-// the title already is left as it is, so a person who brought it back into the session lists keeps it there. Otherwise the label is a
-// LabelHidden, which also hides the session's conversation, under the epoch this process holds on the store, begun under instance when the
-// process holds none. A title another session of the profile holds is given the next free number, and a label refused because another
-// begin of this process retired the epoch it read is made again under the live epoch.
+// Label ensures session is labeled with title (preserving existing matching labels) and retries with NextTitle on *TitleConflict or a fresh epoch on fault.ErrStaleEpoch.
 func Label(ctx context.Context, store Store, session *sessionsv1.Session, title, instance string) (string, error) {
 	title, err := SanitizeTitle(title)
 	if err != nil {
@@ -88,7 +70,7 @@ func Label(ctx context.Context, store Store, session *sessionsv1.Session, title,
 	}
 }
 
-// heldEpoch returns the live epoch of this process on the store, and begins one under instance when the process holds none
+// heldEpoch returns the current process epoch or begins a new one under instance.
 func heldEpoch(ctx context.Context, epochs authority.Epochs, instance string) (authority.Epoch, error) {
 	epoch, ok, err := epochs.CurrentEpoch(ctx)
 	if err != nil || ok {

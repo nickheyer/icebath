@@ -22,12 +22,12 @@ func registerSlash(registry *slash.Registry, cfg *config.Config, egress *ironter
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "egress", Usage: "[status]", Help: "Show the state of the key proxy", Run: c.status}}
+	return []slash.Command{{Name: "egress", Usage: "[status]", Help: "Show key proxy status", Run: c.status}}
 }
 
 func (c commands) status(ctx context.Context, call *slash.Call) (string, error) {
 	if argument := strings.ToLower(strings.TrimSpace(call.Argument)); argument != "" && argument != "status" {
-		return "", errors.New("/egress takes nothing, or the word status.\nUsage: /egress [status]")
+		return "", errors.New("/egress accepts no arguments or \"status\".\nUsage: /egress [status]")
 	}
 	cfg, err := c.sessions.Profile(ctx, c.config, call.SessionID)
 	if err != nil {

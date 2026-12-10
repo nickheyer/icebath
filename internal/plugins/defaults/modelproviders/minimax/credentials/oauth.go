@@ -21,11 +21,11 @@ import (
 
 const (
 	grant = "urn:ietf:params:oauth:grant-type:user_code"
-	// How long before its expiry a MiniMax token is renewed
+	// Refresh window before token expiration.
 	skew = time.Minute
 )
 
-// MiniMax sign-ins kept in accounts
+// oauth handles MiniMax OAuth credentials stored in user accounts.
 type oauth struct{}
 
 func (oauth) Credential(account credentials.Account) (credentials.Credential, bool) {
@@ -51,19 +51,19 @@ func (o oauth) Due(account credentials.Account) bool {
 	return ok && account.Fields.GetString(minimaxconfig.RefreshToken) != "" && !credential.Expires.IsZero() && time.Now().Add(skew).After(credential.Expires)
 }
 
-// Whether the account holds a MiniMax sign-in whose refresh token rotates, so another profile can't share a copy of it
+// Rotates reports whether the account uses a rotating MiniMax OAuth refresh token.
 func (oauth) Rotates(account credentials.Account) bool {
 	return account.Spec() == minimaxconfig.OAuthName && account.Name != "" && account.Fields.GetString(minimaxconfig.RefreshToken) != ""
 }
 
-// Renews the sign-in at the portal and with the client it was made with
+// Renew refreshes the MiniMax OAuth access token using the stored portal and client ID.
 func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != minimaxconfig.OAuthName || account.Name == "" {
 		return false, nil
 	}
 	refresh := account.Fields.GetString(minimaxconfig.RefreshToken)
 	if refresh == "" {
-		return true, failed("This MiniMax sign-in keeps no way to renew itself. Sign in again.", "no_refresh_token", true)
+		return true, failed("This MiniMax sign-in is missing a refresh token. Sign in again.", "no_refresh_token", true)
 	}
 	portal := strs.Filled(account.Fields.GetString(minimaxconfig.Portal), minimaxconfig.OAuthPortal)
 	client := strs.Filled(account.Fields.GetString(minimaxconfig.Client), minimaxconfig.OAuthClientID)
@@ -76,18 +76,18 @@ func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, erro
 		body := strs.Filled(reply.Text(), fmt.Sprintf("HTTP status %d", reply.Status))
 		lower := strings.ToLower(body)
 		relogin := strings.Contains(lower, "invalid_grant") || strings.Contains(lower, "refresh_token_reused") || strings.Contains(lower, "invalid_refresh_token")
-		return true, failed("MiniMax refused to renew the sign-in: "+strs.Sentence(body), "refresh_failed", relogin)
+		return true, failed("MiniMax rejected the token refresh: "+strs.Sentence(body), "refresh_failed", relogin)
 	}
 	payload, err := reply.JSON()
 	if err != nil {
 		return true, err
 	}
 	if payload["status"] != "success" {
-		return true, failed("MiniMax did not renew the sign-in. Sign in again.", "refresh_failed", true)
+		return true, failed("MiniMax failed to refresh the sign-in. Sign in again.", "refresh_failed", true)
 	}
 	access := credentials.Text(payload["access_token"])
 	if access == "" {
-		return true, failed("MiniMax renewed the sign-in without sending a new token. Sign in again.", "refresh_missing_access_token", true)
+		return true, failed("MiniMax refresh response omitted the access token. Sign in again.", "refresh_missing_access_token", true)
 	}
 	expires, err := expiry(payload["expired_in"])
 	if err != nil {
@@ -101,11 +101,11 @@ func failed(message, code string, relogin bool) *credentials.AuthError {
 	return credentials.Failed(minimaxconfig.OAuthName, code, message, relogin, nil)
 }
 
-// When a token expires from expired_in, which MiniMax gives as Unix milliseconds or as a lifetime in seconds
+// expiry parses expired_in as either a Unix millisecond timestamp or a lifetime in seconds.
 func expiry(value any) (time.Time, error) {
 	n, ok := config.Whole(value)
 	if !ok {
-		return time.Time{}, fmt.Errorf("MiniMax gave a sign-in that can't be used, because its lifetime %v is not a whole number.", value)
+		return time.Time{}, fmt.Errorf("Invalid MiniMax token lifetime %v: expected an integer.", value)
 	}
 	now := time.Now()
 	if int64(n) > now.UnixMilli()/2 {
@@ -114,7 +114,7 @@ func expiry(value any) (time.Time, error) {
 	return now.Add(time.Duration(max(1, n)) * time.Second), nil
 }
 
-// Sign-ins at MiniMax's global and China portals, by a code typed on the portal's page
+// Device-code OAuth sign-in flows for MiniMax's global and China portals.
 var (
 	SignIn   = credentials.SignIn{Spec: minimaxconfig.OAuthName, Title: "MiniMax account", Type: credentials.OAuth, Run: signIn}
 	SignInCN = credentials.SignIn{Spec: minimaxconfig.OAuthName, Title: "MiniMax account in China", Type: "oauth-cn",
@@ -148,7 +148,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		return credentials.Signed{}, err
 	}
 	if reply.Status != 200 {
-		return credentials.Signed{}, failed("MiniMax refused to start the sign-in: "+strings.TrimSuffix(strs.Filled(reply.Text(),
+		return credentials.Signed{}, failed("MiniMax failed to start sign-in: "+strings.TrimSuffix(strs.Filled(reply.Text(),
 			fmt.Sprintf("HTTP status %d", reply.Status)), ".")+".", "authorization_failed", false)
 	}
 	var code map[string]any
@@ -157,18 +157,18 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	}
 	for _, field := range []string{"user_code", "verification_uri", "expired_in"} {
 		if _, ok := code[field]; !ok {
-			return credentials.Signed{}, failed("MiniMax started the sign-in without sending "+field+". Start the sign-in again.", "authorization_incomplete", false)
+			return credentials.Signed{}, failed("MiniMax sign-in response omitted "+field+". Start the sign-in again.", "authorization_incomplete", false)
 		}
 	}
 	if got, _ := code["state"].(string); got != state {
-		return credentials.Signed{}, failed("MiniMax's answer did not come from this sign-in, so it was refused. Start the sign-in again.", "state_mismatch", false)
+		return credentials.Signed{}, failed("MiniMax returned a mismatched OAuth state. Start the sign-in again.", "state_mismatch", false)
 	}
 	p.Instructions(credentials.Text(code["verification_uri"]), credentials.Text(code["user_code"]))
 	interval := 2 * time.Second
 	if raw, ok := code["interval"]; ok && raw != nil {
 		ms, ok := config.Whole(raw)
 		if !ok {
-			return credentials.Signed{}, fmt.Errorf("MiniMax gave a sign-in code that can't be used, because %v is not a whole number.", raw)
+			return credentials.Signed{}, fmt.Errorf("Invalid MiniMax polling interval %v: expected an integer.", raw)
 		}
 		interval = max(2*time.Second, time.Duration(ms)*time.Millisecond)
 	}
@@ -231,9 +231,9 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 					}
 					continue
 				case "expired_token":
-					return credentials.Signed{}, failed("The sign-in was not approved in time.", credentials.Expired, false)
+					return credentials.Signed{}, failed("Sign-in timed out before approval.", credentials.Expired, false)
 				case "access_denied":
-					return credentials.Signed{}, failed("MiniMax turned the sign-in down. Try again later.", "authorization_denied", false)
+					return credentials.Signed{}, failed("MiniMax denied the sign-in request. Try again later.", "authorization_denied", false)
 				}
 			}
 			message := poll.Text()
@@ -245,13 +245,13 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			if json.Unmarshal(poll.Body, &refused) == nil && refused.Base.Message != "" {
 				message = refused.Base.Message
 			}
-			return credentials.Signed{}, failed("MiniMax ended the sign-in. It said: "+strs.Sentence(strs.Filled(message, "nothing more")),
+			return credentials.Signed{}, failed("MiniMax sign-in failed: "+strs.Sentence(strs.Filled(message, "unknown error")),
 				"token_exchange_failed", false)
 		}
 		if jsonErr != nil {
 			failures++
 			if failures >= 5 {
-				return credentials.Signed{}, failed("MiniMax's answer could not be read. Start the sign-in again.", "token_exchange_failed", false)
+				return credentials.Signed{}, failed("Could not parse MiniMax sign-in response. Start the sign-in again.", "token_exchange_failed", false)
 			}
 			backoff = min(max(backoff*2, interval*2, 5*time.Second), time.Minute)
 			continue
@@ -262,11 +262,11 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		}
 		switch payload["status"] {
 		case "error":
-			return credentials.Signed{}, failed("MiniMax turned the sign-in down. Try again later.", "authorization_denied", false)
+			return credentials.Signed{}, failed("MiniMax denied the sign-in request. Try again later.", "authorization_denied", false)
 		case "success":
 			for _, field := range []string{"access_token", "refresh_token", "expired_in"} {
 				if payload[field] == nil || payload[field] == "" {
-					return credentials.Signed{}, failed("MiniMax approved the sign-in without sending its tokens. Start the sign-in again.", "token_incomplete", false)
+					return credentials.Signed{}, failed("MiniMax sign-in succeeded without returning tokens. Start the sign-in again.", "token_incomplete", false)
 				}
 			}
 			expires, err := expiry(payload["expired_in"])
@@ -275,7 +275,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			}
 			p.Say("✓ You are signed in to MiniMax.")
 			if note := credentials.Text(payload["notification_message"]); note != "" {
-				p.Say("MiniMax says: %s", note)
+				p.Say("MiniMax: %s", note)
 			}
 			return credentials.Signed{Fields: map[string]any{minimaxconfig.AccessToken: credentials.Text(payload["access_token"]),
 				minimaxconfig.RefreshToken: credentials.Text(payload["refresh_token"]), minimaxconfig.Expiry: expires.UnixMilli(),
@@ -283,5 +283,5 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 				minimaxconfig.Endpoint: inference}, Identity: credentials.Identity(credentials.Text(payload["access_token"]))}, nil
 		}
 	}
-	return credentials.Signed{}, failed("The sign-in was not approved in time.", credentials.Expired, false)
+	return credentials.Signed{}, failed("Sign-in timed out before approval.", credentials.Expired, false)
 }

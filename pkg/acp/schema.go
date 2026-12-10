@@ -1,9 +1,9 @@
 package acp
 
-// What either end may add to a message beside what the protocol says it holds
+// Meta stores extension fields allowed on ACP payloads.
 type Meta = map[string]any
 
-// A program that speaks the protocol, as it names itself
+// Implementation identifies a client or agent.
 type Implementation struct {
 	Meta    Meta   `json:"_meta,omitempty"`
 	Name    string `json:"name"`
@@ -11,7 +11,7 @@ type Implementation struct {
 	Version string `json:"version"`
 }
 
-// The first request of a client: the version of the protocol it speaks and what it can do for the agent
+// InitializeRequest negotiates protocol version and client capabilities.
 type InitializeRequest struct {
 	Meta               Meta                `json:"_meta,omitempty"`
 	ProtocolVersion    int                 `json:"protocolVersion"`
@@ -27,8 +27,7 @@ type InitializeResponse struct {
 	AuthMethods       []AuthMethod       `json:"authMethods"`
 }
 
-// What a client does for the agent: reading and writing files as the editor holds them, running commands in its terminals, and asking
-// its person questions in a form
+// ClientCapabilities declares filesystem, terminal, and elicitation features supported by the client.
 type ClientCapabilities struct {
 	Meta        Meta                    `json:"_meta,omitempty"`
 	FS          *FileSystemCapabilities `json:"fs,omitempty"`
@@ -42,14 +41,13 @@ type FileSystemCapabilities struct {
 	WriteTextFile bool `json:"writeTextFile,omitempty"`
 }
 
-// The ways a client asks its person something for the agent, each present when the client has it
+// ElicitationCapability declares supported user-prompt mechanisms.
 type ElicitationCapability struct {
 	Form map[string]any `json:"form,omitempty"`
 	URL  map[string]any `json:"url,omitempty"`
 }
 
-// What an agent can do: load a session it kept, what a prompt may carry, the kinds of MCP server it connects to, and what it does with
-// sessions beside answering them
+// AgentCapabilities declares session loading, prompt modalities, MCP transports, and session actions.
 type AgentCapabilities struct {
 	Meta                Meta                 `json:"_meta,omitempty"`
 	LoadSession         bool                 `json:"loadSession,omitempty"`
@@ -71,7 +69,7 @@ type MCPCapabilities struct {
 	SSE  bool `json:"sse,omitempty"`
 }
 
-// What an agent does with sessions beside answering them, each present when the agent does it
+// SessionCapabilities declares optional session lifecycle methods.
 type SessionCapabilities struct {
 	Meta   Meta      `json:"_meta,omitempty"`
 	List   *struct{} `json:"list,omitempty"`
@@ -80,7 +78,7 @@ type SessionCapabilities struct {
 	Close  *struct{} `json:"close,omitempty"`
 }
 
-// A variable a way of signing in asks the user for
+// AuthEnvVar describes an environment variable requested for authentication.
 type AuthEnvVar struct {
 	Meta     Meta   `json:"_meta,omitempty"`
 	Name     string `json:"name"`
@@ -89,8 +87,7 @@ type AuthEnvVar struct {
 	Secret   bool   `json:"secret,omitempty"`
 }
 
-// A way of signing in an agent offers. One with no type is the agent's own to run. env_var asks the client to set variables, and
-// terminal has the client run the agent in a terminal with the arguments and variables given
+// AuthMethod describes an authentication mechanism (agent-managed, env_var, or terminal).
 type AuthMethod struct {
 	Meta        Meta              `json:"_meta,omitempty"`
 	Type        string            `json:"type,omitempty"`
@@ -108,14 +105,14 @@ type AuthenticateRequest struct {
 	MethodID string `json:"methodId"`
 }
 
-// A variable or a header by its name
+// Named represents a name-value pair for environment variables or HTTP headers.
 type Named struct {
 	Meta  Meta   `json:"_meta,omitempty"`
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
-// An MCP server a client hands a session: one started as a program when it has no type, or one reached over HTTP or SSE
+// MCPServer configures an MCP server passed to a session (stdio when Type is empty, or HTTP/SSE).
 type MCPServer struct {
 	Meta    Meta     `json:"_meta,omitempty"`
 	Type    string   `json:"type,omitempty"`
@@ -127,7 +124,7 @@ type MCPServer struct {
 	Headers []Named  `json:"headers,omitempty"`
 }
 
-// A way a session works that the user picks, such as asking before each edit
+// SessionMode describes a selectable operating mode for a session.
 type SessionMode struct {
 	Meta        Meta   `json:"_meta,omitempty"`
 	ID          string `json:"id"`
@@ -154,7 +151,7 @@ type SessionModelState struct {
 	AvailableModels []ModelInfo `json:"availableModels"`
 }
 
-// What an agent says of a session it made, loaded, resumed or forked: the id of one it made, and what the user can set on it
+// SessionState returns the session ID and available modes, models, and config options.
 type SessionState struct {
 	Meta          Meta                  `json:"_meta,omitempty"`
 	SessionID     string                `json:"sessionId,omitempty"`
@@ -163,7 +160,7 @@ type SessionState struct {
 	ConfigOptions []SessionConfigOption `json:"configOptions,omitempty"`
 }
 
-// A request about a session in a folder: a new one, or the one named loaded, resumed or forked there
+// SessionRequest creates, loads, resumes, or forks a session.
 type SessionRequest struct {
 	Meta       Meta        `json:"_meta,omitempty"`
 	SessionID  string      `json:"sessionId,omitempty"`
@@ -191,7 +188,7 @@ type ListSessionsResponse struct {
 	NextCursor string        `json:"nextCursor,omitempty"`
 }
 
-// A request that names a session and nothing else, such as closing it or stopping its reply
+// SessionNamed identifies a session for close or cancel requests.
 type SessionNamed struct {
 	Meta      Meta   `json:"_meta,omitempty"`
 	SessionID string `json:"sessionId"`
@@ -209,7 +206,7 @@ type SetSessionModelRequest struct {
 	ModelID   string `json:"modelId"`
 }
 
-// Sets one option of a session: a choice by its value, or a switch on or off
+// SetSessionConfigOptionRequest updates a session choice or boolean option.
 type SetSessionConfigOptionRequest struct {
 	Meta      Meta   `json:"_meta,omitempty"`
 	Type      string `json:"type,omitempty"`
@@ -230,7 +227,7 @@ type PromptRequest struct {
 	Prompt    []ContentBlock `json:"prompt"`
 }
 
-// How many tokens a reply took
+// Usage reports token counts for a prompt response.
 type Usage struct {
 	InputTokens       int  `json:"inputTokens"`
 	OutputTokens      int  `json:"outputTokens"`
@@ -247,14 +244,14 @@ type PromptResponse struct {
 	UserMessageID string `json:"userMessageId,omitempty"`
 }
 
-// Tells a client what a session did
+// SessionNotification delivers a session update to the client.
 type SessionNotification struct {
 	Meta      Meta          `json:"_meta,omitempty"`
 	SessionID string        `json:"sessionId"`
 	Update    SessionUpdate `json:"update"`
 }
 
-// Who a block of content is for, and how much it matters
+// Annotations specifies target audience and priority metadata for content.
 type Annotations struct {
 	Meta         Meta     `json:"_meta,omitempty"`
 	Audience     []string `json:"audience,omitempty"`
@@ -268,7 +265,7 @@ type TextContent struct {
 	Text        string       `json:"text"`
 }
 
-// A picture or a sound, its bytes in base64
+// MediaContent stores base64-encoded image or audio data.
 type MediaContent struct {
 	Meta        Meta         `json:"_meta,omitempty"`
 	Annotations *Annotations `json:"annotations,omitempty"`
@@ -277,7 +274,7 @@ type MediaContent struct {
 	URI         string       `json:"uri,omitempty"`
 }
 
-// A resource by where it is, which the agent reads itself when it can
+// ResourceLink references an external resource URI for the agent to read.
 type ResourceLink struct {
 	Meta        Meta         `json:"_meta,omitempty"`
 	Annotations *Annotations `json:"annotations,omitempty"`
@@ -289,7 +286,7 @@ type ResourceLink struct {
 	Size        *int         `json:"size,omitempty"`
 }
 
-// What a resource holds: text, or bytes in base64
+// ResourceContents stores inline text or base64 blob data for a resource.
 type ResourceContents struct {
 	Meta     Meta    `json:"_meta,omitempty"`
 	URI      string  `json:"uri"`
@@ -298,14 +295,14 @@ type ResourceContents struct {
 	Blob     *string `json:"blob,omitempty"`
 }
 
-// A resource handed over whole
+// EmbeddedResource embeds a complete resource inline.
 type EmbeddedResource struct {
 	Meta        Meta             `json:"_meta,omitempty"`
 	Annotations *Annotations     `json:"annotations,omitempty"`
 	Resource    ResourceContents `json:"resource"`
 }
 
-// A part of a message of the user, of the agent, or of what it thought
+// MessageChunk represents a streamed message or thought fragment.
 type MessageChunk struct {
 	Meta      Meta         `json:"_meta,omitempty"`
 	Content   ContentBlock `json:"content"`
@@ -324,7 +321,7 @@ type Plan struct {
 	Entries []PlanEntry `json:"entries"`
 }
 
-// What a command takes after its name, as a hint shown where it is typed
+// CommandInput describes expected arguments for an available command.
 type CommandInput struct {
 	Meta Meta   `json:"_meta,omitempty"`
 	Hint string `json:"hint"`
@@ -363,7 +360,7 @@ type Cost struct {
 	Currency string  `json:"currency"`
 }
 
-// How full the window of the session's model is, and what the session cost so far
+// UsageUpdate reports current context-window usage and cumulative session cost.
 type UsageUpdate struct {
 	Meta Meta  `json:"_meta,omitempty"`
 	Size int   `json:"size"`
@@ -371,7 +368,7 @@ type UsageUpdate struct {
 	Cost *Cost `json:"cost,omitempty"`
 }
 
-// A change to a file as a call of a tool makes it: the text it had, none for a new file, and the text it gets
+// Diff represents a file edit; OldText is nil for newly created files.
 type Diff struct {
 	Meta    Meta    `json:"_meta,omitempty"`
 	Path    string  `json:"path"`
@@ -379,20 +376,20 @@ type Diff struct {
 	NewText string  `json:"newText"`
 }
 
-// A terminal of the client a call of a tool runs in
+// TerminalRef identifies a client-managed terminal.
 type TerminalRef struct {
 	Meta       Meta   `json:"_meta,omitempty"`
 	TerminalID string `json:"terminalId"`
 }
 
-// A file a call of a tool is about, with the line where it is at one
+// ToolCallLocation identifies a file path and optional line number touched by a tool call.
 type ToolCallLocation struct {
 	Meta Meta   `json:"_meta,omitempty"`
 	Path string `json:"path"`
 	Line *int   `json:"line,omitempty"`
 }
 
-// A call of a tool as it starts
+// ToolCall represents the initial state of a tool invocation.
 type ToolCall struct {
 	Meta       Meta               `json:"_meta,omitempty"`
 	ToolCallID string             `json:"toolCallId"`
@@ -405,7 +402,7 @@ type ToolCall struct {
 	RawOutput  any                `json:"rawOutput,omitempty"`
 }
 
-// What changed of a call of a tool since it started: only what is set here changes
+// ToolCallUpdate patches non-empty fields of an active tool call.
 type ToolCallUpdate struct {
 	Meta       Meta               `json:"_meta,omitempty"`
 	ToolCallID string             `json:"toolCallId"`
@@ -418,7 +415,7 @@ type ToolCallUpdate struct {
 	RawOutput  any                `json:"rawOutput,omitempty"`
 }
 
-// One answer a user may give a request for permission
+// PermissionOption describes a user-selectable permission choice.
 type PermissionOption struct {
 	Meta     Meta   `json:"_meta,omitempty"`
 	OptionID string `json:"optionId"`
@@ -438,7 +435,7 @@ type RequestPermissionResponse struct {
 	Outcome PermissionOutcome `json:"outcome"`
 }
 
-// Asks the user of a client something in a form whose fields a schema describes
+// ElicitationRequest prompts the user with a schema-described form.
 type ElicitationRequest struct {
 	Meta            Meta           `json:"_meta,omitempty"`
 	SessionID       string         `json:"sessionId"`
@@ -447,7 +444,7 @@ type ElicitationRequest struct {
 	RequestedSchema map[string]any `json:"requestedSchema,omitempty"`
 }
 
-// What the user did with a form: accept with what they filled in, decline, or cancel
+// ElicitationResponse returns the user's form action (accept, decline, or cancel) and values.
 type ElicitationResponse struct {
 	Meta    Meta           `json:"_meta,omitempty"`
 	Action  string         `json:"action"`
@@ -489,14 +486,14 @@ type CreateTerminalResponse struct {
 	TerminalID string `json:"terminalId"`
 }
 
-// A request about a terminal of the client a session started: its output, its end, killing its command or letting it go
+// TerminalRequest targets a client-managed terminal for output, wait, kill, or release.
 type TerminalRequest struct {
 	Meta       Meta   `json:"_meta,omitempty"`
 	SessionID  string `json:"sessionId"`
 	TerminalID string `json:"terminalId"`
 }
 
-// How the command of a terminal ended
+// TerminalExitStatus reports how a terminal command terminated.
 type TerminalExitStatus struct {
 	Meta     Meta    `json:"_meta,omitempty"`
 	ExitCode *int    `json:"exitCode,omitempty"`

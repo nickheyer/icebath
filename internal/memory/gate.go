@@ -17,40 +17,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What became of a write the agent asked for: held for the user (Held set), refused (Refused set, saying why as the model reads it), or
-// free to apply (neither set). Message is what the model is told of a held write: why it waits and where the user reviews it. For a
-// refused write it is the line the user is shown in place of the result
+// Gated represents the outcome of an approval check: Held for staged changes, Refused with an error for the model,
+// or empty when approved to proceed. Message is shown to the model (when Held) or the user (when Refused).
 type Gated struct {
 	Held    *Staged
 	Refused string
 	Message string
 }
 
-// Key the question about a write of the notes is asked under, which the approval hooks read. A strict question keeps no answer under it
+// askKey identifies memory write approval requests; strict gating prevents session-wide auto-approval under this key.
 const askKey = "memory write"
 
-// Why a held write waits, as the model is told
+// Reasons shown to the model when a write is staged for approval.
 const (
 	heldForApproval = "memory.write_approval is on."
-	heldFromReview  = "a review nobody asked for may not change or remove entries."
+	heldFromReview  = "an unrequested review cannot modify or remove entries."
 )
 
-// Decides a write the agent asked for, of the ops to the target's file, under memory.write_approval and the rules of a review: the one
-// gate of the memory tool and of the file tools that write MEMORY.md or USER.md. A target whose writes are off refuses it. A review nobody
-// asked for holds every write that patches or removes an entry for the user, whatever the setting says. With the setting on, any review
-// holds its writes, and a write of the session is asked about every time, strictly, so no answer lasts past it and neither yolo nor the
-// allowlist lets it through: held when nobody can be asked or nobody answers, refused when the user denies it. Before anyone is asked or
-// anything is held, the ops are checked against the file under its lock and pinned to the entries they pick, so what the user sees and
-// approves is the change that is made, and a change the store would refuse is refused. The session is the one the write is for, whose
-// outside service hears of it once it is approved
+// Gate checks memory.write_approval and review constraints before applying ops to target.
+// Ops are validated and pinned against the current file under lock before prompting or staging.
 func (m *Memory) Gate(ctx context.Context, cfg *config.Config, env *tools.Env, session, target string, ops []Op) (Gated, error) {
 	if len(ops) == 0 {
 		return Gated{}, nil
 	}
 	store := StoreOf(cfg)
 	if !store.Enabled(target) {
-		return Gated{Refused: "Writes to " + fileOf(store, target) + " are off in the memory settings. Nothing was written.",
-			Message: "Not saved because " + Title(target) + " is off in the memory settings."}, nil
+		return Gated{Refused: "Writes to " + fileOf(store, target) + " are disabled in memory settings. Nothing was written.",
+			Message: "Not saved because " + Title(target) + " is disabled in memory settings."}, nil
 	}
 	unattended := skills.Unattended(ctx) && slices.ContainsFunc(ops, Op.Destructive)
 	if !unattended && !memoryconfig.Approval(cfg) {
@@ -72,63 +65,60 @@ func (m *Memory) Gate(ctx context.Context, cfg *config.Config, env *tools.Env, s
 	if env != nil {
 		write.Source = env.Platform
 	}
-	// Nobody answers where nobody can be asked, in a scheduled job, or on a surface nobody answers on, so the folder the write waits in
-	// is named too
+	// Include the staging directory path when no interactive approval prompt is available.
 	unanswered := !asking || tools.Scheduled(write.Source) || tools.Unattended(write.Source)
 	switch {
 	case unattended:
-		return m.held(ctx, cfg, write, "A review nobody asked for may not change or remove entries.", heldFromReview, unanswered)
+		return m.held(ctx, cfg, write, "An unrequested review cannot modify or remove entries.", heldFromReview, unanswered)
 	case skills.Reviewing(ctx):
-		return m.held(ctx, cfg, write, "It was made in a background review, whose writes wait for approval.", heldForApproval, unanswered)
+		return m.held(ctx, cfg, write, "Created during a background review; review writes require approval.", heldForApproval, unanswered)
 	case !asking:
-		return m.held(ctx, cfg, write, "Nobody could be asked where it was made.", heldForApproval, true)
+		return m.held(ctx, cfg, write, "No interactive approval prompt is available here.", heldForApproval, true)
 	}
 	asked := env.Gate(ctx, tools.Gate{Key: askKey, Description: "save to " + Title(target), Target: changes(target, pinned), Strict: true,
-		Unanswered: "Nobody could be asked to approve this memory write here, so it waits for the user.",
+		Unanswered: "No approval prompt is available here, so the write is staged for review.",
 		Edits:      []tools.Edit{edit(store, target, resolved.Entries, pinned)}})
 	if asked == nil {
 		return Gated{}, nil
 	}
 	refusal, isRefusal := errors.AsType[*tools.Refusal](asked)
 	if !isRefusal {
-		return m.held(ctx, cfg, write, "The question could not be asked: "+strings.TrimSuffix(asked.Error(), ".")+".", heldForApproval, unanswered)
+		return m.held(ctx, cfg, write, "Approval prompt failed: "+strings.TrimSuffix(asked.Error(), ".")+".", heldForApproval, unanswered)
 	}
 	switch refusal.Outcome {
 	case "denied":
 		return Gated{Refused: cmp.Or(strings.TrimSpace(refusal.Message), "The user denied this memory write.") + " Nothing was written.",
 			Message: "Not saved because you denied it."}, nil
 	case "blocked":
-		return m.held(ctx, cfg, write, "Nobody was there to approve it.", heldForApproval, true)
+		return m.held(ctx, cfg, write, "No user was available to approve it.", heldForApproval, true)
 	case "timeout":
-		return m.held(ctx, cfg, write, "Nobody answered in time.", heldForApproval, unanswered)
+		return m.held(ctx, cfg, write, "Approval prompt timed out.", heldForApproval, unanswered)
 	case "cancelled":
-		return m.held(ctx, cfg, write, "The question was withdrawn before anyone answered.", heldForApproval, unanswered)
+		return m.held(ctx, cfg, write, "Approval prompt was cancelled.", heldForApproval, unanswered)
 	}
-	// Any other end of the question, such as one that could not reach the user, leaves the write waiting: the gate delays a write, and
-	// only the user's denial refuses one
-	return m.held(ctx, cfg, write, "The question came to no answer ("+refusal.Outcome+").", heldForApproval, unanswered)
+	// Only an explicit user denial rejects the write; other non-approval outcomes stage it for review.
+	return m.held(ctx, cfg, write, "Approval prompt did not complete ("+refusal.Outcome+").", heldForApproval, unanswered)
 }
 
-// Holds the write for the user with why nobody approved it where it was made, telling the model why it waits and where the user reviews
-// it, and the folder it waits in when nobody answers where it was made
+// held stages write for user review and builds the model response indicating why it is waiting.
 func (m *Memory) held(ctx context.Context, cfg *config.Config, write Staged, reason, why string, unanswered bool) (Gated, error) {
 	staged, err := m.Hold(ctx, cfg, write, reason)
 	if err != nil {
-		return Gated{}, fmt.Errorf("The write could not be held for the user: %w", err)
+		return Gated{}, fmt.Errorf("failed to stage memory write for approval: %w", err)
 	}
 	message := "Staged for approval because " + why + " It is not saved yet: review it with /memory pending or on the Memory screen."
 	if unanswered {
-		message += " The held write is kept in " + PendingOf(cfg).Dir() + "."
+		message += " Staged write location: " + PendingOf(cfg).Dir() + "."
 	}
 	return Gated{Held: &staged, Message: message}, nil
 }
 
-// Name of the target's file
+// fileOf returns the base filename for target.
 func fileOf(store *Store, target string) string {
 	return filepath.Base(store.Path(target))
 }
 
-// The changes of the write as the user reads them before they allow it
+// changes formats the staged operations into a human-readable summary for approval prompts.
 func changes(target string, ops []Op) string {
 	lines := []string{Title(target) + ":"}
 	for _, op := range ops {
@@ -145,8 +135,7 @@ func changes(target string, ops []Op) string {
 	return strings.Join(lines, "\n")
 }
 
-// The change of the target's file the pinned ops make, as a surface that draws diffs shows it: what the file holds now, none when it is
-// not there, and what the store writes once the ops are made on its entries
+// edit builds a tools.Edit preview showing the file contents before and after applying ops.
 func edit(store *Store, target string, entries []string, ops []Op) tools.Edit {
 	path := store.Path(target)
 	working := slices.Clone(entries)

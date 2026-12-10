@@ -1,4 +1,4 @@
-// Python set the NeMo Relay runtime runs in: the nemo_relay wheel pinned for each target, built from its source where no wheel serves
+// Package packages declares the pinned Python package set for NeMo Relay.
 package packages
 
 import (
@@ -13,6 +13,6 @@ var extras []byte
 
 func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Sets: packages.Extras(extras, map[string]packages.Shown{
-		nemorelayconfig.Extra: {Title: "NeMo Relay", About: "Runs your NeMo Relay plugins on what the agent does", Feature: "Plugins"},
+		nemorelayconfig.Extra: {Title: "NeMo Relay", About: "Runs NeMo Relay plugins on agent activity", Feature: "Plugins"},
 	})})
 }

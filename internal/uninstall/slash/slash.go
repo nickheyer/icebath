@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// usage is the /uninstall argument syntax.
+// usage defines the /uninstall argument syntax.
 const usage = "[program|everything|data] [@profile ...]"
 
 type commands struct {
@@ -28,10 +28,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "uninstall", Usage: usage, Help: "Show what an uninstall would remove", Run: c.run}}
 }
 
-// run answers with the uninstall plan for the given scope on the server's computer, as text. A terminal opens the Uninstall screen
-// for /uninstall instead, so this answers sessions without a terminal and chat apps. It removes nothing: an uninstall ends the chat
-// connections before its account could reach them, and chat users talk to the agent without owning the computer, so the uninstall itself
-// runs in an icebath terminal, where the user types the computer's name. A chat user limited to some commands gets a refusal.
+// run returns a text uninstall plan for non-terminal sessions without making changes; interactive uninstallation requires an icebath
+// terminal.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	if call.Commands != nil {
 		return "", errors.New("/uninstall is not available in this chat. Run it in an icebath terminal on this computer.")
@@ -69,7 +67,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return said(plan), nil
 }
 
-// help returns the /uninstall syntax and what each argument does.
+// help returns the /uninstall command usage and mode descriptions.
 func help() string {
 	var b strings.Builder
 	b.WriteString("/uninstall " + usage + "\n")
@@ -82,7 +80,7 @@ func help() string {
 	return b.String()
 }
 
-// said returns the plan as text: what it stops, removes and keeps, each kept item with its reason, then where the uninstall runs.
+// said formats the uninstall plan as plain text.
 func said(plan uninstall.Plan) string {
 	computer := cmp.Or(plan.Computer, "this computer")
 	var b strings.Builder

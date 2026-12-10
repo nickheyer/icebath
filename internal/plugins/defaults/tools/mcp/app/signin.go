@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How often an open sign-in page checks whether it is still on screen
+// Polling interval to check whether the sign-in page is still visible.
 const watchEvery = 2 * time.Second
 
-// Opens the link in the browser on this computer, telling the hub when it could not
+// open opens link in the system browser and shows an error toast on failure.
 func open(kit *tui.Kit, hub *cards.Hub, link string) tea.Cmd {
 	if link == "" {
 		return nil
@@ -39,7 +39,7 @@ func open(kit *tui.Kit, hub *cards.Hub, link string) tea.Cmd {
 	})
 }
 
-// Copies the link, telling the hub how that went
+// copyLink copies link to the clipboard and reports the result.
 func copyLink(kit *tui.Kit, hub *cards.Hub, link string) tea.Cmd {
 	if link == "" {
 		return nil
@@ -56,8 +56,7 @@ func copyLink(kit *tui.Kit, hub *cards.Hub, link string) tea.Cmd {
 	})
 }
 
-// Asks for the address the browser ended on when the browser could not reach icebath during a sign-in. An empty profile means the
-// window's profile
+// paste prompts for the browser's final redirect URL when the local callback is unreachable.
 func paste(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, profile, id string) tea.Cmd {
 	if id == "" {
 		return nil
@@ -75,35 +74,33 @@ func paste(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, 
 	})
 }
 
-// Sign-in running on a hub page
+// signing manages an active OAuth sign-in page.
 type signing struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service mcpv1connect.McpServiceClient
 	page    *cards.Page
-	// Profile that owns the server, where empty means the window's profile, then the server name
+	// Target profile (empty uses the active profile) and server name.
 	profile string
 	name    string
 	id      string
 	link    string
 	code    string
-	// Where the browser comes back to once the user approved
+	// Expected browser callback URL after user approval.
 	redirect    string
 	ended       bool
 	failed      string
 	keepOnError bool
 	cancel      context.CancelFunc
-	// Run once the user closed the page before the sign-in ended
+	// Callbacks executed if the user closes the page before sign-in finishes.
 	stopped []func() tea.Cmd
-	// The sign-in was stopped because its page left the screen
+	// True if sign-in was cancelled because the page left the screen.
 	halted bool
-	// When the page opened. The spinner frames are counted from this time
+	// Page open timestamp used for spinner animation frames.
 	since time.Time
 }
 
-// Signs in to a server on a page pushed on the hub, with the catalog note for the installing user at the top. The user opens the link in
-// this computer's browser, copies it, or pastes the address the browser ended on, until the server approves or the sign-in fails.
-// Done gets the last event. Closing the page stops the sign-in and then runs stopped, for a caller with something to take back
+// signin opens a sign-in page on the hub, streams OAuth login events, and invokes done on completion.
 func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, request *mcpv1.LoginRequest, note string,
 	keepOnError bool, done func(event *mcpv1.LoginEvent) tea.Cmd, stopped ...func() tea.Cmd) tea.Cmd {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
@@ -113,8 +110,7 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 	if note = drawable(note); strings.TrimSpace(note) != "" {
 		noted = strings.Split(note, "\n")
 	}
-	// The server names itself and gives the link, the code, the address it sends the browser back to and the reason a sign-in failed, so
-	// the page shows each of them made safe to draw
+	// Sanitize untrusted server strings before display.
 	name := plain(s.name)
 	s.page = cards.NewPage(kit.Env, cards.PageSpec{
 		Title:   "Sign in to " + name,
@@ -122,7 +118,7 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 		Context: signinContext,
 		Lines: func(int) []string {
 			t := kit.Env.Theme
-			// The sign-in stopped when this page left the screen, and a toast reported it. When the page shows again, it says what to do
+			// Show recovery guidance if the page was halted while off-screen and then revisited.
 			if s.halted {
 				return []string{render.Dim("Go back and sign in again.", t)}
 			}
@@ -150,14 +146,14 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 			}
 			return render.Blocks(noted, []string{ask, render.Warm(plain(s.link), t)}, []string{waiting})
 		},
-		// The spinner beside the waiting line turns until the sign-in ends
+		// Animate the waiting spinner until sign-in ends.
 		Frame: func() (int, bool) {
 			if s.ended {
 				return -1, false
 			}
 			return cards.SpinFrame(s.since), true
 		},
-		// The page leaving the hub, by the way back or with the hub leaving the screen, stops the sign-in at once
+		// Cancel sign-in immediately when the page closes.
 		Closed: func(*cards.Page) tea.Cmd { return s.halt() },
 		Hints: func(*cards.Page) []wm.Hint {
 			if s.halted || s.ended || s.link == "" {
@@ -182,7 +178,7 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 	return hub.Push(s.page)
 }
 
-// Runs a page key action while the sign-in still runs, and does nothing once it stopped
+// live runs act only if the sign-in has not been halted.
 func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	if s.halted {
 		return nil
@@ -190,7 +186,7 @@ func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	return act()
 }
 
-// Reads the sign-in events: shows and opens the link, then passes the outcome to done
+// run consumes login stream events, opening the auth URL and invoking finish on completion.
 func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done func(event *mcpv1.LoginEvent) tea.Cmd) {
 	defer s.cancel()
 	finish := func(event *mcpv1.LoginEvent) {
@@ -221,7 +217,7 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 	for {
 		event, err := stream.Receive()
 		switch {
-		// The server ends every sign-in with a final event. A stream that stops without that event ended early
+		// Every login flow ends with a final Done event, so EOF without Done indicates an early disconnect.
 		case errors.Is(err, io.EOF):
 			finish(&mcpv1.LoginEvent{Done: true, Error: "Sign-in ended without a result."})
 			return
@@ -245,8 +241,7 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 	}
 }
 
-// Stops the sign-in once its page is off screen, for example a menu page the user left by moving to another area. No event reports
-// that to the page, so until the sign-in ends it asks the page alone every few seconds, and the other cards are not drawn again for it
+// watch polls page visibility every few seconds to cancel sign-in if the user navigates away.
 func (s *signing) watch(ctx context.Context) {
 	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
@@ -260,7 +255,7 @@ func (s *signing) watch(ctx context.Context) {
 	}
 }
 
-// Stops the sign-in once its page left the hub or the hub is off screen, on the UI loop
+// check halts sign-in if the page is no longer visible in the hub.
 func (s *signing) check() tea.Cmd {
 	if s.ended || s.hub.Holds(s.page) && s.hub.Shown() {
 		return nil
@@ -268,7 +263,7 @@ func (s *signing) check() tea.Cmd {
 	return s.halt()
 }
 
-// Stops a sign-in that has not ended, on the UI loop: its partial setup is undone and the server is notified, and a toast says it stopped
+// halt cancels an in-progress sign-in, runs rollback callbacks, and notifies the server.
 func (s *signing) halt() tea.Cmd {
 	if s.ended {
 		return nil

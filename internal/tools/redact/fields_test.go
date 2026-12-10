@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-// A line after a dump that holds an address: its :// does not switch the field pass off
+// Trailing URL line verifying "://" does not disable the labeled field pass.
 const fieldsURLLine = "\nsee https://example.com/docs"
 
-// The dumps of a secret record whose values mask: a type or none between the colon and the value, quoted with escapes or doubling, bare,
-// in angle brackets, after a db label or a file read's gutter, with tabs around the type
+// Secret record dump samples covering typed/untyped values, quoted/escaped/doubled strings,
+// angle-bracket values, db field prefixes, line gutters, and tabs.
 var fieldsMasked = [][2]string{
 	{"field password: CONCEALED = ", `"synthpass.d'X9"`},
 	{"field token: STRING = ", "'synthtok123'"},
@@ -25,8 +25,7 @@ var fieldsMasked = [][2]string{
 	{"field password: CONCEALED = ", "'doubled''secret'"},
 }
 
-// Each value masks with its quotes kept: the mark that keeps nothing for a secret file read, *** otherwise, and *** in the output of the
-// script that prints the dump, which is read as code
+// Labeled field values mask while preserving quotes: nonreusable markers for secret file reads, and "***" in code/default mode.
 func TestLabelledFieldsMaskValues(t *testing.T) {
 	for _, c := range fieldsMasked {
 		prefix, value := c[0], c[1]
@@ -46,18 +45,18 @@ func TestLabelledFieldsMaskValues(t *testing.T) {
 				want = prefix + quote + "«redacted-secret»" + quote
 			}
 			if got := Shapes(prefix+value, Mode{Force: true, Read: secret, Secret: secret}); got != want {
-				t.Errorf("Shapes(%q) with a secret file %v = %q, not %q", prefix+value, secret, got, want)
+				t.Errorf("Shapes(%q, secret=%v) = %q, want %q", prefix+value, secret, got, want)
 			}
 		}
 		want := prefix + quote + "***" + quote + fieldsURLLine
 		if got := Command("", prefix+value+fieldsURLLine, "python dump.py", Mode{Force: true}, nil); got != want {
-			t.Errorf("the script output %q gave %q, not %q", prefix+value+fieldsURLLine, got, want)
+			t.Errorf("script output %q gave %q, want %q", prefix+value+fieldsURLLine, got, want)
 		}
 	}
 }
 
-// Prose, a key whose secret word is part of a longer word, a dump with no value, an empty value, docs samples, templates, a
-// configuration literal, a variable lookup, a short value under a key that is no credential alone, and a path stay as they are
+// Prose, partial keyword matches, empty dumps, placeholders, templates, config literals,
+// env lookups, short non-credential values, and paths remain intact.
 func TestLabelledFieldsKeepSamplesAndProse(t *testing.T) {
 	for _, text := range []string{
 		"Secretary: J.Smith", "tokenizer: cl100k_base", "token: discussão", "author=Smith",
@@ -83,17 +82,17 @@ func TestLabelledFieldsKeepSamplesAndProse(t *testing.T) {
 		}
 		for _, secret := range []bool{false, true} {
 			if got := Shapes(text, Mode{Force: true, Read: secret, Secret: secret}); got != text {
-				t.Errorf("Shapes(%q) with a secret file %v = %q", text, secret, got)
+				t.Errorf("Shapes(%q, secret=%v) = %q", text, secret, got)
 			}
 		}
 		if got := Command("", text+fieldsURLLine, "python dump.py", Mode{Force: true}, nil); got != text+fieldsURLLine {
-			t.Errorf("the script output %q gave %q", text+fieldsURLLine, got)
+			t.Errorf("script output %q gave %q", text+fieldsURLLine, got)
 		}
 	}
 }
 
-// The colon config vocabulary names a client key's data and the qualified private, signing, encryption, master and hmac keys but not
-// auth; the label is read in any case, and the runs around it are bounded
+// Colon config vocabulary includes client_key_data and qualified keys (private/signing/encryption/master/hmac),
+// excludes "auth", and matches labels case-insensitively within length bounds.
 func TestLabelledFieldsVocabulary(t *testing.T) {
 	for text, want := range map[string]string{
 		`field client_key_data: STRING = "Zq8xR2vT9pL4"`:               `field client_key_data: STRING = "***"`,
@@ -121,9 +120,7 @@ func TestLabelledFieldsVocabulary(t *testing.T) {
 	}
 }
 
-// Every run of a dump is bounded: 64 blanks before the label, 8 after db and after field, 64 characters on either side of the secret
-// word of the key, 16 blanks after the colon and on either side of the =, a type of 64 characters, and 128 inside <...> and ${...}. One
-// past a bound is no dump, or leaves a shorter bare value that masks alone
+// Pattern quantifiers enforce exact bounds on whitespace, key runs, type names, and placeholder lengths.
 func TestLabelledFieldsLimits(t *testing.T) {
 	const tail, masked = `: STRING = "Zq8x"`, `: STRING = "***"`
 	blanks := func(n int) string { return strings.Repeat(" ", n) }
@@ -159,31 +156,29 @@ func TestLabelledFieldsLimits(t *testing.T) {
 	}
 }
 
-// A dump scans in time linear in its length: a key run of secret words far from its colon, an unterminated quote full of escapes or of
-// doubled quotes, a long bare value, and a gutter before a long run of blanks
+// Long non-matching key runs, escaped/doubled unterminated quotes, bare values, and guttered whitespace scan in linear time.
 func TestLabelledFieldsScanLinear(t *testing.T) {
 	long := strings.Repeat("a", 100000)
 	for what, c := range map[string]struct{ text, want string }{
-		"a key run of secret words far from its colon": {"field " + strings.Repeat("token", 20000) + ": x",
+		"key run of secret words far from colon": {"field " + strings.Repeat("token", 20000) + ": x",
 			"field " + strings.Repeat("token", 20000) + ": x"},
-		"an unterminated quote full of escapes": {`field token: "` + strings.Repeat(`\"`, 50000),
+		"unterminated quote full of escapes": {`field token: "` + strings.Repeat(`\"`, 50000),
 			`field token: "` + strings.Repeat(`\"`, 50000)},
-		"an unterminated quote full of doubled quotes": {"field token: '" + strings.Repeat("''", 50000),
+		"unterminated quote full of doubled quotes": {"field token: '" + strings.Repeat("''", 50000),
 			"field token: '" + strings.Repeat("''", 50000)},
-		"a long bare value": {"field token: STRING = " + long, "field token: STRING = " + Ends(long)},
-		"a gutter before a long run of blanks": {"5|" + strings.Repeat(" \t", 50000) + "field token: none",
+		"long bare value": {"field token: STRING = " + long, "field token: STRING = " + Ends(long)},
+		"gutter before long whitespace run": {"5|" + strings.Repeat(" \t", 50000) + "field token: none",
 			"5|" + strings.Repeat(" \t", 50000) + "field token: none"},
 	} {
-		linearRun(t, "the field pass over "+what, func() {
+		linearRun(t, "labelledFields on "+what, func() {
 			if got := labelledFields(c.text, Ends); got != c.want {
-				t.Errorf("the field pass over %s gave %d bytes, not %d", what, len(got), len(c.want))
+				t.Errorf("labelledFields on %s returned %d bytes, want %d", what, len(got), len(c.want))
 			}
 		})
 	}
 }
 
-// The label, the key and the type are read case blind as Python reads them, so the dotless i and the dotted capital I stand for an i:
-// in the field label, in the run around the secret word, in a secret word of the colon config vocabulary, and in a type
+// Label, key, and type matching folds Turkish dotted 'İ' and dotless 'ı' to 'i' like Python IGNORECASE.
 func TestLabelledFieldsPythonCaseBlindI(t *testing.T) {
 	dotless, dotted := string(rune(0x131)), string(rune(0x130))
 	for _, prefix := range []string{

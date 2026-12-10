@@ -17,9 +17,7 @@ func registerUninstall(registry *uninstall.Registry, b *tools.Browser) {
 	registry.Register(left{browser: b})
 }
 
-// Leftovers returns the shared browser profiles, with the launcher state every icebath on the computer keeps in the user's state folder.
-// Their Chromium processes with exited owners are stopped with the other running items, after every other icebath has exited, and the
-// folder is removed with the program.
+// Leftovers returns the shared browser state directory and stops orphaned Chromium processes before removing it.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := tools.SharedState()
 	if !fsx.Lexists(dir) {

@@ -10,13 +10,12 @@ import (
 )
 
 const (
-	// Newest tool results a salvage leaves whole, and the longest a summary stays
+	// Number of recent tool outputs preserved and max character length for retained summaries during salvage.
 	salvageKeepTools  = 2
 	salvageSummaryMax = 8_000
 )
 
-// Candidate shrunk toward the budget: old tool results cleared, overlong summaries cut keeping their skill rule, and the reasoning replay
-// of replies before the user's newest message dropped. nil when there is nothing to shrink
+// Salvage shrinks candidate toward budget by clearing older tool results, truncating oversized summaries, and stripping old reasoning carriers.
 func (c *compressor) Salvage(original, candidate []*sessionsv1.Message, budget int) []*sessionsv1.Message {
 	if len(candidate) == 0 || len(original) == 0 || budget <= 0 {
 		return nil
@@ -58,7 +57,7 @@ func (c *compressor) Salvage(original, candidate []*sessionsv1.Message, budget i
 	return out
 }
 
-// Whether a message reads as a summary of a compaction rather than one of the session
+// summaryLike reports whether m appears to be a prior compaction summary message.
 func summaryLike(m *sessionsv1.Message, text string) bool {
 	if !strings.HasSuffix(strings.TrimRightFunc(text, unicode.IsSpace), contexts.EndMarker) || strings.HasPrefix(text, contexts.PriorHeader) || isTool(m) ||
 		(isUser(m) || isAssistant(m)) && !m.GetSummary() {

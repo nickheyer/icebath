@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// A value that only names a variable, as ${NAME}, ${env:NAME} or $NAME, which is no secret of its own
+// Matches env-var references like ${NAME}, ${env:NAME}, or $NAME.
 var reference = regexp.MustCompile(`^\$(\{(env:)?[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$`)
 
-// Whether a value of a variable or a header is a secret to keep apart: its name says so and it is no reference to a variable
+// Reports whether an env var or header value is a literal secret rather than a variable reference.
 func secretValue(name, value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" || reference.MatchString(value) {
@@ -21,9 +21,8 @@ func secretValue(name, value string) bool {
 	return SecretKey(name) && !strings.Contains(value, "${")
 }
 
-// ServerOf reads an MCP server entry in the format most agent programs use: command, args, env and cwd for a local program, url (or
-// serverUrl, httpUrl) and headers for an HTTP server, disabled or enabled, and a timeout. Variables and headers with secret names or
-// values are stored separately. It returns false for an entry without a command or an address.
+// ServerOf parses a standard MCP server map (command/args/env/cwd or url/headers, enabled/disabled, timeout),
+// separating literal secrets from plain values. Returns false if neither command nor url is present.
 func ServerOf(name string, entry map[string]any) (Server, bool) {
 	server := Server{Name: name}
 	for _, key := range []string{"url", "serverUrl", "httpUrl"} {
@@ -35,7 +34,7 @@ func ServerOf(name string, entry map[string]any) (Server, bool) {
 	if server.URL == "" {
 		server.Command = Text(entry["command"])
 		server.Args = Texts(entry["args"])
-		// A command written as one line with its arguments is split as a shell splits it
+		// Split unquoted single-string commands into command and arguments.
 		if len(server.Args) == 0 && strings.Contains(server.Command, " ") && !strings.ContainsAny(server.Command, `"'\`) {
 			words := strings.Fields(server.Command)
 			server.Command, server.Args = words[0], words[1:]
@@ -78,7 +77,7 @@ func ServerOf(name string, entry map[string]any) (Server, bool) {
 		server.Off = !Truth(enabled)
 	}
 	if timeout, ok := Number(entry["timeout"]); ok && timeout > 0 {
-		// A timeout above ten minutes is one of milliseconds, as some programs write it
+		// Treat timeouts above 600 as milliseconds, matching common agent configs.
 		if timeout > 600 {
 			timeout /= 1000
 		}
@@ -87,7 +86,7 @@ func ServerOf(name string, entry map[string]any) (Server, bool) {
 	return server, true
 }
 
-// Reads a table of entries by name as servers, sorted by name
+// ServersOf parses a map of named MCP server entries, sorted by name.
 func ServersOf(table map[string]any) []Server {
 	var out []Server
 	for name, raw := range table {
@@ -100,7 +99,7 @@ func ServersOf(table map[string]any) []Server {
 	return out
 }
 
-// Thing of a server read from a file
+// ServerThing wraps a Server as an importable Thing.
 func ServerThing(server Server, from, option string) Thing {
 	return Thing{Key: "server/" + Slug(server.Name, "server"), Title: "MCP server " + server.Name, From: from, Option: option, Value: server}
 }

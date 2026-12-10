@@ -1,40 +1,40 @@
 package config
 
-// Settings each profile has for its own webhooks
+// Per-profile webhook settings.
 const (
 	Key = "webhooks"
-	// Events one webhook takes a minute
+	// Maximum events accepted per minute per webhook.
 	RateLimit = Key + ".rate_limit"
-	// Largest event taken
+	// Maximum request payload size in bytes.
 	MaxBody = Key + ".max_body"
-	// Longest a webhook's script may run
+	// Timeout for webhook filter scripts.
 	Script = Key + ".script_timeout"
-	// Events received that the list of deliveries keeps
+	// Number of recent delivery records retained.
 	Kept = Key + ".kept_deliveries"
-	// How long a webhook takes the secret it had before a rotation beside its new one
+	// Duration the previous signing secret remains valid after rotation.
 	Overlap = Key + ".rotation_overlap"
-	// Webhooks the settings declare by name, beside those made on the screen, each a table of its fields
+	// Static webhook routes declared in configuration alongside UI-created hooks.
 	Routes = Key + ".routes"
-	// Secret of every declared route that sets none of its own
+	// Default signing secret for declared routes without an explicit secret.
 	Secret = Key + ".secret"
 )
 
-// CoalesceWindow and CoalesceMaxWait are a group's default quiet and longest wait, in seconds.
+// CoalesceWindow and CoalesceMaxWait are the default debounce and max wait durations, in seconds.
 const (
 	CoalesceWindow  = 30
 	CoalesceMaxWait = 300
 )
 
-// Settings of the one listener of this computer that services post the events of every profile to, kept once for every profile
+// Global webhook HTTP listener settings shared across all profiles.
 const (
 	ListenerKey = "webhook_listener"
-	// The listener takes events services post to icebath
+	// Enable the local webhook HTTP listener.
 	Enabled = ListenerKey + ".enabled"
-	// Address and port of this computer it listens on
+	// Local bind address and port for the HTTP listener.
 	Address = ListenerKey + ".address"
-	// Address services reach the listener at, such as a tunnel's, when it is not this computer's
+	// External base URL (e.g. a tunnel or reverse proxy) used to build webhook URLs.
 	Public = ListenerKey + ".public_address"
 )
 
-// Address the listener takes when none is set, which this computer alone reaches
+// DefaultAddress is the loopback listener address used when Address is unset.
 const DefaultAddress = "127.0.0.1:8644"

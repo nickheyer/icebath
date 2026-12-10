@@ -67,14 +67,13 @@ var (
 
 // DebugServiceClient is a client for the icebath.debug.v1.DebugService service.
 type DebugServiceClient interface {
-	// Collects the debug report of the profile as it will leave this computer, every secret in it masked, kept by a token for the share that
-	// uploads it, with what a user is told before it leaves
+	// Collects a redacted debug report for the profile, stores it under a share token, and returns the user disclosure notice.
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
-	// Uploads exactly what a collect gave, under its token, to the first paste service that takes each part
+	// Uploads the collected report parts for a token to the first available paste service.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Deletes pastes by their addresses
+	// Deletes shared pastes by address.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Pastes shared that are kept to be deleted, with when
+	// Lists shared pastes scheduled for deletion.
 	Pending(context.Context, *v1.PendingRequest) (*v1.PendingResponse, error)
 }
 
@@ -86,14 +85,13 @@ func NewDebugServiceClient(client *connect.Client) DebugServiceClient {
 
 // DebugServiceHandler is an implementation of the icebath.debug.v1.DebugService service.
 type DebugServiceHandler interface {
-	// Collects the debug report of the profile as it will leave this computer, every secret in it masked, kept by a token for the share that
-	// uploads it, with what a user is told before it leaves
+	// Collects a redacted debug report for the profile, stores it under a share token, and returns the user disclosure notice.
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
-	// Uploads exactly what a collect gave, under its token, to the first paste service that takes each part
+	// Uploads the collected report parts for a token to the first available paste service.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Deletes pastes by their addresses
+	// Deletes shared pastes by address.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Pastes shared that are kept to be deleted, with when
+	// Lists shared pastes scheduled for deletion.
 	Pending(context.Context, *v1.PendingRequest) (*v1.PendingResponse, error)
 }
 

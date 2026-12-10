@@ -105,7 +105,7 @@ type pbkdf2Params struct {
 	PRF        pkix.AlgorithmIdentifier `asn1:"optional"`
 }
 
-// BER with indefinite lengths and constructed octet strings, as PFX files often are, rewritten as the DER asn1 reads
+// toDER normalizes BER-encoded PFX data (indefinite lengths and constructed octet strings) into DER.
 func toDER(in []byte) ([]byte, error) {
 	out, rest, err := element(in)
 	if err != nil {
@@ -209,7 +209,7 @@ func encode(tag, content []byte) []byte {
 	return append(out, content...)
 }
 
-// RFC 7292 appendix B key derivation over a BMP password
+// derive implements RFC 7292 appendix B key derivation over a BMP password.
 func derive(newHash func() hash.Hash, salt, password []byte, iterations int, id byte, size int) []byte {
 	h := newHash()
 	v := h.BlockSize()
@@ -251,7 +251,7 @@ func derive(newHash func() hash.Hash, salt, password []byte, iterations int, id 
 	return a[:size]
 }
 
-// Password as a null terminated big endian BMPString
+// bmp encodes password as a NUL-terminated big-endian BMPString.
 func bmp(password string) []byte {
 	units := utf16.Encode([]rune(password))
 	out := make([]byte, 0, len(units)*2+2)
@@ -261,7 +261,7 @@ func bmp(password string) []byte {
 	return append(out, 0, 0)
 }
 
-// Content decrypted under a PKCS12 PBE or a PBES2 algorithm, its padding stripped
+// decrypt decrypts PKCS#12 PBE or PBES2 ciphertext and strips PKCS#7 padding.
 func decrypt(algorithm pkix.AlgorithmIdentifier, data []byte, password string) ([]byte, error) {
 	var block cipher.Block
 	var iv []byte
@@ -336,12 +336,12 @@ func decrypt(algorithm pkix.AlgorithmIdentifier, data []byte, password string) (
 	cipher.NewCBCDecrypter(block, iv).CryptBlocks(out, data)
 	pad := int(out[len(out)-1])
 	if pad == 0 || pad > size || pad > len(out) || !bytes.Equal(out[len(out)-pad:], bytes.Repeat([]byte{byte(pad)}, pad)) {
-		return nil, errors.New("the password is wrong or the PFX file is damaged")
+		return nil, errors.New("incorrect password or corrupted PFX file")
 	}
 	return out[:len(out)-pad], nil
 }
 
-// PKCS8 key of an EncryptedPrivateKeyInfo
+// unshroud decrypts an EncryptedPrivateKeyInfo PKCS#8 private key.
 func unshroud(der []byte, password string) ([]byte, error) {
 	var info encryptedKey
 	if _, err := asn1.Unmarshal(der, &info); err != nil {
@@ -350,7 +350,7 @@ func unshroud(der []byte, password string) ([]byte, error) {
 	return decrypt(info.Algorithm, info.Data, password)
 }
 
-// Private key and certificates of a PFX archive once its MAC checks out
+// pkcs12 extracts the private key and certificates from a PFX archive after verifying its MAC.
 func pkcs12(raw []byte, password string) (any, []*x509.Certificate, error) {
 	der, err := toDER(raw)
 	if err != nil {
@@ -464,7 +464,7 @@ var piTable = [256]byte{
 	0xc5, 0xf3, 0xdb, 0x47, 0xe5, 0xa5, 0x9c, 0x77, 0x0a, 0xa6, 0x20, 0x68, 0xfe, 0x7f, 0xc1, 0xad,
 }
 
-// RC2 with an effective key length in bits, the cipher of legacy PFX archives
+// rc2 implements the RC2 block cipher with an effective key length in bits.
 type rc2 struct{ k [64]uint16 }
 
 func newRC2(key []byte, bits int) *rc2 {

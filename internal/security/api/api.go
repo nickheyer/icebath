@@ -10,8 +10,7 @@ import (
 	securityserver "github.com/nickheyer/icebath/v2/internal/security/server"
 )
 
-// Programs reach the security audit over the HTTP API, as a pipeline checks an installation: the last report, an audit now, the repairs
-// icebath can make and the dismissals, each answered as the report in JSON with whether it fails
+// Register adds HTTP API endpoints for security reports, audits, repairs, and dismissals.
 func Register(host *api.API, audit *security.Security) {
 	host.Register(routes{security: audit})
 }
@@ -29,8 +28,7 @@ func (r routes) Routes() []api.Route {
 	}
 }
 
-// The report as the routes answer it: every part of it, whether a finding that stands is at least as serious as fail_on asked, and how
-// many stand at each severity
+// answer wraps a security report with threshold evaluation and per-severity open counts.
 type answer struct {
 	security.Report
 	Failed   bool           `json:"failed"`
@@ -45,23 +43,22 @@ func answered(report security.Report, threshold security.Severity) answer {
 	return answer{Report: report, Failed: report.Failed(threshold), Standing: standing}
 }
 
-// Answers what the request was refused for, with 400
+// refused writes a 400 Bad Request JSON error response.
 func refused(w http.ResponseWriter, message string) {
 	api.Write(w, http.StatusBadRequest, map[string]any{"error": message})
 }
 
-// The severity fail_on names, critical for none; false, with the request refused, for a word that names none
+// threshold parses fail_on, defaulting to Critical when empty and writing a 400 response if invalid.
 func threshold(w http.ResponseWriter, word string) (security.Severity, bool) {
 	severity, err := securityserver.Threshold(strings.TrimSpace(word))
 	if err != nil {
-		refused(w, "fail_on takes critical, high, medium or low, not "+word+".")
+		refused(w, "fail_on must be critical, high, medium, or low, not "+word+".")
 		return 0, false
 	}
 	return severity, true
 }
 
-// The last report of the profile, an audit first when it was never audited or the request asks for one with audit, which offline and
-// skip, a comma list of checks, shape as the route of an audit does
+// report returns the latest audit report, running a new audit first if missing or requested via audit=true.
 func (r routes) report(w http.ResponseWriter, req *http.Request, cfg *config.Config) error {
 	query := req.URL.Query()
 	fail, ok := threshold(w, query.Get("fail_on"))
@@ -86,7 +83,7 @@ func (r routes) report(w http.ResponseWriter, req *http.Request, cfg *config.Con
 	return nil
 }
 
-// Audits the profile now: skip names the checks left out, offline leaves out those that ask the network
+// audit runs a new security audit with optional skip and offline filters.
 func (r routes) audit(w http.ResponseWriter, req *http.Request, cfg *config.Config) error {
 	var body struct {
 		Skip    []string `json:"skip"`
@@ -110,7 +107,7 @@ func (r routes) audit(w http.ResponseWriter, req *http.Request, cfg *config.Conf
 	return nil
 }
 
-// Puts right the findings of the ids, every one icebath can put right for none, answering what each repair came to and the audit after
+// repair applies automatic fixes for the given finding IDs (or all fixable findings) and returns the updated report.
 func (r routes) repair(w http.ResponseWriter, req *http.Request, cfg *config.Config) error {
 	var body struct {
 		IDs    []string `json:"ids"`
@@ -137,7 +134,7 @@ func (r routes) repair(w http.ResponseWriter, req *http.Request, cfg *config.Con
 	return nil
 }
 
-// Dismisses the findings of the ids, or counts them again with restore
+// dismiss marks finding IDs as dismissed (or restores them when restore=true).
 func (r routes) dismiss(w http.ResponseWriter, req *http.Request, cfg *config.Config) error {
 	var body struct {
 		IDs     []string `json:"ids"`
@@ -148,7 +145,7 @@ func (r routes) dismiss(w http.ResponseWriter, req *http.Request, cfg *config.Co
 		return err
 	}
 	if len(body.IDs) == 0 {
-		refused(w, "Put the finding ids from the report in ids.")
+		refused(w, "Specify finding IDs from the report in ids.")
 		return nil
 	}
 	fail, ok := threshold(w, body.FailOn)

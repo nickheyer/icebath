@@ -12,24 +12,24 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// One skill a registry offers, as a search finds it
+// Meta describes a discoverable skill returned from a registry search.
 type Meta struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	// Registry it comes from, such as official or clawhub
+	// Registry identifier such as "official" or "clawhub".
 	Source     string `json:"source"`
 	Identifier string `json:"identifier"`
-	// builtin, trusted or community
+	// Trust classification: builtin, trusted, or community.
 	Trust string `json:"trust_level"`
-	// GitHub repository and path of the skill in it, when it has one
+	// Backing GitHub repository and skill path within it, if any.
 	Repo string   `json:"repo,omitempty"`
 	Path string   `json:"path,omitempty"`
 	Tags []string `json:"tags"`
-	// What the registry says of it besides: its provider, category, owner, installs, pages and audits
+	// Additional registry fields such as provider, category, owner, installs, URLs, and audits.
 	Extra map[string]any `json:"extra,omitempty"`
 }
 
-// Text of an extra field, empty when it has none
+// extra returns the string value of an Extra field, or an empty string if absent.
 func (m Meta) extra(key string) string {
 	if v, ok := m.Extra[key]; ok && v != nil {
 		return fmt.Sprint(v)
@@ -37,7 +37,7 @@ func (m Meta) extra(key string) string {
 	return ""
 }
 
-// Source as the user reads it: a GitHub tap's provider in place of github
+// Label returns the display source name, substituting a GitHub tap provider when present.
 func (m Meta) Label() string {
 	if provider := m.extra("provider"); m.Source == "github" && provider != "" {
 		return provider
@@ -45,18 +45,18 @@ func (m Meta) Label() string {
 	return m.Source
 }
 
-// Category the registry files the skill under, empty for none
+// Category returns the registry category for this skill, or an empty string if unset.
 func (m Meta) Category() string {
 	return m.extra("category")
 }
 
-// One file of a skill a registry delivered, by its path in the skill's folder
+// File stores a single file payload fetched for a skill bundle.
 type File struct {
 	Path string
 	Data []byte
 }
 
-// A skill a registry delivered, waiting for quarantine, the scan and its install
+// Bundle holds downloaded files and provenance metadata pending security scanning and install.
 type Bundle struct {
 	Name       string
 	Files      []File
@@ -66,7 +66,7 @@ type Bundle struct {
 	Metadata   map[string]any
 }
 
-// Content of a file of the bundle by its exact path
+// file returns the contents of the file at exact path within the bundle.
 func (b *Bundle) file(path string) ([]byte, bool) {
 	for _, f := range b.Files {
 		if f.Path == path {
@@ -76,7 +76,7 @@ func (b *Bundle) file(path string) ([]byte, bool) {
 	return nil, false
 }
 
-// Sets a file of the bundle in place when its path is there, otherwise adds it
+// set overwrites an existing bundle file at path or appends a new entry.
 func (b *Bundle) set(path string, data []byte) {
 	for i := range b.Files {
 		if b.Files[i].Path == path {
@@ -87,20 +87,20 @@ func (b *Bundle) set(path string, data []byte) {
 	b.Files = append(b.Files, File{Path: path, Data: data})
 }
 
-// A registry skills are found in and fetched from
+// Source abstracts a skill registry supporting search, download, inspection, and revision checks.
 type Source interface {
 	ID() string
-	// Skills matching the query, at most limit. A source that can narrow by a GitHub tap's provider does so before the limit
+	// Search returns up to limit skills matching query, pre-filtered by GitHub tap provider when supported.
 	Search(ctx context.Context, query string, limit int, provider string) []Meta
-	// The skill's files, nil when the source does not have it or could not deliver it
+	// Fetch downloads a skill bundle, returning nil when unavailable.
 	Fetch(ctx context.Context, identifier string) *Bundle
-	// What the source says of the skill, nil when it does not have it
+	// Inspect fetches metadata for identifier, returning nil when not found.
 	Inspect(ctx context.Context, identifier string) *Meta
-	// Revision the skill's upstream is at now, empty when the source can't tell without fetching it
+	// Revision returns the latest upstream revision without downloading, or empty when unsupported.
 	Revision(ctx context.Context, identifier string) string
 }
 
-// Order of trust levels, the most trusted highest
+// rank maps a trust level string to an ordering weight, highest first.
 func rank(trust string) int {
 	switch trust {
 	case "builtin":
@@ -113,7 +113,7 @@ func rank(trust string) int {
 	return 0
 }
 
-// Whether the query, lower case, is in the fields joined with spaces, lists joined with spaces too
+// matches reports whether lowercased joined fields contain query.
 func matches(query string, fields ...any) bool {
 	parts := make([]string, len(fields))
 	for i, field := range fields {
@@ -127,12 +127,12 @@ func matches(query string, fields ...any) bool {
 	return strings.Contains(strings.ToLower(strings.Join(parts, " ")), query)
 }
 
-// First n of a list
+// head returns up to the first n elements of list.
 func head[T any](list []T, n int) []T {
 	return list[:max(0, min(n, len(list)))]
 }
 
-// Results without repeated identifiers, the more trusted copy kept at the place the first was seen
+// dedupe removes duplicate identifiers while preserving order and keeping the highest-trust entry.
 func dedupe(results []Meta) []Meta {
 	at := map[string]int{}
 	var out []Meta
@@ -149,7 +149,7 @@ func dedupe(results []Meta) []Meta {
 	return out
 }
 
-// Every source of the hub in the order it is asked: the official skills, the index, the registries, a URL, GitHub with the user's taps
+// sources returns all configured skill sources in lookup priority order.
 func (r *run) sources() ([]Source, error) {
 	taps, err := r.taps()
 	if err != nil {
@@ -161,16 +161,16 @@ func (r *run) sources() ([]Source, error) {
 	}, nil
 }
 
-// Sources the centralized index stands in for while it answers a search of every source
+// Sources covered by the centralized index when querying all sources.
 var indexed = map[string]bool{"github": true, "skills-sh": true, "clawhub": true, "lobehub": true, "well-known": true}
 
-// Registries asked when the index found nothing for a query, GitHub left out to spare its anonymous rate limit
+// Registries queried as fallback after an index miss (excluding GitHub to preserve unauthenticated quota).
 var fallbacks = map[string]bool{"skills-sh": true, "clawhub": true, "lobehub": true, "well-known": true}
 
-// How long the registries asked after an index miss get
+// Timeout budget for fallback registry searches after an index miss.
 const fallbackBudget = 8 * time.Second
 
-// Provider a source filter names, lower case, empty when it names a source
+// providerOf returns the lowercased provider name if filter selects a GitHub tap provider, or empty otherwise.
 func providerOf(filter string) string {
 	value := strings.ToLower(strings.TrimSpace(filter))
 	for _, provider := range tapProviders {
@@ -181,7 +181,7 @@ func providerOf(filter string) string {
 	return ""
 }
 
-// Sources a filter asks: one source and the official one, or all of them with the index in place of the registries it covers
+// active filters sources by source ID or provider, substituting skills-index when querying all sources.
 func (r *run) active(ctx context.Context, sources []Source, filter string) []Source {
 	effective := filter
 	if providerOf(filter) != "" {
@@ -206,24 +206,22 @@ func (r *run) active(ctx context.Context, sources []Source, filter string) []Sou
 	return out
 }
 
-// How many skills a source found
+// Count records how many skills a source returned.
 type Count struct {
 	Source string
 	N      int
 }
 
-// What a search of several sources found: the results in the order the sources answered, how many each found, and those that did not
-// answer in time
+// found aggregates search results, per-source counts, timed-out source IDs, and completion channels.
 type found struct {
 	results  []Meta
 	counts   []Count
 	timedOut []string
-	// Closed once every search started ended, those still going when time ran out included
+	// Closed when all dispatched source searches finish, including searches outliving the caller deadline.
 	settled []<-chan struct{}
 }
 
-// Asks the sources at once until the deadline, results merged as each answers. A source still working when time runs out keeps going
-// for a while, so what it finds is cached for the next search
+// fanOut queries sources concurrently until deadline; slow searches continue briefly in the background to populate caches.
 func (r *run) fanOut(ctx context.Context, sources []Source, query string, limits map[string]int, provider string, deadline time.Time,
 	done func(source string, n int), into *found) {
 	remaining := time.Until(deadline)
@@ -292,7 +290,7 @@ func (r *run) fanOut(ctx context.Context, sources []Source, query string, limits
 	}
 }
 
-// Asks the sources a filter selects at once, then the registries the index covers when it found nothing for a query
+// parallel queries selected sources in parallel and falls back to individual registries if skills-index returns zero matches.
 func (r *run) parallel(ctx context.Context, sources []Source, query string, limits map[string]int, filter string, timeout time.Duration,
 	done func(source string, n int)) found {
 	var out found
@@ -328,12 +326,12 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
-// Search of the sources a filter selects, without repeats, the most trusted first, at most limit
+// unified returns up to limit deduplicated search results sorted by trust level.
 func (r *run) unified(ctx context.Context, sources []Source, query, filter string, limit int) []Meta {
 	return head(r.searched(ctx, sources, query, filter).skills, limit)
 }
 
-// Search of the sources a filter selects, without repeats, the most trusted first
+// searched queries matching sources, deduplicates results, and sorts by descending trust level.
 func (r *run) searched(ctx context.Context, sources []Source, query, filter string) *gathered {
 	began := time.Now()
 	got := r.parallel(ctx, sources, query, nil, filter, 30*time.Second, nil)
@@ -342,7 +340,7 @@ func (r *run) searched(ctx context.Context, sources []Source, query, filter stri
 	return listOf(results, got, began)
 }
 
-// Skills asked of each source when browsing from the command line, and from a screen
+// Per-source item limits for CLI browsing and interactive screen browsing.
 var (
 	browseLimits = map[string]int{"skills-index": 1_000_000, "official": 200, "skills-sh": 200, "well-known": 50, "github": 200, "clawhub": 500,
 		"lobehub": 500, "browse-sh": 500}
@@ -350,23 +348,23 @@ var (
 		"lobehub": 50, "browse-sh": 500}
 )
 
-// One page of browsing
+// Page represents a single paginated slice of browsed skills.
 type Page struct {
 	Skills []Meta
-	// Page shown, from 1, of how many
+	// Current 1-based page number and total page count.
 	Page, Pages int
-	// Skills of every page, and the place of the page's first among them
+	// Total skill count and 0-based start offset of this page.
 	Total, Start int
-	// How many official skills there are
+	// Count of official built-in skills across the full list.
 	Official int
-	// How many skills each source found, in the order they answered
+	// Per-source match counts in response order.
 	Counts []Count
-	// Sources that did not answer in time
+	// Sources that did not finish before the deadline.
 	TimedOut []string
 }
 
-// Every skill the sources a filter selects offer: no repeats, the most trusted first, official ones before others of their trust, then by
-// name. Done hears of each source as it answers. A screen asks the sources for fewer skills than the command line
+// browsed collects and sorts all skills from matching sources (deduplicated, ordered by trust,
+// official before non-official, then alphabetically by name). done receives progress per source.
 func (r *run) browsed(ctx context.Context, sources []Source, filter string, screen bool, done func(source string, n int)) *gathered {
 	began := time.Now()
 	limits := browseLimits
@@ -390,16 +388,13 @@ func (r *run) browsed(ctx context.Context, sources []Source, filter string, scre
 	return listOf(all, got, began)
 }
 
-// How long a list the registries answered serves the page that asked for it again, so paging through it or opening the page again asks
-// none of them: short beside the hour the registries keep their own answers and the six hours the index is kept
+// Short-lived in-memory cache TTL for gathered browse/search lists across pagination requests.
 const listKept = 2 * time.Minute
 
-// Most lists kept at once
+// Maximum number of gathered lists retained in memory.
 const listsKept = 4
 
-// A list the registries answered: every skill without repeats in the order it is shown and how many of them are official, how many each
-// source found in the order they answered, the sources that did not answer in time and when the searches still going for those end, and
-// when the asking began
+// gathered caches a sorted skill list along with fetch counts, timeouts, settlement channels, and timestamp.
 type gathered struct {
 	skills   []Meta
 	official int
@@ -419,8 +414,8 @@ func listOf(skills []Meta, got found, began time.Time) *gathered {
 	return out
 }
 
-// Whether the list answers a request now: it holds a skill and is young, and when sources were too slow it serves only while their
-// searches go on, so once they end the next request asks again and finds what they found
+// holds reports whether g is still fresh enough to reuse; lists with timed-out sources
+// remain reusable only while their background fetches are still running.
 func (g *gathered) holds(now time.Time) bool {
 	if len(g.skills) == 0 || now.Sub(g.at) >= listKept {
 		return false
@@ -438,7 +433,7 @@ func (g *gathered) holds(now time.Time) bool {
 	return false
 }
 
-// One page of the list, from 1, of the size given
+// page extracts a 1-based paginated slice from the gathered list.
 func (g *gathered) page(page, size int) Page {
 	size = max(1, min(size, 100))
 	pages := max(1, (len(g.skills)+size-1)/size)
@@ -452,14 +447,13 @@ func (g *gathered) page(page, size int) Page {
 	return out
 }
 
-// A gather of a list going on, its list in once it is done
+// gathering tracks an in-flight list fetch so concurrent callers coalesce.
 type gathering struct {
 	done chan struct{}
 	list *gathered
 }
 
-// Key of a list the registries answer: the profile's skills folder, the kind of list, the filter, the words, and the repositories GitHub
-// is searched in
+// listKey builds the cache key from the profile directory, list kind, filter, query, and configured GitHub taps.
 func listKey(r *run, sources []Source, kind, filter, query string) string {
 	parts := []string{r.scope.Dir(), kind, filter, query}
 	for _, src := range sources {
@@ -472,8 +466,8 @@ func listKey(r *run, sources []Source, kind, filter, query string) string {
 	return strings.Join(parts, "\x00")
 }
 
-// The list of the key, and whether this request asked the registries for it: the one kept while it holds, the one a gather going on brings
-// once it is done, otherwise the one read gathers now, kept for the requests after it
+// list returns a cached gathered list when valid, waits on an in-flight gather for key,
+// or executes read once and caches the completed result.
 func (h *Hub) list(ctx context.Context, key string, read func() *gathered) (*gathered, bool, error) {
 	h.listing.Lock()
 	if list := h.lists[key]; list != nil && list.holds(time.Now()) {
@@ -507,8 +501,7 @@ func (h *Hub) list(ctx context.Context, key string, read func() *gathered) (*gat
 		close(mine.done)
 	}()
 	list := read()
-	// A request that went away may have read less than one that stays would, so what it gathered serves it alone and those waiting gather
-	// their own
+	// Do not publish incomplete results from a canceled caller into the shared cache.
 	if ctx.Err() != nil {
 		return list, true, nil
 	}
@@ -519,8 +512,7 @@ func (h *Hub) list(ctx context.Context, key string, read func() *gathered) (*gat
 	return list, true, nil
 }
 
-// Keeps a list for the requests after it, the oldest let go when as many are kept as may be. One that holds no skill is never kept, so
-// asking again really asks. Called with the listing lock held
+// keepList caches a non-empty list, evicting the oldest entry if at capacity; caller must hold h.listing.
 func (h *Hub) keepList(key string, list *gathered) {
 	delete(h.lists, key)
 	if len(list.skills) == 0 {
@@ -541,7 +533,7 @@ func (h *Hub) keepList(key string, list *gathered) {
 	h.lists[key] = list
 }
 
-// Lets go of every list kept, so the next request asks the registries again
+// forgetLists clears all cached gathered lists.
 func (h *Hub) forgetLists() {
 	h.listing.Lock()
 	defer h.listing.Unlock()

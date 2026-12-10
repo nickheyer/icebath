@@ -22,22 +22,22 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// What a program of icebath was built from
+// Binary build metadata.
 type Build struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As a user reads it, such as 1.4.2 or 1.4.3-dev.abcdef1, and as the build names it, such as v1.4.2
+	// Display version (e.g., "1.4.2" or "1.4.3-dev.abcdef1") and raw build tag (e.g., "v1.4.2").
 	Shown   string                 `protobuf:"bytes,1,opt,name=shown,proto3" json:"shown,omitempty"`
 	Version string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
 	Commit  string                 `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
 	Time    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=time,proto3" json:"time,omitempty"`
-	// Built from a tree with changes not committed
+	// True if built from a dirty working tree.
 	Modified bool   `protobuf:"varint,5,opt,name=modified,proto3" json:"modified,omitempty"`
 	Os       string `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
 	Arch     string `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
 	Go       string `protobuf:"bytes,8,opt,name=go,proto3" json:"go,omitempty"`
-	// State its stores write
+	// Store schema epoch.
 	Epoch int32 `protobuf:"varint,9,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// The build on one line
+	// Single-line build summary.
 	Line          string `protobuf:"bytes,10,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -143,19 +143,19 @@ func (x *Build) GetLine() string {
 	return ""
 }
 
-// How this icebath came onto the computer
+// Installation provenance for this icebath binary.
 type Install struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Program string                 `protobuf:"bytes,1,opt,name=program,proto3" json:"program,omitempty"`
-	// script, homebrew, dpkg, image, checkout, pinned, ... and empty for a program nothing placed
+	// Install method ("script", "homebrew", "dpkg", "image", "checkout", "pinned", etc.); empty if unmanaged.
 	Method string `protobuf:"bytes,2,opt,name=method,proto3" json:"method,omitempty"`
-	// Who owns the program when icebath does not, as a user names them
+	// External package manager or owner when not self-managed.
 	Steward string `protobuf:"bytes,3,opt,name=steward,proto3" json:"steward,omitempty"`
-	// Source checkout it was built in, empty for none
+	// Source checkout path if built from source, if any.
 	Checkout string `protobuf:"bytes,4,opt,name=checkout,proto3" json:"checkout,omitempty"`
-	// Folder an installer made for it, empty for none
+	// Installer root directory, if any.
 	Tree string `protobuf:"bytes,5,opt,name=tree,proto3" json:"tree,omitempty"`
-	// Id of the install, as its channel record names it
+	// Installation ID recorded by the channel.
 	Id            string `protobuf:"bytes,6,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -233,30 +233,30 @@ func (x *Install) GetId() string {
 	return ""
 }
 
-// What the last look for a newer version found
+// Result of the latest update check.
 type Offer struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Checked *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=checked,proto3" json:"checked,omitempty"`
-	// What went wrong when the look failed
+	// Error message if the check failed.
 	Failure   string                 `protobuf:"bytes,2,opt,name=failure,proto3" json:"failure,omitempty"`
 	Channel   string                 `protobuf:"bytes,3,opt,name=channel,proto3" json:"channel,omitempty"`
 	Version   string                 `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
 	Tag       string                 `protobuf:"bytes,5,opt,name=tag,proto3" json:"tag,omitempty"`
 	Commit    string                 `protobuf:"bytes,6,opt,name=commit,proto3" json:"commit,omitempty"`
 	Published *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=published,proto3" json:"published,omitempty"`
-	// Page of the release, where its notes are
+	// Release notes URL.
 	Page string `protobuf:"bytes,8,opt,name=page,proto3" json:"page,omitempty"`
-	// An update would put it in place, moving back doing so
+	// True if applying would change the installed version, and whether it is a downgrade.
 	Moves bool `protobuf:"varint,9,opt,name=moves,proto3" json:"moves,omitempty"`
 	Back  bool `protobuf:"varint,10,opt,name=back,proto3" json:"back,omitempty"`
-	// Commits it has that this build lacks, -1 when not known
+	// Commit distance ahead of the current build, or -1 if unknown.
 	Ahead int32 `protobuf:"varint,11,opt,name=ahead,proto3" json:"ahead,omitempty"`
-	// Why this build stays, and the words of what updates an install that does not update itself
+	// Reason the current build is blocked from updating, and external update instructions if not self-updating.
 	Waits    string `protobuf:"bytes,12,opt,name=waits,proto3" json:"waits,omitempty"`
 	Updating string `protobuf:"bytes,13,opt,name=updating,proto3" json:"updating,omitempty"`
-	// The offer in a sentence or two
+	// Short summary of the available update.
 	Said string `protobuf:"bytes,14,opt,name=said,proto3" json:"said,omitempty"`
-	// There is something newer to take
+	// True if a newer version is available.
 	Newer         bool `protobuf:"varint,15,opt,name=newer,proto3" json:"newer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -465,7 +465,7 @@ func (x *Step) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// Something an update owes after its change, or what the user has to do
+// Deferred post-update step or required manual user action.
 type Followup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Step          string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
@@ -534,16 +534,16 @@ func (x *Followup) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// Another icebath process of the install and what became of it in an update
+// Other icebath process affected during an update.
 type Process struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pid   int32                  `protobuf:"varint,1,opt,name=pid,proto3" json:"pid,omitempty"`
-	// server or window
+	// Process role: "server" or "window".
 	Purpose string `protobuf:"bytes,2,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Service manager that runs it, in words, empty for none
+	// Service manager supervising this process, if any.
 	Supervisor string `protobuf:"bytes,4,opt,name=supervisor,proto3" json:"supervisor,omitempty"`
-	// end, notice or spare. How it answered. What came of it
+	// Requested action ("end", "notice", or "spare"), process response, and final outcome.
 	Want          string `protobuf:"bytes,5,opt,name=want,proto3" json:"want,omitempty"`
 	Answer        string `protobuf:"bytes,6,opt,name=answer,proto3" json:"answer,omitempty"`
 	Outcome       string `protobuf:"bytes,7,opt,name=outcome,proto3" json:"outcome,omitempty"`
@@ -630,28 +630,28 @@ func (x *Process) GetOutcome() string {
 	return ""
 }
 
-// One update as its receipt keeps it
+// Persisted record of an update execution.
 type Receipt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// screen, slash, chat or service, and the profile of who asked
+	// Trigger source ("screen", "slash", "chat", or "service") and requesting profile.
 	By       string                 `protobuf:"bytes,2,opt,name=by,proto3" json:"by,omitempty"`
 	Profile  string                 `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	Started  *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
 	Finished *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=finished,proto3" json:"finished,omitempty"`
-	// When the new program first ran and settled what the update owed
+	// Timestamp when the updated binary first ran and completed pending follow-ups.
 	Completed *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=completed,proto3" json:"completed,omitempty"`
-	// running, success, partial, failed, refused, interrupted, held or current
+	// Outcome: "running", "success", "partial", "failed", "refused", "interrupted", "held", or "current".
 	Outcome string `protobuf:"bytes,7,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	Reason  string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
-	// release or checkout
+	// Update mechanism: "release" or "checkout".
 	Route   string `protobuf:"bytes,9,opt,name=route,proto3" json:"route,omitempty"`
 	Channel string `protobuf:"bytes,10,opt,name=channel,proto3" json:"channel,omitempty"`
 	From    *Build `protobuf:"bytes,11,opt,name=from,proto3" json:"from,omitempty"`
 	To      *Build `protobuf:"bytes,12,opt,name=to,proto3" json:"to,omitempty"`
-	// Release or commit it put in place
+	// Target release tag or commit applied.
 	Target string `protobuf:"bytes,13,opt,name=target,proto3" json:"target,omitempty"`
-	// How the new program was checked
+	// Verification method applied to the new binary.
 	Checked        string      `protobuf:"bytes,14,opt,name=checked,proto3" json:"checked,omitempty"`
 	BackupSnapshot string      `protobuf:"bytes,15,opt,name=backup_snapshot,json=backupSnapshot,proto3" json:"backup_snapshot,omitempty"`
 	BackupArchive  string      `protobuf:"bytes,16,opt,name=backup_archive,json=backupArchive,proto3" json:"backup_archive,omitempty"`
@@ -882,27 +882,27 @@ type StatusResponse struct {
 	Build   *Build                 `protobuf:"bytes,1,opt,name=build,proto3" json:"build,omitempty"`
 	Install *Install               `protobuf:"bytes,2,opt,name=install,proto3" json:"install,omitempty"`
 	Channel string                 `protobuf:"bytes,3,opt,name=channel,proto3" json:"channel,omitempty"`
-	// A person chose the channel, and where: record, stamp or default
+	// True if the channel was explicitly selected, and its source ("record", "stamp", or "default").
 	Chosen bool   `protobuf:"varint,4,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	From   string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
 	Route  string `protobuf:"bytes,6,opt,name=route,proto3" json:"route,omitempty"`
-	// Why the install does not update itself, empty when it does
+	// Reason self-update is disabled, if applicable.
 	Refusal string `protobuf:"bytes,7,opt,name=refusal,proto3" json:"refusal,omitempty"`
-	// The last look, unset when it never looked
+	// Latest update check result; unset if never checked.
 	Offer *Offer `protobuf:"bytes,8,opt,name=offer,proto3" json:"offer,omitempty"`
-	// The update going on now, in words, empty when none
+	// Summary of the currently running update, if any.
 	Going string `protobuf:"bytes,9,opt,name=going,proto3" json:"going,omitempty"`
-	// The last update, unset when none is kept
+	// Most recent update receipt, if any.
 	Last *Receipt `protobuf:"bytes,10,opt,name=last,proto3" json:"last,omitempty"`
-	// Steps the last update still owes, and why each failed last or waits for the computer to be plugged in
+	// Pending post-update steps and failure reasons (or AC-power wait status).
 	Owed     []string          `protobuf:"bytes,11,rep,name=owed,proto3" json:"owed,omitempty"`
 	Failures map[string]string `protobuf:"bytes,12,rep,name=failures,proto3" json:"failures,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// What an update left part way, empty when nothing
+	// Summary of an interrupted partial update, if any.
 	Interrupted string `protobuf:"bytes,13,opt,name=interrupted,proto3" json:"interrupted,omitempty"`
-	// How a release is checked, and whether this build carries a key to check its signature
+	// Release verification method and whether this build includes a signing public key.
 	Checked string `protobuf:"bytes,14,opt,name=checked,proto3" json:"checked,omitempty"`
 	Keyed   bool   `protobuf:"varint,15,opt,name=keyed,proto3" json:"keyed,omitempty"`
-	// The look for new versions is on
+	// True if periodic update checks are enabled.
 	Looking       bool `protobuf:"varint,16,opt,name=looking,proto3" json:"looking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1130,23 +1130,23 @@ func (x *CheckResponse) GetOffer() *Offer {
 	return nil
 }
 
-// What one update is asked to do beyond the settings, the words of /update
+// Update overrides beyond profile defaults, matching /update flags.
 type Options struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Channel, or branch, for this update alone
+	// One-off channel or branch override.
 	Channel string `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
 	Branch  string `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
-	// off, snapshot or full. Empty for what the settings of backups say
+	// Backup mode ("off", "snapshot", or "full"); empty uses backup settings.
 	Backup string `protobuf:"bytes,3,opt,name=backup,proto3" json:"backup,omitempty"`
-	// Go ahead without asking first
+	// Skip confirmation prompts.
 	Yes bool `protobuf:"varint,4,opt,name=yes,proto3" json:"yes,omitempty"`
-	// Leave the servers a service manager runs on the old program
+	// Skip restarting service-managed servers.
 	NoRestart bool `protobuf:"varint,5,opt,name=no_restart,json=noRestart,proto3" json:"no_restart,omitempty"`
-	// A checkout on another branch switches to the branch of its channel this time
+	// Switch a source checkout to the channel's branch for this update.
 	SwitchBranch bool `protobuf:"varint,6,opt,name=switch_branch,json=switchBranch,proto3" json:"switch_branch,omitempty"`
-	// Changes set aside in a checkout stay set aside
+	// Preserve git stash entries created during a checkout update.
 	KeepStash bool `protobuf:"varint,7,opt,name=keep_stash,json=keepStash,proto3" json:"keep_stash,omitempty"`
-	// How it was asked for, such as screen. Empty for a program over the service
+	// Request origin (for example, "screen"); empty for direct RPC callers.
 	By            string `protobuf:"bytes,8,opt,name=by,proto3" json:"by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1284,7 +1284,7 @@ func (x *PlanRequest) GetOptions() *Options {
 
 type PlanResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the plan says, a line each
+	// Plan summary lines.
 	Said          []string `protobuf:"bytes,1,rep,name=said,proto3" json:"said,omitempty"`
 	Refusal       string   `protobuf:"bytes,2,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	Moves         bool     `protobuf:"varint,3,opt,name=moves,proto3" json:"moves,omitempty"`
@@ -1534,22 +1534,22 @@ type isApplyResponse_Event interface {
 }
 
 type ApplyResponse_Line struct {
-	// A line said: a step done, a warning
+	// Step completion or warning log line.
 	Line string `protobuf:"bytes,1,opt,name=line,proto3,oneof"`
 }
 
 type ApplyResponse_Status struct {
-	// What goes on now, in place of the status before it
+	// Transient status message replacing the previous status.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3,oneof"`
 }
 
 type ApplyResponse_Question struct {
-	// What the user must agree to before the update goes ahead, which Apply again with yes gives
+	// Confirmation prompt requiring a retry with options.yes set to true.
 	Question string `protobuf:"bytes,3,opt,name=question,proto3,oneof"`
 }
 
 type ApplyResponse_Receipt struct {
-	// The receipt once the update is over
+	// Final receipt emitted at completion.
 	Receipt *Receipt `protobuf:"bytes,4,opt,name=receipt,proto3,oneof"`
 }
 
@@ -1607,7 +1607,7 @@ func (x *ChannelRequest) GetName() string {
 
 type ChannelResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What to know of the change
+	// Summary of the channel change.
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1691,9 +1691,9 @@ type Channel struct {
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Channel it is retired into, empty while it is active
+	// Replacement channel if this channel is deprecated; empty while active.
 	Into string `protobuf:"bytes,4,opt,name=into,proto3" json:"into,omitempty"`
-	// The channel this install follows
+	// True if this is the active channel.
 	Current       bool `protobuf:"varint,5,opt,name=current,proto3" json:"current,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1767,7 +1767,7 @@ func (x *Channel) GetCurrent() bool {
 type ChannelsResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Channels []*Channel             `protobuf:"bytes,1,rep,name=channels,proto3" json:"channels,omitempty"`
-	// Why the channel archive could not be read, its channels left out. Empty when it was
+	// Error reading the channel archive (archive channels omitted), if any.
 	Problem       string `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1987,7 +1987,7 @@ func (x *ReceiptResponse) GetReceipt() *Receipt {
 
 type WatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What an update of another process tells this one, rather than what befalls the updates of the install
+	// If true, stream only cross-process notifications intended for this process.
 	Mine          bool `protobuf:"varint,1,opt,name=mine,proto3" json:"mine,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2032,12 +2032,12 @@ func (x *WatchRequest) GetMine() bool {
 
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// offered, started, step, changed, done, failed, heard or completed
+	// Event type: "offered", "started", "step", "changed", "done", "failed", "heard", or "completed".
 	Kind    string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Text    string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	Update  string `protobuf:"bytes,4,opt,name=update,proto3" json:"update,omitempty"`
-	// Deadline it speaks of, such as when this terminal closes
+	// Associated deadline, such as when this terminal closes.
 	Until         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=until,proto3" json:"until,omitempty"`
 	At            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2154,7 +2154,7 @@ func (*SettleRequest) Descriptor() ([]byte, []int) {
 
 type SettleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What was done, a line each
+	// Summary lines of completed settlement actions.
 	Said          []string `protobuf:"bytes,1,rep,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

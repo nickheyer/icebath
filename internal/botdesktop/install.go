@@ -25,21 +25,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Exit code of an install on a host without root or sudo, the command to run as root said through the lines
+// NoSudo indicates installation requires root but sudo is unavailable.
 const NoSudo = -2
 
-// Exit code of an install the user gave no sudo password for
+// Cancelled indicates the user cancelled the sudo password prompt.
 const Cancelled = -1
 
-// Longest the package install may run
+// Maximum duration for package installation.
 const installTimeout = 15 * time.Minute
 
-// Refusal of an install while another holds the profile's slot
+// InstallBusy indicates another install is already running for the profile.
 type InstallBusy struct{ Message string }
 
 func (e *InstallBusy) Error() string { return e.Message }
 
-// Takes the install slot of the profile, in this process and across processes, InstallBusy when another holds it
+// Claim acquires the per-profile install lock across processes, returning InstallBusy if already locked.
 func (d *Desktop) Claim(cfg *config.Config) error {
 	key := cfg.ProfileDir(cfg.Profile())
 	d.mu.Lock()
@@ -72,20 +72,17 @@ func (d *Desktop) unclaim(cfg *config.Config) {
 	}
 }
 
-// How an install ended: its exit code, and when it failed why in words and the file in the profile's logs folder that keeps all the package
-// manager printed
+// Installed describes the outcome of a desktop package installation.
 type Installed struct {
 	Code   int
 	Reason string
 	Log    string
 }
 
-// Most of the package manager's output an install keeps for the log of a failure
+// Maximum bytes of package manager output retained for failure logs.
 const outputKept = 2 << 20
 
-// Install installs the screen's packages with the distribution's package manager under the profile's slot, claiming the slot unless the
-// caller already claimed it, and asks for the sudo password when sudo requires a password. Each output line from the package manager is
-// passed to line as progress, and the full output is saved in the profile's logs folder when the install fails
+// Install installs desktop dependencies using the system package manager and streams output lines.
 func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool, password func() (string, error),
 	line func(string)) (Installed, error) {
 	if !claimed {
@@ -95,21 +92,21 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 	}
 	defer d.unclaim(cfg)
 	if !Supported() {
-		return Installed{}, errors.New("The agent desktop works only when icebath runs on Linux.")
+		return Installed{}, errors.New("The agent desktop is only supported on Linux.")
 	}
 	command := InstallCommand()
 	if command == "" {
-		return Installed{}, errors.New("This computer has none of the package managers that can install the agent desktop: apt-get, dnf or pacman.")
+		return Installed{}, errors.New("No supported package manager found (apt-get, dnf, or pacman).")
 	}
 	vars := d.terminal.ChildEnv(cfg, map[string]string{"DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8"})
 	env := proc.Environ(vars)
-	// Program of the name on the search path the install runs with
+	// Look up binaries on the install PATH.
 	program := func(name string) string { return packages.Which(name, vars["PATH"]) }
 	argv := strings.Fields(command)
 	stdin := ""
 	if argv[0] == "sudo" {
 		if program("sudo") == "" {
-			return Installed{Code: NoSudo, Reason: "The install needs root, and this computer has no sudo. Run this as root: " +
+			return Installed{Code: NoSudo, Reason: "Root privileges are required and sudo is missing. Run as root: " +
 				strings.TrimPrefix(command, "sudo ")}, nil
 		}
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -118,7 +115,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 		free := probe.Run() == nil
 		cancel()
 		if !free {
-			// The password Sudo of the settings keeps, or one given before for the profile's own work, goes before the install asks
+			// Check for a configured or cached sudo password before prompting.
 			given := d.terminal.SudoKnown(cfg, "")
 			if given == "" {
 				var err error
@@ -127,7 +124,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 				}
 			}
 			if given == "" {
-				return Installed{Code: Cancelled, Reason: "The install was cancelled, because no sudo password was given."}, nil
+				return Installed{Code: Cancelled, Reason: "Installation cancelled: no sudo password provided."}, nil
 			}
 			argv = append([]string{"sudo", "-S", "-p", ""}, argv[1:]...)
 			stdin = given + "\n"
@@ -167,7 +164,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 			line(text)
 		}
 	}()
-	// What the install ends with: its code, and for a failure why and the log of all it printed
+	// Build the install result and log failures.
 	end := func(code int, reason string) Installed {
 		if code == 0 {
 			keepInstalled(cfg)
@@ -176,7 +173,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 		mu.Lock()
 		printed := slices.Clone(output)
 		mu.Unlock()
-		// A password given before that sudo turned down is forgotten, so the next install asks again
+		// Clear cached sudo credentials if sudo rejected them.
 		d.terminal.SudoRefused(cfg, "", strings.Join(printed, "\n"))
 		return Installed{Code: code, Reason: cmp.Or(reason, failure(printed, code)), Log: packages.Keep(cfg, "agent-desktop", "$ "+command+"\n"+
 			strings.Join(printed, "\n"))}
@@ -188,7 +185,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 	case <-time.After(installTimeout):
 	case <-ctx.Done():
 	}
-	// The whole session of the install goes, the package manager running as root included
+	// Terminate the entire install process group, including root-owned package managers.
 	pid := cmd.Process.Pid
 	code, exited := -9, false
 	for _, round := range []struct {
@@ -210,28 +207,28 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 	if exited {
 		<-read
 	}
-	return end(code, fmt.Sprintf("The install was stopped after %s. The package manager may still be running as root.",
+	return end(code, fmt.Sprintf("Installation stopped after %s. The package manager may still be running as root.",
 		strs.Span(installTimeout))), nil
 }
 
-// Why an install failed, as a user reads it: what sudo or the package manager said last of its error, otherwise the exit code it ended with
+// failure extracts a user-facing error summary from package manager output or the exit code.
 func failure(output []string, code int) string {
 	for _, line := range slices.Backward(output) {
 		text := strings.TrimSpace(line)
 		lower := strings.ToLower(text)
 		switch {
 		case strings.Contains(lower, "incorrect password") || strings.HasPrefix(lower, "sorry, try again"):
-			return "The sudo password was wrong."
+			return "Incorrect sudo password."
 		case strings.HasPrefix(text, "E: "):
-			return "The package manager said: " + strs.Sentence(strings.TrimSpace(text[len("E: "):]))
+			return "Package manager error: " + strs.Sentence(strings.TrimSpace(text[len("E: "):]))
 		case strings.HasPrefix(lower, "error:"):
-			return "The package manager said: " + strs.Sentence(strings.TrimSpace(text[len("error:"):]))
+			return "Package manager error: " + strs.Sentence(strings.TrimSpace(text[len("error:"):]))
 		}
 	}
-	return fmt.Sprintf("The package manager ended with exit code %d.", code)
+	return fmt.Sprintf("Package manager exited with code %d.", code)
 }
 
-// Exit code of the install, the negated signal number when a signal ended it
+// exitOf returns the process exit code or negated signal number.
 func exitOf(cmd *exec.Cmd, err error) int {
 	if err == nil {
 		return 0
@@ -242,11 +239,10 @@ func exitOf(cmd *exec.Cmd, err error) int {
 	return proc.ExitCode(cmd.ProcessState)
 }
 
-// installedRecord is the file in the settings folder that lists the package manager and the system packages a successful agent desktop
-// install asked for, one per line with the manager first.
+// installedRecord stores the package manager and installed desktop packages in the config directory.
 const installedRecord = "bot-desktop-packages.txt"
 
-// keepInstalled records the package manager and the packages a successful install asked for, so an uninstall can list them.
+// keepInstalled records installed desktop packages so uninstall can list them.
 func keepInstalled(cfg *config.Config) {
 	manager := Manager()
 	if manager == "" {
@@ -254,12 +250,11 @@ func keepInstalled(cfg *config.Config) {
 	}
 	lines := append([]string{manager}, Packages[manager]...)
 	if err := fsx.Write(filepath.Join(cfg.Dir(), installedRecord), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
-		log.Warn().Err(err).Msg("The agent desktop's installed packages could not be recorded, so an uninstall does not list them")
+		log.Warn().Err(err).Msg("Failed to record installed agent desktop packages for uninstall")
 	}
 }
 
-// InstalledPackages returns the package manager and the system packages a successful agent desktop install asked for. It returns false
-// when no install succeeded on this computer or the desktop's programs are missing now.
+// InstalledPackages returns the recorded package manager and desktop packages if still present on the system.
 func InstalledPackages(cfg *config.Config) (string, []string, bool) {
 	data, err := os.ReadFile(filepath.Join(cfg.Dir(), installedRecord))
 	if err != nil || len(Missing()) > 0 {

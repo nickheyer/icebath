@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Note telling the session of the checkpoints put back in its folder since its last turn, by whatever session, profile or process: what
-// each put back, the files it read there no longer taken as read. Empty when none was
+// restoredNote returns a system note listing files restored from checkpoints since the previous turn, invalidating cached reads.
 func (a *Agent) restoredNote(r *run, settings *config.Config, session *sessionsv1.Session) string {
 	r.mu.Lock()
 	since := r.restored
@@ -26,10 +25,10 @@ func (a *Agent) restoredNote(r *run, settings *config.Config, session *sessionsv
 		paths := restore.Paths()
 		a.tools.Outdated(settings, r.sessionID(), restore.Folder, paths)
 		if len(paths) == 0 {
-			lines = append(lines, "Every file in "+restore.Folder+" was put back as checkpoint "+restore.To+" had it.")
+			lines = append(lines, "Every file in "+restore.Folder+" was restored to checkpoint "+restore.To+".")
 			continue
 		}
-		lines = append(lines, "These files were put back as checkpoint "+restore.To+" had them: "+strs.And(paths)+".")
+		lines = append(lines, "These files were restored to checkpoint "+restore.To+": "+strs.And(paths)+".")
 	}
 	return "[System note: files in this session's folder changed outside this conversation. " + strings.Join(lines, " ") +
 		" Read them again before you change them.]"

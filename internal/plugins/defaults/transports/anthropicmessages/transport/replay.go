@@ -12,11 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Replayed returns the tokens of thinking each message of the request replays as this wire sends it, aligned with request.Messages. A
-// signed block the provider takes back costs the thinking the reply that made it spent, which the provider expands it to again, else its
-// readable text. Readable thinking with no signature, and the text of thinking whose signature a dropped tool call voided, cost their text.
-// The thinking of a turn merged into the turn before it, of a turn another provider made, of a block whose signature the session saw
-// refused, and every block once the provider refused replayed thinking for the model, cost nothing. nil for a request with no messages
+// Replayed estimates replayed thinking tokens per message in request.Messages, counting signed blocks at original ReasoningTokens and demoted or unsigned blocks by text length.
 func (c *client) Replayed(ctx context.Context, request *provider.Request) []int {
 	if request == nil || len(request.Messages) == 0 {
 		return nil

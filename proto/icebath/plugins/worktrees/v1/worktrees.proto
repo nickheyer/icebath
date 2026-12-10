@@ -5,25 +5,25 @@ package icebath.plugins.worktrees.v1;
 import "google/protobuf/timestamp.proto";
 
 service WorktreeService {
-  // Repository a folder is in
+  // Returns the git repository root containing a directory.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Worktrees of a folder's repository as git lists them
+  // Lists git worktrees for a directory's repository in git output format.
   rpc List(ListRequest) returns (ListResponse);
-  // Every tree under .worktrees with its verdict, the trees registered elsewhere, the local branches and the archives
+  // Audits managed .worktrees directories, external worktrees, local branches, and worktree archives.
   rpc Audit(AuditRequest) returns (AuditResponse);
-  // Reclaims the trees and branches holding no work, or says what it would
+  // Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode.
   rpc Prune(PruneRequest) returns (PruneResponse);
-  // Makes an archived tree again
+  // Recreates a git worktree from an archived snapshot.
   rpc Restore(RestoreRequest) returns (RestoreResponse);
-  // Makes an isolated tree on a branch of its own
+  // Creates an isolated git worktree on a dedicated branch.
   rpc Create(CreateRequest) returns (CreateResponse);
-  // Moves a session into a tree, its commands and files from then on there
+  // Switches an active session into a worktree so subsequent commands and file operations execute there.
   rpc Enter(EnterRequest) returns (EnterResponse);
-  // How a tree stands as its session is done: dirty, unpushed or neither, and whether another process works in it
+  // Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process is active in it.
   rpc State(StateRequest) returns (StateResponse);
-  // Carries out what the user chose for a tree they are done with, or removes it when nothing of it would be lost
+  // Executes the user's chosen disposition for a finished worktree, or removes it automatically if clean.
   rpc Settle(SettleRequest) returns (SettleResponse);
-  // Makes again the removed tree a session worked in
+  // Recreates a previously removed worktree associated with a resumed session.
   rpc Recreate(RecreateRequest) returns (RecreateResponse);
 }
 
@@ -38,7 +38,7 @@ message StatusRequest {
 }
 
 message StatusResponse {
-  // Repository the folder is in, empty outside one
+  // Repository root path, or empty if directory is outside a git repository.
   string repo = 1;
 }
 
@@ -92,11 +92,11 @@ message Archive {
 }
 
 message AuditRequest {
-  // Repository, or a folder in one
+  // Git repository root or subdirectory inside it.
   string directory = 1;
-  // Reapable trees younger than this many days are kept
+  // Minimum age in days before prunable worktrees are flagged for removal.
   optional double older_than = 2;
-  // Profile whose worktree settings and records the audit reads, the one in use when empty
+  // Target profile for worktree settings and records; defaults to the active profile when empty.
   string profile = 3;
 }
 
@@ -126,32 +126,32 @@ message Decision {
 message PruneRequest {
   string directory = 1;
   bool dry_run = 2;
-  // Only trees idle for at least this many days are reaped
+  // Minimum idle age in days required before pruning a worktree.
   optional double older_than = 3;
   bool trees_only = 4;
   bool branches_only = 5;
-  // The automatic sweep and the registrations of missing trees first, as the command line runs it. The attended reclaim alone when false
+  // If true, runs automatic sweep and missing-tree registration cleanup first (CLI behavior); if false, runs attended pruning only.
   bool sweep = 6;
-  // Tree never reclaimed, the one the session works in
+  // Worktree path to exclude from pruning (typically the active session's worktree).
   string keep = 7;
-  // Profile whose worktree settings and records the prune follows, the one in use when empty
+  // Target profile for worktree settings and records; defaults to the active profile when empty.
   string profile = 8;
 }
 
 message PruneResponse {
   string repo = 1;
-  // What the sweep planned for every tree, and what it did
+  // Planned sweep decisions and executed actions.
   repeated Decision sweep = 2;
   repeated string actions = 3;
-  // Trees kept for the work they hold
+  // Worktrees preserved because they contain unmerged or dirty work.
   repeated TreeRecord preserved = 4;
 }
 
 message RestoreRequest {
   string directory = 1;
-  // Archive, or tree, by name
+  // Archive or worktree name to restore.
   string name = 2;
-  // Folder to restore into in place of the tree's own
+  // Destination directory override; defaults to the original worktree path when empty.
   string path = 3;
 }
 
@@ -162,35 +162,35 @@ message RestoreResponse {
   string head = 4;
   string ref = 5;
   repeated Skipped skipped = 6;
-  // Why the archive could not be restored, the tree kept as it is
+  // Restoration error message if restoration failed (original worktree remains untouched).
   string error = 7;
 }
 
 message CreateRequest {
   string directory = 1;
-  // Name of the tree, a generated one when empty
+  // Worktree name, or empty to generate one automatically.
   string name = 2;
-  // Process the tree is locked for
+  // PID locking the newly created worktree.
   int64 pid = 3;
-  // The tree is a launch's own: stale trees are pruned first, and it is recorded so a resume makes it again
+  // If true, marks this as a launch worktree: prunes stale worktrees first and records it for session resume recreation.
   bool launch = 4;
-  // Profile whose worktree settings make the tree and whose records keep it, the one in use when empty
+  // Target profile for worktree settings and records; defaults to the active profile when empty.
   string profile = 5;
 }
 
 message CreateResponse {
-  // Repository of the folder, empty outside one
+  // Repository root path, or empty if outside a git repository.
   string repo = 1;
-  // Tree made, none when that failed
+  // Created worktree, or unset if creation failed.
   Tree tree = 2;
-  // What happened, line by line
+  // Line-by-line status output.
   repeated string lines = 3;
 }
 
 message EnterRequest {
   string session_id = 1;
   Tree tree = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
   string profile = 3;
 }
 
@@ -200,42 +200,42 @@ message EnterResponse {
 
 message StateRequest {
   Tree tree = 1;
-  // Process that doesn't count as working in the tree
+  // PID to ignore when checking whether another process is using the worktree.
   int64 pid = 2;
 }
 
 message StateResponse {
-  // dirty, unpushed, or empty for a tree clean and pushed or gone
+  // Worktree state: dirty, unpushed, or empty if clean/pushed or missing.
   string state = 1;
-  // Another process still works in the tree
+  // True if another process is actively using the worktree.
   bool in_use = 2;
 }
 
 message SettleRequest {
   Tree tree = 1;
-  // keep, archive or discard, empty for none asked
+  // Disposition choice: keep, archive, or discard (empty if unprompted).
   string choice = 2;
-  // The tree is a launch's own: kept for the session that worked in it when anything still needs it
+  // If true, preserves launch worktree associations for the session if needed.
   bool launch = 3;
-  // Process that doesn't count as working in the tree
+  // PID to ignore when checking whether another process is using the worktree.
   int64 pid = 4;
-  // Profile whose worktree settings and records the tree is settled by, the one in use when empty
+  // Target profile for worktree settings and records; defaults to the active profile when empty.
   string profile = 5;
 }
 
 message SettleResponse {
   repeated string lines = 1;
-  // The tree is gone
+  // True if the worktree was removed.
   bool gone = 2;
 }
 
 message RecreateRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
   string profile = 2;
 }
 
 message RecreateResponse {
-  // Tree made again, empty when there was none to make
+  // Recreated worktree path, or empty if no worktree needed recreation.
   string path = 1;
 }

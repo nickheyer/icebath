@@ -13,17 +13,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Pieces speaks text that a service refused for being over its limit. The text is split under the limit, each piece is spoken into its own
-// file, and ffmpeg joins the audio into the path.
+// Pieces splits text that exceeds the server character limit, synthesizes each chunk, and concatenates the audio with ffmpeg.
 func Pieces(ctx context.Context, job *speech.Job, text, path string, most int, speak func(ctx context.Context, text, path string) error) error {
 	parts := speech.Split(text, most)
 	if len(parts) < 2 {
-		return fmt.Errorf("the service refused %d characters of text with a limit of %d characters", len([]rune(text)), most)
+		return fmt.Errorf("text length %d exceeds the %d-character limit", len([]rune(text)), most)
 	}
 	ffmpeg := job.FFmpeg(ctx)
 	if ffmpeg == "" {
-		return speech.Misconfigured(fmt.Sprintf("The text is over the %d character limit for one request, and joining its pieces needs ffmpeg, "+
-			"which is not installed.", most))
+		return speech.Misconfigured(fmt.Sprintf("Text exceeds the %d-character request limit, and ffmpeg is required to join chunks.", most))
 	}
 	work, err := os.MkdirTemp(job.Scratch(), "icebath-tts-pieces-")
 	if err != nil {
@@ -53,10 +51,10 @@ func Pieces(ctx context.Context, job *speech.Job, text, path string, most int, s
 	}
 	captured, err := speech.Run(ctx, append(argv, joined), 120*time.Second, job.Environ(nil))
 	if err != nil {
-		return fmt.Errorf("the spoken pieces could not be joined: %s", strs.Head(speech.Detail(captured, err), 500))
+		return fmt.Errorf("failed to join audio chunks: %s", strs.Head(speech.Detail(captured, err), 500))
 	}
 	if info, err := os.Stat(joined); err != nil || info.Size() == 0 {
-		return errors.New("joining the spoken pieces did not produce any audio")
+		return errors.New("concatenating audio chunks produced no output")
 	}
 	data, err := os.ReadFile(joined)
 	if err != nil {

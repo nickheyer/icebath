@@ -32,75 +32,75 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Board every folder of boards has, which can't be removed
+// Default is the built-in board slug that cannot be removed.
 const Default = "default"
 
-// Home returns the absolute folder the boards of this computer are kept in.
+// Home returns the root directory for local boards.
 func Home(cfg *config.Config) string {
 	return cfg.GetPath(kanbanconfig.Folder)
 }
 
-// What a board is, as its board.json keeps it
+// Board represents board metadata persisted in board.json.
 type Board struct {
 	Slug        string `json:"slug"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Icon        string `json:"icon"`
 	Color       string `json:"color"`
-	// Repository a worktree task with no folder of its own is made in
+	// Default git repository path for worktree tasks without an explicit path.
 	Workdir string `json:"default_workdir,omitempty"`
-	// Project the board's new tasks are linked to, by its id, empty for none
+	// Default project ID linked to new tasks, or empty.
 	Project  string `json:"project_id,omitempty"`
 	Created  int64  `json:"created_at"`
 	Archived bool   `json:"archived"`
-	// Writable lists the folders its workers change without asking when a task names none.
+	// Default writable directories granted to task workers when unspecified.
 	Writable []string `json:"writable,omitempty"`
 }
 
-// Fields of a board to set, nil keeping what it holds
+// BoardSpec specifies fields to update on a board; nil fields are left unchanged.
 type BoardSpec struct {
 	Name, Description, Icon, Color, Workdir *string
-	// Project by its id, slug or name; empty, none or - for none
+	// Project ID, slug, or name; empty, "none", or "-" clears the binding.
 	Project *string
-	// Writable replaces the board's default Writable folders.
+	// Replaces the board's default writable folders.
 	Writable *[]string
 }
 
-// The boards of this computer: their folders, their open stores, and the hosts the board works through
+// Boards manages local kanban board directories, open SQLite stores, and shared runtime services.
 type Boards struct {
-	// Settings every profile shares, which hold those of the boards
+	// Shared configuration across all profiles.
 	config *config.Config
 	points *hooks.Hooks
 	host   *runner.Runner
 	trees  *worktrees.Worktrees
-	// Projects tasks and boards are linked to
+	// Project registry for board and task associations.
 	projects *projects.Projects
-	// Folder of the boards, read from the settings the first time it is needed, once they are read, as it can't change while icebath runs
+	// Root boards directory, resolved once since it stays fixed for the process lifetime.
 	once sync.Once
 	home string
-	// Held while a board is made, changed, removed, imported or repaired and a store opened or closed, and over the fields below
+	// Guards board mutations, store open/close, and store/error state below.
 	mu sync.Mutex
-	// Stores opened so far, by slug
+	// Open board stores keyed by slug.
 	stores map[string]*Store
-	// Every store was closed as icebath stops, and none opens again
+	// Set on shutdown to reject further Open calls.
 	closed bool
-	// Files whose journal could not be a write-ahead log, warned of once
+	// Database paths already warned for falling back from WAL mode.
 	warned map[string]bool
-	// Damaged files an open refused, by path, refused again with no check while they stay as they were
+	// Corrupt database files keyed by path to skip re-checking while unchanged.
 	refused map[string]damaged
-	// Held over what was read of the files below and nothing else, so a read never waits on a change of the boards
+	// Guards cached board.json metadata and profile listings independently of mu.
 	files sync.Mutex
-	// Each board.json as last read, by path
+	// Cached board.json reads keyed by file path.
 	boardFiles map[string]readFile
-	// Profiles of this computer as last listed, and the folder of profiles as it was then
+	// Cached local profile names and their directory version stamp.
 	profiles     []string
 	profilesSeen stamp
-	// born closes when a board store opens, and is then replaced.
+	// Closed and replaced whenever a board store opens.
 	born chan struct{}
-	// watchOnce adds watchedFolders to the runner's watch, and awaiting counts the services in Await.
+	// Registers watchedFolders once and tracks active Await callers.
 	watchOnce sync.Once
 	awaiting  atomic.Int32
-	// stirred closes when a store here commits a write, and is then replaced. stirMu alone guards it, because a write may run under mu.
+	// Closed and replaced on store write commits; guarded separately because writes may hold mu.
 	stirMu  sync.Mutex
 	stirred chan struct{}
 }
@@ -154,7 +154,7 @@ func (b *Boards) Await(ctx context.Context) bool {
 	b.awaiting.Add(1)
 	defer b.awaiting.Add(-1)
 	for {
-		// Both channels are taken before the look, so a board made between the two still wakes the wait
+		// Snapshot channels before checking Any so concurrent creation still wakes Await.
 		born, shifted := b.Born(), b.host.Shifted()
 		if b.Any() {
 			return true
@@ -199,33 +199,33 @@ func (b *Boards) Any() bool {
 }
 
 var (
-	ErrNoBoard = errors.New("There is no such board. /kanban boards lists the boards.")
-	ErrNoTask  = errors.New("There is no such task on the board. /kanban list shows its tasks.")
+	ErrNoBoard = errors.New("Board not found. Run /kanban boards to list boards.")
+	ErrNoTask  = errors.New("Task not found. Run /kanban list to view tasks.")
 )
 
-// What a slug may be: lower case letters, digits, dashes and underscores, up to 64, starting with a letter or a digit
+// Valid board slug: 1-64 lowercase alphanumeric characters, dashes, or underscores, starting with alphanumeric.
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Slug of a board as typed, made lower case and checked: an error the user reads when it can't be one
+// Slug normalizes and validates a board slug.
 func Slug(text string) (string, error) {
 	slug := strings.ToLower(strings.TrimSpace(text))
 	switch {
 	case slug == "":
-		return "", errors.New("Give the board's slug. /kanban boards lists the boards.")
+		return "", errors.New("Board slug is required. Run /kanban boards to list boards.")
 	case !slugPattern.MatchString(slug):
-		return "", fmt.Errorf("%s is not a valid board slug. A slug has up to 64 lower case letters, digits, dashes and underscores, "+
-			"and starts with a letter or a digit.", strconv.Quote(strings.TrimSpace(text)))
+		return "", fmt.Errorf("%s is not a valid board slug. Use 1-64 lowercase letters, digits, dashes, or underscores, "+
+			"starting with a letter or digit.", strconv.Quote(strings.TrimSpace(text)))
 	}
 	return slug, nil
 }
 
-// Folder of the boards
+// root returns the cached boards home directory.
 func (b *Boards) root() string {
 	b.once.Do(func() { b.home = Home(b.config) })
 	return b.home
 }
 
-// Slug as typed, checked, or the board in use for none
+// pick validates slug or falls back to the active default board when empty.
 func (b *Boards) pick(slug string) (string, error) {
 	if strings.TrimSpace(slug) == "" {
 		return b.Current(), nil
@@ -233,7 +233,7 @@ func (b *Boards) pick(slug string) (string, error) {
 	return Slug(slug)
 }
 
-// Name of a board whose board.json names none: the words of its slug, each with a capital
+// named derives a title-cased display name from a board slug.
 func named(slug string) string {
 	var words []string
 	for _, word := range strings.FieldsFunc(slug, func(r rune) bool { return r == '-' || r == '_' }) {
@@ -245,12 +245,12 @@ func named(slug string) string {
 	return strings.Join(words, " ")
 }
 
-// Text of a file without the byte order mark some editors put at its start
+// unmarked strips a leading UTF-8 BOM from data.
 func unmarked(data []byte) string {
 	return strings.TrimPrefix(string(data), string(rune(0xfeff)))
 }
 
-// Board a board.json holds, its name the slug's words where it names none
+// readBoard parses a board.json file, deriving Name from Slug if omitted.
 func readBoard(path string) (Board, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -264,27 +264,26 @@ func readBoard(path string) (Board, error) {
 	return board, nil
 }
 
-// What tells whether a file or a folder changed since it was read: its version just before it was read (fsx.Settled), kept only from one
-// settled then, as one changed a moment ago may change again without its version moving
+// stamp records a settled filesystem version for cache invalidation.
 type stamp struct {
 	version string
 }
 
-// Whether the one at the path is the one read and unchanged since: the version taken now, settled, is the one kept
+// same reports whether the settled version matches the cached stamp.
 func (s stamp) same(version string, settled bool) bool {
 	return settled && s.version != "" && s.version == version
 }
 
-// Most board.json files kept as read at once, past which they are all let go
+// Maximum cached board.json entries before clearing the cache.
 const keptBoards = 256
 
-// A board.json as read, kept while it stays as it was
+// readFile pairs a cached Board with its filesystem version stamp.
 type readFile struct {
 	stamp stamp
 	board Board
 }
 
-// Board a board.json holds as readBoard reads it, read again only once the file changed
+// boardFile returns cached board.json metadata, reloading only when the file changes.
 func (b *Boards) boardFile(path string) (Board, error) {
 	version, settled := fsx.Settled(path)
 	b.files.Lock()
@@ -310,15 +309,14 @@ func (b *Boards) boardFile(path string) (Board, error) {
 	return board, nil
 }
 
-// Lets go of what was read of the board.json at the path, as it is written
+// forgetFile invalidates the cached board.json entry at path.
 func (b *Boards) forgetFile(path string) {
 	b.files.Lock()
 	defer b.files.Unlock()
 	delete(b.boardFiles, path)
 }
 
-// What board.json of the slug holds, the slug's words as its name where a file of it does not read. false when the board is not there,
-// the default board always being there
+// meta loads board metadata for slug, always synthesizing Default if missing on disk.
 func (b *Boards) meta(slug string) (Board, bool) {
 	path := filepath.Join(b.Folder(slug), "board.json")
 	board, err := b.boardFile(path)
@@ -330,23 +328,23 @@ func (b *Boards) meta(slug string) (Board, bool) {
 	case errors.Is(err, fs.ErrNotExist):
 		return Board{Slug: slug, Name: named(slug)}, slug == Default
 	}
-	log.Debug().Str("board", slug).Str("path", path).Err(err).Msg("A board's board.json is unreadable, so the board is shown by its slug")
+	log.Debug().Str("board", slug).Str("path", path).Err(err).Msg("Failed to read board.json; falling back to slug display name")
 	return Board{Slug: slug, Name: named(slug)}, true
 }
 
-// Whether the board of the slug is there and not archived
+// live reports whether slug exists and is not archived.
 func (b *Boards) live(slug string) bool {
 	board, ok := b.meta(slug)
 	return ok && !board.Archived
 }
 
-// Made reports whether the board's folder holds its board file or its database.
+// Made reports whether the board directory contains board.json or kanban.db.
 func (b *Boards) Made(slug string) bool {
 	folder := b.Folder(slug)
 	return fsx.Exists(filepath.Join(folder, "board.json")) || fsx.Exists(filepath.Join(folder, "kanban.db"))
 }
 
-// Writes board.json of the board, its time of making set the first time
+// save writes board.json atomically and sets Created if unset.
 func (b *Boards) save(board *Board) error {
 	if board.Created == 0 {
 		board.Created = time.Now().Unix()
@@ -360,7 +358,7 @@ func (b *Boards) save(board *Board) error {
 	return fsx.Replace(path, append(data, '\n'), 0o600)
 }
 
-// Folder a board's worktrees are made in as typed: a whole path to a folder of this computer, empty for none
+// workdirOf validates and normalizes a board's default repository path.
 func workdirOf(text string) (string, error) {
 	path := strings.TrimSpace(text)
 	if path == "" {
@@ -369,15 +367,15 @@ func workdirOf(text string) (string, error) {
 	path = filepath.Clean(fsx.ExpandHome(path))
 	switch {
 	case !filepath.IsAbs(path):
-		return "", fmt.Errorf("A board's worktree repository must be an absolute path such as ~/code/project, and %s is not.",
+		return "", fmt.Errorf("Board worktree repository must be an absolute path such as ~/code/project, got %s.",
 			strings.TrimSpace(text))
 	case !fsx.IsDir(path):
-		return "", fmt.Errorf("There is no folder %s on this computer.", path)
+		return "", fmt.Errorf("Directory %s does not exist.", path)
 	}
 	return path, nil
 }
 
-// Sets on the board the fields the spec sets, the workdir checked first
+// apply validates and copies non-nil fields from spec onto board.
 func (spec BoardSpec) apply(board *Board) error {
 	if spec.Workdir != nil {
 		workdir, err := workdirOf(*spec.Workdir)
@@ -407,7 +405,7 @@ func (spec BoardSpec) apply(board *Board) error {
 	return nil
 }
 
-// Boards, the default first, then by name. Archived ones too when asked
+// List returns all boards (Default first, then sorted by name), optionally including archived boards.
 func (b *Boards) List(archived bool) ([]Board, error) {
 	first, _ := b.meta(Default)
 	entries, err := os.ReadDir(filepath.Join(b.root(), "boards"))
@@ -432,7 +430,7 @@ func (b *Boards) List(archived bool) ([]Board, error) {
 	return append([]Board{first}, rest...), nil
 }
 
-// Board of the slug, the board in use for none. ErrNoBoard when there is none
+// Board returns metadata for slug (or the active board if empty), or ErrNoBoard if missing.
 func (b *Boards) Board(slug string) (Board, error) {
 	slug, err := b.pick(slug)
 	if err != nil {
@@ -445,7 +443,7 @@ func (b *Boards) Board(slug string) (Board, error) {
 	return board, nil
 }
 
-// Makes the board, or brings back one archived under the slug. The board, and whether it was made now
+// Create creates a new board or restores an archived board with the same slug, returning whether it was newly created.
 func (b *Boards) Create(slug string, spec BoardSpec) (Board, bool, error) {
 	slug, err := Slug(slug)
 	if err != nil {
@@ -458,7 +456,7 @@ func (b *Boards) Create(slug string, spec BoardSpec) (Board, bool, error) {
 	if err := spec.apply(&board); err != nil {
 		return Board{}, false, err
 	}
-	// The project is found before an archived board comes back, so a project that can't be bound leaves the board as it was
+	// Validate project binding before unarchiving so a bad project leaves the archived board untouched.
 	project := ""
 	if spec.Project != nil {
 		if project, err = b.projectOf(*spec.Project); err != nil {
@@ -482,8 +480,7 @@ func (b *Boards) Create(slug string, spec BoardSpec) (Board, bool, error) {
 	if _, err := b.opened(slug); err != nil {
 		return Board{}, false, err
 	}
-	// The project asked is read again after the write, and so is the one a board brought back from its archive is bound to, which was
-	// archived or deleted while the board was, as archiving a project lets go only of the boards that are not archived
+	// Re-verify project binding after save to catch concurrent archival or deletion.
 	if spec.Project != nil || restored {
 		if err := b.unbound(&board, was, spec.Project != nil); err != nil {
 			return Board{}, false, err
@@ -492,7 +489,7 @@ func (b *Boards) Create(slug string, spec BoardSpec) (Board, bool, error) {
 	return board, !exists, nil
 }
 
-// Folders the board of the slug was archived to, the newest first, each holding the board.json of that slug
+// archives returns archived directory paths for slug sorted newest first.
 func (b *Boards) archives(slug string) []string {
 	folder := filepath.Join(b.root(), "boards", "_archived")
 	entries, err := os.ReadDir(folder)
@@ -516,7 +513,7 @@ func (b *Boards) archives(slug string) []string {
 		}
 		n, _ := strconv.ParseInt(count, 10, 64)
 		path := filepath.Join(folder, entry.Name())
-		// The slug of another board may start with this one's and a dash, so the board.json inside says whose it is
+		// Confirm exact slug ownership via board.json because another slug may share a prefix.
 		if held, err := readBoard(filepath.Join(path, "board.json")); err == nil && held.Slug == slug {
 			found = append(found, archived{path: path, at: at, count: n})
 		}
@@ -529,9 +526,7 @@ func (b *Boards) archives(slug string) []string {
 	return out
 }
 
-// Brings back the newest folder the board of the slug was archived to in place of its tombstone, the fields of the spec set over what it
-// held. The tombstone with the fields of the spec when no archived folder of it is left. The tombstone is left as it was when the folder
-// can't come back. Called holding the lock of the boards
+// restore moves the newest archived directory back into place over its tombstone; caller must hold b.mu.
 func (b *Boards) restore(slug string, tomb Board, spec BoardSpec) (Board, error) {
 	archives := b.archives(slug)
 	board := tomb
@@ -545,7 +540,7 @@ func (b *Boards) restore(slug string, tomb Board, spec BoardSpec) (Board, error)
 	putBack := func() {
 		if err := b.save(&tomb); err != nil {
 			log.Warn().Str("board", slug).Err(err).
-				Msg("An archived board's record could not be restored after the board failed to unarchive")
+				Msg("Failed to restore board tombstone after unarchive failure")
 		}
 	}
 	if err := os.Remove(filepath.Join(folder, "board.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -553,8 +548,8 @@ func (b *Boards) restore(slug string, tomb Board, spec BoardSpec) (Board, error)
 	}
 	if err := os.Remove(folder); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		putBack()
-		return Board{}, fmt.Errorf("The folder %s contains more than the archived board's record, so the board was not restored. "+
-			"Move its other contents elsewhere, then restore the board with /kanban boards create %s.", folder, slug)
+		return Board{}, fmt.Errorf("Directory %s contains extra files besides board.json, so the board was not restored. "+
+			"Move the extra files elsewhere and run /kanban boards create %s.", folder, slug)
 	}
 	if err := os.Rename(archives[0], folder); err != nil {
 		putBack()
@@ -564,11 +559,11 @@ func (b *Boards) restore(slug string, tomb Board, spec BoardSpec) (Board, error)
 	if err := spec.apply(&board); err != nil {
 		return Board{}, err
 	}
-	log.Info().Str("board", slug).Str("from", archives[0]).Msg("Brought an archived board back")
+	log.Info().Str("board", slug).Str("from", archives[0]).Msg("Restored archived board")
 	return board, nil
 }
 
-// Changes the fields of the board the spec sets
+// Change updates an active board's metadata fields.
 func (b *Boards) Change(slug string, spec BoardSpec) (Board, error) {
 	slug, err := b.pick(slug)
 	if err != nil {
@@ -600,14 +595,14 @@ func (b *Boards) Change(slug string, spec BoardSpec) (Board, error) {
 	return board, nil
 }
 
-// Archives the board to a folder of its own under boards/_archived, or deletes it for good: the folder it moved to, empty for a delete
+// Remove archives a board under boards/_archived or permanently deletes it.
 func (b *Boards) Remove(slug string, archive bool) (string, error) {
 	slug, err := Slug(slug)
 	if err != nil {
 		return "", err
 	}
 	if slug == Default {
-		return "", errors.New("The default board can't be removed.")
+		return "", errors.New("The default board cannot be removed.")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -616,7 +611,7 @@ func (b *Boards) Remove(slug string, archive bool) (string, error) {
 	case !ok:
 		return "", ErrNoBoard
 	case board.Archived && archive:
-		return "", fmt.Errorf("The board %s is archived already. /kanban boards remove %s --delete deletes it for good.", slug, slug)
+		return "", fmt.Errorf("Board %s is already archived. Run /kanban boards remove %s --delete to delete it permanently.", slug, slug)
 	}
 	if !board.Archived {
 		if err := b.idle(slug); err != nil {
@@ -633,7 +628,7 @@ func (b *Boards) Remove(slug string, archive bool) (string, error) {
 		if err := os.RemoveAll(folder); err != nil {
 			return "", err
 		}
-		// A board deleted for good takes the folders it was archived to with it
+		// Permanent deletion also removes any previously archived snapshots.
 		for _, path := range b.archives(slug) {
 			if err := os.RemoveAll(path); err != nil {
 				return "", err
@@ -660,12 +655,11 @@ func (b *Boards) Remove(slug string, archive bool) (string, error) {
 	return target, nil
 }
 
-// Closes the store of a board about to go, refused while a worker of this icebath or another runs one of its tasks. Called holding the
-// lock of the boards
+// idle closes the board store if no live worker is running a task on it; caller must hold b.mu.
 func (b *Boards) idle(slug string) error {
 	s, err := b.opened(slug)
 	if err != nil {
-		// A file that can't be opened runs no task
+		// Unreadable databases have no active tasks.
 		return nil
 	}
 	held, err := s.Held(context.Background())
@@ -674,15 +668,15 @@ func (b *Boards) idle(slug string) error {
 	}
 	for _, task := range held {
 		if s.Alive(task.ID) {
-			return fmt.Errorf("A worker is running the task %s on the board %s. Wait for it to finish, or stop it with /kanban --board %s "+
-				"reclaim %s, then remove the board.", task.ID, slug, slug, task.ID)
+			return fmt.Errorf("Task %s on board %s has an active worker. Wait for it to finish or run /kanban --board %s "+
+				"reclaim %s before removing the board.", task.ID, slug, slug, task.ID)
 		}
 	}
 	delete(b.stores, slug)
 	return s.close()
 }
 
-// Slug of the board in use, the default when none is set or the one set is gone or archived
+// Current returns the active default board slug, falling back to Default if unset or unavailable.
 func (b *Boards) Current() string {
 	data, err := os.ReadFile(filepath.Join(b.root(), "current"))
 	if err != nil {
@@ -695,7 +689,7 @@ func (b *Boards) Current() string {
 	return slug
 }
 
-// Makes the board the one in use
+// Use sets slug as the active default board.
 func (b *Boards) Use(slug string) error {
 	slug, err := Slug(slug)
 	if err != nil {
@@ -707,7 +701,7 @@ func (b *Boards) Use(slug string) error {
 	return fsx.Write(filepath.Join(b.root(), "current"), []byte(slug+"\n"), 0o600)
 }
 
-// Store of the board, the board in use for no slug, opened the first time. ErrNoBoard for a board that is not there or is archived
+// Open returns the Store for slug (or the current board if empty), opening it if needed.
 func (b *Boards) Open(slug string) (*Store, error) {
 	slug, err := b.pick(slug)
 	if err != nil {
@@ -718,11 +712,10 @@ func (b *Boards) Open(slug string) (*Store, error) {
 	return b.opened(slug)
 }
 
-// Store of a board that is there and not archived, opened the first time. One another icebath archived meanwhile is closed, and one whose
-// file another program replaced or removed opens the file now there. Called holding the lock of the boards
+// opened returns or opens the Store for an active board, reloading if replaced on disk; caller must hold b.mu.
 func (b *Boards) opened(slug string) (*Store, error) {
 	if b.closed {
-		return nil, errors.New("The boards are closed because icebath is stopping.")
+		return nil, errors.New("Boards are closed during shutdown.")
 	}
 	board, ok := b.meta(slug)
 	s, open := b.stores[slug]
@@ -756,7 +749,7 @@ func (b *Boards) opened(slug string) (*Store, error) {
 	return s, nil
 }
 
-// Folder of the board
+// Folder returns the directory path for board slug (or the current board if empty).
 func (b *Boards) Folder(slug string) string {
 	if slug == "" {
 		slug = b.Current()
@@ -764,18 +757,17 @@ func (b *Boards) Folder(slug string) string {
 	return filepath.Join(b.root(), "boards", slug)
 }
 
-// Runs the hooks of the event under the settings of the profile, the shared settings when it is no profile of this computer, the task
-// the event is about on the context
+// Fire dispatches a board hook event using the profile's configuration with the task ID in context.
 func (b *Boards) Fire(ctx context.Context, profile, task string, event hooks.Event) {
 	b.points.Fire(hooks.WithBoardTask(ctx, task), b.Settings(profile), event)
 }
 
-// Whether the profile is one of this computer, the default always
+// known reports whether name is a configured local profile (or Default).
 func (b *Boards) known(name string) bool {
 	return name == profile.Default || b.config.Exists(name)
 }
 
-// Settings of the profile, the shared settings for none or one that is not there
+// Settings returns the Config for profile, or the shared Config if empty or unknown.
 func (b *Boards) Settings(profile string) *config.Config {
 	if profile == "" || !b.known(profile) {
 		return b.config
@@ -783,13 +775,12 @@ func (b *Boards) Settings(profile string) *config.Config {
 	return b.config.In(profile)
 }
 
-// Host runs go through
+// Host returns the runner used to execute board tasks and commands.
 func (b *Boards) Host() *runner.Runner {
 	return b.host
 }
 
-// Running tasks of every board by profile, and in all. A board that can't be opened or read is left out, so one damaged or busy board
-// does not hold back the count of the others
+// Running counts running tasks per profile and in total across all active boards, skipping unreadable boards.
 func (b *Boards) Running(ctx context.Context) (map[string]int, int, error) {
 	boards, err := b.List(false)
 	if err != nil {
@@ -799,10 +790,10 @@ func (b *Boards) Running(ctx context.Context) (map[string]int, int, error) {
 	for _, board := range boards {
 		s, err := b.Open(board.Slug)
 		if err != nil {
-			log.Debug().Str("board", board.Slug).Err(err).Msg("A board was left out of the running task count because it can't be opened")
+			log.Debug().Str("board", board.Slug).Err(err).Msg("Skipped board in running task count: failed to open")
 			continue
 		}
-		// The board's counts are added only once its read went through whole
+		// Accumulate counts into the totals only after the board query succeeds.
 		each, sum := map[string]int{}, 0
 		err = s.read(ctx, func(q sqlitex.Querier) error {
 			clear(each)
@@ -824,7 +815,7 @@ func (b *Boards) Running(ctx context.Context) (map[string]int, int, error) {
 			return rows.Err()
 		})
 		if err != nil {
-			log.Warn().Str("board", board.Slug).Err(err).Msg("A board was left out of the running task count because it can't be read")
+			log.Warn().Str("board", board.Slug).Err(err).Msg("Skipped board in running task count: query failed")
 			continue
 		}
 		for assignee, n := range each {
@@ -835,18 +826,17 @@ func (b *Boards) Running(ctx context.Context) (map[string]int, int, error) {
 	return counts, total, nil
 }
 
-// Profiles of this computer, the default first
+// Profiles returns local profile names with Default first.
 func (b *Boards) Profiles() []string {
 	names, err := b.profileNames()
 	if err != nil {
-		log.Warn().Err(err).Msg("This computer's profiles could not be listed for the board")
+		log.Warn().Err(err).Msg("Failed to list local profiles for board")
 		return []string{profile.Default}
 	}
 	return names
 }
 
-// Profiles of this computer as profile.Names lists them, listed again only once their folder changed: a profile made, removed or renamed
-// adds or takes away an entry of the folder, which moves the folder's version. Listed on each call while it changed a moment ago
+// profileNames returns cached profile names, refreshing when the profile directory changes.
 func (b *Boards) profileNames() ([]string, error) {
 	version, settled := fsx.Settled(filepath.Dir(b.config.ProfileDir(profile.Default)))
 	b.files.Lock()
@@ -865,7 +855,7 @@ func (b *Boards) profileNames() ([]string, error) {
 	return names, nil
 }
 
-// Closes every store. Open fails after it
+// Close closes all open board stores and rejects subsequent Open calls.
 func (b *Boards) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

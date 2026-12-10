@@ -14,19 +14,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Toolset the tools belong to
+// Toolset name for Yuanbao tools.
 const toolset = "yuanbao"
 
-// How the model writes a name that calls a member
+// Required mention formatting hint returned to the model.
 const mentionHint = "To @mention a user, you MUST use the format: space + @ + nickname + space (e.g. \" @Alice \")."
 
-// How many stickers a search gives unless it says, and at most
+// Default and maximum limits for sticker search results.
 const (
 	searchDefault = 10
 	searchMost    = 50
 )
 
-// What the id of a group's chat starts with, and what the model may write before the id of a chat with one person
+// Chat ID prefixes recognized by Yuanbao tools.
 const (
 	groupPrefix  = "group:"
 	directPrefix = "direct:"
@@ -34,7 +34,7 @@ const (
 
 const groupCodeAbout = "The unique group identifier (group_code)."
 
-// What the tools ask of the host of the chat apps
+// host exposes gateway operations required by Yuanbao tools.
 type host interface {
 	Connection(profile, name string) (gateway.Connection, error)
 	Where(profile, session string) (string, gateway.Chat, bool)
@@ -43,7 +43,7 @@ type host interface {
 }
 
 type registrant struct {
-	// The host of the chat apps, nil while there is none
+	// Returns the gateway host, or nil if unavailable.
 	host func() host
 }
 
@@ -56,7 +56,7 @@ func Register(registry *tools.Registry, apps *gateway.Registry) {
 	}})
 }
 
-// A call that failed in a way the model is told of, with what else helps it go on
+// failure carries an error message and optional extra JSON fields for tool error responses.
 type failure struct {
 	said  string
 	extra map[string]any
@@ -66,7 +66,7 @@ func (f *failure) Error() string { return f.said }
 
 func failed(format string, args ...any) error { return &failure{said: fmt.Sprintf(format, args...)} }
 
-// Runs a tool and gives its result as the model reads it: what it found, or that it failed and why
+// run wraps a tool handler and formats success or failure JSON responses for the model.
 func (r registrant) run(do func(ctx context.Context, call *tools.Call) (map[string]any, error)) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
 		result, err := do(ctx, call)
@@ -85,7 +85,7 @@ func (r registrant) run(do func(ctx context.Context, call *tools.Call) (map[stri
 	}
 }
 
-// The profile's connection to Yuanbao
+// connection returns the profile's active Yuanbao gateway connection.
 func (r registrant) connection(call *tools.Call) (gateway.Connection, error) {
 	host := r.host()
 	if host == nil {
@@ -98,7 +98,7 @@ func (r registrant) connection(call *tools.Call) (gateway.Connection, error) {
 	return conn, nil
 }
 
-// The profile's bot on Yuanbao
+// bot returns the profile's active Yuanbao Bot interface.
 func (r registrant) bot(call *tools.Call) (yuanbao.Bot, error) {
 	conn, err := r.connection(call)
 	if err != nil {
@@ -111,7 +111,7 @@ func (r registrant) bot(call *tools.Call) (yuanbao.Bot, error) {
 	return bot, nil
 }
 
-// The chat on Yuanbao the session of the call talks to, empty for a session of another app or of none
+// here returns the Yuanbao chat ID for the calling session, or empty if not in a Yuanbao session.
 func (r registrant) here(call *tools.Call) string {
 	host := r.host()
 	if host == nil {
@@ -124,7 +124,7 @@ func (r registrant) here(call *tools.Call) string {
 	return chat.ID
 }
 
-// The tools are offered in a session of Yuanbao, and in any session while the profile's bot is connected
+// offered enables Yuanbao tools in Yuanbao sessions or any session while the profile's Yuanbao bot is connected.
 func (r registrant) offered(env *tools.Env) bool {
 	host := r.host()
 	if env == nil || env.Config == nil || host == nil {
@@ -137,7 +137,7 @@ func (r registrant) offered(env *tools.Env) bool {
 	return err == nil
 }
 
-// An argument of the call as text
+// text extracts a trimmed string or numeric argument from a tool call.
 func text(call *tools.Call, name string) string {
 	switch value := call.Args[name].(type) {
 	case string:
@@ -153,29 +153,29 @@ func (r registrant) Tools() []tools.Def {
 		do func(ctx context.Context, call *tools.Call) (map[string]any, error)) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Yuanbao", Icon: icon, Subject: subject, Schema: schema,
 			Handler: r.run(do), Check: r.offered, Effect: effect, Unfocused: true,
-			// What a group and its members are called is written by whoever is there, and is read as what they wrote
+			// Group and member names come from untrusted chat metadata.
 			Untrusted: name == "yb_query_group_info" || name == "yb_query_group_members",
-			Lacks:     func(*tools.Env) string { return "It needs Yuanbao connected." }}
+			Lacks:     func(*tools.Env) string { return "Requires an active Yuanbao connection." }}
 	}
 	return []tools.Def{
-		def("yb_query_group_info", "Yuanbao group", "Look up a group of Yuanbao", tools.IconFind, "group_code", tools.ReadOnly,
+		def("yb_query_group_info", "Yuanbao group", "Look up a Yuanbao group", tools.IconFind, "group_code", tools.ReadOnly,
 			tools.Schema("Query a group's name, owner and member count (a group is '派/Pai' in the app).", []string{"group_code"},
 				map[string]any{"group_code": tools.Property("string", groupCodeAbout)}), r.group),
-		def("yb_query_group_members", "Yuanbao members", "List or find the members of a group of Yuanbao", tools.IconFind, "name", tools.ReadOnly,
+		def("yb_query_group_members", "Yuanbao members", "List or find Yuanbao group members", tools.IconFind, "name", tools.ReadOnly,
 			tools.Schema("Query members of a group (called '派/Pai' in the app). Use this tool when you need to @mention someone, find a user "+
 				"by name, list bots (including Yuanbao AI), or list all members. IMPORTANT: You MUST call this tool before @mentioning any "+
 				"user, because you need the exact nickname to construct the @mention format.", []string{"group_code", "action"},
 				map[string]any{
 					"group_code": tools.Property("string", groupCodeAbout),
 					"action": map[string]any{"type": "string", "enum": []string{"find", "list_bots", "list_all"},
-						"description": "find — search a user by name (use when you need to @mention or look up someone); list_bots — list bots " +
-							"and Yuanbao AI assistants; list_all — list all members."},
+						"description": "find: search a user by name (for @mentions or lookup); list_bots: list bots and Yuanbao AI " +
+							"assistants; list_all: list all members."},
 					"name": tools.Property("string", "User name to search (partial match, case-insensitive). Required for 'find'. Use the name "+
 						"the user mentioned in the conversation."),
 					"mention": tools.Property("boolean", "Set to true when you need to @mention/at someone in your reply. The response will "+
 						"include the exact @mention format to use."),
 				}), r.members),
-		def("yb_send_dm", "Yuanbao message", "Write to a member of a group of Yuanbao alone", tools.IconWrite, "name", tools.Mutates,
+		def("yb_send_dm", "Yuanbao message", "Send a direct message to a Yuanbao group member", tools.IconWrite, "name", tools.Mutates,
 			tools.Schema("Send a private message (DM / 私信) to a group member by name, with optional media. It looks the user up in the "+
 				"group member list (or pass user_id if known). Use it when someone asks to privately message a user. Supports text, images, "+
 				"and file attachments.", []string{},
@@ -195,20 +195,20 @@ func (r registrant) Tools() []tools.Def {
 							"is_voice": tools.Property("boolean", "Whether this file is a voice message (default false)."),
 						}}},
 				}), r.direct),
-		def("yb_search_sticker", "Yuanbao stickers", "Search the stickers of Yuanbao", tools.IconSearch, "query", tools.ReadOnly,
+		def("yb_search_sticker", "Yuanbao stickers", "Search Yuanbao stickers", tools.IconSearch, "query", tools.ReadOnly,
 			tools.Schema("Search the built-in Yuanbao sticker (TIM face / 表情包) catalogue by keyword. Returns the top matching candidates "+
 				"with sticker_id, name, and description. Use this BEFORE yb_send_sticker to discover the right sticker_id. Sticker = 贴纸 = "+
-				"TIM face — NOT a message reaction. Prefer sending a sticker over bare Unicode emoji when reacting/expressing emotion.",
+				"TIM face (not a message reaction). Prefer sending a sticker over bare Unicode emoji when reacting/expressing emotion.",
 				[]string{}, map[string]any{
 					"query": tools.Property("string", "Search keyword (Chinese or English, e.g. '666', '比心', 'cool', '吃瓜'). Empty string "+
 						"returns the first N stickers."),
 					"limit": tools.Property("integer", "Max number of candidates to return (default 10, max 50)."),
 				}), r.search),
-		def("yb_send_sticker", "Yuanbao sticker", "Send one of the stickers of Yuanbao", tools.IconWrite, "sticker", tools.Mutates,
+		def("yb_send_sticker", "Yuanbao sticker", "Send a Yuanbao sticker", tools.IconWrite, "sticker", tools.Mutates,
 			tools.Schema("Send a built-in sticker (TIMFaceElem / 贴纸表情) to the current Yuanbao chat. Call yb_search_sticker first if you "+
-				"don't know the sticker_id/name. Sticker = 贴纸 = TIM face — NOT a message reaction. CRITICAL: Whenever the user asks you to "+
+				"don't know the sticker_id/name. Sticker = 贴纸 = TIM face (not a message reaction). CRITICAL: Whenever the user asks you to "+
 				"send a sticker / 贴纸 / 表情包, you MUST use this tool. DO NOT draw a PNG via execute_code / Pillow / matplotlib and then "+
-				"send it as an image — that produces a fake 'sticker' image instead of a real TIM face and is the WRONG path. If no suitable "+
+				"send it as an image instead of a real TIM face. If no suitable "+
 				"sticker_id is known, call yb_search_sticker first. When the recent thread shows users sending stickers, prefer matching "+
 				"that tone by replying with a sticker instead of (or in addition to) text.", []string{}, map[string]any{
 				"sticker": tools.Property("string", "Sticker name (e.g. '六六六', '比心', 'ok') or numeric sticker_id (e.g. '278'). Empty "+
@@ -220,7 +220,7 @@ func (r registrant) Tools() []tools.Def {
 	}
 }
 
-// Name, owner and member count of a group
+// group queries group name, owner, and member count.
 func (r registrant) group(ctx context.Context, call *tools.Call) (map[string]any, error) {
 	code := text(call, "group_code")
 	if code == "" {
@@ -238,12 +238,12 @@ func (r registrant) group(ctx context.Context, call *tools.Call) (map[string]any
 		"owner": map[string]any{"user_id": info.Owner, "nickname": info.OwnedBy}, "note": "The group is called \"派 (Pai)\" in the app."}, nil
 }
 
-// A member as the model is told of them
+// shown formats a Yuanbao member for tool JSON output.
 func shown(one yuanbao.Member) map[string]any {
 	return map[string]any{"user_id": one.ID, "nickname": one.Name, "role": one.Kind}
 }
 
-// Members of a group: all of them, only the bots, or those whose name holds a word
+// members lists all group members, bots only, or members matching a name substring.
 func (r registrant) members(ctx context.Context, call *tools.Call) (map[string]any, error) {
 	code, name := text(call, "group_code"), text(call, "name")
 	if code == "" {
@@ -293,14 +293,14 @@ func (r registrant) members(ctx context.Context, call *tools.Call) (map[string]a
 		if len(matched) > 0 {
 			return listing(fmt.Sprintf("Found %d member(s) matching %q.", len(matched), name), matched), nil
 		}
-		// Nobody is called so, which the model is told with everyone there is
+		// Return all members when no match is found so the model can pick the right person.
 		none := listing(fmt.Sprintf("No match for %q. All members listed below.", name), all)
 		return nil, &failure{said: none["msg"].(string), extra: none}
 	}
 	return listing(fmt.Sprintf("Found %d member(s).", len(all)), all), nil
 }
 
-// The best stickers for a word, the first of them all for none
+// search queries built-in Yuanbao stickers by keyword.
 func (r registrant) search(_ context.Context, call *tools.Call) (map[string]any, error) {
 	query := text(call, "query")
 	limit := searchDefault
@@ -327,7 +327,7 @@ func (r registrant) search(_ context.Context, call *tools.Call) (map[string]any,
 	return map[string]any{"query": query, "count": len(found), "results": results}, nil
 }
 
-// The chat an id the model wrote names: a group, or one person with or without the word for it before their id
+// place parses a direct or group chat ID into a gateway.Chat.
 func place(id string) gateway.Chat {
 	if strings.HasPrefix(id, groupPrefix) {
 		return gateway.Chat{ID: id, Kind: gateway.Group}
@@ -335,7 +335,7 @@ func place(id string) gateway.Chat {
 	return gateway.Chat{ID: strings.TrimPrefix(id, directPrefix), Kind: gateway.Direct}
 }
 
-// Sends a sticker by its name or number, any one for none, to the chat of the session unless another is named
+// sticker sends a built-in Yuanbao sticker to the specified or current chat.
 func (r registrant) sticker(ctx context.Context, call *tools.Call) (map[string]any, error) {
 	target := strs.Filled(text(call, "chat_id"), r.here(call))
 	if target == "" {
@@ -363,7 +363,7 @@ func (r registrant) sticker(ctx context.Context, call *tools.Call) (map[string]a
 		"note": "Sticker delivered to the chat. If you have additional text to say, reply now; otherwise end your turn without generating text."}, nil
 }
 
-// A file as a message names it for the chat: its path within quotes it holds none of, false for a path that holds them all
+// named wraps path in a MEDIA: directive using a quote character not present in path.
 func named(path string) (string, bool) {
 	for _, quote := range []string{`"`, "'", "`"} {
 		if !strings.Contains(path, quote) && !strings.Contains(path, "\n") {
@@ -373,10 +373,9 @@ func named(path string) (string, bool) {
 	return "", false
 }
 
-// Sends a message, with files when the call names some, to one member of a group alone: the one found by name among the group's
-// members, or the one whose id the call gives
+// direct sends a direct message (with optional media) to a group member by name or user_id.
 func (r registrant) direct(ctx context.Context, call *tools.Call) (map[string]any, error) {
-	// The group is the one the call names, otherwise the group of the session's chat
+	// Default to the current session's group if group_code is omitted.
 	code := text(call, "group_code")
 	if here, grouped := strings.CutPrefix(r.here(call), groupPrefix); code == "" && grouped {
 		code = here
@@ -404,7 +403,7 @@ func (r registrant) direct(ctx context.Context, call *tools.Call) (map[string]an
 			}
 			line, ok := named(path)
 			if !ok {
-				return nil, failed("The path %q can't be sent: it holds every kind of quote.", path)
+				return nil, failed("Path %q cannot be sent because it contains all supported quote characters.", path)
 			}
 			lines = append(lines, line)
 		}
@@ -454,12 +453,12 @@ func (r registrant) direct(ctx context.Context, call *tools.Call) (map[string]an
 	}
 	host, profile := r.host(), call.Env.Config.Profile()
 	chat := gateway.Chat{ID: user, Kind: gateway.Direct, Scope: code}
-	// The bot writes on its own only to someone the profile lets write to it
+	// Enforce DM access rules before sending.
 	if !host.Lets(profile, yuanbaoconfig.Name, chat, gateway.Person{ID: user, Name: called}) {
 		return nil, failed("DM access denied for this user")
 	}
 	body := strings.TrimSpace(strings.Join(append([]string{strings.TrimSpace(message)}, lines...), "\n"))
-	// The files are named as the session's commands see them, which the host reads out of a sandbox where they run in one
+	// Pass session-relative MEDIA paths so the host resolves them from any active sandbox.
 	sent, err := host.SayFrom(ctx, profile, yuanbaoconfig.Name, chat, call.SessionID, body)
 	if err != nil {
 		return nil, err

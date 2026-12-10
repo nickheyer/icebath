@@ -16,8 +16,7 @@ func registerUninstall(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns each profile's batch folder when its Folder setting puts it outside the profile folder and the settings folder. Each is
-// removed with its profile's data.
+// Leftovers returns custom batch directories located outside the profile and config directories so they are removed with profile data.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {

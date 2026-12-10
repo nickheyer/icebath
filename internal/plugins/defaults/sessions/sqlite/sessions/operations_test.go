@@ -18,14 +18,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// opsRig is a stream rig whose session this process owns and whose writes run the session family of the receipt stream, each at the next
-// place of the stream, so a refusal leaves its place free for the next write
+// opsRig drives session-family receipt stream operations on a locally owned session, advancing the sequence on each accepted write.
 type opsRig struct {
 	*streamRig
 	next int64
 }
 
-// newOpsRig sets a rig up in the folder
+// newOpsRig creates an opsRig inside dir.
 func newOpsRig(t *testing.T, dir string) *opsRig {
 	t.Helper()
 	o := &opsRig{streamRig: newStreamRig(t, dir)}
@@ -35,7 +34,7 @@ func newOpsRig(t *testing.T, dir string) *opsRig {
 	return o
 }
 
-// try runs the operation with the payload text at the next place of the stream
+// try submits operation with payload at the next stream sequence.
 func (o *opsRig) try(operation, payload string) (string, error) {
 	answer, err := o.st.receipt(o.t.Context(), o.at(o.next+1), operation, json.RawMessage(payload), o.st.sessionOps())
 	if err != nil {
@@ -45,13 +44,13 @@ func (o *opsRig) try(operation, payload string) (string, error) {
 	return string(answer), nil
 }
 
-// again runs the operation with the payload text at the place the last write took, as a resend of it
+// again resends operation with payload at the previous stream sequence.
 func (o *opsRig) again(operation, payload string) (string, error) {
 	answer, err := o.st.receipt(o.t.Context(), o.at(o.next), operation, json.RawMessage(payload), o.st.sessionOps())
 	return string(answer), err
 }
 
-// ran runs a write that must land and returns its stored answer
+// ran executes an operation expected to succeed and returns its receipt.
 func (o *opsRig) ran(operation, payload string) string {
 	o.t.Helper()
 	answer, err := o.try(operation, payload)
@@ -61,7 +60,7 @@ func (o *opsRig) ran(operation, payload string) string {
 	return answer
 }
 
-// value runs a write that must land and returns the value its answer holds, as JSON text
+// value executes an operation expected to succeed and returns the JSON-encoded "value" field.
 func (o *opsRig) value(operation, payload string) string {
 	o.t.Helper()
 	var answer struct {
@@ -73,16 +72,16 @@ func (o *opsRig) value(operation, payload string) string {
 	return string(answer.Value)
 }
 
-// refuses runs a write that must be refused with the reason
+// refuses asserts that operation with payload fails with reason.
 func (o *opsRig) refuses(reason, operation, payload string) {
 	o.t.Helper()
 	answer, err := o.try(operation, payload)
 	if refusal, ok := fault.Refused(err); !ok || refusal.Reason != reason {
-		o.t.Fatalf("%s %s answered %s, %v, want the %s refusal", operation, payload, answer, err, reason)
+		o.t.Fatalf("%s %s returned %s, %v, want refusal reason %s", operation, payload, answer, err, reason)
 	}
 }
 
-// title runs session.title and returns its stored result
+// title runs session.title and decodes its TitleResult.
 func (o *opsRig) title(payload string) workers.TitleResult {
 	o.t.Helper()
 	var result workers.TitleResult
@@ -92,7 +91,7 @@ func (o *opsRig) title(payload string) workers.TitleResult {
 	return result
 }
 
-// appended runs transcript.append and returns its stored result
+// appended runs transcript.append and decodes its AppendResult.
 func (o *opsRig) appended(payload string) workers.AppendResult {
 	o.t.Helper()
 	var result workers.AppendResult
@@ -102,7 +101,7 @@ func (o *opsRig) appended(payload string) workers.AppendResult {
 	return result
 }
 
-// put appends the messages to the session through the store's own Append, the session owned by this process, and returns their ids
+// put appends messages via store.Append on the owned session and returns their row IDs.
 func (o *opsRig) put(session string, list ...*sessionsv1.Message) []int64 {
 	o.t.Helper()
 	if err := o.st.Own(o.t.Context(), session); err != nil {
@@ -118,7 +117,7 @@ func (o *opsRig) put(session string, list ...*sessionsv1.Message) []int64 {
 	return ids
 }
 
-// opsRows returns the first column of every row the query reads, as text, in order
+// opsRows scans the first column of each query result row as a string.
 func opsRows(t *testing.T, st *store, query string, args ...any) []string {
 	t.Helper()
 	db, done, err := st.read(t.Context())
@@ -129,7 +128,7 @@ func opsRows(t *testing.T, st *store, query string, args ...any) []string {
 	return firstColumn(t, db, query, args...)
 }
 
-// opsStamp returns the last activity time of the session, -1 when it has none
+// opsStamp returns the session's last_activity_at timestamp, or -1 if unset.
 func opsStamp(t *testing.T, st *store, id string) float64 {
 	t.Helper()
 	db, done, err := st.read(t.Context())
@@ -147,7 +146,7 @@ func opsStamp(t *testing.T, st *store, id string) float64 {
 	return at.Float64
 }
 
-// opsUser returns a user message with the text, and opsAssistant an assistant message
+// opsUser and opsAssistant build minimal user and assistant messages with text.
 func opsUser(text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: text}
 }
@@ -156,8 +155,7 @@ func opsAssistant(text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}
 }
 
-// The session family holds every session operation, the usage and turn lease operations and the finish, and no name of the compression
-// family, so the two together run every operation a worker sends from its payload alone
+// sessionOps and compressionOps together cover every worker operation with no overlap.
 func TestSessionOpsHoldTheSessionFamily(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -165,24 +163,24 @@ func TestSessionOpsHoldTheSessionFamily(t *testing.T) {
 	want := slices.Concat(workers.SessionOperations(), []string{workers.OpMainUsage, workers.OpAuxUsage, workers.OpTurnAcquire,
 		workers.OpTurnRenew, workers.OpFinish})
 	if got := slices.Sorted(maps.Keys(ops)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
-		t.Errorf("the session family is %q, want %q", got, slices.Sorted(slices.Values(want)))
+		t.Errorf("sessionOps = %q, want %q", got, slices.Sorted(slices.Values(want)))
 	}
 	for name := range compression {
 		if _, both := ops[name]; both {
-			t.Errorf("%s is in the session family and in the compression family", name)
+			t.Errorf("%s appears in both sessionOps and compressionOps", name)
 		}
 	}
 	for _, name := range workers.PersistOperations() {
 		_, session := ops[name]
 		_, compressed := compression[name]
 		if !session && !compressed {
-			t.Errorf("no family runs %s", name)
+			t.Errorf("unhandled worker operation %s", name)
 		}
 	}
 }
 
-// Each operation checks its payload after the fences and refuses a malformed one with invalid_params, leaving the sequence where it was.
-// A list pin of many names and a versioned pin with a delegation backend land, the pin kept as Python's json.dumps writes it
+// Every operation validates its payload after stream fences, rejecting malformed inputs with invalid_params without advancing sequence.
+// Tool pins are stored normalized using Python json.dumps formatting.
 func TestSessionOpsCheckPayloadsBeforeTheSequenceMoves(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -222,19 +220,18 @@ func TestSessionOpsCheckPayloadsBeforeTheSequenceMoves(t *testing.T) {
 		o.refuses(fault.ReasonInvalidParams, bad.operation, bad.payload)
 	}
 	if n := o.sequence(streamExecution); n != 0 {
-		t.Fatalf("the refusals moved the sequence to %d", n)
+		t.Fatalf("refusals advanced sequence to %d", n)
 	}
 	names := `"a"` + strings.Repeat(`, "a"`, 4096)
 	o.ran(workers.OpTools, `{"tool_names": [`+names+`]}`)
 	o.ran(workers.OpTools, `{"tool_names": {"version": "v", "tools": [{"name": "t"}], "delegation_backend": "local"}}`)
 	pin := fencedText(t, o.st, `SELECT p.prompt FROM sessions s JOIN system_prompts p ON p.hash = s.tools_hash WHERE s.id = ?`, o.session)
 	if want := `{"delegation_backend": "local", "tools": [{"name": "t"}], "version": "v"}`; pin != want {
-		t.Errorf("the pin reads %s, want %s", pin, want)
+		t.Errorf("stored pin = %s, want %s", pin, want)
 	}
 }
 
-// The epoch fence answers before the payload check of an operation: a payload the operation refuses is stale_epoch on an epoch the store
-// never issued, and invalid_params once the fences pass
+// Epoch fences run before payload validation: bad payloads return stale_epoch on stale epochs and invalid_params on current epochs.
 func TestSessionOpsFenceTheEpochBeforeThePayload(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -244,13 +241,12 @@ func TestSessionOpsFenceTheEpochBeforeThePayload(t *testing.T) {
 	staleEpoch(t, err, "a refused payload on an epoch the store never issued")
 	o.refuses(fault.ReasonInvalidParams, workers.OpNextTitle, `{"base_title": null}`)
 	if n := o.sequence(streamExecution); n != 0 {
-		t.Errorf("the refusals moved the sequence to %d", n)
+		t.Errorf("refusals advanced sequence to %d", n)
 	}
 }
 
-// A user title replaces an automatic one and an automatic title never replaces a user one. A title another session of the profile holds,
-// and one too long, are receipted refusals, not errors: the exact resend replays the refusal and another payload at its place conflicts.
-// An empty title clears the title and its source
+// User titles override automatic titles, but not vice versa. Profile title conflicts and oversized titles return TitleUnavailable
+// receipts that replay idempotently on exact resend and conflict on different payloads. Empty titles clear title and source.
 func TestSessionOpsTitleFollowsPrecedenceAndRecordsRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -262,44 +258,44 @@ func TestSessionOpsTitleFollowsPrecedenceAndRecordsRefusals(t *testing.T) {
 	titled := func() string {
 		return fencedText(t, o.st, `SELECT COALESCE(title, '') || '|' || COALESCE(title_source, '') FROM sessions WHERE id = ?`, o.session)
 	}
-	// The title carries a zero width space, which the title store strips with the spaces around it
+	// Zero-width spaces and surrounding whitespace are stripped when storing titles.
 	if got := o.title(`{"title": "  Mine` + string(rune(0x200b)) + ` ", "source": "user"}`); got != (workers.TitleResult{Value: true}) {
-		t.Errorf("a user title answered %+v", got)
+		t.Errorf("user title returned %+v", got)
 	}
 	if got := titled(); got != "Mine|user" {
-		t.Errorf("the session holds %s, want the sanitized user title", got)
+		t.Errorf("session title = %s, want sanitized user title", got)
 	}
 	if got := o.title(`{"title": "Auto", "source": "llm"}`); got != (workers.TitleResult{}) {
-		t.Errorf("an automatic title over a user one answered %+v", got)
+		t.Errorf("automatic title over user title returned %+v", got)
 	}
 	taken := `{"title": "Taken", "source": "user"}`
 	first := o.ran(workers.OpTitle, taken)
 	var refused workers.TitleResult
 	if err := json.Unmarshal([]byte(first), &refused); err != nil || refused != workers.TitleUnavailable("Taken") {
-		t.Errorf("a taken title answered %s, %v", first, err)
+		t.Errorf("conflicting title returned %s, %v", first, err)
 	}
 	if again, err := o.again(workers.OpTitle, taken); err != nil || again != first {
-		t.Errorf("the resend of a refused title answered %s, %v, want %s", again, err, first)
+		t.Errorf("resend of unavailable title returned %s, %v, want %s", again, err, first)
 	}
 	if _, err := o.again(workers.OpTitle, `{"title": "Other", "source": "user"}`); !errors.Is(err, fault.Refuse(fault.ReasonAdmissionConflict, "", "")) {
-		t.Errorf("another payload at the place of the refusal answered %v", err)
+		t.Errorf("different payload at same sequence returned %v", err)
 	}
 	long := strings.Repeat("x", sessions.MaxTitle+1)
 	if got := o.title(`{"title": "` + long + `", "source": "user"}`); got != workers.TitleUnavailable(long) {
-		t.Errorf("a title too long answered %+v", got)
+		t.Errorf("oversized title returned %+v", got)
 	}
 	if got := titled(); got != "Mine|user" {
-		t.Errorf("the refusals left %s", got)
+		t.Errorf("refusals modified title to %s", got)
 	}
 	if got := o.title(`{"title": "", "source": "user"}`); got != (workers.TitleResult{Value: true}) {
-		t.Errorf("clearing the title answered %+v", got)
+		t.Errorf("clearing title returned %+v", got)
 	}
 	if got := titled(); got != "|" {
-		t.Errorf("the cleared title reads %s", got)
+		t.Errorf("cleared title = %s", got)
 	}
 }
 
-// The title of a compression ancestor passes down the chain to the worker session that continues it
+// Titles propagate down compression chains from ancestor sessions to continuations.
 func TestSessionOpsTitleTakesTheTitleOfACompressionAncestor(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -311,41 +307,41 @@ func TestSessionOpsTitleTakesTheTitleOfACompressionAncestor(t *testing.T) {
 	fencedExec(t, o.st, `UPDATE sessions SET ended_at = 1, end_reason = 'compression' WHERE id = ?`, parent)
 	fencedExec(t, o.st, `UPDATE sessions SET relation = 'continuation', parent_session_id = ? WHERE id = ?`, parent, o.session)
 	if got := o.title(`{"title": "Thread", "source": "user"}`); got != (workers.TitleResult{Value: true}) {
-		t.Errorf("the ancestor's title answered %+v", got)
+		t.Errorf("ancestor title returned %+v", got)
 	}
 	got := opsRows(t, o.st, `SELECT COALESCE(title, '') FROM sessions WHERE id IN (?, ?) ORDER BY id = ?`, parent, o.session, o.session)
 	if !slices.Equal(got, []string{"", "Thread"}) {
-		t.Errorf("the parent and the worker session hold %q", got)
+		t.Errorf("parent and worker titles = %q", got)
 	}
 }
 
-// The title source needs a title to land on
+// Setting title_source requires an existing title.
 func TestSessionOpsTitleSourceNeedsATitle(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	if got := o.value(workers.OpTitleSource, `{"source": "llm"}`); got != "false" {
-		t.Errorf("a session without a title answered %s", got)
+		t.Errorf("untitled session returned %s", got)
 	}
 	if _, err := o.st.SetTitle(t.Context(), o.session, "Named", sessions.TitleUser); err != nil {
 		t.Fatal(err)
 	}
 	if got := o.value(workers.OpTitleSource, `{"source": "llm"}`); got != "true" {
-		t.Errorf("a titled session answered %s", got)
+		t.Errorf("titled session returned %s", got)
 	}
 	if got := fencedText(t, o.st, `SELECT title_source FROM sessions WHERE id = ?`, o.session); got != sessions.TitleLLM {
-		t.Errorf("the title source is %s", got)
+		t.Errorf("title source = %s", got)
 	}
 	before := o.revision(o.session)
 	if got := o.value(workers.OpTitleSource, `{"source": "llm"}`); got != "true" {
-		t.Errorf("the source the title has already answered %s", got)
+		t.Errorf("unchanged title source returned %s", got)
 	}
 	if after := o.revision(o.session); after != before+1 {
-		t.Errorf("the source the title has already moved the revision from %d to %d, want one step for the row the store matched", before, after)
+		t.Errorf("unchanged title source moved revision from %d to %d, want delta 1", before, after)
 	}
 }
 
-// The next title is allowed for the session's own title and for a candidate a refused title receipt of the running execution kept. The
-// numbering reads every numbered title of the base in the profile, the base in any ASCII case
+// next_title permits the session's current title and candidates from prior unavailable session.title receipts, incrementing
+// past existing numbered variants in the profile case-insensitively.
 func TestSessionOpsNextTitleNeedsTheTitleOrARefusedCandidate(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -356,23 +352,23 @@ func TestSessionOpsNextTitleNeedsTheTitleOrARefusedCandidate(t *testing.T) {
 	}
 	o.refuses(fault.ReasonPermissionDenied, workers.OpNextTitle, `{"base_title": "Held"}`)
 	if got := o.title(`{"title": "Held", "source": "user"}`); got.Candidate != "Held" {
-		t.Fatalf("the taken title answered %+v", got)
+		t.Fatalf("taken title returned %+v", got)
 	}
 	if got := o.value(workers.OpNextTitle, `{"base_title": "Held"}`); got != `"Held #2"` {
-		t.Errorf("the refused candidate numbers as %s", got)
+		t.Errorf("unavailable candidate next_title = %s", got)
 	}
 	if _, err := o.st.SetTitle(ctx, third, "MINE #4", sessions.TitleUser); err != nil {
 		t.Fatal(err)
 	}
 	if got := o.title(`{"title": "Mine", "source": "user"}`); got != (workers.TitleResult{Value: true}) {
-		t.Fatalf("a free title answered %+v", got)
+		t.Fatalf("available title returned %+v", got)
 	}
 	if got := o.value(workers.OpNextTitle, `{"base_title": "Mine"}`); got != `"Mine #5"` {
-		t.Errorf("the session's own title numbers as %s", got)
+		t.Errorf("current title next_title = %s", got)
 	}
 }
 
-// The activity stamp moves only forward, and a clear empties the labels and keeps the stamp
+// Activity timestamps only advance, and activity_clear empties labels while preserving the timestamp.
 func TestSessionOpsActivityMovesForwardOnlyAndClearKeepsTheStamp(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -385,15 +381,15 @@ func TestSessionOpsActivityMovesForwardOnlyAndClearKeepsTheStamp(t *testing.T) {
 			WHERE id = ?`, o.session)
 	}
 	if got := labels(); got != "tool: x|"+sessions.ProvenanceCompression || opsStamp(t, o.st, o.session) != stamp {
-		t.Errorf("the activity reads %s at %v", got, opsStamp(t, o.st, o.session))
+		t.Errorf("activity = %s at %v", got, opsStamp(t, o.st, o.session))
 	}
 	o.ran(workers.OpActivityClear, `{}`)
 	if got := labels(); got != "|"+sessions.ProvenanceUnknown || opsStamp(t, o.st, o.session) != stamp {
-		t.Errorf("the cleared activity reads %s at %v", got, opsStamp(t, o.st, o.session))
+		t.Errorf("cleared activity = %s at %v", got, opsStamp(t, o.st, o.session))
 	}
 }
 
-// A billing route replaces the provider and base URL and keeps the mode it leaves null and the stored prompt
+// billing_route replaces provider and base URL while keeping billing_mode when null and preserving system prompt.
 func TestSessionOpsBillingRouteKeepsTheStoredPrompt(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -403,15 +399,14 @@ func TestSessionOpsBillingRouteKeepsTheStoredPrompt(t *testing.T) {
 	route := fencedText(t, o.st, `SELECT COALESCE(billing_provider, '-') || ' ' || COALESCE(billing_base_url, '-') || ' ' || COALESCE(billing_mode, '-')
 		FROM sessions WHERE id = ?`, o.session)
 	if route != "q - metered" {
-		t.Errorf("the route reads %s", route)
+		t.Errorf("billing route = %s", route)
 	}
 	if prompt, err := o.st.SystemPrompt(t.Context(), o.session); err != nil || prompt != "cached" {
-		t.Errorf("the prompt reads %q, %v", prompt, err)
+		t.Errorf("system prompt = %q, %v", prompt, err)
 	}
 }
 
-// The prompt, the tool pin and the sidecars land on the session and clear again. A pin stays kept while another session is deleted, so
-// the sweep of unused prompts never meets the reference from tools_hash
+// Prompts, tool pins, and sidecars update and clear cleanly; shared tool pins survive sibling session deletion.
 func TestSessionOpsPromptToolsAndSidecarsLand(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -421,17 +416,17 @@ func TestSessionOpsPromptToolsAndSidecarsLand(t *testing.T) {
 	o.ran(workers.OpSidecars, `{"patch": {"_usage_anchor": {"input": 3}, "_proactive_prune_rearm_tokens": 9, "_rejected_thinking": ["f"]}}`)
 	o.ran(workers.OpSidecars, `{"patch": {"_proactive_prune_rearm_tokens": null}}`)
 	if prompt, err := o.st.SystemPrompt(ctx, o.session); err != nil || prompt != "be brief" {
-		t.Errorf("the prompt reads %q, %v", prompt, err)
+		t.Errorf("system prompt = %q, %v", prompt, err)
 	}
 	pinned := `SELECT COALESCE(p.prompt, '') FROM sessions s LEFT JOIN system_prompts p ON p.hash = s.tools_hash WHERE s.id = ?`
 	if pin := fencedText(t, o.st, pinned, o.session); pin != `{"tools": [{"function": {"name": "terminal"}, "type": "function"}], "version": "v1"}` {
-		t.Errorf("the pin reads %s", pin)
+		t.Errorf("tool pin = %s", pin)
 	}
 	settings := fencedText(t, o.st, `SELECT json_extract(model_config, '$._usage_anchor.input') || ' ' || json_extract(model_config,
 		'$._rejected_thinking[0]') || ' ' || COALESCE(json_type(model_config, '$._proactive_prune_rearm_tokens'), 'gone') FROM sessions
 		WHERE id = ?`, o.session)
 	if settings != "3 f gone" {
-		t.Errorf("the settings read %s", settings)
+		t.Errorf("model settings = %s", settings)
 	}
 	other := authoritySession(t, o.st)
 	if err := o.st.Own(ctx, other); err != nil {
@@ -444,19 +439,19 @@ func TestSessionOpsPromptToolsAndSidecarsLand(t *testing.T) {
 		t.Fatalf("deleting a session while another pins tools: %v", err)
 	}
 	if n := readCount(t, o.st, `SELECT COUNT(*) FROM system_prompts p JOIN sessions s ON s.tools_hash = p.hash WHERE s.id = ?`, o.session); n != 1 {
-		t.Errorf("the delete left %d rows of the pin", n)
+		t.Errorf("delete left %d pin rows", n)
 	}
 	o.ran(workers.OpTools, `{"tool_names": null}`)
 	o.ran(workers.OpPrompt, `{"system_prompt": null}`)
 	if pin := fencedText(t, o.st, pinned, o.session); pin != "" {
-		t.Errorf("the cleared pin reads %s", pin)
+		t.Errorf("cleared pin = %s", pin)
 	}
 	if n := readCount(t, o.st, `SELECT COUNT(*) FROM system_prompts`); n != 0 {
-		t.Errorf("clearing the prompt and the pin kept %d rows no session names", n)
+		t.Errorf("clearing prompt and pin left %d unreferenced prompt rows", n)
 	}
 }
 
-// A create fills an unset model and settings and refuses a foreign source or identity, comparing a fact as stored text
+// session.create fills unset model and settings and rejects mismatched source or owner identity columns.
 func TestSessionOpsCreateFillsUnsetFactsAndRefusesForeignIdentity(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -471,18 +466,17 @@ func TestSessionOpsCreateFillsUnsetFactsAndRefusesForeignIdentity(t *testing.T) 
 	payload := `{"source": "app", "session_key": "peer", "origin_json": "{\"platform\": \"telegram\", \"chat_id\": \"7\"}", "profile_name": "default",
 		"model": "m1", "model_config": {"_settings": {"max_turns": 5}}}`
 	if got := o.value(workers.OpCreate, payload); got != `"`+o.session+`"` {
-		t.Errorf("the create answered %s", got)
+		t.Errorf("session.create returned %s", got)
 	}
 	o.ran(workers.OpCreate, `{"source": "app", "model": "m2", "model_config": {"_seats": {"a": 1}}}`)
 	row := fencedText(t, o.st, `SELECT model || ' ' || session_key || ' ' || json_extract(model_config, '$._settings.max_turns') || ' ' ||
 		COALESCE(json_type(model_config, '$._seats'), 'none') FROM sessions WHERE id = ?`, o.session)
 	if row != "m1 peer 5 none" {
-		t.Errorf("the session reads %s, want the first model and settings kept", row)
+		t.Errorf("session row = %s, want initial model and settings preserved", row)
 	}
 }
 
-// The constructor settings of a create merge beside the marker of a reserved subagent row, and beside a reset marker that is all a row
-// holds
+// Constructor model_config merges alongside reserved subagent and reset markers.
 func TestSessionOpsCreateMergesConstructorKeysBesideAMarker(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -494,63 +488,63 @@ func TestSessionOpsCreateMergesConstructorKeysBesideAMarker(t *testing.T) {
 		'$._settings.effort') || ' ' || json_extract(model_config, '$._settings.max_turns') || ' ' || json_extract(model_config, '$._seats.a')
 		FROM sessions WHERE id = ?`, o.session)
 	if merged != parent+" low 7 1" {
-		t.Errorf("the subagent settings read %s", merged)
+		t.Errorf("subagent settings = %s", merged)
 	}
 	reset := newOpsRig(t, t.TempDir())
 	fencedExec(t, reset.st, `UPDATE sessions SET model_config = '{"`+resetMarker+`": "before"}' WHERE id = ?`, reset.session)
 	reset.ran(workers.OpCreate, `{"source": "app", "model_config": {"_settings": {"max_turns": 3}}}`)
 	if got := fencedText(t, reset.st, `SELECT json_extract(model_config, '$.`+resetMarker+`') || ' ' || json_extract(model_config,
 		'$._settings.max_turns') FROM sessions WHERE id = ?`, reset.session); got != "before 3" {
-		t.Errorf("the reset settings read %s", got)
+		t.Errorf("reset settings = %s", got)
 	}
 }
 
-// An end keeps the first reason, and the lifecycle reads the newest message of any visibility
+// session.end preserves the first end_reason, and session.lifecycle inspects the newest message regardless of visibility.
 func TestSessionOpsEndKeepsTheFirstReasonAndLifecycleReadsTheNewestRow(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	lifecycle := func() string { return o.value(workers.OpLifecycle, `{}`) }
 	if got := lifecycle(); got != `"`+string(workers.LifecycleEmpty)+`"` {
-		t.Errorf("a session without messages reads %s", got)
+		t.Errorf("empty session lifecycle = %s", got)
 	}
 	calling := opsAssistant("")
 	calling.ToolCalls = []*sessionsv1.ToolCall{{Id: "c", Name: "terminal"}}
 	o.put(o.session, calling)
 	if got := lifecycle(); got != `"`+string(workers.LifecycleInterrupted)+`"` {
-		t.Errorf("a pending call reads %s", got)
+		t.Errorf("pending tool call lifecycle = %s", got)
 	}
 	o.put(o.session, opsAssistant("done"))
 	if got := lifecycle(); got != `"`+string(workers.LifecycleComplete)+`"` {
-		t.Errorf("a reply reads %s", got)
+		t.Errorf("reply lifecycle = %s", got)
 	}
 	o.ran(workers.OpEnd, `{"end_reason": "user_exit"}`)
 	o.ran(workers.OpEnd, `{"end_reason": "other"}`)
 	if got := fencedText(t, o.st, `SELECT end_reason FROM sessions WHERE id = ?`, o.session); got != "user_exit" {
-		t.Errorf("the session ended for %s", got)
+		t.Errorf("end_reason = %s", got)
 	}
 }
 
-// The text sent to the model lands on the newest active user row only while its stored text matches the content
+// session.api_content updates Sent only on the newest active user row when stored content matches.
 func TestSessionOpsAPIContentLandsOnTheNewestMatchingUserRowOnly(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	o.put(o.session, opsUser("first"), opsUser("second"))
 	if got := o.value(workers.OpAPIContent, `{"content": "first", "api_content": "sent-1"}`); got != "0" {
-		t.Errorf("an older row answered %s", got)
+		t.Errorf("older row api_content returned %s", got)
 	}
 	if got := o.value(workers.OpAPIContent, `{"content": "second", "api_content": "sent-2"}`); got != "1" {
-		t.Errorf("the newest row answered %s", got)
+		t.Errorf("newest row api_content returned %s", got)
 	}
 	if got := o.value(workers.OpAPIContent, `{"content": [{"type": "text", "text": "second"}], "api_content": "x"}`); got != "0" {
-		t.Errorf("content no message holds answered %s", got)
+		t.Errorf("non-matching content returned %s", got)
 	}
 	got := opsRows(t, o.st, `SELECT COALESCE(api_content, '-') FROM messages WHERE session_id = ? ORDER BY id`, o.session)
 	if !slices.Equal(got, []string{"-", "sent-2"}) {
-		t.Errorf("the sent texts read %q", got)
+		t.Errorf("sent texts = %q", got)
 	}
 }
 
-// The row-addressed edits touch only an active user row of this session
+// Row-addressed message_api_content and user_content affect only active user rows in this session.
 func TestSessionOpsRowEditsTouchOnlyAnActiveUserRowOfThisSession(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -565,22 +559,21 @@ func TestSessionOpsRowEditsTouchOnlyAnActiveUserRowOfThisSession(t *testing.T) {
 		{`{"row_id": ` + strconv.FormatInt(foreign, 10) + `, "content": "theirs", "api_content": "sent"}`, "0"},
 	} {
 		if got := o.value(workers.OpMessageAPIContent, c.payload); got != c.want {
-			t.Errorf("%s answered %s, want %s", c.payload, got, c.want)
+			t.Errorf("%s returned %s, want %s", c.payload, got, c.want)
 		}
 	}
 	for _, c := range []struct{ row, want string }{{first, "1"}, {reply, "0"}, {strconv.FormatInt(foreign, 10), "0"}} {
 		if got := o.value(workers.OpUserContent, `{"row_id": `+c.row+`, "content": "edited"}`); got != c.want {
-			t.Errorf("the rewrite of %s answered %s, want %s", c.row, got, c.want)
+			t.Errorf("rewrite of %s returned %s, want %s", c.row, got, c.want)
 		}
 	}
 	got := opsRows(t, o.st, `SELECT content || '|' || COALESCE(api_content, '-') FROM messages WHERE session_id IN (?, ?) ORDER BY id`, o.session, other)
 	if !slices.Equal(got, []string{"edited|sent", "reply|-", "theirs|-"}) {
-		t.Errorf("the rows read %q", got)
+		t.Errorf("rows = %q", got)
 	}
 }
 
-// A user rewrite with display metadata merges it, a null removing its key, and clears the sent text, and the payload takes only a row id,
-// a content and the display metadata
+// user_content merges display_metadata (null deletes keys) and clears Sent; extra payload keys are rejected.
 func TestSessionOpsUserRewriteMergesDisplayMetadata(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -601,50 +594,50 @@ func TestSessionOpsUserRewriteMergesDisplayMetadata(t *testing.T) {
 		o.refuses(fault.ReasonInvalidParams, workers.OpUserContent, payload)
 	}
 	if n := o.sequence(streamExecution); n != 0 {
-		t.Fatalf("the refused rewrites moved the sequence to %d", n)
+		t.Fatalf("refused rewrites advanced sequence to %d", n)
 	}
 	withheld := `"display_metadata": {"withheld_prompt": "typed", "typed_ask": null}`
 	if got := o.value(workers.OpUserContent, `{"row_id": `+typed+`, "content": "[withheld]", `+withheld+`}`); got != "1" {
-		t.Errorf("the rewrite with metadata answered %s", got)
+		t.Errorf("rewrite with metadata returned %s", got)
 	}
 	if got := o.value(workers.OpUserContent, `{"row_id": `+plain+`, "content": "edited"}`); got != "1" {
-		t.Errorf("the plain rewrite answered %s", got)
+		t.Errorf("plain rewrite returned %s", got)
 	}
 	if got := o.value(workers.OpUserContent, `{"row_id": `+strconv.FormatInt(foreign, 10)+`, "content": "[withheld]", `+withheld+`}`); got != "0" {
-		t.Errorf("the rewrite of another session's row answered %s", got)
+		t.Errorf("foreign-session rewrite returned %s", got)
 	}
 	if got := o.value(workers.OpUserContent, `{"row_id": `+typed+`, "content": "[withheld]", "display_metadata": {}}`); got != "1" {
-		t.Errorf("the rewrite with empty metadata answered %s", got)
+		t.Errorf("rewrite with empty metadata returned %s", got)
 	}
 	got := opsRows(t, o.st, `SELECT content || '|' || COALESCE(api_content, '-') || '|' || COALESCE(display_metadata, '-') FROM messages
 		WHERE session_id IN (?, ?) ORDER BY id`, o.session, other)
 	if want := []string{`[withheld]|-|{"old":1,"withheld_prompt":"typed"}`, `edited|sent|{"keep":1}`, `theirs|sent|{"keep":1}`}; !slices.Equal(got, want) {
-		t.Errorf("the rows read %q, want %q", got, want)
+		t.Errorf("rows = %q, want %q", got, want)
 	}
 	bare := o.put(o.session, opsUser("bare"))[0]
 	fencedExec(t, o.st, `UPDATE messages SET api_content = 'sent' WHERE id = ?`, bare)
 	if got := o.value(workers.OpUserContent, `{"row_id": `+strconv.FormatInt(bare, 10)+`, "content": "x", "display_metadata": {"a": 1}}`); got != "1" {
-		t.Errorf("the rewrite of a row without display metadata answered %s", got)
+		t.Errorf("rewrite without metadata returned %s", got)
 	}
 	if got := fencedText(t, o.st, `SELECT content || '|' || COALESCE(api_content, '-') || '|' || COALESCE(display_metadata, '-') FROM messages
 		WHERE id = ?`, bare); got != `x|-|{"a":1}` {
-		t.Errorf("the rewritten row without display metadata reads %s", got)
+		t.Errorf("rewritten row metadata = %s", got)
 	}
 }
 
-// The tail role and the row role read active rows of this session, and a read receipt replays what it read then
+// tail_role and row_role query active rows in this session and replay their receipted results.
 func TestSessionOpsTailAndRowRolesReadActiveRowsOfThisSession(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	other := authoritySession(t, o.st)
 	if got := o.value(workers.OpTailRole, `{}`); got != "null" {
-		t.Errorf("an empty session's tail role is %s", got)
+		t.Errorf("empty session tail_role = %s", got)
 	}
 	first := o.put(o.session, opsUser("q"), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_SYSTEM, Text: "note"})[0]
 	foreign := o.put(other, opsAssistant("theirs"))[0]
 	tail := `{}`
 	if got := o.value(workers.OpTailRole, tail); got != `"user"` {
-		t.Errorf("the tail role is %s", got)
+		t.Errorf("tail_role = %s", got)
 	}
 	read := o.next
 	for _, c := range []struct {
@@ -652,99 +645,96 @@ func TestSessionOpsTailAndRowRolesReadActiveRowsOfThisSession(t *testing.T) {
 		want string
 	}{{first, `"user"`}, {foreign, "null"}, {999999, "null"}} {
 		if got := o.value(workers.OpRowRole, `{"row_id": `+strconv.FormatInt(c.row, 10)+`}`); got != c.want {
-			t.Errorf("the role of row %d is %s, want %s", c.row, got, c.want)
+			t.Errorf("row %d role = %s, want %s", c.row, got, c.want)
 		}
 	}
 	o.put(o.session, opsAssistant("a"))
 	replayed, err := o.st.receipt(t.Context(), o.at(read), workers.OpTailRole, json.RawMessage(tail), o.st.sessionOps())
 	if err != nil || string(replayed) != `{"value":"user"}` {
-		t.Errorf("the replayed tail role answered %s, %v", replayed, err)
+		t.Errorf("replayed tail_role returned %s, %v", replayed, err)
 	}
 	if got := o.value(workers.OpTailRole, tail); got != `"assistant"` {
-		t.Errorf("the new tail role is %s", got)
+		t.Errorf("updated tail_role = %s", got)
 	}
 }
 
-// A batch appends once and answers the row state of each row. A row named by its id is not stored again: a blank reply takes its text in
-// place and the row answers its new version. A restored row that replays a stored row as it is stored is not stored again, while a
-// restored row that differs is new
+// transcript.append inserts batches idempotently, repairs blank replies in place by row id, and deduplicates matching restored rows.
 func TestSessionOpsTranscriptAppendsOnceAndTakesNamedRows(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	batch := `{"messages": [{"role": "ROLE_USER", "text": "q"}, {"role": "ROLE_ASSISTANT", "text": ""}]}`
 	result := o.appended(batch)
 	if result.Count != 2 || len(result.Annotations) != 2 {
-		t.Fatalf("the batch answered %+v", result)
+		t.Fatalf("batch returned %+v", result)
 	}
 	first := o.streamRig.stored(streamExecution, int(o.next))
 	if again, err := o.again(workers.OpTranscriptAppend, batch); err != nil || again != first {
-		t.Errorf("the resend answered %s, %v, want %s", again, err, first)
+		t.Errorf("resend returned %s, %v, want %s", again, err, first)
 	}
 	stored := opsRows(t, o.st, `SELECT id || ' ' || message_uid FROM messages WHERE session_id = ? ORDER BY id`, o.session)
 	var annotated []string
 	for _, note := range result.Annotations {
 		if note.Row == nil || note.UID == "" || note.At == nil || note.Snapshot == "" {
-			t.Fatalf("an annotation lacks row state: %+v", note)
+			t.Fatalf("annotation missing row state: %+v", note)
 		}
 		annotated = append(annotated, strconv.FormatInt(*note.Row, 10)+" "+note.UID)
 	}
 	if !slices.Equal(stored[:2], annotated) {
-		t.Errorf("the annotations name %q, the rows are %q", annotated, stored[:2])
+		t.Errorf("annotated row ids = %q, want %q", annotated, stored[:2])
 	}
 	blank := *result.Annotations[1].Row
 	named := o.appended(`{"messages": [{"role": "ROLE_ASSISTANT", "text": "a", "id": ` + strconv.FormatInt(blank, 10) + `}]}`)
 	if named.Count != 0 || *named.Annotations[0].Row != blank || named.Annotations[0].Snapshot == "" ||
 		named.Annotations[0].Snapshot == result.Annotations[1].Snapshot {
-		t.Errorf("a row named by its id answered %+v", named)
+		t.Errorf("row matched by id returned %+v", named)
 	}
 	if got := fencedText(t, o.st, `SELECT content FROM messages WHERE id = ?`, blank); got != "a" {
-		t.Errorf("the blank reply holds %q, want the text of the row that named it", got)
+		t.Errorf("blank reply text = %q, want repaired text", got)
 	}
 	before := readCount(t, o.st, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, o.session)
 	uids := []string{result.Annotations[0].UID, result.Annotations[1].UID}
 	again := o.appended(`{"messages": [{"role": "ROLE_USER", "text": "q", "uid": "` + uids[0] + `", "restored": true},
 		{"role": "ROLE_ASSISTANT", "text": "a", "uid": "` + uids[1] + `", "restored": true}]}`)
 	if again.Count != 0 || again.Annotations[0].UID != uids[0] || again.Annotations[1].UID != uids[1] {
-		t.Errorf("the restored rows answered %+v", again)
+		t.Errorf("restored rows returned %+v", again)
 	}
 
-	// The repair lent nothing, and a reply named by its id over the row the repair filled adopts that row: it is not stored again, the row
-	// keeps its version, and the annotation lends the stored text alone
+	// Subsequent append by id over the populated row adopts it without re-inserting, annotating only the adopted stored text.
 	if named.Annotations[0].Canonical != nil {
-		t.Errorf("the repair of the blank reply lent %s", named.Annotations[0].Canonical)
+		t.Errorf("blank reply repair annotated %s", named.Annotations[0].Canonical)
 	}
 	adopted := o.appended(`{"messages": [{"role": "ROLE_ASSISTANT", "text": "b", "id": ` + strconv.FormatInt(blank, 10) + `}]}`)
 	if adopted.Count != 0 || *adopted.Annotations[0].Row != blank || adopted.Annotations[0].Snapshot != named.Annotations[0].Snapshot ||
 		string(adopted.Annotations[0].Canonical) != `{"_content_only":true,"text":"a"}` {
-		t.Errorf("a reply named by its id over the filled row answered %+v", adopted)
+		t.Errorf("adoption over populated row returned %+v", adopted)
 	}
 	if got := opsRows(t, o.st, `SELECT content FROM messages WHERE session_id = ? ORDER BY id`, o.session); !slices.Equal(got, []string{"q", "a"}) {
-		t.Errorf("the repair and the adoption left %q", got)
+		t.Errorf("transcript after repair and adoption = %q", got)
 	}
 	edited := o.appended(`{"messages": [{"role": "ROLE_ASSISTANT", "text": "a (edited)", "uid": "` + uids[1] + `", "restored": true}]}`)
 	if edited.Count != 1 {
-		t.Errorf("an edited restored row answered %+v", edited)
+		t.Errorf("edited restored row returned %+v", edited)
 	}
 	if n := readCount(t, o.st, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, o.session); n != before+1 {
-		t.Errorf("the session holds %d rows, want %d", n, before+1)
+		t.Errorf("session row count = %d, want %d", n, before+1)
 	}
 	if got := fencedText(t, o.st, `SELECT message_uid FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1`, o.session); got != uids[1] {
-		t.Errorf("the edited row has the uid %s", got)
+		t.Errorf("edited row uid = %s", got)
 	}
 }
 
-// A row is the protojson object of a message: a key the message lacks, a row without a role and a batch past the cap are refused
+// Message objects use protojson fields; unknown keys, missing roles, and oversized batches are rejected.
 func TestSessionOpsTranscriptRowsAreMessages(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	row := `{"role": "ROLE_TOOL", "text": "out", "tool_call_id": "call-1", "tool_name": "terminal", "time": "2026-09-25T12:00:00Z"}`
 	if got := o.appended(`{"messages": [` + row + `]}`); got.Count != 1 {
-		t.Fatalf("a tool row answered %+v", got)
+		t.Fatalf("tool row returned %+v", got)
 	}
 	stored := fencedText(t, o.st, `SELECT role || ' ' || tool_call_id || ' ' || tool_name || ' ' || CAST(timestamp AS INTEGER) FROM messages
 		WHERE session_id = ?`, o.session)
 	if want := "tool call-1 terminal " + strconv.FormatInt(time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC).Unix(), 10); stored != want {
-		t.Errorf("the row reads %s, want %s", stored, want)
+		t.Errorf("stored row = %s, want %s", stored, want)
 	}
 	for _, payload := range []string{
 		`{"messages": [{"role": "ROLE_USER", "text": "x", "unknown": 1}]}`,
@@ -759,9 +749,7 @@ func TestSessionOpsTranscriptRowsAreMessages(t *testing.T) {
 	}
 }
 
-// A refused append commits nothing: a row id of another session, an id key that names no row, 0 or null as upstream's _row_id of None,
-// a turn lease another holder has, also for an empty batch, and a session a summary ended, which refuses with the tip of its chain. Rows
-// are judged in order, so a row of another session refuses before a later row without a role. The append writes no activity stamp
+// Rejected appends roll back atomically (foreign or invalid row id, lost turn lease, or closed session) and do not stamp activity.
 func TestSessionOpsTranscriptRefusalsCommitNothing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -780,36 +768,34 @@ func TestSessionOpsTranscriptRefusalsCommitNothing(t *testing.T) {
 	for _, payload := range []string{`{"messages": [{"role": "ROLE_USER", "text": "late"}], "turn_lease_holder": "gone"}`,
 		`{"messages": [], "turn_lease_holder": "gone"}`} {
 		if _, err := o.try(workers.OpTranscriptAppend, payload); !errors.Is(err, fault.ErrTurnLeaseLost) {
-			t.Errorf("%s answered %v, want a lost turn lease", payload, err)
+			t.Errorf("%s returned %v, want ErrTurnLeaseLost", payload, err)
 		}
 	}
 	stamp := opsStamp(t, o.st, o.session)
 	if got := o.appended(`{"messages": [{"role": "ROLE_USER", "text": "ok"}], "turn_lease_holder": "live"}`); got.Count != 1 {
-		t.Fatalf("the holder's append answered %+v", got)
+		t.Fatalf("lease holder append returned %+v", got)
 	}
 	if after := opsStamp(t, o.st, o.session); after != stamp {
-		t.Errorf("the append moved the activity stamp from %v to %v", stamp, after)
+		t.Errorf("append changed activity timestamp from %v to %v", stamp, after)
 	}
 	fencedExec(t, o.st, `UPDATE sessions SET ended_at = 1, end_reason = 'compression' WHERE id = ?`, o.session)
 	for _, payload := range []string{`{"messages": [{"role": "ROLE_USER", "text": "closed"}]}`, `{"messages": []}`} {
 		_, err := o.try(workers.OpTranscriptAppend, payload)
 		var closed *fault.CompressionClosed
 		if !errors.As(err, &closed) || closed.Session != o.session || closed.Tip != o.session {
-			t.Errorf("%s answered %v, want the session closed", payload, err)
+			t.Errorf("%s returned %v, want CompressionClosed", payload, err)
 		}
 	}
 	if got := opsRows(t, o.st, `SELECT content FROM messages WHERE session_id = ? ORDER BY id`, o.session); !slices.Equal(got, []string{"ok"}) {
-		t.Errorf("the session holds %q", got)
+		t.Errorf("session rows = %q", got)
 	}
 	if n := o.sequence(streamExecution); n != 1 {
-		t.Errorf("the refusals moved the sequence to %d", n)
+		t.Errorf("refusals advanced sequence to %d", n)
 	}
 }
 
-// A live summary lock of another holder leaves the worker append alone, as it leaves the store's own append. A session a summary ended
-// and continued refuses both, naming the continuation as the tip, and the refusals leave every table as it was, with one receipt and the
-// stream at 1. The first receipt replays across a reopen either way (upstream test_runtime_worker.py
-// test_worker_append_preserves_compression_write_guards)
+// External summary locks do not block worker appends, whereas closed/continued sessions reject both store and worker appends
+// with the continuation tip without altering state (upstream test_runtime_worker.py test_worker_append_preserves_compression_write_guards).
 func TestSessionOpsTranscriptAppendKeepsTheCompressionGuards(t *testing.T) {
 	t.Parallel()
 	for _, closed := range []bool{false, true} {
@@ -826,25 +812,25 @@ func TestSessionOpsTranscriptAppendKeepsTheCompressionGuards(t *testing.T) {
 			before := persistStored(t, o.st)
 			var refused *fault.CompressionClosed
 			if err := o.st.Append(t.Context(), o.session, ordinary); !errors.As(err, &refused) || refused.Session != o.session || refused.Tip != tip {
-				t.Fatalf("the store's own append to the closed session answered %v", err)
+				t.Fatalf("store append to closed session returned %v", err)
 			}
 			if _, err := o.try(workers.OpTranscriptAppend, next); !errors.As(err, &refused) || refused.Session != o.session || refused.Tip != tip {
-				t.Fatalf("the worker append to the closed session answered %v", err)
+				t.Fatalf("worker append to closed session returned %v", err)
 			}
 			if after := persistStored(t, o.st); !slices.Equal(after, before) {
-				t.Fatalf("the refused appends changed the store:\n%s", persistDiff(before, after))
+				t.Fatalf("refused appends mutated store:\n%s", persistDiff(before, after))
 			}
 			if receipts := readCount(t, o.st, `SELECT COUNT(*) FROM worker_receipts`); receipts != 1 || o.sequence(streamExecution) != 1 {
-				t.Fatalf("the refused worker append left %d receipts with the stream at %d", receipts, o.sequence(streamExecution))
+				t.Fatalf("refused worker append left %d receipts and sequence %d", receipts, o.sequence(streamExecution))
 			}
 		} else {
 			if err := o.st.Append(t.Context(), o.session, ordinary); err != nil {
-				t.Fatalf("the store's own append under another holder's summary lock: %v", err)
+				t.Fatalf("store append under external summary lock failed: %v", err)
 			}
 			o.ran(workers.OpTranscriptAppend, next)
 			got := opsRows(t, o.st, `SELECT content FROM messages WHERE session_id = ? ORDER BY id`, o.session)
 			if !slices.Equal(got, []string{"before closure", "ordinary", "new output"}) {
-				t.Fatalf("the appends under another holder's summary lock left %q", got)
+				t.Fatalf("appends under external summary lock left %q", got)
 			}
 		}
 		if err := o.st.LetGo(); err != nil {
@@ -852,12 +838,12 @@ func TestSessionOpsTranscriptAppendKeepsTheCompressionGuards(t *testing.T) {
 		}
 		again, err := o.st.receipt(t.Context(), o.at(1), workers.OpTranscriptAppend, json.RawMessage(first), o.st.sessionOps())
 		if err != nil || string(again) != receipt {
-			t.Fatalf("closed %v: the resend of the first append after the reopen answered %s, %v, want %s", closed, again, err, receipt)
+			t.Fatalf("closed %v: resend after reopen returned %s, %v, want %s", closed, again, err, receipt)
 		}
 	}
 }
 
-// usageRead returns the counters, the estimate in cents and the route of the session row, and the attribution rows of the session
+// usageRead returns session token/cost/route summary and attribution rows.
 func usageRead(t *testing.T, st *store, id string) (string, []string) {
 	t.Helper()
 	session := fencedText(t, st, `SELECT input_tokens || ' ' || output_tokens || ' ' || api_call_count || ' ' ||
@@ -868,8 +854,7 @@ func usageRead(t *testing.T, st *store, id string) (string, []string) {
 	return session, rows
 }
 
-// A usage report lands on the session counters and its attribution row once: the resend replays it and another payload at its place
-// conflicts. The first accounted report takes the session's model and provider
+// usage.main applies counters and attribution idempotently, setting unset session model/provider on the first report.
 func TestSessionOpsUsageLandsOnce(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -881,14 +866,14 @@ func TestSessionOpsUsageLandsOnce(t *testing.T) {
 	}
 	session, rows := usageRead(t, o.st, o.session)
 	if session != "100 40 2 25 model-x prov" || !slices.Equal(rows, []string{"model-x prov   2 100"}) {
-		t.Errorf("the usage reads %s and %q", session, rows)
+		t.Errorf("usage = %s and %q", session, rows)
 	}
 	if _, err := o.again(workers.OpMainUsage, `{"input_tokens": 999}`); !errors.Is(err, fault.Refuse(fault.ReasonAdmissionConflict, "", "")) {
-		t.Errorf("another report at the place answered %v", err)
+		t.Errorf("conflicting report at same sequence returned %v", err)
 	}
 }
 
-// A usage report refuses each value out of its bounds and a key it does not take, and drops a surface label that is not text
+// Usage reports reject out-of-range values and unknown keys, and ignore non-string source labels.
 func TestSessionOpsUsageRefusesValuesOutOfBounds(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -899,13 +884,12 @@ func TestSessionOpsUsageRefusesValuesOutOfBounds(t *testing.T) {
 		o.refuses(fault.ReasonInvalidParams, workers.OpMainUsage, bad)
 	}
 	if n := o.sequence(streamExecution); n != 0 {
-		t.Fatalf("the refusals moved the sequence to %d", n)
+		t.Fatalf("refusals advanced sequence to %d", n)
 	}
 	o.ran(workers.OpMainUsage, `{"input_tokens": 1, "source": {"not": "a label"}}`)
 }
 
-// The surface label of a usage report fills an unset source of the session and of the compression ancestors it continues, and a later
-// label replaces nothing
+// A usage source label backfills unset source fields on the session and its compression ancestors without overwriting existing ones.
 func TestSessionOpsUsageStampsTheSurfaceOnAnUnsetSource(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -916,13 +900,12 @@ func TestSessionOpsUsageStampsTheSurfaceOnAnUnsetSource(t *testing.T) {
 	o.ran(workers.OpMainUsage, `{"input_tokens": 1, "source": "tui"}`)
 	got := opsRows(t, o.st, `SELECT source FROM sessions WHERE id IN (?, ?) ORDER BY id = ?`, parent, o.session, o.session)
 	if !slices.Equal(got, []string{"gui", "gui"}) {
-		t.Errorf("the parent and the session hold the sources %q", got)
+		t.Errorf("parent and session sources = %q", got)
 	}
 }
 
-// A usage report of a turn that ran on a route of its own names its task: its counts land on the session, the session keeps the model the
-// user picked, and the attribution row of the task keeps the route of the turn (upstream test_runtime_worker_usage.py
-// test_worker_voice_turn_usage_counts_but_never_rewrites_the_session_route)
+// Task-scoped turn usage adds counts to the session without overwriting the session's selected model, recording the turn's route
+// in usage attribution (upstream test_runtime_worker_usage.py test_worker_voice_turn_usage_counts_but_never_rewrites_the_session_route).
 func TestSessionOpsUsageOfATaskCountsWithoutTheSessionRoute(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -931,11 +914,11 @@ func TestSessionOpsUsageOfATaskCountsWithoutTheSessionRoute(t *testing.T) {
 		"task": "voice_chat"}`)
 	session, rows := usageRead(t, o.st, o.session)
 	if session != "10 0 1 0 main-model voicep" || !slices.Equal(rows, []string{"voice-model voicep  voice_chat 1 10"}) {
-		t.Errorf("the usage reads %s and %q", session, rows)
+		t.Errorf("usage = %s and %q", session, rows)
 	}
 }
 
-// An absolute report sets the counters and records no attribution row
+// Absolute usage reports set session totals directly without creating attribution rows.
 func TestSessionOpsUsageAbsoluteSetsTheCountersWithoutAttribution(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -943,12 +926,11 @@ func TestSessionOpsUsageAbsoluteSetsTheCountersWithoutAttribution(t *testing.T) 
 	o.ran(workers.OpMainUsage, `{"input_tokens": 4, "api_call_count": 1, "absolute": true}`)
 	session, rows := usageRead(t, o.st, o.session)
 	if session != "4 0 1 0 m p" || !slices.Equal(rows, []string{"m p   2 10"}) {
-		t.Errorf("the usage reads %s and %q", session, rows)
+		t.Errorf("usage = %s and %q", session, rows)
 	}
 }
 
-// A helper report lands on the attribution row of its task alone, one call when it names none, and refuses an empty task and the keys of
-// the main loop
+// usage.auxiliary writes only task attribution rows (defaulting calls to 1) and rejects empty tasks and main-loop keys.
 func TestSessionOpsAuxiliaryUsageKeepsOffTheSessionCounters(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -957,7 +939,7 @@ func TestSessionOpsAuxiliaryUsageKeepsOffTheSessionCounters(t *testing.T) {
 	o.ran(workers.OpAuxUsage, `{"task": "title", "input_tokens": 5}`)
 	session, rows := usageRead(t, o.st, o.session)
 	if session != baseline || !slices.Equal(rows, []string{"model-aux   vision 3 50", "unknown   title 1 5"}) {
-		t.Errorf("the usage reads %s and %q, the session before %s", session, rows, baseline)
+		t.Errorf("usage = %s and %q, baseline %s", session, rows, baseline)
 	}
 	o.refuses(fault.ReasonInvalidParams, workers.OpAuxUsage, `{"task": "", "input_tokens": 1}`)
 	for _, key := range []string{"actual_cost_usd", "cost_status", "cost_source", "billing_mode", "pricing_version", "absolute", "source"} {
@@ -965,8 +947,7 @@ func TestSessionOpsAuxiliaryUsageKeepsOffTheSessionCounters(t *testing.T) {
 	}
 }
 
-// A prompt cache clock that is a JSON object gets the context generation of the session, a clock that is not is kept as sent, and a
-// report without a clock keeps the stored one
+// JSON-object prompt cache clocks get stamped with context_generation; non-object clocks store verbatim and omitted clocks leave stored values untouched.
 func TestSessionOpsUsageClockStampsTheContextGeneration(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
@@ -978,28 +959,28 @@ func TestSessionOpsUsageClockStampsTheContextGeneration(t *testing.T) {
 	o.ran(workers.OpMainUsage, `{"input_tokens": 1, "prompt_cache_clock": "{\"tier\": \"5m\", \"sent_at\": 100.0, \"generation\": 0}"}`)
 	stamped := `{"tier":"5m","sent_at":100.0,"generation":3}`
 	if got := clock(); got != stamped {
-		t.Errorf("the clock reads %s, want %s", got, stamped)
+		t.Errorf("clock = %s, want %s", got, stamped)
 	}
 	o.ran(workers.OpMainUsage, `{"input_tokens": 1, "prompt_cache_clock": null}`)
 	o.ran(workers.OpMainUsage, `{"input_tokens": 1}`)
 	if got := clock(); got != stamped {
-		t.Errorf("a report without a clock left %s", got)
+		t.Errorf("report without clock left %s", got)
 	}
 	for _, sent := range []string{"not json", "[1, 2]"} {
 		o.ran(workers.OpMainUsage, `{"input_tokens": 1, "prompt_cache_clock": "`+sent+`"}`)
 		if got := clock(); got != sent {
-			t.Errorf("the clock %s reads %s", sent, got)
+			t.Errorf("clock %s stored as %s", sent, got)
 		}
 	}
-	// A clock of empty text is stored as sent, so the clock the session held before is gone, as upstream's stamp stores it
+	// Empty-string clock is stored verbatim, clearing any previous clock.
 	o.ran(workers.OpMainUsage, `{"input_tokens": 1, "prompt_cache_clock": ""}`)
 	if got := fencedText(t, o.st, `SELECT COALESCE(prompt_cache_clock, '-') FROM sessions WHERE id = ?`, o.session); got != "" {
-		t.Errorf("the empty clock left %q", got)
+		t.Errorf("empty clock left %q", got)
 	}
 }
 
-// The turn lease operations share the lease of the coordination facet: an acquire takes a free, expired or dead holder's lease and keeps
-// a live one of another holder, a renew moves only the holder's own lease, and the payload takes exactly a holder and a lease time
+// Turn lease ops share coordination-facet semantics: acquire claims free/expired/dead leases cleanly, renew extends only the
+// current holder's lease, and payloads require exact holder and ttl_seconds fields.
 func TestSessionOpsTurnLeaseSharesTheCoordinationLease(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1017,23 +998,23 @@ func TestSessionOpsTurnLeaseSharesTheCoordinationLease(t *testing.T) {
 		return won
 	}
 	if got := turn(workers.OpTurnAcquire, "turn-holder", "300"); got != "true" {
-		t.Errorf("a free lease answered %s", got)
+		t.Errorf("free lease acquire returned %s", got)
 	}
 	if other() {
-		t.Error("another holder took the worker's live lease")
+		t.Error("contending holder stole live lease")
 	}
 	if got := turn(workers.OpTurnAcquire, "turn-holder", "300.0"); got != "true" {
-		t.Errorf("the holder's live lease answered %s", got)
+		t.Errorf("same-holder acquire returned %s", got)
 	}
 	if got := turn(workers.OpTurnRenew, "turn-holder", "60"); got != "true" {
-		t.Errorf("the holder's renewal answered %s", got)
+		t.Errorf("holder renewal returned %s", got)
 	}
 	if got := turn(workers.OpTurnRenew, "other", "60"); got != "false" {
-		t.Errorf("another holder's renewal answered %s", got)
+		t.Errorf("other-holder renewal returned %s", got)
 	}
 	fencedExec(t, o.st, `UPDATE session_turn_leases SET expires_at = 1`)
 	if got := turn(workers.OpTurnAcquire, "worker-turn", "300"); got != "true" {
-		t.Errorf("an expired lease answered %s", got)
+		t.Errorf("expired lease acquire returned %s", got)
 	}
 	if err := c.ReleaseTurnLease(ctx, o.session, "worker-turn"); err != nil {
 		t.Fatal(err)
@@ -1042,10 +1023,10 @@ func TestSessionOpsTurnLeaseSharesTheCoordinationLease(t *testing.T) {
 		t.Fatalf("TryTurnLease of an ended process = %v, %v", won, err)
 	}
 	if got := turn(workers.OpTurnAcquire, "worker-turn", "300"); got != "true" {
-		t.Errorf("the lease of an ended process answered %s", got)
+		t.Errorf("dead-process lease acquire returned %s", got)
 	}
 	if other() {
-		t.Error("another holder took the lease the worker took over")
+		t.Error("contending holder stole acquired lease")
 	}
 	for _, bad := range []string{`{"holder": "", "ttl_seconds": 300}`, `{"holder": "` + strings.Repeat("h", authority.IdentityMax+1) + `", "ttl_seconds": 300}`,
 		`{"holder": "h", "ttl_seconds": 0.05}`, `{"holder": "h", "ttl_seconds": 3601}`, `{"holder": "h", "ttl_seconds": true}`,
@@ -1054,14 +1035,14 @@ func TestSessionOpsTurnLeaseSharesTheCoordinationLease(t *testing.T) {
 	}
 }
 
-// The finish of the session family ends the execution
+// finish completes the execution.
 func TestSessionOpsFinishEndsTheExecution(t *testing.T) {
 	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	if got := o.ran(workers.OpFinish, `{}`); got != `{"status":"terminal"}` {
-		t.Errorf("the finish answered %s", got)
+		t.Errorf("finish returned %s", got)
 	}
 	if got := o.status(streamExecution); got != string(workers.StatusTerminal) {
-		t.Errorf("the execution is %s", got)
+		t.Errorf("execution state = %s", got)
 	}
 }

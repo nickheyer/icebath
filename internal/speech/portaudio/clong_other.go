@@ -4,11 +4,11 @@ package portaudio
 
 import "strings"
 
-// C long and unsigned long, pointer wide outside Windows
+// C long and unsigned long match pointer width on non-Windows Unix platforms.
 type (
 	clong  = int
 	culong = uint
 )
 
-// Name bytes that are not UTF-8, the invalid bytes replaced
+// deviceName normalizes invalid UTF-8 bytes in a device name.
 func deviceName(raw string, _ int32) string { return strings.ToValidUTF8(raw, "�") }

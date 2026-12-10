@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Scope over a fresh profile whose settings hold every setting of skills at its default
+// testScope creates a Scope backed by a fresh profile with default skills config.
 func testScope(t *testing.T) *Scope {
 	t.Helper()
 	dir := t.TempDir()
@@ -31,7 +31,7 @@ func testScope(t *testing.T) *Scope {
 	return &Scope{registry: &Registry{}, Config: cfg}
 }
 
-// Makes a skill in the folder under the path given, declaring the name, and answers its folder
+// testSkill creates a skill directory under root/rel with the declared name and returns its path.
 func testSkill(t *testing.T, root, rel, declared string) string {
 	t.Helper()
 	dir := filepath.Join(root, filepath.FromSlash(rel))
@@ -49,7 +49,7 @@ func testSkill(t *testing.T, root, rel, declared string) string {
 	return dir
 }
 
-// The skills of upstream's lock tests: two in a category folder and one whose folder and declared name differ
+// lockedSkills populates three test skills with locked-skill locked.
 func lockedSkills(t *testing.T) *Scope {
 	t.Helper()
 	s := testScope(t)
@@ -62,14 +62,13 @@ func lockedSkills(t *testing.T) *Scope {
 	return s
 }
 
-// Whether the guards refused the change for a lock, with the text given
+// refusedFor reports whether result is a lock refusal containing text.
 func refusedFor(result Result, text string) bool {
 	locked, _ := result["_locked"].(bool)
 	return result != nil && !result.OK() && locked && strings.Contains(result.Text("error"), text)
 }
 
-// A lock record that is there but can't be read, or holds no object of records, refuses every change of every skill to everyone, says the
-// record is damaged, and is never saved over
+// Verify unreadable or non-object .usage.json files fail closed across all skills without overwriting the file.
 func TestDamagedLockRecordRefusesEverySkill(t *testing.T) {
 	ctx := context.Background()
 	for label, damage := range map[string]string{"truncated": `{"locked-skill": `, "list": "[]", "null": "null", "text": `"x"`,
@@ -81,23 +80,23 @@ func TestDamagedLockRecordRefusesEverySkill(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := s.Usage(); err == nil {
-				t.Fatal("a damaged lock record reads as records")
+				t.Fatal("damaged lock file parsed without error")
 			}
 			for _, name := range []string{"free-skill", "locked-skill", "ops/free-skill", "huggingface-accelerate"} {
 				for _, review := range []context.Context{ctx, Review(ctx)} {
 					if got := s.preflight(review, "patch", name); !refusedFor(got, "cannot be read") {
-						t.Fatalf("a patch of %s over a damaged lock record answers %v", name, got)
+						t.Fatalf("patch of %s over damaged lock file returned %v", name, got)
 					}
 				}
 			}
 			if got := s.preflight(ctx, "delete", "free-skill"); !refusedFor(got, "lock record is damaged") {
-				t.Fatalf("a delete over a damaged lock record answers %v", got)
+				t.Fatalf("delete over damaged lock file returned %v", got)
 			}
 			if got := s.preflight(ctx, "create", "brand-new"); got != nil {
-				t.Fatalf("a create over a damaged lock record answers %v", got)
+				t.Fatalf("create over damaged lock file returned %v", got)
 			}
 			if _, err := s.LockedDirs(); err == nil {
-				t.Fatal("the locked folders of a damaged lock record read as known")
+				t.Fatal("LockedDirs succeeded on damaged lock file")
 			}
 			before, err := os.ReadFile(record)
 			if err != nil {
@@ -107,41 +106,41 @@ func TestDamagedLockRecordRefusesEverySkill(t *testing.T) {
 				"a lock": s.SetLocked(ctx, "free-skill", true), "an unlock": s.SetLocked(ctx, "locked-skill", false),
 				"a drop": s.drop(ctx, "free-skill")} {
 				if err == nil {
-					t.Fatalf("%s saved over a damaged lock record", what)
+					t.Fatalf("%s overwrote damaged lock file", what)
 				}
 			}
 			if after, err := os.ReadFile(record); err != nil || !bytes.Equal(after, before) {
-				t.Fatalf("the damaged lock record became %q, %v", after, err)
+				t.Fatalf("damaged lock file changed to %q, %v", after, err)
 			}
-			// Repairing the record restores the guards skill by skill
+			// Repairing the record restores per-skill guards.
 			if err := os.WriteFile(record, []byte(`{"locked-skill": {"locked": true}}`), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if got := s.preflight(ctx, "patch", "free-skill"); got != nil {
-				t.Fatalf("a patch of an unlocked skill over a repaired record answers %v", got)
+				t.Fatalf("patch of unlocked skill after repair returned %v", got)
 			}
 			if got := s.preflight(ctx, "patch", "locked-skill"); !refusedFor(got, LockRefusal("locked-skill")) {
-				t.Fatalf("a patch of the locked skill over a repaired record answers %v", got)
+				t.Fatalf("patch of locked skill after repair returned %v", got)
 			}
 		})
 	}
 }
 
-// The unreadable text names the record, refuses every skill and ends with what is wrong with the record
+// Verify UnreadableRefusal identifies the record, blocks edits, and appends the detail message.
 func TestUnreadableRefusalSaysWhy(t *testing.T) {
-	got := UnreadableRefusal("The skill usage file x can't be read: unexpected end of JSON input")
+	got := UnreadableRefusal("cannot read skill usage file x: unexpected end of JSON input")
 	for _, want := range []string{"skills/.usage.json", "cannot be read", "refuses to change any of them", "lock record is damaged",
-		"The skill usage file x can't be read: unexpected end of JSON input."} {
+		"Cannot read skill usage file x: unexpected end of JSON input."} {
 		if !strings.Contains(got, want) {
-			t.Fatalf("the unreadable text %q does not hold %q", got, want)
+			t.Fatalf("UnreadableRefusal(%q) missing %q", got, want)
 		}
 	}
 	if got := UnreadableRefusal(""); strings.HasSuffix(got, " ") {
-		t.Fatalf("the unreadable text with no detail is %q", got)
+		t.Fatalf("UnreadableRefusal(\"\") has trailing space: %q", got)
 	}
 }
 
-// A readable record guards only what it locks: with nothing locked, or no record at all, every skill may change
+// Verify readable lock files without locked entries allow edits and skip non-object entries.
 func TestReadableLockRecordGuardsOnlyItsLocks(t *testing.T) {
 	ctx := context.Background()
 	s := lockedSkills(t)
@@ -159,27 +158,27 @@ func TestReadableLockRecordGuardsOnlyItsLocks(t *testing.T) {
 		}
 		for _, name := range []string{"locked-skill", "free-skill", "accelerate"} {
 			if got := s.preflight(ctx, "patch", name); got != nil {
-				t.Fatalf("a patch of %s with nothing locked answers %v", name, got)
+				t.Fatalf("patch of %s with no locks returned %v", name, got)
 			}
 		}
 		if dirs, err := s.LockedDirs(); err != nil || len(dirs) != 0 {
-			t.Fatalf("with nothing locked the locked folders are %v, %v", dirs, err)
+			t.Fatalf("LockedDirs with no locks = %v, %v", dirs, err)
 		}
 	}
-	// An entry that is no object is no record, and leaves the others readable
+	// Non-object entries are ignored while valid lock entries remain readable.
 	if err := os.WriteFile(record, []byte(`{"locked-skill": {"locked": true}, "odd": 5, "gone": null, "said": "x"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	usage, err := s.Usage()
 	if err != nil || len(usage) != 1 || !usage["locked-skill"].Locked {
-		t.Fatalf("the records beside entries that are no object read as %v, %v", usage, err)
+		t.Fatalf("Usage with non-object entries = %v, %v", usage, err)
 	}
 	if got := s.preflight(ctx, "patch", "free-skill"); got != nil {
-		t.Fatalf("a patch of an unlocked skill answers %v", got)
+		t.Fatalf("patch of unlocked skill returned %v", got)
 	}
 }
 
-// A lock is kept under the folder's name or the declared one, and either guards the skill by any name it is reached by
+// Verify locks stored under either folder name or declared name guard the skill under all aliases.
 func TestLockFoundByEitherName(t *testing.T) {
 	ctx := context.Background()
 	s := lockedSkills(t)
@@ -188,7 +187,7 @@ func TestLockFoundByEitherName(t *testing.T) {
 	}
 	for _, name := range []string{"accelerate", "training/accelerate", "huggingface-accelerate"} {
 		if got := s.preflight(ctx, "edit", name); !refusedFor(got, "huggingface-accelerate") {
-			t.Fatalf("an edit of %s locked by its declared name answers %v", name, got)
+			t.Fatalf("edit of %s locked by declared name returned %v", name, got)
 		}
 	}
 	if err := s.SetLocked(ctx, "huggingface-accelerate", false); err != nil {
@@ -198,17 +197,16 @@ func TestLockFoundByEitherName(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := s.preflight(ctx, "write_file", "huggingface-accelerate"); !refusedFor(got, LockRefusal("accelerate")) {
-		t.Fatalf("a write of a skill locked by its folder's name, reached by its declared name, answers %v", got)
+		t.Fatalf("write_file of skill locked by folder name returned %v", got)
 	}
 	dirs, err := s.LockedDirs()
 	want := fsx.Resolved(filepath.Join(s.Dir(), "training", "accelerate"))
 	if err != nil || len(dirs) != 2 || dirs["accelerate"] != want || dirs["locked-skill"] == "" {
-		t.Fatalf("the locked folders are %v, %v", dirs, err)
+		t.Fatalf("LockedDirs = %v, %v", dirs, err)
 	}
 }
 
-// Every skill folder is found by its folder's name and its declared name, the first found for a name winning, archived and support folders
-// left out
+// Verify SkillDirs indexes both folder names and declared names while excluding archive and support subdirectories.
 func TestSkillDirsNameEverySkill(t *testing.T) {
 	s := lockedSkills(t)
 	testSkill(t, s.Dir(), ".archive/old-skill", "old-skill")
@@ -223,11 +221,11 @@ func TestSkillDirsNameEverySkill(t *testing.T) {
 		"second-free":            fsx.Resolved(filepath.Join(s.Dir(), "zz", "free-skill")),
 	}
 	if len(got) != len(want) {
-		t.Fatalf("the skill folders are %v", got)
+		t.Fatalf("SkillDirs = %v", got)
 	}
 	for name, dir := range want {
 		if got[name] != dir {
-			t.Fatalf("the skill folder of %s is %q, want %q", name, got[name], dir)
+			t.Fatalf("SkillDirs[%s] = %q, want %q", name, got[name], dir)
 		}
 	}
 }

@@ -16,19 +16,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// checkedAt is a time inside the trust window
+// checkedAt is a timestamp within the import trust window.
 var checkedAt = timestamppb.New(time.Unix(1_700_000_000, 0))
 
-// importProblems returns the problems the ImportErrors detail of an import refusal carries
+// importProblems extracts the ImportErrors detail from an invalid-argument error.
 func importProblems(t *testing.T, err error) []*sessionsv1.ImportProblem {
 	t.Helper()
 	refused, ok := errors.AsType[*connect.Error](err)
 	if !ok || refused.Code() != connect.CodeInvalidArgument {
-		t.Fatalf("%v is no invalid argument error", err)
+		t.Fatalf("err = %v, want CodeInvalidArgument", err)
 	}
 	details := refused.Details()
 	if len(details) != 1 {
-		t.Fatalf("%v has %d details", err, len(details))
+		t.Fatalf("err %v has %d details, want 1", err, len(details))
 	}
 	message, err := connectproto.UnmarshalErrorDetail(details[0])
 	if err != nil {
@@ -36,12 +36,12 @@ func importProblems(t *testing.T, err error) []*sessionsv1.ImportProblem {
 	}
 	held, ok := message.(*sessionsv1.ImportErrors)
 	if !ok {
-		t.Fatalf("the detail is a %T", message)
+		t.Fatalf("detail type = %T, want *sessionsv1.ImportErrors", message)
 	}
 	return held.GetProblems()
 }
 
-// Check refuses an import of more than sessions.ImportMaxSessions transcripts before it checks any (upstream import_sessions)
+// Verify that Check rejects batches larger than ImportMaxSessions before checking individual entries.
 func TestCheckRefusesMoreSessionsThanOneImportTakes(t *testing.T) {
 	transcripts := make([]*sessionsv1.Transcript, sessions.ImportMaxSessions+1)
 	for i := range transcripts {
@@ -50,17 +50,15 @@ func TestCheckRefusesMoreSessionsThanOneImportTakes(t *testing.T) {
 	err := Check(transcripts)
 	refused, ok := errors.AsType[*connect.Error](err)
 	if !ok || refused.Code() != connect.CodeInvalidArgument || len(refused.Details()) != 0 || !strings.Contains(err.Error(), "500") {
-		t.Fatalf("the import of 501 sessions is refused with %v", err)
+		t.Fatalf("import of 501 sessions: err = %v", err)
 	}
 	if err := Check(transcripts[:sessions.ImportMaxSessions]); err != nil {
-		t.Fatalf("the import of 500 sessions is refused with %v", err)
+		t.Fatalf("import of 500 sessions: err = %v", err)
 	}
 }
 
-// Check names every refused transcript by its place and id, each with the sentence of its check: a cost that is no finite number, a time
-// outside the trust window on a transcript without an id, which names no session because the store gives it its id, a role the store
-// can't keep, and an id given twice. A title source outside the vocabulary passes, as upstream imports the title without its source. A
-// lone refused transcript puts its problem in the message itself (upstream validate_import_payload and its callers' error list)
+// Verify that Check reports every invalid transcript by index and ID, omits synthetic IDs,
+// allows unknown title sources, and includes the single-session error directly in the message.
 func TestCheckNamesEveryRefusedTranscript(t *testing.T) {
 	transcripts := []*sessionsv1.Transcript{
 		{Session: &sessionsv1.Session{Id: "good", Source: "cli", Created: checkedAt}},
@@ -76,27 +74,26 @@ func TestCheckNamesEveryRefusedTranscript(t *testing.T) {
 		index       int32
 		id, mention string
 	}{{1, "nan", "session.estimated_cost_usd"}, {2, "", "session.messages[0].timestamp"}, {4, "role", "session.messages[0].role"},
-		{5, "good", "same id"}}
+		{5, "good", "Duplicate session id"}}
 	if len(problems) != len(want) {
-		t.Fatalf("the problems are %v", problems)
+		t.Fatalf("problems = %v", problems)
 	}
 	for i, w := range want {
 		if p := problems[i]; p.GetIndex() != w.index || p.GetSessionId() != w.id || !strings.Contains(p.GetError(), w.mention) {
-			t.Errorf("problem %d reads %v, want index %d, id %q and a mention of %q", i, p, w.index, w.id, w.mention)
+			t.Errorf("problem[%d] = %v, want index %d, id %q, substring %q", i, p, w.index, w.id, w.mention)
 		}
 	}
 	err := Check(transcripts[:2])
 	if problems := importProblems(t, err); len(problems) != 1 || !strings.Contains(err.Error(), "session nan") ||
 		!strings.Contains(err.Error(), "session.estimated_cost_usd") {
-		t.Errorf("a lone refused transcript reads %v", err)
+		t.Errorf("single invalid transcript err = %v", err)
 	}
 	if err := Check(transcripts[:1]); err != nil {
-		t.Errorf("a transcript that passes is refused with %v", err)
+		t.Errorf("valid transcript failed: %v", err)
 	}
 }
 
-// Check refuses a time past the range of a count of nanoseconds, which would wrap back into the trust window if it were counted that way:
-// a message time and a start of the year 2600 are each refused under their own field (upstream imports.py, test_import_rules.py)
+// Verify that timestamps beyond int64 nanosecond bounds (year 2600) are rejected rather than overflowing into the trust window.
 func TestCheckRefusesATimePastTheNanosecondRange(t *testing.T) {
 	far := timestamppb.New(time.Date(2600, time.March, 1, 0, 0, 0, 0, time.UTC))
 	for _, c := range []struct {
@@ -109,17 +106,16 @@ func TestCheckRefusesATimePastTheNanosecondRange(t *testing.T) {
 	} {
 		problems := importProblems(t, Check([]*sessionsv1.Transcript{c.given}))
 		if len(problems) != 1 || problems[0].GetSessionId() != "far" || !strings.Contains(problems[0].GetError(), c.mention) {
-			t.Errorf("the time of 2600 is refused with %v, want one problem of far that mentions %s", problems, c.mention)
+			t.Errorf("year-2600 timestamp problems = %v, want 1 problem for far mentioning %s", problems, c.mention)
 		}
 	}
-	// Written from its whole seconds, the time stays past the window in the backup line too
+	// Ensure seconds() also serializes year-2600 timestamps outside the trust window.
 	if got := seconds(far); got != float64(far.GetSeconds()) || sessions.Trusted(got.(float64)) {
-		t.Errorf("the time of 2600 is written as %v, want %d seconds and outside the trust window", got, far.GetSeconds())
+		t.Errorf("seconds(year 2600) = %v, want %d outside trust window", got, far.GetSeconds())
 	}
 }
 
-// The payload entry of a transcript is the object its JSONL backup line holds without the timings, so an import is checked as its
-// backup would be checked on a restore
+// Verify that payload produces the same object as JSONL minus timings.
 func TestPayloadIsTheBackupLine(t *testing.T) {
 	given := &sessionsv1.Transcript{Session: &sessionsv1.Session{Id: "s", Source: "cli", Created: checkedAt, Usage: &sessionsv1.Usage{Input: 3}},
 		Tools: []string{"read"}, Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "hi", Time: checkedAt,
@@ -136,6 +132,6 @@ func TestPayloadIsTheBackupLine(t *testing.T) {
 	line, _ := decoded.(*jsonx.Object)
 	line.Delete("timings")
 	if entry := payload(given); !jsonx.Equal(entry, line) {
-		t.Errorf("the payload entry differs from the backup line:\n%s\n%s", jsonText(entry), jsonText(line))
+		t.Errorf("payload differs from backup line:\n%s\n%s", jsonText(entry), jsonText(line))
 	}
 }

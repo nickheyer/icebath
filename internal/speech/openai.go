@@ -24,41 +24,39 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Address of OpenAI's API, where an audio client goes when given none
+// OpenAIBase is the default OpenAI API base URL.
 const OpenAIBase = "https://api.openai.com/v1"
 
-// Audio endpoints of OpenAI and the services that copy them, tried again as OpenAI's SDK tries
+// OpenAI calls OpenAI-compatible audio endpoints with SDK-style retries and timeouts.
 type OpenAI struct {
 	Key     string
 	BaseURL string
-	// Tries after the first, and the limit of each try
+	// Retry count after the initial attempt and per-attempt request timeout.
 	Retries int
 	Timeout time.Duration
-	// Environment of the profile the requests are for, which names their proxy and the authorities they trust: no proxy and the system's
-	// authorities alone when nil
+	// Profile environment for proxy and root CA configuration (direct with system roots when nil).
 	Env httpx.Env
-	// Headers every request carries under those of the call, such as OpenAI-Project
+	// Base headers included on every request (such as OpenAI-Project), overridden by per-call headers.
 	Headers map[string]string
 }
 
-// SpeechClient returns a speech client for the profile's environment, set up like the OpenAI SDK client: two retries after the first
-// try, with a ten minute timeout each.
+// SpeechClient constructs an OpenAI client with two retries and a 10-minute per-attempt timeout.
 func SpeechClient(env httpx.Env, key, base string) OpenAI {
 	return OpenAI{Key: key, BaseURL: base, Retries: 2, Timeout: 600 * time.Second, Env: env}
 }
 
-// Failed status of an OpenAI style API, worded as its SDK words it
+// APIError represents an HTTP error response from an OpenAI-compatible API.
 type APIError struct {
 	Status int
 	Body   any
 }
 
-// The status and what the service said, its own message when the body carries one
+// Format status code and extracted service error message.
 func (e *APIError) Error() string {
 	return fmt.Sprintf("Error code %d: %s", e.Status, cmp.Or(httpx.Message(e.Body), Text(e.Body)))
 }
 
-// A connection to the API that broke, or a try that ran out of time
+// ConnectionError represents a transport failure or request timeout.
 type ConnectionError struct {
 	Timeout bool
 	Err     error
@@ -73,19 +71,19 @@ func (e *ConnectionError) Error() string {
 
 func (e *ConnectionError) Unwrap() error { return e.Err }
 
-// One OpenAI style speech call
+// SpeechRequest configures a single OpenAI-compatible TTS request.
 type SpeechRequest struct {
 	Model, Voice, Text string
-	// File written, whose extension names the format asked for
+	// Target output file path; its extension determines the requested audio format.
 	Path string
-	// 1 for none sent
+	// Playback speed multiplier (1 omits the speed parameter).
 	Speed        float64
 	Instructions string
-	// Fields of the body beside OpenAI's own, such as lang_code
+	// Additional request body fields (such as lang_code).
 	Extra map[string]any
 }
 
-// Format of an OpenAI style speech reply the path's extension asks for: opus for .ogg, wav, flac, otherwise mp3
+// ResponseFormat maps the output file extension to an OpenAI TTS response_format ("opus" for .ogg, "wav", "flac", or "mp3").
 func ResponseFormat(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".ogg":
@@ -98,7 +96,7 @@ func ResponseFormat(path string) string {
 	return "mp3"
 }
 
-// Writes the speech of the request to its path
+// Speak synthesizes r.Text to r.Path.
 func (c OpenAI) Speak(ctx context.Context, r SpeechRequest) error {
 	body := map[string]any{"model": r.Model, "voice": r.Voice, "input": r.Text, "response_format": ResponseFormat(r.Path)}
 	if r.Speed != 1 {
@@ -113,7 +111,7 @@ func (c OpenAI) Speak(ctx context.Context, r SpeechRequest) error {
 	return c.Speech(ctx, body, map[string]string{"X-Idempotency-Key": uuid.NewString()}, r.Path)
 }
 
-// Writes the speech of a body POSTed to audio/speech to the path
+// Speech posts body to audio/speech and writes the audio response to path.
 func (c OpenAI) Speech(ctx context.Context, body map[string]any, headers map[string]string, path string) error {
 	response, err := c.SpeechStream(ctx, body, headers)
 	if err != nil {
@@ -128,7 +126,7 @@ func (c OpenAI) Speech(ctx context.Context, body map[string]any, headers map[str
 	return errors.Join(err, f.Close())
 }
 
-// Open reply of a body POSTed to audio/speech, for its audio to be read as it arrives
+// SpeechStream posts body to audio/speech and returns the open HTTP response for streaming.
 func (c OpenAI) SpeechStream(ctx context.Context, body map[string]any, headers map[string]string) (*http.Response, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -137,7 +135,7 @@ func (c OpenAI) SpeechStream(ctx context.Context, body map[string]any, headers m
 	return c.send(ctx, "audio/speech", "application/json", "application/octet-stream", payload, headers)
 }
 
-// Transcription of a file POSTed to audio/transcriptions with the fields: the text for response_format text, otherwise the reply's JSON
+// Transcription uploads path to audio/transcriptions with form fields, returning plain text or decoded JSON.
 func (c OpenAI) Transcription(ctx context.Context, path string, fields [][2]string) (any, error) {
 	parts := make([]Part, 0, len(fields)+1)
 	text := false
@@ -169,8 +167,7 @@ func (c OpenAI) Transcription(ctx context.Context, path string, fields [][2]stri
 	return decoded, nil
 }
 
-// One request through the proxy and authorities of the client's environment, tried again on a broken connection and on the failures the
-// SDK tries again, the open reply of the first success
+// send executes an HTTP POST with retries on connection errors and retryable HTTP status codes.
 func (c OpenAI) send(ctx context.Context, path, kind, accept string, payload []byte, headers map[string]string) (*http.Response, error) {
 	endpoint := strings.TrimRight(cmp.Or(strings.TrimSpace(c.BaseURL), OpenAIBase), "/") + "/" + path
 	timeout := cmp.Or(c.Timeout, 600*time.Second)
@@ -200,7 +197,7 @@ func (c OpenAI) send(ctx context.Context, path, kind, accept string, payload []b
 		if err != nil {
 			cancel()
 			if attempt < c.Retries && ctx.Err() == nil {
-				// The wait before the next try ends with the call
+				// Abort retry backoff immediately if the caller context finishes.
 				select {
 				case <-ctx.Done():
 				case <-time.After(httpx.Backoff(attempt, nil)):
@@ -239,7 +236,7 @@ func (c OpenAI) send(ctx context.Context, path, kind, accept string, payload []b
 	}
 }
 
-// Body that ends its request's time limit once closed
+// released wraps a response body to cancel the attempt timeout context on Close.
 type released struct {
 	io.ReadCloser
 	cancel context.CancelFunc
@@ -251,16 +248,16 @@ func (r released) Close() error {
 	return err
 }
 
-// Reply of a structured transcription without text, its message as the service gave it
+// ReplyError represents a structured transcription response missing transcript text.
 type ReplyError struct{ Message string }
 
 func (e *ReplyError) Error() string { return e.Message }
 
-// Text that some services wrap a transcript in: a language line and the transcript inside asr_text tags
+// asrText strips leading language tags and <asr_text> wrappers emitted by some ASR models.
 var asrText = regexp2.MustCompile(`^\s*language\s+[\w.-]+(?:\s*<audio_language>[^<]*</audio_language>)?\s*<asr_text>\s*(?<text>.*)`,
 	regexp2.IgnoreCase|regexp2.Singleline|regexp2.Unicode)
 
-// Plain transcript of a reply that is text, an object with text, or another value. An object without text fails with its error
+// TranscriptOf extracts transcript text from a plain string or JSON transcription response.
 func TranscriptOf(reply any) (string, error) {
 	var text string
 	switch v := reply.(type) {
@@ -284,11 +281,8 @@ func TranscriptOf(reply any) (string, error) {
 	return text, nil
 }
 
-// Transcribes through an OpenAI style transcriptions API with the language and prompt hinted. The request asks for the reply with segment
-// scores, so silence the model wrote words for is left out, and takes the shape the service's refusals taught for the model: a refused
-// reply format or language field is changed the way the refusal says, tried once more and remembered. A refusal that lists the models the
-// service accepts keeps them as the models list. A file the API refuses as unsupported, corrupted or invalid, or that a failing service
-// could not take, is sent once more transcoded to compact m4a
+// OpenAITranscribe sends an OpenAI-compatible transcription request with language and prompt hints,
+// adapting rejected parameters from error responses, filtering silent segments, and transcoding unsupported files to m4a.
 func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI, path, model string, hints Hints, label string, models List) Transcript {
 	create := func(file string) (any, error) {
 		learned := j.Learned(r.Name, model)
@@ -366,9 +360,7 @@ func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI,
 	return Transcript{Success: true, Text: text, Provider: label}
 }
 
-// reshaped reads a refusal of a transcription request and records how the next request is shaped for the model: the reply format or the
-// language field the service takes, the part of a prompt it reads, the upload caps it states, and the models it lists as accepted. It
-// reports whether the request should be sent again now.
+// reshaped inspects a 4xx refusal, updates learned model constraints, and reports whether to retry immediately.
 func (j *Job) reshaped(r Recognizer, model string, hints Hints, err error, models List) bool {
 	refusal, ok := Refusal(err)
 	if !ok || refusal.Status < 400 || refusal.Status >= 500 {
@@ -431,10 +423,10 @@ func (j *Job) reshaped(r Recognizer, model string, hints Hints, err error, model
 	return false
 }
 
-// charsPerToken is the characters one token of a prompt is counted as, when a refusal states a prompt cap in tokens.
+// charsPerToken estimates character budget per token when prompt limits are reported in tokens.
 const charsPerToken = 4
 
-// refuse records that the service refused a request field for the model, and the value or the field name to send in its place.
+// refuse records a rejected request field and its replacement value or field name.
 func refuse(learned *Row, field, remedy string) {
 	if learned.Refused == nil {
 		learned.Refused = map[string]string{}
@@ -442,8 +434,7 @@ func refuse(learned *Row, field, remedy string) {
 	learned.Refused[field] = remedy
 }
 
-// Transcript of a failed call to an OpenAI style transcription API: the file's permission, the reply's own message, the connection, the
-// status, otherwise the error itself
+// OpenAIFailure converts a failed OpenAI-compatible transcription error into a Transcript.
 func (r Recognizer) OpenAIFailure(err error, path, label string) Transcript {
 	if errors.Is(err, os.ErrPermission) {
 		return r.Failure("Permission denied: " + path)
@@ -461,7 +452,7 @@ func (r Recognizer) OpenAIFailure(err error, path, label string) Transcript {
 	return r.Failure(fmt.Sprintf("Transcription failed: %v", err))
 }
 
-// Transcript of a failed call to a service's own API: the file's permission, the reply's own message, otherwise the label and detail
+// CloudFailure converts a failed custom cloud transcription error into a Transcript.
 func (r Recognizer) CloudFailure(err error, path, label, detail string) Transcript {
 	if errors.Is(err, os.ErrPermission) {
 		return r.Failure("Permission denied: " + path)
@@ -473,8 +464,7 @@ func (r Recognizer) CloudFailure(err error, path, label, detail string) Transcri
 	return r.Failure(label + " failed: " + cmp.Or(detail, err.Error()))
 }
 
-// Transcript of a service's reply to an upload: an error status with the detail the reply gives otherwise its start, an empty transcript as
-// nothing said, otherwise the text found in the reply
+// Replied parses a cloud transcription HTTP response, extracting detail on error status and mapping empty text to NoSpeech.
 func (r Recognizer) Replied(response *http.Response, err error, path, label string, detail func(map[string]any) string,
 	text func(map[string]any) (string, error)) (Transcript, map[string]any) {
 	if err != nil {

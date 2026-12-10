@@ -1,5 +1,4 @@
-// Security guidance screen: whether it warns and what it does on a dangerous write, the dangerous code patterns with their on or off state
-// and match counts, toggling each pattern, a file scan for patterns, and the security guidance settings
+// Security guidance screen for configuring patterns, scanning files, and viewing match counts.
 package app
 
 import (
@@ -26,13 +25,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Security guidance screen ID
+// Screen is the ID for the Security guidance screen.
 const Screen = "securityguidance"
 
 const guidanceContext = "securityguidance"
 
 var guidanceKeys = []keys.Action{
-	{ID: "securityguidance.scan", Context: guidanceContext, Label: "scan", Doc: "Look for patterns of dangerous code in a file",
+	{ID: "securityguidance.scan", Context: guidanceContext, Label: "scan", Doc: "Scan a file for dangerous code patterns",
 		Default: []string{"s"}},
 }
 
@@ -68,7 +67,7 @@ type row struct {
 	advanced bool
 }
 
-// Security guidance screen for one profile
+// page manages the Security guidance screen state for a profile.
 type page struct {
 	kit      *tui.Kit
 	service  securityguidancev1connect.SecurityGuidanceServiceClient
@@ -171,7 +170,7 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Builds the rows once the status is read: the patterns, the settings, then the row that opens the advanced settings when there are any
+// order builds the list rows from patterns, settings, and the advanced settings entry.
 func (p *page) order() []row {
 	if !p.loaded {
 		return nil
@@ -192,7 +191,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// Cells for one row
+// cells formats columns for one row.
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -203,7 +202,7 @@ func (p *page) cells(r row) []string {
 			state = strs.Count(int(n), "match")
 		}
 		if rule.GetBroken() != "" {
-			state = render.Bad("Pattern does not compile", t)
+			state = render.Bad("Pattern failed to compile", t)
 		}
 		return []string{rule.GetTitle(), p.kit.Mark(true, rule.GetOn() && rule.GetBroken() == ""), state}
 	case r.setting != nil:
@@ -212,7 +211,7 @@ func (p *page) cells(r row) []string {
 	return p.advanced
 }
 
-// Detail pane lines for the selected row
+// detail formats detail pane lines for the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -220,7 +219,7 @@ func (p *page) detail(r row) []string {
 		rule := r.rule
 		lines := []string{rule.GetAbout() + ".", render.Dim(rule.GetName(), t)}
 		if rule.GetWarned() > 0 || rule.GetRefused() > 0 {
-			lines = append(lines, render.Dim("Since icebath started: warned "+strconv.Itoa(int(rule.GetWarned()))+", refused "+
+			lines = append(lines, render.Dim("Since startup: warned "+strconv.Itoa(int(rule.GetWarned()))+", refused "+
 				strconv.Itoa(int(rule.GetRefused()))+".", t))
 		}
 		if broken := rule.GetBroken(); broken != "" {
@@ -249,7 +248,7 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, scan}
 }
 
-// Reads the security guidance status. A failed read raises its reason as a toast
+// load fetches security guidance status and shows any error as a toast.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &securityguidancev1.StatusRequest{Profile: p.profile})
@@ -268,10 +267,10 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Turns one pattern on or off
+// toggle enables or disables one pattern.
 func (p *page) toggle(rule *securityguidancev1.Rule) tea.Cmd {
 	on := !rule.GetOn()
-	p.hub.Busy("Changing the pattern...")
+	p.hub.Busy("Updating pattern...")
 	return tui.Call(p.hub, func() (*securityguidancev1.RuleResponse, error) {
 		return p.service.Rule(p.kit.Env.Ctx, &securityguidancev1.RuleRequest{Profile: p.profile, Name: rule.GetName(), On: on})
 	}, func(*securityguidancev1.RuleResponse) tea.Cmd {
@@ -283,32 +282,32 @@ func (p *page) toggle(rule *securityguidancev1.Rule) tea.Cmd {
 	})
 }
 
-// Asks for a path on the server computer, scans that file and shows the matching patterns with their guidance
+// scan prompts for a file path, scans it, and displays matching patterns.
 func (p *page) scan() tea.Cmd {
-	field := cards.Field{Label: "File", Help: "A file on the computer that runs icebath."}
+	field := cards.Field{Label: "File", Help: "A file on the machine running icebath."}
 	return p.kit.Ask(p.hub, "Scan a file", field, "Scan", func(text string) tea.Cmd {
 		path := strings.TrimSpace(text)
-		p.hub.Busy("Looking at " + path + "...")
+		p.hub.Busy("Scanning " + path + "...")
 		return tui.Call(p.hub, func() (*securityguidancev1.ScanResponse, error) {
 			return p.service.Scan(p.kit.Env.Ctx, &securityguidancev1.ScanRequest{Profile: p.profile, Path: path})
 		}, func(response *securityguidancev1.ScanResponse) tea.Cmd {
 			p.hub.Quiet()
 			if len(response.GetFindings()) == 0 {
-				return p.hub.Done("No pattern of dangerous code matches " + path + ".")
+				return p.hub.Done("No dangerous code patterns matched " + path + ".")
 			}
 			return p.show("Patterns in "+path, strings.TrimSpace(response.GetGuidance()))
 		})
 	})
 }
 
-// Shows a long answer on its own page, which wraps the text to the page width
+// show opens a subpage with wrapped text output.
 func (p *page) show(title, text string) tea.Cmd {
 	lines := strings.Split(render.Untab(text), "\n")
 	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
 	return p.hub.Push(page)
 }
 
-// Runs words typed after /security-guidance on the screen: a one-line answer shows along the bottom, a longer answer on its own page
+// command executes /security-guidance arguments and displays output inline or on a subpage.
 func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*securityguidancev1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &securityguidancev1.CommandRequest{Profile: p.profile, Line: words})

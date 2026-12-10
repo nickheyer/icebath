@@ -23,28 +23,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Letters and digits a pairing code is made of, none that reads as another, and how many of them one has
+// Pairing code character set (excluding visually ambiguous glyphs) and length.
 const (
 	alphabet   = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	codeLength = 8
 )
 
-// How long a stranger who was declined is not answered again, and the strangers the user was told of that are remembered
+// Decline cooldown duration and in-memory deduplication cache limit for stranger notices.
 const (
 	declineEvery = 24 * time.Hour
 	toldKept     = 2048
 )
 
-// What a stranger is told when no pairing code can be given now
-const busy = "Too many people asked for a pairing code just now. Write again in a few minutes."
+// busy is sent to strangers when pending pairing capacity is full or locked out.
+const busy = "Too many pairing requests right now. Try again in a few minutes."
 
-// How pairing is bounded for a profile
+// limits holds resolved pairing rate and expiration thresholds for a profile.
 type limits struct {
 	lifetime, interval, lockout time.Duration
 	pending, failures           int
 }
 
-// The bounds the settings of the profile set, each of a value that is no number its default
+// limits resolves pairing thresholds from config, applying defaults when unset or non-positive.
 func (a *Access) limits(cfg *config.Config) limits {
 	positive := func(key string, fallback int) int {
 		if n := cfg.GetInt(key); n > 0 {
@@ -64,7 +64,7 @@ func (a *Access) limits(cfg *config.Config) limits {
 		failures: positive(accessconfig.MaxFailures, accessconfig.DefaultFailures)}
 }
 
-// A pairing code, each of its places drawn evenly from the alphabet, whose length divides the values of a byte
+// newCode generates a random pairing code from alphabet (32 chars divides 256 evenly without modulo bias).
 func newCode() string {
 	raw := make([]byte, codeLength)
 	_, _ = rand.Read(raw)
@@ -74,13 +74,13 @@ func newCode() string {
 	return string(raw)
 }
 
-// What is kept of a code in place of it
+// hashed returns the salted SHA-256 hex digest stored in place of a raw pairing code.
 func hashed(code string, salt []byte) string {
 	sum := sha256.Sum256(append(slices.Clone(salt), code...))
 	return hex.EncodeToString(sum[:])
 }
 
-// A code as it was given, however it was typed: upper case, without the spaces and dashes a user adds
+// typed normalizes user-entered pairing codes by stripping whitespace and hyphens and uppercasing.
 func typed(code string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || r == '-' {
@@ -90,7 +90,7 @@ func typed(code string) string {
 	}, code)
 }
 
-// Whether the text is the id of a request as the list of those that wait shows it
+// requestID reports whether text matches a 16-character hex pending request ID.
 func requestID(text string) bool {
 	if len(text) != 16 {
 		return false
@@ -99,7 +99,7 @@ func requestID(text string) bool {
 	return err == nil
 }
 
-// Whether the text reads as a pairing code however it was typed, or as the id of a request as the list of those that wait shows it
+// Coded reports whether text parses as a valid pairing code or pending request ID.
 func Coded(text string) bool {
 	if requestID(strings.ToLower(strings.TrimSpace(text))) {
 		return true
@@ -108,7 +108,7 @@ func Coded(text string) bool {
 	return len(code) == codeLength && strings.Trim(code, alphabet) == ""
 }
 
-// Whether the request was given the code
+// proves reports whether code matches the salted hash stored for this request.
 func (r *Asking) proves(code string) bool {
 	salt, err := hex.DecodeString(r.Salt)
 	if err != nil || r.Hash == "" {
@@ -117,7 +117,7 @@ func (r *Asking) proves(code string) bool {
 	return subtle.ConstantTimeCompare([]byte(hashed(code, salt)), []byte(r.Hash)) == 1
 }
 
-// Keys a sender is held off under on an app, one for each form they are known by
+// marks returns per-app tracking keys for each normalized form of a sender identity.
 func marks(app string, who names) []string {
 	forms := who.sorted()
 	for i, form := range forms {
@@ -126,10 +126,10 @@ func marks(app string, who names) []string {
 	return forms
 }
 
-// What a stranger gets for writing to the app directly: a pairing code, the decline message or nothing
+// stranger handles an unapproved direct-message sender by issuing a pairing code, declining, or ignoring and notifying.
 func (a *Access) stranger(ctx context.Context, p policy, request Request, who names) Decision {
 	if !p.cfg.Exists(p.cfg.Profile()) {
-		return Decision{Verdict: Ignore, Why: "the profile is gone"}
+		return Decision{Verdict: Ignore, Why: "profile missing"}
 	}
 	switch p.strangers() {
 	case accessconfig.Pair:
@@ -137,13 +137,12 @@ func (a *Access) stranger(ctx context.Context, p policy, request Request, who na
 	case accessconfig.Decline:
 		return a.decline(ctx, p, request, who)
 	}
-	a.notice(ctx, p.cfg, p.app, request.Chat, who, fmt.Sprintf("%s wrote to you on %s and was not answered because they are not approved. "+
+	a.notice(ctx, p.cfg, p.app, request.Chat, who, fmt.Sprintf("%s messaged you on %s and received no reply because they are not approved. "+
 		"Approve them in /pairing.", called(request.Name, request.User), a.Title(p.cfg, p.app)))
-	return Decision{Verdict: Ignore, Why: "the sender is a stranger"}
+	return Decision{Verdict: Ignore, Why: "sender is not approved"}
 }
 
-// Gives the stranger a pairing code, which replaces the one they were given before. One who was given a code a short while
-// ago gets nothing, and one who asks while no code can be given is told so once
+// pair issues or replaces a pending pairing code for an unapproved sender, throttling repeat prompts and capacity lockouts.
 func (a *Access) pair(ctx context.Context, p policy, request Request, who names) Decision {
 	bounds, now := a.limits(p.cfg), a.now()
 	var code string
@@ -188,31 +187,30 @@ func (a *Access) pair(ctx context.Context, p policy, request Request, who names)
 	switch {
 	case err != nil:
 		log.Warn().Str("profile", p.cfg.Profile()).Str("app", p.app).Err(err).
-			Msg("A pairing code could not be saved, so the stranger did not get one")
-		return Decision{Verdict: Ignore, Why: "the pairing code could not be kept"}
+			Msg("Failed to persist pairing code; ignoring sender")
+		return Decision{Verdict: Ignore, Why: "pairing code save failed"}
 	case quiet:
-		return Decision{Verdict: Ignore, Why: "the sender was given a pairing code a short while ago"}
+		return Decision{Verdict: Ignore, Why: "pairing code already sent recently"}
 	case full:
-		return Decision{Verdict: Refuse, Reply: busy, Why: "no pairing code can be given now"}
+		return Decision{Verdict: Refuse, Reply: busy, Why: "pairing queue full or locked"}
 	}
-	a.say(p.cfg, fmt.Sprintf("%s wrote to you on %s and waits to be let in. Approve or deny them in /pairing.",
+	a.say(p.cfg, fmt.Sprintf("%s messaged you on %s and is awaiting approval. Approve or deny them in /pairing.",
 		called(request.Name, request.User), a.Title(p.cfg, p.app)))
-	return Decision{Verdict: Pair, Reply: invitation(code, p.cfg.Profile(), bounds.lifetime), Why: "the sender was given a pairing code"}
+	return Decision{Verdict: Pair, Reply: invitation(code, p.cfg.Profile(), bounds.lifetime), Why: "issued pairing code"}
 }
 
-// What a stranger is told with the pairing code: the line that approves it in icebath, which names the profile the code is of unless that
-// is the default one
+// invitation formats the pairing message sent to an unapproved user, omitting the profile prefix for the default profile.
 func invitation(code, owner string, lifetime time.Duration) string {
 	if owner == profile.Default {
 		owner = ""
 	}
-	return "Hi! I don't know you yet, so I can't answer until my owner approves you.\n\n" +
-		"Your pairing code is " + code + ". It is good for " + strs.About(lifetime) + ".\n\n" +
-		"If you run me, open icebath and type /pairing " + profile.Join(owner, code) + " to approve it. If someone else does, send them " +
-		"that line. Then write to me again."
+	return "Hi! I do not recognize you yet, so I cannot reply until my owner approves you.\n\n" +
+		"Your pairing code is " + code + ". It is valid for " + strs.About(lifetime) + ".\n\n" +
+		"If you own this bot, open icebath and run /pairing " + profile.Join(owner, code) + " to approve it. Otherwise, send them " +
+		"that command, then message me again."
 }
 
-// Tells the stranger once a day that they are not answered, in the words the profile set or the usual ones
+// decline sends the configured decline reply at most once per day for an unapproved sender.
 func (a *Access) decline(ctx context.Context, p policy, request Request, who names) Decision {
 	bounds, now := a.limits(p.cfg), a.now()
 	fresh := false
@@ -231,19 +229,18 @@ func (a *Access) decline(ctx context.Context, p policy, request Request, who nam
 	switch {
 	case err != nil:
 		log.Warn().Str("profile", p.cfg.Profile()).Str("app", p.app).Err(err).
-			Msg("A declined stranger could not be saved, so they were not answered")
-		return Decision{Verdict: Ignore, Why: "the decline could not be kept"}
+			Msg("Failed to persist decline state; ignoring sender")
+		return Decision{Verdict: Ignore, Why: "decline save failed"}
 	case !fresh:
-		return Decision{Verdict: Ignore, Why: "the sender was declined within the last day"}
+		return Decision{Verdict: Ignore, Why: "sender already declined within 24h"}
 	}
-	a.notice(ctx, p.cfg, p.app, request.Chat, who, fmt.Sprintf("%s wrote to you on %s and was declined, because you have not let them in. "+
+	a.notice(ctx, p.cfg, p.app, request.Chat, who, fmt.Sprintf("%s messaged you on %s and was declined because they are not approved. "+
 		"Approve them in /pairing.", called(request.Name, request.User), a.Title(p.cfg, p.app)))
 	return Decision{Verdict: Refuse, Reply: p.cfg.GetString(accessconfig.DeclineMessage),
-		Why: "the sender is a stranger and was declined"}
+		Why: "declined unapproved sender"}
 }
 
-// tidy returns a sender's full name as it is saved and shown: on one line, without the characters that would make it a mention, a link or
-// markup.
+// tidy normalizes a sender display name onto a single line, stripping characters that could render as mentions, links, or markup.
 func tidy(name string) string {
 	name = strings.Map(func(r rune) rune {
 		switch {
@@ -257,21 +254,21 @@ func tidy(name string) string {
 	return strings.Join(strings.Fields(name), " ")
 }
 
-// A sender as the user is told of them: their name with their id, or the id alone
+// called formats a sender's display name and ID for user notifications.
 func called(name, user string) string {
 	name, user = tidy(name), strings.TrimSpace(user)
 	switch {
 	case name == "" && user == "":
-		return "Someone"
+		return "An unknown user"
 	case name == "":
-		return "Someone with the id " + user
+		return "User " + user
 	case user == "" || strings.EqualFold(name, user):
 		return name
 	}
-	return name + " with the id " + user
+	return name + " (" + user + ")"
 }
 
-// Tells the user on the profile something in icebath, unless the profile turned that off
+// say forwards an in-app notification for the profile unless pairing notifications are disabled.
 func (a *Access) say(cfg *config.Config, text string) {
 	a.mu.Lock()
 	tell := a.tell
@@ -285,8 +282,8 @@ func (a *Access) say(cfg *config.Config, text string) {
 	tell(cfg.Profile(), text)
 }
 
-// Tells the user of a stranger who got no code, once for each stranger while icebath runs: in icebath, and in the home chat of the app
-// unless that is the chat the stranger wrote in, where the profile did not turn telling off
+// notice alerts the user once per unknown sender per process in icebath and optionally in the app's home channel
+// (unless the sender wrote in that home channel).
 func (a *Access) notice(ctx context.Context, cfg *config.Config, app, chat string, who names, text string) {
 	key := cfg.Profile() + "\x00" + app + "\x00" + strings.Join(who.sorted(), "\x00")
 	a.mu.Lock()
@@ -310,19 +307,19 @@ func (a *Access) notice(ctx context.Context, cfg *config.Config, app, chat strin
 		return
 	}
 	if err := post(ctx, cfg, app, home, text); err != nil {
-		log.Debug().Str("profile", cfg.Profile()).Str("app", app).Err(err).Msg("A stranger was not announced in the app's home chat")
+		log.Debug().Str("profile", cfg.Profile()).Str("app", app).Err(err).Msg("Failed to post stranger notice in app home channel")
 	}
 }
 
-// Why nothing of the profile can be kept, nil when it can: the profile is gone
+// usable verifies the active profile exists before mutating its access store.
 func usable(cfg *config.Config) error {
 	if !cfg.Exists(cfg.Profile()) {
-		return fmt.Errorf("There is no profile named %s. Your profiles are in /profiles.", cfg.Profile())
+		return fmt.Errorf("Profile %q not found. See /profiles.", cfg.Profile())
 	}
 	return nil
 }
 
-// Pairing codes of the profile that wait to be approved, by app and then the oldest first, those that ran out left out
+// Pending returns active unexpired pairing requests for the profile, sorted by platform, creation time, and ID.
 func (a *Access) Pending(cfg *config.Config) ([]Asking, error) {
 	held, err := load[waiting](a.store(cfg), waitingFile)
 	if err != nil {
@@ -352,22 +349,22 @@ func (a *Access) Pending(cfg *config.Config) ([]Asking, error) {
 	return out, nil
 }
 
-// How long a pairing code of the profile is good for
+// Lifetime returns how long pairing codes remain valid for the profile.
 func (a *Access) Lifetime(cfg *config.Config) time.Duration {
 	return a.limits(cfg).lifetime
 }
 
-// When a pairing code that waits runs out
+// Expires returns the expiration timestamp for asking.
 func (a *Access) Expires(cfg *config.Config, asking Asking) time.Time {
 	return asking.At.Add(a.Lifetime(cfg))
 }
 
-// How long the pairing code that waits is still good for
+// Until returns the remaining lifetime for asking.
 func (a *Access) Until(cfg *config.Config, asking Asking) time.Duration {
 	return a.Expires(cfg, asking).Sub(a.now())
 }
 
-// The people the profile approved and those it shut out, each by app and then by name
+// People returns approved and blocked users for the profile, sorted by platform and name.
 func (a *Access) People(cfg *config.Config) (approved, blocked []Person, err error) {
 	held, err := a.store(cfg).people()
 	if err != nil {
@@ -376,19 +373,18 @@ func (a *Access) People(cfg *config.Config) (approved, blocked []Person, err err
 	return flat(held.Approved), flat(held.Blocked), nil
 }
 
-// Entries of the app's own lists of the settings that let people in, as they are written, every ${NAME} kept, each once and a star left out
+// Listed returns raw config allowlist entries for platform (preserving ${ENV} placeholders, excluding "*").
 func (a *Access) Listed(cfg *config.Config, platform string) []string {
 	view := cfg.View(gatewayconfig.Platform(normal(platform)))
 	return distinct(entries(view.Written(accessconfig.AllowFrom)), entries(view.Written(accessconfig.GroupAllowFrom)))
 }
 
-// Entries of the list of the settings that lets people in on every app, as they are written, every ${NAME} kept, each once and a star
-// left out
+// Shared returns raw global allowlist entries across all apps (preserving ${ENV} placeholders, excluding "*").
 func (a *Access) Shared(cfg *config.Config) []string {
 	return distinct(entries(cfg.Written(accessconfig.AllowedUsers)))
 }
 
-// The entries of the lists that name someone, each once
+// distinct deduplicates entries across lists while omitting wildcard "*".
 func distinct(lists ...[]string) []string {
 	out := []string{}
 	for _, list := range lists {
@@ -401,7 +397,7 @@ func distinct(lists ...[]string) []string {
 	return out
 }
 
-// The people of every app in one list, each naming its app, by app and then by what they are called
+// flat flattens per-platform Person slices and sorts by platform, display name, and user ID.
 func flat(lists map[string][]Person) []Person {
 	var out []Person
 	for app, list := range lists {
@@ -422,8 +418,7 @@ func flat(lists map[string][]Person) []Person {
 	return out
 }
 
-// Puts the user among those approved on their app, in the place of whoever was there under the same id, and takes them out of those
-// shut out
+// approve adds person to the app's approved list (replacing any prior matching entry) and removes any block.
 func (p *people) approve(person Person) {
 	who := known(person.User)
 	keep := func(other Person) bool { return who.is(other.User) }
@@ -431,7 +426,7 @@ func (p *people) approve(person Person) {
 	p.Blocked[person.Platform] = slices.DeleteFunc(p.Blocked[person.Platform], keep)
 }
 
-// Approves the pairing request listed under the id on the app, and tells the user approved in the chat their code was given in
+// Approve approves the pending pairing request by ID on platform and notifies the user if connected.
 func (a *Access) Approve(ctx context.Context, cfg *config.Config, platform, id string) (Person, error) {
 	if err := usable(cfg); err != nil {
 		return Person{}, err
@@ -443,7 +438,7 @@ func (a *Access) Approve(ctx context.Context, cfg *config.Config, platform, id s
 		w.prune(now, bounds.lifetime, bounds.interval, declineEvery)
 		asking := w.Requests[app][id]
 		if asking == nil {
-			return fmt.Errorf("No pairing request %s waits on %s. It may have run out. Open /pairing to see those that wait.", id,
+			return fmt.Errorf("No pending pairing request %s on %s; it may have expired. Check /pairing for active requests.", id,
 				a.Title(cfg, app))
 		}
 		person = Person{Platform: app, User: asking.User, Name: asking.Name, Aliases: asking.Aliases, At: now}
@@ -460,8 +455,8 @@ func (a *Access) Approve(ctx context.Context, cfg *config.Config, platform, id s
 	return person, nil
 }
 
-// Approves the pairing request a code proves, on whichever app the code was given. The id of a request as the list shows it is taken in
-// place of a code. A wrong code counts toward the number after which no code is taken for a while
+// Redeem approves a pending pairing request matching the given pairing code or request ID across any app.
+// Repeated invalid codes trigger a temporary code-entry lockout.
 func (a *Access) Redeem(ctx context.Context, cfg *config.Config, code string) (Person, error) {
 	if err := usable(cfg); err != nil {
 		return Person{}, err
@@ -476,11 +471,11 @@ func (a *Access) Redeem(ctx context.Context, cfg *config.Config, code string) (P
 				return a.Approve(ctx, cfg, asking.Platform, id)
 			}
 		}
-		return Person{}, fmt.Errorf("No pairing request %s waits. It may have run out. Open /pairing to see those that wait.", id)
+		return Person{}, fmt.Errorf("No pending pairing request %s; it may have expired. Check /pairing for active requests.", id)
 	}
 	code = typed(code)
 	if code == "" {
-		return Person{}, errors.New("Type the pairing code they received, such as ABCD2345.")
+		return Person{}, errors.New("Enter the pairing code the user received, such as ABCD2345.")
 	}
 	bounds, now := a.limits(cfg), a.now()
 	var person Person
@@ -488,8 +483,8 @@ func (a *Access) Redeem(ctx context.Context, cfg *config.Config, code string) (P
 	err := a.store(cfg).change(ctx, func(p *people, w *waiting) error {
 		w.prune(now, bounds.lifetime, bounds.interval, declineEvery)
 		if now.Before(w.Locked) {
-			refusal = fmt.Errorf("Too many wrong codes were typed, so no code is taken for %s. Approve the request in the list of "+
-				"/pairing instead.", strs.About(w.Locked.Sub(now)))
+			refusal = fmt.Errorf("Code entry is locked for %s after too many invalid attempts. Approve requests from the /pairing "+
+				"list instead.", strs.About(w.Locked.Sub(now)))
 			return nil
 		}
 		for _, app := range slices.Sorted(maps.Keys(w.Requests)) {
@@ -505,11 +500,11 @@ func (a *Access) Redeem(ctx context.Context, cfg *config.Config, code string) (P
 				return nil
 			}
 		}
-		refusal = errors.New("No pairing request has that code. It may have expired, so ask them to write again for a new one.")
+		refusal = errors.New("No pairing request matches that code. It may have expired; ask them to message again for a new code.")
 		if w.Failures++; w.Failures >= bounds.failures {
 			w.Failures, w.Locked = 0, now.Add(bounds.lockout)
-			refusal = fmt.Errorf("That was the last of too many wrong codes, so no code is taken for %s. Approve the request in the "+
-				"list of /pairing instead.", strs.About(bounds.lockout))
+			refusal = fmt.Errorf("Too many invalid codes; code entry is locked for %s. Approve requests from the /pairing list "+
+				"instead.", strs.About(bounds.lockout))
 		}
 		return nil
 	})
@@ -520,19 +515,18 @@ func (a *Access) Redeem(ctx context.Context, cfg *config.Config, code string) (P
 	return person, nil
 }
 
-// What someone just approved is told in the chat their pairing code was given in
-const welcomed = "You were let in. Write to me again and I will answer."
+// welcomed is sent in the chat where a user's pairing code was issued once approved.
+const welcomed = "You have been approved. Message me again and I will reply."
 
-// Has someone just approved told so in the chat their code was given in, by whichever icebath holds the profile's connections
+// welcome queues an approval confirmation message for delivery by an active gateway connection.
 func (w *waiting) welcome(app, chat string, now time.Time) {
 	if chat != "" {
 		w.Welcomes = append(w.Welcomes, welcome{Platform: app, Chat: chat, At: now})
 	}
 }
 
-// Tells the people of the profile who were just approved so, each in the chat their code was given in. Only the icebath that holds the
-// profile's connections can post there, so the one that approved leaves the line for it when it holds none: the host of the chat apps
-// calls this every little while for the profiles it connects. A line nobody could post within the hour is let go
+// Greet delivers pending approval confirmations in the chats where pairing codes were issued.
+// Unconnected processes leave notices queued for the connected gateway host; notices expire after one hour.
 func (a *Access) Greet(ctx context.Context, cfg *config.Config) {
 	a.mu.Lock()
 	post := a.post
@@ -552,7 +546,7 @@ func (a *Access) Greet(ctx context.Context, cfg *config.Config) {
 			continue
 		}
 		if err := post(ctx, cfg, due.Platform, due.Chat, welcomed); err != nil {
-			log.Debug().Str("profile", cfg.Profile()).Str("app", due.Platform).Err(err).Msg("An approved user has not been notified yet")
+			log.Debug().Str("profile", cfg.Profile()).Str("app", due.Platform).Err(err).Msg("Failed to deliver approval confirmation")
 			continue
 		}
 		told = append(told, due)
@@ -570,11 +564,11 @@ func (a *Access) Greet(ctx context.Context, cfg *config.Config) {
 	})
 	if err != nil {
 		log.Warn().Str("profile", cfg.Profile()).Err(err).
-			Msg("The list of notified approved users could not be saved, so they may be notified again")
+			Msg("Failed to clear sent approval notices; users may receive duplicates")
 	}
 }
 
-// Takes the pairing request listed under the id on the app out of those that wait, and shuts its sender out for good when asked to
+// Deny removes the pending pairing request by ID and optionally blocks the sender permanently.
 func (a *Access) Deny(ctx context.Context, cfg *config.Config, platform, id string, block bool) (Asking, error) {
 	if err := usable(cfg); err != nil {
 		return Asking{}, err
@@ -585,7 +579,7 @@ func (a *Access) Deny(ctx context.Context, cfg *config.Config, platform, id stri
 	err := a.store(cfg).change(ctx, func(p *people, w *waiting) error {
 		asking := w.Requests[app][id]
 		if asking == nil {
-			return fmt.Errorf("No pairing request %s waits on %s. It may have run out.", id, a.Title(cfg, app))
+			return fmt.Errorf("No pending pairing request %s on %s; it may have expired.", id, a.Title(cfg, app))
 		}
 		denied = *asking
 		denied.ID, denied.Platform = id, app
@@ -598,7 +592,7 @@ func (a *Access) Deny(ctx context.Context, cfg *config.Config, platform, id stri
 	return denied, err
 }
 
-// Puts the user among those shut out on their app, and takes them out of those approved
+// block adds person to the app's blocked list and removes them from the approved list.
 func (p *people) block(person Person) {
 	who := known(person.User)
 	same := func(other Person) bool { return who.is(other.User) }
@@ -606,22 +600,22 @@ func (p *people) block(person Person) {
 	p.Approved[person.Platform] = slices.DeleteFunc(p.Approved[person.Platform], same)
 }
 
-// The app and the id of a user as they are kept, or why they can't be: the name is no app's, or the id is missing
+// named validates and normalizes platform and user ID inputs for pairing management methods.
 func (a *Access) named(cfg *config.Config, platform, user string) (app, id string, err error) {
 	app, id = normal(platform), strings.TrimSpace(user)
 	apps := a.Apps(cfg)
 	switch {
 	case app == "" || !config.Named(app):
-		return "", "", errors.New("Give their chat app, such as telegram.")
+		return "", "", errors.New("Specify a chat app such as telegram.")
 	case len(apps) > 0 && !slices.ContainsFunc(apps, func(known App) bool { return known.Name == app }):
-		return "", "", fmt.Errorf("There is no chat app named %s. Open /pairing to see the available apps.", app)
+		return "", "", fmt.Errorf("Unknown chat app %q. Open /pairing to see available apps.", app)
 	case id == "" || id == "*":
-		return "", "", errors.New("Give their user id in the app.")
+		return "", "", errors.New("Specify the user ID in the app.")
 	}
 	return app, id, nil
 }
 
-// Lets a person in on an app by their id there, without a pairing code
+// Add directly approves a user by platform and user ID without requiring a pairing code.
 func (a *Access) Add(ctx context.Context, cfg *config.Config, platform, user, name string) (Person, error) {
 	if err := usable(cfg); err != nil {
 		return Person{}, err
@@ -632,7 +626,7 @@ func (a *Access) Add(ctx context.Context, cfg *config.Config, platform, user, na
 	}
 	person := Person{Platform: app, User: id, Name: tidy(name), At: a.now()}
 	err = a.store(cfg).change(ctx, func(p *people, w *waiting) error {
-		// A code the user waits on is no longer needed
+		// Remove any superseded pending pairing request for this user.
 		who := known(id)
 		for request, asking := range w.Requests[app] {
 			if who.is(asking.User) {
@@ -646,19 +640,17 @@ func (a *Access) Add(ctx context.Context, cfg *config.Config, platform, user, na
 	return person, err
 }
 
-// What a revoke did
+// Revoked describes the outcome of revoking a user's access on a chat app.
 type Revoked struct {
-	// The user as they were approved, the id alone when they were let in by a list of the settings only
+	// Person is the removed user record (only User and Platform when removed solely from config lists).
 	Person Person
-	// Titles of the settings the user was taken out of
+	// Settings lists the titles of config allowlist settings from which the user was removed.
 	Settings []string
-	// Why the user is still let in after all, as a sentence, empty when no list names them any more: a list the revoke could not
-	// change, such as one an environment variable sets, or the list every app shares
+	// Still explains any remaining read-only, global, or approver entry that continues to grant access.
 	Still string
 }
 
-// Takes a user's leave to write on an app away: they go from the people approved and from the app's own lists of people in the
-// settings. What still lets them in after that, such as a list every app shares, is said and left as it is
+// Revoke removes a user's access from stored approvals and writable app allowlists, reporting any remaining access sources.
 func (a *Access) Revoke(ctx context.Context, cfg *config.Config, platform, user string) (Revoked, error) {
 	if err := usable(cfg); err != nil {
 		return Revoked{}, err
@@ -674,7 +666,7 @@ func (a *Access) Revoke(ctx context.Context, cfg *config.Config, platform, user 
 		if at := among(p.Approved[app], who); at >= 0 {
 			revoked.Person, found = p.Approved[app][at], true
 			revoked.Person.Platform = app
-			// Everything else the app knew them by then names them in the lists too
+			// Include recorded aliases when matching user entries in config lists.
 			who = known(append([]string{id, revoked.Person.User}, revoked.Person.Aliases...)...)
 			p.Approved[app] = slices.DeleteFunc(p.Approved[app], func(other Person) bool { return who.is(other.User) })
 		}
@@ -692,10 +684,10 @@ func (a *Access) Revoke(ctx context.Context, cfg *config.Config, platform, user 
 			continue
 		}
 		kept := slices.DeleteFunc(slices.Clone(listed), func(entry string) bool { return slices.Contains(theirs, entry) })
-		// A list that could not be changed still names them, which lingers says to the user
+		// Read-only config sources fail to update here and are surfaced by lingers below.
 		if err := cfg.Set(key, kept); err != nil {
 			log.Warn().Str("profile", cfg.Profile()).Str("app", app).Str("setting", key).Err(err).
-				Msg("A revoked chat app user could not be removed from a settings list")
+				Msg("Failed to remove revoked user from settings list")
 			continue
 		}
 		title := name
@@ -711,23 +703,21 @@ func (a *Access) Revoke(ctx context.Context, cfg *config.Config, platform, user 
 	return revoked, nil
 }
 
-// Why a user is still let in on an app once they were revoked, as a sentence for the user who revoked them: a list of the settings
-// that still names them, which the revoke could not change or which more than this app goes by, or the approvers naming them. Empty when
-// nothing names them
+// lingers reports whether read-only app allowlists, global allowlists, or approver entries still authorize who.
 func (a *Access) lingers(p policy, who names) string {
 	title := a.Title(p.cfg, p.app)
 	switch {
 	case len(who.among(p.list(accessconfig.AllowFrom))) > 0, len(who.among(p.list(accessconfig.GroupAllowFrom))) > 0:
 		return "The " + title + " settings still list them in a read-only source, such as an environment variable. Remove them there."
 	case len(who.among(entries(p.cfg.Get(accessconfig.AllowedUsers)))) > 0:
-		return "They are still on the allowlist for all chat apps. Remove them in Settings to block them on " + title + " too."
+		return "They remain on the global allowlist for all chat apps. Remove them in Settings to revoke access on " + title + "."
 	case p.approver(who):
-		return "They are one of the approvers, who are always let in. Take them out of Approvers in Settings to shut them out of " + title + "."
+		return "They are an approver and retain access. Remove them from Approvers in Settings to revoke access on " + title + "."
 	}
 	return ""
 }
 
-// Shuts a person out on an app by their id there: no chat of the app answers them, whatever else lets them in
+// Block adds a user to the app's blocklist, canceling any approval or pending pairing request.
 func (a *Access) Block(ctx context.Context, cfg *config.Config, platform, user, name string) (Person, error) {
 	if err := usable(cfg); err != nil {
 		return Person{}, err
@@ -754,7 +744,7 @@ func (a *Access) Block(ctx context.Context, cfg *config.Config, platform, user, 
 	return person, err
 }
 
-// Takes a person out of those shut out on an app
+// Unblock removes a user from the app's blocklist.
 func (a *Access) Unblock(ctx context.Context, cfg *config.Config, platform, user string) (Person, error) {
 	if err := usable(cfg); err != nil {
 		return Person{}, err
@@ -767,7 +757,7 @@ func (a *Access) Unblock(ctx context.Context, cfg *config.Config, platform, user
 	err = a.store(cfg).change(ctx, func(p *people, _ *waiting) error {
 		at := among(p.Blocked[app], known(id))
 		if at < 0 {
-			return fmt.Errorf("%s is not among the people blocked on %s.", id, a.Title(cfg, app))
+			return fmt.Errorf("%s is not blocked on %s.", id, a.Title(cfg, app))
 		}
 		person = p.Blocked[app][at]
 		person.Platform = app
@@ -777,7 +767,7 @@ func (a *Access) Unblock(ctx context.Context, cfg *config.Config, platform, user
 	return person, err
 }
 
-// Lets every pairing code of the app that waits go, those of every app for no name: how many went
+// Clear removes pending pairing requests for platform, or all platforms when empty, returning the count removed.
 func (a *Access) Clear(ctx context.Context, cfg *config.Config, platform string) (int, error) {
 	if err := usable(cfg); err != nil {
 		return 0, err
@@ -796,28 +786,27 @@ func (a *Access) Clear(ctx context.Context, cfg *config.Config, platform string)
 	return cleared, err
 }
 
-// Whether the user may approve, deny and revoke others from a chat of their own with the bot on the app: the profile lists them as an
-// approver there, by the name of the app, a colon and their id. An entry that names no app counts on none, since one id may be two people
-// on two apps
+// Approver reports whether user is listed as an "<app>:<id>" approver for platform in the profile config.
+// Entries without an app prefix are ignored so IDs from one app cannot elevate permissions on another.
 func (a *Access) Approver(cfg *config.Config, platform, user string) bool {
 	return policy{cfg: cfg, app: normal(platform)}.approver(known(user))
 }
 
-// Who may write to the app directly, as one sentence for the user
+// Summary returns a single-sentence summary of direct-message access rules for platform.
 func (a *Access) Summary(cfg *config.Config, platform string) string {
 	p := policy{cfg: cfg, app: normal(platform), view: cfg.View(gatewayconfig.Platform(normal(platform)))}
 	direct := p.choice(accessconfig.DirectPolicy, accessconfig.Auto)
 	switch {
 	case direct == accessconfig.Disabled:
-		return "Direct chats are off."
+		return "Direct chats are disabled."
 	case p.on(accessconfig.AllowEveryone) || on(cfg.Get(accessconfig.AllowAll)) || direct == accessconfig.Open:
-		return "Anyone may write."
+		return "Anyone can message."
 	}
 	switch p.strangers() {
 	case accessconfig.Pair:
-		return "Strangers get a pairing code."
+		return "Unknown senders get a pairing code."
 	case accessconfig.Decline:
-		return "Strangers are declined."
+		return "Unknown senders are declined."
 	}
-	return "Only approved users are answered."
+	return "Only approved users receive replies."
 }

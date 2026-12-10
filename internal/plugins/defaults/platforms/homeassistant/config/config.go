@@ -2,37 +2,35 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Platform identifier recorded as the session source.
 const Name = "homeassistant"
 
-// Settings each profile has for the user's Home Assistant
+// Profile settings for Home Assistant.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Address of Home Assistant, and a long-lived access token of the user's account there
+	// Home Assistant server URL and long-lived access token.
 	URL   = Key + ".url"
 	Token = Key + ".token"
-	// Things whose changes arrive as messages: every entity of the domains, the entities named, or every entity there is. Never those
-	// ignored
+	// Entity filters controlling which state changes trigger messages.
 	WatchDomains   = Key + ".watch_domains"
 	WatchEntities  = Key + ".watch_entities"
 	IgnoreEntities = Key + ".ignore_entities"
 	WatchAll       = Key + ".watch_all"
-	// Shortest time between two messages about the same entity
+	// Minimum interval between messages for the same entity.
 	Cooldown = Key + ".cooldown"
-	// Service answers are sent through, a notification kept in Home Assistant unless another is named
+	// Home Assistant service used to send replies.
 	NotifyService = Key + ".notify_service"
-	// What the agent's tools may see and act on: only the things that match a pattern of the first list when it holds any, never those
-	// that match one of the second, and how many things one listing gives at most, as many as there are when zero
+	// Tool entity allowlist, denylist, and maximum list response count.
 	AllowEntities = Key + ".entity_allowlist"
 	DenyEntities  = Key + ".entity_denylist"
 	MaxEntities   = Key + ".max_entities"
 )
 
-// Where Home Assistant is while the profile names no address
+// Default Home Assistant server URL.
 const DefaultURL = "http://homeassistant.local:8123"
 
-// The one chat every change arrives in
+// Synthetic chat ID for Home Assistant state change events.
 const Events = "ha_events"
 
-// Service that keeps a notification in Home Assistant until it is dismissed
+// Default notification service.
 const DefaultNotify = "persistent_notification.create"

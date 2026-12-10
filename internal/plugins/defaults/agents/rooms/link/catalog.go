@@ -19,30 +19,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Shape of an id of a seat, and of a sha256 digest in lower case hex
+// Seat ID and lowercase hex SHA-256 digest patterns.
 var (
 	idShape     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 	digestShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-// Whether the text is an id of a seat
+// identifier reports whether text is a valid seat ID.
 func identifier(text string) bool {
 	return idShape.MatchString(text)
 }
 
-// Whether the text is a sha256 digest
+// digest reports whether text is a valid lowercase hex SHA-256 digest.
 func digest(text string) bool {
 	return digestShape.MatchString(text)
 }
 
-// Sha256 hex of the JSON of a value
+// digestOf returns the lowercase hex SHA-256 digest of value serialized as JSON.
 func digestOf(value any) string {
 	encoded, _ := json.Marshal(value)
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
 
-// A refusal of the rooms of the kind given, in words of its own, which errors.Is tells as that kind
+// refusal wraps a room.Refusal kind with a custom error message.
 type refusal struct {
 	kind *room.Refusal
 	text string
@@ -50,19 +50,19 @@ type refusal struct {
 
 func (r *refusal) Error() string { return r.text }
 
-// Whether the target is the refusal of the rooms this one is a kind of, or what that is a kind of
+// Is matches target against the wrapped refusal kind.
 func (r *refusal) Is(target error) bool { return errors.Is(r.kind, target) }
 
-// A refusal of the kind in the words given
+// refused formats a refusal error for kind.
 func refused(kind *room.Refusal, format string, args ...any) error {
 	return &refusal{kind: kind, text: fmt.Sprintf(format, args...)}
 }
 
-// What a profile of this icebath may do as a member of a room of another icebath, as its settings had it when it was seated: a reply is
-// refused once the settings say otherwise, and the room seats it again
+// Policy records a local profile permissions snapshot when seated in a remote room.
+// Replies are rejected if local settings change until the member is re-seated.
 type Policy struct {
 	Profile string `json:"profile"`
-	// Tools the profile goes without, and how it asks before risky commands, with what runs without asking and what never runs
+	// Disabled tools, approval mode, and allow/deny command lists.
 	Disabled  []string `json:"disabled"`
 	Approvals string   `json:"approvals"`
 	Allowed   []string `json:"allowed"`
@@ -70,7 +70,7 @@ type Policy struct {
 	Digest    string   `json:"digest"`
 }
 
-// The policy of a profile as its settings have it now, its digest made
+// PolicyOf builds a Policy from settings and computes its digest.
 func PolicyOf(settings *config.Config) Policy {
 	sorted := func(values []string) []string {
 		out := slices.Clone(values)
@@ -87,43 +87,43 @@ func PolicyOf(settings *config.Config) Policy {
 	return policy
 }
 
-// The digest of the policy, the digest itself aside
+// sum computes the policy digest excluding the Digest field.
 func (p Policy) sum() string {
 	p.Digest = ""
 	return digestOf(p)
 }
 
-// What this icebath offers of a profile as a member of rooms of other icebaths, which the icebath that seats it keeps and checks again
+// Catalog describes a local profile capabilities and endpoint for remote rooms.
 type Catalog struct {
 	Installation string `json:"installation"`
 	Version      int    `json:"version"`
-	// It takes the files of a reply, and what its profile may do
+	// Whether the profile accepts reply attachments and its tool policy.
 	Files  bool   `json:"files"`
 	Policy Policy `json:"policy"`
-	// Address the profile takes the replies of rooms at, and how it is reached there: tls, or loopback on one computer. With none, why
+	// Profile endpoint URL and transport security ("tls" or "loopback"), or Reason if unavailable.
 	URL      string `json:"url,omitempty"`
 	Security string `json:"security,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	Digest   string `json:"digest"`
 }
 
-// Why a catalog offers no address
+// Reasons a catalog omits a profile URL.
 const (
-	// Public address is not set
+	// NoAddress indicates no public URL is configured.
 	NoAddress = "not_configured"
-	// Public address is set to an address other icebaths can't use
+	// BadAddress indicates the configured public URL cannot be used by remote instances.
 	BadAddress = "invalid_configuration"
-	// The profile runs commands without asking, so it takes no seat in rooms of other icebaths
+	// NoApprovals indicates command approvals are disabled, preventing remote room seating.
 	NoApprovals = "approvals_off"
 )
 
-// The digest of the catalog, the digest itself aside
+// sum computes the catalog digest excluding the Digest field.
 func (c Catalog) sum() string {
 	c.Digest = ""
 	return digestOf(c)
 }
 
-// The catalog this icebath offers of the profile whose settings are given, as the host of rooms of the id given
+// CatalogOf builds a Catalog for the profile in settings under installation.
 func CatalogOf(settings *config.Config, installation string) Catalog {
 	catalog := Catalog{Installation: installation, Version: Version, Files: true, Policy: PolicyOf(settings)}
 	switch address, security, err := Address(settings.GetString(serverconfig.PublicURL)); {
@@ -140,52 +140,51 @@ func CatalogOf(settings *config.Config, installation string) Catalog {
 	return catalog
 }
 
-// Refusal of a catalog another icebath gave that is not what it says
+// Check validates a remote Catalog version, identifiers, digests, and URL.
 func (c Catalog) Check() error {
 	switch {
 	case c.Version != Version:
-		return refused(room.ErrInvalid, "The other icebath seats members another way than this one. Update both to the same icebath.")
+		return refused(room.ErrInvalid, "The remote icebath uses an incompatible room seating version. Update both instances to match.")
 	case !identifier(c.Installation) || c.Policy.Profile == "" || !digest(c.Policy.Digest) || c.Policy.sum() != c.Policy.Digest:
-		return refused(room.ErrInvalid, "The other icebath sent an invalid profile description.")
+		return refused(room.ErrInvalid, "The remote icebath sent an invalid profile catalog.")
 	case c.sum() != c.Digest:
-		return refused(room.ErrInvalid, "The other icebath's catalog does not match its digest.")
+		return refused(room.ErrInvalid, "The remote icebath catalog does not match its digest.")
 	}
 	if c.URL != "" {
 		if _, security, err := Address(c.URL); err != nil || security != c.Security {
-			return refused(room.ErrInvalid, "The other icebath offers its profile at an address that can't be used: %s", c.URL)
+			return refused(room.ErrInvalid, "The remote icebath advertises an unusable profile address: %s", c.URL)
 		}
 	}
 	return nil
 }
 
-// Why a catalog offers no address, in words a user reads
+// Unreachable returns a user-facing explanation when the catalog has no usable address.
 func (c Catalog) Unreachable() string {
 	switch c.Reason {
 	case NoApprovals:
-		return "The profile " + c.Policy.Profile + " there runs commands without asking, so it can't be seated in rooms on other icebaths. " +
-			"Its approvals have to be on there."
+		return "Profile " + c.Policy.Profile + " runs commands without approval, so it cannot join rooms on other icebaths. " +
+			"Enable approvals on that instance."
 	case BadAddress:
-		return "That icebath's public address can't be used by other icebaths. It must be https, or http on its own computer."
+		return "That icebath public address cannot be used by other instances. It must use https, or http on loopback."
 	}
-	return "That icebath has no public address set, so other icebaths can't reach its profiles. Set Public address in /settings server there."
+	return "That icebath does not have a public address configured, so other instances cannot reach its profiles. Set Public address in /settings server there."
 }
 
-// The address other icebaths reach a server at as written, with no slash at the end, and how it is reached: tls over https, loopback
-// over http to this computer alone. Refused for any other address
+// Address validates raw as a remote server URL and returns the trimmed URL and security mode ("tls" or "loopback").
 func Address(raw string) (string, string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	parsed, err := url.Parse(trimmed)
 	switch {
 	case err != nil || parsed.Host == "" || parsed.User != nil:
-		return "", "", fmt.Errorf("%s is not a server address.", raw)
+		return "", "", fmt.Errorf("%s is not a valid server URL.", raw)
 	case parsed.RawQuery != "" || parsed.Fragment != "":
-		return "", "", fmt.Errorf("The address %s ends at its host and path, with no ? or # part.", raw)
+		return "", "", fmt.Errorf("The address %s cannot include query parameters or fragments.", raw)
 	case parsed.Scheme == "https":
 		return trimmed, "tls", nil
 	case parsed.Scheme == "http" && httpx.Loopback(parsed.Hostname()):
 		return trimmed, "loopback", nil
 	case parsed.Scheme == "http":
-		return "", "", fmt.Errorf("The address %s is plain http to another computer, and rooms reach other icebaths over https.", raw)
+		return "", "", fmt.Errorf("The address %s uses plain http for a non-local host, and remote rooms require https.", raw)
 	}
-	return "", "", fmt.Errorf("%s is not an http or https address.", raw)
+	return "", "", fmt.Errorf("%s is not an http or https URL.", raw)
 }

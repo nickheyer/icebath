@@ -17,33 +17,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Longest a ping of the connection to a server elsewhere waits for its answer before the connection counts as lost
+// pingAnswer is the maximum time to wait for a remote server ping response.
 const pingAnswer = 15 * time.Second
 
-// Asks the server over the connection whether it still answers, within the context: nil, or any refusal, when it answered. The window is
-// handed one by whoever knows the server's services (main.go hands over the server facet's). With none, a stream is never let go for
-// going quiet, and its connection is kept alive by its transport alone
+// Pinger checks whether the remote server is responsive within ctx.
+// When nil, idle streams rely only on transport keepalives.
 type Pinger func(ctx context.Context, conn *connect.Client) error
 
-// What the calls of a window wait as the window says: the wait set, read as each call is made, and what asks the user whether a call
-// its server did not answer in time goes again, false for one given up. A window with no one to ask gives such a call up at once
+// waiting configures the per-call timeout duration and user retry prompt.
 type waiting struct {
 	wait func() time.Duration
 	ask  func(*calls.TimedOut) bool
 }
 
-// Has the calls of the window wait as the wait set says from the next one on, and ask the user through ask about a call its server did
-// not answer in time
+// Waits configures call timeout and retry confirmation for subsequent calls on this window.
 func (w *Window) Waits(wait func() time.Duration, ask func(*calls.TimedOut) bool) {
 	w.waiting.Store(&waiting{wait: wait, ask: ask})
 }
 
-// Has the streams of the window's connections asked after through the pinger once they went quiet, from the next stream on
+// Pings configures the liveness pinger for idle streams on subsequent connections.
 func (w *Window) Pings(ping Pinger) {
 	w.pinger.Store(&ping)
 }
 
-// The pinger the window was handed, nil for none
+// ping returns the configured Pinger, or nil if unset.
 func (w *Window) ping() Pinger {
 	if w == nil {
 		return nil
@@ -54,7 +51,7 @@ func (w *Window) ping() Pinger {
 	return nil
 }
 
-// The wait set for the calls of the window, none for a window that sets none
+// waited returns the configured timeout duration, or 0 if unset.
 func (w *Window) waited() time.Duration {
 	if w == nil {
 		return 0
@@ -65,7 +62,7 @@ func (w *Window) waited() time.Duration {
 	return 0
 }
 
-// Whether the call its server did not answer in time goes again, as the user says. false where no one is asked
+// asked prompts the user whether to retry a timed-out call, returning false if unconfigured.
 func (w *Window) asked(timed *calls.TimedOut) bool {
 	if w == nil {
 		return false
@@ -76,22 +73,20 @@ func (w *Window) asked(timed *calls.TimedOut) bool {
 	return false
 }
 
-// How the calls of one connection of a window wait: a call answered at once is given up once the wait passed, a call long by its nature
-// waits as long as it takes, and a stream that sent nothing for the wait is let go once its server does not answer either, which is asked
-// once at a time for every stream of the connection
+// bounds enforces per-call deadlines and idle-stream liveness probes on a single connection.
 type bounds struct {
 	window *Window
-	// The connection, which asks the server whether it still answers
+	// Underlying client used for liveness probes.
 	client atomic.Pointer[connect.Client]
-	// When a call of the connection was last answered, in nanoseconds of the Unix epoch
+	// Unix nanosecond timestamp of the last successful response.
 	heard atomic.Int64
-	// The asking going on, closed once it is answered, and what it found
+	// Single-flight liveness probe state.
 	mu      sync.Mutex
 	probing chan struct{}
 	alive   bool
 }
 
-// Connection of a window through the transport, its calls named and bounded as the window says
+// connected wraps transport with window header and timeout/liveness interceptors.
 func connected(transport connect.Transport, window *Window) *connect.Client {
 	b := &bounds{window: window}
 	conn := connect.NewClient(transport, window.intercept, b.intercept)
@@ -99,13 +94,13 @@ func connected(transport connect.Transport, window *Window) *connect.Client {
 	return conn
 }
 
-// Bounds each call of the connection as its class says, under the wait the window sets now
+// intercept applies call deadlines or idle-stream monitoring based on the call class.
 func (b *bounds) intercept(next connect.ClientFunc) connect.ClientFunc {
 	return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
 		wait := b.window.waited()
 		class := calls.Of(spec.Procedure, spec.StreamType != connect.StreamTypeUnary)
 		if deadline := calls.Deadline(class, wait); deadline > 0 {
-			// A deadline of the caller's own that comes first stands, and nobody is asked about it
+			// Respect an earlier caller-supplied deadline without prompting.
 			if at, ok := ctx.Deadline(); ok && time.Until(at) <= deadline {
 				return next(ctx, spec)
 			}
@@ -115,7 +110,7 @@ func (b *bounds) intercept(next connect.ClientFunc) connect.ClientFunc {
 			}
 			return p, nil
 		}
-		// A stream is watched only where the window can ask after its server
+		// Monitor idle streams only when a pinger is configured.
 		if quiet := calls.Quiet(class, wait); quiet > 0 && b.window.ping() != nil {
 			return b.watch(ctx, spec, next, quiet)
 		}
@@ -123,14 +118,12 @@ func (b *bounds) intercept(next connect.ClientFunc) connect.ClientFunc {
 	}
 }
 
-// Notes that a call of the connection was answered now
+// answered records the timestamp of the most recent response.
 func (b *bounds) answered() {
 	b.heard.Store(time.Now().UnixNano())
 }
 
-// Whether the server of the connection still answers: so when a call was answered within the wait, otherwise as it answers being asked now,
-// within the wait. One asking goes on at a time, its answer shared by every stream that asked meanwhile. A context that ends first takes
-// the server as answering, so nothing is let go for it
+// answers reports whether the server responded within wait or responds to a single-flight probe.
 func (b *bounds) answers(ctx context.Context, wait time.Duration) bool {
 	if time.Since(time.Unix(0, b.heard.Load())) < wait {
 		return true
@@ -159,8 +152,7 @@ func (b *bounds) answers(ctx context.Context, wait time.Duration) bool {
 	return b.alive
 }
 
-// Asks the server how it is through the window's pinger, within the wait: it answers when it says anything at all, a refusal included, and
-// does not when the wait passed or nothing reached it. With no pinger or no connection yet it counts as answering
+// probe checks server liveness using the configured pinger within wait.
 func (b *bounds) probe(wait time.Duration) bool {
 	conn, ping := b.client.Load(), b.window.ping()
 	if conn == nil || ping == nil {
@@ -176,8 +168,7 @@ func (b *bounds) probe(wait time.Duration) bool {
 	return err == nil || ctx.Err() == nil
 }
 
-// A call answered at once, given up once its deadline passed: the user is asked whether it goes again, and it goes again as it went, its
-// caller none the wiser but for the time it took
+// prompted wraps a call with a per-attempt deadline and optional user-confirmed retries.
 type prompted struct {
 	bounds   *bounds
 	parent   context.Context
@@ -189,13 +180,13 @@ type prompted struct {
 	stream  connect.ClientStream
 	attempt context.Context
 	cancel  context.CancelFunc
-	// The request the call sent and whether it closed its side, which a call that goes again sends and closes again
+	// Cached request payload and close state for replaying on retry.
 	request   any
 	sent      bool
 	closeSent bool
 }
 
-// Opens the call once more with a deadline of its own
+// open starts a new attempt with p.deadline.
 func (p *prompted) open() error {
 	attempt, cancel := context.WithTimeout(p.parent, p.deadline)
 	stream, err := p.next(attempt, p.spec)
@@ -209,21 +200,20 @@ func (p *prompted) open() error {
 	return nil
 }
 
-// The stream of the call as it is now, and whether its deadline passed while its caller still waits
+// now returns the current stream and whether the attempt timed out while the parent context remains active.
 func (p *prompted) now() (connect.ClientStream, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stream, errors.Is(p.attempt.Err(), context.DeadlineExceeded) && p.parent.Err() == nil
 }
 
-// Why the call was given up, as its caller reads it: a failure of the deadline, in words that name the call and the wait
+// timedOut returns a DeadlineExceeded error wrapping calls.TimedOut.
 func (p *prompted) timedOut() error {
 	timed := p.unanswered()
 	return connect.NewError(connect.CodeDeadlineExceeded, timed.Error()).WithCause(timed)
 }
 
-// The call as one its server did not answer in time: one that may change something, as calls.Repeatable has it, is said to have perhaps
-// been done already, both where the user is asked whether it goes again and where it is given up
+// unanswered builds a TimedOut summary marking non-repeatable calls as potentially executed.
 func (p *prompted) unanswered() *calls.TimedOut {
 	repeatable := calls.Repeatable(p.spec.Procedure, p.spec.IdempotencyLevel != connect.IdempotencyUnknown)
 	return &calls.TimedOut{Procedure: p.spec.Procedure, Wait: p.deadline, Changes: !repeatable}
@@ -250,7 +240,7 @@ func (p *prompted) CloseSend() error {
 	return p.failed(stream.CloseSend())
 }
 
-// The error of a step of the call, the deadline's own words once it passed
+// failed replaces err with timedOut if the attempt deadline expired.
 func (p *prompted) failed(err error) error {
 	if _, expired := p.now(); err != nil && expired {
 		return p.timedOut()
@@ -258,7 +248,7 @@ func (p *prompted) failed(err error) error {
 	return err
 }
 
-// Reads the answer. A call its server did not answer in time goes again for as long as the user asks it to, otherwise is given up
+// Receive reads the response, retrying on timeout if the user confirms.
 func (p *prompted) Receive(msg any) error {
 	for {
 		stream, _ := p.now()
@@ -274,11 +264,11 @@ func (p *prompted) Receive(msg any) error {
 		p.mu.Lock()
 		request, sent, closeSent := p.request, p.sent, p.closeSent
 		p.mu.Unlock()
-		// The user is asked knowing whether it may have been done already, and alone decides that it goes again
+		// Prompt the user before retrying if the request was already sent.
 		if !sent || !p.bounds.window.asked(p.unanswered()) || p.parent.Err() != nil {
 			return p.timedOut()
 		}
-		// The call goes again, as it went
+		// Replay the attempt with the original request.
 		stream.Close()
 		p.mu.Lock()
 		p.cancel()
@@ -298,7 +288,7 @@ func (p *prompted) Receive(msg any) error {
 	}
 }
 
-// Lets the call go. A call given up for its deadline closes without a word of its own, its caller told why already
+// Close closes the stream and suppresses stream-close errors after an attempt timeout.
 func (p *prompted) Close() error {
 	stream, expired := p.now()
 	err := stream.Close()
@@ -311,7 +301,7 @@ func (p *prompted) Close() error {
 	return err
 }
 
-// A stream that is let go once it sent nothing for the quiet and its server does not answer either
+// watched cancels an idle stream if the server stops responding to liveness probes.
 type watched struct {
 	bounds  *bounds
 	spec    connect.Spec
@@ -319,11 +309,11 @@ type watched struct {
 	attempt context.Context
 	cancel  context.CancelCauseFunc
 	quiet   time.Duration
-	// When the stream last sent something or its server last answered for it, in nanoseconds of the Unix epoch
+	// Unix nanosecond timestamp of last stream activity or server probe.
 	last atomic.Int64
 }
 
-// Opens the stream, watched for as long as it is open
+// watch opens a stream and monitors it for idle timeouts.
 func (b *bounds) watch(ctx context.Context, spec connect.Spec, next connect.ClientFunc, quiet time.Duration) (connect.ClientStream, error) {
 	attempt, cancel := context.WithCancelCause(ctx)
 	stream, err := next(attempt, spec)
@@ -337,8 +327,7 @@ func (b *bounds) watch(ctx context.Context, spec connect.Spec, next connect.Clie
 	return w, nil
 }
 
-// Looks at the stream every quiet: one that sent nothing since has its server asked whether it still answers, an answer counting as
-// something sent, and is let go, its reader told why, when the server does not answer
+// watch polls stream activity every quiet interval and cancels if the server fails to respond.
 func (w *watched) watch() {
 	timer := time.NewTimer(w.quiet)
 	defer timer.Stop()
@@ -375,7 +364,7 @@ func (w *watched) Receive(msg any) error {
 		return nil
 	}
 	err = w.ended(err)
-	// A stream that ended is watched no more
+	// Stop watching once the stream finishes.
 	w.cancel(nil)
 	return err
 }
@@ -386,7 +375,7 @@ func (w *watched) Close() error {
 	return err
 }
 
-// The error of a step of the stream, the words of its going quiet when that is why it ended
+// ended maps idle-timeout cancellation to a Connect Unavailable error.
 func (w *watched) ended(err error) error {
 	if silent, ok := errors.AsType[*calls.Silent](context.Cause(w.attempt)); err != nil && ok {
 		return connect.NewError(connect.CodeUnavailable, silent.Error()).WithCause(silent)
@@ -394,10 +383,7 @@ func (w *watched) ended(err error) error {
 	return err
 }
 
-// The transport of a window's connection to a server elsewhere: the environment's, with a liveness of its own under the wait set as the
-// window opens. Each connection is pinged once it brought nothing for the wait and lost once a ping goes unanswered, over HTTP/2: over TLS
-// as the server offers it, and in the clear with the server addressed directly, which icebath's server speaks. The connection's sockets
-// are kept alive to the same end where HTTP/1 carries them. None set keeps the environment's transport as it is
+// lively configures HTTP/2 ping timeouts, TCP keepalives, and unencrypted HTTP/2 (h2c) for direct HTTP connections when wait > 0.
 func lively(shared *http.Transport, address string, wait time.Duration) *http.Transport {
 	if wait = calls.Waited(wait); wait == 0 {
 		return shared

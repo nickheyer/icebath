@@ -23,7 +23,7 @@ func Register(cfg *config.Config) {
 		Key:    CompressKey,
 		Parent: Key,
 		Title:  "Compressor",
-		About:  "Shrinks trajectories to a token budget for training",
+		About:  "Compress trajectories to a token budget for training",
 		Settings: []config.Setting{
 			{Key: Target, Title: "Token budget", About: "Maximum tokens per compressed trajectory.", Default: 15250,
 				Counts: "tokens", Least: config.Num(1)},
@@ -50,7 +50,7 @@ func Register(cfg *config.Config) {
 				Help: "The delay increases with each retry, with random variation, up to 30 seconds.", Min: config.Bound(0), Advanced: true},
 			{Key: Notice, Title: "Summary notice", About: "Add a system notice that tool results may be summarized.",
 				Default: true, Advanced: true},
-			{Key: NoticeText, Title: "Notice text", About: "Text to add to the compressed trajectory's system message.",
+			{Key: NoticeText, Title: "Notice text", About: "System message notice appended to compressed trajectories.",
 				Default: DefaultNotice, Advanced: true},
 			{Key: Suffix, Title: "Filename suffix", About: "Suffix for compressed files and folders.", Default: "_compressed",
 				Advanced: true},

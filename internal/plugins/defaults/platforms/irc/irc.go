@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/irc/security"
 )
 
-// IRC: a nick on an IRC network, answering in the channels it joins and to people who write to it directly
+// Registers IRC config, gateway connection, and security checks.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

@@ -5,37 +5,37 @@ package icebath.plugins.cron.v1;
 import "google/protobuf/timestamp.proto";
 
 service CronService {
-  // Jobs of the profile, those due soonest first
+  // Lists profile jobs ordered by next scheduled run.
   rpc List(ListRequest) returns (ListResponse);
-  // Makes a job, or changes the one the id names
+  // Creates a new job or updates an existing job by ID.
   rpc Save(SaveRequest) returns (SaveResponse);
   rpc Pause(JobRequest) returns (JobResponse);
   rpc Resume(JobRequest) returns (JobResponse);
   rpc Remove(JobRequest) returns (JobResponse);
-  // Runs the job now in the background, the context given for this run alone
+  // Runs a job immediately in the background with optional one-off context.
   rpc Run(RunRequest) returns (JobResponse);
-  // Stops the job's run going on, in this icebath or another
+  // Cancels an active job run on this or another icebath instance.
   rpc Cancel(JobRequest) returns (JobResponse);
-  // Kept outputs of the job's runs, newest first, and the text of one
+  // Lists saved run outputs for a job, newest first.
   rpc Outputs(JobRequest) returns (OutputsResponse);
   rpc Output(OutputRequest) returns (OutputResponse);
-  // Notes the job keeps across runs, and a change of one
+  // Lists or updates persistent key-value notes stored across job runs.
   rpc Notes(JobRequest) returns (NotesResponse);
   rpc Note(NoteRequest) returns (NotesResponse);
-  // Blueprints to fill in, and a job made of one
+  // Lists job blueprints and instantiates a job from one.
   rpc Blueprints(BlueprintsRequest) returns (BlueprintsResponse);
   rpc Fill(FillRequest) returns (SaveResponse);
-  // Jobs offered that wait for an answer, and taking one, which makes its job, or dismissing one, which is not offered again
+  // Lists pending job suggestions, accepts one to create a job, or dismisses one permanently.
   rpc Suggestions(SuggestionsRequest) returns (SuggestionsResponse);
   rpc Accept(SuggestionRequest) returns (SaveResponse);
   rpc Dismiss(SuggestionRequest) returns (DismissResponse);
-  // When a schedule as typed runs next, or why it can't be read
+  // Parses a schedule expression and returns upcoming run times or validation errors.
   rpc Preview(PreviewRequest) returns (PreviewResponse);
-  // Incidents of the jobs of the profile, newest activity first
+  // Lists job incidents for the profile, ordered by most recent activity.
   rpc Incidents(IncidentsRequest) returns (IncidentsResponse);
-  // Acknowledges an incident, so failures of its kind are no longer told, a failure with another error opening an incident of its own
+  // Acknowledges an incident to suppress repeat alerts for the same error until a different error occurs.
   rpc Ack(AckRequest) returns (AckResponse);
-  // Lifts a provider's hold on its jobs, so they run again, each missed run as its misfire rule says
+  // Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
   rpc Lift(LiftRequest) returns (LiftResponse);
 }
 
@@ -45,93 +45,92 @@ message Job {
   string title = 3;
   string prompt = 4;
   string schedule = 5;
-  // scheduled, paused or completed
+  // Job lifecycle state: "scheduled", "paused", or "completed".
   string state = 6;
-  // Unset when it has no next run, or has not run
+  // Next scheduled execution time; unset if none.
   google.protobuf.Timestamp next_run = 7;
   google.protobuf.Timestamp last_run = 8;
-  // ok, error, silent, no_change, stopped or busy
+  // Last execution outcome: "ok", "error", "silent", "no_change", "stopped", or "busy".
   string last_status = 9;
   string last_error = 10;
   string last_delivery_error = 11;
   string deliver = 12;
   string failure_deliver = 13;
-  // How many runs it makes, in words
+  // Human-readable repeat description.
   string repeat = 14;
   repeated string skills = 15;
   string model = 16;
   string provider = 17;
   string script = 18;
-  // Program that runs the script when its name does not say
+  // Explicit interpreter binary when not inferred from the script extension.
   string interpreter = 19;
   bool no_agent = 20;
-  // Address or script whose change wakes the agent
+  // URL or script monitored for output changes that trigger the agent.
   string monitor = 21;
-  // Jobs whose last answer each run is given
+  // Job IDs providing their latest outputs as context to each run.
   repeated string context_from = 22;
-  // Each run sees the job's own last answer
+  // True if each run receives the job's own previous output.
   bool continuity = 23;
-  // Toolsets runs may use, when restricted
+  // Allowed toolsets when restricted is true.
   repeated string toolsets = 24;
   bool restricted = 25;
   string workdir = 26;
   string timezone = 27;
-  // It runs now, in this icebath or another
+  // True if currently executing on this or another icebath instance.
   bool running = 28;
   int32 failure_streak = 29;
   string paused_reason = 30;
   string effort = 31;
-  // Runs it makes in all, zero for no end
+  // Maximum total runs; zero for unlimited.
   int32 repeat_times = 32;
   google.protobuf.Timestamp created = 33;
-  // Seconds a run may still start late, zero for the profile's setting or what the schedule gives
+  // Allowed late-start window in seconds; zero uses the profile or schedule default.
   int64 grace = 34;
-  // run or skip for the runs missed while icebath was off, empty for the profile's setting
+  // Misfire policy while icebath was offline ("run" or "skip"); empty uses the profile default.
   string catch_up = 35;
-  // Every run goes on in the one session of the job, which the user can open and answer
+  // True if all runs share a single persistent, interactive session.
   bool attach = 36;
-  // Session the runs go on in, once one was made
+  // Shared session ID once created.
   string session = 37;
-  // Seconds a run may take, zero for no limit
+  // Maximum execution duration in seconds; zero for no limit.
   int64 limit = 38;
-  // How the last run went, in words that follow its time, such as delivered its result
+  // Short summary of the last run outcome.
   string last_said = 39;
-  // Its open incident, the newest when it has several, absent while none is open
+  // Most recent open incident, if any.
   Incident incident = 40;
-  // The run again its ladder waits for after its model could not be reached: when, the rung counted from 1, and the rungs there are; none
-  // while it waits for none
+  // Scheduled retry time, 1-based attempt number, and total retry steps after model unavailability; unset if no retry is pending.
   google.protobuf.Timestamp retry_at = 41;
   int32 retry_attempt = 42;
   int32 retries = 43;
-  // A provider's limit holds it until then, the provider named. None while nothing holds it
+  // Provider rate-limit or quota hold expiration and provider name; unset if not blocked.
   google.protobuf.Timestamp held_until = 44;
   string held_by = 45;
-  // What its schedule means in plain English, and its next three fires
+  // Human-readable schedule description and up to three upcoming run times.
   string meaning = 46;
   repeated google.protobuf.Timestamp next_runs = 47;
-  // It names its own model or provider, so it runs on them whatever the main model becomes, and never falls back
+  // True if the job pins its own model or provider instead of tracking the main model.
   bool pinned = 48;
-  // When it resumes by itself, paused until then. None for a pause with no end
+  // Automatic resume timestamp for temporary pauses; unset for indefinite pauses.
   google.protobuf.Timestamp resume_at = 49;
-  // How fast its provider serves its runs: normal, slow, fast or ultrafast. Empty for Speed of the jobs settings
+  // Provider execution speed tier ("normal", "slow", "fast", or "ultrafast"); empty uses the jobs default.
   string speed = 50;
-  // Folders its runs change without asking, besides the session's folder
+  // Additional directories writable by job runs without prompting, beyond the session directory.
   repeated string writable = 51;
 }
 
-// A provider's limit that holds the jobs which run on it until it lifts
+// Active provider hold blocking scheduled jobs until expiration.
 message Hold {
   string provider = 1;
   google.protobuf.Timestamp until = 2;
   google.protobuf.Timestamp since = 3;
-  // Job whose run met it, its id, and the kind of failure: rate_limit or quota
+  // ID of the job that triggered the hold and failure kind ("rate_limit" or "quota").
   string job = 4;
   string kind = 5;
-  // Error the run met, its secrets masked
+  // Redacted error message that triggered the hold.
   string error = 6;
-  // It holds the jobs that follow the main model too
+  // True if this hold also blocks jobs tracking the main model.
   bool main = 7;
-  // Jobs of the profile it holds
+  // Number of profile jobs currently blocked by this hold.
   int32 held = 8;
 }
 
@@ -142,42 +141,42 @@ message LiftRequest {
 
 message LiftResponse {
   Hold hold = 1;
-  // What was done, in a sentence
+  // Human-readable summary of the action taken.
   string said = 2;
 }
 
-// The failures of one kind of a job, from the first to the last, which are told once and again only after a gap
+// Grouped consecutive failures of the same type for a job, rate-limiting repeat notifications.
 message Incident {
   string id = 1;
   string job = 2;
-  // detected, alerted, resolved or closed
+  // Incident lifecycle state: "detected", "alerted", "resolved", or "closed".
   string state = 3;
-  // Kind of failure: rate_limit, timeout, auth, delivery, config, script, agent or unknown
+  // Failure category: "rate_limit", "timeout", "auth", "delivery", "config", "script", "agent", or "unknown".
   string kind = 4;
   google.protobuf.Timestamp first = 5;
   google.protobuf.Timestamp last = 6;
-  // When it was told, acknowledged, and closed or resolved, none for never
+  // Timestamps for alert notification, user acknowledgment, and resolution or closure.
   google.protobuf.Timestamp alerted = 7;
   google.protobuf.Timestamp acked = 8;
   google.protobuf.Timestamp closed = 9;
-  // Error of its last failure, its secrets masked
+  // Redacted error message from the most recent failure.
   string error = 10;
-  // Failures it holds
+  // Total failure count in this incident.
   int32 failures = 11;
-  // Name of its job as a user reads it, the job's id once the job is gone
+  // Display name of the job, falling back to the job ID if deleted.
   string job_name = 12;
 }
 
 message IncidentsRequest {
   string profile = 1;
-  // Job whose incidents, every job's when empty
+  // Filter by job ID; includes all jobs if empty.
   string job = 2;
-  // Open ones alone
+  // Include only open incidents.
   bool open = 3;
 }
 
 message IncidentsResponse {
-  // Newest activity first
+  // Incidents ordered by most recent activity.
   repeated Incident incidents = 1;
 }
 
@@ -188,38 +187,37 @@ message AckRequest {
 
 message AckResponse {
   Incident incident = 1;
-  // What was done, in a sentence
+  // Human-readable summary of the acknowledgment.
   string said = 2;
 }
 
 message ListRequest {
-  // Profile of the jobs, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
 message ListResponse {
   repeated Job jobs = 1;
-  // The outside scheduler that decides when the jobs run, as a user reads it, empty for this icebath's own clock. And why the scheduler
-  // the settings name does not decide, empty when it does
+  // Display name of the external scheduler (empty for the built-in scheduler) and any configuration error.
   string scheduler = 2;
   string scheduler_problem = 3;
-  // Providers whose limit holds jobs now, the soonest to lift first
+  // Active provider holds ordered by earliest expiration.
   repeated Hold holds = 4;
 }
 
-// Names of things, a list that can be given or left out
+// Optional wrapper for a list of names.
 message Names {
   repeated string names = 1;
 }
 
-// Toolsets the runs of a job may use
+// Toolset restrictions for job runs.
 message Toolsets {
-  // The runs may use those named alone, none for an empty list. The usual ones when false
+  // If true, restrict runs to the listed toolsets (empty list disables all toolsets); if false, use default toolsets.
   bool restricted = 1;
   repeated string names = 2;
 }
 
-// What is set of a job: each field given is set, those left out are kept as they are, or left to their defaults for a new job
+// Partial job update; unset fields retain existing values on update or use defaults on creation.
 message Changes {
   optional string name = 1;
   optional string prompt = 2;
@@ -231,40 +229,40 @@ message Changes {
   optional string script = 8;
   optional string interpreter = 9;
   optional bool no_agent = 10;
-  // Address or script whose change wakes the agent, empty for none
+  // URL or script to monitor for changes; empty clears it.
   optional string monitor = 11;
-  // Jobs whose last answer each run is given, the job itself left out
+  // Job IDs providing context to each run, excluding the job itself.
   Names context_from = 12;
   optional bool continuity = 13;
-  // Runs it makes in all, zero for no end
+  // Maximum total runs; zero for unlimited.
   optional int32 repeat_times = 14;
   optional string deliver = 15;
   optional string failure_deliver = 16;
   Toolsets toolsets = 17;
   optional string workdir = 18;
   optional string timezone = 19;
-  // Seconds a run may still start late, zero for the profile's setting or what the schedule gives
+  // Allowed late-start window in seconds; zero uses the profile or schedule default.
   optional int64 grace = 20;
-  // run, skip, or empty for the profile's setting
+  // Misfire policy ("run", "skip", or empty for profile default).
   optional string catch_up = 21;
   optional bool attach = 22;
-  // Seconds a run may take, zero for no limit
+  // Maximum execution duration in seconds; zero for no limit.
   optional int64 limit = 23;
-  // Hold the job to the main model as it is now, or let it follow the main model again. A model named beside it wins
+  // Pin to the current main model or restore main-model tracking; an explicit model field takes precedence.
   optional bool pinned = 24;
-  // On making alone: made paused, for a person to look at first, and why
+  // Creation-only: start the job in a paused state for review, with an optional reason.
   optional bool paused = 25;
   optional string paused_reason = 26;
-  // normal, slow, fast, ultrafast, or empty for Speed of the jobs settings
+  // Execution speed tier ("normal", "slow", "fast", "ultrafast", or empty for default).
   optional string speed = 27;
-  // Folders its runs change without asking, besides the session's folder
+  // Additional directories writable without prompting, beyond the session directory.
   Names writable = 28;
 }
 
 message SaveRequest {
-  // Profile of the job, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
-  // Empty to make a job
+  // Existing job ID to update, or empty to create a new job.
   string id = 2;
   Changes changes = 3;
 }
@@ -276,8 +274,8 @@ message SaveResponse {
 message JobRequest {
   string profile = 1;
   string id = 2;
-  // For Pause: when it resumes by itself. For Resume: when to resume instead of now, or when a one-time job that ran runs once more. As a
-  // person writes it: a length such as 3h, a time of day such as 9am, or a date and time such as 2026-12-02T09:00; empty for none
+  // For Pause: auto-resume time. For Resume: target start time or next run for a completed one-off job.
+  // Accepts durations ("3h"), times ("9am"), or timestamps ("2026-12-02T09:00").
   string until = 3;
 }
 
@@ -309,7 +307,7 @@ message OutputRequest {
 }
 
 message OutputResponse {
-  // Markdown of what the run was given and answered
+  // Markdown transcript of the run prompt and response.
   string text = 1;
 }
 
@@ -317,7 +315,7 @@ message NoteRequest {
   string profile = 1;
   string id = 2;
   string key = 3;
-  // Empty removes the note
+  // Empty value deletes the note.
   string value = 4;
 }
 
@@ -327,14 +325,14 @@ message NotesResponse {
 
 message Slot {
   string name = 1;
-  // time, enum, text or weekdays
+  // Parameter type: "time", "enum", "text", or "weekdays".
   string kind = 2;
   string label = 3;
   string default = 4;
   repeated string options = 5;
   bool optional = 6;
   string help = 7;
-  // Only the options are taken
+  // If true, only values from options are accepted.
   bool strict = 8;
 }
 
@@ -346,7 +344,7 @@ message Blueprint {
   repeated Slot slots = 5;
   string deliver = 6;
   repeated string skills = 7;
-  // Extension that offers it, by the title a user knows it by. Empty for icebath's own
+  // Providing extension title; empty for built-in blueprints.
   string plugin = 8;
 }
 
@@ -370,7 +368,7 @@ message Suggestion {
   string id = 1;
   string title = 2;
   string description = 3;
-  // catalog for a starter icebath offers, agent for one the agent proposed
+  // Suggestion origin: "catalog" for built-in starters, "agent" for agent proposals.
   string source = 4;
   string schedule = 5;
   string prompt = 6;
@@ -395,18 +393,18 @@ message PreviewRequest {
   string profile = 1;
   string schedule = 2;
   string timezone = 3;
-  // Job the schedule is for, whose id H takes its value from. Empty for one not made yet
+  // Target job ID used to compute hash-based schedule fields (H); empty for unsaved jobs.
   string job = 4;
 }
 
 message PreviewResponse {
   string display = 1;
-  // Next runs, up to five
+  // Up to five upcoming execution timestamps.
   repeated google.protobuf.Timestamp next = 2;
-  // Why the schedule can't be read, in words that name the field
+  // Parse error message identifying the invalid field.
   string problem = 3;
-  // What the schedule means in plain English
+  // Human-readable schedule description.
   string meaning = 4;
-  // What the user should know of the runs shown, such as that H takes its value from the job's id once it is made
+  // Explanatory note for the preview, such as how H values are resolved.
   string note = 5;
 }

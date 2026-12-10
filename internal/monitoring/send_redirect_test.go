@@ -18,10 +18,8 @@ import (
 	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 )
 
-// TestPostedKeepsTheTelemetryOnItsOrigin checks both HTTP clients that the export uses: the shared client and the client for target
-// certificates. A 307 or 308 on the collector origin posts the telemetry and the collector headers again. A 307 or 308 to another port or host, and a
-// 301, 302 or 303 that would turn the post into a GET without the telemetry, end as a failure that names the redirect address, and no
-// second request goes out
+// TestPostedKeepsTheTelemetryOnItsOrigin verifies that 307/308 redirects on the same origin preserve POST bodies and headers,
+// while cross-origin or method-changing redirects fail without retrying.
 func TestPostedKeepsTheTelemetryOnItsOrigin(t *testing.T) {
 	o := serveCollector(t)
 	tr := &transport{env: func(string) string { return "" }, conns: map[string]*grpc.ClientConn{}}
@@ -39,36 +37,35 @@ func TestPostedKeepsTheTelemetryOnItsOrigin(t *testing.T) {
 				http.StatusPermanentRedirect} {
 				o.route(status, c.to)
 				target := Target{Signal: SignalLogs, Protocol: monitoringconfig.JSON, Address: o.home + "/v1/logs", Headers: headers,
-					Shown: "the test collector", TLS: secured}
+					Shown: "test collector", TLS: secured}
 				refused, fail := tr.posted(context.Background(), target, &colllogs.ExportLogsServiceRequest{})
 				hops := o.taken()
 				if len(hops) == 0 || hops[0].method != http.MethodPost || hops[0].body == "" || !keyed(hops[0]) {
-					t.Fatalf("%s %d: the first request came in the form %+v", c.name, status, hops)
+					t.Fatalf("%s %d: unexpected first request %+v", c.name, status, hops)
 				}
 				resent := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect
 				switch {
 				case c.kept && resent:
 					if fail != nil || refused != 0 || len(hops) != 2 || hops[1].method != http.MethodPost || hops[1].path != "/next" ||
 						hops[1].body != hops[0].body || !keyed(hops[1]) {
-						t.Errorf("%s %d: the redirect on the origin came to %+v: %+v", c.name, status, hops, fail)
+						t.Errorf("%s %d: same-origin redirect failed: hops=%+v fail=%+v", c.name, status, hops, fail)
 					}
 				case fail == nil || fail.retry || len(hops) != 1 ||
-					!strings.Contains(fail.err.Error(), "redirected the request to "+c.to+", which icebath does not follow"):
-					t.Errorf("%s %d: the redirect ended with %+v after %+v", c.name, status, fail, hops)
+					!strings.Contains(fail.err.Error(), "redirecting to "+c.to+" (not followed)"):
+					t.Errorf("%s %d: unexpected redirect result %+v after %+v", c.name, status, fail, hops)
 				}
 			}
 		}
 	}
 }
 
-// collectorHop is one request that a test server took
+// collectorHop records one HTTP request received by the test server.
 type collectorHop struct {
 	method, path, body string
 	header             http.Header
 }
 
-// collectorOrigins serves one handler at three loopback addresses: home, mapped (the home port under its IPv4-mapped IPv6 host, another
-// host on the same port) and other (a second port). /v1/logs answers the routed redirect, and every other path answers {} as JSON
+// collectorOrigins serves a test handler across primary, IPv4-mapped IPv6, and secondary-port loopback URLs.
 type collectorOrigins struct {
 	home, mapped, other string
 
@@ -78,7 +75,7 @@ type collectorOrigins struct {
 	hops   []collectorHop
 }
 
-// serveCollector starts the two test servers on loopback
+// serveCollector starts test HTTP servers on loopback.
 func serveCollector(t *testing.T) *collectorOrigins {
 	t.Helper()
 	o := &collectorOrigins{}
@@ -95,14 +92,14 @@ func serveCollector(t *testing.T) *collectorOrigins {
 	return o
 }
 
-// route sets the redirect status and address, and forgets the requests taken so far
+// route configures the redirect response and resets recorded requests.
 func (o *collectorOrigins) route(status int, to string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.status, o.to, o.hops = status, to, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns recorded requests since the last route call.
 func (o *collectorOrigins) taken() []collectorHop {
 	o.mu.Lock()
 	defer o.mu.Unlock()

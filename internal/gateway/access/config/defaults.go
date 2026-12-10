@@ -7,8 +7,8 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Registers the settings of who may write that every chat app shares, listed on the page of the chat apps, whose own section is
-// registered before them. Each variable that sets one of them is icebath's alone, so no command the agent runs gets it
+// Register registers shared chat app access settings under the gateway section.
+// All env vars for these settings are Private so agent commands do not inherit them.
 func Register(cfg *config.Config) {
 	person := &config.Entry{Noun: "person"}
 	cfg.Register(config.Sections{{
@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 		Parent: gatewayconfig.Key,
 		Into:   gatewayconfig.Key,
 		Title:  "Access",
-		About:  "Who may write to the agent on any chat app",
+		About:  "Users allowed to message the agent on chat apps",
 		Order:  10,
 		Settings: []config.Setting{
 			{Key: AllowedUsers, Title: "Allowed users", About: "Users allowed to message the bot across all chat apps.",

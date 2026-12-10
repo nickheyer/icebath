@@ -24,7 +24,7 @@ const (
 
 type ProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the meetings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -70,7 +70,7 @@ func (x *ProfileRequest) GetProfile() string {
 type JobsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Status of the meetings listed, every one when empty
+	// Filter by job status; returns all statuses when empty.
 	Status        string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Limit         int32  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -131,9 +131,9 @@ func (x *JobsRequest) GetLimit() int32 {
 type JobRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Id of the job, or of its meeting
+	// Job ID or Teams meeting ID.
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Sends the summary again to places that took it
+	// Re-send summaries even to targets that already received delivery.
 	Force         bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -338,13 +338,13 @@ func (x *SaidResponse) GetSaid() string {
 	return ""
 }
 
-// A subscription Microsoft tells of the meetings through
+// Microsoft Graph change-notification subscription.
 type Subscription struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Resource string                 `protobuf:"bytes,2,opt,name=resource,proto3" json:"resource,omitempty"`
 	Change   string                 `protobuf:"bytes,3,opt,name=change,proto3" json:"change,omitempty"`
-	// active, expired or missing_remote
+	// Subscription state: active, expired, or missing_remote.
 	Status        string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	Expires       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires,proto3" json:"expires,omitempty"`
 	Renewed       *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=renewed,proto3" json:"renewed,omitempty"`
@@ -432,12 +432,11 @@ func (x *Subscription) GetLastNotice() *timestamppb.Timestamp {
 	return nil
 }
 
-// One meeting's way through the pipeline
+// Processing state for a single Teams meeting.
 type Job struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing, delivering, completed,
-	// failed or retry_scheduled
+	// Pipeline state: received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing, delivering, completed, failed, or retry_scheduled.
 	Status    string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	MeetingId string                 `protobuf:"bytes,3,opt,name=meeting_id,json=meetingId,proto3" json:"meeting_id,omitempty"`
 	Title     string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
@@ -446,12 +445,12 @@ type Job struct {
 	Next      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next,proto3" json:"next,omitempty"`
 	Created   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
 	Updated   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated,proto3" json:"updated,omitempty"`
-	// transcript_first or recording_stt_fallback
+	// Processing strategy: transcript_first or recording_stt_fallback.
 	Strategy string `protobuf:"bytes,10,opt,name=strategy,proto3" json:"strategy,omitempty"`
 	Error    string `protobuf:"bytes,11,opt,name=error,proto3" json:"error,omitempty"`
-	// The summary in Markdown, empty before one was made
+	// Markdown summary text; empty until generated.
 	Summary string `protobuf:"bytes,12,opt,name=summary,proto3" json:"summary,omitempty"`
-	// What each place said, as place: what it said
+	// Delivery results formatted as "<target>: <message>".
 	Delivered     []string               `protobuf:"bytes,13,rep,name=delivered,proto3" json:"delivered,omitempty"`
 	Start         *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=start,proto3" json:"start,omitempty"`
 	End           *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=end,proto3" json:"end,omitempty"`
@@ -602,22 +601,22 @@ func (x *Job) GetParticipants() []string {
 	return nil
 }
 
-// How the summaries of a profile stand
+// Overall Teams pipeline health and configuration state.
 type Standing struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Whose app registration reaches Microsoft Graph, its organisation and client id, and what is missing of it
+	// App registration source, Microsoft Graph tenant ID, client ID, and missing fields.
 	From    string `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
 	Tenant  string `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Client  string `protobuf:"bytes,4,opt,name=client,proto3" json:"client,omitempty"`
 	Missing string `protobuf:"bytes,5,opt,name=missing,proto3" json:"missing,omitempty"`
-	// Where Microsoft posts, and whether the secret its posts carry is set
+	// Webhook notification URL and whether a client secret is configured.
 	Notify        string          `protobuf:"bytes,6,opt,name=notify,proto3" json:"notify,omitempty"`
 	Secret        bool            `protobuf:"varint,7,opt,name=secret,proto3" json:"secret,omitempty"`
 	Resources     []string        `protobuf:"bytes,8,rep,name=resources,proto3" json:"resources,omitempty"`
 	Deliver       string          `protobuf:"bytes,9,opt,name=deliver,proto3" json:"deliver,omitempty"`
 	Subscriptions []*Subscription `protobuf:"bytes,10,rep,name=subscriptions,proto3" json:"subscriptions,omitempty"`
-	// Meetings by status, as status: count
+	// Job counts keyed by status.
 	Jobs          map[string]int32 `protobuf:"bytes,11,rep,name=jobs,proto3" json:"jobs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Problems      []string         `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
 	Warnings      []string         `protobuf:"bytes,13,rep,name=warnings,proto3" json:"warnings,omitempty"`

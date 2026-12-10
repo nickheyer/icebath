@@ -18,30 +18,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Value states: stored in the profile, supplied only by the environment, or not set
+// Value states: stored in the profile, supplied by the environment, or unset.
 const (
 	valueKept = iota
 	valueEnvironment
 	valueUnset
 )
 
-// Lists the values that a server's settings read as ${NAME}, set or not. Enter sets or changes a value, and ctrl+d removes a value.
-// Values are hidden, so each row shows only whether its value is set
+// values lists the ${NAME} variables referenced by server's settings.
 func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 	name := server.GetName()
 	return s.valueList("Values", Screen+":"+name+":values", "Values and keys that "+name+"'s settings read as ${NAME}.",
 		"No values yet.", false, func() []string { return s.find(name).GetValues() })
 }
 
-// Every value in the profile: the values it stores, whether or not a server reads them, plus every value its servers read. A stored value
-// that no server reads any more can still be removed, and a value can be set before any server reads it
+// allValues lists all stored profile values and all variables referenced by any server.
 func (s *servers) allValues() tea.Cmd {
-	// The key cannot clash with a server values page key, since no server name is empty
+	// Empty server segment avoids colliding with per-server value page keys.
 	return s.valueList("Values", Screen+"::values", "Values and keys that your server settings read as ${NAME}.",
 		"No values yet.", true, func() []string { return s.names })
 }
 
-// State of the value as last read, or not set when the profile does not store it and no server reads it
+// valueState returns the cached state for value, defaulting to valueUnset.
 func (s *servers) valueState(value string) int {
 	if state, ok := s.states[value]; ok {
 		return state
@@ -49,8 +47,7 @@ func (s *servers) valueState(value string) int {
 	return valueUnset
 }
 
-// Works out the state of the value from the last read: stored when the profile stores it, otherwise from the environment when every
-// server that reads it finds it, otherwise not set
+// standing computes whether value is stored in the profile, satisfied by env, or unset.
 func (s *servers) standing(value string) int {
 	if slices.Contains(s.kept, value) {
 		return valueKept
@@ -70,8 +67,7 @@ func (s *servers) standing(value string) int {
 	return valueUnset
 }
 
-// Pushes a list of values to set, change and remove, where each row shows the value state. When add is true, a key also sets a value
-// under a new name
+// valueList pushes a masked values list page with add/edit/remove actions.
 func (s *servers) valueList(title, key, about, empty string, add bool, names func() []string) tea.Cmd {
 	t := s.kit.Env.Theme
 	var shown []string
@@ -125,7 +121,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 			shown = names()
 			rows := make([][]string, len(shown))
 			for i, value := range shown {
-				// A missing value has the warning mark and no words. A kept value shows dots, the same as every secret.
+				// Missing values show a warning icon; stored values show masked dots.
 				mark, state := render.Warm(t.Glyphs.Warn, t), ""
 				switch s.valueState(value) {
 				case valueKept:
@@ -141,7 +137,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 			if i < 0 || i >= len(shown) {
 				return nil
 			}
-			return []string{"The text put in place of ${" + plain(shown[i]) + "}. Hidden after saving. An environment variable " +
+			return []string{"Value substituted for ${" + plain(shown[i]) + "}. Hidden after saving. An environment variable " +
 				"with the same name overrides it."}
 		},
 		Empty:   func() string { return empty },
@@ -153,7 +149,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 	return s.hub.Push(view)
 }
 
-// Asks the name of a new value, then its text
+// newValue prompts for a new value name and then its secret value.
 func (s *servers) newValue() tea.Cmd {
 	field := cards.Field{Label: "Name", Help: "Reference this value in settings as ${NAME}.", Check: func(typed string) string {
 		if !valueName.MatchString(strings.TrimSpace(typed)) {
@@ -164,16 +160,16 @@ func (s *servers) newValue() tea.Cmd {
 	return s.kit.Ask(s.hub, "Add", field, "Next", func(text string) tea.Cmd { return s.askValue(strings.TrimSpace(text)) })
 }
 
-// Allowed value names: the same as variable names
+// Valid variable name pattern.
 var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Asks for the value of a name in a hidden field
+// askValue prompts for the secret value of variable.
 func (s *servers) askValue(variable string) tea.Cmd {
-	field := cards.Field{Label: variable, Kind: cards.FieldSecret, Help: "The text put in place of ${" + variable + "} in the settings."}
+	field := cards.Field{Label: variable, Kind: cards.FieldSecret, Help: "Value substituted for ${" + variable + "} in settings."}
 	return s.kit.Ask(s.hub, variable, field, "Save", func(text string) tea.Cmd { return s.setValue(variable, text) })
 }
 
-// Sets a value that server settings read, or removes it when empty, through the one call that stores values
+// setValue saves or clears variable in the profile's stored MCP values.
 func (s *servers) setValue(variable, value string) tea.Cmd {
 	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.SetValueResponse, error) {
@@ -187,8 +183,7 @@ func (s *servers) setValue(variable, value string) tea.Cmd {
 	})
 }
 
-// Opens a tick list for a server's tools: it asks the server for its tools, then turns each tool, or all tools the list shows, on or off
-// for new sessions
+// tools probes server for its tools and opens a checklist to toggle them on or off for new sessions.
 func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 	s.hub.Busy("Asking " + plain(server.GetName()) + " for its tools...")
 	return tui.Call(s.hub, func() (*mcpv1.ProbeResponse, error) {
@@ -205,15 +200,13 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 		}
 		t := s.kit.Env.Theme
 		var list *cards.List
-		// Rows as last built and the theme used to build them. The same rows are returned until a tick or the theme changes, so a server with
-		// many tools costs nothing while nothing changes. Changing a tick drops them
+		// Cache built rows per theme ID so large tool lists avoid redundant rebuilds.
 		var rows [][]string
 		var look theme.ID
-		// The ticks the server last stored, whether a save is running, and the note for a change made during that save, so one save runs at a
-		// time and the latest ticks are stored last
+		// Track saved state and serialize saves, coalescing concurrent edits into the latest state.
 		kept := slices.Clone(on)
 		saving, again := false, ""
-		// Stores the filter that matches the ticks, saying what changed. A change that fails to store is undone on the list
+		// Save the updated tool filter, reverting UI ticks on error.
 		var save func(told string) tea.Cmd
 		save = func(told string) tea.Cmd {
 			if saving {
@@ -273,7 +266,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 			}
 			return save(found[i].GetName() + " is now " + state + ".")
 		}
-		// Ticks or unticks every tool the list shows. While a search is typed, that means only the tools it found
+		// Toggle all visible tools (respecting active search filters).
 		every := func(state bool) func(*cards.List, int) tea.Cmd {
 			return func(l *cards.List, _ int) tea.Cmd {
 				changed := 0
@@ -319,7 +312,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 					if on[i] {
 						box = "[x]"
 					}
-					// The server names and describes its own tools, so both are made safe to draw, as upstream's picker does
+					// Sanitize untrusted server tool names and descriptions before display.
 					rows[i] = []string{box, plain(tool.GetName()), render.Dim(plain(tool.GetDescription()), t)}
 				}
 				return rows
@@ -333,7 +326,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 					if first, _, ok := strings.Cut(text, ". "); ok && first != "" {
 						text = first
 					}
-					// The cut counts characters, so it never splits a character's bytes and leaves a byte that is not UTF-8 to draw
+					// Rune-safe truncation avoids splitting multi-byte UTF-8 characters.
 					desc = []string{strs.Full(strs.Fit(text, 120, "..."))}
 				}
 				if size := r.GetSchemaChars()[found[i].GetName()]; size > 0 {
@@ -359,7 +352,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 	})
 }
 
-// Whether the server's tool filter lets the agent use the tool. An empty filter allows every tool
+// allowed reports whether tool is permitted by server's include/exclude filters.
 func allowed(server *mcpv1.Server, tool string) bool {
 	if server.GetIncluded() {
 		return slices.ContainsFunc(server.GetInclude(), func(pattern string) bool { return match(pattern, tool) })
@@ -367,10 +360,7 @@ func allowed(server *mcpv1.Server, tool string) bool {
 	return !slices.ContainsFunc(server.GetExclude(), func(pattern string) bool { return match(pattern, tool) })
 }
 
-// Builds a filter list after a tick list change: the old patterns that are still valid, then every named tool that no kept pattern already
-// matches. For an exclude list the named tools are those left off and the others those left on, and for an include list it is the other
-// way round. A pattern that matches any of the other tools is no longer valid, since it would put that tool on the wrong side, so it is
-// dropped and the tools it covered are listed by name
+// keepGlobs updates a tool filter list while preserving non-conflicting glob patterns.
 func keepGlobs(filter, named, others []string) []string {
 	out := []string{}
 	for _, pattern := range filter {
@@ -386,7 +376,7 @@ func keepGlobs(filter, named, others []string) []string {
 	return out
 }
 
-// Whether a name matches a tool filter entry: a literal name, or a glob with * ? and [...]
+// match reports whether name matches a literal tool name or glob pattern.
 func match(pattern, name string) bool {
 	if !strings.ContainsAny(pattern, "*?[") {
 		return pattern == name

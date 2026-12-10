@@ -1,4 +1,4 @@
-// Package e2e drives the built icebath program in a real terminal window on a fresh computer.
+// Package e2e drives the compiled icebath binary inside a real terminal window in an isolated environment.
 package e2e
 
 import (
@@ -27,13 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// seatEnv is the variable that makes this program act as the first process on a fresh computer.
+// seatEnv configures the child process to initialize the isolated PTY and provider listener.
 const seatEnv = "ICEBATH_E2E_SEAT"
 
-// providerAddress is the address the fresh computer's model server answers on.
+// providerAddress is the mock model server listen address inside the sandbox.
 const providerAddress = "127.0.0.1:9321"
 
-// Seat is one terminal window on its own display, with the program running in it.
+// Seat manages an isolated Xvfb display, Konsole terminal window, and running icebath process.
 type Seat struct {
 	dir     string
 	display *exec.Cmd
@@ -68,7 +68,7 @@ var spawner = sync.OnceValue(func() chan func() {
 	return work
 })
 
-// spawn starts the command from one thread that never ends, because a child that dies with its parent dies with the thread that started it.
+// spawn starts cmd on a dedicated OS-locked thread because Pdeathsig triggers when the spawning thread exits.
 func spawn(cmd *exec.Cmd) error {
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
 	failed := make(chan error)
@@ -76,7 +76,7 @@ func spawn(cmd *exec.Cmd) error {
 	return <-failed
 }
 
-// Tools lists the programs a seat needs that this computer lacks.
+// Tools returns any external binaries required by Seat that are missing from PATH.
 func Tools() []string {
 	var missing []string
 	for _, name := range []string{"Xvfb", "konsole", "dbus-run-session", "bwrap", "fc-match", "cp", "make"} {
@@ -87,7 +87,7 @@ func Tools() []string {
 	return missing
 }
 
-// OpenSeat starts a display and a terminal window that fills it, and measures the window's grid.
+// OpenSeat starts an Xvfb display and Konsole window, then measures the terminal grid.
 func OpenSeat(dir string, width, height int) (*Seat, error) {
 	s := &Seat{dir: dir, screen: image.Pt(width, height)}
 	for _, part := range []string{"fb", "home", "run"} {
@@ -119,7 +119,7 @@ func OpenSeat(dir string, width, height int) (*Seat, error) {
 	return s, nil
 }
 
-// serve starts the display and maps its picture.
+// serve starts Xvfb and mmaps its framebuffer.
 func (s *Seat) serve(authority string) (int, error) {
 	read, write, err := os.Pipe()
 	if err != nil {
@@ -146,7 +146,7 @@ func (s *Seat) serve(authority string) (int, error) {
 		part := make([]byte, 16)
 		n, err := read.Read(part)
 		if err != nil {
-			return 0, fmt.Errorf("Xvfb did not start. Its output is in %s", log.Name())
+			return 0, fmt.Errorf("Xvfb failed to start; see %s", log.Name())
 		}
 		said = append(said, part[:n]...)
 	}
@@ -174,15 +174,15 @@ func (s *Seat) serve(authority string) (int, error) {
 	binary.Read(bytes.NewReader(s.frame[:100]), binary.BigEndian, head)
 	s.pixels = int(head[0] + head[19]*12)
 	if int(head[4]) != s.screen.X || int(head[5]) != s.screen.Y || head[11] != 32 || int(head[12]) != s.screen.X*4 || head[7] != 0 {
-		return 0, fmt.Errorf("Xvfb draws a picture this program can't read: %v", head)
+		return 0, fmt.Errorf("unsupported Xvfb framebuffer format: %v", head)
 	}
 	return number, nil
 }
 
-// seated is the command line the terminal window runs, which reports its terminal device and environment and then waits.
+// seated records the terminal TTY path and environment before sleeping indefinitely.
 const seated = `env -0 SEAT="$(tty)" >"$0.part" && mv "$0.part" "$0" && exec sleep infinity`
 
-// open starts the terminal window, takes over its terminal device, and measures its grid.
+// open launches Konsole, puts its PTY into raw mode, and measures the grid.
 func (s *Seat) open(env []string, number int, cookie []byte) error {
 	plain := filepath.Join(s.dir, "plain")
 	base := exec.Command("/bin/sh", "-c", seated[:strings.Index(seated, " && exec")], plain)
@@ -214,7 +214,7 @@ func (s *Seat) open(env []string, number int, cookie []byte) error {
 		return err
 	}
 	if !wait(30*time.Second, func() bool { _, err := os.Stat(seat); return err == nil }) {
-		return fmt.Errorf("konsole did not start. Its output is in %s", log.Name())
+		return fmt.Errorf("konsole failed to start; see %s", log.Name())
 	}
 	before, after := environment(plain), environment(seat)
 	for name, value := range after {
@@ -239,12 +239,12 @@ func (s *Seat) open(env []string, number int, cookie []byte) error {
 		return err
 	}
 	if !wait(15*time.Second, func() bool { return focus(number, cookie) == nil }) {
-		return fmt.Errorf("konsole did not show a window. Its output is in %s", log.Name())
+		return fmt.Errorf("konsole did not open a window; see %s", log.Name())
 	}
 	return s.measure()
 }
 
-// environment reads the variables a seated command line reported.
+// environment parses NUL-delimited environment entries from path.
 func environment(path string) map[string]string {
 	data, _ := os.ReadFile(path)
 	found := map[string]string{}
@@ -256,7 +256,7 @@ func environment(path string) map[string]string {
 	return found
 }
 
-// measure paints the window's grid in one color and finds the rectangle that color fills in the display's picture.
+// measure paints the terminal magenta and locates its pixel bounding box in the framebuffer.
 func (s *Seat) measure() error {
 	var size *unix.Winsize
 	var since time.Time
@@ -270,7 +270,7 @@ func (s *Seat) measure() error {
 		}
 		return time.Since(since) > 400*time.Millisecond
 	}) {
-		return errors.New("konsole's window did not settle on a size")
+		return errors.New("konsole window size did not stabilize")
 	}
 	s.Cols, s.Rows = int(size.Col), int(size.Row)
 	s.tty.WriteString("\x1b[?25l\x1b[48;2;255;0;255m\x1b[2J")
@@ -290,12 +290,12 @@ func (s *Seat) measure() error {
 		return count > 0 && count == s.area.Dx()*s.area.Dy() && s.area.Dx()%s.Cols == 0 && s.area.Dy()%s.Rows == 0
 	}
 	if !wait(10*time.Second, painted) {
-		return fmt.Errorf("konsole's %dx%d grid could not be found in the picture: %v", s.Cols, s.Rows, s.area)
+		return fmt.Errorf("failed to locate %dx%d konsole grid in framebuffer: %v", s.Cols, s.Rows, s.area)
 	}
 	return nil
 }
 
-// xauthority is the file that lets a program holding the cookie onto the display.
+// xauthority builds an X11 authority entry for cookie.
 func xauthority(cookie []byte) []byte {
 	name := "MIT-MAGIC-COOKIE-1"
 	entry := []byte{0xff, 0xff, 0, 0, 0, 0, 0, byte(len(name))}
@@ -304,7 +304,7 @@ func xauthority(cookie []byte) []byte {
 	return append(entry, cookie...)
 }
 
-// focus gives the keyboard to the largest window on the display, so the terminal draws a focused window's cursor.
+// focus assigns X11 input focus to the largest mapped window.
 func focus(number int, cookie []byte) error {
 	conn, err := net.Dial("unix", "/tmp/.X11-unix/X"+strconv.Itoa(number))
 	if err != nil {
@@ -322,7 +322,7 @@ func focus(number int, cookie []byte) error {
 	}
 	body := make([]byte, 4*int(binary.LittleEndian.Uint16(head[6:])))
 	if _, err := io.ReadFull(conn, body); err != nil || head[0] != 1 {
-		return fmt.Errorf("the display refused the connection: %v", err)
+		return fmt.Errorf("X11 connection refused: %v", err)
 	}
 	vendor, formats := int(binary.LittleEndian.Uint16(body[16:])), int(body[21])
 	root := binary.LittleEndian.Uint32(body[32+(vendor+3)/4*4+8*formats:])
@@ -342,7 +342,7 @@ func focus(number int, cookie []byte) error {
 			}
 			switch packet[0] {
 			case 0:
-				return nil, fmt.Errorf("the display refused request %d", code)
+				return nil, fmt.Errorf("X11 request %d failed", code)
 			case 1:
 				rest := make([]byte, 4*binary.LittleEndian.Uint32(packet[4:]))
 				_, err := io.ReadFull(conn, rest)
@@ -371,14 +371,14 @@ func focus(number int, cookie []byte) error {
 		}
 	}
 	if largest == 0 {
-		return errors.New("the display does not show any windows")
+		return errors.New("no mapped X11 windows found")
 	}
 	ask(42, 1, largest, 0)
 	_, err = ask(14, 0, root)
 	return err
 }
 
-// answers passes the terminal window's answers and keys to the program.
+// answers forwards terminal responses and keystrokes from Konsole to the program PTY.
 func (s *Seat) answers() {
 	data := make([]byte, 1<<16)
 	for {
@@ -401,7 +401,7 @@ var (
 	partial = regexp.MustCompile(`\x1b(\[[0-9;?]*( )?)?$`)
 )
 
-// steady rewrites the program's output so the cursor it asks for does not blink, which keeps two pictures of one screen equal.
+// steady disables cursor blinking in terminal output so screenshots stay deterministic.
 func (s *Seat) steady(data []byte) []byte {
 	data = append(s.held, data...)
 	s.held = nil
@@ -418,7 +418,7 @@ func (s *Seat) steady(data []byte) []byte {
 	})
 }
 
-// Run starts the program on the computer in this seat's terminal, and returns the listener for the computer's model server.
+// Run launches program inside m on this Seat and returns the mock provider socket listener.
 func (s *Seat) Run(m *Machine, program ...string) (net.Listener, error) {
 	s.Stop()
 	s.tty.WriteString("\x1bc")
@@ -448,7 +448,7 @@ func (s *Seat) Run(m *Machine, program ...string) (net.Listener, error) {
 	fail := func(err error) (net.Listener, error) {
 		cmd.Process.Kill()
 		cmd.Wait()
-		return nil, fmt.Errorf("the program did not take its seat: %w. Its output is in %s", err, log.Name())
+		return nil, fmt.Errorf("program failed to initialize seat: %w (log: %s)", err, log.Name())
 	}
 	link, err := net.FileConn(ours)
 	if err != nil {
@@ -463,11 +463,11 @@ func (s *Seat) Run(m *Machine, program ...string) (net.Listener, error) {
 	}
 	messages, err := unix.ParseSocketControlMessage(rights[:n])
 	if err != nil || len(messages) != 1 {
-		return fail(errors.New("it did not send its terminal"))
+		return fail(errors.New("missing terminal file descriptors from child"))
 	}
 	fds, err := unix.ParseUnixRights(&messages[0])
 	if err != nil || len(fds) != 2 {
-		return fail(errors.New("it did not send its terminal"))
+		return fail(errors.New("missing terminal file descriptors from child"))
 	}
 	unix.SetNonblock(fds[0], true)
 	socket := os.NewFile(uintptr(fds[1]), "provider")
@@ -501,7 +501,7 @@ func (s *Seat) Run(m *Machine, program ...string) (net.Listener, error) {
 	return listener, nil
 }
 
-// Stop ends the program: it hangs up the terminal, then kills what is left.
+// Stop closes the PTY and kills the child process if it does not exit.
 func (s *Seat) Stop() {
 	s.mu.Lock()
 	pty, cmd, done := s.pty, s.program, s.done
@@ -519,7 +519,7 @@ func (s *Seat) Stop() {
 	}
 }
 
-// Running reports whether the program has not ended.
+// Running reports whether the child process is still active.
 func (s *Seat) Running() bool {
 	s.mu.Lock()
 	done := s.done
@@ -547,26 +547,26 @@ func (s *Seat) Send(data []byte) {
 	}
 }
 
-// Emulator returns the program's screen model.
+// Emulator returns the terminal emulator tracking screen state.
 func (s *Seat) Emulator() *term.Emulator {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.emu
 }
 
-// Quiet reports whether the program has been silent for the quiet time, and has had the answer time since its last input.
+// Quiet reports whether output has been idle for quiet and at least answer has elapsed since the last input.
 func (s *Seat) Quiet(quiet, answer time.Duration) bool {
 	now, wrote, sent := time.Now().UnixNano(), s.wrote.Load(), s.sent.Load()
 	return now-wrote >= int64(quiet) && (wrote >= sent || now-sent >= int64(answer))
 }
 
-// Ignored reports whether the program has written nothing since its last input, for at least the given time.
+// Ignored reports whether no output has occurred for since after the last input.
 func (s *Seat) Ignored(since time.Duration) bool {
 	sent := s.sent.Load()
 	return s.wrote.Load() < sent && time.Now().UnixNano()-sent >= int64(since)
 }
 
-// Grab copies the terminal grid's picture.
+// Grab copies the terminal pixel region from the Xvfb framebuffer.
 func (s *Seat) Grab() *image.RGBA {
 	picture := image.NewRGBA(image.Rect(0, 0, s.area.Dx(), s.area.Dy()))
 	for y := range s.area.Dy() {
@@ -579,7 +579,7 @@ func (s *Seat) Grab() *image.RGBA {
 	return picture
 }
 
-// Close ends the program, the terminal window and the display.
+// Close stops the program, Konsole, and Xvfb, and unmaps the framebuffer.
 func (s *Seat) Close() {
 	s.Stop()
 	if s.tty != nil {
@@ -615,7 +615,7 @@ func wait(limit time.Duration, done func() bool) bool {
 	}
 }
 
-// Machine is a fresh computer: an empty home folder, the program installed, one user, and no network but its own.
+// Machine represents a sandboxed filesystem and network environment for running icebath.
 type Machine struct {
 	dir    string
 	kept   string
@@ -624,15 +624,15 @@ type Machine struct {
 	Host   string
 }
 
-// NewMachine describes a computer kept in dir, which saves its states under kept and runs the program built at binary.
+// NewMachine initializes a Machine rooted at dir, storing snapshots in kept for binary.
 func NewMachine(dir, kept, binary string) *Machine {
 	return &Machine{dir: dir, kept: kept, binary: binary, User: "user", Host: "computer"}
 }
 
-// Home is the user's home folder as programs on the computer see it.
+// Home returns the sandboxed home directory path seen by processes inside Machine.
 func (m *Machine) Home() string { return "/home/" + m.User }
 
-// Fresh makes the computer new: the home folder a new account starts with, and the program installed.
+// Fresh resets m to a clean home directory with binary installed.
 func (m *Machine) Fresh() error {
 	if err := scrub(m.dir); err != nil {
 		return err
@@ -650,7 +650,7 @@ func (m *Machine) Fresh() error {
 	return exec.Command("cp", "--reflink=auto", m.binary, filepath.Join(m.dir, "local/bin/icebath")).Run()
 }
 
-// Keep saves the computer's files under a name.
+// Keep snapshots the machine state under name.
 func (m *Machine) Keep(name string) error {
 	to := filepath.Join(m.kept, name)
 	if err := scrub(to); err != nil {
@@ -667,7 +667,7 @@ func (m *Machine) Keep(name string) error {
 	return nil
 }
 
-// Restore replaces the computer's files with the files kept under the name. The installed program is copied only when it changed.
+// Restore replaces the machine state with snapshot name, skipping the binary copy if unchanged.
 func (m *Machine) Restore(name string) error {
 	from := filepath.Join(m.kept, name)
 	if err := os.MkdirAll(filepath.Join(m.dir, "etc"), 0o755); err != nil {
@@ -695,12 +695,12 @@ func (m *Machine) Restore(name string) error {
 
 func copyTree(from, to string) error {
 	if out, err := exec.Command("cp", "-a", "--reflink=auto", from+"/.", to+"/").CombinedOutput(); err != nil {
-		return fmt.Errorf("%s was not copied to %s: %s", from, to, out)
+		return fmt.Errorf("copy %s to %s failed: %s", from, to, out)
 	}
 	return nil
 }
 
-// scrub removes a folder, including folders the program left without write permission.
+// scrub deletes dir after restoring write permissions on subdirectories.
 func scrub(dir string) error {
 	filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err == nil && entry.IsDir() {
@@ -711,8 +711,7 @@ func scrub(dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// command builds the computer around the program: this computer's system folders, read-only, with a separate home folder, user list,
-// name, process list and network. The program starts through Seated, which is this program itself.
+// command builds a bubblewrap command with isolated namespaces and binds, launching program via Seated.
 func (m *Machine) command(program []string) (*exec.Cmd, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -763,8 +762,7 @@ func (m *Machine) command(program []string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-// Seated runs as the first process on a fresh computer when the seat variable is set: it opens the program's terminal and the
-// listening socket for the computer's model server, passes both out to the seat, and becomes the program. It returns when the variable is unset.
+// Seated runs inside the sandbox when ICEBATH_E2E_SEAT is set, creates the PTY and provider socket, passes them to the host, and execs the target binary.
 func Seated() {
 	said := os.Getenv(seatEnv)
 	if said == "" {

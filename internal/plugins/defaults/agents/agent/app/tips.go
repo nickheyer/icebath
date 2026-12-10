@@ -19,28 +19,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// longTool is the minimum tool call duration before the window shows the tip that /verbose gives fewer tool lines, the same half minute
-// that alpha uses
+// longTool is the minimum tool call duration before showing the /verbose tip.
 const longTool = 30 * time.Second
 
-// progressTip is the long tool tip, which the window shows once for each profile
+// progressTip is shown once per profile after a long tool call.
 const progressTip = "Tip: that tool ran for a while. To show fewer tool calls, use /verbose new. To hide them, use /verbose off. " +
 	"This tip shows once."
 
-// A tip the app showed, or began to show, since it opened: the profile it showed in and its name in the Shown tips setting
+// shownTip identifies a tip already shown in a profile.
 type shownTip struct {
 	profile, name string
 }
 
-// What each /busy mode makes Enter do with a message sent while the agent replies, in the order the tips name them
+// busyModes maps each /busy mode to its description for tip messages.
 var busyModes = []struct{ mode, does string }{
 	{agentconfig.BusyQueue, "make new messages wait for the reply"},
 	{agentconfig.BusySteer, "have the agent read new messages at its next step"},
 	{agentconfig.BusyInterrupt, "have new messages interrupt the reply"},
 }
 
-// tipLongTool shows the long tool tip once in the profile, like the alpha session window: when a tool call that ran for half a minute or
-// more ends while every tool call gets a line, a note under it says that /verbose gives fewer lines
+// tipLongTool displays the /verbose tip once per profile when a tool call exceeds longTool while all tool calls are visible.
 func (c *chat) tipLongTool(response *agentv1.WatchResponse, replay bool) tea.Cmd {
 	message := response.GetMessage()
 	if replay || message.GetRole() != sessionsv1.Role_ROLE_TOOL || message.GetTime() == nil || c.toolLines() != display.ProgressAll {
@@ -53,10 +51,7 @@ func (c *chat) tipLongTool(response *agentv1.WatchResponse, replay bool) tea.Cmd
 	return c.tipOnce(setupconfig.TipProgress, progressTip)
 }
 
-// tipBusy shows the busy tip once in the profile, like the alpha terminal: when the session tells what became of a message this window sent
-// while the agent replied (queued for after the reply, read at its next step, correcting the reply or stopping it), a note under that
-// notice says what /busy makes Enter do instead. The server tells it as it takes the message in, so a notice of that kind that comes while
-// the reply runs answers this window's message when the window sent one since the reply began
+// tipBusy displays a one-time /busy tip when a message is sent while the agent is replying.
 func (c *chat) tipBusy(response *agentv1.WatchResponse, replay bool) tea.Cmd {
 	if replay || !c.log.busy || !c.did.said.After(c.did.began) {
 		return nil
@@ -68,8 +63,7 @@ func (c *chat) tipBusy(response *agentv1.WatchResponse, replay bool) tea.Cmd {
 	return c.tipOnce(setupconfig.TipBusy, tip)
 }
 
-// busyTip returns the busy tip for the notice that tells what became of a message sent while the agent replied, empty for any other notice.
-// It names the /busy modes other than the one the message met and the one the session uses
+// busyTip builds the /busy tip for an accepted-input notice, omitting the noticed mode and current session mode.
 func (c *chat) busyTip(notice string) string {
 	var said, met string
 	switch {
@@ -79,7 +73,7 @@ func (c *chat) busyTip(notice string) string {
 		said, met = "your message was added to this reply, and the agent reads it at its next step.", agentconfig.BusySteer
 	case notice == agentlaunch.Redirected:
 		said, met = "your message corrected this reply, and the work it finished stays.", agentconfig.BusyInterrupt
-		// The key that stops the reply is named where the terminal can send one
+		// Include the stop shortcut if bound.
 		if stop := c.kit.WM.Keys().Display("session.stop"); stop != "" {
 			said += " Press " + stop + " to stop the reply."
 		}
@@ -97,9 +91,7 @@ func (c *chat) busyTip(notice string) string {
 	return "Tip: " + said + " Use " + strings.Join(others, ", or ") + ". This tip shows once."
 }
 
-// tipOnce shows the tip of the name once in the window's profile: it is first recorded in the Shown tips setting, so no other window or
-// terminal shows it again, and then noted in the transcript. A tip the app showed or began to show in the profile is not looked up again,
-// unless the setting could not be read or written, when the next occasion tries again
+// tipOnce records name in the Shown tips setting and appends text to the transcript once per profile.
 func (c *chat) tipOnce(name, text string) tea.Cmd {
 	on := c.on()
 	key := shownTip{profile: on, name: name}
@@ -121,7 +113,7 @@ func (c *chat) tipOnce(name, text string) tea.Cmd {
 			return failed
 		}
 		var seen []string
-		// A value that is no list of tip names counts as none, and the write puts a list in its place
+		// Reset non-slice setting values to a fresh slice.
 		if json.Unmarshal([]byte(value), &seen) != nil {
 			seen = nil
 		}
@@ -142,8 +134,7 @@ func (c *chat) tipOnce(name, text string) tea.Cmd {
 	})
 }
 
-// called returns when the call with the id was made, from the time on the agent message that made it, searching from the newest message.
-// It returns false when the transcript has no such call
+// called returns the timestamp of tool call id from the most recent matching assistant message, or false if not found.
 func (c *chat) called(id string) (time.Time, bool) {
 	for i := len(c.log.entries) - 1; i >= 0; i-- {
 		message := c.log.entries[i].message

@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// Version of the protocol the agent speaks
+// protocolVersion is the supported A2A protocol version.
 const protocolVersion = "1.0"
 
-// How a task stands, and who a message is by
+// A2A task states and agent message role.
 const (
 	submitted     = "TASK_STATE_SUBMITTED"
 	working       = "TASK_STATE_WORKING"
@@ -27,10 +27,10 @@ const (
 	byAgent       = "ROLE_AGENT"
 )
 
-// What the agent starts a reply with to say the task needs more of whoever asked
+// inputMarker prefixes agent replies that pause a task for further peer input.
 const inputMarker = "[INPUT_REQUIRED]"
 
-// Failures a request is answered with
+// JSON-RPC error codes returned by A2A handlers.
 const (
 	errParse         = -32700
 	errInternal      = -32603
@@ -43,14 +43,14 @@ const (
 	errUntrusted     = -32052
 )
 
-// How long a conversation counts its turns for after its last one, how many ended tasks are kept, and how long a minute of requests is
+// Turn-tracking TTL, completed task retention cap, and rate-limiter window.
 const (
 	turnsFor   = time.Hour
 	endedTasks = 500
 	rateWindow = time.Minute
 )
 
-// Whether a task stands for good
+// ended reports whether state is a terminal A2A task state.
 func ended(state string) bool {
 	switch state {
 	case completed, failed, canceled, rejected:
@@ -59,25 +59,25 @@ func ended(state string) bool {
 	return false
 }
 
-// The time as the protocol writes it
+// stamp formats at as an RFC3339 millisecond UTC timestamp.
 func stamp(at time.Time) string {
 	return at.UTC().Format("2006-01-02T15:04:05.000") + "Z"
 }
 
-// A new id of the kind named, such as task or ctx
+// fresh generates a random prefixed identifier (e.g., task-..., ctx-...).
 func fresh(kind string) string {
 	raw := make([]byte, 8)
 	rand.Read(raw)
 	return kind + "-" + hex.EncodeToString(raw)
 }
 
-// The conversation a message without one belongs to, the same each time the same agent sends the same message again
+// conversation derives a deterministic context ID when a peer message omits one.
 func conversation(scope, message string) string {
 	sum := sha256.Sum256([]byte(scope + "\x00" + message))
 	return "ctx-" + hex.EncodeToString(sum[:])[:16]
 }
 
-// A JSON object as a request or an answer holds it
+// object aliases a JSON object map.
 type object = map[string]any
 
 func result(id, value any) object {
@@ -100,7 +100,7 @@ func textMessage(text, context string) object {
 	return message
 }
 
-// A task as the protocol shows it: how it stands, what the agent said, and what it made once it is done
+// shown formats a task object for A2A JSON-RPC responses.
 func shown(id, context, state, text string, at time.Time, artifacts bool) object {
 	status := object{"state": state, "timestamp": stamp(at)}
 	task := object{"id": id, "contextId": context, "status": status}
@@ -146,7 +146,7 @@ func first(values ...any) any {
 	return nil
 }
 
-// A file a message names, as a line the agent reads
+// fileNote formats a file or URI attachment as a readable text line.
 func fileNote(name any, body string, kind any) string {
 	label := "[file]"
 	if named := text(name); named != "" {
@@ -159,7 +159,7 @@ func fileNote(name any, body string, kind any) string {
 	return out
 }
 
-// What a message says: its text, and a line for each file or piece of data it carries, in the forms the protocol had over its versions
+// said extracts text, file links, and JSON data parts from a task or message payload across A2A versions.
 func said(params object) string {
 	message, ok := params["message"].(object)
 	if !ok {
@@ -205,7 +205,7 @@ func contextOf(params object) string {
 	return text(params["contextId"])
 }
 
-// How many turns each conversation took, forgotten an hour after its last
+// turns tracks per-context exchange counts with hourly expiration.
 type turns struct {
 	mu    sync.Mutex
 	taken map[string]turn
@@ -216,7 +216,7 @@ type turn struct {
 	last  time.Time
 }
 
-// Counts one more turn of the conversation and gives how many it took
+// track increments and returns the turn count for context.
 func (t *turns) track(context string) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -237,15 +237,15 @@ func (t *turns) reset(context string) {
 	delete(t.taken, context)
 }
 
-// Lets each caller make so many requests in a minute
+// limiter enforces a per-caller per-minute request cap.
 type limiter struct {
 	mu    sync.Mutex
 	limit int
-	// When each caller asked within the last minute, a caller who asked nothing in it forgotten
+	// Recent request timestamps per caller within the current rate window.
 	asked map[string][]time.Time
 }
 
-// Whether the caller may make one more request now, which counts it when it may
+// allow reports whether who is within the rate limit and records the request.
 func (l *limiter) allow(who string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -264,13 +264,13 @@ func (l *limiter) allow(who string) bool {
 	return true
 }
 
-// One task: what an agent asked, how it stands, and what came of it
+// task holds the state and push configuration for a single A2A task.
 type task struct {
 	ID, Context, Peer string
 	State, Reply      string
 	Created           time.Time
 	Ended             time.Time
-	// Where a notice of how it ended is sent, and the id that address was kept under
+	// Push callback URL and its config ID.
 	Push, PushID string
 }
 
@@ -286,13 +286,13 @@ func (t task) pushView() object {
 	return object{"configId": t.PushID, "taskId": t.ID, "createdAt": stamp(t.Created), "pushNotificationConfig": object{"url": t.Push}}
 }
 
-// The tasks of one agent, the oldest of those that ended let go once more than a few hundred are kept
+// tasks stores active and recent completed A2A tasks, evicting old completed entries past endedTasks.
 type tasks struct {
 	mu       sync.Mutex
 	order    []string
 	held     map[string]*task
 	watching map[string][]chan struct{}
-	// made wakes the orphan watch as a task starts.
+	// Signals the orphan monitor when a new task is created.
 	made chan struct{}
 }
 
@@ -322,7 +322,7 @@ func (s *tasks) get(id string) (task, bool) {
 	return task{}, false
 }
 
-// Moves a task that has not ended to another standing
+// set updates a non-terminal task's state.
 func (s *tasks) set(id, state string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -331,7 +331,7 @@ func (s *tasks) set(id, state string) {
 	}
 }
 
-// Ends a task, false for one that ended before or is not known. Whoever waits to hear of its end hears
+// complete transitions a task to a terminal state and notifies all watchers.
 func (s *tasks) complete(id, state, reply string) (task, bool) {
 	s.mu.Lock()
 	found := s.held[id]
@@ -365,7 +365,7 @@ func (s *tasks) complete(id, state, reply string) (task, bool) {
 	return out, true
 }
 
-// A channel closed once the task ended, nil for a task that is not known. Closed at once for one that ended already
+// watch returns a channel that closes when task id finishes, or nil if unknown.
 func (s *tasks) watch(id string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -382,8 +382,7 @@ func (s *tasks) watch(id string) <-chan struct{} {
 	return told
 }
 
-// The tasks of a conversation and a standing, any when either is empty, newest first: a page of them from the offset, the offset the
-// next page starts at or zero for none, and how many there are in all
+// list returns a paginated slice of tasks matching optional context and state filters, newest first.
 func (s *tasks) list(context, state string, size, offset int) ([]task, int, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -404,7 +403,7 @@ func (s *tasks) list(context, state string, size, offset int) ([]task, int, int)
 	return page, next, len(all)
 }
 
-// The agent that asked the latest task of a conversation, empty for a conversation no task is kept of
+// peerOf returns the peer from the most recent task in context.
 func (s *tasks) peerOf(context string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -416,7 +415,7 @@ func (s *tasks) peerOf(context string) string {
 	return ""
 }
 
-// Keeps where a notice of the task's end is sent, false for a task that is not known
+// push stores a push notification callback URL for task id.
 func (s *tasks) push(id, address string) (task, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -428,7 +427,7 @@ func (s *tasks) push(id, address string) (task, bool) {
 	return *found, true
 }
 
-// The task with where its notice goes, false when it has none or the id is not the one that address was kept under
+// pushed returns the push config for task id if it matches config.
 func (s *tasks) pushed(id, config string) (task, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -450,7 +449,7 @@ func (s *tasks) unpush(id, config string) bool {
 	return true
 }
 
-// Takes where the task's notice goes, so it is sent once
+// takePush consumes and returns the push URL for task id.
 func (s *tasks) takePush(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -483,7 +482,7 @@ func (s *tasks) orphans(limit time.Duration, active func(id string) bool) ([]str
 		case due.After(now):
 			soon(due)
 		case active(id):
-			// Its request still waits and ends it soon, so it is checked again later
+			// Defer failing tasks that still have an active waiter.
 			soon(now.Add(orphanEvery))
 		default:
 			stale = append(stale, id)

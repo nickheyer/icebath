@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// How a worker of the board works its task, after the lead that names the task, its workspace and its branch. The workspace's folder and
-// the branch filled in for {workspace} and {branch}
+// Kanban worker execution protocol appended after the task, workspace, and branch lead.
 const protocol = "\n\n## Lifecycle\n\n" +
 	"1. **Orient.** Call `kanban_show()` first (no args, it defaults to your task). The response includes title, body, parent-task " +
 	"handoffs (summary + metadata), any prior attempts on this task if you're a retry, the full comment thread, and a pre-formatted " +
@@ -19,7 +18,7 @@ const protocol = "\n\n## Lifecycle\n\n" +
 	"files outside it unless the task explicitly asks.\n" +
 	"3. **Heartbeat on long operations.** Call `kanban_heartbeat(note=...)` every few minutes during long subprocesses (training, " +
 	"encoding, crawling). Skip heartbeats for short tasks. **If your task may run longer than 1 hour, you MUST call `kanban_heartbeat` " +
-	"at least once an hour** — the dispatcher reclaims tasks running past the stale limit in Settings › Task board › Dispatch (default 4 " +
+	"at least once an hour.** The dispatcher reclaims tasks running past the stale limit in Settings › Task board › Dispatch (default 4 " +
 	"hours) when no heartbeat has arrived in the last hour. A reclaim re-queues the task as `ready` without penalty (no failure counter " +
 	"tick), but you lose your current run's progress.\n" +
 	"4. **Block on genuine ambiguity.** If you need a human decision you cannot infer (missing credentials, UX choice, paywalled source, " +
@@ -38,7 +37,7 @@ const protocol = "\n\n## Lifecycle\n\n" +
 	"parents=[your-task-id])` to spawn a child task for the appropriate specialist profile instead of scope-creeping into the next thing.\n" +
 	"7. **Flag collision hotspots. Don't pile on.** If your change keeps colliding with sibling branches in one file, or a file your diff " +
 	"touches shows up in other cards' recent comments, do not silently add more to it: leave a `kanban_comment` starting with " +
-	"`hotspot: <path> — <one-line reason>` on your card and repeat the flag in your completion metadata, so the orchestrator can " +
+	"`hotspot: <path>: <one-line reason>` on your card and repeat the flag in your completion metadata, so the orchestrator can " +
 	"decompose that file before more work lands on it.\n\n" +
 	"## Orchestrator mode\n\n" +
 	"If your task is itself a decomposition task (e.g. a planner profile given a high-level goal), use `kanban_create` to fan out into " +
@@ -70,15 +69,14 @@ const protocol = "\n\n## Lifecycle\n\n" +
 	"- Do not call `delegate_task` as a board substitute. `delegate_task` is for short reasoning subtasks inside your own run. Board " +
 	"tasks are for cross-agent handoffs that outlive one API loop."
 
-// The worker guidance a session the board started on a task carries in its prompt
+// sections injects the kanban execution protocol into board-dispatched worker sessions.
 type sections struct{}
 
 func Register(registry *prompt.Registry) {
 	registry.Register(sections{})
 }
 
-// The guidance of a worker's task, for a turn of a session the board started that carries its attempt and is offered the kanban tools;
-// none for any other
+// Sections returns the kanban task protocol for dispatched board worker sessions that offer kanban_show.
 func (sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
 	attempt, ok := board.AttemptOf(ctx)
 	if !ok || env.Platform != board.Source || !env.Offers("kanban_show") {
@@ -87,8 +85,7 @@ func (sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section
 	return []prompt.Section{{Tier: prompt.Project, Name: "kanban", Text: guidance(attempt)}}, nil
 }
 
-// The guidance of the attempt's task: the lead naming the task, its workspace and its branch, then how to work it, with the project and
-// what its workspace is for a task of a project
+// guidance formats the worker protocol prompt with the task's workspace, branch, and project context.
 func guidance(attempt board.Attempt) string {
 	lead := "# Kanban task execution protocol\nYou have been assigned ONE task from the shared task board. Your task id is `" +
 		attempt.Task + "`, and your workspace is `" + attempt.Workspace + "`"
@@ -99,27 +96,26 @@ func guidance(attempt board.Attempt) string {
 		"regardless of terminal backend (local/docker/modal/ssh)."
 	branch := cmp.Or(attempt.Branch, "wt/"+attempt.Task)
 	text := strings.NewReplacer("{workspace}", attempt.Workspace, "{branch}", branch).Replace(protocol)
-	// The bullet of the project goes in after the folder and the branch are filled in, so nothing in the project's name is read as either
+	// Insert the project bullet after placeholder replacement so project names are not expanded.
 	if bullet := linked(attempt, branch); bullet != "" {
 		text = strings.Replace(text, "- **Deliverables.**", bullet+"- **Deliverables.**", 1)
 	}
 	return lead + text
 }
 
-// Bullet of the reference details telling the worker of a task of a project the project it is of and what its workspace is, by its kind;
-// empty for a task of no project
+// linked formats the project workspace note for project-linked tasks, or empty otherwise.
 func linked(attempt board.Attempt, branch string) string {
 	if attempt.Project == "" {
 		return ""
 	}
 	switch cmp.Or(attempt.Kind, board.Scratch) {
 	case board.Worktree:
-		return "- **Project.** This task belongs to the project " + attempt.Project + ". `" + attempt.Workspace + "` is a git worktree on the " +
-			"branch `" + branch + "`, which the board keeps after the task is done: commit your work to it.\n"
+		return "- **Project.** This task belongs to project " + attempt.Project + ". `" + attempt.Workspace + "` is a git worktree on " +
+			"branch `" + branch + "`, which the board preserves after completion: commit your work to it.\n"
 	case board.Dir:
-		return "- **Project.** This task belongs to the project " + attempt.Project + ", and `" + attempt.Workspace + "` is a folder people and " +
-			"other tasks share: change only what the task asks for.\n"
+		return "- **Project.** This task belongs to project " + attempt.Project + ", and `" + attempt.Workspace + "` is a shared directory: " +
+			"change only what the task asks for.\n"
 	}
-	return "- **Project.** This task belongs to the project " + attempt.Project + ". Its workspace is a private scratch folder, removed once " +
-		"the task is done.\n"
+	return "- **Project.** This task belongs to project " + attempt.Project + ". Its workspace is a private scratch directory removed " +
+		"after completion.\n"
 }

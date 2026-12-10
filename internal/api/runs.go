@@ -23,7 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// States of a run as programs are told them
+// Run lifecycle status values reported by the runs API.
 const (
 	runQueued    = "queued"
 	runRunning   = "running"
@@ -34,19 +34,18 @@ const (
 	runCancelled = "cancelled"
 )
 
-// Most events kept of one run for programs that read them later, how long a run that ended is still told from memory, and most runs
-// kept so
+// Retention bounds for in-memory run events and completed run records.
 const (
 	eventLimit = 5000
 	runKept    = time.Hour
 	runLimit   = 500
 )
 
-// Words programs answer an approval prompt with, by the choice each stands for
+// approvalWords normalizes client approval responses to canonical choices.
 var approvalWords = map[string]string{"once": "once", "approve": "once", "approved": "once", "allow": "once", "yes": "once", "y": "once",
 	"session": "session", "always": "always", "deny": "deny", "denied": "deny", "reject": "deny", "rejected": "deny", "no": "deny", "n": "deny"}
 
-// A run of the API as it is followed: what it is, how it stands, and what it did so far for the programs that read that
+// tracked stores live state and buffered events for an asynchronous API run.
 type tracked struct {
 	id, profile, model string
 	created            time.Time
@@ -56,23 +55,23 @@ type tracked struct {
 	session string
 	status  string
 	updated time.Time
-	// The prompts that wait for an answer
+	// Pending approval and clarification prompts.
 	approvals []runner.Approval
 	questions *runner.Questions
-	// What it did, each event numbered from first on, kept for a run whose events are read, and what wakes those reading
+	// Sequential event buffer and subscriber wakeup channels when recorded is true.
 	recorded bool
 	events   []map[string]any
 	first    int
 	last     string
 	waiting  map[chan struct{}]struct{}
-	// How it ended, once it did
+	// Final outcome populated once the run completes.
 	ended  bool
 	output string
 	used   *usage
 	reply  runner.Reply
 }
 
-// Adds an event of the run and wakes what reads its events
+// event appends a run event and wakes any active SSE listeners.
 func (t *tracked) event(name string, fields map[string]any) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -96,7 +95,7 @@ func (t *tracked) event(name string, fields map[string]any) {
 	}
 }
 
-// Takes what the session did into how the run stands, and into its events
+// note updates run state from a runner step and emits corresponding run events.
 func (t *tracked) note(step runner.Step, limit int) {
 	t.mu.Lock()
 	if t.status == runQueued {
@@ -158,7 +157,7 @@ func (t *tracked) note(step runner.Step, limit int) {
 			t.event("message.interim", map[string]any{"text": text, "already_streamed": true})
 		}
 		for _, call := range step.Message.GetToolCalls() {
-			// A call through tool search is told as a call of the tool it runs
+			// Unwrap tool_search proxy calls so events report the underlying tool.
 			call = tools.Shown(call)
 			arguments := cmp.Or(call.GetShown(), call.GetArguments())
 			started := map[string]any{"tool": call.GetName(), "tool_call_id": call.GetId(), "arguments": arguments}
@@ -173,7 +172,7 @@ func (t *tracked) note(step runner.Step, limit int) {
 	}
 }
 
-// How the run ended, taken once it did, with what it used of its model where that is known
+// end records the final run status, output, and token usage.
 func (t *tracked) end(reply runner.Reply, output string, used *usage) {
 	status := runCompleted
 	switch reason, completed := finished(reply); {
@@ -192,13 +191,13 @@ func (t *tracked) end(reply runner.Reply, output string, used *usage) {
 	t.event("run."+status, t.outcome())
 }
 
-// What a run that ended says of how it ended
+// outcome builds the terminal summary fields for a finished run.
 func (t *tracked) outcome() map[string]any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := map[string]any{"completed": t.status == runCompleted, "partial": t.status != runCompleted && strings.TrimSpace(t.output) != "",
 		"interrupted": t.status == runCancelled, "output": t.output, "session_id": t.session}
-	// A run told from what the profile keeps of its runs says nothing of what it used, which is kept with its session alone
+	// Runs reconstructed from runner history omit usage, which is stored only on the session.
 	if t.used != nil {
 		out["usage"] = map[string]any{"input_tokens": t.used.Input, "output_tokens": t.used.Output, "total_tokens": t.used.Input + t.used.Output}
 	}
@@ -208,7 +207,7 @@ func (t *tracked) outcome() map[string]any {
 	return out
 }
 
-// The run as a program that asks how it stands is told
+// told returns the run status as a JSON map.
 func (t *tracked) told() map[string]any {
 	t.mu.Lock()
 	out := map[string]any{"object": "icebath.run", "run_id": t.id, "status": t.status, "created_at": t.created.Unix(),
@@ -226,13 +225,13 @@ func (t *tracked) told() map[string]any {
 	return out
 }
 
-// Follows a request the agent answers as a run programs can ask about, answer the prompts of, steer and stop
+// track registers a new async run and prunes old completed entries beyond runLimit or runKept.
 func (a *API) track(cfg *config.Config, t *turn, model, session string, recorded bool) *tracked {
 	run := &tracked{id: "run_" + t.run.ID, profile: cfg.Profile(), model: model, created: time.Now(), updated: time.Now(), turn: t,
 		session: session, status: runQueued, recorded: recorded, waiting: map[chan struct{}]struct{}{}}
 	a.mu.Lock()
 	a.live[run.id] = run
-	// Runs that ended long ago, and the oldest past the most that are kept, are let go
+	// Evict earlier completed runs past runLimit, then drop expired runs.
 	if len(a.live) > runLimit {
 		type aged struct {
 			id string
@@ -264,7 +263,7 @@ func (a *API) track(cfg *config.Config, t *turn, model, session string, recorded
 	return run
 }
 
-// The run of the profile a request names: one this icebath follows, otherwise one the profile's records keep of a run that ended
+// run looks up a run by ID from active tracked runs, live runner records, or recent history.
 func (a *API) run(cfg *config.Config, id string) (*tracked, error) {
 	a.mu.Lock()
 	run := a.live[id]
@@ -272,9 +271,7 @@ func (a *API) run(cfg *config.Config, id string) (*tracked, error) {
 	if run != nil && run.profile == cfg.Profile() {
 		return run, nil
 	}
-	// A run another icebath of this computer answers goes on there. One whose icebath ended before the run did is never taken up again,
-	// as TakeUp answers, so it is told as cut off at the asking and is then found among the runs that ended. One the keeper of the runs
-	// came to first goes on until the keeper told it
+	// Marks abandoned runs left by exited processes as cancelled so they appear in Recent, and leaves active remote runs as running.
 	for _, record := range a.runner.Live(cfg.Profile()) {
 		if "run_"+record.ID != id || record.Source != Source {
 			continue
@@ -294,10 +291,10 @@ func (a *API) run(cfg *config.Config, id string) (*tracked, error) {
 			return kept, nil
 		}
 	}
-	return nil, missing("run_not_found", "There is no run %s.", id)
+	return nil, missing("run_not_found", "Run %s was not found.", id)
 }
 
-// What programs do with runs: start one and leave, ask how it stands, read what it does as it happens, and answer, steer or stop it
+// runs returns routes for submitting, inspecting, streaming, and controlling async runs.
 func (a *API) runs() []Route {
 	return []Route{
 		{Name: "runs", Method: http.MethodPost, Path: "/v1/runs", Handle: a.startRun},
@@ -311,7 +308,7 @@ func (a *API) runs() []Route {
 	}
 }
 
-// A request that starts a run
+// runRequest is the JSON request body for POST /v1/runs.
 type runRequest struct {
 	Model        string          `json:"model"`
 	Provider     string          `json:"provider"`
@@ -322,7 +319,7 @@ type runRequest struct {
 	History      json.RawMessage `json:"conversation_history"`
 }
 
-// Whether an idempotency key is one a run takes: up to 255 characters a user can see, none of them a space
+// validKey reports whether key consists of 0 to 255 printable ASCII non-whitespace characters.
 func validKey(key string) bool {
 	if len(key) > 255 {
 		return false
@@ -335,7 +332,7 @@ func validKey(key string) bool {
 	return true
 }
 
-// Starts a run and answers at once with its id: the agent answers what the input ends with while the program does something else
+// startRun starts an asynchronous run and immediately returns its run_id.
 func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var raw json.RawMessage
 	if err := Decode(w, r, &raw); err != nil {
@@ -348,10 +345,10 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if !validKey(key) {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_idempotency_key",
-			Message: "The Idempotency-Key is invalid. Send 1 to 255 letters, digits or symbols without spaces."}
+			Message: "Invalid Idempotency-Key. Send 1 to 255 printable ASCII characters without spaces."}
 	}
 	if input := bytes.TrimSpace(body.Input); len(input) == 0 || bytes.Equal(input, []byte("null")) {
-		return invalid("The request has no input. Send what the agent answers as input.")
+		return invalid("Request is missing input.")
 	}
 	tuning, err := tuned(raw)
 	if err != nil {
@@ -370,8 +367,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		}
 		Write(w, http.StatusAccepted, map[string]any{"run_id": id, "status": "started", "replayed": replayed})
 	}
-	// A run started again under the same key is the run that was started, and another request under the key is refused. One sent again
-	// while the first starts its run waits for it
+	// Replay matching Idempotency-Key requests or reject mismatched payloads with 409 Conflict.
 	var compact bytes.Buffer
 	if json.Compact(&compact, raw) != nil {
 		compact.Write(raw)
@@ -422,8 +418,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	var session string
 	switch previous, given := strings.TrimSpace(body.Previous), strings.TrimSpace(body.Session); {
 	case explicit && scope != "":
-		// What was said before is what the request says it was, so the run starts a session that begins with it, which the conversation
-		// of the key goes on in from here
+		// Starts a session seeded with conversation_history and advances the scoped key's generation.
 		if session, err = a.retold(ctx, cfg, store, "key:"+scope, scope, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
 			return err
 		}
@@ -440,7 +435,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	case previous != "":
 		before, ok := a.kept(cfg).Responses[previous]
 		if !ok || before.Session == "" {
-			return missing("response_not_found", "The previous response %s was not found.", previous)
+			return missing("response_not_found", "Previous response %s was not found.", previous)
 		}
 		found, err := a.resolve(ctx, cfg, store, before.Session)
 		if err != nil {
@@ -457,7 +452,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		}
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg))
-	// The run goes on after this request is answered, so nothing of the request stops it
+	// Detach from the HTTP request context so the run continues after the response is sent.
 	t, err := a.begin(context.WithoutCancel(ctx), cfg, asking{session: session, title: sessions.DeriveTitle(asked.first, ""),
 		text:  strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
 		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider), tracked: true, model: model, tuning: tuning})
@@ -490,7 +485,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	return nil
 }
 
-// Tells how a run stands
+// runStatus returns the current state of a run.
 func (a *API) runStatus(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	run, err := a.run(cfg, r.PathValue("run_id"))
 	if err != nil {
@@ -500,7 +495,7 @@ func (a *API) runStatus(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	return nil
 }
 
-// Tells what a run does as it happens, from the event after the last one the program says it read
+// runEvents streams run events over SSE, resuming after Last-Event-ID or last_seq if specified.
 func (a *API) runEvents(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	run, err := a.run(cfg, r.PathValue("run_id"))
 	if err != nil {
@@ -532,7 +527,7 @@ func (a *API) runEvents(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 			pending = slices.Clone(run.events[max(next-first, 0):])
 		}
 		run.mu.Unlock()
-		// Events older than what is kept are gone, which a program that asked for them is told
+		// Notifies the client if requested sequence numbers have already been evicted.
 		if next < first {
 			gone := map[string]any{"event": "replay.truncated", "run_id": run.id, "timestamp": float64(time.Now().UnixMilli()) / 1000,
 				"oldest_retained_seq": first}
@@ -576,7 +571,7 @@ func (a *API) runEvents(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	}
 }
 
-// A run that still goes on, refused for one that ended
+// going looks up a run and ensures it is active in this process.
 func (a *API) going(cfg *config.Config, id string) (*tracked, error) {
 	run, err := a.run(cfg, id)
 	if err != nil {
@@ -590,28 +585,28 @@ func (a *API) going(cfg *config.Config, id string) (*tracked, error) {
 		return nil, inactive(id)
 	case run.turn == nil:
 		return nil, &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "run_elsewhere",
-			Message: "The run " + id + " is running in another icebath on this computer. Ask that icebath's server."}
+			Message: "Run " + id + " belongs to another icebath server process on this host. Send control requests to that server."}
 	}
 	return run, nil
 }
 
-// Told a program that asks of a run that ended what only a run that goes on takes
+// inactive returns a 409 Conflict failure for control requests on finished runs.
 func inactive(id string) *failure {
 	return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "run_not_active",
-		Message: "The run " + id + " ended, so it takes nothing more. Start another run."}
+		Message: "Run " + id + " has already finished. Start a new run."}
 }
 
-// The agent as what answers the prompts of runs, refused where nothing answers them here
+// agent returns the registered Agent capability or a 503 error if unavailable.
 func (a *API) agent() (Agent, error) {
 	agent, ok := capability[Agent](&a.Registry)
 	if !ok {
 		return nil, &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "agent_unavailable",
-			Message: "Runs cannot be answered in this icebath, so the answer was dropped."}
+			Message: "Runs cannot be controlled in this server instance."}
 	}
 	return agent, nil
 }
 
-// Answers the approval prompts a run waits on
+// runApproval resolves one or all pending approval prompts on an active run.
 func (a *API) runApproval(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	run, err := a.going(cfg, r.PathValue("run_id"))
 	if err != nil {
@@ -629,12 +624,12 @@ func (a *API) runApproval(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	choice, known := approvalWords[strings.ToLower(strings.TrimSpace(body.Choice))]
 	if !known {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_approval_choice",
-			Message: "The choice is none an approval takes. Choose once, session, always or deny."}
+			Message: "Invalid approval choice. Choose once, session, always, or deny."}
 	}
 	wanted, named := body.Request.(string)
 	if wanted = strings.TrimSpace(wanted); body.Request != nil && (!named || wanted == "" || len([]rune(wanted)) > 256) {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_approval_request",
-			Message: "request_id is not an approval id. Send the id from an approval.request event."}
+			Message: "Invalid request_id. Provide the id from an approval.request event."}
 	}
 	run.mu.Lock()
 	waiting, session := slices.Clone(run.approvals), run.session
@@ -650,7 +645,7 @@ func (a *API) runApproval(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	}
 	if len(answered) == 0 {
 		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "approval_not_active",
-			Message: strings.TrimSpace("The run "+run.id+" waits on no approval "+wanted) + "."}
+			Message: strings.TrimSpace("Run "+run.id+" has no pending approval "+wanted) + "."}
 	}
 	agent, err := a.agent()
 	if err != nil {
@@ -667,7 +662,7 @@ func (a *API) runApproval(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// Answers a question the agent of a run asked
+// runClarify answers a pending clarification question on an active run.
 func (a *API) runClarify(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	run, err := a.going(cfg, r.PathValue("run_id"))
 	if err != nil {
@@ -686,18 +681,18 @@ func (a *API) runClarify(w http.ResponseWriter, r *http.Request, cfg *config.Con
 		values = []string{one}
 	} else if json.Unmarshal(body.Answer, &values) != nil {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_clarify_answer",
-			Message: "The request has no answer. Send the answer as text, or as a list of the choices picked."}
+			Message: "Invalid answer. Send answer as a string or an array of selected choices."}
 	}
 	run.mu.Lock()
 	asked, session := run.questions, run.session
 	run.mu.Unlock()
 	if asked == nil || len(asked.Questions) == 0 {
 		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "clarify_not_active",
-			Message: "The run " + run.id + " waits on no question."}
+			Message: "Run " + run.id + " has no pending clarification question."}
 	}
 	question := strs.Filled(strings.TrimSpace(body.Question), asked.Questions[0].ID)
 	if !slices.ContainsFunc(asked.Questions, func(q runner.Question) bool { return q.ID == question }) {
-		return missing("question_not_found", "The run %s waits on no question %s.", run.id, question)
+		return missing("question_not_found", "Run %s has no pending question %s.", run.id, question)
 	}
 	agent, err := a.agent()
 	if err != nil {
@@ -711,7 +706,7 @@ func (a *API) runClarify(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	return nil
 }
 
-// Has the reply of a run take guidance into account
+// runSteer injects steering guidance into an active run.
 func (a *API) runSteer(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	run, err := a.going(cfg, r.PathValue("run_id"))
 	if err != nil {
@@ -726,7 +721,7 @@ func (a *API) runSteer(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	text := strs.Filled(body.Input, body.Message, body.Text)
 	if text == "" {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_steer_input",
-			Message: "The request has no guidance. Send it as input, message or text."}
+			Message: "Request is missing guidance text. Provide input, message, or text."}
 	}
 	agent, err := a.agent()
 	if err != nil {
@@ -737,14 +732,14 @@ func (a *API) runSteer(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	run.mu.Unlock()
 	if err := agent.Steer(r.Context(), session, text); err != nil {
 		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "steer_not_accepted",
-			Message: "The run " + run.id + " did not accept the guidance. " + strs.Full(err.Error())}
+			Message: "Run " + run.id + " rejected steering input. " + strs.Full(err.Error())}
 	}
 	run.event("run.steered", map[string]any{"accepted": true})
 	Write(w, http.StatusOK, map[string]any{"object": "icebath.run.steer", "run_id": run.id, "accepted": true})
 	return nil
 }
 
-// Stops a run, and tells how one that ended already stands
+// runStop cancels an active run or returns the status of a completed run.
 func (a *API) runStop(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	run, err := a.run(cfg, r.PathValue("run_id"))
 	if err != nil {
@@ -761,7 +756,7 @@ func (a *API) runStop(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		return nil
 	}
 	run.event("run.stopping", nil)
-	// The host of the runs stops a run of this icebath itself, and asks the icebath that answers any other to stop it
+	// Cancel locally or write a stop signal for a run owned by another process.
 	if err := a.runner.Cancel(cfg.Profile(), strings.TrimPrefix(run.id, "run_")); err != nil {
 		return inactive(run.id)
 	}
@@ -769,9 +764,7 @@ func (a *API) runStop(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	return nil
 }
 
-// Answers a program that asks to have a run of unknown fate settled. No run stays so here: one whose icebath ended before it did is
-// told as cut off the moment it is asked for, and kept as cancelled, so the program is told how the run stands, and that one still going
-// on is not lost
+// runResolve marks an orphaned run from an exited process as cancelled, or rejects active runs with 409 Conflict.
 func (a *API) runResolve(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	run, err := a.run(cfg, r.PathValue("run_id"))
 	if err != nil {

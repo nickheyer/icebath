@@ -9,29 +9,24 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// RuntimeRoute is the route a stored session runs on as GatewayRuntime reads it: the provider, its address and its API mode. A nil member
-// is not stored and an empty one is stored empty. A route with no member set holds nothing, and a resume then runs on the settings of
-// the session's profile.
+// RuntimeRoute specifies the resolved provider, base URL, and API mode for a session. Empty means use profile defaults.
 type RuntimeRoute struct {
 	Provider, BaseURL, Mode *string
 }
 
-// Empty reports whether the route holds nothing.
+// Empty reports whether all route fields are unset.
 func (r RuntimeRoute) Empty() bool {
 	return r.Provider == nil && r.BaseURL == nil && r.Mode == nil
 }
 
-// routeMembers are the members of a route object that a RuntimeRoute takes, in the order of its fields
+// routeMembers lists JSON route fields in RuntimeRoute field order.
 var routeMembers = []string{"provider", "base_url", "api_mode"}
 
-// bareBilling lists the billing buckets that name no provider a route can use. They are words of the billing record, not provider names
+// bareBilling lists synthetic billing buckets that are not concrete provider names.
 var bareBilling = []string{"auto", "custom"}
 
-// GatewayRuntime returns the route stored in the session model settings, in this order. The route under ChosenRouteKey wins whole when
-// it names a provider, keeping its empty members. Otherwise the top-level provider, address and API mode that are set, with the billing
-// provider of the session filling a missing provider unless it is a bare bucket: a bare custom bucket with a billing address and no
-// top-level provider reads as provider custom with that address under a top-level one. When none of that is set, the members of a route
-// under ChosenRouteKey that names no provider, and else nothing. A member that is not text is not stored.
+// GatewayRuntime resolves the stored route from session model config and billing fields in priority order:
+// ChosenRouteKey with a provider, top-level config fields (backfilling non-bare billingProvider or custom+billingBaseURL), then a providerless ChosenRouteKey.
 func GatewayRuntime(config map[string]any, billingProvider, billingBaseURL string) RuntimeRoute {
 	chosen, _ := config[ChosenRouteKey].(map[string]any)
 	if chosen != nil && truthy(chosen["provider"]) {
@@ -67,12 +62,7 @@ func GatewayRuntime(config map[string]any, billingProvider, billingBaseURL strin
 	return routeOf(chosen, true)
 }
 
-// ResumeRoute returns the model and the route a resumed session runs, both read from one record so they always pair. The model column
-// is the billing record, which the first counted call rewrites to whatever served it, a fallback included, so the model comes from the
-// record the route comes from: the model of the route under ChosenRouteKey when it names a provider, else the model the settings picked.
-// The column is the model only where nothing else names one, and for a chosen route stored without its model or a confirmed RuntimeLock
-// under ModelLockKey that names the column. The billing provider and address of the session served the column's model, so they fill the
-// route only when the column is the model. Settings that are not a JSON object read as empty.
+// ResumeRoute returns the model and RuntimeRoute for resuming session, pairing the model with the same source record as the route.
 func ResumeRoute(session *sessionsv1.Session) (string, RuntimeRoute) {
 	var config map[string]any
 	if json.Unmarshal([]byte(session.GetModelConfig()), &config) != nil {
@@ -97,7 +87,7 @@ func ResumeRoute(session *sessionsv1.Session) (string, RuntimeRoute) {
 	return model, GatewayRuntime(config, session.GetProvider(), session.GetBaseUrl())
 }
 
-// routeOf returns the text members of the route object, an empty one kept only with keepEmpty
+// routeOf extracts string route fields from members, preserving empty strings only when keepEmpty is true.
 func routeOf(members map[string]any, keepEmpty bool) RuntimeRoute {
 	var picked [3]*string
 	for i, member := range routeMembers {
@@ -108,7 +98,7 @@ func routeOf(members map[string]any, keepEmpty bool) RuntimeRoute {
 	return RuntimeRoute{Provider: picked[0], BaseURL: picked[1], Mode: picked[2]}
 }
 
-// truthy reports whether a JSON value counts as set: true, a number other than zero, text, a list or an object that is not empty
+// truthy reports whether a decoded JSON value is non-zero or non-empty.
 func truthy(value any) bool {
 	switch v := value.(type) {
 	case bool:
@@ -125,7 +115,7 @@ func truthy(value any) bool {
 	return false
 }
 
-// trimmed returns a JSON text value without surrounding space, and an empty string for any other value, because a model is always text
+// trimmed returns a trimmed string value from JSON, or "" for non-string values.
 func trimmed(value any) string {
 	text, _ := value.(string)
 	return strings.TrimSpace(text)

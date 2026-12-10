@@ -6,7 +6,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// UnsupportedParam lists the words a provider puts beside the name of a request field it refuses
+// UnsupportedParam lists substrings providers emit when rejecting a request field.
 var UnsupportedParam = []string{
 	"unsupported parameter", "unsupported_parameter", "not supported", "does not support",
 	"doesn't support", "is deprecated for this model",
@@ -16,15 +16,15 @@ var UnsupportedParam = []string{
 }
 
 var (
-	// A reasoning field of a request named alone, never a part of a model id nor the word before "model"
+	// Reasoning field identifiers (excluding model ID substrings and phrases preceding "model").
 	reasoningToken = regexp2.MustCompile(`(?<![\w\-/])(?:reasoning_effort|thinking_config|thinking_budget|enable_thinking|thinkingconfig`+
 		`|thinkingbudget|reasoning|thinking|think)(?![\w\-/])(?!\s+models?\b)`, regexp2.None)
-	// A body whose param or code names the reasoning field it refuses, whatever its message says
+	// Structured param or error_code entries identifying a reasoning field.
 	reasoningParam = regexp2.MustCompile(`['"]param['"]\s*:\s*['"](?:reasoning(?:[._]effort)?|thinking(?:_config|_budget)?|enable_thinking)['"]`+
 		`|invalid_reasoning_effort`, regexp2.None)
 )
 
-// Words beside a reasoning field that refuse the disabled reasoning rather than the field
+// Phrases near a reasoning field distinguishing mandatory-reasoning or conflict errors from unsupported-field errors.
 var (
 	reasoningRequired = []string{
 		"mandatory", "cannot be disabled", "can't be disabled", "must be enabled", "is required", "always enabled", "cannot be turned off",
@@ -33,23 +33,21 @@ var (
 	reasoningConflict = []string{"conflicting values", "both provided", "mutually exclusive", "cannot be used together"}
 )
 
-// WorkspaceReasoningRefusal reports a refusal of the reasoning effort by the account's workspace, which no other credential of it repairs
+// WorkspaceReasoningRefusal reports whether text indicates a workspace policy prohibiting the requested reasoning effort.
 func WorkspaceReasoningRefusal(text string) bool {
 	msg := strings.ToLower(text)
 	return strings.Contains(msg, "reasoning_effort_not_allowed") ||
 		strings.Contains(msg, "reasoning level isn't available for the selected model in your workspace")
 }
 
-// ReasoningLevelRefusal reports a refusal of the value of a reasoning field against the closed set of levels the route takes, such as
-// none where the levels start at minimal: the field stays, and the request goes again at the least level the route takes
+// ReasoningLevelRefusal reports whether text rejects a reasoning level against an allowed enum (e.g. "none" when "minimal" is required).
 func ReasoningLevelRefusal(text string) bool {
 	msg := strings.ToLower(text)
 	token := matchOf(reasoningToken, msg)
 	return token != nil && containsAny(matchNear([]rune(msg), token, 48, 96), reasoningLevel...)
 }
 
-// ReasoningRequiredRefusal reports a refusal to turn the model's reasoning off, or of the off level among the levels the route takes: the
-// field is understood and only the disabled reasoning is refused
+// ReasoningRequiredRefusal reports whether text rejects disabling reasoning on a model where reasoning is mandatory.
 func ReasoningRequiredRefusal(text string) bool {
 	msg := strings.ToLower(text)
 	token := matchOf(reasoningToken, msg)
@@ -59,8 +57,7 @@ func ReasoningRequiredRefusal(text string) bool {
 	return containsAny(matchNear([]rune(msg), token, 48, 96), reasoningRequired...) || ReasoningLevelRefusal(msg)
 }
 
-// ReasoningFieldRefusal reports a refusal of a reasoning field by name: a body whose param or code names the field, or the field named
-// beside an unsupported marker, or beside words that say two fields conflict. The request goes again without the disabled reasoning
+// ReasoningFieldRefusal reports whether text rejects a reasoning parameter by name or due to mutually exclusive parameters.
 func ReasoningFieldRefusal(text string) bool {
 	msg := strings.ToLower(text)
 	if found, err := reasoningParam.MatchString(msg); err == nil && found {
@@ -82,8 +79,7 @@ func ReasoningFieldRefusal(text string) bool {
 	return false
 }
 
-// NamesQuota reports whether a refusal's text says an allowance is spent, its usage, credits, quota or spend, rather than a throttle that
-// passes: an overload or a rate limit phrase is a throttle
+// NamesQuota reports whether text indicates an exhausted allowance (credits, quota, spend) rather than a transient rate limit.
 func NamesQuota(text string) bool {
 	msg := strings.ToLower(text)
 	if msg == "" || containsAny(msg, overloaded...) {
@@ -95,7 +91,7 @@ func NamesQuota(text string) bool {
 	return containsAny(msg, usageLimit...) && !containsAny(msg, rateLimit...)
 }
 
-// matchOf returns the first match of the expression in the text, nil for none
+// matchOf returns the first regexp2 match in text, or nil.
 func matchOf(re *regexp2.Regexp, text string) *regexp2.Match {
 	found, err := re.FindStringMatch(text)
 	if err != nil {
@@ -104,7 +100,7 @@ func matchOf(re *regexp2.Regexp, text string) *regexp2.Match {
 	return found
 }
 
-// matchAfter returns the match of the expression after the one given, nil for none
+// matchAfter returns the next regexp2 match after after, or nil.
 func matchAfter(re *regexp2.Regexp, after *regexp2.Match) *regexp2.Match {
 	found, err := re.FindNextMatch(after)
 	if err != nil {
@@ -113,7 +109,7 @@ func matchAfter(re *regexp2.Regexp, after *regexp2.Match) *regexp2.Match {
 	return found
 }
 
-// matchNear returns the text from before characters ahead of the match to after characters past its end
+// matchNear returns the substring around m bounded by before and after runes.
 func matchNear(runes []rune, m *regexp2.Match, before, after int) string {
 	start := max(0, m.RuneIndex-before)
 	end := min(len(runes), m.RuneIndex+m.RuneLength+after)

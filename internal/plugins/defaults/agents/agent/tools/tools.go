@@ -11,34 +11,32 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Folders the hints most recently given were of, which the report of the install lists
+// Maximum number of recently injected hint paths retained for status reporting.
 const recentKept = 10
 
-// The hints of the folders the agent's work first enters in each session: the instruction files of a folder a tool call reaches for the
-// first time, and of the folders between it and the session's own, added after the call's result, never to the system prompt, which so
-// stays as the provider's prompt cache holds it
+// Hints injects subdirectory instruction files after tool results on first access, keeping the system prompt stable for caching.
 type Hints struct {
-	// Tools whose guards refuse reads, which a hint never reads past
+	// Tool registry used to enforce read guards on hint files.
 	guards *tools.Registry
-	// Sessions, whose model view tells what was hinted before a session was seen here or after its context was compacted
+	// Session registry used to recall previously injected hints.
 	sessions *sessions.Registry
 
 	mu     sync.Mutex
 	visits map[string]*visit
 	given  Given
-	// Hears of each hint as it is given or held back, nil while nothing does
+	// Optional callback notified with each hint outcome.
 	told atomic.Pointer[func(outcome string)]
 }
 
-// What came of the hints since icebath started
+// Given summarizes subdirectory hint activity since startup.
 type Given struct {
-	// Hints given, those held back as they looked like instructions slipped in by someone else, and those cut to what a hint keeps
+	// Counts of hints injected, blocked for suspected injection, and truncated to the size limit.
 	Hints, Blocked, Cut int
-	// Instruction files the newest hints were of, newest last
+	// Most recently hinted instruction file paths, newest last.
 	Recent []string
 }
 
-// Outcomes of a hint, as monitoring counts them
+// Hint outcome constants reported to monitoring.
 const (
 	OutcomeGiven    = "given"
 	OutcomeBlocked  = "blocked"
@@ -49,15 +47,15 @@ const (
 func Register(registry *tools.Registry, store *sessions.Registry) *Hints {
 	h := &Hints{guards: registry, sessions: store, visits: map[string]*visit{}}
 	registry.Register(h)
-	// A session closed or deleted has its folders forgotten
+	// Clear cached visit state when a session is released.
 	store.OnRelease(func(_ context.Context, session string) { h.forget(session) })
 	return h
 }
 
-// The hints bring no tools of their own
+// Tools returns nil because Hints only appends context to existing tool calls.
 func (*Hints) Tools() []tools.Def { return nil }
 
-// Forgets what the session was hinted once its context is compacted, so a hint the summary folded away is given again on the next visit
+// Compacted clears a session's hint cache after compaction so folded hints can be re-injected.
 func (h *Hints) Compacted(_ *config.Config, session string) {
 	h.forget(session)
 }
@@ -68,7 +66,7 @@ func (h *Hints) forget(session string) {
 	delete(h.visits, session)
 }
 
-// What came of the hints since icebath started
+// Given returns a snapshot of hint statistics since startup.
 func (h *Hints) Given() Given {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -77,12 +75,12 @@ func (h *Hints) Given() Given {
 	return out
 }
 
-// Hands each hint given or held back from now on to tell, such as monitoring's count of them. Tell never blocks
+// Telling registers a non-blocking callback for hint outcomes.
 func (h *Hints) Telling(tell func(outcome string)) {
 	h.told.Store(&tell)
 }
 
-// Counts what came of a hint of the file and tells monitoring
+// count records a hint outcome and invokes the monitoring callback if set.
 func (h *Hints) count(outcome, path string) {
 	h.mu.Lock()
 	switch outcome {

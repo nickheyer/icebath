@@ -7,8 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// Every $'...' span the shell decodes is written as the single-quoted literal it makes, and every other quote, comment and escape stays
-// as written
+// Verify $'...' spans decode to single-quoted literals while other quotes, comments, and escapes stay intact.
 func TestExpandANSIC(t *testing.T) {
 	home := "/home/ansi-user/*"
 	var encoded strings.Builder
@@ -82,12 +81,12 @@ func TestExpandANSIC(t *testing.T) {
 		`$`:                              `$`,
 	} {
 		if got := ExpandANSIC(text); got != want {
-			t.Errorf("%q expands to %q, want %q", text, got, want)
+			t.Errorf("ExpandANSIC(%q) = %q, want %q", text, got, want)
 		}
 	}
 }
 
-// bash writes a surrogate escape as raw bytes, never a character, so the rewrite keeps it as written and the text stays valid UTF-8
+// Bash emits surrogate escapes as raw bytes, so ExpandANSIC preserves them verbatim to keep valid UTF-8.
 func TestExpandANSICKeepsSurrogatesEncoded(t *testing.T) {
 	for text, escape := range map[string]string{
 		`$'\ud800rm' -rf /`: `\ud800`,
@@ -98,10 +97,10 @@ func TestExpandANSICKeepsSurrogatesEncoded(t *testing.T) {
 	} {
 		got := ExpandANSIC(text)
 		if !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
-			t.Errorf("%q expands to %q, which is no valid text", text, got)
+			t.Errorf("ExpandANSIC(%q) = %q, invalid UTF-8", text, got)
 		}
 		if !strings.HasPrefix(got, "'"+escape) {
-			t.Errorf("%q expands to %q, which lost the escape %s as written", text, got, escape)
+			t.Errorf("ExpandANSIC(%q) = %q, expected prefix %q", text, got, "'"+escape)
 		}
 	}
 }

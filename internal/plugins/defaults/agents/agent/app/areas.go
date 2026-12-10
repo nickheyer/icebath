@@ -13,14 +13,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen IDs for the Helper models and Subagents areas, and the Subagents job name that opens the method picker over its page
+// Screen IDs for Helper models and Subagents, plus the job target for the method picker.
 const (
 	helperScreen   = "auxiliary"
 	subagentScreen = "delegation"
 	jobMethod      = "method"
 )
 
-// The Helper models area's page
+// helperArea returns the Helper models screen.
 func (d *desk) helperArea() tui.Screen {
 	return tui.Screen{
 		ID:    helperScreen,
@@ -34,7 +34,7 @@ func (d *desk) helperArea() tui.Screen {
 	}
 }
 
-// The Subagents area's page
+// subagentArea returns the Subagents screen.
 func (d *desk) subagentArea() tui.Screen {
 	return tui.Screen{
 		ID:      subagentScreen,
@@ -49,19 +49,17 @@ func (d *desk) subagentArea() tui.Screen {
 	}
 }
 
-// Helper models page: the jobs, each with the model it uses, then the area's options. When the argument gives a job section, that job's
-// page opens over the list once read
+// openHelpers opens the Helper models screen and pushes any requested job subpage.
 func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	name, job := pageArgument(argument)
 	var options *configapp.Rows
 	var jobs []*configv1.Section
 	loaded := false
-	// failed is the last read's failure. The page shows the kit's static failed text in place of its rows, and the reason is a toast
+	// failed stores the last settings read error while the empty view displays a static fallback.
 	var failed error
 	var hub *cards.Hub
 	var read func(job string) tea.Cmd
-	// Count that moves whenever what the pages show changes: when the settings are read or saved, and when the jobs are read. The note
-	// under the page says they are read again at the user's asking until they are in
+	// moved increments whenever displayed data changes.
 	var moved uint64
 	made := func() uint64 { return moved + readsOf(options) }
 	noted := false
@@ -85,7 +83,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 		},
 		empty: func() string { return tui.Waiting(loaded, failed, "") },
 		refresh: func() tea.Cmd {
-			hub.Busy("Reading the helper models again...")
+			hub.Busy("Refreshing helper models...")
 			noted = true
 			return read("")
 		},
@@ -94,7 +92,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	hub, cmd := kit.Show(helperScreen, list)
 	options = configapp.NewRows(kit, hub, d.settings, name)
 	options.Watch(list)
-	// Clears the note that says the page is being read again
+	// endNote clears the active refresh status message.
 	endNote := func() {
 		if noted {
 			noted = false
@@ -103,7 +101,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 			}
 		}
 	}
-	// Reads the jobs and the settings, then opens the named job's page when job is set
+	// read loads helper sections and settings, then pushes the requested job page.
 	read = func(job string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			listed, err := d.settings.List(kit.Env.Ctx, &configv1.ListRequest{Profile: name})
@@ -139,7 +137,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	return tea.Batch(cmd, read(job))
 }
 
-// A job's row: its name and the model it uses. Enter opens its page
+// jobRow builds a summary row for a helper job.
 func jobRow(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows, job *configv1.Section, made func() uint64) pageRow {
 	key := job.GetKey()
 	model := options.Setting(key + "." + auxiliaryconfig.Model)
@@ -152,8 +150,7 @@ func jobRow(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows, job *configv1
 		hints: []wm.Hint{{Action: "hub.use", Label: "open"}}, use: func(*cards.List) tea.Cmd { return hub.Push(jobPage(kit, options, job, made)) }}
 }
 
-// A job's page: the model it uses, its everyday options, then an Advanced row for the rest, such as time limits and fallback models. Its
-// rows are made again once the count moves
+// jobPage builds the settings subpage for a helper job.
 func jobPage(kit *tui.Kit, options *configapp.Rows, job *configv1.Section, made func() uint64) *cards.List {
 	key := job.GetKey()
 	list := pageList(kit, pageSpec{
@@ -167,32 +164,30 @@ func jobPage(kit *tui.Kit, options *configapp.Rows, job *configv1.Section, made 
 			everyday, _ := options.Own(key, key+"."+auxiliaryconfig.Model)
 			rows = append(rows, optionRows(options, "", everyday...)...)
 			cells, open, ok := options.OwnAdvanced(key, key+"."+auxiliaryconfig.Model)
-			return append(rows, advancedRow(cells, open, ok, "Time limits, extra request fields and fallback models.")...)
+			return append(rows, advancedRow(cells, open, ok, "Time limits, extra request fields, and fallback models.")...)
 		},
 	})
 	options.Watch(list)
 	return list
 }
 
-// Subagents page: their model and how hard it thinks, their fallback models and limits, then an Advanced row for the rest, including how
-// they run
+// openSubagents opens the Subagents settings screen and optionally opens the method picker.
 func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 	name, job := pageArgument(argument)
 	var options *configapp.Rows
 	loaded := false
-	// failed is the last read's failure. The page shows the kit's static failed text in place of its rows, and the reason is a toast
+	// failed stores the last settings read error while the empty view displays a static fallback.
 	var failed error
 	var read func(job string) tea.Cmd
 	var hub *cards.Hub
-	// Count that moves as what the page shows changes, the settings read or saved. The note under the page says they are read again at
-	// the user's asking until they are in
+	// moved increments whenever displayed data changes.
 	var moved uint64
 	noted := false
 	list := pageList(kit, pageSpec{
 		title: "Subagents",
 		key:   subagentScreen,
 		intro: func() []string {
-			return []string{"Subagents take parts of a big job off the session that starts them."}
+			return []string{"Subagents handle delegated tasks independently from the parent session."}
 		},
 		rows: func() []pageRow {
 			if !loaded {
@@ -205,7 +200,7 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 		},
 		empty: func() string { return tui.Waiting(loaded, failed, "") },
 		refresh: func() tea.Cmd {
-			hub.Busy("Reading the subagent settings again...")
+			hub.Busy("Refreshing subagent settings...")
 			noted = true
 			return read("")
 		},
@@ -214,7 +209,7 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 	hub, cmd := kit.Show(subagentScreen, list)
 	options = configapp.NewRows(kit, hub, d.settings, name)
 	options.Watch(list)
-	// Clears the note that says the page is being read again
+	// endNote clears the active refresh status message.
 	endNote := func() {
 		if noted {
 			noted = false
@@ -223,7 +218,7 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 			}
 		}
 	}
-	// Reads the settings, then opens the job named
+	// read loads settings and opens the method picker if requested.
 	read = func(job string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			_, err := d.settings.Get(kit.Env.Ctx, &configv1.GetRequest{Key: delegationconfig.Backend, Profile: name})

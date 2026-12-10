@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
-// PortAudio constants the binding passes or compares against
+// PortAudio C API constants.
 const (
 	paUnanticipatedHostError = -9999
 	paStreamIsStopped        = -9983
@@ -20,7 +20,7 @@ const (
 	paASIO                   = 3
 )
 
-// C PaHostApiInfo, field for field
+// C PaHostApiInfo layout.
 type paHostApiInfo struct {
 	structVersion       int32
 	typeID              int32
@@ -30,7 +30,7 @@ type paHostApiInfo struct {
 	defaultOutputDevice int32
 }
 
-// C PaDeviceInfo, field for field
+// C PaDeviceInfo layout.
 type paDeviceInfo struct {
 	structVersion            int32
 	name                     *byte
@@ -44,14 +44,14 @@ type paDeviceInfo struct {
 	defaultSampleRate        float64
 }
 
-// C PaHostErrorInfo, field for field
+// C PaHostErrorInfo layout.
 type paHostErrorInfo struct {
 	hostAPIType int32
 	errorCode   clong
 	errorText   *byte
 }
 
-// C PaStreamParameters, field for field
+// C PaStreamParameters layout.
 type paStreamParameters struct {
 	device                    int32
 	channelCount              int32
@@ -60,7 +60,7 @@ type paStreamParameters struct {
 	hostApiSpecificStreamInfo uintptr
 }
 
-// C PaStreamInfo, field for field
+// C PaStreamInfo layout.
 type paStreamInfo struct {
 	structVersion int32
 	inputLatency  float64
@@ -90,7 +90,7 @@ var (
 	paGetStreamReadAvailable      func(stream uintptr) int32
 )
 
-// Binds every PortAudio function the package calls, none when the library lacks one
+// bind resolves and attaches all required PortAudio C functions.
 func bind(lib *native.Library) error {
 	return lib.BindAll(map[string]any{
 		"Pa_Initialize": &paInitialize, "Pa_GetErrorText": &paGetErrorText, "Pa_GetHostApiInfo": &paGetHostApiInfo,

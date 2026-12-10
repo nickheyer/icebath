@@ -12,26 +12,22 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The probes of sessions.Probes that ask one narrow question of the rows of a transcript: the newest dialogue text, where a row is stored
-// and in what state, whether the turn of an input stored its user row, the rows around a row, and the newest result of a tool. The scans
-// of the whole store and OneRead are in streams.go
+// Narrow read probes for sessions.Probes: latest dialogue text, row storage state, input acceptance, nearby windows, and latest tool results.
 
-// rowWait is how long LatestDialogue and StorageState wait for another process's lock, the wait upstream gives these two reads
+// rowWait bounds how long LatestDialogue and StorageState wait on another process's lock.
 const rowWait = time.Second
 
-// resultPage is how many results of a tool LatestResult reads at a time, the newest first
+// resultPage is the page size used when scanning tool results backward in LatestResult.
 const resultPage = 100
 
-// supersededRow is true of the row under the alias m when it was rewound and its text survives nowhere else: a compaction stored a
-// rewritten copy of its message (same uid, other text) that is active or folded. A rewound row whose message has no such copy, such as a
-// row a rewind took back with every copy of it, is not superseded
+// supersededRow matches rewound rows that have an active or compacted twin with the same message_uid and different content.
 const supersededRow = `(m.active = 0 AND m.compacted = 0 AND EXISTS (SELECT 1 FROM messages twin WHERE twin.session_id = m.session_id
 	AND twin.message_uid = m.message_uid AND twin.id <> m.id AND (twin.active = 1 OR twin.compacted = 1) AND twin.content IS NOT m.content))`
 
-// acceptedRows is the condition on a user row that the turn of an input appended and that no one marked seen yet
+// acceptedRows matches unseen user rows written for an admission.
 const acceptedRows = `session_id = ? AND admission = ? AND role = 'user' AND observed = 0`
 
-// The text is the stored cell as it is. Spaces alone are no text, the way TRIM reads them
+// LatestDialogue returns the exact stored content of the newest non-blank active user or assistant message.
 func (s *store) LatestDialogue(ctx context.Context, id string) (string, bool, error) {
 	var text string
 	found := false
@@ -51,8 +47,7 @@ func (s *store) LatestDialogue(ctx context.Context, id string) (string, bool, er
 	return text, true, nil
 }
 
-// The row is found by its id alone, in whatever session it is stored. An active row is RowActive also while a compaction folded a copy of
-// it, and a row that is neither active nor folded is RowRewound
+// StorageState looks up a message row by ID and returns its session, lifecycle state, and whether it was superseded.
 func (s *store) StorageState(ctx context.Context, message int64) (sessions.StorageState, bool, error) {
 	if message <= 0 {
 		return sessions.StorageState{}, false, nil
@@ -87,7 +82,7 @@ func (s *store) StorageState(ctx context.Context, message int64) (sessions.Stora
 	return state, true, nil
 }
 
-// A rewound row never counts, so an input whose turn was taken back reads as not accepted
+// Accepted reports whether an active or compacted user row exists for the admission and has not been observed.
 func (s *store) Accepted(ctx context.Context, id, admission string) (bool, error) {
 	if id == "" || admission == "" {
 		return false, nil
@@ -100,7 +95,7 @@ func (s *store) Accepted(ctx context.Context, id, admission string) (bool, error
 	return held, err
 }
 
-// A row a compaction folded is not the row a turn answers, so it reads as none
+// AcceptedRow returns the newest active user row ID for the admission, or 0 if none exists.
 func (s *store) AcceptedRow(ctx context.Context, id, admission string) (int64, error) {
 	if id == "" || admission == "" {
 		return 0, nil
@@ -121,9 +116,7 @@ func (s *store) AcceptedRow(ctx context.Context, id, admission string) (int64, e
 	return row, nil
 }
 
-// The window holds the message itself and up to window rows before it and after it in id order, rows of every visibility, and Before and
-// After count the rows on each side of the message. A negative window holds the message alone. Its statements read one view of the
-// database, read again once when a write landed between them
+// Nearby returns the message and up to window surrounding rows on each side in ID order across a consistent snapshot.
 func (s *store) Nearby(ctx context.Context, id string, message int64, window int) (sessions.Window, error) {
 	var out sessions.Window
 	for range 2 {
@@ -142,7 +135,7 @@ func (s *store) Nearby(ctx context.Context, id string, message int64, window int
 	return out, nil
 }
 
-// nearby reads the window of Nearby through q
+// nearby reads the surrounding window using q.
 func nearby(ctx context.Context, q querier, id string, message int64, window int) (sessions.Window, error) {
 	var one int
 	err := q.QueryRowContext(ctx, `SELECT 1 FROM messages WHERE id = ? AND session_id = ?`, message, id).Scan(&one)
@@ -153,7 +146,7 @@ func nearby(ctx context.Context, q querier, id string, message int64, window int
 		return sessions.Window{}, err
 	}
 	window = max(window, 0)
-	// The rows before reach the message itself, which is why they are one more than the window and why Before counts one less
+	// Query window+1 rows ending at message so Before excludes the anchor row.
 	before, err := query(ctx, q, `SELECT `+messageColumns+` FROM messages WHERE session_id = ? AND id <= ? ORDER BY id DESC LIMIT ?`, id, message,
 		window+1)
 	if err != nil {
@@ -167,13 +160,7 @@ func nearby(ctx context.Context, q querier, id string, message int64, window int
 	return sessions.Window{Messages: append(before, after...), Before: max(0, len(before)-1), After: len(after)}, nil
 }
 
-// The lineage is the resume lineage of the session, read from the session back to its root, and each segment from its last place back to
-// its first, a page at a time. A result is a row of the tool that a user can be shown, with a call id, at most longest characters long. It
-// counts when the nearest earlier row of its segment that is no tool row, active or folded, is an assistant reply that calls the tool
-// under the result's call id, and valid accepts its text; nil valid accepts any. A result is skipped when a row of the lineage with a
-// greater id and the same uid was taken back, as the display read of the lineage hides that message. Places are slots, so the archived
-// twin of a pruned result counts at the place of its message. Its statements read one view of the database, read again once when a write
-// landed between them
+// LatestResult searches the resume lineage backward for the newest displayable, paired tool result within longest characters passing valid.
 func (s *store) LatestResult(ctx context.Context, id, tool string, longest int, valid func(text string) bool) (string, bool, error) {
 	if id == "" || tool == "" {
 		return "", false, nil
@@ -196,13 +183,13 @@ func (s *store) LatestResult(ctx context.Context, id, tool string, longest int, 
 	return text, found, nil
 }
 
-// storedResult is a result of a tool that LatestResult reads: its row, place, text, call id and uid
+// storedResult represents a candidate tool result row scanned by LatestResult.
 type storedResult struct {
 	id, place       int64
 	text, call, uid string
 }
 
-// latestResult reads the result of LatestResult through q
+// latestResult scans the resume lineage through q for the newest valid tool result.
 func latestResult(ctx context.Context, q querier, id, tool string, longest int, valid func(text string) bool) (string, bool, error) {
 	lineage, err := resumeLineage(ctx, q, id)
 	if err != nil || len(lineage) == 0 {
@@ -241,7 +228,7 @@ func latestResult(ctx context.Context, q querier, id, tool string, longest int, 
 	return "", false, nil
 }
 
-// removedResults returns, for each uid of a result of the tool that a rewind took back in the lineage, the greatest id of such a row
+// removedResults returns the maximum rewound row ID per message_uid for tool in the lineage.
 func removedResults(ctx context.Context, q querier, lineage []string, tool string) (map[string]int64, error) {
 	rows, err := q.QueryContext(ctx, `SELECT message_uid, MAX(id) FROM messages WHERE session_id IN (`+marks(len(lineage))+`) AND active = 0
 		AND compacted = 0 AND role = 'tool' AND tool_name = ? GROUP BY message_uid`, append(strings2any(lineage), tool)...)
@@ -261,8 +248,7 @@ func removedResults(ctx context.Context, q querier, lineage []string, tool strin
 	return removed, rows.Err()
 }
 
-// resultsBefore reads the next page of the results of the tool in the segment that a user can be shown, at most longest characters long,
-// placed before the place and row given, the latest first
+// resultsBefore reads a page of displayable tool results in segment preceding the given slot and row ID.
 func resultsBefore(ctx context.Context, q querier, segment, tool string, longest int, place, row int64) ([]storedResult, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(display_slot, id), content, COALESCE(tool_call_id, ''), message_uid FROM messages
 		WHERE session_id = ?1 AND role = 'tool' AND tool_name = ?2 AND `+displayable("messages")+` AND length(content) <= ?3
@@ -283,8 +269,7 @@ func resultsBefore(ctx context.Context, q querier, segment, tool string, longest
 	return page, rows.Err()
 }
 
-// pairedResult reports whether the nearest earlier row of the segment that is no tool row and is active or folded, by place and then id,
-// is an assistant reply that calls the tool under the call id of the result. Ids are compared the way calls pair, by callID
+// pairedResult reports whether the nearest preceding non-tool message in segment is an assistant message calling tool with result's call ID.
 func pairedResult(ctx context.Context, q querier, segment, tool string, result storedResult) (bool, error) {
 	var roleText, calls string
 	err := q.QueryRowContext(ctx, `SELECT role, COALESCE(tool_calls, '') FROM messages WHERE session_id = ?1 AND role IN ('assistant', 'user', 'system')

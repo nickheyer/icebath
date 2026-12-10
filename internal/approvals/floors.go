@@ -19,14 +19,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What no mode, yolo or answer lets through: the hardline rules, deleting icebath's own program, guessing the sudo password on stdin and the
-// user's always-deny patterns. And the allowlist matching that lets whole commands through
+// Hardline bypass-proof floor checks (deleting icebath, sudo password guesses on stdin, and approvals.deny) and allowlist matching.
 
-// Always-deny pattern the command matches under any of its spellings, as the user wrote it, every ${NAME} kept, so that what says which
-// rule blocked it never shows the value of a variable: matched as it reads for use, case ignored. detect.ParserLimit when there are rules
-// and the reader could not check them against all of the command, empty when none matches
+// userDeny returns the matching approvals.deny pattern using ${NAME} literals, detect.ParserLimit if rules could not inspect the full command, or "" if none matches.
 func userDeny(r *detect.Reader, cfg *config.Config, command string) string {
-	// Each glob a rule reads as, nil for one that matches nothing, beside the rule as it is written
+	// Pair each expanded glob rule (or nil when invalid) with its raw pattern.
 	type glob struct {
 		pattern *regexp.Regexp
 		written string
@@ -60,8 +57,7 @@ func userDeny(r *detect.Reader, cfg *config.Config, command string) string {
 	return ""
 }
 
-// Refusal of a command an always-deny rule matches, or of one the rules could not be checked against whole when the pattern is
-// detect.ParserLimit
+// userDenyRefusal builds the refusal for a matched approvals.deny rule or detect.ParserLimit.
 func userDenyRefusal(pattern string) *tools.Refusal {
 	if pattern == detect.ParserLimit {
 		return &tools.Refusal{Outcome: "user_deny", Message: "BLOCKED: this command is too deeply nested or too large for the approvals.deny " +
@@ -75,9 +71,7 @@ func userDenyRefusal(pattern string) *tools.Refusal {
 
 var blockedScript = regexp.MustCompile(`^blocked-.*\.sh$`)
 
-// Saves a command too large or too deeply nested to read as a script for the user to review, empty when it can't be saved. The file is no
-// way around the block: running it runs a script the guard never read, so neither the file nor the refusal tells anyone to run it. Saved
-// scripts older than a week are removed first
+// saveBlocked writes an oversized or deeply nested command to a review script and returns its path (or "" on failure), pruning scripts older than one week.
 func saveBlocked(cfg *config.Config, command string) string {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "blocked-scripts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -90,7 +84,7 @@ func saveBlocked(cfg *config.Config, command string) string {
 			if !blockedScript.MatchString(entry.Name()) {
 				continue
 			}
-			// A regular file, or a link to one, as it is at the end of any link
+			// Follow symlinks to verify the entry is a regular file.
 			old := filepath.Join(dir, entry.Name())
 			if info, err := os.Stat(old); err == nil && info.Mode().IsRegular() && info.ModTime().Before(cutoff) {
 				os.Remove(old)
@@ -110,8 +104,7 @@ func saveBlocked(cfg *config.Config, command string) string {
 	return path
 }
 
-// What a block of a payload too large or too deeply nested to read tells the model to do instead, around where its command was saved.
-// Running the payload from a file runs a script the guard never read, so the steps never offer that
+// Guidance added when a block triggers on command size or nesting so the model does not retry or execute the saved review file.
 const (
 	recoveryPrefix = " RECOVERY: this block fires on oversized or too deeply nested inline command payloads (heredocs, giant one-liners), not " +
 		"on the operation itself. "
@@ -123,8 +116,7 @@ func hardlineRefusal(cfg *config.Config, description, command string) *tools.Ref
 	message := "BLOCKED (hardline): " + description + ". This command is on the unconditional blocklist and cannot be executed via the agent, not " +
 		"even when approvals are skipped, off, or approved by a scheduled job's mode. If you genuinely need to run it, run it yourself in a terminal " +
 		"outside the agent."
-	// A block that fires on the size or nesting of the payload rather than on the operation, a quick re-read of a command too complex to
-	// scan included, is followed by blind retries: it says what to do instead, and saves the payload for the user
+	// Blocks triggered by payload size or nesting (including parser-limit failures) append recovery steps and save the command for review.
 	if description == detect.ParserLimit || description == detect.MalformedExec || strings.HasSuffix(description, detect.FallbackSuffix) {
 		message += recoveryPrefix
 		if command != "" {
@@ -143,8 +135,7 @@ func sudoRefusal(description string) *tools.Refusal {
 		"needs passwordless sudo, or run the sudo command manually in your own terminal."}
 }
 
-// What no mode, yolo or answer lets through, nil when none of it applies. cwd is the folder the command starts in, the process's own when
-// empty. passwordSet says the profile gives sudo its password
+// floor runs all bypass-proof checks and returns a refusal or nil. cwd defaults to the process directory; passwordSet indicates a configured sudo password.
 func floor(r *detect.Reader, cfg *config.Config, command, cwd string, passwordSet bool) *tools.Refusal {
 	if description := r.Hardline(command); description != "" {
 		log.Warn().Str("description", description).Str("command", strs.Head(command, logged)).Msg("Hardline block")
@@ -166,31 +157,27 @@ func floor(r *detect.Reader, cfg *config.Config, command, cwd string, passwordSe
 	return nil
 }
 
-// Characters of a command a log line keeps
+// Maximum command characters included in a log line.
 const logged = 200
 
-// Characters that make a command compound outside quotes. Inside quotes or behind a backslash they are literal to the shell that runs
-// the command, and run again only when an option such as -c, -e or --eval hands the quoted text to another interpreter, or when bash
-// evaluates the quoted text as an array subscript
+// Shell control characters that make an unquoted command compound; inside quotes they only execute under -c/-e/--eval or bash array subscripts.
 const shellControls = "\n\r;&|<>`$()"
 
-// An option that hands the argument after it to another interpreter: -c, -e and every bundle ending in one, --command, --eval
+// Options that pass the following argument to another interpreter (-c, -e, bundled flags ending in c/e, --command, --eval).
 var reinterpreted = regexp.MustCompile(`(?:^|[ \t])(?:-[^-` + strs.SpaceClass + `]*[ce]|--(?:command|eval))(?:[= \t]|$)`)
 
-// Bash builtins that evaluate an operand as an array subscript or an arithmetic expression, which runs a $(...) or a backquote the shell
-// kept literal inside single quotes (test -v 'a[$(cmd)]'), by the option that must be there too, empty when none must
+// Bash builtins that evaluate an operand as an array subscript or arithmetic expression (running $(...) or backticks inside single quotes), mapped to required flag if any.
 var subscriptEvaluators = map[string]string{"test": "-v", "[": "-v", "[[": "", "printf": "-v", "unset": "", "read": "", "declare": "",
 	"typeset": "", "local": "", "let": ""}
 
 var (
-	// An assignment to an array element, a[...]=v, whose subscript is evaluated too
+	// Array element assignment a[...]=v also evaluates its subscript.
 	subscriptAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\[.*\]\+?=`)
-	// Words before the command that leave it the command: builtin, command and time with their options after them, and !
+	// Command prefix keywords/builtins allowed before the actual command name.
 	commandPrefixes = strs.Set("builtin", "command", "time", "!")
 )
 
-// Whether the command runs a builtin that evaluates an operand as an array subscript, or assigns to an array element, its words read as
-// the shell dequotes them so 'test' '-v', t"es"t and \test count. A command whose quotes don't close counts, as it can't be read
+// subscripted reports whether command runs a subscript-evaluating builtin or array assignment (with dequoted words), or has unclosed quotes.
 func subscripted(command string) bool {
 	words, err := strs.Shell(strings.ReplaceAll(command, "\\\n", ""))
 	if err != nil {
@@ -224,7 +211,7 @@ func subscripted(command string) bool {
 	if required == "" {
 		return true
 	}
-	// printf -vNAME counts, and so does a glob such as -? or -[v] that a file named -v in the folder turns into the option
+	// printf -vNAME and globs like -? or -[v] matching a file named -v also trigger subscript evaluation.
 	for _, word := range words[1:] {
 		if strings.HasPrefix(word, required) || tools.Glob(required, word) {
 			return true
@@ -233,10 +220,7 @@ func subscripted(command string) bool {
 	return false
 }
 
-// Whether the command is too compound for an allowlisted command or glob to let it through, quotes taken into account: a control
-// character outside quotes, a substitution, a $ or a backquote inside double quotes, a quote left open, or a quoted or escaped control
-// character that runs again, under an option that hands it to another interpreter, a builtin that evaluates it as a subscript, or a ${...},
-// $[...] or brace expansion outside quotes that re-expands it. $'...' and $"..." are read as the shell reads them first
+// compound reports whether command contains unquoted control characters, substitutions, double-quoted $ or backticks, unclosed quotes, reinterpreted options, subscript evaluation, or unquoted ${...}/$[...]/brace expansions.
 func compound(command string) bool {
 	command = shell.ExpandANSIC(command)
 	var quote byte
@@ -284,8 +268,7 @@ func compound(command string) bool {
 	return reinterpretable && reinterpreted.MatchString(command)
 }
 
-// Entry of the allowlist that lets the command through as it is written, every ${NAME} kept: one that reads for use as the command, or as
-// a glob the command matches. Empty when none does, or when the command is too compound for any to
+// allowlistEntry returns the matching config allowlist entry with ${NAME} literals preserved, or "" when none matches or command is compound.
 func allowlistEntry(cfg *config.Config, command string) string {
 	command = strings.TrimFunc(command, strs.Space)
 	if command == "" || compound(command) {

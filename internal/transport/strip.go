@@ -5,16 +5,16 @@ import (
 	"strings"
 )
 
-// Tag names some models write their tool calls in inside the reply's text
+// XML tag names some models use to emit inline tool calls in response text.
 var toolCallTags = []string{"tool_call", "tool_calls", "tool_result", "function_call", "function_calls", "toolcall"}
 
-// Pattern pieces that match as a Python pattern's \w, \s and \b do, Unicode letters, digits and spaces included
+// Character-class building blocks matching Unicode letters, digits, and whitespace.
 const (
 	wordChars  = `\p{L}\p{N}_`
 	spaceChars = `\t\n\v\f\r \x{1c}-\x{1f}\x{85}\p{Z}`
-	// Rest of an opening tag after a name that ends in a word character: attributes after a character that ends the name, then the >
+	// Attributes following an opening tag name up to its closing '>'.
 	tagRest = `(?:[^` + wordChars + `>][^>]*)?>`
-	// Namespace a model may put before a tool-call tag, as in <ns:function_calls>
+	// Optional XML namespace prefix on tool-call tags (e.g. <ns:function_calls>).
 	namespace = `(?:[` + wordChars + `.-]+:)?`
 )
 
@@ -35,7 +35,7 @@ var (
 	argumentEnd           = regexp.MustCompile(`(?i)\A[^<]*</arg_(?:key|value)>[ \t\r]*\z`)
 )
 
-// Names as the alternatives of a pattern, each matched as written
+// alternatives joins names into a regex alternation of literal patterns.
 func alternatives(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
@@ -44,7 +44,7 @@ func alternatives(names []string) string {
 	return strings.Join(quoted, "|")
 }
 
-// One pattern a tool-call tag of a closed block of it, attributes and a namespace on either tag included
+// closedBlocks builds case-insensitive regexes matching closed XML blocks for each tag name (including namespaces).
 func closedBlocks(names []string) []*regexp.Regexp {
 	patterns := make([]*regexp.Regexp, len(names))
 	for i, name := range names {
@@ -54,15 +54,13 @@ func closedBlocks(names []string) []*regexp.Regexp {
 	return patterns
 }
 
-// Whether the text holds the opening tag of a reasoning block of any tag of ThinkTags, case folded
+// OpensReasoning reports whether text contains an opening tag from ThinkTags (case-insensitive).
 func OpensReasoning(text string) bool {
 	return reasoningOpen.MatchString(text)
 }
 
-// Text a model wrote without its reasoning, in this order: the closed blocks of every tag of ThinkTags, the tool-call blocks some models
-// write as text, a named <function> block at the start of the text or after a line or sentence end, a reasoning block left open at a line
-// start to the end of the text, stray reasoning tags, stray tool-call closers, then a tool call left open at a line start to the end of the
-// text and the lines that are fragments of a call's arguments. Every tag is matched case folded
+// StripReasoning removes closed/unterminated reasoning blocks, tool-call XML markup,
+// stray closing tags, and partial arg_key/arg_value fragments from text.
 func StripReasoning(text string) string {
 	if text == "" {
 		return ""
@@ -80,8 +78,7 @@ func StripReasoning(text string) string {
 	return withoutOpenCalls(text)
 }
 
-// Text without the <function ... name=...>...</function> blocks that start the text or follow a newline, a carriage return or one of .!?:,
-// with the spaces and tabs before each
+// withoutNamedFunctions removes <function ... name=...>...</function> blocks at the start of text or after [.!?:] or newlines.
 func withoutNamedFunctions(text string) string {
 	if !functionOpen.MatchString(text) {
 		return text
@@ -106,9 +103,7 @@ func withoutNamedFunctions(text string) string {
 	return out.String()
 }
 
-// Text without a tool call left open at a line start, cut with everything after it, and without each line that is a fragment of a call's
-// arguments: one that opens with <arg_key> or <arg_value>, or a closing one, perhaps after a tool name, and one that ends in </arg_key> or
-// </arg_value>. A line goes with the newline before it
+// withoutOpenCalls removes line-start unclosed tool calls through EOF and lines matching arg_key/arg_value fragments.
 func withoutOpenCalls(text string) string {
 	if !callMarkup.MatchString(text) {
 		return text
@@ -131,8 +126,7 @@ func withoutOpenCalls(text string) string {
 	return out.String()
 }
 
-// End of what goes from at, the start of the text or a newline, when an open call or a fragment of its arguments starts there: each kind
-// is tried at the start of the text, then after the newline, in the order an open call, a fragment opening a line, a line closing one
+// openCall checks whether an unclosed tool call or argument fragment begins at at (index 0 or newline).
 func openCall(text string, at int) (int, bool) {
 	var starts []int
 	if at == 0 {

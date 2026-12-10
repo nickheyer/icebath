@@ -10,8 +10,7 @@ import (
 
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
-	// The session stores and the runner tell a chat app's sessions apart. A notice about a ledger file that was moved away reaches the user
-	// in the place where their notices arrive
+	// Pass session stores and runner to distinguish chat app sessions and surface ledger migration notices.
 	ledger := tools.Register(registries.Tools, registries.Terminal.Host(), registries.Sessions, registries.Runner)
 	server.Register(registries.Server, registries.Config, ledger, registries.Terminal.Host(), registries.Sessions)
 	cli.Register(registries.CLI)

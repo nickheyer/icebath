@@ -67,13 +67,13 @@ var (
 
 // PauseServiceClient is a client for the icebath.pause.v1.PauseService service.
 type PauseServiceClient interface {
-	// The stops in force, whether one holds the profile asked about, and what each feature holds while one does
+	// Returns active stops, whether the target profile is paused, and suspended work per feature.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Puts a stop in force over everything or over one profile
+	// Activates an emergency stop globally or for a single profile.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
-	// Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
+	// Lifts stops for the requested scopes, or all stops affecting the profile if neither flag is set.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
-	// How the stop stands now, then again as a stop comes into force or is lifted, until the caller leaves
+	// Streams the current pause state immediately and pushes updates whenever stops change.
 	Watch(context.Context, *v1.GetRequest) (PauseServiceWatchClientStream, error)
 }
 
@@ -105,13 +105,13 @@ func (s PauseServiceWatchClientStream) Close() error {
 
 // PauseServiceHandler is an implementation of the icebath.pause.v1.PauseService service.
 type PauseServiceHandler interface {
-	// The stops in force, whether one holds the profile asked about, and what each feature holds while one does
+	// Returns active stops, whether the target profile is paused, and suspended work per feature.
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Puts a stop in force over everything or over one profile
+	// Activates an emergency stop globally or for a single profile.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
-	// Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
+	// Lifts stops for the requested scopes, or all stops affecting the profile if neither flag is set.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
-	// How the stop stands now, then again as a stop comes into force or is lifted, until the caller leaves
+	// Streams the current pause state immediately and pushes updates whenever stops change.
 	Watch(context.Context, *v1.GetRequest, PauseServiceWatchServerStream) error
 }
 

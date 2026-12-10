@@ -1,7 +1,6 @@
-// Command archive writes into the channel archive of the repository the build a release published to a channel, as the self-update reads
-// the archive: the release workflow runs it in the checkout of main once the release of a tag vX.Y.Z-<channel>.<sequence> is out, then signs
-// each file it names on its output and commits them. RELEASE_TAG names the tag, RELEASE_COMMIT the commit the tag names, RELEASE_REPOSITORY
-// the repository as owner/name (nickheyer/icebath by default) and RELEASE_ARCHIVE the folder of the archive (releases by default)
+// Command archive updates the channel archive with a release build so the self-updater can read it.
+// The release workflow runs it on main after publishing vX.Y.Z-<channel>.<sequence>, signs each printed file, and commits them.
+// Env vars: RELEASE_TAG, RELEASE_COMMIT, RELEASE_REPOSITORY (owner/name, default nickheyer/icebath), and RELEASE_ARCHIVE (default releases).
 package main
 
 import (
@@ -17,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Folder of the archive in the checkout, which raw.githubusercontent.com serves from main as updates.archive names it
+// Archive directory in the checkout served from main via raw.githubusercontent.com (matching updates.archive).
 const defaultArchive = "releases"
 
 func main() {
@@ -27,13 +26,12 @@ func main() {
 	}
 }
 
-// The line the workflow log gets for a failure, which can quote GitHub's answers: one line, so no part of it starts a line of its own that
-// the workflow would read as a command, without escape sequences, control characters and Unicode TAG characters
+// failed formats an error as a single sanitized line for workflow logs, stripping escape sequences, control characters, and Unicode TAG characters.
 func failed(err error) string {
 	return "archive: " + strs.Line(term.StripTags(term.SanitizeDisplay(err.Error())))
 }
 
-// Writes the build of the tag into the archive and prints the path of each file written, one a line
+// publish writes the tag build into the archive and prints each written file path on its own line.
 func publish() error {
 	tag := strings.TrimSpace(os.Getenv("RELEASE_TAG"))
 	channel, sequence, ok := update.PublishedTo(tag)

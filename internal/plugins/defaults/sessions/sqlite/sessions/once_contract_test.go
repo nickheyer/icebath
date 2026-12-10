@@ -6,9 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// A detached result is looked for only over compression edges: a parent that is still open, or that ended for another reason, is not
-// searched and the child stores its own row, while a grandparent behind two summaries is searched (upstream
-// test_append_delegation_delivery_searches_only_compression_ancestors)
+// Verify AppendOnce searches only compression-ended ancestors and ignores open or non-compression parents.
 func TestAppendOnceSearchesOnlyTheSummaryAncestors(t *testing.T) {
 	t.Parallel()
 	st, grand := pruneOwned(t)
@@ -22,10 +20,10 @@ func TestAppendOnceSearchesOnlyTheSummaryAncestors(t *testing.T) {
 	}
 	inParent, stored := onceStored(t, st, parent, open, "unit")
 	if !stored {
-		t.Fatal("the delivery was not stored in the parent")
+		t.Fatal("delivery was not stored in parent")
 	}
 	if inChild, stored := onceStored(t, st, child, open, "unit"); !stored || inChild == inParent {
-		t.Errorf("the child of an open parent answered %d, %v, want a row of its own", inChild, stored)
+		t.Errorf("child of open parent returned %d, %v; want new row", inChild, stored)
 	}
 	deep, err := sessions.DeliveryKey("d-deep", "")
 	if err != nil {
@@ -33,16 +31,16 @@ func TestAppendOnceSearchesOnlyTheSummaryAncestors(t *testing.T) {
 	}
 	inGrand, stored := onceStored(t, st, grand, deep, "unit")
 	if !stored {
-		t.Fatal("the delivery was not stored in the grandparent")
+		t.Fatal("delivery was not stored in grandparent")
 	}
 	for _, id := range []string{grand, parent} {
 		rowsExec(t, st, `UPDATE sessions SET ended_at = 1, end_reason = ? WHERE id = ?`, sessions.EndCompression, id)
 	}
 	if row, stored := onceStored(t, st, child, deep, "unit"); stored || row != inGrand {
-		t.Errorf("the child behind two summaries answered %d, %v, want the grandparent's row %d", row, stored, inGrand)
+		t.Errorf("child behind two compression boundaries returned %d, %v; want %d", row, stored, inGrand)
 	}
 	rowsExec(t, st, `UPDATE sessions SET ended_at = 1, end_reason = ? WHERE id = ?`, sessions.EndIdle, child)
 	if row, stored := onceStored(t, st, leaf, deep, "unit"); !stored || row == inGrand {
-		t.Errorf("the child of a parent that ended idle answered %d, %v, want a row of its own", row, stored)
+		t.Errorf("child of idle-ended parent returned %d, %v; want new row", row, stored)
 	}
 }

@@ -40,7 +40,7 @@ var (
 
 // ServerServiceClient is a client for the icebath.server.v1.ServerService service.
 type ServerServiceClient interface {
-	// Whether this icebath is well: it serves, and every service it wants up is up and ready
+	// Checks whether the server is listening and all required services are healthy.
 	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 }
 
@@ -52,7 +52,7 @@ func NewServerServiceClient(client *connect.Client) ServerServiceClient {
 
 // ServerServiceHandler is an implementation of the icebath.server.v1.ServerService service.
 type ServerServiceHandler interface {
-	// Whether this icebath is well: it serves, and every service it wants up is up and ready
+	// Checks whether the server is listening and all required services are healthy.
 	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 }
 

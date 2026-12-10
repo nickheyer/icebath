@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// A computer of the test: files and variables in memory, programs answering from a table, nothing of the disk read or written
+// system returns an in-memory System backed by fixed env, file, and command tables.
 func system(goos string, env map[string]string, files map[string]string, asked map[string]string) System {
 	return System{
 		GOOS: goos,
@@ -32,19 +32,19 @@ func system(goos string, env map[string]string, files map[string]string, asked m
 	}
 }
 
-// Keybindings of a file as JSON reads them once the comments are out
+// bindingsIn parses JSONC keybindings data after stripping comments.
 func bindingsIn(t *testing.T, data []byte) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	if err := json.Unmarshal([]byte(stripComments(string(data))), &out); err != nil {
-		t.Fatalf("the file does not read as a list: %v\n%s", err, data)
+		t.Fatalf("failed to parse keybindings array: %v\n%s", err, data)
 	}
 	return out
 }
 
 func TestEditors(t *testing.T) {
 	vscode, _ := Find("vscode")
-	t.Run("a file made where there is none, two bindings", func(t *testing.T) {
+	t.Run("creates file with two bindings when missing", func(t *testing.T) {
 		plan := Setup(vscode, system("linux", nil, nil, nil))
 		if plan.Refused != "" || len(plan.Changes) != 1 {
 			t.Fatalf("plan %+v", plan)
@@ -68,7 +68,7 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("shift+enter sends %q", got[0]["args"])
 		}
 	})
-	t.Run("the user's file keeps its comments and entries, a backup first, nothing on cmd on macOS", func(t *testing.T) {
+	t.Run("preserves comments and entries, creates backup, skips cmd on macOS", func(t *testing.T) {
 		file := "/home/u/Library/Application Support/Code/User/keybindings.json"
 		mine := "// my keys\n[\n  {\"key\": \"ctrl+k\", \"command\": \"workbench.action.terminal.clear\"},\n]\n"
 		plan := Setup(vscode, system("darwin", nil, map[string]string{file: mine}, nil))
@@ -80,13 +80,13 @@ func TestEditors(t *testing.T) {
 		if !strings.HasPrefix(after, "// my keys\n[") || len(got) != 3 || got[0]["key"] != "shift+enter" || got[2]["key"] != "ctrl+k" {
 			t.Fatalf("wrote\n%s", after)
 		}
-		// Undo takes out exactly what was added
+		// Undo removes only added entries.
 		undone := Undo(vscode, system("darwin", nil, map[string]string{file: after}, nil))
 		if len(undone.Changes) != 1 || string(undone.Changes[0].After) != mine {
 			t.Fatalf("undo wrote\n%s", undone.Changes[0].After)
 		}
 	})
-	t.Run("a binding of the user's own on a key is never written over", func(t *testing.T) {
+	t.Run("refuses to overwrite existing user binding", func(t *testing.T) {
 		file := "/home/u/.config/Cursor/User/keybindings.json"
 		mine := `[{"key": "shift+enter", "command": "something.else", "when": "terminalFocus"}]`
 		cursor, _ := Find("cursor")
@@ -95,7 +95,7 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("plan %+v", plan)
 		}
 	})
-	t.Run("a terminal set up already needs nothing", func(t *testing.T) {
+	t.Run("already configured terminal needs no changes", func(t *testing.T) {
 		file := "/home/u/.config/Code/User/keybindings.json"
 		first := Setup(vscode, system("linux", nil, nil, nil))
 		again := Setup(vscode, system("linux", nil, map[string]string{file: string(first.Changes[0].After)}, nil))
@@ -103,23 +103,23 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("plan %+v", again)
 		}
 	})
-	t.Run("Windows keeps the settings under APPDATA, and none is no place", func(t *testing.T) {
+	t.Run("Windows uses APPDATA and refuses if unset", func(t *testing.T) {
 		windsurf, _ := Find("windsurf")
 		plan := Setup(windsurf, system("windows", map[string]string{"APPDATA": "/C/Users/u/AppData/Roaming"}, nil, nil))
 		if len(plan.Changes) != 1 || plan.Changes[0].Path != "/C/Users/u/AppData/Roaming/Windsurf/User/keybindings.json" {
 			t.Fatalf("plan %+v", plan)
 		}
 		if plan := Setup(windsurf, system("windows", nil, nil, nil)); plan.Refused == "" {
-			t.Fatal("no APPDATA was no refusal")
+			t.Fatal("expected refusal when APPDATA is unset")
 		}
 	})
-	t.Run("over SSH the editor's settings are on the other computer", func(t *testing.T) {
+	t.Run("refuses over SSH", func(t *testing.T) {
 		plan := Setup(vscode, system("linux", map[string]string{"SSH_CONNECTION": "1 2 3 4"}, nil, nil))
-		if !strings.Contains(plan.Refused, "computer you connect from") || len(plan.Changes) != 0 {
+		if !strings.Contains(plan.Refused, "local machine you connect from") || len(plan.Changes) != 0 {
 			t.Fatalf("plan %+v", plan)
 		}
 	})
-	t.Run("legacy cmd+c cleanup removes only icebath's old override and keeps hand-written bindings", func(t *testing.T) {
+	t.Run("cmd+c cleanup removes only icebath override and keeps user bindings", func(t *testing.T) {
 		file := "/home/u/Library/Application Support/Code/User/keybindings.json"
 		legacyAndCustom := strings.Join([]string{
 			`[`,
@@ -141,10 +141,10 @@ func TestEditors(t *testing.T) {
 		}
 		for _, b := range got {
 			if args, _ := b["args"].(map[string]any); args != nil && args["text"] == legacyCopyKey {
-				t.Fatalf("legacy cmd+c override was not removed:\n%s", plan.Changes[0].After)
+				t.Fatalf("cmd+c override was not removed:\n%s", plan.Changes[0].After)
 			}
 		}
-		// Undo removes only icebath's marked bindings and any unmarked legacy cmd+c override, keeping all 3 hand-written ones.
+		// Undo removes only icebath's marked bindings and any unmarked cmd+c override, keeping all 3 hand-written ones.
 		undone := Undo(vscode, system("darwin", nil, map[string]string{file: string(plan.Changes[0].After)}, nil))
 		if len(undone.Changes) != 1 {
 			t.Fatalf("undo plan %+v", undone)
@@ -173,7 +173,7 @@ func TestOtherTerminals(t *testing.T) {
 		term, _ := Find(id)
 		return term
 	}
-	t.Run("tmux: its block at the end of its file, read again where it runs, refused where the user set one off", func(t *testing.T) {
+	t.Run("tmux appends config, reloads when active, refuses disabled options", func(t *testing.T) {
 		plan := Setup(find("tmux"), system("linux", map[string]string{"TMUX": "/tmp/tmux-1/default,1,0", "SSH_TTY": "/dev/pts/1"},
 			map[string]string{"/home/u/.tmux.conf": "set -g mouse on\n"}, nil))
 		if len(plan.Changes) != 2 || plan.Changes[0].Path != "/home/u/.tmux.conf" ||
@@ -196,7 +196,7 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", off)
 		}
 	})
-	t.Run("Alacritty: two bindings appended, the user's own and the old YAML left alone", func(t *testing.T) {
+	t.Run("Alacritty appends bindings and leaves user config and YAML untouched", func(t *testing.T) {
 		plan := Setup(find("alacritty"), system("linux", nil, map[string]string{"/home/u/.config/alacritty/alacritty.toml": "[font]\nsize = 12\n"}, nil))
 		if len(plan.Changes) != 1 || !strings.Contains(string(plan.Changes[0].After), "[font]\nsize = 12\n\n# "+beginMark+"\n[[keyboard.bindings]]\n"+
 			"key = \"Return\"\nmods = \"Shift\"\nchars = \"\\u001B[13;2u\"\n") {
@@ -210,7 +210,7 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", old)
 		}
 	})
-	t.Run("WezTerm: its keyboard protocol on before the settings are handed back, the user's off kept", func(t *testing.T) {
+	t.Run("WezTerm enables kitty keyboard before return and respects disabled setting", func(t *testing.T) {
 		file := "/home/u/.wezterm.lua"
 		mine := "local wezterm = require 'wezterm'\nlocal c = wezterm.config_builder()\nc.font_size = 13\nreturn c\n"
 		plan := Setup(find("wezterm"), system("linux", nil, map[string]string{file: mine}, nil))
@@ -223,14 +223,14 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", off)
 		}
 	})
-	t.Run("kitty and Ghostty need nothing", func(t *testing.T) {
+	t.Run("kitty and Ghostty require no changes", func(t *testing.T) {
 		for _, id := range []string{"kitty", "ghostty"} {
 			if plan := Setup(find(id), system("linux", nil, nil, nil)); !plan.Done() {
 				t.Fatalf("%s: %+v", id, plan)
 			}
 		}
 	})
-	t.Run("iTerm2: its key map through a backed-up copy of its preferences", func(t *testing.T) {
+	t.Run("iTerm2 updates key map via backed-up plist copy", func(t *testing.T) {
 		plist := "/home/u/Library/Preferences/com.googlecode.iterm2.plist"
 		backup := plist + ".backup.2026-12-01T10-04-05-006Z"
 		plan := Setup(find("iterm2"), system("darwin", map[string]string{"TMPDIR": "/tmp/x"}, nil,
@@ -247,10 +247,10 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", plan)
 		}
 		if elsewhere := Setup(find("iterm2"), system("linux", nil, nil, nil)); elsewhere.Refused == "" {
-			t.Fatal("iTerm2 was set up off macOS")
+			t.Fatal("expected refusal for iTerm2 outside macOS")
 		}
 	})
-	t.Run("Terminal: never mutates global default profile Option as Meta, undo still cleans legacy mark", func(t *testing.T) {
+	t.Run("Terminal never mutates global default profile Option as Meta", func(t *testing.T) {
 		plist := "/home/u/Library/Preferences/com.apple.Terminal.plist"
 		asked := map[string]string{"defaults read com.apple.Terminal Default Window Settings": "Pro\n",
 			plistBuddy + " -c Print :'Window Settings':'Pro':useOptionAsMetaKey " + plist: "false"}
@@ -259,10 +259,10 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", plan)
 		}
 		if undone := Undo(find("apple"), system("darwin", nil, nil, asked)); len(undone.Changes) != 0 {
-			t.Fatalf("undo of what the setup did not turn on: %+v", undone)
+			t.Fatalf("unexpected undo changes: %+v", undone)
 		}
 	})
-	t.Run("Windows Terminal: nothing on Windows, its actions from WSL", func(t *testing.T) {
+	t.Run("Windows Terminal needs no changes on Windows and updates actions from WSL", func(t *testing.T) {
 		if plan := Setup(find("windows"), system("windows", nil, nil, nil)); !plan.Done() {
 			t.Fatalf("plan %+v", plan)
 		}
@@ -281,7 +281,7 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("wrote %v %v\n%s", settings, err, plan.Changes[0].After)
 		}
 	})
-	t.Run("the terminal in use is told by its environment, tmux after the one it runs in", func(t *testing.T) {
+	t.Run("Detect identifies terminal from env and appends tmux", func(t *testing.T) {
 		for _, step := range []struct {
 			env  map[string]string
 			want []string

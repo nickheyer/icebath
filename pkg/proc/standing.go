@@ -1,15 +1,14 @@
 package proc
 
-// Readings of one process's start time on this host may drift by this many units
+// Maximum allowed jitter between two start-time readings for the same process.
 const startDrift = 200
 
-// Whether two start times name the same incarnation of a process
+// SameStart reports whether two start timestamps match within startDrift.
 func SameStart(recorded, current int64) bool {
 	return max(current-recorded, recorded-current) <= startDrift
 }
 
-// Whether the process that had the pid when StartTime gave start for it still runs, and whether the system told: it does not while a
-// process this one may not look at has the pid
+// Fares reports whether pid is still the same process started at start, and whether start time could be verified.
 func Fares(pid int, start int64) (runs, told bool) {
 	running, current, known := Standing(pid)
 	switch {

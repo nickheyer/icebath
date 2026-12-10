@@ -10,8 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Renames the program aside, which Windows allows of a running program though it refuses to write over it, then the staged program into
-// its name, each rename written through to the disk. The program is put back when the staged one can't follow
+// replace backs up the running binary and renames staged into place with write-through, rolling back on failure.
 func replace(staged, program string) (string, error) {
 	if _, err := os.Lstat(program); os.IsNotExist(err) {
 		return "", move(staged, program)
@@ -29,7 +28,7 @@ func replace(staged, program string) (string, error) {
 	return aside, nil
 }
 
-// Renames a file over another, written through to the disk before it returns
+// move atomically renames from to to with MOVEFILE_WRITE_THROUGH.
 func move(from, to string) error {
 	src, err := windows.UTF16PtrFromString(from)
 	if err != nil {

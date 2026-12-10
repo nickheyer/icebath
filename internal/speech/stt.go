@@ -23,36 +23,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name the recognizer in use takes when none can transcribe
+// None is the recognizer name returned when no recognizer is available.
 const None = "none"
 
-// Formats the recognizers take
+// Supported audio file extensions for transcription.
 var audioFormats = []string{".aac", ".caf", ".flac", ".m4a", ".mp3", ".mp4", ".mpeg", ".mpga", ".oga", ".ogg", ".opus", ".wav", ".webm"}
 
-// Largest upload of the cloud services that state none of their own
+// UploadCap is the default maximum upload size (25 MB) for cloud services without an explicit limit.
 const UploadCap = 25 << 20
 
-// Where speech to text is set up, as a sentence that can't open it says it
+// Settings location displayed in STT configuration error messages.
 const sttPlace = "Settings › Voice › Speech to text"
 
-// The recognizer the profile turns speech into text with, and whether it can now
+// Recognition describes the active speech-to-text recognizer and its readiness state.
 type Recognition struct {
-	// Recognizer in use: the one stt.provider names, its fallback while that one can't and the fallback can, otherwise the first that is
-	// ready of the local engines and then the cloud services. None when none is named and none is ready
+	// Effective recognizer name (configured, fallback, auto-selected, or None).
 	Name string
-	// stt.provider as written, empty for Automatic
+	// Configured stt.provider value, or empty for Automatic.
 	Chosen string
-	// The recognizer of Name, its zero value for a name no recognizer has
+	// Resolved Recognizer metadata (zero value if unknown).
 	Recognizer Recognizer
-	// How the recognizer of Name stands
+	// Readiness status of the resolved recognizer.
 	Standing Standing
-	// What keeps speech from being turned into text, nil while nothing does
+	// Blocking prerequisite when speech-to-text cannot run, or nil if ready.
 	Hindrance *Hindrance
 }
 
-// The one answer to which recognizer turns the profile's speech into text and what keeps it from it: speech to text switched off, the
-// service chosen and what it lacks, or none chosen and none ready. A chosen service that can't run stays the one named, so what it lacks is
-// what is said
+// Recognition resolves the active speech-to-text recognizer and any blocking prerequisite for the profile.
 func (j *Job) Recognition(ctx context.Context) Recognition {
 	r := j.recognition(ctx)
 	if !j.Config.GetBool(speechconfig.STTEnabled) {
@@ -67,7 +64,7 @@ func (j *Job) recognition(ctx context.Context) Recognition {
 		recognizer, ok := j.Speech.Recognizer(j.Config, chosen)
 		if !ok {
 			return Recognition{Name: chosen, Chosen: chosen, Standing: Standing{State: CantRun}, Hindrance: &Hindrance{
-				Cause: "no speech to text service is called " + chosen, Lack: LacksService, Service: chosen}}
+				Cause: "no speech to text service is named " + chosen, Lack: LacksService, Service: chosen}}
 		}
 		standing := j.RecognizerStanding(ctx, recognizer)
 		if standing.Hindrance == nil {
@@ -94,7 +91,7 @@ func (j *Job) recognition(ctx context.Context) Recognition {
 	return Recognition{Name: None, Hindrance: &Hindrance{Cause: "no speech to text service is ready", Lack: LacksService}}
 }
 
-// Recognizer Automatic stands for now: the first that is ready of the local engines and then the cloud services, by their rank
+// Automatic selects the highest-ranked ready recognizer (local engines before cloud services).
 func (j *Job) Automatic(ctx context.Context) (Recognizer, Standing, bool) {
 	ranked := slices.DeleteFunc(j.Speech.Recognizers(j.Config), func(r Recognizer) bool { return r.Rank == 0 })
 	slices.SortStableFunc(ranked, func(a, b Recognizer) int { return a.Rank - b.Rank })
@@ -106,7 +103,7 @@ func (j *Job) Automatic(ctx context.Context) (Recognizer, Standing, bool) {
 	return Recognizer{}, Standing{}, false
 }
 
-// Recognizer that transcribes now, None while something keeps speech from being turned into text
+// Recognizing returns the active recognizer name, or None if unavailable.
 func (j *Job) Recognizing(ctx context.Context) string {
 	if r := j.Recognition(ctx); r.Hindrance == nil {
 		return r.Name
@@ -114,8 +111,7 @@ func (j *Job) Recognizing(ctx context.Context) string {
 	return None
 }
 
-// Recognizer stt.provider names, empty for Automatic. This machine's engine set by the session's layer alone, over a profile on Automatic,
-// counts as Automatic too, so a launch asking for it still finds whichever local engine is installed
+// chosenRecognizer returns the configured stt.provider, treating session-level "local" overrides over profile "auto" as Automatic.
 func (j *Job) chosenRecognizer() string {
 	chosen := Chosen(j.Config, speechconfig.STTProvider)
 	switch {
@@ -127,12 +123,12 @@ func (j *Job) chosenRecognizer() string {
 	return chosen
 }
 
-// Short name of the recognizer
+// label returns the recognizer's short display name.
 func (r Recognizer) label() string {
 	return cmp.Or(r.Label, r.Title)
 }
 
-// Short name of the recognizer in use for the logs, empty for none
+// Label returns the short display name of the active recognizer for logging, or empty if none.
 func (r Recognition) Label() string {
 	if r.Recognizer.Name == "" {
 		return ""
@@ -140,13 +136,13 @@ func (r Recognition) Label() string {
 	return r.Recognizer.label()
 }
 
-// Failure of a transcription something keeps from happening: what keeps it, then what to do about it where
+// failure formats a blocking Hindrance into an actionable Transcript error.
 func (h *Hindrance) failure() Transcript {
 	return Failure(strings.TrimSpace(h.Sentence() + " " + h.Remedy(sttPlace)))
 }
 
-// Transcribes an audio file with the recognizer in use: the file checked, a SILK note decoded, Apple's CAF converted for a cloud service,
-// silence trimmed before an upload and a file too large for one request split at its pauses
+// Transcribe transcribes path using the active recognizer, handling SILK decoding, CAF conversion,
+// cloud silence trimming, and oversized file splitting.
 func (j *Job) Transcribe(ctx context.Context, path, model, source string) Transcript {
 	if j.Unreadable != nil {
 		if reason := j.Unreadable(path); reason != "" {
@@ -185,7 +181,7 @@ func (j *Job) Transcribe(ctx context.Context, path, model, source string) Transc
 		}
 		defer os.RemoveAll(work)
 		if path = j.caf(ctx, path, work); path == "" {
-			return Failure("The CAF recording could not be turned into WAV for the service.")
+			return Failure("Failed to convert CAF recording to WAV.")
 		}
 	}
 	if recognizer.Cloud {
@@ -198,24 +194,23 @@ func (j *Job) Transcribe(ctx context.Context, path, model, source string) Transc
 	if recognizer.Local {
 		return recognizer.Transcribe(ctx, j, path, hints)
 	}
-	// Every upload is capped, the services that state no cap of their own at 25 MB
+	// Enforce upload limits, defaulting to 25 MB when the service omits a limit.
 	limit := j.uploadLimit(ctx, recognizer, hints.Model)
 	if j.over(ctx, path, limit) {
 		return j.oversized(ctx, path, limit, func(part string) Transcript { return recognizer.Transcribe(ctx, j, part, hints) })
 	}
 	t := recognizer.Transcribe(ctx, j, path, hints)
-	// A refusal of the upload can teach a smaller cap: the recording is then cut under it and sent again
+	// Retry split into chunks if the service rejection teaches a smaller upload cap.
 	if !t.Success {
 		if taught := j.uploadLimit(ctx, recognizer, hints.Model); taught != limit && j.over(ctx, path, taught) {
-			log.Info().Msgf("%s refused the upload and stated a smaller limit, so the recording is sent in pieces", recognizer.Name)
+			log.Info().Msgf("%s rejected upload with a smaller limit; splitting and retrying", recognizer.Name)
 			return j.oversized(ctx, path, taught, func(part string) Transcript { return recognizer.Transcribe(ctx, j, part, hints) })
 		}
 	}
 	return t
 }
 
-// uploadLimit returns the caps of one upload to the recognizer with the model: what the service's refusals taught, then what the
-// recognizer states, then a 25 MB cap.
+// uploadLimit resolves upload caps from learned refusals, recognizer metadata, and the 25 MB default.
 func (j *Job) uploadLimit(ctx context.Context, recognizer Recognizer, model string) Limit {
 	limit := Limit{}
 	if recognizer.Limit != nil {
@@ -237,12 +232,12 @@ func (j *Job) uploadLimit(ctx context.Context, recognizer Recognizer, model stri
 	return limit
 }
 
-// Transcription of a voice recording, read as nothing said when the reply's own scores mark it as silence
+// Recording transcribes a voice recording, normalizing empty or silence-filtered results to NoSpeech/Filtered.
 func (j *Job) Recording(ctx context.Context, path string) Transcript {
 	return j.Settle(j.Transcribe(ctx, path, "", "voice_mode"))
 }
 
-// A recording's transcript: nothing said when it is empty or the reply's own scores marked it as silence
+// Settle normalizes empty or silence-filtered transcripts.
 func (j *Job) Settle(t Transcript) Transcript {
 	if t.Filtered {
 		return Transcript{Success: true, Filtered: true, Provider: t.Provider}
@@ -256,7 +251,7 @@ func (j *Job) Settle(t Transcript) Transcript {
 	return t
 }
 
-// Model a recognizer transcribes with: the call's own, then its setting
+// model resolves the transcription model from call hints and recognizer settings.
 func (j *Job) model(recognizer Recognizer, model string) string {
 	if recognizer.Model != nil {
 		return recognizer.Model(j, model)
@@ -264,7 +259,7 @@ func (j *Job) model(recognizer Recognizer, model string) string {
 	return model
 }
 
-// Hint of a pre_transcription hook, nil when empty
+// hinted converts a non-empty string to a pointer for pre_transcription hooks.
 func hinted(value string) *string {
 	if value == "" {
 		return nil
@@ -272,7 +267,7 @@ func hinted(value string) *string {
 	return &value
 }
 
-// language returns the recognizer's own language setting, otherwise stt.language.
+// language returns the recognizer-specific language setting, or stt.language.
 func (j *Job) language(recognizer Recognizer) string {
 	if recognizer.Language == nil {
 		return j.Text(speechconfig.Language, "")
@@ -280,7 +275,7 @@ func (j *Job) language(recognizer Recognizer) string {
 	return strings.TrimSpace(recognizer.Language(j))
 }
 
-// prompt returns the recognizer's own hint setting, otherwise stt.prompt.
+// prompt returns the recognizer-specific prompt hint, or stt.prompt.
 func (j *Job) prompt(recognizer Recognizer) string {
 	if recognizer.Prompt == nil {
 		return j.Text(speechconfig.Prompt, "")
@@ -288,9 +283,7 @@ func (j *Job) prompt(recognizer Recognizer) string {
 	return strings.TrimSpace(recognizer.Prompt(j))
 }
 
-// Model, language and prompt of a transcription: what the pre_transcription hooks set over the call's model, the recognizer's language and
-// its hint text. Then the recognizer's model setting under the model, its language under the language, and the prompt cut to the part
-// the model reads when its service states or taught one
+// hints resolves model, language, and prompt through pre_transcription hooks and truncates the prompt to any model cap.
 func (j *Job) hints(ctx context.Context, recognizer Recognizer, path, model, source string) Hints {
 	prompt, language := j.prompt(recognizer), j.language(recognizer)
 	own := ""
@@ -307,49 +300,49 @@ func (j *Job) hints(ctx context.Context, recognizer Recognizer, path, model, sou
 	return j.cutPrompt(ctx, recognizer, hints)
 }
 
-// cutPrompt returns the hints with the prompt cut to its last part that the model reads, when the service states or taught that cap.
+// cutPrompt truncates hints.Prompt to the trailing character limit accepted by the model.
 func (j *Job) cutPrompt(ctx context.Context, recognizer Recognizer, hints Hints) Hints {
 	if hints.Prompt == "" || recognizer.Local && recognizer.Limit == nil {
 		return hints
 	}
 	most := j.uploadLimit(ctx, recognizer, hints.Model).Prompt
 	if runes := []rune(hints.Prompt); most > 0 && len(runes) > most {
-		log.Warn().Msgf("The transcription prompt has %d characters, and %s reads only the last %d of them with %s, so it is cut to those.",
-			len(runes), recognizer.Name, most, cmp.Or(hints.Model, "its default model"))
+		log.Warn().Msgf("Transcription prompt has %d characters, and %s only accepts the trailing %d with %s; truncating.",
+			len(runes), recognizer.Name, most, cmp.Or(hints.Model, "default model"))
 		hints.Prompt = string(runes[len(runes)-most:])
 	}
 	return hints
 }
 
-// Failure of a source file a decoder must not read, or that is too large when the cap applies
+// sourceFile validates that path is an existing regular non-symlink file within UploadCap when capped is true.
 func sourceFile(path string, capped bool) (Transcript, bool) {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return Failure(path + " is a link, and links are not read."), false
+		return Failure(path + " is a symlink; symlinks are not read."), false
 	}
 	info, err := os.Stat(path)
 	switch {
 	case err != nil:
-		return Failure("There is no audio file at " + path + "."), false
+		return Failure("Audio file not found: " + path), false
 	case !info.Mode().IsRegular():
-		return Failure(path + " is not a file."), false
+		return Failure(path + " is not a regular file."), false
 	case capped && info.Size() > UploadCap:
-		return Failure(fmt.Sprintf("The file is %s, and the limit is %s.", strs.Size(float64(info.Size())), strs.Size(UploadCap))), false
+		return Failure(fmt.Sprintf("Audio file is %s, exceeding the %s limit.", strs.Size(float64(info.Size())), strs.Size(UploadCap))), false
 	}
 	return Transcript{}, true
 }
 
-// Failure of a file no recognizer takes
+// audioFile validates that path is a regular file with a supported audio extension.
 func audioFile(path string) (Transcript, bool) {
 	if failure, ok := sourceFile(path, false); !ok {
 		return failure, false
 	}
 	if ext := filepath.Ext(path); !slices.Contains(audioFormats, strings.ToLower(ext)) {
-		return Failure(fmt.Sprintf("%s files can't be transcribed. Supported types: %s.", cmp.Or(ext, "without an extension"), strings.Join(audioFormats, ", "))), false
+		return Failure(fmt.Sprintf("Unsupported audio format (%s). Supported types: %s.", cmp.Or(ext, "no extension"), strings.Join(audioFormats, ", "))), false
 	}
 	return Transcript{}, true
 }
 
-// Script that decodes SILK to WAV with pilk at a sample rate, its failure written as JSON
+// Python script decoding SILK audio to WAV via pilk, reporting errors as JSON.
 const silkScript = `import json, sys
 try:
     import pilk
@@ -359,11 +352,11 @@ except BaseException as exc:
     sys.exit(1)
 `
 
-// Decodes a SILK voice note of QQ or WeChat to WAV at the sample rate with pilk
+// SilkToWAV decodes a QQ or WeChat SILK voice note to WAV at rate using pilk.
 func (j *Job) SilkToWAV(ctx context.Context, source, output string, rate int) error {
 	python, ok := j.Speech.packages.ExtraPython(speechpackages.Silk)
 	if !ok {
-		return Misconfigured("The SILK reader, which reads SILK voice notes, is not installed. " + j.Speech.packages.InstallHint(speechpackages.Silk))
+		return Misconfigured("SILK reader is not installed. " + j.Speech.packages.InstallHint(speechpackages.Silk))
 	}
 	captured, err := Run(ctx, []string{python, "-I", "-c", silkScript, source, output, strconv.Itoa(rate)}, 300*time.Second, j.Environ(nil))
 	if err != nil && captured != nil {
@@ -377,14 +370,14 @@ func (j *Job) SilkToWAV(ctx context.Context, source, output string, rate int) er
 	return err
 }
 
-// WAV of a SILK note in a folder to remove after, or the failure
+// silk decodes a SILK file into a temporary directory, returning the WAV path and cleanup directory.
 func (j *Job) silk(ctx context.Context, path string) (string, string, Transcript) {
 	if _, ok := j.Speech.packages.ExtraPython(speechpackages.Silk); !ok {
-		return "", "", Failure("SILK voice notes from WeChat and QQ can't be read yet. " + j.Speech.packages.InstallHint(speechpackages.Silk))
+		return "", "", Failure("SILK voice notes from WeChat and QQ are not supported yet. " + j.Speech.packages.InstallHint(speechpackages.Silk))
 	}
 	dir, err := os.MkdirTemp(j.Scratch(), "icebath-silk-")
 	if err != nil {
-		return "", "", Failure("The SILK voice note could not be turned into WAV: " + strings.TrimSuffix(err.Error(), ".") + ".")
+		return "", "", Failure("Failed to convert SILK voice note to WAV: " + strings.TrimSuffix(err.Error(), ".") + ".")
 	}
 	decoded := filepath.Join(dir, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))+".wav")
 	err = j.SilkToWAV(ctx, path, decoded, 24000)
@@ -394,12 +387,12 @@ func (j *Job) silk(ctx context.Context, path string) (string, string, Transcript
 	if err != nil {
 		os.RemoveAll(dir)
 		log.Error().Msgf("Failed to convert .silk audio %s: %v", path, err)
-		return "", "", Failure("The SILK voice note could not be turned into WAV: " + strings.TrimSuffix(err.Error(), ".") + ".")
+		return "", "", Failure("Failed to convert SILK voice note to WAV: " + strings.TrimSuffix(err.Error(), ".") + ".")
 	}
 	return decoded, dir, Transcript{}
 }
 
-// WAV of Apple's CAF in the folder through ffmpeg or afconvert, empty when neither manages
+// caf converts an Apple CAF recording to WAV in work using ffmpeg or afconvert, returning empty on failure.
 func (j *Job) caf(ctx context.Context, path, work string) string {
 	wav := filepath.Join(work, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))+".wav")
 	var tries [][]string
@@ -419,10 +412,10 @@ func (j *Job) caf(ctx context.Context, path, work string) string {
 	return ""
 }
 
-// Arguments of the compact 16 kHz mono AAC encode an upload is made of
+// ffmpeg encoding flags for compact 16 kHz mono AAC uploads.
 var uploadEncode = []string{"-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "32k", "-movflags", "+faststart"}
 
-// Encodes audio to the compact upload form in the folder, with an audio filter when one is given
+// encode transcodes path to output with an optional ffmpeg audio filter.
 func (j *Job) encode(ctx context.Context, path, output, filter string) error {
 	ffmpeg := j.FFmpeg(ctx)
 	if ffmpeg == "" {
@@ -439,7 +432,7 @@ func (j *Job) encode(ctx context.Context, path, output, filter string) error {
 	return nil
 }
 
-// Compact 16 kHz mono copy of audio for an upload, or why it could not be made
+// Compact transcodes audio into a 16 kHz mono m4a file inside work, returning the path or an error reason.
 func (j *Job) Compact(ctx context.Context, path, work string) (string, string) {
 	if j.FFmpeg(ctx) == "" {
 		return "", "audio needs transcoding for the STT API, but ffmpeg was not found"
@@ -452,14 +445,15 @@ func (j *Job) Compact(ctx context.Context, path, work string) (string, string) {
 	return output, ""
 }
 
-// Trim of a recording ahead of a cloud upload
+// Silence-trimming thresholds for cloud STT uploads.
 const (
 	trimLeast        = 12.0
 	trimLeastResult  = 0.3
 	trimLeastSavings = 0.10
 )
 
-// Copy of a recording with its silence trimmed for a cloud upload, empty to upload the original. Its folder is the caller's to remove
+// trim creates a silence-trimmed copy in a temporary directory for cloud uploads, or returns empty to upload the original.
+// When non-empty, the caller is responsible for removing the parent directory of the returned path.
 func (j *Job) trim(ctx context.Context, path string) string {
 	if !j.Config.GetBool(speechconfig.TrimSilence) {
 		return ""
@@ -478,7 +472,7 @@ func (j *Job) trim(ctx context.Context, path string) string {
 		log.Debug().Msgf("Cloud STT silence trim skipped for %s: %.1fs is below the %.0fs gate", name, original, trimLeast)
 		return ""
 	}
-	// Padding in whole milliseconds, as the filter is given it
+	// Convert duration padding to fractional seconds for the ffmpeg silenceremove filter.
 	padding := j.Config.GetDuration(speechconfig.TrimKeep) / time.Millisecond
 	threshold, keep := j.Config.GetInt(speechconfig.TrimThreshold), float64(padding)/1000
 	kept := strconv.FormatFloat(keep, 'f', -1, 64)
@@ -518,7 +512,7 @@ func size(path string) int64 {
 	return info.Size()
 }
 
-// Whether a file fits the caps, a duration not known left for the service to judge
+// fits reports whether path meets byte and duration limits (unknown duration is deferred to the service).
 func fits(path string, limit Limit, seconds float64, known bool) bool {
 	if size(path) > limit.Bytes {
 		return false
@@ -526,7 +520,7 @@ func fits(path string, limit Limit, seconds float64, known bool) bool {
 	return limit.Seconds == 0 || !known || seconds <= limit.Seconds
 }
 
-// Whether a file is over the byte cap or over a duration cap ffprobe can measure
+// over reports whether path exceeds the byte limit or measurable duration limit.
 func (j *Job) over(ctx context.Context, path string, limit Limit) bool {
 	if size(path) > limit.Bytes {
 		return true
@@ -539,7 +533,7 @@ func (j *Job) over(ctx context.Context, path string, limit Limit) bool {
 }
 
 func tooLarge(path string, limit Limit, reason string) Transcript {
-	return Failure(fmt.Sprintf("The file is %s, more than the %s the service takes, and it could not be split: %s.", strs.Size(float64(size(path))), strs.Size(float64(limit.Bytes)), strings.TrimSuffix(reason, ".")))
+	return Failure(fmt.Sprintf("File is %s, exceeding the %s limit, and could not be split: %s.", strs.Size(float64(size(path))), strs.Size(float64(limit.Bytes)), strings.TrimSuffix(reason, ".")))
 }
 
 var (
@@ -547,7 +541,7 @@ var (
 	silenceEnd   = regexp.MustCompile(`silence_end: ([\d.]+)`)
 )
 
-// Middles of the pauses ffmpeg hears, none when it can't tell
+// pauses detects silence midpoints in path via ffmpeg, returning nil on failure.
 func (j *Job) pauses(ctx context.Context, path string) []float64 {
 	captured, err := Run(ctx, []string{j.FFmpeg(ctx), "-hide_banner", "-nostats", "-i", path, "-af", "silencedetect=noise=-35dB:d=0.4", "-f", "null", "-"},
 		300*time.Second, j.Environ(nil))
@@ -572,7 +566,7 @@ func (j *Job) pauses(ctx context.Context, path string) []float64 {
 	return middles
 }
 
-// Cut times of pieces no longer than the target, each at the latest pause before its ideal cut within a lookback
+// cuts computes split timestamps under target duration, preferring the latest silence midpoint within a lookback window.
 func cuts(duration, target float64, pauses []float64) []float64 {
 	var out []float64
 	position, lookback := 0.0, math.Min(60, target/4)
@@ -594,7 +588,7 @@ func cuts(duration, target float64, pauses []float64) []float64 {
 	return out
 }
 
-// Brings a file under the caps by encoding it compactly, otherwise by cutting it at its pauses, and transcribes each piece in turn
+// oversized shrinks an audio file via compact re-encoding or silence-based splitting, transcribing each segment sequentially.
 func (j *Job) oversized(ctx context.Context, path string, limit Limit, transcribe func(part string) Transcript) Transcript {
 	if j.FFmpeg(ctx) == "" {
 		return tooLarge(path, limit, "ffmpeg was not found")
@@ -615,7 +609,7 @@ func (j *Job) oversized(ctx context.Context, path string, limit Limit, transcrib
 		return transcribe(compact)
 	}
 	if !known || duration == 0 {
-		return tooLarge(path, limit, "its duration could not be read")
+		return tooLarge(path, limit, "duration could not be determined")
 	}
 	target := float64(limit.Bytes) * 0.9 * duration / float64(size(compact))
 	if limit.Seconds > 0 {
@@ -655,7 +649,7 @@ func (j *Job) oversized(ctx context.Context, path string, limit Limit, transcrib
 	return Transcript{Success: true, Text: strings.Join(texts, " "), Provider: provider, Segments: len(parts)}
 }
 
-// Live transcription session of the recognizer in use, nil when stt.streaming is off or it transcribes whole files only
+// Listen opens a live transcription session with the active recognizer, or returns nil if streaming is disabled or unsupported.
 func (j *Job) Listen(ctx context.Context, partial func(string)) (Live, string, error) {
 	if !j.Config.GetBool(speechconfig.Streaming) {
 		return nil, "", nil
@@ -665,27 +659,27 @@ func (j *Job) Listen(ctx context.Context, partial func(string)) (Live, string, e
 	if recognition.Hindrance != nil || recognizer.Local || recognizer.Live == nil {
 		return nil, "", nil
 	}
-	// Live sessions take no pre_transcription hook: the recognizer's language and hint text as the one rule gives them
+	// Live sessions skip pre_transcription hooks and use configured recognizer language and prompt directly.
 	hints := j.cutPrompt(ctx, recognizer, Hints{Model: j.model(recognizer, ""), Language: j.language(recognizer), Prompt: j.prompt(recognizer)})
 	live, err := recognizer.Live(ctx, j, hints, partial)
 	if err != nil {
-		log.Warn().Msgf("Live STT session for %s could not open: %s", name, err)
+		log.Warn().Msgf("Live STT session for %s failed to open: %s", name, err)
 		return nil, "", nil
 	}
 	return live, name, nil
 }
 
-// Log line of a transcription
+// Transcribed logs completion of a transcription request.
 func Transcribed(path, via, model string, text string) {
 	log.Info().Msgf("Transcribed %s via %s (%s, %d chars)", filepath.Base(path), via, model, utf8.RuneCountInString(text))
 }
 
-// Text of a command's output decoded as transcription programs write it, a byte order mark dropped
+// Decoded normalizes command transcript output to valid UTF-8 with any leading BOM removed.
 func Decoded(data []byte) string {
 	return strings.TrimSpace(strings.TrimPrefix(strings.ToValidUTF8(string(data), "�"), "\ufeff"))
 }
 
-// Line kept of a log of what a prompt did, the backend ignoring prompts
+// PromptIgnored logs that label does not support transcription prompt hints.
 func PromptIgnored(label string) {
-	log.Debug().Msg(label + " does not support a transcription prompt, so it transcribes without one.")
+	log.Debug().Msg(label + " ignores transcription prompts; transcribing without a prompt.")
 }

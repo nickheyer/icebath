@@ -21,33 +21,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How many changes a run made to the skills
+// done returns the total number of skill changes made by the run.
 func (r Run) done() int {
 	return len(r.Stale) + len(r.Revived) + len(r.Archived) + len(r.Deleted) + len(r.Merges) + len(r.Created) + len(r.Changed)
 }
 
-// Takes the snapshot of the skills a run that may change them takes first, while the profile backs them up first: false when it could not
-// be taken, the run then changing nothing, its failure said
+// before captures a pre-run skill snapshot when backup is enabled; returns false if snapshot creation failed.
 func (c *Curator) before(cfg *config.Config, scope *skills.Scope, run *Run, emit func(Event)) bool {
 	if run.Preview || !cfg.GetBool(curatorconfig.BackupEnabled) {
 		return true
 	}
-	snap, err := scope.Snapshot("Before a run of the curator", run.ID)
+	snap, err := scope.Snapshot("Pre-run curator snapshot", run.ID)
 	switch {
 	case errors.Is(err, snapshots.ErrNoTree):
 		return true
 	case err != nil:
-		run.Failure = "A snapshot of the skills could not be taken first, so the curator changed nothing. " + strs.Sentence(err.Error())
+		run.Failure = "Failed to capture a skill snapshot before running, so no changes were made. " + strs.Sentence(err.Error())
 		return false
 	}
 	run.Snapshot = snap.ID
-	emit(Event{Line: "Took a snapshot of the skills first, " + snap.ID + "."})
+	emit(Event{Line: "Created skill snapshot " + snap.ID + "."})
 	return true
 }
 
-// Once a run is over: its snapshot goes when it changed nothing, as there is nothing to see or take back, and the snapshots past what the
-// profile keeps go, whether or not the profile backs its skills up now. A run that failed half way keeps its snapshot, which puts back what
-// it did
+// settle removes the run's snapshot if no changes occurred and prunes old snapshots beyond retention limits, keeping failed partial runs.
 func (c *Curator) settle(cfg *config.Config, scope *skills.Scope, run *Run) {
 	if run.Preview {
 		return
@@ -55,28 +52,27 @@ func (c *Curator) settle(cfg *config.Config, scope *skills.Scope, run *Run) {
 	store := scope.Snapshots()
 	if run.Snapshot != "" && run.done() == 0 {
 		if err := store.Remove(run.Snapshot); err != nil && !errors.Is(err, snapshots.ErrGone) {
-			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: the snapshot of a run that changed nothing could not be removed")
+			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: failed to remove unused snapshot")
 		}
 		run.Snapshot = ""
 	}
 	prune(cfg, store, run.Snapshot)
 }
 
-// Removes the snapshots past what the profile keeps, the one named kept whatever its age
+// prune removes snapshots exceeding retention limits while protecting the specified snapshot ID.
 func prune(cfg *config.Config, store snapshots.Store, protect string) {
 	if _, err := store.Prune(cfg.GetInt(curatorconfig.BackupKeep), cfg.GetDuration(curatorconfig.BackupAge), time.Now(),
 		map[string]bool{protect: protect != ""}); err != nil {
-		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: the snapshots of the skills could not be pruned")
+		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: failed to prune skill snapshots")
 	}
 }
 
-// The snapshots of the profile's skills, newest first
+// Snapshots returns the profile's skill snapshots, newest first.
 func (c *Curator) Snapshots(cfg *config.Config) ([]snapshots.Snapshot, error) {
 	return c.scope(cfg).Snapshots().List()
 }
 
-// Takes a snapshot of the profile's skills by hand for the reason, with the run lock held so no run changes them meanwhile, and removes
-// those past what the profile keeps: what was done, as a sentence a user reads
+// Backup takes a manual skill snapshot under the run lock and prunes old snapshots.
 func (c *Curator) Backup(cfg *config.Config, reason string) (string, error) {
 	release, err := c.hold(cfg)
 	if err != nil {
@@ -84,16 +80,15 @@ func (c *Curator) Backup(cfg *config.Config, reason string) (string, error) {
 	}
 	defer release()
 	scope := c.scope(cfg)
-	snap, err := scope.Snapshot(cmp.Or(strings.TrimSpace(reason), "Taken by hand"), "")
+	snap, err := scope.Snapshot(cmp.Or(strings.TrimSpace(reason), "Manual snapshot"), "")
 	if err != nil {
 		return "", err
 	}
 	prune(cfg, scope.Snapshots(), snap.ID)
-	return "Took the snapshot " + snap.ID + " of " + strs.Count(snap.SkillFiles, "skill") + ".", nil
+	return "Created snapshot " + snap.ID + " covering " + strs.Count(snap.SkillFiles, "skill") + ".", nil
 }
 
-// Puts the skills of the profile back as the snapshot of the id holds them, or the one skill of the folder, with the run lock held so no run
-// starts meanwhile, then removes the snapshots past what the profile keeps, the one put back kept: what was done, as a sentence
+// Rollback restores all skills or a single skill folder from a snapshot under the run lock, then prunes excess snapshots.
 func (c *Curator) Rollback(ctx context.Context, cfg *config.Config, id, folder string) (string, error) {
 	release, err := c.hold(cfg)
 	if err != nil {
@@ -109,13 +104,13 @@ func (c *Curator) Rollback(ctx context.Context, cfg *config.Config, id, folder s
 	return said, nil
 }
 
-// A snapshot as the service answers it
+// snapshotOf converts a snapshot to its protobuf representation.
 func snapshotOf(snap snapshots.Snapshot) *curatorv1.Snapshot {
 	return &curatorv1.Snapshot{Id: snap.ID, Reason: snap.Reason, Created: stamp(snap.Created), Bytes: snap.Bytes,
 		SkillFiles: int32(snap.SkillFiles), Run: snap.Run}
 }
 
-// Error of a snapshot the user asked about, not found for one no longer kept
+// unkept maps a snapshot error to a Connect error.
 func unkept(err error) error {
 	if errors.Is(err, snapshots.ErrGone) || errors.Is(err, snapshots.ErrNoFolder) {
 		return connect.NewError(connect.CodeNotFound, err.Error())
@@ -139,8 +134,7 @@ func (s *service) Snapshots(ctx context.Context, request *curatorv1.SnapshotsReq
 	return out, nil
 }
 
-// What a run changed: the files of its snapshot against those of the snapshot taken after it, otherwise against the skills as they are now,
-// with the folders of the skills that changed
+// SnapshotDiff compares a snapshot against the next newer snapshot or the current skill tree.
 func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotRequest) (*curatorv1.SnapshotDiffResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -162,7 +156,7 @@ func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotR
 		return nil, unkept(err)
 	}
 	var after map[string][]byte
-	// The list is newest first, so the snapshot taken after this one stands just before it
+	// List is newest first, so index at-1 is the next newer snapshot.
 	if at := slices.IndexFunc(listed, func(other snapshots.Snapshot) bool { return other.ID == snap.ID }); at > 0 {
 		out.Against = listed[at-1].ID
 		after, err = snapshots.Files(listed[at-1])
@@ -184,7 +178,7 @@ func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotR
 	return out, nil
 }
 
-// Folder of the skill a changed file belongs to: the nearest folder above it holding a SKILL.md in either copy. Empty for a file of none
+// skillFolder returns the nearest ancestor folder containing SKILL.md, or empty if none.
 func skillFolder(file string, copies ...map[string][]byte) string {
 	for dir := path.Dir(file); dir != "." && dir != "/"; dir = path.Dir(dir) {
 		for _, files := range copies {
@@ -203,7 +197,7 @@ func (s *service) RestoreSnapshot(ctx context.Context, request *curatorv1.Restor
 	}
 	said, err := s.curator.Rollback(ctx, cfg, request.GetId(), strings.TrimSpace(request.GetFolder()))
 	if errors.Is(err, ErrRunning) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Put the skills back once it ends.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Restore skills after it finishes.")
 	}
 	if err != nil {
 		return nil, unkept(err)
@@ -218,10 +212,10 @@ func (s *service) TakeSnapshot(ctx context.Context, request *curatorv1.TakeSnaps
 	}
 	said, err := s.curator.Backup(cfg, request.GetReason())
 	if errors.Is(err, ErrRunning) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Take the snapshot once it ends.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, ErrRunning.Error()+" Take the snapshot after it finishes.")
 	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "The snapshot could not be taken. "+strs.Full(err.Error()))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Failed to take snapshot. "+strs.Full(err.Error()))
 	}
 	return &curatorv1.ChangeResponse{Message: said}, nil
 }
@@ -234,5 +228,5 @@ func (s *service) RemoveSnapshot(ctx context.Context, request *curatorv1.Snapsho
 	if err := s.curator.scope(cfg).Snapshots().Remove(request.GetId()); err != nil {
 		return nil, unkept(err)
 	}
-	return &curatorv1.ChangeResponse{Message: "The snapshot " + request.GetId() + " is removed."}, nil
+	return &curatorv1.ChangeResponse{Message: "Removed snapshot " + request.GetId() + "."}, nil
 }

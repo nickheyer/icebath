@@ -16,8 +16,7 @@ func Register(host *status.Status, r *redact.Redaction) {
 	host.Register(report{redaction: r})
 }
 
-// What logs, debug reports and what leaves this computer are masked with, at every depth since what an extension adds changes what a
-// person reads of them. Each added pattern with where it comes from in the full report
+// Sections reports active and disabled redaction patterns for status output.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	carried, refused := 0, 0
 	var added []status.Row
@@ -27,19 +26,19 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			carried++
 		case listed.Refused != "":
 			refused++
-			added = append(added, status.Row{Label: listed.Title, Value: "From " + listed.Source + ", not used", Mark: status.Warn,
+			added = append(added, status.Row{Label: listed.Title, Value: "From " + listed.Source + " (disabled)", Mark: status.Warn,
 				Notes: []string{listed.Refused}})
 		default:
 			added = append(added, status.Row{Label: listed.Title, Value: "From " + listed.Source})
 		}
 	}
-	row := status.Row{Label: "Masked patterns", Value: strs.Count(carried, "pattern") + " icebath carries"}
+	row := status.Row{Label: "Redaction patterns", Value: strs.Count(carried, "pattern") + " built-in"}
 	if inForce := len(added) - refused; inForce > 0 {
-		row.Value += ", " + strs.Count(inForce, "pattern") + " extensions add"
+		row.Value += ", " + strs.Count(inForce, "pattern") + " from extensions"
 	}
 	if refused > 0 {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, strs.Capital(strs.Count(refused, "added pattern"))+" not used, which /doctor redaction names.")
+		row.Notes = append(row.Notes, strs.Capital(strs.Count(refused, "added pattern"))+" disabled; run /doctor redaction for details.")
 	}
 	if ask.Depth != status.Brief {
 		row.Rows = added

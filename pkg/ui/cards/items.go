@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Kinds of change to a list's items, which the list's owner words in its own way
+// Item change kinds reported to ItemsSpec.Store.
 const (
 	ItemAdded   = "added"
 	ItemRemoved = "removed"
@@ -22,43 +22,39 @@ const (
 	ItemMoved   = "moved"
 )
 
-// ItemsChange tells one change to a list's items.
-// Item is the item added, removed, moved or changed to, Was the old item, and To the new place.
+// ItemsChange describes a list item mutation; To is the new index for ItemMoved.
 type ItemsChange struct {
 	Kind      string
 	Item, Was string
 	To        int
 }
 
-// ItemsSpec describes an item editor for a list setting or a form's list field.
+// ItemsSpec configures a list item editor card for a setting or form field.
 type ItemsSpec struct {
 	Title, Glyph, Key string
-	// Intro returns the lines above the items, such as a sentence on the list's purpose. The lines must not change while the editor is
-	// open, like a list's Intro lines.
+	// Intro returns static lines displayed above the item list; its row count at a given width is preserved.
 	Intro func() []string
-	// Adding is what the add row says, such as "Add a skill".
+	// Adding is the label for the row that appends a new item (e.g., "Add a skill").
 	Adding string
-	// Ordered lets the selected item move up and down.
+	// Ordered enables reordering items up and down.
 	Ordered bool
-	// Choices returns the known set the user ticks items from, typing to filter.
-	// Without it, each item is typed or asked for.
+	// Choices returns known items to toggle via checkboxes; when nil, items are entered or prompted individually.
 	Choices func() []Choice
-	// Held returns the list's items now.
+	// Held returns the current list items.
 	Held func() []string
-	// Store keeps the items, then runs then.
+	// Store persists updated items and invokes then on completion.
 	Store func(items []string, change ItemsChange, then func()) tea.Cmd
-	// Words returns how an item reads. Without it, the item reads as itself.
+	// Words formats an item for display; defaults to the raw item string.
 	Words func(item string) string
-	// Detail returns the lines under an item at place at, among of items.
+	// Detail returns detail lines for item at index at of total count.
 	Detail func(item string, at, of int) []string
-	// Ask asks for one item the owner's way, such as with a picker.
-	// Without it, the user types the item into Field.
+	// Ask prompts for a single item using a custom UI (such as a picker); when nil, a text form is used.
 	Ask func(heading, was string, done func(item string) tea.Cmd) tea.Cmd
-	// Field is the field the user types one item into.
+	// Field configures the text input field used when Ask is nil.
 	Field Field
 }
 
-// ItemsValue returns a list field's value for the items: a JSON list, or empty text.
+// ItemsValue encodes items as a JSON array string, or empty string if empty.
 func ItemsValue(items []string) string {
 	if len(items) == 0 {
 		return ""
@@ -67,8 +63,7 @@ func ItemsValue(items []string) string {
 	return string(data)
 }
 
-// ItemsOf returns the items in a list field's value.
-// Text that is not a JSON list splits at its commas, like a typed list.
+// ItemsOf decodes a list field value from JSON array or comma-separated text.
 func ItemsOf(value string) []string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -86,9 +81,7 @@ func ItemsOf(value string) []string {
 	return items
 }
 
-// NewItems returns an item editor for a list, shown over a hub.
-// The user ticks items from a known set, several at once, and typing filters them.
-// Any other item is typed or asked for, changed, removed, and moved where order matters.
+// NewItems builds an item editor list card using checkboxes when Choices is set, or free-form entry otherwise.
 func NewItems(env *Env, spec ItemsSpec) *List {
 	if spec.Words == nil {
 		spec.Words = func(item string) string { return item }
@@ -99,15 +92,14 @@ func NewItems(env *Env, spec ItemsSpec) *List {
 	return freeItems(env, spec)
 }
 
-// itemRows keeps an item editor's rows as last made, and the theme they were painted in.
-// It makes them again only when the items, the choices or the theme change.
+// itemRows caches built list rows for the current items, choices, and theme.
 type itemRows struct {
 	key  string
 	look theme.ID
 	rows [][]string
 }
 
-// of returns the rows made for key. Build makes them again once key changes.
+// of returns cached rows for key, rebuilding via build when key changes.
 func (r *itemRows) of(key string, build func() [][]string) [][]string {
 	if r.rows == nil || r.key != key {
 		r.key, r.rows = key, build()
@@ -115,8 +107,7 @@ func (r *itemRows) of(key string, build func() [][]string) [][]string {
 	return r.rows
 }
 
-// freeItems is an editor of items typed or asked for one at a time.
-// Its last row adds an item, and it is selected while the list is empty.
+// freeItems builds an item editor for adding, editing, removing, and reordering custom items.
 func freeItems(env *Env, spec ItemsSpec) *List {
 	adding := cmp.Or(spec.Adding, lang.T("Add an item"))
 	var shown []string
@@ -128,7 +119,7 @@ func freeItems(env *Env, spec ItemsSpec) *List {
 			view.Select(slices.Index(shown, inHand))
 		})
 	}
-	// ask gets one item the owner's way or from a typed field. Was is the item changed, or empty.
+	// ask prompts for a single item via spec.Ask or a fallback form; was is the item being edited, or empty.
 	ask := func(heading, was string, done func(item string) tea.Cmd) tea.Cmd {
 		taken := func(item string) bool { return item != was && slices.Contains(spec.Held(), item) }
 		if spec.Ask != nil {
@@ -172,7 +163,7 @@ func freeItems(env *Env, spec ItemsSpec) *List {
 			return keep(append(slices.Clone(spec.Held()), item), ItemsChange{Kind: ItemAdded, Item: item}, item)
 		})
 	}
-	// move moves the selected item one place, up for a step of -1, and keeps it selected.
+	// move shifts item i by step (-1 or +1) when Ordered is enabled.
 	move := func(i, step int) tea.Cmd {
 		items := slices.Clone(spec.Held())
 		to := i + step
@@ -193,7 +184,7 @@ func freeItems(env *Env, spec ItemsSpec) *List {
 		Columns: []render.Column{{Flex: 1}},
 		Rows: func() [][]string {
 			shown = spec.Held()
-			// The add row's mark is painted in the theme, so a theme change makes the rows again
+			// Rebuild rows when the theme changes because the add-row glyph is theme-styled.
 			t := env.Theme
 			if made.look != t.ID() {
 				made.look, made.rows = t.ID(), nil
@@ -224,7 +215,7 @@ func freeItems(env *Env, spec ItemsSpec) *List {
 			case i < 0:
 				return []wm.Hint{{Action: "hub.add"}}
 			case i >= len(shown):
-				// The row says what enter does, so its button takes the key's own word.
+				// The add row describes Enter's action directly, so keep the default action label.
 				return []wm.Hint{{Action: "hub.use"}}
 			}
 			hints := []wm.Hint{{Action: "hub.use", Label: lang.T("change")}}
@@ -269,10 +260,7 @@ func freeItems(env *Env, spec ItemsSpec) *List {
 	return view
 }
 
-// tickItems is an editor that ticks items from a known set, with a row for each choice.
-// A held item that no choice names stays listed until it is unticked.
-// An ordered list keeps ticked items first, in tick order, and moves them up and down.
-// Any other list keeps its choices' order.
+// tickItems builds a checkbox item editor from Choices, keeping ticked items first when Ordered is enabled.
 func tickItems(env *Env, spec ItemsSpec) *List {
 	var order []string
 	var meanings map[string]string
@@ -366,7 +354,7 @@ func tickItems(env *Env, spec ItemsSpec) *List {
 	return view
 }
 
-// moveTicked moves row i's ticked item one place among the ticked, up for a step of -1.
+// moveTicked shifts the ticked item at order[i] by step among ticked items.
 func moveTicked(spec ItemsSpec, order []string, i, step int, keep func([]string, ItemsChange, string) tea.Cmd) tea.Cmd {
 	if !spec.Ordered || i < 0 || i >= len(order) {
 		return nil
@@ -381,7 +369,7 @@ func moveTicked(spec ItemsSpec, order []string, i, step int, keep func([]string,
 	return keep(items, ItemsChange{Kind: ItemMoved, Item: items[to], To: to}, items[to])
 }
 
-// choiceValues returns the values of the choices in order.
+// choiceValues extracts the Value field from each Choice.
 func choiceValues(choices []Choice) []string {
 	values := make([]string, len(choices))
 	for i, choice := range choices {
@@ -390,7 +378,7 @@ func choiceValues(choices []Choice) []string {
 	return values
 }
 
-// inOrderOf returns the items in the values' order, then the items missing from values.
+// inOrderOf sorts items to match the order of values, appending any unknown items afterward.
 func inOrderOf(items, values []string) []string {
 	out := make([]string, 0, len(items))
 	for _, value := range values {
@@ -406,7 +394,7 @@ func inOrderOf(items, values []string) []string {
 	return out
 }
 
-// oneLine returns a one-line detail, and an empty detail for an empty line.
+// oneLine wraps a non-empty string into a single-element slice.
 func oneLine(line string) []string {
 	if line == "" {
 		return nil

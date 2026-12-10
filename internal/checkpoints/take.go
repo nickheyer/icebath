@@ -16,9 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Snapshots the project, unless it is the root or the home folder, too big, or unchanged since its last snapshot: the snapshot its files
-// are as of now, the one taken or the last when nothing changed since, empty when there is none. Never fails the call it comes before: a
-// failure is logged
+// Take creates a project snapshot unless workdir is root/home, exceeds maxFiles, or has no changes. Failures are logged and return "".
 func (s *Store) Take(workdir, reason string) string {
 	if !s.enabled {
 		return ""
@@ -42,8 +40,7 @@ func (s *Store) Take(workdir, reason string) string {
 	return sha
 }
 
-// Takes one snapshot into the project's ref, the store lock held: the snapshot the files are as of, the one taken or the last when nothing
-// changed, empty when there is none. An error for a failure of the disk
+// take creates a snapshot under the store lock, returning the new or existing tip commit SHA.
 func (s *Store) take(wd, reason string, prune bool) (string, error) {
 	failure, err := s.init()
 	if err != nil {
@@ -120,10 +117,10 @@ func (s *Store) take(wd, reason string, prune bool) (string, error) {
 	return sha, nil
 }
 
-// First eight characters of a snapshot's hash
+// short returns the first 8 characters of sha.
 func short(sha string) string { return sha[:min(8, len(sha))] }
 
-// Whether the file is larger than a snapshot takes
+// oversize reports whether path exceeds the configured per-file size limit.
 func (s *Store) oversize(path string) bool {
 	if s.fileMB <= 0 {
 		return false
@@ -132,7 +129,7 @@ func (s *Store) oversize(path string) bool {
 	return err == nil && info.Size() > int64(s.fileMB)*1024*1024
 }
 
-// Takes every staged file larger than a snapshot takes out of the project's index, two hundred at a time
+// dropOversize unstages files exceeding the configured per-file size limit in batches of 200.
 func (s *Store) dropOversize(wd, index string) {
 	if s.fileMB <= 0 {
 		return
@@ -157,7 +154,7 @@ func (s *Store) dropOversize(wd, index string) {
 	}
 }
 
-// Comparison key of a path, case folded where the system folds case
+// key returns a comparison key for path, folded to lowercase on Windows.
 func key(path string) string {
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(filepath.Clean(path))
@@ -165,8 +162,7 @@ func key(path string) string {
 	return filepath.Clean(path)
 }
 
-// Folder whose snapshots a path belongs to: the deepest project of the store holding it, otherwise the nearest folder above it with a
-// project marker below the home folder and its parents, otherwise its own folder
+// Project resolves the root directory for path using tracked projects, project markers below home, or path's directory.
 func (s *Store) Project(path string) string {
 	if owner, ok := s.Holding(path); ok {
 		return owner
@@ -195,8 +191,7 @@ func (s *Store) Project(path string) string {
 	return candidate
 }
 
-// Folder of the deepest project the store keeps snapshots of that holds the path, false for a path no project of it holds: where a snapshot
-// taken before the path is deleted brings it back from
+// Holding returns the deepest tracked project root containing path, or ("", false) if none matches.
 func (s *Store) Holding(path string) (string, bool) {
 	path = fsx.Written(path)
 	candidate := path
@@ -219,8 +214,7 @@ func (s *Store) Holding(path string) (string, bool) {
 	return owner, owner != ""
 }
 
-// Notes what the agent just left in a file, the file gone for one it deleted, so a safe restore tells the agent's writes from the
-// edits the user made since. Never fails the call it comes after: a failure is logged
+// Record saves the SHA-256 digest of an agent-written file ("" if deleted) for safe restores. Failures are logged.
 func (s *Store) Record(path string) {
 	if !s.enabled {
 		return
@@ -242,8 +236,7 @@ func (s *Store) Record(path string) {
 	s.keep(project, ledger)
 }
 
-// Notes every file of the project that changed since the snapshot as written by the agent, for a command that changed files it can't
-// name, such as rm or mv in a shell: a safe restore then puts them back rather than keeping them as the user's edits
+// RecordSince marks all paths changed since snapshot sha as agent-written so safe restores can revert shell changes.
 func (s *Store) RecordSince(workdir, sha string) {
 	if !s.enabled || sha == "" {
 		return
@@ -273,16 +266,13 @@ func (s *Store) RecordSince(workdir, sha string) {
 	}
 }
 
-// Why snapshots taken on this machine don't serve the terminal backend, empty when they do: its files are a container's or another
-// machine's
+// Refusal explains why local checkpoints cannot cover backend, or returns "" if supported.
 func Refusal(backend terminal.Backend) string {
 	switch {
 	case backend.Container:
-		return "Checkpoints are not saved while the agent's commands run in " + backend.Title + ", because the files there belong to its " +
-			"sandbox, not to this computer."
+		return "Checkpoints are disabled when commands run in " + backend.Title + " because those files live in its sandbox, not on this machine."
 	case backend.Remote:
-		return "Checkpoints are not saved while the agent's commands run on " + backend.Title + ", because the files there belong to " +
-			"another computer."
+		return "Checkpoints are disabled when commands run on " + backend.Title + " because those files live on another machine."
 	}
 	return ""
 }

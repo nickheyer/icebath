@@ -38,7 +38,7 @@ type command struct {
 	run     func(c *chat, argument string) (tea.Cmd, bool)
 }
 
-// Usage lines the window shows when one of these commands gets a wrong argument, in the same words the slash list shows
+// Usage strings shown when command arguments are invalid.
 const (
 	rewindUsage     = "[n | clone n]"
 	copyUsage       = "[n]"
@@ -53,7 +53,7 @@ func locals() []command {
 		{name: "clear", aliases: []string{"reset"}, usage: "[@profile] [title]", help: "End this session and start a new one in this window",
 			run: (*chat).clear},
 		{name: "resume", usage: "[@profile] [title|id]", help: "Open a past session in this window", run: (*chat).resume},
-		{name: "branch", aliases: []string{"fork"}, usage: "[title]", help: "Clone this session and continue there", run: (*chat).branch},
+		{name: "branch", aliases: []string{"fork"}, usage: "[title]", help: "Clone this session into a new one", run: (*chat).branch},
 		{name: "save", usage: saveUsageLine, help: "Save this session to a file", run: (*chat).saveTo},
 		{name: "rewind", usage: rewindUsage, help: "Go back to an earlier message to change it", run: (*chat).rewind},
 		{name: "model", usage: agentslash.ModelUsage, help: "Choose this session's model", run: (*chat).model},
@@ -75,12 +75,12 @@ func locals() []command {
 		{name: "paste", help: "Attach the image on the clipboard to the message", run: (*chat).paste},
 		{name: "image", usage: imageUsage, help: "Attach an image or PDF pages to the message", run: (*chat).attachImage},
 		{name: "stash", usage: stashUsage, help: "Restore or list saved drafts", run: (*chat).stash},
-		{name: "help", aliases: []string{"commands"}, usage: "[skills|words]", help: "List the commands, or only the matching ones", run: (*chat).help},
-		{name: "quit", aliases: []string{"exit"}, usage: "[--delete]", help: "Quit icebath, and with --delete delete this session", run: (*chat).quit},
+		{name: "help", aliases: []string{"commands"}, usage: "[skills|words]", help: "List commands, optionally filtered by keyword", run: (*chat).help},
+		{name: "quit", aliases: []string{"exit"}, usage: "[--delete]", help: "Quit icebath, optionally deleting this session with --delete", run: (*chat).quit},
 		{name: "agents", aliases: []string{"subagents"}, usage: "[pause|resume|status]", help: "Show subagents or pause new launches",
 			run: (*chat).agents},
 		{name: "replay", usage: replayUsage, help: "Show the subagents from a finished reply", run: (*chat).replayTree},
-		{name: "replay-diff", usage: replayDiffUsage, help: "Compare the subagents of two replies", run: (*chat).replayDiff},
+		{name: "replay-diff", usage: replayDiffUsage, help: "Compare subagents between two replies", run: (*chat).replayDiff},
 	}
 }
 
@@ -98,8 +98,7 @@ func (c *chat) local(text string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// Tells the session's pre_command hooks about a slash command the app runs, giving the command's known name, the name typed and the
-// arguments, along with the session's profile. Nothing is sent for a window with no session yet or for a command the window does not know
+// observe notifies pre_command hooks about a locally executed slash command.
 func (c *chat) observe(id, profile, text string) {
 	known, ok := c.command(text)
 	if id == "" || !ok {
@@ -112,9 +111,7 @@ func (c *chat) observe(id, profile, text string) {
 	go c.desk.agents.Observe(ctx, request)
 }
 
-// Every command the window lists and completes, with each name kept once for the first command that claims it: icebath's own commands,
-// then the screen commands, then the server commands. Built again as a slash command is typed, so the taken map finds a name by its key
-// rather than by a scan
+// catalog builds the deduplicated list of local, screen, and server slash commands.
 func (c *chat) catalog() []*slashv1.Command {
 	var catalog []*slashv1.Command
 	taken := map[string]bool{}
@@ -135,7 +132,7 @@ func (c *chat) catalog() []*slashv1.Command {
 	for _, command := range c.commands {
 		add(command)
 	}
-	// icebath's own commands first, then the ones that load a skill, each by name
+	// Sort built-in commands before skill commands, alphabetically within each group.
 	slices.SortFunc(catalog, func(a, b *slashv1.Command) int {
 		if a.GetSkill() != b.GetSkill() {
 			if b.GetSkill() {
@@ -148,8 +145,7 @@ func (c *chat) catalog() []*slashv1.Command {
 	return catalog
 }
 
-// Heading for a command where commands and skills are listed together: the group the server gives it for what brought it, otherwise
-// Skills or Commands
+// heading returns the group heading for a command or skill.
 func heading(command *slashv1.Command) string {
 	switch {
 	case command.GetGroup() != "":
@@ -171,7 +167,7 @@ func (c *chat) command(text string) (*slashv1.Command, bool) {
 			return command, true
 		}
 	}
-	// A name a screen answers that no list shows is still a command
+	// Also match hidden screen aliases.
 	for _, screen := range c.kit.Screens() {
 		if slices.Contains(screen.Aliases, name) {
 			return &slashv1.Command{Name: name, Usage: screen.Usage, Help: screen.Short}, true
@@ -184,17 +180,14 @@ func (c *chat) say(command, text string) {
 	c.log.note("`" + command + "`\n\n" + text)
 }
 
-// fresh opens a new window with a new session beside this one: on the profile named after @, otherwise on this session's profile, titled
-// with the rest of the argument. This window and its session stay unchanged.
+// fresh opens a new window with a new session, leaving this window unchanged.
 func (c *chat) fresh(argument string) (tea.Cmd, bool) {
 	return c.begin("/new", argument, func(next *chat) tea.Cmd {
 		return c.kit.WM.OpenHere(next)
 	}), true
 }
 
-// clear ends this window's session and puts a new session in this window: on the profile named after @, otherwise on this session's
-// profile, titled with the rest of the argument. Ending stops the session's reply and tells its hooks about the end. A window that has no
-// session yet, or may not write its session, starts over without ending anything.
+// clear ends the current session and starts a fresh one in this window.
 func (c *chat) clear(argument string) (tea.Cmd, bool) {
 	return c.begin("/clear", argument, func(next *chat) tea.Cmd {
 		id, conv, on := c.id, c.conversation, c.on()
@@ -214,7 +207,7 @@ func (c *chat) clear(argument string) (tea.Cmd, bool) {
 			c.desk.ending[conv] = true
 		}
 		c.desk.restatus()
-		// The new session's first message carries the replaced session's ID, so on_session_reset learns about both
+		// Pass the replaced session ID so on_session_reset hooks receive both IDs.
 		next.left = id
 		ctx, agents, service := c.kit.Env.Ctx, c.desk.agents, c.desk.sessions
 		ended := tui.AsyncTo(next, func() func() tea.Cmd {
@@ -227,7 +220,7 @@ func (c *chat) clear(argument string) (tea.Cmd, bool) {
 					delete(c.desk.ending, id)
 					delete(c.desk.ending, conv)
 					c.desk.restatus()
-					next.log.note("The previous session was not ended. " + sessions.Told(lang.Window(), err, nil))
+					next.log.note("Could not end the previous session. " + sessions.Told(lang.Window(), err, nil))
 					return nil
 				}
 				if c.desk.registry.of(id) == nil {
@@ -244,9 +237,7 @@ func (c *chat) clear(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// begin makes a window with a new session for a command and gives it to place. The session runs on the profile named after @ in the
-// argument, otherwise on this session's profile, and takes the rest of the argument as its title. A named profile is looked up first, so
-// an unknown profile name leaves every window unchanged.
+// begin creates a new session window via place, validating any @profile prefix first.
 func (c *chat) begin(command, argument string, place func(next *chat) tea.Cmd) tea.Cmd {
 	on, title := profile.Split(argument)
 	echo := strings.TrimSpace(command + " " + argument)
@@ -258,13 +249,13 @@ func (c *chat) begin(command, argument string, place func(next *chat) tea.Cmd) t
 	if on == "" || on == c.on() {
 		return start()
 	}
-	looking := c.await("Looking for the profile " + on + "...")
+	looking := c.await("Checking profile " + on + "...")
 	return tui.Async(func() func() tea.Cmd {
 		_, err := c.desk.settings.Get(c.kit.Env.Ctx, &configv1.GetRequest{Key: agentconfig.Model, Profile: on})
 		return func() tea.Cmd {
 			looking()
 			if err != nil {
-				c.say(echo, "No new session was started. "+lang.Reason(err))
+				c.say(echo, "Could not start a new session. "+lang.Reason(err))
 				return nil
 			}
 			return start()
@@ -272,8 +263,7 @@ func (c *chat) begin(command, argument string, place func(next *chat) tea.Cmd) t
 	})
 }
 
-// Returns the profile the menu opens on from this window: the session's profile, empty when that profile is already the one in use, or the
-// window's profile while the session state has no profile
+// menuProfile returns the profile to open in settings menus, or "" if using the active profile.
 func (c *chat) menuProfile() string {
 	if state := c.log.state; state.GetProfile() != "" {
 		if state.GetProfileInUse() {
@@ -284,7 +274,7 @@ func (c *chat) menuProfile() string {
 	return c.profile
 }
 
-// Command that opens only the given job in an area. With a word after it, the command goes to the server as a shortcut to the same control
+// jobOf opens a settings sub-view when called with no arguments, otherwise passes through to the server.
 func jobOf(screen, job string) func(c *chat, argument string) (tea.Cmd, bool) {
 	return func(c *chat, argument string) (tea.Cmd, bool) {
 		if argument != "" {
@@ -294,8 +284,7 @@ func jobOf(screen, job string) func(c *chat, argument string) (tea.Cmd, bool) {
 	}
 }
 
-// /resume [@profile] <title|id>: finds the session the words name in that profile, otherwise in this session's profile, and puts its window
-// in place of this one, or goes to the window that already shows it
+// resume resolves a session by title or ID and opens it in this window.
 func (c *chat) resume(argument string) (tea.Cmd, bool) {
 	named, name := profile.Split(argument)
 	if name == "" {
@@ -303,7 +292,7 @@ func (c *chat) resume(argument string) (tea.Cmd, bool) {
 	}
 	echo := "/resume " + strings.TrimSpace(argument)
 	on := cmp.Or(named, c.on())
-	looking := c.await("Looking for the session " + name + "...")
+	looking := c.await("Finding session " + name + "...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.sessions.Resolve(c.kit.Env.Ctx, &sessionsv1.ResolveRequest{Ref: name, Profile: on, Tip: true})
 		return func() tea.Cmd {
@@ -317,15 +306,14 @@ func (c *chat) resume(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// Opens only this session's model in Settings. With words after it, the command goes to the server as the shortcut to the same control
+// model opens the session model picker when called without arguments.
 func (c *chat) model(argument string) (tea.Cmd, bool) {
 	return jobOf(agentScreen, jobModel)(c, argument)
 }
 
-// Opens only this session's reasoning effort in Settings, shows or hides the model's reasoning in this window with hide, show or full,
-// and sends any other word to the server as the shortcut to the effort
+// reasoning toggles reasoning visibility or opens the reasoning effort picker.
 func (c *chat) reasoning(argument string) (tea.Cmd, bool) {
-	// Setting value and choice title for the Reasoning display, in the words the settings use
+	// Map reasoning subcommands to their config values and display labels.
 	thinking, shown := "", ""
 	switch strings.ToLower(strings.TrimSpace(argument)) {
 	case "":
@@ -352,7 +340,7 @@ func (c *chat) reasoning(argument string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// history opens a page with every message the user and the agent wrote in the session, each in full.
+// history opens a modal page displaying the full message history of the session.
 func (c *chat) history(string) (tea.Cmd, bool) {
 	var lines []string
 	turn := 0
@@ -367,7 +355,7 @@ func (c *chat) history(string) (tea.Cmd, bool) {
 			continue
 		}
 		turn++
-		// The messages are stored text, drawn through safe like the transcript draws them
+		// Sanitize stored message text before rendering.
 		body := strings.TrimSpace(safe(e.message.GetText()))
 		switch calls := len(e.message.GetToolCalls()); {
 		case body != "":
@@ -383,9 +371,7 @@ func (c *chat) history(string) (tea.Cmd, bool) {
 		return nil, true
 	}
 	text := strings.Join(lines, "\n")
-	// The messages are rendered off the UI loop for the width and the look, which takes a while for a long session. One rendering runs at a
-	// time with a renderer only this page uses. Until the first lines come the page shows a spinner with a note, then it shows the same lines
-	// on every frame, and keeps showing the earlier lines while lines for another width or look are rendered
+	// Render long histories asynchronously in the background with a loading spinner.
 	type drawnAt struct {
 		width int
 		look  theme.ID
@@ -435,7 +421,7 @@ func (c *chat) history(string) (tea.Cmd, bool) {
 func (c *chat) copy(number string) (tea.Cmd, bool) {
 	back := 1
 	echo := strings.TrimSpace("/copy " + number)
-	// With no number, what the mouse swept is copied, unless a reply ended here since
+	// Without a number, copy the active text selection if no reply arrived since.
 	if swept, at := c.kit.WM.Selected(); number == "" && swept != "" && !at.Before(c.answered) {
 		c.say(echo, "Copied "+strs.Count(utf8.RuneCountInString(swept), "character")+" from selection.")
 		return clip.Copy(swept), true
@@ -450,7 +436,7 @@ func (c *chat) copy(number string) (tea.Cmd, bool) {
 	replies := c.log.replies()
 	switch {
 	case len(replies) == 0:
-		c.say(echo, "There is no reply to copy yet.")
+		c.say(echo, "No reply to copy yet.")
 		return nil, true
 	case back > len(replies):
 		c.say(echo, "This session has only "+strs.Count(len(replies), "reply")+". Pick a number from 1 to "+strconv.Itoa(len(replies))+".")
@@ -463,8 +449,7 @@ func (c *chat) copy(number string) (tea.Cmd, bool) {
 	return clip.Copy(replies[len(replies)-back]), true
 }
 
-// Lists every command with its usage and what it does, icebath's commands in one table and skill commands in another. With words, it lists
-// only the commands with every word typed somewhere in their name, usage, aliases or help, and with the word skills it lists only the skills
+// help renders filtered tables of commands and skills.
 func (c *chat) help(filter string) (tea.Cmd, bool) {
 	only := strings.EqualFold(filter, "skills")
 	words := strings.Fields(strings.ToLower(filter))
@@ -486,9 +471,9 @@ func (c *chat) help(filter string) (tea.Cmd, bool) {
 		if tables[skill].Len() == 0 {
 			continue
 		}
-		head := "| Command | What it does |"
+		head := "| Command | Description |"
 		if skill {
-			head = "| Skill | What it is for |"
+			head = "| Skill | Description |"
 		}
 		if out.Len() > 0 {
 			out.WriteString("\n")
@@ -506,8 +491,7 @@ func (c *chat) help(filter string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// /quit: the window quits through its own Quit rather than tea.Quit, because Quit also takes the pictures out of the terminal and gives right
-// to left ordering back to a terminal that orders that text itself. With --delete, it asks to confirm, deletes the session, then quits
+// quit exits via keys.QuitID to restore terminal state, optionally deleting the session with --delete.
 func (c *chat) quit(argument string) (tea.Cmd, bool) {
 	id := c.id
 	if argument != "--delete" || id == "" {
@@ -517,7 +501,7 @@ func (c *chat) quit(argument string) (tea.Cmd, bool) {
 	return c.confirm("quit --delete", "Permanently delete this session and its messages, then quit icebath.", func() tea.Cmd {
 		deleting := c.await("Deleting the session...")
 		return tui.Async(func() func() tea.Cmd {
-			// The window holds no read of the session, so the first delete leaves the counts to the server
+			// Fetch the current revision and generation fences before deleting.
 			_, err := sessions.Resend(c.kit.Env.Ctx, nil, sessions.Reread(service, id, on),
 				func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse, error) {
 					revision, generation := sessions.Fences(read)
@@ -526,7 +510,7 @@ func (c *chat) quit(argument string) (tea.Cmd, bool) {
 			return func() tea.Cmd {
 				deleting()
 				if err != nil {
-					c.say("/quit --delete", "The session was not deleted, so icebath stays open. "+sessions.Told(lang.Window(), err, windowClearing))
+					c.say("/quit --delete", "Could not delete session, so icebath stays open. "+sessions.Told(lang.Window(), err, windowClearing))
 					return nil
 				}
 				return c.kit.WM.Run(keys.QuitID)

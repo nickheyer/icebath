@@ -22,16 +22,15 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns the shell commands that open icebath on a profile, which are removed with the program and with their profile's data,
-// and the export folders outside the settings folder, which are removed with every profile's data.
+// Leftovers returns profile shell aliases (removed with program or profile data) and export directories (removed with all data).
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	aliases, err := profile.Aliases()
 	if err != nil {
-		log.Warn().Err(err).Msg("The profile shell commands could not be listed for an uninstall")
+		log.Warn().Err(err).Msg("Failed to list profile shell commands for uninstall")
 		dir, _ := profile.AliasDir()
 		out = append(out, uninstall.Leftover{Title: "Profile shell commands", Where: dir, Part: uninstall.Program,
-			Kept: "The shell command folder could not be read."})
+			Kept: "Could not read the shell command directory."})
 	}
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
 		path, err := profile.OurAlias(aliases[name])

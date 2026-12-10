@@ -16,7 +16,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Rows of a history of the test's own
+// Test message constructors.
 func user(text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: text}
 }
@@ -25,7 +25,7 @@ func reply(text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}
 }
 
-// calls returns a reply that calls each tool named, its call ids the names with a c before them
+// calls returns an assistant message invoking the named tools with synthetic call IDs.
 func calls(names ...string) *sessionsv1.Message {
 	m := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}
 	for _, name := range names {
@@ -38,7 +38,7 @@ func result(name, text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "c" + name, ToolCallUid: "u" + name, ToolName: name, Text: text}
 }
 
-// Tools that only read, every other one may change something
+// effect classifies read/search tools as ReadOnly and all others as MayChange.
 func effect(tool string) tools.Effect {
 	if strings.HasPrefix(tool, "read") || strings.HasPrefix(tool, "search") {
 		return tools.ReadOnly
@@ -46,7 +46,7 @@ func effect(tool string) tools.Effect {
 	return tools.MayChange
 }
 
-// paired reports the first tool call with no result after it, or result with no call before it, empty when every one is paired
+// paired verifies that every assistant tool call has a matching tool result and vice versa.
 func paired(history []*sessionsv1.Message) string {
 	open := map[string]bool{}
 	for _, m := range history {
@@ -75,7 +75,7 @@ func paired(history []*sessionsv1.Message) string {
 	return ""
 }
 
-// texts returns each row as its role and its text, for a failure to show
+// texts formats history rows as role:text pairs for debugging test failures.
 func texts(history []*sessionsv1.Message) []string {
 	var out []string
 	for _, m := range history {
@@ -84,10 +84,7 @@ func texts(history []*sessionsv1.Message) []string {
 	return out
 }
 
-// The history a model is replayed holds no interrupted run it would repeat: a stopped block of reads goes whole, a stopped block that may
-// have changed something stays with its stopped results told as of unknown effect, a reply left calling tools is answered per call or
-// dropped, a stray stopped result goes, and a successful result that only quotes the marker stays. Every call keeps its result and every
-// result its call, the history given is never changed, and an unchanged history comes back itself
+// Canonical strips interrupted read-only blocks, recovers interrupted/dangling side-effecting calls, drops stray stopped results, preserves marker quotes, and returns clean histories unchanged.
 func TestTheReplayedHistoryHoldsNoInterruptedRun(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(10_000, 0)
@@ -110,11 +107,11 @@ func TestTheReplayedHistoryHoldsNoInterruptedRun(t *testing.T) {
 	}
 	got := contexts.Canonical(history, effect, now)
 	if broken := paired(got); broken != "" {
-		t.Errorf("the replay is not a history a provider takes: %s\n%v", broken, texts(got))
+		t.Errorf("replay has unpaired tool call: %s\n%v", broken, texts(got))
 	}
 	for i := range history {
 		if !proto.Equal(history[i], frozen[i]) {
-			t.Fatalf("the history given was changed at %d", i)
+			t.Fatalf("input history mutated at index %d", i)
 		}
 	}
 	roles := func(ms []*sessionsv1.Message) []sessionsv1.Role {
@@ -129,46 +126,45 @@ func TestTheReplayedHistoryHoldsNoInterruptedRun(t *testing.T) {
 		sessionsv1.Role_ROLE_TOOL, sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT, sessionsv1.Role_ROLE_TOOL,
 		sessionsv1.Role_ROLE_TOOL}
 	if !slices.Equal(roles(got), want) {
-		t.Fatalf("the replay is %v", texts(got))
+		t.Fatalf("replay roles mismatch: %v", texts(got))
 	}
 	stopped, kept := got[3], got[4]
 	if stopped.GetEffectDisposition() != "unknown" || !stopped.GetFailed() || !strings.Contains(stopped.GetText(), "UNKNOWN") ||
 		stopped.GetToolCallId() != "cterminal" {
-		t.Errorf("a stopped call that may have changed something reads %+v", stopped)
+		t.Errorf("interrupted mutating call = %+v", stopped)
 	}
 	if kept != history[6] {
-		t.Error("a result of the stopped block that finished was rewritten")
+		t.Error("completed result in interrupted block was unexpectedly rewritten")
 	}
 	if got[7] != history[9] || got[8] != history[10] {
-		t.Error("results that only quote the marker were rewritten")
+		t.Error("results quoting interrupt marker were unexpectedly rewritten")
 	}
 	read, write := got[11], got[12]
 	if read.GetToolCallId() != "cread_file" || read.GetToolCallUid() != "uread_file" || read.GetEffectDisposition() != "none" ||
 		!strings.Contains(read.GetText(), "no effect") || strings.Contains(strings.ToLower(read.GetText()), "unknown") {
-		t.Errorf("a dangling read reads %+v", read)
+		t.Errorf("dangling read = %+v", read)
 	}
 	if write.GetToolCallId() != "cwrite_file" || write.GetEffectDisposition() != "unknown" || !strings.Contains(write.GetText(), "UNKNOWN") {
-		t.Errorf("a dangling write reads %+v", write)
+		t.Errorf("dangling write = %+v", write)
 	}
 	reads := []*sessionsv1.Message{user("a"), reply("b"), user("c"), calls("read_file", "search_files")}
 	if got := contexts.Canonical(reads, effect, now); len(got) != 3 || paired(got) != "" {
-		t.Errorf("a dangling tail of reads replays as %v", texts(got))
+		t.Errorf("dangling read-only tail replayed as %v", texts(got))
 	}
 	if got := contexts.Canonical(reads, nil, now); len(got) != 6 || got[4].GetEffectDisposition() != "unknown" {
-		t.Errorf("with no tool known as a read, a dangling tail replays as %v", texts(got))
+		t.Errorf("dangling tail with nil effect classifier replayed as %v", texts(got))
 	}
 	clean := []*sessionsv1.Message{user("hi"), calls("read_file"), result("read_file", "text"), reply("hello")}
 	if got := contexts.Canonical(clean, effect, now); &got[0] != &clean[0] || len(got) != len(clean) {
-		t.Error("an unchanged history was copied")
+		t.Error("clean history was unexpectedly copied")
 	}
 	if !contexts.Interrupted(`{"output": "[Command interrupted]", "exit_code": 130}`) || contexts.Interrupted(`{"output": "[Command interrupted]"}`) ||
 		contexts.Interrupted("[Command interrupted]\nmore output") || contexts.Interrupted("[Command interruptedly]") {
-		t.Error("the shape of a stopped run is misread")
+		t.Error("Interrupted misclassified marker input")
 	}
 }
 
-// A high-risk confirmation the user typed expires a minute after it was given, as of the turn's clock: its text and every copy of it are
-// replaced in place, so the roles still alternate, and a stamp that can't vouch for its age expires too, while a message with no stamp stays
+// High-risk confirmations expire after ConfirmationExpiry (or when timestamps are invalid or future-dated); unstamped messages remain untouched.
 func TestAHighRiskConfirmationExpiresOnReplay(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(10_000, 0)
@@ -181,33 +177,32 @@ func TestAHighRiskConfirmationExpiresOnReplay(t *testing.T) {
 		at      *timestamppb.Timestamp
 		expires bool
 	}{
-		{"given 59 seconds ago", timestamppb.New(now.Add(-59 * time.Second)), false},
-		{"given 61 seconds ago", timestamppb.New(now.Add(-61 * time.Second)), true},
-		{"stamped after now", timestamppb.New(now.Add(time.Hour)), true},
-		{"stamped with no valid time", &timestamppb.Timestamp{Seconds: -1, Nanos: -5}, true},
-		{"with no stamp", nil, false},
+		{"59 seconds ago", timestamppb.New(now.Add(-59 * time.Second)), false},
+		{"61 seconds ago", timestamppb.New(now.Add(-61 * time.Second)), true},
+		{"future timestamp", timestamppb.New(now.Add(time.Hour)), true},
+		{"invalid timestamp", &timestamppb.Timestamp{Seconds: -1, Nanos: -5}, true},
+		{"no timestamp", nil, false},
 	}
 	for _, c := range cases {
 		history := []*sessionsv1.Message{confirm(c.at), reply("ok"), user("are you there?")}
 		got := contexts.Canonical(history, effect, now)
 		m := got[0]
 		if expired := strings.Contains(m.GetText(), "EXPIRED"); expired != c.expires {
-			t.Errorf("a confirmation %s expired %v", c.name, expired)
+			t.Errorf("%s: expired=%v, want %v", c.name, expired, c.expires)
 			continue
 		}
 		if c.expires && (m.GetSent() != "" || m.GetShown() != "" || len(m.GetCarriers()) > 0 || len(m.GetAttachments()) > 0 ||
 			m.GetRole() != sessionsv1.Role_ROLE_USER || len(got) != 3 || history[0].GetSent() != "confirm reboot") {
-			t.Errorf("a confirmation %s still carries itself: %+v", c.name, m)
+			t.Errorf("%s: expired confirmation still retained original fields: %+v", c.name, m)
 		}
 	}
 	plain := []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "please reboot when ready", Time: timestamppb.New(now.Add(-time.Hour))}}
 	if got := contexts.Canonical(plain, effect, now); got[0] != plain[0] {
-		t.Error("a message with no confirmation was rewritten")
+		t.Error("non-confirmation message was unexpectedly rewritten")
 	}
 }
 
-// Every user message and reply but the last that carries nothing a provider counts is sent as a label, never left empty, and a tool
-// result is left as it is; a history whose interrupted end is a tool result is closed by a reply before the next user message
+// Heal populates empty non-trailing user/assistant messages with NoOutput, and Close appends an assistant reply to trailing tool results.
 func TestAHealedHistoryIsOneAProviderTakes(t *testing.T) {
 	t.Parallel()
 	empty := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "  "}
@@ -223,14 +218,14 @@ func TestAHealedHistoryIsOneAProviderTakes(t *testing.T) {
 	}
 	for i := 2; i < len(messages); i++ {
 		if got[i] != messages[i] {
-			t.Errorf("message %d that carries something, a tool result or the last was changed", i)
+			t.Errorf("message %d was unexpectedly modified", i)
 		}
 	}
 	if messages[0].GetText() != "" || messages[1].GetText() != "  " {
-		t.Error("the messages given were changed")
+		t.Error("input slice was mutated")
 	}
 	if again, n := contexts.Heal(got); n != 0 || &again[0] != &got[0] {
-		t.Error("a healed history healed again")
+		t.Error("already-healed history was modified on second Heal")
 	}
 	tail := []*sessionsv1.Message{user("go"), calls("terminal"), result("terminal", "done")}
 	for _, c := range []struct {
@@ -240,22 +235,21 @@ func TestAHealedHistoryIsOneAProviderTakes(t *testing.T) {
 	}{{"", false, true}, {contexts.NoOutput, true, true}, {"  Stopped here.  ", true, false}} {
 		closing := contexts.Close(tail, c.text, c.stopped)
 		if closing == nil || closing.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || !contexts.Payload(closing) {
-			t.Fatalf("a tail of a tool result closed with %+v", closing)
+			t.Fatalf("Close returned invalid message %+v", closing)
 		}
 		if hidden := closing.GetDisplay() == "hidden"; hidden != c.hidden || !c.hidden && closing.GetText() != "Stopped here." {
-			t.Errorf("closed %q as %+v", c.text, closing)
+			t.Errorf("Close(%q) = %+v", c.text, closing)
 		}
 		if interrupted := closing.GetFinishReason() == "interrupted"; interrupted != c.stopped {
-			t.Errorf("closed %q stopped %v as %q", c.text, c.stopped, closing.GetFinishReason())
+			t.Errorf("Close(%q, stopped=%v) FinishReason = %q", c.text, c.stopped, closing.GetFinishReason())
 		}
 	}
 	if contexts.Close([]*sessionsv1.Message{user("a"), reply("b")}, "x", true) != nil || contexts.Close(nil, "x", true) != nil {
-		t.Error("a history that ends on no tool result was closed")
+		t.Error("Close unexpectedly generated reply when tail is not a tool result")
 	}
 }
 
-// Pictures taken out for a server that refuses them leave every call paired: a tool result or a reply that calls tools left with no
-// text reads a note, any other message left with nothing is dropped
+// WithoutImages strips images while keeping tool calls paired and leaving clean slices uncopied; Unmarked replaces tool-call markup.
 func TestPicturesTakenOutLeaveEveryCallPaired(t *testing.T) {
 	t.Parallel()
 	png := []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1, 2}}}
@@ -269,37 +263,37 @@ func TestPicturesTakenOutLeaveEveryCallPaired(t *testing.T) {
 	messages := []*sessionsv1.Message{captioned, alone, shot, pictured, reply("seen")}
 	got := contexts.WithoutImages(messages)
 	if len(got) != 4 || paired(got) != "" || got[4-1] != messages[4] {
-		t.Fatalf("taken out as %v", texts(got))
+		t.Fatalf("WithoutImages = %v", texts(got))
 	}
 	for _, m := range got {
 		if len(m.GetMedia()) > 0 {
-			t.Errorf("a picture stayed on %v", texts([]*sessionsv1.Message{m}))
+			t.Errorf("image remained on %v", texts([]*sessionsv1.Message{m}))
 		}
 	}
 	if contexts.Text(got[0]) != "look" || contexts.Text(got[1]) == "" || contexts.Text(got[2]) == "" {
-		t.Errorf("the text left is %v", texts(got))
+		t.Errorf("unexpected stripped text: %v", texts(got))
 	}
 	if len(messages[0].GetMedia()) == 0 {
-		t.Error("the messages given were changed")
+		t.Error("input slice was mutated")
 	}
 	plain := []*sessionsv1.Message{user("a"), reply("b")}
 	if got := contexts.WithoutImages(plain); &got[0] != &plain[0] {
-		t.Error("messages with no picture were copied")
+		t.Error("imageless messages were unexpectedly copied")
 	}
 	if got := contexts.Unmarked("Working <toolcall>{\"name\": \"x\"}</ToolCall> done"); got != "Working [processing...] done" {
-		t.Errorf("a closed block of call markup reads %q", got)
+		t.Errorf("closed markup = %q", got)
 	}
 	if got := contexts.Unmarked("Answer.\n  <toolcall>{\"name\": \"x\""); got != "Answer.\n  [processing...]" {
-		t.Errorf("a block left open reads %q", got)
+		t.Errorf("unclosed markup = %q", got)
 	}
 	for _, text := range []string{"no markup here", "write <toolcall> mid-line and never close it"} {
 		if got := contexts.Unmarked(text); got != text {
-			t.Errorf("%q became %q", text, got)
+			t.Errorf("Unmarked(%q) = %q", text, got)
 		}
 	}
 }
 
-// png returns the header of a PNG of the size given
+// pngOf constructs a synthetic PNG header with the specified dimensions.
 func pngOf(width, height int) []byte {
 	raw := append([]byte("\x89PNG\r\n\x1a\n"), 0, 0, 0, 13)
 	raw = append(raw, "IHDR"...)
@@ -307,8 +301,7 @@ func pngOf(width, height int) []byte {
 	return binary.BigEndian.AppendUint32(raw, uint32(height))
 }
 
-// The size of a picture is read from its header alone: a PNG's, a JPEG's first frame walked to segment by segment, never past the start
-// of its scan, and nothing for any other bytes
+// ImageSize extracts dimensions from PNG and JPEG headers (stopping before SOS) and SmallImage checks ManyImageSide.
 func TestAPicturesSizeIsReadFromItsHeader(t *testing.T) {
 	t.Parallel()
 	jpeg := func(segments ...[]byte) []byte {
@@ -327,26 +320,24 @@ func TestAPicturesSizeIsReadFromItsHeader(t *testing.T) {
 		width, height int
 		ok            bool
 	}{
-		{"a PNG", pngOf(3000, 1200), 3000, 1200, true},
-		{"a JPEG with its frame after another segment", jpeg(app0, frame), 800, 600, true},
-		{"a JPEG whose scan starts before any frame", jpeg(app0, scan, frame), 0, 0, false},
-		{"a JPEG whose segment runs past its end", []byte{0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0}, 0, 0, false},
-		{"a PNG cut short", pngOf(10, 10)[:20], 0, 0, false},
-		{"bytes of no picture", []byte("GIF89a and more bytes"), 0, 0, false},
+		{"valid PNG", pngOf(3000, 1200), 3000, 1200, true},
+		{"JPEG with SOF after APP0", jpeg(app0, frame), 800, 600, true},
+		{"JPEG with SOS before SOF", jpeg(app0, scan, frame), 0, 0, false},
+		{"JPEG with truncated segment", []byte{0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0}, 0, 0, false},
+		{"truncated PNG", pngOf(10, 10)[:20], 0, 0, false},
+		{"unsupported image format", []byte("GIF89a and more bytes"), 0, 0, false},
 	}
 	for _, c := range cases {
 		if w, h, ok := contexts.ImageSize(c.raw); w != c.width || h != c.height || ok != c.ok {
-			t.Errorf("%s: read %dx%d %v", c.name, w, h, ok)
+			t.Errorf("%s: ImageSize = %dx%d %v, want %dx%d %v", c.name, w, h, ok, c.width, c.height, c.ok)
 		}
 	}
 	if !contexts.SmallImage(pngOf(2000, 1999)) || contexts.SmallImage(pngOf(2001, 10)) || contexts.SmallImage([]byte("no header")) {
-		t.Error("a small picture is misread")
+		t.Error("SmallImage misclassified dimensions")
 	}
 }
 
-// Old tool pictures are retired in whole batches once a request would cross a limit of the provider: the many-picture limit, raised when
-// every picture is small, the byte budget, and the pictures the user attached, which are never retired and leave the newest results at
-// the floor. Once retired, a result stays retired for the session, so the cached prompt is never rewritten back
+// RetireCount retires oldest tool images in batches when block or byte limits are exceeded, and Retired.Latch keeps retired items latched per session.
 func TestOldToolPicturesAreRetiredInWholeBatches(t *testing.T) {
 	t.Parallel()
 	ones := func(n int) []int {
@@ -372,39 +363,38 @@ func TestOldToolPicturesAreRetiredInWholeBatches(t *testing.T) {
 		small         bool
 		want          int
 	}{
-		{"under the limit", ones(20), 0, nil, 0, false, 0},
-		{"just over the many-picture limit", ones(21), 0, nil, 0, false, contexts.RetireBatch},
-		{"well over it", ones(30), 0, nil, 0, false, 2 * contexts.RetireBatch},
-		{"small pictures under the hard limit", ones(30), 0, nil, 0, true, 0},
-		{"small pictures over the hard limit", ones(101), 0, nil, 0, true, contexts.RetireBatch},
-		{"over the byte budget", ones(6), 0, sized(6, 5_000_000), 0, true, 2},
-		{"attached pictures alone over the limit", ones(12), 25, nil, 0, false, contexts.RetireBatch},
-		{"attached pictures that leave no batch to retire", ones(5), 25, nil, 0, false, 0},
+		{"under limit", ones(20), 0, nil, 0, false, 0},
+		{"just over many-image limit", ones(21), 0, nil, 0, false, contexts.RetireBatch},
+		{"well over many-image limit", ones(30), 0, nil, 0, false, 2 * contexts.RetireBatch},
+		{"small images under hard limit", ones(30), 0, nil, 0, true, 0},
+		{"small images over hard limit", ones(101), 0, nil, 0, true, contexts.RetireBatch},
+		{"over byte budget", ones(6), 0, sized(6, 5_000_000), 0, true, 2},
+		{"user attachments exceed limit", ones(12), 25, nil, 0, false, contexts.RetireBatch},
+		{"user attachments with no retireable batch", ones(5), 25, nil, 0, false, 0},
 	}
 	for _, c := range cases {
 		if got := contexts.RetireCount(c.blocks, c.reserved, c.sizes, c.reservedBytes, c.small); got != c.want {
-			t.Errorf("%s: retire %d, want %d", c.name, got, c.want)
+			t.Errorf("%s: RetireCount = %d, want %d", c.name, got, c.want)
 		}
 	}
 	var retired contexts.Retired
 	ids := []string{"n0", "n1", "n2", "n3", "n4"}
 	if got := retired.Latch("s1", 2, ids); got != 2 {
-		t.Fatalf("latched %d", got)
+		t.Fatalf("latched %d, want 2", got)
 	}
 	if got := retired.Latch("s1", 0, append([]string{"new"}, ids...)); got != 2 {
-		t.Errorf("a result retired before came back: retire %d", got)
+		t.Errorf("previously retired result was un-latched: got %d, want 2", got)
 	}
 	if got := retired.Latch("s2", 0, ids); got != 0 {
-		t.Errorf("another session started with %d retired", got)
+		t.Errorf("new session s2 started with %d retired, want 0", got)
 	}
 	var none *contexts.Retired
 	if got := none.Latch("s1", 3, ids); got != 3 {
-		t.Errorf("no memory widened the retire to %d", got)
+		t.Errorf("nil Retired modified retire count to %d, want 3", got)
 	}
 }
 
-// A request that carries too many tool pictures sends its oldest results with a note in place of their pictures, every call still paired,
-// the pictures the user attached kept, and the messages given unchanged; a later request of the session keeps them retired
+// EvictToolImages replaces oldest tool-result images with notes while preserving user attachments, call pairing, input slices, and session latches.
 func TestEvictedToolPicturesLeaveTheHistoryWhole(t *testing.T) {
 	t.Parallel()
 	big := []*sessionsv1.Media{{MimeType: "image/png", Data: pngOf(3000, 3000)}}
@@ -420,41 +410,41 @@ func TestEvictedToolPicturesLeaveTheHistoryWhole(t *testing.T) {
 	var retired contexts.Retired
 	got := contexts.EvictToolImages(messages, &retired, "s1")
 	if broken := paired(got); broken != "" || len(got) != len(messages) {
-		t.Fatalf("the evicted history is broken: %s", broken)
+		t.Fatalf("evicted history invalid: %s", broken)
 	}
 	gone := 0
 	for i, m := range got {
 		if m.GetRole() != sessionsv1.Role_ROLE_TOOL {
 			if m != messages[i] {
-				t.Errorf("message %d that is no tool result was changed", i)
+				t.Errorf("non-tool message %d was unexpectedly modified", i)
 			}
 			continue
 		}
 		if len(m.GetMedia()) == 0 {
 			gone++
 			if read := contexts.Text(m); !strings.HasPrefix(read, "screen shot") || !strings.Contains(read, "[screenshot removed to save context]") {
-				t.Errorf("a retired result reads %q", read)
+				t.Errorf("evicted tool result = %q", read)
 			}
 		}
 	}
 	if gone != contexts.RetireBatch || len(got[2].GetMedia()) != 0 || len(got[len(got)-1].GetMedia()) == 0 {
-		t.Errorf("retired %d results, the oldest retired %v", gone, len(got[2].GetMedia()) == 0)
+		t.Errorf("retired %d results (oldest cleared=%v)", gone, len(got[2].GetMedia()) == 0)
 	}
 	if len(messages[2].GetMedia()) == 0 {
-		t.Error("the messages given were changed")
+		t.Error("input slice was mutated")
 	}
-	// Without the attached picture and the two newest results the request fits, and the results retired before stay retired
+	// Once retired, results remain evicted even after attached images are removed on later turns.
 	shorter := slices.Clone(messages[1 : len(messages)-4])
 	if fresh := contexts.EvictToolImages(shorter, nil, "s1"); len(fresh[1].GetMedia()) == 0 {
-		t.Fatal("a request that fits retired pictures")
+		t.Fatal("EvictToolImages evicted images when request already fit")
 	}
 	again := contexts.EvictToolImages(shorter, &retired, "s1")
 	if len(again[1].GetMedia()) != 0 || len(again[len(again)-1].GetMedia()) == 0 {
-		t.Error("a result retired before came back once the request fit again")
+		t.Error("previously retired result reappeared after request shrank")
 	}
 }
 
-// A prune puts the running turn back whole, and is skipped when the index it is given names no user message
+// Pruning.Running restores active-turn messages from original and aborts if TurnStart is invalid or slice lengths mismatch.
 func TestARunningTurnIsNeverPruned(t *testing.T) {
 	t.Parallel()
 	original := []*sessionsv1.Message{user("old"), calls("read_file"), result("read_file", "long output"), user("now"), calls("terminal"),
@@ -465,22 +455,22 @@ func TestARunningTurnIsNeverPruned(t *testing.T) {
 	}
 	kept, restored, ok := contexts.Pruning{TurnStart: 3}.Running(original, pruned)
 	if !ok || restored != 3 || kept[2] != pruned[2] {
-		t.Fatalf("put back %d, %v", restored, ok)
+		t.Fatalf("Running restored %d, ok=%v", restored, ok)
 	}
 	for i := 3; i < len(original); i++ {
 		if kept[i] != original[i] {
-			t.Errorf("message %d of the running turn was pruned", i)
+			t.Errorf("active-turn message %d was pruned", i)
 		}
 	}
 	if all, n, ok := (contexts.Pruning{TurnStart: -1}).Running(original, pruned); !ok || n != 0 || all[5] != pruned[5] {
-		t.Error("a prune with no running turn put messages back")
+		t.Error("Running with TurnStart=-1 unexpectedly restored messages")
 	}
 	for _, start := range []int{2, 6, 99} {
 		if _, _, ok := (contexts.Pruning{TurnStart: start}).Running(original, pruned); ok {
-			t.Errorf("a turn start at %d that names no user message did not skip the prune", start)
+			t.Errorf("Running with invalid TurnStart=%d did not abort", start)
 		}
 	}
 	if _, _, ok := (contexts.Pruning{TurnStart: 3}).Running(original, pruned[:5]); ok {
-		t.Error("a prune that changed the count of messages was not skipped")
+		t.Error("Running with mismatched slice length did not abort")
 	}
 }

@@ -21,23 +21,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often the loops of the profiles this icebath runs are looked at for a wakeup due
+// check is the polling interval for checking active profiles for due wakeups.
 const check = 5 * time.Second
 
-// The loops and heartbeats of the sessions: each wakeup a run of the runner host in the session it belongs to, which goes only while the
-// session has no reply running and no standing goal drives it, the reply judged against the loop's end once it ended
+// Loops manages scheduled loop and heartbeat wakeups across sessions.
 type Loops struct {
 	config *config.Config
 	host   *runner.Runner
 
 	mu sync.Mutex
-	// Wakeups this icebath started whose loop is still to be told what came of them, by profile and session
+	// Sessions ("profile/session") with a wakeup started by this process that is still completing.
 	ending map[string]bool
-	// The files of loops of every profile as read
+	// Cached loops.json state per profile.
 	files shelf
-	// woken takes one signal when this process writes a loops file.
+	// woken signals when this process writes a loops file.
 	woken chan struct{}
-	// watched lists the loops files the last look read, which the runner watches for other icebaths' writes. mu guards it.
+	// watched lists the loops files read during the last tick so the runner can watch for external writes. Guarded by mu.
 	watched []string
 }
 
@@ -45,7 +44,7 @@ func New(cfg *config.Config, host *runner.Runner) *Loops {
 	return &Loops{config: cfg, host: host, ending: map[string]bool{}, woken: make(chan struct{}, 1)}
 }
 
-// Marks the wakeup of the profile's session as started here and its loop still to be told what came of it, or done with that
+// settling marks or clears whether a wakeup for profile/session is currently completing.
 func (l *Loops) settling(profile, session string, on bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -66,15 +65,15 @@ func (l *Loops) Sources() []runner.Source {
 	return []runner.Source{{Name: KindLoop, Title: "Loop"}, {Name: KindHeartbeat, Title: "Heartbeat"}}
 }
 
-// The loops as a service of this icebath
+// Service returns the runner service descriptor for loops.
 func (l *Loops) Service() runner.Service {
-	return runner.Service{Name: "loops", Title: "Loops", About: "Wakes the sessions whose loops and heartbeats are due", Claims: true}
+	return runner.Service{Name: "loops", Title: "Loops", About: "Triggers scheduled loop and heartbeat wakeups for sessions", Claims: true}
 }
 
-// Start looks for wakeups due every few seconds while any profile has a loop or a heartbeat.
-// Otherwise it sleeps until a loops write here, a watched loops file or a profile change wakes it.
+// Start polls for due wakeups while any profile has a loop or heartbeat,
+// sleeping until a local write, watched file change, or profile shift otherwise.
 func (l *Loops) Start(ctx context.Context, _ *runner.Runner) error {
-	// A loop another icebath sets in a profile this one runs changes its loops file, which the runner watches
+	// Watch loops files for edits made by other icebath processes.
 	l.host.Watch(l.loopFiles)
 	for ctx.Err() == nil {
 		shifted := l.host.Shifted()
@@ -97,8 +96,8 @@ func (l *Loops) Start(ctx context.Context, _ *runner.Runner) error {
 	return nil
 }
 
-// Takes the wakeups due of each profile whose schedules this icebath runs, a profile a stop of icebath holds passed over, so a wakeup due
-// meanwhile comes once the stop is lifted. It reports whether any profile has a loop or a heartbeat.
+// tick checks due wakeups for each active profile (skipping paused profiles)
+// and reports whether any profile has loops or heartbeats configured.
 func (l *Loops) tick(ctx context.Context) bool {
 	set := false
 	var files []string
@@ -113,24 +112,22 @@ func (l *Loops) tick(ctx context.Context) bool {
 	return set
 }
 
-// loopFiles returns the loops files that the last look read.
+// loopFiles returns the loops files read during the most recent tick.
 func (l *Loops) loopFiles() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.watched)
 }
 
-// A wakeup taken from the store, to start once the lock of the loops is let go
+// wake describes a due wakeup ready to dispatch after releasing the store lock.
 type wake struct {
 	session, kind, text, shown string
 	writable                   []string
 }
 
-// Takes the wakeups of the profile that are due, each marked running before it starts so it never starts twice, and drops the loops of
-// sessions that are gone or are of another profile. A wakeup marked running whose run is no longer going on anywhere, its icebath ended
-// first, is let go
-//
-// due reports false only for a profile without loops and heartbeats.
+// due dispatches due wakeups for cfg, marks them awaiting before launch to prevent duplicates,
+// clears orphaned awaiting flags, and removes entries for missing or cross-profile sessions.
+// It returns false only when the profile has no loops or heartbeats configured.
 func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 	listed, err := l.storeOf(cfg).Load()
 	if err == nil && len(listed) == 0 {
@@ -153,7 +150,7 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 		for session, set := range sets {
 			found, err := store.Get(ctx, session)
 			if errors.Is(err, sessions.ErrNotFound) || (err == nil && found.GetProfile() != cfg.Profile()) {
-				// A loop never wakes a session of another profile, such as one a copy of the profile's folder brought along
+				// Remove entries for missing sessions or sessions belonging to another profile.
 				delete(sets, session)
 				continue
 			}
@@ -163,10 +160,9 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 			if beat := set.Heartbeat; beat != nil && beat.Awaiting && lost(KindHeartbeat, session) {
 				beat.Awaiting = false
 			}
-			// One wakeup of a session at a time, and none while its own reply runs or a standing goal drives it
+			// Allow at most one wakeup per session at a time, and skip busy or goal-driven sessions.
 			waiting := set.waiting()
-			// A session a compression continued hands its loop and its heartbeat on to the session the conversation goes on in, once no
-			// wakeup of it runs, so they wake the conversation and not a session no turn runs in again
+			// Migrate loops and heartbeats from compressed sessions to the active continuation tip once idle.
 			if err == nil && !waiting && found.GetEndReason() == sessions.EndCompression {
 				if tip, err := store.Tip(ctx, session); err == nil && tip != "" && tip != session {
 					follow(sets, session, tip)
@@ -200,7 +196,7 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 		}
 		return nil
 	}
-	// The look runs first on the kept copy, and the lock comes only when it would change something
+	// Inspect the cached copy first so we only acquire the store lock when state changes.
 	if listed != nil {
 		before, _ := json.Marshal(listed)
 		look(listed)
@@ -211,7 +207,7 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 	}
 	err = l.storeOf(cfg).Change(ctx, look)
 	if err != nil {
-		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Could not read the loops")
+		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Failed to read loops state")
 		return true
 	}
 	for _, w := range wakes {
@@ -220,7 +216,7 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 	return true
 }
 
-// Starts the wakeup as a run in its session, the loop told what came of it once it ended. A wakeup that could not start is taken back
+// fire dispatches a wakeup run and rolls back state if dispatch fails.
 func (l *Loops) fire(ctx context.Context, cfg *config.Config, w wake) {
 	title := "Loop"
 	if w.kind == KindHeartbeat {
@@ -235,7 +231,7 @@ func (l *Loops) fire(ctx context.Context, cfg *config.Config, w wake) {
 	}
 	l.settling(cfg.Profile(), w.session, false)
 	if !errors.Is(err, runner.ErrBusy) {
-		log.Warn().Str("session", w.session).Str("kind", w.kind).Err(err).Msg("A wakeup did not start")
+		log.Warn().Str("session", w.session).Str("kind", w.kind).Err(err).Msg("Failed to start wakeup")
 	}
 	l.change(context.WithoutCancel(ctx), cfg, w.session, func(set *Set) {
 		switch {
@@ -249,7 +245,7 @@ func (l *Loops) fire(ctx context.Context, cfg *config.Config, w wake) {
 	})
 }
 
-// Writable sets the folders the session's loop or heartbeat wakeups change without asking.
+// Writable sets the directories that wakeups for a session's loop or heartbeat can modify without prompting.
 func (l *Loops) Writable(ctx context.Context, cfg *config.Config, session, kind string, folders []string) error {
 	checked, err := filesconfig.JobFolders(folders)
 	if err != nil {
@@ -266,7 +262,7 @@ func (l *Loops) Writable(ctx context.Context, cfg *config.Config, session, kind 
 	return nil
 }
 
-// Changes what the session set under the lock of the loops
+// change updates a session's loop or heartbeat under the store lock.
 func (l *Loops) change(ctx context.Context, cfg *config.Config, session string, change func(set *Set)) {
 	err := l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
 		if set := sets[session]; set != nil {
@@ -275,11 +271,11 @@ func (l *Loops) change(ctx context.Context, cfg *config.Config, session string, 
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("session", session).Err(err).Msg("Could not save a wakeup's result")
+		log.Warn().Str("session", session).Err(err).Msg("Failed to save wakeup result")
 	}
 }
 
-// What came of a wakeup: a heartbeat waits for the session to sit idle again, a loop is judged against its end and waits for its next
+// ended updates heartbeat or loop state after a wakeup run finishes.
 func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
 	ctx := l.host.Context()
 	defer l.settling(cfg.Profile(), w.session, false)
@@ -291,8 +287,7 @@ func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
 		})
 		return
 	}
-	// A wakeup that icebath stopping, or a stop of icebath, cut off says nothing of its loop: the loop is let go as one whose icebath ended
-	// is, and wakes again once icebath runs, or the stop is lifted
+	// Shutdown or pause halts do not count against the loop; clear Awaiting so it can resume later.
 	if run.State == runner.Stopped && (run.Reply.Halt == runner.HaltShutdown || run.Reply.Halt == runner.HaltPaused) {
 		l.change(ctx, cfg, w.session, func(set *Set) {
 			if set.Loop != nil && set.Loop.Awaiting {
@@ -310,51 +305,50 @@ func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
 		judged = err == nil
 		verdict = found
 		if err != nil && !errors.Is(err, runner.ErrNoJudge) {
-			log.Warn().Str("session", w.session).Err(err).Msg("The end of a loop could not be judged")
+			log.Warn().Str("session", w.session).Err(err).Msg("Failed to evaluate loop end condition")
 		}
 	}
-	var told string
+	var notice string
 	l.change(ctx, cfg, w.session, func(set *Set) {
 		if set.Loop == nil || !set.Loop.Awaiting {
 			return
 		}
-		told = l.complete(cfg, set.Loop, run, reply, judged, verdict)
+		notice = l.complete(cfg, set.Loop, run, reply, judged, verdict)
 	})
-	if told != "" {
-		if err := l.host.Note(ctx, w.session, told); err != nil {
-			log.Warn().Str("session", w.session).Err(err).Msg("Could not tell the session its loop ended")
+	if notice != "" {
+		if err := l.host.Note(ctx, w.session, notice); err != nil {
+			log.Warn().Str("session", w.session).Err(err).Msg("Failed to notify session of loop completion")
 		}
 	}
 }
 
-// Takes the reply of the loop's wakeup: ends or pauses the loop when the reply, the judge or the number of runs says so, otherwise sets the
-// wait before the next. What the session is told of an end or a pause, empty when the loop goes on
+// complete updates loop state after a wakeup finishes and returns a notification message if it paused or ended, or "".
 func (l *Loops) complete(cfg *config.Config, loop *Loop, run *runner.Run, reply string, judged bool, verdict runner.Verdict) string {
 	loop.Awaiting = false
 	runs := strs.Count(loop.Fired, "run")
-	stop := func(status, reason, told string) string {
+	stop := func(status, reason, notice string) string {
 		loop.Status, loop.Reason = status, reason
-		return told
+		return notice
 	}
 	switch {
 	case run.State == runner.Stopped:
-		return stop(paused, "Its wakeup was stopped.", "The loop paused because its wakeup was stopped. /loop resume continues it, /loop stop ends it.")
+		return stop(paused, "Wakeup was stopped.", "Loop paused because the wakeup was stopped. Use /loop resume to continue or /loop stop to end it.")
 	case run.State == runner.Failed:
 		why := strs.Full(run.Reply.Failure)
-		return stop(paused, "Its wakeup failed. "+why, "The loop paused because its wakeup failed. "+why+" /loop resume continues it, /loop stop ends it.")
+		return stop(paused, "Wakeup failed: "+why, "Loop paused because the wakeup failed: "+why+" Use /loop resume to continue or /loop stop to end it.")
 	case completed(reply):
-		return stop(done, "The agent said the task is done.", "The loop ended after "+runs+" because the task is done.")
+		return stop(done, "The agent marked the task complete.", "Loop ended after "+runs+" because the task is complete.")
 	case judged && verdict.Done:
-		return stop(done, "Its end condition was met. "+strs.Full(verdict.Reason), "The loop ended after "+runs+" because its end condition was met. "+strs.Full(verdict.Reason))
+		return stop(done, "End condition met. "+strs.Full(verdict.Reason), "Loop ended after "+runs+" because the end condition was met. "+strs.Full(verdict.Reason))
 	case judged && verdict.Blocked:
-		why := "Its end condition can't be met right now. " + strs.Full(verdict.Reason)
-		return stop(paused, why, "The loop paused. "+why+" /loop resume continues it, /loop stop ends it.")
+		why := "End condition is currently blocked. " + strs.Full(verdict.Reason)
+		return stop(paused, why, "Loop paused. "+why+" Use /loop resume to continue or /loop stop to end it.")
 	case loop.Times > 0 && loop.Fired >= loop.Times:
-		asked := strs.Count(loop.Times, "run") + " asked for."
-		return stop(done, "It ran the "+asked, "The loop ended after the "+asked)
+		asked := strs.Count(loop.Times, "run") + "."
+		return stop(done, "Completed requested "+asked, "Loop ended after completing "+asked)
 	case loop.MaxTicks > 0 && loop.Fired >= loop.MaxTicks:
-		why := fmt.Sprintf("It reached the %d wakeup limit for loops.", loop.MaxTicks)
-		return stop(paused, why, "The loop paused. "+why+" /loop resume continues it, /loop stop ends it.")
+		why := fmt.Sprintf("Reached the %d wakeup limit.", loop.MaxTicks)
+		return stop(paused, why, "Loop paused. "+why+" Use /loop resume to continue or /loop stop to end it.")
 	}
 	if loop.Mode == modePaced {
 		floor, ceiling := cfg.GetDuration(loopsconfig.Floor), cfg.GetDuration(loopsconfig.Ceiling)

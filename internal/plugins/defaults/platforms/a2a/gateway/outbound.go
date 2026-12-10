@@ -26,37 +26,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Who a message the profile's agent sends another agent is by
+// byUser is the A2A message role used for outbound requests sent to peers.
 const byUser = "ROLE_USER"
 
-// The standing of a task that needs more of whoever asked, as the tools tell of it
+// InputRequired is the A2A task state indicating the peer needs more input.
 const InputRequired = inputRequired
 
-// How long finding out what another agent is may take at most, and the most one answer of another agent may weigh
+// cardLimit bounds agent card discovery requests; answerLimit caps response body size.
 const (
 	cardLimit   = 30 * time.Second
 	answerLimit = 32 << 20
 )
 
-// What a profile keeps of its dealings with other agents: what was said in each talk, and who asked what
+// records persists A2A conversation logs and audit entries under the profile directory.
 type records struct {
 	cfg    *config.Config
 	folder string
 }
 
-// The records of the profile of the settings, in the folder it keeps the files of A2A in
+// recordsOf returns the records store for cfg's active profile.
 func recordsOf(cfg *config.Config) records {
 	return records{cfg: cfg, folder: gateway.Folder(cfg, a2aconfig.Name)}
 }
 
-// Writes a line of the agent's dealings with other agents: who asked what, and what was answered
+// audit appends an inbound or outbound A2A transaction summary to audit.jsonl.
 func (r records) audit(direction, peer, task, summary string) {
 	line, _ := json.Marshal(object{"ts": float64(time.Now().UnixNano()) / 1e9, "direction": direction, "peer": peer, "task_id": task,
 		"summary": strs.Clip(summary, 500)})
 	r.append(filepath.Join(r.folder, "audit.jsonl"), line)
 }
 
-// The file the messages of a talk are kept in
+// path returns the sanitized JSONL file path for a conversation context ID.
 func (r records) path(talk string) string {
 	return filepath.Join(r.folder, "conversations", strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
@@ -66,7 +66,7 @@ func (r records) path(talk string) string {
 	}, talk)+".jsonl")
 }
 
-// Keeps a message of a talk with another agent, so what was said there can be read later
+// keep appends a conversation message to its JSONL transcript.
 func (r records) keep(talk, role, said, task string) {
 	if said == "" {
 		return
@@ -75,7 +75,7 @@ func (r records) keep(talk, role, said, task string) {
 	r.append(r.path(talk), line)
 }
 
-// Adds a line to the file, made with its folder when missing
+// append creates parent directories if needed and appends line to path.
 func (r records) append(path string, line []byte) {
 	err := os.MkdirAll(filepath.Dir(path), 0o700)
 	var file *os.File
@@ -89,12 +89,11 @@ func (r records) append(path string, line []byte) {
 		}
 	}
 	if err != nil {
-		log.Debug().Str("profile", r.cfg.Profile()).Err(err).Msg("A line of the A2A records could not be written")
+		log.Debug().Str("profile", r.cfg.Profile()).Err(err).Msg("Failed to write A2A conversation record")
 	}
 }
 
-// What the agent said as another agent may read it: the values held for the profile, every secret, a bearer credential standing alone,
-// phone numbers and email addresses masked. Masking that fails sends the marker saying so, never the text
+// redacted scrubs secrets, bearer tokens, phone numbers, and email addresses from text before sending to remote peers.
 func (r records) redacted(said string) string {
 	if said == "" {
 		return said
@@ -102,7 +101,7 @@ func (r records) redacted(said string) string {
 	return emailAddress.ReplaceAllLiteralString(redact.Egress(r.cfg.Profile(), said, false, false), "[redacted-email]")
 }
 
-// The talks whose messages are kept, by their ids
+// conversations returns sorted context IDs of persisted A2A conversations.
 func (r records) conversations() []string {
 	entries, err := os.ReadDir(filepath.Join(r.folder, "conversations"))
 	if err != nil {
@@ -118,12 +117,12 @@ func (r records) conversations() []string {
 	return out
 }
 
-// One message of a talk that was kept: who said it, the side that asked as user and the side that answered as agent, and what was said
+// Line represents a single persisted A2A conversation message.
 type Line struct {
 	Role, Text string
 }
 
-// The last messages of a talk that was kept, so many at most
+// conversation returns up to limit recent messages for talk.
 func (r records) conversation(talk string, limit int) []Line {
 	raw, err := os.ReadFile(r.path(talk))
 	if err != nil || !utf8.Valid(raw) {
@@ -148,25 +147,24 @@ func (r records) conversation(talk string, limit int) []Line {
 	return out
 }
 
-// The talks with other agents the profile keeps, by their ids
+// Conversations returns sorted context IDs of persisted A2A conversations for cfg.
 func Conversations(cfg *config.Config) []string { return recordsOf(cfg).conversations() }
 
-// The last messages of one talk the profile keeps, so many at most
+// Conversation returns up to limit recent messages for talk in cfg.
 func Conversation(cfg *config.Config, talk string, limit int) []Line {
 	return recordsOf(cfg).conversation(talk, limit)
 }
 
-// Another agent the profile's agent may ask: the name the profile knows it by, or its address for one it names nowhere
+// Peer describes a configured or ad-hoc remote A2A peer agent.
 type Peer struct {
 	Name, URL, Token, Tenant string
-	// URL as the settings write it, every ${NAME} kept: what a person or the agent is told of the peer, never the value of a variable it
-	// names. Empty for the URL itself
+	// Written holds the unexpanded URL from config so user-facing messages never leak env var values.
 	Written      string
 	Timeout      time.Duration
 	Capabilities []string
 }
 
-// The other agents the profile names, in the order of their names
+// Peers returns all configured A2A peers sorted by name.
 func Peers(cfg *config.Config) []Peer {
 	named, _ := cfg.Get(a2aconfig.Agents).(map[string]any)
 	written, _ := cfg.Written(a2aconfig.Agents).(map[string]any)
@@ -206,8 +204,7 @@ func Peers(cfg *config.Config) []Peer {
 	return out
 }
 
-// The agent a name or an address stands for: one the profile names, or the one at an address of the web. false for a name the profile
-// does not know, or one it gives no address
+// PeerOf resolves agent as an HTTP(S) URL or a configured peer name.
 func PeerOf(cfg *config.Config, agent string) (Peer, bool) {
 	if strings.HasPrefix(agent, "http://") || strings.HasPrefix(agent, "https://") {
 		return Peer{Name: agent, URL: agent, Timeout: a2aconfig.DefaultAgentTimeout}, true
@@ -220,7 +217,7 @@ func PeerOf(cfg *config.Config, agent string) (Peer, bool) {
 	return Peer{}, false
 }
 
-// Another agent answered a request with a failure of the web
+// Status represents an HTTP error response from a remote A2A peer.
 type Status struct {
 	Code   int
 	Reason string
@@ -228,14 +225,14 @@ type Status struct {
 
 func (e *Status) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Code, e.Reason) }
 
-// Another agent answered a task with an error of its own
+// Refused represents a JSON-RPC error returned by a remote A2A peer.
 type Refused struct {
 	Said string
 }
 
 func (e *Refused) Error() string { return e.Said }
 
-// URL of the peer as a person or the agent is told it, as the settings write it
+// Shown returns the displayable peer URL, preserving unexpanded config references.
 func (p Peer) Shown() string {
 	if p.Written != "" {
 		return p.Written
@@ -243,8 +240,7 @@ func (p Peer) Shown() string {
 	return p.URL
 }
 
-// The address asked as a person or the agent is told it: the part of it that is the peer's URL said as the settings write it, so no
-// message shows the value of a variable the URL names
+// said rewrites address using Written when Written contains an unexpanded reference.
 func (p Peer) said(address string) string {
 	base, written := strings.TrimRight(p.URL, "/"), strings.TrimRight(p.Written, "/")
 	if written == "" || written == base {
@@ -256,7 +252,7 @@ func (p Peer) said(address string) string {
 	return written
 }
 
-// Asks an address for JSON and reads what it answers
+// fetch performs a JSON HTTP request against address and returns the decoded response.
 func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address string, limit time.Duration, body any) (any, error) {
 	var sent io.Reader
 	if body != nil {
@@ -268,7 +264,7 @@ func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address str
 	}
 	parsed, err := url.Parse(address)
 	if err == nil && (parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "") {
-		err = errors.New("it is not a web address")
+		err = errors.New("URL must use http or https with a host")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("invalid peer URL %q: %w", p.said(address), httpx.Unaddressed(err))
@@ -288,7 +284,7 @@ func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address str
 	}
 	response, err := httpx.Client(gateway.Env(cfg), limit).Do(request)
 	if err != nil {
-		// A URL written with a reference is said as it is written, what went wrong without the URL it came to
+		// Preserve unexpanded config references in network error messages.
 		if shown := p.said(address); shown != address {
 			return nil, fmt.Errorf("%s %q: %w", method, shown, httpx.Unaddressed(err))
 		}
@@ -312,7 +308,7 @@ func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address str
 	return answer, nil
 }
 
-// What another agent says of itself: its card, read where the protocol keeps it now, or where it kept it before
+// Card fetches the remote peer's A2A Agent Card, falling back to the legacy .well-known/agent.json path.
 func (p Peer) Card(ctx context.Context, cfg *config.Config, limit time.Duration) (map[string]any, error) {
 	base := strings.TrimRight(p.URL, "/")
 	found, err := p.fetch(ctx, cfg, http.MethodGet, base+"/.well-known/agent-card.json", limit, nil)
@@ -324,12 +320,12 @@ func (p Peer) Card(ctx context.Context, cfg *config.Config, limit time.Duration)
 	}
 	card, ok := found.(map[string]any)
 	if !ok {
-		return nil, errors.New("the agent card is not an object")
+		return nil, errors.New("agent card must be a JSON object")
 	}
 	return card, nil
 }
 
-// The way of a card that takes requests as this side sends them, nil when it names none
+// rpcInterface returns the JSON-RPC interface entry from card, or nil if absent.
 func rpcInterface(card map[string]any) map[string]any {
 	ways, _ := card["supportedInterfaces"].([]any)
 	for _, each := range ways {
@@ -340,7 +336,7 @@ func rpcInterface(card map[string]any) map[string]any {
 	return nil
 }
 
-// Where requests for an agent go: where its card says, otherwise the address it is known at
+// Endpoint returns the JSON-RPC URL from card, falling back to card["url"] or address.
 func Endpoint(address string, card map[string]any) string {
 	if way := rpcInterface(card); way != nil {
 		return text(way["url"])
@@ -351,12 +347,12 @@ func Endpoint(address string, card map[string]any) string {
 	return strings.TrimRight(address, "/")
 }
 
-// What another agent answered a task with: what it said, the conversation to go on in, and how the task stands
+// Reply holds the peer's response text, context ID, and task state.
 type Reply struct {
 	Text, Context, State string
 }
 
-// What an answer says: what the task made when it made something, otherwise what the agent said of how it stands
+// replied extracts display text from a peer task's artifacts or status message.
 func replied(payload any) string {
 	answer, ok := payload.(map[string]any)
 	if !ok {
@@ -380,11 +376,10 @@ func replied(payload any) string {
 	return said(answer)
 }
 
-// Sends another agent a task in words for the profile of the settings and waits for its answer. The task goes out with the profile's
-// secrets masked, and both it and the answer are kept under the talk, which is a new one unless one is named
+// Ask sends a task to peer after redacting secrets, persisting both request and reply under talk.
 func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, talk string) (Reply, error) {
 	kept, counted := recordsOf(cfg), s.counted(cfg)
-	// The card says where requests go, and an agent whose card can't be read is asked at the address it is known at
+	// Discover endpoint from card if available; fall back to the configured URL on error.
 	card, _ := p.Card(ctx, cfg, min(p.Timeout, cardLimit))
 	if talk == "" {
 		talk = fresh("ctx")
@@ -420,7 +415,7 @@ func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, t
 		}
 		return Reply{}, &Refused{Said: fmt.Sprintf("Peer %q returned an error: %s", p.Name, why)}
 	}
-	// An answer is a task or a message, bare or under its kind
+	// Unwrap result.task or result.message when wrapped in a response envelope.
 	payload := envelope["result"]
 	if wrapped, ok := payload.(map[string]any); ok {
 		if held, ok := wrapped["task"].(map[string]any); ok {

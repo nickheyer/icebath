@@ -29,9 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// mostFiles and fileLimit are how many files a message can bring and how much they can weigh together. nameLimit is the most bytes kept
-// from a file name, the media cache's limit for a stored file's name, because a name can't be split. nameFor and rosterFor are how long
-// a user's name and a channel's people are remembered.
+// Attachment count, total byte size, and filename limits, plus display-name and roster cache TTLs.
 const (
 	mostFiles = 4
 	fileLimit = 20 << 20
@@ -40,21 +38,20 @@ const (
 	rosterFor = time.Minute
 )
 
-// How long the relay has to answer the sign-in, how long the connection may stay silent, and how often it is checked
+// WebSocket authentication timeout, read idle timeout, and keepalive ping interval.
 const (
 	signInLimit = 20 * time.Second
 	silentLimit = 5 * time.Minute
 	pingEvery   = 20 * time.Second
 )
 
-// What the account asks the relay for word of the channels it joins by
+// membership is the Nostr subscription ID used to watch channel membership events.
 const membership = "icebath-buzz-membership"
 
-// What may follow a name after an at sign that calls someone: the end of a word or of a sentence, or a closing bracket
+// closers lists characters allowed immediately after an @name mention.
 const closers = " \t\n\r,;.!?:)]}"
 
-// A file the relay itself keeps, as a message names it: on its own, or as a picture written in Markdown. And the spaces and the empty
-// lines taking one out leaves behind
+// Regexes for inline relay media URLs and whitespace cleanup.
 var (
 	media         = `https?://[^\s<>\[\]()]+/media/[0-9a-f]{64}(?:\.[a-z0-9]{1,10})?(?:\?[^\s<>\[\]()]*)?`
 	markdownMedia = regexp.MustCompile(`(?i)!\[([^\]]*)\]\(\s*(` + media + `)(?:\s+["'][^"']*["'])?\s*\)`)
@@ -64,7 +61,7 @@ var (
 	spareLines    = regexp.MustCompile(`\n{3,}`)
 )
 
-// The tags of an event that name other events, each with what it says the other is to this one
+// references extracts all "e" event reference tags and their optional markers from event.
 func references(event map[string]any) [][2]string {
 	tags, _ := event["tags"].([]any)
 	var out [][2]string
@@ -82,8 +79,7 @@ func references(event map[string]any) [][2]string {
 	return out
 }
 
-// The message an event answers, and the first message of the thread it is in. Empty for a message that answers none. The tags say which
-// is which, or, written the older way, the first names the thread and the last the message answered
+// answers returns the parent reply ID and thread root ID from NIP-10 "e" tags (marked or positional).
 func answers(event map[string]any) (parent, root string) {
 	var reply, marked, first, last string
 	for _, tag := range references(event) {
@@ -100,7 +96,7 @@ func answers(event map[string]any) (parent, root string) {
 	return strs.Filled(reply, marked, last), strs.Filled(marked, reply, first)
 }
 
-// Keys of the people an event names in its tags
+// mentions extracts all lowercase public keys referenced in "p" tags.
 func mentions(event map[string]any) []string {
 	tags, _ := event["tags"].([]any)
 	var out []string
@@ -112,12 +108,12 @@ func mentions(event map[string]any) []string {
 	return out
 }
 
-// Whether an event names the user in its tags
+// addressed reports whether key appears in event's "p" tags.
 func addressed(event map[string]any, key string) bool {
 	return slices.Contains(mentions(event), key)
 }
 
-// Keeps the thread a message is in, so an answer to it goes into the same thread
+// root caches the thread root ID for event so subsequent replies join the same thread.
 func (a *account) root(event map[string]any) {
 	id := text(event["id"])
 	if id == "" {
@@ -136,7 +132,7 @@ func (a *account) root(event map[string]any) {
 	}
 }
 
-// The text in lower case, each letter whose lower case is written in as many bytes, so a place found in it is the same place in the text
+// fold lowercases text while preserving byte offsets for runes when their lowercase form has the same UTF-8 byte length.
 func fold(text string) string {
 	var out strings.Builder
 	out.Grow(len(text))
@@ -152,8 +148,7 @@ func fold(text string) string {
 	return out.String()
 }
 
-// Where the name stands in the text as a word of its own, after the mark given when there is one, the characters of a word told by
-// wordly; -1 when it does not
+// mentionAt locates mark+name as a standalone token bounded by non-wordly characters, or (-1, -1) if absent.
 func mentionAt(text, name, mark string, wordly func(rune) bool) (int, int) {
 	if name == "" {
 		return -1, -1
@@ -178,8 +173,7 @@ func mentionAt(text, name, mark string, wordly func(rune) bool) (int, int) {
 	}
 }
 
-// Where the name stands after an at sign in the text as one calling someone: no letter, digit, underscore or at sign before it, and the
-// end of the text, a space or a closing mark after it; -1 when it stands nowhere so
+// callAt returns the byte offset of @name at a mention boundary, or -1 if absent.
 func callAt(text, name string) int {
 	if name == "" {
 		return -1
@@ -202,7 +196,7 @@ func hexDigit(r rune) bool { return r >= '0' && r <= '9' || r >= 'a' && r <= 'f'
 func plain(r rune) bool    { return r >= '0' && r <= '9' || r >= 'a' && r <= 'z' }
 func wordy(r rune) bool    { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// Whether the text names the account: by its key, its npub, or its name after an at sign
+// mentioned reports whether content references the account by hex pubkey, npub, or @displayName.
 func (a *account) mentioned(content string) bool {
 	a.mu.Lock()
 	self, written, name := a.self, a.selfNpub, a.displayName
@@ -217,7 +211,7 @@ func (a *account) mentioned(content string) bool {
 	return callAt(folded, fold(name)) >= 0
 }
 
-// The text without the name that calls the account at its start, which is no part of what the user asks
+// unnamed strips a leading self-mention from content.
 func (a *account) unnamed(content string) string {
 	content = strings.TrimSpace(content)
 	a.mu.Lock()
@@ -248,8 +242,7 @@ func (a *account) unnamed(content string) string {
 	return strings.TrimSpace(strings.TrimLeft(content[lead:], " \t\n\r:,"))
 }
 
-// Takes a chat the relay lists like a channel for the chat with one person it is, once a message there says so: written to the
-// account by its key and naming it nowhere in its words
+// latch promotes a DM-like channel to Direct when a peer message addresses this account via "p" tag without @mentioning it.
 func (a *account) latch(id string, state *channel, event map[string]any) {
 	a.mu.Lock()
 	direct, self := state.Direct, a.self
@@ -263,11 +256,10 @@ func (a *account) latch(id string, state *channel, event map[string]any) {
 	a.mu.Lock()
 	state.Direct = true
 	a.mu.Unlock()
-	a.link.Log().Info().Str("channel", id).Msg("A Buzz channel is a chat with one person")
+	a.link.Log().Info().Str("channel", id).Msg("Marked Buzz channel as DM")
 }
 
-// What a user is called, asked of the relay when it was not asked lately: the name the user shows, otherwise the name of their profile,
-// otherwise the start of their npub
+// name resolves and caches a user's display name or profile name, falling back to npub or hex pubkey.
 func (a *account) name(ctx context.Context, key string) string {
 	a.mu.Lock()
 	held, ok := a.people[key]
@@ -290,8 +282,7 @@ func (a *account) name(ctx context.Context, key string) string {
 	return shown
 }
 
-// A name for a file that arrived, safe to keep and to show: the last part of the name it was given without control characters, its stem
-// cut to the bytes a name keeps with its ending; attachment.bin for no name
+// safeName sanitizes an attachment filename, stripping control characters and truncating the stem to fit nameLimit.
 func safeName(given string) string {
 	name := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r < 32 || r == 0x7f {
@@ -311,8 +302,7 @@ func safeName(given string) string {
 	return strs.Filled(stem, "attachment") + ending
 }
 
-// The files an event carries, as its tags describe them: each with where it is, what it weighs and what its bytes hash to. Those that
-// are described wrongly or are too many or too heavy are counted as refused, and those of a host files are not fetched from as untrusted
+// attached parses imeta tags into validated gateway.File entries and counts rejected or untrusted attachments.
 func (a *account) attached(event map[string]any) (files []gateway.File, refused, untrusted int) {
 	tags, _ := event["tags"].([]any)
 	total := int64(0)
@@ -345,13 +335,13 @@ func (a *account) attached(event map[string]any) (files []gateway.File, refused,
 		total += size
 		name := safeName(fields["filename"])
 		a.expect(address, digest)
-		// A media type is at most 255 characters (RFC 6838), so a longer value from the tag is cut to that bound
+		// Clamp MIME type to RFC 6838's 255-character limit.
 		files = append(files, gateway.File{Kind: gateway.KindOf(name), Name: name, MIME: strs.Head(fields["m"], 255), Size: size, ID: address})
 	}
 	return files, refused, untrusted
 }
 
-// Keeps what the bytes of the file at the address hash to, letting go of the oldest past as many as the messages a channel remembers
+// expect records the expected SHA-256 digest for an attachment URL, evicting old entries past seenKept.
 func (a *account) expect(address, digest string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -365,7 +355,7 @@ func (a *account) expect(address, digest string) {
 	}
 }
 
-// Whether an address is a file the relay itself keeps
+// kept reports whether address points to media hosted on the configured relay.
 func (a *account) kept(address string) bool {
 	candidate, err := url.Parse(address)
 	relay, relayErr := url.Parse(a.relay)
@@ -379,8 +369,7 @@ func (a *account) kept(address string) bool {
 	return port(candidate) == port(relay) && mediaPath.MatchString(candidate.Path)
 }
 
-// The files of the relay a message names in its words, and the words without them: a picture written in Markdown leaves what it was
-// described as
+// inline extracts relay media URLs from Markdown images and bare URLs in content, preserving image alt text.
 func (a *account) inline(content string) (string, []gateway.File) {
 	var files []gateway.File
 	add := func(address string) {
@@ -412,7 +401,7 @@ func (a *account) inline(content string) (string, []gateway.File) {
 	return strings.TrimSpace(spareLines.ReplaceAllString(content, "\n\n")), files
 }
 
-// How many files a note in a message counts, 999+ for more
+// tally formats an attachment count, capping display at "999+".
 func tally(n int) string {
 	if n > 999 {
 		return "999+"
@@ -420,8 +409,7 @@ func tally(n int) string {
 	return strconv.Itoa(n)
 }
 
-// Takes one event of a channel: a message someone wrote is handed to the host once. It says whether where the channel was left off
-// moved
+// heard processes a single channel event once and reports whether the channel cursor advanced.
 func (a *account) heard(ctx context.Context, id string, state *channel, event map[string]any) bool {
 	eventID, created := text(event["id"]), number(event["created_at"])
 	a.mu.Lock()
@@ -437,7 +425,7 @@ func (a *account) heard(ctx context.Context, id string, state *channel, event ma
 	if from == "" {
 		return true
 	}
-	// The marks the account set and what it took back come to nothing
+	// Ignore reactions and deletions created by this account itself.
 	switch number(event["kind"]) {
 	case reactionKind:
 		if from != self {
@@ -477,11 +465,11 @@ func (a *account) heard(ctx context.Context, id string, state *channel, event ma
 	if direct {
 		out.Chat.Kind, out.Chat.Title = gateway.Direct, out.From.Name
 	}
-	// Someone the profile does not let in who gets a mark and no answer is shown that the message was seen
+	// Send a reaction acknowledgment instead of replying for configured reaction-only users.
 	if a.reactOnly[from] && !a.lets(out.Chat, out.From) {
 		if addressed(event, self) && a.mentioned(content) {
 			if err := a.React(ctx, out.Chat, eventID, "👀"); err != nil {
-				a.link.Log().Debug().Str("channel", id).Err(err).Msg("A Buzz message could not be marked as seen")
+				a.link.Log().Debug().Str("channel", id).Err(err).Msg("Failed to add Buzz seen reaction")
 			}
 		}
 		return true
@@ -508,8 +496,7 @@ func (a *account) heard(ctx context.Context, id string, state *channel, event ma
 	return true
 }
 
-// The chat of a channel an event about a message is told in, in the thread of that message where it is known, and who the event is
-// from
+// where resolves the gateway Chat and Person for an event targeting message in channel id.
 func (a *account) where(ctx context.Context, id string, state *channel, from, message string) (gateway.Chat, gateway.Person) {
 	who := gateway.Person{ID: from, Name: a.name(ctx, from), Aliases: []string{npub(from)}}
 	a.mu.Lock()
@@ -522,7 +509,7 @@ func (a *account) where(ctx context.Context, id string, state *channel, from, me
 	return chat, who
 }
 
-// The emoji a mark sets: a like or a dislike as Nostr writes them by a sign, any other as it is written
+// marked normalizes Nostr reaction content ("", "+", "-") to standard emojis.
 func marked(content string) string {
 	switch strings.TrimSpace(content) {
 	case "", "+":
@@ -533,7 +520,7 @@ func marked(content string) string {
 	return strings.TrimSpace(content)
 }
 
-// Hands the host a mark someone set on a message of the channel, the message its last reference names
+// reacted forwards an inbound reaction event to the gateway link.
 func (a *account) reacted(ctx context.Context, id string, state *channel, event map[string]any, from, content string) {
 	refs := references(event)
 	if len(refs) == 0 {
@@ -548,7 +535,7 @@ func (a *account) reacted(ctx context.Context, id string, state *channel, event 
 	a.link.Receive(gateway.Message{Chat: chat, From: who, Reaction: &reaction})
 }
 
-// Hands the host what someone took back in the channel: a mark of theirs, told as taken off, and a message of theirs, told as withdrawn
+// deleted forwards inbound reaction removals and message retractions for events authored by from.
 func (a *account) deleted(ctx context.Context, id string, state *channel, event map[string]any, from string) {
 	for _, ref := range references(event) {
 		a.mu.Lock()
@@ -568,7 +555,7 @@ func (a *account) deleted(ctx context.Context, id string, state *channel, event 
 	}
 }
 
-// A file fetched for the host, deleted once the host closed it, as the host keeps a copy of its own
+// spent wraps an open temp file and deletes it when closed.
 type spent struct {
 	*os.File
 }
@@ -579,8 +566,7 @@ func (s *spent) Close() error {
 	return err
 }
 
-// Reads the bytes of a file a user sent: one the relay keeps is fetched by the buzz program, which signs in for it, and any other over
-// the web from a host files are fetched from. What arrives has to hash to what the message said
+// Fetch downloads a Buzz attachment via CLI (for relay-hosted media) or HTTP and verifies its SHA-256 digest.
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	address := strs.Filled(file.ID, file.URL)
 	a.mu.Lock()
@@ -617,7 +603,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 		}
 		if hex.EncodeToString(hash.Sum(nil)) != digest {
 			fetched.Close()
-			return nil, errors.New("the received file does not match the file in the message")
+			return nil, errors.New("received attachment digest does not match expected hash")
 		}
 		if _, err := held.Seek(0, io.SeekStart); err != nil {
 			fetched.Close()
@@ -627,11 +613,10 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 	return fetched, nil
 }
 
-// Reads a file over the web into the target, from a host files are fetched from. It has to weigh what the message said it weighs, where
-// the message said
+// download fetches an external attachment from an allowlisted host and verifies its byte size.
 func (a *account) download(ctx context.Context, address string, size int64, target string) error {
 	if !a.hosts[origin(address)] {
-		return errors.New("the file's host is not allowed for Buzz file downloads")
+		return errors.New("attachment host is not in allowed Buzz attachment hosts")
 	}
 	body, length, err := a.link.Open(ctx, gateway.File{URL: address})
 	if err != nil {
@@ -639,7 +624,7 @@ func (a *account) download(ctx context.Context, address string, size int64, targ
 	}
 	defer body.Close()
 	if size > 0 && length >= 0 && length != size {
-		return errors.New("the file's size does not match the message")
+		return errors.New("attachment size does not match message metadata")
 	}
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -653,14 +638,14 @@ func (a *account) download(ctx context.Context, address string, size int64, targ
 	case err != nil:
 		return err
 	case copied > fileLimit:
-		return fmt.Errorf("the file is more than the %s taken from Buzz", strs.Size(fileLimit))
+		return fmt.Errorf("attachment exceeds maximum Buzz file size of %s", strs.Size(fileLimit))
 	case size > 0 && copied != size:
-		return errors.New("the file's size does not match the message")
+		return errors.New("attachment size does not match message metadata")
 	}
 	return nil
 }
 
-// The address of the relay's socket, which the relay's address stands for
+// socket converts the configured relay HTTP/WS URL into a normalized WebSocket URL.
 func (a *account) socket() (string, error) {
 	parsed, err := url.Parse(a.relay)
 	if err != nil {
@@ -668,13 +653,12 @@ func (a *account) socket() (string, error) {
 	}
 	scheme := strs.Filled(map[string]string{"http": "ws", "https": "wss"}[parsed.Scheme], parsed.Scheme)
 	if scheme != "ws" && scheme != "wss" || parsed.Host == "" {
-		return "", errors.New("the relay's address is not a web address")
+		return "", errors.New("relay URL must be a valid http(s) or ws(s) URL")
 	}
 	return (&url.URL{Scheme: scheme, Host: parsed.Host, Path: parsed.Path, RawPath: parsed.RawPath, RawQuery: parsed.RawQuery}).String(), nil
 }
 
-// Hears over a connection kept open to the relay until the hearing ends, opening a new one after a wait each time it falls. Ready hears
-// how the first try went. It says whether the account heard this way at all: false sends the account to asking instead
+// listen maintains a persistent WebSocket subscription loop, falling back to polling unless Persistent mode is configured.
 func (a *account) listen(ctx context.Context, ready chan<- error) bool {
 	first := true
 	err := wire.Keep(ctx, func(ctx context.Context) (*websocket.Conn, error) {
@@ -682,24 +666,24 @@ func (a *account) listen(ctx context.Context, ready chan<- error) bool {
 		if first {
 			first = false
 			ready <- err
-			// A relay that does not let the account in this way at once is not tried again
+			// Do not retry if initial authentication fails.
 			if err != nil {
 				return nil, &wire.Fatal{Err: err}
 			}
 		}
 		return conn, err
 	}, a.serve, func(err error, wait time.Duration) {
-		a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The connection to the Buzz relay fell")
+		a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Buzz relay WebSocket disconnected")
 	})
-	// Unless the profile wants the connection alone, the account asks every so often instead
+	// Fall back to polling unless Persistent transport mode is selected.
 	if err != nil && a.transport != buzzconfig.TransportSocket {
-		a.link.Log().Info().Err(err).Msg("Buzz can't keep a connection open to the relay, so it polls")
+		a.link.Log().Info().Err(err).Msg("Buzz WebSocket unavailable; falling back to polling")
 		return false
 	}
 	return true
 }
 
-// The next frame the relay sends within the time given, nil for one that is no list
+// frame reads and JSON-decodes the next WebSocket message within limit.
 func frame(conn *websocket.Conn, limit time.Duration) ([]any, error) {
 	conn.SetReadDeadline(time.Now().Add(limit))
 	_, raw, err := conn.ReadMessage()
@@ -713,14 +697,13 @@ func frame(conn *websocket.Conn, limit time.Duration) ([]any, error) {
 	return out, nil
 }
 
-// Sends the relay a frame, within the time a sign-in has
+// tell JSON-encodes and sends value over conn within signInLimit.
 func tell(conn *websocket.Conn, value any) error {
 	conn.SetWriteDeadline(time.Now().Add(signInLimit))
 	return conn.WriteJSON(value)
 }
 
-// Opens a connection to the relay and signs the account in on it, by answering the relay's challenge with an event signed with the
-// account's key
+// signIn dials the relay WebSocket and completes NIP-42 authentication.
 func (a *account) signIn(ctx context.Context) (*websocket.Conn, error) {
 	address, err := a.socket()
 	if err != nil {
@@ -733,7 +716,7 @@ func (a *account) signIn(ctx context.Context) (*websocket.Conn, error) {
 		return nil, err
 	}
 	conn.SetReadLimit(2 << 20)
-	// The connection closes as the hearing ends, which wakes a read of the sign-in waiting on it
+	// Close the socket on context cancellation to unblock pending reads.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	if err := a.answer(conn, address); err != nil {
@@ -743,14 +726,14 @@ func (a *account) signIn(ctx context.Context) (*websocket.Conn, error) {
 	return conn, nil
 }
 
-// Answers the challenge the relay opens the connection with, and waits for the relay to take the answer
+// answer responds to the relay's NIP-42 AUTH challenge and waits for acceptance.
 func (a *account) answer(conn *websocket.Conn, address string) error {
 	first, err := frame(conn, signInLimit)
 	if err != nil {
 		return err
 	}
 	if len(first) < 2 || text(first[0]) != "AUTH" {
-		return errors.New("the relay asked for no sign-in")
+		return errors.New("relay did not send an AUTH challenge")
 	}
 	event, err := answerChallenge(a.key, text(first[1]), address, a.approval, time.Now(), nil)
 	if err != nil {
@@ -771,20 +754,19 @@ func (a *account) answer(conn *websocket.Conn, address string) error {
 		case "OK":
 			if len(said) >= 4 && text(said[1]) == event.ID {
 				if accepted, _ := said[2].(bool); !accepted {
-					return fmt.Errorf("the relay refused the sign-in: %s", text(said[3]))
+					return fmt.Errorf("relay rejected AUTH: %s", text(said[3]))
 				}
 				return nil
 			}
 		case "NOTICE", "CLOSED":
-			return fmt.Errorf("the relay refused the sign-in: %s", text(said[len(said)-1]))
+			return fmt.Errorf("relay rejected AUTH: %s", text(said[len(said)-1]))
 		}
 	}
 }
 
-// Asks the relay for the messages of each channel from where it was left off and for word of channels the account joins, then takes what
-// comes until the connection fails
+// serve subscribes to all tracked channels and membership updates and processes incoming relay events.
 func (a *account) serve(ctx context.Context, conn *websocket.Conn) error {
-	// What was asked of the relay by the name it was asked under, each name used once
+	// Map subscription ID to channel ID, with a unique ID per subscription.
 	asked := map[string]string{}
 	made := 0
 	ask := func(id string) error {
@@ -814,13 +796,13 @@ func (a *account) serve(ctx context.Context, conn *websocket.Conn) error {
 	if err := tell(conn, []any{"REQ", membership, joining}); err != nil {
 		return err
 	}
-	// The relay is told the connection ends, where it still hears
+	// Send normal WebSocket close frame before returning.
 	defer func() {
 		conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
 	}()
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
-	// The relay answers each ping, and a connection that left the last one unanswered is closed
+	// Monitor connection health with periodic pings and read deadlines.
 	var answered atomic.Bool
 	answered.Store(true)
 	conn.SetPongHandler(func(string) error {
@@ -849,7 +831,7 @@ func (a *account) serve(ctx context.Context, conn *websocket.Conn) error {
 			}
 		}
 	}()
-	// Channels the account joined since are asked for as they are found, beside the read that goes on
+	// Subscribe to newly discovered channels concurrently with the main event loop.
 	found := make(chan string, 16)
 	go func() {
 		for {
@@ -930,7 +912,7 @@ func (a *account) serve(ctx context.Context, conn *websocket.Conn) error {
 					a.keep()
 				}
 			case "CLOSED":
-				name, why := "", "the relay closed what the account asked for"
+				name, why := "", "relay closed subscription"
 				if len(said) > 1 {
 					name = text(said[1])
 				}
@@ -944,21 +926,21 @@ func (a *account) serve(ctx context.Context, conn *websocket.Conn) error {
 				if id == "" || !refused {
 					return errors.New(why)
 				}
-				// A channel the relay will not tell the account of is heard in no more
+				// Stop tracking channels the relay marked restricted or inaccessible.
 				delete(asked, name)
 				a.mu.Lock()
 				a.restricted[id] = true
 				a.mu.Unlock()
 				a.forget(id)
-				a.link.Log().Warn().Str("channel", id).Str("why", why).Msg("The Buzz relay does not let the account hear in a channel")
+				a.link.Log().Warn().Str("channel", id).Str("why", why).Msg("Buzz relay denied access to channel")
 			case "NOTICE":
-				a.link.Log().Warn().Str("notice", text(said[len(said)-1])).Msg("The Buzz relay sent a notice")
+				a.link.Log().Warn().Str("notice", text(said[len(said)-1])).Msg("Buzz relay notice")
 			}
 		}
 	}
 }
 
-// Reads what the relay or the buzz program wrote, numbers kept as they were written
+// jsonDecoder returns a decoder that preserves numbers as json.Number.
 func jsonDecoder(raw []byte) *json.Decoder {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()

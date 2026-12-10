@@ -13,18 +13,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Label every sandbox icebath makes on Daytona carries, naming the task it serves
+// Label applied to icebath-managed Daytona sandboxes with their task ID.
 const taskLabel = "icebath_task_id"
 
-// A sandbox icebath made on a Daytona account
+// Sandbox represents an icebath-managed Daytona sandbox.
 type Sandbox struct {
 	ID, Name string
-	// It is started, and so costs while it runs
+	// True while the sandbox is running.
 	Started bool
 }
 
-// The sandboxes icebath made on the Daytona account of the profile, and a key that tells that account from another without naming its
-// credentials. Nothing for a profile with no account
+// SandboxesOf lists icebath sandboxes for the profile's Daytona account and returns an opaque account hash.
+// Returns hasAccount=false if the profile has no Daytona credentials.
 func SandboxesOf(ctx context.Context, cfg *config.Config) ([]Sandbox, string, bool, error) {
 	a := accountOf(cfg)
 	if !a.signed() {
@@ -51,17 +51,17 @@ func SandboxesOf(ctx context.Context, cfg *config.Config) ([]Sandbox, string, bo
 	return out, account, true, nil
 }
 
-// Stops the sandbox of the profile's account, keeping its files
+// StopSandbox stops a Daytona sandbox while preserving its filesystem.
 func StopSandbox(ctx context.Context, cfg *config.Config, id string) error {
 	return onSandbox(ctx, cfg, id, func(sandbox *daytona.Sandbox) error { return sandbox.Stop(ctx) })
 }
 
-// Deletes the sandbox of the profile's account with its files, one Daytona no longer has being no failure
+// DeleteSandbox deletes a Daytona sandbox and its filesystem, ignoring missing sandboxes.
 func DeleteSandbox(ctx context.Context, cfg *config.Config, id string) error {
 	return onSandbox(ctx, cfg, id, func(sandbox *daytona.Sandbox) error { return sandbox.Delete(ctx) })
 }
 
-// Runs the step on the sandbox of the id, a sandbox that is gone being no failure
+// onSandbox runs step on the sandbox with the given ID, ignoring not-found errors.
 func onSandbox(ctx context.Context, cfg *config.Config, id string, step func(sandbox *daytona.Sandbox) error) error {
 	client, err := newClient(cfg)
 	if err != nil {

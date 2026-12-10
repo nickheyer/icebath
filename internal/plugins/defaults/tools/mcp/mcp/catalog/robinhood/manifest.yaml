@@ -6,7 +6,7 @@ name: robinhood
 description: 'Robinhood agentic trading: portfolio, balances, and orders.'
 source: https://robinhood.com/us/en/support/articles/agentic-trading-overview/
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
@@ -20,8 +20,8 @@ auth:
   type: oauth
 
 # Excluded: options-tier upsell link and social watchlist engagement
-# features. Trading tools stay enabled by design — see the post_install
-# caution.
+# features. Trading tools stay enabled by design (see the post_install
+# notice).
 tools:
   default_excluded:
     - get_option_level_upgrade_info
@@ -29,11 +29,11 @@ tools:
     - follow_watchlist
     - unfollow_watchlist
 
-# Its tools place real trades, so the agent asks before each one that may make changes
+# Its tools place real trades, so the agent asks before each state-changing tool call.
 trust: untrusted
 
 post_install: >-
-  It places real trades in stocks, options and crypto, in a Robinhood
-  account kept for the agent. The agent asks you before each trade, so check
-  every order before you allow it. Trust on its page in /mcp sets whether it
-  asks.
+  This server places real trades in stocks, options, and crypto using the
+  configured Robinhood account. The agent prompts for confirmation before
+  each trade, so review every order before approving it. You can change the
+  confirmation policy under Trust on this server's page in /mcp.

@@ -1,17 +1,16 @@
 package approvals
 
-// A background child's hold on the prompts of the session it was dispatched from, taken when it is dispatched and let go when it ends, so
-// its prompts reach the windows and chats that show that session after the turn that dispatched it ended. A prompt nothing can show while
-// the lease is held is refused at once, never left waiting where nobody sees it
+// Lease tracks a background task's attachment to its parent session so approval prompts reach active session clients after the launching
+// turn ends. Prompts with no available display channel fail immediately.
 type Lease struct {
 	a *Approvals
-	// Session whose windows and chats show the child's prompts
+	// Target session that receives the child task's prompts.
 	session string
-	// Held, until the child ends or the session is let go of; a.mu guards it
+	// True until the child task ends or the session is released; guarded by a.mu.
 	active bool
 }
 
-// Takes a lease on the session's prompts for a background child dispatched from it, which the child lets go of with Release once it ends
+// Acquire creates an active lease on session for a background child task.
 func (a *Approvals) Acquire(session string) *Lease {
 	l := &Lease{a: a, session: session, active: true}
 	a.mu.Lock()
@@ -26,8 +25,7 @@ func (a *Approvals) Acquire(session string) *Lease {
 	return l
 }
 
-// Lets go of the lease as its child ends: the prompts of the child still waiting are withdrawn, their waits woken, and the windows of the
-// session told. Releasing it again does nothing
+// Release ends the lease, cancels any pending child prompts, and notifies session clients. Calling Release more than once is a no-op.
 func (l *Lease) Release() {
 	if l == nil || l.a == nil {
 		return
@@ -59,20 +57,20 @@ func (l *Lease) Release() {
 	}
 }
 
-// Whether a prompt of the lease's child can be shown: false only while the lease is held and no window or chat shows its session's prompts
+// deliverable reports whether prompts for this lease can be displayed (false only while active with no session notifier).
 func (l *Lease) deliverable() bool {
 	l.a.mu.Lock()
 	defer l.a.mu.Unlock()
 	return l.deliverableLocked()
 }
 
-// deliverable with a.mu held
+// deliverableLocked is deliverable with a.mu held.
 func (l *Lease) deliverableLocked() bool {
 	s := l.a.sessions[l.session]
 	return !l.active || s != nil && s.notify != nil
 }
 
-// Forgets the lease; a.mu held
+// dropLease removes l from a.leases; a.mu must be held.
 func (a *Approvals) dropLease(l *Lease) {
 	if held := a.leases[l.session]; held != nil {
 		delete(held, l)
@@ -82,8 +80,7 @@ func (a *Approvals) dropLease(l *Lease) {
 	}
 }
 
-// Lets go of every lease on the session as the session itself is let go of, before its waits are woken, so no child's prompt is asked in
-// it after; a.mu held
+// revoke deactivates all leases for session during session release; a.mu must be held.
 func (a *Approvals) revoke(session string) {
 	for l := range a.leases[session] {
 		l.active = false
@@ -91,9 +88,7 @@ func (a *Approvals) revoke(session string) {
 	delete(a.leases, session)
 }
 
-// Hands every lease on the session to the one its conversation goes on in, with the prompts of their children still waiting, so a
-// background child keeps asking where the conversation is shown after a compression continued it in a new session. The prompts it moved;
-// a.mu held
+// carry transfers active leases and their pending prompts from previous to next after session continuation; a.mu must be held.
 func (a *Approvals) carry(previous, next string) []*prompt {
 	held := a.leases[previous]
 	if len(held) == 0 {
@@ -128,8 +123,7 @@ func (a *Approvals) carry(previous, next string) []*prompt {
 	return moved
 }
 
-// Session a decision of the context reads its prompts, answers and switches in: for a background child the session its lease holds now,
-// which goes on with the conversation when a compression continues it in a new session, else the context's own
+// home returns the session ID used for prompt routing and state lookups, following c.Lease if present.
 func (a *Approvals) home(c Context) string {
 	if l := c.Lease; l != nil {
 		a.mu.Lock()
@@ -139,7 +133,7 @@ func (a *Approvals) home(c Context) string {
 	return c.Session
 }
 
-// Refusal of a background child's prompt that nothing can show: the turn that showed the session's prompts ended
+// strandedMessage returns the refusal message when no channel can display a background child's prompt.
 func strandedMessage(noun string) string {
 	return "BLOCKED: no approval channel is available to ask the user. The turn that delivers approval prompts has ended, so this " + noun +
 		" did not run and no prompt can be answered from this context. Do NOT retry or rephrase; run it from an interactive turn instead."

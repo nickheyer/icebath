@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Matrix has: rooms with threads, names people call the account by, other bots, and ids written as @name:server
+// Access control shape for Matrix rooms, threads, mentions, bots, and Matrix IDs.
 var Shape = access.Shape{Env: "MATRIX", Groups: true, Mentions: true, Bots: true, ID: "a Matrix ID in @name:server format"}
 
 func Register(cfg *config.Config) {

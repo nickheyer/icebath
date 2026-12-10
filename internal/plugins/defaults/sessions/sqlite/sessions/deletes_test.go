@@ -12,9 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// A delete, and a prompt stored for a session, sweep the stored prompts and tool lists that no session names any more, and keep each
-// one that a session still names as its prompt or as the tool list of its prompt. A sweep that looked at the prompt column alone would
-// try to remove a tool list still in use, which the link from sessions.tools_hash refuses, so the delete would fail
+// Verify prompt pruning during SetSystemPrompt and Delete preserves prompts and tool lists still referenced by any session.
 func TestPromptSweepKeepsPromptsAndToolListsInUse(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -27,7 +25,7 @@ func TestPromptSweepKeepsPromptsAndToolListsInUse(t *testing.T) {
 		t.Helper()
 		for _, hash := range hashes {
 			if n := readCount(t, st, `SELECT COUNT(*) FROM system_prompts WHERE hash = ?`, hash); n != 1 {
-				t.Errorf("%s: the stored row %s is gone", what, hash)
+				t.Errorf("%s: missing row %s", what, hash)
 			}
 		}
 	}
@@ -35,40 +33,36 @@ func TestPromptSweepKeepsPromptsAndToolListsInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.SetSystemPrompt(t.Context(), stays, "a third prompt", nil); err != nil {
-		t.Fatalf("storing a prompt while a tool list is in use: %v", err)
+		t.Fatalf("SetSystemPrompt while tools_hash in use: %v", err)
 	}
 	kept("after a prompt was stored", "p-gone", "t-gone", "t-stays")
 	for _, hash := range []string{"p-stays", "unused"} {
 		if n := readCount(t, st, `SELECT COUNT(*) FROM system_prompts WHERE hash = ?`, hash); n != 0 {
-			t.Errorf("storing a prompt kept the row %s that no session names", hash)
+			t.Errorf("SetSystemPrompt retained unreferenced row %s", hash)
 		}
 	}
 	if _, err := st.Delete(t.Context(), gone); err != nil {
-		t.Fatalf("deleting a session while another names a tool list: %v", err)
+		t.Fatalf("Delete while another session references tools_hash: %v", err)
 	}
 	kept("after the delete", "t-stays")
 	if n := readCount(t, st, `SELECT COUNT(*) FROM system_prompts WHERE hash IN ('p-gone', 't-gone')`); n != 0 {
-		t.Errorf("the delete kept %d rows that only the deleted session named", n)
+		t.Errorf("Delete retained %d rows from deleted session", n)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM system_prompts`); n != 2 {
-		t.Errorf("the store holds %d prompt rows, want the tool list in use and the prompt stored last", n)
+		t.Errorf("system_prompts count = %d, want 2", n)
 	}
 }
 
-// Each delete records the hosted documents that the settled inputs of a removed session name under the media root of the profile that
-// session is on: a delete for the session asked for and for a subagent session of it on another profile, whose document lies under the
-// root of that other profile; a delete that the store still matches; the housekeeping delete of an empty session; and the delete of a
-// profile. A document under the root of another profile than the session's is no document of the session and records nothing
-// (upstream retire_media with the profile's native_inputs_root)
+// Verify Delete, DeleteChecked, DeleteIfEmpty, and Clear record hosted media candidates under each deleted session's profile root.
 func TestDeletesRecordHostedDocumentsUnderTheRootOfEachProfile(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
-	// document returns the path of a document under the media root of the profile, in the folder named by the digest
+	// document constructs a digest-nested path under profile's media root.
 	document := func(profile, digit, name string) string {
 		return filepath.Join(st.mediaRoot(profile), strings.Repeat(digit, 64), name)
 	}
-	// hosted stores a settled hosted input on the session whose prompt names the documents
+	// hosted inserts a completed admission referencing paths under the profile's media root.
 	hosted := func(session string, paths ...string) {
 		t.Helper()
 		text := "look"
@@ -106,7 +100,7 @@ func TestDeletesRecordHostedDocumentsUnderTheRootOfEachProfile(t *testing.T) {
 		want = append(want, paths...)
 		slices.Sort(want)
 		if got := recorded(); !slices.Equal(got, want) {
-			t.Fatalf("%s: the media candidates are %v, want %v", what, got, want)
+			t.Fatalf("%s: media candidates = %v, want %v", what, got, want)
 		}
 	}
 
@@ -118,7 +112,7 @@ func TestDeletesRecordHostedDocumentsUnderTheRootOfEachProfile(t *testing.T) {
 	if removed, err := st.Delete(ctx, root); err != nil || !sameIDs(removed, []string{root, child}) {
 		t.Fatalf("Delete() = %v, %v", removed, err)
 	}
-	expect("a delete reaching a subagent on another profile", parentDoc, childDoc)
+	expect("delete cascading to cross-profile subagent", parentDoc, childDoc)
 
 	checked := authoritySession(t, st)
 	checkedDoc, stray := document("default", "b", "checked.pdf"), document("work", "b", "stray.pdf")
@@ -126,7 +120,7 @@ func TestDeletesRecordHostedDocumentsUnderTheRootOfEachProfile(t *testing.T) {
 	if removed, err := st.DeleteChecked(ctx, checked, sessions.DeleteCheck{}); err != nil || !slices.Equal(removed, []string{checked}) {
 		t.Fatalf("DeleteChecked() = %v, %v", removed, err)
 	}
-	expect("a checked delete, which leaves the document under the root of another profile", checkedDoc)
+	expect("checked delete ignoring foreign-profile path", checkedDoc)
 
 	empty := besideSession(t, st, "work", "")
 	emptyDoc := document("work", "c", "empty.pdf")
@@ -134,7 +128,7 @@ func TestDeletesRecordHostedDocumentsUnderTheRootOfEachProfile(t *testing.T) {
 	if removed, err := st.DeleteIfEmpty(ctx, empty); err != nil || !slices.Equal(removed, []string{empty}) {
 		t.Fatalf("DeleteIfEmpty() = %v, %v", removed, err)
 	}
-	expect("the delete of an empty session", emptyDoc)
+	expect("DeleteIfEmpty", emptyDoc)
 
 	cleared := besideSession(t, st, "other", "")
 	clearedDoc := document("other", "d", "cleared.pdf")
@@ -142,5 +136,5 @@ func TestDeletesRecordHostedDocumentsUnderTheRootOfEachProfile(t *testing.T) {
 	if err := st.Clear(ctx, "other"); err != nil {
 		t.Fatal(err)
 	}
-	expect("a profile delete", clearedDoc)
+	expect("Clear", clearedDoc)
 }

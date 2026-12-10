@@ -17,7 +17,7 @@ func Register(registry *status.Registry, batches *server.Batches) {
 	registry.Register(report{batches: batches})
 }
 
-// The batches of the profile: how many and how many go on at every depth, each with how far it got and what it took in the full one
+// Sections reports batch counts and per-batch progress for the status command.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	records := r.batches.Records(ask.Config)
 	if len(records) == 0 {

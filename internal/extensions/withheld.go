@@ -10,24 +10,18 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// The extensions of a profile as the terminal host reads them: no backends of their own, and the variables they declare as their own that
-// no command of the profile gets, as upstream keeps from every command the variables a platform plugin a user installed declares
+// keeper implements terminal.EnvKeeper to withhold private extension environment variables from agent commands.
 type keeper struct {
 	host *Extensions
 	mu   sync.Mutex
-	// What each extension kept the last time its manifest was read, by the folder of its profile and its name, which an extension whose
-	// manifest can't be read keeps still: a read that failed never hands a command what a good one kept
+	// Cached withheld variables per extension directory and name; preserved across transient manifest parse errors.
 	last map[string]map[string][]string
 }
 
 func (*keeper) Backends() []terminal.Backend { return nil }
 
-// Variables the extensions of the profile's folder declare as their own that no command gets: those each one needs, reads when they are
-// set or has its settings read, of every extension that brings a private kind, and any whose declaration keeps it. Whether an extension is
-// on does not matter, as a chat app of icebath's own keeps its variables while it is off, one whose manifest can't be read keeps what it
-// kept before, and one removed keeps nothing. A manifest never takes a variable icebath declares itself, so each one a fixed setting
-// leaves to commands, every program needs, a registrant of the terminal hands the commands or the host sets for an extension's program
-// stays as it is
+// Withholds returns environment variable names declared by profile extensions that must be hidden from child commands.
+// Variables from private kinds or secret settings remain withheld even when disabled, while public profile settings and host vars stay visible.
 func (k *keeper) Withholds(cfg *config.Config) []string {
 	h := k.host
 	var private []Kind
@@ -67,8 +61,7 @@ func (k *keeper) Withholds(cfg *config.Config) []string {
 	return slices.Compact(names)
 }
 
-// Whether the extension brings one of the kinds: one of trust its manifest grants, or another its code offered to register since icebath
-// started, whether it runs now or not
+// bringsAny reports whether e declares or has offered to register any of the given kinds.
 func (h *Extensions) bringsAny(e *Extension, kinds []Kind) bool {
 	offered := h.Offers(e)
 	return slices.ContainsFunc(kinds, func(kind Kind) bool {
@@ -81,8 +74,7 @@ func (h *Extensions) bringsAny(e *Extension, kinds []Kind) bool {
 	})
 }
 
-// Variables among the names, in capitals, that a fixed setting of the profile reads and leaves to commands: one of icebath's own settings
-// that is neither Secret nor Private, such as the Google Cloud project that programs of the user's own read too
+// opened returns uppercase variable names among names that belong to non-secret, non-private built-in settings.
 func opened(cfg *config.Config, names []string) map[string]bool {
 	wanted := map[string]bool{}
 	for _, name := range names {

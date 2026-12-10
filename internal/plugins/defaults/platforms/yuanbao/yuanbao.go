@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/tools"
 )
 
-// Yuanbao: a bot of the profile's own in Tencent Yuanbao, heard over a socket it keeps open, with tools for its groups and stickers
+// Register adds the Tencent Yuanbao WebSocket bot platform and its group/sticker tools.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

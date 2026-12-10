@@ -9,7 +9,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// A limit the settings write with a reference holds what the variable names, and is said as the settings write it
+// TestLimitsAreSaidAsWritten verifies that env-var references in config settings are preserved in user-facing messages.
 func TestLimitsAreSaidAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: toolsconfig.Key, Title: "Tools"}})
@@ -30,13 +30,13 @@ func TestLimitsAreSaidAsWritten(t *testing.T) {
 	}
 	s := Open(cfg)
 	if s.totalMB != 1 {
-		t.Fatalf("the store may take %d MB", s.totalMB)
+		t.Fatalf("totalMB = %d, want 1", s.totalMB)
 	}
 	note := s.footprint(2 << 20)
 	if !strings.Contains(note, "more than the ${ICEBATH_TEST_DISK} limit") {
-		t.Fatalf("a store over its limit says %q", note)
+		t.Fatalf("footprint = %q, want substring %q", note, "more than the ${ICEBATH_TEST_DISK} limit")
 	}
 	if got := s.told(checkpointsconfig.MaxFileSize, "10 MB"); got != "10 MB" {
-		t.Fatalf("a literal limit is shown as %q", got)
+		t.Fatalf("told = %q, want %q", got, "10 MB")
 	}
 }

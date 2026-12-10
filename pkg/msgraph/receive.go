@@ -10,50 +10,49 @@ import (
 	"unicode/utf8"
 )
 
-// Largest batch taken when the receiver names no limit, as alpha took them
+// DefaultLimit is the default maximum webhook request body size (1 MiB).
 const DefaultLimit = 1 << 20
 
-// What a receiver knows of the subscriptions a batch may name
+// Book provides subscription metadata and deduplication lookups for Receive.
 type Book interface {
-	// The secret notifications of the subscription carry and the resource it tells of. false for a subscription the app does not keep
+	// Subscription returns the clientState secret and resource for a tracked subscription ID.
 	Subscription(id string) (secret, resource string, ok bool)
-	// Whether a notification of the key was taken before
+	// Taken reports whether a notification with key has already been processed.
 	Taken(key string) bool
 }
 
-// A request Graph made of the receiver's address
+// Request describes an incoming Graph webhook HTTP request.
 type Request struct {
 	Method string
 	Query  url.Values
 	Body   io.Reader
-	// Most bytes of a batch, DefaultLimit when zero
+	// Maximum request body bytes (defaults to DefaultLimit when zero).
 	Limit int64
 }
 
-// What came of a request: what it is answered with, and what of it was taken
+// Received contains the HTTP response and parsed notifications from Receive.
 type Received struct {
-	// Status, content type and body of the answer
+	// HTTP response status, Content-Type, and body.
 	Status int
 	Type   string
 	Body   string
-	// It was Graph's check of the address, answered with its token
+	// Validation is true when the request was a Graph subscription validation check.
 	Validation bool
-	// Notifications of changes and news of subscriptions taken, each the first of its key, its secret the subscription's
+	// Accepted change and lifecycle notifications.
 	Changes, Lifecycle []Notification
-	// Tokens a batch of rich notifications carries, which say Microsoft sent it
+	// Validation tokens from a rich notification batch.
 	Tokens []string
-	// Notifications taken before, refused for their secret or their subscription, and those that read as none or of another resource
+	// Counts of duplicate, rejected, and malformed/out-of-scope notifications.
 	Duplicates, Refused, Other int
 }
 
-// How many notifications were taken
+// Taken returns the total number of accepted change and lifecycle notifications.
 func (r Received) Taken() int {
 	return len(r.Changes) + len(r.Lifecycle)
 }
 
-// Reads what Graph made of the address: its check of a new subscription's address answered with its token as plain text, otherwise a batch
-// of notifications, each taken only when its subscription is kept, its secret is that subscription's and it was not taken before. The
-// answer is alpha's: 202 when any was taken or known, 403 when every one failed its secret, 400 otherwise; 413 past the limit
+// Receive handles a Graph subscription validation check or notification batch, verifying subscription secrets, resource scope, and
+// deduplication.
 func Receive(r Request, book Book) Received {
 	if token := r.Query.Get("validationToken"); token != "" {
 		return Received{Status: http.StatusOK, Type: "text/plain; charset=utf-8", Body: token, Validation: true}
@@ -116,8 +115,7 @@ func Receive(r Request, book Book) Received {
 	return out
 }
 
-// Status a batch is answered with for what came of it, as alpha answered: 202 when any was taken or known, 403 when every one failed its
-// secret, 400 otherwise
+// Answer returns the HTTP status code for the batch result (202 if accepted or duplicate, 403 if all failed auth, 400 otherwise).
 func (r Received) Answer() int {
 	switch {
 	case r.Taken() > 0 || r.Duplicates > 0:

@@ -5,16 +5,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/status"
 )
 
-// Rows of the image icebath runs from, as its provenance marker names it: the image, the version and commit it was built with, the part of
-// icebath it carries, and the tag a newer one is pulled by
+// image returns status rows describing the running container image from its provenance marker.
 func image() []status.Row {
 	marker, there, err := install.Marker()
 	switch {
 	case !there:
-		return []status.Row{{Label: "Image", Value: "Not built from icebath's Dockerfile", Mark: status.Warn,
-			Notes: []string{"The image has no provenance marker, so updates and uninstalls are left to its builder."}}}
+		return []status.Row{{Label: "Image", Value: "Custom container (no official provenance)", Mark: status.Warn,
+			Notes: []string{"Missing image provenance marker; updates and uninstalls are managed by the image builder."}}}
 	case err != nil:
-		return []status.Row{{Label: "Image", Value: "Its provenance marker is unreadable", Mark: status.Warn, Notes: []string{err.Error()}}}
+		return []status.Row{{Label: "Image", Value: "Unreadable provenance marker", Mark: status.Warn, Notes: []string{err.Error()}}}
 	}
 	rows := []status.Row{{Label: "Image", Value: marker.Image}}
 	if marker.Version != "" {

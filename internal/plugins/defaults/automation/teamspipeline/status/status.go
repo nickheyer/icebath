@@ -17,8 +17,7 @@ func Register(registry *status.Registry, teams *pipeline.Pipeline) {
 	registry.Register(report{teams: teams})
 }
 
-// The summaries of the profile's Teams meetings: whether they are made at every depth. The app, the address, the subscriptions and the
-// meetings in the full report. Nothing for a profile that never set them up
+// Sections reports Teams pipeline status for the profile when enabled or previously used.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	if !pipeline.Used(cfg) {
@@ -28,13 +27,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Teams meetings"}
 	switch {
 	case !s.Enabled:
-		row.Value, row.Mark = "Off", status.Off
+		row.Value, row.Mark = "Disabled", status.Off
 	case len(s.Problems) > 0:
-		row.Value, row.Mark, row.Notes = "On, and it can't work", status.Bad, s.Problems
+		row.Value, row.Mark, row.Notes = "Enabled (error)", status.Bad, s.Problems
 	case len(s.Warnings) > 0:
-		row.Value, row.Mark, row.Notes = "On", status.Warn, s.Warnings
+		row.Value, row.Mark, row.Notes = "Enabled", status.Warn, s.Warnings
 	default:
-		row.Value, row.Mark = "On", status.Good
+		row.Value, row.Mark = "Enabled", status.Good
 	}
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{row}}}
@@ -49,7 +48,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if !sub.Live() {
 			mark = status.Warn
 		}
-		row.Rows = append(row.Rows, status.Row{Label: "Subscription " + sub.ID, Value: sub.Resource + ", ends " +
+		row.Rows = append(row.Rows, status.Row{Label: "Subscription " + sub.ID, Value: sub.Resource + ", expires " +
 			sub.Expires.Local().Format(time.DateTime), Mark: mark})
 	}
 	if tally := pipeline.Tally(s.Jobs); tally != "" {

@@ -15,19 +15,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What ends the text of a scheduled job that was cut to fit a message
+// Suffix appended when scheduled job output is truncated to fit a room message.
 const postCut = "\n\n[Output truncated to fit the room.]"
 
-// Most characters of the id of the author of an event, as the rooms keep ids
+// postAuthor is the maximum length of a room event author ID.
 const postAuthor = 128
 
-// Every character an id of the rooms can't hold
+// unkept matches characters not allowed in room event author IDs.
 var unkept = regexp.MustCompile(`[^A-Za-z0-9._:-]`)
 
-// Posts what a run of a scheduled job gave to the room as one message, written by the job under the name given, the job's own when
-// empty: its result, or with notice the word that it failed. The members the text names with @ answer a result, nobody answers a notice,
-// and neither goes to the lead or the router. One run posts once: the key is the same for every delivery of it, so the message of a run
-// delivered again comes back with true, also when it was rendered in other words the second time. A text too long for a message is cut
+// Post appends a scheduled job result or failure notice as a room message under name (defaults to job).
+// Results trigger @mentioned members, notices notify without routing, and duplicate keys return replayed=true.
 func (v *Verbs) Post(ctx context.Context, profile, id, job, name, key, text string, notice bool) (room.Event, bool, error) {
 	found, err := v.own(ctx, id, false)
 	if err != nil {
@@ -54,7 +52,7 @@ func (v *Verbs) Post(ctx context.Context, profile, id, job, name, key, text stri
 	}
 	event, replayed, err := v.store.Append(ctx, draft)
 	if errors.Is(err, room.ErrEventTaken) {
-		// The same run rendered another text: its first post is in the room, so that one is the answer
+		// Return the original event if a retry rendered different text for the same key.
 		stored, ok, read := v.store.Event(ctx, found.ID, draft.ID, false)
 		switch {
 		case read != nil:

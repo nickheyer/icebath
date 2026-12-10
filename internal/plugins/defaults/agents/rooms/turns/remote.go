@@ -25,29 +25,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a reply of a member of another icebath is followed: its status read every so often, the wait doubled each time it did not change
-// up to the most, and the dispatch sent again under its key this often while it is not known whether it was taken
+// Remote reply polling and dispatch retry intervals.
 const (
 	pollLeast   = 250 * time.Millisecond
 	pollMost    = 2 * time.Second
 	resendEvery = 5 * time.Second
 )
 
-// Why a reply of a member of another icebath waits for the user, as its deferral records it. Each stands where the other icebath
-// writes member_unavailable: a run there that can't be looked at for as long as a lost reply waits for a record of its run is put off,
-// and so is a stop of it that is not confirmed in that time
+// Deferral reason codes recorded for unreachable, unauthorized, or unconfirmed remote members.
 const (
-	// The icebath of the member could not be reached
+	// Remote host is unreachable.
 	unreachableWhy = "member_unreachable"
-	// The icebath of the member no longer takes the seat as it was given, and seating it again failed
+	// Remote seat authorization failed and re-seating was rejected.
 	unseatedWhy = "member_unseated"
-	// The icebath of the member answers, but its run did not stop
+	// Remote host responded, but the run did not stop within the grace period.
 	unconfirmedWhy = "member_unavailable"
 )
 
-// How this icebath sends the grant revokes it owes: at most this many at one look at the rooms, all at once, each given this long, and
-// a revoke that failed sent again after a wait that starts at the first and doubles with each failure up to the most. The seats of a
-// room taken back as the room goes are sent this many at the same time too, each given as long
+// Grant revocation batching and exponential backoff parameters.
 const (
 	revokesPerLook = 8
 	revokeWait     = 3 * time.Second
@@ -55,12 +50,12 @@ const (
 	revokeMost     = time.Hour
 )
 
-// unseated is the failure to seat a member of another icebath again, with what went wrong at each peer that was asked
+// unseated aggregates per-peer errors encountered while re-authorizing a remote member seat.
 type unseated struct {
 	failures []error
 }
 
-// Error gives what went wrong at each peer, one after another
+// Error joins all peer failure messages.
 func (u *unseated) Error() string {
 	words := make([]string, len(u.failures))
 	for i, failure := range u.failures {
@@ -69,7 +64,7 @@ func (u *unseated) Error() string {
 	return strings.Join(words, " ")
 }
 
-// away reports whether no peer that was asked could be reached, so seating the member again waits for its icebath to answer
+// away reports whether every peer failure was a transient reachability error.
 func (u *unseated) away() bool {
 	for _, failure := range u.failures {
 		if !unreachable(failure) {
@@ -79,8 +74,7 @@ func (u *unseated) away() bool {
 	return len(u.failures) > 0
 }
 
-// outOfReach returns the word that a reply waits for when the run of its member of another icebath can't be looked at for the error
-// given: the member could not be seated again, or its icebath could not be reached
+// outOfReach classifies a remote lookup error as unseatedWhy or unreachableWhy.
 func outOfReach(err error) string {
 	if refused, ok := errors.AsType[*unseated](err); ok && !refused.away() {
 		return unseatedWhy
@@ -88,27 +82,24 @@ func outOfReach(err error) string {
 	return unreachableWhy
 }
 
-// missing reports whether the icebath of the member answered that it has no such run, such as one it removed past its time
+// missing reports whether the remote host returned HTTP 404 for the run.
 func missing(err error) bool {
 	failure, ok := errors.AsType[*peers.Failure](err)
 	return ok && failure.Status == http.StatusNotFound
 }
 
-// Seats the member of another icebath in the room again: the peer whose address is the member's, of the profile that seated it first,
-// otherwise of any profile of this computer, is asked for a new grant of the seat for the room as it is hosted now. The link as kept.
-// A seat that no peer gave comes back as unseated
+// relink re-invites a remote member across configured peers matching its endpoint URL and saves the refreshed link.
 func (r *Runtime) relink(ctx context.Context, found room.Room, member room.Member) (room.Link, error) {
 	if r.peers == nil || member.Peer == nil {
-		return room.Link{}, &unseated{failures: []error{errors.New("None of this icebath's peers can reach the member, so it can't be " +
-			"seated.")}}
+		return room.Link{}, &unseated{failures: []error{errors.New("No configured peer can reach this member, so it cannot be added.")}}
 	}
 	address, _, _ := strings.Cut(member.Peer.URL, "/p/")
 	if address == "" {
-		return room.Link{}, &unseated{failures: []error{fmt.Errorf("Where %s answers from is not known here. Seat it again: add its "+
-			"icebath as a peer, then make the room again with it.", member.Answers())}}
+		return room.Link{}, &unseated{failures: []error{fmt.Errorf("The peer URL for %s is unknown. Add its icebath instance as a peer "+
+			"and re-create the room.", member.Answers())}}
 	}
 	located := r.peers.Find(address)
-	// The profile that seated the member and the peer it seated it through go first
+	// Try the original profile and peer that added the member first.
 	for i, each := range located {
 		if each.Profile == member.Peer.Via && each.Peer.Name == member.Peer.Name {
 			located[0], located[i] = located[i], located[0]
@@ -133,11 +124,11 @@ func (r *Runtime) relink(ctx context.Context, found room.Room, member room.Membe
 			continue
 		}
 		if invited.Catalog.Installation != member.Peer.Installation {
-			// That icebath granted a seat the room never uses, so the grant is revoked with the room's
+			// Revoke the unused grant if the peer points to a different installation.
 			if invited.Catalog.URL != "" {
 				r.forgo(ctx, found.ID, member.ID, invited.Catalog.URL, invited.Grant)
 			}
-			failures = append(failures, fmt.Errorf("The peer %s is another icebath than the one %s answers from.", target, member.Answers()))
+			failures = append(failures, fmt.Errorf("Peer %s points to a different icebath instance than %s.", target, member.Answers()))
 			continue
 		}
 		if invited.Catalog.URL == "" {
@@ -157,17 +148,17 @@ func (r *Runtime) relink(ctx context.Context, found room.Room, member room.Membe
 			r.forgo(ctx, found.ID, member.ID, invited.Catalog.URL, invited.Grant)
 			return room.Link{}, err
 		}
-		log.Info().Str("room", found.ID).Str("member", member.ID).Str("peer", target.String()).Msg("A member of another icebath was seated again")
+		log.Info().Str("room", found.ID).Str("member", member.ID).Str("peer", target.String()).Msg("Re-authorized remote room member")
 		return kept, nil
 	}
 	if len(failures) == 0 {
-		failures = append(failures, fmt.Errorf("No local profile has a peer at %s, where %s answers from. Add it as a peer with its key, "+
-			"and the member is seated again.", address, member.Answers()))
+		failures = append(failures, fmt.Errorf("No local profile has a peer configured at %s for %s. Add the peer with its key "+
+			"to re-authorize the member.", address, member.Answers()))
 	}
 	return room.Link{}, &unseated{failures: failures}
 }
 
-// Environment the requests to the icebath of a member are made in: that of the profile that seated it, otherwise of the profile in use
+// env returns the config for the profile that added member, or the root config as fallback.
 func (r *Runtime) env(member room.Member) *config.Config {
 	if member.Peer != nil && member.Peer.Via != "" && r.config.Exists(member.Peer.Via) {
 		return r.config.In(member.Peer.Via)
@@ -175,8 +166,7 @@ func (r *Runtime) env(member room.Member) *config.Config {
 	return r.config
 }
 
-// The seat of the member of another icebath as the room reaches it now, with the catalog it was seated under: seated again where it has
-// no link or its link has to be seated again, and its grant renewed before its time
+// reach returns a valid Seat and catalog for a remote member, re-linking or refreshing its grant if needed.
 func (r *Runtime) reach(ctx context.Context, found room.Room, member room.Member) (link.Seat, link.Catalog, error) {
 	kept, ok, err := r.store.Link(ctx, found.ID, member.ID)
 	if err != nil {
@@ -206,8 +196,8 @@ func (r *Runtime) reach(ctx context.Context, found room.Room, member room.Member
 	case err != nil:
 		return link.Seat{}, link.Catalog{}, err
 	case renewed.Catalog.Policy.Digest != catalog.Policy.Digest:
-		r.mark(ctx, found.ID, member.ID, room.LinkReauthorize, "The profile's permissions there changed.")
-		return link.Seat{}, link.Catalog{}, errors.New("The member's permissions changed at its icebath, so it is seated again.")
+		r.mark(ctx, found.ID, member.ID, room.LinkReauthorize, "Remote profile permissions changed.")
+		return link.Seat{}, link.Catalog{}, errors.New("Remote member permissions changed; re-authorizing.")
 	}
 	adopted, err := json.Marshal(renewed.Catalog)
 	if err != nil {
@@ -223,10 +213,7 @@ func (r *Runtime) reach(ctx context.Context, found room.Room, member room.Member
 	return seat, renewed.Catalog, nil
 }
 
-// Forgo makes sure a grant handed for the seat of the member, and never kept as its link, is revoked at the address of the member: held
-// while the room lives, so the seat the room uses stays and the end of the room revokes it, and owed at once for a room that was
-// disbanded or is gone, sent by the look at the rooms until it lands or the grant expires. A revoke that can't be owed, as too many are
-// owed already, is sent at once, and an error tells when that failed too, as it does when the room has too many grants held
+// Forgo ensures an unused seat grant is revoked: held while the room lives, queued immediately if disbanded, or sent inline if the queue is full.
 func (r *Runtime) Forgo(ctx context.Context, id, member, address, grant string) error {
 	expires := room.HardExpiry(grant, time.Now())
 	err := r.store.HoldRevoke(ctx, id, member, address, grant, expires)
@@ -242,15 +229,13 @@ func (r *Runtime) Forgo(ctx context.Context, id, member, address, grant string) 
 	call, cancel := context.WithTimeout(ctx, revokeWait)
 	defer cancel()
 	if failed := (link.Seat{URL: address, Grant: grant, Env: r.config.Getenv}).Revoke(call); !revokeLanded(failed) {
-		return fmt.Errorf("The grant of the member %s of the room %s could not be kept to be revoked later, as too many grant revokes are "+
-			"owed, and revoking it now failed: %s", member, id, strs.Full(failed.Error()))
+		return fmt.Errorf("Failed to queue grant revocation for member %s in room %s (revocation queue is full), and immediate revocation "+
+			"failed: %s", member, id, strs.Full(failed.Error()))
 	}
 	return nil
 }
 
-// revokeLanded reports whether a revoke sent to the icebath of a member is done with: that icebath took it, or refused the grant as one
-// it can't verify or a seat it no longer holds, which proves the grant passes there no more. Every other failure, a refusal for a change
-// of what the profile may do among them, leaves the grant to be revoked again
+// revokeLanded reports whether a peer accepted revocation or rejected the grant as expired/unauthorized.
 func revokeLanded(err error) bool {
 	if err == nil {
 		return true
@@ -260,35 +245,31 @@ func revokeLanded(err error) bool {
 		(failure.Code == link.CodeGrant || failure.Code == link.CodeReauthorize)
 }
 
-// revokeDelay is how long an owed revoke waits to be sent again after the send that failed, given the sends that failed before it: the
-// first wait, doubled with each of them, never longer than the most
+// revokeDelay computes exponential backoff for failed revocation attempts, capped at revokeMost.
 func revokeDelay(attempts int) time.Duration {
 	return min(revokeMost, revokeFirst<<min(max(attempts, 0), 20))
 }
 
-// forgo is Forgo with what failed told in the log, for a grant the caller can do no more about
+// forgo calls Forgo and logs any error when the caller cannot recover further.
 func (r *Runtime) forgo(ctx context.Context, id, member, address, grant string) {
 	if err := r.Forgo(ctx, id, member, address, grant); err != nil {
-		r.troubled(ctx, err, "A grant handed for the seat of a remote member could not be kept to be revoked")
+		r.troubled(ctx, err, "Failed to schedule grant revocation for remote seat")
 	}
 }
 
-// Revoking has the look at the rooms send the grant revokes this icebath owes now, rather than at the next poll
+// Revoking wakes the runtime loop to send pending grant revocations immediately.
 func (r *Runtime) Revoking() {
 	r.signal()
 }
 
-// revokeOwed sends the grant revokes this icebath owes that are due, a few at once, each to the address of the member whose grant it
-// revokes. A revoke the member icebath took, or that it answered by refusing the grant as one it can't verify or a seat it no longer
-// holds, is forgotten. One that failed is sent again after a wait that doubles with each failure, until its grant expires. A full set of
-// due revokes has the next look come at once. The grants themselves are never written to the log
+// revokeOwed sends up to revokesPerLook due grant revocations in parallel, retrying failures with exponential backoff.
 func (r *Runtime) revokeOwed(ctx context.Context) {
 	if r.stopping() {
 		return
 	}
 	due, err := r.store.DueRevokes(ctx, revokesPerLook)
 	if err != nil {
-		r.troubled(ctx, err, "The grant revokes owed to members of other icebaths could not be read")
+		r.troubled(ctx, err, "Failed to read due grant revocations")
 		return
 	}
 	var group sync.WaitGroup
@@ -301,9 +282,7 @@ func (r *Runtime) revokeOwed(ctx context.Context) {
 	}
 }
 
-// revoke sends one owed or held revoke and settles it by what came of it, and reports whether it landed and was forgotten. A send cut
-// short as icebath stops leaves the revoke as it was. One that failed keeps its place, held or owed, with the failure counted and a
-// later time to be sent again
+// revoke sends one revocation request and settles or reschedules it in the store.
 func (r *Runtime) revoke(ctx context.Context, owed room.Owed) bool {
 	call, cancel := context.WithTimeout(ctx, revokeWait)
 	defer cancel()
@@ -316,17 +295,16 @@ func (r *Runtime) revoke(ctx context.Context, owed room.Owed) bool {
 		}
 		retry = time.Now().Add(revokeDelay(owed.Attempts))
 		log.Info().Str("room", owed.Room).Str("member", owed.Member).Str("grant", owed.Digest).Int("attempts", owed.Attempts+1).
-			Time("retry", retry).Err(err).Msg("A grant revoke owed to a remote member's icebath is not sent yet")
+			Time("retry", retry).Err(err).Msg("Remote grant revocation failed; will retry")
 	}
 	if err := r.store.SettleRevoke(ctx, owed.Room, owed.Member, owed.Digest, retry); err != nil {
-		r.troubled(ctx, err, "A grant revoke owed to a remote member's icebath could not be settled")
+		r.troubled(ctx, err, "Failed to settle grant revocation state")
 		return false
 	}
 	return landed
 }
 
-// revokeEach runs send for each of the n revokes by its place, at most revokesPerLook of them at the same time, and returns how many of
-// them did not land
+// revokeEach runs send across n items with bounded concurrency revokesPerLook and returns the count of failures.
 func revokeEach(n int, send func(i int) bool) int {
 	landed := make([]bool, n)
 	slots := make(chan struct{}, revokesPerLook)
@@ -348,11 +326,8 @@ func revokeEach(n int, send func(i int) bool) int {
 	return missed
 }
 
-// Retained sends every revoke held for the room right away, revokesPerLook at a time and each within revokeWait, to the address of the
-// member whose grant it revokes, and returns how many did not land. A held revoke is a grant handed for a seat of the room that the
-// room does not use, kept until the room goes while the grant still serves. One that landed is forgotten. One that failed stays held
-// with the failure counted, and is due as soon as the links of the room are retired with their grants owed, so the look at the rooms
-// sends it again until it lands or its grant expires. The error tells that the held revokes could not be read
+// Retained immediately sends all held revocations for room id, returning the count of failures.
+// Failed revocations remain held until room links are retired, at which point they become due for background retry.
 func (r *Runtime) Retained(ctx context.Context, id string) (int, error) {
 	held, err := r.store.HeldRevokes(ctx, id)
 	if err != nil {
@@ -363,13 +338,8 @@ func (r *Runtime) Retained(ctx context.Context, id string) (int, error) {
 	}), nil
 }
 
-// Recall takes back the seats a room gave its members of other icebaths, once this icebath gave the room up to another icebath: every
-// revoke held for the room and the grant of every link the room keeps are sent to the icebaths of their members right away,
-// revokesPerLook at a time and each within revokeWait, a link's grant in the environment of the profile that seated its member. When
-// every one of them landed, the links are deleted. Otherwise the links are dropped with the grant of each owed, and the held revokes
-// left made due, which the look at the rooms is asked to send at once and sends again until each lands or its grant expires. The links
-// go in a write that icebath stopping does not cut short, so no grant they hold is dropped without its revoke landed or owed. A room
-// this icebath hosts keeps its seats, and Recall refuses it
+// Recall revokes all held grants and active links for a room no longer hosted locally, queuing any failures as owed revocations.
+// Refuses rooms still hosted by this instance.
 func (r *Runtime) Recall(ctx context.Context, id string) error {
 	authority, err := r.store.Authority(ctx)
 	if err != nil {
@@ -379,7 +349,7 @@ func (r *Runtime) Recall(ctx context.Context, id string) error {
 	found, err := r.store.Room(ctx, id, true)
 	switch {
 	case err == nil && found.Authority == authority:
-		return fmt.Errorf("The room %s is hosted by this icebath, so the seats it gave members of other icebaths stay.", id)
+		return fmt.Errorf("Room %s is hosted locally, so its remote member seats remain active.", id)
 	case err == nil:
 		for _, member := range found.Members {
 			members[member.ID] = member
@@ -404,7 +374,7 @@ func (r *Runtime) Recall(ctx context.Context, id string) error {
 			return true
 		}
 		log.Info().Str("room", id).Str("member", kept.Member).Str("grant", room.GrantDigest(kept.Grant)).Err(failed).
-			Msg("The grant of a seat in a room given up to another icebath was not revoked, so it is owed")
+			Msg("Remote seat grant revocation failed; queuing as owed")
 		return false
 	})
 	settled := context.WithoutCancel(ctx)
@@ -414,7 +384,7 @@ func (r *Runtime) Recall(ctx context.Context, id string) error {
 			return err
 		}
 		if gone > 0 {
-			log.Info().Str("room", id).Int("links", gone).Msg("The seats of a room given up to another icebath were taken back")
+			log.Info().Str("room", id).Int("links", gone).Msg("Revoked remote seats for demoted room")
 		}
 		return nil
 	}
@@ -422,20 +392,19 @@ func (r *Runtime) Recall(ctx context.Context, id string) error {
 		return err
 	}
 	log.Info().Str("room", id).Int("unrevoked", missed).
-		Msg("The seats of a room given up to another icebath are owed to be taken back, and the look at the rooms sends each again")
+		Msg("Queued unrevoked remote seat grants for background retry")
 	r.signal()
 	return nil
 }
 
-// Notes how the link to a member stands, what can't be noted told in the log
+// mark updates a remote member link's status and error note, logging any store failure.
 func (r *Runtime) mark(ctx context.Context, id, member, status, why string) {
 	if _, err := r.store.MarkLink(ctx, id, member, status, why); err != nil {
-		r.troubled(ctx, err, "How a member of another icebath is reached could not be noted")
+		r.troubled(ctx, err, "Failed to update remote member link status")
 	}
 }
 
-// Notes what a failure to reach the icebath of a member says of the link to it. A member that could not be seated again keeps what
-// each peer answered on its link, which tells the user what to do
+// failedAt maps a remote reachability or seating error to the appropriate link status on the member link.
 func (r *Runtime) failedAt(ctx context.Context, id, member string, err error) {
 	refused, seating := errors.AsType[*unseated](err)
 	switch {
@@ -450,19 +419,19 @@ func (r *Runtime) failedAt(ctx context.Context, id, member string, err error) {
 	}
 }
 
-// Whether the failure is one of reaching the other icebath, which a later try may get past
+// unreachable reports whether err is a retryable peer transport error.
 func unreachable(err error) bool {
 	failure, ok := errors.AsType[*peers.Failure](err)
 	return ok && failure.Retryable()
 }
 
-// Whether a request whose answer did not come may have been taken all the same
+// ambiguous reports whether an HTTP request was sent and may have been accepted despite no clear response.
 func ambiguous(err error) bool {
 	failure, ok := errors.AsType[*peers.Failure](err)
 	return ok && failure.Sent && (failure.Status == 0 || failure.Status >= 500)
 }
 
-// The dispatch of the try of the task of a member of another icebath, the files it is handed with their bytes
+// dispatch constructs a remote task dispatch payload along with any attached file bytes.
 func (r *Runtime) dispatch(ctx context.Context, found room.Room, member room.Member, task room.Task, generation int64,
 	catalog link.Catalog) (link.Dispatch, [][]byte, error) {
 	spans, err := r.store.History(ctx, found.ID)
@@ -475,7 +444,7 @@ func (r *Runtime) dispatch(ctx context.Context, found room.Room, member room.Mem
 		Instructions: policy.Instructions(found, member), Catalog: catalog.Digest, Policy: catalog.Policy.Digest}
 	var data [][]byte
 	if len(task.Work.Files) > 0 && !catalog.Files {
-		return link.Dispatch{}, nil, fmt.Errorf("The icebath for %s does not accept files, and the reply has %s.", member.Answers(),
+		return link.Dispatch{}, nil, fmt.Errorf("Remote host for %s does not accept attachments (reply has %s).", member.Answers(),
 			strs.Count(len(task.Work.Files), "file"))
 	}
 	for _, bound := range task.Work.Files {
@@ -491,9 +460,7 @@ func (r *Runtime) dispatch(ctx context.Context, found room.Room, member room.Mem
 	return out, data, nil
 }
 
-// Has the member of another icebath answer: its seat reached, the files of the reply handed over and the reply asked for under the key
-// of its try, then followed there until it ended and ended here by what came of it. A reply that could not be asked for waits its turn
-// again after a while, or is put off with why
+// remote dispatches a reply task to a remote peer, uploads attachments, records the run receipt, and traces execution.
 func (w *worker) remote(ctx context.Context, a *attempt) {
 	r := w.runtime
 	seat, catalog, err := r.reach(ctx, a.found, a.member)
@@ -519,7 +486,7 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 	}
 	admitted, err := seat.Dispatch(ctx, dispatch)
 	if failure, ok := errors.AsType[*peers.Failure](err); ok && failure.Code == link.CodeCatalog {
-		// The offer of the profile changed under the same policy, such as its address: the room takes it and asks again
+		// Refresh the link catalog if policy digest still matches.
 		if fresh, probed := seat.Probe(ctx); probed == nil && fresh.Policy.Digest == catalog.Policy.Digest {
 			if kept, ok, _ := r.store.Link(ctx, a.found.ID, a.member.ID); ok {
 				encoded, _ := json.Marshal(fresh)
@@ -531,8 +498,7 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 			}
 		}
 	}
-	// A dispatch whose answer did not come may have been taken: it is sent again under its key, which gives the run it started, until it
-	// is known, as long as the room is this worker's and no stop was asked
+	// Retry ambiguous dispatches idempotently until resolved, lease is lost, or a stop is requested.
 	for err != nil && ambiguous(err) && !w.lost && !r.stopping() {
 		time.Sleep(resendEvery)
 		if !w.renew(ctx) {
@@ -546,7 +512,7 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 	if err != nil {
 		r.failedAt(ctx, a.found.ID, a.member.ID, err)
 		if ambiguous(err) {
-			// Whether the member took it is not known: the try stays as it is, for the next holder of the room to find by its key
+			// Leave the attempt running so a future lease holder can look it up via the dispatch key.
 			a.abandon()
 			a.finish()
 			return
@@ -559,7 +525,7 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 		Authority: a.found.Authority, Epoch: a.found.Epoch, Installation: a.member.Peer.Installation, Profile: a.member.Peer.Profile,
 		Run: admitted.Run})
 	if err != nil && !w.fenced(err) {
-		r.troubled(ctx, err, "A remote member's reply receipt could not be saved")
+		r.troubled(ctx, err, "Failed to save remote reply receipt")
 	}
 	if receipt.Run == "" {
 		receipt.Run = admitted.Run
@@ -568,13 +534,11 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 	delete(r.backoff, a.found.ID)
 	r.mu.Unlock()
 	log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
-		Str("run", receipt.Run).Msg("A member of another icebath answers")
+		Str("run", receipt.Run).Msg("Remote member reply started")
 	w.trace(ctx, a, seat, receipt.Run)
 }
 
-// Ends a try whose reply could not be asked for: back in the queue after a wait that doubles when the other icebath could not be
-// reached, also to seat the member again, or the file of the rooms was busy, and for a member to be seated again. Put off for
-// unseatedWhy when seating the member again was refused, its link keeping what each peer answered. Else put off with why
+// unsent handles a remote dispatch failure by requeuing transient errors with backoff or deferring permanent errors.
 func (w *worker) unsent(ctx context.Context, a *attempt, cause error) {
 	r := w.runtime
 	defer a.finish()
@@ -586,7 +550,7 @@ func (w *worker) unsent(ctx context.Context, a *attempt, cause error) {
 			return err
 		}) {
 			log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Err(cause).
-				Msg("A remote member's reply is waiting for its icebath to be reachable")
+				Msg("Requeued remote member reply while peer is unreachable")
 		}
 		return
 	}
@@ -598,12 +562,11 @@ func (w *worker) unsent(ctx context.Context, a *attempt, cause error) {
 		_, err := r.store.DeferRunning(ctx, a.try, why)
 		return err
 	}) {
-		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Err(cause).Msg("A remote member's reply could not be requested")
+		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Err(cause).Msg("Failed to dispatch remote member reply")
 	}
 }
 
-// Puts off a followed try of a member of another icebath for the word given, as its run there could not be looked at for as long as a
-// lost reply waits for a record of its run: the reply waits for the user, and a retry takes the run up again where it still goes on
+// putOff defers a traced remote attempt when its host becomes unreachable or unseated past the grace period.
 func (w *worker) putOff(ctx context.Context, a *attempt, why string, cause error) {
 	r := w.runtime
 	defer a.finish()
@@ -616,28 +579,22 @@ func (w *worker) putOff(ctx context.Context, a *attempt, why string, cause error
 		return err
 	}) {
 		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).Err(cause).
-			Msg("A remote member's reply was put off, as its run could not be looked at")
+			Msg("Deferred remote member reply because its run status could not be polled")
 	}
 }
 
-// Notes the run at the icebath of the member as the one the try stands for, what was not noted told in the log
+// receipt stores the run ID mapping for a remote attempt, logging any store error.
 func (w *worker) receipt(ctx context.Context, a *attempt, run string) {
 	r := w.runtime
 	_, err := r.store.SaveReceipt(ctx, room.Receipt{Room: a.found.ID, Task: a.task.Task, Generation: a.try.Generation, Member: a.member.ID,
 		Authority: a.found.Authority, Epoch: a.found.Epoch, Installation: a.member.Peer.Installation, Profile: a.member.Peer.Profile,
 		Run: run})
 	if err != nil && !w.fenced(err) {
-		r.troubled(ctx, err, "A remote member's reply receipt could not be saved")
+		r.troubled(ctx, err, "Failed to save remote reply receipt")
 	}
 }
 
-// Takes up the run of the try before this one when it still goes on at the icebath of the member, or ended there by itself with an
-// outcome the room never took, as a try put off while that icebath could not be reached leaves it: this try follows that run, or ends
-// by what it came to, so the member does not answer twice. The run is the one the receipt of the earlier try names, otherwise the one
-// the icebath of the member took for that try, as a dispatch whose answer never came leaves no receipt. true when it did, and nothing
-// more is done for this try. A run there that can't be looked at now leaves this try back in the queue, with that run noted for it when
-// it is known, so the try after it looks again. A run that was stopped or cut off there, none taken, one the icebath no longer has, and a
-// seat it no longer takes, so no run of it goes on, leave the try to ask for a reply of its own
+// resumed checks whether a prior generation's remote run is still active or already settled, adopting it to avoid duplicate replies.
 func (w *worker) resumed(ctx context.Context, a *attempt, seat link.Seat) bool {
 	r := w.runtime
 	earlier, noted, err := r.store.Receipt(ctx, a.found.ID, a.task.Task, a.try.Generation-1)
@@ -670,7 +627,7 @@ func (w *worker) resumed(ctx context.Context, a *attempt, seat link.Seat) bool {
 	case err != nil:
 		if !link.Reauthorize(err) && !missing(err) {
 			log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Err(err).
-				Msg("The run of a remote member's earlier try could not be read, so the reply is asked for again")
+				Msg("Failed to read prior remote reply run; dispatching new attempt")
 		}
 		return false
 	case standing.Over() && (standing.Status == room.GuestCancelled || cutOff(standing)):
@@ -688,7 +645,7 @@ func (w *worker) resumed(ctx context.Context, a *attempt, seat link.Seat) bool {
 	delete(r.backoff, a.found.ID)
 	r.mu.Unlock()
 	log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
-		Str("run", earlier.Run).Msg("A remote member's reply goes on in the run of its earlier try")
+		Str("run", earlier.Run).Msg("Adopted remote run from earlier attempt")
 	if standing.Over() {
 		w.settleRemote(ctx, a, standing, seat)
 		return true
@@ -697,25 +654,20 @@ func (w *worker) resumed(ctx context.Context, a *attempt, seat link.Seat) bool {
 	return true
 }
 
-// Whether the run at the icebath of a member was cut off by what is no doing of the reply, such as that icebath stopping or going away
-// before the run ended
+// cutOff reports whether the remote run halted due to shutdown, profile move, or interruption rather than task action.
 func cutOff(standing link.Standing) bool {
 	return standing.Halt == runner.HaltShutdown || standing.Halt == runner.HaltProfile || standing.Halt == runner.HaltSession ||
 		standing.Halt == runner.HaltPaused || standing.Halt == runner.HaltCut
 }
 
-// Follows the run of the try at the icebath of its member until it ended: how it stands read every so often, a stop asked in the room
-// passed on, its approvals shown in the room and answered there, and then the try ended by what came of it. A seat that icebath no
-// longer takes is seated again and the run followed under the new grant. A run that can't be looked at for as long as a lost reply
-// waits for a record of its run puts the try off, for unseatedWhy when seating the member again was refused and for unreachableWhy
-// otherwise. A lease lost, or icebath stopping, leaves the run to whoever holds the room next, which finds it by its receipt
+// trace polls a remote run until completion, relaying stops and approval prompts while re-authorizing expired seats as needed.
 func (w *worker) trace(ctx context.Context, a *attempt, seat link.Seat, run string) {
 	r := w.runtime
 	a.elsewhere = "peer-run:" + run
 	wait := pollLeast
 	stopped := false
 	var last link.Standing
-	// When the reads of how the run stands began to fail, zero while they succeed
+	// Timestamp when status polling started failing; zero while healthy.
 	var failing time.Time
 	for {
 		if a.left() || w.lost || r.stopping() {
@@ -749,7 +701,7 @@ func (w *worker) trace(ctx context.Context, a *attempt, seat link.Seat, run stri
 					continue
 				}
 				r.failedAt(ctx, a.found.ID, a.member.ID, relinked)
-				// Seating the member again was refused, so what the run comes to can't be read and the reply waits for the user
+				// Defer immediately if re-authorization was explicitly rejected.
 				if outOfReach(relinked) == unseatedWhy {
 					w.putOff(ctx, a, unseatedWhy, relinked)
 					return
@@ -786,7 +738,7 @@ func (w *worker) trace(ctx context.Context, a *attempt, seat link.Seat, run stri
 	}
 }
 
-// Takes the approvals a run at the icebath of a member waits on to the room, and the answers given in the room back to it
+// relay syncs remote approval prompts with the room store and forwards user answers to the remote run.
 func (w *worker) relay(ctx context.Context, a *attempt, seat link.Seat, run string, standing link.Standing) {
 	r := w.runtime
 	var prompts []runner.Approval
@@ -804,7 +756,7 @@ func (w *worker) relay(ctx context.Context, a *attempt, seat link.Seat, run stri
 	waiting, err := r.store.Waiting(ctx, a.found.ID)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "The approvals a room waits on could not be read")
+			r.troubled(ctx, err, "Failed to read pending room approvals")
 		}
 		return
 	}
@@ -815,7 +767,7 @@ func (w *worker) relay(ctx context.Context, a *attempt, seat link.Seat, run stri
 		}
 		if err := seat.Approve(ctx, run, ask.Request, ask.Choice); err != nil && !errors.Is(err, room.ErrNoAsk) {
 			if failure, ok := errors.AsType[*peers.Failure](err); !ok || failure.Status != 404 {
-				r.troubled(ctx, err, "An approval answer could not be sent to the member's icebath")
+				r.troubled(ctx, err, "Failed to send approval answer to remote host")
 				return
 			}
 		}
@@ -825,9 +777,7 @@ func (w *worker) relay(ctx context.Context, a *attempt, seat link.Seat, run stri
 	}
 }
 
-// What a run at the icebath of a member came to for its task: cut off by what is no doing of the reply, such as that icebath stopping or
-// going away before the run ended, waits its turn again. Stopped there by other means, failed or past its time has failed. Completed is
-// settled with its text and the files it shared pulled into the room for the event its reply is written under
+// judgeRemote maps a completed remote run's status to a local task verdict, pulling shared files into the room.
 func (r *Runtime) judgeRemote(ctx context.Context, found room.Room, member room.Member, task room.Task, standing link.Standing,
 	seat link.Seat) (verdict, error) {
 	cut := cutOff(standing)
@@ -837,7 +787,7 @@ func (r *Runtime) judgeRemote(ctx context.Context, found room.Room, member room.
 	case cut:
 		return verdict{again: true}, nil
 	case standing.Status == room.GuestCancelled:
-		return failure(strs.Filled(standing.Error, "The reply was stopped on the member's icebath."), "", 0), nil
+		return failure(strs.Filled(standing.Error, "The reply was stopped on the remote host."), "", 0), nil
 	case standing.Status == room.GuestFailed:
 		return failure(standing.Error, standing.Cause, 0), nil
 	}
@@ -852,8 +802,7 @@ func (r *Runtime) judgeRemote(ctx context.Context, found room.Room, member room.
 	return verdict{outcome: room.Settled, result: room.Result{Text: text, Files: shared, Truncated: truncated}}, nil
 }
 
-// The text of a reply of a member of another icebath and the files it shared, pulled from there into the room and committed to the event
-// its reply is written under. A file the room can't keep is named in a note of the text that says why
+// pulled downloads files shared by a remote reply into the room store, appending failure notes for rejected files.
 func (r *Runtime) pulled(ctx context.Context, found room.Room, member room.Member, task room.Task, standing link.Standing,
 	seat link.Seat) (string, []room.File, error) {
 	text, notes := standing.Output, []string{}
@@ -863,7 +812,7 @@ func (r *Runtime) pulled(ctx context.Context, found room.Room, member room.Membe
 	var kept []string
 	for i, listed := range standing.Files {
 		if i >= room.MaxMessageFiles {
-			notes = append(notes, fmt.Sprintf("[%s was not shared. One message shares %d files at most.]", listed.Name, room.MaxMessageFiles))
+			notes = append(notes, fmt.Sprintf("[%s was not shared; a message accepts at most %d files.]", listed.Name, room.MaxMessageFiles))
 			continue
 		}
 		data, err := seat.Pull(ctx, listed)
@@ -871,14 +820,14 @@ func (r *Runtime) pulled(ctx context.Context, found room.Room, member room.Membe
 			if unreachable(err) || link.Reauthorize(err) {
 				return "", nil, err
 			}
-			notes = append(notes, "["+listed.Name+" was not shared. "+strs.Full(err.Error())+"]")
+			notes = append(notes, "["+listed.Name+" could not be shared: "+strs.Full(err.Error())+"]")
 			continue
 		}
 		file, err := r.store.Put(ctx, room.Upload{Room: found.ID, ID: "peer." + standing.Run + "." + strconv.Itoa(i), Name: listed.Name,
 			Mime: listed.Mime, Data: data})
 		switch {
 		case errors.Is(err, room.ErrFile):
-			notes = append(notes, "["+listed.Name+" was not shared. "+err.Error()+"]")
+			notes = append(notes, "["+listed.Name+" could not be shared: "+err.Error()+"]")
 			continue
 		case err != nil:
 			return "", nil, err
@@ -890,7 +839,7 @@ func (r *Runtime) pulled(ctx context.Context, found room.Room, member room.Membe
 		committed, err := r.store.Commit(ctx, room.Commit{Room: found.ID, Event: policy.ReplyID(task), Files: kept, Shown: true})
 		switch {
 		case errors.Is(err, room.ErrFile):
-			notes = append(notes, "[The reply's files were not shared. "+err.Error()+"]")
+			notes = append(notes, "[Reply files could not be shared: "+err.Error()+"]")
 		case err != nil:
 			return "", nil, err
 		default:
@@ -903,7 +852,7 @@ func (r *Runtime) pulled(ctx context.Context, found room.Room, member room.Membe
 	return text, shared, nil
 }
 
-// Ends a followed try of a member of another icebath by what its run came to, in one move, as conclude ends one that ran here
+// settleRemote records the final outcome of a completed remote attempt in the store.
 func (w *worker) settleRemote(ctx context.Context, a *attempt, standing link.Standing, seat link.Seat) {
 	r := w.runtime
 	defer a.finish()
@@ -951,18 +900,17 @@ func (w *worker) settleRemote(ctx context.Context, a *attempt, standing link.Sta
 		}
 		if errors.Is(err, room.ErrInvalid) && ruled.outcome == room.Settled {
 			ruled = failure(strs.Full(err.Error()), "", 0)
-			return errors.New("The reply could not be stored, so it is recorded as failed.")
+			return errors.New("Failed to store reply; recording as failed.")
 		}
 		return err
 	})
 	if landed {
 		log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
-			Str("run", standing.Run).Str("came", how).Msg("A remote member's reply finished")
+			Str("run", standing.Run).Str("came", how).Msg("Remote member reply finished")
 	}
 }
 
-// How the run of a try of a member of another icebath stands there, by its receipt or, without one, by the try. false when its icebath
-// took no run of the try
+// standing looks up the current remote run status by receipt or task/generation, returning false if no run was started.
 func (r *Runtime) standing(ctx context.Context, found room.Room, member room.Member, task room.Task) (link.Seat, link.Standing, bool,
 	error) {
 	seat, _, err := r.reach(ctx, found, member)
@@ -992,15 +940,14 @@ func (r *Runtime) standing(ctx context.Context, found room.Room, member room.Mem
 	return seat, standing, true, nil
 }
 
-// Forgets the receipt of a try whose run the icebath of the member answered it does not hold, so the try reads as one with no run
-// there, what can't be forgotten told in the log
+// unnoted deletes a stale run receipt when the remote host reports 404.
 func (r *Runtime) unnoted(ctx context.Context, receipt room.Receipt) {
 	if _, err := r.store.DropReceipt(ctx, receipt); err != nil {
-		r.troubled(ctx, err, "The receipt of a run a remote member's icebath no longer holds could not be dropped")
+		r.troubled(ctx, err, "Failed to delete stale remote run receipt")
 	}
 }
 
-// Asks the run of the try of a member of another icebath to stop, saying why, without waiting for it
+// interruptRemote asynchronously requests the remote host to stop the run for a task attempt.
 func (r *Runtime) interruptRemote(found room.Room, member room.Member, task room.Task, why string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1014,16 +961,12 @@ func (r *Runtime) interruptRemote(found room.Room, member room.Member, task room
 			return
 		}
 		if _, err := seat.Stop(ctx, receipt.Run, why); err != nil {
-			log.Debug().Str("room", found.ID).Str("member", member.ID).Err(err).Msg("A remote member's reply could not be asked to stop")
+			log.Debug().Str("room", found.ID).Str("member", member.ID).Err(err).Msg("Failed to request remote reply stop")
 		}
 	}()
 }
 
-// Finishes a stop asked of a try of a member of another icebath: its run there asked to stop and, once it ended, the try cancelled, or
-// settled all the same when it ended by itself first. A run still going, or one that can't be looked at, keeps the room waiting for as
-// long as a lost reply waits for a record of its run from when the stop was asked. Past that the try is put off as findRemote puts one
-// off, never cancelled, as the run may still go on there: for unconfirmedWhy when its icebath answers and the run did not stop, for
-// unseatedWhy when seating the member again was refused, and for unreachableWhy otherwise. Whether the try was moved
+// stopRemote drives a stopping remote task to completion, deferring after grace if unconfirmed or unreachable.
 func (w *worker) stopRemote(ctx context.Context, found room.Room, member room.Member, task room.Task) bool {
 	r := w.runtime
 	seat, standing, took, err := r.standing(ctx, found, member, task)
@@ -1032,8 +975,7 @@ func (w *worker) stopRemote(ctx context.Context, found room.Room, member room.Me
 		if !link.Reauthorize(err) && !missing(err) {
 			return w.unconfirmed(ctx, found, task, outOfReach(err))
 		}
-		// The seat is no longer the room's, or the icebath of the member no longer has the run, so no run of it goes on for the room:
-		// the stop is over
+		// Seat or run is gone on the remote host, so no remote run remains active.
 		took = false
 	}
 	if took && !standing.Over() {
@@ -1055,8 +997,7 @@ func (w *worker) stopRemote(ctx context.Context, found room.Room, member room.Me
 		ruled, err := r.judgeRemote(ctx, found, member, task, standing, seat)
 		if err != nil {
 			r.failedAt(ctx, found.ID, member.ID, err)
-			// The files of a run that ended there can't be pulled while its icebath can't be reached. A seat it no longer takes is marked
-			// to be seated again, and the next look pulls them under the new grant
+			// Defer file pulls on transient reachability errors; re-authorization errors block until next poll.
 			if unreachable(err) {
 				return w.unconfirmed(ctx, found, task, outOfReach(err))
 			}
@@ -1075,9 +1016,7 @@ func (w *worker) stopRemote(ctx context.Context, found room.Room, member room.Me
 	return w.moves(ctx, found, task, how, move)
 }
 
-// Keeps the room waiting while a stop of a try of a member of another icebath is not confirmed, for as long as a lost reply waits for a
-// record of its run from when the stop was asked, then puts the try off for the word given, so the replies after it go on. It is never
-// cancelled, as its run may still go on there. Whether the try was moved
+// unconfirmed blocks the room during grace for an unconfirmed remote stop, then defers the task so subsequent tasks can proceed.
 func (w *worker) unconfirmed(ctx context.Context, found room.Room, task room.Task, why string) bool {
 	r := w.runtime
 	if time.Since(task.Updated) < r.grace {
@@ -1090,11 +1029,7 @@ func (w *worker) unconfirmed(ctx context.Context, found room.Room, task room.Tas
 	})
 }
 
-// Looks for a lost try of a member of another icebath where it ran: one whose run still goes on there is taken up again and followed from
-// here. One whose run ended is ended by what it came to. One its icebath took no run of, or no longer has the run of, waits its turn
-// again once the grace is over, and so does one whose seat that icebath no longer takes, as no run of it goes on. One whose run can't be
-// looked at keeps the room waiting for the grace, then is put off for unseatedWhy when seating the member again was refused and for
-// unreachableWhy otherwise, so the replies after it go on. Whether the try was moved
+// findRemote recovers an indeterminate remote task by re-adopting an active run, settling a finished run, or requeuing/deferring after grace.
 func (w *worker) findRemote(ctx context.Context, found room.Room, member room.Member, task room.Task) bool {
 	r := w.runtime
 	seat, standing, took, err := r.standing(ctx, found, member, task)
@@ -1128,7 +1063,7 @@ func (w *worker) findRemote(ctx context.Context, found room.Room, member room.Me
 		try, err := r.store.Adopt(ctx, task.Identity, w.lease, task.Generation, task.Cancels)
 		if err != nil {
 			if !w.fenced(err) && !moved(err) {
-				r.troubled(ctx, err, "A remote member's running reply could not be followed again")
+				r.troubled(ctx, err, "Failed to re-adopt remote reply run")
 				w.blocked = true
 			}
 			return false
@@ -1140,7 +1075,7 @@ func (w *worker) findRemote(ctx context.Context, found room.Room, member room.Me
 		r.enter(a)
 		defer r.forget(a)
 		log.Info().Str("room", found.ID).Str("member", member.ID).Str("task", task.Task).Str("run", standing.Run).
-			Msg("A remote member's running reply is followed again")
+			Msg("Resumed tracking remote reply")
 		w.trace(ctx, a, seat, standing.Run)
 		return true
 	}
@@ -1154,10 +1089,7 @@ func (w *worker) findRemote(ctx context.Context, found room.Room, member room.Me
 	return w.moves(ctx, found, task, how, move)
 }
 
-// Ends a try of a member of another icebath that stands as running under this very lease while no worker follows it: one whose run still
-// goes on is followed from here, one that ended is ended by what it came to, one its icebath never took, no longer has the run of or
-// no longer takes the seat of waits its turn again. One whose run can't be looked at keeps the room waiting for the grace, then is put
-// off as findRemote puts one off. Whether the try was moved
+// strayRemote resolves an unfollowed remote task marked running under this lease by tracing, settling, requeuing, or deferring after grace.
 func (w *worker) strayRemote(ctx context.Context, found room.Room, member room.Member, task room.Task) bool {
 	r := w.runtime
 	try := room.Attempt{Identity: task.Identity, Lease: w.lease, Generation: task.Generation, Cancels: task.Cancels}

@@ -11,35 +11,33 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/generation"
 )
 
-// Ask is one request as icebath's tools give it, before it is shaped for a model.
+// Ask contains tool-level generation parameters before schema adaptation.
 type Ask struct {
 	Prompt, Negative string
-	// Shape is a picture's shape: landscape, square or portrait. Empty for a video.
+	// Shape selects an image aspect preset (landscape, square, or portrait); empty for videos.
 	Shape string
 	// Ratio and Resolution are for a video, such as 16:9 and 720p.
 	Ratio, Resolution      string
 	Duration, Seed, Factor *int
 	Audio                  *bool
-	// Images are the pictures to edit, animate or upscale, the main one first. Those the schema's picture field does not take go with the
-	// references. References are pictures that guide the look only. Video is the URL for a video to upscale.
+	// Images lists source images (primary first; overflow moves to References). References provide style or subject guidance. Video is the URL to upscale.
 	Images     []string
 	References []string
 	Video      string
-	// Extra holds values for the schema's own properties, sent as given when the schema states the property.
+	// Extra passes through provider-specific schema properties when declared by the schema.
 	Extra map[string]any
 }
 
-// renamed starts a learned remedy that sends a refused field's value under another field.
+// Prefix for learned remedies that rename a refused field.
 const renamed = "field:"
 
-// Renamed returns the remedy that sends a refused field's value under the field given.
+// Renamed returns a learned remedy string that maps a refused field to field.
 func Renamed(field string) string { return renamed + field }
 
-// ratios are the aspect ratios a picture's shape asks for.
+// Default aspect ratios mapped from image shape presets.
 var ratios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
 
-// Build returns the request body for the ask, shaped by the schema and by the lessons from the model's refusals, which facts contains. An
-// unknown schema gives the plain request: the prompt, the pictures and the asked values under the common field names.
+// Build constructs a provider request payload from ask, adapting to the input schema and learned refusal remedies in facts.
 func (in Input) Build(ask Ask, facts generation.Model) map[string]any {
 	var out map[string]any
 	if in.Known() {
@@ -172,8 +170,7 @@ func plain(ask Ask, facts generation.Model) map[string]any {
 	return out
 }
 
-// Fits reports whether a request for the ask can be built: the schema takes the pictures or the video the ask gives, and every property it
-// requires is filled. An unknown schema fits every ask.
+// Fits reports whether the schema supports all inputs in ask and can satisfy all required properties.
 func (in Input) Fits(ask Ask) bool {
 	if !in.Known() {
 		return true
@@ -198,8 +195,7 @@ func (in Input) Fits(ask Ask) bool {
 	return false
 }
 
-// pictures puts the pictures under the schema's picture fields: the main one, or as many as its list takes, then the rest and the
-// references under its reference list. most, when above zero, is the total picture limit taught by a refusal.
+// pictures populates source and reference image fields within schema and refusal-learned limits.
 func (in Input) pictures(out map[string]any, images, references []string, most int) {
 	if len(images)+len(references) == 0 {
 		return
@@ -242,8 +238,7 @@ func (in Input) pictures(out map[string]any, images, references []string, most i
 	}
 }
 
-// listOf returns the addresses as a list's items: the addresses themselves, or objects with the address under url when the items are
-// objects. Each object also gets the defaults for its other required fields.
+// listOf formats image URLs as strings or {"url": ...} objects with required defaults when the schema expects objects.
 func listOf(addresses []string, item map[string]any) []any {
 	out := make([]any, len(addresses))
 	properties, _ := item["properties"].(map[string]any)
@@ -266,7 +261,7 @@ func listOf(addresses []string, item map[string]any) []any {
 	return out
 }
 
-// size puts a picture's shape under the schema's aspect ratio, size, or width and height fields.
+// size maps shape to the schema's aspect ratio, size preset, or width/height fields.
 func (in Input) size(out map[string]any, shape string, facts generation.Model) {
 	text, ok := ratios[shape]
 	if !ok {
@@ -311,7 +306,7 @@ func (in Input) size(out map[string]any, shape string, facts generation.Model) {
 	}
 }
 
-// duration sets the accepted length nearest the asked length, in the schema's own format.
+// duration sets the supported duration closest to asked, respecting schema and resolution-specific limits.
 func (in Input) duration(out map[string]any, asked int, facts generation.Model) {
 	name := in.Duration()
 	if name == "" {
@@ -365,7 +360,7 @@ func (in Input) duration(out map[string]any, asked int, facts generation.Model) 
 	out[name] = strconv.Itoa(picked)
 }
 
-// settle fills a required property the request lacks with its default, otherwise with the first value it lists. False when it can't.
+// settle populates a missing required property from its default or first enum value, returning false if neither exists.
 func (in Input) settle(out map[string]any, name string) bool {
 	if _, set := out[name]; set {
 		return true
@@ -382,7 +377,7 @@ func (in Input) settle(out map[string]any, name string) bool {
 	return false
 }
 
-// alternative fills the first set of properties that a top level anyOf or oneOf requires and that can be filled, unless one set is filled.
+// alternative satisfies the first fillable top-level anyOf/oneOf required group if none is already satisfied.
 func (in Input) alternative(out map[string]any) {
 	for _, names := range in.alternatives {
 		if all(out, names) {
@@ -415,7 +410,7 @@ func all(out map[string]any, names []string) bool {
 	return true
 }
 
-// objectWith returns the branch of a property that is an object with the fields, nil when there is none.
+// objectWith returns the first object schema branch of p containing all specified fields, or nil.
 func objectWith(p map[string]any, fields ...string) map[string]any {
 	for _, variant := range variants(p) {
 		properties, _ := variant["properties"].(map[string]any)
@@ -435,7 +430,7 @@ func objectWith(p map[string]any, fields ...string) map[string]any {
 	return nil
 }
 
-// dims returns a width and height of the ratio at about a megapixel, in steps of 64, kept within the bounds the fields state.
+// dims computes 64-aligned width and height near 1 MP matching target aspect ratio within schema bounds.
 func dims(target float64, width, height map[string]any) (int, int) {
 	if target <= 0 {
 		target = 1
@@ -483,8 +478,7 @@ func widthHeight(text string) (int, int, bool) {
 	return width, height, ok && err1 == nil && err2 == nil && width > 0 && height > 0
 }
 
-// nearestPreset returns the named size with the ratio nearest the target: the ratio written in its name, such as landscape_16_9, or 1 for
-// a square size. It is empty when the names have no ratios.
+// nearestPreset selects the named size preset with an implied aspect ratio closest to target, or "" if none match.
 func nearestPreset(values []string, target float64) string {
 	best, gap := "", math.Inf(1)
 	for _, value := range values {
@@ -512,8 +506,7 @@ func nearestPreset(values []string, target float64) string {
 	return best
 }
 
-// nearestResolution returns the listed resolution that matches the asked resolution, otherwise the listed resolution nearest in height,
-// such as 768p for 720p. It is empty when the listed values have no heights.
+// nearestResolution returns an exact resolution match or the closest listed height (e.g. 768p for 720p).
 func nearestResolution(asked string, values []string) string {
 	for _, value := range values {
 		if strings.EqualFold(value, asked) {
@@ -535,7 +528,7 @@ func nearestResolution(asked string, values []string) string {
 	return best
 }
 
-// pixels returns the height a resolution such as 720p or 4k stands for.
+// pixels parses a resolution label such as 720p or 4k into numeric pixel height.
 func pixels(text string) (float64, bool) {
 	m := pixelsText.FindStringSubmatch(strings.TrimSpace(text))
 	if m == nil {
@@ -551,7 +544,7 @@ func pixels(text string) (float64, bool) {
 	return n, true
 }
 
-// cut returns the text cut to the limit in characters, the whole text when the limit is 0.
+// cut truncates text to limit runes when limit > 0.
 func cut(text string, limit int) string {
 	if limit <= 0 {
 		return text
@@ -563,7 +556,7 @@ func cut(text string, limit int) string {
 	return string(runes[:limit])
 }
 
-// Decoded returns a learned value in its JSON form: a number or a boolean, otherwise the text itself.
+// Decoded parses a learned remedy value as float64, bool, or plain string.
 func Decoded(text string) any {
 	if n, err := strconv.ParseFloat(text, 64); err == nil {
 		return n
@@ -606,8 +599,7 @@ func anyList(values []string) []any {
 	return out
 }
 
-// Media returns the addresses in a reply's value, in order: a text with an address, an object's url, or the addresses in a list or in an
-// object's values.
+// Media extracts unique HTTP(S) and data URLs recursively from a response value.
 func Media(value any) []string {
 	var out []string
 	var walk func(value any, depth int)

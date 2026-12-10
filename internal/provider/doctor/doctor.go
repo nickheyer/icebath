@@ -18,25 +18,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How soon before a sign-in ends the doctor says so
+// Warn when an OAuth sign-in expires within this window.
 const ending = 3 * 24 * time.Hour
 
 type checks struct {
-	// The service of the providers, whose words for how each stands every screen and command uses
+	// Shared provider service used for status messages across UI and CLI.
 	service     providerv1connect.ProviderServiceHandler
 	providers   *provider.Provider
 	credentials *credentials.Credentials
 	models      *models.Models
 }
 
-// Registers the checks of the providers of the profile: how each stands and whether each answers with its key
+// Register adds provider status, header, pricing, and connectivity checks to doctor.
 func Register(host *doctor.Doctor, service providerv1connect.ProviderServiceHandler, p *provider.Provider, c *credentials.Credentials,
 	m *models.Models) {
 	host.Register(checks{service: service, providers: p, credentials: c, models: m})
 }
 
-// The checks of how the providers stand, of the headers they add and of what the main model costs at each speed, and one check for each
-// provider of whether it answers with its key, which says nothing of a provider whose models nothing lists
+// Checks returns provider status, header, speed-tier pricing, and per-provider connectivity checks.
 func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	out := []doctor.Check{{Name: "provider.providers", Title: "Providers", Area: doctor.AreaModels, Order: 10, Run: c.standing},
 		{Name: "provider.headers", Title: "Headers providers add", Area: doctor.AreaModels, Order: 12, Run: c.headers},
@@ -54,9 +53,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	return out
 }
 
-// What each provider of the profile adds to its requests, its kind's variables such as ANTHROPIC_CUSTOM_HEADERS and its own Headers and
-// Query: one that can't be sent, which stops its requests, one left out because icebath sets it, and a variable of OpenAI's own host its
-// address is not
+// headers checks custom headers and query parameters for invalid, ignored, or host-mismatched entries.
 func (c checks) headers(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, instance := range c.providers.Instances(cfg) {
@@ -69,25 +66,23 @@ func (c checks) headers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		}
 		additions, failed := instance.Spec.Additional(instance.Settings, base, keyed, err == nil && route.Sign != nil)
 		if failed != nil {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " can't send requests because one of its extra headers or parameters is invalid",
-				Detail: doctor.Said(failed), Key: instance.ID + ":unsendable", Fix: "Correct what the detail names, in /providers or in the variable."})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " cannot send requests due to an invalid extra header or parameter",
+				Detail: doctor.Said(failed), Key: instance.ID + ":unsendable", Fix: "Fix the invalid entry shown in detail under /providers or in the environment variable."})
 			continue
 		}
 		for _, why := range additions.Refused {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " leaves out a header it is given", Detail: why,
-				Key: instance.ID + ":" + why, Fix: "Remove it where the detail says it comes from, or leave it to icebath."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " ignores a configured header", Detail: why,
+				Key: instance.ID + ":" + why, Fix: "Remove it from the source shown in detail, or let icebath manage it."})
 		}
 		for _, why := range additions.Unsent {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " does not send a variable meant for another host",
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " skips an environment variable meant for another host",
 				Detail: why, Key: instance.ID + ":" + why})
 		}
 	}
 	return out, nil
 }
 
-// speeds checks whether the main model's cost is known at each speed tier that a source lists for it beside the normal one, as a request
-// the tier served is billed: a tier whose price for the model is not known leaves the cost of the requests it serves out of every sum. A
-// tier the provider refused for the model is left out.
+// speeds checks whether pricing is known for each speed tier offered by the primary model.
 func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	providerKey, modelKey, ok := c.providers.Primary()
 	if !ok {
@@ -113,30 +108,28 @@ func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		word := provider.TierWord(tier)
 		if _, known := c.models.TierPrice(cfg, route, tier); !known {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: "What " + model + " costs at " + word + " speed on " + instance.Label() +
-				" is not known, so the requests it serves at that speed are left out of what was spent", Key: "unpriced:" + tier,
-				Fix: "Pick a model whose prices are known at that speed with /model, or set Speed to Normal."})
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Pricing for " + model + " at " + word + " speed on " + instance.Label() +
+				" is unknown; requests at that speed are excluded from cost totals", Key: "unpriced:" + tier,
+				Fix: "Pick a model with known pricing at that speed using /model, or set Speed to Normal."})
 			continue
 		}
 		priced = append(priced, word)
 	}
 	if len(out) == 0 && len(priced) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "What " + model + " costs at " + strs.And(priced) + " speed is known"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Pricing for " + model + " at " + strs.And(priced) + " speed is known"})
 	}
 	return out, nil
 }
 
-// How each provider of the profile stands, by the words every screen uses: one turned off, one that can't take requests and why, an
-// account that must sign in again, which is renewed on repair when it can be, and a sign-in that ends soon. A provider turned off is
-// listed as off and nothing of it is checked further
+// standing reports provider readiness, disabled providers, account authentication failures, and expiring sign-ins.
 func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	listed, err := c.service.List(ctx, &providerv1.ListRequest{Profile: cfg.Profile()})
 	if err != nil {
 		return nil, err
 	}
 	if len(listed.GetProviders()) == 0 {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "No provider is set up, so no model can answer", Key: "none",
-			Fix: "Add a provider in /providers, or put a provider API key in the profile's .env."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "No provider is configured, so no model can respond", Key: "none",
+			Fix: "Add a provider in /providers, or set a provider API key in the profile's .env."}}, nil
 	}
 	var out []doctor.Finding
 	ready, off := 0, 0
@@ -144,8 +137,8 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		name := message.GetDisplayName()
 		if message.GetDisabled() {
 			off++
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + " is turned off", Key: "off:" + message.GetName(),
-				Detail: "no request goes to it and nothing asks it for models until it is turned on in /providers"})
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + " is disabled", Key: "off:" + message.GetName(),
+				Detail: "requests and model lookups skip it until enabled in /providers"})
 			continue
 		}
 		switch state := message.GetState(); {
@@ -154,7 +147,7 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		case strings.HasPrefix(state, "Limit reached"):
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + ": " + strs.Lower(state), Key: "limited:" + message.GetName()})
 		default:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " can't take requests", Detail: state,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " cannot accept requests", Detail: state,
 				Fix: strs.Full(strs.Filled(message.GetWhy(), message.GetStanding(), "Connect it in /providers.")), Key: "unready:" + message.GetName()})
 		}
 		for _, account := range message.GetAccounts() {
@@ -165,22 +158,22 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	case ready > 0:
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(ready, "provider", "is", "are") + " ready"})
 	case off == len(listed.GetProviders()):
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Every provider is turned off, so no model can answer", Key: "all-off",
-			Fix: "Turn a provider on in /providers."})
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "All providers are disabled, so no model can respond", Key: "all-off",
+			Fix: "Enable a provider in /providers."})
 	}
 	return out, nil
 }
 
-// account reports a provider account's problems: it must sign in again, or its sign-in ends soon.
+// account reports authentication and expiration issues for a provider account.
 func (c checks) account(cfg *config.Config, message *providerv1.Provider, account *providerv1.Account) []doctor.Finding {
 	name, title := message.GetDisplayName(), account.GetTitle()
 	key := message.GetName() + "/" + account.GetName()
 	var out []doctor.Finding
 	switch account.GetStatus() {
 	case credentials.NeedsSignIn, credentials.Gone:
-		finding := doctor.Finding{Status: doctor.Warn, Text: name + ": the account " + title + " must sign in again",
+		finding := doctor.Finding{Status: doctor.Warn, Text: name + ": account " + title + " must sign in again",
 			Detail: strs.Filled(account.GetReason(), account.GetState()), Key: "sign-in:" + key,
-			Fix: "Sign " + title + " in again on the " + name + " page in /providers."}
+			Fix: "Re-authenticate " + title + " on the " + name + " page in /providers."}
 		if account.GetRenewable() {
 			finding.Repair = func(ctx context.Context) (string, error) {
 				renewed, err := c.service.Renew(ctx, &providerv1.RenewRequest{Provider: message.GetName(), Account: account.GetName(),
@@ -188,29 +181,27 @@ func (c checks) account(cfg *config.Config, message *providerv1.Provider, accoun
 				if err != nil {
 					return "", err
 				}
-				return "Renewed the sign-in for " + title + " on " + name + ": " + strs.Lower(renewed.GetAccount().GetState()), nil
+				return "Refreshed sign-in for " + title + " on " + name + ": " + strs.Lower(renewed.GetAccount().GetState()), nil
 			}
 		}
 		out = append(out, finding)
 	case credentials.Unavailable:
 		if missing := account.GetMissing(); missing != "" {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + ": the account " + title + " has no credential", Detail: missing,
-				Fix: "Give " + title + " its key, or sign it in, on the " + name + " page in /providers.", Key: "missing:" + key})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + ": account " + title + " has no credential", Detail: missing,
+				Fix: "Set a key or sign in for " + title + " on the " + name + " page in /providers.", Key: "missing:" + key})
 		}
 	}
 	if expires := account.GetExpires(); expires != nil && account.GetStatus() != credentials.NeedsSignIn {
 		if left := time.Until(expires.AsTime()); left > 0 && left < ending && !account.GetRenewable() {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + ": the sign-in for " + title + " ends " +
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + ": sign-in for " + title + " expires " +
 				expires.AsTime().Local().Format("Mon 2 Jan 15:04"), Key: "ending:" + key,
-				Fix: "Sign " + title + " in again on the " + name + " page in /providers before then."})
+				Fix: "Re-authenticate " + title + " on the " + name + " page in /providers before expiration."})
 		}
 	}
 	return out
 }
 
-// Whether the provider answers with its key, as a listing of its models asked now finds: refused, out of credit, held back, unreachable,
-// or answering with its list. A kind whose listing refuses even a working key has a key when it holds one, and its listing is not asked. A
-// provider turned off is never asked
+// answers verifies connectivity by requesting the provider's model list when supported.
 func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]doctor.Finding, error) {
 	instance, ok := c.providers.Instance(cfg, id)
 	if !ok || instance.Disabled {
@@ -221,38 +212,38 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 		return nil, nil
 	}
 	route, name := viewed.Route, instance.Label()
-	// A kind whose listing refuses even a working key is never asked, since its listing says nothing of the key
+	// Skip model listing when the provider's listing endpoint rejects valid keys.
 	if listingRefuses(instance, route) {
 		return []doctor.Finding{{Status: doctor.Good, Text: name + " has a key",
-			Detail: "its listing of models refuses even a working key, so it is not asked"}}, nil
+			Detail: "model listing rejects valid keys, so connectivity check was skipped"}}, nil
 	}
 	catalog := c.models.Catalog(ctx, cfg, route, true)
 	unlisted := catalog.Unlisted
 	switch {
 	case len(catalog.IDs) > 0 && !catalog.StandIn:
-		return []doctor.Finding{{Status: doctor.Good, Text: name + " answers with its key", Detail: "it lists " + strs.Count(len(catalog.IDs), "model")}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: name + " accepts its key", Detail: "lists " + strs.Count(len(catalog.IDs), "model")}}, nil
 	case unlisted == nil:
 		return nil, nil
 	case unlisted.Status == http.StatusUnauthorized || unlisted.Status == http.StatusForbidden:
-		return []doctor.Finding{{Status: doctor.Fail, Text: name + " refuses its key", Detail: fmt.Sprintf("HTTP %d", unlisted.Status),
-			Fix: "Put a working key on the " + name + " page in /providers.", Key: "refused"}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: name + " rejected its key", Detail: fmt.Sprintf("HTTP %d", unlisted.Status),
+			Fix: "Configure a valid key on the " + name + " page in /providers.", Key: "refused"}}, nil
 	case unlisted.Status == http.StatusPaymentRequired:
-		return []doctor.Finding{{Status: doctor.Fail, Text: name + " says the account is out of credit", Detail: "HTTP 402",
-			Fix: "Add credit to your " + name + " account, or choose another provider with /model.", Key: "credit"}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: name + " reports insufficient credit", Detail: "HTTP 402",
+			Fix: "Add credit to your " + name + " account, or pick another provider with /model.", Key: "credit"}}, nil
 	case unlisted.Status == http.StatusTooManyRequests:
-		return []doctor.Finding{{Status: doctor.Warn, Text: name + " holds back requests at the moment", Detail: "HTTP 429",
-			Fix: "Wait a while, or use another account or provider.", Key: "limited"}}, nil
+		return []doctor.Finding{{Status: doctor.Warn, Text: name + " is rate-limiting requests", Detail: "HTTP 429",
+			Fix: "Wait and retry, or switch to another account or provider.", Key: "limited"}}, nil
 	case unlisted.Status != 0:
-		return []doctor.Finding{{Status: doctor.Warn, Text: fmt.Sprintf("%s answered the listing of its models with HTTP %d", name, unlisted.Status),
+		return []doctor.Finding{{Status: doctor.Warn, Text: fmt.Sprintf("%s returned HTTP %d from model listing", name, unlisted.Status),
 			Key: "status"}}, nil
 	case unlisted.Err != nil:
-		return []doctor.Finding{{Status: doctor.Fail, Text: name + " can't be reached", Detail: doctor.Said(unlisted.Err), Key: "unreached",
-			Fix: "Check this computer's network and the " + name + " address: " + route.Shown() + "."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: name + " is unreachable", Detail: doctor.Said(unlisted.Err), Key: "unreached",
+			Fix: "Check network connectivity and the " + name + " address: " + route.Shown() + "."}}, nil
 	}
 	return nil, nil
 }
 
-// Whether a route holds a key for a kind whose listing refuses even a working key, so a listing asked of it says nothing of the key
+// listingRefuses reports whether the route has a credential for a kind with a model listing endpoint that rejects valid keys.
 func listingRefuses(instance provider.Instance, route provider.Route) bool {
 	keyed := strings.TrimSpace(route.APIKey) != "" || route.Token != nil || route.Sign != nil
 	return instance.Spec.ListingRefusesKey && keyed

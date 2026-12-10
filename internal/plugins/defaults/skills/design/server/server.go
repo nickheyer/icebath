@@ -21,7 +21,7 @@ type service struct {
 	verbs  *Verbs
 }
 
-// Mounts the design skills service and gives the words of /design and Hallmark's install commands, which the slash commands run too
+// Register mounts the design skills Connect service and returns Verbs for slash commands.
 func Register(registry *server.Registry, cfg *config.Config, p *packs.Packs) *Verbs {
 	verbs := &Verbs{config: cfg, packs: p}
 	registry.Register(&service{config: cfg, packs: p, verbs: verbs})
@@ -114,7 +114,7 @@ func (s *service) Lint(ctx context.Context, request *designv1.LintRequest) (*des
 	return &designv1.LintResponse{}, nil
 }
 
-// Runs a line of /design or of Hallmark's install commands typed on the screen, by the user at the window, who may run every verb
+// Command runs a /design or Hallmark install command from the UI with full permissions.
 func (s *service) Command(ctx context.Context, request *designv1.CommandRequest) (*designv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

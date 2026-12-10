@@ -21,8 +21,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// A fake of Google's sign-in and Code Assist API: each call it took, what loadCodeAssist answers for no project and for one, and what
-// onboarding finishes with
+// fake mocks Google OAuth and Code Assist API endpoints for tests.
 type fake struct {
 	mu        sync.Mutex
 	calls     []string
@@ -110,7 +109,7 @@ func TestSetupTakesTheTierAndPlanAnAccountHas(t *testing.T) {
 	server := f.serve(t)
 	got, err := api(server).Setup(context.Background(), os.Getenv, "token", "", Rules{})
 	if err != nil || got.Project != "managed-1" || got.Tier != "g1-ultra-tier" || got.Plan != "Google AI Ultra" || got.Credits[OneCredits] != "250" {
-		t.Errorf("the setup gave %+v, %v", got, err)
+		t.Errorf("Setup returned %+v, %v", got, err)
 	}
 }
 
@@ -124,11 +123,11 @@ func TestSetupOnboardsTheFreeTierWithoutAProject(t *testing.T) {
 	server := f.serve(t)
 	got, err := api(server).Setup(context.Background(), os.Getenv, "token", "", Rules{FreeWithoutProject: true})
 	if err != nil || got.Project != "free-1" || got.Tier != "free-tier" || got.Plan != "Free" || f.polls != 1 {
-		t.Errorf("the setup gave %+v, %v after %d polls", got, err, f.polls)
+		t.Errorf("Setup returned %+v, %v after %d polls", got, err, f.polls)
 	}
 	onboard := f.bodies["/v1internal:onboardUser"]
 	if onboard["tierId"] != "free-tier" || onboard["cloudaicompanionProject"] != nil {
-		t.Errorf("the free tier was onboarded with %v", onboard)
+		t.Errorf("unexpected onboardUser payload: %v", onboard)
 	}
 }
 
@@ -145,7 +144,7 @@ func TestSetupTellsWhatOnlyTheUserCanFix(t *testing.T) {
 			"ineligibleTiers": []any{map[string]any{"reasonCode": "UNSUPPORTED_LOCATION", "reasonMessage": "Not available in your country."}}},
 			want: "Not available in your country"},
 		"placeholder": {load: map[string]any{"currentTier": map[string]any{"id": "standard-tier"}, "cloudaicompanionProject": "default-cli-project"},
-			rules: Rules{Placeholders: []string{"default-cli-project"}}, want: "needs a Google Cloud project of your own"},
+			rules: Rules{Placeholders: []string{"default-cli-project"}}, want: "requires your own Google Cloud project"},
 		"project": {load: map[string]any{"projectValidationError": map[string]any{"message": "Project is not allowed"}},
 			want: "Google refused the project for Code Assist: Project is not allowed."},
 	}
@@ -156,14 +155,14 @@ func TestSetupTellsWhatOnlyTheUserCanFix(t *testing.T) {
 			_, err := api(server).Setup(context.Background(), os.Getenv, "token", "", c.rules)
 			var problem *SetupError
 			if !errors.As(err, &problem) || !strings.Contains(problem.Message, c.want) {
-				t.Errorf("the setup failed with %v", err)
+				t.Errorf("Setup failed with %v", err)
 			}
 		})
 	}
 	server := (&fake{load: func(string) map[string]any { return nil }}).serve(t)
 	if _, err := api(server).Setup(context.Background(), os.Getenv, "token", "1234567", Rules{}); err == nil ||
 		!strings.Contains(err.Error(), "project number") {
-		t.Errorf("a project number was taken: %v", err)
+		t.Errorf("expected error for numeric project ID, got %v", err)
 	}
 }
 
@@ -176,8 +175,8 @@ func TestSetupReadsARefusalGoogleExplains(t *testing.T) {
 	defer server.Close()
 	_, err := API{Program: "Test CLI", Base: server.URL}.Setup(context.Background(), os.Getenv, "token", "", Rules{})
 	var problem *SetupError
-	if !errors.As(err, &problem) || problem.Link != "https://forms.gle/x" || !strings.Contains(problem.Message, "turned off Test CLI") {
-		t.Errorf("a suspended account failed with %v", err)
+	if !errors.As(err, &problem) || problem.Link != "https://forms.gle/x" || !strings.Contains(problem.Message, "disabled Test CLI") {
+		t.Errorf("unexpected error for suspended account: %v", err)
 	}
 }
 
@@ -185,16 +184,16 @@ func TestQuotaGivesEachModelsBucket(t *testing.T) {
 	server := (&fake{}).serve(t)
 	buckets, err := api(server).Quota(context.Background(), os.Getenv, "token", "p")
 	if err != nil || len(buckets) != 1 || buckets[0].Model != "gemini-3-flash" || buckets[0].Remaining != 0.25 || buckets[0].Resets.IsZero() {
-		t.Fatalf("the quota is %+v, %v", buckets, err)
+		t.Fatalf("Quota returned %+v, %v", buckets, err)
 	}
 	usage := Usage("gemini", "Google AI Ultra", BucketLimits(buckets), map[string]string{OneCredits: "40"})
 	if usage.Plan != "Google AI Ultra" || len(usage.Windows) != 1 || *usage.Windows[0].Used != 75 || !usage.Windows[0].Model ||
 		usage.Details[0] != "Google AI credits left: 40" {
-		t.Errorf("the usage is %+v", usage)
+		t.Errorf("unexpected usage: %+v", usage)
 	}
 }
 
-// Points the sign-in at the fake for the test
+// signinAt redirects OAuth endpoints to the test server for the duration of the test.
 func signinAt(t *testing.T, server *httptest.Server) {
 	t.Helper()
 	authorize, token, userinfo := authorizeURL, tokenURL, userinfoURL
@@ -205,7 +204,7 @@ func signinAt(t *testing.T, server *httptest.Server) {
 var client = Client{Spec: "test-assist", Program: "Test CLI", ID: "client", Secret: "secret", Scopes: []string{"a", "b"}, Host: "localhost",
 	Port: 51121, Path: "/callback"}
 
-// A prompter whose answers paste what answer makes of the address it was shown
+// prompter creates a test Prompter that derives input from the displayed authorization URL.
 func prompter(answer func(link string) string) *credentials.Prompter {
 	var shown string
 	return &credentials.Prompter{Ctx: context.Background(), Out: io.Discard, Env: os.Getenv,
@@ -222,17 +221,17 @@ func TestASignInPastesWhatTheBrowserEndsOn(t *testing.T) {
 		return link.Query().Get("redirect_uri") + "?state=" + link.Query().Get("state") + "&code=the-code&scope=a"
 	}), client, FlowPaste)
 	if err != nil || tokens.Access != "access" || tokens.Refresh != "refresh" || tokens.Email != "me@example.com" || tokens.Expiry.Before(time.Now()) {
-		t.Fatalf("the sign-in gave %+v, %v", tokens, err)
+		t.Fatalf("SignIn returned %+v, %v", tokens, err)
 	}
 	query := link.Query()
 	if query.Get("redirect_uri") != "http://localhost:51121/callback" || query.Get("code_challenge_method") != "S256" ||
 		query.Get("access_type") != "offline" || query.Get("scope") != "a b" || query.Get("prompt") != "" {
-		t.Errorf("the sign-in asked %v", query)
+		t.Errorf("unexpected authorization query: %v", query)
 	}
 	_, err = SignIn(prompter(func(string) string { return "http://localhost:51121/callback?state=other&code=the-code" }), client, FlowPaste)
 	var failure *credentials.AuthError
 	if !errors.As(err, &failure) || failure.Code != "state_mismatch" {
-		t.Errorf("an address of another sign-in gave %v", err)
+		t.Errorf("expected state_mismatch error, got %v", err)
 	}
 	paged := client
 	paged.CodePage, paged.Consent = "https://codeassist.google.com/authcode", true
@@ -241,7 +240,7 @@ func TestASignInPastesWhatTheBrowserEndsOn(t *testing.T) {
 		return "https://codeassist.google.com/authcode?code=the-code"
 	}), paged, FlowPaste)
 	if err != nil || tokens.Access != "access" || link.Query().Get("redirect_uri") != paged.CodePage || link.Query().Get("prompt") != "consent" {
-		t.Errorf("a pasted code gave %+v, %v from %v", tokens, err, link)
+		t.Errorf("CodePage sign-in returned %+v, %v (link=%v)", tokens, err, link)
 	}
 }
 
@@ -251,13 +250,13 @@ func TestARenewalKeepsItsRefreshTokenAndTellsADeadOne(t *testing.T) {
 	signinAt(t, server)
 	tokens, err := Refresh(context.Background(), os.Getenv, client, "refresh", time.Second)
 	if err != nil || tokens.Access != "renewed" || tokens.Refresh != "refresh" {
-		t.Errorf("the renewal gave %+v, %v", tokens, err)
+		t.Errorf("Refresh returned %+v, %v", tokens, err)
 	}
 	f.refuse = "invalid_grant"
 	_, err = Refresh(context.Background(), os.Getenv, client, "refresh", time.Second)
 	var failure *credentials.AuthError
 	if !errors.As(err, &failure) || !failure.Relogin || !strings.Contains(failure.Message, "Token has been expired or revoked.") {
-		t.Errorf("a dead refresh token gave %v", err)
+		t.Errorf("expected relogin error for revoked token, got %v", err)
 	}
 }
 
@@ -268,7 +267,7 @@ func (s specs) Specs() []provider.Spec {
 		Auth: provider.AuthOAuth, Account: AccountSettings()}}
 }
 
-// A profile with a provider of the test kind, at the fake
+// profile sets up a temporary config profile with a test-assist provider pointing at server.
 func profile(t *testing.T, server *httptest.Server) (*provider.Provider, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -290,7 +289,7 @@ func profile(t *testing.T, server *httptest.Server) (*provider.Provider, *config
 	return providers, settings
 }
 
-// The account of the provider with the fields given
+// account creates and reads back a test-assist account with the given fields.
 func account(t *testing.T, providers *provider.Provider, settings *config.Config, fields map[string]any) credentials.Account {
 	t.Helper()
 	name, err := providers.Connect(settings, "assist", "", "", "me@example.com", fields)
@@ -304,7 +303,7 @@ func reread(t *testing.T, providers *provider.Provider, settings *config.Config,
 	t.Helper()
 	instance, ok := providers.Instance(settings, "assist")
 	if !ok {
-		t.Fatal("the provider is gone")
+		t.Fatal("provider instance missing")
 	}
 	return credentials.Account{Name: name, Provider: instance, Fields: instance.AccountFields(name)}
 }
@@ -326,25 +325,25 @@ func TestAnAccountIsSetUpAndRenewedBeforeItsFirstRequest(t *testing.T) {
 	acc := account(t, providers, settings, map[string]any{AccessToken: "old", RefreshToken: "refresh",
 		Expiry: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)})
 	if _, ok := source.Credential(acc); ok {
-		t.Error("an account with no project has a credential")
+		t.Error("expected no credential for account without project")
 	}
 	if why, ok := source.Why(acc); !ok || !strings.Contains(why, "Code Assist project") {
-		t.Errorf("an account with no project says %q", why)
+		t.Errorf("unexpected Why output: %q", why)
 	}
 	if !source.Due(acc) {
-		t.Fatal("an expired account with no project is not due")
+		t.Fatal("expected expired account without project to be due")
 	}
 	if renewed, err := source.Renew(context.Background(), acc); !renewed || err != nil {
-		t.Fatalf("the renewal gave %v, %v", renewed, err)
+		t.Fatalf("Renew returned %v, %v", renewed, err)
 	}
 	acc = reread(t, providers, settings, acc.Name)
 	credential, ok := source.Credential(acc)
 	if !ok || credential.APIKey != "renewed" || credential.Project != "proj-9" || credential.Headers["User-Agent"] != "test/1" ||
 		credential.Expires.Before(time.Now()) || acc.Fields.GetString(TierField) != "standard-tier" {
-		t.Errorf("the account has %+v, %v", credential, ok)
+		t.Errorf("unexpected credential: %+v, ok=%v", credential, ok)
 	}
 	if source.Due(acc) {
-		t.Error("a renewed account set up is still due")
+		t.Error("expected renewed and provisioned account not to be due")
 	}
 }
 
@@ -358,14 +357,14 @@ func TestASetupThatFailedWaitsAndSaysWhy(t *testing.T) {
 	acc := account(t, providers, settings, map[string]any{AccessToken: "token", RefreshToken: "refresh",
 		Expiry: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
 	if _, err := source.Renew(context.Background(), acc); err == nil {
-		t.Fatal("a setup Google refused passed")
+		t.Fatal("expected setup failure to return an error")
 	}
 	acc = reread(t, providers, settings, acc.Name)
 	if source.Due(acc) {
-		t.Error("a setup that just failed is tried again at once")
+		t.Error("expected failed setup to back off before retry")
 	}
 	if why, _ := source.Why(acc); !strings.Contains(why, "Open https://accounts.google.com/v") {
-		t.Errorf("the account says %q", why)
+		t.Errorf("unexpected Why output: %q", why)
 	}
 }
 
@@ -382,10 +381,10 @@ func TestABorrowedSignInIsRenewedIntoTheAccount(t *testing.T) {
 		Places: func(func(string) string) []string { return []string{"~/.test"} }, Login: "Run test login."}}
 	acc := account(t, providers, settings, map[string]any{providerconfig.Program: "Test CLI"})
 	if _, ok := borrowed.Credential(acc); ok {
-		t.Error("a borrowed account with no project has a credential")
+		t.Error("expected no credential for borrowed account without project")
 	}
 	if !borrowed.Due(acc) {
-		t.Fatal("a borrowed account with an expired token and no project is not due")
+		t.Fatal("expected borrowed account with expired token and no project to be due")
 	}
 	if _, err := borrowed.Renew(context.Background(), acc); err != nil {
 		t.Fatal(err)
@@ -394,17 +393,17 @@ func TestABorrowedSignInIsRenewedIntoTheAccount(t *testing.T) {
 	credential, ok := borrowed.Credential(acc)
 	if !ok || credential.APIKey != "renewed" || credential.Project != "proj-b" || credential.Origin != credentials.External ||
 		credential.Source != "Test CLI" {
-		t.Errorf("the borrowed account has %+v, %v", credential, ok)
+		t.Errorf("unexpected borrowed credential: %+v, ok=%v", credential, ok)
 	}
-	// Signed in again in the program, its own token is taken over the one renewed from its old sign-in
+	// When the external program re-authenticates, prefer its newer token over the previously refreshed one.
 	imported = Imported{Access: "new-program-token", Refresh: "new-refresh", Expiry: time.Now().Add(time.Hour)}
 	if credential, _ := borrowed.Credential(acc); credential.APIKey != "new-program-token" {
-		t.Errorf("the program's new sign-in gave %q", credential.APIKey)
+		t.Errorf("expected new external token, got %q", credential.APIKey)
 	}
 	if borrowed.Due(acc) {
-		t.Error("a fresh sign-in of the program is due")
+		t.Error("expected fresh external sign-in not to be due")
 	}
 	if f.refreshed != 1 {
-		t.Errorf("the sign-in was renewed %d times", f.refreshed)
+		t.Errorf("expected 1 token refresh, got %d", f.refreshed)
 	}
 }

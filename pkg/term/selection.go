@@ -5,18 +5,18 @@ import (
 	"unicode"
 )
 
-// Cell position by absolute row and column
+// Pos identifies a cell by absolute row and column.
 type Pos struct {
 	Row uint64
 	Col int
 }
 
-// Reports whether p comes before q in reading order
+// before reports whether p precedes q in reading order.
 func (p Pos) before(q Pos) bool {
 	return p.Row < q.Row || (p.Row == q.Row && p.Col < q.Col)
 }
 
-// How a selection grows from its anchor
+// SelMode specifies how a selection expands from its anchor.
 type SelMode int
 
 const (
@@ -26,14 +26,14 @@ const (
 	SelBlock
 )
 
-// Stretch of cells between an anchor and the head the pointer moves, both inclusive
+// Selection represents an inclusive cell range between Anchor and Head.
 type Selection struct {
 	Anchor Pos
 	Head   Pos
 	Mode   SelMode
 }
 
-// Ends in reading order
+// ordered returns the selection endpoints in reading order.
 func (s *Selection) ordered() (Pos, Pos) {
 	if s.Head.before(s.Anchor) {
 		return s.Head, s.Anchor
@@ -41,7 +41,7 @@ func (s *Selection) ordered() (Pos, Pos) {
 	return s.Anchor, s.Head
 }
 
-// Columns the selection covers on the row, false when it misses the row
+// span returns the inclusive column range covered on row, or false if row is outside the selection.
 func (s *Selection) span(row uint64, w int, l *Line) (int, int, bool) {
 	a, b := s.ordered()
 	if row < a.Row || row > b.Row {
@@ -66,14 +66,14 @@ func (s *Selection) span(row uint64, w int, l *Line) (int, int, bool) {
 	return from, to, true
 }
 
-// Characters that hold a word together beyond letters and digits
+// wordChars lists non-alphanumeric characters included in word selections.
 const wordChars = "_-./~?&=%+#@:"
 
 func wordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(wordChars, r)
 }
 
-// Text the selection covers, soft wrapped rows joined and trailing blanks of each row dropped
+// Text extracts the selected text, joining soft-wrapped lines and trimming trailing spaces.
 func (e *Emulator) Text(s Selection) string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -109,7 +109,7 @@ func (e *Emulator) Text(s Selection) string {
 	return sb.String()
 }
 
-// Start and end of the word under the position, crossing soft wraps, the position alone on a blank
+// WordAt returns the start and end positions of the word at p, or (p, p) on whitespace.
 func (e *Emulator) WordAt(p Pos) (Pos, Pos) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -156,7 +156,7 @@ func (e *Emulator) WordAt(p Pos) (Pos, Pos) {
 	return from, to
 }
 
-// Position one cell before or after p along the logical row, false at its ends
+// step moves p by d (-1 or +1) along the logical line, returning false at line boundaries.
 func (e *Emulator) step(p Pos, d int) (Pos, bool) {
 	l, ok := e.row(p.Row)
 	if !ok {
@@ -188,7 +188,7 @@ func (e *Emulator) step(p Pos, d int) (Pos, bool) {
 	return Pos{p.Row + 1, 0}, true
 }
 
-// First and last position of the logical row holding p, soft wraps included
+// LineAt returns the first and last positions of the logical line containing p, including soft wraps.
 func (e *Emulator) LineAt(p Pos) (Pos, Pos) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -216,7 +216,7 @@ func (e *Emulator) LineAt(p Pos) (Pos, Pos) {
 	return from, to
 }
 
-// Absolute row of the nearest prompt mark above or below the row, false when there is none
+// Prompt returns the absolute row of the nearest prompt mark above (d < 0) or below (d >= 0) from, or false if none.
 func (e *Emulator) Prompt(from uint64, d int) (uint64, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

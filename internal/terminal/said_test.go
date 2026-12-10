@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Texts the settings gave are told as the settings write them, item by item where both hold as many
+// Said maps resolved values back to their written forms, pairing 1:1 when slice lengths match.
 func TestSaid(t *testing.T) {
 	words := Said{}
 	words.Add([]string{"/srv/data:/data", "/plain:/plain"}, []string{"${DATA}:/data", "/plain:/plain"})
@@ -21,19 +21,18 @@ func TestSaid(t *testing.T) {
 	words.Add([]string{"kept"}, nil)
 	if got := words.All([]string{"-v", "/srv/data:/data", "/plain:/plain", "a", "b", "kept"}); !slices.Equal(got,
 		[]string{"-v", "${DATA}:/data", "/plain:/plain", "${BOTH}", "${BOTH}", "kept"}) {
-		t.Fatalf("the words are told as %v", got)
+		t.Fatalf("words.All() = %v", got)
 	}
 	if len(words) != 3 {
-		t.Fatalf("words learned %v", words)
+		t.Fatalf("len(words) = %d, want 3 (%v)", len(words), words)
 	}
 	var none Said
 	if none.Say("x") != "x" {
-		t.Fatal("no words told a text as another")
+		t.Fatal("nil Said modified text")
 	}
 }
 
-// The settings of the sandbox say a value as they write it: the place that is not there, and the credential files they hand a sandbox,
-// which the sandbox reads at the path the variable names
+// Sandbox configuration and credential file errors report raw ${VAR} references instead of expanded values.
 func TestTheSandboxSettingsAreToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -57,11 +56,11 @@ func TestTheSandboxSettingsAreToldAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := Written(base, terminalconfig.Backend); got != "${ICEBATH_TEST_PLACE}" {
-		t.Fatalf("the place is written %q", got)
+		t.Fatalf("Written() = %q, want ${ICEBATH_TEST_PLACE}", got)
 	}
 	if _, err := tm.Configured(base); err == nil || !strings.Contains(err.Error(), `"${ICEBATH_TEST_PLACE}"`) ||
 		strings.Contains(err.Error(), "never-shown") {
-		t.Fatalf("a place that is not there is told as %v", err)
+		t.Fatalf("expected raw ${ICEBATH_TEST_PLACE} in error, got %v", err)
 	}
 	profile := base.ProfileDir("default")
 	file := filepath.Join(profile, "auth", "never-shown.json")
@@ -76,26 +75,26 @@ func TestTheSandboxSettingsAreToldAsWritten(t *testing.T) {
 	}
 	mounts := CredentialFiles(base)
 	if len(mounts) != 1 || mounts[0].Host != fsx.Resolved(file) || mounts[0].Sandbox != SandboxProfile+"/auth/never-shown.json" {
-		t.Fatalf("the sandbox is handed %+v", mounts)
+		t.Fatalf("CredentialFiles() = %+v", mounts)
 	}
 	host, sandbox := mounts[0].Told()
 	if host != filepath.Join(profile, "${ICEBATH_TEST_CRED}") || sandbox != SandboxProfile+"/${ICEBATH_TEST_CRED}" {
-		t.Fatalf("the file is told as %s at %s", host, sandbox)
+		t.Fatalf("Mount.Told() = (%s, %s)", host, sandbox)
 	}
 	files, _ := Handed(base, "/home/box/.icebath", Skills{})
 	if len(files) != 1 || files[0].Sandbox != "/home/box/.icebath/auth/never-shown.json" {
-		t.Fatalf("the sandbox is handed %+v", files)
+		t.Fatalf("Handed() = %+v", files)
 	}
 	if _, sandbox := files[0].Told(); sandbox != "/home/box/.icebath/${ICEBATH_TEST_CRED}" {
-		t.Fatalf("the handed file is told at %s", sandbox)
+		t.Fatalf("Mount.Told() sandbox = %s", sandbox)
 	}
-	// A mount no setting names is told as it is
+	// Unmapped mounts return their fields unchanged.
 	if host, sandbox := (Mount{Host: "/a", Sandbox: "/b"}).Told(); host != "/a" || sandbox != "/b" {
-		t.Fatalf("a mount is told as %s at %s", host, sandbox)
+		t.Fatalf("unmapped Mount.Told() = (%s, %s)", host, sandbox)
 	}
 }
 
-// An extra skill folder the settings name by a reference is handed from the folder it comes to, and told as the settings write it
+// External skill directories mount from their resolved path and display their raw written form.
 func TestHandedSkillFoldersAreToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -127,9 +126,9 @@ func TestHandedSkillFoldersAreToldAsWritten(t *testing.T) {
 		}
 	}
 	if !slices.Equal(told, []string{"${SKILLS}", plain}) {
-		t.Fatalf("the skill folders are told as %v", told)
+		t.Fatalf("external skill folders = %v", told)
 	}
 	if !slices.ContainsFunc(folders, func(m Mount) bool { return m.Host == shared }) {
-		t.Fatalf("the folder the variable names is not handed: %+v", folders)
+		t.Fatalf("missing resolved folder %s in %+v", shared, folders)
 	}
 }

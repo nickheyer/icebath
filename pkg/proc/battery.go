@@ -5,26 +5,25 @@ import (
 	"time"
 )
 
-// The battery of this computer as the system tells it
+// Battery describes the host battery state reported by the OS.
 type Battery struct {
-	// Charge in percent, -1 when not known, as for a computer with none
+	// Charge percentage (0-100), or -1 if unknown.
 	Percent int
-	// The computer runs on the battery, unplugged from the wall
+	// True when running on battery power.
 	Draining bool
-	// The computer is plugged into the wall. Neither this nor Draining when the system does not say
+	// True when connected to external power; both Plugged and Draining are false if unknown.
 	Plugged bool
-	// The battery is being charged now
+	// True while the battery is actively charging.
 	Charging bool
-	// The system saves power, as Windows' battery saver, macOS's Low Power Mode or a low-power platform profile of Linux do
+	// True when a system power-saving mode is active.
 	Saver bool
-	// How long the battery lasts at the rate it drains now, as the system reckons it. Zero when it does not say or the battery does not
-	// drain
+	// Estimated remaining runtime while discharging, or 0 if unavailable.
 	Left time.Duration
-	// Batteries it is made of, some laptops having two. Zero when the system does not say
+	// Number of battery cells/units detected, or 0 if unknown.
 	Cells int
 }
 
-// Categories of a battery, alpha's, by which the status line colours it
+// Battery status categories for display styling.
 const (
 	BatteryGood     = "good"
 	BatteryWarn     = "warn"
@@ -33,14 +32,13 @@ const (
 	BatteryDim      = "dim"
 )
 
-// Charges at or below which a battery drains into each category, the lowest first
+// Charge thresholds ordered from lowest to highest.
 var batteryLevels = []struct {
 	most     int
 	category string
 }{{10, BatteryCritical}, {20, BatteryBad}, {50, BatteryWarn}}
 
-// Category of the battery, as alpha buckets it for the colour of the status line: dim when its charge is not known, good while it is
-// plugged in, critical at 10 percent or less, bad at 20, warn at 50, good above
+// Category returns the battery status level based on charge and power state.
 func (b Battery) Category() string {
 	if b.Percent < 0 {
 		return BatteryDim
@@ -56,7 +54,7 @@ func (b Battery) Category() string {
 	return BatteryGood
 }
 
-// How long a reading of the battery is kept before the system is asked again
+// Cache duration for battery readings.
 const batteryFresh = 8 * time.Second
 
 var battery struct {
@@ -66,8 +64,8 @@ var battery struct {
 	has  bool
 }
 
-// The battery of this computer as read within the last few seconds. false for a computer with none, or whose system does not tell, its
-// charge then -1
+// ReadBattery returns the cached battery state, refreshing it when stale.
+// It returns false with Percent set to -1 if no battery is present or readable.
 func ReadBattery() (Battery, bool) {
 	battery.mu.Lock()
 	defer battery.mu.Unlock()
@@ -79,7 +77,7 @@ func ReadBattery() (Battery, bool) {
 	return battery.read, battery.has
 }
 
-// A reading as every system's is given: the charge within 0 and 100, -1 without a battery, and draining and plugged in never both
+// settled normalizes a raw battery reading: clamps Percent to [0, 100] (or -1 if absent) and clears conflicting state.
 func settled(b Battery, has bool) (Battery, bool) {
 	if !has {
 		return Battery{Percent: -1}, false

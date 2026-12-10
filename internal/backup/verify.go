@@ -14,22 +14,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a verification of a backup found
+// Verdict summarizes backup integrity and signature verification results.
 type Verdict struct {
 	Manifest *Manifest
 	Signer   Signer
-	// What is wrong with it, each a sentence: members whose bytes are not those the manifest names, members missing or not listed, and
-	// databases that fail their check
+	// Problems lists signature errors, checksum mismatches, missing/unlisted files, and failed database checks.
 	Problems []string
 }
 
-// Whether the backup holds what its manifest says, signed by a key whose signature holds
+// Whole reports whether the backup passed all integrity checks and has a valid signature.
 func (v Verdict) Whole() bool {
 	return len(v.Problems) == 0 && v.Signer >= Stranger
 }
 
-// Verifies the backup at the path, an archive or the folder of a snapshot: who signed it, every member against its digest, and every
-// database against SQLite's check and its feature's own
+// Verify checks the backup signature, member SHA-256 digests, unlisted files, and SQLite/feature database health.
 func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Verdict, error) {
 	if progress == nil {
 		progress = quiet
@@ -46,9 +44,9 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	v := Verdict{Manifest: m, Signer: signer}
 	switch signer {
 	case Unsigned:
-		v.Problems = append(v.Problems, "It is not signed, so nothing tells it is as it was made.")
+		v.Problems = append(v.Problems, "Backup is unsigned; origin and integrity cannot be verified.")
 	case Forged:
-		v.Problems = append(v.Problems, "Its signature is invalid. Its manifest changed after signing.")
+		v.Problems = append(v.Problems, "Invalid signature; manifest changed after signing.")
 	}
 	scratch, err := os.MkdirTemp("", "icebath-verify-")
 	if err != nil {
@@ -63,7 +61,7 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 		listed[e.Name] = true
 		progress("", i, len(m.Members))
 		if e.Database {
-			progress("Checking the database "+e.Name+"...", -1, -1)
+			progress("Checking database "+e.Name+"...", -1, -1)
 		}
 		if problem := b.check(ctx, src, e, scratch); problem != "" {
 			v.Problems = append(v.Problems, problem)
@@ -72,18 +70,17 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	progress("", len(m.Members), len(m.Members))
 	for _, name := range src.names() {
 		if !listed[name] {
-			v.Problems = append(v.Problems, "It holds "+name+", which its manifest does not list.")
+			v.Problems = append(v.Problems, "Backup contains unlisted file "+name+".")
 		}
 	}
 	return v, nil
 }
 
-// Why a member of a backup is not what its manifest says, empty when it is: its digest, and for a database SQLite's check and its
-// feature's own of a copy taken out to scratch
+// check verifies a member's SHA-256 checksum and, for databases, runs SQLite and feature checks on a temporary copy.
 func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string) string {
 	r, err := src.open(e.Name)
 	if err != nil {
-		return e.Name + " is missing from it."
+		return e.Name + " is missing."
 	}
 	defer r.Close()
 	digest := sha256.New()
@@ -92,22 +89,22 @@ func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string)
 	if e.Database {
 		out, err = os.CreateTemp(scratch, "check-*.db")
 		if err != nil {
-			return e.Name + " could not be taken out to be checked: " + strs.Sentence(err.Error())
+			return e.Name + " could not be extracted for verification: " + strs.Sentence(err.Error())
 		}
 		defer out.Close()
 		w = io.MultiWriter(digest, out)
 	}
 	if _, err := io.Copy(w, r); err != nil {
-		return e.Name + " is not fully readable: " + strs.Sentence(err.Error())
+		return e.Name + " is unreadable: " + strs.Sentence(err.Error())
 	}
 	if hexOf(digest) != e.Digest {
-		return e.Name + " was modified after the backup was taken."
+		return e.Name + " failed checksum verification."
 	}
 	if !e.Database {
 		return ""
 	}
 	if err := out.Close(); err != nil {
-		return e.Name + " could not be taken out to be checked: " + strs.Sentence(err.Error())
+		return e.Name + " could not be extracted for verification: " + strs.Sentence(err.Error())
 	}
 	defer sqlitex.Remove(out.Name())
 	if problem := b.vet(ctx, e, out.Name()); problem != "" {
@@ -116,8 +113,7 @@ func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string)
 	return ""
 }
 
-// Why the copy at the path of the database of the member can't be used, empty when it can: SQLite's check, then the check of the feature
-// that keeps it
+// vet runs SQLite and feature Checker validation on the extracted database copy at path.
 func (b *Backup) vet(ctx context.Context, e Entry, path string) string {
 	if err := sqlitex.Verify(ctx, path, 0); err != nil {
 		return strs.Sentence(err.Error())
@@ -131,8 +127,7 @@ func (b *Backup) vet(ctx context.Context, e Entry, path string) string {
 	return ""
 }
 
-// The settings of the profile a member of a backup belongs to, the profile in use for one every profile shares or one outside, and the
-// member as its feature names what it keeps
+// placed resolves the target profile Config and Kept descriptor for manifest entry e.
 func (b *Backup) placed(e Entry) (*config.Config, Kept) {
 	at := Kept{Kind: kindOf(e.Kind), Database: e.Database, Title: e.Title}
 	switch {
@@ -153,8 +148,7 @@ func (b *Backup) placed(e Entry) (*config.Config, Kept) {
 	return b.config, at
 }
 
-// Where the member of the name lies on this computer: below the folder every profile shares, below the folder of its profile, or in its
-// place outside icebath's folder. False for a name of no part, and for one that leads out of its part
+// livePath maps a backup member path to its local destination path, or false if invalid.
 func (b *Backup) livePath(name string) (string, bool) {
 	var dir, rel string
 	switch {
@@ -176,7 +170,7 @@ func (b *Backup) livePath(name string) (string, bool) {
 	return filepath.Join(dir, local), true
 }
 
-// heldProfiles returns the profiles with folders in a backup, from its members' names.
+// heldProfiles returns sorted unique profile names referenced in m.Members.
 func heldProfiles(m *Manifest) []string {
 	var out []string
 	for _, e := range m.Members {
@@ -190,12 +184,12 @@ func heldProfiles(m *Manifest) []string {
 	return out
 }
 
-// problems returns every problem in the list as one text.
+// problems joins a list of problem sentences with spaces.
 func problems(found []string) string {
 	return strings.Join(found, " ")
 }
 
-// Folder of the snapshot of the id, empty for an id that names none
+// snapshotDir returns the directory for snapshot id if valid and containing a manifest, or "".
 func (b *Backup) snapshotDir(id string) string {
 	if id == "" || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\`) || strings.HasPrefix(id, ".") {
 		return ""

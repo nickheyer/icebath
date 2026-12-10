@@ -15,22 +15,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// fieldWords maps each field key to its title and the help line under its input. The identifier field takes the title and help from its
-// identifier type
+// fieldWords maps field keys to their display labels and help text.
 var fieldWords = map[string]struct{ title, help string }{
-	"label":               {"Name", "A name for you."},
-	"origin":              {"Site", "The site's address, where it is filled in."},
-	"identifier_type":     {"Signs in with", "What you sign in to the account with."},
+	"label":               {"Name", "Display name for this item."},
+	"origin":              {"Site", "Site URL where this item can be filled."},
+	"identifier_type":     {"Signs in with", "Identifier type used to sign in."},
 	"email":               {"Email address", ""},
 	"phone":               {"Phone number", ""},
 	"username":            {"Username", ""},
-	"password":            {"Password", "It is never shown again."},
-	"otp_secret":          {"Authenticator key", "The setup key the site shows for two-step sign-in, or an otpauth:// link. It is never shown again."},
-	"card_number":         {"Card number", "It is never shown again."},
+	"password":            {"Password", "Stored encrypted and never shown again."},
+	"otp_secret":          {"Authenticator key", "Base32 setup key or otpauth://totp URI. Never shown again."},
+	"card_number":         {"Card number", "Stored encrypted and never shown again."},
 	"cardholder_name":     {"Name on the card", ""},
 	"exp_month":           {"Expiry month", ""},
 	"exp_year":            {"Expiry year", ""},
-	"cvc":                 {"Security code", "Enter the three- or four-digit code on your card. The vault won't show it again."},
+	"cvc":                 {"Security code", "Enter the three- or four-digit code on your card. Never shown again."},
 	"billing_postal_code": {"Billing postal code", ""},
 	"address_line1":       {"Address line 1", "The street and number."},
 	"address_line2":       {"Address line 2", "The flat, floor or building."},
@@ -40,8 +39,7 @@ var fieldWords = map[string]struct{ title, help string }{
 	"country":             {"Country", ""},
 }
 
-// steps lists, for each item kind, the forms that ask for new item fields after the item name and site. Each form has up to three fields
-// under an intro line. The add flow then asks for every field that no step lists, three at a time
+// steps defines grouped form pages (up to 3 fields each) for the add-item wizard.
 var steps = map[string][]struct {
 	intro string
 	keys  []string
@@ -57,7 +55,7 @@ var steps = map[string][]struct {
 	},
 }
 
-// fieldTitle returns the title for a field key. The identifier field takes the title for its identifier type
+// fieldTitle returns the display label for key, using identifier for the identifier field.
 func fieldTitle(key, identifier string) string {
 	if key == "identifier" {
 		key = identifier
@@ -82,8 +80,7 @@ func formField(f *vaultv1.Field, identifier, value string) cards.Field {
 	return field
 }
 
-// itemPage opens the page for an item in this vault. Its rows show the name, the site and every field for the item kind, with secrets as
-// dots, then a Remove row. Each row opens its own form to change the value
+// itemPage opens the detail and edit screen for a local vault item.
 func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 	handle := listed.GetHandle()
 	t := p.kit.Env.Theme
@@ -91,15 +88,14 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 	var err error
 	loaded := false
 	var view *cards.List
-	// fieldRow is one page row: the name, the site, a field for the item kind, or Remove
+	// fieldRow represents a row on the item detail screen.
 	type fieldRow struct {
 		key    string
 		value  *vaultv1.Value
 		remove bool
 	}
 	var shown []fieldRow
-	// asked numbers each item read request and heard is the number for the last answer applied, so an answer that arrives after a later
-	// answer is dropped
+	// Track request sequence numbers to ignore stale responses.
 	var asked, heard uint64
 	read := func() tea.Cmd {
 		asked++
@@ -194,7 +190,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 				r := shown[i]
 				save := func(value string) tea.Cmd {
 					return p.changeField(item.GetItem(), r.key, value, func() tea.Cmd {
-						// The page goes by the name of its item
+						// Keep the page title synced with the item label.
 						if r.key == "label" {
 							view.Retitle(value)
 						}
@@ -222,7 +218,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 					}
 					return p.kit.Ask(p.hub, field.Label, field, "Save", save)
 				case r.key == "identifier_type":
-					return p.kit.PickFrom(p.hub, "Signs in with", []string{"What you sign in to the account with."}, "choose", identifierChoices(), identifier(),
+					return p.kit.PickFrom(p.hub, "Signs in with", []string{"Identifier type used to sign in."}, "choose", identifierChoices(), identifier(),
 						func(choice tui.Choice) tea.Cmd { return save(choice.ID) })
 				}
 				field := formField(r.value.GetField(), identifier(), r.value.GetValue())
@@ -236,7 +232,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 	return tea.Batch(p.hub.Push(view), read())
 }
 
-// askField asks for one typed field. An optional field accepts an empty answer, which clears the value
+// askField prompts for a field value, allowing empty input to clear optional fields.
 func (p *page) askField(field cards.Field, required bool, save func(value string) tea.Cmd) tea.Cmd {
 	if required {
 		return p.kit.Ask(p.hub, field.Label, field, "Save", save)
@@ -244,7 +240,7 @@ func (p *page) askField(field cards.Field, required bool, save func(value string
 	return p.kit.AskAny(p.hub, field.Label, field, "Save", save)
 }
 
-// valueWords returns the row text for a field value: dots for a secret, and an empty string for an unset field
+// valueWords formats a field value for list display, masking secrets.
 func valueWords(value *vaultv1.Value) string {
 	switch {
 	case !value.GetSet():
@@ -257,7 +253,7 @@ func valueWords(value *vaultv1.Value) string {
 	return value.GetValue()
 }
 
-// identifierChoices returns the sign-in identifier types for an account as picker choices
+// identifierChoices builds picker options for login identifier types.
 func identifierChoices() []tui.Choice {
 	choices := make([]tui.Choice, len(vault.IdentifierTypes))
 	for i, id := range vault.IdentifierTypes {
@@ -266,7 +262,7 @@ func identifierChoices() []tui.Choice {
 	return choices
 }
 
-// changeField changes one item field, shows what changed, then reads the item and the vault again
+// changeField updates a field on item, shows confirmation, and refreshes the views.
 func (p *page) changeField(item *vaultv1.Item, field, value string, then func() tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*vaultv1.AddResponse, error) {
@@ -280,8 +276,7 @@ func (p *page) changeField(item *vaultv1.Item, field, value string, then func() 
 	})
 }
 
-// add adds an item in steps: its kind, its name and site, then its fields in forms of up to three. An account picks its identifier type
-// before the field forms. Nothing is saved until the user answers the last step and the vault accepts the item
+// add runs the multi-step wizard to create a new vault item.
 func (p *page) add() tea.Cmd {
 	if p.state == nil {
 		return nil
@@ -307,13 +302,13 @@ func (p *page) add() tea.Cmd {
 				return ""
 			}},
 		}
-		return f.Ask("Which "+kinds[kind.GetKind()]+" it is and where it is filled in.", named, "", func(values map[string]string) tea.Cmd {
+		return f.Ask("Enter the item name and site URL.", named, "", func(values map[string]string) tea.Cmd {
 			request := &vaultv1.AddRequest{Profile: p.profile, Kind: kind.GetKind(), Label: strings.TrimSpace(values["label"]),
 				Origin: strings.TrimSpace(values["origin"]), Values: map[string]string{}}
 			if kind.GetKind() != "login" {
 				return p.fields(f, "", request, batches(kind), 0)
 			}
-			return f.Pick("What you sign in to the account with.", identifierChoices(), "", func(choice tui.Choice) tea.Cmd {
+			return f.Pick("Choose how you sign in to this account.", identifierChoices(), "", func(choice tui.Choice) tea.Cmd {
 				request.Values["identifier_type"] = choice.ID
 				return p.fields(f, choice.ID, request, batches(kind), 0)
 			})
@@ -321,14 +316,13 @@ func (p *page) add() tea.Cmd {
 	})
 }
 
-// batch is one form in the add flow: a group of new item fields and the intro line above them
+// batch groups up to three fields for one step of the add-item wizard.
 type batch struct {
 	intro  string
 	fields []*vaultv1.Field
 }
 
-// batches returns the forms for new item fields after the item name and site: first the forms from steps for this kind, then the remaining
-// fields three at a time. The identifier type for an account is picked before these forms
+// batches splits a kind's fields into wizard steps of up to three fields.
 func batches(kind *vaultv1.Kind) []batch {
 	byKey := map[string]*vaultv1.Field{}
 	for _, field := range kind.GetFields() {
@@ -355,14 +349,13 @@ func batches(kind *vaultv1.Kind) []batch {
 	}
 	for len(rest) > 0 {
 		n := min(len(rest), 3)
-		out = append(out, batch{intro: "The rest of the " + kinds[kind.GetKind()] + ".", fields: rest[:n]})
+		out = append(out, batch{intro: "Additional details.", fields: rest[:n]})
 		rest = rest[n:]
 	}
 	return out
 }
 
-// fields asks the form at position at, then each later form, then saves the item. When the vault refuses the item, the hub shows the reason
-// and the flow stays on its last step
+// fields presents wizard step at recursively and submits the item on the final step.
 func (p *page) fields(f *tui.Flow, identifier string, request *vaultv1.AddRequest, forms []batch, at int) tea.Cmd {
 	form := forms[at]
 	var asked []cards.Field
@@ -386,7 +379,7 @@ func (p *page) fields(f *tui.Flow, identifier string, request *vaultv1.AddReques
 			return p.service.Add(p.kit.Env.Ctx, request)
 		}, func(added *vaultv1.AddResponse) tea.Cmd {
 			item := added.GetItem()
-			done := p.hub.Done("Saved " + item.GetLabel() + ", which the agent may fill in on " + item.GetOrigin() + ".")
+			done := p.hub.Done("Saved " + item.GetLabel() + " for " + item.GetOrigin() + ".")
 			return tea.Batch(f.End(), done, p.load(func() tea.Cmd {
 				for i, r := range p.listed {
 					if r.item != nil && r.item.GetHandle() == item.GetHandle() {

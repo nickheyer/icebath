@@ -17,8 +17,7 @@ func Register(host *status.Status, tj *trajectories.Trajectories) {
 	host.Register(report{trajectories: tj})
 }
 
-// The trajectories of the profile: whether sessions are saved, the files kept and their size at every depth. Each file and the
-// compressions going on in the full one
+// Sections builds the trajectories status section, summarizing saved files and active jobs.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	files := r.trajectories.Kept(cfg)
@@ -31,7 +30,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	row := status.Row{Label: "Trajectories", Value: "Not saved", Mark: status.Off}
 	if saving {
-		row.Value, row.Mark = "Saved as each reply ends", status.Good
+		row.Value, row.Mark = "Saved after each reply", status.Good
 	}
 	row.Value += fmt.Sprintf(", %s, %s", strs.Count(len(files), "file"), strs.Size(float64(r.trajectories.Size(cfg))))
 	if ask.Depth == status.Brief {

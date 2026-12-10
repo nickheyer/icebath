@@ -1,5 +1,4 @@
-// Models of LM Studio loaded before the requests of a session go out, so a turn neither fails nor stalls on a model LM Studio does not hold
-// in memory, and those icebath loaded let go of once nothing asks them
+// Package loader preloads LM Studio models before requests and unloads idle instances.
 package loader
 
 import (
@@ -30,19 +29,19 @@ import (
 )
 
 const (
-	// How long a model found loaded is taken as loaded, so the requests of that time ask LM Studio nothing
+	// Cache TTL for assuming a previously seen loaded model remains loaded.
 	known = 30 * time.Second
-	// Longest the listing of LM Studio's models is waited for, alpha's
+	// Timeout for listing LM Studio models.
 	listWait = 10 * time.Second
-	// Longest an unload is waited for
+	// Timeout for unloading an LM Studio model.
 	unloadWait = 30 * time.Second
-	// How often a load that is waited for says how long it has taken
+	// Interval between progress updates during a model load.
 	tell = 2 * time.Second
-	// Most bytes of an answer of LM Studio read
+	// Maximum response body bytes read from LM Studio.
 	answerLimit = 16 << 20
 )
 
-// What came of a load, as Monitoring counts it
+// Load and unload outcome labels for monitoring.
 const (
 	Loaded   = "loaded"
 	Room     = "room"
@@ -52,18 +51,17 @@ const (
 	Released = "released"
 )
 
-// Loads the models of LM Studio the sessions of this process use, one load of a model at a time, and unloads those it loaded once nothing
-// asked them for Unload after
+// Loader manages LM Studio model preloading, per-model serialization, and idle unloading.
 type Loader struct {
 	providers *provider.Registry
 	mu        sync.Mutex
-	// Until when each model is taken as loaded, by server and model
+	// Cache expiration timestamps keyed by server and model.
 	loaded map[string]time.Time
-	// One load of a model at a time, by server and model
+	// Per-model load mutexes keyed by server and model.
 	loading map[string]*sync.Mutex
-	// Instances this process loaded, by server and model
+	// Active model instances loaded by this process.
 	held map[string]*instance
-	// Loads and unloads so far, by what came of them
+	// Load and unload counters by outcome.
 	loads, unloads map[string]int
 }
 
@@ -82,30 +80,30 @@ func (l *Loader) settings(cfg *config.Config, id string) config.View {
 	return cfg.View(providerconfig.Key).View(cmp.Or(id, lmstudioconfig.Name)).Within()
 }
 
-// A model icebath had LM Studio load
+// instance tracks a model instance loaded by icebath.
 type instance struct {
 	server *server
-	// Key of the model and the id of the instance LM Studio gave it
+	// Model key and LM Studio instance ID.
 	model, id string
-	// Tokens it was loaded to take in at once, 0 when LM Studio did not say
+	// Loaded context length in tokens, or 0 if unknown.
 	window int
-	// When it was loaded, and last asked for
+	// Load and last-used timestamps.
 	loadedAt, usedAt time.Time
-	// Unload after as it was last read, and the timer that unloads it once that passed with no request
+	// Configured idle timeout and active expiration timer.
 	idle  time.Duration
 	timer *time.Timer
 }
 
-// What a user is told of a model icebath loaded
+// Held describes a model instance currently managed by Loader.
 type Held struct {
 	Server, Model string
 	Context       int
 	Loaded, Used  time.Time
-	// Unloaded after this long with no request, never for 0
+	// Idle unload timeout, or 0 if disabled.
 	Idle time.Duration
 }
 
-// The models this process loaded and holds, by server then model
+// Held returns snapshots of all managed model instances, sorted by server and model.
 func (l *Loader) Held() []Held {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -117,17 +115,14 @@ func (l *Loader) Held() []Held {
 	return out
 }
 
-// Loads and unloads of this process, each by what came of it
+// Tallies returns copies of the load and unload outcome counters.
 func (l *Loader) Tallies() (map[string]int, map[string]int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return maps.Clone(l.loads), maps.Clone(l.unloads)
 }
 
-// The Prepare of LM Studio's kind: before a request goes out, unless Load models says LM Studio loads it on the first request, the model
-// of the request is found in LM Studio's listing and loaded there when no instance of it is, the wait said in lines a user sees. A model
-// found loaded is taken as loaded for a while. LM Studio not answering, a model it does not have and a load it refused are refusals in
-// words. The route as it is
+// Prepare ensures the target model is loaded in LM Studio before sending a request unless Load models is set to On demand.
 func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request,
 	emit provider.StreamFunc) (provider.Route, error) {
 	model := route.Model
@@ -170,28 +165,26 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 	return route, nil
 }
 
-// The model loaded in LM Studio: found loaded, otherwise loaded with the options of the settings, other models unloaded to make room where
-// the load failed beside them and Make room says so
+// ensure verifies model availability in LM Studio and loads it if not already loaded.
 func (l *Loader) ensure(ctx context.Context, view config.View, s *server, model, key string, wait func(string)) error {
 	listed, status, err := s.list(ctx)
 	switch {
 	case status == http.StatusNotFound:
-		// An LM Studio older than its own API of models loads the model itself as the request arrives
-		log.Debug().Str("server", s.shown).Msg("LM Studio has no API of its models, so it loads the model of a request itself")
+		// Older LM Studio versions without /api/v1/models load on demand when the request arrives.
+		log.Debug().Str("server", s.shown).Msg("LM Studio /api/v1/models unavailable, relying on on-demand loading")
 		return nil
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return refusal(model, fmt.Sprintf("LM Studio at %s refused the key icebath sent. Set the key of the LM Studio provider in /providers to the "+
-			"one LM Studio's server asks for.", s.shown), provider.ErrAuth)
+		return refusal(model, fmt.Sprintf("LM Studio at %s rejected the API key. Update the key in /providers.", s.shown), provider.ErrAuth)
 	case err != nil:
-		return refusal(model, fmt.Sprintf("LM Studio does not answer at %s: %s. Start its server in LM Studio (Developer, then Start server), or "+
-			"correct the address of the LM Studio provider in /providers.", s.shown, httpx.Unaddressed(err)), provider.ErrNetwork)
+		return refusal(model, fmt.Sprintf("LM Studio did not respond at %s: %s. Start the server in LM Studio (Developer -> Start server) or "+
+			"check the URL in /providers.", s.shown, httpx.Unaddressed(err)), provider.ErrNetwork)
 	}
 	entry := find(listed, model)
 	if entry == nil {
-		return refusal(model, fmt.Sprintf("LM Studio has no model %s. Download it in LM Studio, or pick one it has with /model.", model),
+		return refusal(model, fmt.Sprintf("Model %s not found in LM Studio. Download it in LM Studio or select another model with /model.", model),
 			provider.ErrModelNotFound)
 	}
-	// An instance of it loaded is taken as it runs, and an LM Studio that lists no instances says nothing to load by, as alpha reads it
+	// Skip loading if an instance is already loaded or if the server does not report loaded_instances.
 	if instances, listsThem := entry["loaded_instances"].([]any); !listsThem || len(instances) > 0 {
 		l.know(key)
 		return nil
@@ -215,7 +208,7 @@ func (l *Loader) ensure(ctx context.Context, view config.View, s *server, model,
 			for _, other := range others {
 				wait("Unloading " + other.model + " from LM Studio to make room for " + name + "...")
 				if failed := s.unload(ctx, other.id); failed != nil {
-					log.Warn().Str("model", other.model).Err(failed).Msg("LM Studio did not unload a model to make room")
+					log.Warn().Str("model", other.model).Err(failed).Msg("Failed to unload LM Studio model to free memory")
 					continue
 				}
 				l.released(s.root+"\x00"+other.model, Room)
@@ -230,8 +223,8 @@ func (l *Loader) ensure(ctx context.Context, view config.View, s *server, model,
 				names[i] = other.model
 			}
 			l.count(Failed)
-			return refusal(model, fmt.Sprintf("LM Studio could not load %s: %s It holds %s now. Unload them in LM Studio, or enable "+
-				"\"Unload other models\" on the LM Studio provider in /providers.", model, strs.Sentence(words), strs.And(names)), provider.ErrServer)
+			return refusal(model, fmt.Sprintf("LM Studio failed to load %s: %s Currently loaded: %s. Unload them in LM Studio or enable "+
+				"\"Unload other models\" in /providers.", model, strs.Sentence(words), strs.And(names)), provider.ErrServer)
 		}
 	}
 	if err != nil {
@@ -239,23 +232,22 @@ func (l *Loader) ensure(ctx context.Context, view config.View, s *server, model,
 		if words == "" {
 			words = httpx.Unaddressed(err).Error()
 		}
-		return refusal(model, fmt.Sprintf("LM Studio could not load %s: %s Look at the model in LM Studio, or pick another with /model.", model,
+		return refusal(model, fmt.Sprintf("LM Studio failed to load %s: %s Check the model in LM Studio or select another with /model.", model,
 			strs.Sentence(words)), provider.ErrServer)
 	}
 	l.count(Loaded)
 	l.know(key)
 	l.hold(view, key, s, model, loaded)
-	log.Info().Str("model", model).Int("context", loaded.window).Msg("LM Studio loaded the model a session uses")
+	log.Info().Str("model", model).Int("context", loaded.window).Msg("Loaded LM Studio model")
 	return nil
 }
 
-// Options of a load as the settings give them: the context clamped to the most the model takes, said when it is, and the runtime options
-// that are not left to LM Studio
+// options builds the /api/v1/models/load payload from provider settings, clamping context length if needed.
 func (l *Loader) options(view config.View, entry map[string]any, model string, wait func(string)) map[string]any {
 	out := map[string]any{"model": model, "echo_load_config": true}
 	if asked := view.GetInt(lmstudioconfig.Context); asked > 0 {
 		if most := cast.ToInt(entry["max_context_length"]); most > 0 && asked > most {
-			wait(fmt.Sprintf("%s takes at most %s tokens, so it is loaded with %s rather than the %s of Context size.", model, strs.Thousands(most),
+			wait(fmt.Sprintf("%s supports at most %s tokens. Loading with %s instead of Context size (%s).", model, strs.Thousands(most),
 				strs.Thousands(most), strs.Thousands(asked)))
 			l.count(Clamped)
 			asked = most
@@ -283,27 +275,27 @@ func (l *Loader) options(view config.View, entry map[string]any, model string, w
 	return out
 }
 
-// A request whose model could not be readied, refused in icebath's own words, which moves the session to its fallback model
+// refusal constructs a non-retriable API error with fallback enabled.
 func refusal(model, text string, kind provider.ErrorKind) error {
 	no, yes := false, true
 	return &provider.APIError{Provider: lmstudioconfig.Title, Model: model, Kind: kind, Message: text, Own: true, Retry: &no, Fallback: &yes}
 }
 
-// Whether the model is taken as loaded now
+// fresh reports whether key is within its cached loaded TTL.
 func (l *Loader) fresh(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return time.Now().Before(l.loaded[key])
 }
 
-// Takes the model as loaded for a while
+// know marks key as loaded for the known TTL.
 func (l *Loader) know(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.loaded[key] = time.Now().Add(known)
 }
 
-// The lock of the loads of the model
+// lock returns the per-model load mutex for key.
 func (l *Loader) lock(key string) *sync.Mutex {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -321,7 +313,7 @@ func (l *Loader) count(outcome string) {
 	l.loads[outcome]++
 }
 
-// Keeps the instance icebath loaded, unloaded once Unload after passed with no request
+// hold records a newly loaded instance and arms its idle-unload timer.
 func (l *Loader) hold(view config.View, key string, s *server, model string, loaded instance) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -334,7 +326,7 @@ func (l *Loader) hold(view config.View, key string, s *server, model string, loa
 	l.arm(key, i, view.GetDuration(lmstudioconfig.UnloadAfter))
 }
 
-// A request for the model: its instance, when icebath loaded it, is used now, and Unload after is read again
+// touch updates the last-used timestamp and refreshes the idle timer for key.
 func (l *Loader) touch(view config.View, key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -344,7 +336,7 @@ func (l *Loader) touch(view config.View, key string) {
 	}
 }
 
-// Sets the timer that unloads the instance once it went unasked for idle, none for 0; l.mu held
+// arm configures or clears the idle-unload timer for i. Caller must hold l.mu.
 func (l *Loader) arm(key string, i *instance, idle time.Duration) {
 	i.idle = idle
 	if i.timer != nil {
@@ -357,7 +349,7 @@ func (l *Loader) arm(key string, i *instance, idle time.Duration) {
 	i.timer = time.AfterFunc(idle, func() { l.expire(key, i) })
 }
 
-// Unloads the instance that went unasked for its whole Unload after, or waits the rest of it where it was asked meanwhile
+// expire unloads an idle instance when its timeout elapses without new requests.
 func (l *Loader) expire(key string, i *instance) {
 	l.mu.Lock()
 	if l.held[key] != i {
@@ -373,12 +365,12 @@ func (l *Loader) expire(key string, i *instance) {
 	ctx, cancel := context.WithTimeout(context.Background(), unloadWait)
 	defer cancel()
 	if err := i.server.unload(ctx, i.id); err != nil {
-		log.Warn().Str("model", i.model).Err(err).Msg("LM Studio did not unload a model icebath loaded and nothing asked for a while")
+		log.Warn().Str("model", i.model).Err(err).Msg("Failed to unload idle LM Studio model")
 	}
 	l.released(key, Idle)
 }
 
-// Forgets the instance of the model, unloaded for the reason given
+// released removes tracking state for key and increments the unload counter.
 func (l *Loader) released(key, why string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -390,8 +382,7 @@ func (l *Loader) released(key, why string) {
 	l.unloads[why]++
 }
 
-// Unloads every instance this process loaded and still holds, as icebath stops: what it loaded for a session does not outlive it in LM
-// Studio's memory when Unload after asks models to go
+// Close unloads all managed instances that have an idle timeout configured.
 func (l *Loader) Close() error {
 	l.mu.Lock()
 	held := maps.Clone(l.held)
@@ -413,15 +404,15 @@ func (l *Loader) Close() error {
 	return errors.Join(errs...)
 }
 
-// LM Studio's server as one request reaches it: its root, the root as the settings write it, its key and the environment of the profile
+// server encapsulates connection details for an LM Studio instance.
 type server struct {
 	root, shown, key string
-	// Header the key goes in, as the provider's Key header setting names it
+	// Authentication header formatter.
 	form provider.KeyHeader
 	env  httpx.Env
 }
 
-// Every model LM Studio lists, with the status it answered. An error when it gave no list
+// list fetches the /api/v1/models catalog from LM Studio.
 func (s *server) list(ctx context.Context) ([]any, int, error) {
 	answer, status, err := s.call(ctx, http.MethodGet, "/api/v1/models", nil, listWait)
 	if err != nil {
@@ -429,13 +420,12 @@ func (s *server) list(ctx context.Context) ([]any, int, error) {
 	}
 	listed, ok := answer["models"].([]any)
 	if !ok {
-		return nil, status, errors.New("its list of models is not one icebath can read")
+		return nil, status, errors.New("unreadable LM Studio model list response")
 	}
 	return listed, status, nil
 }
 
-// Loads the model with the options, telling how long it has taken every while: the instance as LM Studio answered it. On failure, LM
-// Studio's own words when it gave any
+// load sends a model load request and invokes spent periodically until completion.
 func (s *server) load(ctx context.Context, view config.View, model string, options map[string]any, spent func(time.Duration)) (instance,
 	string, error) {
 	type result struct {
@@ -463,7 +453,7 @@ func (s *server) load(ctx context.Context, view config.View, model string, optio
 				loaded.window = cast.ToInt(applied["context_length"])
 			}
 			if loaded.window == 0 {
-				// The answer gave no window: the listing says what the instance runs with, as alpha reads it after a load
+				// Fall back to /api/v1/models when load_config omits context_length.
 				if listed, _, err := s.list(ctx); err == nil {
 					loaded.window = loadedContext(find(listed, model))
 				}
@@ -475,13 +465,13 @@ func (s *server) load(ctx context.Context, view config.View, model string, optio
 	}
 }
 
-// Unloads the instance of the id
+// unload unloads the given instance ID from LM Studio.
 func (s *server) unload(ctx context.Context, id string) error {
 	_, _, err := s.call(ctx, http.MethodPost, "/api/v1/models/unload", map[string]any{"instance_id": id}, unloadWait)
 	return err
 }
 
-// Failure of a call LM Studio answered, with its own words
+// answered represents an HTTP error returned by LM Studio.
 type answered struct {
 	status int
 	words  string
@@ -491,10 +481,10 @@ func (a *answered) Error() string {
 	if a.words != "" {
 		return a.words
 	}
-	return fmt.Sprintf("LM Studio answered with HTTP status %d", a.status)
+	return fmt.Sprintf("LM Studio returned HTTP %d", a.status)
 }
 
-// LM Studio's own words of a failure, empty when it gave none
+// said extracts LM Studio's error message from err if present.
 func said(err error) string {
 	if failure, ok := errors.AsType[*answered](err); ok {
 		return failure.words
@@ -502,8 +492,7 @@ func said(err error) string {
 	return ""
 }
 
-// One call of LM Studio's own API, its JSON answer decoded, through the proxy and authorities of the profile's environment and the dial of
-// every connection of icebath. The status it answered with, 0 when none
+// call sends an HTTP request to LM Studio's API and returns the decoded JSON response.
 func (s *server) call(ctx context.Context, method, path string, body any, limit time.Duration) (map[string]any, int, error) {
 	var reader io.Reader
 	if body != nil {
@@ -544,7 +533,7 @@ func (s *server) call(ctx context.Context, method, path string, body any, limit 
 	return answer, response.StatusCode, nil
 }
 
-// The entry of the listing whose key or id is the model, nil for none
+// find returns the model entry matching model by key or id.
 func find(listed []any, model string) map[string]any {
 	for _, raw := range listed {
 		entry, _ := raw.(map[string]any)
@@ -555,7 +544,7 @@ func find(listed []any, model string) map[string]any {
 	return nil
 }
 
-// Window the first loaded instance of the entry runs with, 0 when none is loaded or none says
+// loadedContext returns the context_length of the first loaded instance, or 0 if unset.
 func loadedContext(entry map[string]any) int {
 	instances, _ := entry["loaded_instances"].([]any)
 	for _, raw := range instances {
@@ -568,12 +557,12 @@ func loadedContext(entry map[string]any) int {
 	return 0
 }
 
-// An instance of another model LM Studio holds
+// other identifies a loaded instance of a different model.
 type other struct {
 	model, id string
 }
 
-// Instances LM Studio holds of every model but the one given
+// othersLoaded returns all loaded instances for models other than model.
 func othersLoaded(listed []any, model string) []other {
 	var out []other
 	for _, raw := range listed {
@@ -593,7 +582,7 @@ func othersLoaded(listed []any, model string) []other {
 	return out
 }
 
-// What LM Studio holds now: each model loaded with the window it runs with, by server and model. For the doctor and the report
+// Holding returns currently loaded models and their context lengths for status and doctor checks.
 func Holding(ctx context.Context, cfg *config.Config, route provider.Route) (map[string]int, error) {
 	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, form: route.ModelsKeyForm(),
 		env: cfg.Getenv}
@@ -611,7 +600,7 @@ func Holding(ctx context.Context, cfg *config.Config, route provider.Route) (map
 	return out, nil
 }
 
-// The most tokens LM Studio takes for the model, 0 when it does not say or does not list it
+// Most returns the maximum supported context length for model, or 0 if unavailable.
 func Most(ctx context.Context, cfg *config.Config, route provider.Route, model string) (int, bool, error) {
 	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, form: route.ModelsKeyForm(),
 		env: cfg.Getenv}

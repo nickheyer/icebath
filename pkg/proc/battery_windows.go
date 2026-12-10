@@ -10,13 +10,13 @@ import (
 
 var powerStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemPowerStatus")
 
-// SYSTEM_POWER_STATUS as Windows lays it out for GetSystemPowerStatus to fill
+// powerReport mirrors the Windows SYSTEM_POWER_STATUS struct.
 type powerReport struct {
 	line, flag, percent, saver uint8
 	lifetime, full             uint32
 }
 
-// The battery as Windows tells it, none when its flags say the computer has none
+// readBattery queries Windows GetSystemPowerStatus for battery status.
 func readBattery() (Battery, bool) {
 	if powerStatus.Find() != nil {
 		return Battery{}, false

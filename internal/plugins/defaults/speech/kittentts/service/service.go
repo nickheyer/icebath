@@ -1,4 +1,4 @@
-// KittenTTS, a small voice model run on this machine by its Python set
+// Package service runs local KittenTTS synthesis in a managed Python worker.
 package service
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Worker that loads a model, then speaks each request line into a WAV at 24 kHz
+// script is the Python worker that loads KittenTTS and renders 24 kHz WAV files.
 const script = `import json, os, sys
 proto = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
@@ -79,7 +79,7 @@ type kitten struct {
 	models speech.Resident[*speech.Worker]
 }
 
-// answer is a worker's reply: a failure with its Python error type, or the voices that a loaded model states
+// answer represents a response from the KittenTTS Python worker.
 type answer struct {
 	OK     bool     `json:"ok"`
 	Error  string   `json:"error"`
@@ -94,7 +94,7 @@ func (a answer) err() error {
 	return speech.Raised(a.Type, a.Error)
 }
 
-// load returns the worker that runs the settings' model, loaded on first use, and the model's name.
+// load returns the active Python worker and model name, initializing the model on first use.
 func (k *kitten) load(ctx context.Context, job *speech.Job) (*speech.Worker, string, error) {
 	if !job.Provisioned(config.Extra) {
 		return nil, "", speech.Absent("KittenTTS is not installed. Install it in Settings › Voice › Text to speech › KittenTTS.")
@@ -127,7 +127,7 @@ func (k *kitten) load(ctx context.Context, job *speech.Job) (*speech.Worker, str
 	return w, name, err
 }
 
-// synthesize writes speech at 24 kHz as WAV, then converts it to the path's container
+// synthesize renders speech to a 24 kHz WAV file and converts it to request.Path.
 func (k *kitten) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	w, name, err := k.load(ctx, job)
 	if err != nil {

@@ -27,19 +27,19 @@ import (
 // web_search for its built-in search
 const xaiWebSearch = "icebath_web_search"
 
-// One request shaped for the Responses API
+// prepared stores a built Responses API request and its metadata.
 type prepared struct {
 	request *provider.Request
 	route   provider.Route
 	call    *provider.Call
 	spec    provider.Spec
-	// Kind claiming the address, the route's own when none does
+	// Spec claiming the route's base URL, or the route's own spec if unclaimed.
 	hosted   provider.Spec
 	settings config.View
 	cfg      *config.Config
-	// ChatGPT's Codex backend, xAI's Responses API
+	// Endpoint type flags.
 	codex, xai bool
-	// The model ID that the body sends, and the issuer key that ties encrypted reasoning blobs to this endpoint
+	// Request model ID and encrypted-reasoning issuer key.
 	model, issuer string
 	body          map[string]any
 	header        http.Header
@@ -48,28 +48,27 @@ type prepared struct {
 	tokens        int
 	limits        transport.Limits
 	refused       transport.Refused
-	// The facts known about the model, which the replies and refusals to this request extend
+	// Model facts updated from responses and errors.
 	knowledge *transport.Model
-	// The body asks for every turn's reasoning, which a model may refuse
+	// Request asks for all-turns reasoning, which a model may reject.
 	allTurns bool
-	// The address is OpenAI's own Codex backend, whose identity headers win over any header that replaced them
+	// True for OpenAI's official Codex backend, where identity headers take precedence.
 	official bool
-	// The body goes compressed, as the official Codex backend takes it unless the compression setting is off
+	// Send zstd-compressed request body.
 	compress bool
-	// The body asks for the flex tier, which answers later than the usual one
+	// Request asks for the flex service tier.
 	flex bool
-	// Digests of the encrypted reasoning and compaction blobs the body replays
+	// Encrypted reasoning and compaction blob digests replayed in this request.
 	replayed map[string]bool
-	// Digests of the blobs of the request's messages the body leaves out because the endpoint and model refused them
+	// Encrypted blob digests omitted because they were refused.
 	withheld map[string]bool
-	// Tool call text leaked into a reply is taken for a call the model failed to make, which only the agent's own requests go on from
+	// Recover leaked tool-call text as an incomplete turn (agent turns only).
 	recovering bool
-	// Requests a provider may spread the extra_body output budget over, which the silence limit of the whole call is multiplied by
+	// Extra-body hop multiplier applied to the call silence timeout.
 	hops int
 }
 
-// kind returns the route kind that the provider instance resolved with its settings, otherwise the kind that the provider plugin
-// registers for the route
+// kind returns the resolved provider spec for the route.
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if c.route.Resolved != nil {
 		return *c.route.Resolved
@@ -81,7 +80,7 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// kinds returns the route's kind, as kind does, and the kind claiming the route's address, the route's own when none does
+// kinds returns the route's spec and the spec claiming its base URL (or the route's spec if unclaimed).
 func (c *client) kinds(cfg *config.Config) (spec, hosted provider.Spec) {
 	spec = c.kind(cfg)
 	hosted = spec
@@ -94,15 +93,12 @@ func (c *client) kinds(cfg *config.Config) (spec, hosted provider.Spec) {
 // fieldTurns is the field that asks for every turn's reasoning. When the provider refuses it, later requests for the model leave it out.
 const fieldTurns = "reasoning.context"
 
-// backend reports whether the route's address is ChatGPT's Codex backend: OpenAI's own, or an address the route's kind or the kind
-// claiming it issues the backend's reasoning blobs for
+// backend reports whether the route targets ChatGPT's Codex backend.
 func (c *client) backend(spec, hosted provider.Spec) bool {
 	return hosted.ResponsesIssuer == "codex_backend" || spec.ResponsesIssuer == "codex_backend" || provider.OfficialCodex(c.route.BaseURL)
 }
 
-// shape returns the request with what its body is built from: the route's kind and the kind claiming its address, which API at the
-// address it goes to and the issuer of its reasoning blobs, the provider's settings, the facts known about its model and the call the kind
-// hooks receive. known is nil to read the current facts from the models host
+// shape initializes a prepared request with its specs, settings, model facts, and call context.
 func (c *client) shape(ctx context.Context, request *provider.Request, known *transport.Model) *prepared {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec, hosted := c.kinds(cfg)
@@ -127,14 +123,13 @@ func (c *client) shape(ctx context.Context, request *provider.Request, known *tr
 	return p
 }
 
-// prepare builds the request from the facts known about its model. After a refusal teaches icebath something, the rebuild passes the
-// updated facts in known. Otherwise prepare reads the current facts from the models host.
+// prepare builds a Responses API request using known model facts (or refreshed facts if known is nil).
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	p := c.shape(ctx, request, known)
 	cfg, spec, hosted, settings, model := p.cfg, p.spec, p.hosted, p.settings, p.call.Model
 	known = p.knowledge
 	if provider.ModeForURL(c.route.BaseURL) == provider.ModeChatCompletions {
-		return nil, fmt.Errorf("%s takes only chat completions requests, so icebath did not send a responses request. Set its request format to chat completions in /providers.", cmp.Or(spec.Label(), c.route.Provider))
+		return nil, fmt.Errorf("%s only accepts Chat Completions requests. Set its request format to chat completions in /providers.", cmp.Or(spec.Label(), c.route.Provider))
 	}
 
 	instructions, payload := "", request.Messages
@@ -146,7 +141,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if p.codex {
 		sanitize = neutralize
 	}
-	// Native compaction goes only where a source says the provider compacts a conversation itself, and never to a kind that refuses it
+	// Enable native compaction only when the model supports it and the endpoint allows it.
 	_, compaction := request.Extra["context_management"]
 	compaction = compaction && !hosted.ResponsesNoNativeCompaction && known.Facts.Compacts == provider.Yes
 	verdicts := replayKey(request.SessionID, p.issuer, p.model)
@@ -159,7 +154,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	items, sources, err := input(ctx, payload, rules)
 	if errors.Is(err, errVideo) {
 		return nil, &provider.APIError{Provider: c.route.Provider, Model: p.model, Kind: provider.ErrInvalidRequest, Own: true, Err: err,
-			Message: fmt.Sprintf("%s can't take video in a message. Pick a model that reads video, or remove the video.", p.model)}
+			Message: fmt.Sprintf("%s does not support video in messages. Choose a model that supports video or remove the video.", p.model)}
 	}
 	if err != nil {
 		return nil, err
@@ -182,8 +177,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	scope := p.call.Scope
 	key := cmp.Or(transport.CacheKey(instructions, tools, scope), scope)
-	// A kind that pins a conversation's prompt cache to a server slot takes the cache key only beside the slot header, as does an aggregator
-	// serving a model of such a kind
+	// Endpoints that pin prompt caches via a server slot header take the cache key in that header instead of prompt_cache_key.
 	slot := cmp.Or(spec.CacheSlot, hosted.CacheSlot, c.r.registry.SlotKeyed(c.route, known.Facts))
 	if !hosted.ResponsesOmitPromptCacheKey && slot == "" && key != "" {
 		body["prompt_cache_key"] = key
@@ -194,7 +188,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	effort, enabled := c.reasoning(p, model)
 	p.allTurns = enabled && !p.codex && (spec.ResponsesAllTurns || hosted.ResponsesAllTurns) && known.Facts.Sends(fieldTurns)
 	maps.Copy(body, c.reasoningFields(p, effort, enabled, encrypted))
-	// A listing that states the model does not support text verbosity leaves the field out
+	// Omit text verbosity when model facts mark it unsupported.
 	takes, stated := known.Facts.Extra["support_verbosity"].(bool)
 	if verbosity := cfg.GetString(codexconfig.TextVerbosity); verbosity != "" && !p.xai && (takes || !stated) {
 		body["text"] = map[string]any{"verbosity": verbosity}
@@ -210,7 +204,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		text["format"] = map[string]any{"type": "json_schema", "name": format.Name, "schema": format.Schema, "strict": format.Strict}
 		body["text"] = text
 	}
-	// A request that asks no cap takes the kind's, which every route but the Codex backend is sent: that one refuses the field
+	// Set max_output_tokens only for non-Codex endpoints because the Codex backend rejects it.
 	if !p.codex {
 		limit := request.MaxTokens
 		if spec.OutputCap != nil {
@@ -222,8 +216,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 			body["max_output_tokens"] = known.OutputCap(limit, 0)
 		}
 	}
-	// The fields the kind adds for the request, then the provider's own extra_body fields and its model's over them, go under the request's
-	// own fields
+	// Layer spec, provider/model extra_body, and per-request extra fields.
 	provided := map[string]any{}
 	if spec.ExtraBody != nil {
 		maps.Copy(provided, spec.ExtraBody(p.call))
@@ -260,7 +253,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if given, ok := body["instructions"].(string); ok {
 		body["instructions"] = sanitize(given)
 	}
-	// A model whose facts say it bills top-level instructions uncached on every step reads the system prompt as a leading developer message
+	// Move system instructions into a leading developer message when top-level instructions are uncached.
 	if known.Facts.DeveloperInstructions == provider.Yes && !p.xai {
 		_, kept := request.Extra["instructions"]
 		developer(body, sanitize(instructions), kept)
@@ -281,7 +274,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	p.flex = body["service_tier"] == "flex"
 	if p.codex {
-		// The backend matches its prompt cache inside one session_id alone, so the subagents of a session send the scope they share
+		// The Codex backend scopes prompt caching by session_id, so sibling subagents share their scope.
 		session := request.SessionID
 		if transport.IsSibling(scope) {
 			session = scope
@@ -331,10 +324,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	return p, nil
 }
 
-// headers builds the request headers in this order: the icebath user agent, the route headers, the headers that the kind and the kind
-// claiming the route address set for the request, the extra request headers, the headers that every request to the provider carries, and
-// the credential. On the official Codex backend, headers sets the kind headers again so the kind identity wins over any header that
-// replaced it. It returns a user-facing error for an added provider header that cannot be sent.
+// headers constructs HTTP headers for the request, re-applying official Codex identity headers last so they take precedence.
 func (c *client) headers(p *prepared, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	agent := "IcebathAgent"
@@ -376,11 +366,7 @@ func (c *client) headers(p *prepared, extra map[string]string) (http.Header, err
 	return h, nil
 }
 
-// tools converts the request tools to the Responses API tool format. It swaps web_search for the provider's built-in server side search
-// when the user's search backend is that provider's search, or on xAI when the search backend setting is empty. On xAI with another
-// search backend, it sends web_search under another name, because xAI reserves the name for its built-in search. It also renames tools
-// with names that the kind reserves for its own tools, and returns a map from each sent name to the original tool name. On the Codex
-// backend every text of a tool has Harmony's reserved tokens neutralized, and a schema key that holds one is refused.
+// tools converts request tools to Responses format, handling built-in web_search, reserved tool renames, and Codex Harmony token sanitization.
 func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, map[string]string, error) {
 	var tools []map[string]any
 	for _, def := range defs {
@@ -436,8 +422,7 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 	return neutral, aliases, nil
 }
 
-// Puts the system prompt in a leading developer message, after the compaction checkpoints that lead the input, unless the input holds a
-// developer message already. The top-level instructions go, unless the request set them itself
+// developer inserts the system prompt as a leading developer message after any compaction checkpoints.
 func developer(body map[string]any, prompt string, kept bool) {
 	items, ok := body["input"].([]any)
 	if !ok || strings.TrimSpace(prompt) == "" {
@@ -460,11 +445,7 @@ func developer(body map[string]any, prompt string, kept bool) {
 	body["input"] = slices.Insert(slices.Clone(items), at, any(item))
 }
 
-// reasoning returns the reasoning effort for a request and whether the request reasons, from the facts known about the model. The effort
-// is the requested effort, otherwise the provider default, otherwise medium. When a source or a refusal lists the efforts that the model
-// accepts, the effort moves onto one of those efforts, and otherwise it is sent unchanged. The request has no reasoning field when a
-// source says the model does not reason, or after the provider refused the field. On xAI the effort is sent only when a source lists the
-// efforts that the model accepts. Reasoning is off when the user turns it off and the model can turn its reasoning off.
+// reasoning resolves the reasoning effort and whether reasoning is enabled for the model.
 func (c *client) reasoning(p *prepared, model string) (string, bool) {
 	facts, ask := p.call.Facts, p.call.Ask
 	if !ask.Set {
@@ -476,7 +457,7 @@ func (c *client) reasoning(p *prepared, model string) (string, bool) {
 		if ask.Off && !facts.TurnsOff(provider.ResponsesFields) && (facts.Reasoning.Takes || !facts.Reasoning.Known) {
 			if _, warned := c.r.warned.LoadOrStore(model, true); !warned {
 				log.Warn().Str("model", model).Strs("efforts", facts.EffortsFor(provider.FieldReasoningObjectEffort)).
-					Msg("A model's reasoning could not be turned off, because the model always reasons, so its default effort stays on")
+					Msg("Model always reasons and cannot disable reasoning, using default effort")
 			}
 		}
 		return "", false
@@ -488,10 +469,7 @@ func (c *client) reasoning(p *prepared, model string) (string, bool) {
 	return reasoned.Effort, true
 }
 
-// reasoningFields returns the body's reasoning and include fields. It asks for the effort with a summary and for the encrypted reasoning
-// back, and for every turn's reasoning where the kind takes it and the model keeps reasoning. On xAI, it asks for the encrypted reasoning, and
-// for the effort when the model accepts an effort. For other kinds, it sets the kind's own reasoning field when the kind defines that
-// field, to none or to effort none when reasoning is off.
+// reasoningFields builds the reasoning and include request fields.
 func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted bool) map[string]any {
 	include := []any{}
 	if encrypted {
@@ -535,10 +513,7 @@ func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted 
 	return fields
 }
 
-// cacheRetention returns the prompt cache retention for a request: the one the kind or the kind claiming the address asks for, otherwise a
-// day when the request's prompt is cached for the longer time, as the cache duration setting, the automatic tier and the route's ceiling
-// decide. When the provider refuses the field, later requests for the model leave it out. Otherwise cacheRetention returns an empty
-// string, so the endpoint default applies.
+// cacheRetention resolves the prompt_cache_retention value from spec settings or cache duration policy.
 func (c *client) cacheRetention(cfg *config.Config, request *provider.Request, spec, hosted provider.Spec) string {
 	if retention := cmp.Or(spec.CacheRetention, hosted.CacheRetention); retention != "" {
 		return retention

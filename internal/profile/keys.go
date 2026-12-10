@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// A config.yaml of the profile of the settings without the credentials it holds, the rest kept as written, as an export writes it; the
-// data as it is when it does not parse
+// Unkeyed strips credential keys from config.yaml data while preserving formatting, or returns data unchanged if invalid YAML.
 func Unkeyed(cfg *config.Config, data []byte) []byte {
 	stripped, err := config.Without(bytes.TrimPrefix(data, bom), func(settings *yaml.Node) { stripSecrets(cfg, settings, "") })
 	if err != nil {
@@ -18,8 +17,7 @@ func Unkeyed(cfg *config.Config, data []byte) []byte {
 	return stripped
 }
 
-// A config.yaml that holds no credentials, such as one a backup without keys holds, with each credential of live put back where it holds
-// none, so writing it over live keeps the keys live has. The data as it is when either does not parse
+// Rekeyed merges missing credential keys from live config.yaml into stripped config data, or returns data unchanged if either fails to parse.
 func Rekeyed(cfg *config.Config, data, live []byte) []byte {
 	var doc yaml.Node
 	if yaml.Unmarshal(bytes.TrimPrefix(live, bom), &doc) != nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 ||
@@ -33,8 +31,7 @@ func Rekeyed(cfg *config.Config, data, live []byte) []byte {
 	return merged
 }
 
-// Puts each credential of the mapping from into the mapping into where it holds none of that key, the mappings below them gone through
-// alike where both hold one
+// putBack copies missing credential keys recursively from from into into.
 func putBack(cfg *config.Config, into, from *yaml.Node, prefix string) {
 	for i := 0; i+1 < len(from.Content); i += 2 {
 		name, value := from.Content[i], from.Content[i+1]

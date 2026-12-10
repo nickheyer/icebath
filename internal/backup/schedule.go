@@ -15,22 +15,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the schedule took last, which every icebath of this computer reads before it takes another
+// Last records the most recent scheduled backup attempt across icebath processes.
 type Last struct {
 	At time.Time `json:"at"`
-	// What it took, snapshot or full, and the id of the snapshot or the path of the archive
+	// Fields What and Taken record the backup mode (snapshot or full) and the snapshot ID or archive path.
 	What  string `json:"what"`
 	Taken string `json:"taken,omitempty"`
-	// Why it took nothing, empty when it did
+	// Failure records any error message if the scheduled backup failed or was incomplete.
 	Failure string `json:"failure,omitempty"`
 }
 
-// File of what the schedule took last
+// lastPath returns the path to the schedule state JSON file.
 func (b *Backup) lastPath() string {
 	return filepath.Join(b.own(), "schedule.json")
 }
 
-// What the schedule took last, false when it never took anything
+// Last returns the last recorded scheduled backup state, or false if none exists.
 func (b *Backup) Last() (Last, bool) {
 	data, err := os.ReadFile(b.lastPath())
 	if err != nil {
@@ -43,7 +43,7 @@ func (b *Backup) Last() (Last, bool) {
 	return last, true
 }
 
-// When the schedule takes its next backup, false while it is off
+// Next returns when the next scheduled backup is due, or false if scheduled backups are disabled.
 func (b *Backup) Next() (time.Time, bool) {
 	if b.config.GetString(backupconfig.Schedule) == backupconfig.Off {
 		return time.Time{}, false
@@ -56,7 +56,7 @@ func (b *Backup) Next() (time.Time, bool) {
 	return last.At.Add(every), true
 }
 
-// Takes the scheduled backup of the settings folder when it is due, in a process that runs schedules. The backup lock lets only one take it
+// scheduled runs a due scheduled backup under the cross-process backup lock when this process owns scheduling.
 func (b *Backup) scheduled(ctx context.Context) {
 	what := b.config.GetString(backupconfig.Schedule)
 	if what == backupconfig.Off || !b.runner.HasScheduled() {
@@ -78,7 +78,7 @@ func (b *Backup) scheduled(ctx context.Context) {
 			} else {
 				last.Taken = made.Path
 				if made.Incomplete() {
-					last.Failure = "It is incomplete: " + problems(made.Manifest.Failed)
+					last.Failure = "Incomplete backup: " + problems(made.Manifest.Failed)
 				}
 			}
 		default:
@@ -89,7 +89,7 @@ func (b *Backup) scheduled(ctx context.Context) {
 			last.Taken = id
 		}
 		if last.Failure != "" {
-			log.Warn().Str("what", what).Str("failure", last.Failure).Msg("The scheduled backup did not take all it should")
+			log.Warn().Str("what", what).Str("failure", last.Failure).Msg("Scheduled backup completed with errors")
 		}
 		data, err := json.Marshal(last)
 		if err != nil {
@@ -98,6 +98,6 @@ func (b *Backup) scheduled(ctx context.Context) {
 		return fsx.Write(b.lastPath(), data, 0o600)
 	})
 	if err != nil && !errors.Is(err, ErrBusy) && ctx.Err() == nil {
-		log.Warn().Err(err).Msg("The scheduled backup could not be taken")
+		log.Warn().Err(err).Msg("Scheduled backup failed")
 	}
 }

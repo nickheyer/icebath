@@ -10,17 +10,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// Makes a link at the path to the target, skipping the test where the system refuses to make one
+// Creates a symlink from path to target, skipping if the OS forbids symlinks.
 func soulLink(t *testing.T, target, path string) {
 	t.Helper()
 	if err := os.Symlink(target, path); err != nil {
-		t.Skipf("the system refuses to make a link: %v", err)
+		t.Skipf("symlinks unsupported: %v", err)
 	}
 }
 
-// A SOUL.md that is a link pointing nowhere, back at itself or round a cycle of two is replaced by a file holding the default identity, which
-// the agent takes, and nothing is written through the link. A link to a file of the user's own stays a link, and the agent takes what the
-// file says
+// Verifies broken or cyclic SOUL.md symlinks are replaced with a regular file containing defaultIdentity without following the link target, while valid symlinks are preserved.
 func TestABrokenSoulLinkIsReplacedByTheDefaultIdentity(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	if err := cfg.Load(); err != nil {
@@ -40,9 +38,9 @@ func TestABrokenSoulLinkIsReplacedByTheDefaultIdentity(t *testing.T) {
 		name string
 		make func()
 	}{
-		{"a link to nothing", func() { soulLink(t, filepath.Join(dir, "gone.md"), path) }},
-		{"a link to itself", func() { soulLink(t, soulFile, path) }},
-		{"two links to each other", func() {
+		{"dangling symlink", func() { soulLink(t, filepath.Join(dir, "gone.md"), path) }},
+		{"self-referential symlink", func() { soulLink(t, soulFile, path) }},
+		{"cyclic symlink", func() {
 			soulLink(t, soulFile, other)
 			soulLink(t, "other.md", path)
 		}},
@@ -54,17 +52,17 @@ func TestABrokenSoulLinkIsReplacedByTheDefaultIdentity(t *testing.T) {
 		}
 		c.make()
 		if got := identity(t.Context(), env); got != defaultIdentity {
-			t.Errorf("with %s, the agent is %q, want the default identity", c.name, got)
+			t.Errorf("with %s, identity = %q, want defaultIdentity", c.name, got)
 		}
 		info, err := os.Lstat(path)
 		if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			t.Fatalf("with %s, %s is left as %v (%v), want a file", c.name, soulFile, info, err)
+			t.Fatalf("with %s, %s mode = %v (%v), want regular file", c.name, soulFile, info, err)
 		}
 		if data, err := os.ReadFile(path); err != nil || string(data) != defaultIdentity {
-			t.Errorf("with %s, %s holds %q (%v), want the default identity", c.name, soulFile, data, err)
+			t.Errorf("with %s, %s = %q (%v), want defaultIdentity", c.name, soulFile, data, err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "gone.md")); !os.IsNotExist(err) {
-			t.Errorf("with %s, the file the link named was made through it: %v", c.name, err)
+			t.Errorf("with %s, dangling symlink target was created: %v", c.name, err)
 		}
 	}
 
@@ -77,9 +75,9 @@ func TestABrokenSoulLinkIsReplacedByTheDefaultIdentity(t *testing.T) {
 	}
 	soulLink(t, own, path)
 	if got := identity(t.Context(), env); got != "You are a test identity." {
-		t.Errorf("with a link to a file of the user's own, the agent is %q", got)
+		t.Errorf("valid symlink identity = %q, want test identity", got)
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode()&fs.ModeSymlink == 0 {
-		t.Errorf("a link to a file of the user's own was replaced: %v (%v)", info, err)
+		t.Errorf("valid symlink was replaced: %v (%v)", info, err)
 	}
 }

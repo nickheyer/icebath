@@ -25,14 +25,14 @@ const (
 	CNBaseURLEnv     = "MINIMAX_CN_BASE_URL"
 )
 
-// Models listings of the Anthropic compatible addresses
+// Anthropic-compatible model listing endpoints.
 const (
 	GlobalModelsURL = GlobalBaseURL + "/v1/models"
 	CNModelsURL     = CNBaseURL + "/v1/models"
 	OAuthModelsURL  = OAuthBaseURL + "/v1/models"
 )
 
-// Portals and client of the MiniMax OAuth sign-in, global and China
+// MiniMax OAuth portals and client settings for global and China regions.
 const (
 	OAuthPortal    = "https://api.minimax.io"
 	OAuthCNPortal  = "https://api.minimaxi.com"
@@ -41,13 +41,13 @@ const (
 	OAuthScope     = "group_id profile model.completion"
 )
 
-// Fields of a MiniMax OAuth account, below its name
+// Account configuration fields for MiniMax OAuth.
 const (
 	AccessToken  = "access_token"
 	RefreshToken = "refresh_token"
-	// When the access token expires, in Unix milliseconds
+	// Access token expiration timestamp in Unix milliseconds.
 	Expiry = "expiry"
-	// Portal the sign-in was made at and renews at, with its client, region and the address of its inference API
+	// OAuth portal URL, client ID, region, and inference base URL.
 	Portal   = "portal_base_url"
 	Client   = "client_id"
 	Region   = "region"

@@ -99,19 +99,19 @@ var (
 // TeamsPipelineServiceClient is a client for the
 // icebath.plugins.teamspipeline.v1.TeamsPipelineService service.
 type TeamsPipelineServiceClient interface {
-	// How the summaries of the profile's Teams meetings stand, and what keeps them from working
+	// Returns Microsoft Teams meeting pipeline status and configuration errors.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// The meetings of the profile, the most recently changed first
+	// Lists meeting pipeline jobs, ordered by most recently updated.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// One meeting, with its summary and where it went
+	// Returns a single meeting job with its summary and delivery results.
 	Job(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Tries a meeting again now
+	// Re-runs a meeting pipeline job immediately.
 	Run(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Turns the summaries on or off
+	// Enables or disables the Teams meeting pipeline.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.StatusResponse, error)
-	// Renews the subscriptions that end soon and makes those missing
+	// Renews expiring Microsoft Graph subscriptions and creates missing ones.
 	Maintain(context.Context, *v1.ProfileRequest) (*v1.SaidResponse, error)
-	// Runs the words typed after /teams-pipeline at this computer
+	// Executes a /teams-pipeline subcommand string on the server.
 	Command(context.Context, *v1.CommandRequest) (*v1.SaidResponse, error)
 }
 
@@ -125,19 +125,19 @@ func NewTeamsPipelineServiceClient(client *connect.Client) TeamsPipelineServiceC
 // TeamsPipelineServiceHandler is an implementation of the
 // icebath.plugins.teamspipeline.v1.TeamsPipelineService service.
 type TeamsPipelineServiceHandler interface {
-	// How the summaries of the profile's Teams meetings stand, and what keeps them from working
+	// Returns Microsoft Teams meeting pipeline status and configuration errors.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// The meetings of the profile, the most recently changed first
+	// Lists meeting pipeline jobs, ordered by most recently updated.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// One meeting, with its summary and where it went
+	// Returns a single meeting job with its summary and delivery results.
 	Job(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Tries a meeting again now
+	// Re-runs a meeting pipeline job immediately.
 	Run(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Turns the summaries on or off
+	// Enables or disables the Teams meeting pipeline.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.StatusResponse, error)
-	// Renews the subscriptions that end soon and makes those missing
+	// Renews expiring Microsoft Graph subscriptions and creates missing ones.
 	Maintain(context.Context, *v1.ProfileRequest) (*v1.SaidResponse, error)
-	// Runs the words typed after /teams-pipeline at this computer
+	// Executes a /teams-pipeline subcommand string on the server.
 	Command(context.Context, *v1.CommandRequest) (*v1.SaidResponse, error)
 }
 

@@ -14,17 +14,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// Profile repair in the one store file that holds every profile. A session belongs to the profile its row names, a chat key names the
-// profile whose namespace it lies in, and a route names the profile of its key. The finders list the sessions where these disagree: a
-// parent in another profile, a route of another profile that leads into the session, and a chat key in the namespace of another profile.
-// The fixers settle them in place. A move of sessions to another profile carries their chat keys, their routes and what names them into
-// the namespace of the profile they move to, and detaches each parent link the move leaves between two profiles, so a move makes no
-// crossing of its own
+// Cross-profile detection and repair in the shared SQLite store.
+// Crossings occur when a session's parent, incoming route, or session key belongs to a different profile.
+// Repairs move sessions, routes, receipts, and hygiene streaks into the target profile namespace and sever cross-profile parent links.
 
-// splitKey returns the profile whose chat namespace begins the key, the reverse of sessions.ChatNamespace, and the rest of the key after
-// that namespace: default for agent:main:, main for agent:main~: and the profile id that any other namespace names. A key with fewer than
-// three parts, a first part other than agent or an empty namespace lies in no profile namespace, which another producer minted or a row
-// that has no chat holds, and returns false
+// splitKey extracts the profile and remainder from an agent:<namespace>:<rest> key (reversing sessions.ChatNamespace).
+// Returns false for keys outside profile namespaces.
 func splitKey(key string) (string, string, bool) {
 	parts := strings.SplitN(key, ":", 3)
 	if len(parts) < 3 || parts[0] != "agent" || parts[1] == "" {
@@ -39,15 +34,13 @@ func splitKey(key string) (string, string, bool) {
 	return parts[1], parts[2], true
 }
 
-// KeyProfile returns the profile whose chat namespace begins the key, the reverse of sessions.ChatNamespace, and false for a key in no
-// profile namespace
+// KeyProfile returns the profile owning key's chat namespace, or false if key is not in a profile namespace.
 func KeyProfile(key string) (string, bool) {
 	owner, _, ok := splitKey(key)
 	return owner, ok
 }
 
-// rehomed returns the key in the chat namespace of the profile: the key itself when it lies there already, and the namespace of the
-// profile followed by the rest of the key when it lies in another. A key in no profile namespace returns false
+// rehomed rewrites key into profile's chat namespace, or returns false if key is not in a profile namespace.
 func rehomed(key, profile string) (string, bool) {
 	owner, rest, ok := splitKey(key)
 	switch {
@@ -59,9 +52,7 @@ func rehomed(key, profile string) (string, bool) {
 	return sessions.ChatNamespace(profile) + rest, true
 }
 
-// rehomeObject points the profile that a stored JSON object names, and the profile that its origin names, at the profile, and moves the
-// session key in it into the namespace of the profile. A routing entry, the origin of a session and the entry of a receipt have this form.
-// A field the object does not hold as text stays as it is. It reports whether the object changed
+// rehomeObject updates profile, session_key, and origin.profile fields in object to target profile, reporting whether anything changed.
 func rehomeObject(object *jsonx.Object, profile string) bool {
 	changed := false
 	if named, ok := object.Value("profile").(string); ok && named != profile {
@@ -83,19 +74,13 @@ func rehomeObject(object *jsonx.Object, profile string) bool {
 	return changed
 }
 
-// rehomedJSON returns the stored JSON object text with rehomeObject applied for the profile, in the form the store writes receipts in, and
-// false with the text unchanged when that changed nothing or the text is no JSON object
+// rehomedJSON applies rehomeObject to JSON text, returning false when unchanged or not a JSON object.
 func rehomedJSON(text, profile string) (string, bool, error) {
 	return restamped(text, func(object *jsonx.Object) bool { return rehomeObject(object, profile) })
 }
 
-// rehome carries what names the moved sessions into the chat namespace of the profile they moved to, in the caller's write, so no chat of
-// a profile they left routes into them: their chat keys and origins, the routes that lead into them, the cleanup streak of each chat key
-// that moved and that no route or session holds any more, the conversation keys that API clients declared for them, their API receipts,
-// the local receipts whose conversation they continue, and the chat topics that another profile bound to them. A route or a declared key
-// that the profile holds already for the same chat keeps its place, and the moved one that would collide with it goes, as upstream's move
-// of a routing row lets the row already there win. A topic goes, because the bot of the profile the session left opened it, and the bot of
-// the profile it moved to can't post into it. A key in no profile namespace belongs to another producer and stays as it is
+// rehome migrates session keys, origins, routes, hygiene streaks, declared API keys, receipts, and topic bindings for moved sessions
+// into profile. Existing target routes/declared keys win on collision, and cross-profile topic bindings are deleted.
 func rehome(ctx context.Context, tx *sql.Tx, moved []string, profile string) error {
 	if len(moved) == 0 {
 		return nil
@@ -105,7 +90,7 @@ func rehome(ctx context.Context, tx *sql.Tx, moved []string, profile string) err
 		return err
 	}
 	listed := string(data)
-	// renames has each chat key that a moved session or a route left, with the key it moved to
+	// renames maps old session keys to their new rehomed keys.
 	renames := map[string]string{}
 	if err := rehomeKeys(ctx, tx, listed, profile, renames); err != nil {
 		return err
@@ -125,8 +110,7 @@ func rehome(ctx context.Context, tx *sql.Tx, moved []string, profile string) err
 	return dropTopics(ctx, tx, listed, profile)
 }
 
-// rehomeKeys moves the chat key and the origin of each session that the JSON array listed names into the namespace of the profile, and
-// records each key that moved in renames
+// rehomeKeys updates session_key and origin_json for listed sessions and records renamed keys in renames.
 func rehomeKeys(ctx context.Context, tx *sql.Tx, listed, profile string, renames map[string]string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(session_key, ''), COALESCE(origin_json, '') FROM sessions
 		WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id`, listed)
@@ -170,9 +154,7 @@ func rehomeKeys(ctx context.Context, tx *sql.Tx, listed, profile string, renames
 	return nil
 }
 
-// rehomeRoutes moves each route, in any scope, whose entry names one of the sessions of the JSON array listed into the namespace of the
-// profile, with its entry pointed at the profile, and records each key that moved in renames. A route whose new key the scope holds
-// already goes, because the route the profile has for that chat wins
+// rehomeRoutes updates gateway_routing entries targeting listed sessions, dropping entries that collide with an existing target route.
 func rehomeRoutes(ctx context.Context, tx *sql.Tx, listed, profile string, renames map[string]string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT scope, session_key, entry_json FROM gateway_routing WHERE `+routeNamed+`
 		IN (SELECT value FROM json_each(?)) AND `+routeNamesText+` ORDER BY scope, session_key`, listed)
@@ -231,9 +213,7 @@ func rehomeRoutes(ctx context.Context, tx *sql.Tx, listed, profile string, renam
 	return nil
 }
 
-// rehomeStreaks moves the cleanup streak of each chat key in renames to the key it moved to, once no route and no session holds the old
-// key any more, so the streak follows the chat it counted. A streak the new key has already wins, and the old key's streak goes. An old key
-// that a route or a session still holds names a chat of its own profile, which keeps its streak
+// rehomeStreaks migrates gateway_hygiene_state failure streaks for keys no longer referenced by any route or session.
 func rehomeStreaks(ctx context.Context, tx *sql.Tx, renames map[string]string) error {
 	for _, old := range slices.Sorted(maps.Keys(renames)) {
 		var held bool
@@ -256,8 +236,7 @@ func rehomeStreaks(ctx context.Context, tx *sql.Tx, renames map[string]string) e
 	return nil
 }
 
-// rehomeDeclared moves each conversation key that API clients declared for one of the sessions of the JSON array listed into the namespace
-// of the profile. A key that another session holds there already keeps it, and the moved one goes
+// rehomeDeclared migrates api_conversations declared keys for listed sessions, deleting collisions.
 func rehomeDeclared(ctx context.Context, tx *sql.Tx, listed, profile string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT declared_key FROM api_conversations WHERE session_id IN (SELECT value FROM json_each(?))
 		ORDER BY declared_key`, listed)
@@ -290,10 +269,8 @@ func rehomeDeclared(ctx context.Context, tx *sql.Tx, listed, profile string) err
 	return nil
 }
 
-// rehomeReceipts points the receipts of the sessions of the JSON array listed at the profile. An API receipt takes the profile as its
-// profile, and its route, its declared key and its routing entry follow. A local receipt whose conversation now continues in one of the
-// sessions takes its route and its routing entry along, because the route targets that session, and keeps its profile, because its
-// creation id is derived from that (authority.LocalID). A receipt that does not read as a JSON object stays as it is
+// rehomeReceipts updates api_bindings and session_receipts referencing listed sessions to point to profile.
+// Local receipts preserve their own profile because their session ID is derived from it (authority.LocalID).
 func rehomeReceipts(ctx context.Context, tx *sql.Tx, listed, profile string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT session_id, receipt_json FROM api_bindings WHERE session_id IN (SELECT value FROM json_each(?))
 		ORDER BY session_id`, listed)
@@ -379,8 +356,7 @@ func rehomeReceipts(ctx context.Context, tx *sql.Tx, listed, profile string) err
 	return nil
 }
 
-// dropTopics deletes the chat topics, in every topic binding table the schema declares, that a profile other than the one given bound to
-// one of the sessions of the JSON array listed
+// dropTopics deletes topic bindings in other profiles pointing to listed sessions.
 func dropTopics(ctx context.Context, tx *sql.Tx, listed, profile string) error {
 	for _, table := range slices.Sorted(maps.Keys(declaredTables())) {
 		if !strings.HasSuffix(table, "_topic_bindings") {
@@ -394,10 +370,7 @@ func dropTopics(ctx context.Context, tx *sql.Tx, listed, profile string) error {
 	return nil
 }
 
-// severCrossed detaches each session from its parent when one of the two is among the moved sessions and the two sit in different profiles
-// now, in the caller's write, and returns the sessions it detached. A move takes a whole conversation with the subagent conversations below
-// it, so only a link that the move cut crosses: the parent of a moved conversation, and a branch, a fork or a spawned session made from a
-// moved session, as upstream's move keeps a parent only in the store the session lands in and detaches the children it leaves behind
+// severCrossed detaches parent links left crossing profile boundaries after a move, returning the unparented session IDs.
 func (s *store) severCrossed(ctx context.Context, tx *sql.Tx, moved []string) ([]string, error) {
 	if len(moved) == 0 {
 		return nil, nil
@@ -420,8 +393,7 @@ func (s *store) severCrossed(ctx context.Context, tx *sql.Tx, moved []string) ([
 	return cut, s.unparent(ctx, tx, cut)
 }
 
-// unparent clears the parent of each session in the caller's write and moves its revision forward, as a delete does for a session it
-// leaves without its parent. None that another live process runs is changed under it
+// unparent clears parent_session_id and bumps runtime_revision for ids, failing if any session is owned by another live process.
 func (s *store) unparent(ctx context.Context, tx *sql.Tx, ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -440,10 +412,7 @@ func (s *store) unparent(ctx context.Context, tx *sql.Tx, ids []string) error {
 	return err
 }
 
-// carried runs once a move of sessions to other profiles committed, given the moved sessions by the profile each moved to and then by the
-// profile each left, and every session the move changed. The files and folders that the moved sessions keep beside the store follow them
-// before the watchers hear of the move, so a window that looks again finds them in the new profile. This process may run one of the moved
-// sessions, which belongs to another profile now, so the registry then tells every OnOwning listener to check its sessions again
+// carried moves sidecar files for moved sessions before notifying watchers and OnOwning listeners.
 func (s *store) carried(to map[string]map[string][]string, touched []string) {
 	for _, target := range slices.Sorted(maps.Keys(to)) {
 		for _, was := range slices.Sorted(maps.Keys(to[target])) {
@@ -454,15 +423,14 @@ func (s *store) carried(to map[string]map[string][]string, touched []string) {
 	s.registry.Owning()
 }
 
-// wantedIDs returns the ids that are not empty, sorted, each once
+// wantedIDs returns sorted, deduplicated non-empty IDs.
 func wantedIDs(ids []string) []string {
 	out := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "" })
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-// absent reports whether the store has no file: the store has none open and the file the settings name is not there. A read then answers
-// empty and a fixer then finds nothing to change, and neither makes the file
+// absent reports whether the database file does not exist on disk.
 func (a admin) absent() (bool, error) {
 	path, err := a.file()
 	if err != nil {
@@ -471,19 +439,14 @@ func (a admin) absent() (bool, error) {
 	return !fsx.IsFile(path), nil
 }
 
-// crossingTally reads how many message rows the session has, and whether the admission or the worker ledger refers to it, for a crossing
+// crossingTally counts message rows and checks ledger references for a crossing.
 const crossingTally = `SELECT (SELECT COUNT(*) FROM messages WHERE session_id = ?1),
 	EXISTS (SELECT 1 FROM admissions WHERE session_id = ?1) OR EXISTS (SELECT 1 FROM worker_executions WHERE session_id = ?1)`
 
-// crossingRow reads a session row s with its parent row p as a crossing: the id, the profile, the chat key and the parent, each empty when
-// it is not stored, and the parent profile, empty without a parent row
+// crossingRow selects session and parent fields for a Crossing record.
 const crossingRow = `s.id, s.profile, COALESCE(s.session_key, ''), COALESCE(s.parent_session_id, ''), COALESCE(p.profile, '')`
 
-// Crossed lists the sessions where a profile disagrees with itself, each kind in the order the sessions started and then by id, over one
-// view of the store, and reads nothing from a store that has no file. Parents holds every session whose parent is in another profile.
-// Routed holds every session that a route of another profile leads into, once for each such profile, with that profile as KeyProfile.
-// Mislabelled holds every other session whose chat key lies in the namespace of another profile, with that profile as KeyProfile. A key
-// in no profile namespace names no profile, so it crosses nothing
+// Crossed lists cross-profile parents, incoming routes, and mislabelled session keys in a single snapshot without creating the database.
 func (a admin) Crossed(ctx context.Context) (sessions.Crossed, error) {
 	var out sessions.Crossed
 	if gone, err := a.absent(); err != nil || gone {
@@ -501,7 +464,7 @@ func (a admin) Crossed(ctx context.Context) (sessions.Crossed, error) {
 		out.Mislabelled, err = crossedKeys(ctx, q, out.Routed)
 		return err
 	}
-	// A view that a write broke into is read once more, and the second read answers whatever came of it, as a replay does
+	// Retry once if a concurrent write interrupted the snapshot read.
 	for range 2 {
 		held, err := a.s.snapshot(ctx, read)
 		if err != nil {
@@ -514,8 +477,7 @@ func (a admin) Crossed(ctx context.Context) (sessions.Crossed, error) {
 	return out, nil
 }
 
-// scanCrossing reads one row that starts with crossingRow as a crossing, with the profile of its chat key as KeyProfile when the key lies
-// in a profile namespace, and scans the columns after it into more
+// scanCrossing scans a crossingRow prefix followed by any extra destinations, populating KeyProfile.
 func scanCrossing(row scanner, more ...any) (sessions.Crossing, error) {
 	var c sessions.Crossing
 	if err := row.Scan(append([]any{&c.Session, &c.Profile, &c.Key, &c.Parent, &c.ParentProfile}, more...)...); err != nil {
@@ -525,7 +487,7 @@ func scanCrossing(row scanner, more ...any) (sessions.Crossing, error) {
 	return c, nil
 }
 
-// tallied fills the message count and the ledger mark of each crossing
+// tallied populates Messages and Ledgered counts for each crossing.
 func tallied(ctx context.Context, q querier, list []sessions.Crossing) error {
 	for i := range list {
 		if err := q.QueryRowContext(ctx, crossingTally, list[i].Session).Scan(&list[i].Messages, &list[i].Ledgered); err != nil {
@@ -535,7 +497,7 @@ func tallied(ctx context.Context, q querier, list []sessions.Crossing) error {
 	return nil
 }
 
-// crossedParents lists the sessions whose parent is in another profile
+// crossedParents lists sessions when their parent belongs to a different profile.
 func crossedParents(ctx context.Context, q querier) ([]sessions.Crossing, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+crossingRow+` FROM sessions s JOIN sessions p ON p.id = s.parent_session_id
 		WHERE s.profile <> p.profile ORDER BY s.started_at, s.id`)
@@ -558,8 +520,7 @@ func crossedParents(ctx context.Context, q querier) ([]sessions.Crossing, error)
 	return out, tallied(ctx, q, out)
 }
 
-// crossedRoutes lists the sessions that a route in the namespace of another profile leads into, once for each such profile, with that
-// profile as KeyProfile
+// crossedRoutes lists sessions targeted by gateway_routing keys in a different profile's namespace.
 func crossedRoutes(ctx context.Context, q querier) ([]sessions.Crossing, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+crossingRow+`, gateway_routing.session_key FROM gateway_routing
 		JOIN sessions s ON s.id = `+routeNamed+` LEFT JOIN sessions p ON p.id = s.parent_session_id
@@ -592,7 +553,7 @@ func crossedRoutes(ctx context.Context, q querier) ([]sessions.Crossing, error) 
 	return out, tallied(ctx, q, out)
 }
 
-// crossedKeys lists the sessions whose chat key lies in the namespace of another profile, apart from the sessions routed lists already
+// crossedKeys lists sessions when session_key lies in another profile's namespace, excluding sessions already in routed.
 func crossedKeys(ctx context.Context, q querier, routed []sessions.Crossing) ([]sessions.Crossing, error) {
 	listed := map[string]bool{}
 	for _, c := range routed {
@@ -622,10 +583,10 @@ func crossedKeys(ctx context.Context, q querier, routed []sessions.Crossing) ([]
 	return out, tallied(ctx, q, out)
 }
 
-// routingColumns are the columns of a routing row that scanRoutingRows reads
+// routingColumns selects gateway_routing columns for scanRoutingRows.
 const routingColumns = `scope, session_key, entry_json, updated_at`
 
-// scanRoutingRows reads every row of rows in routingColumns, and closes rows
+// scanRoutingRows scans and closes rows into RoutingRow values.
 func scanRoutingRows(rows *sql.Rows) ([]sessions.RoutingRow, error) {
 	defer rows.Close()
 	var out []sessions.RoutingRow
@@ -641,7 +602,7 @@ func scanRoutingRows(rows *sql.Rows) ([]sessions.RoutingRow, error) {
 	return out, rows.Err()
 }
 
-// RoutingRows returns every routing row in every scope, by scope and then by chat key, and none from a store that has no file
+// RoutingRows returns all gateway_routing rows ordered by scope and session key, or nil if no database file exists.
 func (a admin) RoutingRows(ctx context.Context) ([]sessions.RoutingRow, error) {
 	if gone, err := a.absent(); err != nil || gone {
 		return nil, err
@@ -661,8 +622,7 @@ func (a admin) RoutingRows(ctx context.Context) ([]sessions.RoutingRow, error) {
 	return out, nil
 }
 
-// RoutingRow returns the routing row of the first key in keys, in order, that has one under the scope, read over one reader, and false when
-// none has one or the store has no file
+// RoutingRow returns the first matching routing row for keys under scope, or false if absent.
 func (a admin) RoutingRow(ctx context.Context, scope string, keys []string) (sessions.RoutingRow, bool, error) {
 	if gone, err := a.absent(); err != nil || gone || len(keys) == 0 {
 		return sessions.RoutingRow{}, false, err
@@ -687,7 +647,7 @@ func (a admin) RoutingRow(ctx context.Context, scope string, keys []string) (ses
 	return found[0], true, nil
 }
 
-// MessageRows counts every message row of the session, active, archived and compacted ones alike, and 0 for a store that has no file
+// MessageRows counts all message rows for session across all visibility states, or 0 if no database file exists.
 func (a admin) MessageRows(ctx context.Context, session string) (int64, error) {
 	if gone, err := a.absent(); err != nil || gone {
 		return 0, err
@@ -699,9 +659,7 @@ func (a admin) MessageRows(ctx context.Context, session string) (int64, error) {
 	return count, err
 }
 
-// ChatProfiles returns, sorted, the profiles whose chat keys the sessions of the chat on the platform carry: the chat id of each session,
-// on the chat app that holds the session now or else the one that made it, with a chat key in a profile namespace. A store that has no
-// file has none
+// ChatProfiles returns the sorted profiles with chat keys appearing on sessions for platform and chat.
 func (a admin) ChatProfiles(ctx context.Context, platform, chat string) ([]string, error) {
 	if gone, err := a.absent(); err != nil || gone {
 		return nil, err
@@ -729,12 +687,8 @@ func (a admin) ChatProfiles(ctx context.Context, platform, chat string) ([]strin
 	return slices.Compact(out), nil
 }
 
-// Relabel moves each session to the profile whose chat namespace holds its chat key, with its whole conversation and every subagent
-// conversation below it, in one write that reads each key again, and returns how many sessions changed profile. A session whose key lies
-// in no profile namespace or in its own profile's namespace, or names a profile that does not exist, stays where it is. The move is Move's:
-// titles the profile holds get the next free number, chat keys, routes and receipts follow the sessions, parent links the move leaves
-// between two profiles are detached, and the files beside the store follow once the write commits. A session another live process runs
-// refuses the write
+// Relabel moves each session and its family to the profile owning its chat key namespace, returning the count of moved sessions.
+// Keys outside profile namespaces, already matching their profile, or naming unknown profiles are unchanged.
 func (a admin) Relabel(ctx context.Context, ids []string) (int64, error) {
 	wanted := wantedIDs(ids)
 	if len(wanted) == 0 {
@@ -744,7 +698,7 @@ func (a admin) Relabel(ctx context.Context, ids []string) (int64, error) {
 		return 0, err
 	}
 	s := a.s
-	// The files beside the store stay still from before the profiles change until they followed the moved sessions
+	// Pause sidecar directory moves while switching profiles.
 	defer s.registry.Moving()()
 	var relabelled int64
 	var touched []string
@@ -802,7 +756,7 @@ func (a admin) Relabel(ctx context.Context, ids []string) (int64, error) {
 	return relabelled, nil
 }
 
-// touchedBy returns the moved sessions, then each detached session that did not move, so the watchers hear of each once
+// touchedBy returns moved followed by any unparented IDs not already in moved.
 func touchedBy(moved, cut []string) []string {
 	out := slices.Clone(moved)
 	for _, id := range cut {
@@ -813,10 +767,7 @@ func touchedBy(moved, cut []string) []string {
 	return out
 }
 
-// Sever detaches each session whose parent is in another profile from that parent, in one write that reads the crossing again, and returns
-// how many sessions it detached. Only the parent link goes: the session keeps its own profile, its messages and its relation, and its
-// revision moves forward, as a delete moves the revision of a session it detaches. A session whose parent is in its own profile now, or
-// that has no parent, stays as it is, and a session another live process runs refuses the write
+// Sever clears parent_session_id for sessions if their parent belongs to a different profile and bumps runtime_revision.
 func (a admin) Sever(ctx context.Context, ids []string) (int64, error) {
 	wanted := wantedIDs(ids)
 	if len(wanted) == 0 {
@@ -850,8 +801,7 @@ func (a admin) Sever(ctx context.Context, ids []string) (int64, error) {
 	return int64(len(cut)), nil
 }
 
-// DropRoutingRows deletes the routing row of each scope and chat key in rows, in one write, and returns how many it deleted. The entry and
-// the time of a row in rows play no part, and a store that has no file has none to delete
+// DropRoutingRows deletes gateway_routing rows matching the scope and key for each item in rows.
 func (a admin) DropRoutingRows(ctx context.Context, rows []sessions.RoutingRow) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -877,10 +827,7 @@ func (a admin) DropRoutingRows(ctx context.Context, rows []sessions.RoutingRow) 
 	return dropped, nil
 }
 
-// AddRoutingRows inserts each routing row whose scope and chat key have no row yet, in one write, and returns how many it inserted. A row
-// that the store has for the scope and the key already stays as it is, because the route a chat app loads wins. A row without a key or an
-// entry is left out, an entry that names a session a delete retired is skipped as every route save skips it, and an entry that is not JSON
-// the store can read refuses the whole write as invalid_params. A row without a time takes the time of the write
+// AddRoutingRows inserts missing gateway_routing rows, skipping retired targets and rejecting invalid JSON entries.
 func (a admin) AddRoutingRows(ctx context.Context, rows []sessions.RoutingRow) (int64, error) {
 	var wanted []sessions.RoutingRow
 	for _, row := range rows {

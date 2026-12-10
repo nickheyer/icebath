@@ -4,9 +4,7 @@ package authority
 
 import "golang.org/x/sys/windows"
 
-// HostOwner returns the operating system subject for the user that runs this process, the HostSubject of an OwnerRule: sid: and the
-// security identifier of the user that the process token names, in its S-1- form. A token that can't be read returns ErrHostOwner
-// with the system error behind it.
+// HostOwner returns the OS user subject ("sid:<S-1-...>") from the process token for OwnerRule.HostSubject, or ErrHostOwner on failure.
 func HostOwner() (string, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -19,12 +17,12 @@ func HostOwner() (string, error) {
 	return "sid:" + sid, nil
 }
 
-// hostOwnerError is ErrHostOwner with the system error that kept the process token from naming its user
+// hostOwnerError wraps a process token failure with ErrHostOwner.
 type hostOwnerError struct {
 	cause error
 }
 
 func (e *hostOwnerError) Error() string { return ErrHostOwner.Error() }
 
-// Unwrap returns ErrHostOwner and the system error behind it.
+// Unwrap returns ErrHostOwner and the underlying OS error.
 func (e *hostOwnerError) Unwrap() []error { return []error{ErrHostOwner, e.cause} }

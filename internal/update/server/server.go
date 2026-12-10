@@ -21,7 +21,7 @@ type service struct {
 	verbs   *Verbs
 }
 
-// Serves the updates of this install, and gives the words of /update the slash command runs
+// Register registers the UpdateService RPC handler and returns the /update command runner.
 func Register(host *server.Server, cfg *config.Config, up *update.Updater) *Verbs {
 	verbs := &Verbs{config: cfg, updater: up}
 	host.Register(&service{config: cfg, updater: up, verbs: verbs})
@@ -114,7 +114,7 @@ func (s *service) History(context.Context, *updatev1.HistoryRequest) (*updatev1.
 func (s *service) Receipt(_ context.Context, request *updatev1.ReceiptRequest) (*updatev1.ReceiptResponse, error) {
 	r, ok := s.updater.Receipt(request.GetId())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "This icebath has no update with the id "+request.GetId()+".")
+		return nil, connect.NewError(connect.CodeNotFound, "Update "+request.GetId()+" not found.")
 	}
 	return &updatev1.ReceiptResponse{Receipt: receipt(r)}, nil
 }
@@ -124,7 +124,7 @@ func (s *service) Watch(ctx context.Context, request *updatev1.WatchRequest, str
 	if err := stream.SendHeaders(); err != nil {
 		return err
 	}
-	// A window that opens while an update of another process asks this one to wait hears it at once
+	// Immediately emit any active wait notice from another process when a window connects.
 	if told, ok := s.updater.Told(); ok && request.GetMine() {
 		if err := stream.Send(event(told)); err != nil {
 			return err
@@ -153,7 +153,7 @@ func (s *service) Settle(ctx context.Context, _ *updatev1.SettleRequest) (*updat
 	case err != nil:
 		response.Said = append(response.Said, err.Error())
 	case len(left) == 0:
-		response.Said = append(response.Said, "Nothing an update owes is left.")
+		response.Said = append(response.Said, "No pending post-update tasks remain.")
 	}
 	return response, nil
 }
@@ -166,7 +166,7 @@ func (s *service) Command(ctx context.Context, request *updatev1.CommandRequest)
 	return &updatev1.CommandResponse{Said: said}, nil
 }
 
-// The options of a request, asked by the window's profile in the way named when the request names none
+// options converts a proto Options message to update.Options, defaulting By to the given caller.
 func options(ctx context.Context, o *updatev1.Options, by string) update.Options {
 	if o.GetBy() != "" {
 		by = o.GetBy()

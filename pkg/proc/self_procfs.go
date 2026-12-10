@@ -9,8 +9,7 @@ import (
 	"strconv"
 )
 
-// kernelSelf reads the figures that /proc gives for this process on illumos, Solaris and AIX. psinfo gives the memory resident now, the
-// xmap file on illumos and Solaris gives the anonymous part, and the fd folder lists the descriptors open
+// kernelSelf reads resident memory, anonymous memory (illumos/Solaris xmap), and open fd counts from /proc.
 func kernelSelf(s *Self) {
 	pid := os.Getpid()
 	dir := "/proc/" + strconv.Itoa(pid)
@@ -21,12 +20,12 @@ func kernelSelf(s *Self) {
 	}
 	switch runtime.GOOS {
 	case "aix":
-		// AIX psinfo has the process id in 64 bits at byte 32 and the resident kilobytes in 64 bits at byte 88
+		// AIX psinfo offsets: 64-bit pid at 32, 64-bit RSS KiB at 88.
 		if len(psinfo) >= 96 && int64(binary.NativeEndian.Uint64(psinfo[32:])) == int64(pid) {
 			s.Resident = int64(binary.NativeEndian.Uint64(psinfo[88:])) * 1024
 		}
 	default:
-		// psinfo on illumos and Solaris has the process id in 32 bits at byte 8 and the resident kilobytes in 64 bits at byte 56
+		// illumos/Solaris psinfo offsets: 32-bit pid at 8, 64-bit RSS KiB at 56.
 		if len(psinfo) >= 64 && int(int32(binary.NativeEndian.Uint32(psinfo[8:]))) == pid {
 			s.Resident = int64(binary.NativeEndian.Uint64(psinfo[56:])) * 1024
 			s.Anonymous = anonymousMapped(dir + "/xmap")
@@ -34,9 +33,7 @@ func kernelSelf(s *Self) {
 	}
 }
 
-// anonymousMapped returns the bytes of anonymous memory resident in the mappings an xmap file lists on illumos and Solaris, or -1 when
-// the file can't be read. Each prxmap_t record is 216 bytes, with the page size in 32 bits at byte 92 and the resident anonymous pages
-// in 64 bits at byte 128
+// anonymousMapped sums anonymous resident bytes across 216-byte prxmap_t records in /proc/<pid>/xmap.
 func anonymousMapped(path string) int64 {
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) == 0 || len(data)%216 != 0 {

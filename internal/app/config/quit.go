@@ -4,15 +4,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Quit settings for what the app does when the user quits: whether it prints a summary for each session that got a user message,
-// with the way to resume it and the work that stays running, and whether the next start reopens the windows that were open
+// Quit settings for exit summaries and window restoration.
 const (
 	Quit    = Key + ".quit"
 	Summary = Quit + ".summary"
 	Reopen  = Quit + ".reopen"
 )
 
-// Section of quitting the app, folded into General
+// quit returns the Quitting section folded into General.
 func quit() config.Sections {
 	return config.Sections{{
 		Key:    Quit,

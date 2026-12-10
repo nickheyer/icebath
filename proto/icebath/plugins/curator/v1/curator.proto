@@ -4,46 +4,45 @@ package icebath.plugins.curator.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// Tends the skills the agent wrote: marks idle ones stale, archives those nobody used and, when allowed, merges those that overlap. Every
-// run is kept with what it did and can be undone
+// Manages agent-authored skills: marks unused skills stale, archives expired skills, consolidates overlapping skills, and tracks reversible run history.
 service CuratorService {
-  // How the curator stands, its runs and the skills it tends
+  // Returns curator configuration, run history, and managed skill states.
   rpc State(StateRequest) returns (StateResponse);
-  // Runs the curator now, or a preview of it, each step as it happens
+  // Executes a curator pass or dry-run preview, streaming progress events.
   rpc Run(RunRequest) returns (stream RunEvent);
-  // Stops the run going on now, in this icebath or another
+  // Aborts an active curator run.
   rpc Stop(StopRequest) returns (ChangeResponse);
-  // Pauses the curator's own runs, or lets them go on
+  // Pauses or resumes scheduled curator runs.
   rpc Pause(PauseRequest) returns (ChangeResponse);
-  // Pins a skill, so the curator leaves it as it is, or unpins it
+  // Pins or unpins a skill to exempt it from curator changes.
   rpc Pin(PinRequest) returns (ChangeResponse);
-  // Locks a skill, so the agent can't change it, or unlocks it
+  // Locks or unlocks a skill to prevent agent edits.
   rpc Lock(LockRequest) returns (ChangeResponse);
-  // Makes a skill the agent's own, so the curator tends it
+  // Adopts a skill under agent ownership so the curator manages its lifecycle.
   rpc Adopt(SkillRequest) returns (ChangeResponse);
-  // Moves a skill to the archive
+  // Moves a skill to the archive.
   rpc Archive(SkillRequest) returns (ChangeResponse);
-  // Brings a skill back from the archive
+  // Restores an archived skill.
   rpc Restore(SkillRequest) returns (ChangeResponse);
-  // Puts back every change a run made
+  // Reverts all file changes made by a specific curator run.
   rpc Undo(UndoRequest) returns (ChangeResponse);
-  // Archives the skills nobody used for so many days, or says which it would
+  // Archives skills unused for the specified number of days, or previews matches.
   rpc Prune(PruneRequest) returns (PruneResponse);
-  // Deletes the archived skills older than so many days, or says which it would
+  // Permanently deletes archived skills older than the specified number of days, or previews matches.
   rpc Purge(PruneRequest) returns (PruneResponse);
-  // Changes made to the skills, newest first
+  // Lists recorded skill modifications, newest first.
   rpc Changes(ChangesRequest) returns (ChangesResponse);
-  // Takes one change to the skills back
+  // Reverts a single recorded skill change.
   rpc Revert(RevertRequest) returns (ChangeResponse);
-  // Snapshots of the skills taken before runs changed them, newest first
+  // Lists skill tree snapshots taken before runs, newest first.
   rpc Snapshots(SnapshotsRequest) returns (SnapshotsResponse);
-  // What a run changed: its snapshot against the one after it, or against the skills as they are for the newest
+  // Compares a snapshot against the subsequent snapshot or the current skill tree.
   rpc SnapshotDiff(SnapshotRequest) returns (SnapshotDiffResponse);
-  // Puts the skills back as a snapshot holds them, or one skill
+  // Restores all skills or a single skill from a snapshot.
   rpc RestoreSnapshot(RestoreSnapshotRequest) returns (ChangeResponse);
-  // Removes a snapshot
+  // Deletes a snapshot.
   rpc RemoveSnapshot(SnapshotRequest) returns (ChangeResponse);
-  // Takes a snapshot of the skills by hand
+  // Creates a manual snapshot of the skill tree.
   rpc TakeSnapshot(TakeSnapshotRequest) returns (ChangeResponse);
 }
 
@@ -51,11 +50,11 @@ message StateRequest {
   string profile = 1;
 }
 
-// A skill as the curator sees it
+// Managed skill status and metadata.
 message Skill {
   string name = 1;
   string description = 2;
-  // active, stale or archived
+  // Lifecycle state: active, stale, or archived.
   string state = 3;
   int64 uses = 4;
   int64 views = 5;
@@ -63,60 +62,60 @@ message Skill {
   google.protobuf.Timestamp last_active = 7;
   bool pinned = 8;
   bool locked = 9;
-  // agent for one the agent wrote, learn for one made with /learn, local for another of the profile's folder, bundled, hub or external
+  // Origin of the skill: agent, learn, local, bundled, hub, or external.
   string provenance = 10;
-  // The curator may manage it, so it can be pinned, adopted or archived
+  // True if the curator can pin, adopt, or archive this skill.
   bool eligible = 11;
-  // The curator tends it: one the agent wrote or the user adopted, or a bundled one the curator may archive
+  // True if the skill is actively managed by the curator.
   bool tended = 12;
-  // A scheduled job, a bundle or every session loads it by name, so the curator never archives or merges it
+  // True if referenced by a scheduled job, bundle, or session config, preventing archival or merging.
   bool needed = 13;
 }
 
-// A skill merged into another
+// Skill consolidation pair.
 message Merge {
   string from = 1;
   string into = 2;
 }
 
-// One run of the curator and what it did
+// Record of a single curator execution.
 message Run {
   string id = 1;
   google.protobuf.Timestamp started = 2;
   google.protobuf.Timestamp ended = 3;
-  // Said what it would do, changing nothing
+  // True if executed as a dry-run preview without modifying files.
   bool preview = 4;
-  // Skills marked stale, used again, archived and deleted from the archive
+  // Skill state transitions applied during this run.
   repeated string stale = 5;
   repeated string revived = 6;
   repeated string archived = 7;
   repeated string deleted = 8;
-  // What the merge pass did: skills merged into others, skills it made and skills it changed
+  // Consolidation outputs: merged pairs, created skills, and modified skills.
   repeated Merge merges = 9;
   repeated string created = 10;
   repeated string changed = 11;
-  // What the merge pass said at the end, empty when it did not run
+  // Final output from the consolidation pass; empty if skipped.
   string words = 12;
-  // Why the run or its merge pass failed, empty when it did not
+  // Error message if the run or consolidation failed; empty on success.
   string failure = 13;
-  // Everything it did was put back
+  // True if all changes from this run were reverted.
   bool undone = 14;
-  // One line of what it did
+  // Single-line summary of run actions.
   string summary = 15;
-  // Snapshot of the skills taken before it changed them, empty for a run that changed nothing or took none
+  // Snapshot ID captured before modifications; empty if unchanged or snapshots are disabled.
   string snapshot = 16;
 }
 
-// A copy of the skills tree taken before a run changed it
+// Point-in-time backup of the skills directory.
 message Snapshot {
-  // The time it was taken, such as 2026-05-01T13-05-42Z
+  // Timestamp-based identifier (for example, "2026-05-01T13-05-42Z").
   string id = 1;
   string reason = 2;
   google.protobuf.Timestamp created = 3;
-  // Size of its archive, and the skills it holds
+  // Archive size in bytes and count of skill files included.
   int64 bytes = 4;
   int32 skill_files = 5;
-  // Run it was taken before, empty for one taken otherwise, such as before a restore
+  // Associated run ID; empty for manual or pre-restore snapshots.
   string run = 6;
 }
 
@@ -125,9 +124,9 @@ message SnapshotsRequest {
 }
 
 message SnapshotsResponse {
-  // Newest first
+  // Snapshots ordered newest first.
   repeated Snapshot snapshots = 1;
-  // enabled means each run takes a snapshot first, and keep is the number of snapshots kept.
+  // When enabled, each run captures a snapshot first and retains up to the configured limit.
   bool enabled = 2;
   int32 keep = 3;
 }
@@ -137,33 +136,33 @@ message SnapshotRequest {
   string id = 2;
 }
 
-// How one file differs
+// File-level difference between snapshots.
 message FileChange {
   string path = 1;
-  // added, removed or changed
+  // Change type: added, removed, or changed.
   string kind = 2;
-  // Unified diff, empty for a file that is not text
+  // Unified diff text; empty for binary files.
   string diff = 3;
 }
 
 message SnapshotDiffResponse {
   repeated FileChange changes = 1;
-  // What the snapshot was compared with: the snapshot after it, empty for the skills as they are now
+  // Target snapshot ID compared against; empty when comparing against the current skill tree.
   string against = 2;
-  // Folders of the skills that changed, each one a restore of one skill puts back
+  // Changed skill directory names eligible for per-skill restore.
   repeated string skills = 3;
 }
 
 message RestoreSnapshotRequest {
   string profile = 1;
   string id = 2;
-  // Folder of one skill below the skills folder, every skill when empty
+  // Skill subdirectory name to restore; restores all skills when empty.
   string folder = 3;
 }
 
 message TakeSnapshotRequest {
   string profile = 1;
-  // Why it is taken, kept with it. Taken by hand when empty
+  // Annotation stored with the snapshot; defaults to manual reason when empty.
   string reason = 2;
 }
 
@@ -171,19 +170,19 @@ message StateResponse {
   bool enabled = 1;
   bool paused = 2;
   bool running = 3;
-  // When it last ran, previews aside, and when its own next run is due, none before its first run
+  // Timestamps of the last and next scheduled non-preview runs; unset if never run.
   google.protobuf.Timestamp last_run = 4;
   google.protobuf.Timestamp next_run = 5;
-  // Runs so far, previews aside
+  // Total non-preview runs completed.
   int64 runs = 6;
-  // Runs newest first
+  // Run history ordered newest first.
   repeated Run history = 7;
   repeated Skill skills = 8;
   bool consolidate = 9;
-  // Days a skill goes unused before a run archives it, and an archived one is kept
+  // Days of inactivity before archival, and retention days before archived skill deletion.
   int32 archive_after = 10;
   int32 archive_ttl = 11;
-  // Changes to the skills are logged, so a run can be undone
+  // True if skill changes are logged to support undo.
   bool logged = 12;
 }
 
@@ -192,7 +191,7 @@ message RunRequest {
   bool preview = 2;
 }
 
-// How a line of a run reads
+// Display severity for a run log line.
 enum Tone {
   TONE_UNSPECIFIED = 0;
   TONE_GOOD = 1;
@@ -200,7 +199,7 @@ enum Tone {
   TONE_BAD = 3;
 }
 
-// A step a run took, as a user reads it
+// User-facing progress log entry from a run.
 message Line {
   string text = 1;
   Tone tone = 2;
@@ -209,9 +208,9 @@ message Line {
 message RunEvent {
   oneof kind {
     Line line = 1;
-    // What goes on now
+    // Current phase description.
     string status = 2;
-    // The run as it ended
+    // Final run summary emitted when execution completes.
     Run done = 3;
   }
 }
@@ -237,7 +236,7 @@ message LockRequest {
   bool locked = 3;
 }
 
-// One skill of the profile
+// Target skill identifier within a profile.
 message SkillRequest {
   string profile = 1;
   string name = 2;
@@ -245,43 +244,43 @@ message SkillRequest {
 
 message UndoRequest {
   string profile = 1;
-  // Run to undo
+  // Target run ID to revert.
   string id = 2;
 }
 
 message PruneRequest {
   string profile = 1;
-  // Days unused, or archived, 0 for what the settings say
+  // Age threshold in days; uses the configured default when 0.
   int32 days = 2;
   bool dry_run = 3;
 }
 
 message PruneResponse {
-  // Skills it took, or would take
+  // Affected or matched skill names.
   repeated string names = 1;
   string message = 2;
 }
 
 message ChangesRequest {
   string profile = 1;
-  // One skill's changes, every skill's for none
+  // Filter by skill name; returns changes for all skills when empty.
   string skill = 2;
-  // Most changes it answers, the newest of them, 200 for none
+  // Maximum entries to return, newest first; defaults to 200 when 0.
   int32 limit = 3;
 }
 
-// One change to the skills
+// Recorded modification to the skill tree.
 message Change {
   string id = 1;
   google.protobuf.Timestamp when = 2;
-  // agent, curator or user
+  // Actor responsible: agent, curator, or user.
   string actor = 3;
   string action = 4;
   string skill = 5;
-  // Files it touched, before and after
+  // File counts before and after the change.
   int32 before = 6;
   int32 after = 7;
-  // Skill a merged one went into, empty for every other change
+  // Target skill name for merge actions; empty for other actions.
   string into = 8;
 }
 
@@ -295,6 +294,6 @@ message RevertRequest {
 }
 
 message ChangeResponse {
-  // What became of it, as a user reads it
+  // Human-readable result summary.
   string message = 1;
 }

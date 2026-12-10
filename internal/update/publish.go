@@ -16,22 +16,21 @@ import (
 	"strings"
 )
 
-// A build a release published to a channel of the channel archive, as the release pipeline tells it
+// Published describes a release build to publish to the channel archive.
 type Published struct {
-	// Channel and place in it the release's tag names, vX.Y.Z-<channel>.<sequence>
+	// Channel and Sequence parsed from the tag (vX.Y.Z-<channel>.<sequence>).
 	Channel  string
 	Sequence int64
-	// Tag of the release and the 40 hex digit commit it was built from
+	// Tag and 40-character hex Commit SHA.
 	Tag, Commit string
-	// Repository of the release as owner/name
+	// Repository slug in owner/name format.
 	Repository string
 }
 
-// Tag of a build of a channel of the archive: a version whose prerelease is the channel's name and the build's place in it
+// channelTag matches vX.Y.Z-<channel>.<sequence> release tags.
 var channelTag = regexp.MustCompile(`^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-([a-z0-9]+(?:-[a-z0-9]+)*)\.([1-9][0-9]*)$`)
 
-// Channel and place in it a release tag publishes to, vX.Y.Z-<channel>.<sequence>. false for a stable tag, a build of main, whose
-// releases GitHub lists, and any other tag
+// PublishedTo parses channel and sequence from a channel release tag, excluding stable and main tags.
 func PublishedTo(tag string) (string, int64, bool) {
 	m := channelTag.FindStringSubmatch(tag)
 	if m == nil || m[1] == Main || m[1] == Stable || validChannel(m[1]) != nil {
@@ -44,16 +43,13 @@ func PublishedTo(tag string) (string, int64, bool) {
 	return m[1], sequence, true
 }
 
-// Writes into the channel archive at the folder the build a release published to a channel: its manifest under channel-builds, the head of
-// the channel's record moved to it (the record made when the channel has none), and the index of every channel of the archive. Each file is
-// read back as an install reads it before it is written, and a head never moves back. The files written, slash separated below the folder,
-// which the pipeline signs
+// Publish writes the build manifest, updated channel record, and channel index to dir after validating each artifact.
 func Publish(dir string, p Published) ([]string, error) {
 	if channel, sequence, ok := PublishedTo(p.Tag); !ok || channel != p.Channel || sequence != p.Sequence {
-		return nil, fmt.Errorf("%s is not the tag for build %d on the channel %s.", p.Tag, p.Sequence, p.Channel)
+		return nil, fmt.Errorf("Tag %s does not match build %d on channel %s.", p.Tag, p.Sequence, p.Channel)
 	}
 	if !commitShape.MatchString(p.Commit) {
-		return nil, fmt.Errorf("%q is not a 40-digit hex commit.", p.Commit)
+		return nil, fmt.Errorf("%q is not a 40-character hex commit.", p.Commit)
 	}
 	sum := sha256.Sum256([]byte(p.Channel + "/" + strconv.FormatInt(p.Sequence, 10) + "/" + p.Commit))
 	key := "channel-builds/" + hex.EncodeToString(sum[:])[:32] + "/build.json"
@@ -79,11 +75,11 @@ func Publish(dir string, p Published) ([]string, error) {
 		}
 		switch {
 		case kept.State != "active":
-			return nil, fmt.Errorf("The channel %s is retired, so it does not publish builds.", p.Channel)
+			return nil, fmt.Errorf("Channel %s is retired and cannot publish builds.", p.Channel)
 		case kept.Policy != policyRelease:
-			return nil, fmt.Errorf("The channel %s follows the branch %s, so it does not publish builds.", p.Channel, kept.Branch)
+			return nil, fmt.Errorf("Channel %s follows branch %s and does not publish builds.", p.Channel, kept.Branch)
 		case kept.Head != nil && kept.Head.Sequence >= p.Sequence:
-			return nil, fmt.Errorf("The channel %s has published its build %d already, so %s can't follow it.", p.Channel, kept.Head.Sequence,
+			return nil, fmt.Errorf("Channel %s already published build %d, so %s cannot follow it.", p.Channel, kept.Head.Sequence,
 				p.Tag)
 		}
 		record = *kept
@@ -120,7 +116,7 @@ func Publish(dir string, p Published) ([]string, error) {
 	return []string{key, recordKey, indexKey}, nil
 }
 
-// The index of every channel whose record the archive at the folder holds, by name, each read as an install reads it
+// index builds the sorted channels/index.json payload from channel records in dir.
 func index(dir, repository string) ([]byte, error) {
 	entries, err := os.ReadDir(filepath.Join(dir, "channels"))
 	if err != nil {
@@ -150,7 +146,7 @@ func index(dir, repository string) ([]byte, error) {
 	return encoded(listed)
 }
 
-// A file of the archive as JSON, indented, ending in a line break
+// encoded marshals value as indented JSON with a trailing newline.
 func encoded(value any) ([]byte, error) {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -159,7 +155,7 @@ func encoded(value any) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// Writes a file of the archive at its slash separated key below the folder, its folders made
+// keep writes data to key under dir, creating parent directories.
 func keep(dir, key string, data []byte) error {
 	file := filepath.Join(dir, filepath.FromSlash(path.Clean(key)))
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {

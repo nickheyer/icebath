@@ -14,44 +14,43 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Reasoning fields an assistant message can be replayed with
+// Reasoning field names accepted when replaying assistant messages.
 const (
 	reasoningContent = "reasoning_content"
 	reasoningField   = "reasoning"
 	reasoningDetails = "reasoning_details"
 )
 
-// What a reply carried beside its text and calls that its provider wants back when it is replayed
+// carried stores opaque provider fields from a reply so they can be replayed to the issuing provider.
 type carried struct {
-	// Text of the reply as it came, with the reasoning blocks shown apart, when it differs from what the message shows
+	// Raw reply content preserved when display scrubbing altered the stored message text.
 	Content string `json:"content,omitempty"`
-	// Reasoning the provider sent in its own field, when it differs from what the message shows
+	// Raw provider reasoning preserved when it differs from stored reasoning text.
 	Reasoning string `json:"reasoning_content,omitempty"`
-	// Structured reasoning entries, replayed as they came
+	// Structured reasoning entries preserved verbatim for replay.
 	Details []any `json:"reasoning_details,omitempty"`
-	// Thought signature of the reply, and those of its tool calls by id
+	// Thought signature for the message and per-tool-call signatures keyed by call ID.
 	Signature string                 `json:"thought_signature,omitempty"`
 	Calls     map[string]callCarried `json:"tool_calls,omitempty"`
-	// Provider and model that gave the signatures, which go back to them alone
+	// Provider, model, and optional account identifying where signatures originated.
 	Issuer string `json:"issuer,omitempty"`
-	// Fields kinds declare their replies carry, such as Copilot's reasoning_opaque and reasoning_text, by name
+	// Provider-specific carrier fields such as Copilot reasoning_opaque and reasoning_text.
 	Fields map[string]string `json:"fields,omitempty"`
 }
 
-// Signature a tool call came with: the thought_signature of its function, and its extra_content
+// callCarried stores per-call thought signatures and extra_content for replay.
 type callCarried struct {
 	Signature string `json:"thought_signature,omitempty"`
 	Extra     any    `json:"extra_content,omitempty"`
 }
 
-// Length of the tool call ids a kind that takes only short ones is sent, and of those a refusal asked letters and digits of without a length
+// Default tool call ID lengths for short-ID providers and alphanumeric ID normalization.
 const (
 	shortLength = 9
 	plainLength = 24
 )
 
-// idLength returns the length of the letters and digits the route's tool call ids are sent as: the kind's short ids, otherwise the length
-// a refusal of the ids named. 0 sends them as they are.
+// idLength returns the target tool call ID length for the route, or 0 to preserve IDs verbatim.
 func (c *client) idLength(p *prepared) int {
 	if p.spec.ShortToolIDs || p.hosted.ShortToolIDs {
 		return shortLength
@@ -68,7 +67,7 @@ func (c *client) idLength(p *prepared) int {
 
 const base62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-// shortID returns a base62 digest of a tool call id of the length given, the id itself when it already is letters and digits that long.
+// shortID returns a fixed-length base62 hash of id, or id unchanged if it already matches that format and length.
 func shortID(id string, length int) string {
 	if id == "" || len(id) == length && strings.IndexFunc(id, func(r rune) bool { return !strings.ContainsRune(base62, r) }) < 0 {
 		return id
@@ -84,9 +83,7 @@ func shortID(id string, length int) string {
 	return string(out)
 }
 
-// Reasoning fields the route reads back: the kind's, otherwise those of the kind claiming its address, otherwise reasoning_content, with
-// reasoning too for a server on this network. reasoning_details as well for a kind whose replies carry its own detail entries. A field a
-// refusal taught the model to take in no message is left out
+// carriers returns the reasoning fields accepted on assistant replay for this route after filtering out refused fields.
 func (c *client) carriers(p *prepared) []string {
 	set := p.spec.Carriers
 	if set == nil {
@@ -104,8 +101,7 @@ func (c *client) carriers(p *prepared) []string {
 	return slices.DeleteFunc(slices.Clone(set), func(field string) bool { return !p.call.Facts.Sends(provider.CarrierField(field)) })
 }
 
-// echoed returns the reasoning fields every replayed assistant turn carries, empty when the reply had none: each field the request's facts
-// say every turn carries, as the settings, the kind or a refusal of a turn without it states.
+// echoed returns reasoning fields required on every replayed assistant message, even when empty.
 func (c *client) echoed(p *prepared) []string {
 	var out []string
 	for _, field := range []string{reasoningContent, reasoningField, reasoningDetails} {
@@ -116,8 +112,7 @@ func (c *client) echoed(p *prepared) []string {
 	return out
 }
 
-// issuer returns what a reply's signatures are kept with, so they go back only to the provider and model that gave them, and for a Code
-// Assist kind only to the account, whose signatures Google refuses from any other.
+// issuer builds the signature origin key so thought signatures are replayed only to the issuing provider, model, and Code Assist account.
 func issuer(route provider.Route, model string) string {
 	if route.Resolved != nil && route.Resolved.Assist != nil {
 		return route.Provider + "\x00" + model + "\x00" + route.Account
@@ -125,7 +120,7 @@ func issuer(route provider.Route, model string) string {
 	return route.Provider + "\x00" + model
 }
 
-// Messages of the request as the wire sends them
+// messages converts session messages into chat completions wire payloads.
 func (c *client) messages(p *prepared) []map[string]any {
 	r := c.replaying(p)
 	out := make([]map[string]any, 0, len(p.request.Messages))
@@ -147,15 +142,14 @@ func (c *client) messages(p *prepared) []map[string]any {
 	return out
 }
 
-// Keys a message, a tool call and its function are made of, which no refusal takes out
+// Standard structural keys preserved even when custom message keys are filtered.
 var (
 	messageKeys  = []string{"role", "content", "tool_calls", "tool_call_id"}
 	callKeys     = []string{"id", "type", "function"}
 	functionKeys = []string{"name", "arguments"}
 )
 
-// untaught takes out of a message each key a refusal taught the model to take in no message, under messages.<key>,
-// messages.tool_calls.<key> or messages.tool_calls.function.<key>, never a key the message is made of
+// untaught strips optional message, tool call, and function keys rejected by learned model refusals.
 func untaught(message map[string]any, facts provider.Facts) {
 	for key := range message {
 		if !slices.Contains(messageKeys, key) && !facts.Sends("messages."+key) {
@@ -179,15 +173,13 @@ func untaught(message map[string]any, facts provider.Facts) {
 	}
 }
 
-// replays says which of the signatures a reply came with go back with it: those the same provider and model gave, in each place the
-// provider has not refused them.
+// replays tracks which thought signatures can be replayed to the target provider and model.
 type replays struct {
 	issuer                    string
 	message, calls, functions bool
 }
 
-// How a request's wire replays its assistant messages: the reasoning fields the route reads, with those every turn carries even when empty,
-// the signatures that go back, the length of the tool call ids and the carriers the kind wants back
+// replaying configures how assistant messages are serialized on replay for a prepared request.
 type replaying struct {
 	set, pad []string
 	signs    replays
@@ -197,7 +189,7 @@ type replaying struct {
 
 func (c *client) replaying(p *prepared) replaying {
 	set, pad := c.carriers(p), c.echoed(p)
-	// The setting has every turn carry reasoning_content where the route reads it, never on a route that reads it nowhere or refused it
+	// Echo reasoning_content across all turns when configured, unless the route rejects it.
 	if p.call.Config.GetBool(transportconfig.ReasoningEcho) && slices.Contains(set, reasoningContent) && !slices.Contains(pad, reasoningContent) {
 		pad = append(pad, reasoningContent)
 	}
@@ -219,7 +211,7 @@ func (c *client) replaying(p *prepared) replaying {
 	return r
 }
 
-// id returns a tool call id as the route takes it
+// id normalizes a tool call ID to the route's required length.
 func (r replaying) id(id string) string {
 	if r.length > 0 {
 		return shortID(id, r.length)
@@ -227,8 +219,7 @@ func (r replaying) id(id string) string {
 	return id
 }
 
-// Replayed assistant message with the reasoning fields the route reads, those every turn carries even when empty, the signatures its own
-// provider and model gave and the carriers its kind wants back
+// assistant serializes a stored assistant message with its replayable reasoning, signatures, and tool calls.
 func (r replaying) assistant(m *sessionsv1.Message) map[string]any {
 	kept := transport.Carried[carried](m, carrier)
 	own := kept.Issuer == r.signs.issuer
@@ -289,7 +280,7 @@ func (r replaying) assistant(m *sessionsv1.Message) map[string]any {
 	return out
 }
 
-// Text of a message, or its text and its pictures and videos as parts
+// content formats message text and attached media as either a plain string or multipart content blocks.
 func content(text string, media []*sessionsv1.Media) any {
 	if len(media) == 0 {
 		return text
@@ -306,7 +297,7 @@ func content(text string, media []*sessionsv1.Media) any {
 	return parts
 }
 
-// Thought signature of an extra_content record, under google or at its top
+// thoughtSignature extracts a non-empty thought_signature from extra_content.
 func thoughtSignature(extra any) string {
 	object, ok := extra.(map[string]any)
 	if !ok {

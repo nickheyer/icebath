@@ -2,7 +2,7 @@
 
 package proc
 
-// The battery, which this system does not tell of: none
+// readBattery reports no battery on unsupported platforms.
 func readBattery() (Battery, bool) {
 	return Battery{}, false
 }

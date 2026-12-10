@@ -24,69 +24,69 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What an operation of the hub came to
+// Outcome represents the result of a hub install or staging operation.
 type Outcome int
 
 const (
-	// Nothing changed, such as a skill installed already
+	// Nothing changed (for example, the skill is already installed).
 	Unchanged Outcome = iota
 	Installed
-	// Fetched and scanned, waiting for the user's yes
+	// Fetched and scanned; awaiting user confirmation.
 	Staged
-	// A skill at a URL with no usable name, waiting for the user to give one
+	// URL-based skill has no usable name and requires user input.
 	NeedsName
 	Failed
 )
 
-// What an install is asked to do
+// Install specifies parameters for installing a skill.
 type Install struct {
-	// Skill to install: an identifier, a short name, or a URL of a SKILL.md
+	// Identifier is a skill identifier, short name, or SKILL.md URL.
 	Identifier string
-	// Category folder it goes in, its source's when empty
+	// Category is the target category subdirectory, or empty to use the source default.
 	Category string
-	// Name for a skill at a URL that has none
+	// Name overrides the skill name for URL-based installs.
 	Name string
-	// Installs over an installed copy and despite a verdict the trust of its source does not let pass, a dangerous one of a community or
-	// trusted source excepted. Asks nothing
+	// Force overwrites an existing install and bypasses caution verdicts
+	// (dangerous community/trusted skills remain blocked) without prompting.
 	Force bool
-	// Asks nothing
+	// Yes skips confirmation prompts.
 	Yes bool
-	// Source the identifier is pinned to, as an update pins the one a skill came from. Any when empty
+	// Source pins resolution to a specific registry ID (used during updates); empty searches all registries.
 	Source string
-	// Installs over an installed copy, the scan's verdict still deciding
+	// Reinstall overwrites an existing install while still enforcing scan verdicts.
 	Reinstall bool
 }
 
-// What an install came to: its outcome, the install it left waiting for the user, and whether installing again goes past what stopped it,
-// with Reinstall for a copy installed already and with Force for a verdict the source's trust does not let pass
+// Attempt describes the result of Stage, including any pending confirmation
+// details and whether Force or Reinstall can retry.
 type Attempt struct {
 	Outcome   Outcome
 	Pending   *Pending
 	Forceable bool
 }
 
-// What an install waiting for the user tells them
+// Pending stores user-prompt details for a staged or unnamed skill install.
 type Pending struct {
 	ID     string
 	Name   string
 	Source string
-	// Whether the skill is an official one of icebath, which ships with it
+	// Official is true for skills bundled with icebath.
 	Official bool
-	// Whether to ask for a category, with those the skills folder has. A skill at a URL installed without one
+	// AskCategory is true when the user should select a category (e.g., URL installs without one).
 	AskCategory bool
 	Categories  []string
-	// Category it goes in unless the user gives one
+	// Category is the default target category.
 	Category string
-	// The skills folder as the user reads it
+	// SkillsDir is the display path of the skills directory.
 	SkillsDir string
-	// Address of a skill that needs a name
+	// URL is the source URL when a skill needs a name.
 	URL string
 }
 
-// A skill fetched, quarantined and scanned, waiting for the user's yes
+// staged tracks a quarantined and scanned skill awaiting Commit.
 type staged struct {
 	home string
-	// Its folder in quarantine, and the folder of this install there
+	// Skill directory inside quarantine and its staging parent directory.
 	dir, holder string
 	bundle      *Bundle
 	result      Result
@@ -95,11 +95,10 @@ type staged struct {
 	at          time.Time
 }
 
-// How long a staged install waits for the user
+// stagedTTL is how long staged installs remain valid before cleanup.
 const stagedTTL = time.Hour
 
-// Drops the staged installs the user left waiting too long, with their quarantined files, then the folders as old in the quarantine of the
-// run's profile that no staged install holds, which a server that stopped or a page that closed without reaching the server left behind
+// expire removes expired staged installs and orphaned quarantine directories from earlier runs.
 func (h *Hub) expire(r *run) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -121,8 +120,7 @@ func (h *Hub) expire(r *run) {
 	}
 }
 
-// Fetches a skill, quarantines and scans it, and installs it when asked to go ahead without asking. Else leaves it staged for Commit.
-// A name of a skill icebath ships is restored from its own copy. A skill at a URL with no usable name waits for one
+// Stage fetches, quarantines, and scans a skill, installing immediately if Yes/Force is set or staging it for Commit.
 func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say Say) (Attempt, error) {
 	failed := Attempt{Outcome: Failed}
 	r := h.run(scope, say)
@@ -143,7 +141,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 		alias := map[string]string{"skills.sh": "skills-sh"}[req.Source]
 		sources = slices.DeleteFunc(sources, func(s Source) bool { return s.ID() != req.Source && s.ID() != alias })
 		if len(sources) == 0 {
-			r.fail("icebath knows no source named %s, and it does not look for %s in other registries, because that would change where the skill comes from.",
+			r.fail("Unknown source %q. icebath will not fall back to other registries for %s.",
 				req.Source, req.Identifier)
 			return failed, nil
 		}
@@ -162,7 +160,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	if outcome, pending := r.name(bundle, meta, identifier, req); outcome != Installed {
 		return Attempt{Outcome: outcome, Pending: pending}, nil
 	}
-	// A skill is official when the official source delivered it, whatever the bundle calls its source
+	// Treat a skill as official only when delivered by the official source.
 	_, shipped := matched.(*official)
 	category := req.Category
 	if shipped && category == "" {
@@ -176,10 +174,10 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	}
 	if entry := lock.Installed[bundle.Name]; entry != nil {
 		if !req.Force && !req.Reinstall {
-			r.line(Warn, "%s is installed already, in %s.", bundle.Name, entry.InstallPath)
+			r.line(Warn, "%s is already installed at %s.", bundle.Name, entry.InstallPath)
 			return Attempt{Outcome: Unchanged, Forceable: true}, nil
 		}
-		r.line(Dim, "Replacing the copy installed in %s.", entry.InstallPath)
+		r.line(Dim, "Replacing existing installation at %s.", entry.InstallPath)
 	}
 	extra := map[string]any{}
 	if meta != nil {
@@ -194,8 +192,8 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	}
 	st := &staged{home: scope.Home(), dir: dir, holder: filepath.Join(r.quarantine(), id), bundle: bundle, category: category, at: time.Now()}
 	rel, _ := filepath.Rel(scope.Dir(), dir)
-	r.line(Dim, "Set it aside in %s until it is checked.", filepath.ToSlash(rel))
-	r.line(Heading, "Scanning it for risks...")
+	r.line(Dim, "Quarantined in %s for scanning.", filepath.ToSlash(rel))
+	r.line(Heading, "Scanning for risks...")
 	source, trust := scanSource(bundle, meta, identifier, matched)
 	st.result, st.prov, err = r.scan(ctx, skills.ScanRequest{Dir: dir, Source: source, Trust: trust, Skill: true}, sourceURL(bundle), r.scanCache())
 	if err != nil {
@@ -203,16 +201,16 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 		return failed, err
 	}
 	r.line(Plain, report(st.result))
-	fresh := "a saved scan"
+	fresh := "cached scan"
 	if st.prov.Fresh {
-		fresh = "a new scan"
+		fresh = "fresh scan"
 	}
-	r.line(Dim, "This is %s by scanner %s of the files with the hash %s.", fresh, st.prov.ScannerVersion, st.prov.BundleHash)
+	r.line(Dim, "Result: %s by %s (bundle hash %s).", fresh, st.prov.ScannerVersion, st.prov.BundleHash)
 	rules := strings.Join(st.prov.Rules, ", ")
 	if rules == "" {
-		rules = "no rule"
+		rules = "none"
 	}
-	r.line(Dim, "Source: %s. Scanned at %s. Rules that matched: %s.", st.prov.SourceURL, st.prov.ScannedAt, rules)
+	r.line(Dim, "Source: %s. Scanned at %s. Matched rules: %s.", st.prov.SourceURL, st.prov.ScannedAt, rules)
 	if decision, _ := decide(st.result, req.Force); decision != "allow" {
 		r.kept(st.result, identifier)
 		os.RemoveAll(st.holder)
@@ -240,9 +238,8 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	return Attempt{Outcome: Staged, Pending: pending}, nil
 }
 
-// A scan source a publisher's word can't raise: the identifier, else the fallback, unless it names a source the guard gives built-in or
-// agent-created trust, such as official, agent-created or skills-sh/official. A registry's identifiers are chosen by whoever publishes
-// there, so a ClawHub slug of official must never install a dangerous skill as built in. community when neither will do
+// untrusted returns a scan source string that cannot elevate trust above community
+// (ignoring publisher-chosen builtin or agent-created names).
 func untrusted(identifier, fallback string) string {
 	for _, value := range []string{identifier, fallback} {
 		if trust := trustOf(value); value != "" && trust != "builtin" && trust != "agent-created" {
@@ -252,10 +249,8 @@ func untrusted(identifier, fallback string) string {
 	return "community"
 }
 
-// Source a hub bundle is scanned as, and the trust that overrides the source's, empty for the source's own. Built-in trust is only for
-// the official skills icebath ships or publishes, as the official source itself delivers them: a bundle another source labels official
-// is not one. An official skill its upstream maintains is live content of that repository, scanned as trusted, so a dangerous verdict
-// blocks it. Every other bundle is scanned by its identifier through untrusted, the source's name its fallback
+// scanSource determines the scan source and trust override for a bundle;
+// builtin trust applies only to official bundles without an upstream repo.
 func scanSource(bundle *Bundle, meta *Meta, identifier string, matched Source) (string, string) {
 	if _, shipped := matched.(*official); shipped {
 		repo := ""
@@ -282,26 +277,26 @@ func scanSource(bundle *Bundle, meta *Meta, identifier string, matched Source) (
 	return untrusted(cmp.Or(candidate, identifier), fallback), ""
 }
 
-// Says why the scan kept a skill out, whether anything installs it all the same, and how to read it without installing it
+// kept explains why a skill failed the scan and how to inspect it safely.
 func (r *run) kept(result Result, identifier string) {
 	findings := "risky patterns"
 	if n := len(result.Findings); n > 0 {
 		findings = strs.Count(n, "risky pattern")
 	}
 	r.line(Plain, "")
-	r.line(Bad, "%s was not installed, because the scan found %s in it, listed above.", identifier, findings)
+	r.line(Bad, "%s was not installed because the scan found %s (listed above).", identifier, findings)
 	if result.unforceable() {
-		r.line(Plain, "icebath installs a skill the scan calls dangerous only when icebath made it.")
+		r.line(Plain, "icebath only installs skills rated dangerous if they are built-in.")
 	}
-	r.line(Plain, "Read the findings, or ask the author to fix them. To read the skill without installing it, open it from a search in /skills.")
+	r.line(Plain, "Review the findings or ask the author to fix them. You can still inspect the skill from a search in /skills without installing.")
 }
 
-// Installs a skill Stage left waiting, into the category given or its own
+// Commit installs a previously staged skill into the given or staged category.
 func (h *Hub) Commit(ctx context.Context, scope *skills.Scope, id, category string, say Say) (Outcome, error) {
 	r := h.run(scope, say)
 	st := h.take(scope, id)
 	if st == nil {
-		r.fail("That install is no longer waiting. Run the install again.")
+		r.fail("That staged install has expired. Run the install again.")
 		return Failed, nil
 	}
 	if category == "" {
@@ -310,14 +305,14 @@ func (h *Hub) Commit(ctx context.Context, scope *skills.Scope, id, category stri
 	return h.commit(ctx, r, st, category), nil
 }
 
-// Drops a skill Stage left waiting in the profile of the scope, with its quarantined files. One staged in another profile stays
+// Discard removes a staged install and its quarantined files for the given scope.
 func (h *Hub) Discard(scope *skills.Scope, id string) {
 	if st := h.take(scope, id); st != nil {
 		os.RemoveAll(st.holder)
 	}
 }
 
-// Takes a skill Stage left waiting out of those waiting, nil when none waits by the id in the profile of the scope
+// take removes and returns a staged install matching id and scope home.
 func (h *Hub) take(scope *skills.Scope, id string) *staged {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -329,13 +324,13 @@ func (h *Hub) take(scope *skills.Scope, id string) *staged {
 	return st
 }
 
-// Moves a staged skill into place and records it
+// commit moves a staged skill from quarantine into the skills directory and updates lock/audit records.
 func (h *Hub) commit(ctx context.Context, r *run, st *staged, category string) Outcome {
 	defer os.RemoveAll(st.holder)
 	dir, err := r.place(ctx, st, category)
 	if err != nil {
 		if err := r.blocked(st.bundle, err); err != nil {
-			r.fail("The skill was not installed: %s", strs.Sentence(err.Error()))
+			r.fail("Installation failed: %s", strs.Sentence(err.Error()))
 		}
 		return Failed
 	}
@@ -343,30 +338,30 @@ func (h *Hub) commit(ctx context.Context, r *run, st *staged, category string) O
 	if err != nil {
 		rel = dir
 	}
-	r.line(Good, "Installed the skill in %s.", filepath.ToSlash(rel))
+	r.line(Good, "Installed skill to %s.", filepath.ToSlash(rel))
 	var files []string
 	for _, f := range st.bundle.Files {
 		files = append(files, f.Path)
 	}
-	r.line(Dim, "Its files: %s", strings.Join(files, ", "))
+	r.line(Dim, "Files: %s", strings.Join(files, ", "))
 	r.line(Plain, "")
 	r.announce(ctx, st.bundle.Name)
 	h.registry.Forget()
 	return Installed
 }
 
-// Says an install was refused for an unsafe path or folder, and records it. An error that is no refusal of the install is returned
+// blocked reports and audits an install rejected for unsafe paths or directories, returning non-refusal errors unchanged.
 func (r *run) blocked(bundle *Bundle, err error) error {
 	refusal, ok := errors.AsType[*refused](err)
 	if !ok {
 		return err
 	}
-	r.line(Bad, "The skill was not installed. %s", strs.Sentence(refusal.message))
+	r.line(Bad, "Skill not installed. %s", strs.Sentence(refusal.message))
 	r.audit("BLOCKED", bundle.Name, bundle.Source, bundle.Trust, "invalid_path", refusal.message)
 	return nil
 }
 
-// An install refused for where it would go or what it holds
+// refused represents an install rejected due to invalid paths or targets.
 type refused struct {
 	message string
 }
@@ -377,8 +372,7 @@ func refuse(format string, args ...any) error {
 	return &refused{fmt.Sprintf(format, args...)}
 }
 
-// Names a skill at a URL that has none, from the name asked for. Installed to go on, NeedsName to ask the user, Failed when it can't be
-// named
+// name resolves or validates the skill name for URL installs, returning NeedsName if user input is needed.
 func (r *run) name(bundle *Bundle, meta *Meta, identifier string, req Install) (Outcome, *Pending) {
 	waiting, _ := bundle.Metadata["awaiting_name"].(bool)
 	if bundle.Source != "url" || bundle.Name != "" && !waiting {
@@ -392,12 +386,12 @@ func (r *run) name(bundle *Bundle, meta *Meta, identifier string, req Install) (
 	case req.Name != "" && installable(req.Name):
 		bundle.Name = strings.TrimSpace(req.Name)
 	case req.Name != "":
-		r.fail("“%s” can't be the name of a skill. A name is lower case letters, digits, dashes and underscores, and starts with a letter.", req.Name)
+		r.fail("%q is not a valid skill name. Use lowercase letters, digits, dashes, and underscores, starting with a letter.", req.Name)
 		return Failed, nil
 	case req.Yes:
-		r.fail("The skill at %s was not installed, because it has no name.", address)
-		r.line(Plain, "Its SKILL.md names no skill, and its address gives no usable name either. Install it on its own, which asks for a name.")
-		r.line(Dim, "Or ask the author of the SKILL.md to add a name: line to its front matter.")
+		r.fail("Skill at %s was not installed because it has no name.", address)
+		r.line(Plain, "Its SKILL.md has no name field and the URL provides no usable name. Install interactively to specify one.")
+		r.line(Dim, "Or ask the author of SKILL.md to add a name field to its frontmatter.")
 		return Failed, nil
 	default:
 		return NeedsName, &Pending{URL: address, SkillsDir: skills.Display(r.scope.Dir())}
@@ -412,7 +406,7 @@ func (r *run) name(bundle *Bundle, meta *Meta, identifier string, req Install) (
 	return Installed, nil
 }
 
-// Puts a skill icebath ships back in place, or says where it is
+// restore restores a bundled built-in skill if missing.
 func (r *run) restore(ctx context.Context, name string) Outcome {
 	ensured, err := r.scope.Ensure(ctx, name)
 	switch {
@@ -427,15 +421,15 @@ func (r *run) restore(ctx context.Context, name string) Outcome {
 		if ensured.Path != "" {
 			where = " at " + ensured.Path
 		}
-		r.line(Good, "%s is a built-in skill, and it is there already%s.", name, where)
+		r.line(Good, "%s is a built-in skill and is already present%s.", name, where)
 		return Unchanged
 	}
-	r.line(Good, "Put the built-in skill %s back in %s.", name, ensured.Path)
+	r.line(Good, "Restored built-in skill %s to %s.", name, ensured.Path)
 	r.hub.registry.Forget()
 	return Installed
 }
 
-// An identifier as given when it names a path, otherwise the one a short name resolves to through a search. Empty when none or several do
+// full resolves a short skill name to a unique identifier via search.
 func (r *run) full(ctx context.Context, identifier string, sources []Source) string {
 	if strings.Contains(identifier, "/") {
 		return identifier
@@ -450,11 +444,11 @@ func (r *run) full(ctx context.Context, identifier string, sources []Source) str
 	case len(exact) > 1:
 		official := slices.DeleteFunc(slices.Clone(exact), func(m Meta) bool { return m.Source != "official" })
 		if len(official) == 1 {
-			r.line(Dim, "Found %s among the optional skills of icebath.", official[0].Identifier)
+			r.line(Dim, "Found %s among optional icebath skills.", official[0].Identifier)
 			return official[0].Identifier
 		}
 		r.line(Plain, "")
-		r.line(Warn, "More than one skill is named %s:", identifier)
+		r.line(Warn, "Multiple skills match %s:", identifier)
 		var b strings.Builder
 		table := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(table, "From\tTrust\tIdentifier")
@@ -463,20 +457,20 @@ func (r *run) full(ctx context.Context, identifier string, sources []Source) str
 		}
 		table.Flush()
 		r.line(Plain, strings.TrimRight(b.String(), "\n"))
-		r.line(Heading, "Install one of them by its identifier.")
+		r.line(Heading, "Install one of them by its full identifier.")
 		return ""
 	case len(results) > 0:
-		r.line(Warn, "No skill is named exactly %s. Did you mean one of these?", identifier)
+		r.line(Warn, "No exact match for %s. Similar skills:", identifier)
 		for _, m := range head(results, 5) {
 			r.line(Plain, "  %s: %s", m.Name, m.Identifier)
 		}
 		return ""
 	}
-	r.fail("No source has a skill named %s. Search for it in /skills.", identifier)
+	r.fail("No skill named %s found. Search for it in /skills.", identifier)
 	return ""
 }
 
-// Label of a trust level, the label given for an official skill
+// trustLabel returns official for official skills, or trust otherwise.
 func trustLabel(trust, source, official string) string {
 	if source == "official" {
 		return official
@@ -484,7 +478,7 @@ func trustLabel(trust, source, official string) string {
 	return trust
 }
 
-// Name without anything but its letters and digits, lower case
+// slugKey strips non-alphanumeric characters and lowercases text.
 func slugKey(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
@@ -494,7 +488,7 @@ func slugKey(text string) string {
 	}, strings.ToLower(text))
 }
 
-// Results named as the name is, otherwise whose name or identifier's last part is the name once punctuation is dropped
+// exactHits returns results matching name exactly, or matching normalized slug keys.
 func exactHits(results []Meta, name string) []Meta {
 	query := strings.ToLower(strings.TrimSpace(name))
 	var hits []Meta
@@ -518,7 +512,7 @@ func exactHits(results []Meta, name string) []Meta {
 	return hits
 }
 
-// What a source says of the skill and its files, from the first source that delivers them. Else what the first that knows it says
+// resolve queries sources in order, returning metadata and bundle from the first source that succeeds.
 func (r *run) resolve(ctx context.Context, identifier string, sources []Source) (*Meta, *Bundle, Source) {
 	var first *Meta
 	var from Source
@@ -537,7 +531,7 @@ func (r *run) resolve(ctx context.Context, identifier string, sources []Source) 
 	return first, nil, from
 }
 
-// Says why a skill could not be downloaded: gone upstream though listed, refused credentials, the rate limit, or the network
+// fetchFailure reports why a skill download failed.
 func (r *run) fetchFailure(identifier string, listed bool, source Source) {
 	limited, rejected := r.gh.rateLimited(), r.gh.auth.refusals()
 	if listed && !limited && len(rejected) == 0 {
@@ -545,23 +539,23 @@ func (r *run) fetchFailure(identifier string, listed bool, source Source) {
 		if source != nil {
 			where = source.ID()
 		}
-		r.fail("%s lists %s, but its files are gone.", where, identifier)
-		r.line(Dim, "Its author probably renamed or removed it. Look for another in /skills.")
+		r.fail("%s lists %s, but its files are unavailable.", where, identifier)
+		r.line(Dim, "The author may have renamed or removed it. Search for alternatives in /skills.")
 		return
 	}
-	r.fail("%s could not be downloaded.", identifier)
+	r.fail("Failed to download %s.", identifier)
 	if len(rejected) > 0 {
-		r.line(Warn, "GitHub refused %s. Check the GitHub sign-in in Skills hub of /skills, or sign in again with gh auth login.", strs.And(rejected))
+		r.line(Warn, "GitHub rejected %s. Check your GitHub login in Skills hub (/skills) or re-authenticate with gh auth login.", strs.And(rejected))
 	}
 	if limited {
-		r.line(Warn, "GitHub allows only 60 requests an hour without a sign-in, and they are used up.")
-		r.line(Plain, "Set the GitHub token in Skills hub of /skills, or sign in with gh auth login, to raise the limit to 5,000 requests an hour.")
+		r.line(Warn, "Unauthenticated GitHub API rate limit (60 requests/hour) exhausted.")
+		r.line(Plain, "Configure a GitHub token in Skills hub (/skills) or run gh auth login to raise the limit to 5,000 requests/hour.")
 		return
 	}
-	r.line(Plain, "Check the name %s with a search in /skills, and check your internet connection.", identifier[strings.LastIndex(identifier, "/")+1:])
+	r.line(Plain, "Verify %s with a search in /skills and check your internet connection.", identifier[strings.LastIndex(identifier, "/")+1:])
 }
 
-// Address a user can read a bundle at: what its metadata names, its GitHub folder, otherwise its identifier
+// sourceURL returns the human-readable source URL for a bundle.
 func sourceURL(b *Bundle) string {
 	for _, key := range []string{"source_url", "url"} {
 		if v, ok := b.Metadata[key]; ok && config.Truthy(v) {
@@ -580,11 +574,11 @@ func sourceURL(b *Bundle) string {
 	return b.Identifier
 }
 
-// Lines of what a registry says of a skill besides: its pages, its install command, its installs and its audits
+// Details formats extra registry metadata lines for display.
 func Details(extra map[string]any) []string {
 	var lines []string
 	for _, field := range [][2]string{{"repo_url", "Repository"}, {"detail_url", "Page"}, {"index_url", "Index"}, {"endpoint", "Address"},
-		{"install_command", "Install command"}, {"installs", "Installs"}, {"weekly_installs", "Installs a week"}} {
+		{"install_command", "Install command"}, {"installs", "Installs"}, {"weekly_installs", "Weekly installs"}} {
 		if v, ok := extra[field[0]]; ok && v != nil && (config.Truthy(v) || field[0] == "installs") {
 			lines = append(lines, field[1]+": "+fmt.Sprint(v))
 		}
@@ -599,7 +593,7 @@ func Details(extra map[string]any) []string {
 	return lines
 }
 
-// Writes a bundle into its own folder of the quarantine, every path checked first
+// quarantineBundle validates paths and writes bundle files into a quarantine directory.
 func (r *run) quarantineBundle(b *Bundle, id string) (string, error) {
 	name, err := skillName(b.Name)
 	if err != nil {
@@ -627,12 +621,12 @@ func (r *run) quarantineBundle(b *Bundle, id string) (string, error) {
 	return dest, nil
 }
 
-// Refuses an install that would nest in a skill, replace a file, or wipe a category of other skills
+// checkTarget verifies dir does not nest inside an existing skill, collide with a file, or overwrite a category directory.
 func (r *run) checkTarget(dir string) error {
 	root := fsx.Resolved(r.scope.Dir())
 	for ancestor := filepath.Dir(dir); fsx.Below(ancestor, root); ancestor = filepath.Dir(ancestor) {
 		if fsx.IsFile(filepath.Join(ancestor, "SKILL.md")) {
-			return refuse("%s is a skill, not a category, so nothing can be installed in it. Pick another category.", filepath.Base(ancestor))
+			return refuse("%s is a skill, not a category. Choose another category.", filepath.Base(ancestor))
 		}
 	}
 	info, err := os.Stat(dir)
@@ -640,19 +634,19 @@ func (r *run) checkTarget(dir string) error {
 		return nil
 	}
 	if !info.IsDir() {
-		return refuse("%s exists already and is not a folder. Remove it, or give the skill another name.", filepath.Base(dir))
+		return refuse("%s already exists and is not a directory. Remove it or pick another skill name.", filepath.Base(dir))
 	}
 	if fsx.Exists(filepath.Join(dir, "SKILL.md")) {
 		return nil
 	}
 	if held := skills.Categories(dir); len(held) > 0 {
-		return refuse("%s is a category that holds %s: %s. Rename or move that folder, then install the skill again.", dir,
+		return refuse("%s is a category containing %s (%s). Rename or move that directory before installing.", dir,
 			strs.Count(len(held), "skill"), strings.Join(held, ", "))
 	}
 	return nil
 }
 
-// Moves a staged skill from quarantine into the skills folder and records it in the lock and the audit log
+// place validates and moves a staged skill from quarantine into the skills directory and updates lock/audit records.
 func (r *run) place(ctx context.Context, st *staged, category string) (string, error) {
 	b := st.bundle
 	name, err := skillName(b.Name)
@@ -668,7 +662,7 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 		rel = parent + "/" + name
 	}
 	if !fsx.Inside(st.dir, r.quarantine()) {
-		return "", refuse("The folder %s, where the skill waited to be checked, is not safe to install from.", st.dir)
+		return "", refuse("Staging directory %s is outside quarantine.", st.dir)
 	}
 	dir, err := r.installDir(rel, name)
 	if err != nil {
@@ -689,7 +683,7 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 		return nil
 	})
 	if linked != "" {
-		return "", refuse("The skill holds links, which skills may not: %s.", linked)
+		return "", refuse("Skill contains symlinks, which are not allowed: %s.", linked)
 	}
 	if fsx.Exists(dir) {
 		if err := os.RemoveAll(dir); err != nil {
@@ -734,44 +728,44 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 	}
 	r.audit("INSTALL", name, b.Source, b.Trust, st.result.Verdict, hash)
 	if err := r.scope.Installed(ctx, name); err != nil {
-		log.Warn().Str("skill", name).Err(err).Msg("Could not record the installed skill's usage")
+		log.Warn().Str("skill", name).Err(err).Msg("Failed to record usage for installed skill")
 	}
 	return dir, nil
 }
 
-// Category folders of the skills folder: folders holding skills below them that are no skill themselves
+// categories returns existing category directories that are not skills themselves.
 func (r *run) categories() []string {
 	return slices.DeleteFunc(skills.Categories(r.scope.Dir()), func(name string) bool {
 		return fsx.Exists(filepath.Join(r.scope.Dir(), name, "SKILL.md"))
 	})
 }
 
-// Offers an installed skill's blueprint to the scheduler as a job to schedule. Never schedules it
+// announce suggests any schedule blueprint in the installed skill without scheduling it.
 func (r *run) announce(ctx context.Context, name string) {
 	blueprint, err := r.scope.Blueprint(name)
 	if err != nil {
-		r.line(Warn, "The skill describes a job to schedule, but the description is broken: %s", strs.Sentence(err.Error()))
+		r.line(Warn, "Skill defines a schedule blueprint, but it is invalid: %s", strs.Sentence(err.Error()))
 		return
 	}
 	if blueprint == nil {
 		return
 	}
-	lead := fmt.Sprintf("%s describes a job to run on the schedule %s", name, blueprint.Schedule)
+	lead := fmt.Sprintf("%s defines a job scheduled for %s", name, blueprint.Schedule)
 	offered, err := r.hub.registry.Suggest(ctx, r.cfg, blueprint)
 	if err != nil {
-		log.Debug().Str("skill", name).Err(err).Msg("The blueprint of an installed skill was not offered")
+		log.Debug().Str("skill", name).Err(err).Msg("Failed to suggest blueprint for installed skill")
 		return
 	}
 	if offered {
 		r.line(Accent, lead+".")
-		r.line(Dim, "It was added to your suggested jobs, where you schedule or dismiss it.")
+		r.line(Dim, "Added to suggested jobs where you can schedule or dismiss it.")
 		return
 	}
-	r.line(Accent, lead+", and it was not added to your suggested jobs.")
-	r.line(Dim, "It was offered or dismissed before, or the list is full. You can still have it scheduled by asking the agent.")
+	r.line(Accent, lead+", but it was not added to suggested jobs.")
+	r.line(Dim, "It may have been suggested or dismissed before, or the list is full. Ask the agent to schedule it directly.")
 }
 
-// Short digest of a bundle's files and their paths, the same ContentHash gives the folder once installed
+// bundleHash returns a short SHA-256 digest matching ContentHash for the installed directory.
 func bundleHash(b *Bundle) string {
 	files := map[string][]byte{}
 	for _, f := range b.Files {

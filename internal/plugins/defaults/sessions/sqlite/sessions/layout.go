@@ -8,43 +8,34 @@ import (
 	"strings"
 )
 
-// columnEdit is one change that an event makes to the declared column order of a table. With add, the column goes right after the column
-// that after names, or first when after is empty. Without add, the column leaves the declared order and stays in every store that holds it
+// columnEdit describes a single change to a table's declared column order. When add is true, the column is inserted after after, or first
+// when after is empty. When add is false, the column leaves the declared order but stays in existing stores.
 type columnEdit struct {
 	add           bool
 	column, after string
 }
 
-// layoutEvent is one change to the columns of a table, with its edits made in order
+// layoutEvent represents a chronological change to a table's columns.
 type layoutEvent struct {
-	// Number from 01, UTC time of the change written as 2006-01-02T15:04Z, and what changed, apart by spaces. layout_test.go checks that
-	// the numbers run in order, so an event put between two others fails it
+	// Sequential label ("01 2006-01-02T15:04Z <summary>"). layout_test.go enforces monotonic numbering.
 	label string
 	edits []columnEdit
 }
 
-// layoutHistory is the column history of one table: the columns that a row's record holds, in the order the table was first declared
-// with, and the events that changed that order, oldest first. A column generated as it is read holds nothing in the record, so it has no
-// place in the history
+// layoutHistory records a table's initial stored columns and subsequent column-order events (oldest first), excluding generated columns.
 type layoutHistory struct {
 	base   []string
 	events []layoutEvent
 }
 
-// schemaHistory keeps, for every table that the schema fragments declare, its column history by table name in lower case.
-// sqlitex.Reconcile brings a store to a newer schema by adding the columns it lacks at the end of the table, in declared order, and it
-// never drops a column. A store therefore keeps its columns in the order they were added, which differs from the declared order once a
-// change declares a column between two others. SQLite never rewrites the rows a table holds when a column is added, so a row written
-// while the table had k columns holds exactly the first k columns of that order. A row that a rescue reads from the raw pages carries no
-// column names, and the rescue finds the order that wrote it by replaying this history.
+// schemaHistory maps each lowercase table name to its column history.
+// sqlitex.Reconcile appends missing columns to existing tables in declared order without dropping old columns, so upgraded stores retain
+// historical column positions while SQLite leaves old row records unmodified until written again. Rescue scans replay this history to map
+// raw-page records back to column names.
 //
-// When layout_test.go fails, a schema fragment added, removed or moved a column. Append an event at the end of that table's events,
-// numbered next, with the edits that make the change: a moved column is a removal and then an add. Never edit or reorder an earlier
-// event, because real stores were shaped by it. A new table gets an entry with the columns it is declared with, and a table that the
-// schema no longer declares leaves with its entry, because no rescue copies its rows. The history starts at the tables as this build
-// declares them, with no events
+// Append a sequentially numbered event when a schema fragment adds, removes, or moves columns; never edit or reorder existing events.
 var schemaHistory = map[string]layoutHistory{
-	// The core tables of schema.go
+	// Core tables (schema.go)
 	"state_meta":     {base: []string{"key", "value"}},
 	"system_prompts": {base: []string{"hash", "prompt"}},
 	"sessions": {base: []string{"id", "profile", "source", "surface", "owner", "owner_since", "runtime_revision", "runtime_generation",
@@ -70,7 +61,7 @@ var schemaHistory = map[string]layoutHistory{
 	"session_notes":       {base: []string{"seq", "session_id", "after_id", "text", "created_at"}},
 	"changes":             {base: []string{"seq", "writer", "session_id", "at"}},
 
-	// The runtime authority tables of schema_authority.go
+	// Runtime authority tables (schema_authority.go)
 	"runtime_epochs": {base: []string{"epoch", "holder", "instance", "began_at", "retired_at"}},
 	"admissions": {base: []string{"seq", "admission_id", "request_id", "principal_id", "session_id", "lineage_json", "payload_json",
 		"payload_digest", "intent", "status", "outcome", "owner_epoch", "generation", "created_at", "started_at", "attempts", "result_json",
@@ -89,7 +80,7 @@ var schemaHistory = map[string]layoutHistory{
 	"mutation_receipts":        {base: []string{"fingerprint", "session_id", "receipt_json", "created_at"}},
 	"retired_media":            {base: []string{"key", "kind", "value_json"}},
 
-	// The coordination tables of schema_coordination.go
+	// Coordination tables (schema_coordination.go)
 	"compression_locks":   {base: []string{"session_id", "holder", "acquired_at", "expires_at"}},
 	"session_turn_leases": {base: []string{"conversation_id", "holder", "acquired_at", "expires_at"}},
 	"async_delegations": {base: []string{"delegation_id", "profile", "origin_session", "origin_ui_session_id", "parent_session_id",
@@ -98,12 +89,12 @@ var schemaHistory = map[string]layoutHistory{
 	"resumable_subagents": {base: []string{"subagent_id", "profile", "state", "pinned", "stop_cause", "owner", "record_json", "created_at",
 		"updated_at", "expires_at"}},
 
-	// The worker tables of schema_workers.go
+	// Worker tables (schema_workers.go)
 	"worker_executions": {base: []string{"execution_id", "session_id", "kind", "owner_epoch", "generation", "status", "adoption_digest",
 		"last_sequence"}},
 	"worker_receipts": {base: []string{"execution_id", "sequence", "payload_digest", "result_json"}},
 
-	// The chat app tables of schema_gateway.go
+	// Gateway and chat tables (schema_gateway.go)
 	"gateway_routing":       {base: []string{"scope", "session_key", "entry_json", "updated_at"}},
 	"gateway_hygiene_state": {base: []string{"session_key", "failure_streak"}},
 	"delivery_obligations": {base: []string{"obligation_id", "session_key", "platform", "chat_id", "thread_id", "content", "state",
@@ -113,13 +104,12 @@ var schemaHistory = map[string]layoutHistory{
 	"telegram_topic_bindings": {base: []string{"profile", "chat_id", "thread_id", "user_id", "session_key", "session_id", "managed_mode",
 		"linked_at", "updated_at"}},
 
-	// The reaction and generation tables of schema_display.go
+	// Reaction and generation tables (schema_display.go)
 	"message_reactions":        {base: []string{"seq", "message_id", "session_id", "author", "emoji", "at", "seen"}},
 	"conversation_generations": {base: []string{"source", "session_key", "generation"}},
 }
 
-// declaredSnapshots returns every column order that the table was declared with, oldest first: its first order, then the order after
-// each event. It returns an error for a table that has no history, or a history that can't be replayed
+// declaredSnapshots returns every declared column order for the table, oldest first.
 func declaredSnapshots(table string) ([][]string, error) {
 	h, err := historyOf(table)
 	if err != nil {
@@ -132,7 +122,7 @@ func declaredSnapshots(table string) ([][]string, error) {
 	return snapshots, nil
 }
 
-// declaredColumns returns the column order that the schema declares for the table, the last of its snapshots
+// declaredColumns returns the current declared column order for the table.
 func declaredColumns(table string) ([]string, error) {
 	snapshots, err := declaredSnapshots(table)
 	if err != nil {
@@ -141,8 +131,7 @@ func declaredColumns(table string) ([]string, error) {
 	return snapshots[len(snapshots)-1], nil
 }
 
-// reachableLayouts returns every column order that a store of the table can hold, as layoutHistory.layouts gives them. It returns an
-// error for a table that has no history, or a history that can't be replayed
+// reachableLayouts yields every column order a store for table can have, filtered optionally by accept.
 func reachableLayouts(table string, accept func(layout []string, first int) bool) (iter.Seq[[]string], error) {
 	h, err := historyOf(table)
 	if err != nil {
@@ -155,40 +144,38 @@ func reachableLayouts(table string, accept func(layout []string, first int) bool
 	return layouts, nil
 }
 
-// historyOf returns the column history of the table, matched by name without regard to case as SQLite matches table names
+// historyOf looks up the column history for table, matching SQLite's case-insensitive table names.
 func historyOf(table string) (layoutHistory, error) {
 	h, ok := schemaHistory[strings.ToLower(table)]
 	if !ok {
-		return layoutHistory{}, fmt.Errorf("The schema history has no table %s.", table)
+		return layoutHistory{}, fmt.Errorf("unknown table %s in schema history", table)
 	}
 	return h, nil
 }
 
-// replayError is the error for a table whose history can't be replayed, with the reason
 func replayError(table string, err error) error {
-	return fmt.Errorf("The schema history of the table %s can't be replayed, because %w.", table, err)
+	return fmt.Errorf("cannot replay schema history for table %s: %w", table, err)
 }
 
-// snapshots replays the history: the first column order, then the order after each event, oldest first. Every snapshot is a slice of its
-// own
+// snapshots returns the initial column order followed by the order after each event, using independent slices.
 func (h layoutHistory) snapshots() ([][]string, error) {
-	held := map[string]bool{}
+	seenCols := map[string]bool{}
 	for _, column := range h.base {
 		name := strings.ToLower(column)
 		switch {
 		case name == "":
-			return nil, errors.New("the first column order has a column with no name")
-		case held[name]:
-			return nil, fmt.Errorf("the first column order names the column %s twice", column)
+			return nil, errors.New("base columns include an empty column name")
+		case seenCols[name]:
+			return nil, fmt.Errorf("base columns duplicate %s", column)
 		}
-		held[name] = true
+		seenCols[name] = true
 	}
 	columns := slices.Clone(h.base)
 	out := [][]string{slices.Clone(columns)}
 	for _, e := range h.events {
 		next, err := applyEdits(columns, e.edits)
 		if err != nil {
-			return nil, fmt.Errorf("the event %q %w", e.label, err)
+			return nil, fmt.Errorf("event %q: %w", e.label, err)
 		}
 		columns = next
 		out = append(out, slices.Clone(columns))
@@ -196,27 +183,20 @@ func (h layoutHistory) snapshots() ([][]string, error) {
 	return out, nil
 }
 
-// layouts returns every column order that a store of the table can hold, each once. A store made at any snapshot holds that snapshot's
-// order, and each later snapshot that opens it adds the columns the store lacks at the end, in their declared order, so every order is a
-// snapshot followed by the columns that some later snapshots added, in turn. A column that an event removed stays in the orders that hold
-// it. The snapshots come first, oldest first, and an order that a later snapshot declares again counts from where it was first declared,
-// because more snapshots follow that one. Then come the longer orders, those grown by one opening before those grown by two.
-//
-// accept, when given, is called for each new order with the position where it starts to differ from the order it grew from, 0 for a
-// snapshot, and must not change the order. A false answer leaves that order out with every order that would grow from it. A long history
-// gives a very large number of orders without accept, so a caller turns down each order that its rows contradict
+// layouts yields each unique column order reachable via snapshot upgrades in breadth-first order. When accept is non-nil, it receives each
+// candidate order and the starting index of newly appended columns (0 for snapshots); returning false prunes that branch.
 func (h layoutHistory) layouts(accept func(layout []string, first int) bool) (iter.Seq[[]string], error) {
 	snapshots, err := h.snapshots()
 	if err != nil {
 		return nil, err
 	}
 	return func(yield func([]string) bool) {
-		// reached is an order with the snapshot whose opening gave it, since only later snapshots add to it
+		// reached pairs an order with the snapshot index that produced it so only later snapshots extend it.
 		type reached struct {
 			layout []string
 			at     int
 		}
-		// seen keeps the earliest snapshot that gave each order found so far, by layoutKey
+		// seen maps layoutKey to the earliest snapshot index that reached that order.
 		seen := map[string]int{}
 		var frontier []reached
 		for i, snapshot := range snapshots {
@@ -236,14 +216,14 @@ func (h layoutHistory) layouts(accept func(layout []string, first int) bool) (it
 		for len(frontier) > 0 {
 			var next []reached
 			for _, r := range frontier {
-				held := map[string]bool{}
+				present := map[string]bool{}
 				for _, column := range r.layout {
-					held[strings.ToLower(column)] = true
+					present[strings.ToLower(column)] = true
 				}
 				for later := r.at + 1; later < len(snapshots); later++ {
 					var added []string
 					for _, column := range snapshots[later] {
-						if !held[strings.ToLower(column)] {
+						if !present[strings.ToLower(column)] {
 							added = append(added, column)
 						}
 					}
@@ -259,7 +239,7 @@ func (h layoutHistory) layouts(accept func(layout []string, first int) bool) (it
 					if accept != nil && !accept(slices.Clone(candidate), len(r.layout)) {
 						continue
 					}
-					// An order found again from an earlier snapshot grows from there too, and it was given out the first time
+					// Record the updated snapshot index without re-emitting an already yielded order.
 					seen[key] = later
 					next = append(next, reached{layout: candidate, at: later})
 					if !found && !yield(slices.Clone(candidate)) {
@@ -272,30 +252,29 @@ func (h layoutHistory) layouts(accept func(layout []string, first int) bool) (it
 	}, nil
 }
 
-// applyEdits returns the column order after the edits, made one after another, and leaves the given order unchanged. Columns match by
-// name without regard to case, as SQLite matches them
+// applyEdits returns the updated column order after applying edits sequentially, matching column names case-insensitively.
 func applyEdits(columns []string, edits []columnEdit) ([]string, error) {
 	out := slices.Clone(columns)
 	for _, e := range edits {
 		if e.column == "" {
-			return nil, errors.New("adds or removes a column with no name")
+			return nil, errors.New("edit specifies an empty column name")
 		}
 		at := columnIndex(out, e.column)
 		if !e.add {
 			if at < 0 {
-				return nil, fmt.Errorf("removes the column %s, which the table does not have", e.column)
+				return nil, fmt.Errorf("removes missing column %s", e.column)
 			}
 			out = slices.Delete(out, at, at+1)
 			continue
 		}
 		if at >= 0 {
-			return nil, fmt.Errorf("adds the column %s, which the table has already", e.column)
+			return nil, fmt.Errorf("adds existing column %s", e.column)
 		}
 		place := 0
 		if e.after != "" {
 			anchor := columnIndex(out, e.after)
 			if anchor < 0 {
-				return nil, fmt.Errorf("adds the column %s after %s, which the table does not have", e.column, e.after)
+				return nil, fmt.Errorf("adds column %s after missing column %s", e.column, e.after)
 			}
 			place = anchor + 1
 		}
@@ -304,12 +283,12 @@ func applyEdits(columns []string, edits []columnEdit) ([]string, error) {
 	return out, nil
 }
 
-// columnIndex returns the place of the column in the order, matched by name without regard to case, and -1 when the order lacks it
+// columnIndex returns the index of column in columns (case-insensitive), or -1 if missing.
 func columnIndex(columns []string, column string) int {
 	return slices.IndexFunc(columns, func(c string) bool { return strings.EqualFold(c, column) })
 }
 
-// layoutKey returns the order as one map key, with its names in lower case, so two spellings of one order are one key
+// layoutKey returns a case-normalized map key for a column layout.
 func layoutKey(layout []string) string {
 	return strings.ToLower(strings.Join(layout, "\x00"))
 }

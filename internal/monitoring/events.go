@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// An event as it is kept: what its kind allows of what was told, nothing more
+// Told is a validated event trimmed to the labels and values declared by its Happening.
 type Told struct {
 	Name     string
 	Severity Severity
@@ -17,24 +17,23 @@ type Told struct {
 	At       time.Time
 }
 
-// One number an event carries
+// Number is a named numeric measurement attached to an event.
 type Number struct {
 	Name  string
 	Value float64
 }
 
-// Events kept for the screen, the newest last
+// recentKept is the maximum number of recent events retained in memory, oldest first.
 const recentKept = 200
 
-// Events told before the monitoring service started, kept until it starts and then taken in order
+// earlyKept buffers events recorded before the monitoring service starts.
 const earlyKept = 256
 
-// Upper bounds of the buckets of a histogram that names none: seconds from a tenth to an hour
+// defaultBounds defines default histogram bucket upper bounds in seconds.
 var defaultBounds = []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600}
 
-// Keeps the event, bounded by the kind it names, among those told lately, in the counts of the measures counted from it and, while the
-// export takes events, among those waiting to be sent. Never blocks and never fails the teller: an event of no kind declared is dropped.
-// Before the monitoring service starts, while features still register, the event waits and is taken as the service starts
+// Tell records an event against declared happenings, derived metrics, and the export queue.
+// It never blocks or panics, drops undeclared events, and buffers early events until startup.
 func (m *Monitoring) Tell(event Event) {
 	defer func() { recover() }()
 	if event.At.IsZero() {
@@ -52,7 +51,7 @@ func (m *Monitoring) Tell(event Event) {
 	m.keep(read, event)
 }
 
-// Keeps one event as Tell does, by the kinds declared, the lock held
+// keep stores one validated event while m.mu is held.
 func (m *Monitoring) keep(read *tables, event Event) {
 	happening, ok := read.known[event.Name]
 	if !ok {
@@ -80,8 +79,7 @@ func (m *Monitoring) keep(read *tables, event Event) {
 	}
 }
 
-// Reads what the features declare and takes the events told before the monitoring service started, as it starts: the features have
-// registered by then
+// opening loads declared event tables and flushes events buffered before startup.
 func (m *Monitoring) opening() {
 	read := m.declare()
 	m.mu.Lock()
@@ -92,7 +90,7 @@ func (m *Monitoring) opening() {
 	m.early = nil
 }
 
-// The cause as an event keeps it: one of the causes, unknown for a word that is none, empty for none
+// caused normalizes cause to a known Cause, Unknown, or empty.
 func caused(cause Cause) Cause {
 	if cause == "" || slices.Contains(Causes, string(cause)) {
 		return cause
@@ -100,21 +98,21 @@ func caused(cause Cause) Cause {
 	return Unknown
 }
 
-// The events told lately, the newest last
+// Recent returns a copy of recently recorded events, oldest first.
 func (m *Monitoring) Recent() []Told {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.recent)
 }
 
-// Events waiting to be sent now, and those dropped since the process started as the queue was full
+// Queued returns the current export queue length and total dropped event count.
 func (m *Monitoring) Queued() (int, int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.queue), m.dropped
 }
 
-// Takes up to n events waiting to be sent, the oldest first
+// take pops up to n queued events, oldest first.
 func (m *Monitoring) take(n int) []Told {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -124,8 +122,7 @@ func (m *Monitoring) take(n int) []Told {
 	return batch
 }
 
-// Has the events of the features and the warnings and errors of the log told from now on wait to be sent, each as it says, up to most of
-// them. What waits that is no longer to be sent is dropped
+// taken configures export queuing for feature events and diagnostic logs up to most items.
 func (m *Monitoring) taken(events, logs bool, most int) {
 	m.most.Store(int64(max(most, 1)))
 	was, wasLogs := m.taking.Swap(events), m.diagnosing.Swap(logs)
@@ -137,19 +134,19 @@ func (m *Monitoring) taken(events, logs bool, most int) {
 	m.queue = slices.DeleteFunc(m.queue, func(told Told) bool { return diagnostic(told.Name) && !logs || !diagnostic(told.Name) && !events })
 }
 
-// The count or the buckets of one measure counted from events, for one set of labels
+// tally aggregates event counts or histogram buckets for one metric and label set.
 type tally struct {
 	metric Metric
 	labels []Pair
-	// Events counted, or values taken
+	// Total events counted or values observed.
 	count float64
-	// Of a histogram: how many values fell in each bucket, the last past every bound, their sum and the least and most of them
+	// Histogram bucket counts (including +Inf overflow), sum, min, and max.
 	buckets  []uint64
 	sum      float64
 	low, top float64
 }
 
-// Counts the event in every measure counted from its kind, the lock held
+// count updates derived metrics matching told while m.mu is held.
 func (m *Monitoring) count(read *tables, told Told) {
 	for _, metric := range read.derived[told.Name] {
 		var labels []Pair
@@ -182,7 +179,7 @@ func (m *Monitoring) count(read *tables, told Told) {
 	}
 }
 
-// Takes one value into the buckets
+// observe records a numeric value into histogram buckets.
 func (t *tally) observe(value float64, bounds []float64) {
 	if t.buckets == nil {
 		t.buckets = make([]uint64, len(bounds)+1)
@@ -195,7 +192,7 @@ func (t *tally) observe(value float64, bounds []float64) {
 	t.low, t.top = min(t.low, value), max(t.top, value)
 }
 
-// Bounds of a histogram, the default ones for none
+// boundsOf returns bounds or defaultBounds if empty.
 func boundsOf(bounds []float64) []float64 {
 	if len(bounds) == 0 {
 		return defaultBounds
@@ -203,7 +200,7 @@ func boundsOf(bounds []float64) []float64 {
 	return bounds
 }
 
-// Labels as one text, which tells one set from another
+// joined formats label pairs into a canonical lookup key.
 func joined(labels []Pair) string {
 	parts := make([]string, len(labels))
 	for i, label := range labels {

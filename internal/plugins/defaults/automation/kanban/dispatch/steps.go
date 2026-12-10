@@ -16,14 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often the run of a worker that takes steps is noted as making progress
+// Minimum interval between progress heartbeats recorded on an active run.
 const beatEvery = time.Minute
 
-// Layout of the time each line of a task's log starts with
+// Timestamp layout for task log lines.
 const stampLayout = "2006-01-02 15:04:05"
 
-// Hands each step of the turn to its log without waiting: the questions the worker asks and the session it goes on in are kept at once,
-// and a step that finds the log behind is counted as missed
+// watch returns a non-blocking step callback that captures questions and session continuations and queues steps for logging.
 func (a *attempt) watch(steps chan<- runner.Step) func(step runner.Step) {
 	return func(step runner.Step) {
 		a.mu.Lock()
@@ -48,8 +47,7 @@ func (a *attempt) watch(steps chan<- runner.Step) func(step runner.Step) {
 	}
 }
 
-// Writes the steps of the turn to the task's log as they come with the steps it missed, binds the run to the session the turn goes on in
-// as soon as a step shows it, the one a compression moved the worker on to among them, and notes on the run that the worker makes progress
+// record writes turn steps to the task log, updates the bound session ID, and records periodic heartbeats.
 func (a *attempt) record(ran *runner.Run, steps <-chan runner.Step, done chan<- struct{}) {
 	defer close(done)
 	for step := range steps {
@@ -60,7 +58,7 @@ func (a *attempt) record(ran *runner.Run, steps <-chan runner.Step, done chan<- 
 	a.log(a.missed()...)
 }
 
-// Line of the log telling how many steps it missed since the last, none when it missed none
+// missed returns a summary line for dropped steps since the last check, or nil if none were dropped.
 func (a *attempt) missed() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -72,8 +70,7 @@ func (a *attempt) missed() []string {
 	return []string{line}
 }
 
-// entries gives the log lines a step makes: the agent's text, each tool it called with the call's subject, the name of each tool that
-// returned a result, or a notice. It returns an empty list for any other step.
+// entries formats a runner step into task log lines for assistant text, tool calls, tool names, or notices.
 func entries(step runner.Step) []string {
 	if step.Notice != "" {
 		return []string{step.Notice}
@@ -97,13 +94,13 @@ func entries(step runner.Step) []string {
 			lines = append(lines, line)
 		}
 	case sessionsv1.Role_ROLE_TOOL:
-		// A tool's result is left out of the log, because the worker's session shows it in full
+		// Omit tool output from the task log; full results are kept in the worker session.
 		lines = append(lines, "← "+cmp.Or(said.GetToolName(), "tool"))
 	}
 	return lines
 }
 
-// Notes on the run that the worker made progress, at most once a minute
+// beat records a run heartbeat at most once per beatEvery interval.
 func (a *attempt) beat() {
 	a.mu.Lock()
 	due := time.Since(a.beaten) >= beatEvery
@@ -115,15 +112,15 @@ func (a *attempt) beat() {
 		return
 	}
 	if err := a.store.Beat(a.quiet, a.task.ID, a.run.ID, "", false); err != nil {
-		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A worker's progress was not recorded on its run")
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("Failed to record worker progress heartbeat")
 	}
 }
 
-// Takes the comments written on the task since the last look by anyone but the worker and the dispatcher, to tell the worker
+// collect fetches new external task comments since the last check and queues them for worker delivery.
 func (a *attempt) collect() {
 	comments, err := a.store.Comments(a.quiet, a.task.ID)
 	if err != nil {
-		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A task's comments could not be read for its worker")
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("Failed to read task comments for worker")
 		return
 	}
 	a.mu.Lock()
@@ -139,8 +136,7 @@ func (a *attempt) collect() {
 	}
 }
 
-// Steers the running reply with the comments people wrote on the task since the last look. Those it can't take, no reply running in the
-// session, wait for the next turn
+// steer injects queued task comments into an active reply, leaving undelivered comments for the next turn.
 func (a *attempt) steer() {
 	a.collect()
 	a.mu.Lock()
@@ -151,7 +147,7 @@ func (a *attempt) steer() {
 	}
 	took, err := a.dispatcher.host.Steer(a.quiet, session, notesText(waiting))
 	if err != nil {
-		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A worker could not be steered with the comments on its task")
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("Failed to steer worker with task comments")
 		return
 	}
 	if !took {
@@ -163,7 +159,7 @@ func (a *attempt) steer() {
 	a.log(fmt.Sprintf("Steered the worker with %s.", strs.Count(len(waiting), "comment")))
 }
 
-// The text of the next turn with the comments that wait to be told after it
+// told appends any queued comments to the next turn's prompt text and clears the queue.
 func (a *attempt) told(text string) string {
 	a.collect()
 	a.mu.Lock()
@@ -176,10 +172,10 @@ func (a *attempt) told(text string) string {
 	return text
 }
 
-// Adds the lines to the log of the attempt's task
+// log appends lines to the task log.
 func (a *attempt) log(lines ...string) { logged(a.store, a.task.ID, lines...) }
 
-// Adds the lines to the log of the task, each stamped with the time
+// logged writes timestamped lines to the task log.
 func logged(store *board.Store, task string, lines ...string) {
 	if len(lines) == 0 {
 		return
@@ -190,6 +186,6 @@ func logged(store *board.Store, task string, lines ...string) {
 		stamped[i] = stamp + line
 	}
 	if err := store.Append(task, stamped...); err != nil {
-		log.Debug().Str("board", store.Slug()).Str("task", task).Err(err).Msg("Lines of a task's log could not be written")
+		log.Debug().Str("board", store.Slug()).Str("task", task).Err(err).Msg("Failed to write task log lines")
 	}
 }

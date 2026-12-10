@@ -13,7 +13,7 @@ type checks struct {
 	accounts *account.Accounts
 }
 
-// Who can take the Spotify sign-in of a profile, and what it lets icebath do beyond what its tools use
+// Registers security checks for Spotify credential file permissions and granted scopes
 func Register(registry *security.Registry, accounts *account.Accounts) {
 	registry.Register(checks{accounts: accounts})
 }
@@ -25,8 +25,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Whether people other than its owner may read or change the sign-in or its folder: its tokens play, read and change the user's Spotify
-// account, its playlists and library, from anywhere
+// Reports overly permissive file permissions on the profile's Spotify directory or credential file
 func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var open []string
 	var reach security.Reach
@@ -46,21 +45,21 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the profile's Spotify sign-in",
-		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", whose tokens play music on the account and read and change its " +
-			"playlists and library from any computer until Spotify takes them back.",
+		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", exposing tokens that control playback, playlists, and library " +
+			"from any computer until revoked.",
 		Fix:     "Make the profile's Spotify folder private, or sign out in /spotify and revoke the access at spotify.com/account/apps.",
-		Repairs: "Makes the profile's Spotify folder and its sign-in private.",
+		Repairs: "Makes the profile's Spotify folder and credentials private.",
 		Repair: func(context.Context) (string, error) {
 			for _, path := range open {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
 			}
-			return "The Spotify sign-in is private now.", nil
+			return "The Spotify sign-in is now private.", nil
 		}}}, nil
 }
 
-// Whether the sign-in holds permissions beyond those icebath's Spotify tools use, such as ones added to Permissions asked
+// Reports OAuth scopes granted beyond what icebath's Spotify tools require
 func (c checks) scopes(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	signin, found, err := c.accounts.Kept(cfg)
 	if err != nil || !found {
@@ -70,8 +69,7 @@ func (c checks) scopes(_ context.Context, cfg *config.Config) ([]security.Findin
 	if len(beyond) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "The Spotify sign-in allows more than the Spotify tools use",
-		About: "It includes " + strings.Join(beyond, ", ") + ", which icebath's tools do not use, so anyone with its tokens can do more with the " +
-			"account than icebath ever does.",
-		Fix: "Take those out of Permissions asked in /spotify, then sign in to Spotify again there."}}, nil
+	return []security.Finding{{Severity: security.Low, Title: "Spotify sign-in has extra permissions",
+		About: "Includes " + strings.Join(beyond, ", ") + ", which icebath's tools do not use.",
+		Fix:   "Remove those scopes from Permissions in /spotify, then sign in again."}}, nil
 }

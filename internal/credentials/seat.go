@@ -12,29 +12,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Accounts a session is on, one for each provider its requests went to, its main model's, a fallback's, a mixture's or a helper's, by the
-// account's name: the empty name for the credential outside the accounts. A session is on no account of a provider before its first
-// request there. An account stays the session's until it runs out, is refused, or the user picks another, also after the session is
-// run again in another process, as its record keeps every one. "Take turns" counts the sessions on an account by these
+// Seat pins a session to one account per provider across turns and process restarts until rotation or manual change.
 type Seat struct {
 	mu sync.Mutex
-	// One move at a time, the record written before the seat says the new account, so the record never names an account the seat does not
-	// hold. Reads take mu alone and never wait on the record
+	// Serializes seat updates so persistence completes before in-memory state updates.
 	moving sync.Mutex
-	// Session the seat is of
+	// Session ID owning this seat.
 	session string
-	// Account on each provider, by provider id
+	// Selected account name per provider ID ("" for outside credential).
 	accounts map[string]string
-	// Keeps the accounts the session is on on its record, the whole set. nil for a seat nobody keeps
+	// Persists the full provider->account map for the session, or nil for ephemeral seats.
 	keep func(accounts map[string]string) error
 }
 
-// Seat of the session on the accounts its record names by provider id, none for none yet, kept on its record through keep
+// NewSeat constructs a Seat initialized with accounts and persisted via keep.
 func NewSeat(session string, accounts map[string]string, keep func(accounts map[string]string) error) *Seat {
 	return &Seat{session: session, accounts: maps.Clone(accounts), keep: keep}
 }
 
-// Accounts the seat holds, by provider id
+// Accounts returns a copy of the seat's provider-to-account map.
 func (s *Seat) Accounts() map[string]string {
 	if s == nil {
 		return nil
@@ -44,13 +40,13 @@ func (s *Seat) Accounts() map[string]string {
 	return maps.Clone(s.accounts)
 }
 
-// Account the seat holds on the provider, empty for none or the credential outside the accounts
+// AccountOn returns the account name held for provider, or "" if unset or outside.
 func (s *Seat) AccountOn(provider string) string {
 	held, _ := s.on(provider)
 	return held
 }
 
-// Session of the seat, empty for none
+// Session returns the session ID associated with the seat.
 func (s *Seat) Session() string {
 	if s == nil {
 		return ""
@@ -58,7 +54,7 @@ func (s *Seat) Session() string {
 	return s.session
 }
 
-// Account the seat holds on the provider, and whether it holds one there
+// on returns the account name held for provider and whether an entry exists.
 func (s *Seat) on(provider string) (string, bool) {
 	if s == nil {
 		return "", false
@@ -69,9 +65,7 @@ func (s *Seat) on(provider string) (string, bool) {
 	return held, ok
 }
 
-// Moves the seat to the account of the provider, kept on the session's record first when it changed. One move at a time: the record is
-// written before the seat says the new account, and a record that could not be written leaves the seat as it was, so the seat and the
-// record never name two accounts. Views read the seat meanwhile and never wait on the store
+// move updates the seat's account for provider, persisting via keep before updating memory.
 func (s *Seat) move(provider, account string) error {
 	if s == nil {
 		return nil
@@ -92,8 +86,7 @@ func (s *Seat) move(provider, account string) error {
 	return s.set(next)
 }
 
-// Carries the seat through a provider or an account renamed or removed: the account of a provider removed, or an account removed, is let
-// go of, so the next request there chooses again. A renamed one takes its new name. Whether the seat changed, kept on the record first
+// Follow updates the seat when a provider or account is renamed or removed, persisting changes first.
 func (s *Seat) Follow(change provider.Change) (bool, error) {
 	if s == nil {
 		return false, nil
@@ -107,7 +100,7 @@ func (s *Seat) Follow(change provider.Change) (bool, error) {
 	return true, s.set(next)
 }
 
-// Keeps the accounts on the record, then has the seat hold them. One move at a time holds moving
+// set persists accounts via keep before replacing s.accounts. Caller must hold s.moving.
 func (s *Seat) set(accounts map[string]string) error {
 	if s.keep != nil {
 		if err := s.keep(maps.Clone(accounts)); err != nil {
@@ -120,7 +113,7 @@ func (s *Seat) set(accounts map[string]string) error {
 	return nil
 }
 
-// Accounts a session is on carried through a provider or an account renamed or removed, and whether they changed
+// CarriedSeats applies a provider or account rename/removal to accounts and reports whether it changed.
 func CarriedSeats(accounts map[string]string, change provider.Change) (map[string]string, bool) {
 	held, ok := accounts[change.Provider]
 	if !ok {
@@ -143,11 +136,10 @@ func CarriedSeats(accounts map[string]string, change provider.Change) (map[strin
 	return next, true
 }
 
-// Ongoing sessions of the profile on each account of the provider, by account name, across every process working on the profile: the
-// sessions a live process runs, not ended, whose record keeps them on the account of the provider
+// Sessions returns active session counts per account for a profile and provider across processes.
 type Sessions func(ctx context.Context, profile, provider string) (map[string]int, error)
 
-// Hands over what counts the ongoing sessions on each account, which "Take turns" gives a new session the account with the fewest of
+// Counting sets the callback used to count active sessions per account for load balancing.
 func (r *Registry) Counting(count Sessions) {
 	if r.pool == nil {
 		return
@@ -157,7 +149,7 @@ func (r *Registry) Counting(count Sessions) {
 	r.pool.count = count
 }
 
-// Ongoing sessions on each account of the provider, none known when nothing counts them
+// seated returns active session counts per account, or nil if unavailable.
 func (p *pool) seated(ctx context.Context, profile, provider string) map[string]int {
 	if p == nil {
 		return nil
@@ -175,9 +167,7 @@ func (p *pool) seated(ctx context.Context, profile, provider string) map[string]
 	return counts
 }
 
-// Lock under which a new account of the provider is chosen for a session and kept, so two sessions choosing at once see each other: in
-// this process always, and across the processes of the profile where its accounts take turns, which a count of the sessions on each
-// decides. The releaser
+// choosing acquires the seat-selection lock for instance (in-process and cross-process when rotating).
 func (p *pool) choosing(ctx context.Context, instance provider.Instance) (func(), error) {
 	if p == nil {
 		return func() {}, nil
@@ -191,7 +181,7 @@ func (p *pool) choosing(ctx context.Context, instance provider.Instance) (func()
 		p.picking[key] = lock
 	}
 	p.mu.Unlock()
-	// A request stopped while another session chooses stops waiting
+	// Abort wait if the caller's context is canceled.
 	select {
 	case lock <- struct{}{}:
 	case <-ctx.Done():

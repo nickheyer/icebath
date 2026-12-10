@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Names of the hits in their order, joined by commas
+// names returns hit names joined by commas.
 func names(hits []Hit) string {
 	out := make([]string, len(hits))
 	for i, hit := range hits {
@@ -17,7 +17,7 @@ func names(hits []Hit) string {
 	return strings.Join(out, ",")
 }
 
-// Slots as words, holes in angle brackets, joined by commas
+// slotted formats slots as comma-separated words and <hole> placeholders.
 func slotted(slots []Slot) string {
 	out := make([]string, len(slots))
 	for i, slot := range slots {
@@ -53,7 +53,7 @@ func TestAnEntryIsScoredByTheTierOfItsNamesThenItsDescription(t *testing.T) {
 		}
 	}
 	if got := Score(Item{Name: "recap", About: "Turn session recaps on/off"}, "recap"); got != 0 {
-		t.Errorf("a name match scored %v below the description's", got)
+		t.Errorf("name match score = %v, want 0", got)
 	}
 }
 
@@ -65,24 +65,24 @@ func TestTheListIsRankedAsAlphasIs(t *testing.T) {
 		items       []Item
 		want        string
 	}{
-		{"an empty query keeps the list as it is", "/", apps, "help,clock,models"},
-		{"a description finds what a prefix would miss", "/timer", apps, "clock"},
-		{"a name ranks above a description and a miss is dropped", "/model", append([]Item{{Name: "gallery", About: "model picker widget"}}, apps...),
+		{"empty query preserves order", "/", apps, "help,clock,models"},
+		{"description match", "/timer", apps, "clock"},
+		{"name outranks description and non-matches are dropped", "/model", append([]Item{{Name: "gallery", About: "model picker widget"}}, apps...),
 			"models,gallery"},
-		{"entries of one tier keep their order", "/mod", []Item{{Name: "mod-b"}, {Name: "mod-a"}}, "mod-b,mod-a"},
-		{"what the catalog describes comes after what its name starts with", "summ", []Item{{Name: "summon"},
+		{"same-tier items preserve order", "/mod", []Item{{Name: "mod-b"}, {Name: "mod-a"}}, "mod-b,mod-a"},
+		{"prefix match outranks description match", "summ", []Item{{Name: "summon"},
 			{Name: "recaps", About: "Show a summary of the session"}, {Name: "help", About: "Show available commands"}}, "summon,recaps"},
-		{"a row that does not match is dropped", "model", []Item{{Name: "other"}}, ""},
-		{"skills come by tier before use", "summ", []Item{{Name: "notes", About: "Write a summary of a meeting", Kind: Skill, Uses: 50},
+		{"non-matching item dropped", "model", []Item{{Name: "other"}}, ""},
+		{"skills sort by tier before usage count", "summ", []Item{{Name: "notes", About: "Write a summary of a meeting", Kind: Skill, Uses: 50},
 			{Name: "summarize", About: "Condense text", Kind: Skill, Uses: 1}}, "summarize,notes"},
-		{"skills browsed come by use", "", []Item{{Name: "summarize", Kind: Skill, Uses: 1}, {Name: "notes", Kind: Skill, Uses: 50}},
+		{"browsed skills sort by usage count", "", []Item{{Name: "summarize", Kind: Skill, Uses: 1}, {Name: "notes", Kind: Skill, Uses: 50}},
 			"notes,summarize"},
-		{"skills of one tier and use come by name", "", []Item{{Name: "beta", Kind: Skill, Uses: 3}, {Name: "alpha", Kind: Skill, Uses: 3}},
+		{"skills tied on tier and usage sort by name", "", []Item{{Name: "beta", Kind: Skill, Uses: 3}, {Name: "alpha", Kind: Skill, Uses: 3}},
 			"alpha,beta"},
-		{"a skill shipped and never used is left out of browsing", "", []Item{{Name: "shipped", Kind: Skill, Bundled: true},
+		{"unused bundled skill excluded from browsing", "", []Item{{Name: "shipped", Kind: Skill, Bundled: true},
 			{Name: "used", Kind: Skill, Bundled: true, Uses: 2}, {Name: "own", Kind: Skill}}, "used,own"},
-		{"a skill shipped and never used is found by a search", "ship", []Item{{Name: "shipped", Kind: Skill, Bundled: true}}, "shipped"},
-		{"commands come before skills whatever their tier", "deploy", []Item{{Name: "deploy", Kind: Skill},
+		{"unused bundled skill found by search", "ship", []Item{{Name: "shipped", Kind: Skill, Bundled: true}}, "shipped"},
+		{"commands precede skills regardless of tier", "deploy", []Item{{Name: "deploy", Kind: Skill},
 			{Name: "ship", About: "Deploy the app"}}, "ship,deploy"},
 	} {
 		if got := names(Rank(c.items, c.query)); got != c.want {
@@ -97,21 +97,21 @@ func TestTheListKeepsEveryCommandWhenBrowsingAndCapsTheRest(t *testing.T) {
 		items = append(items, Item{Name: fmt.Sprintf("reg%d", i)})
 	}
 	if ranked := Rank(items, ""); len(ranked) != 40 || ranked[39].Name != "reg39" {
-		t.Fatalf("browsing kept %d commands", len(ranked))
+		t.Fatalf("browsing returned %d commands, want 40", len(ranked))
 	}
 	for i := range 40 {
 		items = append(items, Item{Name: fmt.Sprintf("plugin%d", i), Kind: Extra})
 	}
 	ranked := Rank(items, "")
 	if len(ranked) != 70 || ranked[40].Name != "plugin0" || ranked[69].Name != "plugin29" {
-		t.Fatalf("browsing gave %d rows, %s first of the others", len(ranked), ranked[40].Name)
+		t.Fatalf("browsing returned %d rows, first extra = %s", len(ranked), ranked[40].Name)
 	}
 	var searched []Item
 	for i := range 40 {
 		searched = append(searched, Item{Name: fmt.Sprintf("cmd%d", i)})
 	}
 	if ranked := Rank(searched, "cmd"); len(ranked) != Limit {
-		t.Fatalf("a search kept %d commands, want %d", len(ranked), Limit)
+		t.Fatalf("search returned %d commands, want %d", len(ranked), Limit)
 	}
 }
 
@@ -121,7 +121,7 @@ func TestAnAliasThatFindsTheQueryBetterIsNamed(t *testing.T) {
 		t.Fatalf("hits %+v", hits)
 	}
 	if hits := Rank([]Item{{Name: "compress", Aliases: []string{"compact"}}}, "comp"); hits[0].Alias != "" {
-		t.Fatalf("an alias no better than the name was named: %q", hits[0].Alias)
+		t.Fatalf("unexpected alias %q when name matched equally well", hits[0].Alias)
 	}
 }
 

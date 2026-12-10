@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
-# Builds what icebath.app serves into dist/site of this checkout, from the tree and the release it is built for: the page and the files of
-# site/public, the images from assets/, the install scripts as they are at the release's tag, the documents the program reads (go run
-# ./site/internal/documents, which also rebuilds the skills index), and the apt, rpm and apk repositories of the release's packages, their
-# indexes signed. It needs bash, git, Go, tar and Docker. Told through the environment:
-#
-#   TAG                the stable release the site is built for, such as v1.4.2
-#   PACKAGES           folder holding the release's .deb, .rpm and .apk files
-#   REPO_GPG_KEY_FILE  the armored private OpenPGP key of the apt and rpm repositories, whose public half is site/public/keys/icebath.asc
-#   REPO_GPG_PASSPHRASE  its passphrase, empty for a key without one
-#   APK_RSA_KEY_FILE   the PEM private RSA key of the apk repository, whose public half is site/public/keys/icebath.rsa.pub
-#   GITHUB_TOKEN       a token the rebuild of the skills index reads GitHub with, optional
-#
-# Besides dist/site it writes dist/site-packages.txt, the path of every package the repositories list, which the workflow asks the live site
-# for once it is deployed.
+# Builds dist/site and dist/site-packages.txt for icebath.app.
+# Requires bash, git, Go, tar, and Docker.
+# Environment variables:
+#   TAG                  Stable release tag (e.g., v1.4.2)
+#   PACKAGES             Directory containing .deb, .rpm, and .apk release files
+#   REPO_GPG_KEY_FILE    Armored OpenPGP private key for apt and rpm repos (matches site/public/keys/icebath.asc)
+#   REPO_GPG_PASSPHRASE  GPG key passphrase (empty if unencrypted)
+#   APK_RSA_KEY_FILE     PEM RSA private key for apk repo (matches site/public/keys/icebath.rsa.pub)
+#   GITHUB_TOKEN         Optional GitHub token for skills index rebuild
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-# Images the indexes are made in, the Debian one pinned as the container image of icebath pins it
+# Pin Debian to match the runtime container image.
 debian=debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 alpine=alpine:3.22
 
@@ -27,12 +22,12 @@ fail() {
   exit 1
 }
 
-tag=${TAG:?TAG must name the stable release the site is built for, such as v1.4.2}
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "TAG $tag is no stable release, such as v1.4.2."
+tag=${TAG:?TAG is required (e.g., v1.4.2)}
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid TAG $tag: expected a stable release tag like v1.4.2."
 version=${tag#v}
-packages=$(realpath "${PACKAGES:?PACKAGES must name the folder of the packages of the release}")
-gpg_key=$(realpath "${REPO_GPG_KEY_FILE:?REPO_GPG_KEY_FILE must name the private key of the apt and rpm repositories}")
-apk_key=$(realpath "${APK_RSA_KEY_FILE:?APK_RSA_KEY_FILE must name the private key of the apk repository}")
+packages=$(realpath "${PACKAGES:?PACKAGES directory is required}")
+gpg_key=$(realpath "${REPO_GPG_KEY_FILE:?REPO_GPG_KEY_FILE is required}")
+apk_key=$(realpath "${APK_RSA_KEY_FILE:?APK_RSA_KEY_FILE is required}")
 out=$root/dist/site
 list=$root/dist/site-packages.txt
 owner="$(id -u):$(id -g)"
@@ -43,25 +38,25 @@ rm -rf "$out" "$list"
 mkdir -p "$out"
 cp -R site/public/. "$out/"
 
-echo "The install scripts of $tag"
+echo "Copying install scripts for $tag"
 git archive --format=tar "$tag" scripts/install.sh scripts/install.ps1 scripts/install.cmd | tar -x -C "$work"
 for name in install.sh install.ps1 install.cmd; do
-  [ -s "$work/scripts/$name" ] || fail "scripts/$name is empty at $tag."
+  [ -s "$work/scripts/$name" ] || fail "Empty or missing file: scripts/$name at $tag."
   cp "$work/scripts/$name" "$out/$name"
 done
-[ "$(head -n 1 "$out/install.sh")" = '#!/bin/sh' ] || fail "scripts/install.sh of $tag does not start with #!/bin/sh."
+[ "$(head -n 1 "$out/install.sh")" = '#!/bin/sh' ] || fail "scripts/install.sh at $tag must start with #!/bin/sh."
 
-echo "The documents of the program"
+echo "Generating site documents"
 ICEBATH_SITE_OUT=$out go run -tags goolm ./site/internal/documents
 
-# A build trusting no release key publishes none, so the page leaves out how to check the signature
+# Omit signature verification instructions when no release key is bundled.
 if [ ! -f "$out/keys/release.pub" ]; then
-  grep -q '<!-- signed -->' "$out/index.html" || fail "site/public/index.html lost its <!-- signed --> marks."
+  grep -q '<!-- signed -->' "$out/index.html" || fail "site/public/index.html missing <!-- signed --> markers."
   awk '/<!-- signed -->/ { skip = 1 } !skip { print } /<!-- \/signed -->/ { skip = 0 }' "$out/index.html" > "$work/index.html"
   mv "$work/index.html" "$out/index.html"
 fi
 
-echo "The images, from assets/"
+echo "Building images from assets/"
 docker run --rm -v "$root/assets:/assets:ro" -v "$out:/out" -e OWNER="$owner" "$debian" bash -euo pipefail -c '
 apt-get update -qq
 apt-get install -qq -y --no-install-recommends imagemagick webp > /dev/null
@@ -86,31 +81,31 @@ for name in wordmark-light wordmark-dark; do cwebp -quiet -q 90 -alpha_q 100 -m 
 chown -R "$OWNER" /out
 '
 
-echo "The packages of $tag"
+echo "Verifying packages for $tag"
 shopt -s nullglob
 debs=("$packages"/*.deb)
 rpms=("$packages"/*.rpm)
 apks=("$packages"/*.apk)
 shopt -u nullglob
 for arch in amd64 arm64; do
-  [ -f "$packages/icebath_${version}_$arch.deb" ] || fail "The release $tag has no icebath_${version}_$arch.deb."
+  [ -f "$packages/icebath_${version}_$arch.deb" ] || fail "Missing icebath_${version}_$arch.deb for $tag."
 done
 for arch in x86_64 aarch64; do
-  compgen -G "$packages/icebath-$version-*.$arch.rpm" > /dev/null || fail "The release $tag has no icebath-$version-*.$arch.rpm."
-  [ -f "$packages/icebath_${version}_$arch.apk" ] || fail "The release $tag has no icebath_${version}_$arch.apk."
+  compgen -G "$packages/icebath-$version-*.$arch.rpm" > /dev/null || fail "Missing icebath-$version-*.$arch.rpm for $tag."
+  [ -f "$packages/icebath_${version}_$arch.apk" ] || fail "Missing icebath_${version}_$arch.apk for $tag."
 done
-# Every package's name as the worker maps it to the release asset of its version
+# Validate package filenames against worker redirect patterns.
 for deb in "${debs[@]}"; do
-  [[ $(basename "$deb") =~ ^icebath_${version//./\\.}_(amd64|arm64)\.deb$ ]] || fail "$(basename "$deb") is no package name the worker redirects."
+  [[ $(basename "$deb") =~ ^icebath_${version//./\\.}_(amd64|arm64)\.deb$ ]] || fail "Unexpected deb filename: $(basename "$deb")"
 done
 for rpm in "${rpms[@]}"; do
-  [[ $(basename "$rpm") =~ ^icebath-${version//./\\.}-[0-9]+\.(x86_64|aarch64)\.rpm$ ]] || fail "$(basename "$rpm") is no package name the worker redirects."
+  [[ $(basename "$rpm") =~ ^icebath-${version//./\\.}-[0-9]+\.(x86_64|aarch64)\.rpm$ ]] || fail "Unexpected rpm filename: $(basename "$rpm")"
 done
 for apk in "${apks[@]}"; do
-  [[ $(basename "$apk") =~ ^icebath_${version//./\\.}_(x86_64|aarch64)\.apk$ ]] || fail "$(basename "$apk") is no package name the worker redirects."
+  [[ $(basename "$apk") =~ ^icebath_${version//./\\.}_(x86_64|aarch64)\.apk$ ]] || fail "Unexpected apk filename: $(basename "$apk")"
 done
 
-echo "The apt and rpm repositories"
+echo "Building apt and rpm repositories"
 docker run --rm -v "$out:/out" -v "$packages:/packages:ro" -v "$gpg_key:/key.asc:ro" -v "$root/site/public/keys/icebath.asc:/published.asc:ro" \
   -e OWNER="$owner" -e PASSPHRASE="${REPO_GPG_PASSPHRASE:-}" "$debian" bash -euo pipefail -c '
 apt-get update -qq
@@ -120,7 +115,7 @@ gpg --batch --quiet --import /key.asc
 signer=$(gpg --batch --with-colons --list-secret-keys | awk -F: "/^fpr:/ { print \$10; exit }")
 published=$(gpg --batch --with-colons --show-keys /published.asc | awk -F: "/^fpr:/ { print \$10; exit }")
 if [ -z "$signer" ] || [ "$signer" != "$published" ]; then
-  echo "REPO_GPG_KEY ($signer) is not the private half of site/public/keys/icebath.asc ($published), so nothing was signed." >&2
+  echo "REPO_GPG_KEY fingerprint ($signer) does not match site/public/keys/icebath.asc ($published)" >&2
   exit 1
 fi
 mkdir -p /out/apt/pool /out/rpm
@@ -150,14 +145,14 @@ sign --armor --detach-sign /out/rpm/repodata/repomd.xml
 chown -R "$OWNER" /out
 '
 
-echo "The apk repository"
+echo "Building apk repository"
 docker run --rm -v "$out:/out" -v "$packages:/packages:ro" -v "$apk_key:/icebath.rsa:ro" \
   -v "$root/site/public/keys/icebath.rsa.pub:/published.rsa.pub:ro" -e OWNER="$owner" "$alpine" sh -euc '
 apk add -q abuild openssl > /dev/null
 openssl rsa -in /icebath.rsa -pubout -outform DER -out /tmp/signer.der 2> /dev/null
 openssl pkey -pubin -in /published.rsa.pub -outform DER -out /tmp/published.der
 if ! cmp -s /tmp/signer.der /tmp/published.der; then
-  echo "APK_RSA_KEY is not the private half of site/public/keys/icebath.rsa.pub, so nothing was signed." >&2
+  echo "APK_RSA_KEY does not match site/public/keys/icebath.rsa.pub" >&2
   exit 1
 fi
 for arch in x86_64 aarch64; do
@@ -170,7 +165,7 @@ done
 chown -R "$OWNER" /out/apk
 '
 
-# The paths the repositories send a package manager to, which the worker redirects to the release
+# Record repository package paths for post-deploy redirect checks.
 {
   for deb in "${debs[@]}"; do echo "apt/pool/$(basename "$deb")"; done
   for rpm in "${rpms[@]}"; do echo "rpm/$(basename "$rpm")"; done
@@ -182,20 +177,20 @@ chown -R "$OWNER" /out/apk
 } > "$list"
 while read -r path; do
   case $path in
-    apk/*) [[ $path =~ ^apk/(x86_64|aarch64)/icebath-${version//./\\.}(-r[0-9]+)?\.apk$ ]] || fail "The apk index names $path, which the worker does not redirect." ;;
+    apk/*) [[ $path =~ ^apk/(x86_64|aarch64)/icebath-${version//./\\.}(-r[0-9]+)?\.apk$ ]] || fail "Unexpected apk index path: $path" ;;
   esac
 done < "$list"
 rm -f "$out"/apt/pool/*.deb "$out"/rpm/*.rpm "$out"/apk/*/*.apk
 
-echo "What the site serves"
+echo "Verifying dist/site outputs"
 for name in index.html robots.txt install.sh install.ps1 install.cmd art.webp art-900.webp wordmark-light.webp wordmark-dark.webp \
   icon.png apple-touch-icon.png favicon.ico og.png api/extension-catalog.json \
   api/skills-index.json.gz api/optional-skills.tar.zst oauth/client-metadata.json keys/icebath.asc keys/icebath.gpg keys/icebath.rsa.pub rpm/icebath.repo \
   rpm/repodata/repomd.xml rpm/repodata/repomd.xml.asc apt/dists/stable/InRelease apt/dists/stable/Release.gpg \
   apt/dists/stable/main/binary-amd64/Packages.gz apt/dists/stable/main/binary-arm64/Packages.gz apk/x86_64/APKINDEX.tar.gz \
   apk/aarch64/APKINDEX.tar.gz; do
-  [ -s "$out/$name" ] || fail "dist/site/$name was not built."
+  [ -s "$out/$name" ] || fail "Missing output: dist/site/$name"
 done
 large=$(find "$out" -type f -size +25M)
-[ -z "$large" ] || fail "These files are larger than the 25 MiB the host serves: $large"
-find "$out" -type f | wc -l | xargs printf 'dist/site holds %s files\n'
+[ -z "$large" ] || fail "Files exceed 25 MiB limit: $large"
+find "$out" -type f | wc -l | xargs printf 'dist/site contains %s files\n'

@@ -19,8 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Function calling prompt a trajectory opens with, the definitions of the tools the session was offered in place of {tools}, word for word
-// as the training sets of tool use that read trajectories know it
+// trajectoryPrompt is the ShareGPT system prompt template; {tools} is replaced with serialized tool definitions.
 const trajectoryPrompt = "You are a function calling AI model. You are provided with function signatures within <tools> </tools> XML tags. " +
 	"You may call one or more functions to assist with the user query. If available tools are not relevant in assisting " +
 	"with user query, just respond in natural conversational language. Don't make assumptions about what values to plug " +
@@ -33,13 +32,13 @@ const trajectoryPrompt = "You are a function calling AI model. You are provided 
 	"Each function call should be enclosed within <tool_call> </tool_call> XML tags.\n" +
 	"Example:\n<tool_call>\n{'name': <function-name>,'arguments': <args-dict>}\n</tool_call>"
 
-// Tags of the scratchpad some models reason in, which a trajectory writes as think tags
+// Reasoning scratchpad tags converted to <think> tags in trajectory exports.
 const (
 	scratchpadOpen  = "<REASONING_SCRATCHPAD>"
 	scratchpadClose = "</REASONING_SCRATCHPAD>"
 )
 
-// Names of the turns of a trajectory, by who speaks
+// ShareGPT turn speaker identifiers.
 const (
 	TurnSystem = "system"
 	TurnHuman  = "human"
@@ -47,7 +46,7 @@ const (
 	TurnTool   = "tool"
 )
 
-// Text with every scratchpad tag written as a think tag
+// Scratchpad converts reasoning scratchpad tags in text to <think>...</think> tags.
 func Scratchpad(text string) string {
 	if !strings.Contains(text, scratchpadOpen) {
 		return text
@@ -55,8 +54,7 @@ func Scratchpad(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, scratchpadOpen, "<think>"), scratchpadClose, "</think>")
 }
 
-// Definitions of the tools the session was offered with its system prompt, as a provider is sent them, for the settings of the session;
-// none for a session that was offered none or never sent a prompt
+// Tools builds provider-format tool definitions for the tools offered in t using session settings.
 func Tools(registry *tools.Registry, cfg *config.Config, t *sessionsv1.Transcript) []map[string]any {
 	if registry == nil || cfg == nil || len(t.GetTools()) == 0 {
 		return nil
@@ -73,8 +71,7 @@ func Tools(registry *tools.Registry, cfg *config.Config, t *sessionsv1.Transcrip
 	return tools.Definitions(defs, &tools.Env{Config: sessions.Settings(cfg, t.GetSession()), Cwd: t.GetSession().GetDirectory()})
 }
 
-// The definitions as the system turn of a trajectory lists them: each tool's name, description and parameters, with no list of required
-// ones, as one line of JSON
+// toolList serializes tool definitions as a compact JSON array for the system turn.
 func toolList(definitions []map[string]any) string {
 	if len(definitions) == 0 {
 		return "[]"
@@ -106,8 +103,7 @@ func toolList(definitions []map[string]any) string {
 	return string(data)
 }
 
-// Messages of a session's trajectory: what was said and done in it in order, without its system prompt, what an undo took back and the
-// summaries compressions put in place of messages
+// trajectoryMessages returns non-removed, non-summary, non-system messages in chronological order.
 func trajectoryMessages(t *sessionsv1.Transcript) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for _, m := range t.GetMessages() {
@@ -119,19 +115,17 @@ func trajectoryMessages(t *sessionsv1.Transcript) []*sessionsv1.Message {
 	return out
 }
 
-// Text the model was sent of a message
+// sentText returns the sent API text for m, falling back to display text.
 func sentText(m *sessionsv1.Message) string {
 	return cmp.Or(m.GetSent(), m.GetText())
 }
 
-// One turn of a trajectory
+// turn builds a single ShareGPT conversation turn object.
 func turn(from string, value any) *jsonx.Object {
 	return jsonx.NewObject("from", from, "value", value)
 }
 
-// The session as the ShareGPT turns training sets read: the function calling prompt with the tools, then a human turn for each message of
-// the user, a gpt turn for each of the agent with its reasoning in think tags and its calls in tool_call tags, and one tool turn holding
-// the results of the calls that follow each, in tool_response tags. The user's pictures stand as [screenshot]
+// Trajectory converts t and its tool definitions into ShareGPT turns with <think>, <tool_call>, and <tool_response> tags.
 func Trajectory(t *sessionsv1.Transcript, definitions []map[string]any) ([]any, error) {
 	out := []any{turn(TurnSystem, strings.Replace(trajectoryPrompt, "{tools}", toolList(definitions), 1))}
 	messages := trajectoryMessages(t)
@@ -163,7 +157,7 @@ func Trajectory(t *sessionsv1.Transcript, definitions []map[string]any) ([]any, 
 	return out, nil
 }
 
-// What a human turn holds: the text the user sent, or with pictures the parts of the message, each picture as [screenshot]
+// humanValue formats a user message as plain text or multipart content with [screenshot] placeholders.
 func humanValue(m *sessionsv1.Message) any {
 	text := sentText(m)
 	if len(m.GetMedia()) == 0 {
@@ -179,7 +173,7 @@ func humanValue(m *sessionsv1.Message) any {
 	return parts
 }
 
-// Think block of the native reasoning of a reply, empty when it has none
+// reasoningBlock wraps m's reasoning in <think> tags, or returns "" if empty.
 func reasoningBlock(m *sessionsv1.Message) string {
 	if strings.TrimSpace(m.GetReasoning()) == "" {
 		return ""
@@ -187,7 +181,7 @@ func reasoningBlock(m *sessionsv1.Message) string {
 	return "<think>\n" + m.GetReasoning() + "\n</think>\n"
 }
 
-// The content with an empty think block before it when it holds none, so every gpt turn carries one
+// withThink prepends an empty <think> block if content does not already contain one.
 func withThink(content string) string {
 	if strings.Contains(content, "<think>") {
 		return content
@@ -195,7 +189,7 @@ func withThink(content string) string {
 	return "<think>\n</think>\n" + content
 }
 
-// The gpt turn of a reply that calls tools: its reasoning, its text, then each call as a tool_call block of its name and arguments
+// callTurn formats an assistant reply with reasoning, text, and <tool_call> blocks.
 func callTurn(m *sessionsv1.Message) (string, error) {
 	content := reasoningBlock(m)
 	if text := sentText(m); strings.TrimSpace(text) != "" {
@@ -220,8 +214,8 @@ func callTurn(m *sessionsv1.Message) (string, error) {
 	return strings.TrimRightFunc(withThink(content), unicode.IsSpace), nil
 }
 
-// The tool_response blocks of the results that follow the reply from start on, and where the next message after them is. A result
-// names the call it answers by its id, otherwise the call in its place, otherwise the tool it is of
+// toolResponses collects contiguous tool result messages starting at start into <tool_response> blocks
+// and returns the index of the next non-tool message.
 func toolResponses(m *sessionsv1.Message, messages []*sessionsv1.Message, start int) ([]string, int, error) {
 	calls := m.GetToolCalls()
 	var responses []string
@@ -254,7 +248,7 @@ func toolResponses(m *sessionsv1.Message, messages []*sessionsv1.Message, start 
 	return responses, j, nil
 }
 
-// Whether the session's last turn ended in an answer: its last message is a reply of the agent that calls no tool and did not fail
+// Completed reports whether t ended with a non-failed, non-empty assistant text response (with no tool calls).
 func Completed(t *sessionsv1.Transcript) bool {
 	messages := trajectoryMessages(t)
 	if len(messages) == 0 {
@@ -265,7 +259,7 @@ func Completed(t *sessionsv1.Transcript) bool {
 		strings.TrimSpace(last.GetText()) != ""
 }
 
-// Time as a trajectory is stamped: the local time, its microseconds only when there are any
+// Stamp formats a local timestamp for trajectory entries, omitting fractional seconds when zero.
 func Stamp(at time.Time) string {
 	text := at.Format("2006-01-02T15:04:05")
 	if micro := at.Nanosecond() / 1000; micro != 0 {
@@ -274,23 +268,23 @@ func Stamp(at time.Time) string {
 	return text
 }
 
-// Line of a file of trajectories: the turns, when it was written, the model and whether its last turn ended in an answer
+// Entry builds a top-level trajectory JSONL object.
 func Entry(conversations []any, model string, completed bool, at time.Time) *jsonx.Object {
 	return jsonx.NewObject("conversations", conversations, "timestamp", Stamp(at), "model", model, "completed", completed)
 }
 
-// Masks secrets as a file of trajectories keeps them, whatever any other setting says
+// FileMask forces file redaction on text for trajectory exports.
 func FileMask(text string) string {
 	return redact.File(text, true)
 }
 
-// Tags whose bodies a turn carries as JSON
+// XML tags wrapping JSON bodies in trajectory turns.
 var jsonTags = []string{"tool_call", "tool_response"}
 
-// Offsets of one tagged JSON block: its opening tag, its body without the white space around it, and the end of its closing tag
+// jsonBlock records byte offsets for an XML-wrapped JSON block and its trimmed inner body.
 type jsonBlock struct{ start, bodyStart, bodyEnd, end int }
 
-// First tag of a JSON block opening at or after from and its name, -1 when none does
+// nextTag finds the earliest opening tag from jsonTags at or after from, returning -1 if none is found.
 func nextTag(text string, from int) (int, string) {
 	at, tag := -1, ""
 	for _, name := range jsonTags {
@@ -301,7 +295,7 @@ func nextTag(text string, from int) (int, string) {
 	return at, tag
 }
 
-// The tagged JSON blocks of a turn in order, an opening tag with no closing one left out
+// jsonBlocks returns all balanced <tool_call> and <tool_response> blocks in text in order.
 func jsonBlocks(text string) []jsonBlock {
 	var blocks []jsonBlock
 	for from := 0; from < len(text); {
@@ -338,8 +332,8 @@ func jsonBlocks(text string) []jsonBlock {
 	return blocks
 }
 
-// Every text of a trajectory value masked by mask, the JSON of tool_call and tool_response blocks read first and masked field by field, so a
-// mark never breaks a quote or a brace of it
+// Mask recursively applies mask across trajectory JSON structures, parsing <tool_call> and <tool_response>
+// payloads before masking so redaction never breaks JSON syntax.
 func Mask(value any, mask func(text string) string) any {
 	switch v := value.(type) {
 	case string:
@@ -369,7 +363,7 @@ func Mask(value any, mask func(text string) string) any {
 	return value
 }
 
-// A turn's text masked, the JSON of its tool blocks masked as JSON and the rest as text
+// maskText masks embedded JSON tool blocks structurally and surrounding prose as plain text.
 func maskText(text string, mask func(text string) string) string {
 	var b strings.Builder
 	pos := 0
@@ -383,7 +377,7 @@ func maskText(text string, mask func(text string) string) string {
 		if err != nil {
 			continue
 		}
-		// A block the redaction would still change, such as a credential number under a credential key, is masked again leaf by leaf
+		// Fall back to structured leaf masking when raw text redaction still detects patterns (e.g. credential numbers).
 		if redact.Text("", string(body), redact.Mode{Force: true}) != string(body) {
 			if body, err = jsonx.Encode(redact.Structured("", masked)); err != nil {
 				continue
@@ -399,8 +393,7 @@ func maskText(text string, mask func(text string) string) string {
 	return b.String()
 }
 
-// Decoded JSON of a tool block masked: each key masked as any text a model wrote, and each text of an object masked knowing the name of
-// its field as masked, so a value under a key that is a token is judged under the key the block keeps
+// maskJSON recursively masks keys and values in a decoded tool block JSON value.
 func maskJSON(value any, mask func(text string) string) any {
 	field := func(key string, item any) any {
 		if s, ok := item.(string); ok {
@@ -436,8 +429,8 @@ func maskJSON(value any, mask func(text string) string) any {
 	return Mask(value, mask)
 }
 
-// One text of a field masked, tried again as a document of that field alone when masking it as text changed nothing, since the rules that
-// match a secret by the name it is given see the name only there; *** when that document no longer reads
+// maskField masks value as text, retrying as a single-key JSON object if unchanged so key-based
+// credential rules can match; returns "***" if the masked JSON fails to parse.
 func maskField(key, value string, mask func(text string) string) any {
 	if cleaned := maskText(value, mask); cleaned != value {
 		return cleaned

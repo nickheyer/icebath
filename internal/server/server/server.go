@@ -15,13 +15,12 @@ type service struct {
 	server *server.Server
 }
 
-// Registers whether icebath is well as a service, which the windows and other programs ask
+// Register mounts the Connect ServerService health endpoint on host.
 func Register(host *server.Server) {
 	host.Register(&service{server: host})
 }
 
-// Asks the server over the connection whether it is well, which a window hands its connections to ask after a stream gone quiet: nil, or
-// the refusal it answered with
+// Ping checks server readiness over an existing Connect client connection.
 func Ping(ctx context.Context, conn *connect.Client) error {
 	_, err := serverv1connect.NewServerServiceClient(conn).Health(ctx, &serverv1.HealthRequest{})
 	return err

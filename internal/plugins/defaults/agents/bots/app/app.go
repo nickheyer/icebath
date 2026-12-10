@@ -29,13 +29,13 @@ const Screen = "bots"
 // Keymap context for roster rows and bot pages
 const botsContext = "bots"
 
-// How often the roster is read again while it is the view on top, and how often a bot page is read again while it is on top
+// Polling intervals for the active roster and bot detail views.
 const (
 	listEvery = 2 * time.Second
 	pageEvery = time.Second
 )
 
-// Message status values the service sends
+// Message status values returned by the bots service.
 const (
 	queued    = "queued"
 	running   = "running"
@@ -82,23 +82,21 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Shared state for the bots screens: the service client, the kit given at the first open, and the session to open in a window once the
-// bots dialog closes, with its profile. The session fields stay empty while no session waits to open
+// desk stores shared client state and pending session navigation for the Bots UI.
 type desk struct {
 	kit     *tui.Kit
 	service botsv1connect.BotsServiceClient
 	opening struct{ profile, id string }
 }
 
-// Opens the waiting session in its own window after the bots dialog closes, so that window takes the keys. The hub calls this each time it
-// loses the focus, and the waiting session opens only once
+// opened switches to the queued session after the bots modal closes.
 func (d *desk) opened() tea.Cmd {
 	opening := d.opening
 	d.opening.profile, d.opening.id = "", ""
 	return d.kit.OpenSession(opening.profile, opening.id)
 }
 
-// Returns the desk, storing the kit on the first call
+// at initializes kit on first use and returns the desk.
 func (d *desk) at(kit *tui.Kit) *desk {
 	if d.kit == nil {
 		d.kit = kit
@@ -106,8 +104,7 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Returns the focused window's session when the screen opens. Words typed after /bots run against that session. Empty when no window is
-// open
+// front returns the active window's session ID, or an empty string if none is open.
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -115,8 +112,7 @@ func front(kit *tui.Kit) string {
 	return ""
 }
 
-// Calls the service off the UI loop and reports the outcome along the bottom of the hub. The follow-up step, such as reading the roster
-// again, runs after the call whether it succeeded or failed, so the screen always shows the current state
+// act executes an async service call, reports the result on the hub status bar, and runs then afterward.
 func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Context) (R, error), said func(got R) string,
 	then func() tea.Cmd) tea.Cmd {
 	hub.Busy(busy)
@@ -138,13 +134,12 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 	})
 }
 
-// Opens the bot's Bot Session in the window. The service creates the session first when needed, then the bots dialog closes and the
-// window switches to the session
+// chat opens or creates the bot's Bot Session and closes the Bots modal to switch to it.
 func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 	if bot.GetPeer() != "" {
 		return hub.Fail("This bot's session is on the remote icebath. Send it a message from here.")
 	}
-	hub.Busy("Opening the session for @" + plain(bot.GetHandle()) + "...")
+	hub.Busy("Opening session for @" + plain(bot.GetHandle()) + "...")
 	ctx := d.kit.Env.Ctx
 	return tui.AsyncTo(hub, func() func() tea.Cmd {
 		chat, err := d.service.Chat(ctx, &botsv1.ChatRequest{Bot: bot.GetHandle()})
@@ -159,7 +154,7 @@ func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 	})
 }
 
-// Asks for a message to the bot and sends it, then reports the message status
+// send prompts for a message and sends it to the selected bot.
 func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	return d.kit.Ask(hub, "Message to @"+plain(bot.GetHandle()), cards.Field{Label: "Message",
 		Help: "Sent as if typed in the bot's Bot Session."}, "Send",
@@ -167,12 +162,12 @@ func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cm
 			return act(d, hub, "Sending...", func(ctx context.Context) (*botsv1.SendResponse, error) {
 				return d.service.Send(ctx, &botsv1.SendRequest{Bot: bot.GetHandle(), Text: text})
 			}, func(got *botsv1.SendResponse) string {
-				return "Sent to @" + bot.GetHandle() + "; it " + standing(got.GetMessage()) + "."
+				return "Sent to @" + bot.GetHandle() + " (" + standing(got.GetMessage()) + ")."
 			}, then)
 		})
 }
 
-// Archives the bot's Bot Session once the user confirms
+// fresh confirms and archives the bot's current Bot Session.
 func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	if bot.GetPeer() != "" {
 		return hub.Fail("A peer bot's Bot Session can only be archived on that icebath.")
@@ -183,7 +178,7 @@ func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then fun
 			return d.service.Fresh(ctx, &botsv1.FreshRequest{Bot: bot.GetHandle()})
 		}, func(got *botsv1.FreshResponse) string {
 			if !got.GetExisted() {
-				return "@" + bot.GetHandle() + " has no Bot Session yet."
+				return "@" + bot.GetHandle() + " does not have a Bot Session yet."
 			}
 			return "Archived the Bot Session for @" + bot.GetHandle() + "."
 		}, then)
@@ -191,12 +186,12 @@ func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then fun
 	return nil
 }
 
-// Lifts the loop guard pause on the bot
+// unpause clears the loop guard cooldown on the bot.
 func (d *desk) unpause(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	if bot.GetPeer() != "" {
 		return hub.Fail("A peer bot's loop guard can only be changed on that icebath.")
 	}
-	return act(d, hub, "Lifting the pause...", func(ctx context.Context) (*botsv1.UnpauseResponse, error) {
+	return act(d, hub, "Lifting pause...", func(ctx context.Context) (*botsv1.UnpauseResponse, error) {
 		return d.service.Unpause(ctx, &botsv1.UnpauseRequest{Bot: bot.GetHandle()})
 	}, func(got *botsv1.UnpauseResponse) string {
 		if !got.GetPaused() {
@@ -206,20 +201,17 @@ func (d *desk) unpause(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea
 	}, then)
 }
 
-// drawable returns text from the bots service, a bot, a teammate or a peer that is safe to draw with its line breaks kept.
-// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
-// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
-// never shows.
+// drawable strips terminal escape sequences, control characters, bidi overrides, and tag characters while preserving line breaks.
 func drawable(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+// plain sanitizes text and collapses whitespace and line breaks into a single line.
 func plain(text string) string {
 	return strs.Line(drawable(text))
 }
 
-// Converts a stamp to a time, giving the zero time for a nil stamp
+// timeOf converts a protobuf timestamp to time.Time, returning the zero value if nil.
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -227,7 +219,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a stamp was, in short form: minutes, hours or days. Empty when the stamp is nil or zero
+// ago formats a timestamp as a compact elapsed duration (m, h, or d).
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -243,16 +235,16 @@ func ago(stamp *timestamppb.Timestamp) string {
 	}
 }
 
-// Describes a message status in a few words
+// standing returns a short label for a message status.
 func standing(message *botsv1.Message) string {
 	switch message.GetStatus() {
 	case queued:
-		return "waits"
+		return "queued"
 	case running:
-		return "is being answered"
+		return "answering"
 	case settled:
 		if message.GetSilent() {
-			return "read, nothing to add"
+			return "read, no reply needed"
 		}
 		return "answered"
 	case failed:
@@ -262,19 +254,18 @@ func standing(message *botsv1.Message) string {
 	case refused:
 		return "not delivered"
 	}
-	return "outcome not known"
+	return "unknown status"
 }
 
-// Whether the message is on its way
+// going reports whether a message is still queued or running.
 func going(message *botsv1.Message) bool {
 	return message.GetStatus() == queued || message.GetStatus() == running
 }
 
-// Describes the bot status in a few words: whether it is answering, how many messages wait, when its loop guard pause ends and its
-// current task. A peer bot gets its peer name instead
+// state formats a short summary of a bot's current activity, queue depth, cooldown, and working status.
 func state(bot *botsv1.Bot) string {
 	if bot.GetPeer() != "" {
-		return "on the peer " + plain(bot.GetPeer())
+		return "on peer " + plain(bot.GetPeer())
 	}
 	standing := bot.GetStanding()
 	var parts []string
@@ -287,7 +278,7 @@ func state(bot *botsv1.Bot) string {
 		parts = append(parts, strs.Count(int(n), "message")+" waiting")
 	}
 	if paused := timeOf(standing.GetPaused()); !paused.IsZero() {
-		parts = append(parts, "loop guard holds until "+paused.Local().Format("15:04"))
+		parts = append(parts, "loop guard paused until "+paused.Local().Format("15:04"))
 	}
 	if working := plain(standing.GetWorking()); working != "" {
 		parts = append(parts, "working on "+working)
@@ -295,8 +286,7 @@ func state(bot *botsv1.Bot) string {
 	return strings.Join(parts, ", ")
 }
 
-// Status mark for the bot: hollow and dim for a peer bot or an idle bot, the alarm color while its loop guard pauses it, cool while it
-// answers and warm while messages wait
+// mark renders the status glyph for a bot based on its current state.
 func mark(bot *botsv1.Bot, t theme.Theme) string {
 	g := t.Glyphs
 	standing := bot.GetStanding()
@@ -313,7 +303,7 @@ func mark(bot *botsv1.Bot, t theme.Theme) string {
 	return render.Dim(g.Hollow, t)
 }
 
-// Status mark for a message
+// messageMark renders the status glyph for a message.
 func messageMark(message *botsv1.Message, t theme.Theme) string {
 	g := t.Glyphs
 	switch message.GetStatus() {

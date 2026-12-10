@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of an OAuth endpoint's answer read. Real ones are a few hundred
+// maxReply caps OAuth endpoint response bodies at 1 MiB.
 const maxReply = 1 << 20
 
-// Reply is an OAuth endpoint's whole answer.
+// Reply holds the status, headers, and body of an OAuth endpoint response.
 type Reply struct {
 	Status int
 	Header http.Header
@@ -43,26 +43,22 @@ func (r *Reply) JSON() (map[string]any, error) {
 	return object, nil
 }
 
-// Text returns the whole body as text.
+// Text returns the response body as trimmed valid UTF-8.
 func (r *Reply) Text() string {
 	return strings.TrimSpace(strings.ToValidUTF8(string(r.Body), "�"))
 }
 
-// RetryAfter returns the wait the answer asks for before trying again. false means the answer did not ask to wait.
+// RetryAfter parses the Retry-After response header.
 func (r *Reply) RetryAfter() (time.Duration, bool) {
 	return httpx.RetryAfter(r.Header.Get("Retry-After"))
 }
 
-// Client returns a client for OAuth endpoints that goes through the proxy and authorities the profile's environment names, each call
-// ending within the timeout. It follows redirects with httpx.Redirect, so a token request never takes its body or its credential
-// headers to another origin.
+// Client returns an HTTP client for OAuth requests configured with env proxy/CA settings and redirect protection.
 func Client(env httpx.Env, timeout time.Duration) *http.Client {
 	return httpx.Client(env, timeout)
 }
 
-// Compact returns the client Client gives, except that its secure connections offer only the classic key exchanges. It leaves out the
-// post-quantum exchange, because some networks refuse its larger first message, and a sign-in such a network stopped then resumes
-// without a restart. It follows redirects with httpx.Redirect, like Client.
+// Compact returns an HTTP client using classical TLS key exchanges to avoid post-quantum ClientHello rejections.
 func Compact(env httpx.Env, timeout time.Duration) *http.Client {
 	transport := httpx.Transport(env).Clone()
 	settings := &tls.Config{}
@@ -74,9 +70,7 @@ func Compact(env httpx.Env, timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: httpx.Redirect}
 }
 
-// Do sends the request and reads its answer whole, refusing one larger than an OAuth endpoint sends. A client without its own redirect
-// check follows redirects with httpx.Redirect, so the body of a token request (a client secret, a refresh token, a code) and its
-// credential headers stay on the endpoint origin.
+// Do sends request with redirect origin checks and reads up to maxReply bytes.
 func Do(client *http.Client, request *http.Request) (*Reply, error) {
 	if request.Header.Get("Accept") == "" {
 		request.Header.Set("Accept", "application/json")
@@ -96,12 +90,12 @@ func Do(client *http.Client, request *http.Request) (*Reply, error) {
 		return nil, err
 	}
 	if len(body) > maxReply {
-		return nil, fmt.Errorf("The answer from %s was larger than %s, so it was not read.", request.URL.Host, strs.Size(float64(maxReply)))
+		return nil, fmt.Errorf("Response from %s exceeded %s limit and was rejected.", request.URL.Host, strs.Size(float64(maxReply)))
 	}
 	return &Reply{Status: response.StatusCode, Header: response.Header, Body: body}, nil
 }
 
-// Posts a form, with the headers given
+// PostForm sends a URL-encoded form POST request with optional headers.
 func PostForm(ctx context.Context, client *http.Client, endpoint string, form url.Values, header map[string]string) (*Reply, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -114,7 +108,7 @@ func PostForm(ctx context.Context, client *http.Client, endpoint string, form ur
 	return Do(client, request)
 }
 
-// Posts a JSON body, with the headers given
+// PostJSON sends a JSON POST request with optional headers.
 func PostJSON(ctx context.Context, client *http.Client, endpoint string, body any, header map[string]string) (*Reply, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -131,7 +125,7 @@ func PostJSON(ctx context.Context, client *http.Client, endpoint string, body an
 	return Do(client, request)
 }
 
-// Gets the address, with the headers given
+// Get sends a GET request with optional headers.
 func Get(ctx context.Context, client *http.Client, address string, header map[string]string) (*Reply, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -169,8 +163,7 @@ func JWTExpiry(token string) time.Time {
 	return time.Unix(int64(exp), int64((exp-float64(int64(exp)))*1e9))
 }
 
-// Identity returns who a token signs in as, from the standard claims: the email, otherwise the user name. A plugin reads its vendor's own
-// claims itself when the vendor puts the email elsewhere. Empty when the token gives neither
+// Identity extracts the account email or username from standard JWT claims.
 func Identity(token string) string {
 	claims := Claims(token)
 	for _, key := range []string{"email", "preferred_username", "upn"} {
@@ -181,8 +174,7 @@ func Identity(token string) string {
 	return ""
 }
 
-// Fingerprint returns a short mark that tells two secrets apart without showing either: the last six hex characters of the secret's
-// SHA-256.
+// Fingerprint returns the last 6 hex digits of secret's SHA-256 hash.
 func Fingerprint(secret string) string {
 	if strings.TrimSpace(secret) == "" {
 		return ""
@@ -209,7 +201,7 @@ func Text(value any) string {
 	return strings.TrimSpace(text)
 }
 
-// Sleeps for d unless ctx ends first, ErrCancelled when it does
+// Sleep waits for duration d or returns ErrCancelled joined with ctx.Err() if canceled.
 func Sleep(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(max(d, 0))
 	defer timer.Stop()

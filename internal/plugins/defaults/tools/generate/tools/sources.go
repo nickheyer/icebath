@@ -16,22 +16,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of a source image read
+// Maximum byte size for source images read from host or sandbox.
 const maxSource = 50 << 20
 
-// scheme matches the scheme at the start of a URL. A drive letter path has no scheme, so it does not match
+// Matches URL schemes (e.g. https://, file://) while ignoring Windows drive paths.
 var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
 
-// Refusal of a source image, with the class of failure the model reads as its type
+// refusal represents a source image validation error with a structured error type.
 type refusal struct {
 	kind, text string
 }
 
 func (e *refusal) Error() string { return e.text }
 
-// Sources as the service is to read them: where the commands run on this machine, a path of the session's folder made absolute. Where they
-// run in a sandbox, a path is one the agent saw there, so it is read where it is, the profile's caches here and anything else inside the
-// sandbox, and handed over as a data URL. URLs pass as they are
+// confine resolves source paths and URLs into service-readable inputs, converting sandbox paths into data URLs.
 func (r *registrant) confine(ctx context.Context, call *tools.Call, sources []string) ([]string, error) {
 	cfg := call.Env.Config
 	local := !r.terminal.Sandboxed(cfg)
@@ -70,7 +68,7 @@ func (r *registrant) confine(ctx context.Context, call *tools.Call, sources []st
 	return out, nil
 }
 
-// Bytes of a path the agent saw in the sandbox: a file of the profile's caches read here, anything else fetched from the sandbox
+// read loads bytes for a sandbox path from host cache mounts or via FetchFile.
 func (r *registrant) read(ctx context.Context, call *tools.Call, p string) ([]byte, error) {
 	cfg := call.Env.Config
 	if host := r.terminal.Hosted(cfg, p); host != "" {

@@ -301,64 +301,63 @@ var (
 
 // SkillsServiceClient is a client for the icebath.plugins.skills.v1.SkillsService service.
 type SkillsServiceClient interface {
-	// Skills of a profile: where each comes from, whether it is on, and how it is used
+	// Lists profile skills with provenance, enabled status, and usage metrics.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One skill as the agent loads it, with its files, what it needs, its usage and how it is written
+	// Returns a single skill as loaded by the agent, including files, dependencies, usage metrics, and advisory findings.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Turns skills on or off for the agent, in every app or in one alone: the one way a skill is turned on or off, which the page, the commands
-	// and the settings service all end in, a skill that is always on refused
+	// Enables or disables skills globally or on a single surface. Rejects essential skills that are always enabled.
 	Toggle(context.Context, *v1.ToggleRequest) (*v1.ToggleResponse, error)
-	// Lets a built in skill follow its source again, or puts the shipped copy back
+	// Resets a built-in skill to track its shipped source or restores the shipped copy.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
-	// Built in skills the user changed
+	// Lists built-in skills modified by the user.
 	Modified(context.Context, *v1.ModifiedRequest) (*v1.ModifiedResponse, error)
-	// How the profile's copy of a built in skill differs from the shipped one
+	// Returns per-file diffs between the profile's copy of a built-in skill and the shipped version.
 	Diff(context.Context, *v1.DiffRequest) (*v1.DiffResponse, error)
-	// Stops the built in skills from being seeded into the profile, or seeds them again
+	// Opts a profile in or out of automatic built-in skill seeding.
 	OptOut(context.Context, *v1.OptOutRequest) (*v1.OptOutResponse, error)
-	// Records official optional skills found in the profile as installed from the hub, or puts their official copies back
+	// Records official optional skills present in the profile as hub-installed, or restores their official copies.
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Scans the skills again and says which slash commands came and went
+	// Rescans skills and reports added or removed slash commands.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Bundles of a profile: several skills loaded under one slash command
+	// Lists, saves, and deletes skill bundles that group multiple skills under a single slash command.
 	Bundles(context.Context, *v1.BundlesRequest) (*v1.BundlesResponse, error)
 	SaveBundle(context.Context, *v1.SaveBundleRequest) (*v1.SaveBundleResponse, error)
 	DeleteBundle(context.Context, *v1.DeleteBundleRequest) (*v1.DeleteBundleResponse, error)
-	// Skills the hub's registries offer for a query, the most trusted first
+	// Searches hub registries for skills matching a query, ordered by trust level.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// One page of every skill the registries offer, official ones first: each registry as it answers, then the page
+	// Streams a paginated listing of registry skills (official first), emitting per-registry counts before the final page.
 	Browse(context.Context, *v1.BrowseRequest) (SkillsServiceBrowseClientStream, error)
-	// A skill of the hub read without installing it: what it says of itself and the start of its SKILL.md, after what was said finding it
+	// Streams discovery logs and returns metadata plus a SKILL.md preview without installing the skill.
 	Inspect(context.Context, *v1.InspectRequest) (SkillsServiceInspectClientStream, error)
-	// Fetches a skill into quarantine and scans it. Installs it at once when asked to go ahead, otherwise leaves it for the user's yes
+	// Downloads and scans a skill in quarantine, installing immediately if auto-approved or staging for user confirmation.
 	Stage(context.Context, *v1.StageRequest) (SkillsServiceStageClientStream, error)
-	// Installs a skill Stage left for the user's yes
+	// Installs a previously staged skill awaiting confirmation.
 	Commit(context.Context, *v1.CommitRequest) (SkillsServiceCommitClientStream, error)
-	// Drops a skill Stage left for the user's yes
+	// Discards a previously staged skill awaiting confirmation.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// How each installed hub skill stands against the source it came from
+	// Checks installed hub skills for updates against their upstream sources.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Updates the installed hub skills that have a newer version
+	// Updates installed hub skills that have newer versions available.
 	Update(context.Context, *v1.UpdateRequest) (SkillsServiceUpdateClientStream, error)
-	// Scans the installed hub skills again
+	// Re-scans installed hub skills for security and policy issues.
 	Audit(context.Context, *v1.AuditRequest) (SkillsServiceAuditClientStream, error)
-	// Removes a skill the hub installed
+	// Uninstalls a hub-installed skill.
 	Uninstall(context.Context, *v1.UninstallRequest) (*v1.UninstallResponse, error)
-	// Shares a skill on a registry, as a pull request to a GitHub repository of skills
+	// Publishes a local skill to ClawHub or as a GitHub pull request.
 	Publish(context.Context, *v1.PublishRequest) (SkillsServicePublishClientStream, error)
-	// The hub's skills and sources of a profile, to install elsewhere
+	// Exports installed hub skills and taps for portable reinstallation.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
-	// GitHub repositories the user added to those the hub searches
+	// Lists custom GitHub skill tap repositories configured for the profile.
 	Taps(context.Context, *v1.TapsRequest) (*v1.TapsResponse, error)
-	// Adds a GitHub repository to those the hub searches, or removes it
+	// Adds or removes a GitHub skill tap repository.
 	Tap(context.Context, *v1.TapRequest) (*v1.TapResponse, error)
-	// Trusts a project with its own skills, or stops trusting it
+	// Marks or unmarks a project directory as trusted for loading project-local skills.
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
-	// Writes of skills held for approval because nobody could give it where they were made
+	// Lists queued skill write operations awaiting user approval.
 	Waiting(context.Context, *v1.WaitingRequest) (*v1.WaitingResponse, error)
-	// Approves a held write, which applies it and those to the same skills held before it, or refuses it
+	// Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Puts what a user changed in place of a held write before they approve it
+	// Replaces the operations JSON of a queued skill write before approval.
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
 }
 
@@ -510,64 +509,63 @@ func (s SkillsServicePublishClientStream) Close() error {
 
 // SkillsServiceHandler is an implementation of the icebath.plugins.skills.v1.SkillsService service.
 type SkillsServiceHandler interface {
-	// Skills of a profile: where each comes from, whether it is on, and how it is used
+	// Lists profile skills with provenance, enabled status, and usage metrics.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One skill as the agent loads it, with its files, what it needs, its usage and how it is written
+	// Returns a single skill as loaded by the agent, including files, dependencies, usage metrics, and advisory findings.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Turns skills on or off for the agent, in every app or in one alone: the one way a skill is turned on or off, which the page, the commands
-	// and the settings service all end in, a skill that is always on refused
+	// Enables or disables skills globally or on a single surface. Rejects essential skills that are always enabled.
 	Toggle(context.Context, *v1.ToggleRequest) (*v1.ToggleResponse, error)
-	// Lets a built in skill follow its source again, or puts the shipped copy back
+	// Resets a built-in skill to track its shipped source or restores the shipped copy.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
-	// Built in skills the user changed
+	// Lists built-in skills modified by the user.
 	Modified(context.Context, *v1.ModifiedRequest) (*v1.ModifiedResponse, error)
-	// How the profile's copy of a built in skill differs from the shipped one
+	// Returns per-file diffs between the profile's copy of a built-in skill and the shipped version.
 	Diff(context.Context, *v1.DiffRequest) (*v1.DiffResponse, error)
-	// Stops the built in skills from being seeded into the profile, or seeds them again
+	// Opts a profile in or out of automatic built-in skill seeding.
 	OptOut(context.Context, *v1.OptOutRequest) (*v1.OptOutResponse, error)
-	// Records official optional skills found in the profile as installed from the hub, or puts their official copies back
+	// Records official optional skills present in the profile as hub-installed, or restores their official copies.
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Scans the skills again and says which slash commands came and went
+	// Rescans skills and reports added or removed slash commands.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Bundles of a profile: several skills loaded under one slash command
+	// Lists, saves, and deletes skill bundles that group multiple skills under a single slash command.
 	Bundles(context.Context, *v1.BundlesRequest) (*v1.BundlesResponse, error)
 	SaveBundle(context.Context, *v1.SaveBundleRequest) (*v1.SaveBundleResponse, error)
 	DeleteBundle(context.Context, *v1.DeleteBundleRequest) (*v1.DeleteBundleResponse, error)
-	// Skills the hub's registries offer for a query, the most trusted first
+	// Searches hub registries for skills matching a query, ordered by trust level.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// One page of every skill the registries offer, official ones first: each registry as it answers, then the page
+	// Streams a paginated listing of registry skills (official first), emitting per-registry counts before the final page.
 	Browse(context.Context, *v1.BrowseRequest, SkillsServiceBrowseServerStream) error
-	// A skill of the hub read without installing it: what it says of itself and the start of its SKILL.md, after what was said finding it
+	// Streams discovery logs and returns metadata plus a SKILL.md preview without installing the skill.
 	Inspect(context.Context, *v1.InspectRequest, SkillsServiceInspectServerStream) error
-	// Fetches a skill into quarantine and scans it. Installs it at once when asked to go ahead, otherwise leaves it for the user's yes
+	// Downloads and scans a skill in quarantine, installing immediately if auto-approved or staging for user confirmation.
 	Stage(context.Context, *v1.StageRequest, SkillsServiceStageServerStream) error
-	// Installs a skill Stage left for the user's yes
+	// Installs a previously staged skill awaiting confirmation.
 	Commit(context.Context, *v1.CommitRequest, SkillsServiceCommitServerStream) error
-	// Drops a skill Stage left for the user's yes
+	// Discards a previously staged skill awaiting confirmation.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// How each installed hub skill stands against the source it came from
+	// Checks installed hub skills for updates against their upstream sources.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Updates the installed hub skills that have a newer version
+	// Updates installed hub skills that have newer versions available.
 	Update(context.Context, *v1.UpdateRequest, SkillsServiceUpdateServerStream) error
-	// Scans the installed hub skills again
+	// Re-scans installed hub skills for security and policy issues.
 	Audit(context.Context, *v1.AuditRequest, SkillsServiceAuditServerStream) error
-	// Removes a skill the hub installed
+	// Uninstalls a hub-installed skill.
 	Uninstall(context.Context, *v1.UninstallRequest) (*v1.UninstallResponse, error)
-	// Shares a skill on a registry, as a pull request to a GitHub repository of skills
+	// Publishes a local skill to ClawHub or as a GitHub pull request.
 	Publish(context.Context, *v1.PublishRequest, SkillsServicePublishServerStream) error
-	// The hub's skills and sources of a profile, to install elsewhere
+	// Exports installed hub skills and taps for portable reinstallation.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
-	// GitHub repositories the user added to those the hub searches
+	// Lists custom GitHub skill tap repositories configured for the profile.
 	Taps(context.Context, *v1.TapsRequest) (*v1.TapsResponse, error)
-	// Adds a GitHub repository to those the hub searches, or removes it
+	// Adds or removes a GitHub skill tap repository.
 	Tap(context.Context, *v1.TapRequest) (*v1.TapResponse, error)
-	// Trusts a project with its own skills, or stops trusting it
+	// Marks or unmarks a project directory as trusted for loading project-local skills.
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
-	// Writes of skills held for approval because nobody could give it where they were made
+	// Lists queued skill write operations awaiting user approval.
 	Waiting(context.Context, *v1.WaitingRequest) (*v1.WaitingResponse, error)
-	// Approves a held write, which applies it and those to the same skills held before it, or refuses it
+	// Approves (applying the write and any preceding writes to the same skills) or rejects a queued skill write.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Puts what a user changed in place of a held write before they approve it
+	// Replaces the operations JSON of a queued skill write before approval.
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
 }
 

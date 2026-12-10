@@ -4,22 +4,21 @@ package icebath.memory.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// What the agent keeps between sessions: its notes, the outside memory services, the writes waiting for approval and the journey of what
-// the agent learned
+// Persistent agent memory service managing note files, external memory backends, pending write approvals, and the learning journey.
 service MemoryService {
-  // The notes of each file, the writes waiting and the outside services
+  // Returns note file contents, pending writes, and external memory service status.
   rpc State(StateRequest) returns (StateResponse);
-  // Adds an entry to a file of the notes
+  // Appends an entry to a note file.
   rpc Add(AddRequest) returns (ChangeResponse);
-  // Puts new text in place of an entry, an empty text removing it
+  // Replaces an existing note entry with new text, or deletes it if empty.
   rpc Edit(EditRequest) returns (ChangeResponse);
   rpc Remove(RemoveRequest) returns (ChangeResponse);
-  // Applies or drops a write waiting for approval
+  // Approves or rejects a pending memory write.
   rpc Approve(PendingRequest) returns (ChangeResponse);
   rpc Reject(PendingRequest) returns (ChangeResponse);
-  // What the agent learned, newest first: the skills it wrote or uses and the entries of its notes, with how they tie together
+  // Returns learned skills and note entries with their relationships, ordered newest first.
   rpc Journey(JourneyRequest) returns (JourneyResponse);
-  // The whole text of one thing of the journey, puts new text in its place, or removes it: an entry of the notes, or a skill archived
+  // Retrieves, updates, or deletes the full text of a note entry or archived skill in the learning journey.
   rpc Node(NodeRequest) returns (NodeResponse);
   rpc EditNode(EditNodeRequest) returns (ChangeResponse);
   rpc DeleteNode(NodeRequest) returns (ChangeResponse);
@@ -27,53 +26,54 @@ service MemoryService {
 
 message StateRequest {
   string profile = 1;
-  // Whether a user reads the writes waiting now, which Doctor counts as the queue looked at
+  // Marks the pending write queue as inspected for diagnostics.
   bool looked = 2;
 }
 
-// One file of the notes
+// Memory note file target.
 message Target {
-  // memory or user
+  // Target name: "memory" or "user".
   string name = 1;
   string path = 2;
   repeated string entries = 3;
   int64 used = 4;
   int64 limit = 5;
   bool enabled = 6;
-  // Name of the file as a user reads it, and what it holds
+  // Display title and description of the note file.
   string title = 7;
   string about = 8;
-  // When each entry was written, by its place in entries. The Unix epoch for one whose writing no record holds
+  // Creation timestamps matching the entries array by index, or Unix epoch if unrecorded.
   repeated google.protobuf.Timestamp written = 9;
 }
 
-// One change a write waiting makes to an entry: the entry before, empty for one it adds, and after, empty for one it removes
+// Single entry modification within a pending write.
 message Change {
+  // Original entry text (empty for additions) and updated text (empty for deletions).
   string before = 1;
   string after = 2;
 }
 
-// A write waiting for approval
+// Pending memory write awaiting approval.
 message Staged {
   string id = 1;
   string target = 2;
   repeated Change changes = 3;
-  // agent, or review for one the user did not ask for
+  // Change source: "agent", or "review" for unsolicited background updates.
   string origin = 4;
   google.protobuf.Timestamp created = 5;
 }
 
-// An outside memory service
+// External memory backend service.
 message Service {
   string name = 1;
   string title = 2;
   string about = 3;
   string site = 4;
-  // What it lacks to run, empty when it can
+  // Missing prerequisites preventing execution, or empty if ready.
   string lacks = 5;
   repeated string settings = 6;
   repeated string tools = 7;
-  // Package of the program it runs, which installs from Programs. Empty for none
+  // Installable package name, or empty if none.
   string program = 8;
 }
 
@@ -81,7 +81,7 @@ message StateResponse {
   repeated Target targets = 1;
   repeated Staged pending = 2;
   repeated Service services = 3;
-  // Service the profile uses, empty for none
+  // Active external memory service name, or empty if disabled.
   string service = 4;
   bool approval = 5;
 }
@@ -111,7 +111,7 @@ message PendingRequest {
 }
 
 message ChangeResponse {
-  // What became of it, as a user reads it
+  // Human-readable result summary.
   string message = 1;
 }
 
@@ -119,42 +119,41 @@ message JourneyRequest {
   string profile = 1;
 }
 
-// One thing the agent learned
+// Single learned skill or note entry in the learning journey graph.
 message Node {
   string id = 1;
-  // skill or memory
+  // Node type: "skill" or "memory".
   string kind = 2;
   string name = 3;
   string detail = 4;
-  // Category of a skill, the file of an entry
+  // Skill category or note target file name.
   string category = 5;
-  // active, stale or archived for a skill
+  // Skill status: "active", "stale", or "archived".
   string state = 6;
   google.protobuf.Timestamp when = 7;
   int64 uses = 8;
   bool pinned = 9;
-  // Names of the skills it is tied to
+  // Names of linked skills.
   repeated string related = 10;
   string path = 11;
 }
 
-// How many skills of a category the journey has
+// Skill count per category in the learning journey.
 message Category {
   string name = 1;
   int64 count = 2;
 }
 
-// One thing that happened on the journey, a mark on its timeline
+// Timeline event in the learning journey.
 message JourneyEvent {
   google.protobuf.Timestamp at = 1;
-  // remembered, learned, changed or curated: an entry of the notes written, a skill made, a skill changed by the agent or the user, or
-  // the curator's work on a skill
+  // Event type: "remembered" (note written), "learned" (skill created), "changed" (skill modified), or "curated" (curator update).
   string kind = 2;
-  // Node it is of, empty for a skill the journey no longer holds
+  // Associated node ID, or empty if the skill was removed.
   string node = 3;
-  // Name of the skill, or the first line of the entry
+  // Skill name or first line of the note entry.
   string name = 4;
-  // What happened, a sentence a user reads
+  // Human-readable event description.
   string what = 5;
 }
 
@@ -162,7 +161,7 @@ message JourneyResponse {
   repeated Node nodes = 1;
   int64 edges = 2;
   repeated Category categories = 3;
-  // What happened along the way, oldest first
+  // Journey timeline events, ordered oldest first.
   repeated JourneyEvent events = 4;
 }
 
@@ -173,7 +172,7 @@ message NodeRequest {
 
 message NodeResponse {
   string text = 1;
-  // A skill, whose whole SKILL.md the text is, otherwise an entry of the notes
+  // True if text is a full SKILL.md document; false for a note entry.
   bool skill = 2;
 }
 

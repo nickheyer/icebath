@@ -7,62 +7,60 @@ service ProfileService {
   rpc Show(ShowRequest) returns (ShowResponse);
   rpc Create(CreateRequest) returns (CreateResponse);
   rpc Delete(DeleteRequest) returns (DeleteResponse);
-  // Renames a profile, or sets the name the default profile shows
+  // Renames a profile or sets the display name for the default profile.
   rpc Rename(RenameRequest) returns (RenameResponse);
-  // Archive of a profile without its credentials
+  // Exports a profile archive excluding credentials.
   rpc Export(ExportRequest) returns (ExportResponse);
   rpc Import(ImportRequest) returns (ImportResponse);
-  // What installing a distribution would do, staged and thrown away
+  // Simulates installing a distribution in staging without modifying active profiles.
   rpc Plan(PlanRequest) returns (PlanResponse);
   rpc Install(InstallRequest) returns (InstallResponse);
-  // Pulls an installed distribution again from where it came from
+  // Re-fetches and updates an installed distribution from its original source.
   rpc Update(UpdateRequest) returns (UpdateResponse);
-  // Manifest of a profile's distribution
+  // Returns the manifest of a distribution-installed profile.
   rpc Info(InfoRequest) returns (InfoResponse);
-  // Gives a profile every skill that comes with icebath, or only the essential ones
+  // Toggles between installing all bundled skills or only essential skills for a profile.
   rpc Bundled(BundledRequest) returns (BundledResponse);
-  // Has a profile keep pulling what the terminal's profile imports from other agents, or stop
+  // Enables or disables syncing imported agent configurations from the active terminal profile.
   rpc SyncImports(SyncImportsRequest) returns (SyncImportsResponse);
-  // Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
-  // saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
+  // Tracks an active terminal attachment on a profile for the stream lifetime, preventing silent deletion and streaming rename or deletion events.
   rpc Attend(AttendRequest) returns (stream AttendResponse);
-  // Checks that the terminal that asks can be on the profile and says how it stands. The terminal names it from its next request on.
-  // Nothing else of the server changes
+  // Validates that a terminal can attach to the target profile and updates its active profile for subsequent requests without modifying server state.
   rpc Switch(SwitchRequest) returns (SwitchResponse);
-  // Makes a profile the one a new terminal opens with
+  // Sets the default profile opened by new terminals.
   rpc SetOpening(SetOpeningRequest) returns (SetOpeningResponse);
 }
 
 message AttendRequest {
-  // Profile the terminal is on, the one its requests name when empty
+  // Target profile name; defaults to the terminal's current profile if empty.
   string profile = 1;
 }
 
-// What became of the profile a terminal is on
+// Profile lifecycle change event affecting the attached terminal.
 message AttendResponse {
   oneof change {
-    // It was renamed to this name, which the terminal is on from now on
+    // New profile name after a rename; the terminal switches to this name.
     string renamed = 1;
-    // It was deleted, and the terminal is on the default profile from now on
+    // True if the profile was deleted; the terminal falls back to the default profile.
     bool deleted = 2;
   }
 }
 
 message Profile {
   string name = 1;
-  // The profile the terminal that asks is on, the one the server started on for a caller that names no terminal
+  // True if this is the active profile for the requesting terminal (or server startup profile if no terminal is specified).
   bool active = 2;
-  // The profile that is always there and can't be deleted
+  // True for the permanent default profile.
   bool default = 3;
   string path = 4;
-  // The profile a new terminal opens with when nothing picks one
+  // True if new terminals open this profile by default.
   bool sticky = 5;
   string model = 6;
   string provider = 7;
   int32 skills = 8;
   bool has_env = 9;
   bool has_soul = 10;
-  // Distribution it was installed from, empty for one made here
+  // Source distribution name; empty for locally created profiles.
   string distribution = 11;
   string distribution_version = 12;
   string distribution_source = 13;
@@ -70,14 +68,13 @@ message Profile {
   string display_name = 16;
   string bot_title = 17;
   repeated string previous_names = 18;
-  // It gets every skill that comes with icebath, not only the essential ones
+  // True if all bundled icebath skills are installed rather than only essential skills.
   bool bundled = 19;
-  // It keeps pulling what another profile imports from other agents
+  // True if imported external agent configs are continuously synced.
   bool sync_imports = 20;
-  // Terminals on it now, counted across every process of the settings folder, besides the one that asks
+  // Count of other active terminals attached to this profile across processes.
   int32 windows = 21;
-  // Why no terminal can be on it, such as a folder made by hand under a name no profile can have. Empty when one can. It can still be
-  // renamed and deleted
+  // Reason terminals cannot attach (for example, an invalid directory name), if any; the profile can still be renamed or deleted.
   string unusable = 22;
 }
 
@@ -85,7 +82,7 @@ message ListRequest {}
 
 message ListResponse {
   repeated Profile profiles = 1;
-  // Profile the terminal that asks is on, the one the server started on for a caller that names no terminal
+  // Active profile name for the requesting terminal (or server startup profile if no terminal is specified).
   string active = 2;
 }
 
@@ -99,19 +96,18 @@ message ShowResponse {
 
 message CreateRequest {
   string name = 1;
-  // Profile whose settings the new one starts with, the terminal's when clone is set and this is empty
+  // Source profile to clone settings from; defaults to the terminal's profile when clone is true and empty.
   string from = 2;
   bool clone = 3;
-  // Copies every file of the source but its history
+  // Copy all files from the source profile except session history.
   bool all = 4;
-  // Copies the messaging channels of the source too
+  // Copy messaging channel configurations from the source profile.
   bool channels = 5;
   bool sync_imports = 6;
   bool no_skills = 7;
   reserved 8;
   string soul = 9;
-  // no_credentials skips copying keys, sign-ins and the model: from the terminal's profile for a new profile, or from the source for a
-  // copy.
+  // Skip copying API keys, sign-ins, and model settings from the source or terminal profile.
   bool no_credentials = 10;
   string model = 11;
   string provider = 12;
@@ -120,72 +116,72 @@ message CreateRequest {
 message CreateResponse {
   Profile profile = 1;
   string path = 2;
-  // Profile it was cloned from, or took keys from
+  // Source profile used for cloning or credential seeding.
   string source = 3;
-  // What each feature did for it
+  // Per-feature setup notes.
   repeated string notes = 4;
-  // Steps that failed, the profile made all the same
+  // Non-fatal warnings from steps that failed during creation.
   repeated string warnings = 5;
-  // Keys of the terminal's profile were copied into its .env
+  // True if API keys were copied from the terminal's profile into .env.
   bool keys = 6;
-  // What features put into it, said before its alias
+  // Feature data seeded into the profile.
   repeated string seeded = 7;
-  // Profile the request came from, whose keys, accounts and model a fresh profile takes
+  // Originating profile that supplied keys, accounts, and model settings for a fresh profile.
   string launch = 8;
 }
 
 message DeleteRequest {
   string name = 1;
-  // Deletes it while other terminals work on it, which move to the default profile. Refused without it while any does
+  // Force deletion while other terminals are attached, moving them to the default profile.
   bool others = 2;
 }
 
 message DeleteResponse {
   string path = 1;
-  // What the delete did besides deleting, each a sentence
+  // Cleanup actions performed alongside deletion.
   repeated string done = 2;
-  // What failed, each a sentence, the profile deleted all the same. Every terminal tries it again
+  // Cleanup steps that failed after deletion; remaining terminals will retry.
   repeated string failed = 3;
-  // Why the folder would not go, the rest done all the same
+  // Error preventing directory removal after other cleanup succeeded.
   string failure = 5;
-  // Other terminals are on it, so nothing changed: asked again with others, the delete goes ahead
+  // Number of other attached terminals blocking deletion unless others is true.
   int32 windows = 6;
 }
 
 message RenameRequest {
   string old = 1;
   string new = 2;
-  // Renames it while other terminals work on it, which follow it to the new name. Refused without it while any does
+  // Force rename while other terminals are attached, migrating them to the new name.
   bool others = 3;
 }
 
 message RenameResponse {
   string path = 1;
-  // Name the profile has now, or the name the default profile shows
+  // Effective profile name, or display name for the default profile.
   string name = 2;
-  // What the rename did besides renaming, each a sentence
+  // Side-effect actions performed alongside the rename.
   repeated string done = 3;
-  // What failed, each a sentence, the profile renamed all the same. Every terminal tries it again
+  // Side-effect steps that failed after renaming; remaining terminals will retry.
   repeated string failed = 4;
-  // Other terminals are on it, so nothing changed: asked again with others, the rename goes ahead
+  // Number of other attached terminals blocking the rename unless others is true.
   int32 windows = 6;
 }
 
 message ExportRequest {
-  // Profile to export, the terminal's when empty
+  // Profile to export; defaults to the terminal's profile if empty.
   string name = 1;
 }
 
 message ExportResponse {
   bytes archive = 1;
-  // Name the archive takes when no output is given
+  // Default filename for the archive.
   string file_name = 2;
   string name = 3;
 }
 
 message ImportRequest {
   bytes archive = 1;
-  // Name of the new profile, the archive's top folder when empty
+  // Target profile name; defaults to the archive root directory name if empty.
   string name = 2;
 }
 
@@ -198,9 +194,9 @@ message Requirement {
   string name = 1;
   string description = 2;
   bool required = 3;
-  // Default the manifest gives, as YAML
+  // Default value as YAML.
   string default = 4;
-  // The environment or the profile's .env sets it
+  // True if satisfied by the process environment or profile .env.
   bool set = 5;
 }
 
@@ -221,9 +217,9 @@ message Plan {
   Manifest manifest = 1;
   string provenance = 2;
   string target = 3;
-  // The profile is there already
+  // True if the target profile already exists.
   bool existing = 4;
-  // The profile there is a distribution itself
+  // True if the existing profile was installed from a distribution.
   bool distribution = 5;
   bool preserves_config = 6;
   bool has_cron = 7;
@@ -262,7 +258,7 @@ message InfoRequest {
 }
 
 message InfoResponse {
-  // Whether the profile is a distribution
+  // True if the profile has an installed distribution manifest.
   bool found = 1;
   Manifest manifest = 2;
 }
@@ -273,7 +269,7 @@ message BundledRequest {
 }
 
 message BundledResponse {
-  // What changed, as a sentence
+  // Summary of the configuration change.
   string note = 1;
 }
 
@@ -295,7 +291,7 @@ message SwitchResponse {
 }
 
 message SetOpeningRequest {
-  // Profile a new terminal opens with, the default one for empty
+  // Profile name for new terminals; empty resets to the default profile.
   string name = 1;
 }
 

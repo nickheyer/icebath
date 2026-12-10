@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Frontmatter of a SKILL.md: YAML read with YAML 1.1 scalars, mappings as map[string]any, lists as []any
+// Frontmatter holds parsed SKILL.md YAML frontmatter using YAML 1.1 scalar rules.
 type Frontmatter map[string]any
 
-// Keys the icebath metadata of a frontmatter is read from, in order, the second the spelling skills written before the rename carry
+// metadataKeys lists metadata keys checked in order, supporting the pre-rename hermes key.
 var metadataKeys = []string{"icebath", "hermes"}
 
 var (
@@ -30,7 +30,7 @@ var (
 	yamlFloat      = regexp.MustCompile(`^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*(?:[eE][-+]?[0-9]+)?$`)
 )
 
-// Decodes YAML into plain maps, lists and scalars, plain scalars typed by YAML 1.1 rules so yes and on are true as skills expect
+// decodeYAML parses YAML using YAML 1.1 scalar rules so unquoted yes/on values decode as booleans.
 func decodeYAML(text string) (any, error) {
 	var node yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &node); err != nil {
@@ -72,7 +72,7 @@ func yamlValue(n *yaml.Node) any {
 	return nil
 }
 
-// One scalar: quoted ones stay text, plain ones follow YAML 1.1 types
+// yamlScalar converts a YAML scalar node, keeping quoted values as strings and parsing plain scalars as YAML 1.1.
 func yamlScalar(n *yaml.Node) any {
 	if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 		return n.Value
@@ -111,7 +111,7 @@ func yamlScalar(n *yaml.Node) any {
 	return v
 }
 
-// Splits YAML frontmatter from a markdown body. YAML that does not parse falls back to key: value lines
+// Parse splits YAML frontmatter from a markdown body, falling back to key: value lines on invalid YAML.
 func Parse(content string) (Frontmatter, string) {
 	content = strings.TrimPrefix(content, "\uFEFF")
 	if !strings.HasPrefix(content, "---") {
@@ -139,7 +139,7 @@ func Parse(content string) (Frontmatter, string) {
 	return fm, body
 }
 
-// Text of a scalar: a string, a number or a bool as YAML prints it. Nothing for null, a list or a mapping
+// text converts a scalar value to a string, returning empty for nil, lists, or maps.
 func text(v any) string {
 	switch t := v.(type) {
 	case string:
@@ -156,13 +156,13 @@ func text(v any) string {
 	return ""
 }
 
-// Text of a string value, empty for anything else
+// str returns v as a string, or empty if v is not a string.
 func str(v any) string {
 	s, _ := v.(string)
 	return s
 }
 
-// Mapping of a value, nil when it is not one
+// mapping returns v as a string-keyed map, or nil.
 func mapping(v any) map[string]any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -173,7 +173,7 @@ func mapping(v any) map[string]any {
 	return nil
 }
 
-// Stripped non empty items of a scalar or list value
+// list returns trimmed non-empty strings from a string or slice value.
 func list(v any) []string {
 	switch t := v.(type) {
 	case string:
@@ -200,7 +200,7 @@ func list(v any) []string {
 	return nil
 }
 
-// The icebath metadata mapping, the older spelling accepted
+// Meta returns the icebath metadata mapping, falling back to the legacy hermes key.
 func (fm Frontmatter) Meta() map[string]any {
 	meta := mapping(fm["metadata"])
 	for _, key := range metadataKeys {
@@ -211,7 +211,7 @@ func (fm Frontmatter) Meta() map[string]any {
 	return map[string]any{}
 }
 
-// Declared name, the fallback when there is none
+// Name returns the declared skill name, or fallback if unset.
 func (fm Frontmatter) Name(fallback string) string {
 	if v, ok := fm["name"]; ok {
 		return text(v)
@@ -219,7 +219,7 @@ func (fm Frontmatter) Name(fallback string) string {
 	return fallback
 }
 
-// Description stripped of quotes, empty when unset
+// Description returns the trimmed, unquoted description, or empty if unset.
 func (fm Frontmatter) Description() string {
 	if !config.Truthy(fm["description"]) {
 		return ""
@@ -227,8 +227,7 @@ func (fm Frontmatter) Description() string {
 	return strings.Trim(strings.TrimSpace(text(fm["description"])), `'"`)
 }
 
-// Whether the skill is loaded only by a user's slash command and never offered to the model in the index, as disable-model-invocation
-// says in the skills Claude Code reads
+// Manual reports whether disable-model-invocation restricts this skill to explicit slash invocations.
 func (fm Frontmatter) Manual() bool {
 	switch v := fm["disable-model-invocation"].(type) {
 	case bool:
@@ -239,11 +238,10 @@ func (fm Frontmatter) Manual() bool {
 	return false
 }
 
-// Keys of the icebath metadata that make a skill show only when tools are or aren't there, or on some surfaces
+// conditionKeys lists metadata keys that gate skill visibility on tools or platforms.
 var conditionKeys = []string{"fallback_for_toolsets", "requires_toolsets", "fallback_for_tools", "requires_tools", "session_platforms"}
 
-// A list field of the skill: from its icebath metadata when that names it, otherwise from the top of the frontmatter, as a YAML list or a
-// comma separated line
+// List reads a list field from metadata first, falling back to top-level frontmatter.
 func (fm Frontmatter) List(key string) []string {
 	if meta := fm.Meta(); config.Truthy(meta[key]) {
 		return tags(meta[key])
@@ -251,12 +249,12 @@ func (fm Frontmatter) List(key string) []string {
 	return tags(fm[key])
 }
 
-// Skills the skill names as related to it
+// Related returns skill names listed in related_skills.
 func (fm Frontmatter) Related() []string {
 	return fm.List("related_skills")
 }
 
-// Conditional activation lists, absent keys empty
+// conditions returns all conditional visibility lists keyed by condition name.
 func (fm Frontmatter) conditions() map[string][]string {
 	meta := fm.Meta()
 	out := map[string][]string{}
@@ -266,7 +264,7 @@ func (fm Frontmatter) conditions() map[string][]string {
 	return out
 }
 
-// Tags from a list, a bracketed string or a comma separated one
+// tags parses tags from a slice, bracketed string, or comma-separated list.
 func tags(v any) []string {
 	out := []string{}
 	if !config.Truthy(v) {
@@ -292,18 +290,16 @@ func tags(v any) []string {
 	return out
 }
 
-// Characters of one description the skills index of the system prompt shows when skills.index_desc_limit does not set more
+// IndexWidthDefault is the default character limit for skill descriptions in the system prompt index.
 const IndexWidthDefault = 60
 
-// MaxName and MaxDescription are the Agent Skills specification's limits for a skill's name and description, which skill_manage enforces on
-// every write.
+// MaxName and MaxDescription are the Agent Skills specification limits enforced on writes.
 const (
 	MaxName        = 64
 	MaxDescription = 1024
 )
 
-// Characters of one description the skills index shows: skills.index_desc_limit held within IndexWidthDefault and MaxDescription,
-// IndexWidthDefault for a nil config or a value that is not a whole number
+// IndexWidth returns the configured index description limit clamped between IndexWidthDefault and MaxDescription.
 func IndexWidth(cfg *config.Config) int {
 	if cfg == nil {
 		return IndexWidthDefault
@@ -334,7 +330,7 @@ func clip(description string, width int) string {
 	return strs.Fit(description, width, "...")
 }
 
-// Text of a file with a byte order mark dropped and bytes that are not UTF-8 replaced
+// readText reads a file, stripping any UTF-8 BOM and replacing invalid UTF-8 bytes.
 func readText(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -347,7 +343,7 @@ func decodeText(data []byte) string {
 	return strings.TrimPrefix(strings.ToValidUTF8(string(data), "\uFFFD"), "\uFEFF")
 }
 
-// Text of a file that must be UTF-8, a byte order mark dropped
+// readStrict reads a file and requires valid UTF-8, stripping any BOM.
 func readStrict(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -356,7 +352,7 @@ func readStrict(path string) (string, error) {
 	return strictText(data, path)
 }
 
-// Text of a file's bytes that must be UTF-8, a byte order mark dropped
+// strictText validates UTF-8 bytes and strips an optional leading BOM.
 func strictText(data []byte, path string) (string, error) {
 	content := strings.TrimPrefix(string(data), "\uFEFF")
 	if utf8.ValidString(content) {
@@ -370,11 +366,10 @@ func strictText(data []byte, path string) (string, error) {
 		}
 		at += size
 	}
-	return "", fmt.Errorf("%s holds bytes that are not UTF-8 text, the first at byte %d", path, at)
+	return "", fmt.Errorf("%s contains invalid UTF-8 bytes starting at byte %d", path, at)
 }
 
-// Declared name of a SKILL.md read from its first 4000 characters, the fallback when it has none. The file read again only once its size
-// or time moved
+// readName returns the declared name from the first 4000 characters of skillMD, or fallback if unset.
 func readName(skillMD, fallback string) string {
 	if file, ok := readSkill(skillMD); ok && file.name != "" {
 		return file.name
@@ -382,7 +377,7 @@ func readName(skillMD, fallback string) string {
 	return fallback
 }
 
-// Declared name in the first 4000 characters of a SKILL.md text, read line by line so a broken frontmatter still names its skill
+// nameIn extracts the declared name from the first 4000 characters of SKILL.md frontmatter.
 func nameIn(content, fallback string) string {
 	lines := strings.Split(strs.Head(content, 4000), "\n")
 	for i := range lines {

@@ -14,17 +14,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 )
 
-// sseRequest is one request that a test origin got, and the way the origin answered it: stream, message, redirect, refused or missing
+// sseRequest records an incoming HTTP request and the response classification sent by a test origin.
 type sseRequest struct {
 	origin, method, path, query string
 	header                      http.Header
 	answer                      string
 }
 
-// sseOrigins is a loopback MCP server that only speaks SSE, on two origins with two ports. The home origin takes the posted messages and
-// refuses Streamable HTTP, a HEAD and a plain GET with 405. An event stream request for /mcp gets the stream from home, or with redirect
-// set, a 302 to /stream on the away origin with the same query, and the away origin then serves the stream. Every answer to a message
-// goes out on the open event stream
+// sseOrigins is a two-origin loopback SSE-only MCP server supporting optional cross-origin stream redirects.
 type sseOrigins struct {
 	home, away *httptest.Server
 	redirect   bool
@@ -34,7 +31,7 @@ type sseOrigins struct {
 	heard      []sseRequest
 }
 
-// newSSEOrigins starts the two origins and stops them when the test ends
+// newSSEOrigins starts the home and away test origins and registers cleanup handlers.
 func newSSEOrigins(t *testing.T, redirect bool) *sseOrigins {
 	t.Helper()
 	o := &sseOrigins{redirect: redirect, answers: make(chan string, 16), quit: make(chan struct{})}
@@ -68,12 +65,12 @@ func newSSEOrigins(t *testing.T, redirect bool) *sseOrigins {
 	}))
 	t.Cleanup(o.away.Close)
 	t.Cleanup(o.home.Close)
-	// The open streams end before the servers close, because a server waits for its open requests
+	// Close open SSE streams before shutting down httptest servers.
 	t.Cleanup(func() { close(o.quit) })
 	return o
 }
 
-// note records one request and the answer that the origin gives it
+// note records a request and its response classification.
 func (o *sseOrigins) note(origin string, r *http.Request, answer string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -81,7 +78,7 @@ func (o *sseOrigins) note(origin string, r *http.Request, answer string) {
 		answer: answer})
 }
 
-// find returns the first request that the origin answered with the answer for the method, and false when no such request came
+// find returns the first recorded request matching origin, method, and answer.
 func (o *sseOrigins) find(origin, method, answer string) (sseRequest, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -93,7 +90,7 @@ func (o *sseOrigins) find(origin, method, answer string) (sseRequest, bool) {
 	return sseRequest{}, false
 }
 
-// stream serves the event stream: the message address first, then each answer, until the client leaves or the test ends
+// stream serves SSE messages until the client disconnects or the test ends.
 func (o *sseOrigins) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
@@ -112,8 +109,7 @@ func (o *sseOrigins) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// answer accepts one posted message and puts the answer to a request on the event stream: the handshake, a list with the echo tool,
-// and an empty result for any other request
+// answer handles posted JSON-RPC messages and queues responses onto the SSE stream.
 func (o *sseOrigins) answer(w http.ResponseWriter, r *http.Request) {
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
@@ -138,14 +134,12 @@ func (o *sseOrigins) answer(w http.ResponseWriter, r *http.Request) {
 	o.answers <- `{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"result":` + result + `}`
 }
 
-// echoed reports whether a probe found exactly the echo tool
+// echoed reports whether probe discovered only the echo tool.
 func echoed(probe Probe) bool {
 	return len(probe.Tools) == 1 && probe.Tools[0].Name == "echo"
 }
 
-// TestSSERedirectKeepsTheCredentialBoundary checks a server reached over SSE when its event stream redirects to another port. The home
-// origin gets the configured headers and the query key on the stream request and on every message. The request to the other origin has
-// no Authorization, no Referer and no query key, and it has the plain configured header only when the server has no strict redirects
+// TestSSERedirectKeepsTheCredentialBoundary verifies that cross-origin SSE redirects strip Authorization, Referer, and query secrets, and strip custom headers when strict_redirect_headers is set.
 func TestSSERedirectKeepsTheCredentialBoundary(t *testing.T) {
 	for name, strict := range map[string]bool{"strict": true, "plain": false} {
 		t.Run(name, func(t *testing.T) {
@@ -158,42 +152,41 @@ func TestSSERedirectKeepsTheCredentialBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !echoed(probe) {
-				t.Errorf("the probe found %+v, want the echo tool", probe.Tools)
+				t.Errorf("probe tools = %+v, want echo", probe.Tools)
 			}
 			for _, at := range []struct{ method, answer string }{{http.MethodGet, "redirect"}, {http.MethodPost, "message"}} {
 				got, ok := o.find("home", at.method, at.answer)
 				if !ok {
-					t.Fatalf("the home origin never got a %s that it answered with %s", at.method, at.answer)
+					t.Fatalf("home origin missed %s (%s)", at.method, at.answer)
 				}
 				if got.header.Get("X-Tenant") != "tenant-a" || got.header.Get("Authorization") != "Bearer token-a" {
-					t.Errorf("the home origin got the %s %s with %v, want the configured headers", at.method, got.path, got.header)
+					t.Errorf("home %s %s headers = %v", at.method, got.path, got.header)
 				}
 			}
 			if first, _ := o.find("home", http.MethodGet, "redirect"); first.query != "key=query-secret-a" {
-				t.Errorf("the home origin got the stream request with the query %q", first.query)
+				t.Errorf("home stream query = %q", first.query)
 			}
 			away, ok := o.find("away", http.MethodGet, "stream")
 			if !ok {
-				t.Fatal("the stream never reached the other origin")
+				t.Fatal("stream never reached away origin")
 			}
 			for _, header := range []string{"Authorization", "Referer"} {
 				if value := away.header.Get(header); value != "" {
-					t.Errorf("the other origin got %s = %q", header, value)
+					t.Errorf("away origin leaked %s = %q", header, value)
 				}
 			}
 			if strings.Contains(away.query, "query-secret-a") {
-				t.Errorf("the other origin got the query key in %q", away.query)
+				t.Errorf("away origin leaked query key in %q", away.query)
 			}
 			want := map[bool]string{true: "", false: "tenant-a"}[strict]
 			if got := away.header.Get("X-Tenant"); got != want {
-				t.Errorf("the other origin got X-Tenant = %q, want %q", got, want)
+				t.Errorf("away origin X-Tenant = %q, want %q", got, want)
 			}
 		})
 	}
 }
 
-// TestStrictServerFallsBackToSSE checks that a server with strict redirects that refuses Streamable HTTP on its first connect is
-// reached over SSE, like any other server, and keeps its configured header on its own origin
+// TestStrictServerFallsBackToSSE verifies that strict-redirect servers fall back from Streamable HTTP to SSE while keeping custom headers on the home origin.
 func TestStrictServerFallsBackToSSE(t *testing.T) {
 	m, cfg, _ := managed(t, "")
 	o := newSSEOrigins(t, false)
@@ -203,16 +196,16 @@ func TestStrictServerFallsBackToSSE(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !echoed(probe) {
-		t.Errorf("the probe found %+v, want the echo tool", probe.Tools)
+		t.Errorf("probe tools = %+v, want echo", probe.Tools)
 	}
 	if _, ok := o.find("home", http.MethodPost, "refused"); !ok {
-		t.Error("the server was never tried over Streamable HTTP")
+		t.Error("Streamable HTTP was not attempted")
 	}
 	stream, ok := o.find("home", http.MethodGet, "stream")
 	if !ok {
-		t.Fatal("the server was never tried over SSE after Streamable HTTP failed")
+		t.Fatal("SSE fallback was not attempted after Streamable HTTP rejection")
 	}
 	if got := stream.header.Get("X-Tenant"); got != "tenant-a" {
-		t.Errorf("the SSE stream request carried X-Tenant = %q, want tenant-a", got)
+		t.Errorf("SSE stream X-Tenant = %q, want tenant-a", got)
 	}
 }

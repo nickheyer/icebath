@@ -26,7 +26,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether the language the settings name is one the profile has
+// use checks whether the configured language is available for the profile.
 func (c checks) use(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	said := lang.Of(ctx)
 	written := strings.TrimSpace(cfg.GetString(languagesconfig.Use))
@@ -34,22 +34,21 @@ func (c checks) use(ctx context.Context, cfg *config.Config) ([]doctor.Finding, 
 		return []doctor.Finding{{Status: doctor.Warn, Text: said.T("The configured language is not available"),
 			Detail: written, Fix: said.T("Pick a language in /language, or reset Language."), Key: "unknown"}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: said.T("icebath speaks %s to this profile's users",
+	return []doctor.Finding{{Status: doctor.Good, Text: said.T("icebath uses %s for this profile",
 		c.languages.For(cfg).Endonym()), Key: "spoken"}}, nil
 }
 
-// Whether the profile's own catalogs, the catalog folder and the packs of its extensions read, keep the placeholders of their English
-// and name only what icebath says
+// catalogs validates the profile's custom catalogs, override folder, and extension packs.
 func (c checks) catalogs(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	said := lang.Of(ctx)
 	var findings []doctor.Finding
 	for _, problem := range c.languages.Problems(cfg) {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: said.Say(problem.Text), Detail: said.Say(problem.Where),
-			Fix: said.T("Fix the catalog or remove the bad entries. icebath uses English for those texts meanwhile."),
+			Fix: said.T("Fix the catalog or remove the invalid entries. icebath falls back to English for those strings."),
 			Key: problem.Language + ":" + problem.Where.String() + ":" + problem.Text.String()})
 	}
 	if len(findings) == 0 {
-		return []doctor.Finding{{Status: doctor.Good, Text: said.T("Every profile catalog is readable and keeps the English placeholders"),
+		return []doctor.Finding{{Status: doctor.Good, Text: said.T("All profile catalogs are readable with valid placeholders"),
 			Key: "whole"}}, nil
 	}
 	return findings, nil

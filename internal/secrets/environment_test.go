@@ -9,14 +9,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Values the stores supply a profile are masked by every scrub from the moment they are kept, before the settings are told they changed,
-// a later fetch replaces them, and deleting the profile leaves none of them masked for it
+// Verify that fetched secrets are registered for redaction before config freshness listeners run,
+// updated on subsequent syncs, and cleared on profile deletion.
 func TestKeptValuesArePublishedAsSecretSources(t *testing.T) {
 	h, cfg, _ := stores(t, keeping)
 	profile := cfg.Profile()
 	t.Cleanup(func() { redact.Publish(profile, redact.SourcesOrigin, map[string]string{}, redact.Least) })
 	const first, second = "Zq7xLmP2kkR9vT4wB8", "Hn3cVb6NmQ1wE5rT7y"
-	// The first fetch tells the settings of what the stores hold already, so it is done before anything listens
+	// Run the initial fetch before registering listeners.
 	h.scoped(cfg)
 	cfg.Dotenv()
 	var mu sync.Mutex
@@ -33,46 +33,44 @@ func TestKeptValuesArePublishedAsSecretSources(t *testing.T) {
 
 	h.Export(cfg, "keeper", map[string]string{"API_KEY": first})
 	if !slices.Contains(redact.Sources(profile), first) {
-		t.Fatalf("the value a sync set is not masked: %q", redact.Sources(profile))
+		t.Fatalf("synced value is not masked: %q", redact.Sources(profile))
 	}
 	mu.Lock()
 	told := slices.Clone(heard)
 	mu.Unlock()
 	if len(told) != 1 || !slices.Contains(told[0], first) {
-		t.Fatalf("the settings were told before the value was masked, or not told: %q", told)
+		t.Fatalf("config notified before value was masked, or not notified: %q", told)
 	}
 
 	h.Export(cfg, "keeper", map[string]string{"API_KEY": second})
 	if sources := redact.Sources(profile); !slices.Contains(sources, second) || slices.Contains(sources, first) {
-		t.Fatalf("a later sync left the masked values %q", sources)
+		t.Fatalf("subsequent sync left unexpected masked values: %q", sources)
 	}
 
 	if err := h.Delete(profile); err != nil {
 		t.Fatal(err)
 	}
 	if sources := redact.Sources(profile); len(sources) > 0 {
-		t.Fatalf("the deleted profile still has the values %q masked", sources)
+		t.Fatalf("deleted profile still has masked values: %q", sources)
 	}
 }
 
-// A store whose fetch failed keeps what it set the time before, as an outage is no revocation, while a variable another store set in the
-// fetch keeps that store's value and a store no longer enabled keeps nothing
+// Verify that a failed store fetch retains previously applied values unless overwritten by another store or disabled.
 func TestAFailedFetchKeepsWhatTheStoreSetBefore(t *testing.T) {
 	before := Report{Values: map[string]string{"VENDOR_TOKEN": "mxq7Tpl2vRw9Kd", "OTHER_SECRET": "old-other-value", "GONE_TOKEN": "Zr4kWq8mNp2x"},
 		Applied: map[string]Applied{"VENDOR_TOKEN": {Source: "vault"}, "OTHER_SECRET": {Source: "vault"}, "GONE_TOKEN": {Source: "removed"}}}
-	now := Report{Sources: []SourceReport{{Name: "cmd"}, {Name: "vault", Result: Failed("The vault did not answer.", Timeout)}},
+	now := Report{Sources: []SourceReport{{Name: "cmd"}, {Name: "vault", Result: Failed("Vault did not respond.", Timeout)}},
 		Values: map[string]string{"OTHER_SECRET": "Zr4kWq8mNp2x"}, Applied: map[string]Applied{"OTHER_SECRET": {Source: "cmd"}}}
 	got := carried(before, now)
 	if want := map[string]string{"VENDOR_TOKEN": "mxq7Tpl2vRw9Kd", "OTHER_SECRET": "Zr4kWq8mNp2x"}; !maps.Equal(got.Values, want) {
-		t.Fatalf("the fetch keeps %v, not %v", got.Values, want)
+		t.Fatalf("got values %v, want %v", got.Values, want)
 	}
 	if got.Applied["VENDOR_TOKEN"].Source != "vault" || got.Applied["OTHER_SECRET"].Source != "cmd" {
-		t.Fatalf("the fetch says the variables came from %v", got.Applied)
+		t.Fatalf("got applied sources %v", got.Applied)
 	}
 }
 
-// What is masked is each value as a program of the profile gets it: a credential without its characters outside ASCII, and the value the
-// profile had already for a variable a store supplied that was kept
+// Verify that masked values match the sanitized values seen by profile programs (non-ASCII stripped, existing local values preserved).
 func TestKeptValuesAreMaskedAsTheProfileReadsThem(t *testing.T) {
 	h, cfg, _ := stores(t, keeping)
 	profile := cfg.Profile()
@@ -83,6 +81,6 @@ func TestKeptValuesAreMaskedAsTheProfileReadsThem(t *testing.T) {
 	s.keep(h, cfg, map[string]string{"DB_PASSWORD": "correcthorse-shell"})
 	sources := redact.Sources(profile)
 	if !slices.Contains(sources, "Zq7xLmP2kkR9vT4wB8") || !slices.Contains(sources, "correcthorse-shell") {
-		t.Fatalf("the masked values are %q", sources)
+		t.Fatalf("got masked values %q", sources)
 	}
 }

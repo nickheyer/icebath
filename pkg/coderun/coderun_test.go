@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// The tools of a session as the case has them: each by its name, on and able to run unless the case says off, what it lacks, or that the
-// offer leaves it out
+// session constructs a Tool slice from known definitions and per-tool state overrides ("off", "left", "lacks:...").
 func session(states map[string]string, names ...string) []Tool {
 	known := map[string]Tool{
 		"terminal":       {Name: "terminal", Group: "Terminal", Commands: true},
@@ -37,7 +36,7 @@ func session(states map[string]string, names ...string) []Tool {
 	return out
 }
 
-// Tools a session is offered: those on, lacking nothing and not left out, but those held back
+// offered returns names of tools that are enabled, ready, included, and not withheld.
 func offered(tools []Tool, held []int) []string {
 	var out []string
 	for i, tool := range tools {
@@ -59,47 +58,43 @@ func TestWhichToolsAreOfferedForWhichSettings(t *testing.T) {
 		person  string
 		model   string
 	}{
-		{name: "the terminal on: every tool that runs code is offered beside it", tools: every,
+		{name: "terminal enabled offers all code tools", tools: every,
 			offered: every},
-		{name: "the terminal turned off: every tool that runs code goes with it", tools: every, states: map[string]string{"terminal": "off"},
+		{name: "terminal disabled withholds code tools", tools: every, states: map[string]string{"terminal": "off"},
 			offered: []string{"browser_cdp", "read_file"}, why: Why{Group: "terminal", Off: true},
-			person: "It runs code the agent writes, which is running commands by another name, so it is offered only while the terminal is, " +
-				"and the terminal is off.",
-			model: "'browser_exec' runs code you write, which is running commands by another name, and the terminal is off in this session, so " +
-				"it is not offered either. The tool was NOT invoked. Don't retry it. If the task needs it, ask the user to turn the terminal on, " +
-				"otherwise continue without it."},
-		{name: "the terminal unable to run: the tools that run code are held back, saying what it lacks", tools: every,
+			person: "Runs agent-generated code and requires the terminal, but the terminal is disabled.",
+			model: "'browser_exec' executes agent-written code, so it is unavailable because the terminal is disabled in this session. " +
+				"The tool was NOT invoked. Do not retry it. Ask the user to enable the terminal if needed, or continue without it."},
+		{name: "terminal missing prerequisite withholds code tools", tools: every,
 			states:  map[string]string{"terminal": "lacks:it needs Docker running"},
 			offered: []string{"browser_cdp", "read_file"}, why: Why{Group: "terminal", Lacks: "it needs Docker running"},
-			person: "It runs code the agent writes, which is running commands by another name, so it is offered only while the terminal is, " +
-				"and the terminal can't run. It needs Docker running.",
-			model: "'browser_exec' runs code you write, which is running commands by another name, and the terminal can't run in this session, " +
-				"so it is not offered either. The tool was NOT invoked. Don't retry it. It needs Docker running. If the task needs it, ask the " +
-				"user to set the terminal up, otherwise continue without it."},
-		{name: "the terminal left out of a subagent's toolsets: the tools that run code are left out too", tools: every,
+			person: "Runs agent-generated code and requires the terminal, but the terminal cannot run. It needs Docker running.",
+			model: "'browser_exec' executes agent-written code, so it is unavailable because the terminal cannot run in this session. " +
+				"The tool was NOT invoked. Do not retry it. It needs Docker running. Ask the user to configure the terminal if needed, " +
+				"or continue without it."},
+		{name: "terminal excluded from toolset withholds code tools", tools: every,
 			states:  map[string]string{"terminal": "left"},
 			offered: []string{"browser_cdp", "read_file"}, why: Why{Group: "terminal", Left: true},
-			person: "It runs code the agent writes, which is running commands by another name, so it is offered only while the terminal is, " +
-				"and the terminal is not offered.",
-			model: "'browser_exec' runs code you write, which is running commands by another name, and the terminal is not offered in this " +
-				"session, so it is not offered either. The tool was NOT invoked. Don't retry it. Continue without it."},
-		{name: "every tool that runs code turned off with the terminal: nothing is held back", tools: every,
+			person: "Runs agent-generated code and requires the terminal, but the terminal is excluded.",
+			model: "'browser_exec' executes agent-written code, so it is unavailable because the terminal is excluded in this session. " +
+				"The tool was NOT invoked. Do not retry it. Continue without it."},
+		{name: "all code tools disabled withholds nothing", tools: every,
 			states:  map[string]string{"terminal": "off", "process_manage": "off", "execute_code": "off", "browser_exec": "off", "verify_project": "off"},
 			offered: []string{"browser_cdp", "read_file"}},
-		{name: "a tool that runs code and lacks something is not one held back: it can't run anyway", tools: every,
+		{name: "code tool missing prerequisite is not listed as withheld", tools: every,
 			states:  map[string]string{"terminal": "off", "execute_code": "lacks:it needs Python", "verify_project": "off"},
 			offered: []string{"browser_cdp", "read_file"}, why: Why{Group: "terminal", Off: true}},
-		{name: "the browser's code tool alone turned off: the rest stays beside the terminal", tools: every,
+		{name: "single disabled code tool leaves others offered", tools: every,
 			states:  map[string]string{"browser_exec": "off"},
 			offered: []string{"terminal", "process_manage", "execute_code", "verify_project", "browser_cdp", "read_file"}},
-		{name: "nothing here runs commands: the tools that run code are not offered", tools: []string{"execute_code", "browser_exec", "read_file"},
+		{name: "no command tool withholds code tools", tools: []string{"execute_code", "browser_exec", "read_file"},
 			offered: []string{"read_file"}, why: Why{},
-			person: "It runs code the agent writes, which is running commands by another name, and nothing here runs commands, so it is not offered.",
-			model: "'browser_exec' runs code you write, which is running commands by another name, and nothing runs commands in this session, so " +
-				"it is not offered either. The tool was NOT invoked. Don't retry it. Continue without it."},
-		{name: "one of two tools that run commands on: the door stands open", tools: append(slices.Clone(every), "remote_shell"),
+			person: "Runs agent-generated code and requires a command-execution tool, but none is available.",
+			model: "'browser_exec' executes agent-written code, so it is unavailable because no command-execution tool is available in this session. " +
+				"The tool was NOT invoked. Do not retry it. Continue without it."},
+		{name: "second command tool enabled leaves code tools offered", tools: append(slices.Clone(every), "remote_shell"),
 			states: map[string]string{"terminal": "off"}, offered: append(slices.Clone(every[1:]), "remote_shell")},
-		{name: "one of two tools that run commands unable to run and the other off: what the first lacks is said",
+		{name: "first enabled command tool prerequisite is reported",
 			tools:  append(slices.Clone(every), "remote_shell"),
 			states: map[string]string{"terminal": "off", "remote_shell": "lacks:the host is down"}, offered: []string{"browser_cdp", "read_file"},
 			why: Why{Group: "terminal", Lacks: "the host is down"}},
@@ -113,18 +108,18 @@ func TestWhichToolsAreOfferedForWhichSettings(t *testing.T) {
 			}
 			if len(held) == 0 {
 				if why != (Why{}) {
-					t.Fatalf("nothing held back, and why says %+v", why)
+					t.Fatalf("nothing withheld, but why = %+v", why)
 				}
 				return
 			}
 			if why != c.why {
-				t.Fatalf("why %+v, want %+v", why, c.why)
+				t.Fatalf("why = %+v, want %+v", why, c.why)
 			}
 			if c.person != "" && why.Person() != c.person {
-				t.Fatalf("a user reads %q, want %q", why.Person(), c.person)
+				t.Fatalf("Person() = %q, want %q", why.Person(), c.person)
 			}
 			if c.model != "" && why.Model("browser_exec") != c.model {
-				t.Fatalf("the model reads %q, want %q", why.Model("browser_exec"), c.model)
+				t.Fatalf("Model() = %q, want %q", why.Model("browser_exec"), c.model)
 			}
 		})
 	}

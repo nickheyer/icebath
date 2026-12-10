@@ -18,7 +18,7 @@ func (specs) Specs() []provider.Spec {
 		ExtraBody:                 extraBody,
 		ReplaysToolCallSignatures: true,
 		DisplayName:               vertexconfig.Title,
-		Description:               "Model Garden models, with your Google Cloud credentials",
+		Description:               "Model Garden models via Google Cloud credentials",
 		BaseURL:                   vertexconfig.BaseURL,
 		Mode:                      provider.ModeChatCompletions,
 		Auth:                      provider.AuthGCPOAuth,
@@ -33,17 +33,16 @@ func (specs) Specs() []provider.Spec {
 			"internal": provider.ReasonServerError},
 		Settings: []config.Setting{
 			{Key: vertexconfig.Project, Title: "Project", About: "Google Cloud project ID for requests.",
-				Help: "Leave empty to use your sign-in's project.", Default: "", Empty: true, Env: []string{vertexconfig.ProjectEnv}},
+				Help: "Leave blank to use the project from your credentials.", Default: "", Empty: true, Env: []string{vertexconfig.ProjectEnv}},
 			{Key: vertexconfig.Region, Title: "Region", About: "Google Cloud region for requests.",
-				Help: "Global lets Google pick the region that serves the model.", Default: vertexconfig.DefaultRegion, Env: []string{vertexconfig.RegionEnv},
+				Help: "Global lets Google route requests to an available region.", Default: vertexconfig.DefaultRegion, Env: []string{vertexconfig.RegionEnv},
 				Options: regions},
 		},
 		Account: []config.Setting{vertexconfig.KeyFile, vertexconfig.AccountProject},
 	}}
 }
 
-// addressMode returns the native Gemini API for a Vertex AI address of Google's own Gemini API, which takes no other, and empty for its
-// OpenAI compatible endpoints and every other address
+// addressMode selects native Gemini mode for Vertex Gemini endpoints and leaves OpenAI-compatible URLs unchanged.
 func addressMode(address string) provider.APIMode {
 	if provider.NativeGemini(address) {
 		return provider.ModeGeminiNative

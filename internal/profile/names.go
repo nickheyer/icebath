@@ -10,64 +10,60 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Profile that is always there and can't be deleted, the one settings are kept in until another is made and used
+// Default is the built-in profile name that always exists and cannot be deleted.
 const Default = "default"
 
-// Name a profile can have: a lowercase letter or digit, then up to 63 more of those, dashes and underscores
+// Valid profile name pattern: lowercase alphanumeric start, followed by up to 63 lowercase alphanumeric, dash, or underscore characters.
 var id = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Names that collide with the installation itself or a common system binary
+// Names reserved to avoid colliding with icebath itself or common system commands.
 var reserved = map[string]bool{"icebath": true, "default": true, "test": true, "tmp": true, "root": true, "sudo": true}
 
-// Top level commands of icebath an alias must not shadow
+// The top-level icebath subcommands that profile aliases must not shadow.
 var subcommands = map[string]bool{"chat": true, "model": true, "gateway": true, "whatsapp": true, "login": true, "logout": true, "status": true,
 	"cron": true, "doctor": true, "dump": true, "config": true, "pairing": true, "skills": true, "tools": true, "mcp": true, "sessions": true,
 	"insights": true, "version": true, "update": true, "uninstall": true, "profile": true, "profiles": true, "plugins": true, "acp": true}
 
-const rule = "A name is up to 64 lower case letters, digits, dashes and underscores, and starts with a letter or digit"
+const rule = "Names must start with a lowercase letter or digit and use up to 64 lowercase letters, digits, dashes, and underscores"
 
-// Characters a suggested name drops
+// Pattern matching characters stripped when generating suggested profile names.
 var unsuggested = regexp.MustCompile(`[^a-z0-9_-]+`)
 
-// Request that names no profile it can act on, or names it in a way it can't take
+// ValueError indicates an invalid profile name or operation argument.
 type ValueError struct{ Msg string }
 
 func (e *ValueError) Error() string { return e.Msg }
 
-// Profile a command needs that is not there, matching fs.ErrNotExist
+// NotFoundError indicates a requested profile does not exist (matches fs.ErrNotExist).
 type NotFoundError struct{ Msg string }
 
 func (e *NotFoundError) Error() string        { return e.Msg }
 func (e *NotFoundError) Is(target error) bool { return target == fs.ErrNotExist }
 
-// Profile that is already there, matching fs.ErrExist
+// ExistsError indicates a profile already exists (matches fs.ErrExist).
 type ExistsError struct{ Msg string }
 
 func (e *ExistsError) Error() string        { return e.Msg }
 func (e *ExistsError) Is(target error) bool { return target == fs.ErrExist }
 
-// Refusal of a command naming a profile that was never made
 func missing(name string) error {
-	return &NotFoundError{fmt.Sprintf("There is no profile named %s. Make it in /profiles.", name)}
+	return &NotFoundError{fmt.Sprintf("Profile %s does not exist. Create it in /profiles.", name)}
 }
 
-// Refusal of a delete, rename or export naming no profile, likely a typo
 func unknown(name string) error {
-	return &NotFoundError{fmt.Sprintf("There is no profile named %s. Your profiles are in /profiles.", name)}
+	return &NotFoundError{fmt.Sprintf("Profile %s does not exist. See your profiles in /profiles.", name)}
 }
 
-// Refusal to make a profile whose name is taken
 func taken(name string) error {
-	return &ExistsError{fmt.Sprintf("A profile named %s already exists. Pick another name, or switch to it in /profiles.", name)}
+	return &ExistsError{fmt.Sprintf("Profile %s already exists. Choose another name, or switch to it in /profiles.", name)}
 }
 
-// Shaped reports whether the text has a profile name's shape, reserved names included.
+// Shaped reports whether name matches the profile name pattern (including reserved names).
 func Shaped(name string) bool {
 	return id.MatchString(name)
 }
 
-// Suggest returns a valid profile name made from a typed one, or my-work when nothing usable is left. The cut to 64 characters keeps the
-// name within the profile name pattern's limit.
+// Suggest derives a valid profile name from name, falling back to "my-work" if nothing usable remains.
 func Suggest(name string) string {
 	candidate := strs.Head(strings.Trim(unsuggested.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-_"), 64)
 	if id.MatchString(candidate) {
@@ -76,17 +72,17 @@ func Suggest(name string) string {
 	return "my-work"
 }
 
-// Refusal of a name that is no profile name, with a valid one to use instead
+// Invalid returns a ValueError explaining why name is invalid and suggesting a valid alternative.
 func Invalid(name string) error {
 	s := Suggest(name)
-	return &ValueError{fmt.Sprintf("%s can't be the name of a profile. %s, such as %s.", strconv.Quote(name), rule, s)}
+	return &ValueError{fmt.Sprintf("%s is not a valid profile name. %s, such as %s.", strconv.Quote(name), rule, s)}
 }
 
-// Name a profile goes by: lower case, default matched in any case
+// Normalize trims and lowercases a profile name, normalizing "default" case-insensitively.
 func Normalize(name string) (string, error) {
 	stripped := strings.TrimSpace(name)
 	if stripped == "" {
-		return "", &ValueError{"Give the profile a name."}
+		return "", &ValueError{"Specify a profile name."}
 	}
 	if strings.EqualFold(stripped, Default) {
 		return Default, nil
@@ -94,7 +90,7 @@ func Normalize(name string) (string, error) {
 	return strings.ToLower(stripped), nil
 }
 
-// Error unless the name can name a profile: shaped like one and not reserved, default passing
+// Validate checks that name is a valid, non-reserved profile name (or Default).
 func Validate(name string) error {
 	if name == Default {
 		return nil
@@ -103,13 +99,13 @@ func Validate(name string) error {
 		return Invalid(name)
 	}
 	if reserved[name] {
-		return &ValueError{fmt.Sprintf("%s can't be a profile name because it is icebath's own name or the name for a common system "+
-			"program. Pick another name.", strconv.Quote(name))}
+		return &ValueError{fmt.Sprintf("%s is reserved (icebath or a common system command) and cannot be a profile name. "+
+			"Choose another name.", strconv.Quote(name))}
 	}
 	return nil
 }
 
-// Name a profile goes by once normalized and checked
+// Canon normalizes and validates a profile name.
 func Canon(name string) (string, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -121,15 +117,15 @@ func Canon(name string) (string, error) {
 	return canon, nil
 }
 
-// Error unless the name is safe as the file name of an alias in the folder of aliases
+// ValidAlias checks that name is safe to use as an alias filename.
 func ValidAlias(name string) error {
 	if !id.MatchString(name) {
-		return &ValueError{fmt.Sprintf("%s can't be the name of an alias. %s.", strconv.Quote(name), rule)}
+		return &ValueError{fmt.Sprintf("%s is not a valid alias name. %s.", strconv.Quote(name), rule)}
 	}
 	return nil
 }
 
-// Display name of a profile followed by its name in parentheses, the name alone when they are the same or it has none
+// Label formats a profile's display name with its canonical name in parentheses, or returns name alone if unset or identical.
 func Label(name, display string) string {
 	if display = strings.TrimSpace(display); display != "" && display != name {
 		return fmt.Sprintf("%s (%s)", display, name)

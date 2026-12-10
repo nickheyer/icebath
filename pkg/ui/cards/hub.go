@@ -17,19 +17,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// HubContext is the keymap context for the row keys that every management screen answers the same way.
+// HubContext is the keymap context for shared management row actions.
 const HubContext = "hub"
 
-// HubViewContext is the keymap context for the keys that a hub answers on every view without typing: stepping back and reading again.
+// HubViewContext is the keymap context for dialog-level back and refresh actions.
 const HubViewContext = "hub.view"
 
-// HubEmptyContext is the keymap context while the selected choice may be left unset.
+// HubEmptyContext is the keymap context active when the selected choice can be cleared.
 const HubEmptyContext = "hub.emptying"
 
-// RegisterHubKeys registers the keys that every management screen shares with the app's keymap.
+// RegisterHubKeys registers shared dialog, menu, and form keymap contexts and actions.
 func RegisterHubKeys(km *keys.Map) {
 	for name, doc := range map[string]string{HubContext: "dialog rows", HubViewContext: "dialogs", MenuAreasContext: "menu areas",
-		MenuPageContext: "a menu's page", HubEmptyContext: "choices that may be left unset"} {
+		MenuPageContext: "menu pages", HubEmptyContext: "choices that may be left unset"} {
 		if keys.ContextDocs[name] == "" {
 			if err := keys.AddContext(name, doc); err != nil {
 				panic(err)
@@ -38,7 +38,7 @@ func RegisterHubKeys(km *keys.Map) {
 	}
 	for _, a := range []keys.Action{
 		{ID: "hub.use", Context: HubContext, Label: "open", Doc: "Open or use the selected row", Default: []string{"enter"}, Quiet: true},
-		// These actions have no default keys, because a dialog gives their buttons number keys.
+		// These actions omit default keys because dialogs assign numbered button shortcuts.
 		{ID: "hub.add", Context: HubContext, Label: "add", Doc: "Add a new item", Quiet: true},
 		{ID: "hub.edit", Context: HubContext, Label: "edit", Doc: "Edit the selected row", Quiet: true},
 		{ID: "hub.rename", Context: HubContext, Label: "rename", Doc: "Rename the selected row", Quiet: true},
@@ -49,7 +49,7 @@ func RegisterHubKeys(km *keys.Map) {
 			Default: []string{"shift+down"}, Quiet: true},
 		{ID: "hub.back", Context: HubViewContext, Label: "back", Doc: "Go back, or close the dialog", Default: []string{"esc"}, Quiet: true},
 		{ID: "hub.refresh", Context: HubViewContext, Label: "refresh", Doc: "Reload the rows", Default: []string{"ctrl+r"}, Quiet: true},
-		// The same key as the form's empty key, which clears what was typed
+		// Shares the form empty shortcut so clearing works consistently.
 		{ID: "hub.empty", Context: HubEmptyContext, Label: "empty", Doc: "Leave the choice unset", Default: []string{"ctrl+l"}, Quiet: true},
 		{ID: "menu.in", Context: MenuAreasContext, Label: "open", Doc: "Focus the settings page", Default: []string{"right"}, Quiet: true},
 		{ID: "menu.out", Context: MenuPageContext, Label: "back", Doc: "Focus the section list", Default: []string{"left"}, Quiet: true},
@@ -59,76 +59,70 @@ func RegisterHubKeys(km *keys.Map) {
 	registerFormKeys(km)
 }
 
-// NoteLevel is the kind of note that a screen gives its hub: work in flight, which the hub shows in its foot, or an action's outcome,
-// which the hub raises as a toast.
+// NoteLevel classifies hub feedback: NoteBusy shows an inline footer spinner, others emit toasts.
 type NoteLevel int
 
 const (
-	// NoteInfo is a report, raised as an information toast.
+	// NoteInfo emits an info toast.
 	NoteInfo NoteLevel = iota
-	// NoteBusy is work in flight, shown beside a spinner in the hub's foot until the work ends or an outcome arrives.
+	// NoteBusy shows a spinner and status text in the hub footer until cleared.
 	NoteBusy
-	// NoteDone is work that finished, raised as a success toast.
+	// NoteDone emits a success toast.
 	NoteDone
-	// NoteFailed is work that failed, raised as an error toast.
+	// NoteFailed emits an error toast.
 	NoteFailed
 )
 
-// noteToasts maps each outcome's note level to the level of the toast that the hub raises for it.
+// noteToasts maps outcome note levels to toast notification levels.
 var noteToasts = map[NoteLevel]wm.Level{NoteInfo: wm.Info, NoteDone: wm.Success, NoteFailed: wm.Error}
 
-// Hub is a management screen: views stacked over one root list with the same keys on each, and a foot along the bottom for work in flight
-// and questions.
+// Hub manages a stack of cards over a root view with shared navigation and an animated footer.
 type Hub struct {
 	env   *Env
 	key   string
 	stack []wm.Card
-	// note is the text beside the spinner while busy reports work in flight, and gen counts the notes so far, so Over clears only its own
+	// note and busy track the active footer spinner text; gen prevents stale Over calls from clearing newer notes.
 	note string
 	busy bool
 	gen  int
-	// busySince is the start time of the note's work in flight, and spun is the spinner's last drawn frame
+	// busySince records when the current note began; spun tracks the last spinner frame.
 	busySince time.Time
 	spun      int
-	// screen returns the screen size under the hub, so it opens wide enough to read
+	// screen returns the underlying screen size for dialog sizing.
 	screen func() (int, int)
-	// onClose runs after the hub left the screen
+	// onClose callbacks run after the hub leaves the screen.
 	onClose []func() tea.Cmd
 	shown   bool
-	// sticky hubs stay beneath a palette or another overlay instead of closing, for a question that waits for its answer
+	// sticky hubs stay open behind other overlays instead of dismissing on blur.
 	sticky bool
-	// prompted hubs opened on their own instead of by a key, such as a password prompt for some work. Their answer keys wait a moment, and
-	// the wheel turned beside them goes to the window under them
+	// prompted hubs guard answer keys briefly after opening unprompted and forward external wheel events.
 	prompted bool
 	w, h     int
-	// menu is the hub's menu, as an area's page or as the areas' hub. A standalone dialog has a nil menu
+	// menu links to the hosting Menu when used as a menu pane; nil for standalone dialogs.
 	menu *Menu
-	// job reports whether the next pushed view is the user's direct job
+	// job tracks whether the next pushed view continues a direct user task.
 	job bool
-	// next runs once, when the hub has depth views
+	// next is a one-shot callback invoked when the stack reaches depth.
 	next  func() tea.Cmd
 	depth int
-	// emptying is the choice the empty key leaves unset, or nil.
+	// emptying stores the active clear-choice handler, or nil.
 	emptying *emptying
-	// body has the top view's last drawing with its rows cut or padded to the body, and noted has the last wrapped note. sight is the
-	// number of body rows that the foot left in sight at the last drawing, because a foot taller than its kept rows covers the body's last
-	// rows, and the pointer reaches only the rows in sight.
+	// body, noted, and sight cache the rendered top view, footer note, and visible body row count.
 	body  bodyShot
 	noted hubNoteShot
 	sight int
-	// trailNames has the views' names behind the last title forms, and trailForms has those forms
+	// trailNames and trailForms cache generated breadcrumb title variants.
 	trailNames []string
 	trailForms []string
 }
 
-// emptying is a choice that may be left unset while its view is on top.
+// emptying pairs a view with the callback run when hub.empty clears its choice.
 type emptying struct {
 	view wm.Card
 	then func() tea.Cmd
 }
 
-// bodyShot is the top view's last drawing, for its width and row count, with its rows cut or padded to that count. text has the first cut
-// rows joined, the rows that the foot left in sight.
+// bodyShot caches the top view lines padded to body height and the visible slice above the footer.
 type bodyShot struct {
 	ok      bool
 	w, rows int
@@ -138,8 +132,7 @@ type bodyShot struct {
 	text    string
 }
 
-// hubNoteShot is the note as last wrapped and painted, for the width, the hub's height and the theme. The line beside the spinner is painted
-// again for each spinner frame, and the others are kept.
+// hubNoteShot caches wrapped note lines and repaints only the spinner line on frame updates.
 type hubNoteShot struct {
 	ok           bool
 	note         string
@@ -149,7 +142,7 @@ type hubNoteShot struct {
 	parts, lines []string
 }
 
-// Window manager interfaces that the hub answers through its top view
+// Window manager interfaces delegated by Hub to its top view.
 var _ interface {
 	wm.Card
 	wm.Titled
@@ -172,42 +165,39 @@ var _ interface {
 	wm.Waker
 } = (*Hub)(nil)
 
-// NewHub builds a hub over its root view, sized from the screen under it.
+// NewHub creates a Hub wrapping root, sized via screen.
 func NewHub(env *Env, key string, root wm.Card, screen func() (int, int)) *Hub {
 	return &Hub{env: env, key: key, stack: []wm.Card{root}, screen: screen}
 }
 
-// Stick keeps the hub as a question: another overlay keeps it beneath instead of closing it, and only an answer or esc closes it.
+// Stick marks the hub as sticky so it remains open behind other overlays until answered or dismissed.
 func (h *Hub) Stick() { h.sticky = true }
 
-// Sticky reports whether the hub waits beneath other overlays.
+// Sticky reports whether the hub stays open behind other overlays.
 func (h *Hub) Sticky() bool { return h.sticky }
 
-// Prompted keeps the hub as a prompt that opened on its own, not by a user's key. It is a question like Stick makes, and its answer keys
-// also wait a moment after it appears and while typing continues, so keys meant for the window under it never answer it. The wheel turned
-// beside it scrolls the window under the pointer.
+// Prompted marks an unprompted hub as sticky, guards its answer keys against accidental presses, and forwards external wheel events.
 func (h *Hub) Prompted() { h.sticky, h.prompted = true, true }
 
-// Guarded reports whether the hub's answer keys wait a moment, like a prompt that opened on its own.
+// Guarded reports whether answer keys are briefly guarded after appearance or typing.
 func (h *Hub) Guarded() bool { return h.prompted }
 
-// PassesWheel reports whether the wheel turned beside the hub scrolls the window under the pointer, like beside a prompt that opened on its
-// own.
+// PassesWheel reports whether wheel events outside the hub scroll the underlying window.
 func (h *Hub) PassesWheel() bool { return h.prompted }
 
-// OnClose runs fn after the hub leaves the screen, after the functions added before it.
+// OnClose registers fn to execute after the hub leaves the screen.
 func (h *Hub) OnClose(fn func() tea.Cmd) { h.onClose = append(h.onClose, fn) }
 
-// Top returns the top view, which takes the keys.
+// Top returns the topmost view on the hub stack.
 func (h *Hub) Top() wm.Card { return h.stack[len(h.stack)-1] }
 
-// Root returns the hub's root view.
+// Root returns the bottommost root view on the hub stack.
 func (h *Hub) Root() wm.Card { return h.stack[0] }
 
-// Holds reports whether the view is stacked on the hub, or is a step in a stacked view.
+// Holds reports whether c is on the hub stack or is a step inside a stacked Steps card.
 func (h *Hub) Holds(c wm.Card) bool { return h.holder(c) != nil }
 
-// holder returns the stacked view that is c or contains c, and nil when no view does.
+// holder returns the stacked card matching or containing c, or nil.
 func (h *Hub) holder(c wm.Card) wm.Card {
 	for _, view := range h.stack {
 		if view == c {
@@ -220,11 +210,10 @@ func (h *Hub) holder(c wm.Card) wm.Card {
 	return nil
 }
 
-// Depth returns the number of views stacked over the root.
+// Depth returns the number of views pushed above the root view.
 func (h *Hub) Depth() int { return len(h.stack) - 1 }
 
-// Shown reports whether the hub is on screen: a standalone dialog while the window manager shows it, and an area's page while its menu
-// shows and the page is visible.
+// Shown reports whether the hub is currently visible on screen.
 func (h *Hub) Shown() bool {
 	if h.menu != nil {
 		return h.menu.shows(h)
@@ -232,8 +221,7 @@ func (h *Hub) Shown() bool {
 	return h.shown
 }
 
-// Empties has the empty key run then while view, made already, is on top of the hub. Then closes the view.
-// A nil view or then forgets the choice before.
+// Empties binds hub.empty to then while view is the active top view; nil clears any prior binding.
 func (h *Hub) Empties(view wm.Card, then func() tea.Cmd) {
 	h.emptying = nil
 	if view != nil && then != nil {
@@ -241,42 +229,41 @@ func (h *Hub) Empties(view wm.Card, then func() tea.Cmd) {
 	}
 }
 
-// stackMsg asks the hub with from among its views to put view on top.
+// stackMsg requests pushing view onto the hub containing from.
 type stackMsg struct{ from, view wm.Card }
 
 func (m stackMsg) Addressee() wm.Card { return m.from }
 
-// leaveMsg asks the hub with view among its views to close it.
+// leaveMsg requests closing view from its hosting hub.
 type leaveMsg struct{ view wm.Card }
 
 func (m leaveMsg) Addressee() wm.Card { return m.view }
 
-// stack puts view on top of the hub with from among its views.
-// A cards view uses it, since it has no hub to push onto.
+// stack returns a command to push view onto the hub containing from.
 func stack(from, view wm.Card) tea.Cmd {
 	return func() tea.Msg { return stackMsg{from: from, view: view} }
 }
 
-// leave closes view in the hub it is in.
+// leave returns a command to close view in its hosting hub.
 func leave(view wm.Card) tea.Cmd { return func() tea.Msg { return leaveMsg{view: view} } }
 
-// empties reports whether the empty key leaves a choice unset now: its view is the one on top.
+// empties reports whether hub.empty applies to the active view.
 func (h *Hub) empties() bool {
 	e := h.emptying
 	return e != nil && h.face() == e.view
 }
 
-// emptied leaves the choice unset.
+// emptied executes and clears the active emptying handler.
 func (h *Hub) emptied() tea.Cmd {
 	e := h.emptying
 	h.emptying = nil
 	return e.then()
 }
 
-// Push puts a view on top, and the view under it waits until it closes.
+// Push adds c onto the stack, blurring the previous top view and focusing c.
 func (h *Hub) Push(c wm.Card) tea.Cmd {
 	h.opened()
-	// The view under the new one puts out the light under the pointer, so it comes back unlit
+	// Clear hover highlights on the view being backgrounded.
 	hoverOf(h.Top(), -1, -1)
 	cmds := []tea.Cmd{h.send(h.Top(), wm.FocusMsg{})}
 	h.stack = append(h.stack, c)
@@ -288,8 +275,7 @@ func (h *Hub) Push(c wm.Card) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// At runs then once the hub has depth views, counting its first, and immediately when it already has them. A screen uses it to put a
-// control over the page it pushes, with the pages above it in the area, once it read their content.
+// At runs then immediately when stack depth >= depth, or defers it until depth is reached.
 func (h *Hub) At(depth int, then func() tea.Cmd) tea.Cmd {
 	if len(h.stack) >= depth {
 		return then()
@@ -298,8 +284,7 @@ func (h *Hub) At(depth int, then func() tea.Cmd) tea.Cmd {
 	return nil
 }
 
-// Picked ends a one-pick job after the picked value is saved: the menu closes when the user came straight in for the job and did nothing
-// else there since. Nothing else closes, because the picker already closed its own list.
+// Picked closes the menu after a single-pick task if the user entered directly and made no other changes.
 func (h *Hub) Picked() tea.Cmd {
 	if h.menu != nil && h.menu.direct {
 		return h.Leave()
@@ -307,8 +292,7 @@ func (h *Hub) Picked() tea.Cmd {
 	return nil
 }
 
-// opened records that another view opened in the hub's menu, so the user's direct job is no longer their only action there. The job's own
-// view, when it is the first pushed since Direct, keeps the job direct.
+// opened clears direct mode once additional views open, preserving it for the initial job view.
 func (h *Hub) opened() {
 	switch {
 	case h.job:
@@ -318,7 +302,7 @@ func (h *Hub) opened() {
 	}
 }
 
-// face returns the top view where the user works: a job's visible step for a job in steps, otherwise the top view itself.
+// face returns the active card (the active step for Steps, otherwise Top).
 func (h *Hub) face() wm.Card {
 	if steps, ok := h.Top().(*Steps); ok && len(steps.steps) > 0 {
 		return steps.Step()
@@ -326,8 +310,7 @@ func (h *Hub) face() wm.Card {
 	return h.Top()
 }
 
-// Finish ends the user's job. The menu closes when the user came straight into it for this job and did nothing else there since. In every
-// other case the hub closes the view, unless the view is nil. A standalone dialog closes itself when the view is nil or is its first view.
+// Finish completes the user's task, closing the menu/dialog if direct or closing view otherwise.
 func (h *Hub) Finish(view wm.Card) tea.Cmd {
 	switch {
 	case h.menu != nil && h.menu.direct:
@@ -340,9 +323,7 @@ func (h *Hub) Finish(view wm.Card) tea.Cmd {
 	return h.Close(view)
 }
 
-// Direct says that the user came straight to one job on the hub, like a command for one job: the next pushed view's job, which may come
-// after a read, or the top view's job when nothing is pushed. In a menu, Finish then closes the menu unless the user does something else
-// there first. A standalone dialog is unchanged.
+// Direct marks the next menu task as a direct single-shot action that auto-closes on completion.
 func (h *Hub) Direct() {
 	if h.menu != nil {
 		h.menu.Direct()
@@ -350,7 +331,7 @@ func (h *Hub) Direct() {
 	}
 }
 
-// Leave closes the hub's dialog: the hub itself when it is standalone, otherwise its menu.
+// Leave requests dismissal of the standalone hub or its hosting menu.
 func (h *Hub) Leave() tea.Cmd {
 	var dialog wm.Card = h
 	if h.menu != nil {
@@ -359,13 +340,12 @@ func (h *Hub) Leave() tea.Cmd {
 	return wm.RequestDismissOf(dialog)
 }
 
-// Closer is a hub view that is notified when it leaves the hub permanently, through its way back, through the code that closes it, or with
-// the hub itself, so it stops its work.
+// Closer is implemented by hub views that need cleanup notification when permanently removed.
 type Closer interface {
 	Closed() tea.Cmd
 }
 
-// closed notifies a view that leaves the hub, when the view asks for it.
+// closed invokes Closer.Closed if c implements it.
 func closed(c wm.Card) tea.Cmd {
 	if closer, ok := c.(Closer); ok {
 		return closer.Closed()
@@ -373,7 +353,7 @@ func closed(c wm.Card) tea.Cmd {
 	return nil
 }
 
-// Pop closes the top view and gives the keys back to the view under it. The root stays.
+// Pop closes the top view and restores focus to the underlying view, keeping root.
 func (h *Hub) Pop() tea.Cmd {
 	if len(h.stack) == 1 {
 		return nil
@@ -383,7 +363,7 @@ func (h *Hub) Pop() tea.Cmd {
 	return tea.Batch(h.send(top, wm.FocusMsg{}), closed(top), h.send(h.Top(), wm.FocusMsg{Focused: true}))
 }
 
-// PopTo closes every view down to c, which stays on top. It closes nothing when c is not stacked.
+// PopTo pops views down to c, doing nothing if c is absent or already on top.
 func (h *Hub) PopTo(c wm.Card) tea.Cmd {
 	i := slices.Index(h.stack, c)
 	if i < 0 || i == len(h.stack)-1 {
@@ -396,7 +376,7 @@ func (h *Hub) PopTo(c wm.Card) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Swap replaces the top view with c, such as another root tab, and the views keep their order.
+// Swap replaces the top view with c while preserving the rest of the stack.
 func (h *Hub) Swap(c wm.Card) tea.Cmd {
 	h.opened()
 	top := h.Top()
@@ -404,7 +384,7 @@ func (h *Hub) Swap(c wm.Card) tea.Cmd {
 	return tea.Batch(h.send(top, wm.FocusMsg{}), closed(top), c.Init(), h.send(c, wm.FocusMsg{Focused: true}))
 }
 
-// Close closes c wherever it is stacked. The root stays.
+// Close removes c from anywhere on the stack except the root view.
 func (h *Hub) Close(c wm.Card) tea.Cmd {
 	i := slices.Index(h.stack, c)
 	switch {
@@ -417,8 +397,7 @@ func (h *Hub) Close(c wm.Card) tea.Cmd {
 	return tea.Batch(h.send(c, wm.FocusMsg{}), closed(c))
 }
 
-// Say gives the hub a note. Work in flight shows beside a spinner in the hub's foot while it lasts. An outcome returns its toast, drawn
-// nowhere in the hub, and ends the work in flight.
+// Say updates the footer spinner for NoteBusy or clears it and emits a toast for other levels.
 func (h *Hub) Say(text string, level NoteLevel) tea.Cmd {
 	if level == NoteBusy {
 		h.Busy(text)
@@ -428,8 +407,7 @@ func (h *Hub) Say(text string, level NoteLevel) tea.Cmd {
 	return wm.Notify(text, noteToasts[level])
 }
 
-// Busy shows work in flight beside a spinner in the hub's foot and returns the note's number, which the work's starter later passes to
-// Over. The text may be empty, which shows the spinner alone.
+// Busy starts a footer spinner with text and returns a generation token for Over.
 func (h *Hub) Busy(text string) int {
 	if !h.busy {
 		h.busySince, h.spun = time.Now(), 0
@@ -439,30 +417,29 @@ func (h *Hub) Busy(text string) int {
 	return h.gen
 }
 
-// Over says that a note's work ended. The note clears when it still has that number, and a later note stays unchanged, such as a note for
-// other work started in the meantime.
+// Over clears the footer spinner if its generation matches note.
 func (h *Hub) Over(note int) {
 	if h.gen == note {
 		h.Quiet()
 	}
 }
 
-// Fail returns a failure reason's error toast and ends the work in flight.
+// Fail clears the footer spinner and emits an error toast.
 func (h *Hub) Fail(text string) tea.Cmd { return h.Say(text, NoteFailed) }
 
-// Done returns finished work's success toast and ends the work in flight.
+// Done clears the footer spinner and emits a success toast.
 func (h *Hub) Done(text string) tea.Cmd { return h.Say(text, NoteDone) }
 
-// Quiet clears the work in flight from the hub's foot.
+// Quiet clears the footer spinner.
 func (h *Hub) Quiet() {
 	h.gen++
 	h.note, h.busy = "", false
 }
 
-// Waiting reports whether the hub's work is still in flight.
+// Waiting reports whether a footer spinner is active.
 func (h *Hub) Waiting() bool { return h.busy }
 
-// send passes a message to a hub view and keeps the card it returns in the view's place.
+// send delivers msg to view c and stores any replacement card returned.
 func (h *Hub) send(c wm.Card, msg tea.Msg) tea.Cmd {
 	next, cmd := c.Update(msg)
 	if i := slices.Index(h.stack, c); i >= 0 && next != nil {
@@ -471,8 +448,7 @@ func (h *Hub) send(c wm.Card, msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// Title returns the first view's title. From a view opened over it, it returns the back mark and the full trail to that view, each view
-// named once.
+// Title returns the full breadcrumb title for the active stack.
 func (h *Hub) Title() string {
 	if forms := h.Titles(); len(forms) > 0 {
 		return forms[0]
@@ -480,9 +456,7 @@ func (h *Hub) Title() string {
 	return ""
 }
 
-// Titles returns the hub's title forms, longest first (wm.Titled): the full trail, then the trail through its last views, one view fewer
-// each time down to the top view's name alone. Every form shows its views' names whole, so the frame shows the longest form that fits and
-// never a cut trail. The forms are made again only after the views' names changed.
+// Titles returns breadcrumb title variants from longest to shortest without truncating individual titles.
 func (h *Hub) Titles() []string {
 	names := h.names(nil)
 	if slices.Equal(names, h.trailNames) && h.trailForms != nil {
@@ -492,7 +466,7 @@ func (h *Hub) Titles() []string {
 	return h.trailForms
 }
 
-// names returns the given names followed by every stacked view's name, each named once.
+// names appends non-empty view titles to names, skipping consecutive duplicates.
 func (h *Hub) names(names []string) []string {
 	for _, view := range h.stack {
 		if title := view.Title(); title != "" && (len(names) == 0 || names[len(names)-1] != title) {
@@ -502,8 +476,7 @@ func (h *Hub) names(names []string) []string {
 	return names
 }
 
-// trails returns a trail's forms, longest first: the first name alone for a trail with one name, otherwise the back mark and the names
-// from the first view to the top view, then the same without the first names, down to the back mark and the top view's name.
+// trails formats progressively shorter breadcrumb strings from names using glyph g.
 func trails(g theme.Glyphs, names []string) []string {
 	switch len(names) {
 	case 0:
@@ -532,25 +505,22 @@ func (h *Hub) Init() tea.Cmd { return h.Root().Init() }
 
 func (h *Hub) Selectable() bool { return true }
 
-// hubWidth and hubHeight are a hub's columns and rows on a screen with room to spare around it.
+// hubWidth and hubHeight are default dialog dimensions on large screens.
 const hubWidth, hubHeight = 104, 30
 
-// dialogMarginX and dialogMarginY are the columns and rows that the screen must show on each side of a dialog's frame for the dialog to
-// float. With less, the dialog covers the screen on that axis, because a thin strip beneath it only adds noise.
+// dialogMarginX and dialogMarginY are minimum screen margins before a dialog expands to full size.
 const dialogMarginX, dialogMarginY = 12, 3
 
-// dialogChromeY is the number of rows that a dialog's frame adds around its content: the border and the inset above and below.
+// dialogChromeY is the vertical frame overhead (border plus top/bottom inset).
 const dialogChromeY = 2 * (1 + space.InsetY)
 
-// dialogChromeX returns the number of columns that a dialog's frame adds around its content on a terminal cols columns wide: the border
-// and the inset on each side, the same inset the window manager keeps there.
+// dialogChromeX returns the horizontal frame overhead on a cols-wide terminal.
 func dialogChromeX(cols int) int { return 2 * (1 + space.InsetXAt(cols)) }
 
-// dialogScreenW and dialogScreenH are the screen columns and rows that a dialog assumes before the app has a screen.
+// dialogScreenW and dialogScreenH are fallback screen dimensions before Screen is known.
 const dialogScreenW, dialogScreenH = 120, 40
 
-// dialogSize returns the content size for a dialog of w by h: w by h, centered on a screen with room around the frame, and the full screen
-// on an axis without that room. Hubs and menus both open at this size.
+// dialogSize clamps dialog dimensions (w, h) to centered size or full screen when margins are tight.
 func dialogSize(screen func() (int, int), w, h int) (int, int) {
 	sw, sh := dialogScreenW, dialogScreenH
 	if screen != nil {
@@ -565,22 +535,20 @@ func dialogSize(screen func() (int, int), w, h int) (int, int) {
 	return w, h
 }
 
-// DialogSize returns the opening content size for another dialog, such as an extension's modal widget, by the hub and menu rule: w by h
-// centered on a screen with room around its frame, and the full screen on an axis without that room. A zero w or h takes the hub size.
+// DialogSize computes centered or full-screen dialog dimensions using default hub dimensions for zero values.
 func DialogSize(screen func() (int, int), w, h int) (int, int) {
 	return dialogSize(screen, cmp.Or(w, hubWidth), cmp.Or(h, hubHeight))
 }
 
-// Fitted is a hub view that knows its row count at a width, so the hub opens only as tall as its content.
+// Fitted is implemented by hub views that report their row height at width w.
 type Fitted interface {
 	Rows(w int) int
 }
 
-// hubLeast is a hub's smallest opening height, with room for an empty view's text.
+// hubLeast is the minimum opening height of a hub dialog.
 const hubLeast = 7
 
-// MinSize opens the hub at a readable width, centered on a large screen and covering a small one. Its height fits its tallest view plus the
-// rows it keeps along its bottom for its foot.
+// MinSize computes the hub's opening size from its views and reserved footer height.
 func (h *Hub) MinSize() (int, int) {
 	w, _ := dialogSize(h.screen, hubWidth, 0)
 	ht := hubLeast
@@ -595,24 +563,22 @@ func (h *Hub) MinSize() (int, int) {
 	return dialogSize(h.screen, w, ht+footRows)
 }
 
-// Raw reports whether the top view asks for every key as typed.
+// Raw reports whether the top view expects all raw keystrokes.
 func (h *Hub) Raw() bool {
 	r, ok := h.Top().(wm.Raw)
 	return ok && r.Raw()
 }
 
-// Typing reports whether letters and numbers typed now go into the top view's text (wm.Typer), so a number types there instead of pressing
-// a numbered button.
+// Typing reports whether keystrokes go to the top view's text input.
 func (h *Hub) Typing() bool { return wm.TakesText(h.Top()) }
 
-// Contexts returns the top view's keymap contexts. Going back and reloading are added while the view ignores typing, or while its typing
-// only filters a pick list. A key capture, a question or an open cell keeps those keys out.
+// Contexts returns active keymap contexts, adding HubViewContext and HubEmptyContext when applicable.
 func (h *Hub) Contexts() []string {
 	var out []string
 	if c, ok := h.Top().(wm.Contexter); ok {
 		out = c.Contexts()
 	}
-	// A form answers esc itself and may take any letter, so the hub's own keys stay out of it
+	// Form handles Escape directly and accepts arbitrary text, so omit hub contexts.
 	_, form := h.face().(*Form)
 	list, listed := h.face().(*List)
 	filtering := listed && list.Picks() && slices.Contains(out, keys.Search)
@@ -625,7 +591,7 @@ func (h *Hub) Contexts() []string {
 	return out
 }
 
-// Answers reports whether the top view uses the action, so a key that it leaves unused goes to the next action bound to that key.
+// Answers reports whether the top view or hub.empty consumes action.
 func (h *Hub) Answers(action string) bool {
 	if action == "hub.empty" {
 		return h.empties()
@@ -634,7 +600,7 @@ func (h *Hub) Answers(action string) bool {
 	return !ok || a.Answers(action)
 }
 
-// takesTyping reports whether a view with these contexts takes typed text, so letter keys must reach it.
+// takesTyping reports whether any context in ctxs accepts typed text.
 func takesTyping(ctxs []string) bool {
 	for _, c := range ctxs {
 		switch c {
@@ -645,16 +611,14 @@ func takesTyping(ctxs []string) bool {
 	return false
 }
 
-// Hints returns the top view's buttons with the way out last: cancel on a form, back from a view opened over another and from every job
-// step after the first, close from the first view, and back from an area page's first view too, which gives the keys back to the areas. A
-// view that asks a question or captures a key shows its own way out.
+// Hints returns the top view's action hints with the back/close/cancel hint appended.
 func (h *Hub) Hints() []wm.Hint {
 	var hints []wm.Hint
 	if c, ok := h.Top().(wm.Hinter); ok {
 		hints = c.Hints()
 	}
 	out, label := "hub.back", lang.T("back")
-	// A job in steps goes back a step from every step after its first, so only its first step closes the dialog or cancels the job
+	// Multi-step flows go back to the prior step instead of closing the dialog.
 	steps, stepped := h.Top().(*Steps)
 	later := stepped && steps.Len() > 1
 	if len(h.stack) == 1 && (h.menu == nil || h.menu.areas == h) && !later {
@@ -674,7 +638,7 @@ func (h *Hub) Hints() []wm.Hint {
 		if top.capture != nil || top.ask != nil || top.edit != nil {
 			return hints
 		}
-		// Esc in a filter clears what was typed before it leaves
+		// Escape clears an active filter before closing.
 		if top.pick || top.bar.Active() {
 			out = "search.close"
 			if top.Query() != "" || !top.pick {
@@ -682,7 +646,7 @@ func (h *Hub) Hints() []wm.Hint {
 			}
 		}
 	}
-	// A choice list has no empty row, so it shows a button that empties it.
+	// Choice lists show an explicit button to clear the selection.
 	if _, listed := h.face().(*List); listed && h.empties() {
 		hints = append(slices.Clone(hints), wm.Hint{Action: "hub.empty"})
 	}
@@ -699,7 +663,7 @@ func (h *Hub) Status() string {
 	return ""
 }
 
-// Cursor returns the top view's cursor while it sits in the body rows in sight, and none while the foot covers it.
+// Cursor returns the top view's cursor if within the visible body area above the footer.
 func (h *Hub) Cursor() *tea.Cursor {
 	if c, ok := h.Top().(wm.Cursorer); ok {
 		if at := c.Cursor(); at != nil && at.Y < h.sight {
@@ -709,14 +673,13 @@ func (h *Hub) Cursor() *tea.Cursor {
 	return nil
 }
 
-// Grabs reports whether a press at the cell grabs a scrollbar in the top view. The rows that the foot covers grab nothing.
+// Grabs reports whether pressing (x, y) grabs a scrollbar within the visible body area.
 func (h *Hub) Grabs(x, y int) bool {
 	g, ok := h.Top().(wm.Grabber)
 	return ok && y < h.sight && g.Grabs(x, y)
 }
 
-// Hover passes the pointer to the top view, which lights a scrollbar under it, and reports whether the view's look changed. The rows that
-// the foot covers light nothing.
+// Hover updates scrollbar hover state within the visible body area.
 func (h *Hub) Hover(x, y int) bool {
 	if y >= h.sight {
 		x, y = -1, -1
@@ -724,35 +687,34 @@ func (h *Hub) Hover(x, y int) bool {
 	return hoverOf(h.Top(), x, y)
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls one of the top view's panes.
+// Wheels reports whether wheel scrolling at (x, y) scrolls a pane within the visible body area.
 func (h *Hub) Wheels(x, y int) bool { return y < h.sight && wheelsOf(h.Top(), x, y) }
 
-// Tracks reports whether the top view follows every pointer move, such as a terminal that reports the mouse to its program.
+// Tracks reports whether the top view tracks all pointer motion.
 func (h *Hub) Tracks() bool { return tracksAll(h.Top()) }
 
-// tracksAll reports whether a view follows every pointer move.
+// tracksAll reports whether card c tracks pointer motion.
 func tracksAll(c wm.Card) bool {
 	t, ok := c.(wm.Tracker)
 	return ok && t.Tracks()
 }
 
-// hoverOf tells a view where the pointer is, -1, -1 once it left the view, and reports whether the view's look changed.
+// hoverOf sends pointer coordinates to card c and reports whether its appearance changed.
 func hoverOf(c wm.Card, x, y int) bool {
 	hv, ok := c.(wm.Hoverer)
 	return ok && hv.Hover(x, y)
 }
 
-// wheelsOf reports whether a wheel turn at the cell scrolls one of the view's own panes.
+// wheelsOf reports whether wheel scrolling at (x, y) scrolls a pane in card c.
 func wheelsOf(c wm.Card, x, y int) bool {
 	w, ok := c.(wm.Wheeler)
 	return ok && w.Wheels(x, y)
 }
 
-// spin returns the current spinner frame beside work in flight.
+// spin returns the current footer spinner frame index.
 func (h *Hub) spin() int { return SpinFrame(h.busySince) }
 
-// Animate steps the top view's motion and the spinner beside work in flight, and draws again only when either changed. The spinner counts
-// only while the foot shows it, because a question or a key capture prompt takes the foot's place over the note.
+// Animate advances the top view and footer spinner animations.
 func (h *Hub) Animate(dt float64) bool {
 	moved := false
 	if h.Waiting() && !h.prompting() {
@@ -764,14 +726,13 @@ func (h *Hub) Animate(dt float64) bool {
 	return (ok && a.Animate(dt)) || moved
 }
 
-// Awake keeps the frames coming while the top view moves or work is in flight.
+// Awake reports whether the top view or footer spinner is animating.
 func (h *Hub) Awake() bool {
 	w, ok := h.Top().(wm.Waker)
 	return h.Waiting() || (ok && w.Awake())
 }
 
-// Back handles esc while the hub's view takes typing and has no own step back: a job in steps goes back a step, a stacked view closes, and
-// the root lets the hub close.
+// Back handles Escape by stepping back in Steps, popping the stack, or letting the root close.
 func (h *Hub) Back() bool {
 	if steps, ok := h.Top().(*Steps); ok {
 		if cmd, stepped := steps.back(); stepped {
@@ -786,7 +747,7 @@ func (h *Hub) Back() bool {
 	return true
 }
 
-// back takes one step back: the top view steps back first, then a filter clears, then the top view goes away.
+// back steps back through the top view, clears an active filter, or closes the view.
 func (h *Hub) back() tea.Cmd {
 	if b, ok := h.Top().(wm.Backer); ok && b.Back() {
 		return nil
@@ -799,8 +760,7 @@ func (h *Hub) back() tea.Cmd {
 	return h.away()
 }
 
-// away removes the top view: a job in steps goes back a step, a stacked view closes, an area page's first view gives the keys back to the
-// areas, and any other hub's first view closes the dialog.
+// away pops a step, pops the stack, returns focus to menu areas, or dismisses the dialog.
 func (h *Hub) away() tea.Cmd {
 	if steps, ok := h.Top().(*Steps); ok {
 		if cmd, stepped := steps.back(); stepped {
@@ -830,14 +790,13 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 		return h, nil
 	case wm.Addressed:
-		// A message for a view goes to that view, wherever it is stacked
+		// Forward addressed messages to the matching stacked view.
 		if view := h.holder(msg.Addressee()); view != nil {
 			return h, h.send(view, msg)
 		}
 		return h, nil
 	case wm.FocusMsg:
-		// The window manager closes a hub overlay when it loses the focus, so losing the focus means leaving the screen. The hub notifies its
-		// views and owners, which may change other cards' content
+		// Window manager dismisses a hub overlay on blur; notify views and onClose callbacks.
 		Stir()
 		h.shown = msg.Focused
 		cmds := []tea.Cmd{h.send(h.Top(), msg)}
@@ -851,7 +810,7 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 		return h, tea.Batch(cmds...)
 	case wm.ActionMsg:
-		// The hub's own step back closes views or clears a filter, which may change other cards' content
+		// Hub navigation actions may mutate shared card state.
 		switch msg.ID {
 		case "hub.empty":
 			if h.empties() {
@@ -867,7 +826,7 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 				return h, h.back()
 			}
 		case "search.close":
-			// Esc on a pick list first clears the typed text, then goes back, and closes the hub from its first view
+			// Escape on a pick list clears typed filter text before navigating back.
 			if l, ok := h.face().(*List); ok && l.pick {
 				Stir()
 				if before := l.Query(); before != "" {
@@ -878,8 +837,7 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			}
 		}
 	case tea.MouseMsg:
-		// The foot's rows, and the body rows that a tall foot covers, ignore presses and the wheel. A drag that a view took hold of follows
-		// the pointer there too, and ends wherever the button comes up
+		// Ignore clicks and wheel events on rows covered by the footer; active drags continue.
 		switch msg.(type) {
 		case tea.MouseClickMsg, tea.MouseWheelMsg:
 			if msg.Mouse().Y >= h.sight {
@@ -890,24 +848,23 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return h, h.send(h.Top(), msg)
 }
 
-// prompting reports whether the face view shows a question or a key capture prompt in the hub's foot.
+// prompting reports whether the active view displays an inline prompt in the hub footer.
 func (h *Hub) prompting() bool {
 	g, ok := h.face().(guest)
 	return ok && g.prompting()
 }
 
-// guest is a view that leaves the rows along its bottom to its hub. The hub shows the view's question or key capture prompt instead of the
-// hub's note.
+// guest is implemented by views that delegate their footer area to a hosting Hub.
 type guest interface {
 	host()
 	prompting() bool
 	prompted(w int) []string
 }
 
-// Every kit view that keeps its own foot leaves the foot to its hub.
+// Views supporting hub footer delegation.
 var _ = []guest{(*lister)(nil), (*Page)(nil)}
 
-// hostView marks the view, and each step in a job of steps, as on the hub when the view leaves its bottom rows to the hub.
+// hostView marks c (and any nested steps) as hosted by a Hub.
 func hostView(c wm.Card) {
 	if g, ok := c.(guest); ok {
 		g.host()
@@ -919,8 +876,7 @@ func hostView(c wm.Card) {
 	}
 }
 
-// footLines returns the text that the hub shows in its foot: the face's question or key capture prompt first, then the work in flight. It
-// returns nothing while there is neither.
+// footLines returns footer lines from the active view's prompt or the hub's busy note.
 func (h *Hub) footLines(w int) []string {
 	if g, hosts := h.face().(guest); hosts {
 		if said := g.prompted(w); said != nil {
@@ -930,22 +886,15 @@ func (h *Hub) footLines(w int) []string {
 	return h.noteLines(w)
 }
 
-// View returns the top view over the foot. The foot keeps a gap and one row of text (footRows), and the top view is laid out above them.
-// Text that is there for a moment, a question, a key capture prompt or a busy note, shows in the kept rows, and when it needs more it
-// covers the top view's last rows without moving any row above them. A top view that draws more rows than it is given, or a foot taller
-// than the hub, makes the hub taller than its rows, and the window around it scrolls them, so nothing is cut. A frame that only moves the
-// note's spinner draws the spinner's line again and keeps the top view's last drawing, padded once.
+// View renders the top view above the reserved footer, overlaying tall footers and updating spinner frames cleanly.
 func (h *Hub) View(w, ht int) string {
 	h.w, h.h = w, ht
 	if narrow(w) {
-		// A pane too narrow for text shows neither the top view nor the foot, and sets the rows in sight to zero, so the pointer and the
-		// cursor reach nothing
+		// Clear visible sight on narrow panes so pointer and cursor events target nothing.
 		h.sight, h.body.ok = 0, false
 		return blank(ht)
 	}
-	// The face learns that it is on the hub first, so it leaves its foot to the hub. The top view is laid out above the rows kept for the
-	// foot, and a question, a key capture prompt or a busy note that needs more rows covers the view's last rows without laying the view out
-	// again
+	// Mark the face view as hosted before rendering so it delegates its footer to the hub.
 	hostView(h.face())
 	foot := footOf(h.footLines(w), ht, footRows)
 	body := footBody(ht, footRows)
@@ -959,8 +908,7 @@ func (h *Hub) View(w, ht int) string {
 		*b = bodyShot{ok: true, w: w, rows: body, view: view, lines: lines, cut: -1}
 	}
 	h.sight = footSight(ht, len(foot))
-	// A view that draws more rows than the body shows every row above the foot, and the hub comes out taller than its rows, which the window
-	// around it scrolls
+	// Allow overflowing body content to extend above the footer for outer scrolling.
 	if len(b.lines) > body {
 		h.sight = len(b.lines)
 	}
@@ -976,10 +924,7 @@ func (h *Hub) View(w, ht int) string {
 	return b.text + "\n" + strings.Join(foot, "\n")
 }
 
-// noteLines returns the work in flight beside its spinner, wrapped so it reads in full and set at the text column, and nothing while no
-// work is in flight. The spinner turns in the mark column, so the text starts at the text column. A spinner wider than the mark column,
-// such as the moon's phases, turns at the text column instead, with a blank after it, and every line of the note starts after that blank.
-// The note is wrapped and painted once, and the spinner's line is painted again for each frame.
+// noteLines formats the active busy note with its spinner in the mark column, caching wrapped lines.
 func (h *Hub) noteLines(w int) []string {
 	if !h.busy {
 		return nil
@@ -987,7 +932,7 @@ func (h *Hub) noteLines(w int) []string {
 	t := h.env.Theme
 	cool := func(s string) string { return render.Cool(s, t) }
 	lead, indent := leadPad, ""
-	// A wide spinner shows only while the text keeps its narrowest column beside it, and the note goes without it otherwise
+	// Omit wide spinners when text column width would fall below textLeast.
 	wide := spinnerWidth(t)
 	roomy := textWidth(w)-(wide+space.Lead-space.Mark) >= textLeast
 	if wide > space.Mark && roomy {
@@ -1021,7 +966,7 @@ func (h *Hub) noteLines(w int) []string {
 	return n.lines
 }
 
-// spinnerWidth returns the width of the theme's widest spinner frame.
+// spinnerWidth returns the maximum display width of the theme's spinner frames.
 func spinnerWidth(t theme.Theme) int {
 	n := 0
 	for _, frame := range t.Glyphs.Spinner {
@@ -1030,7 +975,7 @@ func spinnerWidth(t theme.Theme) int {
 	return n
 }
 
-// padRight returns s padded with spaces to n cells.
+// padRight pads s with trailing spaces to at least n cells.
 func padRight(s string, n int) string {
 	if w := ansi.StringWidth(s); w < n {
 		return s + strings.Repeat(" ", n-w)

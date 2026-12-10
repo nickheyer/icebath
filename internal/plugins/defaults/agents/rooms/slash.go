@@ -24,10 +24,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Runs the words after /rooms as the profile of the session they were typed in, as words typed in a session: a person a chat app limits to
-// some of its commands runs only the words that read. Words not understood answer with what they take, which the session shows as it is
-// rather than
-// under the mark of a refusal
+// Executes /rooms subcommands for the active session profile; restricted chat-app callers can run read-only commands.
 func (c commands) rooms(ctx context.Context, call *slash.Call) (string, error) {
 	said, _, err := c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Session: call.SessionID, Limited: call.Commands != nil,
 		Chat: true}, call.Argument)

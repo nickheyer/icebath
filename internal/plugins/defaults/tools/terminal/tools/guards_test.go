@@ -19,7 +19,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// The terminal tools over a host of the test's own, with the approvals of the profile, the default profile in use and no sudo password
+// preparing creates a test registrant with default profile config and no sudo password.
 func preparing(t *testing.T) (*registrant, *config.Config, *approvals.Approvals) {
 	t.Helper()
 	dir := t.TempDir()
@@ -46,24 +46,24 @@ func preparing(t *testing.T) (*registrant, *config.Config, *approvals.Approvals)
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	// The place the settings name by default, on this machine, and a sandbox
+	// Register a local default backend and an isolated sandbox backend.
 	host.Register(places{{Name: cfg.GetString(terminalconfig.Backend), Title: "Here"}, {Name: "box", Title: "Box", Isolated: true}})
 	return &registrant{host: host, config: cfg, approvals: checks, tools: &tools.Registry{}, hooks: points}, cfg, checks
 }
 
-// Places commands run in, as a terminal plugin offers them
+// places is a mock backend provider for tests.
 type places []terminal.Backend
 
 func (p places) Backends() []terminal.Backend { return p }
 
-// A check of commands that counts how often it is asked and gives the verdict
+// asking records command approval check invocations and returns a fixed verdict.
 type asking struct {
 	asked   int
 	verdict tools.Verdict
-	// Command, folder and isolation of the last ask
+	// Command, directory, and isolation from the last check call.
 	command, cwd string
 	isolated     bool
-	// Runs inside each ask, such as a cancel of the context
+	// Optional callback executed during check (e.g., to cancel context).
 	during func()
 }
 
@@ -76,12 +76,12 @@ func (a *asking) check(_ context.Context, command, cwd string, isolated bool) to
 	return a.verdict
 }
 
-// A terminal call of the session whose commands the check judges, with the decision made ahead for it
+// preparedCall creates a terminal tool call with a pre-computed approval decision.
 func preparedCall(cfg *config.Config, check *asking, p *tools.Prepared) *tools.Call {
 	return &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Command: check.check}, Prepared: p}
 }
 
-// What the model reads of a refusal, empty when the command may run
+// refusalResult decodes a terminal refusal JSON payload.
 type refusalResult struct {
 	Error  string `json:"error"`
 	Status string `json:"status"`
@@ -94,18 +94,18 @@ func refusalOf(t *testing.T, text string) refusalResult {
 		return out
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("the refusal is no JSON: %s", text)
+		t.Fatalf("refusal is not valid JSON: %s", text)
 	}
 	return out
 }
 
-// A check that refuses every command it is asked about, so a call that asks shows it
+// refusing returns a mock approval checker that rejects every command.
 func refusing() *asking {
 	return &asking{verdict: tools.Verdict{Refusal: &tools.Refusal{Message: "BLOCKED: asked again.", Outcome: "denied"}}}
 }
 
-// A decision made ahead is used for the identical command, folder and isolation alone, and only once: the second look at the same call,
-// and any call whose command, workdir or isolation differs, asks again, and the decision is spent either way
+// TestADecisionMadeAheadIsUsedOnceForTheSameCommand verifies that a pre-computed decision
+// is consumed once only when command, workdir, and isolation match.
 func TestADecisionMadeAheadIsUsedOnceForTheSameCommand(t *testing.T) {
 	r, cfg, _ := preparing(t)
 	ctx := context.Background()
@@ -117,11 +117,11 @@ func TestADecisionMadeAheadIsUsedOnceForTheSameCommand(t *testing.T) {
 	call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: yes})
 	refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
 	if refusal != "" || note != yes.Note || check.asked != 0 || call.Prepared != nil {
-		t.Fatalf("the decision made ahead gives %q and %q after %d asks, the call keeps %+v", refusal, note, check.asked, call.Prepared)
+		t.Fatalf("prepared decision gave %q / %q after %d asks, remaining prepared=%+v", refusal, note, check.asked, call.Prepared)
 	}
 	refusal, note = r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
 	if got := refusalOf(t, refusal); got.Error != "BLOCKED: asked again." || got.Status != "blocked" || note != "" || check.asked != 1 {
-		t.Fatalf("the second look gives %+v and %q after %d asks", got, note, check.asked)
+		t.Fatalf("second approve gave %+v / %q after %d asks", got, note, check.asked)
 	}
 
 	cases := []struct {
@@ -131,34 +131,34 @@ func TestADecisionMadeAheadIsUsedOnceForTheSameCommand(t *testing.T) {
 		command  string
 		isolated bool
 	}{
-		{"another command", preparedKey(command, "", false), request{command: "rm -rf build"}, "rm -rf build", false},
-		{"the command with a space more", preparedKey(command, "", false), request{command: command + " "}, command + " ", false},
-		{"another workdir", preparedKey(command, "", false), request{command: command, workdir: "sub"}, command, false},
-		{"no workdir where one was decided", preparedKey(command, "sub", false), request{command: command}, command, false},
-		{"an isolated backend where a local one was decided", preparedKey(command, "", false), request{command: command}, command, true},
-		{"a local backend where an isolated one was decided", preparedKey(command, "", true), request{command: command}, command, false},
+		{"different command", preparedKey(command, "", false), request{command: "rm -rf build"}, "rm -rf build", false},
+		{"command with trailing space", preparedKey(command, "", false), request{command: command + " "}, command + " ", false},
+		{"different workdir", preparedKey(command, "", false), request{command: command, workdir: "sub"}, command, false},
+		{"missing workdir", preparedKey(command, "sub", false), request{command: command}, command, false},
+		{"isolated vs local backend", preparedKey(command, "", false), request{command: command}, command, true},
+		{"local vs isolated backend", preparedKey(command, "", true), request{command: command}, command, false},
 	}
 	for _, c := range cases {
 		check := refusing()
 		call := preparedCall(cfg, check, &tools.Prepared{Key: c.key, Verdict: yes})
 		refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: c.isolated}}, c.req, c.command, cwd)
 		if refusalOf(t, refusal).Error != "BLOCKED: asked again." || check.asked != 1 || call.Prepared != nil {
-			t.Errorf("for %s the decision made ahead was used (%d asks), or kept: %+v", c.name, check.asked, call.Prepared)
+			t.Errorf("%s: prepared decision was reused (%d asks) or retained: %+v", c.name, check.asked, call.Prepared)
 		}
 		if check.command != c.command || check.cwd != cwd || check.isolated != c.isolated {
-			t.Errorf("for %s the check was asked of %q in %q, isolated %v", c.name, check.command, check.cwd, check.isolated)
+			t.Errorf("%s: check received (%q, %q, isolated=%v)", c.name, check.command, check.cwd, check.isolated)
 		}
 	}
-	// The same workdir and isolation as decided use it
+	// Matching workdir and isolation should consume the prepared decision.
 	check = refusing()
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "sub", true), Verdict: yes})
 	if refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: true}}, request{command: command, workdir: "sub"}, command,
 		cwd); refusal != "" || check.asked != 0 {
-		t.Fatalf("the decision made ahead for the workdir on an isolated backend was not used: %s", refusal)
+		t.Fatalf("matching prepared decision on isolated backend was rejected: %s", refusal)
 	}
 }
 
-// A yes that came of the policy in force, with nobody asked, is never used: the policy in force as the command runs decides
+// TestAPolicyYesIsNeverReused verifies that non-user/non-smart policy approvals are re-evaluated at execution time.
 func TestAPolicyYesIsNeverReused(t *testing.T) {
 	r, cfg, _ := preparing(t)
 	ctx := context.Background()
@@ -172,12 +172,12 @@ func TestAPolicyYesIsNeverReused(t *testing.T) {
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: yes})
 		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir())
 		if refusalOf(t, refusal).Error != "BLOCKED: asked again." || note != "" || check.asked != 1 || call.Prepared != nil {
-			t.Errorf("the policy's yes %+v was used: %q after %d asks", yes, refusal, check.asked)
+			t.Errorf("policy verdict %+v was reused: %q after %d asks", yes, refusal, check.asked)
 		}
 	}
 }
 
-// The reviewer's yes holds only while the mode is still smart: switched to asking or to Never, the mode in force decides
+// TestAReviewersYesHoldsOnlyWhileTheModeIsSmart verifies that smart approvals are reused only when smart mode remains active.
 func TestAReviewersYesHoldsOnlyWhileTheModeIsSmart(t *testing.T) {
 	r, cfg, _ := preparing(t)
 	ctx := context.Background()
@@ -191,19 +191,18 @@ func TestAReviewersYesHoldsOnlyWhileTheModeIsSmart(t *testing.T) {
 			t.Fatal(err)
 		}
 		if approvals.Mode(cfg) != mode.value {
-			t.Fatalf("the mode reads %q after it was set to %q", approvals.Mode(cfg), mode.value)
+			t.Fatalf("mode = %q, want %q", approvals.Mode(cfg), mode.value)
 		}
 		check := refusing()
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: yes})
 		refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir())
 		if used := refusal == "" && note == yes.Note && check.asked == 0; used != mode.used {
-			t.Errorf("with the mode %s the reviewer's yes was used: %v (%q after %d asks)", mode.value, used, refusal, check.asked)
+			t.Errorf("mode %s: smart approval used=%v, want %v (%q after %d asks)", mode.value, used, mode.used, refusal, check.asked)
 		}
 	}
 }
 
-// A refusal decided ahead stands without asking again, unless a rule that reads the folder and the settings as the command runs made it:
-// that one is judged again where the command really starts
+// TestARefusalMadeAheadStandsUnlessAFloorMadeIt verifies that prepared refusals remain in effect unless produced by a floor rule.
 func TestARefusalMadeAheadStandsUnlessAFloorMadeIt(t *testing.T) {
 	r, cfg, _ := preparing(t)
 	ctx := context.Background()
@@ -214,7 +213,7 @@ func TestARefusalMadeAheadStandsUnlessAFloorMadeIt(t *testing.T) {
 		call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(command, "", false), Verdict: no})
 		refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, t.TempDir())
 		if got := refusalOf(t, refusal); got.Error != no.Refusal.Message || check.asked != 0 {
-			t.Errorf("the refusal made ahead as %s gives %+v after %d asks", outcome, got, check.asked)
+			t.Errorf("prepared %s refusal gave %+v after %d asks", outcome, got, check.asked)
 		}
 	}
 	for _, outcome := range []string{"hardline", "user_deny"} {
@@ -224,12 +223,12 @@ func TestARefusalMadeAheadStandsUnlessAFloorMadeIt(t *testing.T) {
 		cwd := t.TempDir()
 		refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
 		if refusal != "" || check.asked != 1 || check.cwd != cwd {
-			t.Errorf("the %s refusal made ahead was not judged again in %s: %q after %d asks in %q", outcome, cwd, refusal, check.asked, check.cwd)
+			t.Errorf("prepared %s refusal was not re-evaluated in %s: %q after %d asks in %q", outcome, cwd, refusal, check.asked, check.cwd)
 		}
 	}
 }
 
-// Folder of the running program, and the command that deletes it read from the folder above
+// programDelete returns the parent directory of the running binary and a command deleting the binary directory.
 func programDelete(t *testing.T) (parent, command string) {
 	t.Helper()
 	exe, err := os.Executable()
@@ -244,8 +243,7 @@ func programDelete(t *testing.T) (parent, command string) {
 	return filepath.Dir(dir), "rm -rf " + filepath.Base(dir)
 }
 
-// The rules no answer lets through read the command again in the folder it really starts in and the settings in force: a yes made ahead
-// where the command deleted nothing is refused where it deletes the program, and an always-deny rule added since refuses it
+// TestTheFloorsRunAgainInTheRealFolder verifies that hardline and deny rules are re-evaluated in the actual execution directory.
 func TestTheFloorsRunAgainInTheRealFolder(t *testing.T) {
 	r, cfg, checks := preparing(t)
 	ctx := context.Background()
@@ -260,43 +258,43 @@ func TestTheFloorsRunAgainInTheRealFolder(t *testing.T) {
 		got := refusalOf(t, refusal)
 		if !strings.HasPrefix(got.Error, "BLOCKED (hardline): ") || !strings.Contains(got.Error, "own icebath binary") || got.Status != "blocked" ||
 			note != "" || check.asked != 0 {
-			t.Errorf("the yes %+v made ahead gives %+v in the program's folder after %d asks", yes, got, check.asked)
+			t.Errorf("prepared verdict %+v gave %+v in binary parent after %d asks", yes, got, check.asked)
 		}
 		call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(deletion, "", false), Verdict: yes})
 		if refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: deletion}, deletion, t.TempDir()); refusal != "" ||
 			note != yes.Note {
-			t.Errorf("the yes %+v made ahead was not used where the command deletes nothing: %s", yes, refusal)
+			t.Errorf("prepared verdict %+v failed in safe temp directory: %s", yes, refusal)
 		}
 	}
 
-	// An always-deny rule the user added after the decision was made ahead
+	// Deny rule added after the pre-approval decision.
 	const push = "git push --force origin main"
 	if err := cfg.Set(approvalsconfig.Deny, []any{"git push --force*"}); err != nil {
 		t.Fatal(err)
 	}
 	if v := checks.Preconfirmed(ctx, approvals.Context{Config: cfg}, push, "", false); v.Refusal == nil || v.Refusal.Outcome != "user_deny" {
-		t.Fatalf("the deny rule does not refuse the push: %+v", v)
+		t.Fatalf("deny rule did not reject push: %+v", v)
 	}
 	check := refusing()
 	call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(push, "", false), Verdict: tools.Verdict{User: true}})
 	refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: push}, push, t.TempDir())
 	if got := refusalOf(t, refusal); !strings.Contains(got.Error, "'git push --force*'") || check.asked != 0 {
-		t.Fatalf("a yes made ahead of a deny rule gives %+v after %d asks", got, check.asked)
+		t.Fatalf("prepared approval bypassed deny rule: %+v after %d asks", got, check.asked)
 	}
-	// On an isolated backend the program's folder is out of reach, and the deny rule still refuses
+	// On an isolated backend the host binary path is unreachable, while deny rules still apply.
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(deletion, "", true), Verdict: tools.Verdict{User: true, Note: "isolated"}})
 	if refusal, note := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: true}}, request{command: deletion}, deletion,
 		parent); refusal != "" || note != "isolated" {
-		t.Fatalf("the yes made ahead on an isolated backend gives %s", refusal)
+		t.Fatalf("prepared approval failed on isolated backend: %s", refusal)
 	}
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(push, "", true), Verdict: tools.Verdict{User: true}})
 	if refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Isolated: true}}, request{command: push}, push,
 		parent); !strings.Contains(refusalOf(t, refusal).Error, "'git push --force*'") {
-		t.Fatalf("a yes made ahead on an isolated backend runs a command a deny rule names: %s", refusal)
+		t.Fatalf("prepared approval on isolated backend bypassed deny rule: %s", refusal)
 	}
 }
 
-// A command too long or complex to read to the end runs on a person's yes made ahead, never on the reviewer's
+// TestACommandTooComplexToReadStandsOnAPersonsYesAlone verifies that commands exceeding scanner limits honor user approval but not smart approval.
 func TestACommandTooComplexToReadStandsOnAPersonsYesAlone(t *testing.T) {
 	r, cfg, checks := preparing(t)
 	ctx := context.Background()
@@ -310,7 +308,7 @@ func TestACommandTooComplexToReadStandsOnAPersonsYesAlone(t *testing.T) {
 		}
 	}
 	if unread == "" {
-		t.Fatal("no padding ran the scanners out of budget")
+		t.Fatal("failed to construct command exceeding scanner budget")
 	}
 	if err := cfg.Set(approvalsconfig.Mode, approvalsconfig.Smart); err != nil {
 		t.Fatal(err)
@@ -319,28 +317,27 @@ func TestACommandTooComplexToReadStandsOnAPersonsYesAlone(t *testing.T) {
 	call := preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(unread, "", false), Verdict: tools.Verdict{User: true, Note: "approved"}})
 	if refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: unread}, unread, t.TempDir()); refusal != "" || note != "approved" ||
 		check.asked != 0 {
-		t.Fatalf("a person's yes made ahead for the unread command gives %q after %d asks", refusal, check.asked)
+		t.Fatalf("user approval for unscannable command gave %q after %d asks", refusal, check.asked)
 	}
 	call = preparedCall(cfg, check, &tools.Prepared{Key: preparedKey(unread, "", false), Verdict: tools.Verdict{Smart: true, Note: "approved"}})
 	if refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: unread}, unread, t.TempDir()); refusalOf(t, refusal).Error !=
 		"BLOCKED: asked again." || check.asked != 1 {
-		t.Fatalf("the reviewer's yes made ahead for the unread command gives %q after %d asks", refusal, check.asked)
+		t.Fatalf("smart approval for unscannable command gave %q after %d asks", refusal, check.asked)
 	}
 }
 
-// Without an approval system nothing runs, a decision made ahead included
+// TestNoApprovalSystemRunsNothing verifies that commands fail when no approval checker is configured.
 func TestNoApprovalSystemRunsNothing(t *testing.T) {
 	r, cfg, _ := preparing(t)
 	call := &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg},
 		Prepared: &tools.Prepared{Key: preparedKey("ls", "", false), Verdict: tools.Verdict{User: true}}}
 	refusal, _ := r.approve(context.Background(), call, &terminal.Lease{}, request{command: "ls"}, "ls", t.TempDir())
 	if got := refusalOf(t, refusal); got.Error != "Command not run: no approval system can check it in this session." || got.Status != "blocked" {
-		t.Fatalf("a call without an approval system gives %+v", got)
+		t.Fatalf("call without approval system gave %+v", got)
 	}
 }
 
-// The pass ahead judges the command that will run, in the folder it would start in now, and keys the decision on what the call runs; a call
-// refused before approval, a cancelled pass and a call without settings or an approval system are not prepared
+// TestPrepareJudgesTheCommandThatWillRun verifies that prepare evaluates valid calls in the resolved working directory and skips invalid or cancelled calls.
 func TestPrepareJudgesTheCommandThatWillRun(t *testing.T) {
 	r, cfg, _ := preparing(t)
 	ctx := context.Background()
@@ -351,34 +348,34 @@ func TestPrepareJudgesTheCommandThatWillRun(t *testing.T) {
 		command, workdir string
 		startsIn         string
 	}{
-		{"a plain command", map[string]any{"command": "rm -rf build/"}, "rm -rf build/", "", cwd},
-		{"a relative workdir", map[string]any{"command": "ls", "workdir": "sub"}, "ls", "sub", filepath.Join(cwd, "sub")},
-		{"an absolute workdir", map[string]any{"command": "ls", "workdir": "/srv/x"}, "ls", "/srv/x", "/srv/x"},
-		{"a workdir in the home", map[string]any{"command": "ls", "workdir": "~/x"}, "ls", "~/x", "~/x"},
-		{"a background command", map[string]any{"command": "sleep 5", "background": true}, "sleep 5", "", cwd},
-		{"a foreground command ending in &", map[string]any{"command": "sleep 5 &"}, "sleep 5", "", cwd},
-		{"a positive timeout", map[string]any{"command": "ls", "timeout": 30}, "ls", "", cwd},
+		{"plain command", map[string]any{"command": "rm -rf build/"}, "rm -rf build/", "", cwd},
+		{"relative workdir", map[string]any{"command": "ls", "workdir": "sub"}, "ls", "sub", filepath.Join(cwd, "sub")},
+		{"absolute workdir", map[string]any{"command": "ls", "workdir": "/srv/x"}, "ls", "/srv/x", "/srv/x"},
+		{"home workdir", map[string]any{"command": "ls", "workdir": "~/x"}, "ls", "~/x", "~/x"},
+		{"background command", map[string]any{"command": "sleep 5", "background": true}, "sleep 5", "", cwd},
+		{"foreground command ending in &", map[string]any{"command": "sleep 5 &"}, "sleep 5", "", cwd},
+		{"positive timeout", map[string]any{"command": "ls", "timeout": 30}, "ls", "", cwd},
 	}
 	for _, c := range cases {
 		check := &asking{verdict: tools.Verdict{User: true, Note: "yes"}}
 		call := &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: cwd, Command: check.check}, Args: c.args}
 		p, ok := r.prepare(ctx, call)
 		if !ok || p.Key != preparedKey(c.command, c.workdir, false) || !p.Verdict.User || p.Verdict.Note != "yes" {
-			t.Errorf("%s is prepared as %+v, %v", c.name, p, ok)
+			t.Errorf("%s: prepared=%+v ok=%v", c.name, p, ok)
 			continue
 		}
 		if check.asked != 1 || check.command != c.command || check.cwd != c.startsIn || check.isolated {
-			t.Errorf("%s was judged %d times as %q in %q", c.name, check.asked, check.command, check.cwd)
+			t.Errorf("%s: asked %d times for %q in %q (isolated=%v)", c.name, check.asked, check.command, check.cwd, check.isolated)
 		}
 		if call.Prepared != nil {
-			t.Errorf("%s was handed its decision by the pass itself", c.name)
+			t.Errorf("%s: prepare mutated call.Prepared directly", c.name)
 		}
 	}
-	// Arguments given only as text are read
+	// Raw JSON arguments should be decoded when Args is nil.
 	check := &asking{verdict: tools.Verdict{User: true}}
 	call := &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: cwd, Command: check.check}, RawArgs: `{"command":"ls -la"}`}
 	if p, ok := r.prepare(ctx, call); !ok || p.Key != preparedKey("ls -la", "", false) {
-		t.Errorf("a call with its arguments as text is prepared as %+v, %v", p, ok)
+		t.Errorf("raw JSON args gave %+v, ok=%v", p, ok)
 	}
 
 	refusedBefore := []struct {
@@ -386,50 +383,50 @@ func TestPrepareJudgesTheCommandThatWillRun(t *testing.T) {
 		args map[string]any
 		raw  string
 	}{
-		{"no command", map[string]any{}, ""},
-		{"code in place of a command", map[string]any{"code": "print(1)"}, ""},
-		{"a command that is no text", map[string]any{"command": 5}, ""},
-		{"a zero timeout", map[string]any{"command": "ls", "timeout": 0}, ""},
-		{"a negative timeout", map[string]any{"command": "ls", "timeout": -1}, ""},
-		{"a workdir with a separator", map[string]any{"command": "ls", "workdir": "a;b"}, ""},
-		{"a workdir with a substitution", map[string]any{"command": "ls", "workdir": "$(id)"}, ""},
-		{"a foreground notify", map[string]any{"command": "ls", "notify": true}, ""},
-		{"a foreground pty", map[string]any{"command": "ls", "pty": true}, ""},
-		{"a long-lived server in the foreground", map[string]any{"command": "npm run dev"}, ""},
-		{"a background wrapper in the foreground", map[string]any{"command": "nohup ./serve"}, ""},
-		{"an inline & in the foreground", map[string]any{"command": "sleep 5 & echo done"}, ""},
-		{"arguments that are no JSON", nil, "{not json"},
+		{"missing command", map[string]any{}, ""},
+		{"code instead of command", map[string]any{"code": "print(1)"}, ""},
+		{"non-string command", map[string]any{"command": 5}, ""},
+		{"zero timeout", map[string]any{"command": "ls", "timeout": 0}, ""},
+		{"negative timeout", map[string]any{"command": "ls", "timeout": -1}, ""},
+		{"workdir with separator", map[string]any{"command": "ls", "workdir": "a;b"}, ""},
+		{"workdir with substitution", map[string]any{"command": "ls", "workdir": "$(id)"}, ""},
+		{"foreground notify", map[string]any{"command": "ls", "notify": true}, ""},
+		{"foreground pty", map[string]any{"command": "ls", "pty": true}, ""},
+		{"foreground long-lived server", map[string]any{"command": "npm run dev"}, ""},
+		{"foreground background wrapper", map[string]any{"command": "nohup ./serve"}, ""},
+		{"foreground inline &", map[string]any{"command": "sleep 5 & echo done"}, ""},
+		{"invalid JSON", nil, "{not json"},
 	}
 	for _, c := range refusedBefore {
 		check := &asking{verdict: tools.Verdict{User: true}}
 		call := &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: cwd, Command: check.check}, Args: c.args, RawArgs: c.raw}
 		if p, ok := r.prepare(ctx, call); ok || check.asked != 0 {
-			t.Errorf("%s is prepared as %+v after %d asks", c.name, p, check.asked)
+			t.Errorf("%s: prepared=%+v after %d asks", c.name, p, check.asked)
 		}
 	}
 
-	// A pass cancelled while the check ran keeps nothing
+	// Cancelled prepare calls must not return a prepared decision.
 	cancelled, cancel := context.WithCancel(ctx)
 	check = &asking{verdict: tools.Verdict{User: true}, during: cancel}
 	call = &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: cwd, Command: check.check}, Args: map[string]any{"command": "ls"}}
 	if p, ok := r.prepare(cancelled, call); ok || check.asked != 1 {
-		t.Errorf("a cancelled pass is prepared as %+v after %d asks", p, check.asked)
+		t.Errorf("cancelled prepare returned %+v after %d asks", p, check.asked)
 	}
-	for name, env := range map[string]*tools.Env{"no environment": nil, "no settings": {Command: check.check}, "no approval system": {Config: cfg}} {
+	for name, env := range map[string]*tools.Env{"nil env": nil, "nil config": {Command: check.check}, "nil checker": {Config: cfg}} {
 		call := &tools.Call{Name: Terminal, SessionID: "s", Env: env, Args: map[string]any{"command": "ls"}}
 		if p, ok := r.prepare(ctx, call); ok {
-			t.Errorf("a call with %s is prepared as %+v", name, p)
+			t.Errorf("%s: prepared=%+v", name, p)
 		}
 	}
 
-	// On an isolated place the decision is made and keyed as isolated, and a place the settings name that does not exist prepares nothing
+	// Isolated backends key decisions as isolated; unknown backends skip preparation.
 	if err := cfg.Set(terminalconfig.Backend, "box"); err != nil {
 		t.Fatal(err)
 	}
 	check = &asking{verdict: tools.Verdict{Policy: true}}
 	call = &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: cwd, Command: check.check}, Args: map[string]any{"command": "ls"}}
 	if p, ok := r.prepare(ctx, call); !ok || p.Key != preparedKey("ls", "", true) || !check.isolated {
-		t.Errorf("a call on an isolated place is prepared as %+v, %v, judged isolated %v", p, ok, check.isolated)
+		t.Errorf("isolated backend gave %+v, ok=%v, isolated=%v", p, ok, check.isolated)
 	}
 	if err := cfg.Set(terminalconfig.Backend, "nowhere"); err != nil {
 		t.Fatal(err)
@@ -437,12 +434,11 @@ func TestPrepareJudgesTheCommandThatWillRun(t *testing.T) {
 	check = &asking{verdict: tools.Verdict{Policy: true}}
 	call = &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Cwd: cwd, Command: check.check}, Args: map[string]any{"command": "ls"}}
 	if p, ok := r.prepare(ctx, call); ok || check.asked != 0 {
-		t.Errorf("a call on a place that does not exist is prepared as %+v after %d asks", p, check.asked)
+		t.Errorf("missing backend gave %+v after %d asks", p, check.asked)
 	}
 }
 
-// Through the approvals of the profile: a person's answer given in the pass ahead runs the command without asking again, once; a yes of
-// yolo given ahead does not survive yolo being turned off before the command runs
+// TestThePassAheadThroughTheApprovals verifies end-to-end prepared approval reuse and yolo-mode invalidation.
 func TestThePassAheadThroughTheApprovals(t *testing.T) {
 	r, cfg, checks := preparing(t)
 	ctx := context.Background()
@@ -455,27 +451,27 @@ func TestThePassAheadThroughTheApprovals(t *testing.T) {
 
 	p, ok := r.prepare(ctx, call)
 	if !ok || !p.Verdict.User || p.Verdict.Refusal != nil || answers != 1 {
-		t.Fatalf("the pass ahead gives %+v, %v after %d answers", p, ok, answers)
+		t.Fatalf("prepare gave %+v, ok=%v after %d answers", p, ok, answers)
 	}
 	call.Prepared = &p
 	refusal, note := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
 	if refusal != "" || !strings.Contains(note, "approved by the user") || answers != 1 {
-		t.Fatalf("the run after the pass gives %q and %q after %d answers", refusal, note, answers)
+		t.Fatalf("approve after prepare gave %q / %q after %d answers", refusal, note, answers)
 	}
 	if refusal, _ := r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd); refusal != "" || answers != 2 {
-		t.Fatalf("a second run of the call gives %q after %d answers", refusal, answers)
+		t.Fatalf("second approve gave %q after %d answers", refusal, answers)
 	}
 
 	checks.SetYolo("s", true)
 	p, ok = r.prepare(ctx, call)
 	if !ok || !p.Verdict.Policy || answers != 2 {
-		t.Fatalf("the pass ahead under yolo gives %+v, %v after %d answers", p, ok, answers)
+		t.Fatalf("prepare under yolo gave %+v, ok=%v after %d answers", p, ok, answers)
 	}
 	checks.SetYolo("s", false)
 	answer = approvals.Deny
 	call.Prepared = &p
 	refusal, _ = r.approve(ctx, call, &terminal.Lease{}, request{command: command}, command, cwd)
 	if got := refusalOf(t, refusal); !strings.Contains(got.Error, "denied by user") || got.Status != "blocked" || answers != 3 {
-		t.Fatalf("the run after yolo was turned off gives %+v after %d answers", got, answers)
+		t.Fatalf("approve after disabling yolo gave %+v after %d answers", got, answers)
 	}
 }

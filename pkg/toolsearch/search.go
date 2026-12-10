@@ -1,6 +1,4 @@
-// Package toolsearch finds tools by what they say of themselves, for an agent offered more tools than its requests should carry: a catalog
-// of the tools kept out of the requests, searched with BM25 over Porter2 stems, a listing of it that fits a budget of tokens, the entries
-// of a call made through the bridge and the arguments of such a call checked against the tool's schema
+// Package toolsearch provides BM25 search over Porter2-stemmed tool metadata, token-budgeted catalog listings, bridge call parsing, and argument schema validation.
 package toolsearch
 
 import (
@@ -10,34 +8,34 @@ import (
 	"strings"
 )
 
-// Names of the three tools that reach the tools found by search, which no other tool may take
+// Bridge tool names reserved for deferred tool discovery and invocation.
 const (
 	SearchTool   = "tool_search"
 	DescribeTool = "tool_describe"
 	CallTool     = "tool_call"
 )
 
-// Whether the name is one of the three tools that reach those found by search
+// Bridge reports whether name is one of the deferred tool bridge tools.
 func Bridge(name string) bool {
 	return name == SearchTool || name == DescribeTool || name == CallTool
 }
 
-// Most queries one search takes and most names one describe takes
+// Maximum query count per search call and maximum tool names per describe call.
 const (
 	MostQueries = 7
 	MostNames   = 10
 )
 
-// Most entries one tool_call runs
+// MostCalls is the maximum number of invocations allowed in a single tool_call.
 const MostCalls = 10
 
-// Where a tool found by search comes from, as the results say it
+// Source types reported in search results.
 const (
 	SourceMCP    = "mcp"
 	SourcePlugin = "plugin"
 )
 
-// Prefix of the names of the tools of MCP servers, left out of what is searched so every such tool does not match the word mcp
+// Stripped before indexing so MCP tools do not all match the token "mcp".
 const mcpPrefix = "mcp__"
 
 var (
@@ -45,7 +43,7 @@ var (
 	nameSplit = regexp.MustCompile(`[_.:-]`)
 )
 
-// Lower case alphanumeric runs of the text, each stemmed, so what is indexed and what is asked meet
+// Tokens splits text into lowercase alphanumeric tokens and returns their Porter2 stems.
 func Tokens(text string) []string {
 	if text == "" {
 		return nil
@@ -58,8 +56,7 @@ func Tokens(text string) []string {
 	return out
 }
 
-// What of a tool is searched: the words of its name, its label when the name does not hold it, its description and the names of its
-// parameters
+// Text builds the searchable string for a tool from its name, label (if absent from the name), description, and parameter names.
 func Text(name, label, description string, parameters []string) string {
 	words := nameSplit.ReplaceAllString(strings.TrimPrefix(name, mcpPrefix), " ")
 	extra := ""
@@ -69,29 +66,29 @@ func Text(name, label, description string, parameters []string) string {
 	return words + " " + extra + " " + description + " " + strings.Join(parameters, " ")
 }
 
-// One tool a search may find
+// Entry represents a searchable tool in a Catalog.
 type Entry struct {
 	Name        string
 	Description string
-	// Where it comes from as the results say it, SourceMCP or SourcePlugin, and the toolset it is of
+	// Origin source type (SourceMCP or SourcePlugin) and toolset name.
 	Source, SourceName string
-	// Word the listing groups it under, such as the name of its MCP server
+	// Grouping label used in listings, such as the MCP server name.
 	Label string
-	// Names of its parameters at the top of its schema, in their order, and those every call must give
+	// Top-level schema parameter names and required parameter names.
 	Parameters, Required []string
 	tokens               []string
 }
 
-// Tools a search looks through, with what BM25 counts over all of them
+// Catalog indexes tool entries for BM25 search.
 type Catalog struct {
 	entries []Entry
-	// Length of every entry and their mean, and how many entries hold each token
+	// Document lengths, mean document length, and document frequencies per stem.
 	lengths []int
 	average float64
 	holding map[string]int
 }
 
-// A catalog of the entries, each indexed by the stems of its searched text
+// NewCatalog indexes entries by their stemmed searchable text.
 func NewCatalog(entries []Entry) *Catalog {
 	c := &Catalog{entries: make([]Entry, len(entries)), lengths: make([]int, len(entries)), holding: map[string]int{}}
 	total := 0
@@ -112,10 +109,10 @@ func NewCatalog(entries []Entry) *Catalog {
 	return c
 }
 
-// What the catalog holds, in the order the entries were given
+// Entries returns the catalog's entries in input order.
 func (c *Catalog) Entries() []Entry { return c.entries }
 
-// How many entries the catalog holds
+// Len returns the number of entries in the catalog.
 func (c *Catalog) Len() int { return len(c.entries) }
 
 // BM25 parameters
@@ -124,12 +121,12 @@ const (
 	bm25B  = 0.75
 )
 
-// Inverse document frequency of a token held by that many of the n entries
+// idf computes the BM25 inverse document frequency for a term appearing in held of n entries.
 func idf(held, n int) float64 {
 	return math.Log(1 + (float64(n)-float64(held)+0.5)/(float64(held)+0.5))
 }
 
-// BM25 of the query's tokens against one entry's
+// score computes the BM25 relevance score of query stems against entry i.
 func (c *Catalog) score(query []string, i int) float64 {
 	frequency := map[string]int{}
 	for _, token := range c.entries[i].tokens {
@@ -148,7 +145,7 @@ func (c *Catalog) score(query []string, i int) float64 {
 	return score
 }
 
-// Token of the query fewest entries hold, the word that names what is wanted: an entry must hold it to be found
+// gate returns the rarest query stem (highest IDF), which matching entries must contain.
 func (c *Catalog) gate(query []string) string {
 	best, bestIDF := query[0], idf(c.holding[query[0]], len(c.entries))
 	for _, token := range query[1:] {
@@ -159,14 +156,13 @@ func (c *Catalog) gate(query []string) string {
 	return best
 }
 
-// Share of the answerable terms of a query an entry must hold once the query has at least MinCovered of them, so a long query whose words
-// are only scattered across tools finds nothing
+// Minimum fraction of matched query stems required when at least MinCovered query stems exist in the catalog.
 const (
 	Coverage   = 0.5
 	MinCovered = 4
 )
 
-// Terms of the query any entry holds an entry must hold to be found
+// required returns the minimum number of answerable query stems an entry must contain.
 func required(answerable int) int {
 	if answerable < MinCovered {
 		return 1
@@ -174,8 +170,7 @@ func required(answerable int) int {
 	return int(math.Ceil(float64(answerable) * Coverage))
 }
 
-// The entries that best answer the query, at most limit: one named exactly by the query first, then by BM25 among those that hold the
-// query's rarest token and enough of its terms
+// Search returns up to limit matching entries, prioritizing exact name matches followed by BM25 score among entries containing the rarest stem and sufficient coverage.
 func (c *Catalog) Search(query string, limit int) []Entry {
 	var tokens []string
 	if len(c.entries) > 0 && limit > 0 {

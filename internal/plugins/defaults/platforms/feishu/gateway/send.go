@@ -18,24 +18,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest picture and largest file Feishu takes
+// Maximum image and file upload sizes accepted by Feishu.
 const (
 	imageLimit = 10 << 20
 	fileLimit  = 30 << 20
 )
 
-// How often Feishu lets the text of a message be changed
+// Maximum number of edits Feishu allows on a non-card message.
 const mostEdits = 20
 
-// Codes of a refusal no later try mends: a chat the bot is not in, a message that is gone, a person out of the app's reach, content
-// the platform takes none of
+// Feishu API error codes indicating a permanent failure that should not be retried.
 var settledCodes = map[int]bool{230002: true, 230006: true, 230011: true, 230013: true, 230015: true, 230020: true, 230025: true,
 	230027: true, 230099: true, 231003: true, 232009: true, 232010: true, 232011: true}
 
-// Kinds of document Feishu shows as such, by the end of their names
+// File extensions mapped to Feishu document upload types.
 var documents = map[string]string{".pdf": "pdf", ".doc": "doc", ".docx": "doc", ".xls": "xls", ".xlsx": "xls", ".ppt": "ppt", ".pptx": "ppt"}
 
-// Wraps a refusal no later try mends, so the host gives the message up
+// settled wraps permanent Feishu API errors with gateway.Refuse so the host does not retry them.
 func settled(err error) error {
 	if failed, ok := errors.AsType[*apiError](err); ok && settledCodes[failed.Code] {
 		return gateway.Refuse(err)
@@ -43,16 +42,16 @@ func settled(err error) error {
 	return err
 }
 
-// Text as a formatted message of Feishu's holds it
+// post encodes Markdown text as a Feishu post message payload.
 func post(text string) string {
 	content, _ := json.Marshal(map[string]any{"zh_cn": map[string]any{"content": [][]map[string]string{{{"tag": "md", "text": text}}}}})
 	return string(content)
 }
 
-// The kind of button of a card each look of a choice is drawn as, the default one for a plain choice
+// Mapping from gateway button styles to Feishu card button types.
 var looks = map[string]string{gateway.ButtonGo: "primary_filled", gateway.ButtonMain: "primary", gateway.ButtonStop: "danger"}
 
-// Text and the choices under it as a card, each row of choices side by side, each choice drawn as its look asks
+// card encodes text and button rows as a Feishu interactive v2 card payload.
 func card(text string, rows [][]gateway.Button) string {
 	var elements []map[string]any
 	if text != "" {
@@ -78,7 +77,7 @@ func card(text string, rows [][]gateway.Button) string {
 	return string(content)
 }
 
-// How the platform names who a message is for, by what the id of the chat looks like
+// receiver returns the Feishu receive_id_type parameter matching chat ID id.
 func receiver(id string) string {
 	switch {
 	case strings.HasPrefix(id, "ou_"):
@@ -91,7 +90,7 @@ func receiver(id string) string {
 	return "chat_id"
 }
 
-// A message of the thread, which a reply into the thread answers: the last one heard there, otherwise the last one the platform lists
+// inThread returns a message ID inside thread to reply to, using the cache or querying Feishu.
 func (b *bot) inThread(ctx context.Context, thread string) string {
 	b.mu.Lock()
 	known := b.threads[thread]
@@ -129,7 +128,7 @@ func (b *bot) say(ctx context.Context, chat gateway.Chat, kind, content, reply s
 			b.remember(sent.ID, chat, kind == "interactive")
 			return sent.ID, nil
 		}
-		// A message that is gone can't be answered, which is no reason to lose the reply. In a thread there is nowhere else for it
+		// Fall back to sending a standalone message if the target message was deleted (unless inside a thread).
 		if failed, ok := errors.AsType[*apiError](err); !ok || chat.Thread != "" || (failed.Code != 230011 && failed.Code != 231003) {
 			return "", settled(err)
 		}
@@ -143,9 +142,8 @@ func (b *bot) say(ctx context.Context, chat gateway.Chat, kind, content, reply s
 	return sent.ID, nil
 }
 
-// Posts the message: its text, as a card when it has choices or shows a reply still being written, since a card can be changed as often
-// as such a reply needs and plain text only so many times, then each file by its kind. In the comments of a document it is posted into
-// the thread of the comment
+// Send posts text, interactive cards, and attachments to a Feishu chat, thread, or document comment.
+// Messages with buttons or streaming updates use interactive cards because Feishu caps edits on plain posts.
 func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	if _, _, ok := document(chat.ID); ok {
 		return b.comment(ctx, chat, out)
@@ -172,8 +170,7 @@ func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// Uploads a file and posts the message that shows it: a picture as a picture, Opus audio as a voice message, an MP4 as a video, and
-// anything else as a document
+// file uploads an attachment to Feishu and posts it as an image, audio, video, or file message.
 func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (string, error) {
 	body, size, err := b.link.Open(ctx, file)
 	if err != nil {
@@ -200,16 +197,16 @@ func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		err := wire.Form(ctx, b.client, b.domain+"/open-apis/im/v1/images", header, map[string]string{"image_type": "message"},
 			[]wire.Part{{Field: "image", Name: name, Body: body}}, &uploaded)
 		if err := answered(err, uploaded.Code, uploaded.Message); err != nil {
-			return "", settled(fmt.Errorf("Feishu would not take the picture: %w.", err))
+			return "", settled(fmt.Errorf("Feishu rejected image upload: %w.", err))
 		}
 		content, _ := json.Marshal(map[string]string{"image_key": uploaded.Data.Image})
 		return b.say(ctx, chat, "image", string(content), "")
 	}
 	if size > fileLimit {
-		return "", gateway.Refuse(fmt.Errorf("The file is %s, more than the %s Feishu takes.", strs.Size(float64(size)), strs.Size(fileLimit)))
+		return "", gateway.Refuse(fmt.Errorf("File is %s, exceeding Feishu's %s limit.", strs.Size(float64(size)), strs.Size(fileLimit)))
 	}
 	if size == 0 {
-		return "", gateway.Refuse(errors.New("The file is empty, and Feishu does not accept empty files."))
+		return "", gateway.Refuse(errors.New("File is empty, and Feishu does not accept empty files."))
 	}
 	kind, shown := "stream", "file"
 	fields := map[string]string{"file_name": name}
@@ -228,13 +225,13 @@ func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 	err = wire.Form(ctx, b.client, b.domain+"/open-apis/im/v1/files", header, fields, []wire.Part{{Field: "file", Name: name, Body: body}},
 		&uploaded)
 	if err := answered(err, uploaded.Code, uploaded.Message); err != nil {
-		return "", settled(fmt.Errorf("Feishu would not take the file: %w.", err))
+		return "", settled(fmt.Errorf("Feishu rejected file upload: %w.", err))
 	}
 	content, _ := json.Marshal(map[string]string{"file_key": uploaded.Data.File})
 	return b.say(ctx, chat, shown, string(content), "")
 }
 
-// The failure of an upload, whether the call itself failed or the platform's answer says so
+// answered normalizes upload HTTP errors and non-zero Feishu API status codes into *apiError.
 func answered(err error, code int, message string) error {
 	if failed, ok := errors.AsType[*wire.Error](err); ok {
 		var status struct {
@@ -254,8 +251,7 @@ func answered(err error, code int, message string) error {
 	return nil
 }
 
-// Changes a message the bot posted to the text and choices given. A card is changed as often as needed, and plain text as often as
-// Feishu allows
+// Edit updates an existing message, card, or document comment reply.
 func (b *bot) Edit(ctx context.Context, chat gateway.Chat, target string, out gateway.Outgoing) error {
 	if _, _, ok := document(chat.ID); ok {
 		return b.recomment(ctx, chat, target, out.Text)
@@ -273,13 +269,13 @@ func (b *bot) Edit(ctx context.Context, chat gateway.Chat, target string, out ga
 		return settled(b.call(ctx, http.MethodPatch, path, nil, map[string]any{"content": card(out.Text, out.Buttons)}, nil))
 	}
 	if len(out.Buttons) > 0 {
-		return gateway.Refuse(errors.New("Feishu only supports choices on cards, and that message is not a card."))
+		return gateway.Refuse(errors.New("Feishu only supports interactive buttons on card messages."))
 	}
 	if edits >= mostEdits {
-		return gateway.Refuse(fmt.Errorf("Feishu lets the text of a message be changed %d times, which that message was.", mostEdits))
+		return gateway.Refuse(fmt.Errorf("Feishu limits message edits to %d times.", mostEdits))
 	}
 	err := b.call(ctx, http.MethodPut, path, nil, map[string]any{"msg_type": "post", "content": post(out.Text)}, nil)
-	// A message nothing is remembered of may be a card, which is changed the other way
+	// If an uncached message fails to edit as a post, try patching it as an interactive card.
 	if _, refused := errors.AsType[*apiError](err); refused && known == nil {
 		if b.call(ctx, http.MethodPatch, path, nil, map[string]any{"content": card(out.Text, nil)}, nil) == nil {
 			b.remember(target, chat, true)
@@ -297,12 +293,12 @@ func (b *bot) Edit(ctx context.Context, chat gateway.Chat, target string, out ga
 	return nil
 }
 
-// Takes back a message the bot posted
+// Delete deletes a sent message or document comment reply.
 func (b *bot) Delete(ctx context.Context, chat gateway.Chat, target string) error {
 	if file, token, ok := document(chat.ID); ok {
 		comment, reply, ok := replyOf(target)
 		if !ok {
-			return gateway.Refuse(errors.New("That comment can't be taken back."))
+			return gateway.Refuse(errors.New("That comment cannot be deleted."))
 		}
 		return settled(b.call(ctx, http.MethodDelete, "/open-apis/drive/v1/files/"+url.PathEscape(token)+"/comments/"+url.PathEscape(comment)+
 			"/replies/"+url.PathEscape(reply), url.Values{"file_type": {file}}, nil, nil))
@@ -310,22 +306,22 @@ func (b *bot) Delete(ctx context.Context, chat gateway.Chat, target string) erro
 	return settled(b.call(ctx, http.MethodDelete, "/open-apis/im/v1/messages/"+url.PathEscape(target), nil, nil, nil))
 }
 
-// The name Feishu gives an emoji, false for one it has none for
+// emojiName maps an emoji to Feishu's internal reaction type name.
 func emojiName(emoji string) (string, bool) {
 	name, ok := emojiTypes[strings.ReplaceAll(strings.TrimSpace(emoji), "️", "")]
 	return name, ok
 }
 
-// The emoji Feishu marks a message with, those it has names of its own for, so a prompt names and sets no other
+// Marks returns all emojis supported by Feishu reactions.
 func (b *bot) Marks() []string {
 	return slices.Sorted(maps.Keys(emojiTypes))
 }
 
-// Marks a message with the emoji, which Feishu has names of its own for
+// React adds an emoji reaction to a message or comment reply.
 func (b *bot) React(ctx context.Context, chat gateway.Chat, target, emoji string) error {
 	name, ok := emojiName(emoji)
 	if !ok {
-		return gateway.Refuse(fmt.Errorf("Feishu has no mark for %s.", emoji))
+		return gateway.Refuse(fmt.Errorf("Feishu does not support reaction %s.", emoji))
 	}
 	if file, token, ok := document(chat.ID); ok {
 		return b.mark(ctx, file, token, target, name, "add")
@@ -346,7 +342,7 @@ func (b *bot) React(ctx context.Context, chat gateway.Chat, target, emoji string
 	return nil
 }
 
-// Takes the bot's mark off a message
+// Unreact removes a bot emoji reaction from a message or comment reply.
 func (b *bot) Unreact(ctx context.Context, chat gateway.Chat, target, emoji string) error {
 	name, ok := emojiName(emoji)
 	if !ok {

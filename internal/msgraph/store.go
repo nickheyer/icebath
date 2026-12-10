@@ -19,65 +19,64 @@ import (
 	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
-// Longest a change of what a profile keeps waits for another icebath's
+// lockWait bounds cross-process state file lock acquisition.
 const lockWait = 10 * time.Second
 
-// How long a notification is remembered at most, past the four hours Graph posts one again for
+// receiptsAge is how long notification deduplication keys are retained.
 const receiptsAge = 7 * 24 * time.Hour
 
-// States of a subscription
+// Subscription lifecycle states.
 const (
-	// Graph has it and tells of the resource until it ends
+	// Subscription is active on Microsoft Graph.
 	Active = "active"
-	// It ended before it was renewed
+	// Subscription expired before renewal.
 	Expired = "expired"
-	// Graph no longer lists it
+	// Subscription is missing from Microsoft Graph.
 	Missing = "missing"
-	// Graph told that it removed it
+	// Microsoft Graph sent a subscriptionRemoved notice.
 	Removed = "removed"
 )
 
-// A subscription of Graph the keeper made, or took over, for a feature
+// Subscription represents a persisted Microsoft Graph subscription managed by icebath.
 type Subscription struct {
 	ID string `json:"id"`
-	// The feature and thing it is for, as the feature's want names it, and what a user calls it
+	// Feature owner identifier and display title.
 	Owner string `json:"owner"`
 	Title string `json:"title,omitempty"`
-	// Resource and kinds of change it tells of, and whether its notifications carry the resource encrypted
+	// Subscribed Graph resource, change types, and whether encrypted resource data is included.
 	Resource string `json:"resource"`
 	Change   string `json:"change"`
 	Data     bool   `json:"data,omitempty"`
-	// Where Graph posts its notifications and its news
+	// Notification and lifecycle webhook URLs.
 	Address   string `json:"address"`
 	Lifecycle string `json:"lifecycle,omitempty"`
-	// What each of its notifications carries to show it is Graph's, never shown. Empty in what the host hands out
+	// Per-subscription verification secret (scrubbed before returning to callers).
 	Secret string `json:"secret,omitempty"`
-	// Certificate the resource data of its notifications is encrypted for
+	// ID of the certificate used to encrypt resource data.
 	Certificate string    `json:"certificate,omitempty"`
 	Expires     time.Time `json:"expires"`
 	Made        time.Time `json:"made"`
 	Renewed     time.Time `json:"renewed,omitzero"`
-	// When it last brought a notification, and when Graph last told it missed some
+	// Timestamps of the last received notification and missed-notification notice.
 	LastNotice time.Time `json:"last_notice,omitzero"`
 	MissedAt   time.Time `json:"missed,omitzero"`
 	Status     string    `json:"status"`
 }
 
-// Whether the subscription tells of its resource now
+// Live reports whether the subscription is active and unexpired.
 func (s Subscription) Live() bool {
 	return s.Status == Active && s.Expires.After(time.Now())
 }
 
-// How long the news that Graph could not deliver some notifications of a subscription is told of
+// missedShown is how long missed-notification warnings remain surfaced.
 const missedShown = 7 * 24 * time.Hour
 
-// Whether Graph told within the last week that it could not deliver some notifications of the subscription, so what changed then reached
-// no feature
+// Missed reports whether Graph reported missed notifications within the past week.
 func (s Subscription) Missed() bool {
 	return !s.MissedAt.IsZero() && time.Since(s.MissedAt) < missedShown
 }
 
-// What Graph refused of a feature's want the last time it was asked, kept until it is taken
+// Refusal records the last subscription creation or renewal error for an owner.
 type Refusal struct {
 	Owner    string    `json:"owner"`
 	Title    string    `json:"title,omitempty"`
@@ -86,19 +85,19 @@ type Refusal struct {
 	At       time.Time `json:"at"`
 }
 
-// What a profile keeps of Microsoft Graph across restarts
+// State persists Microsoft Graph subscriptions, encryption certificates, and diagnostics per profile.
 type State struct {
 	Subscriptions map[string]*Subscription `json:"subscriptions"`
-	// By the owner of the want refused
+	// Refusal errors keyed by owner.
 	Refused map[string]Refusal `json:"refused,omitempty"`
-	// Certificates resource data is encrypted for, the newest last. One is let go of once no subscription names it
+	// Encryption certificates ordered oldest to newest; pruned when unused.
 	Certificates []graph.Certificate `json:"certificates,omitempty"`
-	// When the keeper last looked at the subscriptions, and what that look could not do
+	// Timestamp and errors from the most recent maintenance pass.
 	Kept     time.Time `json:"kept,omitzero"`
 	Problems []string  `json:"problems,omitempty"`
 }
 
-// Folder of the profile's Microsoft Graph, and its files
+// Folder returns the profile's Microsoft Graph state directory.
 func Folder(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "msgraph")
 }
@@ -107,13 +106,13 @@ func statePath(cfg *config.Config) string    { return filepath.Join(Folder(cfg),
 func receiptsPath(cfg *config.Config) string { return filepath.Join(Folder(cfg), "receipts.json") }
 func lockPath(cfg *config.Config) string     { return filepath.Join(Folder(cfg), ".lock") }
 
-// File the icebath that keeps the subscriptions of a profile holds while it does
+// keepLock returns the lock file path used to serialize subscription maintenance across processes.
 func keepLock(cfg *config.Config) string { return filepath.Join(Folder(cfg), "keep.lock") }
 
-// What a profile keeps is changed one change at a time in this process, and under the folder's lock across processes
+// stateMu serializes in-process state updates alongside the cross-process file lock.
 var stateMu sync.Mutex
 
-// What the profile keeps, nothing before anything was kept
+// load reads the profile's Graph state, returning empty maps when the file does not exist.
 func load(cfg *config.Config) (*State, error) {
 	state := &State{}
 	data, err := os.ReadFile(statePath(cfg))
@@ -123,8 +122,8 @@ func load(cfg *config.Config) (*State, error) {
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, state); err != nil {
-			return nil, fmt.Errorf("The Microsoft Graph subscriptions in %s can't be read: %s. Move the file away, and they are created "+
-				"again.", statePath(cfg), err.Error())
+			return nil, fmt.Errorf("Failed to parse Microsoft Graph subscriptions in %s: %s. Remove or rename the file to recreate "+
+				"them.", statePath(cfg), err.Error())
 		}
 	}
 	if state.Subscriptions == nil {
@@ -136,7 +135,7 @@ func load(cfg *config.Config) (*State, error) {
 	return state, nil
 }
 
-// Changes what the profile keeps and writes it whole. What change returns it failed for leaves it as it was
+// update atomically loads, mutates, and persists Graph state under lock.
 func update(ctx context.Context, cfg *config.Config, change func(state *State) error) error {
 	stateMu.Lock()
 	defer stateMu.Unlock()
@@ -159,7 +158,7 @@ func update(ctx context.Context, cfg *config.Config, change func(state *State) e
 	return fsx.Write(statePath(cfg), data, 0o600)
 }
 
-// The notifications of the profile taken lately, by their keys, with when each was taken
+// receipts reads deduplicated notification keys and timestamps.
 func receipts(cfg *config.Config) (map[string]time.Time, error) {
 	out := map[string]time.Time{}
 	data, err := os.ReadFile(receiptsPath(cfg))
@@ -170,13 +169,13 @@ func receipts(cfg *config.Config) (map[string]time.Time, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		// A file of receipts that does not read is started again: at worst a notification Graph posts again is taken twice
+		// Reset unreadable receipts files; worst case a retried notification is processed once more.
 		return map[string]time.Time{}, nil
 	}
 	return out, nil
 }
 
-// Remembers the keys of notifications taken now, forgetting those past their age and the oldest past the number the settings keep
+// remember records processed notification keys and prunes expired or excess entries.
 func remember(ctx context.Context, cfg *config.Config, keys []string) error {
 	if len(keys) == 0 {
 		return nil
@@ -218,8 +217,7 @@ func remember(ctx context.Context, cfg *config.Config, keys []string) error {
 	return fsx.Write(receiptsPath(cfg), data, 0o600)
 }
 
-// The subscriptions the profile keeps, the soonest to end first: every one for no owner, those of a feature for an owner ending in a
-// colon, otherwise those of the owner. Never with their secrets
+// Kept returns stored subscriptions sorted by expiration, filtered by owner or "feature:" prefix, with secrets stripped.
 func (g *Graph) Kept(cfg *config.Config, owner string) []Subscription {
 	state, err := load(cfg)
 	if err != nil {
@@ -238,8 +236,7 @@ func (g *Graph) Kept(cfg *config.Config, owner string) []Subscription {
 	return out
 }
 
-// What Graph refused of the wants of the profile the last time they were asked for, and what the last look at the subscriptions could not
-// do, those of an owner or a feature as Kept picks them
+// Refusals returns recorded subscription refusals (filtered by owner or prefix) and last-pass errors.
 func (g *Graph) Refusals(cfg *config.Config, owner string) ([]Refusal, []string) {
 	state, err := load(cfg)
 	if err != nil {
@@ -256,7 +253,7 @@ func (g *Graph) Refusals(cfg *config.Config, owner string) ([]Refusal, []string)
 	return out, state.Problems
 }
 
-// When the keeper last looked at the subscriptions of the profile
+// Looked returns the timestamp of the last subscription maintenance pass.
 func (g *Graph) Looked(cfg *config.Config) time.Time {
 	state, err := load(cfg)
 	if err != nil {

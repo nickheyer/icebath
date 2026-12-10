@@ -104,7 +104,7 @@ func TestSaveAndRemoveEnvHandleBOMMultilineExportAndSpans(t *testing.T) {
 		t.Fatalf("GITHUB_TOKEN reads %q", cfg.Getenv("GITHUB_TOKEN"))
 	}
 
-	// Removing a multi-line value removes the entire assignment while leaving surrounding lines intact.
+	// Multi-line assignment should be removed completely while leaving surrounding lines intact.
 	removed, err := cfg.RemoveEnv("PRIVATE_KEY")
 	if err != nil || !removed {
 		t.Fatalf("RemoveEnv(PRIVATE_KEY) = %v, %v", removed, err)
@@ -112,7 +112,7 @@ func TestSaveAndRemoveEnvHandleBOMMultilineExportAndSpans(t *testing.T) {
 	raw, _ = os.ReadFile(envPath)
 	text := string(raw)
 	if strings.Contains(text, "PRIVATE_KEY") || strings.Contains(text, "line1") || strings.Contains(text, "line2") || strings.Contains(text, "line3") {
-		t.Fatalf("multi-line assignment was not removed whole:\n%q", text)
+		t.Fatalf("multi-line assignment was not removed completely:\n%q", text)
 	}
 	if cfg.Getenv("KEEP") != "yes" || cfg.Getenv("FIRST_KEY") != "new" {
 		t.Fatalf("other keys were lost after RemoveEnv: KEEP=%q FIRST_KEY=%q", cfg.Getenv("KEEP"), cfg.Getenv("FIRST_KEY"))
@@ -369,7 +369,7 @@ func TestNamelessEnvRefAndGlobalNote(t *testing.T) {
 		t.Fatalf("Unresolved = %#v, want %#v", got, want)
 	}
 	note := cfg.Note(setting, got)
-	for _, sub := range []string{"${env:} names no variable.", "MISSING_VAR is not set or blank.", "${bitwarden:item}"} {
+	for _, sub := range []string{"${env:} does not specify a variable.", "MISSING_VAR is not set or blank.", "${bitwarden:item}"} {
 		if !strings.Contains(note, sub) {
 			t.Fatalf("Note %q missing %q", note, sub)
 		}
@@ -378,7 +378,7 @@ func TestNamelessEnvRefAndGlobalNote(t *testing.T) {
 	_, globalSetting, _ := cfg.Setting("theme.style")
 	globalUnresolved := cfg.Unresolved(globalSetting, "${SHARED_MISSING}")
 	globalNote := cfg.Note(globalSetting, globalUnresolved)
-	for _, sub := range []string{"the administrator's .env", "the environment icebath started in", "the .env beside icebath"} {
+	for _, sub := range []string{"the administrator's .env", "the launch environment", "the .env beside icebath"} {
 		if !strings.Contains(globalNote, sub) {
 			t.Fatalf("global Note %q missing %q", globalNote, sub)
 		}
@@ -428,7 +428,7 @@ func TestItemsOfComputesOnHeldFileValueAlone(t *testing.T) {
 	cfg, dir := listed(t)
 	pin(t, cfg, dir, "lists:\n  rules:\n    - pinned-only\n")
 
-	// When the file has no value (held is nil), ItemsOf returns nothing instead of copying the pin.
+	// When the file omits the key (held is nil), ItemsOf returns empty instead of copying the pin.
 	if items := cfg.ItemsOf("lists.rules", nil); len(items) != 0 {
 		t.Fatalf("ItemsOf on nil held returned %#v", items)
 	}

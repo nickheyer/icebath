@@ -1,6 +1,4 @@
-// Package firstrun is the plan of the first run of icebath: which steps of setting it up a user is shown, which of them this computer
-// and profile have done already, which the user skipped or went through, the step in view, and whether the first run opens by itself.
-// It reads nothing: the steps come with what their features found, and the progress with what the user did, as it is kept
+// Package firstrun plans and tracks the initial setup steps for icebath.
 package firstrun
 
 import (
@@ -10,98 +8,71 @@ import (
 	"time"
 )
 
-// Ways through the first run, which decide the steps it shows
+// Setup modes controlling which steps appear in the first-run flow.
 const (
-	// The language, what icebath needs to work, and what is on but lacks something
-	Quick = "quick"
-	// Every step
-	Full = "full"
-	// What icebath needs, and the blank slate that turns off all but the basics
-	Blank = "blank"
-	// What icebath needs, and bringing in the setup of another agent program
+	Quick  = "quick"
+	Full   = "full"
+	Blank  = "blank"
 	Import = "import"
 )
 
-// Ways in the order the first run offers them
+// Ways lists setup modes in display order.
 var Ways = []string{Quick, Full, Blank, Import}
 
-// Whether the word names a way through the first run
+// Way reports whether word is a valid setup mode.
 func Way(word string) bool {
 	return slices.Contains(Ways, strings.ToLower(strings.TrimSpace(word)))
 }
 
-// What a feature found of its step on this computer and profile, read without sending anything anywhere
+// Found describes the detected local configuration state for a setup step.
 type Found struct {
-	// The step is set up here already, such as a model of new sessions that a key reaches
-	Done bool
-	// The feature is on and lacks something to work, such as a web search with no key
-	Lacks bool
-	// The step does not apply here, such as the keys of a terminal icebath knows nothing of
+	Done   bool
+	Lacks  bool
 	Absent bool
-	// What was found, one line a user reads: "OpenAI's key is in the environment"
-	Said string
-	// What was found that the step can take, each a phrase: "the key OPENAI_API_KEY", "the sign-in of Claude Code"
+	Said   string
 	Offers []string
 }
 
-// One step of setting icebath up, as its feature offers it
+// Step defines a single setup step in the first-run plan.
 type Step struct {
-	// Unique among the steps, such as model; /setup <id> opens it
-	ID string
-	// What the step sets up, as the first run lists it: "Model"
-	Title string
-	// What it is for, a sentence
-	About string
-	// Place among the steps, lowest first
-	Order int
-	// The agent does not work without it: the first run opens while it is not done, every way shows it, Doctor names it
-	Needed bool
-	// Asked before every other step, as the language is
-	First bool
-	// Shown in these ways besides the full one, such as the import step in the way that brings another agent's setup
-	Ways []string
-	// What opens the page of the step: the key of a setting changed with its own control, otherwise the section of the settings menu,
-	// otherwise the slash line of a screen of the app
-	Setting, Area, Slash string
-	// Of the computer the window runs on rather than of the profile, read by the window
-	Here bool
-	// The step can be tried, such as a model asked for one word, which the user is shown before the step is said to work
-	Proves bool
-	Found  Found
+	ID      string
+	Title   string
+	About   string
+	Order   int
+	Needed  bool
+	First   bool
+	Ways    []string
+	Setting string
+	Area    string
+	Slash   string
+	Here    bool
+	Proves  bool
+	Found   Found
 }
 
-// How a step stands in the plan
+// State represents the completion state of a step in a plan.
 type State int
 
 const (
-	// Not shown in the way chosen, or it does not apply here
 	Hidden State = iota
-	// Set up here already
 	Done
-	// The user went through its page
 	Gone
-	// The user skipped it
 	Skipped
-	// Waiting for the user
 	Due
 )
 
-// What the user did of the first run, kept for the profile
+// Progress persists user progress through the first-run setup flow.
 type Progress struct {
-	// Way chosen, the quick one when empty
-	Way string `json:"way,omitempty"`
-	// Step in view when the user last moved, which an interrupted run comes back to
-	At string `json:"at,omitempty"`
-	// Steps the user skipped, went through, and tried with success
-	Skipped []string `json:"skipped,omitempty"`
-	Gone    []string `json:"gone,omitempty"`
-	Proved  []string `json:"proved,omitempty"`
-	// When the first run started and when it ended, zero for not yet
+	Way      string    `json:"way,omitempty"`
+	At       string    `json:"at,omitempty"`
+	Skipped  []string  `json:"skipped,omitempty"`
+	Gone     []string  `json:"gone,omitempty"`
+	Proved   []string  `json:"proved,omitempty"`
 	Started  time.Time `json:"started,omitzero"`
 	Finished time.Time `json:"finished,omitzero"`
 }
 
-// Way the progress follows, the quick one when it names none it knows
+// Chosen returns the selected setup mode, defaulting to Quick if unset or unknown.
 func (p Progress) Chosen() string {
 	if way := strings.ToLower(strings.TrimSpace(p.Way)); Way(way) {
 		return way
@@ -109,39 +80,39 @@ func (p Progress) Chosen() string {
 	return Quick
 }
 
-// Takes the way, the first run starting now when it had not
+// Choose records the selected setup mode and marks the flow as started.
 func (p *Progress) Choose(way string, now time.Time) {
 	p.Way = strings.ToLower(strings.TrimSpace(way))
 	p.start(now)
 }
 
-// Records the step in view, the first run starting now when it had not
+// View records the currently viewed step ID and marks the flow as started.
 func (p *Progress) View(id string, now time.Time) {
 	p.At = id
 	p.start(now)
 }
 
-// Records that the user skipped the step
+// Skip marks a step as skipped and removes it from Gone.
 func (p *Progress) Skip(id string, now time.Time) {
 	p.Skipped = with(p.Skipped, id)
 	p.Gone = without(p.Gone, id)
 	p.start(now)
 }
 
-// Takes a skip back, the step waiting again
+// Unskip clears a step's skipped status so it becomes Due again.
 func (p *Progress) Unskip(id string, now time.Time) {
 	p.Skipped = without(p.Skipped, id)
 	p.start(now)
 }
 
-// Records that the user went through the step's page
+// Go marks a step as visited and removes it from Skipped.
 func (p *Progress) Go(id string, now time.Time) {
 	p.Gone = with(p.Gone, id)
 	p.Skipped = without(p.Skipped, id)
 	p.start(now)
 }
 
-// Records whether a try of the step worked
+// Prove records whether a step's verification check succeeded.
 func (p *Progress) Prove(id string, worked bool, now time.Time) {
 	if worked {
 		p.Proved = with(p.Proved, id)
@@ -151,7 +122,7 @@ func (p *Progress) Prove(id string, worked bool, now time.Time) {
 	p.start(now)
 }
 
-// Ends the first run, which never opens by itself again
+// Finish marks the first-run flow as completed so it no longer auto-opens.
 func (p *Progress) Finish(now time.Time) {
 	p.start(now)
 	if p.Finished.IsZero() {
@@ -159,7 +130,7 @@ func (p *Progress) Finish(now time.Time) {
 	}
 }
 
-// Starts the first run over: nothing skipped or gone through, the tries kept as they stand
+// Again resets skipped, visited, current step, and finished state while preserving Proved checks.
 func (p *Progress) Again(now time.Time) {
 	p.Skipped, p.Gone, p.At, p.Finished, p.Started = nil, nil, "", time.Time{}, now
 }
@@ -170,30 +141,24 @@ func (p *Progress) start(now time.Time) {
 	}
 }
 
-// One step in the plan and how it stands
+// Row pairs a Step with its computed State and verification status.
 type Row struct {
-	Step  Step
-	State State
-	// A try of the step worked since it was last set up
+	Step   Step
+	State  State
 	Proved bool
 }
 
-// What the first run shows now
+// Plan contains the ordered setup steps and derived first-run state.
 type Plan struct {
-	Way  string
-	Rows []Row
-	// Step in view, empty when none waits
-	Current string
-	// The first run opens by itself: it is not finished, and it started already or a step icebath needs is not done
-	Due bool
-	// The user ended the first run
+	Way      string
+	Rows     []Row
+	Current  string
+	Due      bool
 	Finished bool
-	// Steps icebath needs that are not done, in their order, whatever the way and whatever the user skipped
-	Needs []Step
+	Needs    []Step
 }
 
-// Plan of the steps as the progress stands: every step in its order, the first ones before the rest, each shown or hidden by the way and
-// standing as what was found and what the user did say
+// Make builds a sorted Plan from available steps and saved user progress.
 func Make(steps []Step, progress Progress) Plan {
 	way := progress.Chosen()
 	ordered := slices.Clone(steps)
@@ -223,8 +188,6 @@ func Make(steps []Step, progress Progress) Plan {
 	return plan
 }
 
-// How the step stands in the way, as what was found and what the user did say: a step gone through that still lacks something, or that
-// icebath needs and is still not set up, waits again
 func state(step Step, way string, progress Progress) State {
 	switch {
 	case step.Found.Absent || !shown(step, way):
@@ -239,8 +202,6 @@ func state(step Step, way string, progress Progress) State {
 	return Due
 }
 
-// Whether the way shows the step: every way the first steps and those icebath needs, the full way every step, the quick way those that
-// lack something too, and any way that names the step
 func shown(step Step, way string) bool {
 	switch {
 	case way == Full, step.First, step.Needed, slices.Contains(step.Ways, way):
@@ -251,7 +212,7 @@ func shown(step Step, way string) bool {
 	return false
 }
 
-// Row of the step, false when the plan has none of the id
+// Row returns the Row matching id, or false if not found.
 func (p Plan) Row(id string) (Row, bool) {
 	if id == "" {
 		return Row{}, false
@@ -263,12 +224,12 @@ func (p Plan) Row(id string) (Row, bool) {
 	return p.Rows[at], true
 }
 
-// Rows the way shows, in their order
+// Shown returns all non-hidden rows in display order.
 func (p Plan) Shown() []Row {
 	return slices.DeleteFunc(slices.Clone(p.Rows), func(r Row) bool { return r.State == Hidden })
 }
 
-// First step that waits after the one of the id, then from the top. Empty when none waits but that one
+// Next returns the next Due step ID after the given ID, wrapping around to the start.
 func (p Plan) Next(after string) string {
 	from := slices.IndexFunc(p.Rows, func(r Row) bool { return r.Step.ID == after }) + 1
 	for i := range p.Rows {
@@ -280,7 +241,7 @@ func (p Plan) Next(after string) string {
 	return ""
 }
 
-// Steps the way shows that still wait
+// Left returns all visible rows with State Due.
 func (p Plan) Left() []Row {
 	return slices.DeleteFunc(p.Shown(), func(r Row) bool { return r.State != Due })
 }

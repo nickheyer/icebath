@@ -67,13 +67,13 @@ var (
 
 // SetupServiceClient is a client for the icebath.setup.v1.SetupService service.
 type SetupServiceClient interface {
-	// Every step the features offer with what was found of it, and what the user did of the first run
+	// Returns all setup steps with local detection status and current user progress.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Records what the user did of the first run, and gives the steps and the progress as they stand after it
+	// Updates onboarding progress state and returns the resulting plan and progress.
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
-	// Tries a step that proves itself, such as the model of new sessions asked for one word, once the user asked
+	// Runs a live verification check for a provable setup step (e.g., querying the configured model).
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
-	// What the blank slate turns off, and turns it off when asked
+	// Previews or applies the blank-slate preset by disabling optional features.
 	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)
 }
 
@@ -85,13 +85,13 @@ func NewSetupServiceClient(client *connect.Client) SetupServiceClient {
 
 // SetupServiceHandler is an implementation of the icebath.setup.v1.SetupService service.
 type SetupServiceHandler interface {
-	// Every step the features offer with what was found of it, and what the user did of the first run
+	// Returns all setup steps with local detection status and current user progress.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Records what the user did of the first run, and gives the steps and the progress as they stand after it
+	// Updates onboarding progress state and returns the resulting plan and progress.
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
-	// Tries a step that proves itself, such as the model of new sessions asked for one word, once the user asked
+	// Runs a live verification check for a provable setup step (e.g., querying the configured model).
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
-	// What the blank slate turns off, and turns it off when asked
+	// Previews or applies the blank-slate preset by disabling optional features.
 	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)
 }
 

@@ -6,20 +6,18 @@ import (
 	"unicode/utf8"
 )
 
-// Where an ANSI-C rewrite stands: outside quotes, inside double quotes, inside a $( opened inside double quotes with its own paren depth,
-// or inside a backtick opened inside double quotes
+// ansiFrame tracks the parser context for ANSI-C quote expansion: unquoted ('u'), double-quoted ('"'), $(...) ('('), or backtick ('`').
 type ansiFrame struct {
 	kind   byte
 	parens int
 }
 
-// Characters a named escape of $'...' stands for
+// ansiNamed maps ANSI-C escape characters to their decoded runes.
 var ansiNamed = map[byte]rune{'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v', '\\': '\\',
 	'\'': '\'', '"': '"', '?': '?'}
 
-// Text with every $'...' span the shell recognizes written as the single-quoted literal bash and zsh make of it, and the $ of each $"..."
-// dropped, as that is a double-quoted string. Only escapes are decoded, nothing runs. $' is ANSI-C quoting outside quotes, also inside a
-// $(...) or backtick substitution nested in double quotes; inside double quotes it is a literal $'. An unclosed $' stays as written
+// ExpandANSIC decodes $'...' ANSI-C strings into single-quoted literals and drops the leading $ from $"...".
+// Inside double quotes, $' is literal unless nested in $(...) or backticks. Unclosed $' spans remain unchanged.
 func ExpandANSIC(text string) string {
 	if !strings.Contains(text, "$") {
 		return text
@@ -33,11 +31,10 @@ func ExpandANSIC(text string) string {
 	return b.String()
 }
 
-// One step of the rewrite from i, the offset after it
+// ansiStep advances one step from index i and returns the next offset.
 func ansiStep(text string, i int, stack *[]ansiFrame, b *strings.Builder) int {
 	c, top := text[i], &(*stack)[len(*stack)-1]
-	// A line continuation is removed before the shell splits words, inside double quotes too, so it can sit between a $ and the quote
-	// that makes it $'
+	// Line continuations are stripped before splitting, including between $ and ' in $'...'.
 	if strings.HasPrefix(text[i:], "\\\n") {
 		return i + 2
 	}
@@ -50,7 +47,7 @@ func ansiStep(text string, i int, stack *[]ansiFrame, b *strings.Builder) int {
 		b.WriteString(text[i:end])
 		return end
 	}
-	// Offset of the character the shell sees right after a $
+	// Next non-continuation byte after $.
 	after := i + 1
 	if c == '$' {
 		after = afterContinuations(text, after)
@@ -59,7 +56,7 @@ func ansiStep(text string, i int, stack *[]ansiFrame, b *strings.Builder) int {
 	if after < len(text) {
 		following = text[after]
 	}
-	// $$ is the PID: a quote or paren after it starts a word of its own, never $' or $"
+	// $$ expands to the PID, so a trailing quote or paren does not start $' or $".
 	if c == '$' && following == '$' {
 		b.WriteString("$$")
 		return after + 1
@@ -123,7 +120,7 @@ func ansiStep(text string, i int, stack *[]ansiFrame, b *strings.Builder) int {
 	return i + 1
 }
 
-// Offset after any run of backslash-newline pairs at i
+// afterContinuations returns the offset after any backslash-newline continuations starting at i.
 func afterContinuations(text string, i int) int {
 	for strings.HasPrefix(text[i:], "\\\n") {
 		i += 2
@@ -131,8 +128,7 @@ func afterContinuations(text string, i int) int {
 	return i
 }
 
-// Offset just past the quote that closes a $'...' body starting at body, -1 when none does. A backslash escapes any one character there,
-// a newline or a quote included
+// ansiSpanEnd returns the offset past the closing single quote of a $'...' body, or -1 if unclosed.
 func ansiSpanEnd(text string, body int) int {
 	for i := body; i < len(text); {
 		switch text[i] {
@@ -152,8 +148,8 @@ func ansiSpanEnd(text string, body int) int {
 	return -1
 }
 
-// The single-quoted literal of a $'...' body: every escape decoded, the text cut at the first NUL as bash ends the string there, and each
-// ' spelled '"'"' rather than '\”, since detection's normalization strips backslashes and would leave a quote unbalanced
+// ansiLiteral decodes escapes in a $'...' body, truncates at NUL, and escapes embedded single quotes as '"'"'.
+// Backslash-escaping quotes would break after detection normalization strips backslashes.
 func ansiLiteral(body string) string {
 	decoded := make([]byte, 0, len(body))
 	for i := 0; i < len(body); {
@@ -170,10 +166,8 @@ func ansiLiteral(body string) string {
 	return "'" + strings.ReplaceAll(literal, "'", `'"'"'`) + "'"
 }
 
-// Decodes the escape at body[i], a backslash with a character after it, onto out, and the offset after it. The forms are tried in the
-// order bash reads them: \x with one or two hex digits, one to three octal digits, \u with one to four hex digits, \U with one to eight,
-// \c with any character, then a named escape. A hex or Unicode value that is a surrogate or past U+10FFFF stays as written, as bash
-// writes those as raw bytes and never as a character; an escape bash does not name stays as written too
+// ansiEscape decodes a backslash escape at body[i] in bash priority order (\x, octal, \u, \U, \c, named).
+// Surrogates, out-of-range code points, and unrecognized escapes are preserved verbatim.
 func ansiEscape(out []byte, body string, i int) ([]byte, int) {
 	c := body[i+1]
 	switch {
@@ -206,7 +200,7 @@ func ansiEscape(out []byte, body string, i int) ([]byte, int) {
 	return append(out, body[i:i+1+size]...), i + 1 + size
 }
 
-// Appends the character the digits of body[i+2:end] give in base, or the escape body[i:end] as written when that is no character
+// ansiCode appends the decoded Unicode rune for body[i+2:end] in base, or the raw slice if out of range or a surrogate.
 func ansiCode(out []byte, body string, i, end, base int) []byte {
 	value, _ := strconv.ParseUint(body[i+2:end], base, 32)
 	if value <= utf8.MaxRune && (value < 0xd800 || value > 0xdfff) {
@@ -215,7 +209,7 @@ func ansiCode(out []byte, body string, i, end, base int) []byte {
 	return append(out, body[i:end]...)
 }
 
-// How many digits of base, at most limit, text starts with
+// ansiDigits counts up to limit leading digits in the given base.
 func ansiDigits(text string, limit, base int) int {
 	n := 0
 	for n < limit && n < len(text) {

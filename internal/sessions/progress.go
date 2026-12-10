@@ -2,22 +2,22 @@ package sessions
 
 import "errors"
 
-// What a stream of a task that ends before its last message is told as, such as when the server stopped in the middle of it
+// ErrCut indicates a task stream ended before its final message (for example, if the server stopped mid-task).
 var ErrCut = errors.New("The server stopped before it finished. Try again.")
 
-// How a line a task of a store tells reads, which whoever shows it marks it by
+// Tone classifies the severity of a task progress line for display.
 type Tone int
 
 const (
-	// Said as it is
+	// ToneSaid indicates an informational progress line.
 	ToneSaid Tone = iota
-	// What went well
+	// ToneGood indicates a successful progress line.
 	ToneGood
-	// A warning
+	// ToneWarn indicates a warning progress line.
 	ToneWarn
-	// What went wrong
+	// ToneBad indicates an error progress line.
 	ToneBad
 )
 
-// Told each line of a task as it goes, in its tone
+// Progress receives task output lines with their display tone as a task executes.
 type Progress func(line string, tone Tone)

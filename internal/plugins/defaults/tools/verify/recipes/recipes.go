@@ -1,5 +1,4 @@
-// Package recipes finds how a project is built, checked and started, from a saved manifest or from its files, and runs a verification pass
-// of it: bootstrap, build and test, then the app started in the background until it answers, then stopped
+// Package recipes detects or loads project verification recipes and executes bootstrap, build, test, and readiness checks.
 package recipes
 
 import (
@@ -21,24 +20,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a project is verified: commands run in its root as shell lines, phase by phase, and the app it starts with where it answers
+// Recipe defines how to bootstrap, build, test, and start a project and probe readiness.
 type Recipe struct {
 	Name      string
 	Kind      string
 	Bootstrap []string
 	Build     []string
 	Test      []string
-	// Command that starts the app in the foreground, none when it starts none
+	// Foreground start command, or "" if none.
 	Start string
-	// Port it answers on, 0 when not known
+	// Readiness probe port, or 0 if unknown.
 	Port int
-	// Path readiness is asked of, starting with a slash
+	// Readiness probe URL path (beginning with '/').
 	ReadinessPath string
-	// What the detection found, line by line
+	// Human-readable detection notes.
 	Evidence []string
 }
 
-// Recipe as a manifest keeps it
+// recipeFile is the JSON manifest representation of a Recipe.
 type recipeFile struct {
 	Name          string   `json:"name"`
 	Kind          string   `json:"kind"`
@@ -63,8 +62,7 @@ func (r *Recipe) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// field returns the value of the first key that is set and not empty, because a manifest may give a field under another agent program's
-// name for it.
+// field returns the first non-empty key value from raw, supporting legacy external manifest field aliases.
 func field(raw map[string]any, keys ...string) any {
 	var value any
 	for _, key := range keys {
@@ -93,7 +91,7 @@ func set(value any) bool {
 	return true
 }
 
-// Trimmed lines of a text or a list of them, empty ones and anything else left out
+// lines extracts trimmed non-empty strings from a string or []any value.
 func lines(value any) []string {
 	var items []any
 	switch v := value.(type) {
@@ -111,8 +109,7 @@ func lines(value any) []string {
 	return out
 }
 
-// parse returns the recipe in a manifest, its fields under icebath's names or another agent program's names. It is nil when the manifest
-// has no name.
+// parse builds a Recipe from a manifest map using icebath or external field names, returning nil if name is missing.
 func parse(raw map[string]any) *Recipe {
 	name, _ := field(raw, "name", "appLabel").(string)
 	if strings.TrimSpace(name) == "" {
@@ -146,21 +143,21 @@ func parse(raw map[string]any) *Recipe {
 	return r
 }
 
-// Version of the manifest's wrapper
+// manifestVersion is the schema version written to saved manifest files.
 const manifestVersion = 1
 
-// Manifest of a project's recipe, under its root
+// ManifestPath returns the path to a project's .icebath/environment.json manifest.
 func ManifestPath(root string) string {
 	return filepath.Join(root, ".icebath", "environment.json")
 }
 
-// Text of a file with a leading byte order mark dropped and line ends made \n
+// text strips a UTF-8 BOM and normalizes line endings to LF.
 func text(data []byte) string {
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// Recipe the project's manifest saves, in its wrapper or bare. nil when there is none or it can't be read as one
+// LoadManifest reads a project's saved manifest, returning nil if missing or invalid.
 func LoadManifest(root string) *Recipe {
 	data, err := os.ReadFile(ManifestPath(root))
 	if err != nil {
@@ -177,7 +174,7 @@ func LoadManifest(root string) *Recipe {
 	return parse(manifest)
 }
 
-// Saves the recipe as the project's manifest, in its versioned wrapper, whole or not at all: the path it went to
+// SaveManifest atomically writes recipe as a versioned manifest file and returns its path.
 func SaveManifest(root string, recipe *Recipe) (string, error) {
 	path := ManifestPath(root)
 	payload := struct {
@@ -202,7 +199,7 @@ func SaveManifest(root string, recipe *Recipe) (string, error) {
 	return path, nil
 }
 
-// Recipe of the project: the one its manifest saves, otherwise the one its files make. And which it is, manifest or detected
+// LoadOrDetect loads the saved manifest if present, or detects a recipe from project files.
 func LoadOrDetect(root string) (*Recipe, string, error) {
 	if saved := LoadManifest(root); saved != nil {
 		return saved, "manifest", nil
@@ -211,7 +208,7 @@ func LoadOrDetect(root string) (*Recipe, string, error) {
 	return detected, "detected", err
 }
 
-// Whether the path is there. A failure to look other than its absence is an error
+// exists reports whether path exists, returning non-NotExist stat errors.
 func exists(path string) (bool, error) {
 	_, err := os.Stat(path)
 	switch {
@@ -223,7 +220,7 @@ func exists(path string) (bool, error) {
 	return false, err
 }
 
-// First of the names there under the root, empty when none is
+// firstThere returns the first existing filename under root from names, or "".
 func firstThere(root string, names ...string) (string, error) {
 	for _, name := range names {
 		if ok, err := exists(filepath.Join(root, name)); err != nil || ok {
@@ -233,13 +230,13 @@ func firstThere(root string, names ...string) (string, error) {
 	return "", nil
 }
 
-// Lockfiles, the first found naming the project's package manager
+// lockfiles maps lockfile names to package manager identifiers in priority order.
 var lockfiles = [][2]string{
 	{"pnpm-lock.yaml", "pnpm"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"yarn.lock", "yarn"},
 	{"package-lock.json", "npm"}, {"uv.lock", "uv"}, {"poetry.lock", "poetry"}, {"Pipfile.lock", "pipenv"},
 }
 
-// Package manager the first lockfile there names, empty when none is
+// packageManager detects the project's package manager from its lockfiles.
 func packageManager(root string) (string, error) {
 	for _, lockfile := range lockfiles {
 		ok, err := exists(filepath.Join(root, lockfile[0]))
@@ -254,14 +251,14 @@ func packageManager(root string) (string, error) {
 }
 
 var (
-	// Port a start command names, by flag or by assignment
+	// Port extracted from start flags or environment assignments.
 	portFlag   = regexp.MustCompile(`(?:--port|-p)\s+([0-9]{2,5})`)
 	portAssign = regexp.MustCompile(`\bPORT=([0-9]{2,5})\b`)
-	// Target a Makefile line defines
+	// Target defined on a Makefile rule line.
 	makeTarget = regexp.MustCompile(`^([A-Za-z0-9_.-]+):(?:\s|$)`)
 )
 
-// Port a start command names, 0 when it names none
+// portOf extracts a port number from command flags or PORT= assignments, returning 0 if none.
 func portOf(command string) int {
 	for _, re := range []*regexp.Regexp{portFlag, portAssign} {
 		if m := re.FindStringSubmatch(command); m != nil {
@@ -272,7 +269,7 @@ func portOf(command string) int {
 	return 0
 }
 
-// Trimmed values that are not empty, each once in the order first seen
+// dedupe trims values and removes empty strings and duplicates while preserving order.
 func dedupe(values ...string) []string {
 	seen := map[string]bool{}
 	out := []string{}
@@ -288,7 +285,7 @@ func dedupe(values ...string) []string {
 var (
 	scriptRunners = map[string]string{"pnpm": "pnpm %s", "bun": "bun run %s", "yarn": "yarn %s"}
 	nodeInstalls  = map[string]string{"pnpm": "pnpm install", "bun": "bun install", "yarn": "yarn install"}
-	// Frameworks by the dependencies that mark them, the first found deciding the kind and the port
+	// Node frameworks ordered by detection priority.
 	nodeFrameworks = []struct {
 		packages    []string
 		kind, label string
@@ -303,7 +300,7 @@ var (
 	}
 )
 
-// Command running a package script with the package manager, npm run for one with no runner of its own
+// runScript formats a package manager script invocation, defaulting to npm run.
 func runScript(manager, script string) string {
 	format, ok := scriptRunners[manager]
 	if !ok {
@@ -312,7 +309,7 @@ func runScript(manager, script string) string {
 	return fmt.Sprintf(format, script)
 }
 
-// Scripts of a package.json in the order it lists them
+// scripts preserves package.json script key ordering alongside decoded values.
 type scripts struct {
 	names  []string
 	values map[string]any
@@ -343,17 +340,17 @@ func (s *scripts) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Whether the package has the script, a value that is set
+// has reports whether script name is defined and non-empty.
 func (s scripts) has(name string) bool { return set(s.values[name]) }
 
-// What a package.json holds of a recipe
+// nodePackage decodes relevant fields from package.json.
 type nodePackage struct {
 	Scripts         scripts        `json:"scripts"`
 	Dependencies    map[string]any `json:"dependencies"`
 	DevDependencies map[string]any `json:"devDependencies"`
 }
 
-// The project's package.json, false when it is missing or no JSON object
+// readPackage reads and parses package.json under root.
 func readPackage(root string) (*nodePackage, bool) {
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if err != nil {
@@ -368,7 +365,7 @@ func readPackage(root string) (*nodePackage, bool) {
 	return pkg, true
 }
 
-// Recipe of a Node project from its scripts and dependencies, the first framework found deciding its kind and port
+// detectNode builds a Recipe from package.json scripts and dependencies.
 func detectNode(root string, pkg *nodePackage) (*Recipe, error) {
 	manager, err := packageManager(root)
 	if err != nil {
@@ -430,7 +427,7 @@ func detectNode(root string, pkg *nodePackage) (*Recipe, error) {
 	return r, nil
 }
 
-// Text of a file under the root with its byte order mark and line ends cleaned, false when it can't be read
+// readText reads a file under root with normalized line endings, returning false on read error.
 func readText(root, name string) (string, bool) {
 	data, err := os.ReadFile(filepath.Join(root, name))
 	if err != nil {
@@ -441,7 +438,7 @@ func readText(root, name string) (string, bool) {
 
 var pythonInstalls = map[string]string{"uv": "uv sync", "poetry": "poetry install", "pipenv": "pipenv install"}
 
-// Recipe of a Python project, Django first, then FastAPI or Uvicorn, then Flask. nil without a Python marker
+// detectPython builds a Recipe for Django, FastAPI/Uvicorn, Flask, or generic Python projects.
 func detectPython(root string) (*Recipe, error) {
 	pyproject, _ := readText(root, "pyproject.toml")
 	requirements, _ := readText(root, "requirements.txt")
@@ -519,13 +516,13 @@ func detectPython(root string) (*Recipe, error) {
 	return r, nil
 }
 
-// Toolchains with one manifest: what builds, tests and runs them, run only when the entry file is there
+// Single-manifest toolchains and their entry files.
 var toolchains = []struct{ manifest, label, kind, build, test, start, entry string }{
 	{"go.mod", "Go project", "go", "go build ./...", "go test ./...", "go run .", "main.go"},
 	{"Cargo.toml", "Rust project", "rust", "cargo build", "cargo test", "cargo run", filepath.Join("src", "main.rs")},
 }
 
-// Recipe of a Go or Rust project from its manifest
+// detectToolchain builds a Recipe for Go or Rust projects.
 func detectToolchain(root string) (*Recipe, error) {
 	for _, chain := range toolchains {
 		ok, err := exists(filepath.Join(root, chain.manifest))
@@ -549,7 +546,7 @@ func detectToolchain(root string) (*Recipe, error) {
 	return nil, nil
 }
 
-// Recipe of a Maven project, otherwise of a Gradle one preferring its wrapper
+// detectJava builds a Recipe for Maven or Gradle projects.
 func detectJava(root string) (*Recipe, error) {
 	pom, err := exists(filepath.Join(root, "pom.xml"))
 	if err != nil {
@@ -573,7 +570,7 @@ func detectJava(root string) (*Recipe, error) {
 		Evidence: []string{"Detected Gradle build file"}}, nil
 }
 
-// Make targets each phase takes, the first the Makefile defines
+// Makefile target candidates mapped to recipe phases.
 var makePhases = []struct {
 	phase   string
 	targets []string
@@ -584,7 +581,7 @@ var makePhases = []struct {
 	{"start", []string{"run", "start", "serve", "dev"}},
 }
 
-// Recipe of a project its Makefile drives
+// detectMake builds a Recipe from Makefile targets.
 func detectMake(root string) (*Recipe, error) {
 	makefile, ok := readText(root, "Makefile")
 	if !ok {
@@ -622,7 +619,7 @@ func detectMake(root string) (*Recipe, error) {
 
 var composeFiles = []string{"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
 
-// Recipe of a docker compose project
+// detectCompose builds a Recipe from a Docker Compose file.
 func detectCompose(root string) (*Recipe, error) {
 	file, err := firstThere(root, composeFiles...)
 	if err != nil || file == "" {
@@ -632,7 +629,7 @@ func detectCompose(root string) (*Recipe, error) {
 		ReadinessPath: "/", Evidence: []string{"Detected " + file}}, nil
 }
 
-// Recipe the project's files make: package.json first, then Python, Go and Rust, Java, a Makefile and docker compose. nil when none matches
+// Detect inspects project files under root and returns the first matching Recipe, or nil.
 func Detect(root string) (*Recipe, error) {
 	if pkg, ok := readPackage(root); ok {
 		return detectNode(root, pkg)

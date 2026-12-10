@@ -23,20 +23,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Three line ends or more in a row, which taking a tag out of a reply leaves behind
+// Collapses three or more consecutive newlines left after removing MEDIA: tags
 var blank = regexp.MustCompile(`\n{3,}`)
 
-// Files the text of a reply shares by MEDIA: tags: read through host.Unreadable, kept in the room and committed to the event id, for the
-// members named. The text with the tags taken out and one note for each file left out. cfg is of the member's profile, whose guards say
-// what the member may read, and session the session the reply was written in. A tag names a file by its whole path, in quotes or
-// backticks where it holds spaces. A web address a tag names stays in the text as the address, for whoever reads the room to follow.
-// Where the profile runs its commands in a sandbox a path is the sandbox's, and its file is had as a chat has it (terminal.Fetched): one
-// of the profile's caches where it is kept here, one of the folder the sandbox shares by its place in it, any other read out of the
-// session's sandbox, whose lease the files of the reply share, never from the folders kept back and never with strict sending on as the
-// chats of the profile have it. Each file goes once however often the reply names it, and no more of them than one message carries; one
-// that can't be had, that the guards keep from being read, that a chat of the profile would not be sent (host.Unsendable: folders of
-// keys, another profile's folder, strict sending, a key or a token in its text), that is empty or past what one file or one message
-// takes, or that the room refuses is named in a note that says why. The same reply shared again gives the same files
+// Share extracts MEDIA: tags from a member reply, validates and stores each file in the room, and commits them to the event.
+// Returns the cleaned text (with tags removed and omission notes appended) and the committed files.
 func Share(ctx context.Context, store *room.Store, host *runner.Runner, shells *terminal.Terminal, cfg *config.Config, binding room.Binding,
 	event, session string, to []string, text string) (clean string, shared []room.File, err error) {
 	if !strings.Contains(text, "MEDIA:") {
@@ -59,7 +50,7 @@ func Share(ctx context.Context, store *room.Store, host *runner.Runner, shells *
 		case err != nil:
 			return "", err
 		case !listed[file.ID]:
-			// Another path held the same file under the same name, which is shared once
+			// Deduplicate identical file contents uploaded under different paths
 			listed[file.ID] = true
 			kept = append(kept, file)
 		}
@@ -87,8 +78,7 @@ func Share(ctx context.Context, store *room.Store, host *runner.Runner, shells *
 	return noted(clean, notes), shared, nil
 }
 
-// Files the text of a reply shares by MEDIA: tags, read as Share reads them, as bytes with the names they go by, for a room that keeps them
-// elsewhere: the text with the tags taken out and one note for each file left out. The same file named twice goes once
+// Gather resolves MEDIA: tags in a reply into deduplicated byte payloads for remote guest replies.
 func Gather(ctx context.Context, host *runner.Runner, shells *terminal.Terminal, cfg *config.Config, session, text string) (string,
 	[]room.Shared, error) {
 	if !strings.Contains(text, "MEDIA:") {
@@ -110,7 +100,7 @@ func Gather(ctx context.Context, host *runner.Runner, shells *terminal.Terminal,
 	return noted(clean, notes), gathered, nil
 }
 
-// The text of a reply with the blank lines a tag left behind closed up, and the notes of the files left out after it
+// Collapses excess blank lines left by removed tags and appends any file omission notes.
 func noted(clean string, notes []string) string {
 	clean = strings.TrimSpace(blank.ReplaceAllString(clean, "\n\n"))
 	if len(notes) > 0 {
@@ -119,9 +109,7 @@ func noted(clean string, notes []string) string {
 	return clean
 }
 
-// Reads the files the MEDIA: tags of the text name as Share says, and hands each that may be shared to take, with the name it goes by;
-// take answers why it refuses a file, empty when it took it, and fails for what no note can say, which ends the reading. The text with the
-// tags taken out, and the notes of the files left out
+// Resolves MEDIA: tags in text (including sandboxed paths), enforces security and size limits, and passes valid files to take.
 func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal, cfg *config.Config, session, text string,
 	take func(name string, data []byte) (string, error)) (string, []string, error) {
 	sandboxed := shells != nil && shells.Sandboxed(cfg)
@@ -147,9 +135,9 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 	}
 	var taken int
 	var total int64
-	// Files by where their paths lead, each shared once
+	// Track resolved canonical paths so each file is shared at most once
 	read := map[string]bool{}
-	// What failed that no note can say, which leaves the rest of the text as it is
+	// Stores the first non-recoverable error so remaining tags stay untouched
 	var failed error
 	clean := gateway.MediaTags(text, func(tag, named, cut string) string {
 		if failed != nil {
@@ -160,8 +148,7 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 		}
 		var path, rest, name string
 		if sandboxed {
-			// The path is the sandbox's: the file of this computer it stands for, by the path as named and then without the punctuation of
-			// its sentence, the first that is had, which the room keeps under the name it has in the sandbox
+			// Resolve sandbox path candidates (full match first, then stripped of trailing sentence punctuation)
 			candidates := []string{named}
 			if cut != named {
 				candidates = append(candidates, cut)
@@ -183,7 +170,7 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 			}
 		} else {
 			path = fsx.ExpandHome(named)
-			// A bare path may run into the punctuation of its sentence, which stays in the text unless the file is named so
+			// Preserve trailing sentence punctuation if trimming it resolves to an existing file
 			if short := fsx.ExpandHome(cut); cut != named && !fsx.IsFile(path) && fsx.IsFile(short) {
 				path, rest = short, named[len(cut):]
 			}
@@ -191,13 +178,13 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 		}
 		switch {
 		case !filepath.IsAbs(path):
-			note(named, "Sharing a file needs its absolute path.")
+			note(named, "Sharing a file requires an absolute path.")
 			return rest
 		case fsx.IsDir(path):
-			note(name, "It is a folder. List each file to share separately.")
+			note(name, "It is a directory. List each file to share separately.")
 			return rest
 		case !fsx.IsFile(path):
-			note(name, "There is no such file.")
+			note(name, "File not found.")
 			return rest
 		}
 		if refusal := host.Unreadable(cfg, path); refusal != "" {
@@ -210,17 +197,16 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 		}
 		read[resolved] = true
 		if taken >= room.MaxMessageFiles {
-			note(name, fmt.Sprintf("One message shares %d files at most.", room.MaxMessageFiles))
+			note(name, fmt.Sprintf("A message can share at most %d files.", room.MaxMessageFiles))
 			return rest
 		}
-		// A file larger than a room takes is told so before any copy of it is made
+		// Reject oversized files before copying or reading content
 		if info, err := os.Stat(resolved); err == nil && info.Size() > room.MaxFileBytes {
-			note(name, fmt.Sprintf("It is %s, over the room's %s limit per file.", strs.Size(float64(info.Size())),
+			note(name, fmt.Sprintf("Size %s exceeds the room's %s per-file limit.", strs.Size(float64(info.Size())),
 				strs.Size(room.MaxFileBytes)))
 			return rest
 		}
-		// What a chat of the profile would not be sent, such as a file of a folder of keys or one holding a token, no room is either; and
-		// what the room keeps is the copy of the bytes that check read, never the file again
+		// Apply egress redaction/blocking rules and read from the validated temporary copy
 		copied, refusal := host.Unsendable(cfg, path)
 		if refusal != "" {
 			note(name, strs.Full(refusal))
@@ -233,7 +219,7 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 			note(name, why)
 			return rest
 		case total+int64(len(data)) > room.MaxMessageBytes:
-			note(name, fmt.Sprintf("One message's files are limited to %s in total.", strs.Size(room.MaxMessageBytes)))
+			note(name, fmt.Sprintf("Message attachments cannot exceed %s in total.", strs.Size(room.MaxMessageBytes)))
 			return rest
 		}
 		refused, err := take(name, data)
@@ -254,52 +240,50 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 	return clean, notes, nil
 }
 
-// Why a file of a sandbox a reply names is not shared, as whoever reads the room is told
+// Formats a user-facing reason when a sandboxed file cannot be fetched.
 func unshared(unsent *terminal.Unsent) string {
 	switch unsent.Kind {
 	case terminal.UnsentPartial:
-		return "Sharing a file needs its absolute path."
+		return "Sharing a file requires an absolute path."
 	case terminal.UnsentMissing:
-		return "There is no such file."
+		return "File not found."
 	case terminal.UnsentStopped:
-		return "The sandbox it is in is no longer running."
+		return "The sandbox is no longer running."
 	case terminal.UnsentStrict:
-		return "Strict sending is on, and files are not read out of a sandbox."
+		return "Strict file mode is enabled, so files cannot be read from a sandbox."
 	case terminal.UnsentKept:
-		return "Files kept there are not sent anywhere."
+		return "Restricted files cannot be shared."
 	}
 	if unsent.Reason != "" {
 		return strs.Full(unsent.Reason)
 	}
-	return "It could not be read out of the sandbox."
+	return "Could not read file from the sandbox."
 }
 
-// The bytes of the file at the path, read no further than the most one file of a room takes. Else why it is not shared: it can't be read,
-// it is empty, or it is larger than that
+// Reads up to room.MaxFileBytes from path, returning an error reason if unreadable, empty, or oversized.
 func contents(path string) ([]byte, string) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, "It could not be read: " + strs.Sentence(err.Error())
+		return nil, "Could not read file: " + strs.Sentence(err.Error())
 	}
 	defer file.Close()
 	if info, err := file.Stat(); err == nil && info.Size() > room.MaxFileBytes {
-		return nil, fmt.Sprintf("It is %s, over the room's %s limit per file.", strs.Size(float64(info.Size())),
+		return nil, fmt.Sprintf("Size %s exceeds the room's %s per-file limit.", strs.Size(float64(info.Size())),
 			strs.Size(room.MaxFileBytes))
 	}
 	data, err := io.ReadAll(io.LimitReader(file, room.MaxFileBytes+1))
 	switch {
 	case err != nil:
-		return nil, "It could not be read: " + strs.Sentence(err.Error())
+		return nil, "Could not read file: " + strs.Sentence(err.Error())
 	case len(data) == 0:
 		return nil, "The file is empty."
 	case len(data) > room.MaxFileBytes:
-		return nil, fmt.Sprintf("It is over the room's %s limit per file.", strs.Size(room.MaxFileBytes))
+		return nil, fmt.Sprintf("File exceeds the room's %s per-file limit.", strs.Size(room.MaxFileBytes))
 	}
 	return data, ""
 }
 
-// Id a file a reply shares is uploaded under, made of the event of the reply and the name and the bytes of the file, so a reply shared
-// again uploads its files again under the ids they were kept under the first time
+// Derives a deterministic upload ID from event ID, filename, and file bytes for idempotent retries.
 func uploadID(event, name string, data []byte) string {
 	reply := sha256.Sum256([]byte(event))
 	sum := sha256.New()

@@ -28,22 +28,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is the most characters the bot puts in one message, and appLimit is the most bytes an app puts in one, under WeCom's
-// documented 2,048 byte limit for an app's text message, past which WeCom truncates it. The host splits a longer reply into several
-// messages.
+// Message limits: 4,000 characters for WebSocket bots and 2,000 bytes for REST callback apps (below WeCom's 2,048-byte cap).
 const (
 	messageLimit = 4000
 	appLimit     = 2000
 )
 
-// How long the bot's socket waits for an answer, how often it is checked, and how many messages are remembered to answer
+// WebSocket request timeout, heartbeat interval, and max tracked request IDs.
 const (
 	answerLimit = 15 * time.Second
 	pingEvery   = 30 * time.Second
 	mostKnown   = 1000
 )
 
-// What the socket carries
+// WeCom WebSocket command names.
 const (
 	subscribe = "aibot_subscribe"
 	callback  = "aibot_msg_callback"
@@ -54,14 +52,13 @@ const (
 	ping      = "ping"
 )
 
-// Codes WeCom answers with for a reply that can be written on no more
+// expired lists WeCom error codes indicating a stream response window has closed.
 var expired = map[int]bool{846608: true, 846604: true}
 
-// Code WeCom answers with on a socket it no longer sends to
+// unsubscribed indicates the WebSocket session was dropped by WeCom.
 const unsubscribed = 846609
 
-// Addresses of WeCom's console where a bot is made by a code scanned with WeCom, how often the console is asked whether the code was
-// scanned, and how long that is waited for
+// WeCom QR bot-provisioning endpoints and polling timing.
 const (
 	makeAddress = "https://work.weixin.qq.com/ai/qc/generate"
 	madeAddress = "https://work.weixin.qq.com/ai/qc/query_result"
@@ -70,20 +67,19 @@ const (
 	scanLimit   = 5 * time.Minute
 )
 
-// How long a file that came without words waits for the words WeCom sends after it, and the characters of a part at which WeCom cut a
-// longer message
+// Debounce timeout for attachment-first pairs and character threshold for split long messages.
 const (
 	fileWait = 800 * time.Millisecond
 	cutAt    = 3900
 )
 
-const hint = "You are in WeCom. Markdown is shown: headings, bold, links, quotes, code and blocks of code. Tables are shown as a block " +
-	"of plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: images and videos up to 10 MB " +
-	"show in the chat, other files up to 20 MB arrive as documents, and only AMR recordings play as voice messages."
+const hint = "You are in WeCom. Markdown is supported: headings, bold, links, quotes, inline code, and code blocks; tables render as " +
+	"plain text blocks. Keep replies concise. To send a file, put MEDIA:/absolute/path on its own line: images and videos up to 10 MB " +
+	"display inline, other files up to 20 MB send as documents, and only AMR audio files send as voice messages."
 
-const callbackHint = "You are in a WeCom app, in plain text: no Markdown, because its markup would show literally. Keep replies short. " +
-	"To send a file, put MEDIA:/absolute/path on its own line: images up to 10 MB and MP4 videos show in the chat, other files up " +
-	"to 20 MB arrive as documents, and only AMR recordings play as voice messages."
+const callbackHint = "You are in a WeCom app in plain text: avoid Markdown, because its syntax will appear literally. Keep replies concise. " +
+	"To send a file, put MEDIA:/absolute/path on its own line: images up to 10 MB and MP4 videos display inline, other files up to 20 MB " +
+	"send as documents, and only AMR audio files send as voice messages."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -96,7 +92,7 @@ func Register(registry *gateway.Registry) {
 		Render:       func(markdown string) string { return markup.Render(markdown, markup.Tableless) },
 		Hint:         hint,
 		Access:       wecomconfig.Shape,
-		// A bot needs nothing set: one is made by a code once the app is turned on
+		// Auto-provisioning creates a bot via QR scan when credentials are omitted.
 		Ready:   func(*config.Config) bool { return true },
 		Connect: connect,
 	})
@@ -118,7 +114,7 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// One frame of the bot's socket
+// frame represents a WeCom WebSocket protocol envelope.
 type frame struct {
 	Command string `json:"cmd,omitempty"`
 	Headers struct {
@@ -129,8 +125,7 @@ type frame struct {
 	Message string          `json:"errmsg"`
 }
 
-// A reply that is being written into a message of WeCom's: the request it answers, its own id, what it shows, when it began and how
-// many changes of it were sent
+// stream tracks an active streaming reply attached to an incoming request ID.
 type stream struct {
 	request, id, content string
 	began                time.Time
@@ -138,47 +133,43 @@ type stream struct {
 	timer                *time.Timer
 }
 
-// What a bot made here is known by, kept in the profile's folder
+// made stores QR-provisioned bot credentials persisted on disk.
 type made struct {
 	ID     string `json:"bot_id"`
 	Secret string `json:"secret"`
 }
 
-// A profile's bot in WeCom
+// bot manages a profile's WeCom WebSocket bot connection.
 type bot struct {
-	link    *gateway.Link
-	client  *http.Client
-	address string
-	device  string
-	// How long the rest of a message is waited for, and how long after a part that filled a whole message
+	link               *gateway.Link
+	client             *http.Client
+	address            string
+	device             string
 	textWait, longWait time.Duration
 
-	// The socket that is open, and what keeps two frames from being written at once
 	conn    *websocket.Conn
 	writing sync.Mutex
 
-	mu sync.Mutex
-	// What the bot is registered as and its secret, and whether the bot was made here by a scanned code
+	mu         sync.Mutex
 	id, secret string
 	made       bool
-	// What waits for WeCom's answer, by the id the request went out under
+	// Pending WebSocket command responses keyed by req_id.
 	pending map[string]chan frame
-	// The id each message of a person came in under, which a reply to it goes out under, and the last one of each chat
+	// Incoming req_id values keyed by message ID and last req_id per chat.
 	requests map[string]string
 	order    []string
 	last     map[string]string
-	// Requests a reply was already written into, as each takes one
+	// Request IDs that already consumed their single allowed streaming reply.
 	used map[string]bool
-	// Replies that are still being written, by the id their message is known by
+	// Active streaming replies keyed by stream ID.
 	streams map[string]*stream
-	// Messages still being gathered, by the chat and the user
+	// Multi-part messages awaiting debounce flush, keyed by chat and sender.
 	gathering map[string]*gathered
 	stop      context.CancelFunc
 	done      chan struct{}
 }
 
-// Opens the bot's socket and signs it in, which says whether WeCom takes the secret. With no id and secret set the bot is the one made
-// here before, otherwise one is made by a code the user scans, and the socket opens once they did
+// connect initializes the WeCom WebSocket bot, provisioning credentials via QR scan if unconfigured.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	b := &bot{link: link, client: link.Client(0), device: "icebath-" + strs.Random(12), pending: map[string]chan frame{},
@@ -230,13 +221,12 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return b, nil
 }
 
-// File of the profile's folder the bot made here is kept in
+// kept returns the path to the persisted auto-provisioned bot credentials file.
 func (b *bot) kept() string {
 	return filepath.Join(b.link.Folder(), "bot.json")
 }
 
-// What a failed sign-in comes to: a secret WeCom does not take says so, and a bot made here that WeCom no longer takes is forgotten, so
-// the next try makes a new one
+// refused clears stored auto-provisioned credentials if WeCom permanently rejected them.
 func (b *bot) refused(err error) error {
 	fatal, ok := errors.AsType[*wire.Fatal](err)
 	if !ok {
@@ -244,12 +234,12 @@ func (b *bot) refused(err error) error {
 	}
 	if b.made {
 		os.Remove(b.kept())
-		return errors.New("WeCom no longer takes the bot that was made here, so a new one is made with the next try.")
+		return errors.New("WeCom rejected the stored bot credentials; a new bot will be created on the next attempt.")
 	}
 	return fatal.Err
 }
 
-// Asks WeCom's console for a code that makes a bot and tells the user to scan it, giving back the code the bot is then asked for by
+// code requests a QR provisioning code from WeCom and surfaces the scan URL to the user.
 func (b *bot) code(ctx context.Context) (string, error) {
 	var asked struct {
 		Data struct {
@@ -260,19 +250,18 @@ func (b *bot) code(ctx context.Context) (string, error) {
 	asking, cancel := context.WithTimeout(ctx, answerLimit)
 	defer cancel()
 	if err := wire.JSON(asking, b.client, http.MethodGet, makeAddress+"?source=icebath", nil, nil, &asked); err != nil {
-		return "", fmt.Errorf("WeCom could not be asked for a code to make a bot with: %w", err)
+		return "", fmt.Errorf("Failed to request WeCom bot creation QR code: %w", err)
 	}
 	code := strings.TrimSpace(asked.Data.Code)
 	if code == "" || strings.TrimSpace(asked.Data.Auth) == "" {
-		return "", errors.New("WeCom did not return a code for creating a bot.")
+		return "", errors.New("WeCom did not return a QR code for bot creation.")
 	}
-	b.link.Tell("To make a WeCom bot, open this address and scan the code it shows with WeCom on your phone: " + scanAddress + "?" +
+	b.link.Tell("To create a WeCom bot, open this URL and scan the QR code with WeCom on your phone: " + scanAddress + "?" +
 		url.Values{"source": {"icebath"}, "scode": {code}}.Encode())
 	return code, nil
 }
 
-// Waits for the user to scan the code, and keeps the bot it made in the profile's folder. false when the connection ended or nobody
-// scanned in time, which ends the connection so the next try shows a new code
+// await polls WeCom until the QR code is scanned or scanLimit expires, saving the resulting bot credentials.
 func (b *bot) await(ctx context.Context, code string) bool {
 	for deadline := time.Now().Add(scanLimit); time.Now().Before(deadline); {
 		if !wire.Sleep(ctx, scanPause) {
@@ -291,7 +280,7 @@ func (b *bot) await(ctx context.Context, code string) bool {
 		asking, cancel := context.WithTimeout(ctx, answerLimit)
 		err := wire.JSON(asking, b.client, http.MethodGet, madeAddress+"?"+url.Values{"scode": {code}}.Encode(), nil, nil, &result)
 		cancel()
-		// A code not yet scanned, and an ask that failed, are asked about again
+		// Retry transient errors and pending scan statuses until timeout.
 		if err != nil || !strings.EqualFold(strings.TrimSpace(result.Data.Status), "success") {
 			continue
 		}
@@ -299,34 +288,34 @@ func (b *bot) await(ctx context.Context, code string) bool {
 		shown := result.Data.Bot
 		id, secret := strs.Filled(strings.TrimSpace(shown.ID), strings.TrimSpace(shown.Named)), strings.TrimSpace(shown.Secret)
 		if id == "" || secret == "" {
-			b.link.Lost(errors.New("WeCom said the code was scanned but did not return a bot. A new code comes with the next try."))
+			b.link.Lost(errors.New("WeCom reported the QR code was scanned without returning bot credentials. A new code will be generated on the next attempt."))
 			return false
 		}
 		data, _ := json.MarshalIndent(made{ID: id, Secret: secret}, "", "  ")
 		if err := fsx.Write(b.kept(), data, 0o600); err != nil {
-			b.link.Log().Warn().Err(err).Msg("The WeCom bot made here could not be kept, so a new one is made next time")
+			b.link.Log().Warn().Err(err).Msg("Failed to save WeCom bot credentials; a new bot will be created next time")
 		}
 		b.mu.Lock()
 		b.id, b.secret = id, secret
 		b.mu.Unlock()
-		b.link.Log().Info().Str("bot", id).Msg("A WeCom bot was made")
+		b.link.Log().Info().Str("bot", id).Msg("Created WeCom bot")
 		return true
 	}
 	if ctx.Err() == nil {
 		b.link.Tell("")
-		b.link.Lost(errors.New("The code that makes a WeCom bot was not scanned in time. A new one comes with the next try."))
+		b.link.Lost(errors.New("WeCom QR code scan timed out. A new code will be generated on the next attempt."))
 	}
 	return false
 }
 
-// Opens a socket and signs the bot in on it. A secret WeCom does not take is a *wire.Fatal
+// dial connects to the WeCom WebSocket endpoint and authenticates via aibot_subscribe.
 func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 	b.mu.Lock()
 	id, secret := b.id, b.secret
 	b.mu.Unlock()
 	conn, err := wire.Dial(ctx, b.link.Env(), b.address, nil)
 	if err != nil {
-		return nil, fmt.Errorf("WeCom could not be reached: %w", err)
+		return nil, fmt.Errorf("Failed to reach WeCom: %w", err)
 	}
 	request := subscribe + "-" + strs.Random(16)
 	body, _ := json.Marshal(map[string]string{"bot_id": id, "secret": secret, "device_id": b.device})
@@ -335,22 +324,22 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 	conn.SetWriteDeadline(time.Now().Add(answerLimit))
 	if err := conn.WriteJSON(hello); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("WeCom could not be reached: %w", err)
+		return nil, fmt.Errorf("Failed to reach WeCom: %w", err)
 	}
-	// What arrives before the answer to the sign-in is nothing to act on yet
+	// Ignore unrelated frames arriving before the subscribe acknowledgment.
 	conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 	for {
 		answer, ok, err := b.next(conn)
 		if err != nil {
 			conn.Close()
-			return nil, fmt.Errorf("WeCom did not answer the bot's sign-in: %w", err)
+			return nil, fmt.Errorf("WeCom failed to respond to bot login: %w", err)
 		}
 		if !ok || answer.Headers.Request != request || answer.Command == ping {
 			continue
 		}
 		if answer.Code != 0 {
 			conn.Close()
-			return nil, &wire.Fatal{Err: fmt.Errorf("WeCom does not take the bot's id and secret: %s. Check them in /settings wecom.",
+			return nil, &wire.Fatal{Err: fmt.Errorf("WeCom rejected the bot ID and secret: %s. Check them in /settings wecom.",
 				strs.Filled(answer.Message, "no reason given"))}
 		}
 		conn.SetReadDeadline(time.Time{})
@@ -358,8 +347,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 	}
 }
 
-// Hears on the socket until the connection ends, opening a new one after a wait each time it falls, the wait growing with each fall in
-// a row. A socket WeCom ends for good, or a sign-in it no longer takes, ends the connection
+// listen maintains the WebSocket loop, reconnecting with backoff until ctx cancels or a fatal error occurs.
 func (b *bot) listen(ctx context.Context, conn *websocket.Conn) {
 	opened := conn
 	err := wire.Keep(ctx, func(ctx context.Context) (*websocket.Conn, error) {
@@ -374,17 +362,17 @@ func (b *bot) listen(ctx context.Context, conn *websocket.Conn) {
 		}
 		return fresh, err
 	}, func(ctx context.Context, conn *websocket.Conn) error {
-		defer b.fail(errors.New("the connection to WeCom fell"))
+		defer b.fail(errors.New("WeCom WebSocket connection closed"))
 		return b.serve(ctx, conn)
 	}, func(err error, wait time.Duration) {
-		b.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The connection to WeCom fell")
+		b.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("WeCom WebSocket disconnected")
 	})
 	if fatal, ok := errors.AsType[*wire.Fatal](err); ok {
 		b.link.Lost(fatal.Err)
 	}
 }
 
-// Fails everything that waits for an answer on a socket that is gone
+// fail rejects all in-flight WebSocket requests when the socket closes.
 func (b *bot) fail(err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -398,8 +386,7 @@ func (b *bot) fail(err error) {
 	}
 }
 
-// Reads one frame of the socket, false for one that is no JSON. WeCom writes some frames with control characters left raw inside their
-// text, which are read as the escapes they stand for
+// next reads and parses one JSON WebSocket frame, escaping raw control characters that WeCom occasionally emits.
 func (b *bot) next(conn *websocket.Conn) (frame, bool, error) {
 	_, data, err := conn.ReadMessage()
 	if err != nil {
@@ -409,11 +396,11 @@ func (b *bot) next(conn *websocket.Conn) (frame, bool, error) {
 	if json.Unmarshal(data, &f) == nil || json.Unmarshal(escaped(data), &f) == nil {
 		return f, true, nil
 	}
-	b.link.Log().Warn().Int("size", len(data)).Msg("A WeCom frame that was not JSON was left out")
+	b.link.Log().Warn().Int("size", len(data)).Msg("Skipping non-JSON WeCom frame")
 	return frame{}, false, nil
 }
 
-// The JSON with the control characters inside its strings written as escapes, and the bytes that are no UTF-8 replaced
+// escaped replaces invalid UTF-8 bytes and escapes raw control characters inside JSON string literals.
 func escaped(data []byte) []byte {
 	var out strings.Builder
 	inside, escaping := false, false
@@ -434,7 +421,7 @@ func escaped(data []byte) []byte {
 	return []byte(out.String())
 }
 
-// Reads one socket until it fails: answers go to what waits for them, and what people wrote to the host
+// serve runs the WebSocket read loop and heartbeat ticker until an error occurs or ctx is canceled.
 func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 	b.writing.Lock()
 	b.conn = conn
@@ -447,7 +434,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 		for {
 			select {
 			case <-serving.Done():
-				// Closing the socket ends the read that waits on it
+				// Closing conn unblocks the active ReadMessage call.
 				conn.Close()
 				return
 			case <-ticker.C:
@@ -474,9 +461,9 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 				Kind string `json:"event_type"`
 			}
 			json.Unmarshal(f.Body, &event)
-			// WeCom keeps one socket per bot, and tells the one it drops for another
+			// Only one active WebSocket connection is allowed per bot; abort on displacement to avoid reconnect loops.
 			if event.Kind == "disconnected_event" {
-				return &wire.Fatal{Err: errors.New("Another program connected as this WeCom bot, which only one can at a time. Stop the other one.")}
+				return &wire.Fatal{Err: errors.New("Another client connected as this WeCom bot (only one active connection is allowed). Stop the other client.")}
 			}
 		case ping:
 		default:
@@ -491,7 +478,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// Writes one frame on the socket that is open
+// write serializes JSON frame writes to the active WebSocket connection.
 func (b *bot) write(f frame) error {
 	b.writing.Lock()
 	defer b.writing.Unlock()
@@ -502,7 +489,7 @@ func (b *bot) write(f frame) error {
 	return b.conn.WriteJSON(f)
 }
 
-// Sends a request under an id and waits for WeCom's answer to it
+// request sends a WebSocket command frame and waits up to answerLimit for its correlated response.
 func (b *bot) request(ctx context.Context, command, id string, body any) (frame, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -538,11 +525,10 @@ func (b *bot) request(ctx context.Context, command, id string, body any) (frame,
 	if ctx.Err() != nil {
 		return frame{}, ctx.Err()
 	}
-	return frame{}, errors.New("WeCom did not answer in time.")
+	return frame{}, errors.New("WeCom request timed out.")
 }
 
-// Lets go of a socket WeCom no longer sends to, so a new one is opened, and of the messages it brought: their requests take no answer
-// on the new one, so what answers them goes out on the bot's own accord
+// unsubscribed closes the rejected socket and clears stale request IDs so subsequent sends use push mode.
 func (b *bot) unsubscribed() {
 	b.writing.Lock()
 	if b.conn != nil {
@@ -554,14 +540,14 @@ func (b *bot) unsubscribed() {
 	b.mu.Unlock()
 }
 
-// An answer of WeCom's that is no success
+// refusal represents a non-zero errcode response from WeCom.
 type refusal struct {
 	code    int
 	message string
 }
 
 func (r *refusal) Error() string {
-	return fmt.Sprintf("WeCom answered %d: %s", r.code, strs.Filled(r.message, "no reason given"))
+	return fmt.Sprintf("WeCom error %d: %s", r.code, strs.Filled(r.message, "no reason given"))
 }
 
 func (b *bot) Identity() gateway.Person {
@@ -589,7 +575,7 @@ func (b *bot) Close() error {
 	return nil
 }
 
-// Something a message holds that is kept elsewhere or inside the message itself
+// media represents a remote encrypted file or inline base64 attachment in a WeCom message.
 type media struct {
 	URL    string `json:"url"`
 	Key    string `json:"aeskey"`
@@ -597,12 +583,12 @@ type media struct {
 	Name   string `json:"filename"`
 }
 
-// The text a part of a message holds
+// worded holds the content field of text/voice WeCom message parts.
 type worded struct {
 	Content string `json:"content"`
 }
 
-// What a message holds, by its kind
+// held represents a typed WeCom message part (text, voice, image, file, mixed, or appmsg).
 type held struct {
 	Type  string `json:"msgtype"`
 	Text  worded `json:"text"`
@@ -619,7 +605,7 @@ type held struct {
 	} `json:"appmsg"`
 }
 
-// A message a user wrote, as WeCom tells of it
+// incoming decodes an incoming WeCom bot callback message.
 type incoming struct {
 	held
 	ID       string `json:"msgid"`
@@ -631,10 +617,10 @@ type incoming struct {
 	Quote *held `json:"quote"`
 }
 
-// The name that calls the bot at the start of a group's message, which is no part of what the user asks
+// called matches leading @mention prefixes in group chat messages.
 var called = regexp.MustCompile(`^@\S+\s*`)
 
-// Hands a message a user wrote to the host, and remembers what a reply to it goes out under
+// arrived decodes an incoming WeCom callback frame, records its req_id for replies, and queues it for batching.
 func (b *bot) arrived(f frame) {
 	var m incoming
 	if json.Unmarshal(f.Body, &m) != nil {
@@ -659,7 +645,7 @@ func (b *bot) arrived(f frame) {
 		}
 	}
 	b.mu.Unlock()
-	// A group sends the bot only what names it
+	// Group bots only receive messages that @mention them.
 	out := gateway.Message{ID: id, Chat: chat, From: gateway.Person{ID: m.From.User, Name: m.From.User}, Mentioned: true, Time: time.Now()}
 	text, files := b.read(m.held)
 	if chat.Kind == gateway.Group {
@@ -683,16 +669,14 @@ func (b *bot) arrived(f frame) {
 	b.gather(out)
 }
 
-// Messages of one person in one chat that are still being gathered into one
+// gathered buffers consecutive message parts from one sender in a chat before dispatching.
 type gathered struct {
 	message gateway.Message
-	// Characters of the last part, which say whether WeCom cut a longer message after it
-	last  int
-	timer *time.Timer
+	last    int
+	timer   *time.Timer
 }
 
-// Hands a message to the host once no more of the same user's came in the chat for a while. WeCom sends a long message in parts, and
-// a file before the words that go with it, which are taken as one message: their texts joined in order and their files together
+// gather coalesces split long messages and file-then-caption pairs from the same sender before calling Receive.
 func (b *bot) gather(message gateway.Message) {
 	key := message.Chat.ID + "\n" + message.From.ID
 	b.mu.Lock()
@@ -736,7 +720,7 @@ func (b *bot) gather(message gateway.Message) {
 	b.mu.Unlock()
 }
 
-// Reads what a message holds into text and the files it carries
+// read extracts text and gateway.File attachments from a WeCom message part.
 func (b *bot) read(h held) (string, []gateway.File) {
 	var words []string
 	var files []gateway.File
@@ -752,7 +736,7 @@ func (b *bot) read(h held) (string, []gateway.File) {
 			words, files = append(words, text), append(files, more...)
 		}
 	case "voice":
-		// WeCom writes down what it heard in a voice message, and hands over no sound
+		// WeCom provides speech-to-text transcripts for voice messages without audio bytes.
 		words = append(words, h.Voice.Content)
 	case "appmsg":
 		words = append(words, h.App.Title)
@@ -776,8 +760,8 @@ func (b *bot) read(h held) (string, []gateway.File) {
 	return strings.Join(said, "\n"), files
 }
 
-// A file a message carries: one kept at an address is fetched and decrypted when the host asks for it, and one inside the message is
-// kept in the profile's folder at once
+// file converts a WeCom media descriptor into a gateway.File, writing inline base64 payloads to disk
+// and packing remote decryption keys into file.ID for Fetch.
 func (b *bot) file(kind string, m *media) (gateway.File, bool) {
 	if m == nil {
 		return gateway.File{}, false
@@ -803,7 +787,7 @@ func (b *bot) file(kind string, m *media) (gateway.File, bool) {
 	if m.URL == "" {
 		return gateway.File{}, false
 	}
-	// The key comes written the way an address would carry it
+	// The AES key may be URL-escaped in the payload.
 	key, err := url.QueryUnescape(m.Key)
 	if err != nil {
 		key = m.Key
@@ -812,7 +796,7 @@ func (b *bot) file(kind string, m *media) (gateway.File, bool) {
 	return file, true
 }
 
-// Reads the bytes of a file a user sent, decrypted with the key its message carried
+// Fetch downloads and decrypts an incoming WeCom media file.
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	key, address, _ := strings.Cut(file.ID, "|")
 	body, _, err := b.link.Open(ctx, gateway.File{URL: address})

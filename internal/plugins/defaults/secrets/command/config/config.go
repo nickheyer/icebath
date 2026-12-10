@@ -2,7 +2,7 @@ package config
 
 import secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 
-// Name of the store and of its section
+// Name identifies the command secret store and its configuration section.
 const Name = "command"
 
 var (

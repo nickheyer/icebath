@@ -11,11 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// pagesListingKept is how long the sections and settings read for the pages in one area also serve the next area. A Settings search asks
-// every area for its pages within a moment, and asks again only after the settings were read again
+// pagesListingKept is how long a bare settings listing is cached across area page queries.
 const pagesListingKept = 2 * time.Second
 
-// pagesListings keeps the sections and settings that the area pages last read for each profile, with the read time
+// pagesListings caches bare settings listings by profile.
 type pagesListings struct {
 	mu    sync.Mutex
 	known map[string]pagesListing
@@ -26,9 +25,7 @@ type pagesListing struct {
 	at     time.Time
 }
 
-// listing returns the profile sections and settings for the area pages. It reads them without the values that each setting accepts,
-// because the pages never show those values and they take the longest time to find. Areas that ask less than pagesListingKept apart share
-// one read, and the later area waits for the earlier read. listing runs off the UI loop, like every Pages function
+// listing fetches or returns the cached bare settings listing for profile.
 func (d *desk) listing(kit *tui.Kit, profile string) (*configv1.ListResponse, error) {
 	d.pagesRead.mu.Lock()
 	defer d.pagesRead.mu.Unlock()
@@ -46,8 +43,7 @@ func (d *desk) listing(kit *tui.Kit, profile string) (*configv1.ListResponse, er
 	return listed, nil
 }
 
-// agentPages lists the pages inside the Agent area for a Settings search: Model shortcuts and a page for each shortcut, Prompt, Your
-// personalities and a page for each personality, and Tool loops
+// agentPages returns searchable subpages under the Agent area.
 func (d *desk) agentPages(kit *tui.Kit, profile string) []tui.Page {
 	listed, err := d.listing(kit, profile)
 	if err != nil {
@@ -70,20 +66,20 @@ func (d *desk) agentPages(kit *tui.Kit, profile string) []tui.Page {
 		return nil
 	}
 	shortcuts := "Model shortcuts"
-	pages := []tui.Page{{Title: shortcuts, About: "Short names you can use in place of a model's full name", Words: "aliases",
+	pages := []tui.Page{{Title: shortcuts, About: "Short aliases for full model names", Words: "aliases",
 		Argument: jobShortcuts, Keys: []string{agentconfig.Aliases}}}
 	held, order := entriesOf(setting(agentconfig.Aliases))
 	for _, name := range order {
-		// The provider by its name in the profile: pages read names and titles only, never what takes time to find
+		// Use raw profile names without triggering slow provider lookups.
 		words := shortcutWords(held[name], nil)
-		pages = append(pages, tui.Page{Title: name, Trail: []string{shortcuts}, About: "Stands for " + words, Words: words,
+		pages = append(pages, tui.Page{Title: name, Trail: []string{shortcuts}, About: "Alias for " + words, Words: words,
 			Argument: jobShortcut + name, Keys: []string{agentconfig.Aliases + "." + name + "."}})
 	}
 	prompt := section(agentconfig.PromptKey)
 	pages = append(pages, tui.Page{Title: prompt.GetTitle(), About: prompt.GetDescription(), Argument: jobPrompt,
 		Keys: []string{agentconfig.PromptKey + "."}})
 	personalities := "Your personalities"
-	pages = append(pages, tui.Page{Title: personalities, Trail: []string{prompt.GetTitle()}, About: "Custom personalities that you can pick by name",
+	pages = append(pages, tui.Page{Title: personalities, Trail: []string{prompt.GetTitle()}, About: "Custom personalities selectable by name",
 		Words: "personality", Argument: jobPersonalities, Keys: []string{agentconfig.Personalities}})
 	held, order = entriesOf(setting(agentconfig.Personalities))
 	for _, name := range order {
@@ -94,7 +90,7 @@ func (d *desk) agentPages(kit *tui.Kit, profile string) []tui.Page {
 	return append(pages, tui.Page{Title: loops.GetTitle(), About: loops.GetDescription(), Argument: jobLoops, Keys: []string{agentconfig.LoopKey + "."}})
 }
 
-// helperPages lists the pages inside Helper models for a Settings search: a page for each side job
+// helperPages returns searchable subpages under Helper models.
 func (d *desk) helperPages(kit *tui.Kit, profile string) []tui.Page {
 	listed, err := d.listing(kit, profile)
 	if err != nil {
@@ -110,8 +106,7 @@ func (d *desk) helperPages(kit *tui.Kit, profile string) []tui.Page {
 	return pages
 }
 
-// subagentPages lists the pages inside Subagents for a Settings search: a single page that covers the subagent method and the settings for
-// each method
+// subagentPages returns the searchable subpage under Subagents.
 func (d *desk) subagentPages(kit *tui.Kit, profile string) []tui.Page {
 	response, err := d.settings.Get(kit.Env.Ctx, &configv1.GetRequest{Key: delegationconfig.Backend, Profile: profile})
 	if err != nil {

@@ -19,8 +19,7 @@ func registerUninstall(registry *uninstall.Registry, c *cleanup.Cleanup) {
 	registry.Register(left{cleanup: c})
 }
 
-// Leftovers returns the temporary files the agent created in this computer's temporary folder, which disk cleanup tracks for each profile.
-// Each is removed with its profile's data.
+// Leftovers returns tracked temporary files created by each profile under the system temp directory.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {

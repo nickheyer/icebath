@@ -17,8 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// utilityHandler returns the handler for a server utility tool. The handler checks the required argument before it sends anything,
-// answers with JSON, and puts what the user reads in the call Display.
+// utilityHandler returns the tool handler for a server's resource, prompt, or event utility tool.
 func (p *pool) utilityHandler(server, key string) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
 		if key == listEvents || key == subscribe || key == unsubscribe {
@@ -28,7 +27,7 @@ func (p *pool) utilityHandler(server, key string) tools.Handler {
 	}
 }
 
-// utility runs one utility on a server
+// utility executes one resource or prompt utility call on server.
 func (p *pool) utility(ctx context.Context, call *tools.Call, server, key string) string {
 	p.mu.Lock()
 	srv := p.servers[server]
@@ -75,7 +74,7 @@ func (p *pool) utility(ctx context.Context, call *tools.Call, server, key string
 	return text
 }
 
-// Whether an argument holds something
+// present reports whether a parameter value is non-nil and non-empty.
 func present(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -86,9 +85,7 @@ func present(v any) bool {
 	return true
 }
 
-// utilityCall returns the utility answer for the model, and the copy that the user sees in the content of an MCP tool result. Server
-// text loses its Unicode TAG characters through term.StripTags and term.StripTagsDeep, and exact keeps each URI and identifier that
-// the server matches byte for byte.
+// utilityCall executes a resource or prompt MCP call, stripping Unicode TAG characters while preserving exact URIs and names.
 func utilityCall(ctx context.Context, session *mcp.Session, key string, args map[string]any, r *rendering) (any, *mcp.CallToolResult, error) {
 	shown := &mcp.CallToolResult{}
 	switch key {
@@ -228,7 +225,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 	return nil, nil, fmt.Errorf("unknown utility %s", key)
 }
 
-// Prompt arguments as the text table prompts/get takes, a validation error for any other shape
+// promptArguments validates and extracts string prompt arguments from args.
 func promptArguments(args map[string]any) (map[string]string, error) {
 	raw, ok := args["arguments"]
 	if !ok || raw == nil {

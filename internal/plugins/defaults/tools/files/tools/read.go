@@ -19,16 +19,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Pagination defaults of read_file and search_files
+// Default page sizes for read_file and search_files.
 const (
 	readLimit   = 2000
 	searchLimit = 50
 )
 
-// Past this size a wide read gets a hint toward reading what it needs
+// Byte size threshold above which broad reads suggest paginated offset/limit usage.
 const largeFile = 512_000
 
-// hexRow is the byte count per row in a binary file's hex view.
+// hexRow is the number of bytes displayed per row in hex view.
 const hexRow = 16
 
 var (
@@ -57,7 +57,7 @@ func paging(value any, fallback int) int {
 	return fallback
 }
 
-// conflicts counts a numbered page's merge conflict blocks that have both markers.
+// conflicts counts complete git merge conflict blocks in a numbered page.
 func conflicts(page string) int {
 	opens := len(conflictOpen.FindAllStringIndex(page, -1))
 	if opens == 0 {
@@ -66,9 +66,7 @@ func conflicts(page string) int {
 	return min(opens, len(conflictClose.FindAllStringIndex(page, -1)))
 }
 
-// cutToBudget cuts a page to its last complete line within the read result's budget in the model's context, and returns it with the count
-// of lines kept. When even the first line does not fit, that line is cut short and marked "...". The result says it was cut and where the
-// next read starts.
+// cutToBudget truncates content on a line boundary to fit budget runes, clipping the first line if it alone exceeds budget.
 func cutToBudget(content string, budget int) (string, int, bool) {
 	if runes(content) <= budget {
 		if content == "" {
@@ -99,7 +97,7 @@ func cutToBudget(content string, budget int) (string, int, bool) {
 // budget returns the character limit for one read.
 func (o *ops) budget() int { return o.cfg.GetInt(filesconfig.ReadMaxChars) }
 
-// budgetHint returns the hint for a read cut at the character budget, and whether only its first line was cut short.
+// budgetHint formats the continuation hint when a read is truncated at the character budget.
 func budgetHint(budget, kept, offset int, total string, firstLine string) (string, bool) {
 	next := offset + kept
 	hint := fmt.Sprintf("Output truncated at the %s-char read budget after %s (showing lines %d-%d of %s). Use offset=%d to continue.",
@@ -111,7 +109,7 @@ func budgetHint(budget, kept, offset int, total string, firstLine string) (strin
 	return hint, false
 }
 
-// Text of a file the model reads with its secrets masked when hiding secrets is on, always for icebath's own config files
+// redact masks secrets in text when secret redaction is enabled or mandatory for the file.
 func (o *ops) redact(text, resolved string) string {
 	if text == "" {
 		return text
@@ -123,7 +121,7 @@ func (o *ops) redact(text, resolved string) string {
 	return redact.File(text, secret)
 }
 
-// hexView returns a binary file's hex view in rows of 16 bytes with their printable characters. offset and limit count rows.
+// hexView formats a binary file as 16-byte hex rows using 1-based row offset and limit.
 func (o *ops) hexView(resolved string, offset, limit int) string {
 	r := o.readRange(resolved, int64(offset-1)*hexRow, limit*hexRow)
 	if r.Error != "" {
@@ -186,8 +184,7 @@ func (o *ops) hexView(resolved string, offset, limit int) string {
 	return result(view)
 }
 
-// document reads a document as paginated text, detected by its extension, or by its leading bytes when byContent is set. A false second
-// result returns the read to the plain read.
+// document extracts paginated text from a document file (by extension or content signature), returning false if not a document.
 func (o *ops) document(raw, resolved string, offset, limit int, byContent bool) (string, bool) {
 	bin := o.readBytes(resolved, document.MaxBytes)
 	if byContent && (bin.Error != "" || !bin.IsBinary) {
@@ -270,7 +267,7 @@ func (o *ops) document(raw, resolved string, offset, limit int, byContent bool) 
 	return result(out), true
 }
 
-// stub answers when an unchanged region is read again: the unchanged stub, and a refusal after two stubs.
+// stub returns an unchanged-file response on repeat reads, blocking after two consecutive stubs.
 func (o *ops) stub(key dedupKey, raw string) string {
 	m := o.r.memory
 	m.mu.Lock()
@@ -293,10 +290,7 @@ func (o *ops) stub(key dedupKey, raw string) string {
 	}{"unchanged", unchangedMessage, raw, true, false})
 }
 
-// noteRead records a read that returned content: the stub candidates, the session's complete reads, and the consecutive read count for
-// the same region. Only a file that settled before the read (fsx.Settled) can get the unchanged stub later, because a file
-// that changed a moment ago can change again without a new version. The read stores the version from before it, or no version when the
-// file changed during the read, so a later write learns that the file changed.
+// noteRead updates deduplication stubs, full-file baselines, and repeat-read counts for a completed read.
 func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, partial, redacted bool, end, total int, before fileMeta, hasBefore,
 	settled bool, snapshot *fileVersion) int {
 	m := o.r.memory
@@ -361,7 +355,7 @@ func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, pa
 	return count
 }
 
-// read reads a file page behind the device, namespace, credential and document guards, with the unchanged stub for a repeated region.
+// read enforces device, guard, and deduplication checks before returning a paginated file, document, or hex view.
 func (o *ops) read(raw string, offset, limit int) string {
 	if o.device(raw) {
 		return failure(fmt.Sprintf("Cannot read '%s': this is a device file that would block or produce infinite output.", raw))

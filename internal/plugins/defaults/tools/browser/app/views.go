@@ -12,16 +12,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// openRows is the number of rows a result shows open before it folds.
+// openRows is the maximum number of rows shown before folding a tool result.
 const openRows = 12
 
-// Views for the browser tools
+// views provides TUI result renderers for browser tools.
 type views struct{}
 
 func newViews() views { return views{} }
 
-// browser_exec shows the step its code names and what it printed under the screenshot it took, browser_cdp the browser's reply,
-// browser_dialog the pop-up it answered, browser_vault what it filled or found saved
+// Views returns tool result renderers for browser_exec, browser_cdp, browser_dialog, and browser_vault.
 func (v views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: browsertools.Exec, Line: execLine, Result: v.execResult},
@@ -31,8 +30,7 @@ func (v views) Views() []toolsapp.View {
 	}
 }
 
-// The step the code says it takes, read from the comment on its first line, which the model writes for the user. Empty when that line is
-// not a comment or is a #! line
+// execLine extracts a summary label from the first non-shebang comment line in code.
 func execLine(call toolsapp.Call) string {
 	var args struct {
 		Code string `json:"code"`
@@ -52,7 +50,7 @@ func execLine(call toolsapp.Call) string {
 	return ""
 }
 
-// A page script result: what it printed, how it exited and the screenshot it took
+// ran decodes a browser_exec tool result.
 type ran struct {
 	Code       int    `json:"exit_code"`
 	Output     string `json:"output"`
@@ -61,12 +59,11 @@ type ran struct {
 	Real       string `json:"real_profile_unavailable"`
 }
 
-// execResult shows the screenshot the script took and every line it printed. A script that failed is headed by the last line of its errors,
-// and every line of its errors follows what it printed.
+// execResult formats browser_exec screenshots, stdout, and stderr lines.
 func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r ran
 	if !call.Decode(&r) {
-		// A result too long for the session that went to a file, which the guard leaves to a view when the call carries a screenshot
+		// Truncated outputs saved to a file may still include a screenshot.
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	data, _, _ := generation.Inline(call.Display)
@@ -74,7 +71,7 @@ func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *tool
 	shown := &toolsapp.Shown{Pictures: toolsapp.Pictures(picture)}
 	var notes []string
 	if r.Real != "" {
-		notes = toolsapp.Notes(look, "Your own browser profile could not be used, so the page opened signed out of your sites.")
+		notes = toolsapp.Notes(look, "Could not use your browser profile, so the page opened without your existing sessions.")
 	}
 	output := toolsapp.Text(r.Output)
 	switch {
@@ -98,16 +95,16 @@ func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *tool
 	return shown
 }
 
-// Why a script stopped: the last line of its errors, such as the exception Python raised, without the tool name prefix on a refusal
+// stopped extracts the final stderr line (without the tool prefix) or formats the exit code.
 func stopped(r ran) string {
 	lines := toolsapp.Text(r.Stderr)
 	if len(lines) == 0 {
-		return "It stopped with exit code " + strconv.Itoa(r.Code)
+		return "Exited with code " + strconv.Itoa(r.Code)
 	}
 	return strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), browsertools.Exec+": ")
 }
 
-// The reply the browser sent, base64 in it said by its size. A screenshot drawn in its place
+// cdpResult renders a CDP command screenshot or summarizes its JSON response.
 func (v views) cdpResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Method string `json:"method"`
@@ -129,7 +126,7 @@ func (v views) cdpResult(call toolsapp.Call, width int, look theme.Theme) *tools
 	return &toolsapp.Shown{Head: render.Dim("Reply", look), Rows: rows, Open: len(rows) <= openRows}
 }
 
-// How the call answers the pop-up, with the text it typed into a prompt
+// dialogLine formats a concise summary of the browser_dialog action.
 func dialogLine(call toolsapp.Call) string {
 	var args struct {
 		Action string `json:"action"`
@@ -144,10 +141,10 @@ func dialogLine(call toolsapp.Call) string {
 	return args.Action
 }
 
-// The word for each pop-up kind
+// Display labels for browser dialog types.
 var dialogKinds = map[string]string{"alert": "alert", "confirm": "confirmation", "prompt": "prompt", "beforeunload": "warning before leaving"}
 
-// The pop-up answered and the text it showed
+// dialogResult formats the handled dialog type and message.
 func dialogResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Action string `json:"action"`
@@ -170,7 +167,7 @@ func dialogResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Dim(verb+" the "+kind, look), Rows: toolsapp.Text(r.Dialog.Message), Open: true}
 }
 
-// A vault call answer: the saved items, or what it filled, saved or unlocked and where
+// vaulted decodes a browser_vault tool result.
 type vaulted struct {
 	Display  string   `json:"display_name"`
 	Already  bool     `json:"already_unlocked"`
@@ -196,7 +193,7 @@ type vaulted struct {
 	} `json:"errors"`
 }
 
-// The host in an origin, which is the site a user sees
+// site extracts the host portion from an origin URL.
 func site(origin string) string {
 	if _, host, ok := strings.Cut(origin, "://"); ok {
 		return host
@@ -204,7 +201,7 @@ func site(origin string) string {
 	return origin
 }
 
-// Text and a detail after it, the text alone when there is no detail
+// detailed joins text and detail with a separator when detail is non-empty.
 func detailed(text, detail string) string {
 	if detail == "" {
 		return text
@@ -212,7 +209,7 @@ func detailed(text, detail string) string {
 	return text + " · " + detail
 }
 
-// The vault call action, plus its site or manager once the call answered
+// vaultLine summarizes a browser_vault action and target site or manager.
 func vaultLine(call toolsapp.Call) string {
 	var args struct {
 		Action string `json:"action"`
@@ -237,10 +234,10 @@ func vaultLine(call toolsapp.Call) string {
 	return ""
 }
 
-// The words for a filled item, by its kind
+// Display nouns for autofilled item types.
 var filledWords = map[string]string{"login": "the password", "payment": "the card", "address": "the address"}
 
-// The name shown for each saved item kind
+// Display labels for saved vault item types.
 var kindWords = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
 
 // vaultResult shows the saved items, or what was filled, saved or unlocked, by the call's action.
@@ -286,8 +283,7 @@ func vaultResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head}
 }
 
-// vaultList shows each saved item on its own line with its name, kind, site and account, wrapped whole at the view's width, then the
-// managers locked and those that could not be read.
+// vaultList formats saved vault items, locked managers, and read errors.
 func vaultList(r vaulted, look theme.Theme) *toolsapp.Shown {
 	head := "Nothing saved"
 	if len(r.Items) > 0 {

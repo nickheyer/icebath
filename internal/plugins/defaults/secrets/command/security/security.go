@@ -14,17 +14,16 @@ import (
 
 type checks struct{}
 
-// Whether others can change what prints the keys of a profile: the program and the scripts of the command the store runs
+// Register registers security checks for the secret store helper command.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "secrets.command", Title: "The command of the keys", Run: command}}
+	return []security.Check{{Name: "secrets.command", Title: "Secret store command", Run: command}}
 }
 
-// The program the command runs, found on the search path when it names one bare, and every file its words name, each checked for others
-// who could change it: what it prints becomes the keys of the profile, and it runs as the user whenever icebath starts
+// command checks the helper executable and any referenced script files for unsafe permissions, because it runs as the user on startup to load profile secrets.
 func command(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	line := strings.TrimSpace(cfg.GetString(commandconfig.Command))
 	if !cfg.GetBool(commandconfig.Enabled) || line == "" {
@@ -45,7 +44,7 @@ func command(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	}
 	var out []security.Finding
 	for _, path := range paths {
-		found, err := security.Swappable(path, path+"/", "what the command of the keys runs, "+path)
+		found, err := security.Swappable(path, path+"/", "secret store command target "+path)
 		if err != nil {
 			return nil, err
 		}

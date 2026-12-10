@@ -9,16 +9,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// What the ChatGPT backend answers when it refuses a replayed encrypted reasoning item behind a mask: the code and message of its error,
-// the two as the text of a failed reply, and the detail of the bare body it sends in their place
+// Error signatures returned by the ChatGPT backend when rejecting a replayed encrypted reasoning item.
 const (
 	maskedCode    = "invalid_prompt"
 	maskedMessage = "request blocked."
 	maskedDetail  = "unsupported content type"
 )
 
-// refusal reads a refusal of a replayed encrypted reasoning item that the ChatGPT backend masks as a blocked request, with no status or a
-// 400, as the refused replay it is: the wire drops the replayed reasoning and asks again when it has some, otherwise the session falls back
+// refusal classifies masked ChatGPT backend errors (HTTP 400 or status 0) as encrypted reasoning replay failures so the caller can strip reasoning and retry or fall back.
 func refusal(failure *provider.APIError) {
 	if failure.StatusCode != 0 && failure.StatusCode != http.StatusBadRequest || !masked(failure) {
 		return
@@ -27,14 +25,13 @@ func refusal(failure *provider.APIError) {
 	failure.Kind = failure.Reason.Kind()
 	failure.Hints = provider.Hints{Fallback: true}
 	failure.RouteRejects = false
-	// The words are the provider's, also on a failed reply the wire first took for an empty one
+	// Mark the error as originating from the provider, even if initially treated as an empty reply.
 	failure.Own = false
 }
 
-// masked reports the exact bodies and texts of a masked replay refusal: a body whose detail is the unsupported content type, a text body
-// that names that detail, the invalid_prompt code with the request blocked message, or the two as the whole text of a failed reply
+// masked reports whether failure matches one of the ChatGPT backend's masked replay-refusal signatures.
 func masked(failure *provider.APIError) bool {
-	texts := said(failure)
+	texts := errorTexts(failure)
 	if detail, ok := failure.Body["detail"].(string); ok && strings.ToLower(strings.TrimSpace(detail)) == maskedDetail {
 		return true
 	}
@@ -49,8 +46,8 @@ func masked(failure *provider.APIError) bool {
 	return slices.Contains(texts, maskedCode+": "+maskedMessage)
 }
 
-// said returns the failure's message and the text of its error, each in lower case without the space around it
-func said(failure *provider.APIError) []string {
+// errorTexts returns the normalized lowercase message and underlying error string from failure.
+func errorTexts(failure *provider.APIError) []string {
 	texts := []string{strings.ToLower(strings.TrimSpace(failure.Message))}
 	if failure.Err != nil {
 		texts = append(texts, strings.ToLower(strings.TrimSpace(failure.Err.Error())))
@@ -58,8 +55,7 @@ func said(failure *provider.APIError) []string {
 	return texts
 }
 
-// bodyMessage returns the first message a body states, in lower case without the space around it: its error object's, its own, a relay's
-// errorMessage or errorArgs reason, then its detail. Empty when it states none
+// bodyMessage extracts the first non-empty error message from body (checking error.message, message, errorMessage, errorArgs.reason, and detail) in trimmed lowercase.
 func bodyMessage(body map[string]any) string {
 	inner, _ := body["error"].(map[string]any)
 	candidates := []any{inner["message"], body["message"], body["errorMessage"]}

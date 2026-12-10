@@ -32,7 +32,7 @@ func isolateStorageEnv(t *testing.T, base, root string) {
 func symlinkOrSkip(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("the system refuses to make a link: %v", err)
+		t.Skipf("symlinks unavailable in this environment: %v", err)
 	}
 }
 
@@ -46,7 +46,7 @@ func cleanTempDir(t *testing.T) string {
 }
 
 func TestStorageErrorFormattingAndUnwrap(t *testing.T) {
-	cause := errors.New("/home/user/.config/icebath points to /mnt/vault/icebath, which is not there")
+	cause := errors.New("/home/user/.config/icebath points to /mnt/vault/icebath, which does not exist")
 	err := &StorageError{
 		Path:  "/home/user/.config/icebath/profiles/default",
 		Links: []string{"/home/user/.config/icebath -> /mnt/vault/icebath"},
@@ -57,10 +57,10 @@ func TestStorageErrorFormattingAndUnwrap(t *testing.T) {
 	}
 	got := err.Error()
 	for _, want := range []string{
-		"icebath can't use the folder /home/user/.config/icebath/profiles/default:",
-		"/home/user/.config/icebath points to /mnt/vault/icebath, which is not there.",
-		"The links on the way: /home/user/.config/icebath -> /mnt/vault/icebath.",
-		"icebath did not replace a link or make what a link points to.",
+		"icebath cannot use directory /home/user/.config/icebath/profiles/default:",
+		"/home/user/.config/icebath points to /mnt/vault/icebath, which does not exist.",
+		"Symlinks along path: /home/user/.config/icebath -> /mnt/vault/icebath.",
+		"icebath will not replace symlinks or create symlink targets.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("StorageError.Error() = %q; want substring %q", got, want)
@@ -70,8 +70,8 @@ func TestStorageErrorFormattingAndUnwrap(t *testing.T) {
 		t.Fatalf("StorageError.Error() has double period: %q", got)
 	}
 
-	plain := &StorageError{Path: "/srv/icebath", Err: errors.New("/srv/icebath is not there.")}
-	if strings.Contains(plain.Error(), "The links on the way:") || strings.Contains(plain.Error(), "..") {
+	plain := &StorageError{Path: "/srv/icebath", Err: errors.New("/srv/icebath does not exist.")}
+	if strings.Contains(plain.Error(), "Symlinks along path:") || strings.Contains(plain.Error(), "..") {
 		t.Fatalf("plain StorageError.Error() = %q", plain.Error())
 	}
 }
@@ -107,7 +107,7 @@ func TestDanglingLinkIsRefusedAndNamedWithTarget(t *testing.T) {
 			t.Fatalf("Load refusal exit code missing: %v", err)
 		}
 		msg := se.Error()
-		for _, want := range []string{root, target, "which is not there", "The links on the way:"} {
+		for _, want := range []string{root, target, "which does not exist", "Symlinks along path:"} {
 			if !strings.Contains(msg, want) {
 				t.Fatalf("StorageError = %q; want %q", msg, want)
 			}
@@ -380,7 +380,7 @@ func TestPackageManagerHomeIsNotMadeByUser(t *testing.T) {
 		if !ok {
 			t.Fatalf("Load returned %T (%v); want *StorageError", err, err)
 		}
-		if !strings.Contains(se.Error(), root) || !strings.Contains(se.Error(), "nixos makes it; run its activation again") {
+		if !strings.Contains(se.Error(), root) || !strings.Contains(se.Error(), "nixos creates it; run its activation again") {
 			t.Fatalf("StorageError = %q; want root %q and nixos activation message", se.Error(), root)
 		}
 		if fsx.Lexists(root) {

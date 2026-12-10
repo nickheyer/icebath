@@ -1,10 +1,9 @@
-# Irish words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "Ní YAML inléite é an catalóg: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "Ceanglaíonn catalóg gach téacs lena fhocail, agus tá rud eile i líne %d."
-"%q is in the catalog twice, the second time on line %d.": "Tá %q sa chatalóg faoi dhó, an dara huair ar líne %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "Tugann líne %d foirm darb ainm %q do %q, ach níl ag iolra ach zero, one, two, few, many agus other, gach ceann acu lena fhocail féin."
-"%q on line %d has no words for other, which every plural needs.": "Níl focail do other ag %q ar líne %d, agus teastaíonn sé ó gach iolra."
-"%q on line %d holds neither words nor the forms of a plural.": "Níl focail ná foirmeacha iolra ag %q ar líne %d."
+"The catalog is not valid YAML: %w": "Ní YAML bailí í an chatalóg: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "Ní mór don chatalóg a bheith ina mapáil YAML, ach níl líne %d amhlaidh."
+"Duplicate catalog key %q on line %d.": "Eochair chatalóige dúblach %q ar líne %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "Ar líne %d, tá foirm iolra neamhbhailí ag iontráil %q: %q. Is iad na foirmeacha bailí ná zero, one, two, few, many, agus other."
+"Plural entry %q on line %d is missing the required 'other' form.": "Tá an fhoirm riachtanach 'other' in easnamh ar an iontráil iolra %q ar líne %d."
+"Entry %q on line %d must be a string or a plural-form mapping.": "Ní mór don iontráil %q ar líne %d a bheith ina teaghrán nó ina mapáil fhoirmeacha iolra."
 "%s day ⟨plural⟩ %s days":
   one: "%s lá"
   two: "%s lá"
@@ -36,7 +35,7 @@
   many: "%s soicind"
   other: "%s soicind"
 "%s ago": "%s ó shin"
-"a moment ago": "nóiméad ó shin"
+"a moment ago": "móimint ó shin"
 "%s byte ⟨plural⟩ %s bytes":
   one: "%s beart"
   two: "%s bheart"

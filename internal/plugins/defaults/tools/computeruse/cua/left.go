@@ -13,21 +13,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Longest a step of removing a way the driver starts on its own may take, the administrator's approval of the logon task's included
+// autostartWait limits each autostart removal step, including Windows UAC elevation.
 const autostartWait = 2 * time.Minute
 
-// One way the driver starts on its own that outlives icebath: a systemd user unit, an XDG autostart entry, or the Windows logon task
+// Autostart represents a persistent cua-driver autostart entry (systemd user unit, XDG autostart, or Windows scheduled task).
 type Autostart struct {
-	// What it is and its name, as a user reads them
+	// Display kind and entry name.
 	Kind, Name string
-	// File of a unit or entry, empty for the logon task
+	// File path for a systemd unit or XDG entry, or empty on Windows.
 	Path string
-	// A systemd user unit, stopped and disabled before its file goes
+	// True if this entry is a systemd user unit that must be disabled before removal.
 	Systemd bool
 }
 
-// Every way the driver starts on its own whose program lies in one of the folders, such as those of icebath's package manager: the units
-// and entries of the user's config folder, and the Windows logon task
+// Autostarts finds persistent cua-driver autostart entries with executables inside any of folders.
 func Autostarts(folders []string) []Autostart {
 	inside := func(program string) bool {
 		for _, folder := range folders {
@@ -60,8 +59,7 @@ func Autostarts(folders []string) []Autostart {
 	return out
 }
 
-// Stops and removes the way the driver starts on its own: a systemd user unit is stopped and disabled, its file removed and systemd told;
-// an entry's file is removed. The logon task is deleted, with an administrator's approval when Windows asks for one
+// Remove disables and deletes the autostart entry or Windows scheduled task.
 func (a Autostart) Remove(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, autostartWait)
 	defer cancel()
@@ -82,7 +80,7 @@ func (a Autostart) Remove(ctx context.Context) error {
 	return nil
 }
 
-// Deletes the logon task of the driver, asking Windows for an administrator's approval when this user may not
+// deleteTask removes the cua-driver Windows scheduled task, requesting elevation if needed.
 func deleteTask(ctx context.Context) error {
 	if proc.Helper(ctx, nil, "schtasks.exe", "/Delete", "/F", "/TN", autostartTask).Run() == nil {
 		return nil
@@ -90,7 +88,7 @@ func deleteTask(ctx context.Context) error {
 	command := "$proc = Start-Process -FilePath schtasks.exe -ArgumentList @('/Delete','/F','/TN'," + psQuote(autostartTask) + ") -Verb RunAs " +
 		"-Wait -PassThru -WindowStyle Hidden -ErrorAction Stop; exit $proc.ExitCode"
 	if err := proc.Helper(ctx, nil, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command).Run(); err != nil {
-		return fmt.Errorf("Windows did not delete the logon task %s, which an administrator's approval removes: %w", autostartTask, err)
+		return fmt.Errorf("failed to delete Windows logon task %s (may require administrator privileges): %w", autostartTask, err)
 	}
 	return nil
 }

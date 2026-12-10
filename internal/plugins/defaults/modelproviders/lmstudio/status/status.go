@@ -22,13 +22,12 @@ type report struct {
 	loader      *loader.Loader
 }
 
-// What LM Studio holds for icebath
+// Register registers the LM Studio status section.
 func Register(registry *status.Registry, providers *provider.Registry, creds *credentials.Registry, l *loader.Loader) {
 	registry.Register(report{providers: providers, credentials: creds, loader: l})
 }
 
-// The LM Studio providers of the profile, in the full report how its models load and what icebath loaded in this process, in the deep one
-// what each server holds now
+// Sections reports configured LM Studio providers, models loaded by this process, and live server state.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -53,12 +52,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 	}
 	for _, held := range r.loader.Held() {
-		value := "Loaded " + strs.Rounded(time.Since(held.Loaded)) + " ago, asked " + strs.Rounded(time.Since(held.Used)) + " ago"
+		value := "Loaded " + strs.Rounded(time.Since(held.Loaded)) + " ago, used " + strs.Rounded(time.Since(held.Used)) + " ago"
 		if held.Context > 0 {
 			value = strs.Thousands(held.Context) + " tokens, " + value
 		}
 		if held.Idle > 0 {
-			value += ", unloaded after " + strs.Span(held.Idle) + " unasked"
+			value += ", unloaded after " + strs.Span(held.Idle) + " idle"
 		}
 		row.Rows = append(row.Rows, status.Row{Label: held.Model, Value: value, Notes: []string{"Loaded by icebath on " + held.Server + "."}})
 	}
@@ -70,19 +69,19 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Models, Rows: []status.Row{row}}}
 }
 
-// What the server of the provider holds now, asked within the report's deadline
+// holding queries the provider server for currently loaded models within a 10s timeout.
 func (r report) holding(ctx context.Context, cfg *config.Config, instance provider.Instance) status.Row {
-	row := status.Row{Label: instance.Label() + " holds"}
+	row := status.Row{Label: instance.Label() + " models"}
 	route, err := r.credentials.Route(ctx, instance, "", nil)
 	if err != nil {
-		row.Value, row.Mark, row.Notes = "Can't be asked", status.Bad, []string{strs.Full(err.Error())}
+		row.Value, row.Mark, row.Notes = "Unavailable", status.Bad, []string{strs.Full(err.Error())}
 		return row
 	}
 	asking, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	holding, err := loader.Holding(asking, cfg, route)
 	if err != nil {
-		row.Value, row.Mark = "Does not answer at "+route.Shown(), status.Bad
+		row.Value, row.Mark = "Unreachable at "+route.Shown(), status.Bad
 		row.Notes = []string{"Start LM Studio's server (Developer, then Start server), or correct the address in /providers."}
 		return row
 	}

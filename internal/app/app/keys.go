@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// bindings is the keyboard shortcuts page under General
+// bindings manages the keyboard shortcuts overlay under General.
 type bindings struct {
 	kit      *tui.Kit
 	settings configv1connect.ConfigServiceClient
@@ -32,10 +32,9 @@ type bindings struct {
 	list     *cards.List
 	rows     []keys.Action
 	titles   map[string]string
-	// refresh draws the General page under the shortcuts again, so the shortcuts row there shows the new count of changed keys
+	// refresh updates the underlying General page so the Shortcuts count stays current.
 	refresh func()
-	// cells, groups and words keep the cells, the group heading and the search words for each row from the last build. made records the
-	// keys version, the language version, the style and the search state at that build
+	// Cached table columns, group headings, and search terms keyed by keymap, language, theme, and filter state.
 	cells  [][]string
 	groups []string
 	words  []string
@@ -47,8 +46,7 @@ type bindings struct {
 		searching bool
 	}
 	target string
-	// details has each row's detail lines since the rows were made, detailed marks each row with made lines, and shown says whether the
-	// lines were made while the action's description column was hidden
+	// Cached per-row detail lines, invalidated when the table rebuilds or the description column toggles.
 	details  [][]string
 	detailed []bool
 	shown    struct {
@@ -57,17 +55,15 @@ type bindings struct {
 	}
 }
 
-// where returns the heading that describes where the keys in a context work
+// where returns the localized heading for a key context.
 func where(context string) string {
 	return lang.Window().Capital(cmp.Or(lang.Copy("context", context, "about", keys.ContextDocs[context]), context))
 }
 
-// keysCommand answers /keys. Alone or with words to search, it opens the keyboard shortcuts over the General page. edit, export and import
-// work on the keymap as a file (keymap.go). reset, reload, option on or off and vi on or off are shortcuts, and each reports its result in
-// one line
+// keysCommand dispatches /keys subcommands (edit, export, import, reset, reload, option, vi) or opens the shortcuts list.
 func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, argument string) tea.Cmd {
 	bound := kit.Env.Keys
-	// The file named after export or import, as typed, spaces and all
+	// Preserve spaces in the file path argument after export or import.
 	_, named, _ := strings.Cut(strings.TrimSpace(argument), " ")
 	named = strings.TrimSpace(named)
 	switch words := strings.Fields(argument); {
@@ -78,13 +74,13 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 	case len(words) > 0 && words[0] == "import" && named != "":
 		return importKeys(kit, settings, named)
 	case len(words) > 0 && words[0] == "import":
-		return kit.WM.Toast("Give the keymap file to import.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Specify a keymap file to import.", wm.Warn, wm.DefaultToastTTL)
 	case len(words) == 1 && words[0] == "reset":
 		bound.ResetAll()
 		return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("All shortcuts reset to defaults.", wm.Success, wm.DefaultToastTTL))
 	case len(words) == 1 && words[0] == "reload":
 		return tui.Async(func() func() tea.Cmd {
-			// The keys come in their used form: every ${NAME} in them is replaced by the value of its variable
+			// Resolve ${VAR} references before parsing the saved keymap.
 			value, err := app.Used(kit.Env.Ctx, settings, appconfig.Keys, "")
 			saved := map[string][]string{}
 			if err == nil {
@@ -92,11 +88,9 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 			}
 			return func() tea.Cmd {
 				if err != nil {
-					return kit.WM.Toast("Could not read your shortcuts: "+strings.TrimSuffix(lang.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
+					return kit.WM.Toast("Could not read shortcuts: "+strings.TrimSuffix(lang.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 				}
-				// The reload works like the app start: every saved action first drops its default keys, so two actions that trade keys
-				// both get them. A saved key for an action that no current screen offers waits for the screen that adds that action. A key
-				// that the key map refuses leaves its action on the default keys, and the other keys still load
+				// Reset defaults and unbind known saved actions first so swapped keys apply cleanly. Unknown actions stay parked until their screens load.
 				bound.ResetAll()
 				ids := slices.Sorted(maps.Keys(saved))
 				for _, id := range ids {
@@ -114,31 +108,31 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 						refused = append(refused, strs.Capital(strings.TrimSuffix(refusal(err), "."))+".")
 					}
 				}
-				told := "Reloaded your shortcuts, with " + strs.Count(len(saved), "key") + " changed from the defaults."
+				msg := "Reloaded shortcuts (" + strs.Count(len(saved), "key") + " customized)."
 				if len(refused) > 0 {
-					return tea.Batch(rebound, kit.WM.Toast(told+" Left on their defaults: "+strings.Join(refused, " "), wm.Warn, wm.DefaultToastTTL))
+					return tea.Batch(rebound, kit.WM.Toast(msg+" Restored defaults for: "+strings.Join(refused, " "), wm.Warn, wm.DefaultToastTTL))
 				}
-				return tea.Batch(rebound, kit.WM.Toast(told, wm.Success, wm.DefaultToastTTL))
+				return tea.Batch(rebound, kit.WM.Toast(msg, wm.Success, wm.DefaultToastTTL))
 			}
 		})
 	case len(words) == 2 && words[0] == "option" && (words[1] == "on" || words[1] == "off"):
 		return keep(kit, settings, appconfig.Option, strconv.FormatBool(words[1] == "on"))
 	case len(words) > 0 && words[0] == "option":
-		return kit.WM.Toast("Give on or off to set Option as Alt.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Specify on or off for Option as Alt.", wm.Warn, wm.DefaultToastTTL)
 	case len(words) == 2 && words[0] == "vi" && (words[1] == "on" || words[1] == "off"):
 		return keep(kit, settings, appconfig.Vim, strconv.FormatBool(words[1] == "on"))
 	case len(words) > 0 && words[0] == "vi":
-		return kit.WM.Toast("Give on or off to set Vi keys.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Specify on or off for Vi keys.", wm.Warn, wm.DefaultToastTTL)
 	}
 	return kit.Open(generalScreen, strings.TrimSpace(atKeys+" "+argument))
 }
 
-// refusal returns the reason a key can't be used, worded for the user
+// refusal strips the internal prefix from a keymap validation error.
 func refusal(err error) string {
 	return strings.TrimPrefix(err.Error(), "keys: ")
 }
 
-// Lists every shortcut over the hub, searched for the words, or on the action they name with nothing typed into the search
+// push opens the shortcuts overlay filtered or focused on target.
 func (b *bindings) push(target string) tea.Cmd {
 	bound := b.kit.Env.Keys
 	b.target = target
@@ -177,16 +171,16 @@ func (b *bindings) push(target string) tea.Cmd {
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				action := b.rows[i]
 				if !bound.AtDefault(action.ID) {
-					l.Confirm(cards.Question{Text: "Reset the shortcut for " + b.title(action) + "? " + b.defaults(action), Verb: "Reset"}, func() tea.Cmd {
-						return b.set(action, action.Default, b.title(action)+" is back to its default key.")
+					l.Confirm(cards.Question{Text: "Reset shortcut for " + b.title(action) + "? " + b.defaults(action), Verb: "Reset"}, func() tea.Cmd {
+						return b.set(action, action.Default, b.title(action)+" reset to default.")
 					})
 					return nil
 				}
 				if len(bound.Keys(action.ID)) == 0 {
 					return nil
 				}
-				l.Confirm(cards.Question{Text: "Clear the shortcuts for " + b.title(action) + "? This action will have no shortcut.", Verb: "Clear"}, func() tea.Cmd {
-					return b.set(action, nil, b.title(action)+" has no shortcut now.")
+				l.Confirm(cards.Question{Text: "Clear shortcuts for " + b.title(action) + "? It will be unbound.", Verb: "Clear"}, func() tea.Cmd {
+					return b.set(action, nil, "Cleared shortcut for "+b.title(action)+".")
 				})
 				return nil
 			},
@@ -202,9 +196,7 @@ func (b *bindings) push(target string) tea.Cmd {
 	return cmd
 }
 
-// table returns the cells for every shortcut. It makes them again only after the keys, the app language, the style or the search state
-// changed, and otherwise returns the same cells as before, which the list treats as unchanged rows. A rebuild also lists the actions again,
-// so actions that a screen added or removed since the last build appear or disappear
+// table builds and caches shortcut rows, rebuilding only when keybindings, language, theme, or search state change.
 func (b *bindings) table() [][]string {
 	bound, t := b.kit.Env.Keys, b.kit.Env.Theme
 	searching := b.list != nil && b.list.Query() != ""
@@ -239,8 +231,7 @@ func (b *bindings) table() [][]string {
 	return b.cells
 }
 
-// detail returns the detail lines about row i's shortcut. It makes each row's lines once, and again after the rows are made again or the
-// action's description column shows or hides.
+// detail returns cached description lines for row i, rebuilding when the table changes or the description column toggles.
 func (b *bindings) detail(i int) []string {
 	if i < 0 || i >= len(b.rows) || i >= len(b.details) {
 		return nil
@@ -257,7 +248,7 @@ func (b *bindings) detail(i int) []string {
 	return b.details[i]
 }
 
-// lines returns the detail line about an action's shortcut: what the action does, when its own column is hidden.
+// lines returns the action description when the description column is hidden.
 func (b *bindings) lines(action keys.Action, doc bool) []string {
 	if doc && action.DocText() != "" {
 		return []string{strings.TrimSuffix(action.DocText(), ".") + "."}
@@ -265,8 +256,7 @@ func (b *bindings) lines(action keys.Action, doc bool) []string {
 	return nil
 }
 
-// facts returns the labeled values about row i's shortcut: where it works while a search hides the group headings, and its default keys
-// after it was changed.
+// facts returns context and default key metadata for row i when filtering or customized.
 func (b *bindings) facts(i int) []render.Fact {
 	if i < 0 || i >= len(b.rows) {
 		return nil
@@ -286,20 +276,19 @@ func (b *bindings) facts(i int) []render.Fact {
 	return facts
 }
 
-// defaults returns the second sentence of the reset question, which lists the default keys for the action
+// defaults describes the default keybinding for the reset confirmation prompt.
 func (b *bindings) defaults(action keys.Action) string {
 	if len(action.Default) == 0 {
-		return "This action will have no shortcut."
+		return "This action will be unbound."
 	}
 	shown := make([]string, len(action.Default))
 	for i, chord := range action.Default {
 		shown[i] = spelled(b.kit.Env.Keys, action, chord)
 	}
-	return "Its shortcut goes back to " + strs.And(shown) + "."
+	return "Default: " + strs.And(shown) + "."
 }
 
-// Actions in the order the screen lists them: those that work everywhere first, the palette, the leader and the screens leading, then every
-// other place in the order its first action was registered
+// arrange orders actions: palette and leader first, screen openers next, remaining global actions, then other contexts in registration order.
 func arrange(actions []keys.Action) []keys.Action {
 	rank := func(action keys.Action) int {
 		switch {
@@ -312,7 +301,7 @@ func arrange(actions []keys.Action) []keys.Action {
 		}
 		return 3
 	}
-	// places ranks each place by when its first action was registered
+	// Rank each context by first-seen registration order.
 	places := map[string]int{}
 	for _, action := range actions {
 		if _, known := places[action.Context]; !known {
@@ -338,18 +327,17 @@ func (b *bindings) title(action keys.Action) string {
 	return strs.Capital(action.LabelText())
 }
 
-// Records the next key pressed for the action, after the keys kept, asking first when another action holds it
+// ask starts key capture for action, appending to existing keys.
 func (b *bindings) ask(action keys.Action, kept []string) tea.Cmd {
 	return b.record(action, kept)
 }
 
-// record captures a key for the action after the keys kept. A key the action can't use raises a toast with the reason, and the same prompt
-// waits for another key.
+// record prompts for a new key chord, retrying on invalid keys and confirming before stealing a bound chord.
 func (b *bindings) record(action keys.Action, kept []string) tea.Cmd {
-	// For an action after the leader, the prompt asks only for the key that follows the leader key
+	// Leader actions only capture the key following the leader prefix.
 	prompt := "Press the new key for " + b.title(action) + "."
 	if lead := b.kit.Env.Keys.Display(keys.LeaderID); action.Context == keys.Leader && lead != "" {
-		prompt = "Press the key that follows " + lead + " for " + b.title(action) + "."
+		prompt = "Press key after " + lead + " for " + b.title(action) + "."
 	}
 	b.list.Capture(prompt, func(chord string) tea.Cmd {
 		if why := b.refuses(action, chord); why != "" {
@@ -358,46 +346,44 @@ func (b *bindings) record(action keys.Action, kept []string) tea.Cmd {
 		pressed := spelled(b.kit.Env.Keys, action, chord)
 		holder := b.kit.Env.Keys.Holder(action.ID, chord)
 		if holder == "" {
-			return b.set(action, append(slices.Clone(kept), chord), pressed+" now runs "+b.title(action)+".")
+			return b.set(action, append(slices.Clone(kept), chord), "Bound "+pressed+" to "+b.title(action)+".")
 		}
 		other, _ := b.kit.Env.Keys.Action(holder)
-		b.list.Confirm(cards.Question{Text: pressed + " runs " + b.title(other) + " now. Move it to " + b.title(action) + "?", Verb: "Move"}, func() tea.Cmd {
+		b.list.Confirm(cards.Question{Text: pressed + " is bound to " + b.title(other) + ". Reassign to " + b.title(action) + "?", Verb: "Move"}, func() tea.Cmd {
 			rest := slices.DeleteFunc(b.kit.Env.Keys.Keys(holder), func(held string) bool { return held == chord })
 			if err := b.kit.Env.Keys.Set(holder, rest); err != nil {
-				return b.hub.Fail("The key could not be moved. " + strs.Capital(strings.TrimSuffix(refusal(err), ".")) + ".")
+				return b.hub.Fail("Could not reassign key: " + strs.Capital(strings.TrimSuffix(refusal(err), ".")) + ".")
 			}
-			return b.set(action, append(slices.Clone(kept), chord), pressed+" now runs "+b.title(action)+" instead of "+b.title(other)+".")
+			return b.set(action, append(slices.Clone(kept), chord), "Bound "+pressed+" to "+b.title(action)+" (unbound from "+b.title(other)+").")
 		})
 		return nil
 	})
 	return nil
 }
 
-// Why the action can't take the key, as a sentence, empty when it can
+// refuses returns a user-facing reason if chord cannot be bound to action.
 func (b *bindings) refuses(action keys.Action, chord string) string {
 	if why := b.kit.Env.Keys.Refuses(action.ID, chord); why != "" {
-		return spelled(b.kit.Env.Keys, action, chord) + " can't be used because " + strings.TrimSuffix(why, ".") + "."
+		return "Cannot use " + spelled(b.kit.Env.Keys, action, chord) + ": " + strings.TrimSuffix(why, ".") + "."
 	}
 	return ""
 }
 
-// Gives the action its keys and saves every key that differs from its default, saying what changed
-func (b *bindings) set(action keys.Action, chords []string, told string) tea.Cmd {
+// set updates action's keybindings, refreshes the list, and persists changes.
+func (b *bindings) set(action keys.Action, chords []string, msg string) tea.Cmd {
 	if err := b.kit.Env.Keys.Set(action.ID, chords); err != nil {
-		return b.hub.Fail("That key can't be used. " + strs.Capital(strings.TrimSuffix(refusal(err), ".")) + ".")
+		return b.hub.Fail("Cannot use that key: " + strs.Capital(strings.TrimSuffix(refusal(err), ".")) + ".")
 	}
 	b.list.Refresh()
 	if b.refresh != nil {
 		b.refresh()
 	}
-	return tea.Batch(b.save(), b.hub.Done(told))
+	return tea.Batch(b.save(), b.hub.Done(msg))
 }
 
-// save keeps every key that differs from its default in the Shortcuts setting, and tells every card that the keys changed, so each
-// message box binds its keys again
+// save writes customized shortcuts to config and notifies cards to rebind keys.
 func (b *bindings) save() tea.Cmd {
-	// Parked keys belong to actions with a screen that is gone, for example the widget from a plugin that is off. They stay saved until the
-	// screen comes back
+	// Preserve parked bindings for disabled screens/plugins until they return.
 	changed := b.kit.Env.Keys.Parked()
 	for _, action := range b.kit.Env.Keys.Actions() {
 		if !b.kit.Env.Keys.AtDefault(action.ID) {
@@ -406,8 +392,7 @@ func (b *bindings) save() tea.Cmd {
 	}
 	return tea.Batch(rebound, tui.Async(func() func() tea.Cmd {
 		ctx := b.kit.Env.Ctx
-		// For an action with keys equal to the keys in use from the setting, the save writes back the raw setting text, so each ${NAME}
-		// reference stays in the setting instead of the keys from its variable
+		// Preserve raw ${VAR} references when an action's active keys still match the resolved config value.
 		var written map[string]any
 		var used map[string][]string
 		if kept, err := b.settings.Get(ctx, &configv1.GetRequest{Key: appconfig.Keys}); err == nil {
@@ -422,16 +407,14 @@ func (b *bindings) save() tea.Cmd {
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return b.kit.WM.Toast("Could not save your shortcuts: "+strings.TrimSuffix(lang.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
+				return b.kit.WM.Toast("Could not save shortcuts: "+strings.TrimSuffix(lang.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 			}
 			return nil
 		}
 	}))
 }
 
-// keptAsWritten returns the keys to save for every action that differs from its default. When the keys in use from the setting already
-// equal the keys for an action, it returns the written setting text for that action and keeps every ${NAME} reference. Otherwise it
-// returns the current keys
+// keptAsWritten returns the YAML map to persist, preserving raw ${VAR} entries when active bindings match resolved values.
 func keptAsWritten(changed map[string][]string, written map[string]any, used map[string][]string) map[string]any {
 	sent := make(map[string]any, len(changed))
 	for id, chords := range changed {

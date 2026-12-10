@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// GitHub repositories the user added to the ones the hub searches, in the order added
+// taps returns user-configured GitHub repositories in registration order.
 func (r *run) taps() ([]tap, error) {
 	data, err := os.ReadFile(r.tapsPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -29,12 +29,12 @@ func (r *run) taps() ([]tap, error) {
 		Taps []tap `json:"taps"`
 	}
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\uFEFF")), &file); err != nil {
-		return nil, fmt.Errorf("The skill sources file %s can't be read: %w", r.tapsPath(), err)
+		return nil, fmt.Errorf("failed to parse skill sources file %s: %w", r.tapsPath(), err)
 	}
 	return slices.DeleteFunc(file.Taps, func(t tap) bool { return t.Repo == "" }), nil
 }
 
-// Changes the user's taps while holding their file, written when change says they changed
+// updateTaps atomically updates taps.json under lock when change reports modifications.
 func (r *run) updateTaps(ctx context.Context, change func(taps []tap) ([]tap, bool)) (bool, error) {
 	release, err := skills.Hold(ctx, r.tapsPath()+".lock")
 	if err != nil {
@@ -59,8 +59,8 @@ func (r *run) updateTaps(ctx context.Context, change func(taps []tap) ([]tap, bo
 	return true, fsx.Replace(r.tapsPath(), append(data, '\n'), 0o644)
 }
 
-// addTap adds a repository to the taps with its skills folder (default skills/), or sets the folder on a repository already in the taps,
-// keeping its current folder when no folder is given. It returns false when nothing changed
+// addTap registers repo with path (default "skills/") or updates path on an existing tap;
+// returns false if nothing changed.
 func (r *run) addTap(ctx context.Context, repo, path string) (bool, error) {
 	return r.updateTaps(ctx, func(taps []tap) ([]tap, bool) {
 		at := slices.IndexFunc(taps, func(t tap) bool { return t.Repo == repo })
@@ -75,8 +75,7 @@ func (r *run) addTap(ctx context.Context, repo, path string) (bool, error) {
 	})
 }
 
-// Folder of a repository's skills a tap reads, with slashes and one at its end, none when none is given. An error for one that leaves the
-// repository
+// tapFolder normalizes a relative skills subfolder path with a trailing slash.
 func tapFolder(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", nil
@@ -88,7 +87,7 @@ func tapFolder(path string) (string, error) {
 	return folder + "/", nil
 }
 
-// Removes a repository from the taps, false when it was not there
+// removeTap deletes repo from configured taps and reports whether any entry was removed.
 func (r *run) removeTap(ctx context.Context, repo string) (bool, error) {
 	return r.updateTaps(ctx, func(taps []tap) ([]tap, bool) {
 		kept := slices.DeleteFunc(slices.Clone(taps), func(t tap) bool { return t.Repo == repo })

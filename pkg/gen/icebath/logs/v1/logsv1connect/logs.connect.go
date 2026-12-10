@@ -58,13 +58,11 @@ var (
 
 // LogsServiceClient is a client for the icebath.logs.v1.LogsService service.
 type LogsServiceClient interface {
-	// The logs of the profile: those of icebath, each read from the files of the profile and of the icebath folder as one, the crash reports,
-	// and every log a feature keeps, each with how much it holds and when it was written
+	// Lists available log files for a profile, including core logs, crash reports, and feature logs, with size and modification time.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// The last records of a log that pass the filter, as many as asked for, and where following it goes on from. Or those of the log and
-	// filter the words of /logs ask for, answered with what the words came to
+	// Returns the most recent filtered log records and file offsets for tailing, optionally parsed from a /logs command string.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
-	// The records written to a log from where a read left it that pass the filter, as they are written
+	// Streams new filtered log records starting from the given file offsets.
 	Follow(context.Context, *v1.FollowRequest) (LogsServiceFollowClientStream, error)
 }
 
@@ -96,13 +94,11 @@ func (s LogsServiceFollowClientStream) Close() error {
 
 // LogsServiceHandler is an implementation of the icebath.logs.v1.LogsService service.
 type LogsServiceHandler interface {
-	// The logs of the profile: those of icebath, each read from the files of the profile and of the icebath folder as one, the crash reports,
-	// and every log a feature keeps, each with how much it holds and when it was written
+	// Lists available log files for a profile, including core logs, crash reports, and feature logs, with size and modification time.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// The last records of a log that pass the filter, as many as asked for, and where following it goes on from. Or those of the log and
-	// filter the words of /logs ask for, answered with what the words came to
+	// Returns the most recent filtered log records and file offsets for tailing, optionally parsed from a /logs command string.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
-	// The records written to a log from where a read left it that pass the filter, as they are written
+	// Streams new filtered log records starting from the given file offsets.
 	Follow(context.Context, *v1.FollowRequest, LogsServiceFollowServerStream) error
 }
 

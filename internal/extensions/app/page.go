@@ -19,8 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// entry is one line on an extension page or a review: a fact, a setting, the advanced settings row, an action, or a pack that the profile
-// installed
+// entry represents one row on an extension detail page or install review.
 type entry struct {
 	label, value string
 	about        []string
@@ -30,7 +29,7 @@ type entry struct {
 	pack         *extensionsv1.Pack
 }
 
-// entryCells returns the cells for one line on a page or a review
+// entryCells returns display cells for one row on a page or review.
 func (s *extensions) entryCells(e entry, advanced func() []string) []string {
 	switch {
 	case e.setting != nil:
@@ -43,8 +42,7 @@ func (s *extensions) entryCells(e entry, advanced func() []string) []string {
 	return []string{e.label, "", e.value}
 }
 
-// page shows one extension's page: what it is, adds and may do, its source, its settings, and turning it on or off, updating, checking,
-// restarting and removing it.
+// page opens the detail screen for extension name, showing metadata, permissions, settings, and management actions.
 func (s *extensions) page(name string) tea.Cmd {
 	var lines []entry
 	var view *cards.List
@@ -90,7 +88,7 @@ func (s *extensions) page(name string) tea.Cmd {
 			}
 			return s.options.Facts(lines[i].setting)
 		},
-		Empty:   func() string { return "There is no extension " + name + "." },
+		Empty:   func() string { return "Extension " + name + " is not installed." },
 		OnFocus: func(*cards.List) tea.Cmd { return s.back() },
 		Free:    map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -143,7 +141,7 @@ func (s *extensions) page(name string) tea.Cmd {
 	return tea.Batch(expanded, s.hub.Push(view))
 }
 
-// on runs act on the extension with the name and does nothing once the extension is gone
+// on invokes act on the named extension if still installed.
 func (s *extensions) on(name string, act func(e *extensionsv1.Extension) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(*cards.List, int) tea.Cmd {
 		if e := s.find(name); e != nil {
@@ -153,12 +151,10 @@ func (s *extensions) on(name string, act func(e *extensionsv1.Extension) tea.Cmd
 	}
 }
 
-// enabledKey returns the setting key that turns the named extension on or off. The extension page shows its own row in place of that
-// setting
+// enabledKey returns the config key controlling whether extension name is enabled.
 func enabledKey(name string) string { return extensionsconfig.Of(name, extensionsconfig.Enabled) }
 
-// advancedOf returns the row that opens the advanced settings that an extension declares and the action that opens their list. It returns
-// false when the extension declares too few advanced settings for a separate row
+// advancedOf returns the advanced settings row and opener for name if it has enough advanced settings for a separate row.
 func (s *extensions) advancedOf(name string) ([]string, func() tea.Cmd, bool) {
 	e := s.find(name)
 	if e == nil || e.GetSettings() == "" {
@@ -167,8 +163,7 @@ func (s *extensions) advancedOf(name string) ([]string, func() tea.Cmd, bool) {
 	return s.options.OwnAdvanced(e.GetSettings(), enabledKey(name))
 }
 
-// heading returns the one line over an extension's page: its title and version with its state, or only its name after it is removed. A
-// problem shows as its own row, so the rows never move when it comes and goes.
+// heading returns the title and status banner for an extension detail page.
 func (s *extensions) heading(name string) []string {
 	e := s.find(name)
 	if e == nil {
@@ -178,20 +173,18 @@ func (s *extensions) heading(name string) []string {
 	return []string{e.GetTitle() + render.Dim(" "+t.Glyphs.Sep+" ", t) + painted(e, s.safe, t)}
 }
 
-// runsAs returns the label and the description lines for an extension runtime. Any other runtime returns itself with no lines, so an
-// extension with only files gets an empty label
+// runsAs returns the display label and description for an extension runtime.
 func runsAs(runtime string) (string, []string) {
 	switch runtime {
 	case "program":
-		return "Program", []string{"Its code runs as a program on this computer."}
+		return "Program", []string{"Runs as a native program on this computer."}
 	case "wasm":
-		return "WebAssembly", []string{"Its code runs as WebAssembly inside icebath."}
+		return "WebAssembly", []string{"Runs as a WebAssembly module inside icebath."}
 	}
 	return runtime, nil
 }
 
-// facts returns the entries that help the user decide about an extension or a review: its license, its tags, the related extensions and
-// its manifest format
+// facts builds metadata rows for license, tags, companion extensions, and manifest format.
 func (s *extensions) facts(license string, tags, works []string, portable bool) []entry {
 	var out []entry
 	if license != "" {
@@ -205,16 +198,16 @@ func (s *extensions) facts(license string, tags, works []string, portable bool) 
 		for i, name := range works {
 			titles[i] = s.title(name)
 		}
-		out = append(out, entry{label: "Works with", value: strings.Join(titles, ", "), about: []string{"Extensions it works together with."}})
+		out = append(out, entry{label: "Works with", value: strings.Join(titles, ", "), about: []string{"Companion extensions."}})
 	}
 	if portable {
 		out = append(out, entry{label: "Format", value: "Agent Plugins",
-			about: []string{"Its manifest uses the Agent Plugins format, which other agents also read."}})
+			about: []string{"Uses the Agent Plugins manifest format, compatible with other agents."}})
 	}
 	return out
 }
 
-// kindLabel returns the label for one kind of addition, singular for one item and plural otherwise
+// kindLabel returns the capitalized singular or plural label for a capability kind.
 func kindLabel(noun string, n int) string {
 	if n == 1 {
 		return strs.Capital(noun)
@@ -222,7 +215,7 @@ func kindLabel(noun string, n int) string {
 	return strs.Capital(strs.Plural(noun))
 }
 
-// lines returns the lines for an extension page
+// lines builds the rows for an extension detail page.
 func (s *extensions) lines(name string) []entry {
 	e := s.find(name)
 	if e == nil {
@@ -245,7 +238,7 @@ func (s *extensions) lines(name string) []entry {
 	out = append(out, entry{label: "Source", value: origin(e)})
 	if packs := e.GetPacks(); len(packs) > 0 {
 		out = append(out, entry{label: "Pack", value: strings.Join(packs, ", "),
-			about: []string{"Named by the pack " + strs.And(packs) + ". Removing the pack offers to remove what only it brought."}})
+			about: []string{"Included in pack " + strs.And(packs) + ". Removing the pack offers to remove exclusive items."}})
 	}
 	if at := strs.When(e.GetInstalled().AsTime()); at != "" {
 		out = append(out, entry{label: "Installed", value: at})
@@ -277,7 +270,7 @@ func (s *extensions) lines(name string) []entry {
 	}
 	if missing := e.GetMissing(); len(missing) > 0 {
 		out = append(out, entry{label: "Needs", value: strings.Join(missing, ", "),
-			about: []string{"Set them in your keys file, or install it again to be asked for them."}})
+			about: []string{"Set these in your keys file, or reinstall to enter them interactively."}})
 	}
 	if key := e.GetSettings(); key != "" {
 		shown, advanced := s.section(key, enabledKey(name))
@@ -288,11 +281,11 @@ func (s *extensions) lines(name string) []entry {
 			out = append(out, entry{advanced: true})
 		}
 	}
-	turn := &step{"Disable", "Sessions stop using what it adds.", "disable", func(*cards.List) tea.Cmd { return s.toggle(e) }}
+	turn := &step{"Disable", "Sessions stop using this extension.", "disable", func(*cards.List) tea.Cmd { return s.toggle(e) }}
 	if !e.GetOn() {
-		turn = &step{"Enable", "Sessions use what it adds from their next reply.", "enable", func(*cards.List) tea.Cmd { return s.toggle(e) }}
+		turn = &step{"Enable", "Sessions begin using this extension on the next reply.", "enable", func(*cards.List) tea.Cmd { return s.toggle(e) }}
 	}
-	update := &step{"Update", "Fetches it again from its source and shows what changed before anything is installed.", "update",
+	update := &step{"Update", "Fetches the latest version from its source and previews changes before installing.", "update",
 		func(*cards.List) tea.Cmd { return s.update(name) }}
 	if available := e.GetUpdate(); available != nil {
 		update.title = "Update to " + available.GetTo()
@@ -300,23 +293,23 @@ func (s *extensions) lines(name string) []entry {
 		if checked := strs.When(available.GetChecked().AsTime()); checked != "" {
 			about = append(about, "Checked "+checked+".")
 		}
-		update.about = strings.Join(append(about, "Shows what changed before anything is installed."), " ")
+		update.about = strings.Join(append(about, "Previews changes before installing."), " ")
 	}
 	out = append(out, entry{act: turn}, entry{act: update},
-		entry{act: &step{"Verify", "Checks its files against the installed version.", "verify", func(*cards.List) tea.Cmd { return s.verify(e) }}})
+		entry{act: &step{"Verify", "Compares local files against the recorded install digest.", "verify", func(*cards.List) tea.Cmd { return s.verify(e) }}})
 	if runs(e) {
-		out = append(out, entry{act: &step{"Restart", "Stops its code and starts it again.", "restart", func(*cards.List) tea.Cmd { return s.restart(e) }}})
+		out = append(out, entry{act: &step{"Restart", "Stops and restarts the extension process.", "restart", func(*cards.List) tea.Cmd { return s.restart(e) }}})
 	}
-	return append(out, entry{act: &step{"Remove", "Removes it from this profile.", "remove", func(*cards.List) tea.Cmd { return s.remove(e) }}})
+	return append(out, entry{act: &step{"Remove", "Removes the extension from this profile.", "remove", func(*cards.List) tea.Cmd { return s.remove(e) }}})
 }
 
-// install installs an extension that the user picks from the catalog or a typed source, and shows the review before anything is installed
+// install inspects source directly or opens the catalog picker when source is empty.
 func (s *extensions) install(source string) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Install an extension")
 	if source != "" {
 		return s.inspect(f, source, "")
 	}
-	s.hub.Busy("Reading the catalog...")
+	s.hub.Busy("Loading catalog...")
 	return tui.Call(s.hub, func() (*extensionsv1.CatalogResponse, error) {
 		return s.service.Catalog(s.kit.Env.Ctx, &extensionsv1.CatalogRequest{Profile: s.profile})
 	}, func(response *extensionsv1.CatalogResponse) tea.Cmd {
@@ -325,19 +318,14 @@ func (s *extensions) install(source string) tea.Cmd {
 	})
 }
 
-// ownGroup is the heading for the row that asks for the location of the user's own extension
-const ownGroup = "Your own"
+// ownGroup is the section heading for custom git/folder extension installation.
+const ownGroup = "Custom source"
 
-// catalog shows the catalog as a list to pick from: the row that asks for the location of the user's own extension, then every entry the
-// profile has not installed, by shelf, with those that can't be installed here last with the reason. Below the list are the highlighted
-// entry's description, additions, requirements and reputation, and above it the entries the catalog pulled. Refreshing reads the catalog
-// document again instead of the copy saved for a day.
+// catalog displays uninstalled catalog entries grouped by category alongside custom URL/folder installation.
 func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse) tea.Cmd {
 	t := s.kit.Env.Theme
 	var offers []*extensionsv1.Entry
-	// words has the search text and groups has the heading for each row, and take builds both when the catalog is read. The cells are
-	// built once for each style and the same rows are returned while the catalog and the style stay the same, so a long catalog is not
-	// rebuilt or compared again on each draw
+	// Cache search text, group names, and formatted table cells per theme ID to avoid rebuilding on every draw.
 	var words, groups []string
 	var cells [][]string
 	var look theme.ID
@@ -348,7 +336,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 				offers = append(offers, offer)
 			}
 		}
-		// Entries are grouped by shelf with installable entries first, and each shelf keeps the catalog order by tier and name
+		// Sort by category, placing installable entries before incompatible ones while preserving tier/name order.
 		blocked := func(e *extensionsv1.Entry) int {
 			if e.GetProblem() != "" {
 				return 1
@@ -365,7 +353,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 			groups = append(groups, strs.Capital(o.GetCategory()))
 		}
 	}
-	// heard returns the toasts for a catalog just read: why it could not be read in full, and each installed extension it pulled
+	// heard emits toasts for catalog fetch errors or installed extensions removed from the catalog.
 	heard := func(response *extensionsv1.CatalogResponse) tea.Cmd {
 		var cmds []tea.Cmd
 		if e := response.GetError(); e != "" {
@@ -378,7 +366,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 				if date := removed.GetDate(); date != "" {
 					when = " on " + date
 				}
-				pulled = append(pulled, strings.TrimSpace(e.GetTitle()+" was pulled from the catalog"+when+". "+strs.Full(removed.GetReason())))
+				pulled = append(pulled, strings.TrimSpace(e.GetTitle()+" was removed from the catalog"+when+". "+strs.Full(removed.GetReason())))
 			}
 		}
 		if len(pulled) > 0 {
@@ -395,7 +383,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{"You see what an extension may do before anything is installed."} },
+		Intro:   func() []string { return []string{"Review extension permissions before installing."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			now := s.kit.Env.Theme
@@ -404,11 +392,11 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 			}
 			look = now.ID()
 			cells = make([][]string, 0, len(offers)+1)
-			cells = append(cells, []string{"From an address or a folder", render.Dim(now.Glyphs.Forward, now), ""})
+			cells = append(cells, []string{"From URL or local folder", render.Dim(now.Glyphs.Forward, now), ""})
 			for _, offer := range offers {
 				stands := tierWord(offer.GetTier(), now)
 				if offer.GetProblem() != "" {
-					stands = render.Bad("Can't install", now)
+					stands = render.Bad("Cannot install", now)
 				}
 				cells = append(cells, []string{cmp.Or(offer.GetTitle(), offer.GetName()), "", stands})
 			}
@@ -428,7 +416,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 		},
 		Detail: func(i int) []string {
 			if i <= 0 || i > len(offers) {
-				return []string{"GitHub owner/repo, a git URL, or a local folder."}
+				return []string{"GitHub owner/repo, a git URL, or an absolute local folder path."}
 			}
 			return s.offered(offers[i-1])
 		},
@@ -449,22 +437,22 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				if i > 0 && i <= len(offers) {
 					if o := offers[i-1]; o.GetProblem() != "" {
-						return s.hub.Fail(cmp.Or(o.GetTitle(), o.GetName()) + " can't be installed here. " + strs.Full(o.GetProblem()))
+						return s.hub.Fail(cmp.Or(o.GetTitle(), o.GetName()) + " cannot be installed here: " + strs.Full(o.GetProblem()))
 					}
 					return s.inspect(f, offers[i-1].GetName(), "")
 				}
 				fields := []cards.Field{
 					{ID: "source", Label: "Source", Required: true,
-						Help: "#folder picks a folder in the repository and @ref a branch or tag."},
+						Help: "Append #subdir for a repository folder or @ref for a branch or tag."},
 					{ID: "ref", Label: "Branch or tag", More: true,
-						Help: "Overrides an @ref in the source. Not used for local folders."},
+						Help: "Overrides an @ref in source (ignored for local folders)."},
 				}
 				return f.Ask("", fields, "Fetch", func(values map[string]string) tea.Cmd {
 					return s.inspect(f, strings.TrimSpace(values["source"]), strings.TrimSpace(values["ref"]))
 				})
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.hub.Busy("Reading the catalog again...")
+				s.hub.Busy("Refreshing catalog...")
 				return tui.Call(s.hub, func() (*extensionsv1.CatalogResponse, error) {
 					return s.service.Catalog(s.kit.Env.Ctx, &extensionsv1.CatalogRequest{Profile: s.profile, Fresh: true})
 				}, func(response *extensionsv1.CatalogResponse) tea.Cmd {
@@ -473,7 +461,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 					if response.GetError() != "" {
 						return heard(response)
 					}
-					return tea.Batch(s.hub.Done("Read the catalog again."), heard(response))
+					return tea.Batch(s.hub.Done("Catalog refreshed."), heard(response))
 				})
 			},
 		},
@@ -482,7 +470,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 	return tea.Batch(expanded, f.Show(view), heard(response))
 }
 
-// tierWord returns a catalog tier's word, colored by how far the tier is trusted.
+// tierWord formats a catalog trust tier label in its corresponding color.
 func tierWord(tier string, t theme.Theme) string {
 	word := strs.Capital(tier)
 	switch tier {
@@ -494,30 +482,29 @@ func tierWord(tier string, t theme.Theme) string {
 	return render.Dim(word, t)
 }
 
-// offered returns the lines about a catalog entry: why it can't be installed here, what it is, what it needs, its known issues, and
-// whether every profile gets it.
+// offered formats detail lines for a catalog entry.
 func (s *extensions) offered(o *extensionsv1.Entry) []string {
 	t := s.kit.Env.Theme
 	var out []string
 	if problem := o.GetProblem(); problem != "" {
-		out = append(out, render.Bad("It can't be installed here. "+strs.Full(problem), t))
+		out = append(out, render.Bad("Cannot install here: "+strs.Full(problem), t))
 	}
 	if d := o.GetDescription(); d != "" {
 		out = append(out, strs.Full(d))
 	}
 	if needs := o.GetNeeds(); len(needs) > 0 {
-		out = append(out, render.Warm("Needs "+strs.And(needs)+" set.", t))
+		out = append(out, render.Warm("Requires "+strs.And(needs)+" to be set.", t))
 	}
 	for _, issue := range o.GetIssues() {
 		out = append(out, render.Warm(strs.Full(issue), t))
 	}
 	if o.GetDefault() {
-		out = append(out, render.Dim("Every profile gets it.", t))
+		out = append(out, render.Dim("Installed by default in new profiles.", t))
 	}
 	return out
 }
 
-// offerFacts returns a catalog entry's labeled values: what it adds, its license, tags and page.
+// offerFacts returns metadata facts for a catalog entry.
 func offerFacts(o *extensionsv1.Entry) []render.Fact {
 	var parts []string
 	if n := len(o.GetTools()); n > 0 {
@@ -530,7 +517,7 @@ func offerFacts(o *extensionsv1.Entry) []render.Fact {
 		{Label: "Tags", Value: strings.Join(o.GetTags(), ", ")}, {Label: "Page", Value: cmp.Or(o.GetDocs(), o.GetRepo())}}
 }
 
-// update fetches the extension files again and shows the review before they are installed
+// update fetches the latest version of name and displays the update review.
 func (s *extensions) update(name string) tea.Cmd {
 	title := s.title(name)
 	f := s.kit.Flow(s.hub, "Update "+title)
@@ -543,7 +530,7 @@ func (s *extensions) update(name string) tea.Cmd {
 	})
 }
 
-// inspect fetches a source, at the given branch or tag when ref is set, and shows its review
+// inspect stages source (at ref if provided) and displays the install review.
 func (s *extensions) inspect(f *tui.Flow, source, ref string) tea.Cmd {
 	if ref != "" {
 		s.hub.Busy("Fetching " + source + " at " + ref + "...")
@@ -558,7 +545,7 @@ func (s *extensions) inspect(f *tui.Flow, source, ref string) tea.Cmd {
 	})
 }
 
-// scanned returns the scan result word in the color for that result
+// scanned returns the colored scan verdict label.
 func (s *extensions) scanned(r *extensionsv1.Review) string {
 	t := s.kit.Env.Theme
 	switch {
@@ -570,15 +557,14 @@ func (s *extensions) scanned(r *extensionsv1.Review) string {
 	return render.Good("Passed", t)
 }
 
-// review shows what a fetched extension is and may do, then installs it after the user agrees, asking for its needed values first. The
-// review is removed when the user declines it, and when the page closes after the user leaves.
+// review displays permissions, scan results, and metadata for a staged extension before installation.
 func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 	t := s.kit.Env.Theme
 	token := r.GetToken()
 	s.waiting[token] = true
-	verb, does := "Install", "Installs it into this profile."
+	verb, does := "Install", "Installs this extension into the profile."
 	if r.GetReplaces() {
-		verb, does = "Update", "Puts these files in place of those installed."
+		verb, does = "Update", "Replaces the installed files with this version."
 	}
 	var rows []entry
 	if d := r.GetDescription(); d != "" {
@@ -593,7 +579,7 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 		from = strings.TrimSpace(from + " at " + c)
 	}
 	if r.GetSource() == "catalog" && from != "" {
-		from = "The catalog, " + from
+		from = "Catalog: " + from
 	}
 	if from != "" {
 		rows = append(rows, entry{label: "From", value: from})
@@ -608,10 +594,10 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 		rows = append(rows, entry{label: "May", value: grant, about: []string{grant}})
 	}
 	if r.GetWidened() {
-		rows = append(rows, entry{label: "Changed", value: render.Warm("It asks for more than the version you have", t)})
+		rows = append(rows, entry{label: "Changed", value: render.Warm("Requests broader permissions than the installed version", t)})
 	}
 	if r.GetBuilds() {
-		rows = append(rows, entry{label: "Builds", value: "Go source, built with your Go as it installs"})
+		rows = append(rows, entry{label: "Builds", value: "Compiles from Go source during installation"})
 	}
 	for _, note := range r.GetNotes() {
 		rows = append(rows, entry{label: "Note", value: render.Warm(note, t), about: []string{note}})
@@ -621,13 +607,13 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 	}
 	agree := &step{verb, does, strings.ToLower(verb), func(*cards.List) tea.Cmd { return s.values(f, r, false) }}
 	if r.GetDangerous() {
-		agree = &step{verb + " anyway", "The scan found something dangerous. Install it only when you trust where it comes from.",
+		agree = &step{verb + " anyway", "Security scan flagged dangerous content. Install only if you trust this source.",
 			strings.ToLower(verb), func(*cards.List) tea.Cmd { return s.values(f, r, true) }}
 	}
-	rows = append(rows, entry{act: agree}, entry{act: &step{"Cancel", "Nothing is installed.", "cancel", func(*cards.List) tea.Cmd {
+	rows = append(rows, entry{act: agree}, entry{act: &step{"Cancel", "Cancels without installing anything.", "cancel", func(*cards.List) tea.Cmd {
 		return tea.Batch(f.End(), s.cancel(token))
 	}}})
-	// The review content never changes, so its cells are built once and returned unchanged
+	// Build static review cells once.
 	cells := make([][]string, len(rows))
 	for i, e := range rows {
 		cells[i] = s.entryCells(e, nil)
@@ -669,7 +655,7 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 	return tea.Batch(expanded, f.Show(view))
 }
 
-// cancel releases a review that the user declined
+// cancel discards a declined review.
 func (s *extensions) cancel(token string) tea.Cmd {
 	delete(s.waiting, token)
 	return tui.Call(s.hub, func() (*extensionsv1.CancelResponse, error) {
@@ -677,7 +663,7 @@ func (s *extensions) cancel(token string) tea.Cmd {
 	}, func(*extensionsv1.CancelResponse) tea.Cmd { return nil })
 }
 
-// values asks for the missing values that an extension needs, then installs it
+// values prompts for missing required environment variables before completing installation.
 func (s *extensions) values(f *tui.Flow, r *extensionsv1.Review, anyway bool) tea.Cmd {
 	if len(r.GetMissing()) == 0 {
 		return s.put(f, r, nil, anyway)
@@ -694,12 +680,12 @@ func (s *extensions) values(f *tui.Flow, r *extensionsv1.Review, anyway bool) te
 	if r.GetReplaces() {
 		verb = "Update"
 	}
-	return f.Ask("Values it needs, kept in your keys file. Leave one empty to set it later.", fields, verb, func(values map[string]string) tea.Cmd {
+	return f.Ask("Required values (saved in your keys file; leave blank to set later).", fields, verb, func(values map[string]string) tea.Cmd {
 		return s.put(f, r, values, anyway)
 	})
 }
 
-// put installs the extension that the review fetched
+// put commits the staged extension installation.
 func (s *extensions) put(f *tui.Flow, r *extensionsv1.Review, values map[string]string, anyway bool) tea.Cmd {
 	token := r.GetToken()
 	if r.GetReplaces() {

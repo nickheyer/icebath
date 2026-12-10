@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/gateway"
 )
 
-// Matrix: an account of the profile's own on a Matrix homeserver, in direct chats and rooms, with encrypted rooms read and written as
-// any other
+// Registers Matrix config and homeserver sync gateway.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

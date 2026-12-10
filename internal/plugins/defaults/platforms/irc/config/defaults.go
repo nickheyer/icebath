@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access IRC has: channels, a nick people call, other bots, and nicks for ids
+// Access control shape for IRC channels, mentions, bots, and nicknames.
 var Shape = access.Shape{Env: "IRC", Groups: true, Mentions: true, Bots: true,
 	ID: "a nickname (anyone can claim it unless the network protects it)"}
 

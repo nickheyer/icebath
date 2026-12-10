@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Ollama's tags listing gives each model's abilities and details, and hides a model that neither completes nor embeds.
+// Tag parses model capabilities and details and hides models without completion or embedding support.
 func TestTagReadsDetails(t *testing.T) {
 	var reply struct {
 		Models []any `json:"models"`

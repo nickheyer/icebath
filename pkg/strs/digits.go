@@ -6,11 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-// Every character CPython 3.14 calls a digit (its Unicode 16.0.0 tables), listed from chr(cp).isdigit() over every code point rather than
-// built on unicode.IsDigit. Go's tables are of a later Unicode version and call U+11DE0 to U+11DE9 decimal digits, which CPython 3.14 does
-// not know; the decimal digits of the two agree at every other code point. The ranges not of category Nd are the digit forms: superscripts,
-// subscripts, circled, parenthesized and dingbat digits, digits with a full stop or a comma, and the Ethiopic, New Tai Lue, Kharoshthi, Rumi
-// and Brahmi digits that Unicode files as other numbers
+// digitTable lists every code point where CPython 3.14's chr(cp).isdigit() returns true (Unicode 16.0.0),
+// excluding U+11DE0-U+11DE9 from newer Go Unicode tables and including non-Nd digit forms.
 var digitTable = &unicode.RangeTable{
 	R16: []unicode.Range16{
 		{Lo: 0x0030, Hi: 0x0039, Stride: 1}, {Lo: 0x00b2, Hi: 0x00b3, Stride: 1}, {Lo: 0x00b9, Hi: 0x00b9, Stride: 1},
@@ -50,8 +47,7 @@ var digitTable = &unicode.RangeTable{
 	LatinOffset: 3,
 }
 
-// Whether a character is a digit as Python's str.isdigit reads it: a decimal digit of any script, or a digit form such as a superscript, a
-// subscript or a circled digit
+// Digit reports whether r is a digit per Python's str.isdigit (any script's decimal digit or digit form such as superscripts, subscripts, or circled digits).
 func Digit(r rune) bool {
 	if r < utf8.RuneSelf {
 		return '0' <= r && r <= '9'
@@ -59,7 +55,7 @@ func Digit(r rune) bool {
 	return unicode.Is(digitTable, r)
 }
 
-// Whether a text is one or more digits as Python's str.isdigit reads it
+// Digits reports whether text is non-empty and consists entirely of characters accepted by Digit.
 func Digits(text string) bool {
 	return text != "" && !strings.ContainsFunc(text, func(r rune) bool { return !Digit(r) })
 }

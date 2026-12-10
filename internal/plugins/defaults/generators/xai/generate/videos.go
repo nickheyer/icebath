@@ -33,9 +33,7 @@ const (
 
 var ended = strs.Set("done", "failed", "error", "expired", "cancelled")
 
-// length returns the seconds asked for within the limits that a listing or a refusal stated: the nearest listed length, no more than the
-// limit given and no less than the model's least when they are known. It is nil when no length was asked for, so the request goes without
-// one and the model's default applies.
+// length clamps asked duration to the model's supported durations and [MinDuration, most] bounds, returning nil if unset.
 func length(asked *int, known generation.Model, most int) *int {
 	if asked == nil || *asked <= 0 {
 		return nil
@@ -66,14 +64,13 @@ func abs(n int) int {
 	return n
 }
 
-// learnedLength returns a length limit in seconds that a refusal stated for one kind of the model's requests, 0 while none has.
+// learnedLength returns a learned duration limit in seconds stored under key, or 0 if unset.
 func learnedLength(cfg *config.Config, model, key string) int {
 	most, _ := generation.Learned(cfg, xaiconfig.Name, model).Extra[key].(float64)
 	return int(most)
 }
 
-// media returns the address that xAI accepts for a media source: a URL or a matching data URL directly, or an inlined local file with the
-// media kind. It is empty when xAI can't accept the source.
+// media converts a URL, data URI, or local file matching kind into an xAI-compatible media URL.
 func (s *Services) media(job *generation.Job, source, kind, fallback string) (string, error) {
 	ref := strings.TrimSpace(source)
 	lower := strings.ToLower(ref)
@@ -97,30 +94,28 @@ func (s *Services) media(job *generation.Job, source, kind, fallback string) (st
 	return generation.DataURL(mime, data), nil
 }
 
-// Generate makes a video from text, a still or reference pictures, with the model video_gen.xai.model names when it takes the input,
-// otherwise the first listed model that does.
+// Generate creates a video from text, an image, or reference images via xAI.
 func (s *Services) Generate(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	return s.run(ctx, job.Config, "generation", request.Prompt, request.Model, request.Aspect, func(bearer web.XAI) (generation.Result, error) {
 		return s.generate(ctx, job, bearer, request)
 	})
 }
 
-// Edit edits a video xAI stored.
+// Edit modifies an existing xAI-hosted video according to prompt.
 func (s *Services) Edit(ctx context.Context, job *generation.Job, prompt, video string) generation.Result {
 	return s.run(ctx, job.Config, "edit", prompt, "", generation.DefaultVideoAspect, func(bearer web.XAI) (generation.Result, error) {
 		return s.mutate(ctx, job, bearer, prompt, video, "edits", "edit", nil)
 	})
 }
 
-// Extend extends a video xAI stored by the requested seconds, within the limit that a refusal stated. Without a requested length, xAI's
-// default applies.
+// Extend extends an existing xAI-hosted video by the requested duration.
 func (s *Services) Extend(ctx context.Context, job *generation.Job, prompt, video string, seconds *int) generation.Result {
 	return s.run(ctx, job.Config, "extend", prompt, "", generation.DefaultVideoAspect, func(bearer web.XAI) (generation.Result, error) {
 		return s.mutate(ctx, job, bearer, prompt, video, "extensions", "extend", seconds)
 	})
 }
 
-// run runs a flow with xAI's bearer. An error the flow returns becomes the call's failure.
+// run resolves xAI credentials and executes flow, converting returned errors into generation failures.
 func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, model, aspect string, flow func(bearer web.XAI) (generation.Result, error)) generation.Result {
 	bearer, ok := s.bearer(ctx, cfg)
 	if !ok {
@@ -135,8 +130,7 @@ func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, m
 	return result
 }
 
-// generate checks the inputs, picks the model for them, and submits one generation job shaped by what the model's listing and refusals
-// state.
+// generate validates inputs, selects a compatible model, and submits a video generation job.
 func (s *Services) generate(ctx context.Context, job *generation.Job, bearer web.XAI, request generation.VideoRequest) (generation.Result, error) {
 	prompt, image := strings.TrimSpace(request.Prompt), strings.TrimSpace(request.Image)
 	fail := func(text, kind string) (generation.Result, error) {
@@ -227,14 +221,13 @@ func (s *Services) generate(ctx context.Context, job *generation.Job, bearer web
 	return s.submit(ctx, job, bearer, list, "generations", model, build, modality, "generate", referenceLength)
 }
 
-// usable reports whether xAI can fetch a still from the address: an http(s) URL or an image data URL.
+// usable reports whether address is an HTTP(S) URL or an image data URI.
 func usable(address string) bool {
 	lower := strings.ToLower(address)
 	return address != "" && (strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:image/"))
 }
 
-// mutate edits or extends a video at a public URL, or an inlined local video file, with the configured video model when it takes video,
-// otherwise the first listed model that takes video.
+// mutate submits an xAI video edit or extension request for a public URL or local video file.
 func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.XAI, prompt, video, endpoint, operation string, seconds *int) (generation.Result, error) {
 	prompt = strings.TrimSpace(prompt)
 	ref := strings.TrimSpace(video)
@@ -283,9 +276,7 @@ func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.X
 	return s.submit(ctx, job, bearer, list, endpoint, model, build, operation, operation, extensionLength)
 }
 
-// submit submits the job, waits for it to finish, reports its status to the job's watcher, and words the outcome. A refusal that says
-// how to shape the request is saved for the model, and the request is sent again. A length limit in the refusal is saved under limit for a
-// request made from references or an extension, otherwise as the model's MaxDuration.
+// submit posts an xAI video job, retries once on learned parameter constraints, and polls until completion.
 func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.XAI, list generation.Listing, endpoint, model string,
 	build func(known generation.Model) (map[string]any, []string), modality, operation, limit string) (generation.Result, error) {
 	cfg := job.Config
@@ -376,7 +367,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 			finished = true
 			break
 		}
-		job.Report(-1, "The video is "+strs.Filled(strings.ReplaceAll(state, "_", " "), "queued")+" at xAI")
+		job.Report(-1, "xAI video status: "+strs.Filled(strings.ReplaceAll(state, "_", " "), "queued"))
 		select {
 		case <-ctx.Done():
 			return generation.Result{}, ctx.Err()
@@ -442,9 +433,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 	return made, nil
 }
 
-// send sends one xAI videos API request through the environment's proxy, with a limit on each wait, and returns the status and the body.
-// The client never follows a redirect, because every request carries the xAI key, which belongs only to the xAI address. A redirect
-// answer fails with its status.
+// send executes an xAI videos API request without following redirects so credentials never leave the xAI host.
 func send(ctx context.Context, env httpx.Env, method, address, key string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -473,8 +462,7 @@ func send(ctx context.Context, env httpx.Env, method, address, key string, body 
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
-		return response.StatusCode, nil, fmt.Errorf("xAI answered with a redirect, HTTP %d. icebath sends the xAI key only to the xAI "+
-			"address and does not follow a redirect.", response.StatusCode)
+		return response.StatusCode, nil, fmt.Errorf("xAI returned a redirect (HTTP %d). Redirects are blocked to protect xAI credentials.", response.StatusCode)
 	}
 	raw, err := generation.Idle(response.Body, limit, cancel)
 	return response.StatusCode, raw, err

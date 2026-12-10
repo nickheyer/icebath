@@ -10,8 +10,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access email has: direct chats alone, with people known by their addresses. A stranger's mail is left unanswered, as an answer
-// to whoever writes would answer every piece of junk
+// Shape defines email access rules: direct chats only, ignoring unknown senders to avoid replying to spam.
 var Shape = access.Shape{Env: "EMAIL", ID: "an email address", Strangers: accessconfig.Ignore}
 
 func Register(cfg *config.Config) {
@@ -74,10 +73,10 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// Ways the connection to a mail server can be encrypted
+// security returns the transport encryption options for mail server connections.
 func security() func() []config.Option {
 	return config.Options(
-		config.Option{Value: Automatic, Title: "Automatic", About: "TLS on ports 993 and 465; STARTTLS otherwise"},
+		config.Option{Value: Automatic, Title: "Automatic", About: "TLS on ports 993 and 465, STARTTLS otherwise"},
 		config.Option{Value: TLS, Title: "TLS", About: "Encrypt the entire connection"},
 		config.Option{Value: StartTLS, Title: "STARTTLS", About: "Upgrade the connection to TLS"},
 		config.Option{Value: Unencrypted, Title: "None", About: "Unencrypted connection to a local server"},

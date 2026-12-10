@@ -1,4 +1,4 @@
-// Python set KittenTTS runs in: the model, soundfile, torch and the eSpeak NG loader its phonemizer reads
+// Package packages declares the Python dependencies for KittenTTS.
 package packages
 
 import (

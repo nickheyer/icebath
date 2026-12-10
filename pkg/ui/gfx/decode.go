@@ -18,22 +18,22 @@ import (
 	"golang.org/x/image/webp"
 )
 
-// maxDecodeBytes caps the working memory for one decode at the size of a 40 megapixel image with four bytes per pixel
+// maxDecodeBytes caps working memory for decoding at 40 megapixels (4 bytes per pixel).
 const maxDecodeBytes = 4 * 40_000_000
 
-// decoding serialises decodes, so the working memory for several pictures laid out at once never stacks up
+// decoding serializes image decoding to bound peak memory across concurrent layouts.
 var decoding sync.Mutex
 
-// These errors explain why a picture could not be decoded
+// Decode errors returned for invalid or oversized images.
 var (
-	errFormat  = errors.New("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF or ICO.")
+	errFormat  = errors.New("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO.")
 	errEmpty   = errors.New("The image has no pixels.")
 	errTooBig  = errors.New("The image exceeds the 40-megapixel limit.")
-	errNoIcon  = errors.New("The icon file has no picture.")
-	errIconCut = errors.New("The icon file is cut short.")
+	errNoIcon  = errors.New("The icon file contains no image.")
+	errIconCut = errors.New("The icon file is truncated.")
 )
 
-// format returns the container format for data from its first bytes, or an empty string when no known format matches
+// format detects the image container format from magic bytes, returning empty string if unknown.
 func format(data []byte) string {
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
@@ -54,7 +54,7 @@ func format(data []byte) string {
 	return ""
 }
 
-// iconLargest finds the largest picture in an icon file and returns its payload and whether the payload is a PNG rather than a bitmap
+// iconLargest selects the largest image entry in an ICO container and reports whether its payload is PNG.
 func iconLargest(data []byte) ([]byte, bool, error) {
 	if len(data) < 6 {
 		return nil, false, errIconCut
@@ -86,8 +86,7 @@ func iconLargest(data []byte) ([]byte, bool, error) {
 	return payload, bytes.HasPrefix(payload, []byte("\x89PNG\r\n\x1a\n")), nil
 }
 
-// iconBitmap decodes an icon bitmap. It decodes the colour rows as a bitmap file and takes the transparency from the alpha bytes or from
-// the mask rows
+// iconBitmap decodes a DIB icon entry via bmp.Decode and applies its 32-bit alpha or 1-bit AND mask.
 func iconBitmap(dib []byte) (image.Image, error) {
 	if len(dib) < 40 {
 		return nil, errIconCut
@@ -141,7 +140,7 @@ func iconBitmap(dib []byte) (image.Image, error) {
 	return out, nil
 }
 
-// webpFirstFrame returns the first frame for an animated WebP as a separate still file, or data unchanged when it has no animation
+// webpFirstFrame extracts the first frame of an animated WebP as a still WebP, or returns data unchanged.
 func webpFirstFrame(data []byte) []byte {
 	if len(data) < 30 || string(data[12:16]) != "VP8X" || data[20]&0x02 == 0 {
 		return data
@@ -165,7 +164,7 @@ func webpFirstFrame(data []byte) []byte {
 	return data
 }
 
-// configOf returns the image width and height from the file header, and the bytes each pixel takes while the image decodes
+// configOf reads image dimensions and estimated per-pixel decode memory cost from header bytes.
 func configOf(kind string, data []byte) (width, height int, cost float64, err error) {
 	cost = 4
 	var cfg image.Config
@@ -209,8 +208,7 @@ func configOf(kind string, data []byte) (width, height int, cost float64, err er
 	return cfg.Width, cfg.Height, cost, err
 }
 
-// jpegCost returns the bytes per pixel that a JPEG takes while it decodes: its sample planes, plus the coefficients that a progressive scan
-// keeps
+// jpegCost estimates per-pixel decode memory cost for a JPEG, accounting for sampling factors and progressive scans.
 func jpegCost(data []byte) float64 {
 	for off := 2; off+4 <= len(data); {
 		if data[off] != 0xff {
@@ -242,7 +240,7 @@ func jpegCost(data []byte) float64 {
 	return 4
 }
 
-// tiffOrientation returns the orientation tag in a TIFF block, or 1 when the block has no valid orientation tag
+// tiffOrientation reads the EXIF orientation tag (1-8) from a TIFF IFD, defaulting to 1.
 func tiffOrientation(block []byte) int {
 	if len(block) < 8 {
 		return 1
@@ -272,8 +270,7 @@ func tiffOrientation(block []byte) int {
 	return 1
 }
 
-// orientation returns the orientation that the image metadata requests, or 1 when the image is upright or its file has no orientation
-// metadata
+// orientation extracts the EXIF orientation tag from image metadata, defaulting to 1.
 func orientation(kind string, data []byte) int {
 	exif := func(block []byte) int { return tiffOrientation(bytes.TrimPrefix(block, []byte("Exif\x00\x00"))) }
 	switch kind {
@@ -319,7 +316,7 @@ func orientation(kind string, data []byte) int {
 	return 1
 }
 
-// decodeKind decodes the full image in data, or the first frame for an animation
+// decodeKind decodes data using the detected container format (first frame for animations, largest for ICO).
 func decodeKind(kind string, data []byte) (image.Image, error) {
 	switch kind {
 	case "png":
@@ -347,7 +344,7 @@ func decodeKind(kind string, data []byte) (image.Image, error) {
 	return nil, errFormat
 }
 
-// resampled returns a copy of src resampled to w by h pixels with straight alpha
+// resampled scales src to w by h pixels with straight alpha.
 func resampled(src image.Image, w, h int) *image.NRGBA {
 	scaled := image.NewRGBA(image.Rect(0, 0, w, h))
 	if b := src.Bounds(); b.Dx() == w && b.Dy() == h {
@@ -360,7 +357,7 @@ func resampled(src image.Image, w, h int) *image.NRGBA {
 	return out
 }
 
-// upright turns img upright for the metadata orientation in turn
+// upright rotates and flips img according to EXIF orientation turn (1-8).
 func upright(img *image.NRGBA, turn int) *image.NRGBA {
 	if turn <= 1 || turn > 8 {
 		return img
@@ -396,8 +393,7 @@ func upright(img *image.NRGBA, turn int) *image.NRGBA {
 	return out
 }
 
-// Dimensions returns the upright width and height in pixels, read from the file header only, or an error that explains why the image
-// cannot be drawn
+// Dimensions parses upright image dimensions from header bytes without decoding full pixels.
 func Dimensions(data []byte) (int, int, error) {
 	kind := format(data)
 	width, height, cost, err := configOf(kind, data)
@@ -413,9 +409,7 @@ func Dimensions(data []byte) (int, int, error) {
 	return width, height, nil
 }
 
-// Decode returns the image upright with straight alpha, fitted within w by h pixels with its proportions kept and never grown past its own
-// size. It decodes the first frame for an animation and the largest picture in an icon. It decodes one image at a time and refuses an
-// image past 40 megapixels
+// Decode decodes and orients an image to straight alpha, fitting within w by h pixels without upscaling.
 func Decode(data []byte, w, h int) (*image.NRGBA, error) {
 	kind := format(data)
 	width, height, cost, err := configOf(kind, data)

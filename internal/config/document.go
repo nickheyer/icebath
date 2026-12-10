@@ -11,10 +11,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// A config.yaml as YAML nodes, changed in place so that what a user wrote around a change stays: the comments, the order of the names, the
-// spelling of the names a user gave and the indentation
+// Helpers for updating config.yaml YAML nodes in place while preserving user comments, key order, key spelling, and indentation.
 
-// Value at the top of the document, nil when it holds nothing
+// content returns the top-level document value, or nil if the document is empty or null.
 func content(doc *yaml.Node) *yaml.Node {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		return nil
@@ -25,8 +24,8 @@ func content(doc *yaml.Node) *yaml.Node {
 	return nil
 }
 
-// Names of every mapping of the document in the order it writes them, by the names on the way to it joined with a zero byte, an item of a
-// list on the way by its number. A mapping an alias stands for is not walked again where the alias is
+// keysIn traverses every mapping in doc in document order, returning null-byte-joined key paths (with 0-based indices for list items).
+// Mappings referenced only via YAML aliases are not traversed again at the alias site.
 func orderOf(doc *yaml.Node) map[string][]string {
 	out := map[string][]string{}
 	var walk func(node *yaml.Node, at []string)
@@ -52,7 +51,7 @@ func orderOf(doc *yaml.Node) map[string][]string {
 	return out
 }
 
-// Mapping at the top of the document, made when the document holds none, taking the comments of the null it held in its place
+// rootMapping returns the document's top-level mapping, creating one if empty and preserving any comments attached to a null root.
 func top(doc *yaml.Node) *yaml.Node {
 	if doc.Kind != yaml.DocumentNode {
 		*doc = yaml.Node{Kind: yaml.DocumentNode}
@@ -69,12 +68,12 @@ func top(doc *yaml.Node) *yaml.Node {
 	return mapping
 }
 
-// Whether the name is the << that takes the names of other mappings into this one
+// merging reports whether key is a YAML merge key (<<).
 func merging(name *yaml.Node) bool {
 	return name.Kind == yaml.ScalarNode && name.ShortTag() == "!!merge"
 }
 
-// Place in the mapping of the name the part answers to, -1 when none does
+// keyAt returns the index of the key matching part in mapping, or -1 if absent.
 func keyAt(mapping *yaml.Node, part string, how match) int {
 	var names []string
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
@@ -94,7 +93,7 @@ func keyAt(mapping *yaml.Node, part string, how match) int {
 	return -1
 }
 
-// Names of the mapping, its own in order and then those it takes from others through <<
+// heldNames returns all keys directly in mapping followed by keys inherited via << merges.
 func heldNames(mapping *yaml.Node) []string {
 	var written, taken []string
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
@@ -111,9 +110,8 @@ func heldNames(mapping *yaml.Node) []string {
 	return append(written, taken...)
 }
 
-// Place in the mapping of the name that the parts of the path from i on answer to, and how many parts it takes: a run of parts the
-// mapping holds as one name with dots, otherwise the part alone. A name the mapping takes through << is written into it first, so that a
-// change of it stays here. -1 when none answers
+// keyIn locates the key matching path starting at index i (joining dotted segments if stored as a single key) and returns its index and segment count.
+// Inherited keys from << merges are materialized into mapping first so edits stay local; returns (-1, 1) if not found.
 func (p keyPath) keyIn(mapping *yaml.Node, i int) (int, int) {
 	held := heldNames(mapping)
 	name, n, ok := p.answer(i, func(text string, how match) (string, bool) { return pick(held, text, how) })
@@ -128,7 +126,7 @@ func (p keyPath) keyIn(mapping *yaml.Node, i int) (int, int) {
 	return at, n
 }
 
-// Whether a node is a mapping or a list that a path can go on into, an alias read as what it stands for
+// container reports whether node (dereferencing aliases) is a mapping or sequence.
 func container(node *yaml.Node) bool {
 	if node.Kind == yaml.AliasNode {
 		node = node.Alias
@@ -136,7 +134,7 @@ func container(node *yaml.Node) bool {
 	return node.Kind == yaml.MappingNode || node.Kind == yaml.SequenceNode
 }
 
-// Copy of a node and everything in it, without the anchors that name them, an alias in it still standing for what it stands for
+// cloneNode deep-copies node with anchors stripped while preserving alias references.
 func cloneNode(node *yaml.Node) *yaml.Node {
 	out := *node
 	out.Anchor = ""
@@ -150,7 +148,7 @@ func cloneNode(node *yaml.Node) *yaml.Node {
 	return &out
 }
 
-// Value at i in the mapping that a change can be made in: an alias is replaced by a copy of what it stands for, so that the change stays here
+// own dereferences an alias at mapping.Content[i] into a cloned copy so edits do not mutate the anchor target.
 func own(mapping *yaml.Node, i int) *yaml.Node {
 	if value := mapping.Content[i]; value.Kind == yaml.AliasNode {
 		mapping.Content[i] = cloneNode(value.Alias)
@@ -158,7 +156,7 @@ func own(mapping *yaml.Node, i int) *yaml.Node {
 	return mapping.Content[i]
 }
 
-// Mappings a << takes names from: one mapping, or a list of them, each perhaps an alias
+// sources flattens the target of a << merge key (a single mapping, sequence, or alias) into its constituent nodes.
 func sources(value *yaml.Node) []*yaml.Node {
 	if value.Kind == yaml.AliasNode {
 		value = value.Alias
@@ -173,8 +171,7 @@ func sources(value *yaml.Node) []*yaml.Node {
 	return out
 }
 
-// Writes the names the mapping takes from others through << into it, those of its own and of the first source winning as they do when the
-// file is read, so that a change of one of them stays in this mapping
+// unmerged expands << merge keys into mapping in precedence order (local keys first, then merge sources) so edits stay local.
 func unmerged(mapping *yaml.Node) {
 	for i := 0; i+1 < len(mapping.Content); {
 		if !merging(mapping.Content[i]) {
@@ -199,15 +196,12 @@ func unmerged(mapping *yaml.Node) {
 	}
 }
 
-// Makes the document one that reads again after a change took away what an alias stood for: an alias whose anchor the document no longer
-// holds becomes a copy of what it stood for, and a << loses the sources that are mappings no more, and goes with the last of them
+// settle restores document validity after edits by cloning dangling aliases in place and pruning empty << merges.
 func settle(doc *yaml.Node) {
 	unalias(doc, true)
 }
 
-// Deals with every alias whose anchor the document no longer holds: with copies it becomes a copy of what it stood for, without it goes
-// too, with the name it was the value of, as an alias of something taken out on purpose must. A << loses the sources that are gone or are
-// mappings no more, and goes with the last of them
+// unalias resolves aliases with removed anchors (cloning them when copies is true, deleting them otherwise) and prunes invalid << merges.
 func unalias(doc *yaml.Node, copies bool) {
 	anchored := map[*yaml.Node]bool{}
 	var mark func(node *yaml.Node)
@@ -258,9 +252,8 @@ func unalias(doc *yaml.Node, copies bool) {
 	walk(doc)
 }
 
-// Text of a config file once things are taken out of the mapping of its settings, everything else as the user wrote it: the comments, the
-// order and spelling of the names and the indentation. An alias of something taken out goes with it, so nothing taken out comes back
-// under another name. The text as it is when it holds no mapping of settings or does not parse
+// Without removes nodes from the top-level settings mapping via take and prunes dangling aliases while preserving comments, key formatting, and indentation.
+// Returns data unchanged if it cannot be parsed or lacks a top-level mapping.
 func Without(data []byte, take func(settings *yaml.Node)) ([]byte, error) {
 	var doc yaml.Node
 	if yaml.Unmarshal(data, &doc) != nil {
@@ -275,7 +268,7 @@ func Without(data []byte, take func(settings *yaml.Node)) ([]byte, error) {
 	return render(&doc, data, false)
 }
 
-// Whether a << still takes names from a mapping, the sources of a list of them that are mappings no more dropped from it
+// merges reports whether value (or at least one element of a sequence) dereferences to a mapping node, pruning non-mapping elements.
 func merges(value *yaml.Node) bool {
 	mapping := func(node *yaml.Node) bool {
 		if node.Kind == yaml.AliasNode {
@@ -290,7 +283,7 @@ func merges(value *yaml.Node) bool {
 	return len(value.Content) > 0
 }
 
-// Writes every << the text wrote plainly as plainly again, since the encoder spells out the tag that reading gave it
+// plainMerges clears inferred tags on unquoted << merge keys so the YAML encoder omits explicit !!merge tags.
 func plainMerges(node *yaml.Node) {
 	for i, child := range node.Content {
 		if node.Kind == yaml.MappingNode && i%2 == 0 && merging(child) && child.Style&yaml.TaggedStyle == 0 {
@@ -300,23 +293,21 @@ func plainMerges(node *yaml.Node) {
 	}
 }
 
-// Name of a mapping as a new node
+// name constructs a scalar string key node.
 func name(text string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: text}
 }
 
-// Makes an empty mapping or list written inline, such as {}, written in lines once it holds something
+// opened switches an empty flow-style collection (such as {}) to block style before elements are inserted.
 func opened(node *yaml.Node) {
 	if len(node.Content) == 0 {
 		node.Style &^= yaml.FlowStyle
 	}
 }
 
-// Puts the value under the path into what is there, as assign keeps it. On the way, a run of parts the document holds as one name with
-// dots is that name, a list is kept and a part of it is the number of one of its items from 0, and a value that is neither a mapping nor a
-// list is replaced by a mapping, as is a name not there yet. Refused, with nothing changed, for a part that goes into a list without the
-// number of an item it holds, or into an item that holds one value, and with a *PhantomError for a new mapping that would sit beside a
-// name that holds it with a dot, which no read of the key would find
+// put sets path to value inside mapping using assign.
+// It reuses dotted keys, indexes sequences, and replaces non-containers along the path.
+// Fails if indexing a scalar or if a new nested mapping would be shadowed by an existing dotted key (*PhantomError).
 func put(mapping *yaml.Node, path keyPath, value *yaml.Node, place *declared) error {
 	node := mapping
 	for i := 0; i < len(path.parts); i++ {
@@ -327,7 +318,7 @@ func put(mapping *yaml.Node, path keyPath, value *yaml.Node, place *declared) er
 				return err
 			}
 			if i < len(path.parts)-1 && !container(node.Content[at]) {
-				return fmt.Errorf("%s holds a single value, so %s can't be written into it.", joinKey(path.parts[:i+1]), path.String())
+				return fmt.Errorf("%s is a single value, so %s cannot be written under it.", joinKey(path.parts[:i+1]), path.String())
 			}
 			next = own(node, at)
 		} else {
@@ -363,13 +354,10 @@ func put(mapping *yaml.Node, path keyPath, value *yaml.Node, place *declared) er
 	return nil
 }
 
-// Removes what the path names, followed as put follows it: a name of a mapping with its value, or an item of a list. Each mapping the
-// removal empties goes too, up to the first that keeps a name, that the user wrote a comment or an anchor on, or that reads otherwise
-// than nothing there does (an entry of a table, a table whose default holds entries), so no section is left holding nothing, no note is
-// lost and nothing else changes what it reads as; a list stays, empty or not. Whether there was anything to remove
+// remove deletes the key or sequence item at path and prunes empty ancestor mappings unless marked stays or annotated with comments or anchors.
+// Empty sequences are preserved. Returns true if anything was removed.
 func remove(mapping *yaml.Node, path keyPath) bool {
-	// Each node the path went through, the part of the path that named it (-1 for the top), and the place in it the path went on from: the
-	// place of a name in a mapping, of an item in a list
+	// Each hop records the traversed container, its path segment index (-1 at root), and the child key or item index.
 	type hop struct {
 		node   *yaml.Node
 		by, at int
@@ -422,7 +410,7 @@ func remove(mapping *yaml.Node, path keyPath) bool {
 	return true
 }
 
-// Takes out what is at the place in the node: a name of a mapping with its value, an item of a list
+// cut removes a key/value pair from a mapping or an element from a sequence at index at.
 func cut(node *yaml.Node, at int) {
 	if node.Kind == yaml.MappingNode {
 		node.Content = slices.Delete(node.Content, at, at+2)
@@ -431,8 +419,7 @@ func cut(node *yaml.Node, at int) {
 	node.Content = slices.Delete(node.Content, at, at+1)
 }
 
-// Whether the user wrote something on a value of their own besides what it holds, so that it stays when it holds nothing: an anchor,
-// which aliases stand for, or a comment before, beside or after it, or on its name in the mapping above it
+// noted reports whether value or its key node has an anchor or any YAML comments, so empty mappings with user annotations are preserved.
 func noted(above *yaml.Node, at int, value *yaml.Node) bool {
 	commented := func(node *yaml.Node) bool {
 		return node.HeadComment != "" || node.LineComment != "" || node.FootComment != ""
@@ -443,9 +430,7 @@ func noted(above *yaml.Node, at int, value *yaml.Node) bool {
 	return above.Kind == yaml.MappingNode && commented(above.Content[at])
 }
 
-// Refusal of a write of a value under the path into a tree of settings that would make a mapping beside a name the tree holds with a dot,
-// as put refuses one in a config.yaml: for a store of names alone, such as Remote Config, which makes the mappings on the way itself. nil
-// when the write makes no such mapping
+// phantom checks whether writing path into a flat key/value tree would create a nested mapping shadowed by an existing dotted key.
 func phantom(tree map[string]any, path keyPath) error {
 	r := walked(tree, path)
 	if r.found {
@@ -462,19 +447,17 @@ func phantom(tree map[string]any, path keyPath) error {
 	return nil
 }
 
-// A list a path goes into before its last part, in a document of its own: how a store of names alone, such as Remote Config, which writes
-// no item of a list on its own, takes a write inside an item of one, as a write of the whole list under the list's key
+// listEdit captures the enclosing list key and document for editing a list element in key-only stores (such as Remote Config).
 type inList struct {
-	// Key of the list as the tree holds it
+	// List key in the settings tree.
 	key keyPath
-	// Document of the mappings on the way to the list as the tree holds them, the list at their end, so that put, remove and rename change
-	// it as they change a config.yaml and say a refusal with the whole key
+	// Synthetic mapping document wrapping the list so put, remove, and rename preserve validation and full-key error context.
 	doc, list *yaml.Node
-	// Path in that document
+	// Key path within doc.
 	path keyPath
 }
 
-// The list the path goes into before its last part, the first the tree holds on its way. false when the path goes into none
+// listOf locates the first sequence along path in tree for editing as a full-list replacement; returns false if none is traversed.
 func throughList(tree map[string]any, path keyPath) (inList, bool, error) {
 	var node any = tree
 	for i := 0; i < len(path.parts); i++ {
@@ -517,9 +500,7 @@ func throughList(tree map[string]any, path keyPath) (inList, bool, error) {
 	return inList{}, false, nil
 }
 
-// The whole list with one change made in it where the path goes, as a config.yaml has it made: the value put there, nil taking out what the
-// path names, or with to the name at the end of the path given that name. Whether anything changed: not for a removal or a rename of
-// what the list does not hold. Refused as put and rename refuse the change
+// listWith applies a set, remove, or rename inside the wrapped list and returns the updated list and whether anything changed.
 func (l inList) changed(value any, to string) (any, bool, error) {
 	switch {
 	case to != "":
@@ -547,10 +528,8 @@ func (l inList) changed(value any, to string) (any, bool, error) {
 	return plain(out), true, nil
 }
 
-// Gives the name at the end of the path another name in place, the mappings and lists on the way followed as remove follows them: the
-// entry keeps its place among the names beside it, the comments on its name and inside it, its anchor and everything it holds as written,
-// references to variables among them. Where the place takes names in any case, to may spell the same name otherwise. Whether there was a
-// name to rename, none for an item of a list; an error when the mapping holds another name that to answers to
+// rename renames a mapping key in place, preserving position, comments, anchors, and existing values.
+// Returns false for list items or missing keys, and *takenError if the target key already exists.
 func rename(mapping *yaml.Node, path keyPath, to string, caseless bool) (bool, error) {
 	for i := 0; i < len(path.parts); i++ {
 		if mapping.Kind == yaml.SequenceNode {
@@ -582,7 +561,7 @@ func rename(mapping *yaml.Node, path keyPath, to string, caseless bool) (bool, e
 		if key.Value == to {
 			return true, nil
 		}
-		// Every name of the mapping, those it takes through << among them, is one the new name must not answer to
+		// Ensure the target name does not collide with any own or << merged key.
 		unmerged(mapping)
 		at = slices.Index(mapping.Content, key)
 		for j := 0; j+1 < len(mapping.Content); j += 2 {
@@ -592,7 +571,7 @@ func rename(mapping *yaml.Node, path keyPath, to string, caseless bool) (bool, e
 			}
 		}
 		key.Value = to
-		// The new name is text, whatever it looks like, so it reads back as the name it is
+		// Force string tag so numeric or boolean-looking keys round-trip as strings.
 		if key.Tag == "" || key.ShortTag() != "!!str" {
 			key.Tag = "!!str"
 		}
@@ -601,16 +580,14 @@ func rename(mapping *yaml.Node, path keyPath, to string, caseless bool) (bool, e
 	return false, nil
 }
 
-// A rename refused because the place holds an entry of the new name already
+// takenError indicates a rename target key already exists in the mapping.
 type takenError struct{ name string }
 
 func (e *takenError) Error() string {
-	return "There is something named " + e.name + " there already, so nothing was renamed."
+	return "An entry named " + e.name + " already exists there, so nothing was renamed."
 }
 
-// Makes the node hold what the new one holds, keeping what a user wrote around it: its comments and its anchor, so an alias of it goes on
-// standing for it. In a mapping the order of the names that stay, their comments, and their spelling except where the place takes names in
-// any case and the new one spells one another way. In a list the comments of each item that stays, as items pairs them
+// assign updates node to match value while preserving user comments, anchors, key order, and list item positions.
 func assign(node, fresh *yaml.Node, place *declared) {
 	switch {
 	case node.Kind == yaml.MappingNode && fresh.Kind == yaml.MappingNode:
@@ -628,10 +605,8 @@ func assign(node, fresh *yaml.Node, place *declared) {
 	}
 }
 
-// Items of a list made those of the new one, each item that stays keeping its node, so its comments go with it wherever it now stands: the
-// items the two lists hold alike in the same order are paired, the longest run of them. Between two paired items, those of each list left
-// over are paired one to one in order, an item changed where it stands keeping its comments. What the new list holds beyond them is new,
-// and what the old one holds beyond them goes. An alias in the list is no item of its own and is replaced by the new item
+// assignSeq updates a sequence node to match next using LCS matching on identical items and in-place positional pairing for modified gaps.
+// New trailing items are appended, unmatched items are dropped, and alias elements are replaced in place.
 func items(held, fresh []*yaml.Node, record *declared) []*yaml.Node {
 	value := func(node *yaml.Node) (any, bool) {
 		if node.Kind == yaml.AliasNode {
@@ -661,7 +636,7 @@ func items(held, fresh []*yaml.Node, record *declared) []*yaml.Node {
 		}
 		return equal(old[i], next[j])
 	}
-	// Lengths of the longest runs of items held alike from each place on in both lists
+	// Compute longest-common-subsequence suffix lengths across equal elements.
 	runs := make([][]int, len(held)+1)
 	for i := range runs {
 		runs[i] = make([]int, len(fresh)+1)
@@ -676,7 +651,7 @@ func items(held, fresh []*yaml.Node, record *declared) []*yaml.Node {
 		}
 	}
 	out := make([]*yaml.Node, 0, len(fresh))
-	// Pairs the items of each list left over before a paired item, one to one in order, the new beyond them kept and the old beyond them dropped
+	// Pair leftover items 1:1 in order before each matched anchor, inserting additions and dropping excess elements.
 	gap := func(olds []*yaml.Node, news []*yaml.Node) {
 		for k, item := range news {
 			switch {
@@ -707,8 +682,7 @@ func items(held, fresh []*yaml.Node, record *declared) []*yaml.Node {
 	return out
 }
 
-// Names of the mapping made those of the new one, each name that stays in its place with its comments and its value kept as assign keeps
-// it, the new ones after them
+// assignMap updates a mapping node in place, preserving existing key positions and comments while appending new keys.
 func keepMapping(node, fresh *yaml.Node, place *declared) {
 	caseless := place.caseless()
 	used := make([]bool, len(fresh.Content)/2)
@@ -755,9 +729,8 @@ func keepMapping(node, fresh *yaml.Node, place *declared) {
 	node.Content = kept
 }
 
-// Spells the names icebath declares in the node as declared, all the way down, merging two that then share a spelling: the one spelled so
-// already wins, otherwise the first in order. Names of entries and names inside groups of values stay as written. Whether it changed
-// anything
+// spell recursively normalizes declared key spellings to canonical form and merges duplicates, leaving table entry and group keys as written.
+// Reports whether any key changed.
 func (d *declared) respell(node *yaml.Node) bool {
 	if d == nil {
 		return false
@@ -799,8 +772,7 @@ func (d *declared) respell(node *yaml.Node) bool {
 	return dedupe(node, written) || changed
 }
 
-// Merges the names of the mapping that share a spelling into the place of the first: the one that was written so wins, otherwise the one
-// written first in order. Whether it merged any
+// dedup merges duplicate keys matching canon in mapping into the canonical entry (or the first occurrence) and reports whether any merged.
 func dedupe(node *yaml.Node, written []string) bool {
 	changed := false
 	for i := 0; i+1 < len(node.Content); i += 2 {
@@ -824,7 +796,7 @@ func dedupe(node *yaml.Node, written []string) bool {
 	return changed
 }
 
-// Adds to the winner the names only the other holds, mappings merged all the way down
+// combineMap recursively merges missing keys from loser into winner.
 func mergeNodes(winner, other *yaml.Node) {
 	if winner.Kind != yaml.MappingNode || other.Kind != yaml.MappingNode {
 		return
@@ -841,7 +813,7 @@ func mergeNodes(winner, other *yaml.Node) {
 	}
 }
 
-// Whether text holds comments and nothing else
+// commentOnly reports whether text contains only comments and blank lines.
 func commentsOnly(text []byte) bool {
 	found := false
 	for line := range strings.SplitSeq(string(text), "\n") {
@@ -856,7 +828,7 @@ func commentsOnly(text []byte) bool {
 	return found
 }
 
-// Spaces a file indents with: the fewest that a line of a setting starts with, two for a file that indents nothing
+// indentOf detects the minimum leading-space indentation across non-empty, non-comment lines (defaulting to 2).
 func indentOf(text []byte) int {
 	least := 0
 	for line := range strings.SplitSeq(string(text), "\n") {
@@ -871,7 +843,7 @@ func indentOf(text []byte) int {
 	return min(max(least, 2), 8)
 }
 
-// Text of the document indented as the text it was read from, after the comments that text held when it held nothing else
+// render serializes doc with detected indentation, preserving pure-comment files verbatim.
 func render(doc *yaml.Node, before []byte, empty bool) ([]byte, error) {
 	plainMerges(doc)
 	var b bytes.Buffer

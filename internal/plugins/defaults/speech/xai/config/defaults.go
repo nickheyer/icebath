@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 			{Key: BitRate, Title: "Bitrate", About: "Output audio bitrate.", Help: "Leave empty to use the xAI default.", Default: DefaultBitRate,
 				Empty: true, Least: config.Num(1), Counts: "bps", Advanced: true},
 			{Key: MaxTextLength, Title: "Text limit", About: "Maximum characters per xAI request.",
-				Help: "Longer text is split into several requests. Leave empty to use the limit xAI states.", Default: 0, Empty: true,
+				Help: "Longer text is split into several requests. Leave empty to use the xAI limit.", Default: 0, Empty: true,
 				Counts: "characters", Least: config.Num(1), Advanced: true},
 		}},
 		{Key: STT, Parent: speechconfig.STT, Title: "xAI", About: "Transcription through your xAI or Grok account", Order: 50, Settings: []config.Setting{

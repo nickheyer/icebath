@@ -1,12 +1,12 @@
 package tools
 
-// Registrant whose tools keep work of a session going in the background that /stop ends, such as the subagents delegate_task runs: ends
-// the session's, how many it ended
+// Stopper is implemented by registrants that manage background session work (such as subagents) stopped by /stop.
+// Stop cancels work for session and returns the number of stopped items.
 type Stopper interface {
 	Stop(session string) int
 }
 
-// Ends the background work of the session every registrant that keeps some has, how many it ended in all
+// Stop terminates background work for session across all Stopper registrants and returns the total stopped count.
 func (r *Registry) Stop(session string) int {
 	stopped := 0
 	for _, registrant := range r.registrants {

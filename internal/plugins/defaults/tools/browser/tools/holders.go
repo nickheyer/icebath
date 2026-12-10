@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Launch record of a Chromium: who owns it, which process it is, the profile it runs on and the PID namespace it was written in
+// record describes a launched Chromium instance, its owner process, profile directory, and PID namespace.
 type record struct {
 	OwnerPID   int     `json:"owner_pid"`
 	OwnerStart *int64  `json:"owner_start_time"`
@@ -32,7 +32,7 @@ type record struct {
 	Devtools   *string `json:"devtools"`
 }
 
-// A process's hold on a shared Chromium, beside the record of it
+// hold represents an active process lease on a shared Chromium instance.
 type hold struct {
 	HolderPID   int     `json:"holder_pid"`
 	HolderStart *int64  `json:"holder_start_time"`
@@ -44,7 +44,7 @@ type hold struct {
 
 const holdersLock = ".holders.lock"
 
-// Inode of this process's PID namespace with the kernel's boot id, false where they can't be read
+// namespace returns the current PID namespace inode combined with the kernel boot ID.
 var namespace = sync.OnceValues(func() (string, bool) {
 	ino, ok := pidNamespace()
 	if !ok {
@@ -64,7 +64,7 @@ func nsValue() *string {
 	return nil
 }
 
-// Name suffix of this namespace's records, holds and throwaway folders, empty without an identity
+// nsTag returns a short hash suffix identifying the current PID namespace, or "" if unavailable.
 func nsTag() string {
 	identity, ok := namespace()
 	if !ok {
@@ -74,7 +74,7 @@ func nsTag() string {
 	return "-n" + hex.EncodeToString(sum[:])[:12]
 }
 
-// Whether a record or hold was written in this PID namespace and boot
+// sameNamespace reports whether ns matches the current PID namespace and boot ID.
 func sameNamespace(ns *string) bool {
 	identity, ok := namespace()
 	if !ok {
@@ -92,7 +92,7 @@ func startOf(pid int) *int64 {
 
 func sameStart(a, b *int64) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 
-// Whether the pid still is the process that wrote a record or hold: alive, with the start time recorded
+// processAlive reports whether pid is running and matches the recorded start time.
 func processAlive(pid int, start *int64) bool {
 	if pid <= 0 || !terminal.Running(pid) {
 		return false
@@ -100,7 +100,7 @@ func processAlive(pid int, start *int64) bool {
 	return start == nil || sameStart(startOf(pid), start)
 }
 
-// Reads the JSON of a record or hold into v, removing a file that can't be read as one
+// loadState reads and unmarshals JSON from path into v, removing unreadable files.
 func loadState(path string, v any) bool {
 	raw, err := os.ReadFile(path)
 	if err == nil && json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), v) == nil {
@@ -110,7 +110,7 @@ func loadState(path string, v any) bool {
 	return false
 }
 
-// Writes JSON through a temp file and a rename
+// writeState atomically writes v as JSON to path.
 func writeState(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -119,7 +119,7 @@ func writeState(path string, v any) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// Exclusive lock of a launcher state folder across processes. Held is true whenever blocking
+// recordsLock acquires an exclusive lock on the launcher state directory across processes.
 func recordsLock(records string, blocking bool) (held bool, unlock func(), err error) {
 	path := filepath.Join(records, holdersLock)
 	if blocking {
@@ -144,7 +144,7 @@ func holdPath(record string, holder int) string {
 	return filepath.Join(filepath.Dir(record), fmt.Sprintf("%s@%d%s.lease", stem(record), holder, nsTag()))
 }
 
-// Notes that this process holds the browser, the records lock held
+// writeHold records this process's lease on b while holding the records lock.
 func writeHold(record string, b *launched) error {
 	me := os.Getpid()
 	return writeState(holdPath(record, me), hold{HolderPID: me, HolderStart: startOf(me), PID: b.pid, Start: b.start, Dir: b.dir, NS: nsValue()})
@@ -152,12 +152,12 @@ func writeHold(record string, b *launched) error {
 
 func dropHold(record string) { os.Remove(holdPath(record, os.Getpid())) }
 
-// Whether the hold's process is proven gone: written in this namespace and boot by a process that no longer runs as it did
+// holderGone reports whether a hold belongs to this namespace and its holder process has exited.
 func holderGone(h hold) bool {
 	return sameNamespace(h.NS) && !processAlive(h.HolderPID, h.HolderStart)
 }
 
-// Holds of other live processes on the browser a record names, dead or stale ones removed
+// otherHolders returns active holds from other processes for the browser in record, pruning dead or stale leases.
 func otherHolders(record string, browserStart *int64) []hold {
 	prefix := stem(record) + "@"
 	entries, _ := os.ReadDir(filepath.Dir(record))
@@ -184,7 +184,7 @@ func otherHolders(record string, browserStart *int64) []hold {
 	return holders
 }
 
-// Removes the holds whose holder is gone, the records lock held
+// dropDeadHolds removes lease files for exited processes while holding the records lock.
 func dropDeadHolds(records string) {
 	entries, _ := os.ReadDir(records)
 	for _, e := range entries {
@@ -199,7 +199,7 @@ func dropDeadHolds(records string) {
 	}
 }
 
-// The live holder of this namespace a record can be handed to
+// successor returns the first live hold in the current PID namespace that can take over ownership.
 func successor(holders []hold) *hold {
 	for i := range holders {
 		if sameNamespace(holders[i].NS) {
@@ -209,13 +209,13 @@ func successor(holders []hold) *hold {
 	return nil
 }
 
-// Makes the holder the record's owner, so the last holder out stops the browser
+// handOver transfers record ownership to heir so the last holder to exit terminates the browser.
 func handOver(path string, rec record, heir *hold) error {
 	rec.OwnerPID, rec.OwnerStart = heir.HolderPID, heir.HolderStart
 	if err := writeState(path, rec); err != nil {
 		return err
 	}
 	log.Info().
-		Msgf("browser: Chromium pid %d is still used by Icebath pid %d, so it was transferred instead of stopped", rec.PID, heir.HolderPID)
+		Msgf("browser: Chromium pid %d is still used by icebath pid %d; transferring ownership instead of stopping", rec.PID, heir.HolderPID)
 	return nil
 }

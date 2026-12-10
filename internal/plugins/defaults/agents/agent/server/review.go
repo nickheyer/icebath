@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Helper model task the reviewer of /review runs on, its own provider, model or endpoint unset leaving it on the session's model
+// reviewTask is the auxiliary task name for /review subagents.
 const reviewTask = "review"
 
 type reviews struct{}
@@ -30,9 +30,7 @@ func (reviews) Tasks() []auxiliary.Task {
 }
 
 const (
-	// reviewMessages is the number of recent messages the reviewer is shown and reviewChars each message's characters, the excerpt's budget
-	// in the reviewer's context. The brief calls it an excerpt, a cut message ends in "[... truncated ...]", and the reviewer reads the
-	// referenced work itself
+	// reviewMessages and reviewChars bound the conversation excerpt included in the /review brief.
 	reviewMessages = 10
 	reviewChars    = 12000
 	reviewGoal     = "Act as an independent senior reviewer. Thoroughly review the work presented in the conversation excerpt provided in your context: " +
@@ -42,8 +40,7 @@ const (
 		"a clear final verdict with recommended next steps."
 )
 
-// Starts an independent subagent reviewing the work the session just discussed, its review re-entering the session once done;
-// what the user is told
+// Review spawns an independent subagent to review recent session work and return findings.
 func (a *Agent) Review(ctx context.Context, id, instructions string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -84,7 +81,7 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 		pinned = nil
 	}
 	call := &tools.Call{Name: "delegate_task", SessionID: r.sessionID(), Env: env, Args: map[string]any{"goal": goal, "context": brief}}
-	// The review thinks as hard as the review task says, and runs at its speed, normal unless a person chose another
+	// Apply the review task's configured reasoning effort and speed.
 	raw := a.delegateWith(ctx, r, call, delegating{route: pinned, background: true, effort: field(auxiliaryconfig.ReasoningEffort),
 		speed: cmp.Or(field(auxiliaryconfig.Speed), provider.SpeedNormal)})
 	var result map[string]any
@@ -95,9 +92,9 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 		return "", errors.New(reason)
 	}
 	if result["status"] == "dispatched" {
-		return "The review started. Its findings come back to this session when it is done.", nil
+		return "The review started. Its findings will return to this session when finished.", nil
 	}
-	// The model the review task names is told as its settings write it
+	// Display the configured model string as written.
 	model := ""
 	if pinned != nil && pinned.Model != "" {
 		model = writtenText(settings, task.Key(auxiliaryconfig.Model))
@@ -117,7 +114,7 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 	return "The review is done" + note + ".\n\n```json\n" + string(dumped) + "\n```", nil
 }
 
-// Last user and assistant messages with text, oldest first, each cut to the characters a reviewer gets
+// recentConversation returns up to reviewMessages recent user/assistant messages in chronological order.
 func recentConversation(history []*sessionsv1.Message) [][2]string {
 	var out [][2]string
 	for i := len(history) - 1; i >= 0 && len(out) < reviewMessages; i-- {
@@ -151,7 +148,7 @@ func recentConversation(history []*sessionsv1.Message) [][2]string {
 
 var preloadedSkill = regexp.MustCompile(`with the "([^"]+)" skill\s+preloaded`)
 
-// Skills the parent worked under: those its launch loaded first, then those it viewed, each once, at most the cap
+// loadedSkills extracts unique skill names from session startup and skill_view calls.
 func loadedSkills(launched []string, history []*sessionsv1.Message) []string {
 	candidates := append([]string{}, launched...)
 	for _, m := range history {
@@ -185,7 +182,7 @@ func loadedSkills(launched []string, history []*sessionsv1.Message) []string {
 	return names
 }
 
-// Goal a viewer shows for the review, and the whole briefing of the reviewer
+// reviewBrief builds the goal and context brief for the /review subagent.
 func reviewBrief(snapshot [][2]string, instructions string, skills []string) (string, string) {
 	focus := strs.Line(instructions)
 	goal := "Review recent work"

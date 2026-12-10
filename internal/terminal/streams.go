@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Argv of this machine that runs the rest inside the environment, nil when the environment can't
+// ExecPrefix returns the host argv prefix for running commands inside env, or nil if unsupported.
 func ExecPrefix(env Environment, user string, interactive bool) []string {
 	streamer, ok := env.(Streamer)
 	if !ok {
@@ -30,7 +30,7 @@ func ExecPrefix(env Environment, user string, interactive bool) []string {
 	}
 	prefix, err := streamer.ExecPrefix(user, interactive)
 	if err != nil {
-		log.Warn().Err(err).Msgf("%s.exec_prefix() failed, so the backend is taken as unable to stream", env.Backend())
+		log.Warn().Err(err).Msgf("%s.exec_prefix() failed; treating backend as non-streaming", env.Backend())
 		return nil
 	}
 	if len(prefix) == 0 {
@@ -39,8 +39,7 @@ func ExecPrefix(env Environment, user string, interactive bool) []string {
 	return prefix
 }
 
-// Variables the argv RemoteCommand makes runs with on this machine: those of the profile the environment is for that its client reads,
-// those of this machine alone for an environment that names none
+// ExecVars returns the profile host environment variables for env, or the host machine environment if unset.
 func ExecVars(env Environment) map[string]string {
 	if streamer, ok := env.(Streamer); ok {
 		if vars := streamer.ExecEnv(); vars != nil {
@@ -50,12 +49,12 @@ func ExecVars(env Environment) map[string]string {
 	return proc.Machine()
 }
 
-// ExecVars as a child takes them
+// ExecEnv returns ExecVars formatted as an environ slice.
 func ExecEnv(env Environment) []string {
 	return proc.Environ(ExecVars(env))
 }
 
-// The prefix and a bash -c that exports the variables and execs argv, one word for a client that joins its argv into a line
+// RemoteArgv builds the host command line to execute argv inside the environment with exported vars.
 func RemoteArgv(prefix, argv []string, vars map[string]string, joined bool) []string {
 	names := make([]string, 0, len(vars))
 	for name := range vars {
@@ -74,7 +73,7 @@ func RemoteArgv(prefix, argv []string, vars map[string]string, joined bool) []st
 	return append(out, "bash", "-c", script)
 }
 
-// Argv of this machine running argv inside the environment, nil when it has no exec prefix
+// RemoteCommand returns the full host command line to execute argv inside env, or nil if env has no exec prefix.
 func RemoteCommand(env Environment, argv []string, vars map[string]string, user string, interactive bool) []string {
 	prefix := ExecPrefix(env, user, interactive)
 	if prefix == nil {
@@ -84,7 +83,7 @@ func RemoteCommand(env Environment, argv []string, vars map[string]string, user 
 	return RemoteArgv(prefix, argv, vars, ok && joiner.ShellJoined())
 }
 
-// A long lived process inside an environment, its stdin and stdout pipes of this process
+// Stream wraps a long-lived process inside an environment with stdin and stdout pipes.
 type Stream struct {
 	Cmd    *exec.Cmd
 	Stdin  *os.File
@@ -93,11 +92,11 @@ type Stream struct {
 	code   int
 }
 
-// Starts argv inside the environment with byte pipes, stderr dropped when nil
+// OpenStream starts argv inside env with stdin/stdout pipes, discarding stderr when nil.
 func OpenStream(env Environment, argv []string, vars map[string]string, user string, stderr *os.File) (*Stream, error) {
 	command := RemoteCommand(env, argv, vars, user, true)
 	if command == nil {
-		return nil, fmt.Errorf("icebath cannot keep a program running inside the %q sandbox and talk to it.", env.Backend())
+		return nil, fmt.Errorf("icebath cannot stream a process inside the %q sandbox.", env.Backend())
 	}
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Env = ExecEnv(env)
@@ -139,7 +138,7 @@ func (s *Stream) Kill() error {
 	return s.Cmd.Process.Kill()
 }
 
-// Exit code once the stream ends within the timeout, waiting for ever when it is zero
+// Wait blocks until the stream exits or timeout elapses, waiting indefinitely if timeout <= 0.
 func (s *Stream) Wait(timeout time.Duration) (int, error) {
 	if timeout <= 0 {
 		<-s.done
@@ -153,14 +152,14 @@ func (s *Stream) Wait(timeout time.Duration) (int, error) {
 	}
 }
 
-// Output of a short command run inside an environment
+// RunResult stores the output and exit status of a short command run inside an environment.
 type RunResult struct {
 	Stdout []byte
 	Stderr []byte
 	Code   int
 }
 
-// Runs a short argv inside the environment capturing its output, once more when the backend recovered a sandbox removed behind its back
+// RunIn runs argv inside env and captures output, retrying once if the sandbox was removed and recovered.
 func RunIn(ctx context.Context, env Environment, argv []string, vars map[string]string, user string, timeout time.Duration, stdin []byte) (*RunResult, error) {
 	result, err := runIn(ctx, env, argv, vars, user, timeout, stdin)
 	if err != nil || result.Code == 0 {
@@ -200,7 +199,7 @@ func runIn(ctx context.Context, env Environment, argv []string, vars map[string]
 	return &RunResult{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Code: exitCode(cmd, err)}, nil
 }
 
-// Python relay run inside the sandbox, bridging its stdio to a port there
+// Python relay script bridging sandbox stdio to a TCP connection inside the sandbox.
 const relayScript = "import os,socket,sys,threading\n" +
 	"s=socket.create_connection((sys.argv[1],int(sys.argv[2])))\n" +
 	"def up():\n" +
@@ -215,7 +214,7 @@ const relayScript = "import os,socket,sys,threading\n" +
 	"  if not d: break\n" +
 	"  os.write(1,d)\n"
 
-// A loopback port of this machine whose connections land on a port inside an environment
+// Forward proxies connections from a local loopback port to a port inside an environment.
 type Forward struct {
 	Env      Environment
 	Host     string
@@ -232,13 +231,13 @@ type forwardKey struct {
 	port int
 }
 
-// Open forwards of the host, one per environment, address and port
+// forwards tracks active port forwards keyed by environment, host, and port.
 type forwards struct {
 	mu sync.Mutex
 	m  map[forwardKey]*Forward
 }
 
-// Connections that never reached the target
+// Failures returns the count of failed forwarded connections.
 func (f *Forward) Failures() int { return int(f.failures.Load()) }
 
 func newForward(env Environment, host string, port int, user string) (*Forward, error) {
@@ -259,7 +258,7 @@ func newForward(env Environment, host string, port int, user string) (*Forward, 
 	return f, nil
 }
 
-// Relays one connection through a stream running the relay inside the sandbox
+// serve relays a single connection through the in-sandbox relay stream.
 func (f *Forward) serve(conn net.Conn) {
 	s, err := OpenStream(f.Env, []string{"python3", "-c", relayScript, f.Host, strconv.Itoa(f.Port)}, nil, f.User, nil)
 	if err != nil {
@@ -315,7 +314,7 @@ func (f *Forward) serve(conn net.Conn) {
 	s.Kill()
 }
 
-// A relaunched Chromium answering a cached devtools browser path with 404
+// staleBrowser reports whether a relaunched Chromium returned 404 for a cached /devtools/browser/ path.
 func staleBrowser(request, reply []byte) bool {
 	return bytes.HasPrefix(request, []byte("GET /devtools/browser/")) && (bytes.HasPrefix(reply, []byte("HTTP/1.1 404 ")) || bytes.HasPrefix(reply, []byte("HTTP/1.0 404 ")))
 }
@@ -325,7 +324,7 @@ func exitedBadly(s *Stream) bool {
 	return err == nil && code != 0
 }
 
-// Loopback port of this machine reaching the port inside the environment, one listener per environment, address and port
+// ForwardPort returns a local loopback port forwarding to port inside env, creating one if needed.
 func (t *Terminal) ForwardPort(env Environment, port int, host, user string) (int, error) {
 	host = cmp.Or(host, "127.0.0.1")
 	key := forwardKey{env, host, port}
@@ -345,7 +344,7 @@ func (t *Terminal) ForwardPort(env Environment, port int, host, user string) (in
 	return f.Local, nil
 }
 
-// Connections through the forward of the port that never reached it
+// ForwardFailures returns the failed connection count for the specified port forward.
 func (t *Terminal) ForwardFailures(env Environment, port int, host string) int {
 	t.ports.mu.Lock()
 	defer t.ports.mu.Unlock()
@@ -355,7 +354,7 @@ func (t *Terminal) ForwardFailures(env Environment, port int, host string) int {
 	return 0
 }
 
-// Closes the forwards into the environment, as it goes
+// closeForwards closes all port forwards associated with env.
 func (t *Terminal) closeForwards(env Environment) {
 	t.ports.mu.Lock()
 	defer t.ports.mu.Unlock()

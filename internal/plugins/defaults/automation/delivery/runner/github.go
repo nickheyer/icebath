@@ -16,24 +16,24 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// Owner slash repository, as GitHub spells it
+// repository matches GitHub owner/repo identifiers.
 var repository = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
-// Variables that hold the profile's GitHub account, handed to gh alone
+// githubTokens lists environment variables forwarded to gh for authentication.
 var githubTokens = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 
-// Longest gh may take to post a comment
+// githubLimit is the timeout for gh CLI invocations.
 const githubLimit = 30 * time.Second
 
-// Repository and number of a pull request an address names, owner/repo#number
+// pullRequest parses an owner/repo#number reference.
 func pullRequest(rest string) (string, int, error) {
 	repo, number, ok := strings.Cut(strings.TrimSpace(rest), "#")
 	n, err := strconv.Atoi(strings.TrimSpace(number))
 	switch {
 	case !ok || err != nil || n <= 0:
-		return "", 0, runner.Permanent(fmt.Errorf("github needs a pull request after it, such as github:owner/repo#12, not %s.", rest))
+		return "", 0, runner.Permanent(fmt.Errorf("github target requires a pull request reference, such as github:owner/repo#12, not %s.", rest))
 	case !repository.MatchString(strings.TrimSpace(repo)):
-		return "", 0, runner.Permanent(fmt.Errorf("%s is not a GitHub repository. Use the form owner/repo.", repo))
+		return "", 0, runner.Permanent(fmt.Errorf("%s is not a valid GitHub repository. Use owner/repo format.", repo))
 	}
 	return strings.TrimSpace(repo), n, nil
 }
@@ -43,7 +43,7 @@ func (t targets) checkPullRequest(_ *config.Config, rest string) error {
 	return err
 }
 
-// Posts the result as a comment on the pull request through gh, signed in with the profile's own GitHub account
+// github posts a delivery result as a pull request comment via gh.
 func (t targets) github(ctx context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	repo, number, err := pullRequest(rest)
 	if err != nil {
@@ -53,7 +53,7 @@ func (t targets) github(ctx context.Context, cfg *config.Config, rest string, de
 	path, _ := terminal.PathKey(child)
 	gh := packages.Which("gh", child[path])
 	if gh == "" {
-		return runner.Permanent(errors.New("The GitHub program gh is not installed, so the comment was not posted. Install it from cli.github.com."))
+		return runner.Permanent(errors.New("GitHub CLI (gh) is not installed, so the comment could not be posted. Install it from cli.github.com."))
 	}
 	extra := map[string]string{}
 	environ := cfg.Environ()
@@ -63,13 +63,12 @@ func (t targets) github(ctx context.Context, cfg *config.Config, rest string, de
 		}
 	}
 	body := strings.TrimSpace(delivery.Text)
-	// The comment carries the mark of the result, and a result whose mark one of the newest comments of the pull request carries went there
-	// already: a try again follows the one before within the day the ladder lasts
+	// Embed a delivery marker and check recent comments to prevent duplicate posts across retries.
 	if marked := mark(delivery); marked != "" {
 		listed, err := t.host().Exec(ctx, cfg, runner.Process{Argv: []string{gh, "pr", "view", strconv.Itoa(number), "--repo", repo, "--json",
 			"comments", "--jq", ".comments[-20:][].body"}, Name: "gh", Env: extra, Limit: githubLimit, Purpose: "delivery"})
 		if err != nil {
-			return fmt.Errorf("gh could not read the pull request's comments to avoid a duplicate post: %s", cmp.Or(strings.TrimSpace(listed.Err),
+			return fmt.Errorf("gh failed to list pull request comments for duplicate check: %s", cmp.Or(strings.TrimSpace(listed.Err),
 				err.Error()))
 		}
 		if strings.Contains(listed.Out, marked) {
@@ -80,7 +79,7 @@ func (t targets) github(ctx context.Context, cfg *config.Config, rest string, de
 	ran, err := t.host().Exec(ctx, cfg, runner.Process{Argv: []string{gh, "pr", "comment", strconv.Itoa(number), "--repo", repo, "--body-file", "-"},
 		Name: "gh", Env: extra, Input: []byte(body), Limit: githubLimit, Purpose: "delivery"})
 	if err != nil {
-		return fmt.Errorf("gh could not post the comment: %s", cmp.Or(strings.TrimSpace(ran.Err), err.Error()))
+		return fmt.Errorf("gh failed to post comment: %s", cmp.Or(strings.TrimSpace(ran.Err), err.Error()))
 	}
 	return nil
 }

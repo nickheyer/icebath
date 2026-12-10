@@ -18,7 +18,7 @@ import (
 	library "github.com/gen2brain/heic"
 )
 
-// The files this package is on Android, each by the file of the library it is a copy of
+// copies maps local *_android.go vendored files to their upstream paths in github.com/gen2brain/heic.
 var copies = map[string]string{
 	"heic_android.go":          "heic.go",
 	"isobmff_android.go":       "isobmff.go",
@@ -30,14 +30,13 @@ var copies = map[string]string{
 	"LICENSE":                  "LICENSE",
 }
 
-// Folder of the library as this test was built with it: where the compiler read the file that holds Decode, which a build with
-// -trimpath names below the module cache
+// libraryFolder locates the gen2brain/heic module directory used to build this test.
 func libraryFolder(t *testing.T) string {
 	t.Helper()
 	pc := reflect.ValueOf(library.Decode).Pointer()
 	file, _ := runtime.FuncForPC(pc).FileLine(pc)
 	if file == "" {
-		t.Fatal("the file of the library's Decode is not known")
+		t.Fatal("cannot locate gen2brain/heic source file for Decode")
 	}
 	if !filepath.IsAbs(file) {
 		cache := os.Getenv("GOMODCACHE")
@@ -50,12 +49,12 @@ func libraryFolder(t *testing.T) string {
 	}
 	folder := filepath.Dir(file)
 	if _, err := os.Stat(filepath.Join(folder, "heic.go")); err != nil {
-		t.Fatalf("the library is not at %s: %v", folder, err)
+		t.Fatalf("gen2brain/heic directory not found at %s: %v", folder, err)
 	}
 	return folder
 }
 
-// A Go file of the library as its copy holds it: without its //go:build and //go:generate lines and the empty line after each
+// copied strips //go:build and //go:generate directives (and trailing blank lines) from an upstream Go file.
 func copied(source []byte) []byte {
 	lines := strings.Split(string(source), "\n")
 	kept := make([]string, 0, len(lines))
@@ -86,14 +85,14 @@ func code(t *testing.T, name string, source []byte) []byte {
 	return out.Bytes()
 }
 
-// A build of Android as the go command reads the files of a folder for it: by their names and their //go:build lines
+// android returns a build.Context configured for Android on arch.
 func android(arch string) build.Context {
 	ctx := build.Default
 	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags = "android", arch, true, []string{"goolm"}
 	return ctx
 }
 
-// The copies are the files of the version of the library go.mod requires, so a new version of the library is a new version on Android too
+// TestTheCopiesAreTheLibrarysFiles verifies the vendored *_android.go files match the gen2brain/heic version in go.mod.
 func TestTheCopiesAreTheLibrarysFiles(t *testing.T) {
 	folder := libraryFolder(t)
 	for name, of := range copies {
@@ -107,18 +106,17 @@ func TestTheCopiesAreTheLibrarysFiles(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		// A Go copy is the library's code. Its comments are free to differ
+		// Comments in vendored Go files may differ from upstream.
 		if strings.HasSuffix(of, ".go") {
 			want, got = code(t, of, copied(want)), code(t, name, got)
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("%s is not %s of the library at %s. Copy it again, without its //go:build and //go:generate lines.", name, of, folder)
+			t.Errorf("%s differs from %s at %s; re-copy it without //go:build and //go:generate lines", name, of, folder)
 		}
 	}
 }
 
-// The files the copies are of are every file the library builds for Android on arm, the build of Android that compiles: a file the
-// library adds to that build is one more to copy
+// TestTheCopiesAreAllTheLibraryBuildsWithoutLibheif verifies copies covers every file gen2brain/heic builds for Android arm.
 func TestTheCopiesAreAllTheLibraryBuildsWithoutLibheif(t *testing.T) {
 	folder := libraryFolder(t)
 	entries, err := os.ReadDir(folder)
@@ -140,13 +138,12 @@ func TestTheCopiesAreAllTheLibraryBuildsWithoutLibheif(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if built != of[name] {
-			t.Errorf("the library builds %s for Android on arm: %v, and this package holds a copy of it: %v", name, built, of[name])
+			t.Errorf("upstream android/arm build mismatch for %s: built=%v, vendored=%v", name, built, of[name])
 		}
 	}
 }
 
-// The reason for the copies stands: the library still builds its reader through libheif and the stand-in for it together for Android
-// on arm64. Once it does not, this package is the library on Android too, and the copies and this test go
+// TestTheLibraryDoesNotBuildForAndroid fails if upstream gen2brain/heic fixes Android arm64 compilation, signaling the vendored *_android.go copies can be removed.
 func TestTheLibraryDoesNotBuildForAndroid(t *testing.T) {
 	folder := libraryFolder(t)
 	ctx := android("arm64")
@@ -159,7 +156,6 @@ func TestTheLibraryDoesNotBuildForAndroid(t *testing.T) {
 		both = both && built
 	}
 	if !both {
-		t.Errorf("the library at %s no longer builds decode_dynamic.go and purego_other.go together for android on arm64, so it compiles "+
-			"there: import it on Android too, and delete the copies (*_android.go, lib, LICENSE) and this test", folder)
+		t.Errorf("gen2brain/heic at %s now compiles without conflicts on android/arm64; remove vendored *_android.go copies, lib, LICENSE, and this test, and delegate on Android too", folder)
 	}
 }

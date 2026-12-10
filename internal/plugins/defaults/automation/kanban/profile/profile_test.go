@@ -10,8 +10,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
-// A renamed profile takes its place in the settings of the board as they are written: a name a variable gives keeps its reference, and
-// the other names of the list keep theirs
+// Verify settle replaces literal profile names on rename while preserving env-var references like ${NAME}.
 func TestARenameKeepsReferences(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: kanbanconfig.DispatchKey, Title: "Dispatch", Settings: []config.Setting{
@@ -37,13 +36,13 @@ func TestARenameKeepsReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := cfg.Written(kanbanconfig.DefaultAssignee); got != "${ICEBATH_TEST_ASSIGNEE}" {
-		t.Fatalf("the default profile is written as %v", got)
+		t.Fatalf("DefaultAssignee = %v, want ${ICEBATH_TEST_ASSIGNEE}", got)
 	}
 	if got := cfg.Written(kanbanconfig.Planner); got != "job" {
-		t.Fatalf("the planner is written as %v", got)
+		t.Fatalf("Planner = %v, want job", got)
 	}
 	want := []string{"${ICEBATH_TEST_ASSIGNEE}", "job", "home"}
 	if got := cast.ToStringSlice(cfg.Written(kanbanconfig.Profiles)); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the allowed profiles are written as %v", got)
+		t.Fatalf("Profiles = %v, want %v", got, want)
 	}
 }

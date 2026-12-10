@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A folder whose name holds the characters a URI gives a meaning of its own: ?, # and an escape, with ? left out on Windows, which allows
-// no ? in a name
+// oddFolder creates a directory containing URI-reserved characters (?, #, %20) to test SQLite URI escaping.
 func oddFolder(t *testing.T) string {
 	t.Helper()
 	name := "a#b%20c"
@@ -31,7 +30,7 @@ func oddFolder(t *testing.T) string {
 	return dir
 }
 
-// A database of sessions in a folder of such a name is checked and counted, and not a file cut short at the first of those characters
+// TestCheckAndCountOpenADatabaseInAFolderOfAnyName verifies Check and Tally handle special characters in directory paths.
 func TestCheckAndCountOpenADatabaseInAFolderOfAnyName(t *testing.T) {
 	dir := oddFolder(t)
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -48,7 +47,7 @@ func TestCheckAndCountOpenADatabaseInAFolderOfAnyName(t *testing.T) {
 	t.Cleanup(func() { cfg.Close() })
 	path := file(cfg)
 	if filepath.Dir(path) != dir {
-		t.Fatalf("the settings name the database %q; want one in %q", path, dir)
+		t.Fatalf("file(cfg) = %q, want path inside %q", path, dir)
 	}
 	uri, err := sqlitex.URI(path, "")
 	if err != nil {
@@ -68,20 +67,19 @@ func TestCheckAndCountOpenADatabaseInAFolderOfAnyName(t *testing.T) {
 	db.Close()
 	at := backup.Kept{Path: path, Shared: true, Kind: backup.State, Database: true, Title: "Sessions"}
 	if problem := (kept{}).Check(t.Context(), cfg, at, path); problem != "" {
-		t.Fatalf("Check of the database of sessions at %s found %q", path, problem)
+		t.Fatalf("Check(%s) = %q, want empty", path, problem)
 	}
 	found, ok := (kept{}).Tally(t.Context(), at, path)
 	want := []backup.Tally{{N: 3, What: "sessions"}, {N: 5, What: "messages"}}
 	if !ok || !slices.Equal(found, want) {
-		t.Fatalf("Tally of the database of sessions at %s = %v %v; want %v", path, found, ok, want)
+		t.Fatalf("Tally(%s) = (%v, %v), want (%v, true)", path, found, ok, want)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "a")); err == nil {
-		t.Fatal("a file named as the folder cut short at # was made")
+		t.Fatal("created truncated file at # boundary")
 	}
 }
 
-// A database that is not there, one without the tables of sessions and messages, and a file that holds no database are not counted, which
-// never means they hold no sessions, and neither is a database that is not one of sessions (upstream test_session_row_counts_match)
+// TestTallyLeavesUncountedWhatHoldsNoSessions verifies Tally returns false for missing, non-session, and corrupt files.
 func TestTallyLeavesUncountedWhatHoldsNoSessions(t *testing.T) {
 	dir := t.TempDir()
 	at := backup.Kept{Path: "sessions.db", Shared: true, Kind: backup.State, Database: true, Title: "Sessions"}
@@ -105,19 +103,19 @@ func TestTallyLeavesUncountedWhatHoldsNoSessions(t *testing.T) {
 	}
 	for _, path := range []string{filepath.Join(dir, "missing.db"), plain, zeroed} {
 		if found, ok := (kept{}).Tally(t.Context(), at, path); ok {
-			t.Fatalf("Tally of %s = %v; want no count", filepath.Base(path), found)
+			t.Fatalf("Tally(%s) = %v, want false", filepath.Base(path), found)
 		}
 	}
 	other := backup.Kept{Path: "other.db", Shared: true, Kind: backup.State, Database: true, Title: "Other"}
 	if found, ok := (kept{}).Tally(t.Context(), other, counted); ok {
-		t.Fatalf("Tally of a database that is not one of sessions = %v; want no count", found)
+		t.Fatalf("Tally(non-session) = %v, want false", found)
 	}
 	if found, ok := (kept{}).Tally(t.Context(), at, counted); !ok || len(found) != 2 || found[0].N != 0 || found[1].N != 0 {
-		t.Fatalf("Tally of a database of sessions with none = %v %v; want 0 sessions and 0 messages", found, ok)
+		t.Fatalf("Tally(empty) = (%v, %v), want 0 sessions and 0 messages", found, ok)
 	}
 }
 
-// settings returns the settings of a profile whose database of sessions is the file at path
+// settings initializes a config pointing to the SQLite database at path.
 func settings(t *testing.T, path string) *config.Config {
 	t.Helper()
 	dir := filepath.Dir(path)
@@ -134,12 +132,12 @@ func settings(t *testing.T, path string) *config.Config {
 	}
 	t.Cleanup(func() { cfg.Close() })
 	if got := file(cfg); got != path {
-		t.Fatalf("the settings name the database %q; want %q", got, path)
+		t.Fatalf("file(cfg) = %q, want %q", got, path)
 	}
 	return cfg
 }
 
-// numbered makes a database at path with the two sequenced tables, numbering epochs to epochs and admissions to admissions, none for 0
+// numbered creates a test database with the sequenced tables and inserts the specified row counts.
 func numbered(t *testing.T, path string, epochs, admissions int) {
 	t.Helper()
 	uri, err := sqlitex.URI(path, "")
@@ -167,10 +165,7 @@ func numbered(t *testing.T, path string, epochs, admissions int) {
 	}
 }
 
-// A restore of an older copy of the database of sessions keeps the epoch and admission numbers from going back: the copy is raised to the
-// numbers the database it goes over handed out, each table on its own, and an insert into the copy then takes the next number. A copy
-// whose numbers reach those already is left as it is, a database that is not there has handed none out, a database that is not the one
-// the settings name is not touched, and a database whose numbers can't be read refuses the restore
+// TestFloorKeepsEpochAndAdmissionNumbersFromGoingBack verifies Floor advances sequences to live levels, ignores missing or unrelated databases, and rejects unreadable live databases.
 func TestFloorKeepsEpochAndAdmissionNumbersFromGoingBack(t *testing.T) {
 	dir := t.TempDir()
 	live, staged := filepath.Join(dir, "sessions.db"), filepath.Join(dir, ".sessions.db.restore")
@@ -180,14 +175,14 @@ func TestFloorKeepsEpochAndAdmissionNumbersFromGoingBack(t *testing.T) {
 	numbered(t, staged, 3, 55)
 	raisedAny, err := (kept{}).Floor(t.Context(), cfg, at, staged, live)
 	if err != nil || !raisedAny {
-		t.Fatalf("Floor over a database with higher epoch numbers = %v %v; want a raise", raisedAny, err)
+		t.Fatalf("Floor = (%v, %v), want (true, nil)", raisedAny, err)
 	}
 	got, err := numbers(t.Context(), staged)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got["runtime_epochs"] != 7 || got["admissions"] != 55 {
-		t.Fatalf("the copy hands out numbers after %v; want epochs after 7 and admissions after 55", got)
+		t.Fatalf("sequences = %v, want runtime_epochs=7 admissions=55", got)
 	}
 	uri, err := sqlitex.URI(staged, "")
 	if err != nil {
@@ -201,19 +196,19 @@ func TestFloorKeepsEpochAndAdmissionNumbersFromGoingBack(t *testing.T) {
 	err = db.QueryRow("INSERT INTO runtime_epochs (holder) VALUES ('q') RETURNING epoch").Scan(&epoch)
 	db.Close()
 	if err != nil || epoch != 8 {
-		t.Fatalf("the next epoch of the raised copy is %d (%v); want 8", epoch, err)
+		t.Fatalf("next epoch = %d (%v), want 8", epoch, err)
 	}
 	if raisedAny, err := (kept{}).Floor(t.Context(), cfg, at, staged, live); err != nil || raisedAny {
-		t.Fatalf("Floor of a copy whose numbers reach the database's = %v %v; want nothing raised", raisedAny, err)
+		t.Fatalf("Floor(already higher) = (%v, %v), want (false, nil)", raisedAny, err)
 	}
 	if raisedAny, err := (kept{}).Floor(t.Context(), cfg, at, staged, filepath.Join(dir, "missing", "sessions.db")); err != nil || raisedAny {
-		t.Fatalf("Floor over a database that is not there = %v %v; want nothing raised", raisedAny, err)
+		t.Fatalf("Floor(missing live) = (%v, %v), want (false, nil)", raisedAny, err)
 	}
 	other := backup.Kept{Path: "other.db", Shared: true, Kind: backup.State, Database: true, Title: "Other"}
 	if raisedAny, err := (kept{}).Floor(t.Context(), cfg, other, staged, live); err != nil || raisedAny {
-		t.Fatalf("Floor of a database the settings do not name = %v %v; want nothing", raisedAny, err)
+		t.Fatalf("Floor(unrelated) = (%v, %v), want (false, nil)", raisedAny, err)
 	}
-	// A database of sessions of another installation whose file is no database
+	// Corrupt live database must block restore.
 	elsewhere := filepath.Join(dir, "elsewhere")
 	if err := os.Mkdir(elsewhere, 0o700); err != nil {
 		t.Fatal(err)
@@ -223,12 +218,11 @@ func TestFloorKeepsEpochAndAdmissionNumbersFromGoingBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := (kept{}).Floor(t.Context(), settings(t, broken), at, staged, broken); err == nil {
-		t.Fatal("Floor over a database whose numbers can't be read let the restore go on")
+		t.Fatal("expected Floor to fail on unreadable live database")
 	}
 }
 
-// A copy without the table of numbers is refused while the database it goes over handed numbers out, since the store would number from
-// one again
+// TestFloorRefusesACopyWithoutNumbers verifies Floor rejects a staged database missing sqlite_sequence when live has sequences.
 func TestFloorRefusesACopyWithoutNumbers(t *testing.T) {
 	dir := t.TempDir()
 	live, staged := filepath.Join(dir, "sessions.db"), filepath.Join(dir, ".sessions.db.restore")
@@ -249,6 +243,6 @@ func TestFloorRefusesACopyWithoutNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := (kept{}).Floor(t.Context(), cfg, at, staged, live); err == nil {
-		t.Fatal("a copy without the table of numbers was let over a database that handed numbers out")
+		t.Fatal("expected Floor to fail when staged database is missing sqlite_sequence")
 	}
 }

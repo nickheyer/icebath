@@ -7,21 +7,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shell variable name
+// Valid shell variable name.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Whether the name can be a shell variable's
+// VariableName reports whether name is a valid shell identifier.
 func VariableName(name string) bool {
 	return envName.MatchString(name)
 }
 
-// Whether a token is a leading variable assignment
+// assignment reports whether token is a leading VAR=value assignment.
 func assignment(token string) bool {
 	name, _, ok := strings.Cut(token, "=")
 	return ok && name != "" && envName.MatchString(name)
 }
 
-// One shell word with its quotes and escapes kept
+// Matches a single shell word preserving quotes and escapes.
 var shellWord = regexp.MustCompile(`(?s)^(?:'[^']*'?|"(?:\\.|[^"])*"?|\\.|[^\s;|&()])*`)
 
 func readToken(command string, start int) (string, int) {
@@ -29,14 +29,14 @@ func readToken(command string, start int) (string, int) {
 	return command[start:end], end
 }
 
-// One lexical event of the shell scanner
+// shellEvent represents a token or operator produced by the command line scanner.
 type shellEvent struct {
 	kind       string
 	start, end int
 	atStart    bool
 }
 
-// Quote aware scan of a command line shared by the sudo rewrite and the background rewrite, which also tracks groups and quotes
+// scan tokenizes command with quote awareness for RewriteSudo and RewriteCompoundBackground.
 func scan(command string, background bool) []shellEvent {
 	var events []shellEvent
 	atStart := true
@@ -109,13 +109,13 @@ func prefixed(s string, prefixes []string) bool {
 	return false
 }
 
-// Options of env that take an operand, and those that take none
+// env flags that take a separate operand vs boolean flags.
 var (
 	envValueOptions = map[string]bool{"-u": true, "--unset": true, "-C": true, "--chdir": true, "-a": true, "--argv0": true}
 	envFlagOptions  = map[string]bool{"-i": true, "--ignore-environment": true, "-0": true, "--null": true, "-v": true, "--debug": true}
 )
 
-// The command with every sudo it runs reading its password from stdin, and how many there are
+// RewriteSudo rewrites sudo invocations to read passwords from stdin (-S -p ”) and returns the rewrite count.
 func RewriteSudo(command string) (string, int) {
 	var out []string
 	count := 0
@@ -186,7 +186,7 @@ func shortAttached(word string) bool {
 	return false
 }
 
-// `A && B &` wrapped as `A && { B & }` so bash never keeps a subshell waiting on B
+// RewriteCompoundBackground wraps `A && B &` as `A && { B & }` so bash does not wait on a subshell for B.
 func RewriteCompoundBackground(command string) string {
 	chain := -1
 	var rewrites [][2]int
@@ -228,11 +228,11 @@ func RewriteCompoundBackground(command string) string {
 	return result
 }
 
-// What sudo prints when it needs a password it can't ask for, sudo-rs's words too
+// Messages printed by sudo and sudo-rs when a password is required without a TTY.
 var sudoHeadless = []string{"sudo: a password is required", "sudo: no tty present", "sudo: a terminal is required",
 	"sudo: interactive authentication is required"}
 
-// Whether sudo failed for want of a way to ask for its password
+// SudoHeadless reports whether output indicates sudo failed because no password prompt was available.
 func SudoHeadless(output string) bool {
 	for _, marker := range sudoHeadless {
 		if strings.Contains(output, marker) {
@@ -242,27 +242,22 @@ func SudoHeadless(output string) bool {
 	return false
 }
 
-// What sudo prints when the password it was given is wrong, in any case, at the start of a line: sudo's words after each try, the count
-// of tries it ends with ("1 incorrect password attempt", "Maximum 3 incorrect authentication attempts") and sudo-rs's, after sudo's own
-// prompt too, which ends without a line break. A log line that quotes an old rejection, as sudo cat /var/log/auth.log prints one, starts
-// with its time, so it is never read as one
+// Matches sudo and sudo-rs wrong-password messages at line start (ignoring timestamped log lines such as auth.log).
 const sudoWrongPattern = `^[ \t]*(?:\[sudo[^\]\n]*\][^\n]*?:[ \t]*)?` +
 	`(?:sudo(?:-rs)?:[ \t]*(?:(?:maximum[ \t]+)?\p{Nd}+[ \t]+)?(?:incorrect (?:password|authentication) attempts?|authentication failed)` +
 	`|(?:sudo(?:-rs)?:[ \t]*)?(?:sorry|authentication failed), try again)`
 
 var sudoWrong = regexp.MustCompile(`(?im)` + sudoWrongPattern)
 
-// Whether sudo turned down the password it was given
+// SudoWrongPassword reports whether output indicates sudo rejected the provided password.
 func SudoWrongPassword(output string) bool {
 	return sudoWrong.MatchString(output)
 }
 
-// sudo's own messages, looked for line by line in the raw output of a kept window: a password can be one of their words (sudo, sorry,
-// attempt), so the masked output may no longer read as them. The pattern is made of the phrases SudoHeadless reads and the pattern
-// SudoWrongPassword reads, so a match read on its own line tells them what the raw line did. Every match holds one of the cues
+// Raw output watcher for sudo messages so detection works even if a masked password matches words like "sudo" or "sorry".
 var sudoWatch = &rawWatch{pattern: sudoDiagnostics(), cues: cased("sudo", "sorry", "authentication")}
 
-// Pattern of what the sudo detectors look for, in any case: the headless messages and the wrong password ones at the start of a line
+// sudoDiagnostics builds the combined case-insensitive regex for sudo headless and wrong-password messages.
 func sudoDiagnostics() *regexp.Regexp {
 	phrases := make([]string, 0, len(sudoHeadless)+1)
 	for _, phrase := range sudoHeadless {
@@ -272,7 +267,7 @@ func sudoDiagnostics() *regexp.Regexp {
 	return regexp.MustCompile(`(?im)` + strings.Join(phrases, "|"))
 }
 
-// Each word in lower, upper and capitalised case
+// cased returns lowercase, uppercase, and capitalized forms of each word.
 func cased(words ...string) []string {
 	var out []string
 	for _, word := range words {

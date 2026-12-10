@@ -15,13 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the keys of the things an editor is asked for a session start with: an approval prompt, and a question of the agent
+// Key prefixes for pending editor approval and question prompts.
 const (
 	approvalKey = "approval:"
 	questionKey = "question:"
 )
 
-// Tells the editor what the session does until its window tells its last, then takes back what the editor was being asked for it
+// watch forwards session events to the editor until the window closes, then cancels pending prompts.
 func (e *editor) watch(f *following) {
 	for event := range f.window.Events() {
 		e.tell(f, event)
@@ -36,7 +36,7 @@ func (e *editor) watch(f *following) {
 	}
 }
 
-// Tells the editor a part of the reply being written, its text or its thoughts, under the id the parts of one message share
+// grows streams a reply text or reasoning chunk under a shared message ID.
 func (e *editor) grows(f *following, text string, thought bool) {
 	f.mu.Lock()
 	if f.writing == "" {
@@ -56,15 +56,15 @@ func (e *editor) grows(f *following, text string, thought bool) {
 	e.update(f, acp.SessionUpdate{AgentMessage: chunk})
 }
 
-// Tells the editor something said beside the reply, as a message of its own
+// say emits an out-of-band informational message to the editor.
 func (e *editor) say(f *following, text string) {
 	e.update(f, acp.SessionUpdate{AgentMessage: &acp.MessageChunk{Content: acp.TextBlock(text + "\n\n"), MessageID: strs.Random(16)}})
 }
 
-// Tells the editor one thing the session did
+// tell translates a session Event into ACP notifications or prompt completions.
 func (e *editor) tell(f *following, event Event) {
 	if event.Restart {
-		// What was written of the reply was dropped, so what comes now is another message
+		// Discard previous partial reply state so subsequent output starts a new message.
 		f.mu.Lock()
 		f.writing, f.streamed, f.thought = "", false, false
 		f.mu.Unlock()
@@ -99,7 +99,7 @@ func (e *editor) tell(f *following, event Event) {
 	}
 	if event.Stopped || event.Failure != "" {
 		e.abandon(f)
-		// The failure of a reply the editor's prompt started is the failure that prompt is answered with
+		// Failures on editor-initiated prompts are returned directly on the prompt response.
 		if why := strings.TrimSpace(event.Failure); why != "" && !event.Sent {
 			e.say(f, strs.Full(why))
 		}
@@ -116,7 +116,7 @@ func (e *editor) tell(f *following, event Event) {
 			}
 			e.update(f, acp.SessionUpdate{Usage: told})
 		}
-		// What changed how the session stands may have changed what the editor shows as set on it, such as a command that picked a model
+		// Refresh options in case a command or state change updated the active model or mode.
 		e.refresh(e.ctx, f)
 	}
 	if end := event.Ended; end != nil {
@@ -133,8 +133,7 @@ func (e *editor) tell(f *following, event Event) {
 	}
 }
 
-// Tells the editor of a message the session stored: what a user sent it from elsewhere, what the agent wrote where it was not told
-// as it grew, the tools the agent calls, and what a tool gave back
+// message forwards a completed transcript message or tool result to the editor.
 func (e *editor) message(f *following, message *sessionsv1.Message) {
 	if message.GetRemoved() || message.GetModelOnly() {
 		return
@@ -144,8 +143,7 @@ func (e *editor) message(f *following, message *sessionsv1.Message) {
 	}
 	switch message.GetRole() {
 	case sessionsv1.Role_ROLE_USER:
-		// What the editor sent is the editor's own to show, and what the agent sent itself for the model alone is shown nowhere. A
-		// message that hands the agent several things a user sent names each on a line of its own
+		// Skip messages originated by this editor (tracked by platform IDs) and hidden internal messages.
 		f.mu.Lock()
 		own := message.GetPlatformId() != "" && !slices.ContainsFunc(strings.Split(message.GetPlatformId(), "\n"), func(id string) bool {
 			return !slices.Contains(f.sent, id)
@@ -184,7 +182,7 @@ func (e *editor) message(f *following, message *sessionsv1.Message) {
 	}
 }
 
-// Tells the editor that the calls of tools still open ended with no result, the reply that made them having ended first
+// abandon marks any still-open tool calls as failed when a turn is stopped or errors out.
 func (e *editor) abandon(f *following) {
 	f.mu.Lock()
 	open := slices.Sorted(maps.Keys(f.calls))
@@ -195,7 +193,7 @@ func (e *editor) abandon(f *following) {
 	}
 }
 
-// What an answer of an approval prompt does, as an editor draws it
+// answerKind maps an approval choice value to an ACP permission option kind.
 func answerKind(value string) string {
 	switch value {
 	case approvals.Session, approvals.Always:
@@ -206,8 +204,7 @@ func answerKind(value string) string {
 	return acp.AllowOnce
 }
 
-// Asks the editor each approval prompt that waits and was not asked yet, and takes back the ones that wait no more, such as one a
-// person answered elsewhere
+// approve reconciles pending approval prompts with the editor, launching new requests and cancelling resolved prompts.
 func (e *editor) approve(f *following, waiting []Approval) {
 	f.mu.Lock()
 	still := map[string]bool{}
@@ -239,7 +236,7 @@ func (e *editor) approve(f *following, waiting []Approval) {
 	}
 }
 
-// Asks the editor one approval prompt and answers it with what the user picked, with deny when they picked nothing
+// permit prompts the editor for one approval decision, defaulting to deny on cancellation.
 func (e *editor) permit(ctx context.Context, f *following, approval Approval) {
 	card := e.host.asked(approval)
 	request := acp.RequestPermissionRequest{SessionID: f.id, ToolCall: card}
@@ -257,14 +254,14 @@ func (e *editor) permit(ctx context.Context, f *following, approval Approval) {
 	if err == nil && !answer.Outcome.Cancelled && slices.ContainsFunc(approval.Choices, func(c Choice) bool { return c.Value == answer.Outcome.OptionID }) {
 		choice = answer.Outcome.OptionID
 	}
-	// The card of the prompt is closed as the answer it got draws it: done for one that lets the action go ahead
+	// Marks the approval card as completed when approved, or failed otherwise.
 	closed := &acp.ToolCallUpdate{ToolCallID: card.ToolCallID, Status: acp.ToolFailed}
 	if waits && choice != approvals.Deny {
 		closed.Status = acp.ToolCompleted
 	}
 	e.update(f, acp.SessionUpdate{ToolCallUpdate: closed})
 	if !waits {
-		// The prompt was answered elsewhere or its reply was stopped, which settled it
+		// Already answered elsewhere or cancelled.
 		return
 	}
 	if err := f.window.Approve(approval.ID, choice); err != nil {
@@ -272,9 +269,7 @@ func (e *editor) permit(ctx context.Context, f *following, approval Approval) {
 	}
 }
 
-// Asks the editor the questions the agent waits on: in a form where the editor has forms, as a pick among the choices of a question
-// that has some otherwise, and a question the editor can show neither way is told in the reply and goes unanswered. The questions
-// that wait no more are taken back
+// question reconciles pending question sets with the editor, cancelling resolved questions and prompting new ones.
 func (e *editor) question(f *following, asked *Questions) {
 	e.mu.Lock()
 	forms := e.client.Elicitation != nil && e.client.Elicitation.Form != nil
@@ -307,7 +302,7 @@ func (e *editor) question(f *following, asked *Questions) {
 		cancel()
 	}
 	for _, question := range fresh {
-		// A question another than the agent asks, such as an extension, is shown as theirs
+		// Prefix questions from extensions or other non-agent sources with their sender name.
 		said := "The agent asked: " + question.Text
 		if asked.From != "" {
 			question.Text = strs.Capital(asked.From) + " asks: " + question.Text
@@ -333,8 +328,7 @@ func (e *editor) question(f *following, asked *Questions) {
 	}
 }
 
-// ask asks the editor one question and returns the user's answer, which is nil when the user skipped it. It returns false when the editor
-// can't show the question.
+// ask asks the editor one question and returns the user's answer, or nil if skipped. Returns false if the editor cannot display it.
 func (e *editor) ask(ctx context.Context, f *following, question Question, forms bool) ([]string, bool) {
 	if forms {
 		schema := map[string]any{"type": "string"}

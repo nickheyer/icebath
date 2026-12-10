@@ -9,8 +9,7 @@ import (
 	"testing"
 )
 
-// rescuedDB makes a database of every schema fragment in a new folder, with foreign keys off the way a rescue copies into it, runs the
-// statements on it, closes it and returns its path
+// rescuedDB initializes a temporary database with foreign keys disabled (matching raw rescue output), runs stmts, and returns its path.
 func rescuedDB(t *testing.T, statements ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "rescued.db")
@@ -25,15 +24,14 @@ func rescuedDB(t *testing.T, statements ...string) string {
 	return path
 }
 
-// finalized runs finalize on the rescued database at path and returns what it changed, failing the test when it fails
+// finalized runs finalize on path and fails the test on error.
 func finalized(t *testing.T, path string, partial bool) map[string]int64 {
 	t.Helper()
 	counts, _ := finalizedKeeping(t, path, partial)
 	return counts
 }
 
-// finalizedKeeping runs finalize on the rescued database at path with a keeper of its own, and returns what it changed and the keeper that
-// holds the rows it deleted, failing the test when it fails
+// finalizedKeeping runs finalize with an orphan archive keeper and fails the test on error.
 func finalizedKeeping(t *testing.T, path string, partial bool) (map[string]int64, *keeper) {
 	t.Helper()
 	keep := newKeeper(t.TempDir(), "rescued.db")
@@ -45,17 +43,17 @@ func finalizedKeeping(t *testing.T, path string, partial bool) (map[string]int64
 	return counts, keep
 }
 
-// countsAre fails the test for each key whose count is missing from counts or differs from the wanted one
+// countsAre asserts expected counter entries in counts.
 func countsAre(t *testing.T, counts, want map[string]int64) {
 	t.Helper()
 	for key, n := range want {
 		if got, there := counts[key]; !there || got != n {
-			t.Errorf("finalize reports %s as %d (there: %v), want %d", key, got, there, n)
+			t.Errorf("finalize reported %s = %d (present=%v), want %d", key, got, there, n)
 		}
 	}
 }
 
-// countOf returns the one number the query reads from the database
+// countOf queries a single scalar integer from db.
 func countOf(t *testing.T, db *sql.DB, query string, args ...any) int64 {
 	t.Helper()
 	var n int64
@@ -65,9 +63,7 @@ func countOf(t *testing.T, db *sql.DB, query string, args ...any) int64 {
 	return n
 }
 
-// A partial rescue keeps the messages whose session row it lost under stand-in sessions, which start at their earliest message, take a
-// title no session has and the profile the kept rows give them, so no message is deleted and every foreign key holds. Upstream:
-// test_partial_recovery_keeps_messages_when_sessions_are_unsalvageable
+// Partial rescue synthesizes stand-in sessions for orphaned messages ordered by earliest timestamp and preserves parent references and inferred profiles.
 func TestFinalizeKeepsTheMessagesOfLostSessions(t *testing.T) {
 	t.Parallel()
 	path := rescuedDB(t,
@@ -88,8 +84,7 @@ func TestFinalizeKeepsTheMessagesOfLostSessions(t *testing.T) {
 		messages       int64
 		started        float64
 	}
-	// The earliest messages get the first free number, the child's profile goes to its lost parent, and the profile with the most
-	// kept sessions goes to a stand-in that nothing else places
+	// Earliest messages receive the first available stand-in number; profile comes from child links first, otherwise majority profile.
 	for id, want := range map[string]standIn{
 		"lost-a": {"home", "[recovered 3] session metadata was unreadable", 3, 200},
 		"lost-b": {"work", "[recovered 2] session metadata was unreadable", 2, 150},
@@ -98,27 +93,25 @@ func TestFinalizeKeepsTheMessagesOfLostSessions(t *testing.T) {
 		var source, conversation string
 		if err := db.QueryRowContext(ctx, `SELECT profile, source, title, message_count, started_at, conversation_id FROM sessions WHERE id = ?`,
 			id).Scan(&got.profile, &source, &got.title, &got.messages, &got.started, &conversation); err != nil {
-			t.Fatalf("the stand-in %s: %v", id, err)
+			t.Fatalf("stand-in %s: %v", id, err)
 		}
 		if got != want || source != recoveredSource || conversation != id {
-			t.Errorf("the stand-in %s is %+v with source %s and conversation %s, want %+v with source %s and conversation %s", id, got, source,
+			t.Errorf("stand-in %s = %+v source=%s conversation=%s, want %+v source=%s conversation=%s", id, got, source,
 				conversation, want, recoveredSource, id)
 		}
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM messages`); n != 6 {
-		t.Errorf("the rescue holds %d messages, want 6", n)
+		t.Errorf("rescued messages count = %d, want 6", n)
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`); n != 0 {
-		t.Errorf("%d rows name a row that is not there", n)
+		t.Errorf("foreign key check violations = %d", n)
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM sessions WHERE id = 'child' AND parent_session_id = 'lost-a'`); n != 1 {
-		t.Error("the child of a lost session lost its parent, which a stand-in keeps")
+		t.Error("lost session child did not retain parent link to stand-in")
 	}
 }
 
-// A partial rescue clears every link to a lost row that may be empty, deletes every row that belongs to a lost row, also when that row
-// is deleted itself, and the prompts no session uses, and leaves every other row. Every row it deletes for a lost row is kept beside the
-// new database with the row it lost. Upstream: test_partial_recovery_clears_only_unreadable_system_prompt_refs
+// Partial rescue clears nullable dangling links, archives and deletes cascaded orphans, prunes unused prompts, and preserves valid rows.
 func TestFinalizeClearsAndRemovesOnlyWhatNamesALostRow(t *testing.T) {
 	t.Parallel()
 	path := rescuedDB(t,
@@ -142,7 +135,7 @@ func TestFinalizeClearsAndRemovesOnlyWhatNamesALostRow(t *testing.T) {
 		"sessions_reconstructed": 0, "total_removed_or_relinked": 10})
 	if !maps.Equal(keep.counts, map[string]int64{"message_reactions": 1, "session_notes": 1, "session_model_usage": 1, "compression_locks": 1,
 		"history_controls": 1, "worker_executions": 1, "worker_receipts": 1}) {
-		t.Errorf("the rows kept beside the new database are %v, want each deleted row", keep.counts)
+		t.Errorf("archived orphan counts = %v, want each deleted row", keep.counts)
 	}
 	file, err := keep.publish(path)
 	if err != nil {
@@ -150,39 +143,38 @@ func TestFinalizeClearsAndRemovesOnlyWhatNamesALostRow(t *testing.T) {
 	}
 	kept := openDB(t, "file:"+file+"?mode=ro")
 	for query, want := range map[string]string{
-		`SELECT unplaced_reason || '|' || unplaced_table || '|' || text FROM session_notes`:      "the sessions row it names was lost|session_notes|a note",
-		`SELECT unplaced_reason || '|' || unplaced_rowid || '|' || emoji FROM message_reactions`: "the messages row it names was lost|2|y",
-		`SELECT unplaced_reason || '|' || execution_id || '|' || sequence FROM worker_receipts`:  "the worker_executions row it names was lost|turn:gone:1|1",
-		`SELECT unplaced_reason || '|' || holder FROM compression_locks`:                         "the sessions row it names was lost|key:run",
+		`SELECT unplaced_reason || '|' || unplaced_table || '|' || text FROM session_notes`:      "referenced sessions row was lost|session_notes|a note",
+		`SELECT unplaced_reason || '|' || unplaced_rowid || '|' || emoji FROM message_reactions`: "referenced messages row was lost|2|y",
+		`SELECT unplaced_reason || '|' || execution_id || '|' || sequence FROM worker_receipts`:  "referenced worker_executions row was lost|turn:gone:1|1",
+		`SELECT unplaced_reason || '|' || holder FROM compression_locks`:                         "referenced sessions row was lost|key:run",
 	} {
 		if got := firstColumn(t, kept, query); !slices.Equal(got, []string{want}) {
-			t.Errorf("%s reads %v, want %s", query, got, want)
+			t.Errorf("%s = %v, want %s", query, got, want)
 		}
 	}
 	db := openDB(t, "file:"+path)
 	if n := countOf(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`); n != 0 {
-		t.Errorf("%d rows name a row that is not there", n)
+		t.Errorf("foreign key check violations = %d", n)
 	}
 	if prompts := firstColumn(t, db, `SELECT hash FROM system_prompts ORDER BY hash`); !slices.Equal(prompts, []string{"p-kept", "t-kept"}) {
-		t.Errorf("the prompts left are %v, want the two a session uses", prompts)
+		t.Errorf("remaining prompts = %v, want referenced prompts only", prompts)
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM sessions WHERE id = 's1' AND parent_session_id IS NULL AND system_prompt_hash = 'p-kept'
 		AND tools_hash = 't-kept'`); n != 1 {
-		t.Error("the session with a lost parent kept the parent or lost its prompts")
+		t.Error("session with lost parent failed to clear parent link or dropped prompts")
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM sessions WHERE id = 's2' AND system_prompt_hash IS NULL AND tools_hash IS NULL`); n != 1 {
-		t.Error("the session whose prompts were lost still names them")
+		t.Error("session retained references to missing system prompts")
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM message_reactions WHERE message_id = 1`); n != 1 {
-		t.Error("the reaction to a kept message was deleted")
+		t.Error("reaction to kept message was unexpectedly deleted")
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM sessions`); n != 2 {
-		t.Errorf("the rescue holds %d sessions, want 2: rows of a lost session make no stand-in, only its messages do", n)
+		t.Errorf("sessions count = %d, want 2 (no stand-in without orphaned messages)", n)
 	}
 }
 
-// A rescue that is not partial leaves the links as they are, so verify finds what the copy lost, and still drops the prompts no session
-// uses
+// Non-partial finalize preserves foreign key targets untouched while still pruning unused system prompts.
 func TestFinalizeOutsideAPartialRescueKeepsEveryLink(t *testing.T) {
 	t.Parallel()
 	path := rescuedDB(t,
@@ -194,21 +186,19 @@ func TestFinalizeOutsideAPartialRescueKeepsEveryLink(t *testing.T) {
 	countsAre(t, counts, map[string]int64{"system_prompts_removed": 1, "total_removed_or_relinked": 0})
 	for _, key := range []string{"sessions_reconstructed", "sessions_parent_cleared", "session_notes_removed"} {
 		if _, ran := counts[key]; ran {
-			t.Errorf("a rescue that is not partial reports %s, which only a partial rescue does", key)
+			t.Errorf("non-partial rescue unexpectedly reported %s", key)
 		}
 	}
 	db := openDB(t, "file:"+path)
 	if n := countOf(t, db, `SELECT COUNT(*) FROM sessions WHERE parent_session_id = 'gone'`); n != 1 {
-		t.Error("the link to a lost parent was cleared outside a partial rescue")
+		t.Error("non-partial rescue cleared dangling parent_session_id")
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM session_notes`); n != 1 {
-		t.Error("a note of a lost session was deleted outside a partial rescue")
+		t.Error("non-partial rescue deleted orphaned session note")
 	}
 }
 
-// Every time outside the trust window is mended: a message takes the nearest trusted time before it in its session, else the one after
-// it, else the start of its session, a session starts at its earliest message, and the times that may be empty are emptied. Upstream:
-// test_recovery_repairs_out_of_window_timestamps
+// Corrupted out-of-window timestamps are repaired using adjacent message or session timestamps, while optional session fields clear cleanly.
 func TestFinalizeMendsTimesOutsideTheTrustWindow(t *testing.T) {
 	t.Parallel()
 	path := rescuedDB(t,
@@ -238,7 +228,7 @@ func TestFinalizeMendsTimesOutsideTheTrustWindow(t *testing.T) {
 	}
 	rows.Close()
 	if !slices.Equal(times, []float64{1000, 1000, 3000, 50}) {
-		t.Errorf("the message times are %v, want 1000, 1000, 3000 and 50", times)
+		t.Errorf("message timestamps = %v, want [1000 1000 3000 50]", times)
 	}
 	var started float64
 	var ended, active, cooldown sql.NullFloat64
@@ -247,16 +237,15 @@ func TestFinalizeMendsTimesOutsideTheTrustWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if started != 1000 || ended.Valid || active.Valid || cooldown.Valid {
-		t.Errorf("the session starts at %v and has end %v, activity %v and cooldown %v, want 1000 and three empty times", started, ended,
+		t.Errorf("session timestamps = (%v, %v, %v, %v), want 1000 and three NULLs", started, ended,
 			active, cooldown)
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM sessions WHERE id = 't' AND started_at = 50`); n != 1 {
-		t.Error("a session start inside the trust window was changed")
+		t.Error("valid session start timestamp was modified")
 	}
 }
 
-// Settings and display notes that are not JSON are reset, because the store's own SQL refuses to change them, and JSON is kept. Upstream:
-// test_recovery_resets_unparseable_model_config
+// Unparseable JSON in model_config and display_metadata is reset while valid JSON values remain intact.
 func TestFinalizeResetsJSONThatDoesNotParse(t *testing.T) {
 	t.Parallel()
 	path := rescuedDB(t,
@@ -269,19 +258,18 @@ func TestFinalizeResetsJSONThatDoesNotParse(t *testing.T) {
 	countsAre(t, counts, map[string]int64{"model_config_reset": 1, "display_metadata_reset": 1})
 	db := openDB(t, "file:"+path)
 	if got := firstColumn(t, db, `SELECT model_config FROM sessions ORDER BY id`); !slices.Equal(got, []string{"{}", `{"effort": "high"}`}) {
-		t.Errorf("the settings are %v", got)
+		t.Errorf("model_config values = %v", got)
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM messages WHERE session_id = 'bad' AND display_metadata IS NULL`); n != 1 {
-		t.Error("the display note that is not JSON was kept")
+		t.Error("invalid display_metadata JSON was preserved")
 	}
 	if got := firstColumn(t, db, `SELECT display_metadata FROM messages WHERE session_id = 'good'`); !slices.Equal(got,
 		[]string{`{"error_surface": "card"}`}) {
-		t.Errorf("the display note that is JSON reads %v", got)
+		t.Errorf("valid display_metadata = %v", got)
 	}
 }
 
-// A message whose first stored row was lost, or whose slot names no kept row of the same message in its session, takes the place of its
-// earliest kept row, and every other slot stays (design 3.31a)
+// reslot repairs display_slot values pointing to missing rows to reference the earliest surviving row per message_uid.
 func TestFinalizeGivesALostFirstCopyItsEarliestKeptCopy(t *testing.T) {
 	t.Parallel()
 	path := rescuedDB(t,
@@ -315,17 +303,15 @@ func TestFinalizeGivesALostFirstCopyItsEarliestKeptCopy(t *testing.T) {
 	want := map[int64]sql.NullInt64{2: {}, 3: {Int64: 2, Valid: true}, 4: {}, 5: {Int64: 4, Valid: true}, 7: {}, 8: {}, 9: {}}
 	for id, slot := range want {
 		if got[id] != slot {
-			t.Errorf("the slot of row %d is %v, want %v", id, got[id], slot)
+			t.Errorf("row %d slot = %v, want %v", id, got[id], slot)
 		}
 	}
 	if len(got) != len(want) {
-		t.Errorf("the rescue holds the rows %v", got)
+		t.Errorf("rescued rows = %v", got)
 	}
 }
 
-// The markers of the damaged file and its search indexes go, the search indexes are built again from the kept messages, the counts are
-// counted again, no process owns a session, a conversation id that names a lost session names the session itself, and the change feed
-// starts over. Upstream: test_recovery_regenerates_rather_than_copies_derived_fts_meta
+// finalize removes transient index/file markers, rebuilds FTS indexes and counts, clears runtime owners, repairs broken conversation IDs, and resets the change feed.
 func TestFinalizeRemakesWhatBelongsToTheFile(t *testing.T) {
 	t.Parallel()
 	path := rescuedDB(t,
@@ -339,9 +325,9 @@ func TestFinalizeRemakesWhatBelongsToTheFile(t *testing.T) {
 		`UPDATE sessions SET message_count = 7, tool_call_count = 9, stored_messages = 40 WHERE id = 's'`,
 	)
 	before := openDB(t, "file:"+path)
-	// The backfill markers kept the word index trigger from indexing the messages, as a backfill in progress does
+	// Existing FTS backfill markers prevented trigger indexing prior to rescue.
 	if n := countOf(t, before, `SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'needle'`); n != 0 {
-		t.Fatalf("the word index found the message %d times before the rescue rebuilt it", n)
+		t.Fatalf("pre-rescue FTS matched message %d times, want 0", n)
 	}
 	if err := before.Close(); err != nil {
 		t.Fatal(err)
@@ -351,21 +337,21 @@ func TestFinalizeRemakesWhatBelongsToTheFile(t *testing.T) {
 	db := openDB(t, "file:"+path)
 	keys := firstColumn(t, db, `SELECT key FROM state_meta ORDER BY key`)
 	if !slices.Contains(keys, "goal:s") {
-		t.Errorf("the session state key went with the markers: %v", keys)
+		t.Errorf("session state key dropped alongside markers: %v", keys)
 	}
 	for _, key := range keys {
 		if strings.HasPrefix(key, "fts_") || key == "db_file_generation" {
-			t.Errorf("the marker %s stayed", key)
+			t.Errorf("transient marker %s remained", key)
 		}
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'needle'`); n != 1 {
-		t.Errorf("the rebuilt word index finds the message %d times, want once", n)
+		t.Errorf("rebuilt FTS matched %d times, want 1", n)
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM sessions WHERE id = 's' AND owner = '' AND owner_since IS NULL AND conversation_id = 's'
 		AND message_count = 2 AND tool_call_count = 2 AND stored_messages = 3`); n != 1 {
-		t.Error("the session kept its owner, its conversation id or its counts")
+		t.Error("session retained runtime owner, dangling conversation_id, or stale counts")
 	}
 	if n := countOf(t, db, `SELECT COUNT(*) FROM changes`) + countOf(t, db, `SELECT COUNT(*) FROM sqlite_sequence WHERE name = 'changes'`); n != 0 {
-		t.Error("the change feed of the rescue stayed in the new database")
+		t.Error("pre-rescue change feed rows remained in rescued database")
 	}
 }

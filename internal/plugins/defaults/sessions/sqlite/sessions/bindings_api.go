@@ -17,11 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// API route bindings: the one write that binds an API session to its route with its row, its routing entry, its declared conversation
-// key and its receipt, the read of the stored receipt, the reads of the declared key registry, and the move of the receipts with a
-// renamed profile. Only the authenticated API edge binds an API source, never a public RPC
+// API route binding operations: transactional binding, receipt lookup, declared-key inspection, and profile-rename migration.
+// Only the authenticated API edge binds an API source.
 
-// BindAPI binds an API route in one write, in the order the contract gives, after the binding is validated. A refusal writes nothing
+// BindAPI binds an API session route, registry key, and receipt in a single validated transaction.
 func (b bindings) BindAPI(ctx context.Context, epoch authority.Epoch, binding authority.NewAPIBinding, gate authority.Gate,
 	walkedFrom string) error {
 	if err := binding.Validate(); err != nil {
@@ -29,7 +28,7 @@ func (b bindings) BindAPI(ctx context.Context, epoch authority.Epoch, binding au
 	}
 	profile, ok := bindingText(binding.Receipt["profile_id"])
 	if !ok || profile == "" {
-		return fault.Refuse(fault.ReasonInvalidParams, "receipt.profile_id", "the receipt must name the profile of the session as text")
+		return fault.Refuse(fault.ReasonInvalidParams, "receipt.profile_id", "receipt profile_id must be a non-empty string")
 	}
 	user, _ := bindingText(binding.Origin["user_id"])
 	session := binding.Session
@@ -44,19 +43,18 @@ func (b bindings) BindAPI(ctx context.Context, epoch authority.Epoch, binding au
 		}
 		if retired, err := retiredIn(ctx, tx, session); err != nil || retired {
 			if err == nil {
-				err = fault.Refuse(fault.ReasonNotFound, "session_id", "the session with this id was deleted")
+				err = fault.Refuse(fault.ReasonNotFound, "session_id", "session was deleted")
 			}
 			return err
 		}
-		// The walk ran before this write, and a sweep's marker it passed may have aged out since. Binding the successor then would
-		// split the chain, because the next walk would stop at its root
+		// Reject if passed tombstone fences expired after the pre-transaction chain walk, which would split the lineage.
 		if walkedFrom != "" {
 			kept, err := keepPassedFences(ctx, tx, authority.APIChain{Session: walkedFrom}, session)
 			if err != nil {
 				return err
 			}
 			if !kept {
-				return fault.Refuse(fault.ReasonChainMoved, "session_id", "a deleted session of this chain left the store since the walk")
+				return fault.Refuse(fault.ReasonChainMoved, "session_id", "retired session in chain expired after chain walk")
 			}
 		}
 		stored, found, err := apiReceipt(ctx, tx, session)
@@ -64,9 +62,9 @@ func (b bindings) BindAPI(ctx context.Context, epoch authority.Epoch, binding au
 		case err != nil:
 			return err
 		case found && stored.Source != binding.Source:
-			return fault.Refuse(fault.ReasonPermissionDenied, "storage_source", "the session is bound for another storage source")
+			return fault.Refuse(fault.ReasonPermissionDenied, "storage_source", "session is bound to a different storage source")
 		case found && binding.Declared != "" && stored.Declared != binding.Declared:
-			return fault.Refuse(fault.ReasonAdmissionConflict, "declared_key", "the session is bound under another declared key")
+			return fault.Refuse(fault.ReasonAdmissionConflict, "declared_key", "session is bound under a different declared key")
 		case found:
 			return nil
 		}
@@ -79,8 +77,7 @@ func (b bindings) BindAPI(ctx context.Context, epoch authority.Epoch, binding au
 		}
 		var surface, key string
 		var title sql.NullString
-		// The profile the session is in, whose sessions share no title: the profile of its row, and the one the receipt names for a row
-		// this bind inserts
+		// Room titles are unique per profile; use existing row's profile when present, or the receipt's profile for new rows.
 		within := profile
 		err = tx.QueryRowContext(ctx, `SELECT surface, COALESCE(session_key, ''), title, profile FROM sessions WHERE id = ?`, session).Scan(
 			&surface, &key, &title, &within)
@@ -89,39 +86,37 @@ func (b bindings) BindAPI(ctx context.Context, epoch authority.Epoch, binding au
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
 		case exists && surface != binding.Source:
-			return fault.Refuse(fault.ReasonPermissionDenied, "storage_source", "a session with this id belongs to another source")
+			return fault.Refuse(fault.ReasonPermissionDenied, "storage_source", "session belongs to a different source")
 		}
 		if binding.Source == authority.RoomSource {
 			if exists && (!title.Valid || title.String != binding.Title) {
-				return fault.Refuse(fault.ReasonAdmissionConflict, "title", "the session carries another room title")
+				return fault.Refuse(fault.ReasonAdmissionConflict, "title", "session has a different room title")
 			}
-			// A title is held within one profile (idx_sessions_title_unique), so the member of a room in another profile keeps the
-			// same room title on its own session
+			// idx_sessions_title_unique scopes titles per profile, allowing room members in different profiles to share titles.
 			var one int
 			err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE profile = ? AND title = ? AND id <> ? LIMIT 1`, within, binding.Title,
 				session).Scan(&one)
 			switch {
 			case err == nil:
-				return fault.Refuse(fault.ReasonAdmissionConflict, "title", "another session of the profile holds the room title")
+				return fault.Refuse(fault.ReasonAdmissionConflict, "title", "another session in profile holds room title")
 			case !errors.Is(err, sql.ErrNoRows):
 				return err
 			}
 		}
 		receipt := maps.Clone(binding.Receipt)
-		// The stored receipt names the declared key that the registry gives the session, also when the caller left it out of the receipt,
-		// so the same bind sent again meets the key it declared and is not refused as a bind under another key
+		// Persist resolved declared_key in the receipt so retries observe the same key even when omitted by the caller.
 		if binding.Declared != "" {
 			receipt["declared_key"] = binding.Declared
 		}
-		// A row that carries a session key other than the route adopts the route only under that key, declared by the request or
-		// checked as its own, which the registry keeps so a later request that selects the conversation by it still finds the row
+		// Existing rows with an alternate session_key may adopt the new route only if it matches the declared or caller key,
+		// registering that key in api_conversations for subsequent lookups.
 		if exists && key != "" && key != binding.Route {
 			adopted := binding.Declared
 			if adopted == "" {
 				adopted = binding.Caller
 			}
 			if adopted == "" || key != adopted {
-				return fault.Refuse(fault.ReasonAdmissionConflict, "session_key", "the session carries another session key")
+				return fault.Refuse(fault.ReasonAdmissionConflict, "session_key", "session has a different session key")
 			}
 			if err := declaredFree(ctx, tx, adopted, session); err != nil {
 				return err
@@ -194,7 +189,7 @@ func (b bindings) BindAPI(ctx context.Context, epoch authority.Epoch, binding au
 	return nil
 }
 
-// apiReceipt returns the stored API binding receipt of the session, and false when there is none
+// apiReceipt loads the stored API binding receipt for session, or returns false if none exists.
 func apiReceipt(ctx context.Context, q querier, session string) (authority.APIBinding, bool, error) {
 	var stored string
 	err := q.QueryRowContext(ctx, `SELECT receipt_json FROM api_bindings WHERE session_id = ?`, session).Scan(&stored)
@@ -208,19 +203,19 @@ func apiReceipt(ctx context.Context, q querier, session string) (authority.APIBi
 	return binding, err == nil, err
 }
 
-// declaredFree refuses the declared conversation key as admission_conflict when the registry gives it to a session other than this one
+// declaredFree returns admission_conflict if declared conversation key is already registered to a different session.
 func declaredFree(ctx context.Context, q querier, key, session string) error {
 	holder, found, err := declaredSession(ctx, q, key)
 	switch {
 	case err != nil:
 		return err
 	case found && holder != session:
-		return fault.Refuse(fault.ReasonAdmissionConflict, "declared_key", "another session holds this declared conversation key")
+		return fault.Refuse(fault.ReasonAdmissionConflict, "declared_key", "declared conversation key is already assigned to another session")
 	}
 	return nil
 }
 
-// declaredSession returns the session the declared conversation key is registered to, and false when it is registered to none
+// declaredSession returns the session ID registered to key, or false if unregistered.
 func declaredSession(ctx context.Context, q querier, key string) (string, bool, error) {
 	var session string
 	err := q.QueryRowContext(ctx, `SELECT session_id FROM api_conversations WHERE declared_key = ?`, key).Scan(&session)
@@ -230,39 +225,37 @@ func declaredSession(ctx context.Context, q querier, key string) (string, bool, 
 	return session, err == nil, err
 }
 
-// takeRouteBack refuses the route of an API session as admission_conflict when its stored entry names another session that has an API
-// binding of its own. The route is derived from the caller's id, so only the heal of a stale route names another session on it, and
-// that replacement has no binding: the caller takes the route back, used or not, and the replacement keeps its transcript under its
-// own id
+// takeRouteBack rejects taking over a route if entry points to another session that already has an api_bindings record.
+// Unbound replacement sessions (left over after healing a stale route) yield the route back while retaining their transcripts.
 func takeRouteBack(ctx context.Context, tx *sql.Tx, entry, session string) error {
 	decoded, err := jsonx.DecodeLoose([]byte(entry))
 	object, isObject := decoded.(*jsonx.Object)
 	if err != nil || !isObject {
-		return fault.Refuse(fault.ReasonStorageUnavailable, "entry_json", "the stored routing entry of the route is not a JSON object")
+		return fault.Refuse(fault.ReasonStorageUnavailable, "entry_json", "stored routing entry is not a JSON object")
 	}
 	named, found := object.Get("session_id")
 	if !found {
-		return fault.Refuse(fault.ReasonStorageUnavailable, "entry_json", "the stored routing entry of the route names no session")
+		return fault.Refuse(fault.ReasonStorageUnavailable, "entry_json", "stored routing entry is missing session_id")
 	}
 	if jsonx.Equal(named, session) {
 		return nil
 	}
 	holder, ok := bindingText(named)
 	if !ok {
-		return fault.Refuse(fault.ReasonAdmissionConflict, "route", "another session holds this route")
+		return fault.Refuse(fault.ReasonAdmissionConflict, "route", "route is assigned to another session")
 	}
 	var one int
 	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM api_bindings WHERE session_id = ?`, holder).Scan(&one); {
 	case err == nil:
-		return fault.Refuse(fault.ReasonAdmissionConflict, "route", "another bound session holds this route")
+		return fault.Refuse(fault.ReasonAdmissionConflict, "route", "route is assigned to another bound session")
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	log.Warn().Str("session", session).Str("holder", holder).Msg("API route taken back from a session that has no binding of its own")
+	log.Warn().Str("session", session).Str("holder", holder).Msg("Reclaimed API route from unbound session")
 	return nil
 }
 
-// bindingText returns v as text when Python reads v as a str
+// bindingText converts v to string when JSON decoding classifies it as a string.
 func bindingText(v any) (string, bool) {
 	if jsonx.KindOf(v) != jsonx.KindStr {
 		return "", false
@@ -271,7 +264,7 @@ func bindingText(v any) (string, bool) {
 	return text, err == nil
 }
 
-// APIBinding returns the stored API binding receipt of the session, and nil when there is none
+// APIBinding returns the stored API binding receipt for session, or nil if absent.
 func (b bindings) APIBinding(ctx context.Context, session string) (*authority.APIBinding, error) {
 	db, done, err := b.s.read(ctx)
 	if err != nil {
@@ -285,7 +278,7 @@ func (b bindings) APIBinding(ctx context.Context, session string) (*authority.AP
 	return &binding, nil
 }
 
-// DeclaredSession returns the session the declared conversation key is registered to, and false when it is registered to none
+// DeclaredSession returns the session ID registered to key, or false if unregistered.
 func (b bindings) DeclaredSession(ctx context.Context, key string) (string, bool, error) {
 	db, done, err := b.s.read(ctx)
 	if err != nil {
@@ -295,10 +288,8 @@ func (b bindings) DeclaredSession(ctx context.Context, key string) (string, bool
 	return declaredSession(ctx, db, key)
 }
 
-// DeclaredGenerations returns every generation of the declared conversation key base that the store holds, by its number, with the
-// session each one is registered to. One read covers the key range of base: base itself, and the keys that go on past base and a colon,
-// which under the BINARY collation of declared_key are exactly the keys above base+":" and below base+";", read through its primary key
-// index. Of those, only a key that GenerationRequest writes names a generation
+// DeclaredGenerations returns all registered sessions for declared conversation key base, keyed by generation number.
+// Range bounds > base+":" and < base+";" scan only base's generation keys under BINARY collation.
 func (b bindings) DeclaredGenerations(ctx context.Context, base string) (map[int]string, error) {
 	db, done, err := b.s.read(ctx)
 	if err != nil {
@@ -327,9 +318,7 @@ func (b bindings) DeclaredGenerations(ctx context.Context, base string) (map[int
 	return held, nil
 }
 
-// declaredGeneration returns the number of the generation of base that the declared key names: 0 for base itself, and n for the key
-// authority.GenerationRequest writes for n from 1. Any other key names none, such as base:01, base:+1, base:0, base:x or base:1:1, the
-// first generation of another base
+// declaredGeneration parses the generation index (0 for base, or n >= 1 for GenerationRequest keys) from key.
 func declaredGeneration(base, key string) (int, bool) {
 	if key == base {
 		return 0, true
@@ -342,16 +331,12 @@ func declaredGeneration(base, key string) (int, bool) {
 	return n, true
 }
 
-// moveReceipts moves the receipts of a renamed profile's conversations to its new name inside the rename's write, so each one names what
-// the rename moved: the rows' session keys, the routing index and the declared key registry. An API receipt takes the new name as its
-// profile, and its route, its declared key and its routing entry follow. A room's identity stays, because the session id is derived from
-// it (authority.RoomID). A local receipt takes its route and its routing entry along, so a route that moved never reads as a chat lane
-// that took the conversation over (ReleaseHandedOff), and it keeps its profile, because its session id is derived from that
-// (authority.LocalID) and the lineage check reads it so. A receipt that does not read as a JSON object is left as it is
+// moveReceipts updates stored API and local receipts in place when a profile is renamed, leaving invalid JSON unchanged.
+// API receipts update profile_id/route/declared_key; local receipts update route and entry metadata while preserving
+// the original profile derived into session IDs (for lineage checks and ReleaseHandedOff).
 func moveReceipts(ctx context.Context, tx *sql.Tx, old, renamed string) error {
 	oldNS, newNS := namespace(old), namespace(renamed)
-	// A receipt that names the old profile or holds a key of its namespace holds that text as it is: a profile name and its namespace
-	// are ASCII without a quote or a backslash, which the stored JSON never escapes
+	// Profile names and namespaces contain unescaped ASCII characters, so raw SQL substring checks find affected receipts.
 	named := `"` + old + `"`
 	rows, err := tx.QueryContext(ctx, `SELECT session_id, receipt_json FROM api_bindings WHERE instr(receipt_json, ?) > 0
 		OR instr(receipt_json, ?) > 0`, oldNS, named)
@@ -437,8 +422,7 @@ func moveReceipts(ctx context.Context, tx *sql.Tx, old, renamed string) error {
 	return nil
 }
 
-// rekeyEntry moves a routing entry to the renamed profile the way rekeyJSON moves the entries of the routing index: its profile, its
-// session key and the profile of its origin. It reports whether the entry changed
+// rekeyEntry updates profile, session_key, and origin.profile on a routing entry JSON object for a profile rename.
 func rekeyEntry(entry *jsonx.Object, old, renamed, oldNS, newNS string) bool {
 	changed := false
 	if profile, ok := entry.Value("profile").(string); ok && profile == old {
@@ -458,8 +442,7 @@ func rekeyEntry(entry *jsonx.Object, old, renamed, oldNS, newNS string) bool {
 	return changed
 }
 
-// restamped returns the stored JSON object text with edit applied, in the canonical form the store writes receipts in, and false with
-// the text unchanged when edit changed nothing or the text is no JSON object
+// restamped applies edit to a canonical JSON object string and re-encodes it if modified, returning false if unchanged or non-object.
 func restamped(text string, edit func(*jsonx.Object) bool) (string, bool, error) {
 	decoded, err := jsonx.DecodeLoose([]byte(text))
 	object, isObject := decoded.(*jsonx.Object)

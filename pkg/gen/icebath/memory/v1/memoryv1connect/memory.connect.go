@@ -121,19 +121,19 @@ var (
 
 // MemoryServiceClient is a client for the icebath.memory.v1.MemoryService service.
 type MemoryServiceClient interface {
-	// The notes of each file, the writes waiting and the outside services
+	// Returns note file contents, pending writes, and external memory service status.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Adds an entry to a file of the notes
+	// Appends an entry to a note file.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Puts new text in place of an entry, an empty text removing it
+	// Replaces an existing note entry with new text, or deletes it if empty.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
-	// Applies or drops a write waiting for approval
+	// Approves or rejects a pending memory write.
 	Approve(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
 	Reject(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
-	// What the agent learned, newest first: the skills it wrote or uses and the entries of its notes, with how they tie together
+	// Returns learned skills and note entries with their relationships, ordered newest first.
 	Journey(context.Context, *v1.JourneyRequest) (*v1.JourneyResponse, error)
-	// The whole text of one thing of the journey, puts new text in its place, or removes it: an entry of the notes, or a skill archived
+	// Retrieves, updates, or deletes the full text of a note entry or archived skill in the learning journey.
 	Node(context.Context, *v1.NodeRequest) (*v1.NodeResponse, error)
 	EditNode(context.Context, *v1.EditNodeRequest) (*v1.ChangeResponse, error)
 	DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error)
@@ -147,19 +147,19 @@ func NewMemoryServiceClient(client *connect.Client) MemoryServiceClient {
 
 // MemoryServiceHandler is an implementation of the icebath.memory.v1.MemoryService service.
 type MemoryServiceHandler interface {
-	// The notes of each file, the writes waiting and the outside services
+	// Returns note file contents, pending writes, and external memory service status.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Adds an entry to a file of the notes
+	// Appends an entry to a note file.
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
-	// Puts new text in place of an entry, an empty text removing it
+	// Replaces an existing note entry with new text, or deletes it if empty.
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
 	Remove(context.Context, *v1.RemoveRequest) (*v1.ChangeResponse, error)
-	// Applies or drops a write waiting for approval
+	// Approves or rejects a pending memory write.
 	Approve(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
 	Reject(context.Context, *v1.PendingRequest) (*v1.ChangeResponse, error)
-	// What the agent learned, newest first: the skills it wrote or uses and the entries of its notes, with how they tie together
+	// Returns learned skills and note entries with their relationships, ordered newest first.
 	Journey(context.Context, *v1.JourneyRequest) (*v1.JourneyResponse, error)
-	// The whole text of one thing of the journey, puts new text in its place, or removes it: an entry of the notes, or a skill archived
+	// Retrieves, updates, or deletes the full text of a note entry or archived skill in the learning journey.
 	Node(context.Context, *v1.NodeRequest) (*v1.NodeResponse, error)
 	EditNode(context.Context, *v1.EditNodeRequest) (*v1.ChangeResponse, error)
 	DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error)

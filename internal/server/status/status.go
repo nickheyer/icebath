@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a look at whether something answers at the address of the server waits
+// answerWait is the timeout for probing an already-running server at the configured address.
 const answerWait = time.Second
 
 type report struct {
@@ -29,9 +29,7 @@ func Register(host *status.Status, srv *server.Server, cfg *config.Config) {
 	host.Register(report{server: srv, config: cfg})
 }
 
-// The server: whether this process serves and where, since when, or whether another answers at its address, and whether it is well; in
-// the full report its password, the key of the HTTP API of the profile, and among the rows of this computer what becomes of the processes
-// orphaned below it
+// Sections builds the Server status section and, when applicable, container and process-reaping rows in the Computer section.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	address := r.config.GetString(serverconfig.Address)
 	at, since := r.server.Serving()
@@ -43,27 +41,26 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		switch answers(ctx, r.config, address) {
 		case ours:
 			row.Value = "Running at " + address
-			row.Notes = []string{"The server runs chat apps and schedules for every profile without an open terminal."}
+			row.Notes = []string{"Running chat apps and schedules for all profiles in the background."}
 		case theirs:
-			row.Value, row.Mark = "A server for another settings folder runs at "+address, status.Warn
-			row.Notes = []string{"It serves other profiles. Set another address in /server to run both."}
+			row.Value, row.Mark = "Another icebath instance (different config directory) is running at "+address, status.Warn
+			row.Notes = []string{"It serves different profiles. Configure a different address in /server to run both."}
 		case stranger:
-			row.Value, row.Mark = "Another program uses "+address, status.Warn
-			row.Notes = []string{"The server can't start there. Change the address in /server."}
+			row.Value, row.Mark = "Port in use by another program at "+address, status.Warn
+			row.Notes = []string{"The server cannot bind this address. Change the address in /server."}
 		default:
 			row.Value, row.Mark = "Not running", status.Off
-			row.Notes = []string{"A profile's chat apps and schedules run only while a terminal has it open."}
+			row.Notes = []string{"Chat apps and schedules for a profile run only while a client is connected."}
 		}
 	}
-	// Whether this icebath is well, as the health check of a container asks it at /healthz: it serves and every service it wants up is
-	// up and ready
+	// Report overall /healthz readiness.
 	health := r.server.Health(ctx)
-	well := status.Row{Label: "Health", Value: "Well: it serves and every service it wants up is up and ready", Mark: status.Good}
+	well := status.Row{Label: "Health", Value: "Healthy: serving and all required services are ready", Mark: status.Good}
 	switch {
 	case at == "":
-		well.Value, well.Mark = "Not checked: this process has no server address", status.Off
+		well.Value, well.Mark = "Not checked: server is not listening", status.Off
 	case !health.Well():
-		well.Value, well.Mark = strs.Count(len(health.Problems), "service")+" not well", status.Bad
+		well.Value, well.Mark = strs.Count(len(health.Problems), "service")+" unhealthy", status.Bad
 		for _, problem := range health.Problems {
 			well.Notes = append(well.Notes, problem.Title+": "+problem.Why)
 		}
@@ -76,17 +73,17 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Server, Rows: rows}}
 	}
 	rows := []status.Row{row, well, {Label: "Address", Value: cast.ToString(r.config.Written(serverconfig.Address))}}
-	password := status.Row{Label: "Password", Value: "Made the first time the server starts", Mark: status.Off}
+	password := status.Row{Label: "Password", Value: "Generated on first server start", Mark: status.Off}
 	if token := r.config.GetString(serverconfig.Token); token != "" {
-		password = status.Row{Label: "Password", Secret: token, Notes: []string{"Shown whole, with the link apps connect with, in /server."}}
+		password = status.Row{Label: "Password", Secret: token, Notes: []string{"View the full password and client connection link in /server."}}
 	}
 	rows = append(rows, password)
-	key := status.Row{Label: "API key", Value: "None yet: the server makes one as the HTTP API is first asked", Mark: status.Off}
+	key := status.Row{Label: "API key", Value: "Not generated yet (created on first HTTP API request)", Mark: status.Off}
 	if found := ask.Config.Getenv(serverconfig.APIKeyVariable); found != "" {
 		key = status.Row{Label: "API key", Value: "in " + serverconfig.APIKeyVariable, Secret: found}
 		if len(found) < serverconfig.APIKeyLength {
 			key.Mark = status.Bad
-			key.Notes = []string{"It is too short, so the HTTP API answers nobody for " + ask.Config.Profile() + "."}
+			key.Notes = []string{"Key is too short, so HTTP API requests for " + ask.Config.Profile() + " are rejected."}
 		}
 	}
 	rows = append(rows, key)
@@ -98,18 +95,17 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return sections
 }
 
-// What the system lets this process have of what Open files and Memory arenas ask: the files it may hold open at once and the arenas of
-// the allocator of glibc, where the process holds it
+// limited formats OS open-file and glibc memory-arena status rows.
 func limited(limits server.Limits) []status.Row {
-	files := status.Row{Label: "Open files", Value: "No bound on this system", Mark: status.Plain}
+	files := status.Row{Label: "Open files", Value: "Unlimited on this OS", Mark: status.Plain}
 	if limits.Files >= 0 {
-		files.Value = strs.Number(float64(limits.Files)) + " at once"
+		files.Value = strs.Number(float64(limits.Files)) + " soft limit"
 		if limits.FilesMost >= 0 && limits.FilesMost > limits.Files {
-			files.Value += ", " + strs.Number(float64(limits.FilesMost)) + " at most"
+			files.Value += ", " + strs.Number(float64(limits.FilesMost)) + " hard limit"
 		}
 		if limits.FilesAsked > 0 {
 			files.Mark = status.Good
-			files.Notes = []string{strs.Number(float64(limits.FilesAsked)) + " asked by Open files."}
+			files.Notes = []string{strs.Number(float64(limits.FilesAsked)) + " requested by Open files."}
 		}
 	}
 	if limits.FilesWhy != "" {
@@ -120,9 +116,9 @@ func limited(limits server.Limits) []status.Row {
 	if !limits.Glibc {
 		return rows
 	}
-	arenas := status.Row{Label: "Memory arenas", Value: "As glibc decides", Mark: status.Off}
+	arenas := status.Row{Label: "Memory arenas", Value: "glibc default", Mark: status.Off}
 	if limits.Arenas > 0 {
-		arenas.Value, arenas.Mark = strs.Count(limits.Arenas, "arena")+" at most, by "+limits.ArenasBy, status.Good
+		arenas.Value, arenas.Mark = strs.Count(limits.Arenas, "arena")+" max, set by "+limits.ArenasBy, status.Good
 	}
 	if limits.ArenasWhy != "" {
 		arenas.Mark, arenas.Notes = status.Warn, []string{limits.ArenasWhy}
@@ -130,23 +126,20 @@ func limited(limits server.Limits) []status.Row {
 	return append(rows, arenas)
 }
 
-// What becomes of the processes orphaned below this one, among the rows of this computer: the first process of its container reaps every
-// one, a server below the container's init or outside a container those below it. In a container that leaves them to its first process,
-// which program that is
+// orphaned formats process-reaping status rows for the Computer section.
 func orphaned() []status.Row {
 	as, reaped := proc.Adopted()
-	count := strs.Count(int(reaped), "process") + " reaped so far"
+	count := strs.Count(int(reaped), "process") + " reaped"
 	switch {
 	case as == proc.First:
-		return []status.Row{{Label: "First process", Value: "icebath, which reaps every process orphaned in the container, " + count,
+		return []status.Row{{Label: "First process", Value: "icebath (PID 1), reaps container orphans, " + count,
 			Mark: status.Good}}
 	case as == proc.Adopting && proc.Contained():
-		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath below the container's PID 1, " + count,
-			Mark: status.Good, Notes: []string{"The processes left below icebath as it stops are ended with it."}}}
+		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath (subreaper under container PID 1), " + count,
+			Mark: status.Good, Notes: []string{"Remaining child processes are terminated when icebath stops."}}}
 	case as == proc.Adopting:
-		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath, " + count, Mark: status.Good,
-			Notes: []string{"Processes still running below icebath when it stops are left to the system, since they may be meant to " +
-				"outlive it."}}}
+		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath (subreaper), " + count, Mark: status.Good,
+			Notes: []string{"Running child processes are left to the OS on shutdown so intentional background processes can outlive icebath."}}}
 	case proc.Contained():
 		if first := proc.Command(1); first != "" {
 			return []status.Row{{Label: "First process", Value: first}}
@@ -155,7 +148,7 @@ func orphaned() []status.Row {
 	return nil
 }
 
-// What answers at the address: nothing, an icebath server of this settings folder, an icebath server of another folder, or another program
+// answer classifies what is listening at the configured server address.
 type answer int
 
 const (
@@ -165,7 +158,7 @@ const (
 	stranger
 )
 
-// What answers at the address, asked on its route of health, which names the settings folder the server serves
+// answers probes address/livez without following redirects to identify whether it belongs to this icebath config directory.
 func answers(ctx context.Context, cfg *config.Config, address string) answer {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -180,9 +173,7 @@ func answers(ctx context.Context, cfg *config.Config, address string) answer {
 	if err != nil {
 		return nobody
 	}
-	// The probe asks this one address and follows no redirect. An icebath server answers its health route itself, so a redirect is the
-	// answer of another program, and following it would take a server at another address for the one here. The connection closes with
-	// the answer, so nothing of the probe stays open after it
+	// Probe the exact address without redirects or keep-alive so another program redirecting to a real icebath server is not misclassified.
 	client := &http.Client{
 		Transport:     &http.Transport{DialContext: httpx.Dialing(&net.Dialer{Timeout: answerWait}), DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

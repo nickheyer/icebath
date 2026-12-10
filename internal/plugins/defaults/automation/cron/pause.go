@@ -12,12 +12,12 @@ type held struct {
 	scheduler *server.Scheduler
 }
 
-// Registers what the scheduled jobs hold while icebath is paused: the scheduler passes over a profile a stop holds, so no job of it starts
+// registerPause registers the pause hold provider so paused profiles do not start scheduled jobs.
 func registerPause(registry *pause.Registry, scheduler *server.Scheduler) {
 	registry.Register(held{scheduler: scheduler})
 }
 
-// The jobs of the profile due now, which wait for the stop to be lifted
+// Holds counts enabled jobs that are currently due while paused.
 func (h held) Holds(cfg *config.Config) []pause.Hold {
 	waiting := -1
 	if jobs, err := h.scheduler.List(cfg); err == nil {
@@ -30,5 +30,5 @@ func (h held) Holds(cfg *config.Config) []pause.Hold {
 		}
 	}
 	return []pause.Hold{{Title: "Scheduled jobs", Waiting: waiting,
-		Resume: "Jobs due in the meantime run late or are skipped when the stop is lifted, following each job's catch-up and grace settings."}}
+		Resume: "Jobs due during the pause run late or are skipped when resumed, according to each job's catch-up and grace settings."}}
 }

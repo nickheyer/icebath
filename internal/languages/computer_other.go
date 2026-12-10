@@ -2,7 +2,7 @@
 
 package languages
 
-// Systems other than Windows and macOS name the user's language in the environment alone
+// Non-Windows, non-macOS systems detect UI language solely from environment variables.
 func system() string { return "" }
 
 func direct() string { return "" }

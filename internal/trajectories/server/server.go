@@ -21,7 +21,7 @@ type service struct {
 	trajectories *trajectories.Trajectories
 }
 
-// Serves the trajectories to the screens and other programs, and gives back the words of /trajectory for the chats
+// Register mounts the Trajectories Connect service and returns the /trajectory slash handler.
 func Register(host *server.Server, cfg *config.Config, tj *trajectories.Trajectories) *Verbs {
 	host.Register(service{config: cfg, trajectories: tj})
 	return &Verbs{trajectories: tj}
@@ -31,8 +31,7 @@ func (s service) Mount(services *connect.Server) {
 	trajectoriesv1connect.RegisterTrajectoriesServiceHandler(services, s)
 }
 
-// A refusal as the screens show it: no compression of the id as not found, the service down as unavailable, anything else as an argument
-// that can't be
+// refused maps trajectories errors to Connect error codes.
 func refused(err error) error {
 	if err == nil {
 		return nil
@@ -66,7 +65,7 @@ func optionsOf(o *trajectoriesv1.CompressOptions) trajectories.Options {
 		Summary: int(o.GetSummary()), Sample: o.GetSample(), Seed: o.GetSeed(), Dry: o.GetDry(), Model: o.GetModel()}
 }
 
-// The compression as the screens show it
+// protoJob converts an internal Job into its protobuf representation.
 func (s service) protoJob(cfg *config.Config, job *trajectories.Job) *trajectoriesv1.Job {
 	out := &trajectoriesv1.Job{Id: job.ID, Options: protoOptions(job.Options), State: job.State, Started: stamp(job.Started),
 		Ended: stamp(job.Ended), Reason: job.Reason, Total: int32(job.Total), Done: int32(job.Done), Compressed: int32(job.Compressed),
@@ -114,15 +113,15 @@ func (s service) Save(ctx context.Context, request *trajectoriesv1.SaveRequest) 
 	return &trajectoriesv1.ChangeResponse{Message: said}, nil
 }
 
-// Turns saving the trajectory of each session on or off for the profile. What a user is told of it
+// save enables or disables automatic trajectory saving and returns a status message.
 func save(cfg *config.Config, on bool) (string, error) {
 	if err := cfg.Change(trajectoriesconfig.Save, on); err != nil {
-		return "", errors.New("Saving trajectories was not changed: " + err.Error())
+		return "", errors.New("Failed to update trajectory saving setting: " + err.Error())
 	}
 	if on {
-		return "Every session's trajectory is saved from now on, each time a reply ends, in " + trajectories.Folder(cfg) + ".", nil
+		return "Trajectory saving enabled. Future replies will be saved in " + trajectories.Folder(cfg) + ".", nil
 	}
-	return "Trajectories are no longer saved. Those saved stay in " + trajectories.Folder(cfg) + ".", nil
+	return "Trajectory saving disabled. Existing files remain in " + trajectories.Folder(cfg) + ".", nil
 }
 
 func (s service) Upload(ctx context.Context, request *trajectoriesv1.UploadRequest) (*trajectoriesv1.UploadResponse, error) {

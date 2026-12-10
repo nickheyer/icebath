@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// What a file tool's result says it wrote
+// written decodes the fields of a file-tool JSON result that report modified paths.
 type written struct {
 	Error         any      `json:"error"`
 	Success       *bool    `json:"success"`
@@ -16,9 +16,8 @@ type written struct {
 	FilesDeleted  []string `json:"files_deleted"`
 }
 
-// Files the write of a call landed in, as its result says: those it modified, made and deleted, both ends of a move, otherwise the one it
-// resolved, otherwise the paths the call names. None for a tool that writes no paths or a result that is no success. Paths are as the tool
-// gave them
+// Landed returns the file paths modified by a successful write tool call (splitting "from -> to" move entries),
+// falling back to ResolvedPath or def.Paths targets. Returns nil for read-only calls or failed results.
 func Landed(def Def, call *Call, result string) []string {
 	if def.Paths == nil || call.Args == nil {
 		return nil

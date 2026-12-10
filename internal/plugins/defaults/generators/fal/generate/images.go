@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// inlineBudget is the total size limit for inline source picture data URLs. Above it, each picture is shrunk to its share.
+// inlineBudget is the total size limit in bytes for inline source image data URLs before downscaling.
 const inlineBudget = 3_500_000
 
-// imageModels returns FAL's image endpoints in FAL's order. The model in use also has the facts from its cached schema.
+// imageModels returns FAL's image endpoints in FAL order, with cached schema facts populated for the active model.
 func imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	rows, err := generation.Listed(ctx, cfg, modelList(cfg, generation.Image), false)
 	if err != nil {
@@ -31,13 +31,12 @@ func imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	return described(cfg, rows, inUse(cfg, generation.Image, rows)...)
 }
 
-// imageDefault returns the endpoint an empty model setting draws with: the first text-to-image endpoint FAL lists.
+// imageDefault returns the first text-to-image endpoint listed by FAL.
 func imageDefault(ctx context.Context, cfg *config.Config) string {
 	return generation.Default(ctx, cfg, modelList(cfg, generation.Image), fromText(generation.Image))
 }
 
-// imageTakes returns what the model in use takes, as its schema and its edit partner's schema state: the pictures it edits, its creative
-// controls and its own arguments, and the factors FAL's upscaler takes.
+// imageTakes returns supported capabilities, arguments, and upscale factors for the active image model.
 func imageTakes(cfg *config.Config) generation.ImageTakes {
 	ctx, cancel := context.WithTimeout(context.Background(), takesWait)
 	defer cancel()
@@ -77,7 +76,7 @@ func imageTakes(cfg *config.Config) generation.ImageTakes {
 	return takes
 }
 
-// Why FAL can't draw, empty when it can
+// missing returns the configuration error when no FAL API key is set, or "" if ready.
 func missing(cfg *config.Config, kind generation.Kind) string {
 	if ready(cfg) {
 		return ""
@@ -87,16 +86,15 @@ func missing(cfg *config.Config, kind generation.Kind) string {
 		if kind == generation.Video {
 			section = "video_gen"
 		}
-		return section + " is configured to use " + chosen + ", but FAL_KEY is not set. The user sets the FAL API key with /" +
-			map[string]string{"image_gen": "images", "video_gen": "videos"}[section] + " or picks another service there."
+		return section + " is configured to use " + chosen + ", but FAL_KEY is not set. Set the FAL API key with /" +
+			map[string]string{"image_gen": "images", "video_gen": "videos"}[section] + " or select another service there."
 	}
 	return strings.Join([]string{"Image generation is unavailable in this environment.", "", "Missing requirements:", "  - FAL_KEY environment variable is not set",
-		"", "To enable image generation, the user does one of:", "  1. Gets an API key at https://fal.ai and sets FAL_KEY=<your-key>, or the FAL API key with /images",
-		"  2. Picks another image service with /images"}, "\n")
+		"", "To enable image generation, do one of:", "  1. Get an API key at https://fal.ai and set FAL_KEY=<your-key>, or configure it with /images",
+		"  2. Select another image service with /images"}, "\n")
 }
 
-// drawImage draws or edits through FAL's queue with the endpoint that fits the call, and keeps the picture in the cache with its FAL address
-// beside it.
+// drawImage generates or edits an image via the FAL queue and saves the result locally.
 func drawImage(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	prompt := strings.TrimSpace(request.Prompt)
@@ -158,7 +156,7 @@ func drawImage(ctx context.Context, job *generation.Job, request generation.Imag
 		images = shape.Media(result["image"])
 	}
 	if len(images) == 0 {
-		return call.Fail("The FAL.ai API answered with no images.", "empty_response")
+		return call.Fail("FAL API returned no images.", "empty_response")
 	}
 	generation.Timed(cfg, falconfig.Name, target.ID, time.Since(started))
 	address, upscaled, factor, upscaler := images[0], false, 0, ""
@@ -186,15 +184,14 @@ func drawImage(ctx context.Context, job *generation.Job, request generation.Imag
 	case err != nil && embedded:
 		return call.Fail(fmt.Sprintf("Could not save image to cache: %v", err), "io_error")
 	case err != nil:
-		log.Warn().Msgf("The FAL image URL %s could not be cached (%v), so the bare URL is used", address, err)
+		log.Warn().Msgf("Failed to cache FAL image URL %s (%v), returning remote URL", address, err)
 		saved = address
 	}
 	log.Info().Msgf("Generated %s via %s [%s]", strs.Count(len(images), "image"), target.ID, modality)
 	return call.Made(saved, modality, extra)
 }
 
-// run submits a request to the application's queue and waits for the result. report receives the queue status while it waits, unless it
-// is nil.
+// run submits a queue request and waits for completion, forwarding status updates to report if non-nil.
 func run(ctx context.Context, cfg *config.Config, application string, arguments map[string]any, report func(status string)) (map[string]any,
 	error) {
 	h, err := submit(ctx, cfg, application, arguments)
@@ -205,8 +202,7 @@ func run(ctx context.Context, cfg *config.Config, application string, arguments 
 	return h.wait(ctx)
 }
 
-// submitted runs the ask on the endpoint, shaped by its schema and by what earlier refusals taught. A refusal that teaches something
-// changes the request the way it says, and the request is sent once more. It returns the result and the request last sent.
+// submitted sends a request and retries once if a 4xx refusal teaches a new schema constraint.
 func submitted(ctx context.Context, cfg *config.Config, endpoint generation.Model, in shape.Input, ask shape.Ask,
 	report func(status string)) (map[string]any, map[string]any, error) {
 	facts := func() generation.Model {
@@ -220,19 +216,19 @@ func submitted(ctx context.Context, cfg *config.Config, endpoint generation.Mode
 	if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != 401 && status.Status != 403 {
 		if shape.Learn(cfg, falconfig.Name, endpoint.ID, in, payload, listing.Read(status.Status, status.Body)) {
 			payload = in.Build(ask, facts())
-			log.Info().Str("endpoint", endpoint.ID).Msg("A FAL request was refused, so it was corrected and sent again")
+			log.Info().Str("endpoint", endpoint.ID).Msg("FAL request refused, adjusted payload and retrying")
 			result, err = run(ctx, cfg, endpoint.ID, payload, report)
 		}
 	}
 	return result, payload, err
 }
 
-// failed returns the call's failure after a failed FAL request. An interruption reports the abandoned job.
+// failed maps a queue or request error to a failed generation.Result.
 func failed(call generation.Call, err error) generation.Result {
 	var status *statusError
 	switch {
 	case errors.Is(err, errInterrupted):
-		return call.Fail("The user interrupted the image generation, so the FAL job in flight was abandoned.", "interrupted")
+		return call.Fail("Image generation was canceled by the user, and the in-flight FAL job was abandoned.", "interrupted")
 	case errors.As(err, &status):
 		return call.Fail(fmt.Sprintf("FAL answered %d: %s", status.Status, status.Message), "api_error")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -241,8 +237,7 @@ func failed(call generation.Call, err error) generation.Result {
 	return call.Fail("Error generating image: "+err.Error(), "api_error")
 }
 
-// inline returns the sources in FAL's accepted form: URLs unchanged, and local files as data URLs, shrunk to share the inline budget when
-// they exceed it.
+// inline converts source paths to data URLs, leaving remote URLs unchanged and downscaling if over inlineBudget.
 func inline(job *generation.Job, sources []string) ([]string, error) {
 	out := make([]string, len(sources))
 	total, inlined := 0, 0
@@ -277,12 +272,11 @@ func inline(job *generation.Job, sources []string) ([]string, error) {
 	return out, nil
 }
 
-// enlarge runs a finished picture through FAL's upscaler by its first factor, and returns the new address, the upscaler and the factor.
-// The address is empty when the pass failed, an interruption passed on.
+// enlarge upscales a generated image using the configured FAL upscaler, returning the new URL, upscaler ID, and factor.
 func enlarge(ctx context.Context, cfg *config.Config, address, prompt string) (string, string, int, error) {
 	upscaler, in, ok := upscalerOf(ctx, cfg, generation.Image)
 	if !ok {
-		log.Warn().Msg("FAL does not list an image upscaler that accepts a factor, so the picture keeps its own resolution")
+		log.Warn().Msg("FAL lists no image upscaler accepting a factor, keeping original resolution")
 		return "", "", 0, nil
 	}
 	ask := shape.Ask{Prompt: prompt, Images: []string{address}}
@@ -312,7 +306,7 @@ func enlarge(ctx context.Context, cfg *config.Config, address, prompt string) (s
 	return up[0], upscaler.ID, factor, nil
 }
 
-// unknown returns the value, or the word unknown when it is nil.
+// unknown returns value, or "unknown" if nil.
 func unknown(value any) any {
 	if value == nil {
 		return "unknown"

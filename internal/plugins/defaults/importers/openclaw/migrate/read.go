@@ -15,31 +15,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Folder of the skills it brings
+// Category directory for imported OpenClaw skills.
 const category = "openclaw"
 
-// What one reading of a folder of OpenClaw works with and finds
+// reading accumulates migration items and diagnostics while scanning an OpenClaw directory.
 type reading struct {
 	root string
-	// Where its settings put its workspace when that is outside its folder, empty for none
+	// External workspace directory configured outside root, or empty if none.
 	workspace string
-	// What its settings file and its .env hold, and the user's home folder as the profile's environment names it
+	// Parsed OpenClaw settings JSON, .env values, and resolved user home directory.
 	settings map[string]any
 	env      map[string]string
 	home     string
 	ask      migrate.Ask
 	setup    migrate.Setup
-	// File the settings were read from
+	// Settings file path loaded.
 	source string
 }
 
-// Names of the settings file, its current name first
+// Settings filenames checked in preference order.
 var settingsFiles = []string{"openclaw.json", "clawdbot.json", "moltbot.json"}
 
-// Names its brand went by, which text brought in names icebath in place of
+// Matches legacy OpenClaw brand names for replacement in imported instructions and notes.
 var brand = regexp.MustCompile(`(?i)\b(open[\s-]?claw|clawdbot|moltbot)\b`)
 
-// Text with OpenClaw, ClawdBot and MoltBot named icebath
+// rebrand replaces OpenClaw, ClawdBot, and MoltBot brand references with icebath.
 func rebrand(text string) string {
 	return brand.ReplaceAllString(text, "icebath")
 }
@@ -50,7 +50,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 		path := filepath.Join(r.root, name)
 		settings, err := migrate.ReadJSON(path)
 		if err != nil {
-			r.setup.Notes = append(r.setup.Notes, err.Error()+", so what it sets stays out.")
+			r.setup.Notes = append(r.setup.Notes, err.Error()+"; skipping settings.")
 			continue
 		}
 		if settings != nil {
@@ -78,7 +78,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 	r.skills()
 	r.assets()
 	r.channels()
-	// Providers of its own come before their keys, so a key lands as the account of the provider just added
+	// Add custom providers before their keys so keys attach to the newly created provider accounts.
 	r.providers()
 	r.keys()
 	r.model()
@@ -95,18 +95,18 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 	r.browser()
 	r.tools()
 	r.approvals()
-	r.kept("memory-backend", "memory", "memory-backend-config.json", "Its memory service (QMD, vector search, citations)")
-	r.kept("skills-config", "skills", "skills-registry-config.json", "Its settings of each skill")
-	r.kept("ui-identity", "ui", "ui-identity-config.json", "Its look and its name")
+	r.kept("memory-backend", "memory", "memory-backend-config.json", "Memory backend configuration")
+	r.kept("skills-config", "skills", "skills-registry-config.json", "Skills registry configuration")
+	r.kept("ui-identity", "ui", "ui-identity-config.json", "UI and identity configuration")
 	r.logging()
 	r.sessions()
-	r.setup.Notes = append(r.setup.Notes, "Processes PM2 or another manager runs for OpenClaw are not touched, and go on as they are.",
-		"Once it is brought in, put OpenClaw's folder aside from the Migrate page or with /migrate clean openclaw, so neither OpenClaw nor "+
-			"the agent takes it up again by mistake; it is renamed, never removed.")
+	r.setup.Notes = append(r.setup.Notes, "Process managers such as PM2 running OpenClaw are left untouched.",
+		"After importing, archive the OpenClaw directory from the Migrate page or with /migrate clean openclaw so neither OpenClaw nor "+
+			"the agent reuses it by mistake (it is renamed, never deleted).")
 	return r.setup, nil
 }
 
-// Value at the path of names in a decoded object, nil for none
+// dig traverses nested map keys in value, returning nil if any segment is missing.
 func dig(value any, names ...string) any {
 	for _, name := range names {
 		table, ok := value.(map[string]any)
@@ -118,19 +118,18 @@ func dig(value any, names ...string) any {
 	return value
 }
 
-// Reads the table at the path of names in a decoded object, nil for none
+// table returns the map at path names within value, or nil if absent.
 func table(value any, names ...string) map[string]any {
 	out, _ := dig(value, names...).(map[string]any)
 	return out
 }
 
-// Adds a thing to the setup
+// add appends a migration item to setup.
 func (r *reading) add(thing migrate.Thing) {
 	r.setup.Things = append(r.setup.Things, thing)
 }
 
-// The first of the files of a workspace there: in its workspace folder, the folders it named its main and its assistant workspaces, its
-// default one, then the workspace its settings name outside its folder. Empty for none
+// candidate resolves the first existing workspace path across default, main, assistant, and external workspaces.
 func (r *reading) candidate(rels ...string) string {
 	for _, rel := range rels {
 		if path := filepath.Join(r.root, filepath.FromSlash(rel)); fsx.Exists(path) {
@@ -162,17 +161,17 @@ func (r *reading) candidate(rels ...string) string {
 	return ""
 }
 
-// Finds the file of the name in its workspace, empty for none
+// file locates name in the OpenClaw workspace directories.
 func (r *reading) file(name string) string {
 	return r.candidate("workspace/"+name, "workspace.default/"+name)
 }
 
-// Where a value of its settings comes from, as a user reads it
+// from formats a settings source location for display.
 func (r *reading) from(names ...string) string {
 	return fsx.Tilde(r.source) + ", " + strings.Join(names, ".")
 }
 
-// Takes its persona as who the agent is, and the instructions of its workspace into the folder the user gives
+// persona imports SOUL.md as agent identity and AGENTS.md as workspace instructions.
 func (r *reading) persona() {
 	if path := r.file("SOUL.md"); path != "" {
 		if text, err := migrate.ReadText(path); err == nil && strings.TrimSpace(text) != "" {
@@ -186,14 +185,14 @@ func (r *reading) persona() {
 			thing := migrate.Thing{Key: "instructions/agents", Title: "Workspace instructions", From: fsx.Tilde(path), Option: "workspace-agents",
 				Value: migrate.Instructions{Folder: folder, Name: "AGENTS.md", Text: rebrand(text)}}
 			if folder == "" {
-				thing.Note = "Give the folder it goes to as the value Workspace folder; the agent reads it when it works there."
+				thing.Note = "Specify the target directory in Workspace folder so the agent reads it when working there."
 			}
 			r.add(thing)
 		}
 	}
 }
 
-// Reads a markdown file as entries of memory, named icebath where they named OpenClaw
+// entries reads memory entries from a markdown file and rebrands OpenClaw references to icebath.
 func entries(path string) []string {
 	text, err := migrate.ReadText(path)
 	if err != nil {
@@ -206,7 +205,7 @@ func entries(path string) []string {
 	return out
 }
 
-// Its long-term memory, what it knew of the user, and each of its daily notes
+// memory imports MEMORY.md, USER.md, and daily memory markdown files.
 func (r *reading) memory() {
 	if path := r.file("MEMORY.md"); path != "" {
 		if found := entries(path); len(found) > 0 {
@@ -216,7 +215,7 @@ func (r *reading) memory() {
 	}
 	if path := r.file("USER.md"); path != "" {
 		if found := entries(path); len(found) > 0 {
-			r.add(migrate.Thing{Key: "memory/user", Title: "Its notes about you", From: fsx.Tilde(path), Option: "user-profile",
+			r.add(migrate.Thing{Key: "memory/user", Title: "User notes", From: fsx.Tilde(path), Option: "user-profile",
 				Value: migrate.Memory{User: true, Entries: found}})
 		}
 	}
@@ -234,39 +233,39 @@ func (r *reading) memory() {
 	}
 }
 
-// Takes the ids of an allowFrom list as people who may write on an app
+// people imports an allowFrom list as allowed chat users, noting wildcard access.
 func (r *reading) people(app, option string, list any, from string) {
 	for _, id := range migrate.Texts(list) {
 		if id == "*" {
-			r.setup.Left = append(r.setup.Left, "OpenClaw let everyone write on "+app+"; here a user is let in one by one, or the app is "+
-				"opened to everyone in /settings "+app+".")
+			r.setup.Left = append(r.setup.Left, "OpenClaw allowed everyone on "+app+"; in icebath, allowlist users individually or open access "+
+				"in /settings "+app+".")
 			continue
 		}
-		r.add(migrate.Thing{Key: "person/" + app + "/" + id, Title: "Person " + id + " on " + app, From: from, Option: option,
+		r.add(migrate.Thing{Key: "person/" + app + "/" + id, Title: "Allowed user " + id + " on " + app, From: from, Option: option,
 			Value: migrate.Person{App: app, ID: id}})
 	}
 }
 
-// The people it let in on Telegram, and the folder it worked in as the folder commands run in
+// messaging imports the Telegram allowlist file and workspace working directory.
 func (r *reading) messaging() {
 	path := filepath.Join(r.root, "credentials", "telegram-default-allowFrom.json")
 	if allowed, err := migrate.ReadJSON(path); err != nil {
-		r.setup.Notes = append(r.setup.Notes, err.Error()+", so the people it let in on Telegram stay out.")
+		r.setup.Notes = append(r.setup.Notes, err.Error()+"; skipping Telegram allowlist.")
 	} else if allowed != nil {
 		r.people("telegram", "messaging-settings", allowed["allowFrom"], fsx.Tilde(path)+", allowFrom")
 	}
 	if r.workspace != "" {
-		r.add(migrate.Thing{Key: "setting/" + terminalCwd, Title: "Folder commands run in", From: r.from("agents", "defaults", "workspace"),
+		r.add(migrate.Thing{Key: "setting/" + terminalCwd, Title: "Working directory", From: r.from("agents", "defaults", "workspace"),
 			Option: "messaging-settings", Value: migrate.Setting{Key: terminalCwd, Value: r.workspace}})
 	}
 }
 
-// Command patterns its agents ran without asking
+// allowlist imports approved shell command patterns from exec-approvals.json.
 func (r *reading) allowlist() {
 	path := filepath.Join(r.root, "exec-approvals.json")
 	approvals, err := migrate.ReadJSON(path)
 	if err != nil {
-		r.setup.Notes = append(r.setup.Notes, err.Error()+", so the commands it ran without asking stay out.")
+		r.setup.Notes = append(r.setup.Notes, err.Error()+"; skipping command allowlist.")
 		return
 	}
 	var patterns []string
@@ -285,7 +284,7 @@ func (r *reading) allowlist() {
 	}
 }
 
-// Takes each folder holding SKILL.md in a folder of skills as a skill, under the option
+// skillsOf discovers skill directories containing SKILL.md under root.
 func (r *reading) skillsOf(root, option, label string) {
 	for _, dir := range migrate.SkillFolders(root, false) {
 		name := filepath.Base(dir)
@@ -295,20 +294,19 @@ func (r *reading) skillsOf(root, option, label string) {
 	}
 }
 
-// Takes the skills of its workspace, and those its agents share: its own folder's, the user's of every agent, and those of its
-// workspaces
+// skills imports workspace, managed, user-global, and project skills.
 func (r *reading) skills() {
 	if dir := r.candidate("workspace/skills"); dir != "" {
-		r.skillsOf(dir, "skills", "of its workspace")
+		r.skillsOf(dir, "skills", "workspace")
 	}
-	r.skillsOf(filepath.Join(r.root, "skills"), "shared-skills", "managed by it")
-	r.skillsOf(filepath.Join(r.home, ".agents", "skills"), "shared-skills", "of yours")
+	r.skillsOf(filepath.Join(r.root, "skills"), "shared-skills", "managed")
+	r.skillsOf(filepath.Join(r.home, ".agents", "skills"), "shared-skills", "user")
 	for _, ws := range []string{"workspace", "workspace.default"} {
-		r.skillsOf(filepath.Join(r.root, ws, ".agents", "skills"), "shared-skills", "of its project")
+		r.skillsOf(filepath.Join(r.root, ws, ".agents", "skills"), "shared-skills", "project")
 	}
 }
 
-// Files of the voices of its workspace, kept for the user. What it installed for them left
+// assets archives workspace TTS voice asset files, skipping virtual environments and generated output.
 func (r *reading) assets() {
 	dir := r.candidate("workspace/tts")
 	if dir == "" {
@@ -339,7 +337,7 @@ func (r *reading) assets() {
 	})
 }
 
-// Reads a field of a chat app in its settings, from the app's own fields or those of its default account
+// field reads a channel setting from top-level fields or accounts.default.
 func field(app map[string]any, name string) any {
 	if value, ok := app[name]; ok && value != nil {
 		return value
@@ -347,7 +345,7 @@ func field(app map[string]any, name string) any {
 	return dig(app, "accounts", "default", name)
 }
 
-// Takes a field of a chat app as the variable of the profile's environment that sets the same here
+// variable imports a channel field as an environment variable item if non-empty.
 func (r *reading) variable(option, app, name, variable string, secret bool) {
 	channel := table(r.settings, "channels", app)
 	value := migrate.Text(field(channel, name))
@@ -358,7 +356,7 @@ func (r *reading) variable(option, app, name, variable string, secret bool) {
 		Value: migrate.Variable{Name: variable, Value: value, Secret: secret}})
 }
 
-// The tokens of the chat apps and the people let in on each
+// channels imports tokens and allowlists for Telegram, Discord, Slack, WhatsApp, and Signal.
 func (r *reading) channels() {
 	r.variable("secret-settings", "telegram", "botToken", "TELEGRAM_BOT_TOKEN", true)
 	r.variable("discord-settings", "discord", "token", "DISCORD_BOT_TOKEN", true)
@@ -369,28 +367,28 @@ func (r *reading) channels() {
 	r.people("whatsapp", "whatsapp-settings", field(table(r.settings, "channels", "whatsapp"), "allowFrom"),
 		r.from("channels", "whatsapp", "allowFrom"))
 	if len(table(r.settings, "channels", "whatsapp")) > 0 {
-		r.setup.Notes = append(r.setup.Notes, "WhatsApp pairs a device with a code rather than a token, so pair it again on the Chat apps page.")
+		r.setup.Notes = append(r.setup.Notes, "WhatsApp links via QR pairing code rather than a bot token; pair it again on the Chat apps page.")
 	}
 	r.variable("signal-settings", "signal", "account", "SIGNAL_ACCOUNT", false)
 	r.variable("signal-settings", "signal", "httpUrl", "SIGNAL_HTTP_URL", false)
 	r.people("signal", "signal-settings", field(table(r.settings, "channels", "signal"), "allowFrom"), r.from("channels", "signal", "allowFrom"))
 }
 
-// A key its settings give, written outright, as a ${NAME} its .env holds, or as a reference to a variable. Empty for one kept elsewhere
+// secret resolves literal secrets or ${NAME}/env secret references against r.env, returning "file" or "exec" for external sources.
 func (r *reading) secret(value any) (string, string) {
 	switch v := value.(type) {
 	case string:
 		text := strings.TrimSpace(v)
 		if name, ok := strings.CutPrefix(text, "${"); ok && strings.HasSuffix(name, "}") {
 			name = strings.TrimSuffix(name, "}")
-			return r.env[name], "its .env"
+			return r.env[name], ".env"
 		}
 		return text, ""
 	case map[string]any:
 		source := migrate.Text(v["source"])
 		if source == "env" {
 			id := migrate.Text(v["id"])
-			return r.env[id], "its .env"
+			return r.env[id], ".env"
 		}
 		if source == "file" || source == "exec" {
 			return "", source
@@ -399,12 +397,11 @@ func (r *reading) secret(value any) (string, string) {
 	return "", ""
 }
 
-// Variables of model providers whose keys are known here by those names
+// Recognized provider API key environment variable names.
 var providerVariables = []string{"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "ZAI_API_KEY",
 	"MINIMAX_API_KEY"}
 
-// Takes the keys of its model providers, from their settings, its .env, the variables its settings set, and the sign-ins of its main
-// agent. And the keys of its voices
+// keys imports provider and TTS API keys from config, .env, env vars, and main agent auth profiles.
 func (r *reading) keys() {
 	seen := map[string]bool{}
 	add := func(name, address, variable, key, from string) {
@@ -421,8 +418,8 @@ func (r *reading) keys() {
 		key, kept := r.secret(provider["apiKey"])
 		if key == "" {
 			if kept == "file" || kept == "exec" {
-				r.setup.Left = append(r.setup.Left, "The key of the provider "+name+" is read from a "+kept+" OpenClaw names, so give it on "+
-					"the Providers page.")
+				r.setup.Left = append(r.setup.Left, "API key for provider "+name+" uses an OpenClaw "+kept+
+					" secret source; configure it on the Providers page.")
 			}
 			continue
 		}
@@ -469,7 +466,7 @@ func (r *reading) keys() {
 	}
 }
 
-// Reads the model it answered with, an alias of its catalog read as the model it stands for, its provider the first part of its name
+// model imports the default model and resolves any alias from the OpenClaw model catalog.
 func (r *reading) model() {
 	value := dig(r.settings, "agents", "defaults", "model")
 	if primary := dig(value, "primary"); primary != nil {
@@ -496,7 +493,7 @@ func (r *reading) model() {
 		Value: migrate.Model{Provider: provider, Name: model}})
 }
 
-// Its voice provider and the voice and model of it, from the provider's own block, the talk settings, or the block it kept before
+// voices imports TTS provider, voice ID, and voice model settings.
 func (r *reading) voices() {
 	tts := table(r.settings, "messages", "tts")
 	if len(tts) == 0 {
@@ -543,7 +540,7 @@ func (r *reading) voices() {
 	}
 }
 
-// A section of its settings kept for the user as JSON, with what holds a secret masked, under the option. Nothing for an empty one
+// keep serializes non-empty settings section value as indented JSON under option.
 func (r *reading) keep(option, name, file, title string, value any) {
 	if value == nil {
 		return
@@ -561,12 +558,12 @@ func (r *reading) keep(option, name, file, title string, value any) {
 	r.add(migrate.Thing{Key: "file/" + file, Title: title, From: r.from(name), Option: option, Value: migrate.File{Name: file, Data: data}})
 }
 
-// A section of its settings with no place here, kept for the user
+// kept archives an unmapped settings section from r.settings[name].
 func (r *reading) kept(option, name, file, title string) {
-	r.keep(option, name, file, title+", kept for you", r.settings[name])
+	r.keep(option, name, file, title+" archive", r.settings[name])
 }
 
-// A file or folder of its workspace kept for the user, its files each a kept file
+// keepPath archives a single file or walks a directory, adding each regular file up to 8 MiB.
 func (r *reading) keepPath(option, path, under, title string) {
 	if fsx.IsFile(path) {
 		if data, err := os.ReadFile(path); err == nil {
@@ -600,22 +597,22 @@ func (r *reading) keepPath(option, path, under, title string) {
 	})
 }
 
-// Files of its workspace with no place here, kept for the user. What was read in part or holds secrets left where it is
+// archive preserves unmapped workspace documents and reports OpenClaw-only binary/credential files left in place.
 func (r *reading) archive() {
 	for _, name := range []string{"IDENTITY.md", "TOOLS.md", "HEARTBEAT.md", "BOOTSTRAP.md"} {
 		if path := r.file(name); path != "" {
-			r.keepPath("archive", path, "archive/"+name, name+", kept for you")
+			r.keepPath("archive", path, "archive/"+name, name+" archive")
 		}
 	}
 	for _, rel := range []string{"workspace/.learnings", "workspace/memory"} {
 		if path := filepath.Join(r.root, filepath.FromSlash(rel)); fsx.Exists(path) {
-			r.keepPath("archive", path, "archive/"+rel, filepath.Base(rel)+", kept for you")
+			r.keepPath("archive", path, "archive/"+rel, filepath.Base(rel)+" archive")
 		}
 	}
-	r.setup.Left = append(r.setup.Left, "Its settings file and its credentials are read for what has a place here, never copied whole.")
+	r.setup.Left = append(r.setup.Left, "Config and credential files are parsed selectively; raw credential files are never copied verbatim.")
 	for _, rel := range []string{"memory/main.sqlite", "credentials", "devices", "identity", "workspace.zip"} {
 		if fsx.Exists(filepath.Join(r.root, filepath.FromSlash(rel))) {
-			r.setup.Left = append(r.setup.Left, rel+" holds secrets, binary state or what only OpenClaw reads, so it stays where it is.")
+			r.setup.Left = append(r.setup.Left, rel+" contains secrets, binary state, or OpenClaw-only data and stays in place.")
 		}
 	}
 }

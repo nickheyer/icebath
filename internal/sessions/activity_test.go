@@ -6,27 +6,25 @@ import (
 	"unicode/utf8"
 )
 
-// TestActivityVocabulary checks the description budget and that the provenance vocabulary is the five wire values the store keeps,
-// unknown first, each kept as it is
+// TestActivityVocabulary verifies ActivityMax and the five provenance wire values.
 func TestActivityVocabulary(t *testing.T) {
 	if ActivityMax != 120 {
-		t.Fatalf("ActivityMax is %d, and the description budget is 120 characters", ActivityMax)
+		t.Fatalf("ActivityMax = %d, want 120", ActivityMax)
 	}
 	want := []string{"unknown", "agent.compression", "agent.compression_timeout", "agent.compression_cooldown", "agent.compression_turnhold"}
 	got := []string{ProvenanceUnknown, ProvenanceCompression, ProvenanceCompressionTimeout, ProvenanceCompressionCooldown,
 		ProvenanceCompressionTurnhold}
 	if strings.Join(got, ",") != strings.Join(want, ",") || strings.Join(provenances[:], ",") != strings.Join(want, ",") {
-		t.Fatalf("the provenances are %v and %v, want %v", got, provenances, want)
+		t.Fatalf("provenances = %v / %v, want %v", got, provenances, want)
 	}
 	for _, provenance := range want {
 		if normalized := NormalizeProvenance(provenance); normalized != provenance {
-			t.Errorf("NormalizeProvenance(%q) = %q, want the value itself", provenance, normalized)
+			t.Errorf("NormalizeProvenance(%q) = %q, want %q", provenance, normalized, provenance)
 		}
 	}
 }
 
-// TestBoundActivity checks the upstream vectors of the description budget and the rules around them: the ends lose the white space that
-// Python strips, a text of up to 120 characters stays whole, and a longer one keeps 117 characters and three periods
+// TestBoundActivity verifies whitespace trimming, UTF-8 sanitization, and 120-rune truncation.
 func TestBoundActivity(t *testing.T) {
 	for _, c := range []struct{ description, want string }{
 		{"", ""},
@@ -38,17 +36,17 @@ func TestBoundActivity(t *testing.T) {
 		{" " + strings.Repeat("y", 120) + " ", strings.Repeat("y", 120)},
 		{strings.Repeat("z", 500), strings.Repeat("z", 117) + "..."},
 		{strings.Repeat("x", ActivityMax+80), strings.Repeat("x", 117) + "..."},
-		// The budget counts characters, not bytes
+		// Budget counts runes rather than bytes.
 		{strings.Repeat("\U000000e9", 120), strings.Repeat("\U000000e9", 120)},
 		{strings.Repeat("\U000000e9", 121), strings.Repeat("\U000000e9", 117) + "..."},
-		// Python's strip cuts Unicode spaces and the separators from 0x1c to 0x1f, and leaves the inside of the text alone
+		// PyStrip removes Unicode whitespace and 0x1c-0x1f separators at boundaries while preserving interior text.
 		{"\x1c\U00003000\t reading a file \U000000a0\x1f\n", "reading a file"},
 		{"line one\nline two", "line one\nline two"},
 		{"\x00 kept", "\x00 kept"},
-		// The cut keeps white space that falls at its end, as upstream's slice keeps it
+		// Truncation preserves whitespace immediately preceding the cut point.
 		{strings.Repeat("a", 116) + "  " + strings.Repeat("b", 10), strings.Repeat("a", 116) + " ..."},
 		{strings.Repeat("a", 116) + "\x1f" + strings.Repeat("b", 10), strings.Repeat("a", 116) + "\x1f..."},
-		// Bytes that are not UTF-8 become one replacement character for each run
+		// Invalid UTF-8 sequences collapse to one replacement rune per invalid run.
 		{"tool \xff\xfe ran", "tool " + string(utf8.RuneError) + " ran"},
 		{"\xff" + strings.Repeat("x", 130), string(utf8.RuneError) + strings.Repeat("x", 116) + "..."},
 	} {
@@ -57,13 +55,12 @@ func TestBoundActivity(t *testing.T) {
 			t.Errorf("BoundActivity(%q) = %q, want %q", c.description, got, c.want)
 		}
 		if n := utf8.RuneCountInString(got); n > ActivityMax || !utf8.ValidString(got) {
-			t.Errorf("BoundActivity(%q) keeps %d characters, valid UTF-8 %v", c.description, n, utf8.ValidString(got))
+			t.Errorf("BoundActivity(%q) rune count = %d (max %d), valid UTF-8 = %v", c.description, n, ActivityMax, utf8.ValidString(got))
 		}
 	}
 }
 
-// TestNormalizeProvenance checks the upstream vectors: a member matches exactly and with case once the ends lose their white space, and
-// anything else is unknown
+// TestNormalizeProvenance verifies exact case-sensitive matching after trimming whitespace.
 func TestNormalizeProvenance(t *testing.T) {
 	for provenance, want := range map[string]string{
 		"":                           ProvenanceUnknown,
@@ -88,8 +85,7 @@ func TestNormalizeProvenance(t *testing.T) {
 	}
 }
 
-// TestTerminalCompression checks that a timeout, a block and a turn hold end the compressing time, with or without white space around
-// them, and that the heartbeat, unknown and any other source do not
+// TestTerminalCompression verifies which provenance values indicate compression has stopped.
 func TestTerminalCompression(t *testing.T) {
 	for provenance, want := range map[string]bool{
 		ProvenanceCompressionTimeout:               true,

@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
@@ -15,7 +16,7 @@ type report struct {
 	memory *memory.Memory
 }
 
-// How memory is searched for each message: with a question the helper model makes of it, or with the message itself
+// search builds the status row describing memory query rewriting.
 func search(ask status.Ask) status.Row {
 	key := auxiliaryconfig.Key + "." + memoryconfig.RewriteTask + "."
 	row := status.Row{Label: "Memory search", Value: "Uses the original message", Mark: status.Off}
@@ -32,8 +33,7 @@ func Register(host *status.Status, mh *memory.Memory) {
 	host.Register(report{memory: mh})
 }
 
-// What the agent remembers: the outside service in the brief report. The notes and what they hold of their limits, the writes waiting for
-// the user, and the service with what it lacks in the full one
+// Sections returns the memory status rows for brief and full status reports.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	own := r.memory.Own(ask.Config)
 	service := status.Row{Label: "Memory service", Value: "Notes only", Mark: status.Off}
@@ -41,9 +41,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		kind, known := r.memory.KindOf(own, name)
 		switch {
 		case !known:
-			service.Value, service.Mark = name+", which this icebath does not have", status.Bad
+			service.Value, service.Mark = name+" (unavailable)", status.Bad
 		case kind.Lacks != nil && kind.Lacks(own) != "":
-			service.Value, service.Mark = kind.Title+", which lacks "+kind.Lacks(own), status.Bad
+			service.Value, service.Mark = kind.Title+" ("+strings.TrimSuffix(kind.Lacks(own), ".")+")", status.Bad
 		default:
 			service.Value, service.Mark = kind.Title, status.Good
 			for _, key := range kind.Settings {
@@ -51,10 +51,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 					service.Rows = append(service.Rows, status.Row{Label: setting.Title, Secret: own.GetString(key)})
 				}
 			}
-			// Calls running past their bound now, and those not asked while it keeps being late
+			// Report overdue or skipped calls when the circuit breaker is active.
 			if stuck, skipped := r.memory.Stuck(ask.Config); stuck > 0 || skipped > 0 {
 				service.Mark = status.Warn
-				service.Notes = append(service.Notes, fmt.Sprintf("%s running late, %s skipped: the service is asked again once it answers.",
+				service.Notes = append(service.Notes, fmt.Sprintf("%s overdue, %s skipped; requests will resume once the service responds.",
 					strs.Count(stuck, "call"), strs.Count(skipped, "call")))
 			}
 			service.Rows = append(service.Rows, search(ask))
@@ -80,18 +80,17 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				strs.Number(float64(used)), strs.Number(float64(limit)))}
 			if limit > 0 && used*10 >= limit*9 {
 				row.Mark = status.Warn
-				row.Notes = []string{"Nearly full: the agent folds old entries together to make room."}
+				row.Notes = []string{"Nearly full: the agent consolidates old entries to free space."}
 			}
 			notes.Rows = append(notes.Rows, row)
 		}
 	}
-	// Writes wait while Approval is on, and with it off those of a review nobody asked for that change or remove an entry, so the row is
-	// there whenever one waits
+	// Show pending approvals whenever writes are queued or write_approval is enabled.
 	pending := status.Row{Label: "Pending approvals", Value: "No pending changes"}
 	staged, err := store.Pending().List()
 	switch {
 	case err != nil:
-		pending.Value, pending.Mark, pending.Notes = "Can't be read", status.Bad, []string{strs.Full(err.Error())}
+		pending.Value, pending.Mark, pending.Notes = "Unreadable", status.Bad, []string{strs.Full(err.Error())}
 	case len(staged) > 0:
 		pending.Value, pending.Mark = strs.Count(len(staged), "write"), status.Warn
 		pending.Notes = []string{"Review them in /memory."}

@@ -21,31 +21,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// One record of a log as a user reads it: a record of icebath, or a line of another log with the lines after it that say no time
+// Record represents a parsed log entry from either a JSON icebath log or a plain-text feature log.
 type Record struct {
-	// When it was written, zero for a line that says none
+	// Time is the parsed entry timestamp, or zero if the line lacked one.
 	Time time.Time
-	// How much it weighs, one of the levels. Empty for a line that says none
+	// Level is the normalized log level, or empty if absent.
 	Level   string
 	Message string
-	// Place in the code it was written from, and the part of icebath that is
+	// Caller is the source file:line and Component is the derived package or plugin name.
 	Caller, Component string
 	Session, Profile  string
-	// Every other field it holds, in order
+	// Fields stores remaining key/value fields in original order.
 	Fields []Field
-	// The lines as the file holds them
+	// Text preserves the raw log text as stored in the file.
 	Text string
 }
 
-// A field of a record, its value as text
+// Field is a key/value pair from a JSON log record.
 type Field struct {
 	Name, Value string
 }
 
-// Levels of a record, the lightest first
+// weights orders log levels from lowest to highest severity.
 var weights = []string{"trace", "debug", "info", "warn", "error", "fatal", "panic"}
 
-// The level a word names in any case, such as WARNING or WRN for warn. false for a word that names none
+// Weight normalizes a log level alias (such as "WARNING" or "WRN") and reports whether it is recognized.
 func Weight(word string) (string, bool) {
 	switch strings.ToLower(strings.Trim(word, "[]:")) {
 	case "trace", "trc":
@@ -67,16 +67,16 @@ func Weight(word string) (string, bool) {
 }
 
 var (
-	// A time a line of a log starts with, in brackets or not
+	// stamped matches a leading timestamp, optionally bracketed.
 	stamped = regexp.MustCompile(`^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\]?\s*`)
-	// A level a line of a log says after its time
+	// weighed matches a log level token following the timestamp.
 	weighed = regexp.MustCompile(`^\[?(TRACE|TRC|DEBUG|DBG|INFO|INF|WARNING|WARN|WRN|ERROR|ERR|CRITICAL|FATAL|FTL|PANIC|PNC)\]?(?::?\s+|:?$)`)
 )
 
-// Layouts the time at the start of a line is read in, those without a zone in the local time
+// layouts lists accepted timestamp formats; formats without a timezone default to local time.
 var layouts = []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999"}
 
-// Time written at the start of a line or in a record, zero when it reads as none
+// when parses a timestamp string, returning zero if unrecognized.
 func when(text string) time.Time {
 	text = strings.Replace(text, ",", ".", 1)
 	for _, layout := range layouts {
@@ -87,8 +87,7 @@ func when(text string) time.Time {
 	return time.Time{}
 }
 
-// Reads a line of a log: a record of icebath, or a line of another log with the time and level it says. Whether it starts a record: a record
-// of icebath, or a line that says its time. Another line follows the record above it
+// Parse parses one log line as a JSON record or a stamped text line, returning whether the line starts a new record.
 func Parse(line string) (Record, bool) {
 	if record, ok := parseRecord(line); ok {
 		return record, true
@@ -109,7 +108,7 @@ func Parse(line string) (Record, bool) {
 	return record, !record.Time.IsZero()
 }
 
-// A record of icebath as a line of JSON holds it. false for a line that is none
+// parseRecord parses a JSON log record, returning false for non-JSON lines.
 func parseRecord(line string) (Record, bool) {
 	if !strings.HasPrefix(line, "{") {
 		return Record{}, false
@@ -154,7 +153,7 @@ func parseRecord(line string) (Record, bool) {
 	return record, true
 }
 
-// The record as a line a user reads: its time, level, session and part, then its message and fields. A line of another log as it is
+// Line formats a JSON record as a readable single-line summary, or returns raw text for plain-text logs.
 func (r Record) Line() string {
 	if !strings.HasPrefix(r.Text, "{") {
 		return r.Text
@@ -180,7 +179,7 @@ func (r Record) Line() string {
 	return b.String()
 }
 
-// A value as a line shows it, quoted when it holds a space, a quote or is empty
+// quoted wraps value in quotes if empty or containing whitespace, quotes, or '='.
 func quoted(value string) string {
 	if value == "" || strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '=' }) {
 		return strconv.Quote(value)
@@ -188,7 +187,7 @@ func quoted(value string) string {
 	return value
 }
 
-// A text of log lines with each record of icebath in it as a line a user reads, every other line as it is
+// Readable formats any JSON log lines in text using Record.Line, leaving non-JSON lines unchanged.
 func Readable(text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
@@ -199,21 +198,21 @@ func Readable(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Which records of a log are read
+// Filter restricts which log records match a read or follow query.
 type Filter struct {
-	// Least level a record has, any when empty
+	// Level sets the minimum severity, or matches any when empty.
 	Level string
-	// Part of icebath the records are of, or a folder of the code they were written from
+	// Component matches a record component or source directory name.
 	Component string
-	// Session the records are of, or the start of its id
+	// Session matches a session ID prefix.
 	Session string
-	// Records written from this time on, any for zero
+	// Since restricts to records at or after this timestamp, ignored if zero.
 	Since time.Time
-	// Words every record holds, in any case
+	// Search requires all whitespace-separated terms (case-insensitive) to appear in the record.
 	Search string
 }
 
-// Whether the record passes the filter. One that says no time or level passes those
+// Pass reports whether r matches f. Records without timestamps or levels pass those respective filters.
 func (f Filter) Pass(r Record) bool {
 	if f.Level != "" && r.Level != "" && slices.Index(weights, r.Level) < slices.Index(weights, f.Level) {
 		return false
@@ -236,18 +235,17 @@ func (f Filter) Pass(r Record) bool {
 	return true
 }
 
-// A length of time back, such as 90s, 30m, 2h, 1d or 1w
+// back matches relative durations such as 90s, 30m, 2h, 1d, or 1w.
 var back = regexp.MustCompile(`^(\d+)\s*([smhdw])$`)
 
-// The time the words say records are read from: a length of time back from now, such as 30m, 2h or 1d, a day, a day and time, or a time
-// of today. An error a user reads for words that say none
+// Since parses a relative duration (such as 30m or 1d), date, date-time, or time-of-day relative to now.
 func Since(words string, now time.Time) (time.Time, error) {
 	words = strings.ToLower(strings.TrimSpace(words))
 	if m := back.FindStringSubmatch(words); m != nil {
 		n, err := strconv.Atoi(m[1])
 		units := map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour}
 		if err != nil || n > int(100*365*24*time.Hour/units[m[2]]) {
-			return time.Time{}, fmt.Errorf("%s reaches back too far. Give a length such as 30m, 2h or 1d, or a time such as 2026-12-01 09:30.",
+			return time.Time{}, fmt.Errorf("%s is too far in the past. Use a duration like 30m, 2h, or 1d, or a time like 2026-12-01 09:30.",
 				words)
 		}
 		return now.Add(-time.Duration(n) * units[m[2]]), nil
@@ -263,18 +261,18 @@ func Since(words string, now time.Time) (time.Time, error) {
 			return time.Date(y, m, d, at.Hour(), at.Minute(), at.Second(), 0, time.Local), nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("%s says no time. Give a length such as 30m, 2h or 1d, or a time such as 2026-12-01 09:30 or 09:30.",
+	return time.Time{}, fmt.Errorf("%s is not a valid time. Use a duration like 30m, 2h, or 1d, or a time like 2026-12-01 09:30 or 09:30.",
 		strconv.Quote(words))
 }
 
-// Most bytes of the end of one file read to fill a count of records through a filter
+// tailMost caps the bytes read from the end of one file when scanning for matching records.
 const tailMost = 64 << 20
 
-// First bytes of the end of a file read, four times more each time until enough records pass
+// tailFirst is the initial tail read size, quadrupled until count matching records are found.
 const tailFirst = 256 << 10
 
-// The last records of the files up to the ends given, which pass the filter, as many as asked for: the files read as one by the time of
-// each record. Whether more records pass before them
+// Tail returns up to count matching records from the ends of paths (up to ends) sorted by timestamp, and whether earlier matches were
+// truncated.
 func Tail(paths []string, ends []int64, filter Filter, count int) ([]Record, bool) {
 	var all []Record
 	cut := false
@@ -295,8 +293,7 @@ func Tail(paths []string, ends []int64, filter Filter, count int) ([]Record, boo
 	return all, cut
 }
 
-// The last records of one file up to the end given, the size of the file for a negative one, which pass the filter. Whether more may pass
-// before them
+// tail returns up to count matching records from path up to end (or file size if negative), and whether earlier records were omitted.
 func tail(path string, end int64, filter Filter, count int) ([]Record, bool) {
 	f, err := logx.Open(path)
 	if err != nil {
@@ -319,7 +316,7 @@ func tail(path string, end int64, filter Filter, count int) ([]Record, bool) {
 		}
 		data = data[:n]
 		if start > 0 {
-			// The first line is cut where the read began, so it is left out
+			// Discard the partial first line when seeking mid-file.
 			if at := bytes.IndexByte(data, '\n'); at >= 0 {
 				data = data[at+1:]
 			} else {
@@ -328,7 +325,7 @@ func tail(path string, end int64, filter Filter, count int) ([]Record, bool) {
 		}
 		var passed []Record
 		for _, record := range records(string(bytes.ToValidUTF8(data, []byte("�")))) {
-			// A line of a log that never says its time is left out by a level or a time, as neither is known of it
+			// Skip unstamped continuation or plain lines when filtering by level or timestamp.
 			if record.Time.IsZero() && (filter.Level != "" || !filter.Since.IsZero()) {
 				continue
 			}
@@ -342,7 +339,7 @@ func tail(path string, end int64, filter Filter, count int) ([]Record, bool) {
 	}
 }
 
-// The records of a text of log lines, each line that follows a record and says no time of its own kept with it
+// records parses lines into records, folding unstamped continuation lines into the preceding timestamped record.
 func records(text string) []Record {
 	var out []Record
 	for _, line := range strings.Split(text, "\n") {
@@ -361,7 +358,7 @@ func records(text string) []Record {
 	return out
 }
 
-// Size of each file now, which a follow goes on from after a read up to it
+// Ends returns the current byte size of each file in paths for resuming with Follow.
 func Ends(paths []string) []int64 {
 	out := make([]int64, len(paths))
 	for i, at := range paths {
@@ -372,12 +369,11 @@ func Ends(paths []string) []int64 {
 	return out
 }
 
-// How often a followed log is looked at for what was written
+// followEvery is the polling interval when following log files.
 const followEvery = 300 * time.Millisecond
 
-// Sends the records written to the files from the offsets on that pass the filter, as they are written, with where the follow is in each
-// file after them, until ctx ends or send fails: a file turned over is read to its end and then the new one from its start, and one emptied
-// or turned over since its offset was given is read again from its start. The ends of the files are the offsets of those none is given for
+// Follow tails paths starting at offsets, calling send with matching new records until ctx cancels or send returns an error.
+// Rotated or truncated files are reopened and read from offset 0.
 func Follow(ctx context.Context, paths []string, offsets []int64, filter Filter, send func(records []Record, offsets []int64) error) error {
 	followers := make([]*follower, len(paths))
 	for i, at := range paths {
@@ -418,13 +414,10 @@ func Follow(ctx context.Context, paths []string, offsets []int64, filter Filter,
 	}
 }
 
-// Most bytes of a followed file kept from just before where it was read to, which each look reads again to tell a file written over from
-// one written on
+// lastKept is the number of trailing bytes remembered before f.offset to detect file truncation and rewrite.
 const lastKept = 64
 
-// One file followed: the file open, what it was as it was opened, where it was read to, the bytes just before that point as they were read,
-// the end of a line not written whole yet, and the verdict of the filter on the last record, which the lines after it that say no time take
-// once a record started
+// follower tracks tailing state for one log file across polls, including partial lines and continuation filter inheritance.
 type follower struct {
 	path    string
 	f       *os.File
@@ -437,8 +430,7 @@ type follower struct {
 	carry   bool
 }
 
-// Whether the file still holds, just before where it was read to, the bytes it held there when they were read: false for one cut and
-// written past that point again between two looks, which its size alone does not tell
+// holds verifies the bytes immediately preceding f.offset match f.last to detect truncation followed by new writes.
 func (f *follower) holds() bool {
 	if len(f.last) == 0 {
 		return true
@@ -452,7 +444,7 @@ func (f *follower) holds() bool {
 	return n == len(now) && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(now, f.last)
 }
 
-// The records written to the file since the last look that pass the filter
+// poll reads newly appended matching records from f, resetting on truncation or reopening after file rotation.
 func (f *follower) poll() []Record {
 	if f.f == nil {
 		opened, err := logx.Open(f.path)
@@ -472,7 +464,7 @@ func (f *follower) poll() []Record {
 			f.offset = 0
 		}
 	}
-	// A file cut, or cut and written past where it was read to, is read again from its start
+	// Reset to offset 0 if the file shrank or its content prior to offset changed.
 	if info, err := f.f.Stat(); err == nil && info.Size() < f.offset || !f.holds() {
 		f.offset, f.last, f.pending = 0, nil, nil
 	}
@@ -492,14 +484,14 @@ func (f *follower) poll() []Record {
 	return out
 }
 
-// Reads what the file holds past where it was read to, the records of its whole lines that pass the filter
+// read reads complete new lines beyond f.offset and returns those matching f.filter.
 func (f *follower) read() []Record {
 	data, err := io.ReadAll(io.NewSectionReader(f.f, f.offset, 1<<62))
 	if err != nil || len(data) == 0 {
 		return nil
 	}
 	f.offset += int64(len(data))
-	// The bytes just before the new end, which the bytes kept from before end where the new ones start
+	// Keep the last lastKept bytes up to the new offset for truncation detection.
 	last := append(slices.Clone(f.last), data...)
 	f.last = slices.Clone(last[max(len(last)-lastKept, 0):])
 	data = append(f.pending, data...)
@@ -523,7 +515,7 @@ func (f *follower) read() []Record {
 		case f.started:
 			keep = f.carry
 		default:
-			// A line of a log that never says its time passes on its own words, as no time or level of it is known
+			// Unstamped lines without a prior stamped record pass only when no level or time filter is set.
 			keep = f.filter.Level == "" && f.filter.Since.IsZero() && f.filter.Pass(record)
 		}
 		if keep {

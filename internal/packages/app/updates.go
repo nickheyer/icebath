@@ -12,14 +12,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// updateRow is a row on the updates page: the row that applies the update, or one change that the update makes, under its heading
+// updateRow represents either the apply-all row or a single pending update.
 type updateRow struct {
 	update bool
 	group  string
 	cells  []string
 }
 
-// changes returns one clause per part of a full update. It skips each program with a failed version lookup
+// changes summarizes all valid updates in plan.
 func changes(plan *packagesv1.UpdatesResponse) []string {
 	var moves, clauses []string
 	for _, newer := range plan.GetPrograms() {
@@ -31,7 +31,7 @@ func changes(plan *packagesv1.UpdatesResponse) []string {
 		clauses = append(clauses, strs.And(moves))
 	}
 	if sets := plan.GetSets(); len(sets) > 0 {
-		clauses = append(clauses, "install "+strs.And(sets)+" again")
+		clauses = append(clauses, "reinstall "+strs.And(sets))
 	}
 	if n := len(plan.GetEnvironments()); n > 0 {
 		clauses = append(clauses, "update "+strs.Count(n, "Python package"))
@@ -53,7 +53,7 @@ func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 		case newer.GetFailure() != "":
 			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), "", strs.Full(newer.GetFailure())}})
 		case newer.GetRebuilt():
-			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), newer.GetNewest(), "Newer downloads for the same version"}})
+			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), newer.GetNewest(), "Refreshed build for current version"}})
 		default:
 			versions := newer.GetNewest()
 			if from := newer.GetPinned(); from != "" {
@@ -63,19 +63,18 @@ func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 		}
 	}
 	for _, set := range plan.GetSets() {
-		rows = append(rows, updateRow{group: "Reinstalls", cells: []string{set, "", "With the versions icebath pins now"}})
+		rows = append(rows, updateRow{group: "Reinstalls", cells: []string{set, "", "Reinstall with pinned versions"}})
 	}
 	for _, name := range plan.GetEnvironments() {
-		rows = append(rows, updateRow{group: "Python", cells: []string{name, "", "To the newest compatible version"}})
+		rows = append(rows, updateRow{group: "Python", cells: []string{name, "", "Latest compatible version"}})
 	}
 	for _, name := range plan.GetNode() {
-		rows = append(rows, updateRow{group: "Node", cells: []string{name, "", "To the newest compatible version"}})
+		rows = append(rows, updateRow{group: "Node", cells: []string{name, "", "Latest compatible version"}})
 	}
 	return rows
 }
 
-// updatesPage opens the page with everything a full update would change. It looks the changes up with a spinner when the page opens and
-// again after the update ends, and has the row that applies the update after confirmation
+// updatesPage opens the Updates screen, fetches available updates, and lets the user apply them.
 func (p *page) updatesPage() tea.Cmd {
 	var plan *packagesv1.UpdatesResponse
 	var rows []updateRow
@@ -83,7 +82,7 @@ func (p *page) updatesPage() tea.Cmd {
 	var failure error
 	var view *cards.List
 	lookup := func() tea.Cmd {
-		note := p.hub.Busy("Looking up newer versions...")
+		note := p.hub.Busy("Checking for updates...")
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := p.service.Updates(p.kit.Env.Ctx, &packagesv1.UpdatesRequest{Profile: p.profile})
 			return func() tea.Cmd {

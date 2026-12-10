@@ -10,11 +10,10 @@ import (
 	"testing"
 )
 
-// home is the synthetic origin that owns the hub token and the source header in these tests
+// home is the synthetic origin owning the hub token and source header in these tests.
 const home = "https://assets.example.test"
 
-// origins is a loopback server that every synthetic origin reaches. It records the request headers by path, and sends a request with a
-// to parameter on to that address. Its transport records the full address for each request by path, with the user info
+// origins is a local test RoundTripper and server recording request headers and full URLs per path.
 type origins struct {
 	server *httptest.Server
 	mu     sync.Mutex
@@ -36,8 +35,7 @@ func newOrigins(t *testing.T) *origins {
 	return o
 }
 
-// RoundTrip records the full request address, then sends the request over plain http to the loopback server, whatever scheme, host and
-// port its address names
+// RoundTrip records the full request URL and forwards requests over HTTP to the local test server.
 func (o *origins) RoundTrip(req *http.Request) (*http.Response, error) {
 	address := *req.URL
 	o.mu.Lock()
@@ -48,27 +46,26 @@ func (o *origins) RoundTrip(req *http.Request) (*http.Response, error) {
 	return o.server.Client().Transport.RoundTrip(out)
 }
 
-// seen returns the headers the request for the path brought, nil when none came
+// seen returns recorded request headers for path, or nil if unvisited.
 func (o *origins) seen(path string) http.Header {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.heard[path]
 }
 
-// address returns the full address that the transport took for the path, nil when none came
+// address returns the recorded full URL for path, or nil if unvisited.
 func (o *origins) address(path string) *url.URL {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.went[path]
 }
 
-// hop returns an address on the origin that redirects to the target. Its query holds a token, which the next request carries in its
-// Referer
+// hop builds an origin URL redirecting to target with a credential query parameter.
 func hop(origin, target string) string {
 	return origin + "/hop?key=query-a&to=" + url.QueryEscape(target)
 }
 
-// fetched sends a ranged download request with a hub token and a source header through the fetch client on the test transport
+// fetched sends a ranged GET request with auth and source headers through the fetch client.
 func fetched(t *testing.T, o *origins, address string) error {
 	t.Helper()
 	c := client(nil)
@@ -91,7 +88,7 @@ func fetched(t *testing.T, o *origins, address string) error {
 	return nil
 }
 
-// portableKept fails the test when a header that asks for the bytes did not reach the path
+// portableKept verifies that non-credential request headers reached path.
 func portableKept(t *testing.T, got http.Header, path string) {
 	t.Helper()
 	want := map[string]string{"User-Agent": userAgent, "Accept-Encoding": "identity", "Range": "bytes=0-9", "If-Range": `"etag-a"`}
@@ -116,12 +113,12 @@ func TestFetchRedirectKeepsHeadersOnOrigin(t *testing.T) {
 			t.Fatalf("no request reached %s", path)
 		}
 		if got.Get("Authorization") != "Bearer hub-token-a" || got.Get("X-Hub-Project") != "project-a" {
-			t.Errorf("headers at %s = %v, want the hub token and the source header", path, got)
+			t.Errorf("headers at %s = %v, want hub token and source header", path, got)
 		}
 		portableKept(t, got, path)
 	}
 	if got := o.seen("/same").Get("Referer"); !strings.Contains(got, "key=query-a") {
-		t.Errorf("Referer on the origin = %q, want the address before with its query", got)
+		t.Errorf("Referer on origin = %q, want previous URL with query", got)
 	}
 }
 
@@ -141,11 +138,11 @@ func TestFetchRedirectDropsHeadersOffOrigin(t *testing.T) {
 			}
 			got := o.seen("/" + h.change)
 			if got == nil {
-				t.Fatalf("the redirect never reached %s", h.target)
+				t.Fatalf("redirect never reached %s", h.target)
 			}
 			for _, name := range []string{"Authorization", "X-Hub-Project", "Referer"} {
 				if value := got.Get(name); value != "" {
-					t.Errorf("%s = %q reached %s after the %s changed", name, value, h.target, h.change)
+					t.Errorf("%s = %q reached %s after %s changed", name, value, h.target, h.change)
 				}
 			}
 			portableKept(t, got, h.target)
@@ -157,10 +154,10 @@ func TestFetchRedirectRefusesPlainHTTP(t *testing.T) {
 	o := newOrigins(t)
 	err := fetched(t, o, hop(home, "http://assets.example.test/plain"))
 	if _, ok := errors.AsType[*DownloadError](err); !ok {
-		t.Fatalf("error = %v, want a DownloadError for the redirect to plain http", err)
+		t.Fatalf("error = %v, want DownloadError for redirect to plain HTTP", err)
 	}
 	if got := o.seen("/plain"); got != nil {
-		t.Errorf("the redirect to plain http was followed with %v", got)
+		t.Errorf("redirect to plain HTTP was followed with %v", got)
 	}
 }
 
@@ -171,16 +168,15 @@ func TestFetchRedirectNeverBringsHeadersBack(t *testing.T) {
 	}
 	got := o.seen("/back")
 	if got == nil {
-		t.Fatal("the redirects never came back to the origin")
+		t.Fatal("redirects never returned to origin")
 	}
 	if got.Get("Authorization") != "" || got.Get("X-Hub-Project") != "" {
-		t.Errorf("headers back on the origin = %v, want the hub token and the source header dropped after a hop to another host", got)
+		t.Errorf("headers back on origin = %v, want hub token and source header stripped after cross-origin hop", got)
 	}
 	portableKept(t, got, "/back")
 }
 
-// TestFetchRedirectKeepsAddressCredentialsOnOrigin checks that the user info and a credential query parameter in a source address go to
-// a redirect on the origin, and that a redirect to another origin that repeats them gets neither but keeps the plain query parameter
+// TestFetchRedirectKeepsAddressCredentialsOnOrigin verifies that URL userinfo and credential query params stay on same-origin redirects and are stripped cross-origin.
 func TestFetchRedirectKeepsAddressCredentialsOnOrigin(t *testing.T) {
 	const keyed = "https://user-a:pass-a@assets.example.test"
 	for path, target := range map[string]string{
@@ -193,31 +189,29 @@ func TestFetchRedirectKeepsAddressCredentialsOnOrigin(t *testing.T) {
 		}
 		got := o.address(path)
 		if got == nil {
-			t.Fatalf("the redirect never reached %s", target)
+			t.Fatalf("redirect never reached %s", target)
 		}
 		kept := path == "/kept"
 		if (got.User.String() == "user-a:pass-a") != kept || got.Query().Has("key") != kept || got.Query().Get("q") != "words" {
-			t.Errorf("the redirect to %s went to %s", target, got)
+			t.Errorf("redirect to %s resolved to %s", target, got)
 		}
 		if first := o.address("/hop"); first == nil || first.User.String() != "user-a:pass-a" || first.Query().Get("key") != "query-a" {
-			t.Errorf("the source address went as %v", first)
+			t.Errorf("initial request URL = %v", first)
 		}
 	}
 }
 
-// TestFetchRedirectRefusalHidesTheAddressCredentials checks that a refused redirect to plain http shows the target without its user info
-// and query
+// TestFetchRedirectRefusalHidesTheAddressCredentials verifies that a refused plain-HTTP redirect error omits URL userinfo and query.
 func TestFetchRedirectRefusalHidesTheAddressCredentials(t *testing.T) {
 	o := newOrigins(t)
 	err := fetched(t, o, hop(home, "http://user-a:pass-a@assets.example.test/plain?key=query-a"))
 	refused, ok := errors.AsType[*DownloadError](err)
-	if !ok || refused.Message != "The server tried to send icebath to http://assets.example.test/plain, which is not an https address." {
-		t.Fatalf("error = %v, want a DownloadError that shows the bare target", err)
+	if !ok || refused.Message != "Server redirected to non-HTTPS URL: http://assets.example.test/plain" {
+		t.Fatalf("error = %v, want DownloadError showing bare target URL", err)
 	}
 }
 
-// TestFetchRedirectStopsAtTheTenthRedirect checks that a chain of 9 redirects on the origin reaches its end and that the tenth redirect
-// fails with an error that is not a DownloadError
+// TestFetchRedirectStopsAtTheTenthRedirect verifies that 9 same-origin redirects succeed and the 10th fails with a non-DownloadError.
 func TestFetchRedirectStopsAtTheTenthRedirect(t *testing.T) {
 	for count, reached := range map[int]bool{9: true, 10: false} {
 		o := newOrigins(t)
@@ -227,7 +221,7 @@ func TestFetchRedirectStopsAtTheTenthRedirect(t *testing.T) {
 		}
 		err := fetched(t, o, address)
 		if _, refused := errors.AsType[*DownloadError](err); (err == nil) != reached || refused || (o.seen("/end") != nil) != reached {
-			t.Errorf("%d redirects: the chain ended with %v", count, err)
+			t.Errorf("%d redirects: chain ended with %v", count, err)
 		}
 	}
 }

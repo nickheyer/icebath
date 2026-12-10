@@ -21,21 +21,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long what a call's files held before it ran is kept for its end
+// kept bounds how long pre-call file snapshots are retained.
 const kept = time.Hour
 
-// One call as its hook points name it: its session, and its id
+// call identifies an active tool call by session and call ID.
 type call struct{ session, id string }
 
-// What a call's files held before it ran, by path: nil for one that was not there or could not be read
+// before stores pre-call file contents and extracted payload strings.
 type before struct {
 	taken time.Time
 	files map[string]*string
-	// The texts the call carries, by the path each is written to, for when the files can't be read after it
+	// Written text payloads grouped by target path, used when files cannot be read afterward.
 	texts map[string][]string
 }
 
-// Security guidance's callbacks on the hook points of tool calls that write files
+// points registers security guidance callbacks on file-writing tool hooks.
 type points struct {
 	guidance *guidance.Guidance
 	tools    *tools.Registry
@@ -56,7 +56,7 @@ func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (result *hooks.Result, err error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("Security guidance could not look at a write")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("Security guidance check panicked")
 						result, err = nil, nil
 					}
 				}()
@@ -85,8 +85,7 @@ func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
 	}
 }
 
-// Whether the tool writes or edits files, as its definition says of itself, and the paths of this computer the call writes when it says
-// which, made whole against the folder the session works in
+// writes reports whether the tool modifies files and returns cleaned absolute target paths.
 func (p *points) writes(cfg *config.Config, c hooks.Call, cwd string) (bool, []string) {
 	def, ok := p.tools.Def(c.Tool)
 	if !ok || def.Effect == tools.ReadOnly {
@@ -117,7 +116,7 @@ func (p *points) writes(cfg *config.Config, c hooks.Call, cwd string) (bool, []s
 	return true, out
 }
 
-// What the file holds, nil when it is not there, can't be read or is larger than the guidance checks
+// content reads path if it is a regular file within MaxSize; returns nil otherwise.
 func content(cfg *config.Config, path string) *string {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(cfg.GetInt(securityguidanceconfig.MaxSize)) {
@@ -131,9 +130,7 @@ func content(cfg *config.Config, path string) *string {
 	return &text
 }
 
-// Texts the call carries by the path each is written to: in each object of its arguments, the strings of a key ending in path are the
-// path, every other string is text written there, of a patch only its added lines. A call whose tool names its paths writes every text to
-// each of them. A text a file already holds whole is what the call replaces, and is left out
+// carried extracts written text payloads per target path, omitting substrings already present in the file.
 func carried(args map[string]any, paths []string, files map[string]*string) map[string][]string {
 	out := map[string][]string{}
 	var walk func(value any)
@@ -181,7 +178,7 @@ func carried(args map[string]any, paths []string, files map[string]*string) map[
 	return out
 }
 
-// Findings of the texts a call carries for each path, those the file held before it dropped, as they are not the call's
+// carriedFindings scans carried texts per path and filters out rules already matching before the write.
 func (p *points) carriedFindings(cfg *config.Config, texts map[string][]string, files map[string]*string) map[string][]guidance.Finding {
 	out := map[string][]guidance.Finding{}
 	for path, list := range texts {
@@ -202,8 +199,7 @@ func (p *points) carriedFindings(cfg *config.Config, texts map[string][]string, 
 	return out
 }
 
-// Before a write: what each file it writes holds now is kept for its end. In Refuse and Refuse once a write that brings a pattern in is
-// refused with the guidance. Never fails the call by failing itself
+// before snapshots target files and blocks matching writes in block or first-once mode. Never fails the call on internal errors.
 func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) *hooks.Result {
 	cwd := hooks.TurnOf(ctx).Cwd
 	writer, paths := p.writes(cfg, c, cwd)
@@ -240,16 +236,14 @@ func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) *
 	p.guidance.Count(refused, guidance.Refused)
 	message := "security-guidance refused this write: " + guidance.Text(refused)
 	if mode == guidance.First {
-		message += "\n\nThis guidance is given once for each file and pattern in a session: once you weighed it, the same write goes through."
+		message += "\n\nThis warning is shown once per file and pattern in a session; retrying the same write will succeed."
 	} else {
-		message += "\n\nTo let such writes through, choose Warn for Dangerous writes in the Security guidance settings, and unset " +
-			"SECURITY_GUIDANCE_BLOCK."
+		message += "\n\nTo allow these writes, set Response to Warn in Security guidance settings and unset SECURITY_GUIDANCE_BLOCK."
 	}
 	return &hooks.Result{Action: hooks.Block, Message: message}
 }
 
-// After a write that went through, in Warn: the guidance on what it brought into each file, read from the file before and after it when
-// this computer holds it, otherwise from the texts the call carried, each rule once per file in a session unless Warn every time is on
+// after scans newly introduced content in warn mode and appends guidance to the tool output.
 func (p *points) after(cfg *config.Config, o hooks.Outcome) *hooks.Result {
 	key := call{session: o.Session, id: o.ID}
 	p.mu.Lock()
@@ -264,7 +258,7 @@ func (p *points) after(cfg *config.Config, o hooks.Outcome) *hooks.Result {
 	for path, was := range snap.files {
 		now := content(cfg, path)
 		if now == nil || was != nil && *was == *now {
-			// The file can't be read here, or it reads as it did: the write went where this computer does not see it
+			// File is unreadable or unchanged locally; fall back to scanning carried payloads.
 			if texts, ok := snap.texts[path]; ok {
 				fallback[path] = texts
 			}

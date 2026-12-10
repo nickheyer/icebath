@@ -1,4 +1,4 @@
-// Bitwarden Secrets Manager as a store of a profile's secrets: every secret of one project, pulled through bws
+// Package secrets implements the Bitwarden Secrets Manager secret source backed by bws.
 package secrets
 
 import (
@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const authRemedy = "Make a new access token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens, then replace the " +
-	"token of Bitwarden in /secrets. If your account is in another region, set Bitwarden up again there and pick that region."
+const authRemedy = "Create a new access token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens, then replace " +
+	"the Bitwarden token in /secrets. If your account is in another region, run Bitwarden setup again and select that region."
 
-// The Bitwarden store, which the source, the service and the commands of the plugin share
+// Store provides Bitwarden secret fetching shared across the secrets source, gRPC service, and CLI commands.
 type Store struct {
 	Bws
 	registry *secrets.Registry
@@ -28,7 +28,7 @@ func Register(registry *secrets.Registry, pk *packages.Registry) *Store {
 	return store
 }
 
-// Host the store's source is registered in
+// Host returns the parent secrets registry host.
 func (s *Store) Host() *secrets.Secrets {
 	return s.registry.Host()
 }
@@ -39,7 +39,7 @@ func (s *Store) Spec() secrets.Spec {
 		Hints: map[secrets.Failure]string{secrets.AuthFailed: authRemedy, secrets.AuthExpired: authRemedy}}
 }
 
-// The project secrets are pulled from, which a fetch needs, when the profile names none
+// Unconfigured returns the project setting key if no Bitwarden project is configured.
 func (s *Store) Unconfigured(cfg *config.Config) string {
 	if strings.TrimSpace(cfg.GetString(bitwardenconfig.ProjectID)) == "" {
 		return bitwardenconfig.ProjectID
@@ -47,26 +47,26 @@ func (s *Store) Unconfigured(cfg *config.Config) string {
 	return ""
 }
 
-// What keeps Bitwarden from filling anything: its access token, a project, then its program while it may not install it
+// Needs reports missing prerequisites preventing Bitwarden from fetching secrets.
 func (s *Store) Needs(ctx context.Context, f secrets.Fetch) (string, string) {
 	cfg := f.Config
 	switch {
 	case strings.TrimSpace(f.Env[s.TokenEnv(cfg)]) == "":
-		return "Needs an access token", "No access token is kept in " + s.WrittenTokenEnv(cfg) + "."
+		return "Needs an access token", "No access token is set in " + s.WrittenTokenEnv(cfg) + "."
 	case s.Unconfigured(cfg) != "":
-		return "Needs a project", "No Bitwarden project is chosen."
+		return "Needs a project", "No Bitwarden project is selected."
 	case !cfg.GetBool(bitwardenconfig.AutoInstall) && s.Find(ctx, cfg, false) == "":
-		return "Needs bws", "bws is not installed, and Autoinstall is off. Install it in /programs."
+		return "Needs bws", "bws is not installed, and Autoinstall is disabled. Install it in /programs."
 	}
 	return "", ""
 }
 
-// Variable holding the access token for the profile
+// TokenEnv returns the resolved environment variable name holding the Bitwarden access token.
 func (s *Store) TokenEnv(cfg *config.Config) string {
 	return s.Host().TokenEnv(cfg, s.Spec())
 }
 
-// Variable holding the access token for the profile as its setting is written, every ${NAME} kept: what a user is shown of it
+// WrittenTokenEnv returns the unexpanded token variable name as written in config (preserving ${VAR} references) for display.
 func (s *Store) WrittenTokenEnv(cfg *config.Config) string {
 	return s.Host().WrittenTokenEnv(cfg, s.Spec())
 }
@@ -76,15 +76,15 @@ func (s *Store) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 	tokenEnv := s.WrittenTokenEnv(cfg)
 	token := strings.TrimSpace(f.Env[s.TokenEnv(cfg)])
 	if token == "" {
-		return secrets.Failed(fmt.Sprintf("Bitwarden is on, but %s, the variable for its access token, is not set.", tokenEnv), secrets.NotConfigured)
+		return secrets.Failed(fmt.Sprintf("Bitwarden is enabled, but %s (its access token variable) is unset.", tokenEnv), secrets.NotConfigured)
 	}
 	if missing := s.Unconfigured(cfg); missing != "" {
-		return secrets.Failed("Bitwarden is on, but no project is chosen.", secrets.NotConfigured)
+		return secrets.Failed("Bitwarden is enabled, but no project is selected.", secrets.NotConfigured)
 	}
 	project := strings.TrimSpace(cfg.GetString(bitwardenconfig.ProjectID))
 	binary := s.Find(ctx, cfg, cfg.GetBool(bitwardenconfig.AutoInstall))
 	if binary == "" {
-		return secrets.Failed("bws is not installed, and Autoinstall of Bitwarden is off. Install it in /programs.", secrets.BinaryMissing)
+		return secrets.Failed("bws is not installed, and Bitwarden Autoinstall is disabled. Install it in /programs.", secrets.BinaryMissing)
 	}
 	got, warnings, err := s.Pull(ctx, cfg, Pull{Token: token, Project: project, Server: strings.TrimSpace(cfg.GetString(bitwardenconfig.ServerURL)),
 		Binary: binary, Dir: cfg.ProfileDir(cfg.Profile()), TTL: cfg.GetDuration(bitwardenconfig.CacheTTL), Cache: !f.Fresh,
@@ -93,7 +93,7 @@ func (s *Store) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 		result := secrets.Failed(err.Error(), secrets.Classify(err.Error(), rules))
 		result.Binary = binary
 		if result.Kind == secrets.AuthFailed {
-			result.Error = fmt.Sprintf("Bitwarden refused the access token in %s, which may be revoked, expired or for another region. Bitwarden said: %s",
+			result.Error = fmt.Sprintf("Bitwarden rejected the access token in %s; it may be revoked, expired, or for another region. Bitwarden returned: %s",
 				tokenEnv, strs.Sentence(err.Error()))
 		}
 		return result

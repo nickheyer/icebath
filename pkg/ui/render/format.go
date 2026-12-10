@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Wrap wraps a string at width, breaking long words. Styling carries over the breaks, so each line reads in the style the text had there.
+// Wrap wraps s to width cells, breaking long words and preserving ANSI styles across line breaks.
 func Wrap(s string, width int) string {
 	if width <= 0 {
 		return s
@@ -363,9 +363,7 @@ func reapplySGR(text string, base sgrState) string {
 	return b.String()
 }
 
-// Carry carries the styling of lines cut from one text over the breaks between them, in place. Each line opens with the minimal style
-// sequence currently in force at the previous line's end, and a line that leaves a style in force ends with a reset, so every line keeps
-// the exact style it had in the text.
+// Carry propagates active ANSI SGR styles across lines in place, prepending active styles and appending a reset when a line leaves styles open.
 func Carry(lines []string) []string {
 	var st sgrState
 	for i, line := range lines {
@@ -411,8 +409,7 @@ func Paint(st lipgloss.Style, text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Fit pads a line with blanks to width columns. It never cuts: the caller wraps its text to the width first (Wrap), so a line wider than
-// the width comes back unchanged.
+// Fit right-pads s with spaces to width cells without truncating wider lines.
 func Fit(s string, width int) string {
 	if w := ansi.StringWidth(s); w < width {
 		return s + strings.Repeat(" ", width-w)
@@ -420,16 +417,16 @@ func Fit(s string, width int) string {
 	return s
 }
 
-// wrapKey is a line's text color, ground and weight. A nil ground leaves the ground under the text.
+// wrapKey caches ANSI SGR wrappers by foreground color, background color, and bold flag.
 type wrapKey struct {
 	fg, bg color.Color
 	bold   bool
 }
 
-// wraps has the sequences that open and close a line of text in a style for each color, ground and weight, learned once each.
+// wraps caches computed open/close ANSI sequences keyed by wrapKey.
 var wraps sync.Map
 
-// tinted returns text in the foreground color, bold when asked, exactly the way a style with that color and weight renders it.
+// tinted renders text with the given foreground color and bold attribute.
 func tinted(text string, fg color.Color, bold bool) string { return tintedOn(text, fg, nil, bold) }
 
 type wrapStyle struct {
@@ -437,7 +434,7 @@ type wrapStyle struct {
 	base        sgrState
 }
 
-// tintedOn returns text in the foreground color on the ground color, bold when asked, keeping its styling across inner resets and newlines.
+// tintedOn renders text with fg and optional bg colors and bold weight, preserving styling across resets and newlines.
 func tintedOn(text string, fg, bg color.Color, bold bool) string {
 	key := wrapKey{fg: fg, bg: bg, bold: bold}
 	var w *wrapStyle
@@ -476,9 +473,7 @@ func tintedOn(text string, fg, bg color.Color, bold bool) string {
 	return strings.Join(lines, "\n")
 }
 
-// Clock returns a running time in whole seconds with every part it has reached: seconds, then minutes and seconds, then hours, minutes and
-// seconds. A part never leaves once it shows, so the text only grows as the time runs, and a time that has run for hours shows to the
-// second as it did in its first minute.
+// Clock formats d in whole seconds, expanding from "Xs" to "Xm Ys" and "Xh Ym Zs" as units are reached.
 func Clock(d time.Duration) string {
 	t := int64(max(d, 0) / time.Second)
 	h, m, s := t/3600, t%3600/60, t%60
@@ -491,7 +486,7 @@ func Clock(d time.Duration) string {
 	return fmt.Sprintf("%ds", s)
 }
 
-// Token count with a k or M suffix past a thousand
+// Tokens formats a token count with k or M suffixes.
 func Tokens(n int) string {
 	switch {
 	case n < 0:
@@ -504,7 +499,7 @@ func Tokens(n int) string {
 	return trimZero(fmt.Sprintf("%.2fM", float64(n)/1_000_000))
 }
 
-// Share as a whole percentage
+// Percent formats f (clamped to [0, 1]) as a rounded integer percentage.
 func Percent(f float64) string {
 	return fmt.Sprintf("%d%%", int(math.Round(min(max(f, 0), 1)*100)))
 }
@@ -524,7 +519,7 @@ func trimZero(s string) string {
 	return s
 }
 
-// Spinner frame for a tick from the theme frames
+// Spinner returns the spinner frame for tick from the theme glyphs.
 func Spinner(tick int, t theme.Theme) string {
 	frames := t.Glyphs.Spinner
 	if len(frames) == 0 {
@@ -533,12 +528,10 @@ func Spinner(tick int, t theme.Theme) string {
 	return frames[tick%len(frames)]
 }
 
-// dividerMark is the width of a rule's middle: the info mark with a blank on each side. dividerLeast is the narrowest rule that shows the
-// mark, with two dashes on each side of it.
+// dividerMark is the center badge width (" <info> "); dividerLeast is the minimum width required to show it.
 const dividerMark, dividerLeast = 3, 7
 
-// Divider returns a dashed rule that is width cells wide, with the theme's info mark in its middle by the same rule that centers text: an
-// odd dash goes to the right of the mark. A rule too narrow for the mark has only dashes.
+// Divider renders a dashed horizontal rule of width cells with a centered info glyph when width >= dividerLeast.
 func Divider(width int, t theme.Theme) string {
 	if width <= 0 {
 		return ""
@@ -552,8 +545,7 @@ func Divider(width int, t theme.Theme) string {
 		tinted(" "+strings.Repeat(t.Glyphs.Dashed, right), t.Steel, false)
 }
 
-// ToolGlyph returns the glyph for a tool icon that a tool registers, such as "read" or "shell", and the plain tool glyph for an unknown
-// icon.
+// ToolGlyph returns the glyph for a named tool icon, falling back to the generic tool glyph.
 func ToolGlyph(icon string, t theme.Theme) string {
 	g := t.Glyphs
 	switch icon {
@@ -589,23 +581,23 @@ func ToolGlyph(icon string, t theme.Theme) string {
 	return g.Tool
 }
 
-// Group returns a list's group heading, in capitals.
+// Group renders an uppercase dim bold group heading.
 func Group(text string, t theme.Theme) string { return tinted(lang.Upper(text), t.TextDim, true) }
 
-// Section heading in bold text
+// Heading renders bold primary section heading text.
 func Heading(text string, t theme.Theme) string { return tinted(text, t.Text, true) }
 
-// Dim text for secondary information
+// Dim renders secondary dimmed text.
 func Dim(text string, t theme.Theme) string { return tinted(text, t.TextDim, false) }
 
-// Text in the alarm color
+// Bad renders text in the alarm color.
 func Bad(text string, t theme.Theme) string { return tinted(text, t.Alarm, false) }
 
-// Text in the alive color
+// Good renders text in the alive color.
 func Good(text string, t theme.Theme) string { return tinted(text, t.Alive, false) }
 
-// Text in the accent color
+// Warm renders text in the accent color.
 func Warm(text string, t theme.Theme) string { return tinted(text, t.Accent, false) }
 
-// Text in the ice color
+// Cool renders text in the ice color.
 func Cool(text string, t theme.Theme) string { return tinted(text, t.Ice, false) }

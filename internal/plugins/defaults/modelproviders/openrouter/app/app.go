@@ -14,7 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// The OpenRouter sign-in that gives an account its API key
+// Connectors exposes the OpenRouter OAuth sign-in flow.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, openrouterconfig.Name, openroutercredentials.SignIn)}
 }

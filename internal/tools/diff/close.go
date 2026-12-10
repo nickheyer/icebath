@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-// Upper bound of the ratio from the characters the texts share in any order
+// quickRatio returns an upper bound on similarity based on shared element counts.
 func (m *Matcher[T]) quickRatio() float64 {
 	full := map[T]int{}
 	for _, elt := range m.b {
@@ -26,7 +26,7 @@ func (m *Matcher[T]) quickRatio() float64 {
 	return ratio(matched, len(m.a)+len(m.b))
 }
 
-// Upper bound of the ratio from the lengths alone
+// realQuickRatio returns an upper bound on similarity based solely on sequence lengths.
 func (m *Matcher[T]) realQuickRatio() float64 {
 	return ratio(min(len(m.a), len(m.b)), len(m.a)+len(m.b))
 }
@@ -38,8 +38,7 @@ func ratio(matched, total int) float64 {
 	return 2 * float64(matched) / float64(total)
 }
 
-// The n candidates most like the word whose ratio reaches the cutoff, best first and the greater text first between equals, as Python's
-// get_close_matches gives them
+// Close returns up to n candidates matching word with ratio >= cutoff, ordered best first.
 func Close(word string, candidates []string, n int, cutoff float64) []string {
 	type scored struct {
 		text  string

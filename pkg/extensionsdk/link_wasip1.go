@@ -25,8 +25,6 @@ func hostRead(token uint32, buffer unsafe.Pointer)
 //go:wasmimport icebath cancelled
 func hostCancelled(id uint64) uint32
 
-// Frames as calls between the module and icebath: icebath calls icebath_call with each of its requests, the module calls host_call with
-// each of its own and reads the reply with host_read
 type wasmLink struct {
 	next atomic.Int64
 }
@@ -35,7 +33,7 @@ func init() {
 	self.link = &wasmLink{}
 }
 
-// Buffers icebath writes into or reads from, held so the collector keeps them
+// Pinned guest buffers shared with the WASM host so GC does not collect them mid-call.
 var (
 	buffersMu sync.Mutex
 	buffers   = map[uint32][]byte{}
@@ -61,8 +59,6 @@ func guestFree(ptr uint32) {
 	buffersMu.Unlock()
 }
 
-// Serves one frame of icebath, answering the reply packed as its address and length, zero for a notice
-//
 //go:wasmexport icebath_call
 func guestCall(ptr, size uint32) uint64 {
 	buffersMu.Lock()
@@ -98,7 +94,7 @@ func guestCall(ptr, size uint32) uint64 {
 		err = wire.ErrTooLarge
 	}
 	if err != nil {
-		if reply, err = proto.Marshal(wire.Reply(id, nil, fmt.Errorf("the answer could not be sent: %w", err))); err != nil {
+		if reply, err = proto.Marshal(wire.Reply(id, nil, fmt.Errorf("failed to send reply: %w", err))); err != nil {
 			return 0
 		}
 	}
@@ -110,8 +106,7 @@ func (l *wasmLink) call(ctx context.Context, request *protocolv1.Frame, result p
 		return err
 	}
 	request.Id = l.next.Add(1)
-	// A request asked as the module serves one of icebath names that one, which icebath may be waiting on. Asked with no context of one,
-	// it names the one request of icebath served now while there is one alone
+	// Associate outgoing host calls with the active incoming request so the host can avoid deadlocks.
 	if request.Cause = wire.CauseOf(ctx); request.Cause == 0 {
 		request.Cause = sole()
 	}
@@ -125,7 +120,7 @@ func (l *wasmLink) call(ctx context.Context, request *protocolv1.Frame, result p
 	packed := hostCall(unsafe.Pointer(unsafe.SliceData(frame)), uint32(len(frame)))
 	token, size := uint32(packed>>32), uint32(packed)
 	if size == 0 {
-		return errors.New("icebath did not reply")
+		return errors.New("host did not return a reply")
 	}
 	buf := make([]byte, size)
 	hostRead(token, unsafe.Pointer(unsafe.SliceData(buf)))
@@ -134,7 +129,7 @@ func (l *wasmLink) call(ctx context.Context, request *protocolv1.Frame, result p
 		return err
 	}
 	if reply.GetId() != request.Id || reply.GetReply() == nil {
-		return errors.New("icebath answered with a frame that is not a reply to the request")
+		return errors.New("host returned an invalid reply frame")
 	}
 	return wire.Answer(reply.GetReply(), result)
 }
@@ -146,14 +141,12 @@ func (l *wasmLink) notify(notice *protocolv1.Frame) {
 	}
 }
 
-// Requests of icebath the module serves now, by id
 var (
 	servedMu sync.Mutex
 	served   = map[int64]bool{}
 )
 
-// Id of the one request of icebath the module serves now, which a request asked with no context of one is taken to be asked as part of; 0
-// while none or several are served
+// sole returns the single active request ID, or 0 if zero or multiple requests are active.
 func sole() int64 {
 	servedMu.Lock()
 	defer servedMu.Unlock()
@@ -166,8 +159,6 @@ func sole() int64 {
 	return 0
 }
 
-// Context of one request of icebath, ended once icebath says its caller went away, which a request the module asks under it names as its
-// cause
 func watched(id int64) (context.Context, func()) {
 	c := &polled{Context: context.Background(), id: uint64(id), done: make(chan struct{})}
 	return wire.Serving(c, id), c.finish
@@ -207,6 +198,6 @@ func (c *polled) Done() <-chan struct{} {
 
 func (c *polled) Err() error { return c.poll() }
 
-// Does nothing in a module, where icebath calls the exported functions, so one main serves both builds. Build the module with
-// GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared
+// Main is a no-op in WASM builds, where icebath invokes exported functions directly.
+// Build WASM modules with GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared.
 func Main() {}

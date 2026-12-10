@@ -25,40 +25,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder of a profile the files handed to the replies of its members are written under, one folder a room and in it one a reply, among
-// the documents people send the profile, which its sandboxes are handed too
+// Profile-relative subdirectory for attachments staged for local room member replies
 const folder = "cache/documents/rooms"
 
-// What the prompt of a reply gains for each file written for it: the line and then the path of the file, an image the model is shown
-// told apart from any other file
+// Prompt attachment line prefixes distinguishing files from model-visible images
 const (
 	documentLine = "\n[Shared attachment] file: "
 	imageLine    = "\n[Shared attachment] image: "
 )
 
-// Kinds of picture a model is shown
+// Image MIME types passed as model media attachments
 var pictures = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
 
-// Names of the folders of rooms and replies: their ids in letters and digits of one case, which every file system keeps apart and which
-// read back as the ids
+// Base32 encoding used to map room/task IDs into case-insensitive filesystem-safe directory names
 var folderNames = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// What an id of a room or a task is, which a folder name must read back as to be taken for one
+// Valid room and task ID pattern for directory name decoding
 var idShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
-// Names a file can't have on Windows, whatever follows them after a dot
+// Windows reserved device names disallowed as filenames
 var reserved = strs.Set("CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
 	"LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9")
 
-// Most bytes of the name a file is written under, which every file system takes
+// Maximum byte length for sanitized attachment filenames
 const nameBytes = 200
 
-// Name of the folder of the id
+// Encodes an ID into a filesystem-safe base32 directory name.
 func key(id string) string {
 	return folderNames.EncodeToString([]byte(id))
 }
 
-// The id the name of a folder stands for, false for a name no id was written as
+// Decodes a base32 directory name back to a valid room or task ID.
 func unkey(name string) (string, bool) {
 	raw, err := folderNames.DecodeString(name)
 	if err != nil || !idShape.Match(raw) {
@@ -67,18 +64,13 @@ func unkey(name string) (string, bool) {
 	return string(raw), true
 }
 
-// Folder the files handed to the task are written in, under the folder of the profile of the name
+// Returns the staging directory for a local room task under the member's profile.
 func place(cfg *config.Config, name string, task room.Task) string {
 	return filepath.Join(cfg.ProfileDir(name), filepath.FromSlash(folder), key(task.Room), key(task.Task))
 }
 
-// Hand prepares task.Work.Files for the member. Images go to the model as media, and every other file is written under the member
-// profile's folder with one text line each ("[Shared attachment] file: <path>"). lines is the text to put after the prompt. An image is
-// written too, with its own line, so the member can edit and share it. Each file is read as the member from its message and checked
-// against its stored digest. A file no longer in the room, or a file over the member profile's inbound size limit
-// (gateway.max_inbound_media_bytes, which also limits a message's files together), is left out with a line that gives the reason. Each
-// path is visible to the member's commands: inside the profile's sandbox when the profile has a sandbox, under the sandbox's mount for the
-// profile's documents. Files from earlier tries of the task are replaced, and files left by the profile's stopped replies are removed
+// Hand stages task.Work.Files under the member profile's document cache, returning model media items and prompt lines.
+// Images are returned both as media and as file paths; files exceeding limits or missing from the room produce explanatory notes.
 func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg *config.Config, task room.Task) (media []*sessionsv1.Media,
 	lines string, err error) {
 	if len(task.Work.Files) == 0 {
@@ -90,7 +82,7 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 	}
 	member, ok := found.Member(task.Work.Member)
 	if !ok {
-		return nil, "", fmt.Errorf("The room %s no longer seats the member %s, so its reply did not get any files.", found.Name,
+		return nil, "", fmt.Errorf("Room %s no longer includes member %s, so reply attachments could not be staged.", found.Name,
 			task.Work.Member)
 	}
 	settings := cfg
@@ -108,7 +100,7 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 	var total int64
 	for _, bound := range task.Work.Files {
 		left := func(why string) {
-			told.WriteString("\n[Shared attachment] " + bound.Name + " was left out. " + why + "\n")
+			told.WriteString("\n[Shared attachment] " + bound.Name + " was omitted: " + why + "\n")
 		}
 		kept, event, err := store.File(ctx, task.Room, bound.ID, task.Work.Member)
 		switch {
@@ -118,14 +110,14 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 		case err != nil:
 			return nil, "", err
 		case kept != bound.File || event != bound.Event:
-			left("The room's file with this id does not match the file listed in the message.")
+			left("The room file for this ID does not match the attachment listed in the message.")
 			continue
 		case limit > 0 && kept.Size > limit:
-			left(fmt.Sprintf("It is %s, over the member profile's %s limit per file.", strs.Size(float64(kept.Size)),
+			left(fmt.Sprintf("Size %s exceeds the member profile's %s per-file limit.", strs.Size(float64(kept.Size)),
 				strs.Size(float64(limit))))
 			continue
 		case limit > 0 && total+kept.Size > limit:
-			left(fmt.Sprintf("The reply's files are limited to %s in total by the member's profile.",
+			left(fmt.Sprintf("Reply attachments exceed the member profile's %s total limit.",
 				strs.Size(float64(limit))))
 			continue
 		}
@@ -155,25 +147,21 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 	return media, told.String(), nil
 }
 
-// Folder of a profile the files handed to the replies it answers for rooms of other icebaths are written under, one folder a seat and in
-// it one a reply
+// Profile-relative subdirectory for attachments staged for remote guest room replies
 const guests = "cache/documents/guests"
 
-// One file a room of another icebath hands a reply of a profile of this computer, with its bytes
+// Given represents an inbound attachment downloaded for a remote guest room reply.
 type Given struct {
 	Name, Kind, Mime string
 	Data             []byte
 }
 
-// Folder the files handed to a reply for a room elsewhere are written in, under the folder of the profile
+// Returns the staging directory for a remote guest reply under cfg's profile.
 func given(cfg *config.Config, seat, reply string) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(guests), key(seat), key(reply))
 }
 
-// What a reply of the profile for a room of another icebath is handed of the files the room gives, as Hand hands the files of a room of
-// this computer: images as media the model sees and named by a line, every other file written under the profile's folder with a line,
-// each named where the profile's commands see it. A file past what the profile takes from a message is left out with a line saying why.
-// What earlier tries of the reply wrote is replaced. Seat and reply name the folder, which Forget removes
+// Give stages inbound attachments for a remote guest room reply, returning model media items and prompt lines.
 func Give(shells *terminal.Terminal, cfg *config.Config, seat, reply string, files []Given) ([]*sessionsv1.Media, string, error) {
 	if len(files) == 0 {
 		return nil, "", nil
@@ -191,11 +179,11 @@ func Give(shells *terminal.Terminal, cfg *config.Config, seat, reply string, fil
 		size := int64(len(file.Data))
 		switch {
 		case limit > 0 && size > limit:
-			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was left out. It is %s, over this profile's %s limit per file.\n",
+			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was omitted: size %s exceeds this profile's %s per-file limit.\n",
 				file.Name, strs.Size(float64(size)), strs.Size(float64(limit))))
 			continue
 		case limit > 0 && total+size > limit:
-			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was left out. The reply's files are limited to %s in total.\n",
+			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was omitted: reply attachments exceed the %s total limit.\n",
 				file.Name, strs.Size(float64(limit))))
 			continue
 		}
@@ -217,38 +205,37 @@ func Give(shells *terminal.Terminal, cfg *config.Config, seat, reply string, fil
 	return media, told.String(), nil
 }
 
-// Removes what Give wrote for the reply of the seat, and the folder of the seat once no reply of it has files there
+// Forget removes staged guest reply attachments and prunes the parent seat directory if empty.
 func Forget(cfg *config.Config, seat, reply string) error {
 	dir := given(cfg, seat, reply)
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("A reply's files could not be removed from %s: %s", dir, strs.Sentence(err.Error()))
+		return fmt.Errorf("Could not remove reply files from %s: %s", dir, strs.Sentence(err.Error()))
 	}
 	os.Remove(filepath.Dir(dir))
 	return nil
 }
 
-// Removes what Hand wrote for the task, in the folder of whichever profile it was written under, the profile renamed since included
+// Clear removes staged attachments for task across all local profiles (including renamed profiles).
 func Clear(cfg *config.Config, task room.Task) error {
 	names, err := profile.Names(cfg)
 	if err != nil {
-		return fmt.Errorf("The profiles can't be listed, so a room reply's files were not removed: %s",
+		return fmt.Errorf("Could not list profiles to remove room reply files: %s",
 			strs.Sentence(err.Error()))
 	}
 	var errs []error
 	for _, name := range names {
 		dir := place(cfg, name, task)
 		if err := os.RemoveAll(dir); err != nil {
-			errs = append(errs, fmt.Errorf("A reply's files could not be removed from %s: %s", dir, strs.Sentence(err.Error())))
+			errs = append(errs, fmt.Errorf("Could not remove reply files from %s: %s", dir, strs.Sentence(err.Error())))
 			continue
 		}
-		// The folder of the room goes once no reply of it has files there
+		// Remove the room directory if empty
 		os.Remove(filepath.Dir(dir))
 	}
 	return errors.Join(errs...)
 }
 
-// Removes the files handed to replies under the folder of a profile that no longer run: all of a room that is gone, and those of a reply
-// of a room that lives that neither runs, nor is being stopped, nor was lost, the reply being handed its files now aside
+// Removes staged files for deleted rooms and non-active tasks under root, preserving current.
 func tidy(ctx context.Context, store *room.Store, root string, current room.Task) {
 	rooms, err := os.ReadDir(root)
 	if err != nil {
@@ -265,13 +252,13 @@ func tidy(ctx context.Context, store *room.Store, root string, current room.Task
 			continue
 		} else if err != nil {
 			log.Debug().Str("room", id).Err(err).
-				Msg("A room's reply files were left in place because the room could not be read")
+				Msg("Kept room reply files because room state could not be read")
 			continue
 		}
 		running, err := store.Tasks(ctx, id, room.Running, room.Stopping, room.Indeterminate)
 		if err != nil {
 			log.Debug().Str("room", id).Err(err).
-				Msg("A room's reply files were left in place because its replies could not be read")
+				Msg("Kept room reply files because room tasks could not be read")
 			continue
 		}
 		live := map[string]bool{}
@@ -294,15 +281,14 @@ func tidy(ctx context.Context, store *room.Store, root string, current room.Task
 	}
 }
 
-// Removes a folder of files handed to replies, what can't be removed told in the log
+// Removes a stale attachment staging directory, logging failures at debug level.
 func gone(dir string) {
 	if err := os.RemoveAll(dir); err != nil {
-		log.Debug().Str("path", dir).Err(err).Msg("Reply files for a stopped room could not be removed")
+		log.Debug().Str("path", dir).Err(err).Msg("Could not remove stale room reply files")
 	}
 }
 
-// Writes the bytes as a file of the folder, owner only, under the name the room keeps for it as far as a file system takes it, numbered
-// where a file handed before took it. The path written. Names are told apart whatever their case, as some file systems tell none
+// Writes data into dir with a sanitized unique filename (deduplicated case-insensitively) and 0600 permissions.
 func write(dir, name string, data []byte, taken map[string]bool) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -344,9 +330,7 @@ func write(dir, name string, data []byte, taken map[string]bool) (string, error)
 	}
 }
 
-// The name of a file as every file system takes it: what Windows keeps out of a name and what is no part of a line of text underscores, no
-// dot or space at its end, no name Windows keeps for a device, at most the bytes a name takes with its ending kept. File when nothing is
-// left
+// Sanitizes name for cross-platform filesystem compatibility, enforcing Windows reserved names and nameBytes length limits.
 func diskName(name string) string {
 	safe := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
@@ -375,8 +359,8 @@ func diskName(name string) string {
 	return safe
 }
 
-// Failure to write the files handed to a reply, said so a user can act on it
+// Formats a user-actionable error when staging reply files fails.
 func unwritten(dir string, err error) error {
-	return fmt.Errorf("A room reply's files can't be written in %s: %s Check that the disk has space and that your user "+
-		"may write there.", dir, strs.Sentence(err.Error()))
+	return fmt.Errorf("Could not write room reply files in %s: %s Check disk space and directory permissions.",
+		dir, strs.Sentence(err.Error()))
 }

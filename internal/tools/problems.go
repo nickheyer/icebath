@@ -12,46 +12,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What is wrong with the tools of a place
+// placeTrouble classifies a configuration problem for a surface's tool selection.
 type placeTrouble int
 
 const (
-	// A name the place's settings hold is not a toolset or tool
+	// Configured name does not match any known toolset or tool.
 	troubleUnknown placeTrouble = iota + 1
-	// A toolset or tool the place's settings start from or turn on can run, but never in the place's sessions
+	// Configured base or enabled entry can run elsewhere but is never offered on this surface.
 	troubleUnoffered
-	// A name the place's settings turn both on and off
+	// Name is listed in both enabled and disabled lists.
 	troubleBoth
-	// The place's sessions get no tool
+	// Surface ends up with no available tools.
 	troubleBare
-	// No place's sessions get a tool
+	// Every configured surface ends up with no available tools.
 	troubleEveryBare
 )
 
-// What is wrong with the tools of one place as its saved settings make them, or with those of every place, as the check of the saved
-// settings and the tools doctor tell it
+// PlaceProblem describes a tool configuration error for a surface (or all surfaces when Place is zero).
 type PlaceProblem struct {
-	// Place it is of, the zero bundle for one of every place
+	// Affected surface bundle (zero when no tools are enabled across any surface).
 	Place Bundle
-	// Name in the place's settings it is about, empty for sessions that get no tool
+	// Offending config entry name (empty when reporting missing tools).
 	Name string
-	// What is wrong, and what sets it right, a sentence each
+	// Problem description and remediation guidance.
 	Said, Fix string
-	// Names it the same from one check to the next, such as unknown:telegram:on:webb
+	// Stable identifier across checks (e.g., "unknown:telegram:on:webb").
 	Key string
-	// What is wrong, and the field of the place's settings that holds the name
+	// Classification and config field containing the offending entry.
 	trouble placeTrouble
 	field   string
 }
 
-// A name a place's settings start from or turn on that is a toolset or tool, the field that holds it, and the tools it comes to
+// placePick caches the resolved tool names for a surface's base or enabled config entry.
 type placePick struct {
 	field, name string
 	tools       []string
 }
 
-// One place as its saved settings make it, while its problems are found: what the settings change of it, what its sessions get, the names
-// it starts from or turns on that are toolsets or tools, and whether its sessions are offered each tool of those that can run somewhere
+// placeView captures a surface's configured overrides, resolved selection, and per-tool availability.
 type placeView struct {
 	bundle  Bundle
 	made    choice
@@ -60,16 +58,13 @@ type placeView struct {
 	offered map[string]bool
 }
 
-// What is wrong with the tools of every place a user may set them for, as the saved settings make them, in the order of the places. For
-// each place: a toolset it is set to start from and names it turns on or off that are not a toolset or tool, a toolset or tool it starts
-// from or turns on that can run elsewhere but is never offered in its sessions, names it turns both on and off, and then whether its
-// sessions get no tool, which is said once for every place when no place's sessions get one. The toolset a place comes with and what its
-// bundle adds and leaves out are never named: they are what icebath ships, not a saved setting
+// PlaceProblems validates toolset and tool overrides across all configurable places and returns detected problems in place order.
+// Checks unknown names, tools unavailable on the target surface, conflicting on/off entries, and surfaces left with zero tools.
 func (t *Tools) PlaceProblems(cfg *config.Config) []PlaceProblem {
 	sets := t.Sets(cfg)
 	places := t.Places()
 	views := make([]placeView, len(places))
-	// Each tool a pick comes to, once, which is asked whether it can run in a session of no place
+	// Deduplicate tools across picks to evaluate global availability once.
 	var checked []string
 	seen := map[string]bool{}
 	for i, bundle := range places {
@@ -99,8 +94,7 @@ func (t *Tools) PlaceProblems(cfg *config.Config) []PlaceProblem {
 		}
 		views[i] = view
 	}
-	// Whether each tool can run somewhere: turned on and able to run in a session of no place, so a place whose sessions it is not offered
-	// in turns it away by its check
+	// Check whether each tool is enabled and runnable in an unrestricted context before testing surface-specific checks.
 	off := disabledSet(cfg)
 	anywhere := (&Env{Config: cfg}).Fresh()
 	can := make([]bool, len(checked))
@@ -142,18 +136,17 @@ func (t *Tools) PlaceProblems(cfg *config.Config) []PlaceProblem {
 	}
 	if len(places) > 1 && bare == len(places) {
 		out = slices.DeleteFunc(out, func(p PlaceProblem) bool { return p.trouble == troubleBare })
-		out = append(out, PlaceProblem{Said: "The agent has no tools in any place.", Fix: "Turn toolsets on for the places on the Tools " +
-			"screen, under Places, or put every place back as shipped.", Key: "empty", trouble: troubleEveryBare})
+		out = append(out, PlaceProblem{Said: "No tools are enabled in any place.", Fix: "Enable toolsets on the Tools " +
+			"screen under Places, or reset all places to defaults.", Key: "empty", trouble: troubleEveryBare})
 	}
 	return out
 }
 
-// What is wrong with the names the place's settings hold: the toolset it is set to start from, then each name it turns on, then each it
-// turns off
+// problems returns configuration errors for a single surface's base, enabled, and disabled entries.
 func (v placeView) problems(cfg *config.Config, sets *Sets, known []string, runs map[string]bool) []PlaceProblem {
 	title, surface := v.bundle.Title, v.bundle.Surface
 	var out []PlaceProblem
-	// A name that is not a toolset or tool, with the one most like it that a user may have meant, otherwise the one given
+	// Build an unknown-name problem with a close-match suggestion when available.
 	unknown := func(field, name, said, fix, meant string) {
 		if like := diff.Close(name, known, 1, 0.6); len(like) > 0 {
 			meant = like[0]
@@ -164,12 +157,12 @@ func (v placeView) problems(cfg *config.Config, sets *Sets, known []string, runs
 		out = append(out, PlaceProblem{Place: v.bundle, Name: name, Said: said, Fix: fix, Key: "unknown:" + surface + ":" + field + ":" + name,
 			trouble: troubleUnknown, field: field})
 	}
-	// What the sessions of the place get of a toolset or tool whose tools are never offered there
+	// Describe why a configured toolset or tool is unavailable on this surface.
 	unseen := func(name string) string {
 		if _, set := sets.byName[name]; set {
-			return "none of its tools is offered there."
+			return "none of its tools are available there."
 		}
-		return "the tool is never offered there."
+		return "that tool is never available there."
 	}
 	unoffered := func(field, name, said, fix string) {
 		out = append(out, PlaceProblem{Place: v.bundle, Name: name, Said: said, Fix: fix, Key: "unoffered:" + surface + ":" + field + ":" + name,
@@ -178,44 +171,43 @@ func (v placeView) problems(cfg *config.Config, sets *Sets, known []string, runs
 	if base := v.made.base; base != "" && base != v.bundle.Toolset {
 		switch {
 		case !sets.names(base):
-			// The toolset the place comes with is what a user most likely meant, unless it is not one either
+			// Fall back to the surface's default toolset as the primary suggestion if valid.
 			shipped := ""
 			if sets.names(v.bundle.Toolset) {
 				shipped = v.bundle.Toolset
 			}
-			unknown(toolsconfig.PlaceBase, base, title+" is set to start from "+base+", which is not a toolset or tool.", "Pick the toolset "+
-				title+" starts from on the Tools screen, under Places, or put the place back as shipped.", shipped)
+			unknown(toolsconfig.PlaceBase, base, title+" uses base toolset "+base+", which is not a known toolset or tool.", "Choose a valid base toolset for "+
+				title+" on the Tools screen under Places, or reset it to defaults.", shipped)
 		case v.never(base, runs):
-			unoffered(toolsconfig.PlaceBase, base, title+" is set to start from "+base+", but "+unseen(base), "Pick another toolset for "+title+
-				" to start from on the Tools screen, under Places, or put the place back as shipped.")
+			unoffered(toolsconfig.PlaceBase, base, title+" uses base toolset "+base+", but "+unseen(base), "Choose another base toolset for "+title+
+				" on the Tools screen under Places, or reset it to defaults.")
 		}
 	}
 	for _, name := range strs.Unique(v.made.on) {
 		switch {
 		case !sets.names(name):
-			unknown(toolsconfig.PlaceOn, name, name+" is turned on for "+title+", but it is not a toolset or tool.", "Take "+name+" out of "+
-				placeSetting(cfg, toolsconfig.PlaceOn, title)+", or put the place back as shipped on the Tools screen.", "")
+			unknown(toolsconfig.PlaceOn, name, name+" is enabled for "+title+", but it is not a known toolset or tool.", "Remove "+name+" from "+
+				placeSetting(cfg, toolsconfig.PlaceOn, title)+", or reset the place to defaults on the Tools screen.", "")
 		case slices.Contains(v.made.off, name):
-			out = append(out, PlaceProblem{Place: v.bundle, Name: name, Said: name + " is turned both on and off for " + title +
-				", so it stays off.", Fix: "Take it out of " + placeSetting(cfg, toolsconfig.PlaceOn, title) + ", or out of " +
-				placeField(cfg, toolsconfig.PlaceOff) + " there.", Key: "both:" + surface + ":" + name, trouble: troubleBoth,
+			out = append(out, PlaceProblem{Place: v.bundle, Name: name, Said: name + " is both enabled and disabled for " + title +
+				", so it remains disabled.", Fix: "Remove it from " + placeSetting(cfg, toolsconfig.PlaceOn, title) + " or from " +
+				placeField(cfg, toolsconfig.PlaceOff) + ".", Key: "both:" + surface + ":" + name, trouble: troubleBoth,
 				field: toolsconfig.PlaceOn})
 		case v.never(name, runs):
-			unoffered(toolsconfig.PlaceOn, name, name+" is turned on for "+title+", but "+unseen(name), "Turn "+name+" off for "+title+
-				" on the Tools screen, under Places.")
+			unoffered(toolsconfig.PlaceOn, name, name+" is enabled for "+title+", but "+unseen(name), "Disable "+name+" for "+title+
+				" on the Tools screen under Places.")
 		}
 	}
 	for _, name := range strs.Unique(v.made.off) {
 		if !sets.names(name) {
-			unknown(toolsconfig.PlaceOff, name, name+" is turned off for "+title+", but it is not a toolset or tool.", "Take "+name+" out of "+
-				placeSetting(cfg, toolsconfig.PlaceOff, title)+", or put the place back as shipped on the Tools screen.", "")
+			unknown(toolsconfig.PlaceOff, name, name+" is disabled for "+title+", but it is not a known toolset or tool.", "Remove "+name+" from "+
+				placeSetting(cfg, toolsconfig.PlaceOff, title)+", or reset the place to defaults on the Tools screen.", "")
 		}
 	}
 	return out
 }
 
-// Whether the place starts from or turns on the toolset or tool of the name, and of the tools it comes to some can run elsewhere while
-// none is offered in the place's sessions
+// never reports whether a configured pick resolves to tools that run elsewhere but none that are offered on this surface.
 func (v placeView) never(name string, runs map[string]bool) bool {
 	for _, picked := range v.picks {
 		if picked.name != name {
@@ -233,8 +225,7 @@ func (v placeView) never(name string, runs map[string]bool) bool {
 	return false
 }
 
-// The problem of a place whose sessions get no tool: it holds none, or only tools of its picks that can run elsewhere and are never
-// offered there. false while they get one: a tool its picks do not bring is taken as offered, as what icebath ships is
+// bare reports a problem if the surface ends up with no available tools.
 func (v placeView) bare() (PlaceProblem, bool) {
 	for tool := range v.held.Tools {
 		if shown, asked := v.offered[tool]; !asked || shown {
@@ -242,12 +233,11 @@ func (v placeView) bare() (PlaceProblem, bool) {
 		}
 	}
 	title := v.bundle.Title
-	return PlaceProblem{Place: v.bundle, Said: "The agent has no tools in " + title + ".", Fix: "Turn toolsets on for " + title +
-		" on the Tools screen, under Places, or put the place back as shipped.", Key: "empty:" + v.bundle.Surface, trouble: troubleBare}, true
+	return PlaceProblem{Place: v.bundle, Said: "No tools are available in " + title + ".", Fix: "Enable toolsets for " + title +
+		" on the Tools screen under Places, or reset it to defaults.", Key: "empty:" + v.bundle.Surface, trouble: troubleBare}, true
 }
 
-// Whether the tool can run for the env: set up, and its check passing. A check that needs a session to answer counts as one that can, as
-// a session asks it in one
+// runsFor reports whether def is usable in env (panicking checks, such as those requiring live session state, are treated as runnable).
 func runsFor(def Def, env *Env) (can bool) {
 	if def.Schema == nil || def.Handler == nil {
 		return false
@@ -263,7 +253,7 @@ func runsFor(def Def, env *Env) (can bool) {
 	return def.Check(env)
 }
 
-// Title the settings give the field of a place's settings, such as Turned on, its key when the settings give none
+// placeField returns the configured display title for a place entry field, falling back to field key.
 func placeField(cfg *config.Config, field string) string {
 	if _, setting, ok := cfg.Setting(toolsconfig.Places); ok && setting.Entry != nil {
 		for _, declared := range setting.Entry.Fields {
@@ -275,16 +265,14 @@ func placeField(cfg *config.Config, field string) string {
 	return field
 }
 
-// Where a user changes the field of the place's settings, such as Turned on for Telegram, in Places under Tools in /settings, by the titles
-// the settings give
+// placeSetting formats the user-facing settings path for a surface field using configured section and field titles.
 func placeSetting(cfg *config.Config, field, title string) string {
 	section, setting, _ := cfg.Setting(toolsconfig.Places)
 	return placeField(cfg, field) + " for " + title + ", in " + cmp.Or(setting.Title, toolsconfig.Places) + " under " +
 		cmp.Or(section.Title, toolsconfig.Key) + " in /settings"
 }
 
-// The problems of the places' tools as the check of the saved settings says them, each a sentence of what is wrong and one of what sets
-// it right
+// Problems returns PlaceProblems formatted as "<problem> <fix>" sentences.
 func (t *Tools) Problems(cfg *config.Config) []string {
 	problems := t.PlaceProblems(cfg)
 	out := make([]string, len(problems))
@@ -294,10 +282,7 @@ func (t *Tools) Problems(cfg *config.Config) []string {
 	return out
 }
 
-// Sets the problem right in the place's settings, saying what it did: a place set to start from a name that is not a toolset or tool, or
-// from one whose tools are never offered there, goes back to the toolset it comes with; a name turned on or off that is not a toolset or
-// tool, turned on where its tools are never offered, or turned off as well, is taken out of the list that turns it on, or off; and a place
-// whose sessions get no tool is put back as shipped, every place when none gets one
+// Repair applies the automated fix for problem in cfg and returns a summary of the change.
 func (t *Tools) Repair(cfg *config.Config, problem PlaceProblem) (string, error) {
 	surface := problem.Place.Surface
 	switch {
@@ -305,11 +290,11 @@ func (t *Tools) Repair(cfg *config.Config, problem PlaceProblem) (string, error)
 		if err := cfg.Set(toolsconfig.Places, nil); err != nil {
 			return "", err
 		}
-		return "Every place is back to the tools it comes with.", nil
+		return "Reset all places to their default toolsets.", nil
 	case problem.trouble == troubleBare:
 		return t.Arrange(cfg, surface, Arrangement{Reset: true})
 	case problem.trouble == 0 || surface == "" || problem.Name == "":
-		return "", errors.New("The problem names no place whose tools can be set right.")
+		return "", errors.New("Invalid place problem: missing surface or tool name.")
 	case problem.field == toolsconfig.PlaceBase:
 		shipped := ""
 		return t.Arrange(cfg, surface, Arrangement{Base: &shipped})
@@ -327,9 +312,9 @@ func (t *Tools) Repair(cfg *config.Config, problem PlaceProblem) (string, error)
 		made.off = without(made.off)
 		kept = made.off
 	default:
-		return "", errors.New("The problem names no place whose tools can be set right.")
+		return "", errors.New("Invalid place problem: unknown field.")
 	}
-	// A place that keeps no change of its own is taken out of the settings, as one put back as shipped is
+	// Remove the surface override key completely if no custom overrides remain.
 	key := toolsconfig.Places + "." + surface
 	var err error
 	switch {
@@ -343,9 +328,9 @@ func (t *Tools) Repair(cfg *config.Config, problem PlaceProblem) (string, error)
 	if err != nil {
 		return "", err
 	}
-	said := "Took " + problem.Name + " out of " + placeField(cfg, problem.field) + " for " + problem.Place.Title
+	said := "Removed " + problem.Name + " from " + placeField(cfg, problem.field) + " for " + problem.Place.Title
 	if problem.trouble == troubleBoth {
-		return said + ", so it stays off.", nil
+		return said + ", leaving it disabled.", nil
 	}
 	return said + ".", nil
 }

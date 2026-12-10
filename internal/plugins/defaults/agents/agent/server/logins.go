@@ -25,30 +25,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a retry armed for an account's reset waits again when it finds its session busy
+// busyRetry is the delay before retrying an armed account reset when the session is busy.
 const busyRetry = 30 * time.Second
 
-// Retries this process armed for the accounts of its sessions to reset, by session
+// accountWaits tracks timers for pending account-reset retries per session.
 type accountWaits struct {
 	mu     sync.Mutex
 	timers map[string]*time.Timer
 }
 
-// One retry armed, as the file keeps it: the process that armed it fires it, and the process that takes the session over from a process
-// that is gone takes it too
+// armedWait persists a pending retry scheduled for an account reset.
 type armedWait struct {
 	Session string `json:"session_id"`
-	// Profile of the session, whose folder the file is in
+	// Session profile owning the storage directory.
 	Profile  string    `json:"profile"`
 	Provider string    `json:"provider"`
 	Account  string    `json:"account"`
 	Name     string    `json:"name"`
 	At       time.Time `json:"at"`
-	// Key of the process that fires it
+	// Process key owning this timer.
 	Owner string `json:"owner"`
 }
 
-// Settings keys of a session's choice of account of a provider and what it does once that account runs out
+// accountKey and exhaustedKey return per-provider session override keys.
 func accountKey(id string) string {
 	return providerconfig.Key + "." + id + "." + providerconfig.Account
 }
@@ -56,7 +55,7 @@ func exhaustedKey(id string) string {
 	return providerconfig.Key + "." + id + "." + providerconfig.OnExhausted
 }
 
-// Name a user knows an account of the provider by: its title, its own name when it has none
+// accountTitle returns the display label for an account.
 func accountTitle(instance provider.Instance, account string) string {
 	return instance.AccountTitle(account)
 }
@@ -69,8 +68,7 @@ func bareAccount(title string) string {
 	return title
 }
 
-// Provider of the session the text names, as a user typed it: its id, otherwise the first provider of the kind it names. The provider the
-// session runs on now for none
+// sessionInstance resolves a provider by name or returns the session's active provider when text is empty.
 func (a *Agent) sessionInstance(r *run, text string) (provider.Instance, error) {
 	if text == "" {
 		instance, _, err := a.currentBy(r, a.viewing(r))
@@ -87,8 +85,7 @@ func (a *Agent) sessionInstance(r *run, text string) (provider.Instance, error) 
 	return instance, nil
 }
 
-// Account of the provider the text names: its name, otherwise the one title it is shown by. An error naming what to do for none or for a
-// title two accounts share
+// accountNamed resolves an account ID or display title for instance.
 func accountNamed(instance provider.Instance, text string) (string, error) {
 	if slices.Contains(instance.Accounts, text) {
 		return text, nil
@@ -109,8 +106,7 @@ func accountNamed(instance provider.Instance, text string) (string, error) {
 		strings.Join(found, " or "))
 }
 
-// Holds the session to one account of a provider, or to its rotation, and sets what it does once that account runs out, or drops the
-// session's own choice. Sends the last turn again on it when asked
+// SetAccount pins a session to an account or rotation, sets exhaustion behavior, or clears overrides, optionally retrying the last turn.
 func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted string, retry, clear bool) (*agentv1.SetAccountResponse, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -150,7 +146,7 @@ func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted s
 			return nil, err
 		}
 	}
-	// What waited on the account of this provider that ran out goes on the new choice, after the turn sent again when one is
+	// Release any queue hold on this provider if not immediately retrying.
 	if len(values) > 0 && !retry {
 		r.mu.Lock()
 		var err error
@@ -165,12 +161,12 @@ func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted s
 	}
 	settings := a.settings(r)
 	current, _, _ := a.currentBy(r, a.viewing(r))
-	// The account and what happens when it runs out are told as the settings write them, never with a variable a reference names
+	// Read effective values directly from settings without expanding variable references.
 	out := &agentv1.SetAccountResponse{Account: cast.ToString(settings.Written(accountKey(instance.ID))),
 		OnExhausted: cast.ToString(settings.Written(exhaustedKey(instance.ID))), Current: current.ID == instance.ID}
 	switch {
 	case clear:
-		out.Said = "This session uses the account " + instance.Label() + " chooses again."
+		out.Said = "This session uses the account chosen by " + instance.Label() + " again."
 	case account != "":
 		out.Said = "This session now uses " + accountChoice(instance, out.Account) + "."
 	case onExhausted == providerconfig.Rotate:
@@ -192,13 +188,13 @@ func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted s
 	return out, nil
 }
 
-// Account a session is held to, in words, for the note of its control
+// accountChoice formats a human-readable description of the active account setting.
 func accountChoice(instance provider.Instance, account string) string {
 	if account == providerconfig.Rotation {
-		return "the accounts that take turns"
+		return "the rotating accounts"
 	}
 	if account == "" {
-		return "the account " + instance.Label() + " chooses"
+		return "the account chosen by " + instance.Label()
 	}
 	return "the account " + bareAccount(accountTitle(instance, account))
 }
@@ -224,9 +220,7 @@ func authFailure(state string, status credentials.Status) bool {
 	return false
 }
 
-// Tells the session's windows once that every account its provider's choice allows is at its limit, when the turn failed on it: the
-// account it is on, when the first account frees up, why, and the provider's other accounts ready now. What waits in the queue is held
-// meanwhile, so it does not fail in turn
+// exhaustedAccount notifies session watchers once when the active provider has no usable accounts and holds the queue.
 func (a *Agent) exhaustedAccount(r *run) {
 	instance, route, _ := a.currentBy(r, a.viewing(r))
 	if instance.ID == "" {
@@ -295,25 +289,25 @@ func (a *Agent) exhaustedAccount(r *run) {
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Exhausted{Exhausted: event}})
 }
 
-// Name of the file in each profile's folder that keeps the retries its sessions armed for accounts to reset
+// waitsFile is the per-profile filename storing armed account-reset retries.
 const waitsFile = "account-waits.json"
 
-// File of the retries the sessions of the profile armed for accounts to reset
+// waitsPath returns the path to the account-waits file for profile.
 func (a *Agent) waitsPath(profile string) string {
 	return filepath.Join(a.config.ProfileDir(profile), waitsFile)
 }
 
-// Changes the retries the sessions of the profile armed, under the lock of its file
+// storeWaits updates the armed waits file for profile under its file lock.
 func (a *Agent) storeWaits(profile string, edit func(waits []armedWait) []armedWait) {
 	if err := fsx.UpdateJSON(a.waitsPath(profile), 0o600, func(waits *[]armedWait) error {
 		*waits = edit(*waits)
 		return nil
 	}); err != nil {
-		log.Warn().Err(err).Msg("The retries armed for accounts could not be kept")
+		log.Warn().Err(err).Msg("Failed to save armed account waits")
 	}
 }
 
-// Drops the retry this process armed for the session of the profile, its timer and its record. Whether one was armed
+// cancelWait stops any timer and removes the armed wait for session id owned by this process.
 func (a *Agent) cancelWait(profile, id string) bool {
 	a.waits.mu.Lock()
 	timer := a.waits.timers[id]
@@ -329,7 +323,7 @@ func (a *Agent) cancelWait(profile, id string) bool {
 	return timer != nil
 }
 
-// Starts the timer of a retry a second past the reset, in place of one the session had
+// arm schedules a timer to fire w one second after its reset time.
 func (a *Agent) arm(w armedWait) {
 	delay := max(time.Until(w.At.Add(time.Second)), 0)
 	a.waits.mu.Lock()
@@ -345,7 +339,7 @@ func (a *Agent) arm(w armedWait) {
 	a.waits.timers[w.Session] = timer
 }
 
-// Sends the session's last turn again once its account reset, later again while the session is busy
+// fire retries the session's last turn when an armed wait triggers, rescheduling if busy.
 func (a *Agent) fire(w armedWait, timer *time.Timer) {
 	a.waits.mu.Lock()
 	if a.waits.timers[w.Session] != timer {
@@ -357,8 +351,7 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 	if a.ctx.Err() != nil || w.Owner != a.processKey() {
 		return
 	}
-	// The wait is this process's only while its record still names this process: one another process took up with the session, which
-	// then fires it there, or one the user called off, is not sent again from here
+	// Fire only if this process still owns the persisted wait.
 	held := false
 	a.storeWaits(w.Profile, func(waits []armedWait) []armedWait {
 		held = slices.ContainsFunc(waits, func(kept armedWait) bool { return kept.Session == w.Session && kept.Owner == w.Owner })
@@ -370,13 +363,13 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 	r, err := a.run(w.Session)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
-		log.Info().Str("session", w.Session).Msg("A wait for an account was dropped because its session is gone")
+		log.Info().Str("session", w.Session).Msg("Dropped armed account wait because session no longer exists")
 	case errors.As(err, new(*sessions.Elsewhere)):
-		// Another process took the session up meanwhile, and the wait with it
+		// Another process claimed the session and its wait.
 		return
 	case err != nil:
-		// The session could not be run now, such as while the store can't be read: the wait is tried again a little later
-		log.Warn().Str("session", w.Session).Err(err).Msg("A wait for an account could not reach its session, so it waits a little longer")
+		// Retry later if the session could not be loaded (e.g., store unreadable).
+		log.Warn().Str("session", w.Session).Err(err).Msg("Armed account wait could not load session, retrying later")
 		w.At = time.Now().Add(busyRetry)
 		a.arm(w)
 		return
@@ -391,7 +384,7 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 			return
 		}
 		if err := a.Retry(a.ctx, w.Session); err != nil {
-			log.Warn().Str("session", w.Session).Err(err).Msg("A wait for an account could not send the turn again")
+			log.Warn().Str("session", w.Session).Err(err).Msg("Armed account wait failed to retry turn")
 		}
 	}
 	a.storeWaits(w.Profile, func(waits []armedWait) []armedWait {
@@ -399,7 +392,7 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 	})
 }
 
-// Sends the session's last turn again once the first account it may use frees up, or at once, or drops the retry armed
+// WaitAccount arms, triggers immediately, or cancels an automatic retry when an account's rate limit resets.
 func (a *Agent) WaitAccount(ctx context.Context, id, name string, now, cancel bool) (*agentv1.WaitAccountResponse, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -447,8 +440,7 @@ func (a *Agent) WaitAccount(ctx context.Context, id, name string, now, cancel bo
 	return out, nil
 }
 
-// Takes over the retries armed for the session by a process that is gone, as this process takes the session over: they are this
-// process's to fire from now on
+// adoptWaits claims pending account waits for session from exited processes and arms their timers.
 func (a *Agent) adoptWaits(profile, session string) {
 	self := a.processKey()
 	var adopted []armedWait

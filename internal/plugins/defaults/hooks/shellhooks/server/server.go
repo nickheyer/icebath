@@ -1,5 +1,4 @@
-// Connect service of the shell hooks, through which the hooks commands, the launch's consent prompt and the page of Hooks reach the hooks
-// of the machine the server runs on, each change ending in the one function of what it changes
+// Package server implements the Connect RPC service for managing shell hooks, hook folders, and outbound webhooks.
 package server
 
 import (
@@ -27,7 +26,7 @@ import (
 type service struct {
 	config *config.Config
 	shell  *shellhooks.Registrant
-	// Host whose registrants that ask for consent a launch's --accept-hooks gives it to
+	// Hook host receiving --accept-hooks approvals for consent-requiring registrants.
 	hooks *hooks.Hooks
 }
 
@@ -40,7 +39,7 @@ func (s *service) Mount(services *connect.Server) {
 	hooksv1connect.RegisterHooksServiceHandler(services, s)
 }
 
-// Error of a change refused for what was asked, its message as it is. Any other failure as it is
+// refused maps *shellhooks.Refusal errors to Connect FailedPrecondition errors.
 func refused(err error) error {
 	if refusal, ok := errors.AsType[*shellhooks.Refusal](err); ok {
 		return connect.NewError(connect.CodeFailedPrecondition, refusal.Message)
@@ -56,8 +55,7 @@ func (s *service) List(ctx context.Context, request *hooksv1.ListRequest) (*hook
 	return s.listing(cfg)
 }
 
-// Every shell hook and outbound webhook of the profile as the commands and the page show them, each with its state: every command, pattern,
-// address, name and variable as the settings write it, every ${NAME} in its place, which is also how a change names a hook back
+// listing builds the full hooks, hook folders, and webhooks state for cfg, preserving unexpanded config values.
 func (s *service) listing(cfg *config.Config) (*hooksv1.ListResponse, error) {
 	views, targets, err := s.shell.Overview(cfg)
 	if err != nil {
@@ -112,8 +110,7 @@ func (s *service) listing(cfg *config.Config) (*hooksv1.ListResponse, error) {
 	return out, nil
 }
 
-// One hook point as a user is told of it: what a shell hook of it reads on its input as JSON, the event itself for a point no command
-// runs on, what its answer may do, and what fires it here
+// described builds metadata, sample payload JSON, and emission sites for hook point name.
 func (s *service) described(cfg *config.Config, name string) *hooksv1.Point {
 	point := &hooksv1.Point{Name: name, Answers: hooks.Answers(name)}
 	if known, _ := hooks.PointOf(name); known.NoShell {
@@ -131,7 +128,7 @@ func (s *service) described(cfg *config.Config, name string) *hooksv1.Point {
 	return point
 }
 
-// The last run of a hook as the commands and the page show it, nil while it never ran
+// lastRun converts a shellhooks.Ran summary into its proto representation, or nil if never executed.
 func lastRun(ran shellhooks.Ran, ok bool) *hooksv1.LastRun {
 	if !ok {
 		return nil
@@ -144,7 +141,7 @@ func lastRun(ran shellhooks.Ran, ok bool) *hooksv1.LastRun {
 	return out
 }
 
-// Time the allowlist keeps as text, none for text that names no time
+// instant parses an RFC3339Nano timestamp string into a proto Timestamp, returning nil on error.
 func instant(text string) *timestamppb.Timestamp {
 	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(text))
 	if err != nil {
@@ -153,7 +150,7 @@ func instant(text string) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// Changes of a hook's fields an edit asks for, by their names in the settings
+// fields maps EditRequest fields to raw config keys and values.
 func fields(request *hooksv1.EditRequest) map[string]any {
 	out := map[string]any{}
 	for _, field := range request.GetFields() {
@@ -181,8 +178,7 @@ func fields(request *hooksv1.EditRequest) map[string]any {
 	return out
 }
 
-// The hooks after a change of the profile's, with what the change did: what it took out, what it says and the key of the webhook it made or
-// changed. Its refusal in the user's words when it failed
+// changed returns the updated hooks listing after a mutation, translating refusal errors.
 func (s *service) changed(cfg *config.Config, removed int, said, key string, err error) (*hooksv1.ChangeResponse, error) {
 	if err != nil {
 		return nil, refused(err)
@@ -194,8 +190,7 @@ func (s *service) changed(cfg *config.Config, removed int, said, key string, err
 	return &hooksv1.ChangeResponse{Hooks: listing, Removed: int32(removed), Said: said, Key: key}, nil
 }
 
-// Settings of the profile a change names, and the command of the hook it is about as the settings write it, though a shell made the home
-// folder of its ~ or put in the variables it names
+// existing resolves the profile config and raw configured hook command matching command.
 func (s *service) existing(ctx context.Context, profile, event, command string) (*config.Config, string, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -231,7 +226,7 @@ func (s *service) Remove(ctx context.Context, request *hooksv1.RemoveRequest) (*
 	title := shellconfig.PointOf(request.GetEvent()).Title
 	removed, err := s.shell.Remove(cfg, request.GetEvent(), command)
 	if err == nil && removed == 0 {
-		err = &shellhooks.Refusal{Message: "There is no hook " + command + " on " + title + "."}
+		err = &shellhooks.Refusal{Message: "Hook " + command + " was not found on " + title + "."}
 	}
 	return s.changed(cfg, removed, "Removed "+command+" from "+title+".", "", err)
 }
@@ -241,7 +236,7 @@ func (s *service) Allow(ctx context.Context, request *hooksv1.AllowRequest) (*ho
 	if err != nil {
 		return nil, err
 	}
-	return s.changed(cfg, 0, command+" is now allowed.", "", s.shell.Approve(cfg, request.GetEvent(), command))
+	return s.changed(cfg, 0, "Approved "+command+".", "", s.shell.Approve(cfg, request.GetEvent(), command))
 }
 
 func (s *service) Revoke(ctx context.Context, request *hooksv1.RevokeRequest) (*hooksv1.ChangeResponse, error) {
@@ -250,9 +245,9 @@ func (s *service) Revoke(ctx context.Context, request *hooksv1.RevokeRequest) (*
 		return nil, err
 	}
 	removed, err := s.shell.Revoke(cfg, command)
-	said := command + " is no longer allowed. It stays in your settings."
+	said := "Revoked approval for " + command + "; the hook remains in settings."
 	if removed == 0 {
-		said = "You had not allowed " + command + ", so nothing changed."
+		said = command + " was not approved; no changes made."
 	}
 	return s.changed(cfg, removed, said, "", err)
 }
@@ -273,7 +268,7 @@ func (s *service) EditWebhook(ctx context.Context, request *hooksv1.EditWebhookR
 	}
 	var value any
 	if err := yaml.Unmarshal([]byte(request.GetValue()), &value); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The value can't be read: "+err.Error())
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid YAML value: "+err.Error())
 	}
 	said, err := s.shell.EditWebhook(cfg, request.GetKey(), request.GetField(), value)
 	return s.changed(cfg, 0, said, request.GetKey(), err)
@@ -300,7 +295,7 @@ func (s *service) TestWebhook(ctx context.Context, request *hooksv1.TestWebhookR
 	return &hooksv1.TestWebhookResponse{Ok: ok, Status: int32(status), Said: said}, nil
 }
 
-// How one run ended, as the commands and the page show it
+// run converts a shellhooks.Run result into its proto representation.
 func run(r *shellhooks.Run) *hooksv1.Run {
 	if r == nil {
 		return nil
@@ -329,7 +324,7 @@ func (s *service) Test(ctx context.Context, request *hooksv1.TestRequest) (*hook
 	var fields map[string]any
 	if payload := request.GetPayload(); payload != "" {
 		if err := json.Unmarshal([]byte(payload), &fields); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "The sample event is not a JSON object: "+strs.Sentence(err.Error()))
+			return nil, connect.NewError(connect.CodeInvalidArgument, "Sample event payload must be a JSON object: "+strs.Sentence(err.Error()))
 		}
 	}
 	specs, runs, err := s.shell.Test(ctx, cfg, request.GetEvent(), request.GetTool(), fields)
@@ -354,7 +349,7 @@ func (s *service) Check(ctx context.Context, request *hooksv1.CheckRequest) (*ho
 	} else {
 		spec, ok := s.shell.Find(cfg, request.GetEvent(), s.shell.Stored(cfg, request.GetEvent(), request.GetCommand()))
 		if !ok {
-			return nil, refused(&shellhooks.Refusal{Message: "There is no hook " + request.GetCommand() + " on " + shellconfig.PointOf(request.GetEvent()).Title + "."})
+			return nil, refused(&shellhooks.Refusal{Message: "Hook " + request.GetCommand() + " was not found on " + shellconfig.PointOf(request.GetEvent()).Title + "."})
 		}
 		specs = []shellhooks.Spec{spec}
 	}
@@ -405,7 +400,8 @@ func (s *service) AllowFolder(ctx context.Context, request *hooksv1.FolderReques
 		return nil, err
 	}
 	err = s.shell.AllowFolder(cfg, request.GetName())
-	return s.changed(cfg, 0, "The hook folder "+request.GetName()+" is now allowed. It asks again once its HOOK.yaml or its command changes.", "", err)
+	return s.changed(cfg, 0, "Approved hook folder "+request.GetName()+". Re-approval will be required if HOOK.yaml or its command changes.",
+		"", err)
 }
 
 func (s *service) RevokeFolder(ctx context.Context, request *hooksv1.FolderRequest) (*hooksv1.ChangeResponse, error) {
@@ -414,10 +410,10 @@ func (s *service) RevokeFolder(ctx context.Context, request *hooksv1.FolderReque
 		return nil, err
 	}
 	was, err := s.shell.RevokeFolder(cfg, request.GetName())
-	said := "The hook folder " + request.GetName() + " is no longer allowed. It stays where it is."
+	said := "Revoked approval for hook folder " + request.GetName() + "; its files remain on disk."
 	removed := 1
 	if !was {
-		said, removed = "You had not allowed the hook folder "+request.GetName()+", so nothing changed.", 0
+		said, removed = "Hook folder "+request.GetName()+" was not approved; no changes made.", 0
 	}
 	return s.changed(cfg, removed, said, "", err)
 }

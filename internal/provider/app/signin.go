@@ -27,22 +27,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// signinContext is the keymap context for an active sign-in
+// signinContext is the keymap context for active sign-in flows.
 const signinContext = "providers.signin"
 
 var signinKeys = []keys.Action{
-	{ID: "providers.signin.open", Context: signinContext, Label: "open", Doc: "Open the sign-in link in the browser on this computer", Default: []string{"o"}},
+	{ID: "providers.signin.open", Context: signinContext, Label: "open", Doc: "Open the sign-in link in the local browser", Default: []string{"o"}},
 	{ID: "providers.signin.copy", Context: signinContext, Label: "copy", Doc: "Copy the sign-in link", Default: []string{"c"}},
-	{ID: "providers.signin.code", Context: signinContext, Label: "code", Doc: "Copy the code to enter on the sign-in page"},
+	{ID: "providers.signin.code", Context: signinContext, Label: "code", Doc: "Copy the verification code for the sign-in page"},
 }
 
-// textKept is the memory budget for what a sign-in program prints, in bytes: past it the oldest output is dropped at a line end. The page
-// shows everything kept.
+// textKept caps buffered sign-in output in bytes, dropping the oldest lines when exceeded.
 const textKept = 16 << 10
 
-// SignIns returns a connector with the sign-ins that a plugin adds for one provider kind. Each sign-in runs on its own page, which shows
-// the sign-in output, the link to open and the code to type there with keys to open and copy them, asks questions in a form, and keeps
-// the resulting fields in the account
+// SignIns creates a Connector for interactive credential sign-in flows on spec.
 func SignIns(conn *connect.Client, spec string, ways ...credentials.SignIn) Connector {
 	settings := configv1connect.NewConfigServiceClient(conn)
 	connector := Connector{Spec: spec}
@@ -54,21 +51,20 @@ func SignIns(conn *connect.Client, spec string, ways ...credentials.SignIn) Conn
 	return connector
 }
 
-// One sign-in on its page
+// signing manages the UI state and output buffer for an interactive sign-in flow.
 type signing struct {
 	kit      *tui.Kit
 	settings configv1connect.ConfigServiceClient
 	target   Target
 	way      credentials.SignIn
-	// Whether the sign-in ended, and the number of the busy note that shows while it runs. Only the UI loop reads and writes them
+	// ended and note track completion and busy footer state on the UI thread.
 	ended bool
 	note  int
 	mu    sync.Mutex
-	// text has the sign-in output, which Write trims from the front to the textKept budget. wrote counts the writes and shown links since
-	// the sign-in started
+	// text holds sign-in output trimmed to textKept; wrote increments on new output or link updates.
 	text  []byte
 	wrote int
-	// Last lines of what it said that the page shows, and the count of writes they were made at
+	// Cached filtered output lines and the wrote counter they correspond to.
 	said   []string
 	saidAt int
 	saidOK bool
@@ -91,8 +87,7 @@ func (s *signing) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// sayings returns every kept line the sign-in printed that the link and the code do not repeat, made again only when it printed more or
-// showed a link. The caller holds the lock.
+// sayings returns buffered output lines excluding empty lines and lines duplicating link or code (caller must hold s.mu).
 func (s *signing) sayings() []string {
 	if s.saidOK && s.saidAt == s.wrote {
 		return s.said
@@ -110,8 +105,7 @@ func (s *signing) sayings() []string {
 	return said
 }
 
-// lines returns the page's lines at width w: the step to take with the link and the code, then the kept sign-in output that the link and
-// the code do not repeat. The wait shows in the foot, and the outcome in a toast.
+// lines renders the sign-in instructions, link/code facts, and buffered output for width w.
 func (s *signing) lines(w int) []string {
 	t := s.kit.Env.Theme
 	s.mu.Lock()
@@ -133,8 +127,7 @@ func (s *signing) lines(w int) []string {
 	return render.Blocks(steps, where, output)
 }
 
-// run opens the page as the next step in the job that started it and runs the sign-in. Going back from the page stops the sign-in. After
-// the sign-in, its result is saved and the job continues the way the target says.
+// run opens the sign-in page and executes the sign-in flow off the UI thread.
 func (s *signing) run() tea.Cmd {
 	ctx, cancel := context.WithCancel(s.kit.Env.Ctx)
 	hub := s.target.Hub
@@ -143,7 +136,7 @@ func (s *signing) run() tea.Cmd {
 		Key:    "providers.signin." + s.way.Spec,
 		Lines:  s.lines,
 		Follow: true,
-		// The page draws again only when the sign-in said something more, which it checks at each frame while the sign-in runs
+		// Redraw only when output or link state changes while running.
 		Frame: func() (int, bool) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -198,17 +191,16 @@ func (s *signing) run() tea.Cmd {
 		Env:     s.target.Getenv,
 		Profile: s.target.Profile,
 	}
-	// A page without its own variables reads the variables that this computer gave the window
+	// Fall back to process environment when no profile getenv callback is provided.
 	if prompter.Env == nil {
 		prompter.Env = os.Getenv
 	}
-	s.note = hub.Busy("Starting the sign-in to " + s.target.Provider.GetDisplayName() + "...")
+	s.note = hub.Busy("Starting sign-in to " + s.target.Provider.GetDisplayName() + "...")
 	return tea.Batch(show(), tui.Async(func() func() tea.Cmd {
-		// The provider's settings are read here, off the UI thread, before the sign-in that reads them starts
+		// Load provider settings off the UI thread before starting the sign-in flow.
 		prompter.Settings = s.values(ctx)
 		signed, err := s.way.Run(prompter)
-		// A sign-in the user left is dropped. One that finished while they stayed is kept to the end even if they leave meanwhile, so
-		// neither a provider nor an account is left half made
+		// Cancel if the user closed the page; once succeeded, finish persisting without cancellation to avoid partial state.
 		left := ctx.Err() != nil
 		var account *providerv1.Account
 		if err == nil && !left {
@@ -222,19 +214,19 @@ func (s *signing) run() tea.Cmd {
 			case err == nil && !left:
 				return s.target.Done(account)
 			case left:
-				// The page also hears that it closed when its dialog leaves the screen
-				return hub.Fail("The sign-in stopped because its page closed. Start it again to connect.")
+				// Closed callback also triggers when the dialog leaves the screen.
+				return hub.Fail("Sign-in cancelled because the page closed. Start again to connect.")
 			}
 			return hub.Fail(failure(err, s.target.Provider.GetDisplayName()))
 		}
 	}))
 }
 
-// Why a sign-in failed and what to do next, in words a user can act on
+// failure formats an actionable error message for a failed sign-in.
 func failure(err error, name string) string {
 	switch {
 	case credentials.Cancelled(err):
-		return "The sign-in was cancelled. Go back and try again."
+		return "Sign-in cancelled. Go back and try again."
 	case credentials.Unreachable(err):
 		return "icebath could not reach " + name + ". Check your internet connection or proxy, then go back and try again."
 	}
@@ -245,14 +237,14 @@ func failure(err error, name string) string {
 			return reason + ". Go back and try again to get a new code."
 		}
 	}
-	// The reason becomes its own sentence
+	// Format non-empty reason as a separate sentence.
 	if reason != "" {
 		reason = " " + strs.Capital(reason) + "."
 	}
-	return "The sign-in failed." + reason + " Go back and try again, or pick another way to connect."
+	return "Sign-in failed." + reason + " Go back and try again, or choose another connection method."
 }
 
-// Link or code shown on the page
+// shown returns the sign-in link (when link is true) or code.
 func (s *signing) shown(link bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -262,9 +254,9 @@ func (s *signing) shown(link bool) string {
 	return s.code
 }
 
-// Asks for a line in a form over the page, waiting until it is sent or the sign-in stops
+// ask prompts the user with a modal input over the sign-in page and blocks until submitted or cancelled.
 func (s *signing) ask(ctx context.Context, hub *cards.Hub, label string, secret bool) (string, bool) {
-	// answer receives the typed text, or nil when the form closes without an answer and the question can no longer be answered
+	// answer receives submitted text, or nil if the prompt was dismissed without input.
 	answer := make(chan *string, 1)
 	field := cards.Field{Label: strings.TrimRight(strings.TrimSpace(label), ":")}
 	if secret {
@@ -298,14 +290,14 @@ func (s *signing) open(hub *cards.Hub) tea.Cmd {
 	if link == "" {
 		return nil
 	}
-	hub.Busy("Opening the sign-in link in your browser...")
+	hub.Busy("Opening sign-in link in browser...")
 	return tui.Async(func() func() tea.Cmd {
 		err := browser.Open(s.kit.Env.Ctx, link)
 		return func() tea.Cmd {
 			if err != nil {
-				return hub.Fail("The browser did not open. Copy the link and open it yourself.")
+				return hub.Fail("Could not open browser. Copy the link and open it manually.")
 			}
-			return hub.Done("Opened the sign-in link in your browser.")
+			return hub.Done("Opened sign-in link in browser.")
 		}
 	})
 }
@@ -319,15 +311,14 @@ func (s *signing) copy(hub *cards.Hub, text, what string) tea.Cmd {
 		ok := clip.WriteText(s.kit.Env.Ctx, text)
 		return func() tea.Cmd {
 			if !ok {
-				return hub.Fail("Could not copy " + what + ". Select it on the screen and copy it yourself.")
+				return hub.Fail("Could not copy " + what + ". Select and copy it manually.")
 			}
 			return hub.Done("Copied " + what + ".")
 		}
 	})
 }
 
-// values returns the profile settings in the provider section, keyed by the name after the section prefix. The map is empty while the
-// provider has no section or when the settings cannot be read
+// values returns direct profile settings under the provider's section, keyed by setting name.
 func (s *signing) values(ctx context.Context) map[string]string {
 	values := map[string]string{}
 	if s.target.Provider.GetSection() == "" {

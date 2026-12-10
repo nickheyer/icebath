@@ -21,10 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// A driver call that ran past its deadline, whose effect on the screen is unknown
-var errDeadline = errors.New("the cua-driver call did not answer in time")
+// errDeadline indicates a driver MCP call timed out with an unknown effect.
+var errDeadline = errors.New("cua-driver call timed out")
 
-// What a driver tool call came to, flattened from every transport's shape
+// envelope normalizes a driver tool response across MCP and CLI transports.
 type envelope struct {
 	Data       any
 	Images     []string
@@ -33,7 +33,7 @@ type envelope struct {
 	IsError    bool
 }
 
-// Messages of calls whose effect on the screen is unknown, so nothing replays them
+// Error messages for non-replayable failures with unknown screen effects.
 var unknownOutcomes = map[string]string{
 	"transport_outcome_unknown": "cua-driver transport failed during {name}. The action outcome is unknown, so icebath did not replay it. Take " +
 		"fresh state before deciding whether to act again.",
@@ -42,14 +42,14 @@ var unknownOutcomes = map[string]string{
 		"whether to act again.",
 }
 
-// Failed envelope of a call whose outcome is unknown
+// unknownOutcome builds an error envelope for a call that cannot be safely replayed.
 func unknownOutcome(name string, cause error, code string) *envelope {
 	message := strings.ReplaceAll(unknownOutcomes[code], "{name}", name)
 	return &envelope{IsError: true, Data: message, Images: []string{}, Mimes: []string{}, Structured: map[string]any{"ok": false, "code": code,
 		"message": message, "operation": name, "next_step": "fresh_state", "detail": cause.Error()}}
 }
 
-// Flattens a tools/call result: the text parts joined, parsed when they hold JSON, the images and their types
+// extract converts a raw MCP tools/call result into an envelope.
 func extract(result map[string]any) *envelope {
 	out := &envelope{Images: []string{}, Mimes: []string{}, IsError: result["isError"] == true}
 	var chunks []string
@@ -92,7 +92,7 @@ func extract(result map[string]any) *envelope {
 	return out
 }
 
-// Text of a refused call, for telling one kind of refusal from another
+// text concatenates envelope data and structured content for error classification.
 func (e *envelope) text() string {
 	var chunks []string
 	for _, value := range []any{e.Data, e.Structured} {
@@ -113,7 +113,7 @@ func (e *envelope) text() string {
 	return strings.Join(chunks, "\n")
 }
 
-// The driver's refusal of a call because the session it was declared under ended, which declaring it again revives
+// endedSession reports whether the driver rejected a call because the declared session ended.
 func (e *envelope) endedSession() bool {
 	if e == nil || !e.IsError {
 		return false
@@ -123,17 +123,17 @@ func (e *envelope) endedSession() bool {
 		(strings.Contains(message, "has ended") || strings.Contains(message, "session ended"))
 }
 
-// Calls that open and close a session, exempt from the restarts before other calls
+// Session lifecycle tools exempt from automatic reconnect-before-call logic.
 var lifecycleCalls = map[string]bool{"start_session": true, "end_session": true}
 
-// Reads that are safe to run again after the transport broke
+// Read-only tools safe to retry after a transport failure.
 var replaySafe = map[string]bool{"get_cursor_position": true, "get_displays": true, "get_screen_size": true, "get_window_state": true, "list_apps": true,
 	"list_windows": true}
 
-// Longest the server may take to be ready
+// Maximum duration allowed for initial MCP server startup.
 const readyTimeout = 30 * time.Second
 
-// A connection to the driver: its MCP server started on first use and again after it dropped, the CLI as the transport of last resort
+// session manages the cua-driver MCP connection, with automatic reconnects and CLI fallback for reads.
 type session struct {
 	driver *Driver
 	config *config.Config
@@ -150,7 +150,7 @@ type session struct {
 	suspect    atomic.Bool
 	declared   string
 	generation int
-	// Told when the transport is replaced, so what the old one minted is forgotten
+	// Invoked when the transport reconnects to clear cached element tokens and targets.
 	reset func()
 }
 
@@ -158,7 +158,7 @@ func newSession(d *Driver, cfg *config.Config, daemon *daemon) *session {
 	return &session{driver: d, config: cfg, daemon: daemon, capabilities: map[string]map[string]bool{}, schemas: map[string]map[string]any{}}
 }
 
-// Starts the server, reached within the ready timeout, saying where it stuck when it did not
+// open connects and initializes the MCP server within readyTimeout.
 func (s *session) open(ctx context.Context) error {
 	phase := "binary-check"
 	type opened struct {
@@ -190,8 +190,8 @@ func (s *session) open(ctx context.Context) error {
 		mu.Lock()
 		stuck := phase
 		mu.Unlock()
-		return fmt.Errorf("The cua-driver session was not ready after %ds, stuck in the phase %s. Run Health in /computer and check "+
-			"the icebath log for the phase timings.", int(readyTimeout.Seconds()), cmp.Or(stuck, "unknown"))
+		return fmt.Errorf("cua-driver session was not ready after %ds (stuck at %s). Run Health in /computer and check "+
+			"the icebath log for phase timings.", int(readyTimeout.Seconds()), cmp.Or(stuck, "unknown"))
 	}
 	if got.err != nil {
 		return fmt.Errorf("cua-driver session setup failed: %w", got.err)
@@ -206,14 +206,14 @@ func (s *session) open(ctx context.Context) error {
 	return nil
 }
 
-// Spawns the server the private daemon, the profile's override or the managed driver runs, and handshakes with it
+// connect launches the MCP server (via daemon proxy, sandbox, or local binary) and completes initialization.
 func (s *session) connect(ctx context.Context, phase func(string)) (*client, error) {
 	start := time.Now()
 	binary, err := s.driver.Command(s.config, "")
 	if err != nil {
 		return nil, err
 	}
-	// A screen in the terminal backend's sandbox is driven by the driver inside it, which needs none here
+	// Sandboxed desktops run cua-driver inside the container, so no host binary is required.
 	var sandboxed []string
 	var sandboxEnv map[string]string
 	if s.daemon == nil || binary == "" {
@@ -258,7 +258,7 @@ func (s *session) connect(ctx context.Context, phase func(string)) (*client, err
 	return c, nil
 }
 
-// Keeps the capabilities and input schema of each tool tools/list names
+// discover caches tool capabilities and input schemas from tools/list.
 func (s *session) discover(ctx context.Context, c *client) {
 	capabilities, schemas := map[string]map[string]bool{}, map[string]map[string]any{}
 	defer func() {
@@ -297,7 +297,7 @@ func (s *session) discover(ctx context.Context, c *client) {
 	}
 }
 
-// Opens the server once
+// start ensures the MCP session is open.
 func (s *session) start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -311,7 +311,7 @@ func (s *session) start(ctx context.Context) error {
 	return nil
 }
 
-// Closes the server
+// stop closes the active MCP client.
 func (s *session) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -338,7 +338,7 @@ func (s *session) transportReset() {
 	}
 }
 
-// The driver lists the capability for the tool, or for any tool when none is named
+// supports reports whether capability is advertised for tool (or any tool if empty).
 func (s *session) supports(capability, tool string) bool {
 	s.state.Lock()
 	defer s.state.Unlock()
@@ -353,7 +353,7 @@ func (s *session) supports(capability, tool string) bool {
 	return false
 }
 
-// The driver lists the tool
+// has reports whether the driver advertised tool.
 func (s *session) has(tool string) bool {
 	s.state.Lock()
 	defer s.state.Unlock()
@@ -361,7 +361,7 @@ func (s *session) has(tool string) bool {
 	return ok
 }
 
-// The tool's live input schema takes the property
+// takes reports whether tool's input schema includes property.
 func (s *session) takes(tool, property string) bool {
 	s.state.Lock()
 	defer s.state.Unlock()
@@ -376,13 +376,13 @@ func (s *session) discovered() bool {
 	return len(s.capabilities) > 0
 }
 
-// The stream broke in a way reconnecting fixes
+// closedErr reports whether err indicates a broken stdio stream that reconnecting can recover.
 func closedErr(err error) bool {
 	return errors.Is(err, errClosed) || errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, io.ErrClosedPipe)
 }
 
-// The private daemon's proxy was congested, which a retry or the CLI transport gets past
+// transientErr reports whether err is a transient daemon proxy error.
 func transientErr(err error) bool {
 	msg := err.Error()
 	for _, needle := range []string{"Resource temporarily unavailable", "os error 35", "daemon transport error", "daemon proxy"} {
@@ -393,13 +393,13 @@ func transientErr(err error) bool {
 	return false
 }
 
-// One call on the live client within the timeout
+// once sends a single MCP tools/call request with the specified timeout.
 func (s *session) once(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*envelope, error) {
 	s.state.Lock()
 	c := s.client
 	s.state.Unlock()
 	if c == nil {
-		return nil, errors.New("the computer use driver session has no MCP client")
+		return nil, errors.New("cua-driver session has no active MCP client")
 	}
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -416,7 +416,7 @@ func (s *session) once(ctx context.Context, name string, args map[string]any, ti
 	return extract(raw), nil
 }
 
-// Declares the session's public label again, logging the driver's refusal
+// redeclare re-registers the public session label via start_session.
 func (s *session) redeclare(ctx context.Context, timeout time.Duration, failure string) (bool, error) {
 	args := map[string]any{"session": nil}
 	if s.declared != "" {
@@ -432,7 +432,7 @@ func (s *session) redeclare(ctx context.Context, timeout time.Duration, failure 
 	return !result.IsError, nil
 }
 
-// Starts a stopped session, or replaces the server altogether, then declares the session's label again
+// recreate starts or restarts the MCP session and redeclares the session label.
 func (s *session) recreate(ctx context.Context, name string, timeout time.Duration, message string, restart, clearSuspect bool) error {
 	log.Warn().Msgf(message, name)
 	if !restart {
@@ -463,25 +463,24 @@ func (s *session) recreate(ctx context.Context, name string, timeout time.Durati
 		}
 	}
 	if s.declared != "" {
-		if _, err := s.redeclare(ctx, timeout, "cua-driver public session label %s could not be restored: %s"); err != nil {
+		if _, err := s.redeclare(ctx, timeout, "failed to restore cua-driver session label %s: %s"); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// One driver tool call: a suspect or stopped session made again first, a timeout failing closed, a dropped stream reconnected once and
-// only reads run again, a congested daemon falling back to the CLI for reads
+// call executes a driver tool call with session recovery, fail-closed timeouts, and read-only CLI fallback.
 func (s *session) call(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*envelope, error) {
 	if !lifecycleCalls[name] {
 		if s.suspect.Load() {
-			if err := s.recreate(ctx, name, timeout, "cua-driver session suspect after an earlier MCP timeout, so it is recreated before %s", true,
+			if err := s.recreate(ctx, name, timeout, "cua-driver session marked suspect after prior timeout, recreating before %s", true,
 				true); err != nil {
 				return nil, err
 			}
 		}
 		if !s.started.Load() {
-			if err := s.recreate(ctx, name, timeout, "cua-driver session not active on %s, so it is started again before the call", false, false); err != nil {
+			if err := s.recreate(ctx, name, timeout, "cua-driver session inactive on %s, restarting before call", false, false); err != nil {
 				return nil, err
 			}
 		}
@@ -494,19 +493,19 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 		switch {
 		case errors.Is(err, errDeadline):
 			s.suspect.Store(true)
-			log.Warn().Msgf("cua-driver MCP timed out on %s, so the session is marked suspect and recreated before the next call", name)
+			log.Warn().Msgf("cua-driver MCP timed out on %s; marking session suspect for recreation", name)
 			return unknownOutcome(name, err, "timeout_outcome_unknown"), nil
 		case transientErr(err):
 			if !replaySafe[name] {
 				s.transportReset()
 				return unknownOutcome(name, err, "transport_outcome_unknown"), nil
 			}
-			log.Warn().Msgf("cua-driver MCP transport failed on %s (%v), so the CLI transport is used", name, err)
+			log.Warn().Msgf("cua-driver MCP transport failed on %s (%v); falling back to CLI", name, err)
 			return s.viaCLI(ctx, name, args, timeout)
 		case !closedErr(err):
 			return nil, err
 		}
-		if rerr := s.recreate(ctx, name, timeout, "cua-driver MCP session closed during %s, so it reconnects once", true, false); rerr != nil {
+		if rerr := s.recreate(ctx, name, timeout, "cua-driver MCP session closed during %s, reconnecting", true, false); rerr != nil {
 			return nil, rerr
 		}
 		if !replaySafe[name] {
@@ -522,8 +521,8 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 		s.declared = declared
 	case result.endedSession():
 		if s.declared != "" && !lifecycleCalls[name] {
-			log.Warn().Msgf("cua-driver session %s ended during %s, so it is revived and the call tried once more", s.declared, name)
-			revived, err := s.redeclare(ctx, timeout, "cua-driver session %s could not be revived: %s")
+			log.Warn().Msgf("cua-driver session %s ended during %s, restarting session and retrying", s.declared, name)
+			revived, err := s.redeclare(ctx, timeout, "failed to restart cua-driver session %s: %s")
 			if err != nil {
 				return nil, err
 			}
@@ -539,10 +538,10 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 	return result, nil
 }
 
-// Attempts of the CLI transport, backing off from half a second doubling
+// Maximum CLI fallback retry attempts with exponential backoff starting at 500ms.
 const cliAttempts = 4
 
-// Runs `cua-driver call` until it prints JSON, failing at once when the machine wide daemon the CLI needs is down
+// cliJSON runs cua-driver call with retries until valid JSON is returned, aborting immediately if the daemon is down.
 func cliJSON(ctx context.Context, argv []string, env map[string]string, name string, timeout time.Duration) (any, error) {
 	backoff, last := 500*time.Millisecond, ""
 	for attempt := range cliAttempts {
@@ -553,8 +552,8 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 		text := strings.TrimSpace(out.stdout)
 		last = cmp.Or(text, strings.TrimSpace(out.stderr))
 		if strings.Contains(text, "daemon is not running") || strings.Contains(out.stderr, "daemon is not running") {
-			return nil, fmt.Errorf("cua-driver CLI fallback for %s unavailable: the machine-wide cua-driver daemon is not running. The CLI transport "+
-				"needs it, while the MCP runtime does not.", name)
+			return nil, fmt.Errorf("cua-driver CLI fallback for %s unavailable: the system cua-driver daemon is not running "+
+				"(required by CLI transport, not MCP).", name)
 		}
 		start := -1
 		for _, i := range []int{strings.Index(text, "{"), strings.Index(text, "[")} {
@@ -569,7 +568,7 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 			}
 		}
 		if attempt < cliAttempts-1 {
-			log.Warn().Msgf("cua-driver CLI fallback for %s did not return JSON (attempt %d of %d), trying again in %.1fs", name, attempt+1,
+			log.Warn().Msgf("cua-driver CLI fallback for %s returned non-JSON (attempt %d/%d), retrying in %.1fs", name, attempt+1,
 				cliAttempts, backoff.Seconds())
 			select {
 			case <-ctx.Done():
@@ -582,7 +581,7 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 	return nil, fmt.Errorf("cua-driver CLI fallback for %s did not return JSON after %d attempts: %s", name, cliAttempts, last)
 }
 
-// A `cua-driver call` reply as an envelope, its screenshot read from the file it was asked to write when it inlined none
+// cliEnvelope converts parsed CLI JSON output into an envelope, loading any external screenshot file.
 func cliEnvelope(parsed any, shot string) *envelope {
 	obj, ok := parsed.(map[string]any)
 	if !ok {
@@ -610,7 +609,7 @@ func cliEnvelope(parsed any, shot string) *envelope {
 	return out
 }
 
-// A JSON number as Python prints it, whole ones without a fraction
+// number formats whole float64 values as int64 for Python-compatible display.
 func number(v any) any {
 	if f, ok := v.(float64); ok && f == float64(int64(f)) {
 		return int64(f)
@@ -618,7 +617,7 @@ func number(v any) any {
 	return v
 }
 
-// The call made through `cua-driver call`, the screenshot of get_window_state routed through a temp file in the profile's scratch folder
+// viaCLI executes a driver tool via `cua-driver call`, staging get_window_state screenshots through a scratch file.
 func (s *session) viaCLI(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*envelope, error) {
 	call := map[string]any{}
 	for k, v := range args {

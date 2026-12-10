@@ -9,25 +9,25 @@ import (
 	"strings"
 )
 
-// One block of a server sent event stream
+// Frame represents a single parsed Server-Sent Events block.
 type Frame struct {
 	Event string
 	Data  string
 	ID    string
 	Retry string
-	// Comment lines, and the other fields by name
+	// Comment lines and non-standard SSE fields.
 	Comments []string
 	Fields   map[string]string
-	// HTTP status a comment or status field of the frame names, 0 for none
+	// HTTP status extracted from comment or status fields, or 0 if absent.
 	Status int
 }
 
-// Whether the frame carries nothing at all, such as the blank line of a keepalive
+// Empty reports whether the frame has no event, ID, retry, data, or custom fields (such as a keepalive comment).
 func (f *Frame) Empty() bool {
 	return f.Event == "" && f.ID == "" && f.Retry == "" && len(f.Fields) == 0 && f.Data == ""
 }
 
-// Reads the frames of a server sent event stream one at a time
+// Events decodes SSE frames sequentially from an io.Reader.
 type Events struct {
 	reader *bufio.Reader
 	done   bool
@@ -37,7 +37,7 @@ func NewEvents(body io.Reader) *Events {
 	return &Events{reader: bufio.NewReaderSize(body, 64*1024)}
 }
 
-// The next frame, io.EOF once the stream ends
+// Next reads the next SSE frame, returning io.EOF when the stream ends.
 func (e *Events) Next() (*Frame, error) {
 	if e.done {
 		return nil, io.EOF
@@ -102,7 +102,7 @@ func (e *Events) Next() (*Frame, error) {
 	}
 }
 
-// Frames of text that looks like a server sent event stream
+// ParseEvents parses all SSE frames from text.
 func ParseEvents(text string) []*Frame {
 	var frames []*Frame
 	events := NewEvents(strings.NewReader(text))
@@ -117,7 +117,7 @@ func ParseEvents(text string) []*Frame {
 
 var statusCode = regexp.MustCompile(`(?i)(?:HTTP_STATUS/)?\b([1-5]\d\d)\b`)
 
-// HTTP status a comment or status field of the frame names
+// status extracts an HTTP status code from frame comments or status fields.
 func (f *Frame) status() int {
 	candidates := append([]string{}, f.Comments...)
 	for _, key := range []string{"status", "status_code", "http_status"} {
@@ -133,7 +133,7 @@ func (f *Frame) status() int {
 	return 0
 }
 
-// HTTP status a number or a text such as HTTP_STATUS/429 names, 0 for none
+// StatusOf extracts a valid HTTP status code (100-599) from a number or string, or returns 0.
 func StatusOf(value any) int {
 	switch v := value.(type) {
 	case int:
@@ -153,11 +153,11 @@ func StatusOf(value any) int {
 	return 0
 }
 
-// Field names of a server sent event stream
+// Standard SSE field names.
 var eventFields = []string{"event", "data", "id", "retry"}
 
-// Whether streamed text may still be the start of an event stream's control block rather than words of the reply, as a relay that
-// forwards an upstream error as content sends
+// MaybeEvents reports whether text starts with SSE control syntax rather than model output
+// (used to detect error payloads relayed as SSE text).
 func MaybeEvents(text string) bool {
 	stripped := strings.TrimLeft(text, " \t\r\n")
 	if stripped == "" {

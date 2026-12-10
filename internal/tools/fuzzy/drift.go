@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Lengths of each run of backslashes in order
+// runs returns the lengths of consecutive backslash runs in s.
 func runs(s string) []int {
 	var out []int
 	for i := 0; i < len(s); {
@@ -23,7 +23,7 @@ func runs(s string) []int {
 	return out
 }
 
-// Every run of backslashes cut to half its length
+// halve halves the length of each backslash run in s.
 func halve(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -42,7 +42,7 @@ func halve(s string) string {
 	return b.String()
 }
 
-// Doubled backslashes of old_string halved when the halved text is in the file and new_string has no backslash to get wrong
+// correctDoubling halves doubled backslashes in old when the halved string matches content and new contains no backslashes.
 func correctDoubling(old, new, content string) (string, string, error) {
 	if !strings.Contains(old, `\`) || strings.Contains(content, old) {
 		return old, new, nil
@@ -65,7 +65,7 @@ func correctDoubling(old, new, content string) (string, string, error) {
 
 var unescapeQuotes = strings.NewReplacer(`\'`, `'`, `\"`, `"`)
 
-// Whether every quote of each escaped kind has exactly one backslash before it, in every text
+// spuriousQuotes reports whether every escaped quote in texts has a single leading backslash.
 func spuriousQuotes(texts ...string) bool {
 	for _, quote := range []byte{'\'', '"'} {
 		escaped := `\` + string(quote)
@@ -90,7 +90,7 @@ func spuriousQuotes(texts ...string) bool {
 	return true
 }
 
-// Spurious quote escapes stripped from both texts when the stripped old_string is in the file
+// correctQuotes strips spurious quote backslashes from old and new when the unescaped old matches content.
 func correctQuotes(old, new, content string) (string, string, error) {
 	suspect := strings.Contains(old, `\'`) && strings.Contains(new, `\'`) || strings.Contains(old, `\"`) && strings.Contains(new, `\"`)
 	if !suspect || strings.Contains(content, old) || !spuriousQuotes(old, new) {
@@ -114,7 +114,7 @@ func correctQuotes(old, new, content string) (string, string, error) {
 	return stripped, unescapeQuotes.Replace(new), nil
 }
 
-// Texts with a verified quote or backslash escaping artifact corrected, and the note saying what was corrected
+// correctDrift fixes verified JSON double-escaping artifacts in old/new and returns a summary note.
 func correctDrift(old, new, content string) (string, string, string, error) {
 	fixedOld, fixedNew, err := correctQuotes(old, new, content)
 	if err != nil {

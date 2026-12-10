@@ -3,36 +3,36 @@ package config
 const (
 	Key   = "sessions"
 	Store = Key + ".store"
-	// Deletes old sessions when the server starts, and how old they must be
+	// Automatic cleanup of old sessions on server startup and retention threshold.
 	AutoPrune     = Key + ".auto_prune"
 	RetentionDays = Key + ".retention_days"
-	// When the question about a low disk may be asked again, after a person put it off
+	// Cooldown before re-prompting about low disk space after snoozing.
 	PruneAsk = Key + ".auto_prune_ask_after"
-	// Least time between automatic archive or cleanup runs
+	// Minimum interval between automatic archive or cleanup runs.
 	MinIntervalHours = Key + ".min_interval_hours"
 	VacuumAfterPrune = Key + ".vacuum_after_prune"
-	// Least time between compactions of the store
+	// Minimum interval between database compactions.
 	MinVacuumIntervalDays = Key + ".min_vacuum_interval_days"
 	AutoArchive           = Key + ".auto_archive"
 	AutoArchiveDays       = Key + ".auto_archive_days"
-	// How long a session keeps running after its last window went away, and how long after a reply with no window watching
+	// Idle timeouts after the last window closes or after a reply without an active window.
 	KeptAfterWindow   = Key + ".kept_after_window_s"
 	KeptAfterReply    = Key + ".kept_after_reply_s"
 	MaxExportMessages = Key + ".max_export_messages"
 	MaxResumeMessages = Key + ".max_resume_messages"
 	ShowSubagents     = Key + ".show_subagents"
-	// Sessions one terminal, every terminal of one profile and the server keep open, and those running a turn at once
+	// Open session limits per terminal, per profile, server-wide, and for concurrent replies.
 	MaxOpenPerTerminal = Key + ".max_open_per_terminal"
 	MaxLivePerProfile  = Key + ".max_live_per_profile"
 	MaxLive            = Key + ".max_live_sessions"
 	MaxConcurrent      = Key + ".max_concurrent_sessions"
-	// Remembers each terminal's session so it can be continued there
+	// Remember the last session per terminal for continuation.
 	TerminalContinue = Key + ".terminal_continue"
-	// The app opens on the newest session of its profile rather than a new session
+	// Open the profile's latest session at startup instead of starting a new one.
 	ResumeLast = Key + ".resume_last"
 )
 
-// Turns cut short when the server stopped, run again when it starts
+// Settings for resuming replies interrupted by a server shutdown.
 const (
 	AutoContinue          = Key + ".auto_continue"
 	AutoContinueEnabled   = AutoContinue + ".enabled"

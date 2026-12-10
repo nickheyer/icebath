@@ -23,8 +23,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "security_guidance.rules", Title: "Security guidance", Area: doctor.AreaSafety, Order: 60, Run: c.rules}}
 }
 
-// Whether every pattern of security guidance compiled, and the variables of the environment that override its settings. Nothing to say
-// while it is off by its setting
+// rules verifies that all security guidance patterns compile and reports active environment overrides.
 func (c checks) rules(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	broken := c.guidance.Broken()
@@ -34,15 +33,15 @@ func (c checks) rules(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Patterns of security guidance that do not compile warn of nothing",
-			Detail: strings.Join(names, ", "), Fix: "This build of icebath carries a broken pattern; update icebath.", Key: "broken"})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Invalid security guidance patterns will not trigger warnings",
+			Detail: strings.Join(names, ", "), Fix: "This build of icebath includes a broken pattern; update icebath.", Key: "broken"})
 	}
 	if over := guidance.Overrides(cfg); len(over) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Variables of the environment override the settings of security guidance",
-			Detail: strs.And(over), Fix: "Unset them in the profile's .env when the settings are to decide.", Key: "overrides"})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Environment variables override security guidance settings",
+			Detail: strs.And(over), Fix: "Unset them in the profile .env to let config settings control behavior.", Key: "overrides"})
 	}
 	if len(out) == 0 && guidance.On(cfg) {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Security guidance checks what the agent writes with " +
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Security guidance checks agent writes against " +
 			strs.Count(len(guidance.Rules), "pattern")})
 	}
 	return out, nil

@@ -18,14 +18,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Limit on the Models API pages one listing reads
+// maxPages caps pagination when listing Anthropic models.
 const maxPages = 20
 
-// Betas the listing asks for with a sign-in token, which Anthropic wants of every request a subscription signs
+// signedBetas are beta headers required for OAuth subscription requests.
 var signedBetas = []string{"interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14", "claude-code-20250219",
 	"oauth-2025-04-20"}
 
-// Start of the name of every beta that asks for the 1M-token window, which Anthropic refuses to an account it has not opened that window to
+// longContext is the prefix for 1M-token context beta headers.
 const longContext = "context-1m-"
 
 // catalog lists an Anthropic account's models from the Models API.
@@ -37,11 +37,7 @@ func Register(registry *models.Registry) {
 
 func (catalog) Kinds() []string { return []string{anthropicconfig.Name} }
 
-// List reads every Models API page with the route's credential, an API key or a sign-in token, and returns each model with every
-// fact the reply states: its name, the moment it was made, its window and output limit, and the abilities its capabilities object lists.
-// Every page carries the betas of the listing's own and then those of the route's anthropic-beta header, each once. A page Anthropic
-// refuses with a 400 because the account has no 1M-token window is asked once more without the betas that ask for it, and the pages after
-// it go without them too. A model a later page lists again is kept once, where it was first listed.
+// List fetches all pages from Anthropic's Models API and returns each model's capabilities.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	if strings.TrimSpace(route.APIKey) == "" {
@@ -69,9 +65,9 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 			return data, err
 		}
 		retried, betas = true, kept
-		// The header stays, empty when no beta is left, so the route's own anthropic-beta header does not bring the refused beta back
+		// Keep an explicit header (even empty) so route headers cannot reintroduce the rejected beta.
 		headers[provider.Betas] = strings.Join(betas, ",")
-		log.Debug().Msg("Anthropic refused the 1M-token window to the account, so its models are listed without asking for it")
+		log.Debug().Msg("Anthropic rejected the 1M-token context beta. Retrying model listing without it")
 		return models.GetJSON(ctx, env.Config, address, 8*time.Second, headers)
 	}
 	var rows []provider.Facts
@@ -83,12 +79,12 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 		}
 		object, ok := data.(map[string]any)
 		if !ok {
-			log.Debug().Msg("Anthropic's Models API answered with something other than an object, so no model was read")
+			log.Debug().Msg("Anthropic Models API returned a non-object response")
 			return nil, false
 		}
 		items, ok := object["data"].([]any)
 		if !ok {
-			log.Debug().Msg("Anthropic's Models API answered without a data list, so no model was read")
+			log.Debug().Msg("Anthropic Models API response is missing a data array")
 			return nil, false
 		}
 		for _, row := range Read(items) {
@@ -104,7 +100,7 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return rows, true
 }
 
-// joined returns the betas given, then each beta of the route's anthropic-beta header that is not among them, in the order written.
+// joined merges own betas with unique betas from routed headers.
 func joined(own []string, routed map[string]string) []string {
 	betas := slices.Clone(own)
 	for _, name := range slices.Sorted(maps.Keys(routed)) {
@@ -120,8 +116,7 @@ func joined(own []string, routed map[string]string) []string {
 	return betas
 }
 
-// longContextRefused reports whether the failure is the refusal the classifier reads as the sign-in's long context beta forbidden: the
-// account has no 1M-token window.
+// longContextRefused reports whether err indicates the account does not have access to the 1M-token context beta.
 func longContextRefused(env *models.Env, err error) bool {
 	failure, ok := errors.AsType[*models.StatusError](err)
 	if !ok {
@@ -131,7 +126,7 @@ func longContextRefused(env *models.Env, err error) bool {
 	return refused.Reason == provider.ReasonLongContextBeta
 }
 
-// target returns the base URL's address for one Models API page, starting after the given model id when one is given.
+// target builds the Models API URL for a page starting after after.
 func target(base, after string) string {
 	endpoint := strings.TrimRight(strings.TrimSpace(base), "/")
 	if endpoint == "" {
@@ -148,7 +143,7 @@ func target(base, after string) string {
 	return address + "?" + query.Encode()
 }
 
-// next returns the id the next page starts after, empty when the page is the last or its cursor was seen before.
+// next extracts the pagination cursor, returning "" at the end or on a repeated cursor.
 func next(page map[string]any, seen map[string]bool) string {
 	last, _ := page["last_id"].(string)
 	if page["has_more"] != true || last == "" || seen[last] {
@@ -158,20 +153,20 @@ func next(page map[string]any, seen map[string]bool) string {
 	return last
 }
 
-// Read returns what each item on one Models API page states, in the page's order. An item without an id is left out.
+// Read parses model entries from a Models API page, skipping items without an ID.
 func Read(items []any) []provider.Facts {
 	rows := make([]provider.Facts, 0, len(items))
 	for _, raw := range items {
 		item, ok := raw.(map[string]any)
 		if !ok {
-			log.Debug().Msg("Anthropic's Models API listed an item that is not an object, so it was not read")
+			log.Debug().Msg("Skipping non-object entry in Anthropic Models API response")
 			continue
 		}
 		facts, ok := models.Listed(item)
 		if !ok {
 			continue
 		}
-		// Every model the Models API lists answers the Messages API
+		// All models from the Models API support the Messages API.
 		facts.Kind = "chat"
 		if limit, ok := item["max_input_tokens"].(float64); ok && limit > 0 {
 			facts.Window, facts.MaxInput = int(limit), int(limit)
@@ -182,7 +177,7 @@ func Read(items []any) []provider.Facts {
 		if raw, stated := item["capabilities"]; stated && raw != nil {
 			capabilities, ok := raw.(map[string]any)
 			if !ok {
-				log.Debug().Str("model", facts.ID).Msg("Anthropic listed a model's capabilities in an unknown shape, so they were not read")
+				log.Debug().Str("model", facts.ID).Msg("Ignoring model capabilities with unexpected JSON structure")
 			} else {
 				abilities(capabilities, &facts)
 			}
@@ -192,7 +187,7 @@ func Read(items []any) []provider.Facts {
 	return rows
 }
 
-// supported returns what the capability's supported flag states: yes, no, or unknown when the capability or its flag is missing.
+// supported returns a Tri indicating whether capability["supported"] is true, false, or unknown.
 func supported(capability any) provider.Tri {
 	object, _ := capability.(map[string]any)
 	if on, ok := object["supported"].(bool); ok {
@@ -201,8 +196,7 @@ func supported(capability any) provider.Tri {
 	return provider.Unknown
 }
 
-// abilities takes what a listed model's capabilities object states: image and PDF input, structured outputs, thinking with the
-// kinds of it the model takes, and the efforts it takes. A capability the object does not state stays unknown.
+// abilities populates model input modalities, structured output, and reasoning capabilities.
 func abilities(capabilities map[string]any, facts *provider.Facts) {
 	inputs := []string{"text"}
 	if supported(capabilities["image_input"]) == provider.Yes {

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Tri is a fact that is true, false, or unknown because no source states it.
+// Tri represents a three-state boolean fact: Unknown, Yes, or No.
 type Tri int8
 
 const (
@@ -25,7 +25,7 @@ func TriOf(stated bool) Tri {
 	return No
 }
 
-// Or returns t when a source stated it, otherwise the fallback.
+// Or returns true if t is Yes, false if t is No, or fallback if t is Unknown.
 func (t Tri) Or(fallback bool) bool {
 	if t == Unknown {
 		return fallback
@@ -33,57 +33,56 @@ func (t Tri) Or(fallback bool) bool {
 	return t == Yes
 }
 
-// Reasoning holds the reasoning facts that a source states for a model. Known is false when no source states any.
+// Reasoning describes a model's reasoning capabilities. Known is false when no source provides reasoning metadata.
 type Reasoning struct {
 	Known bool `json:"known,omitempty"`
 	// Takes reports whether the model accepts reasoning fields.
 	Takes bool `json:"takes,omitempty"`
-	// Mandatory reports whether the provider refuses a request that turns reasoning off.
+	// Mandatory reports whether the provider rejects requests that disable reasoning.
 	Mandatory bool `json:"mandatory,omitempty"`
-	// Toggle reports whether the source lists an on and off switch for reasoning.
+	// Toggle reports whether the source lists an on/off switch for reasoning.
 	Toggle bool `json:"toggle,omitempty"`
-	// Budget reports whether the model accepts a reasoning budget in tokens.
+	// Budget reports whether the model accepts a reasoning token budget.
 	Budget bool `json:"budget,omitempty"`
-	// Efforts lists the effort names the source gives, weakest first when the source orders them.
+	// Efforts lists supported effort levels, weakest first when ordered by the source.
 	Efforts []string `json:"efforts,omitempty"`
-	// Default is the effort the provider uses when a request does not ask for one.
+	// Default is the effort used when a request omits one.
 	Default string `json:"default,omitempty"`
-	// Carrier is the reply field that holds the model's reasoning text.
+	// Carrier is the response field containing reasoning text.
 	Carrier string `json:"carrier,omitempty"`
 }
 
-// Mode is a speed or service tier that a source lists for a model: the request fields and headers that ask for it, and its price.
+// Mode describes a speed or service tier for a model, including its request fields, headers, and price.
 type Mode struct {
 	Body    map[string]any    `json:"body,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Price   *Price            `json:"price,omitempty"`
 }
 
-// Facts holds everything known at run time about one model on one route. A field is empty until a source states it: the profile's
-// overrides, the provider's own listing, the provider's replies and refusals, the models.dev registry, or a probe of a local server.
+// Facts aggregates known metadata for one model on one route from overrides, provider listings, refusals, models.dev, and local probes.
 type Facts struct {
 	ID    string `json:"id"`
 	Title string `json:"title,omitempty"`
-	// Kind is the model's output as the source names it: chat, embedding, image, video, speech, transcription or rerank.
+	// Kind is the model modality (chat, embedding, image, video, speech, transcription, or rerank).
 	Kind string `json:"kind,omitempty"`
-	// Vendor is the model's maker as the source names it.
+	// Vendor is the model creator.
 	Vendor string `json:"vendor,omitempty"`
-	// Canonical is the id that the maker uses for the model, when the listing gives it under another id.
+	// Canonical is the creator's canonical model ID when a listing uses an alias.
 	Canonical string `json:"canonical,omitempty"`
 	// Repo is the model's Hugging Face repository.
 	Repo string `json:"repo,omitempty"`
 
-	// Window, MaxInput and MaxOutput are sizes in tokens.
+	// Window, MaxInput, and MaxOutput are token limits.
 	Window    int `json:"window,omitempty"`
 	MaxInput  int `json:"max_input,omitempty"`
 	MaxOutput int `json:"max_output,omitempty"`
-	// MinOutput is the least output cap in tokens that the provider takes for the model.
+	// MinOutput is the minimum output token cap accepted by the provider.
 	MinOutput int `json:"min_output,omitempty"`
-	// Largest is the window that the provider accepts on request when it is above Window.
+	// Largest is the extended context window accepted on request when larger than Window.
 	Largest int `json:"largest,omitempty"`
-	// Usable is the window share that the provider lets a request fill.
+	// Usable is the fraction of the context window that requests may fill.
 	Usable float64 `json:"usable,omitempty"`
-	// CompactAt is the session size in tokens at which the provider wants the session compacted.
+	// CompactAt is the token threshold at which the provider requests session compaction.
 	CompactAt int `json:"compact_at,omitempty"`
 
 	Inputs  []string `json:"inputs,omitempty"`
@@ -93,44 +92,42 @@ type Facts struct {
 	Temperature Tri `json:"temperature,omitempty"`
 	Structured  Tri `json:"structured,omitempty"`
 	Caching     Tri `json:"caching,omitempty"`
-	// DeveloperInstructions reports whether the model takes its instructions as a developer message: at the start of a Responses request's
-	// input instead of in the instructions field, and as the role of a chat request's leading system message.
+	// DeveloperInstructions reports whether the model accepts instructions as a developer message rather than in the instructions or leading system field.
 	DeveloperInstructions Tri `json:"developer_instructions,omitempty"`
-	// StopCut reports whether the provider ends a reply cut at its output limit with the finish reason stop.
+	// StopCut reports whether the provider ends truncated replies with finish reason stop.
 	StopCut Tri `json:"stop_cut,omitempty"`
-	// CacheKey reports whether the model takes a prompt cache key.
+	// CacheKey reports whether the model accepts a prompt cache key.
 	CacheKey Tri `json:"cache_key,omitempty"`
-	// Compacts reports whether the provider compacts a conversation itself.
+	// Compacts reports whether the provider compacts conversations server-side.
 	Compacts Tri `json:"compacts,omitempty"`
-	// Markers reports whether the model takes cache markers.
+	// Markers reports whether the model accepts cache markers.
 	Markers Tri `json:"markers,omitempty"`
 
 	Reasoning Reasoning `json:"reasoning,omitzero"`
-	// APIs lists the APIs the provider serves the model over, as its listing names them, the one it prefers first.
+	// APIs lists supported API modes in preference order.
 	APIs []APIMode `json:"apis,omitempty"`
-	// Modes maps a speed or service tier name to its request fields and price.
+	// Modes maps speed or service tier names to request fields and pricing.
 	Modes map[string]Mode `json:"modes,omitempty"`
 	Price *Price          `json:"price,omitempty"`
-	// Voices lists the voices of a speech model.
+	// Voices lists available voices for a speech model.
 	Voices []string `json:"voices,omitempty"`
 
-	// Rank is the model's place in the provider's own order, 1 first. It is 0 when the provider gives no order.
+	// Rank is the model's 1-based position in the provider's ordering, or 0 if unranked.
 	Rank   int  `json:"rank,omitempty"`
 	Hidden bool `json:"hidden,omitempty"`
-	// Gated is true for a model that only the account's own listing offers, such as one the account's plan opens or one the account owns
-	// itself. A kept listing the provider has not confirmed since leaves it out of a catalog
+	// Gated is true for models returned only in an account-specific listing (such as plan-gated or custom models).
 	Gated      bool      `json:"gated,omitempty"`
 	Deprecated bool      `json:"deprecated,omitempty"`
 	Default    bool      `json:"default,omitempty"`
 	Released   time.Time `json:"released,omitzero"`
 
-	// Refused maps a request field that the provider refused for the model to the remedy the refusal gave.
+	// Refused maps rejected request fields to their learned remedy.
 	Refused map[string]string `json:"refused,omitempty"`
-	// Extra holds listing fields that only the kind's own hooks read.
+	// Extra holds provider-specific listing fields.
 	Extra map[string]any `json:"extra,omitempty"`
 }
 
-// Fill copies into f every fact that f does not state and other does.
+// Fill populates unset fields in f from other.
 func (f *Facts) Fill(other Facts) {
 	text := func(own *string, stated string) {
 		if *own == "" {
@@ -221,7 +218,7 @@ func (f *Facts) Fill(other Facts) {
 	}
 }
 
-// fill copies into r every reasoning fact that r does not state and other does.
+// fill populates unset reasoning fields in r from other.
 func (r *Reasoning) fill(other Reasoning) {
 	if !other.Known {
 		return
@@ -250,7 +247,7 @@ func firstText(texts ...string) string {
 	return ""
 }
 
-// Chat reports whether the model answers in text. A model with an unstated kind counts as a chat model unless its stated outputs lack text.
+// Chat reports whether the model produces text responses. Unspecified kinds default to chat unless text is absent from Outputs.
 func (f Facts) Chat() bool {
 	switch strings.ToLower(f.Kind) {
 	case "chat", "language", "text", "llm":
@@ -261,12 +258,12 @@ func (f Facts) Chat() bool {
 	return false
 }
 
-// Takes reports whether a source states that the model accepts the input, such as image or audio.
+// Takes reports whether the model accepts the given input modality (such as image or audio).
 func (f Facts) Takes(input string) bool {
 	return slices.Contains(f.Inputs, input)
 }
 
-// StartShare returns the window share at which the provider wants the session compacted. It is 0 when the provider does not state one.
+// StartShare returns the context window fraction at which the provider requests compaction, or 0 if unspecified.
 func (f Facts) StartShare() float64 {
 	if f.CompactAt <= 0 || f.Window <= 0 || f.CompactAt >= f.Window {
 		return 0
@@ -274,8 +271,7 @@ func (f Facts) StartShare() float64 {
 	return float64(f.CompactAt) / float64(f.Window)
 }
 
-// StartAt returns the window share at which the session's summary starts, given the profile's share: the share at which the provider
-// wants the session compacted when it is earlier, since the provider compacts the session itself there, otherwise the profile's.
+// StartAt returns the earlier of the provider's compaction threshold and the profile setting.
 func (f Facts) StartAt(setting float64) float64 {
 	if share := f.StartShare(); share > 0 && (setting <= 0 || share < setting) {
 		return share
@@ -283,10 +279,8 @@ func (f Facts) StartAt(setting float64) float64 {
 	return setting
 }
 
-// API returns the API a request for the model takes, given the one the provider's settings name (empty for none) and the route's: the one
-// the settings name while the provider serves the model over it or no source says, otherwise the first the provider's listing names for
-// the model, otherwise the route's. A program on this computer that runs the turns, over the Agent Client Protocol or as the Codex app
-// server, answers over its own API whatever the facts say.
+// API selects the APIMode for a model given the configured mode and current route mode. ACP and Codex app-server routes always use their
+// configured or current mode.
 func (f Facts) API(configured, current APIMode) APIMode {
 	switch {
 	case current == ModeACP:
@@ -303,8 +297,7 @@ func (f Facts) API(configured, current APIMode) APIMode {
 	return current
 }
 
-// APIOfEndpoint returns the API that a path a listing names for a model is, such as /chat/completions or /v1/responses. Empty for a path
-// of no API the host sends.
+// APIOfEndpoint maps an endpoint path (such as /chat/completions or /v1/responses) to its APIMode, or empty if unsupported.
 func APIOfEndpoint(path string) APIMode {
 	path = strings.ToLower(strings.TrimRight(strings.TrimSpace(path), "/"))
 	switch {
@@ -322,7 +315,7 @@ func APIOfEndpoint(path string) APIMode {
 	return ""
 }
 
-// sdkPackages maps an AI SDK package name, which listings and the models.dev registry give for a model, to the API the model is served over.
+// sdkPackages maps AI SDK package names to their APIMode.
 var sdkPackages = map[string]APIMode{
 	"@ai-sdk/anthropic":         ModeAnthropicMessages,
 	"@ai-sdk/openai":            ModeCodexResponses,
@@ -330,7 +323,7 @@ var sdkPackages = map[string]APIMode{
 	"@ai-sdk/google":            ModeGeminiNative,
 }
 
-// APIOfPackage returns the API that a model served through the AI SDK package is sent over. It is empty for a package the host has no API for.
+// APIOfPackage returns the APIMode for an AI SDK package name, or empty if unsupported.
 func APIOfPackage(name string) APIMode {
 	return sdkPackages[strings.ToLower(strings.TrimSpace(name))]
 }

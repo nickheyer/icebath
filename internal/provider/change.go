@@ -11,18 +11,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A provider of the profile or one of its accounts removed or renamed
+// Change describes a removed or renamed provider or account.
 type Change struct {
 	Provider string
-	// Account of the provider the change is of, empty for the provider itself
+	// Account is the affected account name, or empty when the provider itself changed.
 	Account string
-	// New name, empty when the provider or account was removed
+	// To is the new name, or empty when the provider or account was removed.
 	To string
 }
 
-// What keeps names of providers or of their accounts beyond the settings that declare what they pick, such as the sessions held to an
-// account: told of every change, it clears what named a thing removed and carries a renamed one over, saying what it changed, a phrase
-// each such as "2 sessions"
+// Follower updates external references (such as session bindings) when a provider or account is removed or renamed.
+// Follow returns short summary phrases describing each updated reference (e.g., "2 sessions").
 type Follower interface {
 	Follow(ctx context.Context, cfg *config.Config, change Change) ([]string, error)
 }
@@ -38,8 +37,7 @@ func (r *Registry) followed() []Follower {
 	return slices.Clone(r.followers)
 }
 
-// follow notifies everything that refers to providers and accounts about a change: first the settings that pick a provider or account,
-// then the followers. It returns a phrase for each change made.
+// follow propagates a provider or account change to referencing config settings and registered followers, returning phrases for each update.
 func (r *Registry) follow(ctx context.Context, cfg *config.Config, change Change) ([]string, error) {
 	said, err := references(cfg, change)
 	if err != nil {
@@ -55,9 +53,7 @@ func (r *Registry) follow(ctx context.Context, cfg *config.Config, change Change
 	return said, nil
 }
 
-// Settings that name the provider or account of the change, cleared for one removed and carried over to a renamed one: those that declare
-// they pick a provider, a model with its provider or an account, and the fields that do in the entries of a table. The provider's own
-// settings are left to the function that changed it. A phrase for each setting changed
+// references clears or renames config settings and table fields that reference the changed provider or account, skipping the provider's own section.
 func references(cfg *config.Config, change Change) ([]string, error) {
 	var said []string
 	done := map[string]bool{}
@@ -73,7 +69,7 @@ func references(cfg *config.Config, change Change) ([]string, error) {
 					return said, err
 				}
 				if changed {
-					said = append(said, setting.Title+" of "+section.Title)
+					said = append(said, setting.Title+" in "+section.Title)
 				}
 			}
 			if setting.Kind() != config.Table || setting.Entry == nil {
@@ -84,28 +80,28 @@ func references(cfg *config.Config, change Change) ([]string, error) {
 				return said, err
 			}
 			for _, name := range entries {
-				said = append(said, "the "+strings.ToLower(setting.Entry.Noun)+" "+name+" of "+setting.Title)
+				said = append(said, strings.ToLower(setting.Entry.Noun)+" "+name+" in "+setting.Title)
 			}
 		}
 	}
 	return said, nil
 }
 
-// Changes one value that picks a provider, a model or an account, as the change asks. Whether it changed it
+// carry updates a single config value that selects a provider, model, or account according to change, returning whether it changed.
 func carry(v held, setting config.Setting, key string, change Change, done map[string]bool) (bool, error) {
-	// A setting that lists the models of some providers alone picks a model all the same
+	// Settings listing models from specific providers still select a model.
 	setting.Picks = providerconfig.Kind(setting.Picks)
 	switch setting.Picks {
 	case providerconfig.PickProvider, providerconfig.PickModel, providerconfig.PickAccount:
 	default:
-		// A value that names a thing of another kind, such as a tool or a shell, names no provider even when it is spelled as one
+		// Skip non-provider settings (such as tools or shells) even if their value matches the provider name.
 		return false, nil
 	}
 	value := v.get(key)
 	if value == nil || done[key] || v.locked(key) {
 		return false, nil
 	}
-	// A list or a table names providers, or models each with its provider. Accounts are named one by one, beside their provider
+	// Lists and tables store providers or provider-prefixed models, while account settings store individual account names.
 	whole := change.Account == ""
 	if _, text := value.(string); !text && setting.Picks == providerconfig.PickAccount {
 		return false, nil
@@ -124,7 +120,7 @@ func carry(v held, setting config.Setting, key string, change Change, done map[s
 			if !whole || typed != change.Provider {
 				return false, nil
 			}
-			// The model kept beside a provider removed goes with it
+			// Clears the adjacent model setting when removing its provider.
 			if model := modelOf(key); change.To == "" && model != "" && v.get(model) != nil && !v.locked(model) {
 				if err := put(v, done, model, ""); err != nil {
 					return false, err
@@ -189,7 +185,7 @@ func carry(v held, setting config.Setting, key string, change Change, done map[s
 		if !whole {
 			return false, nil
 		}
-		// Each entry named by the provider, or by a model with it, takes the name the provider takes, or goes with a provider removed
+		// Rename or remove map keys matching the changed provider or a model prefixed with it.
 		names := map[string]string{}
 		for name := range typed {
 			named, rest := name, ""
@@ -215,7 +211,7 @@ func carry(v held, setting config.Setting, key string, change Change, done map[s
 	return false, nil
 }
 
-// Key of the model kept beside the provider at the key, empty for a key that keeps no provider by the rule
+// modelOf returns the adjacent model key for a provider key, or empty if the key does not follow the pattern.
 func modelOf(key string) string {
 	prefix, last := "", key
 	if cut := strings.LastIndex(key, "."); cut >= 0 {
@@ -230,8 +226,8 @@ func modelOf(key string) string {
 	return ""
 }
 
-// Changes the fields of each entry of a table that pick a provider, a model or an account, as the change asks. An entry is removed once
-// a field it is nothing without is cleared. The names of the entries changed
+// carryEntries updates table entry fields that reference the changed provider or account, dropping entries when their required field is cleared.
+// It returns the names of updated entries.
 func carryEntries(v held, setting config.Setting, change Change, done map[string]bool) ([]string, error) {
 	table, _ := v.get(setting.Key).(map[string]any)
 	var changed []string
@@ -239,7 +235,7 @@ func carryEntries(v held, setting config.Setting, change Change, done map[string
 		if _, ok := table[name].(map[string]any); !ok {
 			continue
 		}
-		// A name with dots in it, as a model's has, is one part of the key
+		// Escape entry names containing dots (such as model IDs) so they form a single key segment.
 		entry := setting.Key + "." + config.Escape(name)
 		hit, drop := false, false
 		for _, field := range setting.Entry.Fields {
@@ -267,7 +263,7 @@ func carryEntries(v held, setting config.Setting, change Change, done map[string
 	return changed, nil
 }
 
-// Saves a value one change of a name gives the key, empty removing it
+// put writes a renamed key value or clears it when value is empty.
 func put(v held, done map[string]bool, key, value string) error {
 	done[key] = true
 	if value == "" {
@@ -276,17 +272,17 @@ func put(v held, done map[string]bool, key, value string) error {
 	return v.set(key, value)
 }
 
-// Values a change carries over: what the file of a profile keeps, or what a session keeps over it
+// held abstracts reading and modifying settings across either config files or session override maps.
 type held interface {
 	get(key string) any
 	set(key string, value any) error
-	// Gives entries of the table at the key, which holds what get read, the names given by their names, an empty name removing the entry
+	// rename renames or removes keys in the table at key (an empty target name removes the entry).
 	rename(key string, table map[string]any, names map[string]string) error
 	locked(key string) bool
 }
 
-// What the files of a profile keep, the administrator's pins left as they are. A key a change clears is kept with no value where Remote
-// Config would still give it from a level above the profile's
+// file applies changes directly to profile config while respecting admin locks. Cleared keys are stored as null when Remote Config would
+// otherwise re-inherit them.
 type file struct{ cfg *config.Config }
 
 func (f file) get(key string) any     { return f.cfg.Stored(key) }
@@ -299,11 +295,8 @@ func (f file) set(key string, value any) error {
 	return inherited(f.cfg, key)
 }
 
-// Renames each entry in place, as the settings file keeps a rename: its place among the others, its comments and every reference in it
-// stay as the user wrote them. An entry the table held under the new name already gives way to the one renamed, as the rename carries
-// it over. A name that holds a dot, as many models do, can't be one part of a key, which is split on its dots, so no move can name it:
-// entries of such names are renamed in one write of the whole table as the file holds it, as written, which keeps every other entry where
-// it is and puts them after the rest
+// rename updates table entries in place to preserve entry order, comments, and variable references. Any existing entry at the target name
+// is replaced. Dotted names (such as model IDs) cannot be moved by key path, so they are rewritten at the table level after non-dotted entries.
 func (f file) rename(key string, table map[string]any, names map[string]string) error {
 	var dotted []string
 	for _, name := range slices.Sorted(maps.Keys(names)) {
@@ -361,7 +354,7 @@ func (f file) rename(key string, table map[string]any, names map[string]string) 
 	return inherited(f.cfg, gone...)
 }
 
-// What a session keeps over the files of its profile, by key, read through to the files for a key it keeps nothing under
+// layer applies changes to an in-memory session override map, falling back to config for unoverridden keys.
 type layer struct {
 	cfg    *config.Config
 	values map[string]any
@@ -398,9 +391,7 @@ func (l layer) rename(key string, table map[string]any, names map[string]string)
 
 func (l layer) locked(string) bool { return false }
 
-// Values a session keeps over its profile's settings, by key, with the change carried over as the settings take it: the provider's own
-// keys dropped or moved with it, its account cleared or renamed, and every value that picks a provider, a model or an account cleared or
-// carried as the settings' are. A copy, and whether anything changed
+// Carry returns a copy of session override values with provider or account changes applied, and reports whether anything changed.
 func Carry(cfg *config.Config, values map[string]any, change Change) (map[string]any, bool) {
 	out := maps.Clone(values)
 	if out == nil {
@@ -449,10 +440,10 @@ func Carry(cfg *config.Config, values map[string]any, change Change) (map[string
 	return out, changed
 }
 
-// Sentence saying what a removal cleared, empty when it cleared nothing
+// Cleared formats a sentence listing the locations that had a removed provider or account cleared, or empty when nothing changed.
 func Cleared(phrases []string) string {
 	if len(phrases) == 0 {
 		return ""
 	}
-	return "It was cleared from " + strs.And(phrases) + "."
+	return "Cleared from " + strs.And(phrases) + "."
 }

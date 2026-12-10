@@ -12,8 +12,7 @@ import (
 	"golang.org/x/text/number"
 )
 
-// A value a language says its own way, given to a message as one of its arguments and written there with %s: a number, a length of
-// time, a size, a date, a list, a switch's state, a place in an order, or registry copy inside a sentence
+// Arg formats a typed value (number, duration, byte size, date, list, toggle state, ordinal, or registry copy) according to the target language.
 type Arg struct {
 	kind  string
 	n     float64
@@ -22,56 +21,56 @@ type Arg struct {
 	items []string
 	on    bool
 	parts int
-	// Structural name and English of registry copy
+	// Structural key and English fallback for registry copy.
 	name, english string
 }
 
-// A number with the grouping, decimal mark and digits of the language, up to three decimals
+// Number formats a numeric value using locale grouping and decimal rules, up to 3 decimal places.
 func Number(x any) Arg { return Arg{kind: "number", n: float(x)} }
 
-// A length of time in the largest unit that divides it, in words: 1 hour, 90 minutes, 1.5 seconds
+// Span formats a duration using the largest unit that divides it evenly (for example, "1 hour", "90 minutes", "1.5 seconds").
 func Span(d time.Duration) Arg { return Arg{kind: "span", d: d} }
 
-// How long ago something was, rounded down to its largest whole unit: 3 minutes ago
+// Ago formats an elapsed duration rounded down to its largest whole unit (for example, "3 minutes ago").
 func Ago(d time.Duration) Arg { return Arg{kind: "ago", d: d} }
 
-// A count of bytes in the largest unit that fits: 512 bytes, 1.5 KB, 5 MB
+// Size formats a byte count in the largest fitting unit (for example, "512 bytes", "1.5 KB", "5 MB").
 func Size(bytes float64) Arg { return Arg{kind: "size", n: bytes} }
 
-// A date and its time of day
+// When formats a timestamp with both date and time.
 func When(t time.Time) Arg { return Arg{kind: "when", t: t} }
 
-// A date: the day, its month by name and the year
+// Date formats the calendar date (day, month name, and year).
 func Date(t time.Time) Arg { return Arg{kind: "date", t: t} }
 
-// A time of day
+// Clock formats the time of day.
 func Clock(t time.Time) Arg { return Arg{kind: "clock", t: t} }
 
-// The day of the week by name
+// Day formats the localized weekday name.
 func Day(t time.Time) Arg { return Arg{kind: "day", t: t} }
 
-// Items as the language lists them, the last joined by its word for and: a, b and c
+// List joins items with localized conjunction formatting (for example, "a, b and c").
 func List(items ...string) Arg { return Arg{kind: "list", items: items} }
 
-// Items as the language lists them, the last joined by its word for or: a, b or c
+// Either joins items with localized disjunction formatting (for example, "a, b or c").
 func Either(items ...string) Arg { return Arg{kind: "either", items: items} }
 
-// Items in at most the parts given: all of them when they fit, otherwise the first ones and how many more, such as a, b and 6 more
+// ListMore joins items up to parts elements, summarizing any overflow as "N more".
 func ListMore(parts int, items ...string) Arg { return Arg{kind: "more", parts: parts, items: items} }
 
-// State of a switch: On or Off
+// OnOff formats a boolean state as localized "On" or "Off".
 func OnOff(on bool) Arg { return Arg{kind: "onoff", on: on} }
 
-// A place in an order as a number with its ending: 1st, 2nd, 3rd, 4th
+// Ordinal formats an integer with its localized ordinal suffix (for example, "1st", "2nd", "3rd").
 func Ordinal(n int) Arg { return Arg{kind: "ordinal", n: float64(n)} }
 
-// Registry copy inside a sentence, such as the title of a setting or of a chat app: said as Language.Copy says it
+// Copy embeds registry copy inside a message, resolved via Language.Copy.
 func Copy(name, english string) Arg { return Arg{kind: "copy", name: name, english: english} }
 
-// The value in English
+// String formats the argument in English.
 func (a Arg) String() string { return a.in(English) }
 
-// The value as the language says it
+// in formats the argument for l.
 func (a Arg) in(l *Language) string {
 	switch a.kind {
 	case "number":
@@ -106,7 +105,7 @@ func (a Arg) in(l *Language) string {
 	return ""
 }
 
-// How a value is kept on disk inside a text
+// argOut is the JSON wire representation of Arg.
 type argOut struct {
 	Kind    string        `json:"kind"`
 	N       float64       `json:"n,omitempty"`
@@ -130,7 +129,7 @@ func (a Arg) MarshalJSON() ([]byte, error) {
 func (a *Arg) UnmarshalJSON(data []byte) error {
 	var in argOut
 	if err := json.Unmarshal(data, &in); err != nil {
-		return fmt.Errorf("reading a kept value of a text: %w", err)
+		return fmt.Errorf("decoding lang.Arg: %w", err)
 	}
 	*a = Arg{kind: in.Kind, n: in.N, d: in.D, items: in.Items, on: in.On, parts: in.Parts, name: in.Name, english: in.English}
 	if in.T != nil {
@@ -139,7 +138,7 @@ func (a *Arg) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// The number a value of any numeric kind is, zero for anything else
+// float converts any numeric value to float64, returning 0 for non-numeric values.
 func float(x any) float64 {
 	value := reflect.ValueOf(x)
 	switch value.Kind() {
@@ -153,23 +152,23 @@ func float(x any) float64 {
 	return 0
 }
 
-// A number with the grouping, decimal mark and digits of the language, up to three decimals
+// Number formats x using l's number grouping and decimal rules, up to 3 decimal places.
 func (l *Language) Number(x any) string {
 	n := math.Round(float(x)*1000) / 1000
 	return message.NewPrinter(l.tag).Sprint(number.Decimal(n, number.MaxFractionDigits(3)))
 }
 
-// A whole number in the digits of the language with no grouping, such as a day or a year
+// Format n using l's digits without grouping separators.
 func (l *Language) whole(n int) string {
 	return message.NewPrinter(l.tag).Sprint(number.Decimal(n, number.NoSeparator()))
 }
 
-// A whole number in the digits of the language with at least the digits given, such as the minutes of a time
+// digits formats n using l's digits without grouping, zero-padded to at least the given minimum width.
 func (l *Language) digits(n, least int) string {
 	return message.NewPrinter(l.tag).Sprint(number.Decimal(n, number.NoSeparator(), number.MinIntegerDigits(least)))
 }
 
-// A length of time in the largest unit that divides it, in words: 1 hour, 90 minutes, 1.5 seconds
+// Span formats duration d in l using the largest unit that divides it evenly.
 func (l *Language) Span(d time.Duration) string {
 	for _, unit := range []struct {
 		length time.Duration
@@ -188,7 +187,7 @@ func (l *Language) Span(d time.Duration) string {
 	return l.unit("seconds", d.Seconds())
 }
 
-// A count of a unit of time in words
+// unit formats a duration count with its localized time unit.
 func (l *Language) unit(which string, n float64) string {
 	count := l.Number(n)
 	switch which {
@@ -204,7 +203,7 @@ func (l *Language) unit(which string, n float64) string {
 	return l.N(n, "%s second", "%s seconds", count)
 }
 
-// How long ago something was, rounded down to its largest whole unit: 45 seconds ago, 3 minutes ago, 2 days ago
+// Ago formats elapsed duration d in l, truncated to its largest whole unit.
 func (l *Language) Ago(d time.Duration) string {
 	for _, unit := range []time.Duration{24 * time.Hour, time.Hour, time.Minute, time.Second} {
 		if d >= unit {
@@ -214,7 +213,7 @@ func (l *Language) Ago(d time.Duration) string {
 	return l.T("a moment ago")
 }
 
-// A count of bytes in the largest unit that fits, the units of 1024 for a count they divide and of 1000 for any other
+// Size formats byte count n in l using binary (1024) units when evenly divisible by 1024, otherwise decimal (1000) units.
 func (l *Language) Size(n float64) string {
 	base := 1000.0
 	if n >= 1024 && math.Mod(n, 1024) == 0 {
@@ -239,13 +238,13 @@ func (l *Language) Size(n float64) string {
 	return l.T("%s TB", rounded)
 }
 
-// Items listed, the last joined by the language's word for and: a, b and c
+// List joins items in l using localized conjunction formatting.
 func (l *Language) List(items ...string) string { return l.joined(items, false) }
 
-// Items listed, the last joined by the language's word for or: a, b or c
+// Either joins items in l using localized disjunction formatting.
 func (l *Language) Either(items ...string) string { return l.joined(items, true) }
 
-// Items in at most the parts given: all of them when they fit, otherwise the first ones and how many more
+// ListMore joins items in l up to parts elements, collapsing extra items into a localized count.
 func (l *Language) ListMore(parts int, items ...string) string {
 	if len(items) <= parts || parts < 2 {
 		return l.List(items...)
@@ -255,7 +254,7 @@ func (l *Language) ListMore(parts int, items ...string) string {
 	return l.List(shown...)
 }
 
-// Items joined by the language's comma, the last by its word for and or for or
+// joined combines items with localized separators and final conjunction or disjunction.
 func (l *Language) joined(items []string, or bool) string {
 	switch len(items) {
 	case 0:
@@ -273,7 +272,7 @@ func (l *Language) joined(items []string, or bool) string {
 	return l.As("list", "%[1]s and %[2]s", head, items[len(items)-1])
 }
 
-// State of a switch: On or Off
+// OnOff returns the localized "On" or "Off" label.
 func (l *Language) OnOff(on bool) string {
 	if on {
 		return l.As("state", "On")
@@ -281,7 +280,7 @@ func (l *Language) OnOff(on bool) string {
 	return l.As("state", "Off")
 }
 
-// A place in an order as a number with the ending the language's ordinal rules give it
+// Ordinal formats n with l's localized ordinal suffix.
 func (l *Language) Ordinal(n int) string {
 	num := l.whole(n)
 	switch l.ordinal(n) {
@@ -299,12 +298,12 @@ func (l *Language) Ordinal(n int) string {
 	return l.As("ordinal other", "%sth", num)
 }
 
-// A date: the day, its month by name and the year, in the order of the language
+// Date formats t as a localized calendar date.
 func (l *Language) Date(t time.Time) string {
 	return l.As("date", "%[2]s %[1]s, %[3]s", l.whole(t.Day()), l.month(t.Month()), l.whole(t.Year()))
 }
 
-// A time of day as the language tells it, on a clock of 24 hours or of 12: the language's words for 12 on its clock say which
+// Clock formats the time of day in l using 12-hour or 24-hour style according to the locale's "hours of the clock" setting.
 func (l *Language) Clock(t time.Time) string {
 	if l.As("hours of the clock", "12") == "24" {
 		return l.As("clock of 24 hours", "%[1]s:%[2]s", l.digits(t.Hour(), 2), l.digits(t.Minute(), 2))
@@ -320,25 +319,25 @@ func (l *Language) Clock(t time.Time) string {
 	return l.As("clock of 12 hours", "%[1]s:%[2]s %[3]s", l.whole(hour), l.digits(t.Minute(), 2), half)
 }
 
-// A date and its time of day
+// When formats t with both date and time in l.
 func (l *Language) When(t time.Time) string {
 	return l.As("date and time", "%[1]s, %[2]s", l.Date(t), l.Clock(t))
 }
 
-// A day of a month with the month's short name and no year, as an axis of days marks it: 2 Nov
+// DayMonth formats a short day and month label for chart axes (for example, "2 Nov").
 func (l *Language) DayMonth(t time.Time) string {
 	return l.As("day and month", "%[1]s %[2]s", l.whole(t.Day()), l.datedMonth(t.Month()))
 }
 
-// A month by its short name with its year, as an axis of months marks it: Nov 2026
+// MonthYear formats a short month and year label for chart axes (for example, "Nov 2026").
 func (l *Language) MonthYear(t time.Time) string {
 	return l.As("month and year", "%[1]s %[2]s", l.shortMonth(t.Month()), l.whole(t.Year()))
 }
 
-// The year in the digits of the language, as an axis of years marks it
+// Year formats the year using l's digits.
 func (l *Language) Year(t time.Time) string { return l.whole(t.Year()) }
 
-// Short name of a month after the number of its day, which a language that declines its months says in the form a date takes: 2 мая
+// datedMonth returns the short month name inflected for use after a day number.
 func (l *Language) datedMonth(m time.Month) string {
 	switch m {
 	case time.January:
@@ -367,7 +366,7 @@ func (l *Language) datedMonth(m time.Month) string {
 	return l.As("short month of a date", "Dec")
 }
 
-// Short name of a month standing on its own, as an axis of months marks it with its year: май 2026
+// shortMonth returns the standalone abbreviated month name.
 func (l *Language) shortMonth(m time.Month) string {
 	switch m {
 	case time.January:
@@ -396,7 +395,7 @@ func (l *Language) shortMonth(m time.Month) string {
 	return l.As("short month", "Dec")
 }
 
-// Name of a month as a date writes it
+// month returns the full localized month name.
 func (l *Language) month(m time.Month) string {
 	switch m {
 	case time.January:
@@ -425,7 +424,7 @@ func (l *Language) month(m time.Month) string {
 	return l.As("month", "December")
 }
 
-// The day of the week by name
+// Day returns the localized weekday name for t.
 func (l *Language) Day(t time.Time) string {
 	switch t.Weekday() {
 	case time.Monday:

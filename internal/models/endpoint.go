@@ -20,16 +20,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// contextKeys and outputKeys are the keys a listing may give a model's context window under, and its most output.
+// contextKeys and outputKeys list JSON keys that listings use for context window and max output tokens.
 var (
 	contextKeys = []string{"context_length", "context_window", "context_size", "max_context_length", "max_position_embeddings", "max_model_len",
 		"max_input_tokens", "max_sequence_length", "max_seq_len", "n_ctx_train", "n_ctx", "ctx_size", "loaded_context_length"}
 	outputKeys = []string{"max_completion_tokens", "max_output_tokens", "max_tokens"}
 )
 
-// Endpoint reads the models listing at the route's address as an OpenAI-style server answers it, at the base and its v1 twin, and maps
-// every row to facts. Registered EndpointLister and EndpointEnricher plugins can handle or augment server-specific formats.
-// Every address it logs is shown as the settings write it.
+// Endpoint queries the route's /models endpoint (trying both base and /v1 variants) and maps entries to Facts, using registered EndpointLister and EndpointEnricher plugins.
 func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provider.Route) ([]provider.Facts, bool) {
 	normalized := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if normalized == "" {
@@ -64,7 +62,7 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 			}
 		}
 	}
-	// The base and its v1 twin, each beside the same made of the address as the settings write it, which is what is logged
+	// Try the base URL and its /v1 variant alongside the unexpanded address for logging.
 	written := route.Address.Put(normalized)
 	twin := func(base string) string {
 		if other := strings.TrimRight(strings.TrimSuffix(base, "/v1"), "/"); other != base {
@@ -74,7 +72,7 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 	}
 	var failed error
 	var failedAt [2]string
-	// A refusal of the key at one of the two is the reason given when neither lists, over what the other answered
+	// Preserve an auth refusal from either URL candidate if neither returns a listing.
 	var refused *Unlisted
 	for _, candidate := range [][2]string{{normalized, written}, {twin(normalized), twin(written)}} {
 		if s.blackholedHost(normalized) {
@@ -86,7 +84,7 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 			s.reached(normalized)
 		}
 		if err == nil && (reply.status == 401 || reply.status == 403) {
-			log.Debug().Int("status", reply.status).Str("url", candidate[1]+"/models").Msg("A models listing was refused, so its twin is asked")
+			log.Debug().Int("status", reply.status).Str("url", candidate[1]+"/models").Msg("Model listing request refused, trying URL variant")
 			if refused == nil {
 				noted(ctx, func(u *Unlisted) {
 					kept := *u
@@ -119,7 +117,7 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 	}
 	if failed != nil {
 		log.Debug().Str("url", written+"/models").Str("error", failedAs(failed.Error(), failedAt[0], failedAt[1])).
-			Msg("A models listing could not be read")
+			Msg("Failed to fetch model listing")
 	}
 	if refused != nil {
 		noted(ctx, func(u *Unlisted) { *u = *refused })
@@ -127,8 +125,7 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 	return nil, false
 }
 
-// keptEndpoint returns, for a read inside the offline scope, the rows that the last read of the models path at the route's address kept
-// for the route, at any age. No server is asked, no key command runs and no failure is noted.
+// keptEndpoint returns cached endpoint listing rows for offline lookups without making requests or running key commands.
 func (m *Models) keptEndpoint(cfg *config.Config, route provider.Route) ([]provider.Facts, bool) {
 	kept, held := m.keptRow(cfg, route)
 	if !held || !kept.Endpoint {
@@ -141,8 +138,7 @@ func (m *Models) keptEndpoint(cfg *config.Config, route provider.Route) ([]provi
 	return rows, true
 }
 
-// listingHeaders returns the headers of a request for the models at the route's address, with the key in the form the provider sends it
-// outside its API, then the route's own headers over them whatever their case.
+// listingHeaders builds HTTP headers for a model listing request, applying route headers case-insensitively over auth headers.
 func listingHeaders(route provider.Route, key string) map[string]string {
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	maps.Copy(headers, route.ModelsKeyForm().Headers(key))
@@ -157,7 +153,7 @@ func listingHeaders(route provider.Route, key string) map[string]string {
 	return headers
 }
 
-// failedAs returns the text of a request's failure with the address read, and its host, put back as the settings write them.
+// failedAs rewrites resolved URLs and hosts in error messages back to the configured unexpanded address.
 func failedAs(text, read, written string) string {
 	if read == "" || read == written {
 		return text
@@ -169,8 +165,7 @@ func failedAs(text, read, written string) string {
 	return text
 }
 
-// hostIn returns the host and port of an address as its text has them, between its scheme and its path, where a reference may stand in
-// for them.
+// hostIn extracts the host and port authority from a URL string.
 func hostIn(address string) string {
 	_, rest, ok := strings.Cut(address, "://")
 	if !ok {
@@ -180,7 +175,7 @@ func hostIn(address string) string {
 	return host
 }
 
-// fingerprint returns a short digest of a key that does not reveal it. It is empty when there is no key.
+// fingerprint returns a short non-secret SHA-256 prefix of key, or "" if empty.
 func fingerprint(key string) string {
 	if key == "" {
 		return ""
@@ -189,7 +184,7 @@ func fingerprint(key string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// positive returns the positive whole number of a decoded JSON number. It is 0 for anything else.
+// positive returns the positive integer value of a JSON float64, or 0 otherwise.
 func positive(v any) int {
 	if n, ok := v.(float64); ok && n > 0 {
 		return int(n)
@@ -197,17 +192,17 @@ func positive(v any) int {
 	return 0
 }
 
-// Positive returns the positive whole number of a decoded JSON number. It is 0 for anything else.
+// Positive returns the positive integer value of a JSON float64, or 0 otherwise.
 func Positive(v any) int {
 	return positive(v)
 }
 
-// Plausible returns a whole number in the bounds a window can have, from a number or its text.
+// Plausible parses a JSON number or numeric string within valid context window bounds.
 func Plausible(v any) (int, bool) {
 	return plausible(v)
 }
 
-// plausible returns a whole number in the bounds a window can have, from a number or its text.
+// plausible parses a JSON number or numeric string within valid context window bounds.
 func plausible(v any) (int, bool) {
 	var n int
 	switch t := v.(type) {
@@ -225,8 +220,7 @@ func plausible(v any) (int, bool) {
 	return n, n >= 1024 && n <= 10_000_000
 }
 
-// firstInt returns the first plausible number under any of the keys anywhere in the payload, with nested objects walked depth first in
-// key order.
+// firstInt performs a depth-first search over payload for the first plausible integer under any of keys.
 func firstInt(payload map[string]any, keys []string) (int, bool) {
 	found, ok := 0, false
 	walk(payload, func(object map[string]any) bool {
@@ -243,7 +237,7 @@ func firstInt(payload map[string]any, keys []string) (int, bool) {
 	return found, ok
 }
 
-// walk visits every object nested in a value depth first, and stops when the visit says so.
+// walk visits every nested map in value depth-first until visit returns false.
 func walk(value any, visit func(map[string]any) bool) bool {
 	switch v := value.(type) {
 	case map[string]any:
@@ -265,11 +259,11 @@ func walk(value any, visit func(map[string]any) bool) bool {
 	return true
 }
 
-// priceUnits maps the units a listing may price its token rates in to the tokens a rate in each is for.
+// priceUnits maps pricing unit strings to their token denominators.
 var priceUnits = map[string]int64{"per_token": 1, "per_1k_tokens": 1_000, "per_thousand_tokens": 1_000, "per_1m_tokens": 1_000_000,
 	"per_million_tokens": 1_000_000}
 
-// priceNames lists the names a listing may give each price under. Every price but the request fee is a rate for a token.
+// priceNames maps canonical price fields to known JSON key aliases.
 var priceNames = []struct {
 	field   string
 	aliases []string
@@ -282,8 +276,7 @@ var priceNames = []struct {
 	{"cache_write_1h", []string{"cache_write_1h", "input_cache_write_1h"}},
 }
 
-// listedPrice returns a listed model's price in USD for a million tokens, with its request fee as stated. It is nil when the item states no
-// price, or states a request price that is no price.
+// listedPrice extracts per-million-token USD pricing (and per-request fee) from a model entry, or nil if unavailable or invalid.
 func listedPrice(model map[string]any) *provider.Price {
 	rates, scale := listedPrices(model)
 	million := func(key string, by *big.Rat) string {
@@ -293,7 +286,7 @@ func listedPrice(model map[string]any) *provider.Price {
 		}
 		return cmp.Or(strings.TrimSuffix(strings.TrimRight(value.Mul(value, by).FloatString(12), "0"), "."), "0")
 	}
-	// A request price that is no price leaves the whole price unknown, since leaving out the fee would bill the request too little
+	// Reject the entire pricing block if the per-request fee is invalid so requests are not underbilled.
 	if _, ok := Rate(rates["request"]); rates["request"] != "" && !ok {
 		return nil
 	}
@@ -306,9 +299,7 @@ func listedPrice(model map[string]any) *provider.Price {
 	return &price
 }
 
-// listedPrices returns a listed model's prices as it states them, by price field, and the multiplier that takes a stated token rate to the
-// rate for a million tokens. The per million fields of NovitaAI and DeepInfra come first, then the first object anywhere in the item that
-// gives any price, in the unit the object states. The request fee is a price for a request, so no unit applies to it.
+// listedPrices extracts raw price strings and the scaling factor to convert token rates to per-million rates.
 func listedPrices(model map[string]any) (map[string]string, *big.Rat) {
 	pick := func(source map[string]any, fields [][2]string) map[string]string {
 		out := map[string]string{}
@@ -319,7 +310,7 @@ func listedPrices(model map[string]any) (map[string]string, *big.Rat) {
 		}
 		return out
 	}
-	// NovitaAI states its prices for a million tokens in ten thousandths of a dollar
+	// NovitaAI reports per-million prices in ten-thousandths of a dollar.
 	novita := [][2]string{{"prompt", "input_token_price_per_m"}, {"completion", "output_token_price_per_m"}}
 	for _, field := range novita {
 		if model[field[1]] != nil {
@@ -336,7 +327,7 @@ func listedPrices(model map[string]any) (map[string]string, *big.Rat) {
 			}
 		}
 	}
-	// A limit object in the models.dev layout gives token counts under input and output, which are no prices
+	// Exclude models.dev "limit" objects where "input" and "output" are token counts, not prices.
 	priced := maps.Clone(model)
 	delete(priced, "limit")
 	delete(priced, "limits")
@@ -366,8 +357,7 @@ func listedPrices(model map[string]any) (map[string]string, *big.Rat) {
 			scale = big.NewRat(1_000_000, tokens)
 			return false
 		}
-		// A token rate of a tenth of a cent or more can't be a token's price, so the object quotes for a million tokens. The request fee
-		// and a rate that is no price say nothing of the unit
+		// Rates of $0.001 or higher must already be per-million rather than per-token.
 		for field, listed := range found {
 			if value, ok := Rate(listed); ok && field != "request" && value.Cmp(big.NewRat(1, 1_000)) >= 0 {
 				scale = big.NewRat(1, 1)
@@ -379,9 +369,7 @@ func listedPrices(model map[string]any) (map[string]string, *big.Rat) {
 	return rates, scale
 }
 
-// Rate returns a listed price, given as a JSON number or as its text, as an exact number. ok is false for a value that is no number, and
-// for a number that is no price: a negative one, which a listing gives for a model whose price depends on the model it routes to, or one
-// that is not finite.
+// Rate parses a non-negative finite number from a JSON number or string as an exact *big.Rat.
 func Rate(v any) (*big.Rat, bool) {
 	text := strings.TrimSpace(Scalar(v))
 	n, err := strconv.ParseFloat(text, 64)
@@ -391,7 +379,7 @@ func Rate(v any) (*big.Rat, bool) {
 	return new(big.Rat).SetString(text)
 }
 
-// stated returns the text of a listed price that is a number, with a JSON number written out in full, and empty for anything else.
+// stated formats a valid numeric JSON value as a decimal string, or "" otherwise.
 func stated(v any) string {
 	text := strings.TrimSpace(Scalar(v))
 	if _, err := strconv.ParseFloat(text, 64); err != nil && !errors.Is(err, strconv.ErrRange) {
@@ -400,7 +388,7 @@ func stated(v any) string {
 	return text
 }
 
-// Scalar returns the text of a decoded JSON scalar, with a number written out in full. It is empty for anything else.
+// Scalar formats a JSON string or float64 as a string, or "" otherwise.
 func Scalar(v any) string {
 	switch t := v.(type) {
 	case string:
@@ -411,7 +399,7 @@ func Scalar(v any) string {
 	return ""
 }
 
-// number returns the number of a decoded value or its text.
+// number parses a float64, int, or numeric string into a float64.
 func number(v any) (float64, bool) {
 	switch t := v.(type) {
 	case float64:

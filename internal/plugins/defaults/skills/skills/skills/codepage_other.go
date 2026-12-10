@@ -2,13 +2,12 @@
 
 package skills
 
-// mbcs and oem: CPython's modules import their decoders from Windows, so elsewhere the import fails and codecs.lookup finds no
-// codec for them, the coding line names an unknown encoding and CPython refuses the file, as the scan here does
+// mbcs and oem are Windows-only codecs; on non-Windows platforms codecs.lookup fails and the file is rejected.
 func codePageModule(module string) (codec, bool) {
 	return codec{}, false
 }
 
-// CPython registers its search function for the code pages Windows decodes on Windows only
+// Windows code page lookup is unavailable on non-Windows platforms.
 func codePageNamed(name string) (codec, bool) {
 	return codec{}, false
 }

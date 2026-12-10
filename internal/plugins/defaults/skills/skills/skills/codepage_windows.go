@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The code pages and flags of the Windows calls CPython makes (Objects/unicodeobject.c, decode_code_page_stateful)
+// Windows code page constants and flags matching CPython's decode_code_page_stateful.
 const (
 	cpACP             = 0
 	cpOEMCP           = 1
@@ -21,13 +21,13 @@ const (
 	mbErrInvalidChars = 0x08
 	wcErrInvalidChars = 0x80
 	wcNoBestFitChars  = 0x400
-	// CPython's DECODING_CHUNK_SIZE, INT_MAX/4: longer input decodes in chunks, each but the last stopping before a cut sequence
+	// CPython DECODING_CHUNK_SIZE (INT_MAX/4): split long inputs between complete sequences.
 	codePageChunk = 536870911
 )
 
 var wideCharToMultiByte = windows.NewLazySystemDLL("kernel32.dll").NewProc("WideCharToMultiByte")
 
-// mbcs and oem, which decode through the ANSI and the OEM code page of the system
+// codePageModule resolves mbcs and oem to the system ANSI and OEM code pages.
 func codePageModule(module string) (codec, bool) {
 	switch module {
 	case "mbcs":
@@ -38,10 +38,7 @@ func codePageModule(module string) (codec, bool) {
 	return codec{}, false
 }
 
-// CPython's search function for the code pages Windows decodes, Lib/encodings/__init__.py: a name, lowered with its spaces and
-// hyphens as underscores, of cp and a number Python's int reads, whose code page encodes "x" through WideCharToMultiByte with
-// the flags CPython passes. A code page that cannot encode it raises UnicodeEncodeError out of the lookup, which upstream's guard
-// suppresses, so the file is refused
+// codePageNamed implements CPython's Windows code page search function for cpXXXX names.
 func codePageNamed(name string) (codec, bool) {
 	lowered := strings.Map(func(r rune) rune {
 		switch {
@@ -87,7 +84,7 @@ func codePageNamed(name string) (codec, bool) {
 	return codec{}, false
 }
 
-// Whether the text is a number Python's int reads with no sign: ASCII digits, a single underscore allowed between two
+// pythonInt reports whether s is an unsigned Python integer literal (digits with single internal underscores).
 func pythonInt(s string) bool {
 	if s == "" || s[0] == '_' || s[len(s)-1] == '_' || strings.Contains(s, "__") {
 		return false
@@ -100,8 +97,7 @@ func pythonInt(s string) bool {
 	return true
 }
 
-// A code page as CPython decodes it: strict, the whole input through MultiByteToWideChar, and on a sequence that does not
-// decode, one character at a time, each the shortest run of one to four bytes Windows decodes, U+FFFD for a byte it does not
+// codePage decodes raw bytes via Windows MultiByteToWideChar in strict and replace modes.
 func codePage(cp uint32) func([]byte) decoded {
 	return func(raw []byte) decoded {
 		_, strict := codePageDecode(cp, raw, false)
@@ -110,7 +106,7 @@ func codePage(cp uint32) func([]byte) decoded {
 	}
 }
 
-// CPython's decode_code_page_stateful under the strict handler or replace: the UTF-16 it gives and the error it raises
+// codePageDecode implements CPython's decode_code_page_stateful in strict or replace mode.
 func codePageDecode(cp uint32, raw []byte, replace bool) ([]uint16, failure) {
 	var units []uint16
 	for len(raw) > 0 {
@@ -132,7 +128,7 @@ func codePageDecode(cp uint32, raw []byte, replace bool) ([]uint16, failure) {
 				return units, f
 			}
 			if n == 0 {
-				// A chunk of over 500 MB whose only sequence is cut by its end: CPython asserts this never happens
+				// Chunk > 500 MB containing only an incomplete trailing sequence; CPython asserts this is unreachable.
 				return units, unicodeFailure
 			}
 		}
@@ -141,8 +137,7 @@ func codePageDecode(cp uint32, raw []byte, replace bool) ([]uint16, failure) {
 	return units, noFailure
 }
 
-// CPython's decode_code_page_strict: the whole input at once, with MB_ERR_INVALID_CHARS, or no flags where the code page
-// refuses that flag
+// codePageStrict runs MultiByteToWideChar with MB_ERR_INVALID_CHARS, retrying without flags if rejected.
 func codePageStrict(cp uint32, in []byte, units *[]uint16) (int, error) {
 	flags := uint32(mbErrInvalidChars)
 	for {
@@ -163,8 +158,7 @@ func codePageStrict(cp uint32, in []byte, units *[]uint16) (int, error) {
 	}
 }
 
-// CPython's decode_code_page_errors: one character at a time; a byte no run of one to four bytes decodes is an error, which
-// replace makes U+FFFD, and a run cut by the end of a chunk that is not the last waits for the next chunk
+// codePageErrors decodes one character at a time, replacing invalid sequences with U+FFFD or deferring trailing fragments across chunks.
 func codePageErrors(cp uint32, in []byte, final, replace bool, units *[]uint16) (int, failure) {
 	flags := uint32(mbErrInvalidChars)
 	var buffer [2]uint16

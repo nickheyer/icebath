@@ -13,23 +13,22 @@ import (
 
 type checks struct{}
 
-// Whether others can change the op program that 1Password's keys and accounts pass through
+// registerSecurity registers security checks for the configured 1Password CLI binaries.
 func registerSecurity(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "onepassword.program", Title: "The program of 1Password", Run: program}}
+	return []security.Check{{Name: "onepassword.program", Title: "1Password CLI binary", Run: program}}
 }
 
-// The op programs the settings name, for the keys of the profile and for the accounts of the vault, each checked for others who could change
-// it: it is handed the service account token and prints every secret
+// program checks configured op binaries for unsafe permissions, because they receive the service account token and print secrets.
 func program(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	var seen []string
 	for _, use := range []struct{ on, path, key, what string }{
-		{onepasswordconfig.Enabled, onepasswordconfig.Binary, "keys-", "the op program that reads the keys of the profile"},
-		{onepasswordconfig.VaultEnabled, onepasswordconfig.VaultBinary, "vault-", "the op program the vault runs"},
+		{onepasswordconfig.Enabled, onepasswordconfig.Binary, "keys-", "1Password CLI binary for profile secrets"},
+		{onepasswordconfig.VaultEnabled, onepasswordconfig.VaultBinary, "vault-", "1Password CLI binary for vault autofill"},
 	} {
 		path := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(use.path)))
 		if !cfg.GetBool(use.on) || path == "" || !fsx.IsFile(path) || slices.Contains(seen, path) {

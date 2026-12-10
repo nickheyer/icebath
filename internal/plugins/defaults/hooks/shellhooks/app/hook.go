@@ -19,20 +19,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Hook page row: an act on the hook, or one hook field with its value
+// line represents an action or setting field on a hook detail page.
 type line struct {
 	act   *act
 	field string
 }
 
-// Opens a hook page over the Hooks page: allowing it or not with its state as sentences, a test, its event, its command, the tools it
-// runs for on an event about a tool, its time limit, whether it blocks on an event that can block, and removing it. A new command
-// swaps in the hook page under that command
+// hookPage pushes a hook detail page.
 func (p *page) hookPage(event, command string) tea.Cmd {
 	return p.hub.Push(p.hookView(event, command))
 }
 
-// hookView returns a hook page to show over the Hooks page
+// hookView builds the detail page for one hook.
 func (p *page) hookView(event, command string) *cards.List {
 	t := p.kit.Env.Theme
 	at := &command
@@ -90,8 +88,7 @@ func (p *page) hookView(event, command string) *cards.List {
 	return view
 }
 
-// moved swaps the hook page that showed the old command for a page under the new command. A page that is no longer on top closes
-// instead
+// moved replaces the detail page when a hook's command changes, or closes it if not active.
 func (p *page) moved(old *cards.List, event, command string) tea.Cmd {
 	if p.hub.Top() != wm.Card(old) {
 		return p.hub.Close(old)
@@ -99,27 +96,26 @@ func (p *page) moved(old *cards.List, event, command string) tea.Cmd {
 	return p.hub.Swap(p.hookView(event, command))
 }
 
-// hookState returns a hook's state as sentences, then what its event is, which the hook page's Allow or Revoke row shows in its detail
-// pane. For a hook with a script that changed after it was allowed, a warm line says what to do.
+// hookState formats approval status lines and event description for a hook.
 func (p *page) hookState(hook *hooksv1.Hook) []string {
 	t := p.kit.Env.Theme
 	var lines []string
-	allowed := strs.Line("You allowed it " + strs.On(hook.GetApprovedAt().AsTime()))
+	allowed := strs.Line("Approved " + strs.On(hook.GetApprovedAt().AsTime()))
 	switch {
 	case hook.GetChanged():
 		lines = append(lines, strs.Line(allowed+", and its script changed "+strs.On(hook.GetChangedNow().AsTime()))+".")
 		if then, since := strs.When(hook.GetChangedWas().AsTime()), strs.When(hook.GetChangedNow().AsTime()); then != "" && since != "" {
-			lines = append(lines, "Its time was "+then+" then and is "+since+" now.")
+			lines = append(lines, "Previous mtime: "+then+"; current: "+since+".")
 		}
-		lines = append(lines, render.Warm("It still runs. Check the change, then allow it again.", t))
+		lines = append(lines, render.Warm("It still runs. Review the change, then re-approve it.", t))
 	case hook.GetUnasked():
-		lines = append(lines, "Allowed, because Run without asking lets every hook run.")
+		lines = append(lines, "Approved automatically because Automatic approval is enabled.")
 	case hook.GetAllowed() && hook.GetApprovedAt() != nil:
 		lines = append(lines, allowed+".")
 	case hook.GetAllowed():
 		lines = append(lines, "Allowed.")
 	default:
-		lines = append(lines, "Not allowed, so it doesn't run.")
+		lines = append(lines, "Not approved, so it will not run.")
 	}
 	if hook.GetUnfired() {
 		lines = append(lines, render.Warm(neverFired, t))
@@ -127,26 +123,26 @@ func (p *page) hookState(hook *hooksv1.Hook) []string {
 	return append(lines, render.Dim(strs.Full(shellconfig.PointOf(hook.GetEvent()).About), t))
 }
 
-// hookLines returns the hook page rows as last read: tools only for an event about a tool, blocking only for an event that can block
+// hookLines builds action and field rows for a hook detail page.
 func (p *page) hookLines(event string, at *string) []line {
 	hook := p.hook(event, *at)
 	if hook == nil {
 		return nil
 	}
-	allow := &act{title: "Allow", about: "Lets it run with your full rights each time its event happens.", verb: "allow",
+	allow := &act{title: "Allow", about: "Allow this hook to run with your user permissions when its event fires.", verb: "allow",
 		run: func(l *cards.List) tea.Cmd { return p.toggle(l, p.hook(event, *at)) }}
 	if hook.GetState() == "Allowed" && !hook.GetUnasked() {
-		allow = &act{title: "Revoke", about: "It stays here and no longer runs.", verb: "revoke",
+		allow = &act{title: "Revoke", about: "Revoke approval without deleting the hook.", verb: "revoke",
 			run: func(l *cards.List) tea.Cmd { return p.toggle(l, p.hook(event, *at)) }}
 	}
 	allow.state, allow.lines = hookState(hook.GetState(), p.kit.Env.Theme), p.hookState(hook)
-	about := "Runs it once on a sample of its event and shows what it prints."
+	about := "Run once on a sample event and view output."
 	if hook.GetTool() {
-		about = "Runs it once on a sample call to a tool you pick and shows what it prints."
+		about = "Run once on a sample call to a chosen tool and view output."
 	}
 	out := []line{{act: allow}, {act: &act{title: "Test", about: about, verb: "test", opens: true,
 		run: func(*cards.List) tea.Cmd { return p.test(p.hook(event, *at)) }}},
-		{act: &act{title: "Its event", about: "The event's trigger, the hook's input and the answers it allows.", verb: "show",
+		{act: &act{title: "Event", about: "Event trigger, hook input, and supported response actions.", verb: "show",
 			opens: true, run: func(*cards.List) tea.Cmd { return p.pointPage(event) }}}, {field: shellconfig.Command}}
 	if hook.GetTool() {
 		out = append(out, line{field: shellconfig.Matcher})
@@ -155,12 +151,11 @@ func (p *page) hookLines(event string, at *string) []line {
 	if hook.GetBlocking() {
 		out = append(out, line{field: shellconfig.Block})
 	}
-	return append(out, line{act: &act{title: "Remove", about: "Takes it out of icebath. Its script stays on this computer.", verb: "remove",
+	return append(out, line{act: &act{title: "Remove", about: "Remove from icebath. The script file remains on disk.", verb: "remove",
 		run: func(l *cards.List) tea.Cmd { return p.removeHook(l, p.hook(event, *at)) }}})
 }
 
-// lineCells returns the cells for a hook page row: an act by its name, or a field by its name, a mark when its value differs from the
-// default, and its value
+// lineCells formats columns for a hook detail row.
 func (p *page) lineCells(event, command string, l line) []string {
 	t := p.kit.Env.Theme
 	if l.act != nil {
@@ -180,7 +175,7 @@ func (p *page) lineCells(event, command string, l line) []string {
 	return []string{shellconfig.HookTitle(l.field), mark, p.fieldValue(hook, l.field)}
 }
 
-// changedField reports whether a hook field differs from its default
+// changedField reports whether a hook field differs from its default.
 func changedField(hook *hooksv1.Hook, field string) bool {
 	switch field {
 	case shellconfig.Matcher:
@@ -193,7 +188,7 @@ func changedField(hook *hooksv1.Hook, field string) bool {
 	return false
 }
 
-// fieldValue words the value in a hook field
+// fieldValue formats a hook field value for display.
 func (p *page) fieldValue(hook *hooksv1.Hook, field string) string {
 	switch field {
 	case shellconfig.Command:
@@ -209,24 +204,23 @@ func (p *page) fieldValue(hook *hooksv1.Hook, field string) string {
 	return strs.OnOff(hook.GetFailClosed())
 }
 
-// lineAbout returns the text under the rows about a hook page row: what an act does, or what a field means
+// lineAbout returns the description for a hook detail row.
 func (p *page) lineAbout(l line) string {
 	if l.act != nil {
 		return l.act.about
 	}
 	switch l.field {
 	case shellconfig.Command:
-		return "The command or script receives the event as JSON on standard input."
+		return "Command or script receiving the event JSON on standard input."
 	case shellconfig.Matcher:
-		return "The tools it runs for."
+		return "Tools matched by this hook."
 	case shellconfig.Timeout:
-		return "How long it may run."
+		return "Maximum runtime."
 	}
 	return "Block the tool call when the command fails or runs out of time."
 }
 
-// lineHints returns the buttons for a hook page row: its act, or what enter does on a field, plus reset when the field differs from its
-// default
+// lineHints returns key hints for a hook detail row.
 func (p *page) lineHints(event, command string, l line) []wm.Hint {
 	if l.act != nil {
 		return []wm.Hint{{Action: "hub.use", Label: l.act.verb}}
@@ -246,7 +240,7 @@ func (p *page) lineHints(event, command string, l line) []wm.Hint {
 	return hints
 }
 
-// Changes a hook field the way its kind is edited: the command and the time limit typed, the tools picked, blocking flipped at once
+// changeField prompts to edit a hook field or toggles fail-closed mode.
 func (p *page) changeField(view *cards.List, event string, at *string, field string) tea.Cmd {
 	hook := p.hook(event, *at)
 	if hook == nil {
@@ -258,7 +252,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 		return p.change(send, func(*hooksv1.ChangeResponse) tea.Cmd {
 			var cmds []tea.Cmd
 			if field == shellconfig.Command {
-				// The hook was read again under the command it had, which no hook runs now, so its page is made again under the new one
+				// Reload the detail page under the new command name.
 				*at = strings.TrimSpace(request.GetTo())
 				cmds = append(cmds, p.moved(view, event, *at))
 			}
@@ -271,7 +265,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 	switch field {
 	case shellconfig.Command:
 		input := cards.Field{Label: "Command", Value: hook.GetCommand(), Select: true, Path: cards.PathFile,
-			Help: "The command receives the event as JSON on standard input."}
+			Help: "Command receives the event JSON on standard input."}
 		return p.kit.Ask(p.hub, "Command", input, "Save", func(text string) tea.Cmd {
 			if text == hook.GetCommand() {
 				return nil
@@ -279,7 +273,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 			return edit(&hooksv1.EditRequest{To: text}, nil)
 		})
 	case shellconfig.Matcher:
-		return p.tools.open(p.kit, p.hub, tui.Ask{Title: "Tools", Intro: []string{"The tools " + hook.GetCommand() + " runs for."},
+		return p.tools.open(p.kit, p.hub, tui.Ask{Title: "Tools", Intro: []string{"Tools that trigger " + hook.GetCommand() + "."},
 			Values: map[string]string{"": strconv.Quote(hook.GetMatcher())}, Profile: p.profile,
 			Done: func(values map[string]string) tea.Cmd {
 				var pattern string
@@ -288,7 +282,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 			}})
 	case shellconfig.Timeout:
 		input := cards.Field{ID: "seconds", Label: "Timeout", Kind: cards.FieldNumber, Value: strconv.Itoa(int(hook.GetTimeout())),
-			Unit: "seconds", Select: true, Check: seconds, Help: "How long it can run before it is stopped."}
+			Unit: "seconds", Select: true, Check: seconds, Help: "Maximum runtime before the command is terminated."}
 		var form *cards.Form
 		form = cards.NewForm(p.kit.Env, cards.FormSpec{Title: "Timeout", Fields: []cards.Field{input}, Submit: "Save",
 			Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
@@ -300,7 +294,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 	return edit(&hooksv1.EditRequest{FailClosed: !hook.GetFailClosed()}, nil)
 }
 
-// seconds returns what is wrong with a typed hook time limit, or nothing when it is empty or a whole number of seconds within the bounds
+// seconds validates a timeout value in seconds within configured bounds.
 func seconds(typed string) string {
 	typed = strings.TrimSpace(typed)
 	if typed == "" {
@@ -312,7 +306,7 @@ func seconds(typed string) string {
 	return ""
 }
 
-// Puts a hook field back to its default after the question
+// resetField confirms and resets a modified hook field to its default.
 func (p *page) resetField(l *cards.List, event, command, field string) tea.Cmd {
 	hook := p.hook(event, command)
 	if hook == nil || !changedField(hook, field) {

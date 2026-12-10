@@ -22,27 +22,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The timeline of a conversation and the page that starts at one of its prompts. The timeline lists the human prompts in display order. Of
-// one session it lists the shown row of each slot of its user messages, and across a compression lineage the user messages the lineage
-// rule shows, each at its place, the lowest slot among the rows of its message. A prompt is such a row with a preview that is not empty,
-// and the preview is what the person sees of the turn they sent. A jump page holds the shown messages from one prompt on, with the count
-// of those before it and of all of them, cut out of the list a display page reads. Every read runs over one view of the database. A jump
-// lists its page before it reads the bodies, and keeps no row of the list whose predecessor is missing, so its page never holds a hole
+// Conversation timeline and prompt-jump queries. A timeline lists visible human prompts in display order across a single session or
+// compression lineage, and a jump returns a contiguous page starting from a prompt within a consistent snapshot.
 
 const (
-	// previewFunction is the SQL function of the store that returns the timeline preview of a stored user row from its content,
-	// api_content, display_kind, summary and display_metadata columns
+	// previewFunction is the registered SQLite scalar function that extracts a single-line prompt preview.
 	previewFunction = "timeline_preview"
-	// previewEllipsis ends a preview cut short: the one character of the horizontal ellipsis, U+2026
+	// previewEllipsis is the horizontal ellipsis rune appended to truncated previews.
 	previewEllipsis = string(rune(0x2026))
-	// stableReads is how many times a jump lists its page and reads the bodies while writes keep removing listed rows between the two
+	// stableReads limits retries when concurrent writes remove listed rows before their bodies are fetched.
 	stableReads = 3
 )
 
-// noticePrompt matches the openings of the notices icebath sends the model as if from the user, whatever their case: what a background
-// process or a watch on its output reports, and what a background subagent or a fan-out of subagents reports when it ends or fails. No
-// person typed one of them. An opening that ends in a word ends where the text does or at a character that is no letter, digit or
-// underscore of any script, so a prompt that only starts like a notice stays a prompt
+// noticePrompt matches synthetic user-role notices (background process updates, watch overflows, delegation results) so they are excluded
+// from human prompt timelines. Non-word boundary checks preserve user prompts that merely start with similar text.
 var noticePrompt = regexp.MustCompile(`(?i)^\s*(?:\[IMPORTANT: Background process |\[IMPORTANT: \d+ background processes completed\.|` +
 	`\[IMPORTANT: Watch patterns disabled for process |\[IMPORTANT: Watch-pattern (?:notifications resumed|overflow)(?:[^\pL\pN_]|$)|` +
 	`\[Background process \S+ heartbeat #\d+:|\[ASYNC (?:DELEGATION )?(?:BATCH )?COMPLETE(?:[^\pL\pN_]|$)|` +
@@ -50,17 +43,13 @@ var noticePrompt = regexp.MustCompile(`(?i)^\s*(?:\[IMPORTANT: Background proces
 	`A background fan-out of \d+ subagent\(s\) you dispatched earlier has finished\.|A background fan-out unit you dispatched earlier |` +
 	`A background subagent you dispatched earlier has finished\.)`)
 
-// previewSpace reports whether a character parts the words of a preview: a space of any script, or one of the separators of files, groups,
-// records and units, U+001C to U+001F, which count as spaces as well
+// previewSpace reports whether r separates tokens in a prompt preview (Unicode whitespace or ASCII separators U+001C..U+001F).
 func previewSpace(r rune) bool {
 	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }
 
-// promptPreview returns what a timeline lists for a stored user row: what the person sees of the turn they sent, on one line, cut to
-// sessions.PromptPreview characters with an ellipsis last. turnOf tells the turn the person sent from the rest, so the preview is empty
-// for a summary handoff alone, a row with a display kind other than steer, a blank row and a nudge icebath sent as the user. It is empty
-// too for a notice icebath sent as the user and for a steer row whose marks hold no words. A steer row that shows its marks shows the
-// words between them, and a turn that ran a skill shows the skill's command and what the person asked of it
+// promptPreview returns a normalized single-line timeline preview (up to sessions.PromptPreview runes) for user-typed turns, or "" for
+// synthetic notices, hidden messages, empty steers, nudges, and standalone handoff summaries.
 func promptPreview(m *sessionsv1.Message) string {
 	_, turn := turnOf(m)
 	if turn == nil {
@@ -82,18 +71,18 @@ func promptPreview(m *sessionsv1.Message) string {
 	return strs.Fit(text, sessions.PromptPreview, previewEllipsis)
 }
 
-// registerTimeline makes previewFunction known to the driver once, before the store opens a connection whose reads call it
+// registerTimeline registers previewFunction once with the SQLite driver before connections open.
 var registerTimeline = sync.OnceValue(func() error {
 	return sqlite.RegisterDeterministicScalarFunction(previewFunction, 5, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		m := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: sqlText(args[0]), Sent: sqlText(args[1]), Display: sqlText(args[2]),
 			Summary: sqlTrue(args[3])}
-		// A message a pre_llm_call hook withheld previews what the user typed, as its transcript shows it
+		// Restore original user prompt when a pre_llm_call hook withheld or altered it.
 		lift(m, sqlText(args[4]))
 		return promptPreview(m), nil
 	})
 })
 
-// sqlText returns an SQL text or blob value as text, and an empty text for NULL and for a number
+// sqlText converts a SQLite text or blob value to string, returning "" for NULL or numeric values.
 func sqlText(value driver.Value) string {
 	switch v := value.(type) {
 	case string:
@@ -104,7 +93,7 @@ func sqlText(value driver.Value) string {
 	return ""
 }
 
-// sqlTrue reports whether an SQL value is a number other than 0
+// sqlTrue reports whether a SQLite numeric value is non-zero.
 func sqlTrue(value driver.Value) bool {
 	switch v := value.(type) {
 	case int64:
@@ -118,10 +107,10 @@ func sqlTrue(value driver.Value) bool {
 func (s *store) Timeline(ctx context.Context, id string, limit int, after int64) (sessions.Timeline, error) {
 	if limit < 1 || limit > sessions.TimelineLimit {
 		return sessions.Timeline{}, fault.Refuse(fault.ReasonInvalidParams, "limit",
-			fmt.Sprintf("A page of the timeline holds from 1 to %d prompts.", sessions.TimelineLimit))
+			fmt.Sprintf("Timeline page size must be between 1 and %d prompts.", sessions.TimelineLimit))
 	}
 	if after < 0 {
-		return sessions.Timeline{}, fault.Refuse(fault.ReasonInvalidParams, "after", "The timeline cursor can't be below 0.")
+		return sessions.Timeline{}, fault.Refuse(fault.ReasonInvalidParams, "after", "Timeline cursor must be 0 or greater.")
 	}
 	var out sessions.Timeline
 	for range 2 {
@@ -140,10 +129,8 @@ func (s *store) Timeline(ctx context.Context, id string, limit int, after int64)
 	return out, nil
 }
 
-// timelineIn reads one page of the timeline over one view of the database. A lineage of more than one session lists every prompt of the
-// lineage and resumes after the prompt whose place is after. One session pages its prompts by slot inside SQLite, past the slot after,
-// whether or not that slot still shows, since the slots of one session are its display order. The page probes one prompt past the limit
-// to tell whether more follow, and the slot of its last prompt is the cursor of the next page
+// timelineIn reads one timeline page within a snapshot. Multi-segment lineages fold all segments and resume after the slot matching after;
+// single-segment sessions page directly by slot in SQLite. Probes limit+1 rows to detect More and sets Next to the last entry's slot.
 func timelineIn(ctx context.Context, q querier, id string, limit int, after int64) (sessions.Timeline, error) {
 	lineage, err := resumeLineage(ctx, q, id)
 	if err != nil {
@@ -174,9 +161,8 @@ func timelineIn(ctx context.Context, q querier, id string, limit int, after int6
 	return out, nil
 }
 
-// resumeAt returns where a page of the prompts of a lineage starts: after the prompt whose place is after. 0, and a place the lineage no
-// longer shows, start at the first prompt. A client merges the entries by message id, so starting over costs it a page, where a guess at
-// the place could skip prompts for good
+// resumeAt returns the starting slice index after the prompt at slot after, falling back to 0 if after is 0 or no longer visible so
+// clients never skip prompts.
 func resumeAt(prompts []sessions.TimelineEntry, after int64) int {
 	if after == 0 {
 		return 0
@@ -184,8 +170,7 @@ func resumeAt(prompts []sessions.TimelineEntry, after int64) int {
 	return slices.IndexFunc(prompts, func(e sessions.TimelineEntry) bool { return e.Slot == after }) + 1
 }
 
-// scanPrompt reads a timeline entry of a row that selects the id, the slot, the session id, the time, the display kind, the summary flag
-// and the preview of a user row, then the extra columns. A time outside the trust window reads as the zero time
+// scanPrompt scans standard timeline entry columns followed by any extra destination pointers, clearing untrusted timestamps.
 func scanPrompt(row scanner, extra ...any) (sessions.TimelineEntry, error) {
 	e := sessions.TimelineEntry{Role: sessionsv1.Role_ROLE_USER}
 	var at float64
@@ -200,9 +185,7 @@ func scanPrompt(row scanner, extra ...any) (sessions.TimelineEntry, error) {
 	return e, nil
 }
 
-// segmentPrompts lists at most probe prompts of one session placed after the slot after, oldest first, and counts every prompt of the
-// session, in one statement. The slots of the session's user messages come from the display page index, and the row of each is the first
-// candidate of its slot there, the row the shown-row rule picks. SQLite computes the preview of each row once
+// segmentPrompts queries up to probe visible prompts in a single session after slot after, along with the total prompt count.
 func segmentPrompts(ctx context.Context, q querier, id string, after int64, probe int) ([]sessions.TimelineEntry, int, error) {
 	prompts := `WITH slots AS MATERIALIZED (SELECT COALESCE(display_slot, id) AS slot FROM messages WHERE session_id = ?1 AND role = 'user'
 			AND ` + displayable("messages") + ` GROUP BY COALESCE(display_slot, id)),
@@ -232,7 +215,7 @@ func segmentPrompts(ctx context.Context, q querier, id string, after int64, prob
 		return nil, 0, err
 	}
 	if len(out) == 0 {
-		// No prompt lies past the cursor, so the count comes alone
+		// No prompts exist past the cursor; query the total count separately.
 		if err := q.QueryRowContext(ctx, prompts+`SELECT COUNT(*) FROM eligible`, id).Scan(&total); err != nil {
 			return nil, 0, err
 		}
@@ -240,9 +223,7 @@ func segmentPrompts(ctx context.Context, q querier, id string, after int64, prob
 	return out, total, nil
 }
 
-// lineagePrompts lists every prompt of a compression lineage in display order. It folds the state of every row of the lineage's sessions
-// by the lineage rule, the fold a display page of the lineage reads, and then reads the user rows the fold shows, with their previews, by
-// their ids. Each prompt carries the place of its message
+// lineagePrompts returns all visible prompts across a multi-segment compression lineage in display order.
 func lineagePrompts(ctx context.Context, q querier, segments []string) ([]sessions.TimelineEntry, error) {
 	states, err := lineageStates(ctx, q, segments, "")
 	if err != nil {
@@ -286,7 +267,7 @@ func lineagePrompts(ctx context.Context, q querier, segments []string) ([]sessio
 }
 
 func (s *store) Jump(ctx context.Context, id string, message int64, limit int, previews *sessions.Previews) (*sessions.PromptPage, error) {
-	// A preview length of 0 would cut every long result to an empty text
+	// Reject zero preview lengths so long results are not truncated to empty strings.
 	if previews != nil {
 		if err := previews.Check(); err != nil {
 			return nil, err
@@ -294,7 +275,7 @@ func (s *store) Jump(ctx context.Context, id string, message int64, limit int, p
 	}
 	if limit < 1 || limit > sessions.JumpLimit {
 		return nil, fault.Refuse(fault.ReasonInvalidParams, "limit",
-			fmt.Sprintf("A page that starts at a prompt holds from 1 to %d messages.", sessions.JumpLimit))
+			fmt.Sprintf("Jump page size must be between 1 and %d messages.", sessions.JumpLimit))
 	}
 	if message <= 0 {
 		return nil, nil
@@ -316,20 +297,15 @@ func (s *store) Jump(ctx context.Context, id string, message int64, limit int, p
 	return page, nil
 }
 
-// jumpList is the page a jump lists before it reads the bodies: the ids of the shown messages from the prompt on, in display order, the
-// count of the shown messages before the prompt and the count of all of them. The place is the prompt's place, its slot in one session
-// and the lowest slot of its message across a lineage
+// jumpList holds the message ids, offset, total count, and prompt slot for a jump query before bodies are fetched.
 type jumpList struct {
 	ids           []int64
 	offset, total int
 	place         int64
 }
 
-// jumpIn reads the page that starts at the prompt over one view of the database: out of the lineage rule's fold for a lineage of more than
-// one session, else out of the display page index of the session. It lists the page and reads the listed rows, cut by the previews, and
-// lists again, up to stableReads times, while a listed row is gone by the time its body is read. After the last try the page keeps the
-// listed rows up to the first one gone, so it never holds a row without its predecessor. A prompt that is gone, or that is no shown human
-// prompt of the session or its lineage, gives nil. The page's messages carry their reactions
+// jumpIn reads a display-ordered page starting at message, retrying up to stableReads times if concurrent writes delete listed rows, and
+// trimming at the first gap. Returns nil if message is missing or not a visible human prompt.
 func jumpIn(ctx context.Context, q querier, id string, message int64, limit int, previews *sessions.Previews) (*sessions.PromptPage, error) {
 	lineage, err := resumeLineage(ctx, q, id)
 	if err != nil {
@@ -363,7 +339,7 @@ func jumpIn(ctx context.Context, q querier, id string, message int64, limit int,
 	}
 	page := &sessions.PromptPage{Messages: found, Message: message, Limit: limit, Returned: len(found), Offset: listed.offset, Total: listed.total,
 		Older: listed.offset > 0, Newer: listed.offset+len(found) < listed.total}
-	// The cursor names the prompt the way a display page names the message that starts it, so a Page before it ends right above the prompt
+	// Cursor points at the prompt so a preceding Page ends just before it.
 	if page.Older {
 		root := id
 		if len(lineage) > 0 {
@@ -375,8 +351,7 @@ func jumpIn(ctx context.Context, q querier, id string, message int64, limit int,
 	return page, nil
 }
 
-// foundRun returns the messages read for the listed ids up to the first id whose row was not read. found holds the rows read, in the order of
-// the ids, without the ids whose rows are gone
+// foundRun returns the contiguous prefix of found matching ids from the start, preventing gaps.
 func foundRun(ids []int64, found []*sessionsv1.Message) []*sessionsv1.Message {
 	n := 0
 	for _, id := range ids {
@@ -388,10 +363,7 @@ func foundRun(ids []int64, found []*sessionsv1.Message) []*sessionsv1.Message {
 	return found[:n]
 }
 
-// segmentJump lists the jump page of one session out of the display page index: at most limit slots from the prompt's slot on, the first
-// candidate of each, with the counts of the slots before it and of all of them, read in one statement. It reports false when the row is
-// not the shown row of a user message of the session with a preview, and when the listing starts at another row, which only a write
-// between two statements of a view that is not pinned brings about
+// segmentJump lists up to limit displayed rows in one session starting at message, returning false if message is missing or not a prompt.
 func segmentJump(ctx context.Context, q querier, id string, message int64, limit int) (jumpList, bool, error) {
 	var slot int64
 	var preview string
@@ -429,9 +401,7 @@ func segmentJump(ctx context.Context, q querier, id string, message int64, limit
 	return listed, len(listed.ids) > 0 && listed.ids[0] == message, nil
 }
 
-// lineageJump lists the jump page of a compression lineage out of the lineage rule's fold of the state of every row of its sessions, the
-// fold a display page of the lineage cuts its pages from: at most limit messages from the prompt on, with the counts of the messages
-// before it and of all of them. It reports false when the row is not a message the fold shows, not a user row, or a row without a preview
+// lineageJump lists up to limit displayed rows across a compression lineage starting at message, returning false if not a visible prompt.
 func lineageJump(ctx context.Context, q querier, segments []string, message int64, limit int) (jumpList, bool, error) {
 	states, err := lineageStates(ctx, q, segments, "")
 	if err != nil {

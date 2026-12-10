@@ -28,61 +28,59 @@ import (
 )
 
 const (
-	// Told the model that came back with nothing right after the results of its tool calls, alpha's words
+	// Nudge sent when a model returns an empty response right after tool results.
 	emptyToolNudge = "You just executed tool calls but returned an empty response. Please process the tool results above and continue with " +
 		"the task."
-	// Text a reply with nothing in it is kept as, so the model sees what it sent before the nudge that follows
+	// Placeholder stored in hidden empty assistant messages before a nudge.
 	emptyKept = "(empty)"
-	// Results the post-tool nudge looks back over for a tool's
+	// Number of recent messages checked for a preceding tool result.
 	emptyLookback = 5
-	// The Facts.Extra key under which a listing states, or a session learns, that a model may give its whole answer as its reasoning on a
-	// clean stop
+	// Facts.Extra key indicating that a model outputs its final answer inside its reasoning field.
 	reasoningCapability = "answer_in_reasoning"
-	// Why a reply ended with nothing on a notice the model had nothing to add to
+	// Turn exit reason when a model omits a reply to a notification.
 	silentExit = "notification_no_reply"
-	// Category of a row that holds the model's reasoning as its answer, and of a nudge that lives within its turn, which the model is not
-	// sent once a later turn started
+	// Message categories for promoted reasoning answers and temporary turn-scoped nudges.
 	promotedRow = "promoted"
 	scaffoldRow = "scaffold"
 )
 
-// What becomes of a reply with nothing in it, as Blanked names it
+// Outcome classifications passed to the Blanked observer callback.
 const (
-	// Its reasoning stood as the answer, as the route's model answers in its reasoning
+	// Reasoning text was promoted to the final answer.
 	BlankPromoted = "promoted"
-	// The text that streamed of it stood as the answer
+	// Streamed text became the final answer.
 	BlankStreamed = "streamed"
-	// The turn answered a notice the model had nothing to add to, and ended quietly
+	// Notification turn ended silently with no reply.
 	BlankSilent = "silent"
-	// The words of the reply before it, whose calls all kept the agent's own bookkeeping, stood as the answer
+	// Earlier reply text from a housekeeping-only turn was reused.
 	BlankEarlier = "earlier"
-	// The model was told to go on with the results of its tool calls
+	// Model was nudged to continue after tool results.
 	BlankNudged = "nudged"
-	// The model was reminded to go on from its reasoning to its answer
+	// Model was nudged to finish its answer after reasoning-only output.
 	BlankPrefilled = "prefilled"
-	// It was asked again
+	// Empty response was retried.
 	BlankRetried = "retried"
-	// The same request gave the same nothing twice, so no retry was spent
+	// Remaining retries were skipped after repeated identical empty responses.
 	BlankRepeated = "repeated"
-	// A fallback model took over
+	// Failed over to a fallback model.
 	BlankFallback = "fallback"
-	// Every way was spent and the reply ended with nothing
+	// All retries and fallbacks were exhausted with an empty response.
 	BlankExhausted = "exhausted"
 )
 
-// What became of a reply with nothing in it
+// Blanked reports how an empty model response was handled for a profile.
 type Blanked struct {
 	Profile, Kind string
 }
 
-// Hands over what hears of what became of each reply with nothing in it, such as what measures the agent
+// Blanking registers a callback to observe empty-response handling outcomes.
 func (a *Agent) Blanking(tell func(Blanked)) {
 	a.hearing.mu.Lock()
 	defer a.hearing.mu.Unlock()
 	a.hearing.blanked = tell
 }
 
-// Tells what hears of it what became of a reply of the session with nothing in it
+// blanked emits a Blanked event to the registered observer.
 func (a *Agent) blanked(r *run, kind string) {
 	a.hearing.mu.Lock()
 	tell := a.hearing.blanked
@@ -92,22 +90,19 @@ func (a *Agent) blanked(r *run, kind string) {
 	}
 }
 
-// What the reply running did so far with the replies of the model that came back with nothing in them: the streak and its cost, the
-// times the model was reminded to go on from its reasoning, and whether it was told once to go on with its tool results
+// blanking tracks retry streaks, reasoning prefills, and post-tool nudges within a turn.
 type blanking struct {
 	streak   empty.Streak
 	prefills int
 	nudged   bool
-	// Nudge the next request carries after what the model reads last, which is never stored and is emptied once a call answered
+	// Ephemeral nudge appended to the next request and cleared after a response.
 	hint string
-	// Why the turn ends when the reply weighed last stands as its answer, and whether that reply is text the windows were already shown.
-	// Empty and false for a reply that holds the model's own answer
+	// Turn exit reason and reuse flag when the final reply reuses prior text.
 	exit   string
 	reused bool
 }
 
-// landed starts the counts over once a reply's tool calls landed: the reminders to go on from reasoning, with the retries of the streak
-// when a reminder was sent, and the nudge after tool results, which a later round of tools may need again
+// landed resets reasoning prefill counts and post-tool nudges after a tool call executes.
 func (b *blanking) landed() {
 	if b.prefills > 0 {
 		b.prefills = 0
@@ -116,30 +111,27 @@ func (b *blanking) landed() {
 	b.nudged = false
 }
 
-// compacted starts the streak and the reminders over once a compaction made the request smaller, so the smaller request gets retries and
-// reminders of its own
+// compacted resets retry and prefill counters after context compaction shrinks the prompt.
 func (b *blanking) compacted() {
 	b.streak.Reset()
 	b.prefills = 0
 }
 
-// What the turn does after a reply with no call was weighed for having nothing in it
+// blankStep directs the turn loop after evaluating an empty response.
 type blankStep int
 
 const (
-	// The reply holds something, its own or what stood in for it, and goes on to the turn's other checks
+	// Reply has usable content, so proceed with turn checks.
 	blankKept blankStep = iota
-	// The step is taken again
+	// This retries the model request.
 	blankAgain
-	// A fallback model took over, and the step is taken again on it without counting against the turn's steps
+	// Switched to a fallback model, retrying without counting against turn steps.
 	blankSwitched
-	// The reply ended
+	// Turn finished.
 	blankDone
 )
 
-// tailed returns the messages of a request with the hint added after what the model reads of the last message, when that is a user message
-// or a tool result. The last message is copied, so the stored rows and the cached prefix stay as they are. Without a hint, or with any
-// other last message, the messages come back as they are
+// tailed appends hint to a cloned copy of the last user or tool message so stored history and cached prefixes stay unchanged.
 func tailed(messages []*sessionsv1.Message, hint string) []*sessionsv1.Message {
 	n := len(messages)
 	if hint == "" || n == 0 {
@@ -158,13 +150,8 @@ func tailed(messages []*sessionsv1.Message, hint string) []*sessionsv1.Message {
 	return out
 }
 
-// What becomes of a reply with no call and nothing to show, in alpha's order before a retry is spent: its reasoning stands as the answer
-// where the route's model answers in its reasoning. The text that streamed of it stands. A notice the model added nothing to ends quietly.
-// The words of the reply before, whose calls all kept the agent's own bookkeeping, stand. Right after tool results the model is told once
-// to go on with them. A reply of reasoning alone is reminded twice to go on to its answer. The nudge and the reminder go with the next
-// request alone and are never stored. Then it is asked again, three times, once alone where one attempt cost Retry cost limit or more, at
-// once no more where the same request gave the same nothing twice. Then a fallback model takes over. Then the reply ends saying so,
-// storing nothing. A reply with something in it ends the streak
+// blank handles an empty model response by promoting reasoning, reusing streamed or prior text, ending silent notices, nudging/prefilling, or
+// delegating to retryBlank.
 func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, settings *config.Config, th *turning, b *blanking,
 	route provider.Route, response *provider.Response, reply *sessionsv1.Message, history []*sessionsv1.Message) (blankStep, error) {
 	b.exit, b.reused = "", false
@@ -199,9 +186,7 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 		a.blanked(r, BlankStreamed)
 		return blankKept, nil
 	}
-	// A notice the model answered with nothing, before it called any tool, means it has nothing to add: no nudge, no paid retry and no
-	// other model. The reply closes the turn with the word for silence, so the next message is never read as part of the notice. A reply
-	// that announced a call it did not send is a dropped action, which the steps below recover
+	// A notification turn with no prior tool calls and an empty non-tool-call reply ends silently.
 	if th.notice && response.FinishReason != "tool_calls" && noticeOpen(history, th.row) {
 		log.Info().Str("session", r.sessionID()).Msg("Empty response on a notice turn, ending the turn without a reply")
 		reply.Text, reply.Display, reply.FinishReason = runs.Silent, "hidden", response.FinishReason
@@ -215,11 +200,10 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	}
 	if earlier := a.bookkept(history); earlier != "" {
 		log.Info().Str("session", r.sessionID()).Msg("Empty follow-up after tool calls, using the prior reply's text as the final response")
-		a.tell(r, "The model returned nothing after its tool calls, so its earlier text is used as the answer.")
+		a.tell(r, "The model returned an empty response after its tool calls, so its earlier text is used as the answer.")
 		reply.Text = earlier
 		reply.Reasoning = terminal.RedactReply(settings, reply.GetReasoning())
-		// The windows were shown the words with the reply before, so the answer that repeats them is kept from them. A held turn showed
-		// none of it, and shows the answer once its hooks rewrote it
+		// This hides the reused message if windows already saw the earlier text, while held turns reveal it after hooks run.
 		if !th.held {
 			reply.Display, b.reused = "hidden", true
 		}
@@ -232,7 +216,7 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	if !b.nudged && !inline && afterTools(history) {
 		b.nudged = true
 		log.Info().Str("session", r.sessionID()).Msg("Empty response after tool calls, nudging the model to continue")
-		a.tell(r, "The model returned nothing after its tool calls, so it is asked to continue with their results.")
+		a.tell(r, "The model returned an empty response after its tool calls, prompting it to continue.")
 		b.hint = emptyToolNudge
 		r.restart()
 		a.blanked(r, BlankNudged)
@@ -243,7 +227,7 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 		b.prefills++
 		log.Info().Str("session", r.sessionID()).Msgf("Thinking-only response (no visible content), requesting completion (%d/%d)", b.prefills,
 			empty.Prefills)
-		a.tell(r, fmt.Sprintf("The model returned only reasoning, so it is asked to continue to its answer, %d of %d.", b.prefills, empty.Prefills))
+		a.tell(r, fmt.Sprintf("The model returned only reasoning, prompting it to finish its answer (%d of %d).", b.prefills, empty.Prefills))
 		b.hint = unfinishedNudge
 		r.restart()
 		a.blanked(r, BlankPrefilled)
@@ -252,9 +236,8 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	return a.retryBlank(ctx, store, r, settings, th, b, route, response, reply, structured)
 }
 
-// A reply with nothing in it however it was helped: asked again within the streak's budget after a wait, otherwise handed to a fallback
-// model, else ended with what the guard has to say of the streak. The reply that ends is not stored, since a reply with nothing in it is
-// one strict providers refuse when it is sent back
+// retryBlank retries an empty response within budget, fails over to a fallback model, or records an empty-response failure without persisting
+// the empty message.
 func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, settings *config.Config, th *turning, b *blanking,
 	route provider.Route, response *provider.Response, reply *sessionsv1.Message, structured bool) (blankStep, error) {
 	on := settings.GetBool(agentconfig.EmptyGuard)
@@ -274,7 +257,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 		wait := empty.Wait(n)
 		costly := ""
 		if budget < empty.Retries {
-			costly = " One try costs Retry cost limit or more, so it is asked again once alone."
+			costly = " Single-retry budget applied because one attempt reached the retry cost limit."
 		}
 		seen := "no content or reasoning"
 		if structured {
@@ -282,9 +265,9 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 		}
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
 			Msgf("Empty response (%s), retry %d/%d in %.1fs", seen, n, budget, wait.Seconds())
-		a.tell(r, fmt.Sprintf("The model answered nothing, so it is asked again, %d of %d.%s", n, budget, costly))
+		a.tell(r, fmt.Sprintf("The model returned an empty response. Retrying (%d of %d).%s", n, budget, costly))
 		if _, err := ladder.Wait(ctx, wait, func(left time.Duration) bool {
-			r.waiting(fmt.Sprintf("⏳ The model answered nothing. Asking again in %s, %d of %d.", strs.Span(left.Round(time.Second)), n, budget))
+			r.waiting(fmt.Sprintf("⏳ Empty model response. Retrying in %s (%d of %d).", strs.Span(left.Round(time.Second)), n, budget))
 			return true
 		}); err != nil {
 			r.waiting("")
@@ -298,16 +281,16 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 	if repeated {
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).Str("finish", response.FinishReason).
 			Msg("Repeated empty response detected, skipping the remaining retries")
-		a.tell(r, "⚠ The model keeps answering nothing to the same request, so it is not asked again, to spare paying for more of the same.")
+		a.tell(r, "⚠ Repeated empty responses to the same request. Skipping remaining retries.")
 		a.blanked(r, BlankRepeated)
 	}
 	if a.fallbackLeft(r, settings) {
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).
 			Msgf("Empty response after %d retries, attempting fallback", b.streak.Retries())
 		failed := &provider.APIError{Provider: route.Provider, Model: route.Model, Kind: provider.ErrEmptyResponse, Reason: provider.ReasonEmpty,
-			Own: true, Message: "The model answered nothing however often it was asked."}
-		a.tell(r, "⚠ The model keeps answering nothing, so a fallback model takes over.")
-		if a.failover(ctx, r, settings, route, failed, "the model answered nothing") {
+			Own: true, Message: "The model repeatedly returned empty responses."}
+		a.tell(r, "⚠ Repeated empty responses. Switching to a fallback model.")
+		if a.failover(ctx, r, settings, route, failed, "empty model response") {
 			b.streak.Reset()
 			b.prefills, b.nudged = 0, false
 			r.restart()
@@ -317,28 +300,28 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 	}
 	if cost := b.streak.Cost(); cost != nil {
 		usd, _ := cost.Float64()
-		a.tell(r, fmt.Sprintf("These tries of nothing cost about $%.2f: a request is paid for its prompt even when no answer comes.", usd))
+		a.tell(r, fmt.Sprintf("These empty retries cost about $%.2f (prompts are billed even when no reply is returned).", usd))
 	}
 	switch {
 	case reply.GetReasoning() != "":
 		log.Warn().Str("session", r.sessionID()).Msgf("Reasoning-only response after %d retries, keeping it out of the result (model=%s "+
 			"provider=%s)", b.streak.Retries(), route.Model, route.Provider)
-		a.tell(r, "⚠ The model gave its reasoning but no answer after every try.")
+		a.tell(r, "⚠ The model returned reasoning without a final answer after all retries.")
 	case len(a.chain(settings)) > 0:
 		log.Warn().Str("session", r.sessionID()).Msgf("Empty response after %d retries and the fallback models (model=%s provider=%s)",
 			b.streak.Retries(), route.Model, route.Provider)
-		a.tell(r, "The model answered nothing after every try and every fallback model.")
+		a.tell(r, "The model returned empty responses after all retries and fallback models.")
 	default:
 		log.Warn().Str("session", r.sessionID()).Msgf("Empty response after %d retries, no fallback models (model=%s provider=%s)",
 			b.streak.Retries(), route.Model, route.Provider)
-		a.tell(r, "The model answered nothing after every try, and no fallback model is set to take over.")
+		a.tell(r, "The model returned empty responses after all retries, and no fallback models are configured.")
 	}
 	a.blanked(r, BlankExhausted)
 	th.exit, th.final = agentfailure.ExitEmpty, ""
-	// What streamed of the reply goes, as nothing of it is kept, and the user is told why the reply ended where they ask for that
+	// Clear streamed text since nothing is kept, then append an explanation if configured.
 	r.restart()
 	reply.Text = ""
-	// The explanation is the reply the turn ends with, which the model reads as an empty reply. Nothing the model sent is kept
+	// The explanation message is appended without saving the empty model response.
 	explained := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, FinishReason: reply.GetFinishReason()}
 	a.explain(ctx, r, settings, explained)
 	if explained.GetText() != "" {
@@ -349,15 +332,14 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 	return blankDone, nil
 }
 
-// Told the model whose reply said it called a tool but carried no call, alpha's words, and how often in a row at most
+// Nudge and retry limit when a model signals tool_calls without emitting any calls.
 const (
 	droppedNudge = "Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent. Issue the " +
 		"actual tool call now to continue the task."
 	droppedRetries = 3
 )
 
-// A reply whose model said it called a tool but that carries no call is kept as interim and the model asked for the call, three times in
-// a row at most, both rows scaffolding the model is not sent once a later turn started. true then. Any other reply starts the count over
+// dropped handles finish_reason=tool_calls without actual tool calls by saving an interim scaffold and prompting up to droppedRetries times.
 func (a *Agent) dropped(store sessions.Store, r *run, route provider.Route, response *provider.Response, reply *sessionsv1.Message,
 	count *int) (bool, error) {
 	if response.FinishReason != "tool_calls" || len(reply.GetToolCalls()) > 0 || *count >= droppedRetries {
@@ -367,7 +349,7 @@ func (a *Agent) dropped(store sessions.Store, r *run, route provider.Route, resp
 	*count++
 	log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).
 		Msgf("finish_reason=tool_calls with no tool calls (narration only), asking for the call (retry %d/%d)", *count, droppedRetries)
-	a.tell(r, fmt.Sprintf("The model announced a tool call without sending one. Asking again, %d of %d.", *count, droppedRetries))
+	a.tell(r, fmt.Sprintf("The model indicated a tool call without sending one. Retrying (%d of %d).", *count, droppedRetries))
 	reply.FinishReason, reply.Category = sentBack, scaffoldRow
 	if reply.GetText() == "" && reply.GetReasoning() == "" {
 		reply.Text, reply.Display = emptyKept, "hidden"
@@ -379,8 +361,7 @@ func (a *Agent) dropped(store sessions.Store, r *run, route provider.Route, resp
 		Category: scaffoldRow})
 }
 
-// Words the reply before the one that came back with nothing wrote beside its calls, where every call of it kept the agent's own bookkeeping,
-// such as its notes or its task list. Empty for none
+// bookkept returns earlier text from the preceding assistant message if all its tool calls were housekeeping tools.
 func (a *Agent) bookkept(history []*sessionsv1.Message) string {
 	for i := len(history) - 1; i >= 0; i-- {
 		m := history[i]
@@ -402,7 +383,7 @@ func (a *Agent) bookkept(history []*sessionsv1.Message) string {
 	return ""
 }
 
-// Whether a tool's result is among the last few messages of the session
+// afterTools reports whether any of the last emptyLookback messages is a tool result.
 func afterTools(history []*sessionsv1.Message) bool {
 	for _, m := range history[max(len(history)-emptyLookback, 0):] {
 		if m.GetRole() == sessionsv1.Role_ROLE_TOOL {
@@ -412,8 +393,7 @@ func afterTools(history []*sessionsv1.Message) bool {
 	return false
 }
 
-// Whether the message of the row is the last one the session was sent, with no tool result after it: the model did nothing yet about
-// the notice the row holds. A message read as part of another, as the read of the session joins two in a row, counts as that one
+// noticeOpen reports whether row (or a message absorbing it) is the latest user message with no subsequent tool results.
 func noticeOpen(history []*sessionsv1.Message, row int64) bool {
 	if row <= 0 {
 		return false
@@ -429,7 +409,7 @@ func noticeOpen(history []*sessionsv1.Message, row int64) bool {
 	return false
 }
 
-// Replies of the model that called tools among the messages
+// toolReplies counts assistant messages that include tool calls.
 func toolReplies(history []*sessionsv1.Message) int {
 	n := 0
 	for _, m := range history {
@@ -440,7 +420,7 @@ func toolReplies(history []*sessionsv1.Message) int {
 	return n
 }
 
-// Whether a message holds a provider's record of its own, such as reasoning it keeps encrypted
+// holdsCarrier reports whether m contains opaque provider carrier data.
 func holdsCarrier(m *sessionsv1.Message) bool {
 	for _, data := range m.GetCarriers() {
 		if len(data) > 0 {
@@ -450,11 +430,8 @@ func holdsCarrier(m *sessionsv1.Message) bool {
 	return false
 }
 
-// answersInReasoning reports whether the reasoning of a clean stop on the route may stand as the answer. A field name is no proof of what
-// it holds: aggregators and many adapters carry private thinking as reasoning. So only chat completions qualifies, never through an
-// aggregator, never on a provider that sets SkipEmptyRetry, and never for sealed reasoning, a summary another model wrote. Then the model's
-// stated fact decides. Without one, a model on a local route that did it again right after a reminder to go on to its answer is learned to
-// answer in its reasoning, and its facts keep that. again marks a reply that follows such a reminder
+// answersInReasoning reports whether reasoning text on a clean stop can be promoted to the final answer, learning the capability for
+// local chat-completion routes after a completion nudge.
 func (a *Agent) answersInReasoning(ctx context.Context, settings *config.Config, route provider.Route, again, sealed bool) bool {
 	if route.Mode != provider.ModeChatCompletions || sealed {
 		return false
@@ -474,6 +451,6 @@ func (a *Agent) answersInReasoning(ctx context.Context, settings *config.Config,
 		}
 		learned.Extra[reasoningCapability] = true
 	})
-	log.Info().Str("model", route.Model).Str("provider", route.Provider).Msg("A model on a local route was learned to give its answer as its reasoning")
+	log.Info().Str("model", route.Model).Str("provider", route.Provider).Msg("Learned that this local model outputs its answer in reasoning")
 	return true
 }

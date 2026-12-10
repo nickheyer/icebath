@@ -23,51 +23,50 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What icebath signs in to Photon as, and what it asks leave for
+// OAuth device flow client ID, scope, and default project location.
 const (
 	clientID = "photon-cli"
 	scope    = "openid profile email"
 	location = "United States"
 )
 
-// How long Photon is asked whether the user's first text reached the line, and how often
+// Polling duration and interval for checking user opt-in status.
 const (
 	optInWait  = 5 * time.Minute
 	optInEvery = 5 * time.Second
 )
 
-// A phone number with its country code
+// E.164 phone number pattern.
 var phone = regexp.MustCompile(`^\+[1-9]\d{6,14}$`)
 
-// A project made for the profile, as it is kept in the profile's folder
+// project stores persisted Photon project and line configuration.
 type project struct {
-	// The id Photon's messaging service knows the project by, its secret, and the id its dashboard knows it by
+	// Spectrum project ID, secret, and dashboard project ID.
 	ID        string `json:"project_id"`
 	Secret    string `json:"project_secret"`
 	Dashboard string `json:"dashboard_project_id"`
-	// The number of the line people text, once Photon gave one
+	// Assigned Photon iMessage line number.
 	Line string `json:"line,omitempty"`
 }
 
-// What Photon was told of the user's own number, as it is kept in the profile's folder: the number, the line Photon gave it to text,
-// and the number that was let in to write to the agent
+// enrolment tracks the user's enrolled phone number, assigned line, and admission state.
 type enrolment struct {
 	Phone    string `json:"phone_number"`
 	Line     string `json:"line,omitempty"`
 	Admitted string `json:"admitted,omitempty"`
 }
 
-// File the project made for the profile is kept in
+// projectFile returns the path to persisted project.json.
 func (b *bridge) projectFile() string {
 	return filepath.Join(b.link.Folder(), "project.json")
 }
 
-// File what Photon was told of the user's own number is kept in
+// enrolmentFile returns the path to persisted number.json.
 func (b *bridge) enrolmentFile() string {
 	return filepath.Join(b.link.Folder(), "number.json")
 }
 
-// The project that was made for the profile before
+// kept loads previously saved project credentials.
 func (b *bridge) kept() project {
 	var held project
 	if raw, err := os.ReadFile(b.projectFile()); err == nil {
@@ -76,7 +75,7 @@ func (b *bridge) kept() project {
 	return held
 }
 
-// What Photon was told of the user's own number before
+// enrolled loads previously saved enrolment state.
 func (b *bridge) enrolled() enrolment {
 	var held enrolment
 	if raw, err := os.ReadFile(b.enrolmentFile()); err == nil {
@@ -85,25 +84,25 @@ func (b *bridge) enrolled() enrolment {
 	return held
 }
 
-// Keeps what Photon was told of the user's own number
+// remember persists enrolment state to number.json.
 func (b *bridge) remember(held enrolment) {
 	data, _ := json.MarshalIndent(held, "", "  ")
 	if err := fsx.Write(b.enrolmentFile(), data, 0o600); err != nil {
-		b.link.Log().Warn().Err(err).Msg("Your number's registration with Photon could not be saved")
+		b.link.Log().Warn().Err(err).Msg("Failed to save Photon number registration")
 	}
 }
 
-// Address of Photon's dashboard
+// dashboard returns the trimmed Photon dashboard base URL.
 func (b *bridge) dashboard() string {
 	return strings.TrimRight(b.link.Config.GetString(photonconfig.DashboardHost), "/")
 }
 
-// Address of Photon's messaging service
+// spectrum returns the trimmed Photon Spectrum base URL.
 func (b *bridge) spectrum() string {
 	return strings.TrimRight(b.link.Config.GetString(photonconfig.SpectrumHost), "/")
 }
 
-// What Photon hands out for signing in on another screen
+// deviceCode stores the OAuth device-code response from Photon.
 type deviceCode struct {
 	Device   string `json:"device_code"`
 	User     string `json:"user_code"`
@@ -113,24 +112,24 @@ type deviceCode struct {
 	Interval int    `json:"interval"`
 }
 
-// Asks Photon for a code to sign in with and tells the user where to enter it
+// signIn requests a Photon device sign-in code and prompts the user.
 func (b *bridge) signIn(ctx context.Context) (deviceCode, error) {
 	var code deviceCode
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	asked := map[string]string{"client_id": clientID, "scope": scope}
 	if err := wire.JSON(asking, b.link.Client(0), http.MethodPost, b.dashboard()+"/api/auth/device/code", nil, asked, &code); err != nil {
-		return code, errors.New("Photon could not be asked for a code to sign in with. " + strs.Full(err.Error()))
+		return code, errors.New("Failed to request Photon sign-in code: " + strs.Full(err.Error()))
 	}
 	if code.Device == "" || code.User == "" || code.Address == "" {
-		return code, errors.New("Photon did not return a sign-in code. Try again later.")
+		return code, errors.New("Photon returned an incomplete sign-in code. Try again later.")
 	}
 	b.link.Tell("To set up iMessage, sign in to Photon: open " + strs.Filled(code.Complete, code.Address) + " and enter the code " +
 		code.User + ".")
 	return code, nil
 }
 
-// The token a sign-in answered with, wherever Photon put it
+// granted extracts candidate auth tokens from the device-token response body and headers.
 func granted(body []byte, header http.Header) []string {
 	var told struct {
 		Access  string `json:"access_token"`
@@ -158,7 +157,7 @@ func granted(body []byte, header http.Header) []string {
 	return out
 }
 
-// Waits until the user signed in and gives the token Photon's dashboard takes
+// token polls Photon until the user completes device-code sign-in and returns a valid dashboard token.
 func (b *bridge) token(ctx context.Context, code deviceCode) (string, error) {
 	wait := time.Duration(max(code.Interval, 1)) * time.Second
 	if code.Interval == 0 {
@@ -185,7 +184,7 @@ func (b *bridge) token(ctx context.Context, code deviceCode) (string, error) {
 		response, err := client.Do(request)
 		if err != nil {
 			cancel()
-			b.link.Log().Warn().Err(err).Msg("Photon could not be asked whether you signed in")
+			b.link.Log().Warn().Err(err).Msg("Failed polling Photon sign-in status")
 			continue
 		}
 		raw, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
@@ -193,13 +192,13 @@ func (b *bridge) token(ctx context.Context, code deviceCode) (string, error) {
 		cancel()
 		switch response.StatusCode {
 		case http.StatusOK:
-			// The token comes in the answer or in a header of it, and the first one the dashboard takes is the one
+			// Accept the first candidate token verified by the dashboard.
 			for _, candidate := range granted(raw, response.Header) {
 				if b.valid(ctx, candidate) == nil {
 					return candidate, nil
 				}
 			}
-			return "", errors.New("Photon signed you in but did not return a dashboard token. The next try gets a new code.")
+			return "", errors.New("Photon sign-in succeeded without a valid dashboard token. Retry to get a new code.")
 		case http.StatusTooManyRequests:
 			wait += 10 * time.Second
 		case http.StatusBadRequest:
@@ -213,28 +212,28 @@ func (b *bridge) token(ctx context.Context, code deviceCode) (string, error) {
 			case "slow_down":
 				wait += 5 * time.Second
 			case "expired_token":
-				return "", errors.New("The code to sign in to Photon ran out. A new one comes with the next try.")
+				return "", errors.New("Photon sign-in code expired. Retry to get a new code.")
 			case "access_denied":
-				return "", errors.New("The sign-in to Photon was turned down. A new code comes with the next try.")
+				return "", errors.New("Photon sign-in was denied. Retry to get a new code.")
 			default:
-				return "", errors.New("Photon refused the sign-in. " + strs.Full(strs.Filled(why, string(raw))))
+				return "", errors.New("Photon rejected sign-in: " + strs.Full(strs.Filled(why, string(raw))))
 			}
 		default:
 			b.link.Log().Warn().Int("status", response.StatusCode).Str("answer", strs.Clip(string(raw), 200)).
-				Msg("Photon gave an answer it does not tell of to the question whether you signed in")
+				Msg("Unexpected response polling Photon sign-in")
 		}
 	}
-	return "", errors.New("Nobody signed in to Photon in time. A new code comes with the next try.")
+	return "", errors.New("Photon sign-in timed out. Retry to get a new code.")
 }
 
-// Calls Photon's dashboard as the user who signed in
+// asDashboard sends an authenticated request to the Photon dashboard API.
 func (b *bridge) asDashboard(ctx context.Context, token, method, path string, body, out any) error {
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	return wire.JSON(asking, b.link.Client(0), method, b.dashboard()+path, http.Header{"Authorization": {"Bearer " + token}}, body, out)
 }
 
-// Whether the dashboard takes the token: it names a person, and that user's projects can be listed
+// valid verifies the token has an active user session and project access.
 func (b *bridge) valid(ctx context.Context, token string) error {
 	var session struct {
 		User map[string]any `json:"user"`
@@ -243,12 +242,12 @@ func (b *bridge) valid(ctx context.Context, token string) error {
 		return err
 	}
 	if len(session.User) == 0 {
-		return errors.New("The dashboard knows nobody by the token.")
+		return errors.New("Photon dashboard session did not include a user for this token.")
 	}
 	return b.asDashboard(ctx, token, http.MethodGet, "/api/projects/", nil, nil)
 }
 
-// A list as Photon answers one: bare, or under a name such as data, projects, lines or users
+// listed extracts an array of objects from a bare or wrapped Photon API response.
 func listed(raw json.RawMessage) []map[string]any {
 	var bare []map[string]any
 	if json.Unmarshal(raw, &bare) == nil {
@@ -268,17 +267,17 @@ func listed(raw json.RawMessage) []map[string]any {
 	return nil
 }
 
-// What Photon made, or the reason it gave for making nothing: the thing under one of the names given, otherwise the whole answer
+// made extracts a created object or error from a Photon API response.
 func made(raw json.RawMessage, names ...string) (map[string]any, error) {
 	var whole map[string]any
 	if err := json.Unmarshal(raw, &whole); err != nil {
-		return nil, errors.New("Photon answered with something other than what it made.")
+		return nil, errors.New("Unexpected response format from Photon.")
 	}
 	if failed := word(whole["error"]); failed != "" {
 		return nil, errors.New(strs.Full(failed))
 	}
 	if succeed, ok := whole["succeed"].(bool); ok && !succeed {
-		return nil, errors.New(strs.Full(strs.Filled(word(whole["message"]), "Photon did not give a reason")))
+		return nil, errors.New(strs.Full(strs.Filled(word(whole["message"]), "No reason given by Photon")))
 	}
 	for _, name := range names {
 		if inner, ok := whole[name].(map[string]any); ok {
@@ -288,14 +287,14 @@ func made(raw json.RawMessage, names ...string) (map[string]any, error) {
 	return whole, nil
 }
 
-// Text a value of an answer of Photon's holds, trimmed, empty for one that is no text
+// word returns a trimmed string value, or empty if not a string.
 func word(value any) string {
 	said, _ := value.(string)
 	return strings.TrimSpace(said)
 }
 
-// Finishes the sign-in: once the user signed in, the profile's project is found by its name or made, given a new secret and an
-// iMessage line, and kept in the profile's folder
+// setUp completes Photon onboarding by finding or creating the project, regenerating its secret, provisioning an iMessage line,
+// and saving project.json.
 func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	token, err := b.token(ctx, code)
 	if err != nil {
@@ -304,7 +303,7 @@ func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	name := strings.TrimSpace(b.link.Config.GetString(photonconfig.ProjectName))
 	var raw json.RawMessage
 	if err := b.asDashboard(ctx, token, http.MethodGet, "/api/projects", nil, &raw); err != nil {
-		return errors.New("Photon would not list your projects. " + strs.Full(err.Error()))
+		return errors.New("Failed to list Photon projects: " + strs.Full(err.Error()))
 	}
 	var found map[string]any
 	for _, one := range listed(raw) {
@@ -316,15 +315,15 @@ func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	if found == nil {
 		asked := map[string]any{"name": name, "location": location, "template": false, "observability": false}
 		if err := b.asDashboard(ctx, token, http.MethodPost, "/api/projects", asked, &raw); err != nil {
-			return errors.New("Photon would not make a project. " + strs.Full(err.Error()))
+			return errors.New("Failed to create Photon project: " + strs.Full(err.Error()))
 		}
 		if found, err = made(raw, "data"); err != nil {
-			return errors.New("Photon would not make a project. " + err.Error())
+			return errors.New("Failed to create Photon project: " + err.Error())
 		}
 	}
 	held := project{Dashboard: word(found["id"]), ID: strs.Filled(word(found["spectrumProjectId"]), word(found["id"]))}
 	if held.Dashboard == "" {
-		return errors.New("Photon made a project and did not say which. Try again, or set the project and its secret yourself.")
+		return errors.New("Photon created a project without an ID. Try again, or configure Project and Project secret manually.")
 	}
 	var secret struct {
 		Secret string `json:"projectSecret"`
@@ -334,12 +333,12 @@ func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	}
 	err = b.asDashboard(ctx, token, http.MethodPost, "/api/projects/"+held.Dashboard+"/regenerate-secret", map[string]any{}, &secret)
 	if err != nil {
-		return errors.New("Photon would not give the project a secret. " + strs.Full(err.Error()))
+		return errors.New("Failed to generate Photon project secret: " + strs.Full(err.Error()))
 	}
 	if held.Secret = strs.Filled(secret.Secret, secret.Data.Secret); held.Secret == "" {
-		return errors.New("Photon gave the project no secret. Try again, or set the project and its secret yourself.")
+		return errors.New("Photon returned an empty project secret. Try again, or configure Project and Project secret manually.")
 	}
-	// The line people text: the project's iMessage line, added when it has none
+	// Look up or provision the project's iMessage line.
 	line := func() string {
 		if b.asDashboard(ctx, token, http.MethodGet, "/api/projects/"+held.Dashboard+"/lines", nil, &raw) != nil {
 			return ""
@@ -354,7 +353,7 @@ func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	if held.Line = line(); held.Line == "" {
 		added := map[string]string{"platform": "imessage"}
 		if err := b.asDashboard(ctx, token, http.MethodPost, "/api/projects/"+held.Dashboard+"/lines", added, nil); err != nil {
-			b.link.Log().Warn().Err(err).Msg("An iMessage line could not be added to the Photon project, so it needs to be added in the Photon dashboard")
+			b.link.Log().Warn().Err(err).Msg("Failed to add iMessage line to Photon project. Add a line in the Photon dashboard.")
 		}
 		held.Line = line()
 	}
@@ -363,17 +362,17 @@ func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	}
 	data, _ := json.MarshalIndent(held, "", "  ")
 	if err := fsx.Write(b.projectFile(), data, 0o600); err != nil {
-		return errors.New("The Photon project could not be kept in the profile's folder. " + strs.Full(err.Error()))
+		return errors.New("Failed to save Photon project.json: " + strs.Full(err.Error()))
 	}
 	b.mu.Lock()
 	b.project, b.secret, b.line = held.ID, held.Secret, strs.Filled(held.Line, b.line)
 	b.mu.Unlock()
 	b.link.Tell("")
-	b.link.Log().Info().Str("project", held.Dashboard).Str("line", held.Line).Msg("The Photon project is set up")
+	b.link.Log().Info().Str("project", held.Dashboard).Str("line", held.Line).Msg("Photon project configured")
 	return nil
 }
 
-// A phone number as Photon compares them: its plus sign and its digits alone
+// digits normalizes a phone number to + and digits.
 func digits(number string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '+' || unicode.IsDigit(r) {
@@ -383,15 +382,14 @@ func digits(number string) string {
 	}, number)
 }
 
-// Whether the user texted the line from the number of the row, after which Photon passes on what they write
+// optedIn reports whether the Spectrum user entry has opted in.
 func optedIn(user map[string]any) bool {
 	meta, _ := user["meta"].(map[string]any)
 	in, _ := meta["opt_in"].(bool)
 	return in
 }
 
-// The row of Photon's users that decides how the number is reached, one that texted the line winning over the rest. nil when Photon has
-// none for it
+// routable returns the matching user entry for number, preferring an opted-in entry.
 func routable(users []map[string]any, number string) map[string]any {
 	var found map[string]any
 	for _, user := range users {
@@ -408,8 +406,7 @@ func routable(users []map[string]any, number string) map[string]any {
 	return found
 }
 
-// Lets the user's own number write to the agent and makes it the chat results go to, once for each number and only where the profile
-// lets nobody in on iMessage and names no such chat yet, as a user who names their number to Photon means to text the agent from it
+// admit adds the configured phone number to allow_from and home chat defaults once per number when unset.
 func (b *bridge) admit() {
 	cfg := b.link.Config
 	number := strings.TrimSpace(cfg.GetString(photonconfig.Phone))
@@ -420,23 +417,23 @@ func (b *bridge) admit() {
 	allowed := accessconfig.Of(photonconfig.Key, accessconfig.AllowFrom)
 	if len(cfg.GetStringSlice(allowed)) == 0 && !cfg.GetBool(accessconfig.Of(photonconfig.Key, accessconfig.AllowEveryone)) {
 		if err := cfg.Set(allowed, []string{number}); err != nil {
-			b.link.Log().Warn().Err(err).Msg("Your number could not be let in to write to the agent")
+			b.link.Log().Warn().Err(err).Msg("Failed to add phone number to Photon allow_from")
 			return
 		}
-		b.link.Log().Info().Str("number", number).Msg("Your number may write to the agent over iMessage")
+		b.link.Log().Info().Str("number", number).Msg("Allowed phone number on Photon iMessage")
 	}
 	if home := gatewayconfig.Home(photonconfig.Name); strings.TrimSpace(cfg.GetString(home)) == "" {
 		if err := cfg.Set(home, number); err != nil {
-			b.link.Log().Warn().Err(err).Msg("Your number could not be made the chat results go to")
+			b.link.Log().Warn().Err(err).Msg("Failed to set default Photon home chat")
 			return
 		}
-		b.link.Log().Info().Str("number", number).Msg("Results that go to iMessage go to your number")
+		b.link.Log().Info().Str("number", number).Msg("Set default Photon home chat")
 	}
 	held.Admitted = number
 	b.remember(held)
 }
 
-// Calls Photon's messaging service about the project's users, as the project
+// users calls the Spectrum project users API using Basic auth.
 func (b *bridge) users(ctx context.Context, method string, body, out any) error {
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -444,7 +441,7 @@ func (b *bridge) users(ctx context.Context, method string, body, out any) error 
 	return wire.JSON(asking, b.link.Client(0), method, b.spectrum()+"/projects/"+b.project+"/users/", header, body, out)
 }
 
-// The row of Photon's users that decides how the number is reached, nil when Photon has none for it
+// user looks up the Spectrum user record for number.
 func (b *bridge) user(ctx context.Context, number string) (map[string]any, error) {
 	var raw json.RawMessage
 	if err := b.users(ctx, http.MethodGet, nil, &raw); err != nil {
@@ -453,7 +450,7 @@ func (b *bridge) user(ctx context.Context, number string) (map[string]any, error
 	return routable(listed(raw), number), nil
 }
 
-// Names the number to the project as a user who texts the line Photon gives it, with what the settings say of them
+// register creates a shared Spectrum user entry for number.
 func (b *bridge) register(ctx context.Context, number string) (map[string]any, error) {
 	cfg := b.link.Config
 	body := map[string]string{"type": "shared", "phoneNumber": number}
@@ -470,15 +467,14 @@ func (b *bridge) register(ctx context.Context, number string) (map[string]any, e
 	return made(raw, "user", "data")
 }
 
-// Names the user's own number to the project, so Photon lets it text the agent, and tells the user which line to text first until
-// Photon says they did
+// enrol registers the configured phone number with Spectrum and prompts the user to text the assigned line until opted in.
 func (b *bridge) enrol(ctx context.Context) {
 	number := strings.TrimSpace(b.link.Config.GetString(photonconfig.Phone))
 	if number == "" {
 		return
 	}
 	if !phone.MatchString(number) {
-		b.link.Log().Warn().Msg("Your number has no country code, such as +15551234567, so it was not registered with Photon")
+		b.link.Log().Warn().Msg("Configured phone number must be E.164 with country code (e.g. +15551234567), skipping Photon registration")
 		return
 	}
 	user, err := b.user(ctx, number)
@@ -487,7 +483,7 @@ func (b *bridge) enrol(ctx context.Context) {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			b.link.Log().Warn().Err(err).Msg("Photon would not let your number text the agent")
+			b.link.Log().Warn().Err(err).Msg("Failed to register phone number with Photon")
 		}
 		return
 	}
@@ -504,12 +500,11 @@ func (b *bridge) enrol(ctx context.Context) {
 	b.invited = true
 	b.mu.Unlock()
 	if held.Line == "" {
-		b.link.Tell("To reach your agent over iMessage, text the line Photon gives your number once from " + number +
-			". Photon's dashboard shows it.")
+		b.link.Tell("To use iMessage, text the assigned Photon line once from " + number + " (shown in the Photon dashboard).")
 	} else {
-		b.link.Tell("To reach your agent over iMessage, text " + held.Line + " once from " + number + ". Any words will do.")
+		b.link.Tell("To use iMessage, text " + held.Line + " once from " + number + " to opt in.")
 	}
-	// Photon is asked a while whether the text arrived, and the user is no longer told to send it once it did or a message arrived
+	// Poll until the user opts in or sends a message.
 	for deadline := time.Now().Add(optInWait); time.Now().Before(deadline); {
 		if !wire.Sleep(ctx, optInEvery) {
 			return
@@ -522,7 +517,7 @@ func (b *bridge) enrol(ctx context.Context) {
 		}
 		user, err := b.user(ctx, number)
 		if err != nil {
-			b.link.Log().Debug().Err(err).Msg("Photon could not be asked whether your number texted the line")
+			b.link.Log().Debug().Err(err).Msg("Failed polling Photon opt-in status")
 			continue
 		}
 		if optedIn(user) {
@@ -530,7 +525,7 @@ func (b *bridge) enrol(ctx context.Context) {
 			b.invited = false
 			b.mu.Unlock()
 			b.link.Tell("")
-			b.link.Log().Info().Str("number", number).Msg("Photon passes on what your number texts the agent from now on")
+			b.link.Log().Info().Str("number", number).Msg("Photon opt-in confirmed")
 			return
 		}
 	}

@@ -14,25 +14,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the id of the chat a document's comments are starts with, before the kind of the document and its token
+// Prefix for document comment chat IDs (followed by file_type:file_token).
 const documentPrefix = "doc:"
 
-// What the id of a reply in a comment's thread starts with, before the comment and the reply
+// Prefix for comment reply message IDs (followed by comment_id:reply_id).
 const replyPrefix = "reply:"
 
-// noReply is the word the agent answers with when a comment does not need a reply
+// noReply is the sentinel response when a document comment requires no reply.
 const noReply = "NO_REPLY"
 
-// replyLimit is the most characters icebath puts in one comment reply: a longer reply is split into several replies. replyTries is how
-// often Feishu is asked for a reply it does not list yet, and commentNotice is Feishu's error code for a comment that does not accept
-// replies.
+// replyLimit is the max characters per comment reply before splitting.
+// replyTries is the max polling attempts for newly added comments/replies to appear.
+// commentNotice is Feishu's error code when a comment rejects replies.
 const (
 	replyLimit    = 4000
 	replyTries    = 6
 	commentNotice = 1069302
 )
 
-// The kind and token of the document whose comments the chat is, false for a chat that is none
+// document parses a document comment chat ID into (fileType, fileToken, ok).
 func document(chat string) (string, string, bool) {
 	rest, ok := strings.CutPrefix(chat, documentPrefix)
 	if !ok {
@@ -42,7 +42,7 @@ func document(chat string) (string, string, bool) {
 	return kind, token, ok && kind != "" && token != ""
 }
 
-// The comment and the reply an id of a message in a document's comments names
+// replyOf parses a comment reply message ID into (commentID, replyID, ok).
 func replyOf(id string) (string, string, bool) {
 	rest, ok := strings.CutPrefix(id, replyPrefix)
 	if !ok {
@@ -52,7 +52,7 @@ func replyOf(id string) (string, string, bool) {
 	return comment, reply, ok && comment != "" && reply != ""
 }
 
-// One reply in the thread of a comment
+// commentReply represents one reply in a Feishu document comment thread.
 type commentReply struct {
 	ID      string `json:"reply_id"`
 	User    string `json:"user_id"`
@@ -72,7 +72,7 @@ type commentReply struct {
 	} `json:"content"`
 }
 
-// What a reply says, the name that calls the bot left out
+// said extracts plain text from a comment reply, stripping mentions of this bot.
 func (b *bot) said(reply commentReply) string {
 	var out strings.Builder
 	for _, element := range reply.Content.Elements {
@@ -90,8 +90,7 @@ func (b *bot) said(reply commentReply) string {
 	return strings.Join(strings.Fields(out.String()), " ")
 }
 
-// Hands a comment on a document that is meant for the bot to the host, as a message in the thread of the comment with the document
-// as its chat. The agent is shown what the comment is on and the thread so far, as a comment alone says little
+// commented loads document context and thread history for a document comment mention and forwards it to the host.
 func (b *bot) commented(e envelope) {
 	var notice struct {
 		Comment string `json:"comment_id"`
@@ -134,7 +133,7 @@ func (b *bot) commented(e envelope) {
 			Quote string `json:"quote"`
 		} `json:"items"`
 	}
-	// A comment written a moment ago is not always there to be read yet
+	// Retry briefly because newly posted comments may not be immediately readable.
 	for try := 0; try < replyTries; try++ {
 		err := b.call(ctx, http.MethodPost, base+"/batch_query", query, map[string]any{"comment_ids": []string{notice.Comment}}, &found)
 		if err == nil && len(found.Items) > 0 || !wait(ctx, time.Second) {
@@ -156,7 +155,7 @@ func (b *bot) commented(e envelope) {
 			break
 		}
 	}
-	// The comment to answer is the reply the notice names, otherwise the last one its writer wrote
+	// Target the notified reply ID, or fall back to the sender's latest reply in the thread.
 	target := -1
 	for i, reply := range replies {
 		if notice.Reply != "" && reply.ID == notice.Reply {
@@ -174,11 +173,11 @@ func (b *bot) commented(e envelope) {
 	if target < 0 {
 		return
 	}
-	lines := []string{"[A comment on the Feishu document \"" + title + "\"" + strings.TrimRight(" "+address, " ") + ", file_type=" + meta.Type +
+	lines := []string{"[Comment on Feishu document \"" + title + "\"" + strings.TrimRight(" "+address, " ") + ", file_type=" + meta.Type +
 		" file_token=" + meta.Token + " comment_id=" + notice.Comment + ". This is a comment thread, not a chat: your reply is " +
-		"posted into it as plain text, so write only the reply itself and no Markdown, and do not call feishu_drive_reply_comment or " +
-		"feishu_drive_add_comment for it yourself. Do not guess at what the document says: when what is quoted here is not enough, read " +
-		"the document with feishu_doc_read. Reply with only " + noReply + " when no reply is needed.]"}
+		"posted as plain text, so write only the reply text without Markdown, and do not call feishu_drive_reply_comment or " +
+		"feishu_drive_add_comment yourself. Do not guess at document contents: if quoted text is insufficient, read the document with " +
+		"feishu_doc_read. Reply with only " + noReply + " if no reply is needed.]"}
 	if whole {
 		lines = append(lines, "The comment is on the document as a whole.")
 	} else if quote != "" {
@@ -207,7 +206,7 @@ func (b *bot) commented(e envelope) {
 		From: gateway.Person{ID: meta.From.OpenID, Name: name}, Text: strings.Join(lines, "\n"), Mentioned: true, Time: time.Now()})
 }
 
-// Waits a while, false when the connection ended meanwhile
+// wait sleeps for length unless ctx is cancelled first.
 func wait(ctx context.Context, length time.Duration) bool {
 	select {
 	case <-ctx.Done():
@@ -217,7 +216,7 @@ func wait(ctx context.Context, length time.Duration) bool {
 	}
 }
 
-// Every reply in the thread of a comment, oldest first
+// replies fetches all replies in a comment thread, oldest first.
 func (b *bot) replies(ctx context.Context, path string, query url.Values) []commentReply {
 	var out []commentReply
 	asked := url.Values{"page_size": {"100"}}
@@ -242,14 +241,13 @@ func (b *bot) replies(ctx context.Context, path string, query url.Values) []comm
 	return out
 }
 
-// What a reply to a comment holds, as the platform takes it
+// replyBody builds the Feishu Drive comment reply payload with XML-escaped text.
 func replyBody(text string) map[string]any {
 	text = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
 	return map[string]any{"content": map[string]any{"elements": []map[string]any{{"type": "text_run", "text_run": map[string]string{"text": text}}}}}
 }
 
-// Plain text of a reply as the comments of a document take it, with the choices a message carries named in a line, as a comment has
-// no buttons
+// plain renders outgoing Markdown as plain text and appends button labels as text options.
 func plain(out gateway.Outgoing) string {
 	text := strings.TrimSpace(markup.Render(out.Text, markup.Plain))
 	var labels []string
@@ -264,8 +262,7 @@ func plain(out gateway.Outgoing) string {
 	return text
 }
 
-// Posts a reply into the thread of a comment, in as many replies as its length asks for. Where the platform takes no reply into the
-// thread, as under a comment on the whole document, the reply stands as a comment of its own
+// comment posts a reply to a comment thread, falling back to a new whole-document comment when replies are unsupported.
 func (b *bot) comment(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	file, token, _ := document(chat.ID)
 	if len(out.Files) > 0 {
@@ -276,7 +273,7 @@ func (b *bot) comment(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 		return gateway.Sent{}, nil
 	}
 	if chat.Thread == "" {
-		return gateway.Sent{}, gateway.Refuse(errors.New("A reply to a Feishu document needs a comment thread, and it has no thread."))
+		return gateway.Sent{}, gateway.Refuse(errors.New("Replying to a Feishu document requires a comment thread ID."))
 	}
 	b.mu.Lock()
 	whole := b.whole[chat.Thread]
@@ -312,13 +309,12 @@ func (b *bot) comment(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 	return sent, nil
 }
 
-// recomment changes a reply the bot posted into a comment thread, and takes it back when it changes to say that no reply is needed. A text
-// over replyLimit fills the reply with its first part and continues in new replies in the thread, so nothing is cut.
+// recomment updates a bot comment reply, deleting it if the text becomes NO_REPLY and appending overflow parts as new replies.
 func (b *bot) recomment(ctx context.Context, chat gateway.Chat, target, text string) error {
 	file, token, _ := document(chat.ID)
 	comment, reply, ok := replyOf(target)
 	if !ok {
-		return gateway.Refuse(errors.New("A posted comment on a whole Feishu document can't be changed."))
+		return gateway.Refuse(errors.New("Posted comments on a whole Feishu document cannot be edited."))
 	}
 	text = plain(gateway.Outgoing{Text: text})
 	path := "/open-apis/drive/v1/files/" + url.PathEscape(token) + "/comments/" + url.PathEscape(comment) + "/replies/" + url.PathEscape(reply)
@@ -338,7 +334,7 @@ func (b *bot) recomment(ctx context.Context, chat gateway.Chat, target, text str
 	return nil
 }
 
-// Sets or takes off the bot's mark on a reply in the thread of a comment
+// mark adds or removes an emoji reaction on a comment reply.
 func (b *bot) mark(ctx context.Context, file, token, target, emoji, action string) error {
 	_, reply, ok := replyOf(target)
 	if !ok {

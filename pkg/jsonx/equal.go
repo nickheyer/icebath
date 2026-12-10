@@ -6,17 +6,15 @@ import (
 	"unicode/utf8"
 )
 
-// Equal reports whether a == b holds in Python for two values json.loads returned, and for Go values KindOf reads the same way. A
-// bool, an int and a float compare by exact value across the three types, so true equals 1 and 1.0, and an int equals a float only
-// when the float is exactly that int. Text compares by code points, a list by its items in order, and an object by its keys and
-// values in any key order. A NaN at the top never equals anything, while a NaN inside a list or an object equals another NaN at the
-// same place. Python compares list items and dict values by identity first, and json.loads returns one shared NaN object for every
-// NaN literal. A value with no Python JSON type equals nothing, and values nested more than 10000 levels deep compare unequal.
+// Equal reports whether a and b are equal under Python == semantics for values decoded by DecodeLoose or classified by KindOf. Bools,
+// ints, and floats compare numerically across types, strings compare by code point, lists compare element-wise, and dicts compare by
+// key and value. Top-level NaN is unequal while nested NaN matches NaN at the same path. Unsupported types or nesting deeper than 10000
+// levels compare unequal.
 func Equal(a, b any) bool {
 	return equal(a, b, 0)
 }
 
-// equal compares a and b nested depth levels deep, where depth 0 is the top.
+// equal compares a and b at nesting depth.
 func equal(a, b any, depth int) bool {
 	if depth > maxDepth {
 		return false
@@ -62,7 +60,7 @@ func equal(a, b any, depth int) bool {
 	return false
 }
 
-// sameNumber compares two bools, ints or floats by exact value. Inside a list or an object, nested is set and a NaN equals a NaN.
+// sameNumber compares bools, ints, and floats by exact numerical value. When nested is true, NaN equals NaN.
 func sameNumber(p, q pyValue, nested bool) bool {
 	switch {
 	case p.kind == KindFloat && q.kind == KindFloat:
@@ -77,7 +75,7 @@ func sameNumber(p, q pyValue, nested bool) bool {
 	return p.exact().Cmp(q.exact()) == 0
 }
 
-// exactFloat reports whether the float f is exactly the bool or int p.
+// exactFloat reports whether float f equals the bool or int p.
 func exactFloat(p pyValue, f float64) bool {
 	if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
 		return false
@@ -85,7 +83,7 @@ func exactFloat(p pyValue, f float64) bool {
 	return new(big.Float).SetInt(p.exact()).Cmp(big.NewFloat(f)) == 0
 }
 
-// sameText reports whether two texts have the same Python code points.
+// sameText reports whether a and b have identical Python code points.
 func sameText(a, b string) bool {
 	if a == b {
 		return true
@@ -96,7 +94,7 @@ func sameText(a, b string) bool {
 	return canonical(a) == canonical(b)
 }
 
-// find returns the value at key in a dict with the given keys and lookup, matching keys by Python code points.
+// find looks up key in a dict by matching Python code points.
 func find(keys []string, lookup func(string) (any, bool), key string) (any, bool) {
 	if value, ok := lookup(key); ok {
 		return value, true

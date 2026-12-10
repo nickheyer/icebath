@@ -4,12 +4,12 @@ import terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 
 const (
 	Key = terminalconfig.Key + ".singularity"
-	// Image the instance starts from, icebath's own sandbox image when empty
+	// Base image for instances (defaults to icebath's sandbox image if empty).
 	Image = Key + ".image"
-	// Folder of the overlays and the image cache
+	// Directory for sandbox overlays and cached images.
 	ScratchDir = Key + ".scratch_dir"
-	// Folder of the built .sif images
+	// Directory for built .sif images.
 	CacheDir = Key + ".cache_dir"
-	// Gigabytes the scratch folder's sandboxes may take before a warning
+	// Scratch disk usage warning threshold in GB.
 	DiskWarning = Key + ".disk_warning_gb"
 )

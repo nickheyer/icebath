@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of monitoring, the labels a request may carry read each time they are shown
+// Register registers monitoring configuration sections and settings.
 func Register(cfg *config.Config, labels func() []config.Option) {
 	cfg.Register(config.Sections{
 		{
@@ -37,7 +37,7 @@ func Register(cfg *config.Config, labels func() []config.Option) {
 						config.Option{Value: JSON, Title: "HTTP with JSON", About: "JSON over HTTP"},
 						config.Option{Value: GRPC, Title: "gRPC", About: "Port 4317 by default"},
 					)},
-				{Key: Headers, Title: "Headers", About: "Request headers whose values come from named variables.",
+				{Key: Headers, Title: "Headers", About: "Request headers sourced from environment or secret variables.",
 					Help:    "Values are read from the environment, profile .env, or secret store. Enter variable names here, not secret values.",
 					Default: map[string]any{},
 					Entry: &config.Entry{Noun: "header", Name: "Header name", IgnoreCase: true, Fields: []config.Setting{
@@ -95,7 +95,7 @@ func Register(cfg *config.Config, labels func() []config.Option) {
 			Settings: []config.Setting{
 				{Key: Scrape, Title: "Enabled", About: "Serve Prometheus metrics at /metrics.",
 					Help: "Disabled by default. Metrics reveal agent activity.", Default: false},
-				{Key: Access, Title: "Access", About: "Who can read the /metrics endpoint.", Default: Token,
+				{Key: Access, Title: "Access", About: "Who can read the /metrics route.", Default: Token,
 					Help: "The token is stored as ICEBATH_METRICS_TOKEN in the server profile's .env and generated when first requested.",
 					Options: config.Options(
 						config.Option{Value: Token, Title: "Token", About: "Require the token as a Bearer token or password"},

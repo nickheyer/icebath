@@ -10,11 +10,10 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access A2A has: whoever reaches the agent was let in by the tokens and the list of agents here, so no agent is asked for a
-// code
+// Shape defines A2A access rules: peers are authenticated by tokens and trusted-peer lists, so no pairing code is requested.
 var Shape = access.Shape{Env: "A2A", Trusted: true}
 
-// DefaultName is the fact an empty Agent name follows, icebath- and this computer's name.
+// DefaultName supplies the default agent name ("icebath-<hostname>") when AgentName is empty.
 var DefaultName = config.Fact("a2a_agent_name", func() any {
 	host, _ := os.Hostname()
 	if host == "" {
@@ -50,7 +49,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: AgentName, Title: "Agent name", About: "Name shown in your agent card.",
 			Default: "", Empty: true, Follows: DefaultName, Env: []string{"A2A_AGENT_NAME"}},
 		config.Setting{Key: Description, Title: "Agent description",
-			About: "Description of your agent's purpose, shown in its card.", Default: DefaultDescription,
+			About: "Description of your agent's purpose on the agent card.", Default: DefaultDescription,
 			Env: []string{"A2A_AGENT_DESCRIPTION"}},
 		config.Setting{Key: Toolsets, Title: "Listed tools", About: "Tool groups to list as skills in your agent card.",
 			Default: []string{}, Empty: true, Entry: &config.Entry{Noun: "group"}, Advanced: true},
@@ -63,8 +62,8 @@ func Register(cfg *config.Config) {
 			Default: 5 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
 		config.Setting{Key: RateLimit, Title: "Rate limit", About: "Maximum requests per agent per minute.", Default: 60,
 			Counts: "requests", Least: config.Num(1), Env: []string{"A2A_RATE_LIMIT"}, Advanced: true},
-		config.Setting{Key: MaxTurns, Title: "Conversation limit",
-			About: "Maximum requests from another agent in one conversation.",
+		config.Setting{Key: MaxTurns, Title: "Exchange limit",
+			About: "Maximum requests from another agent in one exchange.",
 			Help:  "Prevents endless exchanges between agents.", Default: 5, Counts: "requests",
 			Least: config.Num(1), Most: config.Num(20), Env: []string{"A2A_MAX_PINGPONG_TURNS"}, Advanced: true},
 		config.Setting{Key: PushSecret, Title: "Notification secret", About: "Secret for signing outgoing push notifications.",

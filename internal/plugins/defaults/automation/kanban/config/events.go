@@ -1,6 +1,6 @@
 package config
 
-// Kinds of event a task records, by the names alpha's board gives them, with the ones this board adds
+// Task event kinds recorded by the board.
 const (
 	EventCreated        = "created"
 	EventBlocked        = "blocked"
@@ -59,7 +59,7 @@ const (
 	EventGoal           = "goal_verdict"
 )
 
-// EventKinds lists every kind of event a task records, in the order above.
+// EventKinds lists all recorded task event kinds in display order.
 var EventKinds = []string{EventCreated, EventBlocked, EventDependency, EventPromoted, EventClaimRejected, EventClaimed, EventReclaimed,
 	EventCompleted, EventPhantomCards, EventEmptyResult, EventGateRefused, EventPhantomRefs, EventBlockLoop, EventReview, EventChanges,
 	EventPromotedManual, EventUnblocked, EventReviewReopened, EventStatus, EventInvalidated, EventSpecified, EventDecomposed, EventLinked,

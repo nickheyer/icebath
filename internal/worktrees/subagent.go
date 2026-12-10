@@ -16,11 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/git"
 )
 
-// Longest one git step of a subagent's tree may take
+// Timeout for each git operation on a subagent worktree.
 const subagentGit = 30 * time.Second
 
-// Tree a subagent works in apart from the checkout of the agent that delegated to it: .worktrees/subagent-<id> of the checkout's repository
-// on a branch icebath-subagent/subagent-<id> off its HEAD. nil outside git or when it could not be made
+// Subagent creates an isolated worktree at .worktrees/subagent-<id> on branch icebath-subagent/subagent-<id>, returning nil on failure.
 func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 	repo := git.Root(ctx, cwd, nil)
 	if repo == "" {
@@ -32,14 +31,14 @@ func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 	name := "subagent-" + strings.ReplaceAll(id, "/", "-")
 	branch := "icebath-subagent/" + name
 	path := filepath.Join(repo, ".worktrees", name)
-	// What a subagent whose tree could not be made does instead
-	const unmade = "A subagent's worktree could not be created, so it works in its parent agent's folder"
+	// Fallback log message when worktree creation fails
+	const unmade = "Failed to create subagent worktree, falling back to parent directory"
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		log.Warn().Err(err).Str("path", path).Msg(unmade)
 		return nil
 	}
 	ignoreTrees(repo)
-	// The tree is made to its end however the caller fares, as an add stopped partway leaves its folder and locks behind
+	// Run uncanceled so an interrupted git worktree add does not leave partial state.
 	steps := context.WithoutCancel(ctx)
 	base, _, err := output(steps, repo, subagentGit, "rev-parse", "HEAD")
 	if err != nil {
@@ -60,13 +59,12 @@ func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 		log.Warn().Str("path", path).Str("git", strings.TrimSpace(result.Stderr)).Msg(unmade)
 		return nil
 	}
-	log.Info().Str("path", path).Str("branch", branch).Msg("Created a subagent's worktree")
+	log.Info().Str("path", path).Str("branch", branch).Msg("Created subagent worktree")
 	w.Hooks().Recorded(ctx, repo)
 	return &Tree{Path: path, Branch: branch, Repo: repo, Base: base}
 }
 
-// What a subagent left in its tree once it finished: the commits it made, whether the tree holds uncommitted work, and whether the tree
-// was removed, archived first when it held work
+// Leftover summarizes commits, dirty state, and cleanup status for a finished subagent worktree.
 type Leftover struct {
 	Path    string `json:"path"`
 	Branch  string `json:"branch"`
@@ -74,23 +72,21 @@ type Leftover struct {
 	Dirty   bool   `json:"dirty"`
 	Pruned  bool   `json:"pruned"`
 	Archive string `json:"archive,omitempty"`
-	// What git could not tell, so the zero counts are no proof the subagent did nothing
+	// True if git inspection failed so zero counts are not trusted as clean
 	Failed bool   `json:"inspection_failed,omitempty"`
 	Note   string `json:"note,omitempty"`
 }
 
-// Marks the leftover uninspected, so the agent never reads its zero counts as no work, the tree and branch kept for review
+// unproven marks l as failed inspection and preserves the worktree and branch for manual review.
 func (l *Leftover) unproven(reason, unmeasured string) Leftover {
 	l.Failed = true
 	l.Note = fmt.Sprintf("git inspection failed (%s): %s unknown, not proven zero or clean. The worktree and branch were kept, so inspect %s "+
 		"(branch %s) before assuming no work.", reason, unmeasured, l.Path, l.Branch)
-	log.Warn().Str("path", l.Path).Str("branch", l.Branch).Str("why", reason).Msg("git could not tell what a subagent left in its " +
-		"worktree, so the tree and its branch are kept to be looked at")
+	log.Warn().Str("path", l.Path).Str("branch", l.Branch).Str("why", reason).Msg("Failed to inspect subagent worktree, preserving worktree and branch for review")
 	return *l
 }
 
-// Inspects a finished subagent's tree: an empty clean one is removed with its branch, one holding work archived and removed with its
-// branch kept, as the profile's settings allow
+// FinishSubagent cleans up a finished subagent worktree, removing clean empty ones and archiving dirty ones per config.
 func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
 	l, proven := inspectSubagent(tree)
 	if !proven {
@@ -106,53 +102,51 @@ func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
 		return l
 	}
 	w.Hooks().Release(tree.Path)
-	// What becomes of a tree that could not be removed
-	const kept = "A subagent's unused worktree could not be removed, so it is kept"
+	const kept = "Failed to remove unused subagent worktree, keeping it"
 	removed, err := run(ctx, repo, nil, subagentGit, "worktree", "remove", "--force", tree.Path)
 	switch {
 	case err != nil:
 		log.Debug().Err(err).Str("path", tree.Path).Msg(kept)
 	case removed.Code == 0:
 		if _, err := run(ctx, repo, nil, subagentGit, "branch", "-D", tree.Branch); err != nil {
-			log.Debug().Err(err).Str("branch", tree.Branch).Msg("A subagent's unused branch could not be deleted")
+			log.Debug().Err(err).Str("branch", tree.Branch).Msg("Failed to delete unused subagent branch")
 			return l
 		}
 		l.Pruned = true
-		log.Info().Str("path", tree.Path).Msg("Removed a subagent's unused worktree")
+		log.Info().Str("path", tree.Path).Msg("Removed unused subagent worktree")
 	default:
 		log.Debug().Str("path", tree.Path).Str("git", strings.TrimSpace(removed.Stderr)).Msg(kept)
 	}
 	return l
 }
 
-// Snapshots a finished tree holding work into an archive ref and removes it, its branch kept, unless the settings keep such trees or a
-// process still works in it
+// archiveSubagent snapshots a dirty or committed subagent worktree to an archive ref and removes it unless configured otherwise or in use.
 func (w *Worktrees) archiveSubagent(cfg *config.Config, tree Tree, l Leftover) Leftover {
 	settings := w.Settings(cfg)
 	if !settings.ArchiveDirty {
 		return l
 	}
 	if len(Live([]string{tree.Path}, os.Getpid())[tree.Path]) > 0 {
-		log.Info().Str("path", tree.Path).Msg("Kept a subagent's worktree because a process is still using it")
+		log.Info().Str("path", tree.Path).Msg("Keeping subagent worktree because a process is still using it")
 		return l
 	}
 	removal, err := w.ArchiveThenRemove(cfg, cmp.Or(tree.Repo, tree.Path), tree.Path, "subagent finished", settings.ArchiveMaxFileMB, false, nil, true, os.Getpid())
 	if err != nil {
-		log.Warn().Err(err).Str("path", tree.Path).Msg("A subagent's worktree could not be archived, so it is kept")
+		log.Warn().Err(err).Str("path", tree.Path).Msg("Failed to archive subagent worktree, keeping it")
 		return l
 	}
 	l.Archive, l.Pruned = removal.Ref, removal.Removed
 	if removal.Removed {
 		short := removal.Ref[strings.LastIndex(removal.Ref, "/")+1:]
-		l.Note = fmt.Sprintf("Archived the worktree to %s and removed it, keeping the branch %s. Bring the whole tree back, uncommitted edits "+
-			"too, as %s in /worktree.", removal.Ref, tree.Branch, short)
+		l.Note = fmt.Sprintf("Archived worktree to %s and removed it, keeping branch %s. Restore the full tree (including uncommitted edits) "+
+			"as %s in /worktree.", removal.Ref, tree.Branch, short)
 	} else {
 		l.Note = fmt.Sprintf("Worktree archived to %s but kept at %s (%s). Branch %s kept.", removal.Ref, tree.Path, removal.WhyKept, tree.Branch)
 	}
 	return l
 }
 
-// What the subagent is told of the tree it works in
+// SubagentNote returns instructions appended to a subagent's system prompt explaining its isolated worktree.
 func (t Tree) SubagentNote() string {
 	return "\n\n[WORKTREE ISOLATION] You are working in an isolated git worktree at: " + t.Path + "\n" +
 		"Your dedicated branch is: " + t.Branch + "\n" +

@@ -1,5 +1,4 @@
-// Package listing keeps what a speech, image or video service lists of itself: its models, voices and downloadable files, read from the
-// service at run time and kept in the profile's cache folder, and what the service's refusals taught about each model.
+// Package listing caches discovered models, voices, and downloadable files for speech, image, and video services.
 package listing
 
 import (
@@ -20,31 +19,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Fresh is how long a listing read from a service stands before the service is asked again, when its reader gives no time of its own.
+// Fresh is the default cache lifetime before a listing is re-fetched.
 const Fresh = 24 * time.Hour
 
-// retry is how long a failed read stands before the service is asked again.
+// retry is the cooldown before retrying a failed listing fetch.
 const retry = time.Minute
 
-// ErrNone is the error of a listing that a service has no endpoint for and that no refusal has taught yet.
-var ErrNone = errors.New("the service does not publish a list, and none of its replies has listed the accepted values yet")
+// ErrNone indicates the service has no listing endpoint and no values have been recorded from errors yet.
+var ErrNone = errors.New("service does not publish a list and no accepted values have been recorded yet")
 
-// ShapeError is the error of a reply whose shape the reader does not know. The reader logged the reply, and it yields no rows.
+// ShapeError reports an unexpected response format from a listing endpoint.
 type ShapeError struct {
 	Label, Address string
 }
 
 func (e *ShapeError) Error() string {
-	return fmt.Sprintf("%s answered %s in a form that icebath does not read", e.Label, e.Address)
+	return fmt.Sprintf("%s returned an unexpected response format from %s", e.Label, e.Address)
 }
 
-// Unexpected logs a reply of an unknown shape and returns the error that a reader gives for it.
+// Unexpected logs an unrecognized listing response and returns a ShapeError.
 func Unexpected(label, address string, reply any) error {
 	shown, _ := json.Marshal(reply)
 	if len(shown) > 2000 {
 		shown = append(shown[:2000], "..."...)
 	}
-	log.Warn().Str("service", label).Str("url", address).RawJSON("reply", jsonOr(shown)).Msg("A service's listing reply has an unknown shape, so it lists nothing")
+	log.Warn().Str("service", label).Str("url", address).RawJSON("reply", jsonOr(shown)).Msg("Service listing response has an unexpected format")
 	return &ShapeError{Label: label, Address: address}
 }
 
@@ -56,17 +55,15 @@ func jsonOr(raw []byte) []byte {
 	return quoted
 }
 
-// Key returns the cache key of a list: the service, the list's name and a digest of what the list depends on, such as the address it is
-// read at and the key it is read with. The key itself is never kept.
+// Key builds a cache key from the service, list name, and source parameters, hashing sensitive inputs.
 func Key(service, name string, source ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(source, "\x00")))
 	return service + "\x00" + name + "\x00" + hex.EncodeToString(sum[:8])
 }
 
-// Store keeps the lists of one kind of row in a file of the profile's cache folder. One read of a list runs at a time, and a failed read
-// stands for a minute before the service is asked again.
+// Store caches service listings in the profile cache folder and deduplicates concurrent fetches.
 type Store[T any] struct {
-	// File is the name of the cache file in the profile's cache folder.
+	// File is the cache filename inside the profile cache folder.
 	File string
 	mu   sync.Mutex
 	runs map[string]*run[T]
@@ -80,11 +77,11 @@ type run[T any] struct {
 	failed  time.Time
 }
 
-// kept is one list as the cache file holds it.
+// kept represents one cached listing entry on disk.
 type kept[T any] struct {
 	At   time.Time `json:"at"`
 	Rows []T       `json:"rows"`
-	// Taught marks a list that a refusal taught, which stands until another refusal or a listing replaces it.
+	// Taught marks a listing inferred from an error response rather than a listing endpoint.
 	Taught bool `json:"taught,omitempty"`
 }
 
@@ -92,17 +89,17 @@ func (s *Store[T]) path(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", s.File)
 }
 
-// Kept returns the list on disk under the key, and whether there is one.
+// Kept returns the cached listing for key and whether an entry exists.
 func (s *Store[T]) Kept(cfg *config.Config, key string) ([]T, time.Time, bool) {
 	all, err := fsx.ReadJSON[map[string]kept[T]](s.path(cfg))
 	if err != nil {
-		log.Debug().Err(err).Str("file", s.File).Msg("A service listing cache could not be read")
+		log.Debug().Err(err).Str("file", s.File).Msg("Could not read service listing cache")
 	}
 	entry, ok := all[key]
 	return entry.Rows, entry.At, ok
 }
 
-// Put keeps rows on disk as the list under the key. taught marks a list that a refusal taught.
+// Put writes rows to the disk cache under key.
 func (s *Store[T]) Put(cfg *config.Config, key string, rows []T, taught bool) {
 	err := fsx.UpdateJSON(s.path(cfg), 0o600, func(all *map[string]kept[T]) error {
 		if *all == nil {
@@ -112,13 +109,11 @@ func (s *Store[T]) Put(cfg *config.Config, key string, rows []T, taught bool) {
 		return nil
 	})
 	if err != nil {
-		log.Debug().Err(err).Str("file", s.File).Msg("A service listing could not be saved")
+		log.Debug().Err(err).Str("file", s.File).Msg("Could not save service listing cache")
 	}
 }
 
-// Get returns the list under the key. A copy on disk younger than fresh is returned directly. Otherwise read asks the service, and its rows
-// are kept. When the read fails, the copy on disk stays in use, however old. read nil means the service has no listing endpoint: the list
-// is whatever its refusals taught, and ErrNone while they taught nothing. refresh asks the service now.
+// Get returns the listing for key, using fresh cached entries or fetching via read. Stale cached entries are returned on error.
 func (s *Store[T]) Get(ctx context.Context, cfg *config.Config, key string, fresh time.Duration, refresh bool,
 	read func(ctx context.Context) ([]T, error)) ([]T, error) {
 	rows, at, held := s.Kept(cfg, key)
@@ -140,13 +135,13 @@ func (s *Store[T]) Get(ctx context.Context, cfg *config.Config, key string, fres
 		return got, nil
 	}
 	if held {
-		log.Debug().Err(err).Str("file", s.File).Msg("A service listing could not be read again, so the copy on disk is used")
+		log.Debug().Err(err).Str("file", s.File).Msg("Service listing refresh failed, using cached copy")
 		return rows, nil
 	}
 	return nil, err
 }
 
-// once runs one read of the key at a time, and gives a failed read's error for a minute without asking again unless refresh.
+// once deduplicates concurrent fetches for key and caches recent failures for retry.
 func (s *Store[T]) once(ctx context.Context, key string, refresh bool, read func(ctx context.Context) ([]T, error)) ([]T, error) {
 	s.mu.Lock()
 	if s.runs == nil {
@@ -173,7 +168,7 @@ func (s *Store[T]) once(ctx context.Context, key string, refresh bool, read func
 	s.mu.Unlock()
 	rows, err := read(ctx)
 	if err == nil && len(rows) == 0 {
-		err = errors.New("the service listed nothing")
+		err = errors.New("service returned an empty list")
 	}
 	s.mu.Lock()
 	current.rows, current.err, current.running = rows, err, false
@@ -187,9 +182,9 @@ func (s *Store[T]) once(ctx context.Context, key string, refresh bool, read func
 	return rows, err
 }
 
-// Learned keeps, in a file of the profile's cache folder, what a service's replies and refusals taught about each of its models.
+// Learned stores per-model metadata inferred from service responses and errors.
 type Learned[T any] struct {
-	// File is the name of the file in the profile's cache folder.
+	// File is the cache filename inside the profile cache folder.
 	File string
 }
 
@@ -197,25 +192,25 @@ func (l Learned[T]) path(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", l.File)
 }
 
-// Get returns what was learned under the key, the zero value when nothing was.
+// Get returns the learned metadata for key, or the zero value if missing.
 func (l Learned[T]) Get(cfg *config.Config, key string) T {
 	all, err := fsx.ReadJSON[map[string]T](l.path(cfg))
 	if err != nil {
-		log.Debug().Err(err).Str("file", l.File).Msg("Learned service facts could not be read")
+		log.Debug().Err(err).Str("file", l.File).Msg("Could not read learned service metadata")
 	}
 	return all[key]
 }
 
-// All returns everything learned, by key, read once.
+// All returns all learned metadata keyed by model.
 func (l Learned[T]) All(cfg *config.Config) map[string]T {
 	all, err := fsx.ReadJSON[map[string]T](l.path(cfg))
 	if err != nil {
-		log.Debug().Err(err).Str("file", l.File).Msg("Learned service facts could not be read")
+		log.Debug().Err(err).Str("file", l.File).Msg("Could not read learned service metadata")
 	}
 	return all
 }
 
-// Update changes what was learned under the key.
+// Update atomically updates the learned metadata for key.
 func (l Learned[T]) Update(cfg *config.Config, key string, change func(learned *T)) {
 	err := fsx.UpdateJSON(l.path(cfg), 0o600, func(all *map[string]T) error {
 		if *all == nil {
@@ -227,6 +222,6 @@ func (l Learned[T]) Update(cfg *config.Config, key string, change func(learned *
 		return nil
 	})
 	if err != nil {
-		log.Debug().Err(err).Str("file", l.File).Msg("A learned service fact could not be saved")
+		log.Debug().Err(err).Str("file", l.File).Msg("Could not save learned service metadata")
 	}
 }

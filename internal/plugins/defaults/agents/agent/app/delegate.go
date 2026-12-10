@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// How a session shows the tool that starts subagents: the goal or the count of subagents on its line, and one result line per subagent
+// delegateView renders delegate_task tool calls and results.
 type delegateView struct{}
 
 func (delegateView) Views() []toolsapp.View {
@@ -43,8 +43,7 @@ func delegateLine(call toolsapp.Call) string {
 	return strs.Line(args.Goal)
 }
 
-// delegateResult returns the call's results, one row for each task with its outcome. A call sent to the background lists the subagents it
-// started.
+// delegateResult renders per-task outcomes or background dispatch details for delegate_task.
 func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 	var result struct {
 		Status  string  `json:"status"`
@@ -71,7 +70,7 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 		return nil
 	}
 	if result.Status == "dispatched" {
-		// The result is stored with the session and quotes the model's goals, so every text in it goes through safeLine
+		// Sanitize stored result fields before rendering.
 		started := strs.Count(cmp.Or(result.Count, len(result.Goals)), "subagent") + " started in the background"
 		if id := safeLine(result.ID); id != "" {
 			started += " · " + id
@@ -122,7 +121,7 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 	}
 	head := fmt.Sprintf("%s · %d done", strs.Count(len(result.Results), "subagent"), done)
 	if failed > 0 {
-		head += fmt.Sprintf(" · %d did not finish", failed)
+		head += fmt.Sprintf(" · %d failed", failed)
 	}
 	if result.Total > 0 {
 		head += " · " + strs.Elapsed(time.Duration(result.Total*float64(time.Second)))
@@ -135,7 +134,7 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head, Rows: rows}
 }
 
-// firstLine returns the first line of a subagent's report or error, a model's words, so it goes through safe first
+// firstLine returns the first non-empty sanitized line of a subagent summary or error.
 func firstLine(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(safe(text)), "\n")
 	return strings.TrimSpace(line)

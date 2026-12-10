@@ -6,15 +6,12 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// One method the subagents of the profile may run with, as /delegation lists it
+// DelegationMethod describes a delegation backend listed by /delegation.
 type DelegationMethod struct {
-	// As the delegation method setting names it, what a user calls it, and a line on what it does
 	Name, Title, Summary string
-	// It can run subagents here, and why not when it can't
-	Available bool
-	Reason    string
-	// Keys of the settings of its own, which a settings editor may write
-	Keys []string
+	Available            bool
+	Reason               string
+	Keys                 []string
 }
 
 func (h *host) DelegationMethods(ctx context.Context) ([]DelegationMethod, error) {

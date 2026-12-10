@@ -1,7 +1,6 @@
 name: chocolatey
 
-# Publishes a stable release to the Chocolatey community repository: the package packed from the release's own checksums, installed and
-# removed on a runner to see that it works, then pushed
+# Packs, tests, and publishes a stable release to the Chocolatey community repository.
 on:
   workflow_call:
     inputs:
@@ -15,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable release tag to publish, the latest release when empty
+        description: Stable release tag to publish (defaults to latest release)
         type: string
 
 permissions:
@@ -36,30 +35,30 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Resolve the release
+      - name: Resolve release
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           $tag = $env:INPUT_TAG
           if (-not $tag) { $tag = gh release view -R $env:GITHUB_REPOSITORY --json tagName -q .tagName }
           if ($tag -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-            Write-Host "::error::$tag is no stable release tag vX.Y.Z, and only stable releases go to Chocolatey"
+            Write-Host "::error::$tag: expected stable vX.Y.Z tag for Chocolatey"
             exit 1
           }
           $release = gh release view $tag -R $env:GITHUB_REPOSITORY --json isDraft,isPrerelease,publishedAt | ConvertFrom-Json
           if ($release.isDraft -or $release.isPrerelease) {
-            Write-Host "::error::$tag is a draft or a prerelease, and only published stable releases go to Chocolatey"
+            Write-Host "::error::$tag: draft or prerelease; Chocolatey requires published stable release"
             exit 1
           }
           "TAG=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           $published = ([datetime]$release.publishedAt).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
           "PUBLISHED=$published" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - name: Require a release run of the tag that succeeded
+      - name: Require successful release workflow run
         if: github.event_name == 'workflow_dispatch'
         run: |
           $green = gh run list -R $env:GITHUB_REPOSITORY -w release.yml -b $env:TAG --json conclusion -q '[.[] | select(.conclusion == "success")] | length'
           if ([int]$green -lt 1) {
-            Write-Host "::error::no release run of $env:TAG succeeded; run its failed jobs again first"
+            Write-Host "::error::$env:TAG: no successful release workflow run found; rerun failed jobs first"
             exit 1
           }
       - uses: actions/checkout@v7
@@ -73,51 +72,51 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check the checksums and the Windows archives of the release
+      - name: Verify release checksums and Windows archives
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'release'
           $version = $env:TAG.Substring(1)
           gh release download $env:TAG -R $env:GITHUB_REPOSITORY -p checksums.txt -p "icebath_${version}_windows_*.zip" -D $dir --clobber
           if ($LASTEXITCODE -ne 0) { exit 1 }
           gh release download $env:TAG -R $env:GITHUB_REPOSITORY -p checksums.txt.sig -D $dir --clobber
-          if ($LASTEXITCODE -ne 0) { Write-Host "The release $env:TAG carries no checksums.txt.sig." }
+          if ($LASTEXITCODE -ne 0) { Write-Host "Release $env:TAG missing checksums.txt.sig." }
           $env:RELEASE_TAG = $env:TAG
           $env:RELEASE_PUBLISHED = $env:PUBLISHED
           $env:RELEASE_DIR = $dir
           go run ./packaging/internal/checksums
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Pack the package
+      - name: Pack Chocolatey package
         run: |
           $commit = git rev-parse HEAD
           $source = git -C .packaging rev-parse HEAD
           ./.packaging/packaging/chocolatey/pack.ps1 -Tag $env:TAG -Checksums "$env:RUNNER_TEMP/release/checksums.txt" -Commit $commit -Source $source -Out "$env:RUNNER_TEMP/nupkg"
-      - name: Install the package, check what it put in place, and remove it
+      - name: Test package install and uninstall
         run: |
           choco install icebath --source "$env:RUNNER_TEMP/nupkg" -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw "choco install exited $LASTEXITCODE" }
           $folder = Join-Path $env:ChocolateyInstall 'lib\icebath'
           $program = Join-Path $folder 'tools\icebath.exe'
           $shim = Join-Path $env:ChocolateyInstall 'bin\icebath.exe'
-          if (-not (Test-Path -LiteralPath $program)) { throw "the package put no program at $program" }
-          if (-not (Test-Path -LiteralPath $shim)) { throw "Chocolatey made no shim at $shim" }
+          if (-not (Test-Path -LiteralPath $program)) { throw "missing binary at $program" }
+          if (-not (Test-Path -LiteralPath $shim)) { throw "missing Chocolatey shim at $shim" }
           $stamp = Get-Content (Join-Path $folder 'tools\.icebath-install')
-          if ($stamp -notcontains 'method=chocolatey' -or $stamp -notcontains "version=$env:TAG") { throw "the stamp says '$($stamp -join '; ')'" }
+          if ($stamp -notcontains 'method=chocolatey' -or $stamp -notcontains "version=$env:TAG") { throw "unexpected install stamp: '$($stamp -join '; ')'" }
           $module = go list -m
           if ($LASTEXITCODE -ne 0) { throw "go list -m exited $LASTEXITCODE" }
           $built = go version -m $program
           if (-not ($built -match "^\s*mod\s+$([regex]::Escape($module))\s+$([regex]::Escape($env:TAG))(\s|$)")) {
-            throw "the program the package installed is no build of $env:TAG of icebath: $($built -join '; ')"
+            throw "installed binary does not match icebath ${env:TAG}: $($built -join '; ')"
           }
           choco uninstall icebath -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw "choco uninstall exited $LASTEXITCODE" }
-          if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $shim)) { throw 'choco uninstall left the package folder or the shim' }
+          if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $shim)) { throw 'choco uninstall left package directory or shim' }
       - uses: actions/upload-artifact@v7
         with:
           name: chocolatey-${{ env.TAG }}
           path: ${{ runner.temp }}/nupkg
           if-no-files-found: error
           overwrite: true
-      - name: Push the package to the community repository
+      - name: Push package to Chocolatey
         env:
           CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
         run: |
@@ -129,13 +128,13 @@ jobs:
           if ($code -eq 0) { exit 0 }
           $status = [regex]::Match($out, '\b\d{3} \([A-Za-z ]+\)').Value
           if ($status -like '409*') {
-            Write-Host "$($nupkg.Name) is on the community repository already."
+            Write-Host "$($nupkg.Name) already published on Chocolatey."
             exit 0
           }
           if ($status -like '403*') {
-            $reason = "push.chocolatey.org answered ${status}: an earlier version of icebath is still in moderation, or CHOCOLATEY_API_KEY has no rights to the package. Once the earlier version is approved, run this workflow again for $env:TAG."
-            Write-Host "::warning title=Chocolatey push waits::$($nupkg.Name) was not pushed. $reason"
-            @("### Chocolatey push waits", '', "$($nupkg.Name) was not pushed. $reason", '', '```text', $out, '```') | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            $reason = "push.chocolatey.org returned ${status}: prior version still in moderation or CHOCOLATEY_API_KEY unauthorized. Re-run for $env:TAG after approval."
+            Write-Host "::warning title=Chocolatey push deferred::$($nupkg.Name) not pushed. $reason"
+            @("### Chocolatey push deferred", '', "$($nupkg.Name) not pushed. $reason", '', '```text', $out, '```') | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
             exit 0
           }
           Write-Host "::error::choco push exited $code $status"

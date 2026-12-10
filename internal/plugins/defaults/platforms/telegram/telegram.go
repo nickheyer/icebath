@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/gateway"
 )
 
-// Register adds Telegram: the profile's own bot that people write to in direct chats, groups, forum topics and channels, and that answers
-// in a business account's chats after the account owner connects it. The bot's webhook is deleted with the profile's data.
+// Register registers the Telegram config, gateway platform, and uninstall handler.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway, registries.Speech.Host())

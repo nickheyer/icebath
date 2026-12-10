@@ -4,8 +4,8 @@ import memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 
 const (
 	Key = memoryconfig.Key + ".byterover"
-	// Key of the ByteRover cloud, for syncing the knowledge tree. None keeps it on this machine
+	// APIKey is the ByteRover cloud API key for syncing the knowledge tree. When empty, data stays local.
 	APIKey = Key + ".api_key"
-	// Each finished exchange, each note of the agent and the session's messages before a compaction are curated into the tree
+	// AutoExtract enables automatic curation of completed exchanges, agent notes, and pre-compaction messages.
 	AutoExtract = Key + ".auto_extract"
 )

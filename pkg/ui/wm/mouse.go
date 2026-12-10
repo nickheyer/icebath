@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
-// Mouse tracking the terminal is asked for by the setting's value, every move for a value it does not name
+// Tracking maps a mouse tracking setting value to a tea.MouseMode, defaulting to tea.MouseModeAllMotion.
 func Tracking(value string) tea.MouseMode {
 	switch value {
 	case display.MouseClicks:
@@ -17,12 +17,12 @@ func Tracking(value string) tea.MouseMode {
 	return tea.MouseModeAllMotion
 }
 
-// WithMouse asks the terminal for the mouse tracking that the setting value selects
+// WithMouse configures the initial mouse tracking mode from the setting value.
 func WithMouse(value string) Option {
 	return func(m *Model) { m.SetMouse(value) }
 }
 
-// Sets the mouse tracking the next frame asks the terminal for, by the setting's value
+// SetMouse updates the mouse tracking mode from the setting value.
 func (m *Model) SetMouse(value string) {
 	m.mouse = Tracking(value)
 	m.owed = true

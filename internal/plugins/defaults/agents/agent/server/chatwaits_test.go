@@ -17,7 +17,7 @@ func (w *gated) stops() int {
 	return w.stopped
 }
 
-// A message that can wait is taken up once the reply that runs ended, on a session whose settings have a message stop the reply too
+// TestChatsMessagesThatWait verifies that messages with Waits=true queue behind an active reply even in BusyInterrupt mode.
 func TestChatsMessagesThatWait(t *testing.T) {
 	for _, waits := range []bool{true, false} {
 		name := map[bool]string{true: "waits", false: "stops"}[waits]
@@ -35,14 +35,14 @@ func TestChatsMessagesThatWait(t *testing.T) {
 			}
 			for deadline := time.Now().Add(10 * time.Second); w.requests() == 0; time.Sleep(10 * time.Millisecond) {
 				if time.Now().After(deadline) {
-					t.Fatal("the first message was never sent to the model")
+					t.Fatal("first message was never sent to the model")
 				}
 			}
 			if err := chats.Send(ctx, id, gateway.Said{Text: "something waits elsewhere", ID: "w1", Waits: waits}); err != nil {
 				t.Fatal(err)
 			}
 			if waits {
-				// A second one that says the same adds nothing to the one that waits, and one that says something else waits too
+				// Deduplicate identical waiting messages while still queuing distinct ones.
 				if err := chats.Send(ctx, id, gateway.Said{Text: "something waits elsewhere", ID: "w2", Waits: true}); err != nil {
 					t.Fatal(err)
 				}
@@ -51,17 +51,17 @@ func TestChatsMessagesThatWait(t *testing.T) {
 				}
 			}
 			if !waits {
-				// The session's settings stand for a message that cannot wait: the reply is stopped for it
+				// When Waits=false, BusyInterrupt stops the active reply.
 				for deadline := time.Now().Add(10 * time.Second); w.stops() == 0; time.Sleep(10 * time.Millisecond) {
 					if time.Now().After(deadline) {
-						t.Fatal("a message that cannot wait left the reply running on a session that stops for one")
+						t.Fatal("non-waiting message did not interrupt the active reply")
 					}
 				}
 				return
 			}
 			time.Sleep(300 * time.Millisecond)
 			if w.stops() != 0 || w.requests() != 1 {
-				t.Fatalf("a message that can wait stopped the reply: %d stopped, %d asked", w.stops(), w.requests())
+				t.Fatalf("waiting message interrupted the reply: stopped=%d, asked=%d", w.stops(), w.requests())
 			}
 			close(w.release)
 			var got []string
@@ -72,11 +72,11 @@ func TestChatsMessagesThatWait(t *testing.T) {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("the session holds %q after %d requests", got, w.requests())
+					t.Fatalf("session messages = %q after %d requests", got, w.requests())
 				}
 			}
 			if got[0] != "p1=first words" || got[1] != "w1=something waits elsewhere" || got[2] != "w3=something else waits" || w.stops() != 0 {
-				t.Errorf("the session holds %q, with %d replies stopped", got, w.stops())
+				t.Errorf("got messages %q with stopped=%d", got, w.stops())
 			}
 		})
 	}

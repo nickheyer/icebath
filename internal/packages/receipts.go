@@ -17,10 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Runs kept of past operations
+// Maximum operation receipts retained per profile.
 const runsKept = 30
 
-// What a run changed
+// Kind identifies the package operation recorded in a Receipt.
 type Kind string
 
 const (
@@ -32,44 +32,44 @@ const (
 	KindClean   Kind = "clean"
 )
 
-// Record of one run of the package manager: what it was about, each step, the warnings, any refusal and how it ended
+// Receipt records the outcome, steps, warnings, and any refusal for a package operation.
 type Receipt struct {
 	Schema  int       `json:"schema"`
 	Kind    Kind      `json:"kind"`
 	Started time.Time `json:"started"`
-	// Zero when it did not finish
+	// Zero if the operation did not complete.
 	Finished time.Time `json:"finished,omitzero"`
 	OK       bool      `json:"ok"`
-	// Programs it was about, every one when empty
+	// Target names, or empty for operations over all packages.
 	Names    []string `json:"names"`
 	Steps    []Step   `json:"steps"`
 	Warnings []string `json:"warnings"`
-	// Why it refused to install something, empty when it did not
+	// Refusal reason if on-demand installation was blocked.
 	Refusal string `json:"refusal,omitempty"`
 	mu      sync.Mutex
 }
 
-// One thing a run did to one program or Python set
+// Step records the outcome of one package or Python set within a Receipt.
 type Step struct {
-	// What a user calls what it was about
+	// Display name of the item.
 	Name string `json:"name"`
 	OK   bool   `json:"ok"`
-	// What happened, such as the version it moved to, or why it failed
+	// Status summary, new version, or failure reason.
 	Detail string `json:"detail,omitempty"`
-	// File holding the whole output of what failed, empty when there is none
+	// Path to full failure log file, if any.
 	Log string    `json:"log,omitempty"`
 	At  time.Time `json:"at"`
 }
 
 type receiptKey struct{}
 
-// Context recording into a new receipt of the kind, about the names given
+// beginReceipt creates a Receipt and attaches it to ctx.
 func beginReceipt(ctx context.Context, kind Kind, names []string) (context.Context, *Receipt) {
 	r := &Receipt{Schema: 2, Kind: kind, Started: time.Now().UTC(), Names: slices.Clone(names), Steps: []Step{}, Warnings: []string{}}
 	return context.WithValue(ctx, receiptKey{}, r), r
 }
 
-// Receipt the context records into, nil outside an operation
+// receiptOf returns the Receipt attached to ctx, or nil.
 func receiptOf(ctx context.Context) *Receipt {
 	r, _ := ctx.Value(receiptKey{}).(*Receipt)
 	return r
@@ -84,7 +84,7 @@ func (r *Receipt) step(name string, ok bool, detail, log string) {
 	r.Steps = append(r.Steps, Step{Name: name, OK: ok, Detail: detail, Log: log, At: time.Now().UTC()})
 }
 
-// Records a failure as a step, with the file of the whole output of what failed when it has one
+// failed records a failed step and its associated log path if err is an InstallError.
 func (r *Receipt) failed(name string, err error) {
 	log := ""
 	if ie, ok := errors.AsType[*InstallError](err); ok {
@@ -111,13 +111,12 @@ func (r *Receipt) refuse(detail string) {
 	r.Refusal = detail
 }
 
-// Folder of the receipts of the runs a profile started
+// receiptsDir returns the directory storing run receipts for the active profile.
 func (h *Packages) receiptsDir(cfg *config.Config) string {
 	return filepath.Join(h.own(cfg.Profile()), "runs")
 }
 
-// Ends the receipt and keeps it with the runs of the profile under the folder's lock, by every process of the machine, the oldest past the
-// limit removed
+// finish finalizes receipt r, writes it under the directory lock, and prunes old receipts beyond runsKept.
 func (h *Packages) finish(cfg *config.Config, r *Receipt, ok bool) {
 	if r == nil {
 		return
@@ -141,7 +140,7 @@ func (h *Packages) finish(cfg *config.Config, r *Receipt, ok bool) {
 	}
 }
 
-// Receipt files of the folder, oldest first
+// receiptFiles returns sorted receipt filenames in dir, oldest first.
 func receiptFiles(dir string) []string {
 	entries, _ := os.ReadDir(dir)
 	var runs []string
@@ -154,7 +153,7 @@ func receiptFiles(dir string) []string {
 	return runs
 }
 
-// Past runs a profile started, newest first. A receipt that does not read is left out
+// History returns recorded Receipts for the active profile, newest first.
 func (h *Packages) History(cfg *config.Config) []*Receipt {
 	dir := h.receiptsDir(cfg)
 	var out []*Receipt

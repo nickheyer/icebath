@@ -18,29 +18,29 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Kind of server llama.cpp discovery probes
+// LlamaCpp identifies discovered llama.cpp servers.
 const LlamaCpp = "llama.cpp"
 
-// Default llama-server port checked alongside configured detect_ports
+// Default llama-server port scanned alongside configured detect_ports.
 var usualPorts = []int{8080}
 
-// A llama.cpp server a user runs on this computer
+// Server describes a user-managed llama.cpp server discovered on loopback or a remote host.
 type Server struct {
 	Kind string
-	// Address of its OpenAI style API, and its port
+	// OpenAI-compatible API base URL and TCP port.
 	Address string
 	Port    int
-	// Models it serves, and those it holds in memory where it says
+	// Served model IDs and currently loaded model IDs.
 	Models, Loaded []string
-	// It asks for a key, so its models are not listed without one
+	// True when the server requires an API key.
 	Keyed bool
-	// Provider of the profile at its address, empty for none
+	// Configured provider ID matching this address, or empty if unregistered.
 	Provider string
-	// Remote host and port when not on loopback; empty for this computer
+	// Remote host and port for non-loopback servers. Empty for local servers.
 	Host string
 }
 
-// Where the server is, as a user reads it
+// Where returns a human-readable location string for the server.
 func (s Server) Where() string {
 	if s.Host != "" {
 		return "at " + s.Host
@@ -48,7 +48,7 @@ func (s Server) Where() string {
 	return "on port " + strconv.Itoa(s.Port)
 }
 
-// A place a llama.cpp server may answer
+// spot is a candidate llama.cpp server address to probe.
 type spot struct {
 	root   string
 	port   int
@@ -56,7 +56,7 @@ type spot struct {
 	client *http.Client
 }
 
-// Answer of a request to a server, its status and body. Status 0 when it did not answer
+// ask sends a GET request and returns the HTTP status and body, or status 0 on error.
 func ask(ctx context.Context, client *http.Client, address string) (int, []byte) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -109,7 +109,7 @@ func probe(ctx context.Context, at spot) (Server, bool) {
 	return Server{}, false
 }
 
-// Models an OpenAI style server lists
+// openAIModels fetches model IDs from an OpenAI-compatible /v1/models endpoint.
 func openAIModels(ctx context.Context, client *http.Client, root string) []string {
 	code, data := ask(ctx, client, root+"/v1/models")
 	if code != http.StatusOK {
@@ -130,7 +130,7 @@ func openAIModels(ctx context.Context, client *http.Client, root string) []strin
 	return out
 }
 
-// Ports looked at: the default llama-server port and configured extra ports, excluding icebath's own managed server port
+// detectPorts returns sorted unique ports to probe, excluding icebath's managed server port.
 func (e *Engine) detectPorts(named ...int) []int {
 	ports := append(slices.Clone(usualPorts), named...)
 	for _, word := range e.config.GetStringSlice(llamacppconfig.DetectPorts) {
@@ -155,7 +155,7 @@ func (e *Engine) spots() []spot {
 	return out
 }
 
-// Other llama.cpp servers running on this computer beside icebath's own, each with the profile provider at its address
+// Servers probes configured ports for unmanaged llama.cpp servers and matches them to configured providers.
 func (e *Engine) Servers(ctx context.Context, cfg *config.Config) []Server {
 	spots := e.spots()
 	found := make([]*Server, len(spots))
@@ -185,7 +185,7 @@ func (e *Engine) Servers(ctx context.Context, cfg *config.Config) []Server {
 	return out
 }
 
-// The server of the port: one of this computer before any remote host at that port. false for none
+// OnPort finds a server on port, preferring local over remote servers.
 func OnPort(servers []Server, port int) (Server, bool) {
 	for _, remote := range []bool{false, true} {
 		for _, s := range servers {
@@ -197,13 +197,13 @@ func OnPort(servers []Server, port int) (Server, bool) {
 	return Server{}, false
 }
 
-// Whether an address is the computer and port
+// sameHost reports whether address uses the given host.
 func sameHost(address, host string) bool {
 	parsed, err := url.Parse(address)
 	return err == nil && strings.EqualFold(parsed.Host, host)
 }
 
-// Whether an address is this computer at the port
+// samePort reports whether address points to loopback on port.
 func samePort(address string, port int) bool {
 	parsed, err := url.Parse(address)
 	if err != nil {
@@ -216,7 +216,7 @@ func samePort(address string, port int) bool {
 // AddServer adds a discovered llama.cpp server to the profile as a llamacpp provider.
 func (e *Engine) AddServer(cfg *config.Config, s Server) (provider.Instance, error) {
 	if s.Provider != "" {
-		return provider.Instance{}, fmt.Errorf("The profile has the provider %s at %s already.", s.Provider, s.Address)
+		return provider.Instance{}, fmt.Errorf("Provider %s is already configured at %s.", s.Provider, s.Address)
 	}
 	title := LlamaCpp + " " + s.Where()
 	return e.providers.Add(cfg, llamacppconfig.Name, "", title, s.Address)

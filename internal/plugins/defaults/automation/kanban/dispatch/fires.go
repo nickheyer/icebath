@@ -2,8 +2,8 @@ package dispatch
 
 import "github.com/nickheyer/icebath/v2/internal/hooks"
 
-// The moments of the board's dispatcher the hook points hear of, which the hooks screen and Doctor say of each point
+// Fires lists the hook sites emitted by the kanban dispatcher.
 var Fires = []hooks.Site{
-	{Point: hooks.KanbanWorkerStaleClaim, By: "the task board", When: "as a task whose worker went away or stalled is put back"},
+	{Point: hooks.KanbanWorkerStaleClaim, By: "the task board", When: "when a task with a stalled or missing worker is returned to the queue"},
 	{Point: hooks.KanbanDispatchTick, By: "the task board", When: "after each dispatch pass"},
 }

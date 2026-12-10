@@ -15,12 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Longest a count is waited for
 const countTimeout = 20 * time.Second
 
-// The tokens of a request as the server that runs the model counts them, the chat template of the model around the messages: llama.cpp's
-// server renders the request with /apply-template and tokenizes the prompt with /tokenize, vLLM's and SGLang's tokenize the messages
-// with /tokenize. Only a server of this computer is asked, as a provider of the web answers neither
+// Count queries a local inference server (/apply-template and /tokenize) for the exact request token count.
+// Remote routes return provider.ErrNoCount because hosted APIs do not expose tokenization endpoints.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
 	if !c.route.Local && !loopback(c.route.BaseURL) {
 		return 0, provider.ErrNoCount
@@ -53,8 +51,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	return *answer.Count, nil
 }
 
-// The tokens a server that renders requests with the model's chat template reads for the request: the prompt the template renders,
-// tokenized as a completion is, with the special tokens it adds and those the prompt writes
+// renderedCount applies the model chat template via /apply-template and tokenizes the rendered prompt via /tokenize.
 func (c *client) renderedCount(ctx context.Context, p *prepared, root string) (int, error) {
 	body := map[string]any{}
 	for key, value := range p.body {
@@ -83,7 +80,7 @@ func (c *client) renderedCount(ctx context.Context, p *prepared, root string) (i
 	return len(tokenized.Tokens), nil
 }
 
-// Posts a body to the server with the request's headers and reads its answer. A server without the method answers ErrNoCount
+// post sends a JSON request to the server and decodes the response, returning provider.ErrNoCount when the endpoint is unavailable.
 func (c *client) post(ctx context.Context, p *prepared, address string, body map[string]any, answer any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -111,12 +108,12 @@ func (c *client) post(ctx context.Context, p *prepared, address string, body map
 		return p.refused.HTTP(response.StatusCode, data, response.Header)
 	}
 	if err := json.Unmarshal(data, answer); err != nil {
-		return errors.New("The server's count of the request did not read as JSON.")
+		return errors.New("server token count response was not valid JSON")
 	}
 	return nil
 }
 
-// Whether an address is of this computer
+// loopback reports whether base points to localhost or a loopback IP address.
 func loopback(base string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {

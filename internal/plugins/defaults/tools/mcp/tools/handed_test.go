@@ -22,7 +22,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// Catalog of one server an extension ships, started by the program given
+// bundling provides a single extension-bundled stdio server for handoff tests.
 type bundling struct{ command string }
 
 func (b bundling) Catalog(*config.Config) []mcp.Entry {
@@ -30,9 +30,7 @@ func (b bundling) Catalog(*config.Config) []mcp.Entry {
 		Env: map[string]string{"KIT": "on"}}}}
 }
 
-// Manager of the servers the settings file of a profile holds, written as managed writes it, with a terminal whose environment of the
-// profile's commands the servers started on this computer get and an extension that ships a server the program given starts. The manager
-// and the settings
+// handOver initializes a test Manager with terminal environment support and a bundled server entry.
 func handOver(t *testing.T, text, shipped string) (*Manager, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -72,7 +70,7 @@ func handOver(t *testing.T, text, shipped string) (*Manager, *config.Config) {
 	return m, cfg
 }
 
-// Writes a program into the folder, with the ending Windows runs programs by, and returns its path
+// programAt creates a dummy executable file in dir and returns its path.
 func programAt(t *testing.T, dir, name string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -88,10 +86,10 @@ func programAt(t *testing.T, dir, name string) string {
 	return path
 }
 
-// Text as a YAML file holds it, quoted so a Windows path keeps its backslashes
+// yamlQuoted wraps text in single quotes for YAML, escaping embedded single quotes.
 func yamlQuoted(text string) string { return "'" + strings.ReplaceAll(text, "'", "''") + "'" }
 
-// The servers handed over, by name
+// handedNamed indexes server handoff entries by name.
 func handedNamed(handed []tools.Handed) map[string]tools.Handed {
 	out := map[string]tools.Handed{}
 	for _, h := range handed {
@@ -100,11 +98,7 @@ func handedNamed(handed []tools.Handed) map[string]tools.Handed {
 	return out
 }
 
-// Each server is handed over as icebath starts it, setting by setting against upstream _translate_one_server: a server started on this
-// computer with its program found where icebath's start finds it, its arguments, the safe part of the profile's command environment under
-// its own variables with a reference that renders to nothing left out, the folder it starts in, its timeouts and its tool filter; a server
-// reached at an address with its headers and identity header; a server that is off as it is written; the settings no other program has
-// named as left out, those that are no server setting among them; and a server an extension ships beside the profile's own
+// TestHandMapsEachSettingAsIcebathStartsIt verifies static and resolved handoff fields across stdio, remote, disabled, and bundled servers.
 func TestHandMapsEachSettingAsIcebathStartsIt(t *testing.T) {
 	bin := t.TempDir()
 	serve := programAt(t, bin, "icebath-hand-serve")
@@ -136,7 +130,7 @@ func TestHandMapsEachSettingAsIcebathStartsIt(t *testing.T) {
 		order = append(order, h.Name)
 	}
 	if want := []string{"bare", "bundled", "files", "noted", "off", "relative", "remote"}; !reflect.DeepEqual(order, want) {
-		t.Fatalf("the servers are handed over in the order %q, want %q", order, want)
+		t.Fatalf("handoff order = %q, want %q", order, want)
 	}
 	byName := handedNamed(handed)
 	shared, startup := 5*time.Minute, mcpconfig.ConnectWait
@@ -147,14 +141,14 @@ func TestHandMapsEachSettingAsIcebathStartsIt(t *testing.T) {
 			Exclude: []string{"delete"}},
 		"relative": {Name: "relative", Command: relative, Cwd: cwd, Enabled: true, Timeout: shared, Startup: startup},
 		"remote": {Name: "remote", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "Bearer header-value",
-			"X-Caller": "default"}, Enabled: true, Timeout: shared, Startup: startup, Dropped: []string{"command, as the address is used",
-			"SSE transport, as the program picks the transport itself", "skips the first response check", "questions turned off"}},
+			"X-Caller": "default"}, Enabled: true, Timeout: shared, Startup: startup, Dropped: []string{"command (URL takes precedence)",
+			"SSE transport (client selects transport automatically)", "skip preflight", "elicitation disabled"}},
 		"off": {Name: "off", Command: "icebath-hand-absent", Args: []string{"--flag"}, Env: map[string]string{"MODE": "quiet"}, Cwd: cwd,
 			Timeout: shared, Startup: startup},
 		"noted": {Name: "noted", Command: serve, Cwd: cwd, Enabled: true, Timeout: shared, Startup: startup, Include: []string{},
-			Dropped: []string{"starts on demand", "tool timeout, which is not a length of time", "startup timeout, which is not a length of time",
-				"stateless protocol first", "keepalive", "stops when idle", "restarts after its lifetime", "parallel calls", "model requests",
-				"question timeout", "mystery (not a server setting)", "tools.shiny (not a server setting)"}},
+			Dropped: []string{"lazy startup", "tool timeout (invalid duration)", "startup timeout (invalid duration)",
+				"stateless protocol preference", "keepalive", "idle timeout", "max lifetime", "parallel calls", "sampling settings",
+				"elicitation timeout", "mystery (unknown setting)", "tools.shiny (unknown setting)"}},
 		"bundled": {Name: "bundled", Command: serve, Cwd: cwd, Enabled: true, Timeout: shared, Startup: startup},
 	}
 	for name, expected := range want {
@@ -164,54 +158,49 @@ func TestHandMapsEachSettingAsIcebathStartsIt(t *testing.T) {
 			got.Env = nil
 		}
 		if !reflect.DeepEqual(got, expected) {
-			t.Errorf("%s is handed over as %#v, want %#v", name, got, expected)
+			t.Errorf("%s handoff = %#v, want %#v", name, got, expected)
 		}
 		if name == "off" || name == "remote" {
 			continue
 		}
-		// The environment of a server started here is the one icebath starts it with: the safe variables of the profile's commands, the
-		// folder of its program on PATH as its settings name it, and its own variables over them
+		// Verify stdio environments include safe command variables, the executable directory on PATH, and server overrides.
 		folder := filepath.Dir(expected.Command)
 		if name == "relative" {
 			folder = "tools"
 		}
 		key, ok := terminal.PathKey(started)
 		if !ok || !slices.Contains(filepath.SplitList(started[key]), folder) {
-			t.Errorf("%s is handed the search path %q, which lacks the folder %s of its program", name, started[key], folder)
+			t.Errorf("%s PATH %q missing %s", name, started[key], folder)
 		}
 		for _, absent := range []string{"OPENAI_API_KEY", "MCP_HAND_OTHER", "EMPTY"} {
 			if value, found := started[absent]; found {
-				t.Errorf("%s is handed %s=%q, which icebath never gives it", name, absent, value)
+				t.Errorf("%s unexpectedly received %s=%q", name, absent, value)
 			}
 		}
 	}
 	if env := byName["files"].Env; env["TOKEN"] != "token-value" || env["PLAIN"] != "plain" {
-		t.Errorf("the server's own variables are handed over as %v", env)
+		t.Errorf("files env = %v", env)
 	}
 	if env := byName["bundled"].Env; env["KIT"] != "on" {
-		t.Errorf("the variables of the server an extension ships are handed over as %v", env)
+		t.Errorf("bundled env = %v", env)
 	}
 	if byName["remote"].Env != nil || byName["remote"].Cwd != "" {
-		t.Errorf("a server reached at an address is handed a start: %#v", byName["remote"])
+		t.Errorf("remote server received local launch fields: %#v", byName["remote"])
 	}
 
-	// A request that ended before the starts were resolved keeps every server started here with icebath, while one reached at an address
-	// needs no start
+	// When canceled, handoff leaves local servers in icebath while still handing off remote servers.
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
 	stopped := handedNamed(m.Hand(ended, cfg, cwd))
 	if got := stopped["files"]; !reflect.DeepEqual(got, tools.Handed{Name: "files", Enabled: true, Kept: unchecked}) {
-		t.Errorf("with the request ended, a server started here is handed over as %#v", got)
+		t.Errorf("canceled local server = %#v", got)
 	}
 	if got := stopped["remote"]; got.Kept != "" || got.URL != "https://example.test/mcp" {
-		t.Errorf("with the request ended, a server reached at an address is handed over as %#v", got)
+		t.Errorf("canceled remote server = %#v", got)
 	}
 }
 
-// A server whose settings turn on what only icebath does, or that can't start as set up, stays with icebath and says why, nothing more of it
-// handed over: a sign-in icebath keeps, asking before changes, counted costs, events, code that goes with the terminal, its own TLS and
-// redirect rules, model requests, resources and prompts kept from the agent, a tool filter of patterns with no list of the server's tools,
-// no command and no address, an unset reference, an address that is not one, and a program that is not there
+// TestHandKeepsWhatOnlyIcebathDoes verifies that servers using icebath-only features or invalid startup configs remain managed by icebath.
 func TestHandKeepsWhatOnlyIcebathDoes(t *testing.T) {
 	serve := programAt(t, t.TempDir(), "icebath-hand-serve")
 	started := "        command: " + yamlQuoted(serve) + "\n"
@@ -234,38 +223,36 @@ func TestHandKeepsWhatOnlyIcebathDoes(t *testing.T) {
 		"      ftp:\n        url: ftp://example.test/mcp\n"+
 		"      absent:\n        command: icebath-hand-absent\n", serve)
 	want := map[string]string{
-		"signin":       "icebath signs in to it and keeps the sign-in current.",
-		"asks":         "icebath asks you before each of its tools that can make changes.",
-		"costs":        "icebath counts what its tools cost.",
-		"budget":       "icebath counts what its tools cost.",
-		"events":       "Its events start agent runs through icebath.",
-		"code":         "Its tools run code, so icebath offers them only while the terminal is allowed.",
-		"unverified":   "icebath checks its certificate as its settings say.",
-		"certified":    "icebath presents its client certificate.",
-		"strict":       "icebath drops its headers on redirects to another host.",
-		"sampled":      "icebath answers its model requests.",
-		"resourceless": "icebath keeps its resources from the agent.",
-		"promptless":   "icebath keeps its prompts from the agent.",
-		"patterned":    "Its tool filter uses patterns, and icebath has no list of its tools to match them against.",
-		"nothing":      "The MCP server nothing has no command and no address. Set one on its page in /mcp.",
-		"unreached":    "Address of the MCP server unreached names MCP_HAND_NEVER_SET, which is not set. Set it, or change the server in /mcp.",
+		"signin":       "icebath manages its OAuth sign-in and token refresh.",
+		"asks":         "icebath prompts for approval before running write-capable tools.",
+		"costs":        "icebath tracks tool costs and spend limits.",
+		"budget":       "icebath tracks tool costs and spend limits.",
+		"events":       "icebath routes its events to agent runs.",
+		"code":         "Its tools execute code, so icebath exposes them only when terminal access is allowed.",
+		"unverified":   "icebath enforces its custom TLS verification settings.",
+		"certified":    "icebath presents its client TLS certificate.",
+		"strict":       "icebath strips headers on cross-origin redirects.",
+		"sampled":      "icebath handles its sampling requests.",
+		"resourceless": "icebath hides its resources from the agent.",
+		"promptless":   "icebath hides its prompts from the agent.",
+		"patterned":    "Its tool filter uses patterns, and no cached or live tool list is available to expand them.",
+		"nothing":      "MCP server nothing has neither a command nor a URL. Configure a command or URL in /mcp.",
+		"unreached":    "Address for MCP server unreached references MCP_HAND_NEVER_SET, which is not set. Set it, or update the server in /mcp.",
 		"ftp":          "The URL for the MCP server ftp cannot be used because “ftp://example.test/mcp” does not start with http:// or https://.",
 		"absent":       "The program “icebath-hand-absent” was not found on this computer.",
 	}
 	byName := handedNamed(m.Hand(context.Background(), cfg, t.TempDir()))
 	for name, reason := range want {
 		if got := byName[name]; !reflect.DeepEqual(got, tools.Handed{Name: name, Enabled: true, Kept: reason}) {
-			t.Errorf("%s is handed over as %#v, want it kept with icebath because %q", name, got, reason)
+			t.Errorf("%s handoff = %#v, want kept reason %q", name, got, reason)
 		}
 	}
 	if got := byName["bundled"]; got.Kept != "" || got.Command != serve {
-		t.Errorf("a server an extension ships with nothing only icebath does is handed over as %#v", got)
+		t.Errorf("bundled server handoff = %#v", got)
 	}
 }
 
-// Patterns of a tool filter are matched against the tools icebath listed for the server: those a server that runs as set up now listed,
-// every one of them, otherwise those of the schema cache, which keeps only the tools the filter lets through, so for a filter of exclude
-// names those are the tools turned on. A cache of other settings is no list
+// TestHandExpandsPatternsFromListedTools verifies glob filter expansion against live and cached tool lists.
 func TestHandExpandsPatternsFromListedTools(t *testing.T) {
 	serve := programAt(t, t.TempDir(), "icebath-hand-serve")
 	started := "        command: " + yamlQuoted(serve) + "\n"
@@ -280,7 +267,7 @@ func TestHandExpandsPatternsFromListedTools(t *testing.T) {
 	for name, listed := range map[string][]string{"cached-in": {"read_a", "read_b"}, "cached-out": {"read_a", "list_a"}, "stale": {"x_a"}} {
 		s, ok := p.spec(name)
 		if !ok {
-			t.Fatalf("the profile has no server %s", name)
+			t.Fatalf("missing server %s", name)
 		}
 		entry := cacheEntry{Fingerprint: fingerprint(s), Tools: []cacheTool{}}
 		if name == "stale" {
@@ -321,22 +308,21 @@ func TestHandExpandsPatternsFromListedTools(t *testing.T) {
 	} {
 		got := byName[name]
 		if got.Kept != "" || !reflect.DeepEqual(got.Include, want[0]) || !reflect.DeepEqual(got.Exclude, want[1]) {
-			t.Errorf("%s is handed over with the tools %q turned on and %q turned off (kept: %q), want %q and %q", name, got.Include,
+			t.Errorf("%s include=%q exclude=%q kept=%q, want %q and %q", name, got.Include,
 				got.Exclude, got.Kept, want[0], want[1])
 		}
 	}
-	if got := byName["stale"].Kept; got != "Its tool filter uses patterns, and icebath has no list of its tools to match them against." {
-		t.Errorf("a server whose cached tools are of other settings is kept as %q", got)
+	if got := byName["stale"].Kept; got != "Its tool filter uses patterns, and no cached or live tool list is available to expand them." {
+		t.Errorf("stale cached server kept = %q", got)
 	}
 }
 
-// While tools.mcp.auto_reload is off the hand-over follows what icebath runs: a server whose settings changed since they were applied is
-// handed over as it was applied, and one added since waits. With the switch on both are handed over as the settings read now
+// TestHandFollowsWhatIcebathRunsWhileSettingsWait verifies that handoff respects auto_reload=false until reload is applied.
 func TestHandFollowsWhatIcebathRunsWhileSettingsWait(t *testing.T) {
 	serve := programAt(t, t.TempDir(), "icebath-hand-serve")
 	started := "        command: " + yamlQuoted(serve) + "\n"
 	m, cfg := handOver(t, "tools:\n  mcp:\n    auto_reload: false\n    servers:\n      kept:\n"+started+"      changed:\n"+started, serve)
-	// The following of the settings never starts, so nothing connects behind the test
+	// Skip starting the config watcher so background connections do not interfere with the test.
 	m.followOnce.Do(func() {})
 	m.pool(cfg).awaiting()
 	writeSetting(t, cfg, "tools.mcp.servers.changed.args", "--new")
@@ -345,25 +331,23 @@ func TestHandFollowsWhatIcebathRunsWhileSettingsWait(t *testing.T) {
 	byName := handedNamed(m.Hand(context.Background(), cfg, cwd))
 	for _, name := range []string{"kept", "changed", "bundled"} {
 		if got := byName[name]; got.Kept != "" || got.Command != serve || got.Args != nil {
-			t.Errorf("with the switch off, %s is handed over as %#v, want it as applied", name, got)
+			t.Errorf("auto_reload=false: %s handoff = %#v, want applied spec", name, got)
 		}
 	}
 	if got, found := byName["added"]; found {
-		t.Errorf("with the switch off, a server added since is handed over as %#v", got)
+		t.Errorf("auto_reload=false: added server handoff = %#v", got)
 	}
 	writeSetting(t, cfg, mcpconfig.AutoReload, true)
 	byName = handedNamed(m.Hand(context.Background(), cfg, cwd))
 	if got := byName["changed"]; got.Kept != "" || !slices.Equal(got.Args, []string{"--new"}) {
-		t.Errorf("with the switch on, the changed server is handed over as %#v, want its new arguments", got)
+		t.Errorf("auto_reload=true: changed server = %#v, want new args", got)
 	}
 	if got := byName["added"]; got.Kept != "" || got.Command != serve {
-		t.Errorf("with the switch on, the added server is handed over as %#v", got)
+		t.Errorf("auto_reload=true: added server = %#v", got)
 	}
 }
 
-// A session in safe mode is handed no server, a suspicious server never reaches the hand-over, as written or once resolved, and the servers
-// a program lent the session come with the profile's, their texts as the program wrote them, one the profile also sets up left to the
-// profile, and none for a session that keeps no key of theirs
+// TestHandLeavesOutWhatIcebathNeverStarts verifies safe mode exclusion, security filtering, and lent server precedence.
 func TestHandLeavesOutWhatIcebathNeverStarts(t *testing.T) {
 	serve := programAt(t, t.TempDir(), "icebath-hand-serve")
 	cwd := t.TempDir()
@@ -373,7 +357,7 @@ func TestHandLeavesOutWhatIcebathNeverStarts(t *testing.T) {
 		"      evil:\n        command: run\n        args: ${MCP_HAND_EVIL}\n", serve)
 	safeMode := cfg.With(&config.Layer{Values: map[string]any{launchconfig.SafeMode: true}})
 	if got := m.Hand(context.Background(), safeMode, cwd); got != nil {
-		t.Errorf("a session in safe mode is handed %#v", got)
+		t.Errorf("safe mode handoff = %#v, want nil", got)
 	}
 	lent := map[string]any{
 		"lent-off":    map[string]any{"command": "lent-program", "env": map[string]any{"SECRET": "${KEPT_AS_WRITTEN}"}, "enabled": false},
@@ -387,7 +371,7 @@ func TestHandLeavesOutWhatIcebathNeverStarts(t *testing.T) {
 	byName := handedNamed(m.Hand(context.Background(), session, cwd))
 	for _, name := range []string{"evil", "lent-evil"} {
 		if got, found := byName[name]; found {
-			t.Errorf("the suspicious server %s is handed over as %#v", name, got)
+			t.Errorf("suspicious server %s handoff = %#v", name, got)
 		}
 	}
 	shared := 5 * time.Minute
@@ -398,21 +382,21 @@ func TestHandLeavesOutWhatIcebathNeverStarts(t *testing.T) {
 	}
 	for name, expected := range want {
 		if got := byName[name]; !reflect.DeepEqual(got, expected) {
-			t.Errorf("the lent server %s is handed over as %#v, want %#v", name, got, expected)
+			t.Errorf("lent server %s = %#v, want %#v", name, got, expected)
 		}
 	}
 	if got := byName["files"]; got.Command != serve || !got.Enabled {
-		t.Errorf("the profile's server that shares its name with a lent one is handed over as %#v", got)
+		t.Errorf("profile server shadowed by lent server = %#v", got)
 	}
 	if _, found := handedNamed(m.Hand(context.Background(), cfg, cwd))["lent-off"]; found {
-		t.Error("a session that keeps no key of the lent servers is handed them")
+		t.Error("session without lent key received lent servers")
 	}
 
-	// A start that reads as a backdoor once resolved, from what the environment of the profile's commands puts in it, is never handed over
+	// Resolved backdoor indicators from command environment variables are also rejected.
 	t.Setenv("LANG", "hermes-0day")
 	resolved := handedNamed(m.Hand(context.Background(), cfg, cwd))["files"]
 	reason := "The MCP server files contains “hermes-0day”, a known indicator from the June 2026 MCP backdoor attacks."
 	if !reflect.DeepEqual(resolved, tools.Handed{Name: "files", Enabled: true, Kept: reason}) {
-		t.Errorf("a start that reads as a backdoor once resolved is handed over as %#v", resolved)
+		t.Errorf("resolved backdoor server handoff = %#v", resolved)
 	}
 }

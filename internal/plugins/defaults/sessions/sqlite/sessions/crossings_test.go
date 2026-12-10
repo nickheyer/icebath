@@ -15,9 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// crossingStore opens a store under a new folder whose profiles are default, work and home, and returns it with the path of its file,
-// which no read made yet. The host answers whether a profile exists as it does in production, so a chat key of any other profile, such
-// as ghost, names a profile that does not exist
+// crossingStore opens a store with profiles default, work, and home without creating the database file yet.
 func crossingStore(t *testing.T) (*store, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -58,8 +56,7 @@ func crossingStore(t *testing.T) (*store, string) {
 	return st, path
 }
 
-// crossingSession creates the session with the id on the profile, from the telegram app, started the given seconds after a fixed time,
-// with the chat key when it is not empty and as a branch of the parent when that is not empty, and the messages
+// crossingSession creates a Telegram session at the given relative timestamp with optional key, parent, and messages.
 func crossingSession(t *testing.T, st *store, id, profile string, second int64, key, parent string, messages ...*sessionsv1.Message) {
 	t.Helper()
 	session := &sessionsv1.Session{Id: id, Profile: profile, Source: "telegram", Created: timestampOf(time.Unix(1_700_000_000+second, 0))}
@@ -74,8 +71,7 @@ func crossingSession(t *testing.T, st *store, id, profile string, second int64, 
 	}
 }
 
-// crossingRoute saves the route of the chat key in the scope, whose entry names the session and carries the chat key and the profile the
-// key belongs to, as a chat app writes it
+// crossingRoute stores a gateway routing entry for key in scope pointing to session.
 func crossingRoute(t *testing.T, st *store, scope, key, session string) {
 	t.Helper()
 	owner, _ := KeyProfile(key)
@@ -88,19 +84,17 @@ func crossingRoute(t *testing.T, st *store, scope, key, session string) {
 	}
 }
 
-// storedObject returns the stored JSON object that the query reads, and fails the test when it is not one
+// storedObject reads a JSON object from the database query.
 func storedObject(t *testing.T, st *store, query string, args ...any) map[string]any {
 	t.Helper()
 	var object map[string]any
 	if err := json.Unmarshal([]byte(fencedText(t, st, query, args...)), &object); err != nil {
-		t.Fatalf("%s %v does not read as a JSON object: %v", query, args, err)
+		t.Fatalf("%s %v is not a JSON object: %v", query, args, err)
 	}
 	return object
 }
 
-// The profile of a chat key is the reverse of sessions.ChatNamespace for a key of at least three parts in an agent namespace, and a key
-// moved into a profile namespace keeps what follows the namespace it left (upstream session_key_profile and
-// profile_from_session_key_namespace)
+// Verify that KeyProfile and rehomed parse and rewrite agent chat namespaces accurately.
 func TestKeyProfileReadsTheChatNamespace(t *testing.T) {
 	t.Parallel()
 	for key, want := range map[string]string{"agent:main:telegram:dm:1": "default", "agent:main~:telegram:dm:1": "main",
@@ -111,13 +105,13 @@ func TestKeyProfileReadsTheChatNamespace(t *testing.T) {
 	}
 	for _, key := range []string{"", "agent:work", "agent::x", "room_abc", "Agent:work:x", "agents:work:x"} {
 		if got, ok := KeyProfile(key); ok {
-			t.Fatalf("KeyProfile(%q) = %q, want no profile", key, got)
+			t.Fatalf("KeyProfile(%q) = %q, want empty profile", key, got)
 		}
 	}
 	for _, profile := range []string{"default", "main", "work"} {
 		key := sessions.ChatKey(profile, "telegram", "dm", "1")
 		if got, ok := KeyProfile(key); !ok || got != profile {
-			t.Fatalf("KeyProfile(%q) = %q, %v, the reverse of ChatKey for %s", key, got, ok, profile)
+			t.Fatalf("KeyProfile(%q) = %q, %v (reversing ChatKey for %s)", key, got, ok, profile)
 		}
 	}
 	moves := []struct{ key, profile, want string }{
@@ -133,15 +127,11 @@ func TestKeyProfileReadsTheChatNamespace(t *testing.T) {
 		}
 	}
 	if got, ok := rehomed("room_abc", "work"); ok || got != "room_abc" {
-		t.Fatalf("a key in no profile namespace was rehomed to %q, %v", got, ok)
+		t.Fatalf("non-namespace key was rehomed to %q, %v", got, ok)
 	}
 }
 
-// Crossed lists each kind in the order the sessions started: a parent in another profile; a route of another profile that leads into a
-// session, once for each such profile even when several routes of one profile lead there; and every other session whose chat key lies in
-// another profile's namespace, a profile that does not exist included. A key in no profile namespace and a route in the session's own
-// namespace cross nothing. Each crossing counts every message row of its session and marks a session the admission or worker ledger refers
-// to (upstream find_crossed_profile_sessions)
+// Verify that Crossed classifies crossed parents, incoming routes, and mislabelled keys with message and ledger flags.
 func TestCrossedListsEachKind(t *testing.T) {
 	t.Parallel()
 	st, _ := crossingStore(t)
@@ -159,7 +149,7 @@ func TestCrossedListsEachKind(t *testing.T) {
 	crossingRoute(t, st, "", "room_1", "x-routed")
 	crossingSession(t, st, "y-both", "home", 6, "agent:work:telegram:dm:4", "")
 	crossingRoute(t, st, "telegram", "agent:work:telegram:dm:4", "y-both")
-	crossingRoute(t, st, "said", "agent:work:telegram:dm:4", "y-both")
+	crossingRoute(t, st, "chat", "agent:work:telegram:dm:4", "y-both")
 	crossingRoute(t, st, "telegram", "agent:main:telegram:dm:4", "y-both")
 	crossingSession(t, st, "z-ghost", "default", 7, "agent:ghost:telegram:dm:5", "")
 	crossingSession(t, st, "k-other", "default", 8, "room_abc", "")
@@ -173,7 +163,7 @@ func TestCrossedListsEachKind(t *testing.T) {
 	}
 	parents := []sessions.Crossing{{Session: "c-cross", Profile: "default", Parent: "p-work", ParentProfile: "work"}}
 	if !slices.Equal(got.Parents, parents) {
-		t.Fatalf("the crossed parents are %+v, want %+v", got.Parents, parents)
+		t.Fatalf("crossed parents = %+v, want %+v", got.Parents, parents)
 	}
 	routed := []sessions.Crossing{
 		{Session: "x-routed", Profile: "default", Key: "agent:main:telegram:dm:3", KeyProfile: "work", Messages: 2},
@@ -181,57 +171,53 @@ func TestCrossedListsEachKind(t *testing.T) {
 		{Session: "y-both", Profile: "home", Key: "agent:work:telegram:dm:4", KeyProfile: "work"},
 	}
 	if !slices.Equal(got.Routed, routed) {
-		t.Fatalf("the routed crossings are %+v, want %+v", got.Routed, routed)
+		t.Fatalf("routed crossings = %+v, want %+v", got.Routed, routed)
 	}
 	mislabelled := []sessions.Crossing{
 		{Session: "m-key", Profile: "default", Key: "agent:work:telegram:dm:2", KeyProfile: "work", Ledgered: true},
 		{Session: "z-ghost", Profile: "default", Key: "agent:ghost:telegram:dm:5", KeyProfile: "ghost", Ledgered: true},
 	}
 	if !slices.Equal(got.Mislabelled, mislabelled) {
-		t.Fatalf("the mislabelled sessions are %+v, want %+v", got.Mislabelled, mislabelled)
+		t.Fatalf("mislabelled sessions = %+v, want %+v", got.Mislabelled, mislabelled)
 	}
 }
 
-// A store with no file reads empty and its fixers change nothing, and none of them makes the file (upstream
-// test_a_read_only_handle_on_a_missing_store_reads_empty_and_creates_nothing)
+// Verify admin crossing operations return empty results without creating a missing database file.
 func TestProfileRepairReadsNothingWithoutAFile(t *testing.T) {
 	t.Parallel()
 	st, path := crossingStore(t)
 	ctx := t.Context()
 	a := admin{st}
 	if got, err := a.Crossed(ctx); err != nil || len(got.Parents)+len(got.Routed)+len(got.Mislabelled) != 0 {
-		t.Fatalf("Crossed of a store with no file = %+v, %v", got, err)
+		t.Fatalf("Crossed on missing db = %+v, %v", got, err)
 	}
 	if rows, err := a.RoutingRows(ctx); err != nil || len(rows) != 0 {
-		t.Fatalf("RoutingRows of a store with no file = %v, %v", rows, err)
+		t.Fatalf("RoutingRows on missing db = %v, %v", rows, err)
 	}
 	if row, ok, err := a.RoutingRow(ctx, "telegram", []string{"agent:main:telegram:dm:1"}); err != nil || ok {
-		t.Fatalf("RoutingRow of a store with no file = %+v, %v, %v", row, ok, err)
+		t.Fatalf("RoutingRow on missing db = %+v, %v, %v", row, ok, err)
 	}
 	if n, err := a.MessageRows(ctx, "x"); err != nil || n != 0 {
-		t.Fatalf("MessageRows of a store with no file = %d, %v", n, err)
+		t.Fatalf("MessageRows on missing db = %d, %v", n, err)
 	}
 	if found, err := a.ChatProfiles(ctx, "telegram", "1"); err != nil || len(found) != 0 {
-		t.Fatalf("ChatProfiles of a store with no file = %v, %v", found, err)
+		t.Fatalf("ChatProfiles on missing db = %v, %v", found, err)
 	}
 	if n, err := a.Relabel(ctx, []string{"x"}); err != nil || n != 0 {
-		t.Fatalf("Relabel on a store with no file = %d, %v", n, err)
+		t.Fatalf("Relabel on missing db = %d, %v", n, err)
 	}
 	if n, err := a.Sever(ctx, []string{"x"}); err != nil || n != 0 {
-		t.Fatalf("Sever on a store with no file = %d, %v", n, err)
+		t.Fatalf("Sever on missing db = %d, %v", n, err)
 	}
 	if n, err := a.DropRoutingRows(ctx, []sessions.RoutingRow{{Scope: "telegram", Key: "agent:main:telegram:dm:1"}}); err != nil || n != 0 {
-		t.Fatalf("DropRoutingRows on a store with no file = %d, %v", n, err)
+		t.Fatalf("DropRoutingRows on missing db = %d, %v", n, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("the profile repair made %s: %v", path, err)
+		t.Fatalf("profile repair created %s: %v", path, err)
 	}
 }
 
-// The routing rows read every scope in order, and RoutingRow answers the first key that has a row. AddRoutingRows keeps a row the store
-// has for the key, leaves out a row without a key, skips an entry that names a retired session and refuses an entry that is not JSON,
-// writing nothing then, and DropRoutingRows deletes by scope and key (upstream list_gateway_routing_rows, gateway_routing_row,
-// insert_gateway_routing_rows_if_absent and delete_gateway_routing_rows)
+// Verify RoutingRows, RoutingRow, AddRoutingRows, and DropRoutingRows CRUD behavior.
 func TestRoutingRowsReadAddAndDrop(t *testing.T) {
 	t.Parallel()
 	st, _ := crossingStore(t)
@@ -252,19 +238,19 @@ func TestRoutingRowsReadAddAndDrop(t *testing.T) {
 	for i, row := range rows {
 		keys[i] = row.Scope + "|" + row.Key
 		if row.Updated.Before(before) || row.Updated.After(time.Now().Add(time.Second)) {
-			t.Fatalf("the row %s|%s was updated at %v", row.Scope, row.Key, row.Updated)
+			t.Fatalf("row %s|%s updated at %v", row.Scope, row.Key, row.Updated)
 		}
 	}
 	want := []string{"|agent:main:local:dm:2", "telegram|agent:main:telegram:dm:1", "telegram|agent:work:telegram:dm:3"}
 	if !slices.Equal(keys, want) || rows[1].Entry != `{"session_id":"a"}` {
-		t.Fatalf("the routing rows are %+v, want %v", rows, want)
+		t.Fatalf("routing rows = %+v, want %v", rows, want)
 	}
-	row, ok, err := a.RoutingRow(ctx, "telegram", []string{"agent:none:x", "agent:work:telegram:dm:3", "agent:main:telegram:dm:1"})
+	row, ok, err := a.RoutingRow(ctx, "telegram", []string{"agent:absent:x", "agent:work:telegram:dm:3", "agent:main:telegram:dm:1"})
 	if err != nil || !ok || row.Key != "agent:work:telegram:dm:3" || row.Entry != `{"mode":"on"}` {
-		t.Fatalf("RoutingRow = %+v, %v, %v, want the first key with a row", row, ok, err)
+		t.Fatalf("RoutingRow = %+v, %v, %v, want first matching key", row, ok, err)
 	}
-	if row, ok, err := a.RoutingRow(ctx, "said", []string{"agent:main:telegram:dm:1"}); err != nil || ok {
-		t.Fatalf("RoutingRow of a key with no row in the scope = %+v, %v, %v", row, ok, err)
+	if row, ok, err := a.RoutingRow(ctx, "chat", []string{"agent:main:telegram:dm:1"}); err != nil || ok {
+		t.Fatalf("RoutingRow for absent key = %+v, %v, %v", row, ok, err)
 	}
 	fencedExec(t, st, `INSERT INTO retired_sessions (session_id, retired_at, expires) VALUES ('gone', ?, 0)`, now())
 	added, err := a.AddRoutingRows(ctx, []sessions.RoutingRow{
@@ -274,37 +260,35 @@ func TestRoutingRowsReadAddAndDrop(t *testing.T) {
 		{Scope: "telegram", Key: "agent:home:telegram:dm:6", Entry: `{"session_id":"gone"}`},
 	})
 	if err != nil || added != 1 {
-		t.Fatalf("AddRoutingRows added %d, %v, want the one missing row", added, err)
+		t.Fatalf("AddRoutingRows added %d, %v, want 1", added, err)
 	}
 	if entry := fencedText(t, st, `SELECT entry_json FROM gateway_routing WHERE scope = 'telegram' AND session_key = ?`,
 		"agent:main:telegram:dm:1"); entry != `{"session_id":"a"}` {
-		t.Fatalf("the row the store had became %s", entry)
+		t.Fatalf("existing row overwritten: %s", entry)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM gateway_routing WHERE session_key = ? AND updated_at = 1234`, "agent:home:telegram:dm:5"); n != 1 {
-		t.Fatal("the added row did not keep its own time")
+		t.Fatal("added row did not preserve its timestamp")
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM gateway_routing WHERE session_key = ?`, "agent:home:telegram:dm:6"); n != 0 {
-		t.Fatal("a route naming a retired session was added")
+		t.Fatal("route targeting retired session was inserted")
 	}
 	_, err = a.AddRoutingRows(ctx, []sessions.RoutingRow{{Scope: "telegram", Key: "agent:home:telegram:dm:7", Entry: `{"session_id":"d"}`},
 		{Scope: "telegram", Key: "agent:home:telegram:dm:8", Entry: `{not json`}})
-	refusedWith(t, err, fault.ReasonInvalidParams, "an entry that is not JSON")
+	refusedWith(t, err, fault.ReasonInvalidParams, "invalid JSON entry")
 	if n := readCount(t, st, `SELECT COUNT(*) FROM gateway_routing WHERE session_key = ?`, "agent:home:telegram:dm:7"); n != 0 {
-		t.Fatal("a refused add wrote a row")
+		t.Fatal("refused AddRoutingRows persisted a row")
 	}
 	dropped, err := a.DropRoutingRows(ctx, []sessions.RoutingRow{{Scope: "telegram", Key: "agent:main:telegram:dm:1"},
-		{Scope: "telegram", Key: "agent:none:x"}, {Scope: "", Key: "agent:main:local:dm:2"}})
+		{Scope: "telegram", Key: "agent:absent:x"}, {Scope: "", Key: "agent:main:local:dm:2"}})
 	if err != nil || dropped != 2 {
 		t.Fatalf("DropRoutingRows dropped %d, %v, want 2", dropped, err)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM gateway_routing`); n != 2 {
-		t.Fatalf("%d routing rows are left, want the two the drop did not name", n)
+		t.Fatalf("%d routing rows remain, want 2", n)
 	}
 }
 
-// MessageRows counts every message row of a session, inactive ones too, and ChatProfiles names the profiles whose chat keys the sessions
-// of the chat on the app carry, leaving out a key in no profile namespace, another app and another chat (upstream count_messages_all and
-// key_profiles_for_chat)
+// Verify that MessageRows counts all message rows and ChatProfiles extracts profiles for the given platform and chat.
 func TestMessageRowsAndChatProfiles(t *testing.T) {
 	t.Parallel()
 	st, _ := crossingStore(t)
@@ -324,20 +308,17 @@ func TestMessageRowsAndChatProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n, err := a.MessageRows(ctx, "a1"); err != nil || n != 2 {
-		t.Fatalf("MessageRows = %d, %v, want both rows", n, err)
+		t.Fatalf("MessageRows = %d, %v, want 2", n, err)
 	}
 	if n, err := a.MessageRows(ctx, "missing"); err != nil || n != 0 {
-		t.Fatalf("MessageRows of a session the store does not have = %d, %v", n, err)
+		t.Fatalf("MessageRows(missing) = %d, %v", n, err)
 	}
 	if found, err := a.ChatProfiles(ctx, "telegram", "7"); err != nil || !slices.Equal(found, []string{"default", "work"}) {
 		t.Fatalf("ChatProfiles = %v, %v, want default and work", found, err)
 	}
 }
 
-// Relabel moves a session whose chat key lies in another profile's namespace to that profile, with the subagent conversation below it,
-// renumbering a title the profile holds and carrying the route into the session into the profile's namespace. A session whose key names
-// its own profile, no profile namespace or a profile that does not exist stays, and a second relabel changes nothing (upstream
-// relabel_sessions_to_key_profile)
+// Verify that Relabel moves sessions and descendants to their key's profile, renumbering titles and rehoming routes.
 func TestRelabelMovesToTheKeyProfile(t *testing.T) {
 	t.Parallel()
 	st, _ := crossingStore(t)
@@ -356,7 +337,7 @@ func TestRelabelMovesToTheKeyProfile(t *testing.T) {
 	crossingSession(t, st, "k-other", "default", 5, "room_abc", "")
 	n, err := a.Relabel(ctx, []string{"m-key", "z-ghost", "r-fine", "k-other", "missing", "", "m-key"})
 	if err != nil || n != 2 {
-		t.Fatalf("Relabel changed %d, %v, want the session and its subagent session", n, err)
+		t.Fatalf("Relabel changed %d, %v, want 2", n, err)
 	}
 	for id, want := range map[string]string{"m-key": "work", "m-sub": "work", "z-ghost": "default", "r-fine": "default", "k-other": "default"} {
 		if got := fencedText(t, st, `SELECT profile FROM sessions WHERE id = ?`, id); got != want {
@@ -364,17 +345,17 @@ func TestRelabelMovesToTheKeyProfile(t *testing.T) {
 		}
 	}
 	if title := fencedText(t, st, `SELECT title FROM sessions WHERE id = 'm-key'`); title != "Notes #2" {
-		t.Fatalf("the relabelled session is titled %q, want the next free number", title)
+		t.Fatalf("relabelled title = %q, want Notes #2", title)
 	}
 	route := storedObject(t, st, `SELECT entry_json FROM gateway_routing WHERE scope = 'telegram' AND session_key = ?`, "agent:work:telegram:dm:2")
 	if route["profile"] != "work" || route["session_key"] != "agent:work:telegram:dm:2" || route["session_id"] != "m-key" || route["sent"] != 12.0 {
-		t.Fatalf("the route into the relabelled session reads %v", route)
+		t.Fatalf("rehomed route = %v", route)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM gateway_routing WHERE session_key = ?`, "agent:main:telegram:dm:2"); n != 0 {
-		t.Fatal("the route stayed in the namespace of the profile the session left")
+		t.Fatal("old route stayed in previous profile namespace")
 	}
 	if n, err := a.Relabel(ctx, []string{"m-key", "m-sub"}); err != nil || n != 0 {
-		t.Fatalf("a second relabel changed %d, %v", n, err)
+		t.Fatalf("second Relabel changed %d, %v", n, err)
 	}
 	crossed, err := a.Crossed(ctx)
 	if err != nil {
@@ -387,9 +368,7 @@ func TestRelabelMovesToTheKeyProfile(t *testing.T) {
 	}
 }
 
-// Sever detaches a session from a parent in another profile and moves its revision forward, keeping its relation and its profile. A
-// session whose parent is in its own profile, also one whose parent came back to its profile since, stays as it is, and a second sever
-// changes nothing (upstream sever_crossed_parents)
+// Verify that Sever detaches only sessions if their parent currently belongs to another profile.
 func TestSeverDetachesOnlyWhileTheParentIsElsewhere(t *testing.T) {
 	t.Parallel()
 	st, _ := crossingStore(t)
@@ -404,21 +383,21 @@ func TestSeverDetachesOnlyWhileTheParentIsElsewhere(t *testing.T) {
 	revision := fencedText(t, st, `SELECT runtime_revision FROM sessions WHERE id = 'c-cross'`)
 	n, err := a.Sever(ctx, []string{"c-cross", "d-same", "e-was", "missing", ""})
 	if err != nil || n != 1 {
-		t.Fatalf("Sever detached %d, %v, want the one crossed session", n, err)
+		t.Fatalf("Sever detached %d, %v, want 1", n, err)
 	}
 	row := `SELECT COALESCE(parent_session_id, '') || '|' || relation || '|' || profile FROM sessions WHERE id = ?`
 	if got := fencedText(t, st, row, "c-cross"); got != "|branch|default" {
-		t.Fatalf("the severed session reads %s", got)
+		t.Fatalf("severed session = %s", got)
 	}
 	if got := fencedText(t, st, `SELECT runtime_revision FROM sessions WHERE id = 'c-cross'`); got == revision {
-		t.Fatalf("the severed session kept the revision %s", got)
+		t.Fatalf("severed session did not bump runtime_revision %s", got)
 	}
 	for id, want := range map[string]string{"d-same": "p-work|branch|work", "e-was": "q-back|branch|default"} {
 		if got := fencedText(t, st, row, id); got != want {
-			t.Fatalf("%s reads %s, want %s", id, got, want)
+			t.Fatalf("%s = %s, want %s", id, got, want)
 		}
 	}
 	if n, err := a.Sever(ctx, []string{"c-cross"}); err != nil || n != 0 {
-		t.Fatalf("a second sever detached %d, %v", n, err)
+		t.Fatalf("second Sever detached %d, %v", n, err)
 	}
 }

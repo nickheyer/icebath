@@ -19,13 +19,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most time one converter is given to draw an SVG image
+// Timeout per SVG-to-PNG conversion attempt.
 const drawBound = 30 * time.Second
 
-// Bytes every PNG image starts with
+// PNG file magic header bytes.
 const pngSignature = "\x89PNG\r\n\x1a\n"
 
-// Programs that draw an SVG image as a PNG, in the order they are tried, each with its arguments for the SVG it reads and the PNG it writes
+// SVG-to-PNG converters tried in order of preference.
 var converters = []struct {
 	name string
 	args func(svg, png string) []string
@@ -34,12 +34,11 @@ var converters = []struct {
 	{"inkscape", func(svg, png string) []string { return []string{svg, "--export-type=png", "--export-filename=" + png} }},
 }
 
-// PNG image of an SVG image, drawn by rsvg-convert, otherwise by inkscape, as the search path finds them. Each converter gets 30 seconds
-// and a temporary folder of its own, removed whatever happens. An error when neither is installed, when neither drew it, or ctx's error
-// once ctx ends
+// Rasterize converts an SVG image into PNG bytes using rsvg-convert or inkscape.
+// Each converter runs in a temporary directory with a 30-second timeout.
 func Rasterize(ctx context.Context, svg []byte) ([]byte, error) {
 	if len(bytes.TrimSpace(svg)) == 0 {
-		return nil, errors.New("The SVG image has no content, so there is nothing to draw as a PNG.")
+		return nil, errors.New("SVG image is empty; cannot convert to PNG.")
 	}
 	var reasons []string
 	installed := false
@@ -60,26 +59,25 @@ func Rasterize(ctx context.Context, svg []byte) ([]byte, error) {
 		reasons = append(reasons, reason)
 	}
 	if !installed {
-		return nil, errors.New("No SVG converter is installed, so the SVG image can't be drawn as a PNG. Install rsvg-convert or inkscape.")
+		return nil, errors.New("No SVG converter is installed; cannot convert SVG to PNG. Install rsvg-convert or inkscape.")
 	}
-	return nil, fmt.Errorf("The SVG image could not be drawn as a PNG. %s", strings.Join(reasons, " "))
+	return nil, fmt.Errorf("Failed to convert SVG to PNG. %s", strings.Join(reasons, " "))
 }
 
-// The PNG one converter drew of the SVG in a temporary folder of its own, which is removed on every path, or a sentence saying why it drew
-// none. An error ends every try: the folder or the SVG in it could not be written, or ctx ended
+// draw runs a single SVG converter inside an isolated temporary directory and returns PNG bytes or a failure reason.
 func draw(ctx context.Context, name, bin string, args func(svg, png string) []string, svg []byte) ([]byte, string, error) {
 	dir, err := os.MkdirTemp("", "icebath-svg-")
 	if err != nil {
-		return nil, "", fmt.Errorf("A temporary folder to draw the SVG image in could not be made: %w", err)
+		return nil, "", fmt.Errorf("failed to create temporary directory for SVG conversion: %w", err)
 	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
-			log.Warn().Err(err).Str("folder", dir).Msg("The temporary folder an SVG image was drawn in could not be removed")
+			log.Warn().Err(err).Str("folder", dir).Msg("Failed to remove temporary directory after SVG conversion")
 		}
 	}()
 	in, out := filepath.Join(dir, "image.svg"), filepath.Join(dir, "image.png")
 	if err := os.WriteFile(in, svg, 0o600); err != nil {
-		return nil, "", fmt.Errorf("The SVG image could not be written to a temporary folder to be drawn: %w", err)
+		return nil, "", fmt.Errorf("failed to write SVG image to temporary directory: %w", err)
 	}
 	run, cancel := context.WithTimeout(ctx, drawBound)
 	defer cancel()
@@ -92,7 +90,7 @@ func draw(ctx context.Context, name, bin string, args func(svg, png string) []st
 	if ran == nil || errors.Is(ran, exec.ErrWaitDelay) {
 		data, err := os.ReadFile(out)
 		if err != nil || !bytes.HasPrefix(data, []byte(pngSignature)) {
-			return nil, name + " finished without writing a PNG image.", nil
+			return nil, name + " finished without producing a PNG image.", nil
 		}
 		return data, "", nil
 	}
@@ -100,10 +98,10 @@ func draw(ctx context.Context, name, bin string, args func(svg, png string) []st
 		return nil, "", ctx.Err()
 	}
 	if errors.Is(run.Err(), context.DeadlineExceeded) {
-		return nil, name + " did not finish within " + strs.Span(drawBound) + ", so it was stopped.", nil
+		return nil, name + " timed out after " + strs.Span(drawBound) + " and was stopped.", nil
 	}
 	if _, exited := errors.AsType[*exec.ExitError](ran); !exited {
-		return nil, fmt.Sprintf("%s could not be run: %v.", name, ran), nil
+		return nil, fmt.Sprintf("failed to run %s: %v.", name, ran), nil
 	}
 	if said := strs.Last(stderr.String()); said != "" {
 		return nil, name + " failed: " + strings.TrimRight(said, ".") + ".", nil
@@ -111,8 +109,7 @@ func draw(ctx context.Context, name, bin string, args func(svg, png string) []st
 	return nil, fmt.Sprintf("%s failed with %v.", name, ran), nil
 }
 
-// Ends a converter. On Windows, where a converter such as inkscape.com hands the work to a program of its own, taskkill ends the whole tree;
-// elsewhere, and where taskkill can't, the converter alone is ended
+// stopTree terminates the converter process tree (via taskkill on Windows to catch child processes like inkscape.com).
 func stopTree(cmd *exec.Cmd) error {
 	if runtime.GOOS == "windows" {
 		ending, cancel := context.WithTimeout(context.Background(), 5*time.Second)

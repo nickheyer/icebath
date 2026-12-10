@@ -17,12 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Transports of the DevTools requests of each environment, by the transport httpx shares among environments of the same proxy and
-// authorities
+// Cached DevTools HTTP transports keyed by base httpx transport.
 var devtoolsTransports sync.Map
 
-// Transport of DevTools requests made in the environment, such as a profile's: its proxy for every host but loopback, which a local
-// browser always is, and the authorities it trusts, shared by every environment that sets the same
+// DevToolsTransport returns an HTTP transport using env's proxy for non-loopback hosts and env's trusted CAs.
 func DevToolsTransport(env httpx.Env) *http.Transport {
 	shared := httpx.Transport(env)
 	if kept, ok := devtoolsTransports.Load(shared); ok {
@@ -40,24 +38,23 @@ func DevToolsTransport(env httpx.Env) *http.Transport {
 	return kept.(*http.Transport)
 }
 
-// Transport of the DevTools endpoints of this machine, never through a proxy
+// LocalDevTools is an HTTP transport for local DevTools connections without a proxy.
 var LocalDevTools = &http.Transport{Proxy: nil, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 2, DialContext: httpx.Dial}
 
-// A websocket to a DevTools endpoint
+// socket wraps a DevTools WebSocket connection with serialized writes.
 type socket struct {
 	conn  *websocket.Conn
 	url   string
 	write sync.Mutex
 }
 
-// A websocket failure: the connection dropped, was refused or never finished its handshake
+// SocketError wraps WebSocket transport and handshake errors.
 type SocketError struct{ err error }
 
 func (e *SocketError) Error() string { return e.err.Error() }
 func (e *SocketError) Unwrap() error { return e.err }
 
-// Opens a websocket to the endpoint within the context's deadline, through the proxy of the environment and trusting its authorities,
-// messages up to max bytes when max is positive
+// dialSocket opens a DevTools WebSocket connection using env's proxy and CA roots.
 func dialSocket(ctx context.Context, env httpx.Env, endpoint string, maxMessage int64) (*socket, error) {
 	dialer := websocket.Dialer{Proxy: DevToolsTransport(env).Proxy, TLSClientConfig: &tls.Config{RootCAs: httpx.Roots(env), MinVersion: tls.VersionTLS12},
 		HandshakeTimeout: 10 * time.Second, NetDialContext: httpx.Dial}
@@ -91,7 +88,7 @@ func (s *socket) send(ctx context.Context, payload []byte) error {
 	return nil
 }
 
-// Next message, given up at the context's end
+// read reads the next WebSocket message or returns ctx.Err() on cancellation.
 func (s *socket) read(ctx context.Context) ([]byte, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		s.conn.SetReadDeadline(deadline)
@@ -110,7 +107,7 @@ func (s *socket) read(ctx context.Context) ([]byte, error) {
 	return data, nil
 }
 
-// Closes with a normal close frame, the socket shut whatever the peer does
+// close sends a normal WebSocket close frame and closes the connection.
 func (s *socket) close() {
 	s.write.Lock()
 	s.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
@@ -118,7 +115,7 @@ func (s *socket) close() {
 	s.conn.Close()
 }
 
-// A protocol error reply to one command
+// ProtocolError represents a JSON-RPC error returned by CDP.
 type ProtocolError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -132,10 +129,10 @@ func (e *ProtocolError) Error() string {
 	return fmt.Sprintf("CDP error %d: %s", e.Code, e.Message)
 }
 
-// A command whose connection dropped before its reply
+// ErrClosed is returned when a CDP connection closes before a reply arrives.
 var ErrClosed = errors.New("CDP connection closed before reply")
 
-// One protocol event and the flattened session it fired on
+// Event represents a CDP event notification.
 type Event struct {
 	Method    string
 	Params    json.RawMessage
@@ -156,8 +153,7 @@ type reply struct {
 	err    error
 }
 
-// Commands and events of the DevTools protocol over one websocket, which the browser tools and every feature that drives a Chromium of
-// its own speak through
+// DevTools multiplexes CDP commands and events over a single WebSocket connection.
 type DevTools struct {
 	ws       *socket
 	next     atomic.Int64
@@ -168,7 +164,7 @@ type DevTools struct {
 	done     chan struct{}
 }
 
-// Connects to a DevTools websocket in the environment and starts reading it
+// Dial connects to a DevTools WebSocket endpoint and starts the reader loop.
 func Dial(ctx context.Context, env httpx.Env, endpoint string, maxMessage int64) (*DevTools, error) {
 	ws, err := dialSocket(ctx, env, endpoint, maxMessage)
 	if err != nil {
@@ -179,7 +175,7 @@ func Dial(ctx context.Context, env httpx.Env, endpoint string, maxMessage int64)
 	return d, nil
 }
 
-// Whether the connection still reads
+// Alive reports whether the WebSocket reader loop is still active.
 func (d *DevTools) Alive() bool {
 	select {
 	case <-d.done:
@@ -189,12 +185,12 @@ func (d *DevTools) Alive() bool {
 	}
 }
 
-// Closed once the connection stopped reading
+// Done returns a channel closed when the connection stops reading.
 func (d *DevTools) Done() <-chan struct{} {
 	return d.done
 }
 
-// Hands replies to the callers that wait on them and events to every handler, until the socket fails
+// loop dispatches incoming CDP responses and events until the socket closes.
 func (d *DevTools) loop() {
 	for {
 		data, err := d.ws.read(context.Background())
@@ -242,7 +238,7 @@ func (d *DevTools) loop() {
 	close(d.done)
 }
 
-// Sends one command, on the flattened session when given, and waits for its reply
+// Call sends a CDP command on session (if non-empty) and waits for the response.
 func (d *DevTools) Call(ctx context.Context, method string, params any, session string) (json.RawMessage, error) {
 	if !d.Alive() {
 		return nil, ErrClosed
@@ -283,14 +279,14 @@ func (d *DevTools) Call(ctx context.Context, method string, params any, session 
 	}
 }
 
-// Command under a deadline of its own
+// Within sends a CDP command with a dedicated timeout.
 func (d *DevTools) Within(method string, params any, session string, timeout time.Duration) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	return d.Call(ctx, method, params, session)
 }
 
-// Adds an event handler and answers its removal
+// On registers an event handler and returns an unsubscribe function.
 func (d *DevTools) On(fn func(Event)) func() {
 	d.mu.Lock()
 	d.sub++
@@ -304,7 +300,7 @@ func (d *DevTools) On(fn func(Event)) func() {
 	}
 }
 
-// Closes the connection and waits for its reader to end
+// Close closes the WebSocket connection and waits for the reader loop to exit.
 func (d *DevTools) Close() {
 	d.ws.close()
 	select {

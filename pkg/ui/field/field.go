@@ -1,5 +1,4 @@
-// Package field is the line editor behind every text field in the toolkit. The text context's keymap actions drive it, the same actions
-// that the prompt answers.
+// Package field implements the single- and multi-line text editor used across UI inputs.
 package field
 
 import (
@@ -15,35 +14,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 )
 
-// undoLimit is the maximum number of edits on a field's undo trail.
+// undoLimit caps the number of edits retained in the undo stack.
 const undoLimit = 100
 
-// undoRunes is the maximum number of runes on a field's undo trail over all its edits, so a long text edited many times keeps a few
-// copies at most.
+// undoRunes caps total rune count across all retained undo states.
 const undoRunes = 1 << 20
 
-// state is a text and a caret that an undo or a redo restores.
+// state holds a text snapshot and cursor offset for undo/redo.
 type state struct {
 	value  []rune
 	cursor int
 }
 
-// Field is editable text with a caret, the text context's readline keys, undo and redo.
+// Field is an editable text buffer with readline navigation, undo/redo, and paste support.
 type Field struct {
 	value  []rune
 	cursor int
 	undo   []state
 	redo   []state
-	// whole reports whether the full text shows selected, so the next typing replaces it
+	// whole indicates whether the entire buffer is selected so the next input replaces it.
 	whole bool
-	// pasting reports whether the paste key requested the clipboard and its answer is awaited
+	// pasting tracks an in-flight clipboard read waiting for tea.ClipboardMsg.
 	pasting bool
-	// Multiline reports whether a typed or pasted line break stays a line break, and whether the newline action breaks the line
+	// Multiline preserves newlines on insert/paste and allows text.newline.
 	Multiline bool
-	// Masked reports whether the text shows as dots
+	// Masked renders characters as bullets.
 	Masked bool
-	// rev is the text's revision, which moves with every change. text and shot are the text as a string and as one row, kept for the
-	// revision at which they were made
+	// rev increments on every buffer change; text and shot cache derived string and single-line renders.
 	rev  uint64
 	text string
 	said uint64
@@ -51,7 +48,7 @@ type Field struct {
 	shot row
 }
 
-// row is the text's single row as last made for a caret and a width.
+// row caches the rendered single-line output for a given revision, cursor, and width.
 type row struct {
 	ok     bool
 	rev    uint64
@@ -62,7 +59,7 @@ type row struct {
 	caret  int
 }
 
-// New returns a field with the text and the caret at its end.
+// New creates a Field initialized with text and the cursor at the end.
 func New(text string) *Field {
 	f := &Field{}
 	f.value = f.clean(text)
@@ -70,7 +67,7 @@ func New(text string) *Field {
 	return f
 }
 
-// Value returns the text typed so far.
+// Value returns the current text.
 func (f *Field) Value() string {
 	if !f.told || f.said != f.rev {
 		f.text, f.said, f.told = string(f.value), f.rev, true
@@ -78,19 +75,19 @@ func (f *Field) Value() string {
 	return f.text
 }
 
-// Empty reports whether the field has no text.
+// Empty reports whether the buffer is empty.
 func (f *Field) Empty() bool { return len(f.value) == 0 }
 
-// Cursor returns the caret as a rune offset into the text.
+// Cursor returns the cursor position as a rune offset.
 func (f *Field) Cursor() int { return f.cursor }
 
-// Whole reports whether the full text shows selected, so typing replaces it.
+// Whole reports whether the entire non-empty buffer is selected.
 func (f *Field) Whole() bool { return f.whole && len(f.value) > 0 }
 
-// SelectAll selects the full text, so the next typing replaces it and the next move or delete drops the selection.
+// SelectAll selects the entire buffer so the next input replaces it.
 func (f *Field) SelectAll() { f.whole = true }
 
-// SetValue replaces the text and puts the caret at its end. The replaced text goes on the undo trail.
+// SetValue replaces the text and moves the cursor to the end, recording an undo entry.
 func (f *Field) SetValue(text string) {
 	next := f.clean(text)
 	if slices.Equal(next, f.value) {
@@ -102,13 +99,10 @@ func (f *Field) SetValue(text string) {
 	f.rev++
 }
 
-// SetCursor moves the caret to a rune offset into the text.
+// SetCursor moves the cursor to a clamped rune offset.
 func (f *Field) SetCursor(at int) { f.cursor = min(max(at, 0), len(f.value)) }
 
-// clean returns the text a field holds for text that was typed, pasted or read from a store: without escape sequences and control
-// characters, without bidirectional controls and Unicode TAG characters, which show one text while the field holds another, with a
-// carriage return as a line break, with tabs as spaces, and with line breaks folded into spaces unless the field is multiline. An escape
-// sequence goes whole, so a pasted color leaves none of its characters behind, and a valid emoji tag sequence stays.
+// clean strips escape sequences, control characters, bidi controls, and Unicode TAGs, folding tabs to spaces and newlines to spaces unless Multiline.
 func (f *Field) clean(text string) []rune {
 	text = term.StripToolMetadata(term.SanitizeDisplay(text))
 	if !f.Multiline {
@@ -117,14 +111,13 @@ func (f *Field) clean(text string) []rune {
 	return []rune(strings.ReplaceAll(text, "\t", "    "))
 }
 
-// record saves the text before an edit on the undo trail and drops the redo trail.
+// record pushes the current state onto the undo stack and clears redo.
 func (f *Field) record() {
 	f.undo = kept(append(f.undo, state{value: slices.Clone(f.value), cursor: f.cursor}))
 	f.redo = nil
 }
 
-// kept returns a trail's newest edits within its edit and rune limits, always with the newest edit. The dropped edits are cleared, so
-// their text is freed.
+// kept trims trail to stay within undoLimit and undoRunes, zeroing evicted entries.
 func kept(trail []state) []state {
 	from, runes := len(trail)-1, len(trail[len(trail)-1].value)
 	for from > 0 && len(trail)-from < undoLimit && runes+len(trail[from-1].value) <= undoRunes {
@@ -135,7 +128,7 @@ func kept(trail []state) []state {
 	return trail[from:]
 }
 
-// Insert inserts text at the caret as typed, replacing a selected full text, and reports whether anything was inserted.
+// Insert inserts cleaned text at the cursor (replacing any SelectAll selection) and reports whether the buffer changed.
 func (f *Field) Insert(text string) bool {
 	runes := f.clean(text)
 	if len(runes) == 0 {
@@ -153,7 +146,7 @@ func (f *Field) Insert(text string) bool {
 	return true
 }
 
-// Take takes typed text, a paste, or the clipboard answer that the paste key requested, and reports whether the text changed.
+// Take handles typed keys, paste events, and requested clipboard responses, reporting whether the buffer changed.
 func (f *Field) Take(msg tea.Msg) bool {
 	switch m := msg.(type) {
 	case tea.KeyPressMsg:
@@ -170,7 +163,7 @@ func (f *Field) Take(msg tea.Msg) bool {
 	return false
 }
 
-// line returns the offsets where the caret's line starts and ends.
+// line returns the start and end rune offsets of the cursor's line.
 func (f *Field) line() (int, int) {
 	start, end := f.cursor, f.cursor
 	for start > 0 && f.value[start-1] != '\n' {
@@ -182,7 +175,7 @@ func (f *Field) line() (int, int) {
 	return start, end
 }
 
-// wordLeft returns the offset where the word before the caret starts.
+// wordLeft returns the start rune offset of the word before the cursor.
 func (f *Field) wordLeft() int {
 	i := f.cursor
 	for i > 0 && unicode.IsSpace(f.value[i-1]) {
@@ -194,7 +187,7 @@ func (f *Field) wordLeft() int {
 	return i
 }
 
-// wordRight returns the offset where the word after the caret ends.
+// wordRight returns the end rune offset of the word after the cursor.
 func (f *Field) wordRight() int {
 	i := f.cursor
 	for i < len(f.value) && unicode.IsSpace(f.value[i]) {
@@ -206,7 +199,7 @@ func (f *Field) wordRight() int {
 	return i
 }
 
-// cut removes the text between two offsets, leaves the caret at the first offset, and reports whether anything was removed.
+// cut deletes runes in [from, to), moves the cursor to from, and reports whether anything changed.
 func (f *Field) cut(from, to int) bool {
 	if from >= to {
 		return false
@@ -218,7 +211,7 @@ func (f *Field) cut(from, to int) bool {
 	return true
 }
 
-// swap steps back or forward one edit and saves the text it leaves on the other trail.
+// swap pops from and pushes the current state onto to for undo or redo.
 func (f *Field) swap(from, to *[]state) bool {
 	n := len(*from)
 	if n == 0 {
@@ -232,8 +225,7 @@ func (f *Field) swap(from, to *[]state) bool {
 	return true
 }
 
-// Action runs a text context action and reports whether the field answers it, with the command that the action needs, such as a
-// clipboard read.
+// Action executes a text context action and reports whether it was handled, returning any async command (e.g. clipboard read).
 func (f *Field) Action(id string) (tea.Cmd, bool) {
 	if !strings.HasPrefix(id, "text.") {
 		return nil, false
@@ -309,7 +301,7 @@ func (f *Field) Action(id string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// Vertical moves the caret a line up or down and keeps its column. It returns false when the text has no line in that direction.
+// Vertical moves the cursor up or down one line preserving column, returning false at the boundary.
 func (f *Field) Vertical(step int) bool {
 	f.cursor = min(max(f.cursor, 0), len(f.value))
 	start, end := f.line()
@@ -332,7 +324,7 @@ func (f *Field) Vertical(step int) bool {
 	return true
 }
 
-// cell returns the cell that a rune shows as, and a dot while the field is masked.
+// cell returns the display glyph for rune r (or a bullet when Masked).
 func (f *Field) cell(r rune) string {
 	if f.Masked {
 		return "•"
@@ -340,9 +332,7 @@ func (f *Field) cell(r rune) string {
 	return string(r)
 }
 
-// Line returns the text as a single row in width cells, scrolled to keep the caret visible, and the caret's column in the row. The row
-// starts at the first cell from which the text up to the caret is narrower than the width. That text only narrows as cells leave its left,
-// so the cell is found by halving, and the row is made once for each text, caret and width.
+// Line renders a single horizontally scrolled row fitting width cells and returns the rendered text and cursor column.
 func (f *Field) Line(width int) (string, int) {
 	if width <= 0 {
 		return "", 0
@@ -373,16 +363,13 @@ func (f *Field) Line(width int) (string, int) {
 			hi = mid
 		}
 	}
-	// The row is the field's view, which scrolls sideways with the caret: it splits the text at the view's right edge, and moving the caret
-	// brings every character into view, so the text is never cut
+	// Truncate the horizontally scrolled slice to width cells.
 	text, caret := ansi.Truncate(shown[at[lo]:], width, ""), wide(lo)
 	f.shot = row{ok: true, rev: f.rev, cursor: cursor, width: width, masked: f.Masked, text: text, caret: caret}
 	return text, caret
 }
 
-// Wrapped returns the text as rows of at most room cells, broken at line breaks and wrapped, with the caret's column and row. Each
-// character is measured with the marks that join it, the way the terminal draws it, so a row never runs past room cells while room holds
-// a wide character. A caret inside a joined character sits before it.
+// Wrapped breaks and wraps text to at most room cells per line, returning the lines and the cursor column and row.
 func (f *Field) Wrapped(room int) (lines []string, cx, cy int) {
 	room = max(room, 1)
 	var row strings.Builder

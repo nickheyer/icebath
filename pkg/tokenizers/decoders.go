@@ -10,7 +10,7 @@ import (
 
 type decoder func(tokens []string) ([]string, error)
 
-// invalidLen returns the length of the longest run at the head of b that does not begin a valid encoding.
+// invalidLen returns the length of the invalid UTF-8 prefix at the start of b.
 func invalidLen(b []byte) int {
 	need, lo, hi := 0, byte(0x80), byte(0xBF)
 	switch c := b[0]; {
@@ -37,8 +37,7 @@ func invalidLen(b []byte) int {
 	return n
 }
 
-// lossyUTF8 returns the bytes as text, with one replacement character for each run that does not begin a valid encoding, like Rust's
-// from_utf8_lossy.
+// lossyUTF8 decodes b to string, replacing each invalid UTF-8 run with U+FFFD like Rust's from_utf8_lossy.
 func lossyUTF8(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
@@ -73,7 +72,7 @@ func byteLevelDecoder(tokens []string) ([]string, error) {
 	return []string{lossyUTF8(raw)}, nil
 }
 
-// Text with the spaces tokenization left before punctuation and English contractions taken out
+// cleanText removes tokenization spaces before punctuation and English contractions.
 func cleanText(s string) string {
 	for _, pair := range [][2]string{{" .", "."}, {" ?", "?"}, {" !", "!"}, {" ,", ","}, {" ' ", "'"}, {" n't", "n't"}, {" 'm", "'m"},
 		{" do not", " don't"}, {" 's", "'s"}, {" 've", "'ve"}, {" 're", "'re"}} {
@@ -238,7 +237,7 @@ func (p parser) decoder(raw json.RawMessage) (decoder, error) {
 		}
 		cut, size := utf8.DecodeRuneInString(content)
 		if size != len(content) || size == 0 {
-			return nil, fmt.Errorf("tokenizers: Strip content %q is not one character", content)
+			return nil, fmt.Errorf("tokenizers: Strip content %q must be a single character", content)
 		}
 		return each(func(_ int, token string) string {
 			runes := []rune(token)
@@ -269,5 +268,5 @@ func (p parser) decoder(raw json.RawMessage) (decoder, error) {
 			return tokens, nil
 		}, nil
 	}
-	return nil, fmt.Errorf("tokenizers: decoder %q is not one the format defines", kind)
+	return nil, fmt.Errorf("tokenizers: unsupported decoder %q", kind)
 }

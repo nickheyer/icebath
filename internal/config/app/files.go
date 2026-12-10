@@ -20,9 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// filesPage builds the page for the settings and keys files and reads their state when it opens. The page shows where the files are and
-// whether they exist, opens each file in the editor, checks the settings file and counts the keys again after an edit, and copies their
-// paths.
+// filesPage builds the Settings files management page showing paths, backups, editor actions, and validation checks.
 func (s *settings) filesPage() (*cards.Hub, tea.Cmd) {
 	page := s.on(nil)
 	view, reread := page.files()
@@ -43,17 +41,17 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 		}
 		return path + " (not created yet)"
 	}
-	// note says how the files are edited, under the list after what the selected row does
+	// Footer note explaining how files are edited.
 	note := func() string {
 		switch {
 		case files.GetManagedSystem() != "":
-			return render.Dim(files.GetManagedSystem()+" manages this install, so its files are not edited here.", t)
+			return render.Dim(files.GetManagedSystem()+" manages this install, so its files cannot be edited here.", t)
 		case files.GetOwn() == "":
-			return render.Dim("This profile's settings are stored without a file. Use /settings to edit them.", t)
+			return render.Dim("This profile stores settings remotely without a file. Use /settings to edit them.", t)
 		}
 		return render.Dim("Changes apply the next time icebath reads the setting.", t)
 	}
-	// facts lists the files' paths. Backups are the dated copies icebath keeps to restore a broken settings file
+	// Summary facts listing config paths and timestamped backups.
 	facts := func() []render.Fact {
 		copies := ""
 		if files.GetOwnExists() {
@@ -68,7 +66,7 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 	reread = func() tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			response, err := s.service.Files(s.kit.Env.Ctx, &configv1.FilesRequest{Profile: s.named})
-			// Whether the keys file is on this machine looks at the disk, so it is found here rather than on the UI loop
+			// Check disk locality off the UI loop.
 			keysHere := err == nil && s.local(response, response.GetEnv())
 			return func() tea.Cmd {
 				loaded, failed = true, err
@@ -122,9 +120,7 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 	return view, reread()
 }
 
-// fileActions returns the files page actions for the current files. Unless a package manager manages the install or the profile has no
-// settings file, the page offers to edit the settings file, existing or not, and the keys file when it is on this machine. Unless a
-// package manager manages the install, it offers to edit the shared settings file. It always offers the check and the path copies.
+// fileActions returns the available actions on the Settings files page.
 func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []action {
 	var out []action
 	own, shared := files.GetOwn(), files.GetShared()
@@ -132,9 +128,9 @@ func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []a
 	if !managed && own != "" {
 		out = append(out, action{title: "Settings", about: "Edit and validate this profile's config.yaml", verb: "edit",
 			run: func() tea.Cmd { return s.editSettings(files, own, files.GetOwnExists()) }})
-		// The page offers the keys file before it exists too, because the first key that a user saves by hand creates the file
+		// Offer Keys edit even before .env exists so creating a key sets owner-only file permissions.
 		if keysHere {
-			out = append(out, action{title: "Keys", about: "Edit the API keys in this profile's .env", verb: "edit",
+			out = append(out, action{title: "Keys", about: "Edit this profile's .env API keys", verb: "edit",
 				run: func() tea.Cmd { return s.editKeys(files.GetEnv()) }})
 		}
 	}
@@ -142,7 +138,7 @@ func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []a
 		out = append(out, action{title: "Shared settings", about: "Edit and validate the shared config.yaml",
 			verb: "edit", run: func() tea.Cmd { return s.editSettings(files, shared, files.GetSharedExists()) }})
 	}
-	// The check is always offered: it also reports missing keys, and removes stray Remote Config keys without a matching setting
+	// Always offer validation check and path copy actions.
 	out = append(out, action{title: "Check", about: "Find errors and missing keys", verb: "check", run: s.check})
 	if own != "" {
 		out = append(out, action{title: "Settings path", about: "This profile's config.yaml", verb: "copy",
@@ -155,8 +151,7 @@ func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []a
 	return append(out, action{title: "Keys path", about: "This profile's .env", verb: "copy", run: func() tea.Cmd { return s.copy(files.GetEnv(), "keys file") }})
 }
 
-// local reports whether the file is on this machine, where the editor runs, rather than on a remote server machine. It checks the disk,
-// so it runs off the UI loop.
+// local reports whether path resides on the local host (run off the UI loop).
 func (s *settings) local(files *configv1.FilesResponse, path string) bool {
 	host, _ := os.Hostname()
 	return host == files.GetHost() && fsx.IsDir(filepath.Dir(path))
@@ -166,8 +161,7 @@ func (s *settings) copy(path, what string) tea.Cmd {
 	return tea.Batch(clip.Copy(path), s.hub.Done("Copied the "+what+" path."))
 }
 
-// edit runs the editor on the file with the terminal given to the editor, then runs then after the editor exits. The hub shows a note
-// while it looks for the editor, and then reports the edit result.
+// edit opens path in an external editor and runs then after the editor exits.
 func (s *settings) edit(path string, then func() tea.Cmd) tea.Cmd {
 	s.hub.Busy("Opening your editor...")
 	return tui.EditFile(s.kit.Env.Ctx, path, func(err error) tea.Cmd {
@@ -179,22 +173,20 @@ func (s *settings) edit(path string, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// unedited explains why the file did not open in an editor, and gives the file path when no editor was found so the user can open it.
+// unedited formats editor launch errors, including manual open instructions when EDITOR is unset.
 func unedited(path string, err error) string {
 	if errors.Is(err, tui.ErrNoEditor) {
-		return "The file was not opened because no editor was found. Set EDITOR, or open " + path + " yourself."
+		return "Could not open the file because no editor is configured. Set EDITOR or open " + path + " directly."
 	}
 	return lang.Reason(err)
 }
 
-// editSettings opens a profile config.yaml, the profile's own file or the shared file, in the editor, then checks it. A missing file is
-// first created from the example for its scope. A file on this machine is edited in place, and any other file is edited as a copy that
-// the server saves back.
+// editSettings opens config.yaml (local or temporary remote copy) in the editor and validates on exit, seeding missing files first.
 func (s *settings) editSettings(files *configv1.FilesResponse, path string, exists bool) tea.Cmd {
 	open := func(made bool) tea.Cmd {
 		note := func() tea.Cmd { return nil }
 		if made {
-			note = func() tea.Cmd { return s.hub.Done("Created " + path + " from the example.") }
+			note = func() tea.Cmd { return s.hub.Done("Created " + path + " with default settings.") }
 		}
 		return tui.Async(func() func() tea.Cmd {
 			local := s.local(files, path)
@@ -206,7 +198,7 @@ func (s *settings) editSettings(files *configv1.FilesResponse, path string, exis
 				return tui.Call(s.hub, func() (*configv1.ReadResponse, error) {
 					return s.service.Read(s.kit.Env.Ctx, &configv1.ReadRequest{Path: path, Profile: s.named})
 				}, func(read *configv1.ReadResponse) tea.Cmd {
-					// A copy of the settings file is edited, saved back when it changed
+					// Edit a temporary local copy and write back only if modified.
 					s.hub.Busy("Opening your editor...")
 					return tea.Batch(note(), tui.EditText(s.kit.Env.Ctx, filepath.Base(path), read.GetText(), func(edited string, err error) tea.Cmd {
 						switch {
@@ -227,14 +219,13 @@ func (s *settings) editSettings(files *configv1.FilesResponse, path string, exis
 	if exists {
 		return open(false)
 	}
-	s.hub.Busy("Making the settings file...")
+	s.hub.Busy("Creating the settings file...")
 	return tui.Call(s.hub, func() (*configv1.SeedResponse, error) {
 		return s.service.Seed(s.kit.Env.Ctx, &configv1.SeedRequest{Path: path, Profile: s.named})
 	}, func(seeded *configv1.SeedResponse) tea.Cmd { return open(seeded.GetSeeded()) })
 }
 
-// Opens the profile's .env in the editor, then says how many of its variables changed, which icebath reads at their next use. The file is
-// read before and after off the UI loop
+// editKeys opens the profile's .env in the editor and summarizes how many keys changed on exit.
 func (s *settings) editKeys(path string) tea.Cmd {
 	s.hub.Busy("Reading the keys file...")
 	return tui.Call(s.hub, func() (map[string]string, error) {
@@ -242,15 +233,15 @@ func (s *settings) editKeys(path string) tea.Cmd {
 		if err != nil {
 			return nil, err
 		}
-		// A missing keys file is created empty with owner-only permissions, so the editor never creates a file that other users can read
+		// Pre-create empty .env with 0600 permissions so the editor does not expose keys to other users.
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
-			return nil, errors.New("The keys file was not created because " + strings.TrimSuffix(err.Error(), ".") + ".")
+			return nil, errors.New("Failed to create the keys file: " + strings.TrimSuffix(err.Error(), ".") + ".")
 		}
 		return before, file.Close()
 	}, func(before map[string]string) tea.Cmd {
 		return s.edit(path, func() tea.Cmd {
-			s.hub.Busy("Reading the keys file again...")
+			s.hub.Busy("Reloading the keys file...")
 			return tui.Call(s.hub, func() (map[string]string, error) { return config.ReadDotenv(path) }, func(after map[string]string) tea.Cmd {
 				updated := 0
 				for name, value := range after {
@@ -266,15 +257,13 @@ func (s *settings) editKeys(path string) tea.Cmd {
 				if updated == 0 {
 					return s.hub.Done("No keys changed in the keys file.")
 				}
-				return s.hub.Done(strs.Count(updated, "key") + " changed in the keys file.")
+				return s.hub.Done(strs.Count(updated, "key") + " updated in the keys file.")
 			})
 		})
 	})
 }
 
-// Checks the settings files and the keys the settings read, the report shown over the hub in the order Settings files gives it: what is
-// wrong in the files, or that nothing is, then the keys that are needed and missing, those that are set, and last one line counting the
-// others that are not set, followed by their names
+// check validates settings files and required/optional API keys, pushing the diagnostic report view.
 func (s *settings) check() tea.Cmd {
 	s.hub.Busy("Checking...")
 	return tui.Call(s.hub, func() (*configv1.CheckResponse, error) {
@@ -322,7 +311,7 @@ func (s *settings) check() tea.Cmd {
 		}
 		lines := render.Blocks(problems, render.Section("Missing keys", missing, t), render.Section("Keys set", set, t), others)
 		spec := cards.PageSpec{Title: "Check", Key: "settings:check", Lines: func(int) []string { return lines }}
-		// The report removes stray Remote Config keys without a matching setting directly, because those keys have no file to edit
+		// Offer direct removal for stray Remote Config keys without a backing file to edit.
 		if strays := report.GetStrays(); len(strays) > 0 {
 			spec.Context = cards.HubContext
 			spec.Hints = func(*cards.Page) []wm.Hint { return []wm.Hint{{Action: "hub.use", Label: "remove"}} }

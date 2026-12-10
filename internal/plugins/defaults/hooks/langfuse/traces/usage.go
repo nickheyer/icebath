@@ -4,8 +4,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
-// Tokens a model call took as Langfuse counts them: the input not read from a cache, the output with the reasoning taken out so the parts
-// add up to the whole, the input read from and written to the cache, and the reasoning. nil when the provider said nothing of them
+// usageOf splits token counts for Langfuse, subtracting reasoning from output so parts sum to total.
 func usageOf(u *hooks.Usage) map[string]int64 {
 	if u == nil {
 		return nil
@@ -25,9 +24,7 @@ func usageOf(u *hooks.Usage) map[string]int64 {
 	return out
 }
 
-// What a model call cost as Langfuse takes it, in USD: the whole and each part by the names of the tokens it is the price of, the reasoning
-// priced as the output it is part of. Nil when the price is not known or a subscription covers the call, which leaves the estimate to
-// Langfuse, as alpha left it
+// costOf converts hook cost details to Langfuse USD breakdown, returning nil when included or unknown.
 func costOf(u *hooks.Usage, c *hooks.Cost) map[string]float64 {
 	if c == nil || c.Total == nil || c.Status == "included" || *c.Total <= 0 {
 		return nil

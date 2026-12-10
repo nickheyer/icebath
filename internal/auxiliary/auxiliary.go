@@ -20,67 +20,61 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Side job a feature runs on a model of its own rather than the session's, such as describing an image or titling a session. Its settings
-// are kept under auxiliary and its name: the provider, model and endpoint it runs on, how long it may take, how hard the model thinks, and
-// where it falls back to
+// Task defines a background job that runs on its own model rather than the session model
+// (for example, describing an image or titling a session). Its settings live under auxiliary.<name>.
 type Task struct {
 	Name  string
 	Title string
 	About string
-	// Place of its section among the helper models, lowest first. One of no place after the rest
+	// Sort order among helper model sections (lowest first; 0 places after ordered tasks).
 	Order int
-	// Seconds a call may go without output when the task's timeout is not set, 30 when none is given
+	// Default response timeout in seconds when the task timeout is unset (defaults to 30).
 	Timeout int
-	// Least time a call gets whatever the timeout setting says, unless the caller names its own, such as a summary of a long session that a
-	// reasoning model takes minutes to write. A task whose time limit follows its base task's keeps the base's floor too
+	// Minimum timeout floor applied unless the caller sets a timeout (for example, long session summaries).
+	// Inheriting tasks also inherit their parent task's floor.
 	Least time.Duration
-	// Sends the caller's output cap on every route, such as an adviser whose answer is held short. Other tasks send it only where the route
-	// needs one, and elsewhere the provider's own cap applies, since a tight cap cuts a reasoning model off
+	// Forwards the caller's MaxTokens cap on every route rather than only where required.
 	Capped bool
-	// Task whose settings this one takes for those it leaves unset. Naming its own provider, model or endpoint drops every route setting of
-	// that task
+	// Parent task name to inherit unset settings from. Setting a custom provider, model, or URL
+	// clears inherited routing settings.
 	Inherit string
-	// Needs a model that sees images
+	// Requires a model that supports image inputs.
 	Vision bool
-	// On the critical path: a call that timed out once its reply began, at its ceiling, in the transport, or silent on a server of this
-	// computer falls back at once rather than trying the same provider again. A remote model silent until the time limit is tried again
+	// Critical marks latency-sensitive tasks that fall back immediately on mid-stream timeouts,
+	// ceilings, transport timeouts, or local idle timeouts instead of retrying the same provider.
 	Critical bool
-	// Reasoning effort the task runs at when its setting is unset, such as none for a task that must answer fast. Empty for the model's own
+	// Default reasoning effort when unset (for example, "none" for fast tasks, or empty to use the model default).
 	Effort string
-	// Runs as a session of its own through the runner host rather than as a call, such as the curator's merge pass: only its provider, one
-	// of the profile's, its model, its reasoning effort and its speed apply, the profile's own model when it names none
+	// Session runs the task in an isolated session via the runner host rather than a direct call, so
+	// only provider, model, effort, and speed settings apply.
 	Session bool
-	// More settings the task keeps, keyed by their names below the task's own
+	// Additional task-specific settings keyed under the task prefix.
 	Settings []config.Setting
-	// What its provider, model and extra request fields are until the user sets them, such as the model an extension's task runs best
-	// on: a provider of the profile by name, one of its models, fields as they are sent. Empty for the choice every task starts from
+	// Default provider ID, model ID, and extra request fields used until overridden.
 	Provider, Model string
 	Extra           map[string]any
-	// What brought it, as a user reads it, such as the extension acme. Empty for icebath's own
+	// Human-readable source label (for example, extension "acme"), or empty for built-in tasks.
 	From string
 }
 
-// Key of one of the task's settings
+// Key returns the full configuration key for a setting under this task.
 func (t Task) Key(name string) string {
 	return auxiliaryconfig.Key + "." + t.Name + "." + name
 }
 
-// How long a call of the task may go without output when its time limit is not set: its Timeout, 30 seconds when it names none
+// limit returns the default response timeout, falling back to 30 seconds.
 func (t Task) limit() time.Duration {
 	return time.Duration(cmp.Or(t.Timeout, 30)) * time.Second
 }
 
-// What a task run as a session of its own is held to by the profile's settings: the provider it names among the profile's, its model and
-// its reasoning effort, each empty where the session falls back to its own. And the word of its speed, normal where the settings name
-// none, since work nobody waits on never takes the faster tiers the profile's Speed asks for. Missing names a provider the settings name
-// that the profile no longer has, which then gives way with the model chosen for it
+// Holding captures resolved provider, model, effort, and speed overrides for a session-backed task,
+// plus any missing configured provider name.
 type Holding struct {
 	Provider, Model, Effort, Speed string
 	Missing                        string
 }
 
-// What the profile's settings hold the task of the name to, for a task run as a session of its own through the runner host. A provider
-// that is missing as the settings write it
+// Held resolves the configured overrides for a session-backed task.
 func Held(cfg *config.Config, providers *provider.Registry, name string) Holding {
 	task := Task{Name: name}
 	held := Holding{Model: strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Model))),
@@ -92,7 +86,7 @@ func Held(cfg *config.Config, providers *provider.Registry, name string) Holding
 	}
 	instance, ok := providers.Instance(cfg, named)
 	if !ok {
-		// The provider that is not there is named as the settings write it, never with the value of a variable it names
+		// If the provider is missing, retain the raw configured value (including unexpanded env vars).
 		return Holding{Effort: held.Effort, Speed: held.Speed,
 			Missing: strings.TrimSpace(cast.ToString(cfg.Written(task.Key(auxiliaryconfig.Provider))))}
 	}
@@ -104,8 +98,7 @@ type Registrant interface {
 	Tasks() []Task
 }
 
-// Registrant whose tasks come and go as it runs, such as those the extensions of a profile bring: its Tasks has none, and the tasks it
-// brings a profile are listed again on every read, quickly and starting nothing
+// Live is a Registrant that provides dynamic per-profile tasks and must be cheap to list.
 type Live interface {
 	Registrant
 	Live(profile string) []Task
@@ -113,17 +106,17 @@ type Live interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is part of
+	// Owning Auxiliary instance.
 	host *Auxiliary
-	// Registry this one was registered into, which holds what it registers. nil for the host's own
+	// Parent registry when nested, or nil on the root registry.
 	into *Registry
-	// What the calls learned, for a registry of no host
+	// Per-registry outage tracker used when no Auxiliary host is attached.
 	once sync.Once
 	own  *learning
 }
 
-// Adds a registrant to the host's one list. A registry registered into another hands over its registrants once, and from then on
-// registers into the host and answers as the host does, so no list is nested in another
+// Register adds a registrant to the root registry. Nested registries transfer their existing
+// entries and forward future calls so lists never nest.
 func (r *Registry) Register(registrant Registrant) {
 	root := r.root()
 	if nested, ok := registrant.(*Registry); ok {
@@ -141,7 +134,7 @@ func (r *Registry) Register(registrant Registrant) {
 	root.registrants = append(root.registrants, registrant)
 }
 
-// The registry that holds every registrant: the host's own, which every registry registered into it answers through
+// root returns the top-level registry.
 func (r *Registry) root() *Registry {
 	for r.into != nil {
 		r = r.into
@@ -157,7 +150,7 @@ func (r *Registry) Tasks() []Task {
 	return tasks
 }
 
-// Tasks the live registrants bring the profile now
+// Live returns dynamic tasks currently provided for profile.
 func (r *Registry) Live(profile string) []Task {
 	var tasks []Task
 	for _, registrant := range r.root().registrants {
@@ -168,8 +161,7 @@ func (r *Registry) Live(profile string) []Task {
 	return tasks
 }
 
-// Tasks of the profile of the settings: the fixed ones, then those the live registrants bring it, one whose name a task before it has
-// left out
+// Returns all fixed and live tasks for cfg's profile, deduplicated by name.
 func (r *Registry) Of(cfg *config.Config) []Task {
 	tasks := r.Tasks()
 	if cfg == nil {
@@ -188,7 +180,7 @@ func (r *Registry) Of(cfg *config.Config) []Task {
 	return tasks
 }
 
-// Task registered under the name
+// Task returns the fixed task registered with name.
 func (r *Registry) Task(name string) (Task, bool) {
 	for _, task := range r.Tasks() {
 		if task.Name == name {
@@ -198,7 +190,7 @@ func (r *Registry) Task(name string) (Task, bool) {
 	return Task{}, false
 }
 
-// Task of the profile of the settings under the name: a fixed one, or one a live registrant brings the profile
+// TaskOf returns the fixed or live task registered with name for cfg's profile.
 func (r *Registry) TaskOf(cfg *config.Config, name string) (Task, bool) {
 	for _, task := range r.Of(cfg) {
 		if task.Name == name {
@@ -210,15 +202,15 @@ func (r *Registry) TaskOf(cfg *config.Config, name string) (Task, bool) {
 
 type Auxiliary struct {
 	Registry
-	// What is known of models, such as which see images and which a kind runs side jobs on images with
+	// Model metadata catalog (capabilities, vision models, pricing).
 	models *models.Models
-	// Hook points that hear of each attempt of a call
+	// Hook dispatcher invoked around each call attempt.
 	hooks *hooks.Hooks
-	// What the calls of each task of each profile took in this process
+	// Per-profile, per-task usage tallies for this process.
 	spent tallies
-	// What the calls of every task learned as they went, one for the whole process
+	// Process-wide temporary route outage tracker.
 	learning *learning
-	// Providers the tasks run on
+	// Configured provider registry.
 	providers *provider.Registry
 }
 
@@ -233,12 +225,12 @@ func New(cfg *config.Config, providers *provider.Registry, catalog *models.Model
 	return a
 }
 
-// Catalog returns what is known of models, which the tasks' routes and the doctor's checks read.
+// Catalog returns the model metadata catalog used by task routing and doctor checks.
 func (a *Auxiliary) Catalog() *models.Models {
 	return a.models
 }
 
-// Name a user knows the provider of the id by, the id itself for one the profile does not have
+// ProviderTitle returns the display label for provider id, or id if unconfigured.
 func (a *Auxiliary) ProviderTitle(cfg *config.Config, id string) string {
 	if instance, ok := a.providers.Instance(cfg, id); ok {
 		return instance.Label()
@@ -246,7 +238,7 @@ func (a *Auxiliary) ProviderTitle(cfg *config.Config, id string) string {
 	return id
 }
 
-// Adds a registrant. A registry registered into the host reaches it through its tasks
+// Register attaches a registrant to the Auxiliary host.
 func (a *Auxiliary) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = a
@@ -254,7 +246,7 @@ func (a *Auxiliary) Register(registrant Registrant) {
 	a.Registry.Register(registrant)
 }
 
-// What is known of models, nil for tasks of no host
+// catalog returns the host's model catalog, or nil if unattached.
 func (r *Registry) catalog() *models.Models {
 	if r == nil || r.host == nil {
 		return nil
@@ -262,7 +254,7 @@ func (r *Registry) catalog() *models.Models {
 	return r.host.models
 }
 
-// Hook points of the host, nil for tasks of no host
+// hooking returns the host's hook dispatcher, or nil if unattached.
 func (r *Registry) hooking() *hooks.Hooks {
 	if r == nil || r.host == nil {
 		return nil
@@ -270,7 +262,7 @@ func (r *Registry) hooking() *hooks.Hooks {
 	return r.host.hooks
 }
 
-// One settings section for each task registered, under the helper models
+// sections exposes one configuration section per registered task under auxiliary.
 type sections struct {
 	tasks     *Registry
 	providers *provider.Registry
@@ -289,23 +281,22 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Place of the section of a task that names none, after those that do
+// unplaced is the default sort order for tasks without an explicit Order.
 const unplaced = 1000
 
-// unsetStall is every task's default stall limit.
+// unsetStall is the default stall timeout for tasks.
 const unsetStall = time.Minute
 
-// settings returns a task's settings, everyday ones first.
+// settings builds the configuration fields for task, placing everyday settings before advanced settings.
 func (s sections) settings(values *config.Config, task Task) []config.Setting {
 	choice, timeout, stall, speedDefault := auxiliaryconfig.Auto, task.limit(), unsetStall, provider.SpeedNormal
-	// follows returns the key that an unset setting follows.
+	// follows returns the inherited setting key when task inherits from a registered parent.
 	follows := func(string) string { return "" }
 	inherits := false
 	if task.Inherit != "" {
 		_, inherits = s.tasks.TaskOf(values, task.Inherit)
 	}
-	// An inheriting task follows its base task's settings but provider, model and effort.
-	// The reader inherits those three only while the task names no route.
+	// Inheriting tasks follow parent settings except provider, model, and effort, which apply only while unpinned.
 	if inherits {
 		choice, timeout, stall, speedDefault = "", 0, 0, ""
 		follows = Task{Name: task.Inherit}.Key
@@ -314,9 +305,9 @@ func (s sections) settings(values *config.Config, task Task) []config.Setting {
 	if task.Least > 0 {
 		help = "A call always gets at least " + strs.Span(task.Least) + "."
 	}
-	// Each Help says in one sentence what an empty route setting does
-	providerHelp, modelHelp, effortHelp := "", "Leave empty to use the session's model on Automatic, or the provider's default for this job.",
-		"Empty leaves it to the model."
+	// Help strings explaining empty-value fallback behavior.
+	providerHelp, modelHelp, effortHelp := "", "Leave empty to use the session model on Automatic, or the provider default for this job.",
+		"Leave empty to use the model default."
 	if inherits {
 		providerHelp = "Leave empty to use the parent job's provider."
 		modelHelp = "Leave empty to use the parent job's model when no provider or model is set here."
@@ -326,43 +317,43 @@ func (s sections) settings(values *config.Config, task Task) []config.Setting {
 	extra := map[string]any{}
 	maps.Copy(extra, task.Extra)
 	speed := config.Setting{Key: auxiliaryconfig.Speed, Title: "Speed", About: "How fast the provider serves this job, and at what price.",
-		Help: "Slow asks for the cheaper tier a provider keeps for work that can wait, such as OpenAI's flex. A model without the tier runs " +
+		Help: "Slow requests the cheaper tier a provider offers for work that can wait, such as OpenAI's flex. Models without that tier run " +
 			"at normal speed.", Default: speedDefault, Empty: inherits, Follows: follows(auxiliaryconfig.Speed), Advanced: true,
 		Options: provider.SpeedOptions(provider.NormalSpeed)}
-	effort := config.Setting{Key: auxiliaryconfig.ReasoningEffort, Title: "Reasoning effort", About: "How much the model thinks before it answers.",
+	effort := config.Setting{Key: auxiliaryconfig.ReasoningEffort, Title: "Reasoning effort", About: "How much the model thinks before answering.",
 		Help: effortHelp, Default: task.Effort, Empty: true, Options: provider.EffortChoices, Picks: auxiliaryconfig.PickEffort, Advanced: true}
 	common := []config.Setting{
 		{Key: auxiliaryconfig.Provider, Title: "Provider", About: "Which provider runs this job.", Help: providerHelp,
 			Default: cmp.Or(task.Provider, choice), Empty: inherits, Picks: providerconfig.PickProvider,
 			Options: func() []config.Option {
 				return append([]config.Option{
-					{Value: auxiliaryconfig.Auto, Title: "Automatic", About: "The session's model first, then the fallback models"},
-					{Value: auxiliaryconfig.Main, Title: "Session", About: "The session's provider"}}, options()...)
+					{Value: auxiliaryconfig.Auto, Title: "Automatic", About: "Session model first, then fallback models"},
+					{Value: auxiliaryconfig.Main, Title: "Session", About: "Current session provider"}}, options()...)
 			}},
-		{Key: auxiliaryconfig.Model, Title: "Model", About: "The model that does this job.", Help: modelHelp, Default: task.Model, Empty: true,
+		{Key: auxiliaryconfig.Model, Title: "Model", About: "Model used for this job.", Help: modelHelp, Default: task.Model, Empty: true,
 			Picks: providerconfig.PickModel},
-		{Key: auxiliaryconfig.Timeout, Title: "Time limit", About: "How long a call may wait for the first output of the model.", Help: help,
+		{Key: auxiliaryconfig.Timeout, Title: "Time limit", About: "How long a call waits for the model's first output.", Help: help,
 			Default: timeout, Empty: inherits, Follows: follows(auxiliaryconfig.Timeout), Min: config.Bound(time.Second), Advanced: true},
-		{Key: auxiliaryconfig.NoProgressTimeout, Title: "Stall limit", About: "How long a reply may pause once it has started.", Default: stall,
+		{Key: auxiliaryconfig.NoProgressTimeout, Title: "Stall limit", About: "How long a reply may pause after it has started.", Default: stall,
 			Empty: inherits, Follows: follows(auxiliaryconfig.NoProgressTimeout), Min: config.Bound(time.Second), Advanced: true},
 		effort,
 		speed,
-		{Key: auxiliaryconfig.ExtraBody, Title: "Extra request fields", About: "Fields added verbatim to every request this job makes.",
+		{Key: auxiliaryconfig.ExtraBody, Title: "Extra request fields", About: "Fields added verbatim to every request for this job.",
 			Default: extra, Empty: inherits, Follows: follows(auxiliaryconfig.ExtraBody), Entry: &config.Entry{Noun: "field", Name: "Field name",
 				Fields: []config.Setting{auxiliaryconfig.RequestField}}, Advanced: true},
 		{Key: auxiliaryconfig.FallbackChain, Title: "Fallback models", About: "Models to try in order when this job fails.", Default: []string{},
 			Empty: true, Follows: follows(auxiliaryconfig.FallbackChain), Picks: providerconfig.PickModel, Ordered: true,
 			Entry: &config.Entry{Noun: "model"}, Advanced: true},
 	}
-	// A job run as a session of its own takes only the provider, model, effort and speed a session can be held to
+	// Session-backed tasks only accept provider, model, effort, and speed overrides.
 	if task.Session {
 		common = []config.Setting{
 			{Key: auxiliaryconfig.Provider, Title: "Provider", About: "Which provider runs this job.",
 				Default: cmp.Or(task.Provider, auxiliaryconfig.Auto), Picks: providerconfig.PickProvider, Options: func() []config.Option {
-					return append([]config.Option{{Value: auxiliaryconfig.Auto, Title: "Automatic", About: "The provider the profile runs on"}},
+					return append([]config.Option{{Value: auxiliaryconfig.Auto, Title: "Automatic", About: "Current profile provider"}},
 						options()...)
 				}},
-			{Key: auxiliaryconfig.Model, Title: "Model", About: "The model that does this job.", Help: modelHelp, Default: task.Model, Empty: true,
+			{Key: auxiliaryconfig.Model, Title: "Model", About: "Model used for this job.", Help: modelHelp, Default: task.Model, Empty: true,
 				Picks: providerconfig.PickModel},
 			effort,
 			speed,
@@ -383,8 +374,8 @@ func (s sections) settings(values *config.Config, task Task) []config.Setting {
 	return settings
 }
 
-// A write of a task's settings: its extra request fields, the whole set, one field or a value inside one, kept with each value read as it
-// is sent. Its provider kept by its id whatever a user typed for it. Its fallback models each kept as "<provider id>:<model>"
+// write normalizes task setting writes: extra fields are parsed as JSON when valid,
+// provider IDs are canonicalized, and fallback lists are normalized to "<provider id>:<model>".
 func write(resolver target.Resolver, cfg *config.Config, key string, value any) (bool, error) {
 	parts := strings.Split(key, ".")
 	switch {

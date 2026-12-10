@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Libc sigaction record, its handler, mask and flags
+// libcSigaction matches the Darwin sigaction struct layout.
 type libcSigaction [4]uint64
 
 var libc_sigaction_trampoline_addr uintptr
@@ -27,8 +27,7 @@ func sigaction(act, old *libcSigaction) error {
 	return nil
 }
 
-// stopDefault sets the SIGTSTP action to the default and sends SIGTSTP to the process group. The returned call puts the runtime handler
-// back
+// stopDefault resets SIGTSTP to SIG_DFL, sends SIGTSTP to the process group, and returns a restore function.
 func stopDefault() (func() error, error) {
 	var dfl, saved libcSigaction
 	if err := sigaction(&dfl, &saved); err != nil {
@@ -41,7 +40,7 @@ func stopDefault() (func() error, error) {
 	return restore, nil
 }
 
-// parentOf returns the parent process ID for pid from the kernel process table
+// parentOf returns the parent PID for pid via sysctl.
 func parentOf(pid int) (int, error) {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {

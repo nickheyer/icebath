@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 )
 
-// videoModels returns FAL's video endpoints in FAL's order. The model in use also has the facts from its cached schema.
+// videoModels returns FAL's video endpoints in FAL order, with cached schema facts populated for the active model.
 func videoModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	rows, err := generation.Listed(ctx, cfg, modelList(cfg, generation.Video), false)
 	if err != nil {
@@ -25,13 +25,12 @@ func videoModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	return described(cfg, rows, inUse(cfg, generation.Video, rows)...)
 }
 
-// videoDefault returns the endpoint an empty model setting makes videos with: the first text-to-video endpoint FAL lists.
+// videoDefault returns the first text-to-video endpoint listed by FAL.
 func videoDefault(ctx context.Context, cfg *config.Config) string {
 	return generation.Default(ctx, cfg, modelList(cfg, generation.Video), fromText(generation.Video))
 }
 
-// videoTakes returns what the model in use takes, as its schema and its image-to-video partner's schema state, so the arguments of
-// video_generate follow the model.
+// videoTakes returns supported capabilities, aspects, resolutions, and durations for the active video model.
 func videoTakes(cfg *config.Config) generation.VideoTakes {
 	ctx, cancel := context.WithTimeout(context.Background(), takesWait)
 	defer cancel()
@@ -68,7 +67,7 @@ func videoTakes(cfg *config.Config) generation.VideoTakes {
 	return takes
 }
 
-// videoOf returns a result's video address, with its video field.
+// videoOf extracts the video object and URL from a FAL result map.
 func videoOf(result map[string]any) (map[string]any, string) {
 	for _, key := range []string{"video", "videos"} {
 		if found := shape.Media(result[key]); len(found) > 0 {
@@ -78,15 +77,14 @@ func videoOf(result map[string]any) (map[string]any, string) {
 	return nil, ""
 }
 
-// makeVideo makes a video through the endpoint that fits the call's inputs. It runs the upscale pass when asked, and returns the native
-// video when the pass fails.
+// makeVideo generates a video via the fitting FAL endpoint and optionally runs an upscale pass.
 func makeVideo(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	cfg := job.Config
 	prompt := strings.TrimSpace(request.Prompt)
 	call := generation.Call{Provider: falconfig.Name, Prompt: request.Prompt, Model: request.Model}
 	if why := missing(cfg, generation.Video); why != "" {
 		if generation.Chosen(cfg, generation.Video) == "" {
-			why = "No FAL backend available. The user sets FAL_KEY, or the FAL API key with /videos, to configure it."
+			why = "No FAL backend available. Set FAL_KEY, or configure the FAL API key with /videos."
 		}
 		return call.Fail(why, "auth_required")
 	}
@@ -114,21 +112,21 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	case len(request.References) > 0 && in.References() != "":
 		modality = "reference"
 	case len(request.References) > 0:
-		log.Warn().Str("endpoint", target.ID).Msg("A FAL video endpoint does not take reference images, so they were left out")
+		log.Warn().Str("endpoint", target.ID).Msg("FAL video endpoint does not accept reference images, ignoring them")
 	}
 	started := time.Now()
 	result, arguments, err := submitted(ctx, cfg, target, in, ask, func(status string) {
 		if status == "IN_QUEUE" {
-			job.Report(-1, "The video waits in FAL's queue")
+			job.Report(-1, "Video queued at FAL")
 			return
 		}
-		job.Report(-1, "FAL is making the video")
+		job.Report(-1, "FAL is generating the video")
 	})
 	call.Aspect = request.Aspect
 	if err != nil {
 		log.Warn().Msgf("FAL video gen failed (endpoint=%s): %v", target.ID, err)
 		if errors.Is(err, errInterrupted) {
-			return call.Fail("The user interrupted the video generation, so the FAL job in flight was abandoned.", "interrupted")
+			return call.Fail("Video generation was canceled by the user, and the in-flight FAL job was abandoned.", "interrupted")
 		}
 		return call.Fail(fmt.Sprintf("FAL video generation failed: %v", err), "api_error")
 	}
@@ -145,7 +143,7 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 			address, keys = up, []string{"content_type"}
 			extra["upscaled"], extra["upscale_factor"], extra["upscale_endpoint"] = true, factor, upscaler
 		} else {
-			log.Warn().Msg("The video upscale pass failed, so the video comes back at its own resolution")
+			log.Warn().Msg("Video upscale pass failed, returning original resolution")
 		}
 	}
 	for _, key := range keys {

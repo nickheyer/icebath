@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// A plane of one profile's settings that answers as the real one does, keeping every change it was sent
+// plane stubs the Remote Config HTTP endpoint, tracking applied patches in memory.
 type plane struct {
 	mu      sync.Mutex
 	doc     map[string]any
@@ -80,28 +80,28 @@ func TestMoveIsOneChange(t *testing.T) {
 	if err := profile.Move(ctx, "net.servers.one", "net.servers.three"); err != nil {
 		t.Fatal(err)
 	}
-	// One change sets the new key and unsets the old, so no reader ever finds the entry under both names or under neither
+	// Move atomically sets the new key and unsets the old key in a single PATCH request.
 	if len(fake.patches) != 1 {
-		t.Fatalf("the rename took %d changes", len(fake.patches))
+		t.Fatalf("rename sent %d patches, want 1", len(fake.patches))
 	}
 	patch := fake.patches[0]
 	moved := map[string]any{"url": "${NET_URL}", "headers": map[string]any{"Authorization": "${NET_TOKEN}"}}
 	if !reflect.DeepEqual(patch["set"], map[string]any{"net.servers.three": moved}) || !reflect.DeepEqual(patch["unset"],
 		[]any{"net.servers.one"}) {
-		t.Fatalf("the rename sent %v", patch)
+		t.Fatalf("rename patch = %v", patch)
 	}
 	servers, _ := lookup(profile.Doc(), Path{"net", "servers"})
 	if !reflect.DeepEqual(servers, map[string]any{"three": moved, "two": map[string]any{"command": "go"}}) {
-		t.Fatalf("renamed, the servers are %v", servers)
+		t.Fatalf("servers after rename = %v", servers)
 	}
-	// A name another entry has is refused, and an entry that is not there moves nothing. Neither sends a change
+	// Conflicting destinations and missing sources are no-ops and send no PATCH requests.
 	if err := profile.Move(ctx, "net.servers.three", "net.servers.two"); err == nil {
-		t.Fatal("renamed over another entry")
+		t.Fatal("rename succeeded over existing target")
 	}
 	if err := profile.Move(ctx, "net.servers.none", "net.servers.four"); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.patches) != 1 {
-		t.Fatalf("a refused rename sent %v", fake.patches[1:])
+		t.Fatalf("rejected or no-op rename sent extra patches: %v", fake.patches[1:])
 	}
 }

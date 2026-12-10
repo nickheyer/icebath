@@ -11,11 +11,10 @@ type measures struct {
 	approvals *approvals.Approvals
 }
 
-// Happening of each request put through an approval transport, as it ended
+// Event name emitted when an approval transport request finishes.
 const transported = "icebath.approvals.transported"
 
-// What the approvals measure: the questions the agent waits on a person to answer, the sessions that wait on them, and what came of each
-// request put through a transport, which the approvals tell as it ends
+// Register adds approval metrics and records completed transport requests.
 func Register(host *monitoring.Monitoring, ap *approvals.Approvals) {
 	host.Register(measures{approvals: ap})
 	ap.Transported(func(transport, outcome string) {
@@ -24,7 +23,7 @@ func Register(host *monitoring.Monitoring, ap *approvals.Approvals) {
 }
 
 func (measures) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: transported, About: "A request for approval went through a transport and ended",
+	return []monitoring.Happening{{Name: transported, About: "Approval request completed via transport",
 		Severity: monitoring.Info, Labels: []monitoring.Label{{Name: "transport", Opaque: true}, {Name: "outcome", Values: approvals.Outcomes}}}}
 }
 
@@ -33,7 +32,7 @@ func (m measures) Metrics() []monitoring.Metric {
 		return monitoring.Shared(ctx, "approvals.waiting", m.approvals.Waiting)
 	}
 	return []monitoring.Metric{
-		{Name: "icebath.approvals.waiting", About: "Approvals waiting for an answer", Unit: "{approval}", Kind: monitoring.Gauge,
+		{Name: "icebath.approvals.waiting", About: "Pending approval requests", Unit: "{approval}", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				total := 0
 				for _, prompts := range waiting(ctx) {
@@ -41,10 +40,10 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return []monitoring.Point{{Value: float64(total)}}
 			}},
-		{Name: "icebath.approvals.transports", About: "Requests for approval put through a transport, by how each ended", Unit: "{request}",
+		{Name: "icebath.approvals.transports", About: "Approval requests sent via transport by outcome", Unit: "{request}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "transport", Opaque: true}, {Name: "outcome", Values: approvals.Outcomes}},
 			From: transported},
-		{Name: "icebath.approvals.sessions", About: "Sessions that wait on a person to answer an approval", Unit: "{session}",
+		{Name: "icebath.approvals.sessions", About: "Sessions waiting for user approval", Unit: "{session}",
 			Kind: monitoring.Gauge, Read: func(ctx context.Context) []monitoring.Point {
 				sessions := 0
 				for _, prompts := range waiting(ctx) {

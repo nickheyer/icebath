@@ -6,7 +6,7 @@ const (
 	Key         = generationconfig.ImageKey + ".openrouter"
 	Model       = Key + ".model"
 	AspectRatio = Key + ".aspect_ratio"
-	// Endpoint image requests go to: images, chat, or picked per model when empty
+	// Surface selects the API endpoint ("images" or "chat"); empty picks automatically per model.
 	Surface           = Key + ".surface"
 	Timeout           = Key + ".timeout"
 	Resolution        = Key + ".resolution"

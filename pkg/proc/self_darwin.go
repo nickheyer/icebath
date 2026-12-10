@@ -10,11 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// taskVMInfo is the task_info flavor that fills a task_vm_info record
+// TASK_VM_INFO flavor for Mach task_info.
 const taskVMInfo = 22
 
-// machTask finds task_info in libSystem and reads the port for this task, which the library keeps in mach_task_self_. Both are zero when
-// either can't be found
+// machTask resolves task_info and mach_task_self_ from libSystem once.
 var machTask = sync.OnceValues(func() (call, port uintptr) {
 	lib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
@@ -28,17 +27,15 @@ var machTask = sync.OnceValues(func() (call, port uintptr) {
 	if err != nil || self == 0 {
 		return 0, 0
 	}
-	// The symbol points to a 32-bit variable that the library sets before any Go code runs
+	// Dereference mach_task_self_ pointer to obtain the Mach task port.
 	return info, uintptr(**(**uint32)(unsafe.Pointer(&self)))
 })
 
-// ReadSelf reads the figures macOS reports about this process. task_info gives the memory resident now and the anonymous part of it,
-// which the kernel calls internal memory. /dev/fd lists the descriptors open. getrusage gives the processor time and the most memory ever
-// resident, which it counts in bytes
+// ReadSelf reads resident/internal memory via task_info, open fds via /dev/fd, and peak RSS/CPU via getrusage.
 func ReadSelf() Self {
 	s := unknown()
 	if call, port := machTask(); call != 0 {
-		// task_vm_info in 64-bit words: resident_size is the third word and internal the seventh, and the count is in 32-bit words
+		// task_vm_info layout (uint64 indices): resident_size=2, internal=6; count is in 32-bit words.
 		var info [64]uint64
 		count := uint32(len(info) * 2)
 		done, _, _ := purego.SyscallN(call, port, taskVMInfo, uintptr(unsafe.Pointer(&info[0])), uintptr(unsafe.Pointer(&count)))

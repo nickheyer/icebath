@@ -17,22 +17,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// kinds maps each run kind to its label on screen
+// kinds maps run kinds to display labels.
 var kinds = map[packagesv1.Kind]string{packagesv1.Kind_KIND_INSTALL: "Install", packagesv1.Kind_KIND_REMOVE: "Remove",
 	packagesv1.Kind_KIND_CHECK: "Check", packagesv1.Kind_KIND_UPDATE: "Update", packagesv1.Kind_KIND_PIN: "Pin", packagesv1.Kind_KIND_CLEAN: "Clean"}
 
-// ended returns one word for how a run ended
+// ended formats a run's completion status.
 func ended(run *packagesv1.Run, t theme.Theme) string {
 	switch {
 	case run.GetFinished() == nil:
 		return render.Warm("Unfinished", t)
 	case run.GetOk():
-		return render.Good("Worked", t)
+		return render.Good("Succeeded", t)
 	}
 	return render.Bad("Failed", t)
 }
 
-// about returns the programs that a run covered on one line, or All programs when the run has no program names
+// about summarizes the programs targeted by a run.
 func about(run *packagesv1.Run) string {
 	if names := run.GetNames(); len(names) > 0 {
 		return strs.And(names)
@@ -40,9 +40,7 @@ func about(run *packagesv1.Run) string {
 	return "All programs"
 }
 
-// history opens the page with the past runs for the profile, newest first, and reads the runs when the page opens. Opening a run shows what
-// it did. The page builds one row per run after the read and builds the rows again only when the look or the day changes. A run from today
-// shows its time, and an older run shows its date
+// history opens the profile's run history view, caching formatted rows until the theme or calendar day changes.
 func (p *page) history() tea.Cmd {
 	var runs []*packagesv1.Run
 	loaded := false
@@ -81,7 +79,7 @@ func (p *page) history() tea.Cmd {
 			"hub.use": func(_ *cards.List, i int) tea.Cmd { return p.run(runs[i]) },
 		},
 	})
-	note := p.hub.Busy("Reading the past runs...")
+	note := p.hub.Busy("Loading run history...")
 	read := tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.History(p.kit.Env.Ctx, &packagesv1.HistoryRequest{Profile: p.profile})
 		return func() tea.Cmd {
@@ -97,7 +95,7 @@ func (p *page) history() tea.Cmd {
 	return tea.Batch(p.hub.Push(view), read)
 }
 
-// run opens the page for one run: how it ended, its warnings and refusal, then each step. Opening a step that has a log shows that log
+// run opens the detail view for a single run, showing warnings, errors, and individual steps.
 func (p *page) run(run *packagesv1.Run) tea.Cmd {
 	t := p.kit.Env.Theme
 	steps := run.GetSteps()
@@ -154,8 +152,7 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// log opens the page with the full output from a step log. It reads the log with a spinner when the page opens, wraps the lines once for
-// each new width, and has a key that copies the log path
+// log opens a step log viewer, wrapping lines to the viewport width and supporting path copying.
 func (p *page) log(name, path string) tea.Cmd {
 	var lines, fitted []string
 	width := 0
@@ -176,19 +173,19 @@ func (p *page) log(name, path string) tea.Cmd {
 		Hints: func(*cards.Page) []wm.Hint { return []wm.Hint{{Action: "programs.path", Label: "copy"}} },
 		Actions: map[string]func(*cards.Page) tea.Cmd{
 			"programs.path": func(*cards.Page) tea.Cmd {
-				return tea.Batch(clip.Copy(path), p.hub.Done("Copied where the log is kept."))
+				return tea.Batch(clip.Copy(path), p.hub.Done("Copied log path."))
 			},
 		},
 	})
-	note := p.hub.Busy("Reading the log...")
+	note := p.hub.Busy("Loading log...")
 	read := tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.Log(p.kit.Env.Ctx, &packagesv1.LogRequest{Profile: p.profile, Path: path})
 		return func() tea.Cmd {
 			p.hub.Over(note)
 			fitted = nil
 			if err != nil {
-				// The page stays empty, because the toast says why the log could not be read
-				return p.hub.Fail("The log could not be read: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
+				// Leave the view empty because the toast displays the read error.
+				return p.hub.Fail("Could not read log: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 			}
 			lines = strings.Split(strings.TrimRight(strings.ReplaceAll(reply.GetText(), "\r\n", "\n"), "\n"), "\n")
 			return nil

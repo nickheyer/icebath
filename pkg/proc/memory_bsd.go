@@ -4,12 +4,11 @@ package proc
 
 import "golang.org/x/sys/unix"
 
-// Memory of this computer as the kernel counts it: all of it, and the pages it hands to new work, those free and those inactive; false
-// where it can't be read
+// ReadMemory reads total and available physical memory (free plus inactive pages) via sysctl.
 func ReadMemory() (Memory, bool) {
 	total, err := unix.SysctlUint64("hw.physmem")
 	if err != nil {
-		// A system of 32 bits keeps it in 4 bytes
+		// 32-bit kernels expose hw.physmem as a 32-bit uint.
 		small, err := unix.SysctlUint32("hw.physmem")
 		if err != nil {
 			return Memory{}, false

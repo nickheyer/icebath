@@ -25,82 +25,71 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Number of bands the splash rises in. Its rows rise from the banner bottom up, one band at a time, and each row is drawn once in its final
-// form. The window redraws only when a band arrives, a handful of times regardless of how long the rise takes, and each banner cell goes to
-// the terminal once, which is the minimum cost for a picture with a different color in every cell
+// riseBands is the number of horizontal bands rendered from bottom to top during the splash rise animation.
 const riseBands = 8
 
-// Delay before the banner is drawn, during which the requested banner size must stay unchanged. A window that is opening or being dragged to
-// a size skips the banner for the sizes it passes through
+// settle debounces backdrop rendering while the window size is changing.
 const settle = 60 * time.Millisecond
 
-// The rise settles in about half a second without overshoot
+// riseSpring settles the splash rise animation in ~0.5s without overshoot.
 var riseSpring = anim.Spring{Frequency: 10, Damping: 1}
 
-// Inputs for a backdrop drawing: the window width in cells, the rows available for the backdrop, the look that supplies its surface, and the
-// serial that changes whenever the backdrop pictures change
+// bannerFor keys a rendered backdrop image by terminal dimensions, theme ID, and asset serial.
 type bannerFor struct {
 	w, room int
 	look    theme.ID
 	serial  uint64
 }
 
-// Inputs for the cached splash rows in their final form: the drawn cells, identified by their first row, the window width and the look
+// restFor caches finalized splash strings by backing cell slice, width, and theme.
 type restFor struct {
 	cells *[]mosaic.Cell
 	width int
 	look  theme.ID
 }
 
-// splash is a new window's splash screen while its profile shows it: Theme's backdrop, with the backdrop's art in the window's bottom
-// right corner and its logo on the art. The default is the icebath banner: the bather in the tub, drawn in cells from the art, with the
-// wordmark over the tub's left end. A logo without art sits in the window's middle (icebath's logo is its name in text), and a backdrop
-// with neither shows nothing. The splash rises into view once for each new session opened in the window.
+// splash manages the opening screen banner and rise animation for a new session window.
 type splash struct {
-	// Whether the window profile shows the splash, read when the window opens and when the setting changes
+	// Whether the profile enables the splash screen.
 	on bool
-	// How far the splash has risen, from 0 to 1, and how many row bands show, out of riseBands
+	// Rise spring position [0..1] and visible bottom band count.
 	rise  anim.Value
 	bands int
-	// Whether the splash is rising, and whether the last window drawing included it
+	// Whether the rise animation is active and whether the previous frame rendered the splash.
 	playing, drawn bool
-	// Window epoch plus one for the last rise, or zero before the first rise
+	// Epoch+1 of the most recent rise animation, or 0 before the first.
 	played int
-	// The last drawn backdrop, or nil when the backdrop has no picture. corner reports whether it goes into the window corner rather than the
-	// middle, alone reports whether only the name shows because the backdrop has no picture, and held records the drawing inputs. asked
-	// records the last requested backdrop, and asking counts the requests, so a backdrop drawing off the UI loop can detect that a newer
-	// request replaced it
+	// Cached backdrop cell grid, corner placement, name-only flag, and request tracking.
 	banner [][]mosaic.Cell
 	corner bool
 	alone  bool
 	held   bannerFor
 	asked  bannerFor
 	asking atomic.Uint64
-	// Whether the art could not be read. After that, only the name shows in place of the banner
+	// Set after an art-loading error so subsequent windows show only the text name.
 	broken bool
-	// Cells for the bare name, and the look used to make them
+	// Cached mosaic cells for the fallback plain name.
 	name    [][]mosaic.Cell
 	nameFor theme.ID
-	// Text banner art from the current style, wide and stacked, as cells, and the look used to make them
+	// Cached wide and stacked ASCII brand logos for the active theme.
 	logo, hero [][]mosaic.Cell
 	artFor     theme.ID
-	// The rows in their final form, each drawn the first time it shows, and the inputs used to draw them
+	// Cached final rendered rows for the settled splash.
 	rest    []string
 	restFor restFor
 }
 
-// Returns the splash rows for a window w cells wide with room rows free, and whether they go into the bottom right corner rather than the
-// middle. It returns nil while there is nothing to show, such as before the banner is drawn or in a window too small for the name
+// rows returns rendered splash lines and whether they sit in the bottom-right corner instead of centered, or nil if hidden.
 func (s *splash) rows(c *chat, t theme.Theme, w, room int) ([]string, bool) {
 	if t.Plain {
-		// A look without colors cannot draw pictures, so it writes the name when the logo is the icebath logo
+		// Plain monochrome themes render the styled name when no mosaic art is available.
 		line := plainName(t)
 		if across := ansi.StringWidth(line); room > 0 && across <= w && brand.Mark(w, room) {
 			return []string{strings.Repeat(" ", (w-across)/2) + line}, false
 		}
 		return nil, false
 	}
-	// A style with its own banner art draws that art in place of the icebath backdrop, in the middle of the window
+	// Custom theme brand art renders centered in place of the default backdrop.
 	if art := s.styled(t, w, room); art != nil {
 		return s.draw(t, art, w, (w-len(art[0]))/2, false), false
 	}
@@ -115,15 +104,12 @@ func (s *splash) rows(c *chat, t theme.Theme, w, room int) ([]string, bool) {
 	if !pictured {
 		return s.draw(t, cells, w, left, false), false
 	}
-	// The rise belongs to the picture and starts when the picture first shows. A window that is still reaching its size may show only the
-	// name, which is drawn in its final form, so the rise is not spent before the picture arrives
+	// Start the rise animation only once the picture itself renders.
 	s.show(c.epoch)
 	return s.draw(t, cells, w, left, s.playing), corner
 }
 
-// Returns the current style's text banner art that fits a window w cells wide with room rows free: the wide art, otherwise the stacked art.
-// It returns nil when the style has no banner art, neither art fits, or the logo for the window size is a picture that the user set in its
-// place
+// styled returns the widest fitting theme brand banner art (wide or stacked), or nil if unavailable or overridden by an image.
 func (s *splash) styled(t theme.Theme, w, room int) [][]mosaic.Cell {
 	if t.Brand.Logo == "" && t.Brand.Hero == "" || !brand.Mark(w, room) {
 		return nil
@@ -139,20 +125,14 @@ func (s *splash) styled(t theme.Theme, w, room int) [][]mosaic.Cell {
 	return nil
 }
 
-// Returns the name for a look without colors to mix: the letters in the text color and the stroke in the alarm color, like the red stroke
-// in the wordmark
+// plainName renders the icebath brand name for monochrome themes using the alarm color for the slash separator.
 func plainName(t theme.Theme) string {
 	ice, bath, _ := strings.Cut(brand.Name, brand.Stroke)
 	letters := lipgloss.NewStyle().Foreground(t.Text)
 	return letters.Render(ice) + lipgloss.NewStyle().Foreground(t.Alarm).Render(t.Glyphs.Sep) + letters.Render(bath)
 }
 
-// Returns the cells the splash draws in a window w cells wide with room rows free, whether they go into the bottom right corner rather
-// than the middle, and whether they are a picture. The picture is the backdrop at the biggest size that fits the window, and the cells show
-// only the name when the backdrop is the name.
-// A backdrop drawn before comes from the brand cache unchanged. A new backdrop size is drawn off the UI loop once the window keeps its size
-// for a moment, and the previous backdrop fills in while it still fits and uses the same pictures. When the window leaves a size before its
-// backdrop is ready, the drawing goroutine drops that backdrop, so nothing reaches the UI loop and no card is drawn again
+// picture returns cached or asynchronously rendered mosaic cells for the splash backdrop, falling back to the text name on errors.
 func (s *splash) picture(c *chat, t theme.Theme, w, room int) (cells [][]mosaic.Cell, corner, pictured bool) {
 	name := func() ([][]mosaic.Cell, bool, bool) {
 		if room < 1 || w < len([]rune(brand.Name)) {
@@ -195,7 +175,7 @@ func (s *splash) picture(c *chat, t theme.Theme, w, room int) (cells [][]mosaic.
 				switch {
 				case s.asked != want:
 				case err != nil:
-					log.Warn().Err(err).Msg("The new session backdrop could not be drawn, so new sessions only show the name")
+					log.Warn().Err(err).Msg("Failed to draw session backdrop, falling back to name only")
 					s.broken = true
 				default:
 					s.banner, s.corner, s.alone, s.held = back.Cells, back.Corner, back.Named, want
@@ -210,7 +190,7 @@ func (s *splash) picture(c *chat, t theme.Theme, w, room int) (cells [][]mosaic.
 	return nil, false, false
 }
 
-// Returns only the name as a row of cells, in the inks for the look surface
+// named returns cached mosaic cells for the fallback brand name in the theme's surface colors.
 func (s *splash) named(t theme.Theme) [][]mosaic.Cell {
 	if s.name != nil && s.nameFor == t.ID() {
 		return s.name
@@ -232,7 +212,7 @@ func (s *splash) named(t theme.Theme) [][]mosaic.Cell {
 	return s.name
 }
 
-// Releases what the splash drew once the window shows a transcript in its place, and drops any banner still being drawn when it arrives
+// leave releases splash image caches and cancels in-flight renders once the transcript takes over.
 func (s *splash) leave() {
 	if s.banner == nil && s.name == nil && s.asked == (bannerFor{}) {
 		return
@@ -241,7 +221,7 @@ func (s *splash) leave() {
 	s.asking.Add(1)
 }
 
-// Starts the splash rise for the epoch session unless it already rose for that session, and marks the splash drawn
+// show starts the rise animation once per chat epoch and marks the splash as drawn.
 func (s *splash) show(epoch int) {
 	s.drawn = true
 	if s.played == epoch+1 {
@@ -253,9 +233,7 @@ func (s *splash) show(epoch int) {
 	s.bands, s.playing = 0, true
 }
 
-// step advances the rise by dt seconds and reports whether a different band of rows shows than at the last draw. dt is zero when the
-// splash shows immediately in its final position. The window is redrawn only when the band changes, a handful of times for the full rise.
-// The rise stops when the splash is no longer drawn, so a filled window does not cost any frames.
+// step advances the rise spring by dt seconds (0 snaps to final state) and reports whether visible bands changed.
 func (s *splash) step(dt float64) bool {
 	if !s.playing {
 		return false
@@ -275,14 +253,12 @@ func (s *splash) step(dt float64) bool {
 	return changed
 }
 
-// Whether a row shows at this point in the rise, given the row count. Rows arrive a band at a time from the last row up, and every row
-// shows once the splash rests
+// risen reports whether row is visible at the current bottom-up rise band.
 func (s *splash) risen(row, rows int) bool {
 	return !s.playing || (rows-1-row)*riseBands/rows < s.bands
 }
 
-// Returns the splash rows for the cells, left cells in from the left edge of a window w cells wide. During the rise, a row that has not
-// risen is left empty. A row that shows is drawn once and kept until the cells, the width or the look change
+// draw formats and caches splash rows with left padding, omitting unrisen rows during animation.
 func (s *splash) draw(t theme.Theme, cells [][]mosaic.Cell, w, left int, rising bool) []string {
 	if now := (restFor{cells: &cells[0], width: w, look: t.ID()}); now != s.restFor || len(s.rest) != len(cells) {
 		s.rest, s.restFor = make([]string, len(cells)), now
@@ -301,7 +277,7 @@ func (s *splash) draw(t theme.Theme, cells [][]mosaic.Cell, w, left int, rising 
 	return out
 }
 
-// Returns a row of cells as text. The colors are written only where they change, and a cell without colors keeps the window default colors
+// inked encodes a cell row as ANSI text, emitting color escapes only on color changes.
 func inked(cells []mosaic.Cell) string {
 	var b strings.Builder
 	b.Grow(len(cells) * 12)
@@ -349,10 +325,7 @@ func colors(b *strings.Builder, fg, bg, nextFg, nextBg color.RGBA) {
 	b.WriteByte('m')
 }
 
-// Raises the splash while it shows, turns the spinners for pending window errands, and keeps laying out the transcript parts still to come.
-// While the window is on the active workspace, it also redraws a stream that lags behind its text once the wait for that stream is over. It
-// animates the plugin views around the front window, pulses the send button while a reply runs, and reports whether any of them drew
-// anything new
+// Animate advances window animations (splash rise, errand spinners, deferred stream renders, plugin views, and composer pulse).
 func (c *chat) Animate(dt float64) bool {
 	moved := c.intro.step(dt)
 	if len(c.errands) > 0 {
@@ -364,24 +337,20 @@ func (c *chat) Animate(dt float64) bool {
 	if (c.laying() || due) && c.kit.WM.WorkspaceOf(c) == c.kit.WM.Active() {
 		moved = true
 	}
-	// The plugin views around the front window turn with its frames
+	// Advance plugin views anchored to the focused chat window.
 	if c.desk.front == c && c.desk.around.Animate(dt) {
 		moved = true
 	}
 	return c.composer.Animate(dt) || moved
 }
 
-// Keeps the frames coming while the splash rises, which redraws the window only when a band of rows arrives, while the send button pulses,
-// while a spinner for a pending errand turns, while transcript parts wait to be laid out, while a stream that lags behind its text waits to
-// be drawn again, or while a plugin view around the front window turns
+// Awake reports whether the window needs ongoing animation ticks.
 func (c *chat) Awake() bool {
 	return c.intro.playing || c.composer.Awake() || len(c.errands) > 0 || c.laying() || !c.dueAt.IsZero() ||
 		c.desk.front == c && c.desk.around.Awake()
 }
 
-// welcome returns an empty window's rows, w columns wide: the reason the agent can't answer yet, from the top, at space.Lead and wrapped
-// short of the scrollbar's rail, when it can't answer, and for a new window with a profile that shows the splash, the splash in the room
-// under that, a gap apart: the banner in the window's bottom right corner, or just the name in the middle.
+// welcome renders an empty window's startup message and splash graphic.
 func (c *chat) welcome(w int) []row {
 	t := c.kit.Env.Theme
 	var rows []row
@@ -394,7 +363,7 @@ func (c *chat) welcome(w int) []row {
 		c.intro.leave()
 		return rows
 	}
-	// A row stays clear between why the agent can't answer and the splash
+	// Leave a blank gap between the stranded notice and the splash.
 	between := 0
 	if len(rows) > 0 {
 		between = space.Gap
@@ -404,7 +373,7 @@ func (c *chat) welcome(w int) []row {
 	if len(lines) == 0 {
 		return rows
 	}
-	// The current style's welcome line goes above the splash with a clear row between them, centered, when the room fits both
+	// Show the theme greeting centered above the splash when both fit.
 	if greet := t.Brand.Welcome; greet != "" && ansi.StringWidth(greet) <= w && len(lines)+1+space.Gap <= room {
 		centered := strings.Repeat(" ", (w-ansi.StringWidth(greet))/2) + render.Dim(greet, t)
 		lines = append(append([]string{centered}, make([]string, space.Gap)...), lines...)
@@ -420,8 +389,7 @@ func (c *chat) welcome(w int) []row {
 	return rows
 }
 
-// readSplash reads off the UI loop whether the window's profile shows the splash.
-// An unreadable value hides the splash. Only this window is drawn again, and only when the answer changed.
+// readSplash asynchronously reads the profile's Splash setting and redraws this window only if it changed.
 func (c *chat) readSplash() tea.Cmd {
 	on := c.on()
 	c.asked.splash++
@@ -432,7 +400,7 @@ func (c *chat) readSplash() tea.Cmd {
 			shown = app.On(value)
 		}
 		return func() bool {
-			// A stale read, a read for a profile that the window has left, or an unchanged answer leaves the window unchanged
+			// Ignore stale reads, profile switches, or unchanged values.
 			if turn != c.asked.splash || c.on() != on || c.intro.on == shown {
 				return false
 			}

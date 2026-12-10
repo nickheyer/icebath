@@ -55,20 +55,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// within bounds every wait of these tests, so a turn or a notice that never comes fails its test instead of hanging it
+// within bounds test waits so a missing turn or notice fails instead of hanging.
 const within = 30 * time.Second
 
-// ledgerSpecs declares the provider acme for the agents of these tests
+// ledgerSpecs declares the acme provider for these tests.
 type ledgerSpecs struct{}
 
 func (ledgerSpecs) Specs() []provider.Spec {
 	return []provider.Spec{{Name: "acme", BaseURL: "https://acme.test/v1", Mode: provider.ModeChatCompletions, Auth: provider.AuthAPIKey}}
 }
 
-// scripted is a wire whose answers the test scripts. Each request of a session is told on arrived, with the last text the user wrote in
-// it, and kept with the system prompt it carried. It waits while gate holds it, and then fails with failure, refuses as the provider's
-// safety filter when refuse is set, or answers with reply. A request whose turn stops while it waits ends with the stop. A title request
-// is answered at once
+// scripted is a mock transport with test-controlled responses and blocking gate.
 type scripted struct {
 	mu      sync.Mutex
 	gate    chan struct{}
@@ -134,7 +131,7 @@ func (c scriptedClient) Stream(ctx context.Context, request *provider.Request, _
 	return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: reply}, FinishReason: "stop"}, nil
 }
 
-// hold has the requests of sessions wait from now on, until the function it returns lets them go and the requests after them through
+// hold blocks session requests until the returned release function is called.
 func (w *scripted) hold() func() {
 	gate := make(chan struct{})
 	w.mu.Lock()
@@ -150,15 +147,14 @@ func (w *scripted) hold() func() {
 	})
 }
 
-// answer sets how the requests from now on end: with a failure when failure is set, refused by the safety filter when refuse is set, and
-// otherwise with the reply
+// answer configures subsequent requests to return reply, fail with failure, or simulate a content filter refusal.
 func (w *scripted) answer(reply string, failure error, refuse bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.reply, w.failure, w.refuse = reply, failure, refuse
 }
 
-// next waits for the next request of a session and returns the last text the user wrote in it
+// next waits for the next session request and returns its last user message text.
 func (w *scripted) next(t *testing.T) string {
 	t.Helper()
 	select {
@@ -170,14 +166,14 @@ func (w *scripted) next(t *testing.T) string {
 	return ""
 }
 
-// count returns how many requests of sessions reached the provider
+// count returns the number of session requests sent to the provider.
 func (w *scripted) count() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.asked)
 }
 
-// lastSystem returns the system prompt the last request of a session carried
+// lastSystem returns the system prompt from the most recent session request.
 func (w *scripted) lastSystem() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -187,7 +183,7 @@ func (w *scripted) lastSystem() string {
 	return w.systems[len(w.systems)-1]
 }
 
-// faulty stands in for the SQLite store of a test, with the store's admission ledger behind a faultyLedger
+// faulty wraps the SQLite store with a faultyLedger for injecting admission errors.
 type faulty struct {
 	sessions.Store
 	ledger *faultyLedger
@@ -201,8 +197,7 @@ func (f *faulty) Workers() workers.Executions {
 	return faultyWorkers{Executions: f.Store.Workers(), ledger: f.ledger}
 }
 
-// faultyWorkers is the execution ledger of a faulty store, whose claims of turns take the refusals of its faultyLedger and count among its
-// claims. It keeps the kind of every turn started on it
+// faultyWorkers wraps execution claims to inject faultyLedger refusals and record started turn kinds.
 type faultyWorkers struct {
 	workers.Executions
 	ledger *faultyLedger
@@ -229,8 +224,7 @@ func (w faultyWorkers) StartTurn(ctx context.Context, epoch authority.Epoch, exe
 	return record, err
 }
 
-// faultyLedger is the admission ledger of a store that fails Settle with settle and Reclaim with reclaim while they are set, and refuses
-// the next refusals claims as work of the conversation cut short does, a claim of a turn among them. It counts the claims asked of it
+// faultyLedger wraps the admission ledger to inject Settle, Reclaim, and Claim errors.
 type faultyLedger struct {
 	authority.Admissions
 	mu       sync.Mutex
@@ -238,46 +232,46 @@ type faultyLedger struct {
 	reclaim  error
 	refusals int
 	claims   int
-	// The kinds of the executions the turns started on the store ran as, in order
+	// Execution kinds of turns started on the store, in order.
 	kinds []workers.Kind
 }
 
-// started keeps the kind of an execution a turn started as
+// started records the execution kind of a started turn.
 func (l *faultyLedger) started(kind workers.Kind) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.kinds = append(l.kinds, kind)
 }
 
-// startedKinds returns the kinds of the executions the turns started as, in order
+// startedKinds returns the recorded execution kinds in order.
 func (l *faultyLedger) startedKinds() []workers.Kind {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.kinds)
 }
 
-// failing sets the failures of Settle and Reclaim, nil for none
+// failing configures errors returned by Settle and Reclaim.
 func (l *faultyLedger) failing(settle, reclaim error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.settle, l.reclaim = settle, reclaim
 }
 
-// refuse has the next claims refused, as many as given
+// refuse configures the next claims count to fail with an unknown-execution refusal.
 func (l *faultyLedger) refuse(claims int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.refusals = claims
 }
 
-// claimed returns how many claims were asked of the ledger
+// claimed returns the total number of claim attempts.
 func (l *faultyLedger) claimed() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.claims
 }
 
-// claiming counts a claim of the session, and returns the refusal of work cut short while refusals are left to give
+// claiming increments claim count and returns a refusal while refusals remain.
 func (l *faultyLedger) claiming(session string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -287,7 +281,7 @@ func (l *faultyLedger) claiming(session string) error {
 	}
 	l.refusals--
 	return &fault.UnknownExecution{Entity: "session", ID: session, Field: "session_id",
-		Detail: "work of the conversation was cut short and waits to be resolved"}
+		Detail: "conversation work was interrupted and awaits resolution"}
 }
 
 func (l *faultyLedger) Claim(ctx context.Context, epoch authority.Epoch, session string, gate authority.Gate,
@@ -319,21 +313,20 @@ func (l *faultyLedger) Reclaim(ctx context.Context, epoch authority.Epoch, admis
 	return l.Admissions.Reclaim(ctx, epoch, admission)
 }
 
-// ledgerRig is an agent over a SQLite store of the test's own, the profile default on the provider acme with the scripted wire, and a
-// session that a window made. Messages sent while a reply runs wait their turn
+// ledgerRig holds an isolated test agent, SQLite store, scripted transport, and session.
 type ledgerRig struct {
 	a     *Agent
 	cfg   *config.Config
 	store sessions.Store
 	wire  *scripted
 	id    string
-	// shut closes the agent once, in the test or as it ends
+	// Closes the agent once during the test or cleanup.
 	shut func()
-	// faults fails the ledger verbs a test names. nil for a rig whose store answers as it is
+	// Optional ledger fault injector (nil for normal behavior).
 	faults *faultyLedger
 }
 
-// ledgered returns a rig, its store's admission ledger behind a faultyLedger when faults is set
+// ledgered creates a test rig, optionally wrapping its store ledger with faultyLedger.
 func ledgered(t *testing.T, faults bool) *ledgerRig {
 	t.Helper()
 	dir := t.TempDir()
@@ -383,7 +376,7 @@ func ledgered(t *testing.T, faults bool) *ledgerRig {
 	if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: "key-default"}); err != nil {
 		t.Fatal(err)
 	}
-	// The provider's default model, which a session that names no model takes, and a known window, so no reply asks acme.test for it
+	// Set the provider's default model and context override so requests do not query the remote catalog.
 	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +409,7 @@ func ledgered(t *testing.T, faults bool) *ledgerRig {
 	return rig
 }
 
-// run returns the agent's run for the rig's session, which takes the session for this process
+// run returns the agent run for the test session.
 func (g *ledgerRig) run(t *testing.T) *run {
 	t.Helper()
 	r, err := g.a.run(g.id)
@@ -426,13 +419,12 @@ func (g *ledgerRig) run(t *testing.T) *run {
 	return r
 }
 
-// local returns the principal of a window or a command client of this process
+// local returns the local client principal for this process.
 func (g *ledgerRig) local() authority.Principal {
 	return authority.PrincipalLocal.With(g.a.sessions.Key())
 }
 
-// admit admits an input with the payload to the session for the principal under the epoch of this process, as the entrance of another
-// sender does, and returns its row
+// admit records an input with payload for principal under the current epoch and returns its row.
 func (g *ledgerRig) admit(t *testing.T, principal authority.Principal, payload map[string]any) authority.Admission {
 	t.Helper()
 	ctx := t.Context()
@@ -443,31 +435,29 @@ func (g *ledgerRig) admit(t *testing.T, principal authority.Principal, payload m
 	row, created, err := g.store.Ledger().Admit(ctx, authority.Input{Epoch: epoch, Principal: principal, Session: g.id,
 		Request: authority.RequestID(""), Payload: payload})
 	if err != nil || !created {
-		t.Fatalf("the input %v was not admitted: %v", payload, err)
+		t.Fatalf("input %v was not admitted: %v", payload, err)
 	}
 	return row
 }
 
-// claim admits an input with the text for a window of this process and claims it as the turn of the session, and returns the claim a
-// turn settles
+// claim admits and claims a text input for the local principal and returns the claim.
 func (g *ledgerRig) claim(t *testing.T, text string) *turnClaim {
 	t.Helper()
 	return g.claimWith(t, map[string]any{"text": text})
 }
 
-// cut admits an input with the payload for a window of this process, claims it and marks it unknown, as a turn whose settlement failed,
-// and returns its row
+// cut admits, claims, and marks an input unknown to simulate an interrupted turn.
 func (g *ledgerRig) cut(t *testing.T, payload map[string]any) authority.Admission {
 	t.Helper()
 	text, _ := payload["text"].(string)
 	c := g.claimWith(t, payload)
 	if _, err := g.store.Ledger().MarkUnknown(t.Context(), c.fence, c.admission, nil); err != nil {
-		t.Fatalf("the turn of %q was not cut short: %v", text, err)
+		t.Fatalf("turn for %q was not marked unknown: %v", text, err)
 	}
 	return g.row(t, c.admission)
 }
 
-// claimWith admits an input with the payload for a window of this process and claims it, and returns the claim
+// claimWith admits and claims payload for the local principal.
 func (g *ledgerRig) claimWith(t *testing.T, payload map[string]any) *turnClaim {
 	t.Helper()
 	ctx := t.Context()
@@ -478,22 +468,22 @@ func (g *ledgerRig) claimWith(t *testing.T, payload map[string]any) *turnClaim {
 	}
 	claimed, _, err := g.store.Ledger().Claim(ctx, epoch, g.id, nil, authority.HeadAt(row.ID))
 	if err != nil || claimed == nil {
-		t.Fatalf("the input %v was not claimed: %v", payload, err)
+		t.Fatalf("input %v was not claimed: %v", payload, err)
 	}
 	return &turnClaim{key: keyOf(row), admission: row.ID, fence: claimed.Fence(), mark: claimed.TranscriptMark, seq: claimed.Seq}
 }
 
-// row returns the ledger row with the id
+// row returns the admission ledger row for id.
 func (g *ledgerRig) row(t *testing.T, id string) authority.Admission {
 	t.Helper()
 	found, err := g.store.Ledger().Get(t.Context(), id)
 	if err != nil || found == nil {
-		t.Fatalf("the ledger has no row %s: %v", id, err)
+		t.Fatalf("missing ledger row %s: %v", id, err)
 	}
 	return *found
 }
 
-// rows returns every ledger row of the session, in their order
+// rows returns all admission ledger rows for the session in order.
 func (g *ledgerRig) rows(t *testing.T) []authority.Admission {
 	t.Helper()
 	rows, err := g.store.Ledger().List(t.Context(), g.id, false)
@@ -503,7 +493,7 @@ func (g *ledgerRig) rows(t *testing.T) []authority.Admission {
 	return rows
 }
 
-// until reads the ledger rows of the session each time the store tells a change, until done holds for them, and returns them
+// until waits for store updates until done returns true on the ledger rows.
 func (g *ledgerRig) until(t *testing.T, what string, done func(rows []authority.Admission) bool) []authority.Admission {
 	t.Helper()
 	changes, stop := g.store.Subscribe()
@@ -517,12 +507,12 @@ func (g *ledgerRig) until(t *testing.T, what string, done func(rows []authority.
 		select {
 		case <-changes:
 		case <-deadline:
-			t.Fatalf("the ledger never showed %s: %s", what, described(rows))
+			t.Fatalf("ledger never matched %s: %s", what, described(rows))
 		}
 	}
 }
 
-// settled reports whether the row with the text is terminal with the outcome
+// settled returns a predicate checking whether the row with text is terminal with outcome.
 func settled(text string, outcome authority.AdmissionOutcome) func(rows []authority.Admission) bool {
 	return func(rows []authority.Admission) bool {
 		row := saying(rows, text)
@@ -530,7 +520,7 @@ func settled(text string, outcome authority.AdmissionOutcome) func(rows []author
 	}
 }
 
-// saying returns the row whose input has the text, nil for none
+// saying returns the first row matching text, or nil if absent.
 func saying(rows []authority.Admission, text string) *authority.Admission {
 	at := slices.IndexFunc(rows, func(row authority.Admission) bool { return textIn(row.Payload) == text })
 	if at < 0 {
@@ -539,7 +529,7 @@ func saying(rows []authority.Admission, text string) *authority.Admission {
 	return &rows[at]
 }
 
-// described says the rows as a failure lists them
+// described formats ledger rows for test failure output.
 func described(rows []authority.Admission) string {
 	var out []string
 	for _, row := range rows {
@@ -548,7 +538,7 @@ func described(rows []authority.Admission) string {
 	return "[" + strings.Join(out, "; ") + "]"
 }
 
-// watching follows what the run publishes, as a run of the host does, until the test ends
+// watching subscribes to run watch events for the duration of the test.
 func watching(t *testing.T, r *run) <-chan *agentv1.WatchResponse {
 	t.Helper()
 	events := make(chan *agentv1.WatchResponse, 1<<14)
@@ -563,7 +553,7 @@ func watching(t *testing.T, r *run) <-chan *agentv1.WatchResponse {
 	return events
 }
 
-// heard waits for the notice the run publishes with exactly the text
+// heard waits for a notice event matching text.
 func heard(t *testing.T, events <-chan *agentv1.WatchResponse, text string) {
 	t.Helper()
 	deadline := time.After(within)
@@ -572,7 +562,7 @@ func heard(t *testing.T, events <-chan *agentv1.WatchResponse, text string) {
 		select {
 		case event, ok := <-events:
 			if !ok {
-				t.Fatalf("the run stopped publishing before it said %q, after %q", text, told)
+				t.Fatalf("watch stream closed before notice %q, saw %q", text, told)
 			}
 			if notice := event.GetNotice(); notice != "" {
 				if notice == text {
@@ -581,12 +571,12 @@ func heard(t *testing.T, events <-chan *agentv1.WatchResponse, text string) {
 				told = append(told, notice)
 			}
 		case <-deadline:
-			t.Fatalf("the run never said %q, only %q", text, told)
+			t.Fatalf("never received notice %q, saw %q", text, told)
 		}
 	}
 }
 
-// quiet waits until the run publishes that it stopped working: its last turn over and nothing left to start
+// quiet waits until the run publishes a non-busy event.
 func quiet(t *testing.T, events <-chan *agentv1.WatchResponse) {
 	t.Helper()
 	deadline := time.After(within)
@@ -594,30 +584,30 @@ func quiet(t *testing.T, events <-chan *agentv1.WatchResponse) {
 		select {
 		case event, ok := <-events:
 			if !ok {
-				t.Fatal("the run stopped publishing before it stopped working")
+				t.Fatal("watch stream closed before idle event")
 			}
 			if busy, ok := event.GetEvent().(*agentv1.WatchResponse_Busy); ok && !busy.Busy {
 				return
 			}
 		case <-deadline:
-			t.Fatal("the run never stopped working")
+			t.Fatal("timed out waiting for idle event")
 		}
 	}
 }
 
-// turnOver waits for the end of the turn the ticket hears about
+// turnOver waits for the turn associated with tk to finish.
 func turnOver(t *testing.T, tk *ticket) turnEnd {
 	t.Helper()
 	select {
 	case end := <-tk.ended:
 		return end
 	case <-time.After(within):
-		t.Fatal("the turn never ended")
+		t.Fatal("timed out waiting for turn to finish")
 	}
 	return turnEnd{}
 }
 
-// queuedTexts returns the texts of the messages waiting in the run's queue, in their order
+// queuedTexts returns the text of each message currently in the run's queue.
 func queuedTexts(r *run) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -628,9 +618,7 @@ func queuedTexts(r *run) []string {
 	return out
 }
 
-// The entrances name who sent an input: a window, an editor or a command client is this process as a local client, a chat app is the
-// app, and a message no surface sent keeps the sender the run has, this process until an entrance took a message. The key a run knows
-// an input by names its sender and request id, and reads back from its row
+// TestEntrancesNameTheSenderOfAnInput verifies principal mapping and input key parsing across surfaces.
 func TestEntrancesNameTheSenderOfAnInput(t *testing.T) {
 	rig := ledgered(t, false)
 	r := rig.run(t)
@@ -645,7 +633,7 @@ func TestEntrancesNameTheSenderOfAnInput(t *testing.T) {
 		{writing{surface: " Telegram ", picks: true}, authority.PrincipalMessaging.With("telegram")},
 	} {
 		if got := rig.a.principalFor(c.message); got != c.want {
-			t.Errorf("a message from %q (picks %v) is sent by %q, want %q", c.message.surface, c.message.picks, got, c.want)
+			t.Errorf("principalFor(%q, picks=%v) = %q, want %q", c.message.surface, c.message.picks, got, c.want)
 		}
 	}
 	r.mu.Lock()
@@ -654,60 +642,57 @@ func TestEntrancesNameTheSenderOfAnInput(t *testing.T) {
 	later := rig.a.principalOf(r)
 	r.mu.Unlock()
 	if first != local || later != authority.PrincipalMessaging.With("telegram") {
-		t.Errorf("the run admits for %q before an entrance named a sender and %q after", first, later)
+		t.Errorf("principalOf = %q before surface set, %q after", first, later)
 	}
 	key := inputKey(local, "request-1")
 	if principal, request, ok := keyed(key); !ok || principal != local || request != "request-1" {
-		t.Errorf("the key %q reads as %q, %q, %v", key, principal, request, ok)
+		t.Errorf("keyed(%q) = %q, %q, %v", key, principal, request, ok)
 	}
 	if keyOf(authority.Admission{Principal: local, Request: "request-1"}) != key {
-		t.Error("a row's key is not the key its input was admitted under")
+		t.Error("keyOf(row) did not match inputKey")
 	}
 	for _, text := range []string{"no separator", "\x00request-1", string(local) + "\x00", ""} {
 		if _, _, ok := keyed(text); ok {
-			t.Errorf("%q reads as an input key", text)
+			t.Errorf("keyed(%q) unexpectedly succeeded", text)
 		}
 	}
 }
 
-// What a run asks of its message's turn goes into the payload it is admitted with, copied, and comes back from the stored row: its
-// settings, its skills, and whether it names a model or a provider of its own. A plain input asks nothing
+// TestAdmittedPayloadsKeepWhatARunAsks verifies payload serialization and isolation for per-run settings and skills.
 func TestAdmittedPayloadsKeepWhatARunAsks(t *testing.T) {
 	rig := ledgered(t, false)
-	if got := payloadOf("plain words", nil, byline{}); len(got) != 1 || got["text"] != "plain words" {
-		t.Fatalf("a plain input is admitted with %v", got)
+	if got := payloadOf("plain text", nil, byline{}); len(got) != 1 || got["text"] != "plain text" {
+		t.Fatalf("plain payload = %v", got)
 	}
 	asked := &wants{settings: map[string]any{agentconfig.ChatInstructions: "Answer in French.", agentconfig.MaxTurns: 3},
 		skills: []string{"notes", "trips"}}
 	payload := payloadOf("with settings", asked, byline{})
-	// The payload holds copies, so a change to the run's request after the admission never reaches the stored input
+	// Payload stores clones so mutating the caller's request does not alter stored data.
 	asked.settings[agentconfig.ChatInstructions] = "changed"
 	asked.skills[0] = "changed"
 	stored := rig.row(t, rig.admit(t, rig.local(), payload).ID)
 	if textIn(stored.Payload) != "with settings" {
-		t.Errorf("the stored input says %q", textIn(stored.Payload))
+		t.Errorf("stored text = %q, want %q", textIn(stored.Payload), "with settings")
 	}
 	back := wantsIn(stored.Payload)
 	if back == nil || back.settings[agentconfig.ChatInstructions] != "Answer in French." || back.settings[agentconfig.MaxTurns] != float64(3) ||
 		!slices.Equal(back.skills, []string{"notes", "trips"}) || back.routed {
-		t.Fatalf("the stored input asks %+v", back)
+		t.Fatalf("wantsIn(stored) = %+v", back)
 	}
 	routed := rig.row(t, rig.admit(t, rig.local(), payloadOf("with a model", &wants{settings: map[string]any{agentconfig.Model: "model-b"}}, byline{})).ID)
 	if back := wantsIn(routed.Payload); back == nil || !back.routed || len(back.skills) != 0 {
-		t.Errorf("an input that names its model asks %+v", back)
+		t.Errorf("wantsIn(routed) = %+v", back)
 	}
-	plain := rig.row(t, rig.admit(t, rig.local(), payloadOf("plain words", nil, byline{})).ID)
+	plain := rig.row(t, rig.admit(t, rig.local(), payloadOf("plain text", nil, byline{})).ID)
 	if back := wantsIn(plain.Payload); back != nil {
-		t.Errorf("a plain input asks %+v", back)
+		t.Errorf("wantsIn(plain) = %+v, want nil", back)
 	}
 	if textIn(nil) != "" {
-		t.Error("a missing payload has a text")
+		t.Error("textIn(nil) != empty")
 	}
 }
 
-// Every input is admitted for its sender, and its turn claims its row and settles it completed with its reply before whatever waits for
-// the turn hears that it ended: a message from a window for this process, one from a chat app for the app, and one no entrance names,
-// such as a queued command's, for the sender of the last message an entrance took
+// TestInputsAreAdmittedForTheirSender verifies admission principals and completion settlement across window, chat, and command inputs.
 func TestInputsAreAdmittedForTheirSender(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -717,46 +702,45 @@ func TestInputsAreAdmittedForTheirSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	if end := turnOver(t, tk); end.err != nil || end.reply != "ok" {
-		t.Fatalf("the window's turn ended with %q, %v", end.reply, end.err)
+		t.Fatalf("window turn ended with %q, %v", end.reply, end.err)
 	}
-	// The settlement is written before the turn's end is told
+	// Settlement must be persisted before turn completion is signaled.
 	window := saying(rig.rows(t), "from the window")
 	if window == nil || window.Principal != rig.local() || window.Status != authority.AdmissionTerminal ||
 		window.Outcome != authority.OutcomeCompleted || window.Attempts != 1 || window.Generation < 1 {
-		t.Fatalf("the window's message left %s", described(rig.rows(t)))
+		t.Fatalf("window row = %s", described(rig.rows(t)))
 	}
 	result, err := rig.store.Ledger().SettledResult(ctx, window.ID, nil)
 	if err != nil || result == nil {
-		t.Fatalf("the window's turn kept no result: %v", err)
+		t.Fatalf("missing settled result: %v", err)
 	}
 	if inner, _ := result.Result.Value("result").(*jsonx.Object); inner.Value("final_response") != "ok" {
-		t.Errorf("the window's turn kept %v", result.Result)
+		t.Errorf("settled result = %v", result.Result)
 	}
 	r.mu.Lock()
 	running := r.claimed
 	r.mu.Unlock()
 	if running != nil {
-		t.Errorf("the run still holds the claim of %s", running.admission)
+		t.Errorf("run still has claim %s after completion", running.admission)
 	}
 	chat := authority.PrincipalMessaging.With("telegram")
 	if err := rig.a.Chats().Send(ctx, rig.id, gateway.Said{Text: "from the chat", ID: "c1", Platform: "Telegram"}); err != nil {
 		t.Fatal(err)
 	}
-	rows := rig.until(t, "the chat's message settled", settled("from the chat", authority.OutcomeCompleted))
+	rows := rig.until(t, "chat message settled", settled("from the chat", authority.OutcomeCompleted))
 	if row := saying(rows, "from the chat"); row.Principal != chat || row.Attempts != 1 {
-		t.Errorf("the chat's message left %s", described(rows))
+		t.Errorf("chat row = %s", described(rows))
 	}
 	if _, err := rig.a.QueueMessage(ctx, rig.id, "from a command"); err != nil {
 		t.Fatal(err)
 	}
-	rows = rig.until(t, "the command's message settled", settled("from a command", authority.OutcomeCompleted))
+	rows = rig.until(t, "command message settled", settled("from a command", authority.OutcomeCompleted))
 	if row := saying(rows, "from a command"); row.Principal != chat {
-		t.Errorf("a message no entrance named is admitted for %q, want the last sender %q", row.Principal, chat)
+		t.Errorf("command principal = %q, want %q", row.Principal, chat)
 	}
 }
 
-// A run's message that asks settings and skills of its turn, in a session it did not make, is admitted as its turn begins with those
-// settings and skills in its payload, and its turn claims that row and takes them. A run that asks nothing is admitted as it queues
+// TestARunsMessageIsAdmittedWithItsSettings verifies per-run settings and skills persistence and isolation.
 func TestARunsMessageIsAdmittedWithItsSettings(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -764,82 +748,78 @@ func TestARunsMessageIsAdmittedWithItsSettings(t *testing.T) {
 	reply, err := driver.Drive(ctx, &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "Describe it.",
 		Instructions: "Answer in French.", Skills: []string{"notes"}}})
 	if err != nil || reply.Text != "ok" {
-		t.Fatalf("the run ended as %+v, %v", reply, err)
+		t.Fatalf("drive result = %+v, %v", reply, err)
 	}
 	if !strings.Contains(rig.wire.lastSystem(), "Answer in French.") {
-		t.Errorf("the run's turn was sent %q", rig.wire.lastSystem())
+		t.Errorf("system prompt = %q, want French instructions", rig.wire.lastSystem())
 	}
 	rows := rig.rows(t)
 	row := saying(rows, "Describe it.")
 	if row == nil || row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeCompleted || row.Attempts != 1 ||
 		row.Principal != rig.local() {
-		t.Fatalf("the run's message left %s", described(rows))
+		t.Fatalf("run row = %s", described(rows))
 	}
 	asked, _ := row.Payload.Value("settings").(*jsonx.Object)
 	listed, _ := row.Payload.Value("skills").([]any)
 	if asked.Value(agentconfig.ChatInstructions) != "Answer in French." || !slices.Equal(listed, []any{"notes"}) {
-		t.Errorf("the run's message is stored as %v", row.Payload)
+		t.Errorf("run payload = %v", row.Payload)
 	}
 	if reply, err := driver.Drive(ctx, &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "Plain run."}}); err != nil ||
 		reply.Text != "ok" {
-		t.Fatalf("the plain run ended as %+v, %v", reply, err)
+		t.Fatalf("plain run = %+v, %v", reply, err)
 	}
 	rows = rig.rows(t)
 	if row := saying(rows, "Plain run."); row == nil || row.Outcome != authority.OutcomeCompleted || row.Payload.Value("settings") != nil {
-		t.Errorf("the plain run's message left %s", described(rows))
+		t.Errorf("plain run row = %s", described(rows))
 	}
 }
 
-// The three refusals of the ledger a sender can act on are said in words of their own: a full queue, a busy session and a turn cut short.
-// Any other refusal and any failure is said as it is. The words keep the refusal in their chain, so its reason still reads
+// TestLedgerRefusalsAreSaidInTheirOwnWords verifies refusal mapping, error chain preservation, and claim blocking classification.
 func TestLedgerRefusalsAreSaidInTheirOwnWords(t *testing.T) {
 	for reason, want := range map[string]error{fault.ReasonQueueFull: errQueueFull, fault.ReasonSessionBusy: errSessionBusy,
 		fault.ReasonUnknownExecution: errCutOff} {
-		refusal := fault.Refuse(reason, "session_id", "the ledger's detail")
+		refusal := fault.Refuse(reason, "session_id", "ledger detail")
 		if got := refusalOf(refusal); got != want {
-			t.Errorf("%s is said as %q", reason, got)
+			t.Errorf("refusalOf(%s) = %q, want %q", reason, got, want)
 		}
 		if got := refusalOf(fmt.Errorf("claiming: %w", refusal)); got != want {
-			t.Errorf("a wrapped %s is said as %q", reason, got)
+			t.Errorf("refusalOf(wrapped %s) = %q, want %q", reason, got, want)
 		}
 	}
 	if got := refusalOf(&fault.UnknownExecution{Entity: "session", ID: "s1", Field: "session_id"}); got != errCutOff {
-		t.Errorf("a turn cut short as the store types it is said as %q", got)
+		t.Errorf("refusalOf(UnknownExecution) = %q, want errCutOff", got)
 	}
-	other := fault.Refuse(fault.ReasonNotFound, "session_id", "no session has this id")
+	other := fault.Refuse(fault.ReasonNotFound, "session_id", "session not found")
 	plain := errors.New("The disk is full.")
 	if refusalOf(other) != error(other) || refusalOf(plain) != plain {
-		t.Error("a refusal of another reason or a failure is not said as it is")
+		t.Error("refusalOf unexpectedly modified unmapped error")
 	}
 	if !strings.Contains(errQueueFull.Error(), fmt.Sprint(authority.QueueMax)) {
-		t.Errorf("the full queue is said as %q", errQueueFull)
+		t.Errorf("errQueueFull = %q, missing queue max", errQueueFull)
 	}
 	rig := ledgered(t, false)
 	r := rig.run(t)
 	said := rig.a.turnRefusal(t.Context(), r, fault.Refuse(fault.ReasonQueueFull, "session_id", "full"))
 	if said.Error() != errQueueFull.Error() {
-		t.Errorf("a full queue ends its turn with %q", said)
+		t.Errorf("turnRefusal = %q, want %q", said, errQueueFull)
 	}
 	if refusal, ok := fault.Refused(said); !ok || refusal.Reason != fault.ReasonQueueFull || !refusedFor(said) {
-		t.Errorf("the words lost the refusal: %v", refusal)
+		t.Errorf("turnRefusal lost underlying refusal: %v", refusal)
 	}
 	if refusedFor(plain) {
-		t.Error("a failure reads as a refusal of the ledger")
+		t.Error("refusedFor returned true for non-refusal error")
 	}
-	// A claim the ledger refuses because work of the conversation was cut short, or because another turn runs, ends its turn before it
-	// begins, and only a refusal that waits behind turns cut short keeps its input waiting
+	// Only interrupted-turn refusals cause queued inputs to wait behind the cut-off turn.
 	busy, lost := fault.Refuse(fault.ReasonSessionBusy, "", ""), &fault.UnknownExecution{Entity: "session", ID: "s1"}
 	if !blocking(busy) || !blocking(lost) || blocking(said) || cutShort(busy) || !cutShort(lost) {
-		t.Error("the refusals of a claim are not told apart")
+		t.Error("unexpected claim refusal classification")
 	}
 	if waitsBehindCut(lost) || !waitsBehindCut(&behindCut{rig.a.turnRefusal(t.Context(), r, lost)}) {
-		t.Error("an input waits behind a refusal that names no turn cut short")
+		t.Error("unexpected waitsBehindCut result")
 	}
 }
 
-// An input past the cap of the session's queue is refused, and its sender is told in the words of a full queue: a window and a chat app
-// with their message echoed, and nothing queued or admitted for it. An input admitted in the background, such as a queued command's, ends
-// its turn with the same words before anything reaches the provider
+// TestAFullQueueIsToldToItsSender verifies queue-full refusals across window, chat, and command inputs.
 func TestAFullQueueIsToldToItsSender(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -849,7 +829,7 @@ func TestAFullQueueIsToldToItsSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The queue fills with inputs another sender left waiting
+	// The queue is filled with inputs from another principal.
 	for i := range authority.QueueMax {
 		rig.admit(t, authority.PrincipalLocal.With("filler"), map[string]any{"text": fmt.Sprintf("filler %d", i)})
 	}
@@ -865,32 +845,30 @@ func TestAFullQueueIsToldToItsSender(t *testing.T) {
 		select {
 		case event, ok := <-chat:
 			if !ok {
-				t.Fatal("the chat stopped hearing of its session")
+				t.Fatal("chat stream closed unexpectedly")
 			}
 			told = strings.Contains(event.Notice, "and from the chat") && strings.Contains(event.Notice, full)
 		case <-time.After(within):
-			t.Fatal("the chat never heard that its message was refused")
+			t.Fatal("timed out waiting for chat refusal notice")
 		}
 	}
 	if queued := queuedTexts(r); len(queued) != 0 {
-		t.Errorf("refused messages wait in the queue: %q", queued)
+		t.Errorf("refused messages remained in queue: %q", queued)
 	}
 	rows := rig.rows(t)
 	if len(rows) != authority.QueueMax || saying(rows, "one too many\nand a second line") != nil || saying(rows, "and from the chat") != nil {
-		t.Errorf("the ledger holds %s", described(rows))
+		t.Errorf("unexpected ledger rows: %s", described(rows))
 	}
 	if _, err := rig.a.QueueMessage(ctx, rig.id, "queued by command"); err != nil {
 		t.Fatal(err)
 	}
 	heard(t, events, refusedMark+full)
 	if rig.wire.count() != 0 || saying(rig.rows(t), "queued by command") != nil {
-		t.Errorf("a refused input reached the provider %d times or the ledger: %s", rig.wire.count(), described(rig.rows(t)))
+		t.Errorf("refused input reached provider %d times or ledger: %s", rig.wire.count(), described(rig.rows(t)))
 	}
 }
 
-// A message queued behind a turn cut short waits in its place, its sender told why, and so does every message sent while the turn waits
-// to be resolved: those are refused in the same words and never reach the ledger, a run's message too. Once /discard resolves the turn,
-// the store's change reaches the run, and the message that waited claims its row and settles
+// TestMessagesWaitBehindATurnCutShort verifies that queued inputs wait behind an interrupted turn until /discard resolves it.
 func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -906,12 +884,12 @@ func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "waits its turn", surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	// The running turn's settlement fails, as one its process could not write: its row is cut short while the turn runs
+	// Marking the running turn unknown simulates a failed settlement.
 	r.mu.Lock()
 	c := r.claimed
 	r.mu.Unlock()
 	if c == nil {
-		t.Fatal("the running turn holds no claim")
+		t.Fatal("missing claim on active turn")
 	}
 	if _, err := rig.store.Ledger().MarkUnknown(ctx, c.fence, c.admission, nil); err != nil {
 		t.Fatal(err)
@@ -922,13 +900,13 @@ func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	heard(t, events, refusedMark+cutWords)
 	rows := rig.rows(t)
 	if lost := saying(rows, "the first ask"); lost == nil || lost.Status != authority.AdmissionUnknown {
-		t.Fatalf("the first turn left %s", described(rows))
+		t.Fatalf("first turn row = %s", described(rows))
 	}
 	if waiting := saying(rows, "waits its turn"); waiting == nil || waiting.Status != authority.AdmissionQueued || waiting.Attempts != 0 {
-		t.Fatalf("the waiting message left %s", described(rows))
+		t.Fatalf("waiting row = %s", described(rows))
 	}
 	if queued := queuedTexts(r); !slices.Equal(queued, []string{"waits its turn"}) || rig.wire.count() != 1 {
-		t.Fatalf("the queue holds %q after %d requests", queued, rig.wire.count())
+		t.Fatalf("queue = %q after %d requests", queued, rig.wire.count())
 	}
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "not now", surface: "tui"}); err != nil {
 		t.Fatal(err)
@@ -936,67 +914,65 @@ func TestMessagesWaitBehindATurnCutShort(t *testing.T) {
 	heard(t, events, echo("not now")+"\n\n"+refusedMark+cutWords)
 	job := &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "from a run"}}
 	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff) {
-		t.Errorf("a run's message to a session with a turn cut short was answered %v", err)
+		t.Errorf("drive error = %v, want errCutOff", err)
 	}
 	if rows := rig.rows(t); saying(rows, "not now") != nil || saying(rows, "from a run") != nil {
-		t.Errorf("refused messages reached the ledger: %s", described(rows))
+		t.Errorf("refused messages reached ledger: %s", described(rows))
 	}
 	discarded, err := sessionsserver.DiscardTurns(ctx, rig.store, rig.id, nil)
 	if err != nil || len(discarded) != 1 || discarded[0] != c.admission {
-		t.Fatalf("the discard ended %v: %v", discarded, err)
+		t.Fatalf("discard = %v, %v", discarded, err)
 	}
 	if asked := rig.wire.next(t); !strings.Contains(asked, "waits its turn") {
-		t.Errorf("the turn after the discard asked %q", asked)
+		t.Errorf("post-discard request = %q", asked)
 	}
-	rows = rig.until(t, "the waiting message settled", settled("waits its turn", authority.OutcomeCompleted))
+	rows = rig.until(t, "waiting message settled", settled("waits its turn", authority.OutcomeCompleted))
 	if waiting := saying(rows, "waits its turn"); waiting.Attempts != 1 {
-		t.Errorf("the waiting message left %s", described(rows))
+		t.Errorf("waiting row = %s", described(rows))
 	}
 	if lost := saying(rows, "the first ask"); lost.Status != authority.AdmissionTerminal || lost.Outcome != authority.OutcomeInterrupted {
-		t.Errorf("the discarded turn left %s", described(rows))
+		t.Errorf("discarded row = %s", described(rows))
 	}
 	r.mu.Lock()
 	awaiting := r.awaiting
 	r.mu.Unlock()
 	if awaiting {
-		t.Error("the run still waits for a turn cut short")
+		t.Error("run still awaiting after interrupted turn resolved")
 	}
 }
 
-// /continue picks up the first turn cut short in the session: the ledger starts it again with one more attempt, the model is told it was
-// interrupted, and the turn settles with its reply. While its turn runs /continue says it resumes already, and once it settled there is
-// nothing to resume
+// TestContinueReclaimsTheFirstTurnCutShort verifies /continue reclaims an interrupted turn, appends the resume note, and settles it.
 func TestContinueReclaimsTheFirstTurnCutShort(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
 	events := watching(t, rig.run(t))
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "This session has no interrupted reply to resume." {
-		t.Fatalf("/continue with nothing cut short said %q, %v", note, err)
+		t.Fatalf("Continue with no interrupted turn = %q, %v", note, err)
 	}
 	lost := rig.cut(t, map[string]any{"text": "finish the report"})
 	release := rig.wire.hold()
 	defer release()
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "Resuming the interrupted reply." {
-		t.Fatalf("/continue said %q, %v", note, err)
+		t.Fatalf("Continue = %q, %v", note, err)
 	}
 	if asked := rig.wire.next(t); !strings.Contains(asked, resumedNote) {
-		t.Errorf("the resumed turn asked %q", asked)
+		t.Errorf("resumed request = %q, missing resumedNote", asked)
 	}
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "The interrupted reply is already resuming." {
-		t.Errorf("/continue while the turn resumes said %q, %v", note, err)
+		t.Errorf("Continue while resuming = %q, %v", note, err)
 	}
 	release()
-	rows := rig.until(t, "the resumed turn settled", settled("finish the report", authority.OutcomeCompleted))
+	rows := rig.until(t, "resumed turn settled", settled("finish the report", authority.OutcomeCompleted))
 	row := saying(rows, "finish the report")
 	if row.ID != lost.ID || row.Attempts != 2 || row.Generation <= lost.Generation {
-		t.Errorf("the resumed turn left %s, after %d attempts at generation %d", described(rows), lost.Attempts, lost.Generation)
+		t.Errorf("resumed row = %s, after %d attempts at generation %d", described(rows), lost.Attempts, lost.Generation)
 	}
 	result, err := rig.store.Ledger().SettledResult(ctx, row.ID, nil)
 	if err != nil || result == nil {
-		t.Fatalf("the resumed turn kept no result: %v", err)
+		t.Fatalf("missing resumed settled result: %v", err)
 	}
 	if inner, _ := result.Result.Value("result").(*jsonx.Object); inner.Value("final_response") != "ok" {
-		t.Errorf("the resumed turn kept %v", result.Result)
+		t.Errorf("resumed result = %v", result.Result)
 	}
 	shown, err := rig.store.Messages(ctx, rig.id, sessions.All)
 	if err != nil {
@@ -1005,20 +981,19 @@ func TestContinueReclaimsTheFirstTurnCutShort(t *testing.T) {
 	if !slices.ContainsFunc(shown, func(m *sessionsv1.Message) bool {
 		return m.GetRole() == sessionsv1.Role_ROLE_USER && m.GetText() == resumedNote && m.GetDisplay() == "auto_continue"
 	}) {
-		t.Error("the transcript does not tell the model the turn was interrupted")
+		t.Error("transcript missing resumedNote auto_continue message")
 	}
-	// Once the run is done with the turn, nothing is resumed any more
+	// After settlement, no interrupted turn remains to resume.
 	quiet(t, events)
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "This session has no interrupted reply to resume." {
-		t.Errorf("/continue after the turn settled said %q, %v", note, err)
+		t.Errorf("Continue after settle = %q, %v", note, err)
 	}
 }
 
-// As icebath starts again it takes over the turns its earlier run left started: a fresh one is picked up at once, with what its run asked
-// of it, for that turn alone, and settles. One picked up as often as the settings allow waits for /continue, which picks it up
+// TestServeTakesUpTurnsCutShort verifies startup recovery of interrupted turns and auto-continue attempt limits.
 func TestServeTakesUpTurnsCutShort(t *testing.T) {
 	for _, fresh := range []bool{true, false} {
-		t.Run(map[bool]string{true: "fresh", false: "picked up too often"}[fresh], func(t *testing.T) {
+		t.Run(map[bool]string{true: "fresh", false: "attempt limit reached"}[fresh], func(t *testing.T) {
 			rig := ledgered(t, false)
 			ctx := t.Context()
 			if !fresh {
@@ -1029,32 +1004,32 @@ func TestServeTakesUpTurnsCutShort(t *testing.T) {
 			payload := payloadOf("write it down", &wants{settings: map[string]any{agentconfig.ChatInstructions: "Answer in verse."},
 				skills: []string{"notes"}}, byline{})
 			c := rig.claimWith(t, payload)
-			// The run of the process before ends, and the epoch icebath begins as it starts again takes its turn over
+			// Simulate process restart by beginning a new epoch.
 			if _, err := rig.store.Epochs().BeginEpoch(ctx, epochInstance); err != nil {
 				t.Fatal(err)
 			}
 			if lost := rig.row(t, c.admission); lost.Status != authority.AdmissionUnknown {
-				t.Fatalf("the earlier run's turn is %s after the takeover", lost.Status)
+				t.Fatalf("prior turn status = %s, want unknown", lost.Status)
 			}
 			rig.a.serve(ctx)
 			r := rig.a.here(rig.id)
 			if r == nil {
-				t.Fatal("the session with a turn cut short was not taken up")
+				t.Fatal("session with interrupted turn was not recovered")
 			}
 			if !fresh {
 				if row := rig.row(t, c.admission); row.Status != authority.AdmissionUnknown || rig.wire.count() != 0 {
-					t.Fatalf("a turn picked up too often ran again: %s after %d requests", row.Status, rig.wire.count())
+					t.Fatalf("exhausted turn auto-resumed: %s after %d requests", row.Status, rig.wire.count())
 				}
 				if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "Resuming the interrupted reply." {
-					t.Fatalf("/continue said %q, %v", note, err)
+					t.Fatalf("Continue = %q, %v", note, err)
 				}
 			}
-			rows := rig.until(t, "the turn cut short settled", settled("write it down", authority.OutcomeCompleted))
+			rows := rig.until(t, "interrupted turn settled", settled("write it down", authority.OutcomeCompleted))
 			if row := saying(rows, "write it down"); row.ID != c.admission || row.Attempts != 2 {
-				t.Errorf("the turn cut short left %s", described(rows))
+				t.Errorf("recovered row = %s", described(rows))
 			}
 			if !strings.Contains(rig.wire.lastSystem(), "Answer in verse.") {
-				t.Errorf("the turn picked up was sent %q", rig.wire.lastSystem())
+				t.Errorf("resumed system prompt = %q", rig.wire.lastSystem())
 			}
 			tk := newTicket()
 			if err := rig.a.wrote(ctx, rig.id, writing{text: "and then", surface: "tui", turn: tk}); err != nil {
@@ -1062,17 +1037,15 @@ func TestServeTakesUpTurnsCutShort(t *testing.T) {
 			}
 			turnOver(t, tk)
 			if strings.Contains(rig.wire.lastSystem(), "Answer in verse.") {
-				t.Errorf("what the run asked held for the next turn: %q", rig.wire.lastSystem())
+				t.Errorf("per-run instructions leaked to next turn: %q", rig.wire.lastSystem())
 			}
 		})
 	}
 }
 
-// A turn cut short after it wrote its answer lost only its settlement, so its pick-up never runs it again: in a session no chat app talks
-// to it is settled at once as interrupted, and in one a chat app route names it is left to the chat app, which keeps the answer as owed and
-// settles it. A turn whose transcript ends with the user's message, or with an answer written before the turn started, is resumed as before
+// TestATurnCutShortAfterItsAnswerIsNeverRunAgain verifies that interrupted turns with a completed assistant reply settle without re-running.
 func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
-	// cut claims the turn, writes the transcript it ends with and cuts it short as a stop does, then picks the session's work up again
+	// cut claims a turn, writes ending messages, marks it unknown, and invokes pickUp.
 	cut := func(t *testing.T, rig *ledgerRig, routed bool, ending ...*sessionsv1.Message) *turnClaim {
 		t.Helper()
 		ctx := t.Context()
@@ -1089,10 +1062,10 @@ func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
 			}
 		}
 		if _, err := rig.store.Ledger().MarkUnknown(ctx, c.fence, c.admission, nil); err != nil {
-			t.Fatalf("the turn was not cut short: %v", err)
+			t.Fatalf("MarkUnknown failed: %v", err)
 		}
 		if lost := rig.row(t, c.admission); lost.Status != authority.AdmissionUnknown {
-			t.Fatalf("the turn is %s after it was cut short", lost.Status)
+			t.Fatalf("status = %s, want unknown", lost.Status)
 		}
 		rig.a.pickUp(ctx, rig.store, r)
 		return c
@@ -1103,7 +1076,7 @@ func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
 	answer := func() *sessionsv1.Message {
 		return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "Written down."}
 	}
-	// The transcript still ends with the answer, with no note of a resumed turn after it
+	// The transcript must still end with the answer without running a resumed turn.
 	untouched := func(t *testing.T, rig *ledgerRig) {
 		t.Helper()
 		messages, err := rig.store.Messages(t.Context(), rig.id, sessions.Model)
@@ -1111,7 +1084,7 @@ func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		if n := len(messages); n == 0 || messages[n-1].GetText() != "Written down." || rig.wire.count() != 0 {
-			t.Fatalf("the answered turn ran again: %d requests, the transcript ends %v", rig.wire.count(), messages)
+			t.Fatalf("answered turn re-ran: %d requests, transcript = %v", rig.wire.count(), messages)
 		}
 	}
 	t.Run("no chat app", func(t *testing.T) {
@@ -1120,7 +1093,7 @@ func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
 		untouched(t, rig)
 		if row := rig.row(t, c.admission); row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeInterrupted ||
 			row.Attempts != 1 {
-			t.Fatalf("the answered turn is %s %s after %d attempts", row.Status, row.Outcome, row.Attempts)
+			t.Fatalf("answered turn status = %s %s after %d attempts", row.Status, row.Outcome, row.Attempts)
 		}
 	})
 	t.Run("a chat app route", func(t *testing.T) {
@@ -1128,15 +1101,15 @@ func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
 		c := cut(t, rig, true, asked(), answer())
 		untouched(t, rig)
 		if row := rig.row(t, c.admission); row.Status != authority.AdmissionUnknown || row.Attempts != 1 {
-			t.Fatalf("the answered turn the chat app settles is %s after %d attempts", row.Status, row.Attempts)
+			t.Fatalf("routed answered turn status = %s after %d attempts", row.Status, row.Attempts)
 		}
 	})
 	t.Run("ends with the user's message", func(t *testing.T) {
 		rig := ledgered(t, false)
 		c := cut(t, rig, false, asked())
-		rows := rig.until(t, "the turn cut short settled", settled("write it down", authority.OutcomeCompleted))
+		rows := rig.until(t, "interrupted turn settled", settled("write it down", authority.OutcomeCompleted))
 		if row := saying(rows, "write it down"); row.ID != c.admission || row.Attempts != 2 || rig.wire.count() == 0 {
-			t.Fatalf("the turn cut short before its answer left %s after %d requests", described(rows), rig.wire.count())
+			t.Fatalf("unanswered turn row = %s after %d requests", described(rows), rig.wire.count())
 		}
 	})
 	t.Run("an answer from before the turn", func(t *testing.T) {
@@ -1145,15 +1118,14 @@ func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
 		earlier.Time = timestamppb.New(time.Now().Add(-time.Hour))
 		c := cut(t, rig, false, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "an earlier ask",
 			Time: timestamppb.New(time.Now().Add(-2 * time.Hour))}, earlier)
-		rows := rig.until(t, "the turn cut short settled", settled("write it down", authority.OutcomeCompleted))
+		rows := rig.until(t, "interrupted turn settled", settled("write it down", authority.OutcomeCompleted))
 		if row := saying(rows, "write it down"); row.ID != c.admission || row.Attempts != 2 || rig.wire.count() == 0 {
-			t.Fatalf("the turn cut short after an earlier answer left %s after %d requests", described(rows), rig.wire.count())
+			t.Fatalf("pre-turn answer row = %s after %d requests", described(rows), rig.wire.count())
 		}
 	})
 }
 
-// The messages that waited their turn when icebath stopped queue again as the session is taken up, under their rows: a fresh one goes in
-// its turn and claims its row, and one icebath may not send by itself is held until the user sends it
+// TestQueuedInputsComeBackAfterARestart verifies requeueing of pending inputs after restart, holding stale ones until released.
 func TestQueuedInputsComeBackAfterARestart(t *testing.T) {
 	for _, fresh := range []bool{true, false} {
 		t.Run(map[bool]string{true: "fresh", false: "held"}[fresh], func(t *testing.T) {
@@ -1171,22 +1143,21 @@ func TestQueuedInputsComeBackAfterARestart(t *testing.T) {
 				held, queued := r.held, len(r.queue)
 				r.mu.Unlock()
 				if held != heldStopped || queued != 1 || rig.wire.count() != 0 {
-					t.Fatalf("the message waits held %q among %d, after %d requests", held, queued, rig.wire.count())
+					t.Fatalf("held = %q, queued = %d, requests = %d", held, queued, rig.wire.count())
 				}
 				if note, err := rig.a.ReleaseQueue(ctx, rig.id); err != nil || note != "Sending 1 held message now." {
-					t.Fatalf("sending the held message said %q, %v", note, err)
+					t.Fatalf("ReleaseQueue = %q, %v", note, err)
 				}
 			}
-			rows := rig.until(t, "the message from before the restart settled", settled("sent before the restart", authority.OutcomeCompleted))
+			rows := rig.until(t, "pre-restart message settled", settled("sent before the restart", authority.OutcomeCompleted))
 			if row := saying(rows, "sent before the restart"); row.ID != waiting.ID || row.Attempts != 1 || len(rows) != 1 {
-				t.Errorf("the message from before the restart left %s", described(rows))
+				t.Errorf("pre-restart row = %s", described(rows))
 			}
 		})
 	}
 }
 
-// A message taken out of the queue or changed there is cancelled in the ledger, its row kept as a record of it, and a changed message is
-// admitted again with its new text, which runs in its turn
+// TestWithdrawnMessagesAreCancelled verifies that removing or editing queued messages cancels their admission rows.
 func TestWithdrawnMessagesAreCancelled(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -1221,25 +1192,24 @@ func TestWithdrawnMessagesAreCancelled(t *testing.T) {
 	} {
 		row := saying(rows, text)
 		if row == nil || row.Status != want || want == authority.AdmissionTerminal && row.Outcome != authority.OutcomeCancelled {
-			t.Fatalf("%q left %s", text, described(rows))
+			t.Fatalf("%q row = %s", text, described(rows))
 		}
 	}
 	if len(rows) != 5 {
-		t.Fatalf("the ledger holds %s", described(rows))
+		t.Fatalf("unexpected row count: %s", described(rows))
 	}
 	release()
-	rows = rig.until(t, "the messages left in the queue settled", func(rows []authority.Admission) bool {
+	rows = rig.until(t, "remaining queued messages settled", func(rows []authority.Admission) bool {
 		return settled("keep me", authority.OutcomeCompleted)(rows) && settled("changed", authority.OutcomeCompleted)(rows)
 	})
 	if row := saying(rows, "take me out"); row.Outcome != authority.OutcomeCancelled || row.Attempts != 0 {
-		t.Errorf("the message taken out left %s", described(rows))
+		t.Errorf("removed row = %s", described(rows))
 	}
 }
 
-// A turn taken again that no turn of the run runs is cut short again, so /continue picks it up later: one whose run was let go of before
-// its turn began, and one taken again while icebath closes, which starts no turn
+// TestATurnTakenAgainThatNoTurnRunsIsCutShortAgain verifies that reclaimed turns revert to unknown if the run closes or shuts down before executing.
 func TestATurnTakenAgainThatNoTurnRunsIsCutShortAgain(t *testing.T) {
-	t.Run("let go of", func(t *testing.T) {
+	t.Run("released", func(t *testing.T) {
 		rig := ledgered(t, false)
 		ctx := t.Context()
 		r := rig.run(t)
@@ -1250,30 +1220,30 @@ func TestATurnTakenAgainThatNoTurnRunsIsCutShortAgain(t *testing.T) {
 		}
 		release := sync.OnceFunc(open)
 		defer release()
-		// A turn the process issues itself runs while the turn cut short is taken again behind it
+		// Run an internal notice turn while the interrupted turn is reclaimed behind it.
 		if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}); err != nil {
 			t.Fatal(err)
 		}
 		if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "Resuming the interrupted reply." {
-			t.Fatalf("/continue said %q, %v", note, err)
+			t.Fatalf("Continue = %q, %v", note, err)
 		}
 		if row := rig.row(t, lost.ID); row.Status != authority.AdmissionStarted || row.Attempts != 2 {
-			t.Fatalf("the turn taken again is %s after %d attempts", row.Status, row.Attempts)
+			t.Fatalf("reclaimed status = %s after %d attempts", row.Status, row.Attempts)
 		}
 		rig.a.close(r, "")
-		rows := rig.until(t, "the turn taken again cut short again", func(rows []authority.Admission) bool {
+		rows := rig.until(t, "reclaimed turn reverted to unknown", func(rows []authority.Admission) bool {
 			row := saying(rows, "pick me up")
 			return row != nil && row.Status == authority.AdmissionUnknown
 		})
 		release()
 		if row := saying(rows, "pick me up"); row.Attempts != 2 {
-			t.Errorf("the turn cut short again left %s", described(rows))
+			t.Errorf("reverted row = %s", described(rows))
 		}
 		r.mu.Lock()
 		again, reclaimed := r.again, r.reclaimed
 		r.mu.Unlock()
 		if again || reclaimed != nil {
-			t.Error("the run let go of still holds the turn taken again")
+			t.Error("released run still retains reclaimed turn")
 		}
 	})
 	t.Run("icebath closing", func(t *testing.T) {
@@ -1283,47 +1253,43 @@ func TestATurnTakenAgainThatNoTurnRunsIsCutShortAgain(t *testing.T) {
 		lost := rig.cut(t, map[string]any{"text": "pick me up"})
 		rig.a.cancel()
 		if err := rig.a.resume(ctx, rig.store, r, lost); err == nil {
-			t.Fatal("a turn was taken again while icebath closes")
+			t.Fatal("resume succeeded during shutdown")
 		}
 		if row := rig.row(t, lost.ID); row.Status != authority.AdmissionUnknown || row.Attempts != 2 {
-			t.Errorf("the turn taken again while icebath closes is %s after %d attempts", row.Status, row.Attempts)
+			t.Errorf("shutdown status = %s after %d attempts", row.Status, row.Attempts)
 		}
 		r.mu.Lock()
 		again, reclaimed, resuming := r.again, r.reclaimed, r.life.resuming
 		r.mu.Unlock()
 		if again || reclaimed != nil || resuming != "" {
-			t.Error("the run still holds the turn taken again")
+			t.Error("run still retains reclaimed turn after shutdown failure")
 		}
 	})
 }
 
-// The refusals of the ledger and the answers of /continue reach the person in the language the session speaks, from the catalogs icebath
-// carries. A turn cut short refuses a window's message, a run's message and a queued command in its words, with errCutOff kept in the
-// chain. /continue answers in them and words a refusal of the ledger in them, with that refusal kept in the chain. A full queue refuses a
-// window's message and a queued command with the words the language gives the count of its cap. The notice of a message the provider's
-// safety filter refused is said in the language by its structural name
+// TestLedgerRefusalsSpeakTheSessionLanguage verifies localized refusal messages and error chains using the German catalog.
 func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 	german := languages.Carried("de")
-	// What German says for a text, which are words of its own
+	// The helper returns the German translation and fails if missing.
 	words := func(text lang.Text) string {
 		t.Helper()
 		said := german.Say(text)
 		if said == text.String() {
-			t.Errorf("German has no words of its own for %q", text.String())
+			t.Errorf("missing German translation for %q", text.String())
 		}
 		return said
 	}
 	for _, refusal := range []error{errCutOff, errQueueFull, errSessionBusy} {
 		if german.Error(refusal) == refusal.Error() {
-			t.Errorf("German has no words of its own for %q", refusal)
+			t.Errorf("missing German translation for %q", refusal)
 		}
 	}
 	full := german.Error(errQueueFull)
 	if !strings.Contains(full, fmt.Sprintf("%d Nachrichten", authority.QueueMax)) {
-		t.Errorf("a full queue is said in German as %q", full)
+		t.Errorf("German queue-full message = %q", full)
 	}
 	if notice := german.Copy(refusedNoticeName, refusedNotice); notice == refusedNotice {
-		t.Errorf("German has no words of its own for the notice %q", refusedNoticeName)
+		t.Errorf("missing German translation for notice %q", refusedNoticeName)
 	}
 	rig := ledgered(t, true)
 	rig.a.Speaking(func(*config.Config, ...string) *lang.Language { return german })
@@ -1331,7 +1297,7 @@ func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 	r := rig.run(t)
 	events := watching(t, r)
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != words(lang.T("This session has no interrupted reply to resume.")) {
-		t.Fatalf("/continue with nothing cut short said %q, %v", note, err)
+		t.Fatalf("Continue with no interrupted turn = %q, %v", note, err)
 	}
 	rig.cut(t, map[string]any{"text": "finish the report"})
 	cutWords := german.Error(errCutOff)
@@ -1341,33 +1307,33 @@ func TestLedgerRefusalsSpeakTheSessionLanguage(t *testing.T) {
 	heard(t, events, echo("meanwhile")+"\n\n"+refusedMark+cutWords)
 	job := &runs.Run{Request: runs.Request{Profile: "default", Session: rig.id, Text: "from a run"}}
 	if _, err := rig.a.Drives(nil).Drive(ctx, job); !errors.Is(err, errCutOff) || err.Error() != cutWords {
-		t.Errorf("a run's message to a session with a turn cut short was answered %v", err)
+		t.Errorf("drive error = %v, want %q", err, cutWords)
 	}
 	if _, err := rig.a.QueueMessage(ctx, rig.id, "queued behind the cut"); !errors.Is(err, errCutOff) || err.Error() != cutWords {
-		t.Errorf("a queued command to a session with a turn cut short was answered %v", err)
+		t.Errorf("QueueMessage error = %v, want %q", err, cutWords)
 	}
-	rig.faults.failing(nil, fault.Refuse(fault.ReasonSessionBusy, "session_id", "another turn of the conversation is running"))
+	rig.faults.failing(nil, fault.Refuse(fault.ReasonSessionBusy, "session_id", "another conversation turn is running"))
 	_, err := rig.a.Continue(ctx, rig.id)
 	if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonSessionBusy {
-		t.Errorf("a refused /continue lost the ledger's refusal: %v", err)
+		t.Errorf("Continue refusal lost underlying ReasonSessionBusy: %v", err)
 	}
-	// A window's /continue words the error in the language its message carries, which is the session language here
+	// Format the /continue refusal error in the session language.
 	if said := german.Error(err); said == err.Error() || strings.Contains(said, "Couldn't") ||
 		!strings.HasSuffix(said, german.Error(errSessionBusy)) {
-		t.Errorf("a refused /continue is said in German as %q", said)
+		t.Errorf("German Continue error = %q", said)
 	}
 	rig.faults.failing(nil, nil)
 	release := rig.wire.hold()
 	defer release()
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != words(lang.T("Resuming the interrupted reply.")) {
-		t.Fatalf("/continue said %q, %v", note, err)
+		t.Fatalf("Continue = %q, %v", note, err)
 	}
 	rig.wire.next(t)
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != words(lang.T("The interrupted reply is already resuming.")) {
-		t.Errorf("/continue while the turn resumes said %q, %v", note, err)
+		t.Errorf("Continue while resuming = %q, %v", note, err)
 	}
 	release()
-	rig.until(t, "the resumed turn settled", settled("finish the report", authority.OutcomeCompleted))
+	rig.until(t, "resumed turn settled", settled("finish the report", authority.OutcomeCompleted))
 	quiet(t, events)
 	for i := range authority.QueueMax {
 		rig.admit(t, authority.PrincipalLocal.With("filler"), map[string]any{"text": fmt.Sprintf("filler %d", i)})

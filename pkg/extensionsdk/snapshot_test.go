@@ -10,8 +10,6 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// keptEngine is a context engine of an extension that keeps snapshots, and counts how often each snapshot it took, by its number from 1,
-// was put back
 type keptEngine struct {
 	EngineBase
 	mu       sync.Mutex
@@ -39,16 +37,13 @@ func (e *keptEngine) Snapshot(context.Context) (func(), error) {
 	}, nil
 }
 
-// putBack returns how often the snapshot of the number was put back
 func (e *keptEngine) putBack(taken int) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.restored[taken]
 }
 
-// The newest snapshot of an engine stays until the next snapshot or the engine's end, so icebath, which puts it back after every try of a
-// compression it gives up, puts it back as often as it asks; an older snapshot and one of an ended engine put back nothing (RV4 fault 12:
-// the SDK deleted a snapshot the first time it was restored, while watched restores after every try it gives up)
+// Verify the newest snapshot remains restorable across multiple aborted attempts until superseded or ended.
 func TestTheNewestSnapshotOfAnEngineCanBePutBackAgain(t *testing.T) {
 	t.Parallel()
 	engine := &keptEngine{restored: map[int]int{}}
@@ -79,20 +74,20 @@ func TestTheNewestSnapshotOfAnEngineCanBePutBackAgain(t *testing.T) {
 		restore(first)
 	}
 	if n := engine.putBack(1); n != 3 {
-		t.Errorf("the newest snapshot was put back %d times of the 3 it was asked for", n)
+		t.Errorf("newest snapshot restored %d times, want 3", n)
 	}
 	second := snapshot()
 	restore(first)
 	restore(second)
 	restore(second)
 	if older, newest := engine.putBack(1), engine.putBack(2); older != 3 || newest != 2 {
-		t.Errorf("after a newer snapshot the older one was put back %d times, not still 3, and the newest %d times, not 2", older, newest)
+		t.Errorf("after newer snapshot: older restored %d times (want 3), newest restored %d times (want 2)", older, newest)
 	}
 	if _, err := ask(&protocolv1.EngineEnd{Handle: handle}); err != nil {
 		t.Fatal(err)
 	}
 	restore(second)
 	if n := engine.putBack(2); n != 2 {
-		t.Errorf("the snapshot of an ended engine was put back once more, %d times in all", n)
+		t.Errorf("ended engine snapshot restored %d times, want 2", n)
 	}
 }

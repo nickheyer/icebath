@@ -17,8 +17,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// compressionStore opens a store with a test session this process runs, holding the given messages, and returns the store, the session
-// id and functions that run one statement in a write and read one row
+// compressionStore creates an owned test session with config and messages, returning the store, session ID, exec helper, and queryRow helper.
 func compressionStore(t *testing.T, config string, messages ...*sessionsv1.Message) (*store, string, func(string, ...any), func(string, ...any) *sql.Row) {
 	t.Helper()
 	st, _ := openTestStore(t, t.TempDir())
@@ -51,7 +50,7 @@ func compressionStore(t *testing.T, config string, messages ...*sessionsv1.Messa
 	return st, created.GetId(), exec, row
 }
 
-// compressionRevision returns the transcript revision the store has for the session now
+// compressionRevision returns the current transcript_revision for id.
 func compressionRevision(t *testing.T, st *store, id string) int64 {
 	t.Helper()
 	_, _, revision, err := st.TranscriptMark(t.Context(), id)
@@ -61,13 +60,13 @@ func compressionRevision(t *testing.T, st *store, id string) int64 {
 	return revision
 }
 
-// compressionSummary returns the first message of a compaction or a continuation
+// compressionSummary returns a summary message for compaction or continuation tests.
 func compressionSummary(text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: text, Summary: true}
 }
 
-// A continuation is published whole in one write: the parent ends for compression and lets its owner go, the continuation takes the
-// parent's record, settings, title, notices and messages, and counts the compression (upstream publish_compression_child)
+// Continue atomically closes the parent for compression, migrates settings, goal, title, notes, and messages
+// to the continuation session, and clears parent ownership (upstream publish_compression_child).
 func TestContinuePublishesTheContinuationWhole(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -82,7 +81,7 @@ func TestContinuePublishesTheContinuationWhole(t *testing.T) {
 	}
 	if child.GetRelation() != sessions.RelationContinuation || child.GetParentId() != parent || child.GetModel() != "model-b" ||
 		child.GetTitle() != "Plans" || child.GetOwner().GetProcess() != st.self() {
-		t.Fatalf("the continuation is %v", child)
+		t.Fatalf("continuation = %v", child)
 	}
 	var reason, owner, project, profile, mode, title string
 	var compressions int
@@ -92,8 +91,8 @@ func TestContinuePublishesTheContinuationWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reason != sessions.EndCompression || owner != "" || project != "p1" || profile != "tp" || mode != "plan" || title != "" || compressions != 1 {
-		t.Fatalf("parent end %q owner %q, child project %q transport %q mode %q, parent title %q, compressions %d", reason, owner, project, profile,
-			mode, title, compressions)
+		t.Fatalf("parent end=%q owner=%q title=%q; child project=%q transport=%q mode=%q compressions=%d", reason, owner, title, project, profile,
+			mode, compressions)
 	}
 	var notes, active int
 	if err := row(`SELECT (SELECT COUNT(*) FROM session_notes WHERE session_id = ?1), (SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND active = 1)`,
@@ -101,12 +100,12 @@ func TestContinuePublishesTheContinuationWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if notes != 1 || active != 1 || child.GetMessages() != 1 {
-		t.Fatalf("the continuation has %d notes, %d active messages and counts %d", notes, active, child.GetMessages())
+		t.Fatalf("continuation notes=%d active=%d count=%d", notes, active, child.GetMessages())
 	}
-	// The standing goal goes on in the continuation, inside the same write, and the parent no longer holds it (defect 7.4)
+	// Active standing goal transfers atomically from parent to continuation (defect 7.4).
 	var held map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(child.GetModelConfig()), &held); err != nil || !standingGoal(held[goalKey]) || held["_settings"] == nil {
-		t.Fatalf("the continuation has the settings %s", child.GetModelConfig())
+		t.Fatalf("continuation model_config = %s", child.GetModelConfig())
 	}
 	left, err := st.Get(ctx, parent)
 	if err != nil {
@@ -114,11 +113,11 @@ func TestContinuePublishesTheContinuationWhole(t *testing.T) {
 	}
 	var kept map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(left.GetModelConfig()), &kept); err != nil || kept[goalKey] != nil || kept["_settings"] == nil {
-		t.Fatalf("the parent kept the settings %s", left.GetModelConfig())
+		t.Fatalf("parent retained goal in model_config = %s", left.GetModelConfig())
 	}
 }
 
-// A goal that is cleared, and a goal the continuation is given, stay where they are (upstream _migrate_worker_automation)
+// Cleared goals and child-overridden goals remain untouched across Continue (upstream _migrate_worker_automation).
 func TestContinueLeavesAGoalThatDoesNotMove(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -133,7 +132,7 @@ func TestContinueLeavesAGoalThatDoesNotMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	if left.GetModelConfig() != cleared || child.GetModelConfig() != cleared {
-		t.Fatalf("a cleared goal moved: parent %s, continuation %s", left.GetModelConfig(), child.GetModelConfig())
+		t.Fatalf("cleared goal modified: parent=%s continuation=%s", left.GetModelConfig(), child.GetModelConfig())
 	}
 	st, parent, _, _ = compressionStore(t, `{"_goal":{"goal":"mine","status":"active"}}`)
 	own := `{"_goal":{"goal":"theirs","status":"paused"}}`
@@ -145,28 +144,28 @@ func TestContinueLeavesAGoalThatDoesNotMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	if child.GetModelConfig() != own || left.GetModelConfig() != `{"_goal":{"goal":"mine","status":"active"}}` {
-		t.Fatalf("a continuation with its own goal: parent %s, continuation %s", left.GetModelConfig(), child.GetModelConfig())
+		t.Fatalf("overridden goal: parent=%s continuation=%s", left.GetModelConfig(), child.GetModelConfig())
 	}
 	if _, err := st.Continue(ctx, parent, 0, &sessionsv1.Session{ModelConfig: "[]"}, []*sessionsv1.Message{compressionSummary("s")}); err == nil {
-		t.Fatal("settings that are not an object were taken")
+		t.Fatal("non-object model_config succeeded")
 	} else if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonInvalidParams {
-		t.Fatalf("settings that are not an object were refused with %v", err)
+		t.Fatalf("non-object model_config refused with %v", err)
 	}
 }
 
-// The refusals of a publication: an empty handoff, a parent ended at a boundary, a parent already continued and a taken child id; an end
-// no person chose gives way (upstream test_compression_lineage_guard.py)
+// Continue rejects empty handoffs, explicitly ended parents, duplicate child IDs, and already-continued parents,
+// while allowing import-ended parents (upstream test_compression_lineage_guard.py).
 func TestContinueRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, _ := compressionStore(t, "")
 	if _, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{}, nil); !errors.Is(err, fault.ErrCompressionPublishRefused) {
-		t.Fatalf("an empty handoff = %v", err)
+		t.Fatalf("empty handoff returned %v", err)
 	}
 	exec(`UPDATE sessions SET ended_at = 1, end_reason = ? WHERE id = ?`, sessions.EndReset, parent)
 	if _, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{}, []*sessionsv1.Message{compressionSummary("s")}); !errors.Is(err,
 		fault.ErrCompressionPublishRefused) {
-		t.Fatalf("a parent ended at a boundary = %v", err)
+		t.Fatalf("reset-ended parent returned %v", err)
 	}
 	exec(`UPDATE sessions SET end_reason = ? WHERE id = ?`, sessions.EndImported, parent)
 	other, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "app"})
@@ -175,26 +174,25 @@ func TestContinueRefusals(t *testing.T) {
 	}
 	if _, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{Id: other.GetId()}, []*sessionsv1.Message{compressionSummary("s")}); !errors.Is(
 		err, fault.ErrConflict) {
-		t.Fatalf("a taken child id = %v", err)
+		t.Fatalf("colliding child ID returned %v", err)
 	}
 	child, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{}, []*sessionsv1.Message{compressionSummary("s")})
 	if err != nil {
-		t.Fatalf("a parent that arrived ended was not continued: %v", err)
+		t.Fatalf("Continue on import-ended parent failed: %v", err)
 	}
 	if child.GetParentId() != parent {
-		t.Fatalf("the continuation has the parent %q", child.GetParentId())
+		t.Fatalf("child parent = %q, want %q", child.GetParentId(), parent)
 	}
 	if err := st.Own(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{}, []*sessionsv1.Message{compressionSummary("s")}); !errors.Is(err,
 		sessions.ErrStale) {
-		t.Fatalf("a parent continued twice = %v", err)
+		t.Fatalf("second Continue returned %v", err)
 	}
 }
 
-// A continuation that carries a message for the model alone also carries the row a person is shown for it, folded, right after it, with
-// the slot of the copy (design 3.31a)
+// Model-only messages carried into a continuation also clone the user-visible parent row as compacted with display_slot linked (design 3.31a).
 func TestContinueCarriesTheShownBodyOfAModelOnlyCopy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -222,19 +220,19 @@ func TestContinueCarriesTheShownBodyOfAModelOnlyCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if text != "the long original" || active != 0 || compacted != 1 || !slot.Valid || slot.Int64 != carried.GetId() {
-		t.Fatalf("the carried row is %q active %d compacted %d slot %v, the copy is %d", text, active, compacted, slot, carried.GetId())
+		t.Fatalf("carried display row = %q active=%d compacted=%d slot=%v (copy=%d)", text, active, compacted, slot, carried.GetId())
 	}
 	shown, err := st.Messages(ctx, child.GetId(), sessions.Display)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(shown, func(m *sessionsv1.Message) bool { return m.GetText() == "the long original" }) {
-		t.Fatalf("the continuation shows %v", shown)
+		t.Fatalf("display messages = %v, missing original text", shown)
 	}
 }
 
-// Messages the parent stored past the watermark, up to the ceiling, follow the handoff in the continuation, copied with every column, and
-// the originals stay in the closed parent; the summary lock is checked and can be renewed first (upstream publish watermark and lease)
+// Tail messages between watermark and ceiling are cloned into child with full metadata while leaving parent rows intact,
+// and lease verification/renewal is enforced first.
 func TestContinueCopiesTheTailAndChecksTheLease(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -258,11 +256,11 @@ func TestContinueCopiesTheTailAndChecksTheLease(t *testing.T) {
 		return child, err
 	}
 	if _, err := publish(false); !errors.Is(err, fault.ErrCompressionBusy) {
-		t.Fatalf("an expired lease = %v", err)
+		t.Fatalf("expired lease returned %v", err)
 	}
 	child, err := publish(true)
 	if err != nil {
-		t.Fatalf("a renewed lease = %v", err)
+		t.Fatalf("refreshed lease failed: %v", err)
 	}
 	var count, observed int
 	var metadata, text string
@@ -271,17 +269,16 @@ func TestContinueCopiesTheTailAndChecksTheLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	if count != 2 || observed != 1 || metadata != `{"error_surface":"x"}` || text != "s|late" {
-		t.Fatalf("the continuation holds %d rows %q, observed %d, metadata %q", count, text, observed, metadata)
+		t.Fatalf("child rows=%d text=%q observed=%d metadata=%q", count, text, observed, metadata)
 	}
 	var left int
 	if err := row(`SELECT COUNT(*) FROM messages WHERE session_id = ? AND active = 1`, parent).Scan(&left); err != nil || left != 3 {
-		t.Fatalf("the parent keeps %d active rows: %v", left, err)
+		t.Fatalf("parent active rows = %d: %v", left, err)
 	}
 }
 
-// A publication under a lease its holder does not have is refused as busy before anything about the parent is read: also for a parent
-// the store does not have and for a summary that hands nothing over, and it writes nothing (upstream
-// test_publication_checks_lease_before_missing_parent_and_handoff)
+// Leased publications fail with ErrCompressionBusy before checking parent existence or empty handoffs
+// (upstream test_publication_checks_lease_before_missing_parent_and_handoff).
 func TestContinueChecksTheLeaseFirst(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -292,17 +289,16 @@ func TestContinueChecksTheLeaseFirst(t *testing.T) {
 			return err
 		})
 		if !errors.Is(err, fault.ErrCompressionBusy) {
-			t.Errorf("a publication of %d messages under a lease it does not hold is refused with %v, want busy", len(list), err)
+			t.Errorf("unheld lease (%d messages) returned %v, want ErrCompressionBusy", len(list), err)
 		}
 		if got, err := st.Get(ctx, "child"); err == nil && got != nil {
-			t.Errorf("the refused publication stored the continuation %v", got)
+			t.Errorf("refused publication created child %v", got)
 		}
 	}
 }
 
-// A publication for a parent the store does not have, or for no parent at all, is refused as a parent precondition before its summary is
-// looked at, and stores nothing (upstream test_publish_unknown_parent_is_refused, test_publish_input_shape_refusals_touch_nothing and the
-// first case of test_publication_preserves_native_refusal)
+// Continue rejects missing or empty parent IDs with ErrCompressionPublishRefused before inspecting messages and writes nothing
+// (upstream test_publish_unknown_parent_is_refused and test_publish_input_shape_refusals_touch_nothing).
 func TestContinueRefusesAParentTheStoreDoesNotHave(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -310,17 +306,17 @@ func TestContinueRefusesAParentTheStoreDoesNotHave(t *testing.T) {
 	for _, parent := range []string{"missing", ""} {
 		for _, list := range [][]*sessionsv1.Message{nil, {compressionSummary("s")}} {
 			if _, err := st.Continue(ctx, parent, 0, &sessionsv1.Session{Id: "child"}, list); !errors.Is(err, fault.ErrCompressionPublishRefused) {
-				t.Errorf("a publication for the parent %q with %d messages = %v, want refused", parent, len(list), err)
+				t.Errorf("Continue(%q, %d msgs) = %v, want ErrCompressionPublishRefused", parent, len(list), err)
 			}
 			if _, err := st.Get(ctx, "child"); !errors.Is(err, sessions.ErrNotFound) {
-				t.Errorf("a refused publication for the parent %q stored the continuation: %v", parent, err)
+				t.Errorf("refused Continue(%q) created child: %v", parent, err)
 			}
 		}
 	}
 }
 
-// Two publications racing under one summary lock: the holder's lands and the other is refused as busy whatever their order, also after
-// the holder's publication closed the parent and let its owner go (upstream test_two_fenced_publishers_only_the_lease_holder_lands)
+// Under concurrent continueTx calls sharing a lock holder, only the lock holder commits and the rival fails with ErrCompressionBusy
+// (upstream test_two_fenced_publishers_only_the_lease_holder_lands).
 func TestFencedPublicationsRaceToTheLockHolder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -337,18 +333,17 @@ func TestFencedPublicationsRaceToTheLockHolder(t *testing.T) {
 	}
 	errs := lineageRace(publish("from-a", "holder-a"), publish("from-b", "holder-b"))
 	if errs[0] != nil || !errors.Is(errs[1], fault.ErrCompressionBusy) {
-		t.Fatalf("the holder's publication = %v and the other's = %v, want the holder's landed and the other busy", errs[0], errs[1])
+		t.Fatalf("race results = (%v, %v), want (nil, ErrCompressionBusy)", errs[0], errs[1])
 	}
 	if tip, err := st.Tip(ctx, parent); err != nil || tip != "from-a" {
-		t.Fatalf("Tip(%s) = %q, %v, want the holder's continuation", parent, tip, err)
+		t.Fatalf("Tip(%s) = %q, %v, want from-a", parent, tip, err)
 	}
 	if _, err := st.Get(ctx, "from-b"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("the busy publication stored its continuation: %v", err)
+		t.Fatalf("losing publication persisted from-b: %v", err)
 	}
 }
 
-// A continuation takes the folder, surface and profile given for it, and the parent's for each one not given (upstream
-// test_publish_child_cwd_falls_back_to_the_parent and the child's own source and profile of publish_compression_child)
+// Continuation directory, surface, and profile default to parent values when unset (upstream test_publish_child_cwd_falls_back_to_the_parent).
 func TestContinueTakesTheFactsGivenForIt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -364,13 +359,13 @@ func TestContinueTakesTheFactsGivenForIt(t *testing.T) {
 			folder, surface, profile = "/own", "telegram", "work"
 		}
 		if child.GetDirectory() != folder || child.GetSurface() != surface || child.GetProfile() != profile {
-			t.Fatalf("given %v the continuation has the folder %q, the surface %q and the profile %q", given, child.GetDirectory(), child.GetSurface(),
+			t.Fatalf("given %v: continuation dir=%q surface=%q profile=%q", given, child.GetDirectory(), child.GetSurface(),
 				child.GetProfile())
 		}
 	}
 }
 
-// A continuation of a conversation that only the idle sweep archived brings it back, and one a person archived stays archived
+// Continue clears auto_archived state while preserving manual archives.
 func TestContinueUnarchivesASweptConversation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -386,15 +381,14 @@ func TestContinueUnarchivesASweptConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 		if child.GetArchived() == swept || left.GetArchived() == swept || child.GetAutoArchived() {
-			t.Fatalf("swept %v: the continuation is archived %v (auto %v), the parent %v", swept, child.GetArchived(), child.GetAutoArchived(),
+			t.Fatalf("swept=%v: child archived=%v (auto=%v), parent archived=%v", swept, child.GetArchived(), child.GetAutoArchived(),
 				left.GetArchived())
 		}
 	}
 }
 
-// A summary's continuation of a local conversation moves the conversation's receipt and route to the continuation in the same write, so
-// the receipt's lineage validates without an adoption, and a session that is no local conversation continues with no receipt written
-// (upstream publish_compression_child, advance_local_target)
+// Continue advances local session receipts and gateway routes to the continuation session without modifying unrelated sessions
+// (upstream advance_local_target).
 func TestContinueMovesTheReceiptOfALocalConversation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -412,32 +406,28 @@ func TestContinueMovesTheReceiptOfALocalConversation(t *testing.T) {
 	facet := bindings{st}
 	receipt, err := facet.Receipt(ctx, binding.Session)
 	if err != nil || receipt.Target() != child.GetId() || !slices.Equal(receipt.Lineage, []string{binding.Session, child.GetId()}) {
-		t.Fatalf("after the continuation the receipt is %+v (%v), want it on %s", receipt, err, child.GetId())
+		t.Fatalf("receipt = %+v (%v), want target %s", receipt, err, child.GetId())
 	}
 	if tip, err := facet.ValidateLineage(ctx, receipt); err != nil || tip != child.GetId() {
-		t.Fatalf("ValidateLineage of the moved receipt = %q, %v", tip, err)
+		t.Fatalf("ValidateLineage = %q, %v", tip, err)
 	}
 	if got := fencedText(t, st, `SELECT json_extract(entry_json, '$.session_id') FROM gateway_routing WHERE session_key = ?`, binding.Route); got !=
 		child.GetId() {
-		t.Fatalf("the route targets %q, want the continuation %s", got, child.GetId())
+		t.Fatalf("route target = %q, want %s", got, child.GetId())
 	}
 	receipts := readCount(t, st, `SELECT COUNT(*) FROM session_receipts`)
 	if _, err := st.Continue(ctx, other, compressionRevision(t, st, other), &sessionsv1.Session{},
 		[]*sessionsv1.Message{compressionSummary("so far")}); err != nil {
-		t.Fatalf("a session that is no local conversation was not continued: %v", err)
+		t.Fatalf("Continue on non-receipted session failed: %v", err)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM session_receipts`); n != receipts {
-		t.Fatalf("continuing a session that is no local conversation wrote receipts: %d, want %d", n, receipts)
+		t.Fatalf("non-receipted Continue changed receipt count from %d to %d", receipts, n)
 	}
 }
 
-// The inputs queued for a session that Continue continues wait for the continuation, moved in the same write: every sender's, each with
-// its id, its request id and its place in the queue, a lineage that starts at the continuation and a digest keyed to it, so an exact
-// retry sent to the continuation answers the moved input, and the runtime revision of each session moves once. The input of the turn
-// that runs stays with the session it was admitted to and settles there, and the continuation then claims the moved inputs in order. A
-// queue that waits behind an input of unknown outcome stays where it is, and a publication that does not rehome, as the summary a worker
-// or a local conversation publishes, leaves the queue with the session its inputs were admitted to (upstream rehome_queued_inputs,
-// test_rotation_preserves_admission_identity_and_lost_ack_fifo)
+// Continue rehomes queued admissions (preserving IDs, request IDs, seq, and replayability) unless an unknown-outcome
+// turn blocks the queue or publication.rehome is false (upstream rehome_queued_inputs,
+// test_rotation_preserves_admission_identity_and_lost_ack_fifo).
 func TestContinueMovesTheWaitingInputsToTheContinuation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -460,24 +450,24 @@ func TestContinueMovesTheWaitingInputsToTheContinuation(t *testing.T) {
 	moved, err := l.List(ctx, child.GetId(), true)
 	if err != nil || len(moved) != 2 || moved[0].ID != next.ID || moved[0].Seq != next.Seq || moved[0].Request != "next" ||
 		moved[1].ID != later.ID || moved[1].Seq != later.Seq || moved[1].Principal != chat.Principal {
-		t.Fatalf("the continuation holds %+v, %v, want the inputs %s and %s in order", moved, err, next.ID, later.ID)
+		t.Fatalf("continuation queue = %+v, %v, want [%s %s]", moved, err, next.ID, later.ID)
 	}
 	if left, err := l.List(ctx, parent, true); err != nil || len(left) != 1 || left[0].ID != turn.ID || left[0].Status != authority.AdmissionStarted {
-		t.Fatalf("the parent holds %+v, %v, want the started input %s alone", left, err, turn.ID)
+		t.Fatalf("parent active list = %+v, %v, want started %s", left, err, turn.ID)
 	}
 	for _, id := range []string{next.ID, later.ID} {
 		if lineage := fencedText(t, st, `SELECT lineage_json FROM admissions WHERE admission_id = ?`, id); lineage != `["`+child.GetId()+`"]` {
-			t.Fatalf("the moved input %s has the lineage %s", id, lineage)
+			t.Fatalf("moved admission %s lineage = %s", id, lineage)
 		}
 	}
 	if replay := admAdmit(t, l, admInput(epoch, child.GetId(), "next", "second"), false); replay.ID != next.ID {
-		t.Fatalf("the retry of a moved input answered %+v", replay)
+		t.Fatalf("moved admission replay = %+v", replay)
 	}
 	if revision := admNumber(t, st, revisionOf, parent); revision != before+1 {
-		t.Fatalf("the parent is at revision %d after the move, want %d", revision, before+1)
+		t.Fatalf("parent revision = %d, want %d", revision, before+1)
 	}
 	if revision := admNumber(t, st, revisionOf, child.GetId()); revision != 1 {
-		t.Fatalf("the continuation is at revision %d after the move, want 1", revision)
+		t.Fatalf("child revision = %d, want 1", revision)
 	}
 	admSettle(t, l, claimed)
 	admClaim(t, l, epoch, child.GetId(), next.ID)
@@ -495,16 +485,16 @@ func TestContinueMovesTheWaitingInputsToTheContinuation(t *testing.T) {
 	child, err = st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{},
 		[]*sessionsv1.Message{compressionSummary("so far")})
 	if err != nil {
-		t.Fatalf("a session whose queue waits behind an input of unknown outcome was not continued: %v", err)
+		t.Fatalf("Continue with unknown-blocked queue failed: %v", err)
 	}
 	if left, err := l.List(ctx, parent, true); err != nil || len(left) != 2 || left[0].ID != cut.ID || left[1].ID != waiting.ID {
-		t.Fatalf("the parent holds %+v, %v, want the unknown input and the input behind it", left, err)
+		t.Fatalf("parent queue = %+v, %v, want unknown + queued", left, err)
 	}
 	if moved, err := l.List(ctx, child.GetId(), true); err != nil || len(moved) != 0 {
-		t.Fatalf("a queue behind an input of unknown outcome moved %+v, %v", moved, err)
+		t.Fatalf("queue moved past unknown admission: %+v, %v", moved, err)
 	}
 	if revision := admNumber(t, st, revisionOf, parent); revision != before {
-		t.Fatalf("the parent moved to revision %d with nothing moved, want %d", revision, before)
+		t.Fatalf("parent revision changed to %d with no move, want %d", revision, before)
 	}
 
 	st, parent, _, _ = compressionStore(t, "")
@@ -519,15 +509,14 @@ func TestContinueMovesTheWaitingInputsToTheContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if left, err := l.List(ctx, parent, true); err != nil || len(left) != 1 || left[0].ID != kept.ID {
-		t.Fatalf("a publication that does not rehome left the parent holding %+v, %v", left, err)
+		t.Fatalf("non-rehoming Continue left parent=%+v, %v", left, err)
 	}
 	if moved, err := l.List(ctx, continuation, true); err != nil || len(moved) != 0 {
-		t.Fatalf("a publication that does not rehome moved %+v, %v", moved, err)
+		t.Fatalf("non-rehoming Continue moved=%+v, %v", moved, err)
 	}
 }
 
-// A message stored while the summary was made moves behind the compaction whole, keeping every column, at the place of its message
-// (defect 7.17)
+// Concurrent post-watermark messages are cloned with full metadata and display_slot while originals are marked removed (defect 7.17).
 func TestCompactMovesLaterMessagesWhole(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -549,15 +538,15 @@ func TestCompactMovesLaterMessagesWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if observed != 1 || metadata != `{"error_surface":"y"}` || admission != "a1" || !slot.Valid || slot.Int64 != stored[1].GetId() {
-		t.Fatalf("the moved copy has observed %d, metadata %q, admission %q, slot %v", observed, metadata, admission, slot)
+		t.Fatalf("cloned row: observed=%d metadata=%q admission=%q slot=%v", observed, metadata, admission, slot)
 	}
 	var removed int
 	if err := row(`SELECT COUNT(*) FROM messages WHERE id = ? AND active = 0 AND compacted = 0`, stored[1].GetId()).Scan(&removed); err != nil || removed != 1 {
-		t.Fatalf("the moved original is not marked removed: %v", err)
+		t.Fatalf("original row not marked removed: %v", err)
 	}
 }
 
-// reactedRow returns the one message of the list that holds the text, and fails the test when the list holds it on no row or on more
+// reactedRow finds the unique message in list matching text.
 func reactedRow(t *testing.T, list []*sessionsv1.Message, text string) *sessionsv1.Message {
 	t.Helper()
 	var found []*sessionsv1.Message
@@ -567,12 +556,12 @@ func reactedRow(t *testing.T, list []*sessionsv1.Message, text string) *sessions
 		}
 	}
 	if len(found) != 1 {
-		t.Fatalf("the list shows %q on %d rows: %v", text, len(found), list)
+		t.Fatalf("expected 1 row with %q, found %d: %v", text, len(found), list)
 	}
 	return found[0]
 }
 
-// reactionsOn counts the reactions the store keeps on the row
+// reactionsOn returns the reaction count on a message row.
 func reactionsOn(t *testing.T, row func(string, ...any) *sql.Row, message int64) int {
 	t.Helper()
 	var n int
@@ -582,9 +571,8 @@ func reactionsOn(t *testing.T, row func(string, ...any) *sql.Row, message int64)
 	return n
 }
 
-// A message a compaction moves behind its messages keeps its reactions on the copy a person is shown, and so does a stored message the
-// compaction's tail carries over, so a display read shows them and the reactions not told yet are told once on the row shown (upstream
-// test_row_snapshot_contract.py, the clone carries the original's reactions)
+// Cloned post-watermark messages and carried tail messages inherit reactions from their superseded originals
+// (upstream test_row_snapshot_contract.py).
 func TestAMovedMessageKeepsItsReactions(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -607,19 +595,19 @@ func TestAMovedMessageKeepsItsReactions(t *testing.T) {
 	moved := reactedRow(t, shown, "a")
 	if moved.GetId() == stored[1].GetId() || len(moved.GetReactions()) != 1 || moved.GetReactions()[0].GetEmoji() != "+1" ||
 		moved.GetReactions()[0].GetAuthor() != "user" {
-		t.Fatalf("the moved message shows as row %d with the reactions %v", moved.GetId(), moved.GetReactions())
+		t.Fatalf("cloned row %d reactions = %v", moved.GetId(), moved.GetReactions())
 	}
 	if n := reactionsOn(t, row, stored[1].GetId()); n != 0 {
-		t.Errorf("the removed original keeps %d reactions", n)
+		t.Errorf("removed original retained %d reactions", n)
 	}
 	told, err := st.UnseenReactions(ctx, id, "user")
 	if err != nil || len(told) != 1 || told[0].GetMessage() != moved.GetId() {
-		t.Fatalf("the reactions told are %v, %v, want the one on row %d", told, err, moved.GetId())
+		t.Fatalf("UnseenReactions = %v, %v, want row %d", told, err, moved.GetId())
 	}
 	if again, err := st.UnseenReactions(ctx, id, "user"); err != nil || len(again) != 0 {
-		t.Errorf("the reactions told a second time are %v, %v", again, err)
+		t.Errorf("UnseenReactions repeated = %v, %v", again, err)
 	}
-	// The tail of a compaction carries the moved message over: its stored row is taken back, and its reactions go with the tail's row
+	// Carrying moved row in tail supersedes it and moves reactions to the tail replacement.
 	if _, _, err := st.React(ctx, id, moved.GetId(), "heart", "user"); err != nil {
 		t.Fatal(err)
 	}
@@ -637,12 +625,11 @@ func TestAMovedMessageKeepsItsReactions(t *testing.T) {
 	carried := reactedRow(t, shown, "a")
 	if carried.GetId() != kept.GetId() || len(carried.GetReactions()) != 1 || carried.GetReactions()[0].GetEmoji() != "heart" ||
 		reactionsOn(t, row, moved.GetId()) != 0 {
-		t.Fatalf("the tail's row %d shows as row %d with the reactions %v", kept.GetId(), carried.GetId(), carried.GetReactions())
+		t.Fatalf("tail row %d shown as %d with reactions %v", kept.GetId(), carried.GetId(), carried.GetReactions())
 	}
 }
 
-// A continuation shows the reactions on the messages it carries on its own copies, and the reactions not told yet are told once over the
-// lineage (upstream test_row_snapshot_contract.py, the clone carries the original's reactions)
+// Continue transfers reactions from carried parent rows onto the continuation's copies (upstream test_row_snapshot_contract.py).
 func TestAContinuationShowsTheReactionsOfWhatItCarries(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -667,23 +654,22 @@ func TestAContinuationShowsTheReactionsOfWhatItCarries(t *testing.T) {
 	}
 	copied := reactedRow(t, shown, "a")
 	if copied.GetId() != carried.GetId() || len(copied.GetReactions()) != 1 || copied.GetReactions()[0].GetEmoji() != "+1" {
-		t.Fatalf("the continuation shows the message as row %d with the reactions %v, want row %d", copied.GetId(), copied.GetReactions(),
+		t.Fatalf("continuation row %d reactions = %v, want row %d", copied.GetId(), copied.GetReactions(),
 			carried.GetId())
 	}
 	if n := reactionsOn(t, row, stored[1].GetId()); n != 0 {
-		t.Errorf("the parent's row keeps %d reactions", n)
+		t.Errorf("parent row retained %d reactions", n)
 	}
 	told, err := st.UnseenReactions(ctx, child.GetId(), "user")
 	if err != nil || len(told) != 1 || told[0].GetMessage() != carried.GetId() {
-		t.Fatalf("the reactions told are %v, %v, want the one on row %d", told, err, carried.GetId())
+		t.Fatalf("UnseenReactions = %v, %v, want row %d", told, err, carried.GetId())
 	}
 	if again, err := st.UnseenReactions(ctx, child.GetId(), "user"); err != nil || len(again) != 0 {
-		t.Errorf("the reactions told a second time are %v, %v", again, err)
+		t.Errorf("UnseenReactions repeated = %v, %v", again, err)
 	}
 }
 
-// A write tried again starts from the messages as the caller gave them: an id a rolled back attempt stamped never makes the compaction
-// take the summary for a stored message (defect 7.18)
+// asGiven restores original message IDs, UIDs, timestamps, and absorbed slices after a rolled-back transaction (defect 7.18).
 func TestCompactTriedAgainStartsFromTheGivenMessages(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -694,7 +680,7 @@ func TestCompactTriedAgainStartsFromTheGivenMessages(t *testing.T) {
 	}
 	list := []*sessionsv1.Message{compressionSummary("sum")}
 	given := asGiven(list)
-	failed := errors.New("the attempt failed")
+	failed := errors.New("attempt failed")
 	revision := compressionRevision(t, st, id)
 	if err := st.write(ctx, func(tx *sql.Tx) error {
 		if err := st.compactTx(ctx, tx, compaction{session: id, through: stored[0].GetId(), revision: &revision, messages: list}); err != nil {
@@ -705,20 +691,20 @@ func TestCompactTriedAgainStartsFromTheGivenMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if list[0].GetId() == 0 || list[0].GetUid() == "" || list[0].GetTime() == nil {
-		t.Fatal("the rolled back attempt stamped nothing on the message")
+		t.Fatal("rolled-back attempt did not mutate list stamps")
 	}
 	given()
 	if list[0].GetId() != 0 || list[0].GetUid() != "" || list[0].GetTime() != nil || list[0].GetCompacted() {
-		t.Fatalf("the message was not put back as given: %v", list[0])
+		t.Fatalf("message not restored: %v", list[0])
 	}
 	if err := st.Compact(ctx, id, stored[0].GetId(), revision, list, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	model, err := st.Messages(ctx, id, sessions.Model)
 	if err != nil || len(model) != 1 || model[0].GetText() != "sum" || model[0].GetId() != list[0].GetId() {
-		t.Fatalf("after the compaction the model reads %v: %v", model, err)
+		t.Fatalf("model messages after retry = %v: %v", model, err)
 	}
-	// A message given with stamps gets them back, and the uids absorbed are a copy of their own
+	// Restore pre-existing message stamps and deep-copied Absorbed slices.
 	at := timestamppb.New(time.Unix(100, 0))
 	m := &sessionsv1.Message{Id: 7, Uid: "u", Time: at, Absorbed: []string{"a"}, Removed: true}
 	given = asGiven([]*sessionsv1.Message{m})
@@ -726,13 +712,12 @@ func TestCompactTriedAgainStartsFromTheGivenMessages(t *testing.T) {
 	m.Absorbed[0] = "changed"
 	given()
 	if m.GetId() != 7 || m.GetUid() != "u" || m.GetTime() != at || !m.GetRemoved() || !slices.Equal(m.GetAbsorbed(), []string{"a"}) {
-		t.Fatalf("the message was not put back as given: %v", m)
+		t.Fatalf("message not restored to initial values: %v", m)
 	}
 }
 
-// Tip walks continuations forward from any segment and Lineage returns the chain that holds the session; a continuation whose parent did
-// not end for compression is no step, a branch starts its own lineage, and a second continuation of one parent reads alone
-// (upstream test_lineage.py tip and lineage rules)
+// Tip and Lineage follow compression continuations across canonical chains, isolating branches and stray sibling continuations
+// (upstream test_lineage.py).
 func TestTipAndLineageWalkContinuations(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -755,32 +740,32 @@ func TestTipAndLineageWalkContinuations(t *testing.T) {
 		}
 	}
 	if got, err := st.Tip(ctx, "missing"); err != nil || got != "missing" {
-		t.Fatalf("Tip of a session the store does not have = %q, %v", got, err)
+		t.Fatalf("Tip(missing) = %q, %v", got, err)
 	}
 	if got, err := st.Lineage(ctx, "missing"); err != nil || len(got) != 0 {
-		t.Fatalf("Lineage of a session the store does not have = %v, %v", got, err)
+		t.Fatalf("Lineage(missing) = %v, %v", got, err)
 	}
-	// A second continuation of the root, ended for another reason, is off the chain the walk takes
+	// A secondary continuation off root for a non-compression reason stays outside the canonical chain.
 	exec(`INSERT INTO sessions (id, profile, source, relation, conversation_id, parent_session_id, started_at, ended_at, end_reason)
 		VALUES ('stray', 'default', 'app', ?, ?, ?, 9e9, 9e9, ?)`, sessions.RelationContinuation, root, root, sessions.EndNewSession)
 	if got, err := st.Tip(ctx, root); err != nil || got != tip.GetId() {
-		t.Fatalf("Tip(root) with a stray sibling = %q, %v", got, err)
+		t.Fatalf("Tip(root) with stray sibling = %q, %v", got, err)
 	}
 	if got, err := st.Lineage(ctx, "stray"); err != nil || !slices.Equal(got, []string{"stray"}) {
-		t.Fatalf("Lineage of a stray sibling = %v, %v", got, err)
+		t.Fatalf("Lineage(stray) = %v, %v", got, err)
 	}
 	branch, err := st.Branch(ctx, &sessionsv1.BranchRequest{Id: tip.GetId(), Source: "app"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, err := st.Lineage(ctx, branch.GetId()); err != nil || !slices.Equal(got, []string{branch.GetId()}) {
-		t.Fatalf("Lineage of a branch = %v, %v", got, err)
+		t.Fatalf("Lineage(branch) = %v, %v", got, err)
 	}
-	// A continuation row under a parent that did not end for compression is no step
+	// Continuations under parents not ended for compression are ignored.
 	exec(`INSERT INTO sessions (id, profile, source, relation, conversation_id, parent_session_id, started_at) VALUES ('early', 'default', 'app', ?, ?,
 		?, 1)`, sessions.RelationContinuation, branch.GetId(), branch.GetId())
 	if got, err := st.Tip(ctx, branch.GetId()); err != nil || got != branch.GetId() {
-		t.Fatalf("Tip of a parent that did not end for compression = %q, %v", got, err)
+		t.Fatalf("Tip(non-compressed parent) = %q, %v", got, err)
 	}
 	var walked []string
 	err = st.write(ctx, func(tx *sql.Tx) error {
@@ -789,12 +774,12 @@ func TestTipAndLineageWalkContinuations(t *testing.T) {
 		return err
 	})
 	if err != nil || !slices.Equal(walked, want[1:]) {
-		t.Fatalf("the chain from the middle = %v, %v", walked, err)
+		t.Fatalf("chainFrom(middle) = %v, %v", walked, err)
 	}
 }
 
-// ReopenOrphan clears the compression end of a session no continuation follows and no live summary lock holds; an expired lock and a
-// lock of an ended process are deleted with it (upstream reopen_orphaned_compression_session)
+// ReopenOrphan clears compression closure when no continuation exists and any compression lock is absent, expired, or dead
+// (upstream reopen_orphaned_compression_session).
 func TestReopenOrphan(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -823,9 +808,9 @@ func TestReopenOrphan(t *testing.T) {
 	var reason sql.NullString
 	if err := row(`SELECT (SELECT COUNT(*) FROM compression_locks), end_reason FROM sessions WHERE id = ?`, id).Scan(&locks, &reason); err != nil ||
 		locks != 0 || reason.Valid {
-		t.Fatalf("after the reopen there are %d locks and the end %v: %v", locks, reason, err)
+		t.Fatalf("post-reopen locks=%d end_reason=%v (%v)", locks, reason, err)
 	}
-	// A lock whose holder names an ended process holds nothing, and a holder that names no process waits for its lock to expire
+	// Dead-process lock holders can be reopened immediately; non-process holders must wait for expiration.
 	closeIt()
 	exec(`INSERT INTO compression_locks (session_id, holder, acquired_at, expires_at) VALUES (?, 'no process', 1, 9e9)`, id)
 	reopen(false)
@@ -839,21 +824,21 @@ func TestReopenOrphan(t *testing.T) {
 	}
 	exec(`UPDATE compression_locks SET holder = ? WHERE session_id = ?`, gone+":turn", id)
 	reopen(true)
-	// A continuation keeps its parent closed
+	// Existing continuation prevents reopening.
 	closeIt()
 	exec(`INSERT INTO sessions (id, profile, source, relation, conversation_id, parent_session_id, started_at) VALUES ('next', 'default', 'app', ?, ?,
 		?, 1)`, sessions.RelationContinuation, id, id)
 	reopen(false)
 }
 
-// The durable counters read as zero for what is missing or unreadable, store values clamped at zero, count an overload in one statement
-// and arm and disarm the recovery clock (upstream compression counters and their getters)
+// Compression counters clamp negative/malformed values to 0, increment overload streak atomically, and set/clear recovery deadlines
+// (upstream compression counters and getters).
 func TestCompressionCounters(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st, id, exec, _ := compressionStore(t, "")
 	if got, err := st.Counters(ctx, "missing"); err != nil || got != (sessions.Counters{}) {
-		t.Fatalf("Counters of a session the store does not have = %v, %v", got, err)
+		t.Fatalf("Counters(missing) = %v, %v", got, err)
 	}
 	for counter, value := range map[sessions.Counter]int{sessions.CounterFallback: 2, sessions.CounterIneffective: -3, sessions.CounterOverload: 5} {
 		if err := st.SetCounter(ctx, id, counter, value); err != nil {
@@ -884,22 +869,22 @@ func TestCompressionCounters(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got, err := st.Counters(ctx, id); err != nil || !got.Recovery.IsZero() {
-			t.Fatalf("a disarmed clock reads %v, %v", got.Recovery, err)
+			t.Fatalf("cleared deadline = %v, %v", got.Recovery, err)
 		}
 	}
 	if err := st.SetCounter(ctx, id, 0, 1); err == nil {
-		t.Fatal("a counter that is none of the constants was stored")
+		t.Fatal("invalid counter unexpectedly succeeded")
 	} else if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonInvalidParams {
-		t.Fatalf("a counter that is none of the constants was refused with %v", err)
+		t.Fatalf("invalid counter refused with %v", err)
 	}
 	exec(`UPDATE sessions SET compression_fallback_streak = 'many', compression_overload_streak = -4, compression_recovery_deadline = 'soon' WHERE id = ?`, id)
 	if got, err := st.Counters(ctx, id); err != nil || got.Fallback != 0 || got.Overload != 0 || !got.Recovery.IsZero() {
-		t.Fatalf("unreadable counters read %v, %v", got, err)
+		t.Fatalf("corrupt counters read as %v, %v", got, err)
 	}
 	if n, ok, err := st.Overloaded(ctx, id); err != nil || !ok || n != 1 {
-		t.Fatalf("an overload over a negative count = %d, %v, %v", n, ok, err)
+		t.Fatalf("Overloaded after negative value = %d, %v, %v", n, ok, err)
 	}
-	// Two processes that count at once both count
+	// Concurrent Overloaded calls both increment atomically.
 	done := make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -913,6 +898,6 @@ func TestCompressionCounters(t *testing.T) {
 		}
 	}
 	if got, err := st.Counters(ctx, id); err != nil || got.Overload != 3 {
-		t.Fatalf("after two more overloads the count is %d, %v", got.Overload, err)
+		t.Fatalf("concurrent Overloaded total = %d, %v", got.Overload, err)
 	}
 }

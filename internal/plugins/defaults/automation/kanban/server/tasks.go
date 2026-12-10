@@ -26,12 +26,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Events a read takes when it wants every one of a task
+// Limit for querying all events of a task.
 const everything = 1 << 30
 
-// What a user reads of a change the board refused of a task: missing for a task that is not on the board, with the board that has it
-// when another one does. Moved for one the change does not fit when the verb has a line of its own for that, otherwise the head with the
-// board's reason. false for an error that is no refusal
+// refused translates board.ErrNoTask and *board.Refusal errors into user-facing failure text.
 func (v *Verbs) refused(ctx context.Context, store *board.Store, err error, id, missing, moved, head string) (string, bool) {
 	if errors.Is(err, board.ErrNoTask) {
 		return v.missing(ctx, store, missing, id), true
@@ -46,15 +44,14 @@ func (v *Verbs) refused(ctx context.Context, store *board.Store, err error, id, 
 	return strs.Sentence(head + ": " + refusal.Message), true
 }
 
-// What a user reads of a task the board does not have: the text, with the board that has the task when another board of this computer
-// does, as an id typed on the wrong board
+// missing appends the actual board slug if task id exists on another initialized board.
 func (v *Verbs) missing(ctx context.Context, store *board.Store, text, id string) string {
 	boards, err := v.boards.List(false)
 	if err != nil || strings.TrimSpace(id) == "" {
 		return text
 	}
 	for _, other := range boards {
-		// Opening the default board makes it, and a search of the other boards never makes one
+		// Skip uninitialized boards so searching does not create the default board.
 		if other.Slug == store.Slug() || !v.boards.Made(other.Slug) {
 			continue
 		}
@@ -63,13 +60,13 @@ func (v *Verbs) missing(ctx context.Context, store *board.Store, text, id string
 			continue
 		}
 		if _, err := opened.Task(ctx, id); err == nil {
-			return fmt.Sprintf("%s (it is on the board %s: name that board with --board %s)", text, other.Slug, other.Slug)
+			return fmt.Sprintf("%s (it is on board %s; pass --board %s)", text, other.Slug, other.Slug)
 		}
 	}
 	return text
 }
 
-// What one change answers: what became of the task, or an error of it when it was refused
+// answer returns said, or an error if err is non-nil or ok is false.
 func answer(said string, ok bool, err error) (string, error) {
 	switch {
 	case err != nil:
@@ -80,8 +77,7 @@ func answer(said string, ok bool, err error) (string, error) {
 	return said, nil
 }
 
-// Makes the change to each task in turn: what became of each, a line each, as an error when any was refused or failed. A failure of one
-// task goes on to the next, said as the verb that failed. Once the request ended, the tasks not reached are named as left as they were
+// bulk applies change to each target task in order, reporting per-task results and returning an error if any failed or ctx canceled.
 func bulk(ctx context.Context, targets []string, verb string, change func(id string) (string, bool, error)) (string, error) {
 	var lines []string
 	failed := false
@@ -107,17 +103,17 @@ func bulk(ctx context.Context, targets []string, verb string, change func(id str
 	return strings.Join(lines, "\n"), nil
 }
 
-// Keeps why a user moved the task as a comment of theirs after the mark of the move, such as BLOCKED. Nothing for no reason
+// remark records a non-empty transition reason as a task comment prefixed with mark.
 func remark(ctx context.Context, store *board.Store, actor, id, mark, reason string) {
 	if reason == "" {
 		return
 	}
 	if _, err := store.Comment(ctx, id, actor, mark+": "+reason); err != nil {
-		log.Warn().Str("board", store.Slug()).Str("task", id).Err(err).Msg("A task's move reason was not saved as a comment")
+		log.Warn().Str("board", store.Slug()).Str("task", id).Err(err).Msg("Failed to save transition reason as task comment")
 	}
 }
 
-// Reasoning effort as a task keeps it, refused when it is none a model can be told
+// effortOf normalizes and validates a reasoning effort level.
 func effortOf(text string) (string, error) {
 	effort := strings.ToLower(strings.TrimSpace(text))
 	if effort != "" && !slices.Contains(provider.Efforts, effort) {
@@ -126,7 +122,7 @@ func effortOf(text string) (string, error) {
 	return effort, nil
 }
 
-// What a word names, as typed. Empty for none, - or null
+// cleared trims word and maps "none", "-", or "null" to an empty string.
 func cleared(word string) string {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "none", "-", "null":
@@ -135,12 +131,12 @@ func cleared(word string) string {
 	return strings.TrimSpace(word)
 }
 
-// Profile a word names, in lower case as every profile name is. Empty for none, - or null
+// nobody normalizes a profile name to lowercase, mapping "none", "-", or "null" to empty.
 func nobody(word string) string {
 	return strings.ToLower(cleared(word))
 }
 
-// Reasoning effort --effort names, a usage error when it is none a model can be told
+// effort parses and validates the --effort flag.
 func (c *call) effort() (string, error) {
 	effort, err := effortOf(c.Value("effort"))
 	if err != nil {
@@ -149,7 +145,7 @@ func (c *call) effort() (string, error) {
 	return effort, nil
 }
 
-// JSON object --metadata holds, nil when it was not given
+// metadata parses the --metadata flag as a JSON object.
 func (c *call) metadata() (map[string]any, error) {
 	if !c.Has("metadata") {
 		return nil, nil
@@ -161,7 +157,7 @@ func (c *call) metadata() (map[string]any, error) {
 	return out, nil
 }
 
-// Length of time the option was given: a number of seconds, or a length such as 90s, 30m, 2h or 1d. Zero when it was not given
+// length parses a duration flag as seconds or a duration string (e.g., 30s, 5m, 2h, 1d).
 func (c *call) length(name string) (time.Duration, error) {
 	if !c.Has(name) {
 		return 0, nil
@@ -176,8 +172,7 @@ func (c *call) length(name string) (time.Duration, error) {
 	return 0, c.Wrong(fmt.Sprintf("--%s: malformed duration '%s' (expected 30s, 5m, 2h, 1d, or a number).", name, text))
 }
 
-// Time --until names: a time of this computer's zone such as 2026-12-01 09:00 or a day alone, one with its zone such as
-// 2026-12-01T09:00:00Z, or a length counted from the moment the words run, such as 2h or 3d. The zero time when it was not given
+// until parses the --until flag as an RFC 3339 timestamp, local date/time, or relative duration in the future.
 func (c *call) until() (time.Time, error) {
 	if !c.Has("until") {
 		return time.Time{}, nil
@@ -189,20 +184,18 @@ func (c *call) until() (time.Time, error) {
 			continue
 		}
 		if !at.After(time.Now()) {
-			return time.Time{}, c.Wrong(fmt.Sprintf("--until is %s, which is in the past. Give a future time.", text))
+			return time.Time{}, c.Wrong(fmt.Sprintf("--until is %s, which is in the past. Specify a future time.", text))
 		}
 		return at, nil
 	}
 	if length, ok := runner.Interval(text); ok {
 		return time.Now().Add(length), nil
 	}
-	return time.Time{}, c.Wrong(fmt.Sprintf("--until takes a time such as 2026-12-01 09:00, a day such as 2026-12-01, or a length from now "+
-		"such as 2h or 3d, not %s.", text))
+	return time.Time{}, c.Wrong(fmt.Sprintf("--until expects a timestamp like 2026-12-01 09:00, a date like 2026-12-01, or a duration "+
+		"like 2h or 3d, not %s.", text))
 }
 
-// Workspace the text and --branch name: scratch, worktree or dir, the folder after a colon, and the branch, which the board checks against
-// the kind and the rules of git. The project's or the board's default for no text. The folder is a file of this computer the words name,
-// so a session names one inside its own folder alone. Named is what the words call the text, such as the option it was given to
+// workspace parses a workspace spec (scratch, worktree[:path], dir[:path]) and optional --branch flag.
 func (v *Verbs) workspace(c *call, text, named string) (board.Workspace, error) {
 	var out board.Workspace
 	kind, path, pathed := strings.Cut(text, ":")
@@ -210,7 +203,7 @@ func (v *Verbs) workspace(c *call, text, named string) (board.Workspace, error) 
 	switch {
 	case text == "":
 	case kind != board.Scratch && kind != board.Worktree && kind != board.Dir, pathed && kind == board.Scratch:
-		return board.Workspace{}, c.Wrong(fmt.Sprintf("Unknown %s value '%s': use scratch, worktree, worktree:<path>, dir or "+
+		return board.Workspace{}, c.Wrong(fmt.Sprintf("Unknown %s value '%s': use scratch, worktree, worktree:<path>, dir, or "+
 			"dir:<path>.", named, text))
 	case pathed && strings.TrimSpace(path) == "":
 		return board.Workspace{}, c.Wrong(fmt.Sprintf("%s %s: requires a path after the colon.", named, kind))
@@ -226,7 +219,7 @@ func (v *Verbs) workspace(c *call, text, named string) (board.Workspace, error) 
 	if !c.Has("branch") {
 		return out, nil
 	}
-	// A task of a project works in a worktree when it names no kind, so the board, which knows the project, says whether a branch fits
+	// Project tasks default to worktree, so the store validates branch compatibility against the resolved kind.
 	branch := c.Value("branch")
 	if branch == "" {
 		return board.Workspace{}, c.Wrong("--branch requires a non-empty name.")
@@ -235,7 +228,7 @@ func (v *Verbs) workspace(c *call, text, named string) (board.Workspace, error) 
 	return out, nil
 }
 
-// Project --project names, and whether it names no project: none in any case, or -
+// project returns the --project flag value and whether "none" or "-" was specified to unlink from the board project.
 func (c *call) project() (string, bool) {
 	text := c.Value("project")
 	if board.NoProject(text) {
@@ -244,10 +237,10 @@ func (c *call) project() (string, bool) {
 	return text, false
 }
 
-// Text of a file of this computer the words name, for the details of a task: what the tools may read, at most what one attachment holds
+// read loads task body text from a local file, enforcing profile readability and attachment size limits.
 func (v *Verbs) read(c *call, typed string) (string, error) {
 	if strings.TrimSpace(typed) == "" {
-		return "", c.Wrong("--body-file needs a file path after it.")
+		return "", c.Wrong("--body-file requires a file path.")
 	}
 	path, err := v.path(c, typed)
 	if err != nil {
@@ -259,9 +252,9 @@ func (v *Verbs) read(c *call, typed string) (string, error) {
 	info, err := os.Stat(path)
 	switch {
 	case err != nil || !info.Mode().IsRegular():
-		return "", fmt.Errorf("There is no file %s on this computer.", path)
+		return "", fmt.Errorf("File %s does not exist locally.", path)
 	case info.Size() > board.AttachmentLimit:
-		return "", fmt.Errorf("The file %s is over the %s limit for task details from a file.", path,
+		return "", fmt.Errorf("File %s exceeds the %s limit for --body-file.", path,
 			strs.Size(board.AttachmentLimit))
 	}
 	data, err := os.ReadFile(path)
@@ -271,14 +264,14 @@ func (v *Verbs) read(c *call, typed string) (string, error) {
 	return strings.ToValidUTF8(strings.TrimPrefix(string(data), string(rune(0xfeff))), string(utf8.RuneError)), nil
 }
 
-// Runs of the outcome --outcome names, every run when it names none. Running names the runs that go on
+// outcomes filters runs by the --outcome flag, supporting "running" for active runs.
 func (c *call) outcomes(runs []board.Run) ([]board.Run, error) {
 	want := strings.ToLower(c.Value("outcome"))
 	switch {
 	case want == "":
 		return runs, nil
 	case !slices.Contains(endings, want):
-		return nil, c.Wrong(fmt.Sprintf("--outcome is %s, not %s.", strs.Or(endings), strs.Typed(want)))
+		return nil, c.Wrong(fmt.Sprintf("--outcome must be %s, not %s.", strs.Or(endings), strs.Typed(want)))
 	}
 	return slices.DeleteFunc(slices.Clone(runs), func(run board.Run) bool {
 		if want == "running" {
@@ -288,7 +281,7 @@ func (c *call) outcomes(runs []board.Run) ([]board.Run, error) {
 	}), nil
 }
 
-// Lists the tasks of the board the options take, once the tasks whose parents are done moved on
+// list prints filtered tasks on the target board after recomputing ready transitions.
 func (v *Verbs) list(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
@@ -297,7 +290,7 @@ func (v *Verbs) list(c *call) (string, error) {
 	if c.Has("mine") && assignee == "" {
 		assignee = c.actor()
 	}
-	// The project by its id, slug or name, or none for the tasks linked to no project
+	// Resolve project ID/slug/name, or unlink filter when "none" or "-" is passed.
 	project, unlinked := c.project()
 	if project != "" {
 		var err error
@@ -322,13 +315,13 @@ func (v *Verbs) list(c *call) (string, error) {
 	}
 	var lines []string
 	if boards, err := v.boards.List(false); err == nil {
-		// The list leads with the default board before it is made, which counts as no board
+		// Exclude an uninitialized default board from the count of other boards.
 		others := len(boards) - 1
 		if !v.boards.Made(board.Default) && c.slug != board.Default {
 			others--
 		}
 		if others > 0 {
-			lines = append(lines, fmt.Sprintf("Board: %s (%d other board%s — `/kanban boards`)", c.slug, others, plural(others)), "")
+			lines = append(lines, fmt.Sprintf("Board: %s (%d other board%s, see `/kanban boards`)", c.slug, others, plural(others)), "")
 		}
 	}
 	if len(tasks) == 0 {
@@ -340,7 +333,7 @@ func (v *Verbs) list(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// The line of the failures a task is blocked after: its own limit, otherwise the setting's, and where the limit comes from
+// retries formats the task's effective failure limit and its source.
 func (v *Verbs) retries(task board.Task) string {
 	if task.MaxRetries > 0 {
 		return fmt.Sprintf("max-retries: %d (task)", task.MaxRetries)
@@ -352,11 +345,9 @@ func (v *Verbs) retries(task board.Task) string {
 	return fmt.Sprintf("max-retries: %d (default)", limit)
 }
 
-// Shows a task whole: its fields and warnings, the tasks it waits on and that wait on it, its words, its comments, its last events and
-// its runs, of the outcome asked alone when one is. With --json an object of the task, its latest summary, the ids of its parents and
-// children, its comments, every event, its runs and its warnings
+// show prints full task details, relations, comments, events, runs, and diagnostics.
 func (v *Verbs) show(c *call) (string, error) {
-	id, err := c.One("Give the task to show.")
+	id, err := c.One("Specify the task to show.")
 	if err != nil {
 		return "", err
 	}
@@ -416,7 +407,7 @@ func (v *Verbs) show(c *call) (string, error) {
 		for i, run := range runs {
 			attempts[i] = runDict(run, false)
 		}
-		// The warnings the words show of the task come last, under the name the screen's service uses
+		// Place diagnostics last under the "warnings" key used by KanbanService.
 		warnings := make([]object, len(diagnoses))
 		for i, diagnosis := range diagnoses {
 			warnings[i] = diagnosisDict(diagnosis)
@@ -447,7 +438,7 @@ func (v *Verbs) show(c *call) (string, error) {
 		field("branch", task.Workspace.Branch)
 	}
 	if task.Project != "" {
-		// Its title and slug, archived when it is, or its id when the project is gone, as /kanban boards show names a board's
+		// Format project ID as title and slug (or archived/missing status).
 		field("project", v.bound(task.Project))
 	}
 	if len(task.Skills) > 0 {
@@ -551,16 +542,16 @@ func (v *Verbs) show(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Makes a task of the options: the place it was made from follows it, and why it would wait in ready is said
+// create adds a task, subscribes the originating target if enabled, and reports ready-state wait reasons.
 func (v *Verbs) create(c *call) (string, error) {
 	title := joined(c.Words)
 	if title == "" {
-		return "", c.Wrong("Give the task a title.")
+		return "", c.Wrong("Specify a task title.")
 	}
 	body := c.Value("body")
 	if c.Has("body-file") {
 		if c.Has("body") {
-			return "", c.Wrong("Give the details with --body or with --body-file, not both.")
+			return "", c.Wrong("Specify --body or --body-file, not both.")
 		}
 		var err error
 		if body, err = v.read(c, c.Value("body-file")); err != nil {
@@ -608,13 +599,13 @@ func (v *Verbs) create(c *call) (string, error) {
 	}
 	task := created.Task
 	if c.Has("json") {
-		// The place it was made from follows it as it does for the answer in words
+		// Subscribe the originating session on JSON calls too.
 		v.follow(c.ctx, c.from, c.store, task.ID)
 		return jsonText(v.taskDict(c.store, task))
 	}
 	lines := []string{fmt.Sprintf("Created %s  (%s, assignee=%s)", task.ID, task.Status, cmp.Or(task.Assignee, "-"))}
 	if created.Existing {
-		lines = append(lines, fmt.Sprintf("(the key %s made it before, so no second task was made)", task.Key))
+		lines = append(lines, fmt.Sprintf("(reused existing task for idempotency key %s)", task.Key))
 	}
 	if task.Project != "" {
 		lines = append(lines, v.linked(task))
@@ -622,20 +613,20 @@ func (v *Verbs) create(c *call) (string, error) {
 	return strings.Join(append(lines, v.after(c.ctx, c.from, c.store, task)...), "\n"), nil
 }
 
-// What a user is told of the project a task made is linked to, and where that has it work
+// linked formats a task's project and workspace binding summary.
 func (v *Verbs) linked(task board.Task) string {
 	project := v.boards.ProjectName(task.Project)
 	switch {
 	case task.Workspace.Kind == board.Worktree && task.Workspace.Path != "" && task.Workspace.Branch != "":
-		return fmt.Sprintf("(project %s: a worktree at %s on the branch %s, which stays once the task is done)", project,
+		return fmt.Sprintf("(project %s: worktree at %s on branch %s, preserved after completion)", project,
 			task.Workspace.Path, task.Workspace.Branch)
 	case task.Workspace.Kind == board.Dir && task.Workspace.Path != "":
-		return fmt.Sprintf("(project %s: it works in %s)", project, task.Workspace.Path)
+		return fmt.Sprintf("(project %s: directory %s)", project, task.Workspace.Path)
 	}
 	return fmt.Sprintf("(project %s)", project)
 }
 
-// What a user is told of a task made besides its line: that the place it was made from follows it, and why it would wait in ready
+// after subscribes the caller to task updates and reports any ready-state wait reasons.
 func (v *Verbs) after(ctx context.Context, from From, store *board.Store, task board.Task) []string {
 	var lines []string
 	if v.follow(ctx, from, store, task.ID) {
@@ -649,11 +640,11 @@ func (v *Verbs) after(ctx context.Context, from From, store *board.Store, task b
 	return lines
 }
 
-// Lays out a swarm of the goal: a root, a task of each worker, a verifier that gates their work and a synthesizer that sums it up
+// swarm creates a multi-worker task graph with a root, worker tasks, verifier gate, and synthesizer.
 func (v *Verbs) swarm(c *call) (string, error) {
 	goal := c.Rest(0)
 	if goal == "" {
-		return "", c.Wrong("Give the swarm a goal.")
+		return "", c.Wrong("Specify the swarm goal.")
 	}
 	var workers []board.SwarmWorker
 	for _, text := range c.All("worker") {
@@ -698,8 +689,7 @@ func (v *Verbs) swarm(c *call) (string, error) {
 		laid.Synthesizer), nil
 }
 
-// What a user is told of a task given to a profile while it is ready: why it would wait there rather than start, nothing when it
-// starts
+// waits returns a formatted warning if a ready task's assignee cannot start immediately.
 func (v *Verbs) waits(status, profile string) string {
 	if status != board.Ready {
 		return ""
@@ -710,10 +700,10 @@ func (v *Verbs) waits(status, profile string) string {
 	return ""
 }
 
-// Gives the task to a profile, or to nobody
+// assign sets or clears a task's assignee profile.
 func (v *Verbs) assign(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Give the task, then the profile to assign. Use none to unassign it.")
+		return "", c.Wrong("Specify the task, then the profile to assign (pass \"none\" to unassign).")
 	}
 	id, profile := c.Words[0], nobody(c.Words[1])
 	landed, err := c.store.Assign(c.ctx, id, profile, c.actor(), "")
@@ -726,10 +716,10 @@ func (v *Verbs) assign(c *call) (string, error) {
 	return "Assigned " + id + " to " + cmp.Or(profile, "(unassigned)") + v.waits(landed.Status, profile), nil
 }
 
-// Gives the task to another profile, stopping the worker that runs it first when asked
+// reassign moves a task to another profile, reclaiming an active run when --reclaim is passed.
 func (v *Verbs) reassign(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Give the task, then the profile to assign.")
+		return "", c.Wrong("Specify the task, then the profile to assign.")
 	}
 	id, profile := c.Words[0], nobody(c.Words[1])
 	failed := fmt.Sprintf("cannot reassign %s (unknown id, or still running: add --reclaim to stop it first)", id)
@@ -768,12 +758,10 @@ func (v *Verbs) reassign(c *call) (string, error) {
 	return done + v.waits(landed.Status, profile), nil
 }
 
-// Holds the worker of the task to a model, its provider and a reasoning effort from its next run on, or leaves it on the profile's own.
-// The model named, none clearing it with its provider. With no model named, the id alone clears it as well, and --provider or --effort
-// alone change only what they name, the rest of what the task holds kept
+// setModel updates or clears a task's model, provider, and reasoning effort overrides for future runs.
 func (v *Verbs) setModel(c *call) (string, error) {
 	if len(c.Words) == 0 || len(c.Words) > 2 {
-		return "", c.Wrong("Give the task, then the model. Use none to keep the worker on its profile's model.")
+		return "", c.Wrong("Specify the task, then the model (pass \"none\" to revert to the profile default).")
 	}
 	id := c.Words[0]
 	task, err := c.store.Task(c.ctx, id)
@@ -824,11 +812,10 @@ func (v *Verbs) setModel(c *call) (string, error) {
 	return fmt.Sprintf("Cleared model override on %s (worker uses its profile default)", id), nil
 }
 
-// rehome points the task at another workspace from its next run, given in create's --workspace and --branch syntax. It fixes a task
-// that an import parked because its folder was on the original computer
+// rehome updates a task's workspace configuration for future runs, unparking imported tasks.
 func (v *Verbs) rehome(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Give the task, then its workspace: scratch, worktree, worktree:<path>, dir or dir:<path>.")
+		return "", c.Wrong("Specify the task, then its workspace: scratch, worktree, worktree:<path>, dir, or dir:<path>.")
 	}
 	id := c.Words[0]
 	workspace, err := v.workspace(c, c.Words[1], "workspace")
@@ -851,26 +838,26 @@ func (v *Verbs) rehome(c *call) (string, error) {
 	case task.Workspace.Path != "":
 		where += " @ " + task.Workspace.Path
 	case task.Workspace.Kind == board.Scratch:
-		where += ", a private folder created by the board"
+		where += ", a private directory created by the board"
 	case task.Workspace.Kind == board.Worktree:
 		where += ", created on start under .worktrees in the board's default repository"
 	}
 	if task.Workspace.Branch != "" {
-		where += " on the branch " + task.Workspace.Branch
+		where += " on branch " + task.Workspace.Branch
 	}
 	lines := []string{fmt.Sprintf("Workspace for %s: %s (applies on next dispatch)", id, where)}
 	if landed.Note != "" {
 		lines = append(lines, landed.Note)
 	}
 	if task.Status == board.Triage {
-		lines = append(lines, fmt.Sprintf("It waits in triage: /kanban specify %s writes it up and moves it on.", id))
+		lines = append(lines, fmt.Sprintf("Still in triage; run /kanban specify %s to specify and promote it.", id))
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-// Stops the worker that runs the task and puts the task back where it was claimed from
+// reclaim stops the running worker and returns the task to its pre-claim status.
 func (v *Verbs) reclaim(c *call) (string, error) {
-	id, err := c.One("Give the task to reclaim.")
+	id, err := c.One("Specify the task to reclaim.")
 	if err != nil {
 		return "", err
 	}
@@ -885,10 +872,10 @@ func (v *Verbs) reclaim(c *call) (string, error) {
 	return "Reclaimed " + id, nil
 }
 
-// Adds a comment to the task: the rest of the line after its id as typed, its line breaks kept, cut to --max-len characters when given
+// comment adds a comment to a task, optionally truncating at --max-len runes.
 func (v *Verbs) comment(c *call) (string, error) {
 	if len(c.Words) < 2 {
-		return "", c.Wrong("Give the task, then the comment.")
+		return "", c.Wrong("Specify the task, then the comment.")
 	}
 	id, body := c.Words[0], c.Text(1)
 	most, given, err := c.number("max-len")
@@ -896,7 +883,7 @@ func (v *Verbs) comment(c *call) (string, error) {
 	case err != nil:
 		return "", err
 	case given && most < 1:
-		return "", c.Wrong("--max-len takes a number of characters of 1 or more.")
+		return "", c.Wrong("--max-len requires a positive character count.")
 	case given && utf8.RuneCountInString(body) > most:
 		mark := fmt.Sprintf("\n\n[trimmed to %d chars by --max-len]", most)
 		body = strings.TrimRightFunc(strs.Head(body, max(most-utf8.RuneCountInString(mark), 0)), unicode.IsSpace) + mark
@@ -911,10 +898,10 @@ func (v *Verbs) comment(c *call) (string, error) {
 	return "Comment added to " + id, nil
 }
 
-// Keeps a file of this computer as an attachment of the task, one the tools may read, inside the session's own folder for words typed in a session
+// attach stores a local file as a task attachment, enforcing profile readability and session path confinement.
 func (v *Verbs) attach(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Give the task, then the file to attach.")
+		return "", c.Wrong("Specify the task, then the file to attach.")
 	}
 	id := c.Words[0]
 	path, err := v.path(c, c.Words[1])
@@ -942,9 +929,9 @@ func (v *Verbs) attach(c *call) (string, error) {
 	return fmt.Sprintf("Attached %s to %s (attachment %d, %d bytes)", kept.Name, id, kept.ID, kept.Size), nil
 }
 
-// Lists the files kept with the task
+// attachments lists stored attachments for a task.
 func (v *Verbs) attachments(c *call) (string, error) {
-	id, err := c.One("Give the task to list attachments for.")
+	id, err := c.One("Specify the task to list attachments for.")
 	if err != nil {
 		return "", err
 	}
@@ -976,15 +963,15 @@ func (v *Verbs) attachments(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Removes an attachment by its number
+// detach deletes an attachment by its numeric ID.
 func (v *Verbs) detach(c *call) (string, error) {
-	word, err := c.One("Give the attachment number. /kanban attachments <id> lists a task's attachments.")
+	word, err := c.One("Specify the attachment ID. Run /kanban attachments <id> to list attachments.")
 	if err != nil {
 		return "", err
 	}
 	number, err := strconv.ParseInt(word, 10, 64)
 	if err != nil {
-		return "", c.Wrong(fmt.Sprintf("An attachment is named by its number, such as 3, not %s.", strs.Typed(word)))
+		return "", c.Wrong(fmt.Sprintf("Attachment ID must be a number such as 3, not %s.", strs.Typed(word)))
 	}
 	kept, err := c.store.Detach(c.ctx, number)
 	if err != nil {
@@ -993,11 +980,11 @@ func (v *Verbs) detach(c *call) (string, error) {
 	return fmt.Sprintf("Deleted attachment %d (%s) from %s", number, kept.Name, kept.Task), nil
 }
 
-// Marks each task done, the goal judge asked first of a goal-mode one
+// complete marks one or more tasks done after running the goal judge if applicable.
 func (v *Verbs) complete(c *call) (string, error) {
 	targets := c.targets(c.Words)
 	if len(targets) == 0 {
-		return "", c.Wrong("Give one or more tasks to complete.")
+		return "", c.Wrong("Specify one or more tasks to complete.")
 	}
 	if len(targets) > 1 && (c.Has("summary") || c.Has("metadata")) {
 		return "", c.Wrong("--summary / --metadata are per-task and can't be used with multiple ids (would apply the same handoff to every " +
@@ -1014,7 +1001,7 @@ func (v *Verbs) complete(c *call) (string, error) {
 	})
 }
 
-// Marks the task done with the hand-off, the goal judge asked first of a goal-mode task: what became of it, false when it was refused
+// completed completes one task after consulting the goal judge for goal-mode tasks.
 func (v *Verbs) completed(ctx context.Context, from From, store *board.Store, id string, done board.Completion) (string, bool, error) {
 	failed := "cannot complete " + id + " (unknown id or terminal state)"
 	task, err := store.Task(ctx, id)
@@ -1036,7 +1023,7 @@ func (v *Verbs) completed(ctx context.Context, from From, store *board.Store, id
 	if refusal, ok := errors.AsType[*board.Refusal](err); ok {
 		switch refusal.Kind {
 		case board.RefusedLive:
-			return fmt.Sprintf("cannot complete %s: a worker is running it. Wait for it, /kanban reclaim %s to stop it, or add --force.",
+			return fmt.Sprintf("cannot complete %s: a worker is running it. Wait for it, run /kanban reclaim %s to stop it, or pass --force.",
 				id, id), false, nil
 		case board.RefusedEvidence:
 			return fmt.Sprintf("cannot complete %s: %s. Pass --result/--summary describing what was done (an empty completion is not "+
@@ -1052,16 +1039,15 @@ func (v *Verbs) completed(ctx context.Context, from From, store *board.Store, id
 	return "Completed " + id, true, nil
 }
 
-// What the goal judge says against handing the goal-mode task off with the evidence: the line that refuses it, empty to let it through. It
-// judges on the session the words were typed in, otherwise on the last worker session of the task. A judge that can't be reached, or no
-// session to judge on, lets the hand-off through. A judge that finds the goal not met yet with no word of why still refuses it
+// judged evaluates goal-mode handoff evidence with the goal judge on the caller session or last worker session.
+// Returns an empty string if the handoff is accepted, or if no session or judge is available.
 func (v *Verbs) judged(ctx context.Context, from From, store *board.Store, task board.Task, evidence, handoff, blocked, more string) string {
 	session := from.Session
 	if session == "" {
 		runs, err := store.Runs(ctx, task.ID)
 		if err != nil {
 			log.Warn().Str("task", task.ID).Err(err).
-				Msg("A goal-mode task's runs could not be read for its goal judge, so its handoff was accepted")
+				Msg("Failed to read runs for goal judge; accepting handoff")
 			return ""
 		}
 		for _, run := range slices.Backward(runs) {
@@ -1073,13 +1059,13 @@ func (v *Verbs) judged(ctx context.Context, from From, store *board.Store, task 
 	}
 	if session == "" {
 		log.Info().Str("task", task.ID).
-			Msg("A goal-mode task was handed off with no session for the goal judge to judge on, so it went through")
+			Msg("No session available for goal judge; accepting handoff")
 		return ""
 	}
 	verdict, err := v.host.Judge(ctx, v.boards.Settings(from.Profile), session, strings.TrimSpace(task.Title+"\n\n"+task.Body), evidence)
 	if err != nil {
 		log.Warn().Str("task", task.ID).Err(err).
-			Msg("The goal judge could not be reached, so a goal-mode task's handoff was accepted")
+			Msg("Goal judge unavailable; accepting handoff")
 		return ""
 	}
 	reason := cmp.Or(strings.TrimSuffix(strings.TrimSpace(verdict.Reason), "."), "the judge did not give a reason")
@@ -1093,10 +1079,9 @@ func (v *Verbs) judged(ctx context.Context, from From, store *board.Store, task 
 	return fmt.Sprintf("kanban: goal %s for %s rejected by judge: %s. %s", handoff, task.ID, reason, more)
 }
 
-// Changes the title, the details or the priority of the task, or the result of a done task with the summary and metadata of its last
-// completion
+// edit updates a task's title, body, priority, or a completed task's result, summary, and metadata.
 func (v *Verbs) edit(c *call) (string, error) {
-	id, err := c.One("Give the task to edit.")
+	id, err := c.One("Specify the task to edit.")
 	if err != nil {
 		return "", err
 	}
@@ -1128,10 +1113,10 @@ func (v *Verbs) edit(c *call) (string, error) {
 	return "Edited " + id, nil
 }
 
-// Blocks the task, and those --ids names, the words after its id kept as why
+// block blocks one or more tasks with an optional reason and block kind.
 func (v *Verbs) block(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Give the task to block, then the reason.")
+		return "", c.Wrong("Specify the task to block, then the reason.")
 	}
 	reason, kind := c.Rest(1), c.Value("kind")
 	return bulk(c.ctx, c.targets(c.Words[:1]), "block", func(id string) (string, bool, error) {
@@ -1139,8 +1124,7 @@ func (v *Verbs) block(c *call) (string, error) {
 	})
 }
 
-// Blocks the task of the kind for the reason, kept as a comment, closing the run given, none for a task no worker holds: where it landed,
-// false when it was refused
+// blocked blocks a single task, saves the reason as a comment, and formats the landing status.
 func (v *Verbs) blocked(ctx context.Context, store *board.Store, actor, id string, run int64, kind, reason string) (string, bool, error) {
 	reason = strings.TrimSpace(reason)
 	landed, err := store.Block(ctx, id, board.Blocking{Run: run, Reason: reason, Kind: kind, Actor: actor})
@@ -1159,17 +1143,17 @@ func (v *Verbs) blocked(ctx context.Context, store *board.Store, actor, id strin
 		if landed.Kind == board.NeedsInput {
 			verdict = "needs a human decision"
 		}
-		return id + " → triage (unblock loop detected — " + verdict + ")" + suffix(reason), true, nil
+		return id + " → triage (unblock loop detected: " + verdict + ")" + suffix(reason), true, nil
 	case landed.Asked == board.Dependency:
 		return "Blocked " + id + " as needs_input (no open parent to wait on)" + suffix(reason), true, nil
 	}
 	return "Blocked " + id + suffix(reason), true, nil
 }
 
-// Parks the task, and those --ids names, until a time or an unblock, the words after its id kept as why
+// schedule moves one or more tasks to scheduled until --until or manual unblock.
 func (v *Verbs) schedule(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Give the task to schedule, then the reason.")
+		return "", c.Wrong("Specify the task to schedule, then the reason.")
 	}
 	until, err := c.until()
 	if err != nil {
@@ -1181,8 +1165,7 @@ func (v *Verbs) schedule(c *call) (string, error) {
 	})
 }
 
-// Parks the task until the time, none for an unblock alone, the reason kept as a comment, closing the run given, none for a task no worker
-// holds: what became of it, false when it was refused
+// scheduled moves a single task to scheduled and records any reason as a comment.
 func (v *Verbs) scheduled(ctx context.Context, store *board.Store, actor, id string, run int64, reason string,
 	until time.Time) (string, bool, error) {
 	reason = strings.TrimSpace(reason)
@@ -1201,11 +1184,11 @@ func (v *Verbs) scheduled(ctx context.Context, store *board.Store, actor, id str
 	return said + suffix(reason), true, nil
 }
 
-// Sends each blocked or scheduled task back to work
+// unblock returns one or more blocked or scheduled tasks to todo or ready.
 func (v *Verbs) unblock(c *call) (string, error) {
 	targets := c.targets(c.Words)
 	if len(targets) == 0 {
-		return "", c.Wrong("Give one or more tasks to unblock.")
+		return "", c.Wrong("Specify one or more tasks to unblock.")
 	}
 	reason := c.Value("reason")
 	return bulk(c.ctx, targets, "unblock", func(id string) (string, bool, error) {
@@ -1213,7 +1196,7 @@ func (v *Verbs) unblock(c *call) (string, error) {
 	})
 }
 
-// Sends the blocked or scheduled task back to work, the reason kept as a comment: what became of it, false when it was refused
+// unblocked unblocks a single task and records any reason as a comment.
 func (v *Verbs) unblocked(ctx context.Context, store *board.Store, actor, id, reason string) (string, bool, error) {
 	reason = strings.TrimSpace(reason)
 	_, err := store.Unblock(ctx, id, reason, actor)
@@ -1228,10 +1211,10 @@ func (v *Verbs) unblocked(ctx context.Context, store *board.Store, actor, id, re
 	return "Unblocked " + id + suffix(reason), true, nil
 }
 
-// Moves a todo or blocked task, and those --ids names, to ready by hand, or says whether each may with --dry-run
+// promote manually moves todo or blocked tasks to ready, or checks eligibility with --dry-run.
 func (v *Verbs) promote(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Give the task to promote, then the reason.")
+		return "", c.Wrong("Specify the task to promote, then the reason.")
 	}
 	reason, dry := c.Rest(1), c.Has("dry-run")
 	if c.Has("json") {
@@ -1242,8 +1225,7 @@ func (v *Verbs) promote(c *call) (string, error) {
 	})
 }
 
-// What promote answers with --json: an object of each task, whether it moved or would move to ready and why not, the object alone for
-// one task and the list of them for several. An error holding that JSON when any was refused, so a refusal reads as one
+// promotions formats promote results as JSON, returning an error carrying the JSON payload if any task is refused.
 func (v *Verbs) promotions(c *call, reason string, dry bool) (string, error) {
 	var results []object
 	failed := false
@@ -1273,7 +1255,7 @@ func (v *Verbs) promotions(c *call, reason string, dry bool) (string, error) {
 	return text, nil
 }
 
-// Moves the todo or blocked task to ready, a dry run only checking that it may: what became of it, false when it was refused
+// promoted promotes a single task (or simulates promotion when dry is true).
 func (v *Verbs) promoted(ctx context.Context, store *board.Store, actor, id, reason string, dry bool) (string, bool, error) {
 	reason = strings.TrimSpace(reason)
 	_, err := store.Promote(ctx, id, reason, actor, dry)
@@ -1289,9 +1271,9 @@ func (v *Verbs) promoted(ctx context.Context, store *board.Store, actor, id, rea
 	return "Promoted " + id + " -> ready" + suffix(reason), true, nil
 }
 
-// Hands the task to review, the goal judge asked first of a goal-mode one
+// requestReview submits a task to the review lane after consulting the goal judge if applicable.
 func (v *Verbs) requestReview(c *call) (string, error) {
-	id, err := c.One("Give the task to send to review.")
+	id, err := c.One("Specify the task to send to review.")
 	if err != nil {
 		return "", err
 	}
@@ -1303,8 +1285,7 @@ func (v *Verbs) requestReview(c *call) (string, error) {
 		Reviewer: nobody(c.Value("reviewer")), Metadata: metadata}))
 }
 
-// Hands the task to the reviewer the request names, otherwise to the one whose review last sent it back, the goal judge asked first of a
-// goal-mode task: what became of it, false when it was refused
+// reviewing transitions a task to review after goal-judge validation on goal-mode tasks.
 func (v *Verbs) reviewing(ctx context.Context, from From, store *board.Store, id string, request board.ReviewRequest) (string, bool, error) {
 	head := "cannot request review for " + id
 	task, err := store.Task(ctx, id)
@@ -1337,10 +1318,10 @@ func (v *Verbs) reviewing(ctx context.Context, from From, store *board.Store, id
 	return said, true, nil
 }
 
-// Sends the task a review runs back to its implementer with the changes to make: the rest of the line after its id as typed
+// requestChanges returns a task under review to its implementer with required changes.
 func (v *Verbs) requestChanges(c *call) (string, error) {
 	if len(c.Words) < 2 {
-		return "", c.Wrong("Give the task, then the requested changes.")
+		return "", c.Wrong("Specify the task, then the requested changes.")
 	}
 	id := c.Words[0]
 	head := "cannot request changes for " + id
@@ -1358,11 +1339,11 @@ func (v *Verbs) requestChanges(c *call) (string, error) {
 	return said, nil
 }
 
-// Sends each task waiting for review back to its implementer for changes
+// reopenReview returns one or more tasks from review back to their implementers.
 func (v *Verbs) reopenReview(c *call) (string, error) {
 	targets := c.targets(c.Words)
 	if len(targets) == 0 {
-		return "", c.Wrong("Give one or more tasks to send back from review.")
+		return "", c.Wrong("Specify one or more tasks to send back from review.")
 	}
 	reason := c.Value("reason")
 	return bulk(c.ctx, targets, "reopen", func(id string) (string, bool, error) {
@@ -1370,8 +1351,7 @@ func (v *Verbs) reopenReview(c *call) (string, error) {
 	})
 }
 
-// Sends the task waiting for review back to its implementer, the reason kept as a comment with what it holds of secrets masked: what
-// became of it, false when it was refused
+// sentBack returns a single review task to its implementer and records the redacted reason as a comment.
 func (v *Verbs) sentBack(ctx context.Context, store *board.Store, actor, id, reason string) (string, bool, error) {
 	reason = strings.TrimSpace(redact.Text("", strings.TrimSpace(reason), redact.Mode{Force: true, Read: true, Secret: true}))
 	_, err := store.ReopenReview(ctx, id, reason, actor)
@@ -1386,11 +1366,11 @@ func (v *Verbs) sentBack(ctx context.Context, store *board.Store, actor, id, rea
 	return "Reopened " + id + suffix(reason), true, nil
 }
 
-// Brings each done or archived task back, with the tasks that build on it
+// reopen restores done or archived tasks and their dependents to active lanes.
 func (v *Verbs) reopen(c *call) (string, error) {
 	targets := c.targets(c.Words)
 	if len(targets) == 0 {
-		return "", c.Wrong("Give one or more tasks to reopen.")
+		return "", c.Wrong("Specify one or more tasks to reopen.")
 	}
 	reason := c.Value("reason")
 	return bulk(c.ctx, targets, "reopen", func(id string) (string, bool, error) {
@@ -1398,7 +1378,7 @@ func (v *Verbs) reopen(c *call) (string, error) {
 	})
 }
 
-// Brings the done or archived task back, the reason kept as a comment: what became of it, false when it was refused
+// reopened restores a single done or archived task and saves any reason as a comment.
 func (v *Verbs) reopened(ctx context.Context, store *board.Store, actor, id, reason string) (string, bool, error) {
 	reason = strings.TrimSpace(reason)
 	_, err := store.Reopen(ctx, id, reason, actor)
@@ -1413,18 +1393,18 @@ func (v *Verbs) reopened(ctx context.Context, store *board.Store, actor, id, rea
 	return "Reopened " + id + suffix(reason), true, nil
 }
 
-// Takes each task off the board
+// archive moves one or more tasks to the archived state.
 func (v *Verbs) archive(c *call) (string, error) {
 	targets := c.targets(c.Words)
 	if len(targets) == 0 {
-		return "", c.Wrong("Give one or more tasks to archive.")
+		return "", c.Wrong("Specify one or more tasks to archive.")
 	}
 	return bulk(c.ctx, targets, "archive", func(id string) (string, bool, error) {
 		return v.archived(c.ctx, c.store, c.actor(), id)
 	})
 }
 
-// Takes the task off the board: what became of it, false when it was refused
+// archived moves a single task to archived.
 func (v *Verbs) archived(ctx context.Context, store *board.Store, actor, id string) (string, bool, error) {
 	_, err := store.Archive(ctx, id, actor)
 	if said, ok := v.refused(ctx, store, err, id, "no such task: "+id, "cannot archive "+id, "cannot archive "+id); ok {
@@ -1436,11 +1416,11 @@ func (v *Verbs) archived(ctx context.Context, store *board.Store, actor, id stri
 	return "Archived " + id, true, nil
 }
 
-// Deletes each archived task for good, its files with it
+// drop permanently deletes one or more archived tasks and their stored files.
 func (v *Verbs) drop(c *call) (string, error) {
 	targets := c.targets(c.Words)
 	if len(targets) == 0 {
-		return "", c.Wrong("Give one or more archived tasks to delete.")
+		return "", c.Wrong("Specify one or more archived tasks to delete.")
 	}
 	return bulk(c.ctx, targets, "delete", func(id string) (string, bool, error) {
 		err := c.store.Delete(c.ctx, id, c.actor())
@@ -1455,10 +1435,10 @@ func (v *Verbs) drop(c *call) (string, error) {
 	})
 }
 
-// Makes the child wait on the parent
+// link adds a parent-to-child dependency edge.
 func (v *Verbs) link(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Give the parent, then the child that depends on it.")
+		return "", c.Wrong("Specify the parent, then the dependent child task.")
 	}
 	parent, child := c.Words[0], c.Words[1]
 	linked, err := c.store.Link(c.ctx, parent, child, 0, c.actor())
@@ -1474,10 +1454,10 @@ func (v *Verbs) link(c *call) (string, error) {
 	return said, nil
 }
 
-// Lets the child stop waiting on the parent
+// unlink removes a parent-to-child dependency edge.
 func (v *Verbs) unlink(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Give the parent, then the child that depends on it.")
+		return "", c.Wrong("Specify the parent, then the dependent child task.")
 	}
 	parent, child := c.Words[0], c.Words[1]
 	removed, err := c.store.Unlink(c.ctx, parent, child, c.actor())
@@ -1490,13 +1470,7 @@ func (v *Verbs) unlink(c *call) (string, error) {
 	return fmt.Sprintf("Unlinked %s -> %s", parent, child), nil
 }
 
-// move applies one of the board's moves to the task when the screen requests it, after the user agrees to stop the task's running
-// worker. A hand-off closes the worker's run, a block or a park closes that run the same way as the worker's own block or park and stops
-// its turn, and an archive stops it as usual. Each move saves the reason in its usual way. A block waits on the given kind, or on any
-// kind when kind is empty. A park lasts until the given time, and the zero time means an unblock. A user who marks a task done provides
-// the completion evidence and passes a swarm verifier's gate. It returns a note only when there is more to report than the new column,
-// which the screen already shows: a block that went to triage as a loop or was saved as needs_input with no parent task, or a warning
-// about a ready task that can't start yet. It returns an error when the task did not move
+// move executes a UI column transition, closing any live worker run and returning follow-up notes or ready-wait warnings.
 func (v *Verbs) move(ctx context.Context, from From, store *board.Store, task board.Task, by, reason, kind string,
 	until time.Time) (string, error) {
 	actor, id := cmp.Or(strings.TrimSpace(from.Profile), "user"), task.ID
@@ -1538,12 +1512,12 @@ func (v *Verbs) move(ctx context.Context, from From, store *board.Store, task bo
 	case "archive":
 		said, ok, err = v.archived(ctx, store, actor, id)
 	default:
-		return "", fmt.Errorf("The board has no move %s.", by)
+		return "", fmt.Errorf("Unknown board transition: %s.", by)
 	}
 	if _, err := answer(said, ok, err); err != nil {
 		return "", err
 	}
-	// The run of the worker closed with the move, so the turn it still runs is stopped
+	// Stop the active turn after closing its run via block or schedule.
 	if run != 0 {
 		v.host.CancelOf(task.Assignee, board.Source, board.Origin(store.Slug(), id, run),
 			"The task was moved to another column on the Kanban screen.")

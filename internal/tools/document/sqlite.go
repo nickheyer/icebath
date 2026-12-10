@@ -15,16 +15,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// sqlitePreviewRows, sqliteMaxTables and sqliteCellChars keep a database's description within its budget in the model's context: the rows
-// previewed per table, the tables described before the rest are counted, and a preview cell's characters, a cut cell ending in "...". The
-// model queries the database itself for the rest
+// Budget limits for SQLite schema and preview row summaries.
 const (
 	sqlitePreviewRows = 5
 	sqliteMaxTables   = 200
 	sqliteCellChars   = 80
 )
 
-// Overview of a SQLite database: its tables with their schema, row count and first rows, then its indexes, views and triggers
+// sqlite formats a Markdown overview of a SQLite database's tables, sample rows, indexes, views, and triggers.
 func sqlite(ctx context.Context, data []byte, using Using) (string, error) {
 	if !bytes.HasPrefix(data, []byte(sqliteMagic)) {
 		return "", fail("not a SQLite database (magic bytes do not match)")
@@ -123,8 +121,7 @@ func sqliteOverview(ctx context.Context, db *sql.DB) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
-// Column names and first rows of a table, each value read through unary plus so it keeps its storage class whatever the column's
-// declared type
+// sqlitePreview fetches column names and up to sqlitePreviewRows rows, using unary '+' to preserve SQLite storage classes.
 func sqlitePreview(ctx context.Context, db *sql.DB, quoted string) ([]string, [][]any, error) {
 	probe, err := db.QueryContext(ctx, "SELECT * FROM "+quoted+" LIMIT 0")
 	if err != nil {
@@ -159,7 +156,7 @@ func sqlitePreview(ctx context.Context, db *sql.DB, quoted string) ([]string, []
 	return cols, out, rows.Err()
 }
 
-// One preview cell: NULL, a blob's size, or the value with pipes escaped, newlines flattened and its width capped
+// sqliteCell formats a single preview cell value for Markdown table output.
 func sqliteCell(v any) string {
 	var text string
 	switch x := v.(type) {
@@ -180,8 +177,7 @@ func sqliteCell(v any) string {
 	return strs.Fit(text, sqliteCellChars, "...")
 }
 
-// Shortest text of a REAL that reads back the same: positional with a decimal point from 1e-4 up to 1e16, otherwise scientific with two
-// exponent digits at least
+// formatReal formats a float64 using SQLite's shortest round-trip representation.
 func formatReal(f float64) string {
 	switch {
 	case math.IsNaN(f):

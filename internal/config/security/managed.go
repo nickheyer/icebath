@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Whether others can change the administrator's settings, which stand over every profile's, or read the keys its .env holds: a folder a
-// system such as NixOS writes the same as one a user keeps
+// managed checks permissions on the administrator- or system-managed settings directory and its files.
 func managed(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	dir := config.ManagedDir()
 	if dir == "" {
@@ -34,34 +33,34 @@ func managed(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		if err != nil {
 			return nil, err
 		}
-		what := "the folder for settings that " + by + " applies to every profile"
+		what := "the managed settings directory applied by " + by + " to all profiles"
 		if name != "" {
-			what = name + " of the settings " + by + " sets for every profile"
+			what = name + " in the settings managed by " + by + " for all profiles"
 		}
 		if reach.Write {
 			finding := security.Finding{Key: "change:" + filepath.Base(path), Severity: security.High,
-				Title: "Others can change the settings " + by + " sets",
-				About: fmt.Sprintf("%s may change %s, %s. Its pinned values override every profile's settings, so they could turn off approval "+
-					"prompts or point icebath at their own service.", reach.Subject(), path, what),
-				Fix: "Let only the owner of " + path + " change it."}
+				Title: "Others can modify settings managed by " + by,
+				About: fmt.Sprintf("%s can modify %s (%s). Pinned values override every profile's settings and could disable approval "+
+					"prompts or redirect icebath to another service.", reach.Subject(), path, what),
+				Fix: "Restrict write access on " + path + " to its owner."}
 			if security.Owned(path) {
-				finding.Repairs = "Takes the right to change " + path + " away from everyone but its owner."
+				finding.Repairs = "Removes write access on " + path + " for everyone except its owner."
 				finding.Repair = func(context.Context) (string, error) {
 					if err := security.Unwritable(path); err != nil {
 						return "", err
 					}
-					return "Only its owner may change " + path + " now.", nil
+					return "Restricted write access on " + path + " to its owner.", nil
 				}
 			}
 			out = append(out, finding)
 		}
 		if name == ".env" && everyone(path, reach) {
-			finding := security.Finding{Key: "read:.env", Severity: security.High, Title: "Every user can read the keys " + by + " sets",
-				About: fmt.Sprintf("%s may read %s, whose variables every profile reads over its own, keys among them.", reach.Subject(),
+			finding := security.Finding{Key: "read:.env", Severity: security.High, Title: "All users can read keys set by " + by,
+				About: fmt.Sprintf("%s can read %s, which overrides per-profile environment variables including keys.", reach.Subject(),
 					path),
-				Fix: "Let only the owner of " + path + " and the group icebath runs in read it."}
+				Fix: "Restrict read access on " + path + " to its owner and icebath's group."}
 			if security.Owned(path) && runtime.GOOS != "windows" {
-				finding.Repairs = "Takes the right to read " + path + " away from users outside its owner and its group."
+				finding.Repairs = "Removes world read access on " + path + "."
 				finding.Repair = func(context.Context) (string, error) {
 					info, err := os.Stat(path)
 					if err != nil {
@@ -70,7 +69,7 @@ func managed(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 					if err := os.Chmod(path, info.Mode().Perm()&^fs.FileMode(0o007)); err != nil {
 						return "", err
 					}
-					return "Only the owner and the group of " + path + " may read it now.", nil
+					return "Restricted read access on " + path + " to its owner and group.", nil
 				}
 			}
 			out = append(out, finding)
@@ -79,8 +78,7 @@ func managed(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	return out, nil
 }
 
-// Whether every user of the computer may read the file: its bits for others on Linux and macOS, whose group a system chooses on purpose,
-// and any reach beyond its owner on Windows
+// everyone reports whether all local users can read path (world-readable on Unix, any non-owner read on Windows).
 func everyone(path string, reach security.Reach) bool {
 	if runtime.GOOS == "windows" {
 		return reach.Read

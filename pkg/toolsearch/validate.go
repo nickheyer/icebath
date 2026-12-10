@@ -17,22 +17,19 @@ import (
 	"golang.org/x/text/message"
 )
 
-// Keywords whose values are data a schema compares with, never schemas themselves
+// Schema keywords containing literal data values rather than subschemas.
 var literals = map[string]bool{"const": true, "default": true, "enum": true, "example": true, "examples": true}
 
-// Name of an argument a path names after a dot, any other in brackets
+// Matches property names formatted with dot notation instead of bracket notation.
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// mostDetail is the context budget for a violation's detail in the model's error: a longer one is cut and ends with "...".
+// Maximum rune length for a validation error detail before truncation.
 const mostDetail = 600
 
-// Messages of the validator in English
+// Printer used to format validation error messages in English.
 var printer = message.NewPrinter(language.English)
 
-// Why the arguments a tool_call gives the tool of the name do not fit its parameters, as the model reads it: the required ones it lacks,
-// otherwise the violation of the schema python-jsonschema's best_match would pick, with where it is and the parameters to retry with. Empty
-// when they fit, and when the schema can't be checked here: one that refers to a schema elsewhere, which is never fetched, or one that
-// does not compile, so a call is refused only for what is certainly wrong
+// Validate checks args against the tool's parameters schema and returns a JSON refusal string on failure, or "" if valid or if the schema uses external refs or fails to compile.
 func Validate(name string, parameters, args map[string]any) string {
 	if parameters == nil {
 		return ""
@@ -77,7 +74,7 @@ func Validate(name string, parameters, args map[string]any) string {
 		detail), path, constraint, parameters)
 }
 
-// Names a list of the schema holds, whichever way it was read
+// names extracts a string slice from either []string or []any.
 func names(value any) []string {
 	switch list := value.(type) {
 	case []string:
@@ -94,7 +91,7 @@ func names(value any) []string {
 	return nil
 }
 
-// The refusal as a JSON object: the error, where it is, the keyword it broke, the parameters and how to retry
+// refusal formats a validation failure as a JSON object for the model.
 func refusal(text, path, constraint string, parameters map[string]any) string {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -113,8 +110,7 @@ func refusal(text, path, constraint string, parameters map[string]any) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// Copy of a schema as JSON Schema reads it: OpenAPI's nullable true lets null through, a format, which python-jsonschema never asserts, is
-// left out, and the values of literal keywords stay as they are
+// forLocal normalizes an OpenAPI-style schema for local JSON Schema validation, converting nullable to type/anyOf and stripping format.
 func forLocal(node any) any {
 	switch value := node.(type) {
 	case []any:
@@ -163,7 +159,7 @@ func forLocal(node any) any {
 	return node
 }
 
-// Whether the schema refers to a schema outside itself anywhere but in literal values
+// outside reports whether node contains a non-local $ref outside literal keywords.
 func outside(node any) bool {
 	switch value := node.(type) {
 	case []any:
@@ -181,14 +177,14 @@ func outside(node any) bool {
 	return false
 }
 
-// Loader that loads nothing, so compiling never reaches outside the schema
+// unfetched blocks external schema resolution during compilation.
 type unfetched struct{}
 
 func (unfetched) Load(address string) (any, error) {
 	return nil, errors.New(address + " is not fetched")
 }
 
-// The schema compiled with nothing loaded from elsewhere
+// compile compiles a JSON Schema without allowing external references.
 func compile(schema any) (*jsonschema.Schema, error) {
 	data, err := json.Marshal(schema)
 	if err != nil {
@@ -206,7 +202,7 @@ func compile(schema any) (*jsonschema.Schema, error) {
 	return c.Compile("parameters.json")
 }
 
-// Arguments as the validator reads JSON values, numbers kept exact
+// instanceOf marshals and unmarshals args so the validator sees exact JSON types and numbers.
 func instanceOf(args map[string]any) (any, error) {
 	if args == nil {
 		args = map[string]any{}
@@ -218,8 +214,7 @@ func instanceOf(args map[string]any) (any, error) {
 	return jsonschema.UnmarshalJSON(bytes.NewReader(data))
 }
 
-// Whether the error is of a keyword whose branches failed together, anyOf or oneOf, which python-jsonschema holds as one error with the
-// errors of its branches as its context
+// branching reports whether e is an anyOf or oneOf validation error.
 func branching(e *jsonschema.ValidationError) bool {
 	switch e.ErrorKind.(type) {
 	case *kind.AnyOf, *kind.OneOf:
@@ -228,7 +223,7 @@ func branching(e *jsonschema.ValidationError) bool {
 	return false
 }
 
-// The violations an error stands for, as python-jsonschema yields them: each one that broke a keyword, an anyOf or a oneOf as one
+// flatten expands a ValidationError tree into leaf or branching errors.
 func flatten(e *jsonschema.ValidationError) []*jsonschema.ValidationError {
 	if branching(e) || len(e.Causes) == 0 {
 		return []*jsonschema.ValidationError{e}
@@ -240,7 +235,7 @@ func flatten(e *jsonschema.ValidationError) []*jsonschema.ValidationError {
 	return out
 }
 
-// How relevant a violation is as best_match weighs it: the shallower first, then one of a keyword other than anyOf and oneOf
+// relevance ranks errors for bestMatch: shallower paths and non-branching keywords rank higher.
 func relevance(e *jsonschema.ValidationError) [2]int {
 	strong := 1
 	if branching(e) {
@@ -256,8 +251,7 @@ func compare(a, b [2]int) int {
 	return a[1] - b[1]
 }
 
-// The violation best_match picks: the most relevant, the first of those that weigh the same, then while it is one of branches the least
-// relevant violation of its branches, unless the two least relevant weigh the same
+// bestMatch selects the most relevant validation error, descending into unambiguous branching causes.
 func bestMatch(errs []*jsonschema.ValidationError) *jsonschema.ValidationError {
 	if len(errs) == 0 {
 		return nil
@@ -282,7 +276,7 @@ func bestMatch(errs []*jsonschema.ValidationError) *jsonschema.ValidationError {
 	return best
 }
 
-// Keyword a violation broke, schema when it names none
+// keyword returns the violated JSON Schema keyword, or "schema" if none applies.
 func keyword(e *jsonschema.ValidationError) string {
 	if path := e.ErrorKind.KeywordPath(); len(path) > 0 {
 		return path[0]
@@ -296,7 +290,7 @@ func keyword(e *jsonschema.ValidationError) string {
 	return "schema"
 }
 
-// Where in the arguments a violation is: arguments, then a name after a dot or in brackets, an index of a list in brackets
+// pathOf formats an instance location path starting with "arguments".
 func pathOf(location []string, instance any) string {
 	var b strings.Builder
 	b.WriteString("arguments")

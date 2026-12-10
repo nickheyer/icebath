@@ -12,16 +12,16 @@ type checks struct {
 	state *state.State
 }
 
-// Whether the windows of a profile reach the server it is set to use unencrypted, the password of that server with them
+// Register adds the security check for cleartext remote server connections.
 func Register(host *security.Security, st *state.State) {
 	host.Register(checks{state: st})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "state.backend", Title: "The server windows use", Run: c.backend}}
+	return []security.Check{{Name: "state.backend", Title: "Remote server connection", Run: c.backend}}
 }
 
-// Whether the server the profile is set to use is on another computer and reached over plain HTTP
+// backend flags profiles connecting to a non-local server over unencrypted HTTP.
 func (c checks) backend(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	backend, err := c.state.Backend(cfg.Profile())
 	if err != nil {
@@ -31,9 +31,8 @@ func (c checks) backend(_ context.Context, cfg *config.Config) ([]security.Findi
 		return nil, nil
 	}
 	shown := state.Address(backend)
-	return []security.Finding{{Severity: security.High, Title: "The profile reaches its server over plain HTTP on another computer",
-		About: "Windows for the profile " + cfg.Profile() + " connect to the server at " + shown + " unencrypted, so the server's password " +
-			"and all window traffic cross the network in plain text.",
-		Fix: "Reach that server through an SSH tunnel to its 127.0.0.1 address, or through a proxy that adds HTTPS, and set the address " +
-			"it gets in /server."}}, nil
+	return []security.Finding{{Severity: security.High, Title: "Profile connects to a remote server over plain HTTP",
+		About: "Terminals for profile " + cfg.Profile() + " connect to " + shown + " without encryption, exposing the server password " +
+			"and all traffic in plain text.",
+		Fix: "Connect over an SSH tunnel to 127.0.0.1 or through an HTTPS reverse proxy, and update the address in /server."}}, nil
 }

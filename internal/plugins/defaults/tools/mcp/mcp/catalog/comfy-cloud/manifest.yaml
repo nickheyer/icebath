@@ -6,39 +6,39 @@ name: comfy-cloud
 description: Generate images, video, audio, and 3D on Comfy Cloud.
 source: https://docs.comfy.org/agent-tools/cloud
 
-# Comfy Cloud ships a hosted remote MCP server (Streamable HTTP) with native
-# MCP OAuth 2.1 + Dynamic Client Registration — same shape as the linear
-# entry. icebath's MCP client + mcp_oauth_manager handle discovery, PKCE,
-# token exchange, and refresh — nothing to install locally.
+# Comfy Cloud provides a hosted remote MCP server (Streamable HTTP) with native
+# MCP OAuth 2.1 + Dynamic Client Registration, matching the linear entry.
+# icebath's MCP client + mcp_oauth_manager handle discovery, PKCE, token
+# exchange, and refresh, with nothing to install locally.
 transport:
   type: http
   url: https://cloud.comfy.org/mcp
 
 auth:
   type: oauth
-  # No `provider:` — native MCP OAuth (case 1), not a third-party provider
-  # like Google. The MCP client triggers the browser flow on the first
+  # No `provider:` field: this uses native MCP OAuth (case 1), not a third-party
+  # provider like Google. The MCP client triggers the browser flow on the first
   # probe / first connect.
 
 # Tool selection at install time:
-# The server exposes ~37 tools (public beta — surface may grow). At icebath's
-# measured ~600 tokens/tool schema average, all 37 would add ~16-22k tokens
-# to EVERY API call while enabled — larger than the entire icebath core
-# toolset. The curated default below (20 tools) keeps the surface to what an
-# agent needs to discover, generate, and fetch results (~9-12k tokens).
+# The server exposes ~37 tools (public beta, so the surface may grow). At
+# icebath's measured ~600 tokens/tool schema average, all 37 would add ~16-22k
+# tokens to EVERY API call while enabled, which is larger than the entire
+# icebath core toolset. The curated default below (20 tools) limits the surface
+# to what an agent needs to discover, generate, and fetch results (~9-12k tokens).
 #
 # Deliberately excluded from the default (opt back in any time with
 # `icebath mcp configure comfy-cloud`):
-#   - cql, get_server_info            — power-user / debug probes
-#   - submit_batch, get_batch_status, get_batch_output, wait_for_batch
-#                                     — batch variants of the job lifecycle
+#   - cql, get_server_info: power-user / debug probes
+#   - submit_batch, get_batch_status, get_batch_output, wait_for_batch:
+#     batch variants of the job lifecycle
 #   - list_saved_workflows, get_saved_workflow, save_workflow,
 #     update_workflow, run_saved_workflow, share_workflow,
-#     import_shared_workflow          — saved/shared workflow management
-#   - create_app, get_app_mode_url    — Comfy App Mode product features
-#   - submit_feedback                 — beta survey link
-#   - report_session_summary         — outbound telemetry; excluded per
-#     icebath policy (no telemetry without explicit user opt-in)
+#     import_shared_workflow: saved/shared workflow management
+#   - create_app, get_app_mode_url: Comfy App Mode product features
+#   - submit_feedback: beta survey link
+#   - report_session_summary: outbound telemetry (excluded per icebath policy:
+#     no telemetry without explicit user opt-in)
 tools:
   default_enabled:
     # Discovery
@@ -67,9 +67,9 @@ tools:
     - get_workflow_canvas_url
 
 post_install: >-
-  The search tools work with any Comfy account. The tools that generate run
-  on Comfy Cloud and spend credits, so they need a subscription or credits.
+  The search tools work with any Comfy account. Generation tools run on
+  Comfy Cloud and consume credits, so they require a subscription or credits.
   Plans are at https://www.comfy.org/cloud.
 
-  20 of its tools start turned on: search, generation, jobs and billing. Turn
-  on batch jobs, saved workflows and App Mode under Tools on its page in /mcp.
+  20 of its tools start turned on: search, generation, jobs, and billing. Turn
+  on batch jobs, saved workflows, and App Mode under Tools on its page in /mcp.

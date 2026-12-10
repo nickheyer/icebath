@@ -11,8 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// What the HTTP API keeps of the profile: the sessions the conversations of programs go on in and the answers a later request goes on
-// from. The answers kept a day for a request sent again are of the moment
+// Keeps returns the API state files included in profile backups, excluding transient replay caches.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "api/state.json", Kind: backup.State, Title: "API sessions"},

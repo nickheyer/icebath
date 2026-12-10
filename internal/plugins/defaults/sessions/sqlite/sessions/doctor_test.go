@@ -22,8 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// quietStore opens a store in a folder of its own with one session and three messages, then closes it, so nothing in the process holds
-// the file. It returns the store and the database file
+// quietStore opens a temporary store with one session and three messages and closes it so no handle remains open.
 func quietStore(t *testing.T) (*store, string) {
 	t.Helper()
 	st, _ := openTestStore(t, t.TempDir())
@@ -35,7 +34,7 @@ func quietStore(t *testing.T) (*store, string) {
 	exec := storeExec(t, st)
 	for i := range 3 {
 		exec(`INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?, 'user', ?, ?, ?)`, id,
-			fmt.Sprintf("quiet message %d", i), float64(i+1), fmt.Sprintf("quiet-uid-%d", i))
+			fmt.Sprintf("idle message %d", i), float64(i+1), fmt.Sprintf("idle-uid-%d", i))
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
@@ -44,7 +43,7 @@ func quietStore(t *testing.T) (*store, string) {
 	return st, path
 }
 
-// notADatabase writes bytes that are no database at path
+// notADatabase writes non-SQLite bytes to path.
 func notADatabase(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -56,7 +55,7 @@ func notADatabase(t *testing.T, path string) {
 	t.Cleanup(func() { unlatch(path) })
 }
 
-// writeRefused reports whether a connection of its own that waits for nobody is refused a write lock on the database at path
+// writeRefused reports whether an uncontended BEGIN IMMEDIATE fails with a write lock error on path.
 func writeRefused(t *testing.T, path string) bool {
 	t.Helper()
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(0)")
@@ -83,9 +82,7 @@ func writeRefused(t *testing.T, path string) bool {
 	return false
 }
 
-// The store declares the Admin capability, and on a file nothing holds every probe answers quiet and sound: no holder, no refusal, no
-// live writer, no removed log, a clean open, no structural damage, an ok quick check, the journal mode, a passing write check, the row
-// counts, a change stamp, the ledger table without rows, and the read counts of the readers while the store had the file open
+// Admin probes on an unheld database succeed cleanly with zero holders, valid integrity, healthy write probes, and tracked ReadPools.
 func TestAdminProbesAQuietFile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -96,70 +93,69 @@ func TestAdminProbesAQuietFile(t *testing.T) {
 	}
 	madeSession(t, st)
 	if !slices.ContainsFunc(ReadPools(), func(pool ReadPool) bool { return pool.Path == fsx.Resolved(path) && pool.Cap == readPool }) {
-		t.Fatalf("the readers of the open file are missing from %+v", ReadPools())
+		t.Fatalf("open file readers missing from %+v", ReadPools())
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { unlatch(path) })
 	if !st.Capabilities().Admin {
-		t.Fatal("the store does not declare the Admin capability")
+		t.Fatal("store does not declare Admin capability")
 	}
 	a := st.Admin()
 	if held := a.ForeignHolders(); len(held) != 0 {
-		t.Fatalf("a quiet file has the holders %+v", held)
+		t.Fatalf("closed file unexpected holders: %+v", held)
 	}
 	if err := a.HeldRefusal("Testing", false); err != nil {
-		t.Fatalf("a quiet file is refused: %v", err)
+		t.Fatalf("closed file refused: %v", err)
 	}
 	if a.LiveWriter(ctx) {
-		t.Fatal("a quiet file has a live writer")
+		t.Fatal("closed file reported live writer")
 	}
 	if retired := a.DeletedSidecars(); len(retired) != 0 {
-		t.Fatalf("a quiet file has holders of a removed log: %+v", retired)
+		t.Fatalf("closed file unexpected deleted sidecars: %+v", retired)
 	}
 	count, counted := a.HolderCount()
 	if want, wantCounted := sqlitex.CountHolders(path); count != want || counted != wantCounted {
-		t.Fatalf("the holder count is %d, %v, and the scan counts %d, %v", count, counted, want, wantCounted)
+		t.Fatalf("HolderCount = %d (%v), want %d (%v)", count, counted, want, wantCounted)
 	}
 	if verdict := a.OpensCleanly(ctx); !verdict.Healthy() {
-		t.Fatalf("a sound file does not open cleanly: %+v", verdict)
+		t.Fatalf("OpensCleanly = %+v", verdict)
 	}
 	if a.StructuralDamage(ctx) {
-		t.Fatal("a sound file has structural damage")
+		t.Fatal("sound file reported structural damage")
 	}
 	if got := a.IntegrityCheck(ctx, 0); got != sessions.IntegrityOK {
-		t.Fatalf("the quick check of a sound file answers %q", got)
+		t.Fatalf("IntegrityCheck(0) = %q", got)
 	}
 	if got := a.IntegrityCheck(ctx, time.Minute); got != sessions.IntegrityOK {
-		t.Fatalf("the quick check of a sound file with a deadline answers %q", got)
+		t.Fatalf("IntegrityCheck(1m) = %q", got)
 	}
 	if mode, ok := a.JournalMode(ctx); !ok || mode != sqliteconfig.WAL {
-		t.Fatalf("the journal mode reads %q, %v", mode, ok)
+		t.Fatalf("JournalMode = %q, %v", mode, ok)
 	}
 	if verdict, err := a.WriteHealth(ctx, false); err != nil || !verdict.Healthy() {
-		t.Fatalf("the write check of a quiet sound file answers %+v, %v", verdict, err)
+		t.Fatalf("WriteHealth = %+v, %v", verdict, err)
 	}
 	if n, err := a.SessionRows(ctx); err != nil || n != 1 {
-		t.Fatalf("the session rows are %d, %v", n, err)
+		t.Fatalf("SessionRows = %d, %v", n, err)
 	}
 	if rows, messages, ok := a.RowCounts(ctx); !ok || rows != 1 || messages != int64(rawCount(t, path, `SELECT COUNT(*) FROM messages`)) {
-		t.Fatalf("the row counts are %d, %d, %v", rows, messages, ok)
+		t.Fatalf("RowCounts = %d, %d, %v", rows, messages, ok)
 	}
 	stamp, ok := a.ChangeStamp()
 	if want, _ := changeStamp(path); !ok || stamp != want || stamp == 0 {
-		t.Fatalf("the change stamp is %d, %v", stamp, ok)
+		t.Fatalf("ChangeStamp = %d, %v", stamp, ok)
 	}
 	if present, err := a.LedgerTable(ctx, path); err != nil || !present {
-		t.Fatalf("the ledger table reads %v, %v", present, err)
+		t.Fatalf("LedgerTable = %v, %v", present, err)
 	}
 	if rows, err := a.LedgerRows(ctx, path); err != nil || rows {
-		t.Fatalf("the ledger rows read %v, %v", rows, err)
+		t.Fatalf("LedgerRows = %v, %v", rows, err)
 	}
 }
 
-// A file that is not there yet answers absent from the quick check, a zero epoch floor, unknown row counts and stamp, an emergency copy
-// with a message and no path, and a diagnosis that ran nothing else, and none of them makes the file
+// Missing database files report IntegrityAbsent, zero EpochFloor, unknown counts/stamps, and message-only Preflight without creating a file.
 func TestAdminLeavesAMissingFileAlone(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -170,19 +166,19 @@ func TestAdminLeavesAMissingFileAlone(t *testing.T) {
 	}
 	a := st.Admin()
 	if got := a.IntegrityCheck(ctx, 0); got != sessions.IntegrityAbsent {
-		t.Fatalf("the quick check of a missing file answers %q", got)
+		t.Fatalf("missing file IntegrityCheck = %q", got)
 	}
 	if floor, err := a.EpochFloor(ctx); err != nil || floor != 0 {
-		t.Fatalf("the epoch floor of a missing file is %d, %v", floor, err)
+		t.Fatalf("missing file EpochFloor = %d, %v", floor, err)
 	}
 	if _, _, ok := a.RowCounts(ctx); ok {
-		t.Fatal("a missing file has row counts")
+		t.Fatal("missing file reported row counts")
 	}
 	if _, ok := a.ChangeStamp(); ok {
-		t.Fatal("a missing file has a change stamp")
+		t.Fatal("missing file reported change stamp")
 	}
 	if snapshot, err := a.Preflight(ctx); err != nil || snapshot.Path != "" || snapshot.Message == "" {
-		t.Fatalf("the emergency copy of a missing file is %+v, %v", snapshot, err)
+		t.Fatalf("missing file Preflight = %+v, %v", snapshot, err)
 	}
 	diagnosis, err := a.Diagnose(ctx, &sessionsv1.DiagnoseRequest{DeadlineSeconds: 30})
 	if err != nil {
@@ -190,15 +186,14 @@ func TestAdminLeavesAMissingFileAlone(t *testing.T) {
 	}
 	if diagnosis.GetQuickCheck() != sessions.IntegrityAbsent || diagnosis.GetJournalMode() != "" || diagnosis.GetWriteHealthy() ||
 		diagnosis.GetChangeStampKnown() {
-		t.Fatalf("the diagnosis of a missing file is %+v", diagnosis)
+		t.Fatalf("missing file Diagnose = %+v", diagnosis)
 	}
 	if fsx.Lexists(path) {
-		t.Fatalf("the admin verbs made %s", path)
+		t.Fatalf("admin probes created %s", path)
 	}
 }
 
-// doctorStaleSegment puts a row at the next free segment number into the word index's tables of the database at path, which makes every
-// new message fail while reads pass
+// doctorStaleSegment inserts a conflicting FTS segment entry so writes fail while reads continue working.
 func doctorStaleSegment(t *testing.T, path string) {
 	t.Helper()
 	used := map[int]bool{}
@@ -212,9 +207,7 @@ func doctorStaleSegment(t *testing.T, path string) {
 	rawRun(t, path, fmt.Sprintf(`INSERT INTO messages_fts_idx(segid, term, pgno) VALUES (%d, X'', 2)`, stale))
 }
 
-// Each kind of damage answers the admin probes as the doctor reads them: damage confined to the search index fails the clean open and is
-// not structural, and a torn table fails the clean open, is structural and is the first problem the quick check names, with or without a
-// deadline. A file nothing damaged passes every probe
+// Health probes distinguish healthy stores, non-structural FTS damage, and structural table corruption.
 func TestAdminProbesTheDamageKinds(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -233,35 +226,33 @@ func TestAdminProbesTheDamageKinds(t *testing.T) {
 		}
 		a := st.Admin()
 		if verdict := a.OpensCleanly(ctx); verdict.Healthy() != (c.damage == nil) || verdict.Unavailable {
-			t.Errorf("%s opens cleanly as %+v", c.name, verdict)
+			t.Errorf("%s OpensCleanly = %+v", c.name, verdict)
 		}
 		if got := a.StructuralDamage(ctx); got != c.structural {
-			t.Errorf("%s reads as structural damage %v", c.name, got)
+			t.Errorf("%s StructuralDamage = %v", c.name, got)
 		}
 		for _, deadline := range []time.Duration{0, time.Minute} {
 			check := a.IntegrityCheck(ctx, deadline)
 			switch {
 			case strings.HasPrefix(check, sessions.IntegrityIncomplete), strings.HasPrefix(check, sessions.IntegrityFailed),
 				c.damage == nil && check != sessions.IntegrityOK, c.structural && check == sessions.IntegrityOK:
-				t.Errorf("the quick check of %s with the deadline %s answers %q", c.name, deadline, check)
+				t.Errorf("%s IntegrityCheck(%s) = %q", c.name, deadline, check)
 			}
 		}
 	}
 }
 
-// A quick check that runs past its deadline answers incomplete with the deadline in seconds
+// Exceeding the integrity check deadline returns IntegrityIncomplete with the elapsed budget.
 func TestIntegrityCheckStopsAtItsDeadline(t *testing.T) {
 	t.Parallel()
 	st, _ := quietStore(t)
 	got := st.Admin().IntegrityCheck(t.Context(), time.Nanosecond)
 	if !strings.HasPrefix(got, sessions.IntegrityIncomplete+": exceeded ") || !strings.HasSuffix(got, "s") {
-		t.Fatalf("a quick check past its deadline answers %q", got)
+		t.Fatalf("timed-out IntegrityCheck = %q", got)
 	}
 }
 
-// The diagnosis of a quiet sound file fills every field: no holder of a removed log, an ok quick check, the journal mode, a passing write
-// check, no structural damage and the change stamp, which its checks leave where it was, because they write nothing. A profile that does
-// not exist is refused
+// Diagnose populates all health fields on an unheld file without advancing ChangeStamp and rejects unknown profiles.
 func TestDiagnoseFillsTheRecord(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -274,28 +265,26 @@ func TestDiagnoseFillsTheRecord(t *testing.T) {
 	}
 	stamp, _ := changeStamp(path)
 	if stamp != before {
-		t.Errorf("the checks of the diagnosis moved the change stamp from %d to %d", before, stamp)
+		t.Errorf("Diagnose changed ChangeStamp from %d to %d", before, stamp)
 	}
 	if len(diagnosis.GetDeletedSidecars()) != 0 || diagnosis.GetQuickCheck() != sessions.IntegrityOK ||
 		diagnosis.GetJournalMode() != sqliteconfig.WAL || !diagnosis.GetWriteHealthy() || diagnosis.GetWriteUnavailable() ||
 		diagnosis.GetWriteHealth() != "" || diagnosis.GetStructuralDamage() || !diagnosis.GetChangeStampKnown() ||
 		diagnosis.GetChangeStamp() != stamp || len(diagnosis.GetHolders()) != 0 {
-		t.Fatalf("the diagnosis of a quiet sound file is %+v", diagnosis)
+		t.Fatalf("Diagnose on sound file = %+v", diagnosis)
 	}
 	if _, err := a.Diagnose(ctx, &sessionsv1.DiagnoseRequest{Profile: "nobody-has-this-profile"}); err == nil {
-		t.Fatal("a diagnosis for a profile that does not exist ran")
+		t.Fatal("Diagnose accepted unknown profile")
 	}
 }
 
-// The change stamp is the newer time of the database and of a write-ahead log that holds a frame. A log no longer than its header, such
-// as the empty log a connection that can't write leaves behind, never moves it, a log with frames counts also without the database, and
-// a file that is not there, or that left only an empty log, has none
+// ChangeStamp returns the max database mtime and any non-empty WAL mtime, ignoring header-only WAL files.
 func TestChangeStampCountsOnlyALogWithFrames(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	wal := path + "-wal"
 	if _, ok := changeStamp(path); ok {
-		t.Fatal("a missing file has a change stamp")
+		t.Fatal("missing file reported change stamp")
 	}
 	stamped := func(file string, at time.Time, size int) {
 		t.Helper()
@@ -309,7 +298,7 @@ func TestChangeStampCountsOnlyALogWithFrames(t *testing.T) {
 	reads := func(when string, want time.Time) {
 		t.Helper()
 		if stamp, ok := changeStamp(path); !ok || stamp != want.UnixNano() {
-			t.Fatalf("%s the change stamp is %d, %v, want %d", when, stamp, ok, want.UnixNano())
+			t.Fatalf("%s: ChangeStamp = %d, %v, want %d", when, stamp, ok, want.UnixNano())
 		}
 	}
 	written := time.Unix(1_700_000_000, 0)
@@ -321,46 +310,45 @@ func TestChangeStampCountsOnlyALogWithFrames(t *testing.T) {
 	}
 	framed := written.Add(2 * time.Hour)
 	stamped(wal, framed, walHeader+1)
-	reads("with a newer log that holds a frame", framed)
+	reads("with a newer log containing a frame", framed)
 	newer := written.Add(3 * time.Hour)
 	stamped(path, newer, 4096)
 	reads("with a database newer than its log", newer)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	reads("with a log that holds a frame and no database", framed)
+	reads("with a log containing a frame and no database", framed)
 	stamped(wal, framed, 0)
 	if stamp, ok := changeStamp(path); ok {
-		t.Fatalf("an empty log without a database has the change stamp %d", stamp)
+		t.Fatalf("empty WAL without database returned change stamp %d", stamp)
 	}
 }
 
-// The journal mode switches to delete and back to wal on a file nothing holds, a file already in the mode answers that mode twice, a
-// mode that is neither is refused as permanent, and a file that is not a database is refused before anything opens it
+// SetJournalMode switches between delete and wal on unheld files, returns identical modes when unchanged, and rejects invalid modes or non-databases.
 func TestSetJournalModeSwitchesAQuietFile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st, path := quietStore(t)
 	a := st.Admin()
 	if before, after, err := a.SetJournalMode(ctx, "DELETE", false); err != nil || before != sqliteconfig.WAL || after != sqliteconfig.Delete {
-		t.Fatalf("the switch to delete answered %q, %q, %v", before, after, err)
+		t.Fatalf("switch to delete = %q, %q, %v", before, after, err)
 	}
 	if mode, known, err := headerJournal(path); err != nil || !known || mode != sqliteconfig.Delete {
-		t.Fatalf("the header reads %q, %v, %v after the switch to delete", mode, known, err)
+		t.Fatalf("headerJournal after delete switch = %q, %v, %v", mode, known, err)
 	}
 	if mode, ok := a.JournalMode(ctx); !ok || mode != sqliteconfig.Delete {
-		t.Fatalf("the journal mode reads %q, %v after the switch to delete", mode, ok)
+		t.Fatalf("JournalMode after delete switch = %q, %v", mode, ok)
 	}
 	if before, after, err := a.SetJournalMode(ctx, "delete", false); err != nil || before != sqliteconfig.Delete || after != before {
-		t.Fatalf("the switch to the mode the file has answered %q, %q, %v", before, after, err)
+		t.Fatalf("no-op switch = %q, %q, %v", before, after, err)
 	}
 	if _, _, err := a.SetJournalMode(ctx, "memory", false); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a mode that is neither delete nor wal answered %v", err)
+		t.Fatalf("invalid journal mode = %v, want ErrPermanent", err)
 	}
 	if before, after, err := a.SetJournalMode(ctx, "wal", false); err != nil && !strings.Contains(err.Error(), "virtual machine") {
-		t.Fatalf("the switch back to wal answered %v", err)
+		t.Fatalf("switch back to wal = %v", err)
 	} else if err == nil && (before != sqliteconfig.Delete || after != sqliteconfig.WAL) {
-		t.Fatalf("the switch back to wal answered %q, %q", before, after)
+		t.Fatalf("switch back to wal = %q, %q", before, after)
 	}
 
 	other, _ := openTestStore(t, t.TempDir())
@@ -371,12 +359,11 @@ func TestSetJournalModeSwitchesAQuietFile(t *testing.T) {
 	notADatabase(t, damaged)
 	if _, _, err := other.Admin().SetJournalMode(ctx, "wal", false); !errors.Is(err, fault.ErrPermanent) ||
 		!strings.Contains(err.Error(), "not a session database") {
-		t.Fatalf("a file that is not a database answered %v", err)
+		t.Fatalf("non-database SetJournalMode = %v", err)
 	}
 }
 
-// The WAL reset bug is in every SQLite from 3.7.0 through 3.51.2 except the fixed 3.44.6 and 3.50.7 lines, and a version that does not
-// read counts as one with the bug
+// resetBug identifies SQLite 3.7.0-3.51.2 (excluding 3.44.6+ and 3.50.7+) and unparseable versions as affected.
 func TestResetBugVersions(t *testing.T) {
 	t.Parallel()
 	for version, want := range map[string]bool{
@@ -384,17 +371,15 @@ func TestResetBugVersions(t *testing.T) {
 		"3.51.0": true, "3.51.2": true, "3.51.3": false, "3.53.4": false, "4.0": false, "": true, "3": true, "3.x.1": true, "3.1.2.3": true,
 	} {
 		if got := resetBug(version); got != want {
-			t.Errorf("resetBug(%q) = %v, and the rule says %v", version, got, want)
+			t.Errorf("resetBug(%q) = %v, want %v", version, got, want)
 		}
 	}
 	if resetBug(sqliteVersion(t.Context())) {
-		t.Fatalf("the SQLite of this build, %s, has the WAL reset bug", sqliteVersion(t.Context()))
+		t.Fatalf("bundled SQLite %s has WAL reset bug", sqliteVersion(t.Context()))
 	}
 }
 
-// doctorLeftFrames leaves committed frames in the write-ahead log of the database at path with no connection open: rows go in on a
-// connection that never copies its log back, the database and its log are saved while it is open and put back once it closed, and the
-// shared memory goes, so the next opener reads the frames from the log
+// doctorLeftFrames stages committed uncheckpointed WAL frames at path with no open handles.
 func doctorLeftFrames(t *testing.T, path string) {
 	t.Helper()
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(0)")
@@ -435,8 +420,7 @@ func doctorLeftFrames(t *testing.T, path string) {
 	}
 }
 
-// The guard keeps every other writer out of the file until its release, which runs once however often it is called, and its passive
-// checkpoint copies the frames a log kept into the database on its own connection while it holds the file
+// Exclusive blocks external writers until its idempotent release runs and allows CheckpointPassive to flush WAL frames into the database.
 func TestExclusiveGuardKeepsWritersOut(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -452,7 +436,7 @@ func TestExclusiveGuardKeepsWritersOut(t *testing.T) {
 	}
 	if !writeRefused(t, path) {
 		release()
-		t.Fatal("another connection took a write lock while the guard held the file")
+		t.Fatal("another connection acquired a write lock while exclusive lock was active")
 	}
 	if err := guard.CheckpointPassive(ctx); err != nil {
 		release()
@@ -465,23 +449,22 @@ func TestExclusiveGuardKeepsWritersOut(t *testing.T) {
 	}
 	if after.Size() <= before.Size() {
 		release()
-		t.Fatalf("the database is %d bytes after the checkpoint and was %d, so the frames of the log stayed there", after.Size(), before.Size())
+		t.Fatalf("database size %d after checkpoint <= before %d", after.Size(), before.Size())
 	}
 	release()
 	release()
 	if writeRefused(t, path) {
-		t.Fatal("another connection was refused a write lock after the guard let the file go")
+		t.Fatal("write lock still refused after exclusive lock released")
 	}
 	if n, err := st.Admin().SessionRows(ctx); err != nil || n != 1 {
-		t.Fatalf("the store reads %d, %v after the guard", n, err)
+		t.Fatalf("SessionRows after exclusive lock = %d, %v", n, err)
 	}
 	if n := rawCount(t, path, `SELECT COUNT(*) FROM doctor_filler`); n != 50 {
-		t.Fatalf("the database holds %d rows of the log after the checkpoint, and the log held 50", n)
+		t.Fatalf("doctor_filler count = %d after checkpoint, want 50", n)
 	}
 }
 
-// Another connection with the file open keeps the guard from it: the refusal is contention with SQLite's busy answer in its chain, no
-// release comes back, and the store works again once the other connection let the file go
+// External locks block Exclusive with ErrContention wrapping SQLite busy errors until released.
 func TestExclusiveGuardRefusesAHeldFile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -504,22 +487,21 @@ func TestExclusiveGuardRefusesAHeldFile(t *testing.T) {
 	}
 	guard, release, err := st.Admin().Exclusive(ctx)
 	if guard != nil || release != nil || !errors.Is(err, fault.ErrContention) {
-		t.Fatalf("the guard of a held file answered %v, %v", guard, err)
+		t.Fatalf("contended Exclusive = %v, %v", guard, err)
 	}
 	if _, ok := errors.AsType[*sqlitex.Contended](err); !ok {
-		t.Fatalf("the refusal %v lost the busy answer it chains", err)
+		t.Fatalf("Exclusive error %v does not wrap sqlitex.ErrBusy", err)
 	}
 	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close()
 	if n, err := st.Admin().SessionRows(ctx); err != nil || n != 1 {
-		t.Fatalf("the store reads %d, %v after the refused guard", n, err)
+		t.Fatalf("SessionRows after refused Exclusive = %d, %v", n, err)
 	}
 }
 
-// The integrity check runs under an armed startup watchdog, whose progress lease it takes and renews while it runs, and it ends the
-// renewals before it answers
+// IntegrityCheck acquires, renews, and stops a startup watchdog progress lease while running.
 func TestIntegrityCheckUnderAWatchdog(t *testing.T) {
 	t.Parallel()
 	_, path := quietStore(t)
@@ -528,15 +510,14 @@ func TestIntegrityCheckUnderAWatchdog(t *testing.T) {
 	watchdog.Arm(time.Hour)
 	defer watchdog.Disarm()
 	if got := integrityCheck(ctx, path, time.Minute); got != sessions.IntegrityOK {
-		t.Fatalf("the quick check under a watchdog answers %q", got)
+		t.Fatalf("watchdog IntegrityCheck = %q", got)
 	}
 	stop := leaseWhile(ctx, integrityPhase, integrityLease)
 	stop()
 	stop()
 }
 
-// The epoch floor of a file without epochs is 0, an empty file too, and a file whose epochs can't be read refuses the restore with its
-// failure's kind and the way to the rescue
+// EpochFloor returns 0 for missing or empty databases and guides corrupt files toward Rescue in /storage on restore.
 func TestEpochFloorOfFilesWithoutEpochs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -554,18 +535,16 @@ func TestEpochFloorOfFilesWithoutEpochs(t *testing.T) {
 	t.Cleanup(func() { unlatch(path) })
 	a := st.Admin()
 	if floor, err := a.EpochFloor(ctx); err != nil || floor != 0 {
-		t.Fatalf("the epoch floor of an empty file is %d, %v", floor, err)
+		t.Fatalf("empty file EpochFloor = %d, %v", floor, err)
 	}
 	notADatabase(t, path)
 	floor, err := a.EpochFloor(ctx)
 	if err == nil || !errors.Is(err, fault.ErrCorrupt) || !strings.Contains(err.Error(), "Rescue in /storage") {
-		t.Fatalf("the epoch floor of a file that is not a database is %d, %v", floor, err)
+		t.Fatalf("non-database EpochFloor = %d, %v", floor, err)
 	}
 }
 
-// An archived copy is checked with no store behind it: a whole copy passes the full check and the cheap probe above the limit, and a
-// missing file, a file too small for a header, a file with no header and a file with a header and nothing readable fail, each with its
-// size when it has one
+// VerifyFile passes complete copies (above and below limit) and rejects missing, truncated, corrupt, and header-only files with sizes when present.
 func TestVerifyFileChecksAnArchivedCopy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -574,7 +553,7 @@ func TestVerifyFileChecksAnArchivedCopy(t *testing.T) {
 	dir := t.TempDir()
 	copied := filepath.Join(dir, "copy.db")
 	if ok, err := a.BackupTo(ctx, copied, 0); err != nil || !ok {
-		t.Fatalf("the copy answered %v, %v", ok, err)
+		t.Fatalf("BackupTo = %v, %v", ok, err)
 	}
 	info, err := os.Stat(copied)
 	if err != nil {
@@ -582,11 +561,11 @@ func TestVerifyFileChecksAnArchivedCopy(t *testing.T) {
 	}
 	for _, limit := range []int64{0, 1} {
 		if got := a.VerifyFile(ctx, copied, limit); !got.Valid || !got.Sized || got.Size != info.Size() || got.Message == "" {
-			t.Fatalf("the whole copy with the limit %d is %+v", limit, got)
+			t.Fatalf("VerifyFile(limit=%d) = %+v", limit, got)
 		}
 	}
 	if got := a.VerifyFile(ctx, filepath.Join(dir, "missing.db"), 0); got.Valid || got.Sized || got.Message == "" {
-		t.Fatalf("a missing file is %+v", got)
+		t.Fatalf("missing file VerifyFile = %+v", got)
 	}
 	files := map[string][]byte{
 		"small.db":       []byte("SQLite"),
@@ -606,7 +585,7 @@ func TestVerifyFileChecksAnArchivedCopy(t *testing.T) {
 	}
 }
 
-// An emergency copy takes its name only once whole and checked, and the two newest copies stay
+// Preflight creates verified backups atomically and retains only the newest two backups.
 func TestPreflightKeepsTheNewestTwo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -618,10 +597,10 @@ func TestPreflightKeepsTheNewestTwo(t *testing.T) {
 			t.Fatal(err)
 		}
 		if snapshot.Path == "" || snapshot.Bytes <= 0 || !fsx.IsFile(snapshot.Path) {
-			t.Fatalf("the emergency copy is %+v", snapshot)
+			t.Fatalf("Preflight = %+v", snapshot)
 		}
 		if got := rawCount(t, snapshot.Path, `SELECT COUNT(*) FROM sessions`); got != 1 {
-			t.Fatalf("the emergency copy holds %d sessions", got)
+			t.Fatalf("Preflight backup contains %d sessions", got)
 		}
 	}
 	entries, err := os.ReadDir(filepath.Dir(path))
@@ -639,13 +618,11 @@ func TestPreflightKeepsTheNewestTwo(t *testing.T) {
 		}
 	}
 	if kept != emergencyKept || staged != 0 {
-		t.Fatalf("%d emergency copies and %d staging copies are left", kept, staged)
+		t.Fatalf("%d backups and %d staging files remaining", kept, staged)
 	}
 }
 
-// The epoch floor is the highest epoch the file handed out. A restore of an older snapshot puts its sessions back, runs the step before
-// it once, keeps the epoch numbers from going back, gives the store the snapshot's permissions and leaves the snapshot as it was
-// (upstream _backup.py _restore_epoch_source and _restore_db_pages chmod the restored file to the snapshot's mode)
+// RestoreFrom restores snapshot pages in place, executes the pre-restore callback once, prevents EpochFloor regression, preserves file mode, and leaves snapshot intact.
 func TestRestoreKeepsTheEpochFloor(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -657,11 +634,11 @@ func TestRestoreKeepsTheEpochFloor(t *testing.T) {
 	}
 	a := st.Admin()
 	if floor, err := a.EpochFloor(ctx); err != nil || floor != int64(first) {
-		t.Fatalf("the epoch floor is %d, %v, and the epoch begun is %d", floor, err, first)
+		t.Fatalf("EpochFloor = %d, %v, expected %d", floor, err, first)
 	}
 	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
 	if copied, err := a.BackupTo(ctx, snapshot, 0); err != nil || !copied {
-		t.Fatalf("the copy answered %v, %v", copied, err)
+		t.Fatalf("BackupTo = %v, %v", copied, err)
 	}
 	madeSession(t, st)
 	if err := os.Chmod(snapshot, 0o640); err != nil {
@@ -674,7 +651,7 @@ func TestRestoreKeepsTheEpochFloor(t *testing.T) {
 	}
 	high, err := a.EpochFloor(ctx)
 	if err != nil || high <= int64(first) {
-		t.Fatalf("the epoch floor is %d, %v after two more epochs", high, err)
+		t.Fatalf("EpochFloor after two more epochs = %d, %v", high, err)
 	}
 	ran := 0
 	restored, err := a.RestoreFrom(ctx, snapshot, func() error {
@@ -682,7 +659,7 @@ func TestRestoreKeepsTheEpochFloor(t *testing.T) {
 		return nil
 	})
 	if err != nil || !restored || ran != 1 {
-		t.Fatalf("the restore answered %v, %v with the step before it run %d times", restored, err, ran)
+		t.Fatalf("RestoreFrom = %v, %v, callback runs = %d", restored, err, ran)
 	}
 	path, err := st.file()
 	if err != nil {
@@ -693,31 +670,30 @@ func TestRestoreKeepsTheEpochFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.PathSeparator == '/' && info.Mode().Perm() != 0o640 {
-		t.Fatalf("the restored store is %v, and the snapshot 0640", info.Mode().Perm())
+		t.Fatalf("restored file mode = %v, want 0640", info.Mode().Perm())
 	}
 	if floor, err := a.EpochFloor(ctx); err != nil || floor < high {
-		t.Fatalf("the epoch floor went from %d to %d, %v", high, floor, err)
+		t.Fatalf("EpochFloor regressed from %d to %d, %v", high, floor, err)
 	}
 	if n, err := a.SessionRows(ctx); err != nil || n != 1 {
-		t.Fatalf("the restored store holds %d sessions, %v", n, err)
+		t.Fatalf("restored store contains %d sessions, %v", n, err)
 	}
 	kept, err := sequences(ctx, snapshot)
 	if err != nil || kept["runtime_epochs"] != int64(first) {
-		t.Fatalf("the snapshot changed: %+v, %v", kept, err)
+		t.Fatalf("snapshot sequences modified: %+v, %v", kept, err)
 	}
-	refused, err := a.RestoreFrom(ctx, snapshot, func() error { return errors.New("the step before failed") })
-	if refused || err == nil || !strings.Contains(err.Error(), "the step before failed") {
-		t.Fatalf("a restore whose step before failed answered %v, %v", refused, err)
+	refused, err := a.RestoreFrom(ctx, snapshot, func() error { return errors.New("pre-restore failed") })
+	if refused || err == nil || !strings.Contains(err.Error(), "pre-restore failed") {
+		t.Fatalf("RestoreFrom with failing callback = %v, %v", refused, err)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.db")
 	notADatabase(t, bad)
 	if restored, err := a.RestoreFrom(ctx, bad, nil); restored || !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a snapshot that is not a database answered %v, %v", restored, err)
+		t.Fatalf("RestoreFrom non-database = %v, %v", restored, err)
 	}
 }
 
-// A file that is not a database fails the ledger table read and the session count with the corruption kind, has no ledger rows, and
-// answers its file as not there in the ledger rows of a path that does not exist
+// Non-database files fail LedgerTable and SessionRows with ErrCorrupt and report false for LedgerRows. Missing files report false for LedgerRows.
 func TestLedgerProbesOfFilesThatAreNoStore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -729,23 +705,20 @@ func TestLedgerProbesOfFilesThatAreNoStore(t *testing.T) {
 	notADatabase(t, path)
 	a := st.Admin()
 	if _, err := a.LedgerTable(ctx, path); !errors.Is(err, fault.ErrCorrupt) {
-		t.Fatalf("the ledger table of a file that is not a database answered %v", err)
+		t.Fatalf("non-database LedgerTable = %v", err)
 	}
 	if rows, err := a.LedgerRows(ctx, path); err != nil || rows {
-		t.Fatalf("the ledger rows of a file that is not a database answered %v, %v", rows, err)
+		t.Fatalf("non-database LedgerRows = %v, %v", rows, err)
 	}
 	if rows, err := a.LedgerRows(ctx, filepath.Join(t.TempDir(), "missing.db")); err != nil || rows {
-		t.Fatalf("the ledger rows of a missing file answered %v, %v", rows, err)
+		t.Fatalf("missing file LedgerRows = %v, %v", rows, err)
 	}
 	if _, err := a.SessionRows(ctx); !errors.Is(err, fault.ErrCorrupt) {
-		t.Fatalf("the session count of a file that is not a database answered %v", err)
+		t.Fatalf("non-database SessionRows = %v", err)
 	}
 }
 
-// The ledger probes and the row counts of files no store of this build made: a row in the admission ledger or in the worker executions
-// is a ledger row, a database without the ledger tables has none and no ledger table, and a store file without the tables of sessions
-// and messages, or that holds no database, has no row counts, which never means zero rows (upstream test_has_runtime_ledger_rows_matches,
-// test_has_runtime_ledger_table_answers_the_downgrade_guard_snapshot_probe, test_session_row_counts_match)
+// External schema probes distinguish databases with or without admissions/worker_executions and sessions/messages tables.
 func TestLedgerProbesAndRowCountsOfOtherFiles(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -779,14 +752,14 @@ func TestLedgerProbesAndRowCountsOfOtherFiles(t *testing.T) {
 	a := st.Admin()
 	for path, want := range map[string]bool{plain: false, admitted: true, executed: true} {
 		if rows, err := a.LedgerRows(ctx, path); err != nil || rows != want {
-			t.Fatalf("the ledger rows of %s read %v, %v; want %v", filepath.Base(path), rows, err, want)
+			t.Fatalf("LedgerRows(%s) = %v, %v, want %v", filepath.Base(path), rows, err, want)
 		}
 	}
 	if present, err := a.LedgerTable(ctx, plain); err != nil || present {
-		t.Fatalf("the ledger table of a database without one reads %v, %v", present, err)
+		t.Fatalf("LedgerTable without table = %v, %v", present, err)
 	}
 	if present, err := a.LedgerTable(ctx, admitted); err != nil || !present {
-		t.Fatalf("the ledger table of a database with one reads %v, %v", present, err)
+		t.Fatalf("LedgerTable with table = %v, %v", present, err)
 	}
 	for _, build := range []func(path string){
 		func(path string) { made(path, `CREATE TABLE notes (x TEXT)`) },
@@ -800,30 +773,29 @@ func TestLedgerProbesAndRowCountsOfOtherFiles(t *testing.T) {
 		build(path)
 		t.Cleanup(func() { unlatch(path) })
 		if rows, messages, ok := other.Admin().RowCounts(ctx); ok {
-			t.Fatalf("a store file without sessions counts %d sessions and %d messages", rows, messages)
+			t.Fatalf("RowCounts without full schema = %d, %d, %v", rows, messages, ok)
 		}
 	}
 }
 
-// The deferral record of a waiting rebuild reads back with its counts, holders and futility, beside the mark of detached indexes, and a
-// file without either has none
+// RebuildDeferral returns detached status and deferral metadata when recorded, and false/nil for missing or unconfigured files.
 func TestRebuildDeferralReadsTheRecord(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_, path := quietStore(t)
 	if detached, record, err := RebuildDeferral(ctx, path); err != nil || detached || record != nil {
-		t.Fatalf("a file without a waiting rebuild answered %v, %+v, %v", detached, record, err)
+		t.Fatalf("clean RebuildDeferral = %v, %+v, %v", detached, record, err)
 	}
 	rawRun(t, path, `INSERT INTO state_meta (key, value) VALUES ('`+staleKey+`', '1'), ('`+deferralKey+`', `+
 		`'{"attempts":4,"futile":true,"holder_pids":[12,34],"holders_attempts":3}')`)
 	detached, record, err := RebuildDeferral(ctx, path)
 	if err != nil || !detached || record == nil {
-		t.Fatalf("a waiting rebuild answered %v, %+v, %v", detached, record, err)
+		t.Fatalf("waiting RebuildDeferral = %v, %+v, %v", detached, record, err)
 	}
 	if record.Attempts != 4 || !record.Futile || !slices.Equal(record.Holders, []int{12, 34}) || record.HoldersAttempts != 3 {
-		t.Fatalf("the deferral record reads %+v", record)
+		t.Fatalf("unexpected Deferral record = %+v", record)
 	}
 	if detached, record, err := RebuildDeferral(ctx, filepath.Join(t.TempDir(), "missing.db")); err != nil || detached || record != nil {
-		t.Fatalf("a missing file answered %v, %+v, %v", detached, record, err)
+		t.Fatalf("missing file RebuildDeferral = %v, %+v, %v", detached, record, err)
 	}
 }

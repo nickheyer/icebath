@@ -23,7 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Events of a run a client that reads slowly may fall behind by before the oldest are dropped
+// Maximum queued run events for slow streaming clients before dropping oldest events.
 const backlog = 256
 
 type service struct {
@@ -31,7 +31,7 @@ type service struct {
 	curator *Curator
 }
 
-// Mounts the service of the curator, answering the curator it serves
+// Register mounts the curator gRPC service and returns its Curator instance.
 func Register(registry *server.Registry, cfg *config.Config, skillset *skills.Registry, runs *runner.Registry, stores *sessions.Registry,
 	toolset *tools.Registry, providers *provider.Registry) *Curator {
 	curator := &Curator{config: cfg, skills: skillset, runner: runs, sessions: stores, tools: toolset, providers: providers,
@@ -44,7 +44,7 @@ func (s *service) Mount(services *connect.Server) {
 	curatorv1connect.RegisterCuratorServiceHandler(services, s)
 }
 
-// Time of the stamp, none for the zero time
+// stamp converts at to a protobuf Timestamp, or nil if at is zero.
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -62,7 +62,7 @@ func described(run Run) *curatorv1.Run {
 	return out
 }
 
-// Refusal of a change the curator could not make, its words as a user reads them
+// refused converts a curator error into a user-facing Connect error.
 func refused(err error) error {
 	if errors.Is(err, ErrNoRun) {
 		return connect.NewError(connect.CodeNotFound, err.Error())
@@ -101,8 +101,7 @@ func (s *service) State(ctx context.Context, request *curatorv1.StateRequest) (*
 	return response, nil
 }
 
-// Starts a run in the background and tells each step of it while the client listens. A client that goes away leaves the run going on to
-// its end
+// Run starts a curator run in the background and streams progress events until completion or client disconnect.
 func (s *service) Run(ctx context.Context, request *curatorv1.RunRequest, out curatorv1connect.CuratorServiceRunServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -120,7 +119,7 @@ func (s *service) Run(ctx context.Context, request *curatorv1.RunRequest, out cu
 		default:
 		}
 	}
-	// Whether the client went away: the end of a run it left is told to the user on the profile, as that of a run nobody watched
+	// Track client disconnect so unhandled completions notify the profile user.
 	var listening sync.Mutex
 	gone := false
 	heard := func(run Run, err error) bool {
@@ -153,14 +152,14 @@ func (s *service) Run(ctx context.Context, request *curatorv1.RunRequest, out cu
 				return err
 			}
 		case done := <-finished:
-			// Every step was told before the run ended, so what is left of them goes ahead of its end
+			// Flush buffered events before emitting the final completion event.
 			for len(events) > 0 {
 				if err := send(<-events); err != nil {
 					return err
 				}
 			}
 			if done.err != nil {
-				problem := Event{Line: "The run could not be kept in Runs. " + strs.Sentence(done.err.Error()), Tone: curatorv1.Tone_TONE_WARN}
+				problem := Event{Line: "Failed to save run in Runs. " + strs.Sentence(done.err.Error()), Tone: curatorv1.Tone_TONE_WARN}
 				if err := send(problem); err != nil {
 					return err
 				}
@@ -193,12 +192,12 @@ func (s *service) Pause(ctx context.Context, request *curatorv1.PauseRequest) (*
 		return nil, refused(err)
 	}
 	if request.GetPaused() {
-		return &curatorv1.ChangeResponse{Message: "The curator waits until you resume it."}, nil
+		return &curatorv1.ChangeResponse{Message: "The curator is paused until resumed."}, nil
 	}
-	return &curatorv1.ChangeResponse{Message: "The curator runs on its own again."}, nil
+	return &curatorv1.ChangeResponse{Message: "Automatic curator runs are enabled again."}, nil
 }
 
-// Changes one skill of the profile the request names, answering what became of it
+// skill runs a single-skill action for the requested profile.
 func (s *service) skill(ctx context.Context, profile string, change func(cfg *config.Config) (string, error)) (*curatorv1.ChangeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -301,7 +300,7 @@ func (s *service) Revert(ctx context.Context, request *curatorv1.RevertRequest) 
 		return nil, err
 	}
 	if err := s.curator.Revert(ctx, cfg, request.GetId()); err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "The change could not be taken back. "+err.Error())
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Failed to revert change. "+err.Error())
 	}
-	return &curatorv1.ChangeResponse{Message: "The change was reverted. The revert is recorded as a new change, so you can revert it too."}, nil
+	return &curatorv1.ChangeResponse{Message: "Change reverted. The revert is recorded as a new change and can also be reverted."}, nil
 }

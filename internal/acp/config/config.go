@@ -2,10 +2,10 @@ package config
 
 const (
 	Key = "acp"
-	// Whether the profile answers the editors that reach it
+	// Enable editor connections over ACP.
 	Enabled = Key + ".enabled"
-	// How the agent asks before it changes a file in a session an editor makes, until the editor says otherwise for the session
+	// Default edit approval policy for new editor sessions.
 	Edits = Key + ".edits"
-	// Most characters an editor is shown of one result of a tool
+	// Maximum characters per tool result sent to editors.
 	ToolOutputLimit = Key + ".tool_output_max_chars"
 )

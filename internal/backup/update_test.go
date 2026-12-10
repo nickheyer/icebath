@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// emergencyDamaged makes a database at path whose table has a leaf page in its second half damaged the way a torn write damages one: its
-// cell pointers point past the end of the page
+// emergencyDamaged creates a SQLite database with a corrupt leaf page in the second half of the file.
 func emergencyDamaged(t *testing.T, path string) {
 	t.Helper()
 	run(t, path, `CREATE TABLE kept (word TEXT)`,
@@ -18,14 +17,14 @@ func emergencyDamaged(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The page size is the two bytes at offset 16 of the header, where 1 stands for 65536
+	// Page size is stored at header bytes 16..18 (value 1 represents 65536).
 	size := int(binary.BigEndian.Uint16(data[16:18]))
 	if size == 1 {
 		size = 1 << 16
 	}
 	for at := len(data) / size / 2; at < len(data)/size; at++ {
 		page := data[at*size : (at+1)*size]
-		// A leaf page of a table starts with the type 13
+		// Page type 13 indicates a table B-tree leaf page.
 		if page[0] != 13 {
 			continue
 		}
@@ -37,11 +36,10 @@ func emergencyDamaged(t *testing.T, path string) {
 		}
 		return
 	}
-	t.Fatalf("%s has no leaf page of a table in its second half", path)
+	t.Fatalf("no table leaf page found in second half of %s", path)
 }
 
-// An emergency copy of a file that holds no database fails: it makes no copy, leaves no staging copy and keeps every earlier emergency
-// copy (upstream test_preflight_backup_of_a_zeroed_file_raises_the_same)
+// Verify emergencyCopy fails on non-database files, cleans up staging files, and preserves prior emergency copies.
 func TestEmergencyCopyOfAZeroedFileKeepsTheEarlierCopies(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.db")
@@ -53,7 +51,7 @@ func TestEmergencyCopyOfAZeroedFileKeepsTheEarlierCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if made, _, err := emergencyCopy(t.Context(), path); err == nil {
-		t.Fatalf("an emergency copy of a zeroed file was made at %s", made)
+		t.Fatalf("expected error for zeroed file, got %s", made)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -64,21 +62,20 @@ func TestEmergencyCopyOfAZeroedFileKeepsTheEarlierCopies(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	if want := []string{"state.db", earlier}; !slices.Equal(names, want) {
-		t.Fatalf("the folder holds %v after the failed copy; want %v", names, want)
+		t.Fatalf("directory contents = %v, want %v", names, want)
 	}
 }
 
-// The quick check that an emergency copy larger than the limit of sqlitex.Check passes as well finds a damaged page, and passes a whole
-// copy (upstream preflight_backup, PRAGMA quick_check on the staged copy)
+// Verify emergencyQuickCheck detects corrupt pages and passes healthy databases.
 func TestEmergencyQuickCheckFindsADamagedPage(t *testing.T) {
 	dir := t.TempDir()
 	whole, damaged := filepath.Join(dir, "whole.db"), filepath.Join(dir, "damaged.db")
 	run(t, whole, `CREATE TABLE kept (word TEXT)`, `INSERT INTO kept VALUES ('one')`)
 	emergencyDamaged(t, damaged)
 	if err := emergencyQuickCheck(t.Context(), whole); err != nil {
-		t.Fatalf("a whole copy failed the quick check: %v", err)
+		t.Fatalf("quick check failed on valid database: %v", err)
 	}
 	if err := emergencyQuickCheck(t.Context(), damaged); err == nil {
-		t.Fatal("a copy with a damaged page passed the quick check")
+		t.Fatal("expected quick check to fail on corrupt database")
 	}
 }

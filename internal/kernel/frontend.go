@@ -12,49 +12,46 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// Frontend is a program a user works in, for example a terminal app. It reaches icebath only through the client the kernel connects for
-// it. A run with a nil Frontend still serves and runs commands.
+// Frontend is a user-facing UI such as a terminal app that communicates with icebath through the kernel client.
+// When nil, the program runs headless as a server or CLI.
 type Frontend interface {
-	// Runs the program on the connection until the user quits. A *Rejoin error asks the kernel to connect again for another profile and to
-	// call Run once more with the new connection
+	// Run executes the frontend until exit. Returning *Rejoin requests reconnection for another profile.
 	Run(ctx context.Context, conn *connect.Client) error
 }
 
-// Seated is a frontend that wants the kernel's handle for its terminal. Seat is called once, before the first connection is made.
+// Seated is an optional interface for frontends that need the kernel's Terminal handle before the first connection.
 type Seated interface {
 	Seat(terminal *Terminal)
 }
 
-// Reacher is a frontend that follows where its connection goes. Reached is called after every change, from any goroutine, with the changes
-// in order. It must return quickly.
+// Reacher is an optional interface for frontends that track connection target changes in order. Implementations must return quickly.
 type Reacher interface {
 	Reached(reach Reach)
 }
 
-// Sayer is a frontend that can show a line to the user, at once or when it opens. The kernel gives it warnings and notes about a new
-// connection.
+// Sayer is an optional interface for frontends that display startup warnings and connection notices.
 type Sayer interface {
 	Say(text string)
 }
 
-// Shedder is a frontend that can free memory it keeps for drawing. When all is false it frees only the part it can rebuild cheaply.
+// Shedder is an optional interface for frontends that release cached rendering memory. When all is false, only cheap-to-rebuild state
+// should be freed.
 type Shedder interface {
 	Shed(all bool)
 }
 
-// Mover is a frontend that can end its own run for a move to another profile's server, for example to save its layout first. Its Run then
-// returns a *Rejoin for the profile. For a frontend without it, the kernel cancels the run's context with a *Rejoin cause.
+// Mover is an optional interface for frontends that can save layout and exit with *Rejoin when switching profiles. Otherwise the kernel
+// cancels the run context with *Rejoin.
 type Mover interface {
 	Move(profile string)
 }
 
-// Speaker is a frontend that draws its own texts in a language. Speak gives it the language the kernel resolved for the window.
+// Speaker is an optional interface for frontends that localize UI text using the resolved language.
 type Speaker interface {
 	Speak(language *lang.Language)
 }
 
-// Rejoin is the error a frontend's run ends with when the terminal must be connected again for a profile, because that profile uses another
-// server.
+// Rejoin signals that the frontend must reconnect to another server for Profile.
 type Rejoin struct {
 	Profile string
 }
@@ -63,29 +60,27 @@ func (r *Rejoin) Error() string {
 	return "reconnecting for profile " + r.Profile
 }
 
-// Open is a session that a frontend shows in a window.
+// Open identifies a session displayed in a frontend window.
 type Open struct {
 	Profile string
 	ID      string
 }
 
-// Reach says where a frontend's connection goes.
+// Reach describes the frontend's current server connection state.
 type Reach struct {
-	// The profile this connection was made for
+	// Profile is the active profile for this connection.
 	Profile string
-	// Address for the server the connection reaches, empty for this terminal's own server
+	// Server is the remote server address, or empty when using the local in-process server.
 	Server string
-	// Address in the form a user reads for the profile's server, while the terminal stays on its own server because that server did not
-	// answer or work was still running here. Empty at every other time
+	// Fell is the configured remote server address while temporarily falling back to the local server; empty otherwise.
 	Fell string
-	// Whether that server answers again
+	// Answers reports whether the fallback remote server is reachable again.
 	Answers bool
-	// Moves the terminal to that server. It takes the sessions the frontend shows and returns the reason when the move can't happen. nil
-	// while Fell is empty
+	// Move switches the terminal to the remote server if open sessions allow it; nil when Fell is empty.
 	Move func(open []Open) error
 }
 
-// Terminal is the kernel's handle for the terminal a frontend runs in.
+// Terminal exposes kernel connection and environment helpers to a frontend.
 type Terminal struct {
 	window   *client.Window
 	getenv   func(profile, name string) string
@@ -93,36 +88,36 @@ type Terminal struct {
 	connects func(profile string) bool
 }
 
-// Window returns the window the terminal's requests go through. Its profile follows the profile the frontend switches it to.
+// Window returns the client window, which tracks profile switches made by the frontend.
 func (t *Terminal) Window() *client.Window {
 	return t.window
 }
 
-// Getenv reads an environment variable for work this terminal does itself, for example a sign-in's proxy. On this terminal's own server it
-// reads the profile's value, where an empty profile means the window's profile. On another computer's server it reads this computer's value.
+// Getenv reads an environment variable for local operations, using the profile value locally (or window profile when empty) and the host
+// value when connected remotely.
 func (t *Terminal) Getenv(profile, name string) string {
 	return t.getenv(profile, name)
 }
 
-// Refuses returns the reason the terminal can't move to the server a profile uses, and an empty text when it can. An empty backend means
-// the server saved for the profile. The then argument words the action the user wanted, for example move, and the reason ends with it.
+// Refuses returns a non-empty reason if switching to the profile's server is blocked, ending with the requested action verb. An empty
+// backend checks the saved server for the profile.
 func (t *Terminal) Refuses(profile, backend, then string) string {
 	return t.refuses(profile, backend, then)
 }
 
-// Connects reports whether a switch to the profile needs a connection to another server.
+// Connects reports whether switching to profile requires connecting to a different server.
 func (t *Terminal) Connects(profile string) bool {
 	return t.connects(profile)
 }
 
-// Asks the frontend to free its drawing memory, when it has that ability
+// shed asks the frontend to release cached rendering memory if supported.
 func (p *Program) shed(all bool) {
 	if shedder, ok := p.front.(Shedder); ok {
 		shedder.Shed(all)
 	}
 }
 
-// Shows a line in the frontend. A frontend that can't show lines gets it in the log
+// say displays text in the frontend or logs it as a warning if unsupported.
 func (p *Program) say(text string) {
 	if text = strings.TrimSpace(text); text == "" {
 		return
@@ -134,8 +129,7 @@ func (p *Program) say(text string) {
 	log.Warn().Msg(text)
 }
 
-// Changes where the frontend's connection goes and passes the new state to the frontend. A frontend hears nothing before the first
-// connection is made. The lock stays closed during the call, so the frontend gets every state in the order it was set
+// reached updates the connection state under reachMu and notifies Reacher frontends in order.
 func (p *Program) reached(change func(reach *Reach)) {
 	p.reachMu.Lock()
 	defer p.reachMu.Unlock()
@@ -145,7 +139,7 @@ func (p *Program) reached(change func(reach *Reach)) {
 	}
 }
 
-// Ends the frontend's run so the kernel connects again for the profile. It does nothing while no run is active
+// move triggers a frontend reconnect for profile, or cancels the active run with *Rejoin.
 func (p *Program) move(profile string) {
 	if mover, ok := p.front.(Mover); ok {
 		mover.Move(profile)
@@ -159,7 +153,7 @@ func (p *Program) move(profile string) {
 	}
 }
 
-// Runs the frontend once on the connection. A move asked during the run ends it with a *Rejoin
+// run executes the frontend once and returns *Rejoin if interrupted by move.
 func (p *Program) run(ctx context.Context, conn *connect.Client) error {
 	ctx, end := context.WithCancelCause(ctx)
 	p.runMu.Lock()

@@ -16,8 +16,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns each profile's trajectory folder when its Folder setting puts it outside the profile folder and the settings folder.
-// Each is removed with its profile's data.
+// Leftovers returns external trajectory folders configured outside the profile and config directories.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {

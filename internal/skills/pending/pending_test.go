@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// A write of a scheduled job, the agent's turn in a run nobody watches, to the skill: its whole text as the payload holds it
+// Scheduled-job write targeting skill with content in payload.
 func job(target, content string) Record {
 	return Record{Subsystem: Skills, Action: "edit", Summary: " rewrite skill '" + target + "' ", Origin: Foreground, Source: "cron",
-		Session: "s1", Reason: "Nobody was there to approve it.", Target: target,
+		Session: "s1", Reason: "No user was available to approve it.", Target: target,
 		Payload: json.RawMessage(`{"action": "edit", "name": "` + target + `", "content": "` + content + `"}`)}
 }
 
@@ -37,8 +37,7 @@ func ids(records []Record) []string {
 	return out
 }
 
-// A skill tree beside the queue, and the apply a skill write makes there: SKILL.md of the payload's name holding its content, refused
-// when the payload says the skill must hold a text it does not
+// Skill directory and apply helper that writes SKILL.md and enforces an expected prior value when set.
 type tree struct{ dir string }
 
 func (s tree) apply(r Record) error {
@@ -49,7 +48,7 @@ func (s tree) apply(r Record) error {
 	file := filepath.Join(s.dir, write.Name, "SKILL.md")
 	if write.Expect != "" {
 		if now, _ := os.ReadFile(file); string(now) != write.Expect {
-			return errors.New("the skill changed since.")
+			return errors.New("skill changed since")
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
@@ -87,11 +86,11 @@ func TestAWriteThatWaits(t *testing.T) {
 	}
 	for _, key := range []string{"id", "subsystem", "action", "summary", "origin", "created_at", "payload"} {
 		if _, ok := shape[key]; !ok {
-			t.Errorf("the record lacks alpha's %q: %s", key, data)
+			t.Errorf("record missing expected key %q: %s", key, data)
 		}
 	}
 	if payload, _ := shape["payload"].(map[string]any); payload["content"] != "one" {
-		t.Fatalf("the payload on disk is no object of the write: %s", data)
+		t.Fatalf("unexpected payload on disk: %s", data)
 	}
 	if got, err := q.Get(held.ID); err != nil || !reflect.DeepEqual(got, held) {
 		t.Fatalf("read back %+v, %v\nheld      %+v", got, err, held)
@@ -106,37 +105,37 @@ func TestAWriteThatWaits(t *testing.T) {
 		t.Fatalf("waiting %v, %d unreadable, %v", ids(records), unreadable, err)
 	}
 	if _, err := q.Get("../" + second.ID); !errors.Is(err, ErrGone) {
-		t.Fatalf("a path that leaves the folder reads %v", err)
+		t.Fatalf("traversal ID returned %v, want ErrGone", err)
 	}
 	if _, err := q.Stage(context.Background(), Record{Payload: json.RawMessage("{not json")}); !errors.Is(err, ErrPayload) {
-		t.Fatalf("a payload that is no JSON is held: %v", err)
+		t.Fatalf("invalid JSON payload returned %v, want ErrPayload", err)
 	}
 	if nobody := hold(t, q, Record{Subsystem: Memory, Action: "add"}); nobody.Origin != Foreground || string(nobody.Payload) != "{}" {
-		t.Fatalf("a write naming nobody %+v", nobody)
+		t.Fatalf("defaulted record = %+v", nobody)
 	}
 }
 
 func TestAWriteApproved(t *testing.T) {
 	q, skills := Of(t.TempDir(), Skills), tree{t.TempDir()}
 	held := hold(t, q, job("alpha", "one"))
-	failed := errors.New("The disk is full.")
+	failed := errors.New("disk full")
 	if err := q.Take(context.Background(), held.ID, func(Record) error { return failed }); !errors.Is(err, failed) {
 		t.Fatalf("take %v", err)
 	}
 	if got, err := q.Get(held.ID); err != nil || !reflect.DeepEqual(got, held) {
-		t.Fatalf("a write that could not be applied: %+v, %v", got, err)
+		t.Fatalf("failed apply mutated queue item: %+v, %v", got, err)
 	}
 	if skills.read(t, "alpha") != "" {
-		t.Fatal("a write that failed changed the skill")
+		t.Fatal("failed write modified skill")
 	}
 	if err := q.Take(context.Background(), held.ID, skills.apply); err != nil {
 		t.Fatal(err)
 	}
 	if skills.read(t, "alpha") != "one" {
-		t.Fatalf("the skill holds %q", skills.read(t, "alpha"))
+		t.Fatalf("skill content = %q, want %q", skills.read(t, "alpha"), "one")
 	}
 	if records, _, _ := q.List(); len(records) != 0 {
-		t.Fatalf("an applied write waits: %v", ids(records))
+		t.Fatalf("applied write still pending: %v", ids(records))
 	}
 	if err := q.Take(context.Background(), held.ID, skills.apply); !errors.Is(err, ErrGone) {
 		t.Fatalf("applied twice: %v", err)
@@ -151,10 +150,10 @@ func TestAWriteRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := q.Discard(context.Background(), held.ID); !errors.Is(err, ErrGone) {
-		t.Fatalf("refused twice: %v", err)
+		t.Fatalf("discarded twice: %v", err)
 	}
 	if err := q.Take(context.Background(), held.ID, skills.apply); !errors.Is(err, ErrGone) || skills.read(t, "alpha") != "" {
-		t.Fatalf("a refused write applied: %v", err)
+		t.Fatalf("discarded write applied: %v", err)
 	}
 	if records, _, _ := q.List(); !reflect.DeepEqual(records, []Record{kept}) {
 		t.Fatalf("waiting %v", ids(records))
@@ -180,17 +179,17 @@ func TestAWriteChangedBeforeItIsApproved(t *testing.T) {
 		t.Fatalf("read back %+v\nwant      %+v", got, want)
 	}
 	if err := q.Take(context.Background(), held.ID, skills.apply); err != nil || skills.read(t, "alpha") != "as you changed it" {
-		t.Fatalf("approving applied %q, %v: not what the user changed it to", skills.read(t, "alpha"), err)
+		t.Fatalf("approved write applied %q (%v); expected revised content", skills.read(t, "alpha"), err)
 	}
 	if _, err := q.Revise(context.Background(), "abcdef12", change); !errors.Is(err, ErrGone) {
-		t.Fatalf("changed one never held: %v", err)
+		t.Fatalf("revising missing record returned %v, want ErrGone", err)
 	}
 	other := hold(t, q, job("beta", "two"))
 	if _, err := q.Revise(context.Background(), other.ID, Record{Payload: json.RawMessage("{")}); !errors.Is(err, ErrPayload) {
-		t.Fatalf("a change that is no JSON: %v", err)
+		t.Fatalf("invalid JSON revision returned %v, want ErrPayload", err)
 	}
 	if got, _ := q.Get(other.ID); !reflect.DeepEqual(got, other) {
-		t.Fatalf("a change refused altered the write: %+v", got)
+		t.Fatalf("rejected revision altered record: %+v", got)
 	}
 }
 
@@ -198,20 +197,20 @@ func TestWritesExpire(t *testing.T) {
 	q, skills := Of(t.TempDir(), Skills), tree{t.TempDir()}
 	held := hold(t, q, job("alpha", "one"))
 	if gone, err := q.Expire(context.Background(), 0, time.Now().Add(24*time.Hour)); err != nil || len(gone) != 0 {
-		t.Fatalf("no age expired %v, %v", ids(gone), err)
+		t.Fatalf("zero age expired %v, %v", ids(gone), err)
 	}
 	if gone, _ := q.Expire(context.Background(), 48*time.Hour, time.Now().Add(24*time.Hour)); len(gone) != 0 {
-		t.Fatalf("a write younger than the age expired: %v", ids(gone))
+		t.Fatalf("non-expired write removed: %v", ids(gone))
 	}
 	gone, err := q.Expire(context.Background(), 48*time.Hour, time.Now().Add(72*time.Hour))
 	if err != nil || !reflect.DeepEqual(gone, []Record{held}) {
 		t.Fatalf("expired %v, %v", ids(gone), err)
 	}
 	if records, _, _ := q.List(); len(records) != 0 {
-		t.Fatalf("an expired write waits: %v", ids(records))
+		t.Fatalf("expired write still pending: %v", ids(records))
 	}
 	if err := q.Take(context.Background(), held.ID, skills.apply); !errors.Is(err, ErrGone) || skills.read(t, "alpha") != "" {
-		t.Fatalf("an expired write applied: %v", err)
+		t.Fatalf("expired write applied: %v", err)
 	}
 }
 
@@ -236,16 +235,16 @@ func TestTwoWritesToOneSkill(t *testing.T) {
 	if upTo, after := Chain(records, beta.ID); !reflect.DeepEqual(upTo, []Record{beta}) || len(after) != 0 {
 		t.Fatalf("up to %v, after %v", ids(upTo), ids(after))
 	}
-	// Approving the second applies the first before it, in the order they were made
+	// Approving the second write applies the first prerequisite before it in order.
 	for _, r := range upTo {
 		if err := q.Take(context.Background(), r.ID, skills.apply); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if skills.read(t, "alpha") != "two" {
-		t.Fatalf("alpha holds %q", skills.read(t, "alpha"))
+		t.Fatalf("alpha content = %q, want %q", skills.read(t, "alpha"), "two")
 	}
-	// The skill changes under the third, which then conflicts: it and the writes after it to the skill are refused together
+	// Editing the skill externally causes the third write and dependent writes to conflict.
 	if err := os.WriteFile(filepath.Join(skills.dir, "alpha", "SKILL.md"), []byte("by hand"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +254,7 @@ func TestTwoWritesToOneSkill(t *testing.T) {
 		t.Fatalf("up to %v, after %v", ids(upTo), ids(after))
 	}
 	if err := q.Take(context.Background(), third.ID, skills.apply); err == nil || !strings.Contains(err.Error(), "changed since") {
-		t.Fatalf("a conflicting write applied: %v", err)
+		t.Fatalf("conflicting write applied unexpectedly: %v", err)
 	}
 	for _, r := range append(upTo, after...) {
 		if err := q.Discard(context.Background(), r.ID); err != nil {
@@ -263,22 +262,22 @@ func TestTwoWritesToOneSkill(t *testing.T) {
 		}
 	}
 	if records, _, _ := q.List(); !reflect.DeepEqual(records, []Record{beta}) || skills.read(t, "alpha") != "by hand" {
-		t.Fatalf("waiting %v, alpha holds %q", ids(records), skills.read(t, "alpha"))
+		t.Fatalf("waiting %v, alpha content %q", ids(records), skills.read(t, "alpha"))
 	}
 	lone := hold(t, q, Record{Subsystem: Skills, Action: "edit"})
 	records, _, _ = q.List()
 	if upTo, after := Chain(records, lone.ID); !reflect.DeepEqual(upTo, []Record{lone}) || len(after) != 0 {
-		t.Fatalf("a write to nothing named chains %v and %v", ids(upTo), ids(after))
+		t.Fatalf("untargeted write chained unexpectedly: %v / %v", ids(upTo), ids(after))
 	}
 	if upTo, after := Chain(records, "zz"); upTo != nil || after != nil {
-		t.Fatal("a write not waiting chains")
+		t.Fatal("missing ID produced non-nil chain")
 	}
 }
 
 func TestWhenAPersonLastLooked(t *testing.T) {
 	q := Of(t.TempDir(), Skills)
 	if !q.Seen().IsZero() {
-		t.Fatal("looked at before anyone did")
+		t.Fatal("Seen returned non-zero before Look was called")
 	}
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	if err := q.Look(now); err != nil {
@@ -288,6 +287,6 @@ func TestWhenAPersonLastLooked(t *testing.T) {
 		t.Fatalf("seen %v", q.Seen())
 	}
 	if records, unreadable, _ := q.List(); len(records) != 0 || unreadable != 0 || !slices.Equal(ids(records), nil) {
-		t.Fatal("the note of a look reads as a write")
+		t.Fatal("seen timestamp file appeared in pending writes")
 	}
 }

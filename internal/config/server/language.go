@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// The listing in the language of the request: every group, section, setting and option said by its structural name, otherwise by its
-// English
+// spoken translates groups, sections, settings, options, and entry fields in response into language l.
 func spoken(l *lang.Language, response *configv1.ListResponse) {
 	if l == lang.English {
 		return
@@ -25,24 +24,21 @@ func spoken(l *lang.Language, response *configv1.ListResponse) {
 	}
 }
 
-// The words of a setting in the language: setting:<key> for one of its own, setting:<table>/<field> for a declared field of the entries
-// of a table, the same name whether the table declares it or it is listed below one entry of the table, so one field has one name
+// settingSaid translates a setting message using setting:<key> or setting:<table>/<field> for entry fields.
 func settingSaid(l *lang.Language, setting *configv1.Setting, table string) {
 	if l == lang.English || setting == nil {
 		return
 	}
 	id := setting.Key
 	if table != "" && setting.Key != table {
-		// A field listed below one entry is keyed by the table, the name of the entry and the field's key as declared
+		// Entry fields are keyed as <table>/<field> regardless of the specific entry name.
 		_, field, _ := strings.Cut(strings.TrimPrefix(setting.Key, table+"."), ".")
 		id = table + "/" + field
 	}
 	said(l, setting, id)
 }
 
-// Says the words of the setting named by its structural id, each of its options (option:<id>=<value>) and each field of its entries
-// (<id>/<field>). Words said already are left as they are, so an entry several fields share is said once whatever the number of times
-// it is reached
+// said translates a setting, its options, and any nested entry fields using id as the translation key base.
 func said(l *lang.Language, setting *configv1.Setting, id string) {
 	name := "setting:" + id
 	setting.Title = l.Copy(name+":title", setting.Title)

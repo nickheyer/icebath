@@ -19,9 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The worker context's budgets keep it within the model's context: how many closed attempts and comments it shows, and how many
-// characters it shows for a summary, error or metadata, for the body and for one comment. Text past a budget is cut with a marker that
-// says how much was left out.
+// Context rendering budgets to cap history, comments, and field lengths.
 const (
 	contextAttempts = 10
 	contextComments = 30
@@ -30,12 +28,10 @@ const (
 	contextComment  = 2 << 10
 )
 
-// Time a worker's commands are given less than the task's own limit, so a command never outlasts the task: the dispatcher raises the
-// limit of the worker's commands by it, and the worker context tells the limit it comes to
+// TerminalGrace reserves headroom between command timeout and task max runtime.
 const TerminalGrace = 30 * time.Second
 
-// What a worker of the task reads first, in Markdown: the task and where it works, its attachments, its earlier attempts, the results of
-// its done parents, the recent work of its assignee on other tasks and its comments, each part cut to its limit
+// Context renders the worker prompt context in Markdown for a task.
 func (s *Store) Context(ctx context.Context, id string) (string, error) {
 	task, err := s.Task(ctx, id)
 	if err != nil {
@@ -69,7 +65,7 @@ func (s *Store) Context(ctx context.Context, id string) (string, error) {
 		add("Project:  " + s.boards.ProjectName(task.Project))
 	}
 	if task.MaxRuntime > 0 {
-		// The worker's commands may run as long as the task less the grace, when that is longer than the profile lets them
+		// Cap command timeout at task runtime minus grace when larger than the profile default.
 		timeout := max(s.settings(task.Assignee).GetDuration(terminalconfig.Timeout), task.MaxRuntime-TerminalGrace, time.Second)
 		add(fmt.Sprintf("Max runtime: %ds", int64(task.MaxRuntime/time.Second)))
 		add(fmt.Sprintf("Terminal timeout: %ds", int64(timeout/time.Second)))
@@ -108,7 +104,7 @@ func (s *Store) Context(ctx context.Context, id string) (string, error) {
 		}
 		first := len(ended) - len(shown) + 1
 		for i, run := range shown {
-			add(fmt.Sprintf("### Attempt %d — %s (%s, %s)", first+i, cmp.Or(run.Outcome, "ended"), cmp.Or(run.Profile, "(unknown)"),
+			add(fmt.Sprintf("### Attempt %d - %s (%s, %s)", first+i, cmp.Or(run.Outcome, "ended"), cmp.Or(run.Profile, "(unknown)"),
 				contextStamp(run.Started, now)))
 			if strings.TrimSpace(run.Summary) != "" {
 				add(contextCap(run.Summary, contextField))
@@ -191,7 +187,7 @@ func (s *Store) Context(ctx context.Context, id string) (string, error) {
 	return strings.TrimRightFunc(strings.Join(lines, "\n"), unicode.IsSpace) + "\n", nil
 }
 
-// Lines of the five runs the assignee of the task completed last on other tasks of the board, newest first
+// recentWork returns formatted summaries of up to 5 recent completed runs by the task's assignee.
 func (s *Store) recentWork(ctx context.Context, task Task, now time.Time) ([]string, error) {
 	var lines []string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -208,7 +204,7 @@ func (s *Store) recentWork(ctx context.Context, task Task, now time.Time) ([]str
 			if err := rows.Scan(&id, &title, &summary, &ended); err != nil {
 				return err
 			}
-			lines = append(lines, fmt.Sprintf("- %s — %s (%s): %s", id, title, contextStamp(timeOf(ended), now),
+			lines = append(lines, fmt.Sprintf("- %s - %s (%s): %s", id, title, contextStamp(timeOf(ended), now),
 				cmp.Or(contextCap(strs.Line(summary), contextField), "(no summary)")))
 		}
 		return rows.Err()
@@ -216,7 +212,7 @@ func (s *Store) recentWork(ctx context.Context, task Task, now time.Time) ([]str
 	return lines, err
 }
 
-// The newest items up to the limit, and the note of how many earlier ones were left out, empty when none was
+// contextTail returns the newest limit items and an omission note if earlier items were truncated.
 func contextTail[T any](items []T, limit int, noun string) ([]T, string) {
 	omitted := len(items) - limit
 	if omitted <= 0 {
@@ -228,7 +224,7 @@ func contextTail[T any](items []T, limit int, noun string) ([]T, string) {
 	return items[omitted:], fmt.Sprintf("_(%d earlier %s omitted, showing most recent %d)_", omitted, noun, limit)
 }
 
-// The text trimmed, cut at the limit of characters with a note of how many more there were
+// contextCap trims text and truncates it to limit runes with a truncation marker.
 func contextCap(text string, limit int) string {
 	text = strings.TrimSpace(text)
 	if count := utf8.RuneCountInString(text); count > limit {
@@ -237,7 +233,7 @@ func contextCap(text string, limit int) string {
 	return text
 }
 
-// The local date and minute of the time, with how long ago it was
+// contextStamp formats a local timestamp with its relative age.
 func contextStamp(at, now time.Time) string {
 	if at.IsZero() {
 		return "(unknown)"
@@ -249,7 +245,7 @@ func contextStamp(at, now time.Time) string {
 	return shown
 }
 
-// How long ago the time was: just now, minutes, hours or days. Empty for no time
+// contextAge formats a compact relative duration, or empty for zero time.
 func contextAge(at, now time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -266,11 +262,7 @@ func contextAge(at, now time.Time) string {
 	}
 }
 
-// The metadata of a run as one line of JSON, cut at the limit of a field. Empty for none. Every text, key and number in it that holds a
-// credential is masked as redact.Structured masks it, the values every profile holds among them, as a run of any profile of the board
-// wrote it and a worker of any profile reads it: the shape is kept, so a secret under any key is masked whole while the safe values beside
-// it stay, and metadata the redaction cannot vouch for shows as its content-free mark. Masked before it is cut, so no part of a secret is
-// left where the cut falls
+// contextMetadata formats redacted run metadata as a truncated single-line JSON snippet.
 func contextMetadata(metadata map[string]any) string {
 	if len(metadata) == 0 {
 		return ""
@@ -282,8 +274,7 @@ func contextMetadata(metadata map[string]any) string {
 	return "_metadata_: `" + contextCap(text, contextField) + "`"
 }
 
-// JSON of the value as the board writes it for people and models to read: keys sorted, a space after every colon and comma, nothing
-// escaped for HTML
+// spacedJSON encodes value without HTML escaping and adds spaces after colons and commas.
 func spacedJSON(value any) (string, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)

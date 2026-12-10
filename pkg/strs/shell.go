@@ -6,13 +6,12 @@ import (
 	"strings"
 )
 
-// Words of a command line split as a POSIX shell splits them, honoring quotes and backslashes: a backslash takes the next character as it
-// is, inside double quotes only a $, a backquote, a double quote or another backslash, any other keeping its backslash, and a backslash
-// before the end of a line joins the line to the next. An error, said for a person, when a quote or a backslash at the end is left open
+// Shell splits a command line using POSIX shell quoting and backslash rules, joining lines on trailing backslashes.
+// It returns a user-facing error if a quote or trailing backslash is unclosed.
 func Shell(line string) ([]string, error) {
 	var words []string
 	var cur strings.Builder
-	// Whether a word is begun, whether a backslash came last, and whether a word was begun before that backslash
+	// in tracks whether a token is active, esc tracks a pending backslash, and begun tracks whether a token started before esc.
 	in, esc, begun := false, false, false
 	quote := rune(0)
 	for _, r := range line {
@@ -60,7 +59,7 @@ func Shell(line string) ([]string, error) {
 	}
 	switch {
 	case quote != 0:
-		return nil, errors.New("A quote " + string(quote) + " is opened and never closed.")
+		return nil, errors.New("Unclosed " + string(quote) + " quote.")
 	case esc:
 		return nil, errors.New("The line ends with a backslash.")
 	case in:
@@ -69,11 +68,10 @@ func Shell(line string) ([]string, error) {
 	return words, nil
 }
 
-// Characters a word keeps unquoted, as no shell reads any of them as anything but itself
+// plainWord matches tokens that require no quoting in a POSIX shell.
 var plainWord = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
 
-// Words as a POSIX shell would read them back, one or a whole command line: a word with anything in it a shell reads as more than itself,
-// or with nothing in it, quoted
+// Quote formats tokens so a POSIX shell parses them back identically, single-quoting empty or special-character tokens.
 func Quote(words ...string) string {
 	out := make([]string, len(words))
 	for i, word := range words {

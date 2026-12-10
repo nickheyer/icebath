@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What /agents says: the agents running, the background processes and delegations. Or the spawn pause set, or how delegation stands
+// Agents handles /agents commands to list active agents and background processes, pause or resume subagents, or report delegation status.
 func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error) {
 	self, err := a.run(id)
 	if err != nil {
@@ -28,7 +28,7 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 		if a.tree.setPaused(self, word == "pause") {
 			return "New subagents are paused for this session. Type /agents resume to allow them again.", nil
 		}
-		// A resume the pause held back may start now
+		// Unblock any pending auto-resumes held by the pause.
 		a.async.auto.freed()
 		return "New subagents are allowed again for this session.", nil
 	case "status":
@@ -78,7 +78,7 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 	var processes []string
 	if a.terminal != nil {
 		for _, view := range a.terminal.Jobs.Views("") {
-			// Only the processes of this session's profile, whose sessions started them
+			// Include only running processes belonging to this session's profile.
 			if view.Status == "running" && view.Profile == self.profileName() {
 				processes = append(processes, fmt.Sprintf("- `%s` · running for %s · `%s`", view.ID, strs.About(now.Sub(view.Started)),
 					strs.Line(view.Command)))
@@ -98,8 +98,7 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 	return strings.Join(lines, "\n"), nil
 }
 
-// Lines of the background units the sessions of the profile run: their id and goal, how long they went quiet, and each subagent's calls
-// and step
+// listed formats running background delegation units for profile.
 func (g *delegations) listed(profile string) []string {
 	g.mu.Lock()
 	units := make([]*unit, 0, len(g.units))
@@ -145,7 +144,7 @@ func maxTime(a, b time.Time) time.Time {
 	return a
 }
 
-// How delegation stands for the session: active or paused, the depth and parallel caps, and its failed background tasks
+// delegationStatus formats subagent pause state, nesting and concurrency limits, and failed subagents.
 func (a *Agent) delegationStatus(ctx context.Context, id string) (string, error) {
 	status, err := a.Subagents(ctx, id)
 	if err != nil {
@@ -166,14 +165,13 @@ func (a *Agent) delegationStatus(ctx context.Context, id string) (string, error)
 	return strings.Join(lines, "\n"), nil
 }
 
-// Words /delegation takes after its name, and the word that switches the session it is typed in as well
+// Delegation command argument constants.
 const (
 	delegationUsage = "[name] [now]"
 	delegationNow   = "now"
 )
 
-// What /delegation says: the methods of the profile, the one the session runs on and the one new sessions take marked, those that can't
-// run here with why. With a name the method of new sessions set to it, and with now the session's own as well. The note the control gives
+// Delegation handles /delegation commands to list methods or configure the profile or session delegation backend.
 func (a *Agent) Delegation(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -187,17 +185,16 @@ func (a *Agent) Delegation(ctx context.Context, id, argument string) (string, er
 	case len(words) > 2, len(words) == 2 && !strings.EqualFold(words[1], delegationNow):
 		return "", errors.New("Usage: /delegation " + delegationUsage)
 	}
-	// A lone now is a method's name only where a method of that name is there
+	// A bare "now" selects a method only if a matching backend exists.
 	if len(words) == 1 && strings.EqualFold(words[0], delegationNow) {
 		if _, named := a.delegation.BackendOf(settings, delegationNow); !named {
-			return "", errors.New("Name the method to switch to: /delegation <name> now. /delegation lists them.")
+			return "", errors.New("Specify the method to switch to: /delegation <name> now. /delegation lists them.")
 		}
 	}
 	return a.SetDelegationMethod(ctx, settings, id, words[0], len(words) == 2)
 }
 
-// The methods of the profile as /delegation lists them: those that can run first, the one the session runs on and the one new sessions take
-// marked, then those that can't run here with why, the session's own among them when nothing brings it any more
+// methodList formats available and unavailable delegation methods for /delegation.
 func (a *Agent) methodList(r *run, settings *config.Config) string {
 	current, fresh := delegation.Configured(settings), delegation.Configured(a.config.In(r.profileName()))
 	infos := a.DelegationMethods(settings)
@@ -235,32 +232,28 @@ func (a *Agent) methodList(r *run, settings *config.Config) string {
 	return strings.Join(append(lines, "", "Usage: /delegation "+delegationUsage), "\n")
 }
 
-// Every method subagents may run with for the profile of the settings, those its extensions bring among them: the built-in one first, the
-// rest by name, those that can't run here with why, each with the keys of the settings of its own
+// DelegationMethods lists available and unavailable delegation methods for cfg's profile.
 func (a *Agent) DelegationMethods(cfg *config.Config) []delegation.Info {
 	return a.delegation.List(cfg)
 }
 
-// Sets where the subagents of new sessions of the profile of the settings run, by the method's name, refused with why before anything is
-// written when it can't run here. With now the session named takes it as well, so its next message builds delegate_task for it, which
-// breaks the session's prompt cache once. A subagent keeps the method it started with. The note the control gives
+// SetDelegationMethod updates the profile default delegation backend and optionally applies it to session immediately.
 func (a *Agent) SetDelegationMethod(ctx context.Context, cfg *config.Config, session, name string, now bool) (string, error) {
 	profile := a.config.In(cfg.Profile())
 	if name = strings.TrimSpace(name); name == "" {
-		return "", errors.New("Name the method subagents should run with. /delegation lists them.")
+		return "", errors.New("Specify the method subagents should run with. /delegation lists them.")
 	}
-	// A method written as a reference to a variable is kept as written and judged by the method the variable names, the built-in one when
-	// the variable is blank
+	// Preserve variable references verbatim while validating against the expanded target.
 	if !config.Referencing(name) {
 		name = strings.ToLower(name)
 	}
 	method, _ := profile.Expanded(name).(string)
 	method = cmp.Or(strings.ToLower(strings.TrimSpace(method)), delegation.Default)
-	// The session is taken to keep the method alone; without now the one this process runs already says whether it runs on the method
+	// Look up the active run to check subagent status or current method.
 	r := a.here(session)
 	if now {
 		if session == "" {
-			return "", errors.New("Name the session that should switch now.")
+			return "", errors.New("Specify the session that should switch now.")
 		}
 		var err error
 		if r, err = a.run(session); err != nil {
@@ -276,7 +269,7 @@ func (a *Agent) SetDelegationMethod(ctx context.Context, cfg *config.Config, ses
 		subagent = r.child != nil || r.delegated
 		r.mu.Unlock()
 		if now && subagent {
-			return "", errors.New("A subagent keeps the method it started with, so it can't switch now. Type /delegation " + name +
+			return "", errors.New("A subagent stays on the method it started with, so it cannot switch now. Type /delegation " + name +
 				" to use it in new sessions.")
 		}
 	}
@@ -288,11 +281,11 @@ func (a *Agent) SetDelegationMethod(ctx context.Context, cfg *config.Config, ses
 	switch {
 	case r == nil:
 		return "Method is now " + title + " for new sessions.", nil
-	// A session that runs on the method already, or takes it from its profile as it first runs, has nothing to keep
+	// No session override needed if the session already inherits or uses this method.
 	case delegation.Configured(a.ownSettings(r)) == method:
 		return "Method is now " + title + " in this session and new sessions.", nil
 	case subagent:
-		return "Method is now " + title + " for new sessions. This subagent keeps the method it started with.", nil
+		return "Method is now " + title + " for new sessions. This subagent stays on the method it started with.", nil
 	case !now:
 		return "Method is now " + title + " for new sessions. Type /delegation " + name + " now to use it in this session too.", nil
 	}
@@ -302,7 +295,7 @@ func (a *Agent) SetDelegationMethod(ctx context.Context, cfg *config.Config, ses
 	return "Method is now " + title + " in this session and new sessions. Takes effect from your next message.", nil
 }
 
-// Ends the subagents the session's spawn tree runs and its background delegations, as /stop asks. How many it ended
+// Stop cancels active subagents and background delegations for session, returning the count stopped.
 func (d delegates) Stop(session string) int {
 	stopped := d.async.stop(session)
 	for _, c := range d.owned(d.ctx, session) {
@@ -313,11 +306,10 @@ func (d delegates) Stop(session string) int {
 	return stopped
 }
 
-// Who sent the message a command runs for, which wrote puts on the command's context: the person of a chat app and the app's id for the
-// message, zero for a window or a run, and whether a window's user typed it
+// sentBy captures command caller attribution from the source surface.
 type sentBy struct {
 	asker approvals.Asker
-	// Who wrote the message, cleaned, zero for the person at a window
+	// Cleaned author metadata (zero for local window input).
 	author   tools.Author
 	platform string
 	window   bool
@@ -325,8 +317,7 @@ type sentBy struct {
 
 type sentByKey struct{}
 
-// What /steer says: the text sent to the reply running, read at the next step of the agent and of every subagent running under it, or
-// sent as the next message when no reply runs, for whoever sent the command. The queue shows where it is until it is read
+// SteerMessage handles /steer by injecting guidance into the active reply and subagents, or queuing a new message if idle.
 func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, error) {
 	if text = strings.TrimSpace(text); text == "" {
 		return "", errors.New("Usage: /steer <message>")

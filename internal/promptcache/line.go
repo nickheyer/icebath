@@ -6,16 +6,14 @@ import (
 	"time"
 )
 
-// LineExtras is what the context line tells beside the window: an adaptive tier still on 5m, the route's learned rule as DisplayRule
-// gives it, and keep-alives stopped after misses
+// LineExtras adds pending tier upgrade, learned route rule, and keep-alive status to the context cache line.
 type LineExtras struct {
 	Pending    bool
 	Learned    string
 	WarmingOff bool
 }
 
-// Line returns the prompt cache line of /context: warm until the guaranteed end, maybe warm until the estimated end, expired and how long
-// ago, or unknown and why. It is empty for a session that never touched a cache
+// Line formats the prompt cache status line for /context, or returns "" if w is nil.
 func Line(w *Window, extras LineExtras, now time.Time) string {
 	if w == nil {
 		return ""
@@ -28,7 +26,7 @@ func Line(w *Window, extras LineExtras, now time.Time) string {
 		parts = append(parts, "Learned: "+extras.Learned+".")
 	}
 	if extras.WarmingOff {
-		parts = append(parts, "Keep-alives: off, they missed the cache.")
+		parts = append(parts, "Keep-alives: off (cache missed).")
 	}
 	return strings.Join(parts, " ")
 }
@@ -43,7 +41,7 @@ func cacheLine(w *Window, now time.Time) string {
 		case reasonStorage:
 			return "Prompt cache: unknown (the session store could not be read)."
 		}
-		return "Prompt cache: unknown (this provider does not publish how long it keeps its cache)."
+		return "Prompt cache: unknown (this provider does not publish cache TTL)."
 	}
 	facts := w.Tier + ", " + string(w.Confidence)
 	switch {
@@ -53,11 +51,11 @@ func cacheLine(w *Window, now time.Time) string {
 		return fmt.Sprintf("Prompt cache: may still be warm until %s (at most %s more; %s).", clockTime(w.Estimated),
 			Duration(w.Estimated.Sub(now)), facts)
 	}
-	return fmt.Sprintf("Prompt cache: expired %s ago (%s), so the next message processes the whole prompt again.", Duration(now.Sub(w.Estimated)),
+	return fmt.Sprintf("Prompt cache: expired %s ago (%s), so the next message processes the entire prompt again.", Duration(now.Sub(w.Estimated)),
 		facts)
 }
 
-// UsageLine returns the prompt cache line of /usage from what WarmUntil read, empty when nothing is known
+// UsageLine formats the prompt cache status line for /usage from WarmUntil state, or returns "" if unknown.
 func UsageLine(until time.Time, state State, now time.Time) string {
 	switch state {
 	case Live:
@@ -66,12 +64,12 @@ func UsageLine(until time.Time, state State, now time.Time) string {
 		}
 		fallthrough
 	case Gone:
-		return "Prompt cache: cold (the next message processes the whole prompt again)"
+		return "Prompt cache: cold (the next message processes the entire prompt again)"
 	}
 	return ""
 }
 
-// TimeLeft returns the time left beside a live status: whole minutes, and <1m in the last minute
+// TimeLeft formats remaining cache lifetime in hours and minutes, or "<1m" under one minute.
 func TimeLeft(until, now time.Time) string {
 	remaining := int64(until.Sub(now) / time.Second)
 	if remaining < 60 {
@@ -87,7 +85,7 @@ func TimeLeft(until, now time.Time) string {
 	return fmt.Sprintf("%dm", minutes)
 }
 
-// Duration returns a span in seconds, minutes and seconds, or hours and minutes, zero for a span that passed
+// Duration formats a non-negative duration as seconds, minutes and seconds, or hours and minutes.
 func Duration(d time.Duration) string {
 	seconds := max(0, int64(d/time.Second))
 	if seconds < 60 {

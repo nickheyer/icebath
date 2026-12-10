@@ -21,13 +21,12 @@ type answers struct {
 	sessions *sessions.Registry
 }
 
-// Where the sessions of a profile work, which extensions read and move: the folder of a session with its repository, worktree and
-// project, and the move of a session to another folder under the rules of a user's /cd from a chat app
+// Registers extension RPCs to inspect and change a session's working folder
 func Register(registry *extensions.Registry, host *projects.Projects, stores *sessions.Registry) {
 	a := answers{projects: host, sessions: stores}
 	registry.Register(extensions.Parts{Serve: []extensions.Answer{
 		{Request: &protocolv1.SessionFolder{}, Name: "session_folder", Grant: "folders", Noun: "the folders your sessions work in",
-			Trust: "Reads the folder each of your sessions works in, with its project and git branch, and hears when a session moves.",
+			Trust: "Reads each session's working folder, project, and git branch, and receives folder-change events.",
 			Limit: 30 * time.Second, Often: 600, Serve: a.folder},
 		{Request: &protocolv1.SessionCd{}, Name: "session_cd", Grant: "cd", Noun: "session moves to other folders",
 			Trust: "Moves your sessions to other folders inside their current folder or inside a project, like /cd from a chat app.",
@@ -35,7 +34,7 @@ func Register(registry *extensions.Registry, host *projects.Projects, stores *se
 	}})
 }
 
-// Where a session of the extension's profile works
+// Returns the working folder and repository info for a session in the caller's profile
 func (a answers) folder(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SessionFolder)
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
@@ -52,7 +51,7 @@ func (a answers) folder(ctx context.Context, asker extensions.Asker, request pro
 	return a.where(ctx, session.GetDirectory()), nil
 }
 
-// Moves a session of the extension's profile to another folder, as /cd does from a chat app
+// Moves a session in the caller's profile to another folder using /cd rules
 func (a answers) cd(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SessionCd)
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
@@ -71,7 +70,7 @@ func (a answers) cd(ctx context.Context, asker extensions.Asker, request proto.M
 	return out, nil
 }
 
-// The folder with the git repository and branch it lies in, whether it is a worktree of another checkout, and its project
+// Collects git repository, worktree, and project details for folder
 func (a answers) where(ctx context.Context, folder string) *protocolv1.SessionWhere {
 	out := &protocolv1.SessionWhere{Folder: folder}
 	if folder == "" {
@@ -81,7 +80,7 @@ func (a answers) where(ctx context.Context, folder string) *protocolv1.SessionWh
 	if out.GitRoot != "" {
 		branch, _ := git.Output(ctx, folder, nil, 5*time.Second, "branch", "--show-current")
 		out.GitBranch = strings.TrimSpace(branch)
-		// A worktree keeps its own git folder inside the common one of the repository's main checkout
+		// Linked worktrees have a distinct git-dir inside the repository's common git directory
 		dirs, ok := git.Output(ctx, folder, nil, 5*time.Second, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 		if lines := strings.Fields(dirs); ok && len(lines) == 2 && filepath.Clean(lines[0]) != filepath.Clean(lines[1]) {
 			out.Worktree, out.Repository = true, filepath.Dir(filepath.Clean(lines[1]))

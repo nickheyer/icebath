@@ -19,73 +19,66 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Kind of context engine a plugin adds: what keeps a long session within the model's limit. Each session runs an engine of the kind
-// the context.engine setting of its profile names
+// Kind defines a pluggable context engine selectable via context.engine.
 type Kind struct {
 	Name  string
 	Title string
 	About string
-	// Engine of one session
+	// New constructs a session Engine instance.
 	New func() Engine
-	// Tools the engine gives the model, offered while the profile's engine is of this kind. A call is handled by the engine of the
-	// session that makes it, which then implements Handler
+	// Tools lists model tools exposed when this engine kind is active and routed to engines implementing Handler.
 	Tools []tools.Def
-	// Helper model task the engine's summaries run as, whose call timeout bounds a compression. Empty for an engine that calls none
+	// Task specifies the helper model task used for summarization (bounding call timeouts), or "" if none.
 	Task string
 }
 
-// What an engine works with, given each time it is asked anything: the session, its settings and store, the helper models of the turn
-// and the main model with its window
+// Env provides session, settings, model, and callback dependencies to a context Engine.
 type Env struct {
 	Config  *config.Config
 	Session string
 	Store   sessions.Store
-	// Helper models of the session, routed from its main model. nil outside a turn
+	// Aux routes helper model calls for the session, or nil outside a turn.
 	Aux   *auxiliary.Client
 	Route provider.Route
-	// Tokens the main model takes in at once, and those kept for its reply
+	// Window is the model's total context window; Reserve is the output token reservation.
 	Window  int
 	Reserve int
-	// StartShare is the window share at which the main model's provider wants the session compacted, from what the provider states of the
-	// model (provider.Facts.StartShare). It is 0 when the provider states no share.
+	// StartShare is the provider-declared context share threshold for compaction (0 if unspecified).
 	StartShare float64
-	// Tokens a model takes in at once as icebath knows them, such as the summarising model's. nil where nothing is known of models
+	// Measure returns a model's context window size, or nil when model metadata is unavailable.
 	Measure func(ctx context.Context, route provider.Route) int
-	// Counts tokens for the main model with its own tokenizer where one is at hand. nil where nothing counts them
+	// Tokens provides an exact model tokenizer when available.
 	Tokens Counter
-	// Time zone the dates a summary is anchored on are told in
+	// Location sets the timezone for timestamps embedded in summaries.
 	Location *time.Location
-	// The provider compacts the session itself, so nothing is to be prepared for a compaction here
+	// Native indicates the provider handles compaction natively.
 	Native bool
-	// The session ends with its turn, such as a one-shot run or a scheduled job
+	// Ending indicates the session terminates after the current turn (e.g. single-turn or scheduled runs).
 	Ending bool
-	// Tells the user how the work goes, such as a summary that failed and fell back. nil where nobody watches
+	// Notify displays progress or fallback notices to the user, or nil when unattended.
 	Notify func(text string)
-	// Called as the work makes headway, such as each piece of a summary streamed, for the deadline that gives up a stalled compression
+	// Progress signals incremental compression activity to extend stall deadlines.
 	Progress func()
-	// Called with the time a local server spent reading the prompt of a summary, which pushes the deadline of the compression back by
-	// as much. nil where no deadline waits on it
+	// Reading extends stall deadlines by the prompt prefill duration reported by local servers.
 	Reading func(spent time.Duration)
-	// Tokens one image costs the main model as the session prices it, read at each estimate. nil prices an image at provider.ImageTokens
+	// Image tracks the learned per-image token cost for the session, defaulting to provider.ImageTokens when nil.
 	Image *ImageCost
-	// Tokens of reasoning each message of the request replays on the main model's wire, aligned with the messages. nil prices the
-	// reasoning of the newest reply alone
+	// Replayed stores wire-reported reasoning token counts aligned with request messages, or nil to price only the newest reply.
 	Replayed []int
-	// The line a tool's own definition keeps a pruned result of it as, false for a tool that gives none. nil outside a turn
+	// Summary formats a pruned tool result into a short summary line, or nil outside a turn.
 	Summary func(tool string, args map[string]any, content string, length, lines int) (string, bool)
 }
 
-// How a prune of old tool results is asked for
+// Pruning configures old tool-result pruning.
 type Pruning struct {
-	// The provider's cache of the prompt expired, so the prune breaks no cache: it needs no trigger and a smaller reclaim
+	// Cold indicates the provider prompt cache has expired, allowing pruning without a threshold trigger.
 	Cold bool
-	// Index of the user message of the turn in progress, from which every message is kept whole; -1 when the messages hold no running
-	// turn. An index that names no user message skips the prune, as nothing then tells where the running turn starts
+	// TurnStart is the index of the active turn's user message (left unpruned), or -1 if no turn is active.
 	TurnStart int
 }
 
-// The pruned messages with the running turn put back whole from the original ones, and how many changed messages that put back. false
-// when TurnStart names no user message of the original ones, or the pruned ones are not one for each original, so the prune is skipped
+// Running restores the active turn messages from original onto pruned and reports the number of restored messages.
+// Returns false if TurnStart does not point to a user message or slice lengths differ.
 func (p Pruning) Running(original, pruned []*sessionsv1.Message) ([]*sessionsv1.Message, int, bool) {
 	if p.TurnStart < 0 {
 		return pruned, 0, true
@@ -104,74 +97,73 @@ func (p Pruning) Running(original, pruned []*sessionsv1.Message) ([]*sessionsv1.
 	return kept, restored, true
 }
 
-// One compression of a session's messages
+// Request describes a session compaction request.
 type Request struct {
-	// Messages the model is sent now, oldest first, the system prompt left out
+	// Messages currently sent to the model (oldest first, excluding the system prompt).
 	Messages []*sessionsv1.Message
-	// Size of the request in tokens as last measured, 0 when not known
+	// Tokens is the last measured request size, or 0 if unknown.
 	Tokens int
-	// What the summary should keep above all, as the user asked
+	// Focus specifies user-requested topics to prioritize in the summary.
 	Focus string
-	// Asked for by the user: the trigger, the backoffs and the guard against repeated useless compressions are not consulted
+	// Force bypasses thresholds, cooldowns, and anti-thrash guards for manual compaction.
 	Force bool
-	// The cooldown after a failed summary is not consulted, as for a request the provider refused for its size
+	// Bypass skips failure cooldowns, e.g. after a provider size-overflow error.
 	Bypass bool
-	// Keeps the smallest tail and summary the engine allows, for one manual run
+	// Aggressive shrinks the preserved tail and summary budget to the minimum allowed.
 	Aggressive bool
-	// What a memory provider hands the summariser to keep, empty for nothing
+	// Memory provides durable checkpoint notes from a memory provider.
 	Memory string
-	// The summary runs on the first entry of the summarising model's fallback chain, for a retry after the configured one stalled
+	// Entry forces summarization onto the first fallback route after a stall.
 	Entry bool
-	// A summary built without the summariser stands in for its own, for a retry after the summariser stalled on every route
+	// Deterministic requests a non-LLM fallback summary after all summarizer routes stall.
 	Deterministic bool
 }
 
-// How a compression or a turn-end rewrite the engine made came to an end once the agent was done with it, or a compression of the session
-// another engine stored
+// Outcome reports how a compaction or turn-end rewrite completed in storage.
 type Outcome struct {
-	// Its messages were stored in place of the session's
+	// Stored indicates the rewritten messages were committed to the session store.
 	Stored bool
-	// It was refused before it was stored, as it would have grown the transcript
+	// Refused indicates the rewrite was rejected because it would grow the transcript.
 	Refused bool
-	// It came back the same as the messages it was given, so nothing was stored
+	// Unchanged indicates the engine produced the same messages, so nothing was written.
 	Unchanged bool
-	// Storing it failed this way. Empty when it did not
+	// Failure describes any storage error.
 	Failure string
-	// Storing it failed because the session's messages changed since they were read
+	// Stale indicates storage failed because the session messages changed concurrently.
 	Stale bool
-	// Rough size of the request right after it was stored, with what it priced its pictures at
+	// Size records the estimated token size and image price immediately after commit.
 	Size Sized
-	// It ends the result Finished gave, not a compression's
+	// Finished indicates the outcome corresponds to a turn-end Finished rewrite rather than Compress.
 	Finished bool
-	// Another engine of the session made the compression, so it ends no result of this one
+	// Elsewhere indicates the compaction was committed by another engine instance.
 	Elsewhere bool
 }
 
-// What a compression came to
+// Result contains the output and telemetry of a Compress or Finished call.
 type Result struct {
-	// Messages in place of the request's. Its own when nothing changed
+	// Messages contains the compacted transcript, or the input messages if unchanged.
 	Messages []*sessionsv1.Message
-	// The engine kept every message as it was, the summary having failed in a way that must not lose context
+	// Aborted indicates all messages were preserved after a summary failure.
 	Aborted bool
-	// A summary built without the summariser stood in for its own, and how many messages it dropped
+	// Fallback indicates deterministic fallback was used, dropping Dropped messages.
 	Fallback bool
 	Dropped  int
-	// The summariser was not asked, the middle being too small or the summariser benched after repeated fallbacks
+	// Skipped indicates the summarizer was bypassed (middle too small or benched after repeated fallbacks).
 	Skipped bool
-	// Why the summary failed, empty when it did not
+	// Failure stores the failure message, if any.
 	Failure string
-	// Summarising model that failed before the main model stood in, and how. Empty when none did
+	// AuxModel and AuxFailure record the helper model that failed before main-model fallback.
 	AuxModel   string
 	AuxFailure string
-	// Tool results the pass pruned before summarising
+	// Pruned counts tool results trimmed before summarization.
 	Pruned int
-	// Seconds before the engine compresses again after a failure, 0 for none
+	// Cooldown is the retry delay in seconds after a failure, or 0.
 	Cooldown float64
-	// What the attempt did, for the record of compressions
+	// Record stores content-free telemetry for the compression attempt.
 	Record Record
 }
 
-// Content free record of one compression attempt
+// Record stores content-free telemetry for a single compression attempt.
 type Record struct {
 	Attempt     string
 	Trigger     string
@@ -189,32 +181,32 @@ type Record struct {
 	Prepared    bool
 	AuxModel    string
 	AuxProvider string
-	// Main model of the session, and what the request was estimated at when the attempt began
+	// Main model identity and estimated token count at attempt start.
 	MainProvider string
 	MainModel    string
 	Estimated    int
-	// Why the provider refused the request for its size, for an attempt that refusal started
+	// Overflow records the provider refusal reason that triggered recovery, if any.
 	Overflow string
-	// Summaries skipped before the attempt, messages the summary dropped and reasoning items it pruned
+	// Skips, Dropped, and Reasoning record skipped summaries, dropped messages, and pruned reasoning items.
 	Skips     int
 	Dropped   int
 	Reasoning int
-	// The user named what the summary should keep, and a summarising model that failed was stood in for
+	// Focus and Fallback record user focus usage and main-model fallback.
 	Focus    bool
 	Fallback bool
-	// Tokens of the summary's request, those kept for its reply, the summarising model's window and the room left in it
+	// Summarizer token metrics and remaining context headroom.
 	AuxPrompt  int
 	AuxReserve int
 	AuxWindow  int
 	FitMargin  int
-	// Time spent in the summary calls, building the prompt, before the first headway, generating, waiting for a slot and storing
+	// Phase durations for summarization and commit.
 	AuxCall       time.Duration
 	PromptBuild   time.Duration
 	FirstProgress time.Duration
 	Generation    time.Duration
 	QueueWait     time.Duration
 	Commit        time.Duration
-	// Characters of the summary's input, those it read and those it left out, and its records: all, those it read and those it elided
+	// Character and record sampling counts for the summary prompt.
 	Input          int
 	Sampled        int
 	Omitted        int
@@ -223,99 +215,95 @@ type Record struct {
 	Elided         int
 }
 
-// Figures of an engine for the views of a session's context
+// Status reports context engine metrics for UI and status views.
 type Status struct {
-	// Tokens the newest request held as the provider counted them, the window and the trigger
+	// Prompt, Window, and Threshold report token counts and the compaction trigger.
 	Prompt    int
 	Window    int
 	Threshold int
-	// Share of the window the trigger is set at
+	// Percent is the trigger share of Window.
 	Percent float64
-	// Compressions of the session so far
+	// Compressions counts completed compactions in this session.
 	Compressions int
-	// Share of its size the last compression saved
+	// Savings is the fractional size reduction from the last compaction.
 	Savings float64
-	// The prompt size is the provider's own count rather than an estimate
+	// Measured indicates Prompt is provider-reported rather than estimated.
 	Measured bool
-	// Why compression is held off now, empty when it isn't
+	// Blocked explains why compaction is currently deferred, or "".
 	Blocked string
-	// A compaction was stored whose first real count is still awaited, and the rough size it left; 0 before any
+	// Awaiting indicates a post-compaction estimated After size is awaiting its first provider token count.
 	Awaiting bool
 	After    int
-	// Share of the trigger a compaction aims to leave, which a session resumed after a pause must be over to be compacted
+	// Target is the fractional threshold used to evaluate resumed sessions.
 	Target float64
-	// The provider's count of the newest request as the engine holds it, -1 right after a compaction until the next count
+	// LastPrompt is the latest provider-reported prompt count, or -1 immediately after compaction.
 	LastPrompt int
-	// Rough size the last compaction left, 0 when none was made here, and the growth past it a session needs before it is compacted again
+	// Baseline is the estimated size after the last compaction; Floor is the minimum growth required before re-compacting.
 	Baseline int
 	Floor    int
-	// A failed summary holds compressions off for a while
+	// Cooldown indicates compression is temporarily paused after a failure.
 	Cooldown bool
-	// Summaries in a row that timed out or stalled, which no summary that worked cleared since
+	// Stalls counts consecutive summary timeouts/stalls since the last successful summary.
 	Stalls int
-	// More lines the engine shows about itself
+	// Lines provides engine-specific status lines.
 	Lines []string
 }
 
-// Context engine of one session. Embed Base for the methods an engine leaves to their defaults
+// Engine manages context sizing, pruning, and compaction for a single session. Embed Base for default no-op methods.
 type Engine interface {
-	// Takes the session's model, window and settings: as a turn starts, and as the model or what is known of its window changes
+	// Bind updates the engine with the current session model, window, and settings.
 	Bind(env *Env)
-	// Told a turn starts with the messages the model is sent
+	// Turn notifies the engine that a turn has started with messages.
 	Turn(messages []*sessionsv1.Message)
-	// Takes what the newest call of the main model took, nil when the provider said nothing of it. Whether it confirms a compression of
-	// the turn cleared the trigger, so the turn may compress again
+	// Observe records provider usage for the latest model call and reports whether it confirms a turn compaction cleared the threshold.
 	Observe(usage *provider.Usage) bool
-	// Whether a request of that many tokens is to be compressed now, and when it should be but is held off, why
+	// Due reports whether tokens warrants compaction now, and any deferral reason when blocked.
 	Due(ctx context.Context, tokens int) (bool, string)
-	// Whether a rough estimate over the trigger waits for the provider's own count of the next request before compressing
+	// Defer reports whether a rough estimate above threshold should wait for the next provider token count.
 	Defer(tokens int) bool
-	// Whether the engine asks for a compression below the trigger, for an engine that keeps its own budget
+	// Maintain reports whether the engine requests compaction below the standard threshold.
 	Maintain(messages []*sessionsv1.Message) bool
-	// Whether the messages hold anything between what is always kept to compress
+	// Compressible reports whether messages contain enough middle history to compact.
 	Compressible(messages []*sessionsv1.Message) bool
-	// The messages compressed. A compression whose context ended may still run while a later one does, and changes nothing from then on
+	// Compress compacts messages; stale cancelled calls may still finish without affecting newer runs.
 	Compress(ctx context.Context, env *Env, request *Request) (*Result, error)
-	// The messages with old tool results cut down without summarising, how many were, and the model settings the session stores with them
-	// in the same write: each key with its value, a nil value removing the key. The same messages, 0 and nil when none was. The running
-	// turn the prune is told of is never cut down
+	// Prune trims old tool results without summarizing, returning updated messages, pruned count, and model-config updates.
+	// Messages in the active turn (from Pruning.TurnStart) must remain untouched.
 	Prune(ctx context.Context, env *Env, messages []*sessionsv1.Message, tokens int, how Pruning) ([]*sessionsv1.Message, int,
 		map[string]any)
-	// Told how the messages of the last Prune that cut any down came to an end: whether they were stored, and whether the settings it gave
-	// were stored in the same write
+	// Pruned reports whether the last Prune messages and model-config updates were committed.
 	Pruned(stored, kept bool)
-	// Messages the request is to carry in place of those given, picked from the session's messages. nil keeps them
+	// Select chooses a subset of messages for the outgoing request, or returns nil to leave request as-is.
 	Select(request, conversation []*sessionsv1.Message, incoming *sessionsv1.Message, budget int) []*sessionsv1.Message
-	// Starts work ahead of the next compression, such as a summary prepared in the background, once the session nears the trigger
+	// Prepare starts background compaction preparation when approaching the threshold.
 	Prepare(ctx context.Context, env *Env, messages []*sessionsv1.Message, origin string)
-	// Told a turn ended with the messages it left. A result to store in their place, such as one more exchange folded into a running
-	// summary, nil for none. A result without messages stores nothing, its record naming the work's failure, if any
+	// Finished optionally rewrites the transcript after a turn completes, or returns a status Result without messages.
 	Finished(ctx context.Context, env *Env, messages []*sessionsv1.Message) (*Result, error)
-	// Status line shown while the engine compresses in the phase, from the default given. Empty shows none
+	// Announce customizes the status line shown during compression phase, or returns "" to suppress it.
 	Announce(phase, text string) string
-	// Told how the result of the last Compress or Finished came to an end, or of a compression of the session another engine stored
+	// Settled notifies the engine after Compress, Finished, or an external compaction finishes in storage.
 	Settled(outcome Outcome)
-	// Told the last compression was given up for want of progress or time, the kind saying which, so the next one waits longer
+	// TimedOut records a stalled or timed-out compression so subsequent attempts back off.
 	TimedOut(failure, kind string, idle time.Duration)
-	// Told a compression was stored, the session going on as next, which differs from previous when it was continued in a new session
+	// Compressed notifies the engine when compaction committed and continued into next.
 	Compressed(previous, next string)
-	// Session start and end
+	// Start and End mark session lifecycle boundaries.
 	Start(env *Env)
 	End(messages []*sessionsv1.Message)
 	Status() Status
 }
 
-// Engine that handles the calls of the tools of its kind
+// Handler is optionally implemented by engines that handle their own tool calls.
 type Handler interface {
 	Handle(ctx context.Context, call *tools.Call) string
 }
 
-// Engine that can shrink a compression that came out larger than what it replaces, toward the size given. nil when it can't
+// Salvager is optionally implemented by engines that can shrink an oversized compaction candidate toward budget.
 type Salvager interface {
 	Salvage(original, candidate []*sessionsv1.Message, budget int) []*sessionsv1.Message
 }
 
-// Engine whose attempt can be put back as it was, for a compression given up before it was stored
+// Snapshotter is optionally implemented by engines that support rolling back state if an attempt is abandoned before commit.
 type Snapshotter interface {
 	Snapshot() func()
 }
@@ -324,8 +312,7 @@ type Registrant interface {
 	Kinds() []Kind
 }
 
-// Registrant whose kinds come and go as it runs, such as those the extensions of a profile register: its Kinds has none, and the kinds it
-// offers a profile are read again on every look, one of a name a fixed kind has left out. Reading them reads no setting and starts nothing
+// Live is a Registrant that evaluates available engine kinds dynamically per profile without reading settings or starting services.
 type Live interface {
 	Registrant
 	Live(profile string) []Kind
@@ -333,7 +320,7 @@ type Live interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the parent Contexts coordinator when nested, or nil on the root Contexts.
 	host *Contexts
 }
 
@@ -341,7 +328,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which the agent reaches the engines of its sessions
+// Host returns the parent Contexts coordinator when nested.
 func (r *Registry) Host() *Contexts {
 	return r.host
 }
@@ -354,7 +341,7 @@ func (r *Registry) Kinds() []Kind {
 	return kinds
 }
 
-// Kind registered under the name, of the fixed ones
+// Kind returns the static engine Kind registered under name.
 func (r *Registry) Kind(name string) (Kind, bool) {
 	for _, kind := range r.Kinds() {
 		if kind.Name == name {
@@ -364,7 +351,7 @@ func (r *Registry) Kind(name string) (Kind, bool) {
 	return Kind{}, false
 }
 
-// Kinds the live registrants offer the profile now, those of the registries nested in this one among them
+// Live returns dynamic engine kinds available to profile.
 func (r *Registry) Live(profile string) []Kind {
 	var kinds []Kind
 	for _, registrant := range r.registrants {
@@ -375,8 +362,7 @@ func (r *Registry) Live(profile string) []Kind {
 	return kinds
 }
 
-// Kinds the profile of the settings may run: the fixed ones in the order plugins brought them, then those the live registrants offer it,
-// of two of one name the first
+// Registry.Of returns all engine kinds available to cfg, deduplicating by Name with static kinds taking precedence.
 func (r *Registry) Of(cfg *config.Config) []Kind {
 	kinds := r.Kinds()
 	seen := map[string]bool{}
@@ -392,7 +378,7 @@ func (r *Registry) Of(cfg *config.Config) []Kind {
 	return kinds
 }
 
-// Kind of the name the profile of the settings may run
+// KindOf resolves the engine Kind named name for cfg.
 func (r *Registry) KindOf(cfg *config.Config, name string) (Kind, bool) {
 	for _, kind := range r.Of(cfg) {
 		if kind.Name == name {
@@ -404,20 +390,19 @@ func (r *Registry) KindOf(cfg *config.Config, name string) (Kind, bool) {
 
 type Contexts struct {
 	Registry
-	// Settings of this process, whose profile the giving back of memory for a quiet reads
+	// config is the process config used by idle memory trimming.
 	config *config.Config
-	// The memory this process gave back to the system, and the quiet that waits for
+	// trims tracks Go heap memory release state and idle timers.
 	trims trimmer
 	mu    sync.Mutex
-	// Engines of the sessions running here, by session
+	// live maps active session IDs to their context engine instances.
 	live map[string]live
-	// What the memory service of a profile keeps of what a compaction of a session is about to fold away, and whether it keeps a durable
-	// checkpoint. nil before memory hands them over
+	// checkpoint and checkpoints integrate with the durable memory checkpoint service.
 	checkpoint  func(ctx context.Context, cfg *config.Config, session string, folded []*sessionsv1.Message, required bool) (string, error)
 	checkpoints func(cfg *config.Config) bool
 }
 
-// Engine of a session with the kind it was made from, and what is closed once it took its first env
+// live pairs a running Engine with its kind name and initialization barrier.
 type live struct {
 	kind   string
 	engine Engine
@@ -438,8 +423,7 @@ func New(cfg *config.Config, toolset *tools.Registry) *Contexts {
 	return c
 }
 
-// Takes what the memory service of a profile keeps of what a compaction of a session is about to fold away, which a compaction asks for,
-// and whether the service keeps a durable checkpoint
+// Remembering registers callbacks for saving durable memory checkpoints before compaction and querying checkpoint availability.
 func (c *Contexts) Remembering(checkpoint func(ctx context.Context, cfg *config.Config, session string, folded []*sessionsv1.Message,
 	required bool) (string, error), checkpoints func(cfg *config.Config) bool) {
 	c.mu.Lock()
@@ -447,9 +431,7 @@ func (c *Contexts) Remembering(checkpoint func(ctx context.Context, cfg *config.
 	c.checkpoint, c.checkpoints = checkpoint, checkpoints
 }
 
-// What the memory service of the profile of the settings keeps of the messages a compaction of the session is about to fold away: what it
-// hands the summary to keep, empty for nothing. With required, a service that keeps no durable checkpoint, or that failed to, is refused in
-// words, which stops the compaction
+// Remembered saves a memory checkpoint of folded messages before compaction, returning an error if required is true and unavailable.
 func (c *Contexts) Remembered(ctx context.Context, cfg *config.Config, session string, folded []*sessionsv1.Message, required bool) (string,
 	error) {
 	c.mu.Lock()
@@ -457,15 +439,15 @@ func (c *Contexts) Remembered(ctx context.Context, cfg *config.Config, session s
 	c.mu.Unlock()
 	if checkpoint == nil {
 		if required {
-			return "", errors.New("No memory service can save a session checkpoint, so the session is not summarized while Require a checkpoint is on. " +
-				"Turn Require a checkpoint off in /settings.")
+			return "", errors.New("No memory service supports session checkpoints, so the session is not summarized while Require a checkpoint is enabled. " +
+				"Turn off Require a checkpoint in /settings.")
 		}
 		return "", nil
 	}
 	return checkpoint(ctx, cfg, session, folded, required)
 }
 
-// Whether the memory service of the profile of the settings saves a checkpoint of a session before it is compacted
+// Checkpointed reports whether cfg's memory service supports durable checkpoints before compaction.
 func (c *Contexts) Checkpointed(cfg *config.Config) bool {
 	c.mu.Lock()
 	checkpoints := c.checkpoints
@@ -473,7 +455,7 @@ func (c *Contexts) Checkpointed(cfg *config.Config) bool {
 	return checkpoints != nil && checkpoints(cfg)
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, wiring nested Registry instances back to c.
 func (c *Contexts) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = c
@@ -481,8 +463,7 @@ func (c *Contexts) Register(registrant Registrant) {
 	c.Registry.Register(registrant)
 }
 
-// Kind the settings name for new sessions, the built-in one when they name none registered or the session runs in safe mode, which leaves
-// the engines of plugins out. Whether it was the one named
+// Selected returns the configured engine Kind for cfg, falling back to the built-in compressor in safe mode or when unknown.
 func (c *Contexts) Selected(cfg *config.Config) (Kind, bool) {
 	name := cfg.GetString(contextsconfig.Engine)
 	if cfg.GetBool(launchconfig.SafeMode) {
@@ -498,7 +479,7 @@ func (c *Contexts) Selected(cfg *config.Config) (Kind, bool) {
 	return kind, false
 }
 
-// Engine of the session, made of the kind its settings name the first time it is asked for. nil when no kind is registered
+// Open returns the Engine for env.Session, creating and initializing it once on first access.
 func (c *Contexts) Open(env *Env) Engine {
 	if held, ok := c.held(env.Session); ok {
 		return held
@@ -517,14 +498,14 @@ func (c *Contexts) Open(env *Env) Engine {
 	ready := make(chan struct{})
 	c.live[env.Session] = live{kind: kind.Name, engine: engine, ready: ready}
 	c.mu.Unlock()
-	// The engine takes its env with the lock let go, as that reads the session's store, and whoever asks for it meanwhile waits for it
+	// Run Bind and Start outside c.mu so opening one session does not block others; concurrent callers wait on ready.
 	defer close(ready)
 	engine.Bind(env)
 	engine.Start(env)
 	return engine
 }
 
-// Engine of a session running here once it took its first env, and whether one runs
+// held waits for initialization and returns the running Engine for session, if any.
 func (c *Contexts) held(session string) (Engine, bool) {
 	c.mu.Lock()
 	held, ok := c.live[session]
@@ -536,13 +517,13 @@ func (c *Contexts) held(session string) (Engine, bool) {
 	return held.engine, true
 }
 
-// Engine of a session running here, nil when none runs
+// Engine returns the active Engine for session, or nil if none is open.
 func (c *Contexts) Engine(session string) Engine {
 	engine, _ := c.held(session)
 	return engine
 }
 
-// Moves a session's engine to the session it goes on as, after its compression continued it in a new one
+// Move transfers a running session's engine entry from previous to next after a continuation compaction.
 func (c *Contexts) Move(previous, next string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -552,7 +533,7 @@ func (c *Contexts) Move(previous, next string) {
 	}
 }
 
-// Ends the session's engine with the messages it was left with, once the session is closed here
+// Close removes session's engine and calls End after any concurrent initialization finishes.
 func (c *Contexts) Close(session string, messages []*sessionsv1.Message) {
 	c.mu.Lock()
 	held, ok := c.live[session]
@@ -564,14 +545,14 @@ func (c *Contexts) Close(session string, messages []*sessionsv1.Message) {
 	}
 }
 
-// Kind a session's engine was made from, empty when none runs
+// kindOf returns the kind name of the active engine for session, or "".
 func (c *Contexts) kindOf(session string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.live[session].kind
 }
 
-// Base is the behaviour an engine leaves to the defaults, embedded by engines
+// Base provides default no-op implementations for optional Engine methods.
 type Base struct{}
 
 func (Base) Defer(int) bool                          { return false }
@@ -595,7 +576,7 @@ func (Base) Compressed(string, string)                                          
 func (Base) Start(*Env)                                                             {}
 func (Base) End([]*sessionsv1.Message)                                              {}
 
-// Whether the kind offers a tool of the name
+// offers reports whether k defines a tool named name.
 func (k Kind) offers(name string) bool {
 	return slices.ContainsFunc(k.Tools, func(def tools.Def) bool { return def.Name == name })
 }

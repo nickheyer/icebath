@@ -30,12 +30,12 @@ import (
 const (
 	lightpandaHint      = "Install Lightpanda from https://lightpanda.io/docs/run-locally/installation/one-liner and make sure `lightpanda` is on PATH"
 	lightpandaCacheFlag = "--http-cache-dir"
-	// Variable that stops Lightpanda sending its usage telemetry
+	// lightpandaTelemetry disables Lightpanda usage telemetry.
 	lightpandaTelemetry = "LIGHTPANDA_DISABLE_TELEMETRY"
 	lightpandaReady     = 10 * time.Second
 )
 
-// One lightpanda serve of a browser session, its CDP discovery on a loopback port
+// lightpandaServer tracks a running lightpanda serve instance for a session.
 type lightpandaServer struct {
 	session string
 	port    int
@@ -51,7 +51,7 @@ func (s *lightpandaServer) alive() bool {
 	return !done
 }
 
-// Servers this process started by session name, and whether a binary takes the HTTP cache flag
+// lightpandas tracks active Lightpanda servers by session and caches --http-cache-dir support per binary.
 type lightpandas struct {
 	mu      sync.Mutex
 	order   []string
@@ -59,8 +59,7 @@ type lightpandas struct {
 	probed  map[string]bool
 }
 
-// Lightpanda on the PATH the profile's commands get, which holds the standard folders, then where its installer puts it. Empty on Windows,
-// where it has no build
+// findLightpanda locates the lightpanda binary on PATH or standard install directories; returns "" on Windows.
 func (r *registrant) findLightpanda(cfg *config.Config) string {
 	if runtime.GOOS == "windows" {
 		return ""
@@ -89,17 +88,17 @@ func freePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-// Folder of the session records and logs, made when missing
+// lightpandaState returns or creates the Lightpanda cache and log directory for cfg.
 func lightpandaState(cfg *config.Config) (string, error) {
-	// A process that never took a profile up, such as one whose saved profile is gone, keeps nothing: its folder would be the profiles'
+	// Skip state persistence when no profile is active.
 	if cfg.Profile() == "" {
-		return "", errors.New("No profile is in use, so no lightpanda records are kept.")
+		return "", errors.New("No active profile; Lightpanda records cannot be stored.")
 	}
 	path := filepath.Join(profileDir(cfg), "cache", "browser-use", "lightpanda")
 	return path, os.MkdirAll(path, 0o700)
 }
 
-// Whether lightpanda serve takes the HTTP cache flag, read once per binary from its help
+// cache probes and caches whether binary supports the --http-cache-dir flag.
 func (l *lightpandas) cache(binary string) bool {
 	l.mu.Lock()
 	supported, known := l.probed[binary]
@@ -111,7 +110,7 @@ func (l *lightpandas) cache(binary string) bool {
 	defer cancel()
 	out, err := proc.Helper(ctx, nil, binary, "help").CombinedOutput()
 	if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited || ctx.Err() != nil {
-		log.Debug().Msgf("lightpanda http-cache probe failed (%v), so the cache is taken to be unsupported", err)
+		log.Debug().Msgf("lightpanda http-cache probe failed (%v); assuming unsupported", err)
 	}
 	supported = ctx.Err() == nil && strings.Contains(string(out), lightpandaCacheFlag)
 	l.mu.Lock()
@@ -120,7 +119,7 @@ func (l *lightpandas) cache(binary string) bool {
 	return supported
 }
 
-// Last line of the child's log that has something on it
+// logLast returns the last non-empty line of the child log.
 func logLast(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -132,7 +131,7 @@ func logLast(path string) string {
 	return strs.Last(strings.ToValidUTF8(string(data), "�"))
 }
 
-// Ends a live child, killing it when it lingers five seconds
+// end gracefully terminates p, killing it after five seconds.
 func end(p *child) {
 	if _, done := p.poll(); done {
 		return
@@ -146,7 +145,7 @@ func end(p *child) {
 	}
 }
 
-// Record of a lightpanda serve, by which a later process reaps one whose owner is gone
+// lightpandaRecord stores process metadata for orphan reaping.
 type lightpandaRecord struct {
 	PID     int     `json:"pid"`
 	Port    int     `json:"port"`
@@ -155,7 +154,7 @@ type lightpandaRecord struct {
 	Started float64 `json:"started_at"`
 }
 
-// Starts lightpanda serve on a free loopback port, answering it once json/version does. Private networks blocked when asked
+// launchLightpanda starts lightpanda serve on a free loopback port and waits until /json/version responds.
 func (r *registrant) launchLightpanda(ctx context.Context, cfg *config.Config, session string, blockPrivate bool) (*lightpandaServer, string) {
 	binary := r.findLightpanda(cfg)
 	if binary == "" {
@@ -163,7 +162,7 @@ func (r *registrant) launchLightpanda(ctx context.Context, cfg *config.Config, s
 			return nil, "The Engine in /browser is Lightpanda, which has no Windows build. Ask the user to set Engine to Chromium there, or to " +
 				"run icebath under WSL2."
 		}
-		return nil, "The Engine in /browser is Lightpanda, but no lightpanda program was found on PATH, in ~/.lightpanda or in ~/.local/bin. " +
+		return nil, "The Engine in /browser is Lightpanda, but no lightpanda binary was found on PATH, in ~/.lightpanda, or in ~/.local/bin. " +
 			lightpandaHint + ", or ask the user to set Engine to Chromium in /browser."
 	}
 	port, err := freePort()
@@ -211,7 +210,7 @@ func (r *registrant) launchLightpanda(ctx context.Context, cfg *config.Config, s
 	for deadline := time.Now().Add(lightpandaReady); ; time.Sleep(100 * time.Millisecond) {
 		if ctx.Err() != nil {
 			end(p)
-			return nil, "The browser launch was stopped before lightpanda answered."
+			return nil, "The browser launch was canceled before Lightpanda responded."
 		}
 		if rc, done := p.poll(); done {
 			msg := fmt.Sprintf("lightpanda serve exited with code %d before %s/json/version answered", rc, address)
@@ -264,7 +263,7 @@ func (l *lightpandas) pop(session string) *lightpandaServer {
 	return server
 }
 
-// Stops the session's server by its tree, plainly when that fails, and drops its record
+// stopLightpanda terminates the session's Lightpanda server and removes its record.
 func (r *registrant) stopLightpanda(cfg *config.Config, session string) {
 	server := r.lightpanda.pop(session)
 	if server != nil && server.alive() {
@@ -287,7 +286,7 @@ func (r *registrant) stopLightpanda(cfg *config.Config, session string) {
 	}
 }
 
-// Stops every server this process started
+// stopAllLightpanda stops every Lightpanda server started by this process.
 func (r *registrant) stopAllLightpanda() {
 	r.lightpanda.mu.Lock()
 	sessions := slices.Clone(r.lightpanda.order)
@@ -297,7 +296,7 @@ func (r *registrant) stopAllLightpanda() {
 	}
 }
 
-// Whether the pid is verifiably the lightpanda serve recorded on that port with that start time
+// isLightpanda reports whether pid matches the recorded lightpanda serve process.
 func isLightpanda(pid, port int, start *int64) bool {
 	argv := terminal.Cmdline(pid)
 	if len(argv) == 0 || !strings.Contains(strings.ToLower(filepath.Base(argv[0])), "lightpanda") || !slices.Contains(argv, "serve") ||
@@ -307,7 +306,7 @@ func isLightpanda(pid, port int, start *int64) bool {
 	return start == nil || sameStart(startOf(pid), start)
 }
 
-// Kills the lightpanda serve processes of the profile whose owner is gone, never one of a live owner, and answers how many
+// reapLightpanda terminates orphaned Lightpanda processes for cfg and returns the stopped count.
 func (r *registrant) reapLightpanda(cfg *config.Config) int {
 	state, err := lightpandaState(cfg)
 	if err != nil {
@@ -348,8 +347,7 @@ func (r *registrant) reapLightpanda(cfg *config.Config) int {
 	return reaped
 }
 
-// Whether Lightpanda is the engine in effect: chosen, and shadowed by no connected browser of yours, no copy of your own profile, which it
-// cannot load, and no cloud browser
+// lightpandaOn reports whether Lightpanda is the active local engine for cfg.
 func (r *registrant) lightpandaOn(cfg *config.Config) bool {
 	if !lightpanda(cfg) || r.overrideRaw(cfg) != "" || realProfile(cfg) {
 		return false

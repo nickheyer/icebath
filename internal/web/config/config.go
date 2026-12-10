@@ -17,7 +17,7 @@ const (
 	BlocklistSharedFiles = Blocklist + ".shared_files"
 )
 
-// Plans web.provider_tier pins a backend to. Free and Auto are web.backend's own choices too, which no backend takes as its name
+// Tier values for web.provider_tier. Free and Auto are also reserved web.backend choices.
 const (
 	Free = "free"
 	Paid = "paid"

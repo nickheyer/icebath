@@ -8,35 +8,34 @@ import (
 	"strings"
 )
 
-// How Strict keeps a schema beyond the core it always keeps
+// Strictness configures optional transformations applied by Strict.
 type Strictness struct {
-	// A union is flattened to its strongest branch, for a model that refuses unions, as Claude does through Antigravity
+	// Flatten collapses unions to their highest-priority branch for models that reject unions.
 	Flatten bool
-	// An object nothing in it requires is given a property it requires: reason at the root of a tool that takes nothing, _ deeper, as the
-	// validated function calling of Antigravity insists on
+	// Placeholders injects required placeholder fields into objects with no required properties.
 	Placeholders bool
 }
 
-// Descriptions of the properties Strict adds as placeholders, by which Unplaced knows them in a call's arguments
+// Placeholder descriptions used by Unplaced to identify and strip injected fields.
 const (
 	ReasonPlaceholder = "Brief explanation of why you are calling this tool"
-	EmptyPlaceholder  = "Placeholder of an object that takes nothing. Always pass true."
+	EmptyPlaceholder  = "Placeholder for an empty object. Always pass true."
 )
 
-// Keys of a schema Strict keeps
+// Schema keys preserved by Strict.
 var strictKeys = []string{"type", "description", "nullable", "enum", "properties", "required", "items", "anyOf"}
 
-// Constraints Strict moves into the description, in the order they are written there
+// Constraint keywords folded into descriptions by Strict, in output order.
 var strictHints = []string{"format", "pattern", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
 	"multipleOf", "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties", "default", "examples", "example"}
 
-// Order of the types a flattened union keeps, the first present winning
+// Type precedence used when flattening unions.
 var strongest = []string{"object", "array", "string", "number", "integer", "boolean"}
 
-// Strict returns a tool's parameters as Antigravity's backend takes them: its local refs put in place, allOf merged, const as a one-member
-// enum, a type union as one type and nullable, constraints and enums of anything but text written into the description, required naming
-// only properties it has, an object with properties typed as one and an array given items. A union is kept as anyOf branches, or flattened
-// as asked, and objects get the placeholders asked for
+// Strict converts tool parameters into a restricted schema subset for Antigravity:
+// it inlines local refs, merges allOf, turns const into enum, moves numeric/non-string enums
+// and constraints into descriptions, filters required fields, and optionally flattens unions
+// or adds required placeholders.
 func Strict(parameters map[string]any, how Strictness) map[string]any {
 	root := Inlined(parameters)
 	cleaned := strict(root, how)
@@ -52,7 +51,7 @@ func Strict(parameters map[string]any, how Strictness) map[string]any {
 	return cleaned
 }
 
-// One schema kept strict
+// strict normalizes a single schema node into the restricted subset.
 func strict(node map[string]any, how Strictness) map[string]any {
 	node = merged(node)
 	var hints []string
@@ -180,8 +179,7 @@ func strict(node map[string]any, how Strictness) map[string]any {
 	return out
 }
 
-// The node with the branches of its allOf merged into it: their properties added, their required joined, any other key kept where the node
-// has none
+// merged folds allOf branches into node, combining properties and required fields.
 func merged(node map[string]any) map[string]any {
 	all, ok := node["allOf"].([]any)
 	if !ok || len(all) == 0 {
@@ -228,7 +226,7 @@ func merged(node map[string]any) map[string]any {
 	return out
 }
 
-// Branches of the node's anyOf and oneOf
+// unionOf collects object branches from anyOf and oneOf.
 func unionOf(node map[string]any) []map[string]any {
 	var out []map[string]any
 	for _, key := range []string{"anyOf", "oneOf"} {
@@ -242,7 +240,7 @@ func unionOf(node map[string]any) []map[string]any {
 	return out
 }
 
-// The strongest of union branches already kept strict: an object, then an array, then text, then numbers, then a switch
+// pick selects the highest-priority branch from a flattened union.
 func pick(branches []any) map[string]any {
 	for _, kind := range strongest {
 		for _, raw := range branches {
@@ -255,7 +253,7 @@ func pick(branches []any) map[string]any {
 	return first
 }
 
-// Required names of a node that its properties have, each once
+// requiredOf returns deduplicated required field names that exist in props.
 func requiredOf(raw any, props map[string]any) []any {
 	list, _ := raw.([]any)
 	var out []any
@@ -267,7 +265,7 @@ func requiredOf(raw any, props map[string]any) []any {
 	return out
 }
 
-// A value written into a description
+// written formats a value for inclusion in a description hint.
 func written(value any) string {
 	if s, ok := value.(string); ok {
 		return s
@@ -279,13 +277,13 @@ func written(value any) string {
 	return data
 }
 
-// JSON text of a value
+// marshal encodes value as JSON text.
 func marshal(value any) (string, error) {
 	data, err := json.Marshal(value)
 	return string(data), err
 }
 
-// place gives every object nothing in it requires a placeholder it requires: reason at the root of a tool that takes nothing, _ elsewhere
+// place injects required placeholder fields into objects that have no required properties.
 func place(node map[string]any, root bool) {
 	if node["type"] == "object" {
 		props, _ := node["properties"].(map[string]any)
@@ -320,7 +318,7 @@ func place(node map[string]any, root bool) {
 	}
 }
 
-// Unplaced takes out of a call's arguments the placeholders Strict gave the schema it was declared with
+// Unplaced returns a copy of args with placeholder fields added by Strict removed.
 func Unplaced(declared map[string]any, args map[string]any) map[string]any {
 	if args == nil {
 		return args

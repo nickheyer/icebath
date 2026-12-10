@@ -2,42 +2,42 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Platform identifier recorded as the session source.
 const Name = "matrix"
 
-// Settings each profile has for its account on a Matrix homeserver
+// Profile settings for the Matrix client.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Address of the homeserver, and the account, as @name:server
+	// Matrix homeserver URL and bot user ID (@name:server).
 	Homeserver = Key + ".homeserver"
 	UserID     = Key + ".user_id"
-	// What signs the account in: an access token of a device of its own, or its password, with which icebath makes the device
+	// Authentication credentials: an access token or password.
 	AccessToken = Key + ".access_token"
 	Password    = Key + ".password"
-	// Device the account signs in as, for a homeserver that does not tell it with an access token
+	// Device ID used when logging in or when the token endpoint omits it.
 	DeviceID = Key + ".device_id"
-	// Key that proves the device to the account's other devices, so they share the keys of encrypted rooms with it
+	// Recovery key used to verify the device and unlock room key backups.
 	RecoveryKey = Key + ".recovery_key"
-	// Rooms the account is invited to are joined
+	// Automatically join rooms on invitation from allowed users.
 	AutoJoin = Key + ".auto_join"
-	// Patterns of the ids of people whose messages are never read, such as the puppets of a bridge
+	// Regex patterns matching Matrix user IDs to ignore (such as bridge puppets).
 	IgnorePatterns = Key + ".ignore_user_patterns"
-	// Notices, which bots send, are read as messages of a bot
+	// Handle m.notice events as bot messages.
 	ProcessNotices = Key + ".process_notices"
-	// Which talks that begin in a direct chat outside a thread go on in a thread made for them
+	// Policy for creating threads in direct-message rooms.
 	DirectThreads = Key + ".dm_threads"
-	// A reply that writes @room calls on everyone in the room
+	// Allow @room mentions in outgoing messages.
 	RoomMentions = Key + ".allow_room_mentions"
-	// Most bytes of a reply one message holds, past which it goes in parts
+	// Maximum message byte length before splitting.
 	Longest = Key + ".max_message_length"
-	// What was written while icebath was not running is left unread
+	// Discard unread backlog queued while offline.
 	SkipMissed = Key + ".skip_missed"
 )
 
-// MessageLimit is how many bytes one Matrix message takes.
+// MessageLimit is the maximum bytes per Matrix message.
 const MessageLimit = 15000
 
-// Which talks that begin in a direct chat go on in a thread of their own: none, those whose first message names the account, or all
+// Direct-message threading modes.
 const (
 	ThreadsNever  = "never"
 	ThreadsNamed  = "named"

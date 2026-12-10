@@ -20,26 +20,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Value of terminal.backend that picks the backend
+// Backend name registered under terminal.backend.
 const name = "docker"
 
-// The Docker backend, and what it learned of the runtimes it reached
+// registrant implements the Docker terminal backend and caches daemon probes.
 type registrant struct {
-	// Host whose environment of a profile the runtime's program runs in
+	// Host terminal environment manager.
 	host *terminal.Terminal
-	// Skills whose folders and needs a sandbox is handed
+	// Skills registry for credential mounts and forwarded variables.
 	skills *skills.Registry
 
 	mu sync.Mutex
-	// What each daemon supports, by the key of the daemon
+	// Cached daemon capabilities keyed by daemon ID.
 	cgroups, storage map[string]probe
-	// Profiles whose stray containers this run swept
+	// Profiles already pruned for orphan containers in this process.
 	reaped map[string]bool
-	// Whether each daemon remaps users, by its key
+	// Cached user-namespace remapping status by daemon ID.
 	remaps map[string]bool
-	// Sandbox folders a failed privilege strip was warned of
+	// Sandbox directories that already logged a privilege-strip failure.
 	warned map[string]bool
-	// What `docker version` and the listing of a profile's sandboxes last said for the page of the place, by what each asked
+	// Cached docker version and container listing probes.
 	versions *terminal.Probes[asked]
 	listings *terminal.Probes[*terminal.Captured]
 }
@@ -51,15 +51,13 @@ func Register(registry *terminal.Registry, skillset *skills.Registry) {
 		listings: terminal.NewProbes[*terminal.Captured](host)})
 }
 
-// Longest `docker version` is waited for where a check says whether the daemon answers, and where the page of the place lists how it
-// stands, which lists the sandboxes too
+// Timeouts for readiness checks and doctor diagnostics.
 const (
 	checkWait  = 5 * time.Second
 	doctorWait = 10 * time.Second
 )
 
-// What one run of `docker version` came to: what it printed and how it ended, or why it did not run. And the most it was waited for and
-// how long it took
+// asked records the result and timing of a docker version probe.
 type asked struct {
 	captured *terminal.Captured
 	err      error
@@ -67,39 +65,37 @@ type asked struct {
 	took     time.Duration
 }
 
-// Runs `docker version` of the runtime, waited for as long as the limit
+// version runs docker version with a timeout.
 func (e engine) version(ctx context.Context, limit time.Duration) asked {
 	began := time.Now()
 	captured, err := e.capture(ctx, limit, "version")
 	return asked{captured: captured, err: err, limit: limit, took: time.Since(began)}
 }
 
-// What `docker version` of the runtime says for the page of the place, an answer a few seconds old taken where recent allows
+// version returns a cached or fresh docker version probe.
 func (r *registrant) version(docker engine, recent bool) asked {
 	return r.versions.Ask(terminal.ProbeKey([]string{docker.program, "version"}, docker.env), recent, func(ctx context.Context) asked {
 		return docker.version(ctx, doctorWait)
 	})
 }
 
-// Refusal of a computer with no docker or podman program
+// notInstalled returns an error when neither Docker nor Podman is installed.
 func notInstalled() error {
 	return &terminal.MissingError{Reason: "Docker is not installed: no docker program is on your PATH or in the usual places. Install Docker or " +
 		"Podman, or set Engine under Advanced in /sandbox."}
 }
 
-// Why the daemon of the runtime can't be used, as a check that waits for it as long as checkWait says it, from what a run of `docker
-// version` came to. One that ran longer than that is one a check got no answer from. Nil when it answered. The program is said as the
-// setting that names it writes it
+// unanswered converts a docker version result into an error if the daemon is unavailable.
 func unanswered(docker engine, run asked) error {
 	runtime, shown := runtimeName(docker.program), docker.shown
 	switch {
 	case errors.Is(run.err, terminal.ErrTimedOut) || run.err == nil && run.limit > checkWait && run.took > checkWait:
-		return fmt.Errorf("%s is installed, but `%s version` got no answer within 5 seconds, so its daemon is not running. %s", runtime, shown,
+		return fmt.Errorf("%s is installed, but `%s version` timed out after 5 seconds; the daemon may not be running. %s", runtime, shown,
 			startHint(docker.program))
 	case run.err != nil:
-		return fmt.Errorf("%s is installed, but `%s version` could not run: %v. %s", runtime, shown, run.err, startHint(docker.program))
+		return fmt.Errorf("%s is installed, but `%s version` failed to run: %v. %s", runtime, shown, run.err, startHint(docker.program))
 	case run.captured.Code != 0:
-		return fmt.Errorf("%s is installed, but its daemon is not running: `%s version` ended with exit code %d. %s", runtime, shown,
+		return fmt.Errorf("%s is installed, but its daemon is not running: `%s version` exited with code %d. %s", runtime, shown,
 			run.captured.Code, startHint(docker.program))
 	}
 	return nil
@@ -121,7 +117,7 @@ func (r *registrant) Backends() []terminal.Backend {
 		Check:     r.check,
 		Doctor:    r.doctor,
 		Prepare:   r.prepare,
-		Readies:   "Builds icebath's sandbox image, or downloads the image you chose, so the first command waits for neither.",
+		Readies:   "Builds the icebath sandbox image or pulls the configured image ahead of time.",
 		Image:     dockerconfig.Image,
 		Streams:   true,
 		Switch:    r.imageSwitch,
@@ -130,7 +126,7 @@ func (r *registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// Image change the profile's sandboxes wait on, nil when the image was chosen or every sandbox runs it
+// imageSwitch reports a pending default image change for existing containers.
 func (r *registrant) imageSwitch(cfg *config.Config) *terminal.Switch {
 	docker := r.engine(cfg)
 	if docker.program == "" {
@@ -144,7 +140,7 @@ func (r *registrant) imageSwitch(cfg *config.Config) *terminal.Switch {
 	return &terminal.Switch{Current: current, Target: image, Sandboxes: containers}
 }
 
-// Pins the image the sandboxes run, or with approve the new one they move to as they start again
+// decide pins the current container image or approves switching to the target image.
 func decide(cfg *config.Config, s *terminal.Switch, approve bool) (string, error) {
 	image := s.Current
 	if approve {
@@ -153,8 +149,7 @@ func decide(cfg *config.Config, s *terminal.Switch, approve bool) (string, error
 	return image, cfg.Set(dockerconfig.Image, image)
 }
 
-// Key of the container the sessions of the profile working in dir share: the shared name's for every profile, otherwise one per workspace
-// when the working folder is mounted, otherwise the profile's. One per session when sandbox files are not kept
+// shared returns the container sharing key for a profile and working directory.
 func shared(cfg *config.Config, dir string) string {
 	if !cfg.GetBool(terminalconfig.ContainerPersistent) {
 		return ""
@@ -168,7 +163,7 @@ func shared(cfg *config.Config, dir string) string {
 	return "default"
 }
 
-// Why Docker can't run here for the profile: no program, or a daemon that doesn't answer
+// check verifies that Docker or Podman is installed and responsive.
 func (r *registrant) check(cfg *config.Config) error {
 	found := r.engine(cfg)
 	if found.program == "" {
@@ -177,17 +172,17 @@ func (r *registrant) check(cfg *config.Config) error {
 	return unanswered(found, found.version(context.Background(), checkWait))
 }
 
-// Hint of the failures a command reads: switching away from Docker
+// Hint appended to connection errors.
 const switchHint = "choose another place to run commands in /sandbox"
 
-// The runtime of the profile when its program and daemon answer, otherwise a connection error saying what to do
+// available verifies that the container runtime binary and daemon are ready.
 func (r *registrant) available(ctx context.Context, cfg *config.Config) (engine, error) {
 	unavailable := func(text, reason, hint string) (engine, error) {
 		log.Error().Msg(text)
 		return engine{}, terminal.NewConnectionError(reason, hint)
 	}
 	found := r.engine(cfg)
-	// The program is said as the setting that names it writes it
+	// Use the unexpanded binary path in user-facing messages.
 	docker := found.shown
 	if found.program == "" {
 		return unavailable("Docker backend selected but no docker executable was found in PATH or known install locations. Install Docker Desktop and ensure "+
@@ -198,29 +193,28 @@ func (r *registrant) available(ctx context.Context, cfg *config.Config) (engine,
 	switch {
 	case errors.Is(err, terminal.ErrTimedOut):
 		return unavailable("Docker backend selected but '"+docker+" version' timed out. The Docker daemon may not be running.",
-			"Docker does not answer: `"+docker+" version` got no answer within 5 seconds.",
+			"Docker is not responding: `"+docker+" version` timed out after 5 seconds.",
 			"Start Docker, such as with `systemctl start docker` or by opening Docker Desktop, then try again, or "+switchHint+".")
 	case err != nil:
 		return unavailable("Docker backend selected but the resolved docker executable '"+docker+"' could not be executed.",
-			"The docker program at "+docker+" could not be run.", "Repair the Docker installation, then try again.")
+			"The docker binary at "+docker+" could not be executed.", "Repair the Docker installation, then try again.")
 	case captured.Code != 0:
 		return unavailable(fmt.Sprintf("Docker backend selected but '%s version' failed (exit code %d, stderr=%s)", docker, captured.Code, strings.TrimSpace(captured.Stderr)),
-			strings.TrimSpace(fmt.Sprintf("Docker is installed, but `%s version` failed with exit code %d. %s", docker, captured.Code, said(captured.Stderr))),
+			strings.TrimSpace(fmt.Sprintf("Docker is installed, but `%s version` failed with exit code %d. %s", docker, captured.Code, stderrSentence(captured.Stderr))),
 			"Start Docker, or add your user to the docker group, then try again, or "+switchHint+".")
 	}
 	return found, nil
 }
 
-// What a program wrote to stderr as a sentence saying so, empty when it wrote nothing
-func said(stderr string) string {
+// stderrSentence formats a single-line stderr message as a sentence.
+func stderrSentence(stderr string) string {
 	if stderr = strs.Line(stderr); stderr != "" {
-		return "It said: " + strs.Sentence(stderr)
+		return "Output: " + strs.Sentence(stderr)
 	}
 	return ""
 }
 
-// Installed program, whether its daemon answers, the image, and a switch of image waiting for the user. And why Docker can't run as
-// check says it, from the same run of `docker version`
+// doctor checks the container runtime, daemon status, configured image, and pending image switches.
 func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]terminal.Check, error) {
 	found := r.engine(cfg)
 	docker := found.program
@@ -238,13 +232,13 @@ func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]termin
 			fix = "Start Podman with `podman machine start`."
 		}
 		checks = append(checks, terminal.Check{Label: "Daemon", State: "Not running", Detail: runtime + " is installed, but its daemon " +
-			"does not answer.", Fix: fix})
+			"is not responding.", Fix: fix})
 	} else {
 		checks = append(checks, terminal.Check{OK: true, Label: "Daemon", State: "Running"})
 	}
 	image := strings.TrimSpace(cfg.GetString(dockerconfig.Image))
 	if current, containers := r.pendingSwitch(cfg, found, image, recent); current != "" {
-		// The image of the settings is said as they write it
+		// Display the configured image using its unexpanded expression.
 		told := terminal.Written(cfg, dockerconfig.Image)
 		checks = append(checks, terminal.Check{Label: "Switch", State: "Waiting", Detail: fmt.Sprintf("%s still run %s, but the image "+
 			"is now %s.", strings.Join(containers, ", "), current, told), Fix: fmt.Sprintf("Set Image to %s to move them, keeping the "+
@@ -253,8 +247,7 @@ func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]termin
 	return checks, unanswered(found, run)
 }
 
-// Image the profile's sandboxes run that the default image has since changed from, the one most of them run, and the containers on
-// another image. None when the image was chosen, which replaces them as they start. Recent takes a listing a few seconds old
+// pendingSwitch finds existing containers using a different image when the image is unpinned.
 func (r *registrant) pendingSwitch(cfg *config.Config, docker engine, image string, recent bool) (string, []string) {
 	if pinned(cfg) {
 		return "", nil
@@ -296,13 +289,13 @@ func (r *registrant) pendingSwitch(cfg *config.Config, docker engine, image stri
 	return current, containers
 }
 
-// Finds the runtime and readies the image: icebath's own built from its Dockerfile, another pulled when it isn't here
+// prepare verifies the container runtime and builds or pulls the configured sandbox image.
 func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, say func(line string)) error {
 	found := r.engine(cfg)
 	if found.program == "" {
 		say("Neither Docker nor Podman is on your PATH.")
 		say("Install Docker from https://docs.docker.com/get-docker/ or Podman from https://podman.io/docs/installation.")
-		return errors.New("Docker or Podman is not installed. Install one of them, then set up Docker again.")
+		return errors.New("Docker or Podman is not installed. Install one of them and retry setup.")
 	}
 	say("Found " + runtimeName(found.program) + " at " + found.shown + ".")
 	docker, err := r.available(ctx, cfg)
@@ -313,7 +306,7 @@ func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, 
 		return err
 	}
 	image := strings.TrimSpace(cfg.GetString(dockerconfig.Image))
-	// The image as the settings write it, what the lines and a failure say of it
+	// Use the unexpanded image expression in output lines and errors.
 	told := terminal.Written(cfg, dockerconfig.Image)
 	if sandbox.Default(image) {
 		built := false
@@ -325,16 +318,16 @@ func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, 
 			}
 		})
 		if err != nil {
-			return fmt.Errorf("%w\nThe first Docker sandbox to start tries the build again.", err)
+			return fmt.Errorf("%w\nThe first Docker sandbox will retry the build on startup.", err)
 		}
 		if !built {
 			say("The sandbox image " + told + " is ready.")
 		}
 		return nil
 	}
-	say("Getting the image " + told + ", unless it is here already.")
+	say("Pulling image " + told + " if not already present.")
 	if !imageReady(ctx, docker, image, told) {
-		return fmt.Errorf("The image %s could not be downloaded. Check its name in Image, on the Docker page of /sandbox.", told)
+		return fmt.Errorf("Could not pull image %s. Check Image on the Docker page of /sandbox.", told)
 	}
 	say("The sandbox image " + told + " is ready.")
 	return nil

@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Error result with the text cut to the error budget and the extra keys after it, in order
+// failure builds a JSON error response bounded by the error character budget, appending extra key-value pairs.
 func failure(message string, extra ...any) string {
 	var b bytes.Buffer
 	b.WriteString(`{"error":`)
@@ -26,7 +26,7 @@ func failure(message string, extra ...any) string {
 
 func runes(s string) int { return utf8.RuneCountInString(s) }
 
-// readResult is one file read in the model's format.
+// readResult represents the JSON payload returned by read_file.
 type readResult struct {
 	Content        string   `json:"content"`
 	TotalLines     int      `json:"total_lines"`
@@ -46,16 +46,16 @@ type readResult struct {
 	Note           string   `json:"_hint,omitempty"`
 	Warning        string   `json:"_warning,omitempty"`
 
-	// Leading bytes of the binary file carry the signature of a document the reader reads
+	// File header matched a supported extractable document format.
 	document bool
-	// A binary read's bytes, and the sha256 of a raw read's exact bytes
+	// Raw binary bytes and exact SHA-256 digest for raw reads.
 	data   []byte
 	sha256 string
-	// Stat identity and digest of what a direct read saw
+	// File metadata and digest captured during a native read.
 	version *fileVersion
 }
 
-// lintResult is a syntax check's outcome after a write.
+// lintResult represents post-write syntax check output.
 type lintResult struct {
 	ok      bool
 	skipped bool
@@ -81,7 +81,7 @@ func (l *lintResult) MarshalJSON() ([]byte, error) {
 	}{status, l.output, l.message})
 }
 
-// writeResult is one write in the model's format.
+// writeResult represents the JSON payload returned by write_file.
 type writeResult struct {
 	BytesWritten   int         `json:"bytes_written"`
 	DirsCreated    bool        `json:"dirs_created"`
@@ -94,11 +94,11 @@ type writeResult struct {
 	ResolvedPath   string      `json:"resolved_path,omitempty"`
 	FilesModified  []string    `json:"files_modified,omitempty"`
 
-	// Sha256 of the bytes written, empty when they could not be hashed
+	// SHA-256 digest of written bytes, or "" if unavailable.
 	sha256 string
 }
 
-// patchWrite is one write in a patch: the file, and the sha256 of its read and written bytes.
+// patchWrite records the pre- and post-edit SHA-256 digests for a file modified by a patch.
 type patchWrite struct {
 	path         string
 	read         string
@@ -107,7 +107,7 @@ type patchWrite struct {
 	writtenKnown bool
 }
 
-// patchResult is one patch in the model's format.
+// patchResult represents the JSON payload returned by patch.
 type patchResult struct {
 	Success        bool     `json:"success"`
 	NoChange       bool     `json:"no_change,omitempty"`
@@ -126,20 +126,20 @@ type patchResult struct {
 	writes []patchWrite
 }
 
-// One search hit
+// match represents a single content search hit.
 type match struct {
 	Path    string
 	Line    string
 	Content string
 }
 
-// Match count of one file
+// count stores the match count for a single file.
 type count struct {
 	path string
 	n    int
 }
 
-// Counts by file in the order they were found
+// counts preserves per-file match counts in discovery order.
 type counts []count
 
 func (c counts) MarshalJSON() ([]byte, error) {
@@ -155,7 +155,7 @@ func (c counts) MarshalJSON() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Sets the count of a file, keeping its place when it is there
+// set updates path's match count in place or appends a new entry.
 func (c *counts) set(path string, n int) {
 	for i := range *c {
 		if (*c)[i].path == path {
@@ -166,7 +166,7 @@ func (c *counts) set(path string, n int) {
 	*c = append(*c, count{path, n})
 }
 
-// searchResult is one search in the tool's output format.
+// searchResult collects matches, filenames, counts, and warnings from search_files.
 type searchResult struct {
 	matches     []match
 	files       []string
@@ -176,15 +176,15 @@ type searchResult struct {
 	limitReason string
 	warning     string
 	err         string
-	// Unreadable paths behind the skipped sentence of the warning, and how many more the diagnostics left out
+	// Unreadable paths omitted during search and count of omitted diagnostic lines.
 	skipped        []string
 	skippedOmitted int
 }
 
-// groupFrom is the match count limit for a flat list. More matches are grouped by file.
+// groupFrom switches search output from a flat match list to path-grouped text at 5 or more matches.
 const groupFrom = 5
 
-// json returns the search in the model's format, with the tool's extra text after it.
+// json serializes searchResult with optional extra key-value fields.
 func (r *searchResult) json(extra ...string) string {
 	var b bytes.Buffer
 	b.WriteString(`{"total_count":` + strconv.Itoa(r.total))
@@ -235,10 +235,10 @@ func (r *searchResult) json(extra ...string) string {
 	return b.String()
 }
 
-// result returns the result as JSON with unescaped text.
+// result marshals v to JSON without HTML escaping.
 func result(v any) string { return tools.JSON(v) }
 
-// Result as JSON with every character past ASCII escaped
+// asciiJSON marshals v to JSON with all non-ASCII runes escaped as \uXXXX.
 func asciiJSON(v any) string {
 	var b strings.Builder
 	for _, r := range result(v) {

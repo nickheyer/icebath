@@ -15,29 +15,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Name of the package of the Chromium icebath ships
+// Chromium is the managed package name for bundled Chromium.
 const Chromium = "chromium"
 
-// File the image of icebath writes the program of the Chromium it laid out at build into, which the image pins
+// Baked is the container file containing the preinstalled Chromium path.
 const Baked = "/etc/icebath/chromium-executable-path"
 
-// systemCommands are distribution commands, looked up only when the package manager does not provide a Chromium build for the machine.
+// systemCommands lists fallback Linux browser commands when no managed package is available.
 var systemCommands = []string{"chromium", "chromium-browser"}
 
-// Flags that start Chromium where its sandbox cannot work, shared with the Bot Desktop dock
+// BypassArgs disables Chromium's sandbox in environments where user namespaces are unavailable.
 var BypassArgs = []string{"--no-sandbox", "--disable-dev-shm-usage"}
 
-// Program browser.executable_path pins, ~ and the variables of the profile's environment expanded, empty for none
+// Pinned returns the configured browser.executable_path with ~ and env vars expanded.
 func Pinned(cfg *config.Config) string {
 	return os.Expand(fsx.ExpandHome(strings.TrimSpace(cfg.GetString(browserconfig.ExecutablePath))), cfg.Getenv)
 }
 
-// Profile folder browser.user_data_dir keeps for every session, ~ expanded. Empty for none
+// ProfileDir returns the configured browser.user_data_dir with ~ expanded.
 func ProfileDir(cfg *config.Config) string {
 	return fsx.ExpandHome(strings.TrimSpace(cfg.GetString(browserconfig.UserDataDir)))
 }
 
-// Chromium the package manager installed, empty when it has not
+// Managed returns the package-managed Chromium binary path, or empty if not installed.
 func (b *Browser) Managed() string {
 	installed, err := b.packages.Installed(Chromium, false)
 	if err != nil || installed == nil {
@@ -46,13 +46,13 @@ func (b *Browser) Managed() string {
 	return installed.Binary
 }
 
-// Unbuilt reports whether the package manager does not provide a Chromium build for this machine.
+// Unbuilt reports whether the package manager has no Chromium build for this platform.
 func (b *Browser) Unbuilt() bool {
 	reason, err := b.packages.Missing(Chromium)
 	return err == nil && reason != ""
 }
 
-// Chromium the image of icebath pins, the one it was built with, and whether it pins one: empty while it is missing from the image
+// Shipped returns the image-pinned Chromium path and whether an image pin is configured.
 func (b *Browser) Shipped() (string, bool) {
 	exe, pinned := b.packages.Pinned(Chromium)
 	if !pinned || !fsx.IsFile(exe) {
@@ -61,7 +61,7 @@ func (b *Browser) Shipped() (string, bool) {
 	return exe, true
 }
 
-// Program a name is: an explicit path, ~ expanded, when it is absolute and runs. Otherwise the one found on PATH. Empty for none
+// Locate resolves an executable path or searches PATH, returning empty if not found.
 func Locate(name string) string {
 	name = strings.TrimSpace(name)
 	if strings.ContainsRune(name, os.PathSeparator) || runtime.GOOS == "windows" && strings.Contains(name, "/") {
@@ -78,7 +78,7 @@ func Locate(name string) string {
 	return found
 }
 
-// Chromium a distribution installed, for a machine the package manager builds none for
+// system searches systemCommands on PATH for platforms without a managed build.
 func system() string {
 	for _, name := range systemCommands {
 		if found := Locate(name); found != "" {
@@ -88,9 +88,7 @@ func system() string {
 	return ""
 }
 
-// Chromium to run: the program of the settings when it may override. In the image the Chromium the image pins and no other, never one
-// fetched or put in its place while the container runs. Otherwise the package manager's, then a distribution's where the package manager
-// builds none. Empty when there is none
+// Executable selects the Chromium binary to run (configured override, image pin, managed package, or system fallback).
 func (b *Browser) Executable(cfg *config.Config, override bool) string {
 	if override {
 		if pinned := Pinned(cfg); pinned != "" {
@@ -109,7 +107,7 @@ func (b *Browser) Executable(cfg *config.Config, override bool) string {
 	return ""
 }
 
-// Chromium that runs on disk, the pin found on PATH when it is a bare name. Empty when there is none
+// Resolved returns the executable path on disk for the selected Chromium binary.
 func (b *Browser) Resolved(cfg *config.Config) string {
 	exe := b.Executable(cfg, true)
 	if exe == "" {
@@ -121,33 +119,32 @@ func (b *Browser) Resolved(cfg *config.Config) string {
 	return Locate(exe)
 }
 
-// One line saying what to do on a machine without Chromium, never suggesting npm
+// MissingHint returns a one-line setup hint when Chromium is missing.
 func (b *Browser) MissingHint(cfg *config.Config) string {
 	if pinned := Pinned(cfg); pinned != "" {
-		return "Program in /browser is " + pinned + ", which is not a browser on this computer. Fix it, or clear it to use the Chromium icebath " +
-			"installs."
+		return "Program in /browser is " + pinned + ", which is not a valid browser executable. Fix it or clear it to use icebath's Chromium."
 	}
 	if proc.Termux() {
-		return "icebath has no Chromium for Termux. Install Chromium with pkg install x11-repo && pkg install chromium, or set Program in /browser to " +
-			"a browser you have."
+		return "icebath does not include Chromium for Termux. Install Chromium with pkg install x11-repo && pkg install chromium, or set Program in /browser to " +
+			"an existing browser."
 	}
 	if lost := b.packages.Lost(Chromium); lost != "" {
 		return lost
 	}
 	if b.Unbuilt() {
-		return "icebath has no Chromium for this computer. Install your system's chromium package, or set Program in /browser to a browser " +
-			"you have."
+		return "icebath does not include Chromium for this computer. Install your distribution's chromium package, or set Program in /browser to " +
+			"an existing browser."
 	}
 	return "Chromium is not installed. Install it in /programs."
 }
 
-// Whether Ubuntu's default denies unprivileged user namespaces, so a Chromium sandbox that is not setuid dies
+// AppArmor reports whether Ubuntu restricts unprivileged user namespaces.
 func AppArmor() bool {
 	data, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 	return err == nil && strings.TrimSpace(string(data)) == "1"
 }
 
-// Whether icebath runs inside a Docker container
+// Docker reports whether the process is running inside a Docker container.
 func Docker() bool {
 	if fsx.Exists("/.dockerenv") {
 		return true
@@ -156,7 +153,7 @@ func Docker() bool {
 	return err == nil && strings.Contains(string(data), "docker")
 }
 
-// Whether Chromium needs its sandbox off to start here: as root, in Docker, or under the AppArmor user namespace rule
+// Bypass reports whether Chromium requires --no-sandbox on this host.
 func Bypass() bool {
 	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
 		return true
@@ -164,17 +161,17 @@ func Bypass() bool {
 	return Docker() || AppArmor()
 }
 
-// Whether a build cannot open a window, as Playwright's headless shell
+// Headless reports whether exe is a headless-only build such as headless_shell.
 func Headless(exe string) bool {
 	return strings.Contains(strings.ToLower(filepath.Base(exe)), "headless") || strings.Contains(exe, "headless_shell")
 }
 
-// Whether two spellings name one profile folder
+// SameProfile reports whether two paths resolve to the same browser profile directory.
 func SameProfile(a, b string) bool {
 	return fsx.Written(a) == fsx.Written(b)
 }
 
-// Whether the process's command line names the profile folder with --user-data-dir, however either is spelled
+// NamesProfile reports whether pid's command line specifies profile via --user-data-dir.
 func NamesProfile(pid int, profile string) bool {
 	for _, word := range terminal.Cmdline(pid) {
 		if dir, ok := strings.CutPrefix(word, "--user-data-dir="); ok && SameProfile(dir, profile) {
@@ -184,7 +181,7 @@ func NamesProfile(pid int, profile string) bool {
 	return false
 }
 
-// Browser process, never one of its --type helpers, whose command line names the profile folder. false when none runs on it
+// Holder returns the main browser process PID using profile, ignoring --type= helper processes.
 func Holder(profile string) (int, bool) {
 	for _, pid := range terminal.Pids() {
 		argv := terminal.Cmdline(pid)
@@ -198,7 +195,7 @@ func Holder(profile string) (int, bool) {
 	return 0, false
 }
 
-// Whether a browser runs on the profile folder
+// RunningOn reports whether a browser process is currently using profile.
 func RunningOn(profile string) bool {
 	_, ok := Holder(profile)
 	return ok

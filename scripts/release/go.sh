@@ -1,10 +1,7 @@
 #!/bin/sh
-# go as goreleaser runs it for the builds of .goreleaser.yaml (their tool). A release compiles each target in a job of its own, so no
-# target waits for another (the build jobs of .github/workflows/release.yml, each running goreleaser build for one target), and the job
-# that publishes takes those programs instead of compiling them a second time: where RELEASE_PREBUILT names the folder they were
-# downloaded into, a build into dist/<id>_<target>/<program> puts that folder's <id>_<target>/<program> there, once the program reads
-# as the build goreleaser asked for: of its target, of the commit checked out with nothing changed, and of the release's version.
-# Every other command, and every build where RELEASE_PREBUILT names no folder, is go's own, so goreleaser builds from any checkout
+# Go wrapper for .goreleaser.yaml builds. When RELEASE_PREBUILT is set on `go build`,
+# copies the prebuilt binary from $RELEASE_PREBUILT/<id>_<target>/<program> after verifying
+# GOOS, GOARCH, git commit, clean tree, and version tag. All other commands delegate to `go`.
 set -eu
 
 if [ "${1-}" != build ] || [ -z "${RELEASE_PREBUILT-}" ]; then
@@ -16,7 +13,7 @@ fail() {
 	exit 1
 }
 
-# The program goreleaser asked for is the word after -o
+# Extract output path after -o
 out=""
 previous=""
 for word in "$@"; do
@@ -25,26 +22,26 @@ for word in "$@"; do
 	fi
 	previous=$word
 done
-[ -n "$out" ] || fail "The build names no program with -o, so no program of RELEASE_PREBUILT is known to be it."
+[ -n "$out" ] || fail "Missing -o output path; cannot locate prebuilt binary in RELEASE_PREBUILT."
 
 name=$(basename "$(dirname "$out")")/$(basename "$out")
 built=$RELEASE_PREBUILT/$name
-[ -f "$built" ] || fail "$RELEASE_PREBUILT holds no $name, the program a build job of this release makes for $GOOS/$GOARCH."
+[ -f "$built" ] || fail "Prebuilt binary $name for $GOOS/$GOARCH not found in $RELEASE_PREBUILT."
 
-info=$(go version -m "$built") || fail "$built is no program Go built."
+info=$(go version -m "$built") || fail "$built is not a valid Go binary."
 commit=$(git rev-parse HEAD)
-# One setting of the build info, such as GOOS=linux, as go version -m prints it on a line of its own
+# Match a build setting line from go version -m output (e.g., GOOS=linux)
 has() {
 	printf '%s\n' "$info" | grep -q "^[[:space:]]*build[[:space:]]$1\$"
 }
-has "GOOS=$GOOS" || fail "$built was not built for $GOOS."
-has "GOARCH=$GOARCH" || fail "$built was not built for $GOARCH."
-has "vcs.revision=$commit" || fail "$built was not built from $commit, the commit checked out."
-has "vcs.modified=false" || fail "$built was built from a tree with changes not committed."
+has "GOOS=$GOOS" || fail "$built was not built for GOOS=$GOOS."
+has "GOARCH=$GOARCH" || fail "$built was not built for GOARCH=$GOARCH."
+has "vcs.revision=$commit" || fail "$built was not built from current HEAD ($commit)."
+has "vcs.modified=false" || fail "$built was built from a dirty working tree."
 if [ -n "${GORELEASER_CURRENT_TAG-}" ]; then
 	module=$(go list -m)
 	printf '%s\n' "$info" | grep -Eq "^[[:space:]]*mod[[:space:]]+$module[[:space:]]+$GORELEASER_CURRENT_TAG([[:space:]]|\$)" ||
-		fail "$built does not name $GORELEASER_CURRENT_TAG of $module as its version."
+		fail "$built module version does not match $GORELEASER_CURRENT_TAG for $module."
 fi
 
 mkdir -p "$(dirname "$out")"

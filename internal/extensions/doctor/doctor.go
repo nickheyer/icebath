@@ -14,7 +14,7 @@ type checks struct {
 	extensions *extensions.Extensions
 }
 
-// Registers the checks of the extensions the profile installed, of how each is used and of the packs it installed them with
+// Register adds doctor checks for installed extensions, permission grants, packs, and project extensions.
 func Register(host *doctor.Doctor, ex *extensions.Extensions) {
 	host.Register(checks{extensions: ex})
 	host.Register(packs{extensions: ex})
@@ -31,8 +31,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Each extension that is on and is granted requests of icebath which can't be answered as the profile is set up, such as an MCP server its
-// allow list names that the profile does not have: what the user set for it reaches nothing there
+// Checks enabled extensions with allowed request targets that do not match any configured resource in the profile.
 func (c checks) requests(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, extension := range c.extensions.Installed(cfg) {
@@ -40,37 +39,35 @@ func (c checks) requests(_ context.Context, cfg *config.Config) ([]doctor.Findin
 			continue
 		}
 		for _, lack := range c.extensions.Lacking(cfg, extension) {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "What " + extension.Title() + " is allowed to ask for reaches nothing here",
-				Detail: strs.Line(lack), Fix: strs.Full(lack) + " Change what it is allowed under Allowed in its settings in /extensions.",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: extension.Title() + " allowed targets match nothing configured",
+				Detail: strs.Line(lack), Fix: strs.Full(lack) + " Update Allowed settings in /extensions.",
 				Key: "lacks:" + extension.Name + ":" + lack})
 		}
 	}
 	return out, nil
 }
 
-// The catalog of extensions read now from the address the profile reads it at: one the profile set that does not answer is wrong, as
-// nothing is offered or updated from it but what was kept. Icebath's own failing is worked around by the copy kept or the one icebath ships
+// Verifies that the configured extension catalog URL is reachable, falling back to cached or bundled copies if unavailable.
 func (c checks) catalog(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	address := cfg.GetString(extensionsconfig.CatalogURL)
 	if address == "" {
-		return []doctor.Finding{{Status: doctor.Note, Text: "No extension catalog is set, so extensions come only from addresses and " +
-			"folders", Key: "none", Fix: "Set Catalog in Extensions in /settings to use a catalog."}}, nil
+		return []doctor.Finding{{Status: doctor.Note, Text: "No extension catalog is set; extensions can only be installed from URLs or " +
+			"folders", Key: "none", Fix: "Set Catalog in Extensions settings to enable a catalog."}}, nil
 	}
 	entries, _, err := c.extensions.Offered(ctx, cfg, true)
 	switch {
 	case err == nil:
-		return []doctor.Finding{{Status: doctor.Good, Text: "The catalog of extensions answers with " + strs.Count(len(entries), "entry")}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Extension catalog returned " + strs.Count(len(entries), "entry")}}, nil
 	case address != extensionsconfig.DefaultCatalog:
-		return []doctor.Finding{{Status: doctor.Warn, Text: "Your extension catalog is unreachable, so only its cached copy is " +
-			"offered", Detail: doctor.Said(err), Key: "address",
-			Fix: "Correct Catalog in Extensions in /settings, or clear it to use the default catalog."}}, nil
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Custom extension catalog is unreachable; using cached copy",
+			Detail: doctor.Said(err), Key: "address",
+			Fix: "Update Catalog in Extensions settings, or clear it to use the default catalog."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Note, Text: "icebath.app did not return the extension catalog, so the cached or bundled " +
-		"copy is offered", Detail: doctor.Said(err), Key: "site"}}, nil
+	return []doctor.Finding{{Status: doctor.Note, Text: "Default extension catalog is unreachable; using cached or bundled copy",
+		Detail: doctor.Said(err), Key: "site"}}, nil
 }
 
-// Each extension turned on: one that can't load, one whose code stopped, which is started again on repair, and updates its last check
-// found
+// Reports load errors, stopped or crash-looping extensions, and pending updates for enabled extensions.
 func (c checks) installed(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	updates := c.extensions.Updates(cfg)
@@ -88,19 +85,19 @@ func (c checks) installed(_ context.Context, cfg *config.Config) ([]doctor.Findi
 			continue
 		}
 		if extension.Problem != "" {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The extension " + title + " can't load", Detail: strs.Line(extension.Problem),
-				Fix: strs.Full(extension.Problem) + " Fix it or remove it in /extensions.", Key: "problem:" + name})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Extension " + title + " failed to load", Detail: strs.Line(extension.Problem),
+				Fix: strs.Full(extension.Problem) + " Fix or remove it in /extensions.", Key: "problem:" + name})
 			continue
 		}
 		if failed := stopped(c.extensions, cfg.Profile(), name); failed != nil {
-			text := "The extension " + title + " stopped running"
+			text := "Extension " + title + " stopped running"
 			if spent(c.extensions, cfg.Profile(), name) {
-				text = "The extension " + title + " kept crashing, so icebath stopped restarting it"
+				text = "Extension " + title + " crashed repeatedly; automatic restarts stopped"
 			}
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: text, Key: "stopped:" + name,
-				Detail: strs.Line(failed.Error()), Fix: "Read its log in /extensions, then start it again there or let the doctor do it.",
+				Detail: strs.Line(failed.Error()), Fix: "Check its log in /extensions, then restart it there or with Doctor.",
 				Repair: func(context.Context) (string, error) {
-					return "Started " + title + " again", c.extensions.Restart(cfg, name)
+					return "Restarted " + title, c.extensions.Restart(cfg, name)
 				}})
 			continue
 		}
@@ -111,12 +108,12 @@ func (c checks) installed(_ context.Context, cfg *config.Config) ([]doctor.Findi
 			Fix: "Update them in /extensions."})
 	}
 	if running > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(running, "extension", "works", "work")})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(running, "extension", "is running", "are running")})
 	}
 	return out, nil
 }
 
-// Why the code of the extension of the profile stopped, nil while it runs or was never started
+// Returns the exit error if the extension is not running, or nil while active or not yet started.
 func stopped(host *extensions.Extensions, profile, name string) error {
 	for _, guest := range host.Known(profile) {
 		if guest.Extension().Name == name && !guest.Running() {

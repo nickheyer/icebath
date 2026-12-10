@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Boards on the settings of a fresh icebath folder, with no hooks, runner, worktrees or projects
+// testBoards creates a Boards instance backed by a temporary directory.
 func testBoards(t *testing.T) *Boards {
 	t.Helper()
 	dir := t.TempDir()
@@ -34,8 +34,7 @@ func testBoards(t *testing.T) *Boards {
 	return New(cfg, nil, nil, nil, nil)
 }
 
-// A folder whose name holds the characters a URI gives a meaning of its own: ?, # and an escape, with ? left out on Windows, which allows
-// no ? in a name
+// oddFolder creates a directory containing URI-reserved characters (#, %20, and ? on non-Windows).
 func oddFolder(t *testing.T) string {
 	t.Helper()
 	name := "a#b%20c"
@@ -49,7 +48,7 @@ func oddFolder(t *testing.T) string {
 	return dir
 }
 
-// Rows of the table in the database at the path, read on a connection of its own
+// rowsIn counts rows in table from a read-only SQLite connection.
 func rowsIn(t *testing.T, path, table string) int {
 	t.Helper()
 	uri, err := sqlitex.URI(path, "mode=ro")
@@ -63,13 +62,12 @@ func rowsIn(t *testing.T, path, table string) int {
 	defer db.Close()
 	var n int
 	if err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
-		t.Fatalf("the rows of %s in %s can't be counted: %v", table, path, err)
+		t.Fatalf("failed to count rows in %s (%s): %v", table, path, err)
 	}
 	return n
 }
 
-// A board whose folder lies in a folder of such a name keeps its tasks in its own file, made, written, examined as it opens again and read
-// there, and SQLite makes no file cut short at the first of those characters
+// TestAStoreKeepsItsFileInAFolderOfAnyName verifies store open, write, and reopen in directories with URI-special characters.
 func TestAStoreKeepsItsFileInAFolderOfAnyName(t *testing.T) {
 	ctx := t.Context()
 	b := testBoards(t)
@@ -96,13 +94,13 @@ func TestAStoreKeepsItsFileInAFolderOfAnyName(t *testing.T) {
 	defer s.close()
 	var tasks int
 	if err := s.db.Load().QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks`).Scan(&tasks); err != nil || tasks != 1 {
-		t.Fatalf("the board opened again reads %d tasks, %v; want 1", tasks, err)
+		t.Fatalf("reopened board task count = %d, err = %v; want 1, nil", tasks, err)
 	}
 	path := filepath.Join(folder, "kanban.db")
 	if n := rowsIn(t, path, "tasks"); n != 1 {
-		t.Fatalf("the file %s holds %d tasks; want the one written", path, n)
+		t.Fatalf("%s task count = %d; want 1", path, n)
 	}
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), "a")); err == nil {
-		t.Fatal("SQLite made a file named as the folder cut short at #")
+		t.Fatal("SQLite truncated database path at #")
 	}
 }

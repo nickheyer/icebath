@@ -15,12 +15,11 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The reads behind a stored transcript that a client pages without attaching to its session: the shown messages of a lineage with their
-// durable keys, one keyset page of a segment, the compaction handoffs that shown messages hold, the tool calls before a page and the
-// counts that tell a poller's cursor an append from every other change. Every read that returns messages fills their reactions on the
-// snapshot it read them from
+// Stored transcript queries for unattached client pagination: lineage visible messages with durable keys, keyset segment pages, embedded
+// compaction handoffs, pre-page tool calls, and append/mutation counts for polling cursors. All message-returning queries populate
+// reactions from the same consistent snapshot.
 
-// storedIDs returns the JSON array that json_each reads the values from, an empty array for none
+// storedIDs formats values as a JSON array for SQLite json_each queries, returning "[]" when empty.
 func storedIDs[T any](values []T) (string, error) {
 	if len(values) == 0 {
 		return "[]", nil
@@ -29,9 +28,9 @@ func storedIDs[T any](values []T) (string, error) {
 	return string(data), err
 }
 
-// handoffHolder returns the SQL condition for a row under the alias that can hold a compaction handoff: a user or assistant row that is a
-// summary, or whose text or the text the model was sent holds the opening every summary handoff starts with. The caller binds
-// sessions.SummaryPrefix to the parameter that opening names, and confirms each row it finds
+// handoffHolder builds the SQL predicate for a message row (aliased by alias) that may contain a compaction handoff: a user or assistant
+// summary row, or a row with content/api_content beginning with the summary prefix parameter bound to sessions.SummaryPrefix. Callers
+// verify matched rows on decode.
 func handoffHolder(alias, opening string) string {
 	return alias + `.role IN ('user', 'assistant') AND (` + alias + `.summary = 1 OR instr(` + alias + `.content, ` + opening + `) > 0 OR instr(` +
 		alias + `.api_content, ` + opening + `) > 0)`
@@ -57,8 +56,8 @@ func (s *store) Generations(ctx context.Context, id string, lineage []string) ([
 	return out, nil
 }
 
-// storedGenerations reads through q the shown messages of the segments whose ids segments holds as a JSON list, with their keys and
-// reactions. Neither read orders its rows, because the fold does not depend on their order
+// storedGenerations reads visible messages across the JSON-listed segment IDs via q along with their durable keys and reactions.
+// Neither query enforces output order because lineage folding is order-independent.
 func storedGenerations(ctx context.Context, q querier, segments string) ([]sessions.Paged, error) {
 	rows, err := placedRows(ctx, q, `SELECT `+placedColumns+` FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND `+
 		displayable("messages"), segments)
@@ -69,8 +68,8 @@ func storedGenerations(ctx context.Context, q querier, segments string) ([]sessi
 	if err != nil {
 		return nil, err
 	}
-	// The lineage rule: rows join across the segments by uid, a message takes the place of its lowest slot, which is the id of the first row
-	// stored of it, and a message whose newest row of any kind was taken back shows nothing
+	// Lineage folding joins rows across segments by uid, positions each message at its lowest slot (its first stored row ID), and
+	// hides any message with a rewound newest row.
 	folded := shown(append(rows, unshown...), shownFold{Removed: true})
 	messages := make([]*sessionsv1.Message, len(folded))
 	out := make([]sessions.Paged, len(folded))
@@ -78,7 +77,7 @@ func storedGenerations(ctx context.Context, q querier, segments string) ([]sessi
 		messages[i] = row.Message
 		out[i] = sessions.Paged{Message: row.Message, Key: sessions.PageKey{Position: row.Slot, Durable: row.Slot}}
 	}
-	// A bare tool marker as the text of an assistant message with tool calls reads as no text, as in every replay read
+	// A bare tool marker as text on an assistant message with tool calls renders as empty text, matching replay reads.
 	unmarked(messages)
 	if err := reacted(ctx, q, messages); err != nil {
 		return nil, err
@@ -86,8 +85,8 @@ func storedGenerations(ctx context.Context, q querier, segments string) ([]sessi
 	return out, nil
 }
 
-// unshownRows reads the rows of the segments that no user is shown, model-only rows and rows a rewind took back, with only their slot, id,
-// uid and state, so the fold of a lineage tells the messages whose newest row was taken back without reading the bodies of those rows
+// unshownRows fetches non-display rows (model-only or rewound) with only slot, id, uid, and state so lineage folding can exclude
+// rewound messages without reading full row bodies.
 func unshownRows(ctx context.Context, q querier, segments string) ([]placedRow, error) {
 	rows, err := q.QueryContext(ctx, `SELECT COALESCE(display_slot, id), id, message_uid, active, compacted, model_only FROM messages
 		WHERE session_id IN (SELECT value FROM json_each(?)) AND NOT (`+displayable("messages")+`)`, segments)
@@ -151,7 +150,7 @@ func (s *store) SegmentPage(ctx context.Context, id string, latest bool, after *
 			}
 			messages[i], page.Messages[i] = row.Message, sessions.Paged{Message: row.Message, Key: key}
 		}
-		// The last slot read in reading order: the oldest of a page read from the newest end, else the newest
+		// Last slot read in traversal order: oldest on a newest-first page, otherwise newest.
 		edge := page.Messages[len(page.Messages)-1].Key
 		if latest {
 			edge = page.Messages[0].Key
@@ -166,9 +165,9 @@ func (s *store) SegmentPage(ctx context.Context, id string, latest bool, after *
 	return page, nil
 }
 
-// cursorPlace returns the slot where a message of the segment shows now, the message of the row with the id durable: the slot of its
-// newest shown row, an active row before a folded one, else the slot of the live summary that carries its uid, else the row's own slot
-// while a user is shown the row. It reports false when the segment has no such row or a rewind took the message back
+// cursorPlace returns the current display slot for the message identified by durable row ID in segment: its newest active
+// or folded display row, or the active summary row with its uid, or the row's own slot if still visible. Returns false if missing or
+// rewound.
 func cursorPlace(ctx context.Context, q querier, id string, durable int64) (int64, bool, error) {
 	var place sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT COALESCE(
@@ -187,9 +186,9 @@ func cursorPlace(ctx context.Context, q querier, id string, durable int64) (int6
 	return place.Int64, place.Valid, nil
 }
 
-// segmentRows reads at most count shown messages of the segment past the slot from, nil for no bound, in reading order: the slots below from
-// newest first when latest, else the slots above from oldest first. Each message is the row the shown-row rule picks, and the rows come back
-// in display order, oldest first. A count below 0 reads every slot past from, as SQLite reads a negative limit
+// segmentRows reads up to count visible messages in segment relative to slot from (unbounded when nil): descending below from when
+// latest is true, ascending above from otherwise. Each message resolves to its preferred visible row, returned oldest first. Negative
+// count behaves as SQLite unlimited LIMIT.
 func segmentRows(ctx context.Context, q querier, id string, latest bool, from *int64, count int) ([]placedRow, error) {
 	text, args := `SELECT `+placedColumns+` FROM messages m WHERE m.session_id = ? AND `+shownRow("m"), []any{id}
 	order := ""
@@ -213,8 +212,8 @@ func segmentRows(ctx context.Context, q querier, id string, latest bool, from *i
 	return rows, nil
 }
 
-// pageDurables returns, by uid, the id of the first row the segment stored of each message of the page, a folded row and a row taken back
-// included, so a key holds the row that no compaction or rotation moves
+// pageDurables returns, keyed by uid, the first stored row ID in segment for each message on the page (including folded and
+// rewound rows) so durable keys remain stable across compaction and rotation.
 func pageDurables(ctx context.Context, q querier, id string, rows []placedRow) (map[string]int64, error) {
 	uids := make([]string, len(rows))
 	for i, row := range rows {
@@ -242,8 +241,7 @@ func pageDurables(ctx context.Context, q querier, id string, rows []placedRow) (
 	return firsts, found.Err()
 }
 
-// handoffHead is a shown message that HandoffRows asks about: its row id, its uid, and whether the row is in the lineage and can hold a
-// handoff itself
+// handoffHead records a queried shown message ID, its uid, and whether the row itself belongs to the lineage and may contain a handoff.
 type handoffHead struct {
 	id    int64
 	uid   string
@@ -274,11 +272,9 @@ func (s *store) HandoffRows(ctx context.Context, shown []int64, segments []strin
 	return found, nil
 }
 
-// handoffRows reads through q what HandoffRows returns for the shown rows whose ids asked holds as a JSON list, over the segments whose ids
-// lineage holds. It makes at most three reads of messages, whatever the number of rows asked about: the shown rows by id without their
-// bodies, the earlier copies of their messages and the summaries standing alone before them or after the last shown row of a segment
-// (handoffCopies), and the whole rows of only those shown rows that can hold a handoff themselves. One more read fills the reactions of
-// every row it returns
+// handoffRows queries compaction handoff rows for the JSON-listed row IDs across the lineage segment IDs using at most three message
+// queries: metadata-only head rows, historical copies plus standalone summaries (handoffCopies), and full row bodies for head rows that
+// may themselves contain handoffs, followed by one reaction query for all returned rows.
 func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int64][]*sessionsv1.Message, error) {
 	found := map[int64][]*sessionsv1.Message{}
 	var heads []handoffHead
@@ -319,7 +315,7 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 			return nil, err
 		}
 	}
-	// Each stored row is read once and gets its reactions once, and a row that two shown messages hold goes to the second as a copy
+	// Deduplicate stored rows and reactions, attaching a row shared by two shown messages to the second as a copy.
 	byID := map[int64]*sessionsv1.Message{}
 	var each []*sessionsv1.Message
 	for _, m := range slices.Concat(copies, alone, trailing, bodies) {
@@ -355,7 +351,7 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 	for _, head := range heads {
 		var held []*sessionsv1.Message
 		if head.uid != "" {
-			// A summary standing alone stood before the message and every handoff the message holds, so it comes first
+			// A standalone summary preceded the message and its embedded handoffs, so sort it first.
 			for _, row := range aloneBefore[head.uid] {
 				held = append(held, give(row))
 			}
@@ -378,8 +374,7 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 	return found, nil
 }
 
-// handoffHeads reads the shown rows with the ids in asked, in id order, without their bodies. A row holds a handoff itself only when it is
-// a row of the lineage that can hold one
+// handoffHeads reads metadata for the requested shown rows in ID order without bodies, marking rows eligible to contain a handoff.
 func handoffHeads(ctx context.Context, q querier, asked, lineage string) ([]handoffHead, error) {
 	rows, err := q.QueryContext(ctx, `SELECT g.id, g.message_uid, COALESCE(g.session_id IN (SELECT value FROM json_each(?1)) AND `+
 		handoffHolder("g", "?3")+`, 0) FROM messages g WHERE g.id IN (SELECT value FROM json_each(?2)) ORDER BY g.id`, lineage, asked,
@@ -401,32 +396,27 @@ func handoffHeads(ctx context.Context, q querier, asked, lineage string) ([]hand
 	return out, rows.Err()
 }
 
-// rollingOpening is how the marker of a rolling summary opens: the model alone reads it, and no transcript shows it as a compaction
+// rollingOpening is the rolling-summary marker prefix: these rows are model-only and hidden from transcript handoff displays.
 const rollingOpening = contexts.Handoff + "\n\n" + contexts.TaskHeading
 
-// shownUID returns the SQL condition that a person is shown the message of the row under the alias: a row with its uid that a user can be
-// shown is stored in a session that within, a condition on v.session_id, keeps
+// shownUID builds the SQL predicate testing whether a row's message (aliased by alias) has a user-visible row inside sessions matching
+// within (a predicate on v.session_id).
 func shownUID(alias, within string) string {
 	return `EXISTS (SELECT 1 FROM messages v WHERE ` + within + ` AND v.message_uid = ` + alias + `.message_uid AND ` + displayable("v") + `)`
 }
 
-// loneHandoff returns the SQL condition for a row under the alias that is a summary standing alone: a row only the model reads, active or
-// folded, that holds a compaction handoff (opening names the parameter bound to sessions.SummaryPrefix), whose message no person is shown in
-// the sessions within keeps, and that is not the marker of a rolling summary (rolling names the parameter bound to rollingOpening). A
-// person is shown it as a compaction row just before the first message after it that they are shown
+// loneHandoff builds the SQL predicate for a standalone compaction summary row (aliased by alias): an active or folded model-only row
+// matching the handoff opening prefix, for a message with no user-visible row in sessions matching within, and not a rolling-summary
+// marker. The transcript renders it as a compaction row right before the next visible message.
 func loneHandoff(alias, within, opening, rolling string) string {
 	return alias + `.model_only = 1 AND (` + alias + `.active = 1 OR ` + alias + `.compacted = 1) AND ` + handoffHolder(alias, opening) +
 		` AND NOT (` + alias + `.role = 'assistant' AND instr(COALESCE(NULLIF(` + alias + `.api_content, ''), ` + alias + `.content, ''), ` +
 		rolling + `) = 1) AND NOT ` + shownUID(alias, within)
 }
 
-// handoffCopies reads in one statement, over the segments whose ids lineage holds, the rows that can hold a handoff for the messages whose
-// uids named holds: the copies with an id below below, and the summaries standing alone (loneHandoff) before one of those messages, with
-// the uid of that message by the id of each. A summary stands before the first message after it in its session that a person is shown, so
-// it lies between a row of that message and the last row before that row whose message a person is shown. A summary of the compressor
-// that only the model reads takes the place of the messages it summarized, which a person goes on seeing, and stands before the message the
-// model reads after it. The summaries standing alone in each segment above every row of it whose message a person is shown stand before
-// no message of their session, and come last, found by one probe back from the segment's newest row
+// handoffCopies fetches in a single query across lineage segments all candidate handoff rows for uids named: historical copies with ID
+// below below, and standalone summaries (loneHandoff) preceding any target message with that message's uid attached. Standalone summaries
+// after every user-visible message in a segment belong to no message and appear last, found via one lookup back from the newest row.
 func handoffCopies(ctx context.Context, q querier, lineage, named string, below int64) ([]*sessionsv1.Message, []*sessionsv1.Message,
 	[]*sessionsv1.Message, map[int64]string, error) {
 	within := `v.session_id IN (SELECT value FROM json_each(?1))`
@@ -470,8 +460,7 @@ func handoffCopies(ctx context.Context, q querier, lineage, named string, below 
 	return copies, alone, trailing, standsBefore, rows.Err()
 }
 
-// uidFirst reads the uid that leads a row of handoffCopies, null for a summary that stands before no message, before handing the message
-// columns to scanMessage
+// uidFirst scans the leading uid column (NULL for trailing standalone summaries) before passing message columns to scanMessage.
 type uidFirst struct {
 	row scanner
 	uid *sql.NullString
@@ -505,9 +494,8 @@ func (s *store) HandoffsBefore(ctx context.Context, id string, before int64, han
 	}
 	var out []*sessionsv1.Message
 	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
-		// A row holds the handoff copy g when it is g itself or a later row of g's message, or, for a summary standing alone, a row of the
-		// first message after it that a person is shown, it sits at a slot below before, and it is the row the shown-row rule picks for its
-		// message. A handoff without a uid matches only a stored copy without one, by its text
+		// Assign handoff copy g to the shown message corresponding to g itself, a subsequent row of g's message, or (for standalone
+		// summaries) the next visible message at a slot below before. Handoffs without a uid match only stored copies without one by text.
 		within := `v.session_id = ?1`
 		var err error
 		if out, err = query(ctx, tx, `SELECT `+messageColumns+` FROM messages g WHERE g.session_id = ?1 AND `+handoffHolder("g", "?2")+`
@@ -574,9 +562,8 @@ func (s *store) CursorState(ctx context.Context, id string, through int64, linea
 		return sessions.CursorState{}, err
 	}
 	defer done()
-	// Only the session itself takes appends, so its active rows count up to the cursor's row and the other segments count whole. The
-	// revision is the transcript revision that every row edit moves and the reaction tally that every reaction write moves, because a
-	// transcript shows the reactions of its messages
+	// Only the active session receives appends, so count its active rows up to the cursor while counting earlier segments in full.
+	// Revision combines transcript revision and reaction tally because transcripts display message reactions.
 	var state sessions.CursorState
 	if err := db.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM messages WHERE session_id IN (SELECT value FROM json_each(?1)) AND active = 1 AND (session_id <> ?2 OR id <= ?3)),
@@ -600,7 +587,7 @@ func (s *store) TranscriptLineage(ctx context.Context, id string) ([]string, err
 	return s.ResumeLineage(ctx, id)
 }
 
-// storedSource returns the source of the session, and false when the store does not have the session
+// storedSource returns the session source string, or false if the session does not exist in the store.
 func (s *store) storedSource(ctx context.Context, id string) (string, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {

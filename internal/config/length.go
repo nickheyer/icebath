@@ -10,12 +10,12 @@ import (
 	"unicode"
 )
 
-// Least or most length of time a setting may be
+// Bound returns a pointer to length for Min/Max bounds.
 func Bound(length time.Duration) *time.Duration {
 	return &length
 }
 
-// Unit the setting keeps a length of time in
+// unit returns the duration unit used for stored values, defaulting to one second.
 func (s Setting) unit() time.Duration {
 	if s.Unit <= 0 {
 		return time.Second
@@ -23,7 +23,7 @@ func (s Setting) unit() time.Duration {
 	return s.Unit
 }
 
-// Name of the unit a length of time is kept in, as a value is shown with it
+// UnitName returns the display name of the setting's duration unit.
 func (s Setting) UnitName() string {
 	return unitWord(s.unit())
 }
@@ -53,12 +53,12 @@ var byteUnits = map[string]float64{
 	"t": 1 << 40, "tib": 1 << 40, "tb": 1e12,
 }
 
-// Refusals for typed text that does not spell a value
+// Input parsing errors for invalid values.
 var (
-	errNoLength = errors.New("Type a length of time in s, m or h.")
-	errNoShare  = errors.New("Type a percent.")
-	errNoSize   = errors.New("Type a size in bytes, KiB, MiB or GiB.")
-	errNoNumber = errors.New("Type a number.")
+	errNoLength = errors.New("Enter a duration in s, m, or h.")
+	errNoShare  = errors.New("Enter a percentage.")
+	errNoSize   = errors.New("Enter a size in bytes, KiB, MiB, or GiB.")
+	errNoNumber = errors.New("Enter a number.")
 )
 
 // InputOf returns a number input's opening text and the unit tag beside it.
@@ -200,7 +200,7 @@ func typedLength(length time.Duration) string {
 	return length.String()
 }
 
-// Default of the setting as it is kept: a length of time as the number of its unit it comes to
+// DefaultValue returns the setting's default value, converting time.Duration defaults to stored unit counts.
 func (s Setting) DefaultValue() any {
 	if s.Nullable {
 		return nil
@@ -212,7 +212,7 @@ func (s Setting) DefaultValue() any {
 	return s.Kept(length)
 }
 
-// Number of a value decoded from YAML or JSON, false for anything else
+// numeric converts a decoded YAML/JSON numeric value to float64.
 func numeric(value any) (float64, bool) {
 	switch v := value.(type) {
 	case int:
@@ -227,8 +227,7 @@ func numeric(value any) (float64, bool) {
 	return 0, false
 }
 
-// Length of time a value spells: a number counting the unit, or text of one or of a length such as 500ms, 30s or 2m. false for any other
-// value. A number past the longest length there is comes to that length
+// Length parses a duration string or unit-scaled number, clamping values beyond time.Duration limits.
 func Length(value any, unit time.Duration) (time.Duration, bool) {
 	if text, ok := value.(string); ok {
 		text = strings.TrimSpace(text)
@@ -254,7 +253,7 @@ func Length(value any, unit time.Duration) (time.Duration, bool) {
 	return math.MaxInt64, true
 }
 
-// Number of the setting's unit a length of time comes to, whole when it divides evenly
+// Kept converts a time.Duration to the setting's stored unit count (int when exact, float64 otherwise).
 func (s Setting) Kept(length time.Duration) any {
 	if length%s.unit() == 0 {
 		return int(length / s.unit())
@@ -262,8 +261,7 @@ func (s Setting) Kept(length time.Duration) any {
 	return float64(length) / float64(s.unit())
 }
 
-// Length of time a value written for the setting comes to, kept as a number of its unit, empty text the zero value for an Empty setting;
-// refused with what it takes when it spells none or is outside its bounds
+// checkLength validates a duration value against bounds and Empty/Negative rules, returning the stored unit count.
 func (s Setting) checkLength(value any) (any, error) {
 	if text, ok := value.(string); ok && strings.TrimSpace(text) == "" && s.Empty {
 		return s.Zeroed(), nil
@@ -280,14 +278,14 @@ func (s Setting) checkLength(value any) (any, error) {
 	if number && math.Abs(n*float64(s.unit())) >= math.MaxInt64 {
 		return nil, fmt.Errorf("%s: at most %dh", s.Title, int(time.Duration(math.MaxInt64)/time.Hour))
 	}
-	// The zero of an Empty setting is its empty value, whatever its bounds
+	// Zero is accepted as the empty value for Empty settings regardless of bounds.
 	if s.Empty && length == 0 {
 		return s.Kept(0), nil
 	}
 	if s.Min != nil && length < *s.Min || s.Max != nil && length > *s.Max {
 		return nil, fmt.Errorf("%s: %s", s.Title, s.Takes())
 	}
-	// No length of time is under 0 but where the setting says so
+	// Reject negative durations unless Negative() is true.
 	if length < 0 && !s.Negative() {
 		return nil, fmt.Errorf("%s: 0 or more", s.Title)
 	}

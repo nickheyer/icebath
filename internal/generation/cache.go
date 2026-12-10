@@ -22,28 +22,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Generated is the profile folder for the files that the generation services make. It sits under the cache folder that a sandbox gets
+// Generated is the profile subdirectory for generated media files inside the sandboxed cache directory.
 const Generated = "cache/generated"
 
-// maxRedirects is the maximum number of redirects that one download follows
+// maxRedirects caps how many HTTP redirects Download follows.
 const maxRedirects = 5
 
-// store sets how the cache keeps and fetches the files for one kind
+// store defines cache storage and download limits for a media kind.
 type store struct {
 	folder string
-	// types maps each accepted content type to its file extension, and extensions lists the address endings that set the extension when
-	// the content type is unknown
+	// types maps accepted MIME types to file extensions, and extensions lists fallback URL suffixes.
 	types      map[string]string
 	extensions []string
 	fallback   string
 	label      string
-	// empty is the failure text for a download with no bytes. The text has {url} where the address goes
+	// empty is the error template for 0-byte downloads, with {url} as the URL placeholder.
 	empty   string
 	timeout time.Duration
 	max     int64
 }
 
-// stores maps each kind to its cache settings
+// stores configures cache behavior per media kind.
 var stores = map[Kind]store{
 	Image: {folder: "images", types: map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif"},
 		extensions: []string{"png", "jpg", "jpeg", "webp", "gif"}, fallback: "png", label: "Image", empty: "Image at {url} returned 0 bytes, so it was not cached.",
@@ -53,7 +52,7 @@ var stores = map[Kind]store{
 		timeout: 180 * time.Second, max: 200 << 20},
 }
 
-// Dir returns the profile folder that keeps the generated files for the kind, and creates the folder when it is missing
+// Dir returns the profile directory for kind's generated files, creating it if missing.
 func Dir(cfg *config.Config, kind Kind) (string, error) {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Generated), stores[kind].folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -62,7 +61,7 @@ func Dir(cfg *config.Config, kind Kind) (string, error) {
 	return dir, nil
 }
 
-// path returns a new cache file path for the kind. The file name has the prefix, the time and a random suffix
+// path builds a unique cache file path for kind using prefix, timestamp, and a random suffix.
 func (j *Job) path(kind Kind, prefix, extension string) (string, error) {
 	dir, err := Dir(j.Config, kind)
 	if err != nil {
@@ -71,8 +70,7 @@ func (j *Job) path(kind Kind, prefix, extension string) (string, error) {
 	return filepath.Join(dir, fmt.Sprintf("%s_%s_%s.%s", safe(prefix), time.Now().Format("20060102_150405"), strs.Random(4), extension)), nil
 }
 
-// safe returns the prefix with each character other than a letter, a digit, a dash, a dot or an underscore turned into an underscore. A
-// prefix that is empty or has only dots and underscores becomes media
+// safe sanitizes prefix to safe filename characters, defaulting to "media" if empty or only dots and underscores.
 func safe(prefix string) string {
 	prefix = strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == '.' {
@@ -86,7 +84,7 @@ func safe(prefix string) string {
 	return prefix
 }
 
-// Save writes the bytes to a new cache file for the kind and returns the file path
+// Save writes data to a new cache file for kind and returns its path.
 func (j *Job) Save(kind Kind, data []byte, prefix, extension string) (string, error) {
 	path, err := j.path(kind, prefix, extension)
 	if err != nil {
@@ -98,7 +96,7 @@ func (j *Job) Save(kind Kind, data []byte, prefix, extension string) (string, er
 	return path, nil
 }
 
-// Unpack decodes the base64 data and saves the bytes with Save
+// Unpack decodes base64 data and saves it to a new cache file for kind.
 func (j *Job) Unpack(kind Kind, b64, prefix, extension string) (string, error) {
 	data, err := Base64(b64)
 	if err != nil {
@@ -107,7 +105,7 @@ func (j *Job) Unpack(kind Kind, b64, prefix, extension string) (string, error) {
 	return j.Save(kind, data, prefix, extension)
 }
 
-// Base64 decodes base64 text in the standard or the URL-safe alphabet, with or without padding, and skips white space
+// Base64 decodes standard or URL-safe base64 text, ignoring whitespace and optional padding.
 func Base64(text string) ([]byte, error) {
 	text = strings.Map(func(r rune) rune {
 		switch {
@@ -123,10 +121,8 @@ func Base64(text string) ([]byte, error) {
 	return base64.RawStdEncoding.DecodeString(strings.TrimRight(text, "="))
 }
 
-// Picture keeps a picture from an images API reply in the cache and returns the file path. It saves the base64 data when the reply has
-// it, and otherwise downloads the address with Download, returning the address itself when the download fails. It returns a call failure
-// when the base64 data or a data URL address cannot be saved, or when the reply has neither field. label is the service name that the
-// model reads, and origin is the API address that Fetch.Origin takes
+// Picture caches a generated image from base64 data or a URL and returns the file path.
+// For non-data URLs that fail to download, it falls back to returning the original URL.
 func (j *Job) Picture(ctx context.Context, call Call, b64, address, prefix, label, origin string) (string, *Result) {
 	switch {
 	case b64 != "":
@@ -152,29 +148,22 @@ func (j *Job) Picture(ctx context.Context, call Call, b64, address, prefix, labe
 	return "", &failure
 }
 
-// Fetch sets how one download runs. A zero Timeout or Max takes the store default for the kind
+// Fetch configures a media download. Zero Timeout or Max values use the kind's defaults.
 type Fetch struct {
-	// Prefix starts the cache file name. An empty Prefix uses the kind
+	// Prefix starts the cached filename, defaulting to the media kind.
 	Prefix  string
 	Timeout time.Duration
 	Max     int64
-	// Headers go with the first request only, and only when its address has the same origin as Origin. A redirect target never gets
-	// them, on that origin or off it
+	// Headers are sent only on the initial request if its URL shares Origin's base origin (redirects never receive them).
 	Headers map[string]string
-	// Strict refuses a reply with a content type that the kind does not accept
+	// Strict rejects responses with a Content-Type not in the kind's accepted list.
 	Strict bool
-	// Origin is the API base address for the call. A request to an address with the same origin (httpx.SameBaseOrigin: the scheme, the
-	// host and the effective port) skips the private address checks and keeps only the cloud metadata check, because icebath calls that
-	// service there already
+	// Origin is the service's API base URL. Matching requests bypass private-IP SSRF checks (keeping cloud metadata blocks).
 	Origin string
 }
 
-// Download streams an address from a service reply into a new cache file for the kind and returns the file path. It decodes a data URL
-// into the file. Download follows up to 5 redirects itself, because it checks each hop before it connects, and its clients never follow
-// a redirect. A hop with the same origin as f.Origin passes the cloud metadata check, and every other hop passes web.SafeURL, which
-// refuses private addresses unless the settings allow them. Only the first request gets f.Headers, and only when its address has the
-// same origin as f.Origin. Each later hop gets the httpx.Redirect rule for the first address, so once the chain leaves the first origin,
-// every hop loses the first address's user info and credential query parameters. A failed download removes its partial file
+// Download decodes a data URL or fetches raw over HTTP(S) into a new cache file for kind, cleaning up partial files on error.
+// It manually follows up to 5 redirects, checking SSRF rules per hop and stripping credentials and custom headers on cross-origin hops.
 func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (string, error) {
 	s := stores[kind]
 	if f.Prefix == "" {
@@ -221,8 +210,7 @@ func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (str
 		if err != nil {
 			return "", err
 		}
-		// Only the first request gets the headers. Each later hop gets the shared redirect rule for the first address, which removes the
-		// first address's user info and credential query parameters from every hop after the chain leaves the first origin
+		// Attach custom headers only on the initial same-origin request, and apply httpx.Redirect rules to subsequent hops.
 		switch {
 		case len(via) > 0:
 			if err := httpx.Redirect(request, via); err != nil {
@@ -259,9 +247,7 @@ func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (str
 	return "", fmt.Errorf("%s download exceeded %d redirects: %s", s.label, maxRedirects, raw)
 }
 
-// keep writes the reply body to a new cache file for the kind under the size cap and returns the file path. The content type sets the
-// file extension, and the address ending sets it when the content type is unknown. A failed status, an oversized body and an empty body
-// are errors, and keep removes the partial file for them
+// keep streams the response body to a new cache file, determining the extension from Content-Type or URL suffix.
 func (j *Job) keep(kind Kind, s store, f Fetch, original, current string, response *http.Response) (string, error) {
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		io.Copy(io.Discard, response.Body)
@@ -309,8 +295,7 @@ func (j *Job) keep(kind Kind, s store, f Fetch, original, current string, respon
 	return path, nil
 }
 
-// Status returns the error for a failed reply status, worded like the Python requests library that the model knows. The error shows the
-// address without its password
+// Status formats an HTTP error with a redacted URL.
 func Status(code int, address string) error {
 	class := "unexpected status"
 	switch code / 100 {

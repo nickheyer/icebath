@@ -1,17 +1,13 @@
 package sessions
 
-// displaySchema is the schema fragment for the display page index, the message reactions and the conversation generations. The page index
-// and the display_slot column in messages make the whole display index, and no trigger writes the slot, because the statement that inserts
-// a row writes it once. idx_messages_display_page orders the rows that a user sees by message slot, with the active row and then the
-// newest id first at each slot, so a page takes the first row at each slot
+// displaySchema defines the display page index, message_reactions, and conversation_generations.
+// idx_messages_display_page orders visible rows by display slot, placing active rows and newer IDs first per slot.
 const displaySchema = `
 CREATE INDEX IF NOT EXISTS idx_messages_display_page ON messages(session_id, COALESCE(display_slot, id), active DESC, id DESC)
 	WHERE (active = 1 OR compacted = 1) AND model_only = 0;
 ` +
-	// message_reactions keeps one reaction for each author and message, apart from the message rows, so a reaction never moves the
-	// transcript revision. A reaction an author took back stays as the author's row with an empty emoji, written under a new seq and seen,
-	// so the reaction tally ConversationMark adds to the revision only goes up; every read leaves those rows out. idx_reactions_unseen
-	// finds the reactions in a session that an author has not seen
+	// message_reactions stores one reaction per (message_id, author) separate from messages so reactions do not advance transcript_revision.
+	// Removed reactions stay as rows with an empty emoji and a new seq so reaction tallies remain monotonic; idx_reactions_unseen indexes unread reactions.
 	`
 CREATE TABLE IF NOT EXISTS message_reactions (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -25,8 +21,7 @@ CREATE TABLE IF NOT EXISTS message_reactions (
 );
 CREATE INDEX IF NOT EXISTS idx_reactions_unseen ON message_reactions(session_id, author) WHERE seen = 0;
 ` +
-	// conversation_generations keeps the generation for each chat conversation. A generation only goes up and the store never deletes its
-	// row, so icebath never gives out a retired prompt cache scope again
+	// conversation_generations tracks monotonic prompt-cache generations per (source, session_key) and is never deleted.
 	`
 CREATE TABLE IF NOT EXISTS conversation_generations (
 	source TEXT NOT NULL,

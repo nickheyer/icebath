@@ -17,8 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// healthChecks returns the checks of the plugin over a SQLite store kept under dir, the settings of the default profile, and the path
-// of the database file
+// healthChecks initializes a test SQLite store, config, and database path under dir.
 func healthChecks(t *testing.T, dir string) (checks, *config.Config, string) {
 	t.Helper()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -41,7 +40,7 @@ func healthChecks(t *testing.T, dir string) (checks, *config.Config, string) {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	// The host knows the profiles as it does in production: default, and each one with a folder
+	// Match production profile discovery: default plus any existing profile directory.
 	host.Profiling(func(name string) bool { return name == "default" || cfg.Exists(name) })
 	t.Cleanup(func() {
 		self.Close()
@@ -49,13 +48,12 @@ func healthChecks(t *testing.T, dir string) (checks, *config.Config, string) {
 	})
 	path := file(cfg)
 	if path == "" {
-		t.Fatal("the settings name no database file")
+		t.Fatal("config did not specify a database path")
 	}
 	return checks{stores: &host.Registry}, cfg, path
 }
 
-// The health check notes a database that is not made yet, finds a written one that reads cleanly, and fails a file that is not a
-// database, offering a repair for it
+// TestHealthCheckReadsTheLatchAndTheProbe verifies health checks across uninitialized, healthy, and latched corrupt states.
 func TestHealthCheckReadsTheLatchAndTheProbe(t *testing.T) {
 	ctx := t.Context()
 	c, cfg, path := healthChecks(t, t.TempDir())
@@ -64,10 +62,10 @@ func TestHealthCheckReadsTheLatchAndTheProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(found) != 1 || found[0].Status != doctor.Note || found[0].Key != "uninitialized" {
-		t.Fatalf("a database that is not made yet is found as %+v", found)
+		t.Fatalf("uninitialized health = %+v, want single uninitialized note", found)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("the check made %s: %v", path, err)
+		t.Fatalf("health check created %s: %v", path, err)
 	}
 	kept, err := c.stores.Store(store)
 	if err != nil {
@@ -77,7 +75,7 @@ func TestHealthCheckReadsTheLatchAndTheProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if found, err = c.health(ctx, cfg); err != nil || len(found) != 1 || found[0].Status != doctor.Good || found[0].Detail != path {
-		t.Fatalf("a written database is found as %+v (%v)", found, err)
+		t.Fatalf("healthy database = (%+v, %v)", found, err)
 	}
 
 	c, cfg, path = healthChecks(t, t.TempDir())
@@ -89,40 +87,38 @@ func TestHealthCheckReadsTheLatchAndTheProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(found) != 1 || found[0].Status != doctor.Fail || found[0].Key != "damaged" || found[0].Repair == nil || found[0].Fix == "" {
-		t.Fatalf("a file that is not a database is found as %+v", found)
+		t.Fatalf("corrupt file health = %+v, want damaged fail with repair", found)
 	}
 	if found, _ = c.health(ctx, cfg); len(found) != 1 || found[0].Key != "damaged" {
-		t.Fatalf("the latched file is found as %+v on the second run", found)
+		t.Fatalf("latched second run = %+v, want damaged", found)
 	}
 }
 
-// The health check comes first among the checks of the database file, before the file system, the log, the diagnosis, the profile
-// crossings and the statistics, which come last
+// TestHealthCheckComesFirst verifies check ordering places health first and stats last.
 func TestHealthCheckComesFirst(t *testing.T) {
 	c, cfg, _ := healthChecks(t, t.TempDir())
 	listed := c.Checks(cfg)
 	if len(listed) != 6 || listed[0].Name != "sessions.sqlite.health" || listed[3].Name != "sessions.sqlite.state" ||
 		listed[4].Name != "sessions.sqlite.crossed" || listed[5].Name != "sessions.sqlite.stats" {
-		t.Fatalf("the checks are %+v", listed)
+		t.Fatalf("unexpected checks: %+v", listed)
 	}
 	for i := 1; i < len(listed); i++ {
 		if listed[i-1].Order >= listed[i].Order {
-			t.Fatalf("the checks are not in their order: %+v", listed)
+			t.Fatalf("checks out of order: %+v", listed)
 		}
 	}
 }
 
-// The statistics check finds nothing in a database that is not made yet and makes no file. In a written database it notes the size of
-// the file, the messages and sessions it keeps with its journal mode, and its search tables, and warns of no large store
+// TestStatsCheckReadsTheStoreStatistics verifies stats skips missing databases and reports size, counts, and search tables for existing ones.
 func TestStatsCheckReadsTheStoreStatistics(t *testing.T) {
 	ctx := t.Context()
 	c, cfg, path := healthChecks(t, t.TempDir())
 	found, err := c.stats(ctx, cfg)
 	if err != nil || len(found) != 0 {
-		t.Fatalf("a database that is not made yet is found as %+v (%v)", found, err)
+		t.Fatalf("missing database stats = (%+v, %v)", found, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("the statistics check made %s: %v", path, err)
+		t.Fatalf("stats created %s: %v", path, err)
 	}
 	kept, err := c.stores.Store(store)
 	if err != nil {
@@ -136,55 +132,53 @@ func TestStatsCheckReadsTheStoreStatistics(t *testing.T) {
 	}
 	by := keyed(found)
 	if f := by["stats-size"]; f.Status != doctor.Note || !strings.Contains(f.Detail, "logical size") || !strings.Contains(f.Detail, "free") {
-		t.Fatalf("the size of a written database is found as %+v in %+v", f, found)
+		t.Fatalf("stats-size = %+v in %+v", f, found)
 	}
 	if f := by["stats-rows"]; f.Status != doctor.Note || !strings.Contains(f.Detail, "1 session") || !strings.Contains(f.Detail, "journal mode wal") {
-		t.Fatalf("what a written database keeps is found as %+v", f)
+		t.Fatalf("stats-rows = %+v", f)
 	}
 	if f := by["stats-search"]; f.Status != doctor.Note || !strings.Contains(f.Detail, "messages_fts") {
-		t.Fatalf("the search tables of a written database are found as %+v", f)
+		t.Fatalf("stats-search = %+v", f)
 	}
 	if f, ok := by["large-store"]; ok {
-		t.Fatalf("a small database is found large: %+v", f)
+		t.Fatalf("unexpected large-store warning: %+v", f)
 	}
 }
 
-// The statistics read only as far as each fact was read: a fact left unset gives no words, a store that lists no search table says none,
-// and one whose list could not be read gives no finding for it. A store past the large size warns, and adds the rebuild of the search
-// index while one is pending (upstream _render_state_db_stats)
+// TestStatsFindingsFollowWhatWasRead verifies statsFindings handles partial metrics and large-store rebuild advisories.
 func TestStatsFindingsFollowWhatWasRead(t *testing.T) {
 	large, page := int64(largeStore+1), int64(7)
 	found := keyed(statsFindings(&sessionsv1.StatsResponse{Sessions: 2, Messages: 5, PageCount: &page, SearchTables: []string{},
 		LogicalSizeBytes: &large, Rebuild: &sessionsv1.Rebuild{Pending: true}}))
 	if f := found["stats-size"]; f.Detail != "logical size "+strs.Size(float64(large))+", 7 pages" {
-		t.Fatalf("the size with the free pages and the log unread reads %q", f.Detail)
+		t.Fatalf("stats-size = %q", f.Detail)
 	}
 	if f := found["stats-rows"]; f.Detail != "5 messages, 2 sessions" {
-		t.Fatalf("what the store keeps reads %q", f.Detail)
+		t.Fatalf("stats-rows = %q", f.Detail)
 	}
 	if f := found["stats-search"]; f.Detail != "none" {
-		t.Fatalf("a store that lists no search table reads %q", f.Detail)
+		t.Fatalf("stats-search = %q, want \"none\"", f.Detail)
 	}
 	if f := found["large-store"]; f.Status != doctor.Warn || !strings.Contains(f.Fix, "Automatic cleanup") || !strings.Contains(f.Fix, "Rebuild search") {
-		t.Fatalf("a large store with a pending rebuild is found as %+v", f)
+		t.Fatalf("large-store = %+v", f)
 	}
 	found = keyed(statsFindings(&sessionsv1.StatsResponse{SearchTablesUnknown: true, LogicalSizeBytes: &large}))
 	if _, ok := found["stats-search"]; ok {
-		t.Fatal("search tables whose read failed give a finding")
+		t.Fatal("unexpected stats-search finding when unknown")
 	}
 	if _, ok := found["stats-size"]; !ok {
-		t.Fatal("the size read is left out beside a failed read")
+		t.Fatal("missing stats-size finding")
 	}
 	if f := found["large-store"]; strings.Contains(f.Fix, "Rebuild search") {
-		t.Fatalf("a large store with no rebuild pending is told to rebuild: %q", f.Fix)
+		t.Fatalf("unexpected Rebuild search hint: %q", f.Fix)
 	}
 	found = keyed(statsFindings(&sessionsv1.StatsResponse{LogicalSizeBytes: &large, SearchTeardownPending: true}))
 	if f := found["large-store"]; !strings.Contains(f.Fix, "Rebuild search") {
-		t.Fatalf("a large store whose replaced search index waits to be cleared is not told to rebuild: %q", f.Fix)
+		t.Fatalf("missing Rebuild search hint: %q", f.Fix)
 	}
 }
 
-// keyed returns the findings by their key
+// keyed indexes findings by key.
 func keyed(found []doctor.Finding) map[string]doctor.Finding {
 	out := map[string]doctor.Finding{}
 	for _, finding := range found {
@@ -193,9 +187,7 @@ func keyed(found []doctor.Finding) map[string]doctor.Finding {
 	return out
 }
 
-// The diagnosis finds nothing in a database that is not made yet and makes no file. In a written database it counts the processes that
-// have it open, finds no damage in the quick integrity check, finds that it takes writes, notes its journal mode and how the readers of
-// this process did, and reports no search index set aside
+// TestStateCheckReadsTheDiagnosis verifies state skips missing databases and reports holders, integrity, writes, journal mode, and reader pool metrics.
 func TestStateCheckReadsTheDiagnosis(t *testing.T) {
 	ctx := t.Context()
 	c, cfg, path := healthChecks(t, t.TempDir())
@@ -204,10 +196,10 @@ func TestStateCheckReadsTheDiagnosis(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(found) != 0 {
-		t.Fatalf("a database that is not made yet is found as %+v", found)
+		t.Fatalf("missing database state = %+v", found)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("the diagnosis made %s: %v", path, err)
+		t.Fatalf("state check created %s: %v", path, err)
 	}
 	kept, err := c.stores.Store(store)
 	if err != nil {
@@ -221,36 +213,33 @@ func TestStateCheckReadsTheDiagnosis(t *testing.T) {
 	}
 	by := keyed(found)
 	if f := by["integrity"]; f.Status != doctor.Good {
-		t.Fatalf("the quick integrity check of a written database is found as %+v in %+v", f, found)
+		t.Fatalf("integrity = %+v in %+v", f, found)
 	}
 	if f := by["writes"]; f.Status != doctor.Good {
-		t.Fatalf("the write check of a written database is found as %+v in %+v", f, found)
+		t.Fatalf("writes = %+v in %+v", f, found)
 	}
 	if f := by["holders"]; f.Status != doctor.Note || f.Text == "" {
-		t.Fatalf("the holders of a written database are found as %+v", f)
+		t.Fatalf("holders = %+v", f)
 	}
 	if f := by["journal"]; f.Status != doctor.Note || !strings.Contains(f.Text, "wal") || f.Detail == "" {
-		t.Fatalf("the journal mode of a written database is found as %+v", f)
+		t.Fatalf("journal = %+v", f)
 	}
 	if f, ok := by["readers"]; !ok || f.Status != doctor.Note {
-		t.Fatalf("the readers of a database this process has open are found as %+v in %+v", f, found)
+		t.Fatalf("readers = %+v in %+v", f, found)
 	}
 	for _, key := range []string{"old-log", "search-detached", "rebuild-blocked", "search-state", "write-failing", "integrity-damage"} {
 		if f, ok := by[key]; ok {
-			t.Fatalf("a sound database is found with %s: %+v", key, f)
+			t.Fatalf("unexpected %s finding: %+v", key, f)
 		}
 	}
 	for _, f := range found {
 		if f.Wrong() {
-			t.Fatalf("a sound database is found wrong: %+v", f)
+			t.Fatalf("unexpected problem finding: %+v", f)
 		}
 	}
 }
 
-// The profile check finds nothing crossing in a database that is not made yet, and makes no file. It finds each crossing that the profile
-// takes part in, leaves out one between two other profiles, finds the routes of a profile that does not exist, and its repairs settle
-// each one: a crossed parent is detached, a session moves to the profile of its chat key, a session whose chat key belongs to its own
-// profile or to none takes its key and its routes home, and a stray route is dropped. Then it finds nothing
+// TestCrossedCheckSettlesCrossings verifies profile-crossing detection, scoping, and repair actions.
 func TestCrossedCheckSettlesCrossings(t *testing.T) {
 	ctx := t.Context()
 	c, cfg, path := healthChecks(t, t.TempDir())
@@ -259,10 +248,10 @@ func TestCrossedCheckSettlesCrossings(t *testing.T) {
 	}
 	found, err := c.crossed(ctx, cfg)
 	if err != nil || len(found) != 1 || found[0].Status != doctor.Good {
-		t.Fatalf("a database that is not made yet is found as %+v (%v)", found, err)
+		t.Fatalf("missing database crossed = (%+v, %v)", found, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("the check made %s: %v", path, err)
+		t.Fatalf("crossed check created %s: %v", path, err)
 	}
 	kept, err := c.stores.Store(store)
 	if err != nil {
@@ -303,26 +292,25 @@ func TestCrossedCheckSettlesCrossings(t *testing.T) {
 		"crossed-keys": {"m-key", "z-ghost"}, "stray-routes": {"agent:ghost:telegram:dm:9 in telegram"}} {
 		f, ok := by[key]
 		if !ok || f.Status != doctor.Warn || f.Repair == nil || f.Fix == "" {
-			t.Fatalf("the %s finding is %+v in %+v", key, f, found)
+			t.Fatalf("%s finding = %+v in %+v", key, f, found)
 		}
 		for _, name := range names {
 			if !strings.Contains(f.Detail, name) {
-				t.Fatalf("the %s finding names %q, without %s", key, f.Detail, name)
+				t.Fatalf("%s detail = %q, missing %s", key, f.Detail, name)
 			}
 		}
 	}
 	if strings.Contains(by["crossed-parents"].Detail, "h-cross") {
-		t.Fatalf("the check of default names a crossing between two other profiles: %s", by["crossed-parents"].Detail)
+		t.Fatalf("default crossed-parents leaked unrelated crossing: %s", by["crossed-parents"].Detail)
 	}
 	for key, want := range map[string]string{
 		"crossed-parents": "1 session was detached from its parent.",
-		"crossed-routes":  "1 session stayed and took its chat key and its routes into its profile.",
-		"crossed-keys": "1 session moved to the profile its chat key belongs to. 1 session stayed and took its chat key and its routes " +
-			"into its profile.",
-		"stray-routes": "1 route was dropped.",
+		"crossed-routes":  "1 session retained its profile and migrated its chat key and routes.",
+		"crossed-keys":    "1 session moved to the profile matching its chat key. 1 session retained its profile and migrated its chat key and routes.",
+		"stray-routes":    "1 route was removed.",
 	} {
 		if said, err := by[key].Repair(ctx); err != nil || said != want {
-			t.Fatalf("the repair of %s said %q (%v), want %q", key, said, err, want)
+			t.Fatalf("%s repair = (%q, %v), want %q", key, said, err, want)
 		}
 	}
 	session := func(id string) *sessionsv1.Session {
@@ -334,25 +322,25 @@ func TestCrossedCheckSettlesCrossings(t *testing.T) {
 		return got
 	}
 	if got := session("c-cross"); got.GetParentId() != "" || got.GetProfile() != "default" {
-		t.Fatalf("the detached session reads %v", got)
+		t.Fatalf("detached session = %v", got)
 	}
 	if got := session("m-key").GetProfile(); got != "work" {
-		t.Fatalf("the session with the chat key of work is on %s", got)
+		t.Fatalf("m-key profile = %s, want work", got)
 	}
 	if got := session("z-ghost"); got.GetProfile() != "default" || got.GetPeer().GetSessionKey() != "agent:main:telegram:dm:5" {
-		t.Fatalf("the session with the chat key of a missing profile reads %v", got)
+		t.Fatalf("z-ghost = %v", got)
 	}
 	routes, err := kept.Routes(ctx, "telegram")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := routes["agent:main:telegram:dm:3"]; !ok || len(routes) != 1 {
-		t.Fatalf("the routes after the repairs are %v, want the one route into x-routed in its own profile", routes)
+		t.Fatalf("routes = %v, want single route for x-routed", routes)
 	}
 	if found, err = c.crossed(ctx, cfg); err != nil || len(found) != 1 || found[0].Status != doctor.Good {
-		t.Fatalf("after the repairs the check finds %+v (%v)", found, err)
+		t.Fatalf("crossed after repair = (%+v, %v)", found, err)
 	}
 	if found, err = c.crossed(ctx, cfg.In("work")); err != nil || !strings.Contains(keyed(found)["crossed-parents"].Detail, "h-cross") {
-		t.Fatalf("the check of work finds %+v (%v), without the crossing it takes part in", found, err)
+		t.Fatalf("work crossed = (%+v, %v), missing h-cross", found, err)
 	}
 }

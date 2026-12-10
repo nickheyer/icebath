@@ -95,20 +95,19 @@ var (
 // CodexAppServiceClient is a client for the icebath.plugins.codexappserver.v1.CodexAppService
 // service.
 type CodexAppServiceClient interface {
-	// How the Codex app stands for the profile: the program and its release, the providers of the profile and which run on it, the app
-	// servers running for its sessions. The program is looked at only when asked
+	// Returns Codex app server status, binary info, provider routing, and live session servers; inspects the binary only when look is true.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or for one session
+	// Switches a profile or session provider between the Codex app server backend and its native request format.
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
-	// Installs Codex with the package manager, or updates it to the release pinned
+	// Installs or updates Codex to the pinned release via the package manager.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// What Codex's own sign-in signs in, read from Codex
+	// Reads the active account from Codex's own authentication state.
 	Account(context.Context, *v1.AccountRequest) (*v1.AccountResponse, error)
-	// Starts a sign-in of Codex's own, which the user finishes where the answer says
+	// Starts a Codex native sign-in flow and returns the login URL and optional device code.
 	SignIn(context.Context, *v1.SignInRequest) (*v1.SignInResponse, error)
-	// Signs Codex's own sign-in out
+	// Signs out of Codex's native authentication.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
-	// Codex's own plugins and MCP servers, as Codex lists them
+	// Lists Codex's configured plugins and MCP servers.
 	Extras(context.Context, *v1.ExtrasRequest) (*v1.ExtrasResponse, error)
 }
 
@@ -122,20 +121,19 @@ func NewCodexAppServiceClient(client *connect.Client) CodexAppServiceClient {
 // CodexAppServiceHandler is an implementation of the
 // icebath.plugins.codexappserver.v1.CodexAppService service.
 type CodexAppServiceHandler interface {
-	// How the Codex app stands for the profile: the program and its release, the providers of the profile and which run on it, the app
-	// servers running for its sessions. The program is looked at only when asked
+	// Returns Codex app server status, binary info, provider routing, and live session servers; inspects the binary only when look is true.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or for one session
+	// Switches a profile or session provider between the Codex app server backend and its native request format.
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
-	// Installs Codex with the package manager, or updates it to the release pinned
+	// Installs or updates Codex to the pinned release via the package manager.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// What Codex's own sign-in signs in, read from Codex
+	// Reads the active account from Codex's own authentication state.
 	Account(context.Context, *v1.AccountRequest) (*v1.AccountResponse, error)
-	// Starts a sign-in of Codex's own, which the user finishes where the answer says
+	// Starts a Codex native sign-in flow and returns the login URL and optional device code.
 	SignIn(context.Context, *v1.SignInRequest) (*v1.SignInResponse, error)
-	// Signs Codex's own sign-in out
+	// Signs out of Codex's native authentication.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
-	// Codex's own plugins and MCP servers, as Codex lists them
+	// Lists Codex's configured plugins and MCP servers.
 	Extras(context.Context, *v1.ExtrasRequest) (*v1.ExtrasResponse, error)
 }
 

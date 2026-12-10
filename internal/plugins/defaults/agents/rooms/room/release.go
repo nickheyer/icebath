@@ -2,8 +2,7 @@ package room
 
 import "github.com/rs/zerolog/log"
 
-// Lets go of the file of the rooms and of what was read of it, so a restore can write over it: the next use opens the file then there,
-// reading this installation's id and key from it again
+// Unload releases the database handle and cached state so a restore can overwrite the database file.
 func (s *Store) Unload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -14,7 +13,7 @@ func (s *Store) Unload() error {
 	db := s.db
 	s.db = nil
 	if _, err := db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
-		log.Debug().Err(err).Msg("The rooms store's write-ahead log was not checkpointed before a restore")
+		log.Debug().Err(err).Msg("Failed to checkpoint the rooms write-ahead log before restore")
 	}
 	return db.Close()
 }

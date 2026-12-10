@@ -21,13 +21,13 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// API of the test's own wire, whose requests carry what their kind pins
+// Test API mode with requests that enforce spec-pinned data-use fields.
 const pinMode provider.APIMode = "acme-pinned"
 
-// Header the test's own kind pins for a call with data use limits
+// Header pinned by the test spec for requests with data-use limits.
 const pinHeader = "X-Acme-Retain"
 
-// Kind of the test's own: a call with any data use limit keeps its routing in the body and the header that keeps its answer out of a cache
+// Test spec that pins retention body fields and headers whenever DataUse limits are present.
 var pinKind = provider.Spec{Name: "acme", Pinned: func(call *provider.Call) map[string]any {
 	if len(call.DataUse) == 0 {
 		return nil
@@ -35,13 +35,13 @@ var pinKind = provider.Spec{Name: "acme", Pinned: func(call *provider.Call) map[
 	return map[string]any{"routing": map[string]any{"retain": "none"}, providerconfig.ExtraHeaders: map[string]string{"x-acme-retain": "off"}}
 }}
 
-// One request the provider of the test was sent
+// pinHeard records a single HTTP request received by the test server.
 type pinHeard struct {
 	body   []byte
 	header http.Header
 }
 
-// Provider of the test's own on loopback: every request it was sent, in order
+// pinServer is an in-memory loopback server recording all received requests in order.
 type pinServer struct {
 	srv *httptest.Server
 	mu  sync.Mutex
@@ -69,8 +69,7 @@ func (s *pinServer) heard() []pinHeard {
 	return slices.Clone(s.got)
 }
 
-// Wire of the test's own: each request goes out with the wire's own body and headers, signed when the route signs, pinned by the test's
-// kind and handed to Send, as every wire of the tree does it
+// pinWire is a test Registrant sending requests through Pin and Send.
 type pinWire struct {
 	server *pinServer
 	body   string
@@ -96,7 +95,7 @@ func (c *pinClient) Stream(ctx context.Context, request *provider.Request, _ pro
 
 func (c *pinClient) Bounds(sent *provider.Sent, _ int) bool { return sent != nil }
 
-// A replay rebuilds its call with the data use limits of the attempt, as the wires of the tree do
+// Replay rebuilds and sends the request with the recorded DataUse limits.
 func (c *pinClient) Replay(ctx context.Context, sent *provider.Sent, _ int) (*provider.Response, error) {
 	return c.send(ctx, sent.DataUse, sent.Body)
 }
@@ -125,8 +124,7 @@ func (c *pinClient) send(ctx context.Context, limits []string, body []byte) (*pr
 	return &provider.Response{FinishReason: "stop"}, nil
 }
 
-// Request middleware of the test's own standing on the wire: change gives the request and body it sends in place of those it was handed,
-// and a changed body is noted on the trace as the extensions' middlewares note it
+// pinMiddle is a test Exchanger middleware that mutates requests and records body changes on Trace.
 type pinMiddle struct {
 	title  string
 	change func(ex *Exchange) (*http.Request, []byte)
@@ -144,12 +142,12 @@ func (m *pinMiddle) Exchange(ctx context.Context, ex *Exchange, send func(ctx co
 	return send(ctx, call, body)
 }
 
-// A middleware that sends the body in place of the request's own
+// pinRewrites returns middleware that replaces the request body.
 func pinRewrites(title, body string) *pinMiddle {
 	return &pinMiddle{title: title, change: func(ex *Exchange) (*http.Request, []byte) { return ex.Call, []byte(body) }}
 }
 
-// A middleware that sends a copy of the request with the header set, or added beside the value it holds, and the body as it was handed
+// pinHeads returns middleware that sets or appends a request header.
 func pinHeads(title, name, value string, add bool) *pinMiddle {
 	return &pinMiddle{title: title, change: func(ex *Exchange) (*http.Request, []byte) {
 		call := ex.Call.Clone(ex.Call.Context())
@@ -162,7 +160,7 @@ func pinHeads(title, name, value string, add bool) *pinMiddle {
 	}}
 }
 
-// A middleware that sends a copy of the request whose body is in the encoding the header names
+// pinEncodes returns middleware that sets Content-Encoding and replaces the body bytes.
 func pinEncodes(title, encoding string, body []byte) *pinMiddle {
 	return &pinMiddle{title: title, change: func(ex *Exchange) (*http.Request, []byte) {
 		call := ex.Call.Clone(ex.Call.Context())
@@ -171,7 +169,7 @@ func pinEncodes(title, encoding string, body []byte) *pinMiddle {
 	}}
 }
 
-// Host of the test's own with the wire and the middlewares registered, the first registered outermost, and a client of its route
+// pinHost creates a test Transport with wire and middlewares registered in order.
 func pinHost(t *testing.T, wire *pinWire, sign func(request *http.Request, body []byte) error, middles ...*pinMiddle) (*Transport,
 	provider.Client, provider.Route) {
 	t.Helper()
@@ -203,7 +201,7 @@ func pinHost(t *testing.T, wire *pinWire, sign func(request *http.Request, body 
 	return host, client, route
 }
 
-// Streams one request with the limits, and the attempt the client recorded as it went out
+// pinStream runs a single streaming request with limits and returns the recorded Sent attempt.
 func pinStream(t *testing.T, client provider.Client, limits []string) (*provider.Sent, error) {
 	t.Helper()
 	var sent *provider.Sent
@@ -212,21 +210,20 @@ func pinStream(t *testing.T, client provider.Client, limits []string) (*provider
 	return sent, err
 }
 
-// Whether the trace notes that the pins were laid over the request again
+// pinTraced reports whether trace contains a data_use pin re-application entry.
 func pinTraced(trace []map[string]any) bool {
 	return slices.ContainsFunc(trace, func(entry map[string]any) bool { return entry["source"] == "data_use" })
 }
 
-// The body of a wire whose kind put the routing in it, and the header beside it
+// Default test body and header helper.
 const pinWireBody = `{"model":"acme/fast-1","routing":{"retain":"none"},"messages":[]}`
 
 func pinWireHeader(value string) http.Header {
 	return http.Header{pinHeader: {value}}
 }
 
-// With no registrant on the wire a pinned call goes out holding the routing and the header its limits ask, every other byte of the wire's
-// body as the wire wrote it, and the attempt recorded with that final body, the limits and a trace entry when the pins had to be laid
-// again; a call with no limits goes out exactly as the wire built it
+// Without middleware, pinned calls preserve unmodified bytes and enforce pinned fields and headers,
+// while unpinned calls go out verbatim.
 func TestAPinnedCallWithNoMiddlewareKeepsThePinsAndTheWireBytes(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -236,13 +233,13 @@ func TestAPinnedCallWithNoMiddlewareKeepsThePinsAndTheWireBytes(t *testing.T) {
 		want   string
 		laid   bool
 	}{
-		{"the wire's body holds the routing", []string{"zero_retention"}, pinWireBody, "off", pinWireBody, false},
-		{"the wire's body lacks the routing", []string{"no_training"}, `{"model":"acme/fast-1", "n":9223372036854775808,"messages":[]}`, "off",
+		{"wire body already contains routing", []string{"zero_retention"}, pinWireBody, "off", pinWireBody, false},
+		{"wire body missing routing", []string{"no_training"}, `{"model":"acme/fast-1", "n":9223372036854775808,"messages":[]}`, "off",
 			`{"model":"acme/fast-1", "n":9223372036854775808,"messages":[],"routing":{"retain":"none"}}`, true},
-		{"a setting laid other routing over it", []string{"zero_retention"},
+		{"wire body overrides routing", []string{"zero_retention"},
 			`{"model":"acme/fast-1","routing":{"order":["b"],"retain":"all"},"messages":[]}`, "on",
 			`{"model":"acme/fast-1","routing":{"order":["b"],"retain":"none"},"messages":[]}`, true},
-		{"the wire's header says another value", []string{"zero_retention"}, pinWireBody, "on", pinWireBody, true},
+		{"wire header overrides pinned header", []string{"zero_retention"}, pinWireBody, "on", pinWireBody, true},
 	} {
 		server := newPinServer(t)
 		_, client, _ := pinHost(t, &pinWire{server: server, body: c.body, header: pinWireHeader(c.header)}, nil)
@@ -252,16 +249,16 @@ func TestAPinnedCallWithNoMiddlewareKeepsThePinsAndTheWireBytes(t *testing.T) {
 		}
 		heard := server.heard()
 		if len(heard) != 1 {
-			t.Fatalf("%s: the provider was sent %d requests", c.name, len(heard))
+			t.Fatalf("%s: sent %d requests, want 1", c.name, len(heard))
 		}
 		if got := string(heard[0].body); got != c.want {
-			t.Errorf("%s: the provider got %s, want %s", c.name, got, c.want)
+			t.Errorf("%s: got body %s, want %s", c.name, got, c.want)
 		}
 		if got := heard[0].header.Values(pinHeader); !slices.Equal(got, []string{"off"}) {
-			t.Errorf("%s: the provider got the header %q, want only off", c.name, got)
+			t.Errorf("%s: got header %q, want [off]", c.name, got)
 		}
 		if sent == nil || string(sent.Body) != c.want || !slices.Equal(sent.DataUse, c.limits) || pinTraced(sent.Trace) != c.laid {
-			t.Errorf("%s: the attempt was recorded as %+v", c.name, sent)
+			t.Errorf("%s: unexpected recorded attempt %+v", c.name, sent)
 		}
 	}
 
@@ -274,17 +271,14 @@ func TestAPinnedCallWithNoMiddlewareKeepsThePinsAndTheWireBytes(t *testing.T) {
 	}
 	heard := server.heard()
 	if len(heard) != 1 || string(heard[0].body) != body || !slices.Equal(heard[0].header.Values(pinHeader), []string{"on"}) {
-		t.Errorf("a call with no limits reached the provider as %+v", heard)
+		t.Errorf("unpinned call reached server as %+v", heard)
 	}
 	if sent == nil || pinTraced(sent.Trace) {
-		t.Errorf("a call with no limits was recorded as %+v", sent)
+		t.Errorf("unpinned call recorded unexpected trace: %+v", sent)
 	}
 }
 
-// Whatever a middleware or two in a row do to a pinned call, the provider gets the routing and the header its limits ask: a body that drops
-// the routing gets it after its last member with every other byte as the middleware gave it, one that sets it to another value or no object
-// gets it in place, one that names it twice or in other letter case gets it under each, one that still holds it goes out byte for byte,
-// and a header set to another value or given a second one goes out as pinned
+// Exchanger middlewares cannot strip, override, or duplicate pinned routing fields or headers.
 func TestAMiddlewareCannotTakeThePinsOff(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -293,23 +287,23 @@ func TestAMiddlewareCannotTakeThePinsOff(t *testing.T) {
 	}{
 		{"drops the routing", []*pinMiddle{pinRewrites("Acme trimmer", `{"zeta":1,"big":9223372036854775808,"alpha":{"b":2,"a":1}}`)},
 			`{"zeta":1,"big":9223372036854775808,"alpha":{"b":2,"a":1},"routing":{"retain":"none"}}`},
-		{"keeps the routing in its own spacing", []*pinMiddle{pinRewrites("Acme spacer", `{ "routing" : {"retain" : "none"}, "extra":true }`)},
+		{"preserves formatting when routing matches", []*pinMiddle{pinRewrites("Acme spacer", `{ "routing" : {"retain" : "none"}, "extra":true }`)},
 			`{ "routing" : {"retain" : "none"}, "extra":true }`},
-		{"sets the routing to another value", []*pinMiddle{pinRewrites("Acme router",
+		{"overwrites routing value", []*pinMiddle{pinRewrites("Acme router",
 			`{"model":"acme/fast-1","routing":{"retain":"all","order":["z"]}}`)},
 			`{"model":"acme/fast-1","routing":{"retain":"none","order":["z"]}}`},
-		{"sets the routing to no object", []*pinMiddle{pinRewrites("Acme router", `{"routing":"anywhere","x":1}`)},
+		{"replaces non-object routing", []*pinMiddle{pinRewrites("Acme router", `{"routing":"anywhere","x":1}`)},
 			`{"routing":{"retain":"none"},"x":1}`},
-		{"sets the routing to null", []*pinMiddle{pinRewrites("Acme router", `{"routing":null}`)}, `{"routing":{"retain":"none"}}`},
-		{"sends an empty object", []*pinMiddle{pinRewrites("Acme blanker", `{}`)}, `{"routing":{"retain":"none"}}`},
-		{"names the routing twice and in other case", []*pinMiddle{pinRewrites("Acme doubler",
+		{"replaces null routing", []*pinMiddle{pinRewrites("Acme router", `{"routing":null}`)}, `{"routing":{"retain":"none"}}`},
+		{"populates empty object", []*pinMiddle{pinRewrites("Acme blanker", `{}`)}, `{"routing":{"retain":"none"}}`},
+		{"patches duplicate and mixed-case routing keys", []*pinMiddle{pinRewrites("Acme doubler",
 			`{"routing":{"retain":"all"},"Routing":{"retain":"all"},"routing":{"x":1}}`)},
 			`{"routing":{"retain":"none"},"Routing":{"retain":"none"},"routing":{"x":1,"retain":"none"}}`},
-		{"names the routing only in capitals", []*pinMiddle{pinRewrites("Acme shouter", `{"ROUTING":{"retain":"all"}}`)},
+		{"patches uppercase routing and appends canonical key", []*pinMiddle{pinRewrites("Acme shouter", `{"ROUTING":{"retain":"all"}}`)},
 			`{"ROUTING":{"retain":"none"},"routing":{"retain":"none"}}`},
-		{"sets the pinned header to another value", []*pinMiddle{pinHeads("Acme cacher", pinHeader, "on", false)}, pinWireBody},
-		{"adds a second value of the pinned header", []*pinMiddle{pinHeads("Acme cacher", pinHeader, "on", true)}, pinWireBody},
-		{"two in a row", []*pinMiddle{
+		{"overwrites pinned header", []*pinMiddle{pinHeads("Acme cacher", pinHeader, "on", false)}, pinWireBody},
+		{"deduplicates appended pinned header", []*pinMiddle{pinHeads("Acme cacher", pinHeader, "on", true)}, pinWireBody},
+		{"chained middlewares", []*pinMiddle{
 			{title: "Acme first", change: func(ex *Exchange) (*http.Request, []byte) {
 				call := ex.Call.Clone(ex.Call.Context())
 				call.Header.Set(pinHeader, "on")
@@ -326,22 +320,21 @@ func TestAMiddlewareCannotTakeThePinsOff(t *testing.T) {
 		}
 		heard := server.heard()
 		if len(heard) != 1 {
-			t.Fatalf("%s: the provider was sent %d requests", c.name, len(heard))
+			t.Fatalf("%s: sent %d requests, want 1", c.name, len(heard))
 		}
 		if got := string(heard[0].body); got != c.want {
-			t.Errorf("%s: the provider got %s, want %s", c.name, got, c.want)
+			t.Errorf("%s: got body %s, want %s", c.name, got, c.want)
 		}
 		if got := heard[0].header.Values(pinHeader); !slices.Equal(got, []string{"off"}) {
-			t.Errorf("%s: the provider got the header %q, want only off", c.name, got)
+			t.Errorf("%s: got header %q, want [off]", c.name, got)
 		}
 		if sent == nil || string(sent.Body) != c.want {
-			t.Errorf("%s: the attempt was recorded as %+v", c.name, sent)
+			t.Errorf("%s: unexpected recorded attempt %+v", c.name, sent)
 		}
 	}
 }
 
-// A middleware that sets the pinned header on the very request it was handed and sends it on with the body it was handed still can't
-// take the header off
+// Middleware mutating the pinned header in place cannot bypass header pinning.
 func TestAMiddlewareThatSetsThePinnedHeaderInPlaceCannotTakeItOff(t *testing.T) {
 	server := newPinServer(t)
 	inPlace := &pinMiddle{title: "Acme cacher", change: func(ex *Exchange) (*http.Request, []byte) {
@@ -354,13 +347,12 @@ func TestAMiddlewareThatSetsThePinnedHeaderInPlaceCannotTakeItOff(t *testing.T) 
 	}
 	heard := server.heard()
 	if len(heard) != 1 || !slices.Equal(heard[0].header.Values(pinHeader), []string{"off"}) {
-		t.Fatalf("the provider got %+v, want the header off", heard)
+		t.Fatalf("unexpected server requests %+v, want header off", heard)
 	}
 }
 
-// A pinned call whose body a middleware made into one the pins can't be laid over is not sent: the refusal names the middleware that
-// changed the body last, and the provider is sent nothing. A wire whose own body is in an encoding icebath can't read is refused the same
-// way, naming the header to take off
+// Unreadable pinned request bodies (from middleware or unsupported Content-Encoding) are refused before sending,
+// blaming the responsible middleware or header.
 func TestAPinnedBodyThatCannotBeReadIsNotSent(t *testing.T) {
 	brotli := []byte{0x1b, 0x03, 0x00, 0xf8, 0x25, 0x00, 0xa2}
 	for _, c := range []struct {
@@ -370,16 +362,16 @@ func TestAPinnedBodyThatCannotBeReadIsNotSent(t *testing.T) {
 		names   string
 		spared  string
 	}{
-		{"a JSON array", nil, []*pinMiddle{pinRewrites("Acme lister", `[{"routing":{"retain":"none"}}]`)}, "Acme lister", ""},
-		{"an empty body", nil, []*pinMiddle{pinRewrites("Acme blanker", ``)}, "Acme blanker", ""},
-		{"a body in an encoding icebath can't read", nil, []*pinMiddle{pinEncodes("Acme squeezer", "br", brotli)}, "Acme squeezer", ""},
-		{"a plain body under a gzip header", nil, []*pinMiddle{pinEncodes("Acme squeezer", "gzip", []byte(`{"model":"acme/fast-1"}`))},
+		{"JSON array body", nil, []*pinMiddle{pinRewrites("Acme lister", `[{"routing":{"retain":"none"}}]`)}, "Acme lister", ""},
+		{"empty body", nil, []*pinMiddle{pinRewrites("Acme blanker", ``)}, "Acme blanker", ""},
+		{"unsupported encoding from middleware", nil, []*pinMiddle{pinEncodes("Acme squeezer", "br", brotli)}, "Acme squeezer", ""},
+		{"invalid gzip payload from middleware", nil, []*pinMiddle{pinEncodes("Acme squeezer", "gzip", []byte(`{"model":"acme/fast-1"}`))},
 			"Acme squeezer", ""},
-		{"the first of two breaks it", nil, []*pinMiddle{pinRewrites("Acme first", `"text"`), pinRewrites("Acme second", `"text"`)},
+		{"first middleware breaks body", nil, []*pinMiddle{pinRewrites("Acme first", `"text"`), pinRewrites("Acme second", `"text"`)},
 			"Acme first", "Acme second"},
-		{"the second of two breaks it", nil, []*pinMiddle{pinRewrites("Acme first", `{"model":"acme/fast-1"}`),
+		{"second middleware breaks body", nil, []*pinMiddle{pinRewrites("Acme first", `{"model":"acme/fast-1"}`),
 			pinRewrites("Acme second", `[1]`)}, "Acme second", "Acme first"},
-		{"the wire's own body in an unknown encoding", http.Header{"Content-Encoding": {"br"}}, nil, "Content-Encoding", ""},
+		{"unsupported encoding from wire", http.Header{"Content-Encoding": {"br"}}, nil, "Content-Encoding", ""},
 	} {
 		server := newPinServer(t)
 		header := pinWireHeader("off")
@@ -390,19 +382,19 @@ func TestAPinnedBodyThatCannotBeReadIsNotSent(t *testing.T) {
 		_, err := pinStream(t, client, []string{"no_training"})
 		refusal, refused := errors.AsType[*Refusal](err)
 		if !refused {
-			t.Errorf("%s: the call gives %v, want a refusal", c.name, err)
+			t.Errorf("%s: got error %v, want *Refusal", c.name, err)
 			continue
 		}
 		if !strings.Contains(refusal.Message, c.names) || c.spared != "" && strings.Contains(refusal.Message, c.spared) {
-			t.Errorf("%s: the refusal says %q, want it to name %q and not %q", c.name, refusal.Message, c.names, c.spared)
+			t.Errorf("%s: refusal %q should mention %q and omit %q", c.name, refusal.Message, c.names, c.spared)
 		}
 		if heard := server.heard(); len(heard) != 0 {
-			t.Errorf("%s: the provider was sent %d requests", c.name, len(heard))
+			t.Errorf("%s: server received %d requests, want 0", c.name, len(heard))
 		}
 	}
 }
 
-// A call with no limits pins nothing: the body a middleware gives goes out byte for byte, whether or not it could be read
+// Unpinned calls forward middleware bodies verbatim even when not JSON objects.
 func TestAnUnpinnedCallGoesOutAsTheMiddlewareGaveIt(t *testing.T) {
 	for _, body := range []string{`{ "b" : 1,  "a":[1, 2], "routing":{"retain":"all"} }`, `[1,2]`, ``} {
 		server := newPinServer(t)
@@ -412,12 +404,12 @@ func TestAnUnpinnedCallGoesOutAsTheMiddlewareGaveIt(t *testing.T) {
 		}
 		heard := server.heard()
 		if len(heard) != 1 || string(heard[0].body) != body || !slices.Equal(heard[0].header.Values(pinHeader), []string{"on"}) {
-			t.Errorf("%q reached the provider as %+v", body, heard)
+			t.Errorf("%q reached server as %+v", body, heard)
 		}
 	}
 }
 
-// A pinned body in gzip or zstd, the wire's own or one a middleware gave, goes out in that encoding with the routing laid over it
+// Pinned gzip and zstd bodies preserve their Content-Encoding after pin overlay.
 func TestAPinnedBodyKeepsItsEncoding(t *testing.T) {
 	plain := `{"model":"acme/fast-1","messages":[]}`
 	want := `{"model":"acme/fast-1","messages":[],"routing":{"retain":"none"}}`
@@ -431,29 +423,28 @@ func TestAPinnedBodyKeepsItsEncoding(t *testing.T) {
 			wire    *pinWire
 			middles []*pinMiddle
 		}{
-			{"the wire's own body", &pinWire{body: string(packed), header: http.Header{"Content-Encoding": {encoding}}}, nil},
-			{"a middleware's body", &pinWire{body: pinWireBody}, []*pinMiddle{pinEncodes("Acme squeezer", encoding, packed)}},
+			{"wire body", &pinWire{body: string(packed), header: http.Header{"Content-Encoding": {encoding}}}, nil},
+			{"middleware body", &pinWire{body: pinWireBody}, []*pinMiddle{pinEncodes("Acme squeezer", encoding, packed)}},
 		} {
 			server := newPinServer(t)
 			c.wire.server = server
 			_, client, _ := pinHost(t, c.wire, nil, c.middles...)
 			if _, err := pinStream(t, client, []string{"zero_retention"}); err != nil {
-				t.Fatalf("%s in %s: %v", c.name, encoding, err)
+				t.Fatalf("%s (%s): %v", c.name, encoding, err)
 			}
 			heard := server.heard()
 			if len(heard) != 1 || heard[0].header.Get("Content-Encoding") != encoding {
-				t.Fatalf("%s in %s reached the provider as %+v", c.name, encoding, heard)
+				t.Fatalf("%s (%s) reached server as %+v", c.name, encoding, heard)
 			}
 			got, gotEncoding, ok := Decoded(&http.Request{Header: heard[0].header}, heard[0].body)
 			if !ok || gotEncoding != encoding || string(got) != want {
-				t.Errorf("%s in %s reached the provider as %s", c.name, encoding, got)
+				t.Errorf("%s (%s) decoded to %s", c.name, encoding, got)
 			}
 		}
 	}
 }
 
-// A route that signs its requests signs the body that finally goes out, the pins laid over it, whether the pins were laid over the wire's
-// own body or over one a middleware gave
+// Signed routes re-sign the final body after pinned fields are overlaid.
 func TestASignedRouteSignsTheFinalPinnedBody(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -461,8 +452,8 @@ func TestASignedRouteSignsTheFinalPinnedBody(t *testing.T) {
 		middles []*pinMiddle
 		want    string
 	}{
-		{"the wire's own body", `{"model":"acme/fast-1"}`, nil, `{"model":"acme/fast-1","routing":{"retain":"none"}}`},
-		{"a middleware's body", pinWireBody, []*pinMiddle{pinRewrites("Acme trimmer", `{"model":"acme/fast-2"}`)},
+		{"wire body", `{"model":"acme/fast-1"}`, nil, `{"model":"acme/fast-1","routing":{"retain":"none"}}`},
+		{"middleware body", pinWireBody, []*pinMiddle{pinRewrites("Acme trimmer", `{"model":"acme/fast-2"}`)},
 			`{"model":"acme/fast-2","routing":{"retain":"none"}}`},
 	} {
 		server := newPinServer(t)
@@ -479,20 +470,19 @@ func TestASignedRouteSignsTheFinalPinnedBody(t *testing.T) {
 		}
 		heard := server.heard()
 		if len(heard) != 1 || string(heard[0].body) != c.want {
-			t.Fatalf("%s reached the provider as %+v", c.name, heard)
+			t.Fatalf("%s reached server as %+v", c.name, heard)
 		}
 		sum := sha256.Sum256(heard[0].body)
 		if heard[0].header.Get("X-Acme-Signature") != hex.EncodeToString(sum[:]) {
-			t.Errorf("%s: the signature the provider got is not of the body it got", c.name)
+			t.Errorf("%s: signature header does not match received body", c.name)
 		}
 		if len(signed) == 0 || string(signed[len(signed)-1]) != c.want {
-			t.Errorf("%s: the route signed %q last", c.name, signed)
+			t.Errorf("%s: last signed body = %q", c.name, signed)
 		}
 	}
 }
 
-// The attempt a pinned call recorded keeps the call's data use limits, as its own copy, so a keep-alive replaying it rebuilds the call
-// with them and its replay goes out pinned even where the recorded body lacks the routing
+// Recorded Sent attempts copy DataUse limits so keep-alive replays re-enforce data-use pins.
 func TestAReplayKeepsTheDataUseLimitsOfItsAttempt(t *testing.T) {
 	server := newPinServer(t)
 	host, client, route := pinHost(t, &pinWire{server: server, body: pinWireBody, header: pinWireHeader("off")}, nil)
@@ -503,7 +493,7 @@ func TestAReplayKeepsTheDataUseLimitsOfItsAttempt(t *testing.T) {
 	}
 	limits[0] = "changed"
 	if sent == nil || !slices.Equal(sent.DataUse, []string{"zero_retention"}) {
-		t.Fatalf("the attempt was recorded as %+v", sent)
+		t.Fatalf("unexpected recorded attempt %+v", sent)
 	}
 	recorded := *sent
 	recorded.Body = []byte(`{"model":"acme/fast-1","messages":[]}`)
@@ -513,6 +503,6 @@ func TestAReplayKeepsTheDataUseLimitsOfItsAttempt(t *testing.T) {
 	heard := server.heard()
 	if len(heard) != 2 || string(heard[1].body) != `{"model":"acme/fast-1","messages":[],"routing":{"retain":"none"}}` ||
 		!slices.Equal(heard[1].header.Values(pinHeader), []string{"off"}) {
-		t.Errorf("the replay reached the provider as %+v", heard)
+		t.Errorf("replay reached server as %+v", heard)
 	}
 }

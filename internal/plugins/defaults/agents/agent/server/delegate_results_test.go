@@ -10,9 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// What a subagent wrote reaches the parent with its key masked while the profile masks secrets, kept when the profile turned masking
-// off, and masked on disk whatever the profile says. The values the vault filled for the profile are masked every time (upstream
-// agent/subagents/redaction.py redact_child_text)
+// TestChildTextMasksAsTheProfileSays verifies that childText redacts secrets according to profile settings, always redacts when forced for
+// disk, and always redacts profile vault values.
 func TestChildTextMasksAsTheProfileSays(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	if err := os.MkdirAll(cfg.ProfileDir("childtext"), 0o700); err != nil {
@@ -34,13 +33,13 @@ func TestChildTextMasksAsTheProfileSays(t *testing.T) {
 	check := func(name, got string, keyKept bool) {
 		t.Helper()
 		if strings.Contains(got, filledValue) {
-			t.Errorf("%s: the value the vault filled reached the parent: %q", name, got)
+			t.Errorf("%s: vault-filled value leaked to parent: %q", name, got)
 		}
 		if strings.Contains(got, key) != keyKept {
-			t.Errorf("%s: the parent reads %q", name, got)
+			t.Errorf("%s: parent received %q (keyKept=%t)", name, got, keyKept)
 		}
 		if !strings.HasPrefix(got, "The child used ") || !strings.HasSuffix(got, " into the page.") {
-			t.Errorf("%s: the words around the secrets were lost: %q", name, got)
+			t.Errorf("%s: surrounding text was altered: %q", name, got)
 		}
 	}
 	check("masking on", childText(cfg, text, false), false)
@@ -51,6 +50,6 @@ func TestChildTextMasksAsTheProfileSays(t *testing.T) {
 	check("masking off", childText(cfg, text, false), true)
 	check("masking off, kept on disk", childText(cfg, text, true), false)
 	if got := childText(cfg, "", true); got != "" {
-		t.Errorf("no text reached the parent as %q", got)
+		t.Errorf("empty input returned %q, want empty string", got)
 	}
 }

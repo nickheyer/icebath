@@ -11,13 +11,12 @@ type holding struct {
 	trajectories *trajectories.Trajectories
 }
 
-// Registers the compressions of trajectories as a service of the runner host, which holds those going on while icebath runs and stops them
-// as it stops
+// Register adds the trajectories background service to the runner host.
 func Register(host *runner.Runner, tj *trajectories.Trajectories) {
 	host.Register(holding{trajectories: tj})
 }
 
-// Runs started: none, a compression is no run of the agent
+// Sources returns nil because compression jobs are not agent runs.
 func (holding) Sources() []runner.Source {
 	return nil
 }

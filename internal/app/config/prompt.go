@@ -5,8 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pasted"
 )
 
-// Message box settings: the line count and the character count where a paste folds into a chip, and whether the latest stashed draft
-// comes back after the next message is sent
+// Message box settings for paste collapsing and draft restoration.
 const (
 	Prompt         = Key + ".prompt"
 	FoldLines      = Prompt + ".fold_lines"
@@ -14,7 +13,7 @@ const (
 	StashReturn    = Prompt + ".stash_return"
 )
 
-// Returns the message box section, which is folded into General
+// prompt returns the Message box section folded into General.
 func prompt() config.Sections {
 	return config.Sections{{
 		Key:    Prompt,

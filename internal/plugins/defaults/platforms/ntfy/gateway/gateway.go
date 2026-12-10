@@ -23,31 +23,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit keeps a message under ntfy's documented 4,096 byte message limit, past which the server turns it into an attachment. The
-// host splits a longer reply into several messages.
+// messageLimit stays under ntfy's 4,096-byte limit so replies are not converted to attachments; longer replies are split by the host.
 const messageLimit = 4000
 
-// Longest a publish may take, and how long the stream may stay silent before it counts as fallen: the server says it is alive well
-// within that
+// Timeouts for publishing a notification and detecting a stalled topic stream.
 const (
 	callLimit = 60 * time.Second
 	silence   = 3 * time.Minute
 )
 
-// Ids of the messages the topic published itself that are remembered, so its own answers are not read as messages
+// ownKept is the number of recently published message IDs tracked to ignore echoed replies.
 const ownKept = 256
 
-// Tag every answer is published with, so no connection that reads the topic, of this profile or another, takes an answer for a message
+// ownTag marks published notifications so topic subscribers ignore echoed replies.
 const ownTag = "icebath"
 
-// What the agent is told of writing on ntfy, by whether answers are published as Markdown
+// hint returns agent formatting instructions for ntfy.
 func hint(markdown bool) string {
 	shown := "Markdown renders in the ntfy app: bold, italic, lists, links and code."
 	if !markdown {
 		shown = "Notifications show plain text, so do not write Markdown."
 	}
 	return "You are on ntfy, where each reply arrives as a push notification on a phone. " + shown + " Keep replies short. To send a " +
-		"file, put MEDIA:/absolute/path on its own line, and it is attached to a notification."
+		"file, put MEDIA:/absolute/path on its own line to attach it to a notification."
 }
 
 func Register(registry *gateway.Registry) {
@@ -65,24 +63,24 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's topic on an ntfy server
+// topic represents an ntfy server topic connection.
 type topic struct {
 	link                         *gateway.Link
 	server, name, publish, token string
 	client                       *http.Client
-	// Answers are published as Markdown, and as plain text otherwise
+	// markdown enables Markdown rendering on published notifications.
 	markdown bool
 
-	// Held while the topic publishes, so a message that streams back before the server named it is not read as someone else's
+	// publishing serializes publishes with inbound handling so echoed IDs are recorded before arrival.
 	publishing sync.Mutex
 	mu         sync.Mutex
-	// Ids of the messages the topic published itself, oldest first
+	// own stores IDs of notifications published by this connection, oldest first.
 	own  []string
 	stop context.CancelFunc
 	done chan struct{}
 }
 
-// One line of the stream of a topic
+// event represents a single JSON event from an ntfy topic stream.
 type event struct {
 	ID         string   `json:"id"`
 	Time       int64    `json:"time"`
@@ -99,7 +97,7 @@ type event struct {
 	} `json:"attachment"`
 }
 
-// Opens the stream of the topic, which says whether the server lets the profile read it, and keeps reading it
+// connect opens and reads the ntfy topic stream.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	t := &topic{link: link, server: strings.TrimRight(cfg.GetString(ntfyconfig.Server), "/"),
@@ -117,7 +115,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return t, nil
 }
 
-// Signs the request in as the account of the profile: a user name and a password with a colon between them, or an access token
+// authorize applies Basic auth (user:password) or a Bearer token to request.
 func (t *topic) authorize(request *http.Request) {
 	if user, password, ok := strings.Cut(t.token, ":"); ok {
 		request.SetBasicAuth(user, password)
@@ -126,7 +124,7 @@ func (t *topic) authorize(request *http.Request) {
 	}
 }
 
-// Opens the stream of what is published to the topic from now on
+// open starts streaming new messages from the ntfy topic.
 func (t *topic) open(ctx context.Context) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, t.server+"/"+url.PathEscape(t.name)+"/json", nil)
 	if err != nil {
@@ -135,24 +133,24 @@ func (t *topic) open(ctx context.Context) (io.ReadCloser, error) {
 	t.authorize(request)
 	response, err := t.client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("The ntfy server at %s can't be reached: %w. Check its address in /settings ntfy.", t.server, err)
+		return nil, fmt.Errorf("Cannot reach the ntfy server at %s: %w. Check the server address in /settings ntfy.", t.server, err)
 	}
 	if response.StatusCode/100 != 2 {
 		response.Body.Close()
 		switch response.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return nil, &wire.Fatal{Err: fmt.Errorf("The ntfy server does not let you read the topic %s. Put a token from an account with "+
-				"access into Token in /settings ntfy.", t.name)}
+			return nil, &wire.Fatal{Err: fmt.Errorf("Access denied reading ntfy topic %s. Set an authorized token in "+
+				"/settings ntfy.", t.name)}
 		case http.StatusNotFound:
-			return nil, &wire.Fatal{Err: fmt.Errorf("The ntfy server at %s has no topic %s. Check the server address and the topic "+
+			return nil, &wire.Fatal{Err: fmt.Errorf("The ntfy server at %s returned 404 for topic %s. Check the server address and topic "+
 				"in /settings ntfy.", t.server, t.name)}
 		}
-		return nil, fmt.Errorf("The ntfy server answered %s for the topic %s, so it is read again after a wait.", response.Status, t.name)
+		return nil, fmt.Errorf("The ntfy server returned %s for topic %s; retrying shortly.", response.Status, t.name)
 	}
 	return response.Body, nil
 }
 
-// Reads the stream until the connection ends, opening it again after a wait each time it falls
+// read consumes the topic stream until closed, reconnecting with backoff on failure.
 func (t *topic) read(ctx context.Context, stream io.ReadCloser) {
 	defer close(t.done)
 	failed := 0
@@ -168,7 +166,7 @@ func (t *topic) read(ctx context.Context, stream io.ReadCloser) {
 		}
 		for {
 			failed++
-			t.link.Log().Warn().Err(err).Msg("The ntfy topic stream dropped")
+			t.link.Log().Warn().Err(err).Msg("ntfy topic stream disconnected")
 			if !wire.Sleep(ctx, wire.Backoff(failed, time.Minute)) {
 				return
 			}
@@ -183,7 +181,7 @@ func (t *topic) read(ctx context.Context, stream io.ReadCloser) {
 	}
 }
 
-// Reads the lines of one stream, each an event of the topic, until it ends or stays silent too long
+// lines reads topic events from stream until EOF or read silence timeout.
 func (t *topic) lines(ctx context.Context, stream io.ReadCloser) error {
 	alive := time.AfterFunc(silence, func() { stream.Close() })
 	defer alive.Stop()
@@ -205,8 +203,8 @@ func (t *topic) lines(ctx context.Context, stream io.ReadCloser) error {
 	return io.EOF
 }
 
-// Hands a message published to the topic to the host, unless it is an answer, of this connection or of another that reads the topic. A
-// topic tells nothing of who publishes, so the topic stands for the sender
+// arrived forwards an inbound topic message to the host, ignoring echoes tagged by icebath.
+// Because ntfy topics have no sender identity, the topic name is used as the sender.
 func (t *topic) arrived(e event) {
 	t.publishing.Lock()
 	t.publishing.Unlock()
@@ -227,7 +225,7 @@ func (t *topic) arrived(e event) {
 			kind = gateway.Image
 		}
 		out.Files = append(out.Files, gateway.File{Kind: kind, Name: a.Name, MIME: a.Type, Size: a.Size, URL: a.URL})
-		// The server writes a line of its own for a file published with no message
+		// Ignore the placeholder message ntfy generates for bodyless attachments.
 		if out.Text == "You received a file: "+a.Name {
 			out.Text = ""
 		}
@@ -238,7 +236,7 @@ func (t *topic) arrived(e event) {
 	t.link.Receive(out)
 }
 
-// Remembers a message as published by the topic itself
+// published records an outgoing notification ID to ignore its stream echo.
 func (t *topic) published(id string) {
 	if id == "" {
 		return
@@ -250,7 +248,7 @@ func (t *topic) published(id string) {
 	t.mu.Unlock()
 }
 
-// notify publishes one notification on the topic answers go to, with the text or the file as its body.
+// notify publishes a text or file notification to the target topic.
 func (t *topic) notify(ctx context.Context, to, text string, silent bool, file *gateway.File) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -284,8 +282,8 @@ func (t *topic) notify(ctx context.Context, to, text string, silent bool, file *
 	var posted event
 	if err := wire.Do(t.client, request, &posted); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusUnauthorized) {
-			return "", gateway.Refuse(fmt.Errorf("The ntfy server does not let you publish to the topic %s. Put a token from an account "+
-				"with access into Token in /settings ntfy.", to))
+			return "", gateway.Refuse(fmt.Errorf("Access denied publishing to ntfy topic %s. Set an authorized token in "+
+				"/settings ntfy.", to))
 		}
 		return "", err
 	}
@@ -293,9 +291,7 @@ func (t *topic) notify(ctx context.Context, to, text string, silent bool, file *
 	return posted.ID, nil
 }
 
-// Publishes the message: an answer to the topic it was read from goes to the topic answers go to, which is the same unless the profile
-// names another, and a message for another topic, such as a result delivered there, goes to that topic. Its text goes first, as plain
-// text in parts within the limit where answers are no Markdown, then each file as a notification of its own
+// Send publishes text (split as plain text when Markdown is disabled) followed by each file to the reply or target topic.
 func (t *topic) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	to := t.publish
 	if name := strings.TrimSpace(chat.ID); name != "" && name != t.name {
@@ -326,7 +322,7 @@ func (t *topic) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoin
 	return sent, nil
 }
 
-// What ntfy knows of a topic: its name, which stands for the one person who publishes to it
+// Describe returns direct chat metadata using the topic name.
 func (t *topic) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return gateway.Chat{ID: id, Kind: gateway.Direct, Title: id}, nil
 }

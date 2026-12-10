@@ -7,14 +7,13 @@ import (
 	"github.com/spf13/cast"
 )
 
-// Item is one item of a list of text, as the source that decides the list holds it.
+// Item represents one element of a string list setting, pairing raw source text with resolved values.
 type Item struct {
-	// Raw is the item as the source holds it, which a change of another item writes back unchanged.
+	// Raw is the element as stored by the deciding source, preserved on writes to other elements.
 	Raw any
-	// Written is its text as a user wrote it, every ${NAME} kept. It is empty for an item that is no text.
+	// Written is the raw string with ${NAME} references preserved, or "" for non-string elements.
 	Written string
-	// Used is what the item reads as for use, each as Get gives it: one text, several for a reference that comes to a list, and none
-	// for an item that Get leaves out, such as a reference that stands for nothing.
+	// Used is the resolved list of values for runtime use, or empty if unresolved or dropped.
 	Used []string
 }
 
@@ -29,10 +28,7 @@ func (i Item) Is(text string) bool {
 	})
 }
 
-// Items returns each item of the list setting under the key, in the order that the source that decides it writes them.
-// Each item pairs what Written shows of it with what Get reads it as, so no reader pairs those two lists by place.
-// A list written as one text is one item for each of its parts. A text that holds a reference is one item, which reads as every part of
-// what it comes to. A list that no source decides, or whose written value is not taken, is the items Get gives, each as it reads.
+// Items returns each item of the list setting at key in file order, pairing raw written text with resolved values.
 func (c *Config) Items(key string) []Item {
 	used := texts(c.Get(key))
 	asRead := func() []Item {
@@ -52,15 +48,15 @@ func (c *Config) Items(key string) []Item {
 	if written, set, _ := c.judged(setting); !written || !set {
 		return asRead()
 	}
-	// What one text of the item reads as, false for one that stands for nothing
+	// Expand each item text, returning false for unresolved references.
 	switch source, _ := c.Source(setting); source {
 	case FromManaged:
-		// A pin reads the administrator's .env first and otherwise the environment icebath started in
+		// Managed pins expand against the administrator .env and launch environment.
 		return c.itemsFrom(setting, c.Deciding(setting), used, func(text string) (string, bool) {
 			return cast.ToString(c.expand(text, c.pinLookup, pinPlace)), true
 		})
 	case FromEnvironment:
-		// A variable is not expanded, and one that holds a reference sets nothing
+		// Environment variables are not expanded; references inside them are invalid.
 		return c.itemsFrom(setting, c.Deciding(setting), used, func(text string) (string, bool) { return text, true })
 	case FromFile:
 		return c.ItemsOf(key, c.Deciding(setting))
@@ -69,8 +65,7 @@ func (c *Config) Items(key string) []Item {
 	}
 }
 
-// ItemsOf returns each item of a value of the list setting under the key as its file holds it, each with what it reads as when the file
-// decides the list; held is what Edit hands its function, so a change is computed on the file's own list.
+// ItemsOf returns list items from held (as passed to Edit), paired with their resolved values.
 func (c *Config) ItemsOf(key string, held any) []Item {
 	if held == nil {
 		return nil
@@ -107,7 +102,7 @@ func (c *Config) ItemsOf(key string, held any) []Item {
 }
 
 func (c *Config) itemsFrom(setting Setting, raw any, used []string, expand func(string) (string, bool)) []Item {
-	// The texts Get gives of what an item reads as, in the order it reads them
+	// kept filters candidates to resolved values present in used, preserving order and deduplicating.
 	kept := func(candidates ...string) []string {
 		var out []string
 		for _, text := range candidates {
@@ -142,9 +137,7 @@ func (c *Config) itemsFrom(setting Setting, raw any, used []string, expand func(
 	return out
 }
 
-// Replaced returns the items of the list setting under the key as the source holds them, with each item written as old put in its place as
-// the text with, or taken out for an empty with. Every other item is kept as it is held, a reference left for its variable to change. The
-// text with is put in no place where another item is written as it already. It reports whether any item was written as old.
+// Replaced returns list items for key with old replaced by with (or removed if with is empty), preserving other items and references.
 func (c *Config) Replaced(key, old, with string) ([]any, bool) {
 	old, with = strings.TrimSpace(old), strings.TrimSpace(with)
 	held := c.Items(key)
@@ -167,7 +160,7 @@ func (c *Config) Replaced(key, old, with string) ([]any, bool) {
 	return kept, true
 }
 
-// item returns one item of a list as its source holds it, with what it reads as by expand among the texts kept.
+// item pairs a raw list item with its resolved values from expand.
 func (c *Config) item(raw any, expand func(string) (string, bool), kept func(...string) []string) Item {
 	text, isText := raw.(string)
 	if !isText {
@@ -180,7 +173,7 @@ func (c *Config) item(raw any, expand func(string) (string, bool), kept func(...
 	return item
 }
 
-// texts returns the text items of a list value, leaving out each item that is no text.
+// texts returns string elements from a list value, skipping non-string entries.
 func texts(value any) []string {
 	switch list := value.(type) {
 	case []string:

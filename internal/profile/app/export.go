@@ -40,7 +40,7 @@ func (p *profiles) export(row *profilev1.Profile) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Writes a profile's archive where asked, otherwise in the folder exports go to: its name and where it went
+// write exports profile name and saves the archive to output (or the default export directory if empty).
 func write(kit *tui.Kit, service profilev1connect.ProfileServiceClient, name, output string) (string, string, error) {
 	exported, err := service.Export(kit.Env.Ctx, &profilev1.ExportRequest{Name: name})
 	if err != nil {
@@ -50,24 +50,22 @@ func write(kit *tui.Kit, service profilev1connect.ProfileServiceClient, name, ou
 	return exported.GetName(), path, err
 }
 
-// exportSlash answers /export: without arguments, it opens the job of exporting the current profile on the Profiles page, and with a
-// profile and a file, it runs the export on that page. The arguments are read like a line typed in a session, so a file name with a space
-// is given in quotes and a Windows path keeps its backslashes.
+// exportSlash handles /export, opening the export form for the current profile when empty or exporting the specified profile and optional file.
 func exportSlash(kit *tui.Kit, argument string) tea.Cmd {
 	if strings.TrimSpace(argument) == "" {
 		return kit.Open(Screen, atExport)
 	}
 	if words, err := strs.Chat(argument); err != nil || len(words) > 2 {
-		return kit.WM.Toast("Give the profile to export, then the file to write.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Specify the profile to export and an optional output file.", wm.Warn, wm.DefaultToastTTL)
 	}
 	return kit.Open(Screen, atExportTo+argument)
 }
 
-// Exports the profile the words name to the file after it, otherwise to the folder icebath keeps exports in, saying where it went
+// exportTo parses "[<profile>] [<file>]" from argument and exports the profile archive.
 func (p *profiles) exportTo(argument string) tea.Cmd {
 	words, err := strs.Chat(argument)
 	if err != nil || len(words) == 0 || len(words) > 2 {
-		return p.hub.Fail("Give the profile to export, then the file to write.")
+		return p.hub.Fail("Specify the profile to export and an optional output file.")
 	}
 	name, output := words[0].Text, ""
 	if len(words) == 2 {

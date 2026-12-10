@@ -19,29 +19,27 @@ import (
 const (
 	Name    = "todo_list"
 	toolset = "todo"
-	// Characters of one item's content kept, the rest cut with a mark: the list is the tool's result each time, so each item has a budget in
-	// the model's context, and the model sees the mark where its item was cut
+	// contentChars caps each item's description to keep repeated full-list tool results within context budget.
 	contentChars = 4000
 	cutMark      = "... [truncated]"
-	// maxItems is a list's item limit. A write past it is refused with the count, so no item is dropped unseen
+	// maxItems caps total items per list; writes exceeding it fail instead of dropping items.
 	maxItems = 256
-	// Largest result of the tool, the most a list's text can take, and the largest one read back from the session
+	// resultChars caps serialized tool output and stored result lookup size.
 	resultChars = 512_000
 )
 
-// Statuses an item can have, as the summary counts them
+// Valid item statuses counted in Summary.
 var statuses = []string{"pending", "in_progress", "completed", "cancelled"}
 
 type Item struct {
 	ID      string `json:"id"`
 	Content string `json:"content"`
 	Status  string `json:"status"`
-	// Item this one is a subtask of, empty for one at the top
+	// Optional parent item ID for nested subtasks.
 	Parent string `json:"parent,omitempty"`
 }
 
-// Result of every call: the whole list, its revision, which goes up each time a write changes the list, and how many items have each
-// status
+// Result is the JSON payload returned by every todo_list call.
 type Result struct {
 	Todos    []Item  `json:"todos"`
 	Revision int     `json:"revision"`
@@ -107,15 +105,14 @@ func (r registrant) Tools() []tools.Def {
 		MaxResultChars: resultChars,
 		Effect:         tools.Mutates,
 		Search:         tools.Rare,
-		// The agent's own task list
-		Housekeeping: true,
-		// Each result draws a card of the whole task list, so it is never cut
+		Housekeeping:   true,
+		// Never truncate results so the UI renders the full checklist card.
 		Preview: tools.Preview{Whole: true},
 		Summary: func(map[string]any, string, int, int) string { return "[todo] updated task list" },
 	}}
 }
 
-// Writes the list, or reads it for no todos, from the list the session's last result of the tool holds
+// handle reads or updates the session's task list.
 func (r registrant) handle(_ context.Context, call *tools.Call) string {
 	var args struct {
 		Todos json.RawMessage `json:"todos"`
@@ -165,7 +162,7 @@ func (r registrant) handle(_ context.Context, call *tools.Call) string {
 	return string(text)
 }
 
-// The todos argument as a list of raw items, numbers kept as written
+// decode parses the raw todos JSON array while preserving json.Number values.
 func decode(raw json.RawMessage) ([]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -194,10 +191,7 @@ func kind(value any) string {
 	return "nothing"
 }
 
-// The list the session last had: the newest result of the tool that the user can be shown, of the session and then of those it went on
-// from after a compression, paired with a call of the tool by the reply before it, at most the largest result long, and holding a list,
-// which the store reads a page at a time. Results compaction folded away still count, the model being shown the list again after it, and
-// a result one of whose copies a later row of the lineage took back does not, so an undone plan never comes back from an older copy
+// current loads the latest valid task list and revision from the session's tool result history.
 func (r registrant) current(session string) ([]Item, int, error) {
 	store, err := r.sessions.Of(r.config)
 	if err != nil {
@@ -226,7 +220,7 @@ func (r registrant) current(session string) ([]Item, int, error) {
 	return items, revision, nil
 }
 
-// The JSON object a result of the tool holds, numbers kept as written, and whether it holds a list under todos
+// listOf decodes a stored todo_list result JSON object and reports whether it contains a todos array.
 func listOf(text string) (map[string]any, bool) {
 	if !strings.Contains(text, `"todos"`) {
 		return nil, false
@@ -241,14 +235,13 @@ func listOf(text string) (map[string]any, bool) {
 	return list, ok
 }
 
-// Header of the list put back after a compaction, which tells it from what the user typed
+// carriedHeader identifies preserved task lists reinjected after context compaction.
 const carriedHeader = "[Your active task list was preserved across context compression]"
 
-// Marks of the items by status in the list put back
+// marks maps item statuses to plain-text checkboxes for post-compaction display.
 var marks = map[string]string{"completed": "[x]", "in_progress": "[>]", "pending": "[ ]", "cancelled": "[~]"}
 
-// The session's list as it is put back into the context after a compaction: the items still pending or in progress, and those holding
-// such an item, nested under their parents. Empty when none is left
+// Carried formats active (pending/in_progress) tasks and their ancestor items for post-compaction context injection.
 func (r registrant) Carried(_ *tools.Env, session string) string {
 	items, _, err := r.current(session)
 	if err != nil || len(items) == 0 {
@@ -290,7 +283,7 @@ func (r registrant) Carried(_ *tools.Env, session string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Revision a result holds as a whole number: 0 for an empty value, 1 for one that is not a number
+// revisionOf extracts an integer revision number, returning 0 if unset or 1 if non-numeric.
 func revisionOf(value any) int {
 	if !set(value) {
 		return 0
@@ -310,7 +303,7 @@ func revisionOf(value any) int {
 	return 1
 }
 
-// The list after a write: the todos in place of it, or merged into it by id. An item that is not valid leaves the list as it was
+// write replaces or merges todos into items, validating limits and parent links.
 func write(items []Item, todos []any, merge bool) ([]Item, error) {
 	var written []Item
 	var err error
@@ -323,14 +316,14 @@ func write(items []Item, todos []any, merge bool) ([]Item, error) {
 		return nil, err
 	}
 	if len(written) > maxItems {
-		return nil, fmt.Errorf("This write makes %d items, over the %d item limit for a list. Merge or remove items, then write again.",
+		return nil, fmt.Errorf("This write produces %d items, exceeding the %d-item limit. Merge or remove items and try again.",
 			len(written), maxItems)
 	}
 	parents(written)
 	return written, nil
 }
 
-// The todos as a new list: one item for each id, the last one given, checked and in order
+// fresh builds a deduplicated, validated, and ordered task list from raw items.
 func fresh(todos []any) ([]Item, error) {
 	var items []Item
 	for _, todo := range dedupe(todos) {
@@ -343,7 +336,7 @@ func fresh(todos []any) ([]Item, error) {
 	return ordered(items), nil
 }
 
-// The list with the todos merged in: the fields an item gives change the item of its id, an id not there yet adds a checked item
+// merged updates existing items by ID and appends new validated items.
 func merged(items []Item, todos []any) ([]Item, error) {
 	items = slices.Clone(items)
 	for _, todo := range dedupe(todos) {
@@ -376,8 +369,7 @@ func merged(items []Item, todos []any) ([]Item, error) {
 	return ordered(items), nil
 }
 
-// One item as given, made whole: an id of ? when it has none, pending for a missing or unknown status, no parent that is itself. An item
-// that is not an object becomes a pending item ? that reads (invalid item), and one without content is an error the model is told
+// check normalizes and validates a single raw todo item.
 func check(todo any) (Item, error) {
 	fields, ok := todo.(map[string]any)
 	if !ok {
@@ -402,7 +394,7 @@ func check(todo any) (Item, error) {
 	return item, nil
 }
 
-// Text of an argument's value, nothing for null
+// text converts a JSON field value to string, returning "" for nil.
 func text(value any) string {
 	switch value := value.(type) {
 	case nil:
@@ -418,7 +410,7 @@ func text(value any) string {
 	return string(encoded)
 }
 
-// Whether a field holds something: not null, empty, zero or false
+// set reports whether value is non-nil and non-empty/non-zero.
 func set(value any) bool {
 	switch value := value.(type) {
 	case nil:
@@ -438,7 +430,7 @@ func set(value any) bool {
 	return true
 }
 
-// The todos with one for each id, the last given, where it was given
+// dedupe keeps the last entry for each duplicate item ID while preserving order.
 func dedupe(todos []any) []any {
 	last := map[string]int{}
 	keys := make([]string, len(todos))
@@ -458,7 +450,7 @@ func dedupe(todos []any) []any {
 	return out
 }
 
-// A flat list with the item in progress moved ahead of the pending ones before it, so the list reads in the order work happens
+// ordered moves an in_progress item ahead of earlier pending items in flat lists.
 func ordered(items []Item) []Item {
 	active, pending := -1, -1
 	for i, item := range items {
@@ -480,7 +472,7 @@ func ordered(items []Item) []Item {
 	return slices.Insert(out, pending, moved)
 }
 
-// Makes an item whose parent is missing, or that is part of a loop of parents, an item at the top
+// parents clears missing or cyclic parent references so affected items become top-level.
 func parents(items []Item) {
 	at := map[string]int{}
 	for i, item := range items {

@@ -1,5 +1,5 @@
-// Package export writes sessions out: a JSONL backup, Markdown and QMD transcripts that verify themselves, a browsable HTML page, the
-// prompts the user sent, and Claude Code JSONL traces
+// Package export serializes sessions as JSONL backups, verified Markdown/QMD transcripts,
+// standalone HTML pages, user prompt logs, and Claude Code JSONL traces.
 package export
 
 import (
@@ -34,7 +34,7 @@ var roleNames = map[sessionsv1.Role]string{
 	sessionsv1.Role_ROLE_SYSTEM:    "system",
 }
 
-// Role of a message as exports name it
+// Role returns the export role name for m.
 func Role(m *sessionsv1.Message) string {
 	if name, ok := roleNames[m.GetRole()]; ok {
 		return name
@@ -42,7 +42,7 @@ func Role(m *sessionsv1.Message) string {
 	return "unknown"
 }
 
-// Time as exports write it: UTC with microseconds
+// iso formats t as UTC ISO-8601 with microseconds.
 func iso(t *timestamppb.Timestamp) any {
 	if t == nil {
 		return nil
@@ -54,16 +54,14 @@ func seconds(t *timestamppb.Timestamp) any {
 	if t == nil {
 		return nil
 	}
-	// A time past the range of a count of nanoseconds, before 1678 or after 2262, is written from its whole seconds, so it never wraps
-	// into the trust window an import checks
+	// Represent timestamps outside int64 nanosecond bounds using whole seconds to avoid overflow into the import trust window.
 	if s := t.GetSeconds(); s <= math.MinInt64/1_000_000_000 || s >= math.MaxInt64/1_000_000_000 {
 		return float64(s) + float64(t.GetNanos())/1e9
 	}
 	return float64(t.AsTime().UnixNano()) / 1e9
 }
 
-// A cost as a backup line writes it: null for a value that is no finite number, which JSON can't hold, so one bad cost never stops the
-// backup of a session
+// finite returns nil for NaN or Inf so unrepresentable floats do not fail JSON encoding.
 func finite(value float64) any {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil
@@ -71,8 +69,7 @@ func finite(value float64) any {
 	return value
 }
 
-// The billed cost as a backup line writes it: null while no call carried a billed figure, so a restore keeps it missing, and the figure
-// otherwise, null when it is no finite number. A cost that is not 0 counts as billed, also on a usage that does not say so
+// billedCost returns the billed cost or nil if no API call reported a billed amount.
 func billedCost(usage *sessionsv1.Usage) any {
 	if !usage.GetBilled() && usage.GetActualCost() == 0 {
 		return nil
@@ -80,8 +77,7 @@ func billedCost(usage *sessionsv1.Usage) any {
 	return finite(usage.GetActualCost())
 }
 
-// The project a backup line files a session under: the project id, empty text for a session the user took out of every project, and
-// null for one filed by its folder
+// projectOf returns the project ID, "" if explicitly detached, or nil if inferred from directory.
 func projectOf(s *sessionsv1.Session) any {
 	if s.GetProjectDetached() && s.GetProjectId() == "" {
 		return ""
@@ -89,21 +85,19 @@ func projectOf(s *sessionsv1.Session) any {
 	return strs.Nullable(s.GetProjectId())
 }
 
-// Messages a user reads of a stored transcript: those taken back by an undo left out
+// Kept returns non-removed messages from a stored transcript.
 func Kept(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return slices.DeleteFunc(slices.Clone(messages), func(m *sessionsv1.Message) bool { return m.GetRemoved() })
 }
 
-// Transcripts with every text in them masked of secrets, as upstream's redact_session_data runs every string of an export through the
-// forced redaction: the session and its peer, usage and stored row, the system prompt and tools, and every message with its tool calls,
-// attachments, reactions, injections and the text inside the JSON its carriers keep. A title quotes the first message, so a secret pasted
-// there would ride into every field that repeats it
+// Redact returns cloned transcripts with secrets masked across all string fields,
+// including titles, prompts, tools, attachments, and JSON payloads in carriers and stored rows.
 func Redact(transcripts []*sessionsv1.Transcript) []*sessionsv1.Transcript {
 	mask := func(text string) string { return redact.File(text, true) }
 	out := make([]*sessionsv1.Transcript, len(transcripts))
 	for i, t := range transcripts {
 		copied := proto.Clone(t).(*sessionsv1.Transcript)
-		// The stored row is JSON whose values are masked one by one, so a mark never breaks the object a backup line merges
+		// Mask stored row values individually so redaction preserves valid JSON.
 		row := copied.GetRow()
 		copied.Row = ""
 		masked(copied.ProtoReflect(), mask)
@@ -113,8 +107,7 @@ func Redact(transcripts []*sessionsv1.Transcript) []*sessionsv1.Transcript {
 	return out
 }
 
-// masked masks, in place, every text the message holds: each text field, each text of a list or a map, the text inside the JSON a map of
-// bytes holds, and the same in every message it holds, at every depth. Bytes that hold no JSON, such as media, stay as they are
+// masked recursively redacts all string fields and JSON byte payloads in m, preserving non-JSON bytes.
 func masked(m protoreflect.Message, mask func(string) string) {
 	m.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
 		switch {
@@ -150,7 +143,7 @@ func masked(m protoreflect.Message, mask func(string) string) {
 	})
 }
 
-// maskedJSON returns JSON with every text in it masked, its keys and numbers as they are, and bytes that hold no JSON as they are
+// maskedJSON redacts string values inside JSON data while leaving keys, numbers, and non-JSON bytes unchanged.
 func maskedJSON(data []byte, mask func(string) string) []byte {
 	decoded, err := jsonx.Decode(data)
 	if err != nil {
@@ -163,7 +156,7 @@ func maskedJSON(data []byte, mask func(string) string) []byte {
 	return out
 }
 
-// maskedRow returns a stored row with each text value masked, and no row for one that holds no JSON object, whose secrets can't be found
+// maskedRow redacts string values inside a JSON object row, returning "" if row is not a JSON object.
 func maskedRow(row string, mask func(string) string) string {
 	decoded, err := jsonx.Decode([]byte(row))
 	if _, ok := decoded.(*jsonx.Object); err != nil || !ok {
@@ -176,7 +169,7 @@ func maskedRow(row string, mask func(string) string) string {
 	return string(out)
 }
 
-// maskedValue masks every text of a value jsonx.Decode gives, in lists and objects at every depth, in place, and returns it
+// maskedValue recursively redacts strings in decoded JSON lists and objects.
 func maskedValue(value any, mask func(string) string) any {
 	switch v := value.(type) {
 	case string:
@@ -193,7 +186,7 @@ func maskedValue(value any, mask func(string) string) any {
 	return value
 }
 
-// Record of a session in the JSONL backup: its fields, its messages, and the timings between them
+// record builds the JSONL backup map for a transcript.
 func record(t *sessionsv1.Transcript) map[string]any {
 	s := t.GetSession()
 	usage, peer := s.GetUsage(), s.GetPeer()
@@ -220,16 +213,15 @@ func record(t *sessionsv1.Transcript) map[string]any {
 		"last_read_at": seconds(s.GetRead()), "last_active": seconds(s.GetUpdated()), "project_id": projectOf(s),
 		"transport_profile": strs.Nullable(s.GetTransportProfile()), "fork_after_row_id": s.GetForkAfterRowId(),
 	}
-	// Tools the system prompt was built with, which a trajectory names and a repair of prompts checks it by
+	// Offered tool names used by trajectory exports and prompt repair.
 	if len(t.GetTools()) > 0 {
 		out["tool_names"] = t.GetTools()
 	}
-	// The sessions of a compression lineage whose messages a merged export joins, oldest first, under upstream's name for them
+	// Compaction lineage session IDs, oldest first.
 	if len(t.GetSegments()) > 0 {
 		out["lineage_session_ids"] = t.GetSegments()
 	}
-	// Every other column of the stored row, under its own name, as upstream's export row holds every column. The tool names stay the
-	// offered tools above, which a restore reads
+	// Merge extra columns from the stored row without overwriting derived fields or tool_names.
 	if stored, err := jsonx.Decode([]byte(t.GetRow())); err == nil {
 		if row, ok := stored.(*jsonx.Object); ok {
 			for _, key := range row.Keys() {
@@ -249,7 +241,7 @@ func record(t *sessionsv1.Transcript) map[string]any {
 }
 
 func message(session string, m *sessionsv1.Message) map[string]any {
-	// The uid of each call goes in tool_call_uids, at the place of its call, so the calls keep the shape providers send
+	// Align tool_call_uids entries with their corresponding tool_calls.
 	var calls, uids any
 	if len(m.GetToolCalls()) > 0 {
 		list := make([]map[string]any, len(m.GetToolCalls()))
@@ -309,10 +301,8 @@ func message(session string, m *sessionsv1.Message) map[string]any {
 	return out
 }
 
-// What the message keeps for a client to draw beside its text, as the display_metadata column holds it: the notice of a refused turn, the
-// data use, what the user typed of a message a pre_llm_call hook withheld, the reasoning tokens the provider reported, the mark of a result
-// cut to an excerpt before the model read it, the commentary, the category and the reactions. nil when it keeps none of them. The
-// reasoning shown without its commentary is made on each read from the reasoning and the commentary, so a line holds those alone
+// metadata builds the display_metadata JSON object for client rendering, or nil if empty.
+// Standalone reasoning is derived on read from reasoning and commentary.
 func metadata(m *sessionsv1.Message) any {
 	out := map[string]any{}
 	if notice := m.GetRefused(); notice != "" {
@@ -350,7 +340,7 @@ func metadata(m *sessionsv1.Message) any {
 	return out
 }
 
-// How long the session took between its messages, read from their times
+// timings computes message timestamp statistics and inter-message gaps.
 func timings(messages []*sessionsv1.Message) map[string]any {
 	out := map[string]any{"source": "message_timestamps", "complete": false, "unavailable_reason": nil}
 	var stamped []*sessionsv1.Message
@@ -398,7 +388,7 @@ func timings(messages []*sessionsv1.Message) map[string]any {
 	return out
 }
 
-// Counts by role in the order roles first appeared
+// orderedCounts marshals role counts as a JSON object preserving insertion order.
 type orderedCounts [][2]any
 
 func (o orderedCounts) MarshalJSON() ([]byte, error) {
@@ -418,7 +408,7 @@ func (o orderedCounts) MarshalJSON() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// JSON of a value with text left as it is rather than escaped for HTML
+// encode marshals value to compact JSON without HTML escaping.
 func encode(value any) ([]byte, error) {
 	var b bytes.Buffer
 	encoder := json.NewEncoder(&b)
@@ -429,7 +419,7 @@ func encode(value any) ([]byte, error) {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
-// JSONL backup: one line per session with every message it holds
+// JSONL encodes transcripts as newline-delimited JSON records.
 func JSONL(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	var b bytes.Buffer
 	for _, t := range transcripts {
@@ -443,7 +433,7 @@ func JSONL(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Name a single session's file takes: its id with only letters, digits, dashes and underscores
+// DefaultName builds a sanitized default export filename for a session ID and format.
 func DefaultName(id, format string) string {
 	kept := strings.Map(func(r rune) rune {
 		if r < utf8.RuneSelf && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
@@ -457,7 +447,7 @@ func DefaultName(id, format string) string {
 	return "icebath_session_" + kept + "." + format
 }
 
-// Messages of a transcript a user reads: the system ones left out
+// shown returns transcript messages excluding system messages.
 func shown(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return slices.DeleteFunc(slices.Clone(messages), func(m *sessionsv1.Message) bool { return m.GetRole() == sessionsv1.Role_ROLE_SYSTEM })
 }
@@ -469,7 +459,7 @@ func stamp(t *timestamppb.Timestamp) string {
 	return t.AsTime().UTC().Format("2006-01-02T15:04:05Z")
 }
 
-// Metadata bullets of a session heading a Markdown export
+// bullets formats session metadata into Markdown list items.
 func bullets(s *sessionsv1.Session) []string {
 	lines := []string{"- Session ID: `" + s.GetId() + "`"}
 	if s.GetSource() != "" {
@@ -487,7 +477,7 @@ func bullets(s *sessionsv1.Session) []string {
 	return append(lines, fmt.Sprintf("- Messages: %d", s.GetMessages()))
 }
 
-// One prompt the user sent, as the user-prompts view writes it
+// prompt represents a single user prompt in user-prompt exports.
 type prompt struct {
 	Session string `json:"session_id"`
 	Index   int    `json:"index"`
@@ -513,7 +503,7 @@ func prompts(t *sessionsv1.Transcript) []prompt {
 	return out
 }
 
-// Prompts the user sent, one JSON line each, and how many
+// PromptsJSONL encodes user prompts as JSONL and returns the prompt count.
 func PromptsJSONL(transcripts []*sessionsv1.Transcript) ([]byte, int, error) {
 	var b bytes.Buffer
 	count := 0
@@ -531,7 +521,7 @@ func PromptsJSONL(transcripts []*sessionsv1.Transcript) ([]byte, int, error) {
 	return b.Bytes(), count, nil
 }
 
-// Prompts the user sent as Markdown sections, session by session
+// PromptsMarkdown renders user prompts as Markdown sections grouped by session.
 func PromptsMarkdown(transcripts []*sessionsv1.Transcript) []byte {
 	if len(transcripts) == 0 {
 		return []byte("_No user prompts found._\n")
@@ -570,8 +560,8 @@ func PromptsMarkdown(transcripts []*sessionsv1.Transcript) []byte {
 
 var slugUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// FileName returns a session's Markdown or QMD export file name: its id and its title's slug, the slug at most 60 bytes so the
-// name stays well under the 255-byte limit file systems put on a name.
+// FileName returns the Markdown/QMD filename for s, truncating the title slug to 60 bytes
+// so the full name stays well under typical 255-byte filesystem limits.
 func FileName(s *sessionsv1.Session, format string) string {
 	slug := strs.Head(strings.ToLower(strings.Trim(slugUnsafe.ReplaceAllString(strings.TrimSpace(s.GetTitle()), "-"), ".-_")), 60)
 	return s.GetId() + "-" + cmp.Or(slug, "session") + "." + format
@@ -595,8 +585,8 @@ func frontValue(value any) string {
 	return string(data)
 }
 
-// Markdown or QMD export of a session, or of its compression lineage oldest first, that carries a digest of itself. And how many messages
-// it holds
+// Memory renders a verified Markdown or QMD export for a session or its compaction lineage (oldest first)
+// and returns the exported bytes and total message count.
 func Memory(segments []*sessionsv1.Transcript, format string, at time.Time) ([]byte, int) {
 	head := segments[len(segments)-1].GetSession()
 	root := segments[0].GetSession()
@@ -672,30 +662,29 @@ func Memory(segments []*sessionsv1.Transcript, format string, at time.Time) ([]b
 	return []byte(strings.ReplaceAll(body, digestPlaceholder, hex.EncodeToString(sum[:]))), count
 }
 
-// Why a written Markdown or QMD export is not whole, nil when it is: its digest matches its body, and it names the session and count it
-// should
+// Verify checks that data is valid UTF-8, matches its embedded SHA-256 digest, and matches id and count.
 func Verify(data []byte, id string, count int) error {
 	if !utf8.Valid(data) {
-		return errors.New("the file is not text")
+		return errors.New("file is not valid UTF-8")
 	}
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	match := digestLine.FindStringSubmatch(text)
 	if match == nil {
-		return errors.New("the file has no SHA-256 line")
+		return errors.New("missing SHA-256 verification line")
 	}
 	sum := sha256.Sum256([]byte(strings.Replace(text, match[0], "- SHA256 of exported body: `pending`", 1)))
 	switch {
 	case hex.EncodeToString(sum[:]) != match[1]:
-		return errors.New("the SHA-256 in the file does not match its content")
+		return errors.New("SHA-256 digest does not match file content")
 	case !strings.Contains(text, fmt.Sprintf("- Exported messages: `%d`", count)):
-		return errors.New("the file holds another number of messages than the session")
+		return errors.New("exported message count does not match session")
 	case !strings.Contains(text, "- Session id: `"+id+"`"):
-		return errors.New("the file belongs to another session")
+		return errors.New("file belongs to a different session")
 	}
 	return nil
 }
 
-// Line the manifest of an export folder gets for one file
+// ManifestLine builds a JSONL manifest entry for an exported file.
 func ManifestLine(head *sessionsv1.Session, lineage []string, format, path string, count int, data []byte, at time.Time) ([]byte, error) {
 	sum := sha256.Sum256(data)
 	if len(lineage) == 0 {

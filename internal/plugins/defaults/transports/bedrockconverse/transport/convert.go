@@ -18,30 +18,28 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Carrier the Anthropic Messages wire keeps its replies under, which turns the same provider made are replayed from here too
+// anthropicCarrier identifies stored turns produced by the Anthropic Messages transport.
 const anthropicCarrier = string(provider.ModeAnthropicMessages)
 
-// Record of the model a turn was made by, among its details
+// issuerRecord marks the detail entry recording which provider and model produced a turn.
 const issuerRecord = "bedrock.native_assistant"
 
-// Text that stands in for a block Converse refuses empty
+// emptyText replaces blank text blocks rejected by Converse.
 const emptyText = "(empty)"
 
-// What a reply carried that is replayed with it: its reasoning blocks with the record of the model that made it, and every block in order
+// carried stores replayed reasoning details and ordered content blocks.
 type carried struct {
 	Details []any `json:"details,omitempty"`
 	Blocks  []any `json:"blocks,omitempty"`
 }
 
-// Paths a refusal of a request field is kept under for what only this wire builds: the cachePoint markers of each section, and the
-// reasoning blocks replayed turns carry
+// fieldReplayedReasoning is the Facts.Refused key for replayed reasoning blocks.
 const fieldReplayedReasoning = "messages.content.reasoningContent"
 
-// fieldToolChoice is the path a refusal of the tool choice a request asks is kept under. Remedy drop: the request leaves the choice to the
-// model
+// fieldToolChoice is the Facts.Refused key for forced tool choices.
 const fieldToolChoice = "toolConfig.toolChoice"
 
-// markerField returns the path a refusal of the cachePoint markers of a section is kept under.
+// markerField returns the Facts.Refused key for cachePoint markers in a given section.
 func markerField(placement string) string {
 	switch placement {
 	case "tools":
@@ -56,7 +54,7 @@ func block(kind string, value any) map[string]any { return map[string]any{kind: 
 
 func textBlock(text string) map[string]any { return map[string]any{"text": text} }
 
-// Text when it holds more than space, otherwise the text that stands in for it
+// safe returns text when non-blank, or emptyText otherwise.
 func safe(text string) string {
 	if strings.TrimSpace(text) == "" {
 		return emptyText
@@ -86,7 +84,7 @@ func redacted(data string) map[string]any {
 	return block("reasoningContent", map[string]any{"redactedContent": data})
 }
 
-// Tool arguments decoded, their numbers as written, an empty object when they aren't JSON
+// arguments parses JSON tool arguments while preserving number formatting, defaulting to an empty object.
 func arguments(raw string) any {
 	var value any
 	if !exact([]byte(raw), &value) {
@@ -95,14 +93,13 @@ func arguments(raw string) any {
 	return value
 }
 
-// The JSON object of an answer decoded, its numbers as written, false when it is no JSON object
+// decoded unmarshals a JSON object while preserving number formatting.
 func decoded(data []byte) (map[string]any, bool) {
 	var object map[string]any
 	return object, exact(data, &object) && object != nil
 }
 
-// exact decodes one JSON value into into, each number kept as written, so a large whole number of a tool's input goes back unchanged. false
-// when the data is no JSON or holds more than one value
+// exact decodes a single JSON value into into using UseNumber to preserve large integers.
 func exact(data []byte, into any) bool {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -113,7 +110,7 @@ func exact(data []byte, into any) bool {
 	return err == io.EOF
 }
 
-// tokens returns a count of a usage field, 0 for one that holds no number
+// tokens converts a numeric usage field to int64, returning 0 if non-numeric.
 func tokens(value any) int64 {
 	switch n := value.(type) {
 	case float64:
@@ -128,7 +125,7 @@ func tokens(value any) int64 {
 	return 0
 }
 
-// Blocks of a user message: its text and its pictures as image blocks
+// userBlocks converts a user message into Converse text and image blocks.
 func userBlocks(m *sessionsv1.Message) []any {
 	out := []any{textBlock(safe(m.GetText()))}
 	for _, media := range m.GetMedia() {
@@ -147,17 +144,14 @@ func userBlocks(m *sessionsv1.Message) []any {
 	return out
 }
 
-// Blocks a turn came in, from the order its reply kept: its own Converse blocks, or the Anthropic blocks of a turn made over the Anthropic
-// API. A tool use goes only for a call the turn still has, once, its input taken from the call as it stands now, and each call no kept
-// block names goes after them, so Converse never gets a tool use without its result or a result without its tool use. nil when neither
-// carrier gives a block
+// ordered rebuilds an assistant turn in its original block order from Converse or Anthropic carriers, matching current tool calls.
 func ordered(m *sessionsv1.Message) []any {
 	inputs := map[string]any{}
 	for _, call := range m.GetToolCalls() {
 		inputs[call.GetId()] = arguments(call.GetArguments())
 	}
 	named := map[string]bool{}
-	// use returns the tool use of a call the turn has and no block named before, nil for any other
+	// Emit each remaining tool call once.
 	use := func(id, name string) map[string]any {
 		input, ok := inputs[id]
 		if !ok || named[id] {
@@ -224,7 +218,7 @@ func ordered(m *sessionsv1.Message) []any {
 	return out
 }
 
-// Details a turn's reply carried: its own, or those of a turn made over the Anthropic API
+// details returns stored reasoning details from either the Converse or Anthropic carrier.
 func details(m *sessionsv1.Message) []any {
 	if own := transport.Carried[carried](m, carrier).Details; len(own) > 0 {
 		return own
@@ -232,8 +226,7 @@ func details(m *sessionsv1.Message) []any {
 	return transport.Carried[carried](m, anthropicCarrier).Details
 }
 
-// issued reports whether the provider and model given made a turn: by the record a Converse turn carries, otherwise by the provider an
-// Anthropic Messages turn names.
+// issued reports whether the given provider and model created message m.
 func issued(m *sessionsv1.Message, maker, model string) bool {
 	for _, d := range transport.Carried[carried](m, carrier).Details {
 		if detail, ok := d.(map[string]any); ok && detail["type"] == issuerRecord {
@@ -244,12 +237,12 @@ func issued(m *sessionsv1.Message, maker, model string) bool {
 	return issuer != "" && issuer == maker
 }
 
-// anthropicCarried is what the Anthropic Messages wire keeps of a reply, read for the provider that gave it.
+// anthropicCarried reads the issuer field from an Anthropic Messages carrier.
 type anthropicCarried struct {
 	Issuer string `json:"issuer,omitempty"`
 }
 
-// Reasoning blocks of a turn's details in their order, as the provider returned them: signed, unsigned and redacted
+// reasoningBlocks extracts signed, unsigned, and redacted reasoning blocks from stored details.
 func reasoningBlocks(m *sessionsv1.Message) []any {
 	var out []any
 	for _, item := range details(m) {
@@ -276,9 +269,7 @@ func reasoningBlocks(m *sessionsv1.Message) []any {
 	return out
 }
 
-// Blocks of an assistant turn: for a turn the model asked made on this provider, those of the first carrier that gives any, otherwise its
-// reasoning, text and calls; for any other turn its text and calls alone, since the reasoning another provider or model returned is not
-// replayed. Without reasoning once the provider refused replayed reasoning for the model
+// assistantBlocks builds Converse content blocks for an assistant turn, omitting reasoning for foreign turns or when refused.
 func assistantBlocks(m *sessionsv1.Message, own, reasons bool) []any {
 	var blocks []any
 	if own {
@@ -301,7 +292,7 @@ func assistantBlocks(m *sessionsv1.Message, own, reasons bool) []any {
 	return blocks
 }
 
-// withoutReasoningUnless returns the blocks, without their reasoning blocks unless reasons is set.
+// withoutReasoningUnless filters out reasoningContent blocks unless reasons is true.
 func withoutReasoningUnless(blocks []any, reasons bool) []any {
 	if reasons {
 		return blocks
@@ -309,9 +300,7 @@ func withoutReasoningUnless(blocks []any, reasons bool) []any {
 	return slices.DeleteFunc(slices.Clone(blocks), func(b any) bool { m, _ := b.(map[string]any); return m["reasoningContent"] != nil })
 }
 
-// System blocks and strictly alternating turns of the request's messages for the model on the provider, with what the provider refused for
-// the model left out. A request without toolConfig carries its tool history as text, since Converse refuses toolUse and toolResult blocks
-// without it
+// convert builds alternating Converse turns and system blocks, encoding tool history as text when textual is true.
 func convert(messages []*sessionsv1.Message, maker, model string, facts provider.Facts, textual bool) ([]any, []any) {
 	reasons := facts.Sends(fieldReplayedReasoning)
 	var system, turns []any
@@ -361,9 +350,7 @@ func convert(messages []*sessionsv1.Message, maker, model string, facts provider
 	return system, turns
 }
 
-// resultText returns a tool result as the assistant text of tool history, as upstream tool_history_for_request writes it: its text and a
-// note for each part that holds no text, each on a line of its own. It goes as the assistant's, never the user's, so text a tool printed
-// never reads as the user's
+// resultText formats a tool result as assistant text when tools are omitted.
 func resultText(m *sessionsv1.Message) string {
 	lines := []string{m.GetText()}
 	for range m.GetMedia() {
@@ -372,8 +359,7 @@ func resultText(m *sessionsv1.Message) string {
 	return "[Tool result " + m.GetToolCallId() + "]: " + strings.Join(lines, "\n")
 }
 
-// calledText returns the blocks of a turn with tool calls in tool history as text: its reasoning blocks, then its text with the calls named
-// after it, as upstream tool_history_for_request writes them, in place of its text and toolUse blocks
+// calledText replaces text and toolUse blocks with a text summary of tool calls, keeping reasoning blocks.
 func calledText(blocks []any, m *sessionsv1.Message) []any {
 	kept := slices.DeleteFunc(slices.Clone(blocks), func(b any) bool {
 		block, _ := b.(map[string]any)
@@ -390,13 +376,10 @@ func calledText(blocks []any, m *sessionsv1.Message) []any {
 	return append(kept, textBlock(text+"[Tool calls:\n"+strings.Join(lines, "\n")+"\n]"))
 }
 
-// choice is a tool choice in the terms of Converse: auto, any, none, or tool with the name of the tool it forces. Its kind is empty when the
-// request asks none
+// choice represents a normalized Converse tool choice.
 type choice struct{ kind, name string }
 
-// choiceOf reads the tool_choice a request's fields give, in the OpenAI shape, the Anthropic Messages shape or Converse's own: auto,
-// required or any, none, or a forced function or tool by its name, a bare tool name too. Nothing given reads as no choice, and a choice
-// that names no tool as auto
+// choiceOf parses an OpenAI, Anthropic, or Converse tool_choice value.
 func choiceOf(value any) choice {
 	text := ""
 	switch v := value.(type) {
@@ -433,9 +416,7 @@ func choiceOf(value any) choice {
 	return choice{kind: "tool", name: text}
 }
 
-// converseChoice returns the toolConfig.toolChoice of a request that sends tools: auto, any for required, or the forced tool under the name
-// the request sends it by, a reserved name's alias. nil when the request makes no choice, which Converse reads as auto. Converse has no
-// none choice: a request that chooses none goes without its tools
+// converseChoice builds toolConfig.toolChoice, mapping reserved aliases and returning nil for auto/unspecified.
 func converseChoice(chosen choice, aliases map[string]string) map[string]any {
 	switch chosen.kind {
 	case "auto", "any":
@@ -453,7 +434,7 @@ func converseChoice(chosen choice, aliases map[string]string) map[string]any {
 	return nil
 }
 
-// OpenAI shaped tools as Converse tool specs
+// toolSpecs converts OpenAI tool definitions into Converse toolSpec entries.
 func toolSpecs(tools []map[string]any) []any {
 	out := make([]any, 0, len(tools))
 	for _, t := range tools {
@@ -468,8 +449,7 @@ func toolSpecs(tools []map[string]any) []any {
 	return out
 }
 
-// cachePoint returns a cachePoint marker that keeps the prompt for the lifetime: the longer one asked in its ttl, the default five minutes
-// left unsaid, as a model that takes no ttl takes the marker
+// cachePoint creates a Converse cachePoint marker, including ttl only for 1h.
 func cachePoint(lifetime string) map[string]any {
 	point := map[string]any{"type": "default"}
 	if lifetime == transportconfig.CacheLong {
@@ -478,12 +458,12 @@ func cachePoint(lifetime string) map[string]any {
 	return block("cachePoint", point)
 }
 
-// Sections a cachePoint marker can sit in
+// placements lists request sections that support cachePoint markers.
 var placements = []string{"tools", "system", "messages"}
 
 var markerPath = regexp.MustCompile(`(?i)#/([A-Za-z0-9_./\[\]-]*)`)
 
-// Section whose cachePoint Bedrock refused, tools when its pointer names none. Empty for an unrelated refusal
+// refusedPlacement identifies which section's cachePoint marker Bedrock rejected.
 func refusedPlacement(message string) string {
 	lower := strings.ToLower(message)
 	if !strings.Contains(lower, "cachepoint") || !strings.Contains(lower, "not permitted") && !strings.Contains(lower, "extraneous") {
@@ -514,7 +494,7 @@ func shallow(m map[string]any) map[string]any {
 
 var redactedRefusal = regexp.MustCompile(`(?is)ValidationException.*(?:redacted|encrypt)`)
 
-// Body without replayed redacted reasoning and the turns it left empty, false when it had none
+// stripRedacted removes replayed redactedContent blocks and any turns they leave empty.
 func stripRedacted(body map[string]any) (map[string]any, bool) {
 	messages, _ := body["messages"].([]any)
 	var out []any
@@ -546,18 +526,16 @@ func stripRedacted(body map[string]any) (map[string]any, bool) {
 	return next, true
 }
 
-// Reasoning fields a Converse request carries as the model's own: the Anthropic Messages fields first, then a reasoning config with a
-// highest effort once the provider refused those for the model
+// Converse reasoning configuration keys.
 const (
 	fieldReasoningConfig = "reasoningConfig"
 	fieldReasoningEffort = "reasoningConfig.maxReasoningEffort"
 )
 
-// Efforts a reasoning config takes when no source names the model's, the ladder's other names moved onto them
+// configEfforts lists fallback reasoning effort levels for reasoningConfig.
 var configEfforts = []string{"low", "medium", "high"}
 
-// Reasoning fields of the model and the inference settings they set, nil ones taken out: the Anthropic Messages thinking fields while the
-// provider takes them for the model, otherwise a reasoning config while it takes that, otherwise none
+// reasoning builds additionalModelRequestFields and inferenceConfig overrides for model reasoning.
 func reasoning(facts provider.Facts, ask provider.Ask, maxTokens int) (map[string]any, map[string]any) {
 	if facts.Sends(provider.FieldThinking) {
 		thinking := provider.AnthropicThinking(facts, ask, maxTokens)
@@ -594,17 +572,15 @@ func reasoning(facts provider.Facts, ask provider.Ask, maxTokens int) (map[strin
 	return map[string]any{fieldReasoningConfig: config}, nil
 }
 
-// Body of a Converse request: its turns and system blocks, inference settings, tools with the tool choice, the model's reasoning, and
-// cachePoint markers for the time the prompt is cached on the system prompt, the tools and the second newest turn unless a source says the
-// model caches nothing or no later request can read the cache, those Bedrock refused for the model left off
+// body builds the complete Converse request payload with messages, system prompt, tools, reasoning, and cache markers.
 func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	facts := p.call.Facts
-	// The tools go unless the model takes none or the request chooses none, which Converse has no choice for
+	// Omit tools when the model does not support them or when tool_choice is "none".
 	sent := tools
 	switch {
 	case len(tools) == 0:
 	case facts.Tools == provider.No:
-		log.Warn().Str("model", p.model).Msg("A model's tools were left out, because its provider refuses tools for it, so it answers in text")
+		log.Warn().Str("model", p.model).Msg("Omitting tools because the provider does not support them for this model")
 		sent = nil
 	case p.chosen.kind == "none":
 		sent = nil

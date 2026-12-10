@@ -11,19 +11,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The hosts a pin asks: the provider host, whose Primary names the settings of the main model a pin takes, and the models host, whose
-// guards a pin is asked of
+// pinning stores the provider and model registries used to resolve and validate pinned job models.
 type pinning struct {
 	providers *provider.Registry
 	models    *models.Models
 }
 
-// Hands over the provider host and the models host, which a pin of a job's model asks
+// Pinning configures the provider and model registries used for model pin validation.
 func (s *Scheduler) Pinning(providers *provider.Registry, host *models.Models) {
 	s.pins = pinning{providers: providers, models: host}
 }
 
-// The main model of the profile and its provider, as the settings new sessions take them from hold them. Empty where nothing names them
+// mainModel returns the profile's primary provider and model, or empty strings if unset.
 func (s *Scheduler) mainModel(cfg *config.Config) (string, string) {
 	if s.pins.providers == nil {
 		return "", ""
@@ -35,8 +34,7 @@ func (s *Scheduler) mainModel(cfg *config.Config) (string, string) {
 	return cfg.GetString(providerKey), cfg.GetString(modelKey)
 }
 
-// Why the job may not run on the model it is pinned to or names, in the words of the guards of the models host (item 82) where they would
-// stop a run nobody can ask, as each run of a job is. nil where nothing stops it
+// guard checks model guards for an unattended job run and returns an error if blocked.
 func (s *Scheduler) guard(ctx context.Context, cfg *config.Config, name, model string) error {
 	if s.pins.models == nil || model == "" {
 		return nil
@@ -57,7 +55,7 @@ func (s *Scheduler) guard(ctx context.Context, cfg *config.Config, name, model s
 	return nil
 }
 
-// Whether the provider the job is pinned to is one the profile has, true for a job that is not pinned or names no provider
+// PinnedHere reports whether the job's pinned provider is configured in the profile.
 func (s *Scheduler) PinnedHere(cfg *config.Config, job *Job) bool {
 	if job.Provider == "" || s.pins.providers == nil {
 		return true
@@ -66,8 +64,7 @@ func (s *Scheduler) PinnedHere(cfg *config.Config, job *Job) bool {
 	return ok
 }
 
-// What the failure of a pinned job's provider adds to its notice, alpha's rule in words: it does not fall back, and how to have it follow
-// the main model. Empty for a job not pinned or a failure not of its provider
+// pinnedNote returns an explanatory note when a pinned job fails with a provider error.
 func pinnedNote(job *Job, ran *runner.Run) string {
 	if !pausing.Pinned(job.Provider, job.Model) || ran == nil || ran.Reply.Cause == "" {
 		return ""
@@ -79,6 +76,6 @@ func pinnedNote(job *Job, ran *runner.Run) string {
 	case job.Provider != "":
 		held += " on " + job.Provider
 	}
-	return "This job is pinned to " + held + ", so it does not fall back to the profile's fallback models. Unpin it on the Jobs screen, " +
-		"or ask the agent to unpin it, to have it follow the main model."
+	return "This job is pinned to " + held + ", so it does not use fallback models. Unpin it on the Jobs screen, " +
+		"or ask the agent to unpin it, to follow the main model."
 }

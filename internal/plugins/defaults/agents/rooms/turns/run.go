@@ -24,58 +24,53 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words the room keeps for why a reply waits or failed, beyond those a provider gives
+// Deferral and failure reason codes recorded in room task results.
 const (
-	// A reply stopped at the limit of its time
+	// Reply halted due to idle or total turn timeout.
 	deadline = "turn_deadline_exceeded"
-	// A lost reply no record of whose run was found
+	// Lost reply with no recorded run.
 	unknownWhy = "outcome_unknown"
-	// A reply cut off time after time as the icebath that ran it went away
+	// Reply cut off repeatedly by exiting host processes.
 	cutWhy = "run_cut_off"
 )
 
-// Why a reply is put off when the member check of the room refuses its member, before its run starts or as the admission of its message
-// runs the check again
+// refusedWhy is recorded when the room member guard rejects a member before or during admission.
 const refusedWhy = "The room no longer lets this member answer from its profile. Check the room's members, then try the reply again."
 
-// Member check operations of a member's run beyond those the rooms store names: taking up a run an icebath left cut off, and handing the
-// run the answer the room holds for an approval it asked
+// Additional member guard operation names beyond room store defaults.
 const (
 	guardResume  = "resume"
 	guardApprove = "approve"
 )
 
-// Wait before the next try at starting a reply of a room, and when it is over
+// delay tracks per-room exponential backoff before retrying a failed reply start.
 type delay struct {
 	length time.Duration
 	until  time.Time
 }
 
-// One try at a reply running in this icebath, from its start to the move that ends it
+// attempt tracks a single in-flight reply execution from start to conclusion.
 type attempt struct {
 	runtime *Runtime
-	// Room and member as they were read when the try started, and the settings of the member's profile
+	// Room, member, and profile config captured when the attempt started.
 	found    room.Room
 	member   room.Member
 	settings *config.Config
-	// The task at this try, the try as the store started it, and what the run of it is known by among the runs of its profile
+	// Task, store attempt handle, and runner origin identifier.
 	task   room.Task
 	try    room.Attempt
 	origin string
-	// Hooks of the member's profile hear what the member does
+	// True when the member's profile subscribes to RoomMemberActivity hooks.
 	observed bool
-	// The member answers from another icebath, which runs the reply: nothing of it runs here, and a stop here leaves it going there. The
-	// run there, which an approval it asks names in place of a session
+	// True for remote members running on a peer host, while elsewhere stores "peer-run:<run_id>".
 	remote    bool
 	elsewhere string
-	// Told that the session of the run asks or goes on elsewhere, that the run ended, and that nothing more is done for the try
+	// Signals for prompt/session changes, run completion, and full worker teardown.
 	changed chan struct{}
 	over    chan struct{}
 	done    chan struct{}
 	once    sync.Once
-	// Session the room has the member answer in, and the prompt the room was told the reply waits on. A session another seat of the room
-	// holds, which is never noted for the member, and the prompt whose answer the member check last kept in the room, told once. The
-	// worker's alone
+	// Worker-owned session tracking, active prompt ID, mismatched seat session, and logged withheld prompt.
 	seated   string
 	asked    string
 	unbound  string
@@ -83,28 +78,28 @@ type attempt struct {
 
 	mu  sync.Mutex
 	run *runner.Run
-	// The run ended, and the worker of the room left the try to itself
+	// Run completion and worker abandonment flags.
 	ended     bool
 	abandoned bool
-	// Why this icebath stopped the run, empty while it did not, and whether the run was asked to stop
+	// Recorded stop reason and whether cancellation was already requested.
 	why    string
 	halted bool
-	// Approval prompts of the session as they last changed, and whether they changed since the worker looked
+	// Latest approval prompts and dirty flag for worker sync.
 	prompts  []runner.Approval
 	prompted bool
-	// Events the hooks were told so far, and the prompts they were told of last
+	// Hook activity sequence counter and last opened request ID.
 	seq    int64
 	opened string
-	// Data use limits of the content the member's steps carried so far, which the hooks are told with each event
+	// Accumulated data-use tags attached to emitted hook events.
 	uses []string
 }
 
-// Says that nothing more is done for the try
+// finish closes a.done once to unblock callers waiting on attempt teardown.
 func (a *attempt) finish() {
 	a.once.Do(func() { close(a.done) })
 }
 
-// Told by the runner host that the run ended: the try is no longer among those running here, and one its worker left to itself is over
+// ran is the runner completion callback that records the finished run and signals waiters.
 func (a *attempt) ran(run *runner.Run) {
 	a.runtime.forget(a)
 	a.mu.Lock()
@@ -117,7 +112,7 @@ func (a *attempt) ran(run *runner.Run) {
 	}
 }
 
-// Leaves the try to itself, nothing more written for it by its worker: over once its run ended. False when it was left before
+// abandon marks the attempt abandoned by its worker and finishes teardown if the run has already ended.
 func (a *attempt) abandon() bool {
 	a.mu.Lock()
 	first := !a.abandoned
@@ -130,15 +125,14 @@ func (a *attempt) abandon() bool {
 	return first
 }
 
-// Whether the try was left to itself
+// left reports whether the attempt was abandoned by its worker.
 func (a *attempt) left() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.abandoned
 }
 
-// Stops the run of the try, saying why, once: the first reason given is the one its run records. A try whose run is not there yet
-// keeps the reason, and is stopped for it once the run is
+// halt cancels the attempt's run with the first supplied reason, deferring cancellation until dispatch if run is not yet set.
 func (a *attempt) halt(why string) {
 	a.mu.Lock()
 	a.why = cmp.Or(a.why, why)
@@ -147,7 +141,7 @@ func (a *attempt) halt(why string) {
 	a.halted = a.halted || a.run != nil
 	a.mu.Unlock()
 	if a.remote {
-		// The run is the other icebath's: its follower is woken, and stops it there only for a stop asked in the room
+		// Remote runs are monitored by trace, so wake it to propagate room-level stops.
 		select {
 		case a.changed <- struct{}{}:
 		default:
@@ -159,7 +153,7 @@ func (a *attempt) halt(why string) {
 	}
 }
 
-// Session the run is in, empty before one is made for it
+// session returns the current session ID for the run, or "" if not yet assigned.
 func (a *attempt) session() string {
 	a.mu.Lock()
 	run := a.run
@@ -170,14 +164,14 @@ func (a *attempt) session() string {
 	return run.Current()
 }
 
-// Puts the try among those running in this icebath
+// enter registers an active attempt by origin.
 func (r *Runtime) enter(a *attempt) {
 	r.mu.Lock()
 	r.attempts[a.origin] = a
 	r.mu.Unlock()
 }
 
-// Takes the try out of those running in this icebath
+// forget removes an attempt from active tracking if it still matches a.
 func (r *Runtime) forget(a *attempt) {
 	r.mu.Lock()
 	if r.attempts[a.origin] == a {
@@ -186,8 +180,7 @@ func (r *Runtime) forget(a *attempt) {
 	r.mu.Unlock()
 }
 
-// When a reply of the room by a member of the profile may start: the zero time for at once, otherwise when the wait after a start that
-// failed, or the hold on a profile whose folder moves, is over
+// waits returns the earliest time a reply for room id and profile may start, or zero if ready immediately.
 func (r *Runtime) waits(id, profile string) time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -206,7 +199,7 @@ func (r *Runtime) waits(id, profile string) time.Time {
 	return until
 }
 
-// Has the next try at starting a reply of the room wait, twice as long as the last time up to the most. When the wait is over
+// backOff doubles the room retry delay up to routeBackoffMost and returns its expiration time.
 func (r *Runtime) backOff(id string) time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -217,12 +210,8 @@ func (r *Runtime) backOff(id string) time.Time {
 	return waited.until
 }
 
-// Session the member answers in as the room has it, empty for a member that never answered, whose session is no longer a session of
-// its profile made for a room, such as one a user deleted, or whose session is not known to serve the member's seat of the room, such
-// as one bound to another seat: its next reply starts a session of its own, so a reply never runs in a session that is not the room's.
-// A session that no longer carries the room's title, as after the room was renamed, takes the title again and is hidden. A title that
-// could not be given is logged, and the reply runs in the session all the same, since the room finds it by what it noted and not by its
-// title
+// sessionOf returns the member's stored room session if it still exists, belongs to the profile and room source, and is bound to this seat.
+// Updates the session title if the room was renamed, logging any relabel failure without failing the reply.
 func (r *Runtime) sessionOf(ctx context.Context, found room.Room, member room.Member, title string) string {
 	session, err := r.store.Session(ctx, found.ID, member.ID)
 	if err != nil || session == "" {
@@ -242,26 +231,22 @@ func (r *Runtime) sessionOf(ctx context.Context, found room.Room, member room.Me
 		return ""
 	case held.GetSource() != room.Source:
 		log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).Str("source", held.GetSource()).
-			Msg("The session a member of a room answered in is not a session made for a room, so its next reply starts a session of its own")
+			Msg("Stored member session is not a room session, starting a fresh session")
 		return ""
 	case !r.bound(ctx, found, member, session):
 		log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).
-			Msg("The session a member of a room answered in is not known to serve the member's seat, so its next reply starts a session " +
-				"of its own")
+			Msg("Stored member session is not bound to this seat, starting a fresh session")
 		return ""
 	}
 	if _, err := sessions.Label(ctx, kept, held, title, room.Source); err != nil {
 		log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).Err(err).
-			Msg("The session a member of a room answers in could not take the room's title")
+			Msg("Failed to update room session title")
 	}
 	return session
 }
 
-// The member check of the room for the member and, with a task, for that task at the try of the generation: the guard the check runs,
-// and whether the room lets the member do the operation now. The guard names the room's owner, the room's host and epoch, the member
-// with its profile, and whether the profile is here and no reply of it is held back. A room with no owner lets nobody, and so does a
-// member the room no longer seats as a local member of that profile, a profile that is gone or held back, and a task that moved on. A
-// room another icebath hosts by now is room.ErrAuthority
+// allowed evaluates the room member guard for the member and optional task attempt.
+// Returns room.ErrAuthority if another instance hosts the room.
 func (r *Runtime) allowed(ctx context.Context, found room.Room, member room.Member, task *room.Identity, generation int64,
 	operation string) (room.Guard, bool, error) {
 	guard := room.Guard{Room: found.ID, Authority: found.Authority, Epoch: found.Epoch, Member: member.ID, Profile: member.Profile,
@@ -278,18 +263,16 @@ func (r *Runtime) allowed(ctx context.Context, found room.Room, member room.Memb
 	return guard, ok, nil
 }
 
-// The request id a member's message for the try of the generation is admitted under: "hosted:" and the task and the try as compact JSON
-// with sorted keys and text past ASCII escaped, the form every icebath writes for the same try, so the same message sent twice is one
-// input
+// hostedRequest builds the canonical deduplication request ID for a task attempt: "hosted:" + compact sorted JSON [task, generation].
 func hostedRequest(i room.Identity, generation int64) string {
 	task := map[string]any{"room_id": i.Room, "task_id": i.Task, "thread_id": i.Thread, "turn_id": i.Turn}
-	// Text and a whole number always write, so Dumps has nothing to fail on
+	// Marshaling strings and integers cannot fail.
 	text, _ := jsonx.Dumps([]any{task, generation}, jsonx.Style{Compact: true, Sorted: true})
 	return "hosted:" + string(text)
 }
 
-// Starts the first reply that waits in the queue of the room and follows it to its end. false when none waits, none may start yet, or
-// the start was refused, as it is while an earlier reply of the room is not over
+// next dequeues the next waiting reply in the room, starts it, and drives it to completion.
+// Returns false if no task is queued, backoff/hold delays apply, or an active task blocks execution.
 func (w *worker) next(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	if r.stopping() {
@@ -298,7 +281,7 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 	queued, err := r.store.Tasks(ctx, found.ID, room.Queued)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "The replies that wait in a room could not be listed")
+			r.troubled(ctx, err, "Failed to list queued replies for room")
 		}
 		return false
 	}
@@ -316,33 +299,27 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 	case w.fenced(err) || moved(err):
 		return false
 	case err != nil:
-		r.troubled(ctx, err, "A room reply could not be started")
+		r.troubled(ctx, err, "Failed to start room reply")
 		return false
 	}
-	// The task as the queue gave it is at the try before, and what is written of this try names this one
+	// Update the in-memory task snapshot with the started status and generation.
 	task.Status, task.Generation = room.Running, try.Generation
 	a := &attempt{runtime: r, found: found, member: member, settings: r.host.Settings(member.Profile), task: task, try: try,
 		origin: room.Origin(task.Identity, try.Generation), changed: make(chan struct{}, 1), over: make(chan struct{}),
 		done: make(chan struct{})}
 	if !seated {
-		w.unstarted(ctx, a, errors.New("The room no longer seats this reply's member."))
+		w.unstarted(ctx, a, errors.New("Member is no longer in the room."))
 		return true
 	}
 	w.answer(ctx, a)
 	return true
 }
 
-// Has the member answer: the start of the try written to the log, the files of the messages handed over, and, while the member check of
-// the room lets the member answer, the reply run in the hidden session of the member, one made for its first reply, with the tools of its
-// profile but those that ask the user. A member whose profile is held back waits its turn again, and any other member the check refuses
-// has its reply put off, one whose profile is gone for that. The session carries the room's name in its title, cut to what a session
-// title holds, and is bound to the member's seat: a session another seat holds is left for one of the reply's own. The run's message is
-// admitted for the room's owner, under the request id of the try and behind the member check, which the admission runs again. The run is
-// followed to its end and the reply ended by what came of it
+// answer executes a started reply attempt (locally or via remote peer dispatch) and records its final outcome.
 func (w *worker) answer(ctx context.Context, a *attempt) {
 	r := w.runtime
 	if _, _, err := r.store.Append(ctx, policy.Started(a.found, a.task)); err != nil && !w.fenced(err) {
-		r.troubled(ctx, err, "A reply's start could not be written to its room's log")
+		r.troubled(ctx, err, "Failed to append reply start event")
 	}
 	if w.lost {
 		a.finish()
@@ -366,11 +343,11 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		w.unstarted(ctx, a, err)
 		return
 	case !allowed && !guard.Current && r.config.Exists(a.member.Profile):
-		// A profile held back as its folder moves answers once the hold is over, so the reply waits its turn again
+		// Profile is temporarily held during a directory move, so requeue it to run after the hold expires.
 		w.unstarted(ctx, a, room.ErrBusy)
 		return
 	case !allowed && !guard.Current:
-		w.unstarted(ctx, a, fmt.Errorf("There is no profile named %s, so the run did not start.", a.member.Profile))
+		w.unstarted(ctx, a, fmt.Errorf("Profile %s does not exist, so the reply could not start.", a.member.Profile))
 		return
 	case !allowed:
 		w.unstarted(ctx, a, errors.New(refusedWhy))
@@ -383,7 +360,7 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		switch {
 		case errors.Is(err, room.ErrOwner):
 			log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("session", a.seated).
-				Msg("The session a member of a room answered in serves another seat, so the reply starts a session of its own")
+				Msg("Session is bound to another room seat, starting a fresh session")
 			a.unbound, a.seated = a.seated, ""
 		case err != nil:
 			w.unstarted(ctx, a, err)
@@ -395,9 +372,9 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		Session: a.seated, Text: a.task.Work.Prompt + lines, Media: media, Instructions: policy.Instructions(a.found, a.member), Hidden: true,
 		Watch: a.watch, Principal: authority.Principal(guard.Owner), RequestID: hostedRequest(a.task.Identity, a.try.Generation),
 		Hosted: r.store.Guarded(guard, a.found.Epoch)}
-	// The try is among those running here before its run is, so a stop of its profile or of icebath that comes meanwhile is kept
+	// Register the attempt before dispatching so profile/shutdown stops catch it immediately.
 	r.enter(a)
-	// This icebath is recorded as a home that may run the try before the run's message is admitted
+	// Record this process as a candidate host before admitting the message.
 	r.admitting(ctx, a)
 	run, err := r.host.Dispatch(ctx, request, a.ran)
 	if err != nil {
@@ -416,10 +393,10 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 	delete(r.backoff, a.found.ID)
 	r.mu.Unlock()
 	log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
-		Str("run", run.ID).Msg("A member of a room answers")
+		Str("run", run.ID).Msg("Room member reply started")
 	w.follow(ctx, a)
 	if w.lost {
-		// The room is another's by now: nothing more is written for the reply, which whoever holds the room finds by its run
+		// Lease lost, so let the next lease holder resolve the running attempt.
 		a.abandon()
 		return
 	}
@@ -427,13 +404,12 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 	a.finish()
 }
 
-// Ends a try whose run never began: back in the queue when icebath stops or the file of the rooms was busy, the room tried again
-// after a wait that doubles. Else put off with why in words the room shows, for the user to have tried again or let go
+// unstarted cleans up and either requeues transient startup errors with backoff or defers permanent startup errors.
 func (w *worker) unstarted(ctx context.Context, a *attempt, cause error) {
 	r := w.runtime
 	defer a.finish()
 	if err := files.Clear(r.config, a.task); err != nil {
-		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("Input files for a reply that did not start were not cleaned up")
+		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("Failed to clean up input files for unstarted reply")
 	}
 	why := strs.Fit(strs.Full(cause.Error()), maxReason, "...")
 	move := func() error {
@@ -451,13 +427,11 @@ func (w *worker) unstarted(ctx context.Context, a *attempt, cause error) {
 	}
 	if w.land(ctx, move) {
 		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Err(cause).
-			Msg("A room reply could not be started")
+			Msg("Failed to start room reply")
 	}
 }
 
-// Makes the move that ends a try, again while it fails for no reason of the reply or of the lease, each wait twice the one before
-// up to the most, the lease renewed meanwhile. Whether it landed. A reply moved by another hand and a lease lost end the tries, and
-// so do a few failures as icebath stops, when the next icebath finds the reply by its run
+// land retries a task conclusion store transition with exponential backoff while renewing the lease, returning false if fenced or stopping.
 func (w *worker) land(ctx context.Context, move func() error) bool {
 	r := w.runtime
 	wait := activePoll
@@ -469,13 +443,13 @@ func (w *worker) land(ctx context.Context, move func() error) bool {
 		case w.fenced(err):
 			return false
 		case moved(err):
-			log.Info().Str("room", w.binding.Room).Err(err).Msg("A room reply was changed by another process before its end was written")
+			log.Info().Str("room", w.binding.Room).Err(err).Msg("Room reply modified by another process before conclusion was written")
 			return false
 		case r.stopping() && tries >= appendTries:
-			r.troubled(ctx, err, "The end of a reply could not be written as icebath stopped")
+			r.troubled(ctx, err, "Failed to write reply outcome during shutdown")
 			return false
 		}
-		r.troubled(ctx, err, "The end of a reply could not be written, which is tried again")
+		r.troubled(ctx, err, "Failed to write reply outcome, retrying")
 		time.Sleep(wait)
 		wait = min(wait*2, routeBackoffMost)
 		if !w.renew(ctx) {
@@ -484,8 +458,7 @@ func (w *worker) land(ctx context.Context, move func() error) bool {
 	}
 }
 
-// Follows the run of the try until it ended: every active poll, and at once when its session asks or goes on elsewhere, the lease is
-// renewed and the try looked at. A lease lost stops the run and ends the following with nothing more written
+// follow polls the running attempt until completion, renewing the lease and propagating stops and approvals.
 func (w *worker) follow(ctx context.Context, a *attempt) {
 	tick := time.NewTicker(activePoll)
 	defer tick.Stop()
@@ -506,8 +479,7 @@ func (w *worker) follow(ctx context.Context, a *attempt) {
 	}
 }
 
-// One look at a try that runs: the session its run is in noted for its member, a stop asked of it in the room passed on to its run,
-// and its approvals taken to the room and their answers back
+// look syncs session state, detects external task stops or lease loss, and relays approval prompts/answers.
 func (w *worker) look(ctx context.Context, a *attempt) {
 	r := w.runtime
 	w.seat(ctx, a, a.session())
@@ -519,9 +491,9 @@ func (w *worker) look(ctx context.Context, a *attempt) {
 	case err != nil && moved(err):
 		w.lost = true
 	case err != nil:
-		r.troubled(ctx, err, "A reply that runs could not be read")
+		r.troubled(ctx, err, "Failed to read running reply")
 	case task.Generation != a.try.Generation || task.Status != room.Running && task.Status != room.Stopping:
-		// Only another holder of the room moves a try that runs, so the room is no longer this worker's
+		// Another lease holder modified this attempt, so this worker no longer owns the lease.
 		w.lost = true
 	case task.Status == room.Stopping:
 		a.halt(stopWhy)
@@ -530,8 +502,7 @@ func (w *worker) look(ctx context.Context, a *attempt) {
 	}
 }
 
-// Notes that the member answers in the session from now on, once for each session its replies move to, the session bound to the
-// member's seat first. A session another seat holds is never noted for the member, and is not tried again for the try
+// seat binds and records the active session for the room member once per session transition.
 func (w *worker) seat(ctx context.Context, a *attempt, session string) {
 	if session == "" || session == a.seated || session == a.unbound {
 		return
@@ -547,45 +518,37 @@ func (w *worker) seat(ctx context.Context, a *attempt, session string) {
 	case errors.Is(err, room.ErrOwner):
 		a.unbound = session
 		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("session", session).
-			Msg("The session a member of a room answers in serves another seat, so it is not noted for the member")
+			Msg("Session is bound to another room seat, skipping member session update")
 	case !w.fenced(err):
-		r.troubled(ctx, err, "The session a member of a room answers in could not be noted")
+		r.troubled(ctx, err, "Failed to record member session")
 	}
 }
 
-// How the run of a try came out for its task
+// verdict represents the evaluated task transition for a completed runner attempt.
 type verdict struct {
-	// It was cut off with nothing to show for it, so the reply waits its turn again
+	// Requeue the reply for another attempt.
 	again bool
-	// It can't go on as it is, so the reply is put off for the words given: it was cut off time after time, or the member check of the
-	// room refused its member
+	// Defer the reply with this reason (repeated cutoffs or guard rejection).
 	off string
-	// It settled or failed, with what is kept of it
+	// Terminal outcome (Settled or Failed) and result payload.
 	outcome string
 	result  room.Result
 }
 
-// The verdict of a reply that failed for the words given, cut to what is kept of a failure
+// failure constructs a Failed verdict with truncated error text and mapped reason.
 func failure(why, cause string, timeout time.Duration) verdict {
-	why = strs.Filled(why, "The reply failed without saying why.")
+	why = strs.Filled(why, "The reply failed without an error message.")
 	kept := strs.Fit(why, maxError, "...")
 	return verdict{outcome: room.Failed, result: room.Result{Error: kept, Reason: policy.Reason(cause, why), Truncated: kept != why,
 		Timeout: int64(timeout / time.Second)}}
 }
 
-// Whether the reply failed because the member check of the room refused its member as its message was admitted or claimed: the words of
-// that failure carry the detail of the member refusal
+// refusedMember reports whether the reply failure came from a room member guard rejection.
 func refusedMember(reply runner.Reply) bool {
 	return strings.Contains(reply.Failure, authority.MemberDetail)
 }
 
-// What a run of the reply came to, from how its reply ended: one cut off by what is no doing of the reply waits its turn again, as
-// icebath stopping, its profile's folder moving, its session deleted, the room passing to another icebath, or the icebath that ran it
-// going away, the last only a few times. One stopped at the limit of its time, stopped otherwise or failed has failed, but for one whose
-// member the member check of the room refused, which is put off. Any other settled with its text, the files it shares by MEDIA: tags kept
-// in the room for the event its reply is written under. Session is the one the reply was written in. The runner ends a run whose icebath
-// went away before it did as cut, once its keeper found it and it was not taken up again. One the room asked to stop that went away so is
-// told with the room's words first, then the runner's
+// judge maps a runner reply into a verdict, pulling shared MEDIA: attachments into the room store.
 func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member, task room.Task, reply runner.Reply, session string) (verdict,
 	error) {
 	settings := r.host.Settings(member.Profile)
@@ -605,7 +568,7 @@ func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member
 	case refusedMember(reply):
 		return verdict{off: refusedWhy}, nil
 	case reply.Stopped:
-		return failure(strs.Filled(reply.Failure, "The reply was stopped before it ended."), "", 0), nil
+		return failure(strs.Filled(reply.Failure, "The reply was stopped before completion."), "", 0), nil
 	case strings.TrimSpace(reply.Failure) != "":
 		return failure(reply.Failure, reply.Cause, 0), nil
 	}
@@ -614,8 +577,7 @@ func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member
 	if err != nil {
 		return verdict{}, err
 	}
-	// The policy cuts a reply to what a room keeps as it writes it and says so in the text, so the text is kept past that length, as
-	// far as a result takes it
+	// Retain text past policy.MaxTextBytes up to 2x so truncation can be flagged accurately.
 	truncated := len(text) > policy.MaxTextBytes
 	if len(text) > 2*policy.MaxTextBytes {
 		text = strings.ToValidUTF8(text[:2*policy.MaxTextBytes], "")
@@ -623,11 +585,7 @@ func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member
 	return verdict{outcome: room.Settled, result: room.Result{Text: text, Files: shared, Truncated: truncated}}, nil
 }
 
-// Ends the try by what came of its run, in one move of its task: back in the queue when it was cut off. Cancelled when a stop of the
-// room stopped it, when the member check refused its member because the stop reached its task before the run's message was admitted or
-// claimed, or when it was cut off while the stop was asked. Settled all the same when it ended by itself before the stop reached it. Put
-// off when it was cut off time after time or the member check refused its member. Else settled or failed. The session the reply ended in
-// is noted for its member and the files handed to it are removed first
+// conclude cleans up input files, records the member session, judges the run outcome, and persists the task transition.
 func (w *worker) conclude(ctx context.Context, a *attempt) {
 	r := w.runtime
 	reply := a.run.Reply
@@ -637,7 +595,7 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 		return
 	}
 	if err := files.Clear(r.config, a.task); err != nil {
-		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("A finished reply's input files were not cleaned up")
+		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("Failed to clean up input files for finished reply")
 	}
 	if reply.Halt == runner.HaltProfile {
 		r.hold(a.member.Profile)
@@ -654,8 +612,7 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 			return err
 		}
 		stopping := task.Status == room.Stopping && task.Generation == a.try.Generation
-		// The member check wants the task running, so a stop that reached the task before the run's message was admitted or claimed
-		// shows as the member refused
+		// A concurrent stop causes the member guard to reject the task because the task is no longer Running.
 		if stopping && (reply.Stopped || refusedMember(reply)) {
 			how = room.Cancelled
 			_, err = r.store.CompleteStop(ctx, a.task.Identity, task.Cancel, task.Cancels)
@@ -669,7 +626,7 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 		}
 		switch {
 		case stopping && (ruled.again || ruled.off != ""):
-			// A run cut off did not end by itself before the stop reached it, so the stop ends the reply
+			// Cut-off runs did not finish before the stop took effect, so complete the stop.
 			how = room.Cancelled
 			_, err = r.store.CompleteStop(ctx, a.task.Identity, task.Cancel, task.Cancels)
 		case stopping:
@@ -686,21 +643,21 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 			how = ruled.outcome
 			_, err = r.store.Settle(ctx, a.try, "settle:"+a.run.ID, ruled.outcome, ruled.result)
 		}
-		// A reply the room can't keep as it came, such as one whose text takes more than a result holds, has failed for that
+		// Convert oversized or invalid settled replies into Failed outcomes.
 		if errors.Is(err, room.ErrInvalid) && ruled.outcome == room.Settled {
 			ruled = failure(strs.Full(err.Error()), "", 0)
-			return errors.New("The reply could not be stored, so it is recorded as failed.")
+			return errors.New("Failed to store reply, recording as failed.")
 		}
-		// A stop asked between the look at the reply and its move is seen at the next try
+		// Retry if a stop arrived concurrently between reading the task and writing its conclusion.
 		if errors.Is(err, room.ErrStaleTask) && !stopping && task.Status == room.Running {
 			if now, read := r.store.Task(ctx, a.task.Identity); read == nil && now.Status == room.Stopping {
-				return errors.New("A stop was requested while the reply's end was being written, so it is recorded as stopped.")
+				return errors.New("A stop was requested while recording the reply, recording as stopped.")
 			}
 		}
 		return err
 	})
 	if landed {
 		log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
-			Str("run", a.run.ID).Str("came", how).Msg("A room reply finished")
+			Str("run", a.run.ID).Str("came", how).Msg("Room reply finished")
 	}
 }

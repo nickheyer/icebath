@@ -14,11 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the check of the known flaws and malware of every package the installation runs
+// Advisories is the check name for known vulnerabilities and malware in installed packages.
 const Advisories = "security.advisories"
 
-// What icebath itself is built of, as the program knows it: the Go standard library of its toolchain, its own module when it is a release,
-// and every module it was built with, the replacement of one that was replaced
+// builtin returns Go standard library and module components embedded in icebath itself.
 func builtin() []Component {
 	source := "icebath itself"
 	fix := "Update icebath to a release built with a version that fixes it."
@@ -43,11 +42,10 @@ func builtin() []Component {
 	return out
 }
 
-// A release of the Go toolchain, such as go1.27rc1, as OSV writes the versions of the standard library
+// release matches Go toolchain release tags in OSV format (for example, go1.27rc1).
 var release = regexp.MustCompile(`^go(\d+)\.(\d+)(?:\.(\d+))?(?:(rc|beta)(\d+))?$`)
 
-// Version of the standard library of the toolchain as OSV writes it, such as 1.27.0 or 1.27.0-rc.1; empty for a toolchain built from
-// source, which no advisory names
+// toolchain converts a Go toolchain version string to OSV semver format, or "" for dev builds.
 func toolchain(version string) string {
 	version, _, _ = strings.Cut(version, " ")
 	m := release.FindStringSubmatch(version)
@@ -65,7 +63,7 @@ func toolchain(version string) string {
 	return out
 }
 
-// Version of a module as OSV writes it, without its v. Empty for one built from a checkout, which no advisory names
+// module converts a Go module version to OSV format by stripping its v prefix, returning "" for "(devel)".
 func module(version string) string {
 	if version == "" || version == "(devel)" {
 		return ""
@@ -73,14 +71,13 @@ func module(version string) string {
 	return strings.TrimPrefix(version, "v")
 }
 
-// One package and every source that has it
+// asked groups a package component with all sources that include it.
 type asked struct {
 	component Component
 	sources   []string
 }
 
-// The known flaws and malware of every package the installation runs, as OSV knows them: icebath's own and those every feature brings.
-// Malware is critical whatever its record says. A flaw is as serious as its record grades it
+// advisories queries OSV for known vulnerabilities and malware across built-in and plugin components.
 func (s *Security) advisories(ctx context.Context, cfg *config.Config) ([]Finding, error) {
 	listed, err := s.Components(ctx, cfg)
 	if err != nil {
@@ -106,14 +103,14 @@ func (s *Security) advisories(ctx context.Context, cfg *config.Config) ([]Findin
 		packages, holding = append(packages, key), append(holding, h)
 	}
 	if len(packages) == 0 {
-		Looked(ctx, "Nothing was found to ask OSV about")
+		Looked(ctx, "No packages found to query on OSV")
 		return nil, nil
 	}
 	found, err := osv.Audit(ctx, cfg, packages)
 	if err != nil {
 		return nil, err
 	}
-	Looked(ctx, "Asked OSV about "+strs.Count(len(packages), "package"))
+	Looked(ctx, "Queried OSV for "+strs.Count(len(packages), "package"))
 	var out []Finding
 	for i, h := range holding {
 		for _, advisory := range found[i] {
@@ -123,7 +120,7 @@ func (s *Security) advisories(ctx context.Context, cfg *config.Config) ([]Findin
 	return out, nil
 }
 
-// flawed returns the finding for a package advisory, with every fixed version.
+// flawed returns a Finding for a package advisory, including fixed versions when known.
 func flawed(h *asked, advisory osv.Advisory) Finding {
 	c := h.component
 	named := c.Name + " " + c.Version
@@ -138,21 +135,21 @@ func flawed(h *asked, advisory osv.Advisory) Finding {
 	if advisory.Summary != "" {
 		about = append(about, strs.Full(advisory.Summary))
 	}
-	about = append(about, fmt.Sprintf("It is the %s package %s, which %s has.", c.Ecosystem, named, from))
+	about = append(about, fmt.Sprintf("This is the %s package %s, used by %s.", c.Ecosystem, named, from))
 	if aliases := slices.DeleteFunc(slices.Clone(advisory.Aliases), func(a string) bool { return a == advisory.ID }); len(aliases) > 0 {
-		about = append(about, "It is also known as "+strs.And(aliases)+".")
+		about = append(about, "Also known as "+strs.And(aliases)+".")
 	}
-	about = append(about, "OSV tells more at "+osv.Page(advisory.ID)+".")
+	about = append(about, "Details: "+osv.Page(advisory.ID)+".")
 	if advisory.Malware {
 		finding.Severity = Critical
 		finding.Title = fmt.Sprintf("%s is known malware, %s", named, advisory.ID)
-		finding.About = strings.Join(append([]string{"OSV lists it as malware: code that steals keys or takes over the computer it runs on."},
+		finding.About = strings.Join(append([]string{"OSV lists this package as malware that steals credentials or compromises the host."},
 			about...), " ")
-		finding.Fix = "Remove it now. Then change every key and password this computer keeps, since it may have read them, and look for SSH " +
-			"keys, scheduled tasks and startup files you did not add."
+		finding.Fix = "Remove it immediately, rotate all credentials and passwords on this machine, and check for unauthorized SSH " +
+			"keys, scheduled tasks, and startup items."
 		return finding
 	}
-	finding.Title = fmt.Sprintf("%s has a known flaw, %s", named, advisory.ID)
+	finding.Title = fmt.Sprintf("%s has a known vulnerability, %s", named, advisory.ID)
 	finding.About = strings.Join(about, " ")
 	switch {
 	case c.Fix != "":
@@ -160,10 +157,10 @@ func flawed(h *asked, advisory osv.Advisory) Finding {
 	case len(advisory.Fixed) > 0:
 		finding.Fix = "Update it to " + strs.Or(advisory.Fixed) + " or later."
 	default:
-		finding.Fix = "No version fixes it yet. Remove it, or replace it with something else, if the flaw reaches what you use it for."
+		finding.Fix = "No fixed version is available yet. Remove or replace it if the vulnerability affects your usage."
 	}
 	if c.Fix != "" && len(advisory.Fixed) > 0 {
-		finding.Fix += " The flaw is fixed in " + strs.Or(advisory.Fixed) + "."
+		finding.Fix += " Fixed in " + strs.Or(advisory.Fixed) + "."
 	}
 	return finding
 }

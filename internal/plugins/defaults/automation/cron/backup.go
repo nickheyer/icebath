@@ -11,8 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The scheduled jobs of the profile with the notes each keeps between its runs, read again whenever their files change, and what each run
-// wrote
+// Keeps returns the scheduled job state, notes, incidents, provider rate-limit delays, and run output paths included in backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "cron/jobs.json", Kind: backup.State, Title: "Scheduled jobs"},

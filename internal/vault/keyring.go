@@ -2,20 +2,20 @@ package vault
 
 import "github.com/nickheyer/icebath/v2/pkg/strs"
 
-// Keychain service every vault key is filed under
+// Keychain service name for vault keys.
 const keychainService = "icebath vault key"
 
-// OS credential store a vault key can live in
+// keyring abstracts the OS credential store.
 type keyring interface {
-	// Name of the store as a user reads it
+	// Display name of the credential store.
 	name() string
-	// Value of the entry, false when there is none
+	// Returns the stored secret, or false if not found.
 	get(service, account string) (string, bool, error)
 	set(service, account, secret string) error
 	remove(service, account string) error
 }
 
-// Failure of a keyring, of a class the code tells failures apart by and a sentence a user reads
+// keyringError wraps an OS keychain failure with an error class and user-facing message.
 type keyringError struct {
 	class string
 	text  string
@@ -23,12 +23,12 @@ type keyringError struct {
 
 func (e *keyringError) Error() string { return e.text }
 
-// No OS keychain this process can reach: a session with no graphical sign-in, or a store that is only another file
+// KeychainUnavailable indicates the OS keychain cannot be reached in this session.
 type KeychainUnavailable struct{ Msg string }
 
 func (e *KeychainUnavailable) Error() string { return e.Msg }
 
-// The keychain this process uses, KeychainUnavailable when there is none
+// osKeyring returns the platform keyring or *KeychainUnavailable.
 func osKeyring() (keyring, error) {
 	k, err := nativeKeyring()
 	if err != nil {
@@ -37,7 +37,7 @@ func osKeyring() (keyring, error) {
 	return k, nil
 }
 
-// Keychain of this computer as a user reads its name, or why there is none
+// KeychainLabel returns the system keychain display name or unavailability reason.
 func KeychainLabel() string {
 	k, err := osKeyring()
 	if err != nil {
@@ -46,7 +46,7 @@ func KeychainLabel() string {
 	return k.name()
 }
 
-// Line of a keyring failure: what went wrong, then what the keychain said
+// refused formats a keychain error message with details.
 func refused(what string, err error) string {
 	return what + " " + strs.Full(err.Error())
 }

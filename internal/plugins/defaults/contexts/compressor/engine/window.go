@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	// Messages after the kept head looked through for a summary that says the session was compressed before
+	// Number of messages after protectFirst scanned for an existing summary marker.
 	headProbeExtra = 4
-	// Most messages the tail keeps by count alone
+	// Maximum tail messages protected solely by count.
 	maxTailFloor = 8
 )
 
@@ -24,10 +24,10 @@ func isAssistant(m *sessionsv1.Message) bool { return m.GetRole() == sessionsv1.
 
 func isUser(m *sessionsv1.Message) bool { return m.GetRole() == sessionsv1.Role_ROLE_USER }
 
-// Whether the message is a reply that calls tools
+// calls reports whether m is an assistant message with tool calls.
 func calls(m *sessionsv1.Message) bool { return isAssistant(m) && len(m.GetToolCalls()) > 0 }
 
-// Start of a region moved past tool results whose call is before it
+// alignForward advances i past any tool result messages so a boundary does not split tool groups.
 func alignForward(messages []*sessionsv1.Message, i int) int {
 	for i < len(messages) && isTool(messages[i]) {
 		i++
@@ -35,7 +35,7 @@ func alignForward(messages []*sessionsv1.Message, i int) int {
 	return i
 }
 
-// End of a region pulled back to the reply whose tool results it would split
+// alignBackward moves i back to the assistant message if messages[i-1] is a tool result.
 func alignBackward(messages []*sessionsv1.Message, i int) int {
 	if i <= 0 || i >= len(messages) {
 		return i
@@ -50,7 +50,7 @@ func alignBackward(messages []*sessionsv1.Message, i int) int {
 	return i
 }
 
-// Opening messages kept as they are: none once the session was compressed before, as a summary near the start shows
+// headSize returns the number of leading messages to preserve, or 0 if the session was previously compacted.
 func (c *compressor) headSize(messages []*sessionsv1.Message) int {
 	if c.aggressive || c.compressions >= 1 || c.previous != "" || c.s.protectFirst <= 0 {
 		return 0
@@ -63,7 +63,7 @@ func (c *compressor) headSize(messages []*sessionsv1.Message) int {
 	return min(c.s.protectFirst, len(messages))
 }
 
-// Newest message of the user at or after the head, -1 when there is none
+// lastUser returns the index of the latest real user message at or after headEnd, or -1.
 func lastUser(messages []*sessionsv1.Message, headEnd int) int {
 	for i := len(messages) - 1; i >= max(headEnd, 0); i-- {
 		if contexts.RealUser(messages[i]) {
@@ -73,7 +73,7 @@ func lastUser(messages []*sessionsv1.Message, headEnd int) int {
 	return -1
 }
 
-// Newest reply at or after the head that says something, otherwise the newest reply, summaries left out; -1 when there is none
+// lastReply returns the latest non-summary assistant message with text at or after headEnd (or any non-summary assistant message), or -1.
 func lastReply(messages []*sessionsv1.Message, headEnd int) int {
 	found := -1
 	for i := len(messages) - 1; i >= max(headEnd, 0); i-- {
@@ -91,7 +91,7 @@ func lastReply(messages []*sessionsv1.Message, headEnd int) int {
 	return found
 }
 
-// Index after the user's message at the index, the reply to it and that reply's tool results
+// pairEnd returns the index immediately following the user message, assistant reply, and its tool results.
 func pairEnd(messages []*sessionsv1.Message, user int) int {
 	i := user + 1
 	if i >= len(messages) || !isAssistant(messages[i]) {
@@ -100,7 +100,7 @@ func pairEnd(messages []*sessionsv1.Message, user int) int {
 	return alignForward(messages, i+1)
 }
 
-// Cut moved so the newest reply that said something stays in the tail, its tool round whole
+// keepReply shifts cut backward to retain the latest visible assistant turn and its tool results in the tail.
 func (c *compressor) keepReply(messages []*sessionsv1.Message, cut, headEnd int) int {
 	last := lastReply(messages, headEnd)
 	if last < 0 || last >= cut {
@@ -112,7 +112,7 @@ func (c *compressor) keepReply(messages []*sessionsv1.Message, cut, headEnd int)
 	return max(moved, headEnd+1)
 }
 
-// Cut moved so the newest message of the user stays in the tail, pushed past its reply when the head would split them
+// keepUser shifts cut backward to retain the latest real user message in the tail, or advances past its pair if headEnd blocks it.
 func (c *compressor) keepUser(messages []*sessionsv1.Message, cut, headEnd int) int {
 	last := lastUser(messages, headEnd)
 	if last < 0 || last >= cut {
@@ -123,13 +123,13 @@ func (c *compressor) keepUser(messages []*sessionsv1.Message, cut, headEnd int) 
 	if moved := max(last, headEnd+1); moved > last {
 		end := pairEnd(messages, last)
 		log.Debug().Msgf("Causal Coupling: cut would split turn-pair at user %d; pushing cut forward to pair_end %d so the completed "+
-			"pair is summarised together (#22523)", last, end)
+			"pair is summarized together (#22523)", last, end)
 		return max(end, headEnd+1)
 	}
 	return last
 }
 
-// Cut moved so the newest n messages of the user stay in the tail
+// keepUsers shifts cut backward to retain at least the latest n real user messages in the tail.
 func (c *compressor) keepUsers(messages []*sessionsv1.Message, cut, headEnd, n int) int {
 	if n <= 1 {
 		return c.keepUser(messages, cut, headEnd)
@@ -146,13 +146,12 @@ func (c *compressor) keepUsers(messages []*sessionsv1.Message, cut, headEnd, n i
 	return max(users[min(n, len(users))-1], headEnd+1)
 }
 
-// Whether the reasoning of every reply reaches the wire on the route, as Anthropic replays signed thinking with each reply
+// thinkingOnWire reports whether the active wire mode sends historical assistant reasoning blocks (e.g. Anthropic).
 func (c *compressor) thinkingOnWire() bool {
 	return c.route.Mode == provider.ModeAnthropicMessages
 }
 
-// Tokens one message costs the tail: its text, a fixed overhead, its tool calls, its pictures at the image price and its reasoning when
-// charged, each text counted with the main model's own tokenizer where the session's counter has it
+// budgetTokens estimates the token cost of a single message including tool calls, images, and optional reasoning.
 func (c *compressor) budgetTokens(m *sessionsv1.Message, reasoning bool, image int) int {
 	tokens := c.textTokens(contexts.Text(m)) + 10
 	for _, call := range m.GetToolCalls() {
@@ -167,38 +166,36 @@ func (c *compressor) budgetTokens(m *sessionsv1.Message, reasoning bool, image i
 	return tokens
 }
 
-// The counter of the session the engine is bound to and the price of an image its main model's provider taught the session, held apart
-// from the engine's lock so every measure reads them without taking it
+// counterHolder bundles the bound session's token counter and learned image cost for lock-free reads.
 type counterHolder struct {
 	counter contexts.Counter
 	image   *contexts.ImageCost
 }
 
-// What counts tokens for the session's main model, nil before the engine is bound or where nothing counts them
+// counter returns the active token counter for the bound session, or nil.
 func (c *compressor) counter() contexts.Counter {
 	held, _ := c.counting.Load().(counterHolder)
 	return held.counter
 }
 
-// The price of an image the session holds for its main model, nil before the engine is bound
+// imageCost returns the active learned image token cost holder, or nil.
 func (c *compressor) imageCost() *contexts.ImageCost {
 	held, _ := c.counting.Load().(counterHolder)
 	return held.image
 }
 
-// Tokens one image costs the session's main model now: the price its provider's usage taught, else the default
+// imageTokens returns the current per-image token cost (learned or default).
 func (c *compressor) imageTokens() int {
 	return c.imageCost().Tokens()
 }
 
-// Tokens of messages as the provider is sent them, counted with the main model's own tokenizer where the counter has it, otherwise
-// estimated, images priced as the provider's usage taught
+// messageTokens estimates total tokens across messages using the session counter and learned image price.
 func (c *compressor) messageTokens(messages []*sessionsv1.Message) int {
 	n, _ := contexts.Count(c.counter(), messages, c.imageTokens(), nil)
 	return n
 }
 
-// Tokens of a text, counted with the main model's own tokenizer where the counter has it, otherwise estimated
+// textTokens counts tokens for text using the session counter if exact, or falls back to estimation.
 func (c *compressor) textTokens(text string) int {
 	if counter := c.counter(); counter != nil {
 		if n, exact := counter.Text(text); exact {
@@ -208,13 +205,12 @@ func (c *compressor) textTokens(text string) int {
 	return contexts.EstimateText(text)
 }
 
-// Price of each message for the tail walk, the reasoning of the newest reply charged, of every reply where it reaches the wire, and every
-// picture at the price an image costs as the walk starts
+// pricer returns a per-message token pricer using the current image token cost.
 func (c *compressor) pricer(messages []*sessionsv1.Message) func(int) int {
 	return c.pricerAt(messages, c.imageTokens())
 }
 
-// Price of each message for the tail walk as pricer gives it, each picture at the image price
+// pricerAt returns a per-message token pricer charging reasoning on the latest assistant message (or all on Anthropic wires) and image per attachment.
 func (c *compressor) pricerAt(messages []*sessionsv1.Message, image int) func(int) int {
 	newest := -1
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -229,7 +225,7 @@ func (c *compressor) pricerAt(messages []*sessionsv1.Message, image int) func(in
 	}
 }
 
-// Newest summary at or after the head, -1 when there is none
+// newestSummary returns the index of the latest summary message at or after headEnd, or -1.
 func newestSummary(messages []*sessionsv1.Message, headEnd int) int {
 	for i := len(messages) - 1; i >= max(headEnd, 0); i-- {
 		if contexts.IsSummary(messages[i]) {
@@ -239,7 +235,7 @@ func newestSummary(messages []*sessionsv1.Message, headEnd int) int {
 	return -1
 }
 
-// Tail walk price in which messages at or before the newest summary cost nothing, already being in it
+// cutPricer returns a per-message pricer that assigns 0 tokens to messages at or before the latest summary.
 func (c *compressor) cutPricer(messages []*sessionsv1.Message, headEnd int) func(int) int {
 	price := c.pricer(messages)
 	newest := newestSummary(messages, headEnd)
@@ -254,7 +250,7 @@ func (c *compressor) cutPricer(messages []*sessionsv1.Message, headEnd int) func
 	}
 }
 
-// Lowest cut that leaves the summary window a message the scan of earlier summaries keeps
+// progressFloor returns the minimum cut index that ensures at least one non-summary message enters the compaction window.
 func progressFloor(messages []*sessionsv1.Message, headEnd, cut int) int {
 	floor := headEnd + 1
 	newest := newestSummary(messages, headEnd)
@@ -274,7 +270,7 @@ func progressFloor(messages []*sessionsv1.Message, headEnd, cut int) int {
 	return raised
 }
 
-// Messages lo to hi with the bounds clamped to the slice
+// span returns messages[lo:hi] clamped to slice bounds, or nil if empty.
 func span(messages []*sessionsv1.Message, lo, hi int) []*sessionsv1.Message {
 	lo, hi = min(max(lo, 0), len(messages)), min(max(hi, 0), len(messages))
 	if lo >= hi {
@@ -283,7 +279,7 @@ func span(messages []*sessionsv1.Message, lo, hi int) []*sessionsv1.Message {
 	return messages[lo:hi]
 }
 
-// Tokens the tail may overrun its budget to: half again, at most its share of the window and never under the budget
+// softCeiling returns 1.5x budget capped at tailMaxContextFraction of window, floored at budget.
 func (c *compressor) softCeiling(budget int) int {
 	ceiling := int(float64(budget) * 1.5)
 	if c.window > 0 {
@@ -292,8 +288,7 @@ func (c *compressor) softCeiling(budget int) int {
 	return max(ceiling, budget)
 }
 
-// Walks back from the newest message adding prices until the ceiling: the first index kept and what was counted. With cutAtBreak the
-// index that broke the ceiling
+// walk accumulates message prices backward from the end until ceiling is exceeded past minTail.
 func walk(messages []*sessionsv1.Message, headEnd, ceiling, minTail int, cutAtBreak bool, price func(int) int) (int, int) {
 	n := len(messages)
 	total, cut := 0, n
@@ -311,9 +306,7 @@ func walk(messages []*sessionsv1.Message, headEnd, ceiling, minTail int, cutAtBr
 	return cut, total
 }
 
-// First index of the protected tail: a walk back under the token budget, aligned so no tool round is split, holding the newest message
-// of the user and the newest reply, and the newest few messages of the user when asked. A turn too large for the tail may be split
-// at a tool round when allowed
+// tailCut computes the start index of the protected tail, aligning tool groups and preserving recent user/assistant anchors when within budget.
 func (c *compressor) tailCut(messages []*sessionsv1.Message, headEnd, budget int, allowSplit bool) int {
 	n := len(messages)
 	if c.aggressive {
@@ -374,7 +367,7 @@ func (c *compressor) tailCut(messages []*sessionsv1.Message, headEnd, budget int
 	return min(n, alignForward(messages, max(cut, progressFloor(messages, headEnd, cut))))
 }
 
-// Whether any reply from lo up to hi calls tools
+// callsBetween reports whether any message in [lo, hi) contains tool calls.
 func callsBetween(messages []*sessionsv1.Message, lo, hi int) bool {
 	for i := max(lo, 0); i < hi && i < len(messages); i++ {
 		if len(messages[i].GetToolCalls()) > 0 {
@@ -384,8 +377,8 @@ func callsBetween(messages []*sessionsv1.Message, lo, hi int) bool {
 	return false
 }
 
-// Bounds of the middle to summarise: past the head, up to the tail, a reply or tool round before the newest message of the user moved
-// out of the middle's last place so that message is not merged into the summary
+// middle returns [start, end) bounds for the compressible middle, backing up before a trailing assistant/tool turn so the latest user
+// message is not merged with the summary.
 func (c *compressor) middle(messages []*sessionsv1.Message) (int, int) {
 	start := alignForward(messages, c.headSize(messages))
 	end := c.tailCut(messages, start, c.tailBudget, true)
@@ -405,7 +398,7 @@ func (c *compressor) middle(messages []*sessionsv1.Message) (int, int) {
 	return start, end
 }
 
-// Blank messages of the user right after their newest one, dropped when a reply follows them
+// dropBlankEchoes removes blank messages immediately following the latest user message when followed by an assistant reply.
 func dropBlankEchoes(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	user := lastUser(messages, 0)
 	if user < 0 {

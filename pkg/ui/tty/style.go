@@ -1,4 +1,4 @@
-// Terminal output stage that turns Bubble Tea views into the fewest bytes a measured terminal needs
+// Package tty converts Bubble Tea views into minimal terminal byte sequences.
 package tty
 
 import (
@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Color packs a kind byte above a palette index or a 24 bit RGB value. Zero selects the terminal default color
+// Color packs a color kind tag with a palette index or 24-bit RGB value; 0 is the terminal default.
 type Color uint32
 
 const (
@@ -19,16 +19,16 @@ const (
 	kindMask    Color = 0xff << 24
 )
 
-// Basic palette entry 0 to 15
+// Basic returns a 16-color ANSI palette entry.
 func Basic(n uint8) Color { return kindBasic | Color(n&15) }
 
-// Indexed returns the 256 color palette entry n
+// Indexed returns a 256-color ANSI palette entry.
 func Indexed(n uint8) Color { return kindIndexed | Color(n) }
 
-// Direct 24 bit color
+// RGB returns a 24-bit RGB color.
 func RGB(r, g, b uint8) Color { return kindRGB | Color(r)<<16 | Color(g)<<8 | Color(b) }
 
-// Packed form of any color, keeping basic and indexed colors as palette references
+// ColorOf packs a color.Color into Color while preserving basic and indexed palette references.
 func ColorOf(c color.Color) Color {
 	switch v := c.(type) {
 	case nil:
@@ -42,7 +42,7 @@ func ColorOf(c color.Color) Color {
 	return RGB(uint8(r>>8), uint8(g>>8), uint8(b>>8))
 }
 
-// Std returns the color in standard library form, or nil when c is the default color
+// Std converts c back to a standard color.Color, or nil for the default color.
 func (c Color) Std() color.Color {
 	switch c & kindMask {
 	case kindBasic:
@@ -55,7 +55,7 @@ func (c Color) Std() color.Color {
 	return nil
 }
 
-// Text attributes a cell carries
+// Cell text attribute bitmasks.
 const (
 	AttrBold uint8 = 1 << iota
 	AttrFaint
@@ -67,7 +67,7 @@ const (
 	AttrStrike
 )
 
-// Underline shapes
+// Underline style constants.
 const (
 	UnderNone uint8 = iota
 	UnderSingle
@@ -77,15 +77,14 @@ const (
 	UnderDashed
 )
 
-// Style describes how a cell looks: its colors, underline shape and attributes. Two styles compare with ==
+// Style describes cell foreground, background, underline, and text attributes.
 type Style struct {
 	Fg, Bg, Ul Color
 	Under      uint8
 	Attrs      uint8
 }
 
-// Applies SGR parameters to the pen the way the toolkit's serializer means them. Conceal (8) is never set, because only stored text asks
-// for it and it hides the text it is set on, so reveal (28) has nothing to clear.
+// readSGR applies SGR parameters to pen while ignoring SGR 8 (conceal).
 func readSGR(params ansi.Params, pen *Style) {
 	if len(params) == 0 {
 		*pen = Style{}
@@ -151,10 +150,10 @@ func readSGR(params ansi.Params, pen *Style) {
 	}
 }
 
-// Appends a decimal number
+// num appends n as decimal ASCII.
 func num(b []byte, n int) []byte { return strconv.AppendInt(b, int64(n), 10) }
 
-// Digits of a non negative number
+// digits returns the decimal digit count of non-negative n.
 func digits(n int) int {
 	d := 1
 	for n >= 10 {
@@ -164,8 +163,7 @@ func digits(n int) int {
 	return d
 }
 
-// appendColor appends the SGR parameters that select c in the color slot with base 30 for the foreground, 40 for the background or 50
-// for the underline
+// appendColor appends SGR parameters for color c using base 30 (fg), 40 (bg), or 50 (underline).
 func appendColor(b []byte, c Color, base int) []byte {
 	v := int(c & 0xffffff)
 	switch c & kindMask {
@@ -186,7 +184,7 @@ func appendColor(b []byte, c Color, base int) []byte {
 	return num(b, v&0xff)
 }
 
-// Appends a parameter with its separator
+// param appends SGR parameter p with a semicolon separator if needed.
 func param(b []byte, p string) []byte {
 	if len(b) > 0 {
 		b = append(b, ';')
@@ -194,7 +192,7 @@ func param(b []byte, p string) []byte {
 	return append(b, p...)
 }
 
-// Appends a color parameter with its separator
+// colorParam appends SGR color parameter c with a semicolon separator if needed.
 func colorParam(b []byte, c Color, base int) []byte {
 	if len(b) > 0 {
 		b = append(b, ';')
@@ -202,7 +200,7 @@ func colorParam(b []byte, c Color, base int) []byte {
 	return appendColor(b, c, base)
 }
 
-// Parameters that turn the attributes of s on from a reset pen
+// onParams appends SGR parameters enabling all active attributes of s from a reset pen.
 func onParams(b []byte, s Style) []byte {
 	for i, p := range [...]string{"1", "2", "3", "5", "6", "7", "8", "9"} {
 		if s.Attrs&(1<<i) != 0 {
@@ -224,12 +222,12 @@ func onParams(b []byte, s Style) []byte {
 	return b
 }
 
-// underParam returns the SGR parameter for underline shape u
+// underParam returns the SGR parameter for underline style u.
 func underParam(u uint8) string {
 	return [...]string{"24", "4", "4:2", "4:3", "4:4", "4:5"}[u]
 }
 
-// Parameters that change the pen from one style to another without a reset
+// deltaParams appends minimal SGR parameters to transition from from to to without a reset.
 func deltaParams(b []byte, from, to Style) []byte {
 	group := func(off string, bits []uint8, ons []string) {
 		lost := false
@@ -278,7 +276,7 @@ func deltaParams(b []byte, from, to Style) []byte {
 	return b
 }
 
-// Shortest SGR sequence taking the pen from one style to another, empty when they match
+// appendSGR appends the shortest SGR sequence taking the pen from from to to.
 func appendSGR(b []byte, from Style, known bool, to Style) []byte {
 	if known && from == to {
 		return b
@@ -302,19 +300,16 @@ func appendSGR(b []byte, from Style, known bool, to Style) []byte {
 	return append(b, 'm')
 }
 
-// Byte length of the SGR sequence appendSGR would write
+// sgrCost returns the byte length of the SGR sequence produced by appendSGR.
 func sgrCost(from Style, known bool, to Style) int {
 	var buf [128]byte
 	return len(appendSGR(buf[:0], from, known, to))
 }
 
-// colorsKept caps how many colors the cache maps to their nearest color in the terminal profile. The cap is more than one screen shows
-// at once, even when the screen is all pictures drawn in cells with two colors each, so a picture row parsed again finds its colors still
-// cached
+// colorsKept caps the color profile conversion cache size.
 const colorsKept = 1 << 16
 
-// convertStyle returns s with every color mapped to the nearest color that profile p can show, and remembers each conversion in cache.
-// NoTTY drops the whole style, ASCII drops only the colors, and a basic underline color becomes the matching indexed color
+// convertStyle maps s to the nearest colors supported by profile p using cache.
 func convertStyle(s Style, p colorprofile.Profile, cache map[Color]Color) Style {
 	switch p {
 	case colorprofile.TrueColor:
@@ -333,7 +328,7 @@ func convertStyle(s Style, p colorprofile.Profile, cache map[Color]Color) Style 
 			return v
 		}
 		v := ColorOf(p.Convert(c.Std()))
-		// Colors that fade through many shades would grow what is kept without end over a long run, so it starts over once it is full
+		// Clear the cache at capacity to bound memory growth over long runs.
 		if len(cache) >= colorsKept {
 			clear(cache)
 		}
@@ -347,21 +342,21 @@ func convertStyle(s Style, p colorprofile.Profile, cache map[Color]Color) Style 
 	return s
 }
 
-// Hyperlink target and its OSC 8 parameters
+// linkKey stores a hyperlink URL and its OSC 8 parameters.
 type linkKey struct{ url, params string }
 
-// Interned hyperlinks, id zero meaning none
+// linkTable interns OSC 8 hyperlinks; ID 0 represents no link.
 type linkTable struct {
 	ids  map[linkKey]uint32
 	list []linkKey
 }
 
-// Empty table holding only the no link entry
+// newLinkTable creates an empty linkTable with reserved entry 0.
 func newLinkTable() *linkTable {
 	return &linkTable{ids: map[linkKey]uint32{}, list: []linkKey{{}}}
 }
 
-// id returns the ID for a hyperlink and adds a new link to the table. An empty URL has ID zero
+// id interns a hyperlink and returns its ID, or 0 for an empty URL.
 func (t *linkTable) id(url, params string) uint32 {
 	if url == "" {
 		return 0
@@ -376,21 +371,19 @@ func (t *linkTable) id(url, params string) uint32 {
 	return id
 }
 
-// linksKept is the maximum number of links in the table before it starts over. The table keeps every link it ever numbered, because drawn
-// cells refer to links by number, so a long run that shows link after link would grow the table without end
+// linksKept caps the link table size before resetting and forcing a full repaint.
 const linksKept = 1 << 16
 
-// full reports whether the table has reached linksKept links, not counting the no link entry
+// full reports whether the link table has reached capacity.
 func (t *linkTable) full() bool { return len(t.list) > linksKept }
 
-// reset starts the table over with only the no link entry. Numbers given out before the reset refer to nothing after it, so a caller
-// that keeps cells with link numbers must drop those cells first
+// reset clears all interned links except entry 0.
 func (t *linkTable) reset() {
 	clear(t.ids)
 	t.list = append(t.list[:0:0], linkKey{})
 }
 
-// OSC 8 sequence that opens the link, or closes any link for id zero
+// appendOSC8 appends the OSC 8 sequence to open link id (or close any active link when id is 0).
 func (t *linkTable) appendOSC8(b []byte, id uint32) []byte {
 	k := t.list[id]
 	b = append(b, "\x1b]8;"...)

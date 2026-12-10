@@ -9,10 +9,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A delete takes the session with its subagent sessions at every depth and returns each removed id, the session first, while a branch made
-// from it stays as a session without a parent; a delete of an id the store does not have is not found and its targets are empty (upstream
-// test_delete_cascades_delegate_children_only, test_delete_cascades_recursive_delegate_chain,
-// test_delete_missing_removes_nothing_and_targets_empty)
+// Verify Delete cascades to descendant subagents and leaves branches unparented, while missing IDs return ErrNotFound.
 func TestSessionsContractDeleteTakesSubagentsAndLeavesBranches(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -32,26 +29,22 @@ func TestSessionsContractDeleteTakesSubagentsAndLeavesBranches(t *testing.T) {
 	}
 	for _, id := range want {
 		if _, err := st.Get(ctx, id); !errors.Is(err, sessions.ErrNotFound) {
-			t.Fatalf("%s reads %v after the delete, want it gone", id, err)
+			t.Fatalf("%s Get = %v after Delete, want ErrNotFound", id, err)
 		}
 	}
 	got, err := st.Get(ctx, branch)
 	if err != nil || got.GetParentId() != "" {
-		t.Fatalf("the branch reads %v, %v after the delete, want it kept without a parent", got, err)
+		t.Fatalf("branch = %v, %v after Delete, want unparented", got, err)
 	}
 	if removed, err := st.Delete(ctx, "sessions-del-missing"); !errors.Is(err, sessions.ErrNotFound) || len(removed) != 0 {
-		t.Fatalf("a delete of an id the store does not have removed %v, %v, want not found", removed, err)
+		t.Fatalf("Delete(missing) = %v, %v, want ErrNotFound", removed, err)
 	}
 	if targets, err := st.Targets(ctx, "sessions-del-missing"); err != nil || len(targets) != 0 {
-		t.Fatalf("the targets of an id the store does not have are %v, %v", targets, err)
+		t.Fatalf("Targets(missing) = %v, %v", targets, err)
 	}
 }
 
-// A delete of listed sessions by id takes each one through the user's delete: an unknown id is passed over, a session with live work and a
-// session whose subagent session has live work are reported as skipped and kept whole, and the others go with their subagent sessions, each
-// id retired for good. Upstream refuses the whole batch at one busy target; Icebath deletes what is free and names what it left
-// (upstream test_delete_many_skips_unknown_ids, test_delete_many_refuses_batch_on_busy_delegate_descendant,
-// test_delete_many_cascades_and_retires_delegate_descendants, test_delete_many_refuses_whole_batch_on_one_busy_target)
+// Verify Prune by IDs deletes idle targets and their subagents while skipping busy sessions and unknown IDs.
 func TestSessionsContractDeletesByIDSkipWhatIsBusy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -78,18 +71,18 @@ func TestSessionsContractDeletesByIDSkipWhatIsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if answered := slices.Sorted(slices.Values(answeredIDs(out))); !slices.Equal(answered, []string{free, innocent}) || out.GetDeleted() != 3 {
-		t.Fatalf("the delete by id answered %v with %d deleted, want %s and %s with 3 deleted", answered, out.GetDeleted(), free, innocent)
+		t.Fatalf("Prune answered %v (%d deleted), want [%s %s] (3 deleted)", answered, out.GetDeleted(), free, innocent)
 	}
 	if skipped := out.GetSkipped(); !slices.Equal(skipped, []string{busy, held}) {
-		t.Fatalf("the delete by id skipped %v, want %s and %s", skipped, busy, held)
+		t.Fatalf("Prune skipped %v, want [%s %s]", skipped, busy, held)
 	}
 	for _, id := range []string{innocent, free, freeSub} {
 		if _, err := st.Get(ctx, id); !errors.Is(err, sessions.ErrNotFound) {
-			t.Fatalf("%s reads %v after the delete, want it gone", id, err)
+			t.Fatalf("%s Get = %v after Prune, want ErrNotFound", id, err)
 		}
 		if got := retiredExpires(t, st, id); got != "0" {
-			t.Fatalf("%s carries the marker %q, want a user's delete", id, got)
+			t.Fatalf("%s retirement expires = %q, want 0", id, got)
 		}
 	}
-	stillThere(t, st, "the busy sessions of a delete by id", busy, held, heldSub)
+	stillThere(t, st, "busy sessions after Prune", busy, held, heldSub)
 }

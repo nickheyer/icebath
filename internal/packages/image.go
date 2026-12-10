@@ -13,20 +13,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Variable naming a folder of archives by their sha256, as the image of icebath carries the pinned archives of its programs: an install
-// takes an archive from there in place of the network
+// DownloadsEnv specifies a directory of pre-fetched archives keyed by SHA-256 used instead of network downloads.
 const DownloadsEnv = "ICEBATH_DOWNLOADS"
 
-// The install of this process, read once
+// Cached installation metadata for the current process.
 var installation = sync.OnceValue(install.Current)
 
-// Whether this process runs from the container image of icebath, whose programs are linked onto PATH, installed from the archives it
-// carries, and whose programs laid out at build are pinned
+// InImage reports whether this process is running inside an icebath container image.
 func InImage() bool {
 	return installation().Method == install.Image
 }
 
-// Archive of the sha256 in the folder of archives this process was given, empty when there is none
+// carried returns the path to a pre-fetched archive matching sha in DownloadsEnv, or "" if absent.
 func carried(sha string) string {
 	dir := strings.TrimSpace(os.Getenv(DownloadsEnv))
 	sha = strings.ToLower(strings.TrimSpace(sha))
@@ -40,7 +38,7 @@ func carried(sha string) string {
 	return path
 }
 
-// Packages of this computer each of whose archives the folder of archives holds, which install with no network
+// Carried returns package names with all pinned archives for the current target present locally.
 func (h *Packages) Carried() []string {
 	target := CurrentTarget()
 	l := h.lock()
@@ -58,8 +56,7 @@ func (h *Packages) Carried() []string {
 	return out
 }
 
-// Installs every package the folder of archives carries that is not installed yet, from those archives alone. Why one could not be
-// installed, as sentences
+// installCarried installs missing packages from local Carried archives and returns any error messages.
 func (h *Packages) installCarried(ctx context.Context) []string {
 	var problems []string
 	for _, name := range h.Carried() {
@@ -71,14 +68,13 @@ func (h *Packages) installCarried(ctx context.Context) []string {
 			continue
 		}
 		if _, err := h.Ensure(ctx, h.config, name, Ensuring{Explicit: true}); err != nil && ctx.Err() == nil {
-			problems = append(problems, name+" could not be installed from the archives of the image: "+err.Error())
+			problems = append(problems, name+" could not be installed from image archives: "+err.Error())
 		}
 	}
 	return problems
 }
 
-// Program the image of icebath laid out at build for the package and pins, as the file the package names says. false outside the image,
-// for a package that names no such file, and in an image that wrote none
+// Pinned returns the baked-in binary path for name when running inside an image, or false otherwise.
 func (h *Packages) Pinned(name string) (string, bool) {
 	p, err := h.Package(name)
 	if err != nil || p.Baked == "" || !InImage() {
@@ -92,7 +88,7 @@ func (h *Packages) Pinned(name string) (string, bool) {
 	return program, program != ""
 }
 
-// The programs the image pins, by package, each with its program and the version this build pins for it
+// Shipped returns the map of baked-in image programs and their pinned versions.
 func (h *Packages) Shipped() map[string]Installed {
 	if !InImage() {
 		return nil
@@ -108,16 +104,16 @@ func (h *Packages) Shipped() map[string]Installed {
 	return out
 }
 
-// Why the package can't be changed here: the image pins it. Empty when it may be
+// pinnedBy returns an error message if name is baked into the container image, or "" if mutable.
 func (h *Packages) pinnedBy(name string) string {
 	if _, ok := h.Pinned(name); !ok {
 		return ""
 	}
-	return fmt.Sprintf("The icebath image has %s built in, so it can't be installed, changed or removed in a running container. "+
-		"Pull a newer icebath image to change it.", name)
+	return fmt.Sprintf("%s is built into the icebath image and cannot be installed, changed, or removed in a running container. "+
+		"Pull a newer icebath image to update it.", name)
 }
 
-// Those of the names the image does not pin, each it pins said to the reporter. false when it pinned any
+// unpinned filters out image-pinned packages, reporting an error for each skipped package.
 func (h *Packages) unpinned(names []string, r Reporter) ([]string, bool) {
 	ok := true
 	kept := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
@@ -131,13 +127,12 @@ func (h *Packages) unpinned(names []string, r Reporter) ([]string, bool) {
 	return kept, ok
 }
 
-// Why a program the image pins can't run: it is gone from where the image laid it out, as when a volume is mounted over it. Empty when
-// it is there, and for a package the image does not pin
+// Lost returns a diagnostic message if an image-pinned binary is missing from disk.
 func (h *Packages) Lost(name string) string {
 	program, ok := h.Pinned(name)
 	if !ok || fsx.IsFile(program) {
 		return ""
 	}
-	return fmt.Sprintf("The icebath image's %s is missing from %s. Pull the current image and recreate the container. A "+
-		"volume mounted over the image's programs hides them.", name, filepath.Dir(program))
+	return fmt.Sprintf("Image-pinned %s is missing from %s. Pull the current image and recreate the container, and check for a "+
+		"volume mounted over image programs.", name, filepath.Dir(program))
 }

@@ -11,7 +11,7 @@ var (
 
 const gaRootOwner = 3
 
-// Root owner of the console window this process runs in, zero for a process without a console
+// ConsoleWindow returns the root owner of the current console window, or 0 if there is no console.
 func ConsoleWindow() WindowHandle {
 	console, _, _ := procGetConsoleWindow.Call()
 	if console == 0 {
@@ -21,5 +21,5 @@ func ConsoleWindow() WindowHandle {
 	return WindowHandle(root)
 }
 
-// Desktop window, the parent of last resort for broker UI
+// DesktopWindow returns the desktop window handle as a fallback parent for broker UI.
 func DesktopWindow() WindowHandle { return WindowHandle(windows.GetDesktopWindow()) }

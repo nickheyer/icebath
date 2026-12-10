@@ -20,39 +20,39 @@ import (
 )
 
 var (
-	// Tone of a check by its status
+	// Display tone for each check status.
 	statusTone = map[string]Tone{"pass": Good, "fail": Bad, "skip": Dim}
-	// Tone and words of the whole report by its verdict
+	// Display tone and summary text for overall report verdicts.
 	overallTone  = map[string]Tone{"ok": Good, "degraded": Warn, "failed": Bad}
-	overallSaid  = map[string]string{"ok": "works", "degraded": "works only in part", "failed": "does not work"}
+	overallSaid  = map[string]string{"ok": "is working", "degraded": "is partially working", "failed": "is not working"}
 	versionRe    = regexp.MustCompile(`(\p{Nd}+\.\p{Nd}+\.\p{Nd}+(?:[-+][\p{L}\p{N}_.]+)?)`)
 	versionToken = regexp.MustCompile(`(\p{Nd}+\.\p{Nd}+(?:\.\p{Nd}+)?(?:[-+][\p{L}\p{N}_.]+)?)`)
-	// Check of each grant, by the field of check_permissions it reads
+	// Maps macOS TCC health check names to check_permissions fields.
 	tccChecks = map[string]string{"tcc_accessibility": "accessibility", "tcc_screen_recording": "screen_recording"}
 )
 
 const (
-	tccHint         = "Grant %s to CuaDriver in System Settings › Privacy & Security."
-	zeroDisplayMsg  = "macOS can capture the screen, but it has no display to share, so every screenshot comes out empty."
-	zeroDisplayHint = "Wake the built-in display, connect a monitor or a dummy HDMI plug such as Headless Ghost, or turn on a virtual display with " +
-		"Screen Sharing, VNC or BetterDisplay. Check the displays with system_profiler SPDisplaysDataType."
-	prunedUnitMsg  = "It runs %s, which an update of cua-driver removed."
-	prunedUnitHint = "Point the %s at ~/.cua-driver/packages/current/cua-driver, which stays in place across updates. The folders of older " +
-		"versions are removed, and only the last 5 are kept."
-	deadDaemonMsg  = "%s should run cua-driver serve, but nothing answers on %s, so the service crashed, was stopped or never started."
-	deadDaemonHint = "Check it with systemctl --user status %s or journalctl --user -u %s. Installing the driver again neither starts the " +
-		"service nor repairs it."
+	tccHint         = "Grant %s to CuaDriver in System Settings > Privacy & Security."
+	zeroDisplayMsg  = "macOS screen capture is enabled, but no active display is available, so screenshots are empty."
+	zeroDisplayHint = "Wake the built-in display, connect a monitor or dummy HDMI plug, or enable a virtual display (Screen Sharing, VNC, " +
+		"BetterDisplay). Inspect displays with system_profiler SPDisplaysDataType."
+	prunedUnitMsg  = "Service references %s, which was removed during a cua-driver update."
+	prunedUnitHint = "Point the %s at ~/.cua-driver/packages/current/cua-driver, which remains stable across updates (only the latest 5 " +
+		"versioned directories are retained)."
+	deadDaemonMsg  = "%s is configured to run cua-driver serve, but nothing is listening on %s (crashed, stopped, or never started)."
+	deadDaemonHint = "Check status with systemctl --user status %s or journalctl --user -u %s. Reinstalling the driver does not start or " +
+		"repair this service."
 )
 
-// A health_report the driver denied or that is no real report, which a report composed from probes stands in for
+// unavailable indicates that health_report was refused or invalid, triggering fallback probing.
 type unavailable struct{ msg string }
 
 func (e *unavailable) Error() string { return e.msg }
 
-// One check of a report
+// check represents a single health report check entry.
 type check = map[string]any
 
-// An MCP exchange of the doctor that failed
+// exchangeError represents a failed MCP request during health checks.
 type exchangeError struct{ msg string }
 
 func (e *exchangeError) Error() string { return e.msg }
@@ -68,7 +68,7 @@ func validReport(v any) bool {
 	return schema && overall && checks
 }
 
-// Text of each text part of a tools/call result
+// texts extracts all text content entries from a tools/call result.
 func texts(result map[string]any) []string {
 	var out []string
 	content, _ := result["content"].([]any)
@@ -95,10 +95,10 @@ func keysOf(m map[string]any) string {
 	return strings.Join(keys, ", ")
 }
 
-// Report of a health_report result, unavailable when it was refused or carries no report
+// reportOf parses a health_report result, returning unavailable if refused or malformed.
 func reportOf(result map[string]any) (map[string]any, error) {
 	if result["isError"] == true {
-		return nil, &unavailable{firstText(result, "cua-driver refused to give its health report")}
+		return nil, &unavailable{firstText(result, "cua-driver refused the health_report request")}
 	}
 	if validReport(result["structuredContent"]) {
 		return result["structuredContent"].(map[string]any), nil
@@ -110,15 +110,15 @@ func reportOf(result map[string]any) (map[string]any, error) {
 		}
 	}
 	if sc, ok := result["structuredContent"].(map[string]any); ok {
-		return nil, &unavailable{"the cua-driver health report lacks the parts icebath reads and only has " + keysOf(sc)}
+		return nil, &unavailable{"cua-driver health report is missing required fields; found keys: " + keysOf(sc)}
 	}
-	return nil, &exchangeError{"cua-driver answered without a readable health report. Its answer only has " + keysOf(result)}
+	return nil, &exchangeError{"cua-driver returned an unreadable health report; response keys: " + keysOf(result)}
 }
 
-// One request of an exchange, named in what its failure says
+// step wraps a single MCP request with timeout and error formatting.
 type step func(method string, call func(context.Context) error) error
 
-// Runs fn on a fresh MCP session of the driver's mcp verb, each request answering within the timeout
+// exchange opens a temporary cua-driver MCP session and runs fn with timeout-guarded steps.
 func (d *Driver) exchange(ctx context.Context, cfg *config.Config, binary string, timeout time.Duration, fn func(c *client, do step) error) error {
 	c, err := open(binary, []string{"mcp"}, d.Env(cfg), d.host.Supervisor)
 	if err != nil {
@@ -131,19 +131,19 @@ func (d *Driver) exchange(ctx context.Context, cfg *config.Config, binary string
 		switch err := call(ctx); {
 		case errors.Is(err, errClosed):
 			if lines := c.stderr.last(3); len(lines) > 0 {
-				return &exchangeError{fmt.Sprintf("cua-driver stopped without answering “%s”. It last printed: %s", method, strings.Join(lines, " / "))}
+				return &exchangeError{fmt.Sprintf("cua-driver exited before answering %q. Recent output: %s", method, strings.Join(lines, " / "))}
 			}
-			return &exchangeError{fmt.Sprintf("cua-driver stopped without answering “%s” and printed nothing", method)}
+			return &exchangeError{fmt.Sprintf("cua-driver exited before answering %q with no output", method)}
 		case errors.Is(err, context.DeadlineExceeded):
-			return &exchangeError{fmt.Sprintf("cua-driver did not answer “%s” within %s", method, strs.Span(timeout))}
+			return &exchangeError{fmt.Sprintf("cua-driver timed out answering %q after %s", method, strs.Span(timeout))}
 		case err != nil:
-			return &exchangeError{fmt.Sprintf("cua-driver refused “%s”: %s", method, err)}
+			return &exchangeError{fmt.Sprintf("cua-driver rejected %q: %s", method, err)}
 		}
 		return nil
 	})
 }
 
-// The driver's own health_report
+// healthReport queries cua-driver's built-in health_report MCP tool.
 func (d *Driver) healthReport(ctx context.Context, cfg *config.Config, binary string, include, skip []string) (map[string]any, error) {
 	args := map[string]any{}
 	if len(include) > 0 {
@@ -165,7 +165,7 @@ func (d *Driver) healthReport(ctx context.Context, cfg *config.Config, binary st
 	return reportOf(result)
 }
 
-// What the probes the fallback report is composed from found
+// probes stores results from fallback CLI and MCP checks.
 type probes struct {
 	version     any
 	permissions map[string]any
@@ -176,7 +176,7 @@ type probes struct {
 	apps        *int
 }
 
-// One session reading the version initialize gives, check_permissions and a list_apps probe
+// probe queries initialize, check_permissions, and list_apps in a single MCP session.
 func (d *Driver) probe(ctx context.Context, cfg *config.Config, binary string) (*probes, error) {
 	p := &probes{}
 	err := d.exchange(ctx, cfg, binary, 12*time.Second, func(c *client, do step) error {
@@ -227,7 +227,7 @@ func (d *Driver) probe(ctx context.Context, cfg *config.Config, binary string) (
 	return p, err
 }
 
-// Status and version, or why there is none, of the driver's version verb
+// versionCheck runs cua-driver --version and returns its status and parsed version.
 func (d *Driver) versionCheck(ctx context.Context, cfg *config.Config, binary string) (string, string) {
 	out, err := d.run(ctx, cfg, binary, 5*time.Second, "--version")
 	if err != nil {
@@ -235,7 +235,7 @@ func (d *Driver) versionCheck(ctx context.Context, cfg *config.Config, binary st
 	}
 	text := strings.TrimSpace(out.stdout + out.stderr)
 	if out.code != 0 && text == "" {
-		return "fail", fmt.Sprintf("cua-driver --version ended with exit code %d.", out.code)
+		return "fail", fmt.Sprintf("cua-driver --version exited with code %d.", out.code)
 	}
 	status := "pass"
 	if out.code != 0 {
@@ -247,7 +247,7 @@ func (d *Driver) versionCheck(ctx context.Context, cfg *config.Config, binary st
 	return status, firstLine(text)
 }
 
-// Row of one grant check_permissions reports
+// grantRow formats a health check row for a macOS permission reported by check_permissions.
 func grantRow(p *probes, platform, field, label string, bound bool) check {
 	if p.permissions == nil {
 		if p.permErr != "" {
@@ -258,7 +258,7 @@ func grantRow(p *probes, platform, field, label string, bound bool) check {
 	granted, ok := p.permissions[field].(bool)
 	if !ok {
 		if bound && platform != "darwin" {
-			return check{"status": "skip", "message": "Not needed on " + system(platform) + "."}
+			return check{"status": "skip", "message": "Not required on " + system(platform) + "."}
 		}
 		return check{"status": "skip", "message": "cua-driver did not report whether " + label + " is granted."}
 	}
@@ -276,12 +276,12 @@ func grantRow(p *probes, platform, field, label string, bound bool) check {
 	return check{"status": "pass", "message": label + " is granted.", "data": data}
 }
 
-// Accessibility capability from the list_apps probe, otherwise from the accessibility grant
+// axRow builds the accessibility capability check from list_apps or the permission status.
 func axRow(p *probes) check {
 	granted := p.permissions != nil && p.permissions["accessibility"] == true
 	switch {
 	case p.appsProbed && p.appsOK:
-		message := "cua-driver could list the open apps."
+		message := "cua-driver listed open applications."
 		if p.apps != nil {
 			message = "cua-driver listed " + strs.Count(*p.apps, "open app") + "."
 		}
@@ -295,12 +295,12 @@ func axRow(p *probes) check {
 		}
 		return check{"status": "fail", "message": message}
 	case granted:
-		return check{"status": "pass", "message": "Accessibility is granted, so this should work. Listing the open apps was not tried."}
+		return check{"status": "pass", "message": "Accessibility is granted; listing open applications was skipped."}
 	}
 	return check{"status": "skip", "message": "Not checked."}
 }
 
-// Report of schema version 1 composed from CLI and MCP probes, for a driver whose health_report was denied
+// fallback builds a schema v1 health report from CLI and MCP probes when health_report is unavailable.
 func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reason string) (map[string]any, error) {
 	platform := runtime.GOOS
 	status, version := d.versionCheck(ctx, cfg, binary)
@@ -328,12 +328,12 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 	}{
 		{"binary_version", check{"status": status, "message": message}},
 		{"platform_supported", platformRow},
-		{"session_active", check{"status": "skip", "message": "Not checked because the doctor does not start a cua-driver session."}},
+		{"session_active", check{"status": "skip", "message": "Skipped because health checks do not start a cua-driver session."}},
 		{"tcc_accessibility", grantRow(p, platform, "accessibility", "Accessibility", false)},
 		{"tcc_screen_recording", grantRow(p, platform, "screen_recording", "Screen Recording", true)},
 		{"ax_capability", axRow(p)},
-		{"health_report_path", check{"status": "skip", "message": "These checks come from icebath itself, because older drivers such as 0.10 do not return a " +
-			"readable health report. " + strs.Full(short)}},
+		{"health_report_path", check{"status": "skip", "message": "Synthesized checks because this driver version does not provide a readable " +
+			"health report. " + strs.Full(short)}},
 	}
 	if out, err := d.run(ctx, cfg, binary, 8*time.Second, "doctor"); err == nil {
 		if text := strings.TrimSpace(out.stdout + out.stderr); text != "" {
@@ -388,7 +388,7 @@ func degrade(r map[string]any) {
 	}
 }
 
-// Fails a passing screen capture check that found no display to capture
+// displayGuard marks screen_capture_capability as failed when display_count is zero.
 func displayGuard(r map[string]any) {
 	for _, c := range checksOf(r) {
 		data, _ := c["data"].(map[string]any)
@@ -399,7 +399,7 @@ func displayGuard(r map[string]any) {
 	}
 }
 
-// Adds to every failed grant check how to reset a stale grant
+// staleGrantGuard appends tccutil reset instructions to failed macOS permission checks.
 func staleGrantGuard(r map[string]any) {
 	for _, c := range checksOf(r) {
 		name, _ := c["name"].(string)
@@ -409,7 +409,7 @@ func staleGrantGuard(r map[string]any) {
 	}
 }
 
-// Adds a failed check for each daemon unit whose command an upgrade pruned
+// staleUnitGuard adds failed checks for Linux service or autostart files pointing to removed versions.
 func staleUnitGuard(r map[string]any) {
 	if !linux {
 		return
@@ -425,7 +425,7 @@ func staleUnitGuard(r map[string]any) {
 	}
 }
 
-// Adds a check of each serve daemon unit's socket on Linux
+// daemonGuard checks whether configured Linux cua-driver serve sockets are listening.
 func (d *Driver) daemonGuard(ctx context.Context, cfg *config.Config, r map[string]any, binary string) {
 	checks, ok := r["checks"].([]any)
 	if !linux || !ok {
@@ -441,7 +441,7 @@ func (d *Driver) daemonGuard(ctx context.Context, cfg *config.Config, r map[stri
 		}
 		shown := cmp.Or(u.socket, "the default socket")
 		if listening {
-			checks = append(checks, map[string]any{"name": "service " + u.unit, "status": "pass", "message": "cua-driver serve answers on " + shown + "."})
+			checks = append(checks, map[string]any{"name": "service " + u.unit, "status": "pass", "message": "cua-driver serve is listening on " + shown + "."})
 			continue
 		}
 		checks = append(checks, map[string]any{"name": "service " + u.unit, "status": "fail", "message": fmt.Sprintf(deadDaemonMsg, u.unit, shown),
@@ -458,7 +458,7 @@ func tokenOf(text string) string {
 	return strings.ToLower(strings.TrimSpace(text))
 }
 
-// The binary's own version beside the one its health report gives
+// identity compares the driver binary's CLI version against the version in its health report.
 func (d *Driver) identity(ctx context.Context, cfg *config.Config, binary string, r map[string]any) map[string]any {
 	cli := ""
 	if out, err := d.run(ctx, cfg, binary, 5*time.Second, "--version"); err == nil {
@@ -480,7 +480,7 @@ func or(m map[string]any, k string, def any) any {
 	return def
 }
 
-// The report as the driver gives it: identity, then each check with its hint and data
+// sayReport prints the formatted health report summary, identity details, and individual checks.
 func sayReport(say Say, r map[string]any, identity map[string]any) {
 	platform, reported, overall := system(show(or(r, "platform", ""))), or(r, "driver_version", ""), show(or(r, "overall", ""))
 	cli := ""
@@ -494,18 +494,18 @@ func sayReport(say Say, r map[string]any, identity map[string]any) {
 	if said, known := overallSaid[overall]; known {
 		say(driver+" "+said+".", overallTone[overall])
 	} else {
-		say(driver+" reports “"+overall+"”.", Plain)
+		say(driver+" reported status "+overall+".", Plain)
 	}
 	if b := identity["resolved_binary"]; config.Truthy(b) {
 		say("  Program: "+show(b), Dim)
 	}
 	if rv := show(reported); cli != "" && config.Truthy(reported) && !strings.Contains(cli, rv) && !strings.Contains(rv, cli) {
-		say("  Version the program gives: "+cli, Dim)
-		say("  Version its health report gives: "+rv, Dim)
+		say("  CLI version: "+cli, Dim)
+		say("  Health report version: "+rv, Dim)
 	}
 	if identity["version_mismatch"] == true {
-		say(fmt.Sprintf("  The health report says version %s, but the program says %s.", show(reported), cli), Warn)
-		say("    Trust what the program says. On Windows the health report can lag behind.", Dim)
+		say(fmt.Sprintf("  Version mismatch: health report reports %s, CLI reports %s.", show(reported), cli), Warn)
+		say("    Trust the CLI version; on Windows the health report can report a cached version.", Dim)
 	}
 	for _, c := range checksOf(r) {
 		status := show(or(c, "status", ""))
@@ -530,7 +530,7 @@ func sayReport(say Say, r map[string]any, identity map[string]any) {
 				value := ""
 				switch v := data[k].(type) {
 				case nil:
-					// The report's empty fields are left out
+					// Omit nil fields from report output.
 					continue
 				case bool:
 					value = map[bool]string{true: "Yes", false: "No"}[v]
@@ -543,7 +543,7 @@ func sayReport(say Say, r map[string]any, identity map[string]any) {
 	}
 }
 
-// Why the driver gives no health report, as a user reads it: what is wrong, then what to do
+// Unhealthy describes why the driver could not produce a health report and how to fix it.
 type Unhealthy struct {
 	Text string
 	Fix  []string
@@ -551,9 +551,7 @@ type Unhealthy struct {
 
 func (e *Unhealthy) Error() string { return e.Text }
 
-// The driver's health report, or one composed from probes where the driver denies its own, with the checks icebath adds, and what the
-// program says of itself beside it: an *Unhealthy when computer use names no driver icebath has, the driver is missing, can't be started
-// or gives no report
+// Health runs driver health checks (or fallback probes) and augments them with display, TCC, and service checks.
 func (d *Driver) Health(ctx context.Context, cfg *config.Config, include, skip []string) (map[string]any, map[string]any, error) {
 	if err := Unknown(cfg); err != nil {
 		return nil, nil, &Unhealthy{Text: err.Error()}
@@ -563,7 +561,7 @@ func (d *Driver) Health(ctx context.Context, cfg *config.Config, include, skip [
 		return nil, nil, err
 	}
 	if binary == "" {
-		return nil, nil, &Unhealthy{Text: "cua-driver is not installed. It is not on your PATH, nor where it is usually installed.",
+		return nil, nil, &Unhealthy{Text: "cua-driver is not installed on PATH or in standard package locations.",
 			Fix: []string{"Install it in /programs."}}
 	}
 	r, err := d.healthReport(ctx, cfg, binary, include, skip)
@@ -571,15 +569,15 @@ func (d *Driver) Health(ctx context.Context, cfg *config.Config, include, skip [
 		r, err = d.fallback(ctx, cfg, binary, denied.msg)
 	}
 	if spawn, ok := errors.AsType[*spawnError](err); ok {
-		// The driver is said as the settings write it, and so is every place the reason names it
+		// Display the configured reference rather than the expanded path in user-facing output.
 		shown := d.Shown(cfg, binary)
-		return nil, nil, &Unhealthy{Text: strings.ReplaceAll(fmt.Sprintf("cua-driver at %s cannot be started: %v.", binary, spawn), binary, shown),
-			Fix: []string{"The agent's computer use may still work if your shell finds another copy on your PATH.",
-				"Install cua-driver outside the protected folder, such as with its own installer under your user folder, or point " +
-					cuconfig.DriverCommandEnv + " at a copy that can run.", "Then check the health of computer use again."}}
+		return nil, nil, &Unhealthy{Text: strings.ReplaceAll(fmt.Sprintf("cua-driver at %s could not be started: %v.", binary, spawn), binary, shown),
+			Fix: []string{"Computer use may still work if your shell finds another copy on PATH.",
+				"Install cua-driver in a user-writable location or set " + cuconfig.DriverCommandEnv + " to an executable copy.",
+				"Then run Health in /computer again."}}
 	}
 	if exchange, ok := errors.AsType[*exchangeError](err); ok {
-		return nil, nil, &Unhealthy{Text: "cua-driver did not give its health report. " + strs.Full(exchange.Error())}
+		return nil, nil, &Unhealthy{Text: "cua-driver did not return a health report. " + strs.Full(exchange.Error())}
 	}
 	if err != nil {
 		return nil, nil, err
@@ -591,12 +589,12 @@ func (d *Driver) Health(ctx context.Context, cfg *config.Config, include, skip [
 	return r, d.identity(ctx, cfg, binary, r), nil
 }
 
-// One check of a health report as the doctor reads it: its name, pass, fail or skip, what it found and what to do
+// Checked represents a single parsed health report check.
 type Checked struct {
 	Name, Status, Message, Hint string
 }
 
-// The checks of a health report in its order, and its verdict: ok, degraded or failed
+// Checks extracts ordered check results and the overall verdict from a health report.
 func Checks(report map[string]any) ([]Checked, string) {
 	var out []Checked
 	for _, c := range checksOf(report) {
@@ -612,8 +610,7 @@ func Checks(report map[string]any) ([]Checked, string) {
 	return out, show(or(report, "overall", ""))
 }
 
-// `computer-use doctor`: the driver's health report, or one composed from probes, with the checks icebath adds; 0 when ok, 1 when degraded
-// or failed, 2 when the driver is missing or can't be asked
+// Doctor runs driver health checks and outputs the report, returning 0 if ok, 1 if degraded/failed, or 2 if unavailable.
 func (d *Driver) Doctor(ctx context.Context, cfg *config.Config, say Say, out io.Writer, include, skip []string, asJSON bool) (int, error) {
 	r, identity, err := d.Health(ctx, cfg, include, skip)
 	if unhealthy, ok := errors.AsType[*Unhealthy](err); ok {

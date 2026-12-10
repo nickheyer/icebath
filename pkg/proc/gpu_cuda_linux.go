@@ -9,8 +9,7 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// The CUDA driver of NVIDIA's Linux driver, loaded once through purego as it is first asked, WSL's where the driver of Windows serves it;
-// false where none is installed
+// libcuda loads libcuda.so once via purego, including the WSL driver path.
 var libcuda = sync.OnceValues(func() (uintptr, bool) {
 	for _, name := range []string{"libcuda.so.1", "libcuda.so", "/usr/lib/wsl/lib/libcuda.so.1"} {
 		if handle, err := purego.Dlopen(name, purego.RTLD_NOW|purego.RTLD_LOCAL); err == nil {
@@ -20,7 +19,7 @@ var libcuda = sync.OnceValues(func() (uintptr, bool) {
 	return 0, false
 })
 
-// Newest CUDA the installed driver runs, as cuDriverGetVersion of its CUDA driver gives it, which starts no CUDA in the process
+// cudaDriver queries cuDriverGetVersion without initializing a CUDA context.
 func cudaDriver() (version string, ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -42,8 +41,7 @@ func cudaDriver() (version string, ok bool) {
 	return cudaOf(int(code))
 }
 
-// Whether the first NVIDIA processor works in the computer's memory, as the CUDA driver's integrated attribute says. This starts the
-// driver in the process, so it is asked only where nvidia-smi does not settle it
+// cudaIntegrated checks CU_DEVICE_ATTRIBUTE_INTEGRATED on device 0 (initializes CUDA in-process).
 func cudaIntegrated() (integrated, ok bool) {
 	defer func() {
 		if recover() != nil {

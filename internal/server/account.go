@@ -1,27 +1,26 @@
 package server
 
-// Variable that keeps a process started as root in the container image of icebath root, rather than becoming the account of the image,
-// such as for one command run with docker exec
+// StayRoot is the environment variable that leaves a root container process running as root instead of switching to the image user (for example, during docker exec).
 const StayRoot = "ICEBATH_DOCKER_EXEC_AS_ROOT"
 
-// Who a process started as root in the container image of icebath becomes before it serves: the account of the image, as its start left it
+// Account describes the unprivileged container user that a root icebath process switches to before serving.
 type Account struct {
 	Name     string
 	UID, GID int
-	// Groups it is a member of besides its own, by id
+	// Supplementary group IDs for the account.
 	Groups []int
-	// Its home folder and login shell, as /etc/passwd of the image gives them
+	// Home directory and login shell from /etc/passwd.
 	Home, Shell string
-	// Folder only it may use while it runs, its XDG_RUNTIME_DIR. Empty for none
+	// Private XDG_RUNTIME_DIR path for the account, or empty if unset.
 	Runtime string
 }
 
-// Whether the account is one, rather than the zero account of a process that becomes no one
+// Named reports whether the account is configured.
 func (a Account) Named() bool {
 	return a.Name != ""
 }
 
-// Account this process became as it started as root in the container image, the zero one for a process that became no one
+// Became returns the container user account this process switched to, or a zero Account if no switch occurred.
 func (s *Server) Became() Account {
 	s.mu.Lock()
 	defer s.mu.Unlock()

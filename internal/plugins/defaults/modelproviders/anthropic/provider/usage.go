@@ -19,15 +19,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where a Claude subscription's limits are read, and the domain whose addresses a Claude account's token may be sent from
+// usageURL is the OAuth usage endpoint and domain restricts which base URLs can query it.
 const (
 	usageURL = "https://api.anthropic.com/api/oauth/usage"
 	domain   = "anthropic.com"
 )
 
-// accountUsage returns the usage windows for a Claude account signed in with OAuth: the session, the week and every narrower week the
-// reply states, then the extra spending the account allows. An API key gets an empty reading, since icebath can't read an API key's
-// limits.
+// accountUsage fetches quota windows and extra spending limits for OAuth-backed Claude accounts.
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
 	token, err := route.Key(ctx)
 	if err != nil {
@@ -38,7 +36,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 	}
 	if base := strings.TrimSpace(route.BaseURL); base != "" && !httpx.BaseHostMatches(base, domain) {
 		reading := provider.NewAccountUsage(route.Provider, "oauth_usage_api", nil, nil)
-		reading.Unavailable = "Anthropic account limits are only available for a Claude account at Anthropic's own address."
+		reading.Unavailable = "Anthropic account limits are only available for the official Anthropic API URL."
 		return reading, nil
 	}
 	if !oauthToken(token) {
@@ -92,7 +90,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 	return reading, nil
 }
 
-// The sign-in token the route's keeper renews the refused one into on the same account, false when there is none unlike the refused one
+// replaced requests a refreshed token from the route keeper when different from refused.
 func replaced(ctx context.Context, route provider.Route, refused string) (string, bool) {
 	if route.Keeper == nil || route.Keeper.Replace == nil {
 		return "", false
@@ -102,7 +100,7 @@ func replaced(ctx context.Context, route provider.Route, refused string) (string
 	return next, ok && next != "" && next != refused && oauthToken(next)
 }
 
-// Whether a credential is an OAuth or setup token rather than a Console API key
+// oauthToken reports whether key is an OAuth or setup token rather than a Console API key.
 func oauthToken(key string) bool {
 	for _, prefix := range []string{"sk-ant-api", "sk-ant-usr", "sk-ant-svc", "sk-ant-admin"} {
 		if strings.HasPrefix(key, prefix) {
@@ -112,7 +110,7 @@ func oauthToken(key string) bool {
 	return strings.HasPrefix(key, "sk-ant-") || strings.HasPrefix(key, "eyJ") || strings.HasPrefix(key, "cc-")
 }
 
-// A JSON number, or a text that holds one, as a finite number
+// number parses a finite float64 from a JSON number or numeric string.
 func number(value any) (float64, bool) {
 	var n float64
 	switch v := value.(type) {
@@ -130,7 +128,7 @@ func number(value any) (float64, bool) {
 	return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 }
 
-// An amount with two decimals and its digits grouped in thousands
+// amount formats a monetary value with two decimal places and thousands separators.
 func amount(value float64) string {
 	cents := int64(math.Round(math.Abs(value) * 100))
 	sign := ""
@@ -140,8 +138,7 @@ func amount(value float64) string {
 	return fmt.Sprintf("%s%s.%02d", sign, strs.Thousands(cents/100), cents%100)
 }
 
-// limitWindows returns the usage windows the reply states, each as its key and its title: the session, the week, then every other week the
-// reply names under a seven_day_ key, titled from the rest of the key, in the order of their keys.
+// limitWindows returns ordered usage window keys and display titles from payload.
 func limitWindows(payload map[string]any) [][2]string {
 	windows := [][2]string{{"five_hour", "Current session"}, {"seven_day", "Current week"}}
 	var narrower []string

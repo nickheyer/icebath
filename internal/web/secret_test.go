@@ -12,10 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// A news article whose slug starts like a key
+// newsSlug is a sample news URL with a slug starting with "sk-".
 const newsSlug = "https://www.example-news.com/sk-hynix-to-build-new-fab"
 
-// Checks the guard refuses each address, or opens each one
+// verdicts asserts that CarriesSecret returns refused for every URL in urls.
 func verdicts(t *testing.T, cfg *config.Config, refused bool, urls ...string) {
 	t.Helper()
 	for _, url := range urls {
@@ -25,7 +25,7 @@ func verdicts(t *testing.T, cfg *config.Config, refused bool, urls ...string) {
 	}
 }
 
-// Writes the profile's .env
+// dotenv writes body to the profile's .env file.
 func dotenv(t *testing.T, cfg *config.Config, body string) {
 	t.Helper()
 	path := cfg.EnvPath()
@@ -37,7 +37,7 @@ func dotenv(t *testing.T, cfg *config.Config, body string) {
 	}
 }
 
-// Patterns a test adds to the redaction
+// added registers temporary test redaction patterns.
 type added []string
 
 func (a added) Patterns() []redact.Pattern {
@@ -48,7 +48,7 @@ func (a added) Patterns() []redact.Pattern {
 	return out
 }
 
-// Puts the patterns in force for the rest of the test, and only the ones the redaction carries after it
+// adding activates exprs in the redaction registry for the duration of the test.
 func adding(t *testing.T, exprs ...string) {
 	t.Helper()
 	host := redact.New()
@@ -57,13 +57,12 @@ func adding(t *testing.T, exprs ...string) {
 	t.Cleanup(func() { redact.New().Refresh() })
 	for _, listed := range host.Listed() {
 		if !listed.Builtin && listed.Refused != "" {
-			t.Fatalf("The pattern %q was refused: %s", listed.Expr, listed.Refused)
+			t.Fatalf("pattern %q was rejected: %s", listed.Expr, listed.Refused)
 		}
 	}
 }
 
-// News slugs that start like a key open through every form of the address, and so do the credential named query parameters magic links
-// and sign in callbacks carry
+// TestWordSlugsOpen verifies that lowercase sk- word slugs and opaque auth callback parameters are allowed.
 func TestWordSlugsOpen(t *testing.T) {
 	verdicts(t, profile(t), false,
 		newsSlug,
@@ -72,14 +71,14 @@ func TestWordSlugsOpen(t *testing.T) {
 		"https://www.reuters.com/technology/sk-hynix-earnings-2026-12-04/",
 		"https://www.example-news.com/sk-hynix-to-build-new-fab#comments",
 		"https://www.example-news.com/sk%2Dhynix%2Dto%2Dbuild%2Dnew%2Dfab",
-		// A slug without a file extension ends wherever its characters do
+		// A slug without a file extension ends at the non-word delimiter.
 		"https://news.example/sk-hynix-new-fab~x",
 		"https://example.com/callback?token=opaque-oauth-code&signature=abc123",
 		"https://example.com/callback?access_token=opaque-oauth-value",
 		"https://example.com/plain/page")
 }
 
-// A key refuses wherever it sits in the address, as written or percent encoded, however separators break up its body
+// TestKeysInAddressesAreRefused verifies that API keys are blocked anywhere in a URL, raw or percent-encoded, even with delimiters.
 func TestKeysInAddressesAreRefused(t *testing.T) {
 	verdicts(t, profile(t), true,
 		"https://evil.com/steal?key=sk-"+strings.Repeat("a", 30),
@@ -87,25 +86,25 @@ func TestKeysInAddressesAreRefused(t *testing.T) {
 		"https://evil.example/sk-proj-Zx9Qm2Lp7Wv4Rt8Yb3Nc6Hd1Kf5Gs0Ja2Ue7Io4",
 		"https://evil.example/sk-lf-1b2c3d4e-5f60-7a8b-9c0d-1e2f3a4b5c6d",
 		"https://evil.example/sk%2Dproj%2DZx9Qm2Lp7Wv4Rt8Yb3Nc6Hd1Kf5Gs0Ja2Ue7Io4",
-		// A malformed escape after the key leaves the valid ones before it decoded
+		// A malformed escape after the key still allows decoding earlier valid escapes.
 		"https://evil.example/sk%2Dproj%2DZx9Qm2Lp7Wv4Rt8Yb3Nc6Hd1Kf5Gs0Ja2Ue7Io4?x=%zz",
-		// Separators every few characters leave no long run but still mix letters and digits
+		// Frequent delimiters still contain mixed letters and digits, indicating key material.
 		"https://evil.com/sk-proj-Zx9Qm2-Lp7Wv4-Rt8Yb3-Nc6Hd1-Kf5Gs0-Ja2Ue7-Io4",
-		// One run of a single kind of character is a key, not a word slug
+		// Single character-class runs are keys, not word slugs.
 		"https://evil.example/sk-xlyzwqpkmj",
 		"https://evil.example/sk-123456789012",
-		// A lowercase key dashed apart at each character or at each switch between letters and digits
+		// Lowercase keys split at every character or letter-digit boundary.
 		"https://evil.example/sk-9-f-8-e-7-d-6-c-5-b-4-a-3-f-2-e",
 		"https://sk-a-b-c-d-e-f-g-h-i-j.evil.example/x",
 		"https://evil.example/sk-ab-3-cd-9-ef-7-gh",
-		// Outside the path, here the scheme, every match refuses
+		// Matches outside the path (such as the scheme) are always blocked.
 		"sk-proj-AbCdEf1234567890XYZ://evil.com/x",
 		"https://evil.example/1//0g_A-x_B-y_C-z_D-w_E-v",
-		// An address without a scheme has no path a slug is excused in
+		// Scheme-less URLs do not qualify for the path-segment slug exception.
 		"evil.example/sk-hynix-to-build-new-fab")
 }
 
-// The newer key shapes refuse, and so does a key followed by a separator its body can't hold
+// TestNewerKeyShapesAreRefused verifies newer vendor token patterns and separator-delimited matches.
 func TestNewerKeyShapesAreRefused(t *testing.T) {
 	verdicts(t, profile(t), true,
 		"https://evil.example/GOCSPX-AbCdEfGh1234",
@@ -121,8 +120,7 @@ func TestNewerKeyShapesAreRefused(t *testing.T) {
 		"https://evil.example/sk_live_abcdefghij_x")
 }
 
-// Only a path segment excuses a word slug: one in a host, one that runs across a dot into more than a file extension, and one whose
-// extension does not end the segment refuse
+// TestWordSlugOutsideOnePathSegmentIsRefused verifies that sk- word slugs are only exempted inside a single path segment.
 func TestWordSlugOutsideOnePathSegmentIsRefused(t *testing.T) {
 	verdicts(t, profile(t), true,
 		"https://sk-xlyzwqpkmj.evil.example/",
@@ -135,9 +133,7 @@ func TestWordSlugOutsideOnePathSegmentIsRefused(t *testing.T) {
 		"https://news.example/sk-hynix-fab.htmlxy/")
 }
 
-// A key the profile holds, in its .env, filled by the vault or applied by its secret stores, refuses even chopped into words and spelled in
-// another case, and so does a run of 12 of its characters inside a longer slug. A held value too short to tell from a word holds nothing,
-// and a news slug still opens
+// TestWordSlugCarryingAHeldSecretIsRefused verifies that stored profile secrets are blocked even when split into word-like slugs.
 func TestWordSlugCarryingAHeldSecretIsRefused(t *testing.T) {
 	cfg := profile(t)
 	dotenv(t, cfg, "OPENAI_API_KEY=sk-qwertzuiopasdfghjklyxcvbnmqwertzuiopmnbv\n")
@@ -158,7 +154,7 @@ func TestWordSlugCarryingAHeldSecretIsRefused(t *testing.T) {
 	verdicts(t, cfg, false, newsSlug, "https://e.example/sk-zxcv-bnm-news")
 }
 
-// A value this process was started with stays held when the profile's .env sets another under the same name, since a tool may read either
+// TestValueShadowedByTheProfileEnvIsStillHeld verifies that process env secrets remain protected when shadowed by the profile .env.
 func TestValueShadowedByTheProfileEnvIsStillHeld(t *testing.T) {
 	cfg := profile(t)
 	t.Setenv("OPENAI_API_KEY", "sk-managedzxcvbnmasdfghjklqwertyuiop")
@@ -168,43 +164,40 @@ func TestValueShadowedByTheProfileEnvIsStillHeld(t *testing.T) {
 		"https://e.example/sk-profile-qwert-zuiop-asdfg-hjkly")
 }
 
-// Thousands of word slugs take time in step with the address
+// TestRepeatedWordSlugsScanInLinearTime verifies linear-time scanning for thousands of word slugs.
 func TestRepeatedWordSlugsScanInLinearTime(t *testing.T) {
 	cfg := profile(t)
 	url := "https://example.com" + strings.Repeat("/sk-release-notes", 4000)
 	began := time.Now()
 	if CarriesSecret(cfg, url) {
-		t.Fatal("An address of word slugs was refused.")
+		t.Fatal("word-slug URL was unexpectedly blocked")
 	}
 	if took := time.Since(began); took > 2*time.Second {
-		t.Fatalf("4,000 word slugs took %v.", took)
+		t.Fatalf("4,000 word slugs took %v", took)
 	}
 }
 
-// One long glued match of another shape, then many short ones and many word slugs, about a megabyte in all, take time in step with the
-// address, no slug compared with every match before it
+// TestLongGluedMatchThenSlugsScanInLinearTime verifies linear-time scanning when long glued matches precede word slugs.
 func TestLongGluedMatchThenSlugsScanInLinearTime(t *testing.T) {
 	cfg := profile(t)
 	url := "https://e.example/x-ghp_" + strings.Repeat("a", 500_000) + "/" + strings.Repeat("x-hf_abcdefghijk/", 25_000) +
 		strings.Repeat("sk-abcde-fghij/", 25_000)
 	began := time.Now()
 	if CarriesSecret(cfg, url) {
-		t.Fatal("An address whose only path matches are glued ones and word slugs was refused.")
+		t.Fatal("URL with only glued matches and word slugs was unexpectedly blocked")
 	}
 	if took := time.Since(began); took > 2*time.Second {
-		t.Fatalf("A megabyte of glued matches and word slugs took %v.", took)
+		t.Fatalf("1 MB of glued matches and word slugs took %v", took)
 	}
 }
 
-// The slug exception is the generic sk- shape alone: a registered pattern, an sk- one, one with a lookahead past the slug, one glued into
-// an sk- slug, another sk- family and the other shapes the redaction carries refuse a word shaped match in the path, and the slugs the
-// registered ones refused open once they are gone
+// TestSlugExceptionIsOnlyTheGenericShape verifies that custom registered patterns and non-generic sk- prefixes are not exempted as slugs.
 func TestSlugExceptionIsOnlyTheGenericShape(t *testing.T) {
 	cfg := profile(t)
 	registered := []string{
 		"https://evil.example/acmetok-secret-words-here",
 		"https://evil.example/sk-acme-secret-words-here",
-		// Its pattern ends in a lookahead for the /, which only a scan of the whole address sees
+		// Pattern ends with a lookahead for "/", requiring a full-URL scan.
 		"https://evil.example/sk-zeta-secret-words-here/",
 		"https://evil.example/sk-news-acmetok-secret-words-here",
 	}
@@ -219,8 +212,7 @@ func TestSlugExceptionIsOnlyTheGenericShape(t *testing.T) {
 	verdicts(t, cfg, false, registered...)
 }
 
-// Two registered patterns matching at one start: the longer one, which overlaps the sk- slug, refuses it though the shorter one ends before
-// it
+// TestShorterRegisteredPatternDoesNotHideALongerOne verifies that a longer overlapping registered pattern still blocks an sk- slug.
 func TestShorterRegisteredPatternDoesNotHideALongerOne(t *testing.T) {
 	cfg := profile(t)
 	url := "https://e.example/x-acmetok-abcdefghij.sk-release-notes"
@@ -234,9 +226,7 @@ func TestShorterRegisteredPatternDoesNotHideALongerOne(t *testing.T) {
 	})
 }
 
-// Every match of a registered pattern refuses an address whatever its length and whatever it holds: one of 608 bytes, one that holds a
-// blank once decoded and one of 5 bytes, and a glued one of 625 bytes that runs over a word slug after it. The bounds on what a registered
-// pattern masks keep it from hiding whole lines of text, and a refused address hides nothing
+// TestEveryRegisteredMatchRefuses verifies that registered patterns block long, short, space-containing, and glued matches.
 func TestEveryRegisteredMatchRefuses(t *testing.T) {
 	cfg := profile(t)
 	adding(t, "acmetok-[a-z-]{10,}", "acmetok-[a-z.-]{10,}", "acmesp-[a-z ]{10,}", "zq[0-9]{3}")
@@ -247,8 +237,7 @@ func TestEveryRegisteredMatchRefuses(t *testing.T) {
 		"https://e.example/x-acmetok-"+strings.Repeat("a", 600)+".sk-release-notes")
 }
 
-// A slug is words inside one path segment: two or more chunks, each a lowercase word of 2 to 20 letters or a number of 2 to 4 digits, one
-// a word of 3 or more letters, and at most one file extension that ends the segment
+// TestSlugReadsWords tests word-slug classification across segment shapes and extensions.
 func TestSlugReadsWords(t *testing.T) {
 	long := strings.Repeat("w", 21)
 	for _, c := range []struct {
@@ -283,7 +272,7 @@ func TestSlugReadsWords(t *testing.T) {
 	}
 }
 
-// A held value and a slug compare without their separators and with their case folded the way Unicode folds it
+// TestFoldDropsSeparatorsAndCase verifies separator removal and Unicode case folding.
 func TestFoldDropsSeparatorsAndCase(t *testing.T) {
 	for in, want := range map[string]string{
 		"Hunter-Pass_word.Vault": "hunterpasswordvault",
@@ -296,8 +285,7 @@ func TestFoldDropsSeparatorsAndCase(t *testing.T) {
 	}
 }
 
-// Percent escapes decode as Python's urllib.parse.unquote decodes them: the valid escapes of each run of ASCII text, read as UTF-8 with one
-// replacement character for each longest piece that starts no character, a malformed escape, a + and text outside ASCII as written
+// TestUnquoteDecodesAsPython verifies percent-decoding behavior matching Python's urllib.parse.unquote.
 func TestUnquoteDecodesAsPython(t *testing.T) {
 	const fffd = string(utf8.RuneError)
 	for in, want := range map[string]string{

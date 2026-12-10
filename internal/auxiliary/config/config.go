@@ -14,9 +14,9 @@ const (
 	TransientRetries = Key + ".transient_retries"
 )
 
-// Names of the settings every task keeps below its own key
+// Setting keys common to every task section.
 const (
-	// Provider of the profile the task runs on, by its id, or one of the choices below
+	// Provider ID from the profile, or one of the special routing tokens below.
 	Provider          = "provider"
 	Model             = "model"
 	Timeout           = "timeout"
@@ -24,38 +24,36 @@ const (
 	ReasoningEffort   = "reasoning_effort"
 	ExtraBody         = "extra_body"
 	FallbackChain     = "fallback_chain"
-	// The tier the provider serves the job at, by the words of speed: normal, slow, fast or ultrafast
+	// Provider speed tier: normal, slow, fast, or ultrafast.
 	Speed = "speed"
 )
 
-// Choices a task's provider setting holds besides the ids of the profile's providers, each starting with @, which no id does
+// Special provider selector values prefixed with '@' so they never collide with provider IDs.
 const (
-	// Auto picks a model automatically, starting with the session's main model
+	// Auto selects a model automatically, starting with the session's main model.
 	Auto = "@auto"
-	// The provider of the session the job is for
+	// Main uses the current session's provider.
 	Main = "@session"
 )
 
-// Task that looks at images, the one every tool that hands the helper an image calls, and the setting of how varied its descriptions are
+// Vision task name and its temperature setting key.
 const (
 	Vision      = "vision"
 	Temperature = "temperature"
 )
 
-// Kinds of thing a setting names that the pages of the models the agent uses offer pickers for, by the name a setting gives in Picks
+// Picker identifiers used in config.Setting.Picks.
 const (
-	// How hard the model kept with the setting thinks, picked from the efforts that model has: the model at the same place as the setting,
-	// otherwise the agent's
+	// PickEffort selects reasoning effort from the choices supported by the configured model.
 	PickEffort = "effort"
 )
 
-// The value of one extra request field, as a list of names and values asks for it: text, a number, true or false, or JSON for a list or a
-// group of values
+// RequestField defines the value schema for entries under ExtraBody.
 var RequestField = config.Setting{Title: "Value", About: "The value sent for this field.",
 	Help: "Text, a number, true or false, or JSON.", Default: ""}
 
-// A value of an extra request field as it is sent: text that reads as JSON, such as 0.2, true or {"order": ["groq"]}, taken as that JSON,
-// any other value as it is
+// FieldValue parses JSON-formatted string values (such as numbers, booleans, arrays, or objects)
+// and returns non-JSON strings or non-string values unchanged.
 func FieldValue(value any) any {
 	text, ok := value.(string)
 	if !ok {
@@ -68,7 +66,7 @@ func FieldValue(value any) any {
 	return value
 }
 
-// Write of the extra request fields kept under the table, the whole set or one field, each value kept as it is sent
+// WriteFields returns a config write guard that normalizes ExtraBody values under table.
 func WriteFields(table string) func(cfg *config.Config, key string, value any) (bool, error) {
 	return func(cfg *config.Config, key string, value any) (bool, error) {
 		if fields, ok := value.(map[string]any); ok && key == table {

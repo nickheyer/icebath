@@ -15,40 +15,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long repeated repairs of one session's requests are counted together before the count starts over
+// healWindow is the window for counting repeated request repairs in a session.
 const healWindow = 10 * time.Minute
 
-// Most sessions whose repairs are counted at once. Past it the session repaired longest ago is forgotten, and it starts a new count when
-// its requests need repair again
+// healSessions is the maximum number of sessions tracked for repair counts (LRU-evicted).
 const healSessions = 1024
 
-// Empty rows the requests of each session had filled in, by session
+// heals tracks empty-message repairs per session.
 type heals struct {
 	mu       sync.Mutex
 	sessions map[string]*healed
-	// Session ids by when their requests last needed repair, the longest ago first
+	// Session IDs ordered from least to most recently repaired.
 	recent list.List
-	// Sessions told that their history keeps needing repair, never forgotten, so no session is told twice
+	// Sessions already notified about repeated history repairs (retained so each is notified once).
 	told map[string]bool
 }
 
-// Empty rows one session's requests had filled in since a time, and whether the repeats were escalated in that window
+// healed records empty-message repairs for a single session within the current window.
 type healed struct {
 	since time.Time
-	// Requests that needed repair since the window started
+	// Repaired requests in the current window.
 	count int
-	// Requests that needed repair and messages filled in, in every window the session is remembered for
+	// Total repaired requests and filled messages across all tracked windows.
 	events, messages int
 	escalated        bool
-	// The session's profile once read from the store, for a session this process no longer runs
+	// Cached session profile read from the store for sessions no longer active here.
 	profile string
 	at      *list.Element
 }
 
-// Counts one request of the session that had healed empty messages filled in. Requests counted within ten minutes of the first one of
-// the window add up, and at threshold of them (never when threshold is 0 or less) the window escalates: once, then the window stays
-// quiet. The first escalation of a session gives the notice it is told, every later one none. Each repair below the escalation is logged
-// as a warning, the escalation as an error
+// record logs a repair event for session, increments its window and lifetime counts, and escalates once per window at threshold (if > 0),
+// returning a user notice on the first escalation.
 func (h *heals) record(session string, healed, threshold int, now time.Time) (escalate bool, notice string) {
 	if session == "" {
 		session = "-"
@@ -63,9 +60,9 @@ func (h *heals) record(session string, healed, threshold int, now time.Time) (es
 		escalate, s.escalated = true, true
 		if !h.told[session] {
 			h.told[session] = true
-			notice = fmt.Sprintf("⚠ This session's history needed repair before its requests could be sent (%s so far). Replies keep "+
-				"working, but a broken message stays in the history. Send /debug to share a report, or start a new session with /new to "+
-				"leave it behind.", strs.Count(events, "repair"))
+			notice = fmt.Sprintf("⚠ This session's history needed repair before its requests could be sent (%s so far). Replies still "+
+				"work, though a broken message remains in history. Send /debug to share a report, or start a new session with /new.",
+				strs.Count(events, "repair"))
 		}
 	}
 	h.mu.Unlock()
@@ -73,17 +70,16 @@ func (h *heals) record(session string, healed, threshold int, now time.Time) (es
 	case quiet:
 	case escalate:
 		log.Error().Str("session", session).Int("healed", healed).Int("events", events).Int("messages", messages).Int("window", count).
-			Int("threshold", threshold).Msg("The session's requests keep needing empty messages filled in before they are sent, so a " +
-			"broken message stays in its history. A new session leaves it behind")
+			Int("threshold", threshold).Msg("Session requests repeatedly needed empty-message repair before sending, leaving a broken message in history")
 	default:
-		log.Warn().Str("session", session).Int("healed", healed).Msg("Empty messages of a request were filled in before it was sent, " +
-			"as a provider refuses an empty message that is not the last. The session's history keeps them as they are")
+		log.Warn().Str("session", session).Int("healed", healed).Msg("Filled empty messages in request before sending because providers " +
+			"reject non-final empty messages, leaving stored history unchanged")
 	}
 	return escalate, notice
 }
 
-// The repair count of the session for a repair now: a new window when it has none or its window is over, the totals carried into it. The
-// session becomes the one repaired last, and past healSessions the one repaired longest ago is forgotten. h.mu held
+// touch returns the session's active repair entry, starting a new window if expired while preserving lifetime totals and updating LRU order.
+// Caller holds h.mu.
 func (h *heals) touch(session string, now time.Time) *healed {
 	if h.sessions == nil {
 		h.sessions, h.told = map[string]*healed{}, map[string]bool{}
@@ -108,9 +104,7 @@ func (h *heals) touch(session string, now time.Time) *healed {
 	return s
 }
 
-// The messages of a request with every user message and reply but the last that holds nothing filled in (contexts.Heal), runs after
-// everything else that builds the request. A repair is counted for the session, and the session is told once when its requests keep
-// needing one. The messages themselves when none needed it
+// healRequest fills empty non-final messages via contexts.Heal, records any repairs, and notifies the user on first escalation.
 func (a *Agent) healRequest(r *run, settings *config.Config, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	filled, healed := contexts.Heal(messages)
 	if healed == 0 {
@@ -122,15 +116,14 @@ func (a *Agent) healRequest(r *run, settings *config.Config, messages []*session
 	return filled
 }
 
-// Repairs one session's requests needed: Events requests had empty messages filled in before they were sent, Healed messages in all, and
-// Escalated says the session was warned that they keep needing it. Profile is the session's profile, empty when it can't be told
+// HealStats summarizes empty-message repairs for a session.
 type HealStats struct {
 	Events, Healed int
 	Escalated      bool
 	Profile        string
 }
 
-// Repairs the requests of each session needed, by session id, for every session whose repairs are still counted
+// HealStats returns repair statistics keyed by session ID for all tracked sessions.
 func (a *Agent) HealStats() map[string]HealStats {
 	a.heals.mu.Lock()
 	out := make(map[string]HealStats, len(a.heals.sessions))
@@ -171,7 +164,7 @@ func (a *Agent) HealStats() map[string]HealStats {
 	return out
 }
 
-// Profile of a session this process does not run, as the store records it. Empty when the store can't tell
+// storedProfile reads a session's profile from the store, returning empty on error.
 func (a *Agent) storedProfile(id string) string {
 	store, err := a.store()
 	if err != nil {
@@ -179,7 +172,7 @@ func (a *Agent) storedProfile(id string) string {
 	}
 	session, err := store.Get(a.ctx, id)
 	if err != nil {
-		log.Debug().Str("session", id).Err(err).Msg("The profile of a session whose requests needed repair could not be read")
+		log.Debug().Str("session", id).Err(err).Msg("Failed to read profile for repaired session")
 		return ""
 	}
 	return session.GetProfile()

@@ -1,11 +1,9 @@
-# Simplified Chinese words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists
-# and dates
-"The catalog is not YAML that reads: %w": "目录不是可读的 YAML：%w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "目录将每段文本对应到其译文，但第 %d 行是别的内容。"
-"%q is in the catalog twice, the second time on line %d.": "%q 在目录中出现了两次，第二次在第 %d 行。"
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "第 %d 行为 %q 给出了名为 %q 的形式，但复数只有 zero、one、two、few、many 和 other，每种都有各自的译文。"
-"%q on line %d has no words for other, which every plural needs.": "第 %[2]d 行的 %[1]q 缺少 other 的译文，而每个复数都需要它。"
-"%q on line %d holds neither words nor the forms of a plural.": "第 %[2]d 行的 %[1]q 既没有译文也没有复数形式。"
+"The catalog is not valid YAML: %w": "目录不是有效的 YAML：%w"
+"A catalog must be a YAML mapping, but line %d is not.": "目录必须是 YAML 映射，但第 %d 行不是。"
+"Duplicate catalog key %q on line %d.": "目录键 %q 在第 %d 行重复。"
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "第 %d 行为条目 %q 指定了无效的复数形式 %q。有效形式为 zero、one、two、few、many 和 other。"
+"Plural entry %q on line %d is missing the required 'other' form.": "第 %[2]d 行的复数条目 %[1]q 缺少必需的 'other' 形式。"
+"Entry %q on line %d must be a string or a plural-form mapping.": "第 %[2]d 行的条目 %[1]q 必须是字符串或复数形式映射。"
 "%s day ⟨plural⟩ %s days":
   other: "%s 天"
 "%s hour ⟨plural⟩ %s hours":

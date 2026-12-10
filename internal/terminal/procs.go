@@ -7,13 +7,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Whether the process runs and is no zombie waiting to be reaped
+// Alive reports whether pid is running and not a zombie.
 func Alive(pid int) bool { return alive(pid) }
 
-// Command line of a process of this machine, nil when it can't be read
+// Cmdline returns the command-line arguments of pid, or nil if unavailable.
 func Cmdline(pid int) []string { return cmdline(pid) }
 
-// Every live process of this machine, sorted
+// Pids returns a sorted list of all running process IDs.
 func Pids() []int {
 	table := term.Processes()
 	pids := make([]int, 0, len(table))
@@ -24,8 +24,8 @@ func Pids() []int {
 	return pids
 }
 
-// Terminates a process of this machine and its tree after checking it is still the one that started then, a start of zero standing for
-// any: TERM to it first with a head start when leaderFirst says so, the profile's grace for all of it, then KILL to what is left
+// Terminate stops pid and its tree after verifying start time (0 skips check), sending SIGTERM (to leader first if leaderFirst),
+// waiting for the grace period, then SIGKILL.
 func (t *Terminal) Terminate(cfg *config.Config, pid int, start int64, leaderFirst bool) {
 	t.Jobs.terminate(cfg, pid, start, leaderFirst)
 }

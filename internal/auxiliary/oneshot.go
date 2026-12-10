@@ -13,49 +13,44 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Task a one-shot runs on when it names none: the one session titles run on, whose model answers quickly and short. The sessions package
-// names it too, and sits above this one
+// oneShotTask is the default task name used by OneShot calls when Task is empty.
 const oneShotTask = "title_generation"
 
-// What a one-shot gets when it names none: the most tokens of its answer, its sampling temperature and its time limit
+// Default limits for OneShot calls when unset by the caller.
 const (
 	oneShotTokens      = 1024
 	oneShotTemperature = 0.3
 	oneShotTimeout     = time.Minute
 )
 
-// ErrNoPrompt is the refusal of a one-shot with no template, and with no instructions or input past blank space
-var ErrNoPrompt = errors.New("A one-shot needs a template, instructions or input.")
+// ErrNoPrompt is returned when a OneShot call has no template and no non-blank instructions or input.
+var ErrNoPrompt = errors.New("A prompt template, instructions, or input is required.")
 
-// UnknownTemplate is the refusal of a one-shot that names a prompt template that nothing registered
+// UnknownTemplate is returned when a OneShot call references an unregistered prompt template.
 type UnknownTemplate struct{ Name string }
 
 func (e *UnknownTemplate) Error() string {
-	return fmt.Sprintf("There is no prompt template named %s. Name one that icebath or a plugin brings.", e.Name)
+	return fmt.Sprintf("Unknown prompt template %q. Specify a built-in or plugin template.", e.Name)
 }
 
-// OneShot is one stateless model call outside any session's history: instructions and input, or a prompt template that makes them from
-// variables, such as the commit message of a diff
+// OneShot describes a stateless model call outside session history, either via a named template or raw instructions and input.
 type OneShot struct {
-	// Instructions go to the model as its system message when they hold more than blank space, and Input as the user's message. A
-	// Template wins over both
+	// Instructions form the system message when non-blank; Input forms the user message. Template overrides both.
 	Instructions, Input string
 	Template            string
 	Vars                map[string]string
-	// Task is the helper task whose model answers when no Route is given, title_generation when empty
+	// Task selects the helper task configuration when Route is nil (defaults to title_generation).
 	Task string
-	// MaxTokens caps the answer, 1024 when 0, and Temperature samples it, 0.3 when nil
+	// MaxTokens caps response tokens (default 1024); Temperature sets sampling temperature (default 0.3).
 	MaxTokens   int
 	Temperature *float64
-	// Timeout limits how long the call may go without output, a minute when 0
+	// Timeout limits how long the call may run without output (default 1m).
 	Timeout time.Duration
-	// Route is the route the call runs on alone, such as a session's own route without its fallback models. nil runs it on the task's
-	// routes
+	// Route pins the call to a single route without fallback; nil uses the task's configured routes.
 	Route *provider.Route
 }
 
-// OneShot runs the call and returns the answer's text, or its reasoning when it gave no text, without a code fence that wraps it whole. It
-// refuses with *UnknownTemplate for a template nothing registered and with ErrNoPrompt for a call with nothing to ask
+// OneShot runs the call, trims surrounding whitespace, and strips a single outer code fence.
 func (c *Client) OneShot(ctx context.Context, o OneShot) (string, error) {
 	instructions, input := o.Instructions, o.Input
 	if o.Template != "" {
@@ -84,8 +79,7 @@ func (c *Client) OneShot(ctx context.Context, o OneShot) (string, error) {
 	return Unfence(strings.TrimFunc(answer.Text, spacing)), nil
 }
 
-// Unfence returns the text without one code fence that wraps it whole: a text that starts with a fence and whose last line is a fence alone
-// comes back as the lines between them, blank space around them dropped. Any other text comes back as it is
+// Unfence strips a single outer Markdown code fence wrapping the entire text, returning other text unchanged.
 func Unfence(text string) string {
 	if !strings.HasPrefix(text, "```") {
 		return text
@@ -97,9 +91,7 @@ func Unfence(text string) string {
 	return text
 }
 
-// splitLines splits the text at every line boundary: a line feed, a carriage return with or without a line feed after it, a vertical tab, a
-// form feed, the separators 0x1c to 0x1e, a next line, and the Unicode line and paragraph separators. A boundary at the end ends the last
-// line rather than starting another
+// splitLines splits text across standard and Unicode line breaks without adding a trailing empty line after a final terminator.
 func splitLines(text string) []string {
 	var lines []string
 	start := 0
@@ -127,7 +119,7 @@ func splitLines(text string) []string {
 	return lines
 }
 
-// spacing reports a character of the blank space around a text: a Unicode space or one of the separators 0x1c to 0x1f
+// spacing reports whether r is Unicode whitespace or an ASCII separator (0x1c-0x1f).
 func spacing(r rune) bool {
 	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }

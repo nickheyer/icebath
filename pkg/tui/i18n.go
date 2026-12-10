@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// LanguageSetting is the kit setting name that carries a window language change to the cards.
+// LanguageSetting is the kit setting key for the active window language.
 const LanguageSetting = "language"
 
 // LanguageMsg reports that the window switched to another language.
@@ -24,18 +24,13 @@ func Language(l *base.Language) tea.Cmd {
 	return func() tea.Msg { return LanguageMsg{Language: l} }
 }
 
-// explicitBidi and implicitBidi set the terminal bidirectional support mode. In explicit mode the terminal shows cells in the order it
-// receives them, which a right-to-left window needs because the window orders the cells itself. Implicit mode restores the terminal
-// default, where the terminal reorders right-to-left text itself.
+// explicitBidi disables terminal-side bidi reordering (used for RTL UIs that reorder cells directly); implicitBidi restores default terminal reordering.
 const (
 	explicitBidi = "\x1b[8l"
 	implicitBidi = "\x1b[8h"
 )
 
-// speak switches the window to the language and does nothing when l is nil or already in use. It repaints every card, sends the change
-// to the cards as a kit setting, and opens the current overlay screen again with the same argument, so the text that the screen built when
-// it opened also uses the language. While the window draws a right-to-left language, the terminal gets explicit bidirectional mode and
-// keeps the cell order unchanged, and the terminal gets implicit mode back after a switch to a left-to-right language.
+// speak switches the window language to l, repaints cards, updates terminal bidi mode if directionality changed, and reopens any active overlay.
 func (k *Kit) speak(l *base.Language) tea.Cmd {
 	if l == nil || lang.Window() == l {
 		return nil

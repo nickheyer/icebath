@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 )
 
-// Returns the kit picture for a picture in a tool result, or nil when the result has no picture or the window cannot draw pictures
+// pictureOf loads a tool result's graphic from the terminal graphics manager, or nil.
 func (d *drawer) pictureOf(p *toolsapp.Picture) *gfx.Picture {
 	g := d.c.kit.Env.Graphics
 	switch {
@@ -18,10 +18,7 @@ func (d *drawer) pictureOf(p *toolsapp.Picture) *gfx.Picture {
 	return g.Picture(p.Data)
 }
 
-// picture adds a picture's rows at the block's text column, up to the block's text width, drawn the way the terminal draws pictures and
-// Images asks, space.Gap rows apart from the text above and under it at every density, because it is a box with an edge. A part that drew
-// temporary rows while the picture was being laid out is drawn again when the picture is ready. A narrow span leaves the picture out. It
-// reports whether it drew any rows.
+// picture renders an inline graphic at the block text column, deferring layout if async.
 func (d *drawer) picture(p *gfx.Picture) bool {
 	if p == nil || d.look.Plain || d.narrow() {
 		return false
@@ -42,7 +39,7 @@ func (d *drawer) picture(p *gfx.Picture) bool {
 	return true
 }
 
-// media adds each image that a user's message gave the model, drawn as a picture a block apart. It reports whether it drew any picture.
+// media renders image attachments on a user message, reporting whether any drew.
 func (d *drawer) media(message *sessionsv1.Message) bool {
 	g := d.c.kit.Env.Graphics
 	drawn := false
@@ -56,7 +53,7 @@ func (d *drawer) media(message *sessionsv1.Message) bool {
 			drawn = true
 			continue
 		}
-		// A picture without rows takes its gap back
+		// Revert the gap if the image produced no rows.
 		d.rows = d.rows[:before]
 	}
 	return drawn

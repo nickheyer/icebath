@@ -4,12 +4,12 @@ package security
 
 import "os"
 
-// Whether icebath runs as root, the user named so
+// superuser reports whether the process is running with effective UID 0.
 func superuser() (string, bool) {
 	return "root", os.Geteuid() == 0
 }
 
-// Settings file of the SSH server of this computer
+// sshdConfig returns the standard Unix sshd configuration path.
 func sshdConfig() string {
 	return "/etc/ssh/sshd_config"
 }

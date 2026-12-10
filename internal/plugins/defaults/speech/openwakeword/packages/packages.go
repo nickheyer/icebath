@@ -1,4 +1,4 @@
-// Python set openWakeWord's models and TensorFlow Lite library come in: pyopen-wakeword
+// Package packages registers the Python environment for openWakeWord.
 package packages
 
 import (
@@ -12,6 +12,6 @@ var extras []byte
 
 func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Sets: packages.Extras(extras, map[string]packages.Shown{
-		"wake-openwakeword": {Title: "openWakeWord", About: "Hears the wake word", Feature: "Voice"},
+		"wake-openwakeword": {Title: "openWakeWord", About: "Detects the wake word locally", Feature: "Voice"},
 	})})
 }

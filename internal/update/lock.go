@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Who runs an update of an install
+// holder identifies the process holding the installation update lock.
 type holder struct {
 	PID     int       `json:"pid"`
 	Purpose string    `json:"purpose"`
@@ -21,17 +21,17 @@ type holder struct {
 	Since   time.Time `json:"since"`
 }
 
-// The holder in words: what it does, where and since when
+// said formats the lock holder summary.
 func (h holder) said() string {
 	where := "another icebath terminal"
 	if h.Purpose == "server" {
 		where = "icebath server"
 	}
-	return fmt.Sprintf("%s (process %d, profile %s) is %s since %s ago.", where, h.PID, h.Profile, h.Doing,
+	return fmt.Sprintf("%s (PID %d, profile %s) has been %s for %s.", where, h.PID, h.Profile, h.Doing,
 		strs.Span(time.Since(h.Since).Truncate(time.Second)))
 }
 
-// Lock of the updates of an install, which one process holds while it updates, released by the system when it ends however it ends
+// lockPath returns the installation update lock file path (automatically released on process exit).
 func lockPath(id string) string {
 	return filepath.Join(shared(id), "update.lock")
 }
@@ -40,11 +40,11 @@ func holderPath(id string) string {
 	return filepath.Join(shared(id), "holder.json")
 }
 
-// Takes the lock of the updates of the install for the holder. While another process holds it, who that is and a nil release
+// lockUpdate acquires the installation update lock or returns the current holder.
 func lockUpdate(id string, h holder) (func(), *holder, error) {
 	release, free, err := fsx.TryLock(lockPath(id))
 	if err != nil {
-		return nil, nil, fmt.Errorf("This icebath's update lock can't be acquired: %w", err)
+		return nil, nil, fmt.Errorf("Failed to acquire update lock: %w", err)
 	}
 	if !free {
 		other, _ := readHolder(id)
@@ -64,7 +64,7 @@ func lockUpdate(id string, h holder) (func(), *holder, error) {
 	}, nil, nil
 }
 
-// Who holds the lock, as it wrote itself down
+// readHolder loads the current update lock holder metadata.
 func readHolder(id string) (holder, bool) {
 	var h holder
 	data, err := os.ReadFile(holderPath(id))
@@ -74,7 +74,7 @@ func readHolder(id string) (holder, bool) {
 	return h, true
 }
 
-// The update another process of the install runs now, false when none runs
+// running reports whether another process currently holds the update lock.
 func running(id string) (holder, bool) {
 	release, free, err := fsx.TryLock(lockPath(id))
 	if err != nil {
@@ -88,7 +88,7 @@ func running(id string) (holder, bool) {
 	return h, true
 }
 
-// Writes down what the holder does now, for those who look
+// doing updates the current activity in the lock holder metadata.
 func (h *holder) doing(id, what string) {
 	h.Doing = what
 	if data, err := json.Marshal(h); err == nil {

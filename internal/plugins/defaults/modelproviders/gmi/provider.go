@@ -16,7 +16,7 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               gmiconfig.Name,
 		DisplayName:        gmiconfig.Title,
-		Description:        "Hosted models from many companies",
+		Description:        "Hosted models from multiple providers",
 		SignupURL:          "https://www.gmicloud.ai/",
 		BaseURL:            base,
 		BaseURLEnv:         gmiconfig.BaseURLEnv,

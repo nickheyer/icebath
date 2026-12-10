@@ -17,13 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// outputOpen is the maximum number of output rows that a call shows unfolded. A call with more rows shows them folded under a head that
-// ends with the last row
+// Maximum output rows displayed expanded before collapsing under a summary header
 const outputOpen = 10
 
-// results shows the terminal tools in the window. A command call shows the command line, then how the command ended and what it printed.
-// A command sent to the background shows where it runs. Each call on a background process shows the action and the command that the
-// action targets.
+// Registers transcript views for terminal and background process tool calls
 type results struct{}
 
 func (results) Views() []toolsapp.View {
@@ -33,7 +30,7 @@ func (results) Views() []toolsapp.View {
 	}
 }
 
-// outcome is the part of the terminal tool result for a command that the window shows
+// Decoded terminal tool response fields rendered in the transcript
 type outcome struct {
 	Output      string  `json:"output"`
 	ExitCode    *int    `json:"exit_code"`
@@ -49,8 +46,7 @@ type outcome struct {
 	ExitMeaning string  `json:"exit_code_meaning"`
 }
 
-// commandLine returns the first line in the command, then a count for the remaining lines, the work folder when the call sets a folder,
-// and a background mark for a background command.
+// Formats the summary line with the command's first line, extra line count, workdir, and background badge
 func commandLine(call toolsapp.Call) string {
 	var args struct {
 		Command    string `json:"command"`
@@ -60,7 +56,7 @@ func commandLine(call toolsapp.Call) string {
 	if !call.Args(&args) {
 		return ""
 	}
-	// The command and the folder come from the model's arguments, so each is made safe to draw first
+	// Sanitize model-supplied command and workdir strings before display
 	line, rest, more := strings.Cut(strings.TrimSpace(drawable(args.Command)), "\n")
 	line = plain(line)
 	if more {
@@ -75,8 +71,7 @@ func commandLine(call toolsapp.Call) string {
 	return line
 }
 
-// commandResult shows how the command ended and what it printed, and folds a long output. For a command that never ran, it shows the
-// reason. For a command moved to the background, it shows that the command runs in the background and the process ID.
+// Renders terminal execution output, errors, or background process handoff status
 func commandResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r outcome
 	if !call.Decode(&r) {
@@ -122,8 +117,7 @@ func commandResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sh
 		parts = append(parts, render.Dim("now in "+plain(fsx.Tilde(r.Cwd)), look))
 	}
 	if r.FullOutput != "" {
-		// The model got the start and end of a long output. The file keeps the full output, which the window shows when the fold opens,
-		// and the head counts every character
+		// Show total character count when full output was spilled to disk
 		chars := render.Dim(strs.Count(r.TotalChars, "character"), look)
 		if code == 0 {
 			parts[0] = chars
@@ -134,7 +128,7 @@ func commandResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sh
 	shown := output(strings.Join(parts, render.Dim(" · ", look)), rows, look)
 	var notes []string
 	if r.Recreated != "" {
-		notes = append(notes, "The sandbox was made again while it ran, so files and processes from before may be gone")
+		notes = append(notes, "The sandbox was recreated while running, so prior files and processes may be gone")
 	}
 	shown.Rows = append(toolsapp.Notes(look, notes...), shown.Rows...)
 	if r.FullOutput != "" {
@@ -143,7 +137,7 @@ func commandResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sh
 	return shown
 }
 
-// output shows rows under a head. Short output stays open, and long output folds under the head and the last row that is not blank.
+// Formats output rows, collapsing long outputs under the header and trailing non-blank line
 func output(head string, rows []string, look theme.Theme) *toolsapp.Shown {
 	shown := &toolsapp.Shown{Head: head, Rows: rows, Open: len(rows) <= outputOpen}
 	if !shown.Open {
@@ -152,8 +146,7 @@ func output(head string, rows []string, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// lastRow searches from the end and returns the last row that is not blank, with spaces trimmed, such as the final line from a command.
-// It returns an empty string when every row is blank.
+// Returns the last non-blank trimmed row, or empty if all rows are blank
 func lastRow(rows []string) string {
 	for _, row := range slices.Backward(rows) {
 		if row = strings.TrimSpace(row); row != "" {
@@ -163,12 +156,11 @@ func lastRow(rows []string) string {
 	return ""
 }
 
-// actions maps each background process action to its display word
+// Display labels for background process actions
 var actions = map[string]string{"list": "list", "poll": "check", "log": "read output", "wait": "wait", "kill": "stop", "write": "type",
 	"submit": "answer", "close": "end input", "handoff": "hand over"}
 
-// processLine returns the action word and the command that the action targets. Until the result reports the command, it shows the process
-// session ID instead.
+// Formats the summary line with the action label and target command or session ID
 func processLine(call toolsapp.Call) string {
 	var args struct {
 		Action    string `json:"action"`
@@ -181,7 +173,7 @@ func processLine(call toolsapp.Call) string {
 	if args.Action == "list" {
 		return line
 	}
-	// The decode reads only the command from the report and skips the output instead of copying it
+	// Decode only the command field to avoid copying full output
 	var report struct {
 		Command string `json:"command"`
 	}
@@ -194,8 +186,7 @@ func processLine(call toolsapp.Call) string {
 	return line
 }
 
-// processResult shows the listed processes for the list action. For any other action, it shows the process state and what the process
-// printed.
+// Renders background process list results or single-process action status and output
 func processResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var listed struct {
 		Processes []terminal.Report `json:"processes"`
@@ -228,9 +219,9 @@ func processResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sh
 	case "exited":
 		head = exit(report.ExitCode, look)
 	case "timeout":
-		head = render.Warm("Still running when the wait ended", look)
+		head = render.Warm("Still running after wait timeout", look)
 	case "interrupted":
-		head = render.Cool("The wait stopped for your message", look)
+		head = render.Cool("Wait interrupted by your message", look)
 	case "killed":
 		head = render.Warm("Stopped", look)
 	case "handed_off":
@@ -252,24 +243,24 @@ func processResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sh
 	return output(head, rows, look)
 }
 
-// exit returns the head for a process that ended, with the exit code when the code is not zero
+// Formats the header for an exited process
 func exit(code *int, look theme.Theme) string {
 	switch {
 	case code == nil:
 		return render.Dim("Ended", look)
 	case *code == 0:
-		return render.Good("Ended well", look)
+		return render.Good("Exited 0", look)
 	}
-	return render.Bad(fmt.Sprintf("Ended with exit code %d", *code), look)
+	return render.Bad(fmt.Sprintf("Exited %d", *code), look)
 }
 
-// roll returns the session's processes, one row each: its status glyph and its command.
+// Formats the process list rows with status glyphs and commands
 func roll(reports []terminal.Report, look theme.Theme) *toolsapp.Shown {
 	if len(reports) == 0 {
 		return &toolsapp.Shown{Head: render.Dim("No background processes", look)}
 	}
 	running := 0
-	// Each row command starts space.Lead columns past the glyph column, like text after a mark
+	// Align command text at space.Lead columns past the glyph column
 	gap := strings.Repeat(" ", space.Lead-space.Mark)
 	rows := make([]string, len(reports))
 	for i, report := range reports {

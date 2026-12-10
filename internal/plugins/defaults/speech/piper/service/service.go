@@ -1,4 +1,4 @@
-// Piper's voices on this machine, run by the native speech engine
+// Package service implements local Piper text-to-speech via the sherpa-onnx engine.
 package service
 
 import (
@@ -23,7 +23,7 @@ import (
 func Register(registry *speech.Registry) {
 	p := &piper{}
 	registry.Register(speech.Services{Speakers: []speech.Voice{{
-		Name: config.Name, Title: "Piper", Label: "Piper (local)", About: "Voices on this computer, no API key needed",
+		Name: config.Name, Title: "Piper", Label: "Piper (local)", About: "Local offline voices, no API key required",
 		Local:      true,
 		Setup:      speech.Setup{Badge: "free"},
 		Ready:      func(*speech.Job) bool { return sherpa.Supported() },
@@ -48,7 +48,7 @@ type piper struct {
 	voices speech.Resident[*sherpa.Voice]
 }
 
-// resolve returns the voice setting's files: a voice file you have, then a file with that name in the voices folder, then the listed voice.
+// resolve locates a Piper voice from an explicit .onnx path, the custom voices folder, or the downloadable catalog.
 func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	if candidate := fsx.ExpandHome(name); strings.EqualFold(filepath.Ext(candidate), ".onnx") && fsx.Exists(candidate) {
 		return adopt(ctx, job, candidate)
@@ -61,11 +61,10 @@ func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	return fetch(ctx, job, name)
 }
 
-// load returns the settings' voice loaded into the engine, with the scales that are set over its own. It is refused where the engine has no build
+// load resolves and loads the configured Piper voice into sherpa-onnx with any configured scale overrides.
 func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error) {
 	if !sherpa.Supported() {
-		return nil, speech.Absent("Piper can't run on this computer, because the local speech engine has no build for it. Pick another service in " +
-			"Settings › Voice › Text to speech.")
+		return nil, speech.Absent("Piper is unsupported on this platform. Choose another service in Settings › Voice › Text to speech.")
 	}
 	name, err := job.Choose(ctx, config.Voice, voices(job.Config.Getenv), fitting(job), "Piper voice")
 	if err != nil {
@@ -75,7 +74,7 @@ func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error
 	if err != nil {
 		return nil, err
 	}
-	// An empty scale keeps the voice file's scale, and a 0 turns that variation off
+	// Apply configured inference scale overrides when explicitly set.
 	for key, scale := range map[string]*float64{config.LengthScale: &files.lengthScale, config.NoiseScale: &files.noiseScale, config.NoiseWScale: &files.noiseW} {
 		if job.Config.Present(key) {
 			*scale = job.Float(key)
@@ -97,7 +96,7 @@ func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error
 	})
 }
 
-// Samples scaled to full range when asked, multiplied by the volume and clipped
+// shape normalizes samples when requested, applies volume scaling, and clips to [-1, 1].
 func shape(samples []float32, normalize bool, volume float64) []float32 {
 	scale := float32(volume)
 	if normalize {
@@ -118,7 +117,7 @@ func shape(samples []float32, normalize bool, volume float64) []float32 {
 	return out
 }
 
-// 16 bit little endian PCM of float samples
+// pcm16 encodes float32 audio samples as 16-bit little-endian PCM.
 func pcm16(samples []float32) []byte {
 	out := make([]byte, 2*len(samples))
 	for i, s := range samples {
@@ -127,7 +126,7 @@ func pcm16(samples []float32) []byte {
 	return out
 }
 
-// synthesize writes the engine's speech as WAV, then converts it to the path's container
+// synthesize writes speech audio to a WAV file and transcodes it to request.Path.
 func (p *piper) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	v, err := p.load(ctx, job)
 	if err != nil {

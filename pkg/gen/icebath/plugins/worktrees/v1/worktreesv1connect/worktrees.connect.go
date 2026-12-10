@@ -121,25 +121,25 @@ var (
 
 // WorktreeServiceClient is a client for the icebath.plugins.worktrees.v1.WorktreeService service.
 type WorktreeServiceClient interface {
-	// Repository a folder is in
+	// Returns the git repository root containing a directory.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Worktrees of a folder's repository as git lists them
+	// Lists git worktrees for a directory's repository in git output format.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Every tree under .worktrees with its verdict, the trees registered elsewhere, the local branches and the archives
+	// Audits managed .worktrees directories, external worktrees, local branches, and worktree archives.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// Reclaims the trees and branches holding no work, or says what it would
+	// Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Makes an archived tree again
+	// Recreates a git worktree from an archived snapshot.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
-	// Makes an isolated tree on a branch of its own
+	// Creates an isolated git worktree on a dedicated branch.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Moves a session into a tree, its commands and files from then on there
+	// Switches an active session into a worktree so subsequent commands and file operations execute there.
 	Enter(context.Context, *v1.EnterRequest) (*v1.EnterResponse, error)
-	// How a tree stands as its session is done: dirty, unpushed or neither, and whether another process works in it
+	// Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process is active in it.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Carries out what the user chose for a tree they are done with, or removes it when nothing of it would be lost
+	// Executes the user's chosen disposition for a finished worktree, or removes it automatically if clean.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Makes again the removed tree a session worked in
+	// Recreates a previously removed worktree associated with a resumed session.
 	Recreate(context.Context, *v1.RecreateRequest) (*v1.RecreateResponse, error)
 }
 
@@ -152,25 +152,25 @@ func NewWorktreeServiceClient(client *connect.Client) WorktreeServiceClient {
 // WorktreeServiceHandler is an implementation of the icebath.plugins.worktrees.v1.WorktreeService
 // service.
 type WorktreeServiceHandler interface {
-	// Repository a folder is in
+	// Returns the git repository root containing a directory.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Worktrees of a folder's repository as git lists them
+	// Lists git worktrees for a directory's repository in git output format.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Every tree under .worktrees with its verdict, the trees registered elsewhere, the local branches and the archives
+	// Audits managed .worktrees directories, external worktrees, local branches, and worktree archives.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// Reclaims the trees and branches holding no work, or says what it would
+	// Reclaims stale worktrees and branches containing no unmerged work, or previews the plan in dry-run mode.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Makes an archived tree again
+	// Recreates a git worktree from an archived snapshot.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
-	// Makes an isolated tree on a branch of its own
+	// Creates an isolated git worktree on a dedicated branch.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Moves a session into a tree, its commands and files from then on there
+	// Switches an active session into a worktree so subsequent commands and file operations execute there.
 	Enter(context.Context, *v1.EnterRequest) (*v1.EnterResponse, error)
-	// How a tree stands as its session is done: dirty, unpushed or neither, and whether another process works in it
+	// Checks worktree cleanliness (dirty, unpushed, or clean) and whether another process is active in it.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Carries out what the user chose for a tree they are done with, or removes it when nothing of it would be lost
+	// Executes the user's chosen disposition for a finished worktree, or removes it automatically if clean.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Makes again the removed tree a session worked in
+	// Recreates a previously removed worktree associated with a resumed session.
 	Recreate(context.Context, *v1.RecreateRequest) (*v1.RecreateResponse, error)
 }
 

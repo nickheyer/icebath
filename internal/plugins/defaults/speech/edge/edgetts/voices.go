@@ -19,7 +19,7 @@ const VoicesEndpoint = "https://speech.platform.bing.com/consumer/speech/synthes
 
 // Voice is one read-aloud voice from Edge's voice list.
 type Voice struct {
-	// Name is the voice's full service spelling, which a synthesis request uses.
+	// Name is the full service voice identifier used in synthesis requests.
 	Name         string
 	ShortName    string
 	FriendlyName string
@@ -31,14 +31,13 @@ type Voice struct {
 	VoiceTag       VoiceTag
 }
 
-// VoiceTag is what the list says a voice suits and sounds like.
+// VoiceTag describes a voice's categories and personality traits.
 type VoiceTag struct {
 	ContentCategories  []string
 	VoicePersonalities []string
 }
 
-// Voices returns the voices Edge offers now, read through the environment's proxy and certificate authorities. When the service refuses
-// the request because the clock drifted, the request is sent again once with the service's clock.
+// Voices fetches available Edge voices through the configured proxy and root CAs, retrying once after clock skew correction on HTTP 403.
 func (c *Client) Voices(ctx context.Context, env httpx.Env) ([]Voice, error) {
 	for attempt := 0; ; attempt++ {
 		voices, response, err := c.voices(ctx, env)
@@ -48,7 +47,7 @@ func (c *Client) Voices(ctx context.Context, env httpx.Env) ([]Voice, error) {
 	}
 }
 
-// voices reads the voice list once, and returns the reply when the service answered.
+// voices performs a single HTTP request to fetch the Edge voice list.
 func (c *Client) voices(ctx context.Context, env httpx.Env) ([]Voice, *http.Response, error) {
 	query := url.Values{}
 	query.Set("trustedclienttoken", trustedClientToken)
@@ -66,11 +65,11 @@ func (c *Client) voices(ctx context.Context, env httpx.Env) ([]Voice, *http.Resp
 	request.Header.Set("Cookie", "muid="+strings.ToUpper(strs.Random(16))+";")
 	response, err := httpx.Client(env, connectTimeout).Do(request)
 	if err != nil {
-		return nil, nil, fmt.Errorf("Edge's voice list could not be read: %w", err)
+		return nil, nil, fmt.Errorf("failed to fetch Edge voice list: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, response, fmt.Errorf("Edge answered the list of its voices with HTTP %d", response.StatusCode)
+		return nil, response, fmt.Errorf("Edge voice list request returned HTTP %d", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 8<<20))
 	if err != nil {

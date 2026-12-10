@@ -1,33 +1,32 @@
 package hooks
 
-// Why a reply was stopped from outside before it ended, as agent_loop_stopped names it in invalidation_reason
+// Standard invalidation_reason values for agent_loop_stopped events.
 const (
-	// A user stopped it: /stop, the stop key of a window, the stop of a chat app or of an editor
+	// User-initiated stop via /stop, keyboard shortcut, chat command, or editor action.
 	StopAsked = "stop_command"
-	// A message sent while it ran stopped it to be answered next, as the session's settings have a message do
+	// Interrupted by a newer incoming message per session settings.
 	StopInterrupted = "interrupt_message"
-	// The window or the chat app left the session for a new one
+	// Client or chat switched to a new session.
 	StopNewSession = "new_command"
-	// The session was closed while it ran
+	// Session closed while the turn was running.
 	StopClosed = "session_closed"
-	// icebath was paused, which stops every reply
+	// icebath paused all active turns.
 	StopPaused = "pause"
-	// icebath stopped
+	// icebath is shutting down.
 	StopShutdown = "shutdown"
-	// The run that asked for the reply was cancelled, such as a scheduled job removed or one past the time it may take
+	// Caller cancelled the run (for example, a deleted or timed-out scheduled job).
 	StopRunCancelled = "run_cancelled"
-	// It asked for an approval or an answer in a run nobody watches
+	// Turn required interactive approval or input in an unattended run.
 	StopUnattended = "unattended"
-	// It was cancelled by what started it, for no cause it named
+	// Caller cancelled the turn without a specific reason.
 	StopCancelled = "cancelled"
-	// Another icebath took the conversation over, or the lease that keeps the conversation to this icebath could not be kept, so the reply
-	// stopped to keep the conversation whole, as upstream's session turn lease loss stops a turn
+	// Session turn lease was lost or taken over by another process.
 	StopLeaseLost = "session_turn_lease_lost"
-	// It made no progress for as long as the session's settings allow, so the liveness watchdog stopped it and let its lease go
+	// Liveness watchdog stopped the turn after exceeding the stall timeout and released its lease.
 	StopStalled = "turn_liveness_watchdog"
 )
 
-// Words of each cause, as a user reads why the reply stopped
+// Human-readable descriptions for standard stop reasons.
 var stopReasons = map[string]string{
 	StopAsked:        "Stop requested",
 	StopInterrupted:  "Interrupted by a new message",
@@ -35,14 +34,14 @@ var stopReasons = map[string]string{
 	StopClosed:       "Session ended while the turn was running",
 	StopPaused:       "icebath was paused",
 	StopShutdown:     "icebath shutting down",
-	StopRunCancelled: "The run that asked for the reply was cancelled",
-	StopUnattended:   "The agent asked something nobody was there to answer",
+	StopRunCancelled: "The run requesting the reply was cancelled",
+	StopUnattended:   "The agent requested input in an unattended run",
 	StopCancelled:    "The reply was cancelled",
-	StopLeaseLost:    "The reply lost the lease that keeps its conversation to this icebath",
-	StopStalled:      "The reply made no progress for too long",
+	StopLeaseLost:    "The turn lost its session lease",
+	StopStalled:      "The turn timed out without making progress",
 }
 
-// Why a reply stopped, in words, for the cause it stopped for. The cause itself for one icebath does not know
+// StopReason returns a human-readable explanation for cause, or cause itself if unknown.
 func StopReason(cause string) string {
 	if reason, ok := stopReasons[cause]; ok {
 		return reason
@@ -50,16 +49,16 @@ func StopReason(cause string) string {
 	return cause
 }
 
-// A reply of a session stopped from outside before it ended, with why. What the user sent meanwhile is answered next
+// LoopStopped is emitted when an active turn is halted externally before completion.
 type LoopStopped struct {
-	// Key of the chat the session talks to, the session itself where no chat does
+	// Routing key for the chat, or the session ID if unattached.
 	SessionKey string `json:"session_key"`
 	Session    string `json:"session_id"`
 	Platform   string `json:"platform"`
-	// Turn and task that were stopped, empty for a reply stopped before its turn began
+	// Interrupted turn and task IDs, or empty if halted before the turn started.
 	Turn string `json:"turn_id"`
 	Task string `json:"task_id"`
-	// Why it stopped, in words, and as one of the causes, such as stop_command
+	// Human-readable stop reason and canonical invalidation_reason code.
 	Reason       string `json:"reason"`
 	Invalidation string `json:"invalidation_reason"`
 }

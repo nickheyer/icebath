@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// A bot of the test's own: what it was asked, and what it answers each path with
+// bot mocks a Feishu Documents connection, recording issued requests and returning canned JSON responses.
 type bot struct {
 	asked   []string
 	bodies  []any
@@ -41,7 +41,7 @@ func (b *bot) Call(_ context.Context, method, path string, query url.Values, bod
 	return json.RawMessage(b.answers[path]), nil
 }
 
-// A host of the test's own, with the bot connected unless it is said to be gone
+// hosting mocks the gateway host, returning bot unless gone is true.
 type hosting struct {
 	bot  *bot
 	gone bool
@@ -77,12 +77,12 @@ func TestFeishuTools(t *testing.T) {
 		}
 	}
 	if len(defs) != 5 || sets["feishu_doc"] != 1 || sets["feishu_drive"] != 4 {
-		t.Fatalf("the tools are declared as %v", sets)
+		t.Fatalf("unexpected toolset counts: %v", sets)
 	}
 	env := &tools.Env{Config: cfg}
-	// The tools are offered once the profile has a bot
+	// Tools are offered only when AppID and AppSecret are configured.
 	if defs["feishu_doc_read"].Check(env) {
-		t.Error("the tools are offered without a bot")
+		t.Error("tools should not be offered without credentials")
 	}
 	if err := cfg.Set(feishuconfig.AppID, "cli_1"); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestFeishuTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !defs["feishu_doc_read"].Check(env) {
-		t.Error("the tools are not offered with a bot")
+		t.Error("tools should be offered once credentials are set")
 	}
 	call := func(name string, args map[string]any) map[string]any {
 		t.Helper()
@@ -107,27 +107,27 @@ func TestFeishuTools(t *testing.T) {
 	}
 	last := func() string { return b.asked[len(b.asked)-1] }
 
-	// A document is read as text: one of now, one of the older kind, and the one a wiki page holds
+	// Reading docx, legacy doc, and wiki-backed documents as plain text.
 	if got := call("feishu_doc_read", map[string]any{"doc_token": " DOCX "}); got["success"] != true || got["content"] != "The plan: ship in May." ||
 		last() != "GET /open-apis/docx/v1/documents/DOCX/raw_content" {
-		t.Errorf("the document reads %v, asked as %q", got, last())
+		t.Errorf("docx read = %v, request=%q", got, last())
 	}
 	if got := call("feishu_doc_read", map[string]any{"doc_token": "OLD", "file_type": "doc"}); got["content"] != "An older plan." {
-		t.Errorf("the older document reads %v", got)
+		t.Errorf("doc read = %v", got)
 	}
 	if got := call("feishu_doc_read", map[string]any{"doc_token": "WIKI", "file_type": "wiki"}); got["content"] != "The plan: ship in May." ||
 		b.asked[len(b.asked)-2] != "GET /open-apis/wiki/v2/spaces/get_node?token=WIKI" {
-		t.Errorf("the wiki page reads %v, asked as %q", got, b.asked)
+		t.Errorf("wiki read = %v, requests=%q", got, b.asked)
 	}
 	if got := call("feishu_doc_read", map[string]any{"doc_token": "BLANK"}); got["success"] != true || got["content"] != "" {
-		t.Errorf("a document that says nothing reads %v", got)
+		t.Errorf("blank document read = %v", got)
 	}
 	for _, c := range []struct {
 		args map[string]any
 		want string
 	}{
 		{map[string]any{}, "doc_token is required"},
-		{map[string]any{"doc_token": "S1", "file_type": "sheet"}, "A sheet can't be read as text"},
+		{map[string]any{"doc_token": "S1", "file_type": "sheet"}, "Cannot read sheet as text"},
 		{map[string]any{"doc_token": "NONE"}, "No content returned from document API"},
 	} {
 		if got := call("feishu_doc_read", c.args); !strings.HasPrefix(got["error"].(string), c.want) {
@@ -135,28 +135,28 @@ func TestFeishuTools(t *testing.T) {
 		}
 	}
 
-	// The comments of a file and the replies to one are listed as Feishu gives them
+	// Listing file comments and replies.
 	listed := call("feishu_drive_list_comments", map[string]any{"file_token": "DOCX", "is_whole": true, "page_size": 500, "page_token": "p2"})
 	if listed["has_more"] != false || len(listed["items"].([]any)) != 1 ||
 		last() != "GET /open-apis/drive/v1/files/DOCX/comments?file_type=docx&is_whole=true&page_size=100&page_token=p2&user_id_type=open_id" {
-		t.Errorf("the comments are %v, asked as %q", listed, last())
+		t.Errorf("list_comments = %v, request=%q", listed, last())
 	}
 	replies := call("feishu_drive_list_comment_replies", map[string]any{"file_token": "DOCX", "comment_id": "c1", "file_type": "doc", "page_size": 20})
 	if len(replies["items"].([]any)) != 1 || last() != "GET /open-apis/drive/v1/files/DOCX/comments/c1/replies?file_type=doc&page_size=20&user_id_type=open_id" {
-		t.Errorf("the replies are %v, asked as %q", replies, last())
+		t.Errorf("list_comment_replies = %v, request=%q", replies, last())
 	}
-	// A reply and a comment go as plain text, and say they were made
+	// Adding replies and whole-document comments.
 	replied := call("feishu_drive_reply_comment", map[string]any{"file_token": "DOCX", "comment_id": "c1", "content": "May is right."})
 	body, _ := json.Marshal(b.bodies[len(b.bodies)-1])
 	if replied["success"] != true || last() != "POST /open-apis/drive/v1/files/DOCX/comments/c1/replies?file_type=docx" ||
 		string(body) != `{"content":{"elements":[{"text_run":{"text":"May is right."},"type":"text_run"}]}}` {
-		t.Errorf("the reply gave %v, asked as %q with %s", replied, last(), body)
+		t.Errorf("reply_comment = %v, request=%q, body=%s", replied, last(), body)
 	}
 	added := call("feishu_drive_add_comment", map[string]any{"file_token": "DOCX", "content": "Looks good."})
 	body, _ = json.Marshal(b.bodies[len(b.bodies)-1])
 	if added["success"] != true || added["data"].(map[string]any)["comment_id"] != "c2" || last() != "POST /open-apis/drive/v1/files/DOCX/new_comments" ||
 		string(body) != `{"file_type":"docx","reply_elements":[{"text":"Looks good.","type":"text"}]}` {
-		t.Errorf("the comment gave %v, asked as %q with %s", added, last(), body)
+		t.Errorf("add_comment = %v, request=%q, body=%s", added, last(), body)
 	}
 	before := len(b.asked)
 	for name, want := range map[string]string{"feishu_drive_list_comments": "file_token is required",
@@ -164,27 +164,27 @@ func TestFeishuTools(t *testing.T) {
 		"feishu_drive_reply_comment":        "file_token, comment_id, and content are required",
 		"feishu_drive_add_comment":          "file_token and content are required"} {
 		if got := call(name, map[string]any{"file_type": "docx"}); got["error"] != want {
-			t.Errorf("%s without what it needs gave %v", name, got)
+			t.Errorf("%s missing required args = %v", name, got)
 		}
 	}
 	if len(b.asked) != before {
-		t.Errorf("a call without what it needs reached Feishu: %v", b.asked[before:])
+		t.Errorf("invalid call reached Feishu API: %v", b.asked[before:])
 	}
 
-	// What Feishu refuses is told with its code, and a bot that is not connected is said to be gone
-	b.refuse = &feishu.Refused{Code: 1069302, Message: "comment is whole"}
+	// API errors include Feishu error codes, and disconnected clients report unavailable.
+	b.refuse = &feishu.Refused{Code: 1069302, Message: "comment is closed"}
 	if got := call("feishu_drive_reply_comment", map[string]any{"file_token": "DOCX", "comment_id": "c1", "content": "x"}); got["error"] !=
-		"Reply comment failed: code=1069302 msg=comment is whole" {
-		t.Errorf("a refused reply gave %v", got)
+		"Reply comment failed: code=1069302 msg=comment is closed" {
+		t.Errorf("refused reply_comment = %v", got)
 	}
-	if got := call("feishu_doc_read", map[string]any{"doc_token": "DOCX"}); got["error"] != "Failed to read document: code=1069302 msg=comment is whole" {
-		t.Errorf("a refused read gave %v", got)
+	if got := call("feishu_doc_read", map[string]any{"doc_token": "DOCX"}); got["error"] != "Failed to read document: code=1069302 msg=comment is closed" {
+		t.Errorf("refused doc_read = %v", got)
 	}
 	h.gone = true
 	if got := call("feishu_doc_read", map[string]any{"doc_token": "DOCX"}); got["error"] != "Feishu client not available (Feishu is not connected)" {
-		t.Errorf("a read without a connection gave %v", got)
+		t.Errorf("disconnected doc_read = %v", got)
 	}
 	if got := call("feishu_drive_add_comment", map[string]any{"file_token": "DOCX", "content": "x"}); got["error"] != "Feishu client not available" {
-		t.Errorf("a comment without a connection gave %v", got)
+		t.Errorf("disconnected add_comment = %v", got)
 	}
 }

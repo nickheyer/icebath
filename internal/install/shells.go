@@ -12,29 +12,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A family of shells that read the same startup files and take the same lines
+// Shell identifies a shell family sharing RC files and PATH syntax.
 type Shell string
 
 const (
-	// bash, which reads .bashrc when it is interactive and the first of .bash_profile, .bash_login and .profile at sign-in
+	// Bash shell.
 	Bash Shell = "bash"
-	// zsh, which reads its files in ZDOTDIR when that names a folder, otherwise in the home
+	// Zsh shell (respecting ZDOTDIR).
 	Zsh Shell = "zsh"
-	// The POSIX shells sh, dash, ash and ksh, which read .profile at sign-in, as display managers do
+	// POSIX shells (sh, dash, ash, ksh).
 	Sh   Shell = "sh"
 	Fish Shell = "fish"
 	Nu   Shell = "nu"
-	// csh and tcsh
+	// C shells (csh, tcsh).
 	Csh Shell = "csh"
-	// PowerShell on Linux and macOS. On Windows the user PATH of the registry stands for every shell
+	// PowerShell on Unix (Windows uses the registry user PATH instead).
 	Pwsh Shell = "pwsh"
 )
 
-// Every family, in the order a report lists them
+// Shells lists supported shell families in display order.
 var Shells = []Shell{Bash, Zsh, Sh, Fish, Nu, Csh, Pwsh}
 
-// Family of a shell program by its name, such as bash of /bin/bash or -zsh of a login shell. Empty for a program that is no shell icebath
-// knows
+// ShellOf maps an executable name or path (such as /bin/bash or -zsh) to its Shell family, or empty if unknown.
 func ShellOf(program string) Shell {
 	name := strings.ToLower(strings.TrimPrefix(filepath.Base(strings.TrimSpace(program)), "-"))
 	switch strings.TrimSuffix(name, ".exe") {
@@ -56,8 +55,7 @@ func ShellOf(program string) Shell {
 	return ""
 }
 
-// Login shell of the user: SHELL, otherwise the one the system's record of accounts names for this user. Empty on Windows and when neither
-// says
+// LoginShell returns the current user's login shell from $SHELL or /etc/passwd, or empty on Windows.
 func LoginShell() string {
 	if runtime.GOOS == "windows" {
 		return ""
@@ -78,7 +76,7 @@ func LoginShell() string {
 	return ""
 }
 
-// Name of the family as a user reads it
+// Title returns the display name of the shell family.
 func (s Shell) Title() string {
 	switch s {
 	case Nu:
@@ -89,17 +87,16 @@ func (s Shell) Title() string {
 	return string(s)
 }
 
-// A startup file of a shell and when the shell reads it
+// Startup describes a shell RC file and when it is loaded.
 type Startup struct {
 	Path string
-	// Read by a login shell, such as the first one of a session or of a terminal of macOS, and by an interactive shell that is no login
+	// True if read by login or interactive shells.
 	Login, Interactive bool
-	// Read only when no earlier file of the shell marked First is there, as bash reads the first of its login files
+	// True if the shell stops checking subsequent First files once one exists.
 	First bool
 }
 
-// configFolder returns the program's configuration folder: under XDG_CONFIG_HOME when it is an absolute path, otherwise under
-// ~/.config, or on macOS and Windows the system's native folder when the program uses it
+// configFolder returns the configuration directory for program under XDG_CONFIG_HOME, native OS config dirs, or ~/.config.
 func configFolder(home, program string, native bool) string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); filepath.IsAbs(xdg) {
 		return filepath.Join(xdg, program)
@@ -117,7 +114,7 @@ func configFolder(home, program string, native bool) string {
 	return filepath.Join(home, ".config", program)
 }
 
-// Folder zsh reads its files in: ZDOTDIR when it names a folder, otherwise the home
+// zdotdir returns ZDOTDIR if absolute, otherwise home.
 func zdotdir(home string) string {
 	if zdot := strings.TrimSpace(os.Getenv("ZDOTDIR")); filepath.IsAbs(zdot) {
 		return zdot
@@ -125,7 +122,7 @@ func zdotdir(home string) string {
 	return home
 }
 
-// Startup files of the family under the home, in the order the shell reads them
+// Files returns the startup files for s in load order.
 func (s Shell) Files(home string) []Startup {
 	switch s {
 	case Bash:
@@ -158,8 +155,7 @@ func (s Shell) Files(home string) []Startup {
 	return nil
 }
 
-// Folders PowerShell keeps the profiles of the user in: its configuration folder on Linux and macOS, PowerShell and WindowsPowerShell
-// of the user's documents on Windows
+// powershellFolders returns PowerShell profile directories on Unix or Windows.
 func powershellFolders(home string) []string {
 	if runtime.GOOS != "windows" {
 		return []string{configFolder(home, "powershell", false)}
@@ -168,7 +164,7 @@ func powershellFolders(home string) []string {
 	return []string{filepath.Join(documents, "PowerShell"), filepath.Join(documents, "WindowsPowerShell")}
 }
 
-// Files of the family the marked lines go into: the interactive file and the login file a shell of the family reads, made when missing
+// Targets returns the RC files where s should add PATH configuration lines.
 func (s Shell) Targets(home string) []string {
 	switch s {
 	case Bash:
@@ -207,8 +203,7 @@ func (s Shell) Targets(home string) []string {
 	return nil
 }
 
-// Whether the user uses the family: it is their login shell, or a startup file of it, or the folder of its configuration, is there.
-// The POSIX shells always are, as login shells and display managers read .profile
+// Used reports whether s is the login shell or has existing RC files or config directories (POSIX sh is always treated as used).
 func (s Shell) Used(home, login string) bool {
 	if s == Sh || ShellOf(login) == s {
 		return true
@@ -230,12 +225,10 @@ func (s Shell) Used(home, login string) bool {
 	return false
 }
 
-// plainFolder matches the characters allowed in a marked line's folder, so the line does not need any quoting beyond its own quotes in
-// any shell
+// plainFolder matches directory paths safe to embed in shell PATH lines without extra escaping.
 var plainFolder = regexp.MustCompile(`^[A-Za-z0-9 _./+,@%~=-]+$`)
 
-// Folder as a line of the family writes it: under the home through $HOME, ${HOME} for csh, for the shells that read it so. The whole
-// path for nushell and PowerShell
+// written formats dir relative to home using $HOME or ${HOME} when supported by s.
 func written(s Shell, dir, home string) string {
 	if s == Nu || s == Pwsh || home == "" {
 		return dir
@@ -254,9 +247,7 @@ func written(s Shell, dir, home string) string {
 	return prefix + "/" + filepath.ToSlash(rel)
 }
 
-// PathLine returns the line that puts the folder first on the PATH for a shell in the family, only once however often the file is read.
-// It returns an empty line when the folder name contains a character that some shell can't accept unquoted, such as a quote, a dollar
-// or a colon
+// PathLine returns an idempotent shell line prepending dir to PATH, or empty if dir contains unsafe characters.
 func PathLine(s Shell, dir, home string) string {
 	if !plainFolder.MatchString(dir) || !filepath.IsAbs(dir) {
 		return ""
@@ -278,14 +269,13 @@ func PathLine(s Shell, dir, home string) string {
 	return ""
 }
 
-// Words of a line that sets a PATH, in any family
+// Substrings indicating a PATH assignment across supported shells.
 var pathWords = []string{"PATH", "fish_add_path", "fish_user_paths", "set path"}
 
-// Characters that may follow a folder named in a line, so .local/bin is not taken for .local/binaries
+// Delimiter characters allowed immediately after a directory path in an RC line.
 const folderEnd = ":\"' );\t}"
 
-// Whether a line of the startup file that is no comment puts the folder on the PATH: one that sets a PATH and names the folder, as
-// written, through $HOME, ${HOME} or ~, marked by icebath or written by the user or their system, such as Fedora's .bashrc
+// SetsPath reports whether any non-comment line in rc adds dir to PATH.
 func SetsPath(rc, dir, home string) bool {
 	read, err := readLines(rc)
 	if err != nil {
@@ -295,7 +285,7 @@ func SetsPath(rc, dir, home string) bool {
 	return slices.ContainsFunc(read.text, func(line string) bool { return setsLine(line, named) })
 }
 
-// Whether the line names the folder: the form, a slash after it allowed, followed by the end of the line or a character no name holds
+// names reports whether line contains form as a complete path token.
 func names(line, form string) bool {
 	for rest := line; ; {
 		at := strings.Index(rest, form)

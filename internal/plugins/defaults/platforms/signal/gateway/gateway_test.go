@@ -17,7 +17,7 @@ import (
 	signalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/signal/config"
 )
 
-// A signal-cli of the test's own: it streams the events given once and keeps the calls made of it
+// fake simulates signal-cli's SSE stream and JSON-RPC endpoint for tests.
 type fake struct {
 	mu     sync.Mutex
 	events []string
@@ -105,30 +105,30 @@ func TestReceive(t *testing.T) {
 	conn, heard := connected(t, api)
 	group := heard.Next(t)
 	if group.ID != "1700000000000|+1777" || group.Chat.ID != "group:R1JQ" || group.Chat.Kind != gateway.Group || group.Chat.Title != "Team" {
-		t.Errorf("the group message came as %+v", group)
+		t.Errorf("unexpected group message: %+v", group)
 	}
 	if group.Text != "hi @Bob" || !group.Mentioned || group.Reply == nil || !group.Reply.Own || group.Reply.ID != "1699999999000|+1555" {
-		t.Errorf("the text came as %q, mentioned %v, reply %+v", group.Text, group.Mentioned, group.Reply)
+		t.Errorf("unexpected text/mention/reply: text=%q mentioned=%v reply=%+v", group.Text, group.Mentioned, group.Reply)
 	}
 	if group.From.ID != "+1777" || group.From.Aliases[0] != "u-ada" || len(group.Files) != 1 || group.Files[0].Kind != gateway.Voice {
-		t.Errorf("the sender and file came as %+v, %+v", group.From, group.Files)
+		t.Errorf("unexpected sender or files: from=%+v files=%+v", group.From, group.Files)
 	}
 	body, err := conn.(gateway.Fetcher).Fetch(context.Background(), group.Files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "hi" {
-		t.Errorf("the file's bytes came as %q", data)
+		t.Errorf("unexpected fetched file bytes: %q", data)
 	}
 	if direct := heard.Next(t); direct.Text != "direct" || direct.Chat.ID != "+1777" || direct.Chat.Kind != gateway.Direct || !direct.Mentioned {
-		t.Errorf("the direct message came as %+v", direct)
+		t.Errorf("unexpected direct message: %+v", direct)
 	}
-	// A message its writer changed is known by the one it replaces, and one taken back by when it was sent
+	// Edits reuse the original message ID; remote deletes set Withdrawn.
 	if changed := heard.Next(t); changed.ID != "1700000003000|+1777" || !changed.Edited || changed.Text != "direct, reworded" || changed.Chat.ID != "+1777" {
-		t.Errorf("the changed message came as %+v", changed)
+		t.Errorf("unexpected edited message: %+v", changed)
 	}
 	if gone := heard.Next(t); gone.ID != "1700000000000|+1777" || !gone.Withdrawn || gone.Chat.ID != "group:R1JQ" || gone.Text != "" {
-		t.Errorf("the message taken back came as %+v", gone)
+		t.Errorf("unexpected deleted message: %+v", gone)
 	}
 }
 
@@ -138,10 +138,10 @@ func TestSend(t *testing.T) {
 	ctx := context.Background()
 	rendered := markup.Render("**bold** and `code` 😀 *it*", dialect)
 	if plain, marks := ranges(rendered); plain != "bold and code 😀 it" || !reflect.DeepEqual(marks, []string{"0:4:BOLD", "9:4:MONOSPACE", "17:2:ITALIC"}) {
-		t.Fatalf("the styles are %q with %v", plain, marks)
+		t.Fatalf("unexpected ranges: plain=%q marks=%v", plain, marks)
 	}
 	if got := measure(rendered); got != 19 {
-		t.Errorf("the styled text measures %d, want 19", got)
+		t.Errorf("measure = %d, want 19", got)
 	}
 	sent, err := conn.Send(ctx, gateway.Chat{ID: "group:R1JQ", Kind: gateway.Group}, gateway.Outgoing{Text: rendered, Reply: "1700000000000|+1777"})
 	if err != nil || sent.ID() != "1700000009000|+1555" {
@@ -150,31 +150,31 @@ func TestSend(t *testing.T) {
 	send := api.made("send")[0]
 	if send["groupId"] != "R1JQ" || send["message"] != "bold and code 😀 it" || send["account"] != "+1555" ||
 		send["quoteAuthor"] != "+1777" || send["quoteTimestamp"] != float64(1700000000000) || len(send["textStyle"].([]any)) != 3 {
-		t.Errorf("the message went as %v", send)
+		t.Errorf("unexpected send RPC params: %v", send)
 	}
 	if err := conn.(gateway.Editor).Edit(ctx, gateway.Chat{ID: "+1777"}, sent.ID(), gateway.Outgoing{Text: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	if edit := api.made("send")[1]; edit["editTimestamp"] != float64(1700000009000) || fmt.Sprint(edit["recipient"]) != "[+1777]" {
-		t.Errorf("the edit went as %v", edit)
+		t.Errorf("unexpected edit RPC params: %v", edit)
 	}
-	// A mark on something that is no message of Signal is refused rather than dropped
+	// Reacting to an invalid message ID returns Refusal.
 	if err := conn.(gateway.Reactor).React(ctx, gateway.Chat{ID: "+1777"}, "nothing", "👀"); err == nil {
-		t.Error("a mark on no message was taken")
+		t.Error("expected Refusal for invalid reaction target")
 	} else if _, refused := err.(*gateway.Refusal); !refused {
-		t.Errorf("a mark on no message gave %v", err)
+		t.Errorf("expected Refusal, got %v", err)
 	}
 	if err := conn.(gateway.Reactor).React(ctx, gateway.Chat{ID: "+1777"}, "1700000000000|+1777", "👀"); err != nil {
 		t.Fatal(err)
 	}
 	if mark := api.made("sendReaction")[0]; mark["emoji"] != "👀" || mark["targetAuthor"] != "+1777" || mark["remove"] != false {
-		t.Errorf("the mark went as %v", mark)
+		t.Errorf("unexpected sendReaction RPC params: %v", mark)
 	}
 	if err := conn.(gateway.Typer).Typing(ctx, gateway.Chat{ID: "+1777"}); err != nil || len(api.made("sendTyping")) != 1 {
-		t.Errorf("writing was shown with %v, %v", api.made("sendTyping"), err)
+		t.Errorf("unexpected Typing result: calls=%v err=%v", api.made("sendTyping"), err)
 	}
 	_, err = conn.Send(ctx, gateway.Chat{ID: "+1999"}, gateway.Outgoing{Text: "x"})
 	if _, ok := err.(*gateway.Refusal); !ok {
-		t.Errorf("a person on no Signal gave %v, want a refusal for good", err)
+		t.Errorf("expected Refusal for unregistered recipient, got %v", err)
 	}
 }

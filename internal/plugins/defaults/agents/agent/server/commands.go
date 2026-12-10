@@ -30,7 +30,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shows the session's title, or sets one the user chose
+// Title returns or updates the session's title.
 func (a *Agent) Title(id, title string) (string, error) {
 	store, err := a.store()
 	if err != nil {
@@ -58,12 +58,12 @@ func (a *Agent) Title(id, title string) (string, error) {
 		return "", err
 	}
 	if session.GetTitle() == "" {
-		return "This session has no title yet. Give it one with /title followed by the title.", nil
+		return "This session has no title yet. Set a title with /title followed by the title.", nil
 	}
 	return "This session is titled “" + session.GetTitle() + "”.", nil
 }
 
-// Sends the last message the user sent again, the replies to it taken back, as a message of whoever asked for it
+// Retry rewinds the last user message and its replies, then re-enqueues that message for the caller.
 func (a *Agent) Retry(ctx context.Context, id string) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -87,29 +87,27 @@ func (a *Agent) Retry(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	// A summary carrier is sent again as the turn it carries, without the handoff the rewind kept for the model, and a message a
-	// pre_llm_call hook withheld as what the user typed, never its stand-in text
+	// Re-send summary carriers as the original user turn without rewind handoff text, and withheld messages using raw user text.
 	if contexts.IsSummary(last) || last.GetWithheld() != "" {
 		last = rewound.Live
 	}
 	r.mu.Lock()
 	principal := a.principalOf(r)
 	r.mu.Unlock()
-	// The message sent again is the turn of whoever sent /retry, as a message a command queues for its sender is
+	// This attributes the retried turn to the /retry caller.
 	by, _ := ctx.Value(sentByKey{}).(sentBy)
-	// The message is admitted before it queues, outside the run's lock, as a message the user sends is: a refusal of the admission ledger
-	// reaches the user, and a message the store could not record queues all the same and runs without its row
+	// The message is admitted outside r.mu before queuing. Admission refusals return to the user, while store failures log and queue without a ledger row.
 	admission, err := a.admitNow(r, principal, "", last.GetText(), nil, nil, byline{author: by.author})
 	switch {
 	case err != nil && refusedFor(err):
 		r.ledger.forget(admission)
 		return a.turnRefusal(a.ctx, r, err)
 	case err != nil:
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not record the message sent to the session")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to record session message")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// The message sent again was sent before anything that waits, so it goes first, and what was held behind it goes after it
+	// This inserts the retried message ahead of any queued messages.
 	again := resent(last).admitted(admission)
 	again.seq = r.next()
 	again.author, again.asker, again.viewer = by.author, by.asker, by.window && len(r.life.clients) > 0
@@ -119,8 +117,7 @@ func (a *Agent) Retry(ctx context.Context, id string) error {
 	return a.kick(r)
 }
 
-// A message the user sent as it is sent again: the text the model was sent, without the note of skill changes the turn adds again if it is
-// still news, shown as the user typed it
+// resent strips dynamic skill-change notes from a retried message while preserving its display text.
 func resent(message *sessionsv1.Message) queued {
 	text := skills.Unnoted(cmp.Or(message.GetSent(), message.GetText()))
 	if text == message.GetText() {
@@ -129,14 +126,13 @@ func resent(message *sessionsv1.Message) queued {
 	return queued{text: text, display: message.GetText()}
 }
 
-// Refusal of /retry in a session with no message of the user's
-var errNothingToRetry = errors.New("You haven't sent a message in this session yet, so there is nothing to send again.")
+// errNothingToRetry is returned when /retry is called on a session with no user messages.
+var errNothingToRetry = errors.New("You haven't sent a message in this session yet, so there is nothing to retry.")
 
-// Refusal of a command that needs the session idle
+// replyRunning is returned by commands that require an idle session.
 const replyRunning = "A reply is still running. Stop it first, then try again."
 
-// Takes back the last messages the user sent and the replies to them: the line naming the files the undone turns changed, which /rollback
-// restores, empty when they changed none or snapshots don't serve the session
+// Undo rewinds the last count user turns and returns a /rollback hint if snapshots track changed files.
 func (a *Agent) Undo(id string, count int) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -149,8 +145,7 @@ func (a *Agent) Undo(id string, count int) (string, error) {
 	return a.undoHint(r, since), nil
 }
 
-// Takes back the count's last messages the user sent and everything after the earliest of them, called outside the run's lock: when the
-// undone span began, the time of that message or of the newest message kept when that is later
+// rewind rewinds the last count user turns (outside r.mu) and returns the rewound span's start timestamp.
 func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	r.mu.Lock()
 	busy := r.busy
@@ -164,9 +159,9 @@ func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	}
 	switch {
 	case len(sent) == 0:
-		return time.Time{}, errors.New("You haven't sent a message in this session yet, so there is nothing to take back.")
+		return time.Time{}, errors.New("You haven't sent a message in this session yet, so there is nothing to undo.")
 	case count > len(sent):
-		return time.Time{}, fmt.Errorf("This session only has %s from you to undo.", strs.Count(len(sent), "message"))
+		return time.Time{}, fmt.Errorf("This session only has %s to undo.", strs.Count(len(sent), "message"))
 	}
 	target := sent[len(sent)-count]
 	since := a.spanStart(r, target)
@@ -176,8 +171,7 @@ func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	return since, nil
 }
 
-// When a span of the session undone from the message began: the message's time, or the newest time of the messages before it when that
-// is later, summaries left out. Zero when none is known
+// spanStart returns the start time of the rewound span (the target time or latest prior non-summary message time).
 func (a *Agent) spanStart(r *run, target *sessionsv1.Message) time.Time {
 	var since time.Time
 	if target.GetTime() != nil {
@@ -200,8 +194,7 @@ func (a *Agent) spanStart(r *run, target *sessionsv1.Message) time.Time {
 	return since
 }
 
-// Line naming the files of the session's project that changed since the span began, from the snapshot it began from, pointing at
-// /rollback. Empty when none did or snapshots don't serve the session
+// undoHint returns a /rollback hint listing files modified since since, or "" if unavailable or unchanged.
 func (a *Agent) undoHint(r *run, since time.Time) string {
 	if since.IsZero() {
 		return ""
@@ -222,12 +215,10 @@ func (a *Agent) undoHint(r *run, since time.Time) string {
 	if len(files) == 0 {
 		return ""
 	}
-	return "Your files keep the changes those replies made: " + strs.And(files) + ". To undo them, type /rollback and restore a checkpoint."
+	return "Your files still have the changes from those replies: " + strs.And(files) + ". Run /rollback to restore a checkpoint."
 }
 
-// The messages of the session that the model sees and, oldest first, the user turns among them, read outside the run's lock: the turns
-// the store's rewind counts, a summary carrier among them when it carries a turn the user sent, so an ordinal of these names the turn
-// RewindTurn takes back
+// sent returns the model-visible history and the active user turns eligible for rewind (outside r.mu).
 func (a *Agent) sent(r *run) (history, sent []*sessionsv1.Message, err error) {
 	store, err := a.store()
 	if err != nil {
@@ -260,10 +251,7 @@ func (a *Agent) sent(r *run) (history, sent []*sessionsv1.Message, err error) {
 	return history, sent, nil
 }
 
-// Takes back the user turn at the ordinal of the turns sent counts, the row target, and everything after it, telling the watchers how
-// many of the shown messages are kept, called outside the run's lock. The store rewinds in one write that holds the history the run read
-// and keeps the handoff of a summary carrier for the model, so the turn goes and the summary stays together or not at all, and a history
-// changed since it was read refuses. With retry the turn must be one that can be sent again. It returns what the rewind did
+// takeBack atomically rewinds the turn at ordinal, forgets cached state past target, and notifies watchers about the updated message count.
 func (a *Agent) takeBack(r *run, history []*sessionsv1.Message, ordinal int, target int64, retry bool) (sessions.TurnRewind, error) {
 	store, err := a.store()
 	if err != nil {
@@ -286,7 +274,7 @@ func (a *Agent) takeBack(r *run, history []*sessionsv1.Message, ordinal int, tar
 	return rewound, nil
 }
 
-// Answers the session's approval prompts yes, the oldest, the one named or all of them, giving how many were answered
+// Approve resolves one or all pending approval prompts with yes.
 func (a *Agent) Approve(id string, answer approvals.Answer) (int, error) {
 	if _, err := a.run(id); err != nil {
 		return 0, err
@@ -298,7 +286,7 @@ func (a *Agent) Approve(id string, answer approvals.Answer) (int, error) {
 	return count, nil
 }
 
-// Deny answers the session's approval prompts no, with the full reason the user gave for the agent to read.
+// Deny rejects one or all pending approval prompts with the trimmed reason.
 func (a *Agent) Deny(id string, answer approvals.Answer) (int, error) {
 	if _, err := a.run(id); err != nil {
 		return 0, err
@@ -331,7 +319,7 @@ func (a *Agent) ApproveCard(id string, answer approvals.Answer, may func(approva
 	return count, nil
 }
 
-// Flips Skip approvals in this session for the session, through the one function of that switch, with the note it gives
+// Yolo toggles session-wide approval skipping and returns its status message.
 func (a *Agent) Yolo(id string) (string, error) {
 	if _, err := a.run(id); err != nil {
 		return "", err
@@ -339,7 +327,7 @@ func (a *Agent) Yolo(id string) (string, error) {
 	return a.approvals.Skip(id, !a.approvals.Skips(id))
 }
 
-// Tells the watchers of a session this process holds how it stands once whether it skips approvals changed, whichever way that was
+// skipped notifies watchers when approval-skipping changes for a locally owned session.
 func (a *Agent) skipped(id string) {
 	a.mu.Lock()
 	r := a.runs[id]
@@ -349,7 +337,7 @@ func (a *Agent) skipped(id string) {
 	}
 }
 
-// Asks before a slash command that deletes or resets something: whether to go ahead, and what to add to its reply
+// Confirm prompts for user confirmation before destructive slash commands.
 func (a *Agent) Confirm(ctx context.Context, id, command, detail string) (bool, string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -371,7 +359,7 @@ func (a *Agent) Confirm(ctx context.Context, id, command, detail string) (bool, 
 	return ok, note, nil
 }
 
-// What /reasoning alone says outside this app: the effort of the session and what can be chosen
+// EffortNow formats the session's current reasoning effort and available options for /reasoning.
 func (a *Agent) EffortNow(id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -385,7 +373,7 @@ func (a *Agent) EffortNow(id string) (string, error) {
 		"is set for this model in every session.", nil
 }
 
-// What /busy alone says outside this app: what enter does while the agent works in the session
+// BusyNow formats the session's busy-input mode for /busy.
 func (a *Agent) BusyNow(id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -394,7 +382,7 @@ func (a *Agent) BusyNow(id string) (string, error) {
 	return "Enter while busy is " + a.shownBusy(r) + " in this session.", nil
 }
 
-// What /model alone says outside this app: the model in effect for the session and the models its provider offers
+// ModelNow formats the active model, metadata, and available catalog IDs for /model.
 func (a *Agent) ModelNow(ctx context.Context, id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -424,8 +412,7 @@ func (a *Agent) ModelNow(ctx context.Context, id string) (string, error) {
 	return out.String(), nil
 }
 
-// What the provider the switch lands on, the one named or the session's own, makes of the model it names. Taken when the switch can't be
-// routed yet, which the switch itself then says
+// checkModel validates model on the target provider, accepting it if the route cannot be resolved yet.
 func (a *Agent) checkModel(ctx context.Context, r *run, name, model string) models.Verdict {
 	settings := a.settings(r)
 	instance, ok := a.provider(settings, name)
@@ -444,9 +431,7 @@ func (a *Agent) checkModel(ctx context.Context, r *run, name, model string) mode
 	return a.models.Host().Validate(ctx, settings, route)
 }
 
-// Model of a route of the session as a user reads it, as the settings it was read from write it: the model the session holds to, or a
-// subagent's fixed one, as it is. Otherwise the one its settings name, a shortcut's as the shortcut writes it, otherwise the default of its
-// provider
+// shownRoute returns the display model string for the session, preserving configured aliases and subagent pins.
 func (a *Agent) shownRoute(r *run, instance provider.Instance, route provider.Route) string {
 	r.mu.Lock()
 	own, c := r.model, r.child
@@ -457,7 +442,7 @@ func (a *Agent) shownRoute(r *run, instance provider.Instance, route provider.Ro
 	return shownModel(a.settings(r), instance, agentconfig.Model, route.Model)
 }
 
-// Model of a fallback route as the fallback models of the settings write it, every ${NAME} kept. As it is when none of them names it
+// shownFallback returns the configured fallback entry string (preserving ${VAR} references), or route.Model.
 func (a *Agent) shownFallback(settings *config.Config, route provider.Route) string {
 	resolver := a.resolver()
 	for _, item := range settings.Items(agentconfig.Fallbacks) {
@@ -466,7 +451,7 @@ func (a *Agent) shownFallback(settings *config.Config, route provider.Route) str
 			if id != route.Provider || model != route.Model {
 				continue
 			}
-			// The item names the model alone where it reads as that one entry, and as written a reference to several names none
+			// Only use the written suffix when the item expands to a single fallback entry.
 			if _, as, cut := strings.Cut(strings.TrimSpace(item.Written), ":"); cut && len(item.Used) == 1 {
 				return strings.TrimSpace(as)
 			}
@@ -526,7 +511,7 @@ func (a *Agent) Status(id string) (string, error) {
 	r.mu.Unlock()
 	if active.Model != "" {
 		settings := a.settings(r)
-		fmt.Fprintf(&out, "- **Fallback** `%s` · %s, while `%s` · %s can't be used\n", a.shownFallback(settings, active),
+		fmt.Fprintf(&out, "- **Fallback** `%s` · %s (while `%s` · %s is unavailable)\n", a.shownFallback(settings, active),
 			a.providerTitle(settings, active.Provider), a.shownRoute(r, instance, primary), a.providerTitle(settings, primary.Provider))
 	}
 	fmt.Fprintf(&out, "- **Messages** %s\n", strs.Number(float64(len(messages))))
@@ -557,9 +542,7 @@ func (a *Agent) Status(id string) (string, error) {
 	return out.String(), nil
 }
 
-// /approvals as the server runs it, for chat apps and icebath chat: alone it says When to ask and how the session stands against it. A mode
-// is the shortcut to When to ask, and with --session, or --session alone, to Skip approvals in this session. Each goes through the one function
-// of its control and answers with its note
+// Approvals handles /approvals by displaying status, toggling session skip, or updating the profile approval mode.
 func (a *Agent) Approvals(id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -588,15 +571,14 @@ func (a *Agent) Approvals(id, argument string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// What the session was started with wins in it over the profile's mode
+	// A session-level Mode overrides the profile setting.
 	if own := approvals.Mode(a.settings(r)); own != mode && a.approvals.Winning(a.settings(r)) == "" {
-		note += " This session started with Mode set to " + approvals.ModeShown(a.settings(r)) + ", which wins in it."
+		note += " This session started with Mode set to " + approvals.ModeShown(a.settings(r)) + ", which takes precedence."
 	}
 	return note, nil
 }
 
-// Shows the profile the session runs on, or runs it on another from now on. The provider, model and effort it picked and the accounts it
-// was held to are forgotten, since they were those of the profile it ran on
+// Profile shows or switches the session's profile, clearing per-profile provider, model, effort, and account overrides.
 func (a *Agent) Profile(id, name string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -607,12 +589,12 @@ func (a *Agent) Profile(id, name string) (string, error) {
 	r.mu.Unlock()
 	if name = strings.ToLower(strings.TrimSpace(name)); name == "" {
 		dir := a.config.ProfileDir(current)
-		return fmt.Sprintf("This session runs on the profile %s, kept in %s. Type /profile and a name to switch it to another.",
+		return fmt.Sprintf("This session uses profile %s (stored in %s). Run /profile <name> to switch.",
 			profile.Label(current, profile.ReadMeta(dir).DisplayName), fsx.Tilde(dir)), nil
 	}
 	switch {
 	case name == current:
-		return "This session already runs on the profile " + name + ".", nil
+		return "This session already uses profile " + name + ".", nil
 	case !a.config.Exists(name):
 		return "", a.noProfile(id, name, current)
 	case busy:
@@ -628,7 +610,7 @@ func (a *Agent) Profile(id, name string) (string, error) {
 	r.mu.Lock()
 	r.profile, r.provider, r.model, r.effort = name, "", "", ""
 	r.mu.Unlock()
-	// What it held of its own named the providers of the profile it ran on, and the accounts of theirs it was held to
+	// Clear profile-specific provider, model, effort, and account overrides.
 	dropped := map[string]any{agentconfig.Provider: nil, agentconfig.Model: nil, agentconfig.ReasoningEffort: nil}
 	for key := range r.own() {
 		if strings.HasPrefix(key, providerconfig.Key+".") {
@@ -638,11 +620,10 @@ func (a *Agent) Profile(id, name string) (string, error) {
 	if err := a.keepOwn(a.ctx, r, dropped); err != nil {
 		return "", err
 	}
-	return "This session runs on the profile " + name + " from now on.", nil
+	return "Switched this session to profile " + name + ".", nil
 }
 
-// Refusal of /profile with a name no profile has, listing those the session can move to. With none other, outside this app it names the
-// command that makes one
+// noProfile returns an error listing available profiles or suggesting /profiles if none exist.
 func (a *Agent) noProfile(id, name, current string) error {
 	names, err := profile.Names(a.config)
 	if err != nil {
@@ -650,12 +631,12 @@ func (a *Agent) noProfile(id, name, current string) error {
 	}
 	others := slices.DeleteFunc(names, func(other string) bool { return other == current })
 	if len(others) > 0 {
-		return fmt.Errorf("There is no profile named %s. You can choose %s.", name, strs.Or(others))
+		return fmt.Errorf("No profile named %s. Available profiles: %s.", name, strs.Or(others))
 	}
-	refusal := fmt.Sprintf("There is no profile named %s, and %s is the only one.", name, current)
+	refusal := fmt.Sprintf("No profile named %s (%s is the only profile).", name, current)
 	if store, err := a.store(); err == nil {
 		if session, err := store.Get(a.ctx, id); err == nil && platformOf(session) != "tui" {
-			refusal += " Make it in /profiles."
+			refusal += " Create a profile in /profiles."
 		}
 	}
 	return errors.New(refusal)

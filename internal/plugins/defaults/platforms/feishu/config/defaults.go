@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Feishu has: group chats, names people call the bot by, other bots, and the ids Feishu gives people per app
+// Shape defines Feishu access rules: group chats, @mentions, other bots, and ou_ open IDs.
 var Shape = access.Shape{Env: "FEISHU", Groups: true, Mentions: true, Bots: true, ID: "an open ID starting with ou_"}
 
 func Register(cfg *config.Config) {

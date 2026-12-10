@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The reports shared and kept online, each with when it is deleted
+// pastes manages the list view of shared debug reports pending deletion.
 type pastes struct {
 	r      *report
 	list   *cards.List
@@ -24,13 +24,13 @@ type pastes struct {
 	err    error
 }
 
-// Shows the reports kept online over the report
+// pastes pushes the shared reports list onto the report view.
 func (r *report) pastes() tea.Cmd {
 	p := r.pasteList()
 	return tea.Batch(r.hub.Push(p.list), p.load())
 }
 
-// Opens on the reports kept online
+// openPastes opens the shared reports list screen directly.
 func (r *report) openPastes() tea.Cmd {
 	p := r.pasteList()
 	hub, cmd := r.kit.Show(Screen, p.list)
@@ -38,7 +38,7 @@ func (r *report) openPastes() tea.Cmd {
 	return tea.Batch(cmd, p.load())
 }
 
-// Opens on the reports kept online and deletes the pastes at the addresses
+// deleteNow opens the shared reports list and deletes the given paste URLs.
 func (r *report) deleteNow(addresses []string) tea.Cmd {
 	p := r.pasteList()
 	hub, cmd := r.kit.Show(Screen, p.list)
@@ -98,10 +98,10 @@ func (r *report) pasteList() *pastes {
 	return p
 }
 
-// Reads the reports kept online again
+// load fetches pending shared pastes from the server.
 func (p *pastes) load() tea.Cmd {
 	r := p.r
-	r.hub.Busy("Reading the reports kept online...")
+	r.hub.Busy("Loading shared reports...")
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
 		listed, err := r.service.Pending(r.kit.Env.Ctx, &debugv1.PendingRequest{})
 		return func() tea.Cmd {
@@ -119,7 +119,7 @@ func (p *pastes) load() tea.Cmd {
 	})
 }
 
-// Deletes the pastes at the addresses, then reads the reports kept online again
+// remove deletes the specified paste URLs and reloads the pending list.
 func (p *pastes) remove(addresses []string) tea.Cmd {
 	r := p.r
 	r.hub.Busy("Deleting...")

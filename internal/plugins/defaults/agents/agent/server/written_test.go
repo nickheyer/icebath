@@ -10,29 +10,28 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The model a session runs on is told as the settings write it, ${NAME} and all, to the API, in /status and to editors, while the session
-// runs on what the variable holds
+// Configured env-var model references (${NAME}) remain literal in the API, /status, and editor choice titles while resolving at execution.
 func TestModelsAreToldAsWritten(t *testing.T) {
 	agent, cfg, store, wires, id := chatting(t)
 	wires.Register(&taped{})
 	settings := cfg.In("default")
 	t.Setenv("ICEBATH_TEST_DEFAULT_MODEL", "a3")
 	t.Setenv("ICEBATH_TEST_MAIN_MODEL", "a2")
-	// The default model of the provider, written as a reference
+	// Provider default model specified as an env-var reference.
 	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "${ICEBATH_TEST_DEFAULT_MODEL}"); err != nil {
 		t.Fatal(err)
 	}
 	if name, model := agent.Answers().Main(settings); name != "acme" || model != "${ICEBATH_TEST_DEFAULT_MODEL}" {
-		t.Errorf("the API reports that the profile answers with model %q from provider %q", model, name)
+		t.Errorf("Answers().Main() = (%q, %q), want provider %q and literal %q", name, model, "acme", "${ICEBATH_TEST_DEFAULT_MODEL}")
 	}
 	said, err := agent.Status(id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(said, "`${ICEBATH_TEST_DEFAULT_MODEL}`") || strings.Contains(said, "`a3`") {
-		t.Errorf("/status says %q", said)
+		t.Errorf("/status = %q", said)
 	}
-	// The model new sessions use and the models picked for the provider, written as references
+	// Agent model and provider model list specified as env-var references.
 	if err := settings.Set(agentconfig.Model, "${ICEBATH_TEST_MAIN_MODEL}"); err != nil {
 		t.Fatal(err)
 	}
@@ -40,20 +39,20 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, model := agent.Answers().Main(settings); model != "${ICEBATH_TEST_MAIN_MODEL}" {
-		t.Errorf("the API is told the profile answers with %q", model)
+		t.Errorf("Answers().Main() returned %q, want ${ICEBATH_TEST_MAIN_MODEL}", model)
 	}
-	// The session that ran keeps the model it was fixed with, as written, whatever the profile says later
+	// Existing session retains its bound literal model reference after profile changes.
 	if said, err = agent.Status(id); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_DEFAULT_MODEL}`") ||
 		strings.Contains(said, "${ICEBATH_TEST_MAIN_MODEL}") || strings.Contains(said, "`a3`") {
-		t.Errorf("/status of the session that ran says %q, %v", said, err)
+		t.Errorf("existing session /status = %q, err=%v", said, err)
 	}
-	// A session made after the change takes the profile's model as written
+	// New sessions inherit the updated profile model reference.
 	made, err := store.Create(context.Background(), &sessionsv1.Session{Directory: t.TempDir(), Profile: "default", Source: "testapp"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if said, err = agent.Status(made.GetId()); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_MAIN_MODEL}`") || strings.Contains(said, "`a2`") {
-		t.Errorf("/status says %q, %v", said, err)
+		t.Errorf("new session /status = %q, err=%v", said, err)
 	}
 	session, err := store.Get(context.Background(), made.GetId())
 	if err != nil {
@@ -61,15 +60,15 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 	}
 	options := agent.Editors().Options(settings, session)
 	if len(options) == 0 || options[0].ID != "model" {
-		t.Fatalf("an editor is offered %+v", options)
+		t.Fatalf("got editor options %+v, want model option first", options)
 	}
 	picking := options[0]
 	var titles []string
 	for _, choice := range picking.Choices {
 		titles = append(titles, choice.Value+" as "+choice.Title)
 	}
-	// Each choice holds the session to the model the variable holds, and is titled as the settings write it
+	// Editor choices bind resolved model values while displaying unexpanded setting titles.
 	if picking.Value != "acme/a2" || len(titles) != 2 || titles[0] != "acme/a2 as ${ICEBATH_TEST_MAIN_MODEL}" || titles[1] != "acme/a1 as a1" {
-		t.Errorf("an editor is offered %q at %q", titles, picking.Value)
+		t.Errorf("got model choices %q at %q", titles, picking.Value)
 	}
 }

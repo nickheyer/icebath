@@ -10,7 +10,7 @@ import (
 	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
 )
 
-// What sets the job's next run apart from its schedule, as the app shows it: the rung its ladder waits for, and the hold that holds it
+// setApart populates retry and provider-hold status fields on the protobuf job record.
 func setApart(out *cronv1.Job, job *Job, hold *outages.Hold) {
 	if job.Retry != nil {
 		out.RetryAt, out.RetryAttempt, out.Retries = stamp(job.Retry.At), int32(job.Retry.Attempt), int32(len(outages.Rungs))
@@ -20,13 +20,13 @@ func setApart(out *cronv1.Job, job *Job, hold *outages.Hold) {
 	}
 }
 
-// The hold as the app shows it, with how many of the jobs it holds
+// holdRecord converts an outage hold and its affected job count to protobuf.
 func holdRecord(h *outages.Hold, held int) *cronv1.Hold {
 	return &cronv1.Hold{Provider: h.Provider, Until: stamp(h.Until), Since: stamp(h.Since), Job: h.Job, Kind: h.Kind, Error: h.Error, Main: h.Main,
 		Held: int32(held)}
 }
 
-// The holds on the profile's jobs now, the soonest to lift first, each with how many of the jobs it holds
+// holds returns active provider holds for the profile, ordered by expiration, with affected job counts.
 func (s *service) holds(cfg *config.Config, jobs []*Job) []*cronv1.Hold {
 	book, now := s.scheduler.Holds(cfg), time.Now()
 	var out []*cronv1.Hold
@@ -54,7 +54,7 @@ func (s *service) Lift(ctx context.Context, request *cronv1.LiftRequest) (*cronv
 	return &cronv1.LiftResponse{Hold: holdRecord(h, 0), Said: liftSaid(h)}, nil
 }
 
-// What lifting a hold did, in a sentence
+// liftSaid returns the confirmation message after lifting a provider delay.
 func liftSaid(h *outages.Hold) string {
-	return "Lifted the delay on " + h.Provider + ". Its jobs run again at the next check, and each missed run follows its catch-up setting."
+	return "Lifted the delay on " + h.Provider + ". Its jobs will resume at the next check, and missed runs will follow each job's catch-up setting."
 }

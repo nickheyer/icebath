@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// What a refusal of the store is about, by which a caller tells one from another
+// cause classifies store refusal errors for errors.Is matching.
 type cause int
 
 const (
@@ -16,7 +16,7 @@ const (
 	causeClosed
 )
 
-// What the store refuses with, in words a user reads. errors.Is tells what it is about by the values below, whatever its words
+// Refusal is a user-facing store error matched by cause via errors.Is.
 type Refusal struct {
 	cause   cause
 	Message string
@@ -24,32 +24,31 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.Message }
 
-// Whether the target is a refusal about the same thing
+// Is reports whether target is a Refusal with the same cause.
 func (r *Refusal) Is(target error) bool {
 	other, ok := target.(*Refusal)
 	return ok && other.cause == r.cause
 }
 
-// A refusal about the cause, in the words given
+// refuse constructs a formatted Refusal for about.
 func refuse(about cause, format string, args ...any) *Refusal {
 	return &Refusal{cause: about, Message: fmt.Sprintf(format, args...)}
 }
 
-// What the store refuses for, each matched by errors.Is whatever words the refusal at hand carries
+// Sentinel refusal errors returned by the mail store.
 var (
-	// Something asked of the store is not well formed, such as an id or a message too long
+	// ErrInvalid indicates a malformed ID or message payload.
 	ErrInvalid = &Refusal{cause: causeInvalid, Message: "That bot message is not valid."}
-	// No delivery of the id is kept
-	ErrNoDelivery = &Refusal{cause: causeNoDelivery, Message: "There is no message with that id. /bots messages lists the messages."}
-	// A delivery of the id is kept that carries something else
+	// ErrNoDelivery indicates no delivery exists for the given ID.
+	ErrNoDelivery = &Refusal{cause: causeNoDelivery, Message: "No message exists with that ID. Run /bots messages to list messages."}
+	// ErrTaken indicates the ID already belongs to a different message payload.
 	ErrTaken = &Refusal{cause: causeTaken, Message: "A different message with that id already exists. Send it under a " +
 		"new id."}
-	// The delivery moved on, or another icebath follows it, before the change asked of it was made
-	ErrStale = &Refusal{cause: causeStale, Message: "The message changed first, so nothing was done. Check its status, then try again."}
-	// The store was closed as icebath stops
-	ErrClosed = &Refusal{cause: causeClosed, Message: "icebath is stopping, so the bot message store is closed."}
+	// ErrStale indicates the delivery state or lease owner changed before the update.
+	ErrStale = &Refusal{cause: causeStale, Message: "The message state changed before this update could apply. Check its status and try again."}
+	// ErrClosed indicates the mail store was closed during shutdown.
+	ErrClosed = &Refusal{cause: causeClosed, Message: "icebath is stopping; the bot message store is closed."}
 )
 
-// What a write or a read gives when another writer held the file for the whole lock wait: nothing was written, and the same call made a
-// moment later goes through
+// ErrBusy indicates another process owned the database lock for the full wait timeout.
 var ErrBusy = errors.New("The bot message store is busy with another writer. Try again in a moment.")

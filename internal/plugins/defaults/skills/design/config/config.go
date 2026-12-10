@@ -14,7 +14,7 @@ const (
 	ImpeccableHome       = Key + ".impeccable_home"
 )
 
-// Variables of the environment Impeccable's own launchers read, which name the engine and the folder it is kept in, and turn its checks off
+// Environment variables read by Impeccable launchers to locate the engine, set its home folder, and disable checks.
 const (
 	EngineEnv   = "IMPECCABLE_BIN"
 	HomeEnv     = "IMPECCABLE_HOME"

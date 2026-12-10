@@ -24,13 +24,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Options a script's terminal call may not take, since its commands run in the foreground of the script
+// foregroundOnly lists terminal parameters stripped from execute_code script calls.
 var foregroundOnly = []string{"background", "pty", "notify", "notify_on_complete", "watch_patterns", "heartbeat", "persist_on_release"}
 
-// Runs one tool call a script made, its arguments as JSON
+// dispatch executes a single RPC tool call from a script.
 type dispatch func(ctx context.Context, tool string, args json.RawMessage) string
 
-// One call a script made, for the result of the run
+// made records a single tool call made during script execution.
 type made struct {
 	tool    string
 	preview string
@@ -38,7 +38,7 @@ type made struct {
 	err     string
 }
 
-// Tools one run may call, how many calls it may make, and those it made
+// budget enforces allowed tools and maximum call counts for a script execution.
 type budget struct {
 	mu      sync.Mutex
 	allowed []string
@@ -57,7 +57,7 @@ func (b *budget) count() int {
 	return b.calls
 }
 
-// Starts a new cell of a kept kernel: its calls counted again, the log of the calls before it kept, where the cell's own begin
+// restart resets the per-cell call counter while keeping prior call logs.
 func (b *budget) restart() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -65,7 +65,7 @@ func (b *budget) restart() int {
 	return len(b.log)
 }
 
-// Failed calls since the index, five at most, for the result of the run
+// failures returns up to five failed tool calls since index since.
 func (b *budget) failures(since int) []toolError {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -81,13 +81,13 @@ func (b *budget) failures(since int) []toolError {
 	return out
 }
 
-// A failed call a script made, as the result of the run lists it
+// toolError summarizes a failed tool call in the execute_code result.
 type toolError struct {
 	Tool  string `json:"tool"`
 	Error string `json:"error"`
 }
 
-// One call a script asks for
+// request is an incoming RPC tool call from a script.
 type request struct {
 	Tool  json.RawMessage `json:"tool"`
 	Args  json.RawMessage `json:"args"`
@@ -95,7 +95,7 @@ type request struct {
 	Seq   json.RawMessage `json:"seq"`
 }
 
-// Whether the request carries the token of the run, an empty token of the run refusing every request
+// authorized verifies the request token in constant time.
 func (r request) authorized(token string) bool {
 	var got string
 	if json.Unmarshal(r.Token, &got) != nil || token == "" {
@@ -104,7 +104,7 @@ func (r request) authorized(token string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
 
-// Runs one authorized request within the run's tools and budget. A refused call costs nothing
+// handle validates and executes an authorized RPC call within the tool budget.
 func (b *budget) handle(ctx context.Context, r request, run dispatch) string {
 	start := time.Now()
 	var name string
@@ -140,8 +140,7 @@ func (b *budget) handle(ctx context.Context, r request, run dispatch) string {
 		}()
 		return run(ctx, name, args)
 	}()
-	// The call log in the script's result lists each call: its arguments keep 80 characters and its error 300, each cut ending in "...", a
-	// budget for scripts that make many calls, since their own code has every argument and result
+	// Cap logged arguments and error text so scripts making many calls stay concise.
 	entry := made{tool: name, preview: strs.Clip(string(args), 80), seconds: rounded(time.Since(start).Seconds()), err: failure(result)}
 	b.mu.Lock()
 	b.calls++
@@ -150,12 +149,12 @@ func (b *budget) handle(ctx context.Context, r request, run dispatch) string {
 	return result
 }
 
-// Seconds to two places, as results report durations
+// rounded rounds a duration in seconds to two decimal places.
 func rounded(seconds float64) float64 {
 	return math.Round(seconds*100) / 100
 }
 
-// Error a JSON object result names, empty for any other result
+// failure extracts a clipped error message from a JSON tool result, or "".
 func failure(result string) string {
 	if !strings.HasPrefix(result, "{") || !strings.Contains(result, `"error"`) {
 		return ""
@@ -178,7 +177,7 @@ func failure(result string) string {
 	}
 }
 
-// Result on one line of the socket: a JSON result as it is, compacted, any other text as a JSON string the module decodes
+// line encodes a tool result as a single compacted JSON line.
 func line(result string) []byte {
 	var out bytes.Buffer
 	if json.Valid([]byte(result)) && json.Compact(&out, []byte(result)) == nil {
@@ -188,8 +187,7 @@ func line(result string) []byte {
 	return append(text, '\n')
 }
 
-// Serves the requests of one client of the socket until it disconnects, is idle for 300 seconds or the run stops. false when the listener
-// itself failed
+// serveOne accepts and serves a single RPC client connection until disconnect, idle timeout, or stop.
 func serveOne(ctx context.Context, ln net.Listener, token string, b *budget, stop <-chan struct{}, run dispatch) bool {
 	var conn net.Conn
 	for conn == nil {
@@ -252,12 +250,12 @@ func stopped(stop <-chan struct{}) bool {
 	}
 }
 
-// Command run in a sandbox from its root, inside a subshell so the folder the session's commands start in stays as it was
+// inSandbox executes a shell command inside a subshell rooted at / so the session CWD stays unchanged.
 func inSandbox(ctx context.Context, env terminal.Environment, command string, timeout time.Duration, stdin *string) (*terminal.Result, error) {
 	return env.Execute(ctx, "( cd / && "+command+" )", terminal.Exec{Timeout: timeout, Stdin: stdin, Raw: true})
 }
 
-// Output of a command run in a sandbox, an error for a failure of the transport or an exit other than zero
+// checked runs a sandbox command and returns an error on transport failure or non-zero exit code.
 func checked(ctx context.Context, env terminal.Environment, command, what string, timeout time.Duration, stdin *string) (*terminal.Result, error) {
 	result, err := inSandbox(ctx, env, command, timeout, stdin)
 	if err != nil {
@@ -269,7 +267,7 @@ func checked(ctx context.Context, env terminal.Environment, command, what string
 	return result, nil
 }
 
-// Writes content to a sandbox path readable by its owner alone, the bytes going in on stdin, never in the command line
+// ship writes content to an owner-only (0600) file inside the sandbox via base64 on stdin.
 func ship(ctx context.Context, env terminal.Environment, path, content string, atomic bool) error {
 	_, err := checked(ctx, env, "umask 077 && "+writeCommand(path, atomic), "remote file ship for "+path, 30*time.Second,
 		new(base64.StdEncoding.EncodeToString([]byte(content))))
@@ -284,7 +282,7 @@ func writeCommand(path string, atomic bool) string {
 	return "base64 -d > " + target
 }
 
-// Shell command making the folders, readable by their owner alone, repairing the mode of those that were there
+// private builds a command to create 0700 directories inside the sandbox.
 func private(root string, subdirs ...string) string {
 	made := subdirs
 	if len(made) == 0 {
@@ -293,8 +291,7 @@ func private(root string, subdirs ...string) string {
 	return fmt.Sprintf("umask 077 && mkdir -p %s && chmod 700 %s", strs.Quote(made...), strs.Quote(append([]string{root}, subdirs...)...))
 }
 
-// Answers the request files a sandboxed script leaves in dir until the run stops: malformed, unauthorized and badly numbered requests
-// dropped
+// poll processes file-based RPC requests in dir until stop is closed.
 func poll(ctx context.Context, env terminal.Environment, dir, token string, b *budget, stop <-chan struct{}, run dispatch) {
 	quoted := strs.Quote(dir)
 	once := func() error {
@@ -354,7 +351,7 @@ func poll(ctx context.Context, env terminal.Environment, dir, token string, b *b
 	}
 }
 
-// Number of a request file, absent counting as zero and a boolean as one or zero
+// sequence parses a request sequence number from JSON.
 func sequence(raw json.RawMessage, seq *int) bool {
 	switch string(bytes.TrimSpace(raw)) {
 	case "":

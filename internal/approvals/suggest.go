@@ -23,23 +23,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Commands a person approved at the prompt are mined from the sessions into command globs the allowlist could hold. Runs that smart
-// approval, an allowlist entry, a remembered answer or a mode that asks nothing let through are nobody's decision to repeat, and only the
-// kinds of risky action in proposable are ever proposed
+// Mine user-approved commands from session history into safe allowlist glob proposals. Smart-approved, allowlisted, remembered, and non-interactive runs are excluded, and only patterns matching proposable classes are suggested.
 
-// The only kinds of risky action ever proposed, each with the exact shape its glob must have: the program and its subcommand, then
-// anything. Not a glob of any other shape, not the kind itself as an entry, which the check matches against the first finding of a command
-// alone and so lets through whatever is chained after it, and no other kind: one edit of the allowlist by hand costs less than a mistake
-// remembered. An absolute path may anchor the glob only in the system folders root owns, spelled exactly, since a glob anchored where the
-// agent can write approves whatever file is later written there
+// Only approved risky classes mapped here are eligible for suggestions, each constrained to `<program> <subcommand> *` (optionally anchored in systemBins) so chained commands or agent-writable paths cannot sneak past.
 var proposable = map[string]*regexp.Regexp{
 	"docker restart/stop/kill (container lifecycle)": regexp.MustCompile(`^` + systemBins + `docker (?:restart|stop|kill) \*$`),
 }
 
-// systemBins is the optional system folder that may anchor a proposed glob
+// systemBins restricts absolute executable paths in proposed globs to root-owned system directories.
 const systemBins = `(?:/usr/bin/|/bin/|/usr/sbin/|/sbin/|/snap/bin/)?`
 
-// Descriptions of risky kinds never proposed, even when someone adds them to proposable
+// Class descriptions excluded from suggestions even if added to proposable.
 var unsafeClass = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`delete`, `\brm\b`, `destro`, `wipe`, `format`, `\bdisk\b`, `block device`, `\bdd\b`, `fork bomb`, `kill (?:all )?process`, `kill all`,
 	`self-termination`, `shutdown`, `reboot`, `\bsudo\b`, `privilege`, `credential`, `\bssh\b`, `shell.rc`, `system config`, `system file`,
@@ -47,73 +41,66 @@ var unsafeClass = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`remote script`, `heredoc`, `encoded`, `command substitution`, `process substitution`, `hardline`, `too complex to scan`,
 }, "|"))
 
-// Programs a proposed glob never starts with
+// Program names excluded as the root of any proposed glob.
 var unsafeRoots = strs.Set("rm", "rmdir", "unlink", "shred", "dd", "fdisk", "parted", "wipefs", "sudo", "doas", "su", "chmod", "chown", "chgrp", "kill",
 	"killall", "pkill", "halt", "shutdown", "reboot", "poweroff", "init", "del", "format", "truncate", "mkswap")
 
-// approvalKey is the key of the result of a tool that runs commands that holds the note the gate gave the run. The store is asked for the
-// results that hold it, and a result counts only when its own JSON object holds a note under it that userApproved matches
+// approvalKey is the JSON field in command tool results that records how the gate approved the call.
 const approvalKey = "approval"
 
-// The note the gate gives a command a person approved at the prompt, there or through a chat app, which the tool records with ", then
-// interrupted" when the run was cut short. The note is matched whole: the output of the command, which the agent controls, never counts
+// Gate approval note recorded on prompt/channel approvals (optionally suffixed with ", then interrupted"), matched against the full field value so command output cannot spoof it.
 var userApproved = regexp.MustCompile(`(?s)^Command required approval \(.*\) and was approved (?:by the user|through .+)(?:, then interrupted)?\.$`)
 
-// Most commands a proposal shows of those approved like it, and the most characters each keeps, the last three of them dots when it was cut
+// Display caps for example commands attached to each proposal.
 const (
 	exampleLimit = 3
 	exampleChars = 100
 )
 
-// Entry the allowlist could hold, from the commands approved like it
+// Proposal describes an allowlist pattern derived from frequently approved commands.
 type Proposal struct {
 	Pattern string
-	// Always glob: the only entry proposed is a command glob of a shape its kind allows
+	// Always "glob" for proposed command patterns.
 	Kind  string
 	Count int
-	// Kinds of risky action the commands were flagged as, sorted
+	// Sorted risk class descriptions matched by the approved commands.
 	Classes []string
-	// Up to three of the commands, the first ones read, with their secrets masked and each cut to a hundred characters
+	// Up to exampleLimit redacted command previews truncated to exampleChars.
 	Examples []string
 }
 
-// approvedCommand is a flagged command a person approved that ran, in the form a proposal uses.
+// approvedCommand is a redacted user-approved invocation eligible for allowlist suggestion.
 type approvedCommand struct {
-	// Kind of risky action it was flagged as
+	// Risk class description matched by the detector.
 	description string
-	// Command glob the allowlist could hold for it
+	// Candidate allowlist glob pattern.
 	pattern string
-	// example is the command the user is shown, with secrets masked and cut to exampleChars.
+	// example is the masked command text shown to the user, truncated to exampleChars.
 	example string
 }
 
-// What a reader made of one command: whether it proposes anything, flagged, not hardline, read to its end and of a kind that may be allowed
-// with a glob of its shape, and what it proposes. The command is kept as the reader folds it, its secrets not masked: the values held for
-// the profile, which the masking scrubs, change while a verdict is kept, so it is masked each time it is shown
+// verdict caches detector classification and unmasked home-folded command text so redaction runs with current profile secrets when rendering proposals.
 type verdict struct {
 	proposes bool
-	// Kind of risky action it was flagged as
+	// Risk class description matched by the detector.
 	description string
-	// Command glob the allowlist could hold for it
+	// Candidate allowlist glob pattern.
 	pattern string
-	// The command with its homes folded to their ~ forms and its whitespace collapsed
+	// Command with home directories folded to ~ and whitespace normalized.
 	folded string
 }
 
-// Verdicts that the readers of key gave the commands Suggest read, so a command read again is not judged again. Never more than minedBudget
-// are kept, and past it only the verdicts of the call that judged last are kept
+// mines caches detector verdicts per detector key up to minedBudget.
 type mines struct {
 	mu       sync.Mutex
 	key      string
 	verdicts map[string]verdict
 }
 
-// Most verdicts kept
+// Maximum cached detector verdicts retained across Suggest calls.
 const minedBudget = 1 << 15
 
-// The verdict of the readers read makes on each of the commands: those they gave before as they gave them, and the others judged now, a few
-// at once, and kept. Each judge reads with a reader of its own, as a reader remembers what it scanned and is read by one guard pass at a
-// time
+// judged returns cached and newly evaluated detector verdicts for commands using dedicated per-worker readers.
 func (m *mines) judged(ctx context.Context, read func() *detect.Reader, commands []string) (map[string]verdict, error) {
 	first := read()
 	key := first.Key()
@@ -167,8 +154,7 @@ func (m *mines) judged(ctx context.Context, read func() *detect.Reader, commands
 	return out, nil
 }
 
-// Adds the verdicts the reader of key gave to those kept. Verdicts of another reader are thrown away first, and so are all of them when
-// keeping these would pass minedBudget, which then keeps as many of these as it allows
+// keep merges new verdicts for key into the cache, clearing prior entries if the key changes or minedBudget would be exceeded.
 func (m *mines) keep(key string, given map[string]verdict) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -182,7 +168,7 @@ func (m *mines) keep(key string, given map[string]verdict) {
 		m.key, m.verdicts = key, make(map[string]verdict, min(len(given), minedBudget))
 	}
 	for command, v := range given {
-		// A verdict given again replaces the one kept and adds nothing, so it fits a full budget too
+		// Updating an existing key keeps the entry count unchanged within a full cache.
 		if _, held := m.verdicts[command]; !held && len(m.verdicts) >= minedBudget {
 			continue
 		}
@@ -190,12 +176,12 @@ func (m *mines) keep(key string, given map[string]verdict) {
 	}
 }
 
-// Commands judged at once by a call that judges n: a few, leaving cores to the rest of icebath
+// judges caps worker parallelism for classifying n commands so other work stays responsive.
 func judges(n int) int {
 	return max(1, min(n, 4, runtime.GOMAXPROCS(0)/2))
 }
 
-// A tool call as the store keeps it, in the shape providers send
+// storedCall decodes the provider-shaped tool call JSON stored in sessions.
 type storedCall struct {
 	ID       string `json:"id"`
 	Function struct {
@@ -204,19 +190,13 @@ type storedCall struct {
 	} `json:"function"`
 }
 
-// One command a tool that runs commands ran, by its session and the id of its call
+// ranCommand records a single command tool call paired with its session and call ID.
 type ranCommand struct {
 	session, call, command string
 }
 
-// Flagged commands a person approved at the prompt that ran in the profile's sessions in the last days, every one when days is 0 or less,
-// as they are proposed: hardline ones, those of kinds never proposed and those without a glob of their kind's shape left out. The window
-// is read from the whole store in a few reads: the calls of each tool that runs commands, the results of those tools that hold a note
-// under approvalKey, and, for a window, every call of those tools ever stored. Only the rows of the profile's sessions count. A call counts
-// when a result of its own session with its call id holds the note a person's approval leaves (userApproved). One call stored more than
-// once, as a compaction, a branch and a continuation store it again with the same id and command, counts once, and a call id that two
-// different commands used anywhere in the profile's history never counts, since a result under it could answer either. Each command is
-// judged once by the reader, and a command judged before keeps its verdict
+// history scans command runner calls in the profile within the past days (all history when days <= 0) that carry a userApproved result note,
+// deduplicating repeated compactions/branches and rejecting call IDs shared across different commands.
 func (a *Approvals) history(ctx context.Context, cfg *config.Config, store sessions.Store, defs []tools.Def, days int) ([]approvedCommand, error) {
 	runners := commanding(cfg, defs)
 	if len(runners) == 0 {
@@ -257,7 +237,7 @@ func (a *Approvals) history(ctx context.Context, cfg *config.Config, store sessi
 	if err != nil {
 		return nil, err
 	}
-	// The ids are counted over the whole history: an approval wait can carry a result past the start of the window, but not its call
+	// Count call-ID reuse across all history: an approval wait spanning the window boundary still resolves cleanly.
 	every := ran
 	if !since.IsZero() {
 		if every, err = ranSince(ctx, store, runners, ours, time.Time{}); err != nil {
@@ -296,8 +276,7 @@ func (a *Approvals) history(ctx context.Context, cfg *config.Config, store sessi
 	return out, nil
 }
 
-// The commands the runners ran in the sessions of ours since the time, from the start when it is zero, in the order the store gave their
-// calls, each with its session and the id its result pairs by
+// ranSince collects commands executed by runners in matching sessions since the given timestamp (all history when zero).
 func ranSince(ctx context.Context, store sessions.Store, runners []tools.Def, ours map[string]bool, since time.Time) ([]ranCommand, error) {
 	var ran []ranCommand
 	for _, def := range runners {
@@ -326,7 +305,7 @@ func ranSince(ctx context.Context, store sessions.Store, runners []tools.Def, ou
 	return ran, nil
 }
 
-// The tools of the profile that run the commands the model writes, each once and by name, whose calls Suggest reads
+// commanding returns deduplicated command-running tool definitions active for cfg's profile, sorted by name.
 func commanding(cfg *config.Config, defs []tools.Def) []tools.Def {
 	var out []tools.Def
 	for _, def := range defs {
@@ -340,8 +319,7 @@ func commanding(cfg *config.Config, defs []tools.Def) []tools.Def {
 	return out
 }
 
-// The command a call of the tool ran: the text of the argument the tool names as what it works on, or for a tool that names none the first
-// argument of the call that is text, as the app shows a call. Empty for arguments that are no JSON object or that hold no such text
+// commandOf extracts def.Subject (or the first non-empty string field if def.Subject is empty) from JSON tool arguments.
 func commandOf(def tools.Def, arguments string) string {
 	decoder := json.NewDecoder(strings.NewReader(cmp.Or(arguments, "{}")))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -371,8 +349,7 @@ func commandOf(def tools.Def, arguments string) string {
 	return first
 }
 
-// The id a call and its result pair by: trimmed and cut at the first |, since a bridge writes the pairing id and the response item id of
-// one call as call|item. The whole trimmed id when nothing comes before the |
+// bareID strips the trailing bridge item suffix after '|' so call IDs match their result rows.
 func bareID(id string) string {
 	id = strings.TrimSpace(id)
 	if head, _, _ := strings.Cut(id, "|"); strings.TrimSpace(head) != "" {
@@ -381,9 +358,7 @@ func bareID(id string) string {
 	return id
 }
 
-// Whether the text of a result of a tool that runs commands says a person approved the run at the prompt: the JSON object the text starts
-// with holds a note under approvalKey that userApproved matches. Text a later step appended after the object, such as a hint of a
-// folder's guidance, leaves the note as it is, and a note anywhere else, such as in the command's output, never counts
+// approvedRun reports whether result text begins with a JSON object where approvalKey matches userApproved.
 func approvedRun(text string) bool {
 	if !strings.HasPrefix(text, "{") {
 		return false
@@ -396,9 +371,7 @@ func approvedRun(text string) bool {
 	return ok && userApproved.MatchString(note)
 }
 
-// judge returns the reader's verdict on the command: a hardline command or one the hardline scan could not read to its end, an unflagged
-// command, one of a kind never proposed, and one without a glob of its kind's shape that the allowlist check would let approve the command
-// as it was written propose nothing. Any other proposes that glob
+// judge classifies command and returns a proposing verdict only if it is proposable, non-hardline, fully scanned, and matched by its derived glob.
 func judge(r *detect.Reader, command string) verdict {
 	if r.Hardline(command) != "" || r.ScanIncomplete(command) {
 		return verdict{}
@@ -416,9 +389,7 @@ func judge(r *detect.Reader, command string) verdict {
 	return verdict{proposes: true, description: description, pattern: pattern, folded: folded}
 }
 
-// The command a verdict proposes, as the profile shows it: its secrets masked as every approval display masks them, the values held for the
-// profile among them, and anything that could hide part of it made visible. Nothing when the verdict proposes nothing, or when the masking
-// reaches a token the glob keeps, as a masked secret there would be three wildcards in the entry
+// proposed formats and masks verdict text for display, returning false if redaction changes any token needed by the derived glob.
 func proposed(profile string, v verdict) (approvedCommand, bool) {
 	if !v.proposes {
 		return approvedCommand{}, false
@@ -430,15 +401,13 @@ func proposed(profile string, v verdict) (approvedCommand, bool) {
 	return approvedCommand{description: v.description, pattern: v.pattern, example: example(shown)}, true
 }
 
-// Whether the allowlist check would let the glob approve the command as it was written: it trims the command, refuses a compound one,
-// and compares it with the glob whole or as a glob. A glob made from a command with its home folded to ~ never matches the command as
-// written, and neither does a command of several lines
+// globAllows reports whether allowlist matching would permit command using glob without folding home paths.
 func globAllows(glob, command string) bool {
 	command = strings.TrimSpace(command)
 	return command != "" && !compound(command) && (command == glob || tools.Glob(command, glob))
 }
 
-// The command as an example shows it: trimmed, and cut to exampleChars characters, the last three of them dots, when it is longer
+// example trims command and truncates it to exampleChars with "..." when longer.
 func example(command string) string {
 	short := []rune(strings.TrimSpace(command))
 	if len(short) > exampleChars {
@@ -447,7 +416,7 @@ func example(command string) string {
 	return string(short)
 }
 
-// Narrow glob for a simple command: the program, or the program and its subcommand, then anything. Empty for a compound or risky one
+// derive builds a narrow `<program> [subcommand] *` allowlist glob for a simple command, returning "" for compound or unsafe commands.
 func derive(command string) string {
 	words := strings.Fields(command)
 	if compound(command) || len(words) == 0 || unsafeRoot(words[0]) {
@@ -470,10 +439,7 @@ func unsafeRoot(word string) bool {
 	return unsafeRoots[name] || strings.HasPrefix(name, "mkfs")
 }
 
-// Suggest returns proposals from the approvals a person gave at the prompt in the profile's sessions in the last days, the most approved
-// first. It leaves out globs the allowlist already has, written directly or through a variable reference, every kind of risky action but
-// the ones proposable names, and globs approved fewer than least times. The commands are those that the tools of defs that run commands
-// ran, as their calls in the store hold them.
+// Suggest mines user-approved commands from session history over the past days and returns ranked allowlist proposals with at least least occurrences, capped at limit.
 func (a *Approvals) Suggest(ctx context.Context, cfg *config.Config, store sessions.Store, defs []tools.Def, days, least, limit int) ([]Proposal,
 	error) {
 	approved, err := a.history(ctx, cfg, store, defs, days)

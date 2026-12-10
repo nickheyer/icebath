@@ -11,11 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Most characters of a code cell's outputs shown
+// maxOutputChars caps rendered output characters per code cell.
 const maxOutputChars = 20000
 
-// Jupyter notebook, its cells or the worksheets of nbformat 3, as labeled cells with compact outputs; worksheets, cells and outputs of
-// an unexpected shape skipped
+// notebook extracts markdown, code, and raw cells from a Jupyter notebook (.ipynb), truncating large cell outputs.
 func notebook(data []byte, name string) (string, error) {
 	root, err := parseJSON(decodeUTF8(transcode(data)))
 	if err != nil {
@@ -25,7 +24,7 @@ func notebook(data []byte, name string) (string, error) {
 		return "", fail("Notebook root is not an object")
 	}
 	type cell struct {
-		// jq path of its outputs
+		// jq path to the cell's outputs array.
 		outputs string
 		node    *node
 	}
@@ -82,7 +81,7 @@ func cellLabel(kind string) string {
 	return ""
 }
 
-// Text of a source or text field, the string fragments of a list joined
+// sourceText reads a string or array-of-strings field into a single string.
 func sourceText(n *node) string {
 	if s, ok := n.text(); ok {
 		return s
@@ -97,7 +96,7 @@ func sourceText(n *node) string {
 	return b.String()
 }
 
-// Value of a field read as a scalar: a string as is, a null as nothing, anything else as written
+// scalarText returns a node's string or raw scalar representation, or empty for nil/null.
 func scalarText(n *node) string {
 	if n == nil || n.kind == 'n' {
 		return ""
@@ -108,7 +107,7 @@ func scalarText(n *node) string {
 	return n.raw
 }
 
-// Outputs of a code cell one after another, cut at the character budget with the jq command that prints them whole
+// outputs formats a code cell's outputs up to maxOutputChars, appending a jq inspection hint if truncated.
 func outputs(cell *node, path, name string) string {
 	list, _ := cell.get("outputs").array()
 	var parts []string
@@ -129,7 +128,7 @@ func outputs(cell *node, path, name string) string {
 	return strs.Head(text, maxOutputChars) + fmt.Sprintf("\n... [%s output chars truncated%s]", strs.Thousands(total-maxOutputChars), hint)
 }
 
-// One output as compact text with heavy payloads replaced by their size, empty for one of no known type
+// outputText formats a single cell output, omitting heavy binary/HTML payloads.
 func outputText(out *node) string {
 	kind, _ := out.get("output_type").text()
 	switch kind {
@@ -155,7 +154,7 @@ func outputText(out *node) string {
 	return ""
 }
 
-// Payloads of a result by MIME type: the data object, otherwise the text and the image and HTML keys nbformat 3 keeps on the output
+// bundle returns the MIME-typed output data object, normalizing nbformat 3 keys.
 func bundle(out *node) *node {
 	if data := out.get("data"); data != nil && data.kind == '{' {
 		return data
@@ -176,7 +175,7 @@ func bundle(out *node) *node {
 	return b
 }
 
-// A result as its plain or Markdown text, otherwise a placeholder naming what was left out
+// richOutput returns plain/Markdown text from data or an omitted-content placeholder.
 func richOutput(data *node) string {
 	if data.has("application/vnd.jupyter.widget-view+json") {
 		return "[interactive widget, omitted]"
@@ -201,7 +200,7 @@ func richOutput(data *node) string {
 	return "[" + names + " output, omitted]"
 }
 
-// Text without ANSI escapes, each line keeping only the last frame a carriage return drew
+// cleanStream strips ANSI escapes and retains only the final carriage-return overwrite per line.
 func cleanStream(text string) string {
 	lines := strings.Split(strings.ReplaceAll(term.StripANSI(text), "\r\n", "\n"), "\n")
 	for i, line := range lines {
@@ -216,7 +215,7 @@ func cleanStream(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Approximate decoded size of a base64 payload, characters outside its alphabet ignored
+// base64Size estimates the decoded byte length of a base64 payload.
 func base64Size(payload string) int {
 	clean := strings.Map(func(r rune) rune {
 		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '/' || r == '=' {

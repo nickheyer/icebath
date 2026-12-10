@@ -14,9 +14,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What the session of a turn does for a provider that runs a turn of its own, such as the Codex app: its commands and actions decided by
-// the turn's approvals as the agent's own would be, its questions asked as the clarify tool asks them, and the user's guidance handed over
-// as it comes, stored in the session as the agent's next step would store it
+// hosting builds a provider.Session bridging approvals, clarification prompts, and user steers for self-hosted providers.
 func (a *Agent) hosting(r *run, env *tools.Env, store sessions.Store) *provider.Session {
 	return &provider.Session{
 		Folder: env.Cwd,
@@ -72,8 +70,7 @@ func (a *Agent) hosting(r *run, env *tools.Env, store sessions.Store) *provider.
 	}
 }
 
-// Takes in what a provider that runs a turn of its own tells of its steps: a step stored in the session as it comes, then folded into what
-// the session keeps of its calls in the turn's folder, and a line of a step running shown on the call it is of
+// stepped persists steps and publishes progress events emitted by a self-hosted provider.
 func (a *Agent) stepped(r *run, event provider.StreamEvent, folder string) error {
 	switch event.Kind {
 	case provider.EventStep:
@@ -84,7 +81,7 @@ func (a *Agent) stepped(r *run, event provider.StreamEvent, folder string) error
 		if err != nil {
 			return err
 		}
-		r.touch("step " + cmp.Or(stepName(event.Message), "of the provider"))
+		r.touch("step " + cmp.Or(stepName(event.Message), "from provider"))
 		if err := a.append(store, r, event.Message); err != nil {
 			return err
 		}
@@ -99,9 +96,7 @@ func (a *Agent) stepped(r *run, event provider.StreamEvent, folder string) error
 	return nil
 }
 
-// Folds a step the provider ran on its own into the session as a call the agent dispatched would be: each call it made counts where the
-// session's calls are counted, such as toward a review of the skills, and the files it changed are no longer taken as read. Nothing is told
-// that the call is about to run, as it already ran
+// ran records completed tool calls and modified file paths from a self-hosted provider step without firing pre-execution hooks.
 func (a *Agent) ran(r *run, event provider.StreamEvent, folder string) {
 	if !event.Ran && len(event.Paths) == 0 {
 		return
@@ -116,7 +111,7 @@ func (a *Agent) ran(r *run, event provider.StreamEvent, folder string) {
 	if len(event.Paths) == 0 {
 		return
 	}
-	// A path the provider names from the turn's folder is the file there, as the file tools keep every path whole
+	// Resolve relative paths against folder to match file tool normalization.
 	paths := make([]string, 0, len(event.Paths))
 	for _, path := range event.Paths {
 		if path = strings.TrimSpace(path); path == "" {
@@ -131,7 +126,7 @@ func (a *Agent) ran(r *run, event provider.StreamEvent, folder string) {
 		return
 	}
 	a.tools.Outdated(settings, session, folder, paths)
-	// The folders of the files the provider changed are checkouts the session worked in, as those of the file tools' edits are
+	// Record parent directories of modified files as worked checkouts.
 	if record := a.worked(r, folder); record != nil {
 		dirs := make([]string, 0, len(paths))
 		for _, path := range paths {
@@ -141,7 +136,7 @@ func (a *Agent) ran(r *run, event provider.StreamEvent, folder string) {
 	}
 }
 
-// Name of the tool a step calls or answers, empty for a step of text
+// stepName returns the tool name called or answered by message, or empty for text-only steps.
 func stepName(message *sessionsv1.Message) string {
 	if calls := message.GetToolCalls(); len(calls) > 0 {
 		return calls[0].GetName()
@@ -149,8 +144,7 @@ func stepName(message *sessionsv1.Message) string {
 	return message.GetToolName()
 }
 
-// Takes the settings the session keeps as its own from its record, as a feature may have changed them since the last turn, such as a command
-// that holds the session to another request format of its provider
+// reread refreshes session overrides from the stored session record.
 func (r *run) reread(session *sessionsv1.Session) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

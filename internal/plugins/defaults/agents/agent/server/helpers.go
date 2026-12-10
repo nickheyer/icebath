@@ -15,7 +15,7 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
-// Helper models of the session for a step of its turn, following the main model the step runs on
+// helpers builds an auxiliary model client for a turn step using the active main route.
 func (a *Agent) helpers(r *run, settings *config.Config, main provider.Route) *auxiliary.Client {
 	r.mu.Lock()
 	chosen := r.provider != ""
@@ -41,9 +41,7 @@ func (a *Agent) helpers(r *run, settings *config.Config, main provider.Route) *a
 	return client
 }
 
-// The data use limits every helper call of the session carries, as its prompt is built from the session's conversation: the union of
-// those the session's stored messages ask, and for a subagent's conversation those of the session whose agent delegated its task, up the
-// spawn tree, since that task was built from the delegating conversation. Empty outside a session
+// floor returns the union of data-use limits from the session's stored messages and any delegating parent sessions up the spawn tree.
 func (a *Agent) floor(r *run) []string {
 	id := r.sessionID()
 	if id == "" {
@@ -70,13 +68,13 @@ func (a *Agent) floor(r *run) []string {
 	return slices.Compact(uses)
 }
 
-// The sorted data use limits the stored messages of the sessions ask, each with its conversation and every subagent below it (Targets)
+// sessionsUse returns the sorted data-use limits across the given sessions and their descendant subagents.
 func (a *Agent) sessionsUse(ids ...string) []string {
 	store, err := a.store()
 	if err != nil {
 		return nil
 	}
-	// A unit that ends as icebath closes still records what its subagents read
+	// Record subagent data-use limits even if the server context is closing.
 	ctx := context.WithoutCancel(a.ctx)
 	seen := map[string]bool{}
 	var uses []string
@@ -106,7 +104,7 @@ func (a *Agent) sessionsUse(ids ...string) []string {
 	return slices.Compact(uses)
 }
 
-// The data use limits of the sessions the subagents with the ids last ran in under the session's spawn tree
+// subagentsUse returns the data-use limits from the most recent sessions for subagents under session.
 func (a *Agent) subagentsUse(ctx context.Context, session string, subagents []string) []string {
 	lineage := a.ancestry(ctx, session)
 	var ids []string
@@ -123,14 +121,12 @@ func (a *Agent) subagentsUse(ctx context.Context, session string, subagents []st
 	return a.sessionsUse(ids...)
 }
 
-// Logs a session sessionsUse could not read
+// unused logs a warning when a subagent session's messages cannot be read for data-use tracking.
 func (a *Agent) unused(id string, err error) {
-	log.Warn().Str("session", id).Err(err).Msg("A subagent's messages could not be read, so the result of its work carries only the data use " +
-		"limits read so far")
+	log.Warn().Str("session", id).Err(err).Msg("Failed to read subagent messages, propagating partial data-use limits")
 }
 
-// The session whose agent delegated the task of the session's conversation, as the first session of its chain of summaries records it.
-// Empty for a conversation no agent delegated, and while the store can't say
+// delegator returns the parent session ID that spawned a subagent conversation, or empty if not delegated or unreadable.
 func delegator(ctx context.Context, store sessions.Store, id string) string {
 	session, err := store.Get(ctx, id)
 	if err != nil {
@@ -147,18 +143,15 @@ func delegator(ctx context.Context, store sessions.Store, id string) string {
 	return session.GetParentId()
 }
 
-// Logs that the messages of the session could not be read for the data use limits of its helper calls, which then carry only those their
-// own prompt asks. Quiet while icebath closes, when every read ends
+// unfloored logs a warning when session messages cannot be read for helper data-use limits, unless the server is shutting down.
 func (a *Agent) unfloored(id string, err error) {
 	if a.ctx.Err() != nil {
 		return
 	}
-	log.Warn().Str("session", id).Err(err).Msg("The session's messages could not be read, so its helper calls carry only the data use " +
-		"limits of their own prompts")
+	log.Warn().Str("session", id).Err(err).Msg("Failed to read session messages, so helper calls will use only prompt-level data-use limits")
 }
 
-// Shows the line of a helper call's wait as the session's activity, and once the call goes on takes it away only while it still shows,
-// so a wait the turn or another helper showed meanwhile stays
+// helperWait returns a callback that publishes a helper's wait status as session activity and clears it only if it is still the active line.
 func (r *run) helperWait() func(line string) {
 	shown := ""
 	return func(line string) {

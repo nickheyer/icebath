@@ -13,18 +13,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shortest and longest natural pause before a file of a reply
+// naturalLeast and naturalMost define the default delay range before sending reply attachments.
 const (
 	naturalLeast = 800 * time.Millisecond
 	naturalMost  = 2500 * time.Millisecond
 )
 
-// Profiles this process already warned that their shortest pause before a file is longer than their longest
+// paceWarned tracks profiles already warned about an inverted custom delay range.
 var paceWarned sync.Map
 
-// delayRange returns the shortest and longest pause before each file of a reply the profile's pacing gives: none while it is off, the
-// natural range, or the custom range, which falls back to the natural range with one warning per profile while its shortest is longer
-// than its longest
+// delayRange returns the configured min and max attachment delay for cfg, falling back to natural on invalid custom bounds.
 func delayRange(cfg *config.Config) (least, most time.Duration) {
 	switch cfg.GetString(gatewayconfig.HumanDelayMode) {
 	case gatewayconfig.DelayNatural:
@@ -37,14 +35,14 @@ func delayRange(cfg *config.Config) (least, most time.Duration) {
 		if _, warned := paceWarned.LoadOrStore(cfg.Profile(), true); !warned {
 			log.Warn().Str("profile", cfg.Profile()).Str(gatewayconfig.HumanDelayMin, strs.Span(least)).
 				Str(gatewayconfig.HumanDelayMax, strs.Span(most)).
-				Msg("The shortest pause before a file of a reply is longer than the longest, so replies take the natural pause")
+				Msg("HumanDelayMin exceeds HumanDelayMax; using natural delay range")
 		}
 		return naturalLeast, naturalMost
 	}
 	return 0, 0
 }
 
-// pace draws the one pause that each file of a reply waits, 0 for none
+// pace returns a random attachment delay within the profile's configured range, or 0 if disabled.
 func (l *Link) pace() time.Duration {
 	least, most := delayRange(l.Config)
 	if most <= 0 {
@@ -53,7 +51,7 @@ func (l *Link) pace() time.Duration {
 	return least + rand.N(most-least+1)
 }
 
-// paced waits the pause and returns at once for none, or with the context's error when the context ends first
+// paced sleeps for wait or returns ctx.Err() if canceled.
 func paced(ctx context.Context, wait time.Duration) error {
 	if wait <= 0 {
 		return nil

@@ -9,10 +9,7 @@ import (
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
-// State of a provider in one to three words and as the sentence its page starts with, by the one function every page, command and message
-// uses: Off while the user turned it off, what it needs while it can't be used, Not signed in or Not connected while no credential works,
-// the earliest an account frees up while each reached its limit. Signed in, Connected or Ready once it is ready. While it is not ready the
-// sentence is the one thing wrong and the one thing to do, short enough for the line under the page's first
+// providerState returns a short status label and a summary sentence for a provider.
 func providerState(instance provider.Instance, message *providerv1.Provider, credential credentials.Credential, unready error) (string, string) {
 	label := instance.Label()
 	standing := ""
@@ -26,7 +23,7 @@ func providerState(instance provider.Instance, message *providerv1.Provider, cre
 	case instance.Disabled:
 		return "Off", off(instance).Error()
 	case !instance.Known:
-		return "Needs its plugin", label + " has the provider kind " + instance.Spec.Name + ", which no icebath plugin supports."
+		return "Needs its plugin", label + " uses provider kind " + instance.Spec.Name + ", which no installed plugin supports."
 	case !message.GetUsable() && instance.Own && credential.BaseURL == "" && instance.Spec.BaseURL == "":
 		return "Needs an address", label + " needs its server address."
 	case !message.GetUsable():
@@ -53,7 +50,7 @@ func providerState(instance provider.Instance, message *providerv1.Provider, cre
 		if identity := account.GetIdentity(); identity != "" {
 			return words, "Signed in as " + identity + "."
 		}
-		return words, "Connected with the account " + account.GetTitle() + "."
+		return words, "Connected with account " + account.GetTitle() + "."
 	}
 	switch {
 	case credential.Origin == credentials.External && credential.Identity != "":
@@ -61,13 +58,12 @@ func providerState(instance provider.Instance, message *providerv1.Provider, cre
 	case credential.Origin == credentials.External:
 		return "Signed in", "Signed in through " + credential.Source + "."
 	case credential.Origin == credentials.Environment:
-		return "Connected", "Connected with the API key in " + credential.Source + "."
+		return "Connected", "Connected with API key from " + credential.Source + "."
 	}
 	return "Connected", "Connected."
 }
 
-// State of an account in one to three words and as the sentence its page starts with, by the one function every page and command uses:
-// Signed in or Connected, Not signed in or Not connected, then in use and the limit it reached when they apply
+// accountState returns a short status label and a summary sentence for an account.
 func accountState(instance provider.Instance, account *providerv1.Account, credential credentials.Credential) (string, string) {
 	signs := signedIn(account.GetAuth(), account.GetProgram()) || account.GetAuth() == "" && instance.Spec.SignIn && account.GetKeyEnv() == ""
 	words, standing := "Connected", ""
@@ -88,7 +84,7 @@ func accountState(instance provider.Instance, account *providerv1.Account, crede
 	case signs:
 		words, standing = "Signed in", "Signed in."
 	default:
-		standing = "Uses an API key that icebath keeps."
+		standing = "Uses an API key stored by icebath."
 	}
 	if account.GetActive() {
 		words += ", in use"
@@ -99,12 +95,12 @@ func accountState(instance provider.Instance, account *providerv1.Account, crede
 	return words, standing
 }
 
-// Whether a credential signs in rather than sends a key: a sign-in of the provider, or another program's
+// signedIn reports whether the credential uses OAuth or an external program sign-in.
 func signedIn(auth, program string) bool {
 	return auth == string(provider.AuthOAuth) || program != ""
 }
 
-// When the first of the accounts frees up once each reached its limit, zero when one has none or the time isn't known
+// freed returns the earliest reset time if all accounts are rate-limited, or zero otherwise.
 func freed(accounts []*providerv1.Account) time.Time {
 	var first time.Time
 	for _, account := range accounts {

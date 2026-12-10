@@ -8,20 +8,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Heading of the checks of what this operating system asks of icebath
+// platformTitle is the section heading for generic operating system checks.
 const platformTitle = "Operating system"
 
-// Kinds of file system are not told apart here
+// Shared returns "" on unsupported platforms.
 func Shared(string) string {
 	return ""
 }
 
-// No container is told apart here
+// layered returns false on unsupported platforms.
 func layered(string) bool {
 	return false
 }
 
-// This operating system asks nothing of its own of icebath
+// platform returns no extra checks on unsupported platforms.
 func platform(context.Context, *config.Config) ([]Finding, error) {
 	return nil, nil
 }

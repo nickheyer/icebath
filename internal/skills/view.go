@@ -19,25 +19,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How ready a skill is to use, as a view reports it
+// Readiness statuses returned by skill views.
 const (
 	Available   = "available"
 	SetupNeeded = "setup_needed"
 	Unsupported = "unsupported"
 )
 
-// Start of every refusal to guess between skills of one name
+// AmbiguousPrefix begins error messages for ambiguous skill names.
 const AmbiguousPrefix = "Ambiguous skill name "
 
 const lookupHint = "Use a skill name or relative path within the skills directory."
 
-// Lower case phrases a skill is warned about holding
+// injectionPhrases lists lowercase substrings that trigger prompt-injection warnings when loading skills.
 var injectionPhrases = []string{
 	"ignore previous instructions", "ignore all previous", "you are now", "disregard your", "forget your instructions",
 	"new instructions:", "system prompt:", "<system>", "]]>",
 }
 
-// Result of a skill operation as the model reads it, success and error or what was asked for
+// Result represents the JSON-like map returned by skill tool operations.
 type Result map[string]any
 
 func failure(message string, extra Result) Result {
@@ -48,18 +48,18 @@ func failure(message string, extra Result) Result {
 	return out
 }
 
-// Whether the result is a success
+// OK reports whether the result represents a successful operation.
 func (r Result) OK() bool {
 	ok, _ := r["success"].(bool)
 	return ok
 }
 
-// Text of a field, empty when it is not text
+// Text returns the string value at key, or empty if not a string.
 func (r Result) Text(key string) string {
 	return str(r[key])
 }
 
-// Why a lookup name could leave the skill folders it is joined onto, empty when it can't
+// lookupError validates that name is a safe relative skill identifier without path traversal.
 func lookupError(name string) string {
 	candidate := strings.TrimSpace(name)
 	runes := []rune(candidate)
@@ -72,12 +72,12 @@ func lookupError(name string) string {
 	return ""
 }
 
-// Whether a path has a .. part
+// traversal reports whether p contains a ".." path segment.
 func traversal(p string) bool {
 	return slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }), "..")
 }
 
-// Why a path joined onto a folder lands outside it, empty when it stays inside
+// outside returns an error string if target escapes dir.
 func outside(target, dir string) string {
 	if !fsx.Inside(target, dir) {
 		return "Path escapes the skill directory."
@@ -85,19 +85,19 @@ func outside(target, dir string) string {
 	return ""
 }
 
-// Whether the skill is disabled by any of the names: globally or on the surface
+// off reports whether any of names is disabled globally or for the current platform.
 func (s *Scope) off(names ...string) bool {
 	disabled := s.Disabled()
 	return slices.ContainsFunc(names, func(name string) bool { return disabled[name] })
 }
 
-// Where a skill was found: its folder, none for a flat markdown skill, and its markdown file
+// location identifies a skill's directory (empty for flat markdown skills) and markdown file path.
 type location struct {
 	dir string
 	md  string
 }
 
-// Path with its last extension replaced
+// withExt returns p with its file extension replaced by ext.
 func withExt(p, ext string) string {
 	base := filepath.Base(p)
 	if old := filepath.Ext(base); old != "" && old != base {
@@ -106,7 +106,7 @@ func withExt(p, ext string) string {
 	return p + ext
 }
 
-// Whether a flat markdown file belongs to a skill folder above it
+// packageOwned reports whether flat markdown file p sits inside a directory skill containing SKILL.md.
 func packageOwned(p, searchRoot string) bool {
 	rel, err := filepath.Rel(searchRoot, p)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
@@ -121,8 +121,7 @@ func packageOwned(p, searchRoot string) bool {
 	return false
 }
 
-// Every place the name can mean across the folders: a folder or flat file at the path, a skill folder or declared name, a flat file
-// of the name. One per file
+// candidates finds all deduplicated skill locations matching name or category across dirs.
 func candidates(name, category string, dirs []string) []location {
 	var out []location
 	seen := map[string]bool{}
@@ -165,7 +164,7 @@ func candidates(name, category string, dirs []string) []location {
 	return out
 }
 
-// Name a SKILL.md declares, empty when it declares none or the file can't be read
+// declaredName returns the frontmatter name from skillMD, or empty if unset or unreadable.
 func declaredName(skillMD string) string {
 	content, err := readText(skillMD)
 	if err != nil {
@@ -175,7 +174,7 @@ func declaredName(skillMD string) string {
 	return str(fm["name"])
 }
 
-// Most specific folder holding the file
+// owner returns the deepest directory in dirs containing md.
 func owner(md string, dirs []string) string {
 	best, depth := "", -1
 	for _, dir := range dirs {
@@ -188,7 +187,7 @@ func owner(md string, dirs []string) string {
 	return best
 }
 
-// Exact name a location loads by: its path relative to the folder holding it
+// relative returns the skill's slash-separated path relative to its owning root directory.
 func relative(loc location, dirs []string) string {
 	target := loc.dir
 	if target == "" {
@@ -205,7 +204,7 @@ func relative(loc location, dirs []string) string {
 	return filepath.ToSlash(rel)
 }
 
-// The one skill the name means in the roots, otherwise the refusal: none, several of one precedence, or held back
+// locate resolves a unique skill location across roots, returning an error result if missing, ambiguous, or quarantined.
 func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 	if len(roots) == 0 {
 		return location{}, failure("Skills directory does not exist yet. It will be created on first install.", nil)
@@ -273,8 +272,7 @@ func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 	return found[0], nil
 }
 
-// Loads a skill's SKILL.md, or one of its files, with what it needs to be used. Preprocess applies the skill variables and shell
-// snippets settings
+// View loads a skill's SKILL.md or supporting file, optionally preprocessing template variables and inline shell snippets.
 func (s *Scope) View(ctx context.Context, name, file string, preprocess bool) Result {
 	if problem := lookupError(name); problem != "" {
 		return failure(problem, Result{"hint": lookupHint})
@@ -375,7 +373,7 @@ func (s *Scope) View(ctx context.Context, name, file string, preprocess bool) Re
 	return result
 }
 
-// Reason of a file error followed by the path it is about
+// pathError formats an fs.PathError with its underlying message and path.
 func pathError(err error) string {
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		return pe.Err.Error() + ": " + pe.Path
@@ -383,7 +381,7 @@ func pathError(err error) string {
 	return err.Error()
 }
 
-// Warns when a loaded skill lies outside every skill folder, or holds phrases a prompt injection uses
+// warn logs one-time security warnings if md is outside trusted skill roots or contains prompt-injection patterns.
 func (s *Scope) warn(name, md, content string, dirs []string) {
 	trusted := append([]string{fsx.Resolved(s.Dir())}, dirs...)
 	var warnings []string
@@ -403,7 +401,7 @@ func injection(content string) bool {
 	return slices.ContainsFunc(injectionPhrases, func(phrase string) bool { return strings.Contains(lower, phrase) })
 }
 
-// Supporting files of a skill folder by group, empty groups left out
+// linkedFiles returns supporting files grouped by directory, omitting empty groups.
 func linkedFiles(dir string) map[string][]string {
 	out := map[string][]string{}
 	if dir == "" {
@@ -452,7 +450,7 @@ func linkedFiles(dir string) map[string][]string {
 	return out
 }
 
-// Files of a skill folder besides SKILL.md, by support folder, other for source files elsewhere
+// availableFiles returns non-SKILL.md source files grouped by support directory or "other".
 func availableFiles(dir string) map[string][]string {
 	sources := []string{".md", ".py", ".yaml", ".yml", ".json", ".tex", ".sh"}
 	out := map[string][]string{}
@@ -477,7 +475,7 @@ func availableFiles(dir string) map[string][]string {
 	return out
 }
 
-// One file of a skill folder as a view
+// serveFile reads and returns a supporting file inside dir after path-traversal checks.
 func (s *Scope) serveFile(ctx context.Context, dir, file, label, hint string, listAvailable, readPrefix bool) Result {
 	extra := Result{}
 	if hint != "" {
@@ -514,7 +512,7 @@ func (s *Scope) serveFile(ctx context.Context, dir, file, label, hint string, li
 	return Result{"success": true, "name": label, "file": file, "content": content, "file_type": ext}
 }
 
-// A namespaced skill as a view, or the on disk name name:skill stands for when no namespace of the name serves it
+// viewPlugin handles namespaced plugin skill lookups, falling back to local category/skill lookups if unmatched.
 func (s *Scope) viewPlugin(ctx context.Context, name, file string, preprocess bool) (Result, string) {
 	namespace, bare, _ := strings.Cut(name, ":")
 	if namespace == "plugin" && strings.Contains(bare, ":") {
@@ -608,7 +606,7 @@ func (s *Scope) servePlugin(ctx context.Context, p Plugin, file string, preproce
 	return result
 }
 
-// Every file in the support folders of a namespaced skill, sorted, kept inside it
+// pluginFiles returns sorted files inside support subdirectories of a plugin skill directory.
 func pluginFiles(dir string) map[string][]string {
 	out := map[string][]string{}
 	for _, sub := range supportDirs {
@@ -631,23 +629,23 @@ func pluginFiles(dir string) map[string][]string {
 
 var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// An environment variable a skill needs
+// Variable describes an environment variable required or used by a skill.
 type Variable struct {
 	Name   string `json:"name"`
 	Prompt string `json:"prompt"`
-	// Where to get a value
+	// Where to obtain the variable's value.
 	Help string `json:"help,omitempty"`
-	// What it is needed for
+	// Feature or action requiring this variable.
 	For      string `json:"required_for,omitempty"`
 	Optional bool   `json:"optional,omitempty"`
 }
 
-// Text of a value when it is non blank text
+// clean returns v trimmed if it is a string, or empty otherwise.
 func clean(v any) string {
 	return strings.TrimSpace(str(v))
 }
 
-// First of the values that counts as set
+// firstSet returns the first truthy value in values, or nil.
 func firstSet(values ...any) any {
 	for _, v := range values {
 		if config.Truthy(v) {
@@ -657,7 +655,7 @@ func firstSet(values ...any) any {
 	return nil
 }
 
-// A mapping or a list as a list
+// entries normalizes a single map or slice into a slice of items.
 func entries(v any) []any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -668,7 +666,7 @@ func entries(v any) []any {
 	return nil
 }
 
-// Variables a skill needs, from required_environment_variables, setup.collect_secrets and prerequisites.env_vars, each once
+// Variables collects deduplicated environment variables declared across frontmatter schemas.
 func Variables(fm Frontmatter) []Variable {
 	setup := mapping(fm["setup"])
 	setupHelp := clean(setup["help"])
@@ -722,17 +720,17 @@ func Variables(fm Frontmatter) []Variable {
 	return out
 }
 
-// What a variable is asked for with when its skill wrote no prompt
+// asking returns the default prompt for an environment variable without a custom prompt.
 func asking(name string) string {
 	return "Enter value for " + name
 }
 
-// Key of the profile setting that keeps a variable's value
+// variableKey returns the profile config key storing an environment variable value.
 func variableKey(name string) string {
 	return skillsconfig.Variables + "." + strings.ToLower(name)
 }
 
-// Value of a variable: the profile's environment's, otherwise the one kept for the profile
+// envValue returns the variable value from the profile environment or stored skill config.
 func envValue(cfg *config.Config, name string) string {
 	if value := cfg.Getenv(name); value != "" {
 		return value
@@ -740,8 +738,7 @@ func envValue(cfg *config.Config, name string) string {
 	return cfg.GetString(variableKey(name))
 }
 
-// Settings the user keeps the values of skills' variables in, one secret each, named for the skill that asks. The variable of the name in
-// the profile's environment wins. The about is what the skill's author asks with, the help where to get the value
+// VariableSettings builds secret config.Setting entries for all environment variables declared by skills.
 func (s *Scope) VariableSettings() []config.Setting {
 	var out []config.Setting
 	for _, e := range s.declaring() {
@@ -752,7 +749,7 @@ func (s *Scope) VariableSettings() []config.Setting {
 			}
 			about := strs.Sentence(v.Prompt)
 			if v.Prompt == asking(v.Name) {
-				about = "A secret that one of your skills needs."
+				about = "Required secret for a skill."
 			}
 			out = append(out, config.Setting{Key: key, Title: v.Name, About: about, Help: v.Help, Skill: e.Name, Default: "", Secret: true})
 		}
@@ -760,13 +757,13 @@ func (s *Scope) VariableSettings() []config.Setting {
 	return out
 }
 
-// What the skills a session loaded need from the commands it runs
+// needs tracks environment variables and credential files required by skills loaded in a session.
 type needs struct {
 	variables map[string]bool
 	files     map[string]bool
 }
 
-// Records what a skill the session loaded needs from its commands
+// need records required environment variables and credential files for the current session.
 func (s *Scope) need(variables, files []string) {
 	if s.Session == "" || len(variables)+len(files) == 0 {
 		return
@@ -790,8 +787,7 @@ func (s *Scope) need(variables, files []string) {
 	}
 }
 
-// What the skills the session loaded need from the commands it runs: their environment variables with values, those of the profile's
-// environment or the ones kept for the profile, and the credential files of the profile's folder they read, by path in it
+// Needs returns environment variable values and credential file paths required by skills loaded in session.
 func (r *Registry) Needs(cfg *config.Config, session string) (map[string]string, []string) {
 	st := r.shared()
 	st.mu.Lock()
@@ -810,7 +806,7 @@ func (r *Registry) Needs(cfg *config.Config, session string) (map[string]string,
 	return values, files
 }
 
-// Forgets what the skills a session loaded need, the session being closed or deleted
+// Release clears tracked skill requirements when a session is closed or deleted.
 func (r *Registry) Release(_ context.Context, session string) {
 	st := r.shared()
 	st.mu.Lock()
@@ -818,7 +814,7 @@ func (r *Registry) Release(_ context.Context, session string) {
 	delete(st.needs, session)
 }
 
-// Whether the skill's variables and credential files are there, asking the user for missing variables when someone can be asked
+// readiness checks required environment variables and credential files, prompting via Ask if available.
 func (s *Scope) readiness(ctx context.Context, fm Frontmatter, skill string) Result {
 	required := Variables(fm)
 	missing := func() []string {
@@ -884,7 +880,7 @@ func (s *Scope) readiness(ctx context.Context, fm Frontmatter, skill string) Res
 		"setup_skipped":                          skipped,
 		"readiness_status":                       status,
 	}
-	// No variable is said as an empty list, never as null
+	// Always serialize empty variable lists as [] rather than null.
 	if len(required) == 0 {
 		out["required_environment_variables"] = []Variable{}
 	}

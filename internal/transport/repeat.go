@@ -8,23 +8,23 @@ import (
 )
 
 const (
-	// Shortest text judged for repetition
+	// Minimum text length evaluated for repetition.
 	minRepeatText = 400
-	// Window of runes whose repeats are counted, the repeats that make a run, and the share of the text it must cover
+	// Sliding window size, minimum repeat count, and minimum text coverage fraction.
 	repeatWindow = 60
 	minRepeats   = 5
 	dominance    = 0.5
-	// Anchors sampled for a periodic run and matches tried for each
+	// Anchor sample count and match limit per anchor for periodic runs.
 	anchorSamples = 32
 	anchorMatches = 8
-	// Share of distinct lines at most a runaway text has
+	// Maximum distinct-line ratio allowed in a runaway loop.
 	distinctLines = 0.5
-	// Characters a channel streams before it is first judged, and the tail it is judged over
+	// Character threshold for initial check and rolling tail buffer size.
 	runawayAt   = 16000
 	runawayTail = 4 * runawayAt
 )
 
-// Line breaks text is split on
+// Unicode line break characters used when splitting lines.
 var lineBreaks = []rune{'\n', '\r', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029}
 
 func splitLines(r []rune) [][]rune {
@@ -46,7 +46,7 @@ func splitLines(r []rune) [][]rune {
 	return lines
 }
 
-// Whether exact repeats cover at least half the text: one line repeated, one window recurring, or one periodic run
+// Repetitive reports whether repeated lines, windows, or periodic runs cover at least half of text.
 func Repetitive(text string) bool {
 	r := []rune(text)
 	n := len(r)
@@ -107,7 +107,7 @@ func periodDominates(r []rune, n int) bool {
 	return false
 }
 
-// Bounds of the exact periodic run one matched window lies in
+// expand returns the start and end bounds of the periodic run containing the matched window.
 func expand(r []rune, n, start, period int) (int, int) {
 	left := start
 	for left > 0 && r[left-1] == r[left-1+period] {
@@ -135,7 +135,7 @@ func linesDominate(r []rune, n int) bool {
 	return false
 }
 
-// Whether the text is a runaway loop: repetitive, and mostly the same lines when it has lines
+// Runaway reports whether text exhibits repetitive output with low line diversity.
 func Runaway(text string) bool {
 	if !Repetitive(text) {
 		return false
@@ -156,14 +156,14 @@ func Runaway(text string) bool {
 	return float64(len(distinct)) <= float64(len(lines))*distinctLines
 }
 
-// Watches one channel of a stream, such as its text or its reasoning, for a runaway loop
+// RunawayWatch monitors a streamed text or reasoning channel for runaway repetition loops.
 type RunawayWatch struct {
 	parts []string
 	chars int
 	next  int
 }
 
-// Adds one delta, true once the channel has turned into a runaway loop
+// Feed appends a delta and returns true if the buffered tail has entered a runaway repetition loop.
 func (w *RunawayWatch) Feed(text string) bool {
 	if text == "" {
 		return false

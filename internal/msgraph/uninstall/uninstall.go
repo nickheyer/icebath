@@ -20,8 +20,7 @@ func Register(host *uninstall.Uninstall, cfg *config.Config, graph *msgraph.Grap
 	host.Register(left{config: cfg, graph: graph})
 }
 
-// Leftovers returns each profile's Microsoft Graph subscriptions, which Microsoft keeps outside the profile folders and which would post
-// to an address that no longer answers until they expire. Each is deleted at Microsoft with its profile's data.
+// Leftovers returns remote Microsoft Graph subscriptions so uninstall can delete them before profile removal.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(l.config)
 	if err != nil {
@@ -34,7 +33,7 @@ func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 			out = append(out, uninstall.Leftover{Title: "Microsoft Graph subscription", Where: s.ID, Part: uninstall.Data, Profile: name,
 				Remove: func(ctx context.Context) error {
 					if err := l.graph.Remove(ctx, cfg, s.ID); err != nil {
-						return fmt.Errorf("Microsoft did not delete it, so it lasts until it expires: %w", err)
+						return fmt.Errorf("Failed to delete subscription on Microsoft Graph (it will remain active until expiration): %w", err)
 					}
 					return nil
 				}})

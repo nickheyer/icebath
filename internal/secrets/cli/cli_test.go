@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Settings that say each value as the settings service lists it, a key they hold nothing of failing
+// listing mocks ConfigServiceClient.Get for testing written reference extraction.
 type listing struct {
 	configv1connect.ConfigServiceClient
 	shown map[string]string
@@ -28,6 +28,6 @@ func TestReferencesAreSaidAsWritten(t *testing.T) {
 	settings := listing{shown: map[string]string{"a.enabled": "${A_ON}", "a.cache": "5 minutes", "a.override": "On"}}
 	got := References(context.Background(), settings, "", "a.enabled", "a.cache", "a.override", "a.missing")
 	if !reflect.DeepEqual(got, map[string]string{"a.enabled": "${A_ON}"}) {
-		t.Fatalf("the settings written as references are %v", got)
+		t.Fatalf("got references %v, want %v", got, map[string]string{"a.enabled": "${A_ON}"})
 	}
 }

@@ -12,7 +12,7 @@ func registerCli(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// The Microsoft Entra ID sign-in auth add azure-foundry --type oauth takes
+// SignIns registers the Microsoft Entra ID sign-in flow for auth add azure-foundry --type oauth.
 func (signins) SignIns() []credentials.SignIn {
 	return []credentials.SignIn{azurefoundrycredentials.Entra}
 }

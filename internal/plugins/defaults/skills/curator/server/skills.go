@@ -18,20 +18,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Changes answered when the request names no number
+// Default number of change log entries returned when no limit is specified.
 const changesLimit = 200
 
-// A skill of the profile as the curator sees it
+// Skill represents a profile skill and its curator metadata.
 type Skill struct {
 	Name, Description, State, Provenance string
 	LastActive                           time.Time
 	Uses, Views, Patches                 int64
 	Pinned, Locked                       bool
-	// The curator may manage it, tends it, and something else loads it by name so it never archives or merges it
+	// Eligibility, curator management status, and whether external references prevent archiving or merging.
 	Eligible, Tended, Needed bool
 }
 
-// Every skill of the profile with its record, the archived ones last
+// Skills returns all skills in the profile with their usage records, with archived skills last.
 func (c *Curator) Skills(ctx context.Context, cfg *config.Config) ([]Skill, error) {
 	scope := c.scope(cfg)
 	usage, err := scope.Usage()
@@ -48,7 +48,7 @@ func (c *Curator) Skills(ctx context.Context, cfg *config.Config) ([]Skill, erro
 			record.Locked
 		skill.LastActive, _ = time.Parse(time.RFC3339Nano, record.Activity())
 	}
-	// The lock, the built in names, the skill folders and the archive are read once for every skill asked about
+	// Snapshot origins once across all skills in this pass.
 	origins := scope.Origins()
 	var out []Skill
 	listed := map[string]bool{}
@@ -85,8 +85,7 @@ func (c *Curator) Skills(ctx context.Context, cfg *config.Config) ([]Skill, erro
 	return out, nil
 }
 
-// Who made a skill of the profile's own folder, which the origins give as agent, as its record says: agent for one the agent wrote or the
-// person adopted, learn for one made with /learn, local for another. A skill from anywhere else keeps where it comes from
+// madeBy classifies agent-folder skills as agent (managed), learn (created by /learn), or local, preserving other provenances.
 func madeBy(provenance string, record *skills.Record) string {
 	switch {
 	case provenance != "agent":
@@ -99,7 +98,7 @@ func madeBy(provenance string, record *skills.Record) string {
 	return "local"
 }
 
-// The message when the change of a skill the user made went through, otherwise why it did not
+// changed formats the result of a user-initiated skill action.
 func changed(message string, err error) (string, error) {
 	if err != nil {
 		return "", errors.New(strs.Sentence(err.Error()))
@@ -107,7 +106,7 @@ func changed(message string, err error) (string, error) {
 	return message, nil
 }
 
-// Folder of the skill of the name the profile has, none for one in its archive. An error saying so when it has none
+// found returns the folder path of a skill, an empty string if archived, or an error if missing.
 func found(scope *skills.Scope, name string) (string, error) {
 	for _, entry := range present(scope) {
 		if entry.Name == name {
@@ -117,10 +116,10 @@ func found(scope *skills.Scope, name string) (string, error) {
 	if archived, err := scope.Archived(); err == nil && slices.Contains(archived, name) {
 		return "", nil
 	}
-	return "", fmt.Errorf("There is no skill named %s.", name)
+	return "", fmt.Errorf("No skill named %s exists.", name)
 }
 
-// The skill of the name that the curator may manage. An error saying why it may not when it is not one
+// manageable verifies that the skill exists and can be managed by the curator.
 func manageable(scope *skills.Scope, name string) error {
 	if _, err := found(scope, name); err != nil {
 		return err
@@ -128,7 +127,7 @@ func manageable(scope *skills.Scope, name string) error {
 	return scope.Unmanaged(name)
 }
 
-// Pins the skill, so the curator leaves it as it is, or unpins it
+// Pin pins or unpins a skill so the curator leaves it untouched.
 func (c *Curator) Pin(ctx context.Context, cfg *config.Config, name string, pinned bool) (string, error) {
 	scope := c.scope(cfg)
 	if err := manageable(scope, name); err != nil {
@@ -136,53 +135,52 @@ func (c *Curator) Pin(ctx context.Context, cfg *config.Config, name string, pinn
 	}
 	message := name + " is no longer pinned."
 	if pinned {
-		message = name + " is pinned. The curator leaves it as it is."
+		message = name + " is pinned. The curator will leave it untouched."
 	}
 	return changed(message, scope.SetPinned(skills.As(ctx, skills.ActorUser), name, pinned))
 }
 
-// Locks the skill, so the agent can't change it, or unlocks it
+// Lock locks or unlocks a skill so the agent cannot modify it.
 func (c *Curator) Lock(ctx context.Context, cfg *config.Config, name string, locked bool) (string, error) {
 	scope := c.scope(cfg)
 	if _, err := found(scope, name); err != nil {
 		return "", err
 	}
-	message := name + " is unlocked. The agent may change it again."
+	message := name + " is unlocked. The agent can modify it again."
 	if locked {
-		message = name + " is locked. The agent can no longer change it."
+		message = name + " is locked. The agent can no longer modify it."
 	}
 	return changed(message, scope.SetLocked(skills.As(ctx, skills.ActorUser), name, locked))
 }
 
-// Makes the skill the agent's own, so the curator tends it
+// Adopt marks a skill as agent-owned so the curator manages it.
 func (c *Curator) Adopt(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	scope := c.scope(cfg)
 	if err := manageable(scope, name); err != nil {
 		return "", err
 	}
-	return changed(name+" is now the agent's own, so the curator tends it.", scope.Adopt(skills.As(ctx, skills.ActorUser), name))
+	return changed(name+" is now agent-owned and managed by the curator.", scope.Adopt(skills.As(ctx, skills.ActorUser), name))
 }
 
-// Moves the skill to the archive
+// Archive moves a skill to the archive.
 func (c *Curator) Archive(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	_, err := c.scope(cfg).Archive(skills.As(ctx, skills.ActorUser), name)
 	return changed(name+" is archived. Restore it here any time.", err)
 }
 
-// Brings the skill back from the archive
+// Restore restores a skill from the archive.
 func (c *Curator) Restore(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	_, err := c.scope(cfg).Restore(skills.As(ctx, skills.ActorUser), name)
-	return changed(name+" is back.", err)
+	return changed(name+" is restored.", err)
 }
 
-// Archives the skills the curator tends that nobody used for the days, neither pinned nor loaded by something else, longest idle first;
-// days 0 takes what the settings say. A dry run only names them
+// Prune archives managed, unpinned, unreferenced skills unused for at least days (defaulting to the configured threshold).
 func (c *Curator) Prune(ctx context.Context, cfg *config.Config, days int, dryRun bool) ([]string, string, error) {
 	if days <= 0 {
 		days = int(cfg.GetDuration(curatorconfig.ArchiveAfter) / (24 * time.Hour))
 	}
 	if days < 1 {
-		return nil, "", errors.New("Name at least one day.")
+		return nil, "", errors.New("Specify at least one day.")
 	}
 	scope := c.scope(cfg)
 	usage, err := scope.Usage()
@@ -214,7 +212,7 @@ func (c *Curator) Prune(ctx context.Context, cfg *config.Config, days int, dryRu
 		names[i] = f.name
 	}
 	if len(names) == 0 {
-		return nil, "No skill went unused for " + strs.Count(days, "day") + ".", nil
+		return nil, "No skills have been unused for " + strs.Count(days, "day") + ".", nil
 	}
 	if dryRun {
 		return names, "", nil
@@ -230,12 +228,12 @@ func (c *Curator) Prune(ctx context.Context, cfg *config.Config, days int, dryRu
 	}
 	message := "Archived " + strs.Count(len(done), "skill") + "."
 	if len(failed) > 0 {
-		message += " These stayed: " + strs.And(failed) + "."
+		message += " Failed: " + strs.And(failed) + "."
 	}
 	return done, message, nil
 }
 
-// Archived skills of the scope put in the archive at least the length given ago, by name
+// expired returns archived skill names older than age, sorted alphabetically.
 func expired(scope *skills.Scope, age time.Duration) ([]string, error) {
 	archived, err := scope.Archived()
 	if err != nil {
@@ -251,13 +249,13 @@ func expired(scope *skills.Scope, age time.Duration) ([]string, error) {
 	return names, nil
 }
 
-// Deletes the archived skills older than the days for good. Days 0 takes what the settings say. A dry run only names them
+// Purge permanently deletes archived skills older than days (defaulting to the configured retention).
 func (c *Curator) Purge(ctx context.Context, cfg *config.Config, days int, dryRun bool) ([]string, string, error) {
 	if days <= 0 {
 		days = int(cfg.GetDuration(curatorconfig.ArchiveTTL) / (24 * time.Hour))
 	}
 	if days < 1 {
-		return nil, "", errors.New("Name how many days an archived skill is kept, or set Delete in the options.")
+		return nil, "", errors.New("Specify how many days to keep archived skills, or set Archive retention in settings.")
 	}
 	scope := c.scope(cfg)
 	names, err := expired(scope, time.Duration(days)*24*time.Hour)
@@ -265,7 +263,7 @@ func (c *Curator) Purge(ctx context.Context, cfg *config.Config, days int, dryRu
 		return nil, "", err
 	}
 	if len(names) == 0 {
-		return nil, "No skill was archived more than " + strs.Count(days, "day") + " ago.", nil
+		return nil, "No skills were archived more than " + strs.Count(days, "day") + " ago.", nil
 	}
 	if dryRun {
 		return names, "", nil
@@ -281,15 +279,15 @@ func (c *Curator) Purge(ctx context.Context, cfg *config.Config, days int, dryRu
 	}
 	message := "Deleted " + strs.Count(len(done), "archived skill") + "."
 	if cfg.GetBool(skillsconfig.Ledger) && len(done) > 0 {
-		message += " Changes can still bring each one back."
+		message += " Changes can still restore each one."
 	}
 	if len(failed) > 0 {
-		message += " These stayed: " + strs.And(failed) + "."
+		message += " Failed: " + strs.And(failed) + "."
 	}
 	return done, message, nil
 }
 
-// Changes made to the skills, of one skill when named, newest first, the newest 200 when no limit is given
+// Changes returns change log entries (all skills or a single skill), newest first, up to 200 by default.
 func (c *Curator) Changes(cfg *config.Config, skill string, limit int) ([]skills.LogEntry, error) {
 	if limit <= 0 {
 		limit = changesLimit
@@ -297,7 +295,7 @@ func (c *Curator) Changes(cfg *config.Config, skill string, limit int) ([]skills
 	return c.scope(cfg).Entries(skill, limit)
 }
 
-// Takes one change to the skills back, what is there now kept as a change of its own
+// Revert rolls back a single skill change, recording the rollback as a new change.
 func (c *Curator) Revert(ctx context.Context, cfg *config.Config, id string) error {
 	if err := c.scope(cfg).Rollback(skills.As(ctx, skills.ActorUser), id); err != nil {
 		return errors.New(strs.Sentence(err.Error()))

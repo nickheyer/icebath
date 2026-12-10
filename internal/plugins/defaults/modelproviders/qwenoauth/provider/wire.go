@@ -10,13 +10,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// qwenCode is the Qwen Code version with the identity that the Qwen Portal expects, and portalHost is the portal host
+// Qwen Code user-agent version and portal hostname required by the Qwen Portal.
 const (
 	qwenCode   = "0.14.1"
 	portalHost = "portal.qwen.ai"
 )
 
-// Content of every message as parts, strings wrapped as text parts, with the cache marked at the end of the first system message
+// messages converts message contents to part arrays and adds an ephemeral cache marker to the first system message.
 func messages(_ *provider.Call, messages []map[string]any) []map[string]any {
 	prepared := make([]map[string]any, len(messages))
 	system := -1
@@ -62,7 +62,7 @@ func messages(_ *provider.Call, messages []map[string]any) []map[string]any {
 	return prepared
 }
 
-// Parts with strings wrapped as text parts and image parts copied, nil when none changed
+// normalized converts string content items to text parts and clones image parts, returning nil if unchanged.
 func normalized(content []any) []any {
 	var parts []any
 	changed := false
@@ -88,12 +88,12 @@ func normalized(content []any) []any {
 	return nil
 }
 
-// extraBody asks the portal to read pictures at full resolution
+// extraBody enables high-resolution image handling on the Qwen portal.
 func extraBody(*provider.Call) map[string]any {
 	return map[string]any{"vl_high_resolution_images": true}
 }
 
-// Session metadata the portal groups a conversation's requests under
+// shape attaches Qwen portal session and prompt metadata.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	if !httpx.BaseHostMatches(call.Route.BaseURL, portalHost) {
 		return nil, nil
@@ -105,7 +105,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, map[string]any{"metadata": map[string]any{"sessionId": session, "promptId": uuid.NewString()}}
 }
 
-// headers returns the Qwen Code identity headers for portal requests. The portal accepts requests only from this identity
+// headers returns the Qwen Code identity headers required by the Qwen portal.
 func headers(call *provider.Call) map[string]string {
 	if !httpx.BaseHostMatches(call.Route.BaseURL, portalHost) {
 		return nil
@@ -114,7 +114,7 @@ func headers(call *provider.Call) map[string]string {
 	return map[string]string{"User-Agent": agent, "X-DashScope-CacheControl": "enable", "X-DashScope-UserAgent": agent, "X-DashScope-AuthType": "qwen-oauth"}
 }
 
-// machine returns the hardware name that the operating system reports for this machine
+// machine returns the normalized CPU architecture name for the Qwen Code User-Agent.
 func machine() string {
 	switch runtime.GOARCH {
 	case "amd64":

@@ -16,21 +16,20 @@ type checks struct {
 	monitoring *monitoring.Monitoring
 }
 
-// What the doctor checks of monitoring: the export set up whole and going, whether the collector answers, and /metrics with a token
+// Register adds monitoring health checks to the doctor.
 func Register(host *doctor.Doctor, mo *monitoring.Monitoring) {
 	host.Register(checks{monitoring: mo})
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "monitoring.export", Title: "Export to a collector", Area: doctor.AreaNetwork, Order: 60, Run: c.export},
-		{Name: "monitoring.collector", Title: "The collector", Area: doctor.AreaNetwork, Order: 61, Reach: doctor.Online, Run: c.collector},
-		{Name: "monitoring.scrape", Title: "Measures for Prometheus", Area: doctor.AreaNetwork, Order: 62, Run: c.scrape},
+		{Name: "monitoring.export", Title: "Collector export", Area: doctor.AreaNetwork, Order: 60, Run: c.export},
+		{Name: "monitoring.collector", Title: "Collector connectivity", Area: doctor.AreaNetwork, Order: 61, Reach: doctor.Online, Run: c.collector},
+		{Name: "monitoring.scrape", Title: "Prometheus metrics", Area: doctor.AreaNetwork, Order: 62, Run: c.scrape},
 	}
 }
 
-// Whether the export, when it is on, is set up whole and goes: a header whose variable is not set, certificates that do not read, the key
-// of the ids not kept, a signal whose sends fail, events dropped as too many waited, what the collector refused
+// export checks telemetry export configuration and delivery health.
 func (c checks) export(context.Context, *config.Config) ([]doctor.Finding, error) {
 	mo := c.monitoring
 	plan := mo.Plan()
@@ -39,45 +38,45 @@ func (c checks) export(context.Context, *config.Config) ([]doctor.Finding, error
 	}
 	var findings []doctor.Finding
 	for i, problem := range plan.Problems {
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The export is not set up whole", Detail: problem,
-			Fix: "Set the variable each header names, or give the certificate files, in /settings monitoring.", Key: "setup." + strconv.Itoa(i)})
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Telemetry export configuration is incomplete", Detail: problem,
+			Fix: "Set the missing header environment variables or certificate paths in /settings monitoring.", Key: "setup." + strconv.Itoa(i)})
 	}
 	if issue := mo.KeyIssue(); issue != "" {
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The ids sent to the collector change at every start", Detail: issue,
-			Fix: "Make the monitoring folder in the settings folder writable by icebath's user.", Key: "key"})
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Exported IDs regenerate on every restart", Detail: issue,
+			Fix: "Make the monitoring directory inside the config directory writable by the icebath user.", Key: "key"})
 	}
 	for _, sent := range mo.Sends() {
 		switch {
 		case sent.Failure != "":
-			findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: "The collector does not take the " + sent.Signal,
-				Detail: sent.Failure, Fix: "Check the address and the headers in /settings monitoring, and that the collector runs. /monitoring " +
-					"test sends again.", Key: "failing." + sent.Signal})
+			findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: "Collector rejected " + sent.Signal,
+				Detail: sent.Failure, Fix: "Verify the collector URL and headers in /settings monitoring, and ensure the collector is running. Run /monitoring test to retry.",
+				Key: "failing." + sent.Signal})
 		case sent.Refused > 0:
-			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The collector refused some of the " + sent.Signal,
-				Detail: strs.Number(float64(sent.Refused)) + " refused since this process started",
-				Fix:    "Check the collector's log for the reason.", Key: "refused." + sent.Signal})
+			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Collector rejected some " + sent.Signal + " items",
+				Detail: strs.Number(float64(sent.Refused)) + " rejected since process start",
+				Fix:    "Check the collector logs for details.", Key: "refused." + sent.Signal})
 		}
 	}
 	if _, dropped := mo.Queued(); dropped > 0 {
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Events were dropped unsent as too many waited",
-			Detail: strs.Number(float64(dropped)) + " since this process started",
-			Fix:    "Raise Events waiting in /settings monitoring, or see why the collector takes them slowly.", Key: "dropped"})
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Events were dropped because the export queue filled up",
+			Detail: strs.Number(float64(dropped)) + " dropped since process start",
+			Fix:    "Increase Queue size in /settings monitoring, or check why the collector is slow to accept exports.", Key: "dropped"})
 	}
 	if len(findings) > 0 {
 		return findings, nil
 	}
 	target := plan.Targets[monitoring.SignalMetrics]
-	text := "The export sends to " + target.Shown
+	text := "Exporting telemetry to " + target.Shown
 	for _, sent := range mo.Sends() {
 		if !sent.Last.IsZero() {
-			text += ", the last send taken " + strs.Rounded(time.Since(sent.Last)) + " ago"
+			text += " (last accepted " + strs.Rounded(time.Since(sent.Last)) + " ago)"
 			break
 		}
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: text}}, nil
 }
 
-// Whether the collector takes a request of each signal the export sends, asked with requests that carry nothing
+// collector probes connectivity for each enabled telemetry signal.
 func (c checks) collector(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	if !c.monitoring.Plan().On {
 		return nil, nil
@@ -87,18 +86,18 @@ func (c checks) collector(ctx context.Context, _ *config.Config) ([]doctor.Findi
 		switch {
 		case tried.Skipped:
 		case tried.Went:
-			findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "The collector takes the " + tried.Signal, Detail: tried.Where,
+			findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "Collector accepted " + tried.Signal, Detail: tried.Where,
 				Key: tried.Signal})
 		default:
-			findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: "The collector does not take the " + tried.Signal,
-				Detail: tried.Said, Fix: "Check that the collector runs at " + tried.Where + " and takes " + tried.Protocol + ", and the headers " +
-					"in /settings monitoring.", Key: tried.Signal})
+			findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: "Collector rejected " + tried.Signal,
+				Detail: tried.Said, Fix: "Verify that a collector is running at " + tried.Where + " accepting " + tried.Protocol + ", and check headers in /settings monitoring.",
+				Key: tried.Signal})
 		}
 	}
 	return findings, nil
 }
 
-// Whether /metrics, when it is served and asks a token, has one a scrape job can carry
+// scrape verifies that /metrics has a valid bearer token when token access is required.
 func (c checks) scrape(context.Context, *config.Config) ([]doctor.Finding, error) {
 	root := c.monitoring.Config()
 	if !root.GetBool(monitoringconfig.Scrape) || root.GetString(monitoringconfig.Access) == monitoringconfig.Open {
@@ -107,18 +106,18 @@ func (c checks) scrape(context.Context, *config.Config) ([]doctor.Finding, error
 	token := root.Getenv(monitoringconfig.TokenVariable)
 	switch {
 	case token == "":
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The measures are served for Prometheus and no token is set yet",
-			Fix: "Copy the token in /monitoring, which makes it, and give it to the scrape job as a bearer token.", Key: "token",
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Prometheus metrics are enabled without a bearer token",
+			Fix: "Copy the token in /monitoring (which generates one automatically) and pass it as a Bearer token in your scrape config.", Key: "token",
 			Repair: func(context.Context) (string, error) {
 				if _, err := c.monitoring.Token(); err != nil {
 					return "", err
 				}
-				return "Made the token, kept as " + monitoringconfig.TokenVariable + ". Copy it in /monitoring.", nil
+				return "Generated token and saved it as " + monitoringconfig.TokenVariable + ". Copy it in /monitoring.", nil
 			}}}, nil
 	case len(token) < 16:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The /metrics token is too short, so every request is refused",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The /metrics token is too short, so all requests are rejected",
 			Fix: "Set " + monitoringconfig.TokenVariable + " to 16 characters or more in the server profile's .env.",
 			Key: "short"}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "The measures are served for Prometheus to whoever gives the token"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Prometheus metrics are served with bearer token authentication"}}, nil
 }

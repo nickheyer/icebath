@@ -8,15 +8,14 @@ import (
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 )
 
-// A service that makes images
+// painter is a test image service.
 type painter struct{}
 
 func (painter) Services(*config.Config) []Service {
 	return []Service{{Name: "acme", Title: "Acme", Images: &Images{Section: "image_gen.acme", Model: "image_gen.acme.model"}}}
 }
 
-// A choice of service or a switch of videos written as a reference to a variable is judged by what the variable gives and kept as it is
-// written, and a service no variable names is refused naming the reference
+// TestChoicesKeepTheirReferences verifies env var references in provider and video settings are validated by expanded value and stored verbatim.
 func TestChoicesKeepTheirReferences(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{
@@ -45,11 +44,11 @@ func TestChoicesKeepTheirReferences(t *testing.T) {
 	}
 	if cfg.Written(generationconfig.ImageProvider) != "${ICEBATH_TEST_PAINTER}" || cfg.GetString(generationconfig.ImageProvider) != "acme" ||
 		cfg.Written(generationconfig.VideoEnabled) != "${ICEBATH_TEST_VIDEOS}" || !cfg.GetBool(generationconfig.VideoEnabled) {
-		t.Fatal("a choice written as a reference was not kept as it is written")
+		t.Fatal("env var reference was not preserved as written")
 	}
 	t.Setenv("ICEBATH_TEST_PAINTER", "never-said")
 	err := cfg.Change(generationconfig.ImageProvider, "${ICEBATH_TEST_PAINTER}")
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_PAINTER}") || strings.Contains(err.Error(), "never-said") {
-		t.Fatalf("a service there is none of is refused as %v", err)
+		t.Fatalf("expected error referencing ${ICEBATH_TEST_PAINTER} without leaking expanded value, got %v", err)
 	}
 }

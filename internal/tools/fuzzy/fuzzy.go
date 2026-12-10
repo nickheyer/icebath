@@ -1,5 +1,4 @@
-// Package fuzzy finds the text an edit means to replace when the model's copy of it is not byte for byte the file's: nine strategies
-// from an exact match to similarity scoring, each tried in turn, with the guards that keep a near miss from editing the wrong place
+// Package fuzzy matches edit target strings against file content using ordered fallback strategies and escape-drift guards.
 package fuzzy
 
 import (
@@ -15,41 +14,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Failure of a replace whose old_string matches nowhere in the file
+// NoMatch is the error message returned when old_string does not match anywhere in the file.
 const NoMatch = "Could not find a match for old_string in the file"
 
-// Lead of the no match failure that names the file
+// noMatchInLead is the prefix for file-scoped no-match error messages.
 const noMatchInLead = "Could not find match for old_string in "
 
-// Lead of the closest lines hint appended to a no match failure
+// DidYouMean precedes suggested matching sections on a no-match error.
 const DidYouMean = "\n\nDid you mean one of these sections?\n"
 
 const identical = "No edit was applied because old_string and new_string are identical. Provide the existing text to replace in old_string and " +
 	"the changed replacement text in new_string."
 
-// No match failure naming the file
+// NoMatchIn returns a file-scoped no-match error message.
 func NoMatchIn(path string) string { return noMatchInLead + path }
 
-// Whether a failure text is or carries a no match failure
+// HoldsNoMatch reports whether text contains a no-match error.
 func HoldsNoMatch(text string) bool {
 	return strings.Contains(text, NoMatch) || strings.Contains(text, noMatchInLead)
 }
 
-// Outcome of a replace
+// Result contains the updated content and match metadata from Replace.
 type Result struct {
 	Content string
-	// Spans replaced
+	// Count is the number of matched spans replaced.
 	Count int
-	// Strategy that found them
+	// Strategy is the name of the matching strategy used.
 	Strategy string
-	// What an escape drift correction changed before matching, empty when nothing was corrected
+	// Note describes any automatic escape-drift correction applied before matching.
 	Note string
 }
 
-// Byte span of one match in the content
+// span is a half-open byte range [start, end) in content.
 type span struct{ start, end int }
 
-// One replacement: the span it covers and the text that takes its place
+// edit pairs a matched byte span with its replacement text.
 type edit struct {
 	span span
 	text string
@@ -60,7 +59,7 @@ type strategy struct {
 	find func(content, pattern string) []span
 }
 
-// Strategies from precise to similarity based, in the order they are tried
+// strategies lists matching passes from exact to approximate.
 var strategies = []strategy{
 	{"exact", exact},
 	{"line_trimmed", lineTrimmed},
@@ -73,11 +72,10 @@ var strategies = []strategy{
 	{"context_aware", contextAware},
 }
 
-// Strategies whose matches only resemble old_string
+// approximate reports whether strategy name uses fuzzy similarity matching.
 func approximate(name string) bool { return name == "block_anchor" || name == "context_aware" }
 
-// Replaces old with new in the content through the first strategy that finds it, every match when all is set. Content that is not valid
-// UTF-8 is matched as a reader shows it, each undecodable byte as U+FFFD, and every byte the edit leaves unchanged is written back as it was
+// Replace replaces old with new in content (all occurrences if all is true), preserving untouched invalid UTF-8 bytes.
 func Replace(content, old, new string, all bool) (Result, error) {
 	if utf8.ValidString(content) {
 		edits, result, err := find(content, old, new, all)
@@ -104,11 +102,11 @@ func Replace(content, old, new string, all bool) (Result, error) {
 	return result, nil
 }
 
-// Edits of the first strategy that matches, last span first so splicing them in order keeps earlier offsets valid
+// find locates matching spans using the first matching strategy and returns edits ordered from end to start.
 func find(content, old, new string, all bool) ([]edit, Result, error) {
 	if old == "" {
 		return nil, Result{}, errors.New("old_string is empty, so there is nothing to match. Set old_string to the exact existing text the replacement should " +
-			"replace (read the file first if unsure). To create a new file or fully rewrite one, use write_file instead. Do not re-send this call unchanged.")
+			"replace (read the file first if unsure). To create a new file or fully rewrite an existing file, use write_file instead. Do not re-send this call unchanged.")
 	}
 	if strings.TrimSpace(old) == "" {
 		return nil, Result{}, errors.New("old_string is only whitespace. Provide non-blank text to match. Set it to the exact existing text the " +
@@ -149,14 +147,14 @@ func find(content, old, new string, all bool) ([]edit, Result, error) {
 	return nil, Result{}, errors.New(NoMatch)
 }
 
-// Typographic characters and the ASCII each stands for
+// typographic maps Unicode quotes, dashes, ellipses, and spaces to ASCII equivalents.
 var typographic = map[rune]string{
 	'“': `"`, '”': `"`, '‘': "'", '’': "'", '—': "--", '–': "-", '\u2026': "...", ' ': " ", '−': "-",
 	' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ",
 	' ': " ", ' ': " ", ' ': " ", ' ': " ", '　': " ",
 }
 
-// Text with typographic quotes, dashes, ellipses and spaces as ASCII
+// ascii normalizes typographic punctuation and spaces in text to ASCII.
 func ascii(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -172,7 +170,7 @@ func ascii(text string) string {
 	return b.String()
 }
 
-// Byte offsets where each of the first k lines ends, its line break counted
+// prefixSums returns cumulative byte offsets for each line boundary.
 func prefixSums(lines []string) []int {
 	sums := make([]int, len(lines)+1)
 	for i, line := range lines {
@@ -181,7 +179,7 @@ func prefixSums(lines []string) []int {
 	return sums
 }
 
-// Spans of every window of n lines that starts at an accepted line
+// windows returns byte spans for every n-line window where accept(i) is true.
 func windows(content string, lines []string, n int, accept func(i int) bool) []span {
 	var out []span
 	sums := prefixSums(lines)
@@ -193,7 +191,7 @@ func windows(content string, lines []string, n int, accept func(i int) bool) []s
 	return out
 }
 
-// Windows of the content whose lines, transformed, equal the pattern's
+// transformedLines finds line windows matching pattern after applying transform to both.
 func transformedLines(content, pattern string, transform func([]string) []string) []span {
 	lines := strings.Split(content, "\n")
 	want := transform(strings.Split(pattern, "\n"))
@@ -211,7 +209,7 @@ func each(f func(string) string) func([]string) []string {
 	}
 }
 
-// Lines with the first and last trimmed
+// trimEnds trims leading/trailing whitespace from the first and last lines.
 func trimEnds(lines []string) []string {
 	out := slices.Clone(lines)
 	out[0] = strings.TrimSpace(out[0])
@@ -221,7 +219,7 @@ func trimEnds(lines []string) []string {
 	return out
 }
 
-// Non overlapping occurrences
+// exact finds all non-overlapping occurrences of pattern in content.
 func exact(content, pattern string) []span {
 	if pattern == "" {
 		return nil
@@ -243,7 +241,7 @@ func lineTrimmed(content, pattern string) []span {
 
 func spaceOrTab(c byte) bool { return c == ' ' || c == '\t' }
 
-// Runs of spaces and tabs as one space
+// collapse normalizes consecutive spaces and tabs into a single space.
 func collapse(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -269,7 +267,7 @@ func whitespaceNormalized(content, pattern string) []span {
 	return uncollapse(content, collapsed, matches)
 }
 
-// Spans found in the collapsed text mapped back onto the original
+// uncollapse maps match spans from collapsed text back to original byte offsets.
 func uncollapse(original, collapsed string, matches []span) []span {
 	at := make([]int, 0, len(original))
 	oi, ci := 0, 0
@@ -327,7 +325,7 @@ func indentationFlexible(content, pattern string) []span {
 	return transformedLines(content, pattern, each(func(line string) string { return strings.TrimLeftFunc(line, unicode.IsSpace) }))
 }
 
-// Literal \n, \t and \r of the pattern read as the characters they name
+// escapeNormalized matches pattern after converting literal \n, \t, and \r sequences.
 func escapeNormalized(content, pattern string) []span {
 	unescaped := strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\r`, "\r").Replace(pattern)
 	if unescaped == pattern {
@@ -340,7 +338,7 @@ func trimmedBoundary(content, pattern string) []span {
 	return transformedLines(content, pattern, trimEnds)
 }
 
-// Offsets of each character of a text and where it lands once made ASCII, counted in bytes or characters, with an end sentinel
+// asciiMap tracks byte/rune offsets before and after typographic ASCII normalization.
 type asciiMap struct {
 	from []int
 	to   []int
@@ -368,7 +366,7 @@ func mapASCII(text string, inRunes bool) asciiMap {
 	return m
 }
 
-// Character index of the original past which the ASCII position reaches end, walking from start
+// until advances from start until the normalized position reaches end.
 func (m asciiMap) until(start, end int) int {
 	last := len(m.to) - 1
 	for start < last && m.to[start] < end {
@@ -377,7 +375,7 @@ func (m asciiMap) until(start, end int) int {
 	return start
 }
 
-// Exact or line trimmed match once both sides are made ASCII
+// unicodeNormalized finds exact or line-trimmed matches after ASCII normalization.
 func unicodeNormalized(content, pattern string) []span {
 	asciiPattern, asciiContent := ascii(pattern), ascii(content)
 	if asciiContent == content && asciiPattern == pattern {
@@ -406,7 +404,7 @@ func unicodeNormalized(content, pattern string) []span {
 	return out
 }
 
-// Windows whose first and last lines equal the pattern's and whose middle is similar enough
+// blockAnchor matches blocks with matching first/last lines and similar middle content.
 func blockAnchor(content, pattern string) []span {
 	lines := strings.Split(ascii(pattern), "\n")
 	if len(lines) < 2 {
@@ -434,7 +432,7 @@ func blockAnchor(content, pattern string) []span {
 	})
 }
 
-// Windows whose first and last lines, and every non blank line, are at least 80 percent similar to the pattern's
+// contextAware matches blocks where boundary and non-blank lines are at least 80% similar.
 func contextAware(content, pattern string) []span {
 	want := strings.Split(pattern, "\n")
 	lines := strings.Split(content, "\n")
@@ -457,7 +455,7 @@ func contextAware(content, pattern string) []span {
 	})
 }
 
-// Note for an edit a similarity strategy located, empty when every strategy matched exactly
+// BoundaryNote returns a review warning if any approximate strategy was used.
 func BoundaryNote(used []string, target, where string) string {
 	var named []string
 	for _, s := range used {
@@ -473,8 +471,7 @@ func BoundaryNote(used []string, target, where string) string {
 		"duplicate or drop a line just outside the edited region)."
 }
 
-// Whether a re sent edit already landed: its new text, of some length, is in the content and its old text is gone. Content compared as a
-// reader shows it
+// Applied reports whether an edit appears already applied in content.
 func Applied(content, old, new string) bool {
 	if !utf8.ValidString(content) {
 		content, _ = undecodable(content)
@@ -485,7 +482,7 @@ func Applied(content, old, new string) bool {
 	return old == new || !strings.Contains(content, old)
 }
 
-// Up to limit match positions as line number and snippet rows
+// locations formats up to limit match positions with line numbers and snippets.
 func locations(content string, matches []span, limit int) string {
 	var rows []string
 	for i, m := range matches {
@@ -499,8 +496,7 @@ func locations(content string, matches []span, limit int) string {
 		} else {
 			lineEnd += lineStart
 		}
-		// Each near match gives its line number and up to 80 characters of the line, "..." after a cut, for the model to find it and read it in
-		// full
+		// Truncate each match snippet to 80 characters.
 		snippet := strs.Fit(strings.TrimSpace(content[lineStart:lineEnd]), 80, "...")
 		rows = append(rows, fmt.Sprintf("  L%d: %s", strings.Count(content[:m.start], "\n")+1, snippet))
 	}
@@ -510,7 +506,7 @@ func locations(content string, matches []span, limit int) string {
 	return strings.Join(rows, "\n")
 }
 
-// Content with each byte that starts no valid UTF-8 sequence as U+FFFD, and the offsets of those characters in it
+// undecodable replaces invalid UTF-8 bytes with U+FFFD and records their offsets in the view.
 func undecodable(content string) (string, []int) {
 	var b strings.Builder
 	b.Grow(len(content) + 8)
@@ -532,7 +528,7 @@ func undecodable(content string) (string, []int) {
 	return b.String(), holes
 }
 
-// Offset in the content of an offset in its view, one inside a replacement character landing after the byte it stands for
+// original maps a byte offset in the sanitized view back to the original content.
 func original(holes []int, at int) int {
 	k := sort.SearchInts(holes, at)
 	if k > 0 && at < holes[k-1]+utf8.RuneLen(utf8.RuneError) {
@@ -541,7 +537,7 @@ func original(holes []int, at int) int {
 	return at - 2*k
 }
 
-// Replacement of a span of the view, every stretch the edit leaves unchanged written as the content's own bytes
+// keepBytes preserves unchanged invalid UTF-8 bytes inside a matched region when applying text.
 func keepBytes(content, view string, holes []int, s span, text string) string {
 	region := view[s.start:s.end]
 	if region == content[original(holes, s.start):original(holes, s.end)] {
@@ -559,7 +555,7 @@ func keepBytes(content, view string, holes []int, s span, text string) string {
 	return b.String()
 }
 
-// Byte offset of every character of s and its end
+// offsets returns starting byte offsets for each rune in s plus len(s).
 func offsets(s string) []int {
 	out := make([]int, 0, len(s)+1)
 	for i := range s {
@@ -576,7 +572,7 @@ func regions(content string, matches []span) string {
 	return b.String()
 }
 
-// Error when a literal \n of the arguments stands in for a real line break of the file
+// newlineDrift returns an error if old/new likely double-escaped real newlines as literal \n.
 func newlineDrift(content string, matches []span, old, new string) string {
 	if !strings.Contains(new, `\n`) {
 		return ""
@@ -594,7 +590,7 @@ func newlineDrift(content string, matches []span, old, new string) string {
 	return ""
 }
 
-// Error when the arguments carry quote escapes, doubled backslash runs or literal newlines the matched file text lacks
+// escapeDrift checks non-exact matches for quote, newline, or backslash escaping mismatches.
 func escapeDrift(content string, matches []span, old, new string) string {
 	quotes := strings.Contains(new, `\'`) || strings.Contains(new, `\"`)
 	if !quotes && !strings.Contains(old, `\`) {
@@ -617,7 +613,7 @@ func escapeDrift(content string, matches []span, old, new string) string {
 	return backslashDoubling(matched, old, new)
 }
 
-// Error when every backslash run of old_string is exactly twice the file's
+// backslashDoubling returns an error if every backslash run in old is twice the file's length.
 func backslashDoubling(matched, old, new string) string {
 	olds, files := runs(old), runs(matched)
 	if len(olds) == 0 || len(files) == 0 || len(olds) != len(files) || slices.Equal(olds, files) {
@@ -641,7 +637,7 @@ func backslashDoubling(matched, old, new string) string {
 		"backslash counts exactly as they appear in the file."
 }
 
-// Literal \t and \r of the replacement as the real characters when the matched file text holds them
+// unescapeControls converts literal \t and \r in new when the matched text uses real tabs or CRs.
 func unescapeControls(new, content string, matches []span) string {
 	if !strings.Contains(new, `\t`) && !strings.Contains(new, `\r`) {
 		return new
@@ -659,7 +655,7 @@ func indentOf(line string) string {
 	return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 }
 
-// First line holding text
+// firstText returns the first non-blank line in text.
 func firstText(text string) (string, bool) {
 	for line := range strings.SplitSeq(text, "\n") {
 		if strings.TrimSpace(line) != "" {
@@ -669,7 +665,7 @@ func firstText(text string) (string, bool) {
 	return "", false
 }
 
-// Whether text outside the match comes before its first non blank line
+// midLine reports whether the match starts mid-line before its first non-blank line.
 func midLine(content string, start, end int) bool {
 	at := start
 	for line := range strings.SplitSeq(content[start:end], "\n") {
@@ -682,7 +678,7 @@ func midLine(content string, start, end int) bool {
 	return false
 }
 
-// Replacement moved onto the file's indentation after a match that was not exact
+// reindent shifts replacement indentation to match the matched file region.
 func reindent(region, old, new string, mid bool) string {
 	if new == "" || mid {
 		return new
@@ -709,7 +705,7 @@ func reindent(region, old, new string, mid bool) string {
 	return strings.Join(lines, "\n")
 }
 
-// old_string made ASCII and the character changes from it to new_string, shared by every match
+// unicodePlan stores ASCII-normalized old_string and rune opcodes to preserve typography.
 type unicodePlan struct {
 	old     string
 	opcodes []diff.Opcode
@@ -720,7 +716,7 @@ func planUnicode(old, new string) *unicodePlan {
 	return &unicodePlan{plain, diff.Runes(plain, new).Opcodes()}
 }
 
-// Only the changes from old to new applied onto the region, so its typography survives
+// keepTypography applies rune opcodes onto region while preserving unchanged typographic characters.
 func keepTypography(region, new string, plan *unicodePlan) string {
 	if plan.old != ascii(region) {
 		return new
@@ -741,7 +737,7 @@ func keepTypography(region, new string, plan *unicodePlan) string {
 	return b.String()
 }
 
-// Replacement of each span, last first, reindented and keeping typography when asked
+// replacements builds reverse-ordered edits, adjusting typography and indentation when adjust is true.
 func replacements(content string, matches []span, new, old string, adjust bool, plan *unicodePlan) []edit {
 	ordered := slices.Clone(matches)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].start > ordered[j].start })
@@ -760,13 +756,13 @@ func replacements(content string, matches []span, new, old string, adjust bool, 
 	return edits
 }
 
-// Leading spaces and tabs shown as dots and arrows
+// showIndent visualizes leading tabs and spaces using arrows and middle dots.
 func showIndent(line string) string {
 	body := strings.TrimLeft(line, " \t")
 	return strings.NewReplacer("\t", "→", " ", "·").Replace(line[:len(line)-len(body)]) + body
 }
 
-// Numbered snippets of the lines most like old_string's first line, and the whitespace difference when the best one differs only there
+// closest returns up to results numbered context snippets most similar to old_string's first line.
 func closest(old, content string, context, results int) string {
 	if old == "" || content == "" {
 		return ""
@@ -826,7 +822,7 @@ func closest(old, content string, context, results int) string {
 	return out
 }
 
-// Did you mean snippet for a failure that found no match at all, empty for any other
+// NoMatchHint returns a DidYouMean snippet for no-match errors when similar lines exist.
 func NoMatchHint(failure string, count int, old, content string) string {
 	if count != 0 || !(failure == NoMatch || strings.HasPrefix(failure, noMatchInLead)) {
 		return ""

@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pyast"
 )
 
-// Text the message of a missing attribute finding holds, by the rule code each checker gives it: ty, then pyright and basedpyright, whose
-// code also covers real errors worded otherwise, then mypy and zuban
+// Substrings identifying missing-attribute diagnostics per Python type checker.
 var missingAttribute = map[string]string{"missing-attribute": "has no attribute", "reportAttributeAccessIssue": "is unknown",
 	"attr-defined": "has no attribute"}
 
@@ -18,9 +17,7 @@ func isMissingAttribute(d diagnostic) bool {
 	return ok && strings.Contains(string(d.Message), marker)
 }
 
-// Places of every self.<attr> whose nearest enclosing class is named *Mixin: where self starts, which ty reports, and where the attribute
-// name starts, which pyright reports. Only places on lines of ASCII alone count, as the syntax tree counts bytes and a server UTF-16
-// units. None when the source does not parse
+// mixinSelfPositions returns UTF-16-safe positions of self.<attr> inside *Mixin classes (ASCII lines only).
 func mixinSelfPositions(src string) map[position]bool {
 	out := map[position]bool{}
 	tree, err := pyast.Parse(src)
@@ -82,9 +79,7 @@ func mixinSelfPositions(src string) map[position]bool {
 	return out
 }
 
-// The diagnostics of a Python file without the missing attribute findings on a self.<attr> a *Mixin class owns, which a checker reading
-// the mixin alone reports though the class it is mixed into defines the attribute. Every other finding, and every one whose place or kind
-// is uncertain, is kept in its order
+// dropMixinSelf filters out missing-attribute diagnostics on self.<attr> inside *Mixin classes.
 func dropMixinSelf(path string, text *string, diags []diagnostic) []diagnostic {
 	if len(diags) == 0 || text == nil || !strings.HasSuffix(path, ".py") && !strings.HasSuffix(path, ".pyi") {
 		return diags

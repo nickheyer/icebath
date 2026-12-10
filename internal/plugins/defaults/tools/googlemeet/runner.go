@@ -5,8 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The calls are driven by a service of each icebath, which takes up the calls the profiles want and follows the calls asked of peers; it
-// is the source the deliveries of the summaries name
+// registerRunner registers the Meet service runner that drives local calls and tracks peer call summaries.
 func registerRunner(registry *runner.Registry, calls *meet.Meet) {
 	registry.Register(calls)
 }

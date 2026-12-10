@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Plan mode turn wording: the rules of the turn, then the task or the ask to infer it, then how a good plan is written
+// planCraft holds planning instructions appended to /plan prompts.
 const planCraft = "Write the plan for an implementer with zero context for the codebase and\n" +
 	"questionable taste. A good plan makes implementation obvious. If someone has\n" +
 	"to guess, the plan is incomplete.\n" +
@@ -40,10 +40,10 @@ const planCraft = "Write the plan for an implementer with zero context for the c
 	"  path, and offer to execute it (for example with subagents), but do not\n" +
 	"  start executing in this turn.\n"
 
-// Name of a plan's file inside the plans folder
+// planFile is the placeholder filename for saved plans.
 const planFile = "YYYY-MM-DD_HHMMSS-<slug>.md"
 
-// Rules of a planning turn, the plan saved at the path on the place the session's commands run
+// planRules formats the plan-mode constraints and destination path.
 func planRules(target, where string) string {
 	return "For this turn, you are in PLAN MODE: planning only.\n" +
 		"\n" +
@@ -59,8 +59,7 @@ func planRules(target, where string) string {
 		"  path instead.\n"
 }
 
-// Where a planning turn saves its plan, as the session's commands see it: the plans folder of the profile, at the place the backend they
-// run on sees the profile's folder, and that place in words
+// planTarget returns the plan file path and a description of the execution environment.
 func (a *Agent) planTarget(settings *config.Config) (string, string) {
 	local := filepath.Join(settings.ProfileDir(settings.Profile()), "plans", planFile)
 	if a.terminal == nil {
@@ -76,13 +75,13 @@ func (a *Agent) planTarget(settings *config.Config) (string, string) {
 	return local, backend.Where
 }
 
-// How the turn message of /plan starts, and the line its task follows
+// planMark and planTask frame /plan prompts.
 const (
 	planMark = "[/plan: plan mode]\n\n"
 	planTask = "\nTask to plan:\n"
 )
 
-// Turn message of /plan: the plan mode rules with the task, or with the ask to infer it from the session when none is given
+// planPrompt builds the full model prompt for a /plan turn.
 func planPrompt(task, target, where string) string {
 	block := "\nNo explicit task was given with /plan. Infer the task from the current conversation context (the thing we have been discussing " +
 		"or working toward). If the conversation does not imply a task, ask a brief clarifying question.\n"
@@ -92,8 +91,7 @@ func planPrompt(task, target, where string) string {
 	return planMark + planRules(target, where) + block + "\n" + planCraft
 }
 
-// The command as the user typed it of a turn message of /plan, which the queue and the transcript show in its place. false for any other
-// text
+// planTyped extracts the original /plan command from a formatted prompt, or returns false.
 func planTyped(text string) (string, bool) {
 	body, ok := strings.CutPrefix(text, planMark)
 	if !ok || !strings.HasSuffix(body, "\n"+planCraft) {
@@ -103,8 +101,7 @@ func planTyped(text string) (string, bool) {
 	return strings.TrimSpace("/plan " + strings.TrimSpace(task)), true
 }
 
-// Runs a planning turn: the agent writes a markdown plan of the task, or of what the session is working toward, and does nothing else.
-// The transcript, the queue and the title show the command as typed, the model alone reads the rules of the turn
+// Plan queues a planning-mode turn while displaying the user's /plan command in the queue and transcript.
 func (a *Agent) Plan(ctx context.Context, id, task string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {

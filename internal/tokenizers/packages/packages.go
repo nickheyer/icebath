@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 )
 
-// The tokenizers kept as downloads of the package manager, which lists them with the programs
+// kept exposes cached tokenizers to the package manager so users can inspect, verify, and remove them.
 type kept struct {
 	tokenizers *tokenizers.Tokenizers
 }
@@ -19,13 +19,13 @@ func (kept) Packages() []packages.Package { return nil }
 
 func (kept) Extras() []packages.Extra { return nil }
 
-// Each tokenizer kept, its size, checked against the digests it was downloaded with and removed from the programs' list
+// Keepings returns package manager entries for all cached tokenizers.
 func (k kept) Keepings(*config.Config) []packages.Keeping {
 	var out []packages.Keeping
 	for _, held := range k.tokenizers.Kept() {
-		about := "The tokenizer for " + held.Title() + " models, which counts their tokens exactly."
+		about := "Tokenizer for " + held.Title() + " models for exact token counting."
 		if held.Encoding {
-			about = "The tiktoken encoding " + held.Title() + ", which counts tokens exactly for models that use it."
+			about = "Tiktoken encoding " + held.Title() + " for exact token counting."
 		}
 		out = append(out, packages.Keeping{Name: "tokenizer:" + held.Title(), Title: "Tokenizer " + held.Title(), About: about,
 			Feature: "Tokenizers", Size: held.Size,

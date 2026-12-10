@@ -25,10 +25,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Columns of attachments in the order scanAttachment reads them
+// SQL columns matching scanAttachment field order.
 const attachmentColumns = "id, task_id, filename, stored_path, content_type, size, uploaded_by, created_at"
 
-// Attachment of a row read with attachmentColumns
+// scanAttachment scans a row selected with attachmentColumns into an Attachment.
 func scanAttachment(row scanner) (Attachment, error) {
 	var a Attachment
 	var at int64
@@ -39,12 +39,10 @@ func scanAttachment(row scanner) (Attachment, error) {
 	return a, nil
 }
 
-// nameBytes keeps an attachment's file name under the 255 byte file name limit of most file systems, with room for the number freeName
-// adds to a later copy. A file name can't be split, so a longer one is cut at the limit.
+// nameBytes caps attachment filenames below 255 bytes to leave room for deduplication suffixes.
 const nameBytes = 200
 
-// safeName gives an attachment's stored name: the last part of the given name, without unprintable characters and leading dots, cut to
-// nameBytes on a character boundary. It is empty when the name has no printable characters.
+// safeName strips path prefixes, non-printable runes, and leading dots, truncating to nameBytes.
 func safeName(raw string) string {
 	parts := strings.Split(strings.ReplaceAll(raw, `\`, "/"), "/")
 	var kept strings.Builder
@@ -61,7 +59,7 @@ func safeName(raw string) string {
 	return strings.TrimSpace(name)
 }
 
-// The name, or for a later try the name numbered before its first dot, such as notes (2).tar.gz
+// freeName appends a collision counter before the first extension dot on retry attempts.
 func freeName(name string, try int) string {
 	if try == 0 {
 		return name
@@ -73,11 +71,11 @@ func freeName(name string, try int) string {
 	return fmt.Sprintf("%s (%d).%s", stem, try, rest)
 }
 
-// Keeps the bytes as an attachment of the task under a safe name of its own, at most AttachmentLimit
+// Attach saves data as a task attachment up to AttachmentLimit bytes under a unique sanitized filename.
 func (s *Store) Attach(ctx context.Context, task, name, contentType string, data io.Reader, by string) (Attachment, error) {
 	safe := safeName(name)
 	if safe == "" {
-		return Attachment{}, errors.New("An attachment needs a file name with something printable in it.")
+		return Attachment{}, errors.New("Attachment filename must contain printable characters.")
 	}
 	if _, err := s.Task(ctx, task); err != nil {
 		return Attachment{}, err
@@ -98,7 +96,7 @@ func (s *Store) Attach(ctx context.Context, task, name, contentType string, data
 			return Attachment{}, err
 		}
 	}
-	// The first bytes tell the kind of a file whose name does not
+	// Sniff the initial bytes for MIME type detection if no extension or header specifies one.
 	head := make([]byte, 512)
 	read, err := io.ReadFull(data, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -115,7 +113,7 @@ func (s *Store) Attach(ctx context.Context, task, name, contentType string, data
 		err = closed
 	}
 	if err == nil && size > AttachmentLimit {
-		err = fmt.Errorf("The file is over the %s attachment limit.", strs.Size(AttachmentLimit))
+		err = fmt.Errorf("File exceeds the %s attachment limit.", strs.Size(AttachmentLimit))
 	}
 	if err != nil {
 		os.Remove(path)
@@ -148,12 +146,12 @@ func (s *Store) Attach(ctx context.Context, task, name, contentType string, data
 	return kept, nil
 }
 
-// Files kept with the task, oldest first
+// Attachments returns all attachments for task in creation order.
 func (s *Store) Attachments(ctx context.Context, task string) ([]Attachment, error) {
 	return listed(ctx, s, scanAttachment, `SELECT `+attachmentColumns+` FROM task_attachments WHERE task_id = ? ORDER BY id ASC`, task)
 }
 
-// Attachment of the id
+// Attachment returns a single attachment by ID.
 func (s *Store) Attachment(ctx context.Context, id int64) (Attachment, error) {
 	var kept Attachment
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -167,12 +165,12 @@ func (s *Store) Attachment(ctx context.Context, id int64) (Attachment, error) {
 	return kept, err
 }
 
-// Refusal of an attachment id that is not on the board
+// noAttachment formats a not-found error for an attachment ID.
 func noAttachment(id int64) error {
-	return fmt.Errorf("There is no attachment %d on the board. /kanban attachments lists a task's attachments.", id)
+	return fmt.Errorf("Attachment %d does not exist. Run /kanban attachments to list a task's attachments.", id)
 }
 
-// Removes the attachment, and its file once nothing else keeps it
+// Detach deletes an attachment record and removes its backing file if unreferenced.
 func (s *Store) Detach(ctx context.Context, id int64) (Attachment, error) {
 	var kept Attachment
 	shared := false
@@ -197,10 +195,10 @@ func (s *Store) Detach(ctx context.Context, id int64) (Attachment, error) {
 	if err != nil {
 		return Attachment{}, err
 	}
-	// Only a file the board keeps is removed, whatever path the row names
+	// Only delete files managed inside the board's attachments directory.
 	if !shared && fsx.Below(kept.Path, s.attachments()) && fsx.IsFile(kept.Path) {
 		if err := os.Remove(kept.Path); err != nil {
-			log.Warn().Str("path", kept.Path).Err(err).Msg("A removed attachment's file could not be deleted")
+			log.Warn().Str("path", kept.Path).Err(err).Msg("Failed to delete detached attachment file")
 		}
 	}
 	return kept, nil

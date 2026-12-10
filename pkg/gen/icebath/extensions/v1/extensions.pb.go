@@ -23,16 +23,16 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How much a finding of a validation weighs
+// Severity of a validation finding.
 type FindingLevel int32
 
 const (
 	FindingLevel_FINDING_LEVEL_UNSPECIFIED FindingLevel = 0
-	// A fact worth knowing
+	// Informational note.
 	FindingLevel_FINDING_LEVEL_NOTED FindingLevel = 1
-	// What icebath takes but works around or leaves out
+	// Warning for issues icebath works around or ignores.
 	FindingLevel_FINDING_LEVEL_WARNED FindingLevel = 2
-	// What an install refuses
+	// Blocking error that causes installation to be refused.
 	FindingLevel_FINDING_LEVEL_REFUSED FindingLevel = 3
 )
 
@@ -81,7 +81,7 @@ func (FindingLevel) EnumDescriptor() ([]byte, []int) {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose extensions are read, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -126,7 +126,7 @@ func (x *ListRequest) GetProfile() string {
 
 type WatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose extensions are followed, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -172,7 +172,7 @@ func (x *WatchRequest) GetProfile() string {
 type ListResponse struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Extensions []*Extension           `protobuf:"bytes,1,rep,name=extensions,proto3" json:"extensions,omitempty"`
-	// The profile runs in safe mode, so no extension loads
+	// True if the profile is running in safe mode with extension loading disabled.
 	Safe          bool `protobuf:"varint,2,opt,name=safe,proto3" json:"safe,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -228,40 +228,40 @@ type Extension struct {
 	Title       string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Version     string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	// program, wasm, or empty for one of files only
+	// Runtime type: "program", "wasm", or empty for static file extensions.
 	Runtime string `protobuf:"bytes,5,opt,name=runtime,proto3" json:"runtime,omitempty"`
 	On      bool   `protobuf:"varint,6,opt,name=on,proto3" json:"on,omitempty"`
-	// Why it can't load, empty when it can
+	// Reason the extension cannot load; empty when loadable.
 	Problem string `protobuf:"bytes,7,opt,name=problem,proto3" json:"problem,omitempty"`
-	// catalog, git or folder, and the address, ref and commit it came from
+	// Source kind ("catalog", "git", or "folder"), along with its origin URL, ref, and commit.
 	Source    string                 `protobuf:"bytes,8,opt,name=source,proto3" json:"source,omitempty"`
 	Url       string                 `protobuf:"bytes,9,opt,name=url,proto3" json:"url,omitempty"`
 	Ref       string                 `protobuf:"bytes,10,opt,name=ref,proto3" json:"ref,omitempty"`
 	Commit    string                 `protobuf:"bytes,11,opt,name=commit,proto3" json:"commit,omitempty"`
 	Installed *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=installed,proto3" json:"installed,omitempty"`
 	Updated   *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=updated,proto3" json:"updated,omitempty"`
-	// What its grants allow, a sentence each
+	// Human-readable permission grant descriptions.
 	Grants []string `protobuf:"bytes,14,rep,name=grants,proto3" json:"grants,omitempty"`
-	// Newer files a check found, unset when none
+	// Available update information; unset when no update was found.
 	Update *Available `protobuf:"bytes,15,opt,name=update,proto3" json:"update,omitempty"`
-	// Its code runs now, and why it stopped when it did
+	// True if the extension process is active, plus any termination reason.
 	Running bool   `protobuf:"varint,16,opt,name=running,proto3" json:"running,omitempty"`
 	Failed  string `protobuf:"bytes,17,opt,name=failed,proto3" json:"failed,omitempty"`
-	// What it adds, by kind: what its code registered while it runs, otherwise what its manifest says, with what it ships
+	// Capabilities contributed by the extension, preferring live runtime registrations over manifest declarations.
 	Adds []*Adds `protobuf:"bytes,18,rep,name=adds,proto3" json:"adds,omitempty"`
-	// Key of its settings section, empty when it declares no settings
+	// Settings section key; empty if the extension declares no settings.
 	Settings string `protobuf:"bytes,19,opt,name=settings,proto3" json:"settings,omitempty"`
-	// Variables it needs that are not set
+	// Required environment variables that are not currently set.
 	Missing  []string `protobuf:"bytes,20,rep,name=missing,proto3" json:"missing,omitempty"`
 	Author   string   `protobuf:"bytes,21,opt,name=author,proto3" json:"author,omitempty"`
 	Homepage string   `protobuf:"bytes,22,opt,name=homepage,proto3" json:"homepage,omitempty"`
 	License  string   `protobuf:"bytes,23,opt,name=license,proto3" json:"license,omitempty"`
 	Tags     []string `protobuf:"bytes,24,rep,name=tags,proto3" json:"tags,omitempty"`
-	// Extensions it works with, by name
+	// Names of compatible companion extensions.
 	Works []string `protobuf:"bytes,25,rep,name=works,proto3" json:"works,omitempty"`
-	// Read from a manifest of the Agent Plugins format
+	// True if loaded from an Agent Plugins format manifest.
 	Portable bool `protobuf:"varint,26,opt,name=portable,proto3" json:"portable,omitempty"`
-	// Packs the profile installed that name it
+	// Names of installed packs that reference this extension.
 	Packs         []string `protobuf:"bytes,27,rep,name=packs,proto3" json:"packs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -486,13 +486,13 @@ func (x *Extension) GetPacks() []string {
 	return nil
 }
 
-// What an extension adds of one kind
+// Group of capabilities of a single kind added by an extension.
 type Adds struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a user calls one, such as tool
+	// Display noun for the capability kind (e.g. "tool").
 	Noun  string   `protobuf:"bytes,1,opt,name=noun,proto3" json:"noun,omitempty"`
 	Names []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
-	// Each is a slash command
+	// True if each entry is invoked as a slash command.
 	Slash         bool `protobuf:"varint,3,opt,name=slash,proto3" json:"slash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -549,7 +549,7 @@ func (x *Adds) GetSlash() bool {
 	return false
 }
 
-// Newer files a check found for an installed extension: commits, or versions for one of the catalog
+// Available update details (commit hashes or catalog versions).
 type Available struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
@@ -613,7 +613,7 @@ func (x *Available) GetChecked() *timestamppb.Timestamp {
 type CatalogRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Read the catalog document again rather than the copy kept for a day
+	// Bypass the 24-hour cache and re-fetch the catalog document.
 	Fresh         bool `protobuf:"varint,2,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -667,7 +667,7 @@ type CatalogResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Entries []*Entry               `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
 	Removed []*Removed             `protobuf:"bytes,2,rep,name=removed,proto3" json:"removed,omitempty"`
-	// Why the catalog document could not be read, its entries then missing
+	// Error message if the catalog document could not be fetched.
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -738,7 +738,7 @@ type Entry struct {
 	Hooks       []string               `protobuf:"bytes,10,rep,name=hooks,proto3" json:"hooks,omitempty"`
 	Needs       []string               `protobuf:"bytes,11,rep,name=needs,proto3" json:"needs,omitempty"`
 	Issues      []string               `protobuf:"bytes,12,rep,name=issues,proto3" json:"issues,omitempty"`
-	// Why it can't be installed here, empty when it can
+	// Reason the entry cannot be installed; empty when installable.
 	Problem       string   `protobuf:"bytes,13,opt,name=problem,proto3" json:"problem,omitempty"`
 	Installed     bool     `protobuf:"varint,14,opt,name=installed,proto3" json:"installed,omitempty"`
 	Default       bool     `protobuf:"varint,15,opt,name=default,proto3" json:"default,omitempty"`
@@ -901,7 +901,7 @@ type Removed struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Reason string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
-	// When it was pulled, as the catalog document says it, empty when it says none
+	// Removal date string from the catalog document; empty if unspecified.
 	Date          string `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -961,7 +961,7 @@ func (x *Removed) GetDate() string {
 type InspectRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// A name of the catalog, owner/repo, a git address or a folder of the server's computer, #folder and @ref allowed
+	// Catalog name, owner/repo, git URL, or local server directory (#subdir and @ref suffixes supported).
 	Source        string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Ref           string `protobuf:"bytes,3,opt,name=ref,proto3" json:"ref,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1073,7 +1073,7 @@ func (x *UpdateRequest) GetName() string {
 
 type Review struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What installing it names
+	// Review token passed to Install.
 	Token       string   `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	Name        string   `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Title       string   `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
@@ -1084,26 +1084,25 @@ type Review struct {
 	Url         string   `protobuf:"bytes,8,opt,name=url,proto3" json:"url,omitempty"`
 	Commit      string   `protobuf:"bytes,9,opt,name=commit,proto3" json:"commit,omitempty"`
 	Grants      []string `protobuf:"bytes,10,rep,name=grants,proto3" json:"grants,omitempty"`
-	// It reaches past what was agreed to for the extension it replaces: more files, hosts, variables or abilities, code that reaches further,
-	// or MCP servers started or found again
+	// True if permissions expanded beyond the currently installed version (more files, hosts, env vars, capabilities, or MCP servers).
 	Widened bool `protobuf:"varint,11,opt,name=widened,proto3" json:"widened,omitempty"`
-	// It replaces an installed extension, at this version
+	// True if this review replaces an installed extension, along with the replaced version.
 	Replaces        bool   `protobuf:"varint,12,opt,name=replaces,proto3" json:"replaces,omitempty"`
 	ReplacedVersion string `protobuf:"bytes,13,opt,name=replaced_version,json=replacedVersion,proto3" json:"replaced_version,omitempty"`
-	// What the scan found, whether it is dangerous or worth a look
+	// Security scan summary and severity flags.
 	Report    string   `protobuf:"bytes,14,opt,name=report,proto3" json:"report,omitempty"`
 	Dangerous bool     `protobuf:"varint,15,opt,name=dangerous,proto3" json:"dangerous,omitempty"`
 	Caution   bool     `protobuf:"varint,16,opt,name=caution,proto3" json:"caution,omitempty"`
 	Missing   []*Need  `protobuf:"bytes,17,rep,name=missing,proto3" json:"missing,omitempty"`
 	Notes     []string `protobuf:"bytes,18,rep,name=notes,proto3" json:"notes,omitempty"`
-	// Go source built as it installs
+	// True if Go source code will be compiled during installation.
 	Builds   bool     `protobuf:"varint,19,opt,name=builds,proto3" json:"builds,omitempty"`
 	Author   string   `protobuf:"bytes,20,opt,name=author,proto3" json:"author,omitempty"`
 	License  string   `protobuf:"bytes,21,opt,name=license,proto3" json:"license,omitempty"`
 	Tags     []string `protobuf:"bytes,22,rep,name=tags,proto3" json:"tags,omitempty"`
 	Works    []string `protobuf:"bytes,23,rep,name=works,proto3" json:"works,omitempty"`
 	Portable bool     `protobuf:"varint,24,opt,name=portable,proto3" json:"portable,omitempty"`
-	// Tier of the catalog it is installed at, empty for one of an address or of the catalog at a commit the catalog did not review
+	// Catalog trust tier; empty for direct URLs or unreviewed catalog commits.
 	Tier          string `protobuf:"bytes,25,opt,name=tier,proto3" json:"tier,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1314,7 +1313,7 @@ func (x *Review) GetTier() string {
 	return ""
 }
 
-// Variable an extension needs
+// Required environment variable definition.
 type Need struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1387,9 +1386,9 @@ type InstallRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Token   string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	// Values of the variables it needs, kept in the profile's keys file
+	// Required environment variable values, saved in the profile's keys file.
 	Values map[string]string `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Install it even though the scan found something dangerous
+	// Proceed with installation despite dangerous scan findings.
 	Anyway        bool `protobuf:"varint,4,opt,name=anyway,proto3" json:"anyway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1928,7 +1927,7 @@ func (x *CheckUpdatesRequest) GetProfile() string {
 type CheckUpdatesResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Updates []*Update              `protobuf:"bytes,1,rep,name=updates,proto3" json:"updates,omitempty"`
-	// Why the catalog could not be read, the extensions of other sources checked anyway
+	// Catalog fetch error message; non-catalog extensions are still checked.
 	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2208,10 +2207,10 @@ func (x *WidgetsResponse) GetWidgets() []*Widget {
 
 type Widget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Extension that registered it
+	// Owning extension name.
 	Extension string     `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
 	Spec      *v1.Widget `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
-	// Key it is registered under, which tells it from the extension's other widgets and which the calls of it name as their id
+	// Registration key distinguishing this widget from others in the same extension; passed as id in widget RPCs.
 	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2272,7 +2271,7 @@ type OpenWidgetRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Key the widget is registered under
+	// Registered widget key.
 	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	Argument      string `protobuf:"bytes,4,opt,name=argument,proto3" json:"argument,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2385,7 +2384,7 @@ type PressWidgetRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Key the widget is registered under
+	// Registered widget key.
 	Id            string  `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	State         []byte  `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	Key           *v1.Key `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"`
@@ -2506,7 +2505,7 @@ type TickWidgetRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Key the widget is registered under
+	// Registered widget key.
 	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	State         []byte `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2619,7 +2618,7 @@ type RenderWidgetRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
-	// Key the widget is registered under
+	// Registered widget key.
 	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	State         []byte `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	Cols          int32  `protobuf:"varint,5,opt,name=cols,proto3" json:"cols,omitempty"`
@@ -2834,10 +2833,10 @@ func (x *SkinsResponse) GetSkins() []*Skin {
 
 type Skin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Extension that ships it
+	// Owning extension name.
 	Extension string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
 	Name      string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Text of its file
+	// Raw theme file contents.
 	Data          string `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2897,7 +2896,7 @@ func (x *Skin) GetData() string {
 type ShowPackRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Whole path of a pack's file on the server's computer, under ~ too, or its https address
+	// Full local server file path (supports ~) or HTTPS URL of the pack file.
 	Source        string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2947,16 +2946,16 @@ func (x *ShowPackRequest) GetSource() string {
 	return ""
 }
 
-// A pack read and fetched, waiting for the user's word: what installing it does, part by part
+// Staged pack preview awaiting user confirmation.
 type PackReview struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What installing it names
+	// Review token passed to InstallPack.
 	Token       string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	Name        string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Author      string `protobuf:"bytes,4,opt,name=author,proto3" json:"author,omitempty"`
 	Version     string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
-	// Where it was read from, as the user named it
+	// Original pack source path or URL.
 	Source        string         `protobuf:"bytes,6,opt,name=source,proto3" json:"source,omitempty"`
 	Parts         []*PackPart    `protobuf:"bytes,7,rep,name=parts,proto3" json:"parts,omitempty"`
 	Settings      []*PackSetting `protobuf:"bytes,8,rep,name=settings,proto3" json:"settings,omitempty"`
@@ -3058,22 +3057,22 @@ func (x *PackReview) GetSkills() []*PackSkill {
 	return nil
 }
 
-// One extension of a pack as installing it would go
+// Preview of a single extension entry in a pack.
 type PackPart struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the pack calls it, and the commit it is pinned to
+	// Display label and pinned git ref or commit from the pack.
 	Shown string `protobuf:"bytes,1,opt,name=shown,proto3" json:"shown,omitempty"`
 	Ref   string `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
-	// Name and title of the extension, as its manifest says once it was fetched
+	// Extension name and title from the fetched manifest.
 	Name  string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
-	// The profile has it at its pin already, so nothing is fetched
+	// True if the profile already has this extension at the pinned commit.
 	Installed bool `protobuf:"varint,5,opt,name=installed,proto3" json:"installed,omitempty"`
-	// What its fetch found, unset for one installed already or one that could not be fetched
+	// Inspection review for this extension; unset if already installed or fetch failed.
 	Review *Review `protobuf:"bytes,6,opt,name=review,proto3" json:"review,omitempty"`
-	// Why it can't be installed, empty when it can
+	// Reason this part cannot be installed; empty when installable.
 	Problem string `protobuf:"bytes,7,opt,name=problem,proto3" json:"problem,omitempty"`
-	// Why it needs the user's own word beside the one they give the pack, a sentence each
+	// Reasons requiring explicit per-extension approval in addition to pack approval.
 	Asks          []string `protobuf:"bytes,8,rep,name=asks,proto3" json:"asks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3165,19 +3164,19 @@ func (x *PackPart) GetAsks() []string {
 	return nil
 }
 
-// One setting a pack seeds
+// Preview of a setting seeded by a pack.
 type PackSetting struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Extension it is of, and its key in full
+	// Target extension name and full setting key.
 	Extension string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
 	Key       string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	Title     string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// What it holds now and what the pack sets it to, as a user reads them
+	// Formatted current value and proposed pack value.
 	From string `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
 	To   string `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
-	// The user set it already, so the pack leaves it as it is
+	// True if an existing user value is preserved unchanged.
 	Kept bool `protobuf:"varint,6,opt,name=kept,proto3" json:"kept,omitempty"`
-	// Why the pack can't set it, empty when it can
+	// Reason the setting cannot be applied; empty when valid.
 	Problem       string `protobuf:"bytes,7,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3262,17 +3261,17 @@ func (x *PackSetting) GetProblem() string {
 	return ""
 }
 
-// One skill a pack brings, as the skills hub finds it
+// Preview of a skill included in a pack.
 type PackSkill struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Name it is installed under, and the registry it comes from with how far that is trusted
+	// Installed skill name, source registry, and registry trust level.
 	Name   string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	Trust  string `protobuf:"bytes,4,opt,name=trust,proto3" json:"trust,omitempty"`
-	// The profile has it already
+	// True if the skill is already installed in the profile.
 	Installed bool `protobuf:"varint,5,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Why it can't be installed, empty when it can
+	// Reason the skill cannot be installed; empty when installable.
 	Problem       string `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3354,11 +3353,11 @@ type InstallPackRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Token   string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	// Values each extension needs, by its name, kept in the profile's keys file
+	// Per-extension environment variable values, saved in the profile's keys file.
 	Values map[string]*PackValues `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Extensions the user gives their own word to, beside the one they give the pack, by name
+	// Extension names explicitly approved when additional confirmation was requested.
 	Agreed []string `protobuf:"bytes,4,rep,name=agreed,proto3" json:"agreed,omitempty"`
-	// Extensions installed although the scan found something dangerous in them, by name
+	// Extension names approved for installation despite dangerous scan findings.
 	Anyway        []string `protobuf:"bytes,5,rep,name=anyway,proto3" json:"anyway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3429,7 +3428,7 @@ func (x *InstallPackRequest) GetAnyway() []string {
 	return nil
 }
 
-// Values of the variables one extension needs, by name
+// Environment variable values keyed by variable name for a single extension.
 type PackValues struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Values        map[string]string      `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -3518,14 +3517,14 @@ func (x *InstallPackResponse) GetSteps() []*PackStep {
 	return nil
 }
 
-// What became of one part of a pack
+// Result of applying or removing a single pack item.
 type PackStep struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The extension, setting or skill, as a user reads it
+	// Human-readable identifier of the extension, setting, or skill.
 	Part string `protobuf:"bytes,1,opt,name=part,proto3" json:"part,omitempty"`
-	// It went in, or the profile had it already
+	// True if the item succeeded or was already present.
 	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	// What became of it, one sentence
+	// One-sentence outcome description.
 	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3673,11 +3672,11 @@ func (*CancelPackResponse) Descriptor() ([]byte, []int) {
 type ExportPackRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the pack, my-icebath-pack when empty
+	// Pack name; defaults to "my-icebath-pack" when empty.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Only the extensions turned on
+	// Include only enabled extensions.
 	On bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
-	// Whole path of a file of the server's computer to write it to, under ~ too. Nothing is written when empty
+	// Full local server file path (supports ~) to write the pack; skips writing to disk when empty.
 	Path          string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3743,11 +3742,11 @@ func (x *ExportPackRequest) GetPath() string {
 
 type ExportPackResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The pack's YAML
+	// Serialized pack YAML.
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// What was left out and why, a sentence each
+	// Descriptions of omitted items and why each was excluded.
 	Left []string `protobuf:"bytes,2,rep,name=left,proto3" json:"left,omitempty"`
-	// File it was written to, empty when none was asked for
+	// Written file path; empty if no output path was specified.
 	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3892,24 +3891,24 @@ func (x *PacksResponse) GetPacks() []*Pack {
 	return nil
 }
 
-// A pack the profile installed
+// Installed pack record.
 type Pack struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Version string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
 	Author  string                 `protobuf:"bytes,3,opt,name=author,proto3" json:"author,omitempty"`
-	// Where it was read from
+	// Original source path or URL.
 	Source    string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	Installed *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Every extension it names, and those of them and the skills it installed that the profile did not have
+	// Extension names referenced by the pack, plus extensions and skills newly installed by it.
 	Parts   []string `protobuf:"bytes,6,rep,name=parts,proto3" json:"parts,omitempty"`
 	Brought []string `protobuf:"bytes,7,rep,name=brought,proto3" json:"brought,omitempty"`
 	Skills  []string `protobuf:"bytes,8,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Settings it seeded, by key
+	// Keys of settings seeded by the pack.
 	Seeded []string `protobuf:"bytes,9,rep,name=seeded,proto3" json:"seeded,omitempty"`
-	// What it lacks now, a sentence each: what failed as it last installed and what went since
+	// Missing or failed pack items since installation.
 	Gaps []string `protobuf:"bytes,10,rep,name=gaps,proto3" json:"gaps,omitempty"`
-	// What removing it would take along: the extensions and skills only it brought that the profile still has
+	// Extensions and skills exclusive to this pack that would be removed with take=true.
 	Only          []string `protobuf:"bytes,11,rep,name=only,proto3" json:"only,omitempty"`
 	OnlySkills    []string `protobuf:"bytes,12,rep,name=only_skills,json=onlySkills,proto3" json:"only_skills,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4034,7 +4033,7 @@ type RemovePackRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Remove what only it brought besides forgetting it
+	// Uninstall extensions and skills exclusive to this pack in addition to removing the pack record.
 	Take          bool `protobuf:"varint,3,opt,name=take,proto3" json:"take,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4138,7 +4137,7 @@ func (x *RemovePackResponse) GetSteps() []*PackStep {
 type ValidateRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Whole path of an extension's folder or of a pack's file on the server's computer, under ~ too
+	// Full local server path (supports ~) to an extension directory or pack file.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4190,17 +4189,17 @@ func (x *ValidateRequest) GetPath() string {
 
 type ValidateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What was validated, named whole, and whether it is a pack
+	// Resolved path and whether the target is a pack.
 	Path  string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Pack  bool   `protobuf:"varint,2,opt,name=pack,proto3" json:"pack,omitempty"`
 	Name  string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
-	// What it may do as its install shows it
+	// Permission grants shown during installation.
 	Allows []string `protobuf:"bytes,5,rep,name=allows,proto3" json:"allows,omitempty"`
-	// What its code registered as a trial ran it, by kind
+	// Capabilities registered during the trial load, grouped by kind.
 	Registered []*Registered `protobuf:"bytes,6,rep,name=registered,proto3" json:"registered,omitempty"`
 	Findings   []*Finding    `protobuf:"bytes,7,rep,name=findings,proto3" json:"findings,omitempty"`
-	// An install refuses it
+	// True if installation would be rejected.
 	Refused       bool `protobuf:"varint,8,opt,name=refused,proto3" json:"refused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4292,10 +4291,10 @@ func (x *ValidateResponse) GetRefused() bool {
 	return false
 }
 
-// What the code of an extension registered of one kind
+// Capabilities of a single kind registered during trial load.
 type Registered struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a user calls one, such as tool
+	// Display noun for the capability kind (e.g. "tool").
 	Noun          string   `protobuf:"bytes,1,opt,name=noun,proto3" json:"noun,omitempty"`
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4346,7 +4345,7 @@ func (x *Registered) GetNames() []string {
 	return nil
 }
 
-// One thing a validation found, in the file and at the line it is, the line zero where the file has none for it
+// Single validation finding with file path and 1-based line number (0 when not line-specific).
 type Finding struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	File          string                 `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
@@ -4418,7 +4417,7 @@ func (x *Finding) GetText() string {
 type ProjectsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder a session works in, whose project's extensions are read. None for what the user said alone
+	// Working directory used to discover project extensions; omit to return only stored approvals.
 	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4470,14 +4469,14 @@ func (x *ProjectsRequest) GetFolder() string {
 
 type ProjectsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile loads extensions of projects
+	// True if project extension loading is enabled for the profile.
 	On bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
-	// Root of the project the folder is in
+	// Root directory of the project containing the requested folder.
 	Root       string              `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
 	Extensions []*ProjectExtension `protobuf:"bytes,3,rep,name=extensions,proto3" json:"extensions,omitempty"`
-	// Folders of extensions of the project left out, with why
+	// Project extension directories that were skipped and why.
 	Refused []*ProjectRefused `protobuf:"bytes,4,rep,name=refused,proto3" json:"refused,omitempty"`
-	// What the user said of the extensions of other projects
+	// Stored approval decisions for extensions in other projects.
 	Agreed        []*ProjectExtension `protobuf:"bytes,5,rep,name=agreed,proto3" json:"agreed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4548,22 +4547,22 @@ func (x *ProjectsResponse) GetAgreed() []*ProjectExtension {
 	return nil
 }
 
-// An extension a project keeps
+// Project-local extension and its approval state.
 type ProjectExtension struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title       string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Version     string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	// Its folder, and the root of its project
+	// Extension directory and containing project root.
 	Dir  string `protobuf:"bytes,5,opt,name=dir,proto3" json:"dir,omitempty"`
 	Root string `protobuf:"bytes,6,opt,name=root,proto3" json:"root,omitempty"`
-	// on, off, waiting, changed or broken, and why it stands so
+	// Extension state ("on", "off", "waiting", "changed", or "broken") and explanation.
 	State string `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"`
 	Why   string `protobuf:"bytes,8,opt,name=why,proto3" json:"why,omitempty"`
-	// It replaces an extension of its name the profile installed, in the sessions of the project
+	// True if this project extension overrides a same-named profile extension in project sessions.
 	Replaces bool `protobuf:"varint,9,opt,name=replaces,proto3" json:"replaces,omitempty"`
-	// What a user reads before they allow it, as an install shows it
+	// Permission review lines displayed before user approval.
 	Review        []string          `protobuf:"bytes,10,rep,name=review,proto3" json:"review,omitempty"`
 	Running       bool              `protobuf:"varint,11,opt,name=running,proto3" json:"running,omitempty"`
 	Settings      []*ProjectSetting `protobuf:"bytes,12,rep,name=settings,proto3" json:"settings,omitempty"`
@@ -4685,16 +4684,16 @@ func (x *ProjectExtension) GetSettings() []*ProjectSetting {
 	return nil
 }
 
-// A setting of an extension of a project
+// Project extension setting entry.
 type ProjectSetting struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// What it holds, as a user reads it, and whether the user set it
+	// Formatted setting value and whether it was explicitly set by the user.
 	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	Kept  bool   `protobuf:"varint,5,opt,name=kept,proto3" json:"kept,omitempty"`
-	// What it holds as text a user types back to keep it as it is, such as on, 5m or a, b
+	// Editable input representation of the current value (e.g. "on", "5m", or "a, b").
 	Typed         string `protobuf:"bytes,6,opt,name=typed,proto3" json:"typed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4772,7 +4771,7 @@ func (x *ProjectSetting) GetTyped() string {
 	return ""
 }
 
-// A folder of extensions of a project left out, with why
+// Excluded project extension directory and reason.
 type ProjectRefused struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Dir           string                 `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
@@ -4828,10 +4827,10 @@ func (x *ProjectRefused) GetWhy() string {
 type ProjectExtensionRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder a session works in, and the folder of the extension
+	// Session working directory and extension directory.
 	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
 	Dir    string `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
-	// The user allows it to run. false keeps it off for its files as they are, which asks nothing again until they change
+	// True to approve the extension; false denies it for the current file state without re-prompting until files change.
 	On            bool `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4961,7 +4960,7 @@ type SetProjectSettingRequest struct {
 	Folder  string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
 	Dir     string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
 	Key     string                 `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
-	// The value as typed, read as the setting takes it. Empty puts back the default
+	// Raw setting input value; empty resets to the default.
 	Value         string `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

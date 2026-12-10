@@ -1,6 +1,4 @@
-// Local models: models this computer runs with llama.cpp's server. icebath installs the server for this computer's graphics, starts it for a
-// session that asks for a local model, supervises it and shares it between every icebath that uses the settings folder. It also covers the
-// models it downloads from Hugging Face, and other model servers a user runs on this computer
+// Package llamacpp manages local model execution using llama.cpp, including runtime installation, server supervision, Hugging Face downloads, and local server discovery.
 package llamacpp
 
 import (

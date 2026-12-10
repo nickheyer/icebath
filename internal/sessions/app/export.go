@@ -17,17 +17,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// formats lists the export formats in the order the form offers them
+// formats lists available export formats in display order.
 var formats = []cards.Choice{
 	{Value: export.FormatMD, Label: "Markdown", Meaning: "One readable file per session, with a manifest"},
-	{Value: export.FormatJSONL, Label: "JSONL", Meaning: "Every session whole in one file, a backup icebath can bring back"},
+	{Value: export.FormatJSONL, Label: "JSONL", Meaning: "Full session backup in one JSONL file for restore"},
 	{Value: export.FormatHTML, Label: "HTML", Meaning: "Web page"},
 	{Value: export.FormatQMD, Label: "Quarto", Meaning: "Markdown for Quarto, one file per session"},
 	{Value: export.FormatTrace, Label: "Trace", Meaning: "Agent trace format for the Hugging Face trace viewer"},
-	{Value: export.FormatTrajectory, Label: "Trajectory", Meaning: "The ShareGPT turns training tools read, a line per session"},
+	{Value: export.FormatTrajectory, Label: "Trajectory", Meaning: "ShareGPT format for training tools, one session per line"},
 }
 
-// previewColumns are the table columns for the sessions that an export would save
+// previewColumns defines the table columns for export dry-run previews.
 var previewColumns = []render.Column{{Title: "Last used"}, {Title: "From"}, {Title: "Title", Flex: 1}}
 
 func (s *storage) saveJobs() []*job {
@@ -35,7 +35,7 @@ func (s *storage) saveJobs() []*job {
 		run: func(*cards.List) tea.Cmd { return s.exportFlow() }}}
 }
 
-// exportFlow asks what to export, in which format and where, then writes the export on a job page
+// exportFlow prompts for export options and starts the export job.
 func (s *storage) exportFlow() tea.Cmd {
 	folder := ""
 	if dir := s.stats.GetExports(); dir != "" {
@@ -75,7 +75,7 @@ func (s *storage) exportFlow() tea.Cmd {
 		page := request.GetFormat() == export.FormatMD || request.GetFormat() == export.FormatQMD
 		switch {
 		case strings.TrimSpace(values["output"]) == "-":
-			return s.hub.Fail("Output must be a folder or a file. Leave it empty to use the exports folder.")
+			return s.hub.Fail("Output must be a folder or file path. Leave empty to use the default exports folder.")
 		case request.GetUpload() && request.GetFormat() != export.FormatTrace && request.GetFormat() != export.FormatTrajectory:
 			return s.hub.Fail("Choose Trace or Trajectory to upload to Hugging Face.")
 		case request.GetPrompts() && request.GetFormat() != export.FormatMD && request.GetFormat() != export.FormatJSONL:
@@ -87,8 +87,7 @@ func (s *storage) exportFlow() tea.Cmd {
 		if err != nil {
 			return s.hub.Fail(lang.Reason(err))
 		}
-		// When a filter narrows the export, it also takes pinned and archived sessions in full, so the export contains every session that a
-		// cleanup with the same filter would delete
+		// Include pinned and archived sessions when filtered so exports match cleanup filter scope.
 		if narrowed || filter.ActiveBefore != nil {
 			filter.IncludeArchived, filter.IncludePinned = true, true
 			request.Filter = filter
@@ -100,8 +99,7 @@ func (s *storage) exportFlow() tea.Cmd {
 	})
 }
 
-// withToken sends the trace or the trajectory with the profile Hugging Face token. When the profile has no token, it asks for a token and
-// saves it in the keys file when the user asks
+// withToken ensures a Hugging Face write token is available before running an upload export.
 func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cmd {
 	s.hub.Busy("Looking for your Hugging Face token...")
 	return tui.Call(s.hub, func() (bool, error) {
@@ -140,21 +138,19 @@ func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cm
 	})
 }
 
-// export runs the export on a job page. It shows each output line when it arrives, and shows the sessions that a preview would save in a
-// table
+// export starts the export job view for request.
 func (s *storage) export(request *sessionsv1.SaveRequest) tea.Cmd {
 	title := "Exporting"
 	switch {
 	case request.GetDryRun():
-		title = "Previewing the export"
+		title = "Previewing export"
 	case request.GetUpload():
-		title = "Sending to Hugging Face"
+		title = "Uploading to Hugging Face"
 	}
 	return s.kit.Job(s.hub, title, func(out tui.Output) tui.Outcome { return s.save(request, out) }, s.load)
 }
 
-// save runs the export against the service and writes what it says to out: each line as the page draws it, and the sessions that a
-// preview would save in a table. A line of only escape sequences or control characters has nothing to draw and adds no row
+// save streams export progress and dry-run match tables to out, sanitizing control characters from each line.
 func (s *storage) save(request *sessionsv1.SaveRequest, out tui.Output) tui.Outcome {
 	stream, err := s.service.Save(s.kit.Env.Ctx, request)
 	if err != nil {

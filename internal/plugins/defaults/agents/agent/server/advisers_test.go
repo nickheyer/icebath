@@ -13,8 +13,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Wire of the advisers of these tests: a call to a model named deaf* is told on arrived and waits for release whatever its context does,
-// then answers late and is told on returned; a call to hears* is told on arrived and ends with the stop; any other model answers at once
+// advWire simulates adviser calls: deaf* blocks until released, hears* cancels on ctx.Done, and all others reply immediately.
 type advWire struct {
 	arrived  chan string
 	returned chan string
@@ -57,7 +56,7 @@ func (c *advCall) Stream(ctx context.Context, request *provider.Request, _ provi
 	return answer("Check the import path."), nil
 }
 
-// A helper client of the rig's providers and accounts whose calls go out on the wire
+// advClient creates an auxiliary client wired to the test transport.
 func advClient(rig *ledgerRig, r *run, wire *advWire) *auxiliary.Client {
 	wires := &transport.Registry{}
 	wires.Register(wire)
@@ -65,7 +64,7 @@ func advClient(rig *ledgerRig, r *run, wire *advWire) *auxiliary.Client {
 		Credentials: rig.a.credentials}
 }
 
-// Holds abandonGrace at the wait for the test, restored as it ends
+// advGrace overrides abandonGrace for the duration of the test.
 func advGrace(t *testing.T, grace time.Duration) {
 	t.Helper()
 	held := abandonGrace
@@ -73,7 +72,7 @@ func advGrace(t *testing.T, grace time.Duration) {
 	t.Cleanup(func() { abandonGrace = held })
 }
 
-// Waits for n calls to arrive at the wire, failing the test past the deadline
+// advArrivals waits for n adviser calls to reach the transport.
 func advArrivals(t *testing.T, wire *advWire, n int) []string {
 	t.Helper()
 	var got []string
@@ -89,7 +88,7 @@ func advArrivals(t *testing.T, wire *advWire, n int) []string {
 	return got
 }
 
-// Asks the advisers on a goroutine of its own and gives what askAdvisers returns once it does
+// advAsk runs askAdvisers asynchronously and returns a channel for the results.
 func advAsk(ctx context.Context, rig *ledgerRig, r *run, aux *auxiliary.Client, advisers []string) <-chan []advice {
 	mix := &mixing{m: mixture{name: "acme-mix", provider: "acme", model: "a1", advisers: advisers, enabled: true},
 		route: provider.Route{Provider: "acme", Model: "a1"}}
@@ -100,16 +99,14 @@ func advAsk(ctx context.Context, rig *ledgerRig, r *run, aux *auxiliary.Client, 
 	return done
 }
 
-// What the run's waiting line says
+// advWaiting returns the run's current wait status line.
 func advWaiting(r *run) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.wait
 }
 
-// A stop ends the round of advice once the grace has passed though an adviser's call is still blocked: the turn goes on, every adviser
-// that did not answer, the one that saw the stop and the one left behind, reports that the reply was stopped first, and the one left
-// behind answers late into nothing and sets no waiting line (the owner's item 1, the same hang in the adviser fan-out)
+// TestAStopLeavesABlockedAdviserBehind verifies that cancelling ends the advice round after the grace period without waiting for blocked calls.
 func TestAStopLeavesABlockedAdviserBehind(t *testing.T) {
 	advGrace(t, 20*time.Millisecond)
 	rig := ledgered(t, false)
@@ -127,19 +124,19 @@ func TestAStopLeavesABlockedAdviserBehind(t *testing.T) {
 	select {
 	case out = <-done:
 	case <-time.After(within):
-		t.Fatal("the round of advice never ended after the stop while an adviser's call was blocked")
+		t.Fatal("advice round did not end after cancellation while an adviser call was blocked")
 	}
 	select {
 	case model := <-wire.returned:
-		t.Fatalf("the call to %s returned before it was released", model)
+		t.Fatalf("call to %s returned before release", model)
 	default:
 	}
 	if len(out) != 2 {
-		t.Fatalf("the round gave %d advices, want 2", len(out))
+		t.Fatalf("advice count = %d, want 2", len(out))
 	}
 	for i, each := range out {
 		if !each.failed || each.text != "the reply was stopped first" {
-			t.Errorf("adviser %d reports %+v, want that the reply was stopped first", i, each)
+			t.Errorf("adviser %d = %+v, want stopped failure", i, each)
 		}
 	}
 	kept := fmt.Sprintf("%+v", out)
@@ -147,31 +144,30 @@ func TestAStopLeavesABlockedAdviserBehind(t *testing.T) {
 	select {
 	case <-wire.returned:
 	case <-time.After(within):
-		t.Fatal("the adviser left behind never returned after its release")
+		t.Fatal("blocked adviser never returned after release")
 	}
 	if got := fmt.Sprintf("%+v", out); got != kept {
-		t.Errorf("the late answer changed the advice to %s", got)
+		t.Errorf("late response mutated advice to %s", got)
 	}
 	if line := advWaiting(r); line != "" {
-		t.Errorf("the late answer set the waiting line %q", line)
+		t.Errorf("late response set wait line %q, want empty", line)
 	}
 }
 
-// An adviser waiting for one of the eight slots when the stop comes never gets one: the round ends once the grace has passed, the provider
-// has seen only the eight calls that held the slots, and every adviser reports that the reply was stopped first
+// TestAnAdviserWaitingForASlotEndsAtTheStop verifies that queued advisers do not start after cancellation.
 func TestAnAdviserWaitingForASlotEndsAtTheStop(t *testing.T) {
 	advGrace(t, 20*time.Millisecond)
 	rig := ledgered(t, false)
 	r := rig.run(t)
 	wire := newAdvWire()
-	// The calls left behind are released and seen back before the rig closes
+	// Release blocked calls before cleanup closes the rig.
 	t.Cleanup(func() {
 		close(wire.release)
 		for range adviceWorkers {
 			select {
 			case <-wire.returned:
 			case <-time.After(within):
-				t.Error("an adviser call left behind never returned after its release")
+				t.Error("blocked adviser call never returned after release")
 				return
 			}
 		}
@@ -190,22 +186,22 @@ func TestAnAdviserWaitingForASlotEndsAtTheStop(t *testing.T) {
 	select {
 	case out = <-done:
 	case <-time.After(within):
-		t.Fatal("the round of advice never ended after the stop while every slot was held")
+		t.Fatal("advice round did not end after cancellation with all slots full")
 	}
 	if extra := len(wire.arrived); extra != 0 {
-		t.Errorf("%d more adviser calls reached the provider after the slots were full", extra)
+		t.Errorf("%d extra adviser calls reached the provider after slots filled", extra)
 	}
 	if len(out) != len(advisers) {
-		t.Fatalf("the round gave %d advices, want %d", len(out), len(advisers))
+		t.Fatalf("advice count = %d, want %d", len(out), len(advisers))
 	}
 	for i, each := range out {
 		if !each.failed || each.text != "the reply was stopped first" {
-			t.Errorf("adviser %d reports %+v, want that the reply was stopped first", i, each)
+			t.Errorf("adviser %d = %+v, want stopped failure", i, each)
 		}
 	}
 }
 
-// An adviser that answers keeps its advice, the round ending once it did with no stop and no grace to wait out
+// TestAnAdviserThatAnsweredKeepsItsAdvice verifies that a fast adviser completes immediately without waiting for the grace period.
 func TestAnAdviserThatAnsweredKeepsItsAdvice(t *testing.T) {
 	rig := ledgered(t, false)
 	r := rig.run(t)
@@ -216,9 +212,9 @@ func TestAnAdviserThatAnsweredKeepsItsAdvice(t *testing.T) {
 	select {
 	case out = <-done:
 	case <-time.After(within):
-		t.Fatal("a round of one quick adviser never ended")
+		t.Fatal("quick adviser round timed out")
 	}
 	if len(out) != 1 || out[0].failed || out[0].text != "Check the import path." {
-		t.Fatalf("the quick adviser reports %+v", out)
+		t.Fatalf("quick adviser output = %+v", out)
 	}
 }

@@ -15,19 +15,16 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Service that draws pictures for the agent beside icebath's own, picked under Images. It may take arguments of its own beyond those every
-// service shares, declared as a JSON schema of an object: image_generate offers each to the model, its page under Images offers each to a
-// person, and a call is checked against the schema before it reaches Generate, so what Generate is handed fits it. With Factors and
-// Upscale it enlarges pictures, which image_upscale offers: an upscale takes a while, so icebath starts it, asks how it stands every
-// second or two and stops it by ending the context Upscale is handed. A picture it is handed is an address, a data URL, or for one larger
-// than 20 MB a path of the extension's data folder, read with Host.ReadFile and removed once it answered. A whole extension:
+// ImageService registers an image generation and optional upscaling backend under Images.
+// Custom Arguments are validated against the provided JSON schema before reaching Generate.
+// Input image references over 20 MB are passed as paths inside the extension's data directory.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
 //			_, err := host.Register(extensionsdk.ImageService{Name: "painter", Title: "Painter", Needs: []string{"PAINTER_KEY"},
 //				Arguments: map[string]any{"type": "object", "properties": map[string]any{
-//					"steps": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Steps the model takes, more for detail."},
-//					"style": map[string]any{"type": "string", "enum": []any{"ink", "oil", "pixel"}, "description": "The painter's own style."},
+//					"steps": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Sampling steps (higher adds detail)."},
+//					"style": map[string]any{"type": "string", "enum": []any{"ink", "oil", "pixel"}, "description": "Rendering style."},
 //				}},
 //				Factors: []int{2, 4},
 //				Generate: func(ctx context.Context, request extensionsdk.ImageRequest) (extensionsdk.Picture, error) {
@@ -38,7 +35,7 @@ import (
 //					progress func(percent float64, status string)) (extensionsdk.Picture, error) {
 //					job, err := enlarge(ctx, host, request.Image, request.Factor)
 //					for err == nil && !job.Done {
-//						progress(job.Percent, "Painter is enlarging the picture")
+//						progress(job.Percent, "Painter is upscaling the image")
 //						time.Sleep(2 * time.Second)
 //						job, err = check(ctx, host, job.ID)
 //					}
@@ -50,59 +47,45 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type ImageService struct {
-	Name  string
-	Title string
-	About string
-	Needs []string
-	// It changes the pictures it is handed besides drawing from text, and takes this many pictures at most, the main one and its references
+	Name       string
+	Title      string
+	About      string
+	Needs      []string
 	Edits      bool
 	References int
-	// Models a user can pick, and the one it draws with when none is picked
-	Models  []ImageModel
-	Default string
-	// It takes the high resolution pass of image_generate's upscale, and these of icebath's creative controls: creativity, thinking,
-	// resolution, intensity, complexity, movement
-	Pass     bool
-	Controls []string
-	// The pictures it is handed give the look only, they are not edited
-	Style bool
-	// Lines its page and image_generate say of it
-	Notes []string
-	// Arguments of its own as a JSON schema of an object, nil for none. A property of a name every service shares is left out
+	Models     []ImageModel
+	Default    string
+	Pass       bool
+	// Controls lists supported creative parameters (creativity, thinking, resolution, intensity, complexity, movement).
+	Controls  []string
+	Style     bool
+	Notes     []string
 	Arguments map[string]any
-	// The picture made
-	Generate func(ctx context.Context, request ImageRequest) (Picture, error)
-	// Factors it enlarges a picture by, the first taken when a call names none, and the upscale, telling how far it got through progress, a
-	// percent from 0 to 100 or below 0 when not known, and what it does now. None for a service that upscales nothing
-	Factors []int
-	Upscale func(ctx context.Context, request UpscaleRequest, progress func(percent float64, status string)) (Picture, error)
+	Generate  func(ctx context.Context, request ImageRequest) (Picture, error)
+	Factors   []int
+	Upscale   func(ctx context.Context, request UpscaleRequest, progress func(percent float64, status string)) (Picture, error)
 }
 
-// Model of an image service: its id, the name a user knows it by, and what it is good at
+// ImageModel describes a selectable model offered by an ImageService.
 type ImageModel struct {
 	ID    string
 	Title string
 	About string
 }
 
-// One picture to draw
+// ImageRequest specifies inputs for ImageService.Generate.
 type ImageRequest struct {
-	Prompt string
-	// landscape, square or portrait
-	Aspect string
-	// Picture to change, empty for a new one, and the pictures after it that guide it
+	Prompt     string
+	Aspect     string
 	Image      string
 	References []string
-	// Model picked, empty for the default
-	Model string
-	// The high resolution pass asked for, nil for the service's own default
-	Upscale *bool
-	// Creative controls the call gave of those it takes, and its own arguments, the call's over the user's, each fitting its schema
-	Controls  map[string]any
-	Arguments map[string]any
+	Model      string
+	Upscale    *bool
+	Controls   map[string]any
+	Arguments  map[string]any
 }
 
-// One picture to enlarge by one of the service's factors, what it shows, which some upscalers sharpen by, and the model picked
+// UpscaleRequest specifies inputs for ImageService.Upscale.
 type UpscaleRequest struct {
 	Image  string
 	Factor int
@@ -110,8 +93,7 @@ type UpscaleRequest struct {
 	Model  string
 }
 
-// A picture made: a URL, a data URL or a path of this computer such as a file of the extension's data folder. The model that made it, the
-// dollars it cost where known, and fields the agent reads, such as the prompt as the service revised it
+// Picture contains a generated or upscaled image location (URL, data URL, or file path) and metadata.
 type Picture struct {
 	Image string
 	Model string
@@ -126,13 +108,13 @@ func (s ImageService) bind() (*binding, error) {
 	}
 	switch {
 	case s.Generate == nil:
-		return nil, fmt.Errorf("image service %s has no generate function", name)
+		return nil, fmt.Errorf("image service %s is missing a Generate function", name)
 	case (len(s.Factors) > 0) != (s.Upscale != nil):
-		return nil, fmt.Errorf("image service %s needs both factors and an upscale function to upscale", name)
+		return nil, fmt.Errorf("image service %s requires both Factors and an Upscale function", name)
 	}
 	arguments, err := structOf(s.Arguments)
 	if err != nil {
-		return nil, fmt.Errorf("the arguments for image service %s are not a JSON object: %w", name, err)
+		return nil, fmt.Errorf("image service %s arguments must be a JSON object: %w", name, err)
 	}
 	spec := &protocolv1.ImageService{Name: name, Title: s.Title, About: s.About, Needs: variables(s.Needs), Edits: s.Edits,
 		References: count(s.References), DefaultModel: s.Default, Pass: s.Pass, Controls: s.Controls, Style: s.Style, Notes: s.Notes,
@@ -171,29 +153,23 @@ func (s ImageService) bind() (*binding, error) {
 		}}, nil
 }
 
-// A picture as the protocol carries it
 func pictureOf(picture Picture) (*protocolv1.Picture, error) {
 	extra, err := structOf(picture.Extra)
 	if err != nil {
-		return nil, fmt.Errorf("the picture fields are not a JSON object: %w", err)
+		return nil, fmt.Errorf("picture Extra fields must be a JSON object: %w", err)
 	}
 	return &protocolv1.Picture{Image: picture.Image, Model: picture.Model, Cost: picture.Cost, Extra: extra}, nil
 }
 
-// How long a poll of icebath waits for an upscale to end or say how far it got before it answers how it stands, during which the upscale
-// runs on in a module too
 const upscaleHold = 2 * time.Second
 
-// Upscales a service makes now, by handle
 type upscales struct {
 	mu      sync.Mutex
 	made    int
 	running map[string]*upscaling
-	// The service was disposed or the extension unloaded, so an upscale asked for late is refused
-	closed bool
+	closed  bool
 }
 
-// One upscale being made: how far it got, what it does now, and once it ended the picture or why it failed
 type upscaling struct {
 	cancel  context.CancelFunc
 	changed chan struct{}
@@ -205,7 +181,6 @@ type upscaling struct {
 	err     error
 }
 
-// Starts the upscale on a context of its own, which icebath's cancel ends, and answers its handle
 func (u *upscales) start(upscale func(context.Context, UpscaleRequest, func(float64, string)) (Picture, error),
 	request UpscaleRequest) (*protocolv1.UpscaleProgress, error) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -214,7 +189,7 @@ func (u *upscales) start(upscale func(context.Context, UpscaleRequest, func(floa
 	if u.closed {
 		u.mu.Unlock()
 		cancel()
-		return nil, errors.New("the image service was disposed or the extension unloaded")
+		return nil, errors.New("image service was disposed or extension unloaded")
 	}
 	u.made++
 	handle := strconv.Itoa(u.made)
@@ -230,7 +205,6 @@ func (u *upscales) start(upscale func(context.Context, UpscaleRequest, func(floa
 	return &protocolv1.UpscaleProgress{Handle: handle, Wait: durationpb.New(time.Second)}, nil
 }
 
-// Notes how far the upscale got, waking a poll that waits
 func (j *upscaling) progress(percent float64, status string) {
 	j.mu.Lock()
 	if percent >= 0 {
@@ -248,13 +222,12 @@ func (j *upscaling) touch() {
 	}
 }
 
-// How the upscale of the handle stands, once it ended or said how far it got or the hold ran out. An ended upscale is let go of once told
 func (u *upscales) poll(ctx context.Context, handle string) (*protocolv1.UpscaleProgress, error) {
 	u.mu.Lock()
 	job := u.running[handle]
 	u.mu.Unlock()
 	if job == nil {
-		return nil, wire.Unknown("no upscale is being made as %s", handle)
+		return nil, wire.Unknown("upscale %s is not active", handle)
 	}
 	timer := time.NewTimer(upscaleHold)
 	defer timer.Stop()
@@ -283,7 +256,6 @@ func (u *upscales) poll(ctx context.Context, handle string) (*protocolv1.Upscale
 	return out, nil
 }
 
-// Stops the upscale of the handle and lets go of it
 func (u *upscales) cancel(handle string) {
 	u.mu.Lock()
 	job := u.running[handle]
@@ -294,7 +266,6 @@ func (u *upscales) cancel(handle string) {
 	}
 }
 
-// Stops every upscale being made, as the service is disposed or the extension unloads
 func (u *upscales) close() {
 	u.mu.Lock()
 	running := u.running

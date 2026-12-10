@@ -13,24 +13,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where the effort a session's model thinks with comes from, first to last as one wins over the next
+// Precedence sources for a session's reasoning effort, from highest to lowest.
 const (
-	// A subagent's own: the effort of its route, the one subagents are set to, or what it took of the session that delegated
+	// Explicit effort from a subagent route, settings, or parent inheritance.
 	effortSubagent = "subagent"
-	// What a run asks of its turn in a session it did not make
+	// Per-turn override requested by an automated run.
 	effortRun = "run"
-	// The session's own, set with /reasoning or a row of This session
+	// Session-level override set via /reasoning or This session.
 	effortChat = "chat"
-	// Reasoning by model, for the model the session's next call takes
+	// Per-model override under Reasoning by model.
 	effortModel = "model"
-	// Reasoning effort of the profile
+	// Default reasoning effort setting configured on the profile.
 	effortProfile = "profile"
 )
 
-// Effort the session's model thinks with, and where it comes from: a subagent's own, a run's own for its turn, the session's own, the
-// effort Reasoning by model gives the model the next call takes (a fallback's, a mixture's acting model's), the profile's Reasoning
-// effort. Empty for the model's own default. For the turn running, what a run asks of it counts and the model is the one the call takes;
-// otherwise the session's own settings and model
+// effortOf returns the active reasoning effort and its source. When turn is true, it includes per-run overrides and the active model.
 func (a *Agent) effortOf(r *run, turn bool) (string, string) {
 	r.mu.Lock()
 	own, w := r.effort, r.wants
@@ -64,8 +61,8 @@ func (a *Agent) effortOf(r *run, turn bool) (string, string) {
 	return "", ""
 }
 
-// Model the effort of the session is for: the one the next call takes for the turn running, otherwise the one its own settings give; its
-// account read as it is kept, never renewed for this
+// effortModel returns the model used for effort resolution (active model if turn is true, configured model otherwise) without refreshing
+// accounts.
 func (a *Agent) effortModel(r *run, turn bool) string {
 	if turn {
 		_, route, _ := a.currentBy(r, a.viewing(r))
@@ -75,9 +72,7 @@ func (a *Agent) effortModel(r *run, turn bool) string {
 	return route.Model
 }
 
-// inheritedEffort returns a subagent's effort when neither its route nor the subagent settings set an effort: the Reasoning by model
-// effort for the subagent's model, otherwise the delegating session's effort. It never uses the voice mode effort, a mixture's effort or a
-// run's effort for the running turn.
+// inheritedEffort resolves a subagent's fallback effort from per-model overrides for model or the parent session's own effort.
 func (a *Agent) inheritedEffort(parent *run, model string) string {
 	if effort, ok := a.providers.Overridden(a.ownSettings(parent), model); ok && model != "" {
 		return effort
@@ -85,7 +80,7 @@ func (a *Agent) inheritedEffort(parent *run, model string) string {
 	return a.ownEffort(parent)
 }
 
-// Where the effort of the session comes from, in words after the effort, such as "for this model, as Reasoning by model sets it"
+// effortSaid returns a human-readable description of where the active reasoning effort comes from.
 func (a *Agent) effortSaid(r *run) string {
 	switch _, from := a.effortOf(r, false); from {
 	case effortSubagent:
@@ -102,13 +97,13 @@ func (a *Agent) effortSaid(r *run) string {
 	return "default"
 }
 
-// Effort Reasoning by model gives the model the session runs on, empty for none
+// modelEffort returns the per-model reasoning effort override for the session's configured model, or empty if unset.
 func (a *Agent) modelEffort(r *run) string {
 	effort, _ := a.providers.Overridden(a.ownSettings(r), a.effortModel(r, false))
 	return effort
 }
 
-// The effort of a model as Reasoning by model keeps it, refused when it is none of the ladder
+// levelValue validates that effort is a recognized reasoning effort level.
 func levelValue(effort string) (string, error) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if !slices.Contains(provider.Ladder, effort) {
@@ -117,9 +112,7 @@ func levelValue(effort string) (string, error) {
 	return effort, nil
 }
 
-// Sets how hard the model the session runs on thinks in every session of the profile, as Reasoning by model keeps it, in the entry that
-// names the model already whatever spelling it writes, otherwise under the model's id. With clear the model thinks as Reasoning effort says
-// again, every entry that names it let go of. The note the control gives
+// SetModelEffort sets or clears the per-model reasoning effort override in the profile config and returns a status message.
 func (a *Agent) SetModelEffort(ctx context.Context, id, effort string, clear bool) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -127,7 +120,7 @@ func (a *Agent) SetModelEffort(ctx context.Context, id, effort string, clear boo
 	}
 	model := a.effortModel(r, false)
 	if model == "" {
-		return "", errors.New("This session has no model yet, so its reasoning effort can't be set. Pick a model with /model.")
+		return "", errors.New("This session does not have a model yet, so its reasoning effort cannot be set. Pick a model with /model.")
 	}
 	var value string
 	if !clear {
@@ -152,7 +145,7 @@ func (a *Agent) SetModelEffort(ctx context.Context, id, effort string, clear boo
 			removed++
 		}
 		if removed == 0 {
-			return model + " has no per-model reasoning effort, so it uses the Reasoning effort setting.", nil
+			return model + " does not have a per-model reasoning effort, so it uses the Reasoning effort setting.", nil
 		}
 		return model + " uses the Reasoning effort setting again, in every session for the profile.", nil
 	}
@@ -163,9 +156,9 @@ func (a *Agent) SetModelEffort(ctx context.Context, id, effort string, clear boo
 	if err := settings.SetNamed(agentconfig.ReasoningOverrides, value, key); err != nil {
 		return "", err
 	}
-	said := "Reasoning effort for " + model + " is now " + effortWords(value) + " in every session for the profile."
+	said := "Reasoning effort for " + model + " is set to " + effortWords(value) + " in every session for the profile."
 	if _, from := a.effortOf(r, false); from == effortChat || from == effortSubagent {
-		said += " This session keeps its own, " + a.shownEffort(r) + ": /reasoning reset lets the model's take over."
+		said += " This session has its own override (" + a.shownEffort(r) + "). Run /reasoning reset to use the model setting."
 	}
 	return said, nil
 }

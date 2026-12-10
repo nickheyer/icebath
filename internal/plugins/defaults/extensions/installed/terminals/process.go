@@ -20,17 +20,17 @@ import (
 )
 
 const (
-	// Longest one read waits inside the extension for the command to write something, and what the call may take beyond it
+	// Timeout for a single extension read call and extra RPC overhead margin.
 	readWait  = 10 * time.Second
 	readSlack = 20 * time.Second
-	// Shortest and longest pause after a read that came back at once with nothing, as an extension that runs as a module answers
+	// Exponential backoff bounds after an empty non-blocking read (used by WebAssembly extensions).
 	quietPause = 20 * time.Millisecond
 	quietMost  = 250 * time.Millisecond
-	// How long a command asked to stop has to say it ended before it is given up on
+	// Grace period after a kill request before treating an unresponsive extension as terminated.
 	killGrace = 10 * time.Second
 )
 
-// Codes of a command that was given up on: its extension stopped answering, the environment went, it never said it ended once stopped
+// Exit codes synthesized when a command terminates abnormally.
 const (
 	lostCode     = 255
 	goneCode     = 130
@@ -38,11 +38,10 @@ const (
 	readingLimit = readWait + readSlack
 )
 
-// Ids handed the commands of the places of extensions, which have none of their own on this computer
+// pids generates synthetic local PIDs for extension-managed processes.
 var pids atomic.Int64
 
-// A command of a place of an extension as the shell waits on it: what the extension reads of it poured into a pipe as it comes, so no
-// more of its output is held than one read brings, and its code once it ended
+// process streams output from a command running in an extension terminal into an OS pipe.
 type process struct {
 	runner *runner
 	id     string
@@ -52,14 +51,14 @@ type process struct {
 	code   int
 
 	mu sync.Mutex
-	// When it was asked to stop, after which an extension that never says it ended is given up on
+	// stopped records when termination was requested, after which unresponsive extensions are timed out.
 	stopped time.Time
 }
 
-// Follows the process the extension started, reading what it writes from now on
+// follow attaches to a started extension process and begins streaming its output.
 func (r *runner) follow(id string) (*process, error) {
 	if id == "" {
-		return nil, fmt.Errorf("The extension %s started no command.", r.site.from)
+		return nil, fmt.Errorf("Extension %s failed to start a command process.", r.site.from)
 	}
 	read, write, err := os.Pipe()
 	if err != nil {
@@ -70,9 +69,7 @@ func (r *runner) follow(id string) (*process, error) {
 	return p, nil
 }
 
-// Reads what the process writes until it ended, pouring it into the pipe the shell reads: a read waits inside the extension for something
-// to come, and one that came back at once with nothing is followed by a pause that grows. An extension that stops answering ends the
-// command with a line that says so, and the place's environment going ends it as interrupted
+// pump polls the extension for process output until exit, kill timeout, or error.
 func (p *process) pump(w *os.File) {
 	defer close(p.done)
 	defer w.Close()
@@ -91,7 +88,7 @@ func (p *process) pump(w *os.File) {
 			w.WriteString("\n[" + p.loss(err) + "]\n")
 			return
 		}
-		// A shell that stopped reading, as it gave the command up, leaves what comes after unread
+		// Writes are ignored if the shell closes the read pipe early.
 		if data := output.GetData(); len(data) > 0 {
 			w.Write(data)
 		}
@@ -115,25 +112,25 @@ func (p *process) pump(w *os.File) {
 	}
 }
 
-// What the command's output says once its extension stopped answering, the loss told to what measures the places
+// loss records a monitoring event and returns an error message when an extension stops responding.
 func (p *process) loss(err error) string {
 	r := p.runner
 	if told := r.places.told; told != nil {
 		told.Tell(monitoring.Event{Name: lost, Cause: monitoring.Classify(err.Error()), Labels: map[string]string{"profile": r.cfg.Profile(),
 			"extension": r.site.extension}})
 	}
-	return fmt.Sprintf("The extension %s that runs this place stopped answering, so what became of the command is not known: %s",
+	return fmt.Sprintf("Extension %s stopped responding, so command status is unknown: %s",
 		r.site.from, strs.Full(err.Error()))
 }
 
-// Whether the process was asked to stop long enough ago that the extension's silence about its end is taken as its end
+// givenUp reports whether the kill grace period has expired.
 func (p *process) givenUp() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.stopped.IsZero() && time.Since(p.stopped) > killGrace
 }
 
-// Asks the extension to stop the process and what it started, at once with no grace when force is set
+// stop requests process termination in the extension, sending a forceful signal when force is true.
 func (p *process) stop(force bool) {
 	p.mu.Lock()
 	if p.stopped.IsZero() {
@@ -144,7 +141,7 @@ func (p *process) stop(force bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), quick)
 	defer cancel()
 	if err := r.places.call(ctx, r.cfg, r.site, &protocolv1.TerminalKill{Process: p.id, Force: force}, nil, quick); err != nil && !unknown(err) {
-		r.places.log(r.cfg.Profile(), r.site.from, err, "The extension of a place did not stop a command")
+		r.places.log(r.cfg.Profile(), r.site.from, err, "Extension failed to stop terminal command")
 	}
 }
 
@@ -178,7 +175,7 @@ func (p *process) Wait(timeout time.Duration) (int, error) {
 	}
 }
 
-// Says each line the process writes as it comes, answering the last one that held something and its code once it ended
+// lines streams non-empty output lines to say and returns the last non-empty line and exit code.
 func (p *process) lines(say func(line string)) (string, int) {
 	defer p.out.Close()
 	scanner := bufio.NewScanner(p.out)
@@ -195,7 +192,7 @@ func (p *process) lines(say func(line string)) (string, int) {
 	if err := scanner.Err(); err != nil && !errors.Is(err, os.ErrClosed) {
 		say(strs.Full(err.Error()))
 	}
-	// What a line too long to say left unread is read to its end, so the process is never held up writing it
+	// Drain any remaining pipe output so the process cannot block on write.
 	io.Copy(io.Discard, p.out)
 	code, _ := p.Wait(0)
 	return last, code

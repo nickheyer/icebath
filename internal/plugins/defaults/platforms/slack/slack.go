@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/gateway"
 )
 
-// Slack: an app of the profile's own that people write to directly, in channels and in their threads, over Socket Mode
+// Register registers the Slack Socket Mode plugin for direct messages, channels, and threads.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

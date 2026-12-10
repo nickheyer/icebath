@@ -26,23 +26,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is Twilio's documented 1,600 character limit for one message, which the phone networks deliver in segments. The host
-// splits a longer reply into several messages.
+// messageLimit is Twilio's documented 1,600-character limit per message; longer replies are split by the host.
 const messageLimit = 1600
 
-// Longest a call of Twilio's API may take
+// callLimit bounds the duration of a Twilio API request.
 const callLimit = 30 * time.Second
 
-// Largest post of Twilio's that is read
+// maxPost bounds the incoming Twilio webhook request body size.
 const maxPost = 1 << 20
 
-// final has the Twilio refusal codes that retrying cannot fix: an invalid phone number, a recipient who opted out, and a region closed to
-// the account.
+// final lists Twilio error codes that should not be retried (invalid number, opt-out, or unsupported region).
 var final = map[int]bool{21211: true, 21610: true, 21614: true, 21408: true, 21612: true, 21606: true}
 
-const hint = "You are answering by SMS, in plain text: no Markdown, because its markup would show literally. Keep replies short, a few " +
-	"sentences at most, since long ones are carried in several parts. Local files can't be sent by SMS, so describe what you " +
-	"found in words, and share a public link when there is one."
+const hint = "You are answering by SMS in plain text: avoid Markdown, because its syntax will appear literally. Keep replies brief, " +
+	"a few sentences at most, since long messages are split into multiple parts. Local files cannot be sent by SMS, so describe what you " +
+	"found in text and share a public URL when available."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -66,18 +64,18 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's number on Twilio
+// number represents a configured Twilio phone number connection.
 type number struct {
 	link                   *gateway.Link
 	base, sid, token, from string
-	// Public address Twilio posts to, empty to take it from each request
+	// Public webhook URL for signature verification; empty to derive it from each request.
 	public string
 	client *http.Client
-	// Address of this computer the posts are taken on
+	// Local listen address for incoming webhook requests.
 	address string
 }
 
-// Checks the account's token and takes Twilio's posts on the address the settings name
+// connect verifies Twilio credentials and starts the webhook listener.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	n := &number{link: link, base: strings.TrimRight(cfg.GetString(smsconfig.BaseURL), "/"),
@@ -86,14 +84,14 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		client: link.Client(0)}
 	if err := n.call(ctx, http.MethodGet, "/2010-04-01/Accounts/"+url.PathEscape(n.sid)+".json", nil, nil); err != nil {
 		if failed, ok := errors.AsType[*refusal](err); ok && failed.Status == http.StatusUnauthorized {
-			return nil, errors.New("Twilio does not take the account's SID and token. Copy them again from the Twilio console into " +
+			return nil, errors.New("Twilio rejected the account SID and auth token. Copy them again from the Twilio console into " +
 				"/settings sms.")
 		}
 		return nil, err
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(cfg.GetString(smsconfig.WebhookPath), n.Posted)
-	// What watches the tunnel or the proxy in front of the address asks here whether the number takes posts
+	// Health endpoint for tunnels or reverse proxies.
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	var err error
 	if n.address, err = link.Serve(cfg.GetString(smsconfig.WebhookListen), link.Written(smsconfig.WebhookListen), mux); err != nil {
@@ -108,12 +106,12 @@ func (n *number) Identity() gateway.Person {
 
 func (n *number) Close() error { return nil }
 
-// What SMS knows of a chat: the phone number of the one person in it
+// Describe returns a direct chat descriptor for the given phone number.
 func (n *number) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return gateway.Chat{ID: id, Kind: gateway.Direct, Title: id}, nil
 }
 
-// A call Twilio refused
+// refusal represents an API error returned by Twilio.
 type refusal struct {
 	Status  int
 	Code    int
@@ -122,12 +120,12 @@ type refusal struct {
 
 func (r *refusal) Error() string {
 	if r.Message == "" {
-		return fmt.Sprintf("Twilio refused it with %d %s.", r.Status, http.StatusText(r.Status))
+		return fmt.Sprintf("Twilio returned %d %s.", r.Status, http.StatusText(r.Status))
 	}
-	return "Twilio refused it: " + strs.Sentence(r.Message)
+	return "Twilio error: " + strs.Sentence(r.Message)
 }
 
-// Calls Twilio's API as the account, a form sent when one is given, the answer read into out
+// call performs an authenticated Twilio REST API request and decodes the response into out.
 func (n *number) call(ctx context.Context, method, path string, form url.Values, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -145,12 +143,12 @@ func (n *number) call(ctx context.Context, method, path string, form url.Values,
 	}
 	err = wire.Do(n.client, request, out)
 	if failed, ok := errors.AsType[*wire.Error](err); ok {
-		var said struct {
+		var bodyErr struct {
 			Code    int    `json:"code"`
 			Message string `json:"message"`
 		}
-		json.Unmarshal([]byte(failed.Body), &said)
-		refused := &refusal{Status: failed.Status, Code: said.Code, Message: said.Message}
+		json.Unmarshal([]byte(failed.Body), &bodyErr)
+		refused := &refusal{Status: failed.Status, Code: bodyErr.Code, Message: bodyErr.Message}
 		if final[refused.Code] {
 			return gateway.Refuse(refused)
 		}
@@ -159,8 +157,7 @@ func (n *number) call(ctx context.Context, method, path string, form url.Values,
 	return err
 }
 
-// Whether Twilio signed the post with the account's token: the signature is made over the address Twilio posted to, as it was typed
-// into the Twilio console with or without the port of its scheme, and every field of the form in the order of their names
+// signed verifies the X-Twilio-Signature HMAC-SHA1 header against the webhook URL (with and without its default port) and sorted form fields.
 func (n *number) signed(r *http.Request, form url.Values) bool {
 	given := r.Header.Get("X-Twilio-Signature")
 	if given == "" {
@@ -177,7 +174,7 @@ func (n *number) signed(r *http.Request, form url.Values) bool {
 			fields.WriteString(name + value)
 		}
 	}
-	// The address Twilio posted to is the public one the profile names, otherwise the one of the request as a proxy before icebath tells it
+	// Use the configured public URL if set; otherwise reconstruct candidates from the request host.
 	addresses := []string{n.public}
 	if n.public == "" {
 		host := strs.Filled(r.Header.Get("X-Forwarded-Host"), r.Host)
@@ -198,8 +195,7 @@ func (n *number) signed(r *http.Request, form url.Values) bool {
 	return false
 }
 
-// The address with the port of its scheme written out where it names no port, and left out where it names that port. Empty for an
-// address with another port or of another scheme
+// toggled adds or removes the default port (:443 for https, :80 for http) on address; returns empty for non-standard ports or schemes.
 func toggled(address string) string {
 	parsed, err := url.Parse(address)
 	if err != nil {
@@ -222,19 +218,19 @@ func toggled(address string) string {
 	return parsed.Scheme + "://" + host + address[len(head):]
 }
 
-// Takes one post of Twilio's: a text message someone sent to the number, with the pictures it carried
+// Posted handles an incoming Twilio SMS/MMS webhook request.
 func (n *number) Posted(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxPost)
 	if r.Method != http.MethodPost || r.ParseForm() != nil {
-		http.Error(w, "Twilio posts here.", http.StatusBadRequest)
+		http.Error(w, "Invalid Twilio webhook request.", http.StatusBadRequest)
 		return
 	}
 	form := r.PostForm
 	if !n.signed(r, form) {
-		http.Error(w, "The signature is wrong.", http.StatusForbidden)
+		http.Error(w, "Invalid Twilio signature.", http.StatusForbidden)
 		return
 	}
-	// An answer with nothing in it tells Twilio to send nothing back on its own
+	// An empty TwiML response instructs Twilio not to send an automatic reply.
 	w.Header().Set("Content-Type", "text/xml")
 	io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Response></Response>`)
 	from := form.Get("From")
@@ -266,7 +262,7 @@ func (n *number) Posted(w http.ResponseWriter, r *http.Request) {
 	n.link.Receive(out)
 }
 
-// Reads the bytes of a picture someone sent, which Twilio hands out to the account alone
+// Fetch downloads an incoming Twilio media attachment using Basic Auth.
 func (n *number) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, file.ID, nil)
 	if err != nil {
@@ -279,13 +275,12 @@ func (n *number) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, e
 	}
 	if response.StatusCode/100 != 2 {
 		response.Body.Close()
-		return nil, &refusal{Status: response.StatusCode, Message: "the file can't be read"}
+		return nil, &refusal{Status: response.StatusCode, Message: "failed to download media"}
 	}
 	return response.Body, nil
 }
 
-// Sends the message as a text to the user's number. Twilio fetches what a message carries itself, so only a file with a public
-// address goes along, and a file of this computer is refused for good
+// Send transmits an SMS/MMS message through Twilio. Local files without a public URL are rejected permanently because Twilio fetches media by URL.
 func (n *number) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	form := url.Values{"From": {n.from}, "To": {place.ID}}
 	if out.Text != "" {
@@ -293,7 +288,7 @@ func (n *number) Send(ctx context.Context, place gateway.Chat, out gateway.Outgo
 	}
 	for _, file := range out.Files {
 		if file.URL == "" {
-			return gateway.Sent{}, gateway.Refuse(fmt.Errorf("A text message can only include files with a public address, so %s was not sent.",
+			return gateway.Sent{}, gateway.Refuse(fmt.Errorf("SMS attachments require a public URL; %s cannot be sent.",
 				strs.Filled(file.Name, "the file")))
 		}
 		form.Add("MediaUrl", file.URL)

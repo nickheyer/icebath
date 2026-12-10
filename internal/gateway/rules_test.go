@@ -9,14 +9,14 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// The chat the host keeps for where and by whom the message was written
+// kept returns the route for message's chat and sender.
 func kept(t *testing.T, g *Gateway, link *Link, message Message) *route {
 	t.Helper()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r := g.routes[g.key(link, message.Chat, message.From)]
 	if r == nil {
-		t.Fatalf("no chat is kept for %+v", message.Chat)
+		t.Fatalf("missing route for %+v", message.Chat)
 	}
 	return r
 }
@@ -27,7 +27,7 @@ func TestChatsFollowTheirRules(t *testing.T) {
 	if err := cfg.Set(rules, map[string]any{
 		"*":     map[string]any{accessconfig.RuleInstructions: "Be brief."},
 		"g1":    map[string]any{accessconfig.RuleSkills: []any{"notes"}, accessconfig.RuleModel: "small", accessconfig.RuleProvider: "local"},
-		"g1:t1": map[string]any{accessconfig.RuleInstructions: "Only the trip is talked of here.", accessconfig.RuleSilence: accessconfig.May},
+		"g1:t1": map[string]any{accessconfig.RuleInstructions: "Only discuss the trip here.", accessconfig.RuleSilence: accessconfig.May},
 		"u9":    map[string]any{accessconfig.RuleSilence: accessconfig.MayNot},
 	}); err != nil {
 		t.Fatal(err)
@@ -37,26 +37,26 @@ func TestChatsFollowTheirRules(t *testing.T) {
 		agent.mu.Lock()
 		defer agent.mu.Unlock()
 		if len(agent.tuned) != times {
-			t.Fatalf("the agent was told rules %d times, want %d: %+v", len(agent.tuned), times, agent.tuned)
+			t.Fatalf("Tune called %d times, want %d: %+v", len(agent.tuned), times, agent.tuned)
 		}
 		if got := agent.tuned[times-1]; got.Instructions != want.Instructions || !slices.Equal(got.Skills, want.Skills) ||
 			got.Provider != want.Provider || got.Model != want.Model {
-			t.Fatalf("the agent was told %+v, want %+v", got, want)
+			t.Fatalf("last Tuning = %+v, want %+v", got, want)
 		}
 	}
 	group, topic, direct := Chat{ID: "g1", Kind: Group}, Chat{ID: "g1", Kind: Group, Thread: "t1"}, Chat{ID: "u1", Kind: Direct}
-	// A chat of several people is told what its rules and those of every chat say, and how to leave a message alone
+	// Group chats include default silence instructions alongside inherited rules.
 	talk(t, g, link, wrote(group, "u1", "hi"))
 	last(Tuning{Instructions: "Be brief.\n\n" + silenceSome, Skills: []string{"notes"}, Provider: "local", Model: "small"}, 1)
-	// Rules that stay as they are are told once
+	// Unchanged rules do not trigger another Tune call.
 	talk(t, g, link, wrote(group, "u1", "again"))
 	last(Tuning{Instructions: "Be brief.\n\n" + silenceSome, Skills: []string{"notes"}, Provider: "local", Model: "small"}, 1)
 	talk(t, g, link, wrote(topic, "u1", "hi"))
-	last(Tuning{Instructions: "Only the trip is talked of here.\n\n" + silenceAny, Skills: []string{"notes"}, Provider: "local", Model: "small"}, 2)
-	// A chat of one person is told nothing of staying silent
+	last(Tuning{Instructions: "Only discuss the trip here.\n\n" + silenceAny, Skills: []string{"notes"}, Provider: "local", Model: "small"}, 2)
+	// Direct chats omit group silence instructions.
 	talk(t, g, link, wrote(direct, "u1", "hi"))
 	last(Tuning{Instructions: "Be brief."}, 3)
-	// A rule that changes holds from the next message on, as do the rules in the session a chat starts over in
+	// Updated rules apply on the next message and persist across /new resets.
 	if err := cfg.Set(rules, map[string]any{"u1": map[string]any{accessconfig.RuleInstructions: "Answer in French."}}); err != nil {
 		t.Fatal(err)
 	}
@@ -88,18 +88,18 @@ func TestRepliesTheAgentLeavesOut(t *testing.T) {
 		defer conn.mu.Unlock()
 		return len(conn.posted)
 	}
-	// A message that did not name the bot may go without a reply, in any way a model writes the word
+	// Unmentioned messages can be silenced using any recognized silence token variant.
 	for _, word := range []string{"[SILENT]", " **no_reply**. ", "`[silent]`", "静默"} {
 		r := said("just talking "+word, word, false)
 		if posted() != 0 {
 			t.Fatalf("%q was posted: %q", word, conn.posted)
 		}
 		if r.mu.Lock(); r.Sent == 0 || !r.Quiet {
-			t.Fatalf("the chat after %q: sent %d, quiet %v", word, r.Sent, r.Quiet)
+			t.Fatalf("route state after %q: sent=%d quiet=%v", word, r.Sent, r.Quiet)
 		}
 		r.mu.Unlock()
 	}
-	// One that named the bot waits for a reply, as does a command, so the user is told the agent said nothing
+	// Mentioned messages and commands require a reply and emit unexpectedSilence if silenced.
 	said("what now", "[SILENT]", true)
 	if posted() != 1 || conn.last() != "g1 "+unexpectedSilence {
 		t.Fatalf("posted %q", conn.posted)
@@ -108,7 +108,7 @@ func TestRepliesTheAgentLeavesOut(t *testing.T) {
 	if posted() != 2 || conn.last() != "g1 "+unexpectedSilence {
 		t.Fatalf("posted %q", conn.posted)
 	}
-	// The rules of the chat let any message go without a reply, or none
+	// Chat rules override whether silence is allowed or blocked.
 	rules := accessconfig.Of(gatewayconfig.Platform("testapp"), accessconfig.ChatRules)
 	if err := cfg.Set(rules, map[string]any{"g1": map[string]any{accessconfig.RuleSilence: accessconfig.May}}); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestRepliesTheAgentLeavesOut(t *testing.T) {
 	if posted() != 3 || conn.last() != "g1 "+unexpectedSilence {
 		t.Fatalf("posted %q", conn.posted)
 	}
-	// The word closing a reply the agent did write is taken off, and a reply that only speaks of the word is posted whole
+	// Trailing silence markers are stripped, while inline mentions of the token remain intact.
 	said("and this", "Done.\n\n[SILENT]", false)
 	if conn.last() != "g1 Done." {
 		t.Fatalf("posted %q", conn.last())
@@ -149,6 +149,6 @@ func TestTheWordForStayingSilent(t *testing.T) {
 		}
 	}
 	if unmarked("[SILENT]") != "[SILENT]" || unmarked("Done.\nNO_REPLY\n") != "Done." || unmarked("One\nTwo") != "One\nTwo" {
-		t.Error("the word closing a reply is not taken off as it should be")
+		t.Error("unmarked did not strip trailing silence token")
 	}
 }

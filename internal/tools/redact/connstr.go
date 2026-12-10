@@ -9,63 +9,53 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Credentials of keyword and value connection strings, the forms the URL passes never see: the Azure keys AccountKey, SharedAccessKey
-// and SharedAccessSignature, ADO.NET, Npgsql, ODBC and JDBC strings such as Host=db;Password=..., and libpq conninfo such as
-// host=db password=... as psql takes it. A .NET connection string that kubectl get configmap, cat appsettings.json or env prints holds
-// its password verbatim. The extent of each value is found by a scan per grammar rather than a pattern, so ODBC braces with }}, ADO.NET
-// doubled quotes and libpq backslash escapes each read exactly, in time linear in the line.
+// Connection-string credential redaction for Azure keys (AccountKey, SharedAccessKey, SharedAccessSignature),
+// ADO.NET, Npgsql, ODBC, JDBC, and libpq conninfo strings.
+// Each grammar uses a linear-time value scanner for ODBC braces, ADO.NET doubled quotes, and libpq backslash escapes.
 
 const (
-	// Where a key of a connection string may start: the start of the text, a blank, a ; or a quote. A fixed width lookbehind, as a
-	// leading blank run rescanned from every position would cost time quadratic in a run of blanks
+	// Fixed-width boundary before a connection-string key (start, whitespace, ';', or quote) to prevent quadratic rescanning.
 	kvBoundary = `(?<![^` + strs.SpaceClass + `;"'])`
-	// Keys of a connection string other than its password, one of which a line must hold before its password key counts
+	// Companion connection-string keys required on the same line to disambiguate password= from prose.
 	kvKeys = `host|server|data` + blank + `+source|address|addr|network` + blank + `+address|user` + blank +
 		`*id|uid|user(?:name)?|database|dbname|hostaddr|initial` + blank + `+catalog|port`
 )
 
 var (
-	// An Azure connection string key and its value. The key opens a segment: the start, ;, ,, the ? or & of an address, a quote or a
-	// blank stands before it. With blanks around its = it counts only when the value is a base64 run of sixteen or more holding a digit,
-	// so this.accountKey = x and StorageAccountKeyFromVault in source stay as written. A SharedAccessSignature value is a query string
-	// itself: it runs through its sig= parameter and stops there, or at ;, ), ,, | or a backtick
+	// Azure connection-string key/value matcher. With spaces around '=', requires a >=16-char base64 value containing a digit
+	// to avoid matching source code like "this.accountKey = x". SharedAccessSignature captures through its sig= parameter.
 	connKey = regexp2.MustCompile(pyCase(`(?<flag>(?<![^;,?&'"`+strs.SpaceClass+`])`+
 		`(?:AccountKey|SharedAccessKey|(?<sas>SharedAccessSignature))`+
 		`(?:=|(?>[ \t]*)=(?>[ \t]*)(?=[A-Za-z+/]*[0-9])(?=[A-Za-z0-9+/]{16,}={0,2}(?![`+pyWord+`.(]))))`+
 		`(?<value>(?(sas)(?>(?:(?!sig=)(?>[^;`+strs.SpaceClass+"'\"&),`|]+)&)*)(?:sig=)?(?>[^;"+strs.SpaceClass+"'\"&),`|]*)"+
 		`|[^;`+strs.SpaceClass+`'"&]+))`), regexp2.IgnoreCase)
-	// Whether a text holds an Azure connection string key at all
+	// Gate regex checking whether text contains an Azure connection-string key.
 	connGate = regexp2.MustCompile(pyCase(`AccountKey|SharedAccessKey|SharedAccessSignature`), regexp2.IgnoreCase)
 
-	// A password key of a connection string, its = and the blanks around it
+	// Password key in a connection string, including '=' and surrounding horizontal whitespace.
 	kvPassword = regexp2.MustCompile(pyCase(kvBoundary+`(?:password|pwd)[ \t]*=[ \t]*`), regexp2.IgnoreCase)
-	// Whether a text holds a password key of a connection string at all
+	// Gate regex checking whether text contains a password= or pwd= assignment.
 	kvGate = regexp2.MustCompile(pyCase(`(?:password|pwd)`+blank+`*=`), regexp2.IgnoreCase)
-	// A key of a connection string that is not its password, which keeps prose (the password= field), form bodies and lone flags out
+	// Companion key matcher to distinguish connection strings from prose (e.g., "the password= field") or standalone flags.
 	kvCompanion = regexp2.MustCompile(pyCase(kvBoundary+`(?:`+kvKeys+`)[ \t]*=`), regexp2.IgnoreCase)
-	// A ; and a known field after it, which makes a line the ; grammar of ADO.NET, ODBC and JDBC. A ; alone does not, as a libpq value
-	// may hold a bare ; (password=a;b dbname=x)
+	// Semicolon followed by a recognized connection-string field, distinguishing ADO.NET/ODBC/JDBC from libpq values containing ';'.
 	kvSemicolon = regexp2.MustCompile(pyCase(`;[ \t]*(?:`+kvKeys+`|password|pwd|driver|encrypt|pooling|integrated`+blank+`+security|`+
 		`trusted_connection|trustservercertificate|sslmode|ssl`+blank+`+mode|timeout|connect(?:ion)?`+blank+`+timeout|application`+blank+
 		`+name|search`+blank+`+path)[ \t]*=`), regexp2.IgnoreCase)
-	// A str.format, f-string or C# interpolation slot: {0}, {pw}, {cfg['pw']}, {pw!r}, { get_pw() }. @ $ & # and a ! that is not a
-	// !r, !s or !a conversion never stand in one but do in passwords, so {P@ssw0rd!} and {Zq7x;LmP2} are ODBC braced literals
+	// Template interpolation slot ({0}, {pw}, {cfg['pw']}, {pw!r}); characters like @ $ & # or non-conversion '!' indicate ODBC literals.
 	formatSlot = wholeOf(`\{(?>`+blank+`*)(?:[A-Za-z0-9_](?>(?:[^;{}@$&#!]|![rsa](?=(?>`+blank+`*)[:}]))*))?\}`, regexp2.None)
 )
 
-// Characters after a quote that make it close the string wrapping a connection string: the end of a line, a delimiter or an operator, as
-// in '...'.format(a), "..."+suffix and '...'&& echo
+// Characters after a quote indicating it closes an outer wrapper string rather than appearing inside a password value.
 const wrapperFollowers = " \t\r\n,;)]}>/.+&|"
 
-// Whether the quote at byte j of the line closes the string that wraps the connection string rather than standing inside a value
+// closesWrapper reports whether the quote at byte j closes an outer wrapper string.
 func closesWrapper(line string, j int) bool {
 	return j+1 >= len(line) || strings.IndexByte(wrapperFollowers, line[j+1]) >= 0
 }
 
-// Byte offset where the value that starts at byte i of the line ends, the scan never going back. On a ; line: an ODBC braced value to
-// its first } that }} does not escape, an ADO.NET quoted value whose doubled quote escapes it, or a run to ;, a line break or a quote that
-// closes the wrapping string, its trailing blanks given back so padding stays visible. On a libpq line: a quoted value, or a run to a
-// blank, a line break or a closing quote, a backslash escaping any character in both
+// valueEnd returns the byte offset where a connection-string value starting at byte i ends in linear time.
+// Supports semicolon-delimited grammars (ODBC {...}, ADO.NET doubled quotes, unquoted up to ';') and libpq conninfo.
 func valueEnd(line string, i int, semicolon bool) int {
 	n := len(line)
 	if i >= n {
@@ -132,16 +122,14 @@ func valueEnd(line string, i int, semicolon bool) int {
 	return min(j, n)
 }
 
-// The line with the value of each password key of its connection string masked, when the line also holds a companion key. Kept as
-// written: an empty value, a libpq key with a blank after its = but none before (the pwd= flag is prose), and in code a template,
-// Password={0} or ${DB_PASS}, unless another password key stands inside it. A key inside a value already read is never read again, so
-// a line is scanned once
+// kvLine masks password values in a connection-string line when a companion key is present.
+// Skips empty values, libpq keys with whitespace only after '=', and code templates without nested password keys.
 func kvLine(line string, code bool) string {
 	if !hit(kvGate, line) || !hit(kvCompanion, line) {
 		return line
 	}
 	semicolon := hit(kvSemicolon, line)
-	// Every password key of the line, its byte span and the byte offset of its =
+	// Byte spans [start, end, eqOffset] for each password key on the line.
 	var keys [][3]int
 	each(kvPassword, line, func(m *regexp2.Match) bool {
 		start, length := m.ByteRange()
@@ -160,10 +148,10 @@ func kvLine(line string, code bool) string {
 		if value == "" || !semicolon && (line[vstart-1] == ' ' || line[vstart-1] == '\t') && line[key[2]-1] != ' ' && line[key[2]-1] != '\t' {
 			continue
 		}
-		// After the prose check, so the pwd= password=x still masks x
+		// Advance scanned after the prose check so "pwd= password=x" still masks x.
 		scanned = vend
 		bare := strings.Trim(value, `"'`)
-		// The next key is the first one at or past the value's start; one whose = lies inside the value stands inside it
+		// Check whether a subsequent password key appears inside this value.
 		inside := i+1 < len(keys) && keys[i+1][2] < vend
 		if code && (strings.HasPrefix(bare, "{") || strings.HasPrefix(bare, "${")) && strings.HasSuffix(bare, "}") &&
 			(!semicolon || strings.HasPrefix(bare, "${") || full(formatSlot, bare)) && !inside {
@@ -187,8 +175,7 @@ func kvLine(line string, code bool) string {
 	return b.String()
 }
 
-// Text with the password of each keyword and value connection string masked, line by line, each line keeping its line break. Lines end
-// where Python's splitlines ends them: \n, \r, \r\n, \v, \f, the file, group and record separators, U+0085, U+2028 and U+2029
+// kvStrings masks connection-string passwords line by line while preserving Python-compatible line endings.
 func kvStrings(text string, code bool) string {
 	var b strings.Builder
 	changed := false
@@ -206,7 +193,7 @@ func kvStrings(text string, code bool) string {
 	return b.String()
 }
 
-// Byte offset past the line of the text that starts at byte i, its line break included
+// lineEnd returns the byte offset immediately after the line starting at byte i, including its line ending.
 func lineEnd(text string, i int) int {
 	for j := i; j < len(text); {
 		r, size := utf8.DecodeRuneInString(text[j:])

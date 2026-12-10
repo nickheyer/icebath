@@ -17,17 +17,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How many messages a bot page reads
+// Maximum messages fetched per bot page refresh.
 const pageMessages = 100
 
-// A bot page over the roster: the title shows the bot name, the frame trailer shows the bot status, and the rows list messages to and from
-// the bot. The detail pane shows the selected message with its reply or its error. The page is read again every second while it is the
-// view on top
+// page displays a bot's message history and status, polling every second while active.
 type page struct {
 	d    *desk
 	hub  *cards.Hub
 	list *cards.List
-	// Bot reference given when the page opened. Reads switch to the bot handle once the bot loads
+	// Initial bot name or handle before the first load resolves the canonical handle.
 	named    string
 	bot      *botsv1.Bot
 	messages []*botsv1.Message
@@ -39,7 +37,7 @@ type page struct {
 	rows     [][]string
 }
 
-// Opens a page over the hub for the named bot
+// page opens a detail card for the named bot.
 func (d *desk) page(hub *cards.Hub, named string) tea.Cmd {
 	p := &page{d: d, hub: hub, named: named}
 	t := d.kit.Env.Theme
@@ -50,8 +48,7 @@ func (d *desk) page(hub *cards.Hub, named string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{botsContext},
 		Columns: []render.Column{{}, {}, {}, {}, {Flex: 1}},
-		// The title shows the bot's name, and the frame's trailer shows its state, so its changes move no row. The roster's detail pane shows
-		// its Bot Session and its newest session
+		// Display bot state in the frame status bar to avoid shifting list rows on updates.
 		Status: func() string {
 			if p.bot == nil {
 				return ""
@@ -88,15 +85,15 @@ func (d *desk) page(hub *cards.Hub, named string) tea.Cmd {
 			"bots.unpause": p.with(func(bot *botsv1.Bot) tea.Cmd { return d.unpause(p.hub, bot, p.load) }),
 			"bots.stop":    func(_ *cards.List, i int) tea.Cmd { return p.stop(p.message(i)) },
 			"bots.resend":  func(_ *cards.List, i int) tea.Cmd { return p.resend(p.message(i)) },
-			"hub.refresh":  func(*cards.List, int) tea.Cmd { p.hub.Busy("Reading the bot..."); return p.load() },
+			"hub.refresh":  func(*cards.List, int) tea.Cmd { p.hub.Busy("Loading bot..."); return p.load() },
 		},
 	})
 	p.list.ToggleDetail()
-	hub.Busy("Reading the bot...")
+	hub.Busy("Loading bot...")
 	return tea.Batch(hub.Push(p.list), p.load(), p.watch())
 }
 
-// Returns the message on row i, or nil when i is out of range
+// message returns the message at row i, or nil if out of range.
 func (p *page) message(i int) *botsv1.Message {
 	if i < 0 || i >= len(p.messages) {
 		return nil
@@ -104,17 +101,17 @@ func (p *page) message(i int) *botsv1.Message {
 	return p.messages[i]
 }
 
-// Wraps an action on the page's bot. While the bot is still loading, the action fails with a message to wait
+// with runs an action requiring the loaded bot, or shows an error while still loading.
 func (p *page) with(do func(bot *botsv1.Bot) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(*cards.List, int) tea.Cmd {
 		if p.bot == nil {
-			return p.hub.Fail("The bot is still being read. Try again in a moment.")
+			return p.hub.Fail("Still loading bot data. Try again in a moment.")
 		}
 		return do(p.bot)
 	}
 }
 
-// Detail pane lines for one message: a heading with the sender, recipient, status, age and ID, then the text, then the reply or error
+// detail formats the header, body, and reply or error for the selected message.
 func (p *page) detail(message *botsv1.Message) []string {
 	if message == nil {
 		return nil
@@ -133,7 +130,7 @@ func (p *page) detail(message *botsv1.Message) []string {
 	return lines
 }
 
-// Row cells for every message: status mark, age, sender and recipient, status in words and the text on one line
+// made builds table rows for all loaded messages.
 func (p *page) made() [][]string {
 	t := p.d.kit.Env.Theme
 	rows := make([][]string, len(p.messages))
@@ -144,8 +141,7 @@ func (p *page) made() [][]string {
 	return rows
 }
 
-// Reads the bot and its messages again and keeps the cursor on the same message. The answer to a read older than the newest answer already
-// shown is dropped
+// load fetches the bot and its messages, ignoring stale responses and preserving the selected row.
 func (p *page) load() tea.Cmd {
 	p.asked++
 	at, before := p.asked, p.messages
@@ -169,8 +165,7 @@ func (p *page) load() tea.Cmd {
 			p.loaded, p.err = true, err
 			if err != nil {
 				p.list.Refresh()
-				// The first read's failure and the first failure after a good read raise the reason as a toast, so the watch's reads do not
-				// repeat it
+				// Show an error toast only on the first failure or after a previously successful load.
 				if first || was == nil {
 					return p.hub.Fail(lang.Reason(err))
 				}
@@ -192,7 +187,7 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Reads the page again every second while it is the view on top
+// watch starts periodic polling while the bot page is visible.
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -214,29 +209,29 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Stops the message, one on its way
+// stop cancels a queued or active message.
 func (p *page) stop(message *botsv1.Message) tea.Cmd {
 	if !going(message) {
-		return p.hub.Fail("Only a message on its way can be stopped.")
+		return p.hub.Fail("Only queued or active messages can be stopped.")
 	}
 	return act(p.d, p.hub, "Stopping...", func(ctx context.Context) (*botsv1.StopResponse, error) {
 		return p.d.service.Stop(ctx, &botsv1.StopRequest{Id: message.GetId()})
 	}, func(got *botsv1.StopResponse) string {
 		if going(got.GetMessage()) {
-			return "The message to @" + got.GetMessage().GetTo() + " is being stopped."
+			return "Stopping message to @" + got.GetMessage().GetTo() + "..."
 		}
-		return "Stopped the message to @" + got.GetMessage().GetTo() + "."
+		return "Stopped message to @" + got.GetMessage().GetTo() + "."
 	}, p.load)
 }
 
-// Sends the message again, one that did not get through
+// resend retries a failed, stopped, or refused message.
 func (p *page) resend(message *botsv1.Message) tea.Cmd {
 	if message == nil || going(message) || message.GetStatus() == settled {
-		return p.hub.Fail("Only a message that did not get through is sent again.")
+		return p.hub.Fail("Only undelivered messages can be resent.")
 	}
-	return act(p.d, p.hub, "Sending again...", func(ctx context.Context) (*botsv1.ResendResponse, error) {
+	return act(p.d, p.hub, "Resending...", func(ctx context.Context) (*botsv1.ResendResponse, error) {
 		return p.d.service.Resend(ctx, &botsv1.ResendRequest{Id: message.GetId()})
 	}, func(got *botsv1.ResendResponse) string {
-		return "Sent to @" + got.GetMessage().GetTo() + " again; it " + standing(got.GetMessage()) + "."
+		return "Resent to @" + got.GetMessage().GetTo() + " (" + standing(got.GetMessage()) + ")."
 	}, p.load)
 }

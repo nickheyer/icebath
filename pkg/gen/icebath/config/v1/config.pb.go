@@ -31,7 +31,7 @@ const (
 	Kind_KIND_CHOICE      Kind = 4
 	Kind_KIND_LIST        Kind = 5
 	Kind_KIND_TABLE       Kind = 6
-	// Length of time, its value the number of its unit
+	// Duration value measured in the setting's configured unit.
 	Kind_KIND_DURATION Kind = 7
 )
 
@@ -93,7 +93,7 @@ const (
 	Source_SOURCE_DEFAULT     Source = 1
 	Source_SOURCE_FILE        Source = 2
 	Source_SOURCE_ENVIRONMENT Source = 3
-	// The administrator pins it
+	// Enforced by administrator configuration.
 	Source_SOURCE_MANAGED Source = 4
 )
 
@@ -142,7 +142,7 @@ func (Source) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{1}
 }
 
-// Kind of thing a path names: a file, a folder, or a program whose bare name is looked up on PATH
+// Expected filesystem target type: file, directory, or executable resolved via PATH.
 type PathKind int32
 
 const (
@@ -195,11 +195,11 @@ func (PathKind) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{2}
 }
 
-// When a change of a setting takes hold
+// When a modified setting takes effect.
 type Apply int32
 
 const (
-	// Nothing is said of it
+	// Unspecified application timing.
 	Apply_APPLY_UNSPECIFIED  Apply = 0
 	Apply_APPLY_NEXT_MESSAGE Apply = 1
 	Apply_APPLY_NEW_SESSIONS Apply = 2
@@ -324,59 +324,59 @@ type Setting struct {
 	Variable     string                 `protobuf:"bytes,11,opt,name=variable,proto3" json:"variable,omitempty"`
 	Env          []string               `protobuf:"bytes,12,rep,name=env,proto3" json:"env,omitempty"`
 	Options      []*Option              `protobuf:"bytes,13,rep,name=options,proto3" json:"options,omitempty"`
-	// Why it can't be changed here, empty when it can
+	// Reason the setting cannot be edited here, or empty if editable.
 	Locked string `protobuf:"bytes,14,opt,name=locked,proto3" json:"locked,omitempty"`
-	// Unit the number of a length of time counts, such as s or min
+	// Time unit for duration settings, such as s or min.
 	Unit string `protobuf:"bytes,15,opt,name=unit,proto3" json:"unit,omitempty"`
-	// Up to two sentences more than the description
+	// Extended help text (up to two sentences beyond description).
 	Help string `protobuf:"bytes,17,opt,name=help,proto3" json:"help,omitempty"`
-	// Changed by few people, and listed behind Advanced
+	// If true, groups the setting under Advanced.
 	Advanced bool `protobuf:"varint,18,opt,name=advanced,proto3" json:"advanced,omitempty"`
-	// When a change takes hold
+	// When changes to this setting take effect.
 	Apply Apply `protobuf:"varint,19,opt,name=apply,proto3,enum=icebath.config.v1.Apply" json:"apply,omitempty"`
-	// Command that changes it as well, without its slash
+	// Equivalent slash command name without the leading slash.
 	Slash string `protobuf:"bytes,20,opt,name=slash,proto3" json:"slash,omitempty"`
-	// What a number counts, in the plural
+	// Plural noun describing what a numeric value counts.
 	Counts string `protobuf:"bytes,23,opt,name=counts,proto3" json:"counts,omitempty"`
-	// Least and most a number or a length of time may be, as YAML numbers, a length of time counting its unit. Empty for no bound
+	// Minimum and maximum allowed values as YAML numbers (in the setting's unit for durations), or empty if unbounded.
 	Least string `protobuf:"bytes,24,opt,name=least,proto3" json:"least,omitempty"`
 	Most  string `protobuf:"bytes,25,opt,name=most,proto3" json:"most,omitempty"`
-	// Bounds in words, such as From 1 to 8, empty for none
+	// Human-readable bounds label (such as "From 1 to 8"), or empty if unbounded.
 	Bounds string `protobuf:"bytes,26,opt,name=bounds,proto3" json:"bounds,omitempty"`
-	// Value and default in words, as a row shows them: what is in effect rather than the value that stands for it
+	// Human-readable display strings for the effective value and default value.
 	Shown        string `protobuf:"bytes,27,opt,name=shown,proto3" json:"shown,omitempty"`
 	DefaultShown string `protobuf:"bytes,28,opt,name=default_shown,json=defaultShown,proto3" json:"default_shown,omitempty"`
-	// What one entry of a table holds, unset for a table whose entries are free
+	// Schema for structured table entries, unset for free-form tables.
 	Entry *Entry `protobuf:"bytes,29,opt,name=entry,proto3" json:"entry,omitempty"`
-	// Skill that asks for the value, for a setting a skill declares
+	// Declaring skill name, if this setting is declared by a skill.
 	Skill string `protobuf:"bytes,30,opt,name=skill,proto3" json:"skill,omitempty"`
-	// A field of an entry that the entry is nothing without
+	// If true, this field is required on every table entry.
 	Need bool `protobuf:"varint,31,opt,name=need,proto3" json:"need,omitempty"`
-	// What text must start with, one of them. Any text when empty
+	// Allowed prefixes for text values; any text is allowed when empty.
 	Starts []string `protobuf:"bytes,32,rep,name=starts,proto3" json:"starts,omitempty"`
-	// The page of its area changes it with a view made for it, so no list of settings shows it
+	// If true, the setting uses a dedicated UI view and is omitted from standard setting lists.
 	Custom bool `protobuf:"varint,33,opt,name=custom,proto3" json:"custom,omitempty"`
-	// Kind of thing its value names, by the name a screen registers a picker under. Typed text when empty
+	// Registered UI picker identifier for the value; uses free-text input when empty.
 	Picks string `protobuf:"bytes,34,opt,name=picks,proto3" json:"picks,omitempty"`
-	// Things of the profile its value names, each by its name with the title a user knows it by. The value stays free
+	// Suggested profile item values with display titles; free-text input remains allowed.
 	Names []*Option `protobuf:"bytes,35,rep,name=names,proto3" json:"names,omitempty"`
-	// What its text names on this computer, unset for text that names no path
+	// Local filesystem path constraint, unset for non-path settings.
 	Path *Path `protobuf:"bytes,36,opt,name=path,proto3" json:"path,omitempty"`
-	// Key of the table whose entry the setting is a declared field of, keyed below that entry. Empty for a setting of its own
+	// Parent table setting key when this setting is a declared entry field; empty for top-level settings.
 	EntryOf string `protobuf:"bytes,37,opt,name=entry_of,json=entryOf,proto3" json:"entry_of,omitempty"`
-	// A list whose order matters, its items moved up and down where it is changed
+	// If true, item order is significant and UI editors should allow reordering.
 	Ordered bool `protobuf:"varint,38,opt,name=ordered,proto3" json:"ordered,omitempty"`
-	// Question asked before a switch is turned on, for one the user should agree to first. Empty for one that flips at once
+	// Confirmation prompt shown before enabling a toggle; empty for immediate toggling.
 	Consent string `protobuf:"bytes,39,opt,name=consent,proto3" json:"consent,omitempty"`
-	// First part of the key an unset value follows, or computer. Empty for a value of its own.
+	// Fallback key prefix (or "computer") used when unset; empty if there is no fallback.
 	From string `protobuf:"bytes,40,opt,name=from,proto3" json:"from,omitempty"`
-	// Its zero value is the empty value: the field shows nothing and an empty input stores it
+	// If true, the zero value is treated as empty in UI fields and stored on blank input.
 	Empty bool `protobuf:"varint,41,opt,name=empty,proto3" json:"empty,omitempty"`
-	// A file or a variable holds a value the setting can't take, so its default applies
+	// True when the configured file or environment value is invalid and the default is active.
 	Invalid bool `protobuf:"varint,42,opt,name=invalid,proto3" json:"invalid,omitempty"`
-	// An empty input stores null, which differs from 0
+	// If true, empty input stores null instead of 0.
 	Nullable bool `protobuf:"varint,43,opt,name=nullable,proto3" json:"nullable,omitempty"`
-	// An empty Number or Duration whose zero means no limit
+	// If true, zero/empty on a Number or Duration means unlimited.
 	Unlimited     bool `protobuf:"varint,44,opt,name=unlimited,proto3" json:"unlimited,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -699,7 +699,7 @@ func (x *Setting) GetUnlimited() bool {
 	return false
 }
 
-// What a setting's text names on this computer, and whether it must be there when the value is saved
+// Local filesystem path constraint and existence check for a setting value.
 type Path struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          PathKind               `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.config.v1.PathKind" json:"kind,omitempty"`
@@ -752,19 +752,18 @@ func (x *Path) GetExists() bool {
 	return false
 }
 
-// What one entry of a table setting holds
+// Schema describing an entry in a table setting.
 type Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What one entry is, singular and lower case
+	// Singular lowercase noun for an entry.
 	Noun string `protobuf:"bytes,1,opt,name=noun,proto3" json:"noun,omitempty"`
-	// What the name of an entry is called where one is asked for
+	// Prompt label for the entry key or name.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Fields of an entry, each keyed by its name inside the entry. A single field with an empty key for an entry that is one value
+	// Declared fields per entry; a single field with an empty key represents a scalar entry value.
 	Fields []*Setting `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
-	// The names an entry may have, each with what a user calls it. Any name when empty
+	// Allowed entry names with display titles; any name is permitted when empty.
 	Names []*Option `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty"`
-	// The names of the entries ignore case, as HTTP headers do: two names that differ only in case are one entry. Every other table keeps
-	// each name as it is written and two such names as two entries
+	// If true, entry names are case-insensitive (like HTTP headers); otherwise case is preserved.
 	IgnoreCase    bool `protobuf:"varint,6,opt,name=ignore_case,json=ignoreCase,proto3" json:"ignore_case,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -841,13 +840,13 @@ type Section struct {
 	Parent      string                 `protobuf:"bytes,2,opt,name=parent,proto3" json:"parent,omitempty"`
 	Title       string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	// Kept once for every profile rather than in the profile in use
+	// If true, applies globally across all profiles rather than per profile.
 	Global bool `protobuf:"varint,5,opt,name=global,proto3" json:"global,omitempty"`
-	// Group of the settings menu an area is listed under
+	// Settings menu group ID for this area.
 	Group string `protobuf:"bytes,6,opt,name=group,proto3" json:"group,omitempty"`
-	// An area of the settings menu: a section at the top, or one under another section that says it is one
+	// If true, marks this section as a top-level settings menu area.
 	Area bool `protobuf:"varint,7,opt,name=area,proto3" json:"area,omitempty"`
-	// Key of the area whose page lists the settings of this section among its own, empty for a section that lists its own
+	// Target area key that embeds this section's settings, or empty to render its own page.
 	Into          string `protobuf:"bytes,8,opt,name=into,proto3" json:"into,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -939,7 +938,7 @@ func (x *Section) GetInto() string {
 	return ""
 }
 
-// Heading the first settings screen lists sections under
+// Group heading on the top-level settings screen.
 type Group struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -994,11 +993,11 @@ func (x *Group) GetTitle() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to act on, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Leaves out the values each setting may take, which can cost a check each, such as every terminal backend's
+	// If true, omits dynamic option probing (such as terminal backend checks).
 	Bare bool `protobuf:"varint,2,opt,name=bare,proto3" json:"bare,omitempty"`
-	// Lists the declared fields of every entry of a table of things too, each a setting keyed below its entry
+	// If true, includes declared entry fields as nested settings under each table entry.
 	Entries       bool `protobuf:"varint,3,opt,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1059,9 +1058,9 @@ type ListResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Sections []*Section             `protobuf:"bytes,1,rep,name=sections,proto3" json:"sections,omitempty"`
 	Settings []*Setting             `protobuf:"bytes,2,rep,name=settings,proto3" json:"settings,omitempty"`
-	// Profile whose settings are listed, those every profile shares aside
+	// Resolved profile name for the listed settings (excluding global settings).
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Groups of the sections at the top, in the order they are listed
+	// Top-level section groups in display order.
 	Groups        []*Group `protobuf:"bytes,4,rep,name=groups,proto3" json:"groups,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1128,7 +1127,7 @@ func (x *ListResponse) GetGroups() []*Group {
 type GetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// Profile to act on, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1226,7 +1225,7 @@ type SetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Value string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	// Profile to act on, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1285,7 +1284,7 @@ func (x *SetRequest) GetProfile() string {
 
 type SetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What to know about the change, such as a key kept in the profile's .env that the setting reads. Empty when nothing
+	// Informational note about the update (for example, an overriding .env variable), or empty.
 	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1332,7 +1331,7 @@ type ValueRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Key     string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Credentials shown as they are rather than masked
+	// If true, returns unmasked secret values.
 	Raw           bool `protobuf:"varint,3,opt,name=raw,proto3" json:"raw,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1391,13 +1390,13 @@ func (x *ValueRequest) GetRaw() bool {
 
 type ValueResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether the key holds a value
+	// True if the key has a resolved value.
 	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
-	// Value as JSON
+	// JSON-encoded value.
 	Json string `protobuf:"bytes,2,opt,name=json,proto3" json:"json,omitempty"`
-	// Value as YAML, lists and tables in block style
+	// YAML-encoded value with block-style lists and maps.
 	Yaml string `protobuf:"bytes,3,opt,name=yaml,proto3" json:"yaml,omitempty"`
-	// What to know about where the value came from, such as a stale copy of a variable in config.yaml
+	// Provenance note (for example, a shadowed copy in config.yaml), or empty.
 	Note          string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1464,7 +1463,7 @@ func (x *ValueResponse) GetNote() string {
 type PutRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// Text typed for the value
+	// Raw value string supplied by the user.
 	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1524,17 +1523,17 @@ func (x *PutRequest) GetProfile() string {
 
 type PutResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What was saved, as the command says it
+	// Formatted representation of the saved value.
 	Shown string `protobuf:"bytes,1,opt,name=shown,proto3" json:"shown,omitempty"`
-	// Where it went: a config.yaml, Remote Config, or the profile's .env
+	// Target storage location: config.yaml, Remote Config, or profile .env.
 	Destination string `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
-	// Key as saved, a variable in upper case
+	// Normalized key as stored (uppercase for environment variables).
 	Key string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
-	// Saved as a variable of the profile's .env rather than a setting
+	// True if stored in the profile .env file instead of config.yaml.
 	Env bool `protobuf:"varint,4,opt,name=env,proto3" json:"env,omitempty"`
-	// What was taken out of the value before it was saved, such as characters outside ASCII, empty when nothing was
+	// Warning if characters (such as non-ASCII) were stripped before saving, or empty.
 	Warning string `protobuf:"bytes,5,opt,name=warning,proto3" json:"warning,omitempty"`
-	// What to know about where the value went, such as a key kept in the profile's .env that the setting reads. Empty when nothing
+	// Additional note about the write destination, or empty.
 	Note          string `protobuf:"bytes,6,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1666,10 +1665,10 @@ func (x *UnsetRequest) GetProfile() string {
 
 type UnsetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether the key held a value
+	// True if a value existed and was removed.
 	Found       bool   `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
 	Destination string `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
-	// What to know about the removal, such as the keys that still read a variable removed. Empty when nothing
+	// Note about the removal (for example, remaining settings referencing the variable), or empty.
 	Note          string `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1772,29 +1771,29 @@ func (x *FilesRequest) GetProfile() string {
 
 type FilesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// config.yaml every profile shares
+	// Path to the shared global config.yaml.
 	Shared string `protobuf:"bytes,1,opt,name=shared,proto3" json:"shared,omitempty"`
-	// config.yaml of the profile, empty when Remote Config holds its settings
+	// Path to the profile config.yaml, or empty when using Remote Config.
 	Own string `protobuf:"bytes,2,opt,name=own,proto3" json:"own,omitempty"`
-	// .env of the profile
+	// Path to the profile .env file.
 	Env     string `protobuf:"bytes,3,opt,name=env,proto3" json:"env,omitempty"`
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder of the administrator's settings, empty when there is none
+	// Administrator-managed config directory, or empty if none exists.
 	ManagedDir  string   `protobuf:"bytes,5,opt,name=managed_dir,json=managedDir,proto3" json:"managed_dir,omitempty"`
 	ManagedKeys []string `protobuf:"bytes,6,rep,name=managed_keys,json=managedKeys,proto3" json:"managed_keys,omitempty"`
 	ManagedEnv  []string `protobuf:"bytes,7,rep,name=managed_env,json=managedEnv,proto3" json:"managed_env,omitempty"`
-	// Package manager that keeps the settings of this install, empty when none does
+	// Managing package manager name, or empty if unmanaged.
 	ManagedSystem string `protobuf:"bytes,8,opt,name=managed_system,json=managedSystem,proto3" json:"managed_system,omitempty"`
-	// How the profile stands with Remote Config, empty when its settings come from its config.yaml
+	// Remote Config status for the profile, or empty when backed by local config.yaml.
 	Remote string `protobuf:"bytes,9,opt,name=remote,proto3" json:"remote,omitempty"`
-	// Machine the files are on, so a command elsewhere knows it can't open them
+	// Hostname where these files reside.
 	Host string `protobuf:"bytes,10,opt,name=host,proto3" json:"host,omitempty"`
-	// Folder of the copies of the profile's config.yaml
+	// Backup directory for profile config.yaml snapshots.
 	Backups string `protobuf:"bytes,11,opt,name=backups,proto3" json:"backups,omitempty"`
-	// Whether the profile's config.yaml and its .env are there yet
+	// Whether the profile config.yaml and .env files currently exist.
 	OwnExists bool `protobuf:"varint,12,opt,name=own_exists,json=ownExists,proto3" json:"own_exists,omitempty"`
 	EnvExists bool `protobuf:"varint,13,opt,name=env_exists,json=envExists,proto3" json:"env_exists,omitempty"`
-	// Whether the config.yaml every profile shares is there yet
+	// Whether the shared global config.yaml currently exists.
 	SharedExists  bool `protobuf:"varint,14,opt,name=shared_exists,json=sharedExists,proto3" json:"shared_exists,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1976,18 +1975,18 @@ type Variable struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Set   bool                   `protobuf:"varint,2,opt,name=set,proto3" json:"set,omitempty"`
-	// Settings that read it
+	// Settings that reference this variable.
 	Settings []string `protobuf:"bytes,3,rep,name=settings,proto3" json:"settings,omitempty"`
 	Secret   bool     `protobuf:"varint,4,opt,name=secret,proto3" json:"secret,omitempty"`
-	// What it is, such as the API key of a provider
+	// Short description of the variable (for example, a provider API key).
 	About string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
-	// Question a setup step asks for it
+	// Setup prompt shown when requesting this variable.
 	Prompt string `protobuf:"bytes,6,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	// Where a key for it is made, empty when not known
+	// Signup or API key creation URL, or empty if unknown.
 	SignupUrl string `protobuf:"bytes,7,opt,name=signup_url,json=signupUrl,proto3" json:"signup_url,omitempty"`
-	// Changed by few people, and listed behind Advanced
+	// If true, groups the variable under Advanced.
 	Advanced bool `protobuf:"varint,8,opt,name=advanced,proto3" json:"advanced,omitempty"`
-	// Kind of provider that declares it, by the name of its spec. Empty for a variable only settings read
+	// Declaring provider kind, or empty if only referenced by settings.
 	Kind          string `protobuf:"bytes,9,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2130,14 +2129,14 @@ func (x *ShowRequest) GetProfile() string {
 	return ""
 }
 
-// One line of config show beside the settings
+// Summary row displayed by config show.
 type Shown struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	// Value as shown, a credential masked. Empty when it has none
+	// Display value with secrets masked, or empty if unset.
 	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	Set   bool   `protobuf:"varint,3,opt,name=set,proto3" json:"set,omitempty"`
-	// Who it belongs to, such as the skill that declares a value
+	// Owning entity (such as the declaring skill).
 	Owner         string `protobuf:"bytes,4,opt,name=owner,proto3" json:"owner,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2203,13 +2202,13 @@ func (x *Shown) GetOwner() string {
 
 type ShowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Credentials of the services icebath reaches, masked
+	// Masked credentials for configured services.
 	Keys []*Shown `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
-	// Messaging platforms, set when their bot token is
+	// Messaging platforms with status based on bot token presence.
 	Platforms []*Shown `protobuf:"bytes,2,rep,name=platforms,proto3" json:"platforms,omitempty"`
-	// Values the profile's skills declare
+	// Configuration values declared by active profile skills.
 	Skills []*Shown `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Folder of the icebath program
+	// Icebath installation directory.
 	Install       string `protobuf:"bytes,4,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2277,9 +2276,9 @@ type CheckResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Required []*Variable            `protobuf:"bytes,1,rep,name=required,proto3" json:"required,omitempty"`
 	Optional []*Variable            `protobuf:"bytes,2,rep,name=optional,proto3" json:"optional,omitempty"`
-	// What the saved settings leave inactive, one line each
+	// Diagnostic lines for inactive or misconfigured settings.
 	Diagnostics []string `protobuf:"bytes,3,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
-	// Keys Remote Config holds for the profile that no setting reads, which Unset takes away. None for a profile whose settings are in its file
+	// Unused Remote Config keys removable via Unset; empty for file-backed profiles.
 	Strays        []string `protobuf:"bytes,4,rep,name=strays,proto3" json:"strays,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2345,7 +2344,7 @@ func (x *CheckResponse) GetStrays() []string {
 
 type ReadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Path of the file, one Files names
+	// Target file path returned by Files.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2399,7 +2398,7 @@ func (x *ReadRequest) GetProfile() string {
 type ReadResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// Whether the file is there
+	// True if the file exists.
 	Exists        bool `protobuf:"varint,2,opt,name=exists,proto3" json:"exists,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2511,7 +2510,7 @@ func (x *WriteRequest) GetProfile() string {
 
 type WriteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What reading the saved file found wrong, empty when it parses
+	// Parse error message if validation failed, or empty on success.
 	Problem       string `protobuf:"bytes,1,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2556,7 +2555,7 @@ func (x *WriteResponse) GetProblem() string {
 
 type SeedRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Path of the file, one Files names
+	// Target file path returned by Files.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2609,7 +2608,7 @@ func (x *SeedRequest) GetProfile() string {
 
 type SeedResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether the file was made, false when it was there already
+	// True if the file was created; false if it already existed.
 	Seeded        bool `protobuf:"varint,1,opt,name=seeded,proto3" json:"seeded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2654,7 +2653,7 @@ func (x *SeedResponse) GetSeeded() bool {
 
 type WatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings are watched, the terminal's when empty
+	// Target profile to watch; defaults to the active profile when empty.
 	Profile       string   `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Keys          []string `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2707,7 +2706,7 @@ func (x *WatchRequest) GetKeys() []string {
 
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Keys that changed, each with its value as Value answers it with raw set
+	// Changed keys with unmasked values matching Value(raw=true).
 	Changes       []*ValueChange `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2753,9 +2752,9 @@ func (x *WatchResponse) GetChanges() []*ValueChange {
 type ValueChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// Whether the key holds a value now
+	// True if the key currently has a value.
 	Found bool `protobuf:"varint,2,opt,name=found,proto3" json:"found,omitempty"`
-	// Value as JSON
+	// JSON-encoded value.
 	Json          string `protobuf:"bytes,3,opt,name=json,proto3" json:"json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

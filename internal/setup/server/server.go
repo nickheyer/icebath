@@ -79,7 +79,7 @@ func (s *service) Blank(ctx context.Context, request *setupv1.BlankRequest) (*se
 	return response, nil
 }
 
-// The steps and the progress on the wire
+// answer converts setup steps and progress into the protobuf response.
 func answer(steps []firstrun.Step, progress firstrun.Progress) *setupv1.PlanResponse {
 	response := &setupv1.PlanResponse{Progress: &setupv1.Progress{Way: progress.Way, At: progress.At, Skipped: progress.Skipped,
 		Gone: progress.Gone, Proved: progress.Proved}}

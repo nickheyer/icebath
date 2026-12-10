@@ -23,7 +23,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile it is of, the terminal's when empty
+	// Target profile. Defaults to the terminal profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -66,21 +66,21 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
-// One design pack
+// Design skill pack.
 type Pack struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its skills are served under, such as egm
+	// Pack identifier used to namespace its skills (e.g., "egm").
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it does, a sentence
+	// Short summary of the pack.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// What its project's manifest says of it
+	// Metadata from the pack manifest.
 	Version  string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
 	License  string `protobuf:"bytes,5,opt,name=license,proto3" json:"license,omitempty"`
 	Homepage string `protobuf:"bytes,6,opt,name=homepage,proto3" json:"homepage,omitempty"`
 	Author   string `protobuf:"bytes,7,opt,name=author,proto3" json:"author,omitempty"`
 	On       bool   `protobuf:"varint,8,opt,name=on,proto3" json:"on,omitempty"`
-	// Its skills, by the names their slash commands load them by
+	// Skill names exposed as slash commands.
 	Skills        []string `protobuf:"bytes,9,rep,name=skills,proto3" json:"skills,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -179,22 +179,22 @@ func (x *Pack) GetSkills() []string {
 	return nil
 }
 
-// Impeccable's engine as the search for it found it
+// Resolved Impeccable engine binary details.
 type Engine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Program run, empty when none is on this computer
+	// Path to the executable, or empty if not found.
 	Program string `protobuf:"bytes,1,opt,name=program,proto3" json:"program,omitempty"`
-	// Version it says it is, the pinned one for a checked download
+	// Reported version (or pinned version for a verified download).
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	// Where it was found: named, bundled, home, cached, path or downloaded
+	// Discovery source: "named", "bundled", "home", "cached", "path", or "downloaded".
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// Version the skill pins, the release asset this computer takes, and where a download of it is kept
+	// Pinned version, platform release asset name, and local cache path.
 	Pinned string `protobuf:"bytes,4,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	Asset  string `protobuf:"bytes,5,opt,name=asset,proto3" json:"asset,omitempty"`
 	Cache  string `protobuf:"bytes,6,opt,name=cache,proto3" json:"cache,omitempty"`
-	// Engines the search passed over, and why, in sentences
+	// Candidate binaries skipped during discovery with reasons.
 	Passed []string `protobuf:"bytes,7,rep,name=passed,proto3" json:"passed,omitempty"`
-	// Why none can run, empty when one can
+	// Error message if no usable engine was found.
 	Error         string `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -286,15 +286,15 @@ func (x *Engine) GetError() string {
 	return ""
 }
 
-// Runs of one check and how they went
+// Aggregated execution count for a check and outcome.
 type Tally struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// impeccable_edit, impeccable_stop or hallmark_lint
+	// Check identifier: "impeccable_edit", "impeccable_stop", or "hallmark_lint".
 	Check string `protobuf:"bytes,1,opt,name=check,proto3" json:"check,omitempty"`
-	// found, clean, held or failed
+	// Outcome: "found", "clean", "held", or "failed".
 	Outcome string `protobuf:"bytes,2,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	Count   int32  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
-	// The check and how often it went so, in words a user reads
+	// Formatted summary of the check count.
 	Said          string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -362,16 +362,16 @@ type StatusResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Packs  []*Pack                `protobuf:"bytes,1,rep,name=packs,proto3" json:"packs,omitempty"`
 	Engine *Engine                `protobuf:"bytes,2,opt,name=engine,proto3" json:"engine,omitempty"`
-	// Impeccable's checks run on each write and before a reply ends
+	// True if Impeccable checks run on writes and before reply completion.
 	Checks bool `protobuf:"varint,3,opt,name=checks,proto3" json:"checks,omitempty"`
-	// Variables of the environment that override the settings, in sentences
+	// Active environment variable overrides.
 	Overrides []string `protobuf:"bytes,4,rep,name=overrides,proto3" json:"overrides,omitempty"`
-	// Hallmark's lint runs in every project, and the projects it runs in besides
+	// Whether Hallmark lint runs globally, plus explicit per-project directories.
 	LintEverywhere bool     `protobuf:"varint,5,opt,name=lint_everywhere,json=lintEverywhere,proto3" json:"lint_everywhere,omitempty"`
 	LintProjects   []string `protobuf:"bytes,6,rep,name=lint_projects,json=lintProjects,proto3" json:"lint_projects,omitempty"`
-	// Node the lint and Hallmark's scripts run on, empty when it is not installed
+	// Path to the Node.js binary, or empty if unavailable.
 	Node string `protobuf:"bytes,7,opt,name=node,proto3" json:"node,omitempty"`
-	// Folder the packs are served from
+	// Root directory containing the design packs.
 	Folder        string   `protobuf:"bytes,8,opt,name=folder,proto3" json:"folder,omitempty"`
 	Tallies       []*Tally `protobuf:"bytes,9,rep,name=tallies,proto3" json:"tallies,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -570,7 +570,7 @@ func (*PackResponse) Descriptor() ([]byte, []int) {
 type EngineRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Download and check the pinned engine when none is on this computer
+	// Downloads and verifies the pinned engine if missing locally.
 	Install       bool `protobuf:"varint,2,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -763,7 +763,7 @@ func (*LintResponse) Descriptor() ([]byte, []int) {
 type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What follows the slash: the command and its words, such as "hallmark-install --dry-run"
+	// Slash command and arguments without the leading slash (e.g., "hallmark-install --dry-run").
 	Line          string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

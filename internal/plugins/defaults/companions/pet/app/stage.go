@@ -24,18 +24,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// stageLoops is how many times a state goes through its frames on the stage before the next state shows.
+// stageLoops is the number of cycles each state plays on the preview stage before advancing.
 const stageLoops = 2
 
-// stageWords has each state's name on the stage.
+// stageWords maps each pet state to its preview label.
 var stageWords = map[pet.State]string{pet.Idle: "Idle", pet.Wave: "Waving", pet.Run: "Working", pet.Failed: "Failed", pet.Review: "Reviewing",
 	pet.Jump: "Jumping", pet.Waiting: "Waiting", pet.Asleep: "Asleep", pet.Look: "Looking around"}
 
-// stage is a floating window that shows a pet going through each of its states in turn, drawn the way the pet beside the windows is drawn.
-// name is the requested pet, empty when the stage shows the current pet, and read reads its title, sheet and revision. The sheet's looks are made off the UI
-// loop for key, and made again for the new key while making is set once the size, the cell size or the method changes. at is the state
-// on the stage, frame its frame and loops how many times it went through its frames. gen is the clock's generation, and since is when the
-// read started, which the loading spinner turns from.
+// stage is a floating preview window cycling through all animations of a pet.
 type stage struct {
 	c        *companion
 	kit      *tui.Kit
@@ -56,12 +52,12 @@ type stage struct {
 	gen      int
 	closed   bool
 	since    time.Time
-	// scroll scrolls the stage's rows beside its scrollbar while they run past the window
+	// scroll manages vertical scrolling when content exceeds the window.
 	scroll toolsapp.Scroller
 	turns  *wheel.Wheel
 }
 
-// preview opens the stage for the installed pet with the name, and for the shown pet when the name is empty.
+// preview opens the preview stage for the named pet, or the active pet if empty.
 func (c *companion) preview(kit *tui.Kit, name string) tea.Cmd {
 	name = strings.TrimSpace(name)
 	return kit.WM.OpenHere(&stage{c: c, kit: kit, name: name, read: func(ctx context.Context) (string, []byte, string, error) {
@@ -81,8 +77,7 @@ func (s *stage) Key() string         { return "pets.stage." + s.name }
 func (s *stage) Floating() bool      { return true }
 func (s *stage) MinSize() (int, int) { return 44, 18 }
 
-// Init reads the pet's sheet and makes every state's look off the UI loop, with the loading spinner turning until they are made. The clock
-// starts once they are made. A failed read raises its reason as a toast, and the stage shows the kit's static failed text.
+// Init loads the pet sheet and builds all state looks off the UI loop while showing a spinner.
 func (s *stage) Init() tea.Cmd {
 	s.since = time.Now()
 	g, mode := s.kit.Env.Graphics, s.c.pageMode()
@@ -120,7 +115,7 @@ func (s *stage) Init() tea.Cmd {
 	return tea.Batch(read, s.spin())
 }
 
-// stageLooks makes every state's look for the key. It scales every frame, so it runs off the UI loop.
+// stageLooks builds looks for every state off the UI loop.
 func stageLooks(g *gfx.Terminal, sheet *pet.Sheet, bounds image.Rectangle, states []pet.State, key lookKey, mode string) map[pet.State]*look {
 	looks := make(map[pet.State]*look, len(states))
 	for _, state := range states {
@@ -130,7 +125,7 @@ func stageLooks(g *gfx.Terminal, sheet *pet.Sheet, bounds image.Rectangle, state
 	return looks
 }
 
-// spin draws the stage again for each spinner frame while the sheet is read, and stops once it is read, failed or the stage closed.
+// spin animates the loading spinner until the sheet finishes loading or fails.
 func (s *stage) spin() tea.Cmd {
 	if s.closed || s.err != nil || s.looks != nil {
 		return nil
@@ -138,15 +133,14 @@ func (s *stage) spin() tea.Cmd {
 	return tea.Batch(s.kit.WM.Touch(s), tui.After(s.kit.Env.Ctx, cards.SpinEvery, s.spin))
 }
 
-// release has the terminal delete every look's images.
+// release closes all cached looks in looks.
 func release(looks map[pet.State]*look) {
 	for _, l := range looks {
 		l.close()
 	}
 }
 
-// remake makes every look again off the UI loop once the size, the cell size or the method changed since they were made. The looks made
-// before stay on the stage until the new ones are ready.
+// remake rebuilds looks asynchronously when scale, cell size, or rendering mode changes.
 func (s *stage) remake() tea.Cmd {
 	key := s.c.pageKey(s.revision, pet.Idle)
 	if s.making || !s.key.stale(key) {
@@ -170,10 +164,7 @@ func (s *stage) remake() tea.Cmd {
 	})
 }
 
-// tick is one stage clock beat: the next frame, and the next state once this one went through its frames. The stage is drawn again only
-// when the state changed or a text-block frame changed its rows, so a kitty or positional look's frame costs only the picture's own
-// bytes. A state with nothing to draw is skipped. A stage out of view, on another workspace or behind a zoomed window, costs nothing
-// until it is back.
+// tick advances the stage animation frame and cycles states, skipping invisible or occluded windows.
 func (s *stage) tick(gen int) tea.Cmd {
 	if gen != s.gen || s.closed {
 		return nil
@@ -236,18 +227,13 @@ func (s *stage) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return s, nil
 }
 
-// Grabs reports whether a press on the cell grabs the thumb on the stage's scrollbar, so the drag moves the thumb.
+// Grabs reports whether (x, y) hits the scrollbar thumb.
 func (s *stage) Grabs(x, y int) bool { return s.scroll.Grabs(x, y) }
 
-// Hover lights the part of the stage's scrollbar under the pointer, and reports whether that changed.
+// Hover highlights the scrollbar under the pointer and reports whether the hover state changed.
 func (s *stage) Hover(x, y int) bool { return s.scroll.Hover(x, y) }
 
-// View returns the stage's state with its frame count, the pet in the middle, and its drawing method, a block apart each. Nothing in it
-// changes from frame to frame, so a frame never draws the stage again. The words start at space.Lead and wrap short of the scrollbar's
-// rail, like a pane's text. The pet takes its look's block of cells, shrunk to the room the words leave so it is never cut, and the block
-// is the same for every state, so the pet holds still as the states change. A stage too narrow for a column of words past space.Lead sets
-// them at its first column. Rows that run past a short window scroll beside the scrollbar in the rail. A stage still reading shows the kit's
-// loading spinner, and one that failed shows the kit's static failed text, both centered like a list's empty text.
+// View renders the stage header, centered animation block, footer, and scrollbar.
 func (s *stage) View(w, h int) string {
 	t := s.kit.Env.Theme
 	lead, text := strings.Repeat(" ", space.Lead), w-space.Lead-space.Rail

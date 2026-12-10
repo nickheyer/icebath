@@ -7,9 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Arguments of a computer_use call as a person sees them: the text it types masked whatever the settings say, the values the profile
-// holds first, as browser_type shows the text it types, so a password it types never shows where the call is displayed. Arguments
-// without a text show as they are. The handler always gets them as written
+// shownTyped returns a display copy of args with typed text redacted so secrets are never shown in UI.
 func shownTyped(cfg *config.Config, args map[string]any) map[string]any {
 	typed, ok := args["text"].(string)
 	if !ok {

@@ -24,13 +24,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Carrier of the replies of this API in a stored message
+// carrier is the message carrier key for the Anthropic Messages transport.
 const carrier = string(provider.ModeAnthropicMessages)
 
-// Requests one call may send again after a refusal it can fix: the 1M beta dropped, refused thinking taken out, fast mode turned off
+// recoveries caps retry attempts per request for beta, signature, and fast-mode fallbacks.
 const recoveries = 3
 
-// Rate limit headers that say a model has no fast mode capacity when they are 0
+// fastLimits lists rate-limit headers indicating zero fast-mode capacity.
 var fastLimits = []string{"anthropic-fast-input-tokens-limit", "anthropic-fast-output-tokens-limit"}
 
 type registrant struct {
@@ -41,7 +41,7 @@ type registrant struct {
 	pool      transport.Pool
 	claude    claudeCode
 	rejected  *rejections
-	// What endpoints showed, remembered from then on, by route: the 1M beta refused, tool input to be buffered, streaming refused
+	// Per-route capability flags cached after provider rejections.
 	drop1M, buffer, unstreamed sync.Map
 }
 
@@ -50,8 +50,7 @@ func Register(registry *transport.Registry, cfg *config.Config, providers *provi
 		rejected: &rejections{dir: filepath.Join(cfg.Dir(), "cache"), sessions: map[string]map[string]bool{}}})
 }
 
-// Closes the connections the wire pools after a transient transport failure on a route of its API, so the route's next request dials anew.
-// false when it held none
+// Rebuild resets pooled HTTP connections after a transient transport failure on a matching route.
 func (r *registrant) Rebuild(route provider.Route) bool {
 	return route.Mode == provider.ModeAnthropicMessages && r.pool.Reset()
 }
@@ -73,7 +72,7 @@ func (c *client) Route() provider.Route {
 	return c.route
 }
 
-// Key of the route, which what its endpoint showed is remembered under
+// key identifies a route for per-session capability caching.
 func (c *client) key() string {
 	return c.route.Provider + "\x00" + c.route.Model + "\x00" + strings.TrimRight(c.route.BaseURL, "/")
 }
@@ -83,16 +82,14 @@ func (c *client) buffered(p *prepared) bool {
 	return ok
 }
 
-// Error of a request that asked for fast mode on a model with no fast capacity, sent again at standard speed
+// slowError triggers a fallback from fast mode to standard speed.
 type slowError struct{ failure *provider.APIError }
 
 func (e *slowError) Error() string { return e.failure.Error() }
 
 func (e *slowError) Unwrap() error { return e.failure }
 
-// The request as it is sent again at standard speed once the organization was found to have no fast mode capacity for its model, or the
-// fast deployment of the model refused it: every field that asks for a tier left out, those nested in extra_body too, the usual deployment
-// asked
+// standard returns a copy of request with tier fields stripped at all extra_body levels.
 func standard(request *provider.Request, facts provider.Facts) *provider.Request {
 	copied := *request
 	copied.Extra = untiered(request.Extra, facts)
@@ -108,8 +105,7 @@ func untiered(extra map[string]any, facts provider.Facts) map[string]any {
 	return out
 }
 
-// Streams one request, sent again where a refusal can be fixed. A request whose fast mode the organization has no capacity for goes again
-// at standard speed, its answer saying so in Refused, so the caller stops asking for it
+// Stream sends a request with automatic retries for recoverable refusals, capability lessons, and non-streaming fallbacks.
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	bare, slowed := false, false
 	refused := func(response *provider.Response) *provider.Response {
@@ -160,7 +156,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			}
 		}
 		if known.Taught(err, p.body, readThinking) {
-			transport.Say(fn, provider.EventStatus, "The provider turned down part of the request, so it is sent again with that part changed.")
+			transport.Say(fn, provider.EventStatus, "The provider rejected part of the request; retrying with an adjusted payload.")
 			continue
 		}
 		if _, off := c.r.unstreamed.Load(c.key()); !off && streamless(err, p.where) {
@@ -177,7 +173,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	}
 }
 
-// Takes every thinking block out of the prepared messages, for a request whose signatures were refused with none known to blame
+// unsign strips all signed thinking blocks from prepared messages.
 func (c *client) unsign(p *prepared) {
 	messages, _ := p.body["messages"].([]any)
 	converted := make([]map[string]any, 0, len(messages))
@@ -190,19 +186,18 @@ func (c *client) unsign(p *prepared) {
 	p.thinking = nil
 }
 
-// Whether a refused request is sent again, and whether its thinking all goes: the 1M beta a subscription can't use dropped, the refused
-// thinking signatures remembered and taken out, fast mode turned off for a model without its capacity
+// recover handles 1M beta, thinking signature, and fast-mode rejections, returning (retry, stripAllThinking).
 func (c *client) recover(p *prepared, err error, fn provider.StreamFunc) (bool, bool) {
 	if slow, ok := errors.AsType[*slowError](err); ok {
 		if p.deployed {
-			transport.Say(fn, provider.EventStatus, fmt.Sprintf("⚠ The fast deployment %v did not take the request (HTTP %d), so it goes to the "+
-				"regular %s deployment at standard speed. Trying again.", p.body["model"], slow.failure.StatusCode, p.model))
-			log.Warn().Err(slow.failure).Msgf("Fast mode: the fast %s deployment refused the request, so the regular deployment is used", p.model)
+			transport.Say(fn, provider.EventStatus, fmt.Sprintf("⚠ Fast deployment %v rejected the request (HTTP %d); falling back to standard %s deployment.",
+				p.body["model"], slow.failure.StatusCode, p.model))
+			log.Warn().Err(slow.failure).Msgf("Fast mode: fast deployment for %s rejected request; falling back to standard deployment", p.model)
 			return true, false
 		}
-		transport.Say(fn, provider.EventStatus, fmt.Sprintf("⚠ Your Anthropic organization can't use fast mode with %s, so this session uses "+
-			"standard speed. Trying again.", p.model))
-		log.Warn().Err(slow.failure).Msgf("Fast mode: %s has a fast-mode limit of 0; standard speed for this session", p.model)
+		transport.Say(fn, provider.EventStatus, fmt.Sprintf("⚠ Your Anthropic organization does not have fast-mode capacity for %s; falling back to standard speed for this session.",
+			p.model))
+		log.Warn().Err(slow.failure).Msgf("Fast mode: %s has zero fast-mode capacity; using standard speed for this session", p.model)
 		return true, false
 	}
 	failure, ok := errors.AsType[*provider.APIError](err)
@@ -212,7 +207,7 @@ func (c *client) recover(p *prepared, err error, fn provider.StreamFunc) (bool, 
 	text := strings.ToLower(failure.Message)
 	if failure.StatusCode == 400 && strings.Contains(text, "long context beta") && strings.Contains(text, "yet available") {
 		if _, dropped := c.r.drop1M.LoadOrStore(c.key(), true); !dropped {
-			log.Info().Msgf("Anthropic rejected the 1M context beta for %s; retrying without it for this client.", p.model)
+			log.Info().Msgf("Anthropic rejected the 1M context beta for %s; retrying without it.", p.model)
 			return true, false
 		}
 		return false, false
@@ -220,18 +215,18 @@ func (c *client) recover(p *prepared, err error, fn provider.StreamFunc) (bool, 
 	if signatureRefused(failure) {
 		if len(p.thinking) == 0 {
 			log.Warn().
-				Msg("Anthropic refused a thinking signature the request carried none known of; sending it again without its thinking")
+				Msg("Anthropic rejected a thinking signature, but none were tracked; retrying without thinking blocks")
 			return true, true
 		}
 		c.r.rejected.add(p.request.SessionID, p.thinking)
-		log.Warn().Msgf("Anthropic refused %s; sending the request again without them for the rest of the session",
+		log.Warn().Msgf("Anthropic rejected %s; retrying without them for this session",
 			strs.Count(len(p.thinking), "replayed thinking signature"))
 		return true, false
 	}
 	return false, false
 }
 
-// One streamed attempt: the reply, whether any of it reached the user, and the error that ended it
+// stream executes a single streaming attempt and returns (response, deliveredAnyOutput, err).
 func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, bool, error) {
 	address, payload, err := p.target(true)
 	if err != nil {
@@ -281,8 +276,8 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		if object, ok := message["error"]; ok && object != nil {
 			return nil, false, p.refused.HTTP(response.StatusCode, data, response.Header)
 		}
-		log.Info().Msgf("Streaming request returned a final message object instead of an event stream; switching %s/%s to non-streaming "+
-			"for this session.", c.route.Provider, c.route.Model)
+		log.Info().Msgf("Streaming request returned JSON instead of SSE; switching %s/%s to non-streaming for this session.",
+			c.route.Provider, c.route.Model)
 		c.r.unstreamed.Store(c.key(), true)
 		reply, err := c.normalize(p, message, response.Header, response.StatusCode)
 		if err != nil {
@@ -302,8 +297,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	return reply, s.delivered, err
 }
 
-// Error of a stream as its caller reads it: the consumer's own as it was, a provider's error in the stream as its refusal, a failure of
-// the connection classified
+// failed classifies a stream failure into an APIError or returns the consumer error directly.
 func (c *client) failed(ctx context.Context, p *prepared, sent func(error) error, err error) error {
 	if stop, ok := errors.AsType[*stopped](err); ok {
 		return stop.err
@@ -320,10 +314,10 @@ func (c *client) failed(ctx context.Context, p *prepared, sent func(error) error
 	return p.refused.Transport(ctx, sent(err))
 }
 
-// Error of a refused request, one that asked for fast mode on a model with no fast capacity told apart
+// refusal classifies an HTTP error response and converts fast-mode capacity errors into slowError.
 func (c *client) refusal(p *prepared, response *http.Response, data []byte) error {
 	failure := p.refused.HTTP(response.StatusCode, data, response.Header)
-	// The fast deployment of the model is not there, takes no such request or has no room: it goes to the usual deployment
+	// Fall back to the standard deployment when the fast deployment rejects or has no capacity.
 	switch response.StatusCode {
 	case http.StatusNotFound, http.StatusBadRequest, http.StatusTooManyRequests:
 		if p.deployed {
@@ -340,7 +334,7 @@ func (c *client) refusal(p *prepared, response *http.Response, data []byte) erro
 	return failure
 }
 
-// One request that isn't streamed, waited on for its answer under the silent request limit
+// complete runs a non-streaming request under quiet-request timeouts.
 func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
 	address, payload, err := p.target(false)
 	if err != nil {
@@ -358,29 +352,27 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	return response, transport.Replay(response, fn)
 }
 
-// opened tells the consumer of a request that the provider's answer arrived, with its headers, before its status is judged, so the rate
-// limits a refusal states are kept as well
+// opened emits EventOpened with the response headers before checking HTTP status.
 func opened(fn provider.StreamFunc, response *http.Response) {
 	if fn != nil {
 		_ = fn(provider.StreamEvent{Kind: provider.EventOpened, Header: response.Header})
 	}
 }
 
-// inflate undoes the gzip a server put on its answer, which the HTTP client leaves in place when a header of the request asked for it, such
-// as the Accept-Encoding the headers of a kind send. The body the caller closes stays the one the answer came with
+// inflate decompresses gzipped response bodies when the client left Content-Encoding intact.
 func inflate(response *http.Response) error {
 	if response.Uncompressed || !strings.EqualFold(strings.TrimSpace(response.Header.Get("Content-Encoding")), "gzip") {
 		return nil
 	}
 	reader, err := gzip.NewReader(response.Body)
 	if err != nil {
-		return fmt.Errorf("The provider's answer says it is compressed, but it could not be read: %w", err)
+		return fmt.Errorf("Failed to decompress gzip response: %w", err)
 	}
 	response.Body = io.NopCloser(reader)
 	return nil
 }
 
-// The request sent once and its whole answer read, within its time limit, its answer told to fn as it opens
+// once sends a single non-streaming request and normalizes the response.
 func (c *client) once(ctx context.Context, p *prepared, address string, payload []byte, timeouts transport.Timeouts,
 	fn provider.StreamFunc) (*provider.Response, error) {
 	message, response, err := c.whole(ctx, p, address, payload, timeouts, fn)
@@ -390,8 +382,7 @@ func (c *client) once(ctx context.Context, p *prepared, address string, payload 
 	return c.normalize(p, message, response.Header, response.StatusCode)
 }
 
-// whole sends the request once and reads its whole answer within its time limit, telling fn of the answer as it opens: the message the
-// answer holds, and the answer, its body read and closed. A refusal, or an answer that is no message, is the error
+// whole sends a non-streaming request, reads the response body, and returns the parsed JSON message.
 func (c *client) whole(ctx context.Context, p *prepared, address string, payload []byte, timeouts transport.Timeouts,
 	fn provider.StreamFunc) (map[string]any, *http.Response, error) {
 	limit := timeouts.Request
@@ -403,7 +394,7 @@ func (c *client) whole(ctx context.Context, p *prepared, address string, payload
 	}
 	timedOut := func(err error) error {
 		if ctx.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
-			return &transport.TimeoutError{Phase: transport.PhaseRead, Err: fmt.Errorf("The request took longer than its time limit of %s.", strs.Span(max(limit.Round(time.Second), time.Second)))}
+			return &transport.TimeoutError{Phase: transport.PhaseRead, Err: fmt.Errorf("Request exceeded timeout of %s.", strs.Span(max(limit.Round(time.Second), time.Second)))}
 		}
 		return err
 	}
@@ -441,9 +432,7 @@ func (c *client) whole(ctx context.Context, p *prepared, address string, payload
 	return message, response, nil
 }
 
-// HTTP request of the body at the address with the prepared headers, signed when the route signs its requests. A route whose prompt cache
-// keeps one server slot for each conversation is pinned to the slot of the request's own key. A request asked fresh carries the headers
-// that keep it out of a response cache over every other header, so no added header puts it back in
+// request builds a signed HTTP POST request, pinning cache slots and disabling response caches when requested.
 func (c *client) request(ctx context.Context, p *prepared, address string, payload []byte, stream bool) (*http.Request, error) {
 	call, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(payload))
 	if err != nil {
@@ -466,7 +455,7 @@ func (c *client) request(ctx context.Context, p *prepared, address string, paylo
 	}
 	if c.route.Sign != nil {
 		if err := c.route.Sign(call, payload); err != nil {
-			return nil, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
+			return nil, fmt.Errorf("Failed to sign request for %s: %w", c.route.Provider, err)
 		}
 	}
 	return call, nil
@@ -481,11 +470,10 @@ func uncached(h http.Header, kinds ...provider.Spec) {
 	}
 }
 
-// Joins a fork's tag to the cache scope it came from, as transport.Forked writes the scope of a fork
+// forkJoin separates a fork tag from its parent cache scope.
 const forkJoin = "::"
 
-// slotKey returns the key a request pins a route's cache slot by: its affinity, which is the key of the work the context carries, else its
-// cache scope. A fork's own scope goes over both, so a fork never takes the slot of the session it came from
+// slotKey returns the cache-slot key, preferring a fork's own scope over affinity.
 func slotKey(call *provider.Call) string {
 	if strings.Contains(call.Scope, forkJoin) {
 		return call.Scope

@@ -9,8 +9,8 @@ services:
     restart: unless-stopped
     network_mode: host
     environment:
-      ICEBATH_UID: ${ICEBATH_UID:?Set ICEBATH_UID to the id of your user, which id -u prints}
-      ICEBATH_GID: ${ICEBATH_GID:?Set ICEBATH_GID to the id of your group, which id -g prints}
+      ICEBATH_UID: ${ICEBATH_UID:?Set ICEBATH_UID to your user ID (id -u)}
+      ICEBATH_GID: ${ICEBATH_GID:?Set ICEBATH_GID to your group ID (id -g)}
     env_file:
       - path: .env
         required: false

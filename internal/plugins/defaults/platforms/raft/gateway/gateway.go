@@ -30,43 +30,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What whoever sends a hint shows the token in
+// tokenHeader authenticates incoming Raft wake and activity requests.
 const tokenHeader = "x-raft-bridge-token"
 
-// What the agent is told when Raft says something waits. A hint never carries what waits: the agent reads it with the raft program
+// wake is the synthetic prompt delivered to the agent on a wake hint.
 const wake = "Raft wake hint received. New Raft messages may be pending. If you have not read the Raft manual in this session, run " +
 	"`raft manual get raft-cli-overview` before using Raft commands."
 
-// Names a hint may carry its id under, the first one set taken
+// wakeIDs lists JSON fields checked in order for a wake event ID.
 var wakeIDs = []string{"eventId", "attemptId", "messageId", "delivery_id", "wake_id", "id"}
 
-// What the one chat of Raft is called, the session hints belong to, as the hints and the connection name it
+// chatTitle is the display title for Raft sessions.
 const chatTitle = "Raft channel"
 
-// What the agent is told of Raft, with the profile every call of the raft program has to name
+// hintOf templates the Raft CLI instructions shown to the agent.
 const hintOf = "You are connected to Raft via an external-agent channel. Run `raft --profile {profile} profile show` to confirm which " +
 	"agent profile is active. Run `raft --profile {profile} manual get raft-cli-overview` to learn available Raft commands. Always pass " +
 	"`--profile {profile}` to every raft CLI call."
 
-// How long a closing connection waits for the raft program and what it wrote, and how many times in a row the program may end early
-// before the connection is given up for the host to make again
+// endLimit bounds bridge shutdown wait; mostEarly caps consecutive early exits before failing.
 const (
 	endLimit  = 5 * time.Second
 	mostEarly = 5
 )
 
-// How the raft program is found and run
+// Test hooks for locating and running the raft CLI.
 var (
 	locate = program
 	run    = execute
 )
 
-// The profile of the raft program the settings name
+// profileOf returns the configured Raft profile slug.
 func profileOf(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(raftconfig.Profile))
 }
 
-// Whether Raft is turned on and set up for the profile of the settings
+// on reports whether Raft is enabled and has a configured profile.
 func on(cfg *config.Config) bool {
 	return cfg.GetBool(gatewayconfig.Enabled(raftconfig.Name)) && profileOf(cfg) != ""
 }
@@ -77,13 +76,13 @@ func Register(registry *gateway.Registry, sandboxes *terminal.Terminal) *Activit
 		Name:  raftconfig.Name,
 		Title: "Raft",
 		About: "A Raft workspace your agent takes part in",
-		// Nothing is posted there by icebath itself, so nothing is read aloud into a file for it either
+		// Raft outbound replies go through the raft CLI, not gateway Send.
 		Soundless: true,
 		Hint:      strings.ReplaceAll(hintOf, "{profile}", "your-agent-profile"),
 		HintOf: func(cfg *config.Config) string {
 			return strings.ReplaceAll(hintOf, "{profile}", strs.Filled(profileOf(cfg), "your-agent-profile"))
 		},
-		// The one chat there is: the session hints belong to
+		// Map address directly to the target Raft runtime session.
 		Address: func(address string) gateway.Chat {
 			return gateway.Chat{ID: strings.TrimSpace(address), Kind: gateway.Direct}
 		},
@@ -96,22 +95,18 @@ func Register(registry *gateway.Registry, sandboxes *terminal.Terminal) *Activit
 	return kept
 }
 
-// The raft program: the one the settings name, by its path or by a name looked for, otherwise raft, looked for on the search path of the
-// environment it runs in. Empty when there is none
+// program locates the configured raft executable or searches PATH.
 func program(named string, env map[string]string) string {
 	key, _ := terminal.PathKey(env)
 	return packages.Which(strs.Filled(fsx.ExpandHome(strings.TrimSpace(named)), "raft"), env[key])
 }
 
-// A profile's connection to Raft. Raft never hands icebath a message: the raft program tells it that something waits, and the agent
-// reads and answers with the raft program itself. So the connection is a listener for those hints, with the raft program run beside it
-// to pass them on, and what the agent does kept for Raft to ask for
+// channel runs the local Raft wake/activity HTTP listener and optional bridge subprocess.
 type channel struct {
 	link *gateway.Link
-	// Where the profile's commands run, whose environment and supervisor the raft program is run with
+	// Terminal host providing child environment and process supervision.
 	sandboxes *terminal.Terminal
-	// The profile of the raft program, the session hints belong to, the path they are sent to, the token they show and the most one
-	// may weigh
+	// Configured Raft profile, runtime session, wake path, auth token, and max body size.
 	profile, session, path, token string
 	limit                         int64
 	queue                         *queue
@@ -126,13 +121,13 @@ func connect(_ context.Context, link *gateway.Link, kept *Activity, sandboxes *t
 		path: strings.TrimSpace(cfg.GetString(raftconfig.Path)), token: strings.TrimSpace(cfg.GetString(raftconfig.BridgeToken)),
 		limit: int64(cfg.GetInt(raftconfig.MaxBody)), queue: &queue{limit: queueLimit}, sandboxes: sandboxes, done: make(chan struct{})}
 	if c.profile == "" {
-		return nil, errors.New("Raft has no profile to join with. Enter the raft program's profile in the Raft settings.")
+		return nil, errors.New("Raft Agent profile is not set. Configure it in /settings raft.")
 	}
 	if !strings.HasPrefix(c.path, "/") {
 		c.path = "/" + c.path
 	}
 	if c.path == "/health" || c.path == "/activity" || c.path == "/activity/drain" {
-		return nil, fmt.Errorf("The path %s is reserved for Raft's own requests. Pick another path for hints in the Raft settings.", c.path)
+		return nil, fmt.Errorf("Path %s is reserved for Raft internal endpoints. Choose another path in /settings raft.", c.path)
 	}
 	if c.token == "" {
 		c.token = strs.Random(64)
@@ -146,7 +141,7 @@ func connect(_ context.Context, link *gateway.Link, kept *Activity, sandboxes *t
 	c.leave = kept.join(link.Profile(), c.queue)
 	running, stop := context.WithCancel(link.Context())
 	c.stop = stop
-	// The raft program reaches the listener on this computer, whatever other addresses it also listens at
+	// Loopback endpoint used by the local raft bridge process.
 	_, port, _ := net.SplitHostPort(bound)
 	reach := host
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
@@ -155,10 +150,9 @@ func connect(_ context.Context, link *gateway.Link, kept *Activity, sandboxes *t
 	endpoint := "http://" + net.JoinHostPort(reach, port) + c.path
 	found := locate(cfg.GetString(raftconfig.Program), c.environ())
 	if found == "" {
-		// Hints still arrive from a raft program someone runs elsewhere, such as beside the agent's commands in a sandbox
-		link.Tell("There is no raft program on this computer, so Raft only receives hints from a remote raft program that sends them to " + endpoint +
-			" with the token from the Raft settings. Install it from https://raft.build and connect Raft again, or set its path in the " +
-			"Raft settings.")
+		// Still accept wake hints from a remote or sandboxed raft bridge.
+		link.Tell("Raft CLI not found locally; listening for external wake hints at " + endpoint + " using the configured token. Install raft " +
+			"from https://raft.build or set Program in /settings raft.")
 		close(c.done)
 		return c, nil
 	}
@@ -173,7 +167,7 @@ func (c *channel) Identity() gateway.Person {
 	return gateway.Person{ID: c.profile, Name: c.profile, Bot: true}
 }
 
-// What a chat of Raft is: the session of the id that hints belong to, a chat of one
+// Describe returns direct chat metadata for a Raft runtime session.
 func (c *channel) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return gateway.Chat{ID: strings.TrimSpace(id), Kind: gateway.Direct, Title: chatTitle}, nil
 }
@@ -188,13 +182,12 @@ func (c *channel) Close() error {
 	return nil
 }
 
-// Nothing is posted: the agent writes to Raft with the raft program, and what it says besides is for nobody there
+// Send is a no-op because the agent responds via raft CLI commands.
 func (c *channel) Send(context.Context, gateway.Chat, gateway.Outgoing) (gateway.Sent, error) {
 	return gateway.Sent{}, nil
 }
 
-// Keeps the raft program passing hints on until the connection ends: one that ends is started again after a wait, and one that keeps
-// ending early gives the connection up, so how it stands says why
+// bridge supervises `raft agent bridge` and restarts it with backoff up to mostEarly failures.
 func (c *channel) bridge(ctx context.Context, found, endpoint string) {
 	args := []string{"--profile", c.profile, "agent", "bridge", "--wake-adapter", "wake-channel", "--wake-channel-endpoint", endpoint}
 	for early := 0; ; {
@@ -215,22 +208,20 @@ func (c *channel) bridge(ctx context.Context, found, endpoint string) {
 		if why == "" && err != nil {
 			why = err.Error()
 		}
-		why = strings.TrimSuffix(strs.Filled(why, "it said nothing"), ".")
+		why = strings.TrimSuffix(strs.Filled(why, "no output"), ".")
 		if early >= mostEarly {
-			c.link.Lost(fmt.Errorf("The raft program keeps ending: %s. Check that the profile %s is signed in, with raft agent login.", why, c.profile))
+			c.link.Lost(fmt.Errorf("Raft bridge exited repeatedly: %s. Verify profile %s is logged in with raft agent login.", why, c.profile))
 			return
 		}
 		wait := wire.Backoff(early, 2*time.Minute)
-		c.link.Log().Warn().Str("why", why).Str("again", strs.Span(wait)).Msg("The raft program ended and is started again")
+		c.link.Log().Warn().Str("why", why).Str("again", strs.Span(wait)).Msg("Raft bridge exited; restarting")
 		if !wire.Sleep(ctx, wait) {
 			return
 		}
 	}
 }
 
-// What the raft program is run with: the environment of the profile's commands, which holds none of the credentials icebath keeps, with
-// the user's own home, where the raft program keeps the profiles signed in, and the profile it takes part as and the token it shows
-// with each hint on top
+// environ builds the bridge environment with real HOME, RAFT_PROFILE, and RAFT_CHANNEL_TOKEN.
 func (c *channel) environ() map[string]string {
 	env := c.sandboxes.ChildEnv(c.link.Config, nil)
 	if home := env["ICEBATH_REAL_HOME"]; home != "" {
@@ -240,9 +231,7 @@ func (c *channel) environ() map[string]string {
 	return env
 }
 
-// Runs the raft program until it ends or the context does, each line it writes handed on. It leads a tree of processes of its own: the
-// owner ends that tree with icebath however icebath ends, the context ends it whole, and what of it lives on once the program ended is
-// ended too
+// execute runs a supervised child process tree and streams its combined output.
 func execute(ctx context.Context, owner *terminal.Supervisor, found string, args, env []string, line func(string)) error {
 	said, says, err := os.Pipe()
 	if err != nil {
@@ -276,7 +265,7 @@ func execute(ctx context.Context, owner *terminal.Supervisor, found string, args
 	stop()
 	tree.KillTree()
 	tree.Release()
-	// A process that left the tree and still holds the pipe is waited for no longer than the program is
+	// Bound pipe drain in case a detached descendant keeps stdout/stderr open.
 	select {
 	case <-read:
 	case <-time.After(endLimit):
@@ -284,12 +273,12 @@ func execute(ctx context.Context, owner *terminal.Supervisor, found string, args
 	said.Close()
 	<-read
 	if code != 0 {
-		return fmt.Errorf("it ended with code %d", code)
+		return fmt.Errorf("exited with code %d", code)
 	}
 	return nil
 }
 
-// Writes the body as a JSON document under the status
+// answer writes a JSON response with status.
 func answer(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -300,13 +289,13 @@ func refuse(w http.ResponseWriter, status int, reason string) {
 	answer(w, status, map[string]any{"ok": false, "error": reason})
 }
 
-// Whether the request shows the token, compared without telling how much of it was right
+// authorized verifies the request bridge token in constant time.
 func (c *channel) authorized(r *http.Request) bool {
 	shown := r.Header.Get(tokenHeader)
 	return shown != "" && subtle.ConstantTimeCompare([]byte(shown), []byte(c.token)) == 1
 }
 
-// What an authorized request carries, no more than a hint may weigh. false once the request was answered instead
+// body authenticates the request and reads up to c.limit bytes.
 func (c *channel) body(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if !c.authorized(r) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
@@ -354,8 +343,7 @@ func (c *channel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Whether a value read from JSON holds something under a name that carries what a message says, at any depth: a hint says only that
-// something waits, and one that says more is refused whole
+// carriesContent rejects wake payloads containing message content fields at any depth.
 func carriesContent(value any) bool {
 	switch held := value.(type) {
 	case map[string]any:
@@ -378,7 +366,7 @@ func carriesContent(value any) bool {
 	return false
 }
 
-// Takes a hint that something waits in Raft and hands the agent word of it, which waits its turn behind whatever the session does
+// woken handles POST wake hints and queues a wake prompt for the runtime session.
 func (c *channel) woken(w http.ResponseWriter, r *http.Request) {
 	raw, ok := c.body(w, r)
 	if !ok {
@@ -426,7 +414,7 @@ func (c *channel) woken(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusAccepted, map[string]any{"ok": true, "runtimeSession": c.session})
 }
 
-// Takes one thing an agent did, as the raft program reports it, into what Raft asks for later
+// reported validates and enqueues an external activity event from the raft bridge.
 func (c *channel) reported(w http.ResponseWriter, r *http.Request) {
 	raw, ok := c.body(w, r)
 	if !ok {

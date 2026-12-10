@@ -1,6 +1,4 @@
-// Package mediacache keeps the files people send the agent in the caches of a profile, the folders its sandboxes are handed too: each
-// file under the kind of thing its bytes are, named after what it holds, and let go once nothing touched it for longer than the profile
-// keeps them
+// Package mediacache stores received and outgoing media files in per-profile caches, organized by content type and pruned by retention age.
 package mediacache
 
 import (
@@ -18,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of thing a file is, by what its bytes hold
+// Media file categories detected from file content.
 const (
 	Image    = "image"
 	Audio    = "audio"
@@ -26,88 +24,87 @@ const (
 	Document = "document"
 )
 
-// Caches of a profile that hold media, relative to its folder: one for each kind of file kept here, and the screenshots tools take
+// Profile-relative cache subdirectories.
 const (
 	Images      = "cache/images"
 	Sounds      = "cache/audio"
 	Videos      = "cache/videos"
 	Documents   = "cache/documents"
 	Screenshots = "cache/screenshots"
-	// Copies of files of this computer while they are sent on (Copy), never handed to a sandbox
+	// Staging directory for outgoing files (Copy), not mounted in sandboxes.
 	Sending = "cache/sending"
 )
 
-// The caches Sweep lets old files go from
+// Cache directories pruned by Sweep.
 var swept = []string{Images, Sounds, Videos, Documents, Screenshots}
 
-// Where files of each kind are kept, and what their names begin with
+// Cache directory and filename prefix per media kind.
 var folders = map[string]struct{ cache, prefix string }{
 	Image: {Images, "img"}, Audio: {Sounds, "audio"}, Video: {Videos, "video"}, Document: {Documents, "doc"},
 }
 
-// The longest a kept name may be, and the largest text file whose words are read out
+// Maximum sanitized filename length and maximum readable text file size.
 const (
 	nameLimit = 120
 	textLimit = 100 << 10
 )
 
-// Ends of the names of files that hold text a user wrote, whose words are worth reading out when they are few
+// File extensions eligible for inline text extraction.
 var texts = strs.Set(strings.Fields(".txt .md .markdown .csv .tsv .log .json .jsonl .ndjson .xml .yaml .yml .toml .ini .cfg .conf .env " +
 	".properties .html .htm .css .scss .sass .less .py .pyi .js .mjs .cjs .ts .tsx .jsx .sh .bash .zsh .fish .ps1 .bat .c .h .cpp .cc " +
 	".hpp .cs .java .kt .go .rs .rb .php .pl .lua .r .jl .swift .m .scala .clj .ex .exs .erl .sql .graphql .proto .tf .hcl .dockerfile " +
 	".makefile .cmake .gradle .rst .tex .srt .vtt .diff .patch")...)
 
-// A file that holds more bytes than it may
+// TooLargeError indicates a file exceeded the configured byte limit.
 type TooLargeError struct {
 	Limit int64
 }
 
 func (e *TooLargeError) Error() string {
-	return fmt.Sprintf("it is over the %s file size limit", strs.Size(float64(e.Limit)))
+	return fmt.Sprintf("exceeds the %s file size limit", strs.Size(float64(e.Limit)))
 }
 
-// A file the disk has no room for a copy of
+// NoRoomError indicates insufficient free disk space to stage a file copy.
 type NoRoomError struct {
 	Free int64
 }
 
 func (e *NoRoomError) Error() string {
-	return fmt.Sprintf("the disk has %s free, too little for a copy of it", strs.Size(float64(e.Free)))
+	return fmt.Sprintf("only %s free on disk, insufficient to copy file", strs.Size(float64(e.Free)))
 }
 
-// What was sent as one kind of thing and holds another that can't stand in for it, such as the page an address answers with once the
-// image behind it is gone
+// WrongKindError indicates file contents did not match the declared media kind.
 type WrongKindError struct {
-	// Image, Audio or Video
+	// Image, Audio, or Video.
 	Promised string
 }
 
 func (e *WrongKindError) Error() string {
-	return "what arrived for it is no " + map[string]string{Image: "image", Audio: "sound", Video: "video"}[e.Promised]
+	return "received content is not a valid " + map[string]string{Image: "image", Audio: "audio file", Video: "video"}[e.Promised]
 }
 
-// What is known of a file before its bytes are read
+// Source describes caller-supplied metadata before content is read.
 type Source struct {
-	// Name the sender gave it and its media type, either empty when nothing tells
+	// Caller-supplied filename and MIME type, if known.
 	Name, MIME string
-	// What the sender or the app says it is: Image, Audio, Video or Document, empty when nothing says
+	// Declared kind (Image, Audio, Video, or Document), if known.
 	Kind string
 }
 
-// A file kept in a cache of the profile
+// Kept describes a media file stored in a profile cache.
 type Kept struct {
 	Path string
-	// What its bytes are: Image, Audio, Video or Document
+	// Detected content kind (Image, Audio, Video, or Document).
 	Kind string
 	MIME string
-	// Name of the file as the sender gave it, cleaned of what a file name should not hold. What it was kept as when the sender gave none
+	// Sanitized filename from Source, or the generated cache filename if empty.
 	Name string
 	Size int64
-	// The same bytes were kept before, and are kept once
+	// True if identical content already existed in the cache.
 	Known bool
 }
 
-// Folder of a cache of the profile, made when missing and open to its owner alone
+// Folder returns the profile cache subdirectory path, creating it with 0700 permissions.
 func Folder(cfg *config.Config, cache string) (string, error) {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(cache))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -116,8 +113,7 @@ func Folder(cfg *config.Config, cache string) (string, error) {
 	return dir, nil
 }
 
-// A name a file may be kept under: letters, digits, dots, dashes and underscores of the last part of what the sender called it, the rest
-// underscores, never hidden and never long
+// Clean sanitizes a filename to safe characters, strips leading dots, and truncates long names while preserving extensions.
 func Clean(name string) string {
 	name = filepath.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
 	if name == "." || name == "/" {
@@ -133,7 +129,7 @@ func Clean(name string) string {
 	if strings.Trim(name, "_.") == "" {
 		return ""
 	}
-	// A long name keeps its ending, which says what the file is
+	// Preserve the extension when truncating long names.
 	if runes := []rune(name); len(runes) > nameLimit {
 		ext := []rune(filepath.Ext(name))
 		if len(ext) > 16 {
@@ -144,7 +140,7 @@ func Clean(name string) string {
 	return name
 }
 
-// What a kept document was called by its sender, which its name in the cache ends with. The name itself for any other file
+// Called extracts the original sanitized filename from a cached document name, or returns name as-is.
 func Called(name string) string {
 	rest, ok := strings.CutPrefix(name, folders[Document].prefix+"_")
 	if !ok || len(rest) < 18 || rest[16] != '_' || strings.Trim(rest[:16], "0123456789abcdef") != "" {
@@ -153,7 +149,7 @@ func Called(name string) string {
 	return rest[17:]
 }
 
-// The words of a kept file a user can read, where it holds text and little of it. false for anything else
+// Text reads and returns UTF-8 text content for small text documents.
 func Text(kept Kept) (string, bool) {
 	base, _, _ := mime.ParseMediaType(kept.MIME)
 	if kept.Kind != Document || kept.Size > textLimit || !texts[strings.ToLower(filepath.Ext(kept.Path))] && !strings.HasPrefix(base, "text/") {
@@ -166,7 +162,7 @@ func Text(kept Kept) (string, bool) {
 	return string(data), true
 }
 
-// Lets go of the files of the profile's media caches nothing touched for longer than the age, and says how many went
+// Sweep deletes cached files and stale outgoing copies older than age, returning the number removed.
 func Sweep(cfg *config.Config, age time.Duration) int {
 	if age <= 0 {
 		return 0
@@ -192,8 +188,7 @@ func Sweep(cfg *config.Config, age time.Duration) int {
 	return removed + sweepCopies(cfg, cutoff)
 }
 
-// Lets go of the copies of files sent on that nothing touched since the cutoff, those a send that ended without letting them go left, and
-// of the folders left empty. Says how many copies went
+// sweepCopies deletes stale staged outgoing files and empty parent directories, returning the number of files removed.
 func sweepCopies(cfg *config.Config, cutoff time.Time) int {
 	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))
 	removed := 0
@@ -213,7 +208,7 @@ func sweepCopies(cfg *config.Config, cutoff time.Time) int {
 		}
 		return nil
 	})
-	// The deepest first, so a folder whose folders went goes too. One that holds anything is left, which Remove refuses on its own
+	// Remove deepest directories first so nested empty parents are cleaned up; non-empty directories fail os.Remove.
 	for i := len(folders) - 1; i >= 0; i-- {
 		os.Remove(folders[i])
 	}

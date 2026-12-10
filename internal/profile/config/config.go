@@ -4,14 +4,14 @@ import "github.com/nickheyer/icebath/v2/internal/config"
 
 const (
 	Key = "profiles"
-	// Active is the key that screens follow to learn that the window switched profiles. Its value is the current profile's name
+	// Active is the setting key screens follow to detect profile switches; its value is the active profile name.
 	Active = Key + ".active"
-	// Start is the profile for a new terminal when the run does not pick a profile
+	// Start is the default profile for new terminals when no profile is specified.
 	Start = Key + ".start"
-	// ActiveEnv is the variable that picks the profile for one run. icebath sets it on every process it starts, to that process's profile
+	// ActiveEnv is the environment variable that selects a profile for one run; icebath sets it on spawned processes.
 	ActiveEnv = config.ProfileVariable
-	// Variable naming the folder of icebath's settings and profiles, or the folder of one profile in it
+	// HomeEnv is the environment variable for the icebath data directory or a specific profile directory.
 	HomeEnv = config.HomeVariable
-	// Variable naming the profile on the server of another computer of the window an icebath was started from
+	// WindowEnv is the environment variable identifying the profile on the calling window's remote server.
 	WindowEnv = config.WindowVariable
 )

@@ -23,30 +23,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest picture Teams shows when it is sent inside the message itself
+// inlineLimit caps the size of images embedded inline as base64 data URLs.
 const inlineLimit = 1 << 20
 
-// Largest file put into a channel's folder in one request, and the size of the pieces a larger one goes in, a multiple of the 320 KiB
-// Microsoft asks for
+// Channel upload limits: files up to wholeLimit use a single PUT; larger files use Graph upload chunks aligned to Microsoft's 320 KiB requirement.
 const (
 	wholeLimit = 4 << 20
 	pieceSize  = 16 * 320 << 10
 )
 
-// How long a file offered to a user waits for their yes
+// offerFor bounds how long a direct-chat file consent card remains valid.
 const offerFor = 24 * time.Hour
 
-// A file offered to a person in a chat with them alone, which Teams asks them to allow before the bot may put it into their files
+// offer tracks a pending direct-chat file consent request awaiting user acceptance.
 type offer struct {
 	path, name string
 	chat       gateway.Chat
 	at         time.Time
 }
 
-// An id an organisation gives a person, which a chat with them is opened by
+// objectID matches a user's Azure AD object GUID for opening proactive 1:1 chats.
 var objectID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
-// Calls a service of Microsoft's with a token of the bot, once more with a new token when the service no longer takes the one kept
+// call executes a Microsoft API request with bearer auth, refreshing the token once on 401.
 func (b *bot) call(ctx context.Context, token *wire.Token, method, address string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -64,8 +63,7 @@ func (b *bot) call(ctx context.Context, token *wire.Token, method, address strin
 	}
 }
 
-// Where a chat is written to: the address of its service and its id there, with the message a thread of a channel hangs under. A person
-// the bot never heard from, named by the id of their organisation's, gets a chat opened with them
+// target resolves the service URL and conversation ID (with optional channel thread) for chat, opening a 1:1 chat for unseen user IDs.
 func (b *bot) target(ctx context.Context, chat gateway.Chat) (string, string, error) {
 	b.mu.Lock()
 	known, ok := b.chats[chat.ID]
@@ -85,7 +83,7 @@ func (b *bot) target(ctx context.Context, chat gateway.Chat) (string, string, er
 			request["channelData"] = map[string]any{"tenant": map[string]any{"id": b.tenant}}
 		}
 		if err := b.call(ctx, b.token, http.MethodPost, service+"v3/conversations", request, &opened); err != nil {
-			return "", "", settled(fmt.Errorf("Teams would not open a chat with %s: %w.", id, err))
+			return "", "", settled(fmt.Errorf("Teams failed to open a chat with %s: %w.", id, err))
 		}
 		b.mu.Lock()
 		b.chats[opened.ID] = conversation{Service: service, Kind: gateway.Direct, Tenant: b.tenant}
@@ -93,11 +91,11 @@ func (b *bot) target(ctx context.Context, chat gateway.Chat) (string, string, er
 		data, _ := json.MarshalIndent(b.chats, "", "  ")
 		b.mu.Unlock()
 		if err := fsx.Write(b.chatsPath(), data, 0o600); err != nil {
-			b.link.Log().Warn().Err(err).Msg("The chats of Teams could not be kept")
+			b.link.Log().Warn().Err(err).Msg("Failed to save Teams conversation list")
 		}
 		return service, opened.ID, nil
 	}
-	// A person a chat was opened with before is written to in that chat
+	// Reuse the existing 1:1 conversation ID when addressing a user by AAD object ID.
 	if known.Opened != "" {
 		id = known.Opened
 	}
@@ -107,7 +105,7 @@ func (b *bot) target(ctx context.Context, chat gateway.Chat) (string, string, er
 	return service, id, nil
 }
 
-// Wraps a refusal no later try mends, a chat the bot is not in or may not write in, so the host gives the message up
+// settled marks non-retryable 4xx Bot Framework/Graph errors as permanent gateway refusals.
 func settled(err error) error {
 	if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusNotFound ||
 		failed.Status == http.StatusBadRequest) {
@@ -116,7 +114,7 @@ func settled(err error) error {
 	return err
 }
 
-// Posts one activity into the chat and remembers it as the bot's own
+// post sends a Bot Framework activity and records its ID for reply detection.
 func (b *bot) post(ctx context.Context, chat gateway.Chat, activity map[string]any) (string, error) {
 	service, id, err := b.target(ctx, chat)
 	if err != nil {
@@ -138,11 +136,10 @@ func (b *bot) post(ctx context.Context, chat gateway.Chat, activity map[string]a
 	return posted.ID, nil
 }
 
-// The style of an action of a card each look of a choice is drawn in: Teams draws a positive action in its own colour and a
-// destructive one in red
+// styles maps gateway button styles to Adaptive Card action styles.
 var styles = map[string]string{gateway.ButtonGo: "positive", gateway.ButtonMain: "positive", gateway.ButtonStop: "destructive"}
 
-// A message of text as Teams takes it, with the choices under it as a card, each drawn as its look asks
+// message builds a Teams message activity with optional Adaptive Card buttons.
 func message(out gateway.Outgoing) map[string]any {
 	activity := map[string]any{"type": "message", "text": out.Text, "textFormat": "markdown"}
 	if out.Reply != "" {
@@ -172,7 +169,7 @@ func message(out gateway.Outgoing) map[string]any {
 	return activity
 }
 
-// Posts the message: its text with its choices, then each file the way the chat takes files
+// Send posts text/buttons and any attached files to a Teams chat or channel.
 func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	if out.Text != "" || len(out.Buttons) > 0 {
@@ -192,8 +189,7 @@ func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// Sends one file: a picture inside the message itself, a file with an address of its own as that address, and any other file offered
-// to the user in a chat with them alone or put into the files of a channel. Teams gives a bot no place for a file in a group chat
+// file sends an attachment inline (for small images), as a link/attachment (for remote URLs), via file consent (1:1), or via Graph upload (channel).
 func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (string, error) {
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	kind := strs.Filled(file.MIME, mime.TypeByExtension(strings.ToLower(filepath.Ext(name))), "application/octet-stream")
@@ -226,16 +222,15 @@ func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 	case gateway.Channel:
 		return b.share(ctx, chat, known, file.Path, name, info.Size())
 	}
-	return "", gateway.Refuse(errors.New("Teams gives a bot a place for files in a chat with one person and in a channel, and none in " +
-		"a group chat."))
+	return "", gateway.Refuse(errors.New("Teams supports file uploads in direct chats and channels, not in group chats."))
 }
 
-// Folder the files offered to people wait in
+// outbox returns the directory staging pending file consent copies.
 func (b *bot) outbox() string {
 	return filepath.Join(b.link.Folder(), "outbox")
 }
 
-// Removes the files nobody said yes to in time
+// sweep deletes expired file consent copies from the outbox directory.
 func (b *bot) sweep() {
 	entries, _ := os.ReadDir(b.outbox())
 	for _, entry := range entries {
@@ -245,8 +240,7 @@ func (b *bot) sweep() {
 	}
 }
 
-// Offers a file to the user: Teams asks them whether the bot may put it into their files, and the file is sent once they say yes. A
-// copy waits for that, as the file itself may be gone by then
+// offer stages a copy of the file and sends a Teams file consent card in a direct chat.
 func (b *bot) offer(ctx context.Context, chat gateway.Chat, path, name string, size int64) (string, error) {
 	if err := os.MkdirAll(b.outbox(), 0o700); err != nil {
 		return "", err
@@ -276,7 +270,7 @@ func (b *bot) offer(ctx context.Context, chat gateway.Chat, path, name string, s
 	time.AfterFunc(offerFor, func() { b.withdraw(word) })
 	id, err := b.post(ctx, chat, map[string]any{"type": "message", "attachments": []map[string]any{{
 		"contentType": "application/vnd.microsoft.teams.card.file.consent", "name": name, "content": map[string]any{
-			"description": "A file from the agent", "sizeInBytes": size, "acceptContext": map[string]any{"id": word},
+			"description": "File from agent", "sizeInBytes": size, "acceptContext": map[string]any{"id": word},
 			"declineContext": map[string]any{"id": word}}}}})
 	if err != nil {
 		b.withdraw(word)
@@ -284,7 +278,7 @@ func (b *bot) offer(ctx context.Context, chat gateway.Chat, path, name string, s
 	return id, err
 }
 
-// Forgets an offer and removes the copy that waited for it
+// withdraw removes a pending file offer and its staged copy.
 func (b *bot) withdraw(word string) (offer, bool) {
 	b.mu.Lock()
 	offered, ok := b.offers[word]
@@ -296,7 +290,7 @@ func (b *bot) withdraw(word string) (offer, bool) {
 	return offered, ok
 }
 
-// What a user answered an offered file with, and where Teams takes the file when they said yes
+// consent decodes the user's response to a Teams file consent card.
 type consent struct {
 	Action  string `json:"action"`
 	Context struct {
@@ -311,8 +305,7 @@ type consent struct {
 	} `json:"uploadInfo"`
 }
 
-// Takes a user's yes or no to an offered file: on a yes the file is put where Teams says and shown in the chat, and either way the
-// question is taken out of the chat
+// consented handles a user accepting or declining a file consent card, uploading the file on acceptance.
 func (b *bot) consented(a activity) {
 	var answer consent
 	json.Unmarshal(a.Value, &answer)
@@ -326,7 +319,7 @@ func (b *bot) consented(a activity) {
 		b.Delete(ctx, chat, a.ReplyTo)
 	}
 	if !ok {
-		b.post(ctx, chat, map[string]any{"type": "message", "text": "That file is no longer offered. Ask for it again."})
+		b.post(ctx, chat, map[string]any{"type": "message", "text": "That file offer has expired. Request it again."})
 		return
 	}
 	defer b.withdraw(answer.Context.ID)
@@ -334,8 +327,8 @@ func (b *bot) consented(a activity) {
 		return
 	}
 	if _, err := b.put(ctx, answer.Upload.UploadURL, offered.path); err != nil {
-		b.link.Log().Warn().Str("file", offered.name).Err(err).Msg("A file a user allowed could not be put into their files")
-		b.post(ctx, chat, map[string]any{"type": "message", "text": offered.name + " could not be sent here: " + strs.Full(err.Error())})
+		b.link.Log().Warn().Str("file", offered.name).Err(err).Msg("Failed to upload consented file to Teams")
+		b.post(ctx, chat, map[string]any{"type": "message", "text": "Failed to upload " + offered.name + ": " + strs.Full(err.Error())})
 		return
 	}
 	b.post(ctx, chat, map[string]any{"type": "message", "attachments": []map[string]any{{
@@ -344,8 +337,7 @@ func (b *bot) consented(a activity) {
 			"fileType": answer.Upload.FileType}}}})
 }
 
-// Puts the bytes of a file at an address that takes them in pieces, each saying which bytes of the whole it is, and gives what the
-// address answered the last piece with. No token goes along, as such an address carries its own leave
+// put uploads a file in pieceSize chunks using Content-Range headers to a pre-authenticated upload URL.
 func (b *bot) put(ctx context.Context, address, path string) ([]byte, error) {
 	source, err := os.Open(path)
 	if err != nil {
@@ -358,7 +350,7 @@ func (b *bot) put(ctx context.Context, address, path string) ([]byte, error) {
 	}
 	total := info.Size()
 	if total == 0 {
-		return nil, gateway.Refuse(errors.New("The file is empty of bytes, which Teams takes no file of."))
+		return nil, gateway.Refuse(errors.New("Cannot upload an empty file to Teams."))
 	}
 	var last []byte
 	piece := make([]byte, pieceSize)
@@ -383,7 +375,7 @@ func (b *bot) put(ctx context.Context, address, path string) ([]byte, error) {
 	return last, nil
 }
 
-// A file as the files of a channel keep it
+// driveItem represents a file uploaded to a channel's SharePoint files folder via Microsoft Graph.
 type driveItem struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -391,13 +383,13 @@ type driveItem struct {
 	ETag   string `json:"eTag"`
 }
 
-// The id Teams knows a kept file by, which is the first part of the mark its version carries
+// itemID extracts the SharePoint file GUID from an ETag string.
 var itemID = regexp.MustCompile(`[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`)
 
-// Puts a file into the folder of the channel's files and shows it in the channel
+// share uploads a file to the channel's SharePoint folder via Graph and posts a file info card in the channel.
 func (b *bot) share(ctx context.Context, chat gateway.Chat, known conversation, path, name string, size int64) (string, error) {
 	if known.Team == "" {
-		return "", gateway.Refuse(errors.New("Teams has not said which team the channel belongs to. Write to the bot there once, then ask again."))
+		return "", gateway.Refuse(errors.New("Unknown team for this channel. Send a message in the channel first, then try again."))
 	}
 	service := known.Service
 	if !strings.HasSuffix(service, "/") {
@@ -407,10 +399,10 @@ func (b *bot) share(ctx context.Context, chat gateway.Chat, known conversation, 
 		Group string `json:"aadGroupId"`
 	}
 	if err := b.call(ctx, b.token, http.MethodGet, service+"v3/teams/"+url.PathEscape(known.Team), nil, &team); err != nil {
-		return "", settled(fmt.Errorf("Teams would not tell which team the channel belongs to: %w.", err))
+		return "", settled(fmt.Errorf("Failed to look up channel team: %w.", err))
 	}
 	if team.Group == "" {
-		return "", gateway.Refuse(errors.New("Teams did not tell which team the channel belongs to, so its files can't be found."))
+		return "", gateway.Refuse(errors.New("Teams did not return the channel's team group ID, so its files folder cannot be located."))
 	}
 	var folder struct {
 		ID     string `json:"id"`
@@ -421,10 +413,10 @@ func (b *bot) share(ctx context.Context, chat gateway.Chat, known conversation, 
 	channel := b.graphBase + "/teams/" + url.PathEscape(team.Group) + "/channels/" + url.PathEscape(chat.ID) + "/filesFolder"
 	if err := b.call(ctx, b.graph, http.MethodGet, channel, nil, &folder); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusUnauthorized) {
-			return "", gateway.Refuse(errors.New("The bot may not put files into the channel. Grant its app registration the application " +
-				"permission Files.ReadWrite.All of Microsoft Graph, and have an administrator consent to it."))
+			return "", gateway.Refuse(errors.New("Permission denied uploading files to the channel. Grant the app registration the " +
+				"Microsoft Graph Files.ReadWrite.All application permission with admin consent."))
 		}
-		return "", settled(fmt.Errorf("The folder of the channel's files can't be found: %w.", err))
+		return "", settled(fmt.Errorf("Failed to find the channel files folder: %w.", err))
 	}
 	item := b.graphBase + "/drives/" + url.PathEscape(folder.Parent.Drive) + "/items/" + url.PathEscape(folder.ID) + ":/" + url.PathEscape(name)
 	var kept driveItem
@@ -444,7 +436,7 @@ func (b *bot) share(ctx context.Context, chat gateway.Chat, known conversation, 
 		request.Header.Set("Authorization", "Bearer "+bearer)
 		request.Header.Set("Content-Type", "application/octet-stream")
 		if err := wire.Do(b.client, request, &kept); err != nil {
-			return "", settled(fmt.Errorf("The file can't be put into the channel's files: %w.", err))
+			return "", settled(fmt.Errorf("Failed to upload file to channel folder: %w.", err))
 		}
 	} else {
 		var session struct {
@@ -452,23 +444,23 @@ func (b *bot) share(ctx context.Context, chat gateway.Chat, known conversation, 
 		}
 		asked := map[string]any{"item": map[string]any{"@microsoft.graph.conflictBehavior": "rename"}}
 		if err := b.call(ctx, b.graph, http.MethodPost, item+":/createUploadSession", asked, &session); err != nil {
-			return "", settled(fmt.Errorf("The channel's files would not take a file of that size: %w.", err))
+			return "", settled(fmt.Errorf("Failed to create channel file upload session: %w.", err))
 		}
 		last, err := b.put(ctx, session.URL, path)
 		if err != nil {
-			return "", fmt.Errorf("The file can't be put into the channel's files: %w.", err)
+			return "", fmt.Errorf("Failed to upload file to channel folder: %w.", err)
 		}
 		json.Unmarshal(last, &kept)
 	}
 	if kept.WebURL == "" {
-		return "", errors.New("The channel's files took the file and did not say where it is kept.")
+		return "", errors.New("Channel file upload succeeded without returning a webUrl.")
 	}
 	return b.post(ctx, chat, map[string]any{"type": "message", "attachments": []map[string]any{{
 		"contentType": "application/vnd.microsoft.teams.card.file.info", "contentUrl": kept.WebURL, "name": strs.Filled(kept.Name, name),
 		"content": map[string]any{"uniqueId": itemID.FindString(kept.ETag), "fileType": strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")}}}})
 }
 
-// Changes a message the bot posted to the text and choices given
+// Edit updates an existing bot activity in place.
 func (b *bot) Edit(ctx context.Context, chat gateway.Chat, target string, out gateway.Outgoing) error {
 	service, id, err := b.target(ctx, chat)
 	if err != nil {
@@ -481,7 +473,7 @@ func (b *bot) Edit(ctx context.Context, chat gateway.Chat, target string, out ga
 		service+"v3/conversations/"+url.PathEscape(id)+"/activities/"+url.PathEscape(target), activity, nil))
 }
 
-// Takes back a message the bot posted
+// Delete removes an existing bot activity.
 func (b *bot) Delete(ctx context.Context, chat gateway.Chat, target string) error {
 	service, id, err := b.target(ctx, chat)
 	if err != nil {
@@ -491,7 +483,7 @@ func (b *bot) Delete(ctx context.Context, chat gateway.Chat, target string) erro
 		service+"v3/conversations/"+url.PathEscape(id)+"/activities/"+url.PathEscape(target), nil, nil))
 }
 
-// Shows that the bot is writing
+// Typing sends a typing indicator activity to the chat.
 func (b *bot) Typing(ctx context.Context, chat gateway.Chat) error {
 	service, id, err := b.target(ctx, chat)
 	if err != nil {

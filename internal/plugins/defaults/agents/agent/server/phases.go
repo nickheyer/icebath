@@ -29,29 +29,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the turn does after a pass of context management before a model call
+// phase indicates the next step after a pre-API context pass.
 type phase int
 
 const (
-	// Goes on to the model call
+	// Proceed to the model call.
 	onward phase = iota
-	// The messages changed, so the step starts again from the stored ones without counting
+	// Re-read stored messages and restart the step.
 	anew
-	// The turn ends with the reply given
+	// End the turn with the returned reply.
 	finish
 )
 
-// Fresh compaction state of a turn as it starts
+// begin resets per-turn compaction and overflow recovery state.
 func (r *run) begin() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cx.attempts, r.cx.pressure, r.cx.blocked, r.cx.overflow, r.cx.timedOut = 0, 0, false, false, false
 	r.cx.shrink, r.cx.stripTools, r.cx.outputCap = 0, false, 0
-	// The price of an image is read again for the turn, which takes up what other sessions on the route learned since
+	// Refresh per-image pricing on the new turn to pick up updates from other sessions.
 	r.cx.imageOn = ""
 }
 
-// Whether a compaction asked for the prompt of the turn to be built again, which this call takes
+// rebuilt reports and clears the pending prompt-rebuild flag.
 func (r *run) rebuilt() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -60,7 +60,7 @@ func (r *run) rebuilt() bool {
 	return asked
 }
 
-// The messages as the next request sends them, pictures shrunk or tool pictures left out after a provider refused them
+// outgoing applies per-turn image shrinking and tool-image stripping to request messages.
 func (r *run) outgoing(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	r.mu.Lock()
 	shrink, strip := r.cx.shrink, r.cx.stripTools
@@ -74,13 +74,12 @@ func (r *run) outgoing(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return messages
 }
 
-// The messages of a request with the images of their oldest tool results taken out once the request would carry more images, or more image
-// data, than a provider takes in one. A result retired stays retired for the rest of the session, so the cached prompt is not rewritten back
+// evictImages strips images from older tool results once the request exceeds provider image limits, tracking retired IDs.
 func (a *Agent) evictImages(r *run, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return contexts.EvictToolImages(messages, &r.cx.retired, r.sessionID())
 }
 
-// Output tokens the next request asks for: the model's own, clamped after a provider stated less room
+// outputCap returns own clamped to any provider-imposed output token limit.
 func (r *run) outputCap(own int) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -90,9 +89,7 @@ func (r *run) outputCap(own int) int {
 	return own
 }
 
-// Size of the next request in tokens: the provider's count of the newest request with what came since estimated, otherwise an estimate of
-// the whole, images at the price learned for the step's route and reasoning at what its wire replays. Whether it rests on the provider's
-// count. The history is the session's messages as stored, which the count's anchor fingerprints
+// pressure estimates the next request's token count using the anchored provider count if valid, or a full request estimate.
 func (r *run) pressure(history, system, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool) {
 	p := r.pricing()
 	if tokens, held, _ := p.anchored(history); held {
@@ -102,12 +99,11 @@ func (r *run) pressure(history, system, messages []*sessionsv1.Message, definiti
 	return tokens, false
 }
 
-// Takes what the newest model call took: the price of an image learned from it, the engine told, the count it gave kept with the session as
-// the start of later ones, and the attempts of the turn given back once a compaction it confirms cleared the trigger
+// observe records usage from a completed model call, updates image pricing and anchors, and notifies the context engine.
 func (a *Agent) observe(r *run, engine contexts.Engine, usage *provider.Usage, history []*sessionsv1.Message) {
 	var anchor *contexts.Anchor
 	if usage != nil {
-		// The price is learned on the count of the request before, which the new count replaces
+		// Calibrate per-image pricing against the previous anchor before replacing it.
 		a.calibrate(r, usage, history)
 		anchor = contexts.Capture(int(usage.Prompt()), int(usage.Output), history)
 		if usage.CacheRead+usage.CacheWrite > 0 {
@@ -126,13 +122,11 @@ func (a *Agent) observe(r *run, engine contexts.Engine, usage *provider.Usage, h
 		}
 		r.mu.Unlock()
 	}
-	// The dials of the session's window follow every call: its context and what its calls cost
+	// Notify watchers of updated context and cost metrics.
 	a.changed(r)
 }
 
-// Learns what one image costs on the route that answered from the provider's count of the request (upstream calibrate_from_usage): while
-// the count of the request before still holds for the messages, what the new count gives beyond it and the text since, shared among the
-// images the messages since brought. The price learned holds for the rest of the turn and is kept for later sessions
+// calibrate infers per-image token cost from the delta between consecutive provider usage counts.
 func (a *Agent) calibrate(r *run, usage *provider.Usage, history []*sessionsv1.Message) {
 	host, prompt, p := a.models.Host(), int(usage.Prompt()), r.pricing()
 	r.mu.Lock()
@@ -160,8 +154,7 @@ func (a *Agent) calibrate(r *run, usage *provider.Usage, history []*sessionsv1.M
 		strs.Thousands(each), strs.Thousands(learned), last.route.Model, httpx.BaseHost(last.route.BaseURL))
 }
 
-// Sets the provider's count the session's context is measured from, nil forgetting it once the messages changed under it, kept with the
-// session for the next process to start from
+// anchor updates and persists the provider usage anchor for r (nil clears it).
 func (a *Agent) anchor(r *run, anchor *contexts.Anchor) {
 	r.mu.Lock()
 	unchanged := r.cx.usage == nil && anchor == nil
@@ -175,7 +168,7 @@ func (a *Agent) anchor(r *run, anchor *contexts.Anchor) {
 	}
 }
 
-// Takes up the count kept with the session when the run has none and the messages still begin with what it priced
+// restoreAnchor loads a persisted usage anchor when the run's usage anchor is unset and history still matches.
 func (a *Agent) restoreAnchor(ctx context.Context, r *run, history []*sessionsv1.Message) {
 	r.mu.Lock()
 	held := r.cx.usage != nil
@@ -196,15 +189,13 @@ func (a *Agent) restoreAnchor(ctx context.Context, r *run, history []*sessionsv1
 	}
 }
 
-// Size of the session's context for the views of it: the provider's count with what came since estimated, otherwise an estimate; whether
-// any of it is estimated
+// occupancy returns the estimated context size in tokens and whether any portion is estimated.
 func (a *Agent) occupancy(ctx context.Context, r *run, history []*sessionsv1.Message) (int, bool) {
 	a.restoreAnchor(ctx, r, history)
 	return r.measured(history, transcriptMark{})
 }
 
-// Whether the session's record keeps a count of the provider's under its model settings, which restoreAnchor would take up: false only
-// where the store's own reading of it would find none
+// keepsAnchor reports whether session's model config contains a persisted usage anchor.
 func keepsAnchor(session *sessionsv1.Session) bool {
 	if session.GetModelConfig() == "" {
 		return false
@@ -217,17 +208,15 @@ func keepsAnchor(session *sessionsv1.Session) bool {
 	return len(kept) > 0 && kept[0] == '{'
 }
 
-// Size of the session's context the messages make on the count the run holds, as occupancy gives it: the last size worked out when the
-// count is the same and the messages say the same, which gives the same size again, otherwise worked out again and kept for the next time.
-// The mark is where the transcript stood as the store told it before the messages were read, kept with the size when it is known
+// measured returns the cached context size for history if inputs match, or recomputes and caches it.
 func (r *run) measured(history []*sessionsv1.Message, at transcriptMark) (int, bool) {
 	p := r.pricing()
 	r.mu.Lock()
 	last, built, request := r.sized, r.system, r.sent
 	r.mu.Unlock()
-	// A size estimated before the model's tokenizer was at hand is worked out again once it is
+	// Recompute if a model tokenizer is now available for a previously estimated size.
 	if last.set && last.priced(p, built, request) && last.holds(history) && !(last.estimated && p.counter != nil && p.counter.By() != "") {
-		// The messages read after the mark say what the size kept was worked out from, so the size stands under the mark
+		// Update the transcript mark when history matches.
 		if at.known && last.mark != at {
 			last.mark = at
 			r.mu.Lock()
@@ -248,10 +237,7 @@ func (r *run) measured(history []*sessionsv1.Message, at transcriptMark) (int, b
 	return tokens, estimated
 }
 
-// unmoved returns the context size saved at the last calculation while the transcript mark is unchanged and the size rests on the same
-// usage count, image price, replayed reasoning and request around the messages. A restoring run without a usage count takes its count from
-// the record, so the saved size is not reused then. An estimated size is not reused when the model's tokenizer is available. It returns
-// false in those cases and when the store did not report a mark.
+// unmoved returns the cached context size if the transcript mark and pricing inputs are unchanged.
 func (r *run) unmoved(at transcriptMark, restoring bool) (int, bool, bool) {
 	if !at.known {
 		return 0, false, false
@@ -261,24 +247,21 @@ func (r *run) unmoved(at transcriptMark, restoring bool) (int, bool, bool) {
 	last := r.sized
 	held := last.set && last.mark == at && last.priced(p, r.system, r.sent) && !(p.anchor == nil && restoring)
 	r.mu.Unlock()
-	// A size estimated before the model's tokenizer was at hand is worked out again once it is
+	// Recompute if a model tokenizer is now available.
 	if !held || last.estimated && p.counter != nil && p.counter.By() != "" {
 		return 0, false, false
 	}
 	return last.tokens, last.estimated, true
 }
 
-// Where the transcript of a session stood as the store told it: the database it was read from, the session, how many messages it stored,
-// the highest id among them and the count its edits in place move. Of the same database and session, the same mark is the same messages
+// transcriptMark snapshots store state (database, session, count, last ID, revision) to detect history changes.
 type transcriptMark struct {
 	database, session     string
 	count, last, revision int64
 	known                 bool
 }
 
-// Where the transcript of the session stands now, unknown when the store could not tell. The database is named before the mark is read,
-// so a file the store opens in place of another after the name is read leaves a mark that the next look, which reads the new name, finds
-// moved
+// markOf reads the current transcriptMark for id, returning unknown if the store fails.
 func markOf(ctx context.Context, store sessions.Store, id string) transcriptMark {
 	database := store.Database()
 	count, last, revision, err := store.TranscriptMark(ctx, id)
@@ -288,10 +271,7 @@ func markOf(ctx context.Context, store sessions.Store, id string) transcriptMark
 	return transcriptMark{database: database, session: id, count: count, last: last, revision: revision, known: true}
 }
 
-// Size of the context the messages make, as the trigger of a compression weighs the next request: the provider's count with what came
-// since counted when the count still holds for them, otherwise a request of them with the system prompt the run built and the tools of the
-// request it last sent (upstream _preflight_request_tokens), each count made with the model's own tokenizer where the counter has it and
-// estimated otherwise, priced as p prices them. Whether any of it is estimated
+// contextSize computes the context token count from an anchored usage count or a full request estimate.
 func contextSize(p pricing, built *system, last *sentRequest, history []*sessionsv1.Message) (int, bool) {
 	if tokens, held, estimated := p.anchored(history); held {
 		return tokens, estimated
@@ -308,7 +288,7 @@ func contextSize(p pricing, built *system, last *sentRequest, history []*session
 			route = last.route
 		}
 		head = noted(built.messages(route, route), history)
-	// A run whose prompt is built again at its next turn, as after a compaction, prices the system messages its last request started with
+	// Fall back to system messages from the last sent request while r.system is cleared.
 	case last != nil && last.request != nil:
 		for _, m := range last.request.Messages {
 			if m.GetRole() != sessionsv1.Role_ROLE_SYSTEM {
@@ -322,10 +302,7 @@ func contextSize(p pricing, built *system, last *sentRequest, history []*session
 	return tokens, !exact
 }
 
-// A size of the session's context worked out, with the count it rested on, the price of an image and the reasoning replayed it priced the
-// messages with, the system prompt and the request around them, what of each message it was worked out from and where the transcript stood
-// as they were read, when the store told it. A count is never changed once taken, so the same count is the same pointer, and so are the
-// system prompt and the request
+// sizing caches a computed context token count along with the inputs and message fingerprints used.
 type sizing struct {
 	anchor    *contexts.Anchor
 	image     int
@@ -339,15 +316,12 @@ type sizing struct {
 	mark      transcriptMark
 }
 
-// Whether the size was worked out on the count, the price of an image, the reasoning replayed, the system prompt and the request it would be
-// now
+// priced reports whether s matches the current pricing, system prompt, and last sent request.
 func (s sizing) priced(p pricing, built *system, last *sentRequest) bool {
 	return s.anchor == p.anchor && s.image == p.price() && s.replay.same(p.replay) && s.system == built && s.sent == last
 }
 
-// What of a message the size of a context is worked out from, both by the estimate and by the fingerprints of a count: its id, which
-// replayed reasoning is priced by, its role, its text and the text the model was sent, the call it answers and its tool, its reasoning, the
-// calls it makes and how many pictures it carries
+// sizedMessage snapshots the message fields relevant to token estimation and anchor matching.
 type sizedMessage struct {
 	id                                   int64
 	role                                 sessionsv1.Role
@@ -356,7 +330,7 @@ type sizedMessage struct {
 	media                                int
 }
 
-// What of the message the size of a context is worked out from
+// sizedOf builds a sizedMessage snapshot from m.
 func sizedOf(m *sessionsv1.Message) sizedMessage {
 	out := sizedMessage{id: m.GetId(), role: m.GetRole(), text: m.GetText(), sent: m.GetSent(), answers: m.GetToolCallId(), tool: m.GetToolName(),
 		reasoning: m.GetReasoning(), media: len(m.GetMedia())}
@@ -369,7 +343,7 @@ func sizedOf(m *sessionsv1.Message) sizedMessage {
 	return out
 }
 
-// Whether the messages say what the size was worked out from, each in its place
+// holds reports whether history matches the cached message snapshots in order.
 func (s sizing) holds(history []*sessionsv1.Message) bool {
 	if len(s.messages) != len(history) {
 		return false
@@ -382,7 +356,7 @@ func (s sizing) holds(history []*sessionsv1.Message) bool {
 	return true
 }
 
-// Whether the message says what this was taken from
+// is reports whether m matches the cached sizedMessage snapshot.
 func (k sizedMessage) is(m *sessionsv1.Message) bool {
 	calls := m.GetToolCalls()
 	if k.id != m.GetId() || k.role != m.GetRole() || k.text != m.GetText() || k.sent != m.GetSent() || k.answers != m.GetToolCallId() ||
@@ -397,8 +371,7 @@ func (k sizedMessage) is(m *sessionsv1.Message) bool {
 	return true
 }
 
-// Compaction as a turn starts: a session resumed after the idle limit compacted when it is over the floor the last compaction raised, then
-// passes while the request is over the trigger, up to max_attempts. An engine that keeps its own budget asked for one below it
+// turnStart runs idle and preflight compaction checks at the start of a turn.
 func (a *Agent) turnStart(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, idle time.Duration,
 	messages []*sessionsv1.Message, tokens int, anchored bool, measure func() int) (phase, error) {
 	enabled := settings.GetBool(contextsconfig.Enabled)
@@ -432,7 +405,7 @@ func (a *Agent) turnStart(ctx context.Context, r *run, settings *config.Config, 
 				return anew, err
 			}
 			if done.stored {
-				// The preflight below weighs what the idle compaction left
+				// Re-measure token count after idle compaction for the preflight check below.
 				idled, tokens, anchored, status = true, measure(), false, engine.Status()
 			}
 		}
@@ -470,7 +443,7 @@ func (a *Agent) turnStart(ctx context.Context, r *run, settings *config.Config, 
 	if idled {
 		return anew, nil
 	}
-	// On a cache known to be cold the history before the turn's message is pruned, which breaks nothing, and the step reads what it stored
+	// Prune older turns when the prompt cache is cold.
 	if a.cacheCold(r) {
 		if stored, err := a.coldPrune(ctx, r, settings, env, engine, tokens); err != nil || stored {
 			return anew, err
@@ -486,8 +459,7 @@ func contextsOr(n int) string {
 	return strs.Thousands(n)
 }
 
-// Passes at the start of a turn while the request is over the trigger, up to max_attempts. A turn whose request can't be brought under
-// the window fails before its model call
+// preflight compacts history repeatedly while above threshold, failing closed if the request cannot fit.
 func (a *Agent) preflight(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int,
 	measure func() int) (phase, error) {
 	status := engine.Status()
@@ -543,9 +515,7 @@ func (a *Agent) preflight(ctx context.Context, r *run, settings *config.Config, 
 	return onward, nil
 }
 
-// Stops a turn before its model call when its compression timed out and the request is not known to fit the model's window, a window
-// nobody knows included, or when it could not shrink a request over the window and nothing holds it off for a moment. The turn ends as one
-// whose session no longer fits the model
+// failClosed returns an exhaustedWindow error when preflight compaction times out or cannot fit the request in the window.
 func (a *Agent) failClosed(ctx context.Context, r *run, env *contexts.Env, tokens int) error {
 	r.mu.Lock()
 	timedOut, deferred := r.cx.timedOut, r.cx.deferred
@@ -566,13 +536,12 @@ func (a *Agent) failClosed(ctx context.Context, r *run, env *contexts.Env, token
 		return nil
 	}
 	_, _, err := unfit(ctx, agentfailure.ExitCompressionSpent, fmt.Sprintf("Summarizing could not bring this session, at about %s tokens, "+
-		"under the %s the model can read, so nothing was sent to the model. Start a new session with /new, because this one can't be made "+
+		"under %s tokens (the model limit), so nothing was sent to the model. Start a new session with /new, because this one can't be made "+
 		"smaller.", strs.Thousands(tokens), strs.Thousands(env.Window)))
 	return err
 }
 
-// Compaction before a model call later in the turn, when the request grew over the trigger or a provider refused the last one for its
-// size. The reply the turn ends with when it can't go on
+// preAPI compacts history before an API call when over threshold or recovering from a provider size refusal.
 func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, messages []*sessionsv1.Message,
 	tokens int, anchored bool) (phase, string, error) {
 	status := engine.Status()
@@ -627,7 +596,7 @@ func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env
 		timedOut := r.cx.timedOut
 		r.mu.Unlock()
 		if timedOut {
-			// A provider that refused the request for its size proved it does not fit, whatever the estimate says
+			// A provider size refusal proves the request does not fit, regardless of local estimates.
 			if overflow || env.Window <= 0 || tokens > env.Window {
 				_, _, err := unfit(ctx, agentfailure.ExitCompressionTimeout, compressionTimeoutReply)
 				return finish, "", err
@@ -648,8 +617,7 @@ func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env
 				r.mu.Unlock()
 				break
 			}
-			// A request the provider refused for its size is weighed again, so the next pass, the cooldown its failure armed or the spent
-			// attempts decide how the turn goes on
+			// Re-evaluate after a failed overflow recovery so the next pass or cooldown handles it.
 			if overflow {
 				return anew, "", nil
 			}
@@ -676,8 +644,7 @@ func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env
 	return onward, "", nil
 }
 
-// Compaction after a round of tool results pushed the request over the trigger, otherwise the warning that it is held off and the early
-// trim of old tool output. The reply the turn ends with when the compaction leaves nothing to answer
+// postTool runs compaction or proactive tool-result pruning after tool execution.
 func (a *Agent) postTool(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int) (string, error) {
 	status := engine.Status()
 	if status.Awaiting || !settings.GetBool(contextsconfig.Enabled) {
@@ -719,21 +686,17 @@ func (a *Agent) postTool(ctx context.Context, r *run, settings *config.Config, e
 	return "", err
 }
 
-// How a prune of the session's stored messages is asked for
+// pruneAsk configures how prune selects and stores pruned messages.
 type pruneAsk struct {
-	// The provider's cache of the prompt expired, so the prune breaks no cache: it needs no trigger and frees less
+	// Prompt cache is expired, so pruning does not invalidate cached prefixes.
 	cold bool
-	// A turn runs, whose messages from its user message on are kept whole
+	// Preserve messages from the current turn's user message onward.
 	running bool
-	// Only the messages before the running turn's user message are pruned, each rewritten where it is stored, so that message and those
-	// after it stay as they are stored
+	// Prune only messages before the current turn's user message in place.
 	before bool
 }
 
-// Early trim of old tool output, stored in place of the messages it shortens. tokens is the size of the request as last measured, 0 to weigh
-// it on the messages read. Withheld while summaries require a memory checkpoint, as the trim rewrites stored messages with no checkpoint
-// before it. The stored messages the trim changed by the id each was read under, nil when it stored none. The originals it archived for a
-// trim that was certainly not stored are deleted, those of a trim whose store failed otherwise stay, as the transcript may point at them
+// prune trims old tool outputs using the context engine and persists the changes unless checkpoints are required.
 func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int,
 	ask pruneAsk) (map[int64]*sessionsv1.Message, error) {
 	gated := settings.GetBool(contextsconfig.CheckpointRequired)
@@ -763,7 +726,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	messages, start := history, -1
 	switch {
 	case ask.before:
-		// Nothing comes before a turn that opens the session, and nothing is known to come before one whose message is not found
+		// Skip before-turn pruning on the first turn or when the turn's starting message is missing.
 		at := r.turnMessage(ctx, history)
 		if at <= 0 || at >= len(history) {
 			return nil, nil
@@ -783,11 +746,10 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	}
 	var stored, kept bool
 	if ask.before {
-		// A message the full rewrite stores again comes back under a new id, the running turn's own among them, so only a rewrite in place
-		// stores this prune
+		// Full rewrites reassign message IDs including the active turn, so before-turn prunes require in-place writes.
 		var settled bool
 		if stored, settled, err = a.rewritePruned(ctx, r, store, env, messages, pruned, patch); !settled {
-			log.Info().Msgf("Cold prune at the start of the turn skipped: the pruned messages can't be rewritten where they are stored (session %s)",
+			log.Info().Msgf("Cold prune at turn start skipped: messages cannot be rewritten in place (session %s)",
 				env.Session)
 			err = nil
 		}
@@ -796,7 +758,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 		stored, kept, err = a.storePruned(ctx, r, store, env, messages, pruned, revision, patch)
 	}
 	engine.Pruned(stored, kept)
-	// A stream that took no write because an earlier one failed wrote nothing of this prune either
+	// Discard newly written archive files when the prune was not stored.
 	if _, stopped := errors.AsType[*workers.Stopped](err); !stored && (err == nil || stopped) {
 		tools.DiscardArchives(writtenArchives(settings, messages, pruned))
 	}
@@ -814,7 +776,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	a.anchor(r, nil)
 	a.tools.Compacted(settings, env.Session)
 	a.publish(ctx, r, settings, hooks.PruneRecord(env.Session, before, after, len(pruned), count), env.Session)
-	// The windows see the smaller context at once, as after every other rewrite of the history
+	// Refresh context indicators immediately after rewriting history.
 	a.changed(r)
 	changed := map[int64]*sessionsv1.Message{}
 	if len(pruned) == len(messages) {
@@ -827,9 +789,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	return changed, nil
 }
 
-// Withholds a prune while summaries require a memory checkpoint: the prune rewrites stored messages between compactions with no checkpoint
-// before it, so the summary, which waits for its checkpoint, stays the only change that loses context. A prune that would have run past the
-// early trim size is warned of once for the session
+// withhold blocks proactive pruning while checkpoints are required so summaries remain the sole context-reducing path.
 func (r *run) withhold(settings *config.Config, tokens int) {
 	if trigger := settings.GetInt(contextsconfig.PruneTokens); trigger <= 0 || tokens < trigger {
 		return
@@ -839,16 +799,12 @@ func (r *run) withhold(settings *config.Config, tokens int) {
 	r.cx.withheld = true
 	r.mu.Unlock()
 	if !told {
-		log.Warn().Msgf("%s is on, so the early trim of old tool results is withheld and the summary that waits for a memory checkpoint stays "+
-			"the only change that loses context. If no checkpoint can be saved, the session stops rather than losing context nothing saved "+
-			"(session %s)", contextsconfig.CheckpointRequired, r.sessionID())
+		log.Warn().Msgf("%s is enabled, so proactive tool-result pruning is withheld to preserve checkpoint-gated summaries (session %s)",
+			contextsconfig.CheckpointRequired, r.sessionID())
 	}
 }
 
-// Index in the history of the user message the running turn started with (upstream reanchor_current_turn_user_idx): the row the turn
-// stored, else the newest user message holding the text the turn was sent, else the newest a user sent to act on. Guidance given during the
-// turn is never its start, and of a message that carries a summary only what the user wrote counts. len(history), which names no message,
-// when none is found, so a prune that keeps the running turn whole skips the round
+// turnMessage returns the index of the user message that started the current turn, or len(history) if not found.
 func (r *run) turnMessage(ctx context.Context, history []*sessionsv1.Message) int {
 	r.mu.Lock()
 	row := r.turnRow
@@ -896,7 +852,7 @@ func (r *run) turnMessage(ctx context.Context, history []*sessionsv1.Message) in
 	return len(history)
 }
 
-// Archives a prune wrote for the rows it changed: the pointer each such row gained, less an archive the row's own call read back
+// writtenArchives returns unreferenced archive file paths created by a prune.
 func writtenArchives(cfg *config.Config, history, pruned []*sessionsv1.Message) []string {
 	read := map[string]bool{}
 	for _, m := range history {
@@ -924,10 +880,7 @@ func writtenArchives(cfg *config.Config, history, pruned []*sessionsv1.Message) 
 	return paths
 }
 
-// Prune at the start of a turn on an expired cache, which a rewrite of the history breaks nothing of (upstream turn_start_cold_prune): only
-// the messages before the running turn's user message, each rewritten where it is stored, as that message is stored already. Not while
-// compression is off or the passes before the model call stopped shrinking the request. The caller runs it once nothing compressed and the
-// cache is known to be cold. Whether it stored one
+// coldPrune prunes prior turns in place at the start of a turn when the prompt cache is cold.
 func (a *Agent) coldPrune(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int) (bool,
 	error) {
 	r.mu.Lock()
@@ -940,10 +893,7 @@ func (a *Agent) coldPrune(ctx context.Context, r *run, settings *config.Config, 
 	return changed != nil, err
 }
 
-// Before a request on a route that has not answered this prefix yet, the cold prune of the stored messages, the running turn kept whole
-// (upstream route_change_offload): the route's first request writes the whole prefix to its cache anyway, so the rewrite breaks nothing.
-// Once for each route until a reply reads or writes the provider's cache again. The messages of the request, each stored message the prune
-// changed in its pruned form
+// routeOffload prunes stored history once before the first request on a new route, preserving the active turn.
 func (a *Agent) routeOffload(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine,
 	messages []*sessionsv1.Message) []*sessionsv1.Message {
 	if engine == nil || len(messages) == 0 || !settings.GetBool(contextsconfig.Enabled) || !a.cacheMoved(r) {
@@ -959,7 +909,7 @@ func (a *Agent) routeOffload(ctx context.Context, r *run, settings *config.Confi
 	}
 	changed, err := a.prune(ctx, r, settings, env, engine, 0, pruneAsk{cold: true, running: true})
 	if err != nil {
-		log.Debug().Str("session", env.Session).Err(err).Msg("The offload before a request on a changed route could not read the session")
+		log.Debug().Str("session", env.Session).Err(err).Msg("Failed to read session during route-change offload")
 		return messages
 	}
 	if len(changed) == 0 {
@@ -971,7 +921,7 @@ func (a *Agent) routeOffload(ctx context.Context, r *run, settings *config.Confi
 		if !ok || m.GetId() <= 0 {
 			continue
 		}
-		// A pruned result that still carries images keeps the images the passes of the request left it
+		// Keep media attached to the in-flight message after pruning.
 		shown := sent([]*sessionsv1.Message{pruned})[0]
 		if len(shown.GetMedia()) > 0 {
 			shown = proto.CloneOf(shown)
@@ -982,9 +932,7 @@ func (a *Agent) routeOffload(ctx context.Context, r *run, settings *config.Confi
 	return out
 }
 
-// The cold prune of an idle session whose prompt cache is over (upstream offload_cold_history), run by the cache edge so the session is
-// small already when the user comes back: the prune a return after the cache expired runs, of every stored message, as no turn runs. Not
-// while a reply or a compression runs, which keep the session within its window themselves. Whether it stored one
+// offloadCold prunes an idle session's history when its prompt cache expires.
 func (a *Agent) offloadCold(ctx context.Context, r *run, settings *config.Config) (bool, error) {
 	if !settings.GetBool(contextsconfig.Enabled) {
 		return false, nil
@@ -1008,12 +956,7 @@ func (a *Agent) offloadCold(ctx context.Context, r *run, settings *config.Config
 	return changed != nil, err
 }
 
-// Stores what a prune shortened, and whether it stored it. Each stored message the prune changed is rewritten where it is stored, its
-// original kept for the user, and every other message stays as it is. A change the store can't name exactly stores the whole pruned list
-// through rewrite instead. Nothing is stored when another writer changed a pruned message after it was read, or changed the transcript in
-// place since the revision the full rewrite holds, because the next step reads the newer transcript. The patch is stored in the write that
-// stores the messages on either path, and kept tells whether it was. A turn that writes through its receipt stream has no write there that
-// rewrites a row where it is stored, so its prune is stored whole as the stream's compaction, the write upstream's worker sends it as
+// storePruned persists pruned messages in place when possible, falling back to a full rewrite unless the transcript changed concurrently.
 func (a *Agent) storePruned(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, pruned []*sessionsv1.Message,
 	revision int64, patch map[string]any) (bool, bool, error) {
 	stored, settled, refused := a.rewritePruned(ctx, r, store, env, history, pruned, patch)
@@ -1021,12 +964,12 @@ func (a *Agent) storePruned(ctx context.Context, r *run, store sessions.Store, e
 		return stored, stored, refused
 	}
 	if refused != nil {
-		log.Info().Msgf("Proactive prune: in-place rewrite refused (%v); using the full rewrite (session %s)", refused, env.Session)
+		log.Info().Msgf("Proactive prune: in-place rewrite refused (%v); using full rewrite (session %s)", refused, env.Session)
 	}
 	if err := a.rewrite(ctx, r, store, env, history, pruned, revision, patch); err != nil {
-		// A stream that took no write because an earlier one failed is a failure of the store, whatever that failure was
+		// Any non-row-staleness error from a receipt stream is a store failure.
 		if _, stopped := errors.AsType[*workers.Stopped](err); !stopped && errors.Is(err, fault.ErrHeldRowRewritten) {
-			log.Info().Msgf("Proactive tool-result prune skipped: the transcript changed in place after it was read (session %s)", env.Session)
+			log.Info().Msgf("Proactive tool-result prune skipped: transcript changed after read (session %s)", env.Session)
 			return false, false, nil
 		}
 		return false, false, err
@@ -1034,9 +977,7 @@ func (a *Agent) storePruned(ctx context.Context, r *run, store sessions.Store, e
 	return true, true, nil
 }
 
-// Stores a prune by rewriting each stored message it changed where it is stored, the patch in the same write: whether it stored it, and
-// whether that settles the prune. It does not where the changes can't be rewritten where they are, as the pruned list is of another shape or
-// the run writes through a receipt stream, nor where the store could not name a change exactly, which it then gives as the error
+// rewritePruned updates modified messages in place, returning (stored, settled, err).
 func (a *Agent) rewritePruned(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, pruned []*sessionsv1.Message,
 	patch map[string]any) (bool, bool, error) {
 	changes, inPlace := prunedChanges(history, pruned)
@@ -1049,10 +990,9 @@ func (a *Agent) rewritePruned(ctx context.Context, r *run, store sessions.Store,
 	switch {
 	case err == nil:
 		return true, true, nil
-	// A stale row is a kind of unresolved one, so it is told apart first: the full rewrite never stores a transcript another writer moved
-	// past
+	// Check stale-row errors before unresolved errors so full rewrite never overwrites newer writes.
 	case errors.Is(err, fault.ErrPruneRowStale):
-		log.Info().Msgf("Proactive tool-result prune skipped: a pruned message changed in the store after it was read (session %s)",
+		log.Info().Msgf("Proactive tool-result prune skipped: a target message changed after read (session %s)",
 			env.Session)
 		return false, true, nil
 	case errors.Is(err, fault.ErrPruneRowUnresolved):
@@ -1061,8 +1001,7 @@ func (a *Agent) rewritePruned(ctx context.Context, r *run, store sessions.Store,
 	return false, true, err
 }
 
-// Each stored message a prune changed, with the message as it was read, and whether the changes can be rewritten where they are stored:
-// the pruned list holds one message for each message read, in the same order, and every message read is stored
+// prunedChanges computes in-place message diffs when history and pruned have matching lengths and stored IDs.
 func prunedChanges(history, pruned []*sessionsv1.Message) ([]sessions.PrunedChange, bool) {
 	if len(history) != len(pruned) {
 		return nil, false
@@ -1080,10 +1019,7 @@ func prunedChanges(history, pruned []*sessionsv1.Message) ([]sessions.PrunedChan
 	return changes, true
 }
 
-// Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the user. The patch changes the
-// session's model settings in the same write. Refused with sessions.ErrStale when a message read was changed in place since the revision
-// the messages were read at. While the run writes through a receipt stream, the rewrite is the stream's compaction under no summary lock,
-// which the messages read fence in its write
+// rewrite persists rewritten history via Compact or the receipt stream compaction path.
 func (a *Agent) rewrite(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, rewritten []*sessionsv1.Message,
 	revision int64, patch map[string]any) error {
 	r.writing.Lock()
@@ -1096,8 +1032,7 @@ func (a *Agent) rewrite(ctx context.Context, r *run, store sessions.Store, env *
 	return store.Compact(ctx, env.Session, through, revision, stored, history, patch)
 }
 
-// Work at the end of a turn: an engine that folds each finished exchange into a running summary told, its result stored, and a summary
-// prepared ahead of the next compaction once the session nears the trigger
+// finished runs turn-end context engine maintenance and preparation.
 func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine) error {
 	store, err := a.store()
 	if err != nil {
@@ -1122,11 +1057,11 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 	switch {
 	case result != nil && len(result.Messages) > 0 && !same(history, result.Messages):
 		if err := a.rewrite(ctx, r, store, env, history, result.Messages, revision, nil); err != nil {
-			log.Warn().Str("session", env.Session).Err(err).Msg("Could not store the context the engine rewrote at the end of the turn")
+			log.Warn().Str("session", env.Session).Err(err).Msg("Failed to store turn-end context rewrite")
 			_, stopped := errors.AsType[*workers.Stopped](err)
 			stale := !stopped && (errors.Is(err, fault.ErrHeldRowRewritten) || errors.Is(err, fault.ErrCompressionPublishRefused))
 			engine.Settled(contexts.Outcome{Failure: err.Error(), Stale: stale, Finished: true})
-			// A store that moved on since the history was read skips the pass, any other failure to store it fails it
+			// Treat concurrent transcript updates as stale generation rather than failure.
 			outcome := "summarize_failed"
 			if result.Record.Method == "micro_defrag" {
 				outcome = "defrag_failed"
@@ -1139,12 +1074,12 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 		} else {
 			engine.Settled(contexts.Outcome{Stored: true, Size: r.pricing().sized(result.Messages), Finished: true})
 			a.anchor(r, nil)
-			// The messages the rewrite replaced are memory no longer used, which goes back to the system
+			// Trim cached memory for replaced messages.
 			if a.contexts != nil {
 				a.contexts.Trim(settings, contexts.Trimming{Reason: contexts.TrimSummary})
 			}
 			a.tools.Compacted(settings, env.Session)
-			// A stored rewrite is a committed pass, whatever engine made it
+			// Any stored rewrite counts as a committed pass.
 			outcome := "absorbed"
 			if result.Record.Method == "micro_defrag" {
 				outcome = "defrag"
@@ -1155,11 +1090,11 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 			history = result.Messages
 		}
 	case result != nil && result.Record.Failure != "":
-		// A pass whose summary failed, or that skipped an exchange it failed on too often, rewrote nothing
+		// Record failures for passes that wrote no messages.
 		a.publish(ctx, r, settings, microRecord(r.pricing(), engine, env.Session, result.Record.Failure, history, history,
 			result.Record.AuxModel, time.Since(began)), env.Session)
 	case result != nil && result.Record.Method == "micro_defrag":
-		// A defrag that found no stored marker to write again changed the rolling summary alone, a committed pass all the same
+		// A defrag that only updated the rolling summary still counts as a committed pass.
 		a.publish(ctx, r, settings, microRecord(r.pricing(), engine, env.Session, "defrag", history, history, result.Record.AuxModel,
 			time.Since(began)), env.Session)
 	}
@@ -1167,8 +1102,7 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 	return nil
 }
 
-// The record of a micro pass at the end of a turn: what it came to, the history before it and after it, both priced as p prices them, the
-// summary model and how long it took with its store
+// microRecord builds the hook payload for a turn-end micro pass.
 func microRecord(p pricing, engine contexts.Engine, session, outcome string, before, after []*sessionsv1.Message, aux string,
 	took time.Duration) map[string]any {
 	status := engine.Status()
@@ -1177,7 +1111,7 @@ func microRecord(p pricing, engine contexts.Engine, session, outcome string, bef
 		"threshold_tokens": status.Threshold, "context_limit": status.Window, "aux_model": aux})
 }
 
-// Whether the newest message the model is sent is a summary carrying no request of the user, which the model would answer as one
+// handoffOnly reports whether the latest user-role message is a handoff summary with no user prompt.
 func (a *Agent) handoffOnly(ctx context.Context, r *run) bool {
 	store, err := a.store()
 	if err != nil {
@@ -1206,7 +1140,7 @@ func (a *Agent) handoffOnly(ctx context.Context, r *run) bool {
 	return false
 }
 
-// End of a turn with a reply about its context: shown as the turn's failure, or as a notice when the turn has nothing left to answer
+// ending converts a context stop reply into a nil notice or an error.
 func (a *Agent) ending(r *run, reply string) error {
 	if reply == handoffSkipReply {
 		a.tell(r, reply)
@@ -1215,8 +1149,7 @@ func (a *Agent) ending(r *run, reply string) error {
 	return errors.New(reply)
 }
 
-// Messages the request carries as the engine picks them from the session's messages for the user's newest message. Those given when it
-// picks none or what it picks is no list of messages
+// selected lets the context engine pick messages for the next request, falling back to request on invalid output.
 func selected(r *run, engine contexts.Engine, request, conversation []*sessionsv1.Message, window int) []*sessionsv1.Message {
 	var incoming *sessionsv1.Message
 	for i := len(conversation) - 1; i >= 0; i-- {

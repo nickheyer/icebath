@@ -19,23 +19,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Services makes xAI's images and videos, with the models xAI's own image and video listings give.
+// Services implements xAI image and video generation.
 type Services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
 }
 
-// Register adds the service and returns it, for the settings that offer what its listings state and for the video tools.
+// Register registers the xAI generation service and returns it for settings and tools.
 func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) *Services {
 	s := &Services{providers: providers, creds: creds}
 	registry.Register(s)
 	return s
 }
 
-// pickerLimit bounds how long a picker, a setting or a tool schema waits for a model list that is read again.
+// pickerLimit bounds model list fetches for pickers, settings, and tool schemas.
 const pickerLimit = 10 * time.Second
 
-// waiting returns a context that a picker, a setting or a tool schema reads a list under.
+// waiting returns a timeout context bounded by pickerLimit.
 func waiting() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), pickerLimit)
 }
@@ -47,7 +47,7 @@ func (s *Services) Services(*config.Config) []generation.Service {
 		Ready: s.Ready,
 		Setup: generation.Setup{Badge: "paid", Providers: []string{xaiprovider.Name}, Link: "https://console.x.ai/"},
 		Images: &generation.Images{
-			About:   "Images and edits from xAI, needs an xAI API key or a Grok sign-in",
+			About:   "Image generation and editing using an xAI API key or Grok sign-in",
 			Section: xaiconfig.ImageKey,
 			Model:   xaiconfig.ImageModel,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
@@ -66,7 +66,7 @@ func (s *Services) Services(*config.Config) []generation.Service {
 			Generate: s.draw,
 		},
 		Videos: &generation.Videos{
-			About:   "Videos from xAI that you can edit and extend, needs an xAI key or sign-in",
+			About:   "Video generation, editing, and extension using an xAI key or sign-in",
 			Section: xaiconfig.VideoKey,
 			Model:   xaiconfig.VideoModel,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
@@ -83,43 +83,42 @@ func (s *Services) Services(*config.Config) []generation.Service {
 	}}
 }
 
-// viewed returns the stored xAI bearer for the pickers, with nothing renewed.
+// viewed reads stored xAI credentials for pickers without refreshing tokens.
 func (s *Services) viewed(cfg *config.Config) web.XAI {
 	bearer, _ := web.ViewXAIBearer(s.providers, s.creds, cfg, false)
 	return bearer
 }
 
-// bearer returns the bearer for direct xAI calls under the context, the Grok sign-in first.
+// bearer resolves xAI credentials for API calls, preferring Grok OAuth if configured.
 func (s *Services) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
 	return web.XAIBearer(ctx, s.providers, s.creds, cfg, false)
 }
 
-// Ready reports whether the profile has an xAI key or a Grok sign-in, for the pages and tool checks that show xAI's availability. The
-// stored bearer is read, and nothing is renewed while they wait.
+// Ready reports whether stored xAI credentials exist without triggering token refresh.
 func (s *Services) Ready(cfg *config.Config) bool {
 	_, ok := web.ViewXAIBearer(s.providers, s.creds, cfg, false)
 	return ok
 }
 
-// headers returns an xAI call's headers.
+// headers returns standard HTTP headers for xAI API requests.
 func headers(key string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": generation.Agent}
 }
 
-// storage is xAI's storage setting for one kind of media.
+// storage stores xAI remote media storage preferences.
 type storage struct {
 	enabled, public bool
-	// Whole seconds it keeps them, zero for until they are deleted
+	// Retention duration in seconds. Zero disables automatic expiration.
 	expires int
 }
 
-// Storage settings of pictures or videos
+// storageOf loads xAI storage settings under key.
 func storageOf(cfg *config.Config, key string) storage {
 	return storage{enabled: cfg.GetBool(key + xaiconfig.StorageEnabled), public: cfg.GetBool(key + xaiconfig.StoragePublic),
 		expires: int(cfg.GetDuration(key+xaiconfig.StorageExpires) / time.Second)}
 }
 
-// storage_options of a request, nil when storage is off
+// options builds xAI storage_options payload fields, or returns nil when disabled.
 func (st storage) options(prefix, extension string) map[string]any {
 	if !st.enabled {
 		return nil
@@ -132,7 +131,7 @@ func (st storage) options(prefix, extension string) map[string]any {
 	return options
 }
 
-// notice returns the storage notice. It is empty when storage is off.
+// notice returns a user-facing billing and retention notice when xAI storage is enabled.
 func (st storage) notice(section string) string {
 	if !st.enabled {
 		return ""
@@ -149,7 +148,7 @@ func (st storage) notice(section string) string {
 		"Disable this with `%s.xai.storage.enabled: false` or set `expires_after` to change the retention.", kept, retention, billed, section)
 }
 
-// once returns the notice on the profile's first stored media in the section, and is empty after that.
+// once returns the storage notice the first time media is stored for section in the profile.
 func (st storage) once(cfg *config.Config, section string) string {
 	notice := st.notice(section)
 	if notice == "" {
@@ -167,7 +166,7 @@ func (st storage) once(cfg *config.Config, section string) string {
 	return notice
 }
 
-// The notice as lines, none when it is empty
+// notes wraps a non-empty notice into a single-element slice.
 func notes(notice string) []string {
 	if notice == "" {
 		return nil
@@ -175,5 +174,5 @@ func notes(notice string) []string {
 	return []string{notice}
 }
 
-// fileOutput lists the file_output keys that a result's extras copy.
+// fileOutput lists xAI file_output fields copied into generation result extras.
 var fileOutput = []string{"filename", "expires_at", "public_url_expires_at", "public_url_error", "storage_error"}

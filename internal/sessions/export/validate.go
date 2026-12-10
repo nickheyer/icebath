@@ -17,14 +17,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Check validates the transcripts of one import before anything is written, as one import payload: at most sessions.ImportMaxSessions
-// of them, and each one as the entry its JSONL backup line holds, against the limits, types and trust window of sessions.ImportCheck and
-// the values the store keeps. A transcript without an id is checked under a new id, as the store gives it one. Check returns nil when
-// every transcript passes. Otherwise it returns an invalid argument error that says the problem of a lone refused transcript, or counts
-// the refused transcripts, and carries every problem, in transcript order, as a sessionsv1.ImportErrors detail
+// Check validates an import batch against ImportCheck limits and storable field constraints
+// before any writes occur. Returns an InvalidArgument error with ImportErrors details on failure.
 func Check(transcripts []*sessionsv1.Transcript) error {
 	if n := len(transcripts); n > sessions.ImportMaxSessions {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("Send at most %s sessions in one import. This import has %s.",
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("At most %s sessions can be imported at once; received %s.",
 			strs.Number(sessions.ImportMaxSessions), strs.Number(float64(n))))
 	}
 	var check sessions.ImportCheck
@@ -48,7 +45,7 @@ func Check(transcripts []*sessionsv1.Transcript) error {
 			continue
 		}
 		refused := &sessionsv1.ImportProblem{Index: int32(i), Error: text}
-		// The new id of a transcript without one is the check's own, so the problem names no session
+		// Leave SessionId unset when the caller omitted it so errors do not reference a synthetic ID.
 		if named {
 			refused.SessionId = id
 		}
@@ -60,12 +57,12 @@ func Check(transcripts []*sessionsv1.Transcript) error {
 	var text string
 	switch only := problems[0]; {
 	case len(problems) > 1:
-		text = fmt.Sprintf("Nothing was imported, because %s in the import can't be imported as they are. The details name each one and why.",
+		text = fmt.Sprintf("Import aborted: %s cannot be imported as provided. See details for each session.",
 			strs.Count(len(problems), "session"))
 	case only.GetSessionId() != "":
-		text = "Nothing was imported, because the session " + only.GetSessionId() + " can't be imported as it is. " + only.GetError()
+		text = "Import aborted: session " + only.GetSessionId() + " cannot be imported as provided. " + only.GetError()
 	default:
-		text = "Nothing was imported, because a session in the import can't be imported as it is. " + only.GetError()
+		text = "Import aborted: a session cannot be imported as provided. " + only.GetError()
 	}
 	refused := connect.NewError(connect.CodeInvalidArgument, text)
 	detail, err := connectproto.NewErrorDetail(&sessionsv1.ImportErrors{Problems: problems})
@@ -75,27 +72,23 @@ func Check(transcripts []*sessionsv1.Transcript) error {
 	return refused.WithDetail(detail)
 }
 
-// unstorable returns the problem of an import entry that passed every payload check but holds a value the store has no place for, and
-// empty text when the store keeps all of it: a message role other than user, assistant, tool and system, which a message has no field
-// to keep
+// unstorable checks for valid import values that the store schema cannot represent, such as unknown message roles.
 func unstorable(item sessions.ImportItem) string {
 	for i, message := range item.Messages {
 		if role, _ := message.Value("role").(string); roleOf[role] == sessionsv1.Role_ROLE_UNSPECIFIED {
-			return "session.messages[" + strconv.Itoa(i) + "].role must be user, assistant, tool or system."
+			return "session.messages[" + strconv.Itoa(i) + "].role must be user, assistant, tool, or system."
 		}
 	}
 	return ""
 }
 
-// payload returns the import payload entry of a transcript: the object its JSONL backup line holds without the timings, which the size
-// limits leave out, and with the session costs as given, the billed cost null while no call carried one, with every value one that
-// jsonx.DecodeLoose gives. Keys are in the order the line
-// writes them, and bytes are base64 text as in the line
+// payload builds the JSONL import-check object for t without timings and with raw session cost values
+// so non-finite numbers are caught during validation.
 func payload(t *sessionsv1.Transcript) *jsonx.Object {
 	held := record(t)
 	delete(held, "timings")
 	entry := looseObject(held)
-	// The costs go in as given, so a cost that is no finite number is refused here, where a backup line writes it as null
+	// Pass raw cost values through so NaN/Inf are caught rather than coerced to null.
 	usage := t.GetSession().GetUsage()
 	entry.Set("estimated_cost_usd", usage.GetEstimatedCost())
 	entry.Set("actual_cost_usd", nil)
@@ -105,7 +98,7 @@ func payload(t *sessionsv1.Transcript) *jsonx.Object {
 	return entry
 }
 
-// looseObject returns the map as an object with its keys sorted, the order encoding/json writes a map in, and each value loose
+// looseObject converts a map into a *jsonx.Object with sorted keys and loose-decoded values.
 func looseObject(values map[string]any) *jsonx.Object {
 	keys := make([]string, 0, len(values))
 	for key := range values {
@@ -119,9 +112,7 @@ func looseObject(values map[string]any) *jsonx.Object {
 	return out
 }
 
-// loose returns a value of a backup record as jsonx.DecodeLoose gives the JSON encoding/json writes for it: a nil slice or map is null,
-// bytes are base64 text, every integer is an int64, a map is an object and a slice is a list. A float that is no finite number stays as it
-// is, so the payload checks name it
+// loose normalizes Go values into jsonx.DecodeLoose types while preserving non-finite floats for validation.
 func loose(value any) any {
 	switch v := value.(type) {
 	case nil, bool, string, float64, int64:
@@ -168,7 +159,7 @@ func loose(value any) any {
 		}
 		return looseObject(values)
 	}
-	// Any other value is read back from its JSON, as a restore of its line reads it
+	// Fallback: round-trip through JSON for any remaining concrete types.
 	data, err := json.Marshal(value)
 	if err != nil {
 		return nil

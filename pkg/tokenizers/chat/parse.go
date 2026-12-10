@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Expressions of the template language
+// expr represents a template expression AST node.
 type expr interface{}
 
 type (
@@ -57,7 +57,7 @@ type (
 	cond struct{ test, yes, no expr }
 )
 
-// Statements of a template
+// node represents a template statement AST node.
 type node interface{}
 
 type (
@@ -110,17 +110,17 @@ type (
 	continueNode struct{}
 )
 
-// Reads the chunks of a template into statements
+// parser parses lexed template chunks into AST statement nodes.
 type parser struct {
 	chunks []chunk
 	at     int
-	// Tokens of the tag being read
+	// toks stores the tokens for the tag currently being parsed.
 	toks []token
 	pos  int
 	line int
 }
 
-// The statements of a template
+// parseTemplate parses chunks into a slice of top-level template AST nodes.
 func parseTemplate(chunks []chunk) ([]node, error) {
 	p := &parser{chunks: chunks}
 	body, end, err := p.block(nil)
@@ -128,12 +128,12 @@ func parseTemplate(chunks []chunk) ([]node, error) {
 		return nil, err
 	}
 	if end != "" {
-		return nil, fmt.Errorf("chat: line %d: %q closes nothing", p.line, end)
+		return nil, fmt.Errorf("chat: line %d: unexpected closing tag %q", p.line, end)
 	}
 	return body, nil
 }
 
-// Statements up to a tag whose first word is one of ends, which it returns with the tag's tokens loaded. Empty at the end of the template
+// block parses statements until encountering a tag starting with one of ends (or EOF if ends is empty).
 func (p *parser) block(ends []string) ([]node, string, error) {
 	var out []node
 	for p.at < len(p.chunks) {
@@ -179,7 +179,7 @@ func (p *parser) block(ends []string) ([]node, string, error) {
 		}
 	}
 	if len(ends) > 0 {
-		return nil, "", fmt.Errorf("chat: the template ends before %s", strings.Join(ends, " or "))
+		return nil, "", fmt.Errorf("chat: unexpected EOF before %s", strings.Join(ends, " or "))
 	}
 	return out, "", nil
 }
@@ -203,7 +203,7 @@ func (p *parser) next() token {
 	return t
 }
 
-// Whether the next token is the operator or name, taking it when it is
+// accept consumes the next token if it is an operator or identifier matching text.
 func (p *parser) accept(text string) bool {
 	t := p.peek()
 	if (t.kind == 'o' || t.kind == 'n') && t.text == text {
@@ -224,10 +224,10 @@ func (p *parser) fail(format string, args ...any) error {
 	return fmt.Errorf("chat: line %d: %s", p.line, fmt.Sprintf(format, args...))
 }
 
-// The tag has nothing left
+// done verifies no unconsumed tokens remain in the current tag.
 func (p *parser) done() error {
 	if p.peek().kind != 'e' {
-		return p.fail("%q is left over in a tag", p.peek().text)
+		return p.fail("unexpected token %q in tag", p.peek().text)
 	}
 	return nil
 }
@@ -235,12 +235,12 @@ func (p *parser) done() error {
 func (p *parser) ident() (string, error) {
 	t := p.next()
 	if t.kind != 'n' {
-		return "", p.fail("expected a name, found %q", t.text)
+		return "", p.fail("expected identifier, got %q", t.text)
 	}
 	return t.text, nil
 }
 
-// One statement, its body read through its end tag
+// statement parses one block statement through its matching end tag.
 func (p *parser) statement(word string) (node, error) {
 	p.pos++
 	switch word {
@@ -284,7 +284,7 @@ func (p *parser) statement(word string) (node, error) {
 		body, _, err := p.block([]string{"endraw"})
 		return withNode{body: body}, err
 	}
-	return nil, p.fail("%q is not a template statement", word)
+	return nil, p.fail("unknown statement %q", word)
 }
 
 func (p *parser) ifStatement() (node, error) {
@@ -494,7 +494,7 @@ func (p *parser) callStatement() (node, error) {
 	}
 	c, ok := e.(callExpr)
 	if !ok {
-		return nil, p.fail("a call block calls nothing")
+		return nil, p.fail("call block requires a call expression")
 	}
 	if err := p.done(); err != nil {
 		return nil, err
@@ -555,7 +555,7 @@ func (p *parser) withStatement() (node, error) {
 	return n, err
 }
 
-// An expression, or a tuple of them written without parentheses
+// tuple parses a single expression or a comma-separated implicit tuple.
 func (p *parser) tuple() (expr, error) {
 	first, err := p.expr()
 	if err != nil {
@@ -578,7 +578,7 @@ func (p *parser) tuple() (expr, error) {
 	return listLit{items: items, tuple: true}, nil
 }
 
-// An expression, by its grammar: or ['if' or ['else' expr]]
+// expr parses a ternary conditional expression: or ['if' or ['else' expr]].
 func (p *parser) expr() (expr, error) {
 	e, err := p.orExpr()
 	if err != nil {
@@ -764,7 +764,7 @@ func (p *parser) unaryExpr(withFilter bool) (expr, error) {
 	return e, nil
 }
 
-// Attribute, subscript and call suffixes
+// postfix parses attribute, subscript, and call suffixes on e.
 func (p *parser) postfix(e expr) (expr, error) {
 	for {
 		t := p.peek()
@@ -776,7 +776,7 @@ func (p *parser) postfix(e expr) (expr, error) {
 			p.pos++
 			n := p.next()
 			if n.kind != 'n' && n.kind != 'i' {
-				return nil, p.fail("expected a name after a dot")
+				return nil, p.fail("expected attribute name after '.'")
 			}
 			if n.kind == 'i' {
 				e = index{e, literal{n.num}}
@@ -817,7 +817,7 @@ func (p *parser) subscript(obj expr) (expr, error) {
 			slot++
 			sliced = true
 			if slot > 2 {
-				return nil, p.fail("a slice takes at most three parts")
+				return nil, p.fail("slice supports at most three components")
 			}
 			continue
 		}
@@ -868,7 +868,7 @@ func (p *parser) arguments(fn expr) (callExpr, error) {
 	return c, nil
 }
 
-// Filters and tests after an expression, a call after either
+// filters parses chained filter pipes ('|') and 'is' test expressions.
 func (p *parser) filters(e expr) (expr, error) {
 	for {
 		switch {
@@ -884,7 +884,7 @@ func (p *parser) filters(e expr) (expr, error) {
 			t.negated = p.accept("not")
 			n := p.next()
 			if n.kind != 'n' {
-				return nil, p.fail("expected a test after is")
+				return nil, p.fail("expected test name after 'is'")
 			}
 			t.name = n.text
 			if p.accept("(") {
@@ -1027,5 +1027,5 @@ func (p *parser) primary() (expr, error) {
 			return d, nil
 		}
 	}
-	return nil, p.fail("%q does not begin an expression", t.text)
+	return nil, p.fail("unexpected token %q at start of expression", t.text)
 }

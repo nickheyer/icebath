@@ -14,17 +14,17 @@ import (
 func TestNextPageReadsTheLinkHeader(t *testing.T) {
 	link := `<https://hub.example/api/models?cursor=abc>; rel="next", <https://hub.example/api/models?cursor=zzz>; rel="last"`
 	if got := nextPage(link); got != "https://hub.example/api/models?cursor=abc" {
-		t.Fatalf("the next page is %q", got)
+		t.Fatalf("nextPage() = %q, want %q", got, "https://hub.example/api/models?cursor=abc")
 	}
 	if got := nextPage(""); got != "" {
-		t.Fatalf("an answer without a link has the next page %q", got)
+		t.Fatalf("nextPage(\"\") = %q, want empty", got)
 	}
 }
 
-// hubToken is the synthetic Hugging Face token in every test
+// hubToken is the synthetic Hugging Face token used in tests.
 const hubToken = "hf-token-0001"
 
-// hubProfile returns the settings of a profile in a temporary folder whose environment sets HF_TOKEN
+// hubProfile creates a temporary profile config with HF_TOKEN set.
 func hubProfile(t *testing.T) *config.Config {
 	t.Helper()
 	t.Setenv("HF_TOKEN", hubToken)
@@ -39,8 +39,7 @@ func hubProfile(t *testing.T) *config.Config {
 	return cfg
 }
 
-// linkDesk is a test server on loopback that answers every request with an empty listing and the Link header it was given, and keeps the
-// Authorization header and the Range header of each request
+// linkDesk is an httptest server returning an empty JSON list, an optional Link header, and recording request headers.
 type linkDesk struct {
 	server *httptest.Server
 
@@ -61,7 +60,7 @@ func (d *linkDesk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("[]"))
 }
 
-// linkDesks starts a desk and closes it when the test ends
+// linkDesks starts a linkDesk test server and registers cleanup.
 func linkDesks(t *testing.T) *linkDesk {
 	t.Helper()
 	d := &linkDesk{}
@@ -70,12 +69,11 @@ func linkDesks(t *testing.T) *linkDesk {
 	return d
 }
 
-// TestHubRequestKeepsTheTokenOnTheHub checks that a request to an address off Hugging Face's origin, such as a next page an answer named,
-// carries the request's own headers and never the profile's token
+// TestHubRequestKeepsTheTokenOnTheHub verifies that HF_TOKEN is not sent to non-Hugging Face origins.
 func TestHubRequestKeepsTheTokenOnTheHub(t *testing.T) {
 	cfg := hubProfile(t)
 	if hubHeaders(cfg)["Authorization"] != "Bearer "+hubToken {
-		t.Fatalf("the profile's token was not read: %v", hubHeaders(cfg))
+		t.Fatalf("hubHeaders() = %v, want Bearer %s", hubHeaders(cfg), hubToken)
 	}
 	elsewhere := linkDesks(t)
 	response, err := hubRequest(context.Background(), cfg, elsewhere.server.URL+"/vendor-a/model-a/resolve/main/model-a.gguf",
@@ -88,13 +86,11 @@ func TestHubRequestKeepsTheTokenOnTheHub(t *testing.T) {
 	defer elsewhere.mu.Unlock()
 	if len(elsewhere.heard) != 1 || elsewhere.heard[0].Get("Authorization") != "" || elsewhere.heard[0].Get("Range") != "bytes=0-9" ||
 		elsewhere.heard[0].Get("User-Agent") == "" {
-		t.Errorf("the address off the hub took %v", elsewhere.heard)
+		t.Errorf("off-hub request headers = %v", elsewhere.heard)
 	}
 }
 
-// TestHubGetKeepsPagesOnTheOrigin checks the next page of a listing: a link on the origin of the address asked, absolute or relative, is
-// followed as an absolute address on that origin, and a link on another port, another host on the same port, another scheme, an address
-// without a scheme or Hugging Face's own host, read from another origin, gives no next page
+// TestHubGetKeepsPagesOnTheOrigin verifies that hubGet follows only same-origin Link rel="next" URLs.
 func TestHubGetKeepsPagesOnTheOrigin(t *testing.T) {
 	cfg := hubProfile(t)
 	home, other := linkDesks(t), linkDesks(t)
@@ -118,20 +114,20 @@ func TestHubGetKeepsPagesOnTheOrigin(t *testing.T) {
 		var found []hubRepo
 		next, err := hubGet(context.Background(), cfg, address, &found)
 		if err != nil || next != c.want {
-			t.Errorf("the link %q gave the next page %q and %v, want %q", c.link, next, err, c.want)
+			t.Errorf("hubGet(%q) next = %q, err = %v; want %q", c.link, next, err, c.want)
 		}
 	}
 	home.mu.Lock()
 	defer home.mu.Unlock()
 	for _, header := range home.heard {
 		if header.Get("Authorization") != "" {
-			t.Errorf("a listing off the hub took the token: %v", header)
+			t.Errorf("off-hub listing received Authorization header: %v", header)
 		}
 	}
 	other.mu.Lock()
 	defer other.mu.Unlock()
 	if len(other.heard) != 0 {
-		t.Errorf("another origin took %d requests", len(other.heard))
+		t.Errorf("other origin received %d requests, want 0", len(other.heard))
 	}
 }
 
@@ -139,7 +135,7 @@ func TestChatTask(t *testing.T) {
 	for task, chat := range map[string]bool{"": true, "text-generation": true, "image-text-to-text": true, "feature-extraction": false,
 		"text-to-speech": false} {
 		if chatTask(task) != chat {
-			t.Errorf("%q counts as a chat task: %v", task, !chat)
+			t.Errorf("chatTask(%q) = %v, want %v", task, !chat, chat)
 		}
 	}
 }
@@ -151,10 +147,10 @@ func TestStudyProjectorPrefersSixteenBits(t *testing.T) {
 		{Paths: []string{"proj-c.gguf"}, Size: 200, Head: Head{FileType: "Q8_0", Projector: true}},
 	}}
 	if got := s.Projector(); got == nil || got.Paths[0] != "proj-b.gguf" {
-		t.Fatalf("the projector picked is %+v", got)
+		t.Fatalf("Projector() = %+v, want proj-b.gguf", got)
 	}
 	if (&Study{}).Projector() != nil {
-		t.Fatal("a repository without projectors has one")
+		t.Fatal("Projector() != nil for empty Study")
 	}
 }
 
@@ -169,11 +165,11 @@ func TestRecommendTakesTheHubOrder(t *testing.T) {
 	recommend(fits)
 	for i, f := range fits {
 		if f.Recommended != (i == 3) {
-			t.Fatalf("%s is recommended: %v", f.Offer.Repo.ID, f.Recommended)
+			t.Fatalf("%s Recommended = %v, want %v", f.Offer.Repo.ID, f.Recommended, i == 3)
 		}
 	}
 	if fits[3].Reason == "" {
-		t.Fatal("the pick has no reason")
+		t.Fatal("recommended Fit missing Reason")
 	}
 }
 
@@ -181,9 +177,9 @@ func TestDraftBuildFitsAnEighthOfTheModel(t *testing.T) {
 	builds := []remoteFile{{Paths: []string{"draft-a-f16.gguf"}, Size: 300}, {Paths: []string{"draft-a-q8.gguf"}, Size: 120},
 		{Paths: []string{"draft-a-q4.gguf"}, Size: 70}}
 	if got := draftBuild(builds, 1000); got.Size != 120 {
-		t.Fatalf("the draft build for a model of 1000 bytes is %+v", got)
+		t.Fatalf("draftBuild(1000) = %+v, want Size 120", got)
 	}
 	if got := draftBuild(builds, 400); got.Size != 70 {
-		t.Fatalf("the draft build for a model of 400 bytes is %+v", got)
+		t.Fatalf("draftBuild(400) = %+v, want Size 70", got)
 	}
 }

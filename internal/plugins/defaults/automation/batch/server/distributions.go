@@ -13,11 +13,11 @@ import (
 	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
 )
 
-// A toolset distribution: the chance in percent each entry is given to a row, an entry being toolsets or tools given together, joined by +
+// Distribution defines toolset sampling probabilities; each entry joins toolsets or tools with '+'.
 type Distribution struct {
 	Name, About string
 	Chances     []Chance
-	// One of the user's own rather than built in
+	// Own is true for user-defined custom distributions.
 	Own bool
 }
 
@@ -26,7 +26,7 @@ type Chance struct {
 	Percent int
 }
 
-// Distribution of the chances given in turn, an entry then its percent
+// distribution builds a Distribution from alternating entry and percentage arguments.
 func distribution(name, about string, pairs ...any) Distribution {
 	d := Distribution{Name: name, About: about}
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -35,8 +35,7 @@ func distribution(name, about string, pairs ...any) Distribution {
 	return d
 }
 
-// The distributions data generation samples toolsets from, in the order they are listed. A row given web_search has that tool alone of the
-// web tools, as search only, with no page read
+// Built-in toolset sampling distributions. Specifying web_search grants search without page fetching.
 var builtin = []Distribution{
 	distribution("default", "All available tools, all the time", "web", 100, "vision", 100, "image_gen", 100, "terminal", 100, "file", 100,
 		"browser", 100),
@@ -66,7 +65,7 @@ var builtin = []Distribution{
 		"file", 92, "web", 35, "vision", 15, "image_gen", 15),
 }
 
-// Distributions of the profile: the built in ones in their order, then the user's own by name, one of a built in name in its place
+// Distributions returns built-in and custom distributions for the profile, with custom entries overriding built-ins of the same name.
 func Distributions(cfg *config.Config) []Distribution {
 	out := slices.Clone(builtin)
 	own := cast.ToStringMap(cfg.Get(batchconfig.Distributions))
@@ -91,7 +90,7 @@ func Distributions(cfg *config.Config) []Distribution {
 	return out
 }
 
-// Distribution of the profile of the name, false when it has none
+// lookup finds a distribution by name.
 func lookup(cfg *config.Config, name string) (Distribution, bool) {
 	for _, d := range Distributions(cfg) {
 		if d.Name == name {
@@ -101,7 +100,7 @@ func lookup(cfg *config.Config, name string) (Distribution, bool) {
 	return Distribution{}, false
 }
 
-// Names of every distribution of the profile, which the Distribution setting offers
+// Choices returns config options for all available distributions.
 func Choices(values *config.Config) []config.Option {
 	var options []config.Option
 	for _, d := range Distributions(values) {
@@ -110,8 +109,7 @@ func Choices(values *config.Config) []config.Option {
 	return options
 }
 
-// Chances written as entries with their percent, such as web:90, file:60, terminal+file:30; an error a user reads for one that does not
-// read
+// parseChances parses toolset probability pairs such as "web:90, file:60, terminal+file:30".
 func parseChances(text string) ([]Chance, error) {
 	var out []Chance
 	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == '\n' }) {
@@ -126,7 +124,7 @@ func parseChances(text string) ([]Chance, error) {
 		entry, percent = strings.TrimSpace(entry), strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(percent), "%"))
 		n, err := strconv.Atoi(percent)
 		if !ok || entry == "" || err != nil || n < 0 || n > 100 {
-			return nil, fmt.Errorf("“%s” is not a toolset with a percentage. Write each as a toolset or a tool, a colon and a percent, such as web:90.",
+			return nil, fmt.Errorf("%q is not a valid toolset percentage. Use name:percent format, such as web:90.",
 				part)
 		}
 		out = append(out, Chance{Entry: entry, Percent: n})
@@ -134,7 +132,7 @@ func parseChances(text string) ([]Chance, error) {
 	return out, nil
 }
 
-// Toolsets or tools an entry gives together
+// members splits a '+'-joined entry into individual tool or toolset names.
 func members(entry string) []string {
 	parts := strings.Split(entry, "+")
 	for i := range parts {
@@ -143,8 +141,7 @@ func members(entry string) []string {
 	return parts
 }
 
-// Members a row is given: each entry rolled on its own against its chance, the members of an entry given together, and when none came up
-// the likeliest entry. An entry that names what is no toolset, composite or tool, as known tells, is skipped with a warning
+// sample rolls each entry independently and falls back to the highest-probability entry if none are selected, warning on unknown tools.
 func (d Distribution) sample(rng *rand.Rand, known func(name string) bool) (selected, warnings []string) {
 	for _, chance := range d.Chances {
 		parts := members(chance.Entry)
@@ -155,7 +152,7 @@ func (d Distribution) sample(rng *rand.Rand, known func(name string) bool) (sele
 			}
 		}
 		if len(invalid) > 0 {
-			warnings = append(warnings, fmt.Sprintf("No tool here matches %s in the distribution %s, so that entry is never used.",
+			warnings = append(warnings, fmt.Sprintf("Unknown tool %s in distribution %s; skipping entry.",
 				strings.Join(invalid, "+"), d.Name))
 			continue
 		}

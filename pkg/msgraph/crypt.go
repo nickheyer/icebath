@@ -18,23 +18,23 @@ import (
 	"time"
 )
 
-// Bits of the key a certificate is made with: Graph takes RSA keys of 2048 to 4096 bits
+// KeyBits is the RSA key size for Graph rich-notification certificates (2048-4096 bits).
 const KeyBits = 3072
 
-// How long a certificate made for resource data lasts. Graph never checks it, the app makes a new one well before
+// certificateLife is the self-signed certificate lifetime.
 const certificateLife = 2 * 365 * 24 * time.Hour
 
-// A certificate whose public key Graph encrypts the resource data of rich notifications with, and the private key that decrypts it
+// Certificate stores an RSA key pair used by Microsoft Graph to encrypt rich notification resource data.
 type Certificate struct {
-	// What subscriptions name it by, 128 characters at most
+	// ID is the subscription certificate identifier (at most 128 characters).
 	ID string `json:"id"`
-	// The certificate and its private key, DER as X.509 and PKCS #8 write them
+	// DER-encoded X.509 certificate and PKCS #8 private key.
 	Cert []byte    `json:"certificate"`
 	Key  []byte    `json:"key"`
 	Made time.Time `json:"made"`
 }
 
-// Makes a self-signed certificate of a new RSA key, named by the id
+// NewCertificate generates a self-signed RSA certificate with the given id.
 func NewCertificate(id string, now time.Time) (Certificate, error) {
 	key, err := rsa.GenerateKey(rand.Reader, KeyBits)
 	if err != nil {
@@ -57,18 +57,18 @@ func NewCertificate(id string, now time.Time) (Certificate, error) {
 	return Certificate{ID: id, Cert: cert, Key: private, Made: now.UTC()}, nil
 }
 
-// The certificate as a subscription hands it to Graph: base64 of its DER, the public key alone
+// Encoded returns the base64-encoded DER certificate.
 func (c Certificate) Encoded() string {
 	return base64.StdEncoding.EncodeToString(c.Cert)
 }
 
-// The SHA-1 digest of the certificate in upper case hexadecimal, as Graph names it beside its id
+// Thumbprint returns the uppercase hexadecimal SHA-1 digest of the certificate.
 func (c Certificate) Thumbprint() string {
 	sum := sha1.Sum(c.Cert)
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
 
-// The private key of the certificate
+// Private parses and returns the RSA private key.
 func (c Certificate) Private() (*rsa.PrivateKey, error) {
 	parsed, err := x509.ParsePKCS8PrivateKey(c.Key)
 	if err != nil {
@@ -76,21 +76,20 @@ func (c Certificate) Private() (*rsa.PrivateKey, error) {
 	}
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
-		return nil, errors.New("the certificate's key is not an RSA key")
+		return nil, errors.New("certificate key is not an RSA key")
 	}
 	return key, nil
 }
 
-// Why resource data could not be read: it does not say what it is, its signature does not match, or it does not decrypt
+// Errors returned when encrypted resource data cannot be decoded, verified, or decrypted.
 var (
-	ErrUnreadable = errors.New("the resource data is not base64")
-	ErrSignature  = errors.New("the resource data does not match its signature, so it was changed on its way")
-	ErrDecrypt    = errors.New("the resource data does not decrypt with its certificate's key")
+	ErrUnreadable = errors.New("resource data is not valid base64")
+	ErrSignature  = errors.New("resource data signature mismatch")
+	ErrDecrypt    = errors.New("failed to decrypt resource data with certificate key")
 )
 
-// The resource data Graph encrypted, as JSON: its key decrypted with the private key (RSA-OAEP, SHA-1), its signature checked against the
-// data (HMAC-SHA256 under that key) before anything is decrypted, then the data decrypted (AES-CBC, PKCS #7, the first 16 bytes of the key
-// as the vector)
+// Decrypt verifies and decrypts rich notification Content using key (RSA-OAEP SHA-1 key unwrap, HMAC-SHA256 verification, then AES-CBC
+// with PKCS #7 padding).
 func Decrypt(content Content, key *rsa.PrivateKey) ([]byte, error) {
 	data, err := base64.StdEncoding.DecodeString(content.Data)
 	if err != nil {

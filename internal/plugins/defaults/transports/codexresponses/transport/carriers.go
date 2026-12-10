@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Forgets every verdict the session earned on replayed encrypted reasoning, on any endpoint and model, as it moved to another route and
-// starts there with replay on: the endpoints and models that stopped its replay, refused its own blobs once, or refused a blob of it
+// Moved clears all cached encrypted reasoning replay verdicts for session when it switches routes.
 func (r *registrant) Moved(session string) {
 	prefix := session + "\x00"
 	for _, verdicts := range []*sync.Map{&r.replayOff, &r.rejected, &r.refused} {
@@ -25,10 +24,7 @@ func (r *registrant) Moved(session string) {
 	}
 }
 
-// The carrier of the row an unfinished reply's continuation is merged into, from the prior row's and the continuation's own: the
-// continuation's items placed after the prior's highest place, its items winning field by field, and the prior's compaction checkpoints
-// kept ahead of its reasoning unless it brought a checkpoint of its own, as the earlier reply may hold the only one. Nothing when either
-// row keeps no carrier of this wire, which then keeps the one there is
+// Merge combines the transport carriers from a prior unfinished reply and its continuation, rebasing output indices and retaining prior compaction checkpoints when the continuation omits them.
 func (r *registrant) Merge(mode provider.APIMode, prior, incoming map[string][]byte) map[string][]byte {
 	if mode != provider.ModeCodexResponses || len(prior[carrier]) == 0 || len(incoming[carrier]) == 0 {
 		return nil
@@ -48,8 +44,7 @@ func (r *registrant) Merge(mode provider.APIMode, prior, incoming map[string][]b
 	return map[string][]byte{carrier: raw}
 }
 
-// The carrier key of this wire and what drops the blobs named by digest from such a carrier, for blobs the provider refused that the stored
-// rows must not replay after a restart. Nothing for another mode or no digest
+// Drop returns the carrier key and a transform that removes refused encrypted reasoning blobs matching digests, unlinking message IDs if any reasoning items were removed.
 func (r *registrant) Drop(mode provider.APIMode, digests []string) (string, func(raw []byte) ([]byte, bool)) {
 	if mode != provider.ModeCodexResponses || len(digests) == 0 {
 		return "", nil
@@ -83,13 +78,12 @@ func (r *registrant) Drop(mode provider.APIMode, digests []string) (string, func
 	}
 }
 
-// Whether a carrier holds nothing a replay sends: no reasoning or compaction item, no message item and no phase. A reply that carried
-// nothing keeps no carrier
+// empty reports whether the carrier has no reasoning items, message items, or phase to replay.
 func (k carried) empty() bool {
 	return len(k.Reasoning) == 0 && len(k.Messages) == 0 && k.Phase == ""
 }
 
-// The carrier of a row an unfinished reply's continuation is merged into, as Merge describes
+// mergeCarried merges a prior carrier with a continuation carrier, rebasing output indices.
 func mergeCarried(prior, next carried) carried {
 	last := -1
 	for _, item := range slices.Concat(prior.Reasoning, prior.Messages) {
@@ -126,7 +120,7 @@ func mergeCarried(prior, next carried) carried {
 	return merged
 }
 
-// Kept items with each place in their reply's output moved by the offset, an item with no place left as it is
+// rebased shifts each item's output index by offset, leaving unindexed items unchanged.
 func rebased(items []map[string]any, offset int) []map[string]any {
 	if len(items) == 0 {
 		return items
@@ -143,8 +137,7 @@ func rebased(items []map[string]any, offset int) []map[string]any {
 	return out
 }
 
-// Message items without their ids, which the provider binds to the reasoning items of their reply: once that reasoning is dropped, an id
-// replayed alone is refused
+// unlinked strips item IDs from messages because the provider rejects orphaned message IDs once their paired reasoning items are dropped.
 func unlinked(messages []map[string]any) []map[string]any {
 	out := make([]map[string]any, len(messages))
 	for i, item := range messages {

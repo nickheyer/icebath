@@ -148,31 +148,31 @@ var (
 
 // KanbanServiceClient is a client for the icebath.plugins.kanban.v1.KanbanService service.
 type KanbanServiceClient interface {
-	// Boards of this computer, the one in use marked, with how many tasks each column of each holds
+	// Lists all local boards, marking the active board and including per-column task counts.
 	Boards(context.Context, *v1.BoardsRequest) (*v1.BoardsResponse, error)
-	// Makes a board, or changes the one the slug names
+	// Creates a new board or updates an existing board identified by slug.
 	SaveBoard(context.Context, *v1.SaveBoardRequest) (*v1.BoardsResponse, error)
-	// Makes the board the one in use where none is named
+	// Sets the default active board.
 	UseBoard(context.Context, *v1.UseBoardRequest) (*v1.BoardsResponse, error)
-	// Archives the board, which can be brought back, or deletes it for good
+	// Archives a board (reversible) or permanently deletes it.
 	RemoveBoard(context.Context, *v1.RemoveBoardRequest) (*v1.BoardsResponse, error)
-	// Columns and tasks of a board, highest priority first, with the profiles that can take them
+	// Lists columns and tasks for a board ordered by priority, along with eligible assignee profiles.
 	Tasks(context.Context, *v1.TasksRequest) (*v1.TasksResponse, error)
-	// One task whole: its links, comments, runs, attachments, warnings and the moves it can make
+	// Returns full task details including dependencies, comments, runs, attachments, warnings, and available transitions.
 	Task(context.Context, *v1.TaskRequest) (*v1.TaskResponse, error)
-	// Makes a task, or changes the title, details or priority of the one the id names
+	// Creates a task or updates the title, body, or priority of an existing task.
 	Save(context.Context, *v1.SaveRequest) (*v1.TaskResponse, error)
-	// Moves the task by one of the moves it offers
+	// Transitions a task using one of its available move verbs.
 	Move(context.Context, *v1.MoveRequest) (*v1.TaskResponse, error)
-	// Adds a comment to the task, which its worker reads
+	// Appends a comment to a task for its assigned worker.
 	Comment(context.Context, *v1.CommentRequest) (*v1.TaskResponse, error)
-	// Gives the task to a profile, or to nobody
+	// Assigns a task to a profile or unassigns it.
 	Assign(context.Context, *v1.AssignRequest) (*v1.TaskResponse, error)
-	// Archives the task, or deletes an archived one for good
+	// Archives a task or permanently deletes an already archived task.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Events of a board or of one task after a cursor, oldest first. The newest page for no cursor
+	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Runs words of /kanban and gives what they answered
+	// Executes a /kanban CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -184,31 +184,31 @@ func NewKanbanServiceClient(client *connect.Client) KanbanServiceClient {
 
 // KanbanServiceHandler is an implementation of the icebath.plugins.kanban.v1.KanbanService service.
 type KanbanServiceHandler interface {
-	// Boards of this computer, the one in use marked, with how many tasks each column of each holds
+	// Lists all local boards, marking the active board and including per-column task counts.
 	Boards(context.Context, *v1.BoardsRequest) (*v1.BoardsResponse, error)
-	// Makes a board, or changes the one the slug names
+	// Creates a new board or updates an existing board identified by slug.
 	SaveBoard(context.Context, *v1.SaveBoardRequest) (*v1.BoardsResponse, error)
-	// Makes the board the one in use where none is named
+	// Sets the default active board.
 	UseBoard(context.Context, *v1.UseBoardRequest) (*v1.BoardsResponse, error)
-	// Archives the board, which can be brought back, or deletes it for good
+	// Archives a board (reversible) or permanently deletes it.
 	RemoveBoard(context.Context, *v1.RemoveBoardRequest) (*v1.BoardsResponse, error)
-	// Columns and tasks of a board, highest priority first, with the profiles that can take them
+	// Lists columns and tasks for a board ordered by priority, along with eligible assignee profiles.
 	Tasks(context.Context, *v1.TasksRequest) (*v1.TasksResponse, error)
-	// One task whole: its links, comments, runs, attachments, warnings and the moves it can make
+	// Returns full task details including dependencies, comments, runs, attachments, warnings, and available transitions.
 	Task(context.Context, *v1.TaskRequest) (*v1.TaskResponse, error)
-	// Makes a task, or changes the title, details or priority of the one the id names
+	// Creates a task or updates the title, body, or priority of an existing task.
 	Save(context.Context, *v1.SaveRequest) (*v1.TaskResponse, error)
-	// Moves the task by one of the moves it offers
+	// Transitions a task using one of its available move verbs.
 	Move(context.Context, *v1.MoveRequest) (*v1.TaskResponse, error)
-	// Adds a comment to the task, which its worker reads
+	// Appends a comment to a task for its assigned worker.
 	Comment(context.Context, *v1.CommentRequest) (*v1.TaskResponse, error)
-	// Gives the task to a profile, or to nobody
+	// Assigns a task to a profile or unassigns it.
 	Assign(context.Context, *v1.AssignRequest) (*v1.TaskResponse, error)
-	// Archives the task, or deletes an archived one for good
+	// Archives a task or permanently deletes an already archived task.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Events of a board or of one task after a cursor, oldest first. The newest page for no cursor
+	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Runs words of /kanban and gives what they answered
+	// Executes a /kanban CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

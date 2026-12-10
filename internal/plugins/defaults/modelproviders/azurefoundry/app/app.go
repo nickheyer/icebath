@@ -14,7 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// An Azure Foundry account signed in with Microsoft Entra ID
+// Connectors returns the Microsoft Entra ID connector for Azure Foundry.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, azurefoundryconfig.Name, azurefoundrycredentials.Entra)}
 }

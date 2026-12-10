@@ -16,10 +16,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// goalChain is a store of compression chains whose sessions keep goal records: tips has the tip that Tip gives for a session, the session
-// itself when it has none, goals has the goal record each session holds, and reads has the sessions whose record was read, in order. The
-// next read runs publish first, once, the way compression publishes a continuation and moves the goal onto it between finding the tip
-// and the read
+// goalChain is a mock compression-chain store for testing goal reads across continuation publishes.
 type goalChain struct {
 	sessions.Store
 	mu      sync.Mutex
@@ -40,7 +37,7 @@ func (g *goalChain) Tip(_ context.Context, id string) (string, error) {
 	return id, nil
 }
 
-// held returns the goal record the session holds, after the publish that waits for the next read
+// held returns the session's goal record after running any pending publish hook.
 func (g *goalChain) held(id string) json.RawMessage {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -71,8 +68,7 @@ func (g *goalChain) Get(_ context.Context, id string) (*sessionsv1.Session, erro
 	return &sessionsv1.Session{Id: id, Profile: "default", ModelConfig: string(data)}, nil
 }
 
-// moveGoal returns the publish of the continuation to after from: from and every session whose tip was from lead to it, and the goal of
-// from moves onto it
+// moveGoal returns a publish hook that moves the tip and goal state from one session ID to another.
 func moveGoal(from, to string) func(g *goalChain) {
 	return func(g *goalChain) {
 		for id, tip := range g.tips {
@@ -86,7 +82,7 @@ func moveGoal(from, to string) func(g *goalChain) {
 	}
 }
 
-// goalAgent returns an agent of the profile default over the store
+// goalAgent returns an Agent in the default profile backed by store.
 func goalAgent(t *testing.T, store sessions.Registrant) *Agent {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -99,9 +95,7 @@ func goalAgent(t *testing.T, store sessions.Registrant) *Agent {
 	return &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}
 }
 
-// The goal of a conversation is read at the tip of its compression chain. A continuation that compression publishes between finding the
-// tip and the read moves the goal off the session read, so the read is made again at the continuation, for the goal the agent works on
-// and for the goal its windows show alike
+// Verify that goal reads follow compression-chain tips across concurrent continuation publishes.
 func TestGoalIsReadAtTheTipAPublishMovedItTo(t *testing.T) {
 	ctx := t.Context()
 	record, err := json.Marshal(goalState{Goal: "ship it", Status: agentconfig.GoalActive, MaxTurns: 5, Created: time.Unix(1000, 0).UTC(),
@@ -113,26 +107,26 @@ func TestGoalIsReadAtTheTipAPublishMovedItTo(t *testing.T) {
 	a := goalAgent(t, chain)
 	g, err := a.recordedGoalOf(ctx, "s1")
 	if err != nil || g == nil || g.Goal != "ship it" || !slices.Equal(chain.reads, []string{"s2"}) {
-		t.Fatalf("the goal at the tip read %+v, %v from %v, want it read once at s2", g, err, chain.reads)
+		t.Fatalf("recordedGoalOf = (%+v, %v), reads = %v; want goal read once at s2", g, err, chain.reads)
 	}
 
 	chain.reads, chain.publish = nil, moveGoal("s2", "s3")
 	g, err = a.recordedGoalOf(ctx, "s1")
 	if err != nil || g == nil || g.Goal != "ship it" || g.Status != agentconfig.GoalActive || !g.read.Equal(time.Unix(2000, 0)) {
-		t.Fatalf("the goal a publish moved read %+v, %v, want it read where it moved", g, err)
+		t.Fatalf("recordedGoalOf after publish = (%+v, %v); want updated goal at continuation", g, err)
 	}
 	if !slices.Equal(chain.reads, []string{"s2", "s3"}) {
-		t.Errorf("the goal was read at %v, want s2 and then the continuation s3", chain.reads)
+		t.Errorf("goal reads = %v, want [s2 s3]", chain.reads)
 	}
 
 	chain.reads, chain.publish = nil, moveGoal("s3", "s4")
 	shown := a.goalShown(runFor("s1"))
 	if shown.GetText() != "ship it" || shown.GetSessionId() != "s4" || !slices.Equal(chain.reads, []string{"s3", "s4"}) {
-		t.Errorf("the windows were shown %v after reads of %v, want the goal of s4", shown, chain.reads)
+		t.Errorf("goalShown = %v after reads %v, want goal from s4", shown, chain.reads)
 	}
 }
 
-// A chain whose tips lead back to a session read before ends with the read made last, so the read of the goal stops
+// Verify that cyclic tip chains terminate cleanly at the last visited session.
 func TestGoalReadStopsOnAChainThatLeadsBack(t *testing.T) {
 	first, err := json.Marshal(goalState{Goal: "first", Status: agentconfig.GoalActive, Created: time.Unix(1000, 0).UTC()})
 	if err != nil {
@@ -145,12 +139,11 @@ func TestGoalReadStopsOnAChainThatLeadsBack(t *testing.T) {
 	chain := &goalChain{tips: map[string]string{"s1": "s2", "s2": "s1"}, goals: map[string]json.RawMessage{"s1": first, "s2": second}}
 	g, err := goalAgent(t, chain).recordedGoalOf(t.Context(), "s1")
 	if err != nil || g == nil || g.Goal != "first" || !slices.Equal(chain.reads, []string{"s2", "s1"}) {
-		t.Fatalf("the goal on a chain that leads back read %+v, %v from %v, want the goal of s1, read last", g, err, chain.reads)
+		t.Fatalf("recordedGoalOf on cycle = (%+v, %v), reads = %v; want goal from s1", g, err, chain.reads)
 	}
 }
 
-// goalFolders is a store whose sessions work in folders: in has the sessions each folder holds, and failing makes every listing fail
-// the way a busy store does
+// goalFolders is a mock store mapping working directories to sessions and optionally simulating store errors.
 type goalFolders struct {
 	sessions.Store
 	in      map[string][]*sessionsv1.Session
@@ -163,17 +156,16 @@ func (g *goalFolders) Stores() map[string]sessions.Store {
 
 func (g *goalFolders) Holding(_ context.Context, f *sessionsv1.Filter, _ string) ([]*sessionsv1.Session, error) {
 	if g.failing {
-		return nil, errors.New("the store is busy")
+		return nil, errors.New("store is busy")
 	}
 	return g.in[f.GetDirectory()], nil
 }
 
 func (g *goalFolders) Bare(context.Context, *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error) {
-	return nil, false, errors.New("the store is busy")
+	return nil, false, errors.New("store is busy")
 }
 
-// A worktree stays while a session working in it holds an active goal, also one found under the path the tree's path resolves to, and
-// nothing holds it once every goal there is paused, done or cleared. A store that can't list the sessions keeps the tree
+// Verify that GoalTrees holds worktrees only while an active goal exists or when the store is unreadable.
 func TestATreeAnActiveGoalWorksInStays(t *testing.T) {
 	ctx := t.Context()
 	tree := t.TempDir()
@@ -188,20 +180,20 @@ func TestATreeAnActiveGoalWorksInStays(t *testing.T) {
 	store := &goalFolders{in: map[string][]*sessionsv1.Session{}}
 	holds := goalAgent(t, store).GoalTrees().Hooks().Holds
 	if why := holds(ctx, tree); why != "" {
-		t.Errorf("a tree no session works in is held for %q, want nothing to hold it", why)
+		t.Errorf("Holds = %q for empty directory, want empty", why)
 	}
 	resolved := fsx.Resolved(tree)
 	store.in[resolved] = []*sessionsv1.Session{goal(agentconfig.GoalPaused), goal(agentconfig.GoalDone), goal(agentconfig.GoalCleared),
 		{Id: "s-plain", Profile: "default"}}
 	if why := holds(ctx, tree); why != "" {
-		t.Errorf("a tree whose goals are paused, done or cleared is held for %q, want nothing to hold it", why)
+		t.Errorf("Holds = %q for inactive goals, want empty", why)
 	}
 	store.in[resolved] = append(store.in[resolved], goal(agentconfig.GoalActive))
 	if why := holds(ctx, tree); why != "goal" {
-		t.Errorf("a tree an active goal works in is held for %q, want goal", why)
+		t.Errorf("Holds = %q for active goal, want \"goal\"", why)
 	}
 	store.failing = true
 	if why := holds(ctx, tree); why != "unreadable" {
-		t.Errorf("a tree whose sessions the store can't list is held for %q, want unreadable", why)
+		t.Errorf("Holds = %q on store error, want \"unreadable\"", why)
 	}
 }

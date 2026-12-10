@@ -8,8 +8,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// The Windows service that runs this process, found by its process id among the services of this computer. A service whose name can't
-// be read is one with no name
+// supervisor detects the Windows service hosting this process by matching PID against active services.
 func supervisor() Supervisor {
 	if is, err := svc.IsWindowsService(); err != nil || !is {
 		return Supervisor{}
@@ -21,7 +20,7 @@ func supervisor() Supervisor {
 	}
 	defer windows.CloseServiceHandle(manager)
 	var needed, count, resume uint32
-	// The first call learns how much room the list needs
+	// First call queries the required buffer size.
 	windows.EnumServicesStatusEx(manager, windows.SC_ENUM_PROCESS_INFO, windows.SERVICE_WIN32, windows.SERVICE_ACTIVE, nil, 0, &needed,
 		&count, &resume, nil)
 	if needed == 0 {

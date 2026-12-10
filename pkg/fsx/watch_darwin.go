@@ -4,5 +4,5 @@ package fsx
 
 import "golang.org/x/sys/unix"
 
-// watchOpen opens a path only for its events, so the open descriptor does not block unmounting the volume.
+// watchOpen uses O_EVTONLY on macOS so watched descriptors do not block volume unmounting.
 const watchOpen = unix.O_EVTONLY | unix.O_CLOEXEC | unix.O_NONBLOCK

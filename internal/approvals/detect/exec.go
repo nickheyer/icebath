@@ -26,13 +26,13 @@ var interpreters = []struct {
 	{"deno", regexp.MustCompile(`\A(?:deno(?:\.exe)?)\z`)},
 }
 
-// Options that run code given on the command line, by family
+// Options that execute inline code from the command line, keyed by family.
 var execFlags = map[string]map[string]bool{
 	"python": strs.Set("-c"), "node": strs.Set("-e", "--eval", "-p", "--print"), "perl": strs.Set("-e", "--eval"), "ruby": strs.Set("-e"),
 	"php": strs.Set("-r"), "powershell": strs.Set("-command", "-c", "-file", "-f"), "bun": strs.Set("-e", "--eval"), "deno": strs.Set("eval", "-e", "--eval"),
 }
 
-// Interpreter options that take a value, by family
+// Interpreter options that consume a separate argument, keyed by family.
 var interpreterArgOptions = map[string]map[string]bool{
 	"python": strs.Set("-W", "-X", "--check-hash-based-pycs"),
 	"node": strs.Set("-C", "--conditions", "--cpu-prof-dir", "--diagnostic-dir", "--icu-data-dir", "--import", "--loader", "--openssl-config",
@@ -43,12 +43,12 @@ var interpreterArgOptions = map[string]map[string]bool{
 	"bun": strs.Set("--config", "--cwd", "--env-file", "--preload", "--require"), "deno": strs.Set("-L", "--log-level"),
 }
 
-// Options of read only tools that run another program
+// Flags of read-only tools that execute another program.
 var programFlags = map[string]map[string]bool{
 	"sort": strs.Set("--compress-program"), "rg": strs.Set("--pre", "--hostname-bin"), "ag": strs.Set("--pager"), "man": strs.Set("--pager", "--html", "-P", "-H"),
 }
 
-// Long options of the read only tools that take a value, so the word after them is data, not another option
+// Long options of read-only tools that take an argument so the following token is treated as data.
 var programLongArgOptions = map[string]map[string]bool{
 	"rg": strs.Set("--after-context", "--before-context", "--color", "--colors", "--context", "--context-separator", "--dfa-size-limit", "--encoding",
 		"--engine", "--field-context-separator", "--field-match-separator", "--file", "--generate", "--glob", "--hostname-bin",
@@ -63,21 +63,21 @@ var programLongArgOptions = map[string]map[string]bool{
 		"--file-search-regex", "--ignore", "--ignore-dir", "--max-count", "--pager", "--path-to-ignore", "--width", "--workers"),
 }
 
-// Short option letters of the read only tools that take a value
+// Short option letters of read-only tools that take an argument.
 var programShortArgLetters = map[string]string{"rg": "efEmjgdtTABCMr", "sort": "koStT", "man": "CRLmMSserEPp", "ag": "gGmpW"}
 
 var (
-	// Shell invocation options that take a value, and the letters a short option bundle may hold
+	// Shell invocation flags that take an argument, and valid short-option cluster letters.
 	bashArgOptions = strs.Set("-O", "+O", "-o", "+o", "--init-file", "--rcfile")
 	bashLetters    = "ilrsDcabefhkmnptuvxBCEHPTOo"
-	// Commands that run shell text they are given
+	// Commands that execute shell code passed as arguments.
 	carriers = strs.Set("eval", "sh", "bash", "zsh", "ksh", "dash", "source", ".")
 )
 
-// Deepest eval chain whose code is read: each nested eval rereads the rest of the command, so every level is a full rescan
+// Maximum eval nesting depth scanned before failing closed.
 const maxEvalNesting = 8
 
-// Interpreter family a program word names, empty when it names none
+// interpreterFamily returns the interpreter family for word, or empty if unrecognized.
 func interpreterFamily(word string) string {
 	name := pythonLowerName(shell.Base(word))
 	for _, entry := range interpreters {
@@ -88,7 +88,7 @@ func interpreterFamily(word string) string {
 	return ""
 }
 
-// Interpreter option that runs code from the command line, empty when none is given
+// execFlag returns the inline code-execution flag for fam in args, or empty if none is present.
 func execFlag(fam string, args []string) string {
 	flags, withArg := execFlags[fam], interpreterArgOptions[fam]
 	powershell := fam == "powershell"
@@ -99,7 +99,7 @@ func execFlag(fam string, args []string) string {
 			continue
 		}
 		if arg == "--" || !powershell && !strings.HasPrefix(arg, "-") {
-			// Deno runs inline code through a bare eval subcommand, the first word after its global options
+			// Deno accepts inline code via a bare eval subcommand after global options.
 			if fam == "deno" && pythonLowerName(arg) == "eval" {
 				return "eval"
 			}
@@ -113,7 +113,7 @@ func execFlag(fam string, args []string) string {
 		if flags[comparable] {
 			return comparable
 		}
-		// -Wonce and ruby -rjson attach a value to their option: they are no bundle holding an execution flag
+		// Attached option values like -Wonce or ruby -rjson are not flag clusters.
 		attached := false
 		for short := range withArg {
 			if strings.HasPrefix(short, "-") && !strings.HasPrefix(short, "--") && strings.HasPrefix(option, short) && len(option) > len(short) {
@@ -133,7 +133,7 @@ func execFlag(fam string, args []string) string {
 	return ""
 }
 
-// Whether every letter of s is one of the allowed
+// onlyLetters reports whether every rune in s appears in allowed.
 func onlyLetters(s, allowed string) bool {
 	for _, r := range s {
 		if !strings.ContainsRune(allowed, r) {
@@ -143,9 +143,7 @@ func onlyLetters(s, allowed string) bool {
 	return true
 }
 
-// Whether a shell is given -c, and the text -c runs when there is any. A shell keeps reading its invocation options after the c, so the
-// whole option prefix is read first (its values, -- and +c included) and the first word after it is the command text: sh -c -x cmd,
-// bash -c -o nounset cmd and bash -c -- cmd all run cmd
+// bashExecPayload checks whether shell arguments include -c and extracts the command payload after option flags.
 func bashExecPayload(args []string) (found bool, payload string, has bool) {
 	i := 0
 	for i < len(args) {
@@ -166,7 +164,7 @@ func bashExecPayload(args []string) (found bool, payload string, has bool) {
 			continue
 		}
 		letters := arg[1:]
-		// Option letters are case sensitive, so only the documented alphabet makes a bundle: -Wc is no shell option
+		// Short option letters are case-sensitive, so non-shell flags like -Wc are not shell clusters.
 		if !onlyLetters(letters, bashLetters) {
 			i++
 			continue
@@ -183,7 +181,7 @@ func bashExecPayload(args []string) (found bool, payload string, has bool) {
 	return found, "", false
 }
 
-// Option of a read only tool that runs a program, and the program
+// programFlag checks read-only tools for options that invoke another program and returns the flag and program name.
 func programFlag(tool string, args []string) (string, string, bool) {
 	flags := programFlags[tool]
 	for i := 0; i < len(args); {
@@ -204,7 +202,7 @@ func programFlag(tool string, args []string) (string, string, bool) {
 			if !has && i+1 < len(args) {
 				payload, has = args[i+1], true
 			}
-			// The option owns its program whatever it looks like: the tools run a dash-led program rather than read it as an option
+			// Execute options consume their target even if it begins with a dash.
 			if payload != "" {
 				return matched, payload, true
 			}
@@ -216,7 +214,7 @@ func programFlag(tool string, args []string) (string, string, bool) {
 		case programLongArgOptions[tool][option] && !has:
 			i += 2
 		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && utf8.RuneCountInString(arg) > 1:
-			// In a short bundle the first letter that takes a value owns the rest of the word, or the next word when it comes last
+			// In a short cluster, the first valued letter consumes the remainder of the token or the next token if last.
 			owner, k := -1, 1
 			for _, letter := range arg[1:] {
 				if strings.ContainsRune(programShortArgLetters[tool], letter) {
@@ -237,8 +235,7 @@ func programFlag(tool string, args []string) (string, string, bool) {
 	return "", "", false
 }
 
-// Script text a PowerShell -Command or -c runs: every word after it joined by spaces, as PowerShell joins them, so commands after its
-// first one reach the command position rules. -File and -f run a path, and a word that is no option is the script itself
+// powershellPayload extracts the script joined from arguments after PowerShell -Command/-c; -File/-f runs a script file.
 func powershellPayload(args []string) (string, bool) {
 	skip := false
 	for i, arg := range args {
@@ -259,15 +256,14 @@ func powershellPayload(args []string) (string, bool) {
 	return "", false
 }
 
-// Way a command runs code it carries, and that code when it is there
+// finding describes an inline execution vector and its optional payload.
 type finding struct {
 	description string
 	payload     string
 	has         bool
 }
 
-// Ways the command runs code it carries: interpreter flags and heredocs, shell -c, programs read only tools run. Read as they are asked
-// for, so a caller that stops at one spends no budget on the rest
+// execFindings lazily yields inline execution findings (interpreter flags, heredocs, shell -c, and tool exec flags).
 func execFindings(l shell.Lexer, command string) iter.Seq[finding] {
 	return func(yield func(finding) bool) {
 		for segment := range l.Segments(command) {
@@ -317,7 +313,7 @@ func execFindings(l shell.Lexer, command string) iter.Seq[finding] {
 	}
 }
 
-// Shell code eval runs: its words joined by spaces. eval takes no options, so only a leading -- is its own
+// evalPayload joins eval arguments into a shell string, stripping an optional leading --.
 func evalPayload(args []string) string {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -325,8 +321,7 @@ func evalPayload(args []string) string {
 	return strings.Join(args, " ")
 }
 
-// Hands the code each eval of the command gives back to the shell to each until it returns false. Each eval is read to the end of its
-// own command, so the words of an outer command around a $(eval ...) are not its code
+// eachEval passes each eval invocation's payload to each until it returns false.
 func eachEval(l shell.Lexer, command string, each func(code string) bool) {
 	for segment := range l.Segments(command) {
 		for ws := range l.CommandWords(segment) {
@@ -344,19 +339,18 @@ func eachEval(l shell.Lexer, command string, each func(code string) bool) {
 	}
 }
 
-// Code the command runs and the eval depth it runs at
+// payload pairs extracted code with its eval nesting depth.
 type payload struct {
 	text  string
 	depth int
 }
 
-// Code of each program bearing option and each eval of the source. Eval code is one level deeper; past maxEvalNesting it is left unread
-// and the source goes into capped, so the caller refuses what it could not read
+// nestedPayloads collects all program-flag and eval payloads from source, appending unread deep-eval sources to capped.
 func nestedPayloads(l shell.Lexer, source string, depth int, capped *[]string) []payload {
 	return slices.Collect(nestedPayloadSeq(l, source, depth, capped))
 }
 
-// The payloads of nestedPayloads, read as they are asked for; the source goes into capped only when the caller reads them all
+// nestedPayloadSeq lazily yields nested payloads from source and records overflow to capped only when fully consumed.
 func nestedPayloadSeq(l shell.Lexer, source string, depth int, capped *[]string) iter.Seq[payload] {
 	return func(yield func(payload) bool) {
 		for f := range execFindings(l, source) {
@@ -380,7 +374,7 @@ func nestedPayloadSeq(l shell.Lexer, source string, depth int, capped *[]string)
 	}
 }
 
-// Whether a command position word is one that runs shell text it is given, so quoted text in the command is code rather than prose
+// hasCarrier reports whether command contains a command-position carrier that executes quoted text.
 func hasCarrier(l shell.Lexer, command string) bool {
 	for ws := range l.CommandWords(command) {
 		if carriers[pythonLowerName(shell.Base(l.Deobfuscate(ws.Word)))] {

@@ -1,79 +1,79 @@
 package config
 
-// Settings of the Codex app, the Codex program doing the agent's work for the providers whose request format names it
+// Configuration keys for the Codex app transport.
 const (
 	Key = "codex_app"
-	// Program the app server is started from, the one the package manager finds when empty
+	// Path to the codex binary; resolved via the package manager when empty.
 	Program = Key + ".program"
-	// The package manager installs Codex when it is missing
+	// Automatically install Codex through the package manager when missing.
 	Install = Key + ".install"
-	// Folder Codex keeps its threads and settings in, Codex's own when empty
+	// Directory for Codex threads and settings; defaults to CODEX_HOME or ~/.codex when empty.
 	Folder = Key + ".folder"
-	// Whose sign-in the program uses: the account of the provider icebath keeps, or Codex's own
+	// Authentication source: provider account managed by icebath or Codex's own account.
 	SignIn = Key + ".signin"
-	// What the commands Codex runs may do, and whether the workspace sandbox reaches the network
+	// Command sandbox mode and network access flag.
 	Sandbox = Key + ".sandbox"
 	Network = Key + ".network"
-	// When Codex asks before it acts
+	// Approval policy for actions outside the sandbox.
 	Asks = Key + ".asks"
-	// Which of the session's tools the thread is offered
+	// Session tools exposed alongside Codex built-in tools.
 	Tools = Key + ".tools"
-	// Which program runs the profile's MCP servers for the thread
+	// Runtime responsible for profile MCP servers.
 	Servers = Key + ".servers"
-	// When Codex compacts a long thread
+	// Compaction policy for long threads.
 	Compaction = Key + ".compaction"
-	// How much of its reasoning Codex streams
+	// Reasoning summary verbosity streamed by Codex.
 	Summary = Key + ".summary"
-	// Codex's own web search
+	// Built-in Codex web search mode.
 	Search = Key + ".search"
-	// Longest a turn may go without a word from the program
+	// Maximum silence duration before aborting an active turn.
 	Silence = Key + ".silence"
-	// How long an app server serves nothing before it ends
+	// Idle timeout before terminating an unused app server.
 	Idle = Key + ".idle"
 )
 
-// Whose sign-in the program uses
+// Sign-in source options.
 const (
 	ByIcebath = "icebath"
 	ByCodex   = "codex"
 )
 
-// What commands may do, as Codex names its sandboxes
+// Codex sandbox mode options.
 const (
 	ReadOnly   = "read-only"
 	Workspace  = "workspace-write"
 	FullAccess = "danger-full-access"
 )
 
-// When Codex asks, as Codex names its approval policies
+// Codex approval policy options.
 const (
 	OnRequest = "on-request"
 	Untrusted = "untrusted"
 	Never     = "never"
 )
 
-// Which tools of the session the thread is offered
+// Session tool exposure modes.
 const (
 	Beside = "beside"
 	All    = "all"
 	None   = "none"
 )
 
-// Which program runs the profile's MCP servers for the thread: Codex runs those it can, icebath runs them all, or the thread gets none
+// Profile MCP server delegation modes.
 const (
 	ServersCodex   = "codex"
 	ServersIcebath = "icebath"
 	ServersOff     = "off"
 )
 
-// When Codex compacts a long thread
+// Thread compaction policy options.
 const (
 	ByItself = "codex"
 	Early    = "early"
 	Off      = "off"
 )
 
-// How much reasoning Codex streams, as Codex names it
+// Reasoning summary verbosity options.
 const (
 	SummaryAuto     = "auto"
 	SummaryConcise  = "concise"
@@ -81,27 +81,27 @@ const (
 	SummaryNone     = "none"
 )
 
-// Codex's own web search, as Codex names its modes
+// Codex web search mode options.
 const (
 	SearchOff    = "disabled"
 	SearchCached = "cached"
 	SearchLive   = "live"
 )
 
-// Name of the program, and of the package it comes in
+// Binary and package name for Codex.
 const Name = "codex"
 
-// Key of the model settings of a session its Codex thread is kept under
+// Session model-config key storing the bound Codex thread metadata.
 const ThreadKey = "codex_thread"
 
-// Name of the log file of a profile the app servers write their standard error to
+// Log filename inside the profile log directory for app server stderr output.
 const LogName = "codex-app.log"
 
-// Folder of a profile the index of the Codex threads of its sessions is kept in, and the file of the index
+// Profile subdirectory and index filename tracking bound Codex threads for cleanup.
 const (
 	Kept      = "codex-app"
 	IndexName = "threads.json"
 )
 
-// Kind of the screen of the Codex app, by which its slash word opens it
+// Screen key for the Codex app UI page.
 const Screen = "codexapp"

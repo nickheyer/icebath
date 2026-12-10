@@ -12,8 +12,7 @@ type held struct {
 	agent *server.Agent
 }
 
-// Registers what the replies of the agent hold while icebath is paused, and hands the agent the stop: no turn starts while it holds, and
-// the replies going on stop as /stop stops one as it comes into force
+// registerPause registers the agent's pause handler so active turns halt when paused and new turns are blocked.
 func registerPause(registry *pause.Registry, agent *server.Agent) {
 	registry.Register(held{agent: agent})
 	agent.Pausing(registry.Host().Held)
@@ -21,10 +20,10 @@ func registerPause(registry *pause.Registry, agent *server.Agent) {
 
 func (held) Holds(*config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Agent replies", Waiting: -1,
-		Resume: "No reply starts, and no subagent: a message to the agent is kept, and /retry sends it once the stop is lifted."}}
+		Resume: "New replies and subagents are blocked. Queued messages can be sent with /retry after unpausing."}}
 }
 
-// Stops the replies going on of the scope of the stop
+// Halt cancels active agent replies for the paused profile.
 func (h held) Halt(_ context.Context, stop pause.Stop) int {
 	return h.agent.Halt(stop.Profile)
 }

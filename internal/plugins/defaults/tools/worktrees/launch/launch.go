@@ -26,22 +26,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Trees this process works in: the tree made for its launch and the trees made by /worktree new, where the newest is the active tree. Each
-// is settled when the app ends
+// Trees tracks the launch worktree and any worktrees created via /worktree new for cleanup on exit.
 type Trees struct {
 	mu      sync.Mutex
 	launch  *worktreesv1.Tree
 	created []*worktreesv1.Tree
 }
 
-// Notes a tree made by /worktree new. The terminal works in it until another is made or the app ends
+// Made records a worktree created via /worktree new as the active worktree.
 func (t *Trees) Made(tree *worktreesv1.Tree) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.created = append(t.created, tree)
 }
 
-// Worktree in use by the terminal: the newest made by /worktree new, otherwise the tree made for the launch, nil when neither exists
+// Active returns the most recently created worktree, or the launch worktree if none were created.
 func (t *Trees) Active() *worktreesv1.Tree {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -51,8 +50,7 @@ func (t *Trees) Active() *worktreesv1.Tree {
 	return t.launch
 }
 
-// Makes a worktree for the launch when -w or the profile asks for it, otherwise brings back the removed worktree when a session is resumed.
-// Settles every tree the run worked in once it ends
+// launcher creates or restores a session worktree around launch and settles created worktrees on exit.
 type launcher struct {
 	trees *Trees
 }
@@ -65,8 +63,7 @@ func (l *launcher) Flags() []launch.Flag {
 	return []launch.Flag{{Names: []string{"-w", "--worktree"}, Help: "Run the session in its own git worktree"}}
 }
 
-// Whether the profile in use starts every launch in its own worktree. The setting is read for use, so a toggle written as ${NAME} counts
-// as the text in its variable
+// own reports whether the active profile is configured to launch sessions in their own worktrees.
 func own(ctx context.Context, settings configv1connect.ConfigServiceClient) bool {
 	setting, err := settings.Value(ctx, &configv1.ValueRequest{Key: worktreesconfig.Own, Raw: true})
 	if err != nil || !setting.GetFound() {
@@ -77,27 +74,25 @@ func own(ctx context.Context, settings configv1connect.ConfigServiceClient) bool
 	return cast.ToBool(held)
 }
 
-// Prints the lines the server sent, which can quote git and the remote's own lines, each without escape sequences, control characters
-// and Unicode TAG characters
+// say prints server output lines after stripping ANSI escapes, control chars, and Unicode TAG characters.
 func say(lines []string) {
 	for _, line := range lines {
 		fmt.Println(term.StripTags(term.SanitizeDisplay(line)))
 	}
 }
 
-// Why a call failed, as a sentence a terminal shows safely: git's reason can quote what a remote printed, so it loses every escape
-// sequence, control character and Unicode TAG character first
+// reason extracts and sanitizes a terminal-safe RPC error message.
 func reason(ctx context.Context, err error) string {
 	return strs.Full(term.StripTags(term.SanitizeDisplay(rpcerr.Reason(ctx, err))))
 }
 
-// Runs the launch with the session in a worktree folder when one was made or brought back. The process keeps its own working folder
+// Around creates or recreates a worktree for the launched session and settles worktrees on exit.
 func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launch.Given, run launch.Run) error {
 	service := worktreesv1connect.NewWorktreeServiceClient(conn)
 	want := given.Has("-w") || own(ctx, configv1connect.NewConfigServiceClient(conn))
 	start := launch.Folder(ctx)
 	if start == "" {
-		return errors.New("The folder this launch works in could not be read.")
+		return errors.New("Could not determine the launch working folder.")
 	}
 	if id := sessions.Resumed(ctx); id != "" && !want {
 		if recreated, err := service.Recreate(ctx, &worktreesv1.RecreateRequest{SessionId: id}); err == nil && recreated.GetPath() != "" {
@@ -108,7 +103,7 @@ func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launc
 	if want {
 		created, err := service.Create(ctx, &worktreesv1.CreateRequest{Directory: start, Pid: int64(os.Getpid()), Launch: true})
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "✗ Could not make the worktree. "+reason(ctx, err))
+			fmt.Fprintln(os.Stderr, "✗ Could not create worktree. "+reason(ctx, err))
 			return cli.Exit(1)
 		}
 		say(created.GetLines())
@@ -136,13 +131,13 @@ func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launc
 			Pid: int64(os.Getpid())}); settleErr == nil {
 			say(settled.GetLines())
 		} else {
-			fmt.Fprintln(os.Stderr, "✗ Could not tidy up the worktree "+tree.GetPath()+". "+reason(ctx, settleErr))
+			fmt.Fprintln(os.Stderr, "✗ Could not clean up worktree "+tree.GetPath()+". "+reason(ctx, settleErr))
 		}
 	}
 	return err
 }
 
-// Settles the trees made by /worktree new, newest first. It asks what to do with the newest, since the terminal worked in it last
+// settleMade settles worktrees created via /worktree new in reverse order, prompting for the most recent.
 func (l *launcher) settleMade(ctx context.Context, service worktreesv1connect.WorktreeServiceClient) {
 	l.trees.mu.Lock()
 	created := slices.Clone(l.trees.created)
@@ -156,14 +151,12 @@ func (l *launcher) settleMade(ctx context.Context, service worktreesv1connect.Wo
 		if settled, err := service.Settle(ctx, &worktreesv1.SettleRequest{Tree: tree, Choice: choice, Pid: int64(os.Getpid())}); err == nil {
 			say(settled.GetLines())
 		} else {
-			fmt.Fprintln(os.Stderr, "✗ Could not tidy up the worktree "+tree.GetPath()+". "+reason(ctx, err))
+			fmt.Fprintln(os.Stderr, "✗ Could not clean up worktree "+tree.GetPath()+". "+reason(ctx, err))
 		}
 	}
 }
 
-// Asks on the terminal what to do with a tree that has uncommitted changes or unpushed commits. It keeps the tree when nobody is at the
-// terminal, when the tree is clean, in use by another process or its state can't be read, when the answer is not 2 or 3, and when the
-// input ends
+// ask prompts the user in an attended terminal how to handle a dirty or unpushed worktree, defaulting to keep.
 func ask(ctx context.Context, service worktreesv1connect.WorktreeServiceClient, tree *worktreesv1.Tree) string {
 	c := cli.Terminal(ctx)
 	if !c.Attended() {
@@ -180,7 +173,7 @@ func ask(ctx context.Context, service worktreesv1connect.WorktreeServiceClient, 
 	c.Blank()
 	c.Say(question)
 	c.Say("  1  Keep the worktree")
-	c.Say("  2  Archive it and remove it. /worktree brings it back.")
+	c.Say("  2  Archive and remove it (restore later via /worktree)")
 	c.Say("  3  Remove it and throw away its changes")
 	answer, _ := c.Answer("Type a number from 1 to 3, or press enter to keep it: ")
 	switch answer {

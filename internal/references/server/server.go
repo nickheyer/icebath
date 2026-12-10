@@ -15,13 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1/referencesv1connect"
 )
 
-// Offers a completion gives when the request names no number
+// Default maximum number of completion offers when Limit is unset.
 const offered = 30
 
 type service struct {
 	config     *config.Config
 	references *references.References
-	// Sessions, whose folder and surface a completion reads
+	// Session store providing working directory and surface metadata.
 	sessions *sessions.Sessions
 }
 
@@ -33,7 +33,7 @@ func (s *service) Mount(services *connect.Server) {
 	referencesv1connect.RegisterReferencesServiceHandler(services, s)
 }
 
-// Completes the word after an @ in the session's folder, the folder the request names for a session the server does not know yet
+// Complete returns @ reference completions for the session's working directory.
 func (s *service) Complete(ctx context.Context, request *referencesv1.CompleteRequest) (*referencesv1.CompleteResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

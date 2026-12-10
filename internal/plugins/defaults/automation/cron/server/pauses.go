@@ -14,16 +14,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The moment a user means by a time to resume: a length from now such as 3h, 2d or in 45m. A time of day such as 9am or 17:30, at its
-// next coming, tomorrow before it naming the day after. Or a date and time such as 2026-12-02T09:00, read in the zone of now when it names
-// none. Refused in words for a time that is past or can't be read
+// ParseUntil parses a relative duration (3h, 2d), clock time (9am, 17:30, tomorrow 9am), or future timestamp.
 func ParseUntil(text string, now time.Time) (time.Time, error) {
 	t := strings.TrimSpace(strings.ToLower(text))
 	for _, word := range []string{"until ", "at ", "in "} {
 		t = strings.TrimSpace(strings.TrimPrefix(t, word))
 	}
 	if t == "" {
-		return time.Time{}, errors.New("Give a time to resume at, such as 3h, 9am or 2026-12-02T09:00.")
+		return time.Time{}, errors.New("Specify a resume time, such as 3h, 9am, or 2026-12-02T09:00.")
 	}
 	if length, ok := runner.Interval(t); ok && length > 0 {
 		return now.Add(length), nil
@@ -44,29 +42,26 @@ func ParseUntil(text string, now time.Time) (time.Time, error) {
 	}
 	at, err := parseTime(strings.TrimSpace(text), now.Location())
 	if err != nil {
-		return time.Time{}, fmt.Errorf("icebath can't read %q as a time to resume. Write a length such as 3h or 2d, a time of day such as "+
-			"9am, or a date and time such as 2026-12-02T09:00.", strings.TrimSpace(text))
+		return time.Time{}, fmt.Errorf("Invalid resume time %q. Use a duration (3h, 2d), time of day (9am), or timestamp (2026-12-02T09:00).", strings.TrimSpace(text))
 	}
 	if !at.After(now) {
-		return time.Time{}, errors.New("That time is in the past. Give a future time, such as 3h or 2026-12-02T09:00.")
+		return time.Time{}, errors.New("Resume time must be in the future, such as 3h or 2026-12-02T09:00.")
 	}
 	return at, nil
 }
 
-// PauseUntil pauses the job with a reason until the given time, when it resumes automatically. A zero time pauses it with no end. Its
-// next run is saved, matching alpha's pause, so after a resume, a run that came due in the meantime follows its misfire rule
+// PauseUntil pauses the job matching ref with an optional reason and automatic resume time, preserving NextRunAt for catch-up rules.
 func (s *Scheduler) PauseUntil(ctx context.Context, cfg *config.Config, ref, why string, until time.Time) (*Job, error) {
 	if !until.IsZero() && !until.After(time.Now()) {
-		return nil, errors.New("That time is in the past. Give a future time, such as 3h or 2026-12-02T09:00.")
+		return nil, errors.New("Resume time must be in the future, such as 3h or 2026-12-02T09:00.")
 	}
 	return s.change(ctx, cfg, ref, func(job *Job) error { return pause(job, why, until, time.Now()) })
 }
 
-// Pauses the job in place at the moment given, saying why, until the time given, zero for a pause with no end: its next run is kept, and
-// what was set apart from its schedule dropped. Refused for a job that ran all its runs
+// pause marks job as paused until until (zero for indefinite) and clears parked retry/hold overrides.
 func pause(job *Job, why string, until, now time.Time) error {
 	if job.State == Completed {
-		return errors.New("That job has run all its runs. Change its schedule to run it again.")
+		return errors.New("Job has completed all scheduled runs. Update its schedule to run it again.")
 	}
 	job.Enabled, job.State = false, Paused
 	job.PausedAt, job.PausedReason, job.ResumeAt = now, why, until
@@ -74,9 +69,7 @@ func pause(job *Job, why string, until, now time.Time) error {
 	return nil
 }
 
-// Resumes the job at the time given: a paused job is paused until then, resuming by itself. A one-time job that ran is made to run once
-// more then, as alpha's resume --at re-arms it. A time that is zero or past resumes a paused job now and runs a one-time job that ran at
-// the next look
+// ResumeAt schedules resumption at at, re-arms a completed one-time job, or resumes a paused job immediately when at is zero.
 func (s *Scheduler) ResumeAt(ctx context.Context, cfg *config.Config, ref string, at time.Time) (*Job, error) {
 	jobs, err := storeOf(cfg).Load()
 	if err != nil {
@@ -90,9 +83,9 @@ func (s *Scheduler) ResumeAt(ctx context.Context, cfg *config.Config, ref string
 	case found.State == Completed && found.Schedule.Kind == KindOnce:
 		return s.rearm(ctx, cfg, found.ID, at)
 	case found.State == Completed:
-		return nil, errors.New("That job has run all its runs. Change its schedule to run it again.")
+		return nil, errors.New("Job has completed all scheduled runs. Update its schedule to run it again.")
 	case found.Runnable():
-		return nil, errors.New("That job is not paused. Pause it until a time instead, to have it resume then.")
+		return nil, errors.New("Job is not paused. Pause it until a target time to schedule resumption.")
 	case !at.IsZero() && at.After(time.Now()):
 		return s.change(ctx, cfg, found.ID, func(job *Job) error {
 			job.ResumeAt = at
@@ -102,7 +95,7 @@ func (s *Scheduler) ResumeAt(ctx context.Context, cfg *config.Config, ref string
 	return s.Resume(ctx, cfg, found.ID)
 }
 
-// Makes a one-time job that ran run once more at the time, now for zero, as alpha's re-arm does: refused over a fire or a run that holds it
+// rearm resets a completed one-time job to run again at at (or now if at is zero or past).
 func (s *Scheduler) rearm(ctx context.Context, cfg *config.Config, id string, at time.Time) (*Job, error) {
 	now := time.Now()
 	if at.IsZero() || at.Before(now) {
@@ -111,7 +104,7 @@ func (s *Scheduler) rearm(ctx context.Context, cfg *config.Config, id string, at
 	store := storeOf(cfg)
 	job, err := s.change(ctx, cfg, id, func(job *Job) error {
 		if store.held(job, now) {
-			return errors.New("That job is being fired or run now. Try again once its run ended.")
+			return errors.New("Job is currently firing or running. Try again after it finishes.")
 		}
 		job.Schedule = Schedule{Kind: KindOnce, RunAt: at, Display: "once at " + at.Format("2006-01-02 15:04"), Hash: job.ID}
 		job.Repeat.Completed, job.Enabled, job.State, job.NextRunAt = 0, true, Scheduled, at
@@ -125,7 +118,7 @@ func (s *Scheduler) rearm(ctx context.Context, cfg *config.Config, id string, at
 	return job, s.register(ctx, cfg, job)
 }
 
-// Resumes in place each paused job of the list whose time to resume came, by alpha's resume rule. The jobs resumed
+// resumeDue unpauses paused jobs with an elapsed ResumeAt timestamp and returns copies of the resumed jobs.
 func resumeDue(jobs []*Job, now time.Time, loc *time.Location) []*Job {
 	var resumed []*Job
 	for _, job := range jobs {
@@ -133,7 +126,7 @@ func resumeDue(jobs []*Job, now time.Time, loc *time.Location) []*Job {
 			continue
 		}
 		if err := resume(job, now, loc); err != nil {
-			log.Warn().Str("job", job.ID).Err(err).Msg("A paused job could not resume at its time")
+			log.Warn().Str("job", job.ID).Err(err).Msg("Failed to resume paused job at scheduled time")
 			continue
 		}
 		resumed = append(resumed, job.clone())

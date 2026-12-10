@@ -12,18 +12,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 )
 
-// retiredReceipt is the result a read receipt keeps once its execution ended. The transcript or the session row it carried is of no use
-// after the end, and the payload digest beside it stays, so a late duplicate with other content still conflicts
+// retiredReceipt replaces read receipt payloads once their execution finishes while retaining the input digest for duplicate detection.
 const retiredReceipt = `{"retired":true}`
 
-// epochs is the facet that begins and reads the epoch of this process on the open store file
+// epochs manages process runtime epochs on the store database.
 type epochs struct{ s *store }
 
-// BeginEpoch begins a new epoch for this process on the open store file and returns its number, which no epoch had before, also after
-// the reaper deleted retired epochs. In the same write it takes over every live epoch of a process that has ended, and the earlier epoch
-// of this process, so a late write that carries one of those epochs is refused as stale_epoch. The epoch of another live process stays
-// valid. An instance that is empty, not UTF-8 or longer than 1024 characters is refused as invalid_params for instance_id, and a process
-// without a key in the process list gets sessions.ErrNoProcess.
+// BeginEpoch allocates a monotonically increasing epoch for this process, retiring its previous epoch and any ended processes' epochs.
+// Validates instance ID and requires an active process key (ErrNoProcess).
 func (e epochs) BeginEpoch(ctx context.Context, instance string) (authority.Epoch, error) {
 	s := e.s
 	if err := authority.Identity("instance_id", instance); err != nil {
@@ -44,7 +40,7 @@ func (e epochs) BeginEpoch(ctx context.Context, instance string) (authority.Epoc
 		if released, err = s.takeoverEach(ctx, tx, ended); err != nil {
 			return err
 		}
-		// The earlier epoch of this process ends with the new one: its turns can't write again, and its sessions stay with the process
+		// Retire this process's previous epoch while keeping its sessions and locks.
 		var earlier int64
 		switch err := tx.QueryRowContext(ctx, `SELECT epoch FROM runtime_epochs WHERE holder = ? AND retired_at IS NULL`, self).Scan(&earlier); {
 		case err == nil:
@@ -71,8 +67,7 @@ func (e epochs) BeginEpoch(ctx context.Context, instance string) (authority.Epoc
 	return epoch, nil
 }
 
-// CurrentEpoch returns the live epoch of this process on the open store file, and false before the process began one, after another
-// process took the epoch over, or when the process has no key in the process list.
+// CurrentEpoch returns this process's active epoch, or false if unset, superseded, or missing a process key.
 func (e epochs) CurrentEpoch(ctx context.Context) (authority.Epoch, bool, error) {
 	self := e.s.self()
 	if self == "" {
@@ -94,15 +89,13 @@ func (e epochs) CurrentEpoch(ctx context.Context) (authority.Epoch, bool, error)
 	return authority.Epoch(epoch), true, nil
 }
 
-// heldEpoch is a live epoch and the key of the process that began it
+// heldEpoch pairs an active epoch with its owning process key.
 type heldEpoch struct {
 	epoch  int64
 	holder string
 }
 
-// endedEpochs returns the live epochs of the other processes that have ended. It runs before the write that takes them over, because the
-// test whether a process still runs reads that process's lock file, and no file is read while the write lock is held. The write reads
-// each epoch again, so an epoch another process took over in between is left alone
+// endedEpochs finds live epochs belonging to dead processes before opening a write lock so lock-file checks do not run under contention.
 func (s *store) endedEpochs(ctx context.Context) ([]heldEpoch, error) {
 	live, err := s.liveEpochs(ctx)
 	if err != nil {
@@ -111,7 +104,7 @@ func (s *store) endedEpochs(ctx context.Context) ([]heldEpoch, error) {
 	return slices.DeleteFunc(live, func(h heldEpoch) bool { return s.alive(h.holder) }), nil
 }
 
-// liveEpochs returns the live epochs of the processes other than this one
+// liveEpochs returns active epochs belonging to processes other than this one.
 func (s *store) liveEpochs(ctx context.Context) ([]heldEpoch, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -134,8 +127,7 @@ func (s *store) liveEpochs(ctx context.Context) ([]heldEpoch, error) {
 	return live, rows.Err()
 }
 
-// takeOverEnded takes over every live epoch of a process that has ended, in one write, and writes nothing while no such epoch is live.
-// The housekeeping tick runs it, so the work of a process that ended is taken over even when no other process begins an epoch
+// takeOverEnded atomically takes over all active epochs of terminated processes during housekeeping ticks.
 func (s *store) takeOverEnded(ctx context.Context) error {
 	ended, err := s.endedEpochs(ctx)
 	if err != nil || len(ended) == 0 {
@@ -153,8 +145,7 @@ func (s *store) takeOverEnded(ctx context.Context) error {
 	return err
 }
 
-// takeoverEach takes over each of the ended epochs inside the write, and returns the sessions their processes owned, which the takeovers
-// released
+// takeoverEach retires each ended epoch within the transaction and returns all newly released session IDs.
 func (s *store) takeoverEach(ctx context.Context, tx *sql.Tx, ended []heldEpoch) ([]string, error) {
 	var released []string
 	for _, h := range ended {
@@ -174,8 +165,7 @@ func (s *store) takeoverEach(ctx context.Context, tx *sql.Tx, ended []heldEpoch)
 	return released, nil
 }
 
-// takeoverHolder takes over the live epoch of the dead process with the key, when the process has one. release runs it when check meets
-// a session of a dead owner. The epoch of this process never ends here, only when the process begins its next one
+// takeoverHolder retires the active epoch for a dead session owner during ownership verification.
 func (s *store) takeoverHolder(ctx context.Context, tx *sql.Tx, holder string) error {
 	if holder == "" || holder == s.self() {
 		return nil
@@ -191,17 +181,8 @@ func (s *store) takeoverHolder(ctx context.Context, tx *sql.Tx, holder string) e
 	return s.takeover(ctx, tx, epoch, holder)
 }
 
-// takeover retires the live epoch of the process with the key inside the write, and settles what the epoch left. It is the one routine
-// every cluster uses to take over a process: BeginEpoch, release and the housekeeping tick call it, and no cluster reads runtime_epochs
-// itself. When another process already retired the epoch, nothing more is written.
-//
-// What the epoch left: a child execution and an execution for a turn the process issued itself end, with their read receipts retired; any
-// other registered or running execution becomes unknown, and so does every admission whose turn the epoch started, while queued
-// admissions wait for whoever runs their session next; a queued admission passed to a turn of the epoch settles interrupted, because its
-// text may have reached the agent. When the holder is another process, which has ended, the compression locks and turn leases it held are
-// deleted, its delegation delivery claims are released, and the sessions it owned are released. Its delivery obligations stay for the boot
-// sweep, and its running delegation units and subagents stay for the recovery that builds their endings from what they recorded. The
-// sessions and the locks of this process stay with it when it takes over its own earlier epoch
+// takeover retires a process's active epoch and settles its executions, admissions, locks, leases, delivery claims, and owned sessions.
+// Running delegation units, subagents, and delivery obligations remain for startup recovery; local sessions and locks persist across self-takeover.
 func (s *store) takeover(ctx context.Context, tx *sql.Tx, epoch int64, holder string) error {
 	at := now()
 	retired, err := tx.ExecContext(ctx, `UPDATE runtime_epochs SET retired_at = ? WHERE epoch = ? AND holder = ? AND retired_at IS NULL`,
@@ -233,9 +214,7 @@ func (s *store) takeover(ctx context.Context, tx *sql.Tx, epoch int64, holder st
 	return releaseAll(ctx, tx, holder)
 }
 
-// settleEpoch settles the work a retired epoch left, inside the write: its registered and running executions end (endExecutions), its
-// started admissions become unknown, and the queued admissions passed to its turns settle interrupted and are never replayed, because
-// their text may have reached the agent. Queued admissions wait for whoever runs their session next. A second run finds nothing left
+// settleEpoch finalizes executions, marks started admissions unknown, and interrupts passed steering inputs for a retired epoch.
 func settleEpoch(ctx context.Context, tx *sql.Tx, epoch int64) error {
 	if err := endExecutions(ctx, tx, epoch); err != nil {
 		return err
@@ -248,15 +227,12 @@ func settleEpoch(ctx context.Context, tx *sql.Tx, epoch int64) error {
 	return err
 }
 
-// heldBy returns the condition that the holder column names the process with the key, with its arguments: the key alone, or the key, a
-// colon and what the process holds the row for, which is the form of every lock, lease and claim holder. A process key has no colon
+// heldBy matches holder columns containing either exact key or key:<suffix> (process keys never contain colons).
 func heldBy(column, key string) (string, []any) {
 	return "(" + column + " = ? OR substr(" + column + ", 1, ?) = ?)", []any{key, len(key) + 1, key + ":"}
 }
 
-// endExecutions ends the executions that a taken over epoch left registered or running. A child dies with the worker that reserved it,
-// and a turn the process issued itself is issued again from its own record, so both become terminal with their read receipts retired.
-// Every other execution becomes unknown, which blocks its session until the execution is adopted with its secret or discarded
+// endExecutions marks child/turn executions terminal (with compacted read receipts) and remaining registered/running ones unknown.
 func endExecutions(ctx context.Context, tx *sql.Tx, epoch int64) error {
 	rows, err := tx.QueryContext(ctx, `SELECT execution_id, kind FROM worker_executions WHERE owner_epoch = ? AND status IN ('registered', 'running')
 		ORDER BY execution_id`, epoch)
@@ -292,8 +268,7 @@ func endExecutions(ctx context.Context, tx *sql.Tx, epoch int64) error {
 	return nil
 }
 
-// endExecution makes the execution terminal and retires what it leaves: its live descendants end with it, and the read receipts of each
-// shrink to the retired marker
+// endExecution transitions execution and its descendants to terminal while compacting their read receipts.
 func endExecution(ctx context.Context, tx *sql.Tx, execution string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE worker_executions SET status = 'terminal' WHERE execution_id = ?`, execution); err != nil {
 		return err
@@ -301,9 +276,7 @@ func endExecution(ctx context.Context, tx *sql.Tx, execution string) error {
 	return compactTerminal(ctx, tx, execution)
 }
 
-// compactTerminal retires what an execution leaves when it becomes terminal. Every live descendant becomes terminal too, so a late write
-// of a descendant is refused like any write after its end, and the read receipts of the execution and of each descendant shrink to the
-// retired marker. Every transition of an execution to terminal runs it
+// compactTerminal terminates active descendants and shrinks read receipts to retiredReceipt for id and its descendants.
 func compactTerminal(ctx context.Context, tx *sql.Tx, execution string) error {
 	low, high := workers.Descendants(execution)
 	rows, err := tx.QueryContext(ctx, `SELECT execution_id FROM worker_executions WHERE execution_id >= ? AND execution_id < ? AND status <> 'terminal'`,
@@ -326,8 +299,7 @@ func compactTerminal(ctx context.Context, tx *sql.Tx, execution string) error {
 	return compactReceipts(ctx, tx, execution)
 }
 
-// compactReceipts shrinks the read receipts of the ended execution to the retired marker: each receipt whose stored result carries a
-// transcript or a session row. The receipts of changes keep their results, so a resent change is still answered the same
+// compactReceipts replaces read-receipt result payloads with retiredReceipt while leaving mutation receipts intact for idempotency.
 func compactReceipts(ctx context.Context, tx *sql.Tx, execution string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE worker_receipts SET result_json = ? WHERE execution_id = ? AND json_valid(result_json)
 		AND (json_type(result_json, '$.messages') IS NOT NULL OR json_type(result_json, '$.session') IS NOT NULL)`, retiredReceipt, execution)

@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Keys each kind of announcement keeps before it starts over
+// Maximum entries per announcement category before resetting.
 const announceCap = 512
 
-// Kinds of announcement said once at their level, at debug after
+// Announcement categories logged once at their primary level and at debug afterward.
 const (
 	announceActive = iota
 	announceUnavailable
@@ -28,7 +28,7 @@ const (
 	announceKinds
 )
 
-// What the log was told once already, by kind and by server and root or file
+// announcer deduplicates repeated log warnings and status announcements.
 type announcer struct {
 	mu     sync.Mutex
 	said   [announceKinds]map[[2]string]bool
@@ -39,7 +39,7 @@ func (m *Manager) logf(level zerolog.Level, format string, args ...any) {
 	log.WithLevel(level).Msgf(format, args...)
 }
 
-// Logs a warning the first time its key comes in this process
+// warnOnce logs message once per key for the lifetime of the process.
 func (m *Manager) warnOnce(key, message string) {
 	m.announce.mu.Lock()
 	seen := m.announce.warned[key]
@@ -50,8 +50,7 @@ func (m *Manager) warnOnce(key, message string) {
 	}
 }
 
-// Forgets that the warning of the key was said, so it is said again the next time it comes, as once the server it is about is renamed or
-// removed
+// unwarn clears a recorded warning key so it can be logged again.
 func (m *Manager) unwarn(key string) {
 	m.announce.mu.Lock()
 	defer m.announce.mu.Unlock()
@@ -62,7 +61,7 @@ func (m *Manager) emit(server string, level zerolog.Level, message string) {
 	m.logf(level, "lsp[%s] %s", server, message)
 }
 
-// once reports true the first time the kind's key comes, and false after.
+// once reports true the first time key is seen for kind, and false on subsequent calls.
 func (m *Manager) once(kind int, key [2]string) bool {
 	m.announce.mu.Lock()
 	defer m.announce.mu.Unlock()
@@ -78,7 +77,7 @@ func (m *Manager) once(kind int, key [2]string) bool {
 	return true
 }
 
-// Says first at the level the first time the key comes, repeat at debug after
+// emitOnce logs first at level on the initial occurrence and repeat at debug level afterward.
 func (m *Manager) emitOnce(kind int, key [2]string, server string, level zerolog.Level, first, repeat string) {
 	m.announce.mu.Lock()
 	bucket := m.announce.said[kind]
@@ -130,7 +129,7 @@ func (m *Manager) logSpawnFailed(server, root string, err error) {
 	m.emit(server, zerolog.WarnLevel, "spawn/initialize failed for "+root+": "+err.Error())
 }
 
-// A file skipped on a root marked broken, with when the root is tried again
+// logSkippedBroken logs that checking was skipped for a root marked broken.
 func (m *Manager) logSkippedBroken(server, root, path string, retryIn float64, retries bool) {
 	until := "no diagnostics for this root until restart"
 	if retries {
@@ -143,7 +142,7 @@ func (m *Manager) logSkippedBroken(server, root, path string, retryIn float64, r
 func (m *Manager) logExcluded(server, root, path string, invalid bool) {
 	why := "matches Skipped in /lsp"
 	if invalid {
-		why = "as Skipped in /lsp is not a list of folders"
+		why = "because Skipped in /lsp is not a list of folders"
 	}
 	m.emitOnce(announceExcluded, [2]string{server, root}, server, zerolog.InfoLevel, "skipping "+fsx.Tilde(path)+": "+root+" "+why,
 		"skipping "+fsx.Tilde(path)+": "+root+" excluded")
@@ -154,7 +153,7 @@ func (m *Manager) logUntrusted(server, root, path string) {
 		"). Trust in /lsp lets this server run there", "skipped: untrusted workspace "+root)
 }
 
-// Forgets the active announcements of clients that are gone, so a respawn says so again, and names them
+// forget clears active announcements for removed clients and returns a formatted summary.
 func (m *Manager) forget(clients []*client) string {
 	m.announce.mu.Lock()
 	defer m.announce.mu.Unlock()

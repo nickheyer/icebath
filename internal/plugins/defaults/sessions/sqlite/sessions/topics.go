@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// declaredTable finds the name of each table a schema fragment makes
+// declaredTable matches CREATE TABLE IF NOT EXISTS statements in schema DDL fragments.
 var declaredTable = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 
-// declaredTables returns, in lower case, the name of every table the schema fragments of the session database make, read once
+// declaredTables caches lowercase table names parsed from tableFragments.
 var declaredTables = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
 	for _, ddl := range tableFragments {
@@ -28,8 +28,7 @@ var declaredTables = sync.OnceValue(func() map[string]bool {
 	return out
 })
 
-// topicTableNames returns the tables of modes and bindings that the schema declares for the chat app, the app name followed by
-// _topic_modes and _topic_bindings, and false when it declares no such pair. Only a declared name ever reaches a statement
+// topicTableNames returns the declared _topic_modes and _topic_bindings table names for platform, or false if missing from the schema.
 func topicTableNames(platform string) (modes, bindings string, ok bool) {
 	if platform == "" {
 		return "", "", false
@@ -39,7 +38,7 @@ func topicTableNames(platform string) (modes, bindings string, ok bool) {
 	return modes, bindings, tables[modes] && tables[bindings]
 }
 
-// topicPairs returns the tables of modes and bindings of every chat app whose pair the schema declares, sorted by the app
+// topicPairs returns sorted [modes, bindings] table pairs for every platform declared in the schema.
 func topicPairs() [][2]string {
 	var out [][2]string
 	for _, name := range slices.Sorted(maps.Keys(declaredTables())) {
@@ -52,10 +51,7 @@ func topicPairs() [][2]string {
 	return out
 }
 
-// rekeyTopics moves the topic rows of a renamed profile to its new name inside the caller's write, as upstream's profile rename moves
-// them: the mode of each chat and the binding of each topic take the new profile, and the session key of each binding takes the new
-// profile's chat namespace. A chat or a topic that the new name keeps already refuses the rename, and the caller's write then changes
-// nothing
+// rekeyTopics renames profile across topic mode and binding tables and updates chat-namespaced session keys inside tx, failing on conflict.
 func rekeyTopics(ctx context.Context, tx *sql.Tx, old, renamed string) error {
 	oldNS, newNS := namespace(old), namespace(renamed)
 	for _, pair := range topicPairs() {
@@ -64,7 +60,7 @@ func rekeyTopics(ctx context.Context, tx *sql.Tx, old, renamed string) error {
 		err := tx.QueryRowContext(ctx, `SELECT a.chat_id FROM `+modes+` a JOIN `+modes+` b ON b.profile = ? AND b.chat_id = a.chat_id
 			WHERE a.profile = ? LIMIT 1`, renamed, old).Scan(&chat)
 		if err == nil {
-			return fmt.Errorf("both profiles keep topics for the chat %q", chat)
+			return fmt.Errorf("both profiles configure topics for chat %q", chat)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -72,7 +68,7 @@ func rekeyTopics(ctx context.Context, tx *sql.Tx, old, renamed string) error {
 		err = tx.QueryRowContext(ctx, `SELECT a.chat_id, a.thread_id FROM `+bindings+` a JOIN `+bindings+` b ON b.profile = ? AND
 			b.chat_id = a.chat_id AND b.thread_id = a.thread_id WHERE a.profile = ? LIMIT 1`, renamed, old).Scan(&chat, &thread)
 		if err == nil {
-			return fmt.Errorf("both profiles bind the topic %q of the chat %q", thread, chat)
+			return fmt.Errorf("both profiles bind topic %q in chat %q", thread, chat)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -91,9 +87,7 @@ func rekeyTopics(ctx context.Context, tx *sql.Tx, old, renamed string) error {
 	return nil
 }
 
-// purgeTopics deletes the topic rows of a removed profile inside the caller's write, as upstream's profile purge deletes them: the mode
-// of each of its chats, and each binding kept under its name or whose session key lies in its chat namespace. A binding of a session the
-// purge deletes goes with the session row anyway
+// purgeTopics deletes topic mode and binding rows belonging to name or its chat namespace inside tx.
 func purgeTopics(ctx context.Context, tx *sql.Tx, name string) error {
 	ns := namespace(name)
 	for _, pair := range topicPairs() {
@@ -108,13 +102,13 @@ func purgeTopics(ctx context.Context, tx *sql.Tx, name string) error {
 	return nil
 }
 
-// topicTables is the topic store of one chat app: its pair of declared tables, read and written through the routing facet
+// topicTables implements sessions.TopicStore for one platform's declared mode and binding tables.
 type topicTables struct {
 	r               routing
 	modes, bindings string
 }
 
-// Topics returns the topic store of the chat app, and false when the schema declares no topic tables for it.
+// Topics returns the TopicStore for platform, or false if the schema has no topic tables for it.
 func (r routing) Topics(platform string) (sessions.TopicStore, bool) {
 	modes, bindings, ok := topicTableNames(platform)
 	if !ok {
@@ -123,7 +117,7 @@ func (r routing) Topics(platform string) (sessions.TopicStore, bool) {
 	return topicTables{r: r, modes: modes, bindings: bindings}, true
 }
 
-// optionalBool returns the flag as SQLite keeps it: 1 or 0, and NULL for a flag nobody checked
+// optionalBool converts an optional bool to 1, 0, or nil for SQLite.
 func optionalBool(flag *bool) any {
 	if flag == nil {
 		return nil
@@ -131,8 +125,7 @@ func optionalBool(flag *bool) any {
 	return boolInt(*flag)
 }
 
-// EnableTopics upserts the mode of the chat: on, kept by the user who turned it on, with the capability flags as given, NULL for a flag
-// nobody checked, and the time of this enable as the time the capability was checked. The first time topics were turned on stays.
+// EnableTopics enables topic mode for chat in profile under user, preserving activated_at on subsequent updates.
 func (t topicTables) EnableTopics(ctx context.Context, profile, chat, user string, topics, userTopics *bool) error {
 	profile = sessions.TopicProfile(profile)
 	at := now()
@@ -146,8 +139,7 @@ func (t topicTables) EnableTopics(ctx context.Context, profile, chat, user strin
 	})
 }
 
-// DisableTopics turns the mode of the chat off and, with clear, deletes the bindings of the chat in the profile, in one write. A chat with
-// no mode row keeps none.
+// DisableTopics disables topic mode for chat and optionally removes all topic bindings for chat in profile.
 func (t topicTables) DisableTopics(ctx context.Context, profile, chat string, clear bool) error {
 	profile = sessions.TopicProfile(profile)
 	return t.r.s.write(ctx, func(tx *sql.Tx) error {
@@ -160,8 +152,7 @@ func (t topicTables) DisableTopics(ctx context.Context, profile, chat string, cl
 	})
 }
 
-// DeleteTopic deletes the binding of the topic and, when that was the last binding of the chat in the profile, turns the mode of the chat
-// off in the same write, so a person who turned topics off in the app without /topic off is no longer sent into a topic.
+// DeleteTopic removes a topic binding and disables topic mode on the chat if no bindings remain in profile.
 func (t topicTables) DeleteTopic(ctx context.Context, profile, chat, thread string) (int, error) {
 	profile = sessions.TopicProfile(profile)
 	var deleted int64
@@ -189,9 +180,8 @@ func (t topicTables) DeleteTopic(ctx context.Context, profile, chat, thread stri
 	return int(deleted), nil
 }
 
-// BindTopic binds the topic in one write that reads everything it decides on again: the compare and swap of an expected session first,
-// then the binding the session holds elsewhere, which refuses the bind or, for a move within the profile, goes, then the session row, and
-// last the upsert of the topic, which keeps the first link time.
+// BindTopic binds a topic to bind.Session after checking bind.Expected (CAS), cross-binding conflicts (unless Move is set within the
+// same profile), and session existence, preserving linked_at on update.
 func (t topicTables) BindTopic(ctx context.Context, bind sessions.TopicBind) (bool, error) {
 	profile := sessions.TopicProfile(bind.Profile)
 	mode := bind.Mode
@@ -254,7 +244,7 @@ func (t topicTables) BindTopic(ctx context.Context, bind sessions.TopicBind) (bo
 	return bound, nil
 }
 
-// TopicsOn reads, in one read, whether the mode row of the chat in the profile names the user and is on.
+// TopicsOn reports whether topic mode is enabled for chat in profile under user.
 func (t topicTables) TopicsOn(ctx context.Context, profile, chat, user string) (bool, error) {
 	db, done, err := t.r.s.read(ctx)
 	if err != nil {
@@ -270,10 +260,10 @@ func (t topicTables) TopicsOn(ctx context.Context, profile, chat, user string) (
 	return enabled != 0, err
 }
 
-// topicColumns are the columns of a binding in the order scanTopic reads them
+// topicColumns selects binding columns in the order scanTopic expects.
 const topicColumns = `profile, chat_id, thread_id, user_id, session_key, session_id, managed_mode, linked_at, updated_at`
 
-// scanTopic reads one binding row
+// scanTopic scans a topic binding row.
 func scanTopic(row scanner) (sessions.TopicBinding, error) {
 	var binding sessions.TopicBinding
 	var linked, updated float64
@@ -285,7 +275,7 @@ func scanTopic(row scanner) (sessions.TopicBinding, error) {
 	return binding, nil
 }
 
-// oneTopic reads, in one read, the binding the statement finds, or nil
+// oneTopic fetches a single topic binding matching where, or nil if none exists.
 func (t topicTables) oneTopic(ctx context.Context, where string, args ...any) (*sessions.TopicBinding, error) {
 	db, done, err := t.r.s.read(ctx)
 	if err != nil {
@@ -302,18 +292,17 @@ func (t topicTables) oneTopic(ctx context.Context, where string, args ...any) (*
 	return &binding, nil
 }
 
-// Topic returns the binding of the topic in the profile, or nil.
+// Topic returns the binding for thread in chat and profile, or nil.
 func (t topicTables) Topic(ctx context.Context, profile, chat, thread string) (*sessions.TopicBinding, error) {
 	return t.oneTopic(ctx, `profile = ? AND chat_id = ? AND thread_id = ?`, sessions.TopicProfile(profile), chat, thread)
 }
 
-// SessionTopic returns the binding of the session in any profile, or nil.
+// SessionTopic returns the binding for session across all profiles, or nil.
 func (t topicTables) SessionTopic(ctx context.Context, session string) (*sessions.TopicBinding, error) {
 	return t.oneTopic(ctx, `session_id = ?`, session)
 }
 
-// ChatTopics returns, in one read, the bindings of the chat in the profile, the most recently bound first, then the most recently linked
-// and then by topic.
+// ChatTopics returns all bindings for chat in profile, ordered by updated_at desc, linked_at desc, and thread_id.
 func (t topicTables) ChatTopics(ctx context.Context, profile, chat string) ([]sessions.TopicBinding, error) {
 	db, done, err := t.r.s.read(ctx)
 	if err != nil {

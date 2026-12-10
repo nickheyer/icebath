@@ -18,63 +18,62 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a run of the checks is asked to do
+// Ask configures which checks to run and whether to apply repairs.
 type Ask struct {
-	// Checks to run, each word an area, the name of a check or the start of one before a dot. Every check when none
+	// Filter by area, check name, or feature prefix (runs all checks when empty).
 	Only []string
-	// Live checks run too. A live check named whole among Only runs without it
+	// Include Live checks (also enabled automatically when named explicitly in Only).
 	Live bool
-	// Checks that reach the network are left out
+	// Skip Online and Live network checks.
 	Offline bool
-	// What can be repaired is repaired, and the check of each repair is run again after it
+	// Apply repairs for eligible findings and re-run affected checks.
 	Repair bool
-	// The one finding to repair, as Check.Ref names it, which alone of all is repaired: its check alone runs
+	// Target a single finding reference (<check>/<finding>) for repair.
 	Finding string
 }
 
-// What one check came to in a run
+// Result captures the outcome of running a single Check.
 type Result struct {
 	Check Check
-	// What it found, after the repairs made when there were any
+	// Findings returned after any repairs were applied.
 	Findings []Finding
-	// What each repair of its findings came to, in the order they were made
+	// Repair outcomes in execution order.
 	Repairs []Repaired
 	Took    time.Duration
-	// Findings the user dismissed, by their names across icebath
+	// Dismissed finding references.
 	dismissed map[string]bool
 }
 
-// Whether the user dismissed the finding of the result
+// Dismissed reports whether f has been dismissed.
 func (r Result) Dismissed(f Finding) bool {
 	return r.dismissed[r.Check.Ref(f)]
 }
 
-// What a repair of a finding came to
+// Repaired records the outcome of a single finding repair.
 type Repaired struct {
-	// The finding, as Check.Ref names it
+	// Finding reference (<check>/<finding>).
 	Finding string
-	// What the repair said it did
+	// Summary message returned by the repair.
 	Said string
-	// Why it failed, nil when it did what it was asked
+	// Error returned by the repair, or nil on success.
 	Err error
 }
 
-// What a run came to, counted over the findings of the checks that ran, those the user dismissed counted apart
+// Summary aggregates counts and fixes across all checks in a run.
 type Summary struct {
 	Checks                          int
 	Good, Notes, Warnings, Failures int
-	// Repairs that did what they were asked, and those that failed
+	// Counts of succeeded and failed repairs.
 	Repaired, Unrepaired int
 	Dismissed            int
-	// Findings still wrong that a repair can mend
+	// Non-dismissed warnings/failures with a Repair handler.
 	Repairable int
-	// What the user does about what is still wrong, each once, in the order of the report
+	// Deduplicated remediation instructions in report order.
 	Fixes []string
 	Took  time.Duration
 }
 
-// Checks of the profile a run of the ask runs, in the order the report shows them: by area, by place in the area and by name. An error
-// the user reads for a word that names nothing the doctor checks, or a finding of no check
+// Plan returns the ordered list of checks matching ask, or an error for an unknown filter or finding.
 func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 	all := d.all(cfg)
 	if ask.Finding != "" {
@@ -84,8 +83,7 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 				return []Check{check}, nil
 			}
 		}
-		return nil, fmt.Errorf("There is no doctor check named %s, so nothing was repaired. Write a finding as check/name, the way "+
-			"the report lists it.", strs.Typed(name))
+		return nil, fmt.Errorf("no doctor check named %s. Format findings as check/name as shown in the report.", strs.Typed(name))
 	}
 	var words []string
 	for _, word := range ask.Only {
@@ -99,7 +97,7 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 			for _, area := range Areas() {
 				areas = append(areas, string(area.ID))
 			}
-			return nil, fmt.Errorf("The doctor has no check named %s. Use an area (%s), a check, or a feature prefix.",
+			return nil, fmt.Errorf("unknown doctor check %s. Specify an area (%s), check name, or feature prefix.",
 				strs.Typed(word), strings.Join(areas, ", "))
 		}
 	}
@@ -120,15 +118,13 @@ func (d *Doctor) Plan(cfg *config.Config, ask Ask) ([]Check, error) {
 	return plan, nil
 }
 
-// Whether the word picks the check: its area by name or title, its name, or the start of its name before a dot
+// picks reports whether word matches check by area, name, or feature prefix.
 func picks(word string, check Check) bool {
 	return word == string(check.Area) || word == strings.ToLower(check.Area.Title()) || word == check.Name ||
 		strings.HasPrefix(check.Name, word+".")
 }
 
-// Runs the checks of the profile the ask picks, at most so many at once as the settings allow, telling each result as its check finishes,
-// one at a time. Answers what the run came to once every check finished. A run whose context ended answers what finished before and the
-// context's error
+// Run executes the planned checks concurrently up to the configured parallelism limit, invoking told as each finishes.
 func (d *Doctor) Run(ctx context.Context, cfg *config.Config, ask Ask, told func(Result)) (Summary, error) {
 	plan, err := d.Plan(cfg, ask)
 	if err != nil {
@@ -168,7 +164,7 @@ func (d *Doctor) Run(ctx context.Context, cfg *config.Config, ask Ask, told func
 	return summary, ctx.Err()
 }
 
-// Counts the result in the summary
+// add accumulates a check result into s.
 func (s *Summary) add(result Result) {
 	s.Checks++
 	for _, repaired := range result.Repairs {
@@ -205,7 +201,7 @@ func (s *Summary) add(result Result) {
 	}
 }
 
-// Runs one check, repairs what it found when the ask wants it, runs it again after its repairs, and says what came of it
+// check runs one check, applies eligible repairs, re-runs the check if repaired, and marks dismissed findings.
 func (d *Doctor) check(ctx context.Context, cfg *config.Config, check Check, ask Ask, dismissed map[string]bool) Result {
 	began := time.Now()
 	result := Result{Check: check, Findings: d.attempt(ctx, cfg, check), dismissed: map[string]bool{}}
@@ -231,7 +227,7 @@ func (d *Doctor) check(ctx context.Context, cfg *config.Config, check Check, ask
 	return result
 }
 
-// Longest the check may take: its own limit, otherwise the setting of its reach
+// limit returns the timeout for check.
 func (d *Doctor) limit(cfg *config.Config, check Check) time.Duration {
 	switch {
 	case check.Limit > 0:
@@ -242,24 +238,23 @@ func (d *Doctor) limit(cfg *config.Config, check Check) time.Duration {
 	return cfg.GetDuration(doctorconfig.Timeout)
 }
 
-// What a call of a check or a repair answered, or why it gave none
+// answer stores the result or panic value from a check or repair goroutine.
 type answer struct {
 	findings []Finding
 	said     string
 	err      error
-	// What it panicked with, nil when it did not
+	// Recovered panic value, nil if none.
 	broke any
 }
 
-// Calls the function in a goroutine of its own and waits for it until the context ends: the answer, or the context's end with nothing
-// from the call, whose late answer is dropped. A panic is answered as broke, its stack in the log
+// await runs call in a goroutine with panic recovery until it returns or ctx is canceled.
 func await(ctx context.Context, what string, call func() answer) (answer, bool) {
 	done := make(chan answer, 1)
 	go func() {
 		defer func() {
 			if broke := recover(); broke != nil {
 				log.Error().Str("of", what).Str("panic", fmt.Sprint(broke)).Str("stack", string(debug.Stack())).
-					Msg("A doctor check or repair panicked")
+					Msg("Doctor check or repair panicked")
 				done <- answer{broke: broke}
 			}
 		}()
@@ -273,8 +268,7 @@ func await(ctx context.Context, what string, call func() answer) (answer, bool) 
 	}
 }
 
-// Findings of one run of the check under its deadline. A check that broke, failed, outlived its deadline or was stopped as the run ended
-// says so as a finding of its own
+// attempt executes check under its timeout and converts timeouts, cancellations, panics, and errors into findings.
 func (d *Doctor) attempt(ctx context.Context, cfg *config.Config, check Check) []Finding {
 	limit := d.limit(cfg, check)
 	bounded, cancel := context.WithTimeout(ctx, limit)
@@ -286,20 +280,20 @@ func (d *Doctor) attempt(ctx context.Context, cfg *config.Config, check Check) [
 	late := errors.Is(bounded.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	switch {
 	case ctx.Err() != nil:
-		return []Finding{{Status: Note, Text: "The check was stopped before it finished", Key: "stopped"}}
+		return []Finding{{Status: Note, Text: "Check stopped before completion", Key: "stopped"}}
 	case !ok || late && got.err != nil:
-		return []Finding{{Status: Warn, Text: "The check took longer than " + strs.Span(limit) + " and was stopped", Key: "late",
-			Fix: "Run the check again. If it is always this slow, raise the check time limit in the doctor settings."}}
+		return []Finding{{Status: Warn, Text: "Check timed out after " + strs.Span(limit), Key: "late",
+			Fix: "Run the check again. If it remains slow, raise the check time limit in Doctor settings."}}
 	case got.broke != nil:
-		return []Finding{{Status: Fail, Text: "The check broke", Detail: strs.Line(fmt.Sprint(got.broke)), Key: "broke",
-			Fix: "This is an icebath bug. The log shows where it happened."}}
+		return []Finding{{Status: Fail, Text: "Check panicked", Detail: strs.Line(fmt.Sprint(got.broke)), Key: "broke",
+			Fix: "This is an icebath bug. See the log for details."}}
 	case got.err != nil:
-		return []Finding{{Status: Warn, Text: "The check could not finish", Detail: Said(got.err), Key: "failed"}}
+		return []Finding{{Status: Warn, Text: "Check failed", Detail: Said(got.err), Key: "failed"}}
 	}
 	return got.findings
 }
 
-// Repairs the finding under the time a repair may take, one repair at a time across every run
+// repair executes finding.Repair sequentially under RepairTimeout with panic recovery.
 func (d *Doctor) repair(ctx context.Context, cfg *config.Config, ref string, finding Finding) Repaired {
 	d.repairing.Lock()
 	defer d.repairing.Unlock()
@@ -312,32 +306,30 @@ func (d *Doctor) repair(ctx context.Context, cfg *config.Config, ref string, fin
 	})
 	switch {
 	case ctx.Err() != nil:
-		return Repaired{Finding: ref, Err: errors.New("The repair was stopped before it finished.")}
+		return Repaired{Finding: ref, Err: errors.New("Repair was canceled before completion.")}
 	case !ok:
-		return Repaired{Finding: ref, Err: fmt.Errorf("The repair took longer than %s and was abandoned.", strs.Span(limit))}
+		return Repaired{Finding: ref, Err: fmt.Errorf("Repair timed out after %s.", strs.Span(limit))}
 	case got.broke != nil:
-		return Repaired{Finding: ref, Err: fmt.Errorf("The repair crashed: %v. This is an icebath bug.", got.broke)}
+		return Repaired{Finding: ref, Err: fmt.Errorf("Repair panicked: %v. This is an icebath bug.", got.broke)}
 	}
 	return Repaired{Finding: ref, Said: strs.Full(got.said), Err: got.err}
 }
 
-// Dismisses the finding the ref names for the profile of the settings, so the doctor no longer counts it, or takes the dismissal back. An
-// error the user reads for a ref that names no check, or a finding that is not dismissed to restore
+// Dismiss suppresses or restores a finding reference in config.
 func (d *Doctor) Dismiss(cfg *config.Config, ref string, restore bool) error {
 	ref = strings.TrimSpace(ref)
 	name, key, ok := strings.Cut(ref, "/")
 	if !ok || strings.TrimSpace(key) == "" {
-		return errors.New("Write a finding as check/name, the way the report lists it, such as " +
-			"sessions.store/index.")
+		return errors.New("Format the finding as check/name as shown in the report (for example, sessions.store/index).")
 	}
 	if !slices.ContainsFunc(d.all(cfg), func(check Check) bool { return check.Name == name }) {
-		return fmt.Errorf("There is no doctor check named %s.", strs.Typed(name))
+		return fmt.Errorf("no doctor check named %s", strs.Typed(name))
 	}
 	listed := slices.Clone(cfg.GetStringSlice(doctorconfig.Dismissed))
 	at := slices.Index(listed, ref)
 	switch {
 	case restore && at < 0:
-		return fmt.Errorf("%s is not dismissed.", ref)
+		return fmt.Errorf("%s is not dismissed", ref)
 	case restore:
 		listed = slices.Delete(listed, at, at+1)
 	case at >= 0:

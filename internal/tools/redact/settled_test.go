@@ -7,15 +7,15 @@ import (
 	"testing"
 )
 
-// A scrub that masks nothing, for the rules of the settled boundary that no mask decides
+// settleKeep is a no-op scrubber for testing structural Settled boundary rules independently of masks.
 func settleKeep(text string) string {
 	return text
 }
 
-// Characters of a base64 value
+// Base64 alphabet for synthetic test values.
 const settleBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-// A base64 value of length characters, the same for the same seed
+// settleValue generates a deterministic base64 test string of the given length and seed.
 func settleValue(length int, seed uint64) string {
 	rnd := rand.New(rand.NewPCG(seed, seed))
 	b := make([]byte, length)
@@ -25,13 +25,13 @@ func settleValue(length int, seed uint64) string {
 	return string(b)
 }
 
-// Temporary credentials as a model writes them in a reply, the value under the label given
+// settleCredentials formats a synthetic JSON credentials block for streaming tests.
 func settleCredentials(label, value string) string {
 	return "Temporary credentials:\n```json\n{\n  \"Credentials\": {\n    \"" + label + "\": \"" + value +
 		"\",\n    \"Expiration\": \"2026-11-12T12:00:00Z\"\n  }\n}\n```\nDone."
 }
 
-// The text cut into pieces of one to four characters, as a model streams it, the same for the same seed
+// settleDeltas splits text into deterministic 1-4 rune streaming chunks.
 func settleDeltas(text string, seed uint64) []string {
 	rnd := rand.New(rand.NewPCG(seed, seed))
 	r := []rune(text)
@@ -44,7 +44,7 @@ func settleDeltas(text string, seed uint64) []string {
 	return out
 }
 
-// Runs of eight characters of the secret that the texts show as written
+// settleRuns returns any 8-character substrings of secret found verbatim across texts.
 func settleRuns(texts []string, secret string) []string {
 	const width = 8
 	runs := map[string]bool{}
@@ -63,8 +63,7 @@ func settleRuns(texts []string, secret string) []string {
 	return found
 }
 
-// The frames a chat stream sends for the pieces, each piece joining the text and the settled part of each tick being its frame, then
-// the text masked once the reply ends
+// settleStream simulates incremental streaming through Settled followed by the final done=true call.
 func settleStream(pieces []string, scrub func(string) string) ([]string, string) {
 	var frames []string
 	text, scrubbed := "", ""
@@ -78,7 +77,7 @@ func settleStream(pieces []string, scrub func(string) string) ([]string, string)
 	return frames, final
 }
 
-// Index of the first frame that does not start with the frame before it, -1 when every one does
+// settleUnstable returns the first frame index not prefixed by the preceding frame, or -1 if prefix-stable.
 func settleUnstable(frames []string) int {
 	for i := 1; i < len(frames); i++ {
 		if !strings.HasPrefix(frames[i], frames[i-1]) {
@@ -88,9 +87,7 @@ func settleUnstable(frames []string) int {
 	return -1
 }
 
-// A credential value longer than any fixed window of the scan, an STS SessionToken of 600 to 2000 base64 characters or a JSON api_key,
-// never goes out raw while it streams in small pieces: the hold lasts from its label until the value ends, every frame starts with the
-// one before it, and the text masked once the reply ends starts with the last frame
+// Long labelled credentials (600-2000 chars) are buffered while streaming, ensuring prefix-stable and leak-free frames.
 func TestSettledHoldsALongLabelledValue(t *testing.T) {
 	for _, label := range []string{"SessionToken", "api_key"} {
 		for _, length := range []int{1000, 2000} {
@@ -106,36 +103,34 @@ func TestSettledHoldsALongLabelledValue(t *testing.T) {
 					t.Fatalf("a frame showed %q of the value", runs[0])
 				}
 				if runs := settleRuns([]string{final}, value); len(runs) > 0 {
-					t.Fatalf("the reply masked once it ended shows %q of the value", runs[0])
+					t.Fatalf("final redacted reply leaked %q", runs[0])
 				}
 				if i := settleUnstable(frames); i >= 0 {
-					t.Fatalf("frame %d, %q, does not start with the frame before it, %q", i, frames[i], frames[i-1])
+					t.Fatalf("frame %d (%q) does not start with previous frame (%q)", i, frames[i], frames[i-1])
 				}
 				if last := frames[len(frames)-1]; !strings.HasPrefix(final, last) {
-					t.Fatalf("the reply masked once it ended, %q, does not start with the last frame, %q", final, last)
+					t.Fatalf("final reply (%q) does not start with last frame (%q)", final, last)
 				}
 			})
 		}
 	}
 }
 
-// A value longer than the lookback, with the settled part reaching deep inside it, is masked from its label once the reply ends: the
-// masking at the end goes back to the start of its line
+// Values longer than settleLookback with committed prefixes are redacted from line start on completion.
 func TestSettledMasksALongValueFromItsLabelAtTheEnd(t *testing.T) {
 	value := settleValue(1500, 7)
 	text := "Config:\n{\"api_key\": \"" + value + "\", \"region\": \"us-east-1\"}\nDone."
 	head := text[:strings.Index(text, value)+1200]
 	final, end := Settled(text, head, true, chatScrub)
 	if runs := settleRuns([]string{final}, value); len(runs) > 0 {
-		t.Fatalf("the reply masked once it ended shows %q of the value", runs[0])
+		t.Fatalf("final redacted reply leaked %q", runs[0])
 	}
 	if end != len(final) {
-		t.Fatalf("the reply masked once it ended is settled to %d of its %d bytes", end, len(final))
+		t.Fatalf("final reply settled to %d of %d bytes", end, len(final))
 	}
 }
 
-// A double quoted value with an apostrophe 600 characters past its label never goes out raw: the apostrophe is the last quote of the
-// line, and the value's own opening quote still anchors the search for its label
+// Double-quoted values containing an apostrophe 600 chars after the label remain buffered until closed.
 func TestSettledHoldsAQuotedValuePastAnApostrophe(t *testing.T) {
 	value := settleValue(600, 5) + "'bravo charlie delta"
 	text := "Config:\n{\"password\": \"" + value + "\", \"user\": \"bob\"}\nDone."
@@ -147,31 +142,28 @@ func TestSettledHoldsAQuotedValuePastAnApostrophe(t *testing.T) {
 		t.Fatalf("a frame showed %q of the value", runs[0])
 	}
 	if runs := settleRuns([]string{final}, value); len(runs) > 0 {
-		t.Fatalf("the reply masked once it ended shows %q of the value", runs[0])
+		t.Fatalf("final redacted reply leaked %q", runs[0])
 	}
 }
 
-// A Discord mfa. token with no label is held from its first character until it is whole: the pass that knows it takes only the complete
-// 84 character body, so without the hold 83 characters of it would go out first
+// Unlabelled Discord mfa. tokens are buffered from the first character until the full 84-character body completes.
 func TestSettledHoldsADiscordMFATokenUntilWhole(t *testing.T) {
 	secret := "mfa." + strings.Repeat("V", 84)
 	const preface = "Result: "
 	if strings.Contains(chatScrub(preface+secret), secret) {
-		t.Fatal("the reply masked whole shows the token")
+		t.Fatal("full scrub leaked token")
 	}
 	for _, partial := range []string{"m", "mf", "mfa", "mfa.", secret[:40], secret[:len(secret)-1]} {
 		if preview, end := Settled(preface+partial, "", false, chatScrub); preview[:end] != preface {
-			t.Errorf("with %q arrived the settled part is %q, want %q", partial, preview[:end], preface)
+			t.Errorf("for partial %q settled prefix is %q, want %q", partial, preview[:end], preface)
 		}
 	}
 	if final, end := Settled(preface+secret, preface, true, chatScrub); strings.Contains(final[:end], secret) {
-		t.Fatalf("the reply masked once it ended shows the token: %q", final[:end])
+		t.Fatalf("final reply leaked token: %q", final[:end])
 	}
 }
 
-// Every frame of a reply mixing prose, a secret assignment, an Authorization header, a private key, a vendor token and a link starts with
-// the frame before it, whatever pieces the reply comes in; no frame shows a secret, and the reply masked once it ends starts with the
-// last frame
+// Mixed replies remain prefix-stable and leak-free across arbitrary streaming chunk sizes.
 func TestSettledFramesArePrefixStable(t *testing.T) {
 	key := "sk-proj-Zq3vT8mLx2Wc9RbN4kHd7HsJ1fGy6tBnQe5uYa0D"
 	bearer := "Hd7HsJ1fGy6tBnQe5uYa0DZq3vT8mLx2Wc9RbN4k"
@@ -186,28 +178,26 @@ func TestSettledFramesArePrefixStable(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		frames, final := settleStream(settleDeltas(reply, seed), chatScrub)
 		if i := settleUnstable(frames); i >= 0 {
-			t.Fatalf("with pieces %d, frame %d, %q, does not start with the frame before it, %q", seed, i, frames[i], frames[i-1])
+			t.Fatalf("seed %d: frame %d (%q) does not start with previous frame (%q)", seed, i, frames[i], frames[i-1])
 		}
 		if last := frames[len(frames)-1]; !strings.HasPrefix(final, last) {
-			t.Fatalf("with pieces %d, the reply masked once it ended, %q, does not start with the last frame, %q", seed, final, last)
+			t.Fatalf("seed %d: final reply (%q) does not start with last frame (%q)", seed, final, last)
 		}
 		shown := append([]string{final}, frames...)
 		for _, secret := range []string{key, bearer, body[0], body[1], token} {
 			if runs := settleRuns(shown, secret); len(runs) > 0 {
-				t.Fatalf("with pieces %d, a frame showed %q of %q", seed, runs[0], secret)
+				t.Fatalf("seed %d: frame showed %q of %q", seed, runs[0], secret)
 			}
 		}
 	}
 }
 
-// A key that the stream splits across ticks never shows its head: while it arrives, the frame ends before its first character, and
-// once it is whole the frame shows it masked. A bare digit may go out first, as the mask of a refresh token keeps 1//0 in sight, and an
-// escape sequence before a key goes out while the key it colours is held
+// Split vendor keys, JWTs, and age keys are buffered before emitting until complete (allowing bare digits before 1//0 and preceding ANSI escapes).
 func TestSettledNeverShowsTheHeadOfASplitKey(t *testing.T) {
 	const lead = "Here it is: "
 	for _, c := range []struct {
 		name, colour, key, reset string
-		// Bytes of the key that may go out before it is whole
+		// Maximum leading bytes of the key allowed before completion.
 		shown int
 	}{
 		{name: "github", key: "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5q6R7r8"},
@@ -231,7 +221,7 @@ func TestSettledNeverShowsTheHeadOfASplitKey(t *testing.T) {
 				scrubbed, raw = acc[:end], raw+len(piece)
 				frames = append(frames, scrubbed)
 				if raw < whole && len(scrubbed) > mayShow {
-					t.Fatalf("with %d bytes of the reply arrived the frame is %q, which shows the head of the key", raw, scrubbed)
+					t.Fatalf("at %d arrived bytes, frame %q leaked key prefix", raw, scrubbed)
 				}
 			}
 			for _, frame := range frames {
@@ -240,17 +230,16 @@ func TestSettledNeverShowsTheHeadOfASplitKey(t *testing.T) {
 				}
 			}
 			if i := settleUnstable(frames); i >= 0 {
-				t.Fatalf("frame %d, %q, does not start with the frame before it, %q", i, frames[i], frames[i-1])
+				t.Fatalf("frame %d (%q) does not start with previous frame (%q)", i, frames[i], frames[i-1])
 			}
 			if last, want := frames[len(frames)-1], fixpoint(text, chatScrub); last != want {
-				t.Fatalf("the last frame is %q, want the reply masked whole, %q", last, want)
+				t.Fatalf("last frame is %q, want %q", last, want)
 			}
 		})
 	}
 }
 
-// A label waits for its value: while the value arrives the frame never holds the whole label, so no cut parts the two, and once the
-// value is whole the frame shows it masked
+// Open labels are buffered with their incoming values until the value completes.
 func TestSettledLabelWaitsForItsValue(t *testing.T) {
 	const lead = "Send it like this.\n"
 	const value = "Zq3vT8mLx2Wc9RbN4kHd7HsJ1fGy6tBn"
@@ -271,7 +260,7 @@ func TestSettledLabelWaitsForItsValue(t *testing.T) {
 				scrubbed, raw = acc[:end], raw+len(piece)
 				frames = append(frames, scrubbed)
 				if raw >= labelled && raw < labelled+len(value) && len(scrubbed) >= labelled {
-					t.Fatalf("with %d bytes of the reply arrived the frame %q holds the label without its value", raw, scrubbed)
+					t.Fatalf("at %d arrived bytes, frame %q exposed label without value", raw, scrubbed)
 				}
 			}
 			final, _ := Settled(acc, scrubbed, true, chatScrub)
@@ -279,15 +268,13 @@ func TestSettledLabelWaitsForItsValue(t *testing.T) {
 				t.Fatalf("a frame showed %q of the value", runs[0])
 			}
 			if i := settleUnstable(frames); i >= 0 {
-				t.Fatalf("frame %d, %q, does not start with the frame before it, %q", i, frames[i], frames[i-1])
+				t.Fatalf("frame %d (%q) does not start with previous frame (%q)", i, frames[i], frames[i-1])
 			}
 		})
 	}
 }
 
-// Each tick masks again only the newly settled text and a lookback of settleLookback characters before it, back to the start of a word,
-// so the masking work grows in step with the length of a reply: four times the words cost about four times the work, never sixteen,
-// and no text the scrub is given is longer than the lookback and the words around it
+// Incremental lookback re-scans only newly settled text plus settleLookback runes, keeping streaming work O(N).
 func TestSettledLookbackKeepsTheWorkLinear(t *testing.T) {
 	words := []string{"river", "stone", "cloud", "maple", "quiet", "lunar", "ember", "delta"}
 	work := func(count int) (total, longest int) {
@@ -302,59 +289,57 @@ func TestSettledLookbackKeepsTheWorkLinear(t *testing.T) {
 		}
 		frames, final := settleStream(pieces, scrub)
 		if want := strings.Join(pieces, ""); final != want || frames[len(frames)-1] != want {
-			t.Fatalf("a reply the scrub leaves as it is came out changed: %q", final)
+			t.Fatalf("passthrough reply was modified: %q", final)
 		}
 		if i := settleUnstable(frames); i >= 0 {
-			t.Fatalf("frame %d does not start with the frame before it", i)
+			t.Fatalf("frame %d does not start with previous frame", i)
 		}
 		return total, longest
 	}
 	short, _ := work(1000)
 	long, longest := work(4000)
 	if longest > settleLookback+16 {
-		t.Errorf("the scrub was given %d bytes at once, more than the lookback of %d and the words around it", longest, settleLookback)
+		t.Errorf("scrub received %d bytes at once (limit ~%d)", longest, settleLookback)
 	}
 	if long > 5*short {
-		t.Errorf("four times the words cost %d bytes of masking against %d, more than linear", long, short)
+		t.Errorf("4x input cost %d bytes vs %d (superlinear)", long, short)
 	}
 }
 
-// Text once settled stays settled: a label that a later character completes holds only what follows the part already sent
+// Settled boundary never retreats past already-committed text even when a later character completes a deferred pattern.
 func TestSettledNeverMovesBack(t *testing.T) {
 	const text = "Authorization: Bearer abc"
 	if end := settledEnd(text, settleKeep); end != 0 {
-		t.Fatalf("the label and its open value settle to %d, want 0", end)
+		t.Fatalf("open label settled to %d, want 0", end)
 	}
 	got, end := Settled(text, "Authorization: ", false, settleKeep)
 	if got != text || end != len("Authorization: ") {
-		t.Fatalf("Settled gave %q to %d, want the text as it is to the part already sent, %d", got, end, len("Authorization: "))
+		t.Fatalf("Settled returned %q to %d, want committed prefix len %d", got, end, len("Authorization: "))
 	}
 }
 
-// New text that would change how the text already sent masks is held, with all after it, until the reply ends, and then the line is
-// masked whole
+// Text that would alter an already-sent prefix is buffered until reply completion, then redacted across the full line.
 func TestSettledHoldsWhatWouldChangeTextSent(t *testing.T) {
 	scrub := func(text string) string { return strings.ReplaceAll(text, "one two", "*** ***") }
 	text, end := Settled("say one ", "", false, scrub)
 	if text != "say one " || end != len(text) {
-		t.Fatalf("Settled gave %q to %d, want the whole text", text, end)
+		t.Fatalf("Settled returned %q to %d, want full text", text, end)
 	}
 	text, end = Settled(text+"two", text[:end], false, scrub)
 	if text != "say one two" || end != len("say one ") {
-		t.Fatalf("with the word that changes the mask arrived Settled gave %q to %d", text, end)
+		t.Fatalf("after prefix-altering word, Settled returned %q to %d", text, end)
 	}
 	text, end = Settled(text+" three\n", text[:end], false, scrub)
 	if text != "say one two three\n" || end != len("say one ") {
-		t.Fatalf("with the line ended Settled gave %q to %d, want it held after %q", text, end, "say one ")
+		t.Fatalf("after line end, Settled returned %q to %d, want boundary at %q", text, end, "say one ")
 	}
 	final, end := Settled(text, text[:end], true, scrub)
 	if final != "say *** *** three\n" || end != len(final) {
-		t.Fatalf("once the reply ended Settled gave %q to %d", final, end)
+		t.Fatalf("on completion, Settled returned %q to %d", final, end)
 	}
 }
 
-// Where the settled part ends for the rules no mask decides: open labels and values, key blocks open or partly written, PuTTY bodies,
-// Zhipu ids, the literal starts of the prefix list and the extra ones, judged on the raw token and on its shadow, and a bare number
+// settledEnd defers open labels, unclosed key blocks, PuTTY bodies, Zhipu IDs, and secret prefixes (raw and shadowed).
 func TestSettledEndHoldsOpenShapes(t *testing.T) {
 	closedKey := "x\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nok\n"
 	certificate := "x\n-----BEGIN CERTIFICATE-----\nMIIB\n"
@@ -394,10 +379,7 @@ func TestSettledEndHoldsOpenShapes(t *testing.T) {
 	}
 }
 
-// SettledEnd judges with the scrub of chat text: a token that a line break splits is held while the next character may join it into a
-// key the split pass masks, one a DEL splits too, as the split pass drops DEL with the other control characters, a Zhipu id with its dot
-// and a Telegram bot id with its colon are held as a probe completes them into a key, and plain text settles whole. Settled given no
-// scrub uses the same one
+// SettledEnd probes trailing tokens with chatScrub (catching newline/DEL splits, Zhipu IDs, and Telegram bot IDs).
 func TestSettledEndProbesWithTheChatScrub(t *testing.T) {
 	for text, want := range map[string]int{
 		"":                                     0,
@@ -415,6 +397,6 @@ func TestSettledEndProbesWithTheChatScrub(t *testing.T) {
 	got, end := Settled(text, "", false, nil)
 	want, wantEnd := Settled(text, "", false, chatScrub)
 	if got != want || end != wantEnd {
-		t.Fatalf("Settled with no scrub gave %q to %d, want %q to %d", got, end, want, wantEnd)
+		t.Fatalf("Settled(nil) returned %q to %d, want %q to %d", got, end, want, wantEnd)
 	}
 }

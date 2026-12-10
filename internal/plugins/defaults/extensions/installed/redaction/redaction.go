@@ -1,8 +1,5 @@
-// Patterns the code of the extensions of the profiles adds to what icebath masks in its logs, debug reports and what leaves this computer,
-// handed to the one redaction, which puts them in force after what it masks itself, so an extension only ever has more masked. Each
-// profile keeps the patterns of its extensions in a file of its folder, so they are in force from icebath's start on, before the code of
-// any extension runs again. They stay while the extension is installed and on, through restarts of its code, and go once it is removed or
-// turned off
+// Package redaction applies extension-defined redaction patterns to icebath logs, debug reports, and outbound payloads.
+// Patterns are persisted per profile so they take effect at startup before extensions launch, and are removed when the extension is disabled or uninstalled.
 package redaction
 
 import (
@@ -25,28 +22,27 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Word the grants of a manifest name under kinds for its code to add patterns
+// grant is the manifest capability name required to register redaction patterns.
 const grant = "redaction"
 
-// File of a profile's folder that keeps the patterns of its extensions
+// keptFile is the per-profile cache filename for persisted extension redaction patterns.
 const keptFile = "redaction.json"
 
 var kind = extensions.Kind{Noun: "redaction pattern", Spec: &protocolv1.RedactionPattern{}, Grant: grant,
-	Trust: "Adds to what is masked in logs, debug reports and what leaves this computer: it can hide parts of what icebath writes down, " +
-		"never show what icebath masks."}
+	Trust: "Adds redaction patterns for logs, debug reports, and outbound payloads. It can mask additional text, not unmask existing rules."}
 
 type patterns struct {
 	host      *extensions.Extensions
 	redaction *redact.Registry
 	config    *config.Config
-	// Reads what the profiles kept, the first time it is asked
+	// reading ensures persisted profile patterns are loaded once on demand.
 	reading sync.Once
 	mu      sync.Mutex
-	// Patterns of the extensions of each profile as last kept, by profile and then by extension
+	// kept stores persisted redaction patterns indexed by profile and extension name.
 	kept map[string]map[string][]kept
 }
 
-// A pattern of an extension as a profile keeps it, with the title of the extension then
+// kept represents a persisted redaction pattern entry.
 type kept struct {
 	Key   string `json:"key"`
 	Expr  string `json:"expr"`
@@ -61,8 +57,7 @@ func Register(registry *redact.Registry, cfg *config.Config, kinds *extensions.R
 	p.host.Listen(p.changed)
 }
 
-// Patterns the extensions of every profile add, those each profile kept read the first time. The source of each names the extension and
-// its profile, which the most one source may add counts by
+// Patterns returns all active extension redaction patterns across all profiles.
 func (p *patterns) Patterns() []redact.Pattern {
 	p.load()
 	p.mu.Lock()
@@ -72,23 +67,23 @@ func (p *patterns) Patterns() []redact.Pattern {
 		byExtension := p.kept[name]
 		for _, extension := range slices.Sorted(maps.Keys(byExtension)) {
 			for _, k := range byExtension[extension] {
-				out = append(out, redact.Pattern{Expr: k.Expr, Title: k.Title, Source: "the extension " + k.From + " of the profile " + name})
+				out = append(out, redact.Pattern{Expr: k.Expr, Title: k.Title, Source: "extension " + k.From + " in profile " + name})
 			}
 		}
 	}
 	return out
 }
 
-// Reads what every profile kept, once, each pattern of an extension the profile no longer has on left out
+// load initializes persisted patterns from disk once.
 func (p *patterns) load() {
 	p.reading.Do(p.read)
 }
 
-// What every profile kept, read
+// read loads persisted extension redaction patterns for each profile, skipping disabled extensions.
 func (p *patterns) read() {
 	names, err := profile.Names(p.config)
 	if err != nil {
-		log.Warn().Err(err).Msg("The profiles could not be listed for the redaction patterns of their extensions")
+		log.Warn().Err(err).Msg("Failed to list profiles while loading extension redaction patterns")
 	}
 	for _, name := range names {
 		cfg := p.host.Config(name)
@@ -101,7 +96,7 @@ func (p *patterns) read() {
 			err = json.Unmarshal(data, &read)
 		}
 		if err != nil {
-			log.Warn().Err(err).Str("profile", name).Msg("The redaction patterns kept of the profile's extensions could not be read")
+			log.Warn().Err(err).Str("profile", name).Msg("Failed to read extension redaction patterns for profile")
 			continue
 		}
 		on := map[string]bool{}
@@ -117,8 +112,7 @@ func (p *patterns) read() {
 	}
 }
 
-// What the extensions of the profile that are on add now: the patterns of each whose code registered since it started, or that runs, and
-// those kept of one whose code has not run yet, such as just after icebath started
+// gather collects active patterns for a profile, preserving cached entries for extensions that have not started yet.
 func (p *patterns) gather(cfg *config.Config, before map[string][]kept) map[string][]kept {
 	guests := map[string]*extensions.Guest{}
 	for _, guest := range p.host.Known(cfg.Profile()) {
@@ -144,8 +138,7 @@ func (p *patterns) gather(cfg *config.Config, before map[string][]kept) map[stri
 	return out
 }
 
-// Once the extensions of the profile changed: what they add gathered again, and when it differs from what was kept, kept in the profile's
-// folder and put in force
+// changed refreshes a profile's redaction patterns when extensions change, persisting updates and triggering a redaction refresh.
 func (p *patterns) changed(name string) {
 	p.load()
 	cfg := p.host.Config(name)
@@ -173,7 +166,7 @@ func (p *patterns) changed(name string) {
 		}
 	}
 	if err != nil {
-		log.Warn().Err(err).Str("profile", name).Msg("The redaction patterns of the profile's extensions could not be kept for the next start")
+		log.Warn().Err(err).Str("profile", name).Msg("Failed to save extension redaction patterns")
 	}
 	if host := p.redaction.Host(); host != nil {
 		host.Refresh()

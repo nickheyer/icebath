@@ -17,42 +17,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most things each kind of reading of the skill folders keeps before it starts over
+// keptMost caps cached entries per category in the shared disk cache.
 const keptMost = 4096
 
-// How long one look at the skill folders answers every catalog checked against them, so the listings of one request and of windows that
-// open together look once
+// lookShared is the short window for reusing a single root signature scan across concurrent requests.
 const lookShared = time.Second
 
-// What was read of the skill folders and files on disk, each kept with what it was read from and read again once that moved. The whole
-// process shares it, and Forget drops all of it
+// kept is the process-wide disk cache of parsed skills, directory walks, digests, and usage records.
 var kept = &disk{}
 
 type disk struct {
 	mu sync.Mutex
-	// Moves with every Forget, so a read that began before one is not kept after it
+	// Incremented on Forget or drop to prevent stale in-flight reads from being cached.
 	generation uint64
-	// Skill files, walks of skill folders, digests of skill folders, category descriptions and bundle files, by path
+	// Cached skill files, directory walks, directory digests, category descriptions, and bundle files by path.
 	files   map[string]skillFile
 	walks   map[string]folderWalk
 	digests map[string]folderDigest
 	abouts  map[string]about
 	bundles map[string]bundleFile
-	// Skills of the trees of sources on disk, by folder
+	// Cached skill lists from on-disk source trees, keyed by directory.
 	trees map[string]sourceTree
-	// Looks at skill folders the catalogs are checked against, by the folders looked at
+	// Cached root signature snapshots, keyed by root list.
 	looks map[string]look
-	// Records of skills' use, by the path of their file
+	// Cached usage records by file path.
 	usage map[string]usageFile
 }
 
-// The records of a usage file as one read of it found, with the version of the file taken before it was read
+// usageFile caches parsed usage records along with the file version stamp.
 type usageFile struct {
 	version string
 	records map[string]Record
 }
 
-// A copy of each record kept, for a caller to change as it likes
+// copies returns shallow copies of cached records so callers can mutate them safely.
 func (u usageFile) copies() map[string]*Record {
 	out := make(map[string]*Record, len(u.records))
 	for name, record := range u.records {
@@ -61,7 +59,7 @@ func (u usageFile) copies() map[string]*Record {
 	return out
 }
 
-// Drops everything read, so what is asked next is read again
+// forget clears all cached entries and increments generation.
 func (d *disk) forget() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -69,7 +67,7 @@ func (d *disk) forget() {
 	d.files, d.walks, d.digests, d.abouts, d.bundles, d.trees, d.looks, d.usage = nil, nil, nil, nil, nil, nil, nil, nil
 }
 
-// What is kept under the key, and the generation a read that replaces it begins in
+// recall fetches a cached entry and returns the current cache generation.
 func recall[K comparable, V any](d *disk, m *map[K]V, key K) (V, bool, uint64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -77,7 +75,7 @@ func recall[K comparable, V any](d *disk, m *map[K]V, key K) (V, bool, uint64) {
 	return value, ok, d.generation
 }
 
-// Keeps what was read under its key unless a Forget came since the read began, starting the kind over once it is full
+// keep stores value under key if generation still matches, resetting the map at keptMost.
 func keep[K comparable, V any](d *disk, m *map[K]V, generation uint64, key K, value V) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -90,7 +88,7 @@ func keep[K comparable, V any](d *disk, m *map[K]V, generation uint64, key K, va
 	(*m)[key] = value
 }
 
-// Drops what is kept under the key, so a file this code just wrote is read again. A read of any kind that began before is not kept
+// drop evicts key and advances generation so concurrent reads do not repopulate stale data.
 func drop[K comparable, V any](d *disk, m *map[K]V, key K) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -98,20 +96,19 @@ func drop[K comparable, V any](d *disk, m *map[K]V, key K) {
 	delete(*m, key)
 }
 
-// What a skill file holds, as one read of it found
+// skillFile caches parsed SKILL.md metadata and UTF-8 validity.
 type skillFile struct {
 	version string
-	// Whether its bytes are UTF-8 through and through, a byte order mark aside
+	// True if the file is valid UTF-8 (ignoring an optional BOM).
 	strict bool
-	// Its frontmatter and the first line of its body that is no heading, read with bytes that are not UTF-8 replaced
+	// Parsed frontmatter and first non-heading body line.
 	fm    Frontmatter
 	first string
-	// Name a quick read of its start finds, none when it declares none
+	// Quick-parsed declared name from the file header, or empty if omitted.
 	name string
 }
 
-// What the skill file at the path holds, read again only once its version moved, and on each read while it changed a moment ago; false
-// when it can't be read
+// readSkill reads and caches a SKILL.md file, re-reading only when its settled version changes.
 func readSkill(file string) (skillFile, bool) {
 	current, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.files, file)
@@ -132,8 +129,7 @@ func readSkill(file string) (skillFile, bool) {
 	return out, true
 }
 
-// One walk of a folder for its skills: each folder it read with its version, each link it looked through, the SKILL.md files it found, and
-// whether every folder was settled as it was read
+// folderWalk records the directories, symlinks, and SKILL.md paths observed during a directory walk.
 type folderWalk struct {
 	at      time.Time
 	folders []folderTime
@@ -142,22 +138,20 @@ type folderWalk struct {
 	settled bool
 }
 
-// A folder a walk read: its version, taken before it was read, and whether it was a folder at all
+// folderTime records a directory's existence and version stamp before it was read.
 type folderTime struct {
 	path    string
 	version string
 	there   bool
 }
 
-// A link a walk met, and whether it led to a folder
+// linkKind records a symlink path and whether it resolves to a directory.
 type linkKind struct {
 	path string
 	dir  bool
 }
 
-// Whether every folder of the walk holds the same entries as when it was read, which moves the folder's version, and every link leads
-// where it led, so walking again finds the same files. A walk made while a folder changed a moment ago, or as old as a catalog is ever
-// trusted, is walked again
+// holds reports whether all walked directories and symlinks remain unchanged within catalogTTL.
 func (w folderWalk) holds(now time.Time) bool {
 	if !w.settled || now.Sub(w.at) >= catalogTTL {
 		return false
@@ -179,14 +173,13 @@ func (w folderWalk) holds(now time.Time) bool {
 	return true
 }
 
-// Digests of a folder on disk, with the fingerprint they were read under. Each empty until asked for
+// folderDigest caches plain and runtime-inclusive directory hashes under a tree fingerprint.
 type folderDigest struct {
 	fingerprint    string
 	plain, runtime string
 }
 
-// Every path of a folder on disk with its kind and version, in one walk as a digest of it walks it, a link looked through as a digest reads
-// it: what the digest is read again for once it moves. And whether every path is settled
+// fingerprint hashes the path, file type, and version stamp of every entry under dir.
 func fingerprint(dir string) (string, bool) {
 	var b strings.Builder
 	all := true
@@ -207,8 +200,7 @@ func fingerprint(dir string) (string, bool) {
 	return b.String(), all
 }
 
-// Digest of a folder on disk as treeHash reads it, under the fingerprint taken of it just before: kept, and read again only once the
-// fingerprint moved. One a file could not be read for, or read while a file of the folder changed a moment ago, is never kept
+// digestUnder returns a cached directory hash matching mark, or recomputes it via treeDigest.
 func digestUnder(dir, mark string, settled, runtime bool) string {
 	known, ok, generation := recall(kept, &kept.digests, dir)
 	if !ok || !settled || known.fingerprint != mark {
@@ -233,14 +225,13 @@ func digestUnder(dir, mark string, settled, runtime bool) string {
 	return digest
 }
 
-// What a category's DESCRIPTION.md says it holds, as one read of it found
+// about caches the description parsed from a category's DESCRIPTION.md.
 type about struct {
 	version string
 	text    string
 }
 
-// What the DESCRIPTION.md at the path says its category holds, in one line. Empty when it says nothing or can't be read. Read again only
-// once its version moved, and on each read while it changed a moment ago
+// describedIn returns the one-line description from DESCRIPTION.md, caching settled files by version.
 func describedIn(file string) string {
 	current, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.abouts, file)
@@ -259,7 +250,7 @@ func describedIn(file string) string {
 	return text
 }
 
-// A bundle file as one read of it found: the bundle, whether it is a usable one, and why it can't be read
+// bundleFile caches a parsed bundle file and its validity.
 type bundleFile struct {
 	version string
 	bundle  Bundle
@@ -267,13 +258,12 @@ type bundleFile struct {
 	err     error
 }
 
-// A skill of a source's tree: its declared name and its folder, in the tree's path order
+// treeSkill pairs a skill's name with its directory path inside a source tree.
 type treeSkill struct {
 	name, dir string
 }
 
-// Every skill of a tree in path order, excluded folders and the support folders of skills left out, each by the name its SKILL.md
-// declares, otherwise its folder's
+// readTreeSkills returns all skills in tree in path order, skipping excluded and support directories.
 func readTreeSkills(tree fs.FS) []treeSkill {
 	var out []treeSkill
 	for _, p := range treePaths(tree, ".") {
@@ -290,14 +280,13 @@ func readTreeSkills(tree fs.FS) []treeSkill {
 	return out
 }
 
-// The skills of a source's tree read from a folder, with the fingerprint of the folder they were read under
+// sourceTree caches treeSkills along with the source directory fingerprint.
 type sourceTree struct {
 	mark   string
 	skills []treeSkill
 }
 
-// Skills of a source's tree in path order: read once for a tree in the binary, which never changes, and for a folder again only once the
-// fingerprint of the folder on disk moved, which holds every file of the tree, and on each read while a file of it changed a moment ago
+// treeSkillsOf returns skills for a source in path order, caching archives permanently and disk trees by fingerprint.
 func treeSkillsOf(source Source) []treeSkill {
 	if files, ok := source.Files.(*archive); ok {
 		return files.skills()
@@ -317,15 +306,13 @@ func treeSkillsOf(source Source) []treeSkill {
 	return skills
 }
 
-// One look at the folders under some roots: each folder, its version and its child folders, and when it was taken
+// look caches root signature parts for lookShared.
 type look struct {
 	at    time.Time
 	parts []string
 }
 
-// Each folder under the roots with its version, its child folders and the versions of the files of its skills, as a catalog's change
-// signature reads them: one look shared by every catalog checked against the same folders within a moment of it. Every file of a
-// project's skill counts, as the scan that holds a dangerous one back reads them all
+// lookAt computes or reuses root signature lines, hashing all files in project roots for quarantine scans.
 func lookAt(roots []root) []string {
 	var dirs []string
 	for _, r := range roots {
@@ -345,8 +332,7 @@ func lookAt(roots []root) []string {
 	return parts
 }
 
-// Sorted SKILL.md paths under a folder, symlinked folders followed, excluded folders and the support folders of skills skipped: walked
-// again only once a folder of the last walk changed its entries or a link of it leads elsewhere
+// skillFiles returns sorted SKILL.md paths under dir, following directory symlinks and caching settled walks.
 func skillFiles(dir string) []string {
 	now := time.Now()
 	known, ok, generation := recall(kept, &kept.walks, dir)
@@ -366,7 +352,7 @@ func skillFiles(dir string) []string {
 	return slices.Clone(record.files)
 }
 
-// A bundle file read, kept while its version stays and it is settled. One that can't be read at all is told each time and never kept
+// readBundle reads and caches a settled bundle file; unreadable files are logged and not cached.
 func readBundle(file string) (Bundle, bool, error) {
 	current, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.bundles, file)
@@ -376,7 +362,7 @@ func readBundle(file string) (Bundle, bool, error) {
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		log.Warn().Str("path", file).AnErr("err", err).Msg("skills: could not read a bundle")
+		log.Warn().Str("path", file).AnErr("err", err).Msg("skills: failed to read bundle file")
 		return Bundle{}, false, nil
 	}
 	bundle, usable, err := parseBundle(data, file)

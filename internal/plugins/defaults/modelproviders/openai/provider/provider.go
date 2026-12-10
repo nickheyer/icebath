@@ -61,26 +61,25 @@ func (specs) Specs() []provider.Spec {
 		ResponsesCounts:        true,
 		Settings: []config.Setting{
 			{Key: openaiconfig.Organization, Title: "Organization", About: "OpenAI organization billed for the requests.",
-				Help: "Leave empty to use OPENAI_ORG_ID with OpenAI's own address. The ID is in your OpenAI dashboard settings.", Default: ""},
+				Help: "Leave blank to use OPENAI_ORG_ID with api.openai.com. Find the ID in your OpenAI dashboard settings.", Default: ""},
 			{Key: openaiconfig.Project, Title: "Project", About: "OpenAI project billed and limited for the requests.",
-				Help: "Leave empty to use OPENAI_PROJECT_ID with OpenAI's own address. A project set here is sent to every address " +
-					"this provider uses.", Default: ""},
+				Help: "Leave blank to use OPENAI_PROJECT_ID with api.openai.com. Setting this sends the project header to all addresses.", Default: ""},
 			{Key: openaiconfig.LoginFlow, Title: "Sign-in method", About: "How you sign in to ChatGPT for Codex.", Default: openaiconfig.DeviceCode,
 				Options: config.Options(config.Option{Value: openaiconfig.DeviceCode, Title: "Device code", About: "Enter a code on another device"},
 					config.Option{Value: openaiconfig.Browser, Title: "Browser", About: "Sign in through a browser window on this computer"})},
-			{Key: openaiconfig.Daybreak, Title: "Security research access", About: "Ask Codex for security research access in your own sessions.",
-				Help: "Only sessions in your own terminal ask, and only on a Codex plan that offers this access.", Default: false},
-			{Key: openaiconfig.LargerWindow, Title: "Larger context window", About: "Use the larger context window on models that offer a larger window.",
-				Help: "Sessions on those models are summarized later. Other models keep their usual window.", Default: false},
+			{Key: openaiconfig.Daybreak, Title: "Security research access", About: "Request Codex security research access in interactive sessions.",
+				Help: "Applies only to interactive sessions on eligible Codex plans.", Default: false},
+			{Key: openaiconfig.LargerWindow, Title: "Larger context window", About: "Use the expanded context window on supported models.",
+				Help: "Compacts sessions later on supported models; other models keep their default window.", Default: false},
 			{Key: openaiconfig.RefreshTimeout, Title: "Renewal time limit", About: "Time limit for a sign-in renewal.", Default: 20 * time.Second,
 				Min: config.Bound(5 * time.Second), Env: []string{openaiconfig.RefreshTimeoutEnv}, Advanced: true},
 		},
 		Account: []config.Setting{
 			providerconfig.APIKey(),
 			{Key: openaiconfig.AccessToken, Title: "Access token", About: "Your ChatGPT sign-in token.", Default: "", Secret: true, Internal: true},
-			{Key: openaiconfig.RefreshToken, Title: "Refresh token", About: "Your token that renews the sign-in before it expires.", Default: "", Secret: true,
+			{Key: openaiconfig.RefreshToken, Title: "Refresh token", About: "Token used to refresh the sign-in before expiration.", Default: "", Secret: true,
 				Internal: true},
-			{Key: openaiconfig.LastRefresh, Title: "Last renewed", About: "When the sign-in tokens were last renewed.", Default: "", Internal: true},
+			{Key: openaiconfig.LastRefresh, Title: "Last renewed", About: "Timestamp of the last token refresh.", Default: "", Internal: true},
 		},
 	}}
 }
@@ -116,10 +115,10 @@ func routeHook(route provider.Route, settings config.View) provider.Route {
 	return route
 }
 
-// Field OpenAI's chat completions API reads the output cap from for every model
+// capField is the output token limit field for OpenAI chat completions.
 const capField = "max_completion_tokens"
 
-// resolve keeps the cap field and the prompt cache key, which OpenAI's own API takes, to a provider at OpenAI's address
+// resolve restricts capField, SupportsPromptCacheKey, and Responses flags based on whether the base URL targets OpenAI.
 func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	if !own(spec.BaseURL) {
 		spec.CapField, spec.SupportsPromptCacheKey = "", false
@@ -130,17 +129,15 @@ func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	return spec
 }
 
-// own reports an address of OpenAI's own: its API at the global host or a data-residency region, or the ChatGPT backend. An empty address
-// is the kind's own
+// own reports whether address targets OpenAI's API (global or regional) or the ChatGPT Codex backend. Empty defaults to OpenAI.
 func own(address string) bool {
 	return strings.TrimSpace(address) == "" || openaiconfig.IsAPIHost(address) || provider.OfficialCodex(address)
 }
 
-// fastTiers are the service tiers OpenAI serves only in its FastRegions
+// fastTiers lists service tiers only available in OpenAI FastRegions.
 var fastTiers = []string{"priority", "ultrafast"}
 
-// native reports whether an address is OpenAI's own API away from its global host: its Codex backend, or the host of a data-residency
-// region that serves the fast tiers, where they are asked as on the global host
+// native reports whether address is the Codex backend or an OpenAI data-residency region that supports fast service tiers.
 func native(address string) bool {
 	if provider.OfficialCodex(address) {
 		return true
@@ -149,8 +146,7 @@ func native(address string) bool {
 	return ok && slices.Contains(openaiconfig.FastRegions, region)
 }
 
-// adjust gives the larger window the setting asks for, and on an address in a region with no fast tier reads both fast tiers as refused
-// for every model, so the speed command, the speed doctor and the fast model offers all see that the route has none
+// adjust applies the larger context window setting, rejects fast tiers in unsupported regions, and enables server-side compaction for OpenAI routes.
 func adjust(route provider.Route, settings config.View, facts *provider.Facts) {
 	if settings.GetBool(openaiconfig.LargerWindow) && facts.Largest > facts.Window {
 		facts.Window = facts.Largest
@@ -160,7 +156,7 @@ func adjust(route provider.Route, settings config.View, facts *provider.Facts) {
 			facts.Refuse(provider.TierRefusal(tier), provider.RemedyDrop)
 		}
 	}
-	// OpenAI's own API and the ChatGPT backend compact a session themselves, until a refusal teaches otherwise for the model
+	// OpenAI's API and ChatGPT backend support server-side compaction unless a model rejects it.
 	if facts.Compacts == provider.Unknown && (route.Auth == provider.AuthOAuth || own(route.BaseURL)) {
 		facts.Compacts = provider.Yes
 	}

@@ -5,19 +5,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Kinds of event of tool search
+// Tool search monitoring event names.
 const (
 	searched = "icebath.tools.searched"
 	bridged  = "icebath.tools.bridged"
 )
 
-// How much of what tool search was asked it answered: every query or tool, some, or none
+// Label values indicating how many queries or tool calls succeeded.
 var answered = []string{"all", "some", "none"}
 
 type measures struct{}
 
-// What tool search measures and tells of: each search the agent runs and how many of its queries found tools, each tool_call and how many
-// of the tools it named ran, told by the tools host through the function handed to it here as they happen
+// Register registers tool search metrics and subscribes to tool-search and bridge events.
 func Register(host *monitoring.Monitoring, tl *tools.Tools) {
 	host.Register(measures{})
 	tl.Telling(func(told tools.Told) {
@@ -40,9 +39,9 @@ func Register(host *monitoring.Monitoring, tl *tools.Tools) {
 func (measures) Metrics() []monitoring.Metric {
 	by := []monitoring.Label{{Name: "answered", Values: answered}}
 	return []monitoring.Metric{
-		{Name: "icebath.tools.searches", About: "Searches the agent ran for the tools tool search finds, by how many of their queries found some",
+		{Name: "icebath.tools.searches", About: "Tool search invocations, labeled by whether all, some, or no queries matched",
 			Unit: "{search}", Kind: monitoring.Counter, Labels: by, From: searched},
-		{Name: "icebath.tools.bridged", About: "Calls the agent made of tools tool search finds, by how many of the tools named ran",
+		{Name: "icebath.tools.bridged", About: "Bridge tool calls to deferred tools, labeled by whether all, some, or none ran",
 			Unit: "{call}", Kind: monitoring.Counter, Labels: by, From: bridged},
 	}
 }
@@ -50,9 +49,9 @@ func (measures) Metrics() []monitoring.Metric {
 func (measures) Happenings() []monitoring.Happening {
 	by := []monitoring.Label{{Name: "answered", Values: answered}}
 	return []monitoring.Happening{
-		{Name: searched, About: "The agent searched for tools that tool search finds", Severity: monitoring.Info, Labels: by,
+		{Name: searched, About: "Agent searched for deferred tools", Severity: monitoring.Info, Labels: by,
 			Values: []string{"asked", "unanswered"}},
-		{Name: bridged, About: "The agent called tools that tool search finds", Severity: monitoring.Info, Labels: by,
+		{Name: bridged, About: "Agent invoked deferred tools via bridge", Severity: monitoring.Info, Labels: by,
 			Values: []string{"asked", "unanswered"}},
 	}
 }

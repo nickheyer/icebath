@@ -19,34 +19,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Categories outside coding, which a session in a code project with the coding focus posture lists by name only
+// NonCoding lists non-coding skill categories demoted to names-only in coding-focused sessions.
 var NonCoding = []string{"apple", "communication", "cooking", "creative", "email", "finance", "gaming", "gifs", "health", "media", "music", "note-taking", "productivity", "shopping", "smart-home", "social-media", "travel", "yuanbao"}
 
-// Names of the tools that list, read and change skills
+// Tool names for listing, viewing, and managing skills.
 const (
 	ListTool   = "skills_list"
 	ViewTool   = "skill_view"
 	ManageTool = "skill_manage"
 )
 
-// Tools of skills, whose presence offers the index
+// Tools lists all skill tool names; offering any enables the skill index.
 var Tools = []string{ListTool, ViewTool, ManageTool}
 
-// What the index is built for besides the scope: categories listed by name only, whether the session answers one query and ends, and the
-// offered tools whose definition sets Basic, in the order offered, which the index names as the first resort a skill still beats
+// IndexOptions configures system prompt skill index rendering.
 type IndexOptions struct {
 	Demoted map[string]bool
 	OneShot bool
 	Basic   []string
 }
 
-// Most indexes the host keeps, the least recently used dropped first
+// indexesKept caps the number of cached indexes in the LRU memo.
 const indexesKept = 32
 
-// The part of an index read from the skill folders: its list and the notes after it, none when no skill is listed
+// indexed holds a rendered skill index block and its host-dependent visibility gates.
 type indexed struct {
 	block, note string
-	// Skills whose offering a fact of this machine decides, such as an app they require, with whether each could be offered then
+	// Host-gated skills and their evaluated visibility state.
 	gated []gate
 }
 
@@ -55,29 +54,29 @@ type gate struct {
 	ok bool
 }
 
-// Indexes the host built, by the mark of what each was read from, the least recently used first
+// indexMemo caches rendered skill indexes in LRU order.
 type indexMemo struct {
-	// Generation of the host the indexes were built in, so a Forget since drops them
+	// Registry generation when entries were cached, invalidated on Forget.
 	generation uint64
 	order      []string
 	built      map[string]indexed
 }
 
-// SKILL.md files of a root the index reads, a trusted project's without those held back
+// rootFiles pairs a skill root with its unquarantined SKILL.md paths.
 type rootFiles struct {
 	root
 	files []string
 }
 
 const oneShotGuidance = "## Skills\n" +
-	"Scan the skills below and load a skill with skill_view(name) only when it carries domain knowledge you lack " +
+	"Scan the skills below and load a skill with skill_view(name) only when it contains domain knowledge you are missing " +
 	"for THIS task (an API, a tool's commands, a project's conventions). Do not load general process skills " +
 	"(testing, debugging, review methodology) for work you already know how to do.\n"
 
-// One row of the index
+// row represents a single entry in the skill index.
 type row struct{ name, description string }
 
-// Category of a skill in the index: the folders above its own within its root, general for one at the root
+// indexCategory derives the index category path from a root-relative SKILL.md path.
 func indexCategory(rel string) string {
 	parts := strings.Split(rel, "/")
 	switch {
@@ -89,7 +88,7 @@ func indexCategory(rel string) string {
 	return "general"
 }
 
-// The SKILL.md files of every root that exists, in precedence order
+// indexFiles returns existing skill roots and their unquarantined SKILL.md paths in precedence order.
 func (s *Scope) indexFiles() []rootFiles {
 	var out []rootFiles
 	for _, r := range s.roots(true) {
@@ -105,9 +104,7 @@ func (s *Scope) indexFiles() []rootFiles {
 	return out
 }
 
-// Entries of the index: every skill of the roots resolved as a lookup resolves it, visible when it can be offered here, its
-// conditions let it show, it is not disabled by its folder's name and it is not kept for slash commands alone. And the skills whose
-// offering a fact of this machine decides
+// indexEntries scans roots into resolved entries and collects host-gated skills.
 func (s *Scope) indexEntries(roots []rootFiles, disabled map[string]bool) ([]Entry, []gate) {
 	width := IndexWidth(s.Config)
 	var scanned []Entry
@@ -151,7 +148,7 @@ func (s *Scope) indexEntries(roots []rootFiles, disabled map[string]bool) ([]Ent
 	return s.resolveEntries(scanned), gated
 }
 
-// Namespaced skills the index lists: enabled, offerable here, their conditions letting them show, not kept for slash commands alone
+// pluginRows returns index rows for enabled, compatible, non-manual plugin skills.
 func (s *Scope) pluginRows(disabled map[string]bool) []row {
 	width := IndexWidth(s.Config)
 	var out []row
@@ -165,8 +162,7 @@ func (s *Scope) pluginRows(disabled map[string]bool) []row {
 	return out
 }
 
-// The skills index of a turn's system prompt naming the basic tools given as the first resort a skill still beats, the profile's built in
-// skills synced first. None when no tool of skills is offered
+// IndexNaming seeds built-in skills and builds the system prompt skill index if skill tools are offered.
 func (r *Registry) IndexNaming(ctx context.Context, env *prompt.Env, basic []string) (string, error) {
 	if !offering(env) {
 		return "", nil
@@ -180,9 +176,7 @@ func (r *Registry) IndexNaming(ctx context.Context, env *prompt.Env, basic []str
 	return s.Index(ctx, opts), nil
 }
 
-// The skills index of the system prompt, none when no skill can be listed. Its list is built once for what it is read from, kept by the
-// host until a skill file, a root, a setting, the surface, the tools or a namespaced skill it reads changes, or until a fact of this machine
-// that decides whether a skill can be offered does
+// Index builds or returns a cached system prompt skill index, returning empty if no skills are listable.
 func (s *Scope) Index(ctx context.Context, opts IndexOptions) string {
 	disabled := s.Disabled()
 	roots := s.indexFiles()
@@ -203,9 +197,7 @@ func (s *Scope) Index(ctx context.Context, opts IndexOptions) string {
 	return built.text(opts)
 }
 
-// Mark of what the index reads: the profile's folder, every root with the version of each skill file it holds, the width of a description,
-// the surface, the tools and toolsets offered, the disabled names, the categories listed by name only and the namespaced rows. false while
-// a skill file changed a moment ago, since a change right after may keep its version
+// indexMark hashes all inputs affecting the skill index, returning false if any skill file is unsettled.
 func (s *Scope) indexMark(roots []rootFiles, disabled, demoted map[string]bool, plugins []row) (string, bool) {
 	h := sha256.New()
 	field(h, "dir", s.Dir())
@@ -235,7 +227,7 @@ func (s *Scope) indexMark(roots []rootFiles, disabled, demoted map[string]bool, 
 	return hex.EncodeToString(h.Sum(nil)), true
 }
 
-// Writes a field of a mark, each part by its length, so no text of one part reads as another
+// field writes a length-prefixed field into the cache key hash to prevent delimiter collisions.
 func field(h hash.Hash, name string, parts ...string) {
 	fmt.Fprintf(h, "%d:%s;%d", len(name), name, len(parts))
 	for _, part := range parts {
@@ -244,7 +236,7 @@ func field(h hash.Hash, name string, parts ...string) {
 	h.Write([]byte{'\n'})
 }
 
-// Whether every skill whose offering a fact of this machine decides can still be offered as it could when the index was built
+// gatesHold reports whether all host-gated skills still evaluate to the same visibility.
 func (s *Scope) gatesHold(gated []gate) bool {
 	for _, g := range gated {
 		if s.compatible(g.fm) != g.ok {
@@ -254,8 +246,7 @@ func (s *Scope) gatesHold(gated []gate) bool {
 	return true
 }
 
-// The index kept under the mark, and the generation a build that replaces it begins in. false when none is kept or the skill folders were
-// forgotten since it was built
+// recallIndex looks up a cached index by mark and updates its LRU position.
 func (st *state) recallIndex(mark string) (indexed, bool, uint64) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -270,8 +261,7 @@ func (st *state) recallIndex(mark string) (indexed, bool, uint64) {
 	return built, ok, st.generation
 }
 
-// Keeps an index built under its mark unless the skill folders were forgotten since the build began, the least recently used dropped
-// past indexesKept
+// keepIndex stores a built index unless Forget was called, evicting the least recently used entry past indexesKept.
 func (st *state) keepIndex(mark string, generation uint64, built indexed) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -296,7 +286,7 @@ func (st *state) keepIndex(mark string, generation uint64, built indexed) {
 	}
 }
 
-// The list of the index and the notes after it, from the skills of the roots and the namespaced rows
+// listIndex builds the categorized index block and footer notes from roots and plugin rows.
 func (s *Scope) listIndex(roots []rootFiles, disabled map[string]bool, plugins []row, demoted map[string]bool) indexed {
 	entries, gated := s.indexEntries(roots, disabled)
 	byCategory := map[string][]row{}
@@ -331,8 +321,7 @@ func (s *Scope) listIndex(roots []rootFiles, disabled map[string]bool, plugins [
 	return indexed{block: block, note: note, gated: gated}
 }
 
-// The list of the index, each category's skills with their descriptions, a demoted category's by name only, and the notes after it. None
-// when no skill is listed
+// render formats the categorized <available_skills> block and any demotion or collision notes.
 func render(byCategory map[string][]row, demotedTop map[string]bool, unloadable []string) (string, string) {
 	if len(byCategory) == 0 {
 		return "", ""
@@ -349,7 +338,7 @@ func render(byCategory map[string][]row, demotedTop map[string]bool, unloadable 
 		note = "\n(Categories marked [names only] are outside the current coding context, so their descriptions are omitted. The skills work normally and load with skill_view(name) as usual.)"
 	}
 	if len(unloadable) > 0 {
-		note += "\n(A copy of " + strings.Join(unloadable, ", ") + " is not listed: it shares both its name and its path with a different skill in the same skills directory tier (e.g. another external_dirs entry), so skill_view cannot load it. Rename one.)"
+		note += "\n(A copy of " + strings.Join(unloadable, ", ") + " is not listed: it shares both its name and its path with a different skill in the same skills directory tier (e.g. another external_dirs entry), so skill_view cannot load it. Rename either copy.)"
 	}
 	var lines []string
 	for _, category := range sorted(setOf(byCategory)) {
@@ -381,8 +370,7 @@ func render(byCategory map[string][]row, demotedTop map[string]bool, unloadable 
 	return "<available_skills>\n" + strings.Join(lines, "\n") + "\n</available_skills>", note
 }
 
-// The index text: the guidance to load skills around the list, naming the basic tools a skill still beats, or the shorter guidance of a
-// session that answers one query. None when no skill is listed
+// text wraps the index block with full or one-shot loading guidance.
 func (b indexed) text(opts IndexOptions) string {
 	if b.block == "" {
 		return ""
@@ -410,7 +398,7 @@ func (b indexed) text(opts IndexOptions) string {
 		b.block + "\n\nOnly proceed without loading a skill if genuinely none are relevant to the task." + b.note
 }
 
-// Keys of a map as a set
+// setOf returns a boolean set containing all keys from m.
 func setOf[V any](m map[string]V) map[string]bool {
 	out := make(map[string]bool, len(m))
 	for key := range m {
@@ -432,7 +420,7 @@ var (
 	namesOnly  = regexp.MustCompile(`\[names only\]:[` + spaceClass + `]*(.+)$`)
 )
 
-// Name of an index row, the part before ": " so a qualified name stays whole
+// rowName extracts the skill name from an index line before ": ".
 func rowName(line string) string {
 	stripped := strings.TrimSpace(line)
 	if len(stripped) < 2 {
@@ -442,7 +430,7 @@ func rowName(line string) string {
 	return strings.TrimSpace(name)
 }
 
-// Row of every skill the index in a prompt lists, by name. One listed by name only maps to nothing
+// listing parses the <available_skills> block in prompt into a map of skill name to index line.
 func listing(prompt string) map[string]string {
 	out := map[string]string{}
 	m := indexBlock.FindStringSubmatch(prompt)
@@ -471,10 +459,10 @@ func listing(prompt string) map[string]string {
 	return out
 }
 
-// Names a change note added and removed
+// delta tracks skill names added and removed in a change note.
 type delta struct{ added, removed map[string]bool }
 
-// Note telling the model how the skills differ from those its prompt lists
+// changeNote formats a mid-conversation note describing added and removed skills.
 func changeNote(added map[string]string, removed map[string]bool) string {
 	if len(added) == 0 && len(removed) == 0 {
 		return notePrefix + accurate + "]"
@@ -496,7 +484,7 @@ func changeNote(added map[string]string, removed map[string]bool) string {
 	return strings.Join(parts, "\n") + "]"
 }
 
-// Names a note added and removed, read back from its text after the prefix
+// readNote parses added and removed skill names from a change note.
 func readNote(note string) delta {
 	lines := strings.Split(note, "\n")
 	d := delta{added: map[string]bool{}, removed: map[string]bool{}}
@@ -521,7 +509,7 @@ func readNote(note string) delta {
 	return d
 }
 
-// Text of a message without the note of skill changes a turn added to it
+// Unnoted strips the trailing skill-change note from a user message.
 func Unnoted(text string) string {
 	if at := strings.LastIndex(text, "\n\n"+notePrefix); at >= 0 {
 		return text[:at]
@@ -529,9 +517,7 @@ func Unnoted(text string) string {
 	return text
 }
 
-// A note for the next turn when the skills the scope can load differ from those the session's prompt lists by something the model
-// was not told yet, in the newest note of its user messages. None when there is nothing new to tell. The prompt keeps the index it was
-// built with, so its cache holds
+// Changes returns a skill-change note for the next turn if available skills changed since the system prompt and prior user notes.
 func (s *Scope) Changes(ctx context.Context, prompt string, opts IndexOptions, history []string) string {
 	stored := listing(prompt)
 	if len(stored) == 0 {

@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 )
 
-// Moonshot's listing states each model's window and its image, video and reasoning support.
+// TestReadMoonshotListing verifies context window, media input, and reasoning capability parsing.
 func TestReadMoonshotListing(t *testing.T) {
 	var reply struct {
 		Data []any `json:"data"`
@@ -37,7 +37,7 @@ func TestReadMoonshotListing(t *testing.T) {
 	}
 }
 
-// The coding endpoint lists its models under its v1 path, and every other address under its own models path.
+// TestEndpoint verifies /v1/models path insertion for the coding endpoint and standard /models elsewhere.
 func TestEndpoint(t *testing.T) {
 	for base, want := range map[string]string{
 		"https://api.kimi.com/coding":      "https://api.kimi.com/coding/v1/models",

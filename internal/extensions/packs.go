@@ -25,59 +25,56 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File of the extensions folder naming the packs the profile installed and what each brought, a name no extension can have
+// packsFile records installed extension packs and their provisioned resources inside the extensions folder.
 const packsFile = ".packs.json"
 
-// Registrant that installs skills from the hub, as a pack names them: each fetched, set aside and scanned by the hub's own pipeline before
-// it is placed and recorded in the hub's lock
+// Hub installs skills referenced by extension packs through the skills hub scanning pipeline.
 type Hub interface {
-	// What the hub finds of the skill the identifier names, without installing it: its name, source and trust, and whether the profile has
-	// it. An error a user reads when no source has it
+	// Find looks up a skill by ID without installing it.
 	Find(ctx context.Context, cfg *config.Config, id string) (Skill, error)
-	// Fetches, scans and installs the skill, refused in words when its scan or its place does not let it in. One the profile has is left as
-	// it is
+	// Get downloads, scans, and installs a skill if not already present.
 	Get(ctx context.Context, cfg *config.Config, id string) (Skill, error)
-	// Skills the hub installed into the profile, by name
+	// Held returns skills installed in the profile via the hub.
 	Held(cfg *config.Config) []Skill
-	// Removes a skill the hub installed into the profile
+	// Drop removes a hub-installed skill from the profile.
 	Drop(ctx context.Context, cfg *config.Config, name string) error
 }
 
-// A skill of the hub
+// Skill describes a skill entry managed by the skills hub.
 type Skill struct {
-	// Identifier the hub and a pack know it by, such as official/devops/docker, and the name it is installed under
+	// Hub identifier (e.g., official/devops/docker) and local installed name.
 	ID, Name string
-	// Registry it comes from and how far that is trusted: builtin, trusted or community
+	// Registry source and trust tier: builtin, trusted, or community.
 	Source, Trust string
-	// The profile has it
+	// Installed reports whether the profile already has this skill.
 	Installed bool
 }
 
-// A pack read and resolved, waiting for the user's word: what installing it does, part by part
+// PackReview summarizes a resolved pack awaiting user confirmation.
 type PackReview struct {
 	Token string
 	Pack  *packs.Pack
-	// Where it was read from, as the user named it
+	// File path or HTTPS URL of the loaded pack.
 	Source   string
 	Parts    []PackPart
 	Settings []PackSetting
 	Skills   []PackSkill
 }
 
-// One extension of a pack as installing it would go
+// PackPart describes one extension entry in a pack review.
 type PackPart struct {
 	Entry packs.Entry
-	// What its fetch found, waiting to be installed. nil for one the profile has at its pin and one that could not be fetched
+	// Staged install review, or nil if already installed at the pinned commit or failed to fetch.
 	Review *Review
-	// Extension of the profile it is already, at its pin. nil when it is not
+	// Already installed extension at the pinned commit, or nil.
 	Installed *Extension
-	// Why it can't be installed, empty when it can
+	// Error preventing installation, or empty if ready.
 	Problem string
-	// Why it needs the user's own word beside the one they give the pack, a sentence each. None when the pack's word is enough
+	// Reasons requiring explicit per-extension approval beyond pack confirmation.
 	Asks []string
 }
 
-// What the extension is called: as its manifest names it, otherwise as the pack does
+// Name returns the extension identifier from the manifest, installed record, or pack entry.
 func (p PackPart) Name() string {
 	switch {
 	case p.Review != nil && p.Review.Manifest != nil:
@@ -88,7 +85,7 @@ func (p PackPart) Name() string {
 	return p.Entry.Name
 }
 
-// What a user knows the extension by: its title, otherwise its name, otherwise what the pack calls it
+// Title returns the user-facing display title for this pack extension.
 func (p PackPart) Title() string {
 	switch {
 	case p.Review != nil && p.Review.Manifest != nil:
@@ -99,76 +96,72 @@ func (p PackPart) Title() string {
 	return p.Entry.Shown()
 }
 
-// One setting a pack seeds, as it changes the profile
+// PackSetting describes a setting seeded by a pack.
 type PackSetting struct {
-	// Extension it is of, and its key in full
+	// Extension name and full setting key.
 	Extension, Key string
 	Title          string
-	// What it holds now and what the pack sets it to, as a user reads them
+	// Formatted current value and pack target value.
 	From, To string
-	// The user set it already, so the pack leaves it as it is
+	// Kept is true if the user already configured this setting, so the pack leaves it unchanged.
 	Kept bool
-	// Why the pack can't set it, empty when it can
+	// Error preventing seeding, or empty if valid.
 	Problem string
-	// Value the pack sets, as the setting keeps it
+	// Validated value to apply.
 	value any
 }
 
-// One skill a pack brings, as the hub finds it
+// PackSkill describes a skill entry in a pack review.
 type PackSkill struct {
 	Skill
-	// Why it can't be installed, empty when it can
+	// Error preventing installation, or empty if ready.
 	Problem string
 }
 
-// What the user says to installing a pack beside their word for the whole: the values each extension needs, by extension and variable,
-// the extensions they give their own word to, and those they install although the scan found something dangerous in them
+// PackAnswer carries user approvals and env values collected during pack installation.
 type PackAnswer struct {
 	Values map[string]map[string]string
 	Agreed []string
 	Anyway []string
 }
 
-// What became of one part of a pack as it installed
+// PackStep reports the outcome for a single extension, setting, or skill during pack installation or removal.
 type PackStep struct {
-	// The extension, setting or skill, as a user reads it
+	// User-facing label of the extension, setting, or skill.
 	Part string
-	// It went in, or the profile had it already. false for one that failed or was left out
+	// True if installed/applied or already present; false if skipped or failed.
 	Done bool
-	// What became of it, one sentence
+	// Summary sentence of the outcome.
 	Said string
 }
 
-// What the profile keeps of a pack it installed
+// PackRecord persists metadata and installed items for an applied pack.
 type PackRecord struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
 	Author  string `json:"author,omitempty"`
-	// Where it was read from, as the user named it
+	// File path or HTTPS URL of the pack.
 	Source    string    `json:"source"`
 	Installed time.Time `json:"installed"`
-	// Every extension the pack names, by the name it has in the profile, or as the pack calls one that never came in
+	// All extension names included in the pack.
 	Parts []string `json:"parts"`
-	// Extensions and skills it installed that the profile did not have, which removing it offers to remove
+	// Extensions and skills newly installed by this pack (candidates for removal).
 	Brought []string `json:"brought,omitempty"`
 	Skills  []string `json:"skills,omitempty"`
-	// Settings it seeded, by key
+	// Config keys seeded by this pack.
 	Seeded []string `json:"seeded,omitempty"`
-	// What did not go in, each with why, which installing the pack again tries again
+	// Per-step failure messages from the last install attempt.
 	Failed []string `json:"failed,omitempty"`
 }
 
-// A pack waiting for the user's word in one profile, until it runs out
+// packReview stores a staged PackReview until confirmed or expired.
 type packReview struct {
 	PackReview
 	profile string
 	expires time.Time
 }
 
-// Reads a pack from a whole path of this computer or an https address, and resolves every part of it without installing anything: each
-// extension the profile has at its pin found, each other one fetched at its pin and inspected as an install inspects it, each setting said
-// as a change from what to what, each skill as the hub finds it. What was fetched waits under the review's token until it is installed or
-// the review runs out
+// Pack loads a pack from a local file or HTTPS URL and stages all non-installed extensions for review without applying changes.
 func (h *Extensions) Pack(ctx context.Context, cfg *config.Config, source string) (*PackReview, error) {
 	data, named, err := h.readPack(ctx, cfg, source)
 	if err != nil {
@@ -206,33 +199,32 @@ func (h *Extensions) Pack(ctx context.Context, cfg *config.Config, source string
 	return &r.PackReview, nil
 }
 
-// Bytes of a pack and how it is named: a file of this computer named by its whole path or under ~, or an https address fetched through
-// the client that never reaches this machine, its network or a cloud's metadata, each read to the most a pack may be
+// readPack loads pack bytes from an absolute/~ local file or an HTTPS URL, enforcing size and SSRF checks.
 func (h *Extensions) readPack(ctx context.Context, cfg *config.Config, source string) ([]byte, string, error) {
 	source = strings.TrimSpace(source)
 	switch {
 	case source == "":
-		return nil, "", errors.New("Give the pack's absolute file path or its https URL.")
+		return nil, "", errors.New("Specify an absolute file path or HTTPS URL for the pack.")
 	case strings.HasPrefix(source, "https://"):
 		data, err := fetchPack(ctx, cfg, source)
 		if err != nil {
-			return nil, "", fmt.Errorf("The pack at %s could not be fetched: %s", source, strs.Sentence(err.Error()))
+			return nil, "", fmt.Errorf("failed to fetch pack from %s: %s", source, strs.Sentence(err.Error()))
 		}
 		return data, source, nil
 	case strings.Contains(source, "://"):
-		return nil, "", errors.New("Packs can only be read from a local file or an https URL.")
+		return nil, "", errors.New("Packs must be loaded from a local file or an HTTPS URL.")
 	}
 	path, ok := localFolder(source)
 	if !ok {
-		// The server may run in another folder than the window, so a file is named whole
-		return nil, "", errors.New("Give the pack file's absolute path, such as ~/packs/voice.yaml.")
+		// The server may run in a different working directory than the client, so require an absolute path.
+		return nil, "", errors.New("Specify an absolute pack file path, such as ~/packs/voice.yaml.")
 	}
 	info, err := os.Stat(path)
 	switch {
 	case err != nil || !info.Mode().IsRegular():
-		return nil, "", fmt.Errorf("There is no pack file at %s.", path)
+		return nil, "", fmt.Errorf("Pack file not found: %s.", path)
 	case info.Size() > packs.MaxBytes:
-		return nil, "", fmt.Errorf("The pack %s is larger than the %s limit.", path, strs.Size(packs.MaxBytes))
+		return nil, "", fmt.Errorf("Pack %s exceeds the %s size limit.", path, strs.Size(packs.MaxBytes))
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -241,7 +233,7 @@ func (h *Extensions) readPack(ctx context.Context, cfg *config.Config, source st
 	return data, path, nil
 }
 
-// Body of a pack at an https address, every redirect checked as the first address is, within the time a fetch of a pack may take
+// fetchPack downloads a pack over HTTPS while validating redirects and size limits.
 func fetchPack(ctx context.Context, cfg *config.Config, address string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, packs.FetchLimit)
 	defer cancel()
@@ -254,7 +246,7 @@ func fetchPack(ctx context.Context, cfg *config.Config, address string) ([]byte,
 	safe := client.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if next.URL.Scheme != "https" {
-			return errors.New("it redirects to an address that is not https")
+			return errors.New("redirect target is not HTTPS")
 		}
 		if safe != nil {
 			return safe(next, via)
@@ -267,7 +259,7 @@ func fetchPack(ctx context.Context, cfg *config.Config, address string) ([]byte,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("it answered %s", resp.Status)
+		return nil, fmt.Errorf("server returned %s", resp.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, packs.MaxBytes+1))
 	if err != nil {
@@ -276,8 +268,7 @@ func fetchPack(ctx context.Context, cfg *config.Config, address string) ([]byte,
 	return data, nil
 }
 
-// Whether the extension of the profile is the one the entry names at its pin: of the catalog entry of its name, or of its repository and
-// folder, at the commit
+// pinnedAt reports whether e matches entry at its exact pinned commit.
 func pinnedAt(e *Extension, entry packs.Entry) bool {
 	if e.Record.Commit != entry.Ref {
 		return false
@@ -288,7 +279,7 @@ func pinnedAt(e *Extension, entry packs.Entry) bool {
 	return e.Record.Source == FromGit && sameRepo(e.Record.URL, entry.Address()) && e.Record.Subdir == entry.Subdir
 }
 
-// Whether two addresses name one repository, its case and a .git at its end aside
+// sameRepo compares two repository URLs ignoring trailing slashes, .git suffixes, and case.
 func sameRepo(a, b string) bool {
 	trim := func(address string) string {
 		return strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(address), "/"), ".git")
@@ -296,8 +287,7 @@ func sameRepo(a, b string) bool {
 	return trim(a) == trim(b)
 }
 
-// Fetches the extension of an entry of a pack at the commit it is pinned to and inspects it as an install does, the review waiting under
-// its token as one of Inspect does: an entry of the catalog from the catalog's repository and folder, any other from its repository
+// pinned fetches and inspects a pack entry at its pinned commit, returning a staged Review.
 func (h *Extensions) pinned(ctx context.Context, cfg *config.Config, entry packs.Entry, catalog []Entry, removed []Removed) (*Review, error) {
 	defer h.working(cfg.Profile())()
 	h.expire(cfg)
@@ -318,18 +308,17 @@ func (h *Extensions) pinned(ctx context.Context, cfg *config.Config, entry packs
 	return &r.Review, nil
 }
 
-// stagePinned puts a pack entry's files at its pin in the staging folder and records their source. A catalog entry pinned to the commit the
-// catalog reviewed installs like the catalog with its tier. At any other commit it keeps the entry but no tier, so it can't add what only
-// an official or verified entry may add, and it gets the community scan.
+// stagePinned clones a pack entry at its pinned commit into staging.
+// Catalog entries matching the catalog's reviewed commit preserve their tier; other commits are downgraded to community trust.
 func (h *Extensions) stagePinned(ctx context.Context, cfg *config.Config, r *review, entry packs.Entry, catalog []Entry) error {
 	if entry.Repo == "" {
 		at := slices.IndexFunc(catalog, func(e Entry) bool { return e.Name == entry.Name })
 		if at < 0 {
-			return fmt.Errorf("The catalog has no extension named %s.", entry.Name)
+			return fmt.Errorf("catalog has no extension named %s", entry.Name)
 		}
 		listed := catalog[at]
 		if problem := listed.Problem(); problem != "" {
-			return fmt.Errorf("%s can't be installed here. %s", listed.Name, problem)
+			return fmt.Errorf("%s cannot be installed here: %s", listed.Name, problem)
 		}
 		r.Notes = append(r.Notes, listed.Issues...)
 		r.Record = Record{Source: FromCatalog, Entry: listed.Name, URL: listed.Repo, Commit: entry.Ref, Subdir: listed.Subdir}
@@ -337,8 +326,8 @@ func (h *Extensions) stagePinned(ctx context.Context, cfg *config.Config, r *rev
 			r.Record.Tier = listed.Tier
 		} else {
 			listed.Tier = "community"
-			r.Notes = append(r.Notes, "The pack pins it at "+entry.Ref+", not at "+listed.Commit+" that the catalog reviewed, so "+
-				"it is installed as any repository is, and the catalog's update is offered after.")
+			r.Notes = append(r.Notes, "Pack pins commit "+entry.Ref+" instead of catalog-reviewed commit "+listed.Commit+
+				", so it installs with community trust and will offer an update afterward.")
 		}
 		r.Entry = &listed
 		return h.clone(ctx, cfg, r, listed.Repo, "", entry.Ref, listed.Subdir)
@@ -347,46 +336,44 @@ func (h *Extensions) stagePinned(ctx context.Context, cfg *config.Config, r *rev
 	switch {
 	case strings.HasPrefix(address, "https://"), strings.HasPrefix(address, "ssh://"), strings.HasPrefix(address, "git@"):
 	case strings.HasPrefix(address, "http://"):
-		return errors.New("Extensions are fetched over https or ssh, not http.")
+		return errors.New("Extensions must be fetched over https or ssh, not http.")
 	default:
-		return fmt.Errorf("%s is not a fetchable repository. Give owner/repo or a git address.", entry.Repo)
+		return fmt.Errorf("%s is not a fetchable repository; specify owner/repo or a git URL", entry.Repo)
 	}
 	if entry.Subdir != "" && !filepath.IsLocal(filepath.FromSlash(entry.Subdir)) {
-		return errors.New("The folder under subdir must be inside the repository.")
+		return errors.New("Subdirectory must stay inside the repository.")
 	}
 	r.Record = Record{Source: FromGit, URL: address, Subdir: entry.Subdir}
 	return h.clone(ctx, cfg, r, address, "", entry.Ref, entry.Subdir)
 }
 
-// Why what a review fetched needs the user's own word beyond a quiet yes, such as beside the one they give a pack, a sentence each: each
-// kind of trust it brings, each strong right it is granted, what its scan found, a build from its source, and more reach than the version
-// the profile has
+// Asks returns approval reasons requiring individual user confirmation beyond pack confirmation.
 func (h *Extensions) Asks(r *Review) []string {
 	var out []string
 	for _, kind := range h.Trusted(r.Manifest) {
-		out = append(out, "It is trusted as "+article(kind.Noun)+" "+kind.Noun+": "+strs.Sentence(lowered(kind.Trust)))
+		out = append(out, "Granted "+kind.Noun+" trust: "+strs.Sentence(lowered(kind.Trust)))
 	}
 	for _, answer := range h.Granted(r.Manifest) {
 		if answer.Strong {
-			out = append(out, "It may ask for "+answer.Noun+", a strong right: what it does there counts as done by you.")
+			out = append(out, "May request "+answer.Noun+" (high-privilege grant: actions count as your own).")
 		}
 	}
 	switch {
 	case r.Dangerous:
-		out = append(out, "The scan found something dangerous in it.")
+		out = append(out, "Security scan flagged dangerous content.")
 	case r.Caution:
-		out = append(out, "The scan found something in it to look at.")
+		out = append(out, "Security scan flagged items for review.")
 	}
 	if r.Builds {
-		out = append(out, "It is built from its Go source as it installs.")
+		out = append(out, "Requires building from Go source during installation.")
 	}
 	if r.Widened {
-		out = append(out, "It reaches more than the version you have.")
+		out = append(out, "Requests broader permissions than the currently installed version.")
 	}
 	return out
 }
 
-// The article a noun takes
+// article returns "an" or "a" for noun.
 func article(noun string) string {
 	if noun != "" && strings.ContainsRune("aeiouAEIOU", rune(noun[0])) {
 		return "an"
@@ -394,7 +381,7 @@ func article(noun string) string {
 	return "a"
 }
 
-// Sentence with its first letter made small, so it reads on after a colon
+// lowered lowercases the leading letter of sentence (preserving leading "icebath") for inline embedding after a colon.
 func lowered(sentence string) string {
 	if sentence == "" || strings.HasPrefix(sentence, "icebath") {
 		return sentence
@@ -402,8 +389,7 @@ func lowered(sentence string) string {
 	return strings.ToLower(sentence[:1]) + sentence[1:]
 }
 
-// The settings a pack seeds, each said against the setting its extension declares: what it holds now and what the pack sets, the user's
-// own value kept, and refused when the extension declares no such setting, when it is a secret, or when the value is none it takes
+// seeds resolves pack setting overrides against each target extension's schema, preserving existing user-set values and rejecting secrets.
 func (h *Extensions) seeds(cfg *config.Config, pack *packs.Pack, parts []PackPart) []PackSetting {
 	var out []PackSetting
 	for _, seed := range pack.Seeds {
@@ -423,9 +409,9 @@ func (h *Extensions) seeds(cfg *config.Config, pack *packs.Pack, parts []PackPar
 			s := PackSetting{Extension: name, Key: extensionsconfig.Of(name, key), Title: key}
 			switch {
 			case at < 0:
-				s.Problem = "The pack seeds it for " + seed.Extension + ", which is none of its extensions."
+				s.Problem = "Target extension " + seed.Extension + " is not part of this pack."
 			case manifest == nil:
-				s.Problem = "Its extension can't be installed, so it can't be set."
+				s.Problem = "Target extension cannot be installed, so this setting cannot be applied."
 			}
 			if s.Problem != "" {
 				out = append(out, s)
@@ -433,7 +419,7 @@ func (h *Extensions) seeds(cfg *config.Config, pack *packs.Pack, parts []PackPar
 			}
 			spec := slices.IndexFunc(manifest.Settings, func(spec SettingSpec) bool { return spec.Key == key })
 			if spec < 0 {
-				s.Problem = name + " has no setting " + key + "."
+				s.Problem = name + " has no setting named " + key + "."
 				out = append(out, s)
 				continue
 			}
@@ -442,7 +428,7 @@ func (h *Extensions) seeds(cfg *config.Config, pack *packs.Pack, parts []PackPar
 			checked, err := declared.Check(asDeclared(declared, seed.Values[key]))
 			switch {
 			case declared.Secret:
-				s.Problem = "It holds a secret, which a pack never sets."
+				s.Problem = "Secret settings cannot be configured by a pack."
 			case err != nil:
 				s.Problem = strs.Full(err.Error())
 			}
@@ -461,7 +447,7 @@ func (h *Extensions) seeds(cfg *config.Config, pack *packs.Pack, parts []PackPar
 	return out
 }
 
-// The skills a pack brings as the hub finds them, each refused in words when the hub has none of that identifier
+// packSkills resolves skill entries referenced by pack through the registered Hub.
 func (h *Extensions) packSkills(ctx context.Context, cfg *config.Config, pack *packs.Pack) []PackSkill {
 	var out []PackSkill
 	hub, ok := capability[Hub](&h.Registry)
@@ -478,15 +464,15 @@ func (h *Extensions) packSkills(ctx context.Context, cfg *config.Config, pack *p
 	return out
 }
 
-// What the hub finds of a skill, or why it can't be asked
+// hubFind queries hub for skill id or returns an error if no skills hub is registered.
 func hubFind(ctx context.Context, cfg *config.Config, hub Hub, ok bool, id string) (Skill, error) {
 	if !ok {
-		return Skill{}, errors.New("This icebath build has no skills hub, so a pack's skills can't be installed.")
+		return Skill{}, errors.New("This icebath build has no skills hub, so pack skills cannot be installed.")
 	}
 	return hub.Find(ctx, cfg, id)
 }
 
-// Takes the pack of the token out of those waiting, nil when it is not there for the profile
+// takePack removes and returns the staged pack review for token and cfg's profile.
 func (h *Extensions) takePack(cfg *config.Config, token string) *packReview {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -498,7 +484,7 @@ func (h *Extensions) takePack(cfg *config.Config, token string) *packReview {
 	return r
 }
 
-// Lets go of the packs that waited past their review's life, and of what their parts fetched
+// expirePacks discards expired pack reviews and cancels their staged extension reviews.
 func (h *Extensions) expirePacks() {
 	h.mu.Lock()
 	var gone []*packReview
@@ -514,7 +500,7 @@ func (h *Extensions) expirePacks() {
 	}
 }
 
-// Lets go of what the parts of a pack fetched and nobody installed
+// dropParts cancels staged extension reviews belonging to a pack review.
 func (h *Extensions) dropParts(cfg *config.Config, r *packReview) {
 	for _, part := range r.Parts {
 		if part.Review != nil {
@@ -523,21 +509,19 @@ func (h *Extensions) dropParts(cfg *config.Config, r *packReview) {
 	}
 }
 
-// Lets go of a pack of the profile the user turned down, with what its parts fetched
+// CancelPack discards a pending pack review and cleans up its staged extension files.
 func (h *Extensions) CancelPack(cfg *config.Config, token string) {
 	if r := h.takePack(cfg, token); r != nil {
 		h.dropParts(cfg, r)
 	}
 }
 
-// InstallPack installs a pack the user agreed to, each part with its own install: an extension that needs the user's approval is installed
-// only with it, one the scan found dangerous only when the user chose anyway, each with its given values. Then the settings are seeded,
-// keeping the user's own values, then the skills go through the hub's scan. Installed parts stay even when a later part fails, each part
-// reports its outcome, and the profile records the pack and its additions, so installing it again completes it.
+// InstallPack installs an approved pack: extensions first (requiring explicit confirmation in answer.Agreed/Anyway),
+// followed by non-secret setting seeds (preserving user overrides) and hub skills. Partial successes are recorded.
 func (h *Extensions) InstallPack(ctx context.Context, cfg *config.Config, token string, answer PackAnswer) ([]PackStep, error) {
 	r := h.takePack(cfg, token)
 	if r == nil {
-		return nil, errors.New("This pack is no longer waiting to be installed. Read it again first.")
+		return nil, errors.New("Pending pack review expired or not found. Read the pack again.")
 	}
 	record := PackRecord{Name: r.Pack.Name, Version: r.Pack.Version, Author: r.Pack.Author, Source: r.Source, Installed: time.Now().UTC()}
 	var steps []PackStep
@@ -551,20 +535,20 @@ func (h *Extensions) InstallPack(ctx context.Context, cfg *config.Config, token 
 		record.Parts = append(record.Parts, cmp.Or(name, part.Entry.Shown()))
 		switch {
 		case part.Problem != "":
-			fail(title, title+" was not installed. "+part.Problem)
+			fail(title, title+" was not installed: "+part.Problem)
 			continue
 		case part.Installed != nil:
 			in[name] = true
-			steps = append(steps, PackStep{Part: title, Done: true, Said: title + " is installed already at " + part.Entry.Ref + "."})
+			steps = append(steps, PackStep{Part: title, Done: true, Said: title + " is already installed at " + part.Entry.Ref + "."})
 			continue
 		case len(part.Asks) > 0 && !slices.Contains(answer.Agreed, name):
 			h.Cancel(cfg, part.Review.Token)
-			fail(title, title+" was skipped because it needs your approval: "+lowered(part.Asks[0])+" Install the pack again and approve it.")
+			fail(title, title+" was skipped because it requires confirmation: "+lowered(part.Asks[0])+" Reinstall the pack and confirm to include it.")
 			continue
 		}
 		e, err := h.Install(ctx, cfg, part.Review.Token, answer.Values[name], slices.Contains(answer.Anyway, name))
 		if err != nil {
-			fail(title, title+" was not installed. "+strs.Full(err.Error()))
+			fail(title, title+" failed to install: "+strs.Full(err.Error()))
 			continue
 		}
 		in[e.Name] = true
@@ -575,7 +559,7 @@ func (h *Extensions) InstallPack(ctx context.Context, cfg *config.Config, token 
 		if e.Manifest != nil {
 			said = "Installed " + strings.TrimSpace(title+" "+e.Manifest.Version) + " at " + part.Entry.Ref + "."
 			if missing := Unset(cfg, needNames(e.Manifest.Needs)); missing != "" {
-				said += " It needs " + missing + " set before it works."
+				said += " Requires " + missing + " to be set before use."
 			}
 		}
 		steps = append(steps, PackStep{Part: title, Done: true, Said: said})
@@ -583,13 +567,13 @@ func (h *Extensions) InstallPack(ctx context.Context, cfg *config.Config, token 
 	steps = append(steps, h.seedPack(cfg, r.Settings, in, &record)...)
 	steps = append(steps, h.getSkills(ctx, cfg, r.Skills, &record)...)
 	if err := h.remember(cfg, record); err != nil {
-		steps = append(steps, PackStep{Part: r.Pack.Name, Said: "The profile could not save the pack record: " + strs.Full(err.Error())})
+		steps = append(steps, PackStep{Part: r.Pack.Name, Said: "Failed to save pack record: " + strs.Full(err.Error())})
 	}
 	h.changed(cfg.Profile())
 	return steps, nil
 }
 
-// Names of the variables of the specs
+// needNames returns the environment variable names from specs.
 func needNames(specs []EnvSpec) []string {
 	out := make([]string, 0, len(specs))
 	for _, spec := range specs {
@@ -598,23 +582,22 @@ func needNames(specs []EnvSpec) []string {
 	return out
 }
 
-// Sets each setting of a pack whose extension is in the profile now, checked again by the setting the installed extension declares, the
-// user's own value kept
+// seedPack applies valid non-overridden pack setting seeds for newly installed extensions.
 func (h *Extensions) seedPack(cfg *config.Config, settings []PackSetting, in map[string]bool, record *PackRecord) []PackStep {
 	var steps []PackStep
 	for _, s := range settings {
-		part := s.Title + " of " + s.Extension
+		part := s.Title + " (" + s.Extension + ")"
 		switch {
 		case s.Problem != "":
-			steps = append(steps, PackStep{Part: part, Said: part + " was not set. " + s.Problem})
-			record.Failed = append(record.Failed, part+" was not set. "+s.Problem)
+			steps = append(steps, PackStep{Part: part, Said: part + " was skipped: " + s.Problem})
+			record.Failed = append(record.Failed, part+" was skipped: "+s.Problem)
 			continue
 		case !in[s.Extension]:
-			steps = append(steps, PackStep{Part: part, Said: part + " was not set, as " + s.Extension + " is not installed."})
-			record.Failed = append(record.Failed, part+" was not set, as "+s.Extension+" is not installed.")
+			steps = append(steps, PackStep{Part: part, Said: part + " was skipped because " + s.Extension + " is not installed."})
+			record.Failed = append(record.Failed, part+" was skipped because "+s.Extension+" is not installed.")
 			continue
 		case cfg.Holds(s.Key):
-			steps = append(steps, PackStep{Part: part, Done: true, Said: part + " keeps your value."})
+			steps = append(steps, PackStep{Part: part, Done: true, Said: part + " preserved existing user value."})
 			continue
 		}
 		_, declared, ok := cfg.Setting(s.Key)
@@ -627,7 +610,7 @@ func (h *Extensions) seedPack(cfg *config.Config, settings []PackSetting, in map
 			err = cfg.Change(s.Key, value)
 		}
 		if err != nil {
-			said := part + " was not set. " + strs.Full(err.Error())
+			said := part + " failed to set: " + strs.Full(err.Error())
 			steps = append(steps, PackStep{Part: part, Said: said})
 			record.Failed = append(record.Failed, said)
 			continue
@@ -638,20 +621,20 @@ func (h *Extensions) seedPack(cfg *config.Config, settings []PackSetting, in map
 	return steps
 }
 
-// Installs the skills of a pack through the hub, each scanned by it, one the profile has left as it is
+// getSkills installs pack skills through the hub scanner, skipping skills already present.
 func (h *Extensions) getSkills(ctx context.Context, cfg *config.Config, skills []PackSkill, record *PackRecord) []PackStep {
 	var steps []PackStep
 	hub, ok := capability[Hub](&h.Registry)
 	for _, skill := range skills {
-		part := "The skill " + skill.ID
+		part := "Skill " + skill.ID
 		switch {
 		case skill.Problem != "":
-			said := part + " was not installed. " + skill.Problem
+			said := part + " was not installed: " + skill.Problem
 			steps = append(steps, PackStep{Part: part, Said: said})
 			record.Failed = append(record.Failed, said)
 			continue
 		case skill.Installed:
-			steps = append(steps, PackStep{Part: part, Done: true, Said: part + " is installed already."})
+			steps = append(steps, PackStep{Part: part, Done: true, Said: part + " is already installed."})
 			continue
 		case !ok:
 			said := part + " was not installed because this icebath build has no skills hub."
@@ -661,18 +644,18 @@ func (h *Extensions) getSkills(ctx context.Context, cfg *config.Config, skills [
 		}
 		got, err := hub.Get(ctx, cfg, skill.ID)
 		if err != nil {
-			said := part + " was not installed. " + strs.Full(err.Error())
+			said := part + " failed to install: " + strs.Full(err.Error())
 			steps = append(steps, PackStep{Part: part, Said: said})
 			record.Failed = append(record.Failed, said)
 			continue
 		}
 		record.Skills = append(record.Skills, got.Name)
-		steps = append(steps, PackStep{Part: part, Done: true, Said: "Installed the skill " + got.Name + ", scanned by the hub."})
+		steps = append(steps, PackStep{Part: part, Done: true, Said: "Installed skill " + got.Name + "."})
 	}
 	return steps
 }
 
-// The packs the profile installed, in the order it installed them
+// Packs returns installed pack records for cfg's profile in installation order.
 func (h *Extensions) Packs(cfg *config.Config) []PackRecord {
 	var records []PackRecord
 	if data, err := os.ReadFile(filepath.Join(Folder(cfg), packsFile)); err == nil {
@@ -681,8 +664,7 @@ func (h *Extensions) Packs(cfg *config.Config) []PackRecord {
 	return records
 }
 
-// Keeps the record of a pack installed, merged into the one of a pack of its name installed before: what each install brought kept, what
-// failed as the last install left it
+// remember persists record to .packs.json, merging brought extensions, skills, and seeded keys with any previous install of the same pack.
 func (h *Extensions) remember(cfg *config.Config, record PackRecord) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -699,7 +681,7 @@ func (h *Extensions) remember(cfg *config.Config, record PackRecord) error {
 	return writePacks(cfg, records)
 }
 
-// Items of both lists, each once, in order
+// merged concatenates a and b preserving order and removing duplicates.
 func merged(a, b []string) []string {
 	return strs.Unique(slices.Concat(a, b))
 }
@@ -719,13 +701,12 @@ func writePacks(cfg *config.Config, records []PackRecord) error {
 	return fsx.Replace(filepath.Join(Folder(cfg), packsFile), append(data, '\n'), 0o644)
 }
 
-// What removing a pack takes along when the user asks: the extensions and skills it brought that the profile still has and no other pack
-// the profile installed names
+// Brought returns extensions and skills installed exclusively by the named pack and not referenced by other installed packs.
 func (h *Extensions) Brought(cfg *config.Config, name string) (extensions, skills []string, err error) {
 	records := h.Packs(cfg)
 	at := slices.IndexFunc(records, func(r PackRecord) bool { return r.Name == name })
 	if at < 0 {
-		return nil, nil, fmt.Errorf("There is no installed pack called %s.", name)
+		return nil, nil, fmt.Errorf("Pack %s is not installed.", name)
 	}
 	others := map[string]bool{}
 	for i, r := range records {
@@ -755,8 +736,7 @@ func (h *Extensions) Brought(cfg *config.Config, name string) (extensions, skill
 	return extensions, skills, nil
 }
 
-// Forgets a pack the profile installed, and with take removes what only it brought, as Brought lists it. Each removal says what became of
-// it
+// RemovePack deletes the pack record and, if take is true, removes extensions and skills exclusive to that pack.
 func (h *Extensions) RemovePack(ctx context.Context, cfg *config.Config, name string, take bool) ([]PackStep, error) {
 	extensions, skills, err := h.Brought(cfg, name)
 	if err != nil {
@@ -766,7 +746,7 @@ func (h *Extensions) RemovePack(ctx context.Context, cfg *config.Config, name st
 	if take {
 		for _, extension := range extensions {
 			if err := h.Remove(cfg, extension, false); err != nil {
-				steps = append(steps, PackStep{Part: extension, Said: extension + " was not removed. " + strs.Full(err.Error())})
+				steps = append(steps, PackStep{Part: extension, Said: "Failed to remove " + extension + ": " + strs.Full(err.Error())})
 				continue
 			}
 			steps = append(steps, PackStep{Part: extension, Done: true, Said: "Removed " + extension + "."})
@@ -777,10 +757,10 @@ func (h *Extensions) RemovePack(ctx context.Context, cfg *config.Config, name st
 				break
 			}
 			if err := hub.Drop(ctx, cfg, skill); err != nil {
-				steps = append(steps, PackStep{Part: skill, Said: "The skill " + skill + " was not removed. " + strs.Full(err.Error())})
+				steps = append(steps, PackStep{Part: skill, Said: "Failed to remove skill " + skill + ": " + strs.Full(err.Error())})
 				continue
 			}
-			steps = append(steps, PackStep{Part: skill, Done: true, Said: "Removed the skill " + skill + "."})
+			steps = append(steps, PackStep{Part: skill, Done: true, Said: "Removed skill " + skill + "."})
 		}
 	}
 	h.mu.Lock()
@@ -791,11 +771,10 @@ func (h *Extensions) RemovePack(ctx context.Context, cfg *config.Config, name st
 		return steps, err
 	}
 	h.changed(cfg.Profile())
-	return append(steps, PackStep{Part: name, Done: true, Said: "Forgot the pack " + name + "."}), nil
+	return append(steps, PackStep{Part: name, Done: true, Said: "Removed pack " + name + "."}), nil
 }
 
-// What a pack the profile installed lacks now: its extensions the profile no longer has, and what failed as it last installed, a sentence
-// each. None when every part is there
+// PackGaps returns user-facing sentences describing missing extensions or failed steps for an installed pack record.
 func (h *Extensions) PackGaps(cfg *config.Config, record PackRecord) []string {
 	var out []string
 	for _, part := range record.Parts {
@@ -806,7 +785,7 @@ func (h *Extensions) PackGaps(cfg *config.Config, record PackRecord) []string {
 	return append(out, record.Failed...)
 }
 
-// Packs that name the extension, by name
+// PacksOf returns the names of installed packs that include extension name.
 func (h *Extensions) PacksOf(cfg *config.Config, name string) []string {
 	var out []string
 	for _, record := range h.Packs(cfg) {
@@ -817,13 +796,11 @@ func (h *Extensions) PacksOf(cfg *config.Config, name string) []string {
 	return out
 }
 
-// The YAML of a pack of the profile's extensions, those turned on alone when on says so: each pinned to the commit it is installed at, by
-// its name in the catalog or by its repository and folder. The settings of each that differ from their defaults, secrets and what the
-// host keeps of its own left out. And the skills the hub installed. What can't travel is left out and said, in the file as comment lines
-// and in what it answers
+// ExportPack serializes installed extensions (or only enabled extensions when on is true), non-default non-secret settings, and hub skills
+// as a pack YAML document, returning skipped item explanations alongside the YAML.
 func (h *Extensions) ExportPack(cfg *config.Config, name string, on bool) ([]byte, []string, error) {
 	pack := &packs.Pack{Name: cmp.Or(strings.TrimSpace(name), packs.DefaultName), Version: "1.0.0",
-		Description: "Extensions from the profile " + cfg.Profile() + ", exported on " + time.Now().Format(time.DateOnly) + "."}
+		Description: "Extensions from profile " + cfg.Profile() + ", exported on " + time.Now().Format(time.DateOnly) + "."}
 	var left []string
 	for _, e := range h.Installed(cfg) {
 		if on && !e.On {
@@ -837,15 +814,14 @@ func (h *Extensions) ExportPack(cfg *config.Config, name string, on bool) ([]byt
 		pack.Extensions = append(pack.Extensions, entry)
 		seed, dropped := exportSeed(cfg, e)
 		for _, key := range dropped {
-			left = append(left, e.Name+": the setting "+key+", which holds a secret")
+			left = append(left, e.Name+": secret setting "+key)
 		}
 		if len(seed.Keys) > 0 {
 			pack.Seeds = append(pack.Seeds, seed)
 		}
 	}
 	if len(pack.Extensions) == 0 {
-		return nil, left, errors.New("None of the profile's extensions can be exported. A pack needs each extension to come from the catalog " +
-			"or a repository at a commit.")
+		return nil, left, errors.New("No exportable extensions found. Extensions must come from the catalog or a pinned git commit.")
 	}
 	if hub, ok := capability[Hub](&h.Registry); ok {
 		for _, skill := range hub.Held(cfg) {
@@ -859,8 +835,7 @@ func (h *Extensions) ExportPack(cfg *config.Config, name string, on bool) ([]byt
 	return text, left, err
 }
 
-// Value of a setting as a pack carries it: a length of time as the text the setting reads back, such as 1h30m0s, anything else as plain
-// data
+// seedValue converts duration values to string form and normalizes other values for YAML pack serialization.
 func seedValue(value any) any {
 	if length, ok := value.(time.Duration); ok {
 		return length.String()
@@ -868,17 +843,17 @@ func seedValue(value any) any {
 	return plain(value)
 }
 
-// Entry of a pack that installs the extension as it is, or why none can
+// exported converts an installed extension record into a pack Entry, or returns a reason why it cannot be exported.
 func exported(e *Extension) (packs.Entry, string) {
 	record := e.Record
 	if !commitSha.MatchString(record.Commit) {
 		switch record.Source {
 		case FromFolder:
-			return packs.Entry{}, "copied from a local folder, which a pack can't fetch"
+			return packs.Entry{}, "copied from a local folder, which a pack cannot reference"
 		case "":
-			return packs.Entry{}, "put in the extensions folder by hand, so no pack can fetch it"
+			return packs.Entry{}, "installed manually without source metadata"
 		}
-		return packs.Entry{}, "it has no recorded install commit"
+		return packs.Entry{}, "missing recorded commit SHA"
 	}
 	switch record.Source {
 	case FromCatalog:
@@ -886,11 +861,10 @@ func exported(e *Extension) (packs.Entry, string) {
 	case FromGit:
 		return packs.Entry{Repo: packs.Repository(record.URL), Subdir: record.Subdir, Ref: record.Commit}, ""
 	}
-	return packs.Entry{}, "it has no record of where it came from"
+	return packs.Entry{}, "missing install source record"
 }
 
-// Settings of the extension that differ from their defaults as the profile keeps them, a secret setting and every secret inside a value left
-// out, with the keys left out for their secrets
+// exportSeed collects non-default settings for e, stripping secret settings and embedded secrets and returning skipped key names.
 func exportSeed(cfg *config.Config, e *Extension) (packs.Seed, []string) {
 	seed := packs.Seed{Extension: e.Name, Values: map[string]any{}}
 	if e.Manifest == nil {

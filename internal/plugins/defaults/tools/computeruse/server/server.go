@@ -1,4 +1,4 @@
-// Connect service of the computer use driver, through which the computer-use commands reach the driver of the machine the server runs on
+// Package server implements the Connect RPC service for computer use driver commands.
 package server
 
 import (
@@ -27,7 +27,7 @@ func (s *service) Mount(services *connect.Server) {
 	computerusev1connect.RegisterComputerUseServiceHandler(services, s)
 }
 
-// Writes what it is given as events of one kind
+// events adapts an io.Writer to emit streamed text events.
 type events func(text string)
 
 func (e events) Write(p []byte) (int, error) {
@@ -35,17 +35,17 @@ func (e events) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Tone of a line as the service sends it
+// Maps internal line tones to protobuf Tone enum values.
 var tones = map[cua.Tone]computerusev1.Tone{cua.Plain: computerusev1.Tone_TONE_UNSPECIFIED, cua.Step: computerusev1.Tone_TONE_STEP,
 	cua.Good: computerusev1.Tone_TONE_GOOD, cua.Warn: computerusev1.Tone_TONE_WARN, cua.Bad: computerusev1.Tone_TONE_BAD, cua.Dim: computerusev1.Tone_TONE_DIM}
 
-// What a command writes: its lines in their tones, and text as it is for standard output and standard error
+// said bundles output callbacks for a streamed driver command.
 type said struct {
 	say         cua.Say
 	out, errOut events
 }
 
-// Runs a command on the profile's settings, streaming what it says and prints, then its exit code
+// stream resolves the profile config and streams command lines, stdout/stderr, and exit code.
 func (s *service) stream(ctx context.Context, name string, out interface {
 	Send(*computerusev1.Event) error
 }, run func(cfg *config.Config, w said) (int, error)) error {
@@ -53,7 +53,7 @@ func (s *service) stream(ctx context.Context, name string, out interface {
 	if err != nil {
 		return err
 	}
-	// Events are sent one at a time, the first failure to send kept and the rest let go
+	// Serialize stream writes and stop sending after the first write error.
 	var mu sync.Mutex
 	var sendErr error
 	send := func(event *computerusev1.Event) {

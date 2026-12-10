@@ -1,10 +1,9 @@
-# Ukrainian words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "Каталог не читається як YAML: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "Каталог зіставляє кожному текстові його слова, а в рядку %d щось інше."
-"%q is in the catalog twice, the second time on line %d.": "%q є в каталозі двічі, вдруге в рядку %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "Рядок %d дає %q форму з назвою %q, а множина має лише zero, one, two, few, many та other, кожну зі своїми словами."
-"%q on line %d has no words for other, which every plural needs.": "%q у рядку %d не має слів для other, а вони потрібні кожній множині."
-"%q on line %d holds neither words nor the forms of a plural.": "%q у рядку %d не містить ні слів, ні форм множини."
+"The catalog is not valid YAML: %w": "Каталог не є коректним YAML: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "Каталог має бути відображенням YAML, але рядок %d ним не є."
+"Duplicate catalog key %q on line %d.": "Повторюваний ключ каталогу %q у рядку %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "У рядку %d запис %q має некоректну форму множини %q. Допустимі форми: zero, one, two, few, many та other."
+"Plural entry %q on line %d is missing the required 'other' form.": "У записі множини %q у рядку %d відсутня обов'язкова форма 'other'."
+"Entry %q on line %d must be a string or a plural-form mapping.": "Запис %q у рядку %d має бути рядком або відображенням форм множини."
 "%s day ⟨plural⟩ %s days":
   one: "%s день"
   few: "%s дні"

@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// One text of a report as it is uploaded
+// A single text section of an uploaded debug report.
 type Part struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Title         string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
@@ -77,11 +77,11 @@ func (x *Part) GetText() string {
 
 type CollectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the report is of, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Lines of the end of each log, the settings' count when zero
+	// Trailing lines to include from each log; defaults to the configured count if zero.
 	Lines int32 `protobuf:"varint,2,opt,name=lines,proto3" json:"lines,omitempty"`
-	// The report alone, without the logs shared whole beside it
+	// Include only the main report without full log attachments.
 	Alone         bool `protobuf:"varint,3,opt,name=alone,proto3" json:"alone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -141,9 +141,9 @@ func (x *CollectRequest) GetAlone() bool {
 type CollectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
-	// The report first, then each log shared whole
+	// Report sections, starting with the main report followed by full logs.
 	Parts []*Part `protobuf:"bytes,2,rep,name=parts,proto3" json:"parts,omitempty"`
-	// Where it goes, what it may hold that no masking takes out, who can read it, and what becomes of it
+	// Disclosure notice explaining the destination, potential unmasked data, visibility, and retention.
 	Notice        string `protobuf:"bytes,3,opt,name=notice,proto3" json:"notice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -200,16 +200,16 @@ func (x *CollectResponse) GetNotice() string {
 	return ""
 }
 
-// A paste a report was shared as
+// Uploaded paste link for a report part.
 type Link struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Title   string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
 	Address string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
-	// Service it is on, as a user calls it
+	// Display name of the hosting paste service.
 	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
-	// When it is deleted, or dropped by a service that can't delete it. Unset for a paste kept for good
+	// Expiration or scheduled deletion time; unset if retained indefinitely.
 	Until *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=until,proto3" json:"until,omitempty"`
-	// It is deleted when its time is up, rather than dropped by the service
+	// True if icebath will delete the paste on expiration rather than relying on service TTL.
 	Deletes       bool `protobuf:"varint,5,opt,name=deletes,proto3" json:"deletes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -282,7 +282,7 @@ func (x *Link) GetDeletes() bool {
 
 type ShareRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the report is of, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Token         string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -336,7 +336,7 @@ func (x *ShareRequest) GetToken() string {
 type ShareResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Links []*Link                `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
-	// failures lists the parts that could not be shared on any service, each with the reason.
+	// Parts that failed to upload to any service, with failure reasons.
 	Failures      []string `protobuf:"bytes,2,rep,name=failures,proto3" json:"failures,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -388,7 +388,7 @@ func (x *ShareResponse) GetFailures() []string {
 
 type DeleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose environment the deletes go through, the one in use when empty
+	// Profile environment used for deletion requests; defaults to the active profile if empty.
 	Profile       string   `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Addresses     []string `protobuf:"bytes,2,rep,name=addresses,proto3" json:"addresses,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -439,7 +439,7 @@ func (x *DeleteRequest) GetAddresses() []string {
 	return nil
 }
 
-// What came of deleting one paste
+// Deletion outcome for a single paste.
 type Deleted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`

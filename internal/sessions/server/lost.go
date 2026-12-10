@@ -17,14 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// instance names the runs of this process that a discard begins an epoch for, as the epochs of the store list them
+// instance identifies this service when acquiring process epochs.
 const instance = "sessions"
 
-// discardTries caps the writes a discard makes for one lost turn. An epoch that another begin of this process retired after the discard
-// read it costs one more write
+// discardTries caps retry attempts per turn when a concurrent BeginEpoch invalidates the current epoch.
 const discardTries = 4
 
-// Lost lists the turns cut short in the conversation of a session, each with every column of its ledger row.
+// Lost lists interrupted turns with unknown outcomes across the session's compression lineage.
 func (s *service) Lost(ctx context.Context, request *sessionsv1.LostRequest) (*sessionsv1.LostResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -49,9 +48,8 @@ func (s *service) Lost(ctx context.Context, request *sessionsv1.LostRequest) (*s
 	return response, nil
 }
 
-// Discard ends the lost turns of a session that the request names, or every one when it names none, so the session runs again. A
-// discard of several turns where one failed answers with the code and the refusal of the first failure, in a sentence that names the
-// turns that ended and those left lost.
+// Discard resolves interrupted turns for a session (or all lost turns if Admissions is empty).
+// On partial failure, it returns the first failure's Connect code/details with a summary of discarded and remaining IDs.
 func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardRequest) (*sessionsv1.DiscardResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -74,10 +72,7 @@ func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardReques
 	return &sessionsv1.DiscardResponse{SessionId: session.GetId(), Discarded: discarded}, nil
 }
 
-// LostTurns returns the turns cut short in the conversation of the session, in sequence order: the unknown admissions of the session and
-// of every other session in its compression chain. A turn becomes unknown when the process that ran it stopped or failed to settle it,
-// and it blocks the queue of its session until a discard ends it or /continue starts it again. A turn that began before a compression
-// moved the conversation on stays on the earlier session of the chain, so every session of the chain lists it and can discard it.
+// LostTurns returns all unknown-outcome admissions across session's compression lineage in sequence order.
 func LostTurns(ctx context.Context, store sessions.Store, session string) ([]authority.Admission, error) {
 	chain, err := store.Lineage(ctx, session)
 	if err != nil {
@@ -93,15 +88,9 @@ func LostTurns(ctx context.Context, store sessions.Store, session string) ([]aut
 	return slices.DeleteFunc(unknown, func(turn authority.Admission) bool { return !slices.Contains(chain, turn.Session) }), nil
 }
 
-// DiscardTurns ends lost turns in the conversation of the session for good, in sequence order: those that ids names, or every turn that
-// LostTurns lists when ids is empty. Each one ends through ResolveUnknown at the generation it was cut short at, under the live epoch of
-// this process, which it begins when the process holds none, with no notice and no captured result. Its outcome is interrupted, its
-// input is never sent again, and the hedged failed-turn boundary closes the current transcript when that ends on the message the user
-// sent or on a tool call with no result. The queue of the session can then start its next turn. An id that names no lost turn of the
-// conversation refuses the whole discard as not found before any turn ends. A turn the store refuses is left lost and the discard goes
-// on with the others, the way the chat app /discard of upstream does, and any other failure stops the discard at that turn. It returns
-// the ids of the turns it ended. When the discard covers one turn and it failed, the error is that failure. Otherwise a failure comes
-// back as an error that names the turns that ended and those left lost, and unwraps to the first failure.
+// DiscardTurns resolves lost turns for session (either the specified IDs or all lost turns when ids is empty).
+// Each turn resolves as interrupted via ResolveUnknown without re-queuing. Refusals skip to the next turn, while
+// storage errors abort immediately; partial failures wrap the first error with discarded/remaining turn details.
 func DiscardTurns(ctx context.Context, store sessions.Store, session string, ids []string) ([]string, error) {
 	lost, err := LostTurns(ctx, store, session)
 	if err != nil {
@@ -132,7 +121,7 @@ func DiscardTurns(ctx context.Context, store sessions.Store, session string, ids
 		if first == nil {
 			first = err
 		}
-		// A refusal is a verdict on this one turn. Any other failure is the store's, so the turns after it stay lost untried
+		// A refusal applies only to this turn; any other error is a storage failure, so stop processing remaining turns.
 		if _, refused := fault.Refused(err); !refused {
 			for _, rest := range lost[i+1:] {
 				left = append(left, rest.ID)
@@ -149,8 +138,7 @@ func DiscardTurns(ctx context.Context, store sessions.Store, session string, ids
 	return discarded, &unfinished{discarded: discarded, left: left, err: first}
 }
 
-// endLost ends one lost turn through ResolveUnknown at the generation it was cut short at. A write refused because another begin of this
-// process retired the epoch it read is made again under the live epoch, and a turn a write already ended answers as ended
+// endLost resolves a single lost turn at its recorded generation, retrying stale-epoch errors up to discardTries.
 func endLost(ctx context.Context, store sessions.Store, turn authority.Admission) error {
 	for tries := 1; ; tries++ {
 		epoch, err := heldEpoch(ctx, store.Epochs())
@@ -164,7 +152,7 @@ func endLost(ctx context.Context, store sessions.Store, turn authority.Admission
 	}
 }
 
-// heldEpoch returns the live epoch of this process on the store, and begins one when the process holds none
+// heldEpoch returns the current active epoch, or begins a new one if none exists.
 func heldEpoch(ctx context.Context, epochs authority.Epochs) (authority.Epoch, error) {
 	epoch, ok, err := epochs.CurrentEpoch(ctx)
 	if err != nil || ok {
@@ -173,7 +161,7 @@ func heldEpoch(ctx context.Context, epochs authority.Epochs) (authority.Epoch, e
 	return epochs.BeginEpoch(ctx, instance)
 }
 
-// notLost refuses a discard of ids that name no lost turn in the conversation of the session, as not found, and names each id in quotes
+// notLost returns a NotFound error naming requested IDs that are not lost turns in the session.
 func notLost(ids []string) error {
 	quoted := make([]string, len(ids))
 	for i, id := range ids {
@@ -186,8 +174,7 @@ func notLost(ids []string) error {
 	return &fault.NotFound{Entity: "admission", ID: strings.Join(ids, ", "), Text: text}
 }
 
-// unfinished is a discard of several turns that ended those in discarded and left those in left lost, err being the first failure. The
-// ended turns stay ended
+// unfinished reports a partial discard failure, listing succeeded and remaining turn IDs.
 type unfinished struct {
 	discarded []string
 	left      []string
@@ -207,8 +194,7 @@ func (u *unfinished) Error() string {
 
 func (u *unfinished) Unwrap() error { return u.err }
 
-// wire returns the service error for u: the code and the details of its first failure, so a client still reads the refusal reason, with
-// the sentence that names the turns that ended and those left lost
+// wire builds a Connect error preserving the first failure's status code and details alongside u.Error().
 func (u *unfinished) wire() *connect.Error {
 	failed, _ := errors.AsType[*connect.Error](failure(u.err))
 	out := connect.NewError(failed.Code(), u.Error()).WithCause(u)
@@ -218,8 +204,7 @@ func (u *unfinished) wire() *connect.Error {
 	return out
 }
 
-// admissionOf returns a ledger row as the answer carries it: every column, with the text a person reads of its input and the payload in
-// its stored form. An outcome the row has not reached is empty, and an owner epoch or a generation the row has none of is 0
+// admissionOf converts a ledger Admission into its protobuf representation.
 func admissionOf(turn authority.Admission) (*sessionsv1.Admission, error) {
 	payload, err := authority.StoredObject(turn.Payload)
 	if err != nil {
@@ -243,9 +228,8 @@ func admissionOf(turn authority.Admission) (*sessionsv1.Admission, error) {
 	}, nil
 }
 
-// inputText returns the text a person reads of an input: the text of the payload, or, when the payload has no text or a null one, the
-// text of the chat app event at native_text_v1.event.text. A text that is not a string reads as empty, and so does a payload with
-// neither
+// inputText extracts the displayable user input from payload.text or native_text_v1.event.text,
+// returning "" if missing, null, or non-string.
 func inputText(payload *jsonx.Object) string {
 	if said, ok := payload.Get("text"); ok && said != nil {
 		text, _ := said.(string)

@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Why processes are asked
+// Reason identifies why an operation requests process coordination.
 type Reason string
 
 const (
@@ -25,74 +25,74 @@ const (
 	Uninstalling Reason = "uninstall"
 )
 
-// What an ask wants of one process
+// Want specifies the action requested from a target process.
 type Want string
 
 const (
-	// Finish what is under way within the deadline, answer ready, and end once the asker says Go
+	// Finish active work within the deadline, report ready, and exit when Go is signaled.
 	End Want = "end"
-	// Go on running, told the words once the asker says Go
+	// Continue running and receive the final message when Go is signaled.
 	Notice Want = "notice"
-	// Nothing: the asker, a window the asker spares, a server its service manager restarts
+	// Exempt from the request (the requester, spared windows, or service-managed servers).
 	Spare Want = "spare"
 )
 
-// One ask of the icebath processes of an install and of a settings folder, either empty for any, the asker always spared
+// Ask describes a coordination request to icebath processes matching Install and Settings (empty matches any; the requester is always spared).
 type Ask struct {
 	Reason   Reason
 	Install  string
 	Settings string
-	// What every process asked wants, but those Wants names by their pid
+	// Default action for matching processes, overridden per PID by Wants.
 	Want  Want
 	Wants map[int]Want
-	// Deadline of the work under way that an ask to end waits for
+	// Deadline for active work to finish when End is requested.
 	Until time.Time
-	// What the processes asked say while they wait, such as that icebath is updating to 1.5.0
+	// Status message shown by target processes while waiting, such as an update notice.
 	Coming string
 }
 
-// How one process answered an ask
+// Ack is a process acknowledgment for a coordination request.
 type Ack struct {
 	PID   int    `json:"pid"`
 	Start int64  `json:"start,omitempty"`
 	Want  Want   `json:"want"`
 	State string `json:"state"`
-	// What is under way that the process finishes first, while Busy
+	// Active work description while State is Busy.
 	Doing string    `json:"doing,omitempty"`
 	At    time.Time `json:"at"`
 }
 
-// States of an answer
+// Ack states.
 const (
-	// Something is under way, which Doing names
+	// Process is finishing active work described by Doing.
 	Busy = "busy"
-	// Nothing is under way, or the process only waits to be told
+	// Process is idle or waiting for the final signal.
 	Ready = "ready"
-	// The process ends now, as the asker said Go
+	// Process is exiting because the requester signaled Go.
 	Ending = "ending"
-	// The process was told the words of Go, or that the ask was called off
+	// Process received the final Go or cancellation message.
 	Noticed = "noticed"
 )
 
-// What asks of others told a process, for its windows
+// Told stores the latest coordination notice received by a process for display in its UI.
 type Told struct {
 	Reason Reason
 	Want   Want
-	// What the ask said while it waited, then the words of Go or Off
+	// Waiting message, followed by the final Go or cancellation message.
 	Words string
 	Until time.Time
-	// The asker said Go, or called the ask off when Off
+	// Done is true once the request completes; Off is true if it was canceled.
 	Done, Off bool
 }
 
-// States of an ask
+// Internal request states.
 const (
 	asking = "asking"
 	going  = "go"
 	off    = "off"
 )
 
-// An ask as the processes read it
+// record is the serialized coordination request written to disk.
 type record struct {
 	ID       string          `json:"id"`
 	Reason   Reason          `json:"reason"`
@@ -102,14 +102,14 @@ type record struct {
 	Wants    map[string]Want `json:"wants,omitempty"`
 	Until    time.Time       `json:"until"`
 	Coming   string          `json:"coming,omitempty"`
-	// Record of the asker, whose lock says whether it still asks
+	// Registry key of the requester; its file lock indicates whether it is still alive.
 	By    string    `json:"by"`
 	State string    `json:"state"`
 	Words string    `json:"words,omitempty"`
 	At    time.Time `json:"at"`
 }
 
-// What the ask wants of the process of the pid
+// wantOf returns the action requested for pid.
 func (r record) wantOf(pid int) Want {
 	if want, ok := r.Wants[strconv.Itoa(pid)]; ok {
 		return want
@@ -117,12 +117,12 @@ func (r record) wantOf(pid int) Want {
 	return r.Want
 }
 
-// Whether the ask names the process
+// names reports whether the request targets p.
 func (r record) names(p Process) bool {
 	return (r.Install == "" || r.Install == p.Install) && (r.Settings == "" || folded(r.Settings) == folded(p.Settings))
 }
 
-// Folder of the asks, and of the answers to one
+// asksDir returns the directory storing active coordination requests.
 func asksDir() string {
 	return filepath.Join(folder(), "asks")
 }
@@ -131,7 +131,7 @@ func answersDir(id string) string {
 	return filepath.Join(asksDir(), id)
 }
 
-// The ask of the id as it is written, false when it is gone or can't be read
+// readAsk loads the request record for id, returning false if missing or unreadable.
 func readAsk(id string) (record, bool) {
 	data, err := os.ReadFile(filepath.Join(asksDir(), id+".json"))
 	if err != nil {
@@ -150,7 +150,7 @@ func writeAsk(r record) error {
 	return fsx.Write(filepath.Join(asksDir(), r.ID+".json"), data, 0o600)
 }
 
-// Removes the ask and its answers
+// removeAsk deletes the request record and its acknowledgments.
 func removeAsk(id string) error {
 	os.RemoveAll(answersDir(id))
 	err := os.Remove(filepath.Join(asksDir(), id+".json"))
@@ -160,20 +160,20 @@ func removeAsk(id string) error {
 	return err
 }
 
-// An ask this process made of others, which it follows and settles
+// Asked tracks an active coordination request initiated by this process.
 type Asked struct {
 	p         *Presence
 	record    record
 	processes []Process
 }
 
-// Asks the processes the ask names, every one but this process, and those it spares left out
+// Asking broadcasts a coordination request to matching live processes, excluding this process and spared PIDs.
 func (p *Presence) Asking(ask Ask) (*Asked, error) {
 	p.mu.Lock()
 	recorded := p.release != nil
 	p.mu.Unlock()
 	if !recorded {
-		return nil, errors.New("This icebath is not in the icebath process registry, so it can't ask the others to wait or exit.")
+		return nil, errors.New("This icebath process is not in the process registry, so it cannot ask other processes to wait or exit.")
 	}
 	var suffix [8]byte
 	rand.Read(suffix[:])
@@ -194,17 +194,17 @@ func (p *Presence) Asking(ask Ask) (*Asked, error) {
 	return a, writeAsk(r)
 }
 
-// The processes asked, the asker and those spared left out
+// Processes returns the targeted processes.
 func (a *Asked) Processes() []Process {
 	return a.processes
 }
 
-// What the ask wants of the process
+// Want returns the action requested from p.
 func (a *Asked) Want(p Process) Want {
 	return a.record.wantOf(p.PID)
 }
 
-// The latest answer of each process asked that answered
+// Acks returns the latest acknowledgment from each responding process.
 func (a *Asked) Acks() []Ack {
 	var out []Ack
 	for _, p := range a.processes {
@@ -220,7 +220,7 @@ func (a *Asked) Acks() []Ack {
 	return out
 }
 
-// The answer of the process, false while it gave none
+// Ack returns the acknowledgment from p, or false if it has not responded.
 func (a *Asked) Ack(p Process) (Ack, bool) {
 	for _, ack := range a.Acks() {
 		if ack.PID == p.PID {
@@ -230,8 +230,7 @@ func (a *Asked) Ack(p Process) (Ack, bool) {
 	return Ack{}, false
 }
 
-// Waits until every process asked to end answered ready or is gone, the deadline passed with a few seconds more for the last looks, or
-// the context ended. The answers then
+// Wait blocks until all processes requested to End are Ready, have exited, the deadline (plus a short grace period) passes, or ctx is canceled.
 func (a *Asked) Wait(ctx context.Context) []Ack {
 	deadline := a.record.Until.Add(3 * askPoll)
 	for {
@@ -255,12 +254,12 @@ func (a *Asked) Wait(ctx context.Context) []Ack {
 	}
 }
 
-// Says the change was made: those asked to end end saying the words, the others are told them
+// Go commits the operation and broadcasts the completion message to all targeted processes; processes requested to End will exit.
 func (a *Asked) Go(words string) error {
 	return a.settle(going, words)
 }
 
-// Calls the ask off, nothing changed: every process goes on, told the words where it was told something
+// Off cancels the request and sends the cancellation message so all processes continue running.
 func (a *Asked) Off(words string) error {
 	return a.settle(off, words)
 }
@@ -273,7 +272,7 @@ func (a *Asked) settle(state, words string) error {
 	return writeAsk(a.record)
 }
 
-// The processes asked whose lock is free now
+// Gone returns the targeted processes that have exited.
 func (a *Asked) Gone() []Process {
 	var out []Process
 	for _, p := range a.processes {
@@ -284,7 +283,7 @@ func (a *Asked) Gone() []Process {
 	return out
 }
 
-// Removes the ask once it is settled and the processes had their look at it
+// Close removes the request and its acknowledgments.
 func (a *Asked) Close() error {
 	if len(a.processes) == 0 {
 		return nil
@@ -292,7 +291,7 @@ func (a *Asked) Close() error {
 	return removeAsk(a.record.ID)
 }
 
-// Answers every ask of another process that names this one, settles the asks of askers that are gone, and forgets those removed
+// answer responds to active requests targeting this process and cleans up requests from exited requesters.
 func (p *Presence) answer() {
 	entries, err := os.ReadDir(asksDir())
 	if err != nil {
@@ -311,11 +310,11 @@ func (p *Presence) answer() {
 		}
 		prev, had := p.answered[id]
 		if !held(r.By) {
-			// The asker ended without settling its ask, so nothing it asked for came to pass
+			// Requester exited before finishing; clean up the stale request.
 			removeAsk(id)
 			if had {
 				p.tell(Told{Reason: r.Reason, Want: prev.Want, Done: true, Off: true, Words: "The " + string(r.Reason) +
-					" that asked this icebath to wait stopped before it finished, so nothing changed."})
+					" process stopped before finishing, so no changes were made."})
 			}
 			continue
 		}
@@ -365,7 +364,7 @@ func (p *Presence) answer() {
 			err = fsx.Write(filepath.Join(answersDir(id), self.key+".json"), data, 0o600)
 		}
 		if err != nil {
-			log.Debug().Err(err).Msg("This icebath process could not write its reply to a request")
+			log.Debug().Err(err).Msg("Failed to write coordination acknowledgment")
 		}
 		if ack.State == Ending {
 			p.End(r.Words)

@@ -23,26 +23,24 @@ import (
 )
 
 const (
-	// Characters of a context file kept when the model's window is not known, and the least kept when it is
+	// Minimum/fallback character limit for loaded context files.
 	contextFileChars = 20000
-	// Most characters kept whatever the window
+	// Maximum character limit for any context file regardless of context window size.
 	contextFileCeiling = 500000
-	// Share of the model's window one context file may take, at four characters a token
+	// Fraction of the model context window allocated per context file (at 4 chars/token).
 	contextFileShare  = 0.06
 	charsPerToken     = 4
 	truncateHeadShare = 0.7
 	truncateTailShare = 0.2
-	// Headings of a cut middle named in its marker, the rest summed up as "..."
+	// Maximum number of omitted Markdown headings listed in the truncation marker.
 	omittedHeadingsShown = 15
 )
 
-// Instruction files a folder may hold, by kind, in the order the prompt takes them: at the working folder the first kind with text is its
-// project context, and a folder the agent's work first enters is hinted with its first file with text. The cursor rules kind takes the
-// .mdc files of .cursor/rules after its file too
+// InstructionFiles lists supported project instruction filenames grouped by precedence order (icebath, agents, claude, cursor).
 var InstructionFiles = [][]string{{".icebath.md", "ICEBATH.md"}, {"AGENTS.override.md", "AGENTS.md", "agents.md"},
 	{"CLAUDE.md", "claude.md", filepath.Join(".claude", "CLAUDE.md")}, {".cursorrules"}}
 
-// Kinds of instruction file, by their place in InstructionFiles
+// Indices into InstructionFiles by instruction format.
 const (
 	icebathKind = iota
 	agentsKind
@@ -50,25 +48,22 @@ const (
 	cursorKind
 )
 
-// Rules of the cursor rules kind besides its file, as a pattern of paths below a folder
+// Glob pattern for Cursor rule files relative to a workspace directory.
 var CursorRules = filepath.Join(".cursor", "rules", "*.mdc")
 
-// Marks a context file starts with in place of its text when it looked like instructions slipped in by someone else, and the middle cut
-// out of one too long starts with
+// Markers used in place of blocked or truncated context file content.
 const (
 	BlockedMark = "[BLOCKED: "
 	CutMark     = "[...truncated "
 )
 
-// Name the AGENTS.md files of a directory chain are cut under together, and the file its marker names to read
+// Label and fallback filename used when truncating a chain of AGENTS.md files.
 const (
 	chainName  = "AGENTS.md (directory chain)"
 	agentsFile = "AGENTS.md"
 )
 
-// Text of the file as UTF-8 with its line ends made \n, and false when it is missing, no regular file, unreadable, or slower to read than
-// the context file wait. A slow file is told to the user so a stuck mount cannot stall the prompt. A pipe or a device is never read, as
-// its read may never end
+// Reads path as UTF-8 with normalized LF line endings, returning false if missing, non-regular, invalid UTF-8, or exceeding the read timeout. Notifies the user on timeout so slow mounts cannot stall prompt assembly.
 func read(ctx context.Context, env *prompt.Env, path string) (string, bool) {
 	if !fsx.IsFile(path) {
 		return "", false
@@ -94,21 +89,19 @@ func read(ctx context.Context, env *prompt.Env, path string) (string, bool) {
 	defer timer.Stop()
 	select {
 	case result := <-done:
-		// A read that failed part way or found no UTF-8 gives nothing, so what the prompt takes is what the list of context files calls read
+		// Discard partial or non-UTF-8 reads so prompt loading matches the context source listing.
 		if result.err != nil {
 			return "", false
 		}
 		return result.text, true
 	case <-timer.C:
-		env.Notify(fmt.Sprintf("⚠ The project file %s took longer than %s to read, so it was left out. Raise Project file wait with "+
-			"/settings project file wait if it needs more time.", path, strs.Span(wait)))
+		env.Notify(fmt.Sprintf("⚠ Project file %s took longer than %s to read and was skipped. Increase \"Project file wait\" in /settings if it needs more time.", path, strs.Span(wait)))
 	case <-ctx.Done():
 	}
 	return "", false
 }
 
-// Characters a context file keeps: the context file limit when it is set, otherwise a share of the model's window within the floor and
-// ceiling
+// Computes the character limit for a context file from config or a fraction of env.ContextLength.
 func limit(env *prompt.Env) int {
 	if set := env.Config.GetInt(agentconfig.ContextFileMaxChars); set > 0 {
 		return set
@@ -119,26 +112,24 @@ func limit(env *prompt.Env) int {
 	return max(contextFileChars, min(int(float64(env.ContextLength*charsPerToken)*contextFileShare), contextFileCeiling))
 }
 
-// Characters of the head and of the tail a text cut to the most characters keeps
+// Computes head and tail rune budgets when truncating to most characters.
 func kept(most int) (int, int) {
 	return int(float64(most) * truncateHeadShare), int(float64(most) * truncateTailShare)
 }
 
-// The content within the limit: its head and tail around a marker naming the headings of the middle left out and the file to read for
-// all of it. A cut is told to the user
+// Truncates content to limit(env) and notifies the user if truncated.
 func truncate(env *prompt.Env, content, name, path string) string {
 	return cut(env, content, name, path, limit(env))
 }
 
-// The content within the characters given, as truncate cuts it
+// Truncates content to at most most runes, inserting a marker listing omitted headings and the full path.
 func cut(env *prompt.Env, content, name, path string, most int) string {
 	runes := []rune(content)
 	if len(runes) <= most {
 		return content
 	}
-	env.Notify(fmt.Sprintf("⚠ The project file %s was cut, because its %s are more than the limit of %s. Trim the file, raise Project file "+
-		"limit with /settings project file limit, or use a model with a bigger context window.", name, strs.Counted(float64(len(runes)), "characters"),
-		strs.Number(float64(most))))
+	env.Notify(fmt.Sprintf("⚠ Project file %s was truncated (%s exceeds the %s limit). Trim the file, increase \"Project file limit\" in /settings, or use a model with a larger context window.",
+		name, strs.Counted(float64(len(runes)), "characters"), strs.Number(float64(most))))
 	head, tail := kept(most)
 	sections := ""
 	if omitted := omittedHeadings(runes, head, len(runes)-tail); len(omitted) > 0 {
@@ -150,7 +141,7 @@ func cut(env *prompt.Env, content, name, path string, most int) string {
 
 var heading = regexp.MustCompile(`^#{1,6} \S`)
 
-// Markdown headings that start between the two character offsets, outside fenced code
+// Extracts Markdown headings within [start, end) rune offsets, ignoring fenced code blocks.
 func omittedHeadings(runes []rune, start, end int) []string {
 	var headings []string
 	offset, fenced := 0, false
@@ -170,18 +161,18 @@ func omittedHeadings(runes []rune, start, end int) []string {
 	return headings
 }
 
-// What a file the scanner found an injection in is loaded as in place of its text
+// Formats the placeholder notice for a context file blocked by prompt-injection detection.
 func blockedText(name string, found []string) string {
 	return fmt.Sprintf(BlockedMark+"%s contained potential prompt injection (%s). Content not loaded.]", name, strings.Join(found, ", "))
 }
 
-// The content, or in its place a notice that it was not loaded when it looks like an injection. A blocked file is told to the user
+// Scans content for prompt-injection threats, replacing it with a block notice and notifying the user if flagged.
 func scan(env *prompt.Env, content, name string) string {
 	text, _ := screened(env, content, name)
 	return text
 }
 
-// The content as scan gives it, and whether it was blocked
+// Scans content for prompt-injection threats and reports whether it was blocked.
 func screened(env *prompt.Env, content, name string) (string, bool) {
 	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
 	found := prompt.Threats(content, prompt.Context)
@@ -193,8 +184,7 @@ func screened(env *prompt.Env, content, name string) (string, bool) {
 	return blockedText(name, found), true
 }
 
-// A context file under its label, scanned and cut to the limit, with what became of it: blocked when it looked like an injection, cut when
-// the limit left part of it out, otherwise loaded whole
+// Formats a context file section, scanning for threats and truncating if needed.
 func labelled(env *prompt.Env, content, label, name, path string) (string, prompt.SourceStatus) {
 	scanned, blocked := screened(env, content, label)
 	body := "## " + label + "\n\n" + scanned
@@ -208,8 +198,7 @@ func labelled(env *prompt.Env, content, label, name, path string) (string, promp
 	return shown, prompt.SourceLoaded
 }
 
-// The parts joined by the separator and cut to the limit as one, a part the cut leaves any of out marked cut among the statuses, which
-// owners gives the place of each part in
+// Joins parts with separator, truncates to the limit, and updates statuses for any part that was cut.
 func joined(env *prompt.Env, parts []string, separator, name, path string, statuses []prompt.SourceStatus, owners []int) string {
 	whole := strings.Join(parts, separator)
 	shown := truncate(env, whole, name, path)
@@ -229,8 +218,7 @@ func joined(env *prompt.Env, parts []string, separator, name, path string, statu
 	return shown
 }
 
-// A context file the prompt considered: its kind, its label and path as found, and its trimmed text. Refused is a file left unread because
-// it resolves outside its project or a guard of the tools refuses reading it, unreadable one whose read failed or ran out of time
+// Candidate context file discovered during directory traversal.
 type candidate struct {
 	kind                int
 	label, path         string
@@ -238,7 +226,7 @@ type candidate struct {
 	refused, unreadable bool
 }
 
-// Project instructions of the working directory: the first kind found of .icebath.md, AGENTS.md, CLAUDE.md and the cursor rules
+// Loads project context instructions from the working directory unless IgnoreRules is enabled.
 func (s sections) contextFiles(ctx context.Context, env *prompt.Env) string {
 	if env.IgnoreRules {
 		return ""
@@ -246,8 +234,7 @@ func (s sections) contextFiles(ctx context.Context, env *prompt.Env) string {
 	return ContextFiles(ctx, env, s.guards)
 }
 
-// Project instructions of the env's folder whatever it says of rules, as a subagent's prompt carries those of the workspace it works in.
-// A file is read only once its target, its links followed, lies in its project and no guard of the tools refuses reading it
+// ContextFiles loads project instructions from env.Cwd regardless of IgnoreRules, verifying symlinks resolve within the project and pass tool read guards.
 func ContextFiles(ctx context.Context, env *prompt.Env, guards *tools.Registry) string {
 	if env.Cwd == "" {
 		return ""
@@ -263,8 +250,7 @@ func ContextFiles(ctx context.Context, env *prompt.Env, guards *tools.Registry) 
 	return ""
 }
 
-// The section the prompt carries of one kind's files, with the status of each file that holds text, in their order: a status is left
-// empty for a file refused, empty or unreadable
+// Renders the prompt section for one instruction kind and returns per-candidate statuses.
 func render(env *prompt.Env, cwd string, kind int, found []candidate) (string, []prompt.SourceStatus) {
 	statuses := make([]prompt.SourceStatus, len(found))
 	var parts []string
@@ -290,7 +276,7 @@ func render(env *prompt.Env, cwd string, kind int, found []candidate) (string, [
 			}
 			parts, owners = append(parts, "## "+file.label+"\n\n"+scanned+"\n\n"), append(owners, i)
 		default:
-			// The same text again down the chain, a copy or a link, is kept once
+			// Deduplicate identical text (e.g. copies or symlinks) down the directory chain.
 			if firstCopy(found, i) < i {
 				continue
 			}
@@ -307,10 +293,10 @@ func render(env *prompt.Env, cwd string, kind int, found []candidate) (string, [
 	case len(parts) == 1:
 		section = parts[0]
 	default:
-		// Each file was cut to the limit, and the chain is cut to it again so a deep tree cannot multiply it
+		// Enforce the single-file limit across the full directory chain.
 		section = joined(env, parts, "\n\n", chainName, filepath.Join(cwd, agentsFile), statuses, owners)
 	}
-	// A copy of the chain kept once fares as its first copy
+	// Propagate the first occurrence's status to deduplicated copies.
 	for i, file := range found {
 		if first := firstCopy(found, i); kind == agentsKind && file.text != "" && first < i {
 			statuses[i] = statuses[first]
@@ -319,7 +305,7 @@ func render(env *prompt.Env, cwd string, kind int, found []candidate) (string, [
 	return section, statuses
 }
 
-// Place of the first file before the one at i with the same text, i itself when there is none
+// Returns the index of the first candidate before i with identical text, or i if none.
 func firstCopy(found []candidate, i int) int {
 	for at := range i {
 		if found[at].text == found[i].text {
@@ -329,10 +315,7 @@ func firstCopy(found []candidate, i int) int {
 	return i
 }
 
-// The context files of one kind the prompt considers in the working directory, in order, each read unless refused: the nearest
-// .icebath.md or ICEBATH.md up to the repository's root; AGENTS.override.md, AGENTS.md or agents.md of each directory from that root down,
-// an empty, unreadable or refused one giving way to the next name; the first CLAUDE.md with text; .cursorrules and the .mdc files of
-// .cursor/rules. Root is the repository's root of the working directory, empty outside one
+// Discovers candidate instruction files of the given kind in cwd (or up to git root).
 func (s sections) found(ctx context.Context, env *prompt.Env, cwd, root string, kind int) []candidate {
 	anchor := cmp.Or(root, cwd)
 	var out []candidate
@@ -417,17 +400,14 @@ func (s sections) found(ctx context.Context, env *prompt.Env, cwd, root string, 
 	return out
 }
 
-// The file as the prompt takes it: refused unread when its target, its links followed, lies outside the root or a guard of the tools
-// refuses reading it, as a file tool's read is refused, otherwise the trimmed text of that target, read rather than the link so a link
-// changed after the check cannot lead the read elsewhere. A refusal is told to the user
+// Resolves and reads a candidate instruction file, skipping symlinks outside root or protected paths and notifying the user when skipped.
 func (s sections) consider(ctx context.Context, env *prompt.Env, kind int, label, path, root string) candidate {
 	file := candidate{kind: kind, label: label, path: path}
 	target, ok := admitted(env.Config, s.guards, path, root)
 	if !ok {
 		file.refused = true
-		log.Warn().Str("file", path).Str("root", root).Msg("Left out a project file that resolves outside its project or to a protected file")
-		env.Notify("⚠ The project file " + path + " was left out, because it leads outside the project or to a file the tools may not " +
-			"read. Keep the instructions in a file inside the project if the agent should follow them.")
+		log.Warn().Str("file", path).Str("root", root).Msg("Skipped project file resolving outside project root or to a protected path")
+		env.Notify("⚠ Project file " + path + " was skipped because it resolves outside the project or to a protected file. Keep instructions inside the project for the agent to follow them.")
 		return file
 	}
 	text, ok := read(ctx, env, target)
@@ -435,23 +415,19 @@ func (s sections) consider(ctx context.Context, env *prompt.Env, kind int, label
 	return file
 }
 
-// The target of a file, its links followed, and whether a context file may be read there: the target lies in the root and no guard of
-// the tools refuses reading it
+// Resolves symlinks for path and reports whether it stays within root and passes tool read guards.
 func admitted(cfg *config.Config, guards *tools.Registry, path, root string) (string, bool) {
 	target := fsx.Resolved(path)
 	return target, fsx.Within(target, root) && guards.Unreadable(cfg, target) == ""
 }
 
-// The target of a context file in the working directory, its links followed, and whether it may be read as the prompt reads one: the
-// target lies in the directory's project and no guard of the tools refuses reading it
+// Admitted resolves path relative to cwd and reports whether it stays within the project containment root and passes read guards.
 func Admitted(cfg *config.Config, guards *tools.Registry, cwd, path string) (string, bool) {
 	cwd = fsx.Resolved(cwd)
 	return admitted(cfg, guards, path, containment(cmp.Or(gitRoot(cwd), cwd), cwd))
 }
 
-// Folder a context file found in the directory must lie in, its links followed: the anchor, the repository's root or else the working
-// directory, unless the user's home lies in it. Such a folder holds every file below the home, a download among them, so a file there must
-// lie in its own directory, as it must where there is no home to tell by
+// Returns the containment root for a discovered file: anchor (git root or cwd), unless anchor contains the user's home directory, in which case containment is restricted to dir.
 func containment(anchor, dir string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" || fsx.Within(fsx.Resolved(home), anchor) {
@@ -460,7 +436,7 @@ func containment(anchor, dir string) string {
 	return anchor
 }
 
-// Whether the path is a file found already, under a second name as a system that ignores case gives one
+// Reports whether path refers to the same file as an already discovered candidate (e.g. on case-insensitive filesystems).
 func again(found []candidate, path string) bool {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -474,8 +450,7 @@ func again(found []candidate, path string) bool {
 	return false
 }
 
-// The .mdc files of the folder's .cursor/rules, sorted by name. The folder is listed rather than matched as a pattern, so a path holding a
-// character a pattern reads still finds them
+// CursorRuleFiles returns sorted .mdc files under .cursor/rules using ReadDir so special characters in folder paths are matched literally.
 func CursorRuleFiles(folder string) []string {
 	dir := filepath.Join(folder, filepath.Dir(CursorRules))
 	entries, _ := os.ReadDir(dir)
@@ -488,7 +463,7 @@ func CursorRuleFiles(folder string) []string {
 	return out
 }
 
-// The directory and each one above it up to the root
+// Returns path followed by each parent directory up to the filesystem root.
 func ancestors(path string) []string {
 	chain := []string{path}
 	for parent := filepath.Dir(path); parent != path; parent = filepath.Dir(path) {
@@ -498,8 +473,7 @@ func ancestors(path string) []string {
 	return chain
 }
 
-// Nearest directory at or above start that holds .git, empty outside a repository. A .git that cannot be looked at counts as none, so a
-// folder the user may not read on the way up does not end the search
+// Returns the nearest ancestor directory containing an accessible .git entry, or empty outside a repository.
 func gitRoot(start string) string {
 	for _, dir := range ancestors(fsx.Resolved(start)) {
 		if fsx.Exists(filepath.Join(dir, ".git")) {
@@ -509,7 +483,7 @@ func gitRoot(start string) string {
 	return ""
 }
 
-// Markdown without a leading YAML front matter block, unless that block is all there is
+// Strips leading YAML front matter unless the block comprises the entire file.
 func frontmatterless(content string) string {
 	content = strings.TrimLeft(content, "\xef\xbb\xbf")
 	if !strings.HasPrefix(content, "---") {

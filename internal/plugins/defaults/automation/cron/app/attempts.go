@@ -18,38 +18,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// attemptsPage is the number of attempts that one attempts list page reads
+// attemptsPage is the number of attempts fetched per ledger page.
 const attemptsPage = 200
 
-// olderAttempts is the choice ID that reads the next attempts list page
+// olderAttempts is the picker choice ID for loading the next page of attempts.
 const olderAttempts = "older"
 
-// attemptList is one list of ledger attempts. Subject is the owner for the attempts in the list and page titles, busy is the note while a
-// page reads, none is the note when the ledger has no matching attempts, and request picks the attempts and the page offset
+// attemptList configures a paginated ledger attempts view.
 type attemptList struct {
 	subject, busy, none string
 	request             *runnerv1.AttemptsRequest
 }
 
-// attempts lists every attempt for the job's runs and result deliveries, newest first, from the runner's ledger: when it happened, how and
-// why it ended, its tokens and cost, and where a result went. Opening an attempt shows it in full
+// attempts opens the ledger attempts list for a job, ordered newest first.
 func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
 	title := plain(job.GetTitle())
-	return j.ledger(attemptList{subject: title, busy: "Reading attempts for " + title + "...",
-		none:    title + " has no attempts in the ledger yet.",
+	return j.ledger(attemptList{subject: title, busy: "Loading attempts for " + title + "...",
+		none:    "No ledger attempts recorded for " + title + " yet.",
 		request: &runnerv1.AttemptsRequest{Profile: j.profile, Origin: job.GetId(), Limit: attemptsPage}})
 }
 
-// sessionAttempts lists every run attempt in the session from the runner's ledger, newest first, for every job and feature that ran there
+// sessionAttempts opens the ledger attempts list for all runs within a session, ordered newest first.
 func (j *jobs) sessionAttempts(session string) tea.Cmd {
 	shown := plain(session)
-	return j.ledger(attemptList{subject: "Session " + shown, busy: "Reading attempts in the session...",
-		none:    "The ledger has no attempts in session " + shown + ".",
+	return j.ledger(attemptList{subject: "Session " + shown, busy: "Loading session attempts...",
+		none:    "No ledger attempts found in session " + shown + ".",
 		request: &runnerv1.AttemptsRequest{Profile: j.profile, Session: session, Limit: attemptsPage}})
 }
 
-// ledger reads the list page at the request offset and shows it. A full page ends with a choice that reads the next page, and picking an
-// attempt opens it in full
+// ledger fetches one page of attempts and opens a picker with pagination and detail drill-down.
 func (j *jobs) ledger(list attemptList) tea.Cmd {
 	j.hub.Busy(list.busy)
 	return tui.Call(j.hub, func() (*runnerv1.AttemptsResponse, error) {
@@ -60,14 +57,14 @@ func (j *jobs) ledger(list attemptList) tea.Cmd {
 		offset := int(list.request.GetOffset())
 		switch {
 		case len(attempts) == 0 && offset > 0:
-			return j.hub.Done("The ledger has no older attempts for " + list.subject + ".")
+			return j.hub.Done("No older attempts found for " + list.subject + ".")
 		case len(attempts) == 0:
 			return j.hub.Done(list.none)
 		}
 		choices := attemptChoices(attempts)
 		if len(attempts) >= attemptsPage {
 			choices = append(choices, tui.Choice{ID: olderAttempts, Title: "Older attempts",
-				Detail: "Read the next " + strconv.Itoa(attemptsPage) + " attempts in the ledger", Verb: "Next"})
+				Detail: "Load the next " + strconv.Itoa(attemptsPage) + " attempts in the ledger", Verb: "Next"})
 		}
 		var intro []string
 		if offset > 0 {
@@ -90,9 +87,7 @@ func (j *jobs) ledger(list attemptList) tea.Cmd {
 	})
 }
 
-// attemptChoices returns a choice for each ledger attempt: when it was claimed and what it was, a run or a result delivered to an address,
-// with how it ended as the detail. The address and the outcome are the ledger's stored words, made safe to draw. The list keeps room for
-// one more choice
+// attemptChoices builds sanitized picker choices for ledger attempts, leaving capacity for a pagination item.
 func attemptChoices(attempts []*runnerv1.Attempt) []tui.Choice {
 	choices := make([]tui.Choice, len(attempts), len(attempts)+1)
 	for i, a := range attempts {
@@ -106,8 +101,7 @@ func attemptChoices(attempts []*runnerv1.Attempt) []tui.Choice {
 	return choices
 }
 
-// attempt returns a page that shows one attempt in full: its labeled values as kit facts at the page width, then its error. The page for a
-// run attempt in a session lists every attempt in that session. The ledger's stored words show safe to draw
+// attempt builds a detail page for a single ledger attempt, including a shortcut to inspect all attempts in its session.
 func (j *jobs) attempt(title string, a *runnerv1.Attempt) *cards.Page {
 	at := func(stamp *timestamppb.Timestamp) string {
 		if stamp == nil {

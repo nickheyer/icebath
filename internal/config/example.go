@@ -11,10 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Text a config.yaml of one scope is made with when there is none to edit: every setting of the scope a user changes, commented out at
-// its default under the titles of its section, in the order the settings screen lists them, with what it does, the values it takes, what
-// an empty or zero value means, its bounds, its unit and the variables that override it. Every setting is read in one reading, so the
-// values each lists are found in the sections made once for all of them
+// Example generates a commented config.yaml template for either global or profile scope,
+// listing user-editable settings with their defaults, constraints, and environment overrides.
 func (c *Config) Example(global bool) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString("# icebath settings, all at their defaults.\n")
@@ -68,8 +66,7 @@ func (c *Config) Example(global bool) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Lines of what a setting does, as the example of a config.yaml says it above the setting: what the settings screen says under it and
-// under the field its value is typed into
+// described formats a setting's description, options, constraints, and environment overrides as comment lines.
 func (s Setting) described() []string {
 	lines := []string{s.Title}
 	if s.About != "" {
@@ -100,13 +97,13 @@ func (s Setting) described() []string {
 	if len(s.Env) > 0 {
 		lines = append(lines, "The "+strs.Or(s.Env)+" environment variable overrides it.")
 		if _, records := s.Default.([]any); s.Kind() == List && !records {
-			lines = append(lines, "As a single string, such as in a variable, the list is a JSON list, or "+s.Split.said()+".")
+			lines = append(lines, "When set as a single string (for example in an environment variable), provide a JSON array or a string where "+s.Split.said()+".")
 		}
 	}
 	return lines
 }
 
-// Nested YAML of one key at a value, ready to paste
+// snippet marshals a single key-value pair as nested YAML.
 func snippet(key string, value any) (string, error) {
 	parts := strings.Split(key, ".")
 	doc := value

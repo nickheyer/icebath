@@ -19,7 +19,7 @@ func TestRunsAreFollowedStepByStep(t *testing.T) {
 	driver := agent.Drives(nil)
 	var mu sync.Mutex
 	var wrote []string
-	// What follows a run hears what the session stores while the run's message is answered, the run's own message among it
+	// Watchers receive persisted messages from the run's turn, including the run's own message.
 	job := &runs.Run{Request: runs.Request{Profile: "default", Session: id, Text: "Describe the picture.", Instructions: "Answer in French.",
 		Media: []*sessionsv1.Media{{MimeType: "image/png", Data: []byte("png")}}, Watch: func(step runs.Step) {
 			if step.Message != nil {
@@ -30,21 +30,20 @@ func TestRunsAreFollowedStepByStep(t *testing.T) {
 		}}}
 	reply, err := driver.Drive(context.Background(), job)
 	if err != nil || reply.Text != "ok" || reply.Session != id || reply.Failure != "" || reply.Stopped {
-		t.Fatalf("the run ended as %+v, %v", reply, err)
+		t.Fatalf("Drive returned %+v, %v; want ok reply without error or stop", reply, err)
 	}
 	mu.Lock()
 	heard := strings.Join(wrote, " | ")
 	mu.Unlock()
 	if !strings.Contains(heard, "ROLE_ASSISTANT ok") {
-		t.Errorf("what followed the run heard %q", heard)
+		t.Errorf("watcher received %q, want ROLE_ASSISTANT ok", heard)
 	}
-	// The model was told what the run asked on top of what every session is told, for the run's turn alone, and the message the session
-	// keeps of the run carries the image the run handed it
+	// Per-run instructions apply only to the run's turn, and the stored user message preserves attached media.
 	wire.mu.Lock()
 	first := wire.asked[len(wire.asked)-1]
 	wire.mu.Unlock()
 	if !strings.Contains(first.system, "Answer in French.") {
-		t.Fatalf("the run's turn was sent %+v", first)
+		t.Fatalf("first turn system prompt = %+v, want Answer in French.", first)
 	}
 	kept, err := store.Messages(context.Background(), id, 0)
 	if err != nil {
@@ -57,7 +56,7 @@ func TestRunsAreFollowedStepByStep(t *testing.T) {
 		}
 	}
 	if carried != 1 {
-		t.Errorf("the message of the run carries %d images", carried)
+		t.Errorf("user message media count = %d, want 1", carried)
 	}
 	if _, err := driver.Drive(context.Background(), &runs.Run{Request: runs.Request{Profile: "default", Session: id, Text: "And again."}}); err != nil {
 		t.Fatal(err)
@@ -66,25 +65,24 @@ func TestRunsAreFollowedStepByStep(t *testing.T) {
 	next := wire.asked[len(wire.asked)-1]
 	wire.mu.Unlock()
 	if strings.Contains(next.system, "Answer in French.") {
-		t.Errorf("what one run asked of its turn held for the next: %q", next.system)
+		t.Errorf("per-run instructions leaked into next turn: %q", next.system)
 	}
-	// A session made for a run keeps what the run asked
+	// A session created by a run persists the run's instructions.
 	made := &runs.Run{Request: runs.Request{Profile: "default", Source: "testapp", Text: "Hello.", Instructions: "Answer in verse."}}
 	reply, err = driver.Drive(context.Background(), made)
 	if err != nil || reply.Text != "ok" || reply.Session == "" || reply.Session == id {
-		t.Fatalf("the run with a session of its own ended as %+v, %v", reply, err)
+		t.Fatalf("Drive with new session returned %+v, %v", reply, err)
 	}
 	wire.mu.Lock()
 	own := wire.asked[len(wire.asked)-1]
 	wire.mu.Unlock()
 	if !strings.Contains(own.system, "Answer in verse.") {
-		t.Errorf("the session made for a run was told %q", own.system)
+		t.Errorf("new session system prompt = %q, want Answer in verse.", own.system)
 	}
 	if kept, err := store.Messages(context.Background(), reply.Session, 0); err != nil || len(kept) < 2 {
-		t.Errorf("the session made for the run keeps %d messages, %v", len(kept), err)
+		t.Errorf("new session message count = %d, err = %v; want >= 2", len(kept), err)
 	}
-	// How hard the model thinks and how fast it answers go with a run as its model does: its turn alone takes them in a session the
-	// run names, a session made for the run keeps them, and a word that names neither is refused before anything is sent
+	// Effort and speed apply only to the current turn on existing sessions, persist on new sessions, and reject invalid values early.
 	held := func(session string) map[string]any {
 		t.Helper()
 		kept, err := store.Get(context.Background(), session)
@@ -101,7 +99,7 @@ func TestRunsAreFollowedStepByStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if own := held(id); own[agentconfig.ServiceTier] != nil || own[agentconfig.ReasoningEffort] != nil {
-		t.Errorf("what a run asked of its turn is kept by the session it named: %+v", own)
+		t.Errorf("per-run effort/speed persisted to existing session: %+v", own)
 	}
 	reply, err = driver.Drive(context.Background(), &runs.Run{Request: runs.Request{Profile: "default", Source: "testapp", Text: "Quickly.", Effort: "high",
 		Speed: "priority"}})
@@ -109,22 +107,24 @@ func TestRunsAreFollowedStepByStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if own := held(reply.Session); own[agentconfig.ServiceTier] != "fast" || own[agentconfig.ReasoningEffort] != "high" {
-		t.Errorf("the session made for a run keeps %+v", own)
+		t.Errorf("new session overrides = %+v, want fast/high", own)
 	}
 	wire.mu.Lock()
 	before := len(wire.asked)
 	wire.mu.Unlock()
-	for what, request := range map[string]runs.Request{"a speed that is none": {Profile: "default", Session: id, Text: "Warp.", Speed: "warp"},
-		"a speed that is none, for a session of the run's own": {Profile: "default", Source: "testapp", Text: "Warp.", Speed: "warp"},
-		"an effort that is none":                               {Profile: "default", Session: id, Text: "Harder.", Effort: "enormous"}} {
+	for what, request := range map[string]runs.Request{
+		"invalid speed on existing session":  {Profile: "default", Session: id, Text: "Warp.", Speed: "warp"},
+		"invalid speed on new session":       {Profile: "default", Source: "testapp", Text: "Warp.", Speed: "warp"},
+		"invalid effort on existing session": {Profile: "default", Session: id, Text: "Harder.", Effort: "enormous"},
+	} {
 		if _, err := driver.Drive(context.Background(), &runs.Run{Request: request}); err == nil {
-			t.Errorf("%s was taken", what)
+			t.Errorf("%s: expected error, got nil", what)
 		}
 	}
 	wire.mu.Lock()
 	after := len(wire.asked)
 	wire.mu.Unlock()
 	if after != before {
-		t.Errorf("%d requests went out for runs that were refused", after-before)
+		t.Errorf("%d provider requests sent for refused runs, want 0", after-before)
 	}
 }

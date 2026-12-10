@@ -1,5 +1,4 @@
-// Package app draws the Prompt size screen. The screen lists, part by part, everything a new session in this folder receives before the
-// user types anything, for the surface that shows the session
+// Package app implements the Prompt size screen displaying initial session context breakdown.
 package app
 
 import (
@@ -22,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the Prompt size screen
+// Screen identifies the Prompt size screen.
 const Screen = "promptsize"
 
 type screens struct{}
@@ -46,7 +45,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The prompt size of a new session in the folder, shown on the surface
+// page renders the prompt size breakdown for a new session in folder on surface.
 type page struct {
 	kit     *tui.Kit
 	service promptv1connect.PromptServiceClient
@@ -56,10 +55,10 @@ type page struct {
 	list    *cards.List
 	size    *promptv1.SizeResponse
 	failure error
-	// asked counts the requested reads, and the page uses only the answer to the newest read
+	// asked tracks request sequence numbers so stale responses are discarded.
 	asked int
 	rows  []row
-	// drawn keeps the row cells from the last build, together with the size, the surface and the style that produced them
+	// drawn caches rendered row cells alongside the inputs that produced them.
 	drawn struct {
 		ok      bool
 		size    *promptv1.SizeResponse
@@ -70,7 +69,7 @@ type page struct {
 	}
 }
 
-// row is a page row: the surface that shows the session, or one prompt part under its heading
+// row represents a display row in the prompt size table.
 type row struct {
 	group, name, count, size string
 	surface                  bool
@@ -88,7 +87,7 @@ func (p *page) open() tea.Cmd {
 		Columns: []render.Column{{Flex: 1}, {Right: true}, {Right: true}},
 		Rows:    p.table,
 		Group:   func(i int) string { return p.rows[i].group },
-		// The rows are none only while the size is read, which the list says beside a spinner
+		// Show spinner while loading; rows are empty only until the initial fetch completes.
 		Empty: func() string { return tui.Waiting(p.size != nil || p.failure != nil, p.failure, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i >= 0 && i < len(p.rows) && p.rows[i].surface {
@@ -109,8 +108,7 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(p.kit.WM.ShowOverlay(p.hub), p.read())
 }
 
-// status returns the frame's trailer: the model, the total size a session here is sent, its instructions in bytes and characters, and its
-// tool descriptions. It is empty while the size is read, and after a failed read, because a toast says why it failed.
+// status formats the summary bar with model, total bytes, instruction size, and tool definition size.
 func (p *page) status() string {
 	size := p.size
 	if size == nil {
@@ -121,8 +119,7 @@ func (p *page) status() string {
 		strs.Size(float64(size.GetToolBytes())) + " for " + strs.Count(int(size.GetTools()), "tool")}, " · ")
 }
 
-// table returns the row cells. It builds them again only when the size read, its failure state, the surface or the style changed, and
-// otherwise returns the earlier cells, which the list treats as unchanged rows
+// table returns cached row cells unless the underlying response, surface, or theme changed.
 func (p *page) table() [][]string {
 	look, d := p.kit.Env.Theme.ID(), &p.drawn
 	if d.ok && d.size == p.size && d.failed == (p.failure != nil) && d.surface == p.surface && d.look == look {
@@ -137,8 +134,7 @@ func (p *page) table() [][]string {
 	return cells
 }
 
-// order returns the page rows: the surface, then the named prompt sections, then the parts grouped by how often they change, then the
-// toolsets, largest first, and then the context files the prompt looks for. It returns nil while the size is being read, and only the surface row after a failed read
+// order builds display rows for surface, sections, tiers, toolsets, and context files.
 func (p *page) order() []row {
 	if p.size == nil && p.failure == nil {
 		return nil
@@ -172,13 +168,13 @@ func (p *page) order() []row {
 	return rows
 }
 
-// choose lets the user pick the surface that shows the session, then reads the size again for that surface
+// choose opens a picker to select the target surface and refreshes prompt size.
 func (p *page) choose() tea.Cmd {
 	var choices []tui.Choice
 	for _, surface := range prompt.Surfaces {
 		choices = append(choices, tui.Choice{ID: surface.Name, Title: surface.Title})
 	}
-	return p.kit.PickFrom(p.hub, "Where", []string{"Where the session is shown changes what its prompt says about the reply format."}, "choose",
+	return p.kit.PickFrom(p.hub, "Where", []string{"The session surface changes formatting hints included in the system prompt."}, "choose",
 		choices, p.surface, func(choice tui.Choice) tea.Cmd {
 			p.surface, p.size, p.failure = choice.ID, nil, nil
 			p.list.Refresh()
@@ -186,8 +182,7 @@ func (p *page) choose() tea.Cmd {
 		})
 }
 
-// read asks for the prompt size of a new session in the folder on the surface, off the UI thread, while the list shows its spinner instead
-// of the rows. The page drops an answer when a newer read replaced the read behind it
+// read fetches prompt size asynchronously and ignores responses from superseded requests.
 func (p *page) read() tea.Cmd {
 	surface := p.surface
 	p.asked++

@@ -6,9 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// Tells the session a finding of the scanner was made in of it, as a notice among its messages: a file the prompt was to carry, a project's
-// words. The finding in a tool result is kept on the result itself, which the session shows beside it and exports carry, so it is told no
-// second time. A session this server does not hold hears nothing
+// Heard delivers a prompt-scanner finding as a session notice for non-tool sources when the session is active in this server.
+// Tool-source findings are attached to the tool result directly.
 func (a *Agent) Heard(_ context.Context, found prompt.Found) {
 	if found.Source == prompt.SourceTool || found.Session == "" {
 		return

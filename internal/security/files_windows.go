@@ -11,35 +11,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Rights of an entry that read the file or list the folder, and those that change it or what is in it
+// Access mask bits for reading, writing, and replacing directory entries, plus ACE inheritance flags.
 const (
 	readRights  = 0x1 | windows.GENERIC_READ | windows.GENERIC_ALL
 	writeRights = 0x2 | 0x4 | 0x40 | windows.GENERIC_WRITE | windows.GENERIC_ALL | windows.WRITE_DAC | windows.WRITE_OWNER | windows.DELETE
-	// Rights of a folder that let others take the entries of the folder away and put others in their place
+	// replaceRights allows adding or deleting entries in a directory.
 	replaceRights = 0x40 | windows.GENERIC_ALL | windows.GENERIC_WRITE | windows.WRITE_DAC | windows.WRITE_OWNER
-	// Flag of an entry that only the files and folders inside are given, not the folder it is on
+	// inheritOnly marks ACEs that apply only to child objects.
 	inheritOnly = 0x8
 )
 
-// Groups whose members are anyone who uses this computer, by what a user calls them
+// broad lists well-known Windows SIDs representing non-owner user groups.
 var broad = []struct {
 	kind windows.WELL_KNOWN_SID_TYPE
 	who  string
 }{
 	{windows.WinWorldSid, "everyone"},
-	{windows.WinAuthenticatedUserSid, "every user of this computer"},
-	{windows.WinBuiltinUsersSid, "every user of this computer"},
+	{windows.WinAuthenticatedUserSid, "all local users"},
+	{windows.WinBuiltinUsersSid, "all local users"},
 	{windows.WinBuiltinGuestsSid, "this computer's guests"},
-	{windows.WinAnonymousSid, "anyone who reaches this computer"},
+	{windows.WinAnonymousSid, "anonymous network users"},
 }
 
-// What the entries of the access list of the file or folder grant groups whose members are anyone who uses this computer. Everyone may do
-// anything with one that has no list at all
+// others inspects the DACL on path for broad read or write access; a nil DACL grants full access to everyone.
 func others(path string, info os.FileInfo) (Reach, error) {
 	return granted(path, readRights, writeRights)
 }
 
-// What the access list of the path grants the broad groups, of the rights that read and of those that write
+// granted checks whether path's DACL grants read or write rights to any broad group.
 func granted(path string, read, write windows.ACCESS_MASK) (Reach, error) {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -76,19 +75,17 @@ func granted(path string, read, write windows.ACCESS_MASK) (Reach, error) {
 	return reach, nil
 }
 
-// Gives the file or folder an access list of its own, inheriting nothing: its owner, the administrators and the system may do anything
-// with it, nobody else anything, and for a folder what is inside it the same. Written by the one writer of access lists, pkg/fsx
+// private sets an explicit ACL restricting path to the owner, Administrators, and SYSTEM.
 func private(path string, dir bool) error {
 	return fsx.Protect(path, dir, false)
 }
 
-// Gives the file or folder an access list of its own, inheriting nothing: its owner, the administrators and the system may do anything with
-// it, every user of this computer may still read and run it
+// unwritable sets an explicit ACL preserving read/execute access while restricting write access to owner, Administrators, and SYSTEM.
 func unwritable(path string, info os.FileInfo) error {
 	return fsx.Protect(path, info.IsDir(), true)
 }
 
-// Whether the user icebath runs as owns the file or folder
+// owned reports whether the current process user owns path.
 func owned(path string) bool {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
@@ -102,7 +99,7 @@ func owned(path string) bool {
 	return err == nil && owner.Equals(user.User.Sid)
 }
 
-// Whether the access list of the folder lets anyone who uses this computer take its entries away or put others in their place
+// replaceable reports whether broad groups can add or replace entries in dir.
 func replaceable(dir string) (bool, error) {
 	reach, err := granted(dir, 0, replaceRights)
 	return reach.Write, err

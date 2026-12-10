@@ -11,9 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/status"
 )
 
-// Registers Batches: the agent runs over a dataset of prompts. Each row is its own run through the runner host, with toolsets sampled from a
-// distribution. Every row's trajectory is kept and combined with its tool statistics, and a stopped batch continues from the row it reached.
-// It also adds /batch and the batches programs run over the HTTP API
+// Register registers the Batches plugin, which executes dataset prompts through the runner host with sampled toolsets,
+// saves per-row trajectories and tool statistics, and exposes /batch commands and HTTP API routes.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config, server.Choices)
 	batches := server.Register(registries.Server, registries.Config, registries.Runner.Host(), registries.Tools, registries.Terminal.Host(),

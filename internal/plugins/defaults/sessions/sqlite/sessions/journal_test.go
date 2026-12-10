@@ -10,25 +10,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The journal of a store follows its file system, as upstream's sqlite_support does: a folder shared with a virtual machine never starts a
-// write-ahead log, a network file system starts one only when Journal mode was chosen, a store that has one keeps it, and a file system of
-// this computer takes one
+// Verifies journalOn mode selection across local, network, and VM filesystems.
 func TestTheJournalFollowsItsFileSystem(t *testing.T) {
 	t.Parallel()
 	wal, rollback := sqliteconfig.WAL, sqliteconfig.Delete
 	for _, c := range []struct {
 		name string
-		// The file system the store is on, the journal the file has, whether Journal mode was chosen, and the journal it takes
+		// kind is the mount type, from is the initial journal mode, chosen indicates explicit JournalMode config, and want is the expected mode.
 		kind, from string
 		chosen     bool
 		want       string
 	}{
-		{"a network file system keeps a rollback journal by default", "nfs4", rollback, false, rollback},
-		{"a network share of Windows keeps a rollback journal by default", fsx.RemoteKind, rollback, false, rollback},
-		{"a network file system takes the write-ahead log chosen", "cifs", rollback, true, wal},
-		{"a folder shared with a virtual machine keeps a rollback journal though one was chosen", "virtiofs", rollback, true, rollback},
-		{"a write-ahead log on a network file system stays", "sshfs", wal, false, wal},
-		{"a file system of this computer takes the write-ahead log", "ext4", rollback, false, wal},
+		{"network filesystem keeps rollback journal by default", "nfs4", rollback, false, rollback},
+		{"Windows remote share keeps rollback journal by default", fsx.RemoteKind, rollback, false, rollback},
+		{"network filesystem uses explicitly configured WAL", "cifs", rollback, true, wal},
+		{"VM shared directory stays on rollback journal even when WAL is configured", "virtiofs", rollback, true, rollback},
+		{"existing WAL on network filesystem stays WAL", "sshfs", wal, false, wal},
+		{"local filesystem enables WAL", "ext4", rollback, false, wal},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st, _ := openTestStore(t, t.TempDir())
@@ -59,7 +57,7 @@ func TestTheJournalFollowsItsFileSystem(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode != c.want || held != c.want {
-				t.Fatalf("on %s, from %s with Journal mode chosen %v, the store takes %s and the file holds %s, want %s", c.kind, c.from, c.chosen,
+				t.Fatalf("kind=%s from=%s chosen=%v: journalOn=%s pragma=%s, want %s", c.kind, c.from, c.chosen,
 					mode, held, c.want)
 			}
 		})

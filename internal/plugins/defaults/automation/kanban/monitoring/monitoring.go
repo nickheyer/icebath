@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
 )
 
-// Statuses of a task, as the label names them
+// Task status values exposed as metric labels.
 var statuses = []string{board.Triage, board.Todo, board.Scheduled, board.Ready, board.Running, board.Blocked, board.Review, board.Done}
 
 type measures struct {
@@ -16,8 +16,7 @@ type measures struct {
 	dispatcher *dispatch.Dispatcher
 }
 
-// What the task boards measure of themselves: the tasks of each board by status, the tasks running on every board, and the boards whose
-// ready work waits
+// Register registers kanban board metrics for task counts, running tasks, and stuck boards.
 func Register(registry *monitoring.Registry, boards *board.Boards, dispatcher *dispatch.Dispatcher) {
 	registry.Register(measures{boards: boards, dispatcher: dispatcher})
 }
@@ -33,7 +32,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				var out []monitoring.Point
 				for _, each := range listed {
-					// Opening the default board makes it, and a measure never makes a board
+					// Skip uninitialized boards so metric reads do not create the default board.
 					if !m.boards.Made(each.Slug) {
 						continue
 					}
@@ -52,7 +51,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.kanban.running", About: "Tasks running now on every board", Unit: "{task}", Kind: monitoring.Gauge,
+		{Name: "icebath.kanban.running", About: "Tasks currently running across all boards", Unit: "{task}", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				_, running, err := m.boards.Running(ctx)
 				if err != nil {
@@ -60,7 +59,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return []monitoring.Point{{Value: float64(running)}}
 			}},
-		{Name: "icebath.kanban.stuck", About: "Boards whose ready tasks wait for something the dispatcher lacks", Unit: "{board}",
+		{Name: "icebath.kanban.stuck", About: "Boards with ready tasks blocked from dispatching", Unit: "{board}",
 			Kind: monitoring.Gauge, Read: func(context.Context) []monitoring.Point {
 				listed, err := m.boards.List(false)
 				if err != nil {

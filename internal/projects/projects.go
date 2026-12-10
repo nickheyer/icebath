@@ -1,8 +1,4 @@
-// Package projects is the named groups of folders of this computer sessions work in, such as a repository and the ones always opened with
-// it: kept once for every profile in projects.json of the folder they share, each with a slug branches and commands name it by and a main
-// folder its sessions and task worktrees start in. A session is in the project whose folder holds its own, the innermost winning, and a
-// profile's sessions start in the main folder of the project it works in when nothing names a folder. Features that keep boards of tasks
-// bind them to projects through hooks, and hear as sessions move into projects and projects change
+// Package projects manages named groups of workspace folders shared across profiles in projects.json.
 package projects
 
 import (
@@ -20,34 +16,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A named group of folders of this computer sessions work in
+// Project represents a named group of workspace folders.
 type Project struct {
-	// p_ and eight hex digits
+	// ID is p_ followed by eight hex digits.
 	ID string `json:"id"`
-	// Lower case handle commands, branches and the task board name it by, never changed
+	// Slug is the immutable lowercase identifier used in commands, branches, and boards.
 	Slug string `json:"slug"`
 	Name string `json:"name"`
-	// What it is for, empty when nothing is said
+	// Description summarizes the project purpose.
 	Description string `json:"description,omitempty"`
-	// Short mark shown before its name, such as an emoji, empty for none
+	// Icon is an optional short prefix such as an emoji.
 	Icon string `json:"icon,omitempty"`
-	// Main folder first, then the others in the order they were added. Never empty
+	// Folders lists workspace paths in order, with the main folder first.
 	Folders []Folder  `json:"folders"`
 	Created time.Time `json:"created_at"`
-	// Hidden from the lists and holding no session until it is restored
+	// Archived hides the project from active lists until restored.
 	Archived bool `json:"archived,omitempty"`
 }
 
-// A folder of a project
+// Folder represents a directory belonging to a project.
 type Folder struct {
-	// Whole path, its links resolved
+	// Path is the resolved absolute directory path.
 	Path string `json:"path"`
-	// What the folder is to the project, such as web, empty for none
+	// Label is an optional role tag such as web.
 	Label string    `json:"label,omitempty"`
 	Added time.Time `json:"added_at"`
 }
 
-// Folder its sessions start in and its tasks make their worktrees from
+// Main returns the project's primary directory path.
 func (p Project) Main() string {
 	if len(p.Folders) == 0 {
 		return ""
@@ -55,7 +51,7 @@ func (p Project) Main() string {
 	return p.Folders[0].Path
 }
 
-// Name as a user reads it, its mark before it when it has one
+// Title returns the project name prefixed with its icon if set.
 func (p Project) Title() string {
 	if p.Icon == "" {
 		return p.Name
@@ -63,7 +59,7 @@ func (p Project) Title() string {
 	return p.Icon + " " + p.Name
 }
 
-// Paths of the project's folders, the main one first
+// paths returns the project's folder paths with the main folder first.
 func (p Project) paths() []string {
 	paths := make([]string, 0, len(p.Folders))
 	for _, folder := range p.Folders {
@@ -72,30 +68,28 @@ func (p Project) paths() []string {
 	return paths
 }
 
-// answers reports whether the text matches the project the same way Get does: by id, slug or name, in any case
+// answers reports whether text matches the project by ID, slug, or name.
 func (p Project) answers(text string) bool {
 	text = strings.Join(strings.Fields(text), " ")
 	return text != "" && (strings.EqualFold(text, p.ID) || strings.ToLower(text) == p.Slug || strings.EqualFold(text, p.Name))
 }
 
-// A board of tasks a feature keeps, such as one of the task board, which a project can be bound to
+// Board represents a task board that can be bound to a project.
 type Board struct {
 	Slug, Name string
-	// Id of the project the board's new tasks are linked to, empty for none
+	// Project is the bound project ID, or empty if unbound.
 	Project string
 }
 
-// What a feature that works with projects adds to them, each part left nil when it has none
+// Hooks defines callbacks provided by features that integrate with projects.
 type Hooks struct {
-	// Boards of tasks the feature keeps that are not archived, each with the project it is bound to
+	// Boards lists unarchived task boards and their bound project IDs.
 	Boards func() ([]Board, error)
-	// Binds the board of the slug to the project of the id, so the board's new tasks are linked to it from then on, or to none for an empty
-	// id
+	// Bind associates a task board with a project ID, or clears the binding when project is empty.
 	Bind func(ctx context.Context, board, project string) error
-	// Binds the board of the slug to none while it is bound to the project of the id, as a project archived or deleted lets go of its
-	// boards, a board bound to another since left as it is: whether it was let go of. A binding to none stands in where it is nil
+	// Unbind clears a task board binding only if it is currently bound to project.
 	Unbind func(ctx context.Context, board, project string) (bool, error)
-	// Hears that a session moved into a project or a project changed, such as to show again the project each session works in
+	// Changed notifies listeners when projects or session memberships change.
 	Changed func(ctx context.Context)
 }
 
@@ -105,7 +99,7 @@ type Registrant interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the owning Projects instance, or nil on the root registry.
 	host *Projects
 }
 
@@ -113,12 +107,12 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins find, change and enter projects
+// Host returns the owning Projects instance.
 func (r *Registry) Host() *Projects {
 	return r.host
 }
 
-// Hooks of every registrant: the boards of them all, a binding and a letting go by the one that keeps the board, and every hearing in turn
+// Hooks aggregates board and change hooks across all registered extensions.
 func (r *Registry) Hooks() Hooks {
 	return Hooks{
 		Boards: func() ([]Board, error) {
@@ -139,7 +133,7 @@ func (r *Registry) Hooks() Hooks {
 			case err != nil:
 				return err
 			case hooks.Bind == nil:
-				return fmt.Errorf("The board %s belongs to a feature that does not bind boards to projects.", slug)
+				return fmt.Errorf("Board %s does not support project binding.", slug)
 			}
 			return hooks.Bind(ctx, slug, project)
 		},
@@ -151,7 +145,7 @@ func (r *Registry) Hooks() Hooks {
 			case hooks.Unbind != nil:
 				return hooks.Unbind(ctx, slug, project)
 			case hooks.Bind == nil:
-				return false, fmt.Errorf("The board %s belongs to a feature that does not bind boards to projects.", slug)
+				return false, fmt.Errorf("Board %s does not support project binding.", slug)
 			}
 			if err := hooks.Bind(ctx, slug, ""); err != nil {
 				return false, err
@@ -168,11 +162,10 @@ func (r *Registry) Hooks() Hooks {
 	}
 }
 
-// Hooks of the registrant that keeps the board of the slug, in any case, and the slug as it lists the board: an error the user reads
-// when no registrant does
+// keeper finds the registrant that owns the named board.
 func (r *Registry) keeper(board string) (Hooks, string, error) {
 	if board = strings.TrimSpace(board); board == "" {
-		return Hooks{}, "", errors.New("Give the task board's slug.")
+		return Hooks{}, "", errors.New("Specify the task board slug.")
 	}
 	var known []string
 	var errs []error
@@ -193,48 +186,47 @@ func (r *Registry) keeper(board string) (Hooks, string, error) {
 	return Hooks{}, "", noBoard(board, known, errors.Join(errs...))
 }
 
-// Refusal of a board no feature keeps, naming the boards there are, or why they could not all be read
+// noBoard builds an error when a requested board slug is not found.
 func noBoard(board string, known []string, err error) error {
 	switch {
 	case err != nil:
-		return fmt.Errorf("The board %s was not found because some task boards could not be read: %w", board, err)
+		return fmt.Errorf("Board %s could not be found because some task boards failed to load: %w", board, err)
 	case len(known) == 0:
-		return fmt.Errorf("There is no board %s. No task boards exist here.", board)
+		return fmt.Errorf("Board %s does not exist. No task boards are configured.", board)
 	}
-	return fmt.Errorf("There is no board %s. The boards are %s.", board, strs.And(known))
+	return fmt.Errorf("Board %s does not exist. Available boards: %s.", board, strs.And(known))
 }
 
 type Projects struct {
 	Registry
 	config *config.Config
-	// Store whose sessions move into projects and whose prompts are built again as projects change
+	// sessions moves into projects and refreshes prompts on project updates.
 	sessions *sessions.Sessions
-	// Terminal whose commands of a session move with it
+	// terminal updates working directory tracking when sessions move.
 	terminal *terminal.Terminal
-	// Guards what was kept of projects.json: the projects as it held them when last read, and what tells whether it was written since
+	// mu guards the cached projects.json snapshot and file stamp.
 	mu    sync.Mutex
 	kept  Snapshot
 	stamp stamp
-	// Folders with their links followed, as they led when each was last looked at, kept a moment for what asks again and again which
-	// project a folder is in
+	// realMu caches symlink-resolved directory paths for fast project lookups.
 	realMu sync.Mutex
 	real   map[string]realAt
-	// What hears of each session that moved to another folder, and why the tools of a profile may not read a folder. nil for nothing
+	// moving and guard are optional callbacks for session moves and folder access checks.
 	moving func(ctx context.Context, cfg *config.Config, moved Moved)
 	guard  func(cfg *config.Config, path string) string
 }
 
-// Hands over what hears of each session that moved to another folder, such as the hook point on_session_move
+// Moving registers a listener for session directory changes.
 func (p *Projects) Moving(fn func(ctx context.Context, cfg *config.Config, moved Moved)) {
 	p.moving = fn
 }
 
-// Hands over why the tools of a profile may not read a path, empty when they may, which a session may not move into a folder against
+// Guarding registers a folder access validator.
 func (p *Projects) Guarding(unreadable func(cfg *config.Config, path string) string) {
 	p.guard = unreadable
 }
 
-// Registers the setting of the project each profile works in, owned by the host
+// New creates a Projects manager and registers its configuration settings.
 func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal) *Projects {
 	p := &Projects{config: cfg, sessions: stores, terminal: host}
 	p.Registry.host = p
@@ -243,7 +235,7 @@ func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal)
 	return p
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register attaches a project hook registrant.
 func (p *Projects) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = p

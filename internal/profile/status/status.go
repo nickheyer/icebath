@@ -22,14 +22,12 @@ func Register(host *status.Status, pr *profile.Profiles) {
 	host.Register(report{profiles: pr})
 }
 
-// The profile the report is of among the others: its name and how many there are in the brief report. The icebath folder with the room
-// left on its disk, the profile's own folder and files, the distribution it came from, every other profile with its model, and in the
-// container image the account and the data volume, in the full one
+// Sections builds the profile, storage, and container image status sections.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	name := ask.Config.Profile()
 	names, err := r.profiles.List()
 	if err != nil {
-		return []status.Section{{Name: status.Profiles, Rows: []status.Row{{Label: "Profiles", Value: "Can't be listed", Mark: status.Bad,
+		return []status.Section{{Name: status.Profiles, Rows: []status.Row{{Label: "Profiles", Value: "Cannot be listed", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	current := status.Row{Label: "Profile", Value: name}
@@ -44,13 +42,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		folder.Value += ", " + strs.Size(float64(free)) + " free of " + strs.Size(float64(total))
 		if free < 1<<30 {
 			folder.Mark = status.Warn
-			folder.Notes = []string{"The disk with the icebath folder is nearly full, which stops sessions, logs and settings from being saved."}
+			folder.Notes = []string{"The disk containing the icebath folder is nearly full, preventing sessions, logs, and settings from being saved."}
 		}
 	}
 	settled := profile.Settled(ask.Config)
 	folder.Rows = append(folder.Rows, homeRows(settled)...)
 	if fsx.Elevated() {
-		folder.Rows = append(folder.Rows, status.Row{Label: "Run as administrator", Value: "Yes, and what it makes there is given back to your user",
+		folder.Rows = append(folder.Rows, status.Row{Label: "Run as administrator", Value: "Yes, newly created files are reassigned to your user",
 			Mark: status.Warn})
 	}
 	if len(settled.Refused) > 0 {
@@ -60,10 +58,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	rows := []status.Row{current, folder}
 	info, err := r.profiles.Info(name)
 	if err != nil {
-		rows = append(rows, status.Row{Label: "This profile", Value: "Can't be read", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}})
+		rows = append(rows, status.Row{Label: "Current profile", Value: "Cannot be read", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}})
 		return []status.Section{{Name: status.Profiles, Rows: rows}}
 	}
-	own := status.Row{Label: "Its folder", Value: info.Path}
+	own := status.Row{Label: "Profile folder", Value: info.Path}
 	marks := []string{}
 	if info.Default {
 		marks = append(marks, "the default profile")
@@ -80,17 +78,17 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	own.Rows = append(own.Rows, env)
 	if info.HasSoul {
-		own.Rows = append(own.Rows, status.Row{Label: "SOUL.md", Value: "Gives the agent its persona"})
+		own.Rows = append(own.Rows, status.Row{Label: "SOUL.md", Value: "Defines agent persona"})
 	}
 	if info.Distribution != "" {
 		own.Rows = append(own.Rows, status.Row{Label: "Distribution", Value: info.Distribution + " " + info.DistributionVersion + " from " +
 			info.DistributionSource})
 	}
 	if info.Bundled {
-		own.Rows = append(own.Rows, status.Row{Label: "Bundled skills", Value: "Every skill that comes with icebath"})
+		own.Rows = append(own.Rows, status.Row{Label: "Bundled skills", Value: "All built-in skills included"})
 	}
 	if info.SyncImports {
-		own.Rows = append(own.Rows, status.Row{Label: "Imports", Value: "Synced with other profiles' imports"})
+		own.Rows = append(own.Rows, status.Row{Label: "Imports", Value: "Synced with other profiles"})
 	}
 	rows = append(rows, own)
 	if len(names) > 1 {
@@ -106,7 +104,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 					row.Value = info.Model + " on " + info.Provider
 				}
 				if info.Sticky {
-					row.Value += ", opened first"
+					row.Value += ", startup default"
 				}
 			}
 			others.Rows = append(others.Rows, row)
@@ -120,65 +118,63 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return sections
 }
 
-// In the container image of icebath, among the rows of this computer: the account this process works as and how it came to, and the data
-// volume, whether it is mounted into the container and whose it is. None outside the image
+// image returns container account and data volume status rows when running inside the icebath image.
 func (r report) image(dir string) []status.Row {
 	boot := r.profiles.Boot()
 	if !boot.Marked {
 		return nil
 	}
 	uid := os.Getuid()
-	who := status.Row{Label: "Account", Value: "The user " + strconv.Itoa(uid), Mark: status.Warn,
-		Notes: []string{"It is not the image account, so that user owns the files icebath writes."}}
+	who := status.Row{Label: "Account", Value: "UID " + strconv.Itoa(uid), Mark: status.Warn,
+		Notes: []string{"Not the image account, so this user owns files written by icebath."}}
 	switch account := boot.Account; {
 	case uid == 0:
 		who = status.Row{Label: "Account", Value: "root", Mark: status.Warn,
-			Notes: []string{"icebath stays root in its image because " + server.StayRoot + " is set, so root owns the files it writes."}}
+			Notes: []string{"icebath stays root in its image because " + server.StayRoot + " is set, so root owns written files."}}
 	case account.Named() && uid == account.UID:
 		who = status.Row{Label: "Account", Value: account.Name + ", uid " + strconv.Itoa(account.UID) + ", gid " + strconv.Itoa(account.GID),
 			Mark: status.Good}
 		if boot.Root {
-			who.Value += ", which this process became as it started as root"
+			who.Value += ", dropped from root"
 		}
 	}
-	volume := status.Row{Label: "Data volume", Value: dir + ", part of the container", Mark: status.Warn,
-		Notes: []string{"What icebath keeps there is lost when the container is made again. Mount a volume at " + dir + "."}}
+	volume := status.Row{Label: "Data volume", Value: dir + ", inside container layer", Mark: status.Warn,
+		Notes: []string{"Data stored here is lost when the container is recreated. Mount a volume at " + dir + "."}}
 	if profile.Mounted(dir) {
-		volume = status.Row{Label: "Data volume", Value: dir + ", mounted into the container", Mark: status.Good}
+		volume = status.Row{Label: "Data volume", Value: dir + ", mounted volume", Mark: status.Good}
 	}
 	if owner, ok := profile.OwnerOf(dir); ok && owner != uid {
 		volume.Mark = status.Warn
-		volume.Notes = append(volume.Notes, "It belongs to the user "+strconv.Itoa(owner)+", not to icebath's user.")
+		volume.Notes = append(volume.Notes, "Owned by UID "+strconv.Itoa(owner)+", not the icebath user.")
 	}
 	return []status.Row{who, volume}
 }
 
-// What the variables of the home make of the icebath folder: the suffix of its name, the mode its folders are made with or who decides
-// it instead, and the owner a process running as root gives them to
+// homeRows formats resolved home directory suffix, mode, and ownership settings.
 func homeRows(h home.Home) []status.Row {
 	var rows []status.Row
 	if h.Suffix != "" {
-		rows = append(rows, status.Row{Label: "Name suffix", Value: h.Suffix + ", as " + home.SuffixVariable + " asks"})
+		rows = append(rows, status.Row{Label: "Name suffix", Value: h.Suffix + ", from " + home.SuffixVariable})
 	}
-	mode := status.Row{Label: "Folders made", Value: home.Octal(h.Mode) + ", the owner's alone"}
+	mode := status.Row{Label: "Folder mode", Value: home.Octal(h.Mode) + ", owner only"}
 	switch {
 	case h.Kept != "":
-		mode.Value = "Left to " + h.Kept
+		mode.Value = "Managed by " + h.Kept
 	case h.ModeAsked && h.Open():
-		mode = status.Row{Label: "Folders made", Value: home.Octal(h.Mode) + ", as " + home.ModeVariable + " asks", Mark: status.Warn,
-			Notes: []string{"Users other than the owner may list or open icebath's folders. Files with keys are still readable only by the owner."}}
+		mode = status.Row{Label: "Folder mode", Value: home.Octal(h.Mode) + ", from " + home.ModeVariable, Mark: status.Warn,
+			Notes: []string{"Other users can list or open icebath folders. Key files remain owner-readable only."}}
 	case h.ModeAsked:
-		mode.Value = home.Octal(h.Mode) + ", as " + home.ModeVariable + " asks"
+		mode.Value = home.Octal(h.Mode) + ", from " + home.ModeVariable
 	}
 	rows = append(rows, mode)
 	if h.Owned() {
 		owner := strconv.Itoa(h.UID) + ":" + strconv.Itoa(h.GID)
 		if h.UID < 0 {
-			owner = "the group " + strconv.Itoa(h.GID)
+			owner = "group " + strconv.Itoa(h.GID)
 		} else if h.GID < 0 {
-			owner = "the user " + strconv.Itoa(h.UID)
+			owner = "user " + strconv.Itoa(h.UID)
 		}
-		rows = append(rows, status.Row{Label: "Given to", Value: owner + ", from " + h.By})
+		rows = append(rows, status.Row{Label: "Owner", Value: owner + ", from " + h.By})
 	}
 	return rows
 }

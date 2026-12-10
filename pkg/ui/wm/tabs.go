@@ -15,13 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// tabHead is the number of rows above the active card: the strip with its rule, which is a line, and the space.InsetY blank rows between
-// that line and the card's text.
+// tabHead is the height above the active tab content (strip row plus space.InsetY padding).
 const tabHead = 1 + space.InsetY
 
-// Tabs is several cards sharing one frame behind a tab strip. The active card receives input and fills the rest. A strip too narrow for
-// every tab scrolls sideways: an arrow at each end with hidden tabs scrolls the strip a tab toward them when pressed, and so does the
-// wheel over the strip, so the mouse reaches and presses every tab.
+// Tabs hosts multiple cards behind a scrollable horizontal tab bar inside one frame.
 type Tabs struct {
 	title  string
 	glyph  string
@@ -29,24 +26,21 @@ type Tabs struct {
 	active int
 	theme  theme.Theme
 	spans  []int
-	// first is the first tab on the strip as last drawn, start is the strip's scroll place, which the arrows and the wheel move, and
-	// revealed is the tab that the strip last scrolled into view, so the strip scrolls to the active tab only once it changed
+	// first is the first visible tab index; start is the scroll target; revealed tracks the last auto-revealed tab.
 	first, start, revealed int
-	// ahead is the forward arrow's column after the last visible tab, marking the hidden tabs after it. It is -1 when every later tab is
-	// visible
+	// ahead is the column of the forward scroll arrow, or -1 if no tabs overflow right.
 	ahead int
-	// hot is the arrow under the pointer, which lights: arrowBack or arrowAhead. It is zero while the pointer is on neither arrow.
+	// hot is the hovered scroll arrow (arrowBack, arrowAhead, or 0).
 	hot int
-	// labels has each tab's title form on the strip as last drawn: the longest form that fits the strip whole beside both arrows
+	// labels caches the fitted title variant for each tab.
 	labels []string
-	// wheel debounces strip wheel turns so trackpad inertia does not fly through every tab at once.
+	// wheel debounces strip wheel turns so trackpad inertia does not jump through multiple tabs at once.
 	wheel struct {
 		dir   int
 		last  time.Time
 		moved time.Time
 	}
-	// look counts the themes put on, and drawn has the strip as last drawn with its inputs, so a frame that only changes the active card
-	// does not style the strip again
+	// look tracks theme changes; drawn caches the rendered tab strip.
 	look  uint64
 	drawn struct {
 		ok               bool
@@ -60,18 +54,18 @@ type Tabs struct {
 	}
 }
 
-// The strip's arrows, which Tabs.hot names while the pointer is on one
+// Scroll arrow identifiers stored in Tabs.hot.
 const (
 	arrowBack = iota + 1
 	arrowAhead
 )
 
-// NewTabs builds a tab group under a title and glyph holding the cards in order.
+// NewTabs creates a Tabs container with title, glyph, and initial cards.
 func NewTabs(t theme.Theme, title, glyph string, cards ...Card) *Tabs {
 	return &Tabs{title: title, glyph: glyph, cards: cards, theme: t, ahead: -1, revealed: -1}
 }
 
-// Replaces the palette the strip paints with
+// SetTheme updates the tab strip theme and invalidates its render cache.
 func (g *Tabs) SetTheme(t theme.Theme) {
 	g.theme = t
 	g.look++
@@ -96,15 +90,15 @@ func (g *Tabs) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Cards held, in tab order
+// Cards returns a copy of the contained tab cards in order.
 func (g *Tabs) Cards() []Card { return append([]Card(nil), g.cards...) }
 
-// tabsState keeps the shown tab between runs, identified by its card key.
+// tabsState persists the active tab key.
 type tabsState struct {
 	Tab string `json:"tab,omitempty"`
 }
 
-// State returns the active tab card key for the next run.
+// State returns tabsState for persistence.
 func (g *Tabs) State() any {
 	c, _ := g.Active()
 	if c == nil {
@@ -113,7 +107,7 @@ func (g *Tabs) State() any {
 	return tabsState{Tab: keyOf(c)}
 }
 
-// Shows the tab a saved state names, keeping the current one when no card has its key
+// SetState restores the active tab matching the saved key, if present.
 func (g *Tabs) SetState(raw json.RawMessage) error {
 	var st tabsState
 	if err := json.Unmarshal(raw, &st); err != nil {
@@ -128,7 +122,7 @@ func (g *Tabs) SetState(raw json.RawMessage) error {
 	return nil
 }
 
-// Card under the active tab and its index
+// Active returns the currently selected tab card and its index.
 func (g *Tabs) Active() (Card, int) {
 	if len(g.cards) == 0 {
 		return nil, -1
@@ -138,7 +132,7 @@ func (g *Tabs) Active() (Card, int) {
 
 func (g *Tabs) Len() int { return len(g.cards) }
 
-// Reports whether the card is one of the tabs
+// Holds reports whether c is one of the tabs in g.
 func (g *Tabs) Holds(c Card) bool {
 	for _, held := range g.cards {
 		if held == c {
@@ -148,8 +142,7 @@ func (g *Tabs) Holds(c Card) bool {
 	return false
 }
 
-// Select switches the active tab, telling the old and new cards about focus. The old card puts out the light under the pointer, since it
-// no longer shows.
+// Select switches to tab i, clearing hover and updating focus on the old and new cards.
 func (g *Tabs) Select(i int) tea.Cmd {
 	if i < 0 || i >= len(g.cards) || i == g.active {
 		return nil
@@ -186,10 +179,10 @@ func (g *Tabs) Selectable() bool {
 	return ok && s.Selectable()
 }
 
-// Takes every key as typed while the active tab does
+// Raw reports whether the active tab handles all keys directly.
 func (g *Tabs) Raw() bool { return raw(g.current()) }
 
-// Whether the shown tab has a use for the action
+// Answers reports whether the active tab handles action.
 func (g *Tabs) Answers(action string) bool {
 	if shown := g.current(); shown != nil {
 		return answers(shown, action)
@@ -197,13 +190,13 @@ func (g *Tabs) Answers(action string) bool {
 	return true
 }
 
-// Awake keeps the frame clock running while the front tab needs it. The tabs behind it show nothing and advance whenever the clock runs.
+// Awake reports whether the active tab requires ongoing frame ticks.
 func (g *Tabs) Awake() bool { return wakes(g.current()) }
 
-// Lets the keys the active tab passes reach the manager while it takes keys raw
+// Passes reports whether the active tab passes key k through while Raw.
 func (g *Tabs) Passes(k tea.KeyPressMsg) bool { return passes(g.current(), k) }
 
-// Tracks the pointer while the active tab does
+// Tracks reports whether the active tab receives pointer motion events.
 func (g *Tabs) Tracks() bool { return tracks(g.current()) }
 
 func (g *Tabs) Status() string {
@@ -213,7 +206,7 @@ func (g *Tabs) Status() string {
 	return ""
 }
 
-// Cursor returns the active card cursor, moved down past the strip and its padding.
+// Cursor returns the active tab's cursor offset below the tab header.
 func (g *Tabs) Cursor() *tea.Cursor {
 	c, ok := g.current().(Cursorer)
 	if !ok {
@@ -235,15 +228,14 @@ func (g *Tabs) current() Card {
 	return g.cards[g.active]
 }
 
-// Origin tells the shown card the screen cell where its content starts, under the strip and its padding, so a card in a tab learns its
-// position the same way a card in its own frame does.
+// Origin forwards the content origin offset below the tab header to the active card.
 func (g *Tabs) Origin(x, y int) {
 	if o, ok := g.current().(Positioned); ok {
 		o.Origin(x, y+tabHead)
 	}
 }
 
-// Contexts returns the active tab contexts, then the tab strip context unless the tab takes every key raw.
+// Contexts returns the active tab's contexts followed by keys.Tabs (unless Raw).
 func (g *Tabs) Contexts() []string {
 	out := append([]string(nil), contextsOf(g.current())...)
 	if raw(g.current()) {
@@ -296,8 +288,7 @@ func (g *Tabs) Update(msg tea.Msg) (Card, tea.Cmd) {
 		}
 		return g, g.forward(shiftMouse(msg))
 	case tea.MouseWheelMsg:
-		// The wheel over a strip with tabs out of view scrolls the strip a tab, debounced against trackpad inertia, and anywhere else it
-		// scrolls the shown card
+		// Scroll the tab strip when wheeling over the header with overflow; otherwise forward to the active tab.
 		if msg.Y < tabHead && g.hidden() {
 			dir := 0
 			switch msg.Button {
@@ -343,8 +334,7 @@ func (g *Tabs) Update(msg tea.Msg) (Card, tea.Cmd) {
 	return g, tea.Batch(cmds...)
 }
 
-// keep stores the card that a tab's update returned in the tab's place. A tab that put another card in its place while it handled the
-// message, like Replace does, stays replaced.
+// keep updates tab i to next only if tab i was not already replaced mid-Update.
 func (g *Tabs) keep(i int, was, next Card) {
 	if next != nil && i < len(g.cards) && g.cards[i] == was {
 		g.cards[i] = next
@@ -361,8 +351,7 @@ func (g *Tabs) forward(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// SheetArea gives a sheet shown in the group's frame the part of the shown tab's content that tab gives its sheets, moved under the strip,
-// or all of the tab's content under the strip when the tab has no sheet area, so a sheet never covers the strip.
+// SheetArea adjusts the active tab's SheetArea below the tab header so sheets never overlap the tab strip.
 func (g *Tabs) SheetArea(w, h int) Box {
 	inner := Box{0, tabHead, w, max(h-tabHead, 0)}
 	if s, ok := g.current().(SheetHolder); ok {
@@ -373,20 +362,19 @@ func (g *Tabs) SheetArea(w, h int) Box {
 	return inner
 }
 
-// Mouse event moved up past the strip and its padding so the active card sees content coordinates
+// shiftMouse translates a mouse event into active-tab coordinates below the tab header.
 func shiftMouse(msg tea.MouseMsg) tea.Msg {
 	mo := msg.Mouse()
 	mo.Y -= tabHead
 	return relocate(msg, mo)
 }
 
-// Grabs passes a press below the strip to the shown card, which may grab a control there.
+// Grabs forwards pointer-grab checks below the tab header to the active tab.
 func (g *Tabs) Grabs(x, y int) bool {
 	return y >= tabHead && grabs(g.current(), x, y-tabHead)
 }
 
-// Hover lights the strip's arrow under the pointer and passes the pointer below the strip to the shown card. While the pointer is on the
-// strip, the card hears that the pointer left it. It reports whether the strip's look or the card's look changed.
+// Hover updates scroll arrow hover and forwards pointer coordinates below the header (or -1, -1 when on the header).
 func (g *Tabs) Hover(x, y int) bool {
 	hot := 0
 	if y == 0 {
@@ -400,7 +388,7 @@ func (g *Tabs) Hover(x, y int) bool {
 	return hover(g.current(), -1, -1) || changed
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls the strip, which it does while it hides tabs, or one of the shown card's panes.
+// Wheels reports whether wheel events scroll the overflowing tab strip or an inner Wheeler pane.
 func (g *Tabs) Wheels(x, y int) bool {
 	if y < tabHead {
 		return g.hidden()
@@ -408,7 +396,7 @@ func (g *Tabs) Wheels(x, y int) bool {
 	return wheels(g.current(), x, y-tabHead)
 }
 
-// hidden reports whether the strip as last drawn left tabs out of view at either end.
+// hidden reports whether any tabs are scrolled out of view at either end.
 func (g *Tabs) hidden() bool {
 	if len(g.spans) == 0 {
 		return false
@@ -416,7 +404,7 @@ func (g *Tabs) hidden() bool {
 	return g.first > 0 || g.first+len(g.spans)-1 < len(g.cards)
 }
 
-// arrowAt returns the arrow under column x on the strip as last drawn, or zero.
+// arrowAt returns the scroll arrow at column x, or 0.
 func (g *Tabs) arrowAt(x int) int {
 	switch {
 	case g.first > 0 && x >= 0 && len(g.spans) > 0 && x < g.spans[0]:
@@ -427,7 +415,7 @@ func (g *Tabs) arrowAt(x int) int {
 	return 0
 }
 
-// tabAt returns the index of the tab under column x on the strip, or -1.
+// tabAt returns the tab index at column x, or -1.
 func (g *Tabs) tabAt(x int) int {
 	for i := 0; i+1 < len(g.spans); i++ {
 		if x >= g.spans[i] && x < g.spans[i+1] {
@@ -437,12 +425,12 @@ func (g *Tabs) tabAt(x int) int {
 	return -1
 }
 
-// tabW returns the columns tab i takes on the strip: the mark column, a blank, its title form and a blank.
+// tabW returns the rendered column width of tab i.
 func (g *Tabs) tabW(i int) int {
 	return ansi.StringWidth(g.theme.Glyphs.Notch) + 1 + ansi.StringWidth(g.label(i)) + 1
 }
 
-// label returns tab i's title form on the strip as last drawn, and its full title before the strip was drawn.
+// label returns tab i's fitted title string.
 func (g *Tabs) label(i int) string {
 	if i < len(g.labels) {
 		return g.labels[i]
@@ -450,8 +438,7 @@ func (g *Tabs) label(i int) string {
 	return g.cards[i].Title()
 }
 
-// fitLabels takes each tab's longest title form that fits a strip w columns wide whole beside both markers, so a tab shows its title whole
-// or its shorter form, and a tab without a form that fits is left off the strip.
+// fitLabels picks the longest title variant for each tab that fits beside both scroll arrows.
 func (g *Tabs) fitLabels(w int) {
 	t := g.theme
 	room := w - g.backW() - ansi.StringWidth(t.Glyphs.Forward) - 1 - ansi.StringWidth(t.Glyphs.Notch) - 2
@@ -472,11 +459,10 @@ func (g *Tabs) fitLabels(w int) {
 	}
 }
 
-// backW returns the columns the marker for the tabs before the first one shown takes, with the blank after it.
+// backW returns the width of the backward scroll arrow plus trailing space.
 func (g *Tabs) backW() int { return ansi.StringWidth(g.theme.Glyphs.Back) + 1 }
 
-// fitsThrough reports whether the tabs from tab from through tab to fit a strip w columns wide, beside the arrows for the tabs out of view
-// at either end and the blank before the rule.
+// fitsThrough reports whether tabs [from, to] fit within w columns alongside any required scroll arrows.
 func (g *Tabs) fitsThrough(from, to, w int) bool {
 	x := 1
 	if from > 0 {
@@ -491,9 +477,7 @@ func (g *Tabs) fitsThrough(from, to, w int) bool {
 	return x <= w
 }
 
-// scrollFor returns the index of the first tab to show on a strip w columns wide: the strip's scroll place, moved just enough to show the
-// active tab whole once the active tab changed since the strip last showed it, and never past the place that shows the last tab, so the
-// arrows and the wheel scroll the strip without leaving room at its end.
+// scrollFor computes the first visible tab index, scrolling minimally to keep the active tab visible.
 func (g *Tabs) scrollFor(w int) int {
 	n := len(g.cards)
 	first := min(max(g.start, 0), n-1)
@@ -519,8 +503,7 @@ func (g *Tabs) View(w, h int) string {
 	return row + strings.Repeat("\n", tabHead) + g.cards[g.active].View(w, h-tabHead)
 }
 
-// head returns the tab strip at the width, drawn again only when the theme, the width, the active tab, the strip's scroll place, the arrow
-// under the pointer or a title changed.
+// head returns the cached tab strip string for width w.
 func (g *Tabs) head(w int) string {
 	d := &g.drawn
 	same := d.ok && d.look == g.look && d.w == w && d.active == g.active && d.start == g.start && d.hot == g.hot &&
@@ -542,10 +525,7 @@ func (g *Tabs) head(w int) string {
 	return text
 }
 
-// draw draws the tab strip at width w and records each visible tab's start column, the first visible tab and the forward arrow's column.
-// Each tab has a mark column, with the notch on the active tab, and its title at the lead column, and the active tab is highlighted. An
-// arrow at each end with tabs out of view lights under the pointer, since a press on it scrolls the strip. The rule continues after the
-// tabs, with one blank cell before it.
+// draw renders the tab strip at width w, recording tab column spans and scroll arrow positions.
 func (g *Tabs) draw(w int) string {
 	t := g.theme
 	g.spans, g.ahead = g.spans[:0], -1
@@ -573,8 +553,7 @@ func (g *Tabs) draw(w int) string {
 		if i+1 < len(g.cards) {
 			after += forward
 		}
-		// A tab shows while it leaves room for the forward arrow, so every tab after it stays reachable. Only the active tab, on a strip too
-		// narrow for it and the arrow, shows without that room
+		// Ensure space remains for the forward arrow unless drawing the active tab on an ultra-narrow strip.
 		if x+g.tabW(i)+after > w && (i != g.active || x+g.tabW(i)+1 > w) {
 			break
 		}
@@ -605,7 +584,7 @@ func (g *Tabs) draw(w int) string {
 	return sb.String()
 }
 
-// Keeps every tab's own motion in step, reporting whether the shown one moved
+// Animate advances animations across all tabs and reports whether the active tab changed.
 func (g *Tabs) Animate(dt float64) bool {
 	moved := false
 	for i, c := range g.cards {
@@ -620,5 +599,5 @@ func (g *Tabs) Animate(dt float64) bool {
 	return moved
 }
 
-// Hints returns the active tab buttons.
+// Hints returns the active tab's bottom-border hints.
 func (g *Tabs) Hints() []Hint { return hintsOf(g.current()) }

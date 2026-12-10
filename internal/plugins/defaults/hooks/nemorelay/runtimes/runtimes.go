@@ -27,60 +27,57 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The ladder of starts after a runtime ended on its own, the runner's: never sooner than a second after the last start, each wait twice the
-// one before up to a minute, starting over once a runtime ran ten seconds
+// Restart backoff limits: 1s minimum wait, exponential backoff up to 1m, reset after 10s healthy uptime.
 const (
 	firstWait   = time.Second
 	longestWait = time.Minute
 	healthyRun  = 10 * time.Second
 )
 
-// Failures a host keeps to show, the newest last, and the longest a runtime is given to close its sessions and plugins as it is stopped,
-// within what its stop is given
+// Failure history limit per host and graceful shutdown timeout.
 const (
 	keptFailures = 20
 	shutdownWait = 15 * time.Second
 )
 
-// Names of the happenings the runtimes tell Monitoring of
+// Monitoring event names emitted by runtimes.
 const (
 	HappeningExited   = "icebath.nemorelay.exited"
 	HappeningRefused  = "icebath.nemorelay.refused"
 	HappeningFallback = "icebath.nemorelay.fallback"
 )
 
-// How the runtime of a profile stands
+// Phase describes the lifecycle state of a profile's runtime.
 type Phase string
 
 const (
-	// Relay is off for the profile, or icebath has not needed its runtime yet
+	// Disabled for the profile or not yet started.
 	Stopped Phase = "stopped"
-	// Its Python set is being installed
+	// Provisioning the Python environment.
 	Installing Phase = "installing"
-	// The interpreter is starting and the plugins are being activated
+	// Launching the interpreter and activating plugins.
 	Starting Phase = "starting"
 	Running  Phase = "running"
-	// It ended on its own and starts again once the ladder says
+	// Exited unexpectedly and waiting for backoff restart.
 	Waiting Phase = "waiting"
-	// It can't start until something changes: the set is not installed and may not be, or the runtime refused
+	// Cannot start until configuration or installation changes.
 	Broken Phase = "broken"
 )
 
-// One thing that went wrong with a runtime, as its screen and the doctor show it
+// Failure records a runtime error timestamp and message for status screens and doctor checks.
 type Failure struct {
 	At   time.Time
 	What string
 }
 
-// Counts of what a runtime did since this icebath started
+// Counts tracks runtime activity since startup.
 type Counts struct {
 	Starts, Exits             int
 	Tools, Models, Streams    int
 	Refusals, Fallbacks, Lost int
 }
 
-// The NeMo Relay runtimes of the profiles this icebath runs sessions of: one host each, started on the first need of a profile with Relay on
-// and kept while icebath runs
+// Runtimes manages one NeMo Relay host per profile, started lazily on demand.
 type Runtimes struct {
 	config   *config.Config
 	packages *packages.Registry
@@ -88,7 +85,7 @@ type Runtimes struct {
 	mu       sync.Mutex
 	hosts    map[string]*Host
 	ended    bool
-	// Tells Monitoring of what happened, nil while nothing listens
+	// Optional monitoring event callback.
 	told func(event monitoring.Event)
 }
 
@@ -96,26 +93,26 @@ func New(cfg *config.Config, pk *packages.Registry, tm *terminal.Registry) *Runt
 	return &Runtimes{config: cfg, packages: pk, terminal: tm, hosts: map[string]*Host{}}
 }
 
-// Hands over what tells Monitoring of the runtimes ending, plugins refusing calls and calls going on without Relay
+// Telling registers a callback for runtime monitoring events.
 func (r *Runtimes) Telling(tell func(event monitoring.Event)) {
 	r.mu.Lock()
 	r.told = tell
 	r.mu.Unlock()
 }
 
-// Whether Relay runs for the profile of the settings: turned on, and not in safe mode, which leaves every plugin out
+// On reports whether Relay is enabled for cfg and not bypassed by safe mode.
 func On(cfg *config.Config) bool {
 	return cfg != nil && cfg.GetBool(nemorelayconfig.Enabled) && !cfg.GetBool(launchconfig.SafeMode)
 }
 
-// Whether icebath is ending, after which no runtime starts
+// over reports whether icebath is shutting down.
 func (r *Runtimes) over() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.ended
 }
 
-// Host of the profile of the settings, made when missing. nil while Relay is off for it or icebath is ending
+// Runtimes.Of returns the host for cfg's profile, or nil if Relay is disabled or shutting down.
 func (r *Runtimes) Of(cfg *config.Config) *Host {
 	if !On(cfg) {
 		return nil
@@ -123,7 +120,7 @@ func (r *Runtimes) Of(cfg *config.Config) *Host {
 	return r.Host(cfg.Profile())
 }
 
-// Host of the profile, made when missing whether Relay is on for it or not. nil once icebath is ending
+// Host returns or creates the host for profile, or nil if shutting down.
 func (r *Runtimes) Host(profile string) *Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -139,7 +136,7 @@ func (r *Runtimes) Host(profile string) *Host {
 	return h
 }
 
-// Hosts made so far, by profile
+// Hosts returns all created hosts sorted by profile name.
 func (r *Runtimes) Hosts() []*Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -151,12 +148,12 @@ func (r *Runtimes) Hosts() []*Host {
 	return out
 }
 
-// Settings of a profile
+// settings returns the configuration scoped to profile.
 func (r *Runtimes) settings(profile string) *config.Config {
 	return r.config.In(profile)
 }
 
-// Interpreter of the Python set of the runtime, false while it is not installed
+// Python returns the runtime Python interpreter path if installed.
 func (r *Runtimes) Python() (string, bool) {
 	pm := r.packages.Host()
 	if pm == nil {
@@ -165,7 +162,7 @@ func (r *Runtimes) Python() (string, bool) {
 	return pm.ExtraPython(nemorelayconfig.Extra)
 }
 
-// Ends every runtime as icebath ends: each closes its sessions' scopes, flushes and closes its plugins within the time given, then ends
+// Close stops all profile runtimes concurrently during shutdown.
 func (r *Runtimes) Close(ctx context.Context) {
 	r.mu.Lock()
 	r.ended = true
@@ -176,21 +173,21 @@ func (r *Runtimes) Close(ctx context.Context) {
 	r.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, h := range hosts {
-		wg.Go(func() { h.Stop(ctx, "icebath is ending") })
+		wg.Go(func() { h.Stop(ctx, "icebath is shutting down") })
 	}
 	wg.Wait()
 }
 
-// One look at the runtimes: the runtime of a profile that turned Relay off since it started is stopped, its sessions' scopes closed
+// Tend stops any running runtime when its profile has disabled Relay.
 func (r *Runtimes) Tend(ctx context.Context) {
 	for _, h := range r.Hosts() {
 		if !On(h.settings()) && h.alive() != nil {
-			h.Stop(ctx, "Relay was turned off for the profile")
+			h.Stop(ctx, "Relay was disabled for this profile")
 		}
 	}
 }
 
-// Tells Monitoring of something that happened, when it listens
+// tell forwards an event to the monitoring callback if registered.
 func (r *Runtimes) tell(event monitoring.Event) {
 	r.mu.Lock()
 	tell := r.told
@@ -200,44 +197,42 @@ func (r *Runtimes) tell(event monitoring.Event) {
 	}
 }
 
-// The runtime of one profile: the interpreter running the bridge, the plugins it activated, and what icebath keeps of the sessions it
-// opened in it
+// Host manages the Relay runtime process, plugin state, and active sessions for one profile.
 type Host struct {
 	runtimes *Runtimes
 	Profile  string
 
 	mu sync.Mutex
-	// The runtime running now, nil while none does, and the count of runtimes started, which a session opened in an earlier one is told
-	// apart by
+	// Active bridge child process and monotonic start counter.
 	child      *bridge.Child
 	generation int
 	phase      Phase
 	why        string
 	since      time.Time
-	// A start under way, closed once it ended
+	// Closed when an in-progress startup completes.
 	starting chan struct{}
-	// Wait before the next start after one ended on its own, the earliest next start, and when the last one began
+	// Restart backoff state and last start timestamp.
 	backoff   time.Duration
 	next      time.Time
 	startedAt time.Time
-	// The start the ladder set after a runtime ended on its own, and the count of stops, which a start begun before one ends its runtime by
+	// Scheduled restart timer and stop counter to cancel stale startups.
 	restart *time.Timer
 	stops   int
-	// What the runtime said of itself and of its plugins, and the plugins input they were activated from
+	// Handshake info, plugin activation state, and plugins config fingerprint.
 	hello     bridge.Hello
 	activated bridge.Activated
 	input     string
-	// What icebath keeps of each session, the turns that run without Relay as another of their session runs, the managed calls under way
+	// Tracked sessions, concurrent turns skipped, active flights, and counters.
 	sessions map[string]*session
 	skipped  map[string]bool
 	flights  map[string]*flight
 	failures []Failure
 	counts   Counts
-	// What was said once already
+	// Keys of warnings already logged once.
 	said map[string]bool
 }
 
-// How the runtime stands, read at once
+// Standing is a snapshot of a host's runtime status.
 type Standing struct {
 	Profile    string
 	Phase      Phase
@@ -252,11 +247,11 @@ type Standing struct {
 	Failures   []Failure
 	NextStart  time.Time
 	Generation int
-	// The plugins file or the plugins kept off changed since the runtime started, which a restart applies
+	// True if the plugins file or disabled plugin list changed since startup.
 	Stale bool
 }
 
-// How the runtime stands
+// Standing returns a snapshot of the host's current state.
 func (h *Host) Standing() Standing {
 	stale := h.Stale()
 	h.mu.Lock()
@@ -274,7 +269,7 @@ func (h *Host) Standing() Standing {
 	return out
 }
 
-// The end of what the runtime running now wrote to its standard error, empty while none runs
+// Tail returns the last N lines of stderr from the running runtime.
 func (h *Host) Tail(lines int) string {
 	h.mu.Lock()
 	child := h.child
@@ -285,19 +280,18 @@ func (h *Host) Tail(lines int) string {
 	return child.Tail(lines)
 }
 
-// Settings of the host's profile
+// settings returns the configuration for this host's profile.
 func (h *Host) settings() *config.Config {
 	return h.runtimes.settings(h.Profile)
 }
 
-// Keeps a failure for the screen and the doctor, said in the log
+// fail records a redacted failure and logs a warning.
 func (h *Host) fail(what string) {
 	h.keep(what)
 	log.Warn().Str("profile", h.Profile).Msg(what)
 }
 
-// Keeps a failure for the screen and the doctor, which a chat app may show: what the runtime and its plugins said in it masked as a log
-// line is
+// keep stores a redacted failure message in the bounded failure list.
 func (h *Host) keep(what string) {
 	what = redact.LogLine(redact.Logged(what))
 	h.mu.Lock()
@@ -308,7 +302,7 @@ func (h *Host) keep(what string) {
 	h.mu.Unlock()
 }
 
-// Says a failure once for the key, keeping it each time: whether it was said now
+// once logs a failure once per key and always records it in the failure list.
 func (h *Host) once(key, what string) bool {
 	h.mu.Lock()
 	said := h.said[key]
@@ -322,8 +316,7 @@ func (h *Host) once(key, what string) bool {
 	return true
 }
 
-// The runtime running now, started first when none does and none is under way, waiting for a start under way at most the time given;
-// nil when none runs by then or Relay is off for the profile
+// ready returns a running bridge child, starting one if necessary and waiting up to wait.
 func (h *Host) ready(ctx context.Context, wait time.Duration) *bridge.Child {
 	if !On(h.settings()) || h.runtimes.over() {
 		return nil
@@ -361,8 +354,7 @@ func (h *Host) ready(ctx context.Context, wait time.Duration) *bridge.Child {
 	return nil
 }
 
-// Starts the runtime: its Python set installed when it is not, the bridge written into it, the interpreter started on it, the handshake
-// checked and the profile's plugins activated
+// start provisions Python if missing, launches the bridge, verifies its version, and activates plugins.
 func (h *Host) start(done chan struct{}) {
 	defer func() {
 		h.mu.Lock()
@@ -380,17 +372,17 @@ func (h *Host) start(done chan struct{}) {
 	if !ok {
 		pm := h.runtimes.packages.Host()
 		if pm == nil {
-			h.broken("The package manager is not there to install the NeMo Relay runtime.")
+			h.broken("No package manager is available to install the NeMo Relay runtime.")
 			return
 		}
 		if reason, known := pm.ExtraUnsupported(nemorelayconfig.Extra); known && reason != "" {
-			h.broken("NeMo Relay can't be installed on this computer: " + reason)
+			h.broken("Cannot install NeMo Relay on this machine: " + reason)
 			return
 		}
 		h.phased(Installing, "")
 		installed, err := pm.ProvisionExtra(ctx, cfg, nemorelayconfig.Extra, nil)
 		if err != nil {
-			h.broken("The NeMo Relay runtime could not be installed: " + strings.TrimSuffix(err.Error(), ".") + ".")
+			h.broken("Failed to install the NeMo Relay runtime: " + strings.TrimSuffix(err.Error(), ".") + ".")
 			return
 		}
 		python = installed
@@ -398,7 +390,7 @@ func (h *Host) start(done chan struct{}) {
 	}
 	child, err := h.launch(ctx, cfg, python)
 	if stale, isStale := errors.AsType[*bridge.Stale](err); isStale {
-		log.Info().Str("profile", h.Profile).Msgf("Writing the bridge of NeMo Relay again at %s", stale.Path)
+		log.Info().Str("profile", h.Profile).Msgf("Rewriting NeMo Relay bridge at %s", stale.Path)
 		child, err = h.launch(ctx, cfg, python)
 	}
 	if err != nil {
@@ -407,12 +399,12 @@ func (h *Host) start(done chan struct{}) {
 	}
 	if child.Hello.Relay != nemorelayconfig.Version {
 		child.Close()
-		h.broken(fmt.Sprintf("NeMo Relay %s is installed and icebath runs %s. Install NeMo Relay again in /programs.", child.Hello.Relay,
+		h.broken(fmt.Sprintf("NeMo Relay %s is installed, but icebath requires %s. Reinstall NeMo Relay in /programs.", child.Hello.Relay,
 			nemorelayconfig.Version))
 		return
 	}
 	h.mu.Lock()
-	// A stop, or icebath ending, while the runtime started ends it here, so none outlives what stopped it
+	// Discard the child if the host stopped or shut down while starting.
 	if h.stops != stops || h.runtimes.over() {
 		h.mu.Unlock()
 		child.Close()
@@ -436,11 +428,11 @@ func (h *Host) start(done chan struct{}) {
 	go h.watch(child)
 }
 
-// Starts the interpreter on the bridge
+// launch spawns the Python bridge process for the host.
 func (h *Host) launch(ctx context.Context, cfg *config.Config, python string) (*bridge.Child, error) {
 	tm := h.runtimes.terminal.Host()
 	if tm == nil {
-		return nil, errors.New("The terminal host is not there to start the NeMo Relay runtime.")
+		return nil, errors.New("No terminal host is available to start the NeMo Relay runtime.")
 	}
 	runtime := make([]byte, 16)
 	rand.Read(runtime)
@@ -449,12 +441,7 @@ func (h *Host) launch(ctx context.Context, cfg *config.Config, python string) (*
 		Runtime: hex.EncodeToString(runtime)})
 }
 
-// Activates the profile's plugins in the runtime as the settings name them, the input they were activated from kept
-// A plugin kept off never reaches the runtime by any road icebath controls: the runtime reads a copy of the user's file without it in
-// place of that file and of the user's, and is handed the components the files resolve to with it turned off, which holds whether Relay
-// lays that list over the files or puts it in their place. What the runtime then reports it holds is checked against what is kept off: a
-// runtime that holds one all the same is refused, its plugins closed and the runtime not used, the words of why given back. Empty when it
-// may be used
+// activate filters disabled plugins from the plugins file, sends them to the runtime, and verifies none loaded.
 func (h *Host) activate(ctx context.Context, cfg *config.Config, child *bridge.Child) string {
 	plugins, input := Plugins(cfg)
 	var activated bridge.Activated
@@ -480,9 +467,9 @@ func (h *Host) activate(ctx context.Context, cfg *config.Config, child *bridge.C
 	h.mu.Unlock()
 	switch activated.State {
 	case bridge.Failed:
-		h.fail("The NeMo Relay plugins of the profile could not be activated, so Relay records scopes without them: " + activated.Failure)
+		h.fail("Failed to activate NeMo Relay plugins for this profile. Recording scopes only: " + activated.Failure)
 	case bridge.Foreign:
-		h.fail("Another plugin host of NeMo Relay holds its configuration in the runtime, so the plugins of the profile were not activated: " +
+		h.fail("Another NeMo Relay plugin host controls the configuration, so profile plugins were not activated: " +
 			activated.Failure)
 	case bridge.Refused:
 		return Unused(activated, plugins.File)
@@ -490,7 +477,7 @@ func (h *Host) activate(ctx context.Context, cfg *config.Config, child *bridge.C
 	return ""
 }
 
-// Why a runtime that holds plugins kept off for the profile is not used, naming them, where they come from and what to do
+// Unused formats an error explaining why a runtime that loaded disabled plugins cannot be used.
 func Unused(activated bridge.Activated, file string) string {
 	var names []string
 	for _, plugin := range activated.Plugins {
@@ -502,12 +489,12 @@ func Unused(activated bridge.Activated, file string) string {
 	if from == "" {
 		from = file
 	}
-	return fmt.Sprintf("The NeMo Relay runtime holds %s although kept off for this profile, so it is not used and sessions go on without "+
-		"Relay. The plugins files it read are %s. Take %s out of the file that names it, or let it run with /nemorelay run %s, then start "+
-		"NeMo Relay again with /nemorelay restart.", strs.And(names), from, strs.And(names), strings.Join(names, " "))
+	return fmt.Sprintf("The NeMo Relay runtime loaded disabled plugins (%s) for this profile, so sessions will proceed without "+
+		"Relay. Plugins files read: %s. Remove %s from the config file or enable them with /nemorelay run %s, then restart "+
+		"with /nemorelay restart.", strs.And(names), from, strs.And(names), strings.Join(names, " "))
 }
 
-// Whether what the plugins are activated from changed since the runtime started, which a restart applies
+// Stale reports whether the plugins file or disabled plugin list changed since startup.
 func (h *Host) Stale() bool {
 	_, input := Plugins(h.settings())
 	h.mu.Lock()
@@ -515,8 +502,7 @@ func (h *Host) Stale() bool {
 	return h.child != nil && h.input != "" && input != h.input
 }
 
-// What the runtime activates the plugins from for the profile, and a fingerprint of it that changes when the bytes of the file or the
-// plugins kept off do: the file's bytes, as a change within the tick of its clock with the same size keeps its time
+// Plugins returns the profile's plugins config and a content-based fingerprint for staleness detection.
 func Plugins(cfg *config.Config) (bridge.Plugins, string) {
 	file := PluginsFile(cfg)
 	off := slices.Sorted(slices.Values(cfg.GetStringSlice(nemorelayconfig.Off)))
@@ -532,12 +518,12 @@ func PluginsFile(cfg *config.Config) string {
 	return cfg.GetPath(nemorelayconfig.PluginsFile)
 }
 
-// Log the runtime of the profile writes its standard error to
+// LogPath returns the stderr log file path for the profile's runtime.
 func LogPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", nemorelayconfig.LogName)
 }
 
-// Follows the runtime until it ends. One that ended on its own is said, told to Monitoring, and started again on the ladder
+// watch waits for the child process to exit, updates backoff state, and schedules a restart.
 func (h *Host) watch(child *bridge.Child) {
 	<-child.Done()
 	h.mu.Lock()
@@ -561,8 +547,8 @@ func (h *Host) watch(child *bridge.Child) {
 	h.counts.Exits++
 	h.mu.Unlock()
 	said := child.Said()
-	h.phased(Waiting, cmp.Or(said, "it ended"))
-	h.fail("The NeMo Relay runtime ended, so sessions go on without it until it starts again: " + cmp.Or(said, "it said nothing") + ".")
+	h.phased(Waiting, cmp.Or(said, "process exited"))
+	h.fail("The NeMo Relay runtime exited, so sessions will proceed without it until it restarts: " + cmp.Or(said, "no output") + ".")
 	h.runtimes.tell(monitoring.Event{Name: HappeningExited, Cause: monitoring.Classify(said), Labels: map[string]string{"profile": h.Profile}})
 	if On(h.settings()) {
 		h.mu.Lock()
@@ -573,7 +559,7 @@ func (h *Host) watch(child *bridge.Child) {
 	}
 }
 
-// Ends the runtime: its sessions' scopes closed, its plugins flushed and closed within the time the context gives, the interpreter ended
+// Stop gracefully shuts down sessions and plugins, closes the runtime, and sets the phase.
 func (h *Host) Stop(ctx context.Context, why string) {
 	h.mu.Lock()
 	child := h.child
@@ -587,7 +573,7 @@ func (h *Host) Stop(ctx context.Context, why string) {
 	if child != nil {
 		bounded, cancel := context.WithTimeout(ctx, shutdownWait)
 		if err := child.Call(bounded, bridge.MethodShutdown, map[string]any{}, nil); err != nil && child.Alive() {
-			log.Warn().Str("profile", h.Profile).Err(err).Msg("The NeMo Relay runtime did not close its sessions and plugins in time")
+			log.Warn().Str("profile", h.Profile).Err(err).Msg("NeMo Relay runtime failed to close sessions and plugins within shutdown timeout")
 		}
 		cancel()
 		child.Close()
@@ -595,7 +581,7 @@ func (h *Host) Stop(ctx context.Context, why string) {
 	h.phased(Stopped, why)
 }
 
-// Starts the runtime again from the first step, the ladder and a runtime that could not start forgotten
+// Restart stops the runtime, clears backoff and broken state, and waits for a fresh start.
 func (h *Host) Restart(ctx context.Context) error {
 	h.Stop(ctx, "")
 	h.mu.Lock()
@@ -605,7 +591,7 @@ func (h *Host) Restart(ctx context.Context) error {
 	h.mu.Unlock()
 	if h.ready(ctx, h.settings().GetDuration(nemorelayconfig.PluginTimeout)) == nil {
 		standing := h.Standing()
-		return errors.New(cmp.Or(standing.Why, "The NeMo Relay runtime did not start in time."))
+		return errors.New(cmp.Or(standing.Why, "The NeMo Relay runtime did not start within the timeout."))
 	}
 	return nil
 }
@@ -619,24 +605,24 @@ func (h *Host) phased(phase Phase, why string) {
 	h.phase, h.why = phase, why
 }
 
-// The runtime could not start and starts again only once something changes, such as a person installing its set or restarting it
+// broken marks the host broken until configuration or installation changes.
 func (h *Host) broken(why string) {
 	h.phased(Broken, why)
 	h.once("broken:"+why, why)
 }
 
-// The runtime could not start this time and starts again on the ladder
+// ended records a startup failure and schedules a backoff retry.
 func (h *Host) ended(why string) {
 	h.mu.Lock()
 	h.backoff = min(max(firstWait, h.backoff*2), longestWait)
 	h.next = time.Now().Add(h.backoff)
 	h.mu.Unlock()
 	h.phased(Waiting, why)
-	h.once("start:"+why, "The NeMo Relay runtime could not start, so sessions go on without it: "+strings.TrimSuffix(why, ".")+". It is tried "+
-		"again in "+strs.Span(h.backoff)+".")
+	h.once("start:"+why, "Failed to start the NeMo Relay runtime, so sessions will proceed without it: "+strings.TrimSuffix(why, ".")+". Retrying in "+
+		strs.Span(h.backoff)+".")
 }
 
-// Answers what the bridge asks of icebath's side of the managed calls of the host
+// callbacks dispatches bridge requests for managed calls on the host.
 type callbacks struct {
 	host *Host
 }

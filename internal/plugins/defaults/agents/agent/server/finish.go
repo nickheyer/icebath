@@ -15,20 +15,17 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What the activity of a run says once its turn logged why it ended
+// turnEndLogged is the activity label recorded once a turn's exit is logged.
 const turnEndLogged = "turn end logged"
 
-// logExit logs why the turn ended, for every turn: the reason, the model, the model calls and steps against the step limit, the replies of
-// the session that called tools, the role of its last message, the length of the reply and the session, and the extension fork a fork's
-// turn runs as. A turn that ends on a tool result while nobody stopped it is a warning naming the last tool, as the agent may look stuck
-// then. The run's activity is stamped first, so a stall after the turn's end is measured from it and named by it
+// logExit logs turn completion metrics and warns if a turn ended on a pending tool result without interruption.
 func (a *Agent) logExit(r *run, th *turning, reason string, interrupted bool) {
 	r.touch(turnEndLogged)
 	limit := a.settings(r).GetInt(agentconfig.MaxTurns)
 	r.mu.Lock()
 	step, model, origin := r.step, r.model, r.forkTag
 	r.mu.Unlock()
-	// A step counts against the limit once the turn made a model call in it, the summary asked for at the limit never
+	// Count steps that made at least one model call, excluding the final summary call at the step limit.
 	used := 0
 	if th.calls > 0 {
 		used = step
@@ -56,8 +53,7 @@ func (a *Agent) logExit(r *run, th *turning, reason string, interrupted bool) {
 	log.Info().Msg(line)
 }
 
-// What the end of a turn reads of the session's history: the role of its last message, the last tool the newest reply that called tools
-// called when that message is a tool result, and how many replies called tools
+// exitTail returns the last message role, the last called tool name if that role is "tool", and the count of tool-calling assistant turns.
 func exitTail(history []*sessionsv1.Message) (role, tool string, tooled int) {
 	role = "none"
 	for _, m := range history {
@@ -80,7 +76,7 @@ func exitTail(history []*sessionsv1.Message) (role, tool string, tooled int) {
 	return role, "", tooled
 }
 
-// A limit as the exit line writes it, unlimited for 0
+// exitLimit formats the turn limit, returning "unlimited" for 0 or negative values.
 func exitLimit(limit int) string {
 	if limit <= 0 {
 		return "unlimited"

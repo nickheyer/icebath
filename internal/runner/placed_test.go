@@ -13,16 +13,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 )
 
-// mover is a driver that puts its run in the first session it lists and moves the run on to each later session the way a compression
-// does. A cut run from its source runs again from the start.
+// mover is a mock Driver that steps through the given sessions and optionally recovers interrupted runs.
 type mover struct {
-	// sessions lists the sessions the run moves through: the session made for the run, then each continuation
+	// sessions lists the initial session and subsequent continuation sessions.
 	sessions []string
-	// steps lets the driver move on to the next session and then end the reply. With a nil steps, the driver never waits
+	// steps gates transitions between sessions when non-nil.
 	steps chan struct{}
-	// hold keeps the reply running until its run is stopped
+	// hold blocks Drive until the run context is canceled.
 	hold bool
-	// bare ends the reply with a failure and without a session
+	// bare returns a failure without a session ID.
 	bare bool
 }
 
@@ -48,7 +47,7 @@ func (m *mover) Drive(ctx context.Context, run *Run) (Reply, error) {
 	return Reply{Session: m.sessions[len(m.sessions)-1], Text: "Finished."}, nil
 }
 
-// wait returns true once the test lets the driver move on, and false once the run is stopped first.
+// wait blocks until steps advances or ctx is canceled.
 func (m *mover) wait(ctx context.Context) bool {
 	if m.steps == nil {
 		return true
@@ -68,13 +67,13 @@ func (*mover) TakeUp(_ context.Context, _ *config.Config, cut Cut) Taking {
 	return Taking{Way: TakeRerun, Request: cut.Again()}
 }
 
-// work is the request that every test here runs.
+// work returns the standard test Request.
 func work() Request {
 	return Request{Profile: "default", Source: "test", Origin: "o1", Title: "Work", Text: "Work."}
 }
 
 func TestLedgerFollowsTheRunSession(t *testing.T) {
-	t.Run("the attempt shows the session while the run is active and after a continuation moves the run", func(t *testing.T) {
+	t.Run("attempt tracks active session and continuation transitions", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := &mover{sessions: []string{"session-made", "session-continued"}, steps: make(chan struct{})}
 			rn, cfg := runnerOn(t, settingsOf(t), m)
@@ -90,7 +89,7 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 			}
 			if len(made) != 1 || made[0].Run != run.ID || made[0].Kind != KindRun || made[0].Status != AttemptRunning ||
 				!made[0].Finished.IsZero() {
-				t.Fatalf("the attempt while the run is active in the session made for it: %+v", made)
+				t.Fatalf("active attempt = %+v", made)
 			}
 			m.steps <- struct{}{}
 			synctest.Wait()
@@ -100,13 +99,13 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 			}
 			if len(moved) != 1 || moved[0].ID != made[0].ID || moved[0].Status != AttemptRunning ||
 				moved[0].Session != "session-continued" {
-				t.Fatalf("the attempt after a continuation moved the active run: %+v", moved)
+				t.Fatalf("continued attempt = %+v", moved)
 			}
 			if before, err := rn.Attempts(cfg, Query{Session: "session-made"}); err != nil || len(before) != 0 {
-				t.Fatalf("attempts still in the session before the continuation: %+v, %v", before, err)
+				t.Fatalf("stale session attempts = %+v, %v", before, err)
 			}
 			if live := rn.Live("default"); len(live) != 1 || live[0].ID != run.ID || live[0].Session != "session-continued" {
-				t.Fatalf("the live record after the continuation: %+v", live)
+				t.Fatalf("live record after continuation = %+v", live)
 			}
 			m.steps <- struct{}{}
 			synctest.Wait()
@@ -115,7 +114,7 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(done) != 1 || done[0].ID != made[0].ID || done[0].Status != AttemptCompleted || done[0].Finished.IsZero() {
-				t.Fatalf("the attempt once the run ended: %+v", done)
+				t.Fatalf("completed attempt = %+v", done)
 			}
 			if err := rn.Close(); err != nil {
 				t.Fatal(err)
@@ -125,7 +124,7 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 		})
 	})
 
-	t.Run("a reply that ends without a session keeps the run session in the ledger and the record", func(t *testing.T) {
+	t.Run("failure without reply session preserves run session in ledger and record", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			rn, cfg := runnerOn(t, settingsOf(t), &mover{sessions: []string{"session-made"}, bare: true})
 			rn.Start(t.Context())
@@ -140,14 +139,14 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 			}
 			if len(ended) != 1 || ended[0].Status != AttemptFailed || ended[0].Session != "session-made" ||
 				!strings.Contains(ended[0].Error, "The model could not be reached.") {
-				t.Fatalf("the failed attempt: %+v", ended)
+				t.Fatalf("failed attempt = %+v", ended)
 			}
 			records := map[string]Record{}
 			for _, record := range rn.Recent("default") {
 				records[record.ID] = record
 			}
 			if got := records[run.ID]; got.State != Failed || got.Session != "session-made" || got.Reply.Session != "session-made" {
-				t.Fatalf("the failed run as kept: %+v", got)
+				t.Fatalf("failed run record = %+v", got)
 			}
 			if err := rn.Close(); err != nil {
 				t.Fatal(err)
@@ -157,7 +156,7 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 		})
 	})
 
-	t.Run("a run cut off when its icebath died keeps its session, and the attempt that takes it up records its own", func(t *testing.T) {
+	t.Run("interrupted run preserves original session and recovery attempt records its own", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			dir := settingsOf(t)
 			a, _ := runnerOn(t, dir, &mover{sessions: []string{"session-made"}, hold: true})
@@ -168,7 +167,7 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 			synctest.Wait()
 			time.Sleep(6 * time.Second)
 			synctest.Wait()
-			// Process a dies without a stop: its locks go with it, and none of its runs finish
+			// Process a exits abruptly: locks are released and runs remain incomplete.
 			die(a)
 			b, cfg := runnerOn(t, dir, &mover{sessions: []string{"session-again"}})
 			b.Start(t.Context())
@@ -182,14 +181,14 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 			if len(attempts) != 2 || attempts[0].Number != 2 || attempts[0].Status != AttemptCompleted ||
 				attempts[0].Session != "session-again" || attempts[1].Number != 1 || attempts[1].Status != AttemptInterrupted ||
 				attempts[1].Session != "session-made" {
-				t.Fatalf("the attempts for the run that was taken up again: %+v", attempts)
+				t.Fatalf("recovery attempts = %+v", attempts)
 			}
 			cut, err := b.Attempts(cfg, Query{Session: "session-made"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(cut) != 1 || cut[0].ID != attempts[1].ID {
-				t.Fatalf("the attempts in the dead icebath's session: %+v", cut)
+				t.Fatalf("interrupted session attempts = %+v", cut)
 			}
 			for _, rn := range []*Runner{b, a} {
 				if err := rn.Close(); err != nil {
@@ -202,8 +201,7 @@ func TestLedgerFollowsTheRunSession(t *testing.T) {
 	})
 }
 
-// A run's turn is a compute, cron or kanban execution, and the run hands its kind and its admission identity to the driver as asked. A run
-// of any other kind, a child execution among them, is refused before anything of it is recorded.
+// TestRunKinds verifies allowed worker execution kinds and upfront rejection of unsupported kinds.
 func TestRunKinds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rn, cfg := runnerOn(t, settingsOf(t), &mover{sessions: []string{"session-made"}})
@@ -213,11 +211,11 @@ func TestRunKinds(t *testing.T) {
 			request.Worker, request.Principal, request.RequestID = string(kind), authority.CronPrincipal, "request-"+string(kind)
 			run, err := rn.Run(t.Context(), request)
 			if err != nil {
-				t.Fatalf("a run of the kind %q: %v", kind, err)
+				t.Fatalf("run kind %q failed: %v", kind, err)
 			}
 			if run.State != Done || run.Worker != string(kind) || run.Principal != authority.CronPrincipal ||
 				run.RequestID != "request-"+string(kind) || run.Hosted != nil {
-				t.Fatalf("the run of the kind %q as its driver had it: %+v", kind, run.Request)
+				t.Fatalf("run kind %q request = %+v", kind, run.Request)
 			}
 			ran[run.ID] = true
 		}
@@ -225,9 +223,8 @@ func TestRunKinds(t *testing.T) {
 			request := work()
 			request.Worker = kind
 			run, err := rn.Run(t.Context(), request)
-			if err == nil || run != nil || err.Error() != "A run can't be a "+kind+
-				" execution, so it did not start. A run is a cron, kanban or compute execution." {
-				t.Fatalf("a run of the kind %q: %+v, %v", kind, run, err)
+			if err == nil || run != nil || err.Error() != "Invalid run worker kind \""+kind+"\"; expected cron, kanban, or compute." {
+				t.Fatalf("run kind %q = %+v, %v", kind, run, err)
 			}
 		}
 		attempts, err := rn.Attempts(cfg, Query{})
@@ -235,18 +232,18 @@ func TestRunKinds(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(attempts) != len(ran) {
-			t.Fatalf("the attempts in the ledger: %+v, want one for each of the %d runs that started", attempts, len(ran))
+			t.Fatalf("ledger attempts = %+v, want %d", attempts, len(ran))
 		}
 		for _, attempt := range attempts {
 			if !ran[attempt.Run] || attempt.Status != AttemptCompleted {
-				t.Fatalf("an attempt in the ledger: %+v", attempt)
+				t.Fatalf("unexpected ledger attempt: %+v", attempt)
 			}
 		}
 		if live := rn.Live("default"); len(live) != 0 {
-			t.Fatalf("runs still recorded as active: %+v", live)
+			t.Fatalf("unexpected live runs: %+v", live)
 		}
 		if kept := rn.Recent("default"); len(kept) != len(ran) {
-			t.Fatalf("the ended runs kept: %+v, want the %d that started", kept, len(ran))
+			t.Fatalf("recent runs = %+v, want %d", kept, len(ran))
 		}
 		if err := rn.Close(); err != nil {
 			t.Fatal(err)
@@ -256,7 +253,7 @@ func TestRunKinds(t *testing.T) {
 	})
 }
 
-// keeper is a mover whose cut runs run again from the start. It hands each run that took a cut run up to took once that run ended
+// keeper recovers interrupted runs via TakeRerun and reports completed recovery runs on took.
 type keeper struct {
 	mover
 	took chan *Run
@@ -266,8 +263,7 @@ func (k *keeper) TakeUp(_ context.Context, _ *config.Config, cut Cut) Taking {
 	return Taking{Way: TakeRerun, Request: cut.Again(), Ended: func(run *Run) { k.took <- run }}
 }
 
-// A run cut off when its icebath died keeps its execution kind when another icebath takes it up again. Who its message is admitted for
-// and its request id are values of the process that ran it, so the run that takes it up starts without them.
+// TestTakenUpRunKeepsItsKind verifies recovered runs preserve their Worker kind while clearing process-scoped admission metadata.
 func TestTakenUpRunKeepsItsKind(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := settingsOf(t)
@@ -281,7 +277,7 @@ func TestTakenUpRunKeepsItsKind(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(6 * time.Second)
 		synctest.Wait()
-		// Process a dies without a stop: its locks go with it, and none of its runs finish
+		// Process a exits abruptly: locks are released and runs remain incomplete.
 		die(a)
 		k := &keeper{mover: mover{sessions: []string{"session-again"}}, took: make(chan *Run, 1)}
 		b, _ := runnerOn(t, dir, k)
@@ -293,10 +289,10 @@ func TestTakenUpRunKeepsItsKind(t *testing.T) {
 		case again := <-k.took:
 			if again.ID != run.ID || again.Attempt != 2 || again.State != Done || again.Worker != string(workers.KindCron) ||
 				again.Principal != "" || again.RequestID != "" {
-				t.Fatalf("the run that took the cut run up: %+v", again.Request)
+				t.Fatalf("recovered run request = %+v", again.Request)
 			}
 		default:
-			t.Fatal("no icebath took the cut run up")
+			t.Fatal("interrupted run was not recovered")
 		}
 		for _, rn := range []*Runner{b, a} {
 			if err := rn.Close(); err != nil {

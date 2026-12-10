@@ -31,23 +31,23 @@ import (
 )
 
 const (
-	// Hops a walk up the spawn tree takes before it gives up
+	// Maximum hops when walking up the spawn tree.
 	treeHops = 8
-	// File name for the index of spawn trees kept for a session
+	// Index file name for saved spawn trees per session.
 	treesIndex = "_index.jsonl"
-	// Time layout for a kept spawn tree's file name: the second the tree finished
+	// Timestamp layout for saved spawn tree file names (tree finish time).
 	treeStamp = "20060102T150405"
 )
 
-// A spawnTree holds the subagents running in this process, in the order they were spawned.
+// spawnTree tracks active subagents in this process in spawn order.
 type spawnTree struct {
 	mu   memlock.Lock
 	live []*child
-	// Paused spawn trees, keyed by the run at the top of each tree. A paused tree refuses new subagents
+	// Paused spawn trees keyed by root run (paused trees reject new subagents).
 	paused map[*run]bool
-	// Short set numbers like set 2, keyed by session and then by delegation id
+	// Short set numbers (e.g. "set 2"), keyed by session then delegation ID.
 	sets map[string]map[string]int
-	// A warning about the cost of many parallel subagents was given
+	// Tracks whether the parallel-subagent cost warning has been emitted.
 	warned bool
 }
 
@@ -63,7 +63,7 @@ func (t *spawnTree) add(c *child) {
 	t.live = append(t.live, c)
 }
 
-// remove takes the finished subagent off the live list.
+// remove deletes a finished subagent from the live list.
 func (t *spawnTree) remove(c *child) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -72,7 +72,7 @@ func (t *spawnTree) remove(c *child) {
 	}
 }
 
-// Live subagent with the id, nil when none runs
+// find returns the live subagent with id, or nil if not running.
 func (t *spawnTree) find(id string) *child {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -84,7 +84,7 @@ func (t *spawnTree) find(id string) *child {
 	return nil
 }
 
-// Live subagent running the given session, nil when none does
+// bySession returns the live subagent running the given session, or nil if none matches.
 func (t *spawnTree) bySession(session string) *child {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -102,7 +102,7 @@ func (t *spawnTree) snapshot() []*child {
 	return slices.Clone(t.live)
 }
 
-// Refuses or allows new subagents in the spawn tree the session's run belongs to. Other trees keep their own state
+// setPaused pauses or resumes spawning new subagents for the tree containing r.
 func (t *spawnTree) setPaused(r *run, paused bool) bool {
 	top := r.root()
 	t.mu.Lock()
@@ -115,7 +115,7 @@ func (t *spawnTree) setPaused(r *run, paused bool) bool {
 	return paused
 }
 
-// Whether the spawn tree the run belongs to refuses new subagents
+// isPaused reports whether the spawn tree containing r is paused.
 func (t *spawnTree) isPaused(r *run) bool {
 	top := r.root()
 	t.mu.Lock()
@@ -123,7 +123,7 @@ func (t *spawnTree) isPaused(r *run) bool {
 	return t.paused[top]
 }
 
-// Run at the top of the spawn tree this run belongs to. A run with no parent is its own top
+// root returns the top-level run for r's spawn tree, returning r itself when it has no parent.
 func (r *run) root() *run {
 	if c := r.subagent(); c != nil {
 		return c.root()
@@ -131,8 +131,7 @@ func (r *run) root() *run {
 	return r
 }
 
-// receipts returns the receipt stream the work of the run writes through now: the stream of the subagent's own execution for the run of
-// a subagent, the stream of the running turn for a session's own agent, and nil while no turn of the run writes through one
+// receipts returns the active receipt stream for r (child stream for subagents, turn stream for root sessions, or nil).
 func (r *run) receipts() *workers.Stream {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -142,9 +141,8 @@ func (r *run) receipts() *workers.Stream {
 	return r.stream
 }
 
-// levels returns how many levels of subagents lie above the agent of the run: 0 for a session's own agent, 1 for its subagents. While the
-// run writes through a stream, the count is the one the store counts too, the reservations in the id of the execution the stream writes
-// under
+// levels returns r's nesting depth in the spawn tree (root sessions are 0, direct subagents are 1).
+// When writing through a receipt stream, depth is derived from the execution reservation depth in the store.
 func (r *run) levels() int {
 	if s := r.receipts(); s != nil {
 		return workers.Depth(s.At().Execution)
@@ -155,28 +153,26 @@ func (r *run) levels() int {
 	return 0
 }
 
-// treeLimit is what the settings of the session at the top of a spawn tree allow each agent of the tree: the subagents one agent runs at
-// once, and the levels of subagents below the session's own agent. Each is at least one
+// treeLimit defines per-tree concurrency and nesting depth caps from the root session's settings (each >= 1).
 type treeLimit struct {
 	children, depth int
 }
 
-// limitOf returns the limits of the spawn tree the run belongs to, read from the settings of the session at its top. A subagent never
-// raises the limits of its tree, whatever profile it runs on, and the store counts the reservations of every agent of the tree against
-// these limits
+// limitOf returns the spawn tree limits from the root session's settings.
+// Subagents inherit the root limits regardless of profile, matching store reservation enforcement.
 func (a *Agent) limitOf(r *run) treeLimit {
 	settings := a.settings(r.root())
 	return treeLimit{children: max(a.maxChildren(settings), 1), depth: maxSpawnDepth(settings)}
 }
 
-// Forgets the pause on a spawn tree after the agent released its top session
+// unpause clears the pause state for top after its session is released.
 func (t *spawnTree) unpause(top *run) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.paused, top)
 }
 
-// Short tag for a delegation within its session, like set 2. Tags count up in the order the session's delegations arrive
+// tag returns an incrementing label (e.g. "set 2") for delegation within session.
 func (t *spawnTree) tag(session, delegation string) string {
 	if delegation == "" {
 		return ""
@@ -196,9 +192,8 @@ func (t *spawnTree) tag(session, delegation string) string {
 	return fmt.Sprintf("set %d", n)
 }
 
-// Whether the subagent belongs to the session's spawn tree: the session started it, or a subagent below the session did, or a session in
-// the session's compression chain did. The owners above the subagent are walked first, so the chain is read only when none of them is
-// the session
+// owns reports whether subagent c belongs to session's spawn tree (directly, via descendants, or via compression lineage).
+// Direct ancestors are checked first so lineage is fetched only on miss.
 func (a *Agent) owns(c *child, session string, lineage func() []string) bool {
 	var owners []string
 	owner := c.owner
@@ -217,7 +212,7 @@ func (a *Agent) owns(c *child, session string, lineage func() []string) bool {
 	return slices.ContainsFunc(owners, func(held string) bool { return slices.Contains(chain, held) })
 }
 
-// Sessions in the compression chain the session belongs to, for subagents started before it continued in a new session
+// lineage returns session IDs in session's compression chain, covering subagents started before continuation.
 func (a *Agent) lineage(ctx context.Context, session string) []string {
 	store, err := a.store()
 	if err != nil {
@@ -230,17 +225,17 @@ func (a *Agent) lineage(ctx context.Context, session string) []string {
 	return chain
 }
 
-// Reads the session's compression chain from the store on first use and reuses it within a single call
+// ancestry memoizes the session's compression lineage for a single call.
 func (a *Agent) ancestry(ctx context.Context, session string) func() []string {
 	return sync.OnceValue(func() []string { return a.lineage(ctx, session) })
 }
 
-// Live subagents in the session's spawn tree, in spawn order
+// owned returns live subagents in session's spawn tree in spawn order.
 func (a *Agent) owned(ctx context.Context, session string) []*child {
 	return a.ownedBy(session, a.ancestry(ctx, session))
 }
 
-// Live subagents in the session's spawn tree, in spawn order. The lineage function supplies the compression chain, read once per call
+// ownedBy returns live subagents in session's spawn tree in spawn order using a memoized lineage lookup.
 func (a *Agent) ownedBy(session string, lineage func() []string) []*child {
 	var out []*child
 	for _, c := range a.tree.snapshot() {
@@ -251,7 +246,7 @@ func (a *Agent) ownedBy(session string, lineage func() []string) []*child {
 	return out
 }
 
-// A live subagent in the form the spawn tree lists
+// listed converts a live subagent to its API representation.
 func (c *child) listed() *agentv1.LiveSubagent {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -260,8 +255,7 @@ func (c *child) listed() *agentv1.LiveSubagent {
 		Transcript: c.transcript.path, SessionId: c.session(), TaskIndex: int32(c.index), TaskCount: int32(c.count)}
 }
 
-// Live subagents in the session's spawn tree, with the pause, the limits and the session's failed background delegations. A look that
-// never takes the session
+// Subagents returns live subagents, pause state, spawn limits, and failed background delegations without acquiring the session run.
 func (a *Agent) Subagents(ctx context.Context, session string) (*agentv1.SubagentsResponse, error) {
 	r := a.here(session)
 	if r == nil {
@@ -278,8 +272,7 @@ func (a *Agent) Subagents(ctx context.Context, session string) (*agentv1.Subagen
 	return a.subagentsOf(ctx, r, session), nil
 }
 
-// Live subagents in the spawn tree for the run's session, with the pause, the limits, the session's failed background delegations and
-// the subagents that wait for an automatic resume. The compression chain is read once for all of them, and only when one of them needs it
+// subagentsOf collects live, failed, and waiting subagents plus spawn limits for r, fetching lineage lazily once if needed.
 func (a *Agent) subagentsOf(ctx context.Context, r *run, session string) *agentv1.SubagentsResponse {
 	settings := a.settings(r)
 	limit := a.limitOf(r)
@@ -300,16 +293,14 @@ func (a *Agent) subagentsOf(ctx context.Context, r *run, session string) *agentv
 	return out
 }
 
-// Outcomes of a stop of a subagent from a window
+// Outcomes returned when interrupting a subagent from a client.
 const (
 	interruptRequested = "interrupt_requested"
 	interruptDismissed = "dismissed"
 	interruptRecorded  = "stop_recorded"
 )
 
-// Stops one subagent in the session's spawn tree, or cancels the automatic resume of one that waits for it. Reports whether it was still
-// running, and what the stop did: interrupt_requested for a running one, dismissed for one that waited to resume and no longer will,
-// stop_recorded for one whose continue of the session is starting, which then ends stopped, and empty for none of the session's
+// Interrupt stops a running subagent in session's spawn tree or cancels a waiting auto-resume, returning whether it was live and the outcome.
 func (a *Agent) Interrupt(ctx context.Context, session, id string) (bool, string) {
 	lineage := a.ancestry(ctx, session)
 	c := a.tree.find(id)
@@ -328,9 +319,7 @@ func (a *Agent) Interrupt(ctx context.Context, session, id string) (bool, string
 	return true, interruptRequested
 }
 
-// Sends the user's guidance to the running reply. The session's agent and every subagent under it read the guidance at their next step,
-// or only the subagent with the given id when one is given. Returns the reason when the guidance is refused, and a failure to reach the
-// session reads in the request's language
+// Steer sends steering guidance to the active reply (or a single subagent when id is non-empty), returning any refusal reason.
 func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, string) {
 	if text = strings.TrimSpace(text); text == "" {
 		return false, "Type a message to send to the agent first."
@@ -352,9 +341,7 @@ func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, stri
 	return a.steerOne(r, c, text)
 }
 
-// Tail returns the full live transcript of a subagent the session's spawn tree runs or ran, and false when the subagent did not leave one,
-// with the stored session the subagent runs or ran in last, empty when none is found, and whether it still runs. A client reads the
-// subagent's whole conversation through that session.
+// Tail returns the live transcript text, availability, latest child session ID, running state, and any lookup error for subagent id.
 func (a *Agent) Tail(ctx context.Context, session, id string) (string, bool, string, bool, error) {
 	path, child, running := "", "", false
 	lineage := a.ancestry(ctx, session)
@@ -376,8 +363,7 @@ func (a *Agent) Tail(ctx context.Context, session, id string) (string, bool, str
 	return strings.ToValidUTF8(string(data), "�"), true, child, running, nil
 }
 
-// transcriptOf returns the stored session a finished subagent of the session's spawn tree ran in last (childSession), and the live
-// transcript the subagent kept, which every segment of its conversation names. Both are empty when no such session is stored
+// transcriptOf returns the latest stored session ID and transcript path for a finished subagent, or empty strings if absent.
 func (a *Agent) transcriptOf(ctx context.Context, session, id string, lineage func() []string) (string, string, error) {
 	child, err := a.childSession(ctx, session, id, lineage)
 	if err != nil || child == "" {
@@ -397,34 +383,32 @@ func (a *Agent) transcriptOf(ctx context.Context, session, id string, lineage fu
 	return child, record.GetTranscriptPath(), nil
 }
 
-// treeFolder is the name rule for the folder in the spawn-trees folder where each session keeps its spawn trees: the session id itself
+// treeFolder validates session IDs used as directory names under spawn-trees.
 var treeFolder = sessions.Filename{}
 
-// treesRoot returns the spawn-trees folder in the profile folder, with a folder for each session that kept spawn trees
+// treesRoot returns the spawn-trees directory for profile.
 func treesRoot(cfg *config.Config, profile string) string {
 	return filepath.Join(cfg.ProfileDir(profile), "spawn-trees")
 }
 
-// treesDir returns the folder where the session keeps its spawn trees, and false when the session id can't be a folder name in the
-// spawn-trees folder: an empty id, the id ., and an id with a separator or a parent step
+// treesDir returns the session's spawn-trees directory and reports whether session is a valid directory name.
 func (a *Agent) treesDir(profile, session string) (string, bool) {
 	name, ok := treeFolder.For(session)
 	return filepath.Join(treesRoot(a.config, profile), name), ok
 }
 
-// treeFolders declares the spawn tree folder that each session keeps, so the folder and every tree in it go when a delete or a prune
-// removes the session. An archive keeps the folder
+// treeFolders registers per-session spawn-tree directories so delete/prune removes them while archive preserves them.
 type treeFolders struct{}
 
-// Stores returns an empty map, because the spawn tree folders do not keep sessions.
+// Stores returns nil because spawn-tree directories do not store sessions.
 func (treeFolders) Stores() map[string]sessions.Store { return nil }
 
-// Leaves returns the layout for the spawn tree folders in the profile that cfg sets.
+// Leaves returns the spawn-tree artifact layout for cfg's profile.
 func (treeFolders) Leaves(cfg *config.Config) []sessions.Artifacts {
 	return []sessions.Artifacts{{Dir: treesRoot(cfg, cfg.Profile()), Folders: []sessions.Filename{treeFolder}}}
 }
 
-// Keeps a finished spawn tree for the session. A tree saved again under the same time keeps its single index entry
+// SaveTree persists a finished spawn tree for session, updating any existing entry with the same timestamp.
 func (a *Agent) SaveTree(session string, tree *agentv1.SpawnTree) (string, error) {
 	r, err := a.run(session)
 	if err != nil {
@@ -433,8 +417,7 @@ func (a *Agent) SaveTree(session string, tree *agentv1.SpawnTree) (string, error
 	return a.saveTree(r, session, tree)
 }
 
-// Keeps a finished spawn tree for the run's session, in the folder of the profile that the store has for the session at the save. The
-// run's profile stands in when the store can't be read, and a session that the store does not have any more keeps no tree
+// saveTree writes the finished spawn tree to the session's current profile directory, falling back to r's profile if the store is unreadable.
 func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (string, error) {
 	if len(tree.GetSubagents()) == 0 {
 		return "", connect.NewError(connect.CodeInvalidArgument, "There were no subagents, so nothing was saved.")
@@ -443,9 +426,9 @@ func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (strin
 		return "", connect.NewError(connect.CodeInvalidArgument, "This session id can't be a folder name in the spawn-trees folder, so the subagent "+
 			"tree was not saved.")
 	}
-	// The run's profile is read before the hold, so no lock of the run is taken while a move waits for the save
+	// Read r's profile before taking the write lock so profile moves serialize cleanly.
 	profile := r.profileName()
-	// A move to another profile waits for the save, and the tree goes to the profile that has the session now
+	// Serialize against profile moves and write into the session's latest profile directory.
 	defer a.sessions.Writing()()
 	if store, err := a.store(); err == nil {
 		record, err := store.Get(a.ctx, session)
@@ -491,8 +474,7 @@ func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (strin
 	return path, nil
 }
 
-// Spawn trees kept for the session, or for every session in its profile, newest first, with a subagent count for each tree. A look that
-// never takes the session, reading the store under the caller's context
+// Trees lists saved spawn trees (and subagent counts) for the session or entire profile, newest first, without locking the session.
 func (a *Agent) Trees(ctx context.Context, session string, every bool, limit int) ([]*agentv1.SpawnTree, []int32, error) {
 	r := a.here(session)
 	if r == nil {
@@ -510,11 +492,10 @@ func (a *Agent) Trees(ctx context.Context, session string, every bool, limit int
 	return trees, counts, nil
 }
 
-// A kept spawn tree file found by a listing: its path, the result of one look at it, the second its name gives for the tree's finish,
-// and its listing after the file is read
+// treeFile holds metadata for one saved spawn-tree file during listing.
 type treeFile struct {
 	path string
-	// Version of the file and whether it is settled (fsx.Settled), from one look before it is read
+	// Cached file version and settle state (fsx.Settled) prior to reading.
 	version string
 	settled bool
 	stamp   time.Time
@@ -523,11 +504,8 @@ type treeFile struct {
 	listing *treeListing
 }
 
-// Spawn trees kept for the run's session, or for every session in its profile, newest first, with a subagent count for each tree. A file
-// is read only when no listing kept from an earlier read matches its current version, and only when its tree may make the list. SaveTree
-// gives each file the name of the second its tree finished, so files are taken newest name first. Once the list is full, a file named
-// for a second that ends before the oldest listed tree finished is skipped. When a read tree's finish time differs from its file name,
-// the names can't be trusted, and every file is read
+// treesOf lists saved spawn trees for the session or profile, newest first, with subagent counts.
+// Uncached files are scanned newest-filename-first and early-stopped once limit is met, falling back to a full scan if any filename timestamp mismatches its tree.
 func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agentv1.SpawnTree, []int32) {
 	profile := r.profileName()
 	root := treesRoot(a.config, profile)
@@ -544,13 +522,13 @@ func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agent
 			}
 		}
 	}
-	// Without a limit, every kept tree is listed
+	// Treat non-positive limits as unlimited.
 	if limit <= 0 {
 		limit = math.MaxInt
 	}
 	call := a.listings.begin()
 	defer a.listings.end(call)
-	// Every file in the order the folders and their names give, which orders the trees that finished at the same time
+	// Preserve directory/filename scan order for deterministic tie-breaking.
 	var files []*treeFile
 	for _, dir := range dirs {
 		paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -567,7 +545,7 @@ func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agent
 			files = append(files, file)
 		}
 	}
-	// Finish times of the trees known so far, newest first, up to the list's limit
+	// Finish timestamps of trees seen so far, newest first, capped at limit.
 	var newest []time.Time
 	known := func(tree *agentv1.SpawnTree) {
 		finished := tree.GetFinished().AsTime()
@@ -577,7 +555,7 @@ func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agent
 		}
 	}
 	misnamed := false
-	// Whether the tree read from a file named for a second finished in another
+	// Reports whether a timestamped file's tree finished in a different second than its filename.
 	wrong := func(file *treeFile) bool {
 		return file.named && file.listing.tree.GetFinished().AsTime().UTC().Format(treeStamp) != file.name
 	}
@@ -619,7 +597,7 @@ func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agent
 	return trees, counts
 }
 
-// Parses the second a kept tree's file name gives for its finish, with the name itself. False when the name is not a time in that layout
+// stampOf parses the finish timestamp from a saved tree's filename.
 func stampOf(path string) (time.Time, string, bool) {
 	name := strings.TrimSuffix(filepath.Base(path), ".json")
 	at, err := time.Parse(treeStamp, name)
@@ -629,28 +607,27 @@ func stampOf(path string) (time.Time, string, bool) {
 	return at, name, true
 }
 
-// Listing count past which a call drops the listings it did not look at
+// Maximum cached tree listings before unreferenced entries are evicted.
 const treeListingsKept = 1024
 
-// A kept spawn tree in the form the list shows, read from its file, with the size and time the file had at that read
+// treeListing caches a parsed tree summary (without subagents) for a specific file version.
 type treeListing struct {
 	version string
-	// The tree without its subagents, and the subagent count. nil when the file has no readable tree
+	// Tree summary without subagents, plus its subagent count (tree is nil if unreadable).
 	tree  *agentv1.SpawnTree
 	count int32
-	// Call that last looked at it
+	// Most recent listing call ID that touched this entry.
 	seen uint64
 }
 
-// Listings read so far, by file path. A listing stays valid while its file keeps the version it had at the read. Only listings of
-// settled files are kept
+// treeListings caches settled tree summaries by file path until their file version changes.
 type treeListings struct {
 	mu    memlock.Lock
 	files map[string]*treeListing
 	calls uint64
 }
 
-// Number of a call that lists kept trees
+// begin allocates a sequence ID for a tree listing scan.
 func (l *treeListings) begin() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -658,8 +635,7 @@ func (l *treeListings) begin() uint64 {
 	return l.calls
 }
 
-// The file's kept listing, when it was read at the version found now. nil when no listing was kept for that version, or the file changed
-// a moment ago
+// kept returns the cached listing for path if settled and matching version, or nil.
 func (l *treeListings) kept(call uint64, path, version string, settled bool) *treeListing {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -671,7 +647,7 @@ func (l *treeListings) kept(call uint64, path, version string, settled bool) *tr
 	return k
 }
 
-// Reads what the file lists as, kept under the version the look at it found when the file is settled
+// read parses path and caches the listing if settled.
 func (l *treeListings) read(call uint64, path, version string, settled bool) *treeListing {
 	k := &treeListing{version: version, seen: call}
 	if tree, err := readTree(path); err == nil {
@@ -691,7 +667,7 @@ func (l *treeListings) read(call uint64, path, version string, settled bool) *tr
 	return k
 }
 
-// Drops the listings the call did not look at, once more files are kept than the cap allows
+// end evicts cached entries untouched by call once the cache exceeds treeListingsKept.
 func (l *treeListings) end(call uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -717,7 +693,7 @@ func readTree(path string) (*agentv1.SpawnTree, error) {
 	return tree, nil
 }
 
-// Loads a kept spawn tree in the profile. A path outside the profile's spawn trees is refused
+// LoadTree reads a saved spawn tree after verifying the path stays within profile's spawn-trees directory.
 func (a *Agent) LoadTree(profile, path string) (*agentv1.SpawnTree, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -736,7 +712,7 @@ func (a *Agent) LoadTree(profile, path string) (*agentv1.SpawnTree, error) {
 	return tree, nil
 }
 
-// Depth of the spawn tree the settings allow, never below one
+// maxSpawnDepth returns the configured maximum subagent depth, clamped to >= 1.
 func maxSpawnDepth(settings *config.Config) int {
 	n := settings.GetInt(delegationconfig.MaxSpawnDepth)
 	if n < 1 {
@@ -746,7 +722,7 @@ func maxSpawnDepth(settings *config.Config) int {
 	return n
 }
 
-// Most subagents per call, and most background delegations at once, that the settings allow. The setting is at least one
+// maxChildren returns the configured maximum concurrent subagents and background delegations (>= 1).
 func maxChildren(settings *config.Config) int {
 	return settings.GetInt(delegationconfig.MaxConcurrent)
 }
@@ -759,8 +735,7 @@ func (s *service) Subagents(ctx context.Context, request *agentv1.SubagentsReque
 	return s.agent.subagentsOf(ctx, r, request.GetSessionId()), nil
 }
 
-// Stops one subagent in the session, or cancels the automatic resume of one that waits for it. Only the process running the session runs
-// its subagents; where no process runs it, only a waiting one is left to cancel, which the store does
+// Interrupt stops a live subagent or dismisses a waiting auto-resume, using the store when another process owns the session.
 func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptRequest) (*agentv1.InterruptResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
@@ -776,7 +751,7 @@ func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptReque
 	return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
 }
 
-// Sends guidance to the reply running in the session: refused where another process runs it, as only that process runs its reply
+// Steer sends steering guidance to the active reply, rejecting the call when another process owns the session.
 func (s *service) Steer(ctx context.Context, request *agentv1.SteerRequest) (*agentv1.SteerResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
@@ -800,7 +775,7 @@ func (s *service) Pause(ctx context.Context, request *agentv1.PauseRequest) (*ag
 		return nil, err
 	}
 	paused := s.agent.tree.setPaused(r, request.GetPaused())
-	// A resume the pause held back may start now
+	// Unpause any auto-resume queued while paused.
 	if !paused {
 		s.agent.async.auto.freed()
 	}

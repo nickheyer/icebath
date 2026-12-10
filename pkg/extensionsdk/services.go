@@ -13,26 +13,24 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Service that answers web searches, reads pages, or both
+// WebBackend registers a web search and/or URL content extraction service.
 type WebBackend struct {
-	// As the web search setting names it
-	Name  string
-	Title string
-	About string
-	// Variables it needs set before it counts as set up
+	Name    string
+	Title   string
+	About   string
 	Needs   []string
 	Search  func(ctx context.Context, query string, limit int) ([]Hit, error)
 	Extract func(ctx context.Context, urls []string, format string) ([]Page, error)
 }
 
-// One result of a search
+// Hit represents a single web search result.
 type Hit struct {
 	Title       string
 	URL         string
 	Description string
 }
 
-// One page read, or why it could not be
+// Page represents extracted content (or an extraction error) for a URL.
 type Page struct {
 	URL     string
 	Title   string
@@ -46,7 +44,7 @@ func (b WebBackend) bind() (*binding, error) {
 		return nil, err
 	}
 	if b.Search == nil && b.Extract == nil {
-		return nil, fmt.Errorf("web backend %s neither searches nor reads pages", name)
+		return nil, fmt.Errorf("web backend %s must provide Search, Extract, or both", name)
 	}
 	spec := &protocolv1.WebBackend{Name: name, Title: b.Title, About: b.About, Search: b.Search != nil, Extract: b.Extract != nil,
 		Needs: variables(b.Needs)}
@@ -83,12 +81,12 @@ func (b WebBackend) bind() (*binding, error) {
 	}}, nil
 }
 
-// Store the variables of a profile can come from
+// SecretStore registers an external secret provider for resolving profile environment variables.
 type SecretStore struct {
 	Name  string
 	Title string
 	About string
-	// Values by variable of the names a profile asks for, every one it has when none are named
+	// Fetch resolves the requested variable names, or all available variables when names is empty.
 	Fetch func(ctx context.Context, names []string) (map[string]string, error)
 }
 
@@ -98,7 +96,7 @@ func (s SecretStore) bind() (*binding, error) {
 		return nil, err
 	}
 	if s.Fetch == nil {
-		return nil, fmt.Errorf("secret store %s has no fetch function", name)
+		return nil, fmt.Errorf("secret store %s is missing a Fetch function", name)
 	}
 	spec := &protocolv1.SecretStore{Name: name, Title: s.Title, About: s.About}
 	return &binding{noun: "secret store", key: name, spec: spec, serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
@@ -111,41 +109,35 @@ func (s SecretStore) bind() (*binding, error) {
 	}}, nil
 }
 
-// Engine that hears a wake word in 16 kHz mono speech
+// WakeEngine registers a 16 kHz mono wake-word detector backend.
 type WakeEngine struct {
 	Name  string
 	Title string
 	About string
 	Needs []string
-	// Hears any phrase it is given, rather than those of its own model files
+	// Open indicates the detector accepts arbitrary phrases rather than fixed model files.
 	Open bool
-	// Detector of the wake settings, closed when icebath closes it, the engine is disposed or the extension unloads
-	New func(ctx context.Context, wake Wake) (Hotword, error)
+	New  func(ctx context.Context, wake Wake) (Hotword, error)
 }
 
-// Wake settings a detector is made with
+// Wake configures wake-word detection parameters for WakeEngine.New.
 type Wake struct {
-	Phrase string
-	// From 0 to 1, higher catching more
+	Phrase      string
 	Sensitivity float64
-	// Frames over threshold in a row that fire
-	Frames int
-	// Phrases of the other profiles that listen, each heard too
-	Profiles []WakePhrase
+	Frames      int
+	Profiles    []WakePhrase
 }
 
+// WakePhrase pairs a profile name with its wake phrase.
 type WakePhrase struct {
 	Profile string
 	Phrase  string
 }
 
-// Detector of a wake word over frames of 16 kHz samples
+// Hotword detects wake words across fixed-length 16 kHz PCM frames.
 type Hotword interface {
-	// Samples of each frame it hears
 	FrameLength() int
-	// Whether the frame completes the wake word, and the phrase and profile it heard when it does
 	Process(frame []int16) (fired bool, phrase, profile string, err error)
-	// Forgets what it heard
 	Reset() error
 	Close()
 }
@@ -156,7 +148,7 @@ func (e WakeEngine) bind() (*binding, error) {
 		return nil, err
 	}
 	if e.New == nil {
-		return nil, fmt.Errorf("wake engine %s has no function that makes its detector", name)
+		return nil, fmt.Errorf("wake engine %s is missing a New function", name)
 	}
 	spec := &protocolv1.WakeEngine{Name: name, Title: e.Title, About: e.About, Open: e.Open, Needs: variables(e.Needs)}
 	made := &detectors{open: map[string]Hotword{}}
@@ -174,13 +166,13 @@ func (e WakeEngine) bind() (*binding, error) {
 					return nil, err
 				}
 				if detector == nil {
-					return nil, fmt.Errorf("wake engine %s did not return a detector", name)
+					return nil, fmt.Errorf("wake engine %s returned a nil detector", name)
 				}
-				// A detector icebath refuses or stopped waiting for is never closed by icebath, so it is closed here
+				// Close detectors rejected before registration because icebath will not track them.
 				frames := detector.FrameLength()
 				if frames <= 0 {
 					detector.Close()
-					return nil, fmt.Errorf("the detector from wake engine %s has no frame length", name)
+					return nil, fmt.Errorf("detector from wake engine %s returned non-positive FrameLength %d", name, frames)
 				}
 				if err := ctx.Err(); err != nil {
 					detector.Close()
@@ -188,7 +180,7 @@ func (e WakeEngine) bind() (*binding, error) {
 				}
 				handle, ok := made.add(detector)
 				if !ok {
-					return nil, fmt.Errorf("wake engine %s was disposed or the extension unloaded", name)
+					return nil, fmt.Errorf("wake engine %s was disposed or extension unloaded", name)
 				}
 				return &protocolv1.Detector{Handle: handle, FrameLength: count(frames)}, nil
 			case *protocolv1.WakeFrame:
@@ -221,16 +213,13 @@ func (e WakeEngine) bind() (*binding, error) {
 		}}, nil
 }
 
-// Detectors a wake engine made, by handle
 type detectors struct {
-	mu   sync.Mutex
-	made int
-	open map[string]Hotword
-	// The engine was disposed or the extension unloaded, so a detector made late is closed at once
+	mu     sync.Mutex
+	made   int
+	open   map[string]Hotword
 	closed bool
 }
 
-// Keeps a detector under a handle of its own, false when the detectors were closed and it was closed with them
 func (d *detectors) add(detector Hotword) (string, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -250,22 +239,20 @@ func (d *detectors) get(handle string) (Hotword, error) {
 	if detector, ok := d.open[handle]; ok {
 		return detector, nil
 	}
-	return nil, wire.Unknown("no detector is open as %s", handle)
+	return nil, wire.Unknown("detector %s is not open", handle)
 }
 
-// Detector of the handle, no longer kept
 func (d *detectors) take(handle string) (Hotword, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	detector, ok := d.open[handle]
 	if !ok {
-		return nil, wire.Unknown("no detector is open as %s", handle)
+		return nil, wire.Unknown("detector %s is not open", handle)
 	}
 	delete(d.open, handle)
 	return detector, nil
 }
 
-// Closes every detector open
 func (d *detectors) close() {
 	d.mu.Lock()
 	open := d.open

@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: Stable release tag to propose
+        description: Stable release tag to submit
         type: string
         required: true
     secrets:
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable release tag to propose, the latest release when empty
+        description: Stable release tag to submit (defaults to latest release)
         type: string
 
 permissions:
@@ -38,25 +38,25 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Resolve the release
+      - name: Resolve release
         id: resolve
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           tag=${INPUT_TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
           [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-            || { echo "::error::$tag is no stable release tag vX.Y.Z, and only stable releases go to Termux"; exit 1; }
+            || { echo "::error::$tag: expected stable vX.Y.Z tag for Termux"; exit 1; }
           facts=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease -q '"\(.isDraft) \(.isPrerelease)"')
-          [ "$facts" = "false false" ] || { echo "::error::$tag is a draft or a prerelease, and only published stable releases go to Termux"; exit 1; }
+          [ "$facts" = "false false" ] || { echo "::error::$tag: draft or prerelease; Termux requires published stable release"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Require a release run of the tag that succeeded
+      - name: Require successful release workflow run
         if: github.event_name == 'workflow_dispatch'
         env:
           TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           green=$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml -b "$TAG" --json conclusion \
             -q '[.[] | select(.conclusion == "success")] | length')
-          [ "$green" -ge 1 ] || { echo "::error::no release run of $TAG succeeded; run its failed jobs again first"; exit 1; }
+          [ "$green" -ge 1 ] || { echo "::error::$TAG: no successful release workflow run found; rerun failed jobs first"; exit 1; }
 
   build:
     needs: release
@@ -88,28 +88,27 @@ jobs:
         with:
           go-version-file: icebath/go.mod
           cache: false
-      - name: Render the recipe into termux-packages
+      - name: Render Termux package recipe
         run: sh icebath/packaging/termux/render.sh "$TAG" termux-packages/packages/icebath
-      - name: Build the package for ${{ matrix.arch }} with Termux's builder
+      - name: Build Termux package for ${{ matrix.arch }}
         working-directory: termux-packages
         run: ./scripts/run-docker.sh ./build-package.sh -i -a "${{ matrix.arch }}" icebath
-      - name: Check what the package holds
+      - name: Verify package contents
         env:
           MACHINE: ${{ matrix.machine }}
         run: |
           deb=$(ls termux-packages/output/icebath_*_"${{ matrix.arch }}".deb)
-          # Listed into a file and read there: piped into grep -q, dpkg-deb is cut off when grep leaves at its match, and fails the step
+          # Write listing to a file to avoid SIGPIPE from grep -q closing pipe early.
           dpkg-deb -c "$deb" > "$RUNNER_TEMP/listing"
           grep -q '\./data/data/com\.termux/files/usr/bin/icebath$' "$RUNNER_TEMP/listing" \
-            || { echo "::error::$deb holds no bin/icebath under Termux's prefix"; exit 1; }
+            || { echo "::error::$deb missing bin/icebath under Termux prefix"; exit 1; }
           dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
           program=$RUNNER_TEMP/deb/data/data/com.termux/files/usr/bin/icebath
           file -b "$program" | grep -Eq "ELF .*($MACHINE)" || { echo "::error::$program is $(file -b "$program")"; exit 1; }
-          # The recipe gives the program its version and commit as install.built takes them, which a program built with -trimpath
-          # carries in its bytes and not in its build info
+          # Recipe embeds version and commit via -X install.built, so check binary strings rather than Go build info.
           commit=$(git -C icebath rev-parse HEAD)
           grep -aqF "icebath-build,$TAG,$commit," "$program" \
-            || { echo "::error::$program does not name $TAG at $commit"; go version -m "$program"; exit 1; }
+            || { echo "::error::$program missing embedded version for $TAG at $commit"; go version -m "$program"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: termux-${{ env.TAG }}-${{ matrix.arch }}
@@ -126,9 +125,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      - name: Render the recipe
+      - name: Render Termux package recipe
         run: sh packaging/termux/render.sh "$TAG" "$RUNNER_TEMP/termux"
-      - name: Propose the recipe to termux/termux-packages
+      - name: Submit recipe PR to termux/termux-packages
         env:
           TERMUX_TOKEN: ${{ secrets.TERMUX_TOKEN || secrets.WINGET_TOKEN }}
         run: sh packaging/termux/submit.sh "$RUNNER_TEMP/termux"

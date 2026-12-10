@@ -1,8 +1,4 @@
-// Package msgraph is icebath's one way to Microsoft Graph: the app registration a profile reaches it with (its own settings, otherwise the
-// sign-in a chat app of the same organisation keeps), the subscriptions every feature asks for, made and renewed before Graph ends them and
-// made again when Graph removes them, and the one receiver of the change notifications Graph posts, which checks each against the secret of
-// its subscription, takes it once, decrypts the resource data it carries and hands it to the feature the subscription is for. The host
-// names no feature: what a feature subscribes to and what it does with what comes is a registrant
+// Package msgraph manages Microsoft Graph authentication, subscription lifecycle, and encrypted webhook notification delivery.
 package msgraph
 
 import (
@@ -18,38 +14,35 @@ import (
 	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
-// One subscription a feature keeps for a profile
+// Want declares a Graph subscription requested by a feature for a profile.
 type Want struct {
-	// Who it is for, unique within the profile and the same from one look to the next, the feature first: "teams_pipeline:<resource>",
-	// "webhook:<name>:<resource>"
+	// Unique owner identifier within the profile, e.g. "teams_pipeline:<resource>" or "webhook:<name>:<resource>".
 	Owner string
-	// What a user calls what it is for, such as "Teams meetings" or "the webhook mail"
+	// Human-readable label shown in status and diagnostics.
 	Title string
-	// Resource of Graph as Graph names it, without Graph's address: communications/onlineMeetings/getAllTranscripts
+	// Relative Graph resource path, e.g. "communications/onlineMeetings/getAllTranscripts".
 	Resource string
-	// Kinds of change it tells of, Graph's own choice for the resource when none
+	// Change types to monitor; defaults to Graph's default for the resource when empty.
 	Changes []string
-	// The changed resource comes with each notification, encrypted for this computer
+	// Whether notifications include encrypted resource data.
 	Data bool
 }
 
-// A feature that keeps subscriptions of Microsoft Graph
+// Registrant declares Microsoft Graph subscriptions required by a feature.
 type Registrant interface {
-	// Subscriptions the feature keeps for the profile of the settings, none while it is off. Read quickly, no I/O
+	// Wants returns active subscriptions needed for cfg; must be fast and avoid I/O.
 	Wants(cfg *config.Config) []Want
 }
 
-// Registrant that takes the notifications of its subscriptions
+// Taker processes incoming notifications for its owned subscriptions.
 type Taker interface {
-	// Takes the notifications of the subscription of the owner, each checked against its secret, taken once and its resource data
-	// decrypted. The news that Graph removed it or could not deliver some of it among them, with Lifecycle set. An error is answered to
-	// Graph as a failure, which posts them again later, so take quickly: Graph waits three seconds, and what takes longer goes on after
+	// Take handles verified, deduplicated notifications and lifecycle events. Returning an error causes Graph to retry delivery.
 	Take(ctx context.Context, cfg *config.Config, owner string, notifications []graph.Notification) error
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Graph host when nested, or nil on the root host.
 	host *Graph
 }
 
@@ -57,12 +50,12 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins reach Microsoft Graph
+// Host returns the parent Graph host for a nested registry.
 func (r *Registry) Host() *Graph {
 	return r.host
 }
 
-// Subscriptions every registrant keeps for the profile of the settings, in the order they were registered
+// Wants returns all requested subscriptions across registrants in registration order.
 func (r *Registry) Wants(cfg *config.Config) []Want {
 	var wants []Want
 	for _, registrant := range r.registrants {
@@ -71,7 +64,7 @@ func (r *Registry) Wants(cfg *config.Config) []Want {
 	return wants
 }
 
-// Every registrant, those of nested registries in their place
+// all flattens nested registries into a single slice of registrants.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
 	for _, registrant := range r.registrants {
@@ -84,8 +77,7 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// The registrant that keeps the owner's subscription for the profile now and takes its notifications, with what it wants of it; false
-// when no registrant keeps one of the owner
+// taker returns the Taker and Want matching owner in cfg.
 func (r *Registry) taker(cfg *config.Config, owner string) (Taker, Want, bool) {
 	for _, registrant := range r.all() {
 		taker, ok := registrant.(Taker)
@@ -98,16 +90,16 @@ func (r *Registry) taker(cfg *config.Config, owner string) (Taker, Want, bool) {
 	return nil, Want{}, false
 }
 
-// What happened at the receiver or the keeper, as monitoring is told it
+// Told reports a notification or subscription upkeep event for monitoring.
 type Told struct {
-	// notification, subscribed, renewed, removed or failed
+	// Event category: notification, subscribed, renewed, removed, or failed.
 	Kind string
-	// For a notification: what became of it, accepted, duplicate, refused, other or undecrypted. For the rest the resource's kind
+	// Outcome for notifications (accepted, duplicate, refused, other, undecrypted) or feature name for upkeep.
 	Outcome string
 	Count   int
 }
 
-// Kinds of what happened
+// Told event kinds emitted by Graph.
 const (
 	ToldNotification = "notification"
 	ToldSubscribed   = "subscribed"
@@ -116,15 +108,14 @@ const (
 	ToldFailed       = "failed"
 )
 
-// Counts of what the receiver took of a profile since this process started
+// Counts tracks notification delivery outcomes per profile since process start.
 type Counts struct {
 	Accepted, Duplicates, Refused, Other, Undecrypted int64
-	// When it last took a notification
+	// Timestamp of the last accepted notification.
 	Last time.Time
 }
 
-// Microsoft Graph for every profile: the client of each app registration, the keeper of the subscriptions and the receiver of the
-// notifications
+// Graph coordinates Microsoft Graph API clients, subscription maintenance, and notification handling across profiles.
 type Graph struct {
 	Registry
 	config *config.Config
@@ -132,7 +123,7 @@ type Graph struct {
 	tokens *tokens
 
 	mu sync.Mutex
-	// Signing keys of Microsoft's identity platform, and when they were fetched
+	// Cached Microsoft identity signing keys and fetch timestamp.
 	keys    graph.Keys
 	keysAt  time.Time
 	counts  map[string]*Counts
@@ -149,7 +140,7 @@ func New(cfg *config.Config, chats *gateway.Gateway) *Graph {
 	return g
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant and binds nested registries to this Graph host.
 func (g *Graph) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = g
@@ -157,7 +148,7 @@ func (g *Graph) Register(registrant Registrant) {
 	g.Registry.Register(registrant)
 }
 
-// Hands over what tells monitoring what happened at the receiver and the keeper
+// Telling sets the callback used to forward telemetry events.
 func (g *Graph) Telling(tell func(Told)) {
 	g.told.Store(&tell)
 }
@@ -168,7 +159,7 @@ func (g *Graph) tell(told Told) {
 	}
 }
 
-// Has the keeper look at the subscriptions of every profile now, such as after a feature asked for one
+// Wake triggers an immediate subscription reconciliation pass.
 func (g *Graph) Wake() {
 	select {
 	case g.wake <- struct{}{}:
@@ -176,7 +167,7 @@ func (g *Graph) Wake() {
 	}
 }
 
-// Counts of what the receiver took of each profile since this process started
+// Counted returns per-profile notification counters since process start.
 func (g *Graph) Counted() map[string]Counts {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -187,7 +178,7 @@ func (g *Graph) Counted() map[string]Counts {
 	return out
 }
 
-// Adds what a batch came to to the counts of the profile
+// count increments notification counters and emits telemetry events.
 func (g *Graph) count(profile string, received graph.Received, undecrypted int) {
 	g.mu.Lock()
 	counts := g.counts[profile]
@@ -212,12 +203,12 @@ func (g *Graph) count(profile string, received graph.Received, undecrypted int) 
 	}
 }
 
-// Whether any registrant keeps subscriptions of the profile now, or the profile keeps any still to be let go of
+// Used reports whether cfg has any active subscription wants or stored subscriptions.
 func (g *Graph) Used(cfg *config.Config) bool {
 	return len(g.Registry.Wants(cfg)) > 0 || len(g.Kept(cfg, "")) > 0
 }
 
-// The feature an owner is of: the word before its first colon
+// Feature returns the feature prefix before the first colon in owner.
 func Feature(owner string) string {
 	feature, _, _ := strings.Cut(owner, ":")
 	return feature

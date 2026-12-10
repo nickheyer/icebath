@@ -18,9 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// variablesPage opens the variables that a store fills from its references, with a row per variable and its reference text verbatim. Enter
-// changes the reference, alt+n adds a variable in two steps (its name, then its reference), rename renames a variable in place, and ctrl+d
-// removes a variable after a question
+// variablesPage opens the mapped variables view for a store.
 func (p *page) variablesPage(name string) tea.Cmd {
 	source := p.find(name)
 	if source == nil {
@@ -53,7 +51,7 @@ func (p *page) variablesPage(name string) tea.Cmd {
 			if i >= len(bindings) {
 				return []string{"Fill another variable from " + label + "."}
 			}
-			return []string{"Filled from " + bindings[i].GetReference() + " each time icebath starts, while " + label + " is on."}
+			return []string{"Loaded from " + bindings[i].GetReference() + " on startup while " + label + " is enabled."}
 		},
 		Free: map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -85,8 +83,8 @@ func (p *page) variablesPage(name string) tea.Cmd {
 					return nil
 				}
 				variable := bindings[i].GetVariable()
-				question := cards.Question{Text: "Stop filling " + variable + " from " + label + "? Its reference leaves the settings, and the item in " +
-					label + " stays.", Verb: "Remove", Deletes: true}
+				question := cards.Question{Text: "Stop loading " + variable + " from " + label + "? This removes the reference from settings without deleting the item in " +
+					label + ".", Verb: "Remove", Deletes: true}
 				l.Confirm(question, func() tea.Cmd {
 					return p.change(func() (*secretsv1.ChangeResponse, error) {
 						return p.service.Unbind(p.kit.Env.Ctx, &secretsv1.UnbindRequest{Profile: p.profile, Name: name, Variable: variable})
@@ -100,13 +98,11 @@ func (p *page) variablesPage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// referenceField returns the store reference field with the reference text verbatim. Its help line explains where the store keeps values,
-// and its check accepts text that starts with the store scheme. Text that refers to a variable as ${NAME} also passes, and the store checks
-// that text itself
+// referenceField creates a form field for a store reference, accepting store URI prefixes or ${NAME} references.
 func referenceField(source *secretsv1.Source, value string) cards.Field {
 	scheme := source.GetScheme() + "://"
 	return cards.Field{ID: "reference", Label: "Reference", Value: value, Required: true,
-		Help: strings.TrimSpace("Where " + source.GetLabel() + " keeps the value. " + source.GetFind()),
+		Help: strings.TrimSpace("Location in " + source.GetLabel() + ". " + source.GetFind()),
 		Check: func(typed string) string {
 			if typed = strings.TrimSpace(typed); !strings.HasPrefix(typed, scheme) && !config.Referencing(typed) {
 				return scheme + "..."
@@ -115,8 +111,7 @@ func referenceField(source *secretsv1.Source, value string) cards.Field {
 		}}
 }
 
-// addVariable adds a variable that the store fills: its name, then its reference. The variable is saved only after the reference passes the
-// check
+// addVariable prompts for a variable name and reference, then validates and saves the binding.
 func (p *page) addVariable(name string, view *cards.List) tea.Cmd {
 	source := p.find(name)
 	if source == nil {
@@ -124,14 +119,14 @@ func (p *page) addVariable(name string, view *cards.List) tea.Cmd {
 	}
 	f := p.kit.Flow(p.hub, "Add a variable")
 	variable := cards.Field{ID: "variable", Label: "Variable", Required: true,
-		Help: "The name of the variable " + source.GetLabel() + " fills.",
+		Help: "Name of the variable to populate from " + source.GetLabel() + ".",
 		Check: func(typed string) string {
 			typed = strings.TrimSpace(typed)
 			switch {
 			case !config.EnvName(typed):
 				return "letters, digits and underscores"
 			case slices.ContainsFunc(source.GetBindings(), func(b *secretsv1.Binding) bool { return b.GetVariable() == typed }):
-				return source.GetLabel() + " fills " + typed + " already."
+				return source.GetLabel() + " already sets " + typed + "."
 			}
 			return ""
 		}}
@@ -154,9 +149,7 @@ func (p *page) addVariable(name string, view *cards.List) tea.Cmd {
 	})
 }
 
-// renameVariable asks for a new name for a variable that the store fills and saves it after the check. The settings rename the entry in
-// place, like any table entry, so it keeps its place in the settings file, its comments and its reference text, and the store fills the
-// variable under the new name after that. The page sends the table with every reference verbatim and only that one name changed
+// renameVariable prompts for a new variable name and renames the YAML key in place.
 func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *cards.List) tea.Cmd {
 	source := p.find(name)
 	if source == nil {
@@ -164,7 +157,7 @@ func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *car
 	}
 	label, variable := source.GetLabel(), binding.GetVariable()
 	field := cards.Field{ID: "variable", Label: "Variable", Value: variable, Required: true, Select: true,
-		Help: "The new name of the variable " + label + " fills.",
+		Help: "New name for the variable populated by " + label + ".",
 		Check: func(typed string) string {
 			return checkRename(source, variable, typed)
 		}}
@@ -182,7 +175,7 @@ func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *car
 			if _, err := p.settings.Set(p.kit.Env.Ctx, request); err != nil {
 				return nil, err
 			}
-			return &secretsv1.ChangeResponse{Note: label + " fills " + renamed + " in place of " + variable + " now."}, nil
+			return &secretsv1.ChangeResponse{Note: label + " now maps " + renamed + " instead of " + variable + "."}, nil
 		}, func() tea.Cmd {
 			if now := p.find(name); now != nil {
 				view.Select(slices.IndexFunc(now.GetBindings(), func(b *secretsv1.Binding) bool { return b.GetVariable() == renamed }))
@@ -192,21 +185,19 @@ func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *car
 	})
 }
 
-// checkRename explains why the typed name cannot replace the variable name: the typed name is not a valid variable name, or the store
-// already fills a variable with that name. It returns an empty string when the typed name is fine
+// checkRename validates a proposed variable rename, returning an error message or "".
 func checkRename(source *secretsv1.Source, variable, typed string) string {
 	typed = strings.TrimSpace(typed)
 	switch {
 	case !config.EnvName(typed):
-		return "A variable name has only letters, digits and underscores, and starts with a letter."
+		return "Variable names must start with a letter and contain only letters, digits, and underscores."
 	case typed != variable && slices.ContainsFunc(source.GetBindings(), func(b *secretsv1.Binding) bool { return b.GetVariable() == typed }):
-		return source.GetLabel() + " fills " + typed + " already."
+		return source.GetLabel() + " already sets " + typed + "."
 	}
 	return ""
 }
 
-// renamedTable returns the store variables as YAML with one variable renamed and every reference verbatim. The settings apply that table by
-// renaming that one entry in place
+// renamedTable serializes bindings as YAML with variable renamed, preserving all reference strings verbatim.
 func renamedTable(bindings []*secretsv1.Binding, variable, renamed string) (string, error) {
 	table := make(map[string]any, len(bindings))
 	for _, each := range bindings {
@@ -220,7 +211,7 @@ func renamedTable(bindings []*secretsv1.Binding, variable, renamed string) (stri
 	return string(text), err
 }
 
-// changeReference asks for a new reference for a variable that the store fills and saves it after the check
+// changeReference prompts to update an existing variable's store reference.
 func (p *page) changeReference(name string, binding *secretsv1.Binding) tea.Cmd {
 	source := p.find(name)
 	if source == nil {

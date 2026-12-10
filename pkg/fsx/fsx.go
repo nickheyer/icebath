@@ -1,4 +1,4 @@
-// File system steps every part of icebath takes the same way: lock files, whole file writes, copies, and the questions asked of a path
+// Package fsx provides shared filesystem utilities: atomic writes, advisory locks, path resolution, and directory operations.
 package fsx
 
 import (
@@ -13,21 +13,19 @@ import (
 	"time"
 )
 
-// Writes data to path whole or not at all, through a temporary file beside it that is flushed and renamed over it, so a reader sees the
-// old bytes or the new and a crash leaves one of them. The file gets perm, and its folder, made when missing, may be entered by whoever
-// may read the file
+// Write atomically writes data to path via a sibling temporary file, fsynced and renamed into place with perm.
+// Missing parent directories are created with traverse bits derived from perm.
 func Write(path string, data []byte, perm os.FileMode) error {
 	return write(path, data, perm, perm)
 }
 
-// Write that leaves an existing file its permission bits and its setgid bit, perm going to a new one
+// Replace atomically writes data to path, preserving an existing file's permissions and setgid bit (using perm for new files).
 func Replace(path string, data []byte, perm os.FileMode) error {
 	return Keep(path, data, perm, true)
 }
 
-// Write that leaves an existing file its mode: its permission bits and its setgid bit, which a home shared by a group sets, without the
-// bits for others unless others keeps them, as a settings file of an install whose modes an administrator or a container decides keeps
-// them. A new file gets perm. On Windows a mode holds only whether the file may be written
+// Keep atomically writes data to path, preserving an existing file's permissions and setgid bit (or perm for new files).
+// When others is false, world permission bits are cleared. On Windows, only read-only status is preserved.
 func Keep(path string, data []byte, perm os.FileMode, others bool) error {
 	mode := perm
 	if info, err := os.Stat(path); err == nil {
@@ -61,7 +59,7 @@ func write(path string, data []byte, perm, folder os.FileMode) error {
 		return err
 	}
 	if err := os.Chmod(f.Name(), perm); err != nil && runtime.GOOS != "windows" {
-		// The BSDs refuse setgid to a file of a group the writer is not in, where Linux drops the bit and keeps the rest
+		// BSD systems reject setgid on files owned by a group the writer does not belong to; Linux silently clears it.
 		if perm&fs.ModeSetgid == 0 || os.Chmod(f.Name(), perm&^fs.ModeSetgid) != nil {
 			return err
 		}
@@ -73,7 +71,7 @@ func write(path string, data []byte, perm, folder os.FileMode) error {
 	return nil
 }
 
-// Runs a rename or removal again for about three seconds while another program, usually an antivirus scan on Windows, holds the file
+// Retry retries operation with exponential backoff (~3s total) when Held reports transient file locks (such as Windows antivirus).
 func Retry(operation func() error) error {
 	delay := 100 * time.Millisecond
 	for i := 0; ; i++ {
@@ -86,7 +84,7 @@ func Retry(operation func() error) error {
 	}
 }
 
-// Copies a file's bytes, permission bits and modification time over dst
+// Copy copies src contents, permission bits, and modification time to dst.
 func Copy(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -114,25 +112,23 @@ func Copy(src, dst string) error {
 	return os.Chtimes(dst, time.Now(), st.ModTime())
 }
 
-// Whether anything is at the path, through links
+// Exists reports whether path exists after following symlinks.
 func Exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
 
-// Whether anything is at the path, a dangling link included
+// Lexists reports whether path exists without following a final symlink.
 func Lexists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
 }
 
-// Most links the way to what a path names may pass, as Go's own resolver counts them
+// mostLinks is the maximum symlink hop count allowed during path resolution, matching Go's resolver.
 const mostLinks = 255
 
-// Whether the path is a link whose chain comes back to itself or runs past 255 links. The links of the path and of the folders on its way
-// are followed one by one with os.Readlink, as the system follows them, so no error code of one system tells it: a .. after a link leads
-// out of the folder the link led to, and a link counts each time the way passes it. Windows reads the .. of the path given by its text, as
-// it reads every path it is given. A link to something there, a link to nothing and a path that is no link do not loop
+// Loops reports whether resolving path encounters a symlink cycle or exceeds mostLinks hops.
+// It walks path components with os.Readlink to handle ".." after symlinks portably (on Windows, ".." is lexical).
 func Loops(path string) bool {
 	switch {
 	case runtime.GOOS == "windows":
@@ -142,7 +138,7 @@ func Loops(path string) bool {
 		}
 		path = abs
 	case !filepath.IsAbs(path):
-		// The working folder is put before a relative path as it is, never cleaned, so its .. is walked as the system walks it
+		// Prepend the working directory uncleaned so ".." segments are resolved along with symlinks.
 		wd, err := os.Getwd()
 		if err != nil {
 			return false
@@ -151,7 +147,7 @@ func Loops(path string) bool {
 	}
 	separators := "/" + string(filepath.Separator)
 	volume := filepath.VolumeName(path)
-	// done is the part of the way walked, each link in it followed, and rest the names still to walk from it
+	// done is the resolved prefix walked so far; rest is the remaining path segments.
 	done, rest := volume+string(filepath.Separator), path[len(volume):]
 	for links := 0; ; {
 		if rest = strings.TrimLeft(rest, separators); rest == "" {
@@ -179,7 +175,7 @@ func Loops(path string) bool {
 			done = next
 			continue
 		}
-		// A link, or a junction of Windows, which reads as irregular and which os.Readlink reads as a link
+		// Symlink or Windows junction (reported as ModeIrregular, readable via os.Readlink).
 		target, err := os.Readlink(next)
 		switch {
 		case err != nil && info.Mode()&fs.ModeSymlink == 0:
@@ -192,7 +188,7 @@ func Loops(path string) bool {
 			return true
 		}
 		if filepath.VolumeName(target) != "" && !filepath.IsAbs(target) {
-			// A drive with a path from its working folder, which only Windows writes
+			// Drive-relative target (Windows-only, e.g. "C:foo").
 			if target, err = filepath.Abs(target); err != nil {
 				return false
 			}
@@ -202,33 +198,32 @@ func Loops(path string) bool {
 			root := filepath.VolumeName(target)
 			done, target = root+string(filepath.Separator), target[len(root):]
 		case target != "" && os.IsPathSeparator(target[0]):
-			// A path from the root of the volume the link is on, which only Windows writes
+			// Volume-root-relative target (Windows-only, e.g. "\foo").
 			done = filepath.VolumeName(done) + string(filepath.Separator)
 		}
 		rest = target + string(filepath.Separator) + rest
 	}
 }
 
-// Whether the path is a folder, through links
+// IsDir reports whether path resolves to a directory.
 func IsDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
 }
 
-// Whether the path is a regular file, through links
+// IsFile reports whether path resolves to a regular file.
 func IsFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
 }
 
-// Path with a leading ~ standing for the user's home folder expanded, left as it is when there is no home
+// ExpandHome expands a leading "~" to the current user's home directory, returning path unchanged if unavailable.
 func ExpandHome(path string) string {
 	home, _ := os.UserHomeDir()
 	return Expand(path, home)
 }
 
-// Path with a leading ~ standing for the home folder given expanded, such as the HOME a profile or a child process is handed. Left as it is
-// when home is empty
+// Expand expands a leading "~" to home, returning path unchanged when home is empty.
 func Expand(path, home string) string {
 	if home == "" || path != "~" && !strings.HasPrefix(path, "~/") && !(runtime.GOOS == "windows" && strings.HasPrefix(path, `~\`)) {
 		return path
@@ -236,8 +231,7 @@ func Expand(path, home string) string {
 	return home + path[1:]
 }
 
-// Path with a leading ~ standing for the home folder the HOME of an environment names expanded, such as a path a variable of a profile
-// holds, the user's own when it names none
+// ExpandFrom expands a leading "~" using HOME from getenv, falling back to os.UserHomeDir.
 func ExpandFrom(path string, getenv func(name string) string) string {
 	if home := strings.TrimSpace(getenv("HOME")); home != "" {
 		return Expand(path, home)
@@ -245,7 +239,7 @@ func ExpandFrom(path string, getenv func(name string) string) string {
 	return ExpandHome(path)
 }
 
-// Path as a user reads it, the user's home folder at its start written ~, the path cleaned and left as it is outside the home folder
+// Tilde cleans path and replaces a leading home directory prefix with "~".
 func Tilde(path string) string {
 	path = filepath.Clean(path)
 	home, err := os.UserHomeDir()
@@ -262,20 +256,19 @@ func Tilde(path string) string {
 	return "~/" + filepath.ToSlash(rel)
 }
 
-// Whether path is root or lies under it, both cleaned first
+// Within reports whether path equals root or lies beneath it after cleaning.
 func Within(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && filepath.IsLocal(rel)
 }
 
-// Whether path lies under root, root itself not counted, both cleaned first
+// Below reports whether path lies strictly beneath root after cleaning.
 func Below(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
-// Path made whole against the working folder, cleaned, with the links of the part of it that is there followed and the rest of it as it
-// is, so a file about to be made, or gone, is named where it is or was, and a .. after a link leads where the system leads it
+// Resolved converts path to an absolute path and resolves existing symlink prefixes, leaving non-existent trailing segments intact.
 func Resolved(path string) string {
 	if !filepath.IsAbs(path) {
 		if abs, err := filepath.Abs(path); err == nil {
@@ -285,13 +278,12 @@ func Resolved(path string) string {
 	return followed(path)
 }
 
-// Path as a user writes it, a leading ~ standing for the user's home folder, made whole with its links followed as Resolved follows them
+// Written expands a leading "~" and resolves symlinks via Resolved.
 func Written(path string) string {
 	return Resolved(ExpandHome(path))
 }
 
-// Path with the links of the part of it that is there followed and the rest of it as it is: names are taken off its end as written,
-// never cleaned away, until what is left is there
+// followed resolves symlinks along the existing prefix of path by peeling trailing segments until EvalSymlinks succeeds.
 func followed(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
@@ -313,13 +305,12 @@ func followed(path string) string {
 	return filepath.Join(followed(parent), path[at+1:])
 }
 
-// Whether the path is the root or lies under it once the links of both are followed as far as they are there, so neither .. nor a link
-// leads out of it
+// Inside reports whether Resolved(path) equals or lies beneath Resolved(root).
 func Inside(path, root string) bool {
 	return Within(Resolved(path), Resolved(root))
 }
 
-// Hex sha256 of a file's bytes
+// Digest returns the lowercase hex SHA-256 digest of the file at path.
 func Digest(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -333,7 +324,7 @@ func Digest(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Closes every file, what a close says left unsaid, as the ends of pipes a started child no longer needs
+// CloseAll closes each file in files, ignoring errors.
 func CloseAll(files ...*os.File) {
 	for _, f := range files {
 		f.Close()

@@ -11,29 +11,25 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// How long an answer of Program that installs nothing is kept, so a program a user puts on the search path meanwhile is found once it
-// passed
+// TTL for cached non-installing Program lookups.
 const programKept = 2 * time.Second
 
-// Most answers of Program kept at once
+// Maximum cached entries in Packages.lookups.
 const programsKept = 256
 
-// What a lookup of a program that installs nothing is of: the profile, the package and the command, and the search path of this process
+// programKey identifies a cached non-installing Program lookup.
 type programKey struct {
 	profile, name, command, path string
 }
 
-// One lookup of a program: done closes once its answer is made, and when, so a caller asking meanwhile waits for it rather than looking again
+// programLookup deduplicates concurrent non-installing Program lookups.
 type programLookup struct {
 	done  chan struct{}
 	found string
 	at    time.Time
 }
 
-// Program a feature runs for the profile: the one of the command's name on the search path of the profile's commands, which it runs with,
-// otherwise the package's in the store, otherwise, when asked and the profile allows installs on demand, the package installed now. Empty
-// when there is none. An answer that installs nothing is kept for programKept, one lookup of it made at a time, and forgotten once anything
-// installs or removes a program
+// Program returns the executable path for command in the profile environment or package store, optionally installing if allowed.
 func (h *Packages) Program(ctx context.Context, cfg *config.Config, name, command string, install bool) string {
 	if install {
 		return h.program(ctx, cfg, name, command, true)
@@ -68,7 +64,7 @@ func (h *Packages) Program(ctx context.Context, cfg *config.Config, name, comman
 	return lookup.found
 }
 
-// Drops the answers of Program kept past programKept, and every one made when that leaves too many. Held under looking
+// evictLookups removes expired or excess entries from h.lookups (caller must hold h.looking).
 func (h *Packages) evictLookups() {
 	for key, lookup := range h.lookups {
 		select {
@@ -91,14 +87,14 @@ func (h *Packages) evictLookups() {
 	}
 }
 
-// Forgets every answer of Program kept, as a program was installed or removed. A lookup under way answers its own callers alone
+// forgetPrograms clears cached Program lookups after package installs or removals.
 func (h *Packages) forgetPrograms() {
 	h.looking.Lock()
 	defer h.looking.Unlock()
 	clear(h.lookups)
 }
 
-// Program as Program finds it, looked up now
+// program resolves command on the profile PATH or falls back to Stored.
 func (h *Packages) program(ctx context.Context, cfg *config.Config, name, command string, install bool) string {
 	env := h.spawned(cfg)
 	if found := Which(command, env[pathKey(env)]); found != "" {
@@ -106,19 +102,18 @@ func (h *Packages) program(ctx context.Context, cfg *config.Config, name, comman
 	}
 	found, err := h.Stored(ctx, cfg, name, install)
 	if err != nil && install {
-		log.Warn().Str("package", name).Err(err).Msg("A package could not be installed on demand")
+		log.Warn().Str("package", name).Err(err).Msg("Failed to install package on demand")
 	}
 	return found
 }
 
-// File of the package in the store a feature uses, such as a library it loads that no search path holds: the one installed, otherwise, when
-// asked and the profile allows installs on demand, the package installed now. Why there is none when there is none
+// Stored returns the binary path for package name in the store, installing on demand when install is true.
 func (h *Packages) Stored(ctx context.Context, cfg *config.Config, name string, install bool) (string, error) {
 	if got, err := h.Installed(name, false); err == nil && got != nil && got.Binary != "" {
 		return got.Binary, nil
 	}
 	if !install {
-		return "", fmt.Errorf("%s is not installed. Install it in /programs.", name)
+		return "", fmt.Errorf("%s is not installed; install it in /programs", name)
 	}
 	if _, err := h.Ensure(ctx, cfg, name, Ensuring{}); err != nil {
 		return "", err
@@ -128,12 +123,12 @@ func (h *Packages) Stored(ctx context.Context, cfg *config.Config, name string, 
 	case err != nil:
 		return "", err
 	case got == nil || got.Binary == "":
-		return "", fmt.Errorf("%s is installed, but its file is not where icebath looks for it. Install it again in /programs.", name)
+		return "", fmt.Errorf("%s is installed, but its binary was not found at the expected path; reinstall it in /programs", name)
 	}
 	return got.Binary, nil
 }
 
-// Installs a package as a user asked, its entry hashed again and repaired, and answers its program
+// Provide explicitly installs and verifies package name and returns its binary path.
 func (h *Packages) Provide(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	defer h.forgetPrograms()
 	if _, err := h.Ensure(ctx, cfg, name, Ensuring{Explicit: true}); err != nil {
@@ -144,7 +139,7 @@ func (h *Packages) Provide(ctx context.Context, cfg *config.Config, name string)
 		return "", err
 	}
 	if got == nil || got.Binary == "" {
-		return "", fmt.Errorf("%s is installed, but its program is not where icebath looks for it. Install it again in /programs.", name)
+		return "", fmt.Errorf("%s is installed, but its binary was not found at the expected path; reinstall it in /programs", name)
 	}
 	return got.Binary, nil
 }

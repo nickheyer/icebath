@@ -21,7 +21,7 @@ type service struct {
 
 func Register(registry *server.Registry, cfg *config.Config, backends *web.Registry) {
 	registry.Register(&service{config: cfg, backends: backends})
-	// Every write a user asks for of a choice of service chooses it as the page of Web search does, clearing what it replaces
+	// Route direct config writes for web backend keys through choose() so conflicting overrides are cleared.
 	for key, use := range map[string]web.Use{webconfig.Backend: web.Both, webconfig.SearchBackend: web.Searches, webconfig.ExtractBackend: web.Pages} {
 		cfg.Guard(key, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
 			return choose(cfg, backends, key, use, value)
@@ -29,8 +29,7 @@ func Register(registry *server.Registry, cfg *config.Config, backends *web.Regis
 	}
 }
 
-// Chooses the service a write of the choice names as the page of Web search does, true once it did. Nothing for a write of no name, which
-// the generic write makes. A name written as a reference to a variable chooses the service the variable names, and is kept as it is written
+// choose validates and applies a backend selection, preserving ${VAR} references as written.
 func choose(cfg *config.Config, backends *web.Registry, key string, use web.Use, value any) (bool, error) {
 	name, ok := value.(string)
 	if !ok || strings.TrimSpace(name) == "" {
@@ -55,7 +54,7 @@ func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.
 	if err != nil {
 		return nil, err
 	}
-	// Every backend is found, and asked whether it is set up, once for the whole list
+	// Snapshot backend availability once for the full response.
 	read := s.backends.Read(cfg)
 	response := &webv1.ListResponse{
 		Backend:        web.Main(cfg),
@@ -66,7 +65,7 @@ func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.
 		Tiers:          map[string]string{},
 		Serving:        read.InUse(cfg),
 	}
-	// The plans are listed as the settings write them, never with the value of a variable they name
+	// Report configured tiers using their unexpanded written values.
 	tiers, _ := cfg.Written(webconfig.ProviderTier).(map[string]any)
 	for name, tier := range tiers {
 		if text, ok := tier.(string); ok {
@@ -98,8 +97,7 @@ func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.
 			}
 		}
 		for _, plan := range backend.Plans {
-			// What the plan asks for is told by the setting it fills: a secret is an API key, any other the address of a server. A plan
-			// that fills none and still asks is a sign-in
+			// Infer what input a plan requires from its target setting or sign-in prompt.
 			needs := webv1.Needs_NEEDS_NOTHING
 			switch _, setting, known := cfg.Setting(plan.Key); {
 			case known && setting.Secret:
@@ -117,7 +115,7 @@ func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.
 	return response, nil
 }
 
-// Uses of a backend as the request names them
+// uses maps proto Use enums to internal web.Use constants.
 var uses = map[webv1.Use]web.Use{webv1.Use_USE_BOTH: web.Both, webv1.Use_USE_SEARCH: web.Searches, webv1.Use_USE_PAGES: web.Pages}
 
 func (s *service) Choose(ctx context.Context, request *webv1.ChooseRequest) (*webv1.ChooseResponse, error) {

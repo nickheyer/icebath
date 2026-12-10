@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/simplex/gateway"
 )
 
-// SimpleX: a profile of the user's own in SimpleX Chat, through the simplex-chat program running on this computer
+// Register registers SimpleX Chat configuration and gateway support.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

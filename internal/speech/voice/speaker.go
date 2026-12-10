@@ -15,33 +15,33 @@ import (
 )
 
 const (
-	// Sentences of a streaming voice fetched at once
+	// Number of streaming TTS sentences prefetched concurrently
 	prefetch = 3
-	// Sentences of a file voice waiting while the one before plays, each made after the one before
+	// Number of file-based TTS sentences queued ahead of playback
 	ahead = 2
-	// Output stream rebuilds after failed writes before the rest goes through files
+	// Maximum PortAudio stream reinit attempts before falling back to temp files
 	reinits = 3
 )
 
-// One sentence's speech as it arrives, its clips in order
+// sentence buffers streamed audio clips for one spoken sentence.
 type sentence struct {
 	clips chan *clip
-	// Its audio began to arrive
+	// Set once the first clip arrives
 	heard atomic.Bool
 }
 
-// Reads a reply aloud as its text arrives: the text cut into sentences, each spoken once, fetched ahead while the one before plays
+// speaker splits streaming response text into sentences, synthesizes TTS, and plays clips in order.
 type speaker struct {
 	mode *Mode
-	// Profile whose voice reads the reply
+	// Voice profile ID
 	profile string
 	ctx     context.Context
 	cancel  context.CancelFunc
 	live    bool
-	// Closed to cut the speech
+	// Closed to cancel playback
 	stop     chan struct{}
 	stopOnce sync.Once
-	// Closed once everything queued has played or been dropped
+	// Closed once all queued audio finishes or is canceled
 	done chan struct{}
 
 	mu      sync.Mutex
@@ -51,9 +51,9 @@ type speaker struct {
 	chunker *speech.Chunker
 	queue   chan *sentence
 	slots   chan struct{}
-	// Fetch of the sentence before, which a file voice waits for
+	// Completion signal for the previous sentence in sequential file mode
 	last chan struct{}
-	// Sentences whose audio arrived and has not finished playing
+	// Count of sentences with received audio not yet finished playing
 	ready  atomic.Int32
 	device bool
 	stream *portaudio.Stream
@@ -61,8 +61,7 @@ type speaker struct {
 	reinit int
 }
 
-// Speech of a reply in the voice of the profile, cut into sentences of at least least characters. Live asks a streaming voice for PCM as it
-// is made
+// newSpeaker starts sentence splitting, TTS synthesis, and audio playback for a reply.
 func newSpeaker(m *Mode, ctx context.Context, profile string, least int, live bool) *speaker {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &speaker{mode: m, profile: profile, ctx: ctx, cancel: cancel, live: live, stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1),
@@ -91,7 +90,7 @@ func (s *speaker) nudge() {
 	}
 }
 
-// Adds reply text
+// add appends response text to the chunker.
 func (s *speaker) add(text string) {
 	s.mu.Lock()
 	if !s.ended {
@@ -101,7 +100,7 @@ func (s *speaker) add(text string) {
 	s.nudge()
 }
 
-// Ends the reply text, what is queued still spoken
+// finish marks response text complete so remaining buffered text is spoken.
 func (s *speaker) finish() {
 	s.mu.Lock()
 	s.ended = true
@@ -109,14 +108,14 @@ func (s *speaker) finish() {
 	s.nudge()
 }
 
-// Cuts the speech: nothing more fetched or played
+// halt cancels TTS synthesis and playback immediately.
 func (s *speaker) halt() {
 	s.stopOnce.Do(func() { close(s.stop) })
 	s.cancel()
 	s.finish()
 }
 
-// Whether the speech still has text to say or audio to play
+// pending reports whether speech synthesis or playback is still in progress.
 func (s *speaker) pending() bool {
 	select {
 	case <-s.done:
@@ -126,13 +125,12 @@ func (s *speaker) pending() bool {
 	}
 }
 
-// Whether audio of the speech sounds or waits to
+// audible reports whether speech audio is ready or playing.
 func (s *speaker) audible() bool {
 	return !s.stopped() && s.ready.Load() > 0
 }
 
-// Cuts the queued text into sentences of speech and speaks each, the speech held back but its last word spoken once more than 100 characters
-// of it wait with no text for half a second
+// split chunks incoming text into sentences and queues each for synthesis, flushing partial text after 500 ms if over 100 chars.
 func (s *speaker) split() {
 	defer close(s.queue)
 	for {
@@ -163,8 +161,7 @@ func (s *speaker) split() {
 	}
 }
 
-// Speaks one sentence of speech text, already cleaned with the whole reply: a streaming voice's fetched while two others are, a file voice's
-// after the one before
+// say trims a sentence, records it for echo cancellation, and starts background synthesis.
 func (s *speaker) say(line string) {
 	if s.stopped() {
 		return
@@ -191,7 +188,7 @@ func (s *speaker) say(line string) {
 	}
 }
 
-// Fetches one sentence's speech into its clips
+// fetch synthesizes audio for one sentence and sends clips to the playback queue.
 func (s *speaker) fetch(next *sentence, text string, prev, fetched chan struct{}) {
 	defer close(fetched)
 	defer close(next.clips)
@@ -219,7 +216,7 @@ func (s *speaker) fetch(next *sentence, text string, prev, fetched chan struct{}
 	switch {
 	case s.stopped():
 		if s.live && next.heard.Load() {
-			log.Info().Msg("TTS cut: the prefetch was cancelled by a stop mid-sentence, so only part of the audio plays")
+			log.Info().Msg("TTS cut: prefetch cancelled mid-sentence, partial audio only")
 		}
 	case err == nil:
 	case !s.live:
@@ -231,7 +228,7 @@ func (s *speaker) fetch(next *sentence, text string, prev, fetched chan struct{}
 	}
 }
 
-// Plays the sentences in order, PCM through the speakers' stream where PortAudio plays it, everything else through files
+// play consumes synthesized sentences in order, streaming PCM when supported or using temp files.
 func (s *speaker) play() {
 	defer close(s.done)
 	defer s.cancel()
@@ -260,13 +257,13 @@ func (s *speaker) play() {
 	}
 }
 
-// Whether PCM may stream to the speakers: never on macOS, otherwise once PortAudio opens
+// usable reports whether PortAudio output streaming is supported.
 func usable() bool {
 	if !deviceOutput() {
 		return false
 	}
 	if _, err := audio(); err != nil {
-		log.Debug().Msgf("PortAudio not available, streamer→tempfile: %s", err)
+		log.Debug().Msgf("PortAudio unavailable, falling back to temp files: %s", err)
 		return false
 	}
 	return true
@@ -277,8 +274,7 @@ func drain(c *clip) {
 	}
 }
 
-// Writes a PCM clip to the output stream, a clip the stream can't take played through a file and the rest of one whose stream broke
-// past repair dropped
+// pcm writes a PCM clip to the PortAudio output stream, falling back to temp files if the stream fails.
 func (s *speaker) pcm(c *clip) {
 	s.mode.player.mark(true)
 	defer s.mode.player.mark(false)
@@ -312,7 +308,7 @@ func (s *speaker) pcm(c *clip) {
 	}
 }
 
-// Plays what is left of a PCM clip through a temp WAV
+// fallback writes the remaining PCM clip chunks to a temporary WAV file and plays it.
 func (s *speaker) fallback(c *clip, head []byte) {
 	rest := &clip{format: c.format, rate: c.rate, data: make(chan []byte, 1)}
 	go func() {
@@ -341,7 +337,7 @@ func openOutput(rate int) (*portaudio.Stream, error) {
 	return stream, nil
 }
 
-// Opens the output stream at the rate, reopening it when the rate changes. false once it can't, the rest then going through files
+// ensure opens or reopens the PortAudio output stream for the requested sample rate.
 func (s *speaker) ensure(rate int) bool {
 	if s.stream != nil && s.rate == rate {
 		return true
@@ -360,7 +356,7 @@ func (s *speaker) ensure(rate int) bool {
 	return true
 }
 
-// Replaces a stream a write broke, false once the rebuilds are spent or this one failed
+// repair attempts to reopen the PortAudio output stream after a write error.
 func (s *speaker) repair() bool {
 	s.closeStream()
 	if s.reinit >= reinits {
@@ -386,7 +382,7 @@ func (s *speaker) closeStream() {
 	}
 }
 
-// Plays a clip through a temp file in its format, PCM wrapped as WAV
+// file buffers a clip, wraps PCM as WAV if needed, and plays it via a temporary file.
 func (s *speaker) file(c *clip, format string) {
 	var data []byte
 	for chunk := range c.data {

@@ -15,8 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// variables opens the page with the variables that other programs need to run the installed programs in names, or every installed program
-// when names is empty. It reads the variables when the page opens and has a key that copies them
+// variables opens a view listing environment variables for the named programs, or all installed programs if names is empty.
 func (p *page) variables(title string, names []string) tea.Cmd {
 	var lines []string
 	loaded := false
@@ -25,7 +24,7 @@ func (p *page) variables(title string, names []string) tea.Cmd {
 		Title:   title,
 		Key:     Screen + ":variables:" + strings.Join(names, ","),
 		Context: variablesContext,
-		// A read that failed shows nothing on the page, because its toast says why
+		// Leave the view empty on error because the toast shows the failure reason.
 		Lines: func(int) []string {
 			switch {
 			case !loaded || failure != nil:
@@ -46,11 +45,11 @@ func (p *page) variables(title string, names []string) tea.Cmd {
 				if len(lines) == 0 {
 					return nil
 				}
-				return tea.Batch(clip.Copy(strings.Join(lines, "\n")), p.hub.Done("Copied the variables."))
+				return tea.Batch(clip.Copy(strings.Join(lines, "\n")), p.hub.Done("Copied environment variables."))
 			},
 		},
 	})
-	note := p.hub.Busy("Reading the variables...")
+	note := p.hub.Busy("Loading environment variables...")
 	read := tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Env(p.kit.Env.Ctx, &packagesv1.EnvRequest{Names: names})
 		return func() tea.Cmd {
@@ -58,7 +57,7 @@ func (p *page) variables(title string, names []string) tea.Cmd {
 			loaded = true
 			if err != nil {
 				failure = err
-				return p.hub.Fail("The variables could not be read: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
+				return p.hub.Fail("Could not load environment variables: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 			}
 			env := response.GetEnv()
 			lines = nil

@@ -22,14 +22,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The probe and the state of a store whose file is not there yet
+// Expected probe results for missing and corrupt databases.
 var (
 	uninitialized = sessions.Probe{Status: sessions.ProbeOK, Detail: sessions.DetailUninitialized}
 	corrupted     = sessions.Probe{Status: sessions.ProbeDegraded, Detail: sessions.DetailCorrupt}
 )
 
-// A store whose file is not there yet probes as not made, as often as it is asked, and neither the probe nor the state makes the file.
-// Once a session is written the probe reads the file cleanly
+// Verifies that Probe and State do not create a missing database file and probe cleanly once written.
 func TestProbeOfAMissingFileCreatesNothing(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -38,33 +37,32 @@ func TestProbeOfAMissingFileCreatesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the store made %s before the probe: %v", path, err)
+		t.Fatalf("store created %s before Probe: %v", path, err)
 	}
 	health := st.Health()
 	for range 3 {
 		if got := health.Probe(t.Context()); got != uninitialized {
-			t.Fatalf("a store without a file probes %+v", got)
+			t.Fatalf("missing file Probe = %+v, want %+v", got, uninitialized)
 		}
 		if got := health.State(); got != sessions.StateOK {
-			t.Fatalf("a store without a file is %s", got)
+			t.Fatalf("missing file State = %s, want %s", got, sessions.StateOK)
 		}
 	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the probe made %s: %v", path, err)
+		t.Fatalf("Probe created %s: %v", path, err)
 	}
 	if _, err := st.Create(t.Context(), &sessionsv1.Session{Profile: "default", Source: "app", Surface: "app"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := health.Probe(t.Context()); got != (sessions.Probe{Status: sessions.ProbeOK}) {
-		t.Fatalf("a written store probes %+v", got)
+		t.Fatalf("initialized store Probe = %+v", got)
 	}
 	if got := health.State(); got != sessions.StateOK {
-		t.Fatalf("a written store is %s", got)
+		t.Fatalf("initialized store State = %s", got)
 	}
 }
 
-// A file that is not a database probes as damaged before the store ever opened it, and the probe latches it, so the state agrees and a
-// later probe answers without a read
+// Verifies that Probe detects and latches a non-SQLite file so subsequent checks agree without re-reading.
 func TestProbeLatchesAFileThatIsNotADatabase(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -78,20 +76,20 @@ func TestProbeLatchesAFileThatIsNotADatabase(t *testing.T) {
 	}
 	health := st.Health()
 	if got := health.Probe(t.Context()); got != corrupted {
-		t.Fatalf("a file that is not a database probes %+v", got)
+		t.Fatalf("non-database Probe = %+v, want %+v", got, corrupted)
 	}
 	if got := health.State(); got != sessions.StateCorrupt {
-		t.Fatalf("the probe left the state %s", got)
+		t.Fatalf("State after Probe = %s, want %s", got, sessions.StateCorrupt)
 	}
 	if _, ok := latched(path); !ok {
-		t.Fatal("the probe did not latch the file")
+		t.Fatal("Probe did not latch the corrupt file")
 	}
 	if got := health.Probe(t.Context()); got != corrupted {
-		t.Fatalf("a latched file probes %+v", got)
+		t.Fatalf("latched file Probe = %+v, want %+v", got, corrupted)
 	}
 }
 
-// The probe reads the sessions table itself, so damage at the root of the table latches the file, and the state and the probe agree
+// Verifies that Probe reads the sessions table root and latches structural corruption there.
 func TestProbeReadsTheSessionsTable(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -111,23 +109,21 @@ func TestProbeReadsTheSessionsTable(t *testing.T) {
 	}
 	health := st.Health()
 	if got := health.Probe(ctx); got != (sessions.Probe{Status: sessions.ProbeOK}) {
-		t.Fatalf("the closed store probes %+v before the damage", got)
+		t.Fatalf("closed store Probe before damage = %+v", got)
 	}
 	smashRoot(t, path, "sessions")
 	if got := health.Probe(ctx); got != corrupted {
-		t.Fatalf("a damaged sessions table probes %+v", got)
+		t.Fatalf("corrupt sessions table Probe = %+v, want %+v", got, corrupted)
 	}
 	if got := health.State(); got != sessions.StateCorrupt {
-		t.Fatalf("the damage left the state %s", got)
+		t.Fatalf("State after sessions corruption = %s, want %s", got, sessions.StateCorrupt)
 	}
 	if reason, ok := latched(path); !ok || !strings.Contains(reason, "malformed") {
-		t.Fatalf("the latch holds %q (%v)", reason, ok)
+		t.Fatalf("latched reason = %q (ok=%v), want malformed", reason, ok)
 	}
 }
 
-// A store read that meets damage at the root of a table latches the file at the reader connection, although the read handles the error
-// itself and neither a write nor the probe met the damage, so the state says damaged and the next write is refused (upstream
-// test_a_real_read_on_a_damaged_btree_latches)
+// Verifies that structural corruption encountered during a normal reader query latches the path and blocks subsequent writes.
 func TestAReadOnADamagedTableLatches(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -144,35 +140,34 @@ func TestAReadOnADamagedTableLatches(t *testing.T) {
 	smashRoot(t, path, "session_notes")
 	db, done, err := st.read(ctx)
 	if err != nil {
-		t.Fatalf("the store did not open a file whose notes table is damaged: %v", err)
+		t.Fatalf("open with damaged session_notes failed: %v", err)
 	}
 	if _, ok := latched(path); ok {
 		done()
-		t.Fatal("the open latched the file before a read met the damage")
+		t.Fatal("open latched path before any corrupt page was read")
 	}
 	var n int
 	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_notes NOT INDEXED`).Scan(&n)
 	done()
 	if err == nil {
-		t.Fatalf("a read of the damaged table counted %d rows", n)
+		t.Fatalf("query on damaged table unexpectedly counted %d rows", n)
 	}
 	if reason, ok := latched(path); !ok || !strings.Contains(reason, "malformed") {
-		t.Fatalf("the read left the latch %q (%v)", reason, ok)
+		t.Fatalf("latched reason after read = %q (ok=%v), want malformed", reason, ok)
 	}
 	if got := st.Health().State(); got != sessions.StateCorrupt {
-		t.Fatalf("the read left the state %s", got)
+		t.Fatalf("State after corrupt read = %s, want %s", got, sessions.StateCorrupt)
 	}
 	err = st.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO state_meta (key, value) VALUES ('g5f-after-read', '1')`)
 		return err
 	})
 	if !errors.Is(err, fault.ErrQuarantined) || !errors.Is(err, sessions.ErrHalted) {
-		t.Fatalf("a write after a read met the damage answered %v", err)
+		t.Fatalf("write after corrupt read returned %v", err)
 	}
 }
 
-// A store whose file another opener of the process latched refuses its next write with the quarantine, which the agent sets its messages
-// aside on, stops its own writes and writes nothing (upstream test_fresh_handle_refuses_writes_with_state_db_corrupt_error)
+// Verifies that latching a file by one handle causes other handles on that file to halt and reject writes.
 func TestALatchedFileRefusesTheWritesOfAnotherHandle(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -189,18 +184,17 @@ func TestALatchedFileRefusesTheWritesOfAnotherHandle(t *testing.T) {
 		return err
 	})
 	if !errors.Is(err, fault.ErrQuarantined) || !errors.Is(err, sessions.ErrHalted) || classify(err) != fault.CauseCorrupt {
-		t.Fatalf("a write to the latched file answered %v", err)
+		t.Fatalf("write to latched file returned %v", err)
 	}
 	if !st.stopped(path) {
-		t.Error("the handle did not stop its own writes")
+		t.Error("store handle did not halt its own writes")
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM state_meta WHERE key = 'g5f-after'`); n != 0 {
-		t.Errorf("the refused write left %d rows", n)
+		t.Errorf("refused write left %d rows", n)
 	}
 }
 
-// Structural damage that a write meets stops the writes of the handle and latches the file for every opener of the process, with SQLite's
-// error kept in the chain of the quarantine (upstream test_quarantine_on_one_handle_publishes_the_latch)
+// Verifies that structural corruption during a write halts the handle, latches the path, and preserves the underlying SQLite error.
 func TestAWriteThatMeetsDamagePublishesTheLatch(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -211,20 +205,20 @@ func TestAWriteThatMeetsDamagePublishesTheLatch(t *testing.T) {
 	_, corrupt := sqliteCorrupt(t)
 	err := st.write(ctx, func(*sql.Tx) error { return corrupt })
 	if !errors.Is(err, fault.ErrQuarantined) || !errors.Is(err, sessions.ErrHalted) {
-		t.Fatalf("a write that met damage answered %v", err)
+		t.Fatalf("write encountering corruption returned %v", err)
 	}
 	if _, ok := errors.AsType[*sqlite.Error](err); !ok {
-		t.Errorf("the quarantine lost SQLite's error: %v", err)
+		t.Errorf("quarantined error did not wrap sqlite.Error: %v", err)
 	}
 	if _, ok := latched(path); !ok {
-		t.Error("the quarantine did not latch the file")
+		t.Error("write corruption did not latch the file")
 	}
 	if got := st.Health().State(); got != sessions.StateCorrupt {
-		t.Errorf("the quarantine left the state %s", got)
+		t.Errorf("State after write corruption = %s, want %s", got, sessions.StateCorrupt)
 	}
 }
 
-// A store whose settings name no database file probes as degraded with the reason in the detail, and its state is not damaged
+// Verifies that Probe reports ProbeDegraded when no database path is configured while State remains StateOK.
 func TestProbeOfAStoreWithoutAFile(t *testing.T) {
 	t.Parallel()
 	cfg := config.New(t.TempDir())
@@ -240,19 +234,18 @@ func TestProbeOfAStoreWithoutAFile(t *testing.T) {
 	st := &store{config: cfg}
 	_, unset := st.file()
 	if unset == nil {
-		t.Fatal("the settings name a database file")
+		t.Fatal("expected missing database path error from config")
 	}
 	health := st.Health()
 	if got := health.Probe(t.Context()); got != (sessions.Probe{Status: sessions.ProbeDegraded, Detail: unset.Error()}) {
-		t.Fatalf("a store without a file probes %+v", got)
+		t.Fatalf("unconfigured store Probe = %+v", got)
 	}
 	if got := health.State(); got != sessions.StateOK {
-		t.Fatalf("a store without a file is %s", got)
+		t.Fatalf("unconfigured store State = %s, want %s", got, sessions.StateOK)
 	}
 }
 
-// Only structural damage latches: contention, a malformed catalog and index damage leave the latch alone, and so do the words of damage
-// that SQLite did not raise. The first reason stays, and the store's own quarantine is structural
+// Verifies that only non-index, non-schema SQLite corruption (or ErrQuarantined) triggers the structural corruption latch.
 func TestOnlyStructuralDamageLatches(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
@@ -262,11 +255,11 @@ func TestOnlyStructuralDamageLatches(t *testing.T) {
 	_, index := sqliteIndexCorrupt(t)
 	for _, err := range []error{busy, schema, index, errors.New("database disk image is malformed")} {
 		if noteDamage(path, err) || structural(err) {
-			t.Errorf("%v latched the file", err)
+			t.Errorf("%v unexpectedly latched the file", err)
 		}
 	}
 	if _, ok := latched(path); ok {
-		t.Fatal("the file is latched without structural damage")
+		t.Fatal("file latched without structural corruption")
 	}
 	_, corrupt := sqliteCorrupt(t)
 	if !noteDamage(path, corrupt) {
@@ -274,42 +267,41 @@ func TestOnlyStructuralDamageLatches(t *testing.T) {
 	}
 	first, ok := latched(path)
 	if !ok || !strings.Contains(first, "malformed") {
-		t.Fatalf("the latch holds %q (%v)", first, ok)
+		t.Fatalf("latched reason = %q (ok=%v), want malformed", first, ok)
 	}
 	_, garbage := sqliteNotADatabase(t)
 	if !noteDamage(path, garbage) {
 		t.Fatalf("%v did not latch the file", garbage)
 	}
 	if again, _ := latched(path); again != first {
-		t.Errorf("the latch took %q over the first reason %q", again, first)
+		t.Errorf("second corruption overwrote first reason %q with %q", first, again)
 	}
 	if !structural(&fault.StoreError{Kind: fault.ErrQuarantined}) {
-		t.Error("the quarantine is not structural")
+		t.Error("ErrQuarantined was not classified as structural")
 	}
 }
 
-// The latch belongs to the file: another spelling of the same path finds it, another file does not, and unlatch forgets it
+// Verifies that the corruption latch normalizes path spellings, isolates distinct files, and clears on unlatch.
 func TestTheLatchIsKeptByFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sessions.db")
 	t.Cleanup(func() { unlatch(path) })
-	latch(path, "the first damage")
-	latch(dir+string(filepath.Separator)+"."+string(filepath.Separator)+"sessions.db", "the second damage")
-	if reason, ok := latched(dir + string(filepath.Separator) + "." + string(filepath.Separator) + "sessions.db"); !ok || reason != "the first damage" {
-		t.Fatalf("another spelling of the file finds %q (%v)", reason, ok)
+	latch(path, "first error")
+	latch(dir+string(filepath.Separator)+"."+string(filepath.Separator)+"sessions.db", "second error")
+	if reason, ok := latched(dir + string(filepath.Separator) + "." + string(filepath.Separator) + "sessions.db"); !ok || reason != "first error" {
+		t.Fatalf("alternate path spelling returned %q (ok=%v), want first error", reason, ok)
 	}
 	if _, ok := latched(filepath.Join(dir, "other.db")); ok {
-		t.Fatal("another file is latched")
+		t.Fatal("unrelated file was latched")
 	}
 	unlatch(path)
 	if _, ok := latched(path); ok {
-		t.Fatal("unlatch kept the damage")
+		t.Fatal("unlatch did not clear latched path")
 	}
 }
 
-// A handle that stopped its writes for structural damage reports it in the state, and one stopped for a replaced file does not. The
-// quarantine latches the file, every later write to it is refused with the same kind until it is unlatched, and the state follows
+// Verifies State, quarantined, and damaged behavior across corrupt and replaced halts.
 func TestStoppedHandleAndQuarantine(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -331,41 +323,40 @@ func TestStoppedHandleAndQuarantine(t *testing.T) {
 	health := st.Health()
 	stop(sessions.Halted(fmt.Errorf(corruptText, path, "database disk image is malformed")))
 	if got := health.State(); got != sessions.StateCorrupt {
-		t.Errorf("a handle stopped for damage is %s", got)
+		t.Errorf("State for corrupt-halted handle = %s, want %s", got, sessions.StateCorrupt)
 	}
 	stop(replaced())
 	if got := health.State(); got != sessions.StateOK {
-		t.Errorf("a handle stopped for a replaced file is %s", got)
+		t.Errorf("State for replaced-halted handle = %s, want %s", got, sessions.StateOK)
 	}
 	_, corrupt := sqliteCorrupt(t)
 	err = quarantined(path, corrupt)
 	if !errors.Is(err, sessions.ErrHalted) || !errors.Is(err, fault.ErrQuarantined) || !errors.Is(err, fault.ErrCorrupt) {
-		t.Errorf("the quarantine is %v", err)
+		t.Errorf("quarantined returned %v", err)
 	}
 	if _, ok := errors.AsType[*sqlite.Error](err); !ok || !structural(err) || classify(err) != fault.CauseCorrupt {
-		t.Errorf("the quarantine lost its damage: %v", err)
+		t.Errorf("quarantined dropped underlying sqlite.Error: %v", err)
 	}
 	if !strings.Contains(err.Error(), path) {
-		t.Errorf("the quarantine does not name the file: %q", err.Error())
+		t.Errorf("quarantined error omitted path %s: %q", path, err.Error())
 	}
 	if got := health.State(); got != sessions.StateCorrupt {
-		t.Errorf("a quarantined file is %s", got)
+		t.Errorf("State after quarantine = %s, want %s", got, sessions.StateCorrupt)
 	}
 	refused := damaged(path)
 	if !errors.Is(refused, fault.ErrQuarantined) || !errors.Is(refused, sessions.ErrHalted) || !strings.Contains(refused.Error(), "malformed") {
-		t.Errorf("a write to the latched file is refused with %v", refused)
+		t.Errorf("damaged returned %v", refused)
 	}
 	unlatch(path)
 	if refused := damaged(path); refused != nil {
-		t.Errorf("a write to an unlatched file is refused with %v", refused)
+		t.Errorf("damaged after unlatch returned %v, want nil", refused)
 	}
 	if got := health.State(); got != sessions.StateOK {
-		t.Errorf("an unlatched file is %s", got)
+		t.Errorf("State after unlatch = %s, want %s", got, sessions.StateOK)
 	}
 }
 
-// The probe names what failed by SQLite's name for the code, the primary code's name for an extended code SQLite names no other way, and
-// the root of the chain for an error SQLite did not raise
+// Verifies kindOf formatting for SQLite codes, extended codes, and unwrapped standard errors.
 func TestKindNamesTheFailure(t *testing.T) {
 	t.Parallel()
 	_, busy := sqliteBusy(t)
@@ -379,13 +370,13 @@ func TestKindNamesTheFailure(t *testing.T) {
 		{index, "SQLITE_CORRUPT"},
 		{missing, "SQLITE_CANTOPEN"},
 		{&fs.PathError{Op: "stat", Path: "/data/sessions.db", Err: fs.ErrPermission}, "permission denied"},
-		{fmt.Errorf("the probe stopped: %w", context.Canceled), "context canceled"},
+		{fmt.Errorf("probe stopped: %w", context.Canceled), "context canceled"},
 	} {
 		if got := kindOf(c.err); got != c.want {
 			t.Errorf("kindOf(%v) = %q, want %q", c.err, got, c.want)
 		}
 	}
 	if got := codeName(1 << 20); got != "SQLite result code 1048576" {
-		t.Errorf("a code SQLite does not name is %q", got)
+		t.Errorf("unknown codeName = %q", got)
 	}
 }

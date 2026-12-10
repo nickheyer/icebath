@@ -16,39 +16,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// hostile is server text with a color and a window title escape sequence, a carriage return, a bidi override and a hidden TAG character
-// in it. calm is the same words with the line break that the carriage return makes, which is what a screen draws in its place.
+// hostile contains escape sequences, a carriage return, a bidi override, and a hidden TAG character.
+// calm contains the expected sanitized output after terminal filtering.
 const (
 	hostile = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\U0000202E\U000E0041"
 	calm    = "Plan the\nrelease"
 )
 
-// colors matches the color sequences a theme draws with, which are no part of the drawn text
+// colors matches ANSI color sequences emitted by themes.
 var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// drawsSafely checks one kind of site, where draw returns what the screen draws for the text: the hostile text draws exactly as the calm
-// text does, its words stay, and no escape sequence, carriage return, bell, bidi control or TAG character reaches the drawn text.
+// drawsSafely verifies that draw(hostile) matches draw(calm) and strips all control, bidi, and TAG characters.
 func drawsSafely(t *testing.T, site string, draw func(text string) []string) {
 	t.Helper()
 	got, want := strings.Join(draw(hostile), "\n"), strings.Join(draw(calm), "\n")
 	if got != want {
-		t.Errorf("%s draws the text as %q, want %q", site, got, want)
+		t.Errorf("%s rendered %q, want %q", site, got, want)
 	}
 	bare := colors.ReplaceAllString(got, "")
 	if !strings.Contains(bare, "Plan the") || !strings.Contains(bare, "release") {
-		t.Errorf("%s lost the words: %q", site, bare)
+		t.Errorf("%s dropped expected text: %q", site, bare)
 	}
 	if strings.ContainsFunc(bare, func(r rune) bool {
 		return r == 0x1b || r == '\r' || r == 0x07 || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f
 	}) {
-		t.Errorf("%s draws %q", site, bare)
+		t.Errorf("%s rendered unsafe characters: %q", site, bare)
 	}
 }
 
-// TestMCPDrawsServerTextSafely gives the MCP screens text from a server, its settings and the agent with an escape sequence, a carriage
-// return, a bidi override and a TAG character in it, draws it, and checks that none of them reaches the drawn text: the server rows,
-// details, facts and states, the event subscriptions with their facts, and the connection tool's line and result, whose target lines the
-// connection card draws too.
+// TestMCPDrawsServerTextSafely verifies that MCP server views strip terminal escapes, bidi controls, and TAG characters.
 func TestMCPDrawsServerTextSafely(t *testing.T) {
 	look := theme.Plain()
 	kit := &tui.Kit{Env: &cards.Env{Theme: look, Ctx: t.Context()}}
@@ -90,7 +86,7 @@ func TestMCPDrawsServerTextSafely(t *testing.T) {
 			}})}
 		shown := manageResult(call, 200, look)
 		if shown == nil {
-			t.Fatal("the connection tool shows nothing")
+			t.Fatal("manageResult returned nil")
 		}
 		lines := append([]string{manageLine(call), shown.Head}, shown.Rows...)
 		mark, line := targetLine(text, "failed", text, 0, look)

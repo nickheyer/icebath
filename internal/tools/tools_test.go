@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// A tool that requires no argument is sent an empty list of them, which every provider takes, never null, one of no properties an object
-// of none, and the arguments a tool requires as it names them
+// TestSchemaRequiresNothingAsAnEmptyList verifies Schema encodes nil required slices as [] and nil properties as {}.
 func TestSchemaRequiresNothingAsAnEmptyList(t *testing.T) {
 	path := map[string]any{"path": Property("string", "Folder")}
 	cases := []struct {
@@ -29,14 +28,13 @@ func TestSchemaRequiresNothingAsAnEmptyList(t *testing.T) {
 			t.Fatal(err)
 		}
 		if string(raw) != c.want {
-			t.Errorf("%s: the schema is sent as %s", c.name, raw)
+			t.Errorf("%s: schema = %s, want %s", c.name, raw, c.want)
 		}
 	}
 }
 
-// What the model is sent of each tool, of the schema it holds or of one it builds for the session, holds no null where a schema needs a
-// list or an object, a schema that needs nothing is sent as the very map the tool holds, and the tool's own schema, which every session
-// shares, is left as it was
+// TestDefinitionsSendSchemasProvidersTake verifies Definitions sanitizes schemas without mutating the tool's
+// shared definition map, and reuses already-valid parameter maps without copying.
 func TestDefinitionsSendSchemasProvidersTake(t *testing.T) {
 	broken := func() map[string]any {
 		return map[string]any{"description": "Runs the steps", "parameters": map[string]any{"type": "object", "required": []string(nil),
@@ -58,13 +56,13 @@ func TestDefinitionsSendSchemasProvidersTake(t *testing.T) {
 		`"type":"function"},{"function":{"description":"Picks one","name":"pick","parameters":{"properties":{},"required":[],"type":"object"}},` +
 		`"type":"function"}]`
 	if string(raw) != want {
-		t.Errorf("the tools are sent as %s", raw)
+		t.Errorf("Definitions() = %s, want %s", raw, want)
 	}
 	if !reflect.DeepEqual(held, broken()) {
-		t.Errorf("the tool's own schema was changed to %v", held)
+		t.Errorf("tool schema was mutated: %v", held)
 	}
 	function, _ := sent[1]["function"].(map[string]any)
 	if reflect.ValueOf(function["parameters"]).Pointer() != reflect.ValueOf(valid["parameters"]).Pointer() {
-		t.Error("a schema that needed nothing was sent as a copy")
+		t.Error("already-valid schema parameters were unnecessarily copied")
 	}
 }

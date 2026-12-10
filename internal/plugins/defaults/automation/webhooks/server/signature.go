@@ -15,32 +15,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Headers icebath's own webhooks name their event and delivery by, as the shell hooks post them
+// Headers used by internal icebath webhooks for event type and delivery ID.
 const (
 	icebathEvent    = "X-Icebath-Event"
 	icebathDelivery = "X-Icebath-Delivery"
 )
 
-// Webhooks of a profile told already in the log that they took a signature of the body alone, as alpha warns once a route
+// weakTold tracks profile/hook pairs already warned about body-only signatures.
 var weakTold sync.Map
 
-// Checks the event's signature in the scheme the webhook takes, any scheme of the table for none, against its secret and, while a rotation
-// overlaps, the one before it: what proved it, or why it was refused, a sentence. A signature of the body alone is taken and logged once a
-// webhook, as alpha does, as whoever saw the event can send it again
+// verify checks the request signature against the hook's current and overlapping previous secrets, warning once per hook on body-only v1 signatures.
 func verify(profile string, hook *Hook, header http.Header, body []byte) (hooksig.Verdict, error) {
 	verdict, err := hooksig.Verify(hooksig.Request{Header: header, Body: body, Now: time.Now()}, hook.Scheme,
 		hooksig.Secrets{Current: hook.Secret, Previous: hook.Previous, PreviousUntil: hook.PreviousUntil})
 	if err == nil && verdict.Replayable && verdict.Scheme == hooksig.GenericV1 {
 		if _, told := weakTold.LoadOrStore(profile+"\x00"+hook.Name, true); !told {
-			log.Warn().Str("webhook", hook.Name).Msg("The webhook accepted a body-only signature (" + hooksig.SignatureV1Header + "), " +
-				"which allows replays by anyone who saw the event. Have its sender add " + hooksig.TimestampHeader + " and sign with " +
-				hooksig.SignatureV2Header + ": HMAC-SHA256 over the timestamp, a full stop and the body.")
+			log.Warn().Str("webhook", hook.Name).Msg("Webhook accepted a body-only signature (" + hooksig.SignatureV1Header + "), " +
+				"which is vulnerable to replay attacks. Add " + hooksig.TimestampHeader + " and sign with " +
+				hooksig.SignatureV2Header + " (HMAC-SHA256 over timestamp, dot, and body).")
 		}
 	}
 	return verdict, err
 }
 
-// Id the sender gives the event, so a resent one is known, otherwise a new one
+// deliveryID returns the sender's delivery ID header or generates a random ID.
 func deliveryID(header http.Header) string {
 	for _, name := range []string{"X-GitHub-Delivery", icebathDelivery, "svix-id", "webhook-id", "X-Request-ID"} {
 		if id := header.Get(name); id != "" {
@@ -50,7 +48,7 @@ func deliveryID(header http.Header) string {
 	return strs.Random(16)
 }
 
-// The body as JSON, otherwise as a form. false when it is neither
+// parseBody decodes body as JSON or URL-encoded form data.
 func parseBody(body []byte) (any, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
@@ -71,8 +69,7 @@ func parseBody(body []byte) (any, bool) {
 	return form, true
 }
 
-// Type of the event: the header GitHub, GitLab or icebath names it in, otherwise the payload's event_type, type or hook_event_name,
-// otherwise unknown
+// eventType extracts the event name from standard headers or payload fields, defaulting to "unknown".
 func eventType(header http.Header, payload any) string {
 	for _, name := range []string{"X-GitHub-Event", "X-GitLab-Event", icebathEvent} {
 		if value := header.Get(name); value != "" {
@@ -89,7 +86,7 @@ func eventType(header http.Header, payload any) string {
 	return "unknown"
 }
 
-// Text of a single value, empty for nothing, a list or an object
+// scalar converts a JSON scalar value to a string, returning "" for nil, slices, or objects.
 func scalar(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -102,7 +99,7 @@ func scalar(value any) string {
 	return ""
 }
 
-// Headers by name, the last value of each
+// headerMap converts HTTP headers to a flat map using the last value per header.
 func headerMap(header http.Header) map[string]any {
 	out := map[string]any{}
 	for name, values := range header {

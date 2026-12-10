@@ -11,22 +11,22 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// Where a screen runs
+// Desktop placement targets.
 const (
-	// On the machine icebath runs on
+	// Runs on the local host.
 	Gateway = "gateway"
-	// Inside the sandbox of the terminal backend
+	// Runs inside the terminal sandbox.
 	Terminal = "terminal"
-	// Nowhere: the backend's sandbox can't host it and the screen may not leave it
+	// Cannot run because the sandbox does not support the desktop and local fallback is disabled.
 	Refused = "refused"
 )
 
-// Where the profile's screen runs, the terminal backend it judged by, and the sentence a refusal says
+// Placement describes where a profile's desktop runs and why if refused.
 type Placement struct {
 	Where, Backend, Reason string
 }
 
-// Configured placement, auto for anything else
+// placement returns the normalized placement setting (defaulting to Auto).
 func placement(cfg *config.Config) string {
 	switch value := strings.ToLower(strings.TrimSpace(cfg.GetString(bdconfig.Placement))); value {
 	case bdconfig.Terminal, bdconfig.Gateway:
@@ -35,12 +35,11 @@ func placement(cfg *config.Config) string {
 	return bdconfig.Auto
 }
 
-// Where the profile's screen runs, from its settings and the kind of its terminal backend alone, never starting a sandbox: on this
-// machine for a local backend or when the settings say so, in the sandbox of a backend that can host it, otherwise refused
+// Resolve determines where cfg's desktop should run without starting a sandbox.
 func (d *Desktop) Resolve(cfg *config.Config) Placement {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)))
 	if name == "" || name == "local" {
-		return Placement{Gateway, "local", "The agent's commands run on this computer, so the agent desktop does too."}
+		return Placement{Gateway, "local", "Agent commands run locally, so the agent desktop runs locally too."}
 	}
 	if placement(cfg) == bdconfig.Gateway {
 		return Placement{Where: Gateway, Backend: name}
@@ -52,18 +51,16 @@ func (d *Desktop) Resolve(cfg *config.Config) Placement {
 	if backend, ok := d.terminal.Named(cfg, name); ok {
 		title = backend.Title
 	}
-	return Placement{Refused, name, "The agent's commands run in " + title + ", which cannot hold the agent desktop yet. Running the desktop " +
-		"on this computer would put the agent's screen and browser outside the sandbox you chose, so it runs here only when you set Location in " +
-		"/desktop to Local."}
+	return Placement{Refused, name, "Agent commands run in " + title + ", which does not support the agent desktop yet. Running locally would " +
+		"expose the screen and browser outside your chosen sandbox, so set Location in /desktop to Local to allow it."}
 }
 
-// Whether the profile's screen lives in the terminal backend's sandbox
+// InSandbox reports whether cfg's desktop runs inside the terminal sandbox.
 func (d *Desktop) InSandbox(cfg *config.Config) bool {
 	return d.Resolve(cfg).Where == Terminal
 }
 
-// Runs work on the environment of the profile's terminal backend the screen lives in, made first when create says so. nil environment
-// when there is none and none was made
+// sandbox acquires an active (or new, if create is true) terminal environment and runs work on it.
 func (d *Desktop) sandbox(ctx context.Context, cfg *config.Config, create bool, work func(env terminal.Environment) error) error {
 	lease := d.terminal.Held(cfg, "", "")
 	if lease == nil && create {
@@ -79,5 +76,5 @@ func (d *Desktop) sandbox(ctx context.Context, cfg *config.Config, create bool, 
 	return work(lease.Env)
 }
 
-// Refusal of a sandbox start when the backend made no environment
-var errNoSandbox = errors.New("The sandbox where the agent's commands run could not be started, so the agent desktop has nowhere to run.")
+// errNoSandbox is returned when the sandbox backend fails to create an environment.
+var errNoSandbox = errors.New("Could not start the command sandbox, so the agent desktop cannot run.")

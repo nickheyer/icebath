@@ -26,36 +26,36 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Client of the Qwen CLI's sign-in, and the endpoints it signs in at
+// Qwen OAuth client ID, endpoints, and deprecation messages.
 const (
 	ClientID  = "f0304373b74a44d2b584a3fb70ca9e56"
 	TokenURL  = "https://chat.qwen.ai/api/v1/oauth2/token"
 	DeviceURL = "https://chat.qwen.ai/api/v1/oauth2/device/code"
 	scope     = "openid profile email model.completion"
 	grant     = "urn:ietf:params:oauth:grant-type:device_code"
-	// How long before its expiry a Qwen token is renewed
+	// skew is how early a Qwen token is refreshed before expiry.
 	skew         = 2 * time.Minute
-	switchTo     = "Switch to a Qwen API key: add a provider that takes one in /providers, then pick its models in /model."
-	discontinued = "Qwen no longer renews sign-ins of this kind, so this one can't be used again. " + switchTo
+	switchTo     = "Switch to a Qwen API key: configure a Qwen API-key provider in /providers and select its models in /model."
+	discontinued = "Qwen no longer supports refreshing OAuth sign-ins of this type. " + switchTo
 )
 
-// Program a borrowed sign-in comes from, as its source reads
+// qwenCLI identifies credentials imported from the external Qwen CLI.
 const qwenCLI = "Qwen CLI"
 
-// Qwen sign-ins kept in accounts, otherwise the Qwen CLI's own, or a key from QWEN_API_KEY
+// source resolves Qwen credentials from saved OAuth accounts, QWEN_API_KEY, or the Qwen CLI.
 type source struct{}
 
 func Register(registry *credentials.Registry) {
 	registry.Register(source{})
 }
 
-// Path of the Qwen CLI's sign-in
+// CLIPath returns the path to the Qwen CLI's OAuth credentials file.
 func CLIPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".qwen", "oauth_creds.json")
 }
 
-// Tokens of a Qwen sign-in as the Qwen CLI keeps them
+// Tokens represents the OAuth token payload stored by the Qwen CLI.
 type Tokens struct {
 	Access   string `json:"access_token"`
 	Refresh  string `json:"refresh_token"`
@@ -65,16 +65,16 @@ type Tokens struct {
 	Expiry int64 `json:"expiry_date,omitempty"`
 }
 
-// What a read of the Qwen CLI's sign-in found, or why it found none
+// cliRead caches the result of reading the Qwen CLI credentials file.
 type cliRead struct {
 	tokens Tokens
 	err    error
 }
 
-// Reads of the Qwen CLI's sign-in, by its path, read again once the file changes
+// cliFiles caches Qwen CLI credential reads keyed by file path.
 var cliFiles credentials.Files[cliRead]
 
-// The Qwen CLI's sign-in as last read while its file is as it was then, an error saying why when there is none to read
+// readCLI returns cached Qwen CLI tokens, reloading if the file changed.
 func readCLI() (Tokens, error) {
 	path := CLIPath()
 	read := cliFiles.Read(path, func() cliRead {
@@ -84,23 +84,23 @@ func readCLI() (Tokens, error) {
 	return read.tokens, read.err
 }
 
-// The Qwen CLI's sign-in in the file at the path, read now
+// loadCLI reads and parses Qwen CLI tokens from path.
 func loadCLI(path string) (Tokens, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Tokens{}, failed("No Qwen CLI sign-in was found in "+path+", and the Qwen CLI no longer makes one. "+switchTo, "qwen_auth_missing", nil)
+		return Tokens{}, failed("No Qwen CLI credentials found at "+path+", and Qwen CLI no longer issues them. "+switchTo, "qwen_auth_missing", nil)
 	}
 	var tokens Tokens
 	if err == nil {
 		err = json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &tokens)
 	}
 	if err != nil {
-		return Tokens{}, failed(fmt.Sprintf("The Qwen CLI sign-in in %s can't be read: %s.", path, err), "qwen_auth_read_failed", err)
+		return Tokens{}, failed(fmt.Sprintf("Could not read Qwen CLI credentials at %s: %s.", path, err), "qwen_auth_read_failed", err)
 	}
 	return tokens, nil
 }
 
-// Writes the Qwen CLI's sign-in privately and at once
+// writeCLI atomically writes updated tokens to the Qwen CLI credentials file.
 func writeCLI(tokens Tokens) (string, error) {
 	path := CLIPath()
 	encoded, err := json.MarshalIndent(tokens, "", "  ")
@@ -116,7 +116,7 @@ func failed(message, code string, cause error) *credentials.AuthError {
 	return credentials.Failed(qwenoauthconfig.Name, code, message, false, cause)
 }
 
-// Whether the provider may take the Qwen CLI's sign-in
+// adopts reports whether the account allows using Qwen CLI credentials.
 func adopts(account credentials.Account) bool {
 	return !account.Ignores(qwenCLI)
 }
@@ -140,8 +140,7 @@ func resourceBaseURL(raw string) string {
 	return strings.TrimRight(parsed.String(), "/")
 }
 
-// An account's own sign-in, or the Qwen CLI's sign-in for an account that uses it. Outside the accounts, a key from QWEN_API_KEY, otherwise
-// the Qwen CLI's sign-in. The Qwen CLI's only while the provider may take it
+// Credential resolves Qwen credentials from saved OAuth tokens, QWEN_API_KEY, or the Qwen CLI.
 func (source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != qwenoauthconfig.Name {
 		return credentials.Credential{}, false
@@ -185,7 +184,7 @@ func millis(ms int64) time.Time {
 	return time.UnixMilli(ms)
 }
 
-// Whether the sign-in the account uses expires within two minutes, or says nothing of when
+// Due reports whether the account's OAuth token is expired, missing an expiry, or within the refresh window.
 func (s source) Due(account credentials.Account) bool {
 	credential, ok := s.Credential(account)
 	if !ok || credential.Auth != provider.AuthOAuth {
@@ -194,12 +193,12 @@ func (s source) Due(account credentials.Account) bool {
 	return credential.Expires.IsZero() || time.Now().Add(skew).After(credential.Expires)
 }
 
-// Whether the account holds its own Qwen sign-in whose refresh token rotates, so another profile can't share a copy of it
+// Rotates reports whether the account stores a rotating Qwen refresh token.
 func (source) Rotates(account credentials.Account) bool {
 	return account.Spec() == qwenoauthconfig.Name && account.Name != "" && account.Fields.GetString(qwenoauthconfig.RefreshToken) != ""
 }
 
-// Renews the sign-in the account uses: its own in icebath's account fields, or the Qwen CLI's file for borrowed accounts
+// Renew refreshes the account's OAuth token in icebath storage or the Qwen CLI file.
 func (s source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	credential, ok := s.Credential(account)
 	if account.Spec() != qwenoauthconfig.Name || !ok || credential.Auth != provider.AuthOAuth {
@@ -211,10 +210,10 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 			return true, err
 		}
 		defer unlock()
-		// The Qwen CLI or another icebath may have renewed it while the lock was waited for, so it is read as it is now
+		// Re-read the file after acquiring the lock in case another process already refreshed it.
 		cli, err := loadCLI(CLIPath())
 		if err != nil {
-			// The Qwen CLI makes no sign-in any more, so one that can't be read here is never had again: the failure says what to switch to
+			// Missing or unreadable CLI credentials cannot be recreated; surface the discontinuation error.
 			return true, failed(discontinued, credentials.Discontinued, err)
 		}
 		if access := strings.TrimSpace(cli.Access); access != "" && access != credential.APIKey && cli.Expiry > 0 &&
@@ -242,44 +241,43 @@ func (t Tokens) fields() map[string]any {
 		qwenoauthconfig.Expiry: t.Expiry}
 }
 
-// Renews Qwen tokens at Qwen's token endpoint, through the proxy of the environment
+// Refresh exchanges a Qwen refresh token for a new access token.
 func Refresh(ctx context.Context, env httpx.Env, tokens Tokens) (Tokens, error) {
 	refresh := strings.TrimSpace(tokens.Refresh)
 	if refresh == "" {
-		return Tokens{}, failed(discontinued, credentials.Discontinued, errors.New("The Qwen sign-in keeps no refresh token."))
+		return Tokens{}, failed(discontinued, credentials.Discontinued, errors.New("missing Qwen refresh token"))
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {ClientID}}
 	reply, err := credentials.PostForm(ctx, credentials.Client(env, 20*time.Second), TokenURL, form, map[string]string{"Accept": "application/json"})
 	if err != nil {
-		return Tokens{}, failed(discontinued, credentials.Discontinued, fmt.Errorf("icebath could not reach Qwen to renew the sign-in: %w.", err))
+		return Tokens{}, failed(discontinued, credentials.Discontinued, fmt.Errorf("failed to reach Qwen token endpoint: %w", err))
 	}
 	if reply.Status >= 400 {
-		said := ""
+		detail := ""
 		if body := reply.Text(); body != "" {
-			said = " Qwen said: " + strs.Sentence(body)
+			detail = " Qwen returned: " + strs.Sentence(body)
 		}
 		if reply.Status >= 500 || reply.Status == http.StatusRequestTimeout || reply.Status == http.StatusTooManyRequests {
-			failure := failed(discontinued, credentials.Discontinued, fmt.Errorf("Qwen could not renew the sign-in just now and answered with HTTP "+
-				"status %d.%s", reply.Status, said))
+			failure := failed(discontinued, credentials.Discontinued, fmt.Errorf("Qwen failed to refresh token (HTTP %d).%s", reply.Status, detail))
 			failure.RetryAfter, _ = reply.RetryAfter()
 			return Tokens{}, failure
 		}
-		failure := failed(discontinued, credentials.Discontinued, fmt.Errorf("Qwen refused to renew the sign-in with HTTP status %d.%s", reply.Status, said))
+		failure := failed(discontinued, credentials.Discontinued, fmt.Errorf("Qwen rejected token refresh (HTTP %d).%s", reply.Status, detail))
 		failure.Relogin = true
 		return Tokens{}, failure
 	}
 	payload, err := reply.JSON()
 	if err != nil {
-		return Tokens{}, failed(discontinued, credentials.Discontinued, fmt.Errorf("Qwen's answer to renewing the sign-in can't be read: %w.", err))
+		return Tokens{}, failed(discontinued, credentials.Discontinued, fmt.Errorf("invalid Qwen token refresh response: %w", err))
 	}
 	return issued(payload, tokens)
 }
 
-// Tokens an answer of the token endpoint gave, what it left out kept from before
+// issued parses a token endpoint response, preserving prior values for omitted fields.
 func issued(payload map[string]any, before Tokens) (Tokens, error) {
 	access := credentials.Text(payload["access_token"])
 	if access == "" {
-		return Tokens{}, failed(discontinued, credentials.Discontinued, errors.New("Qwen answered the renewal without a new token, so the sign-in could not be renewed."))
+		return Tokens{}, failed(discontinued, credentials.Discontinued, errors.New("Qwen refresh response missing access_token"))
 	}
 	seconds, ok := config.Whole(payload["expires_in"])
 	if !ok {
@@ -291,10 +289,10 @@ func issued(payload map[string]any, before Tokens) (Tokens, error) {
 		Expiry:   time.Now().UnixMilli() + int64(max(1, seconds))*1000}, nil
 }
 
-// Sign-in to a Qwen account by device code, kept in icebath's own account fields
+// SignIn runs the Qwen OAuth device-code flow and stores tokens in icebath.
 var SignIn = credentials.SignIn{Spec: qwenoauthconfig.Name, Title: "Qwen account", Type: credentials.OAuth, Run: signIn}
 
-// The Qwen CLI's sign-in on this computer, used as it renews it
+// QwenCLI reuses the existing Qwen CLI credentials on this machine.
 var QwenCLI = credentials.SignIn{Spec: qwenoauthconfig.Name, Title: "Qwen CLI sign-in on this computer", Type: "qwen-cli", Run: borrowed}
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
@@ -305,11 +303,11 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	reply, err := credentials.PostForm(ctx, client, DeviceURL, url.Values{"client_id": {ClientID}, "scope": {scope}, "code_challenge": {challenge},
 		"code_challenge_method": {"S256"}}, header)
 	if err != nil {
-		return credentials.Signed{}, failed(fmt.Sprintf("icebath could not ask Qwen for a sign-in code: %s.", err), "qwen_device_code_failed", err)
+		return credentials.Signed{}, failed(fmt.Sprintf("Failed to request a Qwen sign-in code: %s.", err), "qwen_device_code_failed", err)
 	}
 	device, err := reply.JSON()
 	if reply.Status != 200 || err != nil || credentials.Text(device["device_code"]) == "" || credentials.Text(device["user_code"]) == "" {
-		return credentials.Signed{}, failed(fmt.Sprintf("Qwen refused to hand out a sign-in code, with HTTP status %d. Try again later.", reply.Status), "qwen_device_code_failed", nil)
+		return credentials.Signed{}, failed(fmt.Sprintf("Qwen refused to issue a sign-in code (HTTP %d). Try again later.", reply.Status), "qwen_device_code_failed", nil)
 	}
 	p.Instructions(strs.Filled(credentials.Text(device["verification_uri_complete"]), credentials.Text(device["verification_uri"])), credentials.Text(device["user_code"]))
 	expires, ok := config.Whole(device["expires_in"])
@@ -335,7 +333,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			if ctx.Err() != nil {
 				return credentials.Signed{}, errors.Join(credentials.ErrCancelled, ctx.Err())
 			}
-			return credentials.Signed{}, failed(fmt.Sprintf("The connection to Qwen failed while waiting for your approval: %s.", err), "qwen_device_token_failed", err)
+			return credentials.Signed{}, failed(fmt.Sprintf("Connection to Qwen failed while waiting for approval: %s.", err), "qwen_device_token_failed", err)
 		}
 		body, _ := poll.JSON()
 		switch code := credentials.Text(body["error"]); {
@@ -355,11 +353,11 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			}
 			continue
 		case code == "expired_token":
-			return credentials.Signed{}, failed("The sign-in was not approved in time.", credentials.Expired, nil)
+			return credentials.Signed{}, failed("Sign-in was not approved in time.", credentials.Expired, nil)
 		case code == "access_denied":
-			return credentials.Signed{}, failed("The sign-in was turned down at Qwen, so nothing was saved.", "access_denied", nil)
+			return credentials.Signed{}, failed("Sign-in was denied at Qwen; nothing was saved.", "access_denied", nil)
 		case poll.Status != http.StatusOK || credentials.Text(body["access_token"]) == "":
-			return credentials.Signed{}, failed("Qwen ended the sign-in. It said: "+strings.TrimSuffix(strs.Filled(credentials.Text(body["error_description"]), code, poll.Text()), ".")+".",
+			return credentials.Signed{}, failed("Qwen rejected the sign-in: "+strings.TrimSuffix(strs.Filled(credentials.Text(body["error_description"]), code, poll.Text()), ".")+".",
 				"qwen_device_token_failed", nil)
 		}
 		tokens := Tokens{Access: credentials.Text(body["access_token"]), Refresh: credentials.Text(body["refresh_token"]), Type: credentials.Text(body["token_type"]),
@@ -370,27 +368,25 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		p.Say("✓ You are signed in to Qwen.")
 		return credentials.Signed{Fields: tokens.fields(), Identity: cmp.Or(credentials.Identity(tokens.Access), credentials.Identity(credentials.Text(body["id_token"])))}, nil
 	}
-	return credentials.Signed{}, failed("The sign-in was not approved in time.", credentials.Expired, nil)
+	return credentials.Signed{}, failed("Sign-in was not approved in time.", credentials.Expired, nil)
 }
 
-// Account that uses the Qwen CLI's sign-in, as the Qwen CLI renews it. The sign-in is read by the server, on its computer, so the server
-// is the one that looks for it as it keeps the account, and refuses one it does not find
+// borrowed configures an account to read credentials from the local Qwen CLI.
 func borrowed(*credentials.Prompter) (credentials.Signed, error) {
 	return credentials.Signed{Fields: map[string]any{providerconfig.Program: qwenCLI}}, nil
 }
 
-// Why an account that uses the Qwen CLI's sign-in has none: the setting that turns it off, the provider leaving it out, or no sign-in
-// where the Qwen CLI keeps it
+// Why explains why a Qwen CLI-backed account has no active credentials.
 func (source) Why(account credentials.Account) (string, bool) {
 	if account.Spec() != qwenoauthconfig.Name || account.Name == "" || account.Program() != qwenCLI {
 		return "", false
 	}
 	label := account.Provider.Label()
 	if account.Ignores(qwenCLI) {
-		return "It uses the sign-in of the Qwen CLI, which " + label + " leaves out until you turn it on again.", true
+		return "This account uses the Qwen CLI sign-in, which " + label + " excludes until re-enabled.", true
 	}
 	if _, err := readCLI(); err != nil {
-		return "It uses the sign-in of the Qwen CLI. " + err.Error(), true
+		return "This account uses the Qwen CLI sign-in. " + err.Error(), true
 	}
-	return "The sign-in of the Qwen CLI in " + CLIPath() + " holds no token. " + switchTo, true
+	return "The Qwen CLI credentials at " + CLIPath() + " contain no access token. " + switchTo, true
 }

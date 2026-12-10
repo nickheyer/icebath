@@ -30,10 +30,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Version the traces name as the tool that wrote them
+// traceVersion identifies the agent in exported trace records.
 const traceVersion = "icebath-agent"
 
-// Branch the folder's git checkout is on, read with this machine's variables alone, empty outside one
+// gitBranch returns the current Git branch for dir, or "" outside a Git repository.
 func gitBranch(dir string) string {
 	if dir == "" {
 		return ""
@@ -42,8 +42,8 @@ func gitBranch(dir string) string {
 	return branch
 }
 
-// Session as Claude Code JSONL, which the Hugging Face Agent Trace Viewer reads: one line per message the model saw, each pointing at the
-// one before. Its secrets are masked by mask, kept for nil
+// Trace encodes t as Claude Code JSONL for the Hugging Face Agent Trace Viewer,
+// applying mask to message and argument strings when non-nil.
 func Trace(t *sessionsv1.Transcript, mask func(text string) string) ([]byte, error) {
 	s := t.GetSession()
 	scrub := func(text string) string {
@@ -73,7 +73,7 @@ func Trace(t *sessionsv1.Transcript, mask func(text string) string) ([]byte, err
 				if strings.TrimSpace(arguments) != "" {
 					if err := json.Unmarshal([]byte(arguments), &input); err != nil {
 						if mask != nil && strings.TrimSpace(call.GetArguments()) != "" && json.Valid([]byte(call.GetArguments())) {
-							return nil, errors.New("Hiding the secrets failed, so the trace was not exported, to keep them out of it.")
+							return nil, errors.New("Trace export aborted because secret redaction failed.")
 						}
 						input = map[string]any{"_raw": arguments}
 					}
@@ -120,10 +120,10 @@ func Trace(t *sessionsv1.Transcript, mask func(text string) string) ([]byte, err
 	return b.Bytes(), nil
 }
 
-// Variables a Hugging Face token is kept in, the first the one icebath keeps it as
+// TokenVariables lists environment variable names checked for a Hugging Face token, in priority order.
 var TokenVariables = []string{"HF_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_TOKEN"}
 
-// Hugging Face token of an environment, the first of its variables set. Empty for none
+// Token returns the first non-empty Hugging Face token from TokenVariables via lookup.
 func Token(lookup func(name string) string) string {
 	for _, name := range TokenVariables {
 		if value := strings.TrimSpace(lookup(name)); value != "" {
@@ -133,41 +133,41 @@ func Token(lookup func(name string) string) string {
 	return ""
 }
 
-// Datasets of the user's Hugging Face account uploads go to: traces of sessions, and trajectories
+// Default Hugging Face dataset names for trace and trajectory uploads.
 const (
 	TraceDataset      = "icebath-traces"
 	TrajectoryDataset = "icebath-trajectories"
 )
 
-// One file sent to a dataset of the user's Hugging Face account
+// Sending configures a single file upload to a Hugging Face dataset.
 type Sending struct {
-	// Name of the dataset, the path of the file in it, and what its commit says
+	// Dataset name, repository-relative file path, and commit summary.
 	Dataset, Path, Summary string
 	Data                   []byte
-	// A dataset made for it is public, private otherwise
+	// Public creates newly initialized datasets as public instead of private.
 	Public bool
-	// Token that may write, the Hugging Face of the endpoint, huggingface.co for none, and the client that reaches it
+	// Token grants write access; Endpoint defaults to huggingface.co.
 	Token, Endpoint string
 	Client          *http.Client
-	// Exports folder of the profile, where the upload is remembered. None when empty
+	// Folder is the profile's exports directory for recording upload history (optional).
 	Folder string
 }
 
-// One upload to a dataset of the user's, as the exports folder of the profile remembers it
+// Uploaded records a completed Hugging Face dataset upload in uploads.json.
 type Uploaded struct {
-	// Dataset as owner/name, the path of the file in it, whether the dataset is public, and when
+	// Repo in owner/name form, file path, visibility, and upload timestamp.
 	Repo   string    `json:"repo"`
 	Path   string    `json:"path"`
 	Public bool      `json:"public"`
 	At     time.Time `json:"at"`
-	// Hugging Face it went to
+	// Endpoint URL of the Hugging Face Hub instance.
 	Endpoint string `json:"endpoint"`
 }
 
-// File of the exports folder the uploads are remembered in
+// uploads is the upload history filename inside the exports directory.
 const uploads = "uploads.json"
 
-// Uploads the exports folder remembers, oldest first
+// Uploads returns recorded uploads from folder, oldest first.
 func Uploads(folder string) []Uploaded {
 	var out []Uploaded
 	if data, err := os.ReadFile(filepath.Join(folder, uploads)); err == nil {
@@ -176,7 +176,7 @@ func Uploads(folder string) []Uploaded {
 	return out
 }
 
-// Remembers the upload in the exports folder, the record of the same file in the same dataset replaced
+// remember records an upload in uploads.json, replacing any prior entry for the same repo and path.
 func remember(folder string, upload Uploaded) error {
 	path := filepath.Join(folder, uploads)
 	release, err := fsx.Lock(context.Background(), path+".lock", 10*time.Second)
@@ -192,16 +192,16 @@ func remember(folder string, upload Uploaded) error {
 	return fsx.Replace(path, append(data, '\n'), 0o600)
 }
 
-// Makes the dataset of the user's private, and the uploads the exports folder remembers of it private too
+// Private marks a Hugging Face dataset repo private and updates matching upload records in folder.
 func Private(ctx context.Context, client *http.Client, folder, repo, token, endpoint string) error {
 	hub := &hfClient{client: client, endpoint: strings.TrimRight(cmp.Or(strings.TrimSpace(endpoint), "https://huggingface.co"), "/"),
 		token: strings.TrimSpace(token)}
 	if hub.token == "" {
-		return errors.New("Making the dataset private needs a Hugging Face token. Save a token with write access as " + TokenVariables[0] +
+		return errors.New("Making the dataset private requires a Hugging Face token. Save a write-scoped token as " + TokenVariables[0] +
 			" in the profile's keys file.")
 	}
 	if err := hub.call(ctx, "PUT", "/api/datasets/"+repo+"/settings", map[string]any{"private": true}, nil); err != nil {
-		return fmt.Errorf("Hugging Face did not make the dataset %s private: %s", repo, strings.TrimSuffix(err.Error(), ".")+".")
+		return fmt.Errorf("Failed to make dataset %s private on Hugging Face: %s", repo, strings.TrimSuffix(err.Error(), ".")+".")
 	}
 	for _, upload := range Uploads(folder) {
 		if upload.Repo == repo && upload.Public {
@@ -214,18 +214,16 @@ func Private(ctx context.Context, client *http.Client, folder, repo, token, endp
 	return nil
 }
 
-// Account of an upload the user reads, its link on success: the data as the file at the path of the user's dataset of the name, a
-// dataset made for it private unless public, committed with the summary. Remembered in the exports folder with whether the dataset is
-// public
+// Upload creates or opens the user's Hugging Face dataset, commits data at s.Path, and records the upload in s.Folder.
 func Upload(ctx context.Context, s Sending) (string, sessions.Tone, error) {
 	token, data, dataset, path := strings.TrimSpace(s.Token), s.Data, s.Dataset, s.Path
 	if token == "" {
-		return "", 0, errors.New("Nothing was uploaded because there is no Hugging Face token. Create a token with write access at " +
-			"https://huggingface.co/settings/tokens (New token, type Write), and save it as " + TokenVariables[0] +
-			" in the profile's keys file. Export in /storage can save it for you.")
+		return "", 0, errors.New("Upload skipped: no Hugging Face token configured. Create a Write token at " +
+			"https://huggingface.co/settings/tokens and save it as " + TokenVariables[0] +
+			" in the profile's keys file, or save it via Export in /storage.")
 	}
 	if len(data) == 0 {
-		return "There is nothing to upload.", sessions.ToneSaid, nil
+		return "Nothing to upload.", sessions.ToneSaid, nil
 	}
 	hub := &hfClient{client: s.Client, endpoint: strings.TrimRight(cmp.Or(strings.TrimSpace(s.Endpoint), "https://huggingface.co"), "/"),
 		token: token}
@@ -233,10 +231,10 @@ func Upload(ctx context.Context, s Sending) (string, sessions.Tone, error) {
 		Name string `json:"name"`
 	}
 	if err := hub.call(ctx, "GET", "/api/whoami-v2", nil, &who); err != nil {
-		return "", 0, errors.New("Hugging Face refused your token. Check that it may write and has not expired.")
+		return "", 0, errors.New("Hugging Face rejected your token. Verify it has write access and has not expired.")
 	}
 	if who.Name == "" {
-		return "", 0, errors.New("Hugging Face did not say which user the token belongs to, so nothing was uploaded.")
+		return "", 0, errors.New("Hugging Face did not return a username for the token; upload aborted.")
 	}
 	repo := who.Name + "/" + dataset
 	visibility := "private"
@@ -245,15 +243,15 @@ func Upload(ctx context.Context, s Sending) (string, sessions.Tone, error) {
 	}
 	if err := hub.createRepo(ctx, who.Name, dataset, visibility); err != nil {
 		if hub.call(ctx, "GET", "/api/datasets/"+repo, nil, nil) != nil {
-			return "", 0, fmt.Errorf("The dataset %s could not be made or opened: %s", repo, strings.TrimSuffix(err.Error(), ".")+".")
+			return "", 0, fmt.Errorf("Failed to create or open dataset %s: %s", repo, strings.TrimSuffix(err.Error(), ".")+".")
 		}
 	}
 	skipped, err := hub.upload(ctx, repo, path, s.Summary, data)
 	if err != nil {
-		return "", 0, errors.New("The upload to Hugging Face failed: " + strings.TrimSuffix(err.Error(), ".") + ".")
+		return "", 0, errors.New("Hugging Face upload failed: " + strings.TrimSuffix(err.Error(), ".") + ".")
 	}
 	if s.Folder != "" {
-		// Whether the dataset is public as Hugging Face says, since one made before keeps what it was made as
+		// Query visibility from the Hub because pre-existing datasets retain their original visibility.
 		var info struct {
 			Private bool `json:"private"`
 		}
@@ -262,20 +260,20 @@ func Upload(ctx context.Context, s Sending) (string, sessions.Tone, error) {
 			public = !info.Private
 		}
 		if err := remember(s.Folder, Uploaded{Repo: repo, Path: path, Public: public, At: time.Now(), Endpoint: hub.endpoint}); err != nil {
-			log.Warn().Err(err).Msg("An upload to Hugging Face could not be remembered in the exports folder")
+			log.Warn().Err(err).Msg("Failed to record Hugging Face upload in the exports directory")
 		}
 	}
 	if skipped {
-		return "The file on Hugging Face is the same as this one already, so nothing was uploaded.", sessions.ToneSaid, nil
+		return "Remote file on Hugging Face already matches; upload skipped.", sessions.ToneSaid, nil
 	}
-	said := fmt.Sprintf("Uploaded it to %s/datasets/%s/blob/main/%s.", hub.endpoint, repo, path)
+	said := fmt.Sprintf("Uploaded to %s/datasets/%s/blob/main/%s.", hub.endpoint, repo, path)
 	if dataset == TraceDataset {
-		said += fmt.Sprintf("\nSee it in the trace viewer at %s/datasets/%s.", hub.endpoint, repo)
+		said += fmt.Sprintf("\nView in the trace viewer at %s/datasets/%s.", hub.endpoint, repo)
 	}
 	return said, sessions.ToneGood, nil
 }
 
-// Calls of the Hugging Face API with the token, through a client that reaches only addresses the web settings of the profile allow
+// hfClient calls the Hugging Face Hub API using the configured bearer token and HTTP client.
 type hfClient struct {
 	client          *http.Client
 	endpoint, token string
@@ -326,7 +324,7 @@ func (h *hfClient) raw(ctx context.Context, method, url string, body io.Reader, 
 	return nil
 }
 
-// Makes the dataset of the account, a dataset already there being fine. A create racing another is tried again
+// createRepo ensures the dataset repo exists, retrying transient 409 conflicts.
 func (h *hfClient) createRepo(ctx context.Context, user, dataset, visibility string) error {
 	for attempt := 0; ; attempt++ {
 		err := h.call(ctx, "POST", "/api/repos/create", map[string]any{"name": dataset, "organization": user, "visibility": visibility, "type": "dataset"}, nil)
@@ -346,7 +344,7 @@ func (h *hfClient) createRepo(ctx context.Context, user, dataset, visibility str
 	}
 }
 
-// Uploads the file to the dataset in one commit, through large file storage when the hub asks. Skipped when the hub already holds it
+// upload commits data to repo at path, using LFS when requested by preupload and skipping if unchanged.
 func (h *hfClient) upload(ctx context.Context, repo, path, summary string, data []byte) (bool, error) {
 	sample := data[:min(len(data), 512)]
 	var pre struct {
@@ -399,12 +397,12 @@ func (h *hfClient) upload(ctx context.Context, repo, path, summary string, data 
 		return false, err
 	}
 	if commit.URL == "" || commit.OID == "" {
-		return false, errors.New("the hub did not confirm the commit")
+		return false, errors.New("hub did not confirm the commit")
 	}
 	return false, nil
 }
 
-// Uploads the file's content to large file storage before the commit names it
+// lfs uploads file content via Git LFS before committing.
 func (h *hfClient) lfs(ctx context.Context, repo, oid string, data []byte) error {
 	var batch struct {
 		Objects []struct {
@@ -445,14 +443,14 @@ func (h *hfClient) lfs(ctx context.Context, repo, oid string, data []byte) error
 		}
 		response.Body.Close()
 		if response.StatusCode >= 300 {
-			return fmt.Errorf("large file upload answered HTTP %d", response.StatusCode)
+			return fmt.Errorf("LFS upload returned HTTP %d", response.StatusCode)
 		}
 	}
 	if verify, ok := object.Actions["verify"]; ok {
-		// The verify request carries the token, so it goes only to the endpoint's origin
+		// Verify requests carry the auth token, so restrict them to the endpoint's origin.
 		href := h.onHub(verify.Href)
 		if !httpx.SameBaseOrigin(h.endpoint, href) {
-			return fmt.Errorf("Hugging Face answered with a verify address on %s, outside %s, so icebath did not send the token there.",
+			return fmt.Errorf("Hugging Face returned a verify URL on %s, outside %s; refused to send token.",
 				shownOrigin(href), h.endpoint)
 		}
 		body, _ := json.Marshal(map[string]any{"oid": oid, "size": len(data)})
@@ -461,11 +459,10 @@ func (h *hfClient) lfs(ctx context.Context, repo, oid string, data []byte) error
 	return nil
 }
 
-// Addresses of Hugging Face's own hub and its staging hub, which its answers name even to a client of another endpoint, such as a proxy
+// Canonical Hugging Face Hub origins rewritten to h.endpoint for custom/proxy endpoints.
 var defaultHubs = []string{"https://huggingface.co", "https://hub-ci.huggingface.co"}
 
-// onHub returns an address from a Hugging Face answer with each default hub address in it replaced by the endpoint when the endpoint is
-// another hub, as huggingface_hub's fix_hf_endpoint_in_url does
+// onHub rewrites default Hugging Face Hub origins in address to h.endpoint when using a custom endpoint.
 func (h *hfClient) onHub(address string) string {
 	if slices.Contains(defaultHubs, h.endpoint) {
 		return address
@@ -476,7 +473,7 @@ func (h *hfClient) onHub(address string) string {
 	return address
 }
 
-// shownOrigin returns the scheme and host of an address for an error text, without its user, path and query, which may carry a signature
+// shownOrigin returns scheme://host for error reporting, stripping credentials, path, and query parameters.
 func shownOrigin(address string) string {
 	if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
 		return parsed.Scheme + "://" + parsed.Host

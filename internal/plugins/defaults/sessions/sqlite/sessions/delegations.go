@@ -16,42 +16,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The owner side of the delegation ledger in async_delegations: the verbs of authority.Coordination that the process running a
-// background unit, and every process that delivers or sweeps its result, call once the execution that dispatched the unit has ended.
-// Each verb sees only the rows of its profile, checks its profile, delegation id and claim id before it opens a transaction, writes
-// within authority.LedgerPatience and reads within the same bound. A delegation id names one row across every profile.
+// Owner-side coordination operations on async_delegations for post-dispatch completion, delivery claims, and orphan recovery.
+// Each method scopes queries by profile, validates identifiers before opening a transaction, and uses authority.LedgerPatience bounds.
 
-// asyncColumns lists the columns of an async_delegations row in the order scanAsync reads them
+// asyncColumns lists the async_delegations columns in scanAsync order.
 const asyncColumns = `delegation_id, profile, origin_session, origin_ui_session_id, COALESCE(parent_session_id, ''), origin_session_id, state,
 	dispatched_at, completed_at, updated_at, task_json, event_json, result_json, record_json, delivery_state, delivery_attempts, delivered_at,
 	COALESCE(owner, ''), COALESCE(owner_execution_id, ''), COALESCE(delivery_claim, ''), delivery_claimed_at`
 
-// asyncStamp sets updated_at to the time it is given, or just past the stored time when that is not earlier, so every write moves the
-// time that the compare-and-set verbs read, also when the clock stepped back or two writes read the same clock
+// asyncStamp advances updated_at monotonically so compare-and-set checks observe every write even across clock steps.
 const asyncStamp = `updated_at = MAX(?, updated_at + 0.000001)`
 
-// asyncOrphanWhere is the condition of an orphan candidate, with the profile, the time before which its last update lies and the time
-// before which its claim was taken: a finished row with a pending delivery and an event, with no claim or a stale claim
+// asyncOrphanWhere matches finished, pending-delivery delegations with an event that are stale and un-claimed or stale-claimed.
 const asyncOrphanWhere = `profile = ? AND state <> 'running' AND delivery_state = 'pending' AND event_json IS NOT NULL AND updated_at < ?
 	AND (delivery_claim IS NULL OR delivery_claimed_at < ?)`
 
-// asyncReplayWhere is the condition of a completion that a start offers again, with the profile: a finished row with a pending delivery
-// and an event
+// asyncReplayWhere matches finished, pending-delivery delegations with an event for a profile.
 const asyncReplayWhere = `profile = ? AND state <> 'running' AND delivery_state = 'pending' AND event_json IS NOT NULL`
 
-// asyncWrite runs fn in one write transaction that waits at most authority.LedgerPatience for the store
+// asyncWrite runs fn in a write transaction bounded by authority.LedgerPatience.
 func (s *store) asyncWrite(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return s.writeWithin(ctx, authority.LedgerPatience, fn)
 }
 
-// asyncRead runs fn on one reader of the store within authority.LedgerPatience, as readWithin gives it: the wait for a free reader and
-// the wait for another process's lock share that bound. A disk I/O error runs fn again and every failure comes back as the store's
-// error for it, structural damage latched, so fn sets every answer it gives from the start
+// asyncRead runs fn on a reader bounded by authority.LedgerPatience, retrying transient I/O errors.
 func (s *store) asyncRead(ctx context.Context, fn func(ctx context.Context, db querier) error) error {
 	return s.readWithin(ctx, authority.LedgerPatience, func(q querier) error { return fn(ctx, q) })
 }
 
-// asyncClock returns the time in the seconds the store keeps, and the clock of the store for the zero time
+// asyncClock converts t to store seconds, defaulting to now() when t is zero.
 func asyncClock(t time.Time) float64 {
 	if t.IsZero() {
 		return now()
@@ -59,7 +52,7 @@ func asyncClock(t time.Time) float64 {
 	return seconds(t)
 }
 
-// asyncTime returns the stored time, and the zero time for NULL
+// asyncTime converts a nullable SQLite timestamp in seconds to time.Time.
 func asyncTime(value sql.NullFloat64) time.Time {
 	if !value.Valid {
 		return time.Time{}
@@ -67,9 +60,7 @@ func asyncTime(value sql.NullFloat64) time.Time {
 	return fromSeconds(value.Float64)
 }
 
-// asyncJSON returns v as a ledger column stores it, and NULL for nil: the canonical encoding in valid UTF-8, with every character past
-// ASCII written as a \u escape when the canonical text has a lone surrogate. A value with no JSON form, NaN and the infinities included,
-// is an invalid_params refusal for field
+// asyncJSON encodes v as valid UTF-8 canonical JSON for a ledger column, returning NULL for nil and invalid_params on failure.
 func asyncJSON(field string, v any) (sql.NullString, error) {
 	if jsonx.KindOf(v) == jsonx.KindNone {
 		return sql.NullString{}, nil
@@ -86,8 +77,7 @@ func asyncJSON(field string, v any) (sql.NullString, error) {
 	return sql.NullString{String: string(data), Valid: true}, nil
 }
 
-// asyncRecord returns the record_json a record stores: the record in the form authority.StoredObject gives, and an empty object for
-// nil. A record with no JSON form is an invalid_params refusal for field record
+// asyncRecord encodes record for record_json, defaulting nil to "{}".
 func asyncRecord(record *jsonx.Object) (string, error) {
 	if record == nil {
 		return "{}", nil
@@ -99,7 +89,7 @@ func asyncRecord(record *jsonx.Object) (string, error) {
 	return text, nil
 }
 
-// asyncRefusal returns the invalid_params refusal for field, with the detail of the encoding failure err
+// asyncRefusal wraps an encoding failure as an invalid_params refusal for field.
 func asyncRefusal(field string, err error) error {
 	detail := err.Error()
 	if refusal, ok := fault.Refused(err); ok {
@@ -108,22 +98,20 @@ func asyncRefusal(field string, err error) error {
 	return fault.Refuse(fault.ReasonInvalidParams, field, detail)
 }
 
-// asyncValue returns the value that a ledger column of the unit stores, and nil for NULL. Stored text that does not read back as JSON is
-// a store failure
+// asyncValue decodes a stored JSON ledger column, returning nil for NULL or ErrCorrupt on invalid JSON.
 func asyncValue(id, column string, text sql.NullString) (any, error) {
 	if !text.Valid {
 		return nil, nil
 	}
 	value, err := jsonx.DecodeLoose([]byte(text.String))
 	if err != nil {
-		return nil, &fault.StoreError{Kind: fault.ErrCorrupt, Text: "The " + column + " stored for the background delegation " + id +
-			" is not JSON, so the delegation could not be read. Check the session database with Repair in /storage.", Err: err}
+		return nil, &fault.StoreError{Kind: fault.ErrCorrupt, Text: "The stored " + column + " for background delegation " + id +
+			" is not valid JSON, so the delegation cannot be read. Check the session database with Repair in /storage.", Err: err}
 	}
 	return value, nil
 }
 
-// asyncObject returns the object that a ledger column stores: an empty object for NULL, for text that is not JSON and for a value that
-// is not an object
+// asyncObject decodes a stored JSON object column, returning an empty object for NULL, non-JSON, or non-object values.
 func asyncObject(text sql.NullString) *jsonx.Object {
 	if !text.Valid {
 		return jsonx.NewObject()
@@ -136,7 +124,7 @@ func asyncObject(text sql.NullString) *jsonx.Object {
 	return jsonx.NewObject()
 }
 
-// asyncRow is an async_delegations row as scanAsync reads it, with its task, event and result still as stored text
+// asyncRow holds raw async_delegations column values before JSON decoding.
 type asyncRow struct {
 	delegation                    authority.Delegation
 	task, event, result, record   sql.NullString
@@ -145,7 +133,7 @@ type asyncRow struct {
 	state, delivery               string
 }
 
-// scanAsync reads one row of asyncColumns
+// scanAsync scans a row matching asyncColumns.
 func scanAsync(scan func(dest ...any) error) (asyncRow, error) {
 	var r asyncRow
 	d := &r.delegation
@@ -161,8 +149,7 @@ func scanAsync(scan func(dest ...any) error) (asyncRow, error) {
 	return r, nil
 }
 
-// row returns the ledger row with its task, event and result decoded, each nil when the row stores none. A stored value that does not
-// read back as JSON is a store failure
+// row decodes asyncRow into an authority.Delegation, returning ErrCorrupt on invalid JSON.
 func (r asyncRow) row() (authority.Delegation, error) {
 	d := r.delegation
 	var err error
@@ -176,8 +163,7 @@ func (r asyncRow) row() (authority.Delegation, error) {
 	return d, err
 }
 
-// finished returns the ledger row with its task and result as objects, the way FinishedDelegations answers them, and its event decoded
-// when it reads back as JSON, nil otherwise
+// finished converts asyncRow into an authority.Delegation with task and result coerced to JSON objects.
 func (r asyncRow) finished() authority.Delegation {
 	d := r.delegation
 	d.Task, d.Result = asyncObject(r.task), asyncObject(r.result)
@@ -187,7 +173,7 @@ func (r asyncRow) finished() authority.Delegation {
 	return d
 }
 
-// queryAsync runs a query over asyncColumns and returns its rows decoded
+// queryAsync executes query and decodes all matching asyncColumns rows.
 func queryAsync(ctx context.Context, q querier, query string, args ...any) ([]authority.Delegation, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -209,7 +195,7 @@ func queryAsync(ctx context.Context, q querier, query string, args ...any) ([]au
 	return out, rows.Err()
 }
 
-// asyncPending is a completion that a replay offers or drops: the id, the stored event, and the completion and dispatch times of its row
+// asyncPending holds a pending completion candidate before age filtering and event decoding.
 type asyncPending struct {
 	id         string
 	event      sql.NullString
@@ -217,7 +203,7 @@ type asyncPending struct {
 	dispatched float64
 }
 
-// basis returns the time the age of the completion counts from: its completion time, or its dispatch time when it has none
+// basis returns completion time if non-zero, otherwise dispatch time.
 func (u asyncPending) basis() float64 {
 	if u.completed.Valid && u.completed.Float64 != 0 {
 		return u.completed.Float64
@@ -225,14 +211,13 @@ func (u asyncPending) basis() float64 {
 	return u.dispatched
 }
 
-// aged reports whether the completion is older than authority.DelegationReplayMaxAge at the time given. A completion with no time to
-// count from is never too old
+// aged reports whether the completion exceeds authority.DelegationReplayMaxAge at timestamp at.
 func (u asyncPending) aged(at float64) bool {
 	basis := u.basis()
 	return basis != 0 && at-basis > authority.DelegationReplayMaxAge.Seconds()
 }
 
-// offer returns the completion to offer, its event decoded
+// offer decodes the completion's event into an authority.PendingCompletion.
 func (u asyncPending) offer() (authority.PendingCompletion, error) {
 	event, err := asyncValue(u.id, "event", u.event)
 	if err != nil {
@@ -241,8 +226,7 @@ func (u asyncPending) offer() (authority.PendingCompletion, error) {
 	return authority.PendingCompletion{ID: u.id, Event: event, Completed: asyncTime(u.completed), Dispatched: fromSeconds(u.dispatched)}, nil
 }
 
-// asyncOrphan is an orphan candidate: the completion with the owner of its row, empty for none, its updated time and the delivery
-// attempts it spent
+// asyncOrphan extends asyncPending with owner, updated timestamp, and delivery attempts.
 type asyncOrphan struct {
 	asyncPending
 	owner    string
@@ -250,7 +234,7 @@ type asyncOrphan struct {
 	attempts int
 }
 
-// pendingAsync returns the completions of a query that selects the id, the event, the completion time and the dispatch time
+// pendingAsync queries pending completion rows (id, event, completed_at, dispatched_at).
 func pendingAsync(ctx context.Context, q querier, query string, args ...any) ([]asyncPending, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -268,9 +252,7 @@ func pendingAsync(ctx context.Context, q querier, query string, args ...any) ([]
 	return out, rows.Err()
 }
 
-// orphansAsync returns the orphan candidates of the profile at the time given, by completion time and then id: the finished rows with a
-// pending delivery and an event, not updated within authority.DelegationOrphanStale, with no claim or one older than
-// authority.DelegationClaimStale
+// orphansAsync queries stale pending-delivery delegations for profile ordered by completion time and ID.
 func orphansAsync(ctx context.Context, q querier, profile string, at float64) ([]asyncOrphan, error) {
 	rows, err := q.QueryContext(ctx, `SELECT delegation_id, event_json, completed_at, dispatched_at, COALESCE(owner, ''), updated_at,
 		delivery_attempts FROM async_delegations WHERE `+asyncOrphanWhere+` ORDER BY completed_at, delegation_id`, profile,
@@ -290,8 +272,7 @@ func orphansAsync(ctx context.Context, q querier, profile string, at float64) ([
 	return out, rows.Err()
 }
 
-// replayAsync returns the completions to offer, in their order, inside the write. Each completion older than
-// authority.DelegationReplayMaxAge at the time given is dropped with its claim cleared and left out, and its result stays readable
+// replayAsync filters out and drops completions older than DelegationReplayMaxAge, returning the remaining completions.
 func replayAsync(ctx context.Context, tx *sql.Tx, profile string, units []asyncPending, at float64) ([]authority.PendingCompletion, error) {
 	var offered []authority.PendingCompletion
 	for _, u := range units {
@@ -303,7 +284,7 @@ func replayAsync(ctx context.Context, tx *sql.Tx, profile string, units []asyncP
 			}
 			log.Warn().Str("delegation", u.id).Str("profile", profile).Dur("age", time.Duration((at-u.basis())*float64(time.Second))).
 				Dur("limit", authority.DelegationReplayMaxAge).
-				Msg("A background result is older than the replay limit, so it was dropped and is not offered again. Its result stays readable")
+				Msg("Background delegation result exceeded the replay age limit, so delivery was dropped while keeping the result readable")
 			continue
 		}
 		completion, err := u.offer()
@@ -315,7 +296,7 @@ func replayAsync(ctx context.Context, tx *sql.Tx, profile string, units []asyncP
 	return offered, nil
 }
 
-// asyncDropSpent drops the pending delivery of the unit inside the write with its claim cleared, because its delivery attempts ran out
+// asyncDropSpent marks a pending delivery as dropped after exhausting delivery attempts.
 func asyncDropSpent(ctx context.Context, tx *sql.Tx, profile, delegation string, at float64) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE async_delegations SET delivery_state = 'dropped', delivery_claim = NULL, delivery_claimed_at = NULL,
 		`+asyncStamp+` WHERE delegation_id = ? AND profile = ? AND delivery_state = 'pending'`, at, delegation, profile); err != nil {
@@ -325,13 +306,13 @@ func asyncDropSpent(ctx context.Context, tx *sql.Tx, profile, delegation string,
 	return nil
 }
 
-// asyncSpent logs that the delivery of the unit spent its attempts and was dropped
+// asyncSpent logs that a delegation exhausted its delivery attempts and was dropped.
 func asyncSpent(profile, delegation string) {
 	log.Warn().Str("delegation", delegation).Str("profile", profile).Int("attempts", authority.DelegationMaxDeliveries).
-		Msg("A background result used up its delivery attempts, so it was dropped and is not offered again. Its result stays readable")
+		Msg("Background delegation result exhausted its delivery attempts, so delivery was dropped while keeping the result readable")
 }
 
-// asyncIdentity checks the profile and then each pair of field and value with authority.Identity, before a verb opens a transaction
+// asyncIdentity validates profile and any field-value pairs before opening a transaction.
 func asyncIdentity(profile string, pairs ...string) error {
 	if err := authority.Identity("profile", profile); err != nil {
 		return err
@@ -344,16 +325,13 @@ func asyncIdentity(profile string, pairs ...string) error {
 	return nil
 }
 
-// asyncChanged returns whether the statement changed exactly one row
+// asyncChanged reports whether result affected exactly one row.
 func asyncChanged(result sql.Result) (bool, error) {
 	n, err := result.RowsAffected()
 	return n == 1, err
 }
 
-// DispatchDelegation records the background unit as running, its delivery pending with no attempt spent, owned by dispatch.Owner (no
-// owner when empty) and stamped with the updated time now, in place of an earlier row of its id in the profile. An id that another
-// profile holds is the admission_conflict refusal for field delegation_id, with nothing written. A task or record with no JSON form is
-// an invalid_params refusal for field task or record. Every other refusal comes before the write.
+// DispatchDelegation inserts or replaces a running delegation row in profile, rejecting IDs owned by another profile.
 func (c coordination) DispatchDelegation(ctx context.Context, profile string, dispatch authority.DelegationDispatch) error {
 	if err := asyncIdentity(profile); err != nil {
 		return err
@@ -380,9 +358,9 @@ func (c coordination) DispatchDelegation(ctx context.Context, profile string, di
 		case err != nil:
 			return err
 		case held != profile:
-			return fault.Refuse(fault.ReasonAdmissionConflict, "delegation_id", "another profile holds this delegation id")
+			return fault.Refuse(fault.ReasonAdmissionConflict, "delegation_id", "delegation id is already used by another profile")
 		default:
-			// The row it replaces may carry a time the clock has not reached, and a reader of that row must see a new time
+			// Advance past the prior row's updated_at so readers always see a newer timestamp.
 			at = max(at, updated+0.000001)
 		}
 		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO async_delegations (delegation_id, profile, origin_session, origin_ui_session_id,
@@ -393,9 +371,7 @@ func (c coordination) DispatchDelegation(ctx context.Context, profile string, di
 	})
 }
 
-// CompleteDelegation stores the state, completion time, event, result and delivery of the unit and stamps the updated time. A completion
-// recorded as delivered is never offered. A missing row writes nothing. The refusals of completion.Check, and an event or result with no
-// JSON form (invalid_params for field event or result), come before the write.
+// CompleteDelegation records the terminal state, completion time, event, result, and delivery state for a delegation.
 func (c coordination) CompleteDelegation(ctx context.Context, profile string, completion authority.DelegationCompletion) error {
 	if err := asyncIdentity(profile); err != nil {
 		return err
@@ -420,11 +396,7 @@ func (c coordination) CompleteDelegation(ctx context.Context, profile string, co
 	})
 }
 
-// RecordUnitChild merges the entry for one finished child into the stored partial result of a running unit: the entry replaces every
-// stored entry whose task_index equals its own, and the row stores {"results": [...], "partial": true} and stamps the updated time. A
-// stored result that is not an object, or whose results are not a list, starts an empty partial, and a stored item that is not an object
-// stays. A missing row, or a unit that no longer runs, writes nothing. A nil entry, or one with no JSON form, is an invalid_params refusal
-// for field entry before the write.
+// RecordUnitChild merges a finished child entry into a running delegation's partial result list by replacing matching task_index items.
 func (c coordination) RecordUnitChild(ctx context.Context, profile, delegation string, entry *jsonx.Object) error {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return err
@@ -467,12 +439,7 @@ func (c coordination) RecordUnitChild(ctx context.Context, profile, delegation s
 	})
 }
 
-// RecoverDelegations is the boot recovery, in one write. First the subagent recoveries run, each written only while its record is still
-// running or claimed by its owner that is gone, with the limits applied after each when they are not nil. Then each delegation recovery
-// whose row still has its ExpectedState and an updated time equal to ExpectedUpdated becomes unknown with its completion time, event,
-// result and delivery, and the updated time now. The stored updated time is read back the way every read of this store reads it, so a
-// time the caller read compares equal. It returns how many delegation rows it wrote. The refusals of each recovery's Check, and an event
-// or result with no JSON form, come before the write.
+// RecoverDelegations runs subagent boot recoveries and transitions unchanged matching delegations to unknown, returning the updated count.
 func (c coordination) RecoverDelegations(ctx context.Context, profile string, recoveries []authority.DelegationRecovery,
 	subagents []authority.SubagentRecovery, limits *authority.SubagentLimits) (int, error) {
 	if err := asyncIdentity(profile); err != nil {
@@ -541,11 +508,8 @@ func (c coordination) RecoverDelegations(ctx context.Context, profile string, re
 	return recovered, nil
 }
 
-// PruneDelegations bounds the finished history of the profile in one write. It deletes the delivered rows not updated within
-// authority.DelegationRetention, then the finished rows past authority.DelegationMaxTerminal, delivered ones first and then the oldest
-// updated, then the finished rows with a pending delivery past authority.DelegationMaxPending, the oldest updated first. A unit that an
-// owed resumable or expired subagent record of the profile names as its unit stays out of the retention and out of the count and the
-// deletes of the terminal cap, and the pending cap counts and deletes it like any row.
+// PruneDelegations enforces retention and terminal/pending caps on finished delegations in profile, sparing active auto-resume units
+// from retention and terminal pruning while subjecting them to the pending cap.
 func (c coordination) PruneDelegations(ctx context.Context, profile string) error {
 	if err := asyncIdentity(profile); err != nil {
 		return err
@@ -584,9 +548,7 @@ func (c coordination) PruneDelegations(ctx context.Context, profile string) erro
 	})
 }
 
-// TakeReplayable returns the completions of the profile to offer again after a start, in one write: the finished rows with a pending
-// delivery and an event, by completion time and then id. A completion older than authority.DelegationReplayMaxAge, by its completion
-// time or else its dispatch time, is dropped with its claim cleared and left out.
+// TakeReplayable returns pending finished completions for profile, dropping any older than DelegationReplayMaxAge.
 func (c coordination) TakeReplayable(ctx context.Context, profile string) ([]authority.PendingCompletion, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -608,11 +570,7 @@ func (c coordination) TakeReplayable(ctx context.Context, profile string) ([]aut
 	return offered, nil
 }
 
-// SweepOrphans is the orphan sweep of the profile, in one write over the candidates that Orphans reads at sweep.Now. A candidate that
-// sweep.Selected leaves out is skipped. A candidate that spent authority.DelegationMaxDeliveries attempts is dropped with its claim
-// cleared, because its last claimant stopped while it held the final attempt, and a candidate older than
-// authority.DelegationReplayMaxAge is dropped the way TakeReplayable drops it. The drops are stamped with sweep.Now. The rest are
-// returned, for the caller to offer after the commit.
+// SweepOrphans selects orphaned completions for profile, drops exhausted or expired rows, and returns the remaining completions.
 func (c coordination) SweepOrphans(ctx context.Context, profile string, sweep authority.OrphanSweep) ([]authority.PendingCompletion, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -646,9 +604,7 @@ func (c coordination) SweepOrphans(ctx context.Context, profile string, sweep au
 	return offered, nil
 }
 
-// ClaimDelivery claims a pending completion that has no claim, or a claim older than authority.DelegationClaimStale, for claim, spends one
-// attempt and stamps the updated time, and answers whether it did. A row the profile does not have answers true with no write, so a
-// completion whose row is gone is still offered once.
+// ClaimDelivery attempts to claim an unclaimed or stale-claimed pending completion, returning true for missing rows as well.
 func (c coordination) ClaimDelivery(ctx context.Context, profile, delegation, claim string) (bool, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation, "claim_id", claim); err != nil {
 		return false, err
@@ -680,8 +636,7 @@ func (c coordination) ClaimDelivery(ctx context.Context, profile, delegation, cl
 	return claimed, nil
 }
 
-// ReleaseDelivery gives back claim on a pending completion. Once authority.DelegationMaxDeliveries attempts are spent the delivery becomes
-// dropped, and otherwise the claim is cleared; both answer true. A completion under another claim answers false.
+// ReleaseDelivery releases a held delivery claim, dropping the delivery if delivery_attempts reached DelegationMaxDeliveries.
 func (c coordination) ReleaseDelivery(ctx context.Context, profile, delegation, claim string) (bool, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation, "claim_id", claim); err != nil {
 		return false, err
@@ -716,24 +671,22 @@ func (c coordination) ReleaseDelivery(ctx context.Context, profile, delegation, 
 	return released, nil
 }
 
-// DeferDelivery clears claim on a pending completion and refunds the attempt it spent, never below zero, and answers whether it did.
+// DeferDelivery releases claim on a pending completion and refunds one delivery attempt (clamped at zero).
 func (c coordination) DeferDelivery(ctx context.Context, profile, delegation, claim string) (bool, error) {
 	return c.settleClaim(ctx, profile, delegation, claim, `delivery_attempts = MAX(0, delivery_attempts - 1)`, false)
 }
 
-// DropDelivery marks the delivery of a pending completion under claim dropped and clears the claim, and answers whether it did.
+// DropDelivery marks a claimed pending completion as dropped and clears the claim.
 func (c coordination) DropDelivery(ctx context.Context, profile, delegation, claim string) (bool, error) {
 	return c.settleClaim(ctx, profile, delegation, claim, `delivery_state = 'dropped'`, false)
 }
 
-// CompleteDelivery marks the delivery of a pending completion under claim delivered, stamps its delivery time and clears the claim, and
-// answers whether it did.
+// CompleteDelivery marks a claimed pending completion as delivered, stamps delivered_at, and clears the claim.
 func (c coordination) CompleteDelivery(ctx context.Context, profile, delegation, claim string) (bool, error) {
 	return c.settleClaim(ctx, profile, delegation, claim, `delivery_state = 'delivered', delivered_at = ?`, true)
 }
 
-// settleClaim clears claim on the pending completion of the unit with the further sets, stamps the updated time and answers whether the
-// row changed. When timed is set, the sets take the time of the write as their one argument
+// settleClaim clears the active delivery claim and applies sets in one write, returning whether the row matched.
 func (c coordination) settleClaim(ctx context.Context, profile, delegation, claim, sets string, timed bool) (bool, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation, "claim_id", claim); err != nil {
 		return false, err
@@ -760,8 +713,7 @@ func (c coordination) settleClaim(ctx context.Context, profile, delegation, clai
 	return settledClaim, nil
 }
 
-// MarkDelivered marks the delivery of the unit delivered, with its delivery and updated times now, unless it is delivered already. It
-// checks no claim, so a held claim stays stored. It answers whether the row changed.
+// MarkDelivered unconditionally marks a non-delivered delegation as delivered without checking or clearing delivery_claim.
 func (c coordination) MarkDelivered(ctx context.Context, profile, delegation string) (bool, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return false, err
@@ -783,10 +735,7 @@ func (c coordination) MarkDelivered(ctx context.Context, profile, delegation str
 	return marked, nil
 }
 
-// ReopenCompletion puts a delivered completion with an event back to pending, in one write, and returns it for the caller to offer after
-// the commit. A delivered completion that spent authority.DelegationMaxDeliveries attempts becomes dropped instead, and a completion
-// older than authority.DelegationReplayMaxAge is dropped once it is pending again. Both answer nil, and so do a row that is not delivered
-// and a row the profile does not have.
+// ReopenCompletion returns a delivered completion with an event back to pending, dropping exhausted or expired completions instead.
 func (c coordination) ReopenCompletion(ctx context.Context, profile, delegation string) (*authority.PendingCompletion, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return nil, err
@@ -834,7 +783,7 @@ func (c coordination) ReopenCompletion(ctx context.Context, profile, delegation 
 	return reopened, nil
 }
 
-// DeleteDelegation deletes the row of the unit whatever its state: the cleanup of a dispatch whose unit never started.
+// DeleteDelegation deletes a delegation row regardless of state.
 func (c coordination) DeleteDelegation(ctx context.Context, profile, delegation string) error {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return err
@@ -845,8 +794,7 @@ func (c coordination) DeleteDelegation(ctx context.Context, profile, delegation 
 	})
 }
 
-// asyncUnchanged reports whether the row of the unit in the profile still has the updated time expected, read inside the write and
-// converted the way every read of this store converts it. A missing row has none
+// asyncUnchanged reports whether the delegation row still matches expected updated_at.
 func asyncUnchanged(ctx context.Context, tx *sql.Tx, profile, delegation string, expected time.Time) (bool, error) {
 	var updated float64
 	switch err := tx.QueryRowContext(ctx, `SELECT updated_at FROM async_delegations WHERE delegation_id = ? AND profile = ?`, delegation,
@@ -859,9 +807,7 @@ func asyncUnchanged(ctx context.Context, tx *sql.Tx, profile, delegation string,
 	return fromSeconds(updated).Equal(expected), nil
 }
 
-// ReviseDelegation stores record, the facts icebath keeps about the unit beyond the delivery protocol, while the row still has the updated
-// time expected, and stamps the updated time. It answers false with nothing written when the row moved or is gone. A nil record stores an
-// empty object, and a record with no JSON form is an invalid_params refusal for field record before the write.
+// ReviseDelegation updates record_json while updated_at equals expected, returning false if missing or modified.
 func (c coordination) ReviseDelegation(ctx context.Context, profile, delegation string, record *jsonx.Object, expected time.Time) (bool, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return false, err
@@ -891,8 +837,7 @@ func (c coordination) ReviseDelegation(ctx context.Context, profile, delegation 
 	return revised, nil
 }
 
-// ForgetDelegation deletes the row of the unit while it still has the updated time expected, compared the way ReviseDelegation compares
-// it, and answers false with nothing deleted when the row moved or is gone.
+// ForgetDelegation deletes a delegation row while updated_at equals expected.
 func (c coordination) ForgetDelegation(ctx context.Context, profile, delegation string, expected time.Time) (bool, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return false, err
@@ -917,9 +862,7 @@ func (c coordination) ForgetDelegation(ctx context.Context, profile, delegation 
 	return forgotten, nil
 }
 
-// MoveDelegations moves every ledger row of the profile from to the profile to, for a renamed profile, in one write that stamps the
-// updated time of each, and returns how many rows moved. Both names are checked with authority.Identity for field profile, and a move to
-// the same profile moves nothing.
+// MoveDelegations moves all delegation rows from one profile to another, returning the moved count.
 func (c coordination) MoveDelegations(ctx context.Context, from, to string) (int, error) {
 	if err := asyncIdentity(from, "profile", to); err != nil {
 		return 0, err
@@ -939,9 +882,7 @@ func (c coordination) MoveDelegations(ctx context.Context, from, to string) (int
 	return moved, nil
 }
 
-// moveDelegations moves every ledger row of the profile old to the profile renamed inside the caller's write, stamping the updated time
-// of each, and returns how many rows moved. MoveDelegations runs it, and so does the rename of a profile, which moves its ledger with its
-// sessions in one write, the way upstream's ledger moves with the store file in the folder of the profile
+// moveDelegations updates delegation profile ownership within an existing write transaction.
 func moveDelegations(ctx context.Context, tx *sql.Tx, old, renamed string) (int, error) {
 	result, err := tx.ExecContext(ctx, `UPDATE async_delegations SET profile = ?, `+asyncStamp+` WHERE profile = ?`, renamed, now(), old)
 	if err != nil {
@@ -951,14 +892,13 @@ func moveDelegations(ctx context.Context, tx *sql.Tx, old, renamed string) (int,
 	return int(n), err
 }
 
-// clearDelegations deletes every ledger row of the profile inside the write that clears a removed profile with its sessions, the way
-// upstream's ledger goes with the store file in the folder of the profile
+// clearDelegations deletes all delegation rows for profile within an existing write transaction.
 func clearDelegations(ctx context.Context, tx *sql.Tx, profile string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM async_delegations WHERE profile = ?`, profile)
 	return err
 }
 
-// Delegation returns the row of the unit, or nil when the profile has none with the id.
+// Delegation returns the delegation row for profile and ID, or nil if not found.
 func (c coordination) Delegation(ctx context.Context, profile, delegation string) (*authority.Delegation, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return nil, err
@@ -974,13 +914,13 @@ func (c coordination) Delegation(ctx context.Context, profile, delegation string
 		return nil, err
 	}
 	if err := found[0].Check(); err != nil {
-		return nil, &fault.StoreError{Kind: fault.ErrCorrupt, Text: "The background delegation " + delegation + " is stored damaged, so it " +
-			"could not be read. Check the session database with Repair in /storage.", Err: err}
+		return nil, &fault.StoreError{Kind: fault.ErrCorrupt, Text: "Background delegation " + delegation + " is stored in a corrupt " +
+			"state and cannot be read. Check the session database with Repair in /storage.", Err: err}
 	}
 	return &found[0], nil
 }
 
-// Delegations returns every row of the profile, by dispatch time and then id.
+// Delegations returns all delegation rows for profile ordered by dispatch time and ID.
 func (c coordination) Delegations(ctx context.Context, profile string) ([]authority.Delegation, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -995,7 +935,7 @@ func (c coordination) Delegations(ctx context.Context, profile string) ([]author
 	return out, err
 }
 
-// DelegationProfiles returns the profiles that have ledger rows, sorted.
+// DelegationProfiles returns sorted distinct profiles present in async_delegations.
 func (c coordination) DelegationProfiles(ctx context.Context) ([]string, error) {
 	var out []string
 	err := c.s.asyncRead(ctx, func(ctx context.Context, db querier) error {
@@ -1009,8 +949,7 @@ func (c coordination) DelegationProfiles(ctx context.Context) ([]string, error) 
 	return out, err
 }
 
-// InflightDelegations returns every running row of the profile, by dispatch time and then id, each with the updated time that the
-// compare of RecoverDelegations reads.
+// InflightDelegations returns running delegations for profile ordered by dispatch time and ID.
 func (c coordination) InflightDelegations(ctx context.Context, profile string) ([]authority.Delegation, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -1025,10 +964,7 @@ func (c coordination) InflightDelegations(ctx context.Context, profile string) (
 	return out, err
 }
 
-// FinishedDelegations returns the finished rows of the profile that match either selector of query and completed within
-// authority.DelegationFailureWindow before query.Now, the newest completion first and then the greatest id, at most query.Most() of
-// them. Task and Result are objects in each row: an empty object when the row stores none, text that is not JSON or a value that is not
-// an object. A query with no selector returns no row without a read.
+// FinishedDelegations returns recent finished delegations matching query's UISession or Parent selectors.
 func (c coordination) FinishedDelegations(ctx context.Context, profile string, query authority.FinishedQuery) ([]authority.Delegation, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -1066,7 +1002,7 @@ func (c coordination) FinishedDelegations(ctx context.Context, profile string, q
 	return out, err
 }
 
-// HasReplayable reports whether TakeReplayable has a row of the profile to return or drop.
+// HasReplayable reports whether profile has any finished pending-delivery delegation with an event.
 func (c coordination) HasReplayable(ctx context.Context, profile string) (bool, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return false, err
@@ -1084,8 +1020,7 @@ func (c coordination) HasReplayable(ctx context.Context, profile string) (bool, 
 	return found, err
 }
 
-// OrphanOwners returns the distinct owners of the orphan candidates of the profile at the time given, sorted, with an empty string for
-// the candidates no process owns. The zero time is the clock of the store.
+// OrphanOwners returns sorted distinct owners of orphan candidates for profile at time at.
 func (c coordination) OrphanOwners(ctx context.Context, profile string, at time.Time) ([]string, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -1104,9 +1039,7 @@ func (c coordination) OrphanOwners(ctx context.Context, profile string, at time.
 	return out, err
 }
 
-// Orphans returns every orphan candidate of the profile at the time given, by completion time and then id: a finished row with a pending
-// delivery and an event, not updated within authority.DelegationOrphanStale before that time, with no claim or a claim older than
-// authority.DelegationClaimStale. The zero time is the clock of the store.
+// Orphans returns stale pending-delivery delegations for profile at time at.
 func (c coordination) Orphans(ctx context.Context, profile string, at time.Time) ([]authority.OrphanCompletion, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -1127,8 +1060,7 @@ func (c coordination) Orphans(ctx context.Context, profile string, at time.Time)
 	return out, err
 }
 
-// OrphanOffers returns what SweepOrphans returns for the same arguments, without its drops: the selected candidates that have attempts
-// left and are not older than authority.DelegationReplayMaxAge at sweep.Now.
+// OrphanOffers previews the completions that SweepOrphans would return without dropping exhausted or expired rows.
 func (c coordination) OrphanOffers(ctx context.Context, profile string, sweep authority.OrphanSweep) ([]authority.PendingCompletion, error) {
 	if err := asyncIdentity(profile); err != nil {
 		return nil, err
@@ -1156,8 +1088,7 @@ func (c coordination) OrphanOffers(ctx context.Context, profile string, sweep au
 	return out, err
 }
 
-// AdmittedCompletion returns what ReopenCompletion returns, without its write: the delivered completion with an event that has attempts
-// left and is not older than authority.DelegationReplayMaxAge, and nil for every other row and for a row the profile does not have.
+// AdmittedCompletion previews the completion ReopenCompletion would reopen without modifying the row.
 func (c coordination) AdmittedCompletion(ctx context.Context, profile, delegation string) (*authority.PendingCompletion, error) {
 	if err := asyncIdentity(profile, "delegation_id", delegation); err != nil {
 		return nil, err

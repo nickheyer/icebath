@@ -17,32 +17,31 @@ import (
 
 const timeout = 8 * time.Second
 
-// Extra keys a listed row carries, for the kind's own hooks and the API note.
+// Extra metadata keys stored on listed Copilot model rows.
 const (
-	// ExtraFamily is the model family Copilot names, and ExtraVersion the version it serves.
+	// ExtraFamily and ExtraVersion store the Copilot model family and served version.
 	ExtraFamily  = "family"
 	ExtraVersion = "version"
 	// ExtraPreview is true when Copilot marks the model as a preview.
 	ExtraPreview = "preview"
-	// ExtraPremium is true when the model spends the plan's premium requests, and ExtraMultiplier is the count of premium requests
-	// that one request spends.
+	// ExtraPremium marks models that consume premium requests, and ExtraMultiplier is the request multiplier.
 	ExtraPremium    = "premium"
 	ExtraMultiplier = "premium_multiplier"
 	// ExtraFallback is true when Copilot uses the model as its fallback.
 	ExtraFallback = "chat_fallback"
 	// ExtraCategory is the model picker's category for the model.
 	ExtraCategory = "picker_category"
-	// ExtraPolicy is the account's policy state for the model, such as enabled, and ExtraTerms the terms it asks the account to accept.
+	// ExtraPolicy is the account policy state (e.g. enabled), and ExtraTerms is the acceptance prompt text.
 	ExtraPolicy = "policy_state"
 	ExtraTerms  = "policy_terms"
-	// ExtraTokenizer is the tokenizer Copilot names for the model, such as a tiktoken encoding.
+	// ExtraTokenizer is the tokenizer name reported by Copilot (for example, a tiktoken encoding).
 	ExtraTokenizer = "tokenizer"
 	// ExtraEndpoints is the list of API paths Copilot serves the model on.
 	ExtraEndpoints = "endpoints"
 	// ExtraStreaming and ExtraParallelTools are the model's stated streaming and parallel tool call support.
 	ExtraStreaming     = "streaming"
 	ExtraParallelTools = "parallel_tool_calls"
-	// ExtraImages is the image limit for one prompt, ExtraImageSize the image size limit in bytes, ExtraMediaTypes the image types.
+	// ExtraImages, ExtraImageSize, and ExtraMediaTypes store per-prompt image count, byte size, and media type limits.
 	ExtraImages     = "max_prompt_images"
 	ExtraImageSize  = "max_prompt_image_size"
 	ExtraMediaTypes = "image_media_types"
@@ -53,7 +52,7 @@ const (
 	ExtraThinkingFloor  = "min_thinking_budget"
 )
 
-// listing reads the models Copilot lists for the account.
+// listing fetches models available to the Copilot account.
 type listing struct{}
 
 func Register(registry *models.Registry) {
@@ -64,8 +63,7 @@ func (listing) Kinds() []string {
 	return []string{githubcopilotconfig.CopilotName}
 }
 
-// List returns every model Copilot lists for the route's account, read from its models path, with every fact each row states. The
-// Copilot CLI lists its own models, so a CLI route is not listed here.
+// List fetches the Copilot account's model catalog from its /models endpoint. CLI routes list their own models.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
@@ -78,19 +76,17 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	maps.Copy(headers, route.Headers)
 	data, err := models.GetJSON(models.Routed(ctx, env.Config, route), env.Config, base+"/models", timeout, headers)
 	if err != nil {
-		log.Debug().Err(err).Str("url", route.Address.Put(base)+"/models").Msg("Copilot's model list could not be read")
+		log.Debug().Err(err).Str("url", route.Address.Put(base)+"/models").Msg("Failed to fetch Copilot model list")
 		return nil, false
 	}
 	rows, ok := Rows(data)
 	if !ok {
-		log.Debug().Str("url", route.Address.Put(base)+"/models").Msg("Copilot's model list has no data array")
+		log.Debug().Str("url", route.Address.Put(base)+"/models").Msg("Copilot model list response missing data array")
 	}
 	return rows, ok
 }
 
-// Rows returns the facts for every model in a Copilot models reply, in the reply's order. The picker flag hides a model, unless the reply
-// does not enable any chat model in the picker, which means the account's reply does not use the flag. ok is false when the reply is
-// not a list.
+// Rows parses Copilot /models items into Facts, preserving order. Models with model_picker_enabled=false are hidden unless no chat model is enabled in the picker. Returns false if data is not a list.
 func Rows(data any) ([]provider.Facts, bool) {
 	items, ok := data.([]any)
 	if reply, isObject := data.(map[string]any); isObject {
@@ -123,7 +119,7 @@ func Rows(data any) ([]provider.Facts, bool) {
 	return rows, true
 }
 
-// Row returns the facts that an item in a Copilot models reply states. ok is false when the item has no id.
+// Row parses a single Copilot model item into Facts, returning false if id is missing.
 func Row(item map[string]any) (provider.Facts, bool) {
 	id := strings.TrimSpace(text(item["id"]))
 	if id == "" {
@@ -176,7 +172,7 @@ func Row(item map[string]any) (provider.Facts, bool) {
 	case map[string]any:
 		capable(&facts, capabilities, extra)
 	case []any:
-		// The older form lists ability words, and names reasoning for a model that reasons.
+		// Legacy array form lists capability names directly.
 		named := words(capabilities)
 		facts.Reasoning.Known = true
 		facts.Reasoning.Takes = slices.ContainsFunc(named, func(word string) bool { return strings.EqualFold(word, "reasoning") })
@@ -200,7 +196,7 @@ func capable(facts *provider.Facts, capabilities map[string]any, extra map[strin
 		facts.Kind = "embedding"
 	case "":
 	default:
-		// Any other type, such as completion, is kept in Copilot's own word, so the model is not offered for chat.
+		// Preserve non-chat types verbatim (e.g. completion) so they are not offered as chat models.
 		facts.Kind = kind
 	}
 	if family := text(capabilities["family"]); family != "" {
@@ -251,7 +247,7 @@ func capable(facts *provider.Facts, capabilities map[string]any, extra map[strin
 	if parallel, ok := supports["parallel_tool_calls"].(bool); ok {
 		extra[ExtraParallelTools] = parallel
 	}
-	// The structured form states every reasoning ability the model has, so a model without any stated ability does not reason.
+	// Structured capabilities explicitly declare reasoning support; absence indicates no reasoning.
 	reasoning := &facts.Reasoning
 	reasoning.Known = true
 	for _, effort := range words(supports["reasoning_effort"]) {
@@ -276,7 +272,7 @@ func text(v any) string {
 	return strings.TrimSpace(s)
 }
 
-// words returns the non-empty texts in a decoded list.
+// words returns trimmed non-empty strings from a decoded JSON slice.
 func words(v any) []string {
 	list, _ := v.([]any)
 	var out []string
@@ -288,7 +284,7 @@ func words(v any) []string {
 	return out
 }
 
-// whole returns a positive whole number from a decoded JSON number, 0 otherwise.
+// whole converts a positive JSON number to int, or returns 0.
 func whole(v any) int {
 	if n, ok := v.(float64); ok && n > 0 {
 		return int(n)

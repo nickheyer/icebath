@@ -10,36 +10,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// How long the answer of a slow probe is taken as it is, and how long a read that takes a recent answer is served it at once while one
-// probe runs behind it for the next read. A later read waits for a probe, so a refresh a user asks for a moment after the last read
-// still asks for real
+// Cache durations for slow backend probes: fresh results are returned immediately;
+// stale results within probeKept trigger a background refresh.
 const (
 	probeFresh = time.Second
 	probeKept  = 3 * time.Second
 )
 
-// Answers of a slow probe of what a place needs, such as whether a daemon answers or a host takes a connection, by what the probe asks.
-// One probe of a key runs at a time and the calls that come meanwhile share its answer. It runs with the context that ends as icebath
-// stops, so a caller that leaves does not cut it short for the others. An answer is let go once it is too old to be served
+// Probes deduplicates and caches concurrent backend prerequisite probes using the terminal's lifetime context.
 type Probes[T any] struct {
 	host *Terminal
 	mu   sync.Mutex
 	by   map[string]*probed[T]
 }
 
-// The last answer of one probe and when it came, and what closes once the probe under way answered, nil while none is
+// probed stores the cached result and in-flight completion channel for one probe key.
 type probed[T any] struct {
 	answer  T
 	at      time.Time
 	running chan struct{}
 }
 
-// Answers of a probe the host runs until it closes
+// NewProbes creates a probe cache bound to host's lifetime context.
 func NewProbes[T any](host *Terminal) *Probes[T] {
 	return &Probes[T]{host: host, by: map[string]*probed[T]{}}
 }
 
-// Key of a probe that runs argv in the environment: the same only for the same program, arguments and variables
+// ProbeKey hashes argv and env into a cache key.
 func ProbeKey(argv []string, env map[string]string) string {
 	hash := sha256.New()
 	for _, part := range argv {
@@ -54,8 +51,8 @@ func ProbeKey(argv []string, env map[string]string) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-// The answer of the probe the key names. With recent an answer a few seconds old is taken at once, one probe started behind it once it is
-// older than a moment; else, or with no such answer, the call waits for a probe, the one under way when there is one
+// Ask returns a cached result when recent is true and age < probeKept (refreshing asynchronously after probeFresh),
+// or runs and awaits the probe.
 func (p *Probes[T]) Ask(key string, recent bool, run func(ctx context.Context) T) T {
 	p.mu.Lock()
 	now := time.Now()
@@ -85,7 +82,7 @@ func (p *Probes[T]) Ask(key string, recent bool, run func(ctx context.Context) T
 	return entry.answer
 }
 
-// Starts the probe of the entry unless one is under way, answering what closes once it answered. The lock held
+// start launches the probe goroutine under p.mu unless one is already running.
 func (p *Probes[T]) start(entry *probed[T], run func(ctx context.Context) T) chan struct{} {
 	if entry.running != nil {
 		return entry.running

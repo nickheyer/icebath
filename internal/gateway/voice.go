@@ -67,9 +67,8 @@ type Talk interface {
 	Close(cut bool) error
 }
 
-// ErrTalkCut is the error that a Talk write returns after someone in the room talks over the reply. It is not a voice failure, so the
-// reading ends without a warning
-var ErrTalkCut = errors.New("Someone talked over the reply, so the rest of it was not read aloud.")
+// ErrTalkCut is returned by Talk.Write when another speaker interrupts playback.
+var ErrTalkCut = errors.New("Speech interrupted because another speaker started talking.")
 
 // Room describes a voice room in a chat app, where people talk aloud. The app supplies every field
 type Room struct {
@@ -181,7 +180,7 @@ func (g *Gateway) setVoiceMode(ctx context.Context, link *Link, chat Chat, mode 
 	g.mu.Unlock()
 	store, err := g.store(link.Config)
 	if err == nil {
-		// The store accepts only JSON entries, so the entry is the mode encoded as a JSON string
+		// Store as a JSON string since the routing table requires JSON values.
 		entry, _ := json.Marshal(mode)
 		err = store.SetRoute(context.WithoutCancel(ctx), voiceScope(link.Platform.Name), key, string(entry))
 	}
@@ -190,9 +189,9 @@ func (g *Gateway) setVoiceMode(ctx context.Context, link *Link, chat Chat, mode 
 	}
 }
 
-// voiceLabels describes each voice mode in the /voice status answer
-var voiceLabels = map[string]string{voiceOff: "off, so replies come as text alone", voiceSpoken: "on, so a voice message is answered with one",
-	voiceAll: "on for every reply"}
+// voiceLabels describes each voice mode in the /voice status answer.
+var voiceLabels = map[string]string{voiceOff: "off (text only)", voiceSpoken: "on for voice messages",
+	voiceAll: "on for all replies"}
 
 // Voice answers /voice for the chat linked to the profile session and posts the answer in that chat. The argument on makes the bot
 // answer voice messages with voice, tts reads every reply aloud, off sends replies as text only, status shows the chat voice mode, join
@@ -227,20 +226,20 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 	switch word := strings.ToLower(strings.TrimSpace(argument)); word {
 	case "on", "enable":
 		g.setVoiceMode(ctx, link, chat, voiceSpoken)
-		said, on = "Voice replies are on. A voice message you send is answered with one. Send /voice tts to hear every reply.", true
+		said, on = "Voice replies are on: voice messages receive voice replies. Use /voice tts to hear every reply.", true
 	case "off", "disable":
 		g.setVoiceMode(ctx, link, chat, voiceOff)
-		said = "Voice replies are off. Replies come as text alone."
+		said = "Voice replies are off; replies are text only."
 	case "tts", "all":
 		g.setVoiceMode(ctx, link, chat, voiceAll)
-		said, on = "Every reply is read aloud from now on, and still comes as text too.", true
+		said, on = "All replies will now be spoken aloud as well as sent as text.", true
 	case "status":
 		said = "Voice replies are " + voiceLabels[g.voiceMode(ctx, link, chat)] + "."
 		if !calls {
 			break
 		}
 		if room, in := caller.Room(chat); in {
-			said += "\n\nThe bot is in the room " + room.Name + " with " + crowd(len(room.People)) + "."
+			said += "\n\nIn voice room " + room.Name + " with " + crowd(len(room.People)) + "."
 			for _, person := range room.People {
 				line := "\n- " + person.Name
 				if person.Speaking {
@@ -254,7 +253,7 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 		}
 	case "join", "channel":
 		if !calls {
-			said = link.Platform.Title + " has no rooms the bot can talk in."
+			said = link.Platform.Title + " does not support voice rooms."
 			break
 		}
 		room, err := caller.Join(ctx, chat, from)
@@ -262,25 +261,24 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 			said = strs.Full(err.Error())
 			break
 		}
-		// The bot answers speech from the room aloud in the room and as text in this chat
+		// Reply aloud in the room and transcribe responses to this chat.
 		g.setVoiceMode(ctx, link, chat, voiceAll)
-		said, on = "Joined the room **"+room.Name+"**. Speech there is answered aloud and transcribed here. Send /voice leave to make "+
-			"the bot leave.", true
+		said, on = "Joined room **"+room.Name+"**. Speech is answered aloud and transcribed here. Use /voice leave to exit.", true
 	case "leave":
 		if !calls {
-			said = link.Platform.Title + " has no rooms the bot can talk in."
+			said = link.Platform.Title + " does not support voice rooms."
 			break
 		}
 		left, err := caller.Leave(ctx, chat)
 		if err != nil {
-			link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A room could not be left cleanly")
+			link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Failed to leave voice room cleanly")
 		}
 		if !left {
-			said = "The bot is in no room here."
+			said = "Not currently in a voice room here."
 			break
 		}
 		g.setVoiceMode(ctx, link, chat, voiceOff)
-		said = "Left the room. Replies come as text alone."
+		said = "Left the voice room; replies are text only."
 	case "":
 		if g.voiceMode(ctx, link, chat) == voiceOff {
 			g.setVoiceMode(ctx, link, chat, voiceSpoken)
@@ -289,31 +287,31 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 			g.setVoiceMode(ctx, link, chat, voiceOff)
 			said = "Voice replies are off."
 		}
-		said += "\n\n- `/voice on` answers voice messages with voice\n- `/voice tts` reads every reply aloud\n- `/voice off` goes back to " +
+		said += "\n\n- `/voice on` replies to voice messages with voice\n- `/voice tts` reads every reply aloud\n- `/voice off` switches back to " +
 			"text only\n- `/voice status` shows this chat's voice mode"
 		if calls {
-			said += "\n- `/voice join` has the bot come into the room you talk in, listen and answer aloud\n- `/voice leave` has it go"
+			said += "\n- `/voice join` joins your active voice room to listen and reply aloud\n- `/voice leave` leaves the voice room"
 		}
 	default:
-		said = "There is no /voice " + word + ". Send /voice on, off, tts or status."
+		said = "Unknown option /voice " + word + ". Use /voice on, off, tts, or status."
 		if calls {
-			said = "There is no /voice " + word + ". Send /voice on, off, tts, status, join or leave."
+			said = "Unknown option /voice " + word + ". Use /voice on, off, tts, status, join, or leave."
 		}
 	}
-	// When the new mode reads replies aloud but the profile has no working text to speech, the answer warns that replies stay text only
+	// Warn if TTS is unavailable for the selected voice mode.
 	if speech, able := g.speech(); on && (!able || !speech.Speaks(link.Config)) {
-		said += "\n\nText to speech is not working for this profile, so replies stay text only until it works. Set it up in /settings " +
+		said += "\n\nText-to-speech is not configured for this profile, so replies remain text only. Configure it in /settings " +
 			"text to speech."
 	}
 	g.tell(ctx, link, r, said)
 	return nil
 }
 
-// crowd returns how many people are in a room, in words
+// crowd formats the participant count in a voice room.
 func crowd(people int) string {
 	switch people {
 	case 0:
-		return "nobody else"
+		return "no one else"
 	case 1:
 		return "1 person"
 	}
@@ -344,8 +342,8 @@ func (g *Gateway) roomed(ctx context.Context, link *Link, r *route) string {
 			}
 		}
 		now = room.Name + "\x00" + strings.Join(names, "\x00")
-		note = "[You are in the voice room " + room.Name + " with " + crowd(len(room.People)) + ". What people say there reaches you as " +
-			"their messages here, and your replies are read aloud to them, so write the way one speaks.]"
+		note = "[You are in voice room " + room.Name + " with " + crowd(len(room.People)) + ". Speech from the room arrives as " +
+			"messages here, and your replies are spoken aloud, so write conversationally.]"
 		if len(lines) > 0 {
 			note = strings.TrimSuffix(note, "]") + "\n" + strings.Join(lines, "\n") + "]"
 		}
@@ -358,10 +356,10 @@ func (g *Gateway) roomed(ctx context.Context, link *Link, r *route) string {
 		return ""
 	}
 	if err := g.save(ctx, link.Config, r); err != nil {
-		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A chat's room notice record could not be saved")
+		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Failed to save room notice state")
 	}
 	if now == "" {
-		return "[You are in no voice room any more, so your replies are read as text.]"
+		return "[You are no longer in a voice room; replies are sent as text.]"
 	}
 	return note
 }
@@ -413,7 +411,7 @@ func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files
 			}
 			text, err := speech.Transcribe(ctx, link.Config, file.Path, false)
 			if err != nil {
-				link.Log().Info().Str("chat", message.Chat.ID).Err(err).Msg("A voice message could not be turned into text")
+				link.Log().Info().Str("chat", message.Chat.ID).Err(err).Msg("Failed to transcribe voice message")
 				made.failed = strs.Full(err.Error())
 			}
 			made.text = strings.TrimSpace(text)
@@ -421,7 +419,7 @@ func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files
 		out[file.Path] = made
 		if made.text != "" && link.Config.GetBool(speechconfig.EchoTranscripts) {
 			if _, err := g.post(ctx, link, message.Chat, "🎙️ \""+made.text+"\"", message.ID, true); err != nil {
-				link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A voice message transcript could not be posted")
+				link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("Failed to post voice message transcript")
 			}
 		}
 	}
@@ -438,11 +436,11 @@ func (h hearing) line(who, path string) string {
 	sent += ", kept at " + path
 	switch {
 	case h.text != "":
-		return "[" + sent + ", which says:] \"" + h.text + "\""
+		return "[" + sent + ", transcript:] \"" + h.text + "\""
 	case h.failed != "":
-		return "[" + sent + ", that could not be turned into text. " + h.failed + "]"
+		return "[" + sent + ", transcription failed: " + h.failed + "]"
 	case h.tried:
-		return "[" + sent + ", in which no words could be heard. Do not guess what was said: ask them to send it again or to write it.]"
+		return "[" + sent + ", no speech detected. Do not guess what was said; ask the user to resend or type it.]"
 	}
 	return "[" + sent + "]"
 }
@@ -482,7 +480,7 @@ func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (M
 	said := message
 	said.Text, said.Files = text, nil
 	if link.Config.GetBool(speechconfig.EchoTranscripts) {
-		// A zero-width space after each @ keeps a transcript from mentioning everyone in the server
+		// Insert a zero-width space after @ to prevent @everyone/@here pings.
 		shown := strings.NewReplacer("@everyone", "@​everyone", "@here", "@​here").Replace(text)
 		if _, err := g.post(ctx, link, message.Chat, "🎙️ **"+strs.Filled(message.From.Name, "Someone")+":** "+shown, "", true); err != nil {
 			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A room transcript could not be posted in the chat")
@@ -821,16 +819,14 @@ type reading struct {
 	Reading
 	// fed reports whether Feed took part of the current message, so readOut does not feed the full message again
 	fed bool
-	// The message so far, its settled start with every secret in it masked as the chat hears it, then what the agent wrote after that; that
-	// start; and how much of it Feed took
+	// Accumulated reply text: redacted prefix followed by unredacted trailing text.
 	text     strings.Builder
 	scrubbed string
 	said     int
 }
 
-// feed has the reading read what settled of the message since it last read, every secret in it masked, and the rest of the message
-// once done: text past the settled start may yet be or complete a secret, so it waits until it settles. What was read is never read
-// again, so where a last pass masks anew what was read, the reading goes on from the start of the word that changed. Called with mu held
+// feed redacts completed spans incrementally and streams new segments to Reading without repeating spoken words.
+// Must be called with r.mu held.
 func (r *reading) feed(cfg *config.Config, done bool) {
 	written := r.text.String()
 	text, end := terminal.ChatSettled(cfg, written, r.scrubbed, done)
@@ -936,7 +932,7 @@ func (g *Gateway) readOut(ctx context.Context, f *follow, markdown string, inter
 	}
 	f.reading.mu.Lock()
 	if f.reading.fed {
-		// The message is whole, so what its pieces held back as it may yet have been a secret is read now, masked
+		// Message is complete; redact and read any buffered trailing text.
 		f.reading.feed(f.link.Config, true)
 	} else {
 		f.reading.Feed(terminal.RedactChat(f.link.Config, text))

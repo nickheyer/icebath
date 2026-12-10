@@ -11,28 +11,25 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Cause of the error of a stream the server closed without an error before the provider said the reply ended
-var closedEarly = errors.New("the server closed the stream before the reply ended")
+// closedEarly indicates the server closed the stream before completing the response.
+var closedEarly = errors.New("server closed stream before response completed")
 
-// Error of a stream that came to its end without an error before the provider said the reply ended, and with no whole tool call to stand
-// on, or with one still being written: asked again while nothing of the reply came, the reply cut where it stopped once something did
+// Closed returns an Empty error indicating the server closed the stream before completing the response.
 func (r Refused) Closed() *provider.APIError {
-	return r.Empty("The provider closed the stream before the reply ended. Send your message again.", closedEarly)
+	return r.Empty("The provider closed the stream before completing the response. Please send your message again.", closedEarly)
 }
 
-// Cut of a stream that failed after part of the reply came: it broke, or the server closed it early, the calls of the tools it began
-// dropped, and an overflow when that is what broke it
+// Broken builds a Cut describing a stream failure after partial output.
 func Broken(err error, tools []string) *provider.Cut {
 	failure, _ := errors.AsType[*provider.APIError](err)
 	return &provider.Cut{Stream: true, CleanEOF: errors.Is(err, closedEarly), Dropped: tools,
 		Overflow: failure != nil && failure.Kind == provider.ErrContextOverflow}
 }
 
-// What the consumer of a stream returns to stop a reply that turned into a runaway loop, which the wire gives back as it ends
-var errRunaway = errors.New("the reply turned into a runaway loop of repeated text")
+// errRunaway aborts a stream that enters a repetition loop.
+var errRunaway = errors.New("response entered a repetition loop")
 
-// Client whose replies and reasoning are watched for a runaway loop of repeated text as they stream, the stream stopped once one comes and
-// the reply cut there
+// looping wraps a client to abort streams when output or reasoning text enters a repetition loop.
 type looping struct {
 	client provider.Client
 }
@@ -74,7 +71,7 @@ func (l *looping) Stream(ctx context.Context, request *provider.Request, fn prov
 	if channel == "" || ctx.Err() != nil || err != nil && !errors.Is(err, errRunaway) {
 		return response, err
 	}
-	log.Warn().Msgf("Runaway repetition detected in the streamed %s, so the stream was cut. model=%s provider=%s", channel, request.Model,
+	log.Warn().Msgf("Runaway repetition detected in streamed %s; stream cut. model=%s provider=%s", channel, request.Model,
 		l.client.Route().Provider)
 	if response == nil || response.Message == nil {
 		response = &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text.String(),

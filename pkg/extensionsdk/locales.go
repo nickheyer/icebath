@@ -13,25 +13,20 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Words for languages icebath speaks, of a folder the extension keeps: a folder of YAML catalogs for each language, or one YAML file named
-// for the language, laid out like a profile's own catalogs and a manifest's locales folder, which does not need any code. Each catalog
-// gives the words of a text by its English, and the forms of a plural by name under its one and its other form apart by " ⟨plural⟩ ":
+// LocalePack registers a directory of YAML translation catalogs or per-language YAML files.
+// Plurals are keyed as "<singular> ⟨plural⟩ <plural>" with "one" and "other" forms:
 //
 //	"Saved %d notes.": "%d notes gespeichert."
 //	"One note ⟨plural⟩ %d notes":
 //	  one: "Eine Notiz"
 //	  other: "%d Notizen"
 //
-// Words for a language icebath speaks are taken for texts icebath carries none for alone, such as the titles of the extension's settings;
-// a language icebath does not speak is taken whole and spoken once a user picks it, which the manifest grants:
+// Adding full new languages requires the languages kind grant:
 //
 //	grants:
 //	  kinds: [languages]
 //
-// Words that keep other placeholders than their English, or other plural forms than their language takes, leave their language out: an
-// install whose manifest brings them is refused, and the doctor says why of a pack the code registered. Registered from code, a pack always
-// takes the grant, and can be a folder the extension fills as it runs, such as one of its data folder. Icebath reads it again once its
-// files change. A whole extension that keeps the words it carries in its data folder:
+// Example LocalePack embedded into the extension binary and extracted to its data directory:
 //
 //	//go:embed words
 //	var words embed.FS
@@ -51,10 +46,7 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type LocalePack struct {
-	// Folder of the catalogs: inside the extension's folder, relative to it, or inside its data folder
-	Dir string
-	// What each language of the pack icebath does not speak calls itself, by its id, and the ids of those written right to left;
-	// icebath's language data says when unset
+	Dir      string
 	Endonyms map[string]string
 	RTL      []string
 }
@@ -63,7 +55,7 @@ func (l LocalePack) bind() (*binding, error) {
 	given := strings.TrimSpace(l.Dir)
 	dir := path.Clean(filepath.ToSlash(given))
 	if !filepath.IsAbs(given) && (given == "" || dir == "." || dir == ".." || strings.HasPrefix(dir, "../") || path.IsAbs(dir)) {
-		return nil, fmt.Errorf("language pack folder %q must be inside the extension's folder or its data folder", l.Dir)
+		return nil, fmt.Errorf("language pack directory %q must be inside the extension or data directory", l.Dir)
 	}
 	if filepath.IsAbs(given) {
 		dir = filepath.Clean(given)

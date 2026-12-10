@@ -12,14 +12,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Ordered is a card with content that keeps its drawing order when the window is drawn right to left, such as a terminal with a program
-// that lays out its own screen. The card moves to the mirrored place, and its content stays unchanged.
+// Ordered marks a card whose content keeps left-to-right cell order even in RTL layouts (its frame still mirrors).
 type Ordered interface {
 	KeepsOrder() bool
 }
 
-// Mirror sets whether the frame is drawn right to left while the window language is written right to left. False keeps the frame left to
-// right in every language, for a terminal that does its own mirroring.
+// Mirror enables or disables right-to-left frame mirroring when using an RTL language.
 func (m *Model) Mirror(on bool) {
 	if m.mirror != on {
 		m.mirror = on
@@ -27,18 +25,17 @@ func (m *Model) Mirror(on bool) {
 	}
 }
 
-// Whether the frame is drawn right to left now
+// mirrored reports whether RTL mirroring is active.
 func (m *Model) mirrored() bool { return m.mirror && lang.RightToLeft() }
 
-// Notes the content of the card as a region that keeps its order, when the card says it does
+// keepOrder records e's content rect if e implements Ordered and KeepsOrder returns true.
 func (m *Model) keepOrder(e *entry, x, y, w, h int) {
 	if ordered, ok := e.card.(Ordered); ok && ordered.KeepsOrder() && w > 0 && h > 0 {
 		m.keepers = append(m.keepers, Box{x, y, w, h})
 	}
 }
 
-// rtlRows keeps the frame rows last laid out right to left: each row's composed cells and shown cells, the composed column for each shown
-// cell, the regions that kept their order in that frame, and a scratch row marking the cells in block glyph pictures.
+// rtlRows caches the previous RTL frame pass: input/output lines, column mappings, ordered boxes, and scratch marks.
 type rtlRows struct {
 	in, out []uv.Line
 	from    [][]int
@@ -46,16 +43,13 @@ type rtlRows struct {
 	blocks  []bool
 }
 
-// stretch is a cell range in a row that is laid out as one piece: a character with the cells its width takes, or a run of cells that
-// keeps its order.
+// stretch represents a contiguous cell span [start, end) laid out as an atomic unit.
 type stretch struct {
 	start, end int
 	kept       bool
 }
 
-// layRightToLeft lays out every frame row the way a right to left interface shows it. The bidirectional algorithm lays out the parts
-// between regions that keep their order from the right edge, and those regions move unchanged to their mirrored places. When the regions
-// match the previous frame, a row that did not change reuses its last layout.
+// layRightToLeft reorders buffer rows for RTL display while preserving Ordered regions and unchanged cached rows.
 func (m *Model) layRightToLeft(buf screen) {
 	t := &m.rtl
 	if len(t.in) != len(buf.Lines) {
@@ -75,13 +69,10 @@ func (m *Model) layRightToLeft(buf screen) {
 	}
 }
 
-// blankFills reports that any blank cell may lie between the block glyphs in a picture row, such as a sprite's clear cells.
+// blankFills allows transparent/blank cells between block glyphs in a sprite row.
 func blankFills(*uv.Cell) bool { return true }
 
-// rowRightToLeft returns the row the way a right to left interface shows it, and the composed column for each shown cell. A run of picture
-// cells keeps its order: kitty cells and the cells a picture is placed over identify the image columns they show, and the block glyphs
-// in a text picture would show it mirrored, each half block on the wrong side. A picture row in block glyphs is kept in one piece, with
-// the blank cells between its glyphs, so the parts of a sprite never trade places.
+// rowRightToLeft reorders a single row for RTL display while keeping Ordered regions and image/sprite spans intact.
 func (m *Model) rowRightToLeft(line uv.Line, y int) (uv.Line, []int) {
 	blocks := pictured(line, blankFills, &m.rtl.blocks)
 	picture := func(x int) bool { return gfx.Pictured(&line[x]) || x < len(blocks) && blocks[x] }
@@ -125,7 +116,7 @@ func (m *Model) rowRightToLeft(line uv.Line, y int) (uv.Line, []int) {
 	return out, from
 }
 
-// keeperAt returns the region that keeps its order at the cell, and false when no such region covers the cell.
+// keeperAt returns the Ordered box covering (x, y), if any.
 func (m *Model) keeperAt(x, y int) (Box, bool) {
 	for _, b := range m.keepers {
 		if x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
@@ -135,9 +126,7 @@ func (m *Model) keeperAt(x, y int) (Box, bool) {
 	return Box{}, false
 }
 
-// partRightToLeft appends the cells from start to end to out in the order that a right to left paragraph shows them, and appends the
-// composed column for each cell to from. A wide character keeps the cell that its width takes after it, and a character that points a
-// way, such as a bracket, is mirrored where the text reads right to left.
+// partRightToLeft applies bidi reordering and character mirroring to cells [start, end), keeping multi-cell graphemes together.
 func partRightToLeft(line uv.Line, start, end int, out uv.Line, from []int) (uv.Line, []int) {
 	var cells []stretch
 	var runes []rune
@@ -170,8 +159,7 @@ func partRightToLeft(line uv.Line, start, end int, out uv.Line, from []int) (uv.
 	return out, from
 }
 
-// composedColumn returns the composed frame column for a column shown on the row, or the column unchanged while the frame is not drawn
-// right to left.
+// composedColumn maps displayed column x on row y back to its pre-RTL composed column.
 func (m *Model) composedColumn(x, y int) int {
 	t := &m.rtl
 	if !m.mirrored() || y < 0 || y >= len(t.from) || x < 0 || x >= len(t.from[y]) {
@@ -180,7 +168,7 @@ func (m *Model) composedColumn(x, y int) int {
 	return t.from[y][x]
 }
 
-// screenColumn returns the shown column on the row for a cell composed at column x.
+// screenColumn maps pre-RTL composed column x on row y to its displayed column.
 func (m *Model) screenColumn(x, y int) int {
 	t := &m.rtl
 	if !m.mirrored() || y < 0 || y >= len(t.from) {
@@ -192,7 +180,7 @@ func (m *Model) screenColumn(x, y int) int {
 	return x
 }
 
-// composedMouse returns the mouse event in composed frame columns: its column becomes the column where the shown cell was composed.
+// composedMouse translates a mouse event's X coordinate from displayed RTL columns to composed coordinates.
 func (m *Model) composedMouse(msg tea.MouseMsg) tea.MouseMsg {
 	if !m.mirrored() {
 		return msg

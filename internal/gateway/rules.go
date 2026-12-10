@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Takes a message of the user as the one the reply under way answers, the session following what the profile's rules for the chat say
-// first: the session's id. Whether the reply may be left out, and whether it answers what was said aloud, is kept with the chat, so a
-// reply found unsent later is read the same way
+// asked records message as the active prompt for r, applies chat rules, and persists quiet/spoken flags if changed.
 func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, message string, named, spoke bool) string {
 	rules := g.tune(ctx, link, r, agent)
 	quiet := rules.Silence == accessconfig.May || rules.Silence != accessconfig.MayNot && !named
@@ -23,15 +21,14 @@ func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, 
 	g.reached(link, r, r.chat(), message)
 	if changed {
 		if err := g.save(ctx, link.Config, r); err != nil {
-			link.Log().Warn().Str("chat", r.chat().ID).Err(err).Msg("Whether a chat's reply may be left out could not be kept")
+			link.Log().Warn().Str("chat", r.chat().ID).Err(err).Msg("Failed to save chat reply rules")
 		}
 	}
 	return session
 }
 
-// Has the session of the chat follow what the profile's rules for that chat say, and returns them: the instructions the agent is given
-// there, with what it is told of staying silent, the skills the session loads and the model that answers. The agent is told when the
-// session the chat talks to or the rules changed since it was last told, so a rule a user changes holds from the next message on
+// tune resolves and applies chat rules (instructions, silence mode, skills, model, writable folders)
+// to r's session whenever the session ID or resolved rules change.
 func (g *Gateway) tune(ctx context.Context, link *Link, r *route, agent Agent) access.ChatRules {
 	chat := r.chat()
 	rules := g.access.Rules(link.Config, link.Platform.Name, chat.ID, chat.Thread, chat.Title)
@@ -53,10 +50,10 @@ func (g *Gateway) tune(ctx context.Context, link *Link, r *route, agent Agent) a
 		return rules
 	}
 	if err := agent.Tune(ctx, session, tuning); err != nil {
-		// The chat is answered all the same, by what of the rules the session could take, and whoever keeps the profile hears why
-		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A session could not apply its chat's rules")
-		g.sessions.TellIn(link.Profile(), "The rules for the chat "+strs.Filled(chat.Title, chat.ID)+" on "+link.Platform.Title+
-			" could not all be applied. "+strs.Full(err.Error())+" Change them under Chat rules in /settings "+link.Platform.Name+".")
+		// Continue replying with whatever rules succeeded and notify the profile owner of partial failures.
+		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Failed to apply chat rules to session")
+		g.sessions.TellIn(link.Profile(), "Some chat rules for "+strs.Filled(chat.Title, chat.ID)+" on "+link.Platform.Title+
+			" could not be applied. "+strs.Full(err.Error())+" Update them under Chat rules in /settings "+link.Platform.Name+".")
 	}
 	return rules
 }

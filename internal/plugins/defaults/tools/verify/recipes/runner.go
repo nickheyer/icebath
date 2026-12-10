@@ -21,29 +21,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Defaults of the longest one phase command may take and of the wait for the started app to answer, in seconds
+// Default phase and readiness probe timeouts in seconds.
 const (
 	PhaseTimeout = 600.0
 	ReadyTimeout = 60.0
 )
 
-// tailChars is the number of characters at the end of a command's output that a result keeps, its budget in the model's context.
+// tailChars caps retained trailing characters per command output.
 const tailChars = 2000
 
-// tail returns the end of a command's output within tailChars. A longer output starts with a line that says how much is left out and that
-// running the command again shows all of it, which the model and the window both read.
+// tail returns the trailing tailChars runes of output, prepending a truncation notice when earlier characters were omitted.
 func tail(output string) string {
 	total := utf8.RuneCountInString(output)
 	if total <= tailChars {
 		return output
 	}
-	return fmt.Sprintf("[%d earlier characters were not kept. Run the command again to see all of it.]\n...", total-tailChars) + strs.Tail(output, tailChars)
+	return fmt.Sprintf("[%d earlier characters omitted. Re-run the command to see full output.]\n...", total-tailChars) + strs.Tail(output, tailChars)
 }
 
-// Phases that run commands, in their order. Start runs the app after them
+// Phases defines the ordered verification command phases prior to start.
 var Phases = []string{"bootstrap", "build", "test"}
 
-// One command of a phase as it ran: its exit code, nil when it timed out, how long it took and the end of its output
+// PhaseResult stores the execution result of a single phase command.
 type PhaseResult struct {
 	Phase    string
 	Command  string
@@ -53,7 +52,7 @@ type PhaseResult struct {
 	TimedOut bool
 }
 
-// Whether it exited zero in time
+// OK reports whether the phase command exited 0 without timing out.
 func (p *PhaseResult) OK() bool { return p.ExitCode != nil && *p.ExitCode == 0 && !p.TimedOut }
 
 func (p *PhaseResult) MarshalJSON() ([]byte, error) {
@@ -68,8 +67,7 @@ func (p *PhaseResult) MarshalJSON() ([]byte, error) {
 	}{p.Phase, p.Command, p.ExitCode, round(p.Duration), p.OK(), p.TimedOut, p.Tail})
 }
 
-// How the started app answered: the URL asked, whether and with what status it answered, the last failure to reach it, and the end of
-// its output
+// Readiness stores the HTTP readiness probe outcome and output tail for the started app.
 type Readiness struct {
 	URL      string
 	Ready    bool
@@ -94,16 +92,16 @@ func (r *Readiness) MarshalJSON() ([]byte, error) {
 	}{r.URL, r.Ready, r.Status, round(r.Duration), failure, r.Tail})
 }
 
-// A whole verification pass
+// Result stores the complete outcome of a verification run.
 type Result struct {
 	Recipe    string
 	Phases    []*PhaseResult
 	Readiness *Readiness
-	// Where the recipe came from, manifest or detected, when the result is to say it
+	// Recipe origin ("manifest" or "detected") when populated.
 	Source string
 }
 
-// Whether every phase passed and the app, when it was started, answered
+// OK reports whether all phases passed and the app (if started) became ready.
 func (r *Result) OK() bool {
 	return passed(r.Phases) && (r.Readiness == nil || r.Readiness.Ready)
 }
@@ -131,16 +129,15 @@ func (r *Result) MarshalJSON() ([]byte, error) {
 	}{r.Recipe, r.OK(), phases, r.Readiness, r.Source})
 }
 
-// Seconds rounded to milliseconds
+// round rounds seconds to millisecond precision.
 func round(seconds float64) float64 { return math.Round(seconds*1000) / 1000 }
 
-// Output as text: invalid bytes replaced, line ends made \n
+// decode converts raw command output bytes to UTF-8 with LF line endings.
 func decode(data []byte) string {
 	return strings.ReplaceAll(strings.ReplaceAll(terminal.Decode(data), "\r\n", "\n"), "\r", "\n")
 }
 
-// What a pass runs: the phases chosen, every one when empty, their limits, whether the app is started, the port to ask it on, and
-// whether a failed command stops the pass
+// Options configures a verification run.
 type Options struct {
 	Phases       []string
 	PhaseTimeout time.Duration
@@ -148,17 +145,16 @@ type Options struct {
 	SkipStart    bool
 	Port         int
 	StopOnFail   bool
-	// Process the app's group is owned by, so it dies with icebath however icebath dies, and whose spawn ledger records it
+	// Supervisor that owns spawned process groups for cleanup and tracking.
 	Supervisor *terminal.Supervisor
 	Config     *config.Config
-	// Environment every command runs with, the profile's child environment without the credentials commands may not see. None of the
-	// user's variables when nil
+	// Filtered child environment variables; nil uses the host machine environment.
 	Env map[string]string
-	// Told each command as its step starts it, the start command included. nil to tell nothing
+	// Optional progress callback invoked before each command starts.
 	Doing func(phase, command string)
 }
 
-// Environment of the commands as a child takes it, the variables of this machine alone when the options give none
+// environ returns o.Env or the host machine environment if nil.
 func (o Options) environ() map[string]string {
 	if o.Env == nil {
 		return proc.Machine()
@@ -166,7 +162,7 @@ func (o Options) environ() map[string]string {
 	return o.Env
 }
 
-// Variable of the environment the readiness probe is asked in: the profile's when the options name it, otherwise the commands' own
+// getenv reads a variable from o.Config or falls back to o.environ().
 func (o Options) getenv(name string) string {
 	if o.Config != nil {
 		return o.Config.Getenv(name)
@@ -174,21 +170,21 @@ func (o Options) getenv(name string) string {
 	return o.environ()[name]
 }
 
-// Tells the options the command its step starts
+// doing invokes o.Doing if non-nil.
 func (o Options) doing(phase, command string) {
 	if o.Doing != nil {
 		o.Doing(phase, command)
 	}
 }
 
-// Options of a pass of every phase with the default limits, stopping at the first failure
+// Defaults returns Options with default timeouts and StopOnFail enabled.
 func Defaults() Options {
 	return Options{PhaseTimeout: seconds(PhaseTimeout), ReadyTimeout: seconds(ReadyTimeout), StopOnFail: true}
 }
 
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
-// Shell command of a recipe line, run in the project's root in a group of its own with the environment of the options
+// shell builds an exec.Cmd for command in root with env in its own process session.
 func shell(command, root string, env map[string]string) *exec.Cmd {
 	cmd := shellCommand(command)
 	cmd.Dir, cmd.Env = root, proc.Environ(env)
@@ -196,8 +192,7 @@ func shell(command, root string, env map[string]string) *exec.Cmd {
 	return cmd
 }
 
-// Runs one command of a phase as a group icebath owns, the whole group stopped and the output so far kept once it outlives the limit or the
-// run is stopped
+// runPhase executes a single phase command under o.PhaseTimeout and captures its trailing output.
 func runPhase(ctx context.Context, phase, command, root string, o Options) (*PhaseResult, error) {
 	started := time.Now()
 	child, err := terminal.Start(shell(command, root, o.environ()), nil)
@@ -242,7 +237,7 @@ func runPhase(ctx context.Context, phase, command, root string, o Options) (*Pha
 	select {
 	case output = <-collected:
 	case <-time.After(time.Second):
-		// A descendant that escaped the group keeps the pipe open. What came so far is kept
+		// A descendant escaping the process group may keep stdout open; close and collect buffered output.
 		child.Output().Close()
 		output = <-collected
 	}
@@ -252,8 +247,7 @@ func runPhase(ctx context.Context, phase, command, root string, o Options) (*Pha
 	return result, nil
 }
 
-// Starts the app as a group icebath owns, polls it until it answers or the wait runs out, then stops the group and keeps the end of its
-// output
+// runStart launches recipe.Start, polls the readiness URL, stops the process group, and captures trailing output.
 func runStart(ctx context.Context, recipe *Recipe, root string, o Options) (*Readiness, error) {
 	port := 8000
 	switch {
@@ -297,7 +291,7 @@ func runStart(ctx context.Context, recipe *Recipe, root string, o Options) (*Rea
 		ctx.Err()
 }
 
-// Stops the app's group: TERM, then KILL after ten seconds for what is left
+// stop terminates the app process group with SIGTERM followed by SIGKILL after 10 seconds.
 func stop(child *terminal.HostProc) {
 	if _, done := child.Poll(); done {
 		return
@@ -314,8 +308,7 @@ func stop(child *terminal.HostProc) {
 	child.Wait(5 * time.Second)
 }
 
-// Why docker compose build and up must not run in the root, empty to go ahead: its project already has containers running, whose
-// state a rebuild would destroy, or that could not be ruled out
+// composeLive checks whether a Docker Compose project already has running containers, returning a refusal reason or "".
 func composeLive(root string, env map[string]string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -327,18 +320,18 @@ func composeLive(root string, env map[string]string) string {
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "docker compose ps did not answer within 15 seconds, so running containers cannot be ruled out"
+		return "docker compose ps timed out after 15 seconds, so running containers cannot be ruled out"
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		code := proc.ExitCode(exit.ProcessState)
 		text := cmp.Or(strings.TrimSpace(stderr.String()), strings.TrimSpace(stdout.String()))
 		if parts := strings.Split(text, "\n"); text != "" {
-			return fmt.Sprintf("docker compose ps failed with exit code %d, saying “%s”", code, strings.TrimSpace(parts[len(parts)-1]))
+			return fmt.Sprintf("docker compose ps failed with exit code %d: %q", code, strings.TrimSpace(parts[len(parts)-1]))
 		}
-		return fmt.Sprintf("docker compose ps failed with exit code %d and printed nothing", code)
+		return fmt.Sprintf("docker compose ps failed with exit code %d and produced no output", code)
 	}
 	if err != nil {
-		// docker is not installed, so nothing of the project runs
+		// Docker is unavailable, so no compose containers are running.
 		return ""
 	}
 	var names []string
@@ -350,7 +343,7 @@ func composeLive(root string, env map[string]string) string {
 	if len(names) == 0 {
 		return ""
 	}
-	return "this compose project already has " + strs.Count(len(names), "running container") + ", " + strings.Join(names, ", ")
+	return "this compose project already has " + strs.Count(len(names), "running container") + ": " + strings.Join(names, ", ")
 }
 
 func (r *Recipe) commands(phase string) []string {
@@ -363,8 +356,7 @@ func (r *Recipe) commands(phase string) []string {
 	return r.Test
 }
 
-// Runs the chosen phases in order, then starts the app, waits for it to answer and stops it. A compose project with containers running
-// is refused before anything that would rebuild them
+// Run executes selected phases and readiness checks, refusing compose rebuilds if containers are already running.
 func Run(ctx context.Context, root string, recipe *Recipe, o Options) (*Result, error) {
 	selected := o.Phases
 	if len(selected) == 0 {
@@ -380,9 +372,8 @@ func Run(ctx context.Context, root string, recipe *Recipe, o Options) (*Result, 
 			}
 			one := 1
 			result.Phases = append(result.Phases, &PhaseResult{Phase: "build", Command: command, ExitCode: &one,
-				Tail: "Nothing was run, because " + reason + ". Building and starting would replace the running containers whenever their image " +
-					"changed, losing what is kept only inside them. To rebuild this running deployment, run docker compose build and docker compose up " +
-					"yourself."})
+				Tail: "Skipped because " + reason + ". Building and starting would replace running containers if their image changed, " +
+					"losing ephemeral container state. Run docker compose build and docker compose up manually to rebuild this deployment."})
 			return result, nil
 		}
 	}

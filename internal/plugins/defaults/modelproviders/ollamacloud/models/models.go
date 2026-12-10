@@ -18,32 +18,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Extra keys a listed row carries, for the API note.
+// Extra metadata keys extracted from Ollama model listings.
 const (
-	// ExtraFamily is the model family Ollama names, ExtraFamilies every family it names, ExtraParameters the parameter count as text,
-	// ExtraQuantization the quantization level, ExtraFormat the weight format and ExtraParent the model it was made from.
+	// Model architecture and quantization metadata keys from Ollama /api/tags.
 	ExtraFamily       = "family"
 	ExtraFamilies     = "families"
 	ExtraParameters   = "parameter_size"
 	ExtraQuantization = "quantization"
 	ExtraFormat       = "format"
 	ExtraParent       = "parent_model"
-	// ExtraSize is the model's size in bytes, ExtraModified when Ollama last changed it, and ExtraDigest its digest.
+	// Storage size, modification timestamp, and content digest keys from Ollama /api/tags.
 	ExtraSize     = "size_bytes"
 	ExtraModified = "modified_at"
 	ExtraDigest   = "digest"
-	// ExtraCapabilities is the list of abilities Ollama names for the model, such as completion, tools, thinking and vision.
+	// ExtraCapabilities lists model capabilities reported by Ollama (e.g., completion, tools, thinking, vision).
 	ExtraCapabilities = "capabilities"
 )
 
 const (
 	timeout = 8 * time.Second
-	// shows is how many show requests run at once while a listing is read.
+	// shows limits concurrent /api/show requests while enriching a model listing.
 	shows = 8
 )
 
-// listing reads Ollama Cloud's models: its tags listing, the reasoning levels and windows from its OpenAI compatible listing, and each
-// model's show reply.
+// listing fetches Ollama Cloud models from /api/tags, /v1/models, and per-model /api/show.
 type listing struct{}
 
 func Register(registry *models.Registry) {
@@ -54,7 +52,7 @@ func (listing) Kinds() []string {
 	return []string{ollamacloudconfig.Name}
 }
 
-// ProbeServer detects whether an unclaimed local endpoint speaks Ollama's API.
+// ProbeServer checks whether an endpoint implements the Ollama API.
 func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base string, headers map[string]string) (string, bool, bool) {
 	status, body, _, err := models.ProbeGet(ctx, cfg, models.ServerRoot(base)+"/api/tags", headers, 2*time.Second, false)
 	if err != nil {
@@ -79,7 +77,7 @@ func (listing) ProbeModel(ctx context.Context, env *models.Env, serverKind strin
 	return env.Host.OllamaShow(ctx, env.Config, env.Route)
 }
 
-// List returns every model Ollama Cloud lists, in its order, with every fact that its listings and each model's show reply state.
+// List combines /api/tags, /v1/models, and /api/show data for all Ollama Cloud models.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
@@ -104,7 +102,7 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return rows, true
 }
 
-// tags returns the rows in Ollama's tags listing at the root. ok is false when it can't be read.
+// tags fetches and parses /api/tags under root, returning false if the request fails.
 func tags(ctx context.Context, env *models.Env, root string) ([]provider.Facts, bool) {
 	items, ok := models.Fetch(ctx, env.Config, env.Route, root+"/api/tags")
 	if !ok {
@@ -113,8 +111,7 @@ func tags(ctx context.Context, env *models.Env, root string) ([]provider.Facts, 
 	return models.Rows(items, Tag), true
 }
 
-// Tag takes what one item in Ollama's tags listing states beside the generic fields: the model's details, its size and when it
-// changed. A model without completion or embedding in its abilities can't serve any request icebath sends, so it is hidden.
+// Tag extracts details, size, digest, and capabilities from an /api/tags entry, hiding models without completion or embedding support.
 func Tag(item map[string]any, facts *provider.Facts) {
 	extra := map[string]any{}
 	details, _ := item["details"].(map[string]any)
@@ -147,8 +144,7 @@ func Tag(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// openAI returns the rows in Ollama's OpenAI compatible listing at the root: the models array rows, which state each model's window,
-// input and reasoning levels, and the data array rows. ok is false when it can't be read.
+// openAI fetches /v1/models under root, returning both the rich models array and the standard data array.
 func openAI(ctx context.Context, env *models.Env, root string) (described, data []provider.Facts, ok bool) {
 	route := env.Route
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
@@ -162,13 +158,13 @@ func openAI(ctx context.Context, env *models.Env, root string) (described, data 
 	items, hasModels := object["models"].([]any)
 	listed, hasData := object["data"].([]any)
 	if !hasModels && !hasData {
-		log.Debug().Str("url", route.Address.Put(root)+"/v1/models").Msg("Ollama's OpenAI compatible model list has neither a models nor a data array")
+		log.Debug().Str("url", route.Address.Put(root)+"/v1/models").Msg("Ollama /v1/models response missing models and data arrays")
 		return nil, nil, false
 	}
 	return models.Rows(items, nil), models.Rows(listed, nil), true
 }
 
-// shown fills every row that serves requests with the facts from the model's show reply, a few models at a time.
+// shown concurrently enriches visible model rows with /api/show metadata.
 func shown(ctx context.Context, env *models.Env, rows []provider.Facts) {
 	var wait sync.WaitGroup
 	slots := make(chan struct{}, shows)
@@ -195,7 +191,7 @@ func text(v any) string {
 	return strings.TrimSpace(s)
 }
 
-// words returns the non-empty lower case texts in a decoded list.
+// words returns trimmed, lowercase non-empty strings from a decoded JSON array.
 func words(v any) []string {
 	list, _ := v.([]any)
 	var out []string

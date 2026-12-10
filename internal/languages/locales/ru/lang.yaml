@@ -1,10 +1,9 @@
-# Russian words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "Каталог не читается как YAML: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "Каталог сопоставляет каждому тексту его слова, а в строке %d что-то другое."
-"%q is in the catalog twice, the second time on line %d.": "%q есть в каталоге дважды, второй раз в строке %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "Строка %d даёт %q форму с именем %q, а у множественного числа есть только zero, one, two, few, many и other, каждая со своими словами."
-"%q on line %d has no words for other, which every plural needs.": "У %q в строке %d нет слов для other, а они нужны каждому множественному числу."
-"%q on line %d holds neither words nor the forms of a plural.": "%q в строке %d не содержит ни слов, ни форм множественного числа."
+"The catalog is not valid YAML: %w": "Некорректный YAML в каталоге: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "Каталог должен быть отображением YAML, но строка %d им не является."
+"Duplicate catalog key %q on line %d.": "Повторяющийся ключ каталога %q в строке %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "В строке %d для записи %q указана недопустимая форма множественного числа %q. Допустимые формы: zero, one, two, few, many и other."
+"Plural entry %q on line %d is missing the required 'other' form.": "В записи множественного числа %q в строке %d отсутствует обязательная форма 'other'."
+"Entry %q on line %d must be a string or a plural-form mapping.": "Запись %q в строке %d должна быть строкой или отображением форм множественного числа."
 "%s day ⟨plural⟩ %s days":
   one: "%s день"
   few: "%s дня"

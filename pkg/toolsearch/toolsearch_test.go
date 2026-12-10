@@ -19,7 +19,7 @@ func TestPorter2Stemmer(t *testing.T) {
 	}
 }
 
-// Entry of a tool with its description and the names of its parameters
+// entry builds a test Entry with MCP source metadata.
 func entry(name, description string, parameters ...string) Entry {
 	return Entry{Name: name, Description: description, Source: SourceMCP, SourceName: "mcp-test", Parameters: parameters}
 }
@@ -52,13 +52,13 @@ func TestRetrieval(t *testing.T) {
 		t.Fatalf("create github issue finds %v", named(hits))
 	}
 	if hits := catalog.Search("github", 1); len(hits) != 1 {
-		t.Fatalf("a limit of one finds %v", named(hits))
+		t.Fatalf("limit=1 returned %v", named(hits))
 	}
 	if hits := catalog.Search("issues", 5); len(hits) == 0 || hits[0].Name != "github_create_issue" {
-		t.Fatalf("issues, stemmed, finds %v", named(hits))
+		t.Fatalf("stemmed query 'issues' returned %v", named(hits))
 	}
 	if hits := catalog.Search("zebra", 5); len(hits) != 0 {
-		t.Fatalf("a word no tool holds finds %v", named(hits))
+		t.Fatalf("unmatched query returned %v", named(hits))
 	}
 }
 
@@ -72,20 +72,20 @@ func TestRelevanceFloor(t *testing.T) {
 		entry("codeql_scan", "Scan code for vulnerabilities and execute analysis", "repo"),
 	})
 	if hits := catalog.Search("run shell command execute code", 5); len(hits) != 0 {
-		t.Fatalf("words found only scattered across tools find %v", named(hits))
+		t.Fatalf("scattered multi-tool query returned %v", named(hits))
 	}
 	if !found(catalog.Search("list issues", 5), "github_list_issues") {
-		t.Fatal("a short query lost github_list_issues")
+		t.Fatal("short query missed github_list_issues")
 	}
 	if !found(catalog.Search("send message", 5), "slack_send_message") {
-		t.Fatal("a short query lost slack_send_message")
+		t.Fatal("short query missed slack_send_message")
 	}
 	hits := catalog.Search("create issue github repository title", 5)
 	if len(hits) == 0 || hits[0].Name != "github_create_issue" || found(hits, "github_rerun_failed_workflow_run_jobs") {
-		t.Fatalf("a long query that covers its words finds %v", named(hits))
+		t.Fatalf("long query returned %v", named(hits))
 	}
 	if hits := catalog.Search("github_create_issue", 5); len(hits) == 0 || hits[0].Name != "github_create_issue" {
-		t.Fatalf("an exact name finds %v", named(hits))
+		t.Fatalf("exact name query returned %v", named(hits))
 	}
 }
 
@@ -93,10 +93,10 @@ func TestLabelIsSearched(t *testing.T) {
 	catalog := NewCatalog([]Entry{{Name: "mcp__acme__create", Description: "Make a record", Label: "acme"},
 		{Name: "mcp__other__create", Description: "Make a record", Label: "other"}})
 	if hits := catalog.Search("acme record", 5); len(hits) != 1 || hits[0].Name != "mcp__acme__create" {
-		t.Fatalf("the server's name finds %v", named(hits))
+		t.Fatalf("label query returned %v", named(hits))
 	}
 	if hits := catalog.Search("mcp", 5); len(hits) != 0 {
-		t.Fatalf("the prefix every MCP tool has finds %v", named(hits))
+		t.Fatalf("mcp prefix query returned %v", named(hits))
 	}
 }
 
@@ -116,7 +116,7 @@ func TestListingLayout(t *testing.T) {
 		t.Fatalf("form %s\n%s", form, text)
 	}
 	if !strings.Contains("\n"+text+"\n", "\n- layoutsmall_render: Render the current scene to a file.\n") {
-		t.Fatalf("the small server lost its descriptions:\n%s", text)
+		t.Fatalf("small server missing descriptions:\n%s", text)
 	}
 	pair := Group{Label: "layoutpair", Tools: []Listed{listed("layoutpair_b", "Second paired tool."), listed("layoutpair_a", "First paired tool.")}}
 	solo := Group{Label: "layoutsolo", Tools: []Listed{listed("layoutsolo_only", "The only solo tool.")}}
@@ -127,40 +127,40 @@ func TestListingLayout(t *testing.T) {
 	}
 	hidden := []Hidden{{Name: "down", Tools: 3, Reason: "The down server is not connected."}}
 	if text, _ := Listing(nil, hidden, 4000, nil, false); !strings.Contains(text, "down (3 tools unavailable: The down server is not connected.)") {
-		t.Fatalf("a server that can't run is not named:\n%s", text)
+		t.Fatalf("hidden server missing from listing:\n%s", text)
 	}
 	if text, form := Listing([]Group{huge}, nil, 5, nil, false); form != None || text != "" {
-		t.Fatalf("a listing that never fits is %s:\n%s", form, text)
+		t.Fatalf("oversized listing returned form %s:\n%s", form, text)
 	}
 	if text, form := Listing([]Group{huge}, nil, 5, nil, true); form != Groups || !strings.Contains(text, "layouthuge (800 tools") {
-		t.Fatalf("a listing always shown is %s:\n%s", form, text)
+		t.Fatalf("always=true listing returned form %s:\n%s", form, text)
 	}
 }
 
 func TestShort(t *testing.T) {
 	if got := Short("Opens a page, e.g. the docs. Then more.", 80); got != "Opens a page, e.g. the docs." {
-		t.Fatalf("e.g. ends the sentence: %q", got)
+		t.Fatalf("e.g. broke sentence detection: %q", got)
 	}
 	if got := Short("Visit example.com/path for details. Next.", 80); got != "Visit example.com/path for details." {
-		t.Fatalf("a host name ends the sentence: %q", got)
+		t.Fatalf("domain dot broke sentence detection: %q", got)
 	}
 	if got := Short(strings.Repeat("word ", 40), 80); !strings.HasSuffix(got, "...") || len([]rune(got)) > 83 {
-		t.Fatalf("a long description is %q", got)
+		t.Fatalf("truncated description = %q", got)
 	}
 }
 
 func TestEstimate(t *testing.T) {
 	if Estimate(strings.Repeat("x", 4000)) <= Estimate("x") || Estimate("abcde") != 2 {
-		t.Fatal("the estimate does not follow the length")
+		t.Fatal("Estimate did not scale with text length")
 	}
 }
 
-// Fields of a refusal Validate gave
+// refused unmarshals a JSON refusal message from Validate.
 func refused(t *testing.T, text string) map[string]any {
 	t.Helper()
 	var out map[string]any
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("%q is no JSON object: %v", text, err)
+		t.Fatalf("%q is not a JSON object: %v", text, err)
 	}
 	return out
 }
@@ -178,16 +178,16 @@ func TestValidate(t *testing.T) {
 		"format": map[string]any{"type": "string"}}, "document_id")
 	got := refused(t, Validate("mcp_probe_docs_get", docs, map[string]any{}))
 	if !strings.Contains(got["error"].(string), "document_id") || got["path"] != "arguments" || got["constraint"] != "required" {
-		t.Fatalf("a missing required argument: %v", got)
+		t.Fatalf("missing required argument: %v", got)
 	}
 	if required := got["parameters"].(map[string]any)["required"].([]any); required[0] != "document_id" {
-		t.Fatalf("the parameters are not echoed: %v", got)
+		t.Fatalf("parameters not echoed: %v", got)
 	}
 	if text := Validate("mcp_probe_docs_get", docs, map[string]any{"document_id": "abc"}); text != "" {
-		t.Fatalf("a valid call is refused: %s", text)
+		t.Fatalf("valid call refused: %s", text)
 	}
 	if text := Validate("mcp_probe_docs_get", nil, map[string]any{}); text != "" {
-		t.Fatalf("a tool with no parameters refuses: %s", text)
+		t.Fatalf("nil parameters refused: %s", text)
 	}
 	enum := object(map[string]any{"priority": map[string]any{"type": "string", "enum": []any{"low", "high"}}}, "priority")
 	if got := refused(t, Validate("mcp_probe_enum", enum, map[string]any{"priority": "urgent"})); got["path"] != "arguments.priority" ||
@@ -210,7 +210,7 @@ func TestValidate(t *testing.T) {
 	}
 	list := object(map[string]any{"items": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}}, "items")
 	if got := refused(t, Validate("mcp_probe_list", list, map[string]any{"items": []any{1.0, "two"}})); got["path"] != "arguments.items[1]" {
-		t.Fatalf("an item of a list: %v", got)
+		t.Fatalf("array item validation: %v", got)
 	}
 	nullable := object(map[string]any{"value": map[string]any{"type": "string", "nullable": true}}, "value")
 	if text := Validate("mcp_probe_nullable", nullable, map[string]any{"value": nil}); text != "" {
@@ -219,27 +219,27 @@ func TestValidate(t *testing.T) {
 	literal := map[string]any{"nullable": true, "$ref": "literal-not-a-schema"}
 	enumLiteral := object(map[string]any{"value": map[string]any{"enum": []any{literal}}}, "value")
 	if text := Validate("mcp_probe_literal", enumLiteral, map[string]any{"value": literal}); text != "" {
-		t.Fatalf("a literal enum object was read as a schema: %s", text)
+		t.Fatalf("literal enum object treated as schema: %s", text)
 	}
 	malformed := object(map[string]any{"value": map[string]any{"type": "not-a-json-schema-type"}})
 	if text := Validate("mcp_probe_malformed", malformed, map[string]any{"value": "kept"}); text != "" {
-		t.Fatalf("a malformed schema refuses: %s", text)
+		t.Fatalf("malformed schema refused: %s", text)
 	}
 	external := object(map[string]any{"payload": map[string]any{"$ref": "https://example.invalid/schema.json"}})
 	if text := Validate("mcp_probe_external", external, map[string]any{"payload": map[string]any{"anything": true}}); text != "" {
-		t.Fatalf("a schema elsewhere was fetched or refused: %s", text)
+		t.Fatalf("external $ref schema refused: %s", text)
 	}
 	formatted := object(map[string]any{"when": map[string]any{"type": "string", "format": "date-time"}}, "when")
 	formatted["$schema"] = "http://json-schema.org/draft-07/schema#"
 	if text := Validate("mcp_probe_format", formatted, map[string]any{"when": "tomorrow"}); text != "" {
-		t.Fatalf("a format was asserted: %s", text)
+		t.Fatalf("format constraint unexpectedly enforced: %s", text)
 	}
 }
 
 func TestCalls(t *testing.T) {
 	calls, refusal := Calls(`{"name": "mcp__res__probe", "arguments": {"x": 1}}`)
 	if refusal != "" || len(calls) != 1 || calls[0].Name != "mcp__res__probe" || calls[0].Arguments != `{"x":1}` {
-		t.Fatalf("the single shape: %v %s", calls, refusal)
+		t.Fatalf("single call shape: %v %s", calls, refusal)
 	}
 	for _, blank := range []string{`null`, `""`, `"   "`} {
 		calls, refusal = Calls(`{"calls": [{"name": "mcp__res__probe", "arguments": ` + blank + `}]}`)
@@ -248,27 +248,27 @@ func TestCalls(t *testing.T) {
 		}
 	}
 	if _, refusal = Calls(`{"name": "tool_call", "arguments": {}}`); !strings.Contains(refusal, "cannot invoke") {
-		t.Fatalf("a bridge calling itself: %s", refusal)
+		t.Fatalf("bridge self-call refusal: %s", refusal)
 	}
 	calls, refusal = Calls(`{"calls": "[{\"name\":\"mcp__res__probe\",\"arguments\":\"{\\\"a\\\":1,\\\"b\\\":1.0,\\\"big\\\":12345678901234567890}\"}]"}`)
 	if refusal != "" || len(calls) != 1 || calls[0].Arguments != `{"a":1,"b":1.0,"big":12345678901234567890}` {
-		t.Fatalf("calls as JSON text, numbers as written: %v %s", calls, refusal)
+		t.Fatalf("JSON string calls: %v %s", calls, refusal)
 	}
 	if _, refusal = Calls(`{"calls": [{"name": "a", "arguments": "not json"}]}`); !strings.HasPrefix(refusal,
 		"tool_call calls[0].arguments is not valid JSON: ") {
-		t.Fatalf("arguments that are no JSON: %s", refusal)
+		t.Fatalf("non-JSON arguments: %s", refusal)
 	}
 	if _, refusal = Calls(`{"calls": [{"name": "a", "arguments": [1]}]}`); refusal != "tool_call calls[0].arguments must be an object" {
-		t.Fatalf("arguments that are no object: %s", refusal)
+		t.Fatalf("non-object arguments: %s", refusal)
 	}
 	if _, refusal = Calls(`{"calls": []}`); refusal != "tool_call 'calls' must be a non-empty array of {name, arguments}" {
-		t.Fatalf("no calls: %s", refusal)
+		t.Fatalf("empty calls: %s", refusal)
 	}
 	if _, refusal = Calls(`{}`); refusal != "tool_call requires 'calls' (an array of {name, arguments})" {
-		t.Fatalf("nothing: %s", refusal)
+		t.Fatalf("empty object: %s", refusal)
 	}
 	calls, refusal = Calls(`{"calls": [{"name": "a", "arguments": {}}, {"name": " b ", "arguments": {"y": [1, 2]}}]}`)
 	if refusal != "" || len(calls) != 2 || calls[1].Name != "b" || calls[1].Arguments != `{"y":[1,2]}` {
-		t.Fatalf("a batch: %v %s", calls, refusal)
+		t.Fatalf("batch calls: %v %s", calls, refusal)
 	}
 }

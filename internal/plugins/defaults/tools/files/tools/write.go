@@ -11,14 +11,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A large overwrite that keeps most of what is on disk is an edit done the expensive way
+// Thresholds for suggesting patch instead of a large near-identical overwrite.
 const (
 	rewriteMin       = 20_000
 	rewriteUnchanged = 0.80
 	rewriteMax       = 400_000
 )
 
-// Why write_file must not replace the file, decided before anything is written. Empty to go ahead
+// staleBlock returns a refusal reason if overwriting resolved is unsafe due to missing reads or concurrent edits.
 func (o *ops) staleBlock(raw, resolved string) string {
 	if o.unguarded() || !o.host {
 		return ""
@@ -45,7 +45,7 @@ func (o *ops) staleBlock(raw, resolved string) string {
 		"conversation copy must not overwrite the current disk content."
 }
 
-// staleRefusal returns a stale guard's write_file refusal, which stale_write_blocked distinguishes from a write failure.
+// staleRefusal formats a JSON refusal response with stale_write_blocked=true.
 func staleRefusal(raw, reason, resolved string) string {
 	return result(struct {
 		Error        string `json:"error"`
@@ -57,7 +57,7 @@ func staleRefusal(raw, reason, resolved string) string {
 		"changes are preserved.", true, raw, resolved})
 }
 
-// One warning per path before an edit: another session wrote it, it changed since it was read, or it resolved outside the workspace
+// editWarnings collects per-path staleness and out-of-workspace warnings before applying edits.
 func (o *ops) editWarnings(raws []string, resolved map[string]string) []string {
 	var warnings []string
 	m := o.r.memory
@@ -81,8 +81,7 @@ func (o *ops) editWarnings(raws []string, resolved map[string]string) []string {
 	return warnings
 }
 
-// edited records a landed edit: each path's mtime, so the session's own edits never look stale, and the session as each path's last
-// writer.
+// edited updates stamps and writer tracking after a successful edit.
 func (o *ops) edited(raws []string, resolved map[string]string) {
 	m := o.r.memory
 	for _, raw := range raws {
@@ -97,7 +96,7 @@ func (o *ops) edited(raws []string, resolved map[string]string) {
 	}
 }
 
-// Hint when the new content mostly sends again what is already on disk
+// rewriteHint returns a token-efficiency hint when a large write leaves >=80% of lines unchanged.
 func (o *ops) rewriteHint(resolved, content string) string {
 	length := runes(content)
 	if resolved == "" || length < rewriteMin || length > rewriteMax {
@@ -135,7 +134,7 @@ func (o *ops) rewriteHint(resolved, content string) string {
 		strs.Thousands(unchanged), strs.Thousands(len(after)), ratio*100, strs.Count(longest-unchanged, "line"), strs.Thousands(length))
 }
 
-// Writes a whole file behind the write guards and the stale overwrite guard
+// write validates guards, prompts for approval if needed, and atomically writes content to raw.
 func (o *ops) write(raw, content string, crossProfile bool) string {
 	resolved := o.resolve(raw)
 	refusal := o.sensitive(raw, resolved)
@@ -170,8 +169,7 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	warnings := o.editWarnings([]string{raw}, paths)
 	hint := o.rewriteHint(resolved, content)
 	if o.asking() || o.skillsApproving() {
-		// The write runs once with nothing written, so the user is asked about exactly what it would change. One that would be refused
-		// changes nothing and is asked about not at all
+		// Run a dry-run trial first so approval prompts display exact diffs and skip refused writes.
 		planned := o.tried(func() { o.writeFile(resolved, content, nil) })
 		if o.asking() {
 			if refusal := o.approveEdits(o.outsidePlanned(planned)); refusal != "" {
@@ -214,8 +212,7 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	return result(written)
 }
 
-// before returns a local file's text before a write replaces it, as the baseline for the user's change view. A new file, a remote file,
-// or a file that can't be read as text returns an empty string.
+// before reads existing host UTF-8 text for diff display, returning "" for new, remote, or binary files.
 func (o *ops) before(resolved string) string {
 	if !o.host {
 		return ""
@@ -227,7 +224,7 @@ func (o *ops) before(resolved string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 }
 
-// kind returns a JSON value's kind for a refusal message.
+// kind returns a human-readable JSON type description for error messages.
 func kind(v any) string {
 	switch v.(type) {
 	case nil:
@@ -244,7 +241,7 @@ func kind(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// Whether a JSON value counts as set
+// truthy reports whether a JSON argument is non-empty and not false.
 func truthy(v any) bool {
 	switch v := v.(type) {
 	case bool:

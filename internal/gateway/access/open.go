@@ -12,26 +12,26 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Where a chat app of a profile lets in whoever writes, with no list naming them, no approval and no pairing code
+// Opening describes a place where an enabled chat app accepts messages without an allowlist, approval, or pairing code.
 type Opening struct {
-	// Name of the app, empty for what opens every app of the profile, and what a user calls it
+	// App is the app key (empty when the setting applies to all apps in the profile), and Title is its display name.
 	App, Title string
-	// Where whoever writes is let in, as words that follow "let in": "on every chat app", "in direct chats", "in the chat 12345"
+	// Where describes the open scope for display, such as "on every chat app" or "in direct chats".
 	Where string
-	// It lets in other bots rather than people
+	// Bots is true when the opening admits other bots rather than human users.
 	Bots bool
-	// It lets in strangers who write directly rather than those who write in a chat of several people, who were let into that chat
+	// Direct is true when the opening admits unknown direct-message senders rather than group chat participants.
 	Direct bool
-	// Everyone let in there may run every command, none being kept to the people the settings name
+	// Commands is true when admitted senders can run all commands without restriction.
 	Commands bool
-	// Key of the setting that lets them in, and the value that shuts them out again with nothing else changed
+	// Key is the config setting key for this opening, and Closed is the value that restricts it again.
 	Key    string
 	Closed any
 }
 
-// Every place a chat app of the profile that is on lets in whoever writes, as the engine weighs a message: what opens every app, then for
-// each app what opens it, its direct chats, its chats of several people, the chats it names open or whose rules open them, and other bots
-// answered whatever they write. An app whose people are let in by the app itself is left out
+// Open lists every open entry point on enabled chat apps in the profile, ordered by scope: profile-wide, per-app,
+// direct chats, group chats, specific chats or chat rules, and bot-to-bot replies.
+// Apps that enforce their own access control are excluded.
 func (a *Access) Open(cfg *config.Config) []Opening {
 	var out []Opening
 	apps := slices.DeleteFunc(a.Apps(cfg), func(app App) bool { return !app.On || app.Shape.Trusted })
@@ -89,7 +89,7 @@ func (a *Access) Open(cfg *config.Config) []Opening {
 			}
 			where := "in the chat " + chat + " on " + app.Title
 			if strings.TrimSpace(chat) == "*" {
-				where = "in every group chat on " + app.Title + ", by the rule for all chats"
+				where = "in all group chats on " + app.Title + " via wildcard rule"
 			}
 			opened := opening(where, false, accessconfig.ChatRules, nil)
 			opened.Key, opened.Closed = accessconfig.Of(section, accessconfig.ChatRules)+"."+chat+"."+accessconfig.RulePolicy, accessconfig.Allowlist
@@ -104,7 +104,7 @@ func (a *Access) Open(cfg *config.Config) []Opening {
 	return out
 }
 
-// The items of the list but the one given
+// without returns list with the given item removed.
 func without(items []string, item string) []string {
 	return slices.DeleteFunc(slices.Clone(items), func(each string) bool { return each == item })
 }

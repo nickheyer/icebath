@@ -15,18 +15,18 @@ import (
 )
 
 func TestGoogleChatPostsAtAnotherAddress(t *testing.T) {
-	// An app that reads its queue alone takes no posts, whoever sends them
+	// Pub/Sub-only apps reject incoming HTTP webhook requests.
 	_, _, queued, _ := connected(t, map[string]any{chatconfig.Subscription: "s"})
 	answer := httptest.NewRecorder()
 	gateway.Webhook(queued).Posted(answer, httptest.NewRequest(http.MethodPost, "/api/platforms/googlechat/events", strings.NewReader("{}")))
-	if answer.Code != http.StatusNotFound || !strings.Contains(answer.Body.String(), "does not accept posts") {
-		t.Errorf("an app that reads its queue answered a post with %d %q", answer.Code, answer.Body)
+	if answer.Code != http.StatusNotFound || !strings.Contains(answer.Body.String(), "does not accept HTTP posts") {
+		t.Errorf("Pub/Sub-only app returned %d %q", answer.Code, answer.Body)
 	}
-	// One that Google posts to takes the posts handed to it from the address of the HTTP API, with nothing listening of its own
+	// Webhook apps mounted on the shared HTTP API do not open a standalone listener.
 	audience := "https://bot.example.com/api/platforms/googlechat/events"
 	api, _, a, heard := connected(t, map[string]any{chatconfig.EventsAudience: audience, chatconfig.EventsListen: ""})
 	if a.address != "" {
-		t.Fatalf("an app with no address of its own listens at %q", a.address)
+		t.Fatalf("expected empty standalone listener address, got %q", a.address)
 	}
 	ada := map[string]any{"name": "users/111", "displayName": "Ada", "email": "ada@example.com", "type": "HUMAN"}
 	event, _ := json.Marshal(map[string]any{"chat": map[string]any{"user": ada, "messagePayload": map[string]any{
@@ -40,7 +40,7 @@ func TestGoogleChatPostsAtAnotherAddress(t *testing.T) {
 		return answer.Code
 	}
 	if status := hand("not a token"); status != http.StatusUnauthorized {
-		t.Errorf("a post nobody signed was answered %d", status)
+		t.Errorf("unsigned request returned status %d, want 401", status)
 	}
 	token, err := wire.Sign(wire.Claims{"iss": "https://accounts.google.com", "aud": audience, "email": chatconfig.DefaultSigner, "email_verified": true,
 		"exp": time.Now().Add(time.Hour).Unix()}, api.key, "g1")
@@ -48,9 +48,9 @@ func TestGoogleChatPostsAtAnotherAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	if status := hand(token); status != http.StatusOK {
-		t.Fatalf("a post of Google Chat's was answered %d", status)
+		t.Fatalf("valid Google Chat post returned status %d, want 200", status)
 	}
 	if got := heard.Next(t); got.ID != "spaces/DM/messages/m9" || got.Text != "over the API" {
-		t.Errorf("the posted message came as %+v", got)
+		t.Errorf("unexpected posted message: %+v", got)
 	}
 }

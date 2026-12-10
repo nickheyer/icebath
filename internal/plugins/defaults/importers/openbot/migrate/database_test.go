@@ -11,8 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// OpenBot's database is read from its private copy when the folder of temporary files has a name holding ?, # or an escape: the copy in
-// that folder is opened, and not a file cut short at the first of those characters
+// TestReadDatabaseReadsItsCopyInAFolderOfAnyName verifies that copying openbot.db works even when the temp directory path contains
+// SQLite URI special characters (?, #, or percent escapes).
 func TestReadDatabaseReadsItsCopyInAFolderOfAnyName(t *testing.T) {
 	home, folder := t.TempDir(), t.TempDir()
 	name := "a#b%20c"
@@ -44,22 +44,22 @@ func TestReadDatabaseReadsItsCopyInAFolderOfAnyName(t *testing.T) {
 		}
 	}
 	db.Close()
-	// The private copy is made in the folder of temporary files
+	// Copy the database into the temp directory containing special URI characters.
 	for _, variable := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(variable, odd)
 	}
 	got, err := readDatabase(t.Context(), folder, home)
 	if err != nil {
-		t.Fatalf("reading OpenBot's database through a copy in %s failed: %v", odd, err)
+		t.Fatalf("readDatabase with temp dir %q failed: %v", odd, err)
 	}
 	if len(got.bots) != 1 || got.bots[0].Name != "Scout" || got.bots[0].Title != "Finder" || got.bots[0].Instructions != "Finds things." ||
 		!slices.Equal(got.bots[0].Memories, []string{"Likes tea."}) {
-		t.Fatalf("OpenBot's database read as %+v; want the agent Scout with its memory", got.bots)
+		t.Fatalf("unexpected bots: %+v", got.bots)
 	}
 	if left, err := os.ReadDir(odd); err != nil || len(left) != 0 {
-		t.Fatalf("the folder of temporary files holds %v, %v; want the copy gone", left, err)
+		t.Fatalf("temp directory not cleaned up: %v, err=%v", left, err)
 	}
 	if _, err := os.Lstat(filepath.Join(parent, "a")); err == nil {
-		t.Fatal("SQLite made a file named as the folder cut short at #")
+		t.Fatal("SQLite truncated temp path at # and created a stray file")
 	}
 }

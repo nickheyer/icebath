@@ -17,33 +17,29 @@ import (
 )
 
 const (
-	// How long a walk of the chain that found no instance role is believed
+	// detectFor is the cooldown after credential chain discovery finds no instance role.
 	detectFor = time.Minute
-	// Longest a walk of the chain before a request may take
+	// walkWait is the timeout for probing the credential chain before a request.
 	walkWait = 10 * time.Second
 )
 
-// A Bedrock API key of the account or of AWS_BEARER_TOKEN_BEDROCK, otherwise the AWS credential chain, which signs each request by SigV4.
-// Which sign-in of the chain is in use is read from the variables and the shared AWS files alone, so a look at the provider never asks AWS
-// or runs a program. Only the instance's role needs its metadata service asked, which the renewal before the first request does
+// Source resolves Bedrock API keys or AWS SigV4 signers without making network calls during passive lookups.
 type Source struct {
 	mu sync.Mutex
-	// Chain of each AWS profile of each icebath profile, kept so its keys renew in place, each reading the environment of its own icebath
-	// profile, so two profiles never sign with each other's keys, and built again once the shared AWS files change
+	// chains caches aws.Chain instances keyed by icebath profile, AWS profile, credentials file, and endpoint flags.
 	chains map[string]*aws.Chain
-	// When the walk of each found no instance role
+	// missed records the last time IMDS role detection failed for each chain key.
 	missed map[string]time.Time
 }
 
-// Registers the source of Bedrock's credentials, which the plugin's other facets ask for the addresses of AWS its providers call
+// Register registers the Bedrock credential source and returns it for other plugin packages.
 func Register(registry *credentials.Registry) *Source {
 	s := &Source{chains: map[string]*aws.Chain{}, missed: map[string]time.Time{}}
 	registry.Register(s)
 	return s
 }
 
-// AWS profile the account signs with, the one its field names. AWS_PROFILE and then default for an account that names none and for the
-// credential outside the accounts
+// profile returns the configured AWS profile name for account, or "" when unset.
 func profile(account credentials.Account) string {
 	if account.Name == "" {
 		return ""
@@ -51,8 +47,7 @@ func profile(account credentials.Account) string {
 	return strings.TrimSpace(account.Fields.GetString(bedrockconfig.Profile))
 }
 
-// The provider's own switches of FIPS and dual-stack hosts, nil for one left to AWS's variables and the AWS profile. true and false are
-// read as AWS reads them and anything else, written by hand in the settings file, as neither
+// switches parses the provider's FIPS and DualStack boolean overrides, returning nil if unset or invalid.
 func switches(account credentials.Account) (fips, dual *bool) {
 	read := func(key string) *bool {
 		value := strings.TrimSpace(account.Provider.Settings.GetString(key))
@@ -65,7 +60,7 @@ func switches(account credentials.Account) (fips, dual *bool) {
 	return read(bedrockconfig.FIPS), read(bedrockconfig.DualStack)
 }
 
-// A switch of the provider that is neither empty, true nor false, said in words. nil when both read
+// unread returns an error if either FIPS or DualStack contains an invalid boolean string.
 func unread(account credentials.Account) error {
 	for _, key := range []string{bedrockconfig.FIPS, bedrockconfig.DualStack} {
 		if value := strings.TrimSpace(account.Provider.Settings.GetString(key)); value != "" {
@@ -77,7 +72,7 @@ func unread(account credentials.Account) error {
 	return nil
 }
 
-// Explicit AWS credentials file configured on the account, empty when none.
+// credentialsPath returns the explicit AWS credentials file path configured on account.
 func credentialsPath(account credentials.Account) string {
 	if account.Name == "" {
 		return ""
@@ -85,16 +80,14 @@ func credentialsPath(account credentials.Account) string {
 	return strings.TrimSpace(account.Fields.GetString(bedrockconfig.CredentialsPath))
 }
 
-// Key of the chain and the look of the account: its icebath profile, whose environment the chain reads, its AWS profile, explicit credentials
-// file, and its own switches of FIPS and dual-stack hosts
+// scope returns the cache key identifying an account's credential chain and endpoint configuration.
 func scope(account credentials.Account) string {
 	settings := account.Provider.Settings
 	return account.Fields.Profile() + "|" + profile(account) + "|" + credentialsPath(account) + "|" + strings.TrimSpace(settings.GetString(bedrockconfig.FIPS)) + "|" +
 		strings.TrimSpace(settings.GetString(bedrockconfig.DualStack))
 }
 
-// Chain of the provider's AWS profile, reading the variables of the account's profile and giving them to the programs it runs, with the
-// provider's own switches of FIPS and dual-stack hosts over AWS's. It never asks for an MFA code, since no terminal is its own to ask on
+// chain returns a cached or newly built aws.Chain for account with MFA disabled.
 func (s *Source) chain(account credentials.Account) *aws.Chain {
 	key := scope(account)
 	s.mu.Lock()
@@ -110,8 +103,7 @@ func (s *Source) chain(account credentials.Account) *aws.Chain {
 	return chain
 }
 
-// Region requests of the provider are signed for: its setting, otherwise AWS_REGION and AWS_DEFAULT_REGION, otherwise its AWS profile's,
-// otherwise us-east-1
+// Region returns the effective AWS region from settings, environment variables, AWS profile, or us-east-1.
 func (s *Source) Region(account credentials.Account) string {
 	if region := strings.TrimSpace(account.Provider.Settings.GetString(bedrockconfig.Region)); region != "" {
 		return region
@@ -127,8 +119,7 @@ func (s *Source) Region(account credentials.Account) string {
 	return "us-east-1"
 }
 
-// Link of the chain a request would take, empty when none would. Maybe while only the instance metadata service could answer and no walk
-// asked it yet, or the last one that found nothing was a while ago
+// detect returns the planned AWS credential link name and whether IMDS probing is still needed.
 func (s *Source) detect(account credentials.Account) (string, bool) {
 	name, maybe := s.chain(account).Planned()
 	if !maybe {
@@ -173,7 +164,7 @@ func (s *Source) Credential(account credentials.Account) (credentials.Credential
 		BaseURL: at.URL, Region: region, Endpoint: s.services(account)}, true
 }
 
-// Whether a request needs the chain walked first: only the instance's role could sign, which its metadata service has not confirmed yet
+// Due reports whether an IMDS probe is needed before sending a request.
 func (s *Source) Due(account credentials.Account) bool {
 	if account.Spec() != bedrockconfig.Name || account.Name == "" {
 		return false
@@ -185,8 +176,7 @@ func (s *Source) Due(account credentials.Account) bool {
 	return maybe
 }
 
-// Walks the chain before a request while only the instance's role could sign, asking its metadata service. false for every other sign-in,
-// whose keys the chain renews by itself as it signs
+// Renew probes the credential chain for an instance role when Due is true.
 func (s *Source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if !s.Due(account) {
 		return false, nil
@@ -202,9 +192,7 @@ func (s *Source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	return true, nil
 }
 
-// address returns the provider's runtime address: the Base URL the user set, such as a VPC endpoint, which takes priority like an AWS
-// client setting. Otherwise it is the runtime endpoint configured in the AWS settings, otherwise the AWS host in the provider's region with
-// the requested FIPS and dual-stack variants. It returns an error when AWS does not publish such a host or a switch value is invalid
+// address resolves the Bedrock runtime endpoint URL from BaseURL, AWS config, or region/variant defaults.
 func (s *Source) address(account credentials.Account) (aws.Endpoint, error) {
 	if err := unread(account); err != nil {
 		return aws.Endpoint{}, err
@@ -216,25 +204,23 @@ func (s *Source) address(account credentials.Account) (aws.Endpoint, error) {
 	return s.chain(account).Endpoint(aws.BedrockRuntime, region)
 }
 
-// Services of Bedrock Route.Endpoint answers for, by their names: the control plane as bedrock, the runtime as bedrock_runtime
+// others maps Bedrock service IDs supported by Route.Endpoint.
 var others = map[string]aws.Service{aws.BedrockControl.ID: aws.BedrockControl, aws.BedrockRuntime.ID: aws.BedrockRuntime}
 
-// Address of another Bedrock service of the account in a region, resolved as its runtime's was: its configured endpoint, otherwise the host
-// AWS publishes of what FIPS and dual-stack ask, an error in words where there is none
+// services returns a resolver function for Bedrock control and runtime endpoints in a given region.
 func (s *Source) services(account credentials.Account) func(service, region string) (string, error) {
 	chain := s.chain(account)
 	return func(service, region string) (string, error) {
 		target, ok := others[service]
 		if !ok {
-			return "", fmt.Errorf("Bedrock has no service named %s.", service)
+			return "", fmt.Errorf("Unknown Bedrock service %s.", service)
 		}
 		at, err := chain.Endpoint(target, region)
 		return at.URL, err
 	}
 }
 
-// What asks of AWS's hosts for the account, FIPS and dual-stack, and where each ask was read: its provider's switches, otherwise AWS's
-// variables, otherwise the AWS profile. An error in words for a switch that does not read
+// Choice returns the effective FIPS and dual-stack endpoint flags and their configuration sources.
 func (s *Source) Choice(account credentials.Account) (aws.Choice, error) {
 	if err := unread(account); err != nil {
 		return aws.Choice{}, err
@@ -242,7 +228,7 @@ func (s *Source) Choice(account credentials.Account) (aws.Choice, error) {
 	return s.chain(account).Choice()
 }
 
-// What calls each address of AWS a Bedrock provider calls, as the reports name it
+// Call titles reported in Bedrock status and doctor checks.
 const (
 	Runtime      = "runtime"
 	ControlPlane = "control plane"
@@ -251,8 +237,7 @@ const (
 	Identity     = "identity check"
 )
 
-// Every address of AWS the account calls, by what calls it: the runtime, the control plane and the sign-in services behind its keys,
-// each with the error in words of one that can't be used
+// Calls returns the Bedrock runtime, control plane, sign-in, and STS endpoints used by account.
 func (s *Source) Calls(account credentials.Account) []Call {
 	region := s.Region(account)
 	runtime, err := s.address(account)
@@ -279,16 +264,14 @@ func (s *Source) Calls(account credentials.Account) []Call {
 	return append(calls, Call{Title: Identity, Endpoint: at, Err: err})
 }
 
-// One address of AWS a Bedrock provider calls: what calls it, where it is, and why it can't be used, nil when it can
+// Call describes a single AWS endpoint used by a Bedrock provider.
 type Call struct {
 	Title    string
 	Endpoint aws.Endpoint
 	Err      error
 }
 
-// What AWS signs the provider in as and where its calls go: the sign-in in use, the region and the profile, the runtime's address with
-// whether it is a FIPS or dual-stack host and who asked so, and under a check the user asked for the identity STS names, read without
-// renewing an SSO sign-in
+// Report returns Bedrock credential and endpoint details, checking STS identity and model access when requested.
 func (s *Source) Report(ctx context.Context, account credentials.Account) ([]credentials.Detail, bool) {
 	if account.Spec() != bedrockconfig.Name {
 		return nil, false
@@ -304,7 +287,7 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	if name == "" {
 		return hosts, true
 	}
-	// The region and the profile the provider's settings name are shown as the user wrote them
+	// Display user-written region and profile names when they match the resolved values.
 	settings := account.Provider.Settings
 	region := s.Region(account)
 	if strings.TrimSpace(settings.GetString(bedrockconfig.Region)) == region {
@@ -320,13 +303,13 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	}
 	details = append(details, hosts...)
 	if maybe {
-		return append(details, credentials.Detail{Name: "State", Value: "The first request asks whether this machine has an AWS role."}), true
+		return append(details, credentials.Detail{Name: "State", Value: "The first request will check whether this machine has an AWS instance role."}), true
 	}
 	if !credentials.Checks(ctx) {
 		return details, true
 	}
 	ctx = aws.Viewing(ctx)
-	identity := "Not known, because AWS STS did not answer"
+	identity := "Unknown (AWS STS did not respond)"
 	chain := s.chain(account)
 	if keys, err := chain.Retrieve(ctx); err == nil {
 		if at, err := chain.Endpoint(aws.STS, region); err != nil {
@@ -348,7 +331,7 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	return details, true
 }
 
-// Where the provider's runtime is called, and what is asked of AWS's hosts with who asked it, as the provider's page shows them
+// hosts formats the runtime address and FIPS/dual-stack endpoint flags for Report.
 func (s *Source) hosts(account credentials.Account) []credentials.Detail {
 	at, err := s.address(account)
 	if err != nil {
@@ -365,11 +348,11 @@ func (s *Source) hosts(account credentials.Account) []credentials.Detail {
 	asked := func(on bool, from string) string {
 		switch {
 		case on && from != "":
-			return "On, asked by " + from
+			return "On (" + from + ")"
 		case on:
 			return "On"
 		case from != "":
-			return "Off, as " + from + " says"
+			return "Off (" + from + ")"
 		}
 		return "Off"
 	}
@@ -377,8 +360,7 @@ func (s *Source) hosts(account credentials.Account) []credentials.Detail {
 		credentials.Detail{Name: "Dual-stack hosts", Value: asked(choice.DualStack, choice.DualStackFrom)})
 }
 
-// Why the account has no credential: its runtime can't be called as the user asked, no Bedrock API key and no AWS sign-in, one the
-// provider ignores, or the instance's role the first request still asks for
+// Why returns a human-readable explanation when account has no active credential.
 func (s *Source) Why(account credentials.Account) (string, bool) {
 	if account.Spec() != bedrockconfig.Name {
 		return "", false
@@ -395,13 +377,13 @@ func (s *Source) Why(account credentials.Account) (string, bool) {
 	}
 	switch name, maybe := s.detect(account); {
 	case maybe:
-		return fmt.Sprintf("%s finds no AWS sign-in on this computer, so the first request asks whether this machine has an AWS role. Sign in "+
-			"with `aws sso login` or `aws configure`, or pick its AWS profile, credentials file, or Bedrock API key in /providers.", label), true
+		return fmt.Sprintf("%s found no local AWS credentials, so the first request will check for an instance role. Sign in "+
+			"with `aws sso login` or `aws configure`, or set an AWS profile, credentials file, or Bedrock API key in /providers.", label), true
 	case name == "":
-		return fmt.Sprintf("%s needs an AWS sign-in. Sign in with `aws sso login` or `aws configure`, or pick its AWS profile, credentials file, or "+
+		return fmt.Sprintf("%s requires AWS credentials. Sign in with `aws sso login` or `aws configure`, or set an AWS profile, credentials file, or "+
 			"Bedrock API key in /providers.", label), true
 	case account.Ignores(aws.Title(name)):
-		return fmt.Sprintf("%s ignores the AWS sign-in from %s. Turn it on again in /providers, or add a Bedrock API key there.", label,
+		return fmt.Sprintf("%s ignores AWS credentials from %s. Re-enable them in /providers or add a Bedrock API key.", label,
 			aws.Title(name)), true
 	}
 	return "", false

@@ -18,14 +18,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// userMessage returns a plain message of the user with the row id the store gave it, 0 for one never stored, and its uid
+// userMessage creates a plain user message with row ID id (0 if unstored) and uid.
 func userMessage(id int64, uid, text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Id: id, Uid: uid, Role: sessionsv1.Role_ROLE_USER, Text: text}
 }
 
-// Stored messages of the user merged into one are counted on it, the first keeping its own row id and every other one listed among the ids
-// it absorbed, with the uid of each recorded once. The messages given are left as they were (upstream _merge_consecutive_users and
-// _remember_absorbed_row)
+// Verify that mergeUsers merges consecutive plain user messages, updates Merged/AbsorbedIds/Absorbed, and leaves inputs unmodified.
 func TestMergeUsersCountsTheStoredMessagesItJoins(t *testing.T) {
 	given := []*sessionsv1.Message{userMessage(1, "u1", "first"), userMessage(2, "u2", "second"), userMessage(3, "u3", "third")}
 	before := make([]*sessionsv1.Message, len(given))
@@ -34,30 +32,28 @@ func TestMergeUsersCountsTheStoredMessagesItJoins(t *testing.T) {
 	}
 	out := mergeUsers(given)
 	if len(out) != 1 {
-		t.Fatalf("three messages of the user merged into %d", len(out))
+		t.Fatalf("mergeUsers returned %d messages, want 1", len(out))
 	}
 	joined := out[0]
 	if joined.GetId() != 1 || joined.GetUid() != "u1" || joined.GetText() != "first" || contexts.Text(joined) != "first\n\nsecond\n\nthird" ||
 		!joined.GetModelOnly() {
-		t.Errorf("the merged message is %v", joined)
+		t.Errorf("merged message = %v", joined)
 	}
 	if joined.GetMerged() != 3 || !slices.Equal(joined.GetAbsorbedIds(), []int64{2, 3}) || !slices.Equal(joined.GetAbsorbed(), []string{"u2", "u3"}) {
-		t.Errorf("the merged message counts %d stored messages, absorbed the ids %v and the uids %v", joined.GetMerged(), joined.GetAbsorbedIds(),
+		t.Errorf("merged=%d absorbedIds=%v absorbed=%v", joined.GetMerged(), joined.GetAbsorbedIds(),
 			joined.GetAbsorbed())
 	}
 	if joined.GetUnnamed() != 0 || len(joined.GetRetired()) != 0 {
-		t.Errorf("a merge of stored messages counts %d unnamed messages and records %v", joined.GetUnnamed(), joined.GetRetired())
+		t.Errorf("unexpected unnamed=%d retired=%v", joined.GetUnnamed(), joined.GetRetired())
 	}
 	for i, m := range given {
 		if !proto.Equal(m, before[i]) {
-			t.Errorf("the merge changed the message it was given at %d to %v", i, m)
+			t.Errorf("mergeUsers mutated input message %d: %v", i, m)
 		}
 	}
 }
 
-// A message that was never stored, folded in with text, ends the count: the merged message no longer stands for stored messages alone,
-// and a stored message after it does not start the count again. An empty one leaves the text as stored, so the count goes on. A message
-// without a uid records none
+// Verify that merging an unstored non-empty user message resets Merged to 0 while empty unstored messages preserve Merged count.
 func TestMergeUsersEndsTheCountAtAMessageNeverStored(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -79,19 +75,18 @@ func TestMergeUsersEndsTheCountAtAMessageNeverStored(t *testing.T) {
 	for _, c := range cases {
 		out := mergeUsers(c.given)
 		if len(out) != 1 {
-			t.Fatalf("%s: the messages merged into %d", c.name, len(out))
+			t.Fatalf("%s: mergeUsers returned %d messages, want 1", c.name, len(out))
 		}
 		joined := out[0]
 		if contexts.Text(joined) != c.text || joined.GetMerged() != c.merged || !slices.Equal(joined.GetAbsorbedIds(), c.absorbed) ||
 			!slices.Equal(joined.GetAbsorbed(), c.uids) {
-			t.Errorf("%s: the merged message reads %q, counts %d stored messages and absorbed the ids %v and the uids %v", c.name,
+			t.Errorf("%s: text=%q merged=%d absorbedIds=%v absorbed=%v", c.name,
 				contexts.Text(joined), joined.GetMerged(), joined.GetAbsorbedIds(), joined.GetAbsorbed())
 		}
 	}
 }
 
-// The merged message takes over what the message folded into it stood for: the ids it absorbed, the messages it counted and their records,
-// each record copied without the mark of a message's own record. Its own row id is never listed among the ids it absorbed
+// Verify that mergeUsers transfers AbsorbedIds, Unnamed, and Retired records from absorbed messages without duplicating the survivor's ID.
 func TestMergeUsersTakesOverWhatTheMergedMessageStoodFor(t *testing.T) {
 	second := userMessage(2, "u2", "second")
 	second.AbsorbedIds = []int64{1, 7}
@@ -104,15 +99,15 @@ func TestMergeUsersTakesOverWhatTheMergedMessageStoodFor(t *testing.T) {
 	}
 	out := mergeUsers([]*sessionsv1.Message{userMessage(1, "u1", "first"), second})
 	if len(out) != 1 {
-		t.Fatalf("two messages of the user merged into %d", len(out))
+		t.Fatalf("mergeUsers returned %d messages, want 1", len(out))
 	}
 	joined := out[0]
 	if joined.GetMerged() != 2 || !slices.Equal(joined.GetAbsorbedIds(), []int64{2, 7}) || joined.GetUnnamed() != 1 {
-		t.Errorf("the merged message counts %d stored messages and %d unnamed ones and absorbed the ids %v", joined.GetMerged(), joined.GetUnnamed(),
+		t.Errorf("merged=%d unnamed=%d absorbedIds=%v", joined.GetMerged(), joined.GetUnnamed(),
 			joined.GetAbsorbedIds())
 	}
 	if !slices.Equal(joined.GetAbsorbed(), []string{"u2", "u7"}) {
-		t.Errorf("the merged message absorbed the uids %v", joined.GetAbsorbed())
+		t.Errorf("absorbed=%v", joined.GetAbsorbed())
 	}
 	want := []*sessionsv1.Retired{
 		{Role: sessionsv1.Role_ROLE_USER, Text: "second as stored"},
@@ -120,16 +115,15 @@ func TestMergeUsersTakesOverWhatTheMergedMessageStoodFor(t *testing.T) {
 		{Role: sessionsv1.Role_ROLE_ASSISTANT, CallIds: []string{"call-8"}},
 	}
 	if !slices.EqualFunc(joined.GetRetired(), want, func(a, b *sessionsv1.Retired) bool { return proto.Equal(a, b) }) {
-		t.Errorf("the merged message records %v", joined.GetRetired())
+		t.Errorf("retired=%v, want %v", joined.GetRetired(), want)
 	}
 	second.Retired[2].CallIds[0] = "changed"
 	if joined.GetRetired()[2].GetCallIds()[0] != "call-8" {
-		t.Error("a record of the merged message shares its call ids with the message it came from")
+		t.Error("retired record aliased input call IDs")
 	}
 }
 
-// Messages that are not plain messages of the user are never merged and carry no marks: a summary, a message with a picture and a reply
-// between two of them
+// Verify that summaries, media-bearing user messages, and assistant messages are not merged.
 func TestMergeUsersLeavesOtherMessagesApart(t *testing.T) {
 	summary := userMessage(2, "u2", "summary")
 	summary.Summary = true
@@ -146,17 +140,16 @@ func TestMergeUsersLeavesOtherMessagesApart(t *testing.T) {
 	}
 	out := mergeUsers(given)
 	if len(out) != len(given) {
-		t.Fatalf("%d messages none of which merge came out as %d", len(given), len(out))
+		t.Fatalf("mergeUsers returned %d messages, want %d", len(out), len(given))
 	}
 	for i, m := range out {
 		if m != given[i] {
-			t.Errorf("the message at %d was replaced by %v", i, m)
+			t.Errorf("message %d replaced with %v", i, m)
 		}
 	}
 }
 
-// A rolling summary that supersedes an older marker drops it, and the messages of the user the drop left side by side merge into one that
-// counts the stored messages it joins
+// Verify that splice drops superseded rolling markers and merges user messages that become adjacent.
 func TestSpliceMergesTheMessagesASupersededMarkerLeftSideBySide(t *testing.T) {
 	older := &sessionsv1.Message{Id: 2, Uid: "u2", Role: sessionsv1.Role_ROLE_ASSISTANT, Text: microMarker("older summary"), Summary: true}
 	given := []*sessionsv1.Message{
@@ -170,23 +163,22 @@ func TestSpliceMergesTheMessagesASupersededMarkerLeftSideBySide(t *testing.T) {
 	c.micro.rolling = "newer summary"
 	out := c.splice(given, 3, 4, true)
 	if len(out) != 3 {
-		t.Fatalf("the splice left %d messages", len(out))
+		t.Fatalf("splice returned %d messages, want 3", len(out))
 	}
 	joined, marker := out[0], out[1]
 	if contexts.Text(joined) != "first\n\nthird" || joined.GetMerged() != 2 || !slices.Equal(joined.GetAbsorbedIds(), []int64{3}) ||
 		!slices.Equal(joined.GetAbsorbed(), []string{"u3"}) {
-		t.Errorf("the messages the superseded marker left side by side merged into %v", joined)
+		t.Errorf("merged user message = %v", joined)
 	}
 	if !isMicroMarker(marker) || rollingFrom(contexts.Text(marker)) != "newer summary" || !slices.Equal(marker.GetAbsorbed(), []string{"u4"}) {
-		t.Errorf("the marker of the rolling summary is %v", marker)
+		t.Errorf("rolling marker = %v", marker)
 	}
 	if out[2] != given[4] {
-		t.Errorf("the message after the exchange is %v", out[2])
+		t.Errorf("trailing message = %v", out[2])
 	}
 }
 
-// heldWire is a helper model wire whose every call tells entered it started, while entered has room, and answers text once the wire is
-// freed, the end of the call's context when that comes first
+// heldWire is an auxiliary transport double that signals entered on each call and blocks until released or cancelled.
 type heldWire struct {
 	entered chan struct{}
 	release chan struct{}
@@ -198,18 +190,18 @@ func newHeldWire(text string) *heldWire {
 	return &heldWire{entered: make(chan struct{}, 8), release: make(chan struct{}), text: text}
 }
 
-// free lets every call answer, once
+// free unblocks all waiting calls.
 func (w *heldWire) free() {
 	w.once.Do(func() { close(w.release) })
 }
 
-// asked waits until the wire is called, failing the test when it is not
+// asked waits for Stream to be called or fails on timeout.
 func (w *heldWire) asked(t *testing.T) {
 	t.Helper()
 	select {
 	case <-w.entered:
 	case <-time.After(lockWait):
-		t.Fatal("the summarising model was never asked")
+		t.Fatal("summary model wire was never called")
 	}
 }
 
@@ -219,7 +211,7 @@ func (w *heldWire) Factories() map[provider.APIMode]provider.Factory {
 	}}
 }
 
-// heldCall is one client the held wire makes for a route
+// heldCall is a provider.Client backed by heldWire.
 type heldCall struct {
 	wire  *heldWire
 	route provider.Route
@@ -240,9 +232,7 @@ func (c heldCall) Stream(ctx context.Context, _ *provider.Request, _ provider.St
 	return &provider.Response{FinishReason: "stop", Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: c.wire.text}}, nil
 }
 
-// microRig returns the built-in compressor as its kind makes it, with the running summary on and run every that many replies, bound to the
-// session s1 of a store of the test's own on acme/big-1 with a 200,000-token window. The summarising model acme/fast-1 answers on the wire,
-// which is freed as the test ends at the latest, and a nil wire leaves the engine with no helper model
+// microRig creates a compressor with micro-compaction enabled every `every` turns on acme/big-1.
 func microRig(t *testing.T, every int, wire *heldWire) (contexts.Engine, *contexts.Env) {
 	t.Helper()
 	settings := compressorSettings(t, map[string]any{contextsconfig.MicroCompact: true, contextsconfig.MicroEveryNTurns: every})
@@ -257,8 +247,7 @@ func microRig(t *testing.T, every int, wire *heldWire) (contexts.Engine, *contex
 	return engine, env
 }
 
-// microTranscript returns twelve exchanges of a user's question and a long reply, so the oldest ones lie outside the tail the running
-// summary leaves alone
+// microTranscript generates 12 long user/assistant pairs so earlier exchanges fall outside the protected tail.
 func microTranscript() []*sessionsv1.Message {
 	var messages []*sessionsv1.Message
 	for i := range 12 {
@@ -269,47 +258,41 @@ func microTranscript() []*sessionsv1.Message {
 	return messages
 }
 
-// A merge of the running summary that a stop of the turn cut short counts no turn of the cadence: with a pass every second reply, the reply
-// after the stopped one runs the pass rather than waiting a whole cadence again, and the count goes on from that pass (owner's item 6;
-// upstream _micro_compact_turns_since_pass, agent/micro_compaction.py:257-262, counted only by a pass that runs)
+// Verify that a cancelled Finished call does not advance the micro-compaction turn cadence.
 func TestAStoppedRunningSummaryCountsNoTurnOfItsCadence(t *testing.T) {
 	t.Parallel()
 	engine, env := microRig(t, 2, nil)
 	messages := microTranscript()
 	if result, err := engine.Finished(t.Context(), env, messages); result != nil || err != nil {
-		t.Fatalf("the first reply of a cadence of two ran the pass: %v (%v)", result, err)
+		t.Fatalf("first turn of cadence=2 unexpectedly ran: (%v, %v)", result, err)
 	}
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
 	if result, err := engine.Finished(stopped, env, messages); !errors.Is(err, context.Canceled) || result != nil {
-		t.Fatalf("the pass the turn's stop cut short returned %v (%v), not the stop", result, err)
+		t.Fatalf("cancelled Finished = (%v, %v), want (nil, context.Canceled)", result, err)
 	}
 	result, err := engine.Finished(t.Context(), env, messages)
 	if err != nil || result == nil || result.Record.Method != "micro_absorbed" {
-		t.Fatalf("the reply after the stopped pass came to %v (%v), not the pass", result, err)
+		t.Fatalf("post-cancel Finished = (%v, %v), want micro_absorbed", result, err)
 	}
 	if result, err := engine.Finished(t.Context(), env, messages); result != nil || err != nil {
-		t.Errorf("the reply right after a pass ran another: %v (%v)", result, err)
+		t.Errorf("turn immediately after pass unexpectedly ran: (%v, %v)", result, err)
 	}
 }
 
-// A stop of the turn that lands after the merge answered keeps the pass's rewrite from its store, and that pass counts no turn of the
-// cadence either: the reply after the stopped one runs the pass. A rewrite whose store failed while the turn went on was a pass that ran, so
-// the next reply waits out the cadence (owner's item 6 to its end; RV4 fault 13: microPass keeps since and stopped, and microSettled puts the
-// count back when the turn's context ended; upstream _micro_compact_turns_since_pass, agent/micro_compaction.py:257-262, counted only by a
-// pass that runs)
+// Verify that cancelling a turn before Settled restores the micro-compaction cadence, whereas a store error while active does not.
 func TestAStopAfterTheMergeAnsweredCountsNoTurnOfTheCadence(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
-		// The turn the pass ran in was stopped before its rewrite was stored
+		// stopped cancels the turn context before Settled runs.
 		stopped bool
 		failure string
-		// The reply after runs the pass
+		// runs indicates the next turn should trigger micro-compaction.
 		runs bool
 	}{
-		{name: "the turn was stopped", stopped: true, failure: context.Canceled.Error(), runs: true},
-		{name: "the store failed while the turn went on", failure: "the session database failed"},
+		{name: "turn cancelled before commit", stopped: true, failure: context.Canceled.Error(), runs: true},
+		{name: "store error on active turn", failure: "session database error"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -318,13 +301,13 @@ func TestAStopAfterTheMergeAnsweredCountsNoTurnOfTheCadence(t *testing.T) {
 			engine, env := microRig(t, 2, wire)
 			messages := microTranscript()
 			if result, err := engine.Finished(t.Context(), env, messages); result != nil || err != nil {
-				t.Fatalf("the first reply of a cadence of two ran the pass: %v (%v)", result, err)
+				t.Fatalf("first turn of cadence=2 unexpectedly ran: (%v, %v)", result, err)
 			}
 			turn, stop := context.WithCancel(t.Context())
 			defer stop()
 			result, err := engine.Finished(turn, env, messages)
 			if err != nil || result == nil || len(result.Messages) == 0 {
-				t.Fatalf("the pass whose merge answered came to %v (%v), not a rewrite to store", result, err)
+				t.Fatalf("Finished = (%v, %v), want message rewrite", result, err)
 			}
 			if c.stopped {
 				stop()
@@ -332,20 +315,16 @@ func TestAStopAfterTheMergeAnsweredCountsNoTurnOfTheCadence(t *testing.T) {
 			engine.Settled(contexts.Outcome{Finished: true, Failure: c.failure})
 			result, err = engine.Finished(t.Context(), env, messages)
 			if err != nil {
-				t.Fatalf("the reply after the pass that was not stored failed: %v", err)
+				t.Fatalf("subsequent Finished failed: %v", err)
 			}
 			if ran := result != nil && result.Record.Method == "micro_absorbed"; ran != c.runs {
-				t.Errorf("the reply after the pass that was not stored came to %v; it runs the pass: %v", result, c.runs)
+				t.Errorf("subsequent Finished ran=%v, want %v (%v)", ran, c.runs, result)
 			}
 		})
 	}
 }
 
-// A pass whose rewrite was not stored puts back where the folding stood before it: the cursor, the rolling summary, the failures in a row
-// and the summary alone the rolling summary was read back from, so a batch summary is never taken as held by a rolling summary that rolled
-// back to nothing. A store the session moved on from starts the folding over, and a stored pass keeps what it moved to (owner's item 6:
-// microPass saves recovered and the rollback restores it; upstream restores _pre_cursor and _pre_summary together,
-// agent/micro_compaction.py:289-338)
+// Verify that failed micro-compaction commits restore cursor, rolling summary, recovered UID, and failure counters, while stale commits reset cursor.
 func TestARunningSummaryRollbackPutsBackTheSummaryItWasReadFrom(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -353,9 +332,9 @@ func TestARunningSummaryRollbackPutsBackTheSummaryItWasReadFrom(t *testing.T) {
 		outcome contexts.Outcome
 		want    microState
 	}{
-		{name: "the store failed", outcome: contexts.Outcome{Finished: true, Failure: "the session database failed"},
+		{name: "store failure", outcome: contexts.Outcome{Finished: true, Failure: "session database error"},
 			want: microState{cursor: 2, rolling: "", recovered: "", failures: 1, failedAt: 5}},
-		{name: "the session moved on", outcome: contexts.Outcome{Finished: true, Failure: "the session changed", Stale: true},
+		{name: "stale session", outcome: contexts.Outcome{Finished: true, Failure: "session changed", Stale: true},
 			want: microState{cursor: 0, rolling: "", recovered: "", failures: 0, failedAt: -1}},
 		{name: "stored", outcome: contexts.Outcome{Finished: true, Stored: true, Size: contexts.Sized{Tokens: 40_000}},
 			want: microState{cursor: 9, rolling: "the merged summary", recovered: "uid-batch", failures: 0, failedAt: -1}},
@@ -377,35 +356,33 @@ func TestARunningSummaryRollbackPutsBackTheSummaryItWasReadFrom(t *testing.T) {
 			held.mu.Unlock()
 			if got.cursor != c.want.cursor || got.rolling != c.want.rolling || got.recovered != c.want.recovered ||
 				got.failures != c.want.failures || got.failedAt != c.want.failedAt {
-				t.Errorf("the folding stands at cursor %d, rolling %q read from %q, %d failures at %d; want cursor %d, rolling %q read from %q, "+
-					"%d failures at %d", got.cursor, got.rolling, got.recovered, got.failures, got.failedAt, c.want.cursor, c.want.rolling,
+				t.Errorf("micro state = (cursor=%d rolling=%q recovered=%q failures=%d failedAt=%d), want (cursor=%d rolling=%q recovered=%q failures=%d failedAt=%d)",
+					got.cursor, got.rolling, got.recovered, got.failures, got.failedAt, c.want.cursor, c.want.rolling,
 					c.want.recovered, c.want.failures, c.want.failedAt)
 			}
 			if got.pending != nil {
-				t.Error("the pass is still waiting on its store once it was settled")
+				t.Error("pending pass not cleared after Settled")
 			}
 			if moved := got.epoch != epoch; moved != c.outcome.Stale {
-				t.Errorf("the folding started over: %v, for a store the session moved on from: %v", moved, c.outcome.Stale)
+				t.Errorf("epoch changed=%v, want %v (stale)", moved, c.outcome.Stale)
 			}
 		})
 	}
 }
 
-// A pass a compaction overtook while its merge ran ends as a stale generation that rewrites no stored message; with nothing meanwhile the
-// same pass hands its rewrite to the agent to store (owner's item 6; upstream _sync_micro_compact_to_db refusing a stale generation,
-// agent/micro_compaction.py:328-338, "A true no-op")
+// Verify that a micro-compaction pass superseded by an external compaction during its merge call returns stale_generation with no rewrite.
 func TestAPassACompactionOvertookWritesNothing(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
-		// meanwhile runs while the merge waits on the summarising model
+		// meanwhile runs while the merge call is blocked on the wire.
 		meanwhile func(engine contexts.Engine)
 		stale     bool
 	}{
-		{name: "a compaction stored elsewhere", meanwhile: func(engine contexts.Engine) {
+		{name: "external compaction settled", meanwhile: func(engine contexts.Engine) {
 			engine.Settled(contexts.Outcome{Stored: true, Elsewhere: true, Size: contexts.Sized{Tokens: 30_000}})
 		}, stale: true},
-		{name: "nothing", meanwhile: func(contexts.Engine) {}},
+		{name: "no concurrent compaction", meanwhile: func(contexts.Engine) {}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -422,26 +399,26 @@ func TestAPassACompactionOvertookWritesNothing(t *testing.T) {
 				done <- finished{result, err}
 			}()
 			wire.asked(t)
-			returnsAtOnce(t, "What happened while the merge ran", func() { c.meanwhile(engine) })
+			returnsAtOnce(t, "concurrent event during merge", func() { c.meanwhile(engine) })
 			wire.free()
 			var got finished
 			select {
 			case got = <-done:
 			case <-time.After(lockWait):
-				t.Fatal("the pass never returned")
+				t.Fatal("Finished timed out")
 			}
 			if got.err != nil || got.result == nil {
-				t.Fatalf("the pass returned %v (%v)", got.result, got.err)
+				t.Fatalf("Finished = (%v, %v)", got.result, got.err)
 			}
 			if c.stale {
 				if got.result.Messages != nil || got.result.Record.Failure != "stale_generation" {
-					t.Errorf("the pass a compaction overtook rewrote %d messages and failed %q, not a stale generation that writes nothing",
+					t.Errorf("superseded pass returned %d messages, failure=%q; want nil, stale_generation",
 						len(got.result.Messages), got.result.Record.Failure)
 				}
 				return
 			}
 			if len(got.result.Messages) == 0 || got.result.Record.Method != "micro_absorbed" || got.result.Record.Failure != "" {
-				t.Errorf("the pass nothing overtook came to %d messages, %q, failed %q", len(got.result.Messages), got.result.Record.Method,
+				t.Errorf("pass returned %d messages, method=%q failure=%q", len(got.result.Messages), got.result.Record.Method,
 					got.result.Record.Failure)
 			}
 		})

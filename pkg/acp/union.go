@@ -8,7 +8,7 @@ import (
 	"strconv"
 )
 
-// The value as a JSON object with one more member first, which tells what kind of thing it is
+// tagged marshals value as a JSON object with key: tag prepended.
 func tagged(key, tag string, value any) ([]byte, error) {
 	data, err := encode(value)
 	if err != nil {
@@ -16,7 +16,7 @@ func tagged(key, tag string, value any) ([]byte, error) {
 	}
 	data = bytes.TrimSpace(data)
 	if len(data) < 2 || data[0] != '{' {
-		return nil, fmt.Errorf("a %s is not an object", tag)
+		return nil, fmt.Errorf("%s must marshal to a JSON object", tag)
 	}
 	head := "{" + strconv.Quote(key) + ":" + strconv.Quote(tag)
 	if rest := bytes.TrimSpace(data[1:]); !bytes.Equal(rest, []byte("}")) {
@@ -25,7 +25,7 @@ func tagged(key, tag string, value any) ([]byte, error) {
 	return []byte(head + "}"), nil
 }
 
-// The text a JSON object holds under a key that tells what kind of thing it is, empty when it holds none
+// tagOf extracts the string discriminator under key from a JSON object.
 func tagOf(data []byte, key string) string {
 	var members map[string]json.RawMessage
 	if json.Unmarshal(data, &members) != nil {
@@ -36,20 +36,19 @@ func tagOf(data []byte, key string) string {
 	return tag
 }
 
-// One block of content: text, a picture, a sound, a link to a resource or a resource itself. One of them is set. A block of a kind
-// this package does not know keeps its kind and what it held
+// ContentBlock is a discriminated union of content payloads, preserving unknown types in Other and Raw.
 type ContentBlock struct {
 	Text     *TextContent
 	Image    *MediaContent
 	Audio    *MediaContent
 	Link     *ResourceLink
 	Resource *EmbeddedResource
-	// The kind of a block that is none of the above, and the block as it came
+	// Populated for unrecognized "type" values.
 	Other string
 	Raw   json.RawMessage
 }
 
-// A block of text
+// TextBlock constructs a plain text ContentBlock.
 func TextBlock(text string) ContentBlock { return ContentBlock{Text: &TextContent{Text: text}} }
 
 func (b ContentBlock) MarshalJSON() ([]byte, error) {
@@ -67,7 +66,7 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 	case len(b.Raw) > 0:
 		return b.Raw, nil
 	}
-	return nil, errors.New("a content block is empty")
+	return nil, errors.New("empty content block")
 }
 
 func (b *ContentBlock) UnmarshalJSON(data []byte) error {
@@ -89,14 +88,14 @@ func (b *ContentBlock) UnmarshalJSON(data []byte) error {
 		b.Resource = &EmbeddedResource{}
 		return json.Unmarshal(data, b.Resource)
 	case "":
-		return errors.New("a block of content does not say what kind it is")
+		return errors.New("content block missing type")
 	default:
 		b.Other, b.Raw = kind, bytes.Clone(data)
 		return nil
 	}
 }
 
-// What a call of a tool shows: content, a change to a file, or a terminal of the client. One of them is set
+// ToolCallContent is a discriminated union of tool output payloads.
 type ToolCallContent struct {
 	Content  *ContentBlock
 	Diff     *Diff
@@ -114,7 +113,7 @@ func (c ToolCallContent) MarshalJSON() ([]byte, error) {
 	case c.Terminal != nil:
 		return tagged("type", "terminal", c.Terminal)
 	}
-	return nil, errors.New("a tool call's content is empty")
+	return nil, errors.New("empty tool call content")
 }
 
 func (c *ToolCallContent) UnmarshalJSON(data []byte) error {
@@ -136,13 +135,11 @@ func (c *ToolCallContent) UnmarshalJSON(data []byte) error {
 		c.Terminal = &TerminalRef{}
 		return json.Unmarshal(data, c.Terminal)
 	default:
-		return fmt.Errorf("a tool call's content has the unknown kind %q", kind)
+		return fmt.Errorf("unknown tool call content type %q", kind)
 	}
 }
 
-// One thing a session did that its client is told: a part of a message, a call of a tool or what changed of one, a plan, the
-// commands, the mode, the options, the title, or how full the window is. One of them is set. An update of a kind this package does
-// not know keeps its kind and what it held
+// SessionUpdate is a discriminated union of session notification updates, preserving unknown types in Other and Raw.
 type SessionUpdate struct {
 	UserMessage    *MessageChunk
 	AgentMessage   *MessageChunk
@@ -155,7 +152,7 @@ type SessionUpdate struct {
 	Config         *ConfigOptions
 	Info           *SessionInfoUpdate
 	Usage          *UsageUpdate
-	// The kind of an update that is none of the above, and the update as it came
+	// Populated for unrecognized "sessionUpdate" values.
 	Other string
 	Raw   json.RawMessage
 }
@@ -188,7 +185,7 @@ func (u SessionUpdate) MarshalJSON() ([]byte, error) {
 	case len(u.Raw) > 0:
 		return u.Raw, nil
 	}
-	return nil, errors.New("a session update is empty")
+	return nil, errors.New("empty session update")
 }
 
 func (u *SessionUpdate) UnmarshalJSON(data []byte) error {
@@ -228,16 +225,16 @@ func (u *SessionUpdate) UnmarshalJSON(data []byte) error {
 		u.Usage = &UsageUpdate{}
 		return json.Unmarshal(data, u.Usage)
 	case "":
-		return errors.New("a session update has no kind")
+		return errors.New("session update missing type")
 	default:
 		u.Other, u.Raw = kind, bytes.Clone(data)
 		return nil
 	}
 }
 
-// What a user answered a request for permission with: the option they picked, or nothing, the prompt having been stopped
+// PermissionOutcome represents the user's selected permission option or cancellation.
 type PermissionOutcome struct {
-	// The option picked, empty when the prompt was stopped
+	// Selected option ID, empty when Cancelled is true.
 	OptionID  string
 	Cancelled bool
 }
@@ -265,12 +262,12 @@ func (o *PermissionOutcome) UnmarshalJSON(data []byte) error {
 	case "cancelled":
 		*o = PermissionOutcome{Cancelled: true}
 	default:
-		return fmt.Errorf("the answer to a permission request is the unknown outcome %q", held.Outcome)
+		return fmt.Errorf("unknown permission outcome %q", held.Outcome)
 	}
 	return nil
 }
 
-// One choice of an option of a session
+// ConfigChoice represents a selectable option value.
 type ConfigChoice struct {
 	Meta        Meta   `json:"_meta,omitempty"`
 	Value       string `json:"value"`
@@ -278,7 +275,7 @@ type ConfigChoice struct {
 	Description string `json:"description,omitempty"`
 }
 
-// Choices of an option under a heading of their own
+// ConfigGroup groups related ConfigChoice options under a heading.
 type ConfigGroup struct {
 	Meta    Meta           `json:"_meta,omitempty"`
 	Group   string         `json:"group"`
@@ -286,15 +283,15 @@ type ConfigGroup struct {
 	Options []ConfigChoice `json:"options"`
 }
 
-// Something a user sets on a session: one of several choices, plain or under headings, or a switch
+// SessionConfigOption represents a session setting as either a select list or a boolean toggle.
 type SessionConfigOption struct {
 	Meta        Meta
 	ID          string
 	Name        string
 	Description string
-	// What the option is of, such as mode, model or thought_level, which an editor may show in a place of its own
+	// Option category such as "mode", "model", or "thought_level".
 	Category string
-	// A switch when true, whose value On is. Otherwise a choice, whose value Value is, among Choices or, when any, Groups
+	// Uses On when Boolean is true; otherwise Value selects from Choices or Groups.
 	Boolean bool
 	On      bool
 	Value   string
@@ -302,7 +299,7 @@ type SessionConfigOption struct {
 	Groups  []ConfigGroup
 }
 
-// The option as it travels
+// configOption is the wire representation of SessionConfigOption.
 type configOption struct {
 	Meta         Meta            `json:"_meta,omitempty"`
 	ID           string          `json:"id"`
@@ -352,7 +349,7 @@ func (o *SessionConfigOption) UnmarshalJSON(data []byte) error {
 		if len(held.Options) == 0 {
 			return nil
 		}
-		// The choices come plain, or under headings, which a group tells by the name of its heading
+		// Distinguish grouped options from flat choices by checking for a "group" field.
 		var probe []map[string]json.RawMessage
 		if err := json.Unmarshal(held.Options, &probe); err != nil {
 			return err
@@ -362,6 +359,6 @@ func (o *SessionConfigOption) UnmarshalJSON(data []byte) error {
 		}
 		return json.Unmarshal(held.Options, &o.Choices)
 	default:
-		return fmt.Errorf("a session option has the unknown kind %q", kind)
+		return fmt.Errorf("unknown session config option type %q", kind)
 	}
 }

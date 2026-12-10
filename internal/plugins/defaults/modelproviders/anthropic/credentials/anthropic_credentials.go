@@ -45,21 +45,21 @@ import (
 
 const (
 	anthropicOAuthClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-	// Bare axios there because the token endpoint 429s claude-code and Mozilla user agents
+	// Use an axios User-Agent because the token endpoint rate-limits claude-code and Mozilla agents.
 	anthropicOAuthTokenUserAgent = "axios/1.7.9"
 	anthropicOAuthRedirectURI    = "https://console.anthropic.com/oauth/code/callback"
 	anthropicOAuthScopes         = "org:create_api_key user:profile user:inference"
 	spentRotationMaxTracked      = 64
-	spentRotationSidecarComment  = "Non-secret one-way fingerprints of Anthropic OAuth credentials whose rotation was " +
-		"consumed server-side but never durably committed. Written by Icebath so sibling " +
+	spentRotationSidecarComment  = "Non-secret one-way fingerprints of Anthropic OAuth credentials rotated " +
+		"server-side without durable local persistence. Written by icebath so sibling " +
 		"processes sharing this credential source fail closed instead of replaying a spent " +
 		"single-use refresh token."
 )
 
-// Live token host first, the console host kept as a fallback
+// Primary OAuth token endpoint followed by the console fallback.
 var anthropicOAuthTokenURLs = []string{"https://platform.claude.com/v1/oauth/token", "https://console.anthropic.com/v1/oauth/token"}
 
-// IsAnthropicOAuthToken is true for OAuth and setup tokens, false for the Console API key families
+// IsAnthropicOAuthToken reports whether key is an OAuth or setup token rather than a Console API key.
 func IsAnthropicOAuthToken(key string) bool {
 	if key == "" {
 		return false
@@ -77,7 +77,7 @@ func IsAnthropicOAuthToken(key string) bool {
 	return false
 }
 
-// CredentialPersistError is a rotated single use credential that could not be durably committed
+// CredentialPersistError indicates that a rotated single-use credential could not be persisted to disk.
 type CredentialPersistError struct {
 	Path  string
 	Cause error
@@ -89,7 +89,7 @@ func (e *CredentialPersistError) Error() string {
 
 func (e *CredentialPersistError) Unwrap() error { return e.Cause }
 
-// Parsed JSON from the path, nil when missing unreadable or corrupt
+// loadJSONIfExists parses a JSON file into a map, returning nil if missing, unreadable, or invalid.
 func loadJSONIfExists(env PoolEnv, path, what string) map[string]any {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -107,7 +107,7 @@ func loadJSONIfExists(env PoolEnv, path, what string) map[string]any {
 	return data
 }
 
-// Atomic private write whose failure becomes CredentialPersistError
+// commitPrivateJSON atomically writes payload as indented JSON with 0600 permissions, returning CredentialPersistError on failure.
 func commitPrivateJSON(env PoolEnv, path string, payload any, what string) error {
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err == nil {
@@ -130,7 +130,7 @@ func spentRotationSidecarPath(sourcePath string) string {
 	return filepath.Join(filepath.Dir(sourcePath), filepath.Base(sourcePath)+".icebath-spent-rotations.json")
 }
 
-// SpentRotationSourcePath maps a pool entry source to the shared singleton file it borrows from
+// SpentRotationSourcePath returns the shared credential file path for a pool entry source.
 func SpentRotationSourcePath(env PoolEnv, source string) string {
 	switch source {
 	case "claude_code":
@@ -139,10 +139,10 @@ func SpentRotationSourcePath(env PoolEnv, source string) string {
 	return ""
 }
 
-// Fingerprints each sidecar holds, by its path, read again once the file changes
+// Cached spent-rotation fingerprint sets keyed by sidecar file path.
 var sidecars credentials.Files[map[string]bool]
 
-// Fingerprints the sidecar of the source holds, as last read while the file is as it was then. The caller only reads them
+// readSpentRotationSidecar returns the cached spent-rotation fingerprints for sourcePath.
 func readSpentRotationSidecar(sourcePath string) map[string]bool {
 	if sourcePath == "" {
 		return map[string]bool{}
@@ -150,7 +150,7 @@ func readSpentRotationSidecar(sourcePath string) map[string]bool {
 	return sidecars.Read(spentRotationSidecarPath(sourcePath), func() map[string]bool { return loadSpentRotationSidecar(sourcePath) })
 }
 
-// Fingerprints the sidecar of the source holds, read now into a set of the caller's own
+// loadSpentRotationSidecar reads the spent-rotation fingerprints directly from disk.
 func loadSpentRotationSidecar(sourcePath string) map[string]bool {
 	out := map[string]bool{}
 	if sourcePath == "" {
@@ -173,7 +173,7 @@ func loadSpentRotationSidecar(sourcePath string) map[string]bool {
 	return out
 }
 
-// Merges fingerprints into the sidecar, a write failure never masks the process local verdict
+// appendSpentRotationSidecar merges fingerprints into the sidecar file, logging and ignoring write errors.
 func appendSpentRotationSidecar(env PoolEnv, sourcePath string, fingerprints []string) {
 	sidecar := spentRotationSidecarPath(sourcePath)
 	merged := loadSpentRotationSidecar(sourcePath)
@@ -209,7 +209,7 @@ func secretFingerprintOf(secret string) string {
 	return FingerprintSecretValue(value)
 }
 
-// MarkRotationConsumedUncommitted records the pre rotation pair of a refresh whose replacement never committed
+// MarkRotationConsumedUncommitted records pre-rotation credential fingerprints when the new token could not be saved.
 func MarkRotationConsumedUncommitted(sourcePath string, secrets ...string) {
 	var recorded []string
 	for _, s := range secrets {
@@ -236,7 +236,7 @@ func MarkRotationConsumedUncommitted(sourcePath string, secrets ...string) {
 	}
 }
 
-// IsRotationConsumedUncommitted is true when the secret belongs to a rotation that was spent but not committed
+// IsRotationConsumedUncommitted reports whether secret matches an uncommitted spent rotation.
 func IsRotationConsumedUncommitted(secret, sourcePath string) bool {
 	fp := secretFingerprintOf(secret)
 	if fp == "" {
@@ -253,7 +253,7 @@ func IsRotationConsumedUncommitted(secret, sourcePath string) bool {
 	return readSpentRotationSidecar(sourcePath)[fp]
 }
 
-// Normalizes a claudeAiOauth payload into the credential record shape
+// claudeOAuthRecord normalizes a claudeAiOauth payload into a credential record.
 func claudeOAuthRecord(data map[string]any, source string) map[string]any {
 	oauth, _ := data["claudeAiOauth"].(map[string]any)
 	access := anyString(oauth["accessToken"])
@@ -267,7 +267,7 @@ func claudeOAuthRecord(data map[string]any, source string) map[string]any {
 var keychainAttrRe = regexp.MustCompile(`(?m)^\s*"acct"<blob>=(?:0x([0-9A-Fa-f]+)\b.*|"(.*)")\s*$`)
 var keychainPasswordRe = regexp.MustCompile(`(?m)^password: (?:0x([0-9A-Fa-f]+)\b.*|"(.*)")\s*$`)
 
-// Decodes a security attribute printed as hex or as a raw quoted string
+// decodeKeychainAttr decodes a macOS security attribute from hex or quoted text.
 func decodeKeychainAttr(match []string) string {
 	if match == nil {
 		return ""
@@ -299,7 +299,7 @@ func runSecurity(args []string, stdin string, timeout time.Duration) (string, st
 	return stdout.String(), stderr.String(), code, err
 }
 
-// Account and payload of the Claude Code login Keychain item
+// findClaudeCodeKeychainItem retrieves the account name and JSON payload from the Claude Code Keychain item.
 func findClaudeCodeKeychainItem(env PoolEnv) (string, map[string]any, bool) {
 	if runtime.GOOS != "darwin" {
 		return "", nil, false
@@ -320,30 +320,28 @@ func findClaudeCodeKeychainItem(env PoolEnv) (string, map[string]any, bool) {
 	return account, payload, true
 }
 
-// Longest a read of a Keychain item is used before security runs again: one that found the item, while the login Keychain is as it was then;
-// any other, such as of no item, a locked Keychain or a security that timed out, a few seconds, since unlocking the Keychain changes
-// nothing a stamp sees
+// Keychain cache TTLs. Valid reads are cached while the login Keychain file is unchanged,
+// misses and timeouts expire quickly because unlocking the Keychain does not modify the file stamp.
 const (
 	keychainKeep = time.Minute
 	keychainMiss = 5 * time.Second
 )
 
-// Payloads read from the Keychain item of each service and the reads under way, so a look at the provider runs security once in a while
-// rather than each time, and never twice at once for one item
+// Single-flight cache of Keychain payloads keyed by service name.
 var keychainRead = struct {
 	sync.Mutex
 	by      map[string]keychainPayload
 	running map[string]chan struct{}
 }{by: map[string]keychainPayload{}, running: map[string]chan struct{}{}}
 
-// What one read of a Keychain item found, nil for nothing, with the stamp of the login Keychain it was read under and when
+// Cached result of a Keychain lookup paired with the Keychain file stamp and timestamp.
 type keychainPayload struct {
 	stamp   string
 	payload map[string]any
 	at      time.Time
 }
 
-// Whether the read still stands for the login Keychain with the stamp
+// good reports whether the cached Keychain payload is still valid for stamp.
 func (k keychainPayload) good(stamp string) bool {
 	switch {
 	case k.stamp != stamp:
@@ -354,14 +352,12 @@ func (k keychainPayload) good(stamp string) bool {
 	return time.Since(k.at) < keychainMiss
 }
 
-// Version of the login Keychain (fsx.Settled), empty when it can't be read, and whether it was settled: one changed a moment ago may
-// change again without its version moving, so a read under it is not kept
+// keychainStamp returns the login Keychain file stamp and whether it has settled since its last modification.
 func keychainStamp() (string, bool) {
 	return fsx.Settled(fsx.ExpandHome(filepath.Join("~", "Library", "Keychains", "login.keychain-db")))
 }
 
-// Raw Keychain payload so a refresh write can merge over the existing metadata, read again once the Keychain changed or the read is past
-// its time. A read of the same item under way is waited for rather than run again
+// readClaudeCodeKeychainPayload returns the cached Keychain payload or reads it via single-flight security lookup.
 func readClaudeCodeKeychainPayload(env PoolEnv) map[string]any {
 	if runtime.GOOS != "darwin" {
 		return nil
@@ -396,14 +392,14 @@ func readClaudeCodeKeychainPayload(env PoolEnv) map[string]any {
 	}
 }
 
-// Forgets what was read of the Keychain item of the service, once icebath wrote it
+// forgetKeychainPayload invalidates the cached Keychain entry for service.
 func forgetKeychainPayload(service string) {
 	keychainRead.Lock()
 	delete(keychainRead.by, service)
 	keychainRead.Unlock()
 }
 
-// Keychain payload of the service as security prints it now
+// readKeychainPayload invokes the macOS security CLI to read the Keychain item for service.
 func readKeychainPayload(env PoolEnv, service string) map[string]any {
 	stdout, _, code, err := runSecurity([]string{"find-generic-password", "-s", service, "-w"}, "", 5*time.Second)
 	if err != nil {
@@ -426,7 +422,7 @@ func readKeychainPayload(env PoolEnv, service string) map[string]any {
 	return payload
 }
 
-// Command line for security -i that updates the Keychain item of the service with the payload hex encoded
+// keychainMirrorCommand builds a security -i command and stdin line to update a Keychain item.
 func keychainMirrorCommand(account, service string, payload map[string]any) ([]string, string) {
 	quoted := func(v string) string {
 		return `"` + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), `"`, `\"`) + `"`
@@ -444,15 +440,13 @@ func readClaudeCodeCredentialsFromKeychain(env PoolEnv) map[string]any {
 	return claudeOAuthRecord(payload, "macos_keychain")
 }
 
-// Variables that move the folder Claude Code keeps its sign-in in: the one of its sign-in alone, then the one of all it keeps
+// Environment variables that override the Claude Code credential and configuration directories.
 const (
 	claudeSecureStorageEnv = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
 	claudeConfigEnv        = "CLAUDE_CONFIG_DIR"
 )
 
-// Folder Claude Code keeps its sign-in in, found the way Claude Code finds it: CLAUDE_SECURESTORAGE_CONFIG_DIR when set, ~/.claude when it
-// is set empty. Else CLAUDE_CONFIG_DIR; else ~/.claude. With the name of a folder of its own, empty for ~/.claude, which the name of its
-// Keychain item ends in
+// claudeCodeDir returns the Claude Code directory and its custom directory name (empty for ~/.claude), matching Claude Code's env var precedence.
 func claudeCodeDir(env PoolEnv) (string, string) {
 	userHome, err := os.UserHomeDir()
 	if err != nil {
@@ -471,13 +465,13 @@ func claudeCodeDir(env PoolEnv) (string, string) {
 	return home, ""
 }
 
-// ClaudeCodeCredentialsPath is the file Claude Code keeps its sign-in in, in the folder its variables name
+// ClaudeCodeCredentialsPath returns the path to Claude Code's .credentials.json file.
 func ClaudeCodeCredentialsPath(env PoolEnv) string {
 	dir, _ := claudeCodeDir(env)
 	return filepath.Join(dir, ".credentials.json")
 }
 
-// Name of the Keychain item Claude Code keeps its sign-in in, ending in a hash of the folder its variables name when they name one
+// claudeCodeKeychainService returns the macOS Keychain service name, suffixed with a directory hash when overridden.
 func claudeCodeKeychainService(env PoolEnv) string {
 	_, own := claudeCodeDir(env)
 	if own == "" {
@@ -487,10 +481,10 @@ func claudeCodeKeychainService(env PoolEnv) string {
 	return "Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]
 }
 
-// Sign-in records of the files Claude Code keeps its sign-in in, by path, read again once a file changes
+// Cached Claude Code credential file contents keyed by file path.
 var claudeFiles credentials.Files[map[string]any]
 
-// Sign-in record of the file Claude Code keeps its sign-in in, a copy of the caller's own
+// readClaudeCodeCredentialsFromFile returns a copy of the Claude Code credential record from disk.
 func readClaudeCodeCredentialsFromFile(env PoolEnv) map[string]any {
 	path := ClaudeCodeCredentialsPath(env)
 	record := claudeFiles.Read(path, func() map[string]any {
@@ -506,13 +500,13 @@ func readClaudeCodeCredentialsFromFile(env PoolEnv) map[string]any {
 	return cloneMap(record)
 }
 
-// Forgets what was read of the sign-in of Claude Code, its file and its Keychain item, so it is read again as it is now
+// forgetClaudeCode invalidates cached Claude Code file and Keychain credentials.
 func forgetClaudeCode(env PoolEnv) {
 	claudeFiles.Forget(ClaudeCodeCredentialsPath(env))
 	forgetKeychainPayload(claudeCodeKeychainService(env))
 }
 
-// ReadClaudeCodeCredentials reads the borrowed sign-in from Keychain and file, preferring the only valid one
+// ReadClaudeCodeCredentials reads Claude Code credentials from Keychain and disk, preferring a valid or newer token.
 func ReadClaudeCodeCredentials(env PoolEnv) map[string]any {
 	if env.Ignores != nil && env.Ignores(claudeCode) {
 		return nil
@@ -540,7 +534,7 @@ func ReadClaudeCodeCredentials(env PoolEnv) map[string]any {
 	return file
 }
 
-// IsClaudeCodeTokenValid is a non expired access token with a 60s buffer, a missing expiry means managed key
+// IsClaudeCodeTokenValid reports whether creds has a non-expired access token (with a 60s buffer) or a non-expiring managed token.
 func IsClaudeCodeTokenValid(creds map[string]any) bool {
 	expires, _ := anyFloat(creds["expiresAt"])
 	if expires != 0 {
@@ -549,7 +543,7 @@ func IsClaudeCodeTokenValid(creds map[string]any) bool {
 	return anyString(creds["accessToken"]) != ""
 }
 
-// AnthropicOAuthError is a token endpoint rejection carrying the OAuth error code
+// AnthropicOAuthError represents an OAuth token endpoint error response.
 type AnthropicOAuthError struct {
 	Status      int
 	Code        string
@@ -558,33 +552,33 @@ type AnthropicOAuthError struct {
 }
 
 func (e *AnthropicOAuthError) Error() string {
-	verb := map[string]string{"exchange": "finish", "refresh": "renew"}[e.What]
+	verb := map[string]string{"exchange": "complete", "refresh": "refresh"}[e.What]
 	if verb == "" {
 		verb = e.What
 	}
-	message := fmt.Sprintf("Anthropic refused to %s the sign-in, with HTTP status %d", verb, e.Status)
+	message := fmt.Sprintf("Anthropic OAuth %s failed with HTTP status %d", verb, e.Status)
 	if e.Code != "" {
-		message += " and the code " + e.Code
+		message += " (" + e.Code + ")"
 	}
 	message += "."
 	if e.Description != "" {
-		message += " It said: " + strs.Sentence(e.Description)
+		message += " " + strs.Sentence(e.Description)
 	}
 	return message
 }
 
-// ReloginRequired is true when the grant is dead (HTTP 401/403 or a terminal OAuth error code).
+// ReloginRequired reports whether the grant is permanently invalid (HTTP 401/403 or a terminal OAuth error code).
 func (e *AnthropicOAuthError) ReloginRequired() bool {
 	return e.Status == 401 || e.Status == 403 || oauthGrantDeadCodes[e.Code]
 }
 
-// IsTerminalAnthropicRefreshError is true when retrying the same refresh token cannot succeed
+// IsTerminalAnthropicRefreshError reports whether retrying the same refresh token will continue to fail.
 func IsTerminalAnthropicRefreshError(err error) bool {
 	var oe *AnthropicOAuthError
 	return errors.As(err, &oe) && oe.ReloginRequired()
 }
 
-// Client of the token requests: the one given, otherwise one through the proxy and with the authorities of the account's profile
+// httpClient returns the configured HTTP client or a default client using the environment proxy settings.
 func (env PoolEnv) httpClient() *http.Client {
 	if env.HTTP != nil {
 		return env.HTTP
@@ -592,7 +586,7 @@ func (env PoolEnv) httpClient() *http.Client {
 	return httpx.Client(env.getenv, 0)
 }
 
-// POSTs to the token endpoints in order, returning the last error when all fail
+// postAnthropicOAuthToken posts to each token endpoint in order, returning the last error if all fail.
 func postAnthropicOAuthToken(env PoolEnv, data []byte, contentType string, timeout time.Duration, what, userAgent string) (map[string]any, error) {
 	var lastErr error
 	for _, endpoint := range anthropicOAuthTokenURLs {
@@ -633,19 +627,19 @@ func postAnthropicOAuthToken(env PoolEnv, data []byte, contentType string, timeo
 		return result, nil
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("Anthropic could not %s the sign-in.", map[string]string{"exchange": "finish", "refresh": "renew"}[what])
+		lastErr = fmt.Errorf("Anthropic OAuth %s failed.", map[string]string{"exchange": "complete", "refresh": "refresh"}[what])
 	}
 	return nil, lastErr
 }
 
-// Structured rejection of a token endpoint error response, carrying the OAuth error code of its body when readable
+// anthropicOAuthHTTPError parses an OAuth error payload into an AnthropicOAuthError.
 func anthropicOAuthHTTPError(status int, body []byte, what string) *AnthropicOAuthError {
 	var payload map[string]any
 	_ = json.Unmarshal(body, &payload)
 	return &AnthropicOAuthError{Status: status, Code: anyString(payload["error"]), Description: anyString(payload["error_description"]), What: what}
 }
 
-// Token endpoint JSON to the access refresh and expires_at_ms state with a 3600s default
+// oauthTokenState extracts access_token, refresh_token, and expires_at_ms (defaulting to 3600s) from a token response.
 func oauthTokenState(result map[string]any, fallbackRefresh string) map[string]any {
 	expiresIn, ok := anyFloat(result["expires_in"])
 	if !ok {
@@ -659,10 +653,10 @@ func oauthTokenState(result map[string]any, fallbackRefresh string) map[string]a
 		"expires_at_ms": float64(nowFunc().UnixMilli()) + expiresIn*1000}
 }
 
-// RefreshAnthropicOAuthPure refreshes an Anthropic OAuth token without touching local credential files
+// RefreshAnthropicOAuthPure refreshes an Anthropic OAuth token without touching local credential files.
 func RefreshAnthropicOAuthPure(env PoolEnv, refreshToken string, useJSON bool) (map[string]any, error) {
 	if refreshToken == "" {
-		return nil, errors.New("This sign-in keeps no way to renew itself. Sign in again.")
+		return nil, errors.New("This credential does not include a refresh token. Sign in again.")
 	}
 	payload := map[string]string{"grant_type": "refresh_token", "refresh_token": refreshToken, "client_id": anthropicOAuthClientID}
 	var data []byte
@@ -682,19 +676,19 @@ func RefreshAnthropicOAuthPure(env PoolEnv, refreshToken string, useJSON bool) (
 		return nil, err
 	}
 	if anyString(result["access_token"]) == "" {
-		return nil, errors.New("Anthropic renewed the sign-in without sending a new token. Sign in again.")
+		return nil, errors.New("Anthropic token refresh succeeded without returning an access token. Sign in again.")
 	}
 	return oauthTokenState(result, refreshToken), nil
 }
 
-// Claude Code credential read, pure OAuth refresh and credential write, swapped by tests
+// Overridable Claude Code credential I/O hooks for tests.
 var (
 	readClaudeCodeCredentialsFn  = ReadClaudeCodeCredentials
 	refreshAnthropicOAuthPureFn  = RefreshAnthropicOAuthPure
 	writeClaudeCodeCredentialsFn = WriteClaudeCodeCredentials
 )
 
-// Refreshes an expired Claude Code token under the path keyed lock, adopting an already rotated one first
+// refreshClaudeCodeOAuthToken refreshes an expired Claude Code token under an advisory file lock, adopting any concurrent refresh first.
 func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) (string, error) {
 	refreshTimeout := env.envFloat("ICEBATH_ANTHROPIC_REFRESH_TIMEOUT_SECONDS", 20)
 	lockTimeout := time.Duration((refreshTimeout + 5) * float64(time.Second))
@@ -708,7 +702,7 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) (string, err
 		return "", err
 	}
 	defer unlock()
-	// Another process may have renewed the sign-in while the lock was waited for, so it is read as it is now
+	// Re-read credentials after acquiring the lock in case another process already refreshed them.
 	forgetClaudeCode(env)
 	current := readClaudeCodeCredentialsFn(env)
 	if current == nil {
@@ -725,16 +719,16 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) (string, err
 		refreshToken = anyString(creds["refreshToken"])
 	}
 	if refreshToken == "" {
-		env.log().Debug().Msg("No refresh token is kept, so the sign-in can't be renewed")
-		return "", credentials.Failed(anthropicconfig.Name, "missing_refresh_token", "No refresh token is kept for Claude Code.", true, nil)
+		env.log().Debug().Msg("Claude Code credentials do not contain a refresh token")
+		return "", credentials.Failed(anthropicconfig.Name, "missing_refresh_token", "Claude Code credentials do not contain a refresh token.", true, nil)
 	}
 	if IsRotationConsumedUncommitted(refreshToken, credPath) {
-		env.log().Debug().Msg("Refresh token was already used by an unsaved rotation, so it is not sent again. Sign in again.")
+		env.log().Debug().Msg("Refresh token was already consumed by an uncommitted rotation, skipping refresh")
 		return "", credentials.Failed(anthropicconfig.Name, "refresh_token_reused", "The Claude Code refresh token was already consumed.", true, nil)
 	}
 	fingerprint := refreshPrint(refreshToken)
 	if refreshDead(refreshToken) {
-		env.log().Debug().Msg("Claude Code's refresh token was already refused for good, so it is not sent again")
+		env.log().Debug().Msg("Claude Code refresh token was permanently rejected, skipping refresh")
 		return "", credentials.Failed(anthropicconfig.Name, "invalid_grant", "The Claude Code refresh token is no longer valid.", true, nil)
 	}
 	refreshed, err := refreshAnthropicOAuthPureFn(env, refreshToken, false)
@@ -743,8 +737,7 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) (string, err
 			spentRotationMu.Lock()
 			deadRefreshTokenPrints[fingerprint] = true
 			spentRotationMu.Unlock()
-			env.log().Warn().Msgf("The Claude Code refresh token is no longer valid (%v), so icebath can't use that sign-in. Sign in to "+
-				"Anthropic again.", err)
+			env.log().Warn().Msgf("Claude Code refresh token rejected (%v), re-authentication required", err)
 			code := "invalid_grant"
 			var oe *AnthropicOAuthError
 			if errors.As(err, &oe) && oe.Code != "" {
@@ -757,8 +750,7 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) (string, err
 	}
 	ms, _ := anyFloat(refreshed["expires_at_ms"])
 	if err := writeClaudeCodeCredentialsFn(env, anyString(refreshed["access_token"]), anyString(refreshed["refresh_token"]), int64(ms), nil, refreshToken); err != nil {
-		env.log().Error().Msgf("Anthropic sign-in refresh rotated the token but couldn't save it to %s (%v), so the refresh failed. Sign "+
-			"in again.", credPath, err)
+		env.log().Error().Msgf("Rotated Anthropic token could not be saved to %s (%v). Sign in again", credPath, err)
 		MarkRotationConsumedUncommitted(credPath, refreshToken, anyString(creds["accessToken"]), anyString(current["accessToken"]), anyString(current["refreshToken"]))
 		return "", credentials.Failed(anthropicconfig.Name, "refresh_persist_failed", err.Error(), true, err)
 	}
@@ -797,7 +789,7 @@ func WriteClaudeCodeCredentials(env PoolEnv, accessToken, refreshToken string, e
 	return nil
 }
 
-// Rotates the token triple over the existing Keychain payload keeping its metadata
+// mergeKeychainCredentialPayload updates the OAuth tokens in an existing Keychain payload while preserving metadata.
 func mergeKeychainCredentialPayload(existing map[string]any, accessToken, refreshToken string, expiresAtMS int64) map[string]any {
 	merged := cloneMap(existing)
 	oauth := map[string]any{}
@@ -809,7 +801,7 @@ func mergeKeychainCredentialPayload(existing map[string]any, accessToken, refres
 	return merged
 }
 
-// Writes the rotated pair into the Claude Code Keychain item that held the pair just spent
+// mirrorClaudeCodeCredentialsToKeychain updates the macOS Keychain item if it still contains the spent refresh token.
 func mirrorClaudeCodeCredentialsToKeychain(env PoolEnv, accessToken, refreshToken string, expiresAtMS int64, spentRefreshToken string) {
 	if runtime.GOOS != "darwin" {
 		return
@@ -820,7 +812,7 @@ func mirrorClaudeCodeCredentialsToKeychain(env PoolEnv, accessToken, refreshToke
 	}
 	oauth, isMap := existing["claudeAiOauth"].(map[string]any)
 	if !isMap || anyString(oauth["refreshToken"]) != spentRefreshToken {
-		env.log().Debug().Msg("Keychain mirror skipped: item does not hold the pair that was just rotated")
+		env.log().Debug().Msg("Keychain mirror skipped: item does not match the rotated refresh token")
 		return
 	}
 	argv, line := keychainMirrorCommand(account, claudeCodeKeychainService(env), mergeKeychainCredentialPayload(existing, accessToken, refreshToken,
@@ -836,9 +828,7 @@ func mirrorClaudeCodeCredentialsToKeychain(env PoolEnv, accessToken, refreshToke
 	}
 }
 
-// Token of the Claude Code sign-in as its files keep it, read and never renewed here, so a look at it changes nothing Claude Code or another
-// icebath shares: one run out is kept while its refresh token can renew it, which the renewal of the account does under the lock of the
-// file once it is due. Empty when there is none, it ran out with no way to renew, or a rotation spent it and never saved what replaced it
+// resolveClaudeCodeTokenFromCredentials returns the Claude Code access token if usable or refreshable, or "" if missing, uncommitted, or permanently invalid.
 func resolveClaudeCodeTokenFromCredentials(env PoolEnv, creds map[string]any) string {
 	if creds == nil {
 		creds = ReadClaudeCodeCredentials(env)
@@ -847,30 +837,30 @@ func resolveClaudeCodeTokenFromCredentials(env PoolEnv, creds map[string]any) st
 		return ""
 	}
 	if IsRotationConsumedUncommitted(anyString(creds["accessToken"]), ClaudeCodeCredentialsPath(env)) {
-		env.log().Debug().Msg("Claude Code credentials hold a rotated but unsaved token, so they are refused")
+		env.log().Debug().Msg("Refusing Claude Code credentials from an uncommitted token rotation")
 		return ""
 	}
 	if refresh := anyString(creds["refreshToken"]); !IsClaudeCodeTokenValid(creds) && (refresh == "" || refreshDead(refresh)) {
-		env.log().Debug().Msg("Claude Code credentials ran out and hold no refresh token that still works")
+		env.log().Debug().Msg("Claude Code credentials expired without a valid refresh token")
 		return ""
 	}
 	return anyString(creds["accessToken"])
 }
 
-// Mark of a refresh token among those refused for good
+// refreshPrint returns a truncated SHA-256 fingerprint for tracking rejected refresh tokens.
 func refreshPrint(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])[:32]
 }
 
-// Whether the refresh token was refused for good, so it is never sent again
+// refreshDead reports whether token was permanently rejected in this process.
 func refreshDead(token string) bool {
 	spentRotationMu.Lock()
 	defer spentRotationMu.Unlock()
 	return deadRefreshTokenPrints[refreshPrint(token)]
 }
 
-// Whether the Claude Code sign-in ran out and keeps the refresh token that renews it
+// claudeCodeDue reports whether Claude Code credentials are expired and have a refresh token.
 func claudeCodeDue(env PoolEnv) bool {
 	creds := ReadClaudeCodeCredentials(env)
 	return creds != nil && anyString(creds["refreshToken"]) != "" && !IsClaudeCodeTokenValid(creds)
@@ -919,17 +909,16 @@ func ResolveAnthropicToken(env PoolEnv) string {
 	return resolveClaudeCodeTokenFromCredentials(env, readCreds())
 }
 
-// FileNotFoundError of a missing claude CLI so the setup flow guides a manual install
+// claudeCLIMissingError wraps fs.ErrNotExist with installation instructions for the claude CLI.
 type claudeCLIMissingError struct{}
 
 func (claudeCLIMissingError) Error() string {
-	return "The claude program is not installed, so its setup token can't be made here. Install it with `npm install -g @anthropic-ai/claude-code`."
+	return "The claude CLI is not installed. Install it with `npm install -g @anthropic-ai/claude-code`."
 }
 
 func (claudeCLIMissingError) Is(target error) bool { return target == fs.ErrNotExist }
 
-// RunOAuthSetupToken runs claude setup-token interactively with the environment of the account's profile, or of the computer a sign-in
-// runs on, the variables that place its sign-in among them, and returns the resulting token
+// RunOAuthSetupToken runs claude setup-token interactively and returns the resulting token.
 func RunOAuthSetupToken(env PoolEnv) (string, error) {
 	environ := env.environ()
 	claudePath := findClaudeCodeCLI("claude", environ)
@@ -951,7 +940,7 @@ func RunOAuthSetupToken(env PoolEnv) (string, error) {
 	return claudeSetupTokenResult(env), nil
 }
 
-// Token claude setup-token left behind, the Claude Code credentials then the token variables, empty when none holds one
+// claudeSetupTokenResult reads the token produced by claude setup-token from Claude Code credentials or environment variables.
 func claudeSetupTokenResult(env PoolEnv) string {
 	forgetClaudeCode(env)
 	if creds := ReadClaudeCodeCredentials(env); creds != nil && IsClaudeCodeTokenValid(creds) {
@@ -1082,7 +1071,7 @@ func anthropicOAuthIdentity(env PoolEnv, result map[string]any, accessToken stri
 	return extractAnthropicIdentity(profile)
 }
 
-// RunIcebathOAuthLoginTo runs the Claude Pro/Max PKCE sign in, printing its link and messages to out and opening a browser only when asked
+// RunIcebathOAuthLoginTo runs the Claude Pro/Max PKCE sign-in flow, writing prompts to out and optionally opening a browser.
 func RunIcebathOAuthLoginTo(env PoolEnv, out io.Writer, prompt func(label string) (string, bool), show func(link string), openBrowser bool) map[string]any {
 	state, _ := runIcebathOAuthLogin(env, out, prompt, show, nil, openBrowser)
 	return state
@@ -1107,9 +1096,9 @@ func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) 
 			opener = func(target string) error { return browserutil.Open(context.Background(), target) }
 		}
 		if err := opener(authURL); err == nil {
-			fmt.Fprintln(out, "The address is open in your browser.")
+			fmt.Fprintln(out, "Opened the authorization URL in your browser.")
 		} else {
-			fmt.Fprintln(out, "Your browser could not be opened, so open the address yourself.")
+			fmt.Fprintln(out, "Could not open a browser automatically. Open the URL manually.")
 		}
 	}
 	fmt.Fprint(out, "\nOnce you allow icebath, Claude shows a code (code#state) or redirects to a callback URL. Paste either the code#state or full callback URL here.\n\n")
@@ -1122,11 +1111,11 @@ func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) 
 	}
 	rawInput = strings.TrimSpace(rawInput)
 	if rawInput == "" {
-		return nil, credentials.Failed(anthropicconfig.Name, "no_code", "No code was entered, so the sign-in stopped.", false, nil)
+		return nil, credentials.Failed(anthropicconfig.Name, "no_code", "No authorization code entered, sign-in cancelled.", false, nil)
 	}
 	code, receivedState, oauthErr, oauthErrDesc := parseAnthropicCallback(rawInput)
 	if oauthErr != "" {
-		return nil, credentials.Failed(anthropicconfig.Name, "authorization_denied", "Claude refused the sign-in. It said: "+
+		return nil, credentials.Failed(anthropicconfig.Name, "authorization_denied", "Claude authorization failed: "+
 			strings.TrimSuffix(strs.Filled(oauthErrDesc, oauthErr), ".")+".", false, nil)
 	}
 	if code == "" {
@@ -1136,13 +1125,13 @@ func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) 
 		return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "The pasted text did not include the state value. Paste the complete code#state or full callback URL from Claude.", false, nil)
 	}
 	if subtle.ConstantTimeCompare([]byte(receivedState), []byte(oauthState)) != 1 {
-		env.log().Warn().Msg("The OAuth state of the code does not match this sign-in, which may be a forged request, so it was refused")
-		return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "That code did not come from this sign-in, so it was refused. Start the sign-in again.", false, nil)
+		env.log().Warn().Msg("OAuth state mismatch, rejecting callback")
+		return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "OAuth state mismatch. Start the sign-in process again.", false, nil)
 	}
 	exchangeBody, err := json.Marshal(map[string]string{"grant_type": "authorization_code", "client_id": anthropicOAuthClientID,
 		"code": code, "state": receivedState, "redirect_uri": anthropicOAuthRedirectURI, "code_verifier": verifier})
 	if err != nil {
-		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_failed", fmt.Sprintf("The code could not be sent to Claude: %v", err), false, err)
+		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_failed", fmt.Sprintf("Failed to send authorization code to Claude: %v", err), false, err)
 	}
 	result, err := postAnthropicOAuthToken(env, exchangeBody, "application/json", 15*time.Second, "exchange", anthropicOAuthTokenUserAgent)
 	if err != nil {
@@ -1154,7 +1143,7 @@ func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) 
 	}
 	access := anyString(result["access_token"])
 	if access == "" {
-		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_no_access_token", "Claude finished the sign-in without sending a token. Start the sign-in again.", false, nil)
+		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_no_access_token", "Claude token exchange succeeded without returning an access token. Sign in again.", false, nil)
 	}
 	state := oauthTokenState(result, "")
 	if id := anthropicOAuthIdentity(env, result, access); id != "" {
@@ -1163,33 +1152,32 @@ func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) 
 	return state, nil
 }
 
-// Error wrapped by every failure to hand a URL to a browser
+// errBrowserNotOpened indicates no browser launcher was available.
 var errBrowserNotOpened = browserutil.ErrNoBrowser
 
-// Opens an http or https URL with the first launcher that takes it, an error when none did
+// openBrowserURL opens an HTTP or HTTPS URL using the first available launcher.
 func openBrowserURL(target string) error { return browserutil.Open(context.Background(), target) }
 
-// Opens an http or https URL in a browser for callers outside the package, the platform opener deciding between window and tab
+// OpenBrowserTab opens an HTTP or HTTPS URL in the user's browser.
 func OpenBrowserTab(target string) error { return browserutil.Open(context.Background(), target) }
 
-// PoolEnv is the dependency set the credential functions read and write through
+// PoolEnv provides dependencies for Anthropic credential lookup and refresh.
 type PoolEnv struct {
-	// Fields of the account signed in with, and settings of its provider
+	// Account fields and provider settings.
 	Account  config.View
 	Provider config.View
-	// Whether the provider may not take its credential from a variable or program, by name
+	// Ignores reports whether a credential source or env var should be skipped.
 	Ignores func(source string) bool
 	Log     *zerolog.Logger
-	// Client of the token requests, nil for one through the proxy of the environment
+	// Optional HTTP client. Defaults to the environment proxy client.
 	HTTP *http.Client
-	// Environment of the computer a sign-in runs on, as its front end gives it, read in place of the account's profile. nil outside a
-	// sign-in
+	// Optional frontend environment override used during sign-in.
 	Env httpx.Env
-	// Call context of the token requests and the setup command
+	// Context for HTTP requests and setup commands.
 	Ctx context.Context
 }
 
-// Logger of the environment or the process default
+// log returns env.Log or the global zerolog logger.
 func (env PoolEnv) log() *zerolog.Logger {
 	if env.Log != nil {
 		return env.Log
@@ -1204,7 +1192,7 @@ func (env PoolEnv) ctx() context.Context {
 	return context.Background()
 }
 
-// Variable of the environment: of the computer a sign-in runs on, an empty one standing for unset, otherwise of the account's profile
+// lookup resolves an environment variable from env.Env or the account profile.
 func (env PoolEnv) lookup(name string) (string, bool) {
 	if env.Env != nil {
 		value := env.Env(name)
@@ -1213,19 +1201,17 @@ func (env PoolEnv) lookup(name string) (string, bool) {
 	return env.Account.LookupEnv(name)
 }
 
-// Variable of the environment, empty when unset
+// getenv returns the environment variable value or empty string if unset.
 func (env PoolEnv) getenv(name string) string {
 	value, _ := env.lookup(name)
 	return value
 }
 
-// Variables a sign-in hands the claude program beside those of the machine, as the computer it runs on has them: where Claude Code
-// keeps its sign-in, the proxy and the authorities it trusts
+// Environment variables forwarded to the claude CLI during setup-token.
 var claudeVariables = []string{claudeConfigEnv, claudeSecureStorageEnv, "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY",
 	"all_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// Environment the claude program runs with: the account's profile's, otherwise, in a sign-in, the machine's own variables, its terminal and
-// desktop that a browser opens on, and what the computer the sign-in runs on sets of claudeVariables
+// environ builds the environment map passed to the claude CLI.
 func (env PoolEnv) environ() map[string]string {
 	if env.Env == nil {
 		return env.Account.Environ()
@@ -1256,7 +1242,7 @@ func (env PoolEnv) secretStr(name string) string {
 	return env.getenv(name)
 }
 
-// fileLock takes the cross process advisory lock for an auth path and returns its releaser
+// fileLock acquires a cross-process advisory lock for authPath.
 func (env PoolEnv) fileLock(authPath string, timeout time.Duration) (func(), error) {
 	lockPath := strings.TrimSuffix(authPath, filepath.Ext(authPath)) + ".lock"
 	if timeout < time.Second {
@@ -1265,10 +1251,10 @@ func (env PoolEnv) fileLock(authPath string, timeout time.Duration) (func(), err
 	return fsx.Lock(env.ctx(), lockPath, timeout)
 }
 
-// Longest wait for the cross process lock of an auth path
+// AuthLockTimeout is the maximum wait for a credential file lock.
 const AuthLockTimeout = 15 * time.Second
 
-// OAuth error codes after which replaying the same refresh token can never succeed
+// OAuth error codes indicating a permanently invalid refresh token.
 var oauthGrantDeadCodes = map[string]bool{"invalid_grant": true, "invalid_token": true, "refresh_token_reused": true, "unauthorized_client": true}
 
 var nowFunc = time.Now
@@ -1337,7 +1323,7 @@ func stringifyAny(value any) string {
 	}
 }
 
-// Query string of the pairs in their order, each name and value escaped
+// encodeQuery URL-encodes ordered key-value pairs.
 func encodeQuery(pairs [][2]string) string {
 	var b strings.Builder
 	for i, p := range pairs {
@@ -1351,7 +1337,7 @@ func encodeQuery(pairs [][2]string) string {
 	return b.String()
 }
 
-// Float value of a variable of the account's environment, an infinity for one too large, def when unset, blank or not a number
+// envFloat parses a float environment variable, returning def if unset, blank, or invalid.
 func (env PoolEnv) envFloat(name string, def float64) float64 {
 	value := env.getenv(name)
 	raw := strings.TrimSpace(value)
@@ -1373,8 +1359,7 @@ var anthClaudeCodePrefixes = []string{
 
 var anthClaudeCodeNames = []string{"claude", "claude-code"}
 
-// Path of a bare Claude Code command on the search path of the environment it runs with, otherwise in an install prefix, empty for any
-// other command
+// findClaudeCodeCLI locates the claude binary on PATH or in common install prefixes.
 func findClaudeCodeCLI(command string, environ map[string]string) string {
 	if !slices.Contains(anthClaudeCodeNames, command) {
 		return ""
@@ -1391,18 +1376,18 @@ func findClaudeCodeCLI(command string, environ map[string]string) string {
 	return ""
 }
 
-// Console browsers the system opener would launch inside the terminal, hijacking the TTY
+// Terminal-based web browsers that would hijack the TTY.
 var consoleBrowserNames = map[string]bool{
 	"w3m": true, "lynx": true, "links": true, "links2": true, "elinks": true, "www-browser": true, "browsh": true,
 	"carbonyl": true,
 }
 
-// Whether a launcher's program is a console browser, its directory and any .exe suffix ignored
+// namesConsoleBrowser reports whether program is a terminal-based browser.
 func namesConsoleBrowser(program string) bool {
 	return consoleBrowserNames[strings.TrimSuffix(strings.ToLower(filepath.Base(program)), ".exe")]
 }
 
-// True only when not remote/contained/headless and the first launcher a browser open tries is a graphical one rather than a console browser taking the terminal
+// canOpenGraphicalBrowser reports whether a graphical browser can be launched in the current environment.
 func canOpenGraphicalBrowser(env PoolEnv) bool {
 	if credentials.Remote() || install.Contained() {
 		return false

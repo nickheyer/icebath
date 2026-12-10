@@ -1,53 +1,50 @@
 package voice
 
-// What keeps a call encrypted from end to end, as Discord has every call be: the library Discord gives out for it, or none where the
-// computer has no such library
+// E2EE provides Discord voice call end-to-end encryption (DAVE), or reports version 0 when unsupported.
 type E2EE interface {
-	// Highest version of the protocol it speaks, 0 when it speaks none
+	// Version returns the highest supported DAVE protocol version, or 0 if unsupported.
 	Version() int
-	// Opens the keys of one call: the version Discord picked, the bot's own id and the channel of the call
+	// Open creates an E2EE session for a voice channel.
 	Open(version int, self, channel string) (Session, error)
 }
 
-// The keys of one call: the group everyone in the channel shares its keys through, what encrypts the bot's frames and what decrypts
-// those of each other person
+// Session manages MLS group keys and frame encryption/decryption for one voice call.
 type Session interface {
-	// Starts the group over for a version of the protocol, in the channel the call is in now
+	// Restart reinitializes the MLS group for protocol version in channel.
 	Restart(version int, self, channel string)
-	// Lets go of the group, the call going on without end to end encryption
+	// Reset clears group state when falling back to unencrypted transport.
 	Reset()
-	// Whether the group stands, so the bot's frames can be encrypted
+	// Ready reports whether the MLS group is initialized and ready to encrypt frames.
 	Ready() bool
-	// Has frames that are not encrypted taken from everyone for so many seconds, as while a call moves between protocols. Or no more
+	// Passthrough temporarily permits unencrypted frames during protocol transitions.
 	Passthrough(on bool, seconds float64)
-	// Takes the people Discord says are in the call, whose keys the group may hold, and lets go of one who left
+	// Recognize adds participant IDs to the E2EE group, and Forget removes a participant.
 	Recognize(users []string)
 	Forget(user string)
-	// What the voice server signs its part of the key exchange with
+	// ExternalSender sets the voice server's external sender key for MLS proposals.
 	ExternalSender(data []byte)
-	// Takes proposals to change the group and gives what the bot commits in answer, nothing when there is nothing to commit
+	// Proposals processes MLS proposals and returns a commit/welcome payload if needed.
 	Proposals(data []byte) []byte
-	// Takes a change of the group that was committed, and the welcome into a group the bot was added to
+	// Commit and Welcome apply incoming MLS group state updates.
 	Commit(data []byte) error
 	Welcome(data []byte) error
-	// What tells the group of the bot's own keys
+	// KeyPackage returns the bot's serialized MLS key package.
 	KeyPackage() []byte
-	// Readies the keys of a transition to a version of the protocol, and switches to those of one that is carried out
+	// Prepare stages keys for a pending protocol transition, and Execute activates them.
 	Prepare(transition, version int)
 	Execute(transition int)
-	// One frame of Opus as the people in the call read it, and one of theirs as the bot does
+	// Encrypt and Decrypt transform Opus frames for E2EE transport.
 	Encrypt(ssrc uint32, frame []byte) ([]byte, error)
 	Decrypt(user string, frame []byte) ([]byte, error)
-	// Lets go of what the library holds for the call
+	// Close frees native E2EE session resources.
 	Close()
 }
 
-// No end to end encryption, for a build or a computer that has none of the library: Discord then lets the bot into no call that asks
-// for it
+// plain is a no-op E2EE implementation when libdave cannot be loaded.
 type plain struct{}
 
 func (plain) Version() int { return 0 }
 
 func (plain) Open(int, string, string) (Session, error) {
-	return nil, &Missing{Library: "libdave", Detail: "this icebath build can't load libraries"}
+	return nil, &Missing{Library: "libdave", Detail: "native library loading is unsupported in this build"}
 }

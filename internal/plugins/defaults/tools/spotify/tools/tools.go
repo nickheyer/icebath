@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Names of the tools, which their views in a window name too
+// Registered Spotify tool names
 const (
 	Playback  = "spotify_playback"
 	Devices   = "spotify_devices"
@@ -29,13 +29,13 @@ const (
 	Library   = "spotify_library"
 )
 
-// Toolset of the Spotify tools
+// Toolset identifier for Spotify tools
 const toolset = "spotify"
 
-// Most of what a call returns kept in the session before it is saved to a file
+// Inline response character limit before saving output to a file
 const maxResult = 100000
 
-// Most items one change of the library or one look at it names, as Spotify takes them
+// Maximum items per Spotify library batch request
 const libraryMost = 40
 
 type registrant struct {
@@ -46,14 +46,14 @@ func Register(registry *tools.Registry, accounts *account.Accounts) {
 	registry.Register(registrant{accounts: accounts})
 }
 
-// Whether the profile of the session is signed in to Spotify: glanced at, nothing renewed
+// Reports whether the profile has valid Spotify credentials without refreshing
 func (r registrant) ready(env *tools.Env) bool {
 	_, ok := r.accounts.Glance(env.Config)
 	return ok
 }
 
 func lacks(*tools.Env) string {
-	return "It needs a Spotify account signed in, which /spotify signs in."
+	return "Requires a signed-in Spotify account (configure via /spotify)."
 }
 
 func property(kind, description string) map[string]any {
@@ -74,117 +74,115 @@ func (r registrant) Tools() []tools.Def {
 			Handler: handler, Check: r.ready, Lacks: lacks, MaxResultChars: maxResult, Effect: effect, Unfocused: true,
 			Parallel: effect == tools.ReadOnly}
 	}
-	search := def(Search, "Spotify search", "Find tracks, albums, artists, playlists, shows and episodes on Spotify", tools.IconSearch,
-		tools.ReadOnly, tools.Schema("Search the Spotify catalog for tracks, albums, artists, playlists, shows, episodes or audiobooks.",
+	search := def(Search, "Spotify search", "Search Spotify tracks, albums, artists, playlists, and shows", tools.IconSearch,
+		tools.ReadOnly, tools.Schema("Search the Spotify catalog for tracks, albums, artists, playlists, shows, episodes, or audiobooks.",
 			[]string{"query"}, map[string]any{
-				"query":            property("string", "What to search for, in Spotify's search syntax, such as artist:queen year:1975."),
-				"types":            list("Kinds to search for: album, artist, playlist, track, show, episode, audiobook. track when none."),
-				"type":             property("string", "One kind to search for, in place of types."),
-				"limit":            property("integer", fmt.Sprintf("Results of each kind, at most %d. Use offset for more.", account.SearchMost)),
-				"offset":           property("integer", "Index of the first result, for the next page."),
-				"market":           property("string", "Market country code, such as US, or from_token for the account's market."),
-				"include_external": property("string", "audio to include audio hosted outside Spotify among the results."),
+				"query":            property("string", "Spotify search query (e.g. artist:queen year:1975)."),
+				"types":            list("Media types to search: album, artist, playlist, track, show, episode, audiobook. Defaults to track."),
+				"type":             property("string", "Single media type to search, replacing types."),
+				"limit":            property("integer", fmt.Sprintf("Maximum results per type (max %d). Use offset for pagination.", account.SearchMost)),
+				"offset":           property("integer", "Zero-based index of the first result for pagination."),
+				"market":           property("string", "ISO 3166-1 alpha-2 country code (e.g. US) or from_token."),
+				"include_external": property("string", "Set to 'audio' to include externally hosted audio."),
 			}), tools.Bind(r.search))
 	search.Subject = "query"
 	return []tools.Def{
-		def(Playback, "Spotify playback", "Play, pause, skip and set the volume of Spotify, and see what plays", tools.IconFetch, tools.MayChange,
-			tools.Schema("Control Spotify playback, inspect the active playback state, or fetch recently played tracks.", []string{"action"},
+		def(Playback, "Spotify playback", "Control Spotify playback, volume, and check what is playing", tools.IconFetch, tools.MayChange,
+			tools.Schema("Control Spotify playback, inspect active playback state, or fetch recently played tracks.", []string{"action"},
 				map[string]any{
-					"action": choice("What to do. get_state when none.", "get_state", "get_currently_playing", "play", "pause", "next", "previous", "seek",
+					"action": choice("Playback action. Defaults to get_state.", "get_state", "get_currently_playing", "play", "pause", "next", "previous", "seek",
 						"set_repeat", "set_shuffle", "set_volume", "recently_played"),
-					"device_id":   property("string", "Device to act on, the active one when none. spotify_devices lists the devices."),
-					"market":      property("string", "Market country code, such as US, or from_token."),
-					"context_uri": property("string", "For play: album, playlist, artist or show to play, as a URI, address or id."),
-					"uris":        list("For play: tracks or episodes to play. Tracks alone play in their album, the rest queued after the first."),
-					"offset": map[string]any{"type": "object", "description": "For play with context_uri: where to start, " +
+					"device_id":   property("string", "Target device ID (defaults to active device). Use spotify_devices to list devices."),
+					"market":      property("string", "ISO 3166-1 alpha-2 country code (e.g. US) or from_token."),
+					"context_uri": property("string", "For play: album, playlist, artist, or show URI, URL, or ID."),
+					"uris":        list("For play: track or episode URIs. Standalone tracks play in their album context with remaining tracks queued."),
+					"offset": map[string]any{"type": "object", "description": "For play with context_uri: starting item, " +
 						"{\"position\": 2} or {\"uri\": \"spotify:track:...\"}."},
-					"position_ms": property("integer", "For seek: where to go in the item. For play: where to start in the first item."),
+					"position_ms": property("integer", "For seek or play: position in milliseconds."),
 					"state": map[string]any{"description": "For set_repeat use track/context/off. For set_shuffle use boolean-like true/false.",
 						"oneOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "boolean"}}},
 					"volume_percent": property("integer", "For set_volume: 0 to 100."),
-					"limit":          property("integer", "For recently_played: number of tracks (max 50)"),
-					"after":          property("integer", "For recently_played: Unix ms cursor (after this timestamp)"),
-					"before":         property("integer", "For recently_played: Unix ms cursor (before this timestamp)"),
+					"limit":          property("integer", "For recently_played: number of tracks (max 50)."),
+					"after":          property("integer", "For recently_played: Unix ms cursor (after this timestamp)."),
+					"before":         property("integer", "For recently_played: Unix ms cursor (before this timestamp)."),
 				}), tools.Bind(r.playback)),
-		def(Devices, "Spotify devices", "List the account's Spotify devices and move playback to one", tools.IconFetch, tools.MayChange,
+		def(Devices, "Spotify devices", "List Spotify devices and transfer playback", tools.IconFetch, tools.MayChange,
 			tools.Schema("List Spotify Connect devices or transfer playback to a different device.", []string{"action"}, map[string]any{
-				"action":    choice("What to do. list when none.", "list", "transfer"),
-				"device_id": property("string", "For transfer: the device to move playback to."),
-				"play":      property("boolean", "For transfer: start playing on the device at once."),
+				"action":    choice("Device action. Defaults to list.", "list", "transfer"),
+				"device_id": property("string", "For transfer: target device ID."),
+				"play":      property("boolean", "For transfer: start playing immediately on the target device."),
 			}), tools.Bind(r.devices)),
-		def(Queue, "Spotify queue", "See what plays next on Spotify and add to it", tools.IconFetch, tools.MayChange,
+		def(Queue, "Spotify queue", "View the Spotify playback queue and add items", tools.IconFetch, tools.MayChange,
 			tools.Schema("Inspect the user's Spotify queue or add an item to it.", []string{"action"}, map[string]any{
-				"action":    choice("What to do. get when none.", "get", "add"),
-				"uri":       property("string", "For add: the track or episode, as a URI, address or id."),
-				"device_id": property("string", "For add: the device whose queue it joins, the active one when none."),
+				"action":    choice("Queue action. Defaults to get.", "get", "add"),
+				"uri":       property("string", "For add: track or episode URI, URL, or ID."),
+				"device_id": property("string", "For add: target device ID (defaults to active device)."),
 			}), tools.Bind(r.queue)),
 		search,
-		def(Playlists, "Spotify playlists", "List, read, make and change Spotify playlists", tools.IconFetch, tools.MayChange,
+		def(Playlists, "Spotify playlists", "List, read, create, and edit Spotify playlists", tools.IconFetch, tools.MayChange,
 			tools.Schema("List, inspect, create, update, and modify Spotify playlists.", []string{"action"}, map[string]any{
-				"action": choice("What to do. list when none.", "list", "get", "items", "create", "add_items", "remove_items", "update_details",
+				"action": choice("Playlist action. Defaults to list.", "list", "get", "items", "create", "add_items", "remove_items", "update_details",
 					"reorder", "replace_items"),
-				"playlist_id": property("string", "The playlist, as an id, URI or address."),
-				"market":      property("string", "Market country code, such as US, or from_token."),
-				"limit":       property("integer", "For list and items: page size (max 50). get always returns the first 100 items"),
-				"offset":      property("integer", "For list and items: index of the first entry. Use items to page past 100 tracks"),
-				"name":        property("string", "For create and update_details: the name of the playlist."),
-				"description": property("string", "For create and update_details: what the playlist is."),
-				"public":      property("boolean", "For create and update_details: whether others see it on the profile."),
-				"collaborative": property("boolean", "For create and update_details: whether others may add to it. A collaborative playlist "+
-					"is never public."),
-				"uris":     list("For add_items, remove_items and replace_items: tracks or episodes, as URIs, addresses or ids."),
-				"position": property("integer", "For add_items: where to put them, the end when none."),
-				"snapshot_id": property("string", "For remove_items and reorder: the version of the playlist the change is made to, as an "+
-					"earlier answer gave it."),
+				"playlist_id":   property("string", "Target playlist ID, URI, or URL."),
+				"market":        property("string", "ISO 3166-1 alpha-2 country code (e.g. US) or from_token."),
+				"limit":         property("integer", "For list and items: page size (max 50). get always returns the first 100 items."),
+				"offset":        property("integer", "For list and items: zero-based starting index. Use items to paginate past 100 tracks."),
+				"name":          property("string", "For create and update_details: playlist name."),
+				"description":   property("string", "For create and update_details: playlist description."),
+				"public":        property("boolean", "For create and update_details: whether the playlist is public."),
+				"collaborative": property("boolean", "For create and update_details: whether others can edit the playlist (requires public=false)."),
+				"uris":          list("For add_items, remove_items, and replace_items: track or episode URIs, URLs, or IDs."),
+				"position":      property("integer", "For add_items: zero-based insertion index (defaults to end)."),
+				"snapshot_id":   property("string", "For remove_items and reorder: playlist snapshot ID from an earlier response."),
 				"range_start":   property("integer", "For reorder: index of the first item to move."),
-				"insert_before": property("integer", "For reorder: index the items are moved before."),
-				"range_length":  property("integer", "For reorder: how many items to move, one when none."),
+				"insert_before": property("integer", "For reorder: target index before which items are moved."),
+				"range_length":  property("integer", "For reorder: number of items to move (defaults to 1)."),
 			}), tools.Bind(r.playlists)),
 		def(Albums, "Spotify albums", "Read a Spotify album and its tracks", tools.IconFetch, tools.ReadOnly,
 			tools.Schema("Fetch Spotify album metadata or album tracks.", []string{"action"}, map[string]any{
-				"action":   choice("What to do. get when none.", "get", "tracks"),
-				"album_id": property("string", "The album, as an id, URI or address."),
-				"id":       property("string", "The album, in place of album_id."),
-				"market":   property("string", "Market country code, such as US, or from_token."),
+				"action":   choice("Album action. Defaults to get.", "get", "tracks"),
+				"album_id": property("string", "Album ID, URI, or URL."),
+				"id":       property("string", "Album ID, URI, or URL (alias for album_id)."),
+				"market":   property("string", "ISO 3166-1 alpha-2 country code (e.g. US) or from_token."),
 				"limit":    property("integer", "For tracks: page size (max 50)."),
-				"offset":   property("integer", "For tracks: index of the first track."),
+				"offset":   property("integer", "For tracks: zero-based starting index."),
 			}), tools.Bind(r.albums)),
-		def(Library, "Spotify library", "List, save and remove saved tracks, albums and more on Spotify", tools.IconFetch, tools.MayChange,
-			tools.Schema("List, save, or remove the user's saved Spotify tracks or albums. Use `kind` to select which. Also episodes, shows and "+
-				"audiobooks, and contains checks whether items are saved.", []string{"kind", "action"}, map[string]any{
-				"kind":   choice("Which library to operate on", "tracks", "albums", "episodes", "shows", "audiobooks"),
-				"action": choice("What to do.", "list", "save", "remove", "contains"),
-				"limit":  property("integer", "For list: page size (max 50)."),
-				"offset": property("integer", "For list: index of the first item."),
-				"market": property("string", "For list: market country code, such as US, or from_token."),
-				"uris":   list("For save, remove and contains: the items, as URIs, addresses or ids for that kind."),
-				"ids":    list("Ids for that kind, in place of uris."),
-				"items":  list("Items, in place of uris."),
-			}), tools.Bind(r.library)),
+		def(Library, "Spotify library", "List, save, and remove items in your Spotify library", tools.IconFetch, tools.MayChange,
+			tools.Schema("List, save, or remove items in the user's Spotify library by kind (tracks, albums, episodes, shows, audiobooks).",
+				[]string{"kind", "action"}, map[string]any{
+					"kind":   choice("Library category.", "tracks", "albums", "episodes", "shows", "audiobooks"),
+					"action": choice("Library action.", "list", "save", "remove", "contains"),
+					"limit":  property("integer", "For list: page size (max 50)."),
+					"offset": property("integer", "For list: zero-based starting index."),
+					"market": property("string", "For list: ISO 3166-1 alpha-2 country code (e.g. US) or from_token."),
+					"uris":   list("For save, remove, and contains: item URIs, URLs, or IDs."),
+					"ids":    list("Item IDs (alias for uris)."),
+					"items":  list("Item identifiers (alias for uris)."),
+				}), tools.Bind(r.library)),
 	}
 }
 
-// Stops every sign-in to Spotify still waiting for a browser, as icebath exits
+// Cancels any active browser sign-in flows on shutdown
 func (r registrant) Close() error {
 	return r.accounts.Close()
 }
 
-// The group of Spotify, whose options are the Spotify section
+// Links the Spotify settings section under the Spotify tool group
 func (r registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Spotify", Sections: []string{spotifyconfig.Key}, Order: 36}}
 }
 
-// Refusal of a write to the Spotify sign-in of any profile by any tool, which only the sign-in itself changes
+// Blocks tools from modifying Spotify credential files
 func (r registrant) Unwritable(cfg *config.Config, path string) string {
 	return guarded(cfg, path, "changed")
 }
 
-// Refusal of a read of the Spotify sign-in of any profile by any tool: the tokens it holds play and change the user's account
+// Blocks tools from reading Spotify credential files
 func (r registrant) Unreadable(cfg *config.Config, path string) string {
 	return guarded(cfg, path, "read")
 }
 
-// Refusal of a path inside the Spotify folder of a profile, links followed. Empty for any other
+// Rejects paths inside any profile's Spotify credential directory, following symlinks
 func guarded(cfg *config.Config, path, what string) string {
 	place := fsx.ExpandHome(strings.TrimSpace(path))
 	if abs, err := filepath.Abs(place); err == nil {
@@ -202,14 +200,14 @@ func guarded(cfg *config.Config, path, what string) string {
 			}
 			parts := strings.Split(filepath.ToSlash(rel), "/")
 			if len(parts) >= 2 && strings.EqualFold(parts[1], account.Folder) {
-				return path + " holds a Spotify sign-in and can't be " + what + " by a tool. /spotify signs in and out."
+				return path + " contains Spotify credentials and cannot be " + what + " by tools. Use /spotify to manage sign-in."
 			}
 		}
 	}
 	return ""
 }
 
-// A call's result that went through: success, the action, what more it says, then what Spotify answered
+// Serializes a mutating Spotify tool result with optional extra fields
 func done(action string, answer account.Answer, more map[string]any) string {
 	out := map[string]any{"success": true, "action": action, "result": answer.Value()}
 	for key, value := range more {
@@ -218,17 +216,17 @@ func done(action string, answer account.Answer, more map[string]any) string {
 	return tools.JSON(out)
 }
 
-// The answer of a read as Spotify gave it
+// Serializes a raw Spotify API response
 func raw(answer account.Answer) string {
 	return tools.JSON(answer.Value())
 }
 
-// Refusal of an action a tool does not have, naming those it has
+// Returns an error listing valid actions for tool
 func unknown(tool, action string, actions ...string) error {
-	return fmt.Errorf("Unknown %s action: %s. Use one of %s.", tool, action, strings.Join(actions, ", "))
+	return fmt.Errorf("Unknown %s action: %s. Valid actions: %s.", tool, action, strings.Join(actions, ", "))
 }
 
-// Action of a call, lower case and trimmed, the default when none
+// Normalizes action and returns def if empty
 func actionOf(action, def string) string {
 	if action = strings.ToLower(strings.TrimSpace(action)); action == "" {
 		return def
@@ -236,7 +234,7 @@ func actionOf(action, def string) string {
 	return action
 }
 
-// URI of a track or an episode: one written as a URI or address as it names it, a bare id taken as a track
+// Resolves a track or episode reference, defaulting bare IDs to tracks
 func playable(value string) (string, error) {
 	if account.Reference(value) {
 		return account.URI(value, "")
@@ -244,7 +242,7 @@ func playable(value string) (string, error) {
 	return account.URI(value, "track")
 }
 
-// URIs of tracks or episodes, each once
+// Resolves a non-empty list of track or episode references into unique URIs
 func playables(values []string) ([]string, error) {
 	var out []string
 	for _, value := range values {
@@ -260,12 +258,12 @@ func playables(values []string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("At least one Spotify item is needed.")
+		return nil, errors.New("At least one Spotify item is required.")
 	}
 	return out, nil
 }
 
-// A boolean the model gave as one or as a word, the default for anything else
+// Parses a boolean or boolean-like string, returning def otherwise
 func truth(value any, def bool) bool {
 	switch v := value.(type) {
 	case bool:
@@ -296,14 +294,14 @@ type playbackArgs struct {
 	Before   *int64   `json:"before"`
 }
 
-// Messages of a player read Spotify answered with nothing, and the flag the answer sets false
+// Fallback messages when Spotify returns 204 No Content on playback reads
 var emptyPlayback = map[string][2]string{
 	"get_state": {"has_active_device", "No active Spotify playback session was found. Open Spotify on a device and start playback, or " +
 		"transfer playback to an available device."},
 	"get_currently_playing": {"is_playing", "Spotify is not currently playing anything. Start playback in Spotify and try again."},
 }
 
-// Kinds a context to play may be of, by how its URI or address names it
+// Valid Spotify context URI types
 var contextKinds = []string{"album", "playlist", "artist", "show"}
 
 func (r registrant) playback(ctx context.Context, call *tools.Call, args playbackArgs) (string, error) {
@@ -541,7 +539,7 @@ type playlistsArgs struct {
 	RangeLength   *int     `json:"range_length"`
 }
 
-// Path of the playlist the call names, with what follows it
+// Builds the Spotify playlist API path with optional suffix
 func (args playlistsArgs) path(suffix string) (string, error) {
 	id, err := account.ID(args.Playlist, "playlist")
 	if err != nil {
@@ -550,7 +548,7 @@ func (args playlistsArgs) path(suffix string) (string, error) {
 	return "/playlists/" + url.PathEscape(id) + suffix, nil
 }
 
-// Paging of a read: its limit, offset and market
+// Builds standard pagination and market query parameters
 func paging(limit, offset int, market string) url.Values {
 	return account.Query("limit", fmt.Sprint(account.Limit(limit, 20, 50)), "offset", fmt.Sprint(max(offset, 0)), "market", market)
 }
@@ -720,7 +718,7 @@ type libraryArgs struct {
 	Items  []string `json:"items"`
 }
 
-// Kinds of the library, each by how the call names it
+// Supported Spotify library categories
 var libraryKinds = []string{"tracks", "albums", "episodes", "shows", "audiobooks"}
 
 func (r registrant) library(ctx context.Context, call *tools.Call, args libraryArgs) (string, error) {
@@ -764,7 +762,7 @@ func (r registrant) library(ctx context.Context, call *tools.Call, args libraryA
 		if action == "contains" {
 			var saved []bool
 			if err := json.Unmarshal(answer.Body, &saved); err != nil {
-				return "", fmt.Errorf("Spotify's saved-items answer is unreadable: %w", err)
+				return "", fmt.Errorf("Could not parse Spotify saved-items response: %w", err)
 			}
 			for i, uri := range chunk {
 				found = append(found, map[string]any{"uri": uri, "saved": i < len(saved) && saved[i]})

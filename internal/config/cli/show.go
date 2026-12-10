@@ -33,7 +33,7 @@ func tag(setting *configv1.Setting) string {
 	return setting.GetFrom()
 }
 
-// Rows of a name and what is said of it, the names in one column as wide as the longest and a third cell dimmed after the second
+// table formats two-column name/value rows with an optional dimmed third note column.
 type table struct {
 	c    *cli.Console
 	rows [][3]string
@@ -56,8 +56,7 @@ func (t *table) print() {
 	t.rows = t.rows[:0]
 }
 
-// Prints the profile's settings: what an administrator or a package manager decides, the files, the API keys set, then every section
-// with its own settings and those under it that are set, the chat apps, what the skills ask for, and how to change a setting
+// showConfig prints the active profile's managed overrides, config files, API keys, settings sections, chat apps, skill variables, and edit hints.
 func showConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string) error {
 	ctx := cmd.Context()
 	files, err := service.Files(ctx, &configv1.FilesRequest{Profile: profile})
@@ -92,13 +91,13 @@ func showConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	}
 	if system := files.GetManagedSystem(); system != "" {
 		c.Blank()
-		c.Say("⚠ This copy of icebath is managed by "+system+", which keeps its settings. Change them through "+system+".", cli.Yellow)
+		c.Say("⚠ This copy of icebath is managed by "+system+". Update settings through "+system+".", cli.Yellow)
 	}
 	heading("Files")
 	rows.add("Settings file", cmp.Or(files.GetOwn(), files.GetRemote()), "")
-	// The dated copies icebath keeps of the settings file, which a broken one is put back from
+	// Timestamped config backups kept for restoring broken files.
 	if copies := files.GetBackups(); copies != "" {
-		rows.add("Copies of it", copies, "")
+		rows.add("Backups", copies, "")
 	}
 	rows.add("Shared settings file", files.GetShared(), "")
 	rows.add("Keys file", files.GetEnv(), "")
@@ -135,14 +134,13 @@ func showConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	return nil
 }
 
-// Every section at the top with its own settings and those of the sections under it that are set, each of those under the trail of
-// sections that leads to it
+// showSections prints each top-level section with its own settings and nested subsection settings.
 func showSections(c *cli.Console, listed *configv1.ListResponse) {
 	sections := map[string]*configv1.Section{}
 	for _, section := range listed.GetSections() {
 		sections[section.GetKey()] = section
 	}
-	// Top section a section is under, and the titles from below the top down to the section
+	// Map each section to its top-level ancestor and subsection title path.
 	trail := func(key string) (string, []string) {
 		var titles []string
 		for sections[key] != nil && sections[key].GetParent() != "" {
@@ -153,7 +151,7 @@ func showSections(c *cli.Console, listed *configv1.ListResponse) {
 	}
 	rows := map[string]*table{}
 	for _, setting := range listed.GetSettings() {
-		// The values skills declare have a heading of their own
+		// Skill variables appear under their own heading.
 		if setting.GetInternal() || setting.GetSection() == skillsconfig.Values {
 			continue
 		}

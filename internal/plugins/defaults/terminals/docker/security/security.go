@@ -23,26 +23,24 @@ import (
 
 type checks struct{}
 
-// What lets the Docker sandbox of a profile out of its box: folders of keys or the whole computer mounted in, the Docker socket, flags
-// that give it the rights of the computer, and keys passed in. And the Docker socket of the computer within reach of icebath's container
+// Register adds Docker sandbox security checks.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "docker.mounts", Title: "Folders the sandbox sees", Run: mounts},
-		{Name: "docker.flags", Title: "Rights of the sandbox", Run: flags},
-		{Name: "docker.forward", Title: "Keys the sandbox is given", Run: forward},
-		{Name: "docker.socket", Title: "Docker socket in the container", Global: true, Run: socket},
+		{Name: "docker.mounts", Title: "Sandbox folder mounts", Run: mounts},
+		{Name: "docker.flags", Title: "Sandbox privilege flags", Run: flags},
+		{Name: "docker.forward", Title: "Forwarded environment secrets", Run: forward},
+		{Name: "docker.socket", Title: "Mounted Docker socket", Global: true, Run: socket},
 	}
 }
 
-// Longest a look at whether a socket of the daemon takes a connection waits
+// Timeout when probing a mounted Docker socket.
 const dialWait = 2 * time.Second
 
-// Whether icebath, in a container, can drive the Docker daemon of the computer through a socket mounted into it: anyone who drives the
-// agent then starts containers with every right of the computer
+// socket checks whether icebath inside a container can access a host Docker or Podman socket.
 func socket(ctx context.Context, _ *config.Config) ([]security.Finding, error) {
 	if !proc.Contained() {
 		return nil, nil
@@ -60,36 +58,36 @@ func socket(ctx context.Context, _ *config.Config) ([]security.Finding, error) {
 	if len(reached) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Key: "reached", Severity: security.High, Title: "icebath can drive the Docker daemon of the computer",
-		About: "The socket " + strings.Join(reached, ", ") + " is mounted into icebath's container and the account icebath works as can use it, " +
-			"so a command the agent was tricked into starts a container with every right of the computer.",
-		Fix: "Mount the socket only while the Docker sandbox is where commands run, or put a proxy that lets through only what the sandbox " +
-			"needs between them, such as docker-socket-proxy, and point DOCKER_HOST at it."}}, nil
+	return []security.Finding{{Key: "reached", Severity: security.High, Title: "icebath can access the host Docker daemon",
+		About: "The socket " + strings.Join(reached, ", ") + " is mounted inside the container and accessible, allowing sandboxed or agent " +
+			"commands to launch privileged host containers.",
+		Fix: "Mount the socket only when using the Docker backend, or route it through a restricted proxy such as docker-socket-proxy " +
+			"via DOCKER_HOST."}}, nil
 }
 
-// Whether the commands of the profile run in the Docker sandbox, the only time what it is given matters
+// used reports whether the profile uses the Docker sandbox backend.
 func used(cfg *config.Config) bool {
 	return strings.EqualFold(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)), "docker")
 }
 
-// Takes the items of a list setting out, keeping the rest as they are written
+// without returns a repair function that removes entries from a list setting.
 func without(cfg *config.Config, key string, listed, gone []string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		kept := slices.DeleteFunc(slices.Clone(listed), func(item string) bool { return slices.Contains(gone, item) })
 		if err := cfg.Set(key, kept); err != nil {
 			return "", err
 		}
-		return "Took " + strings.Join(gone, ", ") + " out. New sandboxes start without them.", nil
+		return "Removed " + strings.Join(gone, ", ") + ". New sandboxes will start without them.", nil
 	}
 }
 
-// Folders of this computer that hold keys, as places under the home folder
+// Home-relative credential folders checked in volume mounts.
 var keyFolders = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", filepath.Join(".config", "gcloud"), filepath.Join(".config", "gh")}
 
-// Sockets of the Docker daemon, through which a container starts others with every right of the computer
+// Host Docker socket paths that grant daemon control.
 var sockets = []string{"/var/run/docker.sock", "/run/docker.sock", "//./pipe/docker_engine", `\\.\pipe\docker_engine`}
 
-// hostOf returns the host folder in a volume spec: the text before the first colon, skipping a drive letter's colon
+// hostOf extracts the host path portion of a Docker volume spec, preserving Windows drive prefixes.
 func hostOf(volume string) string {
 	volume = strings.TrimSpace(volume)
 	at := strings.Index(volume, ":")
@@ -105,8 +103,7 @@ func hostOf(volume string) string {
 	return volume[:at]
 }
 
-// Volumes that hand the sandbox the Docker socket, the whole computer or the home folder, or the folders that hold keys, icebath's own
-// among them: a command the agent was tricked into reads them, or with the socket starts a container with every right of the computer
+// mounts flags volume mounts that expose the Docker socket, host root, home directory, or credential folders.
 func mounts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !used(cfg) {
 		return nil, nil
@@ -129,10 +126,10 @@ func mounts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	}
 	var out []security.Finding
 	if len(socket) > 0 {
-		out = append(out, security.Finding{Key: "socket", Severity: security.Critical, Title: "The sandbox is handed the Docker socket",
-			About: "Through it a command in the sandbox starts containers of its own with every right of this computer, so the sandbox holds " +
-				"nothing in.",
-			Fix:     "Take " + strings.Join(socket, ", ") + " out of Volumes in the settings of the Docker sandbox.",
+		out = append(out, security.Finding{Key: "socket", Severity: security.Critical, Title: "Sandbox mounts the Docker socket",
+			About: "Mounting the Docker socket lets commands inside the sandbox launch new containers with host-level access, bypassing " +
+				"isolation.",
+			Fix:     "Remove " + strings.Join(socket, ", ") + " from Volumes in Docker sandbox settings.",
 			Repairs: "Removes " + strings.Join(socket, ", ") + " from Volumes.", Repair: without(cfg, dockerconfig.Volumes, listed, socket)})
 	}
 	if len(wide) > 0 {
@@ -150,16 +147,15 @@ func mounts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return out, nil
 }
 
-// Flags of docker run that give the sandbox the rights of the computer, with a value after them or joined by an equals sign
+// Dangerous docker run flags that weaken or bypass container isolation.
 var escaping = regexp.MustCompile(`(?i)^(?:--privileged(?:=true)?|--(?:pid|net|network|ipc|uts|userns|cgroupns)=host|` +
 	`--cap-add=(?:all|sys_admin|sys_module|sys_ptrace|sys_rawio|dac_read_search|net_admin)|--device=.*|` +
 	`--security-opt=(?:seccomp[=:]unconfined|apparmor[=:]unconfined|label[=:]disable|no-new-privileges[=:]false))$`)
 
-// Flags that take their value as the next word
+// Flags that accept their value as the following argument.
 var valued = []string{"--pid", "--net", "--network", "--ipc", "--uts", "--userns", "--cgroupns", "--cap-add", "--device", "--security-opt"}
 
-// Flags added to docker run that take the sandbox's walls down: the privileged mode, the namespaces of the computer, rights of its kernel,
-// its devices, or its confinement turned off
+// flags detects docker run flags in ExtraArgs that grant host privileges, host namespaces, or disable confinement.
 func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !used(cfg) {
 		return nil, nil
@@ -187,23 +183,22 @@ func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if len(gone) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Critical, Title: "Flags of the sandbox take its walls down",
-		About: "Flags of the Docker sandbox hold " + strings.Join(gone, " ") + ", which give a command in it the rights of this computer, " +
-			"so the agent's commands are as free there as outside it.",
-		Fix:     "Take those out of Flags in the settings of the Docker sandbox.",
-		Repairs: "Removes " + strings.Join(gone, " ") + " out of Flags.",
+	return []security.Finding{{Severity: security.Critical, Title: "Sandbox flags disable container isolation",
+		About:   "Docker Flags include " + strings.Join(gone, " ") + ", granting host-level privileges or disabling confinement.",
+		Fix:     "Remove those flags from Flags in Docker sandbox settings.",
+		Repairs: "Removes " + strings.Join(gone, " ") + " from Flags.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(dockerconfig.ExtraArgs, kept); err != nil {
 				return "", err
 			}
-			return "Took " + strings.Join(gone, " ") + " out of Flags. New sandboxes start without them.", nil
+			return "Removed " + strings.Join(gone, " ") + " from Flags. New sandboxes will start without them.", nil
 		}}}, nil
 }
 
-// Words in the name of a variable that holds a secret
+// Pattern matching environment variable names likely to contain secrets.
 var secretName = regexp.MustCompile(`(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?|AUTH|SESSION|COOKIE)(?:_|$)`)
 
-// Variables of keys passed into the sandbox, which every command in it reads and can send anywhere
+// forward detects secret-like environment variables passed into the sandbox via ForwardEnv.
 func forward(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !used(cfg) {
 		return nil, nil
@@ -218,9 +213,8 @@ func forward(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "The sandbox is handed " + strings.Join(keys, ", "),
-		About: "Forwarded passes these variables into the Docker sandbox, so a command the agent was tricked into there reads the keys and " +
-			"sends them anywhere.",
-		Fix:     "Take them out of Forwarded, and give the sandbox keys made for it alone in Variables.",
-		Repairs: "Removes " + strings.Join(keys, ", ") + " out of Forwarded.", Repair: without(cfg, dockerconfig.ForwardEnv, listed, keys)}}, nil
+	return []security.Finding{{Severity: security.Medium, Title: "Sandbox receives forwarded secrets: " + strings.Join(keys, ", "),
+		About:   "Forwarded passes " + strings.Join(keys, ", ") + " into the Docker sandbox, exposing those secrets to any command run inside it.",
+		Fix:     "Remove them from Forwarded and set dedicated sandbox values in Variables.",
+		Repairs: "Removes " + strings.Join(keys, ", ") + " from Forwarded.", Repair: without(cfg, dockerconfig.ForwardEnv, listed, keys)}}, nil
 }

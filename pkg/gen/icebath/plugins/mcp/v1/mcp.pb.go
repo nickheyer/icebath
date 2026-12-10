@@ -24,7 +24,7 @@ const (
 
 type EventsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to read, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -67,34 +67,34 @@ func (x *EventsRequest) GetProfile() string {
 	return ""
 }
 
-// One subscription to an event of an MCP server: what it runs, where its results go, and how it stands
+// MCP server event subscription state and delivery configuration.
 type EventSubscription struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Its route, which names it in every change
+	// Unique subscription route identifier.
 	Route  string `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
 	Server string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
 	Event  string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
-	// Arguments it was made with, as JSON
+	// Subscription filter arguments as JSON.
 	Arguments    string `protobuf:"bytes,4,opt,name=arguments,proto3" json:"arguments,omitempty"`
 	Instructions string `protobuf:"bytes,5,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	// Places each run's result goes, a comma list
+	// Comma-separated list of delivery targets.
 	Deliver string                 `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created,proto3" json:"created,omitempty"`
-	// When its grant must be refreshed by, none for one that never ends or that was not granted yet
+	// Grant expiration timestamp; unset if non-expiring or not yet granted.
 	RefreshBefore *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=refresh_before,json=refreshBefore,proto3" json:"refresh_before,omitempty"`
-	// The last occurrence delivered, how many were, and the runs of them that failed in a row
+	// Last delivery timestamp, total deliveries, and consecutive failure count.
 	LastDelivery *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_delivery,json=lastDelivery,proto3" json:"last_delivery,omitempty"`
 	Deliveries   int32                  `protobuf:"varint,10,opt,name=deliveries,proto3" json:"deliveries,omitempty"`
 	Failures     int32                  `protobuf:"varint,11,opt,name=failures,proto3" json:"failures,omitempty"`
-	// Why it is paused: person or failures. Empty while it runs
+	// Pause reason ("person" or "failures"), or empty if active.
 	Paused string `protobuf:"bytes,12,opt,name=paused,proto3" json:"paused,omitempty"`
-	// Why its last refresh failed, the refreshes that failed in a row, and when it is tried again
+	// Last refresh error, consecutive retry count, and next retry timestamp.
 	Problem string                 `protobuf:"bytes,13,opt,name=problem,proto3" json:"problem,omitempty"`
 	Tries   int32                  `protobuf:"varint,14,opt,name=tries,proto3" json:"tries,omitempty"`
 	RetryAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"`
-	// How it stands in the words every page and command shows
+	// Human-readable status string.
 	State string `protobuf:"bytes,16,opt,name=state,proto3" json:"state,omitempty"`
-	// Its event and place were allowed for good, so the agent subscribes to them again without asking
+	// True if covered by a persistent grant allowing automatic resubscription.
 	Granted       bool `protobuf:"varint,17,opt,name=granted,proto3" json:"granted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -249,7 +249,7 @@ func (x *EventSubscription) GetGranted() bool {
 	return false
 }
 
-// An event of a server a user allowed the agent to subscribe to for good, delivered to a place
+// Persistent user grant allowing automatic subscription to a server event and delivery target.
 type EventGrant struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Server        string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
@@ -322,7 +322,7 @@ type EventsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Subscriptions []*EventSubscription   `protobuf:"bytes,1,rep,name=subscriptions,proto3" json:"subscriptions,omitempty"`
 	Grants        []*EventGrant          `protobuf:"bytes,2,rep,name=grants,proto3" json:"grants,omitempty"`
-	// Why servers can't deliver events to icebath now, a sentence, empty when they can
+	// Reason event delivery is currently unreachable, or empty if healthy.
 	Unreachable   string `protobuf:"bytes,3,opt,name=unreachable,proto3" json:"unreachable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -381,13 +381,12 @@ func (x *EventsResponse) GetUnreachable() string {
 
 type EventActionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose subscription, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Route   string `protobuf:"bytes,2,opt,name=route,proto3" json:"route,omitempty"`
-	// pause, resume, remove or forget
+	// Action: "pause", "resume", "remove", or "forget".
 	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	// The server and the event whose approval for good forget takes back while no route is named, such as one whose subscription was
-	// removed since
+	// Server and event name for revoking a persistent grant when route is empty.
 	Server        string `protobuf:"bytes,4,opt,name=server,proto3" json:"server,omitempty"`
 	Event         string `protobuf:"bytes,5,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -461,7 +460,7 @@ func (x *EventActionRequest) GetEvent() string {
 
 type EventActionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What was done, in a sentence
+	// Human-readable summary of the action taken.
 	Said          string          `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	Events        *EventsResponse `protobuf:"bytes,2,opt,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -512,7 +511,7 @@ func (x *EventActionResponse) GetEvents() *EventsResponse {
 	return nil
 }
 
-// Value an install asks for
+// Environment variable specification required for installation.
 type EnvSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -592,37 +591,36 @@ func (x *EnvSpec) GetDefault() string {
 type Server struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// stdio, http or sse
+	// Transport type: "stdio", "http", or "sse".
 	Transport string `protobuf:"bytes,2,opt,name=transport,proto3" json:"transport,omitempty"`
-	// connected, configured, connecting, failed, lazy, disabled or recycled
+	// Internal state: "connected", "configured", "connecting", "failed", "lazy", "disabled", or "recycled".
 	State   string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Error   string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
 	Tools   int32  `protobuf:"varint,5,opt,name=tools,proto3" json:"tools,omitempty"`
 	Enabled bool   `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Extension that ships it, empty for one the profile sets up
+	// Providing extension ID, or empty if user-configured.
 	Extension string   `protobuf:"bytes,7,opt,name=extension,proto3" json:"extension,omitempty"`
 	Oauth     bool     `protobuf:"varint,8,opt,name=oauth,proto3" json:"oauth,omitempty"`
 	SignedIn  bool     `protobuf:"varint,9,opt,name=signed_in,json=signedIn,proto3" json:"signed_in,omitempty"`
 	Url       string   `protobuf:"bytes,10,opt,name=url,proto3" json:"url,omitempty"`
 	Command   string   `protobuf:"bytes,11,opt,name=command,proto3" json:"command,omitempty"`
 	Args      []string `protobuf:"bytes,12,rep,name=args,proto3" json:"args,omitempty"`
-	// Names of the variables its env sets
+	// Environment variable names configured on the server.
 	Env []string `protobuf:"bytes,13,rep,name=env,proto3" json:"env,omitempty"`
-	// Values its settings name that are not set
+	// Unset variable names referenced by the server settings.
 	Missing []string `protobuf:"bytes,14,rep,name=missing,proto3" json:"missing,omitempty"`
-	// Tool filter: only the include names when included, otherwise all but the exclude names
+	// Tool filter mode and lists (allowlist when included is true, otherwise denylist).
 	Included bool     `protobuf:"varint,15,opt,name=included,proto3" json:"included,omitempty"`
 	Include  []string `protobuf:"bytes,16,rep,name=include,proto3" json:"include,omitempty"`
 	Exclude  []string `protobuf:"bytes,17,rep,name=exclude,proto3" json:"exclude,omitempty"`
 	Auth     string   `protobuf:"bytes,18,opt,name=auth,proto3" json:"auth,omitempty"`
-	// Settings as kept, JSON
+	// Stored server configuration as JSON.
 	Settings    string           `protobuf:"bytes,19,opt,name=settings,proto3" json:"settings,omitempty"`
 	Sampling    map[string]int32 `protobuf:"bytes,20,rep,name=sampling,proto3" json:"sampling,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Elicitation map[string]int32 `protobuf:"bytes,21,rep,name=elicitation,proto3" json:"elicitation,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	// How it stands in the words every page and command says it: Connected, Not connected, Connecting, Failed, Off, Needs values, Not signed
-	// in, Starts on first use or Resting until used
+	// Human-readable status label (e.g., "Connected", "Not connected", "Connecting", "Failed", "Off", "Needs values", "Not signed in", "Starts on first use", "Resting until used").
 	Shown string `protobuf:"bytes,22,opt,name=shown,proto3" json:"shown,omitempty"`
-	// Values its settings name as ${NAME}, those of the context left out
+	// User-configured ${NAME} variables referenced in settings, excluding built-in context variables.
 	Values        []string `protobuf:"bytes,23,rep,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -866,7 +864,7 @@ func (x *ListRequest) GetProfile() string {
 type ListResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Servers []*Server              `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
-	// Names of the values the profile keeps for its servers to read as ${NAME}, never their text
+	// Variable names stored in the profile for ${NAME} substitution (values omitted).
 	Kept          []string `protobuf:"bytes,2,rep,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -921,27 +919,27 @@ type Entry struct {
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	Source      string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// stdio or http
+	// Transport type: "stdio" or "http".
 	Transport string   `protobuf:"bytes,4,opt,name=transport,proto3" json:"transport,omitempty"`
 	Url       string   `protobuf:"bytes,5,opt,name=url,proto3" json:"url,omitempty"`
 	Command   string   `protobuf:"bytes,6,opt,name=command,proto3" json:"command,omitempty"`
 	Args      []string `protobuf:"bytes,7,rep,name=args,proto3" json:"args,omitempty"`
-	// none, api_key or oauth
+	// Authentication type: "none", "api_key", or "oauth".
 	Auth     string     `protobuf:"bytes,8,opt,name=auth,proto3" json:"auth,omitempty"`
 	Provider string     `protobuf:"bytes,9,opt,name=provider,proto3" json:"provider,omitempty"`
 	Requires []*EnvSpec `protobuf:"bytes,10,rep,name=requires,proto3" json:"requires,omitempty"`
-	// Values it asks for that have none yet
+	// Required variables that are not yet set.
 	Missing       []*EnvSpec `protobuf:"bytes,11,rep,name=missing,proto3" json:"missing,omitempty"`
 	Installed     bool       `protobuf:"varint,12,opt,name=installed,proto3" json:"installed,omitempty"`
 	Enabled       bool       `protobuf:"varint,13,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	PostInstall   string     `protobuf:"bytes,14,opt,name=post_install,json=postInstall,proto3" json:"post_install,omitempty"`
 	ConnectorSlug string     `protobuf:"bytes,15,opt,name=connector_slug,json=connectorSlug,proto3" json:"connector_slug,omitempty"`
-	// It clones a repository at install
+	// True if installed by cloning a git repository.
 	FromSource      bool     `protobuf:"varint,16,opt,name=from_source,json=fromSource,proto3" json:"from_source,omitempty"`
 	DefaultEnabled  []string `protobuf:"bytes,17,rep,name=default_enabled,json=defaultEnabled,proto3" json:"default_enabled,omitempty"`
 	DefaultExcluded []string `protobuf:"bytes,18,rep,name=default_excluded,json=defaultExcluded,proto3" json:"default_excluded,omitempty"`
 	HasOauthClient  bool     `protobuf:"varint,19,opt,name=has_oauth_client,json=hasOauthClient,proto3" json:"has_oauth_client,omitempty"`
-	// Why it can't be installed, and whether that is for needing a newer icebath
+	// Installation blocker message, and true if a newer icebath version is required.
 	Problem       string `protobuf:"bytes,20,opt,name=problem,proto3" json:"problem,omitempty"`
 	Future        bool   `protobuf:"varint,21,opt,name=future,proto3" json:"future,omitempty"`
 	Manifest      string `protobuf:"bytes,22,opt,name=manifest,proto3" json:"manifest,omitempty"`
@@ -1225,7 +1223,7 @@ type SaveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// JSON table
+	// Server configuration as a JSON object.
 	Settings      string `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1284,7 +1282,7 @@ func (x *SaveRequest) GetSettings() string {
 
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Why it was refused, nothing when it was kept
+	// Validation errors; empty if saved successfully.
 	Issues        []string `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1330,7 +1328,7 @@ func (x *SaveResponse) GetIssues() []string {
 type CheckRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// JSON table
+	// Server configuration as a JSON object.
 	Settings      string `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1428,7 +1426,7 @@ type RemoveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Its cloned files too
+	// Also deletes cloned source files.
 	Purge         bool `protobuf:"varint,3,opt,name=purge,proto3" json:"purge,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1629,11 +1627,11 @@ type ProbeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// JSON table to probe, the server's kept settings when empty
+	// Server configuration JSON to probe. Uses stored settings when empty.
 	Settings string `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
-	// Seconds a connect may take, the settings' when zero
+	// Connection timeout in seconds. Uses the configured default when 0.
 	ConnectTimeout float64 `protobuf:"fixed64,4,opt,name=connect_timeout,json=connectTimeout,proto3" json:"connect_timeout,omitempty"`
-	// Values the settings name, over the profile's own
+	// Variable overrides for ${NAME} placeholders.
 	Values        map[string]string `protobuf:"bytes,5,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1761,7 +1759,7 @@ type ProbeResponse struct {
 	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Tools []*ToolSummary         `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
 	Error string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	// config_rejected, config_invalid, auth_required, server_start_failed, missing_credentials or connect_failed
+	// Failure class: "config_rejected", "config_invalid", "auth_required", "server_start_failed", "missing_credentials", or "connect_failed".
 	Class         string           `protobuf:"bytes,4,opt,name=class,proto3" json:"class,omitempty"`
 	NextStep      string           `protobuf:"bytes,5,opt,name=next_step,json=nextStep,proto3" json:"next_step,omitempty"`
 	Prompts       *int32           `protobuf:"varint,6,opt,name=prompts,proto3,oneof" json:"prompts,omitempty"`
@@ -1869,10 +1867,10 @@ type SetFilterRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// include or exclude
+	// Filter mode: "include" or "exclude".
 	Mode   string   `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
 	Values []string `protobuf:"bytes,4,rep,name=values,proto3" json:"values,omitempty"`
-	// Drops the filter
+	// Removes the tool filter.
 	Clear         bool `protobuf:"varint,5,opt,name=clear,proto3" json:"clear,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2233,9 +2231,9 @@ func (x *SaveBearerRequest) GetToken() string {
 
 type SaveBearerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// JSON table of the headers
+	// Generated headers configuration as JSON.
 	Headers string `protobuf:"bytes,1,opt,name=headers,proto3" json:"headers,omitempty"`
-	// Name the token is kept under
+	// Variable name storing the token.
 	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2452,9 +2450,9 @@ func (x *GitInstallRequest) GetEntry() string {
 type GitInstallResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Dir   string                 `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
-	// What git and the bootstrap printed
+	// Combined git clone and bootstrap output.
 	Output string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
-	// Why it failed, and the class of the failure: git_missing, clone_failed or bootstrap_failed
+	// Failure message and class ("git_missing", "clone_failed", or "bootstrap_failed").
 	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	Class         string `protobuf:"bytes,4,opt,name=class,proto3" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2523,9 +2521,9 @@ type LoginRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// browser or device, the server's setting when empty
+	// OAuth flow type ("browser" or "device"). Uses the server default when empty.
 	Flow string `protobuf:"bytes,3,opt,name=flow,proto3" json:"flow,omitempty"`
-	// JSON table to sign in with in place of the kept settings, for a server not saved yet
+	// Unsaved server settings JSON to use for login instead of stored settings.
 	Settings      string `protobuf:"bytes,4,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2592,15 +2590,15 @@ func (x *LoginRequest) GetSettings() string {
 type LoginEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Link to open, and the code to enter there for a device sign in
+	// Authorization URL and device user code.
 	Link string `protobuf:"bytes,2,opt,name=link,proto3" json:"link,omitempty"`
 	Code string `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
-	// Where the browser comes back to
+	// OAuth redirect URI.
 	Redirect string `protobuf:"bytes,4,opt,name=redirect,proto3" json:"redirect,omitempty"`
 	Done     bool   `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
 	Error    string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
 	Tools    int32  `protobuf:"varint,7,opt,name=tools,proto3" json:"tools,omitempty"`
-	// It ended with no token
+	// True if the flow completed without obtaining a token.
 	NoToken       bool `protobuf:"varint,8,opt,name=no_token,json=noToken,proto3" json:"no_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2696,7 +2694,7 @@ type CallbackRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Pasted string                 `protobuf:"bytes,2,opt,name=pasted,proto3" json:"pasted,omitempty"`
-	// Profile the sign-in is of, the terminal's when empty
+	// Target profile. Defaults to the terminal profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2792,7 +2790,7 @@ func (*CallbackResponse) Descriptor() ([]byte, []int) {
 type CancelLoginRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile the sign-in is of, the terminal's when empty
+	// Target profile. Defaults to the terminal profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2881,7 +2879,7 @@ func (*CancelLoginResponse) Descriptor() ([]byte, []int) {
 type ReloadRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session asking, which must be of the profile
+	// Requesting session ID within the profile.
 	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3019,7 +3017,7 @@ type Target struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Action string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
-	// pending, initiated, connected, skipped, failed or not_connected
+	// Target state: "pending", "initiated", "connected", "skipped", "failed", or "not_connected".
 	State          string     `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Detail         string     `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	Instructions   string     `protobuf:"bytes,5,opt,name=instructions,proto3" json:"instructions,omitempty"`
@@ -3027,7 +3025,7 @@ type Target struct {
 	Required       []*EnvSpec `protobuf:"bytes,7,rep,name=required,proto3" json:"required,omitempty"`
 	Tools          []string   `protobuf:"bytes,8,rep,name=tools,proto3" json:"tools,omitempty"`
 	DiscoveryError string     `protobuf:"bytes,9,opt,name=discovery_error,json=discoveryError,proto3" json:"discovery_error,omitempty"`
-	// Sign in the link belongs to, which takes the address the browser ended on through Callback
+	// Login flow ID associated with connect_url for submitting redirect URLs via Callback.
 	Signin        string `protobuf:"bytes,10,opt,name=signin,proto3" json:"signin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3138,9 +3136,9 @@ type Operation struct {
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	Action  string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	// When the agent stops waiting and goes on with the servers it has
+	// Deadline after which the agent proceeds with available servers.
 	Deadline *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=deadline,proto3" json:"deadline,omitempty"`
-	// all_resolved, continue, deadline or interrupt once settled
+	// Resolution reason once resolved: "all_resolved", "continue", "deadline", or "interrupt".
 	Settled       string    `protobuf:"bytes,5,opt,name=settled,proto3" json:"settled,omitempty"`
 	Seq           int32     `protobuf:"varint,6,opt,name=seq,proto3" json:"seq,omitempty"`
 	Targets       []*Target `protobuf:"bytes,7,rep,name=targets,proto3" json:"targets,omitempty"`
@@ -3290,7 +3288,7 @@ func (x *WatchRequest) GetSession() string {
 type TargetAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// approved or skipped
+	// User decision: "approved" or "skipped".
 	Status        string            `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Env           map[string]string `protobuf:"bytes,3,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
@@ -3352,9 +3350,9 @@ type RespondRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Answers []*TargetAnswer        `protobuf:"bytes,2,rep,name=answers,proto3" json:"answers,omitempty"`
-	// Continue: settle with the targets as they stand
+	// True to settle immediately and continue with current targets.
 	Settle bool `protobuf:"varint,3,opt,name=settle,proto3" json:"settle,omitempty"`
-	// Profile the operation is of, the terminal's when empty
+	// Target profile. Defaults to the terminal profile when empty.
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3457,7 +3455,7 @@ func (*RespondResponse) Descriptor() ([]byte, []int) {
 type WakeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile the operation is of, the terminal's when empty
+	// Target profile. Defaults to the terminal profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3547,7 +3545,7 @@ type RetryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Names []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
-	// Profile the operation is of, the terminal's when empty
+	// Target profile. Defaults to the terminal profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3644,9 +3642,9 @@ type CallToolRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// JSON object
+	// Tool arguments as a JSON object.
 	Arguments string `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
-	// Folder the tool works in
+	// Working directory for tool execution.
 	Directory     string `protobuf:"bytes,4,opt,name=directory,proto3" json:"directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3766,9 +3764,9 @@ type ServeTool struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// JSON schema of the arguments
+	// JSON Schema for tool arguments.
 	Schema string `protobuf:"bytes,3,opt,name=schema,proto3" json:"schema,omitempty"`
-	// One of the agent's own tools rather than the bridge's
+	// True if this is a built-in agent tool rather than a bridge tool.
 	Agent         bool `protobuf:"varint,4,opt,name=agent,proto3" json:"agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3835,9 +3833,9 @@ func (x *ServeTool) GetAgent() bool {
 type ServeToolsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The agent's own tools too
+	// Includes built-in agent tools in addition to bridge tools.
 	Tools bool `protobuf:"varint,2,opt,name=tools,proto3" json:"tools,omitempty"`
-	// Runs the profile's shell hooks with the tools without asking for consent on first use
+	// Executes configured shell hooks automatically without prompting for consent.
 	AcceptHooks   bool `protobuf:"varint,3,opt,name=accept_hooks,json=acceptHooks,proto3" json:"accept_hooks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3950,7 +3948,7 @@ type BridgeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// JSON object
+	// Tool arguments as a JSON object.
 	Arguments     string `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

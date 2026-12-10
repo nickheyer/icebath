@@ -24,7 +24,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile it is of, the terminal's when empty
+	// Target profile name; defaults to the terminal's active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -67,7 +67,7 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
-// One kind of what is tracked
+// Aggregated disk usage for a single cleanup category.
 type Total struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Category      string                 `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
@@ -128,21 +128,21 @@ func (x *Total) GetSize() int64 {
 	return 0
 }
 
-// One tracked path and what a run does with it now
+// Tracked path and its current cleanup disposition.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// temp, test, research, download, chrome-profile, cron-output or other
+	// Category: "temp", "test", "research", "download", "chrome-profile", "cron-output", or "other".
 	Category string `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
 	Size     int64  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
 	Dir      bool   `protobuf:"varint,4,opt,name=dir,proto3" json:"dir,omitempty"`
-	// Whole days since it was tracked
+	// Elapsed full days since the path was tracked.
 	Days int32 `protobuf:"varint,5,opt,name=days,proto3" json:"days,omitempty"`
-	// auto, ask, keep, drop or gone
+	// Cleanup action due: "auto", "ask", "keep", "drop", or "gone".
 	Due string `protobuf:"bytes,6,opt,name=due,proto3" json:"due,omitempty"`
-	// Why it is dropped, empty for one that is not
+	// Drop reason, or empty if not marked for removal.
 	Why string `protobuf:"bytes,7,opt,name=why,proto3" json:"why,omitempty"`
-	// Tool that made it, manual for one a user tracked
+	// Creator tool name, or "manual" if added by the user.
 	By            string `protobuf:"bytes,8,opt,name=by,proto3" json:"by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -234,16 +234,16 @@ func (x *Item) GetBy() string {
 	return ""
 }
 
-// What one run did
+// Summary of a completed cleanup run.
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
-	// session_end, schedule or person
+	// Run trigger: "session_end", "schedule", or "person".
 	Why     string `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
 	Deleted int32  `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
 	Folders int32  `protobuf:"varint,4,opt,name=folders,proto3" json:"folders,omitempty"`
 	Freed   int64  `protobuf:"varint,5,opt,name=freed,proto3" json:"freed,omitempty"`
-	// What it left in place and stopped tracking, and why. Deletions that failed
+	// Paths preserved and untracked (with reasons), followed by failed deletion errors.
 	Kept          []string `protobuf:"bytes,6,rep,name=kept,proto3" json:"kept,omitempty"`
 	Errors        []string `protobuf:"bytes,7,rep,name=errors,proto3" json:"errors,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -331,15 +331,15 @@ func (x *Run) GetErrors() []string {
 
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Track and clean up is on
+	// Indicates whether automatic tracking and cleanup is enabled.
 	Enabled    bool     `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Categories []*Total `protobuf:"bytes,2,rep,name=categories,proto3" json:"categories,omitempty"`
 	Items      []*Item  `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
 	Freed      int64    `protobuf:"varint,4,opt,name=freed,proto3" json:"freed,omitempty"`
 	Deleted    int32    `protobuf:"varint,5,opt,name=deleted,proto3" json:"deleted,omitempty"`
-	// The last run, none before the first
+	// Most recent cleanup run, or unset before the first run.
 	Last *Run `protobuf:"bytes,6,opt,name=last,proto3" json:"last,omitempty"`
-	// When the schedule cleans next, none while it is off
+	// Next scheduled cleanup timestamp, or unset when scheduling is disabled.
 	Next          *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next,proto3" json:"next,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -516,7 +516,7 @@ type TrackRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Path    string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// One of the kinds, guessed when empty
+	// Category name; inferred automatically if empty.
 	Category      string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

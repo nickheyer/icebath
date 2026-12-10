@@ -1,6 +1,5 @@
-// Package detect reads shell commands for what they would do before they run: the hardline floor no approval lifts, the dangerous
-// commands that ask first, what a command carries, and the shell checks the approval gate builds on. Its rules are written in the regular
-// expression syntax of Python's re module, as upstream wrote them, and dialect turns each into the syntax regexp2 compiles
+// Package detect analyzes shell commands for hardline blocks, dangerous operations, carried payloads, and approval guards.
+// Rules use Python re syntax and are translated into regexp2 syntax by dialect.
 package detect
 
 import (
@@ -16,21 +15,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One rule: the pattern it matches, or the matcher that reads the text in its place where no linear pattern can, and what the command
-// is then flagged as
+// rule defines a pattern or custom linear-time matcher and its associated finding description.
 type rule struct {
 	pattern, description string
 	match                func(l shell.Lexer, text string) bool
 }
 
-// One rule ready to read commands with: its compiled pattern, or its matcher when the rule has no pattern
+// compiled holds a compiled regexp2 pattern or a custom matcher function.
 type compiled struct {
 	re          *regexp2.Regexp
 	description string
 	match       func(l shell.Lexer, text string) bool
 }
 
-// Rules compiled as upstream compiles them, case folded and with . reaching across lines
+// compile compiles rule patterns with case-insensitivity and single-line dot matching.
 func compile(rules []rule) []compiled {
 	out := make([]compiled, len(rules))
 	for i, r := range rules {
@@ -42,13 +40,13 @@ func compile(rules []rule) []compiled {
 	return out
 }
 
-// Whether the pattern matches anywhere in s
+// matches reports whether re matches anywhere in s.
 func matches(re *regexp2.Regexp, s string) bool {
 	ok, err := re.MatchString(s)
 	return err == nil && ok
 }
 
-// Inside of a regular expression class holding every character strs.Space rejects: Python's \S, written where a class holds it
+// nonSpaceClass builds the character-class complement of strs.Space (matching Python's \S inside [...]).
 var nonSpaceClass = func() string {
 	top := rune(0x1f)
 	for _, r := range unicode.White_Space.R16 {
@@ -82,25 +80,23 @@ var nonSpaceClass = func() string {
 	return b.String()
 }()
 
-// Python's word characters, letters, numbers and the underscore, as the inside of a class, and its \b and \B over them: regexp2's own \w
-// and \b count combining marks, connector punctuation and the zero width joiners as word characters and leave letter and other numbers out
+// Python word characters (letters, digits, underscore) and corresponding \b / \B boundaries;
+// regexp2's built-in \w includes combining marks and zero-width joiners while omitting non-decimal letter/number categories.
 const (
 	wordClass       = `\p{L}\p{N}_`
 	wordBoundary    = `(?:(?<=[` + wordClass + `])(?![` + wordClass + `])|(?<![` + wordClass + `])(?=[` + wordClass + `]))`
 	nonWordBoundary = `(?:(?<=[` + wordClass + `])(?=[` + wordClass + `])|(?<![` + wordClass + `])(?![` + wordClass + `]))`
 )
 
-// Pattern written for Python's re module, in the syntax regexp2 compiles and matching what Python matches there. Every possessive
-// quantifier (*+, ++, ?+, {m,n}+) becomes an atomic group around its atom, which keeps upstream's linear-time runs linear; (?P<name>
-// and (?P=name) take .NET's spellings; \Z is \z; {,n} is {0,n}; a \u or \U escape is a \x{...} escape; \s and \S read Python's blanks,
-// the U+001C to U+001F separators among them; \w, \W, \b and \B read Python's word characters; an escaped word character Python reads as itself is written bare; and a [ inside a class
-// or a { that opens no quantifier is escaped, so regexp2 never reads either as syntax Python does not have
+// dialect translates Python re syntax into equivalent regexp2 (.NET) syntax.
+// Possessive quantifiers become atomic groups, (?P<name> and (?P=name) convert to .NET syntax, \u/\U become \x{...},
+// and \s/\S/\w/\W/\b/\B match Python's Unicode semantics.
 func dialect(src string) string {
 	d := &dialectReader{src: src}
 	for d.i < len(d.src) {
 		d.sequence()
 		if d.i < len(d.src) {
-			// A ) that closes no group: Python refuses the pattern, and here it stays a literal
+			// Escape unmatched closing parens so regexp2 treats them as literals.
 			d.out = append(d.out, `\)`...)
 			d.i++
 		}
@@ -108,16 +104,16 @@ func dialect(src string) string {
 	return string(d.out)
 }
 
-// Translation of one pattern: the source, how far it is read, and what is written
+// dialectReader tracks state while translating a Python regex pattern.
 type dialectReader struct {
 	src string
 	i   int
 	out []byte
 }
 
-// Reads alternatives up to the ) that closes the group being read or the end of the pattern, leaving i on that )
+// sequence translates alternatives up to a closing ) or end of input.
 func (d *dialectReader) sequence() {
-	// Where the last atom starts in out, -1 when nothing before the next character can be repeated
+	// Byte offset in d.out of the last repeatable atom, or -1 if none.
 	last := -1
 	for d.i < len(d.src) {
 		c := d.src[d.i]
@@ -162,8 +158,7 @@ func (d *dialectReader) sequence() {
 	}
 }
 
-// Writes the quantifier q after the atom at last, lazy when a ? follows it and as an atomic group around the atom when a + does. A
-// quantifier with nothing to repeat is refused by Python and stays a literal here
+// repeat emits quantifier q after the atom at last, wrapping possessive quantifiers in atomic groups.
 func (d *dialectReader) repeat(last int, q string) {
 	if last < 0 {
 		d.out = append(d.out, '\\')
@@ -184,8 +179,7 @@ func (d *dialectReader) repeat(last int, q string) {
 	}
 }
 
-// The quantifier a { at i opens, as regexp2 spells it, and how many characters it takes: {m}, {m,}, {,n}, {m,n} or {,}. Nothing when
-// the { is a literal, as Python reads one that opens no quantifier
+// braces parses a {m}, {m,}, {,n}, {m,n}, or {,} quantifier at d.i, returning the regexp2 form and consumed byte count.
 func (d *dialectReader) braces() (string, int) {
 	j := d.i + 1
 	lo := j
@@ -213,8 +207,7 @@ func (d *dialectReader) braces() (string, int) {
 	return "{" + cmp.Or(low, "0") + "," + d.src[hi:j] + "}", j + 1 - d.i
 }
 
-// Reads the group at i and returns where the atom it makes starts in out: last for a comment, which leaves the atom before it the one a
-// quantifier repeats, and -1 for a setting of flags, which repeats nothing
+// group translates a parenthesized group at d.i and returns the output start offset of the resulting atom (or last for comments, -1 for flag setters).
 func (d *dialectReader) group(last int) int {
 	start := len(d.out)
 	rest := d.src[d.i:]
@@ -262,7 +255,7 @@ func (d *dialectReader) group(last int) int {
 		for j < len(rest) && strings.IndexByte("aiLmsux-", rest[j]) >= 0 {
 			j++
 		}
-		// Python's u is the default for text patterns, and regexp2 knows no such flag
+		// Python's (?u) flag is default for strings, and regexp2 omits it.
 		flags := strings.ReplaceAll(rest[2:j], "u", "")
 		if j < len(rest) && rest[j] == ')' {
 			if flags != "" && flags != "-" {
@@ -289,7 +282,7 @@ func (d *dialectReader) group(last int) int {
 	return start
 }
 
-// Reads the escape at i outside a class and returns where the atom it makes starts in out, -1 for an anchor such as \b or \A
+// escape translates an escape sequence outside a character class, returning its output start offset or -1 for anchors.
 func (d *dialectReader) escape() int {
 	start := len(d.out)
 	if d.i+1 >= len(d.src) {
@@ -332,7 +325,7 @@ func (d *dialectReader) escape() int {
 	return start
 }
 
-// Reads a [...] class at i, with Python's reading of its first ], of a [ inside it, and of \s, \S, \w and \W
+// class translates a [...] character class, handling leading ], nested [, and Python \s/\S/\w/\W escapes.
 func (d *dialectReader) class() {
 	open := len(d.out)
 	d.out = append(d.out, '[')
@@ -380,13 +373,11 @@ func (d *dialectReader) class() {
 			d.i += size
 		}
 	}
-	// A class Python refuses as unterminated, closed so the rest of the pattern still compiles
+	// Close unterminated character classes cleanly so remaining pattern tokens still compile.
 	d.closeClass(open, body, negated, nonWord)
 }
 
-// Closes the class whose [ is at open in out and whose items start at body. A class that held \W, the characters Python reads as no word
-// character, is written over wordClass: negated, the word characters less its other items; otherwise a character that is no word
-// character or one of its other items
+// closeClass finalizes a character class, expanding any \W items into equivalent wordClass expressions.
 func (d *dialectReader) closeClass(open, body int, negated, nonWord bool) {
 	if !nonWord {
 		d.out = append(d.out, ']')
@@ -409,8 +400,7 @@ func (d *dialectReader) closeClass(open, body int, negated, nonWord bool) {
 	}
 }
 
-// The escape at i that names one character, a back reference or a class regexp2 reads as Python does, as regexp2 spells it, with i
-// moved past all of it
+// charEscape translates a single-character, hex, octal, Unicode, or backreference escape and advances d.i past it.
 func (d *dialectReader) charEscape() string {
 	c := d.src[d.i+1]
 	switch {
@@ -429,12 +419,12 @@ func (d *dialectReader) charEscape() string {
 			return `\x` + digits
 		}
 	case c == '0':
-		// An octal escape: \0 and up to two more octal digits
+		// Octal escape: \0 plus up to two octal digits.
 		digits := d.run(d.i+2, 2, isOctal)
 		d.i += 2 + len(digits)
 		return `\0` + digits
 	case c >= '1' && c <= '9':
-		// A back reference to a group by its number, one or two digits
+		// Numeric backreference (1 or 2 digits).
 		digits := d.run(d.i+2, 1, isDecimal)
 		d.i += 2 + len(digits)
 		return `\` + string(c) + digits
@@ -442,14 +432,13 @@ func (d *dialectReader) charEscape() string {
 	r, size := utf8.DecodeRuneInString(d.src[d.i+1:])
 	d.i += 1 + size
 	if r >= utf8.RuneSelf || r == '_' {
-		// Python reads an escaped non-ASCII or underscore character as itself, where regexp2 refuses an escaped word character it does
-		// not know. Such a character is never syntax, so it is written bare
+		// Unescape non-ASCII and underscore literals since regexp2 rejects unknown escaped word characters.
 		return string(r)
 	}
 	return `\` + string(r)
 }
 
-// Up to n characters of the source from i that all pass ok
+// run returns up to n consecutive bytes from index i that satisfy ok.
 func (d *dialectReader) run(i, n int, ok func(byte) bool) string {
 	j := i
 	for j < len(d.src) && j-i < n && ok(d.src[j]) {

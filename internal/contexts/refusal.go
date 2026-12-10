@@ -12,45 +12,45 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Way a provider refused a request for its size, which a compression may cure
+// Refusal identifies why a provider rejected a request due to size, guiding compaction recovery.
 type Refusal string
 
 const (
-	// The request is over the model's context window
+	// Overflow indicates the request exceeded the model's context window.
 	Overflow = Refusal(provider.ReasonContextOverflow)
-	// The request body is over what the provider takes
+	// TooLarge indicates the request payload exceeded the provider's size limit.
 	TooLarge = Refusal(provider.ReasonPayloadTooLarge)
-	// A long request the account's tier does not cover without extra usage
+	// LongTier indicates a long request requires a higher-tier quota or extra usage.
 	LongTier = Refusal(provider.ReasonLongContextTier)
-	// A picture of the request is over what the provider takes
+	// ImageTooLarge indicates an attached image exceeded the provider's size or dimension limit.
 	ImageTooLarge = Refusal(provider.ReasonImageTooLarge)
 )
 
-// ErrExhausted ends a turn whose session can not be made to fit the model's context window, so later messages go to a new session
+// ErrExhausted signals that a session can no longer fit in the model's context window and must continue in a new session.
 var ErrExhausted = errors.New("The session no longer fits the model's context window.")
 
-// Size of the request a refusal is weighed against: its tokens, the model's window and its messages
+// Load summarizes request size against the model's window for classifying ambiguous provider errors.
 type Load struct {
 	Tokens   int
 	Window   int
 	Messages int
-	// Reasons reports a model that takes reasoning, whose dropped connection is a gateway cutting a long silence more often than a size
+	// Reasons indicates a reasoning model, where connection drops usually reflect gateway idle timeouts rather than size overflow.
 	Reasons bool
 }
 
-// Whether the session is large enough for a vague refusal to be read as one of its size
+// large reports whether the session exceeds share of the context window or absolute token/message thresholds.
 func (l Load) large(share float64, tokens, messages int) bool {
 	return l.Window > 0 && float64(l.Tokens) > float64(l.Window)*share ||
 		l.Window <= 256000 && (l.Tokens > tokens || l.Messages > messages)
 }
 
-// How the provider refused the request for its size, empty for a failure of anything else
+// Refused classifies err as a size-related Refusal given load, or returns "" for unrelated errors.
 func Refused(err error, load Load) Refusal {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok {
 		return ""
 	}
-	// A plugin's classification decides whether a compression may cure the failure, and how the size refused it
+	// Honor explicit plugin/hook Compress overrides before heuristic classification.
 	if failure.Compress != nil && !*failure.Compress {
 		return ""
 	}
@@ -62,13 +62,12 @@ func Refused(err error, load Load) Refusal {
 		return Overflow
 	}
 	switch {
-	// A failure no classifier read is weighed by its kind
+	// Fall back to Kind when Reason is unset.
 	case failure.Reason == "" && failure.Kind == provider.ErrContextOverflow && failure.StatusCode == 413:
 		return TooLarge
 	case failure.Reason == "" && failure.Kind == provider.ErrContextOverflow:
 		return Overflow
-	// The classifier does not know the session's size, so a dropped connection and a 400 that names nothing are read here as refusals of
-	// a session large enough
+	// Treat mid-stream disconnects and unexplained bare 400s on large sessions as likely overflow.
 	case severed(failure) && !load.Reasons && load.large(0.6, 120000, 200):
 		return Overflow
 	case bare(failure) && load.large(0.4, 80000, 80):
@@ -77,12 +76,12 @@ func Refused(err error, load Load) Refusal {
 	return ""
 }
 
-// Whether the provider's server dropped a connection that had opened with no answer, as the classifier read the failure
+// severed reports whether the server dropped an already-established connection without a response.
 func severed(failure *provider.APIError) bool {
 	return failure.StatusCode == 0 && failure.Reason == provider.ReasonTimeout && failure.Disconnected && !unopened(failure.Err)
 }
 
-// Whether the error is of a connection that never opened or of a TLS alert, which no size of a request causes
+// unopened reports whether err occurred before a connection was established or during a TLS alert.
 func unopened(err error) bool {
 	if errors.Is(err, http.ErrSchemeMismatch) {
 		return true
@@ -102,15 +101,14 @@ func unopened(err error) bool {
 	return false
 }
 
-// Whether the failure is a 400 that names nothing wrong: one no rule of the classifier read, or one no classifier read, with a message
-// of its own under 30 characters
+// bare reports whether failure is an unexplained HTTP 400 with a generic body message under 30 characters.
 func bare(failure *provider.APIError) bool {
 	if failure.StatusCode != 400 {
 		return false
 	}
 	switch failure.Reason {
 	case provider.ReasonFormat:
-		// A route that does not serve the model says what is wrong
+		// Route-level rejections indicate the model/route mismatch rather than payload size.
 		if !failure.Unexplained || failure.RouteRejects {
 			return false
 		}
@@ -124,8 +122,7 @@ func bare(failure *provider.APIError) bool {
 	return utf8.RuneCountInString(ownMessage(failure.Body)) < 30
 }
 
-// The message a refusal's body gives as its own: the error object's, the body's, a Bedrock proxy's, a FastAPI relay's detail. Empty when
-// it gives none
+// ownMessage extracts the provider error message from common JSON response body fields.
 func ownMessage(body map[string]any) string {
 	inner, _ := body["error"].(map[string]any)
 	args, _ := body["errorArgs"].(map[string]any)
@@ -144,7 +141,7 @@ func ownMessage(body map[string]any) string {
 	return ""
 }
 
-// The text of a JSON value, empty for null, false, zero and an empty object or list
+// textOf formats a JSON value as text, returning "" for null, false, zero, or empty containers.
 func textOf(value any) string {
 	switch v := value.(type) {
 	case string:

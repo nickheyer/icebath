@@ -11,42 +11,38 @@ import (
 	"unicode/utf8"
 )
 
-// NoteForm is the escape sequence that a terminal takes for a desktop notification.
+// NoteForm identifies the escape sequence format used for desktop notifications.
 type NoteForm int
 
 const (
-	// NoteNone marks a terminal without desktop notifications, so icebath sends nothing
+	// NoteNone disables desktop notifications.
 	NoteNone NoteForm = iota
-	// NoteOSC9 is the iTerm2 OSC 9 form, which alpha sends to every terminal: one line of text
+	// NoteOSC9 uses single-line iTerm2 OSC 9 notifications.
 	NoteOSC9
-	// NoteOSC777 is the rxvt OSC 777 notify form, which foot, WezTerm, Ghostty and VTE terminals take: a title and a body
+	// NoteOSC777 uses rxvt OSC 777 notifications with title and body.
 	NoteOSC777
-	// NoteOSC99 is the kitty OSC 99 form: a title and a body, both in base64 so that no character in them can break the sequence
+	// NoteOSC99 uses kitty OSC 99 notifications with base64-encoded title and body.
 	NoteOSC99
 )
 
-// Notifier describes how the terminal for a program takes desktop notifications. Form is the sequence form, Name is the terminal title,
-// and Warp is the Warp agent protocol version, or 0 when Warp does not render the agent payload.
+// Notifier configures desktop notification formatting and multiplexer wrapping for a terminal.
 type Notifier struct {
 	Form NoteForm
 	Name string
 	Warp int
-	// Tmux reports whether to wrap each sequence for tmux. tmux passes a wrapped sequence through to the outer terminal only while its
-	// allow-passthrough option is on.
+	// Tmux reports whether to wrap sequences for tmux passthrough.
 	Tmux bool
-	// Screen reports whether to wrap each sequence for GNU screen
+	// Screen reports whether to wrap sequences for GNU screen.
 	Screen bool
 }
 
-// warpBroken maps each Warp channel to its last release that advertised the agent protocol but did not render payloads. The release names
-// come from alpha.
+// warpBroken lists the last Warp client versions per channel that advertised agent protocol support without rendering it.
 var warpBroken = map[string]string{"stable": "v0.2026.03.25.08.24.stable_05", "preview": "v0.2026.03.25.08.24.preview_05"}
 
-// warpProtocol is the Warp agent protocol version that icebath speaks. warpVersion caps the advertised version at this value.
+// warpProtocol is the supported Warp agent notification protocol version.
 const warpProtocol = 1
 
-// NotifierOf identifies the terminal from the environment with Identify and picks the notification form for that terminal. An
-// unrecognized terminal gets OSC 9, the form that alpha sends, and takes its name from TERM_PROGRAM, then from TERM.
+// NotifierOf detects the terminal from getenv and selects its desktop notification format.
 func NotifierOf(getenv func(string) string) Notifier {
 	id := Identify(getenv)
 	n := Notifier{Tmux: id.Tmux, Screen: id.Screen, Name: id.Title()}
@@ -70,7 +66,7 @@ func NotifierOf(getenv func(string) string) Notifier {
 	return n
 }
 
-// firstSaid returns the first name that is not empty, or "this terminal" when every name is empty.
+// firstSaid returns the first non-empty string, or "this terminal".
 func firstSaid(names ...string) string {
 	for _, name := range names {
 		if name != "" {
@@ -80,10 +76,7 @@ func firstSaid(names ...string) string {
 	return "this terminal"
 }
 
-// warpVersion returns the Warp agent protocol version to speak with a Warp release that renders the agent payload, or 0 when the release
-// does not render it. It follows the alpha check: Warp must set WARP_CLIENT_VERSION and WARP_CLI_AGENT_PROTOCOL_VERSION, and releases that
-// advertised the protocol before they rendered it get 0. An advertised version that does not parse counts as 1, and the result never
-// exceeds warpProtocol.
+// warpVersion returns the Warp agent notification protocol version supported by the running Warp release, or 0 if unsupported.
 func warpVersion(getenv func(string) string) int {
 	client, advertised := getenv("WARP_CLIENT_VERSION"), getenv("WARP_CLI_AGENT_PROTOCOL_VERSION")
 	if client == "" || advertised == "" {
@@ -101,9 +94,7 @@ func warpVersion(getenv func(string) string) int {
 	return min(version, warpProtocol)
 }
 
-// Note is the content of a desktop notification: a title and one line of body text. For Warp it also carries the event, stop when a reply
-// ends and permission_request when the agent waits on the user, plus the session, the working folder and the project. ID is the identifier
-// that kitty uses to keep the notification parts together.
+// Note stores desktop notification content, optional Warp metadata, and a kitty notification ID.
 type Note struct {
 	Title, Body     string
 	Event, Session  string
@@ -111,14 +102,13 @@ type Note struct {
 	ID              string
 }
 
-// noteTitle and noteBody cap the characters in a notification title and body line. alpha uses the same bounds for the Warp detail.
+// noteTitle and noteBody cap notification title and body rune lengths.
 const (
 	noteTitle = 80
 	noteBody  = 200
 )
 
-// noteText puts text on one line for a notification. It turns every control character, line or paragraph separator and invalid byte into
-// a space, collapses runs of white space, and cuts text longer than most runes to most-3 runes plus three periods.
+// noteText sanitizes text to a single collapsed line truncated to at most most runes.
 func noteText(text string, most int) string {
 	text = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) || r == utf8.RuneError {
@@ -133,9 +123,7 @@ func noteText(text string, most int) string {
 	return text
 }
 
-// Sequence returns the escape sequences that make the terminal show note in its form, wrapped for tmux or GNU screen. It returns an empty
-// string for a terminal without notifications. Warp gets the alpha OSC 9 line and, when Warp renders the agent payload, that payload on
-// OSC 777.
+// Sequence formats note as terminal escape sequences wrapped for tmux or screen, or returns "" for NoteNone.
 func (n Notifier) Sequence(note Note) string {
 	title, body := noteText(note.Title, noteTitle), noteText(note.Body, noteBody)
 	var seqs []string
@@ -143,13 +131,13 @@ func (n Notifier) Sequence(note Note) string {
 	case NoteNone:
 		return ""
 	case NoteOSC9:
-		line := "icebath: " + strings.Join(said(title, body), " — ")
+		line := "icebath: " + strings.Join(said(title, body), " - ")
 		seqs = append(seqs, "\x1b]9;"+line+"\x07")
 		if n.Warp > 0 {
 			seqs = append(seqs, warpPayload(n.Warp, note, body))
 		}
 	case NoteOSC777:
-		// OSC 777 separates its parts with semicolons, so each semicolon in the title or the line becomes a comma
+		// Replace semicolons because OSC 777 uses them as field delimiters.
 		field := strings.NewReplacer(";", ",")
 		seqs = append(seqs, "\x1b]777;notify;"+field.Replace(firstSaid(title, "icebath"))+";"+field.Replace(body)+"\x07")
 	case NoteOSC99:
@@ -172,7 +160,7 @@ func (n Notifier) Sequence(note Note) string {
 	return out.String()
 }
 
-// said returns the parts that are not empty, in order.
+// said returns all non-empty strings from parts in order.
 func said(parts ...string) []string {
 	var out []string
 	for _, part := range parts {
@@ -183,8 +171,7 @@ func said(parts ...string) []string {
 	return out
 }
 
-// plainID keeps only the ASCII letters, digits, dashes and underscores in id, the characters that kitty allows in a notification
-// identifier.
+// plainID filters id to ASCII characters allowed in kitty notification IDs.
 func plainID(id string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_') {
@@ -194,9 +181,7 @@ func plainID(id string) string {
 	}, id)
 }
 
-// warpPayload builds the Warp agent notification on OSC 777 with the alpha payload: the protocol version, the agent, the event, the
-// session, the working folder, the project, which defaults to the folder name, and the line under the response key for a stop or under
-// the summary key for a permission request. The payload is ASCII-only JSON.
+// warpPayload builds the ASCII-encoded JSON payload for Warp's OSC 777 agent notification.
 func warpPayload(version int, note Note, line string) string {
 	key := "response"
 	if note.Event == "permission_request" {
@@ -224,7 +209,7 @@ func warpPayload(version int, note Note, line string) string {
 	return "\x1b]777;notify;warp://cli-agent;" + body.String() + "\x07"
 }
 
-// ascii rewrites every non-ASCII character in the JSON text as a \u escape, with a surrogate pair above U+FFFF, like the alpha payload.
+// ascii escapes non-ASCII runes in JSON text as \uXXXX (with surrogate pairs above U+FFFF).
 func ascii(text string) string {
 	var out strings.Builder
 	for _, r := range text {
@@ -241,15 +226,15 @@ func ascii(text string) string {
 	return out.String()
 }
 
-// Ignores reports whether the terminal has no desktop notification support.
+// Ignores reports whether desktop notifications are disabled.
 func (n Notifier) Ignores() bool { return n.Form == NoteNone }
 
-// FormName returns the notification form name that the status and doctor reports show.
+// FormName returns a human-readable description of the notification format.
 func (n Notifier) FormName() string {
 	switch n.Form {
 	case NoteOSC9:
 		if n.Warp > 0 {
-			return "OSC 9 and Warp's agent notifications"
+			return "OSC 9 and Warp agent notifications"
 		}
 		return "OSC 9"
 	case NoteOSC777:

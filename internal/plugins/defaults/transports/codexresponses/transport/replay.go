@@ -9,13 +9,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Characters of encrypted reasoning a token holds when the kind states no ratio of its own
+// cipherChars is the default character-to-token ratio for encrypted reasoning blobs.
 const cipherChars = 13.5
 
-// Replayed returns the tokens of reasoning each message of the request replays as this wire sends it, aligned with request.Messages, from
-// the body the request goes out as: the encrypted reasoning the endpoint, its model, the session's refusals and the rebuild around a
-// compaction checkpoint leave in. Readable reasoning is never sent, so a message whose blobs stay out costs nothing. nil for a request with
-// no messages, or one whose body can't be built
+// Replayed returns the reasoning token cost for each message in request based on which encrypted items are actually replayed.
 func (c *client) Replayed(ctx context.Context, request *provider.Request) []int {
 	if request == nil || len(request.Messages) == 0 {
 		return nil
@@ -27,11 +24,7 @@ func (c *client) Replayed(ctx context.Context, request *provider.Request) []int 
 	return p.replayCosts(request.Messages)
 }
 
-// Tokens of reasoning each of the messages replays in the body's input, aligned with them. A reasoning item of the input is the reply's
-// whose carrier holds its blob, the first such reply still unmatched. The provider bills a replayed item as input at the reasoning count
-// of the reply that made it, so a reply whose blobs all go out costs the count it was stamped with, one that sends only some of them the
-// share of the count their ciphertext holds, and one with no count its ciphertext at the kind's ratio. A compaction checkpoint costs
-// nothing: it is the provider's own state, which its usage prices
+// replayCosts computes per-message reasoning token costs by matching replayed reasoning items back to their source messages.
 func (p *prepared) replayCosts(messages []*sessionsv1.Message) []int {
 	ratio := cipherChars
 	for _, stated := range []float64{p.spec.CipherChars, p.hosted.CipherChars} {
@@ -84,8 +77,7 @@ func (p *prepared) replayCosts(messages []*sessionsv1.Message) []int {
 	return costs
 }
 
-// Rough tokens of the reasoning the body replays for the messages, which the body's own estimate prices at nothing since its ciphertext is
-// not what the provider bills
+// replayedTokens returns the total estimated reasoning tokens replayed across messages.
 func (p *prepared) replayedTokens(messages []*sessionsv1.Message) int {
 	total := 0
 	for _, cost := range p.replayCosts(messages) {

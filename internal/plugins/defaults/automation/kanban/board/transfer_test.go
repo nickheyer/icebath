@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The copy of a board an export scrubs, and the file of a board an import vets, are opened where they are when they lie in a folder whose
-// name holds ?, # or an escape: the scrub takes out what belongs to this computer and counts the rows, and the vetting passes a board's
-// file and refuses a database that is no board
+// TestScrubAndVetOpenAFileInAFolderOfAnyName verifies scrubCopy and vetCopy in directories containing URI-special characters.
 func TestScrubAndVetOpenAFileInAFolderOfAnyName(t *testing.T) {
 	ctx := t.Context()
 	b := testBoards(t)
@@ -42,13 +40,13 @@ func TestScrubAndVetOpenAFileInAFolderOfAnyName(t *testing.T) {
 	}
 	counts, err := scrubCopy(ctx, copied)
 	if err != nil {
-		t.Fatalf("the scrub of the copy at %s failed: %v", copied, err)
+		t.Fatalf("scrubCopy(%s) failed: %v", copied, err)
 	}
 	if counts["tasks"] != 1 {
-		t.Fatalf("the scrub counted %v; want the one task", counts)
+		t.Fatalf("scrubCopy counted %v; want 1 task", counts)
 	}
 	if n := rowsIn(t, copied, "subscriptions"); n != 0 {
-		t.Fatalf("the scrubbed copy keeps %d follows of this computer", n)
+		t.Fatalf("scrubbed copy retains %d subscriptions", n)
 	}
 	uri, err := sqlitex.URI(copied, "mode=ro")
 	if err != nil {
@@ -62,11 +60,10 @@ func TestScrubAndVetOpenAFileInAFolderOfAnyName(t *testing.T) {
 	err = db.QueryRowContext(ctx, `SELECT claim, session, status FROM tasks WHERE id = 't_1'`).Scan(&claim, &session, &status)
 	db.Close()
 	if err != nil || claim != "" || session != "" || status != Ready {
-		t.Fatalf("the scrubbed task holds claim %q, session %q, status %q, %v; want no claim or session and back in %s", claim, session,
-			status, err, Ready)
+		t.Fatalf("scrubbed task = (%q, %q, %q, %v); want empty claim/session and status %s", claim, session, status, err, Ready)
 	}
 	if err := vetCopy(ctx, copied); err != nil {
-		t.Fatalf("the vetting refused the board's file at %s: %v", copied, err)
+		t.Fatalf("vetCopy(%s) failed: %v", copied, err)
 	}
 	other := filepath.Join(oddFolder(t), "kanban.db")
 	uri, err = sqlitex.URI(other, "")
@@ -84,6 +81,6 @@ func TestScrubAndVetOpenAFileInAFolderOfAnyName(t *testing.T) {
 	}
 	db.Close()
 	if err := vetCopy(ctx, other); err == nil || !strings.Contains(err.Error(), "not an icebath board") {
-		t.Fatalf("the vetting of a database that is no board at %s answered %v; want it refused as no board", other, err)
+		t.Fatalf("vetCopy(%s) = %v; want error containing 'not an icebath board'", other, err)
 	}
 }

@@ -9,29 +9,28 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// recallHeld holds the revoke of each grant given for the seat of the member in bob's room, to be sent to the address given, as the
-// grants of a seat given again while they still served are held
+// recallHeld records held grant revocations for member in bob's room.
 func recallHeld(t *testing.T, h *remoteHouse, member, address string, grants ...string) {
 	t.Helper()
 	later := time.Now().Add(time.Hour)
 	for _, grant := range grants {
-		remoteFine(t, "holding the revoke of "+grant, h.runtime.store.HoldRevoke(t.Context(), h.found.ID, member, address, grant, later))
+		remoteFine(t, "holding revocation for "+grant, h.runtime.store.HoldRevoke(t.Context(), h.found.ID, member, address, grant, later))
 	}
 }
 
-// recallGiven gives bob's room up to the icebath install:near, as a peer that took it over at the epoch after the room's answers
+// recallGiven demotes bob's room to peer install:near at epoch+1.
 func recallGiven(t *testing.T, h *remoteHouse) {
 	t.Helper()
 	_, err := h.runtime.store.Demote(t.Context(), h.found.ID, "install:near", h.found.Epoch+1)
-	remoteFine(t, "giving bob's room up to another icebath", err)
+	remoteFine(t, "demoting bob's room", err)
 }
 
-// recallKept gives the revokes of bob's room by the grant each revokes: those due to be sent, and those held for the room
+// recallKept returns due and held revocations for bob's room indexed by grant string.
 func recallKept(t *testing.T, h *remoteHouse, what string) (map[string]room.Owed, map[string]room.Owed) {
 	t.Helper()
 	ctx := t.Context()
 	listed, err := h.runtime.store.DueRevokes(ctx, 8)
-	remoteFine(t, "reading the due revokes "+what, err)
+	remoteFine(t, "reading due revocations "+what, err)
 	due := map[string]room.Owed{}
 	for _, owed := range listed {
 		if owed.Room == h.found.ID {
@@ -39,7 +38,7 @@ func recallKept(t *testing.T, h *remoteHouse, what string) (map[string]room.Owed
 		}
 	}
 	listed, err = h.runtime.store.HeldRevokes(ctx, h.found.ID)
-	remoteFine(t, "reading the held revokes "+what, err)
+	remoteFine(t, "reading held revocations "+what, err)
 	held := map[string]room.Owed{}
 	for _, owed := range listed {
 		held[owed.Grant] = owed
@@ -47,74 +46,71 @@ func recallKept(t *testing.T, h *remoteHouse, what string) (map[string]room.Owed
 	return due, held
 }
 
-// recallUnlinked checks that bob's room keeps no link
+// recallUnlinked asserts that bob's room has zero remaining links.
 func recallUnlinked(t *testing.T, h *remoteHouse, what string) {
 	t.Helper()
 	links, err := h.runtime.store.Links(t.Context(), h.found.ID)
-	remoteFine(t, "reading the links of bob's room "+what, err)
+	remoteFine(t, "reading links for bob's room "+what, err)
 	if len(links) != 0 {
-		t.Errorf("the links of bob's room %s: expected none, got %v", what, links)
+		t.Errorf("links for bob's room %s: expected none, got %v", what, links)
 	}
 }
 
-// recallOwes reports whether this icebath owes or holds any grant revoke
+// recallOwes reports whether any grant revocation is currently owed or held.
 func recallOwes(t *testing.T, h *remoteHouse, what string) bool {
 	t.Helper()
 	owes, err := h.runtime.store.OwesRevokes(t.Context())
-	remoteFine(t, "asking whether a revoke is owed "+what, err)
+	remoteFine(t, "checking owed revocations "+what, err)
 	return owes
 }
 
-// The revokes held for a room are sent at once when its seats are taken back, more of them than are sent at a time included. One that
-// bob's icebath takes, or refuses as a grant it can't verify, is forgotten. One that fails, a refusal for a change of what the profile
-// may do among them, stays held with the failure counted, and waits for the room rather than for the look at the rooms until the links
-// of the room are retired with their grants owed. That makes it due at once, and the look sends it again
+// TestRetainedRevokesAreSentAtOnce verifies that Retained sends held revocations immediately, keeps failures held until links retire, and then promotes them to due revocations.
 func TestRetainedRevokesAreSentAtOnce(t *testing.T) {
-	t.Run("held revokes that land are forgotten and those that fail are due once the links are retired", func(t *testing.T) {
+	t.Run("successful held revocations drop while failures become due on link retirement", func(t *testing.T) {
 		far, sent := remoteRevokes(t)
 		h := remoteSeated(t, far.URL, room.LinkReady)
 		ctx := t.Context()
 		grant := h.linked(t).Grant
 		recallHeld(t, h, h.member.ID, far.URL, "fine", "gone", "down", "policy")
 		missed, err := h.runtime.Retained(ctx, h.found.ID)
-		remoteFine(t, "sending the held revokes", err)
-		remoteSame(t, "the held revokes that did not land", missed, 2)
+		remoteFine(t, "sending held revocations", err)
+		remoteSame(t, "failed held revocations", missed, 2)
 		for _, each := range []string{"fine", "gone", "down", "policy"} {
-			remoteSame(t, "the sends of the held "+each, sent(each), 1)
+			remoteSame(t, "send count for held "+each, sent(each), 1)
 		}
-		remoteSame(t, "the sends of the grant of bob's link while the room keeps it", sent(grant), 0)
-		due, held := recallKept(t, h, "once the held revokes were sent")
-		remoteSame(t, "the revokes due while the room keeps its links", len(due), 0)
-		remoteSame(t, "the revokes still held", len(held), 2)
+		remoteSame(t, "send count for active link grant", sent(grant), 0)
+		due, held := recallKept(t, h, "after sending held revocations")
+		remoteSame(t, "due revocations before link retirement", len(due), 0)
+		remoteSame(t, "remaining held revocations", len(held), 2)
 		for _, each := range []string{"down", "policy"} {
 			kept, ok := held[each]
-			remoteSame(t, "the held revoke of "+each+" kept", ok, true)
-			remoteSame(t, "the held revoke of "+each+" waits for the room", kept.Held, true)
-			remoteSame(t, "the failed sends the held revoke of "+each+" carries", kept.Attempts, 1)
+			remoteSame(t, "held revocation present for "+each, ok, true)
+			remoteSame(t, "held flag for "+each, kept.Held, true)
+			remoteSame(t, "attempt count for "+each, kept.Attempts, 1)
 		}
 		_, err = h.runtime.store.RetireLinks(ctx, h.found.ID, true, nil)
-		remoteFine(t, "retiring the links of bob's room with their grants owed", err)
-		due, held = recallKept(t, h, "once the links were retired")
-		remoteSame(t, "the revokes held once the links were retired", len(held), 0)
-		remoteSame(t, "the revokes due once the links were retired", len(due), 3)
+		remoteFine(t, "retiring links with owed revocations", err)
+		due, held = recallKept(t, h, "after link retirement")
+		remoteSame(t, "held revocations after retirement", len(held), 0)
+		remoteSame(t, "due revocations after retirement", len(due), 3)
 		for _, each := range []string{"down", "policy", grant} {
 			_, ok := due[each]
-			remoteSame(t, "a revoke due once the links were retired", ok, true)
+			remoteSame(t, "due revocation present for "+each, ok, true)
 		}
 		h.runtime.revokeOwed(ctx)
-		remoteSame(t, "the sends of down once it was due", sent("down"), 2)
-		remoteSame(t, "the sends of policy once it was due", sent("policy"), 2)
-		remoteSame(t, "the sends of the grant of bob's link once it was owed", sent(grant), 1)
-		remoteSame(t, "the sends of the held revoke that was taken", sent("fine"), 1)
-		remoteSame(t, "the sends of the held revoke refused as a grant that can't be verified", sent("gone"), 1)
+		remoteSame(t, "send count for down", sent("down"), 2)
+		remoteSame(t, "send count for policy", sent("policy"), 2)
+		remoteSame(t, "send count for retired link grant", sent(grant), 1)
+		remoteSame(t, "send count for accepted held grant", sent("fine"), 1)
+		remoteSame(t, "send count for rejected expired held grant", sent("gone"), 1)
 	})
-	t.Run("more held revokes than are sent at a time are each sent", func(t *testing.T) {
+	t.Run("more held revocations than batch size are all sent", func(t *testing.T) {
 		far, sent := remoteRevokes(t)
 		h := remoteSeated(t, far.URL, room.LinkReady)
 		ctx := t.Context()
 		missed, err := h.runtime.Retained(ctx, h.found.ID)
-		remoteFine(t, "sending the held revokes of a room that holds none", err)
-		remoteSame(t, "the held revokes that did not land of a room that holds none", missed, 0)
+		remoteFine(t, "sending empty held revocations", err)
+		remoteSame(t, "missed count when empty", missed, 0)
 		var grants []string
 		for _, member := range []string{"bob", "carol", "dave"} {
 			for i := range 4 {
@@ -124,89 +120,85 @@ func TestRetainedRevokesAreSentAtOnce(t *testing.T) {
 			}
 		}
 		if len(grants) <= revokesPerLook {
-			t.Fatalf("the held revokes: expected more than %d, got %d", revokesPerLook, len(grants))
+			t.Fatalf("held revocations: expected > %d, got %d", revokesPerLook, len(grants))
 		}
 		missed, err = h.runtime.Retained(ctx, h.found.ID)
-		remoteFine(t, "sending the held revokes", err)
-		remoteSame(t, "the held revokes that did not land", missed, 0)
+		remoteFine(t, "sending batched held revocations", err)
+		remoteSame(t, "missed count", missed, 0)
 		for _, each := range grants {
-			remoteSame(t, "the sends of the held "+each, sent(each), 1)
+			remoteSame(t, "send count for held "+each, sent(each), 1)
 		}
-		_, held := recallKept(t, h, "once every held revoke landed")
-		remoteSame(t, "the revokes still held once every one landed", len(held), 0)
+		_, held := recallKept(t, h, "after all held revocations succeeded")
+		remoteSame(t, "remaining held revocations", len(held), 0)
 	})
 }
 
-// Recall takes back the seats of a room this icebath gave up to another icebath: the revokes held for the room and the grant of every
-// link it keeps are sent to the icebaths of their members at once. When every one of them landed, a grant the member icebath refuses
-// as one it can't verify among them, the links are deleted and nothing is owed. When one did not, a held revoke or the revoke of a
-// link's grant, the links are dropped with every grant they held owed, the held revoke that failed is due with them, and the look at
-// the rooms sends each again. A room this icebath hosts keeps its seats
+// TestRecallTakesBackTheSeatsOfARoomGivenUp verifies that Recall revokes held grants and links on demoted rooms, queuing failures as owed revocations while refusing locally hosted rooms.
 func TestRecallTakesBackTheSeatsOfARoomGivenUp(t *testing.T) {
-	t.Run("every revoke lands", func(t *testing.T) {
+	t.Run("all revocations succeed", func(t *testing.T) {
 		far, sent := remoteRevokes(t)
 		h := remoteSeated(t, far.URL, room.LinkReady)
 		ctx := t.Context()
 		grant := h.linked(t).Grant
 		recallHeld(t, h, h.member.ID, far.URL, "fine", "gone")
 		recallGiven(t, h)
-		remoteFine(t, "taking back the seats of bob's room", h.runtime.Recall(ctx, h.found.ID))
-		remoteSame(t, "the sends of the grant of bob's link", sent(grant), 1)
-		remoteSame(t, "the sends of the held revoke that was taken", sent("fine"), 1)
-		remoteSame(t, "the sends of the held revoke refused as a grant that can't be verified", sent("gone"), 1)
-		recallUnlinked(t, h, "once every revoke landed")
-		if recallOwes(t, h, "once every revoke landed") {
-			t.Error("the revokes once every one landed: expected nothing owed, got a revoke owed")
+		remoteFine(t, "recalling seats", h.runtime.Recall(ctx, h.found.ID))
+		remoteSame(t, "send count for link grant", sent(grant), 1)
+		remoteSame(t, "send count for accepted held grant", sent("fine"), 1)
+		remoteSame(t, "send count for expired held grant", sent("gone"), 1)
+		recallUnlinked(t, h, "after recall succeeded")
+		if recallOwes(t, h, "after recall succeeded") {
+			t.Error("owed revocations after full recall: expected none")
 		}
 	})
-	t.Run("a link's grant the member icebath refuses as one it can't verify is done with", func(t *testing.T) {
+	t.Run("expired link grant is treated as done", func(t *testing.T) {
 		far, sent := remoteRevokes(t)
 		h := remoteSeated(t, far.URL, room.LinkReady)
 		ctx := t.Context()
 		kept := h.linked(t)
 		kept.Grant = "gone"
-		remoteFine(t, "keeping bob's link with a grant past its time", h.runtime.store.SaveLink(ctx, kept))
+		remoteFine(t, "saving expired grant link", h.runtime.store.SaveLink(ctx, kept))
 		recallGiven(t, h)
-		remoteFine(t, "taking back the seats of bob's room", h.runtime.Recall(ctx, h.found.ID))
-		remoteSame(t, "the sends of the grant past its time", sent("gone"), 1)
-		recallUnlinked(t, h, "once the grant past its time was refused")
-		if recallOwes(t, h, "once the grant past its time was refused") {
-			t.Error("the revokes once the grant past its time was refused: expected nothing owed, got a revoke owed")
+		remoteFine(t, "recalling seats", h.runtime.Recall(ctx, h.found.ID))
+		remoteSame(t, "send count for expired grant", sent("gone"), 1)
+		recallUnlinked(t, h, "after expired grant rejection")
+		if recallOwes(t, h, "after expired grant rejection") {
+			t.Error("owed revocations after expired grant rejection: expected none")
 		}
 	})
-	t.Run("a held revoke does not land", func(t *testing.T) {
+	t.Run("held revocation failure", func(t *testing.T) {
 		far, sent := remoteRevokes(t)
 		h := remoteSeated(t, far.URL, room.LinkReady)
 		ctx := t.Context()
 		grant := h.linked(t).Grant
 		recallHeld(t, h, h.member.ID, far.URL, "fine", "down")
 		recallGiven(t, h)
-		remoteFine(t, "taking back the seats of bob's room", h.runtime.Recall(ctx, h.found.ID))
+		remoteFine(t, "recalling seats", h.runtime.Recall(ctx, h.found.ID))
 		for _, each := range []string{grant, "fine", "down"} {
-			remoteSame(t, "the sends of a grant of bob's seat", sent(each), 1)
+			remoteSame(t, "send count for "+each, sent(each), 1)
 		}
-		recallUnlinked(t, h, "once a held revoke did not land")
-		due, held := recallKept(t, h, "once a held revoke did not land")
-		remoteSame(t, "the revokes still held once a held revoke did not land", len(held), 0)
-		remoteSame(t, "the revokes due once a held revoke did not land", len(due), 2)
+		recallUnlinked(t, h, "after held revocation failure")
+		due, held := recallKept(t, h, "after held revocation failure")
+		remoteSame(t, "held revocations remaining", len(held), 0)
+		remoteSame(t, "due revocations", len(due), 2)
 		owedLink, ok := due[grant]
-		remoteSame(t, "the grant of bob's link owed once a held revoke did not land", ok, true)
-		remoteSame(t, "where the revoke of the grant of bob's link is sent", owedLink.URL, far.URL)
+		remoteSame(t, "link grant queued as due", ok, true)
+		remoteSame(t, "link grant revocation URL", owedLink.URL, far.URL)
 		owedDown, ok := due["down"]
-		remoteSame(t, "the held revoke that did not land owed", ok, true)
-		remoteSame(t, "the failed sends the revoke that did not land carries", owedDown.Attempts, 1)
+		remoteSame(t, "failed held grant queued as due", ok, true)
+		remoteSame(t, "failed held grant attempts", owedDown.Attempts, 1)
 		if _, ok := due["fine"]; ok {
-			t.Error("the revokes due once a held revoke did not land: expected the held revoke that landed forgotten, got it owed")
+			t.Error("accepted held grant: expected forgotten, but found in due revocations")
 		}
 		h.runtime.revokeOwed(ctx)
-		remoteSame(t, "the sends of the grant of bob's link once it was owed", sent(grant), 2)
-		remoteSame(t, "the sends of down once it was owed", sent("down"), 2)
-		remoteSame(t, "the sends of the held revoke that landed", sent("fine"), 1)
-		if !recallOwes(t, h, "once the look sent the owed revokes") {
-			t.Error("the revoke of down, which failed again: expected it still owed, got nothing owed")
+		remoteSame(t, "send count for link grant after retry", sent(grant), 2)
+		remoteSame(t, "send count for down after retry", sent("down"), 2)
+		remoteSame(t, "send count for accepted held grant", sent("fine"), 1)
+		if !recallOwes(t, h, "after owed retry") {
+			t.Error("failed revocation down: expected still owed")
 		}
 	})
-	t.Run("the revoke of a link's grant does not land", func(t *testing.T) {
+	t.Run("link revocation failure", func(t *testing.T) {
 		far, sent := remoteRevokes(t)
 		away := closedAddress(t)
 		h := remoteSeated(t, away, room.LinkReady)
@@ -214,32 +206,32 @@ func TestRecallTakesBackTheSeatsOfARoomGivenUp(t *testing.T) {
 		grant := h.linked(t).Grant
 		recallHeld(t, h, h.member.ID, far.URL, "fine")
 		recallGiven(t, h)
-		remoteFine(t, "taking back the seats of bob's room", h.runtime.Recall(ctx, h.found.ID))
-		remoteSame(t, "the sends of the held revoke that was taken", sent("fine"), 1)
-		recallUnlinked(t, h, "once the revoke of a link's grant did not land")
-		due, held := recallKept(t, h, "once the revoke of a link's grant did not land")
-		remoteSame(t, "the revokes still held once the revoke of a link's grant did not land", len(held), 0)
-		remoteSame(t, "the revokes due once the revoke of a link's grant did not land", len(due), 1)
+		remoteFine(t, "recalling seats", h.runtime.Recall(ctx, h.found.ID))
+		remoteSame(t, "send count for accepted held grant", sent("fine"), 1)
+		recallUnlinked(t, h, "after link revocation failure")
+		due, held := recallKept(t, h, "after link revocation failure")
+		remoteSame(t, "held revocations remaining", len(held), 0)
+		remoteSame(t, "due revocations", len(due), 1)
 		owed, ok := due[grant]
-		remoteSame(t, "the grant of bob's link owed", ok, true)
-		remoteSame(t, "where the revoke of the grant of bob's link is sent", owed.URL, away)
+		remoteSame(t, "link grant queued as due", ok, true)
+		remoteSame(t, "link grant revocation URL", owed.URL, away)
 	})
-	t.Run("a room hosted here keeps its seats", func(t *testing.T) {
+	t.Run("locally hosted room keeps its seats", func(t *testing.T) {
 		far, sent := remoteRevokes(t)
 		h := remoteSeated(t, far.URL, room.LinkReady)
 		ctx := t.Context()
 		grant := h.linked(t).Grant
 		recallHeld(t, h, h.member.ID, far.URL, "fine")
 		err := h.runtime.Recall(ctx, h.found.ID)
-		if err == nil || !strings.Contains(err.Error(), "is hosted by this icebath") {
-			t.Errorf("taking back the seats of a room hosted here: expected the refusal that the room is hosted here, got %v", err)
+		if err == nil || !strings.Contains(err.Error(), "is hosted locally") {
+			t.Errorf("recalling locally hosted room: expected local-host error, got %v", err)
 		}
-		remoteSame(t, "the sends of the grant of bob's link", sent(grant), 0)
-		remoteSame(t, "the sends of the held revoke", sent("fine"), 0)
-		remoteSame(t, "the grant of bob's link kept", h.linked(t).Grant, grant)
-		due, held := recallKept(t, h, "of a room hosted here")
-		remoteSame(t, "the revokes due of a room hosted here", len(due), 0)
+		remoteSame(t, "send count for link grant", sent(grant), 0)
+		remoteSame(t, "send count for held grant", sent("fine"), 0)
+		remoteSame(t, "link grant unchanged", h.linked(t).Grant, grant)
+		due, held := recallKept(t, h, "for locally hosted room")
+		remoteSame(t, "due revocations", len(due), 0)
 		_, ok := held["fine"]
-		remoteSame(t, "the held revoke of a room hosted here kept", ok, true)
+		remoteSame(t, "held revocation preserved", ok, true)
 	})
 }

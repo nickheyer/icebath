@@ -12,28 +12,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a reply of the model with nothing in it is asked again: three times, once alone from Retry cost limit with the guard on
+// silentRow reports how empty model replies are retried and the cost threshold for limiting retries.
 func silentRow(cfg *config.Config) status.Row {
 	if !cfg.GetBool(agentconfig.EmptyGuard) {
-		return status.Row{Label: "Silent replies", Value: "Asked again three times, unguarded", Mark: status.Off}
+		return status.Row{Label: "Silent replies", Value: "Retried up to 3 times, unguarded", Mark: status.Off}
 	}
 	limit := cast.ToFloat64(cfg.Get(agentconfig.EmptyThreshold))
-	return status.Row{Label: "Silent replies", Value: fmt.Sprintf("Asked again three times, once alone from $%.2f a try", limit)}
+	return status.Row{Label: "Silent replies", Value: fmt.Sprintf("Retried up to 3 times, or once at $%.2f+ per attempt", limit)}
 }
 
-// How far /model reaches when told nothing, and the models picked for one reply in the sessions open now
+// reachRow reports default /model persistence and any active one-reply model overrides.
 func reachRow(cfg *config.Config, picked []server.Picked) status.Row {
-	row := status.Row{Label: "Model switches", Value: "Kept to the session"}
+	row := status.Row{Label: "Model switches", Value: "Session only"}
 	if cfg.GetBool(agentconfig.SaveSwitches) {
-		row.Value = "Saved to the profile"
+		row.Value = "Saved to profile"
 	}
 	if len(picked) > 0 {
-		row.Value += ", " + strs.Count(len(picked), "model") + " picked for one reply"
+		row.Value += ", " + strs.Count(len(picked), "model") + " selected for one reply"
 	}
 	for _, p := range picked {
 		value := p.Model + " for the next reply"
 		if p.Running {
-			value = p.Model + " for the reply running"
+			value = p.Model + " for the active reply"
 		}
 		row.Rows = append(row.Rows, status.Row{Label: p.Session, Value: value})
 	}

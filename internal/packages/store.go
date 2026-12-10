@@ -21,10 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Prefix of trees a publish could not delete, reclaimed by the next install or gc
+// Prefix for entries deferred for deletion because they were in use during publish.
 const setAside = ".reclaim-"
 
-// One folder of published entries, the archives they came from and a scratch area
+// store manages published package entries, cached archive downloads, and staging directories.
 type store struct {
 	home     string
 	root     string
@@ -55,7 +55,7 @@ func makeHomeDir(home, dir string) error {
 
 func (s *store) entry(name string) string { return filepath.Join(s.root, name) }
 
-// Fresh staging folder inside the store and its removal
+// scratch creates a temporary staging directory inside the store and returns a cleanup function.
 func (s *store) scratch() (string, func(), error) {
 	if err := makeHomeDir(s.home, s.root); err != nil {
 		return "", nil, err
@@ -67,7 +67,7 @@ func (s *store) scratch() (string, func(), error) {
 	return dir, func() { removeQuiet(dir) }, nil
 }
 
-// Renames a staged tree into place, keeping the entry a concurrent install published first
+// publish atomically moves staged to name, accepting an entry published concurrently.
 func (s *store) publish(staged, name string) error {
 	target := s.entry(name)
 	delay := 500 * time.Millisecond
@@ -84,10 +84,10 @@ func (s *store) publish(staged, name string) error {
 	return nil
 }
 
-// File whose lock a folder of the store or of a Python environment is changed under, by every process of the machine
+// Lock file guarding mutations to a store or Python environment root.
 const installLock = ".install.lock"
 
-// Takes the store's install lock, telling the user what it waits on after two seconds
+// lock acquires the store install lock, displaying a status message if another install is in progress.
 func (s *store) lock(r Reporter) (func(), error) {
 	if err := makeHomeDir(s.home, s.root); err != nil {
 		return nil, err
@@ -101,7 +101,7 @@ func (s *store) lock(r Reporter) (func(), error) {
 	return fsx.Lock(context.Background(), path, -1)
 }
 
-// Copies an archive the folder of archives carries to where its download would land, refusing one whose sha256 is not the pinned one
+// take copies a pre-fetched image archive to dest and verifies its SHA-256 digest.
 func (s *store) take(from, dest, sha string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
@@ -111,15 +111,13 @@ func (s *store) take(from, dest, sha string) error {
 	}
 	if got, err := fsx.Digest(dest); err != nil || got != strings.ToLower(sha) {
 		os.Remove(dest)
-		return Failure(filepath.Base(dest), "The archive "+from+" the image carries is not the one this build pins.",
-			"Pull the current image of icebath and make the container again.")
+		return Failure(filepath.Base(dest), "Image archive "+from+" does not match the pinned digest.",
+			"Pull the current icebath image and recreate the container.")
 	}
 	return nil
 }
 
-// Fetches pinned archives in the environment into the hash keyed cache with one progress for all of them, finished ones kept even when a
-// later one stops. An archive the folder of archives this process was given carries, as the image of icebath does, is taken from there,
-// its sha256 checked, and never asked of the network
+// fetch retrieves pinned artifacts into the hash-keyed cache, using local image archives before downloading.
 func (s *store) fetch(ctx context.Context, env httpx.Env, artifacts Archives, scratch string, progress Progress) ([]string, error) {
 	var sources []Source
 	for _, a := range artifacts {
@@ -141,7 +139,7 @@ func (s *store) fetch(ctx context.Context, env httpx.Env, artifacts Archives, sc
 				if err := s.take(from, dest, a.SHA256); err != nil {
 					return nil, err
 				}
-				// Published with the downloads below, as a download of it would be
+				// Published alongside downloaded entries below.
 				sources = append(sources, Source{URL: a.URL, Dest: dest, SHA256: a.SHA256})
 				continue
 			}
@@ -184,7 +182,7 @@ func (s *store) fetch(ctx context.Context, env httpx.Env, artifacts Archives, sc
 	return out, nil
 }
 
-// Deletes an entry, waiting out short holds, failing when its bytes survive every try
+// remove deletes an entry with retries for transient file locks.
 func (s *store) remove(name string, attempts int) error {
 	entry := s.entry(name)
 	for attempt := range attempts {
@@ -208,20 +206,20 @@ func (s *store) remove(name string, attempts int) error {
 	return nil
 }
 
-// Drops leftovers, renaming a tree still held aside so its place frees for the next publish
+// discard deletes an entry or renames it with setAside for later cleanup if still open.
 func (s *store) discard(name string) {
 	err := s.remove(name, 5)
 	if err == nil {
 		return
 	}
 	if rerr := os.Rename(s.entry(name), s.entry(setAside+strs.Random(16))); rerr != nil {
-		log.Warn().Msgf("could not remove or set aside %s: %s", name, err)
+		log.Warn().Msgf("could not remove or defer %s: %s", name, err)
 		return
 	}
-	log.Warn().Msgf("%s is still in use (%s), so it is set aside for the next install or for Clean in /programs", name, err)
+	log.Warn().Msgf("%s is in use (%s); deferred deletion until next install or Clean in /programs", name, err)
 }
 
-// Deletes the set aside trees nothing holds any more and counts them
+// reclaim deletes deferred setAside entries that are no longer locked and returns the count removed.
 func (s *store) reclaim() int {
 	items, _ := os.ReadDir(s.root)
 	removed := 0
@@ -233,7 +231,7 @@ func (s *store) reclaim() int {
 	return removed
 }
 
-// Digest of a tree from its sorted relative paths and contents, links by their text, desktop metadata and bytecode caches left out
+// treeDigest computes a deterministic SHA-256 over relative paths and contents, skipping desktop metadata and __pycache__.
 func treeDigest(root string) (string, error) {
 	type item struct{ rel, path string }
 	var items []item

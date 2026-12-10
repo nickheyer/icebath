@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A package found installed: the store holding its entry and the facts vouching for it
+// location pairs the package store with loaded facts for an installed package.
 type location struct {
 	store *store
 	facts *facts
@@ -33,17 +33,17 @@ func (l *location) entry(name string) string {
 	return l.store.entry(got.Entry)
 }
 
-// How a lookup judges what it finds
+// locating configures how located inspects an installed entry.
 type locating struct {
-	// Hash the entry again and run its checks
+	// Recompute tree digest and run verification checks.
 	verify bool
-	// Settle for an entry of an earlier pin
+	// Allow entries matching an earlier pin.
 	outdated bool
-	// Leave a lost executable bit alone
+	// Do not chmod missing executable permissions.
 	noHeal bool
 }
 
-// Store and facts holding the package at its current pin, at an earlier one when allowed, nil when it is not installed
+// located returns the store location for p on target if installed (optionally allowing outdated pins), or nil.
 func (h *Packages) located(p *Package, l *lockfile, target string, opts locating) (*location, error) {
 	s := h.store()
 	f, err := readFacts(s.root, false)
@@ -63,7 +63,7 @@ func (h *Packages) located(p *Package, l *lockfile, target string, opts locating
 			return nil, nil
 		}
 	}
-	// An entry of a Termux closure stands only while every library it links from the phone's Termux is still there
+	// A Termux entry is valid only while all its linked Termux libraries remain present.
 	if p.termux(target) && !termuxLinked(entry) {
 		return nil, nil
 	}
@@ -84,7 +84,7 @@ func (h *Packages) located(p *Package, l *lockfile, target string, opts locating
 	return nil, nil
 }
 
-// Puts back a lost executable bit, false when the binary may not or cannot be made runnable
+// heal restores executable permission bits on bin when allowed, returning false if unusable.
 func heal(bin string, allowed bool) bool {
 	if runtime.GOOS == "windows" || fsx.Executable(bin) {
 		return true
@@ -96,7 +96,7 @@ func heal(bin string, allowed bool) bool {
 	return os.Chmod(bin, st.Mode().Perm()|0o111) == nil && fsx.Executable(bin)
 }
 
-// Whether an entry still passes its checks and its tree matches the recorded digest
+// verified reports whether an installed entry passes verification and matches its recorded tree digest.
 func (h *Packages) verified(p *Package, got fact, s *store, target string) bool {
 	entry := s.entry(got.Entry)
 	if h.verify(p, entry, target) != "" || got.Digest == "" {
@@ -106,23 +106,23 @@ func (h *Packages) verified(p *Package, got fact, s *store, target string) bool 
 	return err == nil && digest == got.Digest
 }
 
-// A package found installed, as a feature asks for it
+// Installed describes an installed package entry.
 type Installed struct {
-	// Its store entry
+	// Store entry directory.
 	Path    string
 	Version string
-	// Its binary, empty for a package without one
+	// Binary path, empty if the package has no single binary.
 	Binary string
 }
 
-// The entry of an installed package at its current pin, an earlier one when allowed. nil when it is not installed, never installing
+// Installed returns metadata for an installed non-internal package without installing it.
 func (h *Packages) Installed(name string, outdated bool) (*Installed, error) {
 	p, err := h.Package(name)
 	if err != nil {
 		return nil, err
 	}
 	if p.Internal {
-		return nil, fmt.Errorf("%s is a tool the package manager uses itself, not a program features can ask for.", name)
+		return nil, fmt.Errorf("%s is an internal package manager tool and cannot be requested directly", name)
 	}
 	return h.installed(p, outdated)
 }
@@ -138,10 +138,10 @@ func (h *Packages) installed(p *Package, outdated bool) (*Installed, error) {
 	return &Installed{Path: entry, Version: got.Version, Binary: p.binary(entry, target)}, nil
 }
 
-// Installed uv or uvx launcher, empty when uv is not installed
+// UVLauncher returns the installed uv or uvx binary path, or "" if uv is not installed.
 func (h *Packages) UVLauncher(name string) (string, error) {
 	if name != "uv" && name != "uvx" {
-		return "", fmt.Errorf("%s is not a program that comes with uv. Ask for uv or uvx.", name)
+		return "", fmt.Errorf("%s is not a uv launcher; specify uv or uvx", name)
 	}
 	p, err := h.Package(UV)
 	if err != nil {
@@ -158,7 +158,7 @@ func (h *Packages) UVLauncher(name string) (string, error) {
 	return launcher, nil
 }
 
-// Why there is no build of a package for this machine, empty when there is one
+// Missing returns the incompatibility reason for name on the current target, or "" if supported.
 func (h *Packages) Missing(name string) (string, error) {
 	p, err := h.Package(name)
 	if err != nil {
@@ -172,31 +172,29 @@ func (h *Packages) LazyAllowed(cfg *config.Config) bool {
 	return cfg.GetBool(packagesconfig.LazyInstalls)
 }
 
-// Refusal of an install on demand the settings forbid, recorded in the receipt being written. Listed when Programs lists what it is about,
-// so it can be installed there by hand
+// refuseLazy records and returns an error when on-demand installation is disabled.
 func refuseLazy(ctx context.Context, name, what string, listed bool) *InstallError {
-	remedy := "Turn on Download when needed in /programs."
+	remedy := "Enable Download when needed in /programs."
 	if listed {
-		remedy = "Turn on Download when needed in /programs, or install " + name + " there."
+		remedy = "Enable Download when needed in /programs, or install " + name + " there."
 	}
-	err := Failure(name, "It needs "+what+", and downloads when needed are off.", remedy)
+	err := Failure(name, "Requires "+what+", and on-demand downloads are disabled.", remedy)
 	receiptOf(ctx).refuse(err.Error())
 	return err
 }
 
-// Consent asks whether a feature may install a program it lacks. It returns nil on a yes.
+// Consent prompts whether a feature may install a missing program, returning nil if approved.
 type Consent func(ctx context.Context, program, about string) error
 
-// consentKey is the context key of the Consent.
+// consentKey is the context key for Consent.
 type consentKey struct{}
 
-// WithConsent returns ctx carrying ask, which an install on first use calls before it downloads.
+// WithConsent attaches a Consent callback to ctx for on-demand installs.
 func WithConsent(ctx context.Context, ask Consent) context.Context {
 	return context.WithValue(ctx, consentKey{}, ask)
 }
 
-// agree asks once for each missing program, before anything downloads.
-// The question shows a program's download size where its pins record every archive's size.
+// agree prompts once per missing program before downloading, including total size when known.
 func agree(ctx context.Context, name string, missing []*Package, pins func(p *Package) Archives) error {
 	for _, p := range missing {
 		about := p.Name
@@ -225,42 +223,42 @@ func pinnedSize(archives Archives) int64 {
 	return total
 }
 
-// agreeTo asks before one program downloads, and refuses where nobody can answer.
+// agreeTo invokes the context's Consent callback for program, failing if none is available.
 func agreeTo(ctx context.Context, name, program, about string) error {
 	ask, _ := ctx.Value(consentKey{}).(Consent)
 	if ask == nil {
-		err := Failure(name, "It needs "+program+" installed, and no one was there to agree to the download.", "Install "+program+" in /programs.")
+		err := Failure(name, "Requires "+program+", and no consent handler is available to approve the download.", "Install "+program+" in /programs.")
 		receiptOf(ctx).refuse(err.Error())
 		return err
 	}
 	return ask(ctx, program, about)
 }
 
-// How one pin is installed
+// realizing configures realization of a pinned package into the store.
 type realizing struct {
-	// Steps as they go: download with bytes, unpack and verify
+	// Progress callback for download, unpack, and verify stages.
 	step func(stage string, done, total int64, label string)
-	// Raw coverage of the download, for a feature drawing its own progress
+	// Raw range coverage callback for custom progress UI.
 	progress Progress
-	// The store's install lock is held by the operation
+	// True when the caller already owns the store install lock.
 	held   bool
 	report Reporter
-	// Folder the whole output of a failed step is kept in, among the logs of the profile installing
+	// Directory for full failure logs under the active profile.
 	logs string
-	// Environment of its downloads: the proxy and authorities of the profile installing
+	// Environment used for downloads (proxy and TLS roots).
 	env httpx.Env
-	// Environment of the programs its build runs that work for the profile installing, such as npm fetching what a package needs
+	// Environment passed to child build processes.
 	child map[string]string
 }
 
-// Installs one pin into the store of this machine and records it in the store's facts
+// realize installs or verifies a pinned package into the store and updates facts.json.
 func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *facts, s *store, target string, opts realizing) (string, error) {
 	version, pinned := l.version(p.Name)
 	if !pinned && !p.termux(target) {
-		return "", Failure(p.Name, "No version of it is pinned.", "Pin one on its page in /programs.")
+		return "", Failure(p.Name, "No version is pinned.", "Pin one under its page in /programs.")
 	}
 	if reason := p.Missing(target); reason != "" {
-		return "", Failure(p.Name, fmt.Sprintf("It is not available for %s: %s", target, reason), "none")
+		return "", Failure(p.Name, fmt.Sprintf("Unsupported on %s: %s", target, reason), "none")
 	}
 	entryName := p.entryName(version, target)
 	entry := s.entry(entryName)
@@ -291,7 +289,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 		return "", err
 	}
 	s.reclaim()
-	// A Termux package with no closure pinned on this phone is never taken as installed by its version alone
+	// Require a pinned closure before treating a Termux package as installed.
 	if previous != nil && (len(artifacts) > 0 || !p.termux(target)) && f.installed(p.Name, s.root, &version, l.identity(p.Name, target)) &&
 		h.verified(p, *previous, s, target) {
 		if err := h.refreshEnv(p, f, s, entry, *previous, target); err != nil {
@@ -301,14 +299,14 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 		return entry, nil
 	}
 	if len(artifacts) == 0 && !p.termux(target) {
-		return "", Failure(p.Name, fmt.Sprintf("The pinned version %s has no download for %s.", version, target), "Pin another version on its page in /programs.")
+		return "", Failure(p.Name, fmt.Sprintf("Pinned version %s has no download for %s.", version, target), "Pin another version in /programs.")
 	}
 	scratch, cleanup, err := s.scratch()
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
-	// A Termux package installs the closure Termux's repository gives it now, which becomes this computer's pin when it is another
+	// On Termux, resolve the current repository closure and update the local pin if it changed.
 	var planned *closure
 	if p.termux(target) {
 		if planned, err = h.plan(ctx, opts.env, p, target, s, scratch, opts.report); err != nil {
@@ -329,7 +327,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 				return "", err
 			}
 		}
-		// The closure the repository gives is the one installed already, as after an update that found only the pin to write
+		// Check if the resolved closure matches the already-installed entry.
 		if previous != nil && f.installed(p.Name, s.root, &version, l.identity(p.Name, target)) && h.verified(p, *previous, s, target) {
 			if err := h.refreshEnv(p, f, s, entry, *previous, target); err != nil {
 				return "", err
@@ -356,7 +354,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 			reason, remedy = p.Repair(ctx, h, build.report, staged, target, reason)
 		}
 		if reason != "" {
-			return Failure(p.Name, "The downloaded copy did not pass its check: "+reason, remedy)
+			return Failure(p.Name, "Verification failed: "+reason, remedy)
 		}
 		err = h.publishEntry(p, s, staged, entry, previousEntry, target, func() error {
 			digest, err := treeDigest(entry)
@@ -389,16 +387,15 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 	return entry, nil
 }
 
-// A failure of an install as the user reads it: an install failure and a paused download as they are, anything else as the package's own
-// failure with the usual remedy, so one package that fails never stops the install of the others
+// installFailure wraps non-InstallError, non-Paused errors as an InstallError for package p.
 func installFailure(p *Package, err error) error {
 	if _, ok := errors.AsType[*InstallError](err); ok || IsDownload(err, Paused) {
 		return err
 	}
-	return &InstallError{Package: p.Name, Cause: "It could not be installed: " + err.Error(), Remedy: usualRemedy, Err: err}
+	return &InstallError{Package: p.Name, Cause: "Installation failed: " + err.Error(), Remedy: usualRemedy, Err: err}
 }
 
-// Fetches, unpacks, merges and stages a pin's archives, the user told of each step with the archive it is on
+// prepare downloads, extracts, merges, and stages all archives for a package build.
 func (h *Packages) prepare(ctx context.Context, p *Package, s *store, scratch string, artifacts Archives, build *Build, opts realizing) (string, error) {
 	label := func(i int) string {
 		if len(artifacts) > 1 {
@@ -462,7 +459,7 @@ func (h *Packages) prepare(ctx context.Context, p *Package, s *store, scratch st
 	return staged, err
 }
 
-// Records an entry's variables again when the declaration's changed, its digest still vouching for its bytes
+// refreshEnv updates recorded environment variables in facts.json when a package declaration changes.
 func (h *Packages) refreshEnv(p *Package, f *facts, s *store, entry string, previous fact, target string) error {
 	env := p.env(entry, target)
 	if f.env(p.Name, s.root).equal(env) {
@@ -472,7 +469,7 @@ func (h *Packages) refreshEnv(p *Package, f *facts, s *store, entry string, prev
 	return f.record(p.Name, previous, s.root)
 }
 
-// Publishes a staged tree, the entry it replaces kept to roll back to until the facts are committed
+// publishEntry atomically replaces entry with staged, rolling back if verification or commit fails.
 func (h *Packages) publishEntry(p *Package, s *store, staged, entry, previousEntry, target string, commit func() error) error {
 	keptLive := false
 	if fsx.Lexists(entry) {
@@ -493,7 +490,7 @@ func (h *Packages) publishEntry(p *Package, s *store, staged, entry, previousEnt
 			}
 		}
 		if reason := h.verify(p, entry, target); reason != "" {
-			return Failure(p.Name, "The installed copy did not pass its check: "+reason, "")
+			return Failure(p.Name, "Post-install verification failed: "+reason, "")
 		}
 		return commit()
 	}()
@@ -511,7 +508,7 @@ func (h *Packages) publishEntry(p *Package, s *store, staged, entry, previousEnt
 	return nil
 }
 
-// Puts the previous tree back, both kept until the rename lands
+// restore rolls back entry to previousEntry.
 func (h *Packages) restore(s *store, entry, previousEntry string) error {
 	displaced := s.entry(".displaced-" + strs.Random(16))
 	had := fsx.Lexists(entry)
@@ -534,7 +531,7 @@ func (h *Packages) restore(s *store, entry, previousEntry string) error {
 	return nil
 }
 
-// Finishes or undoes a publication an interrupted install left behind
+// settle completes or rolls back an interrupted publish from a prior run.
 func (h *Packages) settle(p *Package, s *store, entry, previousEntry string, previous *fact, target string) error {
 	if !fsx.IsDir(previousEntry) {
 		return nil
@@ -546,14 +543,14 @@ func (h *Packages) settle(p *Package, s *store, entry, previousEntry string, pre
 	return h.restore(s, entry, previousEntry)
 }
 
-// Releases the cached archives of a pin once its entry is published
+// dropDownloads deletes cached fetched archives for artifacts after publishing.
 func (s *store) dropDownloads(artifacts Archives) {
 	for _, a := range artifacts {
 		s.discard("fetch-" + a.SHA256)
 	}
 }
 
-// One command's hold on the store's install lock and what it already checked under it
+// operation tracks a shared store lock and already-verified packages across a batch command.
 type operation struct {
 	store   *store
 	release func()
@@ -580,28 +577,28 @@ func (o *operation) close() {
 	}
 }
 
-// How ensure installs
+// Ensuring configures Ensure.
 type Ensuring struct {
-	// Base environment of the runner and of what its install runs, the profile's own as its commands get it when nil
+	// Base environment for the runner and builds; defaults to the profile's spawned environment.
 	Base map[string]string
-	// A user asked for it, so the lazy install setting does not apply and the entries are checked again
+	// True for user-initiated operations; bypasses LazyInstalls and forces re-verification.
 	Explicit bool
-	// Steps of each package's install as they go
+	// Per-stage progress callback.
 	Step func(name, stage string, done, total int64, label string)
-	// Download coverage, for a feature drawing its own progress
+	// Download range coverage callback.
 	Progress Progress
-	// Where lock waits and build notes go
+	// Reporter for lock waits and status messages.
 	Report Reporter
 	op     *operation
 }
 
-// A package installed with what it needs, and the environment its programs run in
+// Runner bundles a verified package name with its composed runtime environment.
 type Runner struct {
 	Name string
 	Env  map[string]string
 }
 
-// Command run with the runner's environment, a bare name found on the runner's PATH
+// Command creates an exec.Cmd configured with the runner's environment and PATH lookup.
 func (r *Runner) Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, Lookup(name, r.Env), args...)
 	cmd.Env = proc.Environ(r.Env)
@@ -609,8 +606,7 @@ func (r *Runner) Command(ctx context.Context, name string, args ...string) *exec
 	return cmd
 }
 
-// Makes a package and what it needs match their pins, installing what is missing when allowed with its downloads made in the profile's
-// environment, and returns its runner. The profile of the settings uses it from then on, which keeps it on this computer while it does
+// Ensure verifies and (if allowed) installs name and its dependencies, records profile usage, and returns a Runner.
 func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, opts Ensuring) (*Runner, error) {
 	target := CurrentTarget()
 	chain, err := h.walk([]string{name}, target)
@@ -653,15 +649,14 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 		}
 		checked[key] = true
 	}
-	// A program the image pins is the image's own, never fetched in a running container, even once it went missing from where the image
-	// laid it out
+	// Image-pinned programs are built into the container image and are never downloaded at runtime.
 	var pinned []*Package
 	for _, p := range missing {
 		if h.pinnedBy(p.Name) == "" {
 			continue
 		}
 		if lost := h.Lost(p.Name); lost != "" {
-			return nil, Failure(p.Name, lost, "Pull the current image of icebath and make the container again.")
+			return nil, Failure(p.Name, lost, "Pull the current icebath image and recreate the container.")
 		}
 		pinned = append(pinned, p)
 	}
@@ -671,9 +666,9 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 		for i, p := range missing {
 			names[i] = p.Name
 		}
-		return nil, refuseLazy(ctx, name, strs.And(names)+" installed", !chain[len(chain)-1].Internal)
+		return nil, refuseLazy(ctx, name, strs.And(names), !chain[len(chain)-1].Internal)
 	}
-	// A feature in use asks before each download
+	// Prompt for consent on implicit (on-demand) installs.
 	if len(missing) > 0 && !opts.Explicit {
 		pins := func(p *Package) Archives {
 			if pinned := l.artifacts(p.Name, target); len(pinned) > 0 {
@@ -686,7 +681,7 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 		}
 	}
 	if len(missing) > 0 {
-		// What Program answered before is forgotten once the installs end, whichever way they end
+		// Invalidate cached Program lookup results after any install attempt.
 		defer h.forgetPrograms()
 		f, err := readFacts(s.root, false)
 		if err != nil {
@@ -704,14 +699,14 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 			}
 		}
 	}
-	// A feature ran it for the profile, while what an install, check or update of Programs installs is recorded by the install alone
+	// Record profile usage for feature-triggered ensures; explicit /programs commands manage choices directly.
 	if opts.op == nil && !chain[len(chain)-1].Internal {
 		h.uses(cfg, name)
 	}
 	return &Runner{Name: name, Env: h.EnvFor([]string{name}, base)}, nil
 }
 
-// Records a found entry's variables again when the declaration's changed
+// refreshFound updates recorded environment variables for an existing store entry if changed.
 func (h *Packages) refreshFound(p *Package, loc *location, got fact, target string, held bool, r Reporter) error {
 	entry := loc.store.entry(got.Entry)
 	if loc.facts.env(p.Name, loc.store.root).equal(p.env(entry, target)) {
@@ -733,8 +728,7 @@ func (h *Packages) refreshFound(p *Package, loc *location, got fact, target stri
 	return nil
 }
 
-// Environment of installed packages and what they need over base, the variables of this machine alone when nil, never installing and
-// skipping what is missing
+// EnvFor composes environment overrides for installed packages and their dependencies over base without installing.
 func (h *Packages) EnvFor(names []string, base map[string]string) map[string]string {
 	if base == nil {
 		base = proc.Machine()
@@ -742,7 +736,7 @@ func (h *Packages) EnvFor(names []string, base map[string]string) map[string]str
 	return compose(h.diffs(names), base)
 }
 
-// Recorded variables of the installed packages of names and their dependencies, dependencies first
+// diffs collects recorded Env entries for names and their dependencies in dependency order.
 func (h *Packages) diffs(names []string) []Env {
 	target := CurrentTarget()
 	l := h.lock()
@@ -764,7 +758,7 @@ func (h *Packages) diffs(names []string) []Env {
 	return diffs
 }
 
-// Variables over base, later ones winning, every PATH folder put first with the last package's first
+// compose merges Env entries over base, prepending PATH directories in precedence order.
 func compose(diffs []Env, base map[string]string) map[string]string {
 	env := make(map[string]string, len(base))
 	for k, v := range base {
@@ -794,7 +788,7 @@ func compose(diffs []Env, base map[string]string) map[string]string {
 	return env
 }
 
-// Key of PATH in an environment, as Windows spells it there
+// pathKey returns the case-accurate PATH variable name in env (needed on Windows).
 func pathKey(env map[string]string) string {
 	if runtime.GOOS == "windows" {
 		for k := range env {
@@ -806,7 +800,7 @@ func pathKey(env map[string]string) string {
 	return "PATH"
 }
 
-// PATH folders of every installed package that goes on PATH and whose dependencies are all installed, dependents first
+// storeDirs returns PATH directories for all installed non-internal packages with all dependencies installed.
 func (h *Packages) storeDirs() []string {
 	target := CurrentTarget()
 	l := h.lock()
@@ -860,8 +854,7 @@ func (h *Packages) storeDirs() []string {
 	return dirs
 }
 
-// PATH for the user's own commands: the folders of the installed packages behind the user's entries, so a tool the user installed wins,
-// and the package manager's Python just before the Windows Store alias folder whose python only opens the Store
+// Path appends installed store directories after user PATH entries, placing managed Python before any WindowsApps Store alias.
 func (h *Packages) Path(path string) string {
 	store := h.storeDirs()
 	if len(store) == 0 {
@@ -904,7 +897,7 @@ func (h *Packages) Path(path string) string {
 	return strings.Join(strs.Unique(slices.Concat(kept[:cut], early, kept[cut:], late)), string(os.PathListSeparator))
 }
 
-// The Windows app alias folder whose python.exe only opens the Store, a Store Python shipping python3.N.exe being real
+// storeAlias reports whether dir is the WindowsApps Store stub folder lacking a real python3.N.exe.
 func storeAlias(dir string) bool {
 	clean := filepath.Clean(dir)
 	if !strings.EqualFold(filepath.Base(clean), "WindowsApps") || !strings.EqualFold(filepath.Base(filepath.Dir(clean)), "Microsoft") {
@@ -914,8 +907,7 @@ func storeAlias(dir string) bool {
 	return len(found) == 0
 }
 
-// GitBash returns the bash from the package manager's Git for Windows, which runs shell commands on Windows. It is empty on other systems
-// or when Git for Windows is not installed.
+// GitBash returns the bash.exe path from managed Git for Windows, or "" if unavailable.
 func (h *Packages) GitBash() string {
 	if runtime.GOOS != "windows" {
 		return ""

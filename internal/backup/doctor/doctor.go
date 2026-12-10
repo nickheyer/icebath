@@ -19,13 +19,12 @@ type checks struct {
 	backup *backup.Backup
 }
 
-// Whether every database the features keep is whole, the snapshots and the archives read and hold what they say, and the folder of
-// archives takes them
+// Register adds doctor checks for feature databases, snapshots, archives, and the backup folder.
 func Register(host *doctor.Doctor, bk *backup.Backup) {
 	host.Register(checks{backup: bk})
 }
 
-// Longest the checks that read every database or a whole archive take
+// long bounds expensive full-database and full-archive verification checks.
 const long = 10 * time.Minute
 
 func (c checks) Checks(*config.Config) []doctor.Check {
@@ -37,8 +36,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// databases checks every feature database with SQLite's check and the feature's own check, and reports how each can be recovered. The
-// feature's own check reports a damaged database, so this check only reports whether a snapshot has a good copy, which Repair restores.
+// databases checks every feature database and reports whether a valid snapshot copy is available for repair.
 func (c checks) databases(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	found, err := c.backup.Check(ctx)
 	if err != nil {
@@ -51,22 +49,22 @@ func (c checks) databases(ctx context.Context, _ *config.Config) ([]doctor.Findi
 	for _, d := range found {
 		of := d.Title
 		if d.Profile != "" {
-			of += " of " + d.Profile
+			of += " (" + d.Profile + ")"
 		}
 		detail := filepath.Clean(d.Path) + ": " + d.Problem
 		if d.Copy != "" {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: "A good copy of " + of + " is in the snapshot " + d.Copy,
-				Detail: detail, Fix: "Repair restores it from that snapshot, keeping a copy of the damaged file beside it.", Key: d.Path,
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Valid copy of " + of + " is available in snapshot " + d.Copy,
+				Detail: detail, Fix: "Repair restores it from that snapshot while saving a copy of the damaged file nearby.", Key: d.Path,
 				Repair: c.mend(d.Path)})
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: of + " is damaged and no snapshot holds a good copy", Detail: detail,
-			Fix: "Repair it with its feature's own tool, or restore an archive that contains it in /backups.", Key: d.Path})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: of + " is damaged and no snapshot contains a valid copy", Detail: detail,
+			Fix: "Repair it using its feature tool, or restore an archive containing it in /backups.", Key: d.Path})
 	}
 	return out, nil
 }
 
-// Restores the damaged database at the path from the newest snapshot holding a good copy
+// mend returns a repair handler that restores the damaged database at path from the newest valid snapshot.
 func (c checks) mend(path string) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		found, err := c.backup.Mend(ctx, nil)
@@ -77,50 +75,49 @@ func (c checks) mend(path string) func(ctx context.Context) (string, error) {
 			switch {
 			case d.Path != path:
 			case d.Restored != "":
-				return "Restored " + filepath.Clean(path) + " from the snapshot " + d.Restored + ".", nil
+				return "Restored " + filepath.Clean(path) + " from snapshot " + d.Restored + ".", nil
 			case d.Failure != "":
-				return "", fmt.Errorf("%s could not be restored: %s", filepath.Clean(path), d.Failure)
+				return "", fmt.Errorf("Failed to restore %s: %s", filepath.Clean(path), d.Failure)
 			}
 		}
-		return filepath.Clean(path) + " is intact now.", nil
+		return filepath.Clean(path) + " is now intact.", nil
 	}
 }
 
-// Snapshots that do not read, are signed by no key that holds, or missed a database, and none kept at all
+// snapshots checks snapshot readability, signatures, completeness, and presence.
 func (c checks) snapshots(context.Context, *config.Config) ([]doctor.Finding, error) {
 	snapshots, err := c.backup.Snapshots()
 	if err != nil {
 		return nil, err
 	}
 	if len(snapshots) == 0 {
-		return []doctor.Finding{{Status: doctor.Warn, Text: "No snapshot is kept", Key: "none",
-			Fix: "Take a snapshot with /snapshot create, and keep On a schedule at Snapshot under Backups in /settings."}}, nil
+		return []doctor.Finding{{Status: doctor.Warn, Text: "No snapshots found", Key: "none",
+			Fix: "Create a snapshot with /snapshot create, and set Scheduled backup to Snapshot under Backups in /settings."}}, nil
 	}
 	var out []doctor.Finding
 	for _, s := range snapshots {
 		switch {
 		case s.Manifest == nil:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The snapshot " + s.ID + " is unreadable", Detail: s.Problem,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Snapshot " + s.ID + " is unreadable", Detail: s.Problem,
 				Fix: "Remove it in /snapshots.", Key: "unread:" + s.ID})
 		case s.Signer == backup.Forged:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The snapshot " + s.ID + " changed after it was taken",
-				Fix: "Remove it in /snapshots, and find out who else writes to icebath's folder.", Key: "forged:" + s.ID})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Snapshot " + s.ID + " was modified after creation",
+				Fix: "Remove it in /snapshots and investigate what else modified the icebath directory.", Key: "forged:" + s.ID})
 		}
 	}
 	newest := snapshots[0]
 	if newest.Manifest != nil && len(newest.Manifest.Failed) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The newest snapshot missed " + strs.Count(len(newest.Manifest.Failed),
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Newest snapshot missed " + strs.Count(len(newest.Manifest.Failed),
 			"file"), Detail: newest.Manifest.Failed[0], Key: "missed",
-			Fix: "Older snapshots are kept until one takes every file. Take another with /snapshot create once nothing writes the stores."})
+			Fix: "Older snapshots are retained until one captures every file. Create another with /snapshot create when stores are idle."})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(len(snapshots), "snapshot") + " kept, all intact"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(len(snapshots), "snapshot") + " retained, all intact"})
 	}
 	return out, nil
 }
 
-// archives reports unreadable archives and archives with a failing signature, with the newest one checked in full against its digests,
-// and a schedule that failed.
+// archives checks archive readability, signatures, full verification for the newest archive, and scheduled backup status.
 func (c checks) archives(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	archives, err := c.backup.Archives()
 	if err != nil {
@@ -133,8 +130,8 @@ func (c checks) archives(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: a.Name() + " is unreadable", Detail: a.Problem,
 				Fix: "Remove it in /backups, or move it out of " + filepath.Clean(c.backup.Folder()) + ".", Key: "unread:" + a.Name()})
 		case a.Signer == backup.Forged:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: a.Name() + " changed after it was signed",
-				Fix: "Remove it in /backups and take another.", Key: "forged:" + a.Name()})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: a.Name() + " was modified after signing",
+				Fix: "Remove it in /backups and create a new archive.", Key: "forged:" + a.Name()})
 		}
 	}
 	for _, a := range archives {
@@ -146,53 +143,53 @@ func (c checks) archives(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			return nil, err
 		}
 		if len(verdict.Problems) > 0 {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The newest archive is not whole", Detail: verdict.Problems[0],
-				Fix: "Take another with /backup create.", Key: "newest"})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Newest archive failed verification", Detail: verdict.Problems[0],
+				Fix: "Create a new archive with /backup create.", Key: "newest"})
 		}
 		break
 	}
 	if last, ok := c.backup.Last(); ok && last.Failure != "" {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The last scheduled backup failed", Detail: last.Failure, Key: "schedule",
-			Fix: "Check the backup folder under Backups in /settings, then run /backup create to test it."})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Last scheduled backup failed", Detail: last.Failure, Key: "schedule",
+			Fix: "Check the backup folder under Backups in /settings, then run /backup create to test."})
 	}
 	if len(archives) == 0 && cfg.GetString(backupconfig.Schedule) != backupconfig.Full {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "No archive is kept", Key: "none",
-			Fix: "Take a full backup with /backup create, or set On a schedule to Full archive under Backups in /settings."})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "No archives found", Key: "none",
+			Fix: "Create a full backup with /backup create, or set Scheduled backup to Full archive under Backups in /settings."})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(len(archives), "archive") + " kept, the newest whole"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(len(archives), "archive") + " retained, newest verified"})
 	}
 	return out, nil
 }
 
-// Whether the folder of archives takes a file, and whether its disk has room for another archive as big as the newest
+// folder verifies the backup directory is writable and has free space for at least one more archive.
 func (c checks) folder(context.Context, *config.Config) ([]doctor.Finding, error) {
 	dir := c.backup.Folder()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The backup folder can't be created", Detail: doctor.Said(err),
-			Fix: "Make " + dir + " writable by the user icebath runs as, or set Folder under Backups in /settings to another.",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Backup folder cannot be created", Detail: doctor.Said(err),
+			Fix: "Make " + dir + " writable by the icebath user, or change Folder under Backups in /settings.",
 			Key: "unwritable"}}, nil
 	}
 	probe, err := os.CreateTemp(dir, ".probe-")
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The backup folder is not writable", Detail: doctor.Said(err),
-			Fix: "Make " + dir + " writable by the user icebath runs as, or set Folder under Backups in /settings to another.",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Backup folder is not writable", Detail: doctor.Said(err),
+			Fix: "Make " + dir + " writable by the icebath user, or change Folder under Backups in /settings.",
 			Key: "unwritable"}}, nil
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	out := []doctor.Finding{{Status: doctor.Good, Text: "The backup folder is writable", Detail: filepath.Clean(dir)}}
+	out := []doctor.Finding{{Status: doctor.Good, Text: "Backup folder is writable", Detail: filepath.Clean(dir)}}
 	archives, err := c.backup.Archives()
 	if err != nil || len(archives) == 0 {
 		return out, nil
 	}
 	if free, _, ok := fsx.Disk(dir); ok && free < archives[0].Size {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The backup disk has no room for another archive",
-			Detail: fmt.Sprintf("%s free, the newest archive %s", strs.Size(float64(free)), strs.Size(float64(archives[0].Size))),
-			Fix:    "Free space on it, keep fewer archives under Backups in /settings, or set Folder to another disk.", Key: "room"})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Backup disk does not have enough space for another archive",
+			Detail: fmt.Sprintf("%s free, newest archive is %s", strs.Size(float64(free)), strs.Size(float64(archives[0].Size))),
+			Fix:    "Free disk space, lower retention limits under Backups in /settings, or move Folder to another disk.", Key: "room"})
 	}
 	if outside := c.backup.Folder(); !fsx.Within(fsx.Resolved(outside), fsx.Resolved(filepath.Dir(c.backup.SnapshotFolder()))) {
-		out[0].Detail = filepath.Clean(outside) + ", outside the settings folder"
+		out[0].Detail = filepath.Clean(outside) + ", outside settings directory"
 	}
 	return out, nil
 }

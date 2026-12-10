@@ -21,14 +21,13 @@ import (
 )
 
 const (
-	// Model turn standing in for one that never came between a tool result and a user's text
+	// interruptedTurn is inserted when a user message immediately follows a tool response without an intervening model turn.
 	interruptedTurn = "[The previous response was interrupted before it completed.]"
-	// Signature of a replayed tool call made by another provider, which Gemini then doesn't check
+	// skipSignature instructs Gemini to bypass thought-signature validation on replayed tool calls.
 	skipSignature = "skip_thought_signature_validator"
 )
 
-// Fields of a generateContent request whose refusal the wire reads itself, kept in Facts.Refused under these paths: the ids of replayed
-// function calls and of their responses, the pictures of a function response, and a JSON response format beside tools
+// Refusal field keys tracked in Facts.Refused for generateContent requests.
 const (
 	fieldCallIDs       = "contents.parts.functionCall.id"
 	fieldResponseIDs   = "contents.parts.functionResponse.id"
@@ -36,14 +35,13 @@ const (
 	fieldJSONWithTools = "generationConfig.responseMimeType+tools"
 )
 
-// shape says which of the fields a model may refuse a generateContent request carries, and whether the model takes back the thinking of
-// its replies as thought parts with their signatures, sending no signature Gemini skips, as Claude does through Antigravity.
+// shape controls optional generateContent fields and whether thought parts with signatures are replayed.
 type shape struct {
 	callIDs, responseIDs, responseParts, jsonWithTools bool
 	thoughts                                           bool
 }
 
-// shapeOf returns which of those fields a request for the model carries: each one until the provider refused it for the model.
+// shapeOf initializes shape from model facts.
 func shapeOf(facts provider.Facts) shape {
 	return shape{callIDs: facts.Sends(fieldCallIDs), responseIDs: facts.Sends(fieldResponseIDs), responseParts: facts.Sends(fieldResponseParts),
 		jsonWithTools: facts.Sends(fieldJSONWithTools)}
@@ -54,7 +52,7 @@ var toolChoiceModes = map[string]string{"auto": "AUTO", "required": "ANY", "none
 var finishReasons = map[string]string{"STOP": "stop", "MAX_TOKENS": "length", "SAFETY": "content_filter", "RECITATION": "content_filter",
 	"OTHER": "stop", "CONTINUATION": "length"}
 
-// Text of OpenAI content: a string, or the text parts of a list joined by lines
+// contentText extracts plain text from an OpenAI message content value.
 func contentText(content any) string {
 	switch c := content.(type) {
 	case nil:
@@ -81,7 +79,7 @@ func contentText(content any) string {
 	return string(raw)
 }
 
-// Gemini parts of OpenAI content: its text and its inline pictures
+// parts converts OpenAI message content into Gemini text and inlineData parts.
 func parts(content any) []any {
 	list, ok := content.([]any)
 	if !ok {
@@ -110,7 +108,7 @@ func parts(content any) []any {
 	return out
 }
 
-// inlineData part of an image or video part carrying a data URL, nil for any other
+// inline converts a base64 data-URL image or video part into a Gemini inlineData part.
 func inline(item map[string]any) map[string]any {
 	if item["type"] != "image_url" && item["type"] != "video_url" {
 		return nil
@@ -135,7 +133,7 @@ func inline(item map[string]any) map[string]any {
 	return map[string]any{"inlineData": map[string]any{"mimeType": mime, "data": base64.StdEncoding.EncodeToString(raw)}}
 }
 
-// Thought signature a replayed message or tool call carries in its extra_content, under google or at its top
+// signature extracts the Google thought signature from extra_content.
 func signature(holder map[string]any) string {
 	extra, _ := holder["extra_content"].(map[string]any)
 	sig := extra["google"]
@@ -160,7 +158,7 @@ func callID(call map[string]any) string {
 	return ""
 }
 
-// functionCall part of a replayed tool call, with its signature, or the one Gemini skips for a model that takes it
+// functionCall converts a chat tool call into a Gemini functionCall part with its thought signature.
 func functionCall(call map[string]any, ids, skips bool) map[string]any {
 	function, _ := call["function"].(map[string]any)
 	var args any = map[string]any{}
@@ -185,7 +183,7 @@ func functionCall(call map[string]any, ids, skips bool) map[string]any {
 	return part
 }
 
-// Whether a value holds a local $ref, which a schema has and a tool's result doesn't
+// schemaLike reports whether node contains a local JSON Schema $ref.
 func schemaLike(node any) bool {
 	switch v := node.(type) {
 	case map[string]any:
@@ -200,8 +198,7 @@ func schemaLike(node any) bool {
 	return false
 }
 
-// functionResponse part of a tool result, a result that isn't an object, or reads as a schema, sent as text. Its pictures go inside it until
-// the provider refuses them there
+// functionResponse converts a tool result message into a Gemini functionResponse part.
 func functionResponse(message map[string]any, names map[string]string, ids, pictures bool) map[string]any {
 	id := transport.Text(message["tool_call_id"])
 	name := names[id]
@@ -238,7 +235,7 @@ func answers(content map[string]any) bool {
 	return slices.ContainsFunc(list, func(p any) bool { part, _ := p.(map[string]any); return part["functionResponse"] != nil })
 }
 
-// Turns of one role in a row merged, a model turn put between a tool result and a user's text that follows it
+// alternate merges consecutive same-role turns and inserts an interrupted model turn between tool responses and user text.
 func alternate(contents []map[string]any) []map[string]any {
 	merged := []map[string]any{}
 	for _, content := range contents {
@@ -256,7 +253,7 @@ func alternate(contents []map[string]any) []map[string]any {
 	return merged
 }
 
-// Contents and system instruction of OpenAI messages
+// contents converts OpenAI chat messages into Gemini contents and systemInstruction.
 func contents(messages []any, shaped shape) ([]map[string]any, map[string]any) {
 	var system []string
 	var out []map[string]any
@@ -290,8 +287,7 @@ func contents(messages []any, shaped shape) ([]map[string]any, map[string]any) {
 			}
 			list = append(list, functionCall(call, shaped.callIDs, !shaped.thoughts))
 		}
-		// A model that takes its thinking back gets it first in the turn, with the signature it came with. Thinking without one is left out,
-		// since such a model refuses it
+		// Prepend signed thinking parts when the model accepts replayed thoughts; omit unsigned thoughts.
 		if role == "assistant" && shaped.thoughts {
 			if sig, reasoning := signature(message), transport.Text(message["reasoning_content"]); sig != "" && reasoning != "" {
 				list = append([]any{map[string]any{"thought": true, "text": reasoning, "thoughtSignature": sig}}, list...)
@@ -322,7 +318,7 @@ func contents(messages []any, shaped shape) ([]map[string]any, map[string]any) {
 	return alternate(out), instruction
 }
 
-// Function declarations of OpenAI tools, their parameters as clean gives them, nil when none names a function
+// declarations converts OpenAI tool definitions into Gemini functionDeclarations.
 func declarations(tools any, clean func(map[string]any) (string, map[string]any)) []any {
 	var list []any
 	switch t := tools.(type) {
@@ -357,7 +353,7 @@ func declarations(tools any, clean func(map[string]any) (string, map[string]any)
 	return []any{map[string]any{"functionDeclarations": decls}}
 }
 
-// Tool config of an OpenAI tool choice, nil when it names nothing Gemini takes
+// toolConfig converts an OpenAI tool_choice value into a Gemini toolConfig.
 func toolConfig(choice any) map[string]any {
 	switch c := choice.(type) {
 	case string:
@@ -373,7 +369,7 @@ func toolConfig(choice any) map[string]any {
 	return nil
 }
 
-// Whole number of a JSON value, false for anything that isn't one
+// whole parses an integer from a JSON value.
 func whole(v any) (int, bool) {
 	switch n := v.(type) {
 	case bool:
@@ -395,7 +391,7 @@ func whole(v any) (int, bool) {
 	return 0, false
 }
 
-// Thinking config in camel case from camel or snake keys, nil when nothing of it is valid
+// thinkingConfig normalizes thinking_config or thinkingConfig into camelCase keys.
 func thinkingConfig(raw any) map[string]any {
 	config, ok := raw.(map[string]any)
 	if !ok {
@@ -425,7 +421,7 @@ func thinkingConfig(raw any) map[string]any {
 	return out
 }
 
-// Whether thinking spends output tokens, which a request's cap then makes room for
+// roomForThinking reports whether thinking tokens share the output token budget.
 func roomForThinking(raw any) bool {
 	config := thinkingConfig(raw)
 	if include, ok := config["includeThoughts"].(bool); ok && !include {
@@ -436,8 +432,7 @@ func roomForThinking(raw any) bool {
 	return len(config) > 0 && !(budgeted && budget <= 0 && !level)
 }
 
-// Output cap of the request: the one it asks, the most the model writes when it asks none or when its thinking needs room above what it
-// asks, 0 to send none when no source states that most
+// maxOutput returns the maxOutputTokens cap, raising it to most when unset or when thinking needs headroom.
 func maxOutput(requested any, thinking any, most int) int {
 	n, _ := whole(requested)
 	if n <= 0 || roomForThinking(thinking) {
@@ -446,7 +441,7 @@ func maxOutput(requested any, thinking any, most int) int {
 	return n
 }
 
-// Generation fields of an OpenAI response format: JSON output, with its schema when it gives one
+// jsonOutput converts OpenAI response_format into Gemini MIME type and schema fields.
 func jsonOutput(format any, jsonSchema bool) map[string]any {
 	f, ok := format.(map[string]any)
 	if !ok || f["type"] != "json_object" && f["type"] != "json_schema" {
@@ -466,8 +461,7 @@ func jsonOutput(format any, jsonSchema bool) map[string]any {
 	return map[string]any{"responseMimeType": "application/json", "responseSchema": schema.Gemini(shape)}
 }
 
-// Parameters of a tool as the field a request sends them in takes them: a whole JSON schema in parametersJsonSchema, Gemini's subset in
-// parameters, or the strict core in parameters a Code Assist model asks for
+// cleaner returns a parameter-cleaning function producing either parameters or parametersJsonSchema.
 func cleaner(jsonSchema bool, schemas provider.Schemas) func(map[string]any) (string, map[string]any) {
 	return func(params map[string]any) (string, map[string]any) {
 		switch {
@@ -480,8 +474,7 @@ func cleaner(jsonSchema bool, schemas provider.Schemas) func(map[string]any) (st
 	}
 }
 
-// generateContent body of a chat completions body for the model, with what the provider refused for it left out, its thinking given
-// back as thought parts when thoughts is set, and its tools' schemas as the model takes them
+// generateBody translates a Chat Completions request body into a Gemini generateContent body.
 func generateBody(body map[string]any, facts provider.Facts, jsonSchema, thoughts bool, schemas provider.Schemas) map[string]any {
 	shaped := shapeOf(facts)
 	shaped.thoughts = thoughts
@@ -495,7 +488,7 @@ func generateBody(body map[string]any, facts provider.Facts, jsonSchema, thought
 	tools := declarations(body["tools"], cleaner(jsonSchema, schemas))
 	config := toolConfig(body["tool_choice"])
 	out := map[string]any{"contents": turns}
-	// The tier asked for, at the top of the body, as the Gemini API's flex and priority guides send it
+	// Keep service_tier at the top level for Gemini flex and priority tiers.
 	if tier, _ := body["service_tier"].(string); tier != "" {
 		out["service_tier"] = tier
 	}
@@ -549,9 +542,9 @@ func generateBody(body map[string]any, facts provider.Facts, jsonSchema, thought
 	forced := calling["mode"] == "ANY"
 	if len(output) > 0 && (forced || len(tools) > 0 && !shaped.jsonWithTools) {
 		if forced {
-			log.Debug().Msg("A JSON response format was left out, because the tool choice forces a function call")
+			log.Debug().Msg("Omitted JSON response format because tool_choice forces a function call")
 		} else {
-			log.Debug().Msg("A JSON response format was left out, because the provider refuses it beside tools for the model")
+			log.Debug().Msg("Omitted JSON response format because the model refuses it alongside tools")
 		}
 		output = map[string]any{}
 	}
@@ -562,7 +555,7 @@ func generateBody(body map[string]any, facts provider.Facts, jsonSchema, thought
 	return out
 }
 
-// extra_content carrying a part's thought signature, nil without one
+// extraOf wraps a part's thoughtSignature into extra_content.
 func extraOf(part map[string]any) map[string]any {
 	if sig := transport.Text(part["thoughtSignature"]); sig != "" {
 		return map[string]any{"google": map[string]any{"thought_signature": sig}}
@@ -570,7 +563,7 @@ func extraOf(part map[string]any) map[string]any {
 	return nil
 }
 
-// Id of a function call, its own or a new one
+// newCallID returns the function call's ID or generates a new one.
 func newCallID(fc map[string]any) string {
 	if id := transport.Text(fc["id"]); id != "" {
 		return id
@@ -578,7 +571,7 @@ func newCallID(fc map[string]any) string {
 	return "call_" + strs.Random(6)
 }
 
-// Arguments of a function call as JSON text, keys sorted, an empty object for none
+// callArguments marshals a function call's args map to JSON, defaulting to "{}".
 func callArguments(fc map[string]any) string {
 	args := fc["args"]
 	if args == nil {
@@ -596,7 +589,7 @@ func count(meta map[string]any, key string) int {
 	return n
 }
 
-// OpenAI usage of usageMetadata, the thoughts counted as completion
+// usage converts Gemini usageMetadata into OpenAI usage counts, including thinking tokens in completion_tokens.
 func usage(meta map[string]any) map[string]any {
 	reasoning := count(meta, "thoughtsTokenCount")
 	out := map[string]any{"prompt_tokens": float64(count(meta, "promptTokenCount")),
@@ -635,20 +628,19 @@ func candidate(payload map[string]any) map[string]any {
 	return first
 }
 
-// One streamed tool call across the events and hops of a turn
+// slot tracks incremental state for one streamed function call.
 type slot struct {
 	index int
 	id    string
 	last  string
 }
 
-// Tool call slots of a turn in the order they opened, by the provider's call id or the call's place, and whether the signature of a
-// thought part is kept, for a model that takes its thinking back with it
+// slots tracks streamed tool calls across a turn and stores stripped schema placeholders.
 type slots struct {
 	keys     []string
 	slots    map[string]*slot
 	thoughts bool
-	// Declared parameters of the tools whose schemas were given required stand-ins, by name, taken back out of their calls
+	// Tool parameter schemas containing placeholder fields to strip from call arguments.
 	placed map[string]map[string]any
 }
 
@@ -661,7 +653,7 @@ func (s *slots) set(key string, sl *slot) {
 	s.slots[key] = sl
 }
 
-// Slot of a streamed function call: the provider's id, otherwise its place, name and signature, a resend extending its own slot
+// of finds or allocates the streaming slot for a function call part.
 func (s *slots) of(fc, part map[string]any, at int, args string) (string, *slot) {
 	if id := transport.Text(fc["id"]); id != "" {
 		key := "id:" + id
@@ -692,8 +684,7 @@ func chunk(model string, delta map[string]any, finish string) map[string]any {
 	return envelope(model, "chat.completion.chunk", choice, nil)
 }
 
-// Chat completion chunks of one Gemini stream event. An event without candidates whose prompt feedback names a block reason is the
-// provider's safety filter refusing the prompt, which no reply follows, and gives the stream error with CodePromptBlocked
+// translate converts a single Gemini stream event into Chat Completion chunk payloads, or returns a prompt-blocked StreamError.
 func translate(event map[string]any, model string, s *slots) ([]map[string]any, error) {
 	if list, _ := event["candidates"].([]any); len(list) == 0 {
 		return nil, blocked(event)
@@ -758,36 +749,35 @@ func translate(event map[string]any, model string, s *slots) ([]map[string]any, 
 	return out, nil
 }
 
-// blocked returns the error of an event whose prompt the provider's safety filter blocked: the block reason, with the words the provider
-// gives with it where it gives any. nil for an event that names no block
+// blocked returns a StreamError if promptFeedback reports a blockReason.
 func blocked(event map[string]any) error {
 	feedback, _ := event["promptFeedback"].(map[string]any)
 	reason := strings.TrimSpace(transport.Text(feedback["blockReason"]))
 	if reason == "" {
 		return nil
 	}
-	message := "The provider's safety filter blocked the prompt (" + reason + "), so no reply came"
+	message := "Provider safety filter blocked the prompt (" + reason + ")"
 	if said := strings.TrimSpace(transport.Text(feedback["blockReasonMessage"])); said != "" {
 		message += ": " + said
 	}
 	return &transport.StreamError{Body: transport.ErrorBody(map[string]any{"code": transport.CodePromptBlocked, "message": strs.Full(message)}, 0)}
 }
 
-// Usage counts summed across the hops of a long decode
+// hopCounts lists usageMetadata keys summed across continuation hops.
 var hopCounts = []string{"promptTokenCount", "cachedContentTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "toolUsePromptTokenCount",
 	"totalTokenCount"}
 
-// Tokens one hop of a long decode may produce
+// hopTokens is the approximate output token chunk size per continuation hop.
 const hopTokens = 32768
 
-// Hops a request's output cap may take, one past them as the ceiling
+// maxHops computes the maximum continuation hops allowed for the request's maxOutputTokens.
 func maxHops(request map[string]any) int {
 	generation, _ := request["generationConfig"].(map[string]any)
 	n, _ := whole(generation["maxOutputTokens"])
 	return max(1, int(math.Ceil(float64(n)/hopTokens))) + 1
 }
 
-// Token to send again with when the hop ended on CONTINUATION, empty for any other end
+// continuation returns the continuationToken when finishReason is CONTINUATION.
 func continuation(payload map[string]any) string {
 	cand := candidate(payload)
 	if token := transport.Text(cand["continuationToken"]); strings.EqualFold(transport.Text(cand["finishReason"]), "CONTINUATION") && token != "" {
@@ -813,7 +803,7 @@ func mergeUsage(hops []map[string]any) map[string]any {
 	return merged
 }
 
-// Event to translate and the token to send again with when the stream ends there, the usage of finished hops kept
+// split separates a continuation token from an event and merges accumulated hop usage on the final event.
 func split(event map[string]any, hops *[]map[string]any) (map[string]any, string) {
 	cand := candidate(event)
 	if token := continuation(event); token != "" {
@@ -849,7 +839,7 @@ func split(event map[string]any, hops *[]map[string]any) (map[string]any, string
 	return event, transport.Text(cand["continuationToken"])
 }
 
-// Declared parameters of the tools of a request whose schemas carry required stand-ins, by name
+// standIns indexes declared tool parameter schemas by tool name.
 func standIns(request map[string]any) map[string]map[string]any {
 	tools, _ := request["tools"].([]any)
 	placed := map[string]map[string]any{}

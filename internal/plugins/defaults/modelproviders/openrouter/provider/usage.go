@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Credit balance of the account, the quota of the route's key and what the key spent
+// accountUsage fetches the OpenRouter account credit balance and API key quota/spend.
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
 	token, err := route.Key(ctx)
 	if err != nil {
@@ -57,7 +57,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 		windows = append(windows, provider.AccountWindow("API key limit", &used, nil, strings.Join(parts, " · ")))
 	}
 	if usage, ok := number(quota["usage"]); ok {
-		parts := []string{"Spent with this API key: " + money(usage) + " in all"}
+		parts := []string{"Key spend: " + money(usage) + " total"}
 		for _, period := range [][2]string{{"usage_daily", "today"}, {"usage_weekly", "this week"}, {"usage_monthly", "this month"}} {
 			if v, ok := number(quota[period[0]]); ok && v > 0 {
 				parts = append(parts, money(v)+" "+period[1])
@@ -70,7 +70,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 	return reading, nil
 }
 
-// A JSON number, or a text that holds one, as a finite number
+// number parses a finite float64 from a JSON number or numeric string.
 func number(value any) (float64, bool) {
 	var n float64
 	switch v := value.(type) {
@@ -88,7 +88,7 @@ func number(value any) (float64, bool) {
 	return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 }
 
-// Dollars with two decimals and digits grouped in thousands
+// money formats an amount as USD with two decimal places and thousands separators.
 func money(amount float64) string {
 	cents := int64(math.Round(math.Abs(amount) * 100))
 	sign := ""

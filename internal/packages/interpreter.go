@@ -13,17 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Most interpreters a probe verdict is remembered for, the oldest forgotten first
+// Maximum cached Python interpreter probe results.
 const probesKept = 32
 
-// Interpreters found usable or not
+// probes caches Python 3.8+ compatibility probe results.
 type probes struct {
 	mu    sync.Mutex
 	order []string
 	known map[string]bool
 }
 
-// Names the interpreter goes by on PATH, in the order they are looked for
+// PythonNames returns candidate Python executable filenames searched on PATH.
 func PythonNames() []string {
 	if runtime.GOOS == "windows" {
 		return []string{"python.exe", "python3.exe"}
@@ -31,8 +31,7 @@ func PythonNames() []string {
 	return []string{"python3", "python"}
 }
 
-// Whether the interpreter is Python 3.8 or newer, probed in the environment it runs in, the variables of this machine alone when nil, and a
-// probe that could not run remembered as neither
+// Usable reports whether python is Python 3.8 or newer, caching successful probe results.
 func (h *Packages) Usable(python string, env map[string]string) bool {
 	p := &h.probes
 	p.mu.Lock()
@@ -63,7 +62,7 @@ func (h *Packages) Usable(python string, env map[string]string) bool {
 	return usable
 }
 
-// First Python 3.8 or newer on the search path, probed with the environment
+// OnPath returns the first usable Python 3.8+ executable found in path.
 func (h *Packages) OnPath(path string, env map[string]string) string {
 	for _, dir := range filepath.SplitList(path) {
 		if dir == "" {
@@ -78,18 +77,17 @@ func (h *Packages) OnPath(path string, env map[string]string) string {
 	return ""
 }
 
-// Python 3.8 or newer that runs what the caller needs, such as "browser_exec runs Python code": the first on the environment's PATH,
-// otherwise icebath's own, installed when missing and the profile allows it
+// Python locates a usable Python 3.8+ interpreter on PATH or installs managed Python when needed.
 func (h *Packages) Python(ctx context.Context, cfg *config.Config, env map[string]string, needs string) (string, error) {
 	if found := h.OnPath(env[pathKey(env)], env); found != "" {
 		return found, nil
 	}
 	if _, err := h.Ensure(ctx, cfg, Python, Ensuring{Base: env}); err != nil {
-		return "", fmt.Errorf("%s and did not find a Python 3.8 or newer interpreter on PATH, and installing icebath's own failed: %w", needs, err)
+		return "", fmt.Errorf("%s, but no Python 3.8+ interpreter was found on PATH and installing managed Python failed: %w", needs, err)
 	}
 	installed, err := h.Installed(Python, false)
 	if err != nil || installed == nil || installed.Binary == "" {
-		return "", errors.New(needs + " and did not find a Python 3.8 or newer interpreter on PATH")
+		return "", errors.New(needs + ", but no Python 3.8+ interpreter was found on PATH")
 	}
 	return installed.Binary, nil
 }

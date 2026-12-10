@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Google Chat has: spaces with threads, names people call the app by, and people known by their addresses
+// Access control capabilities for Google Chat: threaded spaces, mentions, and email or user IDs.
 var Shape = access.Shape{Env: "GOOGLE_CHAT", Groups: true, Mentions: true, ID: "an email address or a user ID such as users/123"}
 
 func Register(cfg *config.Config) {
@@ -23,7 +23,7 @@ func Register(cfg *config.Config) {
 			Help: "Leave empty to use the service account's project.", Default: "", Empty: true,
 			Env: []string{ProjectEnv, CloudProjectEnv}},
 	}
-	// Google Chat shows no sign of writing of its own, so a message of these words stands for one until the reply takes its place
+	// Google Chat lacks a native typing indicator, so a placeholder message is shown until the reply is ready.
 	settings = append(settings, gatewayconfig.Common(Name, "Google Chat", gatewayconfig.Has{Words: true,
 		Display: map[string]any{gatewayconfig.LeafTypingText: ThinkingWords}})...)
 	settings = append(settings,
@@ -53,7 +53,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: TokenURL, Title: "Token address", About: "Google OAuth token URL.",
 			Default: DefaultTokenURL, Starts: []string{"http://", "https://"}, Env: []string{"GOOGLE_CHAT_TOKEN_URL"}, Advanced: true},
 	)
-	// Google Cloud's project stays open to commands, and Google Chat's terminal facet keeps its own project variable from them
+	// Expose CloudProjectEnv to subprocesses; the terminal facet withholds GOOGLE_CHAT_PROJECT_ID.
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,

@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Time of day the moment comes at, with its day when it is not within a day of now
+// clock formats a timestamp as HH:MM when within 24 hours, or with day and month otherwise.
 func clock(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -25,27 +25,26 @@ func clock(stamp *timestamppb.Timestamp) string {
 	return at.Local().Format("Mon Jan 2 15:04")
 }
 
-// apartWords says in a sentence what sets the job's next run apart from its schedule: the hold on its provider, or the retry after the
-// model could not be reached. It returns empty text when neither applies
+// apartWords returns a sentence describing an active provider rate-limit delay or unreachable-model retry, or empty if neither applies.
 func apartWords(job *cronv1.Job) string {
 	switch {
 	case job.GetHeldBy() != "":
-		return "The " + plain(job.GetHeldBy()) + " limit is delaying it until " + clock(job.GetHeldUntil()) +
-			". When the limit lifts, its missed run follows its catch-up setting."
+		return "Delayed by " + plain(job.GetHeldBy()) + " rate limit until " + clock(job.GetHeldUntil()) +
+			". Missed runs will follow the catch-up setting once the limit clears."
 	case job.GetRetryAt() != nil:
-		return fmt.Sprintf("The model could not be reached, so it runs again %s, try %d of %d.", strs.Relative(timeOf(job.GetRetryAt())),
+		return fmt.Sprintf("Model unreachable; retrying %s (attempt %d of %d).", strs.Relative(timeOf(job.GetRetryAt())),
 			job.GetRetryAttempt(), job.GetRetries())
 	}
 	return ""
 }
 
-// lifting is the question asked along the bottom of the list before the provider's hold lifts
+// lifting returns the confirmation prompt for clearing a provider rate-limit delay.
 func lifting(provider string) cards.Question {
-	return cards.Question{Text: "Lift the delay on " + plain(provider) + "? Its jobs run again at the next check, and fail again if its " +
-		"limit has not lifted yet.", Verb: "Lift"}
+	return cards.Question{Text: "Lift delay on " + plain(provider) + "? Queued jobs will resume on the next check and fail again if the " +
+		"limit is still active.", Verb: "Lift"}
 }
 
-// Lifts the provider's hold after the question, so its jobs run again at the next look
+// lift prompts for confirmation and clears an active provider delay.
 func (j *jobs) lift(provider string) tea.Cmd {
 	if provider == "" {
 		return nil

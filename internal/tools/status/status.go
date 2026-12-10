@@ -21,8 +21,7 @@ func Register(host *status.Status, tl *tools.Tools) {
 	host.Register(report{tools: tl})
 }
 
-// The agent's tools in the full report: how many there are and how many the profile turned off, by group, whether the secrets in what they
-// read are masked and the phone numbers in replies and chat messages, and how edits of files are approved
+// Sections builds the full tools status section, including counts, redaction, edit approval, toolsets, and places.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -33,7 +32,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	titles := tools.Groups(defs)
 	row := status.Row{Label: "Tools", Value: strs.Count(len(defs), "tool")}
 	off := 0
-	// Tools of each group, under the title the Tools screen gives it, and those of them turned off, in the order the groups were met
+	// Group tools by their UI title and count disabled tools per group.
 	var groups []string
 	count, turned := map[string]int{}, map[string]int{}
 	for _, def := range defs {
@@ -48,7 +47,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 	}
 	if off > 0 {
-		row.Value += ", " + strs.Number(float64(off)) + " turned off"
+		row.Value += ", " + strs.Number(float64(off)) + " off"
 	}
 	for _, group := range groups {
 		item := status.Row{Label: group, Value: strs.Count(count[group], "tool")}
@@ -82,18 +81,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Tools, Rows: rows}}
 }
 
-// Whether phone numbers in the model's replies and in text sent to chat apps are masked. Every other secret stays masked when they are
-// shown, and logs and tool output mask them whatever the setting says
+// phones returns the status row for phone-number redaction in replies and chat messages.
 func phones(cfg *config.Config) status.Row {
 	if cfg.GetBool(toolsconfig.RedactPhones) {
 		return status.Row{Label: "Phone numbers in replies", Value: "Masked", Mark: status.Good}
 	}
 	return status.Row{Label: "Phone numbers in replies", Value: "Shown in replies and chat messages", Mark: status.Warn,
-		Notes: []string{"Every other secret stays masked, and logs and tool output still mask phone numbers."}}
+		Notes: []string{"Other secrets remain masked, and logs and tool output still mask phone numbers."}}
 }
 
-// The toolsets of the profile: how many there are, how many are made of others and how many are the user's own, each composite with what
-// it is made of, and what is wrong with any of them
+// toolsets returns the status row summarizing toolsets, composites, custom sets, and any problems.
 func (r report) toolsets(cfg *config.Config) status.Row {
 	sets := r.tools.Sets(cfg)
 	listed := sets.List()
@@ -109,7 +106,7 @@ func (r report) toolsets(cfg *config.Config) status.Row {
 		}
 		item := status.Row{Label: set.Name, Value: "Includes " + strings.Join(set.Members, ", ") + ", " + strs.Count(len(set.Tools), "tool")}
 		if set.Own {
-			item.Value += ", yours"
+			item.Value += ", custom"
 		}
 		row.Rows = append(row.Rows, item)
 	}
@@ -123,7 +120,7 @@ func (r report) toolsets(cfg *config.Config) status.Row {
 	return row
 }
 
-// Every place whose sessions get tools: what it starts from, how many tools it gets and what a user changed there
+// places returns the status row summarizing configured places and overrides.
 func (r report) places(cfg *config.Config) status.Row {
 	sets := r.tools.Sets(cfg)
 	places := r.tools.Places()
@@ -134,13 +131,13 @@ func (r report) places(cfg *config.Config) status.Row {
 		item := status.Row{Label: bundle.Title, Value: strs.Count(len(held.Tools), "tool") + " from " + held.Base}
 		var changes []string
 		if held.Base != bundle.Toolset {
-			changes = append(changes, "starts from "+held.Base+" in place of "+bundle.Toolset)
+			changes = append(changes, "uses "+held.Base+" instead of "+bundle.Toolset)
 		}
 		if len(held.On) > 0 {
-			changes = append(changes, "turned on "+strings.Join(held.On, ", "))
+			changes = append(changes, "enabled "+strings.Join(held.On, ", "))
 		}
 		if len(held.Off) > 0 {
-			changes = append(changes, "turned off "+strings.Join(held.Off, ", "))
+			changes = append(changes, "disabled "+strings.Join(held.Off, ", "))
 		}
 		if len(changes) > 0 {
 			changed++
@@ -151,7 +148,7 @@ func (r report) places(cfg *config.Config) status.Row {
 		}
 		if len(held.Tools) == 0 {
 			item.Mark = status.Warn
-			item.Notes = append(item.Notes, "The agent has no tools there.")
+			item.Notes = append(item.Notes, "No tools are enabled for this place.")
 		}
 		row.Rows = append(row.Rows, item)
 	}
@@ -161,8 +158,7 @@ func (r report) places(cfg *config.Config) status.Row {
 	return row
 }
 
-// Tools that run code and are turned on while the tools that run commands are off or can't run, which every session is not offered then;
-// false while none is
+// held returns a status row when code-execution tools are withheld because command tools are unavailable.
 func (r report) held(cfg *config.Config) (status.Row, bool) {
 	held, why := r.tools.Withheld(cfg)
 	if len(held) == 0 {
@@ -172,21 +168,20 @@ func (r report) held(cfg *config.Config) (status.Row, bool) {
 	for i, def := range held {
 		titles[i] = def.Label()
 	}
-	verb, them := " runs", "it"
+	verb, remain := " runs", "remains"
 	if len(held) > 1 {
-		verb, them = " run", "them"
+		verb, remain = " run", "remain"
 	}
 	row := status.Row{Label: "Code execution tools", Value: "Unavailable: " + why.Said(), Mark: status.Off,
-		Notes: []string{strs.And(titles) + verb + " code the agent writes, which is running commands by another name, so no session is offered " +
-			them + " until a tool that runs commands is."}}
+		Notes: []string{strs.And(titles) + verb + " agent-written code, which is equivalent to running commands, and " + remain +
+			" unavailable until a command tool is enabled."}}
 	if why.Lacks != "" {
 		row.Notes = append(row.Notes, strs.Full(why.Lacks))
 	}
 	return row, true
 }
 
-// How tool search stands for a new session of the profile: on and how many tools it finds, off as the settings say, or not needed, with
-// the tokens the tools it would find take. A catalog that takes the share that would turn it on while it is turned off is marked
+// searching returns the status row for tool search configuration and token overhead.
 func (r report) searching(cfg *config.Config) status.Row {
 	assembly := r.tools.Catalog(cfg)
 	s := assembly.Searching
@@ -195,17 +190,17 @@ func (r report) searching(cfg *config.Config) status.Row {
 	case assembly.Found == 0:
 		row.Value, row.Mark, row.Notes = "Not needed", status.Off, nil
 	case assembly.On:
-		row.Value, row.Mark = "On, finds "+strs.Count(assembly.Found, "tool"), status.Good
+		row.Value, row.Mark = "On, searches "+strs.Count(assembly.Found, "tool"), status.Good
 	case s.Enabled == toolsconfig.SearchOff && assembly.Tokens >= assembly.Threshold:
 		row.Value, row.Mark = "Off", status.Warn
-		row.Notes = []string{fmt.Sprintf("The %s it would find take about %s, more than the %s that would turn it on, and are sent with every "+
-			"message.", strs.Count(assembly.Found, "tool"), strs.Count(assembly.Tokens, "token"), strs.Count(assembly.Threshold, "token"))}
+		row.Notes = []string{fmt.Sprintf("The %s indexed would use about %s (above the %s threshold) and are sent with every message.",
+			strs.Count(assembly.Found, "tool"), strs.Count(assembly.Tokens, "token"), strs.Count(assembly.Threshold, "token"))}
 	case s.Enabled == toolsconfig.SearchOff:
 		row.Value, row.Mark = "Off", status.Off
 	default:
-		row.Value = "Automatic, not on"
+		row.Value = "Automatic (inactive)"
 	}
 	row.Rows = []status.Row{{Label: "Listing", Value: strs.Capital(s.Listing)}, {Label: "Search results",
-		Value: strs.Number(float64(s.Default)) + ", at most " + strs.Number(float64(s.Most))}}
+		Value: strs.Number(float64(s.Default)) + ", max " + strs.Number(float64(s.Most))}}
 	return row
 }

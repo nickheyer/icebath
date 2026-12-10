@@ -25,29 +25,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// runtimeTables lists the tables that a rescue leaves out of the new database and reports with what the inspection found in them: the
-// change feed, which only the processes that used the damaged file read
+// runtimeTables lists tables excluded from the new database and inspected directly,
+// such as the change feed used only by processes reading the damaged file.
 var runtimeTables = []string{"changes"}
 
-// inventory lists every table that the inspection reports, including the runtime tables.
+// inventory lists all tables included in inspection, including runtime tables.
 var inventory = slices.Concat(canonical, runtimeTables)
 
-// rescueSidecars are the suffixes of the files that make up one database: the main file, then its journals
+// rescueSidecars lists the filename suffixes forming one SQLite database bundle: main file first, then journals.
 var rescueSidecars = []string{"", "-wal", "-shm", "-journal"}
 
-// rescuePolicy says in the report what the new database keeps of the runtime state of the damaged one
-const rescuePolicy = "Transcripts and ledgers are copied. Every epoch of the damaged database is retired, so a turn it was running is " +
-	"unknown until it is continued or discarded, and a process that uses the new database begins a new epoch. The tables in " +
-	"excluded_tables are left out."
+// rescuePolicy records in the report how runtime state from the damaged database is handled.
+const rescuePolicy = "Transcripts and ledgers are copied. Every epoch in the damaged database is retired, so any in-flight turn " +
+	"remains unknown until continued or discarded, and a process using the new database starts a new epoch. Tables in " +
+	"excluded_tables are omitted."
 
-// rescueReserve caps how long a rescue into the database file that the settings name waits for the first-open lock of that file
+// rescueReserve caps how long a rescue targeting the configured database file waits for the first-open lock.
 const rescueReserve = 30 * time.Second
 
-// recoverLease is the progress lease a rescue takes from the startup watchdog at each of its steps and each line of its progress
+// recoverLease is the startup watchdog lease duration renewed at each step and progress line during recovery.
 const recoverLease = 15 * time.Minute
 
-// tableReport is the inspection result for one table: whether its columns could be read, its columns, the row count, nil when the rows
-// could not be counted, and any error.
+// tableReport is the inspection result for one table: schema availability, column names,
+// row count (nil if uncountable), and any error.
 type tableReport struct {
 	Available bool     `json:"available"`
 	Columns   []string `json:"columns"`
@@ -55,15 +55,15 @@ type tableReport struct {
 	Error     string   `json:"error,omitempty"`
 }
 
-// part is the size, modification time and fsx.Settled version for one database file.
+// part records the size, modification time, and fsx.Settled version for one database file.
 type part struct {
 	Size    int64  `json:"size"`
 	MTime   int64  `json:"mtime_ns"`
 	Version string `json:"version"`
 }
 
-// bundleFingerprint returns a part for each file in the database at path, keyed main, main-wal, main-shm and main-journal. It also
-// reports whether every file was settled: a file changed a moment ago may change again without a new version.
+// bundleFingerprint returns a part for each file in the database bundle at path, keyed main, main-wal, main-shm, and main-journal,
+// and reports whether every file settled (recently modified files may still change without bumping version).
 func bundleFingerprint(path string) (map[string]part, bool) {
 	out := map[string]part{}
 	settled := true
@@ -77,17 +77,17 @@ func bundleFingerprint(path string) (map[string]part, bool) {
 	return out, settled
 }
 
-// unchangedSince reports whether the database files at path still have the fingerprint they had
+// unchangedSince reports whether the database files at path still match the recorded fingerprint.
 func unchangedSince(path string, before map[string]part) bool {
 	after, _ := bundleFingerprint(path)
 	return maps.Equal(before, after)
 }
 
-// settleWait caps how long a rescue waits for the damaged database files to settle before it copies them.
+// settleWait caps how long recovery waits for damaged database files to settle before copying them.
 const settleWait = 10 * time.Second
 
-// recover reads a damaged session database from a settled private copy and never changes it. With CheckOnly it reports how readable
-// each table is. Otherwise it rescues the rows into a new database at Output and writes a JSON report, by default next to Output.
+// recover inspects or rescues a damaged session database from a settled private snapshot without modifying the source.
+// With CheckOnly, it reports table readability, and otherwise writes recovered rows to Output and saves a JSON report.
 func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
 	inspect, output, report := r.GetCheckOnly(), r.GetOutput(), r.GetReport()
 	if report == "" && !inspect && output != "" {
@@ -96,14 +96,14 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 	if report != "" {
 		report = fsx.Resolved(fsx.ExpandHome(report))
 		if fsx.Lexists(report) {
-			return sessions.ErrRecoverySafety.With(fmt.Sprintf("The report %s already exists, and a rescue never overwrites a file. Enter another "+
-				"file in Report.", report), nil)
+			return sessions.ErrRecoverySafety.With(fmt.Sprintf("Report file %s already exists, and recovery never overwrites files. "+
+				"Specify a different Report path.", report), nil)
 		}
 		for _, sidecar := range rescueSidecars {
 			for _, database := range []string{r.GetPath(), output} {
 				if database != "" && report == fsx.Resolved(fsx.ExpandHome(database))+sidecar {
-					return sessions.ErrRecoverySafety.With("The report must be a file of its own, not the damaged database, the new database or "+
-						"one of their journal files. Enter another file in Report.", nil)
+					return sessions.ErrRecoverySafety.With("Report must be a separate file, not the damaged database, the new database, or "+
+						"any of their journal files. Specify a different Report path.", nil)
 				}
 			}
 		}
@@ -121,56 +121,51 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 	return finishReport(doc, report, progress, nil, told(verdict, tone), tone != sessions.ToneBad)
 }
 
-// rescued is what a rescue made, as its verdict reads it: where the new database is, the file the request named when the database could
-// not go there and why, whether the rescue kept every row it could read, whether the new database checks out and lost nothing, whether a
-// rebuild from the raw pages made it, whether the damaged files stayed as they were copied, how many sessions and messages it holds, and
-// how many rows it read and could not place, with the file beside it that keeps them, empty when they could not be kept
+// rescued summarizes the recovery output paths, integrity and completeness flags, and recovered row counts.
 type rescued struct {
 	Output, Requested, Kept, UnplacedFile                   string
 	AllowPartial, Verified, Complete, BestEffort, Unchanged bool
 	Sessions, Messages, Unplaced                            int64
 }
 
-// rescueVerdict returns the verdict of a rescue and its tone
+// rescueVerdict formats the user-facing recovery summary and severity tone.
 func rescueVerdict(out rescued) (string, sessions.Tone) {
 	notes := ""
 	if out.Requested != "" {
-		notes += "\n  The new database is at " + out.Output + " and not at " + out.Requested + ", because " + out.Kept + "."
+		notes += "\n  The new database is at " + out.Output + " instead of " + out.Requested + ", because " + out.Kept + "."
 	}
 	if !out.Unchanged {
-		notes += "\n  The damaged database changed while the rescue ran, so the new database may lack what was written to it meanwhile."
+		notes += "\n  The damaged database changed while recovery read it, so the new database may be missing concurrent writes."
 	}
 	switch {
 	case out.Unplaced > 0 && out.UnplacedFile != "":
 		notes += fmt.Sprintf("\n  %s that the new database could not take %s kept in %s.", strs.Count(int(out.Unplaced), "row"),
 			were(out.Unplaced), out.UnplacedFile)
 	case out.Unplaced > 0:
-		notes += fmt.Sprintf("\n  %s that the new database could not take could not be kept beside it. The report says why.",
+		notes += fmt.Sprintf("\n  %s could not be placed in the new database and could not be saved beside it. See the report for details.",
 			strs.Count(int(out.Unplaced), "row"))
 	}
 	switch {
 	case out.Complete:
-		return "Rescued the sessions into " + out.Output + ", and the new database checks out.\n  The session database in use was not changed.\n" +
-			"  Read the report before you use the new database." + notes, sessions.ToneGood
+		return "Recovered sessions to " + out.Output + ", and the new database passed verification.\n  The active session database was not modified.\n" +
+			"  Review the report before using the new database." + notes, sessions.ToneGood
 	case out.AllowPartial && out.Verified && out.BestEffort:
-		return fmt.Sprintf("Rescued what could be read into %s, and the new database checks out.\n  The table layout could not be read, so "+
-			"the rows were rebuilt from the raw pages with sqlite3 .recover.\n  It has %s and %s.\n  The session database in use was not changed.\n"+
-			"  The new database is incomplete. Read every skipped range and lost row in the report before you use it.", out.Output,
+		return fmt.Sprintf("Recovered readable rows to %s, and the new database passed verification.\n  The table schema was unreadable, so "+
+			"rows were rebuilt from raw pages using sqlite3 .recover.\n  Recovered %s and %s.\n  The active session database was not modified.\n"+
+			"  The new database is incomplete. Review skipped ranges and lost rows in the report before using it.", out.Output,
 			strs.Count(int(out.Sessions), "session"), strs.Count(int(out.Messages), "message")) + notes, sessions.ToneGood
 	case out.AllowPartial && out.Verified:
-		return fmt.Sprintf("Rescued part of the sessions into %s, and the new database checks out.\n  It has %s and %s.\n  The session "+
-			"database in use was not changed.\n  The new database is incomplete. Read every skipped range and lost row in the report before you use it.",
+		return fmt.Sprintf("Partially recovered sessions to %s, and the new database passed verification.\n  Recovered %s and %s.\n  The active "+
+			"session database was not modified.\n  The new database is incomplete. Review skipped ranges and lost rows in the report before using it.",
 			out.Output, strs.Count(int(out.Sessions), "session"), strs.Count(int(out.Messages), "message")) + notes, sessions.ToneGood
 	}
-	return "The new database at " + out.Output + " did not pass every check.\n  Do not use it. Read the report for the missing data or errors." +
+	return "The new database at " + out.Output + " failed verification checks.\n  Do not use it. Check the report for missing data or errors." +
 		notes, sessions.ToneBad
 }
 
-// rescueTranscripts reads the damaged database at source from a settled private copy and never opens or changes source itself. With
-// recovery.Inspect it reports how readable each table is. Otherwise it rescues the rows into a new database at output, which it never
-// lets replace a file, and returns the report and what the rescue made. A guard on a path, a file or the disk refuses with
-// ErrRecoverySafety, a source without readable sessions and messages refuses with ErrRecoverySource unless recovery.Partial is set, and
-// every other failure is an ErrRecovery
+// rescueTranscripts inspects or recovers a damaged database from a settled private snapshot without modifying source.
+// Path, file-collision, and free-space guards return ErrRecoverySafety, unreadable schemas return ErrRecoverySource
+// unless recovery.Partial is set, and other failures return ErrRecovery.
 func (s *store) rescueTranscripts(ctx context.Context, source, output string, recovery sessions.Recovery) (map[string]any, rescued, error) {
 	watchdog := launch.StartupOf(ctx)
 	renew := func() { watchdog.Lease(recoverLease, "sessions_recover") }
@@ -184,13 +179,13 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	safety := sessions.ErrRecoverySafety
 	switch {
 	case recovery.Inspect && output != "":
-		return nil, rescued{}, safety.With("Reading what can be rescued does not write a new database, so leave Output empty.", nil)
+		return nil, rescued{}, safety.With("Inspection does not write a new database, so leave Output unset.", nil)
 	case recovery.Inspect && recovery.Partial:
-		return nil, rescued{}, safety.With("Reading what can be rescued rescues nothing, so leave Partial off.", nil)
+		return nil, rescued{}, safety.With("Inspection does not recover rows, so leave Partial disabled.", nil)
 	case !recovery.Inspect && output == "":
-		return nil, rescued{}, safety.With("Enter a file for the new database in Output.", nil)
+		return nil, rescued{}, safety.With("Specify a destination file in Output.", nil)
 	case recovery.Chunk < 0:
-		return nil, rescued{}, safety.With("Batch must be more than 0.", nil)
+		return nil, rescued{}, safety.With("Batch size must be greater than 0.", nil)
 	}
 	chunk := cmp.Or(recovery.Chunk, sessions.RecoveryChunk)
 	source, output, root, err := rescuePaths(source, output, recovery.Work)
@@ -207,7 +202,7 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	}
 	work, err := os.MkdirTemp(root, "icebath-session-recovery-")
 	if err != nil {
-		return nil, rescued{}, safety.With(fmt.Sprintf("A private folder for the copy of the damaged files can't be made in %s: %s", root,
+		return nil, rescued{}, safety.With(fmt.Sprintf("Cannot create temporary recovery directory in %s: %s", root,
 			strs.Sentence(err.Error())), err)
 	}
 	defer os.RemoveAll(work)
@@ -233,14 +228,14 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	tables, _ := inspection["tables"].(map[string]tableReport)
 	problems, _ := inspection["errors"].([]string)
 	if inspection["recoverable"] != true && !recovery.Partial {
-		return nil, rescued{}, sessions.ErrRecoverySource.With(fmt.Sprintf("The tables of sessions and messages can't be read: %s. Rescue again "+
-			"with Partial on to keep every row that can be read. The damaged database is never changed.", strings.Join(problems, ", ")), nil)
+		return nil, rescued{}, sessions.ErrRecoverySource.With(fmt.Sprintf("Cannot read sessions and messages tables: %s. Re-run "+
+			"with Partial enabled to salvage readable rows. The damaged database was not modified.", strings.Join(problems, ", ")), nil)
 	}
-	progress("Rescuing the sessions and messages into a new database...", sessions.ToneSaid)
+	progress("Recovering sessions and messages into a new database...", sessions.ToneSaid)
 	doc["operation"], doc["output"], doc["allow_partial"] = "recover", output, recovery.Partial
 	doc["inspection"] = map[string]any{"journal_mode": inspection["journal_mode"], "tables": tables, "errors": problems,
 		"warnings": inspection["warnings"]}
-	// A partial rescue rebuilds the rows of the tables whose layout can't be read from the raw pages, and names those tables
+	// Partial recovery reconstructs rows from raw pages for any core tables with unreadable schemas.
 	var unreadable []string
 	for _, table := range []string{"sessions", "messages"} {
 		if len(tables[table].Columns) == 0 {
@@ -249,21 +244,21 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	}
 	from, bestEffort, notes := snapshot, false, map[string]any{}
 	if recovery.Partial && len(unreadable) > 0 {
-		progress("Rebuilding the rows from the raw pages with sqlite3 .recover...", sessions.ToneSaid)
+		progress("Rebuilding rows from raw pages with sqlite3 .recover...", sessions.ToneSaid)
 		salvaged, shell, found, err := lostAndFound(ctx, snapshot, work)
 		if err != nil {
-			return nil, rescued{}, sessions.ErrRecoverySource.With(fmt.Sprintf("The layout of %s can't be read, so a partial rescue rebuilds "+
-				"their rows from the raw pages, and that failed: %s", strings.Join(unreadable, " and "), strs.Sentence(err.Error())), err)
+			return nil, rescued{}, sessions.ErrRecoverySource.With(fmt.Sprintf("Schema for %s is unreadable, so partial recovery tried "+
+				"rebuilding rows from raw pages and failed: %s", strings.Join(unreadable, " and "), strs.Sentence(err.Error())), err)
 		}
 		from, bestEffort, notes = salvaged, true, found
 		doc["lost_and_found"], doc["sqlite3_cli"], doc["mode"], doc["best_effort"], doc["unreadable_schemas"] = notes, shell, lostAndFoundMode,
 			true, unreadable
 	}
-	// The new database is made under a name of its own beside output and put in place only once it is whole, so a rescue that fails
-	// leaves no file at output, and no store opens the file at output while the rescue writes it
+	// Staging the new database under a temporary name beside output and promoting it only when complete,
+	// so failed runs never leave a partial file at output or expose it to active stores.
 	made, err := os.CreateTemp(outputDir, filepath.Base(output)+".rescue-*")
 	if err != nil {
-		return nil, rescued{}, safety.With(fmt.Sprintf("The new database can't be made in %s: %s", outputDir, strs.Sentence(err.Error())), err)
+		return nil, rescued{}, safety.With(fmt.Sprintf("Cannot create temporary recovery file in %s: %s", outputDir, strs.Sentence(err.Error())), err)
 	}
 	staged := made.Name()
 	made.Close()
@@ -277,10 +272,10 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 		}
 	}()
 	failed := func(err error) error {
-		return sessions.ErrRecovery.With(fmt.Sprintf("The rescue failed: %s\nThe damaged database was not replaced or deleted.",
+		return sessions.ErrRecovery.With(fmt.Sprintf("Recovery failed: %s\nThe damaged database was not modified or deleted.",
 			strs.Sentence(err.Error())), err)
 	}
-	// Every row the rescue reads and can't place in the new database is kept in a file beside it, which a rescue that fails removes
+	// Unplaceable rows are staged in a sidecar file and deleted if recovery fails.
 	unplaced := newKeeper(outputDir, filepath.Base(output))
 	published := false
 	defer func() {
@@ -301,7 +296,7 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 			}
 		}
 		notes["direct_table_rows"] = direct
-		progress("Placing the rows that the raw pages hold outside any table...", sessions.ToneSaid)
+		progress("Placing orphaned rows recovered from raw pages...", sessions.ToneSaid)
 		placed, err := mapLostAndFound(ctx, from, staged, chunk, notes, unplaced, progress)
 		if err != nil {
 			return nil, rescued{}, failed(err)
@@ -311,15 +306,15 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 		for name, seq := range placed.Ledger.Sequences {
 			ledger.Sequences[name] = max(ledger.Sequences[name], seq)
 		}
-		// Rows rebuilt from the raw pages can't be counted against the damaged tables, so the tables of a transcript and every table that
-		// took a row from the lost_and_found tables are partial and no count holds them
+		// Rows rebuilt from raw pages cannot be verified against source table counts,
+		// so core transcript tables and any tables receiving lost_and_found rows are marked partial and uncounted.
 		for table, c := range copies {
 			if c == nil || placed.Placed[table] == 0 && table != "sessions" && table != "messages" && table != "session_model_usage" {
 				continue
 			}
 			c.CopiedRows += placed.Placed[table]
 			c.Mode, c.Status, c.Uncounted = lostAndFoundMode, "partial", true
-			c.Error = "rebuilt from the raw pages, so whether every row is there can't be checked against the damaged database"
+			c.Error = "rebuilt from raw pages, so completeness cannot be verified against the damaged database"
 		}
 		standing, usage, err := standInUsage(ctx, staged, placed.Unprofiled)
 		if err != nil {
@@ -337,7 +332,7 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 		return nil, rescued{}, failed(err)
 	}
 	if bestEffort {
-		// The stand-ins of the usage rows join those that finalize made for the messages, so the checks count every stand-in session
+		// Combine placeholder sessions created for usage rows with those synthesized during finalize.
 		cleanup["sessions_reconstructed"] += parents["sessions_made"]
 		parents["sessions_made"], parents["messages_retained"] = cleanup["sessions_reconstructed"], cleanup["messages_retained"]
 		rebuilt := map[string]string{}
@@ -353,11 +348,9 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	}
 	unchanged := unchangedSince(source, before)
 	if !unchanged {
-		// A source that changed while the rescue read it fails a check, which takes back what the change can undo: that a copy is
-		// complete, and that a rebuild from the raw pages is healthy
+		// Source mutations invalidate copy completeness or raw-page rebuild health depending on the recovery path.
 		errs, _ := checks["errors"].([]string)
-		checks["errors"] = append(errs, "The damaged database changed while the rescue read it, so the new database may lack what was "+
-			"written to it meanwhile.")
+		checks["errors"] = append(errs, "The damaged database changed while recovery read it, so the new database may be missing concurrent writes.")
 		if bestEffort {
 			checks["healthy"] = false
 		} else {
@@ -375,13 +368,13 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	if err != nil {
 		return nil, rescued{}, failed(err)
 	}
-	// A database put in place at output leaves only the name it was made under to remove, and one that could not go there stays where it is
+	// Preserving the staged file if it could not be moved to output, deleting only the temporary name when promotion succeeded.
 	kept = why != ""
 	if why != "" {
 		out.Output, out.Requested, out.Kept = staged, output, why
 		doc["output"], doc["requested_output"], doc["output_kept_because"] = staged, output, why
 	}
-	// The new database is in place, so a failure to keep the rows it could not take is reported and fails nothing
+	// Failure to write unplaced rows is reported without failing the already-placed recovery database.
 	out.Unplaced = unplaced.total()
 	file, keepErr := unplaced.publish(out.Output)
 	published = keepErr == nil
@@ -389,7 +382,7 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	switch {
 	case keepErr != nil:
 		report["file"], report["error"] = "", strs.Sentence(keepErr.Error())
-		progress(fmt.Sprintf("  %s that the new database could not take could not be kept: %s", strs.Count(int(out.Unplaced), "row"),
+		progress(fmt.Sprintf("  %s could not be placed in the new database and could not be saved: %s", strs.Count(int(out.Unplaced), "row"),
 			strs.Sentence(keepErr.Error())), sessions.ToneWarn)
 	case file != "":
 		out.UnplacedFile = file
@@ -408,17 +401,15 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 	return doc, out, nil
 }
 
-// mergedEpochs returns the epochs of both lists in order, each once
+// mergedEpochs returns the sorted, deduplicated union of two epoch lists.
 func mergedEpochs(a, b []int64) []int64 {
 	out := append(append([]int64{}, a...), b...)
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-// rescuePaths checks the paths of a rescue before it reads or writes anything, and returns the source with its links followed, the
-// output with the links of its folder followed, and the folder the rescue works in: the given work folder, else the folder of the output,
-// else the folder of the source. The source must be a file. The output must be in a folder that is there, must not be the source or one
-// of its journal files, and must not be there yet, nor any journal file of it. Each refusal is an ErrRecoverySafety
+// rescuePaths validates recovery paths before I/O and returns resolved source, resolved output, and work directory
+// (explicit work, otherwise output's directory, otherwise source's directory). Refuses invalid or colliding paths with ErrRecoverySafety.
 func rescuePaths(source, output, work string) (string, string, string, error) {
 	safety := sessions.ErrRecoverySafety
 	resolved, err := filepath.EvalSymlinks(fsx.ExpandHome(source))
@@ -426,33 +417,33 @@ func rescuePaths(source, output, work string) (string, string, string, error) {
 		resolved, err = filepath.Abs(resolved)
 	}
 	if err != nil || !fsx.IsFile(resolved) {
-		return "", "", "", safety.With(fmt.Sprintf("There is no file at %s to recover from.", source), err)
+		return "", "", "", safety.With(fmt.Sprintf("Source file %s does not exist.", source), err)
 	}
 	if output != "" {
 		written := fsx.ExpandHome(output)
 		name := filepath.Base(written)
 		if strings.HasSuffix(written, string(filepath.Separator)) || strings.HasSuffix(written, "/") || name == "." || name == ".." ||
 			name == string(filepath.Separator) {
-			return "", "", "", safety.With(fmt.Sprintf("%s is a folder. Enter a file for the new database in Output.", output), nil)
+			return "", "", "", safety.With(fmt.Sprintf("%s is a directory. Specify a file in Output.", output), nil)
 		}
 		abs, err := filepath.Abs(written)
 		if err != nil {
-			return "", "", "", safety.With(fmt.Sprintf("%s can't be made a full path: %s", output, strs.Sentence(err.Error())), err)
+			return "", "", "", safety.With(fmt.Sprintf("Cannot resolve full path for %s: %s", output, strs.Sentence(err.Error())), err)
 		}
 		folder, err := filepath.EvalSymlinks(filepath.Dir(abs))
 		if err != nil || !fsx.IsDir(folder) {
-			return "", "", "", safety.With(fmt.Sprintf("The folder %s for the new database is not there. Make it, or enter a file in another "+
-				"folder in Output.", filepath.Dir(abs)), err)
+			return "", "", "", safety.With(fmt.Sprintf("Directory %s for the new database does not exist. Create it or specify an "+
+				"existing directory in Output.", filepath.Dir(abs)), err)
 		}
 		output = filepath.Join(folder, name)
 		for _, sidecar := range rescueSidecars {
 			if output == resolved+sidecar || output == fsx.Resolved(resolved+sidecar) {
-				return "", "", "", safety.With("Output must be a new file, not the damaged database or one of its journal files.", nil)
+				return "", "", "", safety.With("Output must be a new file, not the damaged database or any of its journal files.", nil)
 			}
 		}
 		for _, sidecar := range rescueSidecars {
 			if fsx.Lexists(output + sidecar) {
-				return "", "", "", safety.With(fmt.Sprintf("%s already exists, and a rescue never overwrites a file. Enter another file in Output.",
+				return "", "", "", safety.With(fmt.Sprintf("%s already exists, and recovery never overwrites files. Specify a different Output file.",
 					output+sidecar), nil)
 			}
 		}
@@ -471,13 +462,13 @@ func rescuePaths(source, output, work string) (string, string, string, error) {
 		root = filepath.Dir(output)
 	}
 	if !fsx.IsDir(root) {
-		return "", "", "", safety.With(fmt.Sprintf("%s is not a folder, so a rescue can't work in it. Enter another folder in Scratch.", root), nil)
+		return "", "", "", safety.With(fmt.Sprintf("%s is not a directory. Specify a valid directory in Scratch.", root), nil)
 	}
 	return resolved, output, root, nil
 }
 
-// rescueSameDisk reports whether two folders are on one file system: the same device by the identity of each folder, or, where the
-// system gives no identity, the same volume name with case ignored
+// rescueSameDisk reports whether two directories reside on the same filesystem
+// using OS device identity when available or case-insensitive volume name otherwise.
 func rescueSameDisk(a, b string) bool {
 	if x, ok := sqlitex.IdentityAt(a); ok {
 		if y, ok := sqlitex.IdentityAt(b); ok {
@@ -487,10 +478,8 @@ func rescueSameDisk(a, b string) bool {
 	return strings.EqualFold(filepath.VolumeName(a), filepath.VolumeName(b))
 }
 
-// rescueSpace checks that the disks of a rescue have room for the private copy of the damaged files, for the new database when outputDir
-// is set, and to spare: the larger of 256 MiB and a twentieth of the two. When the work folder and the output folder are on one file
-// system the sum must fit there, otherwise each folder must have room for its own part and the spare. A disk whose free space can't be
-// read is reported as unknown and not refused. It returns the figures for the report, and an ErrRecoverySafety when a disk is short
+// rescueSpace verifies sufficient free disk space for the snapshot copy, optional output database, and safety headroom
+// (at least 256 MiB or 5% of total required space). Filesystems with unknown free space are allowed through.
 func rescueSpace(source, root, outputDir string) (map[string]any, error) {
 	parts, _ := bundleFingerprint(source)
 	var bundle int64
@@ -516,8 +505,8 @@ func rescueSpace(source, root, outputDir string) (map[string]any, error) {
 		required := bundle + allowance + headroom
 		report["shared_filesystem"], report["work_dir_required_bytes"] = true, required
 		if workKnown && workFree < required {
-			return report, sessions.ErrRecoverySafety.With(fmt.Sprintf("The disk at %s has %s free, and a safe rescue needs %s: %s for the copy of "+
-				"the damaged files, %s for the new database and %s to spare. Pick a Scratch folder or an Output file on a disk with more space.", root,
+			return report, sessions.ErrRecoverySafety.With(fmt.Sprintf("Disk at %s has %s free, but safe recovery requires %s: %s for copying "+
+				"damaged files, %s for the new database, and %s headroom. Choose a Scratch directory or Output file with more free space.", root,
 				bytesOf(workFree), bytesOf(required), bytesOf(bundle), bytesOf(allowance), bytesOf(headroom)), nil)
 		}
 		return report, nil
@@ -528,22 +517,21 @@ func rescueSpace(source, root, outputDir string) (map[string]any, error) {
 	report["output_dir"], report["output_dir_required_bytes"] = outputDir, outputRequired
 	var short []string
 	if workKnown && workFree < workRequired {
-		short = append(short, fmt.Sprintf("the disk at %s has %s free and needs %s for the copy of the damaged files and the spare", root,
+		short = append(short, fmt.Sprintf("disk at %s has %s free and needs %s for the snapshot and headroom", root,
 			bytesOf(workFree), bytesOf(workRequired)))
 	}
 	if outputKnown && outputFree < outputRequired {
-		short = append(short, fmt.Sprintf("the disk at %s has %s free and needs %s for the new database and the spare", outputDir,
+		short = append(short, fmt.Sprintf("disk at %s has %s free and needs %s for the new database and headroom", outputDir,
 			bytesOf(outputFree), bytesOf(outputRequired)))
 	}
 	if len(short) > 0 {
-		return report, sessions.ErrRecoverySafety.With("A safe rescue needs more free space: "+strings.Join(short, ", and ")+". Pick a Scratch "+
-			"folder and an Output file on disks with more space.", nil)
+		return report, sessions.ErrRecoverySafety.With("Safe recovery requires more free space: "+strings.Join(short, ", and ")+". Choose a Scratch "+
+			"directory and Output file on disks with more space.", nil)
 	}
 	return report, nil
 }
 
-// servedFile reports whether path is the database file the store has open or the file its settings name, compared by file identity where
-// the system gives one and by the path with its links followed otherwise
+// servedFile reports whether path matches the store's currently open or configured database file.
 func (s *store) servedFile(path string) bool {
 	s.mu.Lock()
 	open := s.path
@@ -564,19 +552,17 @@ func (s *store) servedFile(path string) bool {
 	return false
 }
 
-// rescueSnapshot copies the damaged database and its journals to snapshot once they settle, and returns the fingerprint the copy must not
-// change. When the store has source open, its connections close first and none opens until the copy is done, so no connection of this
-// process changes the files during the copy or loses its locks when the copy closes them
+// rescueSnapshot closes open connections if source is served by this store, waits for the source bundle
+// to settle, copies it to snapshot, and verifies the source did not change during the copy.
 func (s *store) rescueSnapshot(ctx context.Context, source, snapshot string) (map[string]part, error) {
 	if s.servedFile(source) {
 		s.gate.Lock()
 		defer s.gate.Unlock()
 		if err := s.shut(); err != nil {
-			log.Warn().Err(err).Str("path", source).Msg("The session database did not close cleanly before its rescue copy")
+			log.Warn().Err(err).Str("path", source).Msg("Failed to close session database cleanly before snapshot copy")
 		}
 	}
-	// The copy waits for the files to settle, because a change during the copy in the same clock tick as an earlier change would keep
-	// the old file versions.
+	// Wait for file versions to settle so concurrent updates within the same clock tick are detected.
 	before, settled := bundleFingerprint(source)
 	for deadline := time.Now().Add(settleWait); !settled && time.Now().Before(deadline); before, settled = bundleFingerprint(source) {
 		select {
@@ -586,22 +572,21 @@ func (s *store) rescueSnapshot(ctx context.Context, source, snapshot string) (ma
 		}
 	}
 	if !settled {
-		return nil, sessions.ErrRecoverySafety.With("The damaged database keeps changing, so icebath can't copy it whole. Quit every icebath that "+
-			"uses it and try again, or rescue from a copy of the database that nothing changes.", nil)
+		return nil, sessions.ErrRecoverySafety.With("The damaged database is still being modified, so a consistent snapshot cannot be copied. Quit all icebath "+
+			"processes using it and retry, or recover from a static copy.", nil)
 	}
 	if _, err := copyBundle(source, snapshot); err != nil {
-		return nil, sessions.ErrRecovery.With(fmt.Sprintf("The damaged database could not be copied aside: %s The damaged database was not "+
-			"changed.", strs.Sentence(err.Error())), err)
+		return nil, sessions.ErrRecovery.With(fmt.Sprintf("Failed to copy the damaged database: %s The damaged database was not "+
+			"modified.", strs.Sentence(err.Error())), err)
 	}
 	if !unchangedSince(source, before) {
-		return nil, sessions.ErrRecoverySafety.With("The damaged database changed while icebath copied it. Quit every icebath that uses it and "+
-			"try again, or rescue from a copy of the database that nothing changes.", nil)
+		return nil, sessions.ErrRecoverySafety.With("The damaged database changed while being copied. Quit all icebath processes using it and "+
+			"retry, or recover from a static copy.", nil)
 	}
 	return before, nil
 }
 
-// canonicalOutput reports whether output is the database file that the settings name, which every icebath of the settings folder opens:
-// the same folder, by identity where the system gives one, and the same name with case ignored
+// canonicalOutput reports whether output matches the configured settings database path.
 func (s *store) canonicalOutput(output string) bool {
 	file, err := s.file()
 	if err != nil || !strings.EqualFold(filepath.Base(file), filepath.Base(output)) {
@@ -616,37 +601,35 @@ func (s *store) canonicalOutput(output string) bool {
 	return a == b
 }
 
-// rescuePublish puts the finished database at staged in place at output. It never replaces a file: when output or a journal file of it
-// appeared while the rescue ran, the database stays at staged and the returned reason says why. The database file that the settings name
-// is put in place holding the first-open lock that every store takes before it first opens or makes the file. The error is a failure to
-// move the file
+// rescuePublish atomically places staged at output without overwriting existing files or journals.
+// If a target or sidecar file appeared concurrently, staged stays in place and the returned reason explains why.
 func (s *store) rescuePublish(staged, output string) (string, error) {
 	for _, sidecar := range rescueSidecars[1:] {
 		if fsx.Lexists(staged + sidecar) {
-			return "", fmt.Errorf("SQLite left the journal file %s beside the new database, so it was not put in place", staged+sidecar)
+			return "", fmt.Errorf("SQLite left journal file %s beside the new database, so it was not published", staged+sidecar)
 		}
 	}
 	place := func() (string, error) {
 		for _, sidecar := range rescueSidecars {
 			if fsx.Lexists(output + sidecar) {
-				return output + sidecar + " appeared while the rescue ran, and a rescue never overwrites a file", nil
+				return output + sidecar + " appeared during recovery, and recovery never overwrites files", nil
 			}
 		}
-		// A link never replaces a file, and the caller removes the name the database was made under
+		// Preferring hard links prevents overwrites, and caller removes staged on success.
 		err := os.Link(staged, output)
 		switch {
 		case err == nil:
 			return "", nil
 		case errors.Is(err, fs.ErrExist):
-			return output + " appeared while the rescue ran, and a rescue never overwrites a file", nil
+			return output + " appeared during recovery, and recovery never overwrites files", nil
 		}
-		// A file system without hard links takes a rename, after the check above
+		// Fall back to rename after the existence checks above on filesystems without hard links.
 		return "", os.Rename(staged, output)
 	}
 	if !s.canonicalOutput(output) {
 		return place()
 	}
-	why := "another icebath held the first open of " + output
+	why := "another icebath process locked first-open on " + output
 	err := sqlitex.FirstOpen(output, rescueReserve, func(locked bool) error {
 		if !locked {
 			return nil
@@ -658,13 +641,13 @@ func (s *store) rescuePublish(staged, output string) (string, error) {
 	return why, err
 }
 
-// toned is one line that a task reports, with its tone.
+// toned pairs a reported progress line with its display tone.
 type toned struct {
 	text string
 	tone sessions.Tone
 }
 
-// told splits a verdict into lines. The first line takes the given tone and the lines under it take ToneSaid.
+// told splits a verdict into lines, applying tone to the first line and ToneSaid to remaining lines.
 func told(verdict string, tone sessions.Tone) []toned {
 	var out []toned
 	for i, line := range strings.Split(verdict, "\n") {
@@ -677,8 +660,7 @@ func told(verdict string, tone sessions.Tone) []toned {
 	return out
 }
 
-// inspected returns the lines for an inspection, one per table and one per warning, then the verdict and whether every session and
-// message can be rescued in full.
+// inspected formats per-table inspection lines, warnings, summary verdict, and full-recoverability status.
 func inspected(inspection map[string]any) ([]toned, toned, bool) {
 	tables, _ := inspection["tables"].(map[string]tableReport)
 	var lines []toned
@@ -687,9 +669,9 @@ func inspected(inspection map[string]any) ([]toned, toned, bool) {
 		case report.Available && report.Rows != nil:
 			lines = append(lines, toned{fmt.Sprintf("  %s: %s.", name, strs.Count(int(*report.Rows), "row")), sessions.ToneSaid})
 		case report.Error != "":
-			lines = append(lines, toned{fmt.Sprintf("  %s can't be read: %s", name, strs.Sentence(report.Error)), sessions.ToneWarn})
+			lines = append(lines, toned{fmt.Sprintf("  %s is unreadable: %s", name, strs.Sentence(report.Error)), sessions.ToneWarn})
 		default:
-			lines = append(lines, toned{fmt.Sprintf("  %s is not there.", name), sessions.ToneSaid})
+			lines = append(lines, toned{fmt.Sprintf("  %s is missing.", name), sessions.ToneSaid})
 		}
 	}
 	warnings, _ := inspection["warnings"].([]string)
@@ -697,14 +679,13 @@ func inspected(inspection map[string]any) ([]toned, toned, bool) {
 		lines = append(lines, toned{"  " + strs.Sentence(warning), sessions.ToneWarn})
 	}
 	if inspection["recoverable"] == true {
-		return lines, toned{"Every session and message can be read, so a rescue into a new file keeps them all.", sessions.ToneGood}, true
+		return lines, toned{"All sessions and messages are readable and can be recovered in full.", sessions.ToneGood}, true
 	}
-	return lines, toned{"The sessions and messages can't all be read. Rescue them with Partial on to keep every row that can be read.",
+	return lines, toned{"Some sessions or messages are unreadable. Re-run with Partial enabled to salvage readable rows.",
 		sessions.ToneBad}, false
 }
 
-// finishReport sends the detail lines to progress, writes doc as JSON to a new file at path when path is set, and then sends the verdict
-// lines. When good is false it returns the verdict lines as the error in place of sending them.
+// finishReport emits detail lines, writes doc to path if requested, and emits verdict lines (or returns them as an error when !good).
 func finishReport(doc map[string]any, path string, progress sessions.Progress, details, verdict []toned, good bool) error {
 	for _, line := range details {
 		progress(line.text, line.tone)
@@ -716,16 +697,16 @@ func finishReport(doc map[string]any, path string, progress sessions.Progress, d
 		}
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return fmt.Errorf("The report could not be written: %w.", err)
+			return fmt.Errorf("Failed to write recovery report: %w.", err)
 		}
 		_, err = f.Write(append(data, '\n'))
 		if closeErr := f.Close(); err == nil {
 			err = closeErr
 		}
 		if err != nil {
-			return fmt.Errorf("The report could not be written: %w.", err)
+			return fmt.Errorf("Failed to write recovery report: %w.", err)
 		}
-		progress("The report is in "+path+".", sessions.ToneSaid)
+		progress("Report written to "+path+".", sessions.ToneSaid)
 	}
 	if !good {
 		texts := make([]string, len(verdict))
@@ -740,8 +721,8 @@ func finishReport(doc map[string]any, path string, progress sessions.Progress, d
 	return nil
 }
 
-// inspectCopy reports how readable each inventory table is in the copy at path, its journal mode, and whether the sessions and messages
-// tables can be read in full. A table is available when its columns can be read, and its rows are nil when they can't be counted
+// inspectCopy reports table readability, journal mode, and full-recovery viability for the snapshot at path.
+// A table is available when its columns are readable, and Rows is nil if row counting fails.
 func inspectCopy(ctx context.Context, path string) map[string]any {
 	tables := map[string]tableReport{}
 	var errs, warnings []string

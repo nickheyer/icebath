@@ -31,7 +31,7 @@ func (s *service) Mount(services *connect.Server) {
 	teamspipelinev1connect.RegisterTeamsPipelineServiceHandler(services, s)
 }
 
-// Time as the screens take it, unset for none
+// stamp converts t to a protobuf Timestamp, returning nil for zero times.
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -39,7 +39,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// A job as the screens take it
+// Job converts a pipeline Job to its protobuf representation.
 func Job(job pipeline.Job) *teamspipelinev1.Job {
 	out := &teamspipelinev1.Job{Id: job.ID, Status: job.Status, MeetingId: job.Meeting.ID, Title: job.Meeting.Subject, JoinUrl: job.Meeting.JoinURL,
 		Tries: int32(job.Tries), Next: stamp(job.Next), Created: stamp(job.Created), Updated: stamp(job.Updated), Strategy: job.Strategy,
@@ -56,7 +56,7 @@ func Job(job pipeline.Job) *teamspipelinev1.Job {
 	return out
 }
 
-// How the pipeline stands, as the screens take it
+// Standing converts a pipeline Standing to its protobuf representation.
 func Standing(standing pipeline.Standing) *teamspipelinev1.Standing {
 	out := &teamspipelinev1.Standing{Enabled: standing.Enabled, From: standing.Creds.From, Tenant: standing.Creds.Tenant,
 		Client: standing.Creds.Client, Missing: standing.Missing, Notify: standing.Notify, Secret: standing.Secret, Resources: standing.Resources,
@@ -102,7 +102,7 @@ func (s *service) Job(ctx context.Context, request *teamspipelinev1.JobRequest) 
 	}
 	job, ok := pipeline.Find(cfg, request.GetId())
 	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, errors.New("There is no job "+request.GetId()+"."))
+		return nil, server.Refuse(connect.CodeNotFound, errors.New("Job "+request.GetId()+" not found."))
 	}
 	return &teamspipelinev1.JobResponse{Job: Job(job)}, nil
 }
@@ -114,7 +114,7 @@ func (s *service) Run(ctx context.Context, request *teamspipelinev1.JobRequest) 
 	}
 	job, ok := pipeline.Find(cfg, request.GetId())
 	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, errors.New("There is no job "+request.GetId()+"."))
+		return nil, server.Refuse(connect.CodeNotFound, errors.New("Job "+request.GetId()+" not found."))
 	}
 	ctx, cancel := context.WithTimeout(ctx, pipeline.RunLimit)
 	defer cancel()
@@ -122,11 +122,11 @@ func (s *service) Run(ctx context.Context, request *teamspipelinev1.JobRequest) 
 	if err != nil && ran.ID == "" {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
-	said := "The meeting was summarized."
+	msg := "Meeting summarized."
 	if err != nil {
-		said = err.Error()
+		msg = err.Error()
 	}
-	return &teamspipelinev1.JobResponse{Job: Job(ran), Said: said}, nil
+	return &teamspipelinev1.JobResponse{Job: Job(ran), Said: msg}, nil
 }
 
 func (s *service) Switch(ctx context.Context, request *teamspipelinev1.SwitchRequest) (*teamspipelinev1.StatusResponse, error) {
@@ -137,11 +137,11 @@ func (s *service) Switch(ctx context.Context, request *teamspipelinev1.SwitchReq
 	if err := cfg.Set(pipelineconfig.Enabled, request.GetOn()); err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
-	said := "Teams meetings are no longer summarized."
+	msg := "Teams meeting summaries disabled."
 	if request.GetOn() {
-		said = "Teams meetings are summarized from now on: the transcript of each leaves Microsoft for the helper model of meeting summaries."
+		msg = "Teams meeting summaries enabled. Transcripts will be sent to the meeting-summary helper model."
 	}
-	return &teamspipelinev1.StatusResponse{Standing: Standing(s.teams.Standing(cfg)), Said: said}, nil
+	return &teamspipelinev1.StatusResponse{Standing: Standing(s.teams.Standing(cfg)), Said: msg}, nil
 }
 
 func (s *service) Maintain(ctx context.Context, request *teamspipelinev1.ProfileRequest) (*teamspipelinev1.SaidResponse, error) {
@@ -156,15 +156,15 @@ func (s *service) Maintain(ctx context.Context, request *teamspipelinev1.Profile
 	return &teamspipelinev1.SaidResponse{Said: words.Upkept(upkept, false)}, nil
 }
 
-// Runs the words of /teams-pipeline as typed in the app at this computer
+// Command executes a /teams-pipeline command invoked from the local app.
 func (s *service) Command(ctx context.Context, request *teamspipelinev1.CommandRequest) (*teamspipelinev1.SaidResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	said, err := words.Run(ctx, s.teams, cfg, request.GetLine(), "tui")
+	output, err := words.Run(ctx, s.teams, cfg, request.GetLine(), "tui")
 	if err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
-	return &teamspipelinev1.SaidResponse{Said: said}, nil
+	return &teamspipelinev1.SaidResponse{Said: output}, nil
 }

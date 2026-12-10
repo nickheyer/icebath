@@ -1,5 +1,4 @@
-// Paths a terminal types at the start of the input when a user drags files onto it or pastes their paths, read as each terminal and
-// shell writes them, and the files they name
+// Package filedrop parses and validates file paths dragged or pasted at the start of terminal input.
 package filedrop
 
 import (
@@ -15,46 +14,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Extensions of the files a drop takes for images
+// ImageExtensions lists lowercase file extensions recognized as images.
 var ImageExtensions = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
 	".bmp": true, ".tiff": true, ".tif": true, ".svg": true, ".ico": true,
 }
 
-// Why a path a drop names gives no file to attach, each a sentence a user reads after the path
+// Sentinel errors explaining why a dropped path cannot be attached.
 var (
-	ErrMissing = errors.New("There is no file there.")
-	ErrFolder  = errors.New("It is a folder, and only files are attached.")
-	ErrSpecial = errors.New("It is not a regular file. It may be a device or a socket.")
-	ErrDenied  = errors.New("You are not allowed to read it.")
+	ErrMissing = errors.New("File does not exist.")
+	ErrFolder  = errors.New("Path is a directory, and only files can be attached.")
+	ErrSpecial = errors.New("Not a regular file (may be a device or socket).")
+	ErrDenied  = errors.New("Permission denied.")
 )
 
-// A file a drop named
+// File describes a validated regular file extracted from a drop prefix.
 type File struct {
-	// Whole path, as written once read against the folder the input is relative to
-	Path string
-	// Its extension names an image
+	Path  string
 	Image bool
 	Size  int64
 }
 
-// A path a drop named that gives no file to attach, and why
+// Refusal pairs an invalid path with the reason it could not be attached.
 type Refusal struct {
-	// Whole path of what is there, such as a folder. The path as written when it is not known
 	Path string
 	Err  error
 }
 
-// What a drop at the start of the input names: the files, the paths refused, and the text after them, which is the message
+// Drop contains parsed files, refused paths, and remaining message text.
 type Drop struct {
 	Files   []File
 	Refused []Refusal
 	Rest    string
 }
 
-// Whether the input starts as a terminal writes the path of a file dropped on it or pasted: the home folder, a folder relative to the one
-// in use, a file:// address, a drive or a share of Windows, each perhaps quoted, PowerShell's call operator before a quote, and a root
-// quoted or followed by more of a path, a slash or a dot, so a slash command such as /help is none
+// Looks reports whether input begins with a recognized file path syntax
+// (relative, home-relative, file:// URL, Windows drive/UNC, quoted path, or multi-segment rooted path).
 func Looks(input string) bool {
 	text := strings.TrimLeft(input, " \t\r\n")
 	if rest, ok := strings.CutPrefix(text, "& "); ok && rest != "" && (rest[0] == '\'' || rest[0] == '"') {
@@ -78,7 +73,6 @@ func Looks(input string) bool {
 	return drive(text)
 }
 
-// Whether the text starts with a drive of Windows and the separator after it: C:\ or C:/
 func drive(text string) bool {
 	return len(text) >= 3 && letter(text[0]) && text[1] == ':' && (text[2] == '\\' || text[2] == '/')
 }
@@ -87,22 +81,16 @@ func letter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// windowsPath reports whether a path has Windows form: a drive, a share, or any path on Windows itself
 func windowsPath(text string) bool {
 	return runtime.GOOS == "windows" || drive(text) || strings.HasPrefix(text, `\\`)
 }
 
-// Whether the byte is a space between words
 func space(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
-// The first path of the input as one word of a shell, unquoted and unescaped, and the text after it. Quoted and bare parts that touch make
-// one word, as a shell reads them: single quotes keep what is between them (for a quote mark of a name, a POSIX shell closes the quotes,
-// escapes the mark and opens them again, and PowerShell doubles the mark), double quotes take a backslash before ", \, $ or a backtick as
-// an escape, and outside quotes a backslash escapes the next
-// character, as macOS Terminal, iTerm2, Ghostty and kitty write a dropped path. In a path of Windows, a backslash is a separator and a
-// backtick, PowerShell's escape, escapes the next character. PowerShell's call operator before a quoted path is left out
+// Split extracts the first shell-quoted or escaped path token and the remaining text.
+// It handles POSIX quoting/backslash escapes as well as PowerShell quoting, backtick escapes, and "& " prefixes.
 func Split(input string) (string, string) {
 	s := strings.TrimLeft(input, " \t\r\n")
 	if rest, ok := strings.CutPrefix(s, "& "); ok && rest != "" && (rest[0] == '\'' || rest[0] == '"') {
@@ -161,11 +149,8 @@ func Split(input string) (string, string) {
 	return word.String(), strings.TrimLeft(s[i:], " \t\r\n")
 }
 
-// The file a path names, read against base when it is relative, the working folder of the process when base is empty: a file:// address
-// as its path (a share or a drive of Windows as Windows writes it), ~ and ~user as their home folders, a path of Windows off Windows as
-// the path WSL mounts it at and an MSYS path such as /c/Users on Windows as its drive. The path as written first, then with its
-// variables expanded. An error in words when it names no file there, a folder, no regular file or one that can't be read, with the whole
-// path of what is there
+// Resolve normalizes token (handling file:// URLs, ~user, WSL/MSYS paths, and env vars)
+// against base (defaulting to os.Getwd) and verifies it points to a readable regular file.
 func Resolve(token, base string) (string, error) {
 	path := strings.TrimSpace(token)
 	if path == "" {
@@ -198,7 +183,6 @@ func Resolve(token, base string) (string, error) {
 	return found, err
 }
 
-// The file at the path read against base, whole and clean, or why it gives none, the whole path with it when something is there
 func regular(path, base string) (string, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(base, path)
@@ -225,7 +209,6 @@ func regular(path, base string) (string, error) {
 	return path, nil
 }
 
-// Path of a file:// address, its escapes read: a share of another computer and a drive written as Windows writes them on Windows
 func fromURL(address string) string {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Scheme != "file" {
@@ -251,7 +234,6 @@ func fromURL(address string) string {
 	return filepath.FromSlash(path)
 }
 
-// Path with a leading ~ or ~user as the home folder it stands for, as it is when that home is not known
 func home(path string) string {
 	if !strings.HasPrefix(path, "~") {
 		return path
@@ -266,11 +248,8 @@ func home(path string) string {
 	return path
 }
 
-// The paths a terminal typed at the start of the input for files dropped on it or pasted, a relative one read against base, and the text
-// after them, which is the message. nil when the input starts with no path that names something there. Several files dropped at once,
-// each quoted or escaped as its terminal wrote it and set apart by spaces or lines, are each a file of the drop. A path that names a
-// folder, no regular file or a file that can't be read is refused with why. A path with spaces typed bare is found too: the whole input, or
-// its longest start up to a space that names a file
+// Detect parses leading file paths from input relative to base, returning nil if no valid or refused paths match.
+// Unquoted paths containing spaces are matched using the longest space-delimited prefix on the first line.
 func Detect(input, base string) *Drop {
 	text := strings.Trim(input, " \t\r\n")
 	if !Looks(text) {
@@ -304,7 +283,7 @@ func Detect(input, base string) *Drop {
 			}
 			drop.Refused = append(drop.Refused, Refusal{Path: path, Err: err})
 		case first && rest[0] != '\'' && rest[0] != '"':
-			// A bare path with spaces nobody escaped: the longest start of the line up to a space that names a file
+			// Try longest unescaped space-delimited prefix on the first line.
 			line, more, _ := strings.Cut(rest, "\n")
 			found := false
 			for at := strings.LastIndexByte(line, ' '); at > 0; at = strings.LastIndexByte(line[:at], ' ') {
@@ -328,7 +307,6 @@ func Detect(input, base string) *Drop {
 	return finished(drop)
 }
 
-// The drop, nil when it named nothing there
 func finished(drop *Drop) *Drop {
 	if len(drop.Files) == 0 && len(drop.Refused) == 0 {
 		return nil

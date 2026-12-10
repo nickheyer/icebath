@@ -9,38 +9,36 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// TestCompressionVerbsSendTheProducerPayload checks that each compression state verb sends its operation with the payload the wire
-// carries, key for key in the canonical encoding, with lease times, deadlines and counters in their Python form, and reads its answer
-// back.
+// TestCompressionVerbsSendTheProducerPayload checks canonical JSON payloads and decoded responses for compression verbs.
 func TestCompressionVerbsSendTheProducerPayload(t *testing.T) {
 	ctx := t.Context()
 	checkProduced(t, []producedCase{
 		{"lock acquire", func(p Producer) (any, error) {
 			return AcquireCompressionLock(ctx, p, Lease{Holder: "compression-holder-a", TTL: 300})
 		}, `{"value":true}`, OpLockAcquire, `{"holder":"compression-holder-a","ttl_seconds":300.0}`, true},
-		{"lock acquire at the default lease time", func(p Producer) (any, error) {
+		{"lock acquire with default TTL", func(p Producer) (any, error) {
 			return AcquireCompressionLock(ctx, p, Lease{Holder: "h"})
 		}, `{"value":false}`, OpLockAcquire, `{"holder":"h","ttl_seconds":300.0}`, false},
 		{"lock renew", func(p Producer) (any, error) { return RenewCompressionLock(ctx, p, Lease{Holder: "h", TTL: 60}) },
 			`{"value":true}`, OpLockRenew, `{"holder":"h","ttl_seconds":60.0}`, true},
-		{"lock renew of a short lease", func(p Producer) (any, error) { return RenewCompressionLock(ctx, p, Lease{Holder: "h", TTL: 0.3}) },
+		{"lock renew with short TTL", func(p Producer) (any, error) { return RenewCompressionLock(ctx, p, Lease{Holder: "h", TTL: 0.3}) },
 			`{"value":false}`, OpLockRenew, `{"holder":"h","ttl_seconds":0.3}`, false},
 		{"lock holder", func(p Producer) (any, error) { return CompressionLockHolder(ctx, p) },
 			`{"value":"compression-holder-a"}`, OpLockHolder, `{}`, "compression-holder-a"},
-		{"lock holder of no lock", func(p Producer) (any, error) { return CompressionLockHolder(ctx, p) },
+		{"lock holder when unlocked", func(p Producer) (any, error) { return CompressionLockHolder(ctx, p) },
 			`{"value":null}`, OpLockHolder, `{}`, ""},
 		{"cleanup", func(p Producer) (any, error) { return nil, CleanupCompressionLock(ctx, p, "sess-worker-cont", "h") },
 			`{"value":null}`, OpCompressionCleanup, `{"holder":"h","target":"sess-worker-cont"}`, nil},
 		{"cooldown record", func(p Producer) (any, error) {
 			return nil, RecordCooldown(ctx, p, Cooldown{Until: 2_000_000_000, Error: pointTo("e1")})
 		}, `{"value":null}`, OpCooldownRecord, `{"cooldown_until":2000000000.0,"error":"e1"}`, nil},
-		{"cooldown record without a diagnostic", func(p Producer) (any, error) { return nil, RecordCooldown(ctx, p, Cooldown{Until: -1}) },
+		{"cooldown record without error", func(p Producer) (any, error) { return nil, RecordCooldown(ctx, p, Cooldown{Until: -1}) },
 			`{"value":null}`, OpCooldownRecord, `{"cooldown_until":-1.0,"error":null}`, nil},
 		{"cooldown restore", func(p Producer) (any, error) {
 			return nil, RestoreCooldown(ctx, p, Snapshot{Exists: true, Until: pointTo(1_900_000_000.0), Error: pointTo("restored")})
 		}, `{"value":null}`, OpCooldownRestore,
 			`{"snapshot":{"cooldown_until":1900000000.0,"error":"restored","session_exists":true}}`, nil},
-		{"cooldown restore of an absent row", func(p Producer) (any, error) { return nil, RestoreCooldown(ctx, p, Snapshot{}) },
+		{"cooldown restore when absent", func(p Producer) (any, error) { return nil, RestoreCooldown(ctx, p, Snapshot{}) },
 			`{"value":null}`, OpCooldownRestore, `{"snapshot":{"cooldown_until":null,"error":null,"session_exists":false}}`, nil},
 		{"cooldown restore far ahead", func(p Producer) (any, error) {
 			return nil, RestoreCooldown(ctx, p, Snapshot{Exists: true, Until: pointTo(2e11)})
@@ -53,11 +51,11 @@ func TestCompressionVerbsSendTheProducerPayload(t *testing.T) {
 			`{"value":null}`, OpIneffective, `{"value":2}`, nil},
 		{"recovery deadline", func(p Producer) (any, error) { return nil, SetRecoveryDeadline(ctx, p, pointTo(-5.0)) },
 			`{"value":null}`, OpRecovery, `{"value":-5.0}`, nil},
-		{"recovery disarmed", func(p Producer) (any, error) { return nil, SetRecoveryDeadline(ctx, p, nil) },
+		{"recovery cleared", func(p Producer) (any, error) { return nil, SetRecoveryDeadline(ctx, p, nil) },
 			`{"value":null}`, OpRecovery, `{"value":null}`, nil},
 		{"watermark", func(p Producer) (any, error) { return CompressionWatermark(ctx, p) },
 			`{"value":42}`, OpWatermark, `{}`, int64(42)},
-		{"watermark of no message", func(p Producer) (any, error) { return CompressionWatermark(ctx, p) },
+		{"watermark when empty", func(p Producer) (any, error) { return CompressionWatermark(ctx, p) },
 			`{"value":0}`, OpWatermark, `{}`, int64(0)},
 		{"reopen", func(p Producer) (any, error) { return ReopenOrphanedCompression(ctx, p) },
 			`{"value":true}`, OpReopen, `{}`, true},
@@ -65,15 +63,14 @@ func TestCompressionVerbsSendTheProducerPayload(t *testing.T) {
 			generation, ok, err := CompressionBoundary(ctx, p, Peer{Key: "agent:main:telegram:dm:1", Source: "telegram"})
 			return []any{generation, ok}, err
 		}, `{"value":2}`, OpBoundary, `{"session_key":"agent:main:telegram:dm:1","source":"telegram"}`, []any{int64(2), true}},
-		{"boundary of a chat with none", func(p Producer) (any, error) {
+		{"boundary when missing", func(p Producer) (any, error) {
 			generation, ok, err := CompressionBoundary(ctx, p, Peer{Key: "k", Source: "api"})
 			return []any{generation, ok}, err
 		}, `{"value":null}`, OpBoundary, `{"session_key":"k","source":"api"}`, []any{int64(0), false}},
 	})
 }
 
-// TestCompressionVerbsRefuseUnreadableAnswers checks that a compression answer without its value key, or with a value of another type,
-// is a permanent store failure.
+// TestCompressionVerbsRefuseUnreadableAnswers checks that malformed or mistyped values return fault.ErrPermanent.
 func TestCompressionVerbsRefuseUnreadableAnswers(t *testing.T) {
 	ctx := t.Context()
 	calls := map[string]func(p Producer) error{
@@ -94,51 +91,48 @@ func TestCompressionVerbsRefuseUnreadableAnswers(t *testing.T) {
 	for _, c := range cases {
 		err := calls[c.call](&producerLog{answers: []string{c.answer}})
 		if !errors.Is(err, fault.ErrPermanent) {
-			t.Errorf("%s with the answer %s = %v, want a permanent store failure", c.call, c.answer, err)
+			t.Errorf("%s(%s) = %v, want ErrPermanent", c.call, c.answer, err)
 		}
 	}
 }
 
-// TestCompressionPayloadWithoutJSONFormIsRefusedUnsent checks that a deadline or lease time with no JSON form is an invalid_params
-// refusal before anything is sent, so the stream keeps its next sequence free.
+// TestCompressionPayloadWithoutJSONFormIsRefusedUnsent checks that non-finite floats return invalid_params before sending anything.
 func TestCompressionPayloadWithoutJSONFormIsRefusedUnsent(t *testing.T) {
 	ctx := t.Context()
 	log := &producerLog{}
 	invalid := fault.Refuse(fault.ReasonInvalidParams, "", "")
 	if err := RecordCooldown(ctx, log, Cooldown{Until: math.NaN()}); !errors.Is(err, invalid) {
-		t.Errorf("RecordCooldown at NaN = %v, want invalid_params", err)
+		t.Errorf("RecordCooldown(NaN) = %v, want invalid_params", err)
 	}
 	if err := RestoreCooldown(ctx, log, Snapshot{Exists: true, Until: pointTo(math.Inf(1))}); !errors.Is(err, invalid) {
-		t.Errorf("RestoreCooldown at an infinity = %v, want invalid_params", err)
+		t.Errorf("RestoreCooldown(+Inf) = %v, want invalid_params", err)
 	}
 	if _, err := AcquireCompressionLock(ctx, log, Lease{Holder: "h", TTL: math.Inf(1)}); !errors.Is(err, invalid) {
-		t.Errorf("AcquireCompressionLock for an infinite lease = %v, want invalid_params", err)
+		t.Errorf("AcquireCompressionLock(+Inf) = %v, want invalid_params", err)
 	}
 	if err := SetRecoveryDeadline(ctx, log, pointTo(math.NaN())); !errors.Is(err, invalid) {
-		t.Errorf("SetRecoveryDeadline at NaN = %v, want invalid_params", err)
+		t.Errorf("SetRecoveryDeadline(NaN) = %v, want invalid_params", err)
 	}
 	if len(log.writes) != 0 {
-		t.Errorf("the refused payloads sent %q, want nothing sent", log.writes)
+		t.Errorf("refused payloads sent %q, want no writes", log.writes)
 	}
 }
 
-// TestCompressionVerbsPassRefusalsOn checks that a refusal from the stream comes back unchanged, the restore refusal on the session
-// included.
+// TestCompressionVerbsPassRefusalsOn checks that stream refusals propagate unchanged.
 func TestCompressionVerbsPassRefusalsOn(t *testing.T) {
 	ctx := t.Context()
 	refused := fault.CooldownRestoreRefused("sess-a", CooldownAbsentText)
 	err := RestoreCooldown(ctx, &producerLog{refusal: refused}, Snapshot{})
 	if !errors.Is(err, fault.ErrCooldownRestoreRefused) || err.Error() != CooldownAbsentText {
-		t.Errorf("RestoreCooldown on a refused restore = %v, want the cooldown restore refusal with its text", err)
+		t.Errorf("RestoreCooldown() = %v, want ErrCooldownRestoreRefused with CooldownAbsentText", err)
 	}
 	stale := &producerLog{refusal: &fault.Stale{Kind: fault.StaleEpoch}}
 	if _, err := ReopenOrphanedCompression(ctx, stale); !errors.Is(err, fault.ErrStaleEpoch) {
-		t.Errorf("ReopenOrphanedCompression on a stale epoch = %v, want stale_epoch", err)
+		t.Errorf("ReopenOrphanedCompression() = %v, want stale_epoch", err)
 	}
 }
 
-// TestCompressionOperationsAreOneClosedFamily checks that the compression family names each operation once and only compression
-// operations, and that the refusal texts are sentences.
+// TestCompressionOperationsAreOneClosedFamily checks CompressionOperations entries and refusal message formatting.
 func TestCompressionOperationsAreOneClosedFamily(t *testing.T) {
 	ops := CompressionOperations()
 	if len(ops) != 13 {
@@ -147,16 +141,16 @@ func TestCompressionOperationsAreOneClosedFamily(t *testing.T) {
 	seen := map[string]bool{}
 	for _, op := range ops {
 		if seen[op] {
-			t.Errorf("CompressionOperations names %s twice", op)
+			t.Errorf("CompressionOperations lists %s twice", op)
 		}
 		seen[op] = true
 		if !strings.HasPrefix(op, "compression.") {
-			t.Errorf("CompressionOperations names %s, which is not a compression operation", op)
+			t.Errorf("CompressionOperations includes %s, want compression.* prefix", op)
 		}
 	}
 	for _, text := range []string{CooldownAbsentText, CooldownMismatchText} {
 		if !strings.HasSuffix(text, ".") || text == "" {
-			t.Errorf("the refusal text %q is not a sentence", text)
+			t.Errorf("refusal text %q must end with a period", text)
 		}
 	}
 }

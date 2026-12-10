@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Raft has: the only thing that writes is the raft program, which shows a token, so whoever it passes on is let in
+// Shape defines Raft access rules; wake hints are authenticated by bridge token.
 var Shape = access.Shape{Env: "RAFT", Trusted: true}
 
 func Register(cfg *config.Config) {
@@ -36,8 +36,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: BridgeToken, Title: "Token", About: "Token required with each Raft hint.",
 			Help: "Leave empty to generate a token each time Raft connects.", Default: "", Secret: true, Env: []string{"RAFT_CHANNEL_TOKEN"},
 			Advanced: true})
-	// Commands keep getting the Raft profile, as the agent's commands run the raft program as it and Raft's terminal facet hands it them,
-	// the way upstream lets every command see RAFT_PROFILE
+	// Keep RAFT_PROFILE visible to child commands via Raft's terminal provider.
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,

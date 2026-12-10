@@ -19,22 +19,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One task of a delegate_task call
+// task represents a single parsed task entry in a delegate_task call.
 type task struct {
 	index   int
 	goal    string
 	context string
 	role    string
-	// JSON schema its final answer must satisfy, nil for none
+	// Optional JSON Schema that the subagent's final answer must satisfy.
 	schema any
-	// Images its subagent must see, local paths or addresses
+	// Local file paths or URLs for images attached to the task.
 	images []string
-	// Toolsets its subagent keeps to, of those its parent is offered. None for every one a subagent may use
+	// Allowed toolset names for the subagent, or empty to allow all parent-eligible toolsets.
 	toolsets []string
-	// Completion bucket of its background unit, grouped for a task that names one
+	// Completion group name when the task specifies one.
 	group   string
 	grouped bool
-	// Everything the model gave the task, for the parameters a backend declares
+	// Raw arguments passed to the task, forwarded to backend parameter validation.
 	raw map[string]any
 }
 
@@ -44,13 +44,13 @@ var (
 )
 
 const (
-	// Shortest goal of a task of a batch of several
+	// Minimum goal length for multi-task batches.
 	minBatchGoal = 10
-	// Images one task may hand its subagent
+	// Maximum images allowed per task.
 	maxTaskImages = 8
 )
 
-// Kind of a JSON value as an error names it
+// jsonKind returns a user-friendly type name for v in error messages.
 func jsonKind(v any) string {
 	switch v.(type) {
 	case nil:
@@ -69,13 +69,13 @@ func jsonKind(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// Text of an argument that is one, empty otherwise
+// argText returns the string value for key in args, or empty if missing.
 func argText(args map[string]any, key string) string {
 	s, _ := args[key].(string)
 	return s
 }
 
-// Leaf or orchestrator, anything else becoming leaf, an unknown word with a warning
+// normalizeRole maps raw to "leaf" or "orchestrator", defaulting invalid values to "leaf".
 func normalizeRole(raw any) string {
 	word := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
 	if raw == nil || word == "" || word == "false" || word == "0" {
@@ -88,7 +88,7 @@ func normalizeRole(raw any) string {
 	return word
 }
 
-// Tasks of the call from tasks, or from the single goal of an older call, each checked. The error text the model reads when they are bad
+// parseTasks parses and validates tasks (or a single goal) from delegate_task arguments, returning an error message if invalid.
 func parseTasks(args map[string]any, topRole string, limit int) ([]*task, string) {
 	rawTasks := args["tasks"]
 	if s, ok := rawTasks.(string); ok {
@@ -190,8 +190,7 @@ func parseTasks(args map[string]any, topRole string, limit int) ([]*task, string
 	return tasks, ""
 }
 
-// Toolsets the tasks name that are no toolset, composite or tool of the profile, in a sentence. Empty when every one is known. A subagent
-// is offered only the tools of its parent, so a toolset its parent lacks gives it nothing whatever the task names
+// knownToolsets validates task toolset names against available toolsets and returns an error listing unknown ones.
 func (a *Agent) knownToolsets(cfg *config.Config, tasks []*task) string {
 	sets := a.tools.Sets(cfg)
 	var unknown []string
@@ -205,11 +204,11 @@ func (a *Agent) knownToolsets(cfg *config.Config, tasks []*task) string {
 	if len(unknown) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Unknown toolsets: %s. Use your own tools' toolsets, or a composite such as coding.",
+	return fmt.Sprintf("Unknown toolsets: %s. Use one of your own toolsets, or a composite such as coding.",
 		strings.Join(unknown, ", "))
 }
 
-// Toolsets a task keeps its subagent to, as names. Refused when they are not a list of names
+// taskToolsets parses and deduplicates a task's toolset list.
 func taskToolsets(value any, index int) ([]string, string) {
 	if value == nil {
 		return nil, ""
@@ -231,8 +230,7 @@ func taskToolsets(value any, index int) ([]string, string) {
 	return out, ""
 }
 
-// checkBatch returns the reason a batch of tasks is invalid: a filler goal, an unfilled template, or a goal too short to describe a
-// fan-out task's work. It returns an empty string for a valid batch.
+// checkBatch validates that batch task goals are non-empty, non-placeholder, and have no unexpanded template markers.
 func checkBatch(tasks []*task) string {
 	for i, t := range tasks {
 		goal := strings.TrimSpace(t.goal)
@@ -252,7 +250,7 @@ func checkBatch(tasks []*task) string {
 	return ""
 }
 
-// Images of one task, a lone string taken as one, empty entries and too many refused
+// taskImages validates and trims a task's image list up to maxTaskImages.
 func taskImages(raw any, i int) ([]string, string) {
 	if raw == nil {
 		return nil, ""
@@ -279,7 +277,7 @@ func taskImages(raw any, i int) ([]string, string) {
 	return cleaned, ""
 }
 
-// Output schema of a task as a JSON schema object, a JSON text of one decoded. Why it is no good, empty when it is or none was given
+// outputSchema parses and validates an optional JSON Schema object from a task's output_schema parameter.
 func outputSchema(raw any) (any, string) {
 	if raw == nil {
 		return nil, ""
@@ -303,7 +301,7 @@ func outputSchema(raw any) (any, string) {
 	return raw, ""
 }
 
-// Schema compiled from a decoded JSON object, its numbers kept exact
+// compileSchema compiles a decoded JSON Schema object while preserving exact numeric types.
 func compileSchema(schema any) (*jsonschema.Schema, error) {
 	data, err := json.Marshal(schema)
 	if err != nil {
@@ -320,7 +318,7 @@ func compileSchema(schema any) (*jsonschema.Schema, error) {
 	return c.Compile("output_schema.json")
 }
 
-// Context of a subagent with the output contract of its schema after it
+// withContract appends the OUTPUT CONTRACT schema instructions to context.
 func withContract(context string, schema any) string {
 	text, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {
@@ -335,7 +333,7 @@ func withContract(context string, schema any) string {
 	return block
 }
 
-// JSON a final answer holds: the outermost object or array that parses, a code fence and the prose around it dropped
+// jsonCandidate extracts the outermost valid JSON object or array from text, stripping code fences.
 func jsonCandidate(text string) string {
 	raw := strings.TrimSpace(text)
 	if strings.HasPrefix(raw, "```") {
@@ -373,7 +371,7 @@ func jsonCandidate(text string) string {
 	return raw
 }
 
-// Whether the final answer satisfies the schema, and up to ten errors saying where it does not, each with its path
+// validateOutput validates answer against schema and returns up to 10 path-sorted validation errors.
 func validateOutput(answer string, schema any) (bool, []string, error) {
 	candidate := jsonCandidate(answer)
 	if strings.TrimSpace(candidate) == "" {
@@ -427,7 +425,7 @@ func validateOutput(answer string, schema any) (bool, []string, error) {
 	return false, rendered, nil
 }
 
-// Order of two paths into a value: positions by number, names by text, a position before a name, a shorter path first
+// comparePaths orders two JSON pointer paths: numeric indices before string keys, shorter paths first.
 func comparePaths(a, b []string) int {
 	for i := range min(len(a), len(b)) {
 		an, aErr := strconv.Atoi(a[i])
@@ -450,7 +448,7 @@ func comparePaths(a, b []string) int {
 	return cmp.Compare(len(a), len(b))
 }
 
-// The one correction turn a subagent gets, its errors verbatim, the schema not pasted again
+// retryMessage builds the validation-error correction prompt without repeating the full schema.
 func retryMessage(errs []string) string {
 	lines := make([]string, len(errs))
 	for i, e := range errs {

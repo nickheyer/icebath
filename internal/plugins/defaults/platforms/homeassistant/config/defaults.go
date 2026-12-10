@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Home Assistant has: nobody writes there, the changes come from the user's own home, which the token lets in
+// Access control shape: Home Assistant events are trusted via the user's access token.
 var Shape = access.Shape{Env: "HASS", Trusted: true}
 
 func Register(cfg *config.Config) {

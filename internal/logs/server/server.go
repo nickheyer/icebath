@@ -21,7 +21,7 @@ type service struct {
 	verbs  *Verbs
 }
 
-// Registers the service of the logs, and gives the words of /logs, which the slash commands run through
+// Register registers the LogsService RPC handler and returns the shared /logs command handler.
 func Register(host *server.Server, cfg *config.Config, lg *logs.Logs) *Verbs {
 	verbs := &Verbs{config: cfg, logs: lg}
 	host.Register(&service{config: cfg, logs: lg, verbs: verbs})
@@ -77,8 +77,7 @@ func (s *service) Follow(ctx context.Context, request *logsv1.FollowRequest, str
 	name := cmp.Or(request.GetFile(), mainLog)
 	file, found := s.logs.Find(cfg, name)
 	if !found {
-		return connect.NewError(connect.CodeNotFound, "There is no log named "+name+". /logs list shows the logs for the profile "+
-			cfg.Profile()+".")
+		return connect.NewError(connect.CodeNotFound, "Log "+name+" not found. Run /logs list to see logs for profile "+cfg.Profile()+".")
 	}
 	asked := Asked{Level: request.GetFilter().GetLevel(), Component: request.GetFilter().GetComponent(), Session: request.GetFilter().GetSession(),
 		Since: request.GetFilter().GetSince(), Search: request.GetFilter().GetSearch()}
@@ -98,7 +97,7 @@ func (s *service) Follow(ctx context.Context, request *logsv1.FollowRequest, str
 	})
 }
 
-// A log as the service carries it
+// fileOf converts a logs.Log to its protobuf representation.
 func fileOf(file logs.Log) *logsv1.File {
 	out := &logsv1.File{Name: file.Name, Title: file.Title, Paths: slices.Clone(file.Paths), Own: file.Own, Size: file.Size,
 		Older: int32(file.Older)}
@@ -108,12 +107,12 @@ func fileOf(file logs.Log) *logsv1.File {
 	return out
 }
 
-// A filter as the service carries it, as it was asked for
+// filterOf converts an Asked filter to its protobuf representation.
 func filterOf(asked Asked) *logsv1.Filter {
 	return &logsv1.Filter{Level: asked.Level, Component: asked.Component, Session: asked.Session, Since: asked.Since, Search: asked.Search}
 }
 
-// A record as the service carries it
+// recordOf converts a logs.Record to its protobuf representation.
 func recordOf(record logs.Record) *logsv1.Record {
 	out := &logsv1.Record{Level: record.Level, Message: record.Message, Caller: record.Caller, Component: record.Component,
 		Session: record.Session, Profile: record.Profile, Text: record.Text, Line: record.Line()}

@@ -22,34 +22,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// operators are the words the search syntax reads as operators when they are written in capitals. The routes leave them out of the words
-// they match, and the bigram query keeps them as they are
+// operators lists FTS5 boolean operator keywords recognized when uppercase.
 var operators = []string{"AND", "OR", "NOT"}
 
-// scanSkipped are the words a scan of the stored rows passes over: the operators and NEAR, which the word index reads and a scan can't
+// scanSkipped lists FTS5 keywords omitted from LIKE table scans.
 var scanSkipped = []string{"AND", "OR", "NOT", "NEAR"}
 
-// rankOrder orders the hits of an index by its own rank. Only a read in this order has its damage reports looked into, because SQLite
-// sorts by rank in a statement of its own that cuts the code of what failed
+// rankOrder sorts FTS5 hits by relevance rank; queries in this order run rankDamage probes on corruption errors.
 const rankOrder = "ORDER BY rank"
 
-// likeSnippet is the snippet of a scan: SnippetChars characters of the text, from SnippetLead characters before the first case sensitive
-// occurrence of the word bound first, or from the start when the word does not occur
+// likeSnippet extracts a SnippetChars window starting SnippetLead characters before the first match.
 var likeSnippet = "substr(m.content, max(1, instr(m.content, ?) - " + strconv.Itoa(sessions.SnippetLead) + "), " +
 	strconv.Itoa(sessions.SnippetChars) + ")"
 
-// contextBatch is how many hits one read of their context covers
+// contextBatch limits how many hits are hydrated with neighbor context per query.
 const contextBatch = 500
 
-// multimodal is the text of a context row that carries media and no text, so a picture is not shown as an empty line
+// multimodal is the placeholder text shown in search context for media-only messages.
 const multimodal = "[multimodal content]"
 
-// page is the limit and the offset that a search applies after ordering. A limit of -1 keeps every hit
+// page specifies LIMIT and OFFSET for search results; a negative limit returns all matches.
 type page struct {
 	limit, offset int
 }
 
-// operator reports whether a word of a query is an operator of any case
+// operator reports whether word is a case-insensitive FTS boolean operator.
 func operator(word string) bool {
 	return slices.Contains(operators, strings.ToUpper(word))
 }
@@ -68,13 +65,12 @@ func countCJK(text string) int {
 	return n
 }
 
-// unspaced returns text without the whitespace at its ends, whitespace read the way upstream strips a word: a Unicode space or one of the
-// four ASCII separators from 0x1c to 0x1f, which sessions.QueryWords splits words at too
+// unspaced trims whitespace and ASCII group/unit separators (0x1c..0x1f) matching QueryWords tokenization.
 func unspaced(text string) string {
 	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f })
 }
 
-// Words of a query other than its operators
+// terms returns non-operator query tokens in order.
 func terms(query string) []string {
 	var out []string
 	for _, word := range sessions.QueryWords(query) {
@@ -85,7 +81,7 @@ func terms(query string) []string {
 	return out
 }
 
-// Each word but the operators quoted, so the index takes its characters literally
+// quoteTerms wraps non-operator terms in double quotes for literal FTS5 matching.
 func quoteTerms(query string) string {
 	words := sessions.QueryWords(query)
 	for i, word := range words {
@@ -96,7 +92,7 @@ func quoteTerms(query string) string {
 	return strings.Join(words, " ")
 }
 
-// Whether every word gives the trigram index three characters to match
+// trigramWords reports whether every query term has at least three runes for trigram matching.
 func trigramWords(query string) bool {
 	words := terms(unspaced(strings.Trim(query, `"`)))
 	if len(words) == 0 {
@@ -110,9 +106,7 @@ func trigramWords(query string) bool {
 	return true
 }
 
-// pairedWords reports whether every word of the query but its operators is a run of two letters or more that the bigram index pairs, its
-// quotes and stars aside. The pairs of such a word match exactly where the word stands in a run, as a part of a word matches, while a word
-// with other characters matches its Latin part as a whole token without its accents
+// pairedWords reports whether every non-operator term has at least two bigram-indexable runes.
 func pairedWords(query string) bool {
 	words := terms(query)
 	if len(words) == 0 {
@@ -127,15 +121,14 @@ func pairedWords(query string) bool {
 	return true
 }
 
-// superseded returns the SQL condition of an original under the alias that left the transcript while a copy of it stays: a row taken back
-// whose uid has a live or folded row in its session that holds other text, such as the cut tool result that a compaction keeps in its place
+// superseded matches inactive, uncompacted rows replaced by a live or compacted twin with different content.
 func superseded(alias string) string {
 	return "(" + alias + ".active = 0 AND " + alias + ".compacted = 0 AND EXISTS (SELECT 1 FROM messages twin WHERE twin.session_id = " + alias +
 		".session_id AND twin.message_uid = " + alias + ".message_uid AND twin.id <> " + alias + ".id AND (twin.active = 1 OR twin.compacted = 1) " +
 		"AND twin.content IS NOT " + alias + ".content))"
 }
 
-// inList adds the condition that the column holds one of the values, and a condition no row meets when there are none
+// inList appends an IN (...) filter for values, or an unsatisfiable predicate when values is empty.
 func inList(where []string, args []any, column string, values []string) ([]string, []any) {
 	if len(values) == 0 {
 		return append(where, "0"), args
@@ -143,9 +136,7 @@ func inList(where []string, args []any, column string, values []string) ([]strin
 	return append(where, column+" IN ("+marks(len(values))+")"), append(args, strings2any(values)...)
 }
 
-// Shared conditions of a search over messages m and sessions s. Compacted_in keeps the rows of that session that left its live transcript,
-// in place of the filter of taken back rows that include_inactive lifts. A row hidden from the person and a row only the model reads, such
-// as the short text a prune leaves for the model in place of a long result, never match
+// searchWhere appends visibility, source, role, time-range, profile, and session filters over messages m and sessions s.
 func searchWhere(where []string, args []any, r *sessionsv1.SearchRequest) ([]string, []any) {
 	switch in := r.GetCompactedIn(); {
 	case in != "":
@@ -186,11 +177,10 @@ func searchWhere(where []string, args []any, r *sessionsv1.SearchRequest) ([]str
 	return where, args
 }
 
-// searchTail are the columns every route reads after the snippet: the time and tool name of the row, the source, model, start and title of
-// its session, and whether the row is a superseded original
+// searchTail lists result columns appended after the snippet in every search query.
 var searchTail = "m.timestamp, COALESCE(m.tool_name, ''), s.source, COALESCE(s.model, ''), s.started_at, COALESCE(s.title, ''), " + superseded("m")
 
-// searchOrder returns the order of the word, substring and pair routes for the sort the request asks for
+// searchOrder returns the SQL ORDER BY clause for the requested sort mode.
 func searchOrder(r *sessionsv1.SearchRequest) string {
 	switch strings.ToLower(unspaced(r.GetSort())) {
 	case sessions.SearchNewest:
@@ -201,9 +191,7 @@ func searchOrder(r *sessionsv1.SearchRequest) string {
 	return rankOrder
 }
 
-// Search finds the messages that match the query, as the sessions.Searching contract says. The fields the request names are checked before
-// anything is read. The log names a slow search with the route it took, timing the search itself, and beside it the wait for a search
-// permit, so a quick search that queued behind long ones is not taken for a slow one
+// Search validates field projections, executes the search query, logs slow queries excluding admission wait, and projects results.
 func (s *store) Search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	fields, err := sessions.SearchProjection(r.GetFields())
 	if err != nil {
@@ -225,11 +213,7 @@ func (s *store) Search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*ses
 	return project(hits, fields), nil
 }
 
-// search returns the matches of the query, the route it took, and how long it waited for a search permit. A search holds one of the
-// permits of the database file while it runs, so long searches never hold more than half of the readers. It reads one view of the
-// database for the hits and their context, so a backfill that moves on meanwhile never hides a message from both the index and the scan
-// of what the index has yet to reach, and a view a write cut into is searched again once. A ranked read whose report of damage the probe
-// could not look into for disk errors fails with that report, as a damaged file
+// search acquires a search permit and runs the query and optional context hydration within a single consistent snapshot.
 func (s *store) search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, string, time.Duration, error) {
 	query := sessions.Sanitize(r.GetQuery())
 	if query == "" {
@@ -271,9 +255,7 @@ func (s *store) search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*ses
 	return hits, route, waited, nil
 }
 
-// route returns the matches of the sanitized query by the route it takes over the view the querier reads, and the route. A tool role
-// filter scans the stored rows, because the word index holds only the start of a long tool result, and so does a store whose indexes are
-// set aside after damage, which another process may have done
+// route selects the search backend (LIKE scan for tool roles or stale indexes, CJK routing, or Latin FTS5 routing).
 func (s *store) route(ctx context.Context, db querier, query string, p page, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, string, error) {
 	if slices.Contains(r.GetRoles(), "tool") {
 		hits, err := s.scanAll(ctx, db, query, p, r)
@@ -283,8 +265,7 @@ func (s *store) route(ctx context.Context, db querier, query string, p page, r *
 		hits, err := s.staleScan(ctx, db, query, p, r)
 		return hits, "like_scan_fts_stale", err
 	}
-	// The trigram and bigram indexes serve while their backfills fill too, and the messages a backfill has yet to reach are scanned for
-	// beside them (unreached), so a part of a word stays findable during upkeep
+	// Scan unreached backfill rows alongside trigram/bigram queries so substring matches remain available during reindexing.
 	trigram, bigram, order := s.trigram.Load(), s.bigram.Load(), searchOrder(r)
 	if hasCJK(query) {
 		return s.cjkRoute(ctx, db, query, order, trigram, bigram, p, r)
@@ -292,10 +273,7 @@ func (s *store) route(ctx context.Context, db querier, query string, p page, r *
 	return s.latinRoute(ctx, db, query, order, trigram, bigram, p, r)
 }
 
-// cjkRoute returns the matches of a query with Chinese, Japanese or Korean text, stars dropped and outer quotes let go. When every CJK word
-// has three CJK characters or more and no filter reaches rows the trigram index leaves out, the words match as parts of words combined by
-// the operators. Else a query whose words are all runs of two letters or more that the bigram index pairs matches their pairs combined by
-// the operators, when that finds anything. Any other query matches when any one of its words appears in the stored text, newest first
+// cjkRoute searches CJK queries via trigram, bigram, or fallback LIKE scan.
 func (s *store) cjkRoute(ctx context.Context, db querier, query, order string, trigram, bigram bool, p page,
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, string, error) {
 	raw := unspaced(strings.Trim(dropStars(query), `"`))
@@ -311,7 +289,7 @@ func (s *store) cjkRoute(ctx context.Context, db querier, query, order string, t
 			return hits, "trigram", err
 		}
 	}
-	// The bigram index holds no tool output, so with no hits the scan after it looks at tool output too
+	// Bigram index excludes tool output; fall through to LIKE scan when no hits match so tool output is checked too.
 	if bigram && !s.stale.Load() && pairedWords(raw) {
 		hits, ok, err := s.pairs(ctx, db, raw, order, p, r)
 		if err == nil && ok {
@@ -338,18 +316,14 @@ func (s *store) cjkRoute(ctx context.Context, db querier, query, order string, t
 	hits, err := s.like(ctx, db, words[0], []string{"(" + strings.Join(clauses, " OR ") + ")"}, args, "ORDER BY m.timestamp DESC, m.id DESC", true, p,
 		r)
 	if err == nil && len(hits) == 0 && s.stale.Load() {
-		// A route above found the indexes damaged and set them aside, so the search answers as every later one on this store does
+		// An earlier route detached damaged indexes during this search; switch to stale LIKE scan.
 		hits, err = s.staleScan(ctx, db, query, p, r)
 		return hits, "like_scan_fts_stale", err
 	}
 	return hits, "like_scan", err
 }
 
-// latinRoute returns the matches of a query without CJK text from the word index, with the messages a rebuild has yet to reach scanned
-// for. A query that finds nothing is tried again with each word of three characters or more as a part of a word, then over the bigram
-// index, where a word written against Chinese, Japanese or Korean letters is a token of its own, and then with its units joined by OR
-// as sessions.AnyTerm gives it. Each retry keeps the filters, the order, the limit and the offset. A query the word index refuses matches
-// nothing, with no retry
+// latinRoute searches non-CJK queries using FTS5 word matching, falling back to trigram, bigram, OR-expanded FTS5, or stale scan.
 func (s *store) latinRoute(ctx context.Context, db querier, query, order string, trigram, bigram bool, p page,
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, string, error) {
 	hits, ok, err := s.match(ctx, db, wordIndex.table, query, order, p, r)
@@ -404,15 +378,14 @@ func (s *store) latinRoute(ctx context.Context, db querier, query, order string,
 		}
 	}
 	if len(hits) == 0 && s.stale.Load() {
-		// A retry found the indexes damaged and set them aside, so the search answers as every later one on this store does
+		// A fallback route detected index corruption and detached the indexes; fall back to stale LIKE scan.
 		hits, err := s.staleScan(ctx, db, query, p, r)
 		return hits, "like_scan_fts_stale", err
 	}
 	return hits, route, nil
 }
 
-// withGap adds to the hits of an index the matches among the messages a rebuild of the word index has yet to reach, so no match goes
-// missing while it fills, each message once and up to the limit
+// withGap supplements index hits with LIKE matches from rows not yet reached by the word index backfill.
 func (s *store) withGap(ctx context.Context, db querier, query string, hits []*sessionsv1.Hit, p page,
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	room := -1
@@ -428,8 +401,7 @@ func (s *store) withGap(ctx context.Context, db querier, query string, hits []*s
 	return merged(hits, more, p.limit), nil
 }
 
-// staleScan returns the matches of a scan of the stored rows while the indexes are set aside: the query with its operators, and on a miss
-// of text without CJK the query with its units joined by OR
+// staleScan scans stored rows using LIKE when FTS indexes are detached, retrying non-CJK queries with OR-joined terms on miss.
 func (s *store) staleScan(ctx context.Context, db querier, query string, p page, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	hits, err := s.scanAll(ctx, db, query, p, r)
 	if err != nil || len(hits) > 0 || hasCJK(query) {
@@ -446,12 +418,12 @@ func excludedSource(source string) bool {
 	return slices.Contains(trigramExcluded, source)
 }
 
-// unindexedSources reports whether the request keeps to a source whose sessions the trigram index leaves out, which only a scan reaches
+// unindexedSources reports whether the request explicitly targets sources excluded from the trigram index.
 func unindexedSources(r *sessionsv1.SearchRequest) bool {
 	return slices.ContainsFunc(r.GetSources(), excludedSource) || slices.ContainsFunc(r.GetSourceScope().GetNames(), excludedSource)
 }
 
-// Whether a CJK word of the query is too short for the trigram index, which then can't serve it
+// shortCJK reports whether any CJK term in query has fewer than three CJK runes.
 func shortCJK(query string) bool {
 	for _, word := range terms(query) {
 		if hasCJK(word) && countCJK(word) < 3 {
@@ -461,7 +433,7 @@ func shortCJK(query string) bool {
 	return false
 }
 
-// dropStars returns the query without the stars that end its words, because the CJK routes match no prefix. A word of stars alone stays
+// dropStars strips trailing '*' wildcards from non-operator terms while leaving standalone "*" intact.
 func dropStars(query string) string {
 	if !strings.Contains(query, "*") {
 		return query
@@ -480,14 +452,13 @@ func dropStars(query string) string {
 	return query
 }
 
-// Matches of one index, false when the query can't run against it
+// match executes an FTS5 snippet query against table.
 func (s *store) match(ctx context.Context, db querier, table, query, order string, p page, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, bool,
 	error) {
 	return s.matchSaying(ctx, db, table, fmt.Sprintf("snippet(%s, -1, '>>>', '<<<', '...', 40)", table), nil, query, order, p, r)
 }
 
-// Matches of the bigram index, false when the query can't run against it. The index holds the pairs of the words, so what each hit says
-// is read from the message around the first word of the query, as a scan says it
+// pairs executes a bigram FTS5 query and extracts snippets around the first term using LIKE offsets.
 func (s *store) pairs(ctx context.Context, db querier, query, order string, p page, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, bool, error) {
 	words := terms(query)
 	if len(words) == 0 {
@@ -496,10 +467,7 @@ func (s *store) pairs(ctx context.Context, db querier, query, order string, p pa
 	return s.matchSaying(ctx, db, bigramIndex.table, likeSnippet, []any{words[0]}, bigramQuery(query), order, p, r)
 }
 
-// matchSaying returns the matches of one index, each saying what the expression of the message makes of it, the arguments of that
-// expression given first. It reports false when the index can't serve the query: SQLite refused the query, or the index is damaged, which
-// sets the indexes aside so the route answers from the stored rows. A ranked read that SQLite failed with its bare code for damage is
-// looked into first, and damage the index does not show as its own fails closed
+// matchSaying executes an FTS query with a custom snippet expression, handling index corruption by detaching indexes.
 func (s *store) matchSaying(ctx context.Context, db querier, table, saying string, lead []any, query, order string, p page,
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, bool, error) {
 	where, args := searchWhere([]string{table + " MATCH ?"}, []any{query}, r)
@@ -517,27 +485,25 @@ func (s *store) matchSaying(ctx context.Context, db querier, table, saying strin
 	}
 	switch {
 	case indexScoped(err):
-		// The detach logs the damage. Indexes another search set aside already serve as set aside, and a detach that failed fails closed
+		// detach logs the corruption; continue with scan if indexes are now marked stale, otherwise fail closed.
 		if detach := s.detach(ctx, err); detach != nil && !s.stale.Load() {
 			return nil, false, detach
 		}
 		return nil, false, nil
 	case unrunnable(err):
-		log.Debug().Str("index", table).Err(err).Msg("The search index could not run the query")
+		log.Debug().Str("index", table).Err(err).Msg("Search index query failed")
 		return nil, false, nil
 	}
 	return nil, false, err
 }
 
-// unrunnable reports whether SQLite refused to run a statement, such as a query the index syntax rejects or an index the file lacks, which
-// leaves the file as it was
+// unrunnable reports whether SQLite rejected the statement at parse/compile time (primary code SQLITE_ERROR).
 func unrunnable(err error) bool {
 	c, ok := code(err)
 	return ok && c&0xff == 1
 }
 
-// rankProbe is the disk I/O error of the probe that looked into a ranked read's report of damage. It unwraps to the I/O error, so the view
-// is read again, and keeps the report it looked into, which a search that runs out of tries gives instead
+// rankProbe wraps a transient I/O error encountered while probing whether a ranked-sort corruption error is index-scoped.
 type rankProbe struct {
 	err, failed error
 }
@@ -546,10 +512,7 @@ func (p *rankProbe) Error() string { return p.err.Error() }
 
 func (p *rankProbe) Unwrap() error { return p.err }
 
-// rankDamage looks into the report of damage of a ranked read of the index. SQLite reports the failure of the sort by rank with the
-// primary code alone, so damage the index reports as its own reads as damage to the whole file. The same view is asked again for the rank
-// of every match without the sort, which keeps the full code. It returns that error when the index alone reports the damage, a *rankProbe
-// when the probe met a disk I/O error, and failed otherwise, so damage the index does not show again fails closed
+// rankDamage probes an unranked bm25 query to distinguish index-scoped corruption from database-wide corruption.
 func rankDamage(ctx context.Context, db querier, table, query string, failed error) error {
 	err := drain(ctx, db, "SELECT bm25("+table+") FROM "+table+" WHERE "+table+" MATCH ?", query)
 	switch {
@@ -557,17 +520,15 @@ func rankDamage(ctx context.Context, db querier, table, query string, failed err
 	case transientRead(err):
 		return &rankProbe{err: err, failed: failed}
 	case indexScoped(err):
-		log.Warn().Str("index", table).AnErr("ranked", failed).Err(err).Msg("A ranked session search reported damage to the whole database, " +
-			"and the index alone reports it as its own, so the index is damaged and the database is not")
+		log.Warn().Str("index", table).AnErr("ranked", failed).Err(err).Msg("Ranked search reported database-wide corruption, but unranked probe isolated corruption to the search index")
 		return err
 	default:
-		log.Debug().Str("index", table).Err(err).Msg("The probe of a damaged ranked session search failed another way, so the search keeps " +
-			"the report of damage")
+		log.Debug().Str("index", table).Err(err).Msg("Probe of damaged ranked search failed with a different error; preserving original corruption error")
 	}
 	return failed
 }
 
-// drain runs a statement and reads every row it returns, for what the reads report
+// drain executes a query and consumes all rows to surface row-iteration errors.
 func drain(ctx context.Context, db querier, text string, args ...any) error {
 	rows, err := db.QueryContext(ctx, text, args...)
 	if err != nil {
@@ -579,7 +540,7 @@ func drain(ctx context.Context, db querier, text string, args ...any) error {
 	return rows.Err()
 }
 
-// hitsOf runs a search statement and reads its hits, so a failure while the rows are read counts as the statement's own
+// hitsOf runs a search query and scans all result rows.
 func hitsOf(ctx context.Context, db querier, text string, args ...any) ([]*sessionsv1.Hit, error) {
 	rows, err := db.QueryContext(ctx, text, args...)
 	if err != nil {
@@ -588,7 +549,7 @@ func hitsOf(ctx context.Context, db querier, text string, args ...any) ([]*sessi
 	return scanHits(rows)
 }
 
-// Any of the text columns holding the term
+// anyColumn matches rows where content, tool_name, or tool_calls contains a LIKE pattern.
 const anyColumn = `(COALESCE(m.content, '') LIKE ? ESCAPE '\' OR COALESCE(m.tool_name, '') LIKE ? ESCAPE '\' OR COALESCE(m.tool_calls, '') LIKE ? ESCAPE '\')`
 
 func likeArgs(term string) []any {
@@ -596,8 +557,7 @@ func likeArgs(term string) []any {
 	return []any{pattern, pattern, pattern}
 }
 
-// Matches found by scanning the messages for the query's words as scanClause reads them. This is what search does while the indexes are set
-// aside and for tool output, which the index holds only the start of, newest first unless the request asks for the oldest
+// scanAll searches stored message rows via LIKE when indexes are unavailable or tool rows are queried.
 func (s *store) scanAll(ctx context.Context, db querier, query string, p page, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	clause, args, anchor := scanClause(query)
 	if clause == "" {
@@ -610,9 +570,7 @@ func (s *store) scanAll(ctx context.Context, db querier, query string, p page, r
 	return s.like(ctx, db, anchor, []string{clause}, args, "ORDER BY m.timestamp "+direction+", m.id "+direction, true, p, r)
 }
 
-// unreached adds to the hits of the trigram or bigram index the matches among the messages its backfill has yet to reach that the index
-// will hold: no tool output, and for the trigram index no session of a source it leaves out. They are found by scanning the stored text for
-// the query as scanClause reads it, newest first, so no match goes missing while the index fills, each message once and up to the limit
+// unreached supplements trigram or bigram index results with LIKE matches from non-tool rows not yet indexed by backfill.
 func (s *store) unreached(ctx context.Context, db querier, i index, query string, hits []*sessionsv1.Hit, p page,
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	room := -1
@@ -641,10 +599,7 @@ func (s *store) unreached(ctx context.Context, db querier, i index, query string
 	return merged(hits, more, p.limit), nil
 }
 
-// scanClause compiles a query into the condition a scan of the stored rows matches it by: the words of one OR group must all appear, AND
-// and NEAR are passed over, NOT leaves out the rows with the next word, and quotes and stars come off each word. A group of left out words
-// alone is dropped. It returns the condition, its arguments and the first word that must appear, which a snippet starts around, and an
-// empty condition when no word must appear
+// scanClause compiles query into a SQL LIKE boolean predicate, its bind arguments, and the first positive snippet anchor term.
 func scanClause(query string) (string, []any, string) {
 	type term struct {
 		text    string
@@ -697,10 +652,7 @@ func scanClause(query string) (string, []any, string) {
 	return "(" + strings.Join(compiled, " OR ") + ")", args, anchor
 }
 
-// Matches of a scan of the messages for the conditions, in the order given, the anchor being the word the snippet starts around. A scan in
-// the order of time, when walk says it is, walks every message by time and stops once it found enough, as long as the sessions of the
-// profile hold at least half of every message stored, so a common word is found among the newest at once. Else it reads the messages of
-// the profile's sessions alone and sorts what matched
+// like scans message rows matching where using timeIndex when walk is true and the profile contains at least half of all stored messages.
 func (s *store) like(ctx context.Context, db querier, anchor string, where []string, args []any, order string, walk bool, p page,
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	where, args = searchWhere(where, args, r)
@@ -709,7 +661,7 @@ func (s *store) like(ctx context.Context, db querier, anchor string, where []str
 		return `SELECT m.id, m.session_id, m.role, ` + likeSnippet + `, ` + searchTail + from + whereSQL(where) + ` ` + order + ` LIMIT ? OFFSET ?`
 	}
 	if walk && walksByTime(ctx, db, r.GetProfile()) {
-		// A file whose index of times another version of icebath dropped is scanned the other way until it is made again
+		// Fall back to an unindexed join if another process temporarily dropped timeIndex during rebuild.
 		hits, err := hitsOf(ctx, db, query(" FROM messages m INDEXED BY "+timeIndex+" CROSS JOIN sessions s", append([]string{"s.id = m.session_id"},
 			where...)), values...)
 		if err == nil || !strings.Contains(err.Error(), "no such index") {
@@ -719,8 +671,7 @@ func (s *store) like(ctx context.Context, db querier, anchor string, where []str
 	return hitsOf(ctx, db, query(" FROM messages m JOIN sessions s ON s.id = m.session_id", where), values...)
 }
 
-// Whether the messages of the sessions of the profile, every profile for none, are at least half of those the store keeps, as the counts
-// the sessions keep tell
+// walksByTime reports whether profile (or all profiles if empty) accounts for at least half of all stored messages.
 func walksByTime(ctx context.Context, db querier, profile string) bool {
 	if profile == "" {
 		return true
@@ -753,9 +704,7 @@ func scanHits(rows *sql.Rows) ([]*sessionsv1.Hit, error) {
 	return hits, rows.Err()
 }
 
-// neighboursSQL reads the context of a batch of hits, the ids of the hits bound in place of %s: for each hit the row its session shows at
-// the next lower place, the hit itself and the row shown at the next higher place, in that order. A place is the slot of a row, and the
-// shown row of a place is the one the shown-row rule picks, so a row only the model reads is never a neighbour
+// neighboursSQL fetches the previous visible slot, the hit itself, and the next visible slot for each hit ID in %s.
 var neighboursSQL = `WITH target AS (SELECT id, session_id, COALESCE(display_slot, id) AS slot FROM messages WHERE id IN (%s))
 	SELECT t.id, m.role, COALESCE(m.content, ''), CASE WHEN COALESCE(m.content, '') = '' THEN m.payload END,
 		CASE WHEN m.id = t.id THEN 0 WHEN COALESCE(m.display_slot, m.id) < t.slot THEN -1 ELSE 1 END AS side
@@ -766,8 +715,7 @@ var neighboursSQL = `WITH target AS (SELECT id, session_id, COALESCE(display_slo
 			ORDER BY COALESCE(n.display_slot, n.id), n.id LIMIT 1))
 	ORDER BY t.id, side`
 
-// withContext fills the context of each hit from the view the querier reads, contextBatch hits a read. A read that fails leaves the
-// context of its hits empty, because the context is extra to the hits, and only an ended context fails the search
+// withContext populates Context on each hit in contextBatch chunks, ignoring non-fatal context load errors.
 func withContext(ctx context.Context, db querier, hits []*sessionsv1.Hit) error {
 	for start := 0; start < len(hits); start += contextBatch {
 		batch := hits[start:min(start+contextBatch, len(hits))]
@@ -780,7 +728,7 @@ func withContext(ctx context.Context, db querier, hits []*sessionsv1.Hit) error 
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			log.Debug().Err(err).Int("hits", len(batch)).Msg("The context of session search hits could not be read, so they go without it")
+			log.Debug().Err(err).Int("hits", len(batch)).Msg("Failed to load context for session search hits; omitting context")
 			continue
 		}
 		for _, hit := range batch {
@@ -790,7 +738,7 @@ func withContext(ctx context.Context, db querier, hits []*sessionsv1.Hit) error 
 	return nil
 }
 
-// neighbours reads the context rows of the hits with the ids, by hit id
+// neighbours queries neighboring visible messages keyed by hit ID.
 func neighbours(ctx context.Context, db querier, ids []any) (map[int64][]*sessionsv1.Neighbour, error) {
 	rows, err := db.QueryContext(ctx, fmt.Sprintf(neighboursSQL, marks(len(ids))), ids...)
 	if err != nil {
@@ -811,8 +759,7 @@ func neighbours(ctx context.Context, db querier, ids []any) (map[int64][]*sessio
 	return out, rows.Err()
 }
 
-// neighbourText returns the text a context row shows: its content, and for a row without text the mark of media when the stored row
-// carries pictures or files
+// neighbourText returns content, or multimodal when content is empty and payload contains media or attachments.
 func neighbourText(content string, payload []byte) string {
 	if content != "" || len(payload) == 0 {
 		return content
@@ -824,7 +771,7 @@ func neighbourText(content string, payload []byte) string {
 	return multimodal
 }
 
-// project returns the hits with only the fields the projection names, every field when it names none
+// project filters each hit to include only the fields requested in fields (or all fields if nil).
 func project(hits []*sessionsv1.Hit, fields []string) []*sessionsv1.Hit {
 	if fields == nil {
 		return hits

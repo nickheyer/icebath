@@ -3,7 +3,7 @@
 manifest_version: 1
 
 name: rentahuman
-description: Find people and manage real-world work through RentAHuman.
+description: Find workers and manage real-world tasks through RentAHuman.
 source: https://rentahuman.ai/docs#mcp
 
 transport:
@@ -23,11 +23,11 @@ tools:
     - search_bounties
 
 post_install: >-
-  Only its public search tools start turned on, and they change nothing.
-  Your account data and the tools that post or fund bounties, message
-  people, accept applicants, book services or handle payments stay off until
-  you turn them on under Tools on its page in /mcp.
+  Only public read-only search tools are enabled by default. Tools that
+  access your account, post or fund bounties, send messages, accept
+  applicants, book services, or process payments remain disabled until you
+  enable them under Tools on this server's page in /mcp.
 
-  Review each tool before you turn it on. Let the agent change things or pay
-  only when the owner of the account asked for it, and check the action and
-  the amount first.
+  Review each tool before enabling it. Allow the agent to modify data or
+  make payments only when the account owner requested it, and verify the
+  action and amount first.

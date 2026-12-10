@@ -4,26 +4,26 @@ import "github.com/nickheyer/icebath/v2/internal/skills"
 
 const (
 	Key = "curator"
-	// Runs on its own while the user is away
+	// Automatic runs during idle time
 	Enabled = Key + ".enabled"
-	// Time between the runs of its own, and how long the user must be away before one starts
+	// Interval between automatic runs and required idle duration before starting
 	Every = Key + ".interval_hours"
 	Idle  = Key + ".min_idle_hours"
-	// Time unused before a skill is marked stale, and before it is archived
+	// Unused duration before marking a skill stale or archiving it
 	StaleAfter   = Key + ".stale_after_days"
 	ArchiveAfter = Key + ".archive_after_days"
-	// Archived skills older than this are deleted, 0 keeps them
+	// Retention duration for archived skills (0 disables deletion)
 	ArchiveTTL = Key + ".archive_ttl_days"
-	// A model merges skills that overlap after the idle ones are archived
+	// Enable model-assisted merging of overlapping skills after archiving idle ones
 	Consolidate = Key + ".consolidate"
-	// The curator may archive bundled skills nobody used, which the skill folders read too
+	// Allow archiving unused bundled skills (shared with the skills package)
 	PruneBuiltins = skills.PruneBuiltins
-	// A snapshot of the skills tree before a run changes it, how many are kept and how long
+	// Pre-run snapshot settings: enable flag, retention count, and max age
 	BackupKey     = Key + ".backup"
 	BackupEnabled = BackupKey + ".enabled"
 	BackupKeep    = BackupKey + ".keep"
 	BackupAge     = BackupKey + ".max_age"
 )
 
-// Helper model task of the merge pass
+// Auxiliary model task name for the merge pass
 const Task = "curator"

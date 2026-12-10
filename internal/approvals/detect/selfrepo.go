@@ -27,8 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// On Windows a loaded program locks its files, so git rewriting the checkout icebath runs from can leave a mix of versions behind; such
-// commands are refused there
+// Self-repo guard blocking Windows git commands that rewrite icebath's own live checkout while files are locked.
 
 var (
 	worktreeMutations = strs.Set("checkout", "switch", "rebase", "merge", "pull", "restore", "clean", "cherry-pick", "revert", "bisect")
@@ -41,11 +40,11 @@ var (
 		"stash", "status", "submodule", "tag", "worktree")
 	resetHard = regexp.MustCompile(`^--h(?:a(?:r(?:d)?)?)?$`)
 	noOptions = map[string]bool{}
-	// Global options of git that take the next word as their value, which the guard steps over to reach the subcommand
+	// Global git options that take the following word as their value.
 	gitTakesValue = strs.Set(gitValueOptions...)
 )
 
-// Wrappers stepped over to the command they run, with their options that take a value
+// WrapperOptions maps wrapper commands to options that consume a separate argument.
 var WrapperOptions = map[string]map[string]bool{
 	"sudo": strs.Set("-C", "--chdir", "-c", "--close-from", "-g", "--group", "-h", "--host", "-p", "--prompt", "-R", "--chroot", "-T",
 		"--command-timeout", "-u", "--user"),
@@ -54,10 +53,10 @@ var WrapperOptions = map[string]map[string]bool{
 	"exec": strs.Set("-a"), "nice": strs.Set("-n", "--adjustment"), "time": strs.Set("-f", "--format", "-o", "--output"),
 }
 
-// Deepest the guard follows aliases and scripts into each other
+// Maximum recursion depth when resolving git aliases and nested scripts.
 const maxRepoDepth = 4
 
-// Folder of the source checkout this program was built from, when it is still there as a git checkout
+// sourceRoot returns the repository root for this build if a .git directory exists there.
 func sourceRoot() string {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
@@ -65,7 +64,7 @@ func sourceRoot() string {
 	}
 	root := ""
 	if filepath.IsAbs(file) {
-		// This file sits in internal/approvals/detect below the root
+		// Resolve four levels up from internal/approvals/detect.
 		root = fsx.Resolved(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file)))))
 	} else {
 		root = trimmedRoot(filepath.ToSlash(file))
@@ -79,8 +78,7 @@ func sourceRoot() string {
 	return root
 }
 
-// Root of a build made with trimmed paths: the nearest folder above the program, or above the working folder of a go run, whose go.mod
-// module holds the file
+// trimmedRoot locates the checkout root for -trimpath builds by walking up from the binary or working directory to a matching go.mod.
 func trimmedRoot(file string) string {
 	var starts []string
 	if exe, err := os.Executable(); err == nil {
@@ -113,7 +111,7 @@ func trimmedRoot(file string) string {
 	return ""
 }
 
-// Module a go.mod declares, empty when it can't be read or declares none
+// modulePath returns the declared module path from a go.mod file, or empty on error.
 func modulePath(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -139,19 +137,18 @@ func repoResolve(p, base string) string {
 	return fsx.Resolved(joined)
 }
 
-// Whether two resolved paths name the same folder, with letter case ignored where the system ignores it
+// samePath reports whether resolved paths a and b refer to the same directory.
 func samePath(a, b string) bool {
 	rel, err := filepath.Rel(b, a)
 	return err == nil && rel == "."
 }
 
-// Program a command word names: its last path element in lower case, without .exe
+// repoProgram returns the lowercased executable basename without .exe.
 func repoProgram(value string) string {
 	return pythonLowerName(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(value, `\`, "/")), ".exe"))
 }
 
-// Plain words of the simple command at start, up to a newline, a redirection or a comment. The fd number of 2>/dev/null or 2>&1 belongs to
-// the redirection, not to the command's operands
+// wordsAt reads up to 64 deobfuscated words of the simple command at start, stopping at newlines, comments, or fd redirections.
 func wordsAt(l shell.Lexer, command string, start int) []string {
 	var words []string
 	cursor := start
@@ -167,7 +164,7 @@ func wordsAt(l shell.Lexer, command string, start int) []string {
 	return words
 }
 
-// Index of the first operand from start, a -- ending the options
+// skipOptions returns the index of the first operand from start, ending options at --.
 func skipOptions(words []string, start int, withArg map[string]bool) int {
 	i := start
 	for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "-" {
@@ -183,7 +180,7 @@ func skipOptions(words []string, start int, withArg map[string]bool) int {
 	return i
 }
 
-// Leading assignments and wrappers split off: the variables, the command and its arguments
+// commandParts splits leading env assignments and wrappers from the command word and its arguments.
 func commandParts(words []string) (map[string]string, string, []string, bool) {
 	env := map[string]string{}
 	for i := 0; i < len(words); {
@@ -198,7 +195,7 @@ func commandParts(words []string) (map[string]string, string, []string, bool) {
 		if !wrapper {
 			return env, words[i], words[i+1:], true
 		}
-		// command -v and -V only report: nothing runs
+		// command -v / -V only inspects the name without executing anything.
 		if program == "command" && i+1 < len(words) && (words[i+1] == "-v" || words[i+1] == "-V") {
 			break
 		}
@@ -215,7 +212,7 @@ func scopeKey(openers []int) string {
 	return strings.Join(parts, ",")
 }
 
-// Openers of the substitutions and subshells around each command start
+// scopes maps each command start offset to its enclosing substitution/subshell opener offsets.
 func scopes(command string, starts []int) map[int][]int {
 	type level struct {
 		kind   string
@@ -261,7 +258,7 @@ func scopes(command string, starts []int) map[int][]int {
 	return out
 }
 
-// List operator or newline just before a command start
+// operatorBefore returns the control operator or newline immediately preceding start.
 func operatorBefore(command string, start int) string {
 	head := strings.TrimRightFunc(command[:start], strs.Space)
 	for _, n := range []int{2, 1} {
@@ -278,7 +275,7 @@ func operatorBefore(command string, start int) string {
 	return ""
 }
 
-// Folder a cd or pushd lands in, when it exists
+// cdTarget returns the resolved target directory for a cd or pushd command if it exists.
 func cdTarget(executable string, args []string, cwd string) string {
 	if name := repoProgram(executable); name != "cd" && name != "pushd" {
 		return ""
@@ -294,9 +291,7 @@ func cdTarget(executable string, args []string, cwd string) string {
 	return ""
 }
 
-// Script a shell's -c owns, and whether it owns one at all: an empty script is still one. bash's own option grammar is read first
-// (`-o pipefail -c '<script>'`); when it finds no -c, any option word holding c takes the next word, so the letters of zsh, dash and ksh
-// (`zsh -yc`) cannot hide a script
+// shellScript extracts the inline -c script argument and reports whether one was present.
 func shellScript(args []string) (string, bool) {
 	if found, payload, has := bashExecPayload(args); found {
 		return payload, has
@@ -315,7 +310,7 @@ func shellScript(args []string) (string, bool) {
 	return "", false
 }
 
-// Whether the words are a bare shell, with no -c script and no script operand, which runs whatever it reads on stdin
+// readsStdin reports whether words invoke an interactive/stdin shell with no -c script or script file operand.
 func readsStdin(words []string) bool {
 	_, executable, args, ok := commandParts(words)
 	if !ok || !shell.Shells[repoProgram(executable)] {
@@ -327,7 +322,7 @@ func readsStdin(words []string) bool {
 	return !slices.ContainsFunc(args, func(arg string) bool { return arg != "" && !strings.HasPrefix(arg, "-") })
 }
 
-// Whether the brace at index stands alone as a group delimiter rather than an expansion
+// groupBrace reports whether the brace at index is a standalone command-group delimiter.
 func groupBrace(masked string, index int) bool {
 	before, after := ' ', ' '
 	if index > 0 {
@@ -339,9 +334,7 @@ func groupBrace(masked string, index int) bool {
 	return (strs.Space(before) || strings.ContainsRune("(;&|", before)) && (strs.Space(after) || strings.ContainsRune(";)|&", after))
 }
 
-// Where the pipeline holding a heredoc ends: the first ;, &&, ||, & or bare newline at its level. A newline right after a | goes on with
-// the pipeline, and inside a group the walk runs on until the group closes, where a pipe after the closer goes on with it
-// (`(cat <<EOF; echo) | bash`) and anything else ends it
+// pipelineEnd returns the end offset of the pipeline containing the heredoc opener.
 func pipelineEnd(l shell.Lexer, masked string, opener int) int {
 	depth, level, levelSet, afterPipe, backtick := 0, -1, false, false, false
 	for st := range l.Scan(masked, 0, -1, shell.Options{Comments: true}) {
@@ -363,7 +356,7 @@ func pipelineEnd(l shell.Lexer, masked string, opener int) int {
 			continue
 		}
 		if char == ';' || char == '&' || char == '|' {
-			// 2>&1, >&2 and &>file move file descriptors: no list operator
+			// 2>&1, >&2, and &>file are redirections rather than background operators.
 			if char == '&' && (st.I > 0 && (masked[st.I-1] == '<' || masked[st.I-1] == '>') || strings.HasPrefix(masked[st.I:], "&>")) {
 				continue
 			}
@@ -398,8 +391,7 @@ func pipelineEnd(l shell.Lexer, masked string, opener int) int {
 	return len(masked)
 }
 
-// Whether a bare shell reads the heredoc's body, as the command owning the << or anywhere further down its pipeline: the segments a pipe
-// joins, and the groups and substitutions inside them, all take the pipe as stdin (`| tee f | bash`, `| (bash)`, `| { echo; bash; }`)
+// heredocRuns reports whether a stdin-reading shell executes the heredoc at opener directly or downstream in its pipeline.
 func heredocRuns(l shell.Lexer, masked string, starts []int, scoped map[int][]int, opener int) bool {
 	scope := scoped[opener]
 	owner := -1
@@ -421,7 +413,7 @@ func heredocRuns(l shell.Lexer, masked string, starts []int, scoped map[int][]in
 	return slices.ContainsFunc(candidates, func(start int) bool { return readsStdin(wordsAt(l, masked, start)) })
 }
 
-// One heredoc: its delimiter, whether leading tabs are stripped, where its << stands in the masked command, and its body lines
+// repoHeredoc describes a heredoc opener and its body lines.
 type repoHeredoc struct {
 	delimiter string
 	tabs      bool
@@ -429,7 +421,7 @@ type repoHeredoc struct {
 	body      []string
 }
 
-// Heredocs a line opens, with where each opens
+// heredocsOn extracts all heredocs opened on line.
 func heredocsOn(line string) []*repoHeredoc {
 	var out []*repoHeredoc
 	var quote byte
@@ -449,7 +441,7 @@ func heredocsOn(line string) []*repoHeredoc {
 			continue
 		}
 		end, tabs, delimiter, ok := heredocOpener(line[i:])
-		// A quoted delimiter that never closes ends the reading of this line
+		// Stop scanning this line if a quoted delimiter is unclosed.
 		if !ok {
 			break
 		}
@@ -462,9 +454,7 @@ func heredocsOn(line string) []*repoHeredoc {
 	return out
 }
 
-// How the heredoc opener at the start of rest, which starts with <<, reads where `<<(-?)[ \t]*(?:(['"])(.*?)\2|(?!['"])([^\s;|&<>]*))`
-// matches it with backtracking: where the match ends, whether it strips leading tabs, and the delimiter, quoted or bare. ok is false when a
-// quoted delimiter never closes on the line and the pattern finds no other reading
+// heredocOpener parses a << heredoc opener at the start of rest with backtracking regex parity.
 func heredocOpener(rest string) (end int, tabs bool, delimiter string, ok bool) {
 	if len(rest) > 2 && rest[2] == '-' {
 		if end, delimiter, ok := heredocWord(rest, 3); ok {
@@ -475,8 +465,7 @@ func heredocOpener(rest string) (end int, tabs bool, delimiter string, ok bool) 
 	return end, false, delimiter, ok
 }
 
-// The delimiter word after the spaces and tabs from start, as the opener's pattern reads it there: a quoted word to its closing quote on the
-// same line, or a bare run up to a blank or one of ;|&<>. Before a quote that never closes, a blank reads as a bare word of no characters
+// heredocWord parses a quoted or bare heredoc delimiter after optional spaces/tabs from start.
 func heredocWord(rest string, start int) (int, string, bool) {
 	at := start
 	for at < len(rest) && (rest[at] == ' ' || rest[at] == '\t') {
@@ -506,8 +495,7 @@ func heredocWord(rest string, start int) (int, string, bool) {
 	return end, rest[at:end], true
 }
 
-// Physical lines, each with its line ending, split where Python's str.splitlines splits them: \n, \r, \r\n, \v, \f, \x1c, \x1d, \x1e,
-// U+0085, U+2028 and U+2029
+// physicalLines splits command into lines with their endings preserved, matching Python str.splitlines boundaries.
 func physicalLines(command string) []string {
 	var lines []string
 	start := 0
@@ -533,7 +521,7 @@ func physicalLines(command string) []string {
 	return lines
 }
 
-// Line with every line a trailing backslash joins onto it, the joins blanked so offsets hold
+// joinContinued merges backslash-continued physical lines while blanking the join bytes to preserve offsets.
 func joinContinued(lines []string, index int) (string, int) {
 	line := lines[index]
 	for index++; index < len(lines); index++ {
@@ -547,7 +535,7 @@ func joinContinued(lines []string, index int) (string, int) {
 	return line, index
 }
 
-// Line with every byte but its line breaks made a space, so the offsets after it hold
+// blanked replaces every byte on line except \r and \n with a space to preserve offsets.
 func blanked(line string) string {
 	out := []byte(line)
 	for i, c := range out {
@@ -558,7 +546,7 @@ func blanked(line string) string {
 	return string(out)
 }
 
-// Command with its heredoc bodies blanked, and the heredocs with their bodies. A heredoc never closed runs to the end and is still there
+// maskHeredocs replaces heredoc bodies in command with spaces and returns the extracted heredocs.
 func maskHeredocs(command string) (string, []*repoHeredoc) {
 	var out strings.Builder
 	offset := 0
@@ -595,7 +583,7 @@ func maskHeredocs(command string) (string, []*repoHeredoc) {
 	return out.String(), append(finished, pending...)
 }
 
-// Folder git works on, its subcommand, the subcommand's arguments and the aliases set inline with -c
+// gitTarget extracts the resolved working tree, subcommand, remaining args, and inline -c aliases.
 func gitTarget(args []string, dir string, env map[string]string) (string, string, []string, map[string]string) {
 	target, workTree := dir, ""
 	aliases := map[string]string{}
@@ -645,14 +633,14 @@ func gitTarget(args []string, dir string, env map[string]string) (string, string
 	return target, "", nil, aliases
 }
 
-// Whether a long flag is there, or the letter inside an argument starting with a dash
+// hasFlag reports whether args contains long or short flag letter.
 func hasFlag(args []string, long, letter string, shortOnly bool) bool {
 	return slices.ContainsFunc(args, func(arg string) bool {
 		return arg == long || strings.HasPrefix(arg, "-") && strings.Contains(arg[1:], letter) && !(shortOnly && strings.HasPrefix(arg, "--"))
 	})
 }
 
-// Whether the git subcommand with the arguments rewrites the work tree
+// rewritesTree reports whether the git subcommand and args modify the working tree.
 func rewritesTree(subcommand string, args []string) bool {
 	switch subcommand {
 	case "reset":
@@ -671,7 +659,7 @@ func rewritesTree(subcommand string, args []string) bool {
 	return worktreeMutations[subcommand]
 }
 
-// git worktree remove or move aimed at the root, from any folder
+// gitWorktree checks whether git worktree remove or move targets root from any directory.
 func gitWorktree(args []string, cwd, root string) string {
 	at := skipOptions(args, 0, noOptions)
 	action := ""
@@ -685,8 +673,7 @@ func gitWorktree(args []string, cwd, root string) string {
 	return ""
 }
 
-// Alias git knows for the subcommand in the folder, read in the environment of the session's commands with the variables the command
-// sets before git over it, so the user's config is the one the command would read. Empty when none
+// gitAlias resolves a configured git alias in target using the session environment overlaid with command env vars.
 func gitAlias(executable, target, alias string, env map[string]string, session func() map[string]string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -709,7 +696,7 @@ func inspectGit(l shell.Lexer, executable string, args []string, dir string, env
 	switch {
 	case subcommand == "":
 		return ""
-	// worktree names what it removes or moves as an argument, so where it runs does not matter
+	// worktree takes its target path as an operand, regardless of current directory.
 	case subcommand == "worktree":
 		return gitWorktree(rest, target, root)
 	case !fsx.Within(target, root):
@@ -755,8 +742,7 @@ func inspectShell(l shell.Lexer, _ string, args []string, dir string, _ map[stri
 	return ""
 }
 
-// Looks at one command for a rewrite of the root: its program, arguments, folder and the variables it sets before the program, with the
-// environment of the session's commands, read once something needs it
+// inspector inspects a single command invocation and returns the rewriting operation name, or empty if safe.
 type inspector func(l shell.Lexer, executable string, args []string, dir string, env map[string]string, root string, depth int,
 	session func() map[string]string) string
 
@@ -772,7 +758,7 @@ func inspectorOf(name string) inspector {
 	return nil
 }
 
-// First command of the text that would rewrite the root, empty when none
+// findRewrite returns the first operation in command that rewrites root, or empty if none does.
 func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session func() map[string]string) string {
 	if depth > maxRepoDepth {
 		return ""
@@ -784,7 +770,7 @@ func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session fu
 		keyed = append(keyed, h.opener)
 	}
 	scoped := scopes(masked, keyed)
-	// Bodies a bare shell reads (`bash <<EOF`, `cat <<EOF | bash`) are scripts
+	// Evaluate heredoc bodies fed to stdin-reading shells.
 	for _, h := range heredocs {
 		if heredocRuns(l, masked, starts, scoped, h.opener) {
 			if op := findRewrite(l, strings.Join(h.body, ""), cwd, root, depth+1, session); op != "" {
@@ -792,7 +778,7 @@ func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session fu
 			}
 		}
 	}
-	// The folder of each subshell scope; a cd moves the next command only through &&, ; or a newline
+	// Track working directory per subshell scope. cd updates persist only across &&, ;, or newline.
 	dirs := map[string]string{"": cwd}
 	pendingCd := map[string]string{}
 	for _, start := range starts {
@@ -832,9 +818,7 @@ func findRewrite(l shell.Lexer, command, cwd, root string, depth int, session fu
 	return ""
 }
 
-// Refusal of a command of the session that would rewrite the checkout icebath runs from, with git in the folder given. Empty when it may
-// run. The aliases it runs are read with git in the environment of the session's commands on this machine. Only on Windows, where the
-// files of a running program are locked
+// SelfRepo blocks Windows commands that would rewrite icebath's live source checkout.
 func SelfRepo(cfg *config.Config, host *terminal.Terminal, session, command, cwd string) string {
 	if runtime.GOOS != "windows" || command == "" {
 		return ""
@@ -855,8 +839,7 @@ func SelfRepo(cfg *config.Config, host *terminal.Terminal, session, command, cwd
 	return rewriteRefusal(op, root, filepath.Join(cfg.ProfileDir(cfg.Profile()), "scratch"))
 }
 
-// Refusal of the git operation that would rewrite the checkout at root, pointing at a shared clone in the profile's scratch folder on real
-// disk rather than a RAM-backed /tmp
+// rewriteRefusal formats the block message recommending a separate worktree or shared clone on disk.
 func rewriteRefusal(op, root, scratch string) string {
 	return fmt.Sprintf("Blocked: `%s` would rewrite icebath's live source checkout (%s) and can mix module versions in this running process. "+
 		"Use a separate worktree or a shared clone on real disk, such as `git clone --shared %s %s/<task>`. Avoid /tmp for clones that install "+

@@ -31,19 +31,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is the most characters icebath puts in one WeChat message. The host splits a longer reply into several messages.
+// messageLimit is the maximum characters per WeChat message before the host splits longer replies.
 const messageLimit = 2000
 
-// What the iLink service knows this program as
+// iLink client metadata and QR link account type.
 const (
 	appID          = "bot"
 	channelVersion = "2.2.0"
 	clientVersion  = 2<<16 | 2<<8
-	// Kind of account a code is asked for
-	botKind = "3"
+	botKind        = "3"
 )
 
-// How long one ask for new messages waits, how long any other call may take, and how long the code that links an account is waited on
+// Long-poll, API call, and QR linking timeouts and retry limits.
 const (
 	pollLimit  = 35 * time.Second
 	callLimit  = 15 * time.Second
@@ -53,17 +52,16 @@ const (
 	mostFailed = 3
 )
 
-// Codes the service answers with: for an account whose session ran out, and for one asked too often
+// iLink error codes for expired sessions and rate limiting.
 const (
 	sessionOver = -14
 	tooOften    = -2
 )
 
-// How long the account is left alone after its session ran out
+// Pause duration after a WeChat session expires.
 const sessionPause = 10 * time.Minute
 
-// How long a user's words wait for more of theirs, and how long after a part of so many characters, at which the service cut a
-// longer message. How long what a user wrote is remembered, so a copy the service hands out again is not answered
+// Batching and deduplication windows for incoming WeChat messages.
 const (
 	gatherFor = 300 * time.Millisecond
 	cutFor    = time.Second
@@ -71,40 +69,40 @@ const (
 	sameFor   = 5 * time.Minute
 )
 
-// How long a ticket that shows an answer is being written is good for
+// Cache lifetime for typing indicator tickets.
 const ticketFor = 10 * time.Minute
 
-// Kinds of item a message holds, kinds of file the service keeps, and what marks a message as the account's own and as whole
+// Message item types, upload media types, bot sender flag, and final message state.
 const (
 	itemText, itemImage, itemVoice, itemFile, itemVideo = 1, 2, 3, 4, 5
 	keptImage, keptVideo, keptFile, keptVoice           = 1, 2, 3, 4
 	fromBot, whole                                      = 2, 2
 )
 
-// Hosts files may be fetched from by their whole address
+// Allowed WeChat CDN hostnames for direct media URLs.
 var fileHosts = map[string]bool{"novac2c.cdn.weixin.qq.com": true, "ilinkai.weixin.qq.com": true, "wx.qlogo.cn": true,
 	"thirdwx.qlogo.cn": true, "res.wx.qq.com": true, "mmbiz.qpic.cn": true, "mmbiz.qlogo.cn": true}
 
-const hint = "You are on WeChat. Markdown is shown, so use it where it helps, but keep replies compact and conversational, as people " +
-	"read them on a phone. To send a file, put MEDIA:/absolute/path on its own line: images and videos show in the chat and other " +
-	"files arrive as documents."
+const hint = "You are on WeChat. Markdown is rendered, so use it where helpful, but keep replies compact and conversational for mobile " +
+	"reading. To send a file, put MEDIA:/absolute/path on its own line: images and videos display inline, and other files are sent " +
+	"as documents."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:   weixinconfig.Name,
 		Title:  "Weixin",
-		About:  "A WeChat account linked by a scanned code",
+		About:  "WeChat account linked by QR code",
 		Limit:  messageLimit,
 		Render: render,
 		Hint:   hint,
 		Access: weixinconfig.Shape,
-		// An account needs nothing set: it is linked by a code once the app is turned on
+		// Linking happens via QR code after the platform is enabled.
 		Ready:   func(*config.Config) bool { return true },
 		Connect: connect,
 	})
 }
 
-// What a linked account is known by
+// credentials identifies a linked WeChat account.
 type credentials struct {
 	Account string `json:"account_id"`
 	Token   string `json:"token"`
@@ -112,54 +110,51 @@ type credentials struct {
 	User    string `json:"user_id,omitempty"`
 }
 
-// A ticket that shows a person an answer is being written, and when the service gave it
+// ticket caches a typing indicator token and when it was issued.
 type ticket struct {
 	value string
 	at    time.Time
 }
 
-// Words of one person in one chat that are still being gathered into one message
+// gathered buffers split text fragments from one sender until a flush timer fires.
 type gathered struct {
 	message gateway.Message
 	timer   *time.Timer
 }
 
-// A profile's WeChat account
+// account manages a profile's WeChat iLink connection.
 type account struct {
 	link      *gateway.Link
 	base, cdn string
 	client    *http.Client
-	// How replies go out, as the settings have them: each line apart, the wait between the messages to a chat, how many more times a
-	// message that failed is tried and the wait before the first of those tries, and how many refusals for sending too much within how
-	// long pause all sending for how long
+	// Outgoing delivery and rate-limit settings from config.
 	apart                   bool
 	gap, retryGap           time.Duration
 	retries, limitCount     int
 	limitWindow, limitPause time.Duration
 
-	// One message goes out at a time. When the last went to each chat
+	// Serialize sends and track the last send time per chat.
 	sending sync.Mutex
 	posted  map[string]time.Time
 
 	mu sync.Mutex
 	credentials
-	// What each user's last message carried, which an answer to them goes out with, kept in the profile's folder
+	// Per-user context tokens returned by iLink, persisted to disk.
 	contexts map[string]string
-	// What showing that an answer is being written takes for each person
+	// Cached typing tickets per user.
 	tickets map[string]ticket
-	// What each person wrote lately, by the user and a sum of the words, and when
+	// Recent incoming text hashes per user for deduplication.
 	said map[string]time.Time
-	// Words still being gathered, by the chat and the user
+	// Buffered message fragments keyed by chat and sender.
 	gathering map[string]*gathered
-	// When the service lately said too much was sent, and until when all sending pauses for it
+	// Recent rate-limit timestamps and global pause deadline.
 	limited []time.Time
 	paused  time.Time
 	stop    context.CancelFunc
 	done    chan struct{}
 }
 
-// Takes the account the settings name or the one that was linked here before, otherwise asks for a code to link one and tells the user
-// to scan it, and then keeps asking for what people write
+// connect loads saved credentials or requests a QR code to link a new account, then starts polling for updates.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	a := &account{link: link, client: link.Client(0), posted: map[string]time.Time{}, contexts: map[string]string{},
@@ -208,17 +203,17 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return a, nil
 }
 
-// A file of the profile's folder the account keeps something in
+// path returns a file path inside the profile's WeChat state directory.
 func (a *account) path(name string) string {
 	return filepath.Join(a.link.Folder(), name)
 }
 
-// Tells the user where the code that links the account is shown
+// tell prompts the user with the QR code URL to link WeChat.
 func (a *account) tell(address string) {
-	a.link.Tell("To link WeChat, open this address and scan the code it shows with WeChat on your phone, then allow it there: " + address)
+	a.link.Tell("To link WeChat, open this URL and scan the QR code with WeChat on your phone, then confirm: " + address)
 }
 
-// What every answer of the service says of how the call went
+// status holds the standard response status fields from iLink endpoints.
 type status struct {
 	Ret     int    `json:"ret"`
 	Code    int    `json:"errcode"`
@@ -226,21 +221,21 @@ type status struct {
 	Msg     string `json:"msg"`
 }
 
-// Whether the answer says the account's session ran out, which the service also says in the words of an unknown failure
+// over reports whether the response indicates an expired session.
 func (s status) over() bool {
 	if s.Ret == sessionOver || s.Code == sessionOver {
 		return true
 	}
-	said := strings.ToLower(strs.Filled(s.Message, s.Msg))
-	return (s.Ret == tooOften || s.Code == tooOften) && (said == "unknown error" || said == "prepare failed")
+	msgText := strings.ToLower(strs.Filled(s.Message, s.Msg))
+	return (s.Ret == tooOften || s.Code == tooOften) && (msgText == "unknown error" || msgText == "prepare failed")
 }
 
-// Whether the answer says too much was sent
+// many reports whether the response indicates rate limiting.
 func (s status) many() bool {
 	return (s.Ret == tooOften || s.Code == tooOften) && !s.over()
 }
 
-// What the answer says went wrong, nil for a success
+// failed converts a non-zero status into an error.
 func (s status) failed() error {
 	if s.Ret == 0 && s.Code == 0 {
 		return nil
@@ -249,10 +244,10 @@ func (s status) failed() error {
 	if s.Ret != 0 {
 		code = s.Ret
 	}
-	return fmt.Errorf("WeChat answered %d: %s", code, strs.Filled(s.Message, s.Msg, "no reason given"))
+	return fmt.Errorf("WeChat returned %d: %s", code, strs.Filled(s.Message, s.Msg, "no reason given"))
 }
 
-// Calls the service: a body is posted with what the service asks every post to carry, and none makes the call an ask
+// call sends an iLink GET (nil body) or POST request with required auth headers.
 func (a *account) call(ctx context.Context, base, endpoint string, body map[string]any, out any, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -261,7 +256,7 @@ func (a *account) call(ctx context.Context, base, endpoint string, body map[stri
 	if body != nil {
 		method = http.MethodPost
 		body["base_info"] = map[string]string{"channel_version": channelVersion}
-		// The service asks for a number of no meaning with every post, a new one each time
+		// iLink requires a random 32-bit base64 UIN header on every POST.
 		var noise [4]byte
 		rand.Read(noise[:])
 		header.Set("X-WECHAT-UIN", base64.StdEncoding.EncodeToString([]byte(strconv.FormatUint(uint64(binary.BigEndian.Uint32(noise[:])), 10))))
@@ -277,23 +272,22 @@ func (a *account) call(ctx context.Context, base, endpoint string, body map[stri
 	return wire.JSON(ctx, a.client, method, strings.TrimRight(base, "/")+"/"+endpoint, header, nil, out)
 }
 
-// Asks the service for a code that links an account, and gives the code with the address that shows it
+// code requests a QR linking code and returns the code and its display URL.
 func (a *account) code(ctx context.Context) (string, string, error) {
 	var asked struct {
 		Code    string `json:"qrcode"`
 		Address string `json:"qrcode_img_content"`
 	}
 	if err := a.call(ctx, a.base, "ilink/bot/get_bot_qrcode?bot_type="+botKind, nil, &asked, pollLimit); err != nil {
-		return "", "", fmt.Errorf("WeChat could not be asked for a code to link the account with: %w", err)
+		return "", "", fmt.Errorf("failed to request WeChat link code: %w", err)
 	}
 	if asked.Code == "" {
-		return "", "", errors.New("WeChat did not return a code for linking the account.")
+		return "", "", errors.New("WeChat did not return a link code.")
 	}
 	return asked.Code, strs.Filled(asked.Address, asked.Code), nil
 }
 
-// Waits for the user to scan the code and allow the link, and keeps what the account is known by. false when the connection ended
-// or nobody scanned in time, which ends the connection so the next try asks for a new code
+// await polls QR status until the user confirms the link or the code expires.
 func (a *account) await(ctx context.Context, code string) bool {
 	deadline := time.Now().Add(linkLimit)
 	base, renewed := a.base, 0
@@ -314,7 +308,7 @@ func (a *account) await(ctx context.Context, code string) bool {
 		case state.Status == "expired":
 			if renewed++; renewed > mostCodes {
 				a.link.Tell("")
-				a.link.Lost(errors.New("The code that links WeChat ran out several times without being scanned. A new one comes with the next try."))
+				a.link.Lost(errors.New("The WeChat link code expired several times without being scanned. Try again to generate a new one."))
 				return false
 			}
 			fresh, address, err := a.code(ctx)
@@ -328,7 +322,7 @@ func (a *account) await(ctx context.Context, code string) bool {
 		case state.Status == "confirmed":
 			if state.Account == "" || state.Token == "" {
 				a.link.Tell("")
-				a.link.Lost(errors.New("WeChat allowed the link and did not say what the account is known by. A new code comes with the next try."))
+				a.link.Lost(errors.New("WeChat approved the link without returning account credentials. Try again to generate a new code."))
 				return false
 			}
 			a.mu.Lock()
@@ -339,10 +333,10 @@ func (a *account) await(ctx context.Context, code string) bool {
 			data, _ := json.MarshalIndent(a.credentials, "", "  ")
 			a.mu.Unlock()
 			if err := fsx.Write(a.path("account.json"), data, 0o600); err != nil {
-				a.link.Log().Warn().Err(err).Msg("The linked WeChat account could not be kept, so it is linked again next time")
+				a.link.Log().Warn().Err(err).Msg("Failed to save WeChat credentials; re-linking will be required next time")
 			}
 			a.link.Tell("")
-			a.link.Log().Info().Str("account", state.Account).Msg("The WeChat account is linked")
+			a.link.Log().Info().Str("account", state.Account).Msg("WeChat account linked")
 			return true
 		}
 		if !wire.Sleep(ctx, codePause) {
@@ -351,12 +345,12 @@ func (a *account) await(ctx context.Context, code string) bool {
 	}
 	if ctx.Err() == nil {
 		a.link.Tell("")
-		a.link.Lost(errors.New("The code that links WeChat was not scanned in time. A new one comes with the next try."))
+		a.link.Lost(errors.New("The WeChat link code expired before it was scanned. Try again to generate a new one."))
 	}
 	return false
 }
 
-// One thing a message holds
+// item represents one element inside an incoming WeChat message.
 type item struct {
 	Type int `json:"type"`
 	Text *struct {
@@ -372,20 +366,20 @@ type item struct {
 	} `json:"ref_msg,omitempty"`
 }
 
-// A file a message holds, kept encrypted by the service
+// kept describes an encrypted media attachment on an incoming message.
 type kept struct {
 	Media *struct {
 		Query string `json:"encrypt_query_param"`
 		Key   string `json:"aes_key"`
 		URL   string `json:"full_url"`
 	} `json:"media"`
-	// The key of an image, where its message carries one of its own
+	// Image items may include a separate hex-encoded AES key.
 	Key  string `json:"aeskey"`
 	Name string `json:"file_name"`
 	Text string `json:"text"`
 }
 
-// A message as the service tells of it
+// message represents an incoming iLink message payload.
 type message struct {
 	ID      json.Number `json:"message_id"`
 	From    string      `json:"from_user_id"`
@@ -397,9 +391,7 @@ type message struct {
 	Items   []item      `json:"item_list"`
 }
 
-// Asks the service for what people wrote, over and over until the connection ends, each ask waiting for something to arrive. Where the
-// last ask left off is kept in the profile's folder, so what came while nothing ran is read once it does. After several failures in a
-// row the connections to the service are made again
+// poll long-polls iLink for updates and persists the sync cursor to disk.
 func (a *account) poll(ctx context.Context) {
 	cursor := ""
 	if data, err := os.ReadFile(a.path("sync")); err == nil {
@@ -417,13 +409,13 @@ func (a *account) poll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// An ask that waited its whole time with nothing to hear is no failure
+		// Empty long-poll timeouts are normal and not an error.
 		if errors.Is(err, context.DeadlineExceeded) {
 			continue
 		}
 		if err == nil && got.over() {
 			a.link.Log().Warn().Str("pause", strs.Span(sessionPause)).
-				Msg("A WeChat account's session expired, so the account is paused for a while")
+				Msg("WeChat session expired; pausing account")
 			if !wire.Sleep(ctx, sessionPause) {
 				return
 			}
@@ -439,7 +431,7 @@ func (a *account) poll(ctx context.Context) {
 				wait, failed = 30*time.Second, 0
 				a.client.CloseIdleConnections()
 			}
-			a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("WeChat could not be asked for new messages")
+			a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Failed to poll WeChat for new messages")
 			if !wire.Sleep(ctx, wait) {
 				return
 			}
@@ -455,14 +447,13 @@ func (a *account) poll(ctx context.Context) {
 		if got.Cursor != "" && got.Cursor != cursor {
 			cursor = got.Cursor
 			if err := fsx.Write(a.path("sync"), []byte(cursor), 0o600); err != nil {
-				a.link.Log().Warn().Err(err).Msg("Where WeChat's messages were read up to could not be kept")
+				a.link.Log().Warn().Err(err).Msg("Failed to save WeChat sync cursor")
 			}
 		}
 	}
 }
 
-// Hands a message a user wrote to the host, and keeps what an answer to them goes out with. A message that says what the same person
-// said a little before is a copy the service handed out again, and is left out
+// arrived converts an incoming iLink message, deduplicates repeats, saves the context token, and passes it to gather.
 func (a *account) arrived(m message) {
 	a.mu.Lock()
 	own := a.Account
@@ -501,16 +492,16 @@ func (a *account) arrived(m message) {
 			fsx.Write(a.path("contexts.json"), data, 0o600)
 		}
 	}
-	// The ticket that shows the user an answer is being written is had before the answer is
+	// Prefetch a typing ticket before generating a reply.
 	go a.ticket(a.link.Context(), m.From)
-	// A message the service gave no id is told apart by who wrote it and what it says
+	// Fall back to a sender/content hash ID when iLink omits message_id.
 	if out.ID == "" {
 		out.ID = m.From + ":" + hex.EncodeToString(sum[:8]) + ":" + strconv.Itoa(len(out.Files))
 	}
 	a.gather(out)
 }
 
-// Whether the user said what the key sums up within a little while before, and remembers that they said it now
+// again reports whether key was seen recently for deduplication and records it otherwise.
 func (a *account) again(key string) bool {
 	now := time.Now()
 	a.mu.Lock()
@@ -529,9 +520,7 @@ func (a *account) again(key string) bool {
 	return false
 }
 
-// Hands a message to the host once no more words of the same user's came in the chat for a while: the service hands a long message
-// out in parts, which are taken as one, their words joined in order. A message with files goes at once, after the words that waited
-// before it
+// gather merges split text parts from the same sender and flushes attachments immediately.
 func (a *account) gather(message gateway.Message) {
 	key := message.Chat.ID + "\n" + message.From.ID
 	a.mu.Lock()
@@ -572,7 +561,7 @@ func (a *account) gather(message gateway.Message) {
 	a.mu.Unlock()
 }
 
-// Reads one item of a message into text and the files it carries, with what it answers before it
+// read extracts text and file attachments from one message item, including any quoted message.
 func read(one item, quoted bool) (string, []gateway.File) {
 	var files []gateway.File
 	add := func(kind, name, mime string, held *kept) {
@@ -580,7 +569,7 @@ func read(one item, quoted bool) (string, []gateway.File) {
 			return
 		}
 		key := held.Media.Key
-		// An image's own key comes as sixteen bytes written in hex, where every other key is those bytes in base64
+		// Image items use a 16-byte hex key, whereas other items encode raw bytes in base64.
 		if raw, err := hex.DecodeString(held.Key); kind == gateway.Image && err == nil && len(raw) > 0 {
 			key = base64.StdEncoding.EncodeToString(raw)
 		}
@@ -596,7 +585,7 @@ func read(one item, quoted bool) (string, []gateway.File) {
 	case itemImage:
 		add(gateway.Image, "image.jpg", "image/jpeg", one.Image)
 	case itemVoice:
-		// WeChat writes down what it heard in a voice message, and hands over the sound only where it did not
+		// WeChat includes speech-to-text when available and omits audio media in that case.
 		if one.Voice != nil && one.Voice.Media == nil && one.Voice.Text != "" {
 			text = one.Voice.Text
 		}
@@ -611,24 +600,24 @@ func read(one item, quoted bool) (string, []gateway.File) {
 		add(gateway.Video, "video.mp4", "video/mp4", one.Video)
 	}
 	if one.Ref != nil && one.Ref.Item != nil && !quoted {
-		answered, more := read(*one.Ref.Item, true)
+		textPart, more := read(*one.Ref.Item, true)
 		files = append(files, more...)
-		said := strings.TrimSpace(strings.Join([]string{one.Ref.Title, answered}, " "))
-		if said == "" && len(more) > 0 {
-			said = "a file"
+		quotedText := strings.TrimSpace(strings.Join([]string{one.Ref.Title, textPart}, " "))
+		if quotedText == "" && len(more) > 0 {
+			quotedText = "a file"
 		}
-		if said != "" {
-			text = strings.TrimSpace("[In answer to: " + said + "]\n" + text)
+		if quotedText != "" {
+			text = strings.TrimSpace("[In answer to: " + quotedText + "]\n" + text)
 		}
 	}
 	return text, files
 }
 
-// The key a file is encrypted with, which comes as sixteen bytes or as those bytes written in hex
+// fileKey decodes a 16-byte AES key from base64 raw bytes or base64-encoded hex.
 func fileKey(encoded string) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, errors.New("The file key can't be read.")
+		return nil, errors.New("Invalid file key encoding.")
 	}
 	if len(raw) == aes.BlockSize {
 		return raw, nil
@@ -636,14 +625,14 @@ func fileKey(encoded string) ([]byte, error) {
 	if key, err := hex.DecodeString(string(raw)); err == nil && len(key) == aes.BlockSize {
 		return key, nil
 	}
-	return nil, errors.New("The file key is not in a format WeChat uses.")
+	return nil, errors.New("Invalid WeChat file key format.")
 }
 
-// Encrypts or decrypts whole blocks one by one, which is how the service keeps files
+// blocks applies AES-128-ECB encryption or decryption, matching WeChat's file format.
 func blocks(key, data []byte, decrypt bool) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil || len(data)%aes.BlockSize != 0 {
-		return nil, errors.New("The file is not encrypted the way WeChat does.")
+		return nil, errors.New("Invalid WeChat file encryption.")
 	}
 	out := make([]byte, len(data))
 	for at := 0; at < len(data); at += aes.BlockSize {
@@ -656,25 +645,25 @@ func blocks(key, data []byte, decrypt bool) ([]byte, error) {
 	return out, nil
 }
 
-// Encrypts a file for the service, padded to whole blocks
+// seal encrypts plaintext with PKCS#7 padding for WeChat CDN upload.
 func seal(key, plain []byte) []byte {
 	padding := aes.BlockSize - len(plain)%aes.BlockSize
 	sealed, _ := blocks(key, append(append([]byte{}, plain...), bytes.Repeat([]byte{byte(padding)}, padding)...), false)
 	return sealed
 }
 
-// Reads the bytes of a file a user sent: fetched from where the service keeps it, and decrypted with the key its message carried
+// Fetch downloads and decrypts a file attached to an incoming WeChat message.
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var parts []string
 	if json.Unmarshal([]byte(file.ID), &parts) != nil || len(parts) != 3 {
-		return nil, errors.New("WeChat did not provide a way to read the file.")
+		return nil, errors.New("Missing WeChat file location.")
 	}
 	address := parts[2]
 	if parts[0] != "" {
 		address = a.cdn + "/download?encrypted_query_param=" + url.QueryEscape(parts[0])
 	} else if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" ||
 		!fileHosts[strings.ToLower(parsed.Hostname())] {
-		return nil, errors.New("The file is stored on a host that does not belong to WeChat.")
+		return nil, errors.New("File is stored on a non-WeChat host.")
 	}
 	body, _, err := a.link.Open(ctx, gateway.File{URL: address})
 	if err != nil || parts[1] == "" {
@@ -691,7 +680,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 	}
 	plain, err := blocks(key, sealed, true)
 	if err != nil || len(plain) == 0 {
-		return nil, errors.New("The file could not be decrypted.")
+		return nil, errors.New("Failed to decrypt file.")
 	}
 	if padding := int(plain[len(plain)-1]); padding >= 1 && padding <= aes.BlockSize && padding <= len(plain) {
 		plain = plain[:len(plain)-padding]

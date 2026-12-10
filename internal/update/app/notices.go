@@ -12,23 +12,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// followPause is the wait before the window follows the updates again after its stream broke, for example when the server restarts. The
-// wait doubles after each retry up to followPauseMost and resets when an event arrives
+// followPause and followPauseMost bound the exponential backoff when reconnecting the update stream.
 const (
 	followPause     = time.Second
 	followPauseMost = time.Minute
 )
 
-// noticeTTL is how long a toast stays up when it reports an update result or a request from an update to this window
+// noticeTTL is the display duration for update notification toasts.
 const noticeTTL = 12 * time.Second
 
-// follow shows the window toasts for icebath update events while they happen, for as long as the app runs. Without mine, it follows the
-// server install: each newer version that the server finds, shown once, and each update that started, finished, failed or settled at the
-// first start of the new program. With mine, it follows the requests that an update in another process sends to this process, for
-// example to close once its work is done
+// follow subscribes to update events and displays notification toasts until ctx is canceled.
 func follow(kit *tui.Kit, service updatev1connect.UpdateServiceClient, mine bool) {
 	ctx := kit.Env.Ctx
-	// told has the versions that this window already showed, so each version shows once
+	// told tracks versions already toasted to avoid duplicates.
 	told := map[string]bool{}
 	go func() {
 		pause := followPause
@@ -60,8 +56,7 @@ func follow(kit *tui.Kit, service updatev1connect.UpdateServiceClient, mine bool
 	}()
 }
 
-// notice returns the toast text and level for an update event. A newer version shows once, and a heard event shows only when it has text.
-// It returns false when the window keeps quiet about the event, for example for each update step
+// notice converts an update event into a toast message and level, ignoring intermediate step events.
 func notice(event *updatev1.WatchResponse, told map[string]bool) (string, wm.Level, bool) {
 	text := event.GetText()
 	switch event.GetKind() {

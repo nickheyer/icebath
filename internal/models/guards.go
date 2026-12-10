@@ -23,49 +23,48 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of the warnings the host's own guards give, which an answer and the settings name them by
+// Built-in guard warning kinds used in UI confirmations and config.
 const (
-	// Expensive is a model priced past the limits of Model safeguards.
+	// Expensive flags a model priced above the Model safeguards limits.
 	Expensive = "expensive"
-	// Deprecated is a model its provider's listing or the models.dev registry marks as deprecated.
+	// Deprecated flags a model marked deprecated by its provider listing or models.dev.
 	Deprecated = "deprecated"
-	// Switch is a switch of a session's model while the session has many tokens, which the new model reads again uncached.
+	// Switch flags switching to a new model in a session with many cached tokens.
 	Switch = "switch"
 )
 
-// One model picked, as the guards are asked about it before it takes effect
+// Pick describes a candidate model selection evaluated by model guards.
 type Pick struct {
-	// Route the pick lands on: the provider of the profile, its kind, the model and its address
+	// Route is the target provider, kind, model, and base URL.
 	Route provider.Route
-	// Tokens the session the pick is for holds as its last request was measured; 0 for a pick of no session, or of one that holds none
+	// Held is the token count from the session's last request, or 0 if unavailable.
 	Held int
-	// Model the session ran on before the pick, empty for none
+	// From is the previous model in the session, or empty.
 	From string
 }
 
-// What a guard says of a pick, which a user confirms before the pick takes effect
+// Warning is a guard notice shown to the user before a model selection takes effect.
 type Warning struct {
-	// Guard that says it: one of the host's kinds, or a word of the plugin that brings the guard
+	// Kind identifies the guard category.
 	Kind string
-	// Heading of the confirmation, such as Expensive model
+	// Title is the confirmation prompt heading.
 	Title string
-	// What is wrong with the pick, whole sentences, the prices and sizes in them
+	// Text explains the warning with relevant prices and token counts.
 	Text string
-	// Lasting is true when the user may stop being asked about the model, which adds it to Approved models.
+	// Lasting allows the user to suppress future warnings by adding the model to Approved models.
 	Lasting bool
-	// The settings never allow it: refused whoever answers
+	// Never blocks the model unconditionally via configuration.
 	Never bool
-	// A run nobody can ask goes ahead on it, as the settings allow
+	// Unasked allows unattended runs to proceed despite the warning.
 	Unasked bool
 }
 
-// Registrant that says what is wrong with a model picked before the pick takes effect, nothing for a pick it has nothing against. A
-// registrant that only guards answers Models with nothing
+// Guard evaluates a candidate model Pick and returns any applicable warnings.
 type Guard interface {
 	Guard(ctx context.Context, env *Env, pick Pick) []Warning
 }
 
-// Registrants that guard a pick on the route: those of every kind, and those of the route's kind or of the kind that claims its address
+// guards returns registered Guard instances matching the route's kind or claimed host.
 func (m *Models) guards(route provider.Route) []Guard {
 	var out []Guard
 	claimed, looked := "", false
@@ -88,16 +87,15 @@ func (m *Models) guards(route provider.Route) []Guard {
 	return out
 }
 
-// What the guards say of one pick, and the token a confirmation of it carries
+// Guarded contains the warnings and confirmation token for an evaluated Pick.
 type Guarded struct {
 	Pick     Pick
 	Warnings []Warning
-	// Made of the profile, the pick and the kinds warned of: a confirmation that carries it confirms this very pick alone. Empty when
-	// nothing was said
+	// Token binds confirmations to a specific profile, pick, and warning set. Empty when no warnings apply.
 	Token string
 }
 
-// The kinds warned of, in the order said
+// Kinds returns the warning kinds in order.
 func (g Guarded) Kinds() []string {
 	kinds := make([]string, len(g.Warnings))
 	for i, w := range g.Warnings {
@@ -106,7 +104,7 @@ func (g Guarded) Kinds() []string {
 	return kinds
 }
 
-// Heading of the confirmation: the warning's own when there is one, otherwise one for them all
+// Title returns a single warning's title or a generic heading when multiple apply.
 func (g Guarded) Title() string {
 	if len(g.Warnings) == 1 {
 		return g.Warnings[0].Title
@@ -114,7 +112,7 @@ func (g Guarded) Title() string {
 	return "Model warnings"
 }
 
-// Words of every warning, one after another, each under its heading when there are several
+// Text formats all warnings into a single display message.
 func (g Guarded) Text() string {
 	if len(g.Warnings) == 1 {
 		return g.Warnings[0].Text
@@ -126,27 +124,27 @@ func (g Guarded) Text() string {
 	return strings.Join(parts, "\n\n")
 }
 
-// Whether the token confirms the pick: given, and made for this very pick and its warnings
+// Confirmed reports whether token matches this Guarded confirmation token.
 func (g Guarded) Confirmed(token string) bool {
 	return token != "" && token == g.Token
 }
 
-// Whether a user may have the guards stop asking about the model: some warning lasts, and none is refused whatever the answer
+// Lasting reports whether any warning can be permanently approved and none are blocked.
 func (g Guarded) Lasting() bool {
 	return slices.ContainsFunc(g.Warnings, func(w Warning) bool { return w.Lasting }) && len(g.Never()) == 0
 }
 
-// Warnings the settings never allow, which refuse the pick whoever answers
+// Never returns warnings that unconditionally forbid the model.
 func (g Guarded) Never() []Warning {
 	return slices.DeleteFunc(slices.Clone(g.Warnings), func(w Warning) bool { return !w.Never })
 }
 
-// Warnings that stop a run nobody can ask: every one but those the settings let such a run go ahead on
+// Stopping returns warnings that block unattended runs.
 func (g Guarded) Stopping() []Warning {
 	return slices.DeleteFunc(slices.Clone(g.Warnings), func(w Warning) bool { return w.Unasked && !w.Never })
 }
 
-// The pick as a user reads it: the model, and the provider it runs on
+// Picked formats the selected model and provider for display.
 func (g Guarded) Picked() string {
 	if g.Pick.Route.Provider == "" {
 		return g.Pick.Route.Model
@@ -154,16 +152,15 @@ func (g Guarded) Picked() string {
 	return g.Pick.Route.Model + " on " + g.Pick.Route.Provider
 }
 
-// Why the pick does not take effect where nobody can confirm it, or where the settings never allow it, as one sentence or more a person
-// reads. The warnings said after it
+// Refusal formats the explanation when a pick is blocked by configuration or an unattended run.
 func (g Guarded) Refusal(warnings []Warning, unattended bool) string {
 	var out strings.Builder
 	switch {
 	case len(Guarded{Warnings: warnings}.Never()) > 0:
-		fmt.Fprintf(&out, "%s is not used: Model safeguards in /settings never allow it.", g.Picked())
+		fmt.Fprintf(&out, "%s is blocked by Model safeguards in /settings.", g.Picked())
 	case unattended:
-		fmt.Fprintf(&out, "%s is not used: nobody is here to confirm it. Pick it yourself once, and answer that icebath should stop asking "+
-			"about it, or change Model safeguards in /settings.", g.Picked())
+		fmt.Fprintf(&out, "%s cannot be used unattended without approval. Select it interactively once and choose always allow, or adjust "+
+			"Model safeguards in /settings.", g.Picked())
 	default:
 		fmt.Fprintf(&out, "%s is not used.", g.Picked())
 	}
@@ -173,8 +170,7 @@ func (g Guarded) Refusal(warnings []Warning, unattended bool) string {
 	return out.String()
 }
 
-// What every guard says of the pick on the profile of the settings, in the order they were registered. What a person had stop for the
-// model left out. A guard that panics says nothing, with a line in the log, so a pick never breaks on one
+// Guards runs all matching guards for pick, filtering out lasting warnings for approved models.
 func (m *Models) Guards(ctx context.Context, cfg *config.Config, pick Pick) Guarded {
 	accepted := Accepted(cfg, pick.Route)
 	var warnings []Warning
@@ -192,9 +188,7 @@ func (m *Models) Guards(ctx context.Context, cfg *config.Config, pick Pick) Guar
 	return g
 }
 
-// Why a route that settings or a task chose, where nobody is asked, may not be used: a warning the settings never allow, or one a run
-// nobody watches may not go ahead on. nil when it may. Every door that picks a model from settings asks it: subagents, a mixture's acting
-// model and advisers, helper models and the voice mode model
+// Unattended checks whether a model configured for unattended use is blocked by Model safeguards.
 func (m *Models) Unattended(ctx context.Context, cfg *config.Config, route provider.Route, from string) error {
 	if m == nil || route.Model == "" {
 		return nil
@@ -215,8 +209,7 @@ func (m *Models) Unattended(ctx context.Context, cfg *config.Config, route provi
 	return nil
 }
 
-// What every guard says of the pick, what a person had stop for the model among it: what the profile uses that a guard warns of, as the
-// audit and the doctor read it
+// Warned runs all matching guards for pick without filtering out approved models.
 func (m *Models) Warned(ctx context.Context, cfg *config.Config, pick Pick) []Warning {
 	env := m.env(cfg, pick.Route, false)
 	var warnings []Warning
@@ -226,7 +219,7 @@ func (m *Models) Warned(ctx context.Context, cfg *config.Config, pick Pick) []Wa
 	return warnings
 }
 
-// What one guard says, nothing when it panics
+// guarding invokes a single guard and recovers from panics.
 func guarding(ctx context.Context, guard Guard, env *Env, pick Pick) (warnings []Warning) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -237,15 +230,14 @@ func guarding(ctx context.Context, guard Guard, env *Env, pick Pick) (warnings [
 	return guard.Guard(ctx, env, pick)
 }
 
-// What a confirmation of the pick carries: a digest of the profile, the route, the session's model before it and the kinds warned of
+// token computes a confirmation hash for the profile, route, previous model, and warning kinds.
 func token(cfg *config.Config, pick Pick, kinds []string) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{cfg.Profile(), pick.Route.Provider, pick.Route.Spec, pick.Route.Model,
 		pick.Route.BaseURL, pick.From, strings.Join(kinds, ",")}, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
 
-// Accepted reports whether the user had the guards stop asking about the route's model: Approved models lists it with its provider, or
-// without a provider.
+// Accepted reports whether the route's model is listed in Approved models.
 func Accepted(cfg *config.Config, route provider.Route) bool {
 	for _, item := range cfg.GetStringSlice(modelsconfig.GuardAccepted) {
 		named, model := providerconfig.Split(item, func(id string) bool { return id == route.Provider })
@@ -256,7 +248,7 @@ func Accepted(cfg *config.Config, route provider.Route) bool {
 	return false
 }
 
-// Allow saves that the user had the guards stop asking about the pick's model, by adding it to Approved models with its provider.
+// Allow adds the pick's model to Approved models in config.
 func (m *Models) Allow(cfg *config.Config, g Guarded) error {
 	route := g.Pick.Route
 	if route.Model == "" || Accepted(cfg, route) {
@@ -264,34 +256,34 @@ func (m *Models) Allow(cfg *config.Config, g Guarded) error {
 	}
 	kept := append(cfg.GetStringSlice(modelsconfig.GuardAccepted), providerconfig.Pair(route.Provider, route.Model))
 	if err := cfg.Set(modelsconfig.GuardAccepted, kept); err != nil {
-		return fmt.Errorf("icebath could not keep that it should stop asking about %s. %w", g.Picked(), err)
+		return fmt.Errorf("Failed to save approval for %s: %w", g.Picked(), err)
 	}
 	return nil
 }
 
-// Answers a user gave the guards, as Answered counts them
+// Confirmation responses counted by Answered.
 const (
-	// The pick went ahead once confirmed, this time
+	// AnsweredOnce confirms the warning for this use only.
 	AnsweredOnce = "once"
-	// The pick went ahead, and the model is not asked about again
+	// AnsweredAlways confirms and approves the model permanently.
 	AnsweredAlways = "always"
-	// The user kept what they had
+	// AnsweredNo cancels the model selection.
 	AnsweredNo = "no"
-	// Nobody could be asked, or the settings never allow it, so the pick was refused
+	// AnsweredRefused blocks the selection due to settings or unattended constraints.
 	AnsweredRefused = "refused"
 )
 
-// Counts an answer to what the guards said, by the kinds they warned of
+// Answered records a guard response in the process tallies.
 func (m *Models) Answered(g Guarded, answer string) {
 	m.tally.answer(g.Kinds(), answer)
 }
 
-// Warnings the guards gave and the answers they had in this process, by kind, and by kind and answer
+// Tallies returns guard warning and response counts for this process.
 func (m *Models) Tallies() (map[string]int, map[[2]string]int) {
 	return m.tally.read()
 }
 
-// What the guards of this process said and were answered
+// tally tracks guard warning and response counts.
 type tally struct {
 	mu       sync.Mutex
 	warnings map[string]int
@@ -334,13 +326,13 @@ func (t *tally) read() (map[string]int, map[[2]string]int) {
 	return warnings, answers
 }
 
-// registerGuards registers the guards' settings and the host's own guards, before any a plugin brings.
+// registerGuards registers guard settings and built-in guards.
 func (m *Models) registerGuards(cfg *config.Config) {
 	modelsconfig.Guards(cfg, providerconfig.PickModel)
 	m.Register(ownGuards{})
 }
 
-// ownGuards are the host's own guards: an expensive model, a deprecated model, and the switch of a session that has many tokens.
+// ownGuards implements the built-in expensive, deprecated, and switch guards.
 type ownGuards struct{}
 
 func (ownGuards) Kinds() []string { return nil }
@@ -359,8 +351,7 @@ func (ownGuards) Guard(ctx context.Context, env *Env, pick Pick) []Warning {
 	return out
 }
 
-// expensive returns the warning of a model priced past the limits, from a price icebath trusts: one the provider's own listing or the
-// models.dev registry states, never a subscription's, nor one the models listing at an address no plugin lists for states of itself.
+// expensive checks whether the model exceeds price limits using trusted provider or models.dev pricing.
 func (m *Models) expensive(ctx context.Context, cfg *config.Config, pick Pick) (Warning, bool) {
 	if !cfg.GetBool(modelsconfig.GuardExpensive) || pick.Route.Model == "" {
 		return Warning{}, false
@@ -378,14 +369,12 @@ func (m *Models) expensive(ctx context.Context, cfg *config.Config, pick Pick) (
 	return Costly(route.Model, price, priced, source, input, output)
 }
 
-// guardLimits returns the limits of Model safeguards on the profile, in dollars for a million tokens read and for a million written.
+// guardLimits returns the configured input and output price limits in USD per million tokens.
 func guardLimits(cfg *config.Config) (input, output float64) {
 	return cast.ToFloat64(cfg.Get(modelsconfig.GuardInput)), cast.ToFloat64(cfg.Get(modelsconfig.GuardOutput))
 }
 
-// overLimits returns the expensive guard's test of the models of the route's provider for a choice made without asking the user: a model
-// whose stated price is past a limit of Model safeguards, unless the user had the guards stop asking about it. It tests whether or not the
-// guard asks, and for a subscription too, whose allowance a pricier model spends sooner
+// overLimits returns a predicate matching unapproved models priced above Model safeguards limits.
 func overLimits(cfg *config.Config, route provider.Route) func(provider.Facts) bool {
 	input, output := guardLimits(cfg)
 	now := time.Now()
@@ -398,7 +387,7 @@ func overLimits(cfg *config.Config, route provider.Route) func(provider.Facts) b
 	}
 }
 
-// priceSource returns a price's source in words a user reads.
+// priceSource returns a human-readable label for a pricing source.
 func priceSource(found pricing, spec provider.Spec) string {
 	if found.source == FromDev {
 		return "models.dev"
@@ -406,8 +395,7 @@ func priceSource(found pricing, spec provider.Spec) string {
 	return spec.Label() + "'s model list"
 }
 
-// Costly returns the warning of a model whose known price is strictly past either limit, in dollars for a million tokens. A price at the
-// limit is not past it, and a price that is not known never warns.
+// Costly returns a warning if a model's known input or output rate exceeds the given limits.
 func Costly(model string, price provider.Price, priced bool, source string, input, output float64) (Warning, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" {
@@ -422,20 +410,20 @@ func Costly(model string, price provider.Price, priced bool, source string, inpu
 		return Warning{}, false
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "%s costs %s a million tokens read and %s a million written, over the %s and %s limits set in Model safeguards.", model,
+	fmt.Fprintf(&text, "%s costs %s per million input tokens and %s per million output tokens, exceeding the %s and %s limits in Model safeguards.", model,
 		dollars(in), dollars(out), dollars(ratOf(input)), dollars(ratOf(output)))
 	if price.Threshold > 0 && price.Above != nil {
-		fmt.Fprintf(&text, " When a request has more than %s tokens, the full request costs %s and %s.", strs.Thousands(price.Threshold),
+		fmt.Fprintf(&text, " Requests over %s tokens cost %s and %s per million tokens.", strs.Thousands(price.Threshold),
 			dollars(rat(price.Above.Input, true)), dollars(rat(price.Above.Output, true)))
 	}
 	if source != "" {
-		fmt.Fprintf(&text, " The prices come from %s.", source)
+		fmt.Fprintf(&text, " Pricing source: %s.", source)
 	}
-	text.WriteString(" Go ahead only if you mean to use this model.")
+	text.WriteString(" Confirm to use this model.")
 	return Warning{Kind: Expensive, Title: "Expensive model", Text: text.String(), Lasting: true}, true
 }
 
-// rat returns the price of a token as an exact number. It is nil when the price is not known.
+// rat parses a price string as an exact *big.Rat, returning nil if unknown or invalid.
 func rat(price string, known bool) *big.Rat {
 	if !known || strings.TrimSpace(price) == "" {
 		return nil
@@ -452,7 +440,7 @@ func ratOf(v float64) *big.Rat {
 	return r
 }
 
-// dollars returns a price as a user reads it, in dollars to two places, or "an unknown price" when it is not known.
+// dollars formats a price as USD to two decimal places, or "an unknown price" when nil.
 func dollars(r *big.Rat) string {
 	if r == nil {
 		return "an unknown price"
@@ -460,7 +448,7 @@ func dollars(r *big.Rat) string {
 	return "$" + fixed(r, 2)
 }
 
-// deprecated returns the warning of a model that its provider's listing or the models.dev registry marks as deprecated.
+// deprecated returns a warning if the route's model is marked deprecated.
 func (m *Models) deprecated(ctx context.Context, cfg *config.Config, pick Pick) (Warning, bool) {
 	if !cfg.GetBool(modelsconfig.GuardDeprecated) || pick.Route.Model == "" {
 		return Warning{}, false
@@ -468,19 +456,17 @@ func (m *Models) deprecated(ctx context.Context, cfg *config.Config, pick Pick) 
 	return Retiring(pick.Route.Model, m.Facts(ctx, cfg, pick.Route))
 }
 
-// Retiring returns the warning of a model whose facts mark it as deprecated. It does not warn for a model no source marks.
+// Retiring returns a warning if facts mark the model as deprecated.
 func Retiring(model string, facts provider.Facts) (Warning, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" || !facts.Deprecated {
 		return Warning{}, false
 	}
-	text := fmt.Sprintf("%s is marked as deprecated by its provider's model list or by models.dev, so the provider may stop serving it soon. "+
-		"Go ahead only if you mean to use this model.", model)
+	text := fmt.Sprintf("%s is marked as deprecated by its provider or models.dev and may be retired soon. Confirm to use this model.", model)
 	return Warning{Kind: Deprecated, Title: "Deprecated model", Text: text, Lasting: true}, true
 }
 
-// switched returns the warning of a switch of a session's model while the session has many tokens, with the cost of reading them again
-// at the new model's prices.
+// switched warns when switching models in a large session and estimates the uncached input cost.
 func (m *Models) switched(ctx context.Context, cfg *config.Config, pick Pick) (Warning, bool) {
 	w, ok := Switching(pick.Held, cfg.GetInt(modelsconfig.GuardSwitch), pick.From, pick.Route.Model)
 	if !ok {
@@ -494,26 +480,24 @@ func (m *Models) switched(ctx context.Context, cfg *config.Config, pick Pick) (W
 	rate := price.Input
 	if price.Threshold > 0 && price.Above != nil && pick.Held > price.Threshold {
 		rate = price.Above.Input
-		w.Text += fmt.Sprintf(" That is past the %s tokens from which %s costs %s a million tokens read and %s written.",
+		w.Text += fmt.Sprintf(" Above %s tokens, %s costs %s per million input tokens and %s per million output tokens.",
 			strs.Thousands(price.Threshold), pick.Route.Model, dollars(rat(price.Above.Input, true)), dollars(rat(price.Above.Output, true)))
 	}
 	if per := rat(rate, true); per != nil {
 		cost := new(big.Rat).Mul(big.NewRat(int64(pick.Held), 1_000_000), per)
-		w.Text += fmt.Sprintf(" Reading it again costs about %s.", CostLabel(cost))
+		w.Text += fmt.Sprintf(" Re-reading the context costs approximately %s.", CostLabel(cost))
 	}
 	return w, true
 }
 
-// Switching returns the warning of a switch of a session's model to another while the session has at least the threshold of tokens,
-// which the new model reads again uncached. It does not warn for an unmeasured session, a threshold of 0, an empty model, or the model
-// the session already runs on.
+// Switching warns when changing to a different model in a session at or above threshold tokens.
 func Switching(held, threshold int, from, to string) (Warning, bool) {
 	to, from = strings.TrimSpace(to), strings.TrimSpace(from)
 	if held <= 0 || threshold <= 0 || held < threshold || to == "" || from != "" && to == from {
 		return Warning{}, false
 	}
-	text := fmt.Sprintf("This session has about %s tokens. %s reads all of them again at the next reply without a cache, because providers "+
-		"keep a separate cache for each model: a one-time cost at the full input price. Model switch threshold in /settings, now %s, sets "+
-		"when this is asked, and 0 never asks.", strs.Thousands(held), to, strs.Thousands(threshold))
+	text := fmt.Sprintf("This session has about %s tokens. Switching to %s will re-process the full context without cache on the next reply, "+
+		"incurring a one-time uncached input cost. Model switch threshold in /settings is %s. Set it to 0 to disable this warning.",
+		strs.Thousands(held), to, strs.Thousands(threshold))
 	return Warning{Kind: Switch, Title: "Large switch", Text: text}, true
 }

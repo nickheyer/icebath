@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Rules that read a command as it is written: the command itself as its one variant, the string of a leading sh -c or bash -c as its
-// payload, and the end of each rm and its flags. A command spelled deeper goes to capped when it is read
+// Test helper implementing Rules with literal variants, sh/bash -c payloads, and rm operand offsets.
 type writtenRules struct{}
 
 var writtenRm = regexp.MustCompile(`(?:^|[\s;&|(])rm(?:\.exe)?\s+(?:-\S*\s+)*`)
@@ -71,7 +70,7 @@ func TestLongOptionCompletesSudoAbbreviations(t *testing.T) {
 		{"sudo", "--non", "--non-interactive"},
 		{"sudo", "--user", "--user"},
 		{"sudo", "--user=root", "--user=root"},
-		// A prefix naming several options, and -- itself, stay as written
+		// Ambiguous prefixes and -- stay unchanged.
 		{"sudo", "--l", "--l"},
 		{"sudo", "--", "--"},
 		{"sudo", "--nothing", "--nothing"},
@@ -128,16 +127,16 @@ func TestSkipRedirectsStepsOverOperatorAndTarget(t *testing.T) {
 		{"2>/dev/null >log x", 0, 16},
 		{"  >log x", 0, 6},
 		{"cmd >log", 0, 0},
-		// A heredoc and a process substitution are no redirection
+		// Heredocs and process substitutions are not treated as redirections.
 		{"<<EOF cat", 0, 0},
 		{"<(cmd) x", 0, 0},
 		{">(tee) x", 0, 0},
-		// >>( reads as > before >(, whose target is no word
+		// >>( is parsed as > before >(, leaving no target word.
 		{">>(x)", 0, 0},
-		// No target: the walk ends before the operator
+		// Missing target stops before the operator.
 		{"2>", 0, 0},
 		{"x >", 1, 1},
-		// A redirection does not reach past a line break
+		// Redirections do not cross newlines.
 		{"\n>log x", 0, 0},
 		{"٢>log x", 0, len("٢>log")},
 	}
@@ -233,9 +232,9 @@ func TestWrapperEndFindsTheProgramAndTheWrappers(t *testing.T) {
 		{"nice -n 5 sudo -S id", 18, []int{0, 10}},
 		{"X=1 2>/dev/null nice timeout 5 reboot", 31, []int{16, 21}},
 		{"ls -l", 0, nil},
-		// A query runs nothing: the chain ends where it began
+		// Non-executing query options stop the wrapper chain at start.
 		{"command -v reboot", 0, []int{0}},
-		// env -S stays the program: the carrier walk reads its string
+		// Retains env -S in place so carriedVariants parses its split string.
 		{"env -i -S 'echo' reboot", 0, []int{0}},
 		{"sudo env -S reboot", 5, []int{0, 5}},
 		{"nice", 0, []int{0}},
@@ -317,14 +316,14 @@ func TestStripWrappersPutsTheVerbAtCommandPosition(t *testing.T) {
 		{"timeout -- 5 reboot", " reboot"},
 		{"timeout -s KILL -- 5 reboot", " reboot"},
 		{"timeout -- 5 echo reboot", " echo reboot"},
-		// timeout -- with no duration after it errors on its next word, which is then read as the program
+		// timeout -- without a duration treats the next word as the command.
 		{"timeout -- echo reboot", " echo reboot"},
 		{"ls; nice reboot", "ls;  reboot"},
 		{"echo $(nice reboot)", "echo $( reboot)"},
-		// Command starts come out of offset order: an if body comes after later commands
+		// Command starts may arrive out of order (e.g., if bodies).
 		{"if nice true; nice reboot; then true; fi", "if  true;  reboot; then true; fi"},
 		{"if nice true; then nice true; fi; nice reboot", "if  true; then  true; fi;  reboot"},
-		// Chains that run nothing, and programs that are no wrapper, stay as written
+		// Non-executing chains and non-wrappers remain unchanged.
 		{"nice -n echo reboot", "nice -n echo reboot"},
 		{"sudo -C x reboot", "sudo -C x reboot"},
 		{"command -v reboot", "command -v reboot"},
@@ -406,16 +405,16 @@ func TestLiteralHeredocsFindsBodiesCatAndTeeCopy(t *testing.T) {
 		{"cat <<'EOF'\nnice reboot\nEOF", [][2]int{{12, 24}}},
 		{"cat <<'EOF'\nsu -c reboot\nEOF", [][2]int{{12, 25}}},
 		{"cat <<'EOF' \\\n> notes.md\nnice reboot\nEOF", [][2]int{{25, 37}}},
-		// An escaped backslash ends the opener's line: the next line is body text
+		// Escaped backslash ends the opener line so the next line is body text.
 		{"cat <<'EOF' \\\\\nnice reboot\nEOF", [][2]int{{15, 27}}},
 		{"cat <<'EOF'\nx\nEOF\ntrue; \"reboot\"", [][2]int{{12, 14}}},
 		{"echo x; cat <<'EOF'\nbody\nEOF", [][2]int{{20, 25}}},
 		{"/bin/CAT <<-'EOF'\n\tbody\n\tEOF", [][2]int{{18, 24}}},
-		// A body that never ends runs to the end of the text
+		// Unclosed heredoc runs to end of text.
 		{"cat <<'EOF'\nnice reboot", [][2]int{{12, 23}}},
-		// An opener inside an earlier body is text
+		// Opener inside an earlier body is passive text.
 		{"cat <<'A'\n<<'B'\nA\ncat <<'B'\nb\nB", [][2]int{{10, 16}, {28, 30}}},
-		// Bodies something may run stay out
+		// Exclude bodies that may be executed.
 		{"bash <<'EOF'\ntrue; \"reboot\"\nEOF", nil},
 		{"cat <<'EOF' | sh\ntrue; \"reboot\"\nEOF", nil},
 		{"ssh host <<'EOF'\ntrue; \"reboot\"\nEOF", nil},
@@ -454,9 +453,9 @@ func TestDequoteRmUnquotesWholeOperands(t *testing.T) {
 		{`rm -rf "/"etc/*`, []int{7}, `rm -rf /etc/*`},
 		{`rm -rf "a" 'b'`, []int{7}, `rm -rf a b`},
 		{`rm "a"; rm "b"`, []int{3, 11}, `rm a; rm b`},
-		// A word already read is not read again for a later end
+		// Skip operands already processed by an earlier match.
 		{`rm "a" "b"`, []int{3, 7}, `rm a b`},
-		// A quoted glob names a file, and a quoted operator or blank is part of one name
+		// Preserve quoted globs, operators, and whitespace.
 		{`rm -rf "$HOME"/"*"`, []int{7}, `rm -rf "$HOME"/"*"`},
 		{`rm -rf "/etc;backup"`, []int{7}, `rm -rf "/etc;backup"`},
 		{`rm -rf "/etc|x"`, []int{7}, `rm -rf "/etc|x"`},
@@ -486,14 +485,14 @@ func TestHardlineVariantsPeelsAndReadsCarriers(t *testing.T) {
 		{"su -c 'nice reboot'", []string{"su -c 'nice reboot'", "nice reboot", " reboot"}},
 		{"sh -c 'sudo reboot'", []string{"sh -c 'sudo reboot'", "sudo reboot", " reboot"}},
 		{"env -S 'echo' reboot", []string{"env -S 'echo' reboot", "echo reboot"}},
-		// The peel shows a carrier the raw walk stops before
+		// Peel exposes carriers behind earlier wrappers.
 		{"xargs su -c 'nice reboot'", []string{"xargs su -c 'nice reboot'", " su -c 'nice reboot'", "nice reboot", " reboot"}},
-		// Each variant holding rm is followed by its operands unquoted
+		// Each rm variant is followed by its unquoted-operand variant.
 		{`nice rm -rf "/"`, []string{`nice rm -rf "/"`, `nice rm -rf /`, ` rm -rf "/"`, ` rm -rf /`}},
-		// A literal heredoc body is text to the peel and the carriers, an unquoted one is not
+		// Literal heredoc bodies stay untouched by peel and carriers, whereas unquoted heredoc bodies do not.
 		{"cat <<'EOF'\nnice reboot\nEOF", []string{"cat <<'EOF'\nnice reboot\nEOF"}},
 		{"cat <<EOF\nnice reboot\nEOF", []string{"cat <<EOF\nnice reboot\nEOF", "cat <<EOF\n reboot\nEOF"}},
-		// Carried strings are read three levels deep
+		// Nested carrier strings are followed up to 3 levels deep.
 		{`su -c "su -c 'su -c \"su -c reboot\"'"`, []string{`su -c "su -c 'su -c \"su -c reboot\"'"`, `su -c 'su -c "su -c reboot"'`,
 			`su -c "su -c reboot"`, `su -c reboot`}},
 	}
@@ -513,9 +512,9 @@ func TestHardlineVariantsStopsWhenAskedAndPassesCapped(t *testing.T) {
 		}
 	}
 	if want := []string{"su -c 'nice reboot'", "nice reboot"}; !slices.Equal(got, want) {
-		t.Errorf("variants read up to a stop = %q, want %q", got, want)
+		t.Errorf("early-stopped HardlineVariants = %q, want %q", got, want)
 	}
-	// The carried string and its peeled form are both asked for, so the rules see deeper twice
+	// Both raw and wrapper-stripped payloads are evaluated, so deeper is appended twice.
 	var capped []string
 	got = slices.Collect((Lexer{}).HardlineVariants("su -c deeper", writtenRules{}, &capped))
 	if want := []string{"su -c deeper", "deeper"}; !slices.Equal(got, want) {

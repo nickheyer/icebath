@@ -1,6 +1,4 @@
-// Package app draws the Autofill vault page in the settings menu. The page lists the accounts, cards and addresses that the agent may use
-// for autofill, each with a page for its fields, and adds a new item in steps. It also lists the password managers with their pages, locks
-// every manager, and opens the vault key page
+// Package app implements the Autofill vault settings screen, item/key/manager subpages, and add-item flow.
 package app
 
 import (
@@ -28,17 +26,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the vault screen, which is also the page for the vault settings area
+// Screen is the vault screen and settings area identifier.
 const Screen = "vault"
 
-// KeyOf and ItemOf are screen arguments that open a page inside the screen. KeyOf opens the vault key page, and ItemOf before an item
-// handle opens that item in this vault. A password manager name opens the page for that manager
+// Screen sub-route arguments for opening the vault key page or a specific item.
 const (
 	KeyOf  = "key"
 	ItemOf = "item:"
 )
 
-// kinds and titles give the words for each item kind, headings has the list heading for each kind, and purposes describes each kind
+// Display labels, headings, and descriptions keyed by item kind.
 var (
 	kinds    = map[string]string{"login": "account", "payment": "card", "address": "address"}
 	titles   = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
@@ -75,31 +72,30 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// page is the vault page for one profile, with the state that every page inside it reads
+// page stores shared state for the vault screen and its subpages.
 type page struct {
 	kit      *tui.Kit
 	service  vaultv1connect.VaultServiceClient
 	settings configv1connect.ConfigServiceClient
-	// profile selects the profile with the vault on screen. Empty selects the profile in use
+	// Target profile name (empty uses the active profile).
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
 	options *configapp.Rows
 	views   cards.Watched
 	state   *vaultv1.ListResponse
-	// listed has the first view rows from the last vault read. It is nil before the first read and after a failed read
+	// Cached root view rows from the last read (nil before first load or on error).
 	listed []row
 	loaded bool
 	err    error
 	opened bool
-	// asked numbers each vault read request, heard is the number for the last answer applied, and told is the number for the reread
-	// behind the busy note, or zero when no note waits
+	// Monotonic request IDs for list refreshes, where told tracks the active busy-spinner refresh.
 	asked, heard, told uint64
-	// note is the number of the busy note that a reread shows until told answers
+	// Busy notification handle for an active refresh.
 	note int
 }
 
-// row is one row in the first view: an item, the add row, a password manager, the lock-all row, or the vault key
+// row represents an entry in the root vault list.
 type row struct {
 	item   *vaultv1.Item
 	add    bool
@@ -111,8 +107,7 @@ type row struct {
 func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []row
-	// cells has the row cells, built once for each vault read and each style. Rows returns the same slice while neither changes, so a large
-	// vault is not sorted or painted again each time the list draws
+	// Cache rendered cell slices per read generation and theme.
 	var cells [][]string
 	var made uint64
 	var look theme.ID
@@ -188,7 +183,7 @@ func (p *page) open(target string) tea.Cmd {
 				case r.lock:
 					return p.change("Locking every password manager...", func() (string, error) {
 						_, err := p.service.Lock(p.kit.Env.Ctx, &vaultv1.LockRequest{Profile: p.profile})
-						return "Every password manager is locked. The agent asks you to unlock one when it needs to sign in.", err
+						return "All password managers locked. Unlock a manager when needed for sign-in.", err
 					})
 				}
 				p.opened = true
@@ -204,13 +199,11 @@ func (p *page) open(target string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
-	// The option rows belong only to the password manager pages. They load beside the vault and update themselves after each change, so a
-	// change reloads only the vault
+	// Option rows belong to password manager subpages and refresh independently.
 	return tea.Batch(cmd, p.options.Load(nil), p.load(func() tea.Cmd { return p.reach(target) }))
 }
 
-// take stores the vault state and builds the first view's rows once: the items by kind, the add row, the password managers with the
-// lock-all row while any manager is unlocked, then the vault key
+// take stores the latest vault response and rebuilds the root list rows.
 func (p *page) take(state *vaultv1.ListResponse) {
 	p.state = state
 	items := slices.Clone(state.GetItems())
@@ -233,7 +226,7 @@ func (p *page) take(state *vaultv1.ListResponse) {
 	p.listed = append(rows, row{key: true})
 }
 
-// place returns the index of kind in vault.Kinds, so items sort in vault order. An unknown kind sorts last
+// place returns the sort index of kind in vault.Kinds (unknown kinds sort last).
 func place(kind string) int {
 	if at := slices.Index(vault.Kinds, kind); at >= 0 {
 		return at
@@ -261,7 +254,7 @@ func (p *page) cells(r row) []string {
 	return []string{"Key", opens, keyWords(p.state.GetKey())}
 }
 
-// withArticle puts the article that starts a sentence before an item kind word, such as A card or An account
+// withArticle prepends "A " or "An " to word.
 func withArticle(word string) string {
 	if word != "" && strings.ContainsRune("aeiou", rune(word[0])) {
 		return "An " + word
@@ -269,7 +262,7 @@ func withArticle(word string) string {
 	return "A " + word
 }
 
-// Texts that are not empty
+// filled filters out empty strings.
 func filled(texts []string) []string {
 	var out []string
 	for _, text := range texts {
@@ -280,7 +273,7 @@ func filled(texts []string) []string {
 	return out
 }
 
-// Where the vault key is, in a few words
+// keyWords formats a short summary of the vault key location.
 func keyWords(key *vaultv1.Key) string {
 	switch key.GetStorage() {
 	case "file":
@@ -291,7 +284,7 @@ func keyWords(key *vaultv1.Key) string {
 	return "Not created yet"
 }
 
-// detail returns the lines under the rows for the selected row
+// detail returns the detail pane lines for row r.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -330,7 +323,7 @@ func (p *page) hints(r row) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "add"}}
 }
 
-// reach opens the page target: the vault key, an item in this vault, a password manager, or otherwise a vault search for the target words
+// reach navigates to target (key page, local item, manager page, or search filter).
 func (p *page) reach(target string) tea.Cmd {
 	if target = strings.TrimSpace(target); target == "" {
 		return nil
@@ -358,15 +351,14 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// Reads the vault, then draws every list again and runs then. An answer that comes after the answer to a read asked later is dropped, then
-// still running once the vault is known
+// load fetches the vault listing, discards stale responses, refreshes views, and runs then.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &vaultv1.ListRequest{Profile: p.profile})
 		return func() tea.Cmd {
-			// A reread's busy note ends when it answers, and a note for other work started in the meantime stays
+			// Clear the refresh spinner once its request (or a newer one) completes.
 			if p.told > 0 && at >= p.told {
 				p.told = 0
 				p.hub.Over(p.note)
@@ -394,7 +386,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// again reads the vault and the option rows again when the user asks, and the hub shows a busy note until the vault answers
+// again triggers a user-initiated refresh with a busy indicator.
 func (p *page) again() tea.Cmd {
 	p.note = p.hub.Busy("Refreshing the vault...")
 	cmd := p.load(nil)
@@ -402,18 +394,18 @@ func (p *page) again() tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil))
 }
 
-// Draws every list of the page again
+// refresh redraws all tracked list views.
 func (p *page) refresh() {
 	p.views.Refresh()
 }
 
-// Keeps a list among those drawn again on every read
+// watch registers a list view for automatic refreshes.
 func (p *page) watch(view *cards.List) {
 	p.views.Add(view)
 	p.options.Watch(view)
 }
 
-// change runs a vault change while the hub shows the busy text, then shows the resulting note and reads the vault again
+// change executes a mutation with a busy indicator, then displays the result and reloads.
 func (p *page) change(busy string, work func() (string, error)) tea.Cmd {
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, work, func(note string) tea.Cmd {
@@ -421,7 +413,7 @@ func (p *page) change(busy string, work func() (string, error)) tea.Cmd {
 	})
 }
 
-// source returns the password manager with the name from the last read, or nil when it is gone
+// source looks up a password manager by name in the cached listing.
 func (p *page) source(name string) *vaultv1.Source {
 	for _, source := range p.state.GetSources() {
 		if source.GetName() == name {
@@ -431,8 +423,7 @@ func (p *page) source(name string) *vaultv1.Source {
 	return nil
 }
 
-// remove removes an item from this vault after a question that warns the removal is permanent. This page does not remove a password
-// manager item
+// remove prompts for confirmation and deletes a local vault item.
 func (p *page) remove(l *cards.List, item *vaultv1.Item) tea.Cmd {
 	if item == nil || !item.GetLocal() {
 		return nil
@@ -448,9 +439,7 @@ func (p *page) remove(l *cards.List, item *vaultv1.Item) tea.Cmd {
 	return nil
 }
 
-// sectionOptions returns the settings in one section, such as a password manager section, without the leave keys. When the section has
-// enough advanced settings for a row that opens them, it returns the everyday settings, the cells for that row and its opener. Otherwise it
-// returns every setting in place
+// sectionOptions returns visible settings and an optional advanced-settings row for section.
 func (p *page) sectionOptions(section string, leave ...string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Own(section, leave...)
 	if cells, open, ok := p.options.OwnAdvanced(section, leave...); ok {

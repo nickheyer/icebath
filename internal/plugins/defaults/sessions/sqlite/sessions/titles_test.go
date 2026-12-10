@@ -12,7 +12,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// sessionIn creates a session of the profile with the title as a user title, none when the title is empty, and returns its id
+// sessionIn creates a session in profile with optional title and hidden flag.
 func sessionIn(t *testing.T, st *store, profile, title string, hidden bool) string {
 	t.Helper()
 	made, err := st.Create(t.Context(), &sessionsv1.Session{Profile: profile, Source: "cli", Title: title, Hidden: hidden})
@@ -22,71 +22,66 @@ func sessionIn(t *testing.T, st *store, profile, title string, hidden bool) stri
 	return made.GetId()
 }
 
-// botSession creates a session of the profile default with the Bot Session title, hidden as a bot's own one is or shown as one a user
-// titled, and returns its id
+// botSession creates a BotChat session in the default profile.
 func botSession(t *testing.T, st *store, hidden bool) string {
 	t.Helper()
 	return sessionIn(t, st, "default", sessions.BotChat, hidden)
 }
 
-// titledIs fails the test unless Titled finds the session want for the title in the profile, where an empty want means it finds none
+// titledIs asserts that Titled resolves title in profile to want (or ErrNotFound when want is empty).
 func titledIs(t *testing.T, st *store, profile, title, want string) {
 	t.Helper()
 	found, err := st.Titled(t.Context(), profile, title)
 	switch {
 	case want == "" && errors.Is(err, sessions.ErrNotFound):
 	case want == "":
-		t.Fatalf("Titled(%q, %q) = %q, %v, want none", profile, title, found.GetId(), err)
+		t.Fatalf("Titled(%q, %q) = %q, %v, want ErrNotFound", profile, title, found.GetId(), err)
 	case err != nil || found.GetId() != want:
 		t.Fatalf("Titled(%q, %q) = %q, %v, want %s", profile, title, found.GetId(), err, want)
 	}
 }
 
-// changeOf returns the ids the watchers were told of in one change, and fails the test when they were told of none
+// changeOf reads one batch of changed session ids from changes, failing if none is ready.
 func changeOf(t *testing.T, changes <-chan []string) []string {
 	t.Helper()
 	select {
 	case ids := <-changes:
 		return ids
 	default:
-		t.Fatal("the watchers were not told of a change")
+		t.Fatal("expected change notification")
 		return nil
 	}
 }
 
-// noChange fails the test when the watchers were told of a change
+// noChange fails if changes has a pending notification.
 func noChange(t *testing.T, changes <-chan []string) {
 	t.Helper()
 	select {
 	case ids := <-changes:
-		t.Fatalf("the watchers were told of %v, want nothing", ids)
+		t.Fatalf("unexpected change notification %v", ids)
 	default:
 	}
 }
 
-// conflictOn fails the test unless err refuses the title with a title conflict that names the holder
+// conflictOn asserts that err is a TitleConflict for title held by holder.
 func conflictOn(t *testing.T, err error, title, holder string) {
 	t.Helper()
 	conflict, ok := errors.AsType[*sessions.TitleConflict](err)
 	if !ok || conflict.Title != title || conflict.Holder != holder || !errors.Is(err, fault.ErrConflict) {
-		t.Fatalf("got %v, want the title %q refused as held by %s", err, title, holder)
+		t.Fatalf("err = %v, want TitleConflict(%q held by %s)", err, title, holder)
 	}
 }
 
-// invalidSource fails the test unless err refuses a title source as invalid parameters
+// invalidSource asserts that err is an invalid_params refusal for title_source.
 func invalidSource(t *testing.T, err error) {
 	t.Helper()
 	refusal, ok := fault.Refused(err)
 	if !ok || refusal.Reason != fault.ReasonInvalidParams || refusal.Field != "title_source" {
-		t.Fatalf("got %v, want invalid_params for title_source", err)
+		t.Fatalf("err = %v, want invalid_params for title_source", err)
 	}
 }
 
-// A title is kept the way upstream's set_title keeps it: sanitized, refused with nothing written when it is too long after cleaning, and
-// cleared with its source by an empty title. Its source ranks it as upstream's provenance ladder does: a derived title lands on a session
-// with no title, a model title replaces it once, a second model title and any automatic title over a user title store nothing, and a user
-// title always lands. A stored title without a source ranks as a user title and one with a stored source outside the vocabulary as a
-// derived title. A source outside the vocabulary is refused, and a session the store does not have is not found
+// SetTitle sanitizes input, enforces max length and source precedence, clears on empty string, and rejects unknown sources.
 func TestSetTitleSanitizesRanksAndClears(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -98,21 +93,21 @@ func TestSetTitleSanitizesRanksAndClears(t *testing.T) {
 			t.Fatalf("SetTitle(%q, %q) = %q, %v, want %q", title, source, stored, err, want)
 		}
 	}
-	// The cases of upstream's TestSanitizeTitle: a plain title as it is, and control characters dropped
+	// Plain titles are preserved while control characters are stripped.
 	set("My Project", sessions.TitleUser, "My Project")
 	set("hello\x00world", sessions.TitleUser, "helloworld")
 	set("\x07\x08test\x1b", sessions.TitleUser, "test")
-	// A lone surrogate, which is no UTF-8, becomes one replacement character, as upstream's _sanitize_surrogates makes it
+	// Lone surrogates normalize to U+FFFD replacement characters.
 	set("a\xed\xa0\x80b", sessions.TitleUser, "a"+string(rune(0xfffd))+"b")
 	set("  my \t proj\x00ect  ", sessions.TitleUser, "my project")
 	labelIs(t, st, id, "my project", sessions.TitleUser, false)
-	// A zero width space between the words, which a title drops
+	// Zero-width spaces are stripped from titles.
 	set(" zero"+string(rune(0x200b))+"width  \x00title ", sessions.TitleUser, "zerowidth title")
 	labelIs(t, st, id, "zerowidth title", sessions.TitleUser, false)
 	long := strings.Repeat("b", sessions.MaxTitle+1)
 	_, refused := sessions.SanitizeTitle(long)
 	if _, err := st.SetTitle(ctx, id, long, sessions.TitleUser); err == nil || refused == nil || err.Error() != refused.Error() {
-		t.Fatalf("a title longer than a session holds: got %v, want %v", err, refused)
+		t.Fatalf("oversized title error = %v, want %v", err, refused)
 	}
 	labelIs(t, st, id, "zerowidth title", sessions.TitleUser, false)
 	set("", sessions.TitleUser, "")
@@ -133,8 +128,7 @@ func TestSetTitleSanitizesRanksAndClears(t *testing.T) {
 	}
 	labelIs(t, st, id, "user name", sessions.TitleUser, false)
 
-	// A stored title without a source ranks as a user title, and one whose source is outside the vocabulary as a derived title, as
-	// upstream's _title_rank ranks them: no automatic title replaces the first, and only a model title replaces the second
+	// Missing stored source defaults to user rank; unknown stored source defaults to derived rank.
 	fencedExec(t, st, `UPDATE sessions SET title_source = NULL WHERE id = ?`, id)
 	set("llm over none", sessions.TitleLLM, "")
 	set("derived over none", sessions.TitleDerived, "")
@@ -145,13 +139,11 @@ func TestSetTitleSanitizesRanksAndClears(t *testing.T) {
 	set("llm over robot", sessions.TitleLLM, "llm over robot")
 	labelIs(t, st, id, "llm over robot", sessions.TitleLLM, false)
 	if _, err := st.SetTitle(ctx, "s-none", "Anything", sessions.TitleUser); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a title for a session the store does not have: %v, want not found", err)
+		t.Fatalf("missing session SetTitle error = %v, want ErrNotFound", err)
 	}
 }
 
-// A title another session of the profile holds is refused with the conflict upstream raises, whatever its source, and the loser stays
-// untitled. Titles are held within one profile, as upstream's are within one scope, so another profile takes the same title, and
-// TitleHolder names the session of the profile that holds a title exactly
+// Titles must be unique within a profile; cross-profile duplicates are allowed and TitleHolder locates exact holders.
 func TestSetTitleRefusesAHeldTitleWithinItsProfile(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -161,7 +153,7 @@ func TestSetTitleRefusesAHeldTitleWithinItsProfile(t *testing.T) {
 	_, err := st.SetTitle(ctx, loser, "taken", sessions.TitleUser)
 	conflictOn(t, err, "taken", holder)
 	if want := "The session " + holder + " already has the title taken. Pick another title."; err.Error() != want {
-		t.Fatalf("the conflict reads %q, want %q", err.Error(), want)
+		t.Fatalf("conflict error = %q, want %q", err.Error(), want)
 	}
 	_, err = st.SetTitle(ctx, loser, "taken", sessions.TitleDerived)
 	conflictOn(t, err, "taken", holder)
@@ -170,7 +162,7 @@ func TestSetTitleRefusesAHeldTitleWithinItsProfile(t *testing.T) {
 
 	work := sessionIn(t, st, "work", "", false)
 	if stored, err := st.SetTitle(ctx, work, "taken", sessions.TitleUser); err != nil || stored != "taken" {
-		t.Fatalf("the title in another profile: %q, %v", stored, err)
+		t.Fatalf("cross-profile SetTitle = %q, %v", stored, err)
 	}
 	titledIs(t, st, "default", "taken", holder)
 	titledIs(t, st, "work", "taken", work)
@@ -189,9 +181,7 @@ func TestSetTitleRefusesAHeldTitleWithinItsProfile(t *testing.T) {
 	}
 }
 
-// Titled prefers the newest numbered continuation of a title over the exact one, matches the title literally even where it holds the
-// wildcards of a LIKE pattern, and finds nothing for a title nobody holds. An archived title other than the Bot Session title still
-// resolves. NextTitle counts the unnumbered title as the first and numbers past the highest, as upstream's next_title_in_lineage does
+// Titled prefers the latest numbered continuation, escapes LIKE wildcards, includes archived titles, and NextTitle increments from max.
 func TestTitledPrefersTheNewestNumberedTitle(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -218,9 +208,7 @@ func TestTitledPrefersTheNewestNumberedTitle(t *testing.T) {
 	titledIs(t, st, "default", "My project", plain)
 }
 
-// The Bot Session title resolves exactly and never to a numbered session. One the idle sweep archived still holds it, so a new Bot Session
-// can't take it. One archived on purpose is retired, hidden or shown alike, as upstream's bot_chat_title_released says: the lookup skips
-// it, a new Bot Session takes the title from it, and taking its archive off never gives the title back
+// BotChat matches only exact titles; auto-archived sessions retain it while explicitly archived sessions permanently release it.
 func TestBotSessionTitleIsRetiredByADeliberateArchive(t *testing.T) {
 	t.Parallel()
 	for _, hidden := range []bool{true, false} {
@@ -247,16 +235,13 @@ func TestBotSessionTitleIsRetiredByADeliberateArchive(t *testing.T) {
 		}
 		got, err := st.Get(ctx, old)
 		if err != nil || got.GetTitle() != "" || got.GetTitleSource() != "" || got.GetArchived() {
-			t.Fatalf("the retired Bot Session (hidden %t) after its archive came off: %v, %v, want it untitled and not archived", hidden, got, err)
+			t.Fatalf("unarchived retired BotChat (hidden=%t) = %v, %v, want untitled and unarchived", hidden, got, err)
 		}
 		titledIs(t, st, "default", sessions.BotChat, fresh)
 	}
 }
 
-// retireBotChat, which a deliberate archive runs, retires the Bot Session title over the whole conversation from any session of it: every
-// session of the conversation is shown and the one holding the title loses it and its source, as upstream's
-// _retire_canonical_bot_chat_in_transaction does. Once retired there is nothing left to retire, a conversation without the title keeps
-// its hidden mark, and a shown session titled like a Bot Session retires the same way
+// retireBotChat clears the BotChat title and unhides all segments in the conversation on explicit archive.
 func TestRetireBotChatShowsTheConversationAndDropsTheTitle(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -277,42 +262,39 @@ func TestRetireBotChatShowsTheConversationAndDropsTheTitle(t *testing.T) {
 	bot := botSession(t, st, true)
 	fencedExec(t, st, `UPDATE sessions SET conversation_id = ?, hidden = 1 WHERE id = ?`, bot, first)
 	if held := retire(first); !slices.Equal(held, []string{bot}) {
-		t.Fatalf("retireBotChat took the title from %v, want %s", held, bot)
+		t.Fatalf("retireBotChat returned %v, want [%s]", held, bot)
 	}
 	labelIs(t, st, bot, "", "", false)
 	labelIs(t, st, first, "", "", false)
 	titledIs(t, st, "default", sessions.BotChat, "")
 	if held := retire(bot); len(held) != 0 {
-		t.Fatalf("retireBotChat took the title again from %v", held)
+		t.Fatalf("second retireBotChat returned %v, want empty", held)
 	}
 
 	plain := sessionFrom(t, st, "cli")
 	fencedExec(t, st, `UPDATE sessions SET hidden = 1 WHERE id = ?`, plain)
 	if held := retire(plain); len(held) != 0 {
-		t.Fatalf("retireBotChat took a title from %v in a conversation without the Bot Session title", held)
+		t.Fatalf("retireBotChat on non-BotChat returned %v", held)
 	}
 	labelIs(t, st, plain, "", "", true)
 	shown := botSession(t, st, false)
 	if held := retire(shown); !slices.Equal(held, []string{shown}) {
-		t.Fatalf("retireBotChat took the title from %v, want %s", held, shown)
+		t.Fatalf("retireBotChat on shown BotChat returned %v, want [%s]", held, shown)
 	}
 	labelIs(t, st, shown, "", "", false)
 	if held := retire("s-none"); len(held) != 0 {
-		t.Fatalf("retireBotChat took a title from %v for a session the store does not have", held)
+		t.Fatalf("retireBotChat on missing session returned %v", held)
 	}
 }
 
-// A title passes down a compression chain: the session that continues an ancestor, any number of steps down, takes the title from it and
-// the ancestor keeps the source, an empty ancestor among them, while an ancestor never takes it from a later part, and a branch of a
-// compressed session continues nothing. A ghost, a shown session that ended with no message and no archive, gives its title up with its
-// source, the watchers hear of both sessions, the title then resolves to the session that took it and the ghost still takes its first
-// message, while a hidden, archived, live or used session keeps it, and so does a ghost another live process runs
+// Compression continuations inherit titles from ancestors (keeping ancestor source), and empty ended visible ghosts yield their titles
+// unless owned by another live process.
 func TestSetTitleFreesACompressionAncestorAndAGhostOnly(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	ctx := t.Context()
 	root, mid, tip, branch := sessionFrom(t, st, "cli"), sessionFrom(t, st, "cli"), sessionFrom(t, st, "cli"), sessionFrom(t, st, "cli")
-	// A compressed session held messages, so no ghost rule frees its title and the chain alone decides
+	// Compressed sessions have messages, so only the ancestor chain rule applies.
 	fencedExec(t, st, `UPDATE sessions SET ended_at = 1, end_reason = ?, message_count = 1 WHERE id IN (?, ?)`, sessions.EndCompression, root, mid)
 	fencedExec(t, st, `UPDATE sessions SET relation = ?, parent_session_id = ?, conversation_id = ? WHERE id = ?`, sessions.RelationContinuation,
 		root, root, mid)
@@ -323,9 +305,9 @@ func TestSetTitleFreesACompressionAncestorAndAGhostOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored, err := st.SetTitle(ctx, tip, "Roadmap", sessions.TitleLLM); err != nil || stored != "Roadmap" {
-		t.Fatalf("the continuation's title over its ancestor's: %q, %v", stored, err)
+		t.Fatalf("continuation SetTitle = %q, %v", stored, err)
 	}
-	// The ancestor gives the title up and keeps the source it had, as upstream's _resolve_title_conflict leaves it
+	// Ancestor relinquishes its title while retaining its title_source.
 	labelIs(t, st, root, "", sessions.TitleUser, false)
 	labelIs(t, st, tip, "Roadmap", sessions.TitleLLM, false)
 	_, err := st.SetTitle(ctx, root, "Roadmap", sessions.TitleUser)
@@ -335,7 +317,7 @@ func TestSetTitleFreesACompressionAncestorAndAGhostOnly(t *testing.T) {
 	}
 	_, err = st.SetTitle(ctx, branch, "Spike", sessions.TitleUser)
 	conflictOn(t, err, "Spike", mid)
-	// An ancestor that is a ghost as well, ended with no message, is freed as an ancestor, the rule asked first, so it keeps its source
+	// Empty compressed ancestor uses the ancestor rule first and preserves its source.
 	bare, next := sessionFrom(t, st, "cli"), sessionFrom(t, st, "cli")
 	fencedExec(t, st, `UPDATE sessions SET ended_at = 1, end_reason = ? WHERE id = ?`, sessions.EndCompression, bare)
 	fencedExec(t, st, `UPDATE sessions SET relation = ?, parent_session_id = ?, conversation_id = ? WHERE id = ?`, sessions.RelationContinuation,
@@ -344,7 +326,7 @@ func TestSetTitleFreesACompressionAncestorAndAGhostOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored, err := st.SetTitle(ctx, next, "Empty start", sessions.TitleUser); err != nil || stored != "Empty start" {
-		t.Fatalf("the continuation's title over an empty ancestor's: %q, %v", stored, err)
+		t.Fatalf("continuation over empty ancestor SetTitle = %q, %v", stored, err)
 	}
 	labelIs(t, st, bare, "", sessions.TitleDerived, false)
 
@@ -355,26 +337,26 @@ func TestSetTitleFreesACompressionAncestorAndAGhostOnly(t *testing.T) {
 	taker := sessionFrom(t, st, "cli")
 	changes, stop := st.Subscribe()
 	if stored, err := st.SetTitle(ctx, taker, "Draft", sessions.TitleUser); err != nil || stored != "Draft" {
-		t.Fatalf("a title a ghost holds: %q, %v", stored, err)
+		t.Fatalf("SetTitle reclaiming ghost title = %q, %v", stored, err)
 	}
 	if ids := changeOf(t, changes); !slices.Equal(ids, []string{taker, ghost}) {
-		t.Fatalf("the watchers were told of %v, want %s and %s", ids, taker, ghost)
+		t.Fatalf("change notifications = %v, want [%s, %s]", ids, taker, ghost)
 	}
 	stop()
 	labelIs(t, st, ghost, "", "", false)
-	// The title resolves to the session that took it, and the ghost still takes its first message, as in upstream's case
+	// Reclaimed title resolves to taker while the ghost can still receive its first message.
 	titledIs(t, st, "default", "Draft", taker)
 	if err := st.Own(ctx, ghost); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Append(ctx, ghost, plainMessage(sessionsv1.Role_ROLE_USER, "late first message")); err != nil {
-		t.Fatalf("the first message of the ghost that gave its title up: %v", err)
+		t.Fatalf("Append to ghost after title reclamation failed: %v", err)
 	}
 	if got, err := st.Get(ctx, ghost); err != nil || got.GetMessages() != 1 {
-		t.Fatalf("the ghost after its first message: %v, %v, want one message", got, err)
+		t.Fatalf("ghost after Append = %v, %v, want 1 message", got, err)
 	}
 
-	// A session that holds a message keeps its title once ended, as upstream's real conversation does
+	// Ended session with messages retains its title.
 	used := sessionIn(t, st, "default", "Kept used", false)
 	if err := st.Own(ctx, used); err != nil {
 		t.Fatal(err)
@@ -409,15 +391,14 @@ func TestSetTitleFreesACompressionAncestorAndAGhostOnly(t *testing.T) {
 		_, err := st.SetTitle(ctx, taker, "Theirs", sessions.TitleUser)
 		return err
 	}()); !refused {
-		t.Fatal("a title was taken from a ghost another live process runs")
+		t.Fatal("reclaimed title from ghost owned by another live process")
 	}
 	labelIs(t, st, theirs, "Theirs", sessions.TitleUser, false)
 	labelIs(t, st, taker, "Draft", sessions.TitleUser, false)
 }
 
-// The title of a bot's hidden Bot Session never changes: a user title is refused with the sentence upstream's CanonicalTitleLocked
-// carries in Icebath words, an automatic title stores nothing, and the Bot Session title itself lands. A shown session with that title is
-// renamed as any other session is
+// Hidden BotChat sessions refuse user renames with BotChatLocked and ignore automatic titles; visible sessions with that title rename
+// normally.
 func TestSetTitleKeepsTheBotSessionTitle(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -426,27 +407,25 @@ func TestSetTitleKeepsTheBotSessionTitle(t *testing.T) {
 	_, err := st.SetTitle(ctx, bot, "Renamed", sessions.TitleUser)
 	locked, ok := errors.AsType[*sessions.BotChatLocked](err)
 	if !ok || locked.Session != bot || !errors.Is(err, fault.ErrConflict) {
-		t.Fatalf("a user title for the Bot Session: got %v, want it refused as locked", err)
+		t.Fatalf("renaming hidden BotChat = %v, want BotChatLocked", err)
 	}
 	if want := "This is a bot's Bot Session, which the bot finds by its name, so it can't be renamed. Make a new bot to start fresh."; err.Error() != want {
-		t.Fatalf("the refusal reads %q, want %q", err.Error(), want)
+		t.Fatalf("BotChatLocked error = %q, want %q", err.Error(), want)
 	}
 	if stored, err := st.SetTitle(ctx, bot, "Model title", sessions.TitleLLM); err != nil || stored != "" {
-		t.Fatalf("a model title for the Bot Session: %q, %v, want nothing stored", stored, err)
+		t.Fatalf("LLM SetTitle on BotChat = %q, %v, want empty", stored, err)
 	}
 	if stored, err := st.SetTitle(ctx, bot, sessions.BotChat, sessions.TitleUser); err != nil || stored != sessions.BotChat {
-		t.Fatalf("the Bot Session title for the Bot Session: %q, %v", stored, err)
+		t.Fatalf("same-title SetTitle on BotChat = %q, %v", stored, err)
 	}
 	labelIs(t, st, bot, sessions.BotChat, sessions.TitleUser, true)
 	fencedExec(t, st, `UPDATE sessions SET hidden = 0 WHERE id = ?`, bot)
 	if stored, err := st.SetTitle(ctx, bot, "Renamed", sessions.TitleUser); err != nil || stored != "Renamed" {
-		t.Fatalf("a shown session with the Bot Session title renamed: %q, %v", stored, err)
+		t.Fatalf("visible BotChat rename = %q, %v", stored, err)
 	}
 }
 
-// Pinning a bot's hidden Bot Session leaves it hidden, so it stays out of the lists and its title keeps its guard, while pinning any other
-// hidden session shows it again (upstream test_pinning_the_canonical_bot_chat_leaves_it_hidden and
-// test_pinning_a_hidden_session_makes_it_listable)
+// Pinning a hidden BotChat session keeps it hidden, while pinning other hidden sessions unhides them.
 func TestPinningLeavesTheBotSessionHidden(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -461,14 +440,12 @@ func TestPinningLeavesTheBotSessionHidden(t *testing.T) {
 	labelIs(t, st, bot, sessions.BotChat, sessions.TitleUser, true)
 	labelIs(t, st, plain, "Plain", sessions.TitleUser, false)
 	if _, err := st.SetTitle(ctx, bot, "Renamed", sessions.TitleUser); !errors.As(err, new(*sessions.BotChatLocked)) {
-		t.Fatalf("a user title for the pinned Bot Session: %v, want it refused as locked", err)
+		t.Fatalf("renaming pinned BotChat = %v, want BotChatLocked", err)
 	}
 }
 
-// SetTitleSource rewrites who set a title and leaves the title as it is, as upstream's set_title_source does. It reports false for a session
-// with no title and one the store does not have, refuses a source outside the vocabulary before it reads anything, and writes nothing and
-// tells nobody when the title has the source already. A titled session another live process runs is refused with nothing written, while
-// an untitled one reports false before its owner is checked, the order of the body it shares with session.title_source
+// SetTitleSource updates title_source without modifying title, skips no-op notifications, validates source before querying, and enforces
+// ownership on titled sessions.
 func TestSetTitleSourceRewritesTheSourceOnly(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -480,14 +457,14 @@ func TestSetTitleSourceRewritesTheSourceOnly(t *testing.T) {
 	changes, stop := st.Subscribe()
 	defer stop()
 	if held, err := st.SetTitleSource(ctx, id, sessions.TitleUser); err != nil || !held {
-		t.Fatalf("SetTitleSource on a titled session: %t, %v", held, err)
+		t.Fatalf("SetTitleSource = %t, %v", held, err)
 	}
 	labelIs(t, st, id, "auto", sessions.TitleUser, false)
 	if ids := changeOf(t, changes); !slices.Equal(ids, []string{id}) {
-		t.Fatalf("the watchers were told of %v, want %s", ids, id)
+		t.Fatalf("change notifications = %v, want [%s]", ids, id)
 	}
 	if held, err := st.SetTitleSource(ctx, id, sessions.TitleUser); err != nil || !held {
-		t.Fatalf("SetTitleSource with the source the title has: %t, %v", held, err)
+		t.Fatalf("idempotent SetTitleSource = %t, %v", held, err)
 	}
 	noChange(t, changes)
 	_, err := st.SetTitleSource(ctx, id, "robot")
@@ -499,7 +476,7 @@ func TestSetTitleSourceRewritesTheSourceOnly(t *testing.T) {
 	untitled := sessionFrom(t, st, "cli")
 	for _, missing := range []string{untitled, "s-none"} {
 		if held, err := st.SetTitleSource(ctx, missing, sessions.TitleUser); err != nil || held {
-			t.Fatalf("SetTitleSource on %s: %t, %v, want false", missing, held, err)
+			t.Fatalf("SetTitleSource(%s) = %t, %v, want false", missing, held, err)
 		}
 	}
 	labelIs(t, st, untitled, "", "", false)
@@ -510,20 +487,17 @@ func TestSetTitleSourceRewritesTheSourceOnly(t *testing.T) {
 		_, err := st.SetTitleSource(ctx, theirs, sessions.TitleLLM)
 		return err
 	}()); !refused {
-		t.Fatal("the source of a title another live process runs was rewritten")
+		t.Fatal("SetTitleSource modified session owned by another live process")
 	}
 	labelIs(t, st, theirs, "Theirs", sessions.TitleUser, false)
 	bare := sessionIn(t, elsewhere, "default", "", false)
 	if held, err := st.SetTitleSource(ctx, bare, sessions.TitleUser); err != nil || held {
-		t.Fatalf("SetTitleSource on an untitled session another live process runs: %t, %v, want false", held, err)
+		t.Fatalf("SetTitleSource on untitled foreign session = %t, %v, want false", held, err)
 	}
 	labelIs(t, st, bare, "", "", false)
 }
 
-// RetitleBotChat moves the bot's title off its Bot Session as upstream's retitle_canonical_bot_chat does: the session takes the title as a
-// user title and its whole conversation is shown, in one write the watchers hear of. It reports false once the title is no longer the Bot
-// Session title and for a session the store does not have, refuses a title another session of the profile holds and a title too long for
-// a session with nothing written, clears the title for an empty one, and refuses a Bot Session another live process runs
+// RetitleBotChat renames a BotChat session, unhides its conversation, checks title uniqueness and length, and enforces ownership.
 func TestRetitleBotChatMovesTheBotTitleOff(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -537,7 +511,7 @@ func TestRetitleBotChatMovesTheBotTitleOff(t *testing.T) {
 		t.Fatalf("RetitleBotChat: %t, %v", moved, err)
 	}
 	if ids := changeOf(t, changes); !slices.Equal(ids, []string{bot, member}) {
-		t.Fatalf("the watchers were told of %v, want %s and %s", ids, bot, member)
+		t.Fatalf("change notifications = %v, want [%s, %s]", ids, bot, member)
 	}
 	stop()
 	labelIs(t, st, bot, name, sessions.TitleUser, false)
@@ -545,7 +519,7 @@ func TestRetitleBotChatMovesTheBotTitleOff(t *testing.T) {
 	titledIs(t, st, "default", sessions.BotChat, "")
 	for _, id := range []string{bot, "s-none"} {
 		if moved, err := st.RetitleBotChat(ctx, id, "Other"); err != nil || moved {
-			t.Fatalf("RetitleBotChat on %s: %t, %v, want false", id, moved, err)
+			t.Fatalf("RetitleBotChat(%s) = %t, %v, want false", id, moved, err)
 		}
 	}
 	labelIs(t, st, bot, name, sessions.TitleUser, false)
@@ -557,11 +531,11 @@ func TestRetitleBotChatMovesTheBotTitleOff(t *testing.T) {
 	long := strings.Repeat("x", sessions.MaxTitle+1)
 	_, refused := sessions.SanitizeTitle(long)
 	if _, err := st.RetitleBotChat(ctx, second, long); err == nil || refused == nil || err.Error() != refused.Error() {
-		t.Fatalf("a title longer than a session holds: got %v, want %v", err, refused)
+		t.Fatalf("oversized RetitleBotChat error = %v, want %v", err, refused)
 	}
 	labelIs(t, st, second, sessions.BotChat, sessions.TitleUser, true)
 	if moved, err := st.RetitleBotChat(ctx, second, "  "); err != nil || !moved {
-		t.Fatalf("RetitleBotChat with an empty title: %t, %v", moved, err)
+		t.Fatalf("empty RetitleBotChat = %t, %v", moved, err)
 	}
 	labelIs(t, st, second, "", "", false)
 
@@ -571,7 +545,7 @@ func TestRetitleBotChatMovesTheBotTitleOff(t *testing.T) {
 		_, err := st.RetitleBotChat(ctx, theirs, "Mine now")
 		return err
 	}()); !refused {
-		t.Fatal("a Bot Session another live process runs was retitled")
+		t.Fatal("RetitleBotChat modified BotChat owned by another live process")
 	}
 	labelIs(t, st, theirs, sessions.BotChat, sessions.TitleUser, true)
 }

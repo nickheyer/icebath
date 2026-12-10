@@ -1,5 +1,4 @@
-// The built-in memory: the memory tool over each profile's notes and the tools for the outside services, the prompt parts about memory,
-// the work memory does around each turn, the session reviews that pick things to keep, and /refine
+// Package notes registers built-in memory tools, prompt sections, lifecycle hooks, background reviews, and /refine.
 package notes
 
 import (
@@ -14,7 +13,7 @@ import (
 func Register(registries *plugins.Registries) {
 	registerAuxiliary(registries.Auxiliary, registries.Tools)
 	reviews := runner.Register(registries.Runner, registries.Tools, registries.Sessions, registries.Provider, registries.Models)
-	// The memory host asks the reviews what the turn's review cadence is
+	// Connect the review tracker so the memory host can query per-turn review signals.
 	registries.Memory.Host().Reviewing(reviews)
 	tools.Register(registries.Tools, registries.Memory, reviews)
 	prompt.Register(registries.Prompt, registries.Memory)

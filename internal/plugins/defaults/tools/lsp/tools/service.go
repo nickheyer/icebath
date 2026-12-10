@@ -16,40 +16,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Budgets of a service
+// Timeouts and shutdown budgets for service.
 const (
-	// Longest an edit check may take beyond twice its wait, for a server to install and start
+	// Maximum extra time for an edit check to install and start a server.
 	spawnCeiling = 60 * time.Second
-	// Longest a release waits for the spawns under way
+	// Maximum time release waits for in-flight spawns.
 	releaseWait = 10 * time.Second
-	// Longest the shutdown of every client takes
+	// Maximum time for bulk client shutdown.
 	shutdownWait = 10 * time.Second
-	// Longest a shutdown of one broken client takes
+	// Maximum time to shut down a broken client.
 	brokenShutdown = time.Second
 )
 
-// Server and root a client or a failure is kept by, the root empty for a server shared by every trusted root
+// key identifies a server and workspace root (empty root for shared multi-root servers).
 type key struct{ server, root string }
 
-// When a failed server and root are tried again, never when forever
+// failure records a server/root backoff window.
 type failure struct {
 	until   time.Time
 	forever bool
 }
 
-// A spawn under way that other checks of the root wait on
+// spawning tracks an in-progress client startup so concurrent checks can wait on it.
 type spawning struct {
 	done   chan struct{}
 	client *client
 }
 
-// Whether a native checker hands a root's project back to the server it stands in for, with every path the answer looked at as it stood
+// decline caches a native checker's fallback decision and the file stamps it inspected.
 type decline struct {
 	answer bool
 	seen   []stamp
 }
 
-// Whether every path the answer looked at still stands as it did
+// holds reports whether all inspected file stamps are still valid.
 func (d decline) holds() bool {
 	for _, s := range d.seen {
 		if !s.holds() {
@@ -59,7 +59,7 @@ func (d decline) holds() bool {
 	return true
 }
 
-// The language server clients of one profile and the checks that use them
+// service manages active LSP clients and diagnostic checks for a single profile.
 type service struct {
 	m        *Manager
 	cfg      *config.Config
@@ -67,21 +67,21 @@ type service struct {
 	customs  []*server
 	ctx      context.Context
 	stop     context.CancelFunc
-	// Goroutines of the service that end with it
+	// Tracks background service goroutines.
 	work sync.WaitGroup
 
 	mu sync.Mutex
-	// reaping is true while the reaper runs, which it does only while a client lives
+	// True while the idle reaper goroutine is active.
 	reaping   bool
 	clients   map[key]*client
 	broken    map[key]failure
 	spawns    map[key]*spawning
 	used      map[key]time.Time
 	untrusted map[key]bool
-	// Git worktrees of the folders sessions of the profile work in, which trust spans
+	// Git worktrees active in profile sessions (implicitly trusted).
 	working map[string]bool
 	checks  *checks
-	// Whether each native checker hands the project of a root back, by server and root, held while nothing it read changed
+	// Cached fallback verdicts from native checkers keyed by server and root.
 	verdicts map[key]decline
 }
 
@@ -91,22 +91,18 @@ func newService(m *Manager, cfg *config.Config, s settings) *service {
 		broken: map[key]failure{}, spawns: map[key]*spawning{}, used: map[key]time.Time{}, untrusted: map[key]bool{}, working: map[string]bool{},
 		checks: newChecks(), verdicts: map[key]decline{}}
 	if _, ok := tools.TrustedFolders(cfg); !ok {
-		m.logf(zerolog.WarnLevel, "Trusted in /tools must be a list of folders, such as ~/code/my-app. Until it is, only the workspaces "+
-			"your sessions work in are trusted.")
+		m.logf(zerolog.WarnLevel, "Trusted in /tools must be a list of folders (for example ~/code/my-app). Falling back to active session workspaces only.")
 	}
 	if s.excludeInvalid {
-		m.logf(zerolog.WarnLevel, "Skipped in /lsp must be a list of folder patterns, such as ~/big-monorepo or /srv/*/vendor. Until it is fixed, "+
-			"LSP does not check any workspace.")
+		m.logf(zerolog.WarnLevel, "Skipped in /lsp must be a list of folder patterns (for example ~/big-monorepo or /srv/*/vendor). LSP checking is disabled until fixed.")
 	}
 	return sv
 }
 
-// Whether the settings give the server's command, which makes it the user's choice
+// pinned reports whether the server has an explicit command configured.
 func (s *service) pinned(srv *server) bool { return len(s.settings.commands[srv.id]) > 0 }
 
-// Servers that may check the file, the most preferred first: those the settings declare, then the built in ones with those whose command
-// the settings give ahead, each in its order. A server that is off is left out, and so is a native checker whose server it stands in for
-// is off
+// candidates returns enabled servers for path ordered by preference (custom, pinned built-in, then other built-in).
 func (s *service) candidates(path string) []*server {
 	builtin := matching(path, builtins)
 	slices.SortStableFunc(builtin, func(a, b *server) int {
@@ -123,8 +119,7 @@ func (s *service) candidates(path string) []*server {
 	})
 }
 
-// Whether a native checker hands the project of the file's root to the server it stands in for. One whose command the settings give
-// never does, as that is a choice, nor does one for a file outside any worktree
+// declined reports whether a native checker defers path's project to its fallback server.
 func (s *service) declined(srv *server, path string) bool {
 	if srv.declines == nil || s.pinned(srv) {
 		return false
@@ -140,8 +135,7 @@ func (s *service) declined(srv *server, path string) bool {
 	return s.judged(srv, root)
 }
 
-// Whether a native checker hands the project at the root back: the answer kept for it while every path it looked at stands as it did,
-// otherwise a fresh one, kept
+// judged evaluates and caches a native checker's fallback decision for root.
 func (s *service) judged(srv *server, root string) bool {
 	k := key{srv.id, root}
 	s.mu.Lock()
@@ -157,8 +151,7 @@ func (s *service) judged(srv *server, root string) bool {
 	return answer
 }
 
-// Server of a file: the first candidate that does not hand the project back and did not fail in the file's root lately. When every one
-// failed, the last, so the reason the file is not checked is still told
+// serverFor picks the first non-declining, non-broken candidate server for path, or the last candidate if all are broken.
 func (s *service) serverFor(path string) *server {
 	candidates := slices.DeleteFunc(s.candidates(path), func(srv *server) bool { return s.declined(srv, path) })
 	if len(candidates) == 0 {
@@ -172,7 +165,7 @@ func (s *service) serverFor(path string) *server {
 	return candidates[len(candidates)-1]
 }
 
-// Whether a declared or a built in server takes the extension
+// handles reports whether any custom or built-in server handles extension.
 func (s *service) handles(extension string) bool {
 	extension = strings.ToLower(extension)
 	for _, srv := range s.customs {
@@ -183,8 +176,7 @@ func (s *service) handles(extension string) bool {
 	return builtinHandles(extension)
 }
 
-// Git worktree a file is checked in: the outermost worktree a session of the profile works in that holds the file, otherwise the file's
-// own; false outside any
+// workspace returns the enclosing worktree root for path, preferring active session worktrees.
 func (s *service) workspace(path string) (string, bool) {
 	s.mu.Lock()
 	working := slices.Sorted(maps.Keys(s.working))
@@ -201,7 +193,7 @@ func (s *service) workspace(path string) (string, bool) {
 	return "", false
 }
 
-// Key a file's failures are kept by, false for a file outside any worktree
+// brokenKey returns the failure-tracking key for srv and path.
 func (s *service) brokenKey(srv *server, path string) (key, bool) {
 	ws, ok := s.workspace(path)
 	if !ok {
@@ -214,7 +206,7 @@ func (s *service) brokenKey(srv *server, path string) (key, bool) {
 	return key{srv.id, root}, true
 }
 
-// Notes the folder a session of the profile works in, so its worktree is trusted for every session of the process
+// note records dir's Git worktree as trusted for active profile sessions.
 func (s *service) note(dir string) {
 	if dir == "" {
 		return
@@ -228,7 +220,7 @@ func (s *service) note(dir string) {
 	s.mu.Unlock()
 }
 
-// Whether the root is trusted to run its own code, by the setting or where a session works
+// trusted reports whether root is trusted via config or an active session worktree.
 func (s *service) trusted(root string) bool {
 	s.mu.Lock()
 	working := slices.Collect(maps.Keys(s.working))
@@ -236,8 +228,7 @@ func (s *service) trusted(root string) bool {
 	return tools.Trusted(s.cfg, root, working...)
 }
 
-// Whether LSP checks the file: a server takes it, it lies in a worktree that is neither excluded nor untrusted for the server, and its
-// server did not fail there lately
+// enabledFor reports whether LSP diagnostics are active and permitted for path.
 func (s *service) enabledFor(path string) bool {
 	if !s.settings.enabled {
 		return false
@@ -265,8 +256,7 @@ func (s *service) enabledFor(path string) bool {
 	return true
 }
 
-// Client key of a root with the lock held: its own while a client of its own runs or starts, the shared one of a server that takes
-// several trusted roots
+// liveKey returns the client map key for srv and root. Caller must hold s.mu.
 func (s *service) liveKey(srv *server, root string, trusted bool) key {
 	own := key{srv.id, root}
 	if _, ok := s.clients[own]; ok {
@@ -281,7 +271,7 @@ func (s *service) liveKey(srv *server, root string, trusted bool) key {
 	return own
 }
 
-// Whether a server that may run the project's code is kept out of a root that is not trusted
+// untrustedDenied blocks untrusted-unsafe servers in untrusted roots and logs once.
 func (s *service) untrustedDenied(srv *server, root, path string, trusted bool) bool {
 	if trusted || untrustedSafe[srv.id] {
 		return false
@@ -293,7 +283,7 @@ func (s *service) untrustedDenied(srv *server, root, path string, trusted bool) 
 	return true
 }
 
-// Whether the root matches an exclude glob, or the setting is no list
+// excluded reports whether root matches an exclude pattern or the exclude config is invalid.
 func (s *service) excluded(root string) bool {
 	if s.settings.excludeInvalid {
 		return true
@@ -307,7 +297,7 @@ func (s *service) excluded(root string) bool {
 	return false
 }
 
-// Whether the server failed in the root, a failure past its retry dropped for one more try
+// isBroken reports whether key is in backoff, clearing expired backoff entries.
 func (s *service) isBroken(k key) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -342,7 +332,7 @@ func (s *service) markBroken(k key) {
 	}
 }
 
-// Wait a check of the file gets: the warm up budget while its server has not started, when that is longer
+// budget returns the wait timeout for path, using warmup if the server is not yet running.
 func (s *service) budget(path string) time.Duration {
 	wait := s.settings.wait
 	if s.settings.warmup <= wait {
@@ -366,8 +356,7 @@ func (s *service) budget(path string) time.Duration {
 	return s.settings.warmup
 }
 
-// Marks the server and the file's root failed after an error, takes its client out and says so once. The server is the one the failed
-// work used, nil for the file's server now. The client is shut down within a second
+// breakFor marks srv and path's root as broken and shuts down its client.
 func (s *service) breakFor(path string, srv *server, cause error) {
 	if srv == nil {
 		srv = s.serverFor(path)
@@ -400,8 +389,7 @@ func (s *service) breakFor(path string, srv *server, cause error) {
 	}
 }
 
-// Running client of the file from the server, or, when it can't start and so failed in the root, from the next candidate, within the
-// same request. With the server whose client it is, or the last one tried. nil when none can run
+// client returns a running client for path, trying fallback candidates if earlier servers fail.
 func (s *service) client(ctx context.Context, path string, srv *server) (*client, *server, error) {
 	tried := map[*server]bool{}
 	for {
@@ -418,7 +406,7 @@ func (s *service) client(ctx context.Context, path string, srv *server) (*client
 	}
 }
 
-// Running client of the server for a file's root, started once while other checks of the root wait on that start. nil when none can run
+// spawnFor returns or starts a client for srv and path's root, coalescing concurrent spawns.
 func (s *service) spawnFor(ctx context.Context, path string, srv *server) (*client, error) {
 	if srv == nil {
 		return nil, nil
@@ -437,7 +425,7 @@ func (s *service) spawnFor(ctx context.Context, path string, srv *server) (*clie
 		s.m.logDisabled(srv.id, path, "exclude marker hit (server gated off)")
 		return nil, nil
 	}
-	// A fallback resolves a root of its own, which the exclude globs are held against too
+	// Re-check exclusions against the server-resolved root.
 	if s.excluded(root) {
 		s.m.logExcluded(srv.id, root, path, s.settings.excludeInvalid)
 		return nil, nil
@@ -493,7 +481,7 @@ func (s *service) spawnFor(ctx context.Context, path string, srv *server) (*clie
 	s.mu.Lock()
 	s.clients[k] = c
 	s.used[k] = time.Now()
-	// The first client starts the reaper, which ends with the last one
+	// Start the idle reaper when the first client is registered.
 	if !s.reaping && s.settings.enabled && s.settings.idle > 0 && s.ctx.Err() == nil {
 		s.reaping = true
 		s.work.Add(1)
@@ -505,7 +493,7 @@ func (s *service) spawnFor(ctx context.Context, path string, srv *server) (*clie
 	return c, nil
 }
 
-// Announces another root to a server that takes several, rather than starting another
+// attach adds root as a workspace folder on a multi-root client.
 func (s *service) attach(ctx context.Context, srv *server, c *client, root string) (*client, error) {
 	if srv.multiRoot {
 		if err := c.addFolder(ctx, root); err != nil {
@@ -515,7 +503,7 @@ func (s *service) attach(ctx context.Context, srv *server, c *client, root strin
 	return c, nil
 }
 
-// Finds the binary and starts a client, nil after saying why when either fails
+// start builds the spawn spec, starts a client, and logs on unavailability or spawn failure.
 func (s *service) start(ctx context.Context, srv *server, root string, trusted bool) (*client, error) {
 	sp, err := srv.spawn(&build{s: s, root: root, trusted: trusted})
 	if err != nil {
@@ -537,7 +525,7 @@ func (s *service) start(ctx context.Context, srv *server, root string, trusted b
 	return c, nil
 }
 
-// Keeps the client counted as just used, while it is still one of the service's
+// touch updates the last-used timestamp for client c.
 func (s *service) touch(c *client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -548,7 +536,7 @@ func (s *service) touch(c *client) {
 	}
 }
 
-// Stops idle clients every so often, a failed sweep never ending it, until no client is left
+// reaper periodically shuts down idle clients until none remain.
 func (s *service) reaper() {
 	defer s.work.Done()
 	interval := min(time.Minute, s.settings.idle)
@@ -573,7 +561,7 @@ func (s *service) reaper() {
 	}
 }
 
-// Stops the clients idle past the idle time and those whose every root is gone
+// reap shuts down clients that exceeded the idle timeout or lost all workspace directories.
 func (s *service) reap() error {
 	cutoff := time.Now().Add(-s.settings.idle)
 	s.mu.Lock()
@@ -594,7 +582,7 @@ func (s *service) reap() error {
 	return err
 }
 
-// Shuts clients down at once, their own failures let go
+// shutdownAll concurrently shuts down all clients in the slice.
 func (s *service) shutdownAll(clients []*client) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), shutdownWait)
 	defer cancel()
@@ -605,7 +593,7 @@ func (s *service) shutdownAll(clients []*client) {
 	wg.Wait()
 }
 
-// Stops the clients of a worktree about to be removed, and of every root under it. How many
+// release shuts down or detaches clients under dir and returns how many stopped.
 func (s *service) release(dir string) int {
 	root, err := filepath.Abs(dir)
 	if err != nil {
@@ -631,13 +619,13 @@ func (s *service) release(dir string) int {
 	}
 	n, err := s.detach(under, "workspace released")
 	if err != nil {
-		s.m.logf(zerolog.DebugLevel, "LSP release of %s failed: %s", root, err)
+		s.m.logf(zerolog.DebugLevel, "LSP failed to release %s: %s", root, err)
 		return 0
 	}
 	return n
 }
 
-// Stops the clients whose every folder is gone and takes the gone folders off the others
+// detach shuts down clients if all their folders match gone and removes matching folders from multi-root clients.
 func (s *service) detach(gone func(dir string) bool, reason string) (int, error) {
 	s.mu.Lock()
 	var dead []*client
@@ -676,7 +664,7 @@ func (s *service) detach(gone func(dir string) bool, reason string) (int, error)
 	return len(dead), nil
 }
 
-// Stops the reaper and every check, then shuts every client down
+// shutdown cancels background work and shuts down all clients.
 func (s *service) shutdown() {
 	s.stop()
 	s.mu.Lock()

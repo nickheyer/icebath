@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access the Cloud API has: direct chats alone, with people known by their phone numbers
+// Shape defines access control options for Cloud API direct chats identified by phone number.
 var Shape = access.Shape{Env: "WHATSAPP_CLOUD", ID: "a phone number with its country code and no plus sign"}
 
 func Register(cfg *config.Config) {
@@ -33,11 +33,11 @@ func Register(cfg *config.Config) {
 			Help:    "WhatsApp requires a template after 24 hours. Queued replies are sent when the user responds. Enter the template name from WhatsApp Manager.",
 			Default: "", Empty: true, Env: []string{"WHATSAPP_CLOUD_TEMPLATE_NAME"}},
 		config.Setting{Key: TemplateLanguage, Title: "Template language",
-			About: "Template's approved language code.",
+			About: "Approved language code for the template.",
 			Help:  "Use the code shown in WhatsApp Manager.", Default: "en_US",
 			Env: []string{"WHATSAPP_CLOUD_TEMPLATE_LANGUAGE"}},
 		config.Setting{Key: TemplateReply, Title: "Include reply",
-			About:   "Insert the start of the queued reply into the template's variable.",
+			About:   "Insert the start of the queued reply into the template variable.",
 			Help:    "Requires a template with exactly one text variable. WhatsApp rejects mismatched variables.",
 			Default: false, Env: []string{"WHATSAPP_CLOUD_TEMPLATE_REPLY"}},
 		config.Setting{Key: Previews, Title: "Link previews", About: "Show a preview of the first link in a message.", Default: true,

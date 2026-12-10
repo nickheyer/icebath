@@ -50,8 +50,7 @@ var (
 // SlashServiceClient is a client for the icebath.slash.v1.SlashService service.
 type SlashServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// What a slash line offers as it is typed: the commands its name finds anywhere, ranked, the skills a skill's line stacks, and the words
-	// and values the argument of a command takes at the place being typed
+	// Returns ranked command, skill, and argument completions for a partially typed slash command line.
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
 }
 
@@ -64,8 +63,7 @@ func NewSlashServiceClient(client *connect.Client) SlashServiceClient {
 // SlashServiceHandler is an implementation of the icebath.slash.v1.SlashService service.
 type SlashServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// What a slash line offers as it is typed: the commands its name finds anywhere, ranked, the skills a skill's line stacks, and the words
-	// and values the argument of a command takes at the place being typed
+	// Returns ranked command, skill, and argument completions for a partially typed slash command line.
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
 }
 

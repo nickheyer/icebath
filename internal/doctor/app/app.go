@@ -25,19 +25,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the screen ID for the doctor
+// Screen is the Doctor screen ID.
 const Screen = "doctor"
 
-// doctorContext is the keymap context for the doctor rows
+// doctorContext is the keymap context for doctor rows.
 const doctorContext = "doctor"
 
 var doctorKeys = []keys.Action{
 	{ID: "doctor.repair", Context: doctorContext, Label: "repair", Doc: "Repair the selected issue and recheck", Default: []string{"f"}},
-	{ID: "doctor.repairall", Context: doctorContext, Label: "repair all", Doc: "Repair every finding that can be repaired, then check again",
+	{ID: "doctor.repairall", Context: doctorContext, Label: "repair all", Doc: "Repair all repairable findings and recheck",
 		Default: []string{"F"}},
 	{ID: "doctor.dismiss", Context: doctorContext, Label: "dismiss", Doc: "Dismiss or restore the selected finding",
 		Default: []string{"d"}},
-	{ID: "doctor.live", Context: doctorContext, Label: "live", Doc: "Run the live checks too, which make real calls, or leave them out",
+	{ID: "doctor.live", Context: doctorContext, Label: "live", Doc: "Toggle live checks that make real external calls",
 		Default: []string{"l"}},
 	{ID: "doctor.fine", Context: doctorContext, Label: "show all", Doc: "Show or hide informational and passing findings",
 		Default: []string{"tab"}},
@@ -60,7 +60,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Slash:   []string{"doctor"},
 		Usage:   "[fix] [live] [offline] [area or check...] [@profile]",
 		Actions: doctorKeys,
-		Where:   map[string]string{doctorContext: "the doctor"},
+		Where:   map[string]string{doctorContext: "Doctor"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, words := profile.Split(argument)
 			return (&page{kit: kit, service: service, profile: name}).open(words)
@@ -68,51 +68,50 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// page is the doctor page for one profile: the checks that the last run requested, the findings for each finished check, the run summary,
-// and the rows built from them
+// page renders the Doctor screen for one profile, tracking the check plan, results, summary, and display rows.
 type page struct {
 	kit     *tui.Kit
 	service doctorv1connect.DoctorServiceClient
-	// profile is the checked profile, or the profile in use when empty
+	// Target profile name, or active profile when empty.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// while returns the context for page reads, which ends once the page leaves the screen
+	// Returns a context canceled when the screen closes.
 	while func() context.Context
-	// request is the active or last run request, and stop cancels the active run
+	// Active or most recent run request and its cancellation function.
 	request *doctorv1.RunRequest
 	stop    context.CancelFunc
-	// runs counts the started runs, so the page drops events from a replaced run
+	// Monotonic run counter used to discard stale stream events.
 	runs int
-	// areas and plan come from the last run plan, results has each finished check result, and summary is the run summary
+	// Run plan, completed results keyed by check name, and final summary.
 	areas   []*doctorv1.Area
 	plan    []*doctorv1.Check
 	results map[string]*doctorv1.Result
 	summary *doctorv1.Summary
 	running bool
 	err     error
-	// fine shows passing and informational findings too
+	// Show passing and informational findings.
 	fine bool
-	// rows are the last built rows, gen counts changes to the run data, and table caches the row cells
+	// Cached display rows and generation counter.
 	rows  []row
 	gen   int
 	table table
-	// Selection remembered across a re-run so the cursor returns to the same finding instead of jumping to row 0.
+	// Selection state preserved across re-runs so the cursor stays on the same finding.
 	keepRef   string
 	keepCheck string
 	keepAt    int
 }
 
-// row is one page row: a running check, a finished repair, or a finding
+// row represents one list item: a pending check, a repair result, or a finding.
 type row struct {
 	check   *doctorv1.Check
 	repair  *doctorv1.Repair
 	finding *doctorv1.Finding
-	// The check ran and found nothing to say
+	// Check completed with no findings to display.
 	quiet bool
 }
 
-// table caches the row cells together with the change count and the fine setting that produced them
+// table caches rendered row cells keyed by row generation and fine flag.
 type table struct {
 	gen  int
 	fine bool
@@ -223,13 +222,12 @@ func (p *page) open(words string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	// A run ends when the page leaves the screen, and every running check ends with it
+	// Cancel active checks when the screen closes.
 	p.while = p.kit.While(hub)
 	return tea.Batch(cmd, p.start(asked(p.profile, words), "Checking..."))
 }
 
-// asked builds the run request from the words after /doctor. The words fix, live and offline turn on those options, and every other word
-// selects an area, a check or the start of a check name. With fix, a word with a slash selects a single finding to repair
+// asked parses /doctor arguments into a RunRequest.
 func asked(profile, words string) *doctorv1.RunRequest {
 	request := &doctorv1.RunRequest{Profile: profile}
 	for _, word := range strings.Fields(words) {
@@ -255,13 +253,13 @@ func asked(profile, words string) *doctorv1.RunRequest {
 	return request
 }
 
-// again returns the last run request without its repairs
+// again clones the last RunRequest with Repair cleared.
 func (p *page) again() *doctorv1.RunRequest {
 	return &doctorv1.RunRequest{Profile: p.profile, Only: slices.Clone(p.request.GetOnly()), Live: p.request.GetLive(),
 		Offline: p.request.GetOffline()}
 }
 
-// areaTitle returns the area title, or the area ID when the service did not list the area
+// areaTitle returns the display title for area id, falling back to id.
 func (p *page) areaTitle(id string) string {
 	for _, area := range p.areas {
 		if area.GetId() == id {
@@ -271,13 +269,12 @@ func (p *page) areaTitle(id string) string {
 	return id
 }
 
-// wrong reports whether the finding is a warning or a failure
+// wrong reports whether f is a warning or failure.
 func wrong(f *doctorv1.Finding) bool {
 	return f.GetStatus() == doctorv1.Status_STATUS_WARN || f.GetStatus() == doctorv1.Status_STATUS_FAIL
 }
 
-// start stops the active run and starts the requested run. The plan shows each waiting check, and the check findings replace its row when
-// the check finishes. Events from a replaced run are dropped
+// start cancels any active run, starts a new run stream, and discards events from superseded runs.
 func (p *page) start(request *doctorv1.RunRequest, busy string) tea.Cmd {
 	if p.stop != nil {
 		p.stop()
@@ -330,7 +327,7 @@ func (p *page) start(request *doctorv1.RunRequest, busy string) tea.Cmd {
 	})
 }
 
-// take applies one event from the run stream
+// take applies one streamed run event.
 func (p *page) take(event *doctorv1.RunResponse) {
 	switch kind := event.GetKind().(type) {
 	case *doctorv1.RunResponse_Plan:
@@ -343,8 +340,7 @@ func (p *page) take(event *doctorv1.RunResponse) {
 	p.remake()
 }
 
-// said returns the toast after a run that repaired something: how many repairs failed or were made, or that the requested finding does
-// not need a repair now. A check-only run has no toast, because its rows and the frame's trailer show the results.
+// said returns a summary toast after a repair run.
 func (p *page) said() tea.Cmd {
 	s := p.summary
 	switch {
@@ -353,14 +349,14 @@ func (p *page) said() tea.Cmd {
 	case s.GetUnrepaired() > 0:
 		return p.hub.Fail(strs.Count(int(s.GetUnrepaired()), "repair") + " failed.")
 	case s.GetRepaired() > 0:
-		return p.hub.Done(fmt.Sprintf("Made %s.", strs.Count(int(s.GetRepaired()), "repair")))
+		return p.hub.Done(fmt.Sprintf("Applied %s.", strs.Count(int(s.GetRepaired()), "repair")))
 	case p.request.GetFinding() != "":
-		return p.hub.Done("That finding does not need a repair now.")
+		return p.hub.Done("That finding does not currently need repair.")
 	}
 	return nil
 }
 
-// remake rebuilds the rows from the run events and keeps the cursor on the same row
+// remake rebuilds display rows and restores the previous row selection.
 func (p *page) remake() {
 	if p.list != nil && p.keepAt >= 0 && p.list.Index() != p.keepAt {
 		p.keepRef, p.keepCheck, p.keepAt = "", "", -1
@@ -403,7 +399,7 @@ func (p *page) remake() {
 	}
 }
 
-// findKeep returns the row matching the selection remembered before a re-run started, preferring the exact finding ref.
+// findKeep returns the row index matching the saved selection, preferring the exact finding reference.
 func (p *page) findKeep() int {
 	if p.keepRef != "" {
 		for i, r := range p.rows {
@@ -422,7 +418,7 @@ func (p *page) findKeep() int {
 	return -1
 }
 
-// cells returns the row cells and rebuilds them only after the rows or the fine setting change
+// cells returns cached rendered row cells, rebuilding when rows or fine changes.
 func (p *page) cells() [][]string {
 	if p.table.ok && p.table.gen == p.gen && p.table.fine == p.fine {
 		return p.table.rows
@@ -437,7 +433,7 @@ func (p *page) cells() [][]string {
 		title := r.check.GetTitle()
 		switch {
 		case r.repair != nil && r.repair.GetError() != "":
-			cells[i] = []string{render.Bad(t.Glyphs.Fail, t), title, render.Bad("The repair failed", t)}
+			cells[i] = []string{render.Bad(t.Glyphs.Fail, t), title, render.Bad("Repair failed", t)}
 		case r.repair != nil:
 			cells[i] = []string{render.Good(t.Glyphs.Success, t), title, render.Good("Repaired: ", t) + r.repair.GetSaid()}
 		case r.quiet:
@@ -501,8 +497,7 @@ func findingTag(f *doctorv1.Finding) string {
 	return truncateRunes(tag, maxFindingTagRunes)
 }
 
-// truncateRunes cuts s to at most maxRunes runes and ends a cut text with three periods. A limit too small for the periods cuts the text
-// without them
+// truncateRunes truncates s to at most maxRunes runes, appending "..." if space permits.
 func truncateRunes(s string, maxRunes int) string {
 	r := []rune(s)
 	if len(r) <= maxRunes {
@@ -514,7 +509,7 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes-3]) + "..."
 }
 
-// mark returns a finding's mark in its color, from the theme's glyphs.
+// mark returns the themed status icon for f.
 func (p *page) mark(f *doctorv1.Finding) string {
 	t := p.kit.Env.Theme
 	if f.GetDismissed() {
@@ -531,8 +526,7 @@ func (p *page) mark(f *doctorv1.Finding) string {
 	return render.Cool(t.Glyphs.Mask, t)
 }
 
-// detail returns the lines under the rows about the selected row: what the check found and its detail, the fix, and whether the finding
-// is dismissed. The row's facts give the check and its reference.
+// detail returns the detail pane lines for the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -541,9 +535,9 @@ func (p *page) detail(r row) []string {
 	case r.repair != nil:
 		return []string{r.repair.GetSaid()}
 	case r.quiet:
-		return []string{"The check did not return any details."}
+		return []string{"Check returned no details."}
 	case r.finding == nil:
-		return []string{"The check is running."}
+		return []string{"Check is running."}
 	}
 	f := r.finding
 	found := []string{strs.Full(f.GetText())}
@@ -555,13 +549,12 @@ func (p *page) detail(r row) []string {
 		fix = []string{f.GetFix()}
 	}
 	if f.GetDismissed() {
-		dismissed = []string{render.Dim("Dismissed. The doctor no longer counts it.", t)}
+		dismissed = []string{render.Dim("Dismissed (excluded from Doctor totals).", t)}
 	}
 	return render.Blocks(found, fix, dismissed)
 }
 
-// status returns the frame's trailer: the run's chosen checks and whether it makes live calls or stays offline, then how far the run got,
-// then its outcome. The trailer sits in the frame, so it changes without moving any row.
+// status returns the frame footer summary.
 func (p *page) status() string {
 	var parts []string
 	if only := p.request.GetOnly(); len(only) > 0 {
@@ -576,7 +569,7 @@ func (p *page) status() string {
 	s := p.summary
 	if s == nil {
 		if p.running {
-			parts = append(parts, fmt.Sprintf("%d of %d checked", len(p.results), len(p.plan)))
+			parts = append(parts, fmt.Sprintf("%d/%d checked", len(p.results), len(p.plan)))
 		}
 		return strings.Join(parts, " · ")
 	}
@@ -596,7 +589,7 @@ func (p *page) status() string {
 	return strings.Join(parts, " · ") + " · " + strs.Span((time.Duration(s.GetTook()) * time.Millisecond).Round(100*time.Millisecond))
 }
 
-// repairOne repairs one finding and then runs its check again
+// repairOne repairs a single finding and re-runs its check.
 func (p *page) repairOne(f *doctorv1.Finding) tea.Cmd {
 	request := p.again()
 	request.Finding = f.GetRef()
@@ -604,20 +597,20 @@ func (p *page) repairOne(f *doctorv1.Finding) tea.Cmd {
 	return p.start(request, "Repairing...")
 }
 
-// dismiss dismisses the finding or counts it again, then runs the checks again so the counts update
+// dismiss toggles dismissal for a finding and refreshes the checks.
 func (p *page) dismiss(f *doctorv1.Finding) tea.Cmd {
 	restore := f.GetDismissed()
 	verb := "Dismissing..."
 	if restore {
-		verb = "Counting it again..."
+		verb = "Restoring..."
 	}
 	p.hub.Busy(verb)
 	return tui.Call(p.hub, func() (*doctorv1.DismissResponse, error) {
 		return p.service.Dismiss(p.kit.Env.Ctx, &doctorv1.DismissRequest{Profile: p.profile, Ref: f.GetRef(), Restore: restore})
 	}, func(*doctorv1.DismissResponse) tea.Cmd {
-		note := "The doctor no longer counts it."
+		note := "Dismissed finding."
 		if restore {
-			note = "The doctor counts it again."
+			note = "Restored finding."
 		}
 		return tea.Batch(p.hub.Done(note), p.start(p.again(), "Checking..."))
 	})

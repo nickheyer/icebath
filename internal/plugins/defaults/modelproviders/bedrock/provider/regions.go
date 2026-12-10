@@ -5,7 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
 )
 
-// Regions a Bedrock provider can send its requests to
+// regions returns the AWS regions available for Bedrock.
 func regions() []config.Option {
 	options := make([]config.Option, 0, len(bedrockRegions))
 	for _, region := range bedrockRegions {
@@ -14,7 +14,7 @@ func regions() []config.Option {
 	return options
 }
 
-// Regions Bedrock runs in, each with the place AWS names it after
+// bedrockRegions pairs Bedrock region codes with their AWS location names.
 var bedrockRegions = [][2]string{
 	{"us-east-1", "US East, N. Virginia"}, {"us-east-2", "US East, Ohio"}, {"us-west-1", "US West, N. California"},
 	{"us-west-2", "US West, Oregon"}, {"us-gov-east-1", "AWS GovCloud, US East"}, {"us-gov-west-1", "AWS GovCloud, US West"},
@@ -29,7 +29,7 @@ var bedrockRegions = [][2]string{
 	{"ap-southeast-5", "Asia Pacific, Malaysia"}, {"ap-southeast-7", "Asia Pacific, Thailand"},
 }
 
-// Profiles of the AWS settings files the environment of the icebath profile names, read each time they are shown
+// profiles returns AWS profile options discovered from the local environment.
 func profiles(values *config.Config) []config.Option {
 	var options []config.Option
 	for _, name := range aws.SharedProfiles(values.Getenv) {

@@ -9,18 +9,18 @@ import (
 
 const maxTrieResultsSize = 32
 
-// Text normalizer over a precompiled character map
+// normalizer applies a precompiled character map and whitespace normalization rules.
 type normalizer struct {
 	spec       Spec
 	trie       []uint32
 	normalized []byte
-	// User defined symbols pass through whole. nil for a denormalizer
+	// Used to pass user-defined symbols through unchanged; nil for denormalizers.
 	table *pieceTable
-	// Applies the map alone, as the denormalizer does, without the spaces of the spec
+	// Applies only the character map without spec whitespace rules (used for denormalization).
 	bare bool
 }
 
-// Splits the precompiled map into its double array trie and its block of normalized strings
+// newNormalizer parses a precompiled character map into a double-array trie and normalized string block.
 func newNormalizer(spec Spec, blob []byte, table *pieceTable) (*normalizer, error) {
 	n := &normalizer{spec: spec, table: table}
 	if len(blob) == 0 {
@@ -53,7 +53,7 @@ func unitValue(u uint32) uint32  { return u & (1<<31 - 1) }
 func unitLabel(u uint32) uint32  { return u & (1<<31 | 0xFF) }
 func unitOffset(u uint32) uint32 { return (u >> 10) << ((u & (1 << 9)) >> 6) }
 
-// Longest key of the trie that prefixes input among its first results, with the value stored for it
+// longestPrefix returns the byte length and value of the longest matching trie prefix within maxTrieResultsSize matches.
 func (n *normalizer) longestPrefix(input string) (length int, value uint32) {
 	if len(n.trie) == 0 {
 		return 0, 0
@@ -85,7 +85,7 @@ func (n *normalizer) longestPrefix(input string) (length int, value uint32) {
 	return length, value
 }
 
-// Normalized form of the longest rule matching the start of input and the bytes of input it consumes
+// normalizePrefix returns the normalized text and consumed byte count for the longest matching rule at the start of input.
 func (n *normalizer) normalizePrefix(input string) (string, int) {
 	if len(input) == 0 {
 		return "", 0
@@ -107,8 +107,7 @@ func (n *normalizer) normalizePrefix(input string) (string, int) {
 	return string(rest[:bytes.IndexByte(rest, 0)]), length
 }
 
-// The normalized text and, for each of its bytes and one past its end, the byte of the input it came from: the character map applied,
-// white space collapsed as the spec asks and word starts marked with the space symbol
+// normalize returns the normalized text and an index slice mapping each output byte (plus one past the end) to its source offset in input.
 func (n *normalizer) normalize(input string) (string, []int) {
 	if len(input) == 0 {
 		return "", []int{0}

@@ -14,7 +14,7 @@ func decoded(t *testing.T, raw string) any {
 	return data
 }
 
-// An Anthropic style page gives its models and the id to read the next page after while it has more; an OpenAI style reply has one page.
+// Page parses paginated Anthropic-style responses and single-page OpenAI-style responses.
 func TestPage(t *testing.T) {
 	rows, after, ok := Page(decoded(t, `{"data": [{"type": "model", "id": "model-a", "display_name": "Model A", "created_at": "2026-01-01T00:00:00Z"},
 		{"type": "model", "id": "model-b"}], "has_more": true, "first_id": "model-a", "last_id": "model-b"}`))
@@ -25,6 +25,6 @@ func TestPage(t *testing.T) {
 		t.Fatalf("last page: %q, %v", after, ok)
 	}
 	if _, _, ok := Page(decoded(t, `{"type": "error", "error": {"type": "authentication_error"}}`)); ok {
-		t.Fatal("an error reply was read")
+		t.Fatal("expected error reply to return ok=false")
 	}
 }

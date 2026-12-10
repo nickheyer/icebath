@@ -27,11 +27,11 @@ import (
 
 const (
 	syncInterval = 5 * time.Second
-	// Forces every sync to run, rate limit or not
+	// Bypass sync rate limiting when set.
 	forceSyncEnv = "ICEBATH_FORCE_FILE_SYNC"
-	// Change key recorded for a file changed too recently to trust its version
+	// Sentinel version key for files modified too recently to trust their metadata.
 	racyKey = "-1:-1:-1:-1"
-	// Copies back from a sandbox: attempts, temp file names, and how old a left over temp file must be to go
+	// Sync-back retry parameters and temporary artifact cleanup threshold.
 	syncBackAttempts = 3
 	syncBackPrefix   = "icebath-sync-back-"
 	syncBackStale    = 30 * time.Minute
@@ -39,25 +39,25 @@ const (
 
 var syncBackBackoff = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
 
-// A host file and where a sandbox keeps it
+// SyncFile maps a host file path to its remote sandbox path.
 type SyncFile struct {
 	Host   string
 	Remote string
-	// A credential file, which goes up but never comes back
+	// Credential files are uploaded only and never synced back.
 	UploadOnly bool
 }
 
-// How a remote backend moves files: one at a time, in bulk, and back as a tar
+// Transport defines file transfer callbacks for a remote backend.
 type Transport struct {
 	Upload func(host, remote string) error
 	Delete func(remotes []string) error
-	// Uploads many at once, nil to upload one by one
+	// Optional batch upload; falls back to single-file Upload when nil.
 	BulkUpload func(files []SyncFile) error
-	// Writes a tar of the sandbox's copies to the path, nil for a backend that copies nothing back
+	// Writes a tar archive of remote files to path; nil disables sync-back.
 	BulkDownload func(tar string) error
 }
 
-// Keeps a remote sandbox's copies of host files up to date, and copies the sandbox's changes back when it goes
+// FileSync synchronizes host files to a remote sandbox and pulls changes back on teardown.
 type FileSync struct {
 	config     *config.Config
 	files      func() []SyncFile
@@ -69,13 +69,12 @@ type FileSync struct {
 	last       time.Time
 }
 
-// Sync of the files the source lists, through the transport. Credential files go up but never come back
+// NewFileSync creates a FileSync using files and transport.
 func NewFileSync(cfg *config.Config, files func() []SyncFile, transport Transport) *FileSync {
 	return &FileSync{config: cfg, files: files, transport: transport, synced: map[string]string{}, pushed: map[string]string{}, uploadOnly: map[string]bool{}}
 }
 
-// Change key of a file, its version (fsx.Settled), false when it can't be read. racyKey for one changed a moment ago, as a change right
-// after it may keep its version, so it is looked at again on the next sync
+// fileKey returns a version key for path, or racyKey if modified too recently to ensure a re-check on the next sync.
 func fileKey(path string) (string, bool) {
 	version, settled := fsx.Settled(path)
 	switch {
@@ -87,7 +86,7 @@ func fileKey(path string) (string, bool) {
 	return version, true
 }
 
-// Uploads changed files and deletes removed ones, at most every few seconds unless forced, its state rolled back when it fails
+// Sync uploads changed files and deletes removed files unless rate-limited, rolling back state on failure.
 func (s *FileSync) Sync(force bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -150,7 +149,7 @@ func (s *FileSync) sync(current []SyncFile) error {
 	return nil
 }
 
-// Files to upload, the synced state after, and remote files to delete
+// plan computes files to upload, updated sync state, and remote paths to delete.
 func (s *FileSync) plan(current []SyncFile) ([]SyncFile, map[string]string, []string, error) {
 	var upload []SyncFile
 	synced := maps.Clone(s.synced)
@@ -209,11 +208,11 @@ func (s *FileSync) push(upload []SyncFile, deleted []string) error {
 	return nil
 }
 
-// Shell commands removing and making a batch of remote paths
+// RemoveCommand and MkdirCommand build remote shell commands for batch file operations.
 func RemoveCommand(remotes []string) string { return "rm -f " + strs.Quote(remotes...) }
 func MkdirCommand(dirs []string) string     { return "mkdir -p " + strs.Quote(dirs...) }
 
-// Remote folders the files go in, sorted and once each
+// Parents returns sorted unique parent directories for files.
 func Parents(files []SyncFile) []string {
 	var dirs []string
 	for _, f := range files {
@@ -225,7 +224,7 @@ func Parents(files []SyncFile) []string {
 	return dirs
 }
 
-// Copies the sandbox's changes back to the host as it goes, retried, serialized across processes by a lock in the profile folder
+// SyncBack downloads remote changes, extracts them, and copies modified files back to the host under a profile lock.
 func (s *FileSync) SyncBack() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -279,8 +278,7 @@ func (s *FileSync) syncBackOnce(lock string) error {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	// The tree goes in a folder inside the staging folder, which only this user may enter, as Extract makes its destination again with the
-	// permissions anyone may read
+	// Extract into a subdirectory inside the 0700 staging dir because packages.Extract resets permissions on the target directory.
 	tree := filepath.Join(staging, "tree")
 	if err := packages.Extract(archive.Name(), tree); err != nil {
 		return err
@@ -322,7 +320,7 @@ func SyncTemp() []string {
 	return found
 }
 
-// Removes copy back temp files a killed process left, those of a live process kept until they are stale
+// removeStaleSyncTemp cleans up orphaned sync-back temp files from dead processes or past syncBackStale.
 func removeStaleSyncTemp() {
 	candidates, _ := filepath.Glob(filepath.Join(os.TempDir(), syncBackPrefix+"*"))
 	for _, candidate := range candidates {
@@ -339,7 +337,7 @@ func removeStaleSyncTemp() {
 	}
 }
 
-// Copies one file of the sandbox onto the host when it changed since it went up, answering 1 when it did
+// apply copies a single modified remote file back to its host path, returning 1 if updated.
 func (s *FileSync) apply(staged, remote string, mapping []SyncFile, uploadOnly map[string]bool) (int, error) {
 	pushed, hasPushed := s.pushed[remote]
 	if hasPushed {
@@ -383,7 +381,7 @@ func (s *FileSync) apply(staged, remote string, mapping []SyncFile, uploadOnly m
 	return 1, nil
 }
 
-// Host path of a file new in the sandbox, placed beside a known file of the same remote folder
+// inferHost maps a new remote file to a host path alongside a sibling file in the same remote directory.
 func inferHost(remote string, mapping []SyncFile, uploadOnly map[string]bool) string {
 	for _, f := range mapping {
 		if uploadOnly[fsx.Written(f.Host)] {
@@ -396,7 +394,7 @@ func inferHost(remote string, mapping []SyncFile, uploadOnly map[string]bool) st
 	return ""
 }
 
-// Adds one host file to a tar a sync sends under the name, its mode and time kept
+// TarFile writes host to tw under name, preserving mode and modification time.
 func TarFile(tw *tar.Writer, host, name string) error {
 	st, err := os.Stat(host)
 	if err != nil {

@@ -10,25 +10,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// ErrClientEnv reports a client environment that is not a map of variable names to text values
-var ErrClientEnv = errors.New("The client environment must map each variable name to a text value, so none of it was kept.")
+// ErrClientEnv reports a client environment that is not a map of variable names to string values.
+var ErrClientEnv = errors.New("Client environment must map variable names to string values.")
 
-// Frozen has the three texts that a session froze when a create made it. They decide whether a later create with the same request id
-// is an exact retry, and a later change to the profile or to the credential fragments never changes that verdict.
+// Frozen holds the create request, client environment, and filtering rules frozen when a session was created.
+// They determine whether a retried create with the same request ID is an exact retry regardless of later profile or credential changes.
 type Frozen struct {
-	// Request is the create request the client sent, as JSON text without its request id, key and client environment
+	// Request is the create request JSON without request ID, key, or client_env.
 	Request string
-	// Env is the kept client environment as JSON text, nil when the create came without a client environment
+	// Env is the retained client environment JSON, or nil if omitted on create.
 	Env *string
-	// Rules is the JSON text for the rules that kept Env, with the behaviour, names, prefixes and secret lists that tools.Client has. Nil
-	// means the create kept Env without rules, which keeps every variable
+	// Rules is the serialized tools.Client filtering rules applied to Env, or nil if all variables were kept.
 	Rules *string
 }
 
-// SameCreateRetry reports whether a create that reuses an existing session's request id repeats exactly the create that made the
-// session. The retried request text must match saved.Request by SameCreateRequest. The client environment in request, which has the
-// decoded create parameters, must then match saved by SameClientEnv, and a request text that differs skips that check. A stored text
-// or a retried request that does not decode returns a storage_unavailable refusal.
+// SameCreateRetry reports whether a retried create request matches the frozen request and client environment in saved.
+// Returns a storage_unavailable refusal if stored or retried data cannot be decoded.
 func SameCreateRetry(saved Frozen, retry string, request any) (bool, error) {
 	same, err := SameCreateRequest(saved.Request, retry)
 	if err != nil || !same {
@@ -37,14 +34,8 @@ func SameCreateRetry(saved Frozen, retry string, request any) (bool, error) {
 	return SameClientEnv(saved, request)
 }
 
-// SameCreateRequest reports whether retry, the request text of a retried create, carries the frozen request text in saved. Both sides
-// first lose desktop_local, a mark that an earlier owner added and the client never sent. When a side has model_requested, the typed
-// model name, that side also loses model and the resolved route fields: the fields that route_derived in saved lists, or base_url when
-// saved has no route_derived. Without route_derived in saved, both sides also lose route_derived. When the two sides then differ, a
-// retry with model_requested equal to its model loses model_requested and route_derived and must equal saved in full, which keeps the
-// exact retry for a session frozen before a same-name alias got model_requested. Values compare with Python equality on the decoded
-// JSON. A text that does not decode to an object, or a route_derived value that is not a list of field names, returns a
-// storage_unavailable refusal.
+// SameCreateRequest reports whether retry matches saved after stripping desktop_local and owner-resolved route fields when
+// model_requested is set. Falls back to full comparison if model_requested equals model. Values compare using Python JSON equality.
 func SameCreateRequest(saved, retry string) (bool, error) {
 	frozen, err := retryObject(saved, "request_json")
 	if err != nil {
@@ -75,13 +66,8 @@ func SameCreateRequest(saved, retry string) (bool, error) {
 	return jsonx.Equal(frozen, sent), nil
 }
 
-// SameClientEnv reports whether the client environment that a retried create sent matches the environment frozen in saved. The request
-// has the decoded create parameters, and a nil request has no parameters. A session frozen without an environment matches only a retry
-// without client_env, and a frozen environment needs a retry with client_env, where an empty map counts as sent. The sent environment,
-// kept by the frozen rules, must then equal the frozen environment in full: a variable the rules drop never counts, while an added
-// variable they keep, a missing variable or a changed value makes the retry differ. A sent value that NormaliseClientEnv refuses differs,
-// and so does a saved.Rules text that does not decode. A saved.Env text that does not decode, frozen rules that a sent variable needs
-// and that are not the four tools.Client lists, or a request that is not a map return a storage_unavailable refusal.
+// SameClientEnv reports whether client_env in request matches saved.Env after applying saved.Rules.
+// Missing client_env matches only nil saved.Env; returns storage_unavailable if stored environment or required rules are malformed.
 func SameClientEnv(saved Frozen, request any) (bool, error) {
 	value, sent, err := retryParam(request, "client_env")
 	if err != nil {
@@ -119,10 +105,8 @@ func SameClientEnv(saved Frozen, request any) (bool, error) {
 	return jsonx.Equal(variables, stored), nil
 }
 
-// NormaliseClientEnv returns the client environment in value, the decoded client_env that a create sent, kept by rules. Nil rules keep
-// every variable, which is how an environment frozen without rules is read. The value must map variable names to text values in a
-// *jsonx.Object, a map[string]any or a map[string]string: ErrClientEnv reports any other value, and tools.ErrClient reports more
-// variables or characters than a session takes, counted before the rules apply.
+// NormaliseClientEnv validates value as a string-to-string map within tools.CheckClient limits and filters it through rules (or keeps
+// all variables when rules is nil).
 func NormaliseClientEnv(value any, rules *tools.Client) (map[string]string, error) {
 	variables, ok := retryTexts(value)
 	if !ok {
@@ -134,8 +118,7 @@ func NormaliseClientEnv(value any, rules *tools.Client) (map[string]string, erro
 	return rules.Kept(variables), nil
 }
 
-// retryParam returns the value at key in request, the decoded create parameters, and whether request has the key. A nil request has no
-// parameters, and a request that is not a map returns a storage_unavailable refusal.
+// retryParam extracts key from request parameters, returning storage_unavailable if request is not a map.
 func retryParam(request any, key string) (any, bool, error) {
 	switch x := request.(type) {
 	case nil:
@@ -150,11 +133,10 @@ func retryParam(request any, key string) (any, bool, error) {
 		value, ok := x[key]
 		return value, ok, nil
 	}
-	return nil, false, retryRefusal("client_request", "The create parameters are not a map.")
+	return nil, false, retryRefusal("client_request", "Create parameters must be a map.")
 }
 
-// retryTexts returns value as a map of variable names to text values. It returns false when value is not a map or has a value that is
-// not text.
+// retryTexts converts value into a string map, returning false if value is not a map or contains non-string values.
 func retryTexts(value any) (map[string]string, bool) {
 	switch x := value.(type) {
 	case *jsonx.Object:
@@ -188,7 +170,7 @@ func retryTexts(value any) (map[string]string, bool) {
 	return nil, false
 }
 
-// retryText returns v as text, and false when v is not text
+// retryText extracts a string from v, returning false if v is not a string.
 func retryText(v any) (string, bool) {
 	if jsonx.KindOf(v) != jsonx.KindStr {
 		return "", false
@@ -197,8 +179,7 @@ func retryText(v any) (string, bool) {
 	return text, err == nil
 }
 
-// retryObject decodes text, a create request text, into an object. Text that does not decode, or that decodes to a value other than an
-// object, returns a storage_unavailable refusal for field.
+// retryObject decodes text into a JSON object, returning storage_unavailable on error or non-object values.
 func retryObject(text, field string) (*jsonx.Object, error) {
 	decoded, err := jsonx.DecodeLoose([]byte(text))
 	if err != nil {
@@ -206,13 +187,13 @@ func retryObject(text, field string) (*jsonx.Object, error) {
 	}
 	request, ok := decoded.(*jsonx.Object)
 	if !ok {
-		return nil, retryRefusal(field, "The create request is not a JSON object.")
+		return nil, retryRefusal(field, "Create request must be a JSON object.")
 	}
 	return request, nil
 }
 
-// retrySent returns the create request in text the way the client sent it: without desktop_local and, when derived is nil, without
-// route_derived. A request with model_requested also loses model and the fields that derived lists, or base_url when derived is nil.
+// retrySent normalizes a create request by removing desktop_local, route_derived (if derived is nil), and resolved route fields when
+// model_requested is present.
 func retrySent(text, field string, derived any) (*jsonx.Object, error) {
 	request, err := retryObject(text, field)
 	if err != nil {
@@ -240,9 +221,7 @@ func retrySent(text, field string, derived any) (*jsonx.Object, error) {
 	return request, nil
 }
 
-// retryDerived returns the field names in a route_derived value the way Python iterates the value: each character in a text, each text
-// item in a list, and each key in an object. A number, a bool or null in a list is skipped, because no field name equals it. A list or
-// an object in a list, and a number or a bool in place of the whole value, return a storage_unavailable refusal.
+// retryDerived extracts field names from route_derived using Python iteration semantics (string chars, object keys, or list strings).
 func retryDerived(derived any) ([]string, error) {
 	switch x := derived.(type) {
 	case string:
@@ -256,16 +235,15 @@ func retryDerived(derived any) ([]string, error) {
 			case string:
 				fields = append(fields, name)
 			case []any, *jsonx.Object:
-				return nil, retryRefusal("request_json", "The route_derived list has a list or an object in place of a field name.")
+				return nil, retryRefusal("request_json", "route_derived list cannot contain lists or objects.")
 			}
 		}
 		return fields, nil
 	}
-	return nil, retryRefusal("request_json", "The route_derived value is not a list of field names.")
+	return nil, retryRefusal("request_json", "route_derived must be a list of field names.")
 }
 
-// retryChars splits text into the characters that Python iterates: each UTF-8 character, each lone surrogate in its three-byte form,
-// and each other byte.
+// retryChars splits text into Python-iterated code points (including three-byte lone surrogates and raw bytes).
 func retryChars(text string) []string {
 	out := make([]string, 0, len(text))
 	for i := 0; i < len(text); {
@@ -280,13 +258,11 @@ func retryChars(text string) []string {
 	return out
 }
 
-// retryRules reads decoded frozen rules into a tools.Client. The rules must be an object with behaviour, names and prefixes lists of
-// text, and a secret list of text or null, where null applies the current credential fragments. Any other shape returns a
-// storage_unavailable refusal.
+// retryRules decodes frozen client_env filtering rules into a *tools.Client.
 func retryRules(decoded any) (*tools.Client, error) {
 	rules, ok := decoded.(*jsonx.Object)
 	if !ok {
-		return nil, retryRefusal("client_env_rules_json", "The frozen rules are not a JSON object.")
+		return nil, retryRefusal("client_env_rules_json", "Frozen rules must be a JSON object.")
 	}
 	out := &tools.Client{}
 	for _, part := range []struct {
@@ -296,19 +272,19 @@ func retryRules(decoded any) (*tools.Client, error) {
 		value, ok := rules.Get(part.key)
 		switch {
 		case !ok:
-			return nil, retryRefusal("client_env_rules_json", "The frozen rules have no "+part.key+" list.")
+			return nil, retryRefusal("client_env_rules_json", "Frozen rules missing "+part.key+" list.")
 		case value == nil && part.key == "secret":
 			continue
 		}
 		list, ok := value.([]any)
 		if !ok {
-			return nil, retryRefusal("client_env_rules_json", "The frozen rules have a "+part.key+" value that is not a list.")
+			return nil, retryRefusal("client_env_rules_json", "Frozen rules "+part.key+" must be a list.")
 		}
 		texts := make([]string, 0, len(list))
 		for _, item := range list {
 			text, ok := retryText(item)
 			if !ok {
-				return nil, retryRefusal("client_env_rules_json", "The frozen "+part.key+" list has a value that is not text.")
+				return nil, retryRefusal("client_env_rules_json", "Frozen "+part.key+" list must contain only strings.")
 			}
 			texts = append(texts, text)
 		}
@@ -317,8 +293,6 @@ func retryRules(decoded any) (*tools.Client, error) {
 	return out, nil
 }
 
-// retryRefusal returns the storage_unavailable refusal for a frozen text or a retried request that cannot be read, with the field
-// and the problem
 func retryRefusal(field, detail string) error {
 	return fault.Refuse(fault.ReasonStorageUnavailable, field, detail)
 }

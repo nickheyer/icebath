@@ -25,8 +25,7 @@ const publisher = "KittenML"
 // modelConfig is the KittenTTS model repository file that lists the model's weights and voices.
 const modelConfig = "config.json"
 
-// models returns the KittenTTS model listing: the publisher's repositories with a config.json that lists voices, the most downloaded first,
-// each with its voices in config.json order and its files' total size.
+// models lists KittenML Hugging Face repositories containing a valid config.json with voices, ordered by downloads.
 func models(env httpx.Env) speech.List {
 	return speech.List{Service: config.Name, Name: "models", Source: []string{publisher},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -60,14 +59,13 @@ func models(env httpx.Env) speech.List {
 		}}
 }
 
-// describe returns a repository's row: the voices in its config.json and its files' total size. A repository with an unreadable config.json
-// has no voices, so it is not listed.
+// describe fetches a repository's voices from config.json and computes its total file size.
 func describe(ctx context.Context, env httpx.Env, repo listing.Repo) speech.Row {
 	row := speech.Row{}
 	row.ID, row.Repo, row.Kind, row.Released = repo.ID, repo.ID, speech.KindSpeech, repo.Created
 	raw, err := listing.HubFile(ctx, env, repo.ID, "main", modelConfig)
 	if err != nil {
-		log.Debug().Err(err).Str("repo", repo.ID).Msg("A KittenTTS repository's config.json could not be read")
+		log.Debug().Err(err).Str("repo", repo.ID).Msg("Failed to read KittenTTS repository config.json")
 		return row
 	}
 	row.Voices = voicesOf(repo.ID, raw)
@@ -82,8 +80,7 @@ func describe(ctx context.Context, env httpx.Env, repo listing.Repo) speech.Row 
 	return row
 }
 
-// voicesOf returns the voices in a model's config.json: its voice_aliases keys in order, otherwise its voices field when that is a list. A
-// config.json with another shape is logged, and the result is empty.
+// voicesOf extracts voice names from config.json (voice_aliases keys or voices array), logging unexpected formats.
 func voicesOf(repo string, raw []byte) []string {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -102,7 +99,7 @@ func voicesOf(repo string, raw []byte) []string {
 	return nil
 }
 
-// orderedKeys returns a JSON object's keys in their written order. Anything that is not an object gives nil.
+// orderedKeys returns a JSON object's keys in declaration order, or nil if raw is not an object.
 func orderedKeys(raw json.RawMessage) []string {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -126,12 +123,12 @@ func orderedKeys(raw json.RawMessage) []string {
 	return keys
 }
 
-// model returns the model to load: the setting, otherwise the first listed model.
+// model resolves the configured KittenTTS model or selects the first listed model.
 func model(ctx context.Context, job *speech.Job) (string, error) {
 	return job.Choose(ctx, config.Model, models(job.Config.Getenv), func(row speech.Row) bool { return len(row.Voices) > 0 }, "KittenTTS model")
 }
 
-// voices returns a model's voices as rows: the voices that the model stated when it was loaded, otherwise the voices in its listing row.
+// voices returns available voice rows for the model from learned metadata or the listing.
 func voices(ctx context.Context, job *speech.Job, name string) ([]speech.Row, error) {
 	names := job.Facts(ctx, models(job.Config.Getenv), name).Voices
 	rows := make([]speech.Row, 0, len(names))
@@ -143,7 +140,7 @@ func voices(ctx context.Context, job *speech.Job, name string) ([]speech.Row, er
 	return rows, nil
 }
 
-// voice returns the voice to speak with: the call's voice, otherwise the setting, otherwise the model's first voice.
+// voice resolves the voice from request.Voice, the Voice setting, or the model's first listed voice.
 func voice(ctx context.Context, job *speech.Job, request speech.Request, name string) (string, error) {
 	if chosen := cmp.Or(strings.TrimSpace(request.Voice), job.Text(config.Voice, "")); chosen != "" {
 		return chosen, nil

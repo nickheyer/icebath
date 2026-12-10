@@ -18,13 +18,13 @@ func TestAChatIsLongByItsMessagesOrItsShareOfTheWindow(t *testing.T) {
 		limit  int
 		want   bool
 	}{
-		{"three messages are too few whatever they take", Length{Messages: 3, Tokens: 99, Window: 100}, 2, false},
-		{"under the limit and under the share", Length{Messages: 40, Tokens: 84, Window: 100}, 50, false},
-		{"at the share of the window", Length{Messages: 40, Tokens: 85, Window: 100}, 50, true},
-		{"at the limit of messages with few tokens", Length{Messages: 50, Tokens: 1, Window: 100}, 50, true},
-		{"one message short of the limit", Length{Messages: 49, Tokens: 1, Window: 100}, 50, false},
-		{"a window not known leaves the limit alone", Length{Messages: 40, Tokens: 1 << 30}, 50, false},
-		{"no limit leaves the share alone", Length{Messages: 4, Tokens: 90, Window: 100}, 0, true},
+		{"fewer than four messages", Length{Messages: 3, Tokens: 99, Window: 100}, 2, false},
+		{"below message limit and window share", Length{Messages: 40, Tokens: 84, Window: 100}, 50, false},
+		{"at window share threshold", Length{Messages: 40, Tokens: 85, Window: 100}, 50, true},
+		{"at message limit with low tokens", Length{Messages: 50, Tokens: 1, Window: 100}, 50, true},
+		{"one message below limit", Length{Messages: 49, Tokens: 1, Window: 100}, 50, false},
+		{"unknown window ignores token count", Length{Messages: 40, Tokens: 1 << 30}, 50, false},
+		{"zero message limit uses window share", Length{Messages: 4, Tokens: 90, Window: 100}, 0, true},
 	} {
 		if got := long(c.length, c.limit); got != c.want {
 			t.Errorf("%s: long = %t, want %t", c.name, got, c.want)
@@ -61,24 +61,24 @@ func TestWhatFollowsACleanup(t *testing.T) {
 		only   bool
 		told   string
 	}{
-		{"cut by a stop", Tidied{Cut: true, Failure: "stopped"}, tidyNothing, false, ""},
-		{"fewer messages", Tidied{Stored: true, Messages: 90, Left: 12, Tokens: 100, Remaining: 100}, tidyEased, false, ""},
-		{"a twentieth of the tokens is not enough", Tidied{Stored: true, Messages: 9, Left: 9, Tokens: 100, Remaining: 95}, tidyNothing, false, ""},
-		{"more than a twentieth of the tokens", Tidied{Stored: true, Messages: 9, Left: 9, Tokens: 100, Remaining: 94}, tidyEased, false, ""},
-		{"the summary model stayed silent", Tidied{Stalled: true}, tidyFailure, true, tidyLate + tidyDo + tidyAgain},
-		{"the whole took too long", Tidied{Overran: true}, tidyFailure, false, tidyLate + tidyDo},
-		{"the summary failed", Tidied{Failure: "the model refused"}, tidyFailure, false, tidyFailed + " The model refused." + tidyDo + tidyAgain},
-		{"nothing changed", Tidied{Messages: 9, Left: 9}, tidyFruitless, true, ""},
+		{"interrupted on shutdown", Tidied{Cut: true, Failure: "stopped"}, tidyNothing, false, ""},
+		{"dropped messages", Tidied{Stored: true, Messages: 90, Left: 12, Tokens: 100, Remaining: 100}, tidyEased, false, ""},
+		{"5% token drop is insufficient", Tidied{Stored: true, Messages: 9, Left: 9, Tokens: 100, Remaining: 95}, tidyNothing, false, ""},
+		{"over 5% token drop succeeds", Tidied{Stored: true, Messages: 9, Left: 9, Tokens: 100, Remaining: 94}, tidyEased, false, ""},
+		{"summary model stalled", Tidied{Stalled: true}, tidyFailure, true, tidyLate + tidyDo + tidyAgain},
+		{"compaction exceeded ceiling", Tidied{Overran: true}, tidyFailure, false, tidyLate + tidyDo},
+		{"summary failed", Tidied{Failure: "the model refused"}, tidyFailure, false, tidyFailed + " The model refused." + tidyDo + tidyAgain},
+		{"no change", Tidied{Messages: 9, Left: 9}, tidyFruitless, true, ""},
 	} {
 		end, why, told := judged(c.tidied, 10*time.Minute)
 		if end != c.end || told != c.told {
 			t.Errorf("%s: judged = %d, %q, want %d, %q", c.name, end, told, c.end, c.told)
 		}
 		if (end == tidyFailure || end == tidyFruitless) && why == "" {
-			t.Errorf("%s: a cleanup that holds the next one off keeps no reason", c.name)
+			t.Errorf("%s: cooldown outcome missing failure reason", c.name)
 		}
 		if got := sessions.CleanupOnly(why); got != c.only {
-			t.Errorf("%s: %q holds off the cleanup alone = %t, want %t", c.name, why, got, c.only)
+			t.Errorf("%s: CleanupOnly(%q) = %t, want %t", c.name, why, got, c.only)
 		}
 	}
 }
@@ -120,7 +120,7 @@ func TestAReplyIsSentTheNewestMessagesOfAChatThatCouldNotBeShortened(t *testing.
 	}
 }
 
-// An agent that answers in chats and shortens them, which says how long its sessions are and ends each cleanup as the test has it
+// tidying is a test agent implementing Tidier with configurable session length and compaction results.
 type tidying struct {
 	*echo
 	length Length
@@ -172,7 +172,7 @@ func TestALongChatIsShortenedBeforeAReply(t *testing.T) {
 		return left > wait-time.Minute && left <= wait
 	}
 
-	// A session that is not long, one that works, and one long sessions are not shortened for are left alone
+	// Skip short, busy, or compaction-disabled sessions.
 	long := tidier.length
 	for _, length := range []Length{{Messages: 40, Tokens: 10, Window: 100, Shortens: true}, {Messages: 40, Tokens: 90, Window: 100, Shortens: true, Busy: true},
 		{Messages: 40, Tokens: 90, Window: 100}} {
@@ -180,50 +180,50 @@ func TestALongChatIsShortenedBeforeAReply(t *testing.T) {
 		g.shorten(g.ctx, link, r, tidier, session)
 	}
 	if tidier.asked != 0 {
-		t.Fatal("a chat that is not to be shortened was")
+		t.Fatal("unexpected compaction on ineligible session")
 	}
 	tidier.length = long
 
-	// A summary that failed is counted, told to the chat, and holds the next cleanup off for the wait of the settings
+	// Failed compaction increments streak, warns the chat, and sets base cooldown.
 	tidier.ends <- Tidied{Messages: 40, Left: 40, Failure: "the summary model refused"}
 	g.shorten(g.ctx, link, r, tidier, session)
 	if row := held(); tidier.asked != 1 || streak() != 1 || !within(row, base) || sessions.CleanupOnly(row.Error) ||
 		!strings.Contains(row.Error, "The summary model refused.") {
-		t.Fatalf("after one failure: asked %d, streak %d, held %+v", tidier.asked, streak(), row)
+		t.Fatalf("after 1 failure: asked=%d streak=%d cooldown=%+v", tidier.asked, streak(), row)
 	}
-	if told := conn.last(); !strings.Contains(told, "Shortening this chat failed") || !strings.Contains(told, "/doctor") {
-		t.Fatalf("the chat was told %q of a failed cleanup", told)
+	if told := conn.last(); !strings.Contains(told, "Compacting this chat failed") || !strings.Contains(told, "/doctor") {
+		t.Fatalf("failure notice = %q", told)
 	}
 	g.shorten(g.ctx, link, r, tidier, session)
 	if tidier.asked != 1 {
-		t.Fatal("a chat was shortened again while it waits after a failure")
+		t.Fatal("compaction ran while in cooldown")
 	}
 
-	// The second failure in a row waits three times as long, and one for the summary model's silence holds off the cleanup alone
+	// Second consecutive failure triples cooldown; stalled summary sets cleanup-only cooldown.
 	lift()
 	tidier.ends <- Tidied{Messages: 40, Left: 40, Stalled: true}
 	g.shorten(g.ctx, link, r, tidier, session)
 	if row := held(); streak() != 2 || !within(row, 3*base) || !sessions.CleanupOnly(row.Error) {
-		t.Fatalf("after two failures: streak %d, held %+v", streak(), row)
+		t.Fatalf("after 2 failures: streak=%d cooldown=%+v", streak(), row)
 	}
 
-	// A cleanup that left the chat as it was waits a short while and counts no failure
+	// Fruitless compaction uses short retry cooldown without incrementing failure streak.
 	lift()
 	tidier.ends <- Tidied{Messages: 40, Left: 40}
 	g.shorten(g.ctx, link, r, tidier, session)
 	if row := held(); streak() != 2 || !within(row, tidyRetry) || !sessions.CleanupOnly(row.Error) {
-		t.Fatalf("after a cleanup that changed nothing: streak %d, held %+v", streak(), row)
+		t.Fatalf("after fruitless compaction: streak=%d cooldown=%+v", streak(), row)
 	}
 
-	// One that shortened the chat forgets the failures, and holds nothing off
+	// Successful compaction resets failure streak and clears cooldown.
 	lift()
 	tidier.ends <- Tidied{Stored: true, Messages: 40, Left: 8, Tokens: 90, Remaining: 20}
 	g.shorten(g.ctx, link, r, tidier, session)
 	if row := held(); tidier.asked != 4 || streak() != 0 || time.Until(row.Until) > 0 {
-		t.Fatalf("after a cleanup that shortened the chat: asked %d, streak %d, held %+v", tidier.asked, streak(), row)
+		t.Fatalf("after success: asked=%d streak=%d cooldown=%+v", tidier.asked, streak(), row)
 	}
 
-	// The chats that failed are told to Doctor and Status with why, while they wait
+	// Untidied reports chats currently in compaction failure cooldown.
 	tidier.ends <- Tidied{Messages: 40, Left: 40, Overran: true}
 	g.shorten(g.ctx, link, r, tidier, session)
 	chats, err := g.Untidied(g.ctx, cfg)
@@ -232,6 +232,6 @@ func TestALongChatIsShortenedBeforeAReply(t *testing.T) {
 	}
 	if len(chats) != 1 || chats[0].App != "Test App" || chats[0].Failures != 1 || !strings.Contains(chats[0].Why, "took longer than") ||
 		chats[0].Until.IsZero() {
-		t.Fatalf("the chats that could not be shortened are told as %+v", chats)
+		t.Fatalf("Untidied = %+v", chats)
 	}
 }

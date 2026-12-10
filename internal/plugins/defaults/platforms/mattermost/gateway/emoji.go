@@ -11,11 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 )
 
-// The mark that asks for the coloured form of an emoji, which the names of Mattermost leave out
+// Variation selector-16 stripped from Unicode emoji when matching Mattermost emoji names.
 const selector = "\U0000FE0F"
 
-// Names Mattermost knows emoji by: those the host marks posts with and answers its prompts with, the keycaps that answer a question by
-// the place of a choice, and others people often set
+// Emoji mapped to Mattermost reaction shortcodes.
 var emojiNames = map[string]string{
 	"👀": "eyes", "✅": "white_check_mark", "❌": "x", "⏳": "hourglass_flowing_sand", "👍": "+1", "👎": "-1", "🎉": "tada",
 	"🤔": "thinking", "🌀": "cyclone", "\U0000267E": "infinity", "\U00002611": "ballot_box_with_check", "\U00002714": "heavy_check_mark",
@@ -26,7 +25,7 @@ var emojiNames = map[string]string{
 	"📌": "pushpin", "⭐": "star", "🤖": "robot", "👋": "wave", "💡": "bulb", "🎯": "dart",
 }
 
-// The emoji of each name above, with the other names Mattermost gives some of them
+// Reverse lookup table from Mattermost reaction shortcodes (including aliases) to Unicode emoji.
 var emojiByName = sync.OnceValue(func() map[string]string {
 	out := map[string]string{"thumbsup": "👍", "thumbsdown": "👎", "thinking_face": "🤔"}
 	for emoji, name := range emojiNames {
@@ -35,10 +34,10 @@ var emojiByName = sync.OnceValue(func() map[string]string {
 	return out
 })
 
-// What an emoji is written as when it is written by its name, with or without the colons around it
+// Matches shortcode syntax with optional surrounding colons.
 var emojiWritten = regexp.MustCompile(`^:?([a-z0-9_+-]+):?$`)
 
-// The name Mattermost knows an emoji by: the one of the emoji named here, or the name itself when the emoji is written as one
+// named returns the Mattermost emoji shortcode for an emoji character or :shortcode: string.
 func named(emoji string) (string, bool) {
 	if name, ok := emojiNames[strings.ReplaceAll(emoji, selector, "")]; ok {
 		return name, true
@@ -49,8 +48,7 @@ func named(emoji string) (string, bool) {
 	return "", false
 }
 
-// The emoji Mattermost names so: one named here, otherwise the one GitHub gives the name, which the names of Mattermost mostly are,
-// otherwise the name between colons, as Mattermost writes an emoji of the server's own
+// emojiOf returns the Unicode emoji for a Mattermost reaction name, falling back to :name: for custom emoji.
 func emojiOf(name string) string {
 	if emoji, ok := emojiByName()[name]; ok {
 		return emoji
@@ -61,8 +59,7 @@ func emojiOf(name string) string {
 	return ":" + name + ":"
 }
 
-// Why a message can't be marked with an emoji Mattermost has no name for here
+// unnamed returns a permanent refusal error for emoji without a known Mattermost shortcode.
 func unnamed(emoji string) error {
-	return gateway.Refuse(fmt.Errorf("Mattermost marks messages with emoji it knows by name, and no name is known here for %s. Write its name, "+
-		"such as thumbsup.", emoji))
+	return gateway.Refuse(fmt.Errorf("Unknown Mattermost emoji name for %s; pass the emoji name instead (for example, thumbsup).", emoji))
 }

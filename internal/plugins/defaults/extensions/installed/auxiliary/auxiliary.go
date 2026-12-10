@@ -1,6 +1,4 @@
-// Package auxiliary registers helper tasks from a profile's extensions, each with settings under Helper models like icebath's built-in
-// tasks, and runs their requests. The extension sends its messages and receives the answer, never a provider key, and the call's usage
-// is counted toward the task and its session
+// Package auxiliary registers helper tasks from profile extensions under Helper models and runs their requests without exposing provider keys.
 package auxiliary
 
 import (
@@ -29,10 +27,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Place among the helper models of a task of an extension that names none, after icebath's own
+// unplaced sets the default sort order for extension helper tasks after built-in tasks.
 const unplaced = 500
 
-// Most messages one call hands the model
+// mostMessages caps the number of messages per helper task call.
 const mostMessages = 200
 
 type tasks struct {
@@ -51,17 +49,16 @@ func Register(registry *auxiliary.Registry, kinds *extensions.Registry, provider
 		models: catalog}
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "helper task", Spec: &protocolv1.AuxiliaryTask{}}},
 		Serve: []extensions.Answer{{Request: &protocolv1.RunTask{}, Name: "run_task", Grant: "models", Noun: "answers of your helper models",
-			Trust: "Asks the profile's helper models questions, which spend the tokens of the providers they run on.", Starts: true,
+			Trust: "Asks the profile's helper models questions and spends tokens on their configured providers.", Starts: true,
 			Limit: 2 * time.Minute, Most: 10 * time.Minute, Often: 60, Together: 4, Serve: t.run}}})
 	registry.Register(t)
 	checks.Register(t)
 }
 
-// No task is fixed: every one comes and goes with its extension
+// Tasks returns nil because extension tasks are loaded dynamically via Live.
 func (*tasks) Tasks() []auxiliary.Task { return nil }
 
-// Tasks the extensions running for the profile bring, in the order of their extensions' names. One whose name can't be part of a key left
-// out, as is one whose name a task before it has
+// Live returns helper tasks from running extensions in extension name order.
 func (t *tasks) Live(profile string) []auxiliary.Task {
 	var out []auxiliary.Task
 	for _, guest := range t.host.Running(profile) {
@@ -74,29 +71,29 @@ func (t *tasks) Live(profile string) []auxiliary.Task {
 	return out
 }
 
-// Name of a task of an extension, as its settings are kept under it: the spec's, otherwise the key, lower case
+// named returns the lowercase config key name for an extension helper task.
 func named(item extensions.Item[*protocolv1.AuxiliaryTask]) string {
 	return strings.ToLower(strings.TrimSpace(cmp.Or(item.Spec.GetName(), item.Key)))
 }
 
-// What brought a task of an extension, as a user reads it
+// from formats the user-facing source label for an extension.
 func from(e *extensions.Extension) string {
-	return "the extension " + e.Title()
+	return e.Title() + " extension"
 }
 
-// Seconds of a length of time, a part of a second counted whole
+// seconds converts duration to integer seconds, rounding up.
 func seconds(length time.Duration) int {
 	return int(math.Ceil(length.Seconds()))
 }
 
-// The task one registration of an extension brings, false for one whose name can't be part of a key
+// task converts a proto AuxiliaryTask spec into an auxiliary.Task, returning false if its name is invalid.
 func task(e *extensions.Extension, item extensions.Item[*protocolv1.AuxiliaryTask]) (auxiliary.Task, bool) {
 	spec, name := item.Spec, named(item)
 	if !config.Named(name) {
 		return auxiliary.Task{}, false
 	}
 	out := auxiliary.Task{Name: name, Title: cmp.Or(strings.TrimSpace(spec.GetTitle()), name),
-		About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "From the extension "+e.Title()), Order: cmp.Or(int(spec.GetOrder()), unplaced),
+		About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "From "+e.Title()+" extension"), Order: cmp.Or(int(spec.GetOrder()), unplaced),
 		Timeout: seconds(spec.GetTimeout().AsDuration()), Least: max(spec.GetMinTimeout().AsDuration(), 0),
 		Inherit: strings.ToLower(strings.TrimSpace(spec.GetInherit())), Vision: spec.GetVision(), Critical: spec.GetCritical(),
 		Effort: strings.ToLower(strings.TrimSpace(spec.GetEffort())), Provider: strings.TrimSpace(spec.GetProvider()),
@@ -107,16 +104,15 @@ func task(e *extensions.Extension, item extensions.Item[*protocolv1.AuxiliaryTas
 	return out, true
 }
 
-// Name of the task of the extension a request runs, by the task's name or its key: one the extension registered and the profile has
-// under its name, so a task of icebath's own or of another extension is never run in its place
+// resolve finds the profile helper task matching asked, verifying it belongs to the requesting extension.
 func (t *tasks) resolve(asker extensions.Asker, asked string) (string, error) {
 	asked = strings.TrimSpace(asked)
 	if asked == "" {
-		return "", errors.New("Name the helper task to run, one the extension registered.")
+		return "", errors.New("Specify the helper task name to run.")
 	}
 	guest, ok := t.host.Runs(asker.Config.Profile(), asker.Extension.Name)
 	if !ok {
-		return "", fmt.Errorf("%s is not running, so it has no helper task to run.", asker.Title())
+		return "", fmt.Errorf("%s is not running and does not have available helper tasks.", asker.Title())
 	}
 	for _, item := range extensions.Specs[protocolv1.AuxiliaryTask](guest) {
 		name := named(item)
@@ -126,28 +122,27 @@ func (t *tasks) resolve(asker extensions.Asker, asked string) (string, error) {
 		task, ok := t.registry.TaskOf(asker.Config, name)
 		switch {
 		case !ok:
-			return "", fmt.Errorf("The helper task %s from %s can't be used: its name can't be part of a setting's key. Use only lower "+
-				"case letters, digits, - and _ in its name.", asked, asker.Title())
+			return "", fmt.Errorf("Helper task %s from %s has an invalid config key name: use lowercase letters, digits, -, and _.",
+				asked, asker.Title())
 		case task.From != from(asker.Extension):
-			return "", fmt.Errorf("The helper task %s from %s can't run: %s already has a task with that name. Give the task another name.",
+			return "", fmt.Errorf("Helper task %s from %s conflicts with an existing task from %s. Rename the task.",
 				name, asker.Title(), cmp.Or(task.From, "icebath"))
 		}
 		return name, nil
 	}
-	return "", wire.Unknown("%s has no helper task %s.", asker.Title(), asked)
+	return "", wire.Unknown("%s does not define helper task %s.", asker.Title(), asked)
 }
 
-// Messages of a call as the model takes them, refused when there are none or too many, and their pictures as the helper models take
-// pictures, refused in words as Pictured refuses them
+// messages converts protocol task messages and attached images into session messages.
 func messages(asked []*protocolv1.TaskMessage) ([]*sessionsv1.Message, error) {
 	if len(asked) == 0 {
-		return nil, errors.New("The call of the helper task has no message.")
+		return nil, errors.New("Helper task call requires at least one message.")
 	}
 	if len(asked) > mostMessages {
-		return nil, fmt.Errorf("The call of the helper task has %d messages, more than the %d one call takes.", len(asked), mostMessages)
+		return nil, fmt.Errorf("Helper task call has %d messages, exceeding the limit of %d.", len(asked), mostMessages)
 	}
 	out := make([]*sessionsv1.Message, 0, len(asked))
-	// Pictures of every message, and the message each is of
+	// Collect attached images alongside their owning message index.
 	var pictures []auxiliary.Picture
 	var of []int
 	for i, message := range asked {
@@ -159,7 +154,7 @@ func messages(asked []*protocolv1.TaskMessage) ([]*sessionsv1.Message, error) {
 		case "assistant":
 			role = sessionsv1.Role_ROLE_ASSISTANT
 		default:
-			return nil, fmt.Errorf("A message of the call says it is of %q. Say system, user or assistant.", message.GetRole())
+			return nil, fmt.Errorf("Unsupported message role %q: use system, user, or assistant.", message.GetRole())
 		}
 		out = append(out, &sessionsv1.Message{Role: role, Text: message.GetText()})
 		for _, image := range message.GetImages() {
@@ -177,8 +172,7 @@ func messages(asked []*protocolv1.TaskMessage) ([]*sessionsv1.Message, error) {
 	return out, nil
 }
 
-// Runs a helper task of the asking extension on the helper models of its profile, routed, retried and falling back as the task's
-// settings say. What the call took is counted to the task, and to the session it names
+// run executes an extension helper task using the profile's helper model config and records token usage.
 func (t *tasks) run(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.RunTask)
 	name, err := t.resolve(asker, asked.GetTask())
@@ -209,7 +203,7 @@ func (t *tasks) run(ctx context.Context, asker extensions.Asker, request proto.M
 	}
 	client := &auxiliary.Client{Tasks: t.registry, Config: asker.Config, Providers: t.providers, Transports: t.transports,
 		Credentials: t.credentials, Scope: session}
-	// A call for a session shares the provider's caches as the session's own requests do, under the first session of its chain of summaries
+	// Share provider prompt caches under the root session in the compaction lineage.
 	if session != "" {
 		if store, err := t.sessions.Of(asker.Config); err == nil {
 			if lineage, err := store.Lineage(ctx, session); err == nil {
@@ -225,7 +219,7 @@ func (t *tasks) run(ctx context.Context, asker extensions.Asker, request proto.M
 	out := &protocolv1.TaskAnswer{Text: answer.Text, Finish: answer.Finish, Provider: answer.Route.Provider, Model: answer.Route.Model,
 		Usage: &protocolv1.TaskUsage{Input: used.Input, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite, Output: used.Output,
 			Reasoning: used.Reasoning}, FellBack: answer.Failure}
-	// The call as the session keeps it: a helper call of the task, on the route that answered, kept off the session's own counters
+	// Record helper usage against the task without incrementing the session's main counters.
 	spent := sessions.AuxiliaryCall{Model: answer.Route.Model, Provider: answer.Route.Provider, BaseURL: answer.Route.Shown(),
 		Tokens: sessions.TokenCounts{Input: used.Input, Output: used.Output, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite,
 			Reasoning: used.Reasoning}, Calls: 1, CostStatus: "unknown", CostSource: "none", Profile: asker.Config.Profile()}
@@ -249,11 +243,10 @@ func (t *tasks) run(ctx context.Context, asker extensions.Asker, request proto.M
 }
 
 func (t *tasks) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "extensions.tasks", Title: "Helper tasks of extensions", Area: doctor.AreaExtensions, Order: 62, Run: t.check}}
+	return []doctor.Check{{Name: "extensions.tasks", Title: "Extension helper tasks", Area: doctor.AreaExtensions, Order: 62, Run: t.check}}
 }
 
-// Helper tasks the running extensions of the profile registered that the profile can't take: a name that can't be part of a key, or one a
-// task of icebath's own or of another extension has
+// check reports extension helper tasks skipped due to invalid names or collisions.
 func (t *tasks) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, guest := range t.host.Running(cfg.Profile()) {
@@ -263,13 +256,13 @@ func (t *tasks) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			found, ok := t.registry.TaskOf(cfg, name)
 			switch {
 			case !config.Named(name):
-				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The extension " + e.Title() + " brings a helper task whose name can't " +
-					"be part of a setting's key, so it is left out", Detail: item.Key, Key: e.Name + "/" + item.Key,
-					Fix: "Ask whoever wrote " + e.Title() + " to name the task with lower case letters, digits, - and _."})
+				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Helper task from extension " + e.Title() + " has an invalid " +
+					"config key name and was skipped", Detail: item.Key, Key: e.Name + "/" + item.Key,
+					Fix: "Ask the author of " + e.Title() + " to use only lowercase letters, digits, -, and _ in the task name."})
 			case !ok || found.From != from(e):
-				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The helper task " + name + " of the extension " + e.Title() +
-					" is left out: " + cmp.Or(found.From, "icebath") + " has a task of that name", Key: e.Name + "/" + name,
-					Fix: "Turn off the other extension in /extensions, or ask whoever wrote " + e.Title() + " to rename the task."})
+				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Helper task " + name + " from extension " + e.Title() +
+					" was skipped because " + cmp.Or(found.From, "icebath") + " already defines it", Key: e.Name + "/" + name,
+					Fix: "Disable the conflicting extension in /extensions, or ask the author of " + e.Title() + " to rename the task."})
 			}
 		}
 	}

@@ -18,12 +18,10 @@ func Register(host *slash.Slash, verbs *migrateserver.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: migrateserver.Command, Usage: migrateserver.Usage,
-		Help: "Import a setup from another agent program, such as Claude Code, Codex or OpenClaw", Run: c.run}}
+		Help: "Import settings and data from another agent application (e.g. Claude Code, Codex, OpenClaw)", Run: c.run}}
 }
 
-// Runs the words after /migrate on the profile of the session they were typed in: in a chat app only the list answers, since everything
-// else reads the user's files and writes keys, which runs in a session of the terminal app at this computer. A usage error is the answer
-// itself
+// run executes /migrate subcommands; mutating and file-reading subcommands require local tui or cli access.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	here := call.Platform == "tui" || call.Platform == "cli"
 	return slash.Answered(c.verbs.Run(ctx, call.Config, migrateserver.From{Here: here}, call.Argument))

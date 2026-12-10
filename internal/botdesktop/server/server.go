@@ -1,4 +1,4 @@
-// Connect service of the agent desktop, through which the screen commands and the app reach the screens of the machine the server runs on
+// Package server implements the Connect RPC service for managing agent desktops.
 package server
 
 import (
@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest an install waits for its sudo password
+// Maximum time an install waits for a sudo password.
 const passwordWait = 5 * time.Minute
 
 type service struct {
@@ -27,7 +27,7 @@ type service struct {
 	desktop *botdesktop.Desktop
 
 	mu sync.Mutex
-	// Installs waiting for their sudo password, by id
+	// Active install password prompts keyed by request ID.
 	passwords map[string]chan string
 }
 
@@ -39,12 +39,12 @@ func (s *service) Mount(services *connect.Server) {
 	botdesktopv1connect.RegisterDesktopServiceHandler(services, s)
 }
 
-// Settings of the profile a request names, otherwise of its window's, otherwise the one in use
+// profile resolves the target profile configuration from request, window context, or active profile.
 func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
 	return server.Profile(ctx, s.config, name)
 }
 
-// A failure the user reads as it is
+// refusal converts a desktop error into a FailedPrecondition Connect error.
 func refusal(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
@@ -101,7 +101,7 @@ func (s *service) Stop(ctx context.Context, request *botdesktopv1.StopRequest) (
 			return nil, err
 		}
 		if l.Holder == botdesktop.Human {
-			return nil, connect.NewError(connect.CodePermissionDenied, "Someone is using the agent desktop, so it was not stopped. Force the stop to end their work.")
+			return nil, connect.NewError(connect.CodePermissionDenied, "A human is using the agent desktop. Use force to stop it anyway.")
 		}
 	}
 	stopped, err := s.desktop.Stop(ctx, cfg, nil)
@@ -165,7 +165,7 @@ func (s *service) Release(ctx context.Context, request *botdesktopv1.ReleaseRequ
 	h := botdesktop.Handback{}
 	if !request.GetForce() {
 		if request.GetViewer() == "" {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "Returning control needs the controlling viewer's ID, or force.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "Returning control requires the controlling viewer ID or force.")
 		}
 		h.Viewer = request.GetViewer()
 	}
@@ -174,7 +174,7 @@ func (s *service) Release(ctx context.Context, request *botdesktopv1.ReleaseRequ
 		return nil, err
 	}
 	if l.Holder == botdesktop.Human {
-		return nil, connect.NewError(connect.CodePermissionDenied, "Another viewer controls the agent desktop, so control was not returned. Use force to take it from them.")
+		return nil, connect.NewError(connect.CodePermissionDenied, "Another viewer controls the agent desktop. Use force to take control.")
 	}
 	return lease(l), nil
 }
@@ -185,15 +185,15 @@ func (s *service) Install(ctx context.Context, request *botdesktopv1.InstallRequ
 		return err
 	}
 	if !botdesktop.Supported() {
-		return refusal(errors.New("The agent desktop works only when icebath runs on Linux."))
+		return refusal(errors.New("The agent desktop is only supported on Linux."))
 	}
 	if s.desktop.InSandbox(cfg) {
-		return refusal(errors.New("This profile's agent desktop runs inside the command sandbox, so there is nothing " +
-			"to install on this computer. Give that sandbox an image that has the desktop, such as the image icebath builds."))
+		return refusal(errors.New("This profile's agent desktop runs inside the command sandbox, so nothing needs to be installed on this host. " +
+			"Use a sandbox image with desktop support, such as the icebath-built image."))
 	}
 	command := botdesktop.InstallCommand()
 	if command == "" {
-		return refusal(errors.New("This computer has none of the package managers that can install the agent desktop: apt-get, dnf or pacman."))
+		return refusal(errors.New("No supported package manager found (apt-get, dnf, or pacman)."))
 	}
 	if err := s.desktop.Claim(cfg); err != nil {
 		return refusal(err)
@@ -228,7 +228,7 @@ func (s *service) Install(ctx context.Context, request *botdesktopv1.InstallRequ
 		return "", nil
 	}
 	line := func(text string) { send(&botdesktopv1.InstallEvent{Kind: &botdesktopv1.InstallEvent_Line{Line: text}}) }
-	// The install outlives a client that goes away, which can no longer answer for it
+	// Keep installation running even if the streaming client disconnects.
 	installed, err := s.desktop.Install(context.WithoutCancel(ctx), cfg, true, password, line)
 	if err != nil {
 		installed = botdesktop.Installed{Code: 1, Reason: strs.Full(err.Error())}
@@ -277,8 +277,7 @@ func (s *service) Watch(ctx context.Context, request *botdesktopv1.WatchRequest,
 	if err != nil {
 		return err
 	}
-	// Each lease is sent as it changed, in order. Changes of the screen are gathered: a burst of them is read as one status, and those that
-	// come while it is read as one more after it, since every status reads the screen whole
+	// Forward lease events in order and coalesce status updates since each Status call reads the full state.
 	leases := make(chan botdesktop.Lease, 16)
 	stale := make(chan struct{}, 1)
 	stop := s.desktop.Listen(cfg, func(of *config.Config, event botdesktop.Event) {

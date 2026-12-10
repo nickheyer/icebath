@@ -15,48 +15,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// streamPiece is Slack's documented 12,000 character limit for one stream's Markdown, counted over everything streamed into its message.
-// A reply that grows past it continues in a new stream, so nothing is cut. streamIdle is how long a reply can go without growing before
-// its stream is ended.
+// streamPiece is Slack's 12,000-character limit per streamed message; longer replies continue in a new stream.
+// streamIdle closes inactive streams after 15 minutes without updates.
 const (
 	streamPiece = 12000
 	streamIdle  = 15 * time.Minute
 )
 
-// unstreamable lists the error words in Slack refusals that mean Slack does not stream the app's replies at all, such as for an app that
-// is not a Slack agent.
+// unstreamable lists Slack error codes indicating native reply streaming is unavailable for this app.
 var unstreamable = []string{"not_allowed", "missing_scope", "feature_not_enabled", "invalid_method", "unknown_method", "method_deprecated",
 	"not_authed", "streaming_not_allowed"}
 
-// A reply being written that shows in its chat: in a message Slack streams its Markdown into, or in a message the app posts and changes
-// as the reply grows where Slack streams nothing
+// flow tracks an active streamed or update-based draft reply in a thread or channel.
 type flow struct {
-	// The message that shows the reply now, and those that showed the start of it where Slack ended a stream before the reply was whole
+	// Current message timestamp and prior streamed timestamps if the stream split across messages.
 	ts     string
 	before []string
-	// Slack streams the reply into the message
+	// True when using Slack native streaming instead of chat.update.
 	native bool
-	// What of the reply the message shows: the Markdown streamed so far, of which the message holds what follows the first so many bytes,
-	// or the text a message the app changes shows
+	// Content sent so far; base is the byte offset of the active native stream message.
 	sent string
 	base int
-	// When the reply last grew
+	// Last update time for idle cleanup.
 	touched time.Time
 }
 
-// Where in its chat a message is written, the chat and the thread, as what is kept of each thread is found by
+// spot returns the composite key identifying a chat and thread.
 func spot(place gateway.Chat) string {
 	return place.ID + "\x00" + place.Thread
 }
 
-// What shows the reply being written in the chat, nil for nothing
+// flowOf returns the active draft flow for place, or nil.
 func (a *app) flowOf(place gateway.Chat) *flow {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.flows[spot(place)]
 }
 
-// Keeps what shows the reply being written in the chat, or lets go of it for nil
+// keep stores or removes the active draft flow for place.
 func (a *app) keep(place gateway.Chat, f *flow) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -70,16 +66,13 @@ func (a *app) keep(place gateway.Chat, f *flow) {
 	a.flows[spot(place)] = f
 }
 
-// Whether Slack may stream a reply of the app into the chat: it streams only into threads, takes no word on the previews of links in
-// what it streams, so the profile has those as Slack shows them, and the app was not refused streams before
+// streams reports whether native Slack streaming can be used for place under current unfurl settings.
 func (a *app) streams(place gateway.Chat) bool {
 	cfg := a.link.Config
 	return place.Thread != "" && !a.unstreamed.Load() && !cfg.GetBool(slackconfig.LinkPreviews) && cfg.GetBool(slackconfig.MediaPreviews)
 }
 
-// Shows a reply being written as Slack streams it into a message of the thread, where Slack streams replies of the app: begun with the
-// start of the reply, the rest added as it grows. A reply written again replaces what showed it. False where the reply can't be
-// streamed, so it shows another way
+// DraftRich streams markdown into a Slack thread via native streaming, returning false if native streaming is unavailable.
 func (a *app) DraftRich(ctx context.Context, place gateway.Chat, markdown string) bool {
 	if !a.streams(place) || strings.TrimSpace(markdown) == "" {
 		return false
@@ -107,19 +100,18 @@ func (a *app) DraftRich(ctx context.Context, place gateway.Chat, markdown string
 		return true
 	}
 	if !a.streamless(err) {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A reply could not be streamed into its Slack message")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Failed to stream reply into Slack message")
 	}
 	return false
 }
 
-// Whether Slack refused a stream as it streams nothing of the app, which is then asked for none again
+// streamless checks if err indicates Slack streaming is disabled for the app and caches that state.
 func (a *app) streamless(err error) bool {
 	for _, word := range unstreamable {
 		if strings.Contains(err.Error(), word) {
 			if !a.unstreamed.Swap(true) {
-				a.link.Log().Warn().Err(err).Msg("Slack streaming is unavailable for the app, so replies update in messages and task cards are " +
-					"not shown. Turn on Agents and AI Apps for your app at api.slack.com/apps, with the assistant write scope, to enable " +
-					"streaming")
+				a.link.Log().Warn().Err(err).Msg("Slack streaming is unavailable for this app; falling back to message edits without task cards. " +
+					"Enable Agents & AI Apps with assistant:write at api.slack.com/apps to enable streaming")
 			}
 			return true
 		}
@@ -127,12 +119,12 @@ func (a *app) streamless(err error) bool {
 	return false
 }
 
-// What a piece of a stream is sent with: the thread, the Markdown, and whom it is for
+// streaming builds Slack options for starting a stream chunk in place.
 func (a *app) streaming(w workspace, place gateway.Chat, piece string) []slack.MsgOption {
 	return append([]slack.MsgOption{slack.MsgOptionTS(place.Thread), slack.MsgOptionMarkdownText(piece)}, a.recipients(w, place)...)
 }
 
-// Whom a stream in the thread is for, who wrote there last, which Slack needs of a stream in a channel. None where nobody is known
+// recipients returns recipient user and team options for channel streams when a recent sender is known.
 func (a *app) recipients(w workspace, place gateway.Chat) []slack.MsgOption {
 	a.mu.Lock()
 	asker, _ := a.askers.get(spot(place))
@@ -143,7 +135,7 @@ func (a *app) recipients(w workspace, place gateway.Chat) []slack.MsgOption {
 	return []slack.MsgOption{slack.MsgOptionRecipientUserID(asker), slack.MsgOptionRecipientTeamID(w.team)}
 }
 
-// begin starts streaming a reply into a new message in the thread, with as much text as one stream accepts, and grow adds the rest.
+// begin starts a new streamed message in the thread and appends any remaining chunks.
 func (a *app) begin(ctx context.Context, w workspace, place gateway.Chat, markdown string) (*flow, error) {
 	piece := strs.Head(markdown, streamPiece)
 	_, ts, err := w.api.StartStreamContext(ctx, place.ID, a.streaming(w, place, piece)...)
@@ -154,8 +146,7 @@ func (a *app) begin(ctx context.Context, w workspace, place gateway.Chat, markdo
 	return f, a.grow(ctx, w, place, f, markdown)
 }
 
-// grow adds what the reply grew by to the message Slack streams it into, a piece at a time. When the stream is full at Slack's limit, or
-// Slack ended it, the reply continues in a new stream in a new message, so every character is shown.
+// grow appends new markdown chunks to the active stream, opening a fresh stream message when Slack's limit is reached.
 func (a *app) grow(ctx context.Context, w workspace, place gateway.Chat, f *flow, markdown string) error {
 	for f.sent != markdown {
 		rest := markdown[len(f.sent):]
@@ -168,7 +159,7 @@ func (a *app) grow(ctx context.Context, w workspace, place gateway.Chat, f *flow
 		if refused, ok := errors.AsType[slack.SlackErrorResponse](err); room <= 0 || ok && refused.Err == "message_not_in_streaming_state" {
 			if room <= 0 {
 				if ended := a.end(ctx, w, place, f); ended != nil {
-					a.link.Log().Debug().Str("chat", place.ID).Err(ended).Msg("A full Slack stream could not be ended")
+					a.link.Log().Debug().Str("chat", place.ID).Err(ended).Msg("Failed to stop full Slack stream")
 				}
 			}
 			piece = strs.Head(rest, streamPiece)
@@ -186,7 +177,7 @@ func (a *app) grow(ctx context.Context, w workspace, place gateway.Chat, f *flow
 	return nil
 }
 
-// Ends the stream of what showed a reply, which then stays as it is
+// end stops a native Slack stream if still active.
 func (a *app) end(ctx context.Context, w workspace, place gateway.Chat, f *flow) error {
 	if !f.native {
 		return nil
@@ -198,19 +189,19 @@ func (a *app) end(ctx context.Context, w workspace, place gateway.Chat, f *flow)
 	return err
 }
 
-// Takes what showed a reply back: its stream ends and its messages go
+// gone stops an active stream and deletes its temporary messages.
 func (a *app) gone(ctx context.Context, w workspace, place gateway.Chat, f *flow) {
 	if err := a.end(ctx, w, place, f); err != nil {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A Slack stream could not be ended")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Failed to stop Slack stream")
 	}
 	for _, ts := range append(f.before, f.ts) {
 		if _, _, err := w.api.DeleteMessageContext(ctx, place.ID, ts); err != nil {
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A message that showed a reply being written could not be taken back")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Failed to delete draft Slack message")
 		}
 	}
 }
 
-// Takes back what showed the reply being written in the chat, which a message of the reply posted another way replaces
+// drop clears any active draft flow for place and deletes its draft messages.
 func (a *app) drop(ctx context.Context, place gateway.Chat) {
 	if f := a.flowOf(place); f != nil {
 		a.keep(place, nil)
@@ -218,7 +209,7 @@ func (a *app) drop(ctx context.Context, place gateway.Chat) {
 	}
 }
 
-// Ends the streams of replies nothing came of for a while, which then stay as they are
+// idle closes native streams that have been inactive longer than streamIdle.
 func (a *app) idle(ctx context.Context) {
 	a.mu.Lock()
 	idle := map[string]*flow{}
@@ -233,12 +224,12 @@ func (a *app) idle(ctx context.Context) {
 		channel, thread, _ := strings.Cut(at, "\x00")
 		place := gateway.Chat{ID: channel, Thread: thread}
 		if err := a.end(ctx, a.at(place), place, f); err != nil {
-			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("A Slack stream could not be ended")
+			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("Failed to stop Slack stream")
 		}
 	}
 }
 
-// Ends the stream of every reply that shows being written and every card of tasks, which then stay as they are, as the connection closes
+// seal stops all active streams and task cards before closing the connection.
 func (a *app) seal(ctx context.Context) {
 	a.mu.Lock()
 	flows, cards := a.flows, slices.Clone(a.cards.order)
@@ -248,7 +239,7 @@ func (a *app) seal(ctx context.Context) {
 		channel, thread, _ := strings.Cut(at, "\x00")
 		place := gateway.Chat{ID: channel, Thread: thread}
 		if err := a.end(ctx, a.at(place), place, f); err != nil {
-			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("A Slack stream could not be ended")
+			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("Failed to stop Slack stream")
 		}
 	}
 	for _, at := range cards {
@@ -257,12 +248,11 @@ func (a *app) seal(ctx context.Context) {
 	}
 }
 
-// Shows a reply being written that Slack streams nothing of here in a message of the chat that the app posts and changes as the reply
-// grows, which becomes the reply once it is whole. A reply Slack streams already takes nothing more this way
+// Draft posts or updates a plain-text draft message when native streaming is not active.
 func (a *app) Draft(ctx context.Context, place gateway.Chat, text string) error {
 	f := a.flowOf(place)
 	if f != nil && f.native {
-		return errors.New("Slack already streams the reply, so it shows when it is complete.")
+		return errors.New("Slack already streams this reply natively.")
 	}
 	if strings.TrimSpace(text) == "" || f != nil && f.sent == text {
 		return nil

@@ -43,48 +43,46 @@ import (
 )
 
 const (
-	// cliClient is the Azure CLI client ID, which the browser sign-in and the shared cache use
+	// cliClient is the Azure CLI client ID shared by browser sign-in and the shared token cache.
 	cliClient        = "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
 	defaultAuthority = "login.microsoftonline.com"
-	// refreshOffset is the time before its expiry, in seconds, when a token is minted again. minRefresh is the shortest time, in seconds,
-	// between two early renewals
+	// refreshOffset is the seconds before expiry to trigger renewal; minRefresh is the minimum interval between early renewals.
 	refreshOffset   = 300
 	minRefresh      = 30
 	assertionType   = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 	imdsEndpoint    = "http://169.254.169.254/metadata/identity/oauth2/token"
 	troubleshoot    = "\nMicrosoft's guide to fixing this: https://aka.ms/azsdk/python/identity/defaultazurecredential/troubleshoot"
 	envUnavailable  = "The AZURE_ variables are not all set. Microsoft's guide: https://aka.ms/azsdk/python/identity/environmentcredential/troubleshoot"
-	imdsUnavailable = "No managed identity answered, because the instance metadata service did not respond."
-	invalidTenant   = "That tenant ID can't be right. Find yours as https://learn.microsoft.com/partner-center/find-ids-and-domain-names shows."
+	imdsUnavailable = "No managed identity responded because the instance metadata service did not answer."
+	invalidTenant   = "Invalid tenant ID. Find yours at https://learn.microsoft.com/partner-center/find-ids-and-domain-names."
 	azdNotFound     = "The Azure Developer CLI is not installed. Install it from https://aka.ms/azure-dev, then sign in with `azd auth login`."
-	probeHint       = "Azure's sign-in is slow when its token service can't be reached or your az login is old. Run `az login`, or set AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_CLIENT_SECRET."
+	probeHint       = "Azure sign-in is slow when the token service is unreachable or az login is stale. Run `az login`, or set AZURE_CLIENT_ID, AZURE_TENANT_ID, and AZURE_CLIENT_SECRET."
 )
 
 var tenantName = regexp.MustCompile(`^[0-9A-Za-z.-]+$`)
 
-// token is a token that Entra minted, with its expiry and its renewal time in Unix seconds
+// token stores an Entra access token and its expiration and refresh timestamps in Unix seconds.
 type token struct {
 	value     string
 	expiresOn int64
 	refreshOn int64
 }
 
-// entra is a source for one kind of Entra token
+// entra is a credential provider for one Microsoft Entra ID auth method.
 type entra interface {
 	token(ctx context.Context, scopes []string) (token, error)
 	name() string
 }
 
-// forgetter is a source that keeps its tokens. forget drops them for a forced renewal
+// forgetter is implemented by credentials that cache tokens and can clear them on forced renewal.
 type forgetter interface{ forget() }
 
-// unavailable is the error from a chain member that does not apply here. The chain then tries the next member
+// unavailable marks an error from a chain member that does not apply, allowing the next member to run.
 type unavailable struct{ message string }
 
 func (e *unavailable) Error() string { return e.message }
 
-// cache keeps a token for each set of scopes and renews it like MSAL: once near its expiry, and early after refresh_on at most every 30
-// seconds
+// cache caches tokens per scope set and refreshes near expiry or after refreshOn (throttled to minRefresh).
 type cache struct {
 	mu     sync.Mutex
 	tokens map[string]token
@@ -119,14 +117,14 @@ func (c *cache) get(ctx context.Context, scopes []string, request func(ctx conte
 	return cached, nil
 }
 
-// forget drops the kept tokens, so the next request mints a token again
+// forget clears cached tokens so the next call acquires a fresh token.
 func (c *cache) forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.tokens = nil
 }
 
-// environment looks up the variables that the chain reads in the profile environment
+// environment resolves variables from the profile environment.
 type environment func(name string) (string, bool)
 
 func (e environment) get(name string) string {
@@ -161,52 +159,43 @@ func validTenant(tenant string) error {
 	return nil
 }
 
-// callWait is the time limit for a call to the Microsoft sign-in service or to a managed identity endpoint
+// callWait is the timeout for calls to the Microsoft sign-in service or managed identity endpoints.
 const callWait = 30 * time.Second
 
-// client returns a client for calls in the environment, through its proxy and with the authorities it trusts. Each call ends within the
-// timeout. The client never follows a redirect, because every call in this package carries a credential or asks for a token: a client
-// secret, a signed assertion, a refresh token, a password, an authorization code or a managed identity secret. The sign-in service and
-// the managed identity endpoints answer at the requested address, so a redirect answer comes back unchanged
+// client returns an HTTP client configured with proxy and CA settings that never follows redirects.
 func (e environment) client(timeout time.Duration) *http.Client {
 	client := httpx.Client(e.get, timeout)
 	client.CheckRedirect = refuse
 	return client
 }
 
-// refuse is the redirect check for every client in this package. It never follows a redirect, so a token request, its body and its
-// headers reach only the address in the request
+// refuse disables HTTP redirects so credentials and token requests stay on the target origin.
 func refuse(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-// redirected returns an error when the answer is a redirect, and returns nil otherwise. The error shows the scheme and the host from the
-// request address, and never the path or the query
+// redirected returns an error if resp is an HTTP redirect, exposing only scheme and host.
 func redirected(resp *http.Response) error {
 	if resp.StatusCode < 300 || resp.StatusCode > 399 {
 		return nil
 	}
-	return fmt.Errorf("%s://%s answered with a redirect, HTTP %d. icebath does not follow it, because the request carries a credential or "+
-		"asks for a token.", resp.Request.URL.Scheme, resp.Request.URL.Host, resp.StatusCode)
+	return fmt.Errorf("%s://%s returned a redirect (HTTP %d), because icebath refuses redirects on credential and token requests.",
+		resp.Request.URL.Scheme, resp.Request.URL.Host, resp.StatusCode)
 }
 
-// reply is one answer that exchange read: its status, its headers and its body
+// reply stores the HTTP status, headers, and body read by exchange.
 type reply struct {
 	status int
 	header http.Header
 	body   []byte
 }
 
-// refusal returns the reason that an answer without a token gives, as a sentence for an error text. A JSON object gives the
-// error_description or error text that explained reads, otherwise the message that httpx.Message finds, where the App Service and
-// Service Fabric identity endpoints put their reason. A body that is not a JSON object shows on one line only with an error status,
-// because the body of any other answer may be a token answer that can't be read. No other field of the answer reaches the text, so a
-// token in the answer never does
+// refusal extracts a safe error message from a response without leaking access tokens.
 func refusal(answer reply) string {
 	var body map[string]any
 	if json.Unmarshal(answer.body, &body) != nil {
 		if answer.status < 400 {
-			return "The answer is not a JSON object, so it is not shown."
+			return "Response is not a JSON object and is omitted."
 		}
 		return explained(answer.body)
 	}
@@ -218,18 +207,16 @@ func refusal(answer reply) string {
 	return explained(answer.body)
 }
 
-// parse returns the token in an AAD v2 answer. Its renewal time comes from refresh_in, otherwise from half the lifetime when the token
-// lives two hours or more. An answer with a status other than 200 or without a token fails with the reason that refusal gives, and a
-// token without an expiry time fails with a text that has nothing from the answer, so no error shows a token
+// parse extracts a token from an AAD v2 response and computes its refreshOn timestamp.
 func parse(answer reply, requested int64) (token, error) {
 	var data map[string]any
 	if json.Unmarshal(answer.body, &data) != nil {
-		// A body that is not a JSON object reads as an answer without a token
+		// Treat non-JSON bodies as responses without a token.
 		data = nil
 	}
 	value, _ := data["access_token"].(string)
 	if answer.status != http.StatusOK || value == "" {
-		return token{}, fmt.Errorf("Microsoft Entra ID answered with HTTP status %d and without a token: %s", answer.status, refusal(answer))
+		return token{}, fmt.Errorf("Microsoft Entra ID returned HTTP %d without a token: %s", answer.status, refusal(answer))
 	}
 	number := func(v any) (int64, bool) {
 		switch x := v.(type) {
@@ -247,7 +234,7 @@ func parse(answer reply, requested int64) (token, error) {
 	} else if in, ok := number(data["expires_in"]); ok {
 		out.expiresOn = requested + in
 	} else {
-		return token{}, errors.New("Microsoft Entra ID gave a token without an expiry time, so icebath did not use it.")
+		return token{}, errors.New("Microsoft Entra ID returned a token without an expiration time; ignoring it.")
 	}
 	if in, ok := number(data["refresh_in"]); ok {
 		out.refreshOn = requested + in
@@ -266,7 +253,7 @@ func firstNonEmpty(values ...any) any {
 	return nil
 }
 
-// request posts an AAD v2 token request to the tenant token endpoint through exchange, and reads the token from the answer with parse
+// request posts an AAD v2 token request to the tenant token endpoint and parses the response.
 func request(ctx context.Context, env environment, tenant string, form url.Values) (token, error) {
 	requested := time.Now().Unix()
 	answer, err := exchange(ctx, env.client(callWait), http.MethodPost, env.authority()+"/"+tenant+"/oauth2/v2.0/token",
@@ -277,12 +264,11 @@ func request(ctx context.Context, env environment, tenant string, form url.Value
 	return parse(answer, requested)
 }
 
-// principal is a service principal that proves itself with a client secret or a signed assertion. It signs in through the confidential
-// client in app when app is set, otherwise straight at the tenant token endpoint
+// principal authenticates a service principal using a client secret or signed assertion.
 type principal struct {
 	label, tenant, client string
 	env                   environment
-	// proof returns the fields that prove the client, with an assertion signed for the token endpoint
+	// proof builds client authentication parameters, signing assertions for endpoint if needed.
 	proof func(ctx context.Context, endpoint string) (url.Values, error)
 	app   *confidential
 	cache cache
@@ -325,22 +311,21 @@ func secretPrincipal(env environment, tenant, client, secret string) (*principal
 	return &principal{label: "ClientSecretCredential", tenant: tenant, client: client, env: env, proof: proof, app: app}, nil
 }
 
-// certificatePrincipal returns a service principal that signs an RS256 assertion with the certificate thumbprint, and sends the
-// certificate chain when sendChain is set
+// certificatePrincipal builds a service principal that signs RS256 assertions using a PEM or PFX certificate.
 func certificatePrincipal(env environment, tenant, client, path, password string, sendChain bool) (*principal, error) {
 	if err := validTenant(tenant); err != nil {
 		return nil, err
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("The certificate file %s can't be read: %w.", path, err)
+		return nil, fmt.Errorf("The certificate file %s cannot be read: %w.", path, err)
 	}
 	key, certs, err := certificate(raw, password)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "The certificate") {
 			return nil, err
 		}
-		return nil, fmt.Errorf("The certificate file %s can't be used, because its password is wrong or the file is damaged. The detail: %w.", path, err)
+		return nil, fmt.Errorf("The certificate file %s cannot be used (wrong password or corrupted file): %w.", path, err)
 	}
 	thumb := sha1.Sum(certs[0].Raw)
 	var chain []string
@@ -366,7 +351,7 @@ func certificatePrincipal(env environment, tenant, client, path, password string
 	return &principal{label: "CertificateCredential", tenant: tenant, client: client, env: env, proof: proof, app: app}, nil
 }
 
-// sign returns an RS256 compact JWS with the given header
+// sign creates an RS256 compact JWS.
 func sign(key *rsa.PrivateKey, header, claims map[string]any) (string, error) {
 	h, err := json.Marshal(header)
 	if err != nil {
@@ -385,7 +370,7 @@ func sign(key *rsa.PrivateKey, header, claims map[string]any) (string, error) {
 	return signing + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 }
 
-// certificate reads the RSA key and the certificate chain in PEM text or a PFX archive, with the key certificate first
+// certificate extracts the RSA private key and certificate chain from PEM or PFX bytes, placing the matching leaf cert first.
 func certificate(raw []byte, password string) (*rsa.PrivateKey, []*x509.Certificate, error) {
 	var key any
 	var certs []*x509.Certificate
@@ -428,7 +413,7 @@ func certificate(raw []byte, password string) (*rsa.PrivateKey, []*x509.Certific
 	}
 	rsaKey, ok := key.(*rsa.PrivateKey)
 	if !ok || len(certs) == 0 {
-		return nil, nil, errors.New("The certificate file must hold its private key too.")
+		return nil, nil, errors.New("The certificate file must also contain its private key.")
 	}
 	for i, c := range certs {
 		if public, ok := c.PublicKey.(*rsa.PublicKey); ok && public.Equal(&rsaKey.PublicKey) {
@@ -439,16 +424,15 @@ func certificate(raw []byte, password string) (*rsa.PrivateKey, []*x509.Certific
 	return rsaKey, certs, nil
 }
 
-// workloadIdentity returns a service principal that sends the federated token file as its assertion, and reads the file again at most
-// every ten minutes
+// workloadIdentity builds a service principal using a federated token file, re-reading it at most every 10 minutes.
 func workloadIdentity(env environment, tenant, client, file string) (*principal, error) {
 	switch {
 	case tenant == "":
-		return nil, errors.New("Workload identity needs a tenant ID. Set Tenant ID or AZURE_TENANT_ID.")
+		return nil, errors.New("Workload identity requires a tenant ID. Set Tenant ID or AZURE_TENANT_ID.")
 	case client == "":
-		return nil, errors.New("Workload identity needs a client ID. Set Client ID or AZURE_CLIENT_ID.")
+		return nil, errors.New("Workload identity requires a client ID. Set Client ID or AZURE_CLIENT_ID.")
 	case file == "":
-		return nil, errors.New("Workload identity needs a federated token file. Set AZURE_FEDERATED_TOKEN_FILE.")
+		return nil, errors.New("Workload identity requires a federated token file. Set AZURE_FEDERATED_TOKEN_FILE.")
 	}
 	if err := validTenant(tenant); err != nil {
 		return nil, err
@@ -470,7 +454,7 @@ func workloadIdentity(env environment, tenant, client, file string) (*principal,
 	}}, nil
 }
 
-// password is the resource owner password grant for a public client
+// password authenticates using the OAuth2 resource owner password grant.
 type password struct {
 	tenant, client, username, secret string
 	env                              environment
@@ -488,8 +472,7 @@ func (p *password) token(ctx context.Context, scopes []string) (token, error) {
 	})
 }
 
-// fromEnvironment is the service principal that the AZURE_ variables set: a client secret, otherwise a certificate, otherwise a user name
-// and password
+// fromEnvironment selects an Entra credential from AZURE_* environment variables.
 type fromEnvironment struct{ inner entra }
 
 func environmentCredential(env environment) (*fromEnvironment, error) {
@@ -529,15 +512,15 @@ func (c *fromEnvironment) token(ctx context.Context, scopes []string) (token, er
 	return c.inner.token(ctx, scopes)
 }
 
-// resource returns the resource for a managed identity request: the only scope, without /.default
+// resource converts a single scope to a resource string by trimming /.default.
 func resource(scopes []string) (string, error) {
 	if len(scopes) != 1 {
-		return "", errors.New("This Azure sign-in takes exactly one scope for each token.")
+		return "", errors.New("This Azure sign-in requires exactly one scope per token.")
 	}
 	return strings.TrimSuffix(scopes[0], "/.default"), nil
 }
 
-// managed is the managed identity on the platform that the variables identify, otherwise the instance metadata service
+// managed acquires tokens from a platform managed identity endpoint or IMDS.
 type managed struct {
 	client, kind string
 	env          environment
@@ -588,7 +571,7 @@ func (m *managed) forget() {
 
 func (m *managed) token(ctx context.Context, scopes []string) (token, error) {
 	if m.kind == "" {
-		return token{}, &unavailable{"No managed identity is available here."}
+		return token{}, &unavailable{"No managed identity is available in this environment."}
 	}
 	if m.workload != nil {
 		return m.workload.token(ctx, scopes)
@@ -600,7 +583,7 @@ func (m *managed) token(ctx context.Context, scopes []string) (token, error) {
 	return m.cache.get(ctx, scopes, func(ctx context.Context) (token, error) { return m.request(ctx, res) })
 }
 
-// request sends one token request in the platform format, and adds the platform secret header when the platform uses a secret
+// request issues a managed identity token request using the platform's protocol and secret headers.
 func (m *managed) request(ctx context.Context, res string) (token, error) {
 	q := url.Values{"resource": {res}}
 	headers := map[string]string{}
@@ -620,7 +603,7 @@ func (m *managed) request(ctx context.Context, res string) (token, error) {
 		if m.client != "" {
 			q.Set("client_id", m.client)
 		}
-		// The Service Fabric endpoint serves its own certificate, and IDENTITY_SERVER_THUMBPRINT identifies that certificate
+		// Pin the Service Fabric identity endpoint certificate using IDENTITY_SERVER_THUMBPRINT.
 		host := ""
 		if address, err := url.Parse(endpoint); err == nil {
 			host = address.Hostname()
@@ -634,14 +617,14 @@ func (m *managed) request(ctx context.Context, res string) (token, error) {
 		q.Set("clientid", cmp.Or(m.client, m.env.get("DEFAULT_IDENTITY_CLIENT_ID")))
 	case "cloud_shell":
 		if m.client != "" {
-			return token{}, errors.New("Cloud Shell does not take user-assigned managed identities.")
+			return token{}, errors.New("Cloud Shell does not support user-assigned managed identities.")
 		}
 		method, endpoint, headers["Metadata"] = http.MethodPost, m.env.get("MSI_ENDPOINT"), "true"
 		body, q = strings.NewReader(url.Values{"resource": {res}}.Encode()), url.Values{}
 		headers["Content-Type"] = "application/x-www-form-urlencoded"
 	case "azure_arc":
 		if m.client != "" {
-			return token{}, errors.New("Azure Arc does not take user-assigned managed identities.")
+			return token{}, errors.New("Azure Arc does not support user-assigned managed identities.")
 		}
 		endpoint, headers["Metadata"] = m.env.get("IDENTITY_ENDPOINT"), "true"
 		q.Set("api-version", "2020-06-01")
@@ -673,16 +656,12 @@ func (m *managed) request(ctx context.Context, res string) (token, error) {
 	return parse(answer, time.Now().Unix())
 }
 
-// pinned returns the TLS settings for the Service Fabric identity endpoint at host. A certificate passes when it chains to an authority in
-// roots and matches host, or when its SHA-1 thumbprint matches thumbprint, the way MSAL for .NET checks the endpoint. Any other
-// certificate stops the handshake, so the identity secret never reaches a server that only claims the endpoint address. A handshake
-// error reaches the user inside the sentence that unanswered builds, so each one is a clause without a closing period
+// pinned configures TLS verification for the Service Fabric endpoint via trusted roots or SHA-1 thumbprint.
 func pinned(roots *x509.CertPool, host, thumbprint string) *tls.Config {
 	want := strings.ToLower(strings.NewReplacer(" ", "", ":", "").Replace(strings.TrimSpace(thumbprint)))
 	return &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, VerifyConnection: func(state tls.ConnectionState) error {
 		if len(state.PeerCertificates) == 0 {
-			return errors.New("the Service Fabric identity endpoint did not send a certificate, so icebath did not send the identity " +
-				"secret")
+			return errors.New("the Service Fabric identity endpoint did not send a certificate, so icebath withheld the identity secret")
 		}
 		leaf := state.PeerCertificates[0]
 		if sum := sha1.Sum(leaf.Raw); want != "" && hex.EncodeToString(sum[:]) == want {
@@ -693,21 +672,19 @@ func pinned(roots *x509.CertPool, host, thumbprint string) *tls.Config {
 			chain.AddCert(c)
 		}
 		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: chain, DNSName: host}); host == "" || err != nil {
-			return errors.New("the Service Fabric identity endpoint sent a certificate with a thumbprint other than " +
-				"IDENTITY_SERVER_THUMBPRINT, and no trusted authority signed it for the endpoint host, so icebath did not send the " +
-				"identity secret")
+			return errors.New("the Service Fabric identity endpoint certificate did not match IDENTITY_SERVER_THUMBPRINT " +
+				"or a trusted authority for the host, so icebath withheld the identity secret")
 		}
 		return nil
 	}}
 }
 
-// arc answers the Azure Arc challenge in the headers of a 401 answer with the key file that the agent names there, reads the key only
-// from the agent folder, and returns the answer to the request that carries the key
+// arc responds to an Azure Arc 401 challenge using a local key file from the agent directory.
 func (m *managed) arc(ctx context.Context, with *http.Client, target string, challenge http.Header) (reply, error) {
 	header := challenge.Get("WWW-Authenticate")
 	_, keyPath, ok := strings.Cut(header, "=")
 	if !ok {
-		return reply{}, fmt.Errorf("Azure Arc asked for its key file without naming the file. Its WWW-Authenticate header was %q.", header)
+		return reply{}, fmt.Errorf("Azure Arc requested a key file without specifying its path in WWW-Authenticate: %q.", header)
 	}
 	keyPath = strings.TrimSpace(keyPath)
 	expected := "/var/opt/azcmagent/tokens"
@@ -715,20 +692,19 @@ func (m *managed) arc(ctx context.Context, with *http.Client, target string, cha
 		expected = filepath.Join(os.Getenv("ProgramData"), "AzureConnectedMachineAgent", "Tokens")
 	}
 	if filepath.Dir(keyPath) != expected || filepath.Ext(keyPath) != ".key" {
-		return reply{}, fmt.Errorf("Azure Arc named the key file %q outside its own folder, so icebath refused it.", keyPath)
+		return reply{}, fmt.Errorf("Azure Arc specified key file %q outside its agent directory, so icebath rejected it.", keyPath)
 	}
 	if info, err := os.Stat(keyPath); err != nil || info.Size() > 4096 {
-		return reply{}, fmt.Errorf("The Azure Arc key file %q can't be used, because it can't be read or is larger than 4096 bytes.", keyPath)
+		return reply{}, fmt.Errorf("The Azure Arc key file %q cannot be read or exceeds 4096 bytes.", keyPath)
 	}
 	key, err := os.ReadFile(keyPath)
 	if err != nil {
-		return reply{}, fmt.Errorf("The Azure Arc key file can't be read: %w.", err)
+		return reply{}, fmt.Errorf("The Azure Arc key file cannot be read: %w.", err)
 	}
 	return exchange(ctx, with, http.MethodGet, target, map[string]string{"Metadata": "true", "Authorization": "Basic " + string(key)}, nil)
 }
 
-// imds returns a token from the instance metadata service. In a chain it first checks within a second that the service answers, and then
-// it tries again while the answers may pass
+// imds acquires a token from the instance metadata service with quick reachability probing and exponential retries.
 func (m *managed) imds(ctx context.Context, target string, headers map[string]string) (token, error) {
 	m.mu.Lock()
 	alive := m.alive
@@ -763,21 +739,18 @@ func (m *managed) imds(ctx context.Context, target string, headers map[string]st
 	}
 	switch {
 	case answer.status == http.StatusBadRequest:
-		message := "No managed identity is assigned to this computer."
+		message := "No managed identity is assigned to this machine."
 		if m.client != "" {
-			message = "The managed identity asked for is not assigned to this computer."
+			message = "The requested managed identity is not assigned to this machine."
 		}
-		return token{}, &unavailable{message + " Azure said: " + refusal(answer)}
+		return token{}, &unavailable{message + " Azure error: " + refusal(answer)}
 	case answer.status == http.StatusForbidden && bytes.Contains(answer.body, []byte("unreachable")):
-		return token{}, &unavailable{"No managed identity answered, because a gateway in between failed: " + refusal(answer)}
+		return token{}, &unavailable{"No managed identity responded due to an intermediate gateway failure: " + refusal(answer)}
 	}
 	return parse(answer, time.Now().Unix())
 }
 
-// exchange sends one request with the headers and returns the answer, with its body read up to 4 MiB. A request that fails before its
-// answer is read gives the error from unanswered, which shows the scheme and the host of target and never its path or query, and a
-// cancelled request gives credentials.ErrCancelled with the context error. A redirect answer fails with the error from redirected, because
-// the clients in this package never follow a redirect
+// exchange executes an HTTP request (4 MiB body limit) without following redirects, masking paths/queries on failure.
 func exchange(ctx context.Context, with *http.Client, method, target string, headers map[string]string, body io.Reader) (reply, error) {
 	failed := func(err error) error {
 		if ctx.Err() != nil {
@@ -807,9 +780,7 @@ func exchange(ctx context.Context, with *http.Client, method, target string, hea
 	return reply{status: resp.StatusCode, header: resp.Header, body: raw}, nil
 }
 
-// call sends a JSON request through exchange and returns the status and the decoded object body. A body that is not a JSON object gives
-// an object whose error field holds the reason that refusal gives, so a caller that checks the field sees a failed answer, and a body
-// that refusal keeps back never reaches an error text
+// call sends an HTTP request and decodes the JSON object response, storing refusal text in "error" on non-JSON bodies.
 func call(ctx context.Context, with *http.Client, method, target string, headers map[string]string, body io.Reader) (int, map[string]any, error) {
 	answer, err := exchange(ctx, with, method, target, headers, body)
 	if err != nil {
@@ -822,13 +793,11 @@ func call(ctx context.Context, with *http.Client, method, target string, headers
 	return answer.status, data, nil
 }
 
-// toolVariables lists the variables that an Azure developer tool reads beside the machine variables: where it keeps its sign-in and
-// extensions, its PowerShell modules, the proxy and the authorities it trusts
+// toolVariables lists environment variables forwarded to Azure CLI, azd, and PowerShell.
 var toolVariables = []string{"AZURE_CONFIG_DIR", "AZD_CONFIG_DIR", "AZURE_EXTENSION_DIR", "PSModulePath", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY",
 	"http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// tooling returns the environment for the developer tools in a chain that reads its variables one at a time, as in a sign-in: the
-// machine environment, plus the toolVariables values that the environment sets
+// tooling builds the subprocess environment from machine defaults and toolVariables.
 func tooling(env environment) map[string]string {
 	out := proc.Machine()
 	for _, name := range toolVariables {
@@ -839,7 +808,7 @@ func tooling(env environment) map[string]string {
 	return out
 }
 
-// safeDir returns the folder where a tool runs, never the caller folder
+// safeDir returns a neutral working directory for running external tools.
 func safeDir() string {
 	if runtime.GOOS == "windows" {
 		return cmp.Or(os.Getenv("SYSTEMROOT"), `C:\`)
@@ -847,15 +816,13 @@ func safeDir() string {
 	return "/bin"
 }
 
-// tokenFields finds a token in the output of a developer tool: a JSON field with a name that ends in token, such as accessToken from az
-// and token from azd, up to its closing quote or the end of the output, and the azsdk line that the Azure PowerShell script writes
+// tokenFields matches access tokens in CLI tool output for redaction.
 var tokenFields = regexp.MustCompile(`(?i)"\w*token"\s*:\s*"[^"]*"?|azsdk%\S*`)
 
-// sanitize returns a tool output with each token that tokenFields finds replaced by ****, so a tool answer can go into an error text
+// sanitize masks tokens matched by tokenFields with ****.
 func sanitize(out string) string { return tokenFields.ReplaceAllString(out, "****") }
 
-// run runs a tool within the timeout with the environment that vars returns, and finds the tool on that search path. It returns the tool
-// output, its error output and its exit code, or -1 with an error when the tool cannot start
+// run executes an external tool in safeDir within timeout.
 func run(ctx context.Context, timeout time.Duration, vars func() map[string]string, name string, args ...string) (string, string, int, error) {
 	environ := maps.Clone(vars())
 	path := packages.Lookup(name, environ)
@@ -885,7 +852,7 @@ func run(ctx context.Context, timeout time.Duration, vars func() map[string]stri
 	return stdout.String(), stderr.String(), code, nil
 }
 
-// toolFailure returns the error for a failed tool. The error lets a chain try its next member only when the tool runs in a chain
+// toolFailure returns an unavailable error when running in a chain, or a standard error otherwise.
 func toolFailure(inChain bool, message string) error {
 	if inChain {
 		return &unavailable{message}
@@ -893,7 +860,7 @@ func toolFailure(inChain bool, message string) error {
 	return errors.New(message)
 }
 
-// azureCLI is the Azure CLI sign-in. It runs az account get-access-token with the profile environment that vars returns
+// azureCLI acquires tokens via `az account get-access-token`.
 type azureCLI struct {
 	tenant  string
 	inChain bool
@@ -914,11 +881,11 @@ func (c *azureCLI) token(ctx context.Context, scopes []string) (token, error) {
 	out, stderr, code, err := run(ctx, 10*time.Second, c.vars, "az", args...)
 	switch {
 	case code == -1 && err != nil, code == 127, strings.HasPrefix(stderr, "'az' is not recognized"):
-		return token{}, &unavailable{"The Azure CLI is not installed, or not on your PATH."}
+		return token{}, &unavailable{"The Azure CLI is not installed or not on PATH."}
 	case errors.Is(err, context.DeadlineExceeded):
-		return token{}, &unavailable{"The Azure CLI took too long to answer."}
+		return token{}, &unavailable{"The Azure CLI timed out."}
 	case err != nil:
-		return token{}, &unavailable{"The Azure CLI could not be run."}
+		return token{}, &unavailable{"Failed to run the Azure CLI."}
 	case code != 0 && (strings.Contains(stderr, "az login") || strings.Contains(stderr, "az account set")):
 		return token{}, &unavailable{"The Azure CLI is not signed in. Run `az login`."}
 	case code != 0:
@@ -942,11 +909,11 @@ func (c *azureCLI) token(ctx context.Context, scopes []string) (token, error) {
 			}
 		}
 	}
-	return token{}, toolFailure(c.inChain, fmt.Sprintf("The Azure CLI answered without a token: %s\nMicrosoft's guide to fixing this: "+
+	return token{}, toolFailure(c.inChain, fmt.Sprintf("The Azure CLI returned no token: %s\nMicrosoft's guide to fixing this: "+
 		"https://aka.ms/azsdk/python/identity/azclicredential/troubleshoot", sanitize(out)))
 }
 
-// azd is the Azure Developer CLI sign-in. It runs azd auth token with the profile environment that vars returns
+// azd acquires tokens via `azd auth token`.
 type azd struct {
 	tenant  string
 	inChain bool
@@ -957,7 +924,7 @@ func (c *azd) name() string { return "AzureDeveloperCliCredential" }
 
 func (c *azd) token(ctx context.Context, scopes []string) (token, error) {
 	if len(scopes) == 0 {
-		return token{}, errors.New("The request for a token has no scope.\nMicrosoft's guide to fixing this: " +
+		return token{}, errors.New("Token request has no scope.\nMicrosoft's guide to fixing this: " +
 			"https://aka.ms/azsdk/python/identity/azdevclicredential/troubleshoot")
 	}
 	args := []string{"auth", "token", "--output", "json", "--no-prompt"}
@@ -972,9 +939,9 @@ func (c *azd) token(ctx context.Context, scopes []string) (token, error) {
 	case code == -1 && err != nil, code == 127, strings.HasPrefix(stderr, "'azd' is not recognized"):
 		return token{}, &unavailable{azdNotFound}
 	case errors.Is(err, context.DeadlineExceeded):
-		return token{}, &unavailable{"The Azure Developer CLI took too long to answer."}
+		return token{}, &unavailable{"The Azure Developer CLI timed out."}
 	case err != nil:
-		return token{}, &unavailable{"The Azure Developer CLI could not be run."}
+		return token{}, &unavailable{"Failed to run the Azure Developer CLI."}
 	case code != 0 && (strings.Contains(stderr, "azd auth login") || strings.Contains(stderr, "not logged in")):
 		return token{}, &unavailable{"The Azure Developer CLI is not signed in. Run `azd auth login`."}
 	case code != 0:
@@ -989,7 +956,7 @@ func (c *azd) token(ctx context.Context, scopes []string) (token, error) {
 			}
 		}
 	}
-	return token{}, toolFailure(c.inChain, fmt.Sprintf("The Azure Developer CLI answered without a token: %s\nMicrosoft's guide to "+
+	return token{}, toolFailure(c.inChain, fmt.Sprintf("The Azure Developer CLI returned no token: %s\nMicrosoft's guide to "+
 		"fixing this: https://aka.ms/azsdk/python/identity/azdevclicredential/troubleshoot", sanitize(out)))
 }
 
@@ -1012,8 +979,7 @@ if ($plain -is [System.Security.SecureString]) {
 Write-Output "` + "`" + `nazsdk%%$($plain)%%$($token.ExpiresOn.ToUnixTimeSeconds())` + "`" + `n"
 `
 
-// powershell is the Azure PowerShell sign-in. It runs Get-AzAccessToken in a pwsh that never prompts, with the profile environment that
-// vars returns
+// powershell acquires tokens via Get-AzAccessToken in non-interactive pwsh.
 type powershell struct {
 	tenant  string
 	inChain bool
@@ -1048,11 +1014,11 @@ func (c *powershell) token(ctx context.Context, scopes []string) (token, error) 
 	case err != nil:
 		return token{}, toolFailure(c.inChain, failure)
 	case strings.Contains(out, "NO_AZ_ACCOUNT_MODULE"):
-		return token{}, &unavailable{"Azure PowerShell needs the Az.Account module, version 2.2.0 or later, which is not installed."}
+		return token{}, &unavailable{"Azure PowerShell requires the Az.Account module, version 2.2.0 or later."}
 	case code != 0 && strings.Contains(stderr, "Run Connect-AzAccount to login"):
 		return token{}, &unavailable{"Azure PowerShell is not signed in. Run `Connect-AzAccount`."}
 	case code != 0 && strings.Contains(stderr, "AuthorizationManager check failed"):
-		return token{}, &unavailable{"PowerShell's execution policy stopped Azure PowerShell from running."}
+		return token{}, &unavailable{"PowerShell execution policy blocked Azure PowerShell."}
 	case code != 0:
 		return token{}, toolFailure(c.inChain, failure)
 	}
@@ -1063,10 +1029,10 @@ func (c *powershell) token(ctx context.Context, scopes []string) (token, error) 
 			}
 		}
 	}
-	return token{}, toolFailure(c.inChain, fmt.Sprintf("Azure PowerShell answered without a token: %s", sanitize(out)))
+	return token{}, toolFailure(c.inChain, fmt.Sprintf("Azure PowerShell returned no token: %s", sanitize(out)))
 }
 
-// shared is the sign-in that the Microsoft developer tools keep in the shared MSAL token cache
+// shared reads tokens from the shared MSAL token cache.
 type shared struct {
 	username, tenant string
 	env              environment
@@ -1111,9 +1077,9 @@ func (c *shared) token(ctx context.Context, scopes []string) (token, error) {
 	case len(accounts) == 0 && len(store["Account"]) == 0:
 		return none("The shared Azure sign-in cache has no accounts.")
 	case len(accounts) == 0:
-		return none("The shared Azure sign-in cache has no account with that user name and tenant.")
+		return none("The shared Azure sign-in cache has no matching account for that username and tenant.")
 	case len(accounts) > 1:
-		return none("The shared Azure sign-in cache has several accounts. Set AZURE_USERNAME and AZURE_TENANT_ID to choose the account.")
+		return none("The shared Azure sign-in cache has multiple accounts. Set AZURE_USERNAME and AZURE_TENANT_ID to select an account.")
 	}
 	account := accounts[0]
 	home, realm := fmt.Sprint(account["home_account_id"]), fmt.Sprint(account["realm"])
@@ -1139,11 +1105,11 @@ func (c *shared) token(ctx context.Context, scopes []string) (token, error) {
 				return fresh, nil
 			}
 		}
-		return token{}, fmt.Errorf("No token could be had for %v. Sign in again with a tool that uses Azure single sign-on, such as `az login`.", account["username"])
+		return token{}, fmt.Errorf("Failed to acquire a token for %v. Sign in again with an Azure SSO tool such as `az login`.", account["username"])
 	})
 }
 
-// browser is the sign-in in the browser on this computer, with an authorization code and PKCE on a loopback redirect
+// browser performs interactive OAuth2 PKCE sign-in via a local loopback redirect.
 type browser struct {
 	tenant string
 	env    environment
@@ -1170,12 +1136,12 @@ func (c *browser) token(ctx context.Context, scopes []string) (token, error) {
 			"code_challenge_method": {"S256"}}.Encode()
 		if c.open == nil || c.open(link) != nil {
 			callback.Close()
-			return token{}, errors.New("A browser could not be opened to sign in to Azure.")
+			return token{}, errors.New("Could not open a browser to sign in to Azure.")
 		}
 		code, err := callback.Wait(ctx, 300*time.Second, state, "azure-foundry")
 		if err != nil {
 			if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.Code == "callback_timeout" {
-				return token{}, errors.New("The Azure sign-in in the browser did not finish within 5 minutes.")
+				return token{}, errors.New("Browser sign-in timed out after 5 minutes.")
 			}
 			return token{}, err
 		}
@@ -1184,7 +1150,7 @@ func (c *browser) token(ctx context.Context, scopes []string) (token, error) {
 	})
 }
 
-// members lists the chain members, each with the AZURE_TOKEN_CREDENTIALS name that picks only that member
+// members lists DefaultAzureCredential members and their AZURE_TOKEN_CREDENTIALS selectors.
 var members = []struct{ key, picks string }{
 	{"environmentcredential", "environmentcredential"}, {"workloadidentitycredential", "workloadidentitycredential"},
 	{"managedidentitycredential", "managedidentitycredential"}, {"sharedtokencachecredential", ""},
@@ -1193,7 +1159,7 @@ var members = []struct{ key, picks string }{
 	{"interactivebrowsercredential", "interactivebrowsercredential"}, {"brokercredential", ""},
 }
 
-// included returns the members that AZURE_TOKEN_CREDENTIALS and the browser opt-in keep in the chain
+// included determines active chain members from AZURE_TOKEN_CREDENTIALS and the browser flag.
 func included(env environment, browser bool) (map[string]bool, error) {
 	include := map[string]bool{}
 	for _, m := range members {
@@ -1225,7 +1191,7 @@ func included(env environment, browser bool) (map[string]bool, error) {
 		}
 		if chosen == "" {
 			sort.Strings(valid)
-			return nil, fmt.Errorf("AZURE_TOKEN_CREDENTIALS can't be %s. Set it to one of %s.", picked, strings.Join(append([]string{"dev", "prod"}, valid...), ", "))
+			return nil, fmt.Errorf("Invalid AZURE_TOKEN_CREDENTIALS value %s. Must be one of %s.", picked, strings.Join(append([]string{"dev", "prod"}, valid...), ", "))
 		}
 		for k := range include {
 			include[k] = k == chosen
@@ -1237,26 +1203,24 @@ func included(env environment, browser bool) (map[string]bool, error) {
 	return include, nil
 }
 
-// chain is the DefaultAzureCredential chain. It keeps the first member that answers
+// chain tries DefaultAzureCredential members in order and caches the winning member.
 type chain struct {
 	members []entra
 	mu      sync.Mutex
 	winner  entra
 }
 
-// machine has what the chain members run and load for one profile: the environment for the programs they run, and the sign-in broker
-// library, which is unset when no package host exists
+// machine provides subprocess environment and optional msalruntime loader for chain members.
 type machine struct {
 	vars    func() map[string]string
 	library msal
 }
 
-// defaultChain returns the chain that AZURE_TOKEN_CREDENTIALS picks, without the members that the provider ignores. It fails when the
-// provider ignores the whole chain. on gives the programs that the chain runs and the library that it loads
+// defaultChain builds the DefaultAzureCredential chain from AZURE_TOKEN_CREDENTIALS and provider ignore rules.
 func defaultChain(env environment, on machine, browserIncluded bool, open func(string) error, ignores func(name string) bool) (*chain, error) {
-	// Until a member answers, a credential gives the whole chain as its source, so the provider can leave out the whole chain too
+	// Check if the entire chain is ignored before any member succeeds.
 	if whole := sourceOf("DefaultAzureCredential"); ignores(whole) {
-		return nil, fmt.Errorf("Azure Foundry leaves out %s. Turn them on again in /providers, or add an API key there.", whole)
+		return nil, fmt.Errorf("Azure Foundry excludes %s. Re-enable them in /providers or add an API key.", whole)
 	}
 	include, err := included(env, browserIncluded)
 	if err != nil {
@@ -1346,14 +1310,14 @@ func (c *chain) token(ctx context.Context, scopes []string) (token, error) {
 			break
 		}
 	}
-	message := "No Azure sign-in on this computer gave a token."
+	message := "No local Azure credential returned a token."
 	if attempts.Len() > 0 {
 		message += "\nErrors by sign-in method:" + attempts.String()
 	}
 	return token{}, errors.New(message + troubleshoot)
 }
 
-// interactive reports whether the chain has the browser sign-in, which waits for the user
+// interactive reports whether the chain includes interactive browser sign-in.
 func (c *chain) interactive() bool {
 	for _, member := range c.members {
 		if _, ok := member.(*browser); ok {
@@ -1363,7 +1327,7 @@ func (c *chain) interactive() bool {
 	return false
 }
 
-// answered returns the name for the member that answered, or the chain name until a member answers
+// answered returns the name of the winning credential, or DefaultAzureCredential if none has succeeded yet.
 func (c *chain) answered() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1373,8 +1337,7 @@ func (c *chain) answered() string {
 	return c.name()
 }
 
-// own returns the credential that the account service principal sets: its secret, otherwise its certificate, otherwise the federated
-// token file in the variables, otherwise only the user-assigned managed identity for its client ID
+// own builds a credential from the account's service principal or user-assigned managed identity.
 func own(env environment) (entra, error) {
 	tenant, client := env.get("AZURE_TENANT_ID"), env.get("AZURE_CLIENT_ID")
 	secret, certificate, file := env.get("AZURE_CLIENT_SECRET"), env.get("AZURE_CLIENT_CERTIFICATE_PATH"), env.get("AZURE_FEDERATED_TOKEN_FILE")
@@ -1388,11 +1351,11 @@ func own(env environment) (entra, error) {
 	case client != "" && tenant == "":
 		return managedIdentity(env, client, false, false), nil
 	}
-	return nil, errors.New("The account's service principal needs a tenant ID, a client ID, and a client secret or a certificate. " +
+	return nil, errors.New("A service principal requires a tenant ID, client ID, and client secret or certificate. " +
 		"With only a client ID, the account uses a user-assigned managed identity.")
 }
 
-// sources returns labels for the profile variables that pick a chain credential
+// sources returns descriptions for configured profile environment credential sources.
 func sources(env environment) []string {
 	var out []string
 	if strings.TrimSpace(env.get("AZURE_FEDERATED_TOKEN_FILE")) != "" {
@@ -1407,13 +1370,13 @@ func sources(env environment) []string {
 	return out
 }
 
-// SignedInBy returns the words that the user reads for the Azure sign-in with the name
+// SignedInBy returns the display label for an Entra credential name.
 func SignedInBy(name string) string {
 	words := map[string]string{"VisualStudioCodeCredential": "the VS Code sign-in", "BrokerCredential": "the Windows sign-in broker",
 		"InteractiveBrowserBrokerCredential": "the sign-in broker in a browser", "ClientSecretCredential": "a client secret",
 		"CertificateCredential": "a certificate", "WorkloadIdentityCredential": "a workload identity", "UsernamePasswordCredential": "a user name and password",
 		"EnvironmentCredential": "the AZURE_ variables", "ManagedIdentityCredential": "a managed identity", "AzureCliCredential": "az login",
 		"AzureDeveloperCliCredential": "azd auth login", "AzurePowerShellCredential": "Azure PowerShell", "SharedTokenCacheCredential": "the shared sign-in cache",
-		"InteractiveBrowserCredential": "a browser sign-in", "DefaultAzureCredential": "the usual Azure sign-ins"}
+		"InteractiveBrowserCredential": "a browser sign-in", "DefaultAzureCredential": "local Azure credentials"}
 	return cmp.Or(words[name], name)
 }

@@ -13,27 +13,27 @@ type supervising struct {
 	engine *engine.Engine
 }
 
-// Registers the supervision of the local model server as a service of the runner
+// registerRunner registers llama.cpp server supervision with the background runner.
 func registerRunner(registry *runner.Registry, cfg *config.Config, e *engine.Engine) {
 	registry.Register(supervising{config: cfg, engine: e})
 }
 
-// Runs started: none, supervising the server is no run
+// Sources returns nil because server supervision is a background service, not an interactive run source.
 func (supervising) Sources() []runner.Source {
 	return nil
 }
 
 func (supervising) Service() runner.Service {
 	return runner.Service{Name: "local-models", Title: "llama.cpp",
-		About: "Keeps the local model server well: restarts it, unloads idle models and stops it when nothing uses it"}
+		About: "Supervises the local model server, restarting on crashes, unloading idle models, and stopping when unused"}
 }
 
-// Supervises the server of the settings folder while this icebath is the one that does, waiting its turn otherwise
+// Start supervises the shared llama.cpp server for the settings directory, waiting to take over if another instance owns the lock.
 func (s supervising) Start(ctx context.Context, _ *runner.Runner) error {
 	return s.engine.Supervise(ctx, s.config)
 }
 
-// Why the supervision is not well, such as a server that could not start again
+// Unready returns the reason the server supervisor is not ready, if any.
 func (s supervising) Unready() string {
 	return s.engine.Unready()
 }

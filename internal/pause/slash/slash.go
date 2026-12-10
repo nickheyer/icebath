@@ -1,5 +1,4 @@
-// /pause and /unpause: the emergency stop of icebath, put in force over everything or over one profile and lifted. At this computer anyone
-// may use them. From a chat app those it lets run every command, or these by name, while the settings let chats do so
+// Package slash implements the /pause and /unpause commands for local and chat callers.
 package slash
 
 import (
@@ -17,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words that lift the stop when they are all the command is given
+// lifting lists keywords that disengage an active stop when passed to /pause.
 var lifting = []string{"off", "resume", "stop", "disengage"}
 
 type commands struct {
@@ -38,8 +37,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Who typed the command, as the stop says it: the user a chat app named, otherwise you in the app. Or why they may not use it where they
-// typed it
+// who identifies the caller and verifies chat permissions for /pause and /unpause.
 func (c commands) who(ctx context.Context, call *slash.Call, name string) (string, error) {
 	store, err := c.sessions.Of(call.Config)
 	if err != nil {
@@ -49,22 +47,21 @@ func (c commands) who(ctx context.Context, call *slash.Call, name string) (strin
 	if err != nil {
 		return "", err
 	}
-	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	// Determine the active source from the session's current surface.
 	source := sessions.Surface(session)
 	if access.Local(source) {
 		return strs.Filled(slash.By(ctx), "you in the app"), nil
 	}
 	switch {
 	case !call.Config.GetBool(pauseconfig.Chats):
-		return "", errors.New("The emergency stop can't be used from a chat app in this profile. Open icebath on your computer and type /" +
-			name + ".")
+		return "", errors.New("Emergency stop cannot be used from chat in this profile. Run /" + name + " in the local app.")
 	case call.Commands != nil && !slices.Contains(call.Commands, name):
-		return "", errors.New("You may not use /" + name + " in this chat.")
+		return "", errors.New("You do not have permission to run /" + name + " in this chat.")
 	}
 	return strs.Filled(slash.By(ctx), "someone on "+source), nil
 }
 
-// Puts a stop in force, lifts it with off, or says how it stands
+// engage activates a stop, lifts it on a lifting keyword, or prints status.
 func (c commands) engage(ctx context.Context, call *slash.Call) (string, error) {
 	argument := strings.TrimSpace(call.Argument)
 	switch lowered := strings.ToLower(argument); {
@@ -95,8 +92,7 @@ func (c commands) engage(ctx context.Context, call *slash.Call) (string, error) 
 	return pause.Engaged(stop, already && strings.TrimSpace(reason) == "", stopped > 0), nil
 }
 
-// Lifts the stop the scope names: every stop that holds the profile of the session with none, the stop of everything with all, the stop
-// of a profile with its name
+// lift removes active stops for the specified scope, or both global and profile stops by default.
 func (c commands) lift(ctx context.Context, call *slash.Call) (string, error) {
 	if _, err := c.who(ctx, call, "unpause"); err != nil {
 		return "", err
@@ -118,12 +114,12 @@ func (c commands) lift(ctx context.Context, call *slash.Call) (string, error) {
 	return pause.Lifted(lifted, still, held), nil
 }
 
-// How the emergency stop stands for the profile, with what each feature holds while it is in force
+// status formats active stops and held work categories for the current profile.
 func (c commands) status(cfg *config.Config) string {
 	lines := []string{"**Emergency stop**", ""}
 	stops := c.pause.Stops()
 	if len(stops) == 0 {
-		lines = append(lines, "Nothing is paused. /pause stops all automatic work, /pause @profile stops it for one profile.")
+		lines = append(lines, "Nothing is paused. Run /pause to stop automatic work, or /pause @profile for one profile.")
 	}
 	for _, stop := range stops {
 		line := "- " + strs.Capital(stop.Scope()) + " is paused"

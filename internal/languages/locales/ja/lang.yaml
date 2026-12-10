@@ -1,10 +1,9 @@
-# Japanese words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "カタログは読み取れる YAML ではありません: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "カタログは各テキストをその訳語に対応付けるものですが、%d 行目には別のものがあります。"
-"%q is in the catalog twice, the second time on line %d.": "%q がカタログに 2 回あります。2 回目は %d 行目です。"
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "%d 行目は %q に %q という形を与えていますが、複数形には zero、one、two、few、many、other しかなく、それぞれに訳語があります。"
-"%q on line %d has no words for other, which every plural needs.": "%[2]d 行目の %[1]q には other の訳語がありません。どの複数形にも必要です。"
-"%q on line %d holds neither words nor the forms of a plural.": "%[2]d 行目の %[1]q には訳語も複数形もありません。"
+"The catalog is not valid YAML: %w": "カタログが有効な YAML ではありません: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "カタログは YAML マッピングである必要がありますが、%d 行目がマッピングではありません。"
+"Duplicate catalog key %q on line %d.": "カタログのキー %q が %d 行目で重複しています。"
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "%d 行目のエントリ %q に無効な複数形 %q が指定されています。有効な形式は zero、one、two、few、many、other です。"
+"Plural entry %q on line %d is missing the required 'other' form.": "%[2]d 行目の複数形エントリ %[1]q に必須の 'other' 形式がありません。"
+"Entry %q on line %d must be a string or a plural-form mapping.": "%[2]d 行目のエントリ %[1]q は文字列または複数形のマッピングである必要があります。"
 "%s day ⟨plural⟩ %s days":
   other: "%s 日"
 "%s hour ⟨plural⟩ %s hours":

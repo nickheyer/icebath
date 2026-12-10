@@ -7,7 +7,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// Registers the settings of long sessions, engines the engines the profile of the settings may run
+// Register registers long-session configuration sections and dynamic context-engine options.
 func Register(cfg *config.Config, engines func(values *config.Config) []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -40,7 +40,7 @@ func Register(cfg *config.Config, engines func(values *config.Config) []config.O
 				Entry: &config.Entry{Noun: "model", Name: "Model", Fields: []config.Setting{
 					{Title: "Start at", About: "How full the context window gets before older messages are summarized.", Default: StartShare,
 						Counts: config.Share, Least: config.Num(0.01), Most: config.Num(1)}}}},
-			{Key: ProviderStart, Title: "Provider start", About: "Use a provider's summarization threshold for its models instead of the Start at setting.",
+			{Key: ProviderStart, Title: "Provider start", About: "Use a provider's summarization threshold instead of the Start at setting.",
 				Help: "A model listed under Start per model keeps its own threshold.", Default: true, Advanced: true},
 			{Key: ProviderStartNotice, Title: "Provider start notice", About: "Notify when a provider's threshold replaces the Start at setting.",
 				Help: "Each model gets one notice for each change of the threshold.", Default: true, Advanced: true},

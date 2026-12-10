@@ -18,48 +18,47 @@ func TestRichReplies(t *testing.T) {
 	richer := conn.(gateway.Richer)
 	ctx := context.Background()
 	place := gateway.Chat{ID: "7", Kind: gateway.Direct, Thread: "5"}
-	// A reply with nothing HTML cannot show goes the usual way
+	// Standard Markdown without rich-only elements falls back to HTML.
 	if _, done, err := richer.Rich(ctx, place, "", "Just **words** here.", gateway.Outgoing{}); done || err != nil || len(api.of("sendRichMessage")) != 0 {
-		t.Fatalf("a plain reply: done %v, %v", done, err)
+		t.Fatalf("plain reply: done=%v, err=%v", done, err)
 	}
-	// One with a table is sent as the Markdown it is, single line breaks kept outside the table and the block of code
+	// Tables use sendRichMessage with hard line breaks added outside code blocks and tables.
 	api.mu.Lock()
 	api.results = map[string]string{"sendRichMessage": `{"message_id":901,"chat":{"id":7}}`}
 	api.mu.Unlock()
 	sent, done, err := richer.Rich(ctx, place, "", table, gateway.Outgoing{Reply: "44", Silent: true})
 	if err != nil || !done || len(sent.IDs) != 1 || sent.IDs[0] != "901" {
-		t.Fatalf("sent %+v, done %v, %v", sent, done, err)
+		t.Fatalf("Rich = %+v, done=%v, err=%v", sent, done, err)
 	}
 	made := api.of("sendRichMessage")[0].params
 	rich, _ := made["rich_message"].(map[string]any)
 	want := "Here it is:  \n| Name | Age |\n|---|---|\n| Ann | 30 |  \nDone  \nfor now.\n\n```\na\nb\n```"
 	if rich["markdown"] != want || made["message_thread_id"] != float64(5) || made["disable_notification"] != true {
-		t.Fatalf("sent %q with %+v", rich["markdown"], made)
+		t.Fatalf("rich_message = %q, params = %+v", rich["markdown"], made)
 	}
 	if reply, _ := made["reply_parameters"].(map[string]any); reply["message_id"] != float64(44) {
-		t.Fatalf("answered %+v", made["reply_parameters"])
+		t.Fatalf("reply_parameters = %+v", made["reply_parameters"])
 	}
-	// The message that showed the reply being written takes it in place
+	// Editing an existing message replaces it with rich_message via editMessageText.
 	if sent, done, err := richer.Rich(ctx, place, "880", "- [x] one\n- [ ] two", gateway.Outgoing{}); err != nil || !done || sent.IDs[0] != "880" {
-		t.Fatalf("changed %+v, done %v, %v", sent, done, err)
+		t.Fatalf("Rich edit = %+v, done=%v, err=%v", sent, done, err)
 	}
 	if edit := api.of("editMessageText"); len(edit) != 1 || edit[0].params["message_id"] != float64(880) || edit[0].params["text"] != nil {
-		t.Fatalf("changed with %+v", edit)
+		t.Fatalf("editMessageText calls = %+v", edit)
 	}
-	// What Telegram's apps show wrong goes the usual way: a formula inside a block that folds, and unless the profile says otherwise
-	// Chinese, Japanese and Korean text
+	// Formulas inside <details> and CJK text (when RichCJK is false) fall back to standard HTML.
 	for _, markdown := range []string{"<details>\n<summary>Proof</summary>\n$$x^2$$\n</details>", "| 名前 | 年 |\n|---|---|\n| 太郎 | 3 |"} {
 		if _, done, _ := richer.Rich(ctx, place, "", markdown, gateway.Outgoing{}); done {
-			t.Fatalf("%q was sent as a rich message", markdown)
+			t.Fatalf("%q unexpectedly sent as rich message", markdown)
 		}
 	}
 	if err := link.Config.Set(telegramconfig.RichCJK, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, done, _ := richer.Rich(ctx, place, "", "| 名前 | 年 |\n|---|---|\n| 太郎 | 3 |", gateway.Outgoing{}); !done {
-		t.Fatal("text the profile allows was not sent as a rich message")
+		t.Fatal("CJK text with RichCJK=true was not sent as rich message")
 	}
-	// A reply Telegram can't read as a rich message goes the usual way, and so does every reply once the Bot API says it knows none
+	// Bad-request payloads fall back to HTML; unsupported method latches plain mode for subsequent calls.
 	api.mu.Lock()
 	api.refuse["sendRichMessage"] = []string{`{"ok":false,"error_code":400,"description":"Bad Request: can't parse rich message"}`,
 		`{"ok":false,"error_code":404,"description":"Not Found: method not found"}`}
@@ -67,11 +66,11 @@ func TestRichReplies(t *testing.T) {
 	before := len(api.of("sendRichMessage"))
 	for range 3 {
 		if _, done, err := richer.Rich(ctx, place, "", table, gateway.Outgoing{}); done || err != nil {
-			t.Fatalf("a refused rich message: done %v, %v", done, err)
+			t.Fatalf("refused rich message: done=%v, err=%v", done, err)
 		}
 	}
 	if got := len(api.of("sendRichMessage")) - before; got != 2 {
-		t.Fatalf("asked %d times after the Bot API said it knows no rich messages", got)
+		t.Fatalf("sendRichMessage attempts = %d after 404, want 2", got)
 	}
 }
 
@@ -81,25 +80,25 @@ func TestRichDraftsAndWhatARichMessageSaid(t *testing.T) {
 	ctx := context.Background()
 	place := gateway.Chat{ID: "7", Kind: gateway.Direct}
 	drafter := conn.(gateway.RichDrafter)
-	// The draft is laid out only where the profile asks for it
+	// Rich drafts require RichDrafts=true.
 	if drafter.DraftRich(ctx, place, table) {
-		t.Fatal("a draft was laid out unasked")
+		t.Fatal("DraftRich succeeded with RichDrafts=false")
 	}
 	if err := link.Config.Set(telegramconfig.RichDrafts, true); err != nil {
 		t.Fatal(err)
 	}
 	if !drafter.DraftRich(ctx, place, table) || drafter.DraftRich(ctx, place, "plain words") {
-		t.Fatal("drafts are not laid out as they should be")
+		t.Fatal("DraftRich behavior mismatch")
 	}
 	draft := api.of("sendRichMessageDraft")
 	if len(draft) != 1 || draft[0].params["can_stop"] != true || draft[0].params["draft_id"] == float64(0) {
-		t.Fatalf("drafted %+v", draft)
+		t.Fatalf("sendRichMessageDraft calls = %+v", draft)
 	}
 	plain := conn.(gateway.Drafter)
 	if err := plain.Draft(ctx, place, "words"); err != nil || api.of("sendMessageDraft")[0].params["draft_id"] != draft[0].params["draft_id"] {
-		t.Fatalf("the drafts of a chat carry two numbers: %v", err)
+		t.Fatalf("draft ID mismatch between rich and plain drafts: %v", err)
 	}
-	// Telegram tells nothing of a rich message that is answered, so the bot says what it wrote there
+	// Replies to rich messages populate Quote.Text from the stored rich message text.
 	if _, done, err := conn.(gateway.Richer).Rich(ctx, place, "", table, gateway.Outgoing{}); !done || err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +108,11 @@ func TestRichDraftsAndWhatARichMessageSaid(t *testing.T) {
 		"reply_to_message": map[string]any{"message_id": 901, "chat": map[string]any{"id": 7}, "from": map[string]any{"id": 42, "is_bot": true}}}}}
 	api.mu.Unlock()
 	if got := heard.Next(t); got.Reply == nil || !got.Reply.Own || !strings.Contains(got.Reply.Text, "| Ann | 30 |") {
-		t.Fatalf("the answer came with %+v", got.Reply)
+		t.Fatalf("reply quote = %+v", got.Reply)
 	}
-	// The agent is told it may write tables only where they are laid out
+	// HintOf includes rich formatting guidance only when Rich is enabled.
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
-	if !strings.Contains(platform.HintOf(link.Config), "real tables") || strings.Contains(platform.Hint, "real tables") {
-		t.Fatal("the hint does not follow the setting")
+	if !strings.Contains(platform.HintOf(link.Config), "pipe tables") || strings.Contains(platform.Hint, "pipe tables") {
+		t.Fatal("HintOf did not follow Rich setting")
 	}
 }

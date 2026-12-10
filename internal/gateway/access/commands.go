@@ -10,19 +10,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The command that tells the sender who they are to the app and which commands they may run
+// whoami reports the sender's app identity and allowed commands.
 const whoami = "whoami"
 
-// Commands everyone let in may run where the commands are limited, besides those the profile lists
+// floor lists the commands every allowed sender can run when commands are restricted, in addition to profile-configured commands.
 var floor = []string{"help", whoami}
 
-// Commands the engine answers itself in the chat, which reach nothing else, each as what lists the commands of the chat tells of it
+// Answered returns slash commands handled directly by the access engine without forwarding.
 func Answered() []slash.Command {
-	return []slash.Command{{Name: whoami, Help: "Show who you are to the chat app, and the commands you may run here"}}
+	return []slash.Command{{Name: whoami, Help: "Show your chat app identity and the commands you can run here"}}
 }
 
-// The command a message starts with, in lower case and without its slash and whatever names the bot after an at sign. Empty for a message
-// that is no command, such as one that starts with a path
+// command parses a leading slash command in lowercase without its leading slash or @bot suffix.
+// Returns empty for non-command text such as a file path.
 func commanded(text string) string {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/") {
@@ -40,10 +40,10 @@ func commanded(text string) string {
 	return word
 }
 
-// Who may run which commands where the message was written, as the app's settings for direct chats or for chats of several people say:
-// whether the commands are limited there, whether the sender may run every one, and the commands everyone else may run besides /help and
-// /whoami. The commands are limited once the list of the people who may run every one names someone, and an approver may always run
-// every one. A direct chat whose own list of commands holds none goes by the list of chats of several people
+// permissions resolves command restrictions for the chat context: whether commands are restricted, whether the sender can run all
+// commands, and which commands non-admins can run besides /help and /whoami.
+// Commands become restricted when the admin list is non-empty; approvers can always run all commands.
+// Direct chats without an explicit list fall back to the group chat command list.
 func (p policy) commands(who names, several bool) (limited, all bool, allowed []string) {
 	admins, commands := accessconfig.CommandAdmins, accessconfig.UserCommands
 	if several {
@@ -60,7 +60,7 @@ func (p policy) commands(who names, several bool) (limited, all bool, allowed []
 	return true, p.approver(who) || len(who) > 0 && who.listed(listed), allowed
 }
 
-// Names of commands as a list of the settings writes them, in lower case without their slash, each once and in order
+// configured parses command names from settings into lowercase without leading slashes, deduplicated in order.
 func bare(entries []string) []string {
 	var out []string
 	for _, entry := range entries {
@@ -72,7 +72,7 @@ func bare(entries []string) []string {
 	return out
 }
 
-// The commands everyone may run where the commands are limited, then those the profile lists, each by its name once
+// base returns the commands available to all allowed senders when restricted, followed by configured commands, deduplicated.
 func permitted(allowed []string) []string {
 	var out []string
 	for _, name := range slices.Concat(floor, allowed) {
@@ -83,7 +83,7 @@ func permitted(allowed []string) []string {
 	return out
 }
 
-// The same commands each with its slash, as the sender reads them
+// runnable prefixes each command name with a slash for user-facing output.
 func runnable(allowed []string) []string {
 	out := permitted(allowed)
 	for i, name := range out {
@@ -92,25 +92,24 @@ func runnable(allowed []string) []string {
 	return out
 }
 
-// What the sender of /whoami is told: the id the app knows them by with the other names it gave, where they write, the commands they may
-// run there and whether they may let others in
+// identity formats the /whoami reply with the sender's app ID, aliases, chat context, allowed commands, and approver status.
 func (a *Access) identity(p policy, request Request, several, limited, all bool, allowed []string) string {
 	where := "a direct chat with the bot"
 	if several {
 		where = "a group chat"
 	}
-	lines := []string{"You are " + cmp.Or(strings.TrimSpace(request.User), "someone the app did not name") + " on " + a.Title(p.cfg, p.app) +
+	lines := []string{"You are " + cmp.Or(strings.TrimSpace(request.User), "an unnamed user") + " on " + a.Title(p.cfg, p.app) +
 		", writing in " + where + "."}
 	if aliases := strs.Unique(request.Aliases); len(aliases) > 0 {
-		lines = append(lines, "The app also knows you as "+strs.And(aliases)+".")
+		lines = append(lines, "The app also lists you as "+strs.And(aliases)+".")
 	}
 	switch {
 	case !limited:
-		lines = append(lines, "You may run every command here.")
+		lines = append(lines, "You can run all commands here.")
 	case all:
-		lines = append(lines, "You may run every command here, as one of the command admins.")
+		lines = append(lines, "You can run all commands here (command admin).")
 	default:
-		lines = append(lines, "You may run "+strs.And(runnable(allowed))+" here.")
+		lines = append(lines, "You can run "+strs.And(runnable(allowed))+" here.")
 	}
 	if p.approver(known(append([]string{request.User}, request.Aliases...)...)) {
 		lines = append(lines, "You can approve others with /pairing in a direct chat with the bot.")
@@ -118,7 +117,7 @@ func (a *Access) identity(p policy, request Request, several, limited, all bool,
 	return strings.Join(lines, "\n")
 }
 
-// What the sender of a command they may not run is told: the commands they may run there
+// refusal formats the error message when a sender lacks permission to run a command.
 func refusal(command string, allowed []string) string {
-	return "Only the command admins may run /" + command + " here. You may run " + strs.And(runnable(allowed)) + "."
+	return "Only command admins can run /" + command + " here. You can run " + strs.And(runnable(allowed)) + "."
 }

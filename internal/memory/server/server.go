@@ -33,7 +33,7 @@ func (s *service) Mount(services *connect.Server) {
 	memoryv1connect.RegisterMemoryServiceHandler(services, s)
 }
 
-// What a change of the notes the user asked for came to: done says it went, a refusal says why in their words
+// answer formats a Store result into a ChangeResponse or a FailedPrecondition RPC error.
 func answer(result memory.Result, done string) (*memoryv1.ChangeResponse, error) {
 	switch {
 	case result.OK() && result.Duplicate:
@@ -46,32 +46,32 @@ func answer(result memory.Result, done string) (*memoryv1.ChangeResponse, error)
 	return nil, connect.NewError(connect.CodeFailedPrecondition, said(result))
 }
 
-// Why a change of the notes was refused, as the user reads it
+// said returns a user-facing refusal message for a failed Store mutation.
 func said(result memory.Result) string {
 	switch result.Problem {
 	case memory.Unreadable:
-		return "The file could not be read, so nothing was saved. Check that it is plain text icebath may read."
+		return "The file could not be read, so nothing was saved. Verify it is readable plain text."
 	case memory.Invalid:
-		return "Type the text of the entry first."
+		return "Enter entry text first."
 	case memory.Flagged:
-		return prompt.Refusal([]string{result.Detail}) + " The notes go into every prompt, so it was not saved."
+		return prompt.Refusal([]string{result.Detail}) + " Notes are injected into every prompt, so this entry was not saved."
 	case memory.Full:
 		return "That would put the file at " + strs.Thousands(result.Used) + " of " + strs.Thousands(result.Limit) +
 			" characters. Remove or shorten an entry first."
 	case memory.Emptying:
-		return "That would empty the file. Remove the entries one at a time."
+		return "That would empty the file. Remove entries one at a time."
 	}
-	return "That entry changed since it was read, so nothing was saved. Look at the file again."
+	return "That entry changed since it was read, so nothing was saved. Refresh the file and try again."
 }
 
-// Why a write waiting could not be applied, as the user reads it. It still waits
+// waits explains why a pending write could not be applied and remains queued.
 func waits(result memory.Result) string {
 	switch result.Problem {
 	case memory.Full:
 		return "Applying it would put the file at " + strs.Thousands(result.Used) + " of " + strs.Thousands(result.Limit) +
 			" characters. Make room first, then approve it again."
 	case memory.Flagged, memory.Unreadable:
-		return said(result) + " The change still waits."
+		return said(result) + " The change remains pending."
 	}
 	return "The entry has changed since this edit was proposed, so the edit is still pending. Drop it, or ask the agent again."
 }
@@ -109,7 +109,7 @@ func (s *service) State(ctx context.Context, request *memoryv1.StateRequest) (*m
 	}
 	if request.GetLooked() {
 		if err := store.Pending().Look(); err != nil {
-			log.Debug().Err(err).Msg("memory: a look at the writes held for approval was not noted")
+			log.Debug().Err(err).Msg("memory: failed to record pending approval view timestamp")
 		}
 	}
 	for _, write := range staged {
@@ -196,7 +196,7 @@ func (s *service) Approve(ctx context.Context, request *memoryv1.PendingRequest)
 	case errors.Is(err, memory.ErrNoStaged):
 		return nil, connect.NewError(connect.CodeNotFound, err.Error())
 	case errors.Is(err, memory.ErrOff):
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "Writes to that file are off, so the change still waits. Turn them on first.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Writes to that file are disabled, so the change remains pending. Enable them first.")
 	case err != nil:
 		return nil, err
 	case !result.OK():

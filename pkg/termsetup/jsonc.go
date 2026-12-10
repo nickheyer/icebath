@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-// End of the JSON string that opens at a place, the end of the content for one left open
+// stringEnd returns the index after the JSON string starting at open, or len(content) if unterminated.
 func stringEnd(content string, open int) int {
 	j := open + 1
 	for j < len(content) {
@@ -23,8 +23,7 @@ func stringEnd(content string, open int) int {
 	return min(j, len(content))
 }
 
-// JSON with the line and block comments and the trailing commas of a settings file of an editor taken out, text inside strings untouched
-// (alpha's)
+// stripComments removes JSONC comments and trailing commas outside string literals.
 func stripComments(content string) string {
 	var out strings.Builder
 	for i := 0; i < len(content); {
@@ -71,7 +70,7 @@ func stripComments(content string) string {
 	return out.String()
 }
 
-// Place of the first byte of the text that is the one given outside strings and comments, -1 for none: where a list or an object opens
+// codeIndex returns the index of the first byte matching want outside strings and comments, or -1 if absent.
 func codeIndex(content string, want byte) int {
 	for i := 0; i < len(content); {
 		switch {
@@ -98,7 +97,7 @@ func codeIndex(content string, want byte) int {
 	return -1
 }
 
-// A value as JSON the way an editor writes it, the characters of a when clause left as they are
+// encode marshals v to JSON without HTML-escaping characters like '&' in when clauses.
 func encode(v any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -107,7 +106,7 @@ func encode(v any) string {
 	return strings.TrimRight(buf.String(), "\n")
 }
 
-// Text of a JSON value, nil for anything that is not a string
+// text unmarshals raw as a JSON string, returning nil for non-strings.
 func text(raw json.RawMessage) *string {
 	var s string
 	if json.Unmarshal(raw, &s) != nil || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte(`"`)) {
@@ -116,8 +115,7 @@ func text(raw json.RawMessage) *string {
 	return &s
 }
 
-// The lines of a block of entries put into a JSON list right after its opening bracket, each entry on a line of its own indented by two,
-// a comma after each that another follows, the last too when the list held entries before
+// entriesBlock formats entries as a marked JSON array block inserted right after '['.
 func entriesBlock(entries []string, more bool) string {
 	var lines []string
 	for i, entry := range entries {

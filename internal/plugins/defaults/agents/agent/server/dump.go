@@ -24,16 +24,14 @@ import (
 )
 
 const (
-	// Request dumps the logs folder of a profile keeps, the newest
+	// Maximum number of request debug dumps retained per profile.
 	dumpsKept = 200
-	// Longest a session id runs in the name of a request dump, in characters
+	// Maximum session ID prefix length in dump filenames.
 	dumpSessionChars = 96
 )
 
-// dumpRequest writes one attempt of a model request to the logs folder of the session's profile: when, the session, why, the address,
-// headers and body the attempt went out with, and what the provider answered when it failed. The address and headers of a provider.Sent
-// carry no credential, the header the route's key goes in shows the key masked, and every secret of the whole dump is masked before it is
-// written. It returns the path written, empty when nothing could be
+// dumpRequest writes a redacted JSON debug dump for an API request attempt and optional failure to the profile's logs directory, returning
+// the file path or empty on error.
 func (a *Agent) dumpRequest(r *run, route provider.Route, sent provider.Sent, reason string, failure error) string {
 	settings := a.settings(r)
 	profile, session, now := settings.Profile(), r.sessionID(), time.Now()
@@ -67,14 +65,14 @@ func (a *Agent) dumpRequest(r *run, route provider.Route, sent provider.Sent, re
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(redact.Structured(profile, payload)); err != nil {
-		log.Warn().Str("session", session).Err(err).Msg("Could not write the request debug dump")
+		log.Warn().Str("session", session).Err(err).Msg("Failed to write request debug dump")
 		return ""
 	}
 	dir := filepath.Join(settings.ProfileDir(profile), "logs")
 	path := filepath.Join(dir, fmt.Sprintf("request_dump_%s_%s_%06d.json", dumpName(session), now.Format("20060102_150405"),
 		now.Nanosecond()/int(time.Microsecond)))
 	if err := fsx.Write(path, data.Bytes(), 0o600); err != nil {
-		log.Warn().Str("session", session).Err(err).Msg("Could not write the request debug dump")
+		log.Warn().Str("session", session).Err(err).Msg("Failed to write request debug dump")
 		return ""
 	}
 	logx.Prune(dir, "request_dump_*.json", dumpsKept)
@@ -82,8 +80,7 @@ func (a *Agent) dumpRequest(r *run, route provider.Route, sent provider.Sent, re
 	return path
 }
 
-// What a request dump says of the failure it was written for: its type and words, and for a provider's refusal the status, code, reason
-// and error object the provider gave
+// dumpedFailure extracts error type, message, and APIError details for a request debug dump.
 func dumpedFailure(failure error) map[string]any {
 	info := map[string]any{"type": fmt.Sprintf("%T", failure), "message": failure.Error()}
 	var refused *provider.APIError
@@ -108,9 +105,7 @@ func dumpedFailure(failure error) map[string]any {
 	return info
 }
 
-// The session id as the name of a request dump holds it: every character but a letter, a digit, _ and - made _, the ends of _ and . cut,
-// at most dumpSessionChars long, and a hash of the id after it when it changed, so two ids never share a name and none reaches out of the
-// folder
+// dumpName sanitizes session into a safe filename prefix, appending a short hash if truncated or modified.
 func dumpName(session string) string {
 	raw := strings.TrimSpace(session)
 	name := strings.Map(func(c rune) rune {

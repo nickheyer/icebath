@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The event of a message of the user: under room.UserEventID(client), so a message sent again under its client id is the same event;
-// on Thread when it names none. Its text trimmed, within MaxTextBytes, and not empty unless files come with it. Written by the user,
-// as the actor given says who
+// Say validates and builds a user message draft keyed by room.UserEventID(client), defaulting empty thread to Thread.
 func Say(found room.Room, client string, from room.Actor, thread, text string, files []room.File) (room.Draft, error) {
 	id, err := room.UserEventID(client)
 	if err != nil {
@@ -21,17 +19,17 @@ func Say(found room.Room, client string, from room.Actor, thread, text string, f
 		thread = Thread
 	}
 	if !shaped(thread) {
-		return room.Draft{}, refused("%s is not a valid message thread. A thread name has up to %d letters, digits, dots, dashes, "+
-			"underscores and colons, starting with a letter or a digit.", strconv.Quote(thread), maxID)
+		return room.Draft{}, refused("%s is not a valid message thread. Thread names must start with a letter or digit and use up to %d "+
+			"letters, digits, dots, dashes, underscores, or colons.", strconv.Quote(thread), maxID)
 	}
 	text = strings.TrimSpace(text)
 	switch {
 	case !utf8.ValidString(text):
-		return room.Draft{}, refused("A message is text, and this one holds bytes that are none.")
+		return room.Draft{}, refused("Message text must be valid UTF-8.")
 	case text == "" && len(files) == 0:
-		return room.Draft{}, refused("A message has text, files or both.")
+		return room.Draft{}, refused("A message must include text, files, or both.")
 	case len(text) > MaxTextBytes:
-		return room.Draft{}, refused("A message has up to %s of text. Share a longer text as a file.", strs.Size(MaxTextBytes))
+		return room.Draft{}, refused("Message text is limited to %s. Share longer text as a file.", strs.Size(MaxTextBytes))
 	}
 	if from.Kind == "" {
 		from.Kind = room.ActorUser

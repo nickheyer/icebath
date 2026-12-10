@@ -12,8 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Binary of the package npx -y would run and the arguments after it, when npx already holds that package in the cache of the environment
-// the child runs with: the server then runs without a resident npm exec parent
+// npxCached resolves an already-cached npx package binary and remaining arguments so the server runs directly without npm exec.
 func npxCached(env map[string]string, args []string) (string, []string, bool) {
 	rest := args
 	for len(rest) > 0 && (rest[0] == "-y" || rest[0] == "--yes") {
@@ -79,8 +78,7 @@ func npxCached(env map[string]string, args []string) (string, []string, bool) {
 	return "", nil, false
 }
 
-// Cache folder npm uses with the environment: the one it names, otherwise the default under the home it gives, which on Windows is in its
-// local application data
+// npmCache returns the npm cache directory from npm_config_cache or the OS default location.
 func npmCache(env map[string]string) string {
 	for name, value := range env {
 		if strings.EqualFold(name, "npm_config_cache") && value != "" {
@@ -97,7 +95,7 @@ func npmCache(env map[string]string) string {
 	return filepath.Join(cmp.Or(env["HOME"], fsx.ExpandHome("~")), ".npm")
 }
 
-// Decodes a JSON file, a leading BOM dropped. false when it is missing or not JSON
+// readJSON decodes a JSON file after stripping any UTF-8 BOM, returning false if missing or invalid.
 func readJSON(path string, into any) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {

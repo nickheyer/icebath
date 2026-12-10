@@ -13,11 +13,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Id editors know the option by that says when the agent asks before it changes a file
+// Editor option ID for file edit approval policy.
 const editsOption = "edit_approval_policy"
 
-// Register registers the editor option for file edit approval: the user's editor choice of the session's mode, which the session saves
-// with its own settings.
+// registerAcp registers the ACP file edit approval option.
 func registerAcp(registry *acp.Registry) {
 	registry.Register(edits{host: registry.Host()})
 }
@@ -27,7 +26,7 @@ type edits struct {
 }
 
 func (e edits) Options(cfg *config.Config, session *sessionsv1.Session) []acp.Option {
-	// The editor receives the session's current and starting values in their written form
+	// Pass raw configured values for the session's current and default modes.
 	asking := acp.Option{ID: editsOption, Title: "Edits", Kind: acp.Mode,
 		Value: cast.ToString(sessions.Settings(cfg, session).Written(toolsconfig.EditApproval)),
 		Set: func(ctx context.Context, value string) (string, error) {
@@ -36,7 +35,7 @@ func (e edits) Options(cfg *config.Config, session *sessionsv1.Session) []acp.Op
 	for _, way := range toolsconfig.Edits() {
 		asking.Choices = append(asking.Choices, acp.Choice{Value: way.Value, Title: way.Title, About: way.About})
 	}
-	// An editor's session asks with the profile's starting mode, unless the session saved its own mode
+	// Use the profile's starting mode unless the session has an explicit override.
 	if own := sessions.OverridesOf(session); own == nil || own.Values[toolsconfig.EditApproval] == nil {
 		asking.Starts = cast.ToString(cfg.Written(acpconfig.Edits))
 	}

@@ -9,7 +9,7 @@ import (
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 )
 
-// Time as the proto carries it, unset for none
+// stamp converts t to a protobuf Timestamp, returning nil for zero values.
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -17,7 +17,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// What a room made here may be, with the limits the store and the policy keep
+// toLimits converts Limits and store constants into a CapabilitiesResponse proto.
 func toLimits(limits Limits) *roomsv1.CapabilitiesResponse {
 	return &roomsv1.CapabilitiesResponse{Authority: limits.Authority, LeastMembers: int32(limits.LeastMembers),
 		MostMembers: int32(limits.MostMembers), MaxRounds: int32(limits.Rounds), MaxMessages: int32(limits.Messages),
@@ -25,7 +25,7 @@ func toLimits(limits Limits) *roomsv1.CapabilitiesResponse {
 		MessageBytes: room.MaxMessageBytes, Profiles: limits.Profiles, NameChars: room.MaxName}
 }
 
-// The member as the screens show it, with how the room reaches it where it is of another icebath
+// toMember converts a room.Member and optional remote link state into a proto Member.
 func toMember(member room.Member, links map[string]room.Link) *roomsv1.Member {
 	out := &roomsv1.Member{Id: member.ID, Profile: member.Profile, Handle: member.Handle, Name: member.Name}
 	if member.Peer != nil {
@@ -37,7 +37,7 @@ func toMember(member room.Member, links map[string]room.Link) *roomsv1.Member {
 	return out
 }
 
-// Members a request seats, as the store takes them: one that names a peer is one to seat at that peer, as the profile there it names
+// fromMembers converts proto members for room creation, mapping peer entries to remote member specs.
 func fromMembers(members []*roomsv1.Member) []room.Member {
 	out := make([]room.Member, len(members))
 	for i, member := range members {
@@ -49,8 +49,7 @@ func fromMembers(members []*roomsv1.Member) []room.Member {
 	return out
 }
 
-// Members an edit of a room seats, as the store takes them: one that names a peer or the icebath it is of is a member of another
-// icebath, as the profile there it names. A member of another icebath the room seats is matched to its seat by the edit
+// fromRoster converts proto members for roster edits, preserving remote peer fields for matching existing seats.
 func fromRoster(members []*roomsv1.Member) []room.Member {
 	out := make([]room.Member, len(members))
 	for i, member := range members {
@@ -63,13 +62,13 @@ func fromRoster(members []*roomsv1.Member) []room.Member {
 	return out
 }
 
-// A share of a room as the screens show it
+// toShare converts a room.Share to its protobuf representation.
 func toShare(share room.Share) *roomsv1.Share {
 	return &roomsv1.Share{Peer: share.Peer, Profile: share.Profile, Pushed: share.Pushed, Removing: share.Removing, Error: share.Error,
 		Synced: stamp(share.Synced)}
 }
 
-// A record of the work of a room as the screens show it
+// toEvidence converts a room.Evidence record to its protobuf representation.
 func toEvidence(evidence room.Evidence) *roomsv1.Evidence {
 	out := &roomsv1.Evidence{Authority: evidence.Authority, Epoch: evidence.Epoch, Revision: evidence.Revision, Through: evidence.Through,
 		Captured: stamp(evidence.Captured), Partial: evidence.Partial, StopSeq: evidence.Stop.Seq, Stop: evidence.Stop.Cancel,
@@ -100,7 +99,7 @@ func toFiles(files []room.File) []*roomsv1.File {
 	return out
 }
 
-// Files a request lists, as the store takes them
+// fromFiles converts proto file descriptors to room.File slices.
 func fromFiles(files []*roomsv1.File) []room.File {
 	if len(files) == 0 {
 		return nil
@@ -112,8 +111,7 @@ func fromFiles(files []*roomsv1.File) []room.File {
 	return out
 }
 
-// The room with how its work stands: at a glance as a list gives it, or whole with its replies not over, the approvals they wait on, what
-// waits on the user and how its last discussion stands
+// toRoom converts a State to a proto Room, optionally including full task, approval, pending, and pause details.
 func toRoom(state State, whole bool) *roomsv1.Room {
 	found := state.Room
 	out := &roomsv1.Room{Id: found.ID, Name: found.Name, Members: make([]*roomsv1.Member, len(found.Members)), Authority: found.Authority,
@@ -131,8 +129,7 @@ func toRoom(state State, whole bool) *roomsv1.Room {
 	return out
 }
 
-// How the work of the room stands: whether some icebath runs it, works on it or is held up, what waits on the user and why its
-// preparation failed, with the replies, approvals, pending things and pause of a room read whole
+// toStatus converts State work metrics (and full details when whole is true) to a proto Status.
 func toStatus(state State, whole bool) *roomsv1.Status {
 	status := &roomsv1.Status{Running: state.Standing.Held, Working: state.Working(), Blocked: state.Blocked(), Stalled: state.Stall.Stalled,
 		Waiting: int32(state.Waiting()), Counts: make(map[string]int32, len(state.Standing.Counts)), Error: state.Stall.Error}
@@ -186,7 +183,7 @@ func toCoordinates(at room.Coordinates) *roomsv1.Coordinates {
 		Round: int32(at.Round), Task: at.Task, Turn: at.Turn}
 }
 
-// The event of the log with what it holds as the payload of its kind
+// toEvent converts a room.Event and its typed payload into a proto Event.
 func toEvent(event room.Event) *roomsv1.Event {
 	out := &roomsv1.Event{Room: event.Room, Seq: event.Seq, Id: event.ID, Kind: event.Kind(), Actor: toActor(event.Actor),
 		Epoch: event.Epoch, At: stamp(event.At)}
@@ -247,12 +244,12 @@ func toEvent(event room.Event) *roomsv1.Event {
 	return out
 }
 
-// The settings of a room as the screens show them
+// toSettings converts room.Settings to a proto ContextSet.
 func toSettings(settings room.Settings) *roomsv1.ContextSet {
 	return &roomsv1.ContextSet{Purpose: settings.Purpose, Notes: settings.Notes, Routing: settings.Routing, Lead: settings.Lead}
 }
 
-// The seats of a roster as an event that lists them shows them, without how the room reaches its members now
+// toSeats converts a historical member slice to proto Members without live link status.
 func toSeats(members []room.Member) []*roomsv1.Member {
 	out := make([]*roomsv1.Member, len(members))
 	for i, member := range members {
@@ -261,7 +258,7 @@ func toSeats(members []room.Member) []*roomsv1.Member {
 	return out
 }
 
-// A read of a log with where the next one starts
+// toLog converts a room.Page to a proto LogResponse.
 func toLog(page room.Page) *roomsv1.LogResponse {
 	out := &roomsv1.LogResponse{Events: make([]*roomsv1.Event, len(page.Events)), Cursor: page.Cursor, Latest: page.Latest,
 		More: page.More, Authority: page.Authority, Epoch: page.Epoch}
@@ -271,7 +268,7 @@ func toLog(page room.Page) *roomsv1.LogResponse {
 	return out
 }
 
-// What is left of a disbanded room, and how many replies its stop reached
+// toDisband converts a Tombstone and stopped reply count to a proto DisbandResponse.
 func toDisband(left room.Tombstone, stopped int) *roomsv1.DisbandResponse {
 	out := &roomsv1.DisbandResponse{Room: left.Room, Disbanded: stamp(left.Disbanded), Expired: left.Expired, Existed: left.Replayed,
 		Stopped: int32(stopped)}

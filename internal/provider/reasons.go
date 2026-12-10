@@ -5,55 +5,54 @@ import (
 	"strings"
 )
 
-// Reason is why a request failed, the one verdict every recovery reads: the same request again, a compressed context, another
-// credential or another model
+// Reason classifies why a request failed to guide retry, compression, account rotation, and model fallback.
 type Reason string
 
 const (
-	ReasonAuth               Reason = "auth"                                // a refused sign-in that a refresh or another credential may cure
-	ReasonAuthPermanent      Reason = "auth_permanent"                      // a sign-in still refused after a refresh
-	ReasonBilling            Reason = "billing"                             // the account is out of credit or its quota is spent
-	ReasonRateLimit          Reason = "rate_limit"                          // the provider is limiting requests for a while
-	ReasonUpstreamRateLimit  Reason = "upstream_rate_limit"                 // an aggregator's upstream limited the model, the key stays good
-	ReasonUpstreamBlocked    Reason = "upstream_blocked"                    // a firewall or proxy in front of the provider blocked the request
-	ReasonRegionBlocked      Reason = "region_blocked"                      // the provider does not serve the user's country or region
-	ReasonOverloaded         Reason = "overloaded"                          // the provider is overloaded
-	ReasonServerError        Reason = "server_error"                        // the provider had an internal error
-	ReasonTimeout            Reason = "timeout"                             // the connection failed or the answer took too long
-	ReasonCertificate        Reason = "ssl_cert_verification"               // the provider's certificate chain did not verify
-	ReasonContextOverflow    Reason = "context_overflow"                    // the request is over the model's context window
-	ReasonPayloadTooLarge    Reason = "payload_too_large"                   // the request body is over what the provider takes
-	ReasonImageTooLarge      Reason = "image_too_large"                     // a picture of the request is over the provider's limit for one
-	ReasonImageCorrupt       Reason = "image_corrupt"                       // the provider could not decode a picture of the request
-	ReasonModelNotFound      Reason = "model_not_found"                     // the provider has no such model
-	ReasonPolicyBlocked      Reason = "provider_policy_blocked"             // the provider's policy for the account blocked the request
-	ReasonDataPolicy         Reason = "data_policy_denied"                  // the session's content asks a data use no model there serves
-	ReasonContentPolicy      Reason = "content_policy_blocked"              // the provider's safety filter refused the prompt
-	ReasonGuardrail          Reason = "guardrail_blocked"                   // a guardrail the account set at the provider refused the request
-	ReasonEntitlement        Reason = "model_entitlement"                   // the account may not use the model, which another account may
-	ReasonIncomplete         Reason = "incomplete_response"                 // the model kept answering with reasoning alone
-	ReasonEmpty              Reason = "empty_response"                      // the provider sent back no reply at all
-	ReasonFormat             Reason = "format_error"                        // the provider refused the shape of the request
-	ReasonRoleAlternation    Reason = "role_alternation"                    // the model's template refused two messages in a row of one role
-	ReasonEncrypted          Reason = "invalid_encrypted_content"           // the provider refused a replayed encrypted reasoning item
-	ReasonToolMedia          Reason = "multimodal_tool_content_unsupported" // the provider refused pictures or parts in a tool result
-	ReasonReasoningMandatory Reason = "reasoning_mandatory"                 // the route refused reasoning off, or a reasoning field or level
-	ReasonReasoningConfig    Reason = "reasoning_configuration"             // the account's workspace refused the reasoning effort
-	ReasonThinkingSignature  Reason = "thinking_signature"                  // the provider refused the signature of a replayed thinking block
-	ReasonLongContextTier    Reason = "long_context_tier"                   // a long request the account's tier covers only with extra usage
-	ReasonLongContextBeta    Reason = "oauth_long_context_beta_forbidden"   // the sign-in may not ask for the long context beta
-	ReasonGrammar            Reason = "grammar_pattern"                     // a server's grammar refused a pattern or format in a tool schema
-	ReasonCancelled          Reason = "cancelled"                           // the request was cancelled
-	ReasonUnknown            Reason = "unknown"                             // nothing known about the failure decides a cure
+	ReasonAuth               Reason = "auth"                                // rejected credentials that a refresh or alternate account may fix
+	ReasonAuthPermanent      Reason = "auth_permanent"                      // credentials still rejected after refresh
+	ReasonBilling            Reason = "billing"                             // account is out of credit or quota
+	ReasonRateLimit          Reason = "rate_limit"                          // provider rate limit active
+	ReasonUpstreamRateLimit  Reason = "upstream_rate_limit"                 // upstream model rate-limited behind an aggregator while key remains valid
+	ReasonUpstreamBlocked    Reason = "upstream_blocked"                    // firewall or proxy in front of provider blocked the request
+	ReasonRegionBlocked      Reason = "region_blocked"                      // provider does not serve the user's country or region
+	ReasonOverloaded         Reason = "overloaded"                          // provider is temporarily overloaded
+	ReasonServerError        Reason = "server_error"                        // provider internal server error
+	ReasonTimeout            Reason = "timeout"                             // connection failed or response timed out
+	ReasonCertificate        Reason = "ssl_cert_verification"               // TLS certificate verification failed
+	ReasonContextOverflow    Reason = "context_overflow"                    // request exceeds the model context window
+	ReasonPayloadTooLarge    Reason = "payload_too_large"                   // request body exceeds provider payload size limit
+	ReasonImageTooLarge      Reason = "image_too_large"                     // request image exceeds provider image size limit
+	ReasonImageCorrupt       Reason = "image_corrupt"                       // provider could not decode a request image
+	ReasonModelNotFound      Reason = "model_not_found"                     // requested model does not exist on provider
+	ReasonPolicyBlocked      Reason = "provider_policy_blocked"             // provider account policy blocked the request
+	ReasonDataPolicy         Reason = "data_policy_denied"                  // no endpoint matches the session's data-use restrictions
+	ReasonContentPolicy      Reason = "content_policy_blocked"              // provider safety filter rejected the prompt
+	ReasonGuardrail          Reason = "guardrail_blocked"                   // account-configured provider guardrail blocked the request
+	ReasonEntitlement        Reason = "model_entitlement"                   // account missing entitlement for this model
+	ReasonIncomplete         Reason = "incomplete_response"                 // model produced reasoning only without a final reply
+	ReasonEmpty              Reason = "empty_response"                      // provider returned an empty response
+	ReasonFormat             Reason = "format_error"                        // provider rejected the request payload format
+	ReasonRoleAlternation    Reason = "role_alternation"                    // chat template rejected consecutive messages with the same role
+	ReasonEncrypted          Reason = "invalid_encrypted_content"           // provider rejected a replayed encrypted reasoning item
+	ReasonToolMedia          Reason = "multimodal_tool_content_unsupported" // provider rejected media parts inside a tool result
+	ReasonReasoningMandatory Reason = "reasoning_mandatory"                 // route rejected disabled reasoning or unsupported reasoning config
+	ReasonReasoningConfig    Reason = "reasoning_configuration"             // workspace rejected the requested reasoning effort
+	ReasonThinkingSignature  Reason = "thinking_signature"                  // provider rejected a replayed thinking block signature
+	ReasonLongContextTier    Reason = "long_context_tier"                   // long request requires extra tier usage
+	ReasonLongContextBeta    Reason = "oauth_long_context_beta_forbidden"   // OAuth credential cannot request the long-context beta
+	ReasonGrammar            Reason = "grammar_pattern"                     // server grammar rejected a tool schema pattern or format
+	ReasonCancelled          Reason = "cancelled"                           // request was cancelled
+	ReasonUnknown            Reason = "unknown"                             // unclassified failure
 )
 
-// MaxImageBytes is the largest image a request body may carry, counted in the characters of its data URL
+// MaxImageBytes is the maximum base64 data URL length allowed per image in a request body.
 const MaxImageBytes = 4 << 20
 
-// ImageTokens is the tokens one image costs a model before its provider's usage taught the price on the route
+// ImageTokens is the default token estimate per image before usage feedback calibrates the route.
 const ImageTokens = 1500
 
-// ImagePrice returns the tokens one image costs: the price learned for the route, ImageTokens while none is learned
+// ImagePrice returns learned if positive, or ImageTokens otherwise.
 func ImagePrice(learned int) int {
 	if learned > 0 {
 		return learned
@@ -61,7 +60,7 @@ func ImagePrice(learned int) int {
 	return ImageTokens
 }
 
-// The failure kind of each reason icebath knows
+// reasonKinds maps each Reason to its ErrorKind.
 var reasonKinds = map[Reason]ErrorKind{
 	ReasonAuth: ErrAuth, ReasonAuthPermanent: ErrAuth, ReasonBilling: ErrQuota,
 	ReasonRateLimit: ErrRateLimit, ReasonUpstreamRateLimit: ErrRateLimit, ReasonOverloaded: ErrServer, ReasonServerError: ErrServer,
@@ -77,7 +76,7 @@ var reasonKinds = map[Reason]ErrorKind{
 	ReasonCancelled: ErrUnknown, ReasonUnknown: ErrUnknown,
 }
 
-// Kind returns the failure kind of the reason, ErrUnknown for a reason icebath does not know
+// Kind returns the ErrorKind for r, or ErrUnknown if unrecognized.
 func (r Reason) Kind() ErrorKind {
 	if kind, ok := reasonKinds[r]; ok {
 		return kind
@@ -85,28 +84,27 @@ func (r Reason) Kind() ErrorKind {
 	return ErrUnknown
 }
 
-// Transient reports a reason the provider is expected back from: a timeout, an overload or an internal error
+// Transient reports whether r is a temporary failure (timeout, overload, or server error).
 func (r Reason) Transient() bool {
 	return r == ReasonTimeout || r == ReasonOverloaded || r == ReasonServerError
 }
 
-// PolicyRefusal reports a refusal of the request's content or data use, which no resend, stripped field or quota reading changes
+// PolicyRefusal reports whether r is a content or data-use policy rejection.
 func (r Reason) PolicyRefusal() bool {
 	return r == ReasonDataPolicy || r == ReasonContentPolicy || r == ReasonGuardrail
 }
 
-// Pressure reports a reason that shrinking the request cures: a compressed context or a smaller window
+// Pressure reports whether r is caused by request or context size pressure.
 func (r Reason) Pressure() bool {
 	return r == ReasonContextOverflow || r == ReasonPayloadTooLarge || r == ReasonLongContextTier
 }
 
-// Backs reports a reason the retry loop keeps retrying with backoff before any fallback, even when the verdict also asks for one
+// Backs reports whether the retry loop should back off and retry r before falling back.
 func (r Reason) Backs() bool {
 	return r.Pressure() || r == ReasonRateLimit || r == ReasonUpstreamRateLimit || r == ReasonOverloaded || r == ReasonThinkingSignature
 }
 
-// KnownReason returns the reason a text names, read without case or the blank space around it. false, with an empty reason, when the text
-// names no reason icebath knows
+// KnownReason parses s into a known Reason (case-insensitive), or returns false if unknown.
 func KnownReason(s string) (Reason, bool) {
 	reason := Reason(strings.ToLower(strings.TrimSpace(s)))
 	if _, ok := reasonKinds[reason]; !ok {
@@ -115,7 +113,7 @@ func KnownReason(s string) (Reason, bool) {
 	return reason, true
 }
 
-// DataPolicy reports whether the error is a failure the provider refused for the data use the session's content asks
+// DataPolicy reports whether err is a ReasonDataPolicy APIError.
 func DataPolicy(err error) bool {
 	failure, ok := errors.AsType[*APIError](err)
 	return ok && failure.Reason == ReasonDataPolicy

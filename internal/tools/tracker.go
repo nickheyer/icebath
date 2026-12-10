@@ -8,17 +8,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registrant whose tools keep what sessions read and wrote, such as the file tools: what tells an agent that a subagent changed files it
-// had read
+// Tracker is implemented by registrants that record per-session file reads and writes (for detecting external or subagent edits).
 type Tracker interface {
-	// Paths the session read whole or in part, sorted
+	// KnownReads returns sorted file paths read (in full or in part) during session.
 	KnownReads(cfg *config.Config, session string) []string
-	// Paths among those given, every path for nil, that a session other than the one left out wrote since the time, by the session that
-	// wrote each last, sorted
+	// WritesSince returns paths from paths (or all paths if nil) modified after since by sessions other than exclude,
+	// keyed by the last writing session with sorted path slices.
 	WritesSince(cfg *config.Config, exclude string, since time.Time, paths []string) map[string][]string
 }
 
-// Paths the session read through the registrants that keep track, sorted, each once
+// KnownReads returns sorted deduplicated file paths read in session across all registered Trackers.
 func (r *Registry) KnownReads(cfg *config.Config, session string) []string {
 	seen := map[string]bool{}
 	for _, registrant := range r.registrants {
@@ -31,8 +30,7 @@ func (r *Registry) KnownReads(cfg *config.Config, session string) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// Paths among those given, every path for nil, that sessions besides the one left out wrote since the time, by session, as the
-// registrants that keep track saw them
+// WritesSince aggregates modified paths since since across all registered Trackers, keyed by writing session.
 func (r *Registry) WritesSince(cfg *config.Config, exclude string, since time.Time, paths []string) map[string][]string {
 	out := map[string][]string{}
 	for _, registrant := range r.registrants {

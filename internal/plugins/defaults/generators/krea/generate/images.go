@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// imageTakes returns what the model in use takes, as its schema states: the pictures it edits or styles on, its creative controls and its
-// own arguments, and the factors Krea's image enhancer takes.
+// imageTakes returns supported edit capabilities, controls, arguments, and upscale factors from the active model schema.
 func imageTakes(cfg *config.Config) generation.ImageTakes {
 	ctx, cancel := context.WithTimeout(context.Background(), takesWait)
 	defer cancel()
@@ -45,7 +44,7 @@ func imageTakes(cfg *config.Config) generation.ImageTakes {
 	return takes
 }
 
-// draw submits, waits for, optionally enhances and keeps one Krea picture.
+// draw generates an image via Krea, optionally upscales it, and saves the result locally.
 func draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	prompt, aspect := strings.TrimSpace(request.Prompt), generation.Aspect(request.Aspect)
@@ -54,8 +53,8 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 	}
 	token := key(cfg)
 	if token == "" {
-		return generation.Call{Provider: kreaconfig.Name, Aspect: aspect}.Fail("KREA_API_KEY not set. The user gets a key at "+kreaconfig.KeyLink+
-			" and sets it with /images.", "auth_required")
+		return generation.Call{Provider: kreaconfig.Name, Aspect: aspect}.Fail("KREA_API_KEY is not set. Create a key at "+kreaconfig.KeyLink+
+			" and configure it with /images.", "auth_required")
 	}
 	call := generation.Call{Provider: kreaconfig.Name, Model: request.Model, Prompt: prompt, Aspect: aspect}
 	m, err := chosenModel(ctx, cfg, generation.Image, request.Model)
@@ -66,11 +65,11 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 	in := shape.Read(m.Schema)
 	sources := strs.Unique(request.Sources(-1))
 	if len(sources) > 0 && in.Known() && !in.Edits() {
-		return call.Fail(fmt.Sprintf("%s does not take images. Leave out image_url for text-to-image, or the user picks a Krea model that edits "+
+		return call.Fail(fmt.Sprintf("%s does not accept input images. Omit image_url for text-to-image, or select an image-editing Krea model "+
 			"with /images.", cmpText(m.Title, m.ID)), "modality_unsupported")
 	}
 	if len(sources) == 0 && in.Known() && !in.Fits(shape.Ask{Prompt: prompt, Shape: aspect}) {
-		return call.Fail(fmt.Sprintf("%s needs a source image. Pass image_url, or the user picks a Krea model that works from text with /images.",
+		return call.Fail(fmt.Sprintf("%s requires a source image. Provide image_url, or select a text-to-image Krea model with /images.",
 			cmpText(m.Title, m.ID)), "modality_unsupported")
 	}
 	most := len(sources)
@@ -113,12 +112,12 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 			found = enhanced
 			extra["upscaled"], extra["upscale_factor"], extra["upscale_endpoint"] = true, factor, enhancer
 		} else {
-			log.Warn().Msg("The Krea enhance pass failed, so the image comes back at its own resolution")
+			log.Warn().Msg("Krea enhance pass failed, returning image at original resolution")
 		}
 	}
 	path, err := job.Download(ctx, generation.Image, found, generation.Fetch{Prefix: "krea_" + m.ID, Origin: kreaconfig.BaseURL})
 	if err != nil {
-		log.Warn().Msgf("The Krea image URL %s could not be cached (%s), so the bare URL is used", found, err)
+		log.Warn().Msgf("Failed to cache Krea image URL %s (%s), returning raw URL", found, err)
 		path = found
 	}
 	for _, name := range []string{in.Aspect(), in.Resolution()} {
@@ -136,7 +135,7 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 	return call.Made(path, modality, extra)
 }
 
-// upscaling reports whether the picture is enhanced: the call's choice, otherwise the image_gen.krea.upscale setting.
+// upscaling reports whether to run the enhancer, preferring the request flag over the config setting.
 func upscaling(cfg *config.Config, asked *bool) bool {
 	if asked != nil {
 		return *asked
@@ -144,28 +143,28 @@ func upscaling(cfg *config.Config, asked *bool) bool {
 	return cfg.GetString(kreaconfig.Upscale) == "true"
 }
 
-// upscaleImage enlarges a picture with Krea's image enhancer by the factor asked, and keeps the picture made in the cache.
+// upscaleImage enlarges an image using Krea's enhancer and saves the result locally.
 func upscaleImage(ctx context.Context, job *generation.Job, request generation.UpscaleRequest) generation.Result {
 	cfg := job.Config
 	call := generation.Call{Provider: kreaconfig.Name, Prompt: request.Prompt}
 	token := key(cfg)
 	if token == "" {
-		return call.Fail("KREA_API_KEY not set. The user gets a key at "+kreaconfig.KeyLink+" and sets it with /images.", "auth_required")
+		return call.Fail("KREA_API_KEY is not set. Create a key at "+kreaconfig.KeyLink+" and configure it with /images.", "auth_required")
 	}
 	images, why, kind := inline(job, []string{strings.TrimSpace(request.Image)})
 	if why != "" {
 		return call.Fail("Could not read source image: "+why, kind)
 	}
-	job.Report(-1, "Krea is upscaling the picture")
+	job.Report(-1, "Upscaling image with Krea")
 	found, enhancer, factor := enhance(ctx, cfg, token, generation.Image, images[0], strings.TrimSpace(request.Prompt), request.Factor)
 	call.Model = enhancer
 	if found == "" {
-		return call.Fail("Krea's enhancer did not return a picture. The log has the reason.", "api_error")
+		return call.Fail("Krea enhancer did not return an image. Check logs for details.", "api_error")
 	}
-	job.Report(100, "Krea upscaled the picture")
+	job.Report(100, "Krea image upscale complete")
 	path, err := job.Download(ctx, generation.Image, found, generation.Fetch{Prefix: "krea_upscaled", Origin: kreaconfig.BaseURL})
 	if err != nil {
-		log.Warn().Msgf("The Krea image URL %s could not be cached (%s), so the bare URL is used", found, err)
+		log.Warn().Msgf("Failed to cache Krea image URL %s (%s), returning raw URL", found, err)
 		path = found
 	}
 	return call.Made(path, "image", map[string]any{"upscaled": true, "upscale_factor": factor, "endpoint": enhancer, "url": found})

@@ -24,12 +24,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// usageBar is the cell width for a usage window bar
+// usageBar is the character width of rendered usage progress bars.
 const usageBar = 10
 
-// listing has what a provider models page knows: the models the provider lists, the details for each model, and why the provider has no
-// list. asked and answered count the readings requested and answered so far, so the page drops an answer that arrives after the answer
-// to a later reading. read counts the accepted answers, so the rows rebuild only after a new answer
+// listing holds fetched model metadata and sequencing state for a provider's Models page.
 type listing struct {
 	listed   []string
 	details  map[string]*providerv1.Model
@@ -41,9 +39,7 @@ type listing struct {
 	read     int
 }
 
-// offered has the last made rows for a provider's models page and their sources: the read provider, the list reading and the look. ids has
-// the models in their order, then an empty name for the row that asks for one, ticked has the ticked models, and cells and words have each
-// row's cells and the words a search reads.
+// offered caches built model rows and rendered cells for a provider's Models page.
 type offered struct {
 	ok     bool
 	entry  *providerv1.Provider
@@ -55,15 +51,12 @@ type offered struct {
 	words  []string
 }
 
-// chosen returns the provider models from the Models setting, which the model list offers. It drops the hidden provider marker, which
-// is not a model
+// chosen returns configured models for entry, omitting the NoModels sentinel.
 func chosen(entry *providerv1.Provider) []string {
 	return slices.DeleteFunc(slices.Clone(entry.GetModels()), func(model string) bool { return model == providerconfig.NoModels })
 }
 
-// models opens the provider models page: each listed model, with a tick when the model list offers it. When no model is ticked, the
-// model list offers every listed model. A provider without its own list accepts a typed model name. ctrl+r reads the list from the
-// provider again
+// models opens a provider's model selection page (ctrl+r refreshes the model list).
 func (p *providers) models(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	if p.find(name) == nil {
@@ -78,8 +71,7 @@ func (p *providers) models(name string) tea.Cmd {
 	}
 	l := &listing{details: map[string]*providerv1.Model{}}
 	var o offered
-	// rows rebuilds the model rows only after the provider or its list reading changes, and rebuilds the cells for another theme. It lists
-	// the models in display order, then the Other model row while the provider has no list, the reading failed, or the list is empty
+	// Rebuild model rows when provider state or listing changes, and re-render cells on theme change.
 	rows := func() [][]string {
 		entry, look := current(), p.kit.Env.Theme
 		if !o.ok || o.entry != entry || o.read != l.read {
@@ -128,7 +120,7 @@ func (p *providers) models(name string) tea.Cmd {
 	}
 	var list *cards.List
 	read := func(refresh bool) tea.Cmd {
-		note := p.hub.Busy("Fetching the models...")
+		note := p.hub.Busy("Fetching models...")
 		l.asked++
 		asked := l.asked
 		return tui.Async(func() func() tea.Cmd {
@@ -138,7 +130,7 @@ func (p *providers) models(name string) tea.Cmd {
 				details[detail.GetId()] = detail
 			}
 			return func() tea.Cmd {
-				// A later reading answered first, and its answer is newer
+				// Discard stale responses if a newer fetch already completed.
 				if asked < l.answered {
 					return nil
 				}
@@ -158,7 +150,7 @@ func (p *providers) models(name string) tea.Cmd {
 				}
 				switch {
 				case err != nil:
-					return tea.Batch(reload, p.hub.Fail("Couldn't load the model list. "+strs.Full(lang.Reason(err))))
+					return tea.Batch(reload, p.hub.Fail("Failed to load model list. "+strs.Full(lang.Reason(err))))
 				case refresh:
 					return tea.Batch(reload, p.hub.Done("Fetched "+strs.Count(len(l.listed), "model")+"."))
 				}
@@ -182,12 +174,12 @@ func (p *providers) models(name string) tea.Cmd {
 			return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: current().GetSection() + "." + providerconfig.Models,
 				Value: string(value)})
 		}, func(*configv1.SetResponse) tea.Cmd {
-			done := "The model list offers " + model + "."
+			done := "Model list now includes " + model + "."
 			switch {
 			case !on && len(picked) == 0:
-				done = "The model list offers every " + current().GetDisplayName() + " model again."
+				done = "Model list now shows all " + current().GetDisplayName() + " models."
 			case !on:
-				done = "The model list no longer offers " + model + "."
+				done = "Model list no longer includes " + model + "."
 			}
 			return tea.Batch(p.hub.Done(done), p.load(name), p.options.Load(nil))
 		})
@@ -203,7 +195,7 @@ func (p *providers) models(name string) tea.Cmd {
 			return []string{"Pick models to list, or leave all unticked to show every model."}
 		},
 		Columns: []render.Column{{}, {}, {}, {}, {Flex: 1}},
-		// rows returns the same rows until it rebuilds them, and the list treats the same rows as unchanged
+		// Return the cached slice when unchanged so the list skips redundant diffing.
 		Rows:  rows,
 		Words: func(i int) string { return o.words[i] },
 		Facts: func(i int) []render.Fact {
@@ -212,7 +204,7 @@ func (p *providers) models(name string) tea.Cmd {
 			}
 			return nil
 		},
-		// The reading shows in the foot, and a failed one in a toast
+		// Loading state renders in the footer and failures raise toasts.
 		Empty: func() string { return tui.Waiting(l.loaded, nil, "") },
 		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -242,7 +234,7 @@ func (p *providers) models(name string) tea.Cmd {
 	return tea.Batch(p.hub.Push(list), read(false))
 }
 
-// prices returns the model input and output prices per million tokens, or an empty string when the prices are unknown
+// prices formats input and output per-million-token prices, or empty if unknown.
 func prices(detail *providerv1.Model) string {
 	var parts []string
 	if said := models.PerMillion(detail.GetInputPrice()); said != "" {
@@ -254,8 +246,7 @@ func prices(detail *providerv1.Model) string {
 	return strings.Join(parts, " · ")
 }
 
-// modelFacts returns a model's labeled values as far as they are known, the same on every screen that shows a model: its context and
-// maximum output, its prices per million tokens, its abilities, its reasoning efforts, and its note.
+// modelFacts returns labeled facts for detail (context, max output, pricing, abilities, reasoning, and notes).
 func modelFacts(detail *providerv1.Model) []render.Fact {
 	if detail == nil {
 		return nil
@@ -292,7 +283,7 @@ func modelFacts(detail *providerv1.Model) []render.Fact {
 		{Label: "Reasoning", Value: reasoning}, {Label: "Note", Value: detail.GetNote()}}
 }
 
-// glance returns the first usage window with a used share in a few words: the window label, a bar and the used percentage
+// glance formats the first usage window with a percentage bar for summary views.
 func glance(reading *providerv1.AccountUsage) string {
 	for _, window := range reading.GetWindows() {
 		if window.Used != nil {
@@ -303,7 +294,7 @@ func glance(reading *providerv1.AccountUsage) string {
 	return ""
 }
 
-// resetWords returns when a usage window resets, in words.
+// resetWords formats a usage window's reset time.
 func resetWords(at time.Time) string {
 	if time.Until(at) <= time.Minute {
 		return "Resets soon"
@@ -311,8 +302,7 @@ func resetWords(at time.Time) string {
 	return "Resets " + left(at) + " (" + provider.Clock(at) + ")"
 }
 
-// usage opens the usage page for the provider's account in use: one row per usage window with its bar and reset time. ctrl+r fetches the
-// usage again.
+// usage opens the usage page for the provider's active account (ctrl+r refreshes).
 func (p *providers) usage(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	if p.find(name) == nil {
@@ -321,20 +311,20 @@ func (p *providers) usage(name string) tea.Cmd {
 	var reading *providerv1.AccountUsage
 	var failed error
 	loaded := false
-	// Readings asked for and answered so far, so an answer that comes after a later one is dropped
+	// Sequence async usage reads so stale responses are ignored.
 	asked, answered := 0, 0
 	var list *cards.List
 	read := func(again bool) tea.Cmd {
 		note := 0
 		if again {
-			note = p.hub.Busy("Fetching the usage...")
+			note = p.hub.Busy("Fetching usage...")
 		}
 		asked++
 		at := asked
 		return tui.Async(func() func() tea.Cmd {
 			response, err := p.service.Usage(p.kit.Env.Ctx, &providerv1.UsageRequest{Profile: p.profile, Provider: name})
 			return func() tea.Cmd {
-				// A later reading answered first, and its answer is newer
+				// Discard stale responses if a newer fetch already completed.
 				if at < answered {
 					return nil
 				}
@@ -345,7 +335,7 @@ func (p *providers) usage(name string) tea.Cmd {
 					p.hub.Over(note)
 				}
 				if err != nil {
-					return p.hub.Fail("The usage could not be fetched. " + strs.Full(lang.Reason(err)))
+					return p.hub.Fail("Failed to fetch usage. " + strs.Full(lang.Reason(err)))
 				}
 				return nil
 			}
@@ -356,7 +346,7 @@ func (p *providers) usage(name string) tea.Cmd {
 		Glyph:   t.Glyphs.Models,
 		Key:     "providers:" + name + ":usage",
 		Context: cards.HubContext,
-		// The plan shows in the frame's trailer and the provider's notes under each window, so no row moves when the usage is fetched again
+		// Render plan in frame status and notes in detail to keep row layout stable across refreshes.
 		Status:  func() string { return reading.GetPlan() },
 		Columns: []render.Column{{}, {}, {}, {Flex: 1}},
 		Rows: func() [][]string {

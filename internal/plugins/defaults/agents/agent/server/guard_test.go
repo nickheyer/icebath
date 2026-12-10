@@ -12,8 +12,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// salvageEngine is the rig's engine that can shrink a compaction that came out larger than what it replaces: it answers each ask with the
-// messages given and keeps the budget it was asked to shrink under
+// salvageEngine is a mock compaction engine that records Salvage budget arguments and returns canned output.
 type salvageEngine struct {
 	*occupancyEngine
 	out     []*sessionsv1.Message
@@ -28,19 +27,17 @@ func (e *salvageEngine) Salvage(_, _ []*sessionsv1.Message, budget int) []*sessi
 	return e.out
 }
 
-// asked returns the budgets the engine was asked to shrink under
+// asked returns the budgets passed to Salvage.
 func (e *salvageEngine) asked() []int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]int(nil), e.budgets...)
 }
 
-// guardReply is the newest reply of the transcript guardRig stores, which the user was shown last
+// guardReply is the latest assistant message stored by guardRig.
 var guardReply = strings.Repeat("The second dashboard shows the queue draining after the restart. ", 6)
 
-// guardRig returns the occupancy rig whose session stores two questions, each with two pictures, and their replies, its turn bound on the
-// route once the route learned the price given, none for 0. It returns the rough size of the stored messages at the default price and at
-// the price learned, and the session's history
+// guardRig creates an occupancyRig with two image-bearing turns and optionally teaches a custom per-image token cost.
 func guardRig(t *testing.T, learned int) (*occupancyRig, []*sessionsv1.Message) {
 	t.Helper()
 	o := newOccupancyRig(t)
@@ -55,54 +52,49 @@ func guardRig(t *testing.T, learned int) (*occupancyRig, []*sessionsv1.Message) 
 	}
 	if learned > 0 {
 		if got := o.learn(t, learned); got != learned {
-			t.Fatalf("the first observation of %d tokens an image was learned as %d", learned, got)
+			t.Fatalf("learned image cost = %d, want %d", got, learned)
 		}
 	}
 	o.step(t)
 	return o, o.history(t)
 }
 
-// paddedSummary returns a summary message of the user whose rough size with the messages after it, priced at the image price, is the
-// target, or as near above it as the summary's label allows
+// paddedSummary builds a user summary message sized so its estimated token count with after reaches target.
 func paddedSummary(target, image int, after ...*sessionsv1.Message) *sessionsv1.Message {
 	label := "Summary of the dashboards so far: "
 	base := contexts.Estimate(append([]*sessionsv1.Message{shown(sessionsv1.Role_ROLE_USER, label, 0)}, after...), image, nil)
 	return shown(sessionsv1.Role_ROLE_USER, label+strings.Repeat("x", 4*max(target-base, 0)), 0)
 }
 
-// compressBeside runs a compaction of the rig's session beside its work on the engine given, and returns how it came out
+// compressBeside runs a background compaction pass on the rig using engine.
 func (o *occupancyRig) compressBeside(t *testing.T, engine contexts.Engine) compressed {
 	t.Helper()
 	env := o.step(t)
 	out, err := o.a.compress(t.Context(), o.r, o.settings, env, engine, compressing{trigger: "cleanup", beside: true, idle: time.Minute,
 		ceiling: time.Minute})
 	if err != nil {
-		t.Fatalf("the compaction returned %v", err)
+		t.Fatalf("compress failed: %v", err)
 	}
 	return out
 }
 
-// lastOutcome returns how the engine was told the newest compaction was settled
+// lastOutcome returns the final Outcome reported to e.
 func lastOutcome(t *testing.T, e *scriptedEngine) contexts.Outcome {
 	t.Helper()
 	outcomes := e.outcomes()
 	if len(outcomes) == 0 {
-		t.Fatal("the engine was never told how the compaction was settled")
+		t.Fatal("no compaction outcome recorded")
 	}
 	return outcomes[len(outcomes)-1]
 }
 
-// A compaction that drops the pictures and adds text is weighed against the transcript at the price an image costs on the route as its
-// provider's usage taught: stored where each picture costs more than the default though at the default it would grow, and refused as
-// would_grow where each costs less though at the default it would shrink. The size it is settled with carries that one price (owner's
-// item 4: the would-grow guard priced with the learned price; upstream image_token_cost read by every estimate of the compression, and the
-// would-grow refusal of compress_context, agent/conversation_compression.py)
+// Verify that the would-grow compaction guard prices images using the learned per-route token cost.
 func TestTheWouldGrowGuardWeighsPicturesAtTheLearnedPrice(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		learned int
-		// The summary is sized half way between the transcript's size at these two prices
+		// Summary size is targeted halfway between the transcript estimate at these two image costs.
 		low, high int
 		stored    bool
 	}{
@@ -123,7 +115,7 @@ func TestTheWouldGrowGuardWeighsPicturesAtTheLearnedPrice(t *testing.T) {
 			}
 			out := o.compressBeside(t, o.engine)
 			if out.stored != c.stored || (!c.stored && out.reason != "refused") {
-				t.Fatalf("a summary of %d tokens over a transcript of %d at %d tokens an image came to %q, stored %v", contexts.Estimate(list, price, nil),
+				t.Fatalf("summary=%d tokens vs transcript=%d tokens at %d/image: reason=%q stored=%v", contexts.Estimate(list, price, nil),
 					contexts.Estimate(history, price, nil), price, out.reason, out.stored)
 			}
 			outcome := lastOutcome(t, o.engine.scriptedEngine)
@@ -132,19 +124,16 @@ func TestTheWouldGrowGuardWeighsPicturesAtTheLearnedPrice(t *testing.T) {
 				want = contexts.Outcome{Stored: true, Size: contexts.Sized{Tokens: contexts.Estimate(list, price, nil), Image: price}}
 			}
 			if outcome != want {
-				t.Errorf("the compaction was settled as %+v, not %+v", outcome, want)
+				t.Errorf("compaction outcome = %+v, want %+v", outcome, want)
 			}
 			if held := o.history(t); c.stored == (len(held) == len(history)) {
-				t.Errorf("the session holds %d messages after a compaction that stored %v", len(held), c.stored)
+				t.Errorf("history len = %d after stored=%v", len(held), c.stored)
 			}
 		})
 	}
 }
 
-// A compaction that came out larger than the transcript is handed to the engine to shrink under the transcript's size at the learned price,
-// and what it shrank to is weighed at that same price: kept where each picture costs more than the default, refused at the default price
-// where the same messages would not shrink the transcript (owner's item 4: the salvage guard priced with the learned price; upstream
-// _salvage_compressed_transcript, agent/conversation_compression.py, one estimator for the budget and the candidate)
+// Verify that compaction salvage budgets and checks use the learned image token cost.
 func TestTheSalvageIsBudgetedAndWeighedAtTheLearnedPrice(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -169,11 +158,10 @@ func TestTheSalvageIsBudgetedAndWeighedAtTheLearnedPrice(t *testing.T) {
 			engine := &salvageEngine{occupancyEngine: o.engine, out: salvaged}
 			out := o.compressBeside(t, engine)
 			if out.stored != c.stored || (!c.stored && out.reason != "refused") {
-				t.Fatalf("the salvaged compaction came to %q, stored %v", out.reason, out.stored)
+				t.Fatalf("salvaged compaction: reason=%q stored=%v", out.reason, out.stored)
 			}
 			if budgets, want := engine.asked(), contexts.Estimate(history, price, nil); len(budgets) != 1 || budgets[0] != want {
-				t.Errorf("the engine was asked to shrink the compaction under %v, not once under the transcript's %d tokens at %d an image",
-					budgets, want, price)
+				t.Errorf("salvage budgets = %v, want [%d] (at %d/image)", budgets, want, price)
 			}
 			outcome := lastOutcome(t, o.engine.scriptedEngine)
 			want := contexts.Outcome{Refused: true}
@@ -181,17 +169,13 @@ func TestTheSalvageIsBudgetedAndWeighedAtTheLearnedPrice(t *testing.T) {
 				want = contexts.Outcome{Stored: true, Size: contexts.Sized{Tokens: contexts.Estimate(salvaged, price, nil), Image: price}}
 			}
 			if outcome != want {
-				t.Errorf("the compaction was settled as %+v, not %+v", outcome, want)
+				t.Errorf("compaction outcome = %+v, want %+v", outcome, want)
 			}
 		})
 	}
 }
 
-// The newest reply the user was shown, which the engine folded away, is put back after the summary unless it would stop the compaction
-// shrinking the transcript, weighed at the learned price: with dearer pictures learned the pictures the summary dropped leave room for it,
-// and at the default price the same summary has none, so the reply stays out and the summary is stored alone (owner's item 4: keepReply
-// priced with the learned price; upstream _reinsert_last_assistant_reply, agent/conversation_compression.py, "would stop this compaction
-// from shrinking the transcript")
+// Verify that keepReply reinserts the latest assistant reply only when it fits within the learned-price compaction savings.
 func TestTheNewestReplyIsPutBackWhereTheLearnedPriceLeavesRoom(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -212,7 +196,7 @@ func TestTheNewestReplyIsPutBackWhereTheLearnedPriceLeavesRoom(t *testing.T) {
 				return &contexts.Result{Messages: []*sessionsv1.Message{alone}}, nil
 			}
 			if out := o.compressBeside(t, o.engine); !out.stored {
-				t.Fatalf("the compaction came to %q, not stored", out.reason)
+				t.Fatalf("compaction failed with reason %q, want stored", out.reason)
 			}
 			held := o.history(t)
 			kept := false
@@ -222,8 +206,7 @@ func TestTheNewestReplyIsPutBackWhereTheLearnedPriceLeavesRoom(t *testing.T) {
 				}
 			}
 			if kept != c.kept {
-				t.Errorf("at %d tokens an image the stored compaction keeps the newest reply: %v, not %v", provider.ImagePrice(c.learned), kept,
-					c.kept)
+				t.Errorf("at %d tokens/image kept=%v, want %v", provider.ImagePrice(c.learned), kept, c.kept)
 			}
 		})
 	}

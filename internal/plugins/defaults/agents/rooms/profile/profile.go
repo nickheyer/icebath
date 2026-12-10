@@ -13,10 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The rooms as profiles come and go: a profile a room seats is not deleted from under the room, a renamed one keeps its seats and its
-// place among the profiles a new room may seat under its new name, and a deleted one leaves that list. The rooms are shared by every
-// profile, so none of this lies in the profile's folder. The replies of a profile's members end through the runner host, whose registrant
-// the runtime is
+// registrant enforces room constraints when profiles are deleted or renamed and cleans up remote room seats and config entries.
 type registrant struct {
 	config *config.Config
 	store  *room.Store
@@ -26,13 +23,12 @@ func Register(registry *profile.Registry, cfg *config.Config, store *room.Store)
 	registry.Register(registrant{config: cfg, store: store})
 }
 
-// Names the rooms that seat the profile, which a delete would leave with a member nothing answers for. Rooms that can't be read keep the
-// profile too, as a delete is for good and a room that seats it may be among them
+// Needs returns a blocking reason if name is seated in any room, shared with peers, or if rooms cannot be read.
 func (r registrant) Needs(name string) string {
 	ctx := context.Background()
 	seating, err := r.store.Seating(ctx, name)
 	if err != nil {
-		return fmt.Sprintf("The rooms could not be read, so a room may still seat the profile %s. %s", name, strs.Sentence(err.Error()))
+		return fmt.Sprintf("Rooms could not be read, so a room may still use profile %s. %s", name, strs.Sentence(err.Error()))
 	}
 	if len(seating) == 0 {
 		return r.shared(ctx, name)
@@ -46,18 +42,18 @@ func (r registrant) Needs(name string) string {
 		names = append(names, called)
 	}
 	if len(names) == 1 {
-		return fmt.Sprintf("The profile %s, or one of its peers, is a member in the room %s. Disband the room in /rooms, then delete the "+
+		return fmt.Sprintf("Profile %s, or one of its peers, is a member of room %s. Disband the room in /rooms, then delete the "+
 			"profile.", name, names[0])
 	}
-	return fmt.Sprintf("The profile %s, or one of its peers, is a member in the rooms %s. Disband them in /rooms, then delete the profile.",
+	return fmt.Sprintf("Profile %s, or one of its peers, is a member of rooms %s. Disband them in /rooms, then delete the profile.",
 		name, strs.And(names))
 }
 
-// Names the rooms shared with peers through the profile, which its peers go with: the rooms would no longer reach them
+// shared returns a blocking reason if any room is shared with peers through profile name.
 func (r registrant) shared(ctx context.Context, name string) string {
 	shares, err := r.store.Shares(ctx, "")
 	if err != nil {
-		return fmt.Sprintf("The rooms could not be read, so a room may still be shared through the profile %s. %s", name,
+		return fmt.Sprintf("Rooms could not be read, so a room may still be shared through profile %s. %s", name,
 			strs.Sentence(err.Error()))
 	}
 	var rooms []string
@@ -69,12 +65,11 @@ func (r registrant) shared(ctx context.Context, name string) string {
 	if len(rooms) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Rooms are shared through the profile %s with its peers: %s. Unshare them in /rooms, then delete the profile.", name,
+	return fmt.Sprintf("Rooms are shared through profile %s with peers: %s. Unshare them in /rooms, then delete the profile.", name,
 		strs.And(rooms))
 }
 
-// Takes the profile out of the profiles a new room may seat, and hands back the seats it held in rooms of other icebaths, which have
-// nothing of it to reach any more. No room seats it by then, as a profile a room seats is not deleted
+// Delete removes name from allowed room profiles and revokes its remote room seats.
 func (r registrant) Delete(name string) error {
 	var errs []error
 	if _, err := r.store.Unseat(context.Background(), name); err != nil {
@@ -86,9 +81,7 @@ func (r registrant) Delete(name string) error {
 	return errors.Join(errs...)
 }
 
-// Gives the new name to the profile's seat in every room, to the members it seated through its peers, to the rooms it shares with them
-// and to its place among the profiles a new room may seat, saying how many rooms seat it. The seats it held in rooms of other icebaths
-// are handed back, as those icebaths reach it at its old name: they seat it again once their peer names it under the new one
+// Move updates room seats, shared rooms, and allowed room profiles to renamed, and revokes remote room seats under the old name.
 func (r registrant) Move(old, renamed string) ([]string, error) {
 	ctx := context.Background()
 	var errs []error
@@ -98,18 +91,18 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 		errs = append(errs, &profile.StoreError{Store: "the rooms", Err: err})
 	}
 	if seats > 0 {
-		lines = append(lines, "Moved its seat in "+strs.Count(seats, "room")+" to the new name.")
+		lines = append(lines, "Updated seat in "+strs.Count(seats, "room")+" to the new profile name.")
 	}
 	if shares, err := r.store.Reshare(ctx, old, renamed); err != nil {
 		errs = append(errs, &profile.StoreError{Store: "the rooms", Err: err})
 	} else if shares > 0 {
-		lines = append(lines, "Moved "+strs.Count(shares, "room")+" it shares with its peers to the new name.")
+		lines = append(lines, "Updated "+strs.Count(shares, "room")+" shared with peers to the new profile name.")
 	}
 	if gone, err := r.store.Unseat(ctx, old); err != nil {
 		errs = append(errs, &profile.StoreError{Store: "the rooms", Err: err})
 	} else if gone > 0 {
-		lines = append(lines, "Gave up its seat in "+strs.Count(gone, "room")+" on other icebaths, which know it by its old name. They "+
-			"seat it again when their peer setting uses "+renamed+".")
+		lines = append(lines, "Released seat in "+strs.Count(gone, "room")+" on remote icebaths that know it by its old name. "+
+			"They will re-seat it once their peer setting uses "+renamed+".")
 	}
 	if err := settle(r.config, old, renamed); err != nil {
 		errs = append(errs, &profile.StoreError{Store: "the room settings", Err: err})
@@ -117,9 +110,7 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 	return lines, errors.Join(errs...)
 }
 
-// Puts the new name, or none for a profile deleted, in the place of the profile among the profiles a new room may seat. A deleted profile
-// that was the only one named stays, as a list that names none lets a room seat every profile. The setting is changed as it is written: a
-// profile named by a reference to a variable is the variable's to change, so the reference stays as it is written
+// settle replaces or removes name in roomsconfig.Profiles, preserving a single-entry list on delete and leaving env-var references untouched.
 func settle(cfg *config.Config, name, renamed string) error {
 	kept, named := cfg.Replaced(roomsconfig.Profiles, name, renamed)
 	if !named || len(kept) == 0 {

@@ -22,58 +22,53 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Triggers of a compression as its record names them, where the agent names them otherwise
+// attemptTriggers maps internal compaction trigger names to telemetry names.
 var attemptTriggers = map[string]string{"preflight": "turn_start_threshold", cleanupTrigger: "gateway_hygiene"}
 
-// Classes that only restate how an attempt ended, which the engine's record names more closely: a summary that changed nothing, and one
-// that failed. The engine's own class of the attempt stays in its record over them
+// genericAborts lists fallback failure classes overridden by more specific engine classifications.
 var genericAborts = map[string]bool{"no_progress": true, "summary_generation_aborted": true}
 
-// Fields of an attempt record that describe what the attempt would have stored, left out of one that stored nothing
+// candidateEffect lists telemetry payload fields omitted when no history rewrite occurred.
 var candidateEffect = []string{"messages_after", "tokens_after", "tokens_reclaimed", "items_dropped"}
 
-// One attempt to compress a session's messages, from the moment compress takes it up, as its record names it
+// attemptLog tracks telemetry state for a single context compaction attempt.
 type attemptLog struct {
 	started time.Time
-	// The attempt's own id until the engine names the one it summarized under, its trigger as the record names it, why the provider refused
-	// the request it makes room for, and the main model with its window and the request's size as last measured
+	// Seed record containing initial attempt ID, trigger, overflow reason, and model context limits.
 	seed contexts.Record
-	// Session the attempt began in
+	// Target session ID.
 	session string
 	manual  bool
 	focus   bool
-	// hooks.RouteOwn, or hooks.RouteHeld for a route whose provider keeps the conversation itself
+	// hooks.RouteOwn, or hooks.RouteHeld for provider-managed threads.
 	route string
-	// Tokens each picture costs as the provider's usage taught when the attempt began, else the default, which the stored effect is
-	// measured with
+	// Image token cost used for size estimates.
 	image int
-	// What the reasoning of the stored messages replays on the run's wire, which the stored effect is measured with as every other record
-	// of a rewrite measures it
+	// Reasoning replay mode used for size estimates.
 	replay replays
-	// Engine the attempt runs on, whose trigger and count of summaries its record carries. nil for none
+	// Context engine for the attempt (nil if none).
 	engine contexts.Engine
-	// The attempt's record was logged, so the exit that raised after it logs none
+	// True after the attempt telemetry has been emitted.
 	logged bool
 }
 
-// How one attempt ended, for its record
+// attemptEnd captures the compaction attempt outcome and before/after messages.
 type attemptEnd struct {
-	// committed, aborted, blocked or skipped; how its result was stored (not_applicable, in_place_committed, rotated_committed,
-	// failed_not_indexed or aborted); and why it was not stored, empty when the engine's own class of it stands
+	// Outcome status, split status, and optional failure class override.
 	status, split, failure string
-	// What the engine came to, nil when it never ran or was given up
+	// Engine result, or nil if the attempt did not run or failed.
 	result *contexts.Result
-	// The messages before and after an attempt that rewrote what the model reads next, nil for one that did not
+	// Messages before and after compaction when history was rewritten.
 	before, after []*sessionsv1.Message
-	// Whether the attempt rewrote what the model reads next, nil where that was never in question
+	// Whether history was rewritten (nil if not applicable).
 	rewritten *bool
-	// Time it spent storing its result, nil when it never began to
+	// Duration spent committing the compaction result.
 	commit *time.Duration
-	// Holder of the lock another compression held the session with, empty when none was read
+	// Holder of a conflicting compaction lock, if any.
 	holder string
 }
 
-// beginAttempt opens the record of one attempt to compress the session the env names, as compress takes it up
+// beginAttempt creates an attemptLog for a compaction attempt.
 func (a *Agent) beginAttempt(env *contexts.Env, engine contexts.Engine, ask compressing) *attemptLog {
 	route := hooks.RouteOwn
 	if a.transports.Holds(env.Route) {
@@ -95,15 +90,12 @@ func newAttempt(env *contexts.Env, engine contexts.Engine, ask compressing, rout
 			MainModel: env.Route.Model, Window: env.Window, Estimated: ask.tokens}}
 }
 
-// again starts the record of the next try within the same compression, such as a retry on another route after one was given up: a new id
-// and start, and nothing logged of it yet
+// again resets attempt ID, start time, and logged flag for a retry within the same compaction.
 func (att *attemptLog) again() {
 	att.seed.Attempt, att.started, att.logged = strs.Random(16), time.Now(), false
 }
 
-// The content free record of the attempt as the log line and its event carry it: the seed, the engine's own record of the attempt when it
-// ran, how it ended, and for one that rewrote what the model reads next, what it stored, measured roughly like what it replaced. threshold
-// is the engine's trigger, 0 when not known
+// record builds the content-free telemetry payload for the compaction attempt.
 func (att *attemptLog) record(end attemptEnd, threshold int) map[string]any {
 	seed := att.seed
 	payload := map[string]any{"event": "compression_attempt", "route": att.route, "attempt_id": seed.Attempt, "session_id": att.session,
@@ -140,7 +132,7 @@ func (att *attemptLog) record(end attemptEnd, threshold int) map[string]any {
 		payload["prompt_build_ms"], payload["time_to_first_progress_ms"] = millisOf(rec.PromptBuild), millisOf(rec.FirstProgress)
 		payload["summary_generation_ms"], payload["commit_ms"] = millisOf(rec.Generation), millisOf(rec.Commit)
 		payload["fallback_used"] = rec.Fallback || result.Fallback || result.AuxModel != ""
-		// The record of an attempt the engine ran holds every key of the summary's figures, null for one it did not reach
+		// Ensure summary telemetry fields exist as null when the engine ran.
 		for _, key := range []string{"protected_head_tokens", "middle_window_tokens", "protected_tail_tokens", "summary_input_chars",
 			"summary_input_sampled_chars", "summary_input_omitted_chars", "summary_input_record_count", "summary_input_sampled_record_count",
 			"summary_input_elided_record_count", "messages_before", "messages_after", "tokens_before", "tokens_after", "tokens_reclaimed",
@@ -156,7 +148,7 @@ func (att *attemptLog) record(end attemptEnd, threshold int) map[string]any {
 		}
 		payload["method"] = cmp.Or(rec.Method, "none")
 		payload["items_dropped"] = cmp.Or(rec.Dropped, result.Dropped)
-		// What the summary would store, measured roughly, once it made one: the messages it read and kept, and what it pruned on the way
+		// Populate rough pre-commit summary metrics when a summary method ran.
 		if rec.Method != "" && rec.Method != "none" {
 			payload["messages_before"], payload["messages_after"] = rec.Messages, rec.Left
 			payload["tokens_before"], payload["token_count_method"] = rec.Before, "estimate_rough"
@@ -178,7 +170,7 @@ func (att *attemptLog) record(end attemptEnd, threshold int) map[string]any {
 	}
 	switch {
 	case (end.status == "committed" || rewritten) && end.before != nil:
-		// The committed effect replaces the engine's figures with the transcript that was stored
+		// Replace pre-commit estimates with actual committed transcript counts.
 		before, after := contexts.Estimate(end.before, att.image, att.replay.of(end.before)), contexts.Estimate(end.after, att.image,
 			att.replay.of(end.after))
 		payload["messages_before"], payload["messages_after"] = len(end.before), len(end.after)
@@ -195,8 +187,7 @@ func (att *attemptLog) record(end attemptEnd, threshold int) map[string]any {
 	return payload
 }
 
-// logAttempt writes the record of one attempt to compress the session to the log and publishes it as the record of a summary, or of a
-// compaction the provider runs for a route whose provider keeps the conversation
+// logAttempt logs the compaction attempt telemetry and fires compaction hooks.
 func (a *Agent) logAttempt(ctx context.Context, r *run, settings *config.Config, att *attemptLog, end attemptEnd) {
 	threshold, count := 0, -1
 	if att.engine != nil {
@@ -209,20 +200,17 @@ func (a *Agent) logAttempt(ctx context.Context, r *run, settings *config.Config,
 	if encoded, err := json.Marshal(payload); err == nil {
 		log.Info().Msg("context compression attempt telemetry: " + string(encoded))
 	} else {
-		log.Debug().Err(err).Str("session", att.session).Msg("The record of a compression attempt could not be written")
+		log.Debug().Err(err).Str("session", att.session).Msg("Could not serialize compression attempt telemetry")
 	}
 	a.publish(ctx, r, settings, hooks.AttemptRecord(payload, count), r.sessionID())
 }
 
-// logBypassed records an attempt that ended before the engine ran: the session was held by another compression, the engine's gate held it
-// off, or another path had already moved the session on
+// logBypassed records a compaction attempt skipped or blocked before invoking the engine.
 func (a *Agent) logBypassed(ctx context.Context, r *run, settings *config.Config, att *attemptLog, status, split, failure string) {
 	a.logAttempt(ctx, r, settings, att, attemptEnd{status: status, split: split, failure: failure})
 }
 
-// logRaised records an attempt that ended on an error before it logged its record: the user's stop, the summary lock's end, or a failure
-// of the store or the engine, named by its type alone. The engine is not asked for its figures, as a summary given up on a stop may still
-// hold it
+// logRaised logs an attempt aborted by error before normal telemetry emission, omitting engine state.
 func (a *Agent) logRaised(ctx context.Context, r *run, settings *config.Config, att *attemptLog, parent context.Context, err error, split string) {
 	if att.logged || err == nil {
 		return
@@ -233,7 +221,7 @@ func (a *Agent) logRaised(ctx context.Context, r *run, settings *config.Config, 
 	att.logged = true
 }
 
-// The class of an attempt that ended on an error: the run's own stop, the end of the context the summary ran under, or the type of what failed
+// raisedClass classifies an attempt error as interrupt, cancelled commit fence, or typed exception.
 func raisedClass(parent context.Context, err error) string {
 	switch {
 	case parent.Err() != nil:
@@ -244,8 +232,7 @@ func raisedClass(parent context.Context, err error) string {
 	return fmt.Sprintf("exception:%T", err)
 }
 
-// logHeld records a compaction the user asked of a route whose provider keeps the conversation itself, begun at began, as end says it
-// ended. The provider's own compaction is the method of a committed one
+// logHeld logs telemetry for a manual compaction on a provider-managed thread.
 func (a *Agent) logHeld(ctx context.Context, r *run, settings *config.Config, route provider.Route, began time.Time, end attemptEnd) {
 	att := newAttempt(&contexts.Env{Session: r.sessionID(), Route: route, Window: a.window(ctx, settings, route), Image: &r.cx.image}, nil,
 		compressing{trigger: "manual", force: true}, hooks.RouteHeld)
@@ -261,9 +248,7 @@ func (a *Agent) logHeld(ctx context.Context, r *run, settings *config.Config, ro
 	a.publish(ctx, r, settings, hooks.AttemptRecord(payload, -1), r.sessionID())
 }
 
-// logLeft records an automatic compression the size of a step calls for on a route whose provider keeps the conversation itself, which
-// is left to the provider's own compaction (upstream's codex_auto_native exit). trigger is preflight for the turn's first step and pre_api
-// for the others. Nothing is recorded below the trigger the settings set
+// logLeft logs skipped automatic compaction telemetry on provider-managed threads above threshold.
 func (a *Agent) logLeft(ctx context.Context, r *run, settings *config.Config, route provider.Route, window, tokens int, trigger string) {
 	if window <= 0 || !settings.GetBool(contextsconfig.Enabled) {
 		return
@@ -284,8 +269,7 @@ func (a *Agent) logLeft(ctx context.Context, r *run, settings *config.Config, ro
 	a.publish(ctx, r, settings, hooks.AttemptRecord(payload, -1), r.sessionID())
 }
 
-// How a compaction a route's provider ran on the conversation it keeps ended: committed when the provider compacted it, skipped when it
-// kept nothing of the session yet, aborted when the run stopped, failed when the provider refused
+// heldEnd converts a provider-managed compaction result into an attemptEnd.
 func heldEnd(ctx context.Context, done transport.Compaction, err error) attemptEnd {
 	switch {
 	case err != nil && ctx.Err() != nil:
@@ -298,16 +282,13 @@ func heldEnd(ctx context.Context, done transport.Compaction, err error) attemptE
 	return attemptEnd{status: "committed"}
 }
 
-// blockedClass is the class of an attempt the engine's gate held off: the guard's name before any figure, unknown for a gate that named
-// none
+// blockedClass extracts the guard name from a compaction lock reason.
 func blockedClass(reason string) string {
 	name, _, _ := strings.Cut(strings.TrimSpace(reason), ":")
 	return "blocked:" + cmp.Or(name, "unknown")
 }
 
-// publish tells the hooks of one record of an attempt to rewrite a session's history: the post_compaction event of one that rewrote what the
-// model reads next, with live as the session that holds the history now, and the record itself as a mark, whatever came of it. A
-// background review rewrites only a copy of its own, so its records are told to no one
+// publish fires post_compaction and compaction mark hooks unless running inside a background fork.
 func (a *Agent) publish(ctx context.Context, r *run, settings *config.Config, record map[string]any, live string) {
 	if record == nil || forkContext(ctx) != "" {
 		return
@@ -325,8 +306,7 @@ func (a *Agent) publish(ctx context.Context, r *run, settings *config.Config, re
 	a.hooks.Fire(ctx, settings, hooks.CompactionMark{Session: session, Turn: hooks.TurnOf(ctx).Session, Name: name, Record: record})
 }
 
-// The overflow reason a compression records for a refusal of the request's size: the provider's reason when it named one of the size,
-// otherwise the one the recovery took it for
+// overflowReason returns the provider API overflow reason if present, otherwise the recovery reason.
 func overflowReason(failure error, taken provider.Reason) string {
 	if apiErr, ok := errors.AsType[*provider.APIError](failure); ok {
 		switch apiErr.Reason {
@@ -337,7 +317,7 @@ func overflowReason(failure error, taken provider.Reason) string {
 	return string(taken)
 }
 
-// A whole number as a record holds it, null for none
+// nonZero returns n if positive, or nil for JSON null.
 func nonZero(n int) any {
 	if n <= 0 {
 		return nil
@@ -345,7 +325,7 @@ func nonZero(n int) any {
 	return n
 }
 
-// A time in milliseconds as a record holds it, null for none
+// millisOf returns positive durations in milliseconds, or nil for JSON null.
 func millisOf(d time.Duration) any {
 	if d <= 0 {
 		return nil

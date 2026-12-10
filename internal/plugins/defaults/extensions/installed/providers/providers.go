@@ -1,8 +1,5 @@
-// Kinds of model provider the code of the extensions of the profiles registers, each one a profile adds as it adds one of icebath's own:
-// its requests sent over one of icebath's wires at the address the extension names with the quirks it declares, or carried by the
-// extension itself as a stream of icebath's own events. Its models with the facts the extension states for each, its credentials and the
-// tokenizers its models count with. A request whose extension stopped starts it again. One that fails as the extension stops fails as a provider's
-// failure of its own, which the retries and the fallbacks of the session take as they take any provider's
+// Package providers registers model providers declared by profile extensions.
+// Requests are routed through standard provider modes or handled directly by the extension's event stream.
 package providers
 
 import (
@@ -34,28 +31,28 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Kind of the model providers of extensions, as a call names it
+// kind is the extension protocol identifier for model providers.
 var kind = extensions.KindOf(&protocolv1.ModelProvider{})
 
-// Request format of the providers whose extension carries each request itself
+// wire is the API mode used when an extension handles requests directly.
 const wire provider.APIMode = "extension"
 
-// Ways the accounts of a provider of an extension sign in beside an API key, as its spec names them: none, and a sign-in of an extension
+// Extension authentication modes beyond standard API keys.
 const (
 	keyless = "none"
 	signed  = "sign_in"
 )
 
 const (
-	// Longest a stream may take to start, and one ask of what came of it, which waits a little for something to come
+	// Stream timeouts for starting a request and polling for events.
 	startLimit = 2 * time.Minute
 	nextLimit  = 5 * time.Minute
-	// Longest a question of the spec may take: readying a request, its headers and body, its messages, a count or a models listing
+	// RPC timeouts for quick metadata calls and request preparation.
 	quick   = 10 * time.Second
 	prepare = 2 * time.Minute
 )
 
-// Events of each request a provider of an extension carried
+// requested is the monitoring event name for extension provider requests.
 const requested = "icebath.extensions.provider.request"
 
 type providers struct {
@@ -67,7 +64,7 @@ type providers struct {
 func Register(registry *provider.Registry, wires *transport.Registry, catalog *models.Registry, accounts *credentials.Registry,
 	counted *tokenizers.Registry, kinds *extensions.Registry, checks *doctor.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "model provider", Spec: &protocolv1.ModelProvider{}, Grant: "provider",
-		Trust:   "Is a model provider: sees every request sent to it, with the session's messages, the tools offered and the key of its accounts.",
+		Trust:   "Acts as a model provider: receives every request, including session messages, tool definitions, and account keys.",
 		Private: true}}})
 	p := &providers{host: kinds.Host(), kinds: registry, measures: measures}
 	registry.Register(p)
@@ -80,12 +77,11 @@ func Register(registry *provider.Registry, wires *transport.Registry, catalog *m
 }
 
 func (p *providers) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "extensions.provider", Title: "Model providers of extensions", Area: doctor.AreaModels, Order: 15,
+	return []doctor.Check{{Name: "extensions.provider", Title: "Extension model providers", Area: doctor.AreaModels, Order: 15,
 		Run: p.check}}
 }
 
-// Each provider of the profile whose kind no plugin of icebath gives: one an extension of the profile brings and can run is good; one
-// whose extension stopped too often, or whose kind no extension brings any more, takes no request
+// check verifies that configured extension providers belong to enabled extensions and are running.
 func (p *providers) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	offered := map[string]offer{}
@@ -98,26 +94,26 @@ func (p *providers) check(_ context.Context, cfg *config.Config) ([]doctor.Findi
 		case ours:
 			title := o.extension.Title()
 			if held := p.held(cfg.Profile(), o.extension.Name); held != nil {
-				out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " takes no request, as the extension " + title +
-					" that carries it stopped", Detail: doctor.Said(held), Key: "stopped:" + instance.ID,
-					Fix: "Read its log in /extensions, then start it again there or let the doctor do it.",
+				out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " cannot serve requests because extension " + title +
+					" stopped", Detail: doctor.Said(held), Key: "stopped:" + instance.ID,
+					Fix: "Check its log in /extensions, then restart it there or run doctor repair.",
 					Repair: func(context.Context) (string, error) {
-						return "Started " + title + " again", p.host.Restart(cfg, o.extension.Name)
+						return "Restarted " + title, p.host.Restart(cfg, o.extension.Name)
 					}})
 				continue
 			}
-			out = append(out, doctor.Finding{Status: doctor.Good, Text: instance.Label() + " comes from the extension " + title,
+			out = append(out, doctor.Finding{Status: doctor.Good, Text: instance.Label() + " is provided by extension " + title,
 				Key: "from:" + instance.ID})
 		case !instance.Known:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " is of the kind " + instance.Spec.Name + ", which " +
-				"no plugin of icebath and no extension of this profile that is on brings", Key: "unknown:" + instance.ID,
-				Fix: "Turn on the extension that brings it in /extensions, or remove the provider in /providers."})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " uses provider type " + instance.Spec.Name +
+				", which is not provided by any built-in plugin or enabled extension", Key: "unknown:" + instance.ID,
+				Fix: "Enable the extension that provides it in /extensions, or remove the provider in /providers."})
 		}
 	}
 	return out, nil
 }
 
-// Why the extension of the profile is not started again when it is needed, nil when it is
+// held returns the error preventing an extension from restarting, or nil if it is ready.
 func (p *providers) held(profile, extension string) error {
 	for _, guest := range p.host.Known(profile) {
 		if guest.Extension().Name == extension {
@@ -127,7 +123,7 @@ func (p *providers) held(profile, extension string) error {
 	return nil
 }
 
-// One kind an extension registered, with the extension and the name the kind goes by
+// offer describes a model provider registered by an extension.
 type offer struct {
 	extension *extensions.Extension
 	profile   string
@@ -136,8 +132,7 @@ type offer struct {
 	name      string
 }
 
-// Kinds the extensions the host made for the profile registered, running or stopped, in the order of their extensions' names: a name once,
-// and only a name a setting's key can hold
+// offered returns all valid, deduplicated provider registrations for a profile, sorted by extension name.
 func (p *providers) offered(profile string) []offer {
 	guests := p.host.Known(profile)
 	slices.SortFunc(guests, func(a, b *extensions.Guest) int { return strings.Compare(a.Extension().Name, b.Extension().Name) })
@@ -156,7 +151,7 @@ func (p *providers) offered(profile string) []offer {
 	return out
 }
 
-// The kind of the name as the profile's extensions register it, otherwise as those of any other profile do
+// find looks up a provider registration in the given profile, falling back to other profiles.
 func (p *providers) find(profile, name string) (offer, bool) {
 	for _, o := range p.offered(profile) {
 		if o.name == name {
@@ -176,11 +171,10 @@ func (p *providers) find(profile, name string) (offer, bool) {
 	return offer{}, false
 }
 
-// No kind is fixed, every one comes and goes with its extension
+// Specs returns nil because extension providers are registered dynamically.
 func (*providers) Specs() []provider.Spec { return nil }
 
-// Kinds the extensions of every profile the host made guests for registered, the profile in use first. With none made yet the extensions
-// of the profile in use are started behind the caller, so the next look finds their kinds
+// Live returns provider specs across all initialized profiles, prioritizing the active profile and warming it in the background if uninitialized.
 func (p *providers) Live() []provider.Spec {
 	profiles := p.host.Profiles()
 	if len(profiles) == 0 {
@@ -210,7 +204,7 @@ func (p *providers) Live() []provider.Spec {
 	return out
 }
 
-// Request format of a kind: the wire it names when icebath has one by that name, otherwise the extension's own
+// format resolves the provider API mode from the spec, defaulting to extension-managed streaming.
 func format(spec *protocolv1.ModelProvider) provider.APIMode {
 	switch mode := provider.APIMode(strings.TrimSpace(spec.GetWire())); mode {
 	case provider.ModeChatCompletions, provider.ModeAnthropicMessages, provider.ModeCodexResponses, provider.ModeGeminiNative,
@@ -220,10 +214,10 @@ func format(spec *protocolv1.ModelProvider) provider.APIMode {
 	return wire
 }
 
-// The kind as the provider host lists it
+// spec converts an extension provider offer into a provider.Spec.
 func (p *providers) spec(o offer) provider.Spec {
 	spec, title := o.spec, o.extension.Title()
-	out := provider.Spec{Name: o.name, DisplayName: cmp.Or(spec.GetTitle(), o.name), Description: cmp.Or(spec.GetAbout(), "From the extension "+title),
+	out := provider.Spec{Name: o.name, DisplayName: cmp.Or(spec.GetTitle(), o.name), Description: cmp.Or(spec.GetAbout(), "Provided by extension "+title),
 		SignupURL: spec.GetSite(), Aliases: spec.GetAliases(), BaseURL: spec.GetBaseUrl(), BaseURLEnv: spec.GetBaseUrlEnv(),
 		ModelsURL: spec.GetModelsUrl(), Mode: format(spec), Auth: provider.AuthAPIKey, KeyEnv: spec.GetKeyEnv(), Headers: spec.GetHeaders(),
 		Local: spec.GetLocal(), Aggregator: spec.GetAggregator(), Vision: spec.GetVision(), OmitTemperature: spec.GetOmitTemperature(),
@@ -293,7 +287,7 @@ func (p *providers) spec(o offer) provider.Spec {
 	return out
 }
 
-// Price as the provider host keeps it, nil for none known
+// priced converts a protocol price message into a provider.Price, or returns nil if unset.
 func priced(price *protocolv1.ProviderPrice) *provider.Price {
 	if price == nil || price.GetInput() == "" && price.GetOutput() == "" && price.GetRequest() == "" {
 		return nil
@@ -302,7 +296,7 @@ func priced(price *protocolv1.ProviderPrice) *provider.Price {
 		Request: price.GetRequest()}
 }
 
-// Value of JSON as the protocol carries an object, an empty one for what is none
+// structOf converts a JSON map into a protobuf Struct, returning an empty struct on error.
 func structOf(value map[string]any) *structpb.Struct {
 	out := &structpb.Struct{}
 	data, err := json.Marshal(value)
@@ -322,7 +316,7 @@ func carriedCall(call *provider.Call) *protocolv1.ProviderCall {
 		UserTurn: call.UserTurn, Effort: call.Ask.Effort}
 }
 
-// Settings a request is asked under: the session's, otherwise those of the profile in use
+// settings returns the request config, or the active profile's config if nil.
 func (p *providers) settings(cfg *config.Config) *config.Config {
 	if cfg != nil {
 		return cfg
@@ -330,8 +324,7 @@ func (p *providers) settings(cfg *config.Config) *config.Config {
 	return p.host.Config("")
 }
 
-// Asks the kind's extension one thing for a profile, its code started again when it stopped, the context of none one that ends with the
-// limit
+// call invokes an RPC on the extension providing the offer, restarting it if needed.
 func (p *providers) call(ctx context.Context, cfg *config.Config, o offer, request, result proto.Message, limit time.Duration) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -348,14 +341,13 @@ func (p *providers) call(ctx context.Context, cfg *config.Config, o offer, reque
 	return guest.Call(ctx, kind, o.key, request, result, limit)
 }
 
-// A failure of the extension's code as the failure of a request the transports take: the provider's own words when it said why, otherwise a
-// failure of the provider's own, which retries and fallbacks take as they take a server's
+// failed wraps an extension error as a provider.APIError so retries and fallbacks handle it like a backend error.
 func (p *providers) failed(route provider.Route, model string, err error) error {
 	if failure, ok := errors.AsType[*provider.APIError](err); ok {
 		return failure
 	}
 	return &provider.APIError{Provider: cmp.Or(route.Provider, route.Spec), Model: model, Kind: provider.ErrServer, Own: true,
-		Message: "The extension handling " + cmp.Or(route.Provider, route.Spec) + " requests failed: " + err.Error(), Err: err}
+		Message: "Extension handling " + cmp.Or(route.Provider, route.Spec) + " requests failed: " + err.Error(), Err: err}
 }
 
 func (p *providers) Factories() map[provider.APIMode]provider.Factory {
@@ -364,7 +356,7 @@ func (p *providers) Factories() map[provider.APIMode]provider.Factory {
 	}}
 }
 
-// Client of a route whose extension carries each request itself
+// client implements provider.Client for extension-handled requests.
 type client struct {
 	of    *providers
 	route provider.Route
@@ -372,18 +364,18 @@ type client struct {
 
 func (c *client) Route() provider.Route { return c.route }
 
-// The kind of the route as the request's profile has it, said in words as the request's failure when it has none
+// offer resolves the route's provider offer for the config, or returns an APIError if missing.
 func (c *client) offer(cfg *config.Config) (offer, error) {
 	o, ok := c.of.find(cfg.Profile(), c.route.Spec)
 	if !ok {
 		return offer{}, &provider.APIError{Provider: cmp.Or(c.route.Provider, c.route.Spec), Model: c.route.Model, Kind: provider.ErrInvalidRequest,
-			Own: true, Message: "No extension of this profile that is on brings the provider " + c.route.Spec + ". Turn it on in /extensions, or " +
-				"pick another model with /model."}
+			Own: true, Message: "No enabled extension in this profile provides " + c.route.Spec + ". Enable it in /extensions, or select another " +
+				"model with /model."}
 	}
 	return o, nil
 }
 
-// The request as the protocol carries it
+// carried converts a provider.Request into the protocol ProviderRequest message.
 func (c *client) carried(request *provider.Request) *protocolv1.ProviderRequest {
 	out := &protocolv1.ProviderRequest{Route: carriedRoute(c.route), Model: cmp.Or(request.Model, c.route.Model), Messages: request.Messages,
 		MaxTokens: int32(request.MaxTokens), Effort: request.Reasoning.Effort, Temperature: request.Temperature, Session: request.SessionID,
@@ -400,7 +392,7 @@ func (c *client) carried(request *provider.Request) *protocolv1.ProviderRequest 
 	return out
 }
 
-// Kinds of the events of a stream, by the word the extension says each with
+// events maps extension stream event names to provider.EventKind.
 var events = map[string]provider.EventKind{"text": provider.EventTextDelta, "reasoning": provider.EventReasoningDelta,
 	"status": provider.EventStatus, "wait": provider.EventWait, "activity": provider.EventActivity, "tool_start": provider.EventToolStart}
 
@@ -426,7 +418,7 @@ func (c *client) stream(ctx context.Context, request *provider.Request, fn provi
 		return nil, c.of.failed(c.route, request.Model, err)
 	}
 	handle := streaming.GetHandle()
-	// A stream left early tells the extension, so it stops carrying the request
+	// Notify the extension to abort request processing when the stream terminates early.
 	stop := func() {
 		halt, cancel := context.WithTimeout(context.Background(), quick)
 		defer cancel()
@@ -460,7 +452,7 @@ func (c *client) stream(ctx context.Context, request *provider.Request, fn provi
 	}
 }
 
-// Failure of a request as the provider said it
+// refused converts a protocol ProviderFailure into a provider.APIError.
 func (c *client) refused(request *provider.Request, failure *protocolv1.ProviderFailure) *provider.APIError {
 	status := int(failure.GetStatus())
 	kind := provider.ErrorKind(strings.TrimSpace(failure.GetKind()))
@@ -474,9 +466,9 @@ func (c *client) refused(request *provider.Request, failure *protocolv1.Provider
 		Message: failure.GetMessage(), RetryAfter: failure.GetRetryAfter().AsDuration(), Kind: kind, Type: failure.GetType(), Code: failure.GetCode()}
 }
 
-// The whole reply as the transports take it
+// response converts a protocol ProviderResponse into a provider.Response.
 func (c *client) response(answered *protocolv1.ProviderResponse) *provider.Response {
-	// A reply the extension gave no message for is a reply with nothing in it, which the turn helps as it helps any other
+	// Ensure a non-nil assistant message so the turn loop can populate it.
 	message := answered.GetMessage()
 	if message == nil {
 		message = &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}
@@ -496,7 +488,7 @@ func (c *client) response(answered *protocolv1.ProviderResponse) *provider.Respo
 	return out
 }
 
-// Tokens of the request as the extension counts them, for a kind that counts
+// Count returns the request token count using the extension's tokenizer RPC.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
 	cfg := c.of.settings(request.Config)
 	o, err := c.offer(cfg)
@@ -513,8 +505,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	return int(counted.GetTokens()), nil
 }
 
-// Kinds the extensions of every profile the host made guests for registered, which the models host asks this registrant about; nil when
-// they registered none
+// Kinds returns all unique provider names registered across initialized profiles.
 func (p *providers) Kinds() []string {
 	var out []string
 	for _, profile := range p.host.Profiles() {
@@ -527,7 +518,7 @@ func (p *providers) Kinds() []string {
 	return out
 }
 
-// The kind of a route of the profile from an extension, false for a route of another kind
+// of resolves the offer for a route within the given config.
 func (p *providers) of(cfg *config.Config, route provider.Route) (offer, bool) {
 	if cfg == nil {
 		return offer{}, false
@@ -535,9 +526,7 @@ func (p *providers) of(cfg *config.Config, route provider.Route) (offer, bool) {
 	return p.find(cfg.Profile(), route.Spec)
 }
 
-// List returns every model the route's provider serves, with the facts its extension states for each: the models its listing answers
-// with now when the extension lists them, otherwise the models its spec declares. The models host keeps the rows and reads them again when
-// they are old. ok is false for a route of a kind that no extension provides, or when the extension states an empty list.
+// List returns model facts for the route's provider, querying the extension if supported or using its declared list.
 func (p *providers) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	o, ok := p.of(env.Config, env.Route)
 	if !ok {
@@ -549,7 +538,7 @@ func (p *providers) List(ctx context.Context, env *models.Env) ([]provider.Facts
 		if err := p.call(ctx, env.Config, o, &protocolv1.ProviderModels{Route: carriedRoute(env.Route)}, &list, quick); err == nil {
 			stated = list.GetModels()
 		} else {
-			log.Debug().Str("provider", o.name).Err(err).Msg("An extension's model listing failed, so its declared models were used")
+			log.Debug().Str("provider", o.name).Err(err).Msg("Extension model listing failed, falling back to declared models")
 		}
 	}
 	rows := make([]provider.Facts, 0, len(stated))
@@ -561,7 +550,7 @@ func (p *providers) List(ctx context.Context, env *models.Env) ([]provider.Facts
 	return rows, len(rows) > 0
 }
 
-// factsOf returns the facts an extension states for a model, each one the extension leaves at its zero value unknown.
+// factsOf converts a protocol ProviderModel into provider.Facts.
 func factsOf(model *protocolv1.ProviderModel) provider.Facts {
 	efforts := slices.Clone(model.GetEfforts())
 	facts := provider.Facts{ID: strings.TrimSpace(model.GetId()), Title: model.GetTitle(), Kind: strings.ToLower(strings.TrimSpace(model.GetKind())),
@@ -577,7 +566,7 @@ func factsOf(model *protocolv1.ProviderModel) provider.Facts {
 	return facts
 }
 
-// support converts a model's stated ability into the provider host's form. It is unknown when the extension does not state it.
+// support maps a protocol Support enum to a provider.Tri.
 func support(stated protocolv1.Support) provider.Tri {
 	switch stated {
 	case protocolv1.Support_SUPPORT_YES:
@@ -588,8 +577,7 @@ func support(stated protocolv1.Support) provider.Tri {
 	return provider.Unknown
 }
 
-// Credential of an account of a kind of an extension: none needed for a kind that takes none, otherwise the key the account keeps, one a
-// sign-in gave among them, otherwise the first variable of the kind's that is set
+// Credential resolves the credential for an extension provider account.
 func (p *providers) Credential(account credentials.Account) (credentials.Credential, bool) {
 	o, ok := p.find(account.Fields.Profile(), account.Spec())
 	if !ok {
@@ -601,7 +589,7 @@ func (p *providers) Credential(account credentials.Account) (credentials.Credent
 	return account.Lookup(providerconfig.APIKeyField, o.spec.GetKeyEnv()...)
 }
 
-// Ways a chat is framed for a tokenizer, by the word a spec says each with
+// framings maps chat framing names to tokenizers.Chat values.
 var framings = map[string]tokenizers.Chat{"template": tokenizers.Template, "openai": tokenizers.OpenAI, "plain": tokenizers.Plain}
 
 func (p *providers) Tokenizers(_ context.Context, cfg *config.Config, route provider.Route) []tokenizers.Source {
@@ -609,7 +597,7 @@ func (p *providers) Tokenizers(_ context.Context, cfg *config.Config, route prov
 	if !ok {
 		return nil
 	}
-	// A tokenizer of the model before one of every model, as the most exact counts first
+	// Prioritize model-specific tokenizers before generic fallbacks.
 	var own, every []tokenizers.Source
 	for _, tokenizer := range o.spec.GetTokenizers() {
 		model := tokenizer.GetModel()
@@ -629,7 +617,7 @@ func (p *providers) Tokenizers(_ context.Context, cfg *config.Config, route prov
 	return append(own, every...)
 }
 
-// Tells monitoring how one request an extension carried went
+// told records request duration and outcome metrics.
 func (p *providers) told(began time.Time, err error) {
 	host := p.measures.Host()
 	if host == nil {
@@ -644,16 +632,16 @@ func (p *providers) told(began time.Time, err error) {
 }
 
 func (*providers) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: requested, About: "A request a model provider of an extension carried", Severity: monitoring.Info,
+	return []monitoring.Happening{{Name: requested, About: "Extension model provider request completed", Severity: monitoring.Info,
 		Labels: []monitoring.Label{{Name: "outcome", Values: []string{"ok", "failed"}}}, Values: []string{"duration"}}}
 }
 
 func (*providers) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "outcome", Values: []string{"ok", "failed"}}}
 	return []monitoring.Metric{
-		{Name: "icebath.extensions.provider.requests", About: "Requests the model providers of extensions carried", Unit: "{request}",
+		{Name: "icebath.extensions.provider.requests", About: "Total requests handled by extension model providers", Unit: "{request}",
 			Kind: monitoring.Counter, Labels: labels, From: requested},
-		{Name: "icebath.extensions.provider.request.duration", About: "How long a request a model provider of an extension carried took",
+		{Name: "icebath.extensions.provider.request.duration", About: "Duration of extension model provider requests",
 			Unit: "s", Kind: monitoring.Histogram, Labels: labels, From: requested, Value: "duration"},
 	}
 }

@@ -10,10 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Plain pipe for a server's stdin, whose write end is watched for the reader going away
+// stdinPipe creates a standard OS pipe for the server's stdin.
 func stdinPipe() (child, ours *os.File, err error) { return os.Pipe() }
 
-// Calls onClose once the reader of a pipe's write end is gone, until the returned stop is called
+// watchClose calls onClose when the read end of f closes, until stop is called.
 func watchClose(f *os.File, onClose func()) (stop func()) {
 	var fd int
 	if raw, err := f.SyscallConn(); err != nil || raw.Control(func(p uintptr) { fd = int(p) }) != nil {
@@ -54,7 +54,7 @@ func watchClose(f *os.File, onClose func()) (stop func()) {
 	}
 }
 
-// Kills the group a server leads, never this process's own
+// killGroup terminates the server's process group, skipping the current process group.
 func killGroup(pid int) {
 	if pid > 0 && pid != syscall.Getpgrp() {
 		syscall.Kill(-pid, syscall.SIGKILL)

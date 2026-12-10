@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// First dylib of the name in the dyld library paths, Homebrew and MacPorts, otherwise its framework, on disk or in the dyld shared cache
+// find locates a dylib in dyld paths, Homebrew, MacPorts, or as a framework on disk or in the dyld shared cache.
 func find(name string) string {
 	libs := dyldDirs("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "lib", "/usr/local/lib", "/lib", "/usr/lib")
 	libs = append(libs, "/opt/homebrew/lib", "/opt/local/lib")
@@ -24,7 +24,7 @@ func find(name string) string {
 	return present(frameworks, filepath.Join(name+".framework", name))
 }
 
-// Directories of a dyld search variable, then of its fallback, otherwise the home relative fallback and the system ones
+// dyldDirs collects search directories from dyld env vars, falling back to home and system paths.
 func dyldDirs(key, fallbackKey, home string, system ...string) []string {
 	dirs := envDirs(key)
 	if fallback := envDirs(fallbackKey); len(fallback) > 0 {
@@ -45,7 +45,7 @@ func present(dirs []string, file string) string {
 	return ""
 }
 
-// The dyld query of macOS 11 and later for libraries that live only in the shared cache, nil where it is missing
+// sharedCache binds _dyld_shared_cache_contains_path on macOS 11+ if available.
 var sharedCache = sync.OnceValue(func() func(path string) bool {
 	addr, err := Lookup("_dyld_shared_cache_contains_path")
 	if err != nil {

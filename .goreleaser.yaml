@@ -5,10 +5,7 @@ before:
   hooks:
     - go mod download
 
-# FULL BUILDS ONLY
-# A release compiles each target in a job of its own (release.yml's build jobs run goreleaser build for one target each), and the job
-# that publishes takes those programs through scripts/release/go.sh, the tool of the builds: go itself, but for a build where
-# RELEASE_PREBUILT names the folder the programs were downloaded into
+# Target binaries are cross-compiled in parallel CI jobs and injected via RELEASE_PREBUILT in scripts/release/go.sh.
 builds:
   - id: full
     main: ./cmd/icebath
@@ -21,8 +18,7 @@ builds:
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
-  # Termux's build, for the four architectures Android runs on: cgo with the NDK's clang for Android 7 (API 24, Termux's floor), as Go
-  # resolves names through bionic and purego loads libraries only through cgo there
+  # Android/Termux requires cgo with NDK clang (API 24 minimum) for bionic DNS resolution and purego dlopen support.
   - id: full-android
     main: ./cmd/icebath
     binary: icebath
@@ -39,8 +35,7 @@ builds:
     goarm: ["7"]
     mod_timestamp: "{{ .CommitTimestamp }}"
 
-# Named as install.Archive names the full build: icebath_<version>_<os>_<arch>, a zip on Windows, the program at the root; every file dated
-# by the commit, so a build of the tag makes the same bytes
+# Archive layout matching install.Archive with commit timestamps for reproducible builds.
 archives:
   - id: full
     ids: [full, full-android]
@@ -59,21 +54,20 @@ archives:
         info:
           mtime: "{{ .CommitDate }}"
 
-# The tree at the tag, which the AUR's source package builds from
+# Source tarball for AUR source builds.
 source:
   enabled: true
 
-# What each archive holds, for the advisories a person or a scanner looks the release up in
+# Archive SBOMs.
 sboms:
   - id: archives
     artifacts: archive
 
-# The sha256 and the name of every asset, two spaces between, as install.ChecksumOf reads it
+# SHA-256 checksums formatted for install.ChecksumOf.
 checksum:
   name_template: checksums.txt
 
-# checksums.txt.sig: the base64 signature cosign 2 writes, ECDSA P-256 over the SHA-256 of the file, made with the release key whose public
-# half internal/install/keys.go trusts (install.Verify)
+# Sign checksums.txt with the cosign ECDSA P-256 release key (verified by internal/install/keys.go).
 signs:
   - id: checksums
     artifacts: checksum
@@ -100,10 +94,10 @@ release:
   github:
     owner: nickheyer
     name: icebath
-  # vX.Y.Z is a release, any tag with a prerelease part (main.N, <channel>.N) a prerelease; only a release is the latest
+  # Mark vX.Y.Z as latest; prerelease tags (main.N, <channel>.N) are marked prerelease.
   prerelease: auto
   make_latest: "{{ if .Prerelease }}false{{ else }}true{{ end }}"
-  # The branch the tag's commit is on, which the main channel and every channel that follows a branch look releases up by
+  # Target branch for release lookup by main and channel updaters.
   target_commitish: "{{ .Env.RELEASE_BRANCH }}"
   name_template: "icebath {{ .Version }}"
   header: |
@@ -114,14 +108,12 @@ release:
     Container: `docker run -it --rm -v icebath:/opt/data ghcr.io/nickheyer/icebath:{{ .Version }}`
     Nix: `nix profile install github:nickheyer/icebath/{{ .Tag }}`
     {{ if not .Prerelease }}
-    Homebrew `brew install --cask nickheyer/tap/icebath`, Scoop `scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket` then
-    `scoop install nickheyer/icebath`, the AUR `paru -S icebath-bin`, and the deb, rpm, apk and Arch packages below.
+    Homebrew: `brew install --cask nickheyer/tap/icebath`; Scoop: `scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket && scoop install nickheyer/icebath`; AUR: `paru -S icebath-bin`; deb, rpm, apk, and Arch packages below.
     {{ end }}
   footer: |
-    ## Checking a download
+    ## Verifying a download
 
-    `checksums.txt` lists the sha256 of every file here, and `checksums.txt.sig` is its signature, made with the release key icebath
-    trusts (https://icebath.app/keys/release.pub). icebath checks both before an update; to check a download yourself:
+    `checksums.txt` lists the SHA-256 of each file, and `checksums.txt.sig` is its signature using the release key (https://icebath.app/keys/release.pub). icebath verifies both before updating; to verify manually:
 
     ```sh
     base64 -d checksums.txt.sig > checksums.txt.der
@@ -129,9 +121,9 @@ release:
     sha256sum --ignore-missing -c checksums.txt
     ```
 
-    The images are signed with the same key: `cosign verify --key release.pub ghcr.io/nickheyer/icebath:{{ .Version }}`.
+    Container images use the same key: `cosign verify --key release.pub ghcr.io/nickheyer/icebath:{{ .Version }}`.
 
-# LINUX PACKAGES
+# Linux packages
 nfpms:
   - id: linux
     ids: [full]
@@ -173,7 +165,7 @@ nfpms:
         key_file: "{{ .Env.APK_RSA_KEY_FILE }}"
         key_name: icebath
     overrides:
-      # The program is a glibc program even with cgo off, as purego links the system's C library at its start, so Alpine needs gcompat
+      # purego requires glibc at runtime even with CGO_ENABLED=0, so Alpine needs gcompat.
       apk:
         dependencies: [ca-certificates, gcompat]
   - id: arch
@@ -201,8 +193,7 @@ nfpms:
       - src: README.md
         dst: /usr/share/doc/icebath/README.md
 
-# The image of the Dockerfile, for amd64 and arm64 under one name: a release is also latest, X.Y and X; a build of main is main; a build of
-# another channel is that channel's name
+# Multi-arch container image tags for releases, main, and channels.
 dockers_v2:
   - id: image
     ids: [full]
@@ -215,19 +206,16 @@ dockers_v2:
       - "{{ if not .Prerelease }}latest{{ end }}"
       - "{{ .Env.RELEASE_CHANNEL }}"
     platforms: [linux/amd64, linux/arm64]
-    # The package manager's pins the image carries the archives of
+    # Lockfiles for pre-cached dependencies baked into the image.
     extra_files:
       - internal/packages/runtimes.json
       - internal/plugins/defaults/tools/browser/packages/lock.json
       - internal/speech/packages/lock.json
       - internal/plugins/defaults/tools/files/packages/lock.json
-    # The layers that hold no part of the release (the Dockerfile's system stage), which release.yml's layers jobs built for each
-    # platform on a runner of that platform, so nothing but the program's own step runs under emulation; where a job left none, the
-    # stage is built here
+    # Use prebuilt native system-stage layer caches from release.yml when available.
     flags:
       - '{{ with envOrDefault "IMAGE_LAYERS_AMD64" "" }}--cache-from=type=local,src={{ . }}{{ end }}'
       - '{{ with envOrDefault "IMAGE_LAYERS_ARM64" "" }}--cache-from=type=local,src={{ . }}{{ end }}'
-    # The base image the release was built on, as goreleaser reads it from the Dockerfile
     annotations:
       org.opencontainers.image.base.name: "{{ .BaseImage }}"
       org.opencontainers.image.base.digest: "{{ .BaseImageDigest }}"
@@ -238,7 +226,6 @@ dockers_v2:
       CREATED: "{{ .CommitDate }}"
       SOURCE_DATE_EPOCH: "{{ .CommitTimestamp }}"
 
-# The images signed with the release key
 docker_signs:
   - cmd: cosign
     args:
@@ -248,7 +235,7 @@ docker_signs:
       - "--yes"
     stdin: "{{ .Env.COSIGN_PASSWORD }}"
 
-# Homebrew's cask, which keeps the program in its Caskroom (how icebath knows Homebrew holds it); stable releases alone
+# Homebrew cask (stable releases only).
 homebrew_casks:
   - name: icebath
     ids: [full]
@@ -274,7 +261,7 @@ homebrew_casks:
         url: git@github.com:nickheyer/homebrew-tap.git
         private_key: "{{ .Env.HOMEBREW_TAP_KEY }}"
 
-# Scoop's manifest, which keeps the program in scoop\apps (how icebath knows Scoop holds it); stable releases alone
+# Scoop manifest (stable releases only).
 scoops:
   - name: icebath
     ids: [full]
@@ -293,7 +280,7 @@ scoops:
         url: git@github.com:nickheyer/scoop-bucket.git
         private_key: "{{ .Env.SCOOP_BUCKET_KEY }}"
 
-# The AUR's binary package, as the Arch package of the release lays it out, its stamp naming icebath-bin; stable releases alone
+# AUR binary package (stable releases only).
 aurs:
   - name: icebath-bin
     ids: [full]
@@ -317,9 +304,7 @@ aurs:
       ln -s /usr/lib/icebath/icebath "${pkgdir}/usr/bin/icebath"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"
 
-# The AUR's source package, built by makepkg from the tree at the tag with the Makefile's tags; the tree has no repository, so the version
-# is given with -X as install.built takes it, the value a build with no stamp of version control is given: the version, the commit and
-# the commit's time, each followed by its comma. Stable releases alone
+# AUR source package (stable releases only). Injects install.built metadata via -X because source tarballs exclude .git.
 aur_sources:
   - name: icebath
     homepage: https://icebath.app

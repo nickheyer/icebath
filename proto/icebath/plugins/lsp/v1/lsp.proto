@@ -2,43 +2,42 @@ syntax = "proto3";
 
 package icebath.plugins.lsp.v1;
 
-// Language servers that check the files the agent writes, on the machine the server runs on
+// Manages language servers running on the server host for file diagnostics.
 service LspService {
-  // How the language servers of a profile stand, each server in the words of the one function that says so, whether code is checked or not
+  // Returns language server status and configuration for a profile.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Installs one server, or each server not installed that icebath can install, saying at the end what was installed and what the others
-  // need
+  // Installs one language server or all installable servers, streaming progress and final results.
   rpc Install(InstallRequest) returns (stream InstallEvent);
-  // Program a server runs from
+  // Resolves the binary path for a language server.
   rpc Which(WhichRequest) returns (WhichResponse);
-  // Stops the running servers of a profile. The next edit starts them again
+  // Stops all running language servers for a profile; they restart on the next edit.
   rpc Stop(StopRequest) returns (StopResponse);
-  // Adds a server of your own: its name, the command that starts it and the file types it checks
+  // Registers a custom language server with its start command and file extensions.
   rpc Add(AddRequest) returns (AddResponse);
-  // Turns a server off or on
+  // Enables or disables a language server.
   rpc Turn(TurnRequest) returns (TurnResponse);
-  // Removes a server you added
+  // Deletes a user-added language server.
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Trusts the folders the servers of a profile were kept out of
+  // Marks skipped untrusted directories as trusted for a profile's language servers.
   rpc Trust(TrustRequest) returns (TrustResponse);
 }
 
 message StatusRequest {
-  // Profile to read, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
-// A running or starting server process
+// Active or starting language server process.
 message Client {
   string server = 1;
   string root = 2;
   repeated string folders = 3;
-  // starting, running, error or stopped
+  // Process state: starting, running, error, or stopped.
   string state = 4;
   bool running = 5;
 }
 
-// A server and a folder
+// Language server and workspace root pair.
 message Pair {
   string server = 1;
   string root = 2;
@@ -48,108 +47,106 @@ message Server {
   string id = 1;
   string description = 2;
   repeated string extensions = 3;
-  // Running, Installed, Not installed, Off or Failed
+  // Status label: Running, Installed, Not installed, Off, or Failed.
   string state = 4;
-  // Where its program is, empty when it is not there
+  // Binary path; empty if not installed.
   string path = 5;
-  // What a user reads about installing it: that icebath installs it the first time a file needs it, or how to install it yourself; empty
-  // once it is there
+  // Installation guidance displayed to the user; empty when already installed.
   string install = 6;
-  // Not there, and icebath can install it
+  // True if missing and supported for automatic installation.
   bool installable = 7;
-  // A server you added, and the command it runs as a shell line
+  // True for user-defined servers, paired with the configured shell command.
   bool added = 8;
   string command = 9;
-  // Starts in a folder you have not trusted
+  // True if safe to start in untrusted workspaces.
   bool untrusted_safe = 10;
-  // Folders it runs in, failed in, and was kept out of for not being trusted
+  // Workspace roots grouped by active, failed, and untrusted-skipped states.
   repeated string running = 11;
   repeated string failed = 12;
   repeated string skipped = 13;
-  // When a failed server is tried again, in words. Empty for not until icebath restarts
+  // Human-readable retry delay after failure; empty if disabled until restart.
   string retry = 14;
-  // The server whose project it hands back, and whose Off turns it off
+  // Primary server ID that this fallback server delegates to and inherits disabled state from.
   string stands_in_for = 15;
-  // Folders it handed to that server for their settings
+  // Workspace roots delegated to the primary server due to project configuration.
   repeated string declined = 16;
 }
 
 message StatusResponse {
-  // Code is checked
+  // True if LSP diagnostics checking is enabled.
   bool checking = 1;
   bool install_when_needed = 2;
   string wait_mode = 3;
-  // Seconds
+  // Timeout durations in seconds.
   double wait_timeout = 4;
   double warmup_timeout = 5;
   double broken_retry_seconds = 6;
-  // Servers you added, then those icebath knows
+  // User-defined servers followed by built-in servers.
   repeated Server servers = 7;
-  // Folders servers were kept out of for not being trusted, each once
+  // Deduplicated workspace roots skipped because they are untrusted.
   repeated string skipped = 8;
   repeated string exclude_roots = 9;
-  // The skipped folders setting is no list, which keeps every folder out
+  // True if exclude_roots is misconfigured as a non-list, causing all roots to be skipped.
   bool exclude_roots_invalid = 10;
   repeated string trusted_workspaces = 11;
   repeated Client clients = 12;
-  // Pairs that failed and are not tried again yet, and pairs kept out of a folder not trusted
+  // Failed server-root pairs awaiting retry backoff and pairs skipped for untrusted workspaces.
   repeated Pair broken = 13;
   repeated Pair untrusted_skipped = 14;
-  // Servers that are off
+  // Disabled server IDs.
   repeated string disabled = 15;
-  // Servers that start but stay silent for want of a companion tool
+  // Warnings for servers running without required companion tools.
   repeated string warnings = 16;
 }
 
 message InstallRequest {
   string profile = 1;
-  // Server to install, by its id
+  // Target server ID.
   string server = 2;
-  // Each server not installed that icebath can install instead
+  // Install all missing installable servers instead of a single server.
   bool all = 3;
 }
 
-// A server an install left installed
+// Server installed or verified during installation.
 message Installed {
   string server = 1;
-  // Where its program is
+  // Resolved binary path.
   string path = 2;
-  // It was there before the install
+  // True if already installed before this request.
   bool already = 3;
 }
 
-// One thing servers that could not be installed need, said once
+// Shared missing prerequisite blocking one or more server installations.
 message Need {
-  // Servers it holds back, in the order they were tried
+  // Blocked server IDs in attempt order.
   repeated string servers = 1;
-  // What they need and what to do, as one sentence that names them, such as "pyright, vue-language-server and 6 more need yarn. Install
-  // yarn, or set Installer under Advanced in /lsp to npm."
+  // Actionable remediation message listing the blocked servers and missing prerequisite.
   string text = 2;
-  // Key of the setting that gives it another way, and the value that does, empty for none
+  // Alternative setting key and value that bypasses the prerequisite; empty if unavailable.
   string setting = 3;
   string value = 4;
-  // The one server it holds back is installed by hand, as the text says
+  // True if the blocked server requires manual installation.
   bool by_hand = 5;
 }
 
-// What an install came to: the servers installed, then each thing the others need, said once with the servers it holds back
+// Summary of installed servers and remaining missing prerequisites.
 message Outcome {
   repeated Installed installed = 1;
   repeated Need needs = 2;
-  // The servers installed by name, those that were there already, or that every server is. Empty when none was
+  // Summary message of installed or existing servers; empty if none succeeded.
   string done = 3;
 }
 
-// One step of an install
+// Streaming installation event.
 message InstallEvent {
   oneof kind {
-    // Text for standard output, as it is
+    // Raw stdout output chunk.
     string out = 1;
-    // A line for standard error
+    // Single stderr line.
     string err = 2;
-    // How it ended
+    // Process exit code.
     int32 exit_code = 3;
-    // What the install came to, sent before it ends
+    // Final installation outcome emitted before completion.
     Outcome outcome = 4;
   }
 }
@@ -160,7 +157,7 @@ message WhichRequest {
 }
 
 message WhichResponse {
-  // Empty when it is not installed
+  // Binary path; empty if not installed.
   string path = 1;
 }
 
@@ -169,16 +166,16 @@ message StopRequest {
 }
 
 message StopResponse {
-  // How many ran
+  // Number of running servers stopped.
   int32 stopped = 1;
 }
 
 message AddRequest {
   string profile = 1;
   string name = 2;
-  // Written as a shell line, such as gopls serve
+  // Shell command string (for example, "gopls serve").
   string command = 3;
-  // File endings, such as .go, .mod, separated by commas or spaces
+  // Comma- or space-separated file extensions (for example, ".go, .mod").
   string types = 4;
 }
 

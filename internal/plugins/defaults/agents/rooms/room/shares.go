@@ -8,24 +8,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A room this installation hosts shared with a peer of one of its profiles, which keeps a copy of it its people read and act on
+// Share represents a locally hosted room mirrored to a peer icebath instance.
 type Share struct {
 	Room string
-	// Profile whose peer it is shared with, and the name that profile gives the peer
+	// Profile and Peer identify the local sharing profile and target peer name.
 	Profile, Peer string
-	// Seq of the newest event the peer said it keeps
+	// Pushed is the latest event sequence acknowledged by the peer.
 	Pushed int64
-	// The peer is to drop its copy, after which the share goes
+	// Removing indicates the peer should drop its replica on the next sync before deleting the share.
 	Removing bool
-	// Why the last sync with the peer failed, empty when it went through
+	// Error records the last sync error message (empty on success).
 	Error string
-	// When the peer last took a sync of the room, zero for never
+	// Synced is the last successful sync timestamp; Created is when sharing started.
 	Synced, Created time.Time
 }
 
 const shareColumns = "room_id, profile, peer, pushed_seq, removing, error, synced_at, created_at"
 
-// The share a row holds
+// scanShare scans one Share row matching shareColumns.
 func scanShare(row scanner) (Share, error) {
 	var share Share
 	var removing int
@@ -38,7 +38,7 @@ func scanShare(row scanner) (Share, error) {
 	return share, nil
 }
 
-// Shares a query gives, in its order
+// sharesOf queries and scans Share rows in query order.
 func sharesOf(ctx context.Context, q sqlitex.Querier, query string, args ...any) ([]Share, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -56,8 +56,7 @@ func sharesOf(ctx context.Context, q sqlitex.Querier, query string, args ...any)
 	return out, rows.Err()
 }
 
-// Shares the room this installation hosts with the peer of the profile, the share there already when it is. A share being removed is
-// kept again
+// Share registers or re-enables sharing for a locally hosted room with peer on profile.
 func (s *Store) Share(ctx context.Context, binding Binding, profile, peer string) (Share, error) {
 	if err := exact(profile, "sharing profile"); err != nil {
 		return Share{}, err
@@ -85,8 +84,7 @@ func (s *Store) Share(ctx context.Context, binding Binding, profile, peer string
 	return kept, err
 }
 
-// Stops sharing the room with the peer of the profile: the peer is told to drop its copy at the next sync, and the share goes once it
-// did. ErrNoShare for a room not shared with that peer
+// Unshare marks a share for removal on the next sync, returning ErrNoShare if absent.
 func (s *Store) Unshare(ctx context.Context, room, profile, peer string) (Share, error) {
 	var kept Share
 	err := s.write(ctx, func(t *tx) error {
@@ -105,7 +103,7 @@ func (s *Store) Unshare(ctx context.Context, room, profile, peer string) (Share,
 	return kept, err
 }
 
-// The shares of the room, those of every room for an empty id, by room, profile and peer
+// Shares lists shares for room (or all rooms when empty), ordered by room, profile, and peer.
 func (s *Store) Shares(ctx context.Context, room string) ([]Share, error) {
 	var out []Share
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -117,7 +115,7 @@ func (s *Store) Shares(ctx context.Context, room string) ([]Share, error) {
 	return out, err
 }
 
-// The shares through the peer of the profile, by room
+// SharesWith lists all shares targeting peer on profile ordered by room ID.
 func (s *Store) SharesWith(ctx context.Context, profile, peer string) ([]Share, error) {
 	var out []Share
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -128,8 +126,7 @@ func (s *Store) SharesWith(ctx context.Context, profile, peer string) ([]Share, 
 	return out, err
 }
 
-// Notes what the peer said of one room of a sync: the seq it keeps of the room, and why it refused the room, empty when it took it. A
-// share being removed keeps being removed
+// Synced updates sync progress, error state, and timestamp for a share after syncing with peer.
 func (s *Store) Synced(ctx context.Context, room, profile, peer string, stored int64, why string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE shares SET pushed_seq = MAX(0, ?), error = ?, synced_at = ? WHERE room_id = ? AND profile = ? `+
@@ -138,7 +135,7 @@ func (s *Store) Synced(ctx context.Context, room, profile, peer string, stored i
 	})
 }
 
-// Notes that a sync with the peer of the profile failed as a whole, on every share with it
+// Unsynced records a transport-level sync failure message across all shares for peer on profile.
 func (s *Store) Unsynced(ctx context.Context, profile, peer, why string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE shares SET error = ? WHERE profile = ? AND peer = ?`, why, profile, peer)
@@ -146,7 +143,7 @@ func (s *Store) Unsynced(ctx context.Context, profile, peer, why string) error {
 	})
 }
 
-// Lets the share go: the peer dropped its copy, or holds the whole log of a room disbanded since
+// Unshared deletes a share record after peer confirmation or room disband completion.
 func (s *Store) Unshared(ctx context.Context, room, profile, peer string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `DELETE FROM shares WHERE room_id = ? AND profile = ? AND peer = ?`, room, profile, peer)
@@ -154,7 +151,7 @@ func (s *Store) Unshared(ctx context.Context, room, profile, peer string) error 
 	})
 }
 
-// Gives the shares of a renamed profile its new name. How many shares it carries
+// Reshare renames a sharing profile across shares and returns the affected row count.
 func (s *Store) Reshare(ctx context.Context, old, renamed string) (int, error) {
 	var moved int
 	err := s.write(ctx, func(t *tx) error {

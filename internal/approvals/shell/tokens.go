@@ -9,12 +9,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Whether b is an ASCII character Python's str.isspace accepts
+// SpaceByte reports whether b is an ASCII whitespace character recognized by Python's str.isspace.
 func SpaceByte(b byte) bool {
 	return b < utf8.RuneSelf && strs.Space(rune(b))
 }
 
-// Index of the backtick closing the one at i, skipping escaped ones, or -1
+// backtickFrom returns the index of the closing unescaped backtick after i, or -1 if unclosed.
 func backtickFrom(segment string, i int) int {
 	j := strings.IndexByte(segment[i+1:], '`')
 	if j < 0 {
@@ -31,10 +31,8 @@ func backtickFrom(segment string, i int) int {
 	return j
 }
 
-// Text with every raw newline and carriage return inside quotes turned into a space, for detection only. A quoted line break is data to
-// the shell, yet rules anchored at a line start read every one as a command start. A comment's apostrophe opens no quote, and a $(...) or
-// backtick inside double quotes runs, so its body is read again with a quote state of its own and a line break that ends a command there
-// stays. An unclosed quote takes every line break after it, as the shell would, so masking them hides nothing the shell runs
+// MaskQuotedNewlines replaces raw CR and LF inside quotes with spaces for line-anchored rules.
+// Comment apostrophes are ignored, and substitutions inside double quotes retain their internal line breaks.
 func (l Lexer) MaskQuotedNewlines(text string) string {
 	if !strings.ContainsAny(text, "\n\r") {
 		return text
@@ -66,8 +64,7 @@ func (l Lexer) maskNewlines(text string, start, end int) string {
 	return b.String()
 }
 
-// Text with quoted prose blanked, a space for each character, for rules that match anywhere. The quotes stay, and so do substitutions
-// inside double quotes, which the shell runs. An unclosed quote blanks to the end, which hides nothing the shell would run
+// MaskProse replaces quoted text with spaces while preserving quote marks and double-quoted substitutions.
 func (l Lexer) MaskProse(text string) string {
 	var b strings.Builder
 	for st := range l.Scan(text, 0, -1, Options{Quoted: true, NaiveBacktick: true}) {
@@ -80,27 +77,26 @@ func (l Lexer) MaskProse(text string) string {
 	return b.String()
 }
 
-// One word of a simple command, as the shell hands it over, and where it sits
+// Token represents a parsed word in a simple command and its source span.
 type Token struct {
 	Value      string
 	Start, End int
-	// Single quoted whole, so the shell hands it over as it is
+	// True when the token was wholly single-quoted.
 	Inert bool
 }
 
-// Words of the simple command from start with where each sits, false on quoting that doesn't close or a backslash with nothing after
-// it. The command ends at an unquoted ;, |, & or newline, or at the ) or backtick that closes the substitution it sits in
+// SpannedTokens splits the simple command starting at start into tokens, stopping at unquoted command separators.
+// Returns false on unclosed quotes or a trailing backslash.
 func (l Lexer) SpannedTokens(segment string, start int) ([]Token, bool) {
 	var tokens []Token
 	var value strings.Builder
 	tokenStart := -1
 	var quote byte
-	// $( nesting opened after start, whose ) closes it rather than the substitution the command sits in, and a backtick opened after
-	// start, whose closer is its own
+	// Track nested $(...) and backticks opened after start so their closers do not end the outer command.
 	depth, inBacktick := 0, false
 	flush := func(end int) {
 		raw := segment[tokenStart:end]
-		// Only a wholly single-quoted word is data: double quotes still run $() and backticks, and so do bare words
+		// Only wholly single-quoted tokens are inert. Double-quoted and bare tokens can contain expansions.
 		inert := strings.HasPrefix(raw, "'") && strings.HasSuffix(raw, "'") || strings.Contains(raw, "='") && strings.HasSuffix(raw, "'")
 		tokens = append(tokens, Token{value.String(), tokenStart, end, inert})
 	}
@@ -170,15 +166,14 @@ func (l Lexer) SpannedTokens(segment string, start int) ([]Token, bool) {
 }
 
 var (
-	// grep options whose value is the next word unless an = carries it
+	// grep long options that take the following token as a value unless using =.
 	grepArgOptions = strs.Set("--after-context", "--before-context", "--binary-files", "--context", "--directories", "--devices", "--exclude",
 		"--exclude-dir", "--exclude-from", "--include", "--label", "--max-count", "--regexp", "--file")
-	// grep short options whose value is the rest of the bundle, or the next word when they end it
+	// grep short options that consume the remainder of the cluster or the next token.
 	grepArgLetters = "ABCDdefm"
 )
 
-// Where the quoted grep -P pattern operands of the command sit, true when a grep in it can't be read surely, so no text is hidden on an
-// uncertain reading
+// grepPatterns returns byte spans of inert grep -P patterns, or true if grep flags could not be parsed cleanly.
 func (l Lexer) grepPatterns(command string) ([][2]int, bool) {
 	var spans [][2]int
 	offset := 0
@@ -223,7 +218,7 @@ func (l Lexer) grepPatterns(command string) ([][2]int, bool) {
 						i++
 					}
 				case options && strings.HasPrefix(arg, "-") && arg != "-":
-					// The first short option that takes a value owns the rest of the bundle, or the next word when it ends the bundle
+					// The first short option taking a value consumes the rest of the bundle or the next word.
 					letters := []rune(arg[1:])
 					for j, letter := range letters {
 						pcre = pcre || letter == 'P'
@@ -269,7 +264,7 @@ func (l Lexer) grepPatterns(command string) ([][2]int, bool) {
 	return spans, false
 }
 
-// Command with its quoted grep -P patterns blanked, as their text is no command, and true when the command can't be read surely
+// GrepSafe blanks inert grep -P pattern operands with spaces and returns true if parsing was ambiguous.
 func (l Lexer) GrepSafe(command string) (string, bool) {
 	spans, malformed := l.grepPatterns(command)
 	if malformed || len(spans) == 0 {
@@ -282,20 +277,19 @@ func (l Lexer) GrepSafe(command string) (string, bool) {
 	return Splice(command, edits), false
 }
 
-// Words of a segment from start with runs of < and > as words of their own, false on quoting that doesn't close
+// SegmentTokens tokenizes segment from start, keeping runs of < and > as separate tokens.
 func SegmentTokens(segment string, start int) ([]string, bool) {
 	tokens, err := SplitPunct(segment[start:], "<>", false)
 	return tokens, err == nil
 }
 
 var (
-	errUnclosed = errors.New("A quote is opened and never closed.")
-	errDangling = errors.New("The text ends with a backslash.")
+	errUnclosed = errors.New("unclosed quote")
+	errDangling = errors.New("trailing backslash")
 )
 
-// Words of a line as a POSIX shell splits them, runs of the punctuation characters as words of their own, comments dropped when asked.
-// Inside double quotes a backslash escapes only $, a backtick, ", \ and a newline. Outside single quotes a backslash-newline is removed
-// whole and leaves the word as it was, as the shell joins the lines
+// SplitPunct splits s into POSIX shell words, keeping runs of punct characters as separate tokens and optionally stripping comments.
+// Inside double quotes, backslashes escape only $, backtick, ", \, and newline. Outside single quotes, backslash-newline is removed.
 func SplitPunct(s, punct string, comments bool) ([]string, error) {
 	var words []string
 	var cur strings.Builder
@@ -380,11 +374,10 @@ func SplitPunct(s, punct string, comments bool) ([]string, error) {
 	return words, nil
 }
 
-// Characters a word keeps unquoted in Join
+// Characters allowed unquoted by Join.
 var joinPlain = regexp.MustCompile(`\A[A-Za-z0-9_@%+=:,./-]+\z`)
 
-// Words written back as one command line the way Python's shlex.join writes them: a word with anything but letters, digits and @%+=:,./-
-// in it, or with nothing in it, single quoted, each ' in it spelled '"'"'
+// Join formats words as a shell-escaped command line matching Python's shlex.join.
 func Join(words ...string) string {
 	out := make([]string, len(words))
 	for i, word := range words {

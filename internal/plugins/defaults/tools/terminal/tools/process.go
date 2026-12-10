@@ -37,13 +37,13 @@ var processSchema = tools.Schema(
 	},
 )
 
-// What a wait or poll on a quiet process adds once its completion notice is turned on
-const quietNote = "The process is still running and has printed nothing new since your last check. icebath has turned on notify_on_complete " +
-	"for it: when it exits, a message with its exit code and final output starts a new turn automatically, even after you end this turn. Do " +
-	"NOT call process_manage wait or poll on %s again, and do not sleep or loop to wait for it. If you have other work, do it now. Otherwise end " +
-	"your turn with a one-line status and report the result when the completion message arrives."
+// quietNote is appended to poll or wait results after auto-promoting a quiet process to notify on exit.
+const quietNote = "The process is still running and has produced no new output since your last check. icebath has turned on notify_on_complete " +
+	"for it: when it exits, a message with its exit code and final output will start a new turn automatically, even after you end this turn. " +
+	"Do NOT call process_manage wait or poll on %s again, and do not sleep or loop to wait for it. If you have other work, do it now. " +
+	"Otherwise end your turn with a one-line status and report the result when the completion message arrives."
 
-// Optional whole number argument
+// number returns the named integer argument from args, or nil if absent or non-integral.
 func number(args map[string]any, name string) *int {
 	if n, ok := config.Whole(args[name]); ok {
 		return &n
@@ -51,7 +51,7 @@ func number(args map[string]any, name string) *int {
 	return nil
 }
 
-// Polls, waits on, reads, writes to and kills background processes of the session
+// process dispatches process_manage actions for background processes in the current session.
 func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	args, env, cfg, jobs := call.Args, call.Env, call.Env.Config, r.host.Jobs
 	jobs.Remember(call.SessionID, deliver(env))
@@ -70,7 +70,7 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	}
 	var run func() *terminal.Report
 	data, _ := args["data"].(string)
-	// What the floor said of text sent to the process's stdin, empty when it let the text go
+	// Refusal returned by the stdin safety check, empty if allowed.
 	refusal := ""
 	allow := func(sent, text, cwd string) bool {
 		refusal = r.stdinRefusal(ctx, cfg, sent, text, cwd)
@@ -122,39 +122,30 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(report)
 }
 
-// Most readings of one write the floor reads whole after the lines each ran before, and most starts of a line a program reading the terminal
-// may eat, past which the rest are read for names of the program alone
+// maxJudged caps both distinct edit interpretations and resumed command fragments checked per write.
 const maxJudged = 256
 
-// What a write is refused with when line editing icebath can't follow may make a line that names the program
-const unfollowed = "BLOCKED: this text uses line editing icebath can't follow to the end, such as a key bound to something it can't read, " +
-	"an editor a line opens or a line recalled from further back than it reads, and the lines it may run name this runtime's own icebath " +
-	"program, its folder, its process, its service or its package. It was not sent. Send the command typed out in full, with nothing " +
-	"recalled or edited, or run it with the terminal tool."
+// unfollowed is returned when untraceable line editing could construct a command targeting icebath.
+const unfollowed = "BLOCKED: this text uses line editing that icebath cannot trace completely (such as an unknown key binding, " +
+	"an inline editor invocation, or a history recall beyond the tracked window), and the resulting commands reference this runtime's own " +
+	"icebath binary, directory, process, service, or package. Nothing was sent. Send the command typed out in full without recall or " +
+	"line editing, or run it via the terminal tool."
 
-// What a write is refused with when a line of the history the process loaded, run as it is by a recall, acts on the program
-const recalledActs = "BLOCKED: this text recalls lines of a shell's history, and a line the process may have loaded from its history file " +
-	"deletes, replaces or stops this runtime's own icebath program. It was not sent. Type the command you mean out in full instead of " +
-	"recalling it."
+// recalledActs is returned when a history recall could execute a loaded history line targeting icebath.
+const recalledActs = "BLOCKED: this text recalls shell history lines, and a line loaded from the process history file deletes, replaces, " +
+	"or stops this runtime's own icebath binary. Nothing was sent. Type the command out in full instead of recalling it."
 
-// What a write is refused with when following its line editing takes more work than icebath gives one text
-const overworked = "BLOCKED: this text edits its lines with more cursor moves, deletes and recalls than icebath follows in one write, " +
-	"so icebath can't tell what would run, and it was not sent. Send it in smaller writes, or type each command out in full."
+// overworked is returned when line editing exceeds the simulation budget.
+const overworked = "BLOCKED: this text uses more cursor moves, deletions, and history recalls than icebath tracks in a single write, " +
+	"so the resulting command cannot be verified. Nothing was sent. Send smaller writes or type each command out in full."
 
-// What a recall is refused with in a process sent more text than icebath keeps of it
-const forgotten = "BLOCKED: this text recalls a line from the history of a process that was sent more text than icebath keeps, so icebath " +
-	"can't tell which line would run, and it was not sent. Type the whole command out instead of recalling it."
+// forgotten is returned when a recall targets history evicted from the tracked input buffer.
+const forgotten = "BLOCKED: this text recalls a history line from a process after its input exceeded icebath's tracking buffer, so the " +
+	"recalled command cannot be verified. Nothing was sent. Type the full command out instead of recalling it."
 
-// Refusal of text sent to a background process when the rules no answer lets through refuse it as a command, or when the floor can't read
-// it whole. Whatever the process is, python, node, sqlite3, ssh or an editor among them, it may be a shell or start one, so the text meets
-// the floor a command of the terminal meets. The floor reads it after the text sent before and the lines of it let go of, from the folder
-// the process started in, as every line editor the process may have leaves the lines, each reading after the lines it ran itself: each
-// reading of a key the editors differ on, vi mode, the bindings of the inputrc and of bind lines, each line a recall, search, completion,
-// history expansion, fc or undo may bring, the lines of the history the process may have loaded, and the lines of a terminal's own line
-// discipline. A line may reach the shell with its start eaten by a program that read the terminal before it, so each command it holds is
-// read from where it starts too. When a reading can't be followed, or the lines before may have run as something else, a write whose lines
-// name the program in any spelling the floor knows is refused. Only a process of this machine takes text on its stdin. Empty when it may be
-// sent
+// stdinRefusal checks text written to a background process's stdin against hardline and deny rules.
+// Because any interactive process may be or spawn a shell, it simulates line editing, history recall,
+// and terminal line discipline over prior input, rejecting unverified writes that reference icebath.
 func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent, data, cwd string) string {
 	if data == "" {
 		return ""
@@ -167,15 +158,14 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 	around := surroundings{completions: approvals.Completions(cfg), inputrc: inputrc, unbound: !whole, dropped: dropped}
 	t := typed(kept, data, around)
 	refuse := func(message string) string {
-		log.Warn().Msg("Blocked text sent to a background process whose line editing icebath can't follow")
+		log.Warn().Msg("Blocked stdin write with untraceable line editing")
 		return tools.JSON(result{ExitCode: ptr(-1), Error: &message, Status: "blocked", UserSummary: "Blocked text sent to a background process"})
 	}
 	if t.recalled {
 		if forgot {
 			return refuse(forgotten)
 		}
-		// The lines of the history the process may have loaded: one that acts on the program as it is is refused, and the rest come back
-		// by a recall, each read with the keys after it
+		// Reject if any loaded history line targets icebath; otherwise feed loaded history into edit simulation.
 		history := approvals.History(cfg, cwd, t.historyFiles)
 		if history.Acts {
 			return refuse(recalledActs)
@@ -192,9 +182,7 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 		}
 		return r.approvals.Preconfirmed(ctx, approvals.Context{Config: cfg}, text, cwd, false).Refusal
 	}
-	// Lines sent before that the rules refuse only since they went, such as under a deny rule added later, leave the floor the lines this
-	// text reaches, read without them. Of the lines sent before, each run of lines that changes nothing a later command reads is read as one
-	// command that does nothing, which still tells the floor something ran
+	// Strip prior context lines that now trigger rules (e.g., newly added deny rules), compacting inert runs into ':'.
 	stale := false
 	compacted := map[string][]string{}
 	judge := func(lines []string, from int) *tools.Refusal {
@@ -225,8 +213,7 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 	}
 	readings := []sequence{{lines: t.lines, from: t.from}, {lines: t.plain, from: t.plainFrom}}
 	readings = append(readings, t.others...)
-	// A reading that only runs lines of the loaded history as they are, after lines that change nothing a later command reads, runs what
-	// the history's own check above read already
+	// Skip interpretations that only execute unchanged loaded history after inert lines (already checked above).
 	loaded := map[string]bool{}
 	for _, line := range around.history {
 		loaded[line] = true
@@ -269,12 +256,11 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 			return blocked(refusal)
 		}
 	}
-	// A program reading the terminal, a pager, an editor or a read -n, may eat the start of a line, so the shell runs it from any command
-	// it holds
+	// Check substrings after inner command boundaries in case a foreground program consumed the line prefix.
 	resumed := 0
 	for _, reading := range readings {
 		if recalledOnly(reading) {
-			// A recalled line reaches the shell from its history, never through the terminal a program reads
+			// Recalled history lines go straight to the shell, not through a foreground reader.
 			continue
 		}
 		for i := reading.from; i < len(reading.lines); i++ {
@@ -299,10 +285,7 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 			}
 		}
 	}
-	// What the floor can't be sure it read in the right place is read for names of the program: every line of a lost reading, for any whole
-	// name in it as an edit it can't follow may cut it down to one; every line after lines the rules refuse now or of a process that may
-	// have changed; the lines of the readings past those it judges; and the text itself when a recall may have reached a line of the history
-	// past those it was given, which the text's own keys edited
+	// Fall back to runtime-name scanning for lost, tainted, overflowed, or out-of-window interpretations.
 	named := func(cut bool, texts ...string) bool { return approvals.NamesRuntime(cfg, cwd, cut, texts...) }
 	switch {
 	case t.lost && named(true, all...):
@@ -315,7 +298,7 @@ func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent,
 	return refuse(unfollowed)
 }
 
-// The text with its control characters as blanks, as the words it types
+// printable replaces control characters in text with spaces.
 func printable(text string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -325,17 +308,17 @@ func printable(text string) string {
 	}, text)
 }
 
-// Background processes one subagent may hand over before it must wait on or kill the rest
+// maxHandoffs is the maximum number of background processes a subagent can transfer to its parent.
 const maxHandoffs = 3
 
-// Gives a running process of a subagent's session to the agent that delegated to it, which hears of its end from then on
+// handOver transfers ownership of a running subagent process to the delegating parent agent.
 func (r *registrant) handOver(call *tools.Call, id, note string) map[string]any {
 	child := call.Env.Delegated
 	if child == nil || child.Parent == "" {
 		return map[string]any{"error": "handoff is only available to a running subagent with a live parent, and you are not one."}
 	}
 	if note = strings.TrimSpace(note); note == "" {
-		return map[string]any{"error": "handoff requires `data`: one sentence saying what the process is for and what the parent should do with its result."}
+		return map[string]any{"error": "handoff requires `data`: one sentence explaining the process purpose and what the parent should do with its result."}
 	}
 	j := r.host.Jobs.Get(call.Env.Config, call.SessionID, id)
 	if j == nil || j.Session != call.SessionID || j.Exited() {
@@ -354,8 +337,7 @@ func (r *registrant) handOver(call *tools.Call, id, note string) map[string]any 
 		"note": "Your parent now owns this process and will receive its completion, and you will not. Mention the handoff in your final answer."}
 }
 
-// Hands the output a report gives the model through the transform_terminal_output hooks, its exit code nil while the process runs, then
-// masks the secrets of the output and the command, as the profile hides them
+// redactReport runs output through transform_terminal_output hooks and redacts secrets from output and command.
 func (r *registrant) redactReport(ctx context.Context, call *tools.Call, report *terminal.Report) {
 	cfg := call.Env.Config
 	job := r.host.Jobs.Get(cfg, call.SessionID, report.SessionID)
@@ -375,8 +357,7 @@ func nonNil(reports []*terminal.Report) []*terminal.Report {
 	return reports
 }
 
-// Turns on the completion notice of a running process waited on or polled twice in a row with nothing new, telling the model to stop
-// waiting on it
+// quiet enables completion notifications when a running process is polled or waited on twice with no new output.
 func (r *registrant) quiet(ctx context.Context, call *tools.Call, action, id string, report *terminal.Report) *terminal.Report {
 	cfg, jobs := call.Env.Config, r.host.Jobs
 	if !cfg.GetBool(terminalconfig.WaitNotify) {

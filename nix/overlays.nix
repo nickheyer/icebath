@@ -1,4 +1,4 @@
-# The program added to a package set, as pkgs.icebath
+# Overlay providing pkgs.icebath.
 { inputs, ... }:
 {
   flake.overlays.default = final: _: {

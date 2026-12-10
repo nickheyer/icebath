@@ -23,52 +23,48 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Files of a home a reference never attaches, as they hold keys or what runs as the user logs in
+// Home directory files never attached because they contain keys or login scripts.
 var homeFiles = []string{".ssh/authorized_keys", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/config", ".bashrc", ".zshrc", ".profile",
 	".bash_profile", ".zprofile", ".netrc", ".pgpass", ".npmrc", ".pypirc", ".git-credentials"}
 
-// Folders of a home a reference never attaches anything of, as they hold keys and passwords
+// Home subdirectories never attached because they contain keys or credentials.
 var homeFolders = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud"}
 
-// Extensions a file is read as text by whatever their media type says, and the language a fenced block of each is marked with
+// Extensions treated as text regardless of MIME type, and syntax-highlighting fence languages.
 var (
 	textExtensions = strs.Set(".py", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".js", ".ts")
 	fences         = map[string]string{".py": "python", ".js": "javascript", ".ts": "typescript", ".tsx": "tsx", ".jsx": "jsx",
 		".json": "json", ".md": "markdown", ".sh": "bash", ".yml": "yaml", ".yaml": "yaml", ".toml": "toml", ".go": "go", ".rs": "rust",
 		".java": "java", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".rb": "ruby", ".php": "php", ".html": "html",
 		".css": "css", ".sql": "sql", ".kt": "kotlin", ".swift": "swift", ".cs": "csharp", ".lua": "lua", ".proto": "protobuf"}
-	// Names of SQLite databases and their journals, never opened raw: a process that closes a file of a database it holds open drops the
-	// locks its own connection holds on it
+	// SQLite database and journal extensions never opened raw to avoid dropping connection locks on close.
 	databases = strs.Set(".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db-journal", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
 		".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal")
 )
 
 const (
-	// Bytes of a file read to tell text from binary
+	// Bytes read when sniffing text vs. binary files.
 	sniffed = 4096
-	// Characters a token holds in the rough count the budget of a file is measured in before it is read
+	// Approximate characters per token used for budget checks before reading.
 	charsPerToken = 4
-	// Entries a folder's listing names at most, and files of a folder looked at for a listing or a completion
+	// Maximum entries shown in a @folder listing and maximum files scanned.
 	shownEntries = 200
 	scanned      = 5000
-	// Bytes of a file whose lines a listing counts, and of every file it counts them of together, past which it gives sizes
+	// Per-file and cumulative byte limits for counting lines in @folder listings.
 	countedFile  = 4 << 20
 	countedFiles = 32 << 20
 )
 
-// Where the path a reference names lies, the links of it followed, once it may be read for the message: never a file the guards of the
-// tools refuse or a key of the home. In the session's folder or in the caches of the profile the agent reads files of, otherwise, beyond
-// them, what the settings allow for the place the user wrote from: nothing from a chat app, and nothing a run nobody watches can't be asked
-// of
+// Resolves target to an admitted absolute path (following symlinks), rejecting guarded files, home secrets, and disallowed outside paths.
 func (b *builtin) resolve(ctx context.Context, ask references.Ask, target string) (string, error) {
 	cfg := ask.Config
 	named := fsx.ExpandHome(strings.TrimSpace(target))
 	if named == "" {
-		return "", errors.New("It has no path.")
+		return "", errors.New("Reference path is empty.")
 	}
 	if !filepath.IsAbs(named) {
 		if ask.Folder == "" {
-			return "", errors.New("The session has no working folder, so the path must be absolute.")
+			return "", errors.New("Session has no working directory, so the path must be absolute.")
 		}
 		named = filepath.Join(ask.Folder, named)
 	}
@@ -82,32 +78,32 @@ func (b *builtin) resolve(ctx context.Context, ask references.Ask, target string
 	if ask.Folder != "" && fsx.Within(resolved, fsx.Resolved(ask.Folder)) || cached(cfg, resolved) {
 		return resolved, nil
 	}
-	outside := "It lies outside the folder this session works in, " + ask.Folder + ","
+	outside := "Path lies outside the session directory (" + ask.Folder + "),"
 	if ask.Folder == "" {
-		outside = "This session works in no folder,"
+		outside = "Session has no working directory,"
 	}
 	switch {
 	case ask.Chat:
-		return "", fmt.Errorf("%s and chat app users can only attach files from the session's folder and from their chat.", outside)
+		return "", fmt.Errorf("%s and chat users can only attach files from the session directory or their chat.", outside)
 	case cfg.GetString(referencesconfig.Outside) == referencesconfig.OutsideAllow:
 		return resolved, nil
 	case cfg.GetString(referencesconfig.Outside) == referencesconfig.OutsideNever:
-		return "", fmt.Errorf("%s and Outside paths is Never under References in /settings.", outside)
+		return "", fmt.Errorf("%s and Outside paths is set to Never under References in /settings.", outside)
 	case ask.Gate == nil:
-		return "", fmt.Errorf("%s and nobody is there to allow reading it.", outside)
+		return "", fmt.Errorf("%s and no interactive approver is available.", outside)
 	}
-	subject := "Attaching " + resolved + ", which is outside the session's folder, to a message"
-	err := ask.Gate(ctx, tools.Gate{Key: "attach_outside:" + resolved, Description: "attach a file outside the session's folder",
-		Target: resolved, Subject: subject, Noun: "attachments outside the folder",
-		Advice:  "Copy the file into the session's folder, or set Outside paths to Allow under References in /settings.",
-		Blocked: "Not attached: " + resolved + " lies outside the session's folder and nobody was there to allow reading it."})
+	subject := "Attaching " + resolved + " (outside the session directory) to a message"
+	err := ask.Gate(ctx, tools.Gate{Key: "attach_outside:" + resolved, Description: "attach a file outside the session directory",
+		Target: resolved, Subject: subject, Noun: "attachments outside the session directory",
+		Advice:  "Copy the file into the session directory, or set Outside paths to Allow under References in /settings.",
+		Blocked: "Not attached: " + resolved + " is outside the session directory and no approver is available."})
 	if err != nil {
 		return "", fmt.Errorf("%s and reading it was not allowed: %s", outside, strs.Lower(strs.Full(err.Error())))
 	}
 	return resolved, nil
 }
 
-// Why a path is a key of a home a reference never attaches, empty for one that is none
+// Returns a refusal message if resolved points to a protected home file or folder.
 func secret(resolved string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -116,18 +112,18 @@ func secret(resolved string) string {
 	home = fsx.Resolved(home)
 	for _, name := range homeFiles {
 		if resolved == filepath.Join(home, filepath.FromSlash(name)) {
-			return "It is a file in your home folder that contains keys or runs at sign-in, so it is never attached."
+			return "File in your home directory contains keys or login scripts and cannot be attached."
 		}
 	}
 	for _, folder := range homeFolders {
 		if fsx.Within(resolved, filepath.Join(home, filepath.FromSlash(folder))) {
-			return "It is in a home folder that contains keys and passwords, so it is never attached."
+			return "Directory in your home directory contains keys or credentials and cannot be attached."
 		}
 	}
 	return ""
 }
 
-// Whether a path lies in a cache of the profile the agent reads files of, such as the files sent in a chat or pasted in the app
+// Reports whether resolved is inside a profile cache directory readable by the agent.
 func cached(cfg *config.Config, resolved string) bool {
 	dir := cfg.ProfileDir(cfg.Profile())
 	for _, cache := range terminal.CacheDirs {
@@ -138,22 +134,19 @@ func cached(cfg *config.Config, resolved string) bool {
 	return false
 }
 
-// Where the bytes of a file a reference attaches are read from, and what lets that go: for a reference of a chat's person, the copy of its
-// bytes the check of the chat apps made, so what they are brought is what was checked. The file itself for any other. What a chat's person
-// may not be sent is not attached for them either, as a reference of theirs brings it to them
+// Returns the source path to read from and a release callback; for chat users, checks gateway sendability and uses the copied snapshot.
 func (b *builtin) unsent(ask references.Ask, path string) (string, func(), error) {
 	if !ask.Chat || b.chats == nil || b.chats.Host() == nil {
 		return path, func() {}, nil
 	}
 	copied, why := b.chats.Host().Unsendable(ask.Config, path)
 	if why != "" {
-		return "", nil, errors.New("It is not attached for people in chat apps, as " + strs.Lower(strs.Full(why)))
+		return "", nil, errors.New("Not attached for chat users because " + strs.Lower(strs.Full(why)))
 	}
 	return copied.Path, copied.Release, nil
 }
 
-// @file: the text of the file, or of the lines it names, fenced with its language. A file that holds no text, a database, or one larger
-// than a reference may attach named by where the agent's commands find it
+// Expands @file: references to fenced text (or line ranges), delegating binaries, databases, and oversized files to on-disk notices.
 func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.Reference) (string, error) {
 	path, err := b.resolve(ctx, ask, ref.Target)
 	if err != nil {
@@ -162,13 +155,13 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 	info, err := os.Stat(path)
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("There is no file %s.", path)
+		return "", fmt.Errorf("File not found: %s.", path)
 	case info.IsDir():
-		return "", fmt.Errorf("%s is a folder. Attach it with @folder:%s.", path, written(ref.Target))
+		return "", fmt.Errorf("%s is a directory. Attach it with @folder:%s.", path, written(ref.Target))
 	case !info.Mode().IsRegular():
-		return "", fmt.Errorf("%s is not a regular file. It may be a device or a pipe.", path)
+		return "", fmt.Errorf("%s is not a regular file (may be a device or pipe).", path)
 	}
-	// The bytes are read from source, and the file is named by its path
+	// Read bytes from source while labeling the output with the original path.
 	source, release, err := b.unsent(ask, path)
 	if err != nil {
 		return "", err
@@ -218,7 +211,7 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 		text), nil
 }
 
-// The path as a user writes it after a prefix, quoted when it holds a space
+// Formats a path for reference syntax, quoting if it contains whitespace.
 func written(path string) string {
 	if !strings.ContainsAny(path, " \t") {
 		return path
@@ -229,8 +222,7 @@ func written(path string) string {
 	return `"` + path + `"`
 }
 
-// Kind of binary file the path holds by its media type, unless its extension is one of text, or by the bytes it starts with: a signature,
-// otherwise a zero byte among them. Empty for text
+// Returns the MIME or magic-signature type for binary files, or empty for text.
 func binary(path string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	kind, _, _ := mime.ParseMediaType(mime.TypeByExtension(ext))
@@ -258,8 +250,7 @@ func binary(path string) (string, error) {
 	return "", nil
 }
 
-// Lines first to last of the file, those past its end left out, read a piece at a time so a long file is never held whole, empty when
-// the file ends before them. Past the characters given, nothing and the characters read of the window by then
+// Reads lines [first, last] within a char budget without loading the entire file; returns over > 0 if exceeded.
 func lines(path string, first, last, chars int) (string, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -291,37 +282,35 @@ func lines(path string, first, last, chars int) (string, int, error) {
 	return readable(out.String()), 0, nil
 }
 
-// Marks of UTF-8 text: the byte order mark a file may start with, and the character that stands for bytes that are no text
+// UTF-8 BOM and replacement character constants.
 const (
 	byteOrderMark = "\xef\xbb\xbf"
 	replacement   = "\xef\xbf\xbd"
 )
 
-// Text of a file as the model reads it: bytes that are no UTF-8 replaced, and the byte order mark it starts with left out
+// Normalizes text to valid UTF-8 and strips any leading BOM.
 func readable(text string) string {
 	return strings.TrimPrefix(strings.ToValidUTF8(text, replacement), byteOrderMark)
 }
 
-// Block of a file attached by where it is rather than by its text: what it is and its size, why it was not inlined, the path the agent's
-// commands find it at, and what to do with it
+// Formats a reference block pointing to an on-disk file when content cannot be inlined.
 func (b *builtin) onDisk(ask references.Ask, ref references.Reference, path string, size int64, kind, why, guidance string) string {
 	shown := path
 	if b.terminal != nil {
 		shown = b.terminal.Visible(ask.Config, path)
 	}
-	return fmt.Sprintf("%s %s (%s, %s) — %s It is available on disk at `%s`. %s", references.SignOnDisk, ref.Raw, kind,
+	return fmt.Sprintf("%s %s (%s, %s): %s Available on disk at `%s`. %s", references.SignOnDisk, ref.Raw, kind,
 		strs.Size(float64(size)), why, shown, guidance)
 }
 
-// Block of a text file larger than one reference may attach, named by where it is with the tokens it takes roughly
+// Formats an on-disk notice for text files exceeding the token budget.
 func (b *builtin) oversized(ask references.Ask, ref references.Reference, path string, size int64, tokens int) string {
 	return b.onDisk(ask, ref, path, size, fmt.Sprintf("text file, approximately %d tokens", tokens), "too large to inline safely.",
 		"Use read_file with a narrow line range, search_files, or terminal/code tools to inspect only the relevant parts. Do not load the "+
 			"entire file into context.")
 }
 
-// @folder: the folders and files the folder holds, those git ignores and hidden ones left out, folders first, each file with its lines or
-// its size, at most 200 entries
+// Expands @folder: references to an indented directory listing of up to 200 entries.
 func (b *builtin) folder(ctx context.Context, ask references.Ask, ref references.Reference) (string, error) {
 	path, err := b.resolve(ctx, ask, ref.Target)
 	if err != nil {
@@ -330,7 +319,7 @@ func (b *builtin) folder(ctx context.Context, ask references.Ask, ref references
 	info, err := os.Stat(path)
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("There is no folder %s.", path)
+		return "", fmt.Errorf("Directory not found: %s.", path)
 	case !info.IsDir():
 		return "", fmt.Errorf("%s is a file. Attach it with @file:%s.", path, written(ref.Target))
 	}
@@ -344,8 +333,7 @@ func (b *builtin) folder(ctx context.Context, ask references.Ask, ref references
 	return references.Block(ask, references.SignFolder, ref.Raw, strings.TrimRight(listing, "\n")), nil
 }
 
-// Lines of the listing of the files under a folder, slash separated and relative to it: a line for each folder and file down to the files,
-// folders first and in the order of their names, indented by how deep they lie. At most the entries a listing names
+// Renders an indented tree of relative slash-separated file paths, directories first.
 func tree(root string, files []string) string {
 	type node struct {
 		dirs  map[string]*node
@@ -401,8 +389,7 @@ func tree(root string, files []string) string {
 	return out.String()
 }
 
-// Lines of a text file, or the size of a binary one, a database or one past what a listing counts lines of. Counted holds the bytes
-// counted so far
+// Returns a line count for text files or a byte-size label for binaries, databases, and large files.
 func describe(path string, counted *int) string {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -433,8 +420,7 @@ func describe(path string, counted *int) string {
 	return fmt.Sprintf("%d lines", n+1)
 }
 
-// Files under a folder, slash separated and relative to it, at most the number given: those git does not ignore inside a checkout,
-// otherwise every file down the folders, hidden ones and those of the folders broad scans skip left out
+// Lists up to most relative file paths under folder, preferring git ls-files when inside a repo.
 func listFiles(ctx context.Context, folder string, most int) []string {
 	if files, ok := tracked(ctx, folder, most); ok {
 		return files

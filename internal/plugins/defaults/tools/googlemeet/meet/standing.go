@@ -10,37 +10,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How the bot of a profile stands on this computer
+// Standing summarizes a profile's Google Meet bot readiness and state.
 type Standing struct {
-	// The bot's own browser holds a Google sign-in, as the last sign-in found it, and when
+	// Cached Google sign-in status and verification timestamp.
 	Signed   bool
 	SignedAt time.Time
-	// guest or signed_in, as the settings say
+	// Configured identity mode: guest or signed_in.
 	Identity string
-	// A browser is open for a person to sign in
+	// True while an interactive sign-in browser window is open.
 	Signing bool
-	// This icebath can start a browser for the bot
+	// True if browser launching is available.
 	Launches bool
-	// What keeps this computer from giving the bot a virtual microphone, empty when nothing does
+	// Reason virtual microphone routing is unavailable, or empty if ready.
 	DeviceMissing string
-	// Words for the user when nothing of this computer drives calls now, empty when something does
+	// Notice if no local service is running calls, or empty if served.
 	Unserved string
-	// This icebath drives the profile's call now
+	// True if this process is actively driving a call for the profile.
 	Driving bool
-	// Calls asked of peers that are followed for their summaries
+	// Peer calls currently tracked for summary delivery.
 	Followed []Followed
-	// People in a chat app may have the bot join, speak and leave
+	// True if chat apps are permitted to control the bot.
 	FromChats bool
-	// Peers of the profile, which the bot may sit in calls on
+	// Configured peer names for the profile.
 	Peers []string
 }
 
-// Whether the profile ever had the bot join a call, or set its sign-in up
+// Used reports whether the profile has any Google Meet state directory.
 func Used(cfg *config.Config) bool {
 	return fsx.IsDir(folder(cfg))
 }
 
-// How the bot of the profile stands on this computer
+// Standing returns the current Google Meet bot readiness for cfg.
 func (m *Meet) Standing(ctx context.Context, cfg *config.Config) Standing {
 	out := Standing{Identity: cfg.GetString(meetconfig.Identity), Launches: m.browser.Launches(), DeviceMissing: DeviceMissing(ctx),
 		Unserved: m.unserved(), Followed: m.Following(cfg), FromChats: cfg.GetBool(meetconfig.FromChats)}

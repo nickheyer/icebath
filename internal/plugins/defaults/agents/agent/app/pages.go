@@ -19,61 +19,53 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// pageRow is a row on an area page that this plugin builds: its cells, the detail pane text for the row, and what its keys do
+// pageRow describes a single row, detail pane content, and actions on a settings or list page.
 type pageRow struct {
-	// group is the heading above the row. It is empty when the row has no heading
+	// group is the section heading above the row (empty if ungrouped).
 	group  string
 	cells  []string
 	detail []string
-	// facts returns the row's labeled values for the detail pane, given whether the list cut the row's value cell. It is nil when the row
-	// has no facts.
+	// facts returns labeled metadata for the detail pane, or nil if none.
 	facts func() []render.Fact
 	hints []wm.Hint
-	// words has more text for a search to match besides the cells
+	// words provides additional search terms beyond the row cells.
 	words  string
 	use    func(l *cards.List) tea.Cmd
 	remove func(l *cards.List) tea.Cmd
-	// move moves the row up by -1 or down by 1 in a list where the order matters. It is nil when the row does not move
+	// move shifts the row up (-1) or down (1) in ordered lists, or nil if fixed.
 	move func(l *cards.List, by int) tea.Cmd
 }
 
-// pageSpec describes a page of rows. The list builds the rows again each time it reads them, unless made is set. With made set, the list
-// builds the rows again when their inputs change, and also once a second
+// pageSpec configures a pageList, rebuilding rows when made changes or once per second.
 type pageSpec struct {
 	title, key string
-	// intro returns the lines above the rows, which keep their count for the page's life. status returns the frame's trailer for state that
-	// changes, so a change does not move any row. Each is nil when the page does not use it.
+	// intro returns static header lines, and status returns dynamic footer text.
 	intro  func() []string
 	status func() string
 	rows   func() []pageRow
 	empty  func() string
-	// add is the action that alt+n runs from any row. It is nil when the page adds nothing
+	// add runs on alt+n from any row, or nil if unsupported.
 	add func() tea.Cmd
-	// refresh reads the page content again. It is nil when the page reads nothing
+	// refresh reloads page data, or nil if unsupported.
 	refresh func() tea.Cmd
-	// made returns a count that moves each time the row inputs change. pageList adds the theme, the key map and the app language to the
-	// count itself, so made leaves them out. The list reads its rows whenever any card receives a message, so it builds them again only
-	// when one of these counts moves, and once a second for inputs without a count, such as the names that a picker learns after the rows
-	// were built. When made is nil, the list builds the rows again each time it reads them
+	// made returns a change counter. pageList automatically combines theme, keymap, and language versions.
 	made func() uint64
 }
 
-// pageMade records the inputs for a page build: the page count, the theme, the key map version and the language version
+// pageMade captures all inputs that trigger a page rebuild.
 type pageMade struct {
 	made, keys, words uint64
 	look              theme.ID
 }
 
-// pageKept records the inputs for the last build of page rows or intro lines, and when that build happened. ok reports whether a build
-// happened
+// pageKept caches the inputs and timestamp of the last page build.
 type pageKept struct {
 	made pageMade
 	at   time.Time
 	ok   bool
 }
 
-// stale reports whether the page must build its content again for the inputs in now: after the inputs change, and once a second. When it
-// reports true, it records now and the current time for the new build
+// stale reports whether the cached page must rebuild for now, updating the cache if true.
 func (k *pageKept) stale(now pageMade) bool {
 	if k.ok && k.made == now && time.Since(k.at) < time.Second {
 		return false
@@ -82,12 +74,10 @@ func (k *pageKept) stale(now pageMade) bool {
 	return true
 }
 
-// pageList builds the list for a page: the rows under their headings, in the columns that option rows use, with the selected row explained
-// in the detail pane under the list
+// pageList creates a configured cards.List for a settings or management page.
 func pageList(kit *tui.Kit, spec pageSpec) *cards.List {
 	var shown []pageRow
-	// cells has the row cells from the last build. Rows returns the same slice while the inputs stay the same, and the intro closure does
-	// the same for its lines
+	// Reuse cached cells and intro lines while inputs remain unchanged.
 	var cells [][]string
 	var rowsKept, introKept pageKept
 	made := func() pageMade {
@@ -189,14 +179,13 @@ func pageList(kit *tui.Kit, spec pageSpec) *cards.List {
 	return list
 }
 
-// rowsMemo keeps the rows that a list built last and the key for that build. A list that reads its rows on every frame gets the same rows
-// back, which it recognizes as unchanged, until the key changes
+// rowsMemo caches rendered table rows keyed by a state string.
 type rowsMemo struct {
 	key  string
 	rows [][]string
 }
 
-// of returns the rows for key, and calls made to build them again only when key differs from the last key
+// of returns cached rows for key, calling made only when key changes.
 func (m *rowsMemo) of(key string, made func() [][]string) [][]string {
 	if m.rows == nil || m.key != key {
 		m.key, m.rows = key, made()
@@ -204,14 +193,12 @@ func (m *rowsMemo) of(key string, made func() [][]string) [][]string {
 	return m.rows
 }
 
-// dayLook returns the key for rows styled in theme t that show times relative to today: the theme name, the theme serial and the current
-// date
+// dayLook returns a cache key covering theme name, serial, and current date.
 func dayLook(t theme.Theme) string {
 	return t.Name + " " + strconv.FormatUint(t.Serial, 10) + " " + time.Now().Format(time.DateOnly)
 }
 
-// readsOf returns a count that moves each time the options read their settings or save a setting, or 0 before the options exist. A page
-// that builds rows from settings uses this count to build them again
+// readsOf returns the change counter for options, or 0 if nil.
 func readsOf(options *configapp.Rows) uint64 {
 	if options == nil {
 		return 0
@@ -219,8 +206,7 @@ func readsOf(options *configapp.Rows) uint64 {
 	return options.Version()
 }
 
-// optionRow returns the row for a setting under the group heading, with the cells, detail, facts and actions that Settings uses for that
-// setting
+// optionRow builds a pageRow for a config setting.
 func optionRow(options *configapp.Rows, setting *configv1.Setting, group string) pageRow {
 	return pageRow{group: group, cells: options.Cells(setting), detail: options.Detail(setting), hints: options.Hints(setting),
 		facts: func() []render.Fact { return options.Facts(setting) },
@@ -231,8 +217,7 @@ func optionRow(options *configapp.Rows, setting *configv1.Setting, group string)
 		}}
 }
 
-// optionRows returns the option rows for the settings under the group heading, and skips nil settings, which are keys that the listing
-// lacks
+// optionRows converts non-nil settings into pageRows under group.
 func optionRows(options *configapp.Rows, group string, settings ...*configv1.Setting) []pageRow {
 	var rows []pageRow
 	for _, setting := range settings {
@@ -243,16 +228,14 @@ func optionRows(options *configapp.Rows, group string, settings ...*configv1.Set
 	return rows
 }
 
-// openRow returns a row that opens a page inside this page. Its cells are the name, the forward mark and the inside text, and the detail
-// pane and the search words use about
+// openRow builds a navigation row that opens a subpage.
 func openRow(kit *tui.Kit, name, inside, about string, open func() tea.Cmd) pageRow {
 	t := kit.Env.Theme
 	return pageRow{cells: []string{name, render.Dim(t.Glyphs.Forward, t), render.Dim(inside, t)}, detail: []string{about},
 		hints: []wm.Hint{{Action: "hub.use", Label: "open"}}, words: about, use: func(*cards.List) tea.Cmd { return open() }}
 }
 
-// advancedRow returns the row that opens the advanced settings, with the cells that the option rows give for that row. It returns nil when
-// ok is false because there are too few advanced settings for a separate row
+// advancedRow returns an Advanced settings row if ok is true, or nil otherwise.
 func advancedRow(cells []string, open func() tea.Cmd, ok bool, about string) []pageRow {
 	if !ok {
 		return nil
@@ -261,15 +244,14 @@ func advancedRow(cells []string, open func() tea.Cmd, ok bool, about string) []p
 		use: func(*cards.List) tea.Cmd { return open() }}}
 }
 
-// addRow returns the last row in group, which adds an item. Its cells are the words and the forward mark, and the detail pane shows about
+// addRow builds an action row that adds a new item to group.
 func addRow(kit *tui.Kit, group, words, about string, add func() tea.Cmd) pageRow {
 	t := kit.Env.Theme
 	return pageRow{group: group, cells: []string{words, render.Dim(t.Glyphs.Forward, t), ""}, detail: []string{about},
 		hints: []wm.Hint{{Action: "hub.use", Label: "add"}}, words: "add new " + words, use: func(*cards.List) tea.Cmd { return add() }}
 }
 
-// changed returns the mark that option rows put on a value that replaces the value that would apply without it. It returns an empty
-// string when own is false
+// changed returns the modified indicator glyph when own is true.
 func changed(kit *tui.Kit, own bool) string {
 	if !own {
 		return ""
@@ -280,13 +262,13 @@ func changed(kit *tui.Kit, own bool) string {
 	return render.Cool("●", kit.Env.Theme)
 }
 
-// pageArgument splits the argument that the menu passes to an area screen into the profile to show and the job to open first
+// pageArgument splits a screen argument into profile name and job target.
 func pageArgument(argument string) (string, string) {
 	name, job := profile.Split(argument)
 	return name, strings.TrimSpace(job)
 }
 
-// quoted returns text as a YAML value, or null when text is empty
+// quoted encodes text as a YAML string, or "null" when empty.
 func quoted(text string) string {
 	if text == "" {
 		return "null"
@@ -294,7 +276,7 @@ func quoted(text string) string {
 	return yamlText(text)
 }
 
-// groupOf decodes a setting value into a map of named values. It returns nil when the value does not decode to a map
+// groupOf unmarshals a YAML setting value into a map, or returns nil.
 func groupOf(value string) map[string]any {
 	var decoded map[string]any
 	if yaml.Unmarshal([]byte(value), &decoded) != nil {
@@ -303,13 +285,13 @@ func groupOf(value string) map[string]any {
 	return decoded
 }
 
-// yamlText encodes text as a YAML string
+// yamlText encodes text as a trimmed YAML string.
 func yamlText(text string) string {
 	encoded, _ := yaml.Marshal(text)
 	return strings.TrimSpace(string(encoded))
 }
 
-// plain returns the string in a YAML value, or an empty string when the value is null or not a string
+// plain unmarshals a YAML string value, or returns "" if null or invalid.
 func plain(text string) string {
 	var held string
 	if yaml.Unmarshal([]byte(text), &held) != nil {

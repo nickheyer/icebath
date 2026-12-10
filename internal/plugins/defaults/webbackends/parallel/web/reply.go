@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Result of a search
+// hit represents a single Parallel search result.
 type hit struct {
 	URL      required  `json:"url"`
 	Title    web.Text  `json:"title"`
@@ -20,7 +20,7 @@ func (h hit) at(position int) web.Hit {
 	return web.Hit{URL: h.URL.String(), Title: h.Title.String(), Description: strings.Join(h.Excerpts, " "), Position: position}
 }
 
-// Page read
+// document represents an extracted page from Parallel.
 type document struct {
 	URL         required        `json:"url"`
 	Title       web.Text        `json:"title"`
@@ -29,7 +29,7 @@ type document struct {
 	Excerpts    web.Texts       `json:"excerpts"`
 }
 
-// The page with the first of the contents given that holds something, otherwise its excerpts a paragraph each
+// page builds a web.Page from the first non-empty content source, falling back to paragraph-joined excerpts.
 func (d document) page(contents ...json.RawMessage) *web.Page {
 	text := strings.Join(d.Excerpts, "\n\n")
 	for _, raw := range contents {
@@ -42,7 +42,7 @@ func (d document) page(contents ...json.RawMessage) *web.Page {
 	return web.Document(d.URL.String(), d.Title.String(), text)
 }
 
-// refusal is a page that Parallel could not read.
+// refusal represents a per-URL extraction error returned by Parallel.
 type refusal struct {
 	URL       required `json:"url"`
 	Status    any      `json:"http_status_code"`
@@ -50,9 +50,7 @@ type refusal struct {
 	Content   web.Text `json:"content"`
 }
 
-// page returns the page with the page's own status when Parallel gives one, and the page's body as its content. Without that status, what
-// Parallel said is the page's error, on one line, cut to 300 characters and with every credential and hidden character masked
-// (mcp.BodyHead), because the model and the user read it
+// page converts a refusal into a web.Page, sanitizing error text when no valid origin HTTP status is present.
 func (r refusal) page() *web.Page {
 	if web.OriginError(r.Status, "") != "" {
 		return web.Refused(r.URL.String(), r.Status, r.ErrorType.String(), r.Content.String())
@@ -60,7 +58,7 @@ func (r refusal) page() *web.Page {
 	return web.Refused(r.URL.String(), r.Status, mcp.BodyHead(r.ErrorType.String()), mcp.BodyHead(r.Content.String()))
 }
 
-// Text of a field the SDK's model requires, set once the reply has it
+// required tracks whether a required JSON field was present during unmarshaling.
 type required struct {
 	web.Text
 	set bool
@@ -71,12 +69,12 @@ func (r *required) UnmarshalJSON(data []byte) error {
 	return r.Text.UnmarshalJSON(data)
 }
 
-// missing returns the failure for a reply without a field that its model requires.
+// missing returns an error for a missing required field in a reply struct.
 func missing(name, field string) error {
-	return fmt.Errorf("the %s reply has no %s field", name, field)
+	return fmt.Errorf("missing %s field in %s response", field, name)
 }
 
-// model decodes a reply object into v. When the reply is not an object, the failure gives the received value and the first field read.
+// model validates that data is a JSON object and unmarshals it into v.
 func model(data []byte, field string, v any) error {
 	if got := web.Kind(data); got != web.KindMapping {
 		return fmt.Errorf("expected a mapping with %s, got %s", field, got)
@@ -84,7 +82,7 @@ func model(data []byte, field string, v any) error {
 	return json.Unmarshal(data, v)
 }
 
-// items returns a list's items, or nil when the value is empty.
+// items validates and splits a JSON array into raw elements, returning nil for null or empty values.
 func items(data []byte) ([]json.RawMessage, error) {
 	if !web.Holds(data) {
 		return nil, nil

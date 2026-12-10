@@ -11,12 +11,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// What a write made through a session's own view of the settings lands on the file. A session that leaves the user's settings out, or fixes
-// some of them for its run, reads a key as its view has it, and the operator may change the file while it runs. A write of a value the
-// session read and changed must land only its change on the value the file holds then: never what the operator changed since reverted,
-// and never a branch the operator took out brought back
+// Three-way merge for writes made through a session Config overlay while the operator may concurrently edit the backing file.
 
-// Shape of a value as a write through a session's view sees it
+// shape classifies a value's structural type for three-way merging.
 type shape uint8
 
 const (
@@ -35,15 +32,8 @@ func shapeOf(value any) shape {
 	return leafShape
 }
 
-// Value the file holds under a key once a write through a session's view lands on it. live is what the file holds now, nil for nothing;
-// desired what the write asks for; base what the session's view read before the write changed it; frozen what of base was the operator's
-// own when the session's view was made: nil or a mapping of no names for nothing, as a session that leaves the user's settings out passes
-// (its view is the defaults, which never were the operator's; defaultBranch gives the rest of a view that holds some), and any other value
-// for the key the operator held, an empty list among them. A write that changes nothing gives live. A mapping or a list base held whose
-// place the file no longer holds as one, the operator took out or wrote over, so live is kept, unless it never was the operator's own, in
-// neither live nor frozen: the write then changes the default base held. Mappings are merged name by name, each name desired holds that base
-// does not added and each name desired changed merged again, the others left as live has them. Of a list, the items base held and desired
-// dropped are taken out of live and the items desired added are added after the items live keeps. Anything else gives desired
+// threeWay merges desired (written from base) onto live using frozen as the original operator value.
+// Unchanged values keep live; operator-deleted or replaced branches stay deleted/replaced unless neither live nor frozen owned them.
 func threeWay(live, desired, base, frozen any) any {
 	live, desired, base, frozen = branched(live), branched(desired), branched(base), branched(frozen)
 	if !equal(desired, base) {
@@ -57,7 +47,7 @@ func threeWay(live, desired, base, frozen any) any {
 	return landed(live, desired, base, frozen)
 }
 
-// Whether the operator held the key whose frozen value this is: any value but nothing and a mapping of no names
+// owns reports whether frozen represents a non-empty operator-owned value.
 func owns(frozen any) bool {
 	if m, mapping := frozen.(map[string]any); mapping {
 		return len(m) > 0
@@ -65,8 +55,7 @@ func owns(frozen any) bool {
 	return frozen != nil
 }
 
-// threeWay below the key, its values as branched gives them and the place of the key itself settled: frozen counts a name it holds as the
-// operator's, whatever value it holds there
+// landed recursively merges normalized values below the top-level key.
 func landed(live, desired, base, frozen any) any {
 	if equal(desired, base) {
 		return copied(live)
@@ -89,11 +78,11 @@ func landed(live, desired, base, frozen any) any {
 			}
 			current, there := now[name]
 			if kind := shapeOf(before); kind != leafShape && shapeOf(current) != kind {
-				// The operator took the branch out or wrote over it since: what the file holds stands
+				// The operator deleted or replaced this branch, so preserve the live file value.
 				if _, kept := mine[name]; there || kept {
 					continue
 				}
-				// A branch only the defaults held: the change is made to the default
+				// Apply edits against the default branch when neither live nor frozen owned it.
 				current = copied(before)
 			}
 			out[name] = landed(current, value, before, mine[name])
@@ -116,7 +105,7 @@ func landed(live, desired, base, frozen any) any {
 				out = append(out, copied(item))
 			}
 		}
-		// The items live keeps, before any is added, decide what is new
+		// Live items remaining after drops determine whether desired additions are new.
 		kept := len(out)
 		for _, item := range wantItems {
 			if !holds(wasItems, item) && !holds(out[:kept], item) {
@@ -128,20 +117,17 @@ func landed(live, desired, base, frozen any) any {
 	return copied(desired)
 }
 
-// Whether the items hold the value, as equal judges them
+// holds reports whether items contains a value equal to value.
 func holds(items []any, value any) bool {
 	return slices.ContainsFunc(items, func(item any) bool { return equal(item, value) })
 }
 
-// What of a session's view of a value was the operator's own: the view without each branch still at the default, since a branch the
-// defaults gave was never the operator's choice. A name the defaults do not have is kept, one whose value is the default's is dropped, a
-// mapping under both is gone through the same way and kept only when something of it is kept, and any other value is kept. nil when
-// nothing of the view is kept
+// defaultBranch strips default-valued branches from snapshot, returning nil if nothing differs from defaults.
 func defaultBranch(snapshot, defaults any) any {
 	return chosen(branched(snapshot), branched(defaults))
 }
 
-// defaultBranch of values as branched gives them
+// chosen recursively compares normalized snapshot and defaults values.
 func chosen(snapshot, defaults any) any {
 	if equal(snapshot, defaults) {
 		return nil
@@ -163,7 +149,7 @@ func chosen(snapshot, defaults any) any {
 				kept[name] = branch
 			}
 		default:
-			// A value of its own, nothing among them, is the operator's
+			// Include non-default leaf values (including nil) as operator-owned.
 			kept[name] = copied(value)
 		}
 	}
@@ -173,10 +159,7 @@ func chosen(snapshot, defaults any) any {
 	return kept
 }
 
-// Value as a tree of settings, whatever Go types hold it: every mapping a map[string]any keyed by the text of its names, every list but
-// bytes a []any, every number an int64, uint64 or float64 and every text and toggle a string and a bool, all the way down, each a copy, so
-// that values written by code compare and merge as the file holds them. A nil list or mapping is an empty one, as the file writes it. A
-// value that says itself how it is written, and a time.Duration, which the file holds as text, are kept as they are, as is anything else
+// branched recursively normalizes maps, slices, and numeric types to canonical Go config representations.
 func branched(value any) any {
 	switch v := value.(type) {
 	case nil, string, bool, int, int64, uint64, float64, time.Duration, yaml.Marshaler, encoding.TextMarshaler:

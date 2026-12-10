@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Longest a question to the system's package database may take
+// Timeout for querying system package databases.
 const ownerWait = 5 * time.Second
 
-// Where package managers keep the programs they install, by a part of the path
+// Path substrings identifying external package managers.
 var layouts = []struct {
 	part   string
 	method Method
@@ -38,17 +38,15 @@ var layouts = []struct {
 	{`\site-packages\`, Pip},
 }
 
-// Version and release at the end of an Alpine package's name
+// Pattern stripping version and release suffixes from Alpine package names.
 var apkVersion = regexp.MustCompile(`^(.+)-[0-9][^-]*-r[0-9]+$`)
 
-// What owns the program at the path when icebath does not, and the name it holds it under, from the image marker, the layouts of package
-// managers and the system's package database alone, whatever a stamp beside it says. Loose for none
+// Owner detects any external package manager or container image owning exe, ignoring local stamp files.
 func Owner(exe string) (Method, string) {
 	return owner(exe)
 }
 
-// What owns the program at the path when icebath does not, and the name it holds it under: its image when the image's marker describes it,
-// a package manager by the place it keeps programs in, or the system's package database. Loose for none
+// owner inspects image provenance, package layouts, and OS package databases to determine ownership of exe.
 func owner(exe string) (Method, string) {
 	if marker, there, _ := Marker(); there && marker.Describes(exe) {
 		return Image, marker.Image
@@ -59,7 +57,7 @@ func owner(exe string) (Method, string) {
 	if runtime.GOOS == "windows" && chocolateyPackage(exe) != "" {
 		return Chocolatey, ""
 	}
-	// pip's record of the wheel is asked before the folders of package managers, such as a pip of Homebrew's Python under /opt/homebrew
+	// Check Python wheel metadata before path prefixes so pip installs inside Homebrew Python are detected as Pip.
 	if _, ok := pythonOf(exe); ok {
 		return Pip, PyPIName
 	}
@@ -88,7 +86,7 @@ func owner(exe string) (Method, string) {
 	return Loose, ""
 }
 
-// Package of the system's package database that holds the program, asked of dpkg, rpm, pacman and apk where they are. Loose for none
+// packaged queries dpkg, rpm, pacman, and apk to see if an OS package owns exe.
 func packaged(exe string) (Method, string) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return Loose, ""
@@ -132,7 +130,7 @@ func packaged(exe string) (Method, string) {
 	return Loose, ""
 }
 
-// Who owns a program of the method, as a user names them. Empty when icebath owns it or a checkout holds it
+// stewardOf returns the human-readable manager name for method, or empty if self-managed.
 func stewardOf(method Method) string {
 	switch method {
 	case WinGet:
@@ -161,27 +159,27 @@ func stewardOf(method Method) string {
 	return ""
 }
 
-// How the program came onto this computer, as a user reads it at the start of a line
+// Said returns a display label describing how icebath was installed.
 func (i Install) Said() string {
 	switch i.Method {
 	case Script:
-		return "The install script"
+		return "Install script"
 	case Checkout:
-		return "Built in a source checkout"
+		return "Source checkout"
 	case Pinned:
-		return "A build of one commit a developer gave out"
+		return "Pinned developer build"
 	case Loose:
-		return "Placed by hand or by go install"
+		return "Manual install or go install"
 	case Deb:
-		return "A Debian package"
+		return "Debian package"
 	case RPM:
-		return "An RPM package"
+		return "RPM package"
 	case Pacman:
-		return "An Arch package"
+		return "Arch package"
 	case APK:
-		return "An Alpine package"
+		return "Alpine package"
 	case Image:
-		return "The container image"
+		return "Container image"
 	case Pip:
 		if p, ok := pythonOf(i.Program); ok {
 			return p.tool
@@ -190,19 +188,18 @@ func (i Install) Said() string {
 	return stewardOf(i.Method)
 }
 
-// What the command of a package manager of Windows waits for, as Windows keeps a running program from being replaced or removed
-const closed = "once every icebath terminal and server is closed."
+// Suffix for Windows package manager instructions since Windows locks running executables.
+const closed = "after closing all icebath terminals and servers."
 
-// Where the command of a package manager runs for a program it installed for every user of the computer: a terminal of an administrator;
-// nothing for a program of the user alone
+// elevated returns an administrator prompt suffix for machine-wide installs.
 func (i Install) elevated() string {
 	if held, ok := i.Held(); ok && held.Machine {
-		return " in a terminal run as administrator"
+		return " from an administrator terminal"
 	}
 	return ""
 }
 
-// Name of the package holding the program, otherwise the name the method publishes icebath under
+// named returns the detected package name or fallback.
 func (i Install) named(fallback string) string {
 	if i.Package != "" {
 		return i.Package
@@ -210,7 +207,7 @@ func (i Install) named(fallback string) string {
 	return fallback
 }
 
-// Image the program runs from, as its marker or the publisher names it
+// image returns the container image reference from provenance or the default published image.
 func (i Install) image() string {
 	if i.Method == Image && i.Package != "" {
 		return i.Package
@@ -218,8 +215,7 @@ func (i Install) image() string {
 	return publishedImage
 }
 
-// removedBy returns why an uninstall keeps a program another tool removes, as one statement that ends with the command. A program
-// installed for every user of a Windows computer needs an administrator terminal.
+// removedBy formats a short message explaining which external tool removes the binary.
 func removedBy(tool, command string, administrator bool) string {
 	if administrator {
 		return "Administrators remove it with " + command + "."
@@ -227,8 +223,7 @@ func removedBy(tool, command string, administrator bool) string {
 	return tool + " removes it with " + command + "."
 }
 
-// Removal returns why an uninstall keeps the program, as one statement of 5 to 10 words that ends with the command that removes it. It is
-// empty when icebath removes the program itself.
+// Removal returns a brief explanation and command when an external tool manages binary removal, or empty if self-managed.
 func (i Install) Removal() string {
 	machine := false
 	if held, ok := i.Held(); ok && held.Machine {
@@ -277,46 +272,45 @@ func (i Install) Removal() string {
 	return ""
 }
 
-// Words of what updates the program when icebath does not update it itself, whole sentences with the command. Empty when it does, as for
-// an install of the script, a loose program and a checkout, which the update builds again
+// Updating returns update instructions for externally managed or pinned installs, or empty if icebath self-updates.
 func (i Install) Updating() string {
 	switch i.Method {
 	case Pinned:
-		return "This build doesn't get updates. Ask the developer who gave it to you for a new build."
+		return "This pinned build does not auto-update. Request a newer build from the developer."
 	case WinGet:
-		return "WinGet installed icebath, so update it with winget upgrade --id " + WinGetID + " --exact" + i.elevated() + ", " + closed
+		return "WinGet installed icebath; update it with winget upgrade --id " + WinGetID + " --exact" + i.elevated() + ", " + closed
 	case Scoop:
-		return "Scoop installed icebath, so update it with scoop update icebath, " + closed
+		return "Scoop installed icebath; update it with scoop update icebath, " + closed
 	case Homebrew:
-		return "Homebrew installed icebath, so update it with brew upgrade --cask icebath."
+		return "Homebrew installed icebath; update it with brew upgrade --cask icebath."
 	case Chocolatey:
-		return "Chocolatey installed icebath, so update it with choco upgrade icebath" + i.elevated() + ", " + closed
+		return "Chocolatey installed icebath; update it with choco upgrade icebath" + i.elevated() + ", " + closed
 	case Nix:
 		return nixUpdating()
 	case Deb:
 		if proc.Termux() {
-			return "A Termux package holds icebath, so update it with pkg upgrade " + i.named("icebath") + "."
+			return "icebath is managed by Termux; update it with pkg upgrade " + i.named("icebath") + "."
 		}
-		return "A Debian package holds icebath, so update it with sudo apt update && sudo apt install --only-upgrade " + i.named("icebath") + "."
+		return "icebath is managed by apt; update it with sudo apt update && sudo apt install --only-upgrade " + i.named("icebath") + "."
 	case RPM:
-		return "An RPM package holds icebath, so update it with sudo dnf upgrade " + i.named("icebath") + "."
+		return "icebath is managed by dnf; update it with sudo dnf upgrade " + i.named("icebath") + "."
 	case Pacman:
 		if proc.Termux() {
-			return "A Termux package holds icebath, so update it with pkg upgrade " + i.named("icebath") + "."
+			return "icebath is managed by Termux; update it with pkg upgrade " + i.named("icebath") + "."
 		}
-		return "An Arch package holds icebath, so update it with paru -Syu " + i.named("icebath-bin") + "."
+		return "icebath is managed by an Arch package; update it with paru -Syu " + i.named("icebath-bin") + "."
 	case APK:
-		return "An Alpine package holds icebath, so update it with apk upgrade " + i.named("icebath") + "."
+		return "icebath is managed by apk; update it with apk upgrade " + i.named("icebath") + "."
 	case Pip:
 		if p, ok := pythonOf(i.Program); ok {
 			return p.updating()
 		}
-		return "pip installed icebath, so update it with the pip, pipx or uv that installed it: pipx upgrade " + PyPIName + "."
+		return "icebath was installed with Python packaging; update it using the tool that installed it (for example pipx upgrade " + PyPIName + ")."
 	case Image:
 		engine := imageEngine()
 		marker, _, _ := Marker()
-		return "icebath runs from the container image " + i.image() + " here, so pull the new image with " + engine + " pull " + i.image() +
-			":" + marker.Tag() + ", then make the container again, such as with " + engine + " compose up -d --force-recreate."
+		return "icebath is running from container image " + i.image() + "; pull the new image with " + engine + " pull " + i.image() +
+			":" + marker.Tag() + " and recreate the container (for example " + engine + " compose up -d --force-recreate)."
 	}
 	return ""
 }

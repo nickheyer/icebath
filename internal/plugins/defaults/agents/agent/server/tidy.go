@@ -11,13 +11,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What asks for the summary of a chat grown too long before a reply there, as the record of compressions and the hooks name it
+// cleanupTrigger identifies pre-reply background cleanup compactions in telemetry and hooks.
 const cleanupTrigger = "cleanup"
 
-// How long the session is, as the host of the chat apps weighs whether to shorten it before a reply: the messages the model is sent, the
-// tokens they take by the provider's own count where one holds, the window of its model, whether it works now, and whether long sessions
-// are shortened for it, which they are not where the profile turned that off, nothing summarizes here, or the provider keeps the
-// conversation itself and compacts it on its own side
+// SessionLength reports the session's message count, token estimate, context window, active engine availability, and whether compaction is enabled.
 func (c Chats) Length(ctx context.Context, session string) (gateway.Length, error) {
 	a := c.Agent
 	r, err := a.run(session)
@@ -45,8 +42,8 @@ func (c Chats) Length(ctx context.Context, session string) (gateway.Length, erro
 	return out, nil
 }
 
-// Summarizes the older messages of the session in their place beside whatever else the session does, within the limits, and sends what
-// came of it once it ended. It runs in the background, where Close waits for it. No channel once the agent is closing
+// TidySession summarizes older messages in the background under the session compression lock and delivers the result to reply.
+// Returns nil without sending if the agent is shutting down.
 func (c Chats) Tidy(_ context.Context, session string, limits gateway.Limits) (<-chan gateway.Tidied, error) {
 	a := c.Agent
 	r, err := a.run(session)
@@ -60,10 +57,7 @@ func (c Chats) Tidy(_ context.Context, session string, limits gateway.Limits) (<
 	return done, nil
 }
 
-// The summary of a chat grown too long, made beside the session's own work so a reply that starts meanwhile is not held by it: on an
-// engine of its own, as the session's engine is the reply's, under the session's compression lock, which keeps the reply's own summaries
-// out, and stored in the session's place up to the last message it saw, what the reply stored meanwhile kept after it. The session's
-// engine is told of a summary stored, so it awaits the provider's count of what is left
+// runCleanup compacts the session using a dedicated engine under the session compression lock, preserving messages appended during compaction.
 func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 	ctx := a.ctx
 	settings := a.settings(r)
@@ -110,8 +104,7 @@ func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 	return out
 }
 
-// The messages a reply of the session is sent, bounded for a session of a chat app as the cleanup of long chats bounds a chat it could
-// not shorten. As they are for any other session
+// cleanupMessages returns the session messages included in the next prompt under normal turn limits.
 func (a *Agent) bounded(settings *config.Config, surface string, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	if a.chats == nil {
 		return messages

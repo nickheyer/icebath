@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Starts a Chromium of its own for the profile in a throwaway profile, waits until it answers over DevTools and stops it again, as a check
-// that the browser of this computer runs: how long it took to answer, or why it did not
+// Trial launches an ephemeral Chromium instance, waits for its DevTools endpoint, stops it, and returns startup duration.
 func (b *Browser) Trial(ctx context.Context, cfg *config.Config) (time.Duration, error) {
 	key := "doctor-" + strs.Random(8)
 	began := time.Now()

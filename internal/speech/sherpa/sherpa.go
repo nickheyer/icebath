@@ -1,4 +1,4 @@
-// The sherpa-onnx speech engine, loaded at run time from its pinned release: offline voices and keyword spotting
+// Package sherpa loads sherpa-onnx at runtime for offline TTS and keyword spotting.
 package sherpa
 
 import (
@@ -17,12 +17,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Release of sherpa-onnx the binding speaks to
+// Version is the pinned sherpa-onnx release version.
 const Version = "1.13.8"
 
 const releaseBase = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v" + Version + "/sherpa-onnx-v" + Version + "-"
 
-// Release archive of the library for each platform, pinned by size and sha256
+// archives maps target platforms to pinned CPU library archives.
 var archives = map[string]speech.Asset{
 	"linux/amd64":   {Name: "linux-x64-shared-lib.tar.bz2", Size: 9816899, SHA256: "3892d184be41027e18165e67f549cd4e4cdd8dcd73ac5579e97afd55e14e30b6"},
 	"linux/arm64":   {Name: "linux-aarch64-shared-cpu-lib.tar.bz2", Size: 12595068, SHA256: "fb98b80628a383909bf83626daca2e0d0ffc93bf1f7d222eaaa4282b388f072f"},
@@ -34,7 +34,7 @@ var archives = map[string]speech.Asset{
 	"android/arm64": {Name: "android-aarch64-termux-shared.tar.bz2", Size: 16451109, SHA256: "ad7bac42adc6295293fe6d36475936afb227cdc757cf293c02a706f6aca4e0a2"},
 }
 
-// CUDA 12 builds, published for two platforms
+// gpuArchives maps target platforms to pinned CUDA 12 library archives.
 var gpuArchives = map[string]speech.Asset{
 	"linux/amd64": {Name: "cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2", Size: 393010348,
 		SHA256: "2132af1ae8c84c84f86ac091e4311839287851d2bf5e660332ebce3898a1e0b2"},
@@ -56,13 +56,13 @@ func archive(gpu bool) (speech.Asset, bool) {
 	return asset, true
 }
 
-// Whether the engine publishes a library for this platform
+// Supported reports whether sherpa-onnx provides a library for this platform.
 func Supported() bool {
 	_, ok := archive(false)
 	return ok && native.Supported
 }
 
-// Fetched reports whether the engine's library is on this computer, the CPU build or the GPU build.
+// Fetched reports whether a CPU or GPU sherpa-onnx library is already downloaded.
 func Fetched(s *speech.Speech) bool {
 	for _, gpu := range []bool{false, true} {
 		if asset, ok := archive(gpu); ok && s.Fetched(asset) {
@@ -72,18 +72,17 @@ func Fetched(s *speech.Speech) bool {
 	return false
 }
 
-// LibrarySize returns the size of the engine library's download for this platform, the GPU build when asked, 0 when there is no build.
+// LibrarySize returns the download size in bytes for this platform, or 0 if unsupported.
 func LibrarySize(gpu bool) int64 {
 	asset, _ := archive(gpu)
 	return asset.Size
 }
 
-// Fetch downloads and unpacks the engine's library in the asking profile's environment without loading it, the same step that Load takes
-// the first time.
+// Fetch downloads and extracts the sherpa-onnx library without loading it.
 func Fetch(ctx context.Context, env httpx.Env, s *speech.Speech, gpu bool) error {
 	asset, ok := archive(gpu)
 	if !ok || !native.Supported {
-		return errors.New("The local speech engine has no build for " + runtime.GOOS + "/" + runtime.GOARCH + ".")
+		return errors.New("Local speech engine has no build for " + runtime.GOOS + "/" + runtime.GOARCH + ".")
 	}
 	_, err := s.Tree(ctx, env, asset)
 	return err
@@ -96,7 +95,7 @@ func device(gpu bool) string {
 	return "CPU"
 }
 
-// The loaded library, one kind of device per process
+// Module represents a loaded sherpa-onnx library bound to CPU or GPU.
 type Module struct {
 	gpu bool
 	lib *native.Library
@@ -108,23 +107,22 @@ var loaded struct {
 	module *Module
 }
 
-// Load returns this process's engine. Its library is fetched on first use in the asking profile's environment. The GPU build is loaded
-// when asked, and a process can't switch to it after the CPU build runs.
+// Load downloads if needed and loads the process-wide sherpa-onnx module.
 func Load(ctx context.Context, env httpx.Env, s *speech.Speech, gpu bool) (*Module, error) {
 	loaded.Lock()
 	defer loaded.Unlock()
 	if m := loaded.module; m != nil {
 		if m.gpu != gpu {
-			return nil, fmt.Errorf("The local speech engine already runs on the %s. Restart icebath to move it to the %s.", device(m.gpu), device(gpu))
+			return nil, fmt.Errorf("Local speech engine is already running on %s; restart icebath to switch to %s.", device(m.gpu), device(gpu))
 		}
 		return m, nil
 	}
 	asset, ok := archive(gpu)
 	if !ok || !native.Supported {
 		if gpu {
-			return nil, errors.New("The local speech engine has no GPU build for " + runtime.GOOS + "/" + runtime.GOARCH + ".")
+			return nil, errors.New("Local speech engine has no GPU build for " + runtime.GOOS + "/" + runtime.GOARCH + ".")
 		}
-		return nil, errors.New("The local speech engine has no build for " + runtime.GOOS + "/" + runtime.GOARCH + ".")
+		return nil, errors.New("Local speech engine has no build for " + runtime.GOOS + "/" + runtime.GOARCH + ".")
 	}
 	tree, err := s.Tree(ctx, env, asset)
 	if err != nil {
@@ -136,17 +134,17 @@ func Load(ctx context.Context, env httpx.Env, s *speech.Speech, gpu bool) (*Modu
 	}
 	lib, err := native.Open(filepath.Join(tree, strings.TrimSuffix(asset.Name, ".tar.bz2"), "lib", name), false)
 	if err != nil {
-		return nil, fmt.Errorf("The speech engine library did not load: %w", err)
+		return nil, fmt.Errorf("Failed to load speech engine library: %w", err)
 	}
 	m := &Module{gpu: gpu, lib: lib}
 	if err := lib.BindAll(m.api.table()); err != nil {
-		return nil, fmt.Errorf("The speech engine library did not load: %w", err)
+		return nil, fmt.Errorf("Failed to load speech engine library: %w", err)
 	}
 	loaded.module = m
 	return m, nil
 }
 
-// api has the C API functions that the binding calls.
+// api contains bound sherpa-onnx C API function pointers.
 type api struct {
 	createOfflineTts      func(config *cOfflineTtsConfig) uintptr
 	destroyOfflineTts     func(tts uintptr)
@@ -186,17 +184,16 @@ func (m *Module) provider() string {
 func requireFiles(paths ...string) error {
 	for _, path := range paths {
 		if !fsx.IsFile(path) {
-			return fmt.Errorf("The speech model file %s is missing.", path)
+			return fmt.Errorf("Missing speech model file: %s.", path)
 		}
 	}
 	return nil
 }
 
-// VoiceType is the model type that the C API's vits slot takes, the one voice slot this binding fills. A voice file states it as its
-// model_type metadata.
+// VoiceType is the model_type metadata value required for VITS offline voices.
 const VoiceType = "vits"
 
-// VoiceOptions are a voice's model files for the engine's vits slot, and its speaking scales.
+// VoiceOptions configures model files and synthesis parameters for an offline voice.
 type VoiceOptions struct {
 	Model       string
 	Tokens      string
@@ -207,15 +204,14 @@ type VoiceOptions struct {
 	Threads     int
 }
 
-// A loaded offline voice
+// Voice represents a loaded offline TTS voice.
 type Voice struct {
 	api    *api
 	mu     sync.Mutex
 	handle uintptr
 }
 
-// NewVoice loads a voice for offline synthesis. A model file with metadata that states another model type than VoiceType is refused before
-// the engine reads it.
+// NewVoice loads a VITS offline voice after validating its model_type metadata.
 func (m *Module) NewVoice(o VoiceOptions) (*Voice, error) {
 	if err := requireFiles(o.Model, o.Tokens); err != nil {
 		return nil, err
@@ -225,8 +221,7 @@ func (m *Module) NewVoice(o VoiceOptions) (*Voice, error) {
 		return nil, err
 	}
 	if kind := strings.TrimSpace(stated.Metadata["model_type"]); kind != "" && !strings.EqualFold(kind, VoiceType) {
-		return nil, fmt.Errorf("The voice model at %s states the model type %s, and this binding fills only the engine's %s slot.", o.Model, kind,
-			VoiceType)
+		return nil, fmt.Errorf("Voice model %s has model_type %q; only %s is supported.", o.Model, kind, VoiceType)
 	}
 	var held [][]byte
 	config := &cOfflineTtsConfig{maxNumSentences: 1, silenceScale: 0.2}
@@ -237,24 +232,24 @@ func (m *Module) NewVoice(o VoiceOptions) (*Voice, error) {
 	handle := m.api.createOfflineTts(config)
 	runtime.KeepAlive(held)
 	if handle == 0 {
-		return nil, fmt.Errorf("The speech engine refused the voice model at %s.", o.Model)
+		return nil, fmt.Errorf("Speech engine rejected voice model %s.", o.Model)
 	}
 	return &Voice{api: &m.api, handle: handle}, nil
 }
 
-// Mono float samples of the text with their sample rate
+// Speak synthesizes text into mono float32 samples and returns the sample rate.
 func (v *Voice) Speak(text string, speaker int, speed float32) ([]float32, int, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.handle == 0 {
-		return nil, 0, errors.New("The voice is closed.")
+		return nil, 0, errors.New("voice is closed")
 	}
 	var held [][]byte
 	config := &cGenerationConfig{silenceScale: 0.2, speed: speed, sid: int32(speaker)}
 	audio := v.api.offlineTtsGenerate(v.handle, native.Chars(&held, text), config, 0, 0)
 	runtime.KeepAlive(held)
 	if audio == 0 {
-		return nil, 0, errors.New("The speech engine did not produce audio.")
+		return nil, 0, errors.New("speech engine produced no audio")
 	}
 	defer v.api.destroyGeneratedAudio(audio)
 	generated := native.At[cGeneratedAudio](audio)
@@ -270,22 +265,20 @@ func (v *Voice) Close() {
 	}
 }
 
-// SpotterOptions are a streaming keyword spotter's model files and decision settings.
+// SpotterOptions configures model files and thresholds for streaming keyword spotting.
 type SpotterOptions struct {
 	Tokens, Encoder, Decoder, Joiner, KeywordsFile string
 	Threshold                                      float64
 	Threads                                        int
 }
 
-// Spots keywords with a streaming transducer and a keyword list
+// Spotter detects keywords using a streaming transducer model.
 type Spotter struct {
 	api    *api
 	handle uintptr
 }
 
-// NewSpotter builds a spotter at sherpa's own defaults beyond the options. The feature size is the last dimension in the encoder's first
-// input, and the sample rate is the encoder's sample_rate metadata. A zero in any of them, or in the search settings, makes the C API put its
-// own default in its place.
+// NewSpotter creates a keyword spotter, reading feature dimension and sample rate from encoder metadata.
 func (m *Module) NewSpotter(o SpotterOptions) (*Spotter, error) {
 	if err := requireFiles(o.Tokens, o.Encoder, o.Decoder, o.Joiner); err != nil {
 		return nil, err
@@ -302,11 +295,11 @@ func (m *Module) NewSpotter(o SpotterOptions) (*Spotter, error) {
 		features.sampleRate = int32(rate)
 	}
 	if o.Threads <= 0 {
-		return nil, fmt.Errorf("The keyword spotter needs at least one thread, not %d.", o.Threads)
+		return nil, fmt.Errorf("Keyword spotter requires at least 1 thread, got %d.", o.Threads)
 	}
-	// the C API puts its own default in place of a zero
+	// Non-zero threshold is required because the C API substitutes its own default for 0.
 	if o.Threshold == 0 {
-		return nil, errors.New("A keyword threshold of 0 can't be used, because the speech engine puts its own default in its place.")
+		return nil, errors.New("keyword threshold cannot be 0 because the C API substitutes its own default")
 	}
 	var held [][]byte
 	config := &cKeywordSpotterConfig{
@@ -319,7 +312,7 @@ func (m *Module) NewSpotter(o SpotterOptions) (*Spotter, error) {
 	handle := m.api.createKeywordSpotter(config)
 	runtime.KeepAlive(held)
 	if handle == 0 {
-		return nil, errors.New("The speech engine refused the keyword spotter settings.")
+		return nil, errors.New("speech engine rejected keyword spotter settings")
 	}
 	return &Spotter{api: &m.api, handle: handle}, nil
 }
@@ -348,7 +341,7 @@ func (s *Stream) Close() {
 	}
 }
 
-// Feeds samples between -1 and 1 at the rate
+// Accept feeds normalized float32 samples at rate into the decoding stream.
 func (s *Stream) Accept(rate int, samples []float32) {
 	if len(samples) == 0 {
 		return
@@ -363,7 +356,7 @@ func (k *Spotter) Decode(s *Stream) { k.api.decodeKeywordStream(k.handle, s.hand
 
 func (k *Spotter) Reset(s *Stream) { k.api.resetKeywordStream(k.handle, s.handle) }
 
-// Keyword returns the keyword that the stream detected, empty when it did not detect one.
+// Keyword returns the detected keyword, or empty if none was detected.
 func (k *Spotter) Keyword(s *Stream) string {
 	result := k.api.getKeywordResult(k.handle, s.handle)
 	if result == 0 {

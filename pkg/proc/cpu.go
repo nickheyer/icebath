@@ -2,8 +2,7 @@ package proc
 
 import "golang.org/x/sys/cpu"
 
-// Vector and matrix instruction sets of this computer's processor that the builds of a program pick a variant of their code by, such as
-// AVX2 or SVE, by the names their makers give them. The base ones every processor of its kind has left out
+// CPUFeatures returns the optional vector and matrix instruction sets supported by the host CPU.
 func CPUFeatures() []string {
 	sets := []struct {
 		has  bool

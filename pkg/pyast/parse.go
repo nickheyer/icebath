@@ -8,34 +8,27 @@ import (
 	"unicode/utf8"
 )
 
-// Rules CPython's parser holds open at once before it refuses the source as too complex (MAXSTACK, the same on every platform but
-// WASI)
+// maxStack is CPython's parser recursion limit (MAXSTACK on non-WASI platforms).
 const maxStack = 6000
 
-// Kind of the token that stands past the last one Tokenize read when it failed: reading it fails the parse with the tokenizer's error
+// brokenToken is a sentinel token placed at the end of a partial token stream when tokenization fails.
 const brokenToken TokenKind = 0xff
 
-// ErrTooComplex is the error of Parse for source nested deeper than CPython's parser goes, where ast.parse raises MemoryError and not
-// SyntaxError
+// ErrTooComplex is returned by Parse when nesting exceeds CPython's parser stack limit (where ast.parse raises MemoryError).
 var ErrTooComplex = errors.New("Parser stack overflowed - Python source too complex to parse")
 
-// Source CPython parses but cannot hold in a syntax tree, where ast.parse raises ValueError worded as Msg: a name that NFKC turns into
-// None, True or False, refused as CPython's parser makes the identifier of each NAME it reads
+// ValueError is returned when an identifier NFKC-normalizes to None, True, or False (matching ast.parse's ValueError).
 type ValueError struct {
 	Msg string
 }
 
-// The message
+// Error returns the error message.
 func (e *ValueError) Error() string {
 	return e.Msg
 }
 
-// Parse reads src as CPython 3.14's ast.parse(src) does, in mode exec and without type comments, and gives the Module of its syntax
-// tree. It fails with a *SyntaxError where ast.parse raises SyntaxError, IndentationError or TabError, worded, classed and placed as
-// CPython does it, with a *ValueError where it raises ValueError, and with ErrTooComplex where CPython's parser runs out of stack. A
-// first pass reads the grammar alone; when it fails without an error of its own, a second pass with the invalid_* rules looks for the
-// specific message, and a fault the tokenizer finds further on in the source wins over the parser's error as it does in CPython. A
-// module that parses then has its leading __future__ imports checked, as ast.parse checks them
+// Parse parses src using CPython 3.14's exec grammar (without type comments) and returns the root Module node.
+// It returns *SyntaxError, *ValueError, or ErrTooComplex matching CPython's ast.parse error behavior, running a second invalid-rule pass and trailing-tokenizer check on failure.
 func Parse(src string) (*Node, error) {
 	l, err := lex(src)
 	if err != nil && len(l.toks) == 0 {
@@ -52,26 +45,26 @@ func Parse(src string) (*Node, error) {
 	return nil, p.failure()
 }
 
-// State of one parse (CPython's Parser)
+// parser tracks state for a single Parse invocation.
 type parser struct {
 	src     string
-	toks    []Token // the tokens the grammar reads: no comment or NL, ENDMARKER last, or a brokenToken where Tokenize failed
+	toks    []Token // grammar tokens (excluding Comment/NL), ending in EndMarker or brokenToken
 	levels  []int   // brackets open after each token (CPython's token level)
-	broken  error   // the error of Tokenize, nil when it read the whole source
-	lex     *lexer  // the tokenizer's state where it stopped
-	starts  []int   // offset where each line of src starts, a \r\n, a lone \r and a \n each ending one
-	last    int     // the last line CPython's tokenizer reads: the line the source ends on, its line break added when it has none
-	pos     int     // the next token (CPython's mark)
-	far     int     // the furthest token read (fill - 1)
-	depth   int     // rules open (level)
-	err     error   // the error raised (CPython's error indicator)
-	invalid bool    // the second pass, which tries the invalid_* rules (call_invalid_rules)
+	broken  error   // tokenization error, or nil if lexing succeeded
+	lex     *lexer  // lexer state at completion or error
+	starts  []int   // byte offsets where each line of src starts
+	last    int     // 1-based index of the final logical line
+	pos     int     // current token index (CPython's mark)
+	far     int     // furthest token index read (fill - 1)
+	depth   int     // active parser recursion depth (level)
+	err     error   // first syntax/value/stack error raised
+	invalid bool    // true on the second pass to run invalid_* error rules (call_invalid_rules)
 	flufl   bool    // from __future__ import barry_as_FLUFL was read: <> is the inequality and != is refused
 	inField rune    // non-zero ('f' or 't') inside the expression part of an f- or t-string replacement field
 	memo    map[memoKey]memoVal
 }
 
-// Rules whose results CPython's parser keeps per position
+// rule identifies memoized parser rules.
 type rule uint8
 
 const (
@@ -101,7 +94,7 @@ type memoKey struct {
 	rule rule
 }
 
-// What a rule read at a position: where it stopped and its result, ok false for a rule that failed there
+// memoVal stores a cached parser rule result at a token position.
 type memoVal struct {
 	end         int
 	node        *Node
@@ -109,8 +102,7 @@ type memoVal struct {
 	ok          bool
 }
 
-// Keeps the tokens the grammar reads and the bracket level after each, puts a brokenToken where Tokenize stopped at a fault, and
-// notes where the lines of the source start
+// load filters Comment/NL tokens, computes bracket nesting levels, appends brokenToken if lexing failed, and indexes line starts.
 func (p *parser) load(toks []Token) {
 	p.starts = []int{0}
 	for i := 0; i < len(p.src); i++ {
@@ -163,9 +155,7 @@ func (p *parser) load(toks []Token) {
 	}
 }
 
-// Error of a parse that failed, chosen as CPython chooses it (_PyPegen_run_parser and _PyPegen_set_syntax_error): an error that is no
-// SyntaxError stands, the second pass runs when the first raised nothing, a generic error points at the furthest token the first pass
-// read, and a fault the tokenizer finds later in the source replaces a SyntaxError of the parser
+// failure runs the invalid-rule second pass if needed and selects the final parse error (_PyPegen_run_parser).
 func (p *parser) failure() error {
 	if p.final() {
 		return p.err
@@ -206,17 +196,13 @@ func (p *parser) failure() error {
 	return p.err
 }
 
-// Whether the error raised stands whatever follows: the stack ran out, the name of a ValueError, or the tokenizer's own fault, which
-// the parser read
+// final reports whether p.err is terminal (ErrTooComplex, *ValueError, or the lexer error already reached by the parser).
 func (p *parser) final() bool {
 	var value *ValueError
 	return errors.Is(p.err, ErrTooComplex) || errors.As(p.err, &value) || p.broken != nil && p.err == p.broken
 }
 
-// The tokenizer's fault further on in the source that replaces the parser's SyntaxError, or nil, as CPython's check of the rest of
-// the source decides (_PyPegen_tokenize_full_source_to_check_for_errors): a fault it raises wins unless it is met inside an f- or
-// t-string; a fault it only signals never does, but where brackets are open at it, the innermost of them wins as never closed when it
-// opened on a line before the one of the last token read
+// tokenizerWins checks whether a later lexer error overrides a generic parser SyntaxError (_PyPegen_tokenize_full_source_to_check_for_errors).
 func (p *parser) tokenizerWins() error {
 	if p.lex.inString {
 		return nil
@@ -234,12 +220,12 @@ func (p *parser) tokenizerWins() error {
 	return nil
 }
 
-// Line from 1 that holds the byte offset i of the source
+// lineAt returns the 1-based line number containing byte offset i.
 func (p *parser) lineAt(i int) int {
 	return sort.SearchInts(p.starts, i+1)
 }
 
-// Text of line from 1 without its line break
+// lineText returns the text of 1-based line without its trailing line break.
 func (p *parser) lineText(line int) string {
 	if line < 1 || line > len(p.starts) {
 		return ""
@@ -252,9 +238,7 @@ func (p *parser) lineText(line int) string {
 	return p.src[start:end]
 }
 
-// Where CPython's tokenizer gives the parser the token t: its line and byte column of both ends, -1 for the columns of INDENT, DEDENT
-// and ENDMARKER, which have none. A NEWLINE spans its line break as one byte, as CPython reads \r\n as \n; a DEDENT and ENDMARKER at the
-// end of the source sit on the last line read
+// ctok returns CPython's 1-based line and 0-based byte columns for token t (-1 columns for INDENT, DEDENT, and ENDMARKER).
 func (p *parser) ctok(t *Token) (line, col, endLine, endCol int) {
 	switch t.Kind {
 	case Indent:
@@ -273,8 +257,7 @@ func (p *parser) ctok(t *Token) (line, col, endLine, endCol int) {
 	return line, t.Start - p.starts[line-1], endLine, t.End - p.starts[endLine-1]
 }
 
-// Where CPython's tokenizer stands once it gave the furthest token read: its line and byte column. After a NEWLINE it stands past the
-// line break, after an INDENT or DEDENT past the indentation, and at the end of the source past the line break of the last line
+// cursor returns the tokenizer's 1-based line and byte column after the furthest token read.
 func (p *parser) cursor() (line, col int) {
 	t := &p.toks[min(p.far, len(p.toks)-1)]
 	switch t.Kind {
@@ -309,37 +292,35 @@ func (p *parser) newlineEnd(t *Token) int {
 	return nl
 }
 
-// Where CPython's parser places an error before it turns byte columns into characters: lines from 1 and byte offsets in them from 1
-// (0 and -1 kept as CPython passes them), and the byte offset in the source the error is about
+// span represents an error range using 1-based lines, 1-based byte columns (0 or -1 preserved), and a source byte offset.
 type span struct {
 	line, col, endLine, endCol, at int
 }
 
-// The span of the node n (RAISE_SYNTAX_ERROR_KNOWN_LOCATION of a node)
+// nodeSpan returns the error span for node n.
 func (p *parser) nodeSpan(n *Node) span {
 	line, endLine := p.lineAt(n.Start), p.lineAt(n.End)
 	return span{line, n.Start - p.starts[line-1] + 1, endLine, n.End - p.starts[endLine-1] + 1, n.Start}
 }
 
-// The span of the token t, columns of -1 becoming 0 (RAISE_SYNTAX_ERROR_KNOWN_LOCATION of a token)
+// tokSpan returns the error span for token t, mapping -1 columns to 0.
 func (p *parser) tokSpan(t *Token) span {
 	line, col, endLine, endCol := p.ctok(t)
 	return span{line, col + 1, endLine, endCol + 1, t.Start}
 }
 
-// From the start of a to the end of b (RAISE_SYNTAX_ERROR_KNOWN_RANGE)
+// to combines the start of a with the end of b (RAISE_SYNTAX_ERROR_KNOWN_RANGE).
 func to(a, b span) span {
 	return span{a.line, a.col, b.endLine, b.endCol, a.at}
 }
 
-// From the start of a to where the tokenizer stands (RAISE_SYNTAX_ERROR_STARTING_FROM, the end CURRENT_POS)
+// toCursor spans from the start of a to the current tokenizer cursor (RAISE_SYNTAX_ERROR_STARTING_FROM).
 func (p *parser) toCursor(a span) span {
 	line, col := p.cursor()
 	return span{a.line, a.col, line, col, a.at}
 }
 
-// The span _PyPegen_raise_error gives the token t: its start, or where the tokenizer stands for a token with no columns, and its end,
-// or none (-1)
+// lastSpan computes the _PyPegen_raise_error span for token t, falling back to cursor for synthetic tokens.
 func (p *parser) lastSpan(t *Token) span {
 	line, col, endLine, endCol := p.ctok(t)
 	s := span{line, col + 1, endLine, endCol + 1, t.Start}
@@ -354,9 +335,7 @@ func (p *parser) lastSpan(t *Token) span {
 	return s
 }
 
-// Raises the error of the class the message format fills at s, unless an error is raised already. Its columns become characters as
-// CPython's _PyPegen_raise_error_known_location makes them, counted in the text of the error's first line, with its line break when
-// the tokenizer stands on that line, and each held to one past that text
+// raiseSpan records the first *SyntaxError of the given class at span s, converting byte columns to character offsets (_PyPegen_raise_error_known_location).
 func (p *parser) raiseSpan(class string, s span, format string, args ...any) {
 	if p.err != nil {
 		return
@@ -373,8 +352,7 @@ func (p *parser) raiseSpan(class string, s span, format string, args ...any) {
 		EndLine: s.endLine, EndCol: endCol}
 }
 
-// Characters of the first n bytes of text, n held to one past its end where CPython's terminating NUL counts as one more
-// (_PyPegen_byte_offset_to_character_offset)
+// charOffset converts a 1-based byte offset n within text to a 1-based character offset (_PyPegen_byte_offset_to_character_offset).
 func charOffset(text string, n int) int {
 	switch {
 	case n <= 0:
@@ -385,12 +363,12 @@ func charOffset(text string, n int) int {
 	return countChars(text[:n])
 }
 
-// Raises the error of the class at the furthest token read (RAISE_SYNTAX_ERROR and RAISE_INDENTATION_ERROR)
+// raiseLast records an error at the furthest token read.
 func (p *parser) raiseLast(class, format string, args ...any) {
 	p.raiseSpan(class, p.lastSpan(&p.toks[min(p.far, len(p.toks)-1)]), format, args...)
 }
 
-// Raises the SyntaxError at the next token, which it reads (RAISE_SYNTAX_ERROR_ON_NEXT_TOKEN)
+// raiseNext records a SyntaxError at the next token.
 func (p *parser) raiseNext(format string, args ...any) {
 	if p.err != nil {
 		return
@@ -398,13 +376,12 @@ func (p *parser) raiseNext(format string, args ...any) {
 	p.raiseSpan(classSyntax, p.lastSpan(p.tok()), format, args...)
 }
 
-// Raises the SyntaxError at s
+// raise records a SyntaxError at span s.
 func (p *parser) raise(s span, format string, args ...any) {
 	p.raiseSpan(classSyntax, s, format, args...)
 }
 
-// Raises the ValueError CPython's parser raises making the identifier of a name that NFKC turns into None, True or False
-// (_PyPegen_new_identifier), unless an error is raised already
+// forbidden checks whether token t NFKC-normalizes to None, True, or False, recording a *ValueError if so.
 func (p *parser) forbidden(t *Token) bool {
 	if p.err != nil {
 		return true
@@ -422,8 +399,7 @@ func (p *parser) forbidden(t *Token) bool {
 	return false
 }
 
-// The SyntaxError of CPython's check of the __future__ imports that open the module, after its docstring (future_parse): a feature it
-// does not know, and braces, placed at the alias with its columns in bytes from 1, as CPython leaves them; nil when they pass
+// futures validates leading __future__ imports in mod (future_parse), returning a *SyntaxError on unknown features or 'braces'.
 func (p *parser) futures(mod *Node) error {
 	body := mod.Fields[0]
 	i := 0
@@ -444,7 +420,7 @@ func (p *parser) futures(mod *Node) error {
 			case "braces":
 				msg = "not a chance"
 			default:
-				// CPython formats the feature with %.100s: its first 100 bytes, a character they cut short replaced
+				// CPython truncates the feature name to 100 bytes (%.100s), replacing any split UTF-8 rune.
 				name := a.Ident
 				if len(name) > 100 {
 					name = strings.ToValidUTF8(name[:100], "\xef\xbf\xbd")
@@ -459,7 +435,7 @@ func (p *parser) futures(mod *Node) error {
 	return nil
 }
 
-// Opens levels more rules, as CPython counts them; false when the parse already failed or the stack would pass maxStack
+// enter increments recursion depth by levels, returning false on prior error or stack overflow.
 func (p *parser) enter(levels int) bool {
 	if p.err != nil {
 		return false
@@ -472,12 +448,12 @@ func (p *parser) enter(levels int) bool {
 	return true
 }
 
-// Closes levels rules
+// leave decrements recursion depth by levels.
 func (p *parser) leave(levels int) {
 	p.depth -= levels
 }
 
-// Result of rule r at the position, read once by parse and then kept
+// memoNode caches the result of rule r at the current token position.
 func (p *parser) memoNode(r rule, parse func() *Node) *Node {
 	start := p.pos
 	if v, ok := p.memo[memoKey{start, r}]; ok {
@@ -492,7 +468,7 @@ func (p *parser) memoNode(r rule, parse func() *Node) *Node {
 	return n
 }
 
-// Token at index i, which counts as read; reading the brokenToken raises the tokenizer's fault
+// at returns the token at index i, updating p.far and surfacing any deferred lexer error at brokenToken.
 func (p *parser) at(i int) *Token {
 	i = min(i, len(p.toks)-1)
 	p.far = max(p.far, i)
@@ -503,12 +479,12 @@ func (p *parser) at(i int) *Token {
 	return t
 }
 
-// The next token
+// tok returns the current token.
 func (p *parser) tok() *Token {
 	return p.at(p.pos)
 }
 
-// Reads the next token when it has kind k
+// kind consumes the next token if its kind is k.
 func (p *parser) kind(k TokenKind) *Token {
 	if t := p.tok(); t.Kind == k {
 		p.pos++
@@ -517,7 +493,7 @@ func (p *parser) kind(k TokenKind) *Token {
 	return nil
 }
 
-// Reads the next token when it is the operator s
+// op consumes the next token if it is Op s.
 func (p *parser) op(s string) *Token {
 	if t := p.tok(); t.Kind == Op && t.Text == s {
 		p.pos++
@@ -526,7 +502,7 @@ func (p *parser) op(s string) *Token {
 	return nil
 }
 
-// Reads the next token when it is the keyword or soft keyword s
+// word consumes the next token if it is Name s.
 func (p *parser) word(s string) *Token {
 	if t := p.tok(); t.Kind == Name && t.Text == s {
 		p.pos++
@@ -535,13 +511,13 @@ func (p *parser) word(s string) *Token {
 	return nil
 }
 
-// Whether the next token is the operator or keyword s, read without moving on
+// is reports whether the next token is Op or Name s without consuming it.
 func (p *parser) is(s string) bool {
 	t := p.tok()
 	return (t.Kind == Op || t.Kind == Name) && t.Text == s
 }
 
-// Reads the next token when it is a NAME: a name that is no keyword
+// name consumes the next non-keyword Name token.
 func (p *parser) name() *Token {
 	if t := p.tok(); t.Kind == Name && !keyword(t.Text) && !p.forbidden(t) {
 		p.pos++
@@ -550,7 +526,7 @@ func (p *parser) name() *Token {
 	return nil
 }
 
-// Whether the next token is a soft keyword
+// softKeyword reports whether the next token is a Python soft keyword.
 func (p *parser) softKeyword() bool {
 	t := p.tok()
 	if t.Kind != Name {
@@ -563,7 +539,7 @@ func (p *parser) softKeyword() bool {
 	return false
 }
 
-// Whether s is a hard keyword of Python 3.14, never a NAME
+// keyword reports whether s is a Python 3.14 hard keyword.
 func keyword(s string) bool {
 	switch s {
 	case "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else",
@@ -574,7 +550,7 @@ func keyword(s string) bool {
 	return false
 }
 
-// Reads the operator s that must come next, and raises "expected 's'" at the next token when it does not (a forced token)
+// forced consumes operator s or raises an "expected 's'" SyntaxError.
 func (p *parser) forced(s string) bool {
 	if p.op(s) != nil {
 		return true
@@ -585,7 +561,7 @@ func (p *parser) forced(s string) bool {
 	return false
 }
 
-// End of what a rule read: the end of the last token it read that is no NEWLINE, INDENT, DEDENT or ENDMARKER
+// endAt returns the end byte offset of the last non-layout token consumed.
 func (p *parser) endAt() int {
 	for i := p.pos - 1; i >= 0; i-- {
 		switch p.toks[i].Kind {
@@ -597,24 +573,24 @@ func (p *parser) endAt() int {
 	return 0
 }
 
-// Node of kind k for what the rule read from token start on, with its fields in the order of k.Fields()
+// make builds a Node of kind k spanning from token start to endAt.
 func (p *parser) make(k Kind, start int, fields ...[]*Node) *Node {
 	return &Node{Kind: k, Start: p.toks[start].Start, End: p.endAt(), Fields: fields}
 }
 
-// Node of kind k as make gives it, with its last field the expression context c
+// withCtx builds a Node of kind k with trailing expression context c.
 func (p *parser) withCtx(k Kind, start int, c Kind, fields ...[]*Node) *Node {
 	n := p.make(k, start, fields...)
 	n.Fields = append(n.Fields, ctxOf(c, n))
 	return n
 }
 
-// Context field c of the expression n, a node empty at the start of n
+// ctxOf creates a zero-length context node c at n.Start.
 func ctxOf(c Kind, n *Node) []*Node {
 	return []*Node{{Kind: c, Start: n.Start, End: n.Start}}
 }
 
-// The field of one node, empty when n is nil
+// one wraps n in a single-element slice, or returns nil if n is nil.
 func one(n *Node) []*Node {
 	if n == nil {
 		return nil
@@ -622,24 +598,24 @@ func one(n *Node) []*Node {
 	return []*Node{n}
 }
 
-// Operator node k of the tokens from first to last
+// opNode creates an operator node spanning from first to last.
 func opNode(k Kind, first, last *Token) []*Node {
 	return []*Node{{Kind: k, Start: first.Start, End: last.End}}
 }
 
-// Identifier of a NAME token, NFKC-normalized when it is not ASCII
+// ident returns the NFKC-normalized identifier text for token t.
 func (p *parser) ident(t *Token) string {
 	return identifier(t.Text)
 }
 
-// Name of the NAME token t in context c
+// nameExpr creates a NameExpr node for token t with context c.
 func (p *parser) nameExpr(t *Token, c Kind) *Node {
 	n := &Node{Kind: NameExpr, Start: t.Start, End: t.End, Ident: p.ident(t)}
 	n.Fields = [][]*Node{ctxOf(c, n)}
 	return n
 }
 
-// elem (sep elem)*, nil when the first elem fails; a sep no elem follows is left unread (CPython's gather)
+// gather parses sep-separated elem nodes (leaving a trailing sep unread if elem fails).
 func (p *parser) gather(sep string, elem func() *Node) []*Node {
 	if !p.enter(1) {
 		return nil
@@ -669,7 +645,7 @@ func (p *parser) gather(sep string, elem func() *Node) []*Node {
 	return out
 }
 
-// elem*, the nodes read until elem fails (CPython's loop)
+// many parses zero or more consecutive elem nodes.
 func (p *parser) many(elem func() *Node) []*Node {
 	if !p.enter(1) {
 		return nil
@@ -925,7 +901,7 @@ func (p *parser) assignment() *Node {
 	return nil
 }
 
-// ['=' annotated_rhs]: the value of an annotated assignment, nil when it has none
+// assignedValue parses an optional '=' annotated_rhs value.
 func (p *parser) assignedValue() *Node {
 	mark := p.pos
 	if p.op("=") == nil {
@@ -950,7 +926,7 @@ func (p *parser) annotatedRHS() *Node {
 	return p.starExpressions()
 }
 
-// Operators of the augmented assignments
+// augOps maps augmented assignment tokens to their AST operator kinds.
 var augOps = map[string]Kind{"+=": Add, "-=": Sub, "*=": Mult, "@=": MatMult, "/=": Div, "%=": Mod, "&=": BitAnd, "|=": BitOr,
 	"^=": BitXor, "<<=": LShift, ">>=": RShift, "**=": Pow, "//=": FloorDiv}
 
@@ -1042,7 +1018,7 @@ func (p *parser) globalStmt() *Node {
 	return n
 }
 
-// Whether the next token is a NAME
+// atName reports whether the next token is a valid non-keyword NAME.
 func (p *parser) atName() bool {
 	t := p.tok()
 	return t.Kind == Name && !keyword(t.Text) && !p.forbidden(t)
@@ -1252,7 +1228,7 @@ func (p *parser) dottedAsName() *Node {
 	return n
 }
 
-// ['as' NAME]: the NAME token, nil when there is none
+// asName parses an optional 'as' NAME clause.
 func (p *parser) asName() *Token {
 	mark := p.pos
 	if p.word("as") != nil {
@@ -1376,8 +1352,7 @@ func (p *parser) functionDef() *Node {
 	return p.functionDefRaw()
 }
 
-// function_def_raw: invalid_def_raw | ['async'] 'def' NAME [type_params] '(' [params] ')' ['->' expression] ':' block; the forced
-// '(' and ':' are invalid_def_raw's alone, so the first pass raises neither
+// functionDefRaw parses a function definition; forced '(' and ':' errors are deferred to invalidDefRaw on the second pass.
 func (p *parser) functionDefRaw() *Node {
 	if !p.enter(1) {
 		return nil
@@ -1429,7 +1404,7 @@ func (p *parser) functionDefRaw() *Node {
 	return f
 }
 
-// ['->' expression]: the return annotation, nil when there is none
+// returnAnnotation parses an optional '->' return annotation.
 func (p *parser) returnAnnotation() *Node {
 	mark := p.pos
 	if p.op("->") != nil {
@@ -1493,7 +1468,7 @@ func (p *parser) classDefRaw() *Node {
 	return c
 }
 
-// ['(' [arguments] ')']: the bases and keywords of a class, none when it has no parentheses
+// classBases parses optional parenthesized base classes and keyword arguments.
 func (p *parser) classBases() callArgs {
 	mark := p.pos
 	if p.op("(") == nil {
@@ -1601,8 +1576,7 @@ func (p *parser) whileStmt() *Node {
 	return p.make(While, start, one(test), body, p.elseBlock())
 }
 
-// invalid_if_stmt, invalid_elif_stmt and invalid_while_stmt: word named_expression NEWLINE | word named_expression ':' NEWLINE !INDENT.
-// The line in the message of if and elif is the line of the condition, as their grammar rule binds a to it
+// invalidCondition checks missing ':' or missing block indentation after if/elif/while.
 func (p *parser) invalidCondition(word string) {
 	start := p.pos
 	a := p.word(word)
@@ -2155,7 +2129,7 @@ func (p *parser) caseBlock() *Node {
 	return p.make(MatchCase, start, one(pattern), one(guard), body)
 }
 
-// guard: 'if' named_expression, nil when there is none
+// guard parses an optional 'if' guard expression.
 func (p *parser) guard() *Node {
 	mark := p.pos
 	if p.word("if") != nil {
@@ -2224,7 +2198,7 @@ func (p *parser) asPattern() *Node {
 	return nil
 }
 
-// or_pattern: '|'.closed_pattern+, the one pattern alone or a MatchOr of them
+// orPattern parses one closed_pattern or a MatchOr alternation.
 func (p *parser) orPattern() *Node {
 	if !p.enter(1) {
 		return nil
@@ -2354,7 +2328,7 @@ func (p *parser) complexNumber() *Node {
 	return p.make(BinOp, start, one(realPart), opNode(kind, t, t), one(imag))
 }
 
-// Whether the number constant n is imaginary
+// imaginary reports whether constant node n is an imaginary number literal.
 func (p *parser) imaginary(n *Node) bool {
 	return n.Kind == Constant && n.End > n.Start && (p.src[n.End-1] == 'j' || p.src[n.End-1] == 'J')
 }
@@ -2379,7 +2353,7 @@ func (p *parser) signedNumber() *Node {
 	return p.make(UnaryOp, start, opNode(USub, minus, minus), one(n))
 }
 
-// capture_pattern: pattern_capture_target, a MatchAs of no pattern
+// capturePattern parses a pattern capture name as a MatchAs node.
 func (p *parser) capturePattern() *Node {
 	if !p.enter(1) {
 		return nil
@@ -2415,7 +2389,7 @@ func (p *parser) patternCaptureTarget() *Token {
 	return t
 }
 
-// wildcard_pattern: "_", a MatchAs of no pattern and no name
+// wildcardPattern parses "_" as an unnamed MatchAs node.
 func (p *parser) wildcardPattern() *Node {
 	if !p.enter(1) {
 		return nil
@@ -2443,7 +2417,7 @@ func (p *parser) valuePattern() *Node {
 	return p.make(MatchValue, start, one(a))
 }
 
-// attr: name_or_attr '.' NAME, a dotted name of at least two names
+// attr parses a dotted attribute name with at least one '.'.
 func (p *parser) attr() *Node {
 	start := p.pos
 	if n := p.nameOrAttr(); n != nil && n.Kind == Attribute {
@@ -2765,7 +2739,7 @@ func (p *parser) typeAlias() *Node {
 	return p.make(TypeAlias, start, one(p.nameExpr(n, Store)), tp, one(value))
 }
 
-// type_params: invalid_type_params | '[' ','.type_param+ [','] ']'; nil when there are none
+// typeParams parses an optional '[...]' type parameter list.
 func (p *parser) typeParams() []*Node {
 	if !p.enter(1) {
 		return nil
@@ -2856,7 +2830,7 @@ func (p *parser) typeParam() *Node {
 	})
 }
 
-// type_param_default: '=' expression (type_param_starred_default with star_expression); nil when there is none
+// typeParamDefault parses an optional '=' default expression for a type parameter.
 func (p *parser) typeParamDefault(value func() *Node) *Node {
 	mark := p.pos
 	if p.op("=") != nil {
@@ -2868,19 +2842,19 @@ func (p *parser) typeParamDefault(value func() *Node) *Node {
 	return nil
 }
 
-// Parameters read from a parameter list: what _PyPegen_make_arguments puts in an arguments node
+// paramList accumulates parsed function or lambda parameters for an Arguments node.
 type paramList struct {
 	posonly, args, defaults []*Node
 	vararg, kwarg           *Node
 	kwonly, kwDefaults      []*Node
 }
 
-// The arguments node of the parameters read from token start on
+// argumentsNode builds an Arguments node from a starting at token start.
 func (p *parser) argumentsNode(start int, a *paramList) *Node {
 	return p.make(Arguments, start, a.posonly, a.args, one(a.vararg), a.kwonly, a.kwDefaults, one(a.kwarg), a.defaults)
 }
 
-// The arguments node of a definition without parameters, empty at the next token
+// emptyArguments returns an empty Arguments node positioned at the next token.
 func (p *parser) emptyArguments() *Node {
 	if p.err != nil {
 		return nil
@@ -2889,7 +2863,7 @@ func (p *parser) emptyArguments() *Node {
 	return &Node{Kind: Arguments, Start: at, End: at, Fields: make([][]*Node, 7)}
 }
 
-// params: invalid_parameters | parameters, and lambda_params (lambda) the same for a lambda; nil when none read
+// params parses function or lambda parameters.
 func (p *parser) params(lambda bool) *Node {
 	if !p.enter(1) {
 		return nil
@@ -2970,7 +2944,7 @@ func (p *parser) slashWithDefault(lambda bool, posonly, defaults *[]*Node) bool 
 	return false
 }
 
-// The end of one parameter: a ',' read, or the ')' (':' for a lambda) that closes the list, left unread
+// paramEnd consumes ',' or checks without consuming for the closing ')' (or ':' in lambdas).
 func (p *parser) paramEnd(lambda bool) bool {
 	if p.op(",") != nil {
 		return true
@@ -2981,8 +2955,7 @@ func (p *parser) paramEnd(lambda bool) bool {
 	return p.is(")")
 }
 
-// star_etc and lambda_star_etc: '*' param_no_default param_maybe_default* [kwds] | '*' param_no_default_star_annotation
-// param_maybe_default* [kwds] | '*' ',' param_maybe_default+ [kwds] | kwds; whether one was read
+// starEtc parses *args, keyword-only parameters, and **kwargs.
 func (p *parser) starEtc(lambda bool, a *paramList) bool {
 	if !p.enter(1) {
 		return false
@@ -3117,7 +3090,7 @@ func (p *parser) paramMaybeDefault(lambda bool) (*Node, *Node) {
 	return nil, nil
 }
 
-// param: NAME annotation?, a lambda's NAME alone
+// param parses a parameter name and optional type annotation (omitted for lambdas).
 func (p *parser) param(lambda bool) *Node {
 	if !p.enter(1) {
 		return nil
@@ -3750,7 +3723,7 @@ func (p *parser) delTarget() *Node {
 	})
 }
 
-// Kinds of targets CPython's _PyPegen_get_invalid_target looks through
+// targets identifies the context for invalid assignment/deletion target checks.
 type targets uint8
 
 const (
@@ -3759,8 +3732,7 @@ const (
 	forTargets
 )
 
-// Raises "cannot assign to ..." or "cannot delete ..." at the first part of e that cannot be such a target, and nothing when every
-// part can (RAISE_SYNTAX_ERROR_INVALID_TARGET)
+// invalidTarget raises a SyntaxError on the first sub-expression of e that is not a valid target.
 func (p *parser) invalidTarget(kind targets, e *Node) {
 	bad := p.firstInvalidTarget(kind, e)
 	if bad == nil {
@@ -3773,7 +3745,7 @@ func (p *parser) invalidTarget(kind targets, e *Node) {
 	p.raise(p.nodeSpan(bad), "cannot assign to %s", p.exprName(bad))
 }
 
-// The first part of e that cannot be a target of the kind, nil when there is none (_PyPegen_get_invalid_target)
+// firstInvalidTarget finds the first sub-expression of e invalid for kind, or nil if valid.
 func (p *parser) firstInvalidTarget(kind targets, e *Node) *Node {
 	for e != nil {
 		switch e.Kind {
@@ -3790,7 +3762,7 @@ func (p *parser) firstInvalidTarget(kind targets, e *Node) *Node {
 			}
 			e = e.Fields[0][0]
 		case Compare:
-			// The 'a in b' of 'for a in b' reads as a comparison, whose left side holds the target
+			// In 'for a in b', 'a in b' parses as a Compare node with the target as its left operand.
 			if kind != forTargets {
 				return e
 			}

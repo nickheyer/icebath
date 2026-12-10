@@ -17,8 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// TestVocabularyValues pins the shared values of the worker wire: the child separator, the two bounds, the sidecar keys with the renamed
-// thinking key, the constructor keys of the session settings and the order of the annotation keys.
+// TestVocabularyValues verifies worker wire constants, key slices, and bounds.
 func TestVocabularyValues(t *testing.T) {
 	if workers.ChildSeparator != "/child:" {
 		t.Errorf("ChildSeparator = %q, want /child:", workers.ChildSeparator)
@@ -32,10 +31,10 @@ func TestVocabularyValues(t *testing.T) {
 		t.Errorf("Sidecars = %q, want %q", workers.Sidecars, sidecars)
 	}
 	if !slices.Contains(workers.Sidecars, contexts.AnchorKey) {
-		t.Errorf("Sidecars = %q lacks the usage anchor key %q", workers.Sidecars, contexts.AnchorKey)
+		t.Errorf("Sidecars = %q missing %q", workers.Sidecars, contexts.AnchorKey)
 	}
 	if constructor := []string{sessions.OverridesKey, sessions.SeatsKey}; !slices.Equal(workers.Constructor, constructor) {
-		t.Errorf("Constructor = %q, want the session settings and seats keys %q", workers.Constructor, constructor)
+		t.Errorf("Constructor = %q, want %q", workers.Constructor, constructor)
 	}
 	annotation := []string{"_row_id", "timestamp", "_db_row_snapshot", "_canonical_row", "message_uid", "_tool_call_uids", "_tool_call_uid"}
 	if !slices.Equal(workers.AnnotationKeys, annotation) {
@@ -43,40 +42,37 @@ func TestVocabularyValues(t *testing.T) {
 	}
 }
 
-// TestMessageFieldsAreTheMessageModel checks that the closed key set of a wire row is the message model: every proto field name, each
-// key a row of a message with every field present writes, and a row with a key outside the set fails to read back.
+// TestMessageFieldsAreTheMessageModel checks that MessageFields matches all proto field names on sessionsv1.Message.
 func TestMessageFieldsAreTheMessageModel(t *testing.T) {
 	fields := (&sessionsv1.Message{}).ProtoReflect().Descriptor().Fields()
 	if len(workers.MessageFields) != fields.Len() {
-		t.Fatalf("MessageFields has %d keys, the message model has %d fields", len(workers.MessageFields), fields.Len())
+		t.Fatalf("MessageFields has %d keys, want %d", len(workers.MessageFields), fields.Len())
 	}
 	for _, key := range []string{"role", "text", "tool_calls", "tool_call_id", "id", "time", "uid", "absorbed", "tool_call_uid", "display",
 		"version", "sent"} {
 		if !slices.Contains(workers.MessageFields, key) {
-			t.Errorf("MessageFields = %q lacks %q", workers.MessageFields, key)
+			t.Errorf("MessageFields = %q missing %q", workers.MessageFields, key)
 		}
 	}
 	data, err := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}.Marshal(&sessionsv1.Message{})
 	if err != nil {
-		t.Fatalf("marshal a message: %v", err)
+		t.Fatalf("marshal message: %v", err)
 	}
 	var row map[string]json.RawMessage
 	if err := json.Unmarshal(data, &row); err != nil {
-		t.Fatalf("read the row back: %v", err)
+		t.Fatalf("unmarshal row: %v", err)
 	}
 	for key := range row {
 		if !slices.Contains(workers.MessageFields, key) {
-			t.Errorf("a wire row writes %q, which MessageFields = %q lacks", key, workers.MessageFields)
+			t.Errorf("MessageFields = %q missing emitted key %q", workers.MessageFields, key)
 		}
 	}
 	if err := protojson.Unmarshal([]byte(`{"role":"ROLE_USER","text":"hi","foreign":1}`), &sessionsv1.Message{}); err == nil {
-		t.Error("a row with a key outside MessageFields read back as a message")
+		t.Error("unmarshaling unknown message field succeeded, want error")
 	}
 }
 
-// TestAnnotationsFromStoredRows checks the annotation of each stored message: the row id, the time, the row version, the uid, one uid
-// for the calls of one reply that repeat a provider id, each uid for an id repeated by a fold, no entry for a call without an id or a
-// uid, and the uid of the call a tool result answers. A message the write did not store has every value absent.
+// TestAnnotationsFromStoredRows verifies Annotation extraction from stored protobuf messages.
 func TestAnnotationsFromStoredRows(t *testing.T) {
 	stored := []*sessionsv1.Message{
 		{Id: 4, Time: timestamppb.New(time.Unix(1, 500_000_000)), Version: "s4", Uid: "u4", Role: sessionsv1.Role_ROLE_ASSISTANT,
@@ -88,40 +84,39 @@ func TestAnnotationsFromStoredRows(t *testing.T) {
 	}
 	notes := workers.Annotations(stored)
 	if len(notes) != len(stored) {
-		t.Fatalf("Annotations gave %d annotations for %d messages", len(notes), len(stored))
+		t.Fatalf("Annotations returned %d items for %d messages", len(notes), len(stored))
 	}
 	first := notes[0]
 	if first.Row == nil || *first.Row != 4 || first.At == nil || *first.At != 1.5 || first.Snapshot != "s4" || first.UID != "u4" ||
 		first.CallUID != "" || first.Canonical != nil {
-		t.Errorf("the annotation of the assistant row = %+v, want row 4 at 1.5 with version s4 and uid u4", first)
+		t.Errorf("assistant annotation = %+v, want row 4 at 1.5, snapshot s4, uid u4", first)
 	}
 	if want := map[string][]string{"c": {"t4"}, "d": {"x1", "x2"}}; !reflect.DeepEqual(first.CallUIDs, want) {
-		t.Errorf("the call uids = %v, want %v", first.CallUIDs, want)
+		t.Errorf("CallUIDs = %v, want %v", first.CallUIDs, want)
 	}
 	data, err := json.Marshal(first)
 	if err != nil {
-		t.Fatalf("marshal the annotation: %v", err)
+		t.Fatalf("marshal annotation: %v", err)
 	}
 	want := `{"_row_id":4,"timestamp":1.5,"_db_row_snapshot":"s4","_canonical_row":null,"message_uid":"u4",` +
 		`"_tool_call_uids":{"c":"t4","d":["x1","x2"]},"_tool_call_uid":null}`
 	if string(data) != want {
-		t.Errorf("the annotation on the wire = %s, want %s", data, want)
+		t.Errorf("annotation JSON = %s, want %s", data, want)
 	}
 	if tool := notes[1]; tool.Row == nil || *tool.Row != 5 || tool.At != nil || tool.CallUID != "t4" || tool.CallUIDs != nil {
-		t.Errorf("the annotation of the tool row = %+v, want row 5 answering call t4 with no time and no call uids", tool)
+		t.Errorf("tool annotation = %+v, want row 5, CallUID t4, nil At/CallUIDs", tool)
 	}
 	for i, note := range notes[2:] {
 		if !reflect.DeepEqual(note, workers.Annotation{}) {
-			t.Errorf("the annotation of unstored message %d = %+v, want every value absent", i, note)
+			t.Errorf("unstored annotation %d = %+v, want zero value", i, note)
 		}
 	}
 	if got := workers.Annotations(nil); len(got) != 0 {
-		t.Errorf("Annotations(nil) = %v, want none", got)
+		t.Errorf("Annotations(nil) = %v, want empty", got)
 	}
 }
 
-// TestAnnotationRoundTripsTheWire checks that an annotation read from the wire writes the same wire back: every value set, a stored row
-// with its marker, a call id with a list of uids, and an annotation with only a row id, whose other keys come back null and in order.
+// TestAnnotationRoundTripsTheWire checks Annotation JSON round-tripping and null-padding on partial payloads.
 func TestAnnotationRoundTripsTheWire(t *testing.T) {
 	cases := []string{
 		`{"_row_id": 4, "timestamp": 1.5, "_db_row_snapshot": "s4", "_canonical_row": {"content": "won", "_content_only": true}, ` +
@@ -132,11 +127,11 @@ func TestAnnotationRoundTripsTheWire(t *testing.T) {
 	for _, wire := range cases {
 		var note workers.Annotation
 		if err := json.Unmarshal([]byte(wire), &note); err != nil {
-			t.Fatalf("read %s: %v", wire, err)
+			t.Fatalf("unmarshal %s: %v", wire, err)
 		}
 		data, err := json.Marshal(note)
 		if err != nil {
-			t.Fatalf("write back %s: %v", wire, err)
+			t.Fatalf("marshal %s: %v", wire, err)
 		}
 		sent, err := jsonx.DecodeLoose([]byte(wire))
 		if err != nil {
@@ -147,29 +142,28 @@ func TestAnnotationRoundTripsTheWire(t *testing.T) {
 			t.Fatalf("decode %s: %v", data, err)
 		}
 		if !jsonx.Equal(sent, back) {
-			t.Errorf("the annotation %s came back as %s", wire, data)
+			t.Errorf("round-trip %s -> %s", wire, data)
 		}
 	}
 	var note workers.Annotation
 	if err := json.Unmarshal([]byte(`{"_row_id": 6, "extra": true}`), &note); err != nil {
-		t.Fatalf("read a partial annotation: %v", err)
+		t.Fatalf("unmarshal partial annotation: %v", err)
 	}
 	if note.Row == nil || *note.Row != 6 || note.Snapshot != "" || note.CallUIDs != nil || note.Canonical != nil {
-		t.Errorf("a partial annotation reads as %+v, want only row 6", note)
+		t.Errorf("partial annotation = %+v, want row 6 only", note)
 	}
 	data, err := json.Marshal(note)
 	if err != nil {
-		t.Fatalf("write back a partial annotation: %v", err)
+		t.Fatalf("marshal partial annotation: %v", err)
 	}
 	want := `{"_row_id":6,"timestamp":null,"_db_row_snapshot":null,"_canonical_row":null,"message_uid":null,"_tool_call_uids":null,` +
 		`"_tool_call_uid":null}`
 	if string(data) != want {
-		t.Errorf("a partial annotation writes %s, want %s", data, want)
+		t.Errorf("partial annotation JSON = %s, want %s", data, want)
 	}
 }
 
-// TestAnnotationRefusesMalformedValues checks that a stored row that is not an object and call uids that are neither uids nor lists of
-// uids fail to read.
+// TestAnnotationRefusesMalformedValues checks that invalid annotation field shapes fail UnmarshalJSON.
 func TestAnnotationRefusesMalformedValues(t *testing.T) {
 	for _, wire := range []string{
 		`{"_canonical_row": 3}`,
@@ -183,7 +177,7 @@ func TestAnnotationRefusesMalformedValues(t *testing.T) {
 	} {
 		var note workers.Annotation
 		if err := json.Unmarshal([]byte(wire), &note); err == nil {
-			t.Errorf("the annotation %s read as %+v, want a failure", wire, note)
+			t.Errorf("unmarshaling malformed %s succeeded as %+v, want error", wire, note)
 		}
 	}
 }

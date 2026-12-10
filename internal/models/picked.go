@@ -12,18 +12,17 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// A model a setting of the profile picks, as the audit and the doctor weigh what the profile uses
+// Picked describes a model selection found in profile configuration.
 type Picked struct {
-	// Where it is set, as a user finds it: the setting and its section, with the entry of a table
+	// Where is the human-readable setting and section label.
 	Where string
-	// Key of the setting, with the name of the entry of a table after it
+	// Key is the config key, suffixed with the table entry name when applicable.
 	Key string
-	// Route of the model on the provider of the profile it names, the provider empty when the setting names none
+	// Route is the resolved route for the selected model and provider.
 	Route provider.Route
 }
 
-// Models the settings of the profile pick, each with the route it lands on: every setting that declares it picks a model, one by one in
-// a list of them, and every field of the entries of a table that declares it does. Approved models lists models but uses none of them.
+// Picked returns all model selections configured in profile settings, excluding Approved models.
 func (m *Models) Picked(cfg *config.Config) []Picked {
 	var out []Picked
 	for _, section := range cfg.Sections() {
@@ -66,7 +65,7 @@ func (m *Models) Picked(cfg *config.Config) []Picked {
 	return out
 }
 
-// Models a value of a setting picks: one model, of the provider named, or a list of them each naming its own
+// picks extracts Picked entries from a single model string or a list of provider:model strings.
 func (m *Models) picks(cfg *config.Config, where, key string, value any, named string) []Picked {
 	var out []Picked
 	switch held := value.(type) {
@@ -85,7 +84,7 @@ func (m *Models) picks(cfg *config.Config, where, key string, value any, named s
 	return out
 }
 
-// Route a model lands on at the provider of the profile named: its kind and address, the name alone for a provider the profile lacks
+// landing builds a Route for a model on the named provider.
 func (m *Models) landing(cfg *config.Config, named, model string) provider.Route {
 	route := provider.Route{Provider: named, Model: model}
 	if instance, ok := m.providers.Instance(cfg, named); ok && named != "" {

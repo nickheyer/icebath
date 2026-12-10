@@ -11,12 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// apart is the advanced settings count at which a group page moves the first section's advanced settings behind an Advanced row. With
-// fewer, or when the section has no other settings, the page lists them last among the options.
+// apart is the minimum number of advanced settings needed before moving them behind an Advanced row.
 const apart = 3
 
-// line is one row on a group page: a tool switch, a group option, the advanced options row for the first section, a row that opens
-// another option section, or the row that opens the group's settings area.
+// line represents one row on a group page.
 type line struct {
 	tool     *toolsv1.Tool
 	setting  *configv1.Setting
@@ -25,9 +23,7 @@ type line struct {
 	area     string
 }
 
-// enter opens the page for a group: a switch for each tool, the options from the first section, a row for each other section, the
-// advanced options row for the first section, and the row that opens the group's settings area. A section with a single setting shows
-// that setting in place of a section row. When tool is set, the page selects that tool row.
+// enter pushes a group detail page listing its tools and settings, optionally selecting the named tool.
 func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 	t := c.kit.Env.Theme
 	title := group.GetTitle()
@@ -62,7 +58,7 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 			}
 			return c.options.Facts(lines[i].setting)
 		},
-		Empty: func() string { return "There is no tool group " + title + "." },
+		Empty: func() string { return "Unknown tool group: " + title + "." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
 				return nil
@@ -91,7 +87,7 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 	c.options.Watch(view)
 	c.views.Add(view)
 	cmd := c.hub.Push(view)
-	// A Settings search that found a tool opens its group with the tool name, and the page selects that tool row
+	// Select the requested tool row when opened from a search result.
 	if tool != "" {
 		view.Refresh()
 		for i, l := range lines {
@@ -168,7 +164,7 @@ func (c *catalog) lineCells(l line) []string {
 	return []string{c.options.Info(l.area).GetTitle(), opens, ""}
 }
 
-// lineDetail returns the detail lines for the current row on a group page. Section, advanced and area rows have no detail.
+// lineDetail returns detail lines for a group page row, or nil for navigation rows.
 func (c *catalog) lineDetail(l line) []string {
 	switch {
 	case l.tool != nil:
@@ -181,8 +177,7 @@ func (c *catalog) lineDetail(l line) []string {
 	return nil
 }
 
-// useLine runs the Enter action for a row on a group page: it flips a tool, changes a setting, or opens a section page, the advanced
-// options or the group's settings area.
+// useLine handles the primary action for a row on a group page.
 func (c *catalog) useLine(title string, l line) tea.Cmd {
 	switch {
 	case l.tool != nil:
@@ -201,8 +196,7 @@ func (c *catalog) useLine(title string, l line) tea.Cmd {
 	return nil
 }
 
-// sectionPage opens an option section over the group page: the section settings, with the advanced settings in place while they are few
-// and behind an Advanced row when they are many.
+// sectionPage pushes a subpage for a settings section.
 func (c *catalog) sectionPage(key string) tea.Cmd {
 	t := c.kit.Env.Theme
 	info := c.options.Info(key)

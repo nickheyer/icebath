@@ -26,38 +26,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the sign-ins saved in the user's own browser as a source of the vault, of its settings and of its handles
+// loginsName is the vault source key for saved browser logins.
 const loginsName = "browser"
 
 const (
-	// Longest one DevTools command of reading a saved password may take
+	// Maximum timeout for a single DevTools command while reading a saved password.
 	loginCall = 20 * time.Second
-	// Longest wait for the sign-in form to render, and then for the browser to fill it
+	// Maximum wait for the sign-in form to render and autofill.
 	formWait     = 6 * time.Second
 	autofillWait = 6 * time.Second
-	// Pause between two looks at the page while it renders or fills
+	// Polling interval while waiting for form rendering or autofill.
 	autofillPoll = 150 * time.Millisecond
-	// Longest a copy of a sign-in store waits for another connection that holds it
+	// Maximum lock wait when copying a SQLite login database.
 	loginsCopyWait = 5 * time.Second
-	// Folder of the profile copy that keeps the copies of its sign-in stores listing reads, which no browser ever opens
+	// Subdirectory holding read-only copies of SQLite login databases.
 	loginsKept = ".icebath-logins"
-	// Between the saved address and the saved username in a handle
+	// Delimiter between URL and username in a login item ID.
 	loginsSep = "\x1f"
 )
 
-// Sign-in stores of a Chromium profile: its own logins, then those of the account the browser is signed in to
+// loginFiles lists Chromium SQLite login database filenames.
 var loginFiles = []string{"Login Data", "Login Data For Account"}
 
-// The sign-ins the user's own browser saved, as a source of website accounts for the vault that only reads them
+// Logins registers the user's browser profile as a read-only vault login source.
 func (b *Browser) Logins() vault.Registrant {
 	return vault.Backends{{Name: loginsName, Title: "Browser profile", Label: b.r.loginsTitle, Installed: b.r.loginsOn, Missing: b.r.loginsMissing,
 		Open: func(cfg *config.Config) vault.Manager { return &profileLogins{r: b.r, cfg: cfg} }}}
 }
 
-// Whether the profile can read the sign-ins of its own browser now
+// loginsOn reports whether saved browser logins are available for cfg.
 func (r *registrant) loginsOn(cfg *config.Config) bool { return r.loginsMissing(cfg) == "" }
 
-// Why the profile can't read the sign-ins of its own browser now and what to do, empty when it can
+// loginsMissing explains why saved browser logins are unavailable, or returns "".
 func (r *registrant) loginsMissing(cfg *config.Config) string {
 	switch {
 	case !realProfile(cfg):
@@ -69,13 +69,12 @@ func (r *registrant) loginsMissing(cfg *config.Config) string {
 	return unsupported(defaultSeen.get("", defaultChromium))
 }
 
-// Name of the source naming the default browser
+// loginsTitle returns the vault source display title for the default Chromium browser.
 func (r *registrant) loginsTitle(*config.Config) string {
 	return "Browser profile: " + cmp.Or(productTitles[defaultSeen.get("", defaultChromium)], "Chromium")
 }
 
-// The sign-ins of the user's own browser for one profile. The browser decrypts its own store: listing reads the address and username a
-// copy of the store keeps in plain text, and a password is what the browser fills into the login's own page
+// profileLogins reads saved logins from a snapshot of the user's browser profile and resolves passwords via browser autofill.
 type profileLogins struct {
 	r   *registrant
 	cfg *config.Config
@@ -87,8 +86,7 @@ func (p *profileLogins) Unlock(context.Context, string) (string, error) { return
 
 func (p *profileLogins) OTP(context.Context, string, string) (string, bool) { return "", false }
 
-// Every web sign-in the browser saved, by the saved address and the username as saved. Listing never fails: a snapshot that can't be had
-// lists nothing, and a later fill says why
+// Items returns saved web sign-ins from the profile snapshot, returning an empty slice if snapshots are unavailable.
 func (p *profileLogins) Items(ctx context.Context, _ string) ([]vault.Item, error) {
 	out := []vault.Item{}
 	dir := p.r.ensureSnapshot(ctx, p.cfg)
@@ -120,16 +118,16 @@ func (p *profileLogins) Items(ctx context.Context, _ string) ([]vault.Item, erro
 	return out, nil
 }
 
-// Password the browser fills in for the saved address and username, read back from the page it filled
+// Password resolves the saved password for id by opening the login page and reading browser autofill.
 func (p *profileLogins) Password(ctx context.Context, _ string, id string) (string, error) {
 	address, username, _ := strings.Cut(id, loginsSep)
 	origin, err := vault.NormalizeOrigin(address)
 	if err != nil {
 		origin = address
 	}
-	// The address opens in the user's own browser, which is given nothing but a web page
+	// Only open HTTP/HTTPS URLs in the user's browser.
 	if !strings.HasPrefix(origin, "http://") && !strings.HasPrefix(origin, "https://") {
-		return "", errors.New("That is not a sign-in your browser saved for a website. Use browser_vault action=list for the saved ones.")
+		return "", errors.New("That is not a saved website login. Use browser_vault action=list to see saved logins.")
 	}
 	cdp, failure := p.r.realProfileCDP(ctx, p.cfg)
 	if cdp == "" {
@@ -140,14 +138,14 @@ func (p *profileLogins) Password(ctx context.Context, _ string, id string) (stri
 		return "", err
 	}
 	if password == "" {
-		return "", errors.New("The browser did not autofill a saved password for this login. It may have been removed, need a chooser (several " +
-			"accounts on this site), redirect off its origin, or be unavailable in this session. Save it to the icebath vault, or sign in in the " +
+		return "", errors.New("The browser did not autofill a saved password for this login. It may have been removed, require an account chooser " +
+			"(multiple accounts on this site), redirect off-origin, or be unavailable in this session. Save it to the icebath vault, or sign in in the " +
 			"browser.")
 	}
 	return password, nil
 }
 
-// Key of the default browser whose profile is copied, empty when it is no stable Chromium
+// loginsBrowser returns the default Chromium product key, or "" for pre-release channels.
 func loginsBrowser() string {
 	if browser := defaultSeen.get("", defaultChromium); browser != preRelease {
 		return browser
@@ -155,8 +153,7 @@ func loginsBrowser() string {
 	return ""
 }
 
-// The profile copy whose sign-in stores belong to the source profile the settings select, made or made again first when it has none or
-// those of another source. Empty when there is none to read, which never means another identity's
+// ensureSnapshot returns a snapshot directory matching the configured source profile, refreshing or rebuilding it as needed.
 func (r *registrant) ensureSnapshot(ctx context.Context, cfg *config.Config) string {
 	browser := loginsBrowser()
 	dir := ""
@@ -168,7 +165,7 @@ func (r *registrant) ensureSnapshot(ctx context.Context, cfg *config.Config) str
 	if present && r.snapshotMatches(cfg, browser, dir) {
 		return dir
 	}
-	// Stores of another source: the browser still running on them would be attached to as it is, so it stops and the copy is made anew
+	// Stop any browser running on an outdated source snapshot before rebuilding it.
 	mismatch := present
 	if mismatch {
 		r.stopBrowser(cfg, realProfileKey(cfg))
@@ -186,8 +183,7 @@ func (r *registrant) ensureSnapshot(ctx context.Context, cfg *config.Config) str
 	return dir
 }
 
-// False only when the copy was made from another source profile than the one the settings select now: no browser, no marker, a data
-// folder or a source that can't be found all count as the same
+// snapshotMatches reports whether dir matches the currently configured source profile.
 func (r *registrant) snapshotMatches(cfg *config.Config, browser, dir string) bool {
 	if browser == "" {
 		return true
@@ -207,7 +203,7 @@ func (r *registrant) snapshotMatches(cfg *config.Config, browser, dir string) bo
 	return taken == current
 }
 
-// Source profile the copy was made from as its done marker names it, empty without a readable marker
+// snapshotSource reads the source profile name recorded in the snapshot's completion marker.
 func snapshotSource(dir string) string {
 	raw, err := os.ReadFile(filepath.Join(dir, doneMarker))
 	if err != nil || !utf8.Valid(raw) {
@@ -216,8 +212,7 @@ func snapshotSource(dir string) string {
 	return strings.TrimSpace(string(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))))
 }
 
-// Folder of the copy that keeps the copies of the sign-in stores taken from the source profile, empty for no source. Each source has its
-// own, so a store of one identity is never read as another's
+// keptLogins returns the per-source directory holding copied SQLite login databases.
 func keptLogins(dir, source string) string {
 	if source == "" {
 		return ""
@@ -226,7 +221,7 @@ func keptLogins(dir, source string) string {
 	return filepath.Join(dir, loginsKept, hex.EncodeToString(sum[:8]))
 }
 
-// The kept copies of the copy's sign-in stores for the source its done marker names, those that are there
+// loginStores returns existing copied SQLite login database paths for the snapshot's source profile.
 func loginStores(dir string) []string {
 	kept := keptLogins(dir, snapshotSource(dir))
 	if kept == "" {
@@ -241,7 +236,7 @@ func loginStores(dir string) []string {
 	return out
 }
 
-// Whether the kept copy is newer than the store and the journals its writes go to. The shared memory beside it changes on a read too
+// keptFresh reports whether kept is newer than store and its SQLite write-ahead journals.
 func keptFresh(store, kept string) bool {
 	info, err := os.Stat(kept)
 	if err != nil {
@@ -255,8 +250,7 @@ func keptFresh(store, kept string) bool {
 	return true
 }
 
-// Copies the copy's sign-in stores to where listing reads them, for the source profile they came from, while no browser has the copy
-// open. A store the copy lacks goes from there too, and so do the copies of every other source
+// keepLogins copies Login Data databases into kept while no browser holds the profile open, pruning stale sources.
 func keepLogins(ctx context.Context, dir, source string) {
 	kept := keptLogins(dir, source)
 	if kept == "" {
@@ -268,7 +262,7 @@ func keepLogins(ctx context.Context, dir, source string) {
 	}
 	secure(filepath.Dir(kept), false)
 	secure(kept, false)
-	// A copy a stopped run left half made, with its journals
+	// Remove any incomplete staged files left by an interrupted run.
 	if staged, err := os.ReadDir(kept); err == nil {
 		for _, entry := range staged {
 			if strings.HasPrefix(entry.Name(), ".") {
@@ -303,8 +297,7 @@ func keepLogins(ctx context.Context, dir, source string) {
 	}
 }
 
-// Takes the copy's sign-in stores again while no browser has the copy open and no launch on it runs, so what the browser on the copy
-// saved since shows. Nothing while one does: its store is never opened beside it
+// refreshLogins updates the kept login database copies if no browser is using the snapshot.
 func refreshLogins(ctx context.Context, dir string) {
 	source := snapshotSource(dir)
 	if source == "" {
@@ -328,11 +321,10 @@ func refreshLogins(ctx context.Context, dir string) {
 	keepLogins(ctx, dir, source)
 }
 
-// One saved sign-in: the address it was saved on and the username as saved
+// savedLogin holds a saved URL and username from a Chromium login database.
 type savedLogin struct{ url, username string }
 
-// Every saved sign-in of the kept stores that the user did not exclude, the first of each address and username, in their order. Only the
-// plain text columns are read, never the encrypted password
+// readLogins returns deduplicated non-excluded saved logins from kept stores without reading encrypted password blobs.
 func readLogins(ctx context.Context, dir string) []savedLogin {
 	var out []savedLogin
 	seen := map[savedLogin]bool{}
@@ -347,7 +339,7 @@ func readLogins(ctx context.Context, dir string) []savedLogin {
 	return out
 }
 
-// Saved sign-ins of one kept store, none when it can't be opened or read whole
+// readStore reads non-excluded URL and username pairs from a single SQLite login database.
 func readStore(ctx context.Context, store string) []savedLogin {
 	uri, err := sqlitex.URI(store, "mode=ro&immutable=1")
 	if err != nil {
@@ -382,8 +374,7 @@ func readStore(ctx context.Context, store string) []savedLogin {
 	return out
 }
 
-// Finds the sign-in form's password field and the username field of its form among the visible inputs: one with a username hint before
-// the password, else the last before it, else the first hinted anywhere, else the first filled, else the first
+// formHelperJS locates the visible password input and its associated username input inside the form.
 const formHelperJS = "const texty = el => {" +
 	"  if (!el || el.tagName !== 'INPUT') return false;" +
 	"  const t = (el.type || 'text').toLowerCase();" +
@@ -424,8 +415,7 @@ const formHelperJS = "const texty = el => {" +
 	"  return eligible.length ? eligible[0] : null;" +
 	"};"
 
-// Centre of the field a click makes the browser offer its saved sign-in on, the username field or else the password field. Null until a
-// password field renders. The answer is a null-prototype literal, never built by a function the page can replace
+// fieldPointJS returns the center coordinates of the target login field for triggering autofill, using null-prototype objects.
 const fieldPointJS = "(() => {" +
 	formHelperJS +
 	" if (!pw) return null;" +
@@ -434,22 +424,20 @@ const fieldPointJS = "(() => {" +
 	" return { __proto__: null, x: r.x + r.width / 2, y: r.y + r.height / 2 };" +
 	"})()"
 
-// The filled password, the username of its form and the page's own origin, read in one evaluation so no redirect comes between them. The
-// answer is a null-prototype literal and the origin is read from window.location, which no page can forge, so a page another site's
-// redirect landed on can't answer for the saved origin through a JSON.stringify or String of its own
+// readPasswordJS atomically reads the filled password, username, and window.location.origin using null-prototype objects.
 const readPasswordJS = "(() => {" +
 	formHelperJS +
 	" const u = usernameFor(pw);" +
 	" return { __proto__: null, password: pw ? '' + (pw.value || '') : ''," +
 	"   username: u ? '' + (u.value || '') : '', origin: '' + window.location.origin }; })()"
 
-// Failure of a step of reading a saved password from the user's own browser, its cause logged
+// loginStep logs an internal login resolution error and returns a user-facing failure.
 func loginStep(step string, err error) error {
 	log.Debug().Msgf("real-profile logins: the browser %s: %s", step, err)
 	return fmt.Errorf("Your browser %s, so the saved password could not be read. Try again, or sign in in the browser.", step)
 }
 
-// Waits the pause, false when the context ends first
+// loginPause sleeps for d or returns false if ctx is canceled.
 func loginPause(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -461,7 +449,7 @@ func loginPause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// Whether the page's origin is the saved one, both read as the vault reads an origin. One it can't read is never the same
+// sameOrigin reports whether page and saved normalize to the same vault origin.
 func sameOrigin(page, saved string) bool {
 	a, err := vault.NormalizeOrigin(page)
 	if err != nil {
@@ -471,9 +459,7 @@ func sameOrigin(page, saved string) bool {
 	return err == nil && a == b
 }
 
-// Password the browser on the user's own profile fills into the saved address, in a tab of its own that is closed on every exit. A trusted
-// click on the form makes the browser fill it. Empty when nothing fills, the page left the saved origin, or the username filled is not
-// the saved one: a blank saved username takes a blank filled one
+// resolveLogin opens navURL in a temporary tab, clicks the login field to trigger autofill, and returns the password if origin and username match.
 func (r *registrant) resolveLogin(ctx context.Context, cfg *config.Config, cdp, navURL, origin, username string) (string, error) {
 	dialing, cancel := context.WithTimeout(ctx, loginCall)
 	conn, err := browser.Dial(dialing, cfg.Getenv, cdp, 0)
@@ -495,7 +481,7 @@ func (r *registrant) resolveLogin(ctx context.Context, cfg *config.Config, cdp, 
 		TargetID string `json:"targetId"`
 	}
 	if json.Unmarshal(raw, &created) != nil || created.TargetID == "" {
-		return "", loginStep("did not open the sign-in page", errors.New("Target.createTarget answered no targetId"))
+		return "", loginStep("did not open the sign-in page", errors.New("Target.createTarget did not return targetId"))
 	}
 	defer closeTab(ctx, cfg, conn, cdp, created.TargetID)
 	raw, err = call("Target.attachToTarget", map[string]any{"targetId": created.TargetID, "flatten": true}, "")
@@ -506,7 +492,7 @@ func (r *registrant) resolveLogin(ctx context.Context, cfg *config.Config, cdp, 
 		SessionID string `json:"sessionId"`
 	}
 	if json.Unmarshal(raw, &attached) != nil || attached.SessionID == "" {
-		return "", loginStep("did not open the sign-in page", errors.New("Target.attachToTarget answered no sessionId"))
+		return "", loginStep("did not open the sign-in page", errors.New("Target.attachToTarget did not return sessionId"))
 	}
 	session := attached.SessionID
 	for _, method := range []string{"Page.enable", "Runtime.enable"} {
@@ -514,7 +500,7 @@ func (r *registrant) resolveLogin(ctx context.Context, cfg *config.Config, cdp, 
 			return "", loginStep("stopped answering on the sign-in page", err)
 		}
 	}
-	// Value a page script answered, nil while it threw or the page navigated away under it
+	// evaluate runs expression and returns its value, ignoring page-level protocol errors during navigation.
 	evaluate := func(expression string) (any, error) {
 		raw, err := call("Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": true}, session)
 		var protocol *browser.ProtocolError
@@ -589,21 +575,21 @@ func (r *registrant) resolveLogin(ctx context.Context, cfg *config.Config, cdp, 
 	read := filled
 	password, _ := read["password"].(string)
 	if password == "" {
-		log.Debug().Msgf("real-profile logins: the browser filled no saved password on %s", origin)
+		log.Debug().Msgf("real-profile logins: browser did not autofill a password on %s", origin)
 		return "", nil
 	}
 	if page, _ := read["origin"].(string); !sameOrigin(page, origin) {
-		log.Debug().Msgf("real-profile logins: the sign-in page of %s moved to %s", origin, page)
+		log.Debug().Msgf("real-profile logins: sign-in page for %s navigated to %s", origin, page)
 		return "", nil
 	}
 	if got, _ := read["username"].(string); got != username {
-		log.Debug().Msgf("real-profile logins: the browser filled another account than the saved one on %s", origin)
+		log.Debug().Msgf("real-profile logins: browser autofilled a different account on %s", origin)
 		return "", nil
 	}
 	return password, nil
 }
 
-// Closes the tab a password was read in, over the connection of the read or a fresh one when that dropped. A failure is only logged
+// closeTab closes the temporary autofill tab over conn or a fresh connection, logging any failure.
 func closeTab(ctx context.Context, cfg *config.Config, conn *browser.DevTools, cdp, target string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loginCall)
 	defer cancel()

@@ -13,9 +13,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
 
-// TestTheTestNeverFollowsARedirect checks testClient through Test. The listener gets the signed test event with the webhook secret in
-// X-Gitlab-Token. After a redirect from the listener to another port, to another host on the same port or to another path on the
-// listener, no server gets a second request, and Test answers with the redirect status and target
+// TestTheTestNeverFollowsARedirect verifies that Test preserves the X-Gitlab-Token secret, never follows redirects, and returns the
+// redirect status and target.
 func TestTheTestNeverFollowsARedirect(t *testing.T) {
 	cfg := profiled(t)
 	other, away := elsewhere(t)
@@ -41,7 +40,7 @@ func TestTheTestNeverFollowsARedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This icebath has the listener, and the listener report gives the test server address
+	// Simulate this process owning the listener and point listener status to the test server.
 	hooks := &Service{config: cfg, boxes: map[string]func(){}, public: &http.Server{}}
 	hooks.say(listenerStatus{Address: address, Written: address})
 	err = storeOf(cfg.In("default")).Change(context.Background(), func(made map[string]*Hook) error {
@@ -65,33 +64,33 @@ func TestTheTestNeverFollowsARedirect(t *testing.T) {
 		}
 		taken := got.take()
 		if len(taken) != 1 {
-			t.Fatalf("%d to %s: the listener took %d requests", code, location, len(taken))
+			t.Fatalf("%d to %s: listener received %d requests", code, location, len(taken))
 		}
 		if taken[0].method != http.MethodPost || taken[0].body != event || taken[0].header.Get("X-Gitlab-Token") != "secret-a" {
-			t.Errorf("%d to %s: the listener got %s %q with %v", code, location, taken[0].method, taken[0].body, taken[0].header)
+			t.Errorf("%d to %s: listener got %s %q with %v", code, location, taken[0].method, taken[0].body, taken[0].header)
 		}
 		if gone := away.take(); len(gone) > 0 {
-			t.Errorf("%d to %s: the redirect target took %+v", code, location, gone)
+			t.Errorf("%d to %s: redirect target received %+v", code, location, gone)
 		}
 		if answered.GetNote() != note {
-			t.Errorf("%d to %s: the note is %q", code, location, answered.GetNote())
+			t.Errorf("%d to %s: note is %q", code, location, answered.GetNote())
 		}
 		return answered
 	}
-	// Without a redirect the listener answer comes back in words
+	// Without a redirect, the listener response is returned formatted.
 	accepted := said(map[string]any{"status": statusAccepted})
 	if answered := test(0, ""); answered.GetStatus() != http.StatusAccepted || answered.GetAnswer() != accepted {
-		t.Fatalf("the test answered %d %q", answered.GetStatus(), answered.GetAnswer())
+		t.Fatalf("test returned %d %q", answered.GetStatus(), answered.GetAnswer())
 	}
 	mapped := "http://" + net.JoinHostPort("::ffff:127.0.0.1", port) + "/elsewhere"
 	for _, code := range redirects {
-		// Each Location the listener sends, and the full target that the answer shows for it
+		// Check each Location header value and its resolved display target.
 		for location, shown := range map[string]string{other.URL + "/elsewhere": other.URL + "/elsewhere", mapped: mapped,
 			"/elsewhere": listener.URL + "/elsewhere"} {
 			answered := test(code, location)
-			want := "It answered with a redirect to " + shown + ", which the test never follows."
+			want := "Listener returned a redirect to " + shown + ", which tests do not follow."
 			if answered.GetStatus() != int32(code) || answered.GetAnswer() != want {
-				t.Errorf("%d to %s: the test answered %d %q, want %q", code, location, answered.GetStatus(), answered.GetAnswer(), want)
+				t.Errorf("%d to %s: test returned %d %q, want %q", code, location, answered.GetStatus(), answered.GetAnswer(), want)
 			}
 		}
 	}

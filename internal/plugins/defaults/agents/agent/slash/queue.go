@@ -9,15 +9,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
-// Words of /queue that manage the queue rather than queue a message
+// Subcommands of /queue that manage queued messages rather than enqueuing text.
 var (
 	queueListWords   = []string{"list", "ls", "show"}
 	queueRemoveWords = []string{"rm", "remove", "delete", "del", "pop", "drop"}
 	queueEditWords   = []string{"edit", "set"}
 )
 
-// /queue: with a message, queues it for after the reply running whatever enter does while the agent works; list, edit, rm, move, steer,
-// send and clear manage the messages that wait. Anything else is a message to queue, a word such as list followed by more words too
+// Handles /queue: lists, adds, edits, removes, moves, steers, sends, or clears queued messages, defaulting to enqueuing argument text.
 func (c commands) queue(ctx context.Context, call *slash.Call) (string, error) {
 	argument := strings.TrimSpace(call.Argument)
 	head, rest, _ := strings.Cut(argument, " ")

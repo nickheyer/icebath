@@ -18,17 +18,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
 )
 
-// Server side of voice input for one profile: its settings, its recognizer and its voice
+// Speech service client and callbacks for a single profile.
 type backend struct {
 	client  speechv1connect.SpeechServiceClient
 	profile func() string
-	// session returns the session that asks before a voice action installs a program
+	// Returns the session ID used to prompt before installing a voice dependency
 	session func() string
-	// refused gets a refused program install
+	// Called when a program installation is declined
 	refused func(program string)
 }
 
-// sessionID returns the voice action's session, or nothing.
+// sessionID returns the current session ID, or an empty string.
 func (b *backend) sessionID() string {
 	if b.session == nil {
 		return ""
@@ -40,7 +40,7 @@ func (b *backend) voice(ctx context.Context) (*speechv1.VoiceReply, error) {
 	return b.client.Voice(ctx, &speechv1.VoiceRequest{Profile: b.profile()})
 }
 
-// Transcript of a recording on disk
+// transcribe sends an audio file on disk to the speech service for transcription.
 func (b *backend) transcribe(ctx context.Context, path string) (speech.Transcript, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -62,20 +62,19 @@ func heard(t *speechv1.Transcript) speech.Transcript {
 		Filtered: t.GetFiltered(), Segments: int(t.GetSegments()), Kind: t.GetKind()}
 }
 
-// One clip of speech as the server sends it
+// Streamed audio clip returned by the speech service.
 type clip struct {
 	format string
 	rate   int
 	data   chan []byte
 }
 
-// Longest a live clip's next bytes wait for the player before the rest of the sentence is given up
+// Maximum wait for the player to consume the next live chunk before aborting playback.
 const chunkWait = 30 * time.Second
 
 var errFull = errors.New("audio chunk queue stayed full for " + chunkWait.String())
 
-// Speech of text in the voice of the profile as the server makes it, each clip handed over as it starts with its bytes following on its
-// channel
+// speak synthesizes text using the given profile and passes each clip to each as streaming starts.
 func (b *backend) speak(ctx context.Context, profile, text string, live bool, each func(c *clip)) error {
 	stream, err := b.client.Speak(ctx, &speechv1.SpeakRequest{Profile: profile, Text: text, Live: live, Session: b.sessionID()})
 	if err != nil {
@@ -109,7 +108,7 @@ func (b *backend) speak(ctx context.Context, profile, text string, live bool, ea
 			each(current)
 		case *speechv1.Audio_Data:
 			if current == nil {
-				return errors.New("the server sent speech before naming its format")
+				return errors.New("server sent audio data before clip metadata")
 			}
 			var full <-chan time.Time
 			if live {
@@ -126,7 +125,7 @@ func (b *backend) speak(ctx context.Context, profile, text string, live bool, ea
 	}
 }
 
-// Live transcription a recording streams into as it is made
+// Active streaming transcription session fed while recording.
 type liveSession struct {
 	backend  *backend
 	id       string
@@ -134,21 +133,20 @@ type liveSession struct {
 	cancel   context.CancelFunc
 	final    chan speech.Transcript
 	mu       sync.Mutex
-	// Audio not yet sent, in order, and the nudge that wakes its sender
+	// Queued PCM chunks awaiting upload and wake signal for the sender goroutine
 	queue [][]byte
 	wake  chan struct{}
 	ended bool
 	fed   chan struct{}
-	// Closed once the recognizer heard the speaker stop
+	// Closed when the recognizer detects end of speech
 	stopped  chan struct{}
 	stopOnce sync.Once
 }
 
-// Closed once the recognizer heard the speaker stop, which ends the recording there. Never for a recognizer that leaves the end to the
-// recording
+// heardEnd returns a channel closed when the recognizer detects end of speech, or open if endpointing is local.
 func (s *liveSession) heardEnd() <-chan struct{} { return s.stopped }
 
-// Opens a live transcription fed at the rate, nil when the recognizer has none or it could not open
+// listen opens a streaming transcription session at rate, or returns nil if streaming is unsupported.
 func (b *backend) listen(ctx context.Context, rate int, partial func(string)) (*liveSession, error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stream, err := b.client.Listen(ctx, &speechv1.ListenRequest{Profile: b.profile(), Rate: int32(rate)})
@@ -179,8 +177,8 @@ func (b *backend) listen(ctx context.Context, rate int, partial func(string)) (*
 				case ctx.Err() != nil:
 					s.final <- speech.Transcript{Error: "cancelled", Provider: s.provider}
 				case errors.Is(err, io.EOF):
-					// The server ends the stream with the final text, so one that closes without it lost the transcription on the way
-					s.final <- speech.Transcript{Error: "live transcription ended before its final text", Provider: s.provider}
+					// Server sends final text before closing; EOF without one means the stream dropped
+					s.final <- speech.Transcript{Error: "live transcription ended before receiving final text", Provider: s.provider}
 				default:
 					s.final <- speech.Transcript{Error: fmt.Sprintf("live transcription failed: %s", err), Provider: s.provider}
 				}
@@ -199,7 +197,7 @@ func (b *backend) listen(ctx context.Context, rate int, partial func(string)) (*
 			}
 		}
 	}()
-	// Audio goes out in order on one worker, so a capture callback never waits on the network
+	// Send audio sequentially on a background goroutine so the capture callback never blocks on network I/O
 	go func() {
 		defer close(s.fed)
 		for {
@@ -235,7 +233,7 @@ func (s *liveSession) nudge() {
 	}
 }
 
-// Queues audio, dropped once the audio ended
+// push queues a PCM chunk for upload unless the session has already ended.
 func (s *liveSession) push(pcm []byte) {
 	s.mu.Lock()
 	if !s.ended {
@@ -245,7 +243,7 @@ func (s *liveSession) push(pcm []byte) {
 	s.nudge()
 }
 
-// Ends the audio, the final transcript following
+// end marks the audio stream complete so the server can finalize the transcript.
 func (s *liveSession) end() {
 	s.mu.Lock()
 	if s.ended {
@@ -263,7 +261,7 @@ func (s *liveSession) end() {
 	}()
 }
 
-// Final transcript, a failure when it takes longer than the timeout
+// finish ends the stream and waits up to timeout seconds for the final transcript.
 func (s *liveSession) finish(timeout float64) speech.Transcript {
 	s.end()
 	select {
@@ -276,7 +274,7 @@ func (s *liveSession) finish(timeout float64) speech.Transcript {
 	}
 }
 
-// Drops the session
+// drop cancels the streaming session and discards queued audio.
 func (s *liveSession) drop() {
 	s.mu.Lock()
 	s.ended, s.queue = true, nil

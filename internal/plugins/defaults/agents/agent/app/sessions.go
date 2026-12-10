@@ -31,15 +31,14 @@ import (
 
 const sessionsContext = "agent.sessions"
 
-// Sessions each list of the screen reads, at most
+// sessionLimit is the maximum number of sessions requested per list load.
 const sessionLimit = 200
 
-// Least time between the starts of two session reads, so a store that changes fast while a session works is read at most twice a second
+// sessionsSpacing sets the minimum interval between session list refreshes.
 const sessionsSpacing = 500 * time.Millisecond
 
 var sessionsKeys = []keys.Action{
-	// Most of these actions have no default key, because a dialog gives their buttons number keys and More lists every action. The
-	// list's text keys leave ctrl+t free for clone.
+	// Most actions omit default keys so numbered hub hints work; leave ctrl+t free for clone.
 	{ID: "agent.sessions.beside", Context: sessionsContext, Label: "open beside", Doc: "Open the session in a new window beside this one"},
 	{ID: "agent.sessions.space", Context: sessionsContext, Label: "new space", Doc: "Open the session in a new space"},
 	{ID: "agent.sessions.clone", Context: sessionsContext, Label: "clone", Doc: "Clone the session into a new session in this terminal", Default: []string{"ctrl+t"}},
@@ -60,7 +59,7 @@ const (
 	scopeArchived
 )
 
-// A session the screen lists, with its search words, folder path, tree depth, parent name, and its window while it is an unsaved draft
+// listing represents one row in the sessions browser, including search text, hierarchy metadata, and any unsaved draft.
 type listing struct {
 	session    *sessionsv1.Session
 	words      string
@@ -70,43 +69,42 @@ type listing struct {
 	draft      *chat
 }
 
-// Screen that lists every session in a profile, both those a process runs and those only stored
+// browser manages the overlay listing all live and stored sessions for a profile.
 type browser struct {
 	desk *desk
-	// Chat window in focus when the screen opened. A session picked in the list replaces it only while it is empty
+	// Active chat window when the browser opened. A picked session replaces it only if empty.
 	from *chat
 	hub  *cards.Hub
 	list *cards.List
 	rows []listing
-	// Profile to list, the terminal's profile when empty
+	// Profile filter. Empty selects the terminal's current profile.
 	profile string
 	scope   sessionScope
 	loaded  bool
 	err     error
-	// failing reports whether the last read failed, so a failure raises its toast once, when the read before it went well or the user asked
+	// failing records whether the previous load failed so error toasts are shown only on transitions or explicit refreshes.
 	failing bool
-	// Count that moves each time the sessions are read again, and the rows as last made of them
+	// version increments on every reload to invalidate memoized row and detail state.
 	version int
 	memo    rowsMemo
-	// For each row as last made: the words saying what its session is doing, and the detail lines last worked out for it
+	// Cached state labels and detail blocks indexed by row.
 	states  []string
 	details []sessionDetail
-	// Ends when the screen closes, which stops the store watch and any running reads
+	// Canceled when the browser closes, stopping watches and pending reads.
 	ctx context.Context
-	// A session read runs, and another was asked for meanwhile, which follows it once the spacing between reads passed
+	// reading/again serialize reloads while coalescing concurrent refresh requests.
 	reading, again bool
-	// The note under the list says the sessions are being read again at the user's asking, until that read is in
+	// noted tracks whether a user-requested refresh is showing a loading indicator.
 	noted bool
 }
 
-// Detail lines last made for a row, and whether the list showed the first message and the message count when they were made. The lines
-// show those two where the row does not
+// sessionDetail caches rendered detail lines and column visibility flags for a row.
 type sessionDetail struct {
 	ok, preview, count bool
 	lines              []string
 }
 
-// name returns what a session is called in its row, a note or a question, the same everywhere in this terminal (desk.nameFor).
+// name returns the display name for a session row (matching desk.nameFor).
 func (b *browser) name(row listing) string {
 	if row.draft != nil {
 		return row.draft.Title()
@@ -114,7 +112,7 @@ func (b *browser) name(row listing) string {
 	return b.desk.nameFor(row.session.GetId(), row.session.GetTitle(), row.session.GetPreview())
 }
 
-// titled returns what a session is called in its row (name), dim while the session has no title, and indented when nested under a parent.
+// titled returns the styled display title for a row, dimmed when untitled and indented when nested under a parent.
 func (b *browser) titled(row listing) string {
 	name := b.name(row)
 	if safeLine(row.session.GetTitle()) == "" && b.desk.showing(row.session.GetId()) == nil {
@@ -127,15 +125,15 @@ func (b *browser) titled(row listing) string {
 	return name
 }
 
-// Live state the answering server reports for the session while it runs it, nil while it does not
+// live returns the server's live state for the session, or nil if inactive.
 func (b *browser) live(row listing) *agentv1.LiveSession {
 	return b.desk.registry.of(row.session.GetId())
 }
 
-// Whether this terminal may write the session: no live process runs it, or the server that answers runs it for this terminal
+// writable reports whether this terminal owns or may modify the session.
 func (b *browser) writable(row listing) bool { return row.draft != nil || b.runBy(row) == "" }
 
-// Who runs the session when this terminal may not write it, empty when this terminal may write it
+// runBy returns the label of the process owning the session, or "" if writable by this terminal.
 func (b *browser) runBy(row listing) string {
 	if row.draft != nil {
 		return ""
@@ -143,14 +141,13 @@ func (b *browser) runBy(row listing) string {
 	return b.desk.runByOf(row.session.GetId(), row.session.GetOwner())
 }
 
-// Whether the server runs the session for this terminal now, which a close stops
+// running reports whether the server is actively running the session for this terminal.
 func (b *browser) running(row listing) bool {
 	live := b.live(row)
 	return live != nil && live.GetMine()
 }
 
-// projectCell returns the project or folder cell of a session's row: the project the server names, otherwise the last element of the
-// stored folder. Both are stored text, so each goes through safeLine.
+// projectCell returns the sanitized project name or directory basename for a session row.
 func projectCell(s *sessionsv1.Session, live *agentv1.LiveSession) string {
 	if p := safeLine(live.GetProject()); p != "" {
 		return p
@@ -163,7 +160,7 @@ func projectCell(s *sessionsv1.Session, live *agentv1.LiveSession) string {
 	return safeLine(base)
 }
 
-// List columns: the name, project/folder, what the session is doing, the first message, how many messages and when it was last used
+// sessionColumns defines the table columns for the sessions browser.
 var sessionColumns = []render.Column{{Title: "Session"}, {Title: "Project", Rank: -4}, {}, {Title: "First message", Flex: 1, Rank: -3},
 	{Title: "Messages", Right: true, Rank: -2}, {Title: "Last used", Right: true, Rank: -1}}
 
@@ -174,7 +171,7 @@ func (b *browser) open(filter string) tea.Cmd {
 		b.scope = scopeActive
 		filter = ""
 	}
-	// The screen's store watch and its reads end when it closes
+	// Cancel watchers and pending reads when the browser closes.
 	ctx, stop := context.WithCancel(kit.Env.Ctx)
 	b.ctx = ctx
 	b.list = cards.NewList(kit.Env, cards.ListSpec{
@@ -186,8 +183,7 @@ func (b *browser) open(filter string) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Columns: sessionColumns,
-		// Made again only once the sessions were read again, what the server runs changed, a window opened or closed here, the look changed
-		// or the day turned. The detail lines made for the rows before are dropped then
+		// Rebuild rows only when reload version, live registry, window count, theme, or date changes.
 		Rows: func() [][]string {
 			t := kit.Env.Theme
 			key := strconv.Itoa(b.version) + ":" + strconv.FormatUint(b.desk.registry.version, 10) + ":" + strconv.Itoa(b.desk.windows) + dayLook(t)
@@ -211,7 +207,7 @@ func (b *browser) open(filter string) tea.Cmd {
 			})
 		},
 		Words: func(i int) string { return b.rows[i].words },
-		// The list asks every row for its lines to size the pane, so each row's lines are made once until the rows or shown columns change
+		// Cache each row's detail lines until rows or visible columns change.
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(b.rows) || i >= len(b.details) {
 				return nil
@@ -270,7 +266,7 @@ func (b *browser) open(filter string) tea.Cmd {
 		b.list.Filter(filter)
 	}
 	b.hub = kit.Hub("sessions", b.list)
-	// The rows follow what the server runs while the screen shows
+	// Refresh the browser whenever live session state changes.
 	unwatch := b.desk.registry.watch(func() tea.Cmd {
 		b.list.Refresh()
 		return kit.WM.Touch(b.hub)
@@ -283,7 +279,7 @@ func (b *browser) open(filter string) tea.Cmd {
 	return tea.Batch(kit.WM.ShowOverlay(b.hub), b.load(), b.watch(ctx))
 }
 
-// Button that cycles All -> Active -> Archived -> All
+// archivedHint returns the hint for cycling All -> Active -> Archived -> All.
 func (b *browser) archivedHint() wm.Hint {
 	switch b.scope {
 	case scopeAll:
@@ -294,9 +290,7 @@ func (b *browser) archivedHint() wm.Hint {
 	return wm.Hint{Action: "agent.sessions.archived", Label: "all"}
 }
 
-// Buttons for a session, most used first, with More last. A draft window is focused only. A session this terminal may not write is
-// viewed or cloned only. A session a window here shows is focused, renamed or pinned. Any other is opened, opened beside, renamed,
-// closed or deleted
+// hints returns primary actions for a session row, ending with More.
 func (b *browser) hints(row listing) []wm.Hint {
 	if row.draft != nil {
 		return []wm.Hint{{Action: "hub.use", Label: "focus"}, {Action: "agent.sessions.more"}}
@@ -324,7 +318,7 @@ func (b *browser) hints(row listing) []wm.Hint {
 	return append(hints, wm.Hint{Action: "agent.sessions.more"})
 }
 
-// Button that pins the session, or unpins it
+// pinHint returns the pin or unpin action hint for the row.
 func (b *browser) pinHint(row listing) wm.Hint {
 	if row.session.GetPinned() {
 		return wm.Hint{Action: "agent.sessions.pin", Label: "unpin"}
@@ -332,8 +326,7 @@ func (b *browser) pinHint(row listing) wm.Hint {
 	return wm.Hint{Action: "agent.sessions.pin"}
 }
 
-// Everything the screen does, with the highlighted session and with the list, in a separate view, each row with the key that does it
-// straight from the list when its action has a key
+// more opens a secondary overlay listing all session and browser actions with their keybindings.
 func (b *browser) more(row *listing) tea.Cmd {
 	var deeds []deed
 	title := "Sessions"
@@ -444,19 +437,18 @@ func (b *browser) toggleBar(row listing) tea.Cmd {
 	return b.desk.kit.WM.Touch(b.hub)
 }
 
-// Opens a new session window in place of the screen
+// fresh opens a new blank session in place of the browser.
 func (b *browser) fresh() tea.Cmd {
 	return b.leave(b.desk.kit.WM.OpenHere(b.desk.start(nil, b.profile)))
 }
 
-// Cycles All -> Active -> Archived -> All
+// showArchived cycles the scope filter between All, Active, and Archived.
 func (b *browser) showArchived() tea.Cmd {
 	b.scope = (b.scope + 1) % 3
 	return b.reread()
 }
 
-// Runs a session change the user asked for while this terminal may write the session. For a session another terminal or the server runs,
-// says who runs it
+// writes executes change if the session is writable by this terminal, or displays the owning process error.
 func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd {
 	if row.draft != nil {
 		return nil
@@ -467,8 +459,7 @@ func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd 
 	return change(row)
 }
 
-// A few words on what a session is doing: shown in the window the screen came from or in another, run by another terminal or the server,
-// waiting for an answer, working, or running here. Then whether it is pinned or archived. An empty string when the session is only stored
+// state summarizes a session's current status flags (window placement, owner/activity, pinned, archived).
 func (b *browser) state(row listing) string {
 	var words []string
 	id, live := row.session.GetId(), b.live(row)
@@ -499,7 +490,7 @@ func (b *browser) state(row listing) string {
 	return strings.Join(words, ", ")
 }
 
-// When a session was last active: the time today, otherwise the day
+// when formats the session's last activity timestamp concisely.
 func when(s *sessionsv1.Session) string {
 	at := s.GetUpdated()
 	if at == nil {
@@ -511,7 +502,7 @@ func when(s *sessionsv1.Session) string {
 	return strs.When(at.AsTime())
 }
 
-// Where a session was started, in words: this app, the command line, a scheduled job, a subagent or the chat app with that name
+// origin returns a readable label for where a session was created.
 func origin(source string) string {
 	switch source {
 	case "":
@@ -611,7 +602,7 @@ func (b *browser) detail(i int) []string {
 	if s.GetGitBranch() != "" {
 		facts = append(facts, "Git branch: "+s.GetGitBranch())
 	}
-	// The model, the account, the profile, the origin, the folder and the branch are stored with the session
+	// Session metadata stored alongside the session record.
 	if len(facts) > 0 {
 		meta = append(meta, render.Dim(safeLine(strings.Join(facts, " · ")), t))
 	}
@@ -644,8 +635,7 @@ func (b *browser) leave(cmd tea.Cmd) tea.Cmd {
 	return tea.Batch(b.desk.kit.WM.DismissCard(b.hub), cmd)
 }
 
-// Reads the sessions again, or once the read that runs is in when one runs: reads never overlap, and however often one is asked for
-// meanwhile, one more follows
+// load triggers a reload or queues one follow-up reload if a read is already in progress.
 func (b *browser) load() tea.Cmd {
 	if b.reading {
 		b.again = true
@@ -655,15 +645,14 @@ func (b *browser) load() tea.Cmd {
 	return b.read()
 }
 
-// Reads the sessions again at the user's asking, the note under the list saying so until that read is in
+// reread triggers a user-initiated reload and shows a loading indicator until it completes.
 func (b *browser) reread() tea.Cmd {
 	b.hub.Busy("Loading sessions...")
 	b.noted = true
 	return b.load()
 }
 
-// Reads the profile's stored sessions, active terminal sessions, subagent children, and parent titles, then lays them out in DFS family
-// tree order.
+// read loads stored sessions, active sessions, child subagents, and parent titles, then orders them as a tree.
 func (b *browser) read() tea.Cmd {
 	ctx, scope, started, listed := b.ctx, b.scope, time.Now(), b.profile
 	var showing []string
@@ -863,7 +852,7 @@ func (b *browser) read() tea.Cmd {
 				return cmd
 			}
 			b.again = false
-			// Still reading through the spacing, so whatever asks meanwhile is answered by the read that follows
+			// Enforce minimum spacing before starting the coalesced follow-up read.
 			return tea.Batch(cmd, tui.Async(func() func() tea.Cmd {
 				select {
 				case <-time.After(sessionsSpacing - time.Since(started)):
@@ -940,7 +929,7 @@ func orderSessionTree(rows []listing, byKey map[string]int) []listing {
 	return ordered
 }
 
-// take takes in the sessions read, with the cursor kept on its session. It does nothing when the scope changed since the read started.
+// take applies newly loaded session rows while preserving the current cursor selection when the scope matches.
 func (b *browser) take(rows []listing, scope sessionScope, err error) tea.Cmd {
 	asked := b.noted
 	if b.noted && !b.again {
@@ -973,14 +962,14 @@ func (b *browser) take(rows []listing, scope sessionScope, err error) tea.Cmd {
 	b.failing = err != nil
 	switch {
 	case told && len(rows) > 0:
-		return b.hub.Fail("Your stored sessions could not be read, so only sessions open in windows are listed. " + lang.Reason(err))
+		return b.hub.Fail("Could not load stored sessions, showing only open windows. " + lang.Reason(err))
 	case told:
 		return b.hub.Fail(lang.Reason(err))
 	}
 	return nil
 }
 
-// Orders true before false
+// compareTrue sorts true before false.
 func compareTrue(x, y bool) int {
 	switch {
 	case x && !y:
@@ -1002,9 +991,7 @@ func compareTime(x, y *timestamppb.Timestamp) int {
 	return x.AsTime().Compare(y.AsTime())
 }
 
-// Reloads whenever the store says its sessions changed, until the screen closes. A store changes in bursts while a session works, so a
-// change the loop has not taken yet stands for those that come after it: one message at a time reaches the loop, and the read it starts
-// sees every change before it
+// watch subscribes to session store change events and coalesces burst updates into single reloads.
 func (b *browser) watch(ctx context.Context) tea.Cmd {
 	kit := b.desk.kit
 	return func() tea.Msg {
@@ -1072,12 +1059,12 @@ func (b *browser) use(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(b.desk.openBeside(session))
 }
 
-// Opens the session in a new window beside the other windows in the space, or goes to the window that shows it
+// beside opens the session in a new window beside existing ones, or focuses its open window.
 func (b *browser) beside(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(b.desk.openBeside(session))
 }
 
-// Opens the session in a window in a new space, or goes to the window that shows it
+// space opens the session in a new workspace, or focuses its open window.
 func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
 	if session != nil {
 		delete(b.desk.ending, session.GetId())
@@ -1095,16 +1082,13 @@ func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(tea.Batch(cmd, kit.WM.Switch(kit.WM.IndexOf(space)), kit.WM.Focus(c)))
 }
 
-// windowClearing is what a window adds to the server's sentence when work in a session holds up its delete: the command that drops the
-// messages waiting in the session and the one that marks its lost turn as handled
+// windowClearing provides follow-up hints when deletion is blocked by queued messages or a lost turn.
 var windowClearing = &sessions.Clearing{
-	Busy: "Run /queue clear in the session to drop the messages waiting in it, then delete it again.",
-	Lost: "Run /discard in the session to mark its lost turn as handled, then delete it again.",
+	Busy: "Run /queue clear in the session to clear queued messages, then try deleting again.",
+	Lost: "Run /discard in the session to mark its lost reply as handled, then try deleting again.",
 }
 
-// resent sends a change of the session off the UI loop the way every sender of one does (sessions.Resend), reading the session again
-// through the session service when it moved on since it was read, then hands the answer to then. A failure raises the hub's toast in the
-// words sessions.Told gives it, with clearing for a delete
+// resent runs a session mutation off the UI loop via sessions.Resend and displays localized errors on failure.
 func resent[R any](d *desk, hub *cards.Hub, session *sessionsv1.Session, clearing *sessions.Clearing,
 	send func(ctx context.Context, session *sessionsv1.Session) (R, error), then func(response R) tea.Cmd) tea.Cmd {
 	ctx, read := d.kit.Env.Ctx, sessions.Reread(d.sessions, session.GetId(), session.GetProfile())
@@ -1119,8 +1103,7 @@ func resent[R any](d *desk, hub *cards.Hub, session *sessionsv1.Session, clearin
 	})
 }
 
-// Clones the session into a new session in this terminal, then opens the clone just as picking a row opens its session. A clone is a
-// plain branch, which reads the session as it is when it copies it, so it carries no counts
+// clone creates a new branched session owned by this terminal and opens it.
 func (b *browser) clone(row listing) tea.Cmd {
 	name, session := b.name(row), row.session
 	b.hub.Busy("Cloning " + name + "...")
@@ -1135,7 +1118,7 @@ func (b *browser) clone(row listing) tea.Cmd {
 	})
 }
 
-// Refuses a change to a session this terminal may not write, saying who runs it
+// notWritable displays an error when trying to modify a session owned by another process.
 func (b *browser) notWritable(row listing) tea.Cmd {
 	return b.hub.Fail(b.runBy(row) + " Clone it to change it here.")
 }
@@ -1147,7 +1130,7 @@ func (b *browser) rename(row listing) tea.Cmd {
 	kit := b.desk.kit
 	name := b.name(row)
 	session := row.session
-	// The field starts with the stored title as it is drawn, and a title left as it was renames nothing
+	// Pre-fill the field with the sanitized title and ignore unchanged or empty values.
 	shown := safeLine(session.GetTitle())
 	field := cards.Field{Label: "Title", Value: shown}
 	return kit.Ask(b.hub, "Rename "+name, field, "Rename", func(title string) tea.Cmd {
@@ -1155,13 +1138,13 @@ func (b *browser) rename(row listing) tea.Cmd {
 			return nil
 		}
 		b.hub.Busy("Renaming " + name + "...")
-		// A title is no turn's work, so the rename carries the revision it read and no generation
+		// Pass the current revision for optimistic concurrency. Generation is not needed for metadata changes.
 		return resent(b.desk, b.hub, session, nil, func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.RenameResponse, error) {
 			revision, _ := sessions.Fences(read)
 			return b.desk.sessions.Rename(ctx, &sessionsv1.RenameRequest{Id: session.GetId(), Title: title, Profile: session.GetProfile(),
 				ExpectedRevision: revision})
 		}, func(response *sessionsv1.RenameResponse) tea.Cmd {
-			return tea.Batch(b.hub.Done(name+" is now called "+safeLine(cmp.Or(response.GetTitle(), title))+"."), b.load())
+			return tea.Batch(b.hub.Done("Renamed "+name+" to "+safeLine(cmp.Or(response.GetTitle(), title))+"."), b.load())
 		})
 	})
 }
@@ -1219,8 +1202,7 @@ func (b *browser) archive(row listing) tea.Cmd {
 	})
 }
 
-// Closes a session this terminal runs, which stays stored, or deletes a stored one no process runs, after a yes. Never one a window here
-// shows
+// remove shuts down an active session owned by this terminal or permanently deletes an idle stored session (unless open in a window).
 func (b *browser) remove(row listing) tea.Cmd {
 	if !b.writable(row) {
 		return b.notWritable(row)
@@ -1239,12 +1221,12 @@ func (b *browser) remove(row listing) tea.Cmd {
 				delete(b.desk.kept, id)
 				delete(b.desk.owned, id)
 				b.desk.restatus()
-				return tea.Batch(b.hub.Done(name+" is now closed."), b.load())
+				return tea.Batch(b.hub.Done("Closed "+name+"."), b.load())
 			})
 		})
 		return nil
 	}
-	b.list.Confirm(cards.Question{Text: "Delete " + name + "? Its messages are gone for good.", Verb: "Delete", Deletes: true}, func() tea.Cmd {
+	b.list.Confirm(cards.Question{Text: "Delete " + name + "? Its messages will be permanently deleted.", Verb: "Delete", Deletes: true}, func() tea.Cmd {
 		b.hub.Busy("Deleting " + name + "...")
 		return resent(b.desk, b.hub, row.session, windowClearing, func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse,
 			error) {
@@ -1261,25 +1243,23 @@ func (b *browser) remove(row listing) tea.Cmd {
 	return nil
 }
 
-// Saves the session to a file through the shared save flow (save.go)
+// export launches the shared export flow (save.go) for the selected session.
 func (b *browser) export(row listing) tea.Cmd {
 	return b.desk.saveFlow(b.desk.kit.Flow(b.hub, "Export"), row.session.GetProfile(), row.session.GetId(), b.name(row))
 }
 
-// Opens the delete job on the Session storage page, the one place where old sessions are deleted
+// prune opens the Session storage page to delete old stored sessions.
 func (b *browser) prune() tea.Cmd {
 	return b.leave(b.desk.kit.Open(sessionsapp.Storage, profile.Join(b.profile, sessionsapp.StorageDelete)))
 }
 
-// One thing a screen does, as a row in the view listing all it does: its words, the heading above it, the keymap action with the key that
-// does it straight from the screen, the word on its button, and what it does
+// deed describes one action entry in the More actions overlay.
 type deed struct {
 	title, group, action, verb string
 	run                        func() tea.Cmd
 }
 
-// View over the hub of everything a screen does, under headings, each row with the key that does it straight from the screen when its
-// action has a key. Enter closes the view first, then does the highlighted action
+// showDeeds opens the overlay listing all actions grouped by section, closing before running the selected action.
 func showDeeds(kit *tui.Kit, hub *cards.Hub, title string, deeds []deed) tea.Cmd {
 	t := kit.Env.Theme
 	var view *cards.List

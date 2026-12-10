@@ -13,13 +13,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// What the API calls itself to the programs that ask
+// Platform identifier reported in health and capabilities responses.
 const product = "icebath-agent"
 
-// Name of the profile every icebath starts with, which gives the agent no name of its own
+// Default profile name, which falls back to DefaultModelName when ModelName is unset.
 const firstProfile = "default"
 
-// What a program learns of the API without asking the agent anything
+// basics returns health, model listing, and capabilities endpoints.
 func (a *API) basics() []Route {
 	return []Route{
 		{Name: "health", Method: http.MethodGet, Path: "/health", Handle: a.health, Open: true},
@@ -29,14 +29,13 @@ func (a *API) basics() []Route {
 	}
 }
 
-// Says the server is up
+// health returns server status and version metadata.
 func (a *API) health(w http.ResponseWriter, _ *http.Request, _ *config.Config) error {
 	Write(w, http.StatusOK, map[string]any{"status": "ok", "platform": product, "version": provider.Version()})
 	return nil
 }
 
-// Name the agent of the profile goes by among the models, as programs are told it: the one its settings give as the user wrote it,
-// every ${NAME} kept, otherwise the name of the profile unless it is the first one, otherwise the name every icebath has
+// modelName returns the display model name for the profile, preserving unexpanded ${VAR} references.
 func modelName(cfg *config.Config) string {
 	if cfg.GetString(apiconfig.ModelName) != "" {
 		return cast.ToString(cfg.Written(apiconfig.ModelName))
@@ -48,28 +47,27 @@ func modelName(cfg *config.Config) string {
 	return cmp.Or(profile, apiconfig.DefaultModelName)
 }
 
-// Whether a program that asks for the model names the agent of the profile: by the name it is told, or by what the name its settings
-// give reads as
+// agentNamed reports whether model matches the profile's display or expanded agent model name.
 func agentNamed(cfg *config.Config, model string) bool {
 	return model == modelName(cfg) || model != "" && model == cfg.GetString(apiconfig.ModelName)
 }
 
-// A model another name of the profile's settings stands for, with how hard it thinks and how fast it answers under the name
+// modelRoute maps a configured model alias to its target provider, model, effort, and speed.
 type modelRoute struct {
 	Provider, Model, Effort, Speed string
 }
 
-// The other names a program can ask for as its model, each with what answers under it as it is read for use, in the order of their names
+// modelRoutes returns configured model aliases sorted by name with expanded env vars.
 func modelRoutes(cfg *config.Config) (names []string, routes map[string]modelRoute) {
 	return routesOf(cfg.Get(apiconfig.ModelRoutes))
 }
 
-// The same names, each with what answers under it as the user wrote it, every ${NAME} kept: what programs are told of them
+// shownRoutes returns configured model aliases sorted by name with unexpanded ${VAR} references preserved.
 func shownRoutes(cfg *config.Config) (names []string, routes map[string]modelRoute) {
 	return routesOf(cfg.Written(apiconfig.ModelRoutes))
 }
 
-// Names of the table of other model names, each with what answers under it, in the order of their names
+// routesOf extracts and sorts model routes from a raw config map.
 func routesOf(table any) (names []string, routes map[string]modelRoute) {
 	routes = map[string]modelRoute{}
 	for name, value := range cast.ToStringMap(table) {
@@ -82,8 +80,7 @@ func routesOf(table any) (names []string, routes map[string]modelRoute) {
 	return names, routes
 }
 
-// Lists the models a program can ask for: the agent under its name, each other name its settings give, and, where the profile lets
-// programs name any model, every model of its providers that are ready, each as provider and model with a slash between them
+// models lists the profile agent model, configured aliases, and (if direct requests are enabled) provider models.
 func (a *API) models(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	now := time.Now().Unix()
 	name := modelName(cfg)
@@ -98,8 +95,7 @@ func (a *API) models(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 			data = append(data, model(other, cmp.Or(routes[other].Model, other), name))
 		}
 	}
-	// A program is told the models of the providers it may name as far as they can be listed, the names of the profile's own still
-	// listed when they can't
+	// Best-effort append of direct provider models; profile models remain listed even if provider lookup fails.
 	if cfg.GetBool(apiconfig.DirectModels) {
 		rows, _, _, _ := a.offered(r.Context(), cfg, false, false)
 		for _, row := range rows {
@@ -114,7 +110,7 @@ func (a *API) models(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 	return nil
 }
 
-// Tells what the API can do and where each thing is asked for
+// capabilities returns supported API features and endpoint definitions for the profile.
 func (a *API) capabilities(w http.ResponseWriter, _ *http.Request, cfg *config.Config) error {
 	endpoints := map[string]any{}
 	for _, served := range a.routes() {
@@ -126,7 +122,7 @@ func (a *API) capabilities(w http.ResponseWriter, _ *http.Request, cfg *config.C
 		"profile": cfg.Profile(),
 		"auth":    map[string]any{"type": "bearer", "required": true},
 		"runtime": map[string]any{"mode": "server_agent", "tool_execution": "server", "split_runtime": false,
-			"description": "The API runs the profile's agent on the server's computer. Its tools run there too."},
+			"description": "The API runs the profile's agent and tools on the server host."},
 		"features": map[string]any{
 			"chat_completions": has("chat_completions"), "chat_completions_streaming": has("chat_completions"),
 			"responses_api": has("responses"), "responses_streaming": has("responses"), "conversation_history": has("responses"),

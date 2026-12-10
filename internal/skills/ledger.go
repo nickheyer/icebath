@@ -24,22 +24,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// blobGrace is how long an unreferenced blob is kept before it is deleted, to protect a write in progress
+// blobGrace is how long unreferenced blobs are retained before garbage collection to protect in-flight writes.
 const blobGrace = time.Hour
 
-// Share of the size limit an over limit log is trimmed down to
+// lowWater is the target fraction of the ledger size limit when trimming oversized logs.
 const lowWater = 0.8
 
-// Folders never captured, being a tool's own state, as snapshots of the tree leave them out too
+// transient lists directories excluded from snapshots and ledger captures.
 var transient = snapshots.Transient
 
-// One file of a change log entry: where it was and the blob holding what it held
+// Item records a file path and its content-addressed blob SHA-256 digest.
 type Item struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 }
 
-// One change to the skills: who made it, what it did to which skill, and the files before and after
+// LogEntry records a single skill modification event in the ledger.
 type LogEntry struct {
 	ID       string         `json:"id"`
 	TS       string         `json:"ts"`
@@ -51,13 +51,12 @@ type LogEntry struct {
 	After    []Item         `json:"after"`
 }
 
-// How a change to a skill reads to a person: Did after who made it, such as the curator rewrote, and Done after the skill, such as the skill
-// rewritten
+// Wording provides active and passive verb phrases for a skill action (e.g. "created", "rewritten").
 type Wording struct {
 	Did, Done string
 }
 
-// Wordings of the changes the skills record, by action
+// wordings maps skill ledger action names to human-readable verb phrases.
 var wordings = map[string]Wording{
 	"create":       {"created", "created"},
 	"edit":         {"rewrote", "rewritten"},
@@ -67,15 +66,15 @@ var wordings = map[string]Wording{
 	"delete":       {"archived", "archived"},
 	"archive":      {"archived", "archived"},
 	"restore":      {"restored", "restored"},
-	"purge":        {"deleted for good", "deleted for good"},
-	"rollback":     {"took back a change to", "changed back"},
-	"pre-rollback": {"saved before taking back a change to", "saved before a change was taken back"},
+	"purge":        {"permanently deleted", "permanently deleted"},
+	"rollback":     {"rolled back", "rolled back"},
+	"pre-rollback": {"saved before rolling back", "saved before rollback"},
 	"install":      {"installed", "installed"},
 	"uninstall":    {"uninstalled", "uninstalled"},
 	"update":       {"updated", "updated"},
 }
 
-// How the change of the action reads. The action itself with its words spaced, false, for one the skills don't record
+// Worded returns the verb phrases for action and whether it is a recognized ledger action.
 func Worded(action string) (Wording, bool) {
 	if wording, ok := wordings[action]; ok {
 		return wording, true
@@ -84,7 +83,7 @@ func Worded(action string) (Wording, bool) {
 	return Wording{Did: spaced, Done: spaced}, false
 }
 
-// What one change recorded: the files before, captured already or read from a folder, and the folder after
+// change captures before/after state and metadata for a ledger entry.
 type change struct {
 	before     []Item
 	captured   bool
@@ -94,12 +93,12 @@ type change struct {
 	evidence   map[string]any
 }
 
-// The change log of the profile's skills
+// LogPath returns the path to the profile's skill ledger JSONL file.
 func (s *Scope) LogPath() string {
 	return filepath.Join(s.Dir(), ".curator_ledger.jsonl")
 }
 
-// Folder of the blobs the change log points into, by digest
+// BlobDir returns the directory storing content-addressed ledger blobs.
 func (s *Scope) BlobDir() string {
 	return filepath.Join(s.Home(), ".curator_backups", "blobs")
 }
@@ -108,12 +107,12 @@ func (s *Scope) logLock(ctx context.Context) (context.Context, func(), error) {
 	return hold(ctx, filepath.Join(s.Dir(), ".locks", "ledger.lock"))
 }
 
-// Whether changes to skills are logged
+// logging reports whether skill ledger recording is enabled.
 func (s *Scope) logging() bool {
 	return s.Config.GetBool(skillsconfig.Ledger)
 }
 
-// Keeps the data as a blob named by its digest
+// store writes data to a content-addressed blob file and returns its SHA-256 hex digest.
 func (s *Scope) store(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
@@ -124,7 +123,7 @@ func (s *Scope) store(data []byte) (string, error) {
 	return digest, fsx.Write(dest, data, 0o644)
 }
 
-// Data of a blob, false when the digest is malformed or the blob is gone
+// Blob returns the contents of a blob by digest, or false if invalid or missing.
 func (s *Scope) Blob(digest string) ([]byte, bool) {
 	if digest == "" || strings.Trim(digest, "0123456789abcdef") != "" {
 		return nil, false
@@ -133,7 +132,7 @@ func (s *Scope) Blob(digest string) ([]byte, bool) {
 	return data, err == nil
 }
 
-// Regular files under a folder in path order, symlinked and transient folders not entered
+// logFiles returns regular file paths under root, skipping transient subdirectories.
 func logFiles(root string) []string {
 	var out []string
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -150,7 +149,7 @@ func logFiles(root string) []string {
 	return out
 }
 
-// Every file under the folder, or the file, kept as blobs
+// snapshot stores all regular files under root as blobs and returns their Item descriptors.
 func (s *Scope) snapshot(root string) ([]Item, error) {
 	if root == "" {
 		return []Item{}, nil
@@ -179,7 +178,7 @@ func (s *Scope) snapshot(root string) ([]Item, error) {
 	return items, nil
 }
 
-// The captures without the files whose content is the same on both sides
+// changed filters before and after item lists to files with differing contents or presence.
 func changed(before, after []Item) ([]Item, []Item) {
 	was, is := map[string]string{}, map[string]string{}
 	for _, item := range before {
@@ -200,7 +199,7 @@ func changed(before, after []Item) ([]Item, []Item) {
 	return keep(before), keep(after)
 }
 
-// Captures a folder before it changes, nothing when changes are not logged. A failed capture is told and the change goes ahead
+// capture snapshots root before a change if logging is enabled, logging a warning on failure.
 func (s *Scope) capture(root, skill string) []Item {
 	if !s.logging() {
 		return nil
@@ -208,13 +207,13 @@ func (s *Scope) capture(root, skill string) []Item {
 	items, err := s.snapshot(root)
 	if err != nil {
 		log.Warn().Str("skill", skill).AnErr("err", err).
-			Msg("skills: the change log could not capture a skill before it changed, and the change proceeds")
+			Msg("skills: failed to capture pre-change snapshot, proceeding anyway")
 		return nil
 	}
 	return items
 }
 
-// Logs a change with the folder after it, never failing the change itself
+// log records a skill change entry after the operation, logging a warning on failure.
 func (s *Scope) log(ctx context.Context, action, skill string, c change) string {
 	if !s.logging() {
 		return ""
@@ -222,7 +221,7 @@ func (s *Scope) log(ctx context.Context, action, skill string, c change) string 
 	id, err := s.record(ctx, action, skill, c)
 	if err != nil {
 		log.Warn().Str("skill", skill).Str("action", action).AnErr("err", err).
-			Msg("skills: the change log could not record a change, and the change is kept")
+			Msg("skills: failed to write change to ledger")
 	}
 	return id
 }
@@ -243,7 +242,7 @@ func (s *Scope) record(ctx context.Context, action, skill string, c change) (str
 	return s.write(ctx, action, skill, before, after, c.actor, c.evidence)
 }
 
-// Appends an entry, then keeps the log within its size limit
+// write appends a ledger entry and trims the log if it exceeds the configured byte limit.
 func (s *Scope) write(ctx context.Context, action, skill string, before, after []Item, who string, evidence map[string]any) (string, error) {
 	if before == nil {
 		before = []Item{}
@@ -283,13 +282,13 @@ func (s *Scope) write(ctx context.Context, action, skill string, before, after [
 	}
 	if limit := int64(s.Config.GetInt(skillsconfig.LedgerMaxBytes)); limit > 0 {
 		if err := s.bound(locked, limit); err != nil {
-			log.Warn().AnErr("err", err).Msg("skills: the change log could not be trimmed to its size limit")
+			log.Warn().AnErr("err", err).Msg("skills: failed to trim ledger to size limit")
 		}
 	}
 	return entry.ID, nil
 }
 
-// Keeps the log within the limit: unchanged files dropped from every entry, then the oldest entries, then the blobs nothing points to
+// bound compacts unchanged items and trims old entries until the ledger is within limit.
 func (s *Scope) bound(ctx context.Context, limit int64) error {
 	info, err := os.Stat(s.LogPath())
 	if err != nil || info.Size() <= limit {
@@ -310,7 +309,7 @@ func (s *Scope) bound(ctx context.Context, limit int64) error {
 	return err
 }
 
-// Lines of the log, none when there is none
+// logLines reads all lines from the ledger file, returning nil if it does not exist.
 func (s *Scope) logLines() ([]string, error) {
 	data, err := os.ReadFile(s.LogPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -328,7 +327,7 @@ func (s *Scope) logLines() ([]string, error) {
 	return out, scanner.Err()
 }
 
-// Replaces the log with the lines at once, returning its new size
+// rewrite atomically replaces the ledger file with lines and returns the new byte size.
 func (s *Scope) rewrite(lines []string) (int, error) {
 	data := ""
 	if len(lines) > 0 {
@@ -337,7 +336,7 @@ func (s *Scope) rewrite(lines []string) (int, error) {
 	return len(data), fsx.Replace(s.LogPath(), []byte(data), 0o644)
 }
 
-// Drops the oldest lines until the log fits, the newest always kept. How many went
+// trim removes the oldest ledger lines until the file fits under limit, returning the count removed.
 func (s *Scope) trim(ctx context.Context, limit int64) (int, error) {
 	_, release, err := s.logLock(ctx)
 	if err != nil {
@@ -364,7 +363,7 @@ func (s *Scope) trim(ctx context.Context, limit int64) (int, error) {
 	return start, err
 }
 
-// Rewrites the log with unchanged files dropped from every entry: the entries kept, and its size before and after
+// Compact strips unchanged file entries from the ledger and returns the retained entry count and sizes before and after.
 func (s *Scope) Compact(ctx context.Context) (int, int, int, error) {
 	_, release, err := s.logLock(ctx)
 	if err != nil {
@@ -408,7 +407,7 @@ func (s *Scope) Compact(ctx context.Context) (int, int, int, error) {
 	return kept, before, after, err
 }
 
-// Collect deletes unreferenced blobs past the grace time and returns how many it deleted and the bytes freed
+// Collect deletes unreferenced blobs older than blobGrace and returns the deleted count and freed bytes.
 func (s *Scope) Collect(ctx context.Context) (int, int64, error) {
 	_, release, err := s.logLock(ctx)
 	if err != nil {
@@ -450,7 +449,7 @@ func (s *Scope) Collect(ctx context.Context) (int, int64, error) {
 	return deleted, freed, nil
 }
 
-// Entries newest first, of one skill when named, at most limit of them unless it is negative
+// Entries returns ledger entries newest-first, optionally filtered by skill and capped at limit.
 func (s *Scope) Entries(skill string, limit int) ([]LogEntry, error) {
 	lines, err := s.logLines()
 	if err != nil {
@@ -470,7 +469,7 @@ func (s *Scope) Entries(skill string, limit int) ([]LogEntry, error) {
 	return out, nil
 }
 
-// Entry of the id, false when there is none
+// Entry looks up a ledger entry by ID.
 func (s *Scope) Entry(id string) (LogEntry, bool, error) {
 	entries, err := s.Entries("", -1)
 	if err != nil || id == "" {
@@ -484,27 +483,27 @@ func (s *Scope) Entry(id string) (LogEntry, bool, error) {
 	return LogEntry{}, false, nil
 }
 
-// Refusal when an item lies outside the profile's folder
+// contained returns an error message if any item path lies outside the profile directory.
 func (s *Scope) contained(items ...[]Item) string {
 	home := filepath.Clean(s.Home())
 	for _, list := range items {
 		for _, item := range list {
 			if p := filepath.Clean(item.Path); !fsx.Within(p, home) {
-				return fmt.Sprintf("The change names %s, which is outside %s, so nothing was changed.", p, home)
+				return fmt.Sprintf("Change references %s outside %s; no files were modified.", p, home)
 			}
 		}
 	}
 	return ""
 }
 
-// Puts back the files of an entry's before state, first logging what is there now so the rollback can be undone too
+// Rollback restores files to an entry's before state after recording a pre-rollback safety snapshot.
 func (s *Scope) Rollback(ctx context.Context, id string) error {
 	entry, ok, err := s.Entry(id)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("The change log has no change %s.", id)
+		return fmt.Errorf("Ledger entry %s not found.", id)
 	}
 	if problem := s.contained(entry.Before, entry.After); problem != "" {
 		return errors.New(problem)
@@ -512,7 +511,7 @@ func (s *Scope) Rollback(ctx context.Context, id string) error {
 	before := entry.Before
 	for _, item := range before {
 		if _, ok := s.Blob(item.SHA256); !ok {
-			return fmt.Errorf("The change log no longer has the earlier contents for %s, so nothing was changed.", item.Path)
+			return fmt.Errorf("Missing historical blob for %s; no files were modified.", item.Path)
 		}
 	}
 	var touched []string
@@ -535,10 +534,10 @@ func (s *Scope) Rollback(ctx context.Context, id string) error {
 				continue
 			}
 		}
-		return fmt.Errorf("How the skills are now could not be kept first (%s), so nothing was changed.", pathError(err))
+		return fmt.Errorf("Failed to snapshot current state (%s); no files were modified.", pathError(err))
 	}
 	if _, err := s.write(ctx, "pre-rollback", entry.Skill, safety, safety, "", map[string]any{"rollback_target": id}); err != nil {
-		return fmt.Errorf("How the skills are now could not be kept first (%s), so nothing was changed.", err)
+		return fmt.Errorf("Failed to record pre-rollback state (%s); no files were modified.", err)
 	}
 	restored := map[string]bool{}
 	for _, item := range before {
@@ -559,11 +558,11 @@ func (s *Scope) Rollback(ctx context.Context, id string) error {
 		}
 		removed++
 	}
-	// A skill brought back or taken away is found as it is now
+	// Refresh skill caches after restoring or removing skill files.
 	s.registry.Forget()
 	if _, err := s.write(ctx, "rollback", entry.Skill, safety, before, "", map[string]any{"rollback_target": id, "restored": len(before),
 		"removed": removed}); err != nil {
-		log.Warn().Str("id", id).AnErr("err", err).Msg("skills: a change taken back was not recorded in the change log")
+		log.Warn().Str("id", id).AnErr("err", err).Msg("skills: failed to record rollback in ledger")
 	}
 	return nil
 }

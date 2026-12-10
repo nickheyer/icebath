@@ -11,31 +11,28 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The policy the send path retires old tool images by. Images are held until a request would cross a real limit of the provider and
-// then retired in whole batches, so the cached prompt is rewritten once a batch rather than on every new image
+// Policy constants for retiring old tool images in batches so prompt caches are only rewritten at batch boundaries.
 const (
-	// Image blocks of a request past which the provider holds every image of it to ManyImageSide, and the blocks a request takes when
-	// every image is known to be within that side
+	// ManyImageLimit is the image-block threshold above which providers enforce ManyImageSide; ImageHardLimit applies when all images qualify.
 	ManyImageLimit = 20
 	ImageHardLimit = 100
-	// Characters of image data one request carries at most, room left for its text under the provider's limit on a request
+	// ImageBudget caps total image payload characters per request, leaving headroom for text.
 	ImageBudget = 24_000_000
-	// Tool results whose images are retired at once, and the newest ones kept when images the user attached alone fill the request
+	// RetireBatch is the batch size for retiring tool images; ImageFloor is the minimum newest tool results retained.
 	RetireBatch = 8
 	ImageFloor  = 3
-	// Longest side in pixels of an image a request with many images may carry
+	// ManyImageSide is the maximum dimension (pixels) allowed when exceeding ManyImageLimit.
 	ManyImageSide = 2000
-	// Bytes of an image read for its size: what 32 KiB of base64 decodes to, room enough for any PNG or JPEG header
+	// headerProbe is the decoded byte budget (32 KiB base64) read to inspect PNG or JPEG dimensions.
 	headerProbe = 32 * 1024 / 4 * 3
-	// What a tool result says in place of the images taken out of it
+	// retiredImageNote replaces evicted tool-result images.
 	retiredImageNote = "[screenshot removed to save context]"
 )
 
-// Markers of a JPEG segment that states the size of the frame
+// jpegFrameMarkers lists JPEG SOF markers that encode frame dimensions.
 var jpegFrameMarkers = []byte{0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
-// ImageSize returns the width and height a PNG or JPEG header states, false for any other image or one whose header can't be read. A
-// JPEG is walked segment by segment to its first frame, never past the start of its scan
+// ImageSize extracts width and height from a PNG or JPEG header, returning false if unreadable or unsupported.
 func ImageSize(raw []byte) (int, int, bool) {
 	if bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) && len(raw) >= 24 {
 		return int(binary.BigEndian.Uint32(raw[16:20])), int(binary.BigEndian.Uint32(raw[20:24])), true
@@ -72,18 +69,14 @@ func ImageSize(raw []byte) (int, int, bool) {
 	return 0, 0, false
 }
 
-// SmallImage reports whether an image's longest side is known from its header and within ManyImageSide. An image whose size can't be read
-// is not small, so a request that carries one keeps the stricter limit on its blocks
+// SmallImage reports whether an image's longest dimension is known and at most ManyImageSide.
 func SmallImage(raw []byte) bool {
 	w, h, ok := ImageSize(raw[:min(len(raw), headerProbe)])
 	return ok && max(w, h) <= ManyImageSide
 }
 
-// RetireCount returns how many of the oldest tool results with images to retire for a request: blocks and sizes are the image blocks and
-// the characters of image data of each such result, newest first, reserved and reservedBytes those of the images the user attached, which
-// are never retired. sizes nil leaves the characters out. small says every image of the request is within ManyImageSide, which raises
-// the limit on blocks from ManyImageLimit to ImageHardLimit. The count is the largest any newest part of the results asks for, so it
-// steps up in whole batches as the overshoot grows and never falls back as newer images arrive
+// RetireCount computes how many oldest tool-image results (from newest-first slices blocks and sizes) must be retired to satisfy block and byte limits.
+// User-attached images (reserved, reservedBytes) are never retired; small raises the block limit to ImageHardLimit.
 func RetireCount(blocks []int, reserved int, sizes []int, reservedBytes int, small bool) int {
 	limit := ManyImageLimit
 	if small {
@@ -100,9 +93,7 @@ func RetireCount(blocks []int, reserved int, sizes []int, reservedBytes int, sma
 	return retire
 }
 
-// Results to retire for one request on its own: none when everything fits; when the images the user attached alone break the limit on
-// blocks, whole batches down toward the floor of newest results, the batch narrowed to what the bytes let stay; otherwise whole batches
-// until the request fits, a batch never wider than the newest results that fit less the floor
+// retireOne computes the batched eviction count for a single prefix of tool-image results.
 func retireOne(blocks []int, reserved int, sizes []int, reservedBytes, limit int) int {
 	total := len(blocks)
 	keptBlocks, keptBytes := make([]int, total+1), make([]int, total+1)
@@ -149,18 +140,15 @@ func retireOne(blocks []int, reserved int, sizes []int, reservedBytes, limit int
 	return retire
 }
 
-// Retired holds the call ids of the tool results whose images the send path retired in a session. A request that drops an attached image
-// relaxes the limit, and deciding again from nothing would bring back images an earlier request retired, rewriting the cached prompt
-// back. The zero value is ready to use
+// Retired latches tool-call IDs for images evicted in a session so relaxed limits on later turns do not re-include them and break prompt caches.
+// The zero value is ready for use.
 type Retired struct {
 	mu      sync.Mutex
 	session string
 	ids     map[string]bool
 }
 
-// Latch returns retire widened to cover every result up to the newest one retired before, of the call ids of the results with images
-// newest first, and remembers the results it retires. A session other than the one it holds starts with none retired. A nil Retired
-// remembers nothing
+// Latch widens retire to include all results up through the newest previously retired ID in ids (ordered newest first), recording newly retired IDs.
 func (r *Retired) Latch(session string, retire int, ids []string) int {
 	if r == nil {
 		return retire
@@ -186,10 +174,8 @@ func (r *Retired) Latch(session string, retire int, ids []string) int {
 	return retire
 }
 
-// EvictToolImages returns the messages of a request with the images of its oldest tool results taken out once the request would carry
-// more images, or more image data, than the provider takes in one request, the results a note in their place. Images of any other
-// message count against the limits and are never taken out. The retired results are latched for the session, so they stay retired on
-// later requests. The messages given are not changed: a message that loses its images is a copy
+// EvictToolImages strips images from the oldest tool results when a request exceeds provider block or byte limits, leaving a placeholder note.
+// Non-tool images are counted toward limits and never evicted; evicted results remain latched per session without mutating the input slice.
 func EvictToolImages(messages []*sessionsv1.Message, retired *Retired, session string) []*sessionsv1.Message {
 	type carrier struct {
 		at     int
@@ -234,7 +220,7 @@ func EvictToolImages(messages []*sessionsv1.Message, retired *Retired, session s
 	return out
 }
 
-// Images a message carries
+// carriedImages returns all image media attachments on m.
 func carriedImages(m *sessionsv1.Message) []*sessionsv1.Media {
 	var images []*sessionsv1.Media
 	for _, media := range m.GetMedia() {
@@ -245,12 +231,12 @@ func carriedImages(m *sessionsv1.Message) []*sessionsv1.Media {
 	return images
 }
 
-// Characters an image takes in a request, as the data URL that carries it
+// dataURLChars returns the encoded data URL character length for image.
 func dataURLChars(image *sessionsv1.Media) int {
 	return len("data:") + len(image.GetMimeType()) + len(";base64,") + base64.StdEncoding.EncodedLen(len(image.GetData()))
 }
 
-// Copy of a tool result with its images taken out and the note in their place, any other media kept
+// retiredCopy returns a copy of m with image attachments replaced by retiredImageNote, preserving non-image media.
 func retiredCopy(m *sessionsv1.Message) *sessionsv1.Message {
 	out := Rewritten(m, strings.TrimSpace(Text(m)+"\n"+retiredImageNote))
 	out.Media = slices.DeleteFunc(out.GetMedia(), func(media *sessionsv1.Media) bool { return strings.HasPrefix(media.GetMimeType(), "image/") })

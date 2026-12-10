@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// restoredBackup reads a JSONL backup the way a restore reads it and returns every session it holds, in the order a restore imports them
+// restoredBackup reads a JSONL backup and returns its transcripts in restore order.
 func restoredBackup(t *testing.T, data []byte) []*sessionsv1.Transcript {
 	t.Helper()
 	backup, err := export.ReadBackup(bytes.NewReader(data), int64(len(data)))
@@ -30,7 +30,7 @@ func restoredBackup(t *testing.T, data []byte) []*sessionsv1.Transcript {
 		t.Fatal(err)
 	}
 	if len(backup.Problems) > 0 {
-		t.Fatalf("the backup has the problems %v", backup.Problems)
+		t.Fatalf("backup reported problems: %v", backup.Problems)
 	}
 	var out []*sessionsv1.Transcript
 	if err := backup.Batches(backup.Sessions(), func(batch []*sessionsv1.Transcript) error {
@@ -42,12 +42,10 @@ func restoredBackup(t *testing.T, data []byte) []*sessionsv1.Transcript {
 	return out
 }
 
-// importedAt is a time inside the trust window that the sessions of these tests start at
+// importedAt is a valid baseline timestamp within the store's trusted range.
 var importedAt = timestamppb.New(time.Unix(1_700_000_000, 0))
 
-// An import stores every session before it links any, so a child given before its parent still links to it, the link that would close a
-// loop of parents is dropped, and a parent in neither the import nor the store leaves its child on its own; both are counted as detached
-// (upstream _attach_import_parents, test_maintenance_contract.py)
+// Verifies that Import inserts all sessions before attaching parents, drops cycle-closing links, and counts missing or cyclic parents as detached.
 func TestImportLinksParentsOnceEverySessionIsStored(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -61,7 +59,7 @@ func TestImportLinksParentsOnceEverySessionIsStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(response.GetIds()) != 5 || response.GetDetached() != 2 {
-		t.Fatalf("the import stored %v and detached %d, want five sessions and two detached", response.GetIds(), response.GetDetached())
+		t.Fatalf("import stored %v and detached %d, want 5 sessions and 2 detached", response.GetIds(), response.GetDetached())
 	}
 	parent := func(id string) string {
 		got, err := st.Get(ctx, id)
@@ -71,18 +69,15 @@ func TestImportLinksParentsOnceEverySessionIsStored(t *testing.T) {
 		return got.GetParentId()
 	}
 	if parent("child") != "root" || parent("lost") != "" {
-		t.Errorf("child links to %q and lost to %q, want root and none", parent("child"), parent("lost"))
+		t.Errorf("child parent is %q and lost parent is %q, want root and empty", parent("child"), parent("lost"))
 	}
-	// Of two sessions naming each other, the link of the first one given closes the loop and is dropped, and the later one links to it
+	// For mutually referencing sessions, the first link is dropped as a cycle while the second links to the first.
 	if parent("a") != "" || parent("b") != "a" {
-		t.Errorf("a links to %q and b to %q, want a on its own and b linked to a", parent("a"), parent("b"))
+		t.Errorf("a parent is %q and b parent is %q, want empty and a", parent("a"), parent("b"))
 	}
 }
 
-// An import leaves out what ties a row to where it ran: the chat route, the approvals setting, the rewind count and the last activity. It
-// keeps the user, stores a cost that is no finite number as none, keeps a message's spending finite, files the session under a project
-// only while the project is kept, and lifts the deletion marker of the id it restores (upstream _import_session_row,
-// _import_float_or_finite and _import_project_id; ruling 3.16)
+// Verifies that Import clears live routing/activity fields, filters non-finite costs, validates project IDs, and lifts retirement markers.
 func TestImportResetsTheRouteAndLiftsTheMarker(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -105,7 +100,7 @@ func TestImportResetsTheRouteAndLiftsTheMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	if retired, err := st.RetiredSession(ctx, "gone"); err != nil || retired {
-		t.Fatalf("the restored id still reads retired (%v)", err)
+		t.Fatalf("restored session still marked retired (%v)", err)
 	}
 	db, done, err := st.read(ctx)
 	if err != nil {
@@ -125,31 +120,29 @@ func TestImportResetsTheRouteAndLiftsTheMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	if user.String != "u" || key.Valid || chat.Valid || origin.Valid || described.Valid || provenance.Valid || yolo != 0 || rewinds != 0 {
-		t.Errorf("the row keeps user %q, key %v, chat %v, origin %v, activity %v from %v, yolo %d and rewinds %d", user.String, key, chat,
+		t.Errorf("row has user %q, key %v, chat %v, origin %v, activity %v from %v, yolo %d, rewinds %d", user.String, key, chat,
 			origin, described, provenance, yolo, rewinds)
 	}
-	// The recency of an imported row is its latest message and never the activity the transcript gives, and a row without messages has none
+	// Imported last_activity_at reflects the latest message timestamp, or NULL when there are no messages.
 	if !activity.Valid || activity != latest || unmoved.Valid {
-		t.Errorf("the activity time reads %v with the latest message at %v, and %v without messages", activity, latest, unmoved)
+		t.Errorf("last_activity_at is %v (latest msg %v), empty session has %v", activity, latest, unmoved)
 	}
 	if estimated.Valid || actual.Valid {
-		t.Errorf("the costs that are no finite number are stored as %v and %v", estimated, actual)
+		t.Errorf("non-finite costs stored as %v and %v, want NULL", estimated, actual)
 	}
 	if project.String != "kept" || other.Valid {
-		t.Errorf("the sessions are filed under %v and %v, want kept and none", project, other)
+		t.Errorf("project_id stored as %v and %v, want kept and NULL", project, other)
 	}
 	transcripts, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{"gone"}}})
 	if err != nil || len(transcripts) != 1 || len(transcripts[0].GetMessages()) != 1 {
-		t.Fatalf("the export reads %v: %v", transcripts, err)
+		t.Fatalf("export returned %v: %v", transcripts, err)
 	}
 	if spent := transcripts[0].GetMessages()[0].GetSpent().GetEstimatedCost(); spent != 0 {
-		t.Errorf("the message spending reads %v, want 0", spent)
+		t.Errorf("message estimated cost is %v, want 0", spent)
 	}
 }
 
-// A conversation of another agent that an earlier import stored is found inside the write and named as existing: by the agent and the id
-// of its session there, or by the agent and the file when it has none. The session keeps where it came from (upstream
-// import_foreign_history and _find_foreign_import_on_conn)
+// Verifies that previously imported foreign sessions are detected by origin ID or path and reported in Existing.
 func TestImportFindsAConversationImportedBefore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -161,14 +154,14 @@ func TestImportFindsAConversationImportedBefore(t *testing.T) {
 	}
 	first, err := st.Import(ctx, "", []*sessionsv1.Transcript{foreign("/a.jsonl", "x"), foreign("/b.jsonl", "")})
 	if err != nil || len(first.GetIds()) != 2 {
-		t.Fatalf("the first import stored %v: %v", first.GetIds(), err)
+		t.Fatalf("first import stored %v: %v", first.GetIds(), err)
 	}
 	again, err := st.Import(ctx, "", []*sessionsv1.Transcript{foreign("/moved.jsonl", "x"), foreign("/b.jsonl", ""), foreign("/c.jsonl", "")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(again.GetIds()) != 1 || !slices.Equal(again.GetExisting(), first.GetIds()) {
-		t.Errorf("the second import stored %v and names %v as existing, want one new session and %v", again.GetIds(), again.GetExisting(),
+		t.Errorf("second import stored %v with existing %v, want 1 new session and %v", again.GetIds(), again.GetExisting(),
 			first.GetIds())
 	}
 	got, err := st.Get(ctx, first.GetIds()[0])
@@ -176,14 +169,11 @@ func TestImportFindsAConversationImportedBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if held, ok := sessions.ImportedOf(&sessionsv1.Transcript{Session: got}); !ok || held.ID != "x" {
-		t.Errorf("the imported session keeps the origin %q", got.GetPeer().GetOrigin())
+		t.Errorf("imported session has origin %q", got.GetPeer().GetOrigin())
 	}
 }
 
-// A merged export gives each compression lineage a matching session is in once, as one transcript: the tip's session with every message
-// root to tip and the ids of the sessions it joins, a fork its own lineage, and an export without merged names no segments. An import
-// opens again a session that ended for a compression whose continuation it did not bring, while a session whose continuation came stays
-// closed (upstream export_session_lineage, test_portability_parity.py; CMP1's orphan reopen)
+// Verifies that merged exports collapse compression chains while keeping forks separate, and Import reopens orphaned compression roots.
 func TestImportReopensAnOrphanAndExportMergesALineage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -200,11 +190,11 @@ func TestImportReopensAnOrphanAndExportMergesALineage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if root, err := st.Get(ctx, "root"); err != nil || root.GetEndReason() != sessions.EndCompression {
-		t.Fatalf("the root of a whole lineage reads the end %q (%v)", root.GetEndReason(), err)
+		t.Fatalf("root session has end reason %q (%v)", root.GetEndReason(), err)
 	}
 	joined, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{"root", "tip"}}, Merged: true})
 	if err != nil || len(joined) != 1 {
-		t.Fatalf("the merged export reads %v: %v", joined, err)
+		t.Fatalf("merged export returned %v: %v", joined, err)
 	}
 	var texts []string
 	for _, m := range joined[0].GetMessages() {
@@ -212,27 +202,26 @@ func TestImportReopensAnOrphanAndExportMergesALineage(t *testing.T) {
 	}
 	if joined[0].GetSession().GetId() != "tip" || !slices.Equal(texts, []string{"first", "second"}) ||
 		!slices.Equal(joined[0].GetSegments(), []string{"root", "tip"}) {
-		t.Errorf("the merged export reads %s with %q and the segments %q", joined[0].GetSession().GetId(), texts, joined[0].GetSegments())
+		t.Errorf("merged export returned %s with %q and segments %q", joined[0].GetSession().GetId(), texts, joined[0].GetSegments())
 	}
 	forked, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{"fork"}}, Merged: true})
 	if err != nil || len(forked) != 1 || !slices.Equal(forked[0].GetSegments(), []string{"fork"}) {
-		t.Errorf("the merged export of the fork reads %v: %v", forked, err)
+		t.Errorf("merged export of fork returned %v: %v", forked, err)
 	}
 	plain, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{"tip"}}, Lineage: true})
 	if err != nil || len(plain) != 2 || plain[0].GetSegments() != nil || plain[1].GetSegments() != nil {
-		t.Errorf("the lineage export reads %v: %v", plain, err)
+		t.Errorf("lineage export returned %v: %v", plain, err)
 	}
 	other, _ := openTestStore(t, t.TempDir())
 	if _, err := other.Import(ctx, "default", chain[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if root, err := other.Get(ctx, "root"); err != nil || root.GetEndReason() != "" || root.GetEnded() != nil {
-		t.Errorf("the orphaned root reads the end %q at %v (%v), want it open", root.GetEndReason(), root.GetEnded(), err)
+		t.Errorf("orphaned root has end reason %q at %v (%v), want open", root.GetEndReason(), root.GetEnded(), err)
 	}
 }
 
-// An import moves the last message a branch copied to the new row id of that message, and stores the reactions of each message in list
-// order, one for each author with the later one kept, leaving out a cleared mark; an export reads them back
+// Verifies that Import remaps ForkAfterRowId to new row IDs and preserves the latest non-empty reaction per author.
 func TestImportKeepsTheBranchPointAndTheReactions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -246,26 +235,24 @@ func TestImportKeepsTheBranchPointAndTheReactions(t *testing.T) {
 	}
 	transcripts, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{"branched"}}})
 	if err != nil || len(transcripts) != 1 || len(transcripts[0].GetMessages()) != 3 {
-		t.Fatalf("the export reads %v: %v", transcripts, err)
+		t.Fatalf("export returned %v: %v", transcripts, err)
 	}
 	stored := transcripts[0].GetMessages()
 	if fork := transcripts[0].GetSession().GetForkAfterRowId(); fork != stored[1].GetId() {
-		t.Errorf("the branch point reads %d, want the new id %d of the second message", fork, stored[1].GetId())
+		t.Errorf("branch point is %d, want remapped ID %d", fork, stored[1].GetId())
 	}
 	reactions := stored[2].GetReactions()
 	if len(reactions) != 1 || reactions[0].GetEmoji() != "heart" || reactions[0].GetAuthor() != "user" {
-		t.Errorf("the reactions read %v, want the heart of user alone", reactions)
+		t.Errorf("reactions are %v, want only heart by user", reactions)
 	}
 }
 
-// An import never stores a time outside the trust window, also one so far past it that its count of nanoseconds would wrap back into it:
-// the start becomes the time of the import, the read mark none, a message and a reaction the time of the write, and an end the latest
-// trusted time the session shows, so the session still reads as ended (upstream _import_session_row with coerce_epoch)
+// Verifies that Import coerces out-of-window timestamps (including values beyond year 2262) into the trusted range.
 func TestImportStoresNoTimeOutsideTheWindow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
-	// 2600 is past the 2262 that a count of nanoseconds reaches, and wraps to a time inside the window when it is counted that way
+	// Year 2600 overflows 64-bit nanoseconds (max 2262), verifying whole-second validation.
 	far := timestamppb.New(time.Date(2600, time.March, 1, 0, 0, 0, 0, time.UTC))
 	before := now()
 	given := []*sessionsv1.Transcript{
@@ -294,24 +281,21 @@ func TestImportStoresNoTimeOutsideTheWindow(t *testing.T) {
 	after := now()
 	for name, at := range map[string]float64{"start": started, "message": message, "reaction": reacted} {
 		if at < before || at > after {
-			t.Errorf("the %s is stored at %v, want the time of the import between %v and %v", name, at, before, after)
+			t.Errorf("%s stored at %v, want import timestamp between %v and %v", name, at, before, after)
 		}
 	}
 	if ended != started || read.Valid {
-		t.Errorf("the end is stored at %v with the start at %v, and the read mark as %v, want the start and none", ended, started, read)
+		t.Errorf("ended_at is %v (start %v) and last_read_at is %v, want start and NULL", ended, started, read)
 	}
 	if lateEnd != 1_700_000_900 {
-		t.Errorf("the end before 1970 is stored at %v, want the latest message at 1700000900", lateEnd)
+		t.Errorf("pre-1970 ended_at stored as %v, want latest message timestamp 1700000900", lateEnd)
 	}
 	if got, err := st.Get(ctx, "far"); err != nil || got.GetEnded() == nil || got.GetEndReason() != "user_exit" {
-		t.Errorf("the session reads the end %v for %q (%v), want it ended", got.GetEnded(), got.GetEndReason(), err)
+		t.Errorf("session has ended=%v, reason=%q (%v), want ended", got.GetEnded(), got.GetEndReason(), err)
 	}
 }
 
-// An import keeps the archived, pinned and hidden flags and the mark of the idle sweep only on an archived session, restores a message
-// taken out of the model context as it was, counts the live messages and their tool calls whatever the transcript says, and skips an id
-// it already stores without touching it (upstream test_maintenance_contract.py: test_import_keeps_flags_and_restores_archived_messages,
-// test_import_counters_rebuilt_not_trusted, test_import_skips_existing_ids_and_rejects_invalid_payloads_wholesale)
+// Verifies that Import preserves session flags, clears auto_archived when unarchived, rebuilds counters, and skips existing IDs.
 func TestImportKeepsTheFlagsAndSkipsAStoredID(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -332,34 +316,33 @@ func TestImportKeepsTheFlagsAndSkipsAStoredID(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !got.GetArchived() || !got.GetAutoArchived() || !got.GetPinned() || !got.GetHidden() || got.GetMessages() != 2 || got.GetToolCalls() != 1 {
-		t.Errorf("flags reads archived %v, auto %v, pinned %v, hidden %v, %d messages and %d tool calls, want every flag, 2 and 1",
+		t.Errorf("flags has archived=%v auto=%v pinned=%v hidden=%v messages=%d tool_calls=%d, want all flags, 2, and 1",
 			got.GetArchived(), got.GetAutoArchived(), got.GetPinned(), got.GetHidden(), got.GetMessages(), got.GetToolCalls())
 	}
 	if auto, err := st.Get(ctx, "auto"); err != nil || auto.GetAutoArchived() {
-		t.Errorf("a session that is not archived keeps the mark of the idle sweep (%v)", err)
+		t.Errorf("unarchived session retained auto_archived (%v)", err)
 	}
 	transcripts, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{"flags"}}})
 	if err != nil || len(transcripts) != 1 || len(transcripts[0].GetMessages()) != 4 {
-		t.Fatalf("the export reads %v: %v", transcripts, err)
+		t.Fatalf("export returned %v: %v", transcripts, err)
 	}
 	var states []string
 	for _, m := range transcripts[0].GetMessages() {
 		states = append(states, fmt.Sprintf("%s %v %v", m.GetText(), m.GetCompacted(), m.GetRemoved()))
 	}
 	if want := []string{"live false false", "compacted true false", "rewound false true", "calling false false"}; !slices.Equal(states, want) {
-		t.Errorf("the messages read %q, want %q", states, want)
+		t.Errorf("messages state = %q, want %q", states, want)
 	}
 	again, err := st.Import(ctx, "default", []*sessionsv1.Transcript{flagged})
 	if err != nil || len(again.GetIds()) != 0 || !slices.Equal(again.GetSkipped(), []string{"flags"}) {
-		t.Fatalf("the second import stored %v and skipped %v (%v), want flags skipped", again.GetIds(), again.GetSkipped(), err)
+		t.Fatalf("duplicate import stored %v and skipped %v (%v), want flags skipped", again.GetIds(), again.GetSkipped(), err)
 	}
 	if got, err := st.Get(ctx, "flags"); err != nil || got.GetMessages() != 2 {
-		t.Errorf("the skipped session reads %d messages (%v), want the 2 it had", got.GetMessages(), err)
+		t.Errorf("skipped session has %d messages (%v), want 2", got.GetMessages(), err)
 	}
 }
 
-// An import keeps a title whose source is outside the vocabulary as a user title, where upstream imports the title and leaves its source
-// out, and keeps a known source as given
+// Verifies that Import normalizes unknown title sources to user and disambiguates foreign title conflicts with an ID suffix.
 func TestImportKeepsATitleOfAnUnknownSource(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -373,27 +356,25 @@ func TestImportKeepsATitleOfAnUnknownSource(t *testing.T) {
 	for id, want := range map[string][2]string{"odd": {"Odd source", sessions.TitleUser}, "derived": {"Derived one", sessions.TitleDerived}} {
 		got, err := st.Get(ctx, id)
 		if err != nil || got.GetTitle() != want[0] || got.GetTitleSource() != want[1] {
-			t.Errorf("%s reads the title %q from %q (%v), want %q from %q", id, got.GetTitle(), got.GetTitleSource(), err, want[0], want[1])
+			t.Errorf("%s has title %q from %q (%v), want %q from %q", id, got.GetTitle(), got.GetTitleSource(), err, want[0], want[1])
 		}
 	}
-	// A conversation of another agent whose title another session holds takes the title with the end of its own id
-	// (upstream import_foreign_history)
+	// Foreign title collisions append an ID suffix before trying numbered lineage titles.
 	f := &sessions.Imported{Importer: "agent-a", Path: "/odd.jsonl", Modified: importedAt.AsTime(),
 		Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "hello"}}}
 	foreign := f.Transcript("Agent A", "default")
 	foreign.Session.Title = "Odd source"
 	imported, err := st.Import(ctx, "", []*sessionsv1.Transcript{foreign})
 	if err != nil || len(imported.GetIds()) != 1 {
-		t.Fatalf("the foreign import stored %v: %v", imported.GetIds(), err)
+		t.Fatalf("foreign import stored %v: %v", imported.GetIds(), err)
 	}
 	id := imported.GetIds()[0]
 	if got, err := st.Get(ctx, id); err != nil || got.GetTitle() != "Odd source ("+id[max(0, len(id)-12):]+")" {
-		t.Errorf("the foreign session reads the title %q (%v), want the title with the end of its id", got.GetTitle(), err)
+		t.Errorf("foreign session has title %q (%v), want title with ID suffix", got.GetTitle(), err)
 	}
 }
 
-// An export gives the sessions in the order of their recency, the one that moved last first, and an imported session moves last at its
-// latest message (upstream export_all, test_export_all_orders_by_recency_and_filters_by_source)
+// Verifies that Export orders results by descending recency and updates imported session activity to the latest message time.
 func TestExportOrdersByRecency(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -419,20 +400,17 @@ func TestExportOrdersByRecency(t *testing.T) {
 		return ids
 	}
 	if ids := exported(&sessionsv1.Filter{}); !slices.Equal(ids, []string{"new", "tg", "old"}) {
-		t.Errorf("the export gives %v, want new, tg and old", ids)
+		t.Errorf("export returned %v, want [new tg old]", ids)
 	}
 	if ids := exported(&sessionsv1.Filter{Source: "telegram"}); !slices.Equal(ids, []string{"tg"}) {
-		t.Errorf("the export of telegram gives %v, want tg alone", ids)
+		t.Errorf("telegram export returned %v, want [tg]", ids)
 	}
 	if got, err := st.Get(ctx, "new"); err != nil || !got.GetUpdated().AsTime().Equal(at(100).AsTime()) {
-		t.Errorf("the imported session moved last at %v (%v), want its latest message at %v", got.GetUpdated(), err, at(100))
+		t.Errorf("imported session updated at %v (%v), want latest message at %v", got.GetUpdated(), err, at(100))
 	}
 }
 
-// A billed cost no call carried stays missing through an export, a backup and an import, so the session totals at its estimate, a billed
-// 0 stays 0, and a session the user took out of every project stays out of every project while one filed by its folder stays filed by its
-// folder. The record reads both states in either store (upstream _import_float_or_finite "missing stays missing" and _import_project_id;
-// test_session_project_membership.py)
+// Verifies that missing billed costs and explicit project detachments round-trip across export, backup, and import.
 func TestImportKeepsAMissingCostAndADetach(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -450,7 +428,7 @@ func TestImportKeepsAMissingCostAndADetach(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got.GetUsage().GetBilled() != w[0] || got.GetProjectDetached() != w[1] || got.GetUsage().GetEstimatedCost() != 2.5 {
-				t.Errorf("%s reads billed %v, detached %v and the estimate %v, want %v, %v and 2.5", id, got.GetUsage().GetBilled(),
+				t.Errorf("%s has billed=%v detached=%v estimate=%v, want %v %v 2.5", id, got.GetUsage().GetBilled(),
 					got.GetProjectDetached(), got.GetUsage().GetEstimatedCost(), w[0], w[1])
 			}
 		}
@@ -458,7 +436,7 @@ func TestImportKeepsAMissingCostAndADetach(t *testing.T) {
 	states(st)
 	transcripts, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{detached, folder, billed}}})
 	if err != nil || len(transcripts) != 3 {
-		t.Fatalf("the export reads %v: %v", transcripts, err)
+		t.Fatalf("export returned %v: %v", transcripts, err)
 	}
 	data, err := export.JSONL(transcripts)
 	if err != nil {
@@ -466,7 +444,7 @@ func TestImportKeepsAMissingCostAndADetach(t *testing.T) {
 	}
 	other, _ := openTestStore(t, t.TempDir())
 	if imported, err := other.Import(ctx, "default", restoredBackup(t, data)); err != nil || len(imported.GetIds()) != 3 {
-		t.Fatalf("the import stored %v: %v", imported.GetIds(), err)
+		t.Fatalf("import stored %v: %v", imported.GetIds(), err)
 	}
 	states(other)
 	db, done, err := other.read(ctx)
@@ -481,13 +459,12 @@ func TestImportKeepsAMissingCostAndADetach(t *testing.T) {
 			t.Fatal(err)
 		}
 		if actual.Valid != w[0] || actual.Valid && actual.Float64 != 0 || project.Valid != w[1] || project.String != "" {
-			t.Errorf("%s stores the billed cost %v and the project %v, want a cost %v and an empty project %v", id, actual, project, w[0], w[1])
+			t.Errorf("%s stored actual_cost_usd=%v project_id=%v, want valid=%v and detached=%v", id, actual, project, w[0], w[1])
 		}
 	}
 }
 
-// An export carries every column of the session's stored row, each under its own name, the backup line writes the columns the session
-// fields leave out, and an import resets them (upstream _export_row, test_maintenance_contract.py test_export_row_is_the_stored_row)
+// Verifies that Export includes every stored row column in Row and Import resets internal runtime columns.
 func TestExportCarriesTheStoredRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -496,12 +473,12 @@ func TestExportCarriesTheStoredRow(t *testing.T) {
 	storedExec(t, st, `UPDATE sessions SET compression_failure_error = 'boom', runtime_revision = 3 WHERE id = ?`, id)
 	transcripts, err := st.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Ids: []string{id}}})
 	if err != nil || len(transcripts) != 1 {
-		t.Fatalf("the export reads %v: %v", transcripts, err)
+		t.Fatalf("export returned %v: %v", transcripts, err)
 	}
 	decoded, err := jsonx.Decode([]byte(transcripts[0].GetRow()))
 	row, ok := decoded.(*jsonx.Object)
 	if err != nil || !ok {
-		t.Fatalf("the row %q holds no object (%v)", transcripts[0].GetRow(), err)
+		t.Fatalf("row %q is not a JSON object (%v)", transcripts[0].GetRow(), err)
 	}
 	db, done, err := st.read(ctx)
 	if err != nil {
@@ -518,11 +495,11 @@ func TestExportCarriesTheStoredRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(row.Keys(), names) {
-		t.Errorf("the row holds the columns %v, want every column %v", row.Keys(), names)
+		t.Errorf("row keys = %v, want %v", row.Keys(), names)
 	}
 	if row.Value("id") != id || row.Value("compression_failure_error") != "boom" || row.Value("runtime_revision") != json.Number("3") ||
 		row.Value("ended_at") != nil {
-		t.Errorf("the row reads id %v, error %v, revision %v and end %v", row.Value("id"), row.Value("compression_failure_error"),
+		t.Errorf("row has id=%v error=%v revision=%v ended_at=%v", row.Value("id"), row.Value("compression_failure_error"),
 			row.Value("runtime_revision"), row.Value("ended_at"))
 	}
 	data, err := export.JSONL(transcripts)
@@ -530,11 +507,11 @@ func TestExportCarriesTheStoredRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), `"compression_failure_error":"boom"`) || !strings.Contains(string(data), `"runtime_revision":3`) {
-		t.Errorf("the backup line leaves out the stored columns: %s", data)
+		t.Errorf("backup line omitted stored columns: %s", data)
 	}
 	other, _ := openTestStore(t, t.TempDir())
 	if imported, err := other.Import(ctx, "default", restoredBackup(t, data)); err != nil || len(imported.GetIds()) != 1 {
-		t.Fatalf("the import stored %v: %v", imported.GetIds(), err)
+		t.Fatalf("import stored %v: %v", imported.GetIds(), err)
 	}
 	read, finished, err := other.read(ctx)
 	if err != nil {
@@ -548,11 +525,11 @@ func TestExportCarriesTheStoredRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if failure.Valid || revision != 0 {
-		t.Errorf("the imported row keeps the error %v and the revision %d, want none and 0", failure, revision)
+		t.Errorf("imported row retained error=%v and revision=%d, want NULL and 0", failure, revision)
 	}
 }
 
-// checkpointWire is a transport registrant whose replies keep checkpoints under the carrier key wire, in the carrier these tests write
+// checkpointWire is a test transport storing checkpoints under carrier key "wire".
 type checkpointWire struct{}
 
 func (checkpointWire) Factories() map[provider.APIMode]provider.Factory { return nil }
@@ -569,9 +546,7 @@ func (checkpointWire) Shed(key string, _, carrier []byte) ([]byte, bool) {
 	return shedCheckpoints(carrier)
 }
 
-// After an import, the live replies below the newest live reply that keeps a checkpoint lose theirs and keep every other item, while the
-// newest keeps its own, a reply the import kept out of the model context keeps its checkpoint as in the donor and never counts as the
-// newest, and a carrier no transport sheds stays whole (upstream _portability.py _import_session_row and _prune_shadowed_checkpoints)
+// Verifies that ShedImported strips shadowed checkpoints from older active replies while keeping compacted and unowned carriers intact.
 func TestShedImportedDropsTheCheckpointsANewerReplyShadows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -584,16 +559,16 @@ func TestShedImportedDropsTheCheckpointsANewerReplyShadows(t *testing.T) {
 		Messages: []*sessionsv1.Message{reply(false), {Role: sessionsv1.Role_ROLE_USER, Text: "more"}, reply(false), reply(false), reply(true)}}
 	imported, err := st.Import(ctx, "default", []*sessionsv1.Transcript{given})
 	if err != nil || len(imported.GetIds()) != 1 {
-		t.Fatalf("the import stored %v: %v", imported.GetIds(), err)
+		t.Fatalf("import stored %v: %v", imported.GetIds(), err)
 	}
 	wires := &transport.Registry{}
 	wires.Register(checkpointWire{})
 	if n := export.ShedImported(ctx, st, wires, imported.GetIds()); n != 2 {
-		t.Errorf("the shed rewrote %d rows, want the 2 older live replies", n)
+		t.Errorf("ShedImported rewrote %d rows, want 2", n)
 	}
 	stored, err := st.Messages(ctx, "shed", sessions.All)
 	if err != nil || len(stored) != 5 {
-		t.Fatalf("the session reads %v: %v", stored, err)
+		t.Fatalf("Messages returned %v: %v", stored, err)
 	}
 	var wire, other [][]string
 	for _, m := range stored {
@@ -603,17 +578,17 @@ func TestShedImportedDropsTheCheckpointsANewerReplyShadows(t *testing.T) {
 	}
 	want := [][]string{{"reasoning"}, {"reasoning"}, {"checkpoint", "reasoning"}, {"checkpoint", "reasoning"}}
 	if !slices.EqualFunc(wire, want, slices.Equal) {
-		t.Errorf("the replies keep %v under wire, want %v", wire, want)
+		t.Errorf("wire carriers = %v, want %v", wire, want)
 	}
 	for i, types := range other {
 		if !slices.Equal(types, []string{"checkpoint"}) {
-			t.Errorf("reply %d keeps %v under the key no transport sheds, want it whole", i, types)
+			t.Errorf("reply %d unowned carrier = %v, want [checkpoint]", i, types)
 		}
 	}
 	if n := export.ShedImported(ctx, st, wires, imported.GetIds()); n != 0 {
-		t.Errorf("a second shed rewrote %d rows", n)
+		t.Errorf("second ShedImported rewrote %d rows, want 0", n)
 	}
 	if n := export.ShedImported(ctx, st, nil, imported.GetIds()); n != 0 {
-		t.Errorf("a shed with no transports rewrote %d rows", n)
+		t.Errorf("ShedImported with nil registry rewrote %d rows, want 0", n)
 	}
 }

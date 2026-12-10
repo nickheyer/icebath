@@ -13,7 +13,7 @@ import (
 
 const lobeHubIndex = "https://chat-agents.lobehub.com/index.json"
 
-// The LobeHub marketplace of agents, each turned into a SKILL.md when fetched
+// lobehub queries the LobeHub agent marketplace, converting agents into SKILL.md bundles.
 type lobehub struct {
 	r      *run
 	once   sync.Once
@@ -29,14 +29,14 @@ type lobeMeta struct {
 type lobeAgent struct {
 	Identifier web.Text  `json:"identifier"`
 	Meta       *lobeMeta `json:"meta"`
-	// An agent without meta carries these itself
+	// Fallback fields when meta is nil.
 	lobeMeta
 	Config struct {
 		SystemRole web.Text `json:"systemRole"`
 	} `json:"config"`
 }
 
-// What the agent says of itself, from its meta or itself
+// about returns the agent's metadata, preferring Meta when present.
 func (a lobeAgent) about() lobeMeta {
 	if a.Meta != nil {
 		return *a.Meta
@@ -53,7 +53,7 @@ func (a lobeAgent) title() string {
 
 func (l *lobehub) ID() string { return "lobehub" }
 
-// The marketplace's agents through the index cache
+// list returns cached or fetched LobeHub agents.
 func (l *lobehub) list(ctx context.Context) []lobeAgent {
 	l.once.Do(func() {
 		var raw json.RawMessage
@@ -69,7 +69,7 @@ func (l *lobehub) list(ctx context.Context) []lobeAgent {
 	return l.agents
 }
 
-// The marketplace's index at the address as it answered, false when it gave none
+// lobeHubRaw fetches raw JSON from the LobeHub index endpoint.
 func lobeHubRaw(ctx context.Context, at *reach, address string) (json.RawMessage, bool) {
 	var raw json.RawMessage
 	if !at.getJSON(ctx, address, request{timeout: 30 * time.Second}, &raw) || !web.Holds(raw) {
@@ -78,7 +78,7 @@ func lobeHubRaw(ctx context.Context, at *reach, address string) (json.RawMessage
 	return raw, true
 }
 
-// Agents of an index: a list, or the agents of a mapping
+// lobeAgents decodes agents from either a top-level array or an {"agents": ...} object.
 func lobeAgents(raw json.RawMessage) []lobeAgent {
 	var agents []lobeAgent
 	var wrapped struct {
@@ -90,7 +90,7 @@ func lobeAgents(raw json.RawMessage) []lobeAgent {
 	return agents
 }
 
-// Every agent of the marketplace's index at the address as a skill. Whole is false when the index gave none
+// lobeHubCatalog fetches all LobeHub agents as Meta entries; whole is false on failure or empty response.
 func lobeHubCatalog(ctx context.Context, at *reach, address string) (results []Meta, whole bool) {
 	raw, ok := lobeHubRaw(ctx, at, address)
 	if !ok {
@@ -107,7 +107,7 @@ func lobeMetaOf(a lobeAgent, name, description string) Meta {
 		Tags: append([]string{}, a.about().Tags...), Extra: map[string]any{}}
 }
 
-// An agent as a skill, named by its identifier, otherwise by its title in lower case with hyphens for its spaces
+// lobeEntry converts an agent into a Meta entry using its identifier or a slugified title.
 func lobeEntry(a lobeAgent) Meta {
 	identifier := string(a.Identifier)
 	if identifier == "" {
@@ -116,7 +116,7 @@ func lobeEntry(a lobeAgent) Meta {
 	return lobeMetaOf(a, identifier, string(a.about().Description))
 }
 
-// Agents whose title, description or tags hold the query
+// Search returns agents matching query across title, description, and tags.
 func (l *lobehub) Search(ctx context.Context, query string, limit int, _ string) []Meta {
 	q := strings.ToLower(query)
 	var out []Meta
@@ -140,7 +140,7 @@ func lobeID(identifier string) string {
 	return identifier
 }
 
-// The agent turned into a SKILL.md
+// Fetch downloads an agent JSON payload and renders it as a SKILL.md bundle.
 func (l *lobehub) Fetch(ctx context.Context, identifier string) *Bundle {
 	id := lobeID(identifier)
 	var agent lobeAgent
@@ -166,7 +166,7 @@ func (l *lobehub) Inspect(ctx context.Context, identifier string) *Meta {
 
 func (l *lobehub) Revision(context.Context, string) string { return "" }
 
-// SKILL.md of a LobeHub agent: its name, description and tags as frontmatter, its system role as the instructions
+// lobeSkill renders a LobeHub agent as a SKILL.md document with YAML frontmatter and instructions.
 func lobeSkill(a lobeAgent) string {
 	about := a.about()
 	identifier := string(a.Identifier)
@@ -182,8 +182,7 @@ func lobeSkill(a lobeAgent) string {
 	if role == "" {
 		role = "(No system role defined)"
 	}
-	// The front matter's description can't be split, so one over the Agent Skills limit of 1,024 characters is cut there. It is written
-	// as a JSON string, which YAML reads as a quoted string. The body has the full description
+	// Truncate frontmatter description to the 1,024-char Agent Skills limit and JSON-encode for valid YAML; keep full text in body.
 	quoted, _ := json.Marshal(strs.Fit(strs.Line(description), 1024, "..."))
 	fm := []string{"---", "name: " + identifier, "description: " + string(quoted), "metadata:", "  icebath:",
 		"    tags: [" + strings.Join(about.Tags, ", ") + "]", "  lobehub:", "    source: lobehub", "---"}

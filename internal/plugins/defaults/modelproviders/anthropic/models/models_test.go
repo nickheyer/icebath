@@ -23,32 +23,32 @@ func TestTheModelsAPIStatesEveryFactItCarries(t *testing.T) {
 	}
 	rows := Read(page["data"].([]any))
 	if len(rows) != 2 {
-		t.Fatalf("the rows are %+v", rows)
+		t.Fatalf("unexpected rows: %+v", rows)
 	}
 	a := rows[0]
 	if a.ID != "model-a" || a.Title != "Model A" || a.Kind != "chat" || a.Window != 400000 || a.MaxInput != 400000 || a.MaxOutput != 64000 {
-		t.Errorf("the first row is %+v", a)
+		t.Errorf("unexpected first row: %+v", a)
 	}
 	if !a.Takes("image") || a.Takes("pdf") || a.Structured != provider.Yes || a.Released.Year() != 2026 {
-		t.Errorf("the first row's abilities are %+v", a)
+		t.Errorf("unexpected abilities: %+v", a)
 	}
 	if r := a.Reasoning; !r.Known || !r.Takes || r.Budget || !r.Mandatory || r.Toggle || !slices.Equal(r.Efforts, []string{"low", "high", "max"}) {
-		t.Errorf("the first row's reasoning is %+v", r)
+		t.Errorf("unexpected reasoning: %+v", r)
 	}
 	if b := rows[1]; b.ID != "model-b" || b.Reasoning.Known || len(b.Inputs) != 0 {
-		t.Errorf("a row whose capabilities have an unknown shape states %+v", b)
+		t.Errorf("unexpected row for unknown capabilities: %+v", b)
 	}
 }
 
 func TestPagesFollowTheCursorOnce(t *testing.T) {
 	seen := map[string]bool{}
 	if got := next(map[string]any{"has_more": true, "last_id": "model-a"}, seen); got != "model-a" {
-		t.Errorf("the next page starts after %q", got)
+		t.Errorf("unexpected next cursor: %q", got)
 	}
 	if got := next(map[string]any{"has_more": true, "last_id": "model-a"}, seen); got != "" {
-		t.Errorf("a cursor seen before gave %q", got)
+		t.Errorf("expected empty cursor for seen ID, got %q", got)
 	}
 	if got := target("https://example.test/v1", "model-b"); got != "https://example.test/v1/models?after_id=model-b&limit=1000" {
-		t.Errorf("the address is %q", got)
+		t.Errorf("unexpected URL: %q", got)
 	}
 }

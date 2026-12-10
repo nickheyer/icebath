@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// A session of the profile in the chat of the key, started at the moment in seconds, ended a second later when ended is set
+// chatSession creates a session under profile and session key with optional ended state.
 func chatSession(t *testing.T, st *store, profile, key string, started float64, ended bool) string {
 	t.Helper()
 	id := authoritySession(t, st)
@@ -17,20 +17,20 @@ func chatSession(t *testing.T, st *store, profile, key string, started float64, 
 	return id
 }
 
-// Adds the chat's route in the scope, naming the session
+// chatRoute inserts a gateway_routing entry pointing key at session in scope.
 func chatRoute(t *testing.T, st *store, scope, key, session string) {
 	t.Helper()
 	fencedExec(t, st, `INSERT INTO gateway_routing (scope, session_key, entry_json, updated_at) VALUES (?, ?, json_object('session_id', ?,
 		'platform', 'acme'), 1)`, scope, key, session)
 }
 
-// The session the chat's route in the scope names
+// chatRouted returns the session_id referenced by gateway_routing for scope and key.
 func chatRouted(t *testing.T, st *store, scope, key string) string {
 	t.Helper()
 	return fencedText(t, st, `SELECT json_extract(entry_json, '$.session_id') FROM gateway_routing WHERE scope = ? AND session_key = ?`, scope, key)
 }
 
-// The ids of the session's live inputs in queue order
+// queuedIn returns queued admission IDs for session in queue order.
 func queuedIn(t *testing.T, l authority.Admissions, session string) []string {
 	t.Helper()
 	rows, err := l.List(t.Context(), session, true)
@@ -44,9 +44,8 @@ func queuedIn(t *testing.T, l authority.Admissions, session string) []string {
 	return ids
 }
 
-// The named inputs still queued on the outgrown session go to its successor in queue order, each keeping its id, request id and place,
-// its lineage starting at the successor and an exact retry there finding it; a named input no longer queued, one the successor holds
-// already and one not named stay; the chat's routes in every scope move in the same write; and a second call moves nothing more
+// CarryQueued transfers only matching queued admissions in sequence order along with matching routes across scopes,
+// preserving lineage and idempotent retry lookup on the successor.
 func TestCarryQueuedMovesOnlyTheNamedQueuedInputsAndTheChatsRoute(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, _ := admOpen(t)
@@ -74,54 +73,53 @@ func TestCarryQueuedMovesOnlyTheNamedQueuedInputsAndTheChatsRoute(t *testing.T) 
 		t.Fatalf("CarryQueued() = %v, %v, want %v in queue order", moved, err, []string{x.ID, y.ID})
 	}
 	if got := queuedIn(t, l, from); !slices.Equal(got, []string{held.ID, left.ID}) {
-		t.Fatalf("the outgrown session holds %v", got)
+		t.Fatalf("source queued IDs = %v", got)
 	}
 	for _, want := range []authority.Admission{x, y} {
 		got, err := l.Get(ctx, want.ID)
 		if err != nil || got == nil || got.Session != to || got.Request != want.Request || got.Seq != want.Seq || got.Status != authority.AdmissionQueued {
-			t.Fatalf("the carried input %s reads %+v, %v", want.ID, got, err)
+			t.Fatalf("carried admission %s = %+v, %v", want.ID, got, err)
 		}
 		if lineage := fencedText(t, st, `SELECT lineage_json FROM admissions WHERE admission_id = ?`, want.ID); lineage != `["`+to+`"]` {
-			t.Fatalf("the carried input %s has the lineage %s", want.ID, lineage)
+			t.Fatalf("carried admission %s lineage = %s", want.ID, lineage)
 		}
 	}
 	if replay := admAdmit(t, l, admInput(epoch, to, "x", "first"), false); replay.ID != x.ID {
-		t.Fatalf("the retry of a carried input answered %+v", replay)
+		t.Fatalf("carried replay = %+v", replay)
 	}
 	if status := admStatus(t, st, done.ID); status != "terminal:completed" {
-		t.Fatalf("the answered input reads %s", status)
+		t.Fatalf("settled admission status = %s", status)
 	}
 	for _, scope := range []string{"", "thread"} {
 		if got := chatRouted(t, st, scope, "chat-w4"); got != to {
-			t.Fatalf("the chat's route in the scope %q names %s", scope, got)
+			t.Fatalf("route in scope %q = %s, want %s", scope, got, to)
 		}
 	}
 	if platform := fencedText(t, st, `SELECT json_extract(entry_json, '$.platform') FROM gateway_routing WHERE scope = '' AND session_key = 'chat-w4'`); platform != "acme" {
-		t.Fatalf("the moved route lost its other fields: %q", platform)
+		t.Fatalf("moved route platform = %q, want acme", platform)
 	}
 	if got := chatRouted(t, st, "", "chat-other"); got != stranger {
-		t.Fatalf("another chat's route names %s", got)
+		t.Fatalf("unrelated route = %s, want %s", got, stranger)
 	}
 	for _, id := range []string{from, to} {
 		if got := revision(id); got != before[id]+1 {
-			t.Fatalf("the session %s is at revision %d after the carry, from %d", id, got, before[id])
+			t.Fatalf("session %s revision = %d, want %d", id, got, before[id]+1)
 		}
 	}
 
 	again, err := l.CarryQueued(ctx, epoch, from, to, []string{x.ID, y.ID, held.ID})
 	if err != nil || len(again) != 0 {
-		t.Fatalf("a second carry moved %v, %v", again, err)
+		t.Fatalf("second CarryQueued moved %v, %v", again, err)
 	}
 	if got := queuedIn(t, l, to); !slices.Contains(got, x.ID) || !slices.Contains(got, y.ID) {
-		t.Fatalf("the successor holds %v after a second carry", got)
+		t.Fatalf("target queued IDs after repeat = %v", got)
 	}
 	if got := queuedIn(t, l, from); !slices.Equal(got, []string{held.ID, left.ID}) {
-		t.Fatalf("the outgrown session holds %v after a second carry", got)
+		t.Fatalf("source queued IDs after repeat = %v", got)
 	}
 }
 
-// A target that is not the successor of the same profile and chat is refused as a conflict and nothing moves, neither an input nor the
-// route; a session the store does not have is not found
+// CarryQueued rejects non-successor targets with admission_conflict and missing sessions with not_found, modifying nothing.
 func TestCarryQueuedRefusesATargetThatDoesNotSucceedTheSession(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, _ := admOpen(t)
@@ -133,12 +131,12 @@ func TestCarryQueuedRefusesATargetThatDoesNotSucceedTheSession(t *testing.T) {
 		started         float64
 		ended, sameAsIt bool
 	}{
-		{name: "another chat", fromKey: "chat-a", toKey: "chat-b", profile: "default", started: 200},
-		{name: "another profile", fromKey: "chat-c", toKey: "chat-c", profile: "acme-other", started: 200},
-		{name: "a session started before it", fromKey: "chat-d", toKey: "chat-d", profile: "default", started: 50},
-		{name: "a session that ended", fromKey: "chat-e", toKey: "chat-e", profile: "default", started: 200, ended: true},
-		{name: "a chat with no session key", fromKey: "", toKey: "", profile: "default", started: 200},
-		{name: "the session itself", fromKey: "chat-f", toKey: "chat-f", profile: "default", started: 200, sameAsIt: true},
+		{name: "different chat", fromKey: "chat-a", toKey: "chat-b", profile: "default", started: 200},
+		{name: "different profile", fromKey: "chat-c", toKey: "chat-c", profile: "acme-other", started: 200},
+		{name: "earlier session", fromKey: "chat-d", toKey: "chat-d", profile: "default", started: 50},
+		{name: "ended session", fromKey: "chat-e", toKey: "chat-e", profile: "default", started: 200, ended: true},
+		{name: "missing session key", fromKey: "", toKey: "", profile: "default", started: 200},
+		{name: "same session", fromKey: "chat-f", toKey: "chat-f", profile: "default", started: 200, sameAsIt: true},
 	} {
 		from := chatSession(t, st, "default", c.fromKey, 100, false)
 		to := from
@@ -151,24 +149,23 @@ func TestCarryQueuedRefusesATargetThatDoesNotSucceedTheSession(t *testing.T) {
 			chatRoute(t, st, "", key, from)
 		}
 		moved, err := l.CarryQueued(ctx, epoch, from, to, []string{x.ID})
-		refusedWith(t, err, fault.ReasonAdmissionConflict, "a carry to "+c.name)
+		refusedWith(t, err, fault.ReasonAdmissionConflict, "carry to "+c.name)
 		if len(moved) != 0 || !slices.Equal(queuedIn(t, l, from), []string{x.ID}) {
-			t.Fatalf("a carry to %s moved %v", c.name, moved)
+			t.Fatalf("carry to %s moved %v", c.name, moved)
 		}
 		if key != "" && chatRouted(t, st, "", key) != from {
-			t.Fatalf("a carry to %s moved the chat's route", c.name)
+			t.Fatalf("carry to %s unexpectedly moved route", c.name)
 		}
 	}
 	from := chatSession(t, st, "default", "chat-g", 100, false)
 	x := admAdmit(t, l, admInput(epoch, from, "x-missing", "waits"), true)
 	_, err := l.CarryQueued(ctx, epoch, from, "missing-session", []string{x.ID})
-	refusedWith(t, err, fault.ReasonNotFound, "a carry to a session the store does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "carry to missing target")
 	_, err = l.CarryQueued(ctx, epoch, "missing-session", from, []string{x.ID})
-	refusedWith(t, err, fault.ReasonNotFound, "a carry from a session the store does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "carry from missing source")
 }
 
-// While the outgrown session has an input whose outcome is unknown, none of its inputs moves: the chat's route still goes to the successor,
-// which new messages reach, and what waited stays behind the unknown turn
+// Queued admissions behind an unknown-outcome turn stay on from while chat routes still advance to to.
 func TestCarryQueuedMovesNothingBehindAnUnknownInput(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, _ := admOpen(t)
@@ -180,12 +177,12 @@ func TestCarryQueuedMovesNothingBehindAnUnknownInput(t *testing.T) {
 	chatRoute(t, st, "", "chat-w4", from)
 	moved, err := l.CarryQueued(ctx, epoch, from, to, []string{x.ID})
 	if err != nil || len(moved) != 0 {
-		t.Fatalf("a carry behind an unknown turn moved %v, %v", moved, err)
+		t.Fatalf("carry behind unknown turn moved %v, %v", moved, err)
 	}
 	if got, err := l.Get(ctx, x.ID); err != nil || got == nil || got.Session != from {
-		t.Fatalf("the input behind the unknown turn reads %+v, %v", got, err)
+		t.Fatalf("admission behind unknown turn = %+v, %v", got, err)
 	}
 	if got := chatRouted(t, st, "", "chat-w4"); got != to {
-		t.Fatalf("the chat's route names %s", got)
+		t.Fatalf("chat route = %s, want %s", got, to)
 	}
 }

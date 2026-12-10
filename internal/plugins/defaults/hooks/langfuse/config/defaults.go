@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// What the traces may carry of what sessions say, as the settings offer it
+// captures returns the available trace content capture options.
 func captures() []config.Option {
 	return []config.Option{
 		{Value: CaptureMetadata, Title: "Metadata only", About: "Value types and sizes without content"},
@@ -35,7 +35,7 @@ func Register(cfg *config.Config) {
 				Env: []string{"ICEBATH_LANGFUSE_BASE_URL", "LANGFUSE_BASE_URL", "LANGFUSE_HOST"}, Private: true},
 			{Key: Capture, Title: "Content", About: "Content to include in traces.",
 				Help: "Full content includes memory and file content sent to the model. Metadata only avoids sharing text with other project viewers.", Default: CaptureSanitized, Options: captures, Env: []string{"ICEBATH_LANGFUSE_CAPTURE"}},
-			{Key: EndUser, Title: "Include user IDs", About: "Include the sender's chat user ID in traces.",
+			{Key: EndUser, Title: "Include user IDs", About: "Include chat sender user IDs in traces.",
 				Help: "Enables grouping by user. IDs are sent to Langfuse without masking.", Default: false},
 			{Key: SampleRate, Title: "Sample rate", About: "Fraction of answered messages to trace.",
 				Default: 1.0, Counts: config.Share, Least: config.Num(0), Most: config.Num(1),

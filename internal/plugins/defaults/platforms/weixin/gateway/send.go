@@ -21,23 +21,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest file that is sent, and how long putting one where the service keeps files may take
+// Upload size limit and timeout for WeChat CDN transfers.
 const (
 	uploadLimit = 100 << 20
 	uploadFor   = 2 * time.Minute
 )
 
-// What tells the service that an answer is being written, and that it no longer is
+// Typing indicator status values.
 const (
 	typingOn  = 1
 	typingOff = 2
 )
 
-// Posts items to a person or a group as a whole message of the account's, with what the user's last message carried, without which
-// the service takes an answer only for a while. One message goes out at a time, the next to a chat no sooner than the gap the settings
-// give after the last. An answer the service refuses for a session that ran out goes again without what the message carried. One that
-// failed, or that the service refused as too much, is tried again a few times after a wait that grows, and refusals of too much pause
-// all sending for a while
+// post sends an iLink message with context-token fallback, per-chat pacing, retries, and rate-limit pauses.
 func (a *account) post(ctx context.Context, to string, items []map[string]any) (string, error) {
 	a.sending.Lock()
 	defer a.sending.Unlock()
@@ -53,27 +49,27 @@ func (a *account) post(ctx context.Context, to string, items []map[string]any) (
 	id := "icebath-weixin-" + strs.Random(24)
 	for try := 0; ; {
 		if left := a.pause(); left > 0 {
-			return "", fmt.Errorf("WeChat said too much was sent, so nothing is sent to it for %s.", strs.Span(left))
+			return "", fmt.Errorf("WeChat rate-limited sending; pausing for %s.", strs.Span(left))
 		}
 		message := map[string]any{"from_user_id": "", "to_user_id": to, "client_id": id, "message_type": fromBot, "message_state": whole,
 			"item_list": items}
 		if carried != "" {
 			message["context_token"] = carried
 		}
-		var said status
-		err := a.call(ctx, a.base, "ilink/bot/sendmessage", map[string]any{"msg": message}, &said, callLimit)
-		if err == nil && said.over() && carried != "" {
+		var resp status
+		err := a.call(ctx, a.base, "ilink/bot/sendmessage", map[string]any{"msg": message}, &resp, callLimit)
+		if err == nil && resp.over() && carried != "" {
 			carried = ""
 			a.mu.Lock()
 			delete(a.contexts, to)
 			a.mu.Unlock()
 			continue
 		}
-		if err == nil && said.over() {
-			return "", gateway.Refuse(errors.New("WeChat takes no message for that person until they write to the account again."))
+		if err == nil && resp.over() {
+			return "", gateway.Refuse(errors.New("WeChat blocks messages to this user until they send a message first."))
 		}
 		if err == nil {
-			if err = said.failed(); err == nil {
+			if err = resp.failed(); err == nil {
 				a.mu.Lock()
 				a.limited, a.paused = nil, time.Time{}
 				a.mu.Unlock()
@@ -85,9 +81,9 @@ func (a *account) post(ctx context.Context, to string, items []map[string]any) (
 			return "", ctx.Err()
 		}
 		wait := a.retryGap * time.Duration(try+1)
-		if said.many() {
+		if resp.many() {
 			if a.throttled() {
-				return "", fmt.Errorf("WeChat said too much was sent, so nothing is sent to it for %s.", strs.Span(a.pause()))
+				return "", fmt.Errorf("WeChat rate-limited sending; pausing for %s.", strs.Span(a.pause()))
 			}
 			wait = 3 * a.retryGap
 		}
@@ -95,15 +91,14 @@ func (a *account) post(ctx context.Context, to string, items []map[string]any) (
 			return "", err
 		}
 		try++
-		a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("A message to WeChat failed and is tried again")
+		a.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Failed to send WeChat message; retrying")
 		if !wire.Sleep(ctx, wait) {
 			return "", ctx.Err()
 		}
 	}
 }
 
-// Counts a refusal of too much, and says whether all sending pauses for it: once as many came within the window as the settings
-// allow, nothing is sent for the pause they give
+// throttled records a rate-limit refusal and activates the global pause if the threshold is reached.
 func (a *account) throttled() bool {
 	now := time.Now()
 	a.mu.Lock()
@@ -124,15 +119,14 @@ func (a *account) throttled() bool {
 	return true
 }
 
-// How long all sending still pauses for refusals of too much, nothing or less when it does not
+// pause returns the remaining global rate-limit pause duration, or <= 0 if inactive.
 func (a *account) pause() time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return time.Until(a.paused)
 }
 
-// Posts the message: its text as the messages it reads best in, then each file encrypted and put where the service keeps files, a
-// recording WeChat does not play said to come as a file. Once the answer went out the user is no longer shown it is being written
+// Send posts formatted text units and encrypted attachments, then clears the typing indicator after final answers.
 func (a *account) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	if strings.TrimSpace(out.Text) != "" {
@@ -166,8 +160,7 @@ func (a *account) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgo
 	return sent, nil
 }
 
-// Encrypts a file with a key of its own, puts it where the service keeps files and posts the message that shows it: an image or a
-// video as such, a voice message in the form WeChat plays, and anything else as a document
+// file encrypts an attachment, uploads it to WeChat CDN, and sends the corresponding media message.
 func (a *account) file(ctx context.Context, chat gateway.Chat, file gateway.File, name string) (string, error) {
 	body, _, err := a.link.Open(ctx, file)
 	if err != nil {
@@ -179,10 +172,10 @@ func (a *account) file(ctx context.Context, chat gateway.Chat, file gateway.File
 		return "", err
 	}
 	if len(plain) > uploadLimit {
-		return "", gateway.Refuse(fmt.Errorf("The file is more than the %s that is sent to WeChat.", strs.Size(uploadLimit)))
+		return "", gateway.Refuse(fmt.Errorf("File exceeds the %s WeChat upload limit.", strs.Size(uploadLimit)))
 	}
 	if len(plain) == 0 {
-		return "", gateway.Refuse(errors.New("The file is empty, and WeChat does not accept empty files."))
+		return "", gateway.Refuse(errors.New("Cannot send an empty file to WeChat."))
 	}
 	keptAs, shownAs, field := keptFile, itemFile, "file_item"
 	switch {
@@ -210,14 +203,14 @@ func (a *account) file(ctx context.Context, chat gateway.Chat, file gateway.File
 		err = slot.failed()
 	}
 	if err != nil {
-		return "", fmt.Errorf("WeChat gave no place to put the file: %w", err)
+		return "", fmt.Errorf("failed to get WeChat upload URL: %w", err)
 	}
 	address := slot.URL
 	if address == "" && slot.Param != "" {
 		address = a.cdn + "/upload?encrypted_query_param=" + url.QueryEscape(slot.Param) + "&filekey=" + hex.EncodeToString(word)
 	}
 	if address == "" {
-		return "", errors.New("WeChat named no place to put the file.")
+		return "", errors.New("WeChat did not return an upload URL.")
 	}
 	uploading, cancel := context.WithTimeout(ctx, uploadFor)
 	defer cancel()
@@ -232,10 +225,10 @@ func (a *account) file(ctx context.Context, chat gateway.Chat, file gateway.File
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 	response.Body.Close()
-	// The service says where the file is kept in a header of its answer
+	// The CDN returns the upload reference in the x-encrypted-param response header.
 	where := response.Header.Get("x-encrypted-param")
 	if response.StatusCode != http.StatusOK || where == "" {
-		return "", &wire.Error{Status: response.StatusCode, Body: "the file was not taken"}
+		return "", &wire.Error{Status: response.StatusCode, Body: "upload rejected"}
 	}
 	shown := map[string]any{"media": map[string]any{"encrypt_query_param": where, "encrypt_type": 1,
 		"aes_key": base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(key)))}}
@@ -252,8 +245,7 @@ func (a *account) file(ctx context.Context, chat gateway.Chat, file gateway.File
 	return a.post(ctx, chat.ID, []map[string]any{{"type": shownAs, field: shown}})
 }
 
-// The ticket that showing a person an answer is being written takes, asked of the service when the one kept is too old. Empty when the
-// service gives none
+// ticket returns a cached typing ticket or fetches a new one from iLink.
 func (a *account) ticket(ctx context.Context, to string) (string, error) {
 	a.mu.Lock()
 	held, carried, linked := a.tickets[to], a.contexts[to], a.Token != ""
@@ -281,7 +273,7 @@ func (a *account) ticket(ctx context.Context, to string) (string, error) {
 	return got.Ticket, nil
 }
 
-// Shows that an answer is being written, which the service takes a ticket for that it hands out per person
+// Typing sends a typing indicator using a cached or fetched ticket.
 func (a *account) Typing(ctx context.Context, chat gateway.Chat) error {
 	held, err := a.ticket(ctx, chat.ID)
 	if err != nil || held == "" {
@@ -291,7 +283,7 @@ func (a *account) Typing(ctx context.Context, chat gateway.Chat) error {
 		callLimit)
 }
 
-// Shows the user that no answer is being written any more, where a ticket to show that it was is kept
+// quiet stops the typing indicator when a valid typing ticket is cached.
 func (a *account) quiet(ctx context.Context, chat gateway.Chat) {
 	a.mu.Lock()
 	held := a.tickets[chat.ID]

@@ -4,73 +4,73 @@ package icebath.pause.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// The emergency stop of icebath: a stop over everything or over one profile, under which nothing starts on its own
+// Emergency stop control for suspending automatic activity globally or per profile.
 service PauseService {
-  // The stops in force, whether one holds the profile asked about, and what each feature holds while one does
+  // Returns active stops, whether the target profile is paused, and suspended work per feature.
   rpc Get(GetRequest) returns (GetResponse);
-  // Puts a stop in force over everything or over one profile
+  // Activates an emergency stop globally or for a single profile.
   rpc Pause(PauseRequest) returns (PauseResponse);
-  // Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
+  // Lifts stops for the requested scopes, or all stops affecting the profile if neither flag is set.
   rpc Unpause(UnpauseRequest) returns (UnpauseResponse);
-  // How the stop stands now, then again as a stop comes into force or is lifted, until the caller leaves
+  // Streams the current pause state immediately and pushes updates whenever stops change.
   rpc Watch(GetRequest) returns (stream GetResponse);
 }
 
-// A stop in force
+// Active emergency stop.
 message Stop {
-  // Profile it holds, empty for a stop of every profile
+  // Target profile name; empty for a global stop.
   string profile = 1;
-  // Who put it in force, as a user reads it, such as "you in the app" or "Alice on Telegram"
+  // Human-readable actor description (for example, "you in the app" or "Alice on Telegram").
   string by = 2;
   google.protobuf.Timestamp at = 3;
-  // Why, as the user gave it
+  // User-supplied reason for the stop.
   string reason = 4;
-  // What it holds, as a user reads it: icebath, or the profile of the name
+  // Human-readable scope label ("icebath" or the profile name).
   string scope = 5;
-  // What a user who writes to icebath while it holds is told
+  // Message returned to users who send requests while paused.
   string notice = 6;
 }
 
-// One kind of work a feature holds while a stop is in force
+// Suspended background work category during an active stop.
 message Hold {
   string title = 1;
-  // What becomes of it while it is held and once the stop is lifted, a sentence
+  // Sentence describing what happens while paused and after the stop is lifted.
   string resume = 2;
-  // How many of it wait now, -1 when they are not counted
+  // Number of queued items waiting; -1 if uncounted.
   int32 waiting = 3;
 }
 
 message GetRequest {
-  // Profile asked about, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
 message GetResponse {
-  // Every stop in force: the one of everything, then those of profiles by name
+  // Active stops ordered with the global stop first, followed by profile stops sorted by name.
   repeated Stop stops = 1;
-  // The stop that holds the profile asked about, absent when none does
+  // Stop currently affecting the requested profile; unset if not paused.
   Stop holding = 2;
   repeated Hold holds = 3;
 }
 
 message PauseRequest {
   string profile = 1;
-  // The stop holds every profile. Otherwise the profile asked about alone
+  // Pause all profiles when true; otherwise pause only the requested profile.
   bool everything = 2;
   string reason = 3;
 }
 
 message PauseResponse {
   Stop stop = 1;
-  // A stop of that scope was in force already
+  // True if a stop with this scope was already active.
   bool already = 2;
-  // What to tell the user
+  // User-facing confirmation message.
   string said = 3;
 }
 
 message UnpauseRequest {
   string profile = 1;
-  // Lift the stop of everything alone, or the stop of the profile alone. With neither, every stop that holds the profile
+  // Lift only the global stop or only the profile stop; lifts all stops affecting the profile when both are false.
   bool everything = 2;
   bool only_profile = 3;
 }

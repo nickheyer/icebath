@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Markers of the messages skills are loaded by, which Describe reads back
+// Message markers used to construct and parse skill invocation prompts.
 const (
 	invokedPrefix     = "[IMPORTANT: The user has invoked the "
 	invokedMarker     = "The full skill content is loaded below.]"
@@ -35,7 +35,7 @@ const (
 	setupSkipped      = "Required environment setup was skipped. Continue loading the skill and explain any reduced functionality if it matters."
 )
 
-// Most skills one slash line stacks
+// maxStacked caps how many slash commands can be stacked on one line.
 const maxStacked = 5
 
 var (
@@ -46,34 +46,33 @@ var (
 	trailingBlock = [][2]string{{"[Skill config (", "\n]"}, {"[Skill setup note: ", "]\n\n"}, {"[This skill has supporting files", supportingEnd}}
 )
 
-// Slash command name of a skill: lower case, spaces and underscores as hyphens, other characters dropped
+// Slug converts a skill name to a lowercase hyphenated slash command key.
 func Slug(name string) string {
 	slug := strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(name), " ", "-"), "_", "-")
 	slug = slugInvalid.ReplaceAllString(slug, "")
 	return strings.Trim(slugHyphens.ReplaceAllString(slug, "-"), "-")
 }
 
-// A skill or a bundle a slash command loads
+// Command represents a slash command that loads a skill or bundle.
 type Command struct {
-	// Slash command, without the slash
+	// Slash command key without the leading slash.
 	Key  string
 	Name string
-	// What it does, for listings
+	// Summary shown in command listings.
 	Description string
-	// Name it loads by: a namespaced skill's qualified name or a skill's folder. The bundle's skills for a bundle
+	// Target skill identifier or path; empty for bundles.
 	Identifier string
-	// Skills of a bundle, none for a skill
+	// Member skill names when loading a bundle (nil when loading a single skill).
 	Skills []string
 }
 
-// Whether a slash command of the name belongs to icebath itself, so a skill can't take it
+// Taken reports whether a slash command name is reserved by built-in icebath commands.
 type Taken func(name string) bool
 
-// Names taken in the profile of the settings, whose quick commands and plugins add commands of their own
+// TakenIn returns a Taken predicate for the given profile config.
 type TakenIn func(cfg *config.Config) Taken
 
-// Commands returns the slash commands for the scope's skills: every loadable skill by its slug, then each namespaced skill by its qualified
-// name, except a skill with a slug that one of icebath's own commands already uses.
+// Commands returns slash commands for all unique loadable skills and compatible plugin skills, excluding reserved names.
 func (s *Scope) Commands(taken Taken) map[string]Command {
 	commands := map[string]Command{}
 	disabled := s.Disabled()
@@ -82,7 +81,7 @@ func (s *Scope) Commands(taken Taken) map[string]Command {
 		if e.Status != Unique {
 			continue
 		}
-		// The file as it is now, read again only once its size or time moved. One that is not UTF-8 gives no command
+		// Re-read only if size or mtime changed; skip non-UTF-8 files.
 		file, ok := readSkill(e.Path)
 		if !ok || !file.strict {
 			continue
@@ -112,14 +111,14 @@ func (s *Scope) Commands(taken Taken) map[string]Command {
 		if taken != nil && taken(slug) {
 			if s.registry.first("collides\x00" + slug) {
 				log.Warn().Str("skill", name).Str("command", "/"+slug).
-					Msg("skills: a skill's slash command collides with a built-in command, so it is not registered")
+					Msg("skills: skill slash command collides with built-in command, skipping")
 			}
 			continue
 		}
 		if prior, ok := commands[slug]; ok {
 			if s.registry.first("claimed\x00" + slug + "\x00" + name) {
 				log.Warn().Str("skill", name).Str("command", "/"+slug).Str("kept", prior.Name).
-					Msg("skills: a skill's slash command is claimed by another skill, keeping the first")
+					Msg("skills: duplicate skill slash command, keeping first")
 			}
 			continue
 		}
@@ -144,7 +143,7 @@ func (s *Scope) Commands(taken Taken) map[string]Command {
 	return commands
 }
 
-// Key of a typed command in the table, underscores tried as hyphens
+// resolveKey finds a command key in table, falling back from underscores to hyphens.
 func resolveKey[V any](command string, table map[string]V) (string, bool) {
 	if command == "" {
 		return "", false
@@ -158,14 +157,14 @@ func resolveKey[V any](command string, table map[string]V) (string, bool) {
 	return key, ok
 }
 
-// A skill loaded for a message: what its view returned, its folder and its name
+// loaded pairs a viewed skill result with its directory and display name.
 type loaded struct {
 	view Result
 	dir  string
 	name string
 }
 
-// The name a lookup takes for an identifier: an absolute path in a skill folder made relative to it
+// lookupName normalizes an identifier, converting paths inside known skill roots to relative paths.
 func (s *Scope) lookupName(identifier string) string {
 	raw := strings.TrimSpace(identifier)
 	p := fsx.ExpandHome(s.expandVars(raw))
@@ -183,7 +182,7 @@ func (s *Scope) lookupName(identifier string) string {
 	return raw
 }
 
-// Loads a skill for a message, false when it can't be served
+// load views a skill by identifier, returning false if it cannot be loaded.
 func (s *Scope) load(ctx context.Context, identifier string) (loaded, bool) {
 	if strings.TrimSpace(identifier) == "" {
 		return loaded{}, false
@@ -200,7 +199,7 @@ func (s *Scope) load(ctx context.Context, identifier string) (loaded, bool) {
 	return loaded{view: view, dir: dir, name: cmp.Or(view.Text("name"), name)}, true
 }
 
-// Name of a missing skill, or the refusal naming the exact names of skills sharing it
+// missingLabel formats an identifier for missing-skill reporting, listing disambiguation options if ambiguous.
 func (s *Scope) missingLabel(ctx context.Context, identifier string) string {
 	view := s.View(ctx, s.lookupName(identifier), "", false)
 	if names, ok := view["load_names"].([]string); ok && len(names) > 0 {
@@ -209,7 +208,7 @@ func (s *Scope) missingLabel(ctx context.Context, identifier string) string {
 	return identifier
 }
 
-// Skills that could not be loaded as the user reads them: the ambiguous ones each, then the unknown ones in a line
+// Missing formats a human-readable list of ambiguous and unknown skill names.
 func Missing(missing []string) string {
 	var clauses, unknown []string
 	for _, m := range missing {
@@ -234,7 +233,7 @@ func Missing(missing []string) string {
 	return strings.Join(clauses, ", and ")
 }
 
-// Supporting files of a loaded skill, from its view or from its support folders
+// supportingFiles returns relative paths of supporting files for a loaded skill.
 func supportingFiles(view Result, dir string) []string {
 	var out []string
 	if linked, ok := view["linked_files"].(map[string][]string); ok {
@@ -261,7 +260,7 @@ func supportingFiles(view Result, dir string) []string {
 	return out
 }
 
-// Order of a support folder, unknown ones after
+// supportIndex returns the sort order for a support directory name.
 func supportIndex(name string) int {
 	if i := slices.Index(supportDirs, name); i >= 0 {
 		return i
@@ -269,8 +268,7 @@ func supportIndex(name string) int {
 	return len(supportDirs)
 }
 
-// The message that loads one skill: the note, its content, its folder and the Python its scripts run on, its values, its setup and what
-// it needs that is missing, its files, the user's instruction
+// message formats the complete prompt block for a loaded skill, including environment notes, config values, and supporting files.
 func (s *Scope) message(ctx context.Context, l loaded, note, instruction, runtime string) string {
 	python := l.view.Text("python")
 	content := s.preprocess(ctx, l.view.Text("content"), l.dir, python)
@@ -320,7 +318,7 @@ func (s *Scope) message(ctx context.Context, l loaded, note, instruction, runtim
 	return strings.Join(parts, "\n")
 }
 
-// What the message says of a skill's setup, none when nothing needs saying
+// setupNote returns any required setup or skipped-setup note from a skill view.
 func setupNote(view Result) string {
 	if skipped, _ := view["setup_skipped"].(bool); skipped {
 		return setupSkipped
@@ -331,23 +329,23 @@ func setupNote(view Result) string {
 	return ""
 }
 
-// Counts a use of the skill, then makes its message
+// block records skill usage and builds its formatted prompt message.
 func (s *Scope) block(ctx context.Context, l loaded, note, instruction, runtime string) string {
 	s.Used(ctx, l.name)
 	return s.message(ctx, l, note, instruction, runtime)
 }
 
-// Options of a load of several skills
+// blockOptions configures batch skill loading.
 type blockOptions struct {
 	label    func(id string) string
 	disabled map[string]bool
-	// Whether a disabled skill counts as missing rather than disabled
+	// Treat disabled skills as missing instead of disabled.
 	disabledMissing bool
-	// Skills loaded already, counted as loaded without a block
+	// Skills already loaded, counted toward Loaded without emitting duplicate blocks.
 	already map[string]bool
 }
 
-// Loads each identifier once: the names loaded, those missing, those disabled, and the messages
+// blocks loads each unique identifier once and returns loaded names, missing/disabled lists, and formatted blocks.
 func (s *Scope) blocks(ctx context.Context, ids []string, load func(id string) (loaded, bool), note func(name string) string, opts blockOptions) ([]string, []string, []string, []string) {
 	var names, missing, disabled, out []string
 	seen := map[string]bool{}
@@ -386,7 +384,7 @@ func (s *Scope) blocks(ctx context.Context, ids []string, load func(id string) (
 	return names, missing, disabled, out
 }
 
-// Header of a message loading several skills together
+// scaffold builds the header message for a multi-skill bundle or stacked invocation.
 func scaffold(subject string, names, lead, missing, disabled []string, extra, instruction string) string {
 	out := []string{fmt.Sprintf("[IMPORTANT: The user has invoked the %s, loading %d skills together. Treat every skill below as active guidance for this turn.]", subject, len(names)), ""}
 	out = append(out, lead...)
@@ -406,15 +404,14 @@ func scaffold(subject string, names, lead, missing, disabled []string, extra, in
 	return strings.Join(out, "\n")
 }
 
-// What a slash line that loads skills turns into: the message the model is sent, the skills it loaded and those it could not
+// Invocation holds the formatted prompt message and skill lists from a slash command.
 type Invocation struct {
 	Message string
 	Loaded  []string
 	Missing []string
 }
 
-// The message a slash line loading skills becomes: one skill's command with an instruction, up to five stacked, or a bundle; false
-// when the line names none
+// Invoke expands a slash command line into a skill invocation, stacked skill group, or bundle; returns false if unmatched.
 func (s *Scope) Invoke(ctx context.Context, line string, taken Taken) (Invocation, bool, error) {
 	command, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
 	name, ok := strings.CutPrefix(command, "/")
@@ -461,14 +458,13 @@ func (s *Scope) Invoke(ctx context.Context, line string, taken Taken) (Invocatio
 	}
 	l, ok := s.load(ctx, commands[key].Identifier)
 	if !ok {
-		return Invocation{}, false, fmt.Errorf("The skill of /%s could not be loaded.", key)
+		return Invocation{}, false, fmt.Errorf("Failed to load skill for /%s.", key)
 	}
 	note := fmt.Sprintf("[IMPORTANT: The user has invoked the \"%s\" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]", l.name)
 	return Invocation{Message: s.block(ctx, l, note, rest, ""), Loaded: []string{l.name}}, true, nil
 }
 
-// Skills the session starts with, by -s: their messages for the system prompt, the names loaded and the identifiers missing, a
-// disabled skill counted as missing
+// Preload formats system prompt blocks for skills passed via -s, returning the combined text, loaded names, and missing identifiers.
 func (s *Scope) Preload(ctx context.Context, identifiers []string, already map[string]bool) (string, []string, []string) {
 	ids := make([]string, len(identifiers))
 	for i, id := range identifiers {
@@ -480,7 +476,7 @@ func (s *Scope) Preload(ctx context.Context, identifiers []string, already map[s
 	return strings.Join(parts, "\n\n"), names, missing
 }
 
-// Names of skills.auto_load, each once
+// autoLoad returns deduplicated skill names from skills.auto_load.
 func (s *Scope) autoLoad() []string {
 	var out []string
 	for _, name := range s.Config.GetStringSlice(skillsconfig.AutoLoad) {
@@ -491,7 +487,7 @@ func (s *Scope) autoLoad() []string {
 	return out
 }
 
-// Skills of skills.auto_load as messages for the system prompt, the names loaded and those missing or disabled
+// AutoLoaded formats system prompt blocks for skills configured in skills.auto_load.
 func (s *Scope) AutoLoaded(ctx context.Context) (string, []string, []string) {
 	auto := s.autoLoad()
 	if len(auto) == 0 {
@@ -503,8 +499,7 @@ func (s *Scope) AutoLoaded(ctx context.Context) (string, []string, []string) {
 	return strings.Join(parts, "\n\n"), names, missing
 }
 
-// A message that loads skills as the user typed it: the slash command and its instruction joined by the separator. false for any other
-// text. A session's title and transcript show this in place of the message
+// Describe formats a skill-loading message back into its original slash command and instruction for session titles and transcripts.
 func Describe(content, separator string) (string, bool) {
 	if strings.HasPrefix(content, autoLoadPrefix) {
 		return describeAutoLoaded(content)
@@ -534,7 +529,7 @@ func Describe(content, separator string) (string, bool) {
 	return "", false
 }
 
-// The user's instruction of a message that loads skills, the text itself for any other message. false for one with no instruction
+// Instruction extracts the user instruction from a skill invocation message, or returns content unchanged for plain messages.
 func Instruction(content string) (string, bool) {
 	if !strings.HasPrefix(content, invokedPrefix) {
 		return content, true
@@ -548,7 +543,7 @@ func Instruction(content string) (string, bool) {
 	return "", false
 }
 
-// Text after a marker up to a stop, stripped. false when the marker is not there or the span is blank
+// between extracts the trimmed substring between marker and stop.
 func between(content, marker, stop string, last bool) (string, bool) {
 	at := strings.Index(content, marker)
 	if last {
@@ -562,7 +557,7 @@ func between(content, marker, stop string, last bool) (string, bool) {
 	return span, span != ""
 }
 
-// What the user typed after the last skill an auto loaded message carries, the bare slash name without it
+// describeAutoLoaded extracts the user message following the last auto-loaded skill block.
 func describeAutoLoaded(content string) (string, bool) {
 	name := ""
 	if m := autoLoadName.FindStringSubmatch(content); m != nil {
@@ -602,7 +597,7 @@ func describeAutoLoaded(content string) (string, bool) {
 	return bare()
 }
 
-// The prompt /learn sends: learn a skill from what the user names, the workflow just done when they name nothing
+// Learn builds the prompt sent by /learn for the given request or the default workflow.
 func Learn(request string, width int) string {
 	request = strings.TrimSpace(request)
 	if request == "" {
@@ -611,7 +606,7 @@ func Learn(request string, width int) string {
 	return "[/learn] The user wants you to learn a reusable skill from the request below, and save it.\n\nTHE REQUEST:\n" + request + "\n\n" + learnBody(width)
 }
 
-// Slash commands of the skills and the bundles of the scope by key, a skill's winning over a bundle's of the same key
+// Slash returns all skill and bundle slash commands, letting skills take precedence over bundles.
 func (s *Scope) Slash(taken Taken) (map[string]Command, error) {
 	commands := s.Commands(taken)
 	bundles, err := s.Bundles()
@@ -626,14 +621,14 @@ func (s *Scope) Slash(taken Taken) (map[string]Command, error) {
 	return commands, nil
 }
 
-// What a reload of the skills changed among the slash commands
+// Reloaded summarizes slash command additions and removals after a skill reload.
 type Reloaded struct {
 	Added, Removed []Command
-	// Slash commands of skills and bundles now
+	// Total number of active skill and bundle slash commands.
 	Total int
 }
 
-// Scans the skills again and says which slash commands came and went
+// Reload clears skill caches and returns the slash command diff.
 func (s *Scope) Reload(taken Taken) (Reloaded, error) {
 	before, err := s.Slash(taken)
 	if err != nil {

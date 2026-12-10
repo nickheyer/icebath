@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Keeps what the provider's answer to a call of the session says as it opens, whatever its status, so a refused, stopped or retried answer
-// counts too: the rate limits it states, in its headers or as the provider reports them otherwise, and a hit of the provider's response
-// cache. A parse that finds no limits keeps the last known ones
+// opened records rate limits and response cache hit status from the initial stream response headers.
 func (a *Agent) opened(r *run, route provider.Route, event provider.StreamEvent) {
 	limits := event.Limits
 	if limits == nil && len(event.Header) > 0 {
@@ -41,14 +39,14 @@ func (a *Agent) opened(r *run, route provider.Route, event provider.StreamEvent)
 	}
 }
 
-// Readies the session for a call about to go out, whose answer is not told yet
+// unheard resets the stream-opened flag before a new provider request.
 func (a *Agent) unheard(r *run) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.opened = false
 }
 
-// Whether the answer to the call in flight was told as it opened, so its headers are not read a second time once the call ends
+// heard reports whether stream headers were already processed for the active call.
 func (a *Agent) heard(r *run) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

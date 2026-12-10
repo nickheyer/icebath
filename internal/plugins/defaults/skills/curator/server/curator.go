@@ -1,5 +1,5 @@
-// The skill curator of every profile: idle skills marked stale and archived, old archived ones deleted, and skills that overlap merged by a
-// model when the profile lets it. Each run is kept with what it did, and the change log of the skills puts it back when asked
+// Package server implements the skill curator for each profile: marking idle skills stale, archiving unused skills, deleting expired
+// archives, and merging overlapping skills with a model when enabled. Runs are recorded and reversible via the skill change log.
 package server
 
 import (
@@ -36,63 +36,63 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Source of the runs of the merge pass
+// Source is the runner source name for curator merge passes.
 const Source = "curator"
 
-// How often the curator looks whether a run is due for each profile this icebath schedules
+// How often the curator checks if a run is due for each profile.
 const tick = 30 * time.Minute
 
-// Most model calls of the merge pass, which works through every cluster of skills
+// Maximum model steps for a merge pass.
 const mergeSteps = 400
 
-// How often the merge pass is looked at for the changes it made
+// How often the merge pass polls the skill change log.
 const follow = 2 * time.Second
 
-// Longest a change of a profile's curator state waits for another process holding it
+// Timeout for acquiring a profile's curator state lock.
 const stateWait = 10 * time.Second
 
-// Longest the start of a run or an undo waits for a look at whether a run goes on to let go of the run lock
+// Timeout for acquiring the per-profile run lock.
 const lockWait = time.Second
 
-// Longest a stop of a profile waits for its run going on in this icebath to end
+// Timeout when stopping an active curator run for a profile.
 const stopWait = 30 * time.Second
 
-// Runs kept in each profile's history
+// Maximum number of runs retained in each profile's history.
 const kept = 30
 
-// A skill merged into another
+// Merge records a skill absorbed into another skill.
 type Merge struct {
 	From string `json:"from"`
 	Into string `json:"into"`
 }
 
-// One run of the curator and what it did
+// Run records a single curator execution and its actions.
 type Run struct {
 	ID      string    `json:"id"`
 	Started time.Time `json:"started"`
 	Ended   time.Time `json:"ended"`
-	// Said what it would do, changing nothing
+	// Preview reports planned changes without modifying skills.
 	Preview bool `json:"preview,omitempty"`
-	// Skills marked stale, used again, archived and deleted from the archive
+	// Lifecycle transitions applied during the run.
 	Stale    []string `json:"stale,omitempty"`
 	Revived  []string `json:"revived,omitempty"`
 	Archived []string `json:"archived,omitempty"`
 	Deleted  []string `json:"deleted,omitempty"`
-	// What the merge pass did: skills merged into others, skills it made and skills it changed
+	// Changes performed by the merge pass.
 	Merges  []Merge  `json:"merges,omitempty"`
 	Created []string `json:"created,omitempty"`
 	Changed []string `json:"changed,omitempty"`
-	// What the merge pass said at the end, empty when it did not run
+	// Final summary from the merge pass, or empty if it did not run.
 	Words string `json:"words,omitempty"`
-	// Why the run or its merge pass failed, empty when it did not
+	// Failure reason if the run or merge pass failed.
 	Failure string `json:"failure,omitempty"`
-	// Everything it did was put back
+	// Undone indicates all changes from the run were reverted.
 	Undone bool `json:"undone,omitempty"`
-	// Snapshot of the skills taken before it changed them, empty for a run that changed nothing or took none
+	// Pre-run snapshot ID, or empty if none was taken.
 	Snapshot string `json:"snapshot,omitempty"`
 }
 
-// One line of what the run did
+// Summary returns a one-line description of the run.
 func (r Run) Summary() string {
 	verb := func(done, would string) string {
 		if r.Preview {
@@ -119,23 +119,23 @@ func (r Run) Summary() string {
 	case r.Failure != "":
 		return strs.Sentence(r.Failure)
 	case r.Preview && r.Words != "":
-		return "Nothing to mark or archive. The merge pass said what it would merge."
+		return "Nothing to mark or archive. The merge pass reported planned merges."
 	}
-	return "Nothing to tidy."
+	return "Nothing to clean up."
 }
 
-// What the curator keeps of a profile between runs, in curator/state.json of its folder
+// state stores per-profile curator metadata in <profile>/curator/state.json.
 type state struct {
 	Paused  bool      `json:"paused,omitempty"`
 	LastRun time.Time `json:"last_run,omitzero"`
 	Runs    int       `json:"runs,omitempty"`
-	// First look of the curator at the profile, which starts the clock of the first run
+	// Timestamp when the curator first inspected the profile, starting the initial interval.
 	Since time.Time `json:"since,omitzero"`
-	// Runs newest last
+	// Run history ordered oldest to newest.
 	History []Run `json:"history,omitempty"`
 }
 
-// When the clock of the next run started: the last run, or before any run the curator's first look at the profile. Zero before both
+// clock returns the reference time for scheduling the next run, or zero if never inspected.
 func (s state) clock() time.Time {
 	if s.LastRun.IsZero() {
 		return s.Since
@@ -143,10 +143,10 @@ func (s state) clock() time.Time {
 	return s.LastRun
 }
 
-// Something a run tells as it goes: a step it took, or what it does now
+// Event represents a progress line or status update emitted during a run.
 type Event struct {
 	Line, Status string
-	// How the line reads, plain when unspecified
+	// Display tone for the line; defaults to plain when unspecified.
 	Tone curatorv1.Tone
 }
 
@@ -154,14 +154,14 @@ var (
 	ErrRunning = errors.New("The curator is already running for this profile.")
 	ErrIdle    = errors.New("The curator is not running for this profile.")
 	ErrNoRun   = errors.New("That run is no longer in the history.")
-	// Why a run stopped before its end: the user stopped it, or the profile's folder moved or went
+	// Reasons a run stopped early: user cancellation or profile relocation/deletion.
 	errStopped = errors.New("You stopped the curator.")
-	errMoved   = errors.New("The profile's folder moved or went, so the curator stopped.")
-	// The profile is no longer there, so nothing of it is written where its folder was
-	errGone = errors.New("The profile no longer exists, so the curator's work was not saved.")
+	errMoved   = errors.New("The profile folder was moved or deleted, so the curator stopped.")
+	// Returned when the profile no longer exists to prevent recreating its folder.
+	errGone = errors.New("The profile no longer exists, so curator work was not saved.")
 )
 
-// The curator of every profile, its merge pass a run of the runner host on the model its helper task names
+// Curator manages skill maintenance across profiles, dispatching merge passes via the runner host.
 type Curator struct {
 	config    *config.Config
 	skills    *skills.Registry
@@ -171,11 +171,11 @@ type Curator struct {
 	providers *provider.Registry
 
 	mu sync.Mutex
-	// Runs going on in this icebath, by profile
+	// Active runs in this process, keyed by profile.
 	going map[string]*going
 }
 
-// A run going on in this icebath: what stops it, saying why, and what closes once it returned
+// going tracks an active run's cancellation function and completion signal.
 type going struct {
 	stop func(cause error)
 	done chan struct{}
@@ -185,24 +185,23 @@ func (*Curator) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "Skill curator"}}
 }
 
-// The curator as a service of this icebath
+// Service returns the runner service descriptor for the curator.
 func (c *Curator) Service() runner.Service {
-	return runner.Service{Name: "curator", Title: "Curator", About: "Tidies the skills in this icebath's profiles when a run is due",
+	return runner.Service{Name: "curator", Title: "Curator", About: "Cleans up skills in scheduled profiles when a run is due",
 		Claims: true}
 }
 
-// Looks every so often while the service runs whether a run is due for each profile this icebath schedules, and starts it
+// Start periodically checks scheduled profiles and begins due curator runs.
 func (c *Curator) Start(ctx context.Context, host *runner.Runner) error {
 	return runner.Every(ctx, func() time.Duration { return tick }, func(ctx context.Context) error {
 		names, err := profile.Names(c.config)
 		if err != nil {
-			log.Debug().Err(err).Msg("the curator could not list the profiles")
+			log.Debug().Err(err).Msg("curator: failed to list profiles")
 			return nil
 		}
 		now := time.Now()
 		for _, name := range names {
-			// Only a profile whose schedules this icebath holds and no stop of icebath holds, found without making a folder for a name that
-			// has none
+			// Skip profiles not scheduled by this host without creating folders.
 			if !host.Starts(name) {
 				continue
 			}
@@ -211,15 +210,14 @@ func (c *Curator) Start(ctx context.Context, host *runner.Runner) error {
 				continue
 			}
 			if err := c.Begin(cfg, false, nil, nil); err != nil && !errors.Is(err, ErrRunning) {
-				log.Warn().Str("profile", name).Err(err).Msg("a curator run did not start")
+				log.Warn().Str("profile", name).Err(err).Msg("curator run failed to start")
 			}
 		}
 		return nil
 	})
 }
 
-// Stops the run of the profile going on in this icebath before the profile's folder moves or goes, and waits for it to end, so nothing of
-// it is written once the folder moved
+// Stop cancels any active run for the named profile and waits for it to exit before profile changes proceed.
 func (c *Curator) Stop(name string) error {
 	c.mu.Lock()
 	g := c.going[name]
@@ -232,17 +230,17 @@ func (c *Curator) Stop(name string) error {
 	case <-g.done:
 		return nil
 	case <-time.After(stopWait):
-		return errors.New("The curator's run on the profile did not stop in time.")
+		return errors.New("The curator run for this profile did not stop in time.")
 	}
 }
 
-// Why the profile's folder can't move or go now: a run of its curator goes on in this icebath or another. Empty when none does
+// Holds returns a reason if an active curator run blocks moving or deleting the profile.
 func (c *Curator) Holds(name string) string {
 	cfg, err := c.config.Of(name)
 	if err != nil || !c.running(cfg) {
 		return ""
 	}
-	return "The curator is tidying the profile's skills. Stop it in Curator, or wait for it to end."
+	return "The curator is updating this profile's skills. Stop it in Curator or wait for it to finish."
 }
 
 func (c *Curator) scope(cfg *config.Config) *skills.Scope { return c.skills.Scope(cfg, "") }
@@ -253,7 +251,7 @@ func folder(cfg *config.Config) string {
 
 func statePath(cfg *config.Config) string { return filepath.Join(folder(cfg), "state.json") }
 
-// Lock a run holds for its whole length, which every icebath of the profile tries before it runs
+// runLock returns the per-profile lock file path acquired for the duration of a run.
 func runLock(cfg *config.Config) string { return filepath.Join(folder(cfg), "run.lock") }
 
 func (c *Curator) read(cfg *config.Config) state {
@@ -264,8 +262,7 @@ func (c *Curator) read(cfg *config.Config) state {
 	return st
 }
 
-// Changes the state of the profile with its file locked, saving what the change makes. A profile another icebath moved or deleted is let
-// go, so nothing of it is written again where its folder was
+// change updates and persists the profile's curator state under a file lock, skipping deleted profiles.
 func (c *Curator) change(cfg *config.Config, fn func(st *state)) error {
 	if !cfg.Exists(cfg.Profile()) {
 		return errGone
@@ -288,7 +285,7 @@ func (c *Curator) change(cfg *config.Config, fn func(st *state)) error {
 	return fsx.Replace(file, data, 0o600)
 }
 
-// Whether a run of the profile goes on in this icebath or another: its run lock is held
+// running reports whether a curator run is active for the profile in this or another process.
 func (c *Curator) running(cfg *config.Config) bool {
 	c.mu.Lock()
 	_, own := c.going[cfg.Profile()]
@@ -296,7 +293,7 @@ func (c *Curator) running(cfg *config.Config) bool {
 	if own {
 		return true
 	}
-	// A profile no run ever locked has no lock file, and the look makes none
+	// Avoid creating a lock file if no run has acquired a lock.
 	lock := runLock(cfg)
 	if !fsx.IsFile(lock) {
 		return false
@@ -311,8 +308,7 @@ func (c *Curator) running(cfg *config.Config) bool {
 	return !free
 }
 
-// Takes the run lock of the profile, waiting a moment for a look at whether a run goes on to let go of it: ErrRunning while a run of the
-// profile goes on in this icebath or another
+// hold acquires the per-profile run lock, returning ErrRunning if a run is already active.
 func (c *Curator) hold(cfg *config.Config) (func(), error) {
 	c.mu.Lock()
 	_, own := c.going[cfg.Profile()]
@@ -325,19 +321,18 @@ func (c *Curator) hold(cfg *config.Config) (func(), error) {
 		return nil, ErrRunning
 	}
 	if err != nil {
-		return nil, fmt.Errorf("The curator could not take its lock in the profile's folder: %w", err)
+		return nil, fmt.Errorf("could not acquire curator lock in profile folder: %w", err)
 	}
 	return release, nil
 }
 
-// Pauses the curator's own runs of the profile, or lets them go on
+// Pause pauses or resumes automatic curator runs for the profile.
 func (c *Curator) Pause(cfg *config.Config, paused bool) error {
 	return c.change(cfg, func(st *state) { st.Paused = paused })
 }
 
-// Whether a run of the profile is due: on, not paused, not running, its interval past and the user away long enough, which only the
-// sessions a user works in tell, never those runs start such as scheduled jobs and the curator's own. And the computer on the wall
-// where On battery holds upkeep
+// due reports whether an automatic run should start for the profile: enabled, not paused or running, past interval and idle delay
+// (excluding scheduled and curator sessions), and permitted by power policy.
 func (c *Curator) due(ctx context.Context, cfg *config.Config, now time.Time) bool {
 	if !cfg.GetBool(curatorconfig.Enabled) {
 		return false
@@ -346,15 +341,14 @@ func (c *Curator) due(ctx context.Context, cfg *config.Config, now time.Time) bo
 	if st.Paused || c.running(cfg) {
 		return false
 	}
-	// The first look at a profile starts the clock and runs nothing, so a new profile is first tidied one interval later, never on the tick
-	// the curator first sees it
+	// Record the initial inspection time without running so new profiles wait one full interval.
 	if st.clock().IsZero() {
 		if err := c.change(cfg, func(fresh *state) {
 			if fresh.clock().IsZero() {
 				fresh.Since = now
 			}
 		}); err != nil {
-			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("the curator could not start the clock of the profile")
+			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: failed to record initial inspection time")
 		}
 		return false
 	}
@@ -377,14 +371,12 @@ func (c *Curator) due(ctx context.Context, cfg *config.Config, now time.Time) bo
 	if len(recent) > 0 && now.Sub(recent[0].GetUpdated().AsTime()) < cfg.GetDuration(curatorconfig.Idle) {
 		return false
 	}
-	// A run calls models through every cluster of skills, so it waits for the wall as On battery says of upkeep
+	// Skip maintenance if running on battery when upkeep is restricted.
 	return !power.Held(cfg, power.Upkeep, "The curator run for "+cfg.Profile())
 }
 
-// Starts a run of the profile in the background, or a preview that changes nothing: emit hears each step as it goes and ended the run once
-// it is over, when given, answering whether its end reached someone. With nobody to hear its end, the user on the profile is told what it
-// did. The run keeps to the profile it began on, even when the one in use changes while it goes on. ErrRunning when a run of the profile
-// goes on in this icebath or another
+// Begin starts a curator run (or preview) for the profile in the background. emit receives progress events; ended is called on completion
+// and returns true if handled. Unhandled completions notify the user.
 func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ended func(Run, error) bool) error {
 	cfg, err := cfg.Of(cfg.Profile())
 	if err != nil {
@@ -409,7 +401,7 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	c.mu.Unlock()
 	host.Go(name, func(context.Context) {
 		run, err := c.run(ctx, cfg, preview, emit)
-		// A run stopped by icebath, the user or a profile move does not need a notification
+		// Skip notifications for runs stopped by icebath, the user, or a profile move.
 		interrupted := ctx.Err() != nil
 		c.mu.Lock()
 		if c.going[name] == g {
@@ -429,29 +421,28 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	return nil
 }
 
-// Tells the user on the profile what a run nobody watched did, when it changed something or failed
+// tell notifies the user about an unattended run that modified skills or failed.
 func (c *Curator) tell(cfg *config.Config, run Run) {
 	done := run.done()
 	switch {
 	case run.Preview || done == 0 && run.Failure == "":
 		return
 	case done == 0:
-		c.runner.Host().Tell(cfg, "The curator ran while you were away and ran into a problem. "+strs.Full(run.Failure))
+		c.runner.Host().Tell(cfg, "The curator ran while you were away and encountered an error. "+strs.Full(run.Failure))
 	default:
-		text := "The curator tidied your skills while you were away. " + run.Summary()
+		text := "The curator cleaned up your skills while you were away. " + run.Summary()
 		if run.Failure != "" {
 			text += " " + strs.Full(run.Failure)
 		}
-		text += " Runs in /curator shows what it did"
+		text += " Check Runs in /curator to see what changed"
 		if cfg.GetBool(skillsconfig.Ledger) {
-			text += " and puts it back"
+			text += " or revert changes"
 		}
 		c.runner.Host().Tell(cfg, text+".")
 	}
 }
 
-// Stops the run of the profile going on in this icebath, or the merge pass of one going on in another, whose run then ends: what came of it
-// as a user reads it, ErrIdle when no run goes on
+// Halt stops an active run in this process or cancels a remote merge pass, returning a status message or ErrIdle.
 func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	name := cfg.Profile()
 	c.mu.Lock()
@@ -459,7 +450,7 @@ func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	c.mu.Unlock()
 	if g != nil {
 		g.stop(errStopped)
-		return "The curator is stopping. Its changes so far are saved in Runs.", nil
+		return "The curator is stopping. Changes made so far are saved in Runs.", nil
 	}
 	host := c.runner.Host()
 	asked := 0
@@ -470,14 +461,14 @@ func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	}
 	switch {
 	case asked > 0:
-		return "The curator is stopping in the icebath running it. Its changes so far are saved in Runs.", nil
+		return "The curator is stopping in the process running it. Changes made so far are saved in Runs.", nil
 	case c.running(cfg):
-		return "", errors.New("Another icebath is checking the profile's skills, which takes only a moment.")
+		return "", errors.New("Another icebath process is currently checking the profile's skills.")
 	}
 	return "", ErrIdle
 }
 
-// Why the run stopped before its end, as a user reads it
+// stopped returns a user-facing cancellation reason for ctx.
 func stopped(ctx context.Context) string {
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause.Error()
@@ -485,26 +476,25 @@ func stopped(ctx context.Context) string {
 	return "icebath stopped, so the curator stopped."
 }
 
-// One run with the lock held: a snapshot of the skills first where the profile backs them up, then idle skills marked and archived, old
-// archived ones deleted, then the merge pass when the profile lets a model merge skills. Kept in the history with its snapshot, which goes
-// when the run changed nothing
+// run executes a full curator pass under the run lock: optional snapshot, lifecycle transitions, optional merge pass, and history
+// persistence.
 func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emit func(Event)) (Run, error) {
 	scope := c.scope(cfg)
 	run := Run{ID: strs.Random(6), Started: time.Now().UTC(), Preview: preview}
 	if c.before(cfg, scope, &run, emit) {
-		emit(Event{Status: "Looking at how each skill was used..."})
+		emit(Event{Status: "Checking skill usage..."})
 		needed := c.needs(ctx, cfg, scope)
 		switch err := c.transitions(ctx, cfg, scope, needed, &run, emit); {
 		case ctx.Err() != nil:
 			run.Failure = stopped(ctx)
 		case err != nil:
-			run.Failure = "The skills could not be read. " + strs.Sentence(err.Error())
+			run.Failure = "Failed to read skills. " + strs.Sentence(err.Error())
 		}
 		if run.Failure == "" && cfg.GetBool(curatorconfig.Consolidate) {
 			if candidates := c.candidates(scope, needed); len(candidates) > 1 {
 				c.merge(ctx, cfg, scope, &run, candidates, emit)
 			} else {
-				emit(Event{Line: "Fewer than two skills may be merged, so the merge pass did not run."})
+				emit(Event{Line: "Fewer than two merge candidates found. Skipping the merge pass."})
 			}
 		}
 	} else {
@@ -521,9 +511,8 @@ func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emi
 	return run, err
 }
 
-// Skills something else loads by name, which the curator never archives or merges: those the system prompt points at, those of the
-// profile's bundles, those every session loads and those its scheduled jobs load. Names are kept lower cased, as given and by their last
-// part, the way a job finds its skills
+// needs tracks skill names (full and basename, lowercased) referenced by prompts, bundles, auto-load settings, or scheduled jobs so the
+// curator skips them.
 type needs map[string]bool
 
 func (n needs) of(entry skills.Entry) bool {
@@ -551,7 +540,7 @@ func (c *Curator) needs(ctx context.Context, cfg *config.Config, scope *skills.S
 	if scheduler, err := c.runner.Host().Scheduler(); err == nil {
 		jobs, err := scheduler.Jobs(ctx, cfg)
 		if err != nil {
-			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("the curator could not read the scheduled jobs")
+			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("curator: failed to read scheduled jobs")
 		}
 		for _, job := range jobs {
 			add(job.Skills...)
@@ -560,8 +549,7 @@ func (c *Curator) needs(ctx context.Context, cfg *config.Config, scope *skills.S
 	return out
 }
 
-// Whether the curator tends the skill, and whether it is bundled: it tends one it may manage that the agent wrote or the user adopted,
-// and a bundled one it may archive. The origins answer for every skill of one pass over them
+// tends reports whether the curator manages a skill (agent-created, user-adopted, or bundled) and whether it is bundled.
 func tends(origins *skills.Origins, name, dir string, record *skills.Record) (tended, bundled bool) {
 	if ok, err := origins.Eligible(name, dir); err != nil || !ok {
 		return false, false
@@ -573,7 +561,7 @@ func tends(origins *skills.Origins, name, dir string, record *skills.Record) (te
 	return bundled || record.Managed(), bundled
 }
 
-// Each skill of the profile once, by its name
+// present returns each unique loadable skill entry for the profile.
 func present(scope *skills.Scope) []skills.Entry {
 	seen := map[string]bool{}
 	var out []skills.Entry
@@ -586,9 +574,8 @@ func present(scope *skills.Scope) []skills.Entry {
 	return out
 }
 
-// Marks the skills it tends idle past the stale age stale, archives those idle past the archive age and makes those used again active,
-// then deletes archived ones past their time. Pinned and locked skills and those something else loads are left as they are, and a skill
-// with no record yet starts its clock now
+// transitions marks idle skills stale, archives expired skills, revives recently used stale skills, and purges expired archives, skipping
+// pinned, locked, and referenced skills.
 func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *skills.Scope, needed needs, run *Run, emit func(Event)) error {
 	usage, err := scope.Usage()
 	if err != nil {
@@ -607,8 +594,7 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 	staleAfter, archiveAfter := cfg.GetDuration(curatorconfig.StaleAfter), cfg.GetDuration(curatorconfig.ArchiveAfter)
 	entries := present(scope)
 	slices.SortFunc(entries, func(a, b skills.Entry) int { return cmp.Compare(a.Name, b.Name) })
-	// Where the skills come from is read once for the pass, and again after each archive, which moves a folder and may change the
-	// suppressed list
+	// Refresh origins after each archive since moving folders alters the suppression list.
 	origins := scope.Origins()
 	for _, entry := range entries {
 		if ctx.Err() != nil {
@@ -633,8 +619,7 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 		if record.Pinned || record.Locked || record.State == skills.StateArchived {
 			continue
 		}
-		// A built-in skill never used, read or changed and never seen starts its clock now, a stale mark taken off, rather than being judged
-		// by when its record was made, as alpha's curator does
+		// Unseen bundled skills with no activity start their stale timer now rather than using record creation time.
 		if bundled && record.UseCount == 0 && record.Activity() == "" && record.FirstSeenAt == "" {
 			if !run.Preview {
 				if err := scope.Reanchor(ctx, name); err != nil {
@@ -674,7 +659,7 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 				}
 			}
 			run.Revived = append(run.Revived, name)
-			emit(Event{Line: name + " is in use again."})
+			emit(Event{Line: name + " is active again."})
 		}
 	}
 	ttl := cfg.GetDuration(curatorconfig.ArchiveTTL)
@@ -701,7 +686,7 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 	return nil
 }
 
-// When the skill was last used, viewed or changed, otherwise when it was first seen or made
+// since returns the last activity timestamp for a skill, falling back to first-seen or creation time.
 func since(record *skills.Record) time.Time {
 	for _, stamp := range []string{record.Activity(), record.FirstSeenAt, record.CreatedAt} {
 		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
@@ -711,8 +696,7 @@ func since(record *skills.Record) time.Time {
 	return time.Now()
 }
 
-// Lines of the skills the merge pass may work on, with how they were used: those the agent wrote or the user adopted, never bundled,
-// disabled, pinned, locked or archived ones, nor those something else loads
+// candidates formats eligible skills for the merge pass, excluding bundled, disabled, pinned, locked, archived, and referenced skills.
 func (c *Curator) candidates(scope *skills.Scope, needed needs) []string {
 	usage, err := scope.Usage()
 	if err != nil {
@@ -741,25 +725,22 @@ func (c *Curator) candidates(scope *skills.Scope, needed needs) []string {
 	return lines
 }
 
-// What the merge pass runs on, as the settings of its helper task name it: a provider of the profile, a model and a reasoning effort, the
-// profile's own for each it leaves empty. And its speed, normal where it names none
+// route stores the provider, model, reasoning effort, and speed configured for the merge pass.
 type route struct {
 	provider, model, effort, speed string
 }
 
-// The route of the merge pass, and the line telling when its helper task names a provider the profile no longer has, which gives way to the
-// profile's own
+// route resolves the model configuration for the merge pass and returns a warning if the configured helper provider is missing.
 func (c *Curator) route(cfg *config.Config) (route, string) {
 	held := auxiliary.Held(cfg, c.providers, curatorconfig.Task)
 	if held.Missing != "" {
-		return route{effort: held.Effort, speed: held.Speed}, "The curator's helper model is set to " + held.Missing + ", which this " +
-			"profile no longer has, so the merge pass runs on the profile's own model."
+		return route{effort: held.Effort, speed: held.Speed}, "The curator's helper model is set to " + held.Missing + ", which is " +
+			"unavailable in this profile, so the merge pass will use the profile's default model."
 	}
 	return route{provider: held.Provider, model: held.Model, effort: held.Effort, speed: held.Speed}, ""
 }
 
-// Runs the merge pass as a run of the runner host, with the skill tools alone and the guards of a review on them, in a session no list of
-// sessions shows and deleted once it ended, following the change log as it goes so each merge is told when it lands
+// merge dispatches the merge pass to the runner host in a hidden, temporary session with restricted skill tools and streams logged changes.
 func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.Scope, run *Run, candidates []string, emit func(Event)) {
 	host := c.runner.Host()
 	on, note := c.route(cfg)
@@ -773,7 +754,7 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 		text = previewPrompt + "\n\n" + rules + "\n\n" + previewEnd
 		allowed = slices.DeleteFunc(allowed, func(name string) bool { return name == skills.ManageTool })
 	}
-	text += "\n\nSkills you may merge or archive, with how they were used:\n" + strings.Join(candidates, "\n")
+	text += "\n\nSkills you may merge or archive, with usage details:\n" + strings.Join(candidates, "\n")
 	disabled := cfg.GetStringSlice(toolsconfig.Disabled)
 	for _, def := range c.tools.Tools() {
 		if !slices.Contains(allowed, def.Name) && !slices.Contains(disabled, def.Name) {
@@ -781,15 +762,15 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 		}
 	}
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: run.ID, Title: "Skill curator", Text: text,
-		Display: "Merging skills that overlap", Provider: on.provider, Model: on.model, Effort: on.effort, Speed: on.speed,
+		Display: "Merging overlapping skills", Provider: on.provider, Model: on.model, Effort: on.effort, Speed: on.speed,
 		Settings: map[string]any{toolsconfig.Disabled: disabled}, Unattended: true, Hidden: true, Steps: mergeSteps,
 		Scope: func(ctx context.Context) context.Context { return skills.As(skills.Review(ctx), skills.ActorCurator) }}
 	began := time.Now()
 	ended := make(chan *runner.Run, 1)
-	emit(Event{Status: "Merging skills that overlap..."})
+	emit(Event{Status: "Merging overlapping skills..."})
 	_, err := host.Dispatch(ctx, request, func(finished *runner.Run) { ended <- finished })
 	if err != nil {
-		run.Failure = "The merge pass did not start. " + strs.Sentence(err.Error())
+		run.Failure = "Failed to start merge pass. " + strs.Sentence(err.Error())
 		emit(Event{Line: run.Failure, Tone: curatorv1.Tone_TONE_BAD})
 		return
 	}
@@ -811,7 +792,7 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 				if store, err := c.sessions.Of(cfg); err == nil {
 					if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
 						log.Debug().Str("profile", cfg.Profile()).Str("session", session).Err(err).
-							Msg("A merge pass's session was not deleted")
+							Msg("failed to delete temporary merge pass session")
 					}
 				}
 			}
@@ -821,12 +802,12 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 			host.CancelOf(cfg.Profile(), Source, run.ID, stopped(ctx))
 		case <-ticker.C:
 			c.collect(scope, began, run, seen, emit)
-			emit(Event{Status: "Merging skills that overlap, " + strs.Rounded(time.Since(began)) + " so far..."})
+			emit(Event{Status: "Merging overlapping skills, " + strs.Rounded(time.Since(began)) + " elapsed..."})
 		}
 	}
 }
 
-// Takes the changes the curator logged since the merge pass began into the run, telling each one new
+// collect scans the skill change log for curator actions since began and emits events for new entries.
 func (c *Curator) collect(scope *skills.Scope, began time.Time, run *Run, seen map[string]bool, emit func(Event)) {
 	entries, err := scope.Entries("", -1)
 	if err != nil {
@@ -848,7 +829,7 @@ func (c *Curator) collect(scope *skills.Scope, began time.Time, run *Run, seen m
 			emit(Event{Line: "Merged " + entry.Skill + " into " + into + ".", Tone: curatorv1.Tone_TONE_GOOD})
 		case "create":
 			run.Created = append(run.Created, entry.Skill)
-			emit(Event{Line: "Made " + entry.Skill + "."})
+			emit(Event{Line: "Created " + entry.Skill + "."})
 		case "patch", "edit", "write_file", "remove_file":
 			if !slices.Contains(run.Changed, entry.Skill) {
 				run.Changed = append(run.Changed, entry.Skill)
@@ -858,7 +839,7 @@ func (c *Curator) collect(scope *skills.Scope, began time.Time, run *Run, seen m
 	}
 }
 
-// State of the curator of the profile, with its runs newest first
+// State returns the current curator status and run history (newest first) for the profile.
 func (c *Curator) State(cfg *config.Config) (paused, running bool, last time.Time, runs int, history []Run) {
 	st := c.read(cfg)
 	history = slices.Clone(st.History)
@@ -866,8 +847,7 @@ func (c *Curator) State(cfg *config.Config) (paused, running bool, last time.Tim
 	return st.Paused, c.running(cfg), st.LastRun, st.Runs, history
 }
 
-// When the next run of the profile is due once the user is away: one interval after its last run, or before any run one interval after
-// the curator first looked at it. Zero before the curator's first look
+// Next returns when the next automatic run is due (one interval after the last run or initial inspection), or zero before inspection.
 func (c *Curator) Next(cfg *config.Config) time.Time {
 	start := c.read(cfg).clock()
 	if start.IsZero() {
@@ -876,8 +856,7 @@ func (c *Curator) Next(cfg *config.Config) time.Time {
 	return start.Add(cfg.GetDuration(curatorconfig.Every))
 }
 
-// Puts back every change the run made, newest first, through the change log, each logged as a change of the user's. Answers what came
-// of it
+// Undo reverts every change made by the specified run through the skill change log, recording each revert as a user action.
 func (c *Curator) Undo(ctx context.Context, cfg *config.Config, id string) (string, error) {
 	release, err := c.hold(cfg)
 	if err != nil {
@@ -892,11 +871,11 @@ func (c *Curator) Undo(ctx context.Context, cfg *config.Config, id string) (stri
 	run := st.History[at]
 	switch {
 	case run.Preview:
-		return "", errors.New("A preview changed nothing, so there is nothing to put back.")
+		return "", errors.New("A preview run makes no changes to undo.")
 	case run.Undone:
-		return "", errors.New("That run was put back already.")
+		return "", errors.New("That run was already undone.")
 	case !cfg.GetBool(skillsconfig.Ledger):
-		return "", errors.New("Changes to skills are not recorded, so the run can't be undone. Turn on History in the Skills options.")
+		return "", errors.New("Skill change history is disabled, so this run cannot be undone. Enable History in Skills settings.")
 	}
 	scope := c.scope(cfg)
 	entries, err := scope.Entries("", -1)
@@ -953,9 +932,9 @@ func (c *Curator) Undo(ctx context.Context, cfg *config.Config, id string) (stri
 	}); err != nil {
 		return "", err
 	}
-	message := "Put back " + strs.Count(restored, "change") + " of the run."
+	message := "Reverted " + strs.Count(restored, "change") + " from the run."
 	if len(failed) > 0 {
-		message += " These could not be put back: " + strs.And(strs.Unique(failed)) + "."
+		message += " Could not revert: " + strs.And(strs.Unique(failed)) + "."
 	}
 	return message, nil
 }

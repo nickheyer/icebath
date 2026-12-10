@@ -14,13 +14,13 @@ const (
 	Debug            = Key + ".debug"
 )
 
-// Helper tasks the tools run on
+// Auxiliary task names used by vision tools.
 const (
 	Task      = auxiliaryconfig.Vision
 	VideoTask = "video"
 )
 
-// Settings the vision task keeps below its key
+// Setting keys nested under the vision auxiliary task.
 const (
 	DownloadTimeout = "download_timeout"
 	Temperature     = auxiliaryconfig.Temperature

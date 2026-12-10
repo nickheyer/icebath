@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// A PEM shaped key of lines 64 character base64 body lines, deterministic and no real key, and its body lines
+// pemKey builds a synthetic deterministic PEM block with 64-character base64 body lines.
 func pemKey(label, kind string, lines int) (string, []string) {
 	var blob []byte
 	for i := range lines {
@@ -28,12 +28,12 @@ func pemKey(label, kind string, lines int) (string, []string) {
 		body
 }
 
-// Whether the text holds any of the lines
+// holdsAny reports whether text contains any of the given lines.
 func holdsAny(text string, lines []string) bool {
 	return slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(text, line) })
 }
 
-// A whole PEM block masks, whatever surrounds it
+// Complete PEM blocks are masked while preserving surrounding lines.
 func TestWholeKeyBlockMasks(t *testing.T) {
 	key, body := pemKey("rsa", "RSA PRIVATE KEY", 25)
 	got := keyBlocks("before\n" + key + "\nafter")
@@ -42,14 +42,13 @@ func TestWholeKeyBlockMasks(t *testing.T) {
 	}
 }
 
-// The key pass alone and every shape pass in force, which runs it first, as the cases of a partial print are pinned through both
+// Test both keyBlocks directly and Shapes in Force mode to verify pass ordering.
 var keyPasses = map[string]func(string) string{
 	"keyBlocks": keyBlocks,
 	"Shapes":    func(text string) string { return Shapes(text, Mode{Force: true}) },
 }
 
-// A print of the head or the tail of a key file masks the body next to its lone armor line, and the armor line becomes the mark; a public
-// key's body and a hex digest after a lone BEGIN line keep
+// Head or tail prints of a private key mask adjacent body lines, while public keys and hex digests remain intact.
 func TestPartialKeyPrintMasksTheBody(t *testing.T) {
 	key, body := pemKey("ssh", "OPENSSH PRIVATE KEY", 6)
 	lines := strings.Split(key, "\n")
@@ -67,13 +66,13 @@ func TestPartialKeyPrintMasksTheBody(t *testing.T) {
 			t.Errorf("%s changed a public key's body: %q", name, got)
 		}
 		if got := pass(lines[0] + "\n" + digest + "\n"); !strings.Contains(got, digest) {
-			t.Errorf("%s masked a hex digest after a BEGIN line: %q", name, got)
+			t.Errorf("%s masked hex digest after BEGIN line: %q", name, got)
 		}
 	}
 }
 
-// A key whose body ends on a short line, QFBgc= or a bare ==, masks it with the run in a tail and a head print; a print with no body run
-// keeps, and a status line after a head print is output, kept. The partial key pass alone and every shape pass in force give the same
+// Short trailing PEM lines (e.g., QFBgc= or ==) are masked with the body,
+// while unpaired headers without body lines and trailing status lines are preserved.
 func TestPartialKeyShortLastLine(t *testing.T) {
 	key, body := pemKey("ssh", "OPENSSH PRIVATE KEY", 6)
 	passes := map[string]func(string) string{"partialKeys": partialKeys, "Shapes": keyPasses["Shapes"]}
@@ -85,7 +84,7 @@ func TestPartialKeyShortLastLine(t *testing.T) {
 				got := pass(strings.Join(shown, "\n") + "\n")
 				for _, line := range strings.Split(got, "\n") {
 					if slices.Contains(body, line) || line == trailer {
-						t.Errorf("%s kept %q of %q", name, line, got)
+						t.Errorf("%s leaked %q in %q", name, line, got)
 					}
 				}
 			}
@@ -104,7 +103,7 @@ func TestPartialKeyShortLastLine(t *testing.T) {
 	}
 }
 
-// A body line that holds a token prefix does not end the run, as every shape pass runs the key pass before the token passes
+// Body lines starting with a token prefix do not interrupt partial key masking because keyBlocks runs before prefixPass.
 func TestPartialKeyBodyWithATokenPrefix(t *testing.T) {
 	key, _ := pemKey("ssh", "OPENSSH PRIVATE KEY", 6)
 	lines := strings.Split(key, "\n")
@@ -112,12 +111,12 @@ func TestPartialKeyBodyWithATokenPrefix(t *testing.T) {
 	got := Shapes(strings.Join(lines[len(lines)-5:], "\n")+"\n", Mode{Force: true})
 	for _, line := range lines[1 : len(lines)-1] {
 		if strings.Contains(got, line[8:16]) {
-			t.Errorf("a body line showed through: %q", got)
+			t.Errorf("body line leaked in %q", got)
 		}
 	}
 }
 
-// PGP, PuTTY, age and base64 PEM keys mask on every surface: every shape pass in force, the egress scrub and a command's output
+// PGP, PuTTY, age, and base64 PEM keys are masked across Shapes, Egress, and Command.
 func TestKeyFormatsMaskOnEverySurface(t *testing.T) {
 	surfaces := func(text, command string) map[string]string {
 		return map[string]string{
@@ -148,7 +147,7 @@ func TestKeyFormatsMaskOnEverySurface(t *testing.T) {
 	}
 }
 
-// Lines end in CRLF in a key a Windows tool printed, and the run still masks with its carriage returns
+// Partial PEM keys with CRLF line endings mask properly.
 func TestPartialKeyWithCarriageReturns(t *testing.T) {
 	key, body := pemKey("crlf", "EC PRIVATE KEY", 3)
 	lines := strings.Split(key, "\n")
@@ -158,7 +157,7 @@ func TestPartialKeyWithCarriageReturns(t *testing.T) {
 	}
 }
 
-// PGP, PuTTY and age keys mask; PuTTY keeps its Private-Lines header and line ending, in a file read's gutter and in JSON escaped text too
+// PGP, PuTTY, and age keys mask while preserving PuTTY headers, line endings, gutters, and JSON escaping.
 func TestNonPEMKeysMask(t *testing.T) {
 	for material, body := range map[string]string{
 		"-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF4kMaterialAAAABBBBCCCCDDDD\n-----END PGP PRIVATE KEY BLOCK-----":    "lQOYBF4kMaterialAAAABBBBCCCCDDDD",
@@ -177,11 +176,11 @@ func TestNonPEMKeysMask(t *testing.T) {
 		t.Errorf("keyBlocks(%q) = %q, not %q", ppk, got, want)
 	}
 	if got := keyBlocks("x-Private-Lines: 1\nAAAAB3NzaC1yc2ElQOYBF4kMaterialAAAABBBB\n"); strings.Contains(got, keyMark) {
-		t.Errorf("a header glued to a word masked: %q", got)
+		t.Errorf("word-prefixed Private-Lines header was masked: %q", got)
 	}
 }
 
-// A base64 PEM private key masks in JSON, YAML and a command line; base64 of anything else keeps
+// Base64-encoded PEM private keys mask in JSON, YAML, and CLI commands, while public keys stay intact.
 func TestBase64PEMKeyMasks(t *testing.T) {
 	blob := "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcEFJQkFBS0NBUUVB" + "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="
 	for _, text := range []string{
@@ -193,12 +192,12 @@ func TestBase64PEMKeyMasks(t *testing.T) {
 	}
 	public := base64.StdEncoding.EncodeToString([]byte("-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA"))
 	if got := keyBlocks("cert: " + public); got != "cert: "+public {
-		t.Errorf("a base64 public key was masked: %q", got)
+		t.Errorf("base64 public key was masked: %q", got)
 	}
 }
 
-// The lenient decoder reads a blob as Python's does: padding a whole quad ends it, stray padding and bytes outside the alphabet are
-// skipped, and a blob one character past a quad is no base64
+// Lenient base64 decoder ends at quad-completing padding, skips stray padding/non-alphabet bytes,
+// and rejects lengths with 1 trailing character (mod 4 == 1).
 func TestPEMBlobDecoding(t *testing.T) {
 	header := base64.StdEncoding.EncodeToString([]byte("-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEI"))
 	for blob, want := range map[string]bool{

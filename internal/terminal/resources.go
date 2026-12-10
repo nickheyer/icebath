@@ -11,19 +11,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// What a container or cloud sandbox is given, as the profile's settings say
+// Resources configures CPU, memory, disk, and persistence for a container or cloud sandbox.
 type Resources struct {
 	// CPU cores
 	CPU float64
-	// Megabytes of memory and of disk
+	// Memory and disk limits in megabytes.
 	Memory, Disk int
-	// The sandbox's files are kept between sessions
+	// Persistent preserves sandbox files between sessions.
 	Persistent bool
 }
 
-// Resources of the profile's container and cloud sandboxes, or an error naming the setting that holds no number
+// SandboxResources returns the configured container or cloud sandbox resources, or an error if any numeric setting is invalid.
 func SandboxResources(cfg *config.Config) (Resources, error) {
-	// A size written that the settings can't take is refused, where the settings would read the default
+	// Reject invalid values instead of falling back to defaults.
 	if err := tools.Unusable(cfg, terminalconfig.ContainerCPU, terminalconfig.ContainerMemory,
 		terminalconfig.ContainerDisk); err != nil {
 		return Resources{}, err
@@ -44,8 +44,7 @@ func SandboxResources(cfg *config.Config) (Resources, error) {
 	return resources, nil
 }
 
-// Refusal of the setting under the key, which holds no number of the kind it takes: its value said as the settings write it, never with the
-// value of a variable it names, and which of the variables it names are not set
+// unnumbered returns a config error using the raw written value and listing any unset variables.
 func unnumbered(cfg *config.Config, key, title, takes string) error {
 	written := cfg.Written(key)
 	said := fmt.Sprintf("%s is set to %q, which is not %s.", title, cast.ToString(written), takes)

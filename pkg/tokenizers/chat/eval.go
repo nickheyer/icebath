@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The loop variable of a for statement
+// loopValue represents the Jinja `loop` variable inside a for block.
 type loopValue struct {
 	fields *Dict
 	again  func(iterable any) (any, error)
@@ -25,7 +25,7 @@ var (
 	errContinue = errors.New("continue")
 )
 
-// Runs a template's statements, writing what they print
+// renderer executes parsed template AST nodes and writes output to a stack of string builders.
 type renderer struct {
 	scopes  []map[string]any
 	out     []*strings.Builder
@@ -36,7 +36,7 @@ type renderer struct {
 
 func (r *renderer) write(s string) { r.out[len(r.out)-1].WriteString(s) }
 
-// Renders statements into a string of their own, as a set block or a call's caller captures them
+// capture executes nodes into a temporary buffer, used for set blocks and call blocks.
 func (r *renderer) capture(nodes []node) (string, error) {
 	r.out = append(r.out, &strings.Builder{})
 	err := r.run(nodes)
@@ -118,7 +118,7 @@ func (r *renderer) exec(n node) error {
 			case *Dict:
 				t.Set(s.attr.name, v)
 			default:
-				return fmt.Errorf("chat: %s is not a namespace, so %s can't be set on it", s.names[0], s.attr.name)
+				return fmt.Errorf("chat: cannot set attribute %s on non-namespace %s", s.attr.name, s.names[0])
 			}
 			return nil
 		}
@@ -186,7 +186,7 @@ func (r *renderer) exec(n node) error {
 	return nil
 }
 
-// Runs a for statement over the items, the loop variable telling where it stands, and for a recursive one how to run it again
+// loop executes a for statement over iterable, populating the loop context variable.
 func (r *renderer) loop(s forNode, iterable any, depth int) error {
 	items := iterate(iterable)
 	if s.filter != nil {
@@ -235,7 +235,7 @@ func (r *renderer) loop(s forNode, iterable any, depth int) error {
 		at := i
 		fields.Set("cycle", Callable(func(c *call) (any, error) {
 			if len(c.args) == 0 {
-				return nil, errors.New("chat: loop.cycle needs something to cycle through")
+				return nil, errors.New("chat: loop.cycle requires at least one argument")
 			}
 			return c.args[at%len(c.args)], nil
 		}))
@@ -267,7 +267,7 @@ func (r *renderer) loop(s forNode, iterable any, depth int) error {
 	return nil
 }
 
-// Binds a loop's item to its names, a tuple of names unpacking it
+// bind assigns item to target variable names, unpacking iterables when multiple targets are present.
 func (r *renderer) bind(targets []string, item any) error {
 	if len(targets) == 1 {
 		r.assign(targets[0], item)
@@ -283,7 +283,7 @@ func (r *renderer) bind(targets []string, item any) error {
 	return nil
 }
 
-// A macro as a callable: its parameters bound from the call, the scopes it was defined in seen through, caller given to it
+// macro returns a Callable closed over the lexical scopes where the macro was defined.
 func (r *renderer) macro(n string, params []param, body []node) Callable {
 	defined := slices.Clone(r.scopes)
 	return func(c *call) (any, error) {
@@ -322,7 +322,7 @@ func (r *renderer) macro(n string, params []param, body []node) Callable {
 			r.depth--
 		}()
 		if r.depth > 200 {
-			return nil, fmt.Errorf("chat: the macro %s calls itself too deep", n)
+			return nil, fmt.Errorf("chat: macro %s exceeded recursion limit", n)
 		}
 		return r.capture(body)
 	}
@@ -361,13 +361,13 @@ func (r *renderer) invoke(fn any, c *call) (any, error) {
 		return f(c)
 	case *loopValue:
 		if f.again == nil || len(c.args) != 1 {
-			return nil, errors.New("chat: loop() is only callable inside a recursive loop, with an iterable argument")
+			return nil, errors.New("chat: loop() is only callable with one iterable inside a recursive loop")
 		}
 		return f.again(c.args[0])
 	case Undefined:
 		return nil, fmt.Errorf("chat: %s is undefined", f.Name)
 	}
-	return nil, fmt.Errorf("chat: a %s is not callable", kind(fn))
+	return nil, fmt.Errorf("chat: %s is not callable", kind(fn))
 }
 
 func (r *renderer) eval(e expr) (any, error) {
@@ -482,7 +482,7 @@ func (r *renderer) eval(e expr) (any, error) {
 			case bool:
 				return -boolInt(n), nil
 			}
-			return nil, fmt.Errorf("chat: a %s has no negative", kind(v))
+			return nil, fmt.Errorf("chat: cannot negate %s", kind(v))
 		case "+":
 			return v, nil
 		}
@@ -511,7 +511,7 @@ func boolInt(b bool) int64 {
 	return 0
 }
 
-// The items of a value as a for statement walks them: a list's items, a dict's keys, a string's characters
+// iterate extracts elements from a List, Dict/Namespace keys, or string runes.
 func iterate(v any) []any {
 	switch x := v.(type) {
 	case *List:
@@ -530,7 +530,7 @@ func iterate(v any) []any {
 	return nil
 }
 
-// A number as a float, and whether the value is one
+// number converts numeric values (including bools) to float64.
 func number(v any) (float64, bool) {
 	switch n := v.(type) {
 	case int64:
@@ -563,7 +563,7 @@ func intOf(v any) int64 {
 	return 0
 }
 
-// Python's == of two values
+// equal implements Python == equality semantics.
 func equal(a, b any) bool {
 	if fa, ok := number(a); ok {
 		if fb, ok := number(b); ok {
@@ -607,7 +607,7 @@ func equal(a, b any) bool {
 	return a == b
 }
 
-// Python's ordering of two values: -1, 0 or 1
+// compare orders two values using Python comparison rules, returning -1, 0, or 1.
 func compare(a, b any) (int, error) {
 	if fa, ok := number(a); ok {
 		if fb, ok := number(b); ok {
@@ -635,7 +635,7 @@ func compare(a, b any) (int, error) {
 			return len(la.Items) - len(lb.Items), nil
 		}
 	}
-	return 0, fmt.Errorf("chat: a %s and a %s do not compare", kind(a), kind(b))
+	return 0, fmt.Errorf("chat: cannot compare %s and %s", kind(a), kind(b))
 }
 
 func contains(container, item any) (bool, error) {
@@ -643,7 +643,7 @@ func contains(container, item any) (bool, error) {
 	case string:
 		s, ok := item.(string)
 		if !ok {
-			return false, fmt.Errorf("chat: 'in <string>' needs a string, not a %s", kind(item))
+			return false, fmt.Errorf("chat: 'in <string>' requires a string, got %s", kind(item))
 		}
 		return strings.Contains(c, s), nil
 	case *List:
@@ -657,7 +657,7 @@ func contains(container, item any) (bool, error) {
 	case Undefined, nil:
 		return false, nil
 	}
-	return false, fmt.Errorf("chat: a %s does not support membership tests", kind(container))
+	return false, fmt.Errorf("chat: %s does not support membership tests", kind(container))
 }
 
 func (r *renderer) binary(x binary) (any, error) {
@@ -741,7 +741,7 @@ func arithmetic(op string, l, r any) (any, error) {
 	a, okA := number(l)
 	b, okB := number(r)
 	if !okA || !okB {
-		return nil, fmt.Errorf("chat: %s does not take a %s and a %s", op, kind(l), kind(r))
+		return nil, fmt.Errorf("chat: unsupported operand types for %s: %s and %s", op, kind(l), kind(r))
 	}
 	ints := isInt(l) && isInt(r)
 	switch op {
@@ -803,10 +803,10 @@ func arithmetic(op string, l, r any) (any, error) {
 		}
 		return math.Pow(a, b), nil
 	}
-	return nil, fmt.Errorf("chat: %s is not an operator", op)
+	return nil, fmt.Errorf("chat: unsupported operator %s", op)
 }
 
-// Python's printf-style formatting of a string with % and a value or tuple
+// printf implements Python '%' string formatting with a single value or tuple argument.
 func printf(format string, arg any) (any, error) {
 	var args []any
 	if l, ok := arg.(*List); ok && l.Tuple {
@@ -861,7 +861,7 @@ func printf(format string, arg any) (any, error) {
 	return b.String(), nil
 }
 
-// An index into a list or string, negative from its end
+// position resolves a potentially negative index against length n.
 func position(i int64, n int) (int, bool) {
 	if i < 0 {
 		i += int64(n)
@@ -906,12 +906,12 @@ func getitem(obj, key any) (any, error) {
 	case Undefined:
 		return nil, fmt.Errorf("chat: %s is undefined", o.Name)
 	case nil:
-		return nil, fmt.Errorf("chat: None has no item %s", repr(key))
+		return nil, fmt.Errorf("chat: cannot index None with %s", repr(key))
 	}
 	return Undefined{toString(key)}, nil
 }
 
-// An attribute as Jinja's getattr finds it: a method of the value first, then a dict's entry of that name
+// getattr resolves attribute n on obj, checking methods before dict keys.
 func getattr(obj any, n string) (any, error) {
 	switch o := obj.(type) {
 	case *Dict:
@@ -933,14 +933,14 @@ func getattr(obj any, n string) (any, error) {
 		}
 		return Undefined{n}, nil
 	case Undefined:
-		return nil, fmt.Errorf("chat: %s is undefined, so it has no %s", o.Name, n)
+		return nil, fmt.Errorf("chat: %s is undefined (missing attribute %s)", o.Name, n)
 	case nil:
-		return nil, fmt.Errorf("chat: None has no attribute %s", n)
+		return nil, fmt.Errorf("chat: cannot read attribute %s on None", n)
 	}
 	return method(obj, n)
 }
 
-// Python's slice of a list or string
+// sliceOf implements Python slicing on lists and strings.
 func sliceOf(obj, start, stop, step any) (any, error) {
 	var n int
 	var items []any
@@ -953,13 +953,13 @@ func sliceOf(obj, start, stop, step any) (any, error) {
 		runes, isString = []rune(o), true
 		n = len(runes)
 	default:
-		return nil, fmt.Errorf("chat: a %s is not sliced", kind(obj))
+		return nil, fmt.Errorf("chat: %s is not sliceable", kind(obj))
 	}
 	st := int64(1)
 	if step != nil {
 		st = intOf(step)
 		if st == 0 {
-			return nil, errors.New("chat: a slice step of zero")
+			return nil, errors.New("chat: slice step cannot be zero")
 		}
 	}
 	bound := func(v any, def int64) int64 {
@@ -1011,7 +1011,7 @@ func sliceOf(obj, start, stop, step any) (any, error) {
 	return out, nil
 }
 
-// A string of a value for filters and methods that take text, Undefined and None reading as nothing where Jinja reads them so
+// text converts v to a string for filters and methods, mapping Undefined to "".
 func text(v any) string {
 	if _, ok := v.(Undefined); ok {
 		return ""
@@ -1019,7 +1019,7 @@ func text(v any) string {
 	return toString(v)
 }
 
-// A method of a value, bound to it
+// method returns a bound Callable for method n on obj, or Undefined if absent.
 func method(obj any, n string) (any, error) {
 	switch o := obj.(type) {
 	case string:
@@ -1039,7 +1039,7 @@ func method(obj any, n string) (any, error) {
 	return Undefined{n}, nil
 }
 
-// An argument by place or name, the default when the call gives neither
+// arg returns positional argument i, keyword argument n, or def if neither is provided.
 func (c *call) arg(i int, n string, def any) any {
 	if i >= 0 && i < len(c.args) {
 		return c.args[i]
@@ -1060,7 +1060,7 @@ func stripChars(c *call) (string, bool) {
 	return text(v), true
 }
 
-// Python's str.split: on runs of whitespace with no separator, on each separator otherwise, at most maxsplit times from the left
+// pySplit implements Python's str.split behavior on whitespace or a delimiter up to maxsplit times.
 func pySplit(s string, sep any, limit int64) *List {
 	out := &List{}
 	if sep == nil {
@@ -1090,7 +1090,7 @@ func pySplit(s string, sep any, limit int64) *List {
 	return out
 }
 
-// Python's str.format: {} and {0} by place, {name} by name, {{ and }} as braces
+// pyFormat implements Python's str.format with positional ({}, {0}) and named ({name}) placeholders.
 func pyFormat(format string, c *call) (string, error) {
 	var b strings.Builder
 	auto := 0
@@ -1112,7 +1112,7 @@ func pyFormat(format string, c *call) (string, error) {
 		}
 		end := strings.IndexByte(format[i:], '}')
 		if end < 0 {
-			return "", errors.New("chat: a format string opens a field it never closes")
+			return "", errors.New("chat: unclosed '{' in format string")
 		}
 		field, _, _ := strings.Cut(format[i+1:i+end], ":")
 		var v any
@@ -1132,7 +1132,7 @@ func pyFormat(format string, c *call) (string, error) {
 	return b.String(), nil
 }
 
-// Methods of strings, lists and dicts, as Python has them
+// Built-in method tables for string, list, and dict values.
 var (
 	stringMethods = stringTable()
 	listMethods   = listTable()
@@ -1429,7 +1429,7 @@ func pad(s string, width int, how string) string {
 	return strings.Repeat(" ", left) + s + strings.Repeat(" ", gap-left)
 }
 
-// A dict's items as a list of (key, value) tuples
+// items returns a List of (key, value) 2-tuples for d.
 func items(d *Dict) *List {
 	out := &List{}
 	for _, k := range d.keys {

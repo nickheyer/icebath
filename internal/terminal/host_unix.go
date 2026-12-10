@@ -13,7 +13,7 @@ import (
 
 var productVersion = regexp.MustCompile(`<key>ProductVersion</key>\s*<string>([^<]*)</string>`)
 
-// Name of the system icebath runs on with its version: WSL, macOS with its version, otherwise the kernel and its release
+// Host returns the operating system and version (WSL, macOS version, or kernel release).
 func Host() string {
 	system, release := Kernel()
 	switch {
@@ -31,7 +31,7 @@ func Host() string {
 	return system + " (" + release + ")"
 }
 
-// Name and release of the kernel of this computer, empty when it can't be told
+// Kernel returns the host kernel name and release, or empty strings on failure.
 func Kernel() (system, release string) {
 	var name unix.Utsname
 	if unix.Uname(&name) != nil {
@@ -40,7 +40,7 @@ func Kernel() (system, release string) {
 	return unix.ByteSliceToString(name.Sysname[:]), unix.ByteSliceToString(name.Release[:])
 }
 
-// Whether icebath runs inside WSL
+// InWSL reports whether icebath is running inside Windows Subsystem for Linux.
 func InWSL() bool {
 	if os.Getenv("WSL_DISTRO_NAME") != "" {
 		return true

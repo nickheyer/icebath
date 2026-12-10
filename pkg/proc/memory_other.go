@@ -2,7 +2,7 @@
 
 package proc
 
-// Memory of this computer, which this system does not tell: false
+// ReadMemory is unsupported on this platform.
 func ReadMemory() (Memory, bool) {
 	return Memory{}, false
 }

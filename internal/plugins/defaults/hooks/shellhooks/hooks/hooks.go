@@ -1,6 +1,4 @@
-// Package hooks runs the user's shell hooks: commands the settings set on the agent's events, and those hook folders with a HOOK.yaml
-// declare, each handed the event as JSON on its standard input and answering with JSON on its standard output, run only once the user
-// allowed it. And posts the events the settings name to outbound webhooks
+// Package hooks executes configured shell hooks, hook folders, and outbound webhooks for agent events.
 package hooks
 
 import (
@@ -23,50 +21,48 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// What the shell hooks and outbound webhooks set on the hook points, for every profile
+// Registrant manages shell hooks, hook folders, and outbound webhooks across profiles.
 type Registrant struct {
-	// Package manager, whose Git Bash runs shell scripts on Windows
+	// Package manager providing Git Bash for shell scripts on Windows.
 	packages *packages.Packages
-	// Where commands run, whose environment of a profile's commands the hooks' commands get, the credentials the profile does not pass
-	// through left out, as a process that serves several profiles keeps one profile's keys from another's commands
+	// Terminal runner supplying profile-scoped environment variables without cross-profile credentials.
 	terminal *terminal.Terminal
 	mu       sync.Mutex
 	profiles map[string]*profile
-	// Posts of events waiting to be delivered
+	// Pending outbound webhook delivery queue.
 	outbound *queue
-	// Chat apps, which say where a session talks and who wrote there. nil where none are handed over
+	// Chat gateway registry used to look up session origin metadata, or nil if unset.
 	chats *gateway.Registry
-	// Last run and failure of every hook, kept for each profile
+	// Per-profile execution and failure history.
 	book *book
-	// Registry the hooks are set through, whose host says what fires each point
+	// Hook registry providing event point definitions and fire sites.
 	points *hooks.Registry
 }
 
-// What the registrant keeps of one profile
+// profile stores per-profile cached state for configured hooks, approvals, and warnings.
 type profile struct {
-	// Hooks of the events setting as last read, the setting they were read from, and whether it was read at all
+	// Cached parsed hook specs and config snapshot key.
 	read     string
 	specs    []Spec
 	complete bool
 	parsed   bool
-	// Targets of the outbound setting as last read, the setting they were read from, and whether it was read at all
+	// Cached outbound webhook targets and config snapshot key.
 	posted  string
 	targets []*Target
 	listed  bool
-	// Hooks wired now, in the order they were wired
+	// Currently registered hook specs in registration order.
 	wired []Spec
-	// Approvals a launch gave that the allowlist could not keep, held for the life of this process
+	// Launch-accepted hooks held in memory when the allowlist file is not writable.
 	launched map[pair]bool
-	// Approvals taken from the auto accept setting so far
+	// Hooks already recorded by auto-accept in this process.
 	accepted map[pair]bool
-	// Warnings given already
+	// Deduplicated warning messages already emitted.
 	warned map[string]bool
-	// Allowlist as last read
+	// Cached allowlist snapshot.
 	list *listed
-	// Hook folders as last read
+	// Cached hook folder scan snapshot.
 	found *scanned
-	// Digests of the hook folders a launch allowed that the allowlist could not keep, and of those the auto accept setting allowed so far,
-	// by folder
+	// Launch-accepted and auto-accepted folder digests held in memory, keyed by folder path.
 	held, taken map[string]string
 }
 
@@ -77,13 +73,13 @@ func Register(registry *hooks.Registry, manager *packages.Packages, commands *te
 	return r
 }
 
-// Whether nothing in this icebath fires the point, so a hook set on it never runs. false where no host says what fires the points
+// Unfired reports whether no component in icebath emits point, returning false if no hook host is registered.
 func (r *Registrant) Unfired(point string) bool {
 	host := r.points.Host()
 	return host != nil && len(host.Fired(point)) == 0
 }
 
-// Events of a hook folder that nothing in this icebath fires, by the names its HOOK.yaml gives them, so it never runs on them
+// Idle returns event names from f that are not emitted by any registered component.
 func (r *Registrant) Idle(f Folder) []string {
 	var out []string
 	for _, event := range f.Folder.Events {
@@ -94,7 +90,7 @@ func (r *Registrant) Idle(f Folder) []string {
 	return out
 }
 
-// Events of an outbound webhook that nothing in this icebath fires, so it never posts them
+// Unposted returns event names from target that are not emitted by any registered component.
 func (r *Registrant) Unposted(target *Target) []string {
 	var out []string
 	for _, event := range target.Events {
@@ -105,12 +101,12 @@ func (r *Registrant) Unposted(target *Target) []string {
 	return out
 }
 
-// Hands over the chat apps, which say where a session talks and who wrote there, as the events of hook folders tell them
+// Hears sets the chat gateway registry used to resolve session chat metadata for hook folders.
 func (r *Registrant) Hears(chats *gateway.Registry) {
 	r.chats = chats
 }
 
-// State of the profile, made the first time it is asked for, r.mu held
+// state returns the profile state for name, initializing it if needed. Caller must hold r.mu.
 func (r *Registrant) state(name string) *profile {
 	p := r.profiles[name]
 	if p == nil {
@@ -121,7 +117,7 @@ func (r *Registrant) state(name string) *profile {
 	return p
 }
 
-// Warns once of the text for the profile, repeats going to the debug log
+// warn logs text once at warn level per profile, logging subsequent repeats at debug level.
 func (r *Registrant) warn(name, text string) {
 	r.mu.Lock()
 	p := r.state(name)
@@ -135,7 +131,7 @@ func (r *Registrant) warn(name, text string) {
 	log.Warn().Msg(text)
 }
 
-// Hooks of the profile's events setting, read again only when the setting as written or what it reads as changed
+// configured returns the parsed hook specs for the profile, reparsing only when the raw or expanded config changes.
 func (r *Registrant) configured(cfg *config.Config) ([]Spec, bool) {
 	written := cfg.Written(shellconfig.Events)
 	raw := cfg.Expanded(written)
@@ -155,21 +151,19 @@ func (r *Registrant) configured(cfg *config.Config) ([]Spec, bool) {
 	return specs, complete
 }
 
-// Configured hooks of the profile, each warned about as it is read
+// Configured returns the configured shell hook specs for the profile.
 func (r *Registrant) Configured(cfg *config.Config) []Spec {
 	specs, _ := r.configured(cfg)
 	return specs
 }
 
-// Pairs the profile allowed: those of its allowlist and those a launch allowed that the allowlist could not keep. And whether the
-// allowlist could be read
+// allowed returns approved hook pairs combining the allowlist file and in-memory launch approvals, plus allowlist readability.
 func (r *Registrant) allowed(cfg *config.Config) (map[pair]bool, bool) {
 	listed, readable := r.allowlist(cfg)
 	return r.consented(cfg, listed), readable
 }
 
-// Pairs the profile allowed of those its allowlist holds: those, and those a launch allowed that the allowlist could not keep, each of
-// which the allowlist keeps now let go of
+// consented merges listed allowlist approvals with in-memory launch approvals, pruning launch entries now persisted on disk.
 func (r *Registrant) consented(cfg *config.Config, listed map[pair]bool) map[pair]bool {
 	allowed := maps.Clone(listed)
 	r.mu.Lock()
@@ -185,9 +179,8 @@ func (r *Registrant) consented(cfg *config.Config, listed map[pair]bool) map[pai
 	return allowed
 }
 
-// Callbacks of the hooks the profile allowed, of its hook folders that run and of its outbound webhooks. A hook's consent comes from the
-// allowlist, a launch's --accept-hooks or the auto accept setting. While the allowlist cannot be read or an entry of the events setting is
-// malformed, a hook wired before stays wired, so a mistake never disarms a guard
+// Hooks returns active hook callbacks for approved shell hooks, hook folders, and outbound webhooks. Previously registered hooks remain
+// active while the allowlist is unreadable or the events config has malformed entries so broken edits do not disarm guards.
 func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 	specs, complete := r.configured(cfg)
 	var wanted []Spec
@@ -202,7 +195,7 @@ func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 				r.autoAccept(cfg, spec)
 				wanted = append(wanted, spec)
 			default:
-				r.warn(cfg.Profile(), fmt.Sprintf("The shell hook for %s (%s) is not in %s, so it does not run. Approve it in /hooks, or turn on %s.",
+				r.warn(cfg.Profile(), fmt.Sprintf("Shell hook for %s (%s) is not in %s and will not run. Approve it in /hooks or enable %s.",
 					spec.Event, spec.Written, Allowlist(cfg), shellconfig.AutoAccept))
 			}
 		}
@@ -227,7 +220,7 @@ func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 	return append(out, r.posts(cfg)...)
 }
 
-// Lets go of the approvals a launch gave hooks the events setting no longer sets
+// forget drops in-memory launch approvals for hooks no longer present in specs.
 func (r *Registrant) forget(name string, specs []Spec) {
 	configured := map[pair]bool{}
 	for _, spec := range specs {
@@ -243,7 +236,7 @@ func (r *Registrant) forget(name string, specs []Spec) {
 	}
 }
 
-// Records the approval the auto accept setting gives a hook not yet on the allowlist, once
+// autoAccept records an allowlist entry once when auto-accept is enabled.
 func (r *Registrant) autoAccept(cfg *config.Config, spec Spec) {
 	r.mu.Lock()
 	p := r.state(cfg.Profile())
@@ -260,8 +253,7 @@ func (r *Registrant) autoAccept(cfg *config.Config, spec Spec) {
 	log.Info().Msgf("shell hook auto-approved via --accept-hooks / env / config: %s -> %s", spec.Event, spec.Written)
 }
 
-// Brings the profile's wired hooks in step with those wanted: new ones wired after those there, and with complete those no longer wanted
-// let go. Gives the hooks wired now
+// wire reconciles registered hooks with wanted, preserving order and dropping removed entries only when complete is true.
 func (r *Registrant) wire(name string, wanted []Spec, complete bool) []Spec {
 	r.mu.Lock()
 	p := r.state(name)
@@ -308,7 +300,7 @@ func (r *Registrant) wire(name string, wanted []Spec, complete bool) []Spec {
 	return kept
 }
 
-// Callback of a hook: for the tools its matcher names, its command run with the event and its answer handed back
+// callback builds the hook handler for spec, applying tool matcher filtering when applicable.
 func (r *Registrant) callback(cfg *config.Config, spec Spec) func(context.Context, hooks.Event) (*hooks.Result, error) {
 	point, _ := hooks.PointOf(spec.Event)
 	return func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
@@ -328,8 +320,8 @@ func (r *Registrant) callback(cfg *config.Config, spec Spec) func(context.Contex
 	}
 }
 
-// Takes consent for every hook the profile's events setting sets and every hook folder it reads, as a launch with --accept-hooks gives it:
-// each recorded on the allowlist, and held for the life of this process when the allowlist could not keep it
+// Accept approves all configured shell hooks and hook folders for the profile, keeping approvals in memory if the allowlist cannot be
+// saved.
 func (r *Registrant) Accept(_ context.Context, cfg *config.Config) error {
 	folded := r.acceptFolders(cfg)
 	specs, _ := r.configured(cfg)
@@ -363,17 +355,16 @@ func (r *Registrant) Accept(_ context.Context, cfg *config.Config) error {
 	return errors.Join(append(errs, folded)...)
 }
 
-// Allows one configured hook, named by its command as the settings write it, as a CLI prompt or the hooks screen does: the consent is of
-// that command and of what it runs now
+// Approve records allowlist approval for the configured hook matching event and command.
 func (r *Registrant) Approve(cfg *config.Config, event, command string) error {
 	spec, ok := r.Find(cfg, event, command)
 	if !ok {
-		return &Refusal{Message: "There is no hook " + command + " on " + title(event) + "."}
+		return &Refusal{Message: "Hook " + command + " was not found on " + title(event) + "."}
 	}
 	return r.record(cfg, spec.Event, spec.Written, spec.Command)
 }
 
-// Configured hook of the event whose command the settings write as the command given
+// Find returns the configured hook spec matching event and raw command string.
 func (r *Registrant) Find(cfg *config.Config, event, command string) (Spec, bool) {
 	for _, spec := range r.Configured(cfg) {
 		if spec.Event == event && spec.Written == command {
@@ -383,13 +374,13 @@ func (r *Registrant) Find(cfg *config.Config, event, command string) (Spec, bool
 	return Spec{}, false
 }
 
-// Waits a few seconds for the posts of events still queued, and keeps the runs of the hooks not kept yet, as icebath exits
+// Close flushes pending outbound webhook deliveries and unsaved hook run records.
 func (r *Registrant) Close() error {
 	r.outbound.flush(flushWait)
 	return r.book.close()
 }
 
-// A change to the hooks refused for what was asked
+// Refusal is returned when a requested hook or webhook configuration change is invalid.
 type Refusal struct{ Message string }
 
 func (e *Refusal) Error() string { return e.Message }

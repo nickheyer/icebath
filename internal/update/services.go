@@ -11,19 +11,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Longest a service manager may take to start a server again, and to answer that it will
+// Timeouts for service manager restart and query operations.
 const (
 	restartWait = 90 * time.Second
 	managerWait = 30 * time.Second
 )
 
-// Runs a program of the system, such as systemctl, for no profile. An error a user reads with what it said when it failed
+// system runs a system command with an empty stdin.
 func system(ctx context.Context, argv ...string) error {
 	return systemWith(ctx, "", argv...)
 }
 
-// Runs a program of the system with what goes on its stdin, such as the password sudo reads there. An error a user reads with what it
-// said when it failed
+// systemWith runs a system command with stdin input and returns a concise error on failure.
 func systemWith(ctx context.Context, stdin string, argv ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
@@ -40,8 +39,7 @@ func systemWith(ctx context.Context, stdin string, argv ...string) error {
 	return nil
 }
 
-// Waits until a process of the install runs the new program under the supervisor, as its record says. Whether one did before the wait
-// ran out or the context ended
+// cameBack polls until a supervised process runs built after since, or returns false on timeout.
 func cameBack(ctx context.Context, id string, sup install.Supervisor, built install.Build, since time.Time) bool {
 	deadline := time.Now().Add(restartWait)
 	for time.Now().Before(deadline) {
@@ -59,7 +57,7 @@ func cameBack(ctx context.Context, id string, sup install.Supervisor, built inst
 	return false
 }
 
-// The command a user runs to start the server again through its supervisor, for the words of a restart that failed
+// restartCommand returns the manual restart command for a supervisor.
 func restartCommand(sup install.Supervisor) string {
 	switch sup.Kind {
 	case install.Systemd:

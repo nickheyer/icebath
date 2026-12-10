@@ -28,13 +28,13 @@ const Screen = nemorelayconfig.Name
 
 const pageContext = "nemorelay"
 
-// How often the page reads the NeMo Relay status while it is shown, and how many runtime log lines the log view shows
+// refresh is the status polling interval; logged is the maximum log lines fetched.
 const (
 	refresh = 3 * time.Second
 	logged  = 200
 )
 
-// Warning shown on the page and in the question before the user turns NeMo Relay on
+// warning is shown before enabling NeMo Relay and on the status page.
 const warning = "NeMo Relay plugins can read and modify this profile's prompts, replies, and tool calls."
 
 var pageKeys = []keys.Action{
@@ -72,15 +72,15 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// NeMo Relay page for one profile, read again while it is shown
+// page renders NeMo Relay status for a single profile and polls for updates.
 type page struct {
 	kit     *tui.Kit
 	service nemorelayv1connect.NemoRelayServiceClient
-	// Profile shown on the page, or the profile in use when empty
+	// Target profile name, or empty to use the active profile.
 	profile string
 	hub     *cards.Hub
 	card    *cards.Page
-	// NeMo Relay status from the last good read, and the last read error
+	// Latest fetched status and read error.
 	standing *nemorelayv1.Standing
 	err      error
 	loaded   bool
@@ -114,18 +114,15 @@ func (p *page) open() tea.Cmd {
 	})
 	hub, cmd := p.kit.Show(Screen, p.card)
 	p.hub = hub
-	p.hub.Busy("Reading the NeMo Relay status...")
+	p.hub.Busy("Loading NeMo Relay status...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// Runtime phase labels
+// Runtime phase labels.
 var phases = map[string]string{"stopped": "Starts with the next message", "installing": "Installing", "starting": "Starting",
-	"running": "Running", "waiting": "Waiting to restart", "broken": "Can't start"}
+	"running": "Running", "waiting": "Waiting to restart", "broken": "Failed to start"}
 
-// Page lines at width w: whether NeMo Relay is on, the plugin access warning, its runtime and plugins as kit facts, its counts, recent
-// plugin events and recent failures, each a block. The restart notice comes last, so it appears and clears without moving anything above
-// it. The page is blank while the hub's foot shows the first read's spinner, and shows the kit's static failed text when no read has
-// succeeded
+// lines builds the NeMo Relay screen content blocks for width w.
 func (p *page) lines(w int) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -144,7 +141,7 @@ func (p *page) lines(w int) []string {
 	case s.GetPhase() == "running":
 		lines = append(lines, render.Good(t.Glyphs.Live+" On", t))
 	case s.GetPhase() == "broken":
-		lines = append(lines, render.Bad(t.Glyphs.Fail+" Enabled, but the runtime can't start", t))
+		lines = append(lines, render.Bad(t.Glyphs.Fail+" Enabled, but the runtime cannot start", t))
 	default:
 		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, "+strings.ToLower(phases[s.GetPhase()]), t))
 	}
@@ -166,15 +163,15 @@ func (p *page) lines(w int) []string {
 			case "loaded":
 				state = render.Good("loaded", t)
 			case "kept_off":
-				state = render.Dim("kept off here", t)
+				state = render.Dim("disabled here", t)
 			case "refused":
-				state = render.Bad("loaded although kept off, so NeMo Relay is not used", t)
+				state = render.Bad("loaded despite being disabled, so NeMo Relay is inactive", t)
 			case "failed":
 				state = render.Bad("failed: "+plugin.GetFailure(), t)
 			case "not_selected":
 				state = render.Dim("not selected", t)
 			default:
-				state = render.Dim("off in the file", t)
+				state = render.Dim("disabled in config", t)
 			}
 			name := plugin.GetName()
 			if plugin.GetDynamic() {
@@ -185,15 +182,15 @@ func (p *page) lines(w int) []string {
 	}
 	var restart []string
 	if s.GetRestartNeeded() {
-		restart = []string{render.Warm(t.Glyphs.Warn+" The plugins file or the disabled plugins changed since NeMo Relay started. Restart it "+
-			"to use them.", t)}
+		restart = []string{render.Warm(t.Glyphs.Warn+" The plugins file or disabled plugins changed since NeMo Relay started. Restart it "+
+			"to apply changes.", t)}
 	}
 	var counts []string
 	if c := s.GetCounts(); c != nil && c.GetStarts() > 0 {
-		// The counts run from icebath's start
+		// Counters reflect activity since icebath started.
 		counts = render.Facts([]render.Fact{{Label: "Tool calls", Value: strs.Number(float64(c.GetTools()))},
 			{Label: "Model requests", Value: strs.Number(float64(c.GetModels() + c.GetStreams()))},
-			{Label: "Refusals", Value: strs.Number(float64(c.GetRefusals()))}, {Label: "Calls without Relay", Value: strs.Number(float64(c.GetFallbacks()))},
+			{Label: "Refusals", Value: strs.Number(float64(c.GetRefusals()))}, {Label: "Bypassed calls", Value: strs.Number(float64(c.GetFallbacks()))},
 			{Label: "Exits", Value: strs.Number(float64(c.GetExits()))}}, w, t)
 	}
 	var seen []render.Fact
@@ -216,12 +213,11 @@ func (p *page) lines(w int) []string {
 		render.Section("Plugin events", render.Facts(seen, w, t), t), render.Section("Recent failures", render.Facts(wrong, w, t), t), restart)
 }
 
-// Labels for the runtime's Python install state
-var installed = map[string]string{"absent": "No, it installs when NeMo Relay is turned on", "current": "Yes, with icebath's pins", "outdated": "Yes, with older pins",
-	"broken": "Yes, and it no longer runs", "unsupported": "Can't be installed on this computer"}
+// Labels for the runtime's Python install state.
+var installed = map[string]string{"absent": "No (installs when enabled)", "current": "Yes (pinned version)", "outdated": "Yes (outdated pins)",
+	"broken": "Yes (broken)", "unsupported": "Unsupported on this platform"}
 
-// Reads the NeMo Relay status. A failed read raises its reason as a toast on the first read and on the first failure after a good read,
-// so the watch's reads do not repeat it
+// load fetches NeMo Relay status and shows an error toast only on initial or newly failing reads.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		got, err := p.service.Status(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
@@ -242,7 +238,7 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Reads the NeMo Relay status every three seconds while the page is shown
+// watch starts periodic status polling while the page remains visible.
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -267,13 +263,13 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Server stream of switch or install steps
+// stepping abstracts the Switch and Reinstall server streams.
 type stepping interface {
 	Receive() (*nemorelayv1.SwitchEvent, error)
 	Close() error
 }
 
-// Runs a stream of steps on a job page that shows each line on arrival. The job keeps running when the page is closed
+// steps displays streaming progress on a job page. The server operation continues if closed.
 func (p *page) steps(title string, open func() (stepping, error)) tea.Cmd {
 	return p.kit.Job(p.hub, title, func(out tui.Output) tui.Outcome {
 		stream, err := open()
@@ -297,13 +293,13 @@ func (p *page) steps(title string, open func() (stepping, error)) tea.Cmd {
 			}
 		})
 		if outcome.Err == nil && !ended {
-			outcome.Err = errors.New("NeMo Relay stopped answering before it said whether it worked.")
+			outcome.Err = errors.New("NeMo Relay stream ended without a completion status.")
 		}
 		return outcome
 	}, func() tea.Cmd { return p.load() })
 }
 
-// Turns NeMo Relay on or off, asking first: turning it on says what its plugins see and that its runtime is installed
+// toggle prompts for confirmation and enables or disables NeMo Relay.
 func (p *page) toggle(card *cards.Page) tea.Cmd {
 	if p.standing == nil || p.hub.Waiting() {
 		return nil
@@ -325,8 +321,7 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 	return nil
 }
 
-// Tells the screens that follow the NeMo Relay switch for the profile in use that it changed. The page skips this step for another
-// profile
+// changed notifies dependent screens when NeMo Relay is toggled for the active profile.
 func (p *page) changed(on bool) tea.Cmd {
 	if p.profile != "" {
 		return nil
@@ -338,9 +333,9 @@ func (p *page) changed(on bool) tea.Cmd {
 	return p.kit.Changed(nemorelayconfig.Enabled, value)
 }
 
-// Opens the plugins file in the user's editor, then saves what they leave once NeMo Relay reads it without an error
+// edit opens plugins.toml in the user's editor and saves validated changes.
 func (p *page) edit() tea.Cmd {
-	p.hub.Busy("Reading the plugins file...")
+	p.hub.Busy("Loading plugins file...")
 	return tui.Call(p.hub, func() (*nemorelayv1.PluginsResponse, error) {
 		return p.service.Plugins(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
 	}, func(got *nemorelayv1.PluginsResponse) tea.Cmd {
@@ -348,27 +343,27 @@ func (p *page) edit() tea.Cmd {
 		return tea.Batch(tui.EditText(p.kit.Env.Ctx, "plugins.toml", got.GetText(), func(edited string, err error) tea.Cmd {
 			switch {
 			case errors.Is(err, tui.ErrNoEditor):
-				return p.hub.Fail("No editor is set. Set EDITOR to the editor you use, or edit " + got.GetFile() + " directly.")
+				return p.hub.Fail("No editor configured. Set EDITOR or edit " + got.GetFile() + " directly.")
 			case err != nil:
 				return p.hub.Fail(lang.Reason(err))
 			case edited == got.GetText():
-				return p.hub.Done("The plugins file did not change.")
+				return p.hub.Done("No changes to plugins file.")
 			}
 			return p.save(edited)
 		}))
 	})
 }
 
-// Saves the plugins file once NeMo Relay reads it without an error, and reports the outcome with the NeMo Relay findings in a toast
+// save validates and persists edited plugins.toml content.
 func (p *page) save(text string) tea.Cmd {
-	p.hub.Busy("Saving the plugins file...")
+	p.hub.Busy("Saving plugins file...")
 	return tui.Call(p.hub, func() (*nemorelayv1.PluginsResponse, error) {
 		return p.service.Save(p.kit.Env.Ctx, &nemorelayv1.SaveRequest{Profile: p.profile, Text: text})
 	}, func(saved *nemorelayv1.PluginsResponse) tea.Cmd {
 		if !saved.GetSaved() {
-			return tea.Batch(p.hub.Fail(strings.TrimSpace("The plugins file was not saved. "+strs.Full(saved.GetFailure()))), p.load())
+			return tea.Batch(p.hub.Fail(strings.TrimSpace("Failed to save plugins file. "+strs.Full(saved.GetFailure()))), p.load())
 		}
-		said := "Saved the plugins file. The plugins use it from the next message."
+		said := "Saved plugins file. Changes take effect on the next message."
 		for _, diagnostic := range saved.GetDiagnostics() {
 			said += " " + strs.Capital(diagnostic.GetLevel()) + ": " + strs.Full(diagnostic.GetMessage())
 		}
@@ -376,13 +371,13 @@ func (p *page) save(text string) tea.Cmd {
 	})
 }
 
-// Turns a plugin from the plugins file off for the profile, or lets it run again
+// keep toggles per-profile plugin exclusions.
 func (p *page) keep() tea.Cmd {
 	var choices []tui.Choice
 	for _, plugin := range p.standing.GetPlugins() {
-		detail, verb := "Runs for this profile", "Disable"
+		detail, verb := "Enabled for this profile", "Disable"
 		if plugin.GetKeptOff() {
-			detail, verb = "Kept off for this profile", "Run again"
+			detail, verb = "Disabled for this profile", "Enable"
 		}
 		choices = append(choices, tui.Choice{ID: plugin.GetName(), Title: plugin.GetName(), Detail: detail, Verb: verb})
 	}
@@ -396,14 +391,14 @@ func (p *page) keep() tea.Cmd {
 		}, func(kept *nemorelayv1.StatusResponse) tea.Cmd {
 			p.standing = kept.GetStanding()
 			if off {
-				return p.hub.Done(choice.Title + " stays off. NeMo Relay starts again without it.")
+				return p.hub.Done(choice.Title + " disabled. NeMo Relay will restart without it.")
 			}
-			return p.hub.Done(choice.Title + " follows the plugins file again, and NeMo Relay restarts with it.")
+			return p.hub.Done(choice.Title + " enabled. NeMo Relay is restarting with it.")
 		})
 	})
 }
 
-// Starts the runtime again
+// restart restarts the NeMo Relay runtime.
 func (p *page) restart() tea.Cmd {
 	p.hub.Busy("Restarting NeMo Relay...")
 	return tui.Call(p.hub, func() (*nemorelayv1.StatusResponse, error) {
@@ -414,14 +409,14 @@ func (p *page) restart() tea.Cmd {
 	})
 }
 
-// Installs the runtime again from its pins, on a job page that shows each step
+// reinstall reinstalls the NeMo Relay Python runtime from pinned dependencies.
 func (p *page) reinstall() tea.Cmd {
-	return p.steps("Installing NeMo Relay again", func() (stepping, error) {
+	return p.steps("Reinstalling NeMo Relay", func() (stepping, error) {
 		return p.service.Reinstall(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
 	})
 }
 
-// Shows the end of the runtime log on its own job page
+// log displays recent NeMo Relay runtime logs.
 func (p *page) log() tea.Cmd {
 	return p.kit.Job(p.hub, "NeMo Relay log", func(out tui.Output) tui.Outcome {
 		got, err := p.service.Log(p.kit.Env.Ctx, &nemorelayv1.LogRequest{Profile: p.profile, Lines: logged})
@@ -441,7 +436,7 @@ func (p *page) log() tea.Cmd {
 	}, nil)
 }
 
-// Opens the NeMo Relay settings for the page profile
+// settings opens NeMo Relay configuration for the current profile.
 func (p *page) settings() tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, nemorelayconfig.Key)))
 }

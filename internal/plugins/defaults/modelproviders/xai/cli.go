@@ -12,7 +12,7 @@ func registerCli(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// The xAI sign-in auth add runs for xAI
+// SignIns returns the xAI OAuth sign-in flow.
 func (signins) SignIns() []credentials.SignIn {
 	return []credentials.SignIn{xaicredentials.SignIn}
 }

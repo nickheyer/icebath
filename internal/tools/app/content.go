@@ -11,13 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// contentOpen is the row limit for result content that shows unfolded. Longer content starts folded unless it has a picture
+// contentOpen is the row threshold above which result content starts collapsed unless it contains an image.
 const contentOpen = 12
 
-// Content lays out a tool result when icebath does not know the tool shape, for example a result from an MCP server tool or an extension
-// tool. It follows the MCP content types: a JSON text shows as an outline and any other text as lines, each image shows at its place in the
-// rows, audio and resources show their kind, format, size and location, and the structured content shows as an outline. A head above the
-// rows counts what came back
+// Content formats an unrecognized tool result (such as from an MCP server or extension) using MCP content blocks and structured content.
 func Content(result *mcp.CallToolResult, width int, look theme.Theme) *Shown {
 	c := &contents{width: width, look: look, shown: &Shown{}, tally: map[string]int{}}
 	for _, block := range result.Content {
@@ -34,14 +31,14 @@ func Content(result *mcp.CallToolResult, width int, look theme.Theme) *Shown {
 	case result.IsError:
 		lines := append(Text(c.said), c.others...)
 		if len(lines) == 0 {
-			lines = []string{"It failed without saying why."}
+			lines = []string{"Failed with no error message."}
 		}
 		shown.Head, shown.Rows, shown.Pictures = render.Bad(strs.Full(lines[0]), look), nil, nil
 		for _, line := range lines[1:] {
 			shown.Rows = append(shown.Rows, render.Dim(line, look))
 		}
 	case len(shown.Rows) == 0 && len(shown.Pictures) == 0:
-		shown.Head = render.Dim("Nothing came back", look)
+		shown.Head = render.Dim("No output", look)
 	case len(shown.Rows) == 1 && len(shown.Pictures) == 0:
 		shown.Head, shown.Rows = shown.Rows[0], nil
 	default:
@@ -55,16 +52,15 @@ func Content(result *mcp.CallToolResult, width int, look theme.Theme) *Shown {
 	return shown
 }
 
-// contents collects the rows, pictures and head counts for result content while Content reads its blocks
+// contents accumulates rows, images, and item counts while formatting MCP result blocks.
 type contents struct {
 	width int
 	look  theme.Theme
 	shown *Shown
-	// tally counts the things in the blocks by the noun that the head uses for them, and nouns lists those nouns in the order they first
-	// appear
+	// tally counts returned items by noun for the header summary (nouns preserves first-seen order).
 	tally map[string]int
 	nouns []string
-	// said is the text in an error result, and others has the rows for the other things in it
+	// said collects text from error results, and others collects non-text block summaries.
 	said   string
 	others []string
 }
@@ -73,14 +69,14 @@ func (c *contents) add(rows ...string) {
 	c.shown.Rows = append(c.shown.Rows, rows...)
 }
 
-// picture adds a picture at the current row position. A nil picture adds nothing
+// picture appends a non-nil image at the current row position.
 func (c *contents) picture(picture *Picture) {
 	if picture != nil {
 		c.shown.Pictures = append(c.shown.Pictures, picture)
 	}
 }
 
-// tallied adds n to the head count for noun
+// tallied increments the header count for noun by n.
 func (c *contents) tallied(noun string, n int) {
 	if n <= 0 {
 		return
@@ -91,7 +87,7 @@ func (c *contents) tallied(noun string, n int) {
 	c.tally[noun] += n
 }
 
-// Counts a structured value in the head: an object by its fields, a list by its items
+// count records a structured value's field, item, or value count for the header.
 func (c *contents) count(value any) {
 	switch v := value.(type) {
 	case map[string]any:
@@ -145,8 +141,7 @@ func (c *contents) block(block *mcp.ContentBlock) {
 	}
 }
 
-// text adds the rows for a text, or an outline when the text is JSON. A text from its own content block also counts in the head and in
-// the error text
+// text formats a text block into an outline when it contains JSON, or plain lines otherwise.
 func (c *contents) text(text string, counted bool) {
 	if strings.TrimSpace(text) == "" {
 		return
@@ -173,7 +168,7 @@ func (c *contents) text(text string, counted bool) {
 	}
 }
 
-// Row naming a piece of media: what it is, its format, its size and where it is
+// media formats a summary row for an image, audio, or resource block.
 func media(kind, mime string, size *int64, where string) string {
 	parts := []string{kind}
 	if _, format, ok := strings.Cut(mcp.BaseMime(mime), "/"); ok && format != "" {

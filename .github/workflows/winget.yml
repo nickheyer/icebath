@@ -1,7 +1,6 @@
 name: winget
 
-# Submits a stable release to the WinGet community repository: its manifests rendered from the release's own checksums and date, checked
-# against the WinGet schemas and against the release, and proposed to microsoft/winget-pkgs from the fork nickheyer/winget-pkgs
+# Renders, validates, and submits WinGet package manifests to microsoft/winget-pkgs.
 on:
   workflow_call:
     inputs:
@@ -15,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable release tag to submit, the latest release when empty
+        description: Stable release tag to submit (defaults to latest release)
         type: string
 
 permissions:
@@ -36,26 +35,26 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Resolve the release
+      - name: Resolve release
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           tag=${INPUT_TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
           [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-            || { echo "::error::$tag is no stable release tag vX.Y.Z, and only stable releases go to WinGet"; exit 1; }
+            || { echo "::error::$tag: expected stable vX.Y.Z tag for WinGet"; exit 1; }
           facts=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,publishedAt \
             -q '"\(.isDraft) \(.isPrerelease) \(.publishedAt)"')
           read -r draft prerelease published <<< "$facts"
           [ "$draft" = false ] && [ "$prerelease" = false ] \
-            || { echo "::error::$tag is a draft or a prerelease, and only published stable releases go to WinGet"; exit 1; }
+            || { echo "::error::$tag: draft or prerelease; WinGet requires published stable release"; exit 1; }
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "PUBLISHED=$published" >> "$GITHUB_ENV"
-      - name: Require a release run of the tag that succeeded
+      - name: Require successful release workflow run
         if: github.event_name == 'workflow_dispatch'
         run: |
           green=$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml -b "$TAG" --json conclusion \
             -q '[.[] | select(.conclusion == "success")] | length')
-          [ "$green" -ge 1 ] || { echo "::error::no release run of $TAG succeeded; run its failed jobs again first"; exit 1; }
+          [ "$green" -ge 1 ] || { echo "::error::$TAG: no successful release workflow run found; rerun failed jobs first"; exit 1; }
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
@@ -63,16 +62,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check the checksums of the release against their signature
+      - name: Verify release checksums
         run: |
           dir=$RUNNER_TEMP/release
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt -D "$dir" --clobber
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt.sig -D "$dir" --clobber \
-            || echo "The release $TAG carries no checksums.txt.sig."
+            || echo "Release $TAG missing checksums.txt.sig."
           RELEASE_TAG=$TAG RELEASE_PUBLISHED=$PUBLISHED RELEASE_DIR=$dir go run ./packaging/internal/checksums
-      - name: Render the manifests from the release
+      - name: Render WinGet manifests
         run: sh packaging/winget/render.sh "$TAG" "$RUNNER_TEMP/release/checksums.txt" "${PUBLISHED%%T*}" "$RUNNER_TEMP/winget"
-      - name: Check the manifests against the WinGet schemas and against the release
+      - name: Validate WinGet manifests
         run: |
           pipx install check-jsonschema
           sh packaging/winget/validate.sh "$RUNNER_TEMP/winget"
@@ -82,7 +81,7 @@ jobs:
           path: ${{ runner.temp }}/winget
           if-no-files-found: error
           overwrite: true
-      - name: Submit the manifests to microsoft/winget-pkgs
+      - name: Submit manifests PR to microsoft/winget-pkgs
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: sh packaging/winget/submit.sh "$RUNNER_TEMP/winget"

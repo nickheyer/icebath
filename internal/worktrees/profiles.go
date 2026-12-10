@@ -14,18 +14,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Trees as profiles are renamed: the record a profile keeps of its trees moves with its folder, so the trees of repositories inside the
-// folder are recorded, and linked by git, at where they lie now
+// Profiles updates worktree records and git worktree links when a profile directory is renamed.
 type Profiles struct {
 	Worktrees *Worktrees
 }
 
-// The record lies in the profile's folder, which goes with it
+// Delete is a no-op because the worktree record lives inside the deleted profile directory.
 func (Profiles) Delete(string) error {
 	return nil
 }
 
-// Path moved from the old folder into the new one, false for one outside the old folder
+// moved translates path from oldDir to newDir, returning false if path is outside oldDir.
 func moved(path, oldDir, newDir string) (string, bool) {
 	rel, err := filepath.Rel(oldDir, path)
 	if path == "" || err != nil || !filepath.IsLocal(rel) && rel != "." {
@@ -34,7 +33,7 @@ func moved(path, oldDir, newDir string) (string, bool) {
 	return filepath.Join(newDir, rel), true
 }
 
-// Records the trees that lay in the old folder at their places in the new one, and has git link each repository and its trees again there
+// Move rewrites recorded worktree paths inside old's profile directory to newDir and repairs git links.
 func (p Profiles) Move(old, renamed string) ([]string, error) {
 	cfg := p.Worktrees.config.In(renamed)
 	oldDir, newDir := p.Worktrees.config.ProfileDir(old), p.Worktrees.config.ProfileDir(renamed)

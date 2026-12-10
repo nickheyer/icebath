@@ -24,21 +24,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Files of a distribution: its manifest, the template of its .env, and what that template is kept as in the profile
+// Distribution manifest and .env template filenames.
 const (
 	ManifestFile = "distribution.yaml"
 	envTemplate  = ".env.template"
 	envExample   = ".env.EXAMPLE"
 )
 
-// Key of the least version of icebath a manifest asks for
+// Manifest key specifying the minimum required icebath version.
 const requiresKey = "icebath_requires"
 
-// What a distribution owns when its manifest names nothing, config.yaml kept on update unless forced
+// Default files owned by a distribution when distribution_owned is omitted; config.yaml is preserved on update unless forced.
 var distOwned = []string{"SOUL.md", "config.yaml", "mcp.json", "skills", "cron", ManifestFile}
 
-// Top entries a distribution never writes: what is the user's own, what this machine keeps of its runs and installs, and what no export
-// carries
+// Top-level profile entries reserved for user data and local runtime state, never overwritten by a distribution.
 var userOwned = func() map[string]bool {
 	out := map[string]bool{}
 	for _, name := range []string{"memories", "shell-output", "plans", "workspace", "home", "backups", "cache", "local", "installs", "tools",
@@ -51,13 +50,13 @@ var userOwned = func() map[string]bool {
 	return out
 }()
 
-// Store of cron jobs a distribution ships
+// Relative path to the distribution's cron jobs file.
 var cronStore = []string{"cron", "jobs.json"}
 
-// Folder beside a skills tree a directory is swapped in through
+// Temporary staging directory used for atomic directory replacement.
 const swapDir = ".dist-swap"
 
-// Install, update or manifest failure of a distribution
+// DistributionError reports an invalid manifest or failed distribution install/update.
 type DistributionError struct{ Msg string }
 
 func (e *DistributionError) Error() string { return e.Msg }
@@ -66,7 +65,7 @@ func distError(format string, args ...any) error {
 	return &DistributionError{Msg: fmt.Sprintf(format, args...)}
 }
 
-// Variable a distribution needs, and whether it can do without
+// Requirement describes an environment variable declared in a distribution manifest.
 type Requirement struct {
 	Name        string
 	Description string
@@ -74,7 +73,7 @@ type Requirement struct {
 	Default     any
 }
 
-// What distribution.yaml says, with where it was installed from and when, once it is
+// Manifest represents a parsed distribution.yaml file and its installation metadata.
 type Manifest struct {
 	Name        string
 	Version     string
@@ -88,22 +87,22 @@ type Manifest struct {
 	InstalledAt string
 }
 
-// What a YAML value is, as a refusal names it
+// described returns a human-readable YAML type name for validation error messages.
 func described(value any) string {
 	switch value.(type) {
 	case nil:
-		return "nothing"
+		return "empty"
 	case map[string]any:
-		return "a set of named values"
+		return "a mapping"
 	case []any:
 		return "a list"
 	case string:
-		return "text"
+		return "a string"
 	}
-	return "a single value"
+	return "a scalar value"
 }
 
-// Text of a manifest key that is set, the fallback otherwise
+// field returns the string value for key in data, or fallback if unset.
 func field(data map[string]any, key, fallback string) string {
 	if value := text(data[key]); value != "" {
 		return value
@@ -111,15 +110,15 @@ func field(data map[string]any, key, fallback string) string {
 	return fallback
 }
 
-// Manifest of a parsed distribution.yaml, refusing one that is no mapping, has no name or malformed lists
+// parseManifest validates and converts a decoded YAML document into a Manifest.
 func parseManifest(doc any) (*Manifest, error) {
 	data, ok := doc.(map[string]any)
 	if !ok {
-		return nil, distError("%s must be a mapping, but it is %s.", ManifestFile, described(doc))
+		return nil, distError("%s must be a mapping, got %s.", ManifestFile, described(doc))
 	}
 	name := strings.TrimSpace(field(data, "name", ""))
 	if name == "" {
-		return nil, distError("%s has no name. Add a line such as name: research.", ManifestFile)
+		return nil, distError("%s is missing a name field (for example, name: research).", ManifestFile)
 	}
 	var env []any
 	if raw := data["env_requires"]; raw != nil && text(raw) != "" {
@@ -137,11 +136,11 @@ func parseManifest(doc any) (*Manifest, error) {
 	for _, entry := range env {
 		row, ok := entry.(map[string]any)
 		if !ok {
-			return nil, distError("Each entry of env_requires in %s must be a set of named values, and one is %s.", ManifestFile, described(entry))
+			return nil, distError("Each entry in env_requires in %s must be a mapping, got %s.", ManifestFile, described(entry))
 		}
 		variable := strings.TrimSpace(field(row, "name", ""))
 		if variable == "" {
-			return nil, distError("An entry of env_requires in %s has no name.", ManifestFile)
+			return nil, distError("An entry in env_requires in %s is missing a name field.", ManifestFile)
 		}
 		required := true
 		if value, set := row["required"]; set {
@@ -157,7 +156,7 @@ func parseManifest(doc any) (*Manifest, error) {
 	return m, nil
 }
 
-// Manifest as distribution.yaml keeps it, in its order, keys set alone written
+// manifestFile is the YAML serialization layout for distribution.yaml.
 type manifestFile struct {
 	Name        string            `yaml:"name"`
 	Version     string            `yaml:"version"`
@@ -171,7 +170,7 @@ type manifestFile struct {
 	InstalledAt string            `yaml:"installed_at,omitempty"`
 }
 
-// Variable a manifest asks for as distribution.yaml keeps it, required only written when it is not
+// requirementFile is the YAML representation of an environment requirement, omitting required when true.
 type requirementFile struct {
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
@@ -192,7 +191,7 @@ func (m *Manifest) file() manifestFile {
 	return out
 }
 
-// Manifest of a profile's folder, nil when it has none, an error when it does not parse
+// ReadManifest loads and parses distribution.yaml from dir, returning nil if the file is absent.
 func ReadManifest(dir string) (*Manifest, error) {
 	path := filepath.Join(dir, ManifestFile)
 	if !fsx.IsFile(path) {
@@ -200,11 +199,11 @@ func ReadManifest(dir string) (*Manifest, error) {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, distError("%s can't be read: %s", path, strs.Sentence(err.Error()))
+		return nil, distError("Cannot read %s: %s", path, strs.Sentence(err.Error()))
 	}
 	var doc any
 	if err := yaml.Unmarshal([]byte(strings.TrimPrefix(string(data), "\xef\xbb\xbf")), &doc); err != nil {
-		return nil, distError("%s can't be read: %s", path, strs.Sentence(err.Error()))
+		return nil, distError("Cannot read %s: %s", path, strs.Sentence(err.Error()))
 	}
 	if doc == nil {
 		doc = map[string]any{}
@@ -222,12 +221,12 @@ func writeManifest(dir string, m *Manifest) error {
 
 var versionOp = regexp.MustCompile(`^\s*(>=|<=|==|!=|>|<)\s*(.+?)\s*$`)
 
-// Whether the text names a version, which has a number in it
+// versioned reports whether v contains a digit.
 func versioned(v string) bool {
 	return strings.ContainsAny(v, "0123456789")
 }
 
-// Error unless the version of icebath meets what the distribution asks, a bare version asking at least that one
+// checkRequires verifies that current satisfies spec (defaulting bare versions to >=).
 func checkRequires(spec, current string) error {
 	if strings.TrimSpace(spec) == "" {
 		return nil
@@ -237,22 +236,22 @@ func checkRequires(spec, current string) error {
 		op, target = m[1], m[2]
 	}
 	if !versioned(current) {
-		return distError("This distribution needs icebath %s%s, and the version of this icebath is unknown, so icebath can't tell whether it fits.",
+		return distError("This distribution requires icebath %s%s, and the current icebath version is unknown.",
 			op, target)
 	}
 	if !versioned(target) {
-		return distError("%q is not a version number such as 1.2.0.", target)
+		return distError("%q is not a valid version number (for example, 1.2.0).", target)
 	}
 	order := strs.CompareVersions(strings.TrimLeft(strings.TrimSpace(current), "v"), strings.TrimLeft(target, "v"))
 	if !map[string]bool{">=": order >= 0, "<=": order <= 0, "==": order == 0, "!=": order != 0, ">": order > 0, "<": order < 0}[op] {
-		return distError("This distribution needs icebath %s%s, and you have %s.", op, target, current)
+		return distError("This distribution requires icebath %s%s, but %s is installed.", op, target, current)
 	}
 	return nil
 }
 
-// Text of the .env.template a distribution's manifest makes when it ships none, its optional variables commented out
+// templateOf generates .env.EXAMPLE contents from m when no .env.template is provided.
 func templateOf(m *Manifest) string {
-	lines := []string{"# Variables this icebath profile distribution needs.", "# Copy this file to .env and fill in your own values before you use the profile.", ""}
+	lines := []string{"# Environment variables required by this icebath profile distribution.", "# Copy this file to .env and fill in your values before using the profile.", ""}
 	for _, r := range m.Env {
 		if r.Description != "" {
 			lines = append(lines, "# "+r.Description)
@@ -272,7 +271,7 @@ func templateOf(m *Manifest) string {
 
 var githubShorthand = regexp.MustCompile(`^github\.com/[\p{L}\p{N}_.-]+/[\p{L}\p{N}_.-]+/?$`)
 
-// Whether a source is a git remote, every http address included since git is the only remote way in
+// gitURL reports whether source looks like a git remote URL or GitHub shorthand.
 func gitURL(source string) bool {
 	source = strings.TrimSpace(source)
 	for _, prefix := range []string{"git@", "ssh://", "git://", "http://", "https://"} {
@@ -283,24 +282,24 @@ func gitURL(source string) bool {
 	return strings.HasSuffix(source, ".git") || githubShorthand.MatchString(source)
 }
 
-// What an install would do: the manifest, where it was staged from and where it lands
+// Plan describes the staged source and target actions for installing or updating a distribution.
 type Plan struct {
 	Manifest   *Manifest
 	Staged     string
 	Provenance string
 	Target     string
-	// The profile is there already
+	// Whether the target profile directory already exists.
 	Existing bool
-	// The profile already being a distribution, rather than another profile installed over
+	// Whether the existing profile already came from a distribution.
 	Distribution bool
-	// The profile's config.yaml is left as it is, as an update leaves it unless told otherwise. An install writes the distribution's
+	// Whether to keep the existing config.yaml (true on updates unless forced).
 	PreservesConfig bool
 	HasCron         bool
-	// Of each variable the manifest needs, whether the environment or the profile's .env sets it
+	// Map of required variable names to whether they are set in the process or profile environment.
 	Set map[string]bool
 }
 
-// Folder a source is staged in: a git address cloned shallow into workdir without its .git, a local folder used where it is
+// stage prepares source in workdir (shallow-cloning git remotes without .git, or resolving local paths) and verifies distribution.yaml exists.
 func (p *Profiles) stage(ctx context.Context, source, workdir string) (string, string, error) {
 	src := strings.TrimSpace(source)
 	var staged, provenance, missingText string
@@ -311,25 +310,25 @@ func (p *Profiles) stage(ctx context.Context, source, workdir string) (string, s
 		if githubShorthand.MatchString(src) {
 			address = "https://" + strings.TrimRight(src, "/")
 		}
-		// git copies it for the profile of the window that asked, through that profile's proxy and with its sign-ins
+		// Run git with the requesting profile's proxy and credential environment.
 		cfg, err := server.Profile(ctx, p.config, "")
 		if err != nil {
 			return "", "", err
 		}
 		result, err := git.Fetch(ctx, "", 10*time.Minute, address, p.spawned(cfg), cfg.Getenv, "clone", "--depth", "1", address, staged)
 		if errors.Is(err, exec.ErrNotFound) {
-			return "", "", distError("Installing from a git address needs git, which is not installed.")
+			return "", "", distError("Installing from a git URL requires git, which is not installed.")
 		}
 		if err != nil {
 			return "", "", err
 		}
 		if result.Code != 0 {
-			return "", "", distError("git could not copy the repository: %s", strs.Sentence(result.Stderr))
+			return "", "", distError("git failed to clone repository: %s", strs.Sentence(result.Stderr))
 		}
 		if err := os.RemoveAll(filepath.Join(staged, ".git")); err != nil {
 			return "", "", err
 		}
-		missingText = fmt.Sprintf("%q has no %s at its top, so it is not an icebath profile distribution.", src, ManifestFile)
+		missingText = fmt.Sprintf("%q does not contain %s at its root, so it is not an icebath profile distribution.", src, ManifestFile)
 	case fsx.IsDir(fsx.ExpandHome(src)):
 		abs, err := filepath.Abs(fsx.ExpandHome(src))
 		if err != nil {
@@ -337,10 +336,10 @@ func (p *Profiles) stage(ctx context.Context, source, workdir string) (string, s
 		}
 		staged = fsx.Resolved(abs)
 		provenance = staged
-		missingText = fmt.Sprintf("The folder %q has no %s at its top, so it is not an icebath profile distribution.",
+		missingText = fmt.Sprintf("Directory %q does not contain %s at its root, so it is not an icebath profile distribution.",
 			filepath.Clean(fsx.ExpandHome(src)), ManifestFile)
 	default:
-		return "", "", distError("%q is neither a git address nor a folder. Give a git address such as github.com/user/repo, or a folder path.", source)
+		return "", "", distError("%q is neither a git URL nor an existing directory. Specify a git URL such as github.com/user/repo, or a directory path.", source)
 	}
 	if !fsx.IsFile(filepath.Join(staged, ManifestFile)) {
 		return "", "", &DistributionError{Msg: missingText}
@@ -348,7 +347,7 @@ func (p *Profiles) stage(ctx context.Context, source, workdir string) (string, s
 	return staged, provenance, nil
 }
 
-// Refuses a staged tree holding any link before a file of it is read or copied
+// refuseLinks rejects any symlinks in staged before reading or copying distribution files.
 func refuseLinks(staged string) error {
 	return filepath.WalkDir(staged, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil || at == staged {
@@ -356,13 +355,13 @@ func refuseLinks(staged string) error {
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
 			rel, _ := filepath.Rel(staged, at)
-			return distError("A profile distribution can't hold links, and %s is one.", rel)
+			return distError("A profile distribution cannot contain symlinks (%s).", rel)
 		}
 		return nil
 	})
 }
 
-// Stages the source and works out the install it would make, the name and source stamped into its manifest
+// Plan stages source, validates its manifest and version requirements, and constructs an installation plan.
 func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Plan, error) {
 	staged, provenance, err := p.stage(ctx, source, workdir)
 	if err != nil {
@@ -376,7 +375,7 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Pla
 		return nil, err
 	}
 	if manifest == nil {
-		return nil, distError("There is no %s at the top of this source, so it is not an icebath profile distribution.", ManifestFile)
+		return nil, distError("Missing %s at the root of this source, so it is not an icebath profile distribution.", ManifestFile)
 	}
 	if err := checkRequires(manifest.Requires, provider.Version()); err != nil {
 		return nil, err
@@ -389,7 +388,7 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Pla
 		return nil, err
 	}
 	if canon == Default {
-		return nil, distError("A distribution can't be installed as default, the built-in profile in %s. Give it another name.", p.Dir(Default))
+		return nil, distError("Cannot install a distribution as default, the built-in profile in %s. Specify a different name.", p.Dir(Default))
 	}
 	manifest.Name, manifest.Source = canon, provenance
 	manifest.InstalledAt = time.Now().UTC().Format("2006-01-02T15:04:05") + "+00:00"
@@ -398,7 +397,7 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Pla
 	plan := &Plan{Manifest: manifest, Staged: staged, Provenance: provenance, Target: target, Existing: existing,
 		Distribution: fsx.IsFile(filepath.Join(target, ManifestFile)), HasCron: fsx.IsFile(filepath.Join(append([]string{staged}, cronStore...)...)),
 		Set: map[string]bool{}}
-	// Set in this process, or for a profile already there in what it reads: its .env and its secret stores
+	// Check whether each required variable is already defined in the process or profile environment.
 	for _, r := range manifest.Env {
 		_, set := os.LookupEnv(r.Name)
 		if existing && !set {
@@ -409,8 +408,7 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Pla
 	return plan, nil
 }
 
-// Whether a path of a distribution is the installer's to keep: a credential store, a file beside the cron store, a dotfile at the top of
-// skills
+// installerOwned reports whether parts refers to installer-managed files (credentials, non-jobs cron files, or skill dotfiles) that distributions must not overwrite.
 func installerOwned(parts []string) bool {
 	if private(parts) {
 		return true
@@ -424,13 +422,13 @@ func installerOwned(parts []string) bool {
 	return parts[0] == "skills" && len(parts) == 2 && strings.HasPrefix(parts[1], ".")
 }
 
-// One path a distribution owns, in the staged tree and by its parts
+// owned pairs a staged filesystem path with its relative path components.
 type owned struct {
 	src   string
 	parts []string
 }
 
-// Staged paths the distribution owns: those its manifest names, or the whole payload but what is the user's own
+// ownedEntries returns the staged paths owned by the distribution, excluding user-owned and installer-owned paths.
 func ownedEntries(staged string, m *Manifest) ([]owned, error) {
 	var out []owned
 	if len(m.Owned) == 0 {
@@ -462,7 +460,7 @@ func ownedEntries(staged string, m *Manifest) ([]owned, error) {
 	return out, nil
 }
 
-// Removes one entry of the profile without following a link
+// removeEntry removes file or directory at without following symlinks.
 func removeEntry(at string) error {
 	if info, err := os.Lstat(at); err == nil && info.IsDir() {
 		return os.RemoveAll(at)
@@ -473,7 +471,7 @@ func removeEntry(at string) error {
 	return nil
 }
 
-// Replaces dest with src whole, a folder copied beside it and swapped in so a failure keeps the old one
+// replaceEntry replaces dest with src, staging directory swaps alongside dest to roll back on failure.
 func replaceEntry(src, dest string) error {
 	if !fsx.IsDir(src) {
 		if err := removeEntry(dest); err != nil {
@@ -511,15 +509,15 @@ func replaceEntry(src, dest string) error {
 	return removeEntry(backup)
 }
 
-// Refuses a path of the profile that is a link, which a distribution never writes through
+// refuseLink returns an error if at is a symlink.
 func refuseLink(at string) error {
 	if info, err := os.Lstat(at); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return distError("%s is a link, and icebath does not replace links. Remove the link or put a real folder there, then try again.", at)
+		return distError("%s is a symlink, and icebath will not replace symlinks. Remove the symlink or use a real directory, then try again.", at)
 	}
 	return nil
 }
 
-// Folder of base joined with parts as real folders: a file in the way replaced, a link refused
+// realDir ensures base/parts exists as real directories, replacing non-directory files and rejecting symlinks.
 func realDir(base string, parts []string) (string, error) {
 	at := base
 	for _, part := range parts {
@@ -539,7 +537,7 @@ func realDir(base string, parts []string) (string, error) {
 	return at, nil
 }
 
-// Whether a folder only groups what is inside it: a skills category with no SKILL.md at or above it, or a folder of metadata alone
+// container reports whether at is a grouping directory (skills category without SKILL.md, or metadata-only folder).
 func container(at string, rel []string) (bool, error) {
 	if !fsx.IsDir(at) {
 		return false, nil
@@ -564,7 +562,7 @@ func container(at string, rel []string) (bool, error) {
 	return true, nil
 }
 
-// Whether a folder the distribution owns merges root by root rather than being replaced whole
+// mergesPerRoot reports whether src should merge entry-by-entry instead of replacing the entire directory.
 func mergesPerRoot(src string, rel []string) (bool, error) {
 	if !fsx.IsDir(src) {
 		return false, nil
@@ -579,18 +577,18 @@ func child(rel []string, name string) []string {
 	return append(append([]string(nil), rel...), name)
 }
 
-// Refuses a shipped file that would replace a folder of the profile holding credential stores
+// refuseStoreReplace rejects a distribution file that would overwrite a directory containing credential stores.
 func refuseStoreReplace(dest string, rel []string) error {
 	if holdsStore(rel) && fsx.IsDir(dest) {
 		if info, err := os.Lstat(dest); err == nil && info.Mode()&fs.ModeSymlink == 0 {
-			return distError("%s is a folder that holds sign-ins, and the distribution has a file named %s in its place. icebath does not replace that "+
-				"folder.", dest, strings.Join(rel, "/"))
+			return distError("%s is a credential directory, and the distribution contains a file named %s at that path. icebath will not replace that "+
+				"directory.", dest, strings.Join(rel, "/"))
 		}
 	}
 	return nil
 }
 
-// Refuses every link below the target before the first write, so a refused install leaves the profile whole
+// refuseLinkedTargets checks every target path for symlinks or store conflicts before writing any files.
 func refuseLinkedTargets(target string, entries []owned) error {
 	var walk func(src, dest string, rel []string) error
 	walk = func(src, dest string, rel []string) error {
@@ -651,7 +649,7 @@ func refuseLinkedTargets(target string, entries []owned) error {
 	return nil
 }
 
-// Merges what src authors into dest root by root, leaving what the installer keeps where it is
+// mergeDir merges src into dest entry by entry, skipping installer-owned paths.
 func mergeDir(src, dest string, rel []string) error {
 	children, err := os.ReadDir(src)
 	if err != nil {
@@ -684,7 +682,7 @@ func mergeDir(src, dest string, rel []string) error {
 	return nil
 }
 
-// Copies what the distribution owns into the profile: config.yaml kept when preserved, its .env template as .env.EXAMPLE, its manifest last
+// copyPayload installs distribution-owned files into target, optionally preserving config.yaml, and writes the manifest.
 func copyPayload(staged, target string, m *Manifest, preserveConfig bool) error {
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		return err
@@ -741,7 +739,7 @@ func copyPayload(staged, target string, m *Manifest, preserveConfig bool) error 
 	return writeManifest(target, m)
 }
 
-// Refusal of what copies the local config.yaml while the profiles' settings live in a backend that has none
+// fileTooling verifies the active config backend supports local config.yaml file operations.
 func (p *Profiles) fileTooling(what string) error {
 	if err := p.config.FileTooling(what); err != nil {
 		return &ValueError{err.Error()}
@@ -749,7 +747,7 @@ func (p *Profiles) fileTooling(what string) error {
 	return nil
 }
 
-// Installs a distribution from a git address or a local folder into a new profile, or over one with force: its plan
+// Install stages and installs a distribution from a git URL or directory into a profile, overwriting if force is true.
 func (p *Profiles) Install(ctx context.Context, source, name string, force bool) (*Plan, error) {
 	if err := p.fileTooling("Installing a profile distribution"); err != nil {
 		return nil, err
@@ -764,12 +762,12 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 		return nil, err
 	}
 	if plan.Existing && !force {
-		return nil, distError("A profile named %s already exists in %s. Update it in /profiles, or install over it.",
+		return nil, distError("Profile %s already exists in %s. Update it in /profiles, or reinstall with force.",
 			plan.Manifest.Name, plan.Target)
 	}
 	target := filepath.Base(plan.Target)
 	if plan.Existing {
-		// Written over while every process stopped its work on the profile, which reads it again after
+		// Pause peer processes on this profile while replacing files in place.
 		_, err = p.act(actReplace, []string{target}, "", Asking{Others: true}, nil, func() (bool, error) {
 			p.config.Forget(target)
 			return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, false)
@@ -780,7 +778,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 		p.secureProfile(target)
 		return plan, nil
 	}
-	// A new profile is made beside the others and published with one rename, then every feature puts in what a new profile gets
+	// Stage new profile directory and atomically rename into place before running seeders.
 	h := Settled(p.config)
 	if err := p.ensure(p.root(), h); err != nil {
 		return nil, err
@@ -810,15 +808,14 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 	if err != nil {
 		return nil, err
 	}
-	// The folder takes the mode and the owner the settings folder asks, as the folders of every profile do
 	p.secureProfile(target)
 	if _, err := p.Seed(Making{Profile: target, Launch: p.Start()}); err != nil {
-		log.Warn().Str("profile", target).Err(err).Msg("An installed distribution's profile could not be fully seeded")
+		log.Warn().Str("profile", target).Err(err).Msg("Failed to seed installed distribution profile")
 	}
 	return plan, nil
 }
 
-// Name and folder of a profile that is there, a missing one refused as a distribution error
+// distProfile validates and returns the canonical name and directory for an existing profile as a DistributionError.
 func (p *Profiles) distProfile(name string) (string, string, error) {
 	canon, err := Canon(name)
 	if err != nil {
@@ -830,7 +827,7 @@ func (p *Profiles) distProfile(name string) (string, string, error) {
 	return canon, p.Dir(canon), nil
 }
 
-// Pulls an installed distribution again from where it came from: what is the user's own kept, config.yaml too unless forced
+// Update pulls the distribution source for profile name and applies updates, preserving user data and config.yaml unless forceConfig is set.
 func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*Plan, error) {
 	canon, target, err := p.distProfile(name)
 	if err != nil {
@@ -841,11 +838,11 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 		return nil, err
 	}
 	if current == nil {
-		return nil, distError("%s was not installed from a distribution, because it has no %s. Only a profile installed from "+
-			"a source can be updated.", canon, ManifestFile)
+		return nil, distError("%s was not installed from a distribution (missing %s). Only profiles installed from "+
+			"a distribution can be updated.", canon, ManifestFile)
 	}
 	if current.Source == "" {
-		return nil, distError("icebath has no install source on record for %s. Install it again from its source in /profiles.", canon)
+		return nil, distError("No install source is recorded for %s. Reinstall it from its source in /profiles.", canon)
 	}
 	if err := p.fileTooling("Updating a profile distribution"); err != nil {
 		return nil, err
@@ -860,7 +857,7 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 		return nil, err
 	}
 	plan.PreservesConfig = !forceConfig
-	// Written over while every process stopped its work on the profile, which reads it again after
+	// Pause peer processes on this profile while replacing files in place.
 	_, err = p.act(actReplace, []string{canon}, "", Asking{Others: true}, nil, func() (bool, error) {
 		p.config.Forget(canon)
 		return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, plan.PreservesConfig)
@@ -868,12 +865,11 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 	if err != nil {
 		return nil, err
 	}
-	// What the update wrote takes the mode and the owner the settings folder asks, as an install's does
 	p.secureProfile(canon)
 	return plan, nil
 }
 
-// Manifest of a profile, nil when it is no distribution
+// Manifest reads the distribution manifest for profile name, or nil if it is not a distribution.
 func (p *Profiles) Manifest(name string) (*Manifest, error) {
 	_, dir, err := p.distProfile(name)
 	if err != nil {

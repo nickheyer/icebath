@@ -2,8 +2,8 @@
 
 package msalruntime
 
-// Console window handle, zero outside Windows where window handles are int64 values the caller supplies
+// ConsoleWindow returns 0 on non-Windows platforms, where callers supply int64 window handles.
 func ConsoleWindow() WindowHandle { return 0 }
 
-// Desktop window handle, zero outside Windows
+// DesktopWindow returns 0 on non-Windows platforms.
 func DesktopWindow() WindowHandle { return 0 }

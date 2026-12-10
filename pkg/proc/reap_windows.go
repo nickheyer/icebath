@@ -10,24 +10,21 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// How long the report that the service stopped waits for its turn among the reports and for the dispatcher, which takes a report at once
-// while it runs
+// Maximum wait to deliver the final Stopped status to the Windows service dispatcher.
 const farewellBound = 5 * time.Second
 
 var consoleHandler = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler")
 
-// The Windows service that runs the program for the service manager
+// service adapts program to the Windows svc.Handler interface.
 type service struct {
 	program func()
-	// Closed once the service manager asked the service to stop
+	// Closed when the service manager requests a stop.
 	stopped chan struct{}
-	// Set once the dispatcher started the service, so the program runs under it
+	// Set once Execute begins running the service.
 	entered atomic.Bool
 }
 
-// Runs the program. A process that the Windows service manager started as a service hands the program to the service control
-// dispatcher, which runs it as the service and tells the service manager how it stands. Any other process runs it itself. Returns once
-// the program returned
+// Main runs program directly, or via the Windows service control dispatcher when launched as a service.
 func Main(program func()) {
 	if is, err := svc.IsWindowsService(); err != nil || !is {
 		program()
@@ -44,15 +41,13 @@ func Main(program func()) {
 	}
 	err := svc.Run("", s)
 	if !s.entered.Load() {
-		// A dispatcher that could not start never ran the program, so the process runs it itself. A dispatcher that started and ended
-		// without the service leaves the start to the recovery actions of the service, which the end of this process sets off
+		// If svc.Run failed before entering Execute, run directly; otherwise exit so SCM recovery can handle restart.
 		if err != nil {
 			program()
 		}
 		return
 	}
-	// The dispatcher ends after the program returned, unless the service manager refused a report. Then the program is told to stop as
-	// for a stop of the service, and the process ends once it returned
+	// If svc.Run returned before program finished, signal stop and wait for shutdown.
 	select {
 	case <-ended:
 	default:
@@ -61,10 +56,7 @@ func Main(program func()) {
 	}
 }
 
-// Keeps the console events of the service from the program, once the dispatcher started the service. Windows sends a service the logoff
-// of each user and the shutdown of the computer, and the Go runtime hands both to a program as SIGTERM, which would stop the server
-// whenever someone logs off. The service hears of the shutdown from the service manager. Windows calls the handler registered last
-// first, so these events end here
+// console registers a control handler that suppresses user logoff events and defers shutdown to SCM.
 func console() {
 	if consoleHandler.Find() != nil {
 		return
@@ -72,9 +64,7 @@ func console() {
 	consoleHandler.Call(windows.NewCallback(consoleEvent), 1)
 }
 
-// Handles a console event of the service. A logoff is handled and the service goes on. The shutdown of the computer is held until the
-// process ends, as the Go runtime holds it, because Windows ends the process once the handler returns and the stop that the service
-// manager asks for meanwhile takes longer. Every other event goes on to the handler of the Go runtime
+// consoleEvent ignores user logoff, blocks on machine shutdown so SCM stop can complete, and delegates other events.
 func consoleEvent(event uintptr) uintptr {
 	switch event {
 	case windows.CTRL_LOGOFF_EVENT:
@@ -85,11 +75,10 @@ func consoleEvent(event uintptr) uintptr {
 	return 0
 }
 
-// Runs the program as the service, from the report that it starts to its end. The dispatcher tells the service manager that the service
-// stopped once Execute returned, with no error
+// Execute implements svc.Handler, reporting service lifecycle transitions to SCM.
 func (s *service) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	s.entered.Store(true)
-	// One report at a time goes to the dispatcher, and the report that the service stopped keeps the turn for good
+	// Serialize status updates; farewell acquires gate permanently on exit.
 	gate := make(chan struct{}, 1)
 	bye := func() { farewell(status, gate, farewellBound) }
 	leaving.Store(&bye)
@@ -101,8 +90,7 @@ func (s *service) Execute(_ []string, requests <-chan svc.ChangeRequest, status 
 	return false, 0
 }
 
-// What the request of the service manager asks of attend: interrogate for an interrogation, halt for a stop of the service and for the
-// shutdown of the computer. false for every command the service does not accept
+// asked maps Windows SCM ChangeRequest commands to internal control actions.
 func asked(r svc.ChangeRequest) (control, bool) {
 	switch r.Cmd {
 	case svc.Interrogate:
@@ -113,8 +101,7 @@ func asked(r svc.ChangeRequest) (control, bool) {
 	return 0, false
 }
 
-// The status the service manager hears for the phase: start pending, then running and taking a stop and the shutdown of the computer,
-// then stop pending
+// told translates internal service phases into Windows svc.Status values.
 func told(p phase) svc.Status {
 	switch p {
 	case starting:
@@ -125,9 +112,7 @@ func told(p phase) svc.Status {
 	return svc.Status{State: svc.StopPending}
 }
 
-// Tells the dispatcher that the service stopped, ahead of an end of the process after a stop the service manager asked for. It takes the
-// turn of the reports and keeps it, so no report of a phase follows, and reports twice: the dispatcher takes the second only once the
-// service manager has the first. It gives up once the bound passed, because a dispatcher that ended takes no report
+// farewell sends two Stopped status updates to SCM within bound and retains the gate lock.
 func farewell(status chan<- svc.Status, gate chan struct{}, bound time.Duration) {
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
@@ -145,27 +130,27 @@ func farewell(status chan<- svc.Status, gate chan struct{}, bound time.Duration)
 	}
 }
 
-// Takes up no orphans, which only Linux hands to a process that asks
+// Adopt is a no-op on Windows and returns Unadopted.
 func Adopt() (Reaping, error) {
 	return Unadopted, nil
 }
 
-// How this process takes up the processes orphaned below it, and how many it reaped: none here
+// Adopted returns Unadopted, 0 on Windows.
 func Adopted() (Reaping, int64) {
 	return Unadopted, 0
 }
 
-// Ends nothing, as this process takes up no orphans
+// Sweep is a no-op on Windows and returns 0.
 func Sweep(time.Duration) int {
 	return 0
 }
 
-// How many processes whose parent is the one with the pid ended and wait for it to reap them: none this system tells of
+// Unreaped returns 0 on Windows.
 func Unreaped(int) int {
 	return 0
 }
 
-// Name of the program the process with the pid runs, which this system does not tell through a file: empty
+// Command returns "" on Windows.
 func Command(int) string {
 	return ""
 }

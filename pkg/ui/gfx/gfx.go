@@ -1,4 +1,4 @@
-// Package gfx shows pixel images over terminal cells through the graphics protocol a terminal is verified to draw
+// Package gfx renders pixel images in terminal cells using probed terminal graphics protocols.
 package gfx
 
 import (
@@ -30,7 +30,7 @@ const (
 	ITerm
 )
 
-// Name of the protocol, which a terminal app reports and a status line shows
+// String returns the protocol identifier reported by status lines and install reports.
 func (p Protocol) String() string {
 	switch p {
 	case KittyCells:
@@ -55,12 +55,12 @@ const (
 	firstID      = 0x2c0000
 )
 
-// traits lists the queries to send a terminal and the image features to expect from it, judged by its identity before it answers anything
+// traits describes probed terminal capabilities and defaults inferred from terminal identity.
 type traits struct {
 	kittyQuery, cells, shm, itermSure, itermMaybe, sixelQuery, sizeOnly bool
 }
 
-// known maps each terminal identity to its traits. Any other terminal gets the zero traits
+// known maps terminal names to capability traits.
 var known = map[string]traits{
 	"kitty":     {kittyQuery: true, cells: true, shm: true},
 	"ghostty":   {kittyQuery: true, cells: true, shm: true},
@@ -79,17 +79,16 @@ var known = map[string]traits{
 	"dumb":      {sizeOnly: true},
 }
 
-// Terminal is a terminal the way the environment identifies it and the way it answered the probe.
+// Terminal tracks terminal identity, graphics probe responses, and active image surfaces.
 type Terminal struct {
 	mu      sync.Mutex
 	id      tty.Identity
 	program string
 	traits  traits
 	probed  bool
-	// screen reports that GNU screen sits between the program and the terminal and does not pass images through, so images are not drawn
-	// and the terminal is not queried
+	// screen indicates GNU screen, which does not pass graphics protocols through.
 	screen bool
-	// The terminal answered what it draws: its device attributes or the kitty graphics query
+	// answered records whether the terminal responded to graphics or device attribute probes.
 	answered                  bool
 	tmux                      bool
 	kitty                     bool
@@ -101,21 +100,19 @@ type Terminal struct {
 	broken                    [ITerm + 1]bool
 	nextID                    uint32
 	surfaces                  map[uint32]*Surface
-	// Reels by the image id for each frame, so a refused frame marks its reel's protocol broken
+	// reels maps image IDs to active reels for handling terminal ENOENT/error responses.
 	reels map[uint32]*Reel
 	clock func() time.Time
-	// Pictures the cards show and their layouts (picture.go)
+	// gallery manages picture layouts and placed-image tracking (see picture.go).
 	gallery gallery
-	// wipe is the kitty command that deletes every image by the range of image ids that icebath gives out (Wipe)
+	// wipe is the kitty command deleting all icebath-allocated image IDs.
 	wipe string
 }
 
-// Terminal read from the process environment. Where shared memory may be used it makes and removes an object to learn whether this machine
-// has them, so the app makes it off the UI loop
+// New creates a Terminal from the process environment, probing POSIX shared memory if supported.
 func New() *Terminal { return NewWith(os.Getenv) }
 
-// NewWith returns the terminal an environment lookup identifies, for tests. Objects that ended icebath processes left are removed in
-// the background.
+// NewWith creates a Terminal using getenv and cleans stale shared memory segments in the background.
 func NewWith(getenv func(string) string) *Terminal {
 	id := tty.Identify(getenv)
 	t := &Terminal{id: id, program: id.Name, nextID: firstID, surfaces: map[uint32]*Surface{}, reels: map[uint32]*Reel{}, clock: time.Now}
@@ -130,10 +127,10 @@ func NewWith(getenv func(string) string) *Terminal {
 	return t
 }
 
-// Identity returns how the app identifies the terminal, with tty.Identify
+// Identity returns the detected terminal identity.
 func (t *Terminal) Identity() tty.Identity { return t.id }
 
-// Queries worth sending at start, nil when none is
+// Probe emits startup terminal capability queries, or nil if running inside tmux or screen.
 func (t *Terminal) Probe() tea.Cmd {
 	t.mu.Lock()
 	t.probed = true
@@ -144,15 +141,14 @@ func (t *Terminal) Probe() tea.Cmd {
 	return nil
 }
 
-// Reports whether the terminal was asked what it draws
+// Probed reports whether Probe has been called.
 func (t *Terminal) Probed() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.probed
 }
 
-// Kitty query by identity, cell and window pixel sizes, sixel limits by identity and device attributes last. No query goes through tmux
-// or GNU screen, because the multiplexer would answer for the terminal
+// probe builds startup query sequences for graphics, cell size, and device attributes (skipped inside tmux/screen).
 func (t *Terminal) probe() string {
 	if t.tmux || t.screen {
 		return ""
@@ -172,7 +168,7 @@ func (t *Terminal) probe() string {
 	return b.String()
 }
 
-// Sends the cell and pixel size queries again after a resize, once the terminal was asked what it draws
+// Measure re-queries cell and window pixel dimensions on resize after Probe.
 func (t *Terminal) Measure() tea.Cmd {
 	if t.tmux || t.screen || !t.Probed() {
 		return nil
@@ -180,7 +176,7 @@ func (t *Terminal) Measure() tea.Cmd {
 	return tea.Raw(sizeQueries)
 }
 
-// look has the facts that make a card repaint when they change
+// look captures graphics state affecting card rendering.
 type look struct {
 	proto    Protocol
 	cw, ch   int
@@ -193,7 +189,7 @@ func (t *Terminal) lookLocked() look {
 	return look{t.protocolLocked(), w, h, m, t.shm}
 }
 
-// Takes a terminal answer and reports whether a change in it should make a card repaint
+// Update processes terminal probe and resize responses, reporting whether rendering state changed.
 func (t *Terminal) Update(msg tea.Msg) bool {
 	if m, ok := msg.(uv.KittyGraphicsEvent); ok {
 		return t.graphicsAnswer(m)
@@ -225,7 +221,7 @@ func (t *Terminal) Update(msg tea.Msg) bool {
 	return t.lookLocked() != before
 }
 
-// Reads an XTSMGRAPHICS answer giving the color registers or the largest sixel image
+// sixelLimit parses XTSMGRAPHICS responses for color registers and max sixel dimensions.
 func (t *Terminal) sixelLimit(seq string) {
 	if !strings.HasPrefix(seq, "\x1b[?") || !strings.HasSuffix(seq, "S") {
 		return
@@ -246,7 +242,7 @@ func (t *Terminal) sixelLimit(seq string) {
 	}
 }
 
-// graphicsAnswer routes a kitty graphics answer to the query, or to the surface or reel that uses the answered image id.
+// graphicsAnswer routes Kitty graphics responses to the startup query, surface, or reel.
 func (t *Terminal) graphicsAnswer(m uv.KittyGraphicsEvent) bool {
 	ok := bytes.HasPrefix(m.Payload, []byte("OK"))
 	t.mu.Lock()
@@ -270,7 +266,7 @@ func (t *Terminal) graphicsAnswer(m uv.KittyGraphicsEvent) bool {
 		case reel == nil || ok:
 			return false
 		case bytes.HasPrefix(m.Payload, []byte("ENOENT")):
-			// Kitty no longer has the image a placement identified: the reel sends its frames again, and the stage finds the change
+			// Evicted from terminal storage; reset reel so the next frame re-transmits and re-scans.
 			t.lost(reel)
 			return false
 		}
@@ -292,7 +288,7 @@ func (t *Terminal) graphicsAnswer(m uv.KittyGraphicsEvent) bool {
 	return r.repaint || t.lookLocked() != before
 }
 
-// Best protocol the terminal has been verified to draw, None when none is
+// Protocol returns the best verified graphics protocol, or None.
 func (t *Terminal) Protocol() Protocol {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -308,14 +304,14 @@ func (t *Terminal) protocolLocked() Protocol {
 	return None
 }
 
-// Reports whether the terminal has been verified to draw the protocol
+// Draws reports whether p is verified for this terminal.
 func (t *Terminal) Draws(p Protocol) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.drawsLocked(p)
 }
 
-// Verified check for one protocol: only kitty cells pass through tmux, and no protocol passes through GNU screen
+// drawsLocked checks capability flags for protocol p (only KittyCells passes through tmux; none pass screen).
 func (t *Terminal) drawsLocked(p Protocol) bool {
 	if t.screen {
 		return false
@@ -334,14 +330,14 @@ func (t *Terminal) drawsLocked(p Protocol) bool {
 	return false
 }
 
-// Best protocol worth trying when the user forces images, the verified one else iTerm2 where it is plausible
+// Guess returns the verified protocol or plausible iTerm2 fallback when forced.
 func (t *Terminal) Guess() Protocol {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.guessLocked()
 }
 
-// Pixels across and down one cell, measured or assumed
+// Cell returns cell dimensions in pixels (measured or assumed).
 func (t *Terminal) Cell() (w, h int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -349,7 +345,7 @@ func (t *Terminal) Cell() (w, h int) {
 	return w, h
 }
 
-// Reports whether the cell size came from the terminal rather than the assumption
+// Measured reports whether cell dimensions came from terminal reports rather than defaults.
 func (t *Terminal) Measured() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -357,7 +353,7 @@ func (t *Terminal) Measured() bool {
 	return m
 }
 
-// Cell size from the cell report, otherwise the window in pixels over its cells, otherwise assumed
+// cellLocked returns pixel cell dimensions from reports, window-pixel division, or defaults.
 func (t *Terminal) cellLocked() (w, h int, measured bool) {
 	switch {
 	case t.cellW > 0 && t.cellH > 0:
@@ -368,13 +364,13 @@ func (t *Terminal) cellLocked() (w, h int, measured bool) {
 	return assumedCellW, assumedCellH, false
 }
 
-// Program returns the terminal's identity: a known name or the lower cased TERM
+// Program returns the detected terminal name or lowercased TERM.
 func (t *Terminal) Program() string { return t.program }
 
-// Reports whether the terminal multiplexer wraps the session
+// Tmux reports whether running inside tmux.
 func (t *Terminal) Tmux() bool { return t.tmux }
 
-// One line of what was found, for a status line
+// Describe formats a concise summary of terminal graphics state.
 func (t *Terminal) Describe() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -402,28 +398,28 @@ func (t *Terminal) Describe() string {
 	return strings.Join(parts, ", ")
 }
 
-// Reports whether kitty transmissions go through shared memory now
+// shared reports whether Kitty shared memory transport is currently enabled.
 func (t *Terminal) shared() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.shm
 }
 
-// Stops shared memory for good after this machine failed to make an object
+// dropShm disables shared memory transport permanently after an allocation failure.
 func (t *Terminal) dropShm() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.shm = false
 }
 
-// Color registers and largest sixel image, zero for whatever went unreported
+// sixelLimits returns reported color registers and max sixel pixel dimensions.
 func (t *Terminal) sixelLimits() (registers, w, h int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.registers, t.sixelW, t.sixelH
 }
 
-// Two fresh image ids for a surface
+// allocIDs allocates a pair of consecutive Kitty image IDs for a surface.
 func (t *Terminal) allocIDs() [2]uint32 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -435,14 +431,14 @@ func (t *Terminal) allocIDs() [2]uint32 {
 	return [2]uint32{a, a + 1}
 }
 
-// Routes kitty answers naming the images of the surface to it
+// register routes Kitty responses for s's image IDs to s.
 func (t *Terminal) register(s *Surface) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.surfaces[s.ids[0]], t.surfaces[s.ids[1]] = s, s
 }
 
-// Stops routing kitty answers to the surface
+// unregister removes Kitty response routing for s.
 func (t *Terminal) unregister(s *Surface) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -453,7 +449,7 @@ func (t *Terminal) unregister(s *Surface) {
 	}
 }
 
-// Sequence wrapped for tmux to pass to the terminal under it, unchanged outside tmux
+// Wrap wraps seq for tmux passthrough if running inside tmux.
 func (t *Terminal) Wrap(seq string) string {
 	if !t.tmux {
 		return seq

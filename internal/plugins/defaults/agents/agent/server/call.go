@@ -27,16 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Asks the model, retrying where that can help. A failure retries cannot fix, or that outlasts them, moves the session to the next model
-// of its fallback chain and asks that one, after the rungs that change the request had their turn: the images the route refused, the
-// output cap the account's credit covers, the reasoning the route takes. Guidance that came during a wait ends the call with errSteered
-// when steerable. Gives the reply and the route that gave it
+// ask calls the model with retries, request-shaping adjustments (image removal, output cap, reasoning effort), and model fallback.
+// Returns the response and route used, or errSteered if interrupted by steering.
 func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route, steerable bool,
 	build func(provider.Instance, provider.Route) *provider.Request) (*provider.Response, provider.Route, error) {
-	// An eager failover no fallback took asks the same route again, its tries going on from those the eager call spent
+	// Remaining retry budget when an eager failover is not taken by the fallback chain.
 	resume := 0
-	// A fork's calls, such as an extension's background run over the session, count apart from the session's own under the fork's tag, as
-	// a helper's do, and leave the session's prompt cache clock to the session's own replies
+	// Forked calls (such as background extension runs) track usage under the fork tag and do not update the session cache clock.
 	fork := forkOf(ctx)
 	for {
 		client, err := a.transports.Client(route)
@@ -49,23 +46,22 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 		a.unheard(r)
 		response, exhausted, err := a.complete(ctx, r, client, instance, request, steerable, resume)
 		resume = 0
-		// A correction of the person stopped the call or crossed its answer. An answer that crossed one is discarded, but it was spent
-		// all the same, so it is counted as any answer is before the step is taken again with the correction
+		// Count token usage even for responses discarded due to a user redirect.
 		redirected := errors.Is(err, errRedirected)
 		if err == nil || redirected && response != nil {
-			// The reply folds into the session's prompt cache clock before its usage is counted, which takes the event it leaves
+			// The reply is folded into the cache clock before counting usage so the event is recorded.
 			if fork == "" {
 				a.cacheReply(r, route, request, response)
 			}
 			a.countReply(r, route, fork, response, time.Since(started))
-			// A wire that tells no answer as it opens still has its headers read once the call ends
+			// Read response headers at completion if the stream did not emit an opened event.
 			if !a.heard(r) {
 				a.capture(r, route, response.Header)
 			}
 			r.mu.Lock()
 			r.asked, r.served = route.Model, response.Model
 			r.mu.Unlock()
-			// A faster tier the provider refused for the model on the account is left out of the session's requests for a while
+			// Record account/tier refusals to temporarily exclude that tier from future requests.
 			a.served(r, route, request, response)
 		}
 		if redirected {
@@ -78,12 +74,12 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 			return nil, route, err
 		}
 		failure, _ := errors.AsType[*provider.APIError](err)
-		// The rungs that change the request run first: its images, the output cap the account's credit covers, the reasoning the route takes
+		// Try request-level adjustments before falling back to another model.
 		if a.imageRefusal(r, route, err, request.Messages) || a.afford(r, err) {
 			continue
 		}
 		if a.refuseReasoning(r, settings, route, err) {
-			// The request asked again carries the effort the route takes
+			// The downgraded reasoning effort is persisted so subsequent retries use it.
 			a.recordRoute(ctx, r, settings, instance, route)
 			continue
 		}
@@ -98,30 +94,29 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 			reason = fallbackReason(err, exhausted)
 		}
 		if reason == "" && safetyFallback(err) {
-			// A safety filter judges the whole conversation the same way each time, so its refusal moves the session to its next fallback
-			// model at once
+			// Safety filters reject the same conversation deterministically, so move straight to fallback.
 			reason = safetyReason
 		}
 		if reason == "" {
 			a.prefixHint(ctx, r, settings, route, failure, err)
 			return nil, route, err
 		}
-		// A fallback model is announced only while the chain has one not tried yet
+		// The switch is announced only while untried fallback models remain in the chain.
 		if a.fallbackLeft(r, settings) {
 			if isEager {
 				a.tell(r, eagerWords(failure, failure != nil && failure.Reason == provider.ReasonUpstreamRateLimit))
 			} else {
-				a.tell(r, cmp.Or(failureLabel(err, exhausted), "The provider failed")+". Trying a fallback model.")
+				a.tell(r, cmp.Or(failureLabel(err, exhausted), "Provider failed")+". Trying a fallback model.")
 			}
 		}
-		// What made the session switch, with the provider's words and the route's key masked, is what the line of the fallback model names
+		// This records the masked failure reason for the fallback model log.
 		r.noteTrigger(failure, route.APIKey)
 		if !a.failover(ctx, r, settings, route, err, reason) {
 			if isEager {
 				resume = max(triesOf(early.err), 1)
 				continue
 			}
-			// A connection that never opened left its rebuild to the fallback chain, which took nothing, so the rebuild runs now
+			// Retry connection rebuild if no fallback model accepted the handoff.
 			again, werr := a.rebuild(ctx, r, settings, instance, route, err, triesOf(err), true, steerable)
 			if werr != nil {
 				return nil, route, werr
@@ -130,9 +125,9 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 				continue
 			}
 			a.prefixHint(ctx, r, settings, route, failure, err)
-			// A switch for billing quotes the provider after its reason, so the reason is the start of it
+			// Billing fallbacks preserve the billing prefix in the error message.
 			if strings.HasPrefix(reason, billingReason) {
-				// The words of the account's billing stand in place of the refusal's, which say the same
+				// If wrapped in refusedCall, unwrap the underlying APIError so billing wraps the raw provider error.
 				if refused, ok := errors.AsType[*refusedCall](err); ok {
 					err = refused.failure
 				}
@@ -144,15 +139,15 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 			r.recovery.refiled = true
 		}
 		r.restart()
-		// The call starts again on the fallback model only so often since the model last answered, then the turn ends with the failure
+		// Cap fallback model restarts per turn using api_max_retries.
 		if th := turningOf(ctx); th != nil && !th.restarts.again(settings.GetInt(agentconfig.APIMaxRetries)) {
 			th.exit = agentfailure.ExitRebuilt
 			log.Warn().Str("session", r.sessionID()).Int("limit", settings.GetInt(agentconfig.APIMaxRetries)).
-				Msg("The turn started its call again on a fallback model more times than its retries allow, so it ends")
+				Msg("Turn exceeded fallback restart limit, ending turn")
 			return nil, route, err
 		}
 		instance, route, err = a.step(ctx, r)
-		// A main route that can't be had before any request goes out moves the session onto its fallback chain
+		// Move onto the fallback chain if the primary route cannot be resolved.
 		if err != nil && a.unroutable(ctx, r, settings, err) {
 			instance, route, err = a.step(ctx, r)
 		}
@@ -163,30 +158,25 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 	}
 }
 
-// What the turn says before it falls back: that retries ran out, or what refused the request
+// failureLabel returns a concise summary of why a request failed before falling back.
 func failureLabel(err error, exhausted bool) string {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	switch {
 	case !ok:
 		return ""
 	case exhausted:
-		return "The provider still failed after every retry"
+		return "Provider still failed after all retries"
 	case failure.StatusCode > 0:
-		return fmt.Sprintf("The provider refused the request with HTTP status %d", failure.StatusCode)
+		return fmt.Sprintf("Provider rejected the request with HTTP status %d", failure.StatusCode)
 	}
-	return "The provider refused the request"
+	return "Provider rejected the request"
 }
 
-// Streams one reply, retried after a failure retrying can fix while nothing of it streamed, a stream that broke after part of the reply came
-// given back cut at its length so the turn goes on from it. Whether the failure outlasted every retry. The request hooks hear each attempt,
-// the stream observers each piece, and the plugins that classify failures each failure. A provider whose failure its retries rarely mend
-// in time hands the session to its fallback at once unless it goes on from the tries of such a hand-over (resume), and guidance during a
-// wait ends it with errSteered when steerable
+// complete streams a single reply with retries for transient failures before any output streams, salvaging partial streams.
+// Fires request/stream hooks and failure classifiers, triggers eager failover when configured (resuming at resume), and returns errSteered on steering.
 func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, instance provider.Instance, request *provider.Request,
 	steerable bool, resume int) (*provider.Response, bool, error) {
-	// The request counts as progress of the turn for as long as it runs, retries and their waits too, as upstream's heartbeat of a
-	// request in flight does, so the liveness watchdog never stops a turn whose model is still answering. A request whose turn was stopped
-	// counts no more
+	// This marks the turn as actively making progress for the duration of the call (including retry waits) so the liveness watchdog does not trip.
 	running := r.progress.begin()
 	defer running()
 	defer context.AfterFunc(ctx, running)()
@@ -204,7 +194,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 	observed := a.hooks.Has(settings, hooks.StreamStart) || a.hooks.Has(settings, hooks.StreamDelta) || a.hooks.Has(settings, hooks.StreamEnd)
 	reasoning := a.hooks.StreamsReasoning(settings)
 	base := th.stream(route, request.Model)
-	// When the request began, before its first attempt, which a stop during it reports as the time it waited
+	// Record call start time before the first attempt for elapsed wait reporting.
 	requested := time.Now()
 	for attempt := resume; ; attempt++ {
 		streamed, shown := false, false
@@ -216,23 +206,23 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 			a.hooks.Stream(ctx, settings, hooks.Started{Stream: base})
 		}
 		th.calling = true
-		// This attempt alone writes the reply from here: a superseded attempt's late pieces are dropped, and the hold starts anew
+		// Claiming the writer token ensures late events from superseded attempts are ignored and pending output buffers reset.
 		writer := r.claim()
-		// Memory context the model repeated is kept off the windows, one scrubber for each response
+		// Scrub echoed memory context from streamed output.
 		scrubber := memory.NewScrubber()
-		// The step's own request runs under a context of its own, which a correction of the person stops alone (redirect.go)
+		// A child context lets user corrections cancel only this attempt (see redirect.go).
 		call, cancel := context.WithCancel(ctx)
 		if steerable {
 			r.mu.Lock()
 			r.request = cancel
 			r.mu.Unlock()
 		}
-		// What runs inside the call, such as what stands on the wire, reads the request it is of from the turn on its context
+		// Bind turn metadata to the call context for transport-level inspection.
 		response, err := client.Stream(th.bind(call), request, func(event provider.StreamEvent) error {
 			if !r.current(writer) {
 				return nil
 			}
-			// Only part of the reply counts as streamed: a line about the request leaves it free to be sent again
+			// An attempt counts as streamed only after content deltas arrive, so status events do not prevent retries.
 			streamed = streamed || event.Delivers()
 			if event.Delivers() && first == nil {
 				now := time.Now()
@@ -243,8 +233,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 				a.opened(r, route, event)
 			case provider.EventTextDelta:
 				partial.text.WriteString(event.Text)
-				// Text that may open a compaction frame the model echoed waits in the hold until the reply is classified (settleHold). The
-				// leading line breaks of a response that showed nothing yet are not shown
+				// Hold text that may start a compaction marker until classified (settleHold), and strip leading newlines before output appears.
 				visible := r.hold.feed(ctx, base, scrubber.Feed(event.Text))
 				if !shown {
 					visible = strings.TrimLeft(visible, "\n")
@@ -263,8 +252,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 				if reasoning {
 					a.hooks.Stream(ctx, settings, hooks.Delta{Stream: base, Text: event.Text, Kind: "reasoning"})
 				}
-			// A line of the wire or of an extension's provider can quote what the provider said, such as an address with a key in it, so its
-			// secrets are masked before the session shows it, and the notice keeps it
+			// Redact secrets from transport or extension status text before showing it to the user.
 			case provider.EventStatus:
 				if text := strings.TrimSpace(event.Text); text != "" {
 					a.tell(r, maskedFailure(settings.Profile(), text))
@@ -278,7 +266,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 					partial.tools = append(partial.tools, event.Text)
 				}
 			case provider.EventStep, provider.EventProgress:
-				// What streamed before a step the provider stored is part of that step, so a break after it keeps none of it as the reply
+				// Reset partial tracking after a provider-managed step commits.
 				if event.Kind == provider.EventStep {
 					partial.text.Reset()
 					partial.tools = nil
@@ -287,8 +275,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 				if request.Session != nil {
 					folder = request.Session.Folder
 				}
-				// A step the provider ran is told as what the turn says before its tool calls once the store kept it, which a held turn keeps
-				// for the model alone
+				// Emit interim commentary before tool calls once the step is stored.
 				var note interimWords
 				if event.Kind == provider.EventStep && event.Message != nil {
 					note = heldInterim(r, settings, th, event.Message)
@@ -306,25 +293,23 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 			r.mu.Unlock()
 		}
 		cancel()
-		// Only the first attempt the user's turn sends is theirs: a retry of it goes as the route's default (upstream
-		// _apply_user_turn_request_headers)
+		// Only the initial user-turn attempt includes the UserTurn header (upstream _apply_user_turn_request_headers).
 		request.UserTurn = false
-		// The attempt is over, so a piece its wire tells late is dropped rather than written into what comes after it
+		// Advancing the writer token drops late callbacks from this attempt.
 		r.writer.CompareAndSwap(writer, writer+1)
-		// A correction stopped the attempt, or came as its answer did: the step is taken again with it, the answer discarded, and what
-		// showed of it stays shown until the step keeps it (redirected)
+		// If a user correction arrived, discard this response and keep streamed output visible until the retry replaces it.
 		crossed := steerable && ctx.Err() == nil && r.redirecting()
-		// An attempt no wire sent, such as one a request middleware refused or answered, is told to the request hooks before how it ended
+		// Flush pre/post request hooks for attempts rejected before transport.
 		told()
-		// A stop that cut the request short is one during it
+		// Mark whether the call ended due to context cancellation.
 		th.calling = err != nil && ctx.Err() != nil
 		if th.calling {
-			// What streamed of the reply is kept as an interrupted reply, so the next turn has a record of it
+			// Persist any streamed partial reply as interrupted so the next turn retains it.
 			if store, serr := a.store(); serr == nil {
 				th.final = a.keepPartial(ctx, store, r, settings, requested)
 			}
 		} else if !crossed {
-			// What the scrubber still held back at the response's end goes the way of the rest of its text. A discarded answer shows no more
+			// Flush any remaining scrubbed text when the attempt was not redirected.
 			tail := r.hold.feed(ctx, base, scrubber.Flush())
 			if !shown {
 				tail = strings.TrimLeft(tail, "\n")
@@ -354,8 +339,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 		if observed {
 			a.hooks.Stream(ctx, settings, hooks.Ended{Stream: base, Error: hooks.Optional(err.Error())})
 		}
-		// A stop or a correction that cut the attempt short is no failure of the provider, so the api_request_error hooks never hear of it
-		// (upstream handle_api_interrupt)
+		// User interrupts and redirects are not provider errors, so skip api_request_error hooks (upstream handle_api_interrupt).
 		if crossed {
 			return nil, false, errRedirected
 		}
@@ -365,32 +349,31 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 		a.requestFailed(ctx, settings, th, route, request, err, attempt, started)
 		failure, ok := errors.AsType[*provider.APIError](err)
 		if streamed && ctx.Err() == nil {
-			// What came of the reply stays, and the turn asks the model to go on from it
+			// Salvage partial streamed output and ask the model to continue.
 			if cut := a.salvage(r, settings, failure, &partial, err); cut != nil {
 				return cut, false, nil
 			}
 			return nil, false, a.refused(ctx, settings, instance, route, request, err)
 		}
-		// A limit that wraps a refusal of the reply's length is mended by the output cap alone, which the turn's overflow recovery clamps
+		// Disable retries for wrapped length errors so overflow recovery can clamp max_tokens.
 		if ok && wrapped(failure) {
 			failure.Retry = new(false)
 		}
-		// A refusal a rung of the turn changes the request for goes back to it at once, never sent again as it was, and a stop sends nothing
-		// again
+		// Do not retry errors handled by request-shaping rungs or canceled contexts.
 		retried := ok && failure.Retryable() && !reshapes(err) && ctx.Err() == nil
 		a.attemptFailed(r, route, request, failure, attempt, retries, retried, time.Since(started))
 		if ctx.Err() != nil {
 			return nil, false, err
 		}
-		// What the run does while it recovers, as its status and the heartbeat of a subagent name it
+		// Update run status and subagent heartbeat while recovering.
 		r.touch(fmt.Sprintf("recovering from a failed model call, attempt %d of %d", attempt+1, max(retries, attempt+1)))
 		if !retried {
 			return nil, false, a.refused(ctx, settings, instance, route, request, err)
 		}
 		facts := a.facts(ctx, settings, route)
-		// A kind with a schedule of its own for this refusal, such as an overload it reports, waits as it says
+		// Apply provider-specific retry schedules when available.
 		retry := instance.Spec.Retry(route, facts, failure, attempt+1, retryWait(failure, attempt), retries)
-		// When a rate limit or a quota lifts, as the provider gave it in its reply or in its words. Zero when it said nothing
+		// Extract rate-limit or quota reset duration from the error, if provided.
 		var reset time.Duration
 		if failure.Kind == provider.ErrRateLimit || failure.Kind == provider.ErrQuota {
 			reset = resetOf(failure)
@@ -402,25 +385,25 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 		giveUp := func(tries int) (*provider.Response, bool, error) {
 			log.Error().Msgf("API call failed after %d retries. %s | provider=%s model=%s msgs=%d", attempt, err, route.Provider,
 				request.Model, len(request.Messages))
-			// A model that reasons, by its facts or by the effort the request asked, is one whose thinking a proxy may cut off
+			// Check if the model uses reasoning so callers can warn about proxy timeouts.
 			effort := request.Reasoning.Effort
 			reasons := facts.Reasoning.Known && facts.Reasoning.Takes || effort != "" && effort != "none"
 			return nil, true, &exhausted{failure: failure, label: a.providerTitle(settings, route.Provider), tries: tries, resets: resets,
 				alone: len(a.chain(settings)) == 0, thinking: reasons, model: request.Model, provider: route.Provider}
 		}
-		// A provider that limits, fails or answers empty in a way its retries rarely mend in time hands the session to its fallback at once
+		// Trigger eager failover when the provider exhibits a pattern unlikely to recover via retries.
 		if resume == 0 {
 			if reason := a.eager(r, settings, instance, failure, attempt); reason != "" {
 				_, _, gaveUp := giveUp(attempt + 1)
 				return nil, true, &eagerly{err: gaveUp, reason: reason}
 			}
 		}
-		// A limit that lifts long after every retry could wait fails at once, so a fallback takes over or the user hears when it lifts
+		// Fail immediately if the rate-limit reset exceeds twice the retry-after cap.
 		if reset > 2*retryAfterCap {
 			return giveUp(attempt + 1)
 		}
 		if attempt >= retry.Retries {
-			// A failure of the network has the route's pooled connections dropped once in the call, and its tries start over on new ones
+			// Rebuild pooled connections once after exhausting retries on a network failure.
 			again, werr := a.rebuild(ctx, r, settings, instance, route, err, attempt+1, false, steerable)
 			if werr != nil {
 				return nil, false, werr
@@ -431,29 +414,28 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 			}
 			return giveUp(attempt + 1)
 		}
-		// An empty reply the provider named no wait for waits longer with each try, as a provider that answers empty is often limiting
+		// Back off longer on empty responses without Retry-After, as this often indicates rate limiting.
 		if failure.Kind == provider.ErrEmptyResponse && failure.RetryAfter <= 0 && !retry.Own {
 			retry.Wait = emptyWait(attempt)
 		}
-		// A limit whose lift the provider stated in its words, later than the wait, is named in the line shown while the call waits
+		// When the parsed rate-limit reset time exceeds the retry wait, show it in the wait status.
 		if failure.Kind == provider.ErrRateLimit && reset > retry.Wait && failure.RetryAfter <= 0 && !retry.Own {
-			retry.Reason = "The provider is limiting requests. Its limit lifts in " + strs.Span(reset.Truncate(time.Minute)+time.Minute) + "."
+			retry.Reason = "The provider is rate-limiting requests. Limit resets in " + strs.Span(reset.Truncate(time.Minute)+time.Minute) + "."
 		}
 		log.Warn().Msgf("Retrying API call in %ss (attempt %d/%d) provider=%s model=%s policy=%s error=%s",
 			strconv.FormatFloat(retry.Wait.Seconds(), 'f', -1, 64), attempt+1, retry.Retries, route.Provider, request.Model, retry.Policy,
 			err)
-		// The wait shows in place of the request's line while it lasts
+		// This displays the wait status while backing off.
 		if err := a.backoff(ctx, r, retry.Wait, retry.Line(attempt+1), steerable); err != nil {
 			return nil, false, err
 		}
 	}
 }
 
-// Longest wait a provider's Retry-After is followed for
+// retryAfterCap is the maximum honored Retry-After duration.
 const retryAfterCap = 600 * time.Second
 
-// Wait before the next try of a failed request: what the provider asked, within the cap, otherwise two seconds doubling with each try up to
-// a minute, with up to half of it again at random so retries of many sessions spread out
+// retryWait returns the delay before the next retry, honoring Retry-After up to retryAfterCap or using exponential backoff with jitter.
 func retryWait(failure *provider.APIError, attempt int) time.Duration {
 	if failure.RetryAfter > 0 {
 		return min(failure.RetryAfter, retryAfterCap)
@@ -462,8 +444,7 @@ func retryWait(failure *provider.APIError, attempt int) time.Duration {
 	return delay + time.Duration(rand.Float64()*0.5*float64(delay))
 }
 
-// Tells the api_request_error hooks of a reply the provider's safety filter refused though the request succeeded, as they hear the same
-// refusal sent as a failure, and logs it with the words the refusal came with
+// declined logs and fires api_request_error hooks when a response stops with finish_reason=content_filter.
 func (a *Agent) declined(ctx context.Context, settings *config.Config, th *turning, route provider.Route, request *provider.Request,
 	response *provider.Response, attempt int, started time.Time) {
 	said := cmp.Or(strings.TrimSpace(response.Message.GetText()), strings.TrimSpace(response.Message.GetReasoning()),
@@ -472,18 +453,17 @@ func (a *Agent) declined(ctx context.Context, settings *config.Config, th *turni
 		Msgf("Model declined to respond (finish_reason=content_filter): %s", cmp.Or(strs.Head(said, 500), "(no text)"))
 	a.requestFailed(ctx, settings, th, route, request, &provider.APIError{Provider: route.Provider, Model: request.Model,
 		Kind: provider.ErrContentFilter, Reason: provider.ReasonContentPolicy,
-		Message: cmp.Or(said, "The provider's safety filter refused the reply.")}, attempt, started)
+		Message: cmp.Or(said, "The provider's safety filter blocked the reply.")}, attempt, started)
 }
 
-// A request the provider refused in a way no retry gets past, in the user's words: what refused it and what to do, then what the provider
-// said. It unwraps to the provider's failure, so every rung of the turn and every reader of the failure still finds it
+// refusedCall wraps a non-retryable provider APIError with user-facing guidance while unwrapping to the original APIError.
 type refusedCall struct {
 	failure *provider.APIError
-	// The provider's label and the model the request asked for
+	// Provider display label and requested model.
 	label, model string
-	// How the route's credential is fixed when the provider refuses it: oauth for a sign-in, api_key for a key
+	// Credential fix mode ("oauth" or "api_key") when rejected.
 	auth string
-	// The listed id with the vendor prefix a model the provider does not have most likely lost, empty for none
+	// Candidate catalog ID with vendor prefix if a bare model ID was not found.
 	suggestion string
 }
 
@@ -493,8 +473,7 @@ func (e *refusedCall) Error() string {
 	return agentfailure.Refused(e.failure, e.label, e.model, e.auth, e.suggestion)
 }
 
-// refused gives a failure the call ends on without retrying it as the provider's refusal in the user's words, and the failure as it is when
-// it is no provider's
+// refused wraps a provider APIError in a user-facing refusedCall, returning non-provider errors unchanged.
 func (a *Agent) refused(ctx context.Context, settings *config.Config, instance provider.Instance, route provider.Route,
 	request *provider.Request, err error) error {
 	failure, ok := errors.AsType[*provider.APIError](err)
@@ -510,8 +489,7 @@ func (a *Agent) refused(ctx context.Context, settings *config.Config, instance p
 		suggestion: suggestion}
 }
 
-// authOf names how the route's credential is fixed when the provider refuses it: oauth for a sign-in, another program's included, and
-// api_key for a key
+// authOf determines the credential type ("oauth" or "api_key") for error guidance.
 func (a *Agent) authOf(instance provider.Instance, route provider.Route) string {
 	kind := route.Auth
 	if a.credentials != nil {
@@ -522,15 +500,14 @@ func (a *Agent) authOf(instance provider.Instance, route provider.Route) string 
 			kind = cmp.Or(credential.Auth, kind)
 		}
 	}
-	// An account of a kind that signs in, which holds no key of its own, is a sign-in
+	// Treat sign-in-only accounts without an API key as OAuth.
 	if kind == provider.AuthOAuth || kind == provider.AuthGCPOAuth || kind == "" && instance.ID != "" && instance.Spec.SignIn && !instance.Spec.Keyed() {
 		return string(provider.AuthOAuth)
 	}
 	return string(provider.AuthAPIKey)
 }
 
-// prefixed is the listed id a bare model id the provider refused most likely lost its vendor prefix from: the one id of the route's
-// listing this computer keeps that is a vendor, a slash and the model, while no listed id is the model itself. Empty when there is none
+// prefixed returns a unique vendor-prefixed model ID from the local catalog when a bare model ID is missing.
 func (a *Agent) prefixed(ctx context.Context, settings *config.Config, route provider.Route, model string) string {
 	model = strings.TrimSpace(model)
 	host := a.models.Host()
@@ -559,8 +536,7 @@ func (a *Agent) prefixed(ctx context.Context, settings *config.Config, route pro
 	return found
 }
 
-// prefixHint tells which listed id a bare model id the provider refused with 404 most likely lost its vendor prefix from, unless the refusal
-// the call ends on names that id already
+// prefixHint notifies the session with a vendor-prefix hint on 404 unless refusedCall already includes one.
 func (a *Agent) prefixHint(ctx context.Context, r *run, settings *config.Config, route provider.Route, failure *provider.APIError, err error) {
 	if refused, ok := errors.AsType[*refusedCall](err); ok && refused.suggestion != "" {
 		return
@@ -570,9 +546,7 @@ func (a *Agent) prefixHint(ctx context.Context, r *run, settings *config.Config,
 	}
 }
 
-// mendable reports a refusal a rung of the turn still takes once the call gives it back, so the turn does not end on it there: a session or
-// request too large for the model or the account's tier, an image too large before its images were shrunk, a reply longer than the model
-// allows, the provider's own summarizing refused, and images in tool results refused
+// mendable reports whether the turn's recovery rungs can handle err (context overflow, oversized image, output cap, native compaction refusal, or tool image rejection).
 func (r *run) mendable(err error) bool {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok {
@@ -588,9 +562,8 @@ func (r *run) mendable(err error) bool {
 	return pressure(refusal) || refusal == contexts.ImageTooLarge && !shrunk || nativeRejected(err) && !native || toolImagesRefused(err) && !stripped
 }
 
-// withoutRefused builds each request as build does, without the images or media its route refused (upstream
-// strip_images_for_rejecting_model). The request a side question asks over was kept as it was built, so a copy takes its place there rather
-// than the kept request being changed while a side question may read it
+// withoutRefused wraps build to strip media rejected by the route (upstream strip_images_for_rejecting_model),
+// copying the request if r.sent already points to it so concurrent side questions see an immutable snapshot.
 func (r *run) withoutRefused(build func(provider.Instance, provider.Route) *provider.Request) func(provider.Instance, provider.Route) *provider.Request {
 	return func(instance provider.Instance, route provider.Route) *provider.Request {
 		request := build(instance, route)
@@ -609,17 +582,17 @@ func (r *run) withoutRefused(build func(provider.Instance, provider.Route) *prov
 	}
 }
 
-// The attempt of a model call that went out last, kept for the dump of the failure the call ends on
+// lastAttempt tracks the most recent model call request, route, and transmitted payload for failure dumps.
 type lastAttempt struct {
 	mu sync.Mutex
-	// Request built last and the route it was built for
+	// Most recently built request and its route.
 	request *provider.Request
 	route   provider.Route
-	// What of the request went out last through an exchange, nil while nothing did
+	// Transmitted payload from the exchange, or nil if not sent.
 	sent *provider.Sent
 }
 
-// keeping builds each request as build does, and records every attempt of it as it goes out, after what the request's own Sending hears
+// keeping wraps build to record each built request and its last transmitted payload.
 func (l *lastAttempt) keeping(build func(provider.Instance, provider.Route) *provider.Request) func(provider.Instance, provider.Route) *provider.Request {
 	return func(instance provider.Instance, route provider.Route) *provider.Request {
 		request := build(instance, route)
@@ -629,7 +602,7 @@ func (l *lastAttempt) keeping(build func(provider.Instance, provider.Route) *pro
 		l.mu.Unlock()
 		request.Sending = func(sent provider.Sent) {
 			l.mu.Lock()
-			// A late attempt of a request built before is not this one's
+			// Ignore late callbacks from an earlier request.
 			if l.request == request {
 				l.sent = &sent
 			}
@@ -642,8 +615,7 @@ func (l *lastAttempt) keeping(build func(provider.Instance, provider.Route) *pro
 	}
 }
 
-// attempt gives the route and the attempt the call went out with last: what went out through an exchange, otherwise the request as the
-// hooks view it, for a wire that sends nothing through one
+// attempt returns the route and last sent payload, synthesizing a hook view if the transport did not record one.
 func (l *lastAttempt) attempt(settings *config.Config) (provider.Route, provider.Sent) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -659,8 +631,7 @@ func (l *lastAttempt) attempt(settings *config.Config) (provider.Route, provider
 	return l.route, sent
 }
 
-// dumpFailure writes the request a call ended on to the logs of the session's profile, whatever the dump setting says: when every retry,
-// fallback model and wait ran out, and when the provider refused it in a way nothing gets past and no rung of the turn takes the refusal
+// dumpFailure logs the final request when retries are exhausted or a non-mendable client error occurs.
 func (a *Agent) dumpFailure(r *run, settings *config.Config, last *lastAttempt, err error) {
 	reason := ""
 	if _, ok := errors.AsType[*exhausted](err); ok {
@@ -671,7 +642,7 @@ func (a *Agent) dumpFailure(r *run, settings *config.Config, last *lastAttempt, 
 	if reason == "" {
 		return
 	}
-	// The dump names the provider's failure as the provider gave it, not the words the user is told
+	// Logging the raw APIError avoids the formatted refusedCall message.
 	cause := err
 	if failure, ok := errors.AsType[*provider.APIError](err); ok {
 		cause = failure

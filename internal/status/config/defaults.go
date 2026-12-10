@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 				Help: "Skipped sections are counted at the end of the report in System and /system.", Default: 10 * time.Second,
 				Min: config.Bound(time.Second), Max: config.Bound(2 * time.Minute), Advanced: true},
 			{Key: CheckTimeout, Title: "Service timeout", About: "Maximum time for service checks.",
-				Help:    "Deep reports in System and /system deep check provider credentials.",
+				Help:    "Deep reports in System and /system deep verify provider credentials.",
 				Default: 30 * time.Second, Min: config.Bound(time.Second), Max: config.Bound(5 * time.Minute), Advanced: true},
 		},
 	}})

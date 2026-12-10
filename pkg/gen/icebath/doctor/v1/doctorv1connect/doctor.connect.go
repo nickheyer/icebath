@@ -58,11 +58,11 @@ var (
 
 // DoctorServiceClient is a client for the icebath.doctor.v1.DoctorService service.
 type DoctorServiceClient interface {
-	// The checks a run would run, in the order the report shows them, without running them
+	// Lists all scheduled checks in report order without executing them.
 	Checks(context.Context, *v1.ChecksRequest) (*v1.ChecksResponse, error)
-	// Runs the checks: first the plan, then the result of each check as it finishes, then what the run came to
+	// Runs diagnostic checks, streaming the execution plan, individual check results, and the final summary.
 	Run(context.Context, *v1.RunRequest) (DoctorServiceRunClientStream, error)
-	// Dismisses a finding the user accepts as it is, so no report counts it again, or takes the dismissal back
+	// Dismisses or restores a finding so it is excluded from or included in future reports.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 
@@ -94,11 +94,11 @@ func (s DoctorServiceRunClientStream) Close() error {
 
 // DoctorServiceHandler is an implementation of the icebath.doctor.v1.DoctorService service.
 type DoctorServiceHandler interface {
-	// The checks a run would run, in the order the report shows them, without running them
+	// Lists all scheduled checks in report order without executing them.
 	Checks(context.Context, *v1.ChecksRequest) (*v1.ChecksResponse, error)
-	// Runs the checks: first the plan, then the result of each check as it finishes, then what the run came to
+	// Runs diagnostic checks, streaming the execution plan, individual check results, and the final summary.
 	Run(context.Context, *v1.RunRequest, DoctorServiceRunServerStream) error
-	// Dismisses a finding the user accepts as it is, so no report counts it again, or takes the dismissal back
+	// Dismisses or restores a finding so it is excluded from or included in future reports.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 

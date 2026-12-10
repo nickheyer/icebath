@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// CarryQueued moves the named queued inputs of from to its successor to, and the chat's routes with them, in one write.
+// CarryQueued moves the specified queued admissions from session from to its successor to and updates gateway routing in one transaction.
 func (l ledger) CarryQueued(ctx context.Context, epoch authority.Epoch, from, to string, admissions []string) ([]string, error) {
 	for _, given := range [][2]string{{"from", from}, {"to", to}} {
 		if err := authority.Identity(given[0], given[1]); err != nil {
@@ -55,7 +55,8 @@ func (l ledger) CarryQueued(ctx context.Context, epoch authority.Epoch, from, to
 	return moved, nil
 }
 
-// succeeds refuses to as admission_conflict unless it succeeds from in its chat, and returns the chat's session key
+// succeeds verifies that to succeeds from on the same profile and session key and returns the shared session key,
+// failing with admission_conflict otherwise.
 func succeeds(ctx context.Context, tx *sql.Tx, from, to string) (string, error) {
 	type chatOf struct {
 		profile, key string
@@ -67,7 +68,7 @@ func succeeds(ctx context.Context, tx *sql.Tx, from, to string) (string, error) 
 		err := tx.QueryRowContext(ctx, `SELECT profile, COALESCE(session_key, ''), started_at, ended_at FROM sessions WHERE id = ?`, id).
 			Scan(&c.profile, &c.key, &c.started, &c.ended)
 		if errors.Is(err, sql.ErrNoRows) {
-			return c, fault.Refuse(fault.ReasonNotFound, "session_id", "no session has this id")
+			return c, fault.Refuse(fault.ReasonNotFound, "session_id", "session not found")
 		}
 		return c, err
 	}
@@ -80,12 +81,12 @@ func succeeds(ctx context.Context, tx *sql.Tx, from, to string) (string, error) 
 		return "", err
 	}
 	if from == to || left.key == "" || next.key != left.key || next.profile != left.profile || next.started < left.started || next.ended.Valid {
-		return "", fault.Refuse(fault.ReasonAdmissionConflict, "to", "the session does not succeed the session the inputs wait in")
+		return "", fault.Refuse(fault.ReasonAdmissionConflict, "to", "target session is not an active successor of source session")
 	}
 	return left.key, nil
 }
 
-// carryIn is the move of CarryQueued inside the caller's write, the way rehomeIn is RehomeQueued's (compaction.go)
+// carryIn moves queued admissions from from to to within the caller's transaction (parallel to rehomeIn in compaction.go).
 func (s *store) carryIn(ctx context.Context, tx *sql.Tx, from, to string, admissions []string) ([]string, error) {
 	if len(admissions) == 0 {
 		return nil, nil

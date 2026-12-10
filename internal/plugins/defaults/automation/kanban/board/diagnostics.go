@@ -15,15 +15,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a warning rule sees as limits, from the settings of the board's warnings
+// Health configures warning thresholds and helper model availability for board diagnostics.
 type Health struct {
 	FailureThreshold, FailureLimit, CrashThreshold, CycleThreshold int
 	Blocked, CycleWindow, Stranded, Lost                           time.Duration
-	// Triage tasks are split on their own, and whether the helper models of that have a model to run on
+	// Whether triage tasks auto-decompose and whether specifier/decomposer models are configured.
 	Decompose, Specifier, Decomposer bool
 }
 
-// One warning on a task
+// Diagnosis represents a diagnostic warning on a task.
 type Diagnosis struct {
 	Task, Kind, Severity, Title, Detail string
 	Actions                             []Action
@@ -33,13 +33,13 @@ type Diagnosis struct {
 	Data                                map[string]any
 }
 
-// What a user can do of a warning: a /kanban command, or an action of the screen
+// Action represents a suggested remediation command or UI action.
 type Action struct {
 	Kind, Label, Command string
 	Suggested            bool
 }
 
-// Kinds of action
+// Supported remediation action kinds.
 const (
 	ActionCommand  = "command"
 	ActionReclaim  = "reclaim"
@@ -47,32 +47,30 @@ const (
 	ActionComment  = "comment"
 )
 
-// Severities, most urgent last
+// Diagnostic severities ordered from lowest to highest urgency.
 const (
 	Warning  = "warning"
 	Error    = "error"
 	Critical = "critical"
 )
 
-// Kinds of event the warnings read: the blocks of a task, the trips of its breaker, what put it in ready, what cleared a warning, and the
-// changes of its workspace after an import parked it
+// Event kinds queried when evaluating task health rules.
 var symptomKinds = []string{EventPhantomCards, EventPhantomRefs, EventCompleted, EventEdited, EventGaveUp, EventBlocked, EventUnblocked,
 	EventCommented, EventClaimed, EventCreated, EventPromoted, EventPromotedManual, EventReclaimed, EventWoke, EventChanges,
 	EventReviewReopened, EventStatus, EventInterrupted, EventStale, EventRateLimited, EventCrashed, EventSpawnFailed, EventTimedOut,
 	EventViolation, EventReconciled, EventImported, EventAssigned, EventRehomed}
 
-// Events after which a task waits in ready for a worker again: made, moved on, put back, woken, sent back, its run settled for another try,
-// brought in from another board, or given to a profile
+// Event kinds that return or place a task into ready.
 var readied = []string{EventCreated, EventPromoted, EventPromotedManual, EventReclaimed, EventUnblocked, EventWoke, EventChanges,
 	EventReviewReopened, EventStatus, EventInterrupted, EventStale, EventRateLimited, EventCrashed, EventSpawnFailed, EventTimedOut,
 	EventViolation, EventReconciled, EventImported, EventAssigned}
 
-// A link of two tasks with the status of each
+// taskLink pairs a dependency edge with both endpoint task statuses.
 type taskLink struct {
 	parent, child Task
 }
 
-// Warnings of the tasks of the board, or of one, most urgent first
+// Diagnose evaluates health rules for all active tasks (or one task by ID), sorted by urgency.
 func (s *Store) Diagnose(ctx context.Context, task string, health Health) ([]Diagnosis, error) {
 	health = health.bounded()
 	task = strings.TrimSpace(task)
@@ -105,12 +103,12 @@ func (s *Store) Diagnose(ctx context.Context, task string, health Health) ([]Dia
 	if task != "" && len(tasks) == 0 {
 		return nil, ErrNoTask
 	}
-	// Whether an attempt holds a task is asked of its lock, which only a running task has
+	// Only running tasks hold an attempt lock file.
 	held := func(each Task) bool { return each.Status == Running && s.Alive(each.ID) }
 	return s.judge(ctx, tasks, events, runs, edges, health, held), nil
 }
 
-// Events of the kinds the warnings read of the tasks the scope of task_id takes, oldest first
+// symptomEvents loads diagnostic-relevant events matching scope in chronological order.
 func symptomEvents(ctx context.Context, q sqlitex.Querier, scope string, args []any) ([]Event, error) {
 	kinds := make([]any, len(symptomKinds))
 	for i, kind := range symptomKinds {
@@ -120,7 +118,7 @@ func symptomEvents(ctx context.Context, q sqlitex.Querier, scope string, args []
 		` AND e.kind IN (`+marks(len(kinds))+`) ORDER BY e.id`, append(slices.Clone(args), kinds...)...)
 }
 
-// Links of the board with the status of the task at each end, those of the task of the id alone when one is given
+// linksOf loads dependency edges with endpoint statuses, optionally filtered to one task.
 func linksOf(ctx context.Context, q sqlitex.Querier, task string) ([]taskLink, error) {
 	links, linked := `SELECT l.parent_id, p.status, l.child_id, c.status FROM task_links l JOIN tasks p ON p.id = l.parent_id `+
 		`JOIN tasks c ON c.id = l.child_id`, []any(nil)
@@ -134,8 +132,7 @@ func linksOf(ctx context.Context, q sqlitex.Querier, task string) ([]taskLink, e
 	}, links, linked...)
 }
 
-// Warnings of the tasks from what was read of them, most urgent first, under limits bounded already. Whether an attempt holds a task is
-// asked of alive
+// judge evaluates all health rules across tasks and sorts findings by severity and recency.
 func (s *Store) judge(ctx context.Context, tasks []Task, events []Event, runs []Run, edges []taskLink, health Health,
 	alive func(Task) bool) []Diagnosis {
 	eventsOf, runsOf := map[string][]Event{}, map[string][]Run{}
@@ -158,7 +155,7 @@ func (s *Store) judge(ctx context.Context, tasks []Task, events []Event, runs []
 		ill := symptoms{task: each, events: eventsOf[each.ID], runs: runsOf[each.ID], parents: parents[each.ID],
 			children: children[each.ID], health: health, now: now, dispatching: dispatching}
 		ill.alive = alive(each)
-		// Why a ready task waits is asked of the board once it waited past the limit alone
+		// Diagnose dispatch blockers only once a task exceeds the stranded threshold.
 		if ready, ok := ill.readySince(); ok && now.Sub(ready) >= health.Stranded {
 			ill.cause, ill.remedies = s.cause(ctx, each, shared)
 		}
@@ -176,33 +173,31 @@ func (s *Store) judge(ctx context.Context, tasks []Task, events []Event, runs []
 	return out
 }
 
-// bounded raises every count to at least one.
+// bounded clamps all count thresholds to at least 1.
 func (h Health) bounded() Health {
 	h.FailureLimit, h.FailureThreshold = max(h.FailureLimit, 1), max(h.FailureThreshold, 1)
 	h.CrashThreshold, h.CycleThreshold = max(h.CrashThreshold, 1), max(h.CycleThreshold, 1)
 	return h
 }
 
-// Rank of a severity, higher for more urgent
+// urgency returns the sort rank for a severity level.
 func urgency(severity string) int {
 	return slices.Index([]string{Warning, Error, Critical}, severity)
 }
 
-// Why the ready task waits for a worker as far as the board can tell, with what a user can do of it: its assignee is no profile of this
-// computer, the board may not start tasks as it, no icebath of this computer starts tasks, or the dispatcher's guard holds it back for
-// now. Empty when none of those does
+// cause explains why an assigned ready task has not been dispatched and returns suggested actions.
 func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (string, []Action) {
-	dispatch := Action{Kind: ActionCommand, Label: "Look at Task board › Dispatch in /settings"}
+	dispatch := Action{Kind: ActionCommand, Label: "Inspect Task board › Dispatch in /settings"}
 	allowed := shared.GetStringSlice(kanbanconfig.Profiles)
 	switch {
 	case !s.boards.known(task.Assignee):
-		return fmt.Sprintf("%s is not a profile on this computer, so no icebath can start the task. The name may be misspelled, or the "+
-			"profile deleted.", task.Assignee), nil
+		return fmt.Sprintf("%s is not a configured profile on this machine, so no worker can start this task. Check for typos or "+
+			"deleted profiles.", task.Assignee), nil
 	case len(allowed) > 0 && !slices.Contains(allowed, task.Assignee):
-		return fmt.Sprintf("the board may not start tasks as %s, which Allowed profiles under Task board › Dispatch in /settings leaves "+
-			"out.", task.Assignee), []Action{dispatch}
+		return fmt.Sprintf("%s is excluded by Allowed profiles under Task board › Dispatch in /settings.", task.Assignee),
+			[]Action{dispatch}
 	case !shared.GetBool(kanbanconfig.Enabled):
-		return "Start tasks is off under Task board › Dispatch in /settings, so no icebath on this computer starts tasks.",
+		return "Start tasks is disabled under Task board › Dispatch in /settings, so no local worker can start tasks.",
 			[]Action{dispatch}
 	}
 	reason, err := s.Guard(ctx, task.ID, Ready, shared.GetDuration(kanbanconfig.Cooldown))
@@ -211,32 +206,27 @@ func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (st
 	}
 	switch reason {
 	case "infrastructure_cooldown":
-		words := "its last start failed in icebath itself, so it waits out the Rate limit pause under Task board › Dispatch in /settings " +
-			"before it starts again."
+		words := "the last spawn failed internally, so it is waiting for Rate limit pause under Task board › Dispatch in /settings to expire."
 		return words, []Action{{Kind: ActionCommand, Label: "Read the log: /kanban log " + task.ID, Command: "log " + task.ID}}
 	case "rate_limit_cooldown":
-		return "its provider rate limited its last run, so it waits for the Rate limit pause under Task board › Dispatch in " +
-			"/settings before it starts again.", nil
+		return "its provider rate-limited the last run, so it is waiting for Rate limit pause under Task board › Dispatch in /settings.", nil
 	case "blocker_auth":
-		words := fmt.Sprintf("its last failure says its provider refused a credential, a quota or an access, which starting it again "+
-			"would only repeat. After you fix the profile's sign-in in /providers, unassign the task and assign it to %s again, which "+
-			"clears that failure.", task.Assignee)
+		words := fmt.Sprintf("the last failure reported an authentication, quota, or permission error. Fix the profile's credentials in "+
+			"/providers, then unassign and reassign to %s to clear the failure.", task.Assignee)
 		nobody, back := "assign "+task.ID+" none", "assign "+task.ID+" "+task.Assignee
 		return words, []Action{{Kind: ActionCommand, Label: "Fix the profile's sign-in: /providers", Suggested: true},
-			{Kind: ActionCommand, Label: "Then give it to nobody: /kanban " + nobody, Command: nobody},
-			{Kind: ActionCommand, Label: "And back: /kanban " + back, Command: back}}
+			{Kind: ActionCommand, Label: "Then unassign it: /kanban " + nobody, Command: nobody},
+			{Kind: ActionCommand, Label: "Then reassign it: /kanban " + back, Command: back}}
 	case "recent_success":
-		return "it completed less than an hour ago and nothing has put it back to work since, so it waits for that hour to pass.", nil
+		return "it completed less than an hour ago and has not been manually requeued, so it is waiting out the 1h cooldown.", nil
 	case "active_pr":
-		return "a comment from the last day mentions a pull request and the task has not moved since, so it waits a day from that " +
-			"comment rather than start a second worker on the same change.", nil
+		return "a comment within the last 24h references a pull request and the task has not moved since, pausing dispatch to avoid " +
+			"duplicate work.", nil
 	}
 	return "", nil
 }
 
-// What the rules of the warnings read of one task: its events and runs oldest first, its parents and children with their statuses, the
-// limits, the time of the look, whether an attempt holds it, whether an icebath of this computer starts tasks, and why it waits in ready
-// with what a user can do of that, empty when the board can't tell
+// symptoms bundles the preloaded task state evaluated by individual health rules.
 type symptoms struct {
 	task              Task
 	events            []Event
@@ -250,7 +240,7 @@ type symptoms struct {
 	remedies          []Action
 }
 
-// Completion blocked for created cards that do not exist, cleared by a later completion or edit
+// phantomCards flags tasks with failed completion due to nonexistent created_cards.
 func (f symptoms) phantomCards() []Diagnosis {
 	hits := f.since(EventPhantomCards)
 	if len(hits) == 0 {
@@ -274,8 +264,7 @@ func (f symptoms) phantomCards() []Diagnosis {
 	}}
 }
 
-// Task an import parked in triage, whose workspace was a folder of the computer it was exported from and points at none of this one yet,
-// so the board's splits leave it alone and no worker could start in it
+// unplaced flags imported tasks parked in triage without a local workspace path.
 func (f symptoms) unplaced() []Diagnosis {
 	if f.task.Status != Triage {
 		return nil
@@ -290,12 +279,11 @@ func (f symptoms) unplaced() []Diagnosis {
 	if !parking(newest) {
 		return nil
 	}
-	detail := fmt.Sprintf("This task came from a board exported on another computer, where it worked in a %s. That folder is not on this "+
-		"computer, so the import parked the task in triage, and the board's splits leave it alone. Point it at a folder on this computer "+
-		"with /kanban workspace %s dir:<path>, or at a git repository with /kanban workspace %s worktree:<path>, then move it on with "+
-		"/kanban specify %s.", workspaceNoun(f.task.Workspace.Kind), f.task.ID, f.task.ID, f.task.ID)
-	actions := []Action{{Kind: ActionCommand, Label: "Point its workspace: /kanban workspace " + f.task.ID + " dir:<path>", Suggested: true},
-		{Kind: ActionCommand, Label: "Or at a repository: /kanban workspace " + f.task.ID + " worktree:<path>"}}
+	detail := fmt.Sprintf("This task was imported from another machine where it used a %s. Set a local folder with /kanban workspace %s "+
+		"dir:<path> or a git repository with /kanban workspace %s worktree:<path>, then run /kanban specify %s.",
+		workspaceNoun(f.task.Workspace.Kind), f.task.ID, f.task.ID, f.task.ID)
+	actions := []Action{{Kind: ActionCommand, Label: "Set directory workspace: /kanban workspace " + f.task.ID + " dir:<path>", Suggested: true},
+		{Kind: ActionCommand, Label: "Set worktree repository: /kanban workspace " + f.task.ID + " worktree:<path>"}}
 	return []Diagnosis{{
 		Task:     f.task.ID,
 		Kind:     "import_unplaced",
@@ -310,7 +298,7 @@ func (f symptoms) unplaced() []Diagnosis {
 	}}
 }
 
-// What a user calls a workspace of the kind
+// workspaceNoun returns the display noun for a workspace kind.
 func workspaceNoun(kind string) string {
 	switch kind {
 	case Worktree:
@@ -321,7 +309,7 @@ func workspaceNoun(kind string) string {
 	return "scratch folder"
 }
 
-// Triage task whose helper model has no model to run on, so nothing writes it up or splits it
+// triageModel flags triage tasks when the configured specifier or decomposer helper model is unavailable.
 func (f symptoms) triageModel() []Diagnosis {
 	if f.task.Status != Triage {
 		return nil
@@ -344,14 +332,13 @@ func (f symptoms) triageModel() []Diagnosis {
 	if !f.health.Decompose {
 		actions = append(actions, f.command("Specify manually", "specify "+f.task.ID, false))
 	}
-	detail := "This task is still in triage and no helper model can take it. " + path + " A helper model left on its default runs on a " +
-		"provider from the planner profile, and that profile has no providers. Pick a model for the helper under Helper models in /settings, or add " +
-		"a provider to the planner profile in /providers so the helper can run on it."
+	detail := "This task is stuck in triage because no helper model is available. " + path + " Default helper models use the planner " +
+		"profile, which does not have any configured providers. Select a helper model in /settings or add a provider to the planner profile in /providers."
 	return []Diagnosis{{
 		Task:     f.task.ID,
 		Kind:     "triage_aux_unavailable",
 		Severity: Warning,
-		Title:    "Triage " + role + " has no usable model",
+		Title:    "Triage " + role + " is missing a usable model",
 		Detail:   detail,
 		Actions:  actions,
 		First:    f.now,
@@ -361,7 +348,7 @@ func (f symptoms) triageModel() []Diagnosis {
 	}}
 }
 
-// Advisory for completion summaries naming task ids that do not resolve
+// phantomRefs warns when a completion summary references nonexistent task IDs.
 func (f symptoms) phantomRefs() []Diagnosis {
 	hits := f.since(EventPhantomRefs)
 	if len(hits) == 0 {
@@ -383,10 +370,10 @@ func (f symptoms) phantomRefs() []Diagnosis {
 	}}
 }
 
-// Words a failure of the runs of a task is named by in a warning's title
+// failureLabels maps run failure outcomes to short warning labels.
 var failureLabels = map[string]string{OutcomeSpawnFailed: "spawn", OutcomeTimedOut: "timeout", OutcomeCrashed: "crash"}
 
-// Consecutive failures at or past the threshold, or a block after one attempt the provider refused for good
+// failures flags tasks exceeding the consecutive failure threshold or blocked by a terminal provider error.
 func (f symptoms) failures() []Diagnosis {
 	switch f.task.Status {
 	case Done, Archived, Running:
@@ -454,7 +441,7 @@ func (f symptoms) failures() []Diagnosis {
 	}}
 }
 
-// Trailing crashed runs at or past the crash threshold, left to the failures warning once that one fires
+// crashes flags tasks exceeding the consecutive crash threshold when failures has not fired.
 func (f symptoms) crashes() []Diagnosis {
 	switch f.task.Status {
 	case Done, Archived, Running:
@@ -507,7 +494,7 @@ scan:
 	}}
 }
 
-// Block for review whose children wait on the blocked implementation to be done
+// reviewDeadlock flags tasks blocked for review while downstream tasks depend on their completion.
 func (f symptoms) reviewDeadlock() []Diagnosis {
 	if f.task.Status != Blocked {
 		return nil
@@ -551,7 +538,7 @@ func (f symptoms) reviewDeadlock() []Diagnosis {
 	}}
 }
 
-// Running task with a parent that is neither done nor archived
+// openParents warns when a task is running concurrently with incomplete parent dependencies.
 func (f symptoms) openParents() []Diagnosis {
 	if f.task.Status != Running {
 		return nil
@@ -584,7 +571,7 @@ func (f symptoms) openParents() []Diagnosis {
 	}}
 }
 
-// Blocked past the blocked limit with no comment or unblock since the last block
+// stuckBlocked warns when a blocked task receives no comment or unblock within the blocked threshold.
 func (f symptoms) stuckBlocked() []Diagnosis {
 	if f.task.Status != Blocked {
 		return nil
@@ -619,7 +606,7 @@ func (f symptoms) stuckBlocked() []Diagnosis {
 	}}
 }
 
-// Blocks after an unblock at or past the cycle limit within the cycle window
+// cycling warns when a task repeatedly alternates between blocked and unblocked within CycleWindow.
 func (f symptoms) cycling() []Diagnosis {
 	window := f.health.CycleWindow
 	cutoff := f.now.Add(-window)
@@ -646,7 +633,7 @@ func (f symptoms) cycling() []Diagnosis {
 		return nil
 	}
 	detail := fmt.Sprintf("This task has been blocked %d times after being unblocked, suggesting the unblock is not addressing the root "+
-		"cause and the worker keeps hitting the same wall. Review the block reasons in the event history. A different intervention "+
+		"cause and the worker repeatedly hits the same issue. Review the block reasons in the event history. A different intervention "+
 		"(reassign, change scope, archive) may be needed.", cycles)
 	return []Diagnosis{{
 		Task:     f.task.ID,
@@ -662,7 +649,7 @@ func (f symptoms) cycling() []Diagnosis {
 	}}
 }
 
-// Assigned ready task no worker took for longer than the waiting limit, with why it waits as far as the board can tell
+// stranded flags assigned ready tasks waiting longer than the stranded threshold.
 func (f symptoms) stranded() []Diagnosis {
 	ready, ok := f.readySince()
 	if !ok {
@@ -675,8 +662,8 @@ func (f symptoms) stranded() []Diagnosis {
 	shown := ageText(age)
 	cause := f.cause
 	if cause == "" {
-		cause = fmt.Sprintf("no icebath on this computer that runs schedules for %s has claimed it. That icebath may not be running, "+
-			"or Tasks at once and Tasks per profile under Task board › Dispatch in /settings may be limiting it.", f.task.Assignee)
+		cause = fmt.Sprintf("no active scheduler for %s claimed it. Check that a scheduler is running and verify Tasks at once / "+
+			"Tasks per profile limits under Task board › Dispatch in /settings.", f.task.Assignee)
 	}
 	actions := append([]Action{{Kind: ActionReassign, Label: "Reassign to a different worker"}}, f.remedies...)
 	actions = append(actions, f.command("Check dispatcher status", "diagnostics", false))
@@ -687,7 +674,7 @@ func (f symptoms) stranded() []Diagnosis {
 		Kind:     "stranded_in_ready",
 		Severity: ageSeverity(age, limit),
 		Title:    fmt.Sprintf("Ready for %s with no worker", shown),
-		Detail:   fmt.Sprintf("This task has been ready for %s but nothing has claimed it: %s", shown, cause),
+		Detail:   fmt.Sprintf("This task has been ready for %s with no worker claiming it: %s", shown, cause),
 		Actions:  actions,
 		First:    ready,
 		Last:     ready,
@@ -696,7 +683,7 @@ func (f symptoms) stranded() []Diagnosis {
 	}}
 }
 
-// When the assigned ready task no attempt holds began to wait for a worker. false for any other task
+// readySince returns when an assigned unclaimed ready task began waiting, or false if inapplicable.
 func (f symptoms) readySince() (time.Time, bool) {
 	if f.task.Status != Ready || f.task.Claim != "" || strings.TrimSpace(f.task.Assignee) == "" {
 		return time.Time{}, false
@@ -705,7 +692,7 @@ func (f symptoms) readySince() (time.Time, bool) {
 	return ready, !ready.IsZero()
 }
 
-// Running task no attempt holds, whose worker gave no sign of progress for longer than the lost limit
+// lost flags running tasks with no active lock and no heartbeat within the lost threshold.
 func (f symptoms) lost() []Diagnosis {
 	if f.task.Status != Running || f.alive {
 		return nil
@@ -722,14 +709,12 @@ func (f symptoms) lost() []Diagnosis {
 		return nil
 	}
 	shown := ageText(age)
-	detail := fmt.Sprintf("Nothing is executing this card and nothing has put it back: no icebath holds its attempt, and its worker gave "+
-		"no sign of progress for %s. ", shown)
+	detail := fmt.Sprintf("No worker owns this running task and no heartbeat arrived for %s. ", shown)
 	if f.dispatching {
-		detail += "An icebath that passes over the board puts such a task back in ready, and none has done so yet. Check the card's log, " +
-			"then reclaim it."
+		detail += "Wait for the scheduler to requeue it to ready, or check the log and reclaim it manually."
 	} else {
-		detail += "Start tasks is off under Task board › Dispatch in /settings, so no icebath passes over the board to put it back. Check " +
-			"the card's log, then reclaim it."
+		detail += "Start tasks is disabled under Task board › Dispatch in /settings, so the scheduler will not requeue it " +
+			"automatically. Check the log and reclaim it manually."
 	}
 	actions := []Action{{Kind: ActionReclaim, Label: "Reclaim the dead claim", Suggested: true},
 		f.command("Reclaim with a command", "reclaim "+f.task.ID, false), f.log()}
@@ -750,7 +735,7 @@ func (f symptoms) lost() []Diagnosis {
 	}}
 }
 
-// Events of the kind with no completion or edit of the task after them, oldest first
+// since returns events of kind recorded after the most recent completion or edit.
 func (f symptoms) since(kind string) []Event {
 	var active []Event
 	for _, event := range f.events {
@@ -764,7 +749,7 @@ func (f symptoms) since(kind string) []Event {
 	return active
 }
 
-// Time of the newest event of the kinds, zero for none
+// latest returns the timestamp of the most recent event matching any of kinds.
 func (f symptoms) latest(kinds ...string) time.Time {
 	var newest time.Time
 	for _, event := range f.events {
@@ -775,7 +760,7 @@ func (f symptoms) latest(kinds ...string) time.Time {
 	return newest
 }
 
-// Whether the newest trip of the breaker since the task last moved on blocked it on a provider error a retry can't fix
+// refused reports whether the latest circuit-breaker trip since the last transition was a terminal provider error.
 func (f symptoms) refused() bool {
 	for i := len(f.events) - 1; i >= 0; i-- {
 		switch event := f.events[i]; event.Kind {
@@ -788,7 +773,7 @@ func (f symptoms) refused() bool {
 	return false
 }
 
-// Actions every warning falls back on: reclaiming a running task, and giving the task to another profile
+// recovery returns default reclaim and reassign actions for task warnings.
 func (f symptoms) recovery() []Action {
 	var actions []Action
 	if f.task.Status == Running {
@@ -797,17 +782,17 @@ func (f symptoms) recovery() []Action {
 	return append(actions, Action{Kind: ActionReassign, Label: "Reassign to different profile"})
 }
 
-// Action that runs the words of /kanban, its label naming them
+// command builds an Action running a /kanban subcommand.
 func (f symptoms) command(label, words string, suggested bool) Action {
 	return Action{Kind: ActionCommand, Label: label + ": /kanban " + words, Command: words, Suggested: suggested}
 }
 
-// Suggested action that reads the log of the task's worker
+// log builds a suggested Action to view the task's worker log.
 func (f symptoms) log() Action {
 	return f.command("Read the log", "log "+f.task.ID, true)
 }
 
-// The newest of the times
+// latestOf returns the most recent non-zero timestamp among times.
 func latestOf(times ...time.Time) time.Time {
 	var newest time.Time
 	for _, at := range times {
@@ -818,7 +803,7 @@ func latestOf(times ...time.Time) time.Time {
 	return newest
 }
 
-// A length of time as a warning shows it: hours with one decimal from an hour on, otherwise whole minutes
+// ageText formats a duration in minutes or tenths of an hour.
 func ageText(age time.Duration) string {
 	if age >= time.Hour {
 		return fmt.Sprintf("%.1fh", age.Hours())
@@ -826,7 +811,7 @@ func ageText(age time.Duration) string {
 	return fmt.Sprintf("%dm", int64(age/time.Minute))
 }
 
-// Severity of a wait past its limit: a warning, an error from twice the limit and critical from six times. A warning for no limit
+// ageSeverity escalates severity from warning to error (2x limit) and critical (6x limit).
 func ageSeverity(age, limit time.Duration) string {
 	switch {
 	case limit <= 0:
@@ -839,13 +824,13 @@ func ageSeverity(age, limit time.Duration) string {
 	return Warning
 }
 
-// Text the payload of the event holds under the key, empty for none
+// payloadText returns the string value for key in event.Payload, or empty.
 func payloadText(event Event, key string) string {
 	text, _ := event.Payload[key].(string)
 	return text
 }
 
-// Whether the payload of the event holds a true value under the key: true, a number other than zero, or text that is not empty
+// payloadFlag reports whether key in event.Payload holds a truthy bool, non-zero number, or non-empty string.
 func payloadFlag(event Event, key string) bool {
 	switch value := event.Payload[key].(type) {
 	case bool:
@@ -858,7 +843,7 @@ func payloadFlag(event Event, key string) bool {
 	return false
 }
 
-// Ids the payloads of the events list under the key, each once in the order first seen. Never nil
+// payloadIDs extracts unique non-empty IDs from key across event payloads in order.
 func payloadIDs(events []Event, key string) []string {
 	ids := []string{}
 	for _, event := range events {

@@ -14,63 +14,61 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Ends of runs of jobs kept for what follows them, the newest last
+// endsKept is the maximum number of completed job run records retained in memory.
 const endsKept = 200
 
-// How the scheduler's work went in this process, which monitoring reads
+// pulse tracks in-process scheduler metrics and recent job outcomes for monitoring.
 type pulse struct {
 	mu sync.Mutex
-	// When a tick last began, and when one last read the jobs of every profile without failing
+	// beat and good record when the last tick started and when all profiles were last read without error.
 	beat, good time.Time
-	// next is when the sleeping scheduler plans its next look, zero while only a wake starts it.
+	// next is the scheduled time of the next check, or zero when waiting solely for a wake signal.
 	next time.Time
-	// By profile: runs late that were made up, runs late that were skipped as runs missed are not made up, and ticks that could not read
-	// the jobs
+	// Per-profile counters for caught-up late runs, skipped late runs, and failed job reads.
 	caught, late, unread map[string]int
-	// By profile: runs an outside clock never fired that this icebath fired once their grace passed
+	// unfired counts runs per profile that an external clock missed past grace and this process fired.
 	unfired map[string]int
-	// Runs of jobs that ended, the newest last, each numbered
+	// ends stores recent completed job runs in chronological order.
 	ends []JobEnd
 	seq  int
-	// Why a tick last failed to read jobs and when, cleared by a tick that read every profile's. And whether the open files ran out in the
-	// tick going on, which lengthens the wait for the next (ticker.go)
+	// fault and faultAt record the most recent tick read failure until cleared; exhausted tracks file-descriptor exhaustion for backoff.
 	fault     string
 	faultAt   time.Time
 	exhausted bool
 }
 
-// One run of a job that ended, as the scheduler judged it
+// JobEnd records the outcome of a completed job run.
 type JobEnd struct {
-	// Number of the end among those of this process, the first 1
+	// Seq is the 1-based sequence number of this run completion in the current process.
 	Seq     int
 	Profile string
 	Job     string
-	// ok, error, silent, no_change or stopped
+	// ok, error, silent, no_change, or stopped.
 	Status string
-	// Why it failed, empty when it did not
+	// Failure is the error message if the run failed, or empty.
 	Failure string
 	Started time.Time
 	Ended   time.Time
 }
 
-// How the scheduler's work went in this process, as it stands now
+// Pulse is a snapshot of scheduler activity and recent job outcomes in this process.
 type Pulse struct {
-	// When a tick last began, and when one last read the jobs of every profile without failing. Zero before one did
+	// Beat and Good record the last tick start and last fully successful read across all profiles.
 	Beat, Good time.Time
-	// Next is when the scheduler plans its next look, zero while only a jobs change wakes it.
+	// Next is when the scheduler plans its next check, or zero when waiting solely for a wake signal.
 	Next time.Time
-	// By profile: runs late that were made up, runs late that were skipped, and ticks that could not read the jobs
+	// Caught, Late, and Unread count caught-up runs, skipped late runs, and failed reads per profile.
 	Caught, Late, Unread map[string]int
-	// By profile: runs an outside clock never fired that this icebath fired once their grace passed
+	// Unfired counts runs per profile that an external clock missed past grace and this process fired.
 	Unfired map[string]int
-	// Runs of jobs that ended lately, the newest last
+	// Ends lists recent completed job runs in chronological order.
 	Ends []JobEnd
-	// Why a tick last failed to read jobs and when, empty once a tick read every profile's
+	// Fault and FaultAt record the last tick read error and timestamp until cleared by a successful tick.
 	Fault   string
 	FaultAt time.Time
 }
 
-// Counts one of a profile in the count, made when missing. Called holding the lock
+// bump increments counts[profile], initializing the map if nil. Caller must hold p.mu.
 func bump(counts *map[string]int, profile string) {
 	if *counts == nil {
 		*counts = map[string]int{}
@@ -78,7 +76,7 @@ func bump(counts *map[string]int, profile string) {
 	(*counts)[profile]++
 }
 
-// Notes that a tick began, or that one read the jobs of every profile without failing, which clears the last error of the ticks
+// ticked records a tick start (good=false) or a successful read across all profiles (good=true), clearing any prior fault.
 func (p *pulse) ticked(good bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -89,21 +87,21 @@ func (p *pulse) ticked(good bool) {
 	p.beat, p.exhausted = time.Now(), false
 }
 
-// planned notes when the next look comes, zero while only a wake starts it.
+// planned records the scheduled time of the next check, or zero when waiting solely for a wake signal.
 func (p *pulse) planned(next time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.next = next
 }
 
-// Whether the open files ran out in the last tick
+// ranOut reports whether the last tick encountered file-descriptor exhaustion.
 func (p *pulse) ranOut() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.exhausted
 }
 
-// Notes a run of the profile that was late: made up, or skipped
+// lateRun increments the caught-up or skipped late-run counter for profile.
 func (p *pulse) lateRun(profile string, caught bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -114,7 +112,7 @@ func (p *pulse) lateRun(profile string, caught bool) {
 	bump(&p.late, profile)
 }
 
-// Notes a tick that could not read the jobs of the profile, and why, as the last error of the ticks. Whether the open files ran out in it
+// failed records a tick read error for profile and updates file-descriptor exhaustion status.
 func (p *pulse) failed(profile string, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -123,14 +121,14 @@ func (p *pulse) failed(profile string, err error) {
 	p.exhausted = p.exhausted || clocks.Exhausted(err)
 }
 
-// Notes a run of the profile an outside clock never fired that this icebath fired once its grace passed
+// firedHere increments the counter for runs fired locally after an external clock missed grace.
 func (p *pulse) firedHere(profile string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	bump(&p.unfired, profile)
 }
 
-// Notes a run of a job that ended
+// ended appends a completed job run to the bounded history.
 func (p *pulse) ended(end JobEnd) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -142,16 +140,16 @@ func (p *pulse) ended(end JobEnd) {
 	}
 }
 
-// Whether the job's next run is past its time by more than it may be late, so it was not taken when it was due
+// Overdue reports whether job's NextRunAt is past its grace period and not delayed by a provider rate-limit delay.
 func (s *Scheduler) Overdue(cfg *config.Config, job *Job) bool {
-	// A job a provider's limit holds waits for the hold to end, which is not its clock failing it (outages.go)
+	// Skip jobs waiting on an active provider delay.
 	if !job.Runnable() || job.NextRunAt.IsZero() || s.Holding(cfg, job) != nil {
 		return false
 	}
 	return time.Since(job.NextRunAt) > grace(job, cfg.GetDuration(cronconfig.Grace), jobZone(job, zone(cfg)))
 }
 
-// Why the folder the profile keeps its jobs in takes no writes, nil when it does or is not made yet
+// Writable checks whether the profile's cron directory is writable, returning nil if it does not exist yet.
 func (s *Scheduler) Writable(cfg *config.Config) error {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cron")
 	if !fsx.IsDir(dir) {
@@ -166,7 +164,7 @@ func (s *Scheduler) Writable(cfg *config.Config) error {
 	return nil
 }
 
-// How the scheduler's work went in this process, as it stands now
+// Pulse returns a consistent snapshot of the scheduler's current state.
 func (s *Scheduler) Pulse() Pulse {
 	p := &s.pulse
 	p.mu.Lock()

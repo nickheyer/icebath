@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// The review's prompt with the user's focus and the tools it may call said at the end, and those tools: the skill tools, file reading and
-// search always, the memory tool when it looks at memory, and those the profile adds
+// prompt builds the review instruction text and the list of allowed tool names.
 func (s Scope) prompt(cfg *config.Config, focus string) (string, []string) {
 	text := combinedReview
 	switch s {
@@ -20,7 +19,7 @@ func (s Scope) prompt(cfg *config.Config, focus string) (string, []string) {
 		text = skillReview
 	}
 	if focus = strings.TrimSpace(focus); focus != "" {
-		text += "\n\nThe user asked for this review with this focus, which comes before the general guidance above:\n" + focus
+		text += "\n\nThe user requested this review with the following focus, which takes priority over the general guidance above:\n" + focus
 	}
 	allowed := append(slices.Clone(skills.Tools), reading...)
 	callable := "the skill tools"
@@ -35,113 +34,112 @@ func (s Scope) prompt(cfg *config.Config, focus string) (string, []string) {
 		}
 	}
 	slices.Sort(extra)
-	text += "\n\nIn this review you can call " + callable + ", read_file and search_files. Every other tool is turned off."
+	text += "\n\nIn this review you can call " + callable + ", read_file, and search_files. All other tools are disabled."
 	if len(extra) > 0 {
-		text += " These are on too: " + strings.Join(extra, ", ") + "."
+		text += " These additional tools are also enabled: " + strings.Join(extra, ", ") + "."
 	}
 	return text, append(allowed, extra...)
 }
 
-// Where each fact goes, shared by the memory review and the combined one
+// Shared memory routing instructions for memory and combined reviews.
 const memoryRouting = "There are two stores, and each fact goes to one of them:\n" +
-	"- USER.md (the memory tool, target 'user'): who the user is. Their persona, preferences, communication and work style, personal " +
-	"details they shared, and how they expect you to behave.\n" +
-	"- MEMORY.md (the memory tool, target 'memory'): facts about the environment you work in. Tool quirks, project conventions, " +
-	"configuration gotchas, and the paths and endpoints that matter.\n\n" +
-	"Never write one fact to both. It fills both files toward their limits and crowds out what matters, and a fact in the wrong store " +
-	"sits where the next session won't look. When the tool's schema lists one target, that store alone is on, so use it.\n\n" +
-	"Save only facts grounded in this conversation: a message of the user or a tool result you can point to. Never infer the user's " +
-	"traits, skill level, role, mood or preferences from the topic, the tone or the tools used. Never turn a one off request into a " +
-	"standing preference unless the user said it holds generally ('always', 'from now on', 'remember') or stated a lasting like or dislike " +
-	"('I hate X', 'stop doing Y'). When unsure, leave it out: a wrong fact misleads every later session.\n\n"
+	"- USER.md (the memory tool, target 'user'): who the user is: persona, preferences, communication and work style, shared personal " +
+	"details, and behavioral expectations.\n" +
+	"- MEMORY.md (the memory tool, target 'memory'): environment facts: tool quirks, project conventions, configuration gotchas, and key " +
+	"paths and endpoints.\n\n" +
+	"Never write one fact to both. Doing so fills both files toward their limits and stores facts where the next session will not look. " +
+	"When the tool schema lists only one target, use that store.\n\n" +
+	"Save only facts grounded in this conversation: a user message or a tool result you can cite. Never infer user traits, skill level, " +
+	"role, mood, or preferences from the topic, tone, or tools used. Never turn a one-off request into a standing preference unless the " +
+	"user stated it applies generally ('always', 'from now on', 'remember') or stated a lasting like or dislike ('I hate X', 'stop doing Y'). " +
+	"When unsure, leave it out: an incorrect fact misleads later sessions.\n\n"
 
-// Prompt of a review of memory alone
+// Prompt for memory-only reviews.
 const memoryReview = "Review the conversation above and decide whether anything belongs in memory.\n\n" + memoryRouting +
-	"If something stands out, save it once, in the right store, with the memory tool. If nothing is worth saving, say 'Nothing to save.' " +
+	"If something stands out, save it once, in the right store, with the memory tool. If nothing is worth saving, reply 'Nothing to save.' " +
 	"and stop."
 
-// What a skill is and how a review writes one
-const skillShape = "A skill is the instructions for doing a class of task the most efficient and correct way, to this user's " +
-	"specifications: the procedure, the tools and commands that work, the order, how the user wants the result to look, and the pitfalls " +
-	"that cost time. A later session should be able to follow it and produce what the user wants on the first try. To write one well:\n" +
-	"- Procedure first: the steps in the order they are done, with the concrete commands, tool calls and decision points. A pitfall sits " +
-	"with the step it affects.\n" +
-	"- A pitfall is a general rule with one clause of why, written as an instruction. 'Search the tests for the symbol before you widen a " +
-	"helper's signature, because hand written mocks keep the old shape and fail where you did not run them.' Not a story of this session.\n" +
-	"- No PR or issue numbers, dates, ticket ids or quoted chatter as content. The rule must stand without the incident behind it. Keep a " +
-	"short quote only when it is the clearest statement of the rule.\n" +
-	"- The same lesson learned twice is one rule. Before adding, look for it in the skill and its references/ and sharpen it there rather " +
-	"than writing it again.\n" +
-	"- Leave out what the environment already teaches: AGENTS.md files of a project, the descriptions of tools, and other context every " +
-	"session loads. A skill carries the workflow and its pitfalls, not a map of the code or a tool's parameters.\n" +
-	"- Rules that always hold, such as a standing preference of the user, live whole in SKILL.md. references/ holds depth needed only " +
-	"sometimes, such as a decision table, a recipe or notes on a domain, each file about one topic and never named after a date or an " +
-	"incident. Extend a file of references/ before you add a new file.\n" +
-	"- When the skill is wrong, fix the sentence that misled. Never add a correction under it.\n\n"
+// Skill structure and authoring rules.
+const skillShape = "A skill defines instructions for doing a class of task efficiently and correctly to this user's specifications: " +
+	"the procedure, working tools and commands, step order, expected output format, and time-saving pitfalls. A later session should be able " +
+	"to follow it and get the expected result on the first try. To write one well:\n" +
+	"- Procedure first: list steps in order with concrete commands, tool calls, and decision points. Place each pitfall with the step it " +
+	"affects.\n" +
+	"- Write each pitfall as an imperative rule with a brief reason why: 'Search the tests for the symbol before widening a helper's " +
+	"signature, because handwritten mocks retain the old shape and fail where you did not run them.' Do not narrate this session.\n" +
+	"- Omit PR or issue numbers, dates, ticket IDs, and quoted chatter. Each rule must make sense without the incident behind it. Keep a short " +
+	"quote only when it states the rule most clearly.\n" +
+	"- Merge duplicate lessons into one rule. Before adding one, search the skill and its references/ directory and refine it there instead " +
+	"of repeating it.\n" +
+	"- Omit details already provided by the environment: project AGENTS.md files, tool descriptions, and standard session context. A skill " +
+	"documents the workflow and its pitfalls, not a code map or tool parameters.\n" +
+	"- Rules that always apply, such as standing user preferences, live directly in SKILL.md. Store deeper material needed only occasionally " +
+	"(decision tables, recipes, domain notes) in references/, with one topic per file and never named after a date or incident. Extend an " +
+	"existing references/ file before creating a new one.\n" +
+	"- When a skill is wrong, fix the misleading sentence directly instead of appending a correction underneath.\n\n"
 
-// What never becomes a skill
-const notSkills = "Never write these into a skill, as they turn into rules that bite later when things change:\n" +
-	"- Failures that depend on the environment: a missing program, an error of a fresh install, a path that moved, a credential not set, a " +
-	"package not installed. The user can fix those, so they are no lasting rule.\n" +
-	"- Claims that a tool or feature does not work. They harden into refusals a later session cites against itself long after the problem " +
-	"was fixed.\n" +
-	"- Errors that went away before the conversation ended. When a retry worked, the lesson is the retry, not the failure.\n" +
-	"- One off tasks. Summing up today's news or reviewing one pull request is no class of work.\n" +
-	"- Attempts that never worked. When the session ended without a working method, do not write the attempts up as a workflow. Say " +
-	"'Nothing to save.', or, only when you know of a method that really works, write that alone.\n\n" +
-	"When a tool failed because of how things were set up, write the fix (the install, the setting, the variable to set) into a skill about " +
-	"setting things up, never 'this tool does not work' on its own.\n\n"
+// Anti-patterns to exclude from skills.
+const notSkills = "Never write these into a skill, because they become brittle rules when the environment changes:\n" +
+	"- Environment-specific failures: missing programs, fresh-install errors, moved paths, unset credentials, or uninstalled packages. " +
+	"The user can fix those, so they are not lasting rules.\n" +
+	"- Claims that a tool or feature does not work. They harden into refusals later sessions cite long after the bug is fixed.\n" +
+	"- Transient errors that resolved before the conversation ended. When a retry succeeded, record the retry rather than the failure.\n" +
+	"- One-off tasks. Summarizing today's news or reviewing a single pull request is not a reusable class of work.\n" +
+	"- Methods that never worked. When a session ended without a working approach, do not document failed attempts as a workflow. Reply " +
+	"'Nothing to save.', or write only a method you know actually works.\n\n" +
+	"When a tool failed due to configuration, document the fix (installation, setting, or environment variable) in a setup skill, never just " +
+	"'this tool does not work'.\n\n"
 
-// How a review finds the skill a lesson belongs in
-const skillOrder = "Pick the first of these that fits:\n" +
-	"1. A skill loaded in this conversation, through /skill-name or skill_view. When it covers what was learned, patch it. It was the one " +
-	"in play, whoever wrote it. The one exception is a skill the user locked on the Curator screen: skill_manage refuses it, so do not " +
-	"retry or recreate it under another name. Put the change you would make in your reply instead.\n" +
-	"2. An existing skill for the whole class of task, found with skills_list and skill_view. Patch it: add a section or a pitfall, or " +
-	"widen when it applies.\n" +
-	"3. A file under an existing skill, written with skill_manage action write_file and a path under references/, templates/ or scripts/: " +
-	"references/<topic>.md for depth needed only sometimes, templates/<name> for a starting file to copy and change, scripts/<name> for an " +
-	"action to run as it is. Add a line to SKILL.md that points to it.\n" +
-	"4. A new skill for the class of task, when no skill covers it. Name it for the class, never for a PR, an error, a codename, a library " +
-	"alone or the task of today. A name that only fits today's task means one of the first three fits better.\n\n" +
-	"Read before you write: skill_manage refuses a patch or an edit of a SKILL.md you have not loaded with skill_view in this review, and " +
-	"a change to an existing file you have not loaded with skill_view(name, file_path). Text quoted in the conversation does not count. A new " +
-	"skill or a new file does not need a read. When a write is refused for this, view the skill once and try the write once more.\n\n"
+// Priority order for choosing which skill to update.
+const skillOrder = "Pick the first option that fits:\n" +
+	"1. A skill loaded in this conversation via /skill-name or skill_view. If it covers the lesson, patch it regardless of author. The only " +
+	"exception is a skill locked by the user on the Curator screen: skill_manage refuses it, so do not retry or recreate it under another " +
+	"name; put your proposed change in your reply instead.\n" +
+	"2. An existing skill for the broader task class, found with skills_list and skill_view. Patch it by adding a section, adding a pitfall, " +
+	"or widening its scope.\n" +
+	"3. A supporting file under an existing skill, written with skill_manage action write_file under references/, templates/, or scripts/: " +
+	"references/<topic>.md for occasional depth, templates/<name> for starter files, scripts/<name> for ready-to-run scripts. Add a link " +
+	"in SKILL.md.\n" +
+	"4. A new skill for the task class when no existing skill covers it. Title it after the class, never after a PR, error, codename, " +
+	"library, or today's specific task.\n\n" +
+	"Read before writing: skill_manage rejects edits to a SKILL.md or supporting file not yet loaded with skill_view in this review " +
+	"(quoted conversation text does not count). New skills and new files do not require a read. If rejected for this reason, view the skill " +
+	"once and retry.\n\n"
 
-// Prompt of a review of the skills alone
-const skillReview = "Review the conversation above and update the skills. Most conversations teach at least one thing worth keeping, so a " +
+// Prompt for skill-only reviews.
+const skillReview = "Review the conversation above and update the skills. Most conversations teach at least one lesson worth keeping, so a " +
 	"pass that changes nothing should be rare.\n\n" +
-	"The library should hold skills for whole classes of task, each a SKILL.md of rules that always hold and a few files of depth under " +
-	"references/. Not many narrow skills of one session each, and not one skill hoarding a file for every session.\n\n" +
+	"The library should contain skills for broad task classes, each with a SKILL.md of core rules and a few supporting files under " +
+	"references/. Avoid creating narrow single-session skills or dumping per-session files into one skill.\n\n" +
 	skillShape +
-	"Any one of these is reason to change a skill:\n" +
-	"- The user corrected your style, tone, format or length, or said 'stop doing X', 'too long', 'just give me the answer' or 'remember " +
-	"this'. Write the preference into the skill of that task, so the next session starts knowing it.\n" +
-	"- The user corrected your approach or the order of your steps. Write it as a step or a pitfall of that skill.\n" +
-	"- A technique, fix, workaround or way of debugging came up that a later session would use.\n" +
-	"- A skill used in this conversation was wrong, missed a step or is out of date. Fix it now.\n\n" +
+	"Any of the following is reason to update a skill:\n" +
+	"- The user corrected your style, tone, format, or length, or said 'stop doing X', 'too long', 'just give me the answer', or " +
+	"'remember this'. Save the preference into the task's skill so future sessions know it upfront.\n" +
+	"- The user corrected your approach or step order. Document it as a step or pitfall in that skill.\n" +
+	"- A useful technique, fix, workaround, or debugging approach came up.\n" +
+	"- A skill used in this conversation was wrong, missed a step, or is outdated. Fix it now.\n\n" +
 	skillOrder +
-	"A preference about how you handle a task belongs in the body of its SKILL.md. Memory holds who the user is and how things stand. " +
-	"Skills hold how to do a class of task for this user.\n\n" +
-	"When two skills overlap, say so in your reply, as merging them is the curator's work. Never delete a skill here.\n\n" +
+	"Preferences for handling a task belong in that skill's SKILL.md. Memory captures who the user is and environment state; skills capture " +
+	"how to perform a class of tasks.\n\n" +
+	"If two skills overlap, note that in your reply so the curator can merge them. Never delete a skill here.\n\n" +
 	notSkills +
-	"When the conversation went smoothly and taught nothing new, say 'Nothing to save.' and stop. Otherwise, act."
+	"If the conversation went smoothly and taught nothing new, reply 'Nothing to save.' and stop. Otherwise, act."
 
-// Prompt of a review of memory and the skills together
-const combinedReview = "Review the conversation above and update memory and the skills.\n\n" +
+// Prompt for combined memory and skill reviews.
+const combinedReview = "Review the conversation above and update memory and skills.\n\n" +
 	"Memory. " + memoryRouting +
-	"Skills: how to do a class of task. Most conversations teach at least one thing worth keeping, so a pass that changes nothing should " +
-	"be rare.\n\n" +
-	"The library should hold skills for whole classes of task, each a SKILL.md of rules that always hold and a few files of depth under " +
+	"Skills: how to perform a class of tasks. Most conversations teach at least one lesson worth keeping, so a pass that changes nothing " +
+	"should be rare.\n\n" +
+	"The library should contain skills for broad task classes, each with a SKILL.md of core rules and a few supporting files under " +
 	"references/.\n\n" +
 	skillShape +
-	"Any one of these is reason to change a skill:\n" +
-	"- The user corrected your style, tone, format, length or approach. Write the lesson into the skill of that task.\n" +
-	"- A technique, fix, workaround or way of debugging came up.\n" +
-	"- A skill used in this conversation was wrong, missed a step or is out of date. Fix it now.\n\n" +
+	"Any of the following is reason to update a skill:\n" +
+	"- The user corrected your style, tone, format, length, or approach. Save the lesson into the task's skill.\n" +
+	"- A useful technique, fix, workaround, or debugging approach came up.\n" +
+	"- A skill used in this conversation was wrong, missed a step, or is outdated. Fix it now.\n\n" +
 	skillOrder +
-	"A preference of the user lives in one place: the skill of the task when there is one, USER.md only for a preference no skill owns. " +
-	"Never both, or the files restate each other until both are full.\n\n" +
-	"When two skills overlap, say so in your reply, as merging them is the curator's work. Never delete a skill here.\n\n" +
+	"Store each user preference in one place: in the task's skill if one applies, or in USER.md if no skill covers it. Never duplicate it " +
+	"across both.\n\n" +
+	"If two skills overlap, note that in your reply so the curator can merge them. Never delete a skill here.\n\n" +
 	notSkills +
-	"Act on whichever of the two has something real. When neither does, say 'Nothing to save.' and stop."
+	"Act on whichever store has something worth saving. If neither does, reply 'Nothing to save.' and stop."

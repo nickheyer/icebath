@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// snapshots is the quick snapshot list: each snapshot's creation time, reason, label and size, then the rows that create a snapshot and
-// prune old snapshots.
+// snapshots renders the quick snapshots list and actions to create or prune snapshots.
 type snapshots struct {
 	kit     *tui.Kit
 	service backupv1connect.BackupServiceClient
@@ -26,7 +25,7 @@ type snapshots struct {
 	listed  *backupv1.SnapshotsResponse
 	loaded  bool
 	err     error
-	// reading is the number of the busy note that shows while the snapshots are read
+	// reading tracks the active busy indicator ID while loading snapshots.
 	reading int
 }
 
@@ -106,7 +105,7 @@ func (s *snapshots) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.reading = s.hub.Busy("Reading the snapshots...")
+				s.reading = s.hub.Busy("Loading snapshots...")
 				return s.load()
 			},
 		},
@@ -114,16 +113,16 @@ func (s *snapshots) open() tea.Cmd {
 	s.list.ToggleDetail()
 	hub, cmd := s.kit.Show(SnapshotsScreen, s.list)
 	s.hub = hub
-	s.reading = s.hub.Busy("Reading the snapshots...")
+	s.reading = s.hub.Busy("Loading snapshots...")
 	return tea.Batch(cmd, s.load())
 }
 
-// The snapshots as last read
+// snapshots returns the currently loaded snapshot list.
 func (s *snapshots) snapshots() []*backupv1.Snapshot {
 	return s.listed.GetSnapshots()
 }
 
-// at returns the snapshot on row i, or nil when row i comes after the snapshots.
+// at returns the snapshot at row i, or nil for trailing action rows.
 func (s *snapshots) at(i int) *backupv1.Snapshot {
 	if i < 0 || i >= len(s.snapshots()) {
 		return nil
@@ -131,7 +130,7 @@ func (s *snapshots) at(i int) *backupv1.Snapshot {
 	return s.snapshots()[i]
 }
 
-// cells returns a snapshot's row cells: when, why, its label, and its size.
+// cells formats the table columns for a snapshot row: timestamp, reason, label, and size.
 func (s *snapshots) cells(one *backupv1.Snapshot) []string {
 	t := s.kit.Env.Theme
 	if one.GetProblem() != "" {
@@ -144,7 +143,7 @@ func (s *snapshots) cells(one *backupv1.Snapshot) []string {
 	return []string{strs.Relative(one.GetMade().AsTime()), render.Dim(snapshotReason(one.GetReason()), t), one.GetLabel(), size}
 }
 
-// snapshotReason returns the reason a snapshot was taken, in words.
+// snapshotReason returns the display label for a snapshot creation reason.
 func snapshotReason(why string) string {
 	if why == "snapshot" {
 		return "Manual"
@@ -152,7 +151,7 @@ func snapshotReason(why string) string {
 	return reason(why)
 }
 
-// detail returns the line under the list about a snapshot: why it can't be read, when it can't.
+// detail returns the detail text shown under an unreadable snapshot.
 func (s *snapshots) detail(one *backupv1.Snapshot) []string {
 	if one.GetProblem() != "" {
 		return []string{render.Warm(strs.Full(one.GetProblem()), s.kit.Env.Theme)}
@@ -160,7 +159,7 @@ func (s *snapshots) detail(one *backupv1.Snapshot) []string {
 	return nil
 }
 
-// facts returns a snapshot's labeled values under the list: its id, contents, file count and size, and the files it left out.
+// facts returns metadata facts for the selected snapshot.
 func (s *snapshots) facts(one *backupv1.Snapshot) []render.Fact {
 	if one.GetProblem() != "" {
 		return []render.Fact{{Label: "ID", Value: one.GetId()}}
@@ -179,7 +178,7 @@ func (s *snapshots) facts(one *backupv1.Snapshot) []render.Fact {
 	}
 }
 
-// load reads the snapshots again and ends the reading's busy note. A failed read raises a toast with the reason.
+// load fetches the snapshot list asynchronously and clears the loading indicator.
 func (s *snapshots) load() tea.Cmd {
 	return tui.AsyncTo(s.hub, func() func() tea.Cmd {
 		listed, err := s.service.Snapshots(s.kit.Env.Ctx, &backupv1.SnapshotsRequest{})
@@ -197,11 +196,11 @@ func (s *snapshots) load() tea.Cmd {
 	})
 }
 
-// Asks a label and takes a snapshot under it
+// take prompts for an optional label and creates a new snapshot.
 func (s *snapshots) take() tea.Cmd {
 	field := cards.Field{ID: "label", Label: "Label"}
 	return s.kit.AskAny(s.hub, "Create snapshot", field, "Create", func(label string) tea.Cmd {
-		s.hub.Busy("Taking a snapshot...")
+		s.hub.Busy("Creating snapshot...")
 		return tui.Call(s.hub, func() (*backupv1.SnapshotResponse, error) {
 			return s.service.Snapshot(s.kit.Env.Ctx, &backupv1.SnapshotRequest{Label: label})
 		}, func(taken *backupv1.SnapshotResponse) tea.Cmd {
@@ -213,7 +212,7 @@ func (s *snapshots) take() tea.Cmd {
 	})
 }
 
-// restore asks which snapshot parts to write back, then restores them on a job page.
+// restore prompts for snapshot parts to restore and starts the restore job.
 func (s *snapshots) restore(one *backupv1.Snapshot) tea.Cmd {
 	r := &restoring{kit: s.kit, hub: s.hub, service: s.service, title: one.GetId(), request: &backupv1.RestoreRequest{Snapshot: one.GetId()},
 		ended: s.load}
@@ -221,15 +220,15 @@ func (s *snapshots) restore(one *backupv1.Snapshot) tea.Cmd {
 }
 
 func (s *snapshots) remove(one *backupv1.Snapshot) tea.Cmd {
-	s.hub.Busy("Removing the snapshot " + one.GetId() + "...")
+	s.hub.Busy("Removing snapshot " + one.GetId() + "...")
 	return tui.Call(s.hub, func() (*backupv1.RemoveSnapshotResponse, error) {
 		return s.service.RemoveSnapshot(s.kit.Env.Ctx, &backupv1.RemoveSnapshotRequest{Id: one.GetId()})
 	}, func(*backupv1.RemoveSnapshotResponse) tea.Cmd {
-		return tea.Batch(s.hub.Done("Removed the snapshot "+one.GetId()+"."), s.load())
+		return tea.Batch(s.hub.Done("Removed snapshot "+one.GetId()+"."), s.load())
 	})
 }
 
-// prune removes every snapshot beyond the count that the settings keep, starting with the oldest snapshot.
+// prune deletes snapshots beyond the configured retention limit.
 func (s *snapshots) prune() tea.Cmd {
 	s.hub.Busy("Removing old snapshots...")
 	return tui.Call(s.hub, func() (*backupv1.PruneSnapshotsResponse, error) {

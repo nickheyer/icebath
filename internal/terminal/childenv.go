@@ -24,30 +24,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// blocked lists the variables that core packages read themselves, which no command gets: the GitHub tokens of internal/git,
-// internal/worktrees, internal/packages and internal/update, the token internal/update reads before them, the OpenAI key of
-// internal/speech, the terminal's sudo password, the sign-in seed, the key of the HTTP API and the token of /metrics. Every other variable
-// no command gets is declared by its owner: a provider, a speech service, a backend, a setting or a registrant of the terminal
+// blocked lists core credential variables excluded from all commands (GitHub tokens, OpenAI speech key, sudo password,
+// sign-in seed, HTTP API key, and /metrics token). Component-specific secrets are registered dynamically by their owners.
 var blocked = []string{"GH_TOKEN", "GITHUB_TOKEN", "ICEBATH_GITHUB_TOKEN", "OPENAI_API_KEY", "SUDO_PASSWORD", config.SigninVariable,
 	serverconfig.APIKeyVariable, monitoringconfig.TokenVariable}
 
-// forcePrefix marks a variable that a backend sets on purpose, which reaches the command even when the name is a credential
+// forcePrefix marks variables explicitly injected by a backend, bypassing credential filtering.
 const forcePrefix = "_ICEBATH_FORCE_"
 
-// supervisorIdentity lists the variables that a supervisor or an icebath process gives the one process it started. Child processes never
-// get them
+// supervisorIdentity lists process-supervisor variables stripped from child processes.
 var supervisorIdentity = []string{"ICEBATH_LAUNCHD_LABEL", "ICEBATH_GATEWAY_EXTERNAL_SUPERVISOR", "NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID",
 	SpawnEnv}
 
-// LineageEnv marks every process an icebath turn starts, so a single-question run such a process starts is not taken as a person's own
+// LineageEnv marks processes started during an agent turn so nested runs are not treated as direct user invocations.
 const LineageEnv = "ICEBATH_TURN_LINEAGE"
 
-// lineage lists the variables whose presence marks a process an icebath turn started: the turn's own mark, the mark on the commands of a
-// subagent's session and the tag of a background process of the terminal tool
+// lineage lists variables indicating a process originated from an agent turn, subagent session, or background terminal job.
 var lineage = []string{LineageEnv, tools.DelegatedMarker, SpawnEnv}
 
-// Launched reports whether the environment that lookup reads, the process's own, carries a mark of lineage. Only presence counts, so an
-// empty value counts too. The mark only takes trust away
+// Launched reports whether lookup contains any lineage marker (presence alone counts, even if empty).
 func Launched(lookup func(string) (string, bool)) bool {
 	return slices.ContainsFunc(lineage, func(name string) bool {
 		_, ok := lookup(name)
@@ -55,7 +50,7 @@ func Launched(lookup func(string) (string, bool)) bool {
 	})
 }
 
-// internalSecret reports whether the name matches a credential pattern that no fixed list can enumerate
+// internalSecret reports whether name matches a dynamic internal credential naming pattern.
 func internalSecret(name string) bool {
 	upper := strings.ToUpper(name)
 	switch {
@@ -63,17 +58,14 @@ func internalSecret(name string) bool {
 		return true
 	case strings.HasPrefix(upper, "GATEWAY_RELAY_") && (strings.HasSuffix(upper, "_SECRET") || strings.HasSuffix(upper, "_KEY") || strings.HasSuffix(upper, "_TOKEN")):
 		return true
-	// A credential icebath moved out of a settings file into the keys file, which no passthrough list hands to a command
+	// Credentials migrated from settings into the keys file are always withheld.
 	case strings.HasPrefix(upper, credential.VariablePrefix):
 		return true
 	}
 	return false
 }
 
-// secrets has the variables that are managed for the profile, which no command gets and no passthrough list gives, each in capitals: the
-// fixed list of those core packages read themselves, the variables of every setting that is Secret or Private, the credentials each
-// backend declares, the variables the providers, the speech services and the secret stores read their keys, addresses and headers from,
-// and those the registrants of the terminal withhold
+// secrets stores uppercase variable names managed for the profile and withheld from commands and passthrough.
 type secrets struct {
 	names map[string]bool
 }
@@ -105,34 +97,28 @@ func (t *Terminal) secrets(cfg *config.Config) secrets {
 	return secrets{names: names}
 }
 
-// Managing sets the function that lists, for a profile, the variables the providers, the speech services and the secret stores read their
-// keys, addresses and headers from. These are managed: no command of the profile gets one and no passthrough list gives one. Each command
-// start reads the list again
+// Managing registers a callback returning managed variable names (providers, speech services, secret stores) for the active profile.
 func (t *Terminal) Managing(names func(cfg *config.Config) []string) {
 	t.managing = names
 }
 
-// has reports whether a command of the profile goes without the variable unless the passthrough list gives it. A managed name, a
-// provider's variable among them, is one no passthrough list gives. A name of an internal credential pattern is managed too. A name
-// ending in _API_KEY or _AUTH_TOKEN that no owner declares is hidden until the passthrough list gives it
+// has reports whether name is blocked unless explicitly allowed by passthrough; managed and internal secret names are never passed through.
 func (s secrets) has(name string) bool {
 	upper := strings.ToUpper(name)
 	return s.names[upper] || internalSecret(name) || strings.HasSuffix(upper, "_API_KEY") || strings.HasSuffix(upper, "_AUTH_TOKEN")
 }
 
-// managed reports whether the variable is icebath's own for the profile, in any case: one its owner declares, one core packages read
-// themselves or one of an internal credential pattern. No passthrough list gives such a variable to a command
+// managed reports whether name is an icebath-managed credential (case-insensitive) that cannot be exposed via passthrough.
 func (s secrets) managed(name string) bool {
 	return s.names[strings.ToUpper(name)] || internalSecret(name)
 }
 
-// Passthrough returns the names that the profile lets commands see although they look like credentials. The result never has a
-// credential that icebath itself manages
+// Passthrough returns credential-like variable names allowed for commands by profile config, excluding icebath-managed secrets.
 func (t *Terminal) Passthrough(cfg *config.Config) map[string]bool {
 	return t.passthrough(cfg, t.secrets(cfg))
 }
 
-// passthrough is Passthrough with the profile's credential names already read
+// passthrough resolves allowed passthrough variable names against known managed secrets.
 func (t *Terminal) passthrough(cfg *config.Config, known secrets) map[string]bool {
 	out := map[string]bool{}
 	for _, name := range cfg.GetStringSlice(terminalconfig.EnvPassthrough) {
@@ -141,7 +127,7 @@ func (t *Terminal) passthrough(cfg *config.Config, known secrets) map[string]boo
 		}
 		if known.managed(name) {
 			log.Warn().Str("name", name).
-				Msg("env passthrough: a variable icebath keeps for itself is never passed to commands, so it stays hidden")
+				Msg("env passthrough: icebath-managed variables are never passed to commands, keeping variable hidden")
 			continue
 		}
 		out[name] = true
@@ -149,15 +135,14 @@ func (t *Terminal) passthrough(cfg *config.Config, known secrets) map[string]boo
 	return out
 }
 
-// skillValues returns the variable values that skills need, without the credentials that icebath itself manages. A skill must never undo
-// the scrub for the keys that icebath manages
+// skillValues filters skill-requested variables, removing any icebath-managed secrets.
 func (t *Terminal) skillValues(cfg *config.Config, values map[string]string) map[string]string {
 	known := t.secrets(cfg)
 	out := map[string]string{}
 	for name, value := range values {
 		if known.managed(name) {
 			log.Warn().Str("name", name).
-				Msg("env passthrough: a skill's variable that icebath keeps for itself is refused, so it stays hidden")
+				Msg("env passthrough: refused icebath-managed skill variable, keeping variable hidden")
 			continue
 		}
 		out[name] = value
@@ -165,16 +150,13 @@ func (t *Terminal) skillValues(cfg *config.Config, values map[string]string) map
 	return out
 }
 
-// ChildEnv returns the environment for a command that runs on this machine for the profile. It starts from the profile environment,
-// the profile .env file and the values from the profile secret stores, layered over this process's environment. It drops the
-// credentials that commands must not see, sets HOME by the home mode, points temp files at the profile scratch folder, completes PATH
-// and adds extra on top. A name in extra with the _ICEBATH_FORCE_ prefix is set even when it is a credential. It carries LineageEnv
+// ChildEnv builds the host command environment for the profile by filtering managed secrets, configuring HOME, temp directories,
+// and PATH, applying extra (forcing _ICEBATH_FORCE_-prefixed names), and setting LineageEnv.
 func (t *Terminal) ChildEnv(cfg *config.Config, extra map[string]string) map[string]string {
 	return t.childEnv(cfg, cfg.Environ(), extra, nil)
 }
 
-// PersonEnv returns ChildEnv for a command a person typed, such as a line run in a window, without any mark of lineage: what it starts
-// is the person's own request
+// PersonEnv returns ChildEnv for an interactive user command without lineage markers.
 func (t *Terminal) PersonEnv(cfg *config.Config, extra map[string]string) map[string]string {
 	env := t.childEnv(cfg, cfg.Environ(), extra, nil)
 	for _, name := range lineage {
@@ -183,14 +165,12 @@ func (t *Terminal) PersonEnv(cfg *config.Config, extra map[string]string) map[st
 	return env
 }
 
-// SessionEnv returns ChildEnv for a session's command that runs on this machine outside a backend shell, such as an interpreter that a
-// tool starts. The session client's toolchain replaces the toolchain in the profile environment
+// SessionEnv returns ChildEnv for a local non-shell session command using the session client's toolchain.
 func (t *Terminal) SessionEnv(cfg *config.Config, session string) map[string]string {
 	return t.childEnv(cfg, t.Client(cfg, session).Toolchain(cfg.Environ()), nil, nil)
 }
 
-// childEnv builds ChildEnv from base. Each variable in needed is set and passed through, the same way the profile's passthrough names
-// pass
+// childEnv constructs ChildEnv from base, merging needed variables into both the environment and passthrough set.
 func (t *Terminal) childEnv(cfg *config.Config, base, extra, needed map[string]string) map[string]string {
 	known := t.secrets(cfg)
 	passed := t.passthrough(cfg, known)
@@ -203,8 +183,7 @@ func (t *Terminal) childEnv(cfg *config.Config, base, extra, needed map[string]s
 			out[name] = value
 		}
 	}
-	// The values that plugins supply for the profile's commands go over the environment, and they never include a credential that
-	// icebath itself manages
+	// Plugin-supplied values override base while excluding icebath-managed credentials.
 	for name, value := range t.Supplies(cfg) {
 		if value != "" && !known.managed(name) {
 			out[name] = value
@@ -248,15 +227,13 @@ func (t *Terminal) childEnv(cfg *config.Config, base, extra, needed map[string]s
 	return out
 }
 
-// Forwarded returns the values that a remote backend forwards into its sandbox. They come from the profile environment for the
-// profile's passthrough names and for the names given, with the values that plugins supply for the profile's commands on top, the same
-// way ChildEnv adds them. The result never has a credential that icebath itself manages
+// Forwarded returns profile and plugin-supplied variables to forward into a remote sandbox, excluding icebath-managed credentials.
 func (t *Terminal) Forwarded(cfg *config.Config, names ...string) map[string]string {
 	known := t.secrets(cfg)
 	return t.forwarded(cfg, known, t.passthrough(cfg, known), t.Supplies(cfg), names)
 }
 
-// forwarded is Forwarded with the profile's credential names, passthrough names and plugin values already read
+// forwarded collects forwarded variables using precomputed secrets, passthroughs, and plugin values.
 func (t *Terminal) forwarded(cfg *config.Config, known secrets, passed map[string]bool, supplied map[string]string, names []string) map[string]string {
 	for name := range passed {
 		names = append(names, name)
@@ -279,20 +256,16 @@ func (t *Terminal) forwarded(cfg *config.Config, known secrets, passed map[strin
 	return out
 }
 
-// machineWide lists the machine variables that every profile shares. A sandbox never unsets them
+// machineWide lists shared machine variables that sandboxes never unset.
 var machineWide = map[string]bool{"ICEBATH_HOME": true, "ICEBATH_PROFILE": true, "PATH": true, "HOME": true, "USER": true, "LANG": true, "LC_ALL": true,
 	"TZ": true, "PWD": true, "SHELL": true, "TMPDIR": true, "VIRTUAL_ENV": true, "PYTHONPATH": true, "SSL_CERT_FILE": true}
 
-// MachineWide reports whether the variable, in any case, is one of the machine variables that every profile shares and every program needs,
-// which no owner keeps from commands
+// MachineWide reports whether name (case-insensitive) is a shared machine variable never withheld from commands.
 func MachineWide(name string) bool {
 	return machineWide[strings.ToUpper(name)]
 }
 
-// Forward returns the variables that a remote backend gives each command in its sandbox. The values come from this machine for the
-// names given and for the profile's passthrough names, with extra on top. The sorted list has the names without a value here, which the
-// sandbox unsets, so a value that an earlier command or another profile set there never replaces the missing value. Variables that
-// every profile shares, such as PATH, are never unset
+// Forward returns variables to set in a remote sandbox and a sorted list of missing names to unset (excluding machine-wide variables such as PATH).
 func (t *Terminal) Forward(cfg *config.Config, extra map[string]string, names ...string) (map[string]string, []string) {
 	known := t.secrets(cfg)
 	passed, supplied := t.passthrough(cfg, known), t.Supplies(cfg)
@@ -301,7 +274,7 @@ func (t *Terminal) Forward(cfg *config.Config, extra map[string]string, names ..
 	for name := range passed {
 		names = append(names, name)
 	}
-	// A variable that a plugin stopped supplying is unset, the same way a variable that left the profile environment is unset
+	// Unset variables that a plugin no longer supplies or that were removed from the profile environment.
 	for name := range supplied {
 		names = append(names, name)
 	}
@@ -316,7 +289,7 @@ func (t *Terminal) Forward(cfg *config.Config, extra map[string]string, names ..
 	return values, unset
 }
 
-// Unset returns the script with a first line that quietly unsets the names
+// Unset prepends a shell command to script that silently unsets names.
 func Unset(script string, names []string) string {
 	if len(names) == 0 {
 		return script
@@ -324,8 +297,7 @@ func Unset(script string, names []string) string {
 	return "unset " + strs.Quote(names...) + " 2>/dev/null || true\n" + script
 }
 
-// PathKey returns the PATH key in the environment with the spelling that Windows uses there. It returns false when a Windows environment
-// has no PATH key
+// PathKey returns the case-preserved PATH key in env, or false on Windows if PATH is absent.
 func PathKey(env map[string]string) (string, bool) {
 	if runtime.GOOS != "windows" {
 		return "PATH", true
@@ -338,11 +310,10 @@ func PathKey(env map[string]string) (string, bool) {
 	return "", false
 }
 
-// sanePath has the standard PATH entries for an environment that started with a minimal PATH
+// sanePath provides fallback PATH entries for minimal environments.
 const sanePath = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-// completePath returns path with the standard folders, the profile bin folder and ~/.local/bin added at the end when missing, and the
-// icebath program folder first
+// completePath appends standard directories, profile bin, and ~/.local/bin to path when missing, and prepends the icebath binary directory.
 func completePath(cfg *config.Config, path string) string {
 	if runtime.GOOS != "windows" {
 		var entries []string
@@ -367,7 +338,7 @@ func completePath(cfg *config.Config, path string) string {
 	return PrependMissing(path, ownBinDir())
 }
 
-// userLocalBin returns ~/.local/bin for the user, or an empty string when the home folder is unknown
+// userLocalBin returns the user's ~/.local/bin path, or empty if the home directory is unavailable.
 func userLocalBin() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -376,15 +347,14 @@ func userLocalBin() string {
 	return filepath.Join(home, ".local", "bin")
 }
 
-// ownBin caches the last lookup for the icebath program folder, with the search path and the program path that the lookup used
+// ownBin caches the icebath binary directory lookup keyed by PATH and executable path.
 var ownBin struct {
 	sync.Mutex
 	looked         bool
 	path, exe, dir string
 }
 
-// ownBinDir returns the folder that has the icebath program, or an empty string when the folder cannot be found. It looks again only
-// after the search path or the program path for this process changes
+// ownBinDir returns the directory containing the icebath binary, refreshing when PATH or executable path changes.
 func ownBinDir() string {
 	path := os.Getenv("PATH")
 	exe, err := os.Executable()
@@ -414,7 +384,7 @@ func ownBinDir() string {
 	return dir
 }
 
-// PrependMissing returns path with the missing folders first. Folders that path already has keep their places
+// PrependMissing prepends any dirs not already present in path while preserving existing order.
 func PrependMissing(path string, dirs ...string) string {
 	separator := string(os.PathListSeparator)
 	var entries []string
@@ -435,7 +405,7 @@ func PrependMissing(path string, dirs ...string) string {
 	return strings.Join(append(missing, entries...), separator)
 }
 
-// profileHome returns the home folder inside the profile folder when that folder exists, otherwise an empty string
+// profileHome returns the profile's home subdirectory if it exists, or empty otherwise.
 func profileHome(cfg *config.Config) string {
 	home := filepath.Join(cfg.ProfileDir(cfg.Profile()), "home")
 	if fsx.IsDir(home) {
@@ -444,7 +414,7 @@ func profileHome(cfg *config.Config) string {
 	return ""
 }
 
-// normHome returns a home path in a form that compares with another home path
+// normHome normalizes a home path for cross-platform comparison.
 func normHome(path string) string {
 	if path = strings.TrimSpace(path); path == "" {
 		return ""
@@ -458,7 +428,7 @@ func normHome(path string) string {
 	return path
 }
 
-// RealHome returns the user's own home folder, never the profile home folder
+// RealHome returns the user's actual home directory, never the profile home directory.
 func RealHome(cfg *config.Config, env map[string]string) string {
 	get := func(name string) string {
 		if value := strings.TrimSpace(env[name]); value != "" {
@@ -488,7 +458,7 @@ func RealHome(cfg *config.Config, env map[string]string) string {
 	return os.TempDir()
 }
 
-// SubprocessHome returns the HOME value that a command gets under the home mode, or an empty string when the command keeps its own HOME
+// SubprocessHome returns the HOME override for the configured home mode, or empty to preserve the existing HOME.
 func SubprocessHome(cfg *config.Config, env map[string]string) string {
 	profile := profileHome(cfg)
 	mode := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.HomeMode)))
@@ -518,19 +488,18 @@ func SubprocessHome(cfg *config.Config, env map[string]string) string {
 	return ""
 }
 
-// InContainer reports whether icebath itself runs in a container: a Docker or Podman marker file, a Kubernetes pod, or a container
-// runtime in the first process's cgroup or under the root mount. The check runs once because this process never moves while it runs
+// InContainer reports whether icebath is running inside a container (cached for the process lifetime).
 func InContainer() bool {
 	return proc.Contained()
 }
 
-// scratchMarker marks the temp variables that icebath, not the user, pointed at the scratch folder
+// scratchMarker tracks temp variables managed by icebath rather than set by the user.
 const scratchMarker = "ICEBATH_SCRATCH_DIR"
 
-// tempVars lists the variables that set the temp folder
+// tempVars lists standard temporary directory environment variables.
 var tempVars = []string{"TMPDIR", "TMP", "TEMP"}
 
-// scratchTemp points the temp variables at the profile scratch folder unless the user pointed them elsewhere
+// scratchTemp sets tempVars to the profile scratch directory unless overridden by the user.
 func scratchTemp(dir string, env map[string]string) {
 	ours := env[scratchMarker]
 	for _, name := range tempVars {

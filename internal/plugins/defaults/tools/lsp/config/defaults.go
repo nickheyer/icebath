@@ -17,9 +17,9 @@ func Register(cfg *config.Config) {
 		Group:  config.GroupAbilities,
 		Order:  14,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Checks", About: "Check the files the agent edits for problems, using language servers.", Default: true},
-			{Key: InstallWhenNeeded, Title: "Autoinstall", About: "Install a missing language server the first time a file needs it.",
-				Help: "When off, the agent offers to install it in /lsp.", Default: true},
+			{Key: Enabled, Title: "Checks", About: "Run language server checks on edited files.", Default: true},
+			{Key: InstallWhenNeeded, Title: "Autoinstall", About: "Automatically install a missing language server when a file needs it.",
+				Help: "When disabled, install servers manually via /lsp.", Default: true},
 			{Key: WaitMode, Title: "Wait", About: "How much diagnostic information to wait for after an edit.", Default: WaitDocument,
 				Options: config.Options(
 					config.Option{Value: WaitDocument, Title: WaitDocumentTitle, About: "Wait for diagnostics for the edited file"},
@@ -34,9 +34,9 @@ func Register(cfg *config.Config) {
 				Min: config.Bound(0), Advanced: true},
 			{Key: WarmupTimeout, Title: "Startup", About: "Time to wait for a language server to start.",
 				Help: "Applies only when longer than the diagnostic timeout.", Default: time.Duration(0), Min: config.Bound(0), Advanced: true},
-			{Key: BrokenRetry, Title: "Retry", About: "How long to wait before a server that failed is tried again.", Default: time.Duration(0),
+			{Key: BrokenRetry, Title: "Retry", About: "Wait time before retrying a failed language server.", Default: time.Duration(0),
 				Empty: true, Min: config.Bound(0), Advanced: true},
-			{Key: IdleTimeout, Title: "Idle", About: "How long an unused language server runs before it is stopped.", Default: 10 * time.Minute,
+			{Key: IdleTimeout, Title: "Idle", About: "Duration an idle language server stays running before shutdown.", Default: 10 * time.Minute,
 				Empty: true, Min: config.Bound(30 * time.Second), Advanced: true},
 			{Key: PackageManager, Title: "Installer", About: "Package manager for Node-based language servers.", Default: "npm",
 				Options: config.Options(
@@ -51,8 +51,7 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// Fields returns one server's settings keyed under prefix.
-// An added server has a whole command line and its own file types and project files.
+// Fields returns configuration settings for a server entry keyed under prefix.
 func Fields(prefix string, added bool) []config.Setting {
 	fields := declared(added)
 	for i := range fields {
@@ -61,15 +60,12 @@ func Fields(prefix string, added bool) []config.Setting {
 	return fields
 }
 
-// Every field a server's entry holds as the servers table declares them, each keyed inside the entry: those of a server a user added,
-// which holds every field of a server icebath knows and its own file types, project files, language name and description. An entry under
-// a name no server has is read as one a user added
+// ServerFields returns the setting schema for a custom server entry.
 func ServerFields() []config.Setting {
 	return declared(true)
 }
 
-// Keys of the fields of a server's entry, in the order they are declared: those of a server icebath knows, and for added those of a server
-// a user added, which holds those and its own besides
+// Keys returns the field keys for a built-in or custom server entry in declaration order.
 func Keys(added bool) []string {
 	fields := declared(added)
 	keys := make([]string, len(fields))
@@ -79,14 +75,13 @@ func Keys(added bool) []string {
 	return keys
 }
 
-// The one declaration of the fields of a server's entry, each keyed inside the entry, as Fields describes them. The value of each of its
-// variables is a secret, as a variable a server starts with often holds a token
+// Returns field definitions for a server entry; environment variable values are marked secret.
 func declared(added bool) []config.Setting {
 	command := config.Setting{Key: Command, Title: "Command", About: "Executable to use instead of the detected server.", Default: "",
 		Empty: true, Path: &config.Path{Kind: config.PathProgram, Exists: true}}
 	if added {
-		// A whole command line, which is no path
-		command.About, command.Help = "The command that starts the server.", "Use shell quoting for arguments."
+		// Custom servers specify a full command line rather than a binary path.
+		command.About, command.Help = "Command line used to start this server.", "Use shell quoting for arguments."
 		command.Empty, command.Path = false, nil
 	}
 	fields := []config.Setting{command,
@@ -96,7 +91,7 @@ func declared(added bool) []config.Setting {
 			}}},
 		{Key: Init, Title: "Options", About: "Server initialization options.",
 			Help: "Nested options open in separate lists.", Default: map[string]any{}, Entry: &config.Entry{Noun: "option"}},
-		{Key: Disabled, Title: "Off", About: "Never start this server.", Default: false, Custom: true},
+		{Key: Disabled, Title: "Off", About: "Disable this language server.", Default: false, Custom: true},
 	}
 	if !added {
 		return fields

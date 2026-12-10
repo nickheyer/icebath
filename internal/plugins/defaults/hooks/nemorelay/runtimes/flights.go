@@ -24,30 +24,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 )
 
-// One managed call under way: icebath's side of it, which runs when the bridge asks and under the call's own context whatever becomes of
-// the bridge's request, and what it gave
+// flight tracks one managed call, its context, and its execution state.
 type flight struct {
 	id  string
 	ctx context.Context
 
 	mu sync.Mutex
-	// icebath went on without Relay, so an ask that comes later is refused
+	// Set when icebath falls back without Relay, so late callbacks are rejected.
 	gone bool
-	// Closed as the bridge first asks icebath's side to run, and once that side finished what it was first asked
+	// Closed when the bridge starts icebath's side and when that work finishes.
 	began, done chan struct{}
 	start, end  sync.Once
 
-	// Of a tool call: what runs the tool, and what it gave
+	// Tool execution callback and output.
 	run func(ctx context.Context, args map[string]any) string
-	// Data use limits of what the call read and gave, which the plugins are told with its result
+	// Data-use restrictions forwarded to plugins with the tool result.
 	uses   []string
 	result string
 
-	// Of a model request
+	// State for a model request.
 	model *exchange
 }
 
-// Starts a flight of the host, found by its id while it is under way
+// fly registers a new managed call on the host.
 func (h *Host) fly(ctx context.Context) *flight {
 	id := make([]byte, 12)
 	rand.Read(id)
@@ -58,7 +57,7 @@ func (h *Host) fly(ctx context.Context) *flight {
 	return f
 }
 
-// Ends the flight
+// land removes a completed call from the host.
 func (h *Host) land(f *flight) {
 	h.mu.Lock()
 	delete(h.flights, f.id)
@@ -71,22 +70,21 @@ func (h *Host) flight(id string) *flight {
 	return h.flights[id]
 }
 
-// Marks icebath's side begun, once: nil when it may run, otherwise the refusal of an ask after icebath went on without Relay or of a second
-// ask, as icebath runs the side of a call once
+// begin marks icebath's side as started once, rejecting late or duplicate callbacks.
 func (f *flight) begin() *acp.Error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
 	case f.gone:
-		return callbackFailure("icebath went on without NeMo Relay for this call.", map[string]any{"gone": true})
+		return callbackFailure("icebath fell back without NeMo Relay for this call.", map[string]any{"gone": true})
 	case f.begun():
-		return callbackFailure("icebath runs a call once, and a NeMo Relay plugin asked for it again.", map[string]any{"again": true})
+		return callbackFailure("icebath runs each call once; a NeMo Relay plugin requested it again.", map[string]any{"again": true})
 	}
 	f.start.Do(func() { close(f.began) })
 	return nil
 }
 
-// Marks icebath's side as done with what it was first asked
+// finish marks icebath's initial execution as complete.
 func (f *flight) finish() {
 	f.end.Do(func() { close(f.done) })
 }
@@ -100,7 +98,7 @@ func (f *flight) begun() bool {
 	}
 }
 
-// Lets go of Relay for the call before icebath's side began: whether it did, false once that side runs
+// abandon detaches Relay before execution starts; returns false once started.
 func (f *flight) abandon() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -111,7 +109,7 @@ func (f *flight) abandon() bool {
 	return true
 }
 
-// Refusal of an ask of icebath's side, which the bridge raises as the callback's
+// callbackFailure builds an ACP error flagged as originating from icebath's callback.
 func callbackFailure(message string, data map[string]any) *acp.Error {
 	if data == nil {
 		data = map[string]any{}
@@ -120,7 +118,7 @@ func callbackFailure(message string, data map[string]any) *acp.Error {
 	return &acp.Error{Code: bridge.CodeCallback, Message: message, Data: data}
 }
 
-// Whether the bridge answered a managed call with the failure of icebath's own side
+// callbacked reports whether err is a callback failure returned by icebath.
 func callbacked(err error) bool {
 	failure, ok := errors.AsType[*acp.Error](err)
 	if !ok {
@@ -131,11 +129,10 @@ func callbacked(err error) bool {
 	return callback
 }
 
-// Why icebath went on without the bridge's answer, empty when it came
+// gaveUp records why icebath proceeded without a bridge response.
 type gaveUp string
 
-// Waits for the bridge's answer to the managed call: no limit while icebath's side runs, the plugin wait limit before it began and after it
-// finished, and none at all once the runtime ended. What the bridge answered, or why icebath went on without it
+// await waits for the bridge response with no timeout during execution and PluginTimeout before and after.
 func (h *Host) await(ctx context.Context, f *flight, child *bridge.Child, ask func(ctx context.Context) error) (gaveUp, error) {
 	limit := h.settings().GetDuration(nemorelayconfig.PluginTimeout)
 	answer := make(chan error, 1)
@@ -157,15 +154,15 @@ func (h *Host) await(ctx context.Context, f *flight, child *bridge.Child, ask fu
 			timer.Reset(limit)
 		case <-timer.C:
 			if f.abandon() {
-				return gaveUp(fmt.Sprintf("the plugins held it for %v before it ran", limit)), nil
+				return gaveUp(fmt.Sprintf("plugins delayed the call for %v before execution", limit)), nil
 			}
-			return gaveUp(fmt.Sprintf("the plugins held it for %v after it ran", limit)), nil
+			return gaveUp(fmt.Sprintf("plugins delayed the call for %v after execution", limit)), nil
 		case <-child.Done():
 			if f.abandon() {
-				return "the runtime ended before it ran", nil
+				return "runtime exited before execution", nil
 			}
 			<-f.done
-			return "the runtime ended while it ran", nil
+			return "runtime exited during execution", nil
 		case <-ctx.Done():
 			f.abandon()
 			return "", ctx.Err()
@@ -173,31 +170,30 @@ func (h *Host) await(ctx context.Context, f *flight, child *bridge.Child, ask fu
 	}
 }
 
-// Kinds of managed call, by the word Monitoring tells them by, with what a user reads of each
+// calls maps monitoring event kinds to display labels.
 var calls = map[string]string{"tool": "tool call", "model": "model request", "stream": "streamed reply"}
 
-// Says once for the session that a call of the kind went on without Relay, counted and told to Monitoring
+// fellBack logs one fallback warning per session and reports it to monitoring.
 func (h *Host) fellBack(session, kind string, why gaveUp) {
 	h.mu.Lock()
 	h.counts.Fallbacks++
 	h.mu.Unlock()
-	h.once("fallback:"+session+":"+string(why), fmt.Sprintf("A %s of a session went on without NeMo Relay: %s.", calls[kind], why))
+	h.once("fallback:"+session+":"+string(why), fmt.Sprintf("A %s in this session proceeded without NeMo Relay: %s.", calls[kind], why))
 	h.runtimes.tell(monitoring.Event{Name: HappeningFallback, Cause: monitoring.Classify(string(why)), Labels: map[string]string{"kind": kind,
 		"profile": h.Profile}})
 }
 
-// Says a refusal of a plugin, counted and told to Monitoring
+// refused counts a plugin refusal and reports it to monitoring.
 func (h *Host) refused(kind, message string) {
 	h.mu.Lock()
 	h.counts.Refusals++
 	h.mu.Unlock()
-	log.Info().Str("profile", h.Profile).Str("kind", kind).Msg("A NeMo Relay plugin refused a call: " + message)
+	log.Info().Str("profile", h.Profile).Str("kind", kind).Msg("NeMo Relay plugin refused a call: " + message)
 	h.runtimes.tell(monitoring.Event{Name: HappeningRefused, Cause: monitoring.Refused, Labels: map[string]string{"kind": kind,
 		"profile": h.Profile}})
 }
 
-// Runs one tool call through the tool pipeline of Relay: the plugins see the call, may change its arguments, refuse it or answer in its
-// place, and the call runs icebath's own pipeline, the hooks set on tool calls among it, on the arguments they leave
+// Tool runs a tool call through the Relay pipeline so plugins can inspect, modify, refuse, or replace it.
 func (r *Runtimes) Tool(ctx context.Context, def tools.Def, call *tools.Call, next func(ctx context.Context, args map[string]any) string) string {
 	unmanaged := func() string { return next(ctx, nil) }
 	if call.Env == nil {
@@ -234,7 +230,7 @@ func (r *Runtimes) Tool(ctx context.Context, def tools.Def, call *tools.Call, ne
 	}
 	params := bridge.ToolExecute{Exec: f.id, Session: sessionID, Tool: call.Name, Call: call.ToolCallID, Args: args,
 		Metadata: map[string]any{"task_id": turn.Task, "turn_id": turn.ID, "api_request_id": turn.Request, "tool_call_id": call.ToolCallID}}
-	// The model wrote the arguments from what the turn handed it, so they carry its data use limits
+	// Forward turn data-use restrictions since the model generated args from turn context.
 	if len(turn.DataUse) > 0 {
 		params.Metadata["data_use"] = turn.DataUse
 	}
@@ -271,32 +267,32 @@ func (r *Runtimes) Tool(ctx context.Context, def tools.Def, call *tools.Call, ne
 		}
 		return unmanaged()
 	case out.Refused && !f.abandon():
-		// A refusal of a call that ran all the same is none: what the tool gave stands
+		// Ignore late refusals after the tool already ran.
 		return ran()
 	case out.Refused:
 		h.refused("tool", out.Message)
-		return tools.ErrorResult(fmt.Errorf("A NeMo Relay plugin stopped the %s call before it ran: %s", def.Label(), strings.TrimSuffix(out.Message,
+		return tools.ErrorResult(fmt.Errorf("NeMo Relay plugin blocked the %s call before execution: %s", def.Label(), strings.TrimSuffix(out.Message,
 			".")+"."))
 	case (out.Post != "" || out.Same) && f.abandon():
-		h.fellBack(sessionID, "tool", "the plugins kept the tool's own result without running it")
+		h.fellBack(sessionID, "tool", "plugins returned the tool's result without running it")
 		return unmanaged()
 	case out.Post != "":
-		h.once("post:"+sessionID, "A NeMo Relay plugin failed after a tool ran, so the tool's own result was kept: "+out.Post)
+		h.once("post:"+sessionID, "A NeMo Relay plugin failed after the tool ran, so the tool result was used: "+out.Post)
 		return ran()
 	case out.Same:
 		return ran()
 	}
 	if !f.abandon() {
-		// The tool ran: it ends before the plugins' result takes the place of its own
+		// Wait for the running tool to finish before returning the plugin result.
 		ran()
 	}
 	return out.Result
 }
 
-// Runs the tool on the arguments Relay leaves, once, under the call's own context
+// tool executes the tool once with the arguments provided by Relay.
 func (f *flight) tool(args map[string]any) (any, error) {
 	if f.run == nil {
-		return nil, callbackFailure("The call is no tool call.", nil)
+		return nil, callbackFailure("This call is not a tool call.", nil)
 	}
 	if refused := f.begin(); refused != nil {
 		return nil, refused
@@ -309,7 +305,7 @@ func (f *flight) tool(args map[string]any) (any, error) {
 	return map[string]any{"result": f.result, "data_use": f.uses}, nil
 }
 
-// Answers what the bridge asks of icebath's side of a managed call of the host
+// Request dispatches bridge callbacks for an active managed call on the host.
 func (c *callbacks) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	var named struct {
 		Exec string `json:"exec"`
@@ -319,7 +315,7 @@ func (c *callbacks) Request(ctx context.Context, method string, params json.RawM
 	}
 	f := c.host.flight(named.Exec)
 	if f == nil {
-		return nil, callbackFailure("No call of that id is under way.", map[string]any{"gone": true})
+		return nil, callbackFailure("No active call matches that execution ID.", map[string]any{"gone": true})
 	}
 	switch method {
 	case bridge.MethodToolRun:

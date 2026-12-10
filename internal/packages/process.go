@@ -15,14 +15,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// A child the package manager runs
+// command configures a child process execution.
 type command struct {
 	argv []string
 	dir  string
-	// Its whole environment, such as the profile's that the program works for, the variables of this machine alone when nil
+	// Complete environment; defaults to the machine environment when nil.
 	env     map[string]string
 	timeout time.Duration
-	// What goes on its stdin, such as the password sudo reads there. No input when empty
+	// Optional stdin content; empty means no stdin.
 	stdin string
 }
 
@@ -32,10 +32,10 @@ type result struct {
 	stderr string
 }
 
-// A child stopped at its deadline
-var errTimedOut = errors.New("The program did not finish in time.")
+// errTimedOut indicates a child process exceeded its timeout.
+var errTimedOut = errors.New("Process timed out.")
 
-// Runs a child to its end with the input it is given, none for most, killing it at its deadline or when the context ends
+// run executes command c until completion, timeout, or context cancellation.
 func run(ctx context.Context, c command) (result, error) {
 	if c.timeout > 0 {
 		var cancel context.CancelFunc
@@ -71,7 +71,7 @@ func run(ctx context.Context, c command) (result, error) {
 	return out, err
 }
 
-// Executable a name resolves to on a search path, Windows trying its program extensions. Empty when none
+// Which resolves name against path (trying PATHEXT extensions on Windows), returning "" if not found.
 func Which(name, path string) string {
 	names := []string{name}
 	if runtime.GOOS == "windows" {
@@ -89,7 +89,7 @@ func Which(name, path string) string {
 			}
 		}
 	}
-	// A name with a folder in it is the program itself, Windows trying its extensions as it does on the search path
+	// Treat names containing path separators as direct paths.
 	if strings.ContainsAny(name, `/\`) {
 		for _, candidate := range names {
 			if fsx.Executable(candidate) {
@@ -112,8 +112,7 @@ func Which(name, path string) string {
 	return ""
 }
 
-// Path of the program of the name on the search path of the environment a child is given, PATH as Windows spells it there too, the one
-// the child finds. The name itself, for this process to find, when that search path has none
+// Lookup resolves name on env's PATH, falling back to name if not found.
 func Lookup(name string, env map[string]string) string {
 	for key, value := range env {
 		if key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH") {

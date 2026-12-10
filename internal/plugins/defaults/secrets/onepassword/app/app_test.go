@@ -16,14 +16,14 @@ func TestHeldAccountIsOffered(t *testing.T) {
 		}
 		return out
 	}
-	// The held account is offered verbatim when op does not know it, so picking it keeps the setting unchanged
+	// Unrecognized configured accounts are preserved verbatim as choices so selecting them leaves the setting unchanged.
 	if got := ids(withHeld(accounts, " ${OP_ACCOUNT} ")); len(got) != 2 || got[0] != "my.1password.com" || got[1] != "${OP_ACCOUNT}" {
-		t.Fatalf("the choices are %v", got)
+		t.Fatalf("choices = %v, want [my.1password.com ${OP_ACCOUNT}]", got)
 	}
-	// One op knows, and none at all, add nothing, and no choice stands for an unset account
+	// Known or empty account values do not add extra choices, and empty choice IDs are excluded.
 	for _, held := range []string{"my.1password.com", ""} {
 		if got := ids(withHeld(accounts, held)); len(got) != 1 || got[0] == "" {
-			t.Fatalf("with %q held the choices are %v", held, got)
+			t.Fatalf("withHeld(..., %q) = %v, want single non-empty choice", held, got)
 		}
 	}
 }

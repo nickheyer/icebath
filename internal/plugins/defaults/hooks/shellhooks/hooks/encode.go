@@ -8,7 +8,7 @@ import (
 	"unicode/utf16"
 )
 
-// JSON object whose keys are written in the order given
+// ordered represents a JSON object that preserves field insertion order.
 type ordered []field
 
 type field struct {
@@ -39,7 +39,7 @@ func (o ordered) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Copy with the key set to the value, in its place when it is there and last when it is not
+// with returns a copy of o with key set to value, updating in place or appending.
 func (o ordered) with(key string, value any) ordered {
 	out := append(ordered(nil), o...)
 	for i := range out {
@@ -51,7 +51,7 @@ func (o ordered) with(key string, value any) ordered {
 	return append(out, field{key, value})
 }
 
-// Compact JSON of the value, text left unescaped
+// raw encodes value as compact JSON without HTML escaping.
 func raw(value any) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
@@ -62,8 +62,7 @@ func raw(value any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-// Value as JSON the way hooks read it: ", " between items and ": " after keys, text left unescaped. With ascii every character past ASCII
-// written as its \u escape
+// encode formats value as single-line JSON with spaced separators, optionally escaping non-ASCII characters.
 func encode(value any, ascii bool) (string, error) {
 	compact, err := raw(value)
 	if err != nil {

@@ -15,12 +15,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Wire whose first reply to a session waits until the test lets it go, so what is sent meanwhile has to wait
+// gated blocks the first session reply until the test releases it so subsequent messages queue or steer.
 type gated struct {
 	mu      sync.Mutex
 	asked   int
 	release chan struct{}
-	// How many replies were stopped while they waited
+	// Number of replies canceled while waiting.
 	stopped int
 }
 
@@ -64,7 +64,7 @@ func (w *gated) requests() int {
 	return w.asked
 }
 
-// What the user's messages of the session say, each with the id its chat app knows it by
+// typed returns user message texts prefixed with their platform IDs.
 func typed(t *testing.T, store sessions.Store, id string) []string {
 	t.Helper()
 	messages, err := store.Messages(context.Background(), id, sessions.Display)
@@ -80,7 +80,7 @@ func typed(t *testing.T, store sessions.Store, id string) []string {
 	return out
 }
 
-const takenBack = "[The user took this message back, so what it said is gone.]"
+const takenBack = "[Message retracted by the user.]"
 
 func TestChatsTakeMessagesBack(t *testing.T) {
 	for _, mode := range []string{agentconfig.BusyQueue, agentconfig.BusySteer} {
@@ -98,10 +98,10 @@ func TestChatsTakeMessagesBack(t *testing.T) {
 			}
 			for deadline := time.Now().Add(10 * time.Second); w.requests() == 0; time.Sleep(10 * time.Millisecond) {
 				if time.Now().After(deadline) {
-					t.Fatal("the first message was never sent to the model")
+					t.Fatal("first message was never sent to the model")
 				}
 			}
-			// What is sent while the reply runs waits, and a message taken back while it waits is never read
+			// Messages sent while a reply is running wait, and retracting a waiting message drops it before execution.
 			for _, said := range []gateway.Said{{Text: "second words, a secret", ID: "p2"}, {Text: "third words", ID: "p3"}} {
 				if err := chats.Send(ctx, id, said); err != nil {
 					t.Fatal(err)
@@ -119,13 +119,13 @@ func TestChatsTakeMessagesBack(t *testing.T) {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("the session holds %q", got)
+					t.Fatalf("session messages = %q", got)
 				}
 			}
 			if got[0] != "p1=first words" || got[1] != "p3=third words" {
-				t.Fatalf("after a waiting message was taken back the session holds %q", got)
+				t.Fatalf("after retracting waiting message, session messages = %q", got)
 			}
-			// One the agent read keeps its place and says it was taken back, which the windows of the session are told
+			// Retracting an already-read message replaces its text in place and notifies session watchers.
 			watching, stop := context.WithCancel(ctx)
 			defer stop()
 			ready := make(chan struct{})
@@ -140,17 +140,17 @@ func TestChatsTakeMessagesBack(t *testing.T) {
 				}
 				return nil
 			})
-			// The window is among those told once it was sent how the session stands
+			// Wait for the initial Watch state before retracting.
 			select {
 			case <-ready:
 			case <-time.After(10 * time.Second):
-				t.Fatal("the window never received the initial session state")
+				t.Fatal("timed out waiting for initial session state")
 			}
 			if err := chats.Retract(ctx, id, "p1", map[string]string{"third": "3rd"}); err != nil {
 				t.Fatal(err)
 			}
 			if got := typed(t, store, id); len(got) != 2 || got[0] != "p1="+takenBack || got[1] != "p3=3rd words" {
-				t.Fatalf("after a read message was taken back the session holds %q", got)
+				t.Fatalf("after retracting read message, session messages = %q", got)
 			}
 			var told []string
 			for len(told) < 2 {
@@ -158,18 +158,18 @@ func TestChatsTakeMessagesBack(t *testing.T) {
 				case message := <-changed:
 					told = append(told, message.GetText())
 				case <-time.After(10 * time.Second):
-					t.Fatalf("the windows received only %q before the timeout", told)
+					t.Fatalf("watchers received only %q before timeout", told)
 				}
 			}
 			if strings.Join(told, "|") != takenBack+"|3rd words" {
-				t.Errorf("the windows were told %q", told)
+				t.Errorf("watchers received %q", told)
 			}
-			// A message nobody sent takes nothing back
+			// Retracting an unknown message ID is a no-op.
 			if err := chats.Retract(ctx, id, "p9", nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := typed(t, store, id); got[0] != "p1="+takenBack || got[1] != "p3=3rd words" {
-				t.Errorf("a message nobody sent took something back: %q", got)
+				t.Errorf("retracting unknown message modified session: %q", got)
 			}
 		})
 	}

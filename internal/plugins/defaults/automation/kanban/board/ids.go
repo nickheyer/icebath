@@ -7,18 +7,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Id of a new task: t_ and eight lower case hex digits
+// NewID generates a random task ID prefixed with t_.
 func NewID() string {
 	return "t_" + strs.Random(4)
 }
 
-// Key every request made for a task sticks by at a router that keeps a conversation on one backend: those of its write-up and its split,
-// of the turns of its worker and of the calls of its judge
+// Affinity returns the routing affinity key for all requests associated with task.
 func Affinity(task string) string {
 	return Source + ":" + task
 }
 
-// Claim of an attempt run by this icebath: the host and the process
+// Owner returns the host:pid claim identifier for the current process.
 func Owner() string {
 	host, err := os.Hostname()
 	if err != nil || host == "" {

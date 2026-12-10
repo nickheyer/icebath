@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Export format named by a format name or alias, empty when the name is unknown
+// saveFormat maps a format name or alias to its export format constant, or "" if unknown.
 func saveFormat(name string) string {
 	switch strings.ToLower(name) {
 	case "jsonl", "json", "snapshot":
@@ -35,7 +35,7 @@ func saveFormat(name string) string {
 	return ""
 }
 
-// Kinds of file a session is saved as
+// saveFormats defines the export formats offered in the interactive save flow.
 var saveFormats = []tui.Choice{
 	{ID: export.FormatMD, Title: "Markdown", Detail: "Readable conversation text"},
 	{ID: export.FormatJSONL, Title: "JSONL", Detail: "Complete session backup for import into icebath"},
@@ -45,13 +45,13 @@ var saveFormats = []tui.Choice{
 	{ID: export.FormatTrajectory, Title: "Trajectory", Detail: "ShareGPT format for training tools"},
 }
 
-// A line a save told, in its tone
+// saveLine pairs an export status message with its severity tone.
 type saveLine struct {
 	text string
 	tone sessionsv1.Tone
 }
 
-// The lines a save told on one line, and whether any of them says what went wrong
+// joined concatenates save messages into one line and reports whether any has error tone.
 func joined(lines []saveLine) (string, bool) {
 	said := make([]string, len(lines))
 	bad := false
@@ -61,10 +61,7 @@ func joined(lines []saveLine) (string, bool) {
 	return strings.Join(said, " "), bad
 }
 
-// Saves the profile's session to a file through the server, in the format given. A named file goes under the home folder for ~, and a
-// relative path goes under the session's folder, or under the folder the app works in for a session without a folder. With no file named,
-// the file goes into the profile's exports folder, replacing a file already there. Secrets are hidden when asked, and always in a trace and
-// a trajectory. Returns the lines the save told, each in its tone
+// save exports the profile session via the server in the given format, optionally redacting secrets (always redacted for traces/trajectories).
 func (d *desk) save(ctx context.Context, profile, id, format, file, workDir string, redact bool) ([]saveLine, error) {
 	if file = strings.TrimSpace(file); file == "-" {
 		return nil, errors.New("Enter a file path, or leave empty to use the exports folder.")
@@ -91,8 +88,7 @@ func (d *desk) save(ctx context.Context, profile, id, format, file, workDir stri
 	return lines, nil
 }
 
-// Saves a session to a file in steps: the kind of file, whether its secrets are hidden, then where it goes. The one way a user saves
-// one session, from the sessions list and from /save alike. The outcome shows along the bottom of the flow's dialog
+// saveFlow prompts sequentially for export format, secret redaction, and output path, then runs the export.
 func (d *desk) saveFlow(flow *tui.Flow, profile, id, name string) tea.Cmd {
 	kit, hub := d.kit, flow.Hub()
 	secrets := []tui.Choice{
@@ -122,7 +118,7 @@ func (d *desk) saveFlow(flow *tui.Flow, profile, id, name string) tea.Cmd {
 	})
 }
 
-// The lines a save told, worded for a note in the window, each after its tone's mark
+// saved formats export status lines with leading tone glyphs for display in the transcript.
 func (c *chat) saved(lines []saveLine) string {
 	g := c.kit.Env.Theme.Glyphs
 	marks := map[sessionsv1.Tone]string{sessionsv1.Tone_TONE_GOOD: g.Success + " ", sessionsv1.Tone_TONE_WARN: g.Warn + " ",
@@ -134,7 +130,7 @@ func (c *chat) saved(lines []saveLine) string {
 	return strings.Join(out, "\n\n")
 }
 
-// /save [<md|jsonl|html|qmd|trace|trajectory> [file] [redact]]: bare, the steps of saving the session. With a format, the save at once
+// saveTo handles /save [<md|jsonl|html|qmd|trace|trajectory> [file] [redact]], opening the flow when called without arguments.
 func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/save " + argument)
 	words := strings.Fields(argument)
@@ -158,7 +154,7 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	}
 	format := saveFormat(words[0])
 	if format == "" {
-		c.say(echo, "There is no format "+words[0]+". Use md, jsonl, html, qmd, trace or trajectory.")
+		c.say(echo, "Unknown format "+words[0]+". Use md, jsonl, html, qmd, trace, or trajectory.")
 		return nil, true
 	}
 	file := strings.Join(words[1:], " ")
@@ -173,7 +169,7 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 		return func() tea.Cmd {
 			saving()
 			if err != nil {
-				c.say(echo, "The session was not saved. "+err.Error())
+				c.say(echo, "Could not save session. "+err.Error())
 				return nil
 			}
 			c.say(echo, c.saved(lines))
@@ -182,7 +178,7 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// /branch or /fork [title]: clones the session into a new one, which takes this window's place. The cloned session continues where it runs
+// branch handles /branch and /fork [title], replacing this window's session with a clone that continues running where forked.
 func (c *chat) branch(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/branch " + argument)
 	switch {

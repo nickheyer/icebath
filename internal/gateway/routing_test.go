@@ -27,27 +27,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
-// An agent that keeps what chats send it in their sessions and answers each message at once
+// echo is a test agent that records incoming messages and writes immediate echo replies.
 type echo struct {
 	store sessions.Store
 	mu    sync.Mutex
 	sent  []string
 	left  []string
-	// approved lists the approval prompt answers that the agent received, and refuse is the error for every answer when it is set
+	// approved records approval responses; refuse injects an error when non-nil.
 	approved []string
 	refuse   error
-	// tuned lists the chat rules that sessions received, and answer replaces the echo for the next message when it is set
+	// tuned records applied chat rules; answer overrides the default echo reply when non-empty.
 	tuned  []Tuning
 	answer string
-	// stopped lists the sessions with a reply that the agent had to stop
+	// stopped records session IDs passed to Stop.
 	stopped []string
-	// last is the most recent message sent to the agent, unchanged
+	// last holds the most recent Said payload sent to the agent.
 	last Said
-	// host is the gateway with the commands that the agent runs, the way the agent runs server commands
+	// host is the gateway under test for handling server commands.
 	host *Gateway
 }
 
-// The last message the agent was sent
+// said returns the most recent message sent to the agent.
 func (e *echo) said() Said {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -116,7 +116,7 @@ func (e *echo) Leave(ctx context.Context, left, _, reason string) error {
 	e.mu.Lock()
 	e.left = append(e.left, left+" "+reason)
 	e.mu.Unlock()
-	// The agent releases a session this way: it ends the conversation, then gives the session up
+	// End the session and release ownership.
 	if err := e.store.End(ctx, left, reason); err != nil {
 		return err
 	}
@@ -130,22 +130,22 @@ func (e *echo) Outgrown(ctx context.Context, left, next string) (Outgrowth, erro
 	return Outgrowth{}, e.Leave(ctx, left, next, sessions.EndReset)
 }
 
-// Hold takes the session up like an agent run
+// Hold acquires session ownership like an active agent turn.
 func (e *echo) Hold(ctx context.Context, session string) error {
 	return e.store.Own(ctx, session)
 }
 
-// Release gives the session up, like the agent after the asking command showed its note
+// Release disowns the session after a command finishes.
 func (e *echo) Release(ctx context.Context, session string) error {
 	return e.store.Disown(ctx, session)
 }
 
-// Drop gives the session up at once, like the agent
+// Drop disowns the session immediately.
 func (e *echo) Drop(ctx context.Context, session string) error {
 	return e.store.Disown(ctx, session)
 }
 
-// A connection that keeps what is posted through it
+// wire is a test connection that records posted messages.
 type wire struct {
 	mu     sync.Mutex
 	posted []string
@@ -160,7 +160,7 @@ func (w *wire) Send(_ context.Context, chat Chat, message Outgoing) (Sent, error
 
 func (w *wire) Close() error { return nil }
 
-// The last thing posted through the connection
+// last returns the most recently posted message.
 func (w *wire) last() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -170,7 +170,7 @@ func (w *wire) last() string {
 	return w.posted[len(w.posted)-1]
 }
 
-// routed returns a host over a session store that belongs to the test, with one app connected for the profile default
+// routed returns a Gateway with an isolated session store and one connected test platform.
 func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -222,7 +222,7 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	g.links[linkKey{"default", platform.Name}] = link
 	t.Cleanup(func() {
 		g.cancel()
-		// The chats' background work, such as the retry timer a sweep arms, ends before the store it reads closes, as Close has it
+		// Wait for background tasks (such as retry timers) before closing the store.
 		g.group.Wait()
 		host.Close()
 		cfg.Close()
@@ -230,12 +230,12 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	return g, link, agent, conn, cfg
 }
 
-// A message a user wrote in a chat
+// wrote builds an inbound user Message.
 func wrote(chat Chat, user, text string) Message {
 	return Message{ID: "m" + user + text, Chat: chat, From: Person{ID: user, Name: "Person " + user}, Text: text, Time: time.Now()}
 }
 
-// talk returns the session that the message's chat talks to after the host took the message
+// talk delivers message to g and returns the route's active session ID.
 func talk(t *testing.T, g *Gateway, link *Link, message Message) string {
 	t.Helper()
 	if err := g.converse(g.ctx, link, message, true, nil); err != nil {
@@ -245,7 +245,7 @@ func talk(t *testing.T, g *Gateway, link *Link, message Message) string {
 	r := g.routes[g.key(link, message.Chat, message.From)]
 	g.mu.Unlock()
 	if r == nil {
-		t.Fatalf("no chat is kept for %+v", message.Chat)
+		t.Fatalf("missing route for %+v", message.Chat)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -257,32 +257,32 @@ func TestEachPersonHasTheirSession(t *testing.T) {
 	group, thread, direct := Chat{ID: "g1", Kind: Group}, Chat{ID: "g1", Kind: Group, Thread: "t1"}, Chat{ID: "u1", Kind: Direct}
 	ann, bo := talk(t, g, link, wrote(group, "u1", "hi")), talk(t, g, link, wrote(group, "u2", "hi"))
 	if ann == bo || talk(t, g, link, wrote(group, "u1", "again")) != ann {
-		t.Fatalf("two people in a chat talk to %s and %s", ann, bo)
+		t.Fatalf("unexpected group sessions %s and %s", ann, bo)
 	}
-	// A thread is one session for everyone in it, unless the profile keeps people apart there too, and a direct chat belongs to its user
+	// Threads share one session unless ThreadPerUser is enabled; direct chats belong to their single user.
 	shared := talk(t, g, link, wrote(thread, "u1", "hi"))
 	if shared == ann || talk(t, g, link, wrote(thread, "u2", "hi")) != shared {
-		t.Fatal("a thread is not one session")
+		t.Fatal("thread did not share a single session")
 	}
 	if err := cfg.Set(gatewayconfig.ThreadPerUser, true); err != nil {
 		t.Fatal(err)
 	}
 	if own := talk(t, g, link, wrote(thread, "u2", "hi")); own == shared {
-		t.Fatal("a thread has no session per person")
+		t.Fatal("ThreadPerUser did not isolate thread session per user")
 	}
 	if err := cfg.Set(gatewayconfig.GroupPerUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if talk(t, g, link, wrote(group, "u1", "hi")) != talk(t, g, link, wrote(group, "u2", "hi")) {
-		t.Fatal("a chat that keeps nobody apart has two sessions")
+		t.Fatal("GroupPerUser=false created separate sessions")
 	}
 	mine := talk(t, g, link, wrote(direct, "u1", "hi"))
 	store, _ := g.store(cfg)
 	if session, err := store.Get(g.ctx, mine); err != nil || session.GetPeer().GetUserId() != "u1" || session.GetSource() != "testapp" {
-		t.Fatalf("a direct chat's session: %+v, %v", session.GetPeer(), err)
+		t.Fatalf("direct session peer = %+v, err=%v", session.GetPeer(), err)
 	}
 	if session, err := store.Get(g.ctx, ann); err != nil || session.GetPeer().GetUserId() != "u1" || session.GetPeer().GetChatType() != Group {
-		t.Fatalf("a user's session in a group chat: %+v, %v", session.GetPeer(), err)
+		t.Fatalf("group user session peer = %+v, err=%v", session.GetPeer(), err)
 	}
 }
 
@@ -292,8 +292,8 @@ func TestChatsStartOver(t *testing.T) {
 	first := talk(t, g, link, wrote(direct, "u1", "hello"))
 	for _, word := range []string{"/new", " /RESET@testbot "} {
 		next := talk(t, g, link, wrote(direct, "u1", word))
-		if next == first || !strings.Contains(conn.last(), "starts over in a new session") {
-			t.Fatalf("%q kept the session, told %q", word, conn.last())
+		if next == first || !strings.Contains(conn.last(), "Started a new session") {
+			t.Fatalf("%q did not reset session, reply = %q", word, conn.last())
 		}
 		first = next
 	}
@@ -304,29 +304,28 @@ func TestChatsStartOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	if talk(t, g, link, wrote(direct, "u1", "/new")) != first || talk(t, g, link, wrote(direct, "u1", "start OVER")) == first {
-		t.Fatal("the profile's own words do not start a chat over")
+		t.Fatal("custom ResetWords did not override default reset commands")
 	}
 	if !slices.EqualFunc(answers(cfg), access.Answered(), func(one Command, other slash.Command) bool { return one.Name == other.Name }) {
 		t.Fatalf("answers %v", answers(cfg))
 	}
-	// A chat that rested too long starts over automatically and reports the restart. A chat with a session from before the daily restart
-	// hour does the same
+	// Idle and daily resets rotate the session automatically and return a user notice.
 	g.mu.Lock()
 	r := g.routes[g.key(link, direct, Person{ID: "u1"})]
 	g.mu.Unlock()
 	session := talk(t, g, link, wrote(direct, "u1", "something"))
 	if said, err := g.settle(g.ctx, link, r, time.Now().Add(48*time.Hour)); err != nil || said != "" || r.Session != session {
-		t.Fatalf("a chat with no limit started over: %q, %v", said, err)
+		t.Fatalf("unexpected reset without idle limit: %q, %v", said, err)
 	}
 	if err := cfg.Set(gatewayconfig.IdleReset, "2h"); err != nil {
 		t.Fatal(err)
 	}
 	if said, err := g.settle(g.ctx, link, r, time.Now().Add(time.Hour)); err != nil || said != "" {
-		t.Fatalf("a chat within its rest started over: %q, %v", said, err)
+		t.Fatalf("unexpected reset within idle limit: %q, %v", said, err)
 	}
 	said, err := g.settle(g.ctx, link, r, time.Now().Add(3*time.Hour))
-	if err != nil || !strings.Contains(said, "Nothing was written here for 3 hours") || r.Session == session {
-		t.Fatalf("a chat past its rest: %q, %v", said, err)
+	if err != nil || !strings.Contains(said, "This chat has been idle for 3 hours") || r.Session == session {
+		t.Fatalf("idle reset returned %q, %v", said, err)
 	}
 	if last := agent.left[len(agent.left)-1]; last != session+" "+sessions.EndIdle {
 		t.Fatalf("left %q", last)
@@ -336,24 +335,23 @@ func TestChatsStartOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reason, _ := rested(cfg, noon.Add(-30*time.Hour), noon); reason != "" {
-		t.Fatalf("no hour is set, yet %q", reason)
+		t.Fatalf("unexpected daily reset when disabled: %q", reason)
 	}
 	if err := cfg.Set(gatewayconfig.DailyResetOn, true); err != nil {
 		t.Fatal(err)
 	}
 	for last, want := range map[time.Duration]string{-time.Hour: "", -9 * time.Hour: sessions.EndDaily, -30 * time.Hour: sessions.EndDaily} {
 		if reason, _ := rested(cfg, noon.Add(last), noon); reason != want {
-			t.Errorf("last written %s before noon: %q, want %q", -last, reason, want)
+			t.Errorf("rested(%s before noon) = %q, want %q", -last, reason, want)
 		}
 	}
-	// Before the hour of the day, the day before still counts
+	// Before the reset hour, yesterday's reset boundary still applies.
 	if reason, _ := rested(cfg, noon.Add(-10*time.Hour), noon.Add(-9*time.Hour)); reason != "" {
-		t.Errorf("at three with the last message at two: %q", reason)
+		t.Errorf("unexpected reset before daily reset hour: %q", reason)
 	}
 }
 
-// TestChatSessionIDs checks that a chat app session id carries the local second its session started and GatewayHex lowercase hex digits,
-// for the first session in a chat and for the new session after the chat starts over
+// TestChatSessionIDs checks that gateway session IDs use the local timestamp and GatewayHex lowercase hex digits.
 func TestChatSessionIDs(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	store, _ := g.store(cfg)
@@ -367,12 +365,12 @@ func TestChatSessionIDs(t *testing.T) {
 		}
 		if len(id) != len(layout)+1+sessions.GatewayHex || id[len(layout)] != '_' || strings.Trim(id[len(layout)+1:], "0123456789abcdef") != "" ||
 			!sessions.KnownID(id) {
-			t.Fatalf("after %q the chat session id is %s", text, id)
+			t.Fatalf("after %q session id = %s", text, id)
 		}
-		// The store keeps a start in float seconds, which can round a start just before a whole second up to that second
+		// The store persists created timestamps in float seconds, which can round up to the next second.
 		stamp, start := id[:len(layout)], session.GetCreated().AsTime()
 		if stamp != start.Local().Format(layout) && (start.Nanosecond() != 0 || stamp != start.Add(-time.Second).Local().Format(layout)) {
-			t.Fatalf("the id %s does not carry the start %s", id, start.Local())
+			t.Fatalf("id %s does not match start time %s", id, start.Local())
 		}
 	}
 }
@@ -382,38 +380,36 @@ func TestChatsFollowWhatBecameOfTheirSession(t *testing.T) {
 	store, _ := g.store(cfg)
 	direct := Chat{ID: "u1", Kind: Direct}
 	first := talk(t, g, link, wrote(direct, "u1", "hello"))
-	// A session that ended for good elsewhere gives way to a new session. A session that only closed continues, and a deleted session is
-	// replaced
+	// Disowned sessions stay bound; ended or deleted sessions rotate to a new session.
 	if err := store.Disown(g.ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if talk(t, g, link, wrote(direct, "u1", "still there?")) != first {
-		t.Fatal("a session that closed was left")
+		t.Fatal("disowned session was rotated")
 	}
 	if err := store.End(g.ctx, first, sessions.EndNewSession); err != nil {
 		t.Fatal(err)
 	}
 	second := talk(t, g, link, wrote(direct, "u1", "and now?"))
 	if second == first {
-		t.Fatal("a session left for good is still talked to")
+		t.Fatal("ended session was reused")
 	}
 	if _, err := store.Delete(g.ctx, second); err != nil {
 		t.Fatal(err)
 	}
 	if third := talk(t, g, link, wrote(direct, "u1", "gone?")); third == second || third == first {
-		t.Fatal("a deleted session is still talked to")
+		t.Fatal("deleted session was reused")
 	}
 }
 
-// A chat whose session an orphan repair retired goes on in the session that took the chat's key, which is the session the chat went
-// on in while it had no key
+// Verify that routes follow sessions superseded by orphan repair.
 func TestChatsFollowTheRepairOfTheirSession(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	store, _ := g.store(cfg)
 	direct := Chat{ID: "u1", Kind: Direct}
 	first := talk(t, g, link, wrote(direct, "u1", "hello"))
 	orphan, err := store.Create(g.ctx, &sessionsv1.Session{Profile: "default", Source: "testapp", Directory: t.TempDir(),
-		Title: "Went on without a key"})
+		Title: "Orphan continuation"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +424,7 @@ func TestChatsFollowTheRepairOfTheirSession(t *testing.T) {
 		t.Fatalf("AdoptOrphan = %v, %v", took, err)
 	}
 	if got := talk(t, g, link, wrote(direct, "u1", "still there?")); got != orphan.GetId() {
-		t.Fatalf("after the repair the chat talks to %s, want %s", got, orphan.GetId())
+		t.Fatalf("after repair route uses %s, want %s", got, orphan.GetId())
 	}
 }
 
@@ -445,18 +441,18 @@ func TestChatsGoBackToEarlierSessions(t *testing.T) {
 	}
 	talk(t, g, link, wrote(mine, "u1", "/sessions"))
 	listed := conn.last()
-	if !strings.Contains(listed, "Trip plans") || !strings.Contains(listed, "the one this chat talks to now") || strings.Count(listed, "\n") != 3 {
+	if !strings.Contains(listed, "Trip plans") || !strings.Contains(listed, "current") || strings.Count(listed, "\n") != 3 {
 		t.Fatalf("listed %q", listed)
 	}
-	// Back to the earlier session by its title, which opens again and tells the last thing said there
+	// Resume by title; the session reopens and displays its last reply.
 	if got := talk(t, g, link, wrote(mine, "u1", "/resume trip plans")); got != first {
-		t.Fatalf("the chat talks to %s, want %s", got, first)
+		t.Fatalf("resumed %s, want %s", got, first)
 	}
-	if told := conn.last(); !strings.Contains(told, "This chat continues in Trip plans.") || !strings.Contains(told, "You said the first talk") {
-		t.Fatalf("told %q", told)
+	if told := conn.last(); !strings.Contains(told, "Resumed Trip plans.") || !strings.Contains(told, "You said the first talk") {
+		t.Fatalf("resume reply = %q", told)
 	}
 	if session, _ := store.Get(g.ctx, first); session.GetEnded() != nil {
-		t.Fatal("the session gone back to is still ended")
+		t.Fatal("resumed session is still ended")
 	}
 	if last := agent.left[len(agent.left)-1]; last != second+" "+sessions.EndSwitch {
 		t.Fatalf("left %q", last)
@@ -465,10 +461,10 @@ func TestChatsGoBackToEarlierSessions(t *testing.T) {
 	if sent := agent.sent[len(agent.sent)-1]; sent != first+" more of the first" {
 		t.Fatalf("sent %q", sent)
 	}
-	// The chat can go back by number too, and never to another chat's session unless an approver asks in their own chat
+	// Non-approvers cannot resume other chats' sessions; approvers can use /resume all in direct chats.
 	for _, refused := range []string{"/resume 9", "/resume " + other, "/resume all"} {
 		if got := talk(t, g, link, wrote(mine, "u1", refused)); got != first {
-			t.Fatalf("%q moved the chat to %s", refused, got)
+			t.Fatalf("%q switched session to %s", refused, got)
 		}
 	}
 	if err := cfg.Set(accessconfig.Admins, []string{"testapp:u1"}); err != nil {
@@ -476,17 +472,17 @@ func TestChatsGoBackToEarlierSessions(t *testing.T) {
 	}
 	talk(t, g, link, wrote(mine, "u1", "/resume all"))
 	if listed := conn.last(); !strings.HasPrefix(listed, "u1 Your sessions") || strings.Count(listed, "\n") < 4 {
-		t.Fatalf("an approver was listed %q", listed)
+		t.Fatalf("approver session list = %q", listed)
 	}
 	if got := talk(t, g, link, wrote(mine, "u1", "/resume all "+other)); got != first || !strings.Contains(conn.last(), "in use in another chat") {
-		t.Fatalf("a session another chat talks to was taken: %s, %q", got, conn.last())
+		t.Fatalf("resumed in-use session: %s, %q", got, conn.last())
 	}
 	talk(t, g, link, wrote(theirs, "u2", "/new"))
 	if got := talk(t, g, link, wrote(mine, "u1", "/resume all "+other)); got != other {
-		t.Fatalf("an approver could not take the session over: %q", conn.last())
+		t.Fatalf("approver failed to resume free session: %q", conn.last())
 	}
 	if session, _ := store.Get(g.ctx, other); session.GetPeer().GetChatId() != "u1" || session.GetPeer().GetUserId() != "u1" {
-		t.Fatalf("the session taken over is still of %+v", session.GetPeer())
+		t.Fatalf("taken-over session peer = %+v", session.GetPeer())
 	}
 }
 
@@ -506,7 +502,7 @@ func TestSessionsAreHandedToAChatApp(t *testing.T) {
 	}
 	for _, app := range []string{"", "nowhere", "testapp"} {
 		if said, err := g.Handoff(g.ctx, cfg, desk.GetId(), app); err == nil {
-			t.Fatalf("moved to %q without a home chat: %q", app, said)
+			t.Fatalf("handoff succeeded to %q without home chat: %q", app, said)
 		}
 	}
 	if err := cfg.Set(gatewayconfig.Home("testapp"), "u1"); err != nil {
@@ -514,22 +510,22 @@ func TestSessionsAreHandedToAChatApp(t *testing.T) {
 	}
 	home := talk(t, g, link, wrote(Chat{ID: "u1", Kind: Direct}, "u1", "the chat before"))
 	if said, err := g.Handoff(g.ctx, cfg, desk.GetId(), "TestApp"); err != nil || !strings.Contains(said, "Moved to Test App.") {
-		t.Fatalf("handoff said %q, %v", said, err)
+		t.Fatalf("handoff returned %q, %v", said, err)
 	}
 	g.handed(g.ctx, link)
 	g.handed(g.ctx, link)
-	if told := conn.last(); told != "u1 This chat continues Desk work, moved here from icebath. The last thing said there:\n\nHalf done." {
-		t.Fatalf("the home chat received %q", told)
+	if told := conn.last(); told != "u1 This chat continues Desk work, moved here from icebath. Last reply:\n\nHalf done." {
+		t.Fatalf("home chat received %q", told)
 	}
 	if got := talk(t, g, link, wrote(Chat{ID: "u1", Kind: Direct}, "u1", "next step")); got != desk.GetId() || got == home {
-		t.Fatalf("the home chat talks to %s", got)
+		t.Fatalf("home chat session = %s", got)
 	}
 	session, err := store.Get(g.ctx, desk.GetId())
 	if err != nil || session.GetSurface() != "testapp" || session.GetSource() != "tui" || session.GetPeer().GetChatId() != "u1" {
-		t.Fatalf("the moved session has surface %s, source %s, peer %+v, %v", session.GetSurface(), session.GetSource(), session.GetPeer(), err)
+		t.Fatalf("handed-off session surface=%s source=%s peer=%+v err=%v", session.GetSurface(), session.GetSource(), session.GetPeer(), err)
 	}
 	if said, err := g.Handoff(g.ctx, cfg, desk.GetId(), "testapp"); err == nil {
-		t.Fatalf("an app session moved to the same app again: %q", said)
+		t.Fatalf("handoff succeeded twice to same app: %q", said)
 	}
 }
 
@@ -547,45 +543,42 @@ func TestChatsAnotherProfileAnswers(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The profile that a rule picks answers the chat through the same account, with its own sessions
+	// Matching profile routes use the target profile's settings and sessions via the shared account.
 	office := wrote(Chat{ID: "office", Kind: Group}, "u1", "hello work")
 	through := g.routed(link, office)
 	if through == link || through.Profile() != "work" || g.routed(link, office) != through {
-		t.Fatalf("the chat is handled through %s's connection", through.Profile())
+		t.Fatalf("routed profile = %s", through.Profile())
 	}
 	id := talk(t, g, through, office)
 	if session, err := store.Get(g.ctx, id); err != nil || session.GetProfile() != "work" {
-		t.Fatalf("the session belongs to %s, %v", session.GetProfile(), err)
+		t.Fatalf("session profile = %s, err=%v", session.GetProfile(), err)
 	}
 	if sent := agent.sent[len(agent.sent)-1]; !strings.HasPrefix(sent, id+" ") || !strings.HasSuffix(sent, "hello work") {
 		t.Fatalf("sent %q", sent)
 	}
 	talk(t, g, through, wrote(Chat{ID: "office", Kind: Group}, "u1", "/new"))
-	if told := conn.last(); !strings.HasPrefix(told, "office This chat starts over") {
-		t.Fatalf("the chat received %q through the account", told)
+	if told := conn.last(); !strings.HasPrefix(told, "office Started a new session") {
+		t.Fatalf("office reply = %q", told)
 	}
 	if lent, ok := g.linked("work", "testapp"); !ok || lent != through {
-		t.Fatal("the profile that answers has no way to write there")
+		t.Fatal("routed profile missing linked connection")
 	}
 	if lends := g.lends(link); len(lends) != 1 || lends[0] != through {
-		t.Fatalf("lent to %d profiles", len(lends))
+		t.Fatalf("lends count = %d", len(lends))
 	}
-	// The rule that names the most wins, and a rule naming a profile that is not there or another app leaves the chat where it is
+	// Most specific rule wins; rules naming missing profiles or other apps fall back to the account profile.
 	for _, own := range []Message{
 		wrote(Chat{ID: "office", Kind: Group}, "boss", "mine"),
 		wrote(Chat{ID: "attic", Kind: Group}, "u1", "dusty"),
 		wrote(Chat{ID: "elsewhere", Kind: Direct}, "u1", "hi"),
 	} {
 		if g.routed(link, own) != link {
-			t.Errorf("a message from %s in %s left the account profile", own.From.ID, own.Chat.ID)
+			t.Errorf("message from %s in %s unexpectedly left account profile", own.From.ID, own.Chat.ID)
 		}
 	}
 }
 
-// The reply a chat's session was writing reads as cut off from the admission ledger: an input whose turn started and never settled, and
-// cut off again once its turn started more than once. A chat noted as cut off as icebath starts again goes on while the reply can be
-// picked up, starts over once the reply was cut off again while it was picked up or is too old to pick up, and drops the note once the
-// reply settled
+// Verify interrupted-turn detection from the admission ledger and recovery/expiry handling.
 func TestCutRepliesAreReadFromTheLedger(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	store, err := g.store(cfg)
@@ -602,7 +595,7 @@ func TestCutRepliesAreReadFromTheLedger(t *testing.T) {
 		t.Helper()
 		got, again, err := cutTurn(ctx, store, session)
 		if err != nil || got != want || again != wantAgain {
-			t.Fatalf("%s reads as cut %v, again %v: %v", what, got, again, err)
+			t.Fatalf("%s: cut=%v again=%v err=%v", what, got, again, err)
 		}
 	}
 	noted := func(pending, suspended bool) {
@@ -611,10 +604,10 @@ func TestCutRepliesAreReadFromTheLedger(t *testing.T) {
 		gotPending, gotSuspended := !r.ResumePending.IsZero(), r.Suspended
 		r.mu.Unlock()
 		if gotPending != pending || gotSuspended != suspended {
-			t.Fatalf("the chat is noted pending %v, suspended %v", gotPending, gotSuspended)
+			t.Fatalf("route state pending=%v suspended=%v", gotPending, gotSuspended)
 		}
 	}
-	cut("a session with no input", false, false)
+	cut("session with no input", false, false)
 	epoch, live, err := store.Epochs().CurrentEpoch(ctx)
 	if err == nil && !live {
 		epoch, err = store.Epochs().BeginEpoch(ctx, "gateway")
@@ -628,58 +621,58 @@ func TestCutRepliesAreReadFromTheLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cut("a queued input", false, false)
+	cut("queued input", false, false)
 	claimed, _, err := ledger.Claim(ctx, epoch, session, nil, authority.HeadAt(row.ID))
 	if err != nil || claimed == nil {
-		t.Fatalf("the input was not claimed: %v", err)
+		t.Fatalf("claim failed: %v", err)
 	}
-	cut("a turn that started", true, false)
+	cut("started turn", true, false)
 	if _, err := ledger.MarkUnknown(ctx, claimed.Fence(), row.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	cut("a turn cut short", true, false)
-	// As icebath starts again the chat is noted, and goes on while the reply may still be picked up
+	cut("interrupted turn", true, false)
+	// Record the interruption on startup; keep the session while recovery is fresh.
 	g.interrupted(ctx, link, r)
 	noted(true, false)
 	r.mu.Lock()
 	pending := r.ResumePending
 	r.mu.Unlock()
 	if reason, said := g.cutOff(ctx, link, r, store, pending.Add(time.Minute)); reason != "" || said != "" {
-		t.Fatalf("a chat whose reply may still be picked up starts over: %s, %q", reason, said)
+		t.Fatalf("unexpected reset while fresh: %s, %q", reason, said)
 	}
 	noted(true, false)
 	_, fence, err := ledger.Reclaim(ctx, epoch, row.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cut("a turn picked up again", true, true)
-	// Cut off again while it was picked up, the chat starts over rather than go round the same failure
+	cut("reclaimed turn", true, true)
+	// Reset if interrupted a second time during recovery.
 	g.interrupted(ctx, link, r)
 	noted(true, true)
-	if reason, said := g.cutOff(ctx, link, r, store, time.Now()); reason != sessions.EndSuspended || !strings.Contains(said, "cut off again") {
-		t.Fatalf("a chat whose reply was cut off again: %s, %q", reason, said)
+	if reason, said := g.cutOff(ctx, link, r, store, time.Now()); reason != sessions.EndSuspended || !strings.Contains(said, "interrupted again") {
+		t.Fatalf("suspended reset = %s, %q", reason, said)
 	}
 	noted(false, false)
-	// Too old to pick up, the chat starts over too
+	// Reset if the recovery window expired.
 	stale := time.Now()
 	r.mu.Lock()
 	r.ResumePending = stale
 	r.mu.Unlock()
 	reason, said := g.cutOff(ctx, link, r, store, stale.Add(2*time.Hour))
-	if reason != sessions.EndResumeExpired || !strings.Contains(said, "too long ago") {
-		t.Fatalf("a chat whose reply is too old: %s, %q", reason, said)
+	if reason != sessions.EndResumeExpired || !strings.Contains(said, "expired before recovery") {
+		t.Fatalf("expired reset = %s, %q", reason, said)
 	}
 	noted(false, false)
-	// A reply that settled is no longer cut off, and the note of it goes
+	// Clear pending state once the turn finishes.
 	if _, err := ledger.Settle(ctx, fence, row.ID, authority.OutcomeCompleted, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	cut("a settled turn", false, false)
+	cut("settled turn", false, false)
 	r.mu.Lock()
 	r.ResumePending = time.Now()
 	r.mu.Unlock()
 	if reason, said := g.cutOff(ctx, link, r, store, time.Now()); reason != "" || said != "" {
-		t.Fatalf("a chat whose reply settled starts over: %s, %q", reason, said)
+		t.Fatalf("unexpected reset after settle: %s, %q", reason, said)
 	}
 	noted(false, false)
 }
@@ -689,11 +682,11 @@ func TestStoppingAReplyFromTheApp(t *testing.T) {
 	direct := Chat{ID: "u1", Kind: Direct}
 	session := talk(t, g, link, wrote(direct, "u1", "a long question"))
 	before := len(conn.posted)
-	// The stop button that an app shows beside an active reply stops the reply like the command, and posts nothing in the chat
+	// Stop messages halt the active turn without posting to the chat.
 	if err := g.converse(g.ctx, link, Message{Chat: direct, From: Person{ID: "u1"}, Stop: true}, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	// The command stops the reply at once and then reaches the agent like any command, where the server command with that name runs
+	// /stop stops the active turn immediately and still forwards the command to the agent.
 	talk(t, g, link, wrote(direct, "u1", "/stop"))
 	if !slices.Equal(agent.stopped, []string{session, session}) || len(conn.posted) != before || len(agent.sent) != 2 {
 		t.Fatalf("stopped %q, posted %q, sent %q", agent.stopped, conn.posted, agent.sent)

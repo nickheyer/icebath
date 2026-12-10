@@ -1,4 +1,4 @@
-// Package aws resolves AWS credentials the way the AWS CLI and SDKs do, and signs requests with them by SigV4
+// Package aws implements AWS credential chain resolution and SigV4 request signing.
 package aws
 
 import (
@@ -21,26 +21,26 @@ const (
 	dateFormat = "20060102"
 	terminator = "aws4_request"
 	emptySHA   = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	// Date header a request that carries one is signed with
+	// Standard HTTP Date header format used when Date is already set on the request.
 	httpDate = "Mon, 02 Jan 2006 15:04:05 -0000"
 )
 
-// Headers never signed, since what sits between rewrites or drops them
+// unsigned lists hop-by-hop and proxy-modified headers excluded from SigV4 signing.
 var unsigned = map[string]bool{"baggage": true, "connection": true, "expect": true, "keep-alive": true, "proxy-authenticate": true,
 	"proxy-authorization": true, "te": true, "traceparent": true, "tracestate": true, "trailer": true, "transfer-encoding": true, "upgrade": true,
 	"user-agent": true, "x-amzn-trace-id": true}
 
-// One set of AWS keys, with when it expires. Zero Expires never does
+// Keys holds AWS security credentials and optional expiration metadata.
 type Keys struct {
 	AccessKeyID     string
 	SecretAccessKey string
 	SessionToken    string
 	Expires         time.Time
-	// Where in the chain the keys came from, such as env, sso or iam-role
+	// Credential chain source name (e.g., env, sso, iam-role).
 	Source string
 }
 
-// Whether the keys can sign
+// Valid reports whether AccessKeyID and SecretAccessKey are both non-empty.
 func (k Keys) Valid() bool {
 	return k.AccessKeyID != "" && k.SecretAccessKey != ""
 }
@@ -56,7 +56,7 @@ func hmacSHA256(key []byte, data string) []byte {
 	return m.Sum(nil)
 }
 
-// Every byte outside the RFC 3986 unreserved set percent encoded, slashes kept when asked
+// escape percent-encodes bytes outside the RFC 3986 unreserved set, optionally preserving slashes.
 func escape(s string, keepSlash bool) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
@@ -73,7 +73,7 @@ func escape(s string, keepSlash bool) string {
 	return b.String()
 }
 
-// Path with its dot segments removed and runs of slashes folded, as AWS services read it
+// clean normalizes URL path dot segments and repeated slashes for SigV4 canonicalization.
 func clean(path string) string {
 	if path == "" {
 		return "/"
@@ -103,7 +103,7 @@ func clean(path string) string {
 	return "/"
 }
 
-// Sorted, encoded again pairs of the query
+// query canonicalizes and sorts URL query parameters for SigV4 signing.
 func query(raw string) string {
 	if raw == "" {
 		return ""
@@ -136,7 +136,7 @@ func query(raw string) string {
 	return strings.Join(parts, "&")
 }
 
-// Host the request goes to, the scheme's own port left out
+// host returns the request Host header or URL host without default scheme ports.
 func host(req *http.Request) string {
 	h := req.Host
 	if h == "" {
@@ -149,10 +149,10 @@ func host(req *http.Request) string {
 	return h
 }
 
-// Signs the request in place: its date, the session token and the Authorization header over the exact body given
+// Sign signs req in place using AWS SigV4 with keys for the given service, region, and timestamp.
 func Sign(req *http.Request, body []byte, keys Keys, service, region string, now time.Time) error {
 	if !keys.Valid() {
-		return errors.New("AWS requests need both an access key ID and a secret access key.")
+		return errors.New("AWS requests require both an access key ID and a secret access key.")
 	}
 	ts := now.UTC()
 	req.Header.Del("Authorization")

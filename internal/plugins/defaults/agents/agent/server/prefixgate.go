@@ -11,22 +11,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// prefixGate warms the provider's prompt cache for the subagents of one call. Siblings of a call send the same tools and system prompt, so
-// started together each first request would miss the cache and pay for the whole prefix. The gate lets the call's first subagent, the
-// leader, start at once and holds the siblings that share its route until the leader's first reply starts, its run ends, or the wait of
-// delegation.prefix_stagger_seconds passes, whichever comes first. A cache entry can be read once the reply that writes it starts, so the
-// wait is one reply's first token at most. A sibling stopped while it waits never starts.
+// prefixGate staggers sibling subagents sharing a prompt-caching route so the leader's first reply warms the cache before siblings start.
 type prefixGate struct {
 	a      *Agent
 	leader *child
-	// The route the leader's requests take, by its provider, address, model and wire
+	// Leader's normalized route key.
 	route provider.Route
 	wait  time.Duration
 }
 
-// newPrefixGate returns the gate for the subagents of the call, nil when there is nothing to share: the wait is off, fewer than two
-// subagents run, or the leader's route does not cache prompts. The leader is the subagent of the lowest task, which a gate over a call
-// always starts at once, so a leader whose route does not cache leaves the call ungated even where later subagents share a route that does
+// newPrefixGate returns a gate for batch when stagger is enabled, at least two subagents run, and the leader's route caches prompts.
 func newPrefixGate(a *Agent, b *batch, running []*child) *prefixGate {
 	wait := min(b.cfg.GetDuration(delegationconfig.PrefixStagger), delegationconfig.MaxPrefixStagger)
 	if wait <= 0 || len(running) < 2 {
@@ -40,7 +34,7 @@ func newPrefixGate(a *Agent, b *batch, running []*child) *prefixGate {
 	return &prefixGate{a: a, leader: leader, route: route, wait: wait}
 }
 
-// follows reports whether the subagent waits for the leader: another subagent whose route caches prompts and is the leader's route
+// follows reports whether c uses the same prompt-caching route as the leader.
 func (g *prefixGate) follows(c *child) bool {
 	if g == nil || c == g.leader {
 		return false
@@ -50,11 +44,7 @@ func (g *prefixGate) follows(c *child) bool {
 		route.Mode == g.route.Mode
 }
 
-// hold waits, before the subagent takes a place to run, until the leader's first reply started or its run ended or the wait passed, and
-// reports whether the subagent goes ahead. A subagent that does not follow the leader goes ahead at once. It is false for a subagent
-// stopped before or while it waits, and for a call whose context ended. honour is whether the call honours its parent's stop: such a
-// call's context is the parent turn's, and a detached unit's context is its own, which ends only when the unit is cancelled, so an
-// ended context stops the wait in either case. No lock is held while it waits
+// hold waits for the leader's first reply or stagger timeout before allowing c to start, returning false if cancelled or stopped.
 func (g *prefixGate) hold(ctx context.Context, c *child, honour bool) bool {
 	if !g.follows(c) {
 		return true
@@ -80,8 +70,7 @@ func (g *prefixGate) hold(ctx context.Context, c *child, honour bool) bool {
 	}
 }
 
-// cachedRoute returns the route the subagent's next request takes, and whether a session turn of a subagent on that route carries cache
-// markers, as what is known of the route's model decides
+// cachedRoute returns the subagent's route and whether it uses prompt caching.
 func (a *Agent) cachedRoute(c *child) (provider.Route, bool) {
 	if c == nil || c.r == nil {
 		return provider.Route{}, false

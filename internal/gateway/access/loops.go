@@ -9,19 +9,19 @@ import (
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 )
 
-// One chat of an app of a profile
+// chatKey identifies a chat on a chat app within a profile.
 type chatKey struct {
 	profile, app, chat string
 }
 
-// Messages of bots a chat brought within the window, oldest first, and until when the chat is left alone
+// loop tracks recent bot message timestamps and an active cooldown deadline for a chat.
 type loop struct {
 	events []time.Time
 	until  time.Time
 }
 
-// Counts one message of a bot that was let in, false when the chat is left alone: bots that bring more messages within the window than
-// the profile lets them keep answering each other, so every message of a bot in that chat is dropped until the pause is over
+// loopAdmits records an accepted bot message in a chat and returns false if the chat is in cooldown.
+// When bot messages within the window exceed the profile limit, all bot messages in that chat are dropped until cooldown ends.
 func (a *Access) loopAdmits(cfg *config.Config, app, chat string) bool {
 	if held := cfg.Get(accessconfig.BotLoopGuard); held != nil && !on(held) {
 		return true
@@ -55,15 +55,15 @@ func (a *Access) loopAdmits(cfg *config.Config, app, chat string) bool {
 	if len(l.events) >= most {
 		l.events, l.until = nil, now.Add(cooldown)
 		log.Warn().Str("profile", key.profile).Str("app", app).Str("chat", chat).Dur("pause", cooldown).
-			Msg("Bots keep answering each other in a chat, so their messages there are dropped for a while")
+			Msg("Bot loop detected in chat; dropping bot messages temporarily")
 		return false
 	}
 	l.events = append(l.events, now)
 	return true
 }
 
-// sweep releases chats without a bot message for a window and past their pause, at most once per window. It is called under the engine's
-// lock.
+// sweep evicts chats with no bot messages for a full window and an expired cooldown, at most once per window.
+// Callers must hold the engine lock.
 func (a *Access) sweep(now time.Time, window time.Duration) {
 	if now.Sub(a.swept) < window {
 		return

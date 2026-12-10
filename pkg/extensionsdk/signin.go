@@ -15,17 +15,15 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Way to sign the accounts of the providers it names in, which a user picks among the ways to connect an account in /providers. Its Run
-// drives the sign-in one step at a time through the SignInFlow it is handed: what it says, the address to open and the code to type there,
-// what it asks the user, and the loopback address icebath listens at for the browser to come back to. What it grants is kept by icebath
-// in the account, never in the extension's files, and handed back to Renew, Check and SignOut. Holding the sign-ins of a user's accounts
-// is a matter of trust, so the manifest grants the kind signin:
+// SignInMethod registers an interactive authentication flow for provider accounts in /providers.
+// Grants returned by Run and Renew are stored securely by icebath and passed back via SignInHeld.
+// Requires the signin kind grant:
 //
 //	grants:
 //	  kinds: [signin]
 //	  net: [login.mycompany.example]
 //
-// A whole extension, a sign-in by a device code that hands out keys of the provider mymodels:
+// Example device-code sign-in extension:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -60,25 +58,18 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type SignInMethod struct {
-	// Name among the sign-ins of the extension, and what a user calls it as a way to connect
-	Name  string
-	Title string
-	About string
-	// Kinds of provider whose accounts it signs in, by their names
+	Name      string
+	Title     string
+	About     string
 	Providers []string
-	// Signs an account in, the flow saying and asking what it needs. What it grants
-	Run func(ctx context.Context, flow *SignInFlow) (*SignInGrant, error)
-	// Renews what it granted before its key expires. A grant with Refused set for a sign-in that must be made again. Nil for none
-	Renew func(ctx context.Context, held SignInHeld) (*SignInGrant, error)
-	// Who a sign-in is and whether it still holds, as a user checks it: what it says of it, and why it ended, empty while it holds. Nil
-	// for none
-	Check func(ctx context.Context, held SignInHeld) ([]SignInDetail, string, error)
-	// Ends a sign-in at the provider as its account goes. nil for none
+	Run       func(ctx context.Context, flow *SignInFlow) (*SignInGrant, error)
+	// Renew refreshes an expiring grant. Returning Refused prompts the user to sign in again.
+	Renew   func(ctx context.Context, held SignInHeld) (*SignInGrant, error)
+	Check   func(ctx context.Context, held SignInHeld) ([]SignInDetail, string, error)
 	SignOut func(ctx context.Context, held SignInHeld) error
 }
 
-// What a sign-in granted: the key the account's requests carry, who signed in, when the key stops working, zero for never, and what the
-// extension keeps of it to renew it. Refused, on a renewal, is why it could not be renewed, so the user signs in again
+// SignInGrant contains credentials and metadata produced by SignInMethod.Run or Renew.
 type SignInGrant struct {
 	APIKey   string
 	Identity string
@@ -87,7 +78,7 @@ type SignInGrant struct {
 	Refused  string
 }
 
-// A sign-in an account keeps: its key, what the extension kept of it, the kind of provider and the provider's settings
+// SignInHeld contains stored credential state passed back into Renew, Check, and SignOut.
 type SignInHeld struct {
 	APIKey   string
 	Kept     map[string]string
@@ -95,18 +86,16 @@ type SignInHeld struct {
 	Settings map[string]string
 }
 
-// One thing said of a sign-in, such as who it signs in as
+// SignInDetail represents a key/value status detail returned by SignInMethod.Check.
 type SignInDetail struct {
 	Name, Value string
 }
 
-// One sign-in as it runs, handed to the Run of a SignInMethod: what it says and shows goes with the next step, and Ask, Browser and Code
-// wait for the user or the browser
+// SignInFlow coordinates user prompts and browser callbacks during SignInMethod.Run.
 type SignInFlow struct {
-	// Kind of provider the account is of, the provider's settings by their names below it, and whether the user is on another computer
-	// than icebath, whose browser can't come back to a loopback address of icebath's
 	Provider string
 	Settings map[string]string
+	// Remote is true when the client is not on the local host and cannot reach a local loopback redirect.
 	Remote   bool
 	id       string
 	steps    chan *protocolv1.SignInStep
@@ -116,29 +105,26 @@ type SignInFlow struct {
 	said     []string
 	link     string
 	code     string
-	// The flow waits for an answer now, so one icebath gives is taken
 	awaiting bool
-	// It ended: what it granted, or why it failed
-	ended   bool
-	granted *protocolv1.SignInGranted
-	failure error
+	ended    bool
+	granted  *protocolv1.SignInGranted
+	failure  error
 }
 
-// Says lines to the user with the next step
+// Say queues status lines to display to the user on the next flow step.
 func (f *SignInFlow) Say(lines ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.said = append(f.said, lines...)
 }
 
-// Shows the address to open and the code to type there, empty for none, with the next step
+// Show sets the login URL and optional device code to display on the next flow step.
 func (f *SignInFlow) Show(link, code string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.link, f.code = link, code
 }
 
-// Hands icebath one step with what was said and shown since the last, and waits for its answer
 func (f *SignInFlow) step(ctx context.Context, step *protocolv1.SignInStep) (*protocolv1.SignInAnswer, error) {
 	f.mu.Lock()
 	step.Flow, step.Say, step.Link, step.Code = f.id, f.said, f.link, f.code
@@ -157,28 +143,26 @@ func (f *SignInFlow) step(ctx context.Context, step *protocolv1.SignInStep) (*pr
 	}
 }
 
-// Asks the user a question, masked when secret, and answers what they typed
+// Ask prompts the user for input (masked when secret is true) and returns their response.
 func (f *SignInFlow) Ask(ctx context.Context, question string, secret bool) (string, error) {
 	answer, err := f.step(ctx, &protocolv1.SignInStep{Ask: question, Secret: secret})
 	return answer.GetText(), err
 }
 
-// Has icebath listen for the browser at the loopback address, such as http://127.0.0.1:43827/callback, or http://127.0.0.1:0/callback
-// for any port, and check it comes back carrying the state given. The address icebath listens at, which the address to open names as its
-// redirect
+// Browser starts a local loopback callback listener (for example http://127.0.0.1:0/callback)
+// validating the given OAuth state, and returns the bound redirect URL.
 func (f *SignInFlow) Browser(ctx context.Context, listen, state string) (string, error) {
 	answer, err := f.step(ctx, &protocolv1.SignInStep{Listen: listen, State: state})
 	return answer.GetListening(), err
 }
 
-// Waits for the browser to come back to the address Browser listens at, answering the code it came back with. Show the address to open
-// before it
+// Code waits for the browser redirect to the listener started by Browser and returns the authorization code.
+// Call Show with the authorization URL before calling Code.
 func (f *SignInFlow) Code(ctx context.Context) (string, error) {
 	answer, err := f.step(ctx, &protocolv1.SignInStep{Waits: true})
 	return answer.GetCode(), err
 }
 
-// Ends the flow with what it granted or why it failed, which the next ask of icebath answers
 func (f *SignInFlow) end(grant *SignInGrant, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -187,7 +171,7 @@ func (f *SignInFlow) end(grant *SignInGrant, err error) {
 	case err != nil:
 		f.failure = err
 	case grant == nil:
-		f.failure = errors.New("the sign-in granted nothing")
+		f.failure = errors.New("sign-in returned a nil grant")
 	default:
 		f.granted = granting(grant)
 	}
@@ -197,10 +181,8 @@ func (f *SignInFlow) end(grant *SignInGrant, err error) {
 	}
 }
 
-// Longest one ask of icebath waits for the next step of a flow, after which it is answered that the flow waits and asked again
 const flowWait = 25 * time.Second
 
-// The next step of the flow: one it handed, what it granted, why it failed, or after a while that it still waits, with what it said
 func (f *SignInFlow) next(ctx context.Context) (*protocolv1.SignInStep, error) {
 	timer := time.NewTimer(flowWait)
 	defer timer.Stop()
@@ -214,7 +196,6 @@ func (f *SignInFlow) next(ctx context.Context) (*protocolv1.SignInStep, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if step != nil {
-		// icebath now holds a step that waits for its answer, which the next answer of icebath is
 		f.awaiting = true
 		return step, nil
 	}
@@ -229,7 +210,6 @@ func (f *SignInFlow) next(ctx context.Context) (*protocolv1.SignInStep, error) {
 	return out, nil
 }
 
-// A grant as the protocol carries it
 func granting(grant *SignInGrant) *protocolv1.SignInGranted {
 	out := &protocolv1.SignInGranted{ApiKey: grant.APIKey, Identity: grant.Identity, Kept: grant.Kept, Refused: grant.Refused}
 	if !grant.Expires.IsZero() {
@@ -238,7 +218,6 @@ func granting(grant *SignInGrant) *protocolv1.SignInGranted {
 	return out
 }
 
-// A held sign-in as the extension takes it
 func holding(held *protocolv1.SignInHeld) SignInHeld {
 	return SignInHeld{APIKey: held.GetApiKey(), Kept: held.GetKept(), Provider: held.GetProvider(), Settings: held.GetSettings()}
 }
@@ -249,10 +228,10 @@ func (s SignInMethod) bind() (*binding, error) {
 		return nil, err
 	}
 	if s.Run == nil {
-		return nil, fmt.Errorf("sign-in method %s has no run function", name)
+		return nil, fmt.Errorf("sign-in method %s is missing a Run function", name)
 	}
 	if len(s.Providers) == 0 {
-		return nil, fmt.Errorf("sign-in method %s has no provider kind", name)
+		return nil, fmt.Errorf("sign-in method %s requires at least one provider kind", name)
 	}
 	spec := &protocolv1.SignInMethod{Name: name, Title: s.Title, About: s.About, Providers: s.Providers, Renews: s.Renew != nil,
 		Checks: s.Check != nil, SignsOut: s.SignOut != nil}
@@ -265,7 +244,7 @@ func (s SignInMethod) bind() (*binding, error) {
 		if found, ok := flows[id]; ok {
 			return found, nil
 		}
-		return nil, wire.Unknown("no sign-in runs as %s", id)
+		return nil, wire.Unknown("sign-in flow %s is not active", id)
 	}
 	forget := func(id string) {
 		mu.Lock()
@@ -275,7 +254,6 @@ func (s SignInMethod) bind() (*binding, error) {
 			delete(flows, id)
 		}
 	}
-	// The next step of a flow, the flow let go of once it ended
 	stepped := func(ctx context.Context, f *SignInFlow) (proto.Message, error) {
 		step, err := f.next(ctx)
 		if err != nil || step.GetGranted() != nil {
@@ -313,7 +291,7 @@ func (s SignInMethod) bind() (*binding, error) {
 				if err != nil {
 					return nil, err
 				}
-				// An answer the flow waits for is taken. One icebath gives a flow that waits on nothing of it, as it asks it again, is not
+				// Ignore poll responses arriving when the flow is not awaiting input.
 				f.mu.Lock()
 				awaiting := f.awaiting
 				f.awaiting = false
@@ -334,7 +312,7 @@ func (s SignInMethod) bind() (*binding, error) {
 					return nil, err
 				}
 				if grant == nil {
-					return nil, errors.New("the renewal granted nothing")
+					return nil, errors.New("sign-in renewal returned a nil grant")
 				}
 				return granting(grant), nil
 			case *protocolv1.SignInCheck:
@@ -360,11 +338,10 @@ func (s SignInMethod) bind() (*binding, error) {
 		}}, nil
 }
 
-// What a password manager answers for a session that ended or never began, which locks it again until the user unlocks it
+// ErrManagerLocked indicates the password manager session is locked or expired.
 var ErrManagerLocked = errors.New("The password manager is locked.")
 
-// One account a password manager holds: its id there, title, when it was made, the name it signs in with, every address saved on it, and
-// whether it keeps an authenticator key
+// Login describes a website credential entry returned by PasswordManager.Logins.
 type Login struct {
 	ID       string
 	Title    string
@@ -374,14 +351,13 @@ type Login struct {
 	OTP      bool
 }
 
-// Password manager the autofill vault reads website accounts from beside its own store, which a user turns on in the settings of the
-// vault as one of icebath's own. The agent sees the handles of its accounts alone, never their passwords. It hands over every account of a
-// person, so icebath takes it only from an extension the catalog lists as official or verified, whose manifest grants the kind logins:
+// PasswordManager integrates an external password manager into the autofill vault.
+// Requires official or verified catalog status and the logins kind grant:
 //
 //	grants:
 //	  kinds: [logins]
 //
-// A whole extension, a manager of a command line tool of this computer that needs its master password:
+// Example password manager extension:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -397,22 +373,16 @@ type Login struct {
 //
 //	func main() { extensionsdk.Main() }
 type PasswordManager struct {
-	// Name of its settings and of the handles of its accounts, in lower case letters, digits and underscores, and what a user calls it
-	Name  string
-	Title string
-	About string
-	// Variables it needs set before it counts as installed
-	Needs []string
-	// Signs in with the master password, answering the session token later calls carry. nil for a manager that works with no unlock
-	Unlock func(ctx context.Context, master string) (string, error)
-	// Accounts with a site. ErrManagerLocked for a session that ended
-	Logins func(ctx context.Context, session string) ([]Login, error)
-	// Password of an account, and its current one time code, empty for one with none. nil Code for a manager without codes
+	Name     string
+	Title    string
+	About    string
+	Needs    []string
+	Unlock   func(ctx context.Context, master string) (string, error)
+	Logins   func(ctx context.Context, session string) ([]Login, error)
 	Password func(ctx context.Context, session, id string) (string, error)
 	Code     func(ctx context.Context, session, id string) (string, error)
 }
 
-// A secret of an account as the protocol carries it, locked for a session that ended
 func secretOf(value string, err error) (proto.Message, error) {
 	if errors.Is(err, ErrManagerLocked) {
 		return &protocolv1.LoginsSecret{Locked: true}, nil
@@ -429,7 +399,7 @@ func (p PasswordManager) bind() (*binding, error) {
 		return nil, err
 	}
 	if p.Logins == nil || p.Password == nil {
-		return nil, fmt.Errorf("password manager %s needs Logins to list its accounts and Password to give their passwords", name)
+		return nil, fmt.Errorf("password manager %s requires both Logins and Password functions", name)
 	}
 	spec := &protocolv1.PasswordManager{Name: name, Title: p.Title, About: p.About, Needs: variables(p.Needs), Unlocks: p.Unlock != nil}
 	return &binding{noun: "password manager", key: name, spec: spec, serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {

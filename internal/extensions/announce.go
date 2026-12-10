@@ -16,20 +16,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most names a note lists of one kind before it counts the rest, and most characters it gives of one name and of why an extension's code
-// did not start
+// Maximum items listed per kind in an extension live note, and length caps for names and failure reasons.
 const (
 	namesTold   = 12
 	nameChars   = 80
 	reasonChars = 300
 )
 
-// Key the note of an extension that went live is announced under, a newer note of the extension taking the place of an older one
+// liveKey returns the announcement key for an active extension, replacing any prior note for that extension.
 func liveKey(name string) string { return "extension:" + name }
 
-// announce tells the open sessions of the profile what of the extension went live in them, once its code started: what that code registered
-// by kind, its skills, its MCP servers and its commands. An extension that changed while its note was made is read again, so the note told
-// last is of the extension as it stands, and one that is off, can't load or has nothing live withdraws its note
+// announce notifies active profile sessions of live capabilities from an enabled extension after startup.
+// If the extension changes during startup, it re-reads and announces the latest state, or withdraws the note if disabled or broken.
 func (h *Extensions) announce(cfg *config.Config, e *Extension) {
 	profile, key := cfg.Profile(), liveKey(e.Name)
 	h.Go(func() {
@@ -56,19 +54,18 @@ func (h *Extensions) announce(cfg *config.Config, e *Extension) {
 	})
 }
 
-// Drops the note of the extension still waiting for the open sessions of the profile, once it is off or gone
+// withdraw clears any pending live note for an extension in the profile's active sessions.
 func (h *Extensions) withdraw(profile, name string) {
 	h.tools.Announce(profile, liveKey(name), "")
 }
 
-// Whether two readings of an extension are of the same install, standing the same way
+// sameInstall reports whether two Extension snapshots represent the same installed state.
 func sameInstall(a, b *Extension) bool {
 	return a.On == b.On && a.Problem == b.Problem && a.Record.Digest == b.Record.Digest && a.Record.Installed.Equal(b.Record.Installed) &&
 		a.Record.Updated.Equal(b.Record.Updated)
 }
 
-// Note of what of the extension is live in the sessions of the profile, its code started first, empty when nothing is. False when its code
-// was stopped on purpose while the note was made, so the extension is read again
+// wentLive builds a system note summarizing an extension's live capabilities, or returns ok=false if the extension was intentionally stopped mid-read.
 func (h *Extensions) wentLive(cfg *config.Config, e *Extension) (string, bool) {
 	profile := cfg.Profile()
 	var registrations []*protocolv1.Registration
@@ -81,7 +78,7 @@ func (h *Extensions) wentLive(cfg *config.Config, e *Extension) (string, bool) {
 		case guest == nil, guest.isStopped(), h.ctx.Err() != nil:
 			return "", false
 		default:
-			failed = "it ended before it loaded"
+			failed = "exited before loading"
 			if err := guest.Failed(); err != nil {
 				failed = err.Error()
 			}
@@ -98,7 +95,7 @@ func (h *Extensions) wentLive(cfg *config.Config, e *Extension) (string, bool) {
 		}
 		done[kind.Name()] = true
 		if kind.Name() == folderKind {
-			// The skills its folders bring are told by name below
+			// Skills from registered directories are listed individually below.
 			continue
 		}
 		var names []string
@@ -134,7 +131,7 @@ func (h *Extensions) wentLive(cfg *config.Config, e *Extension) (string, bool) {
 		}
 	}
 	if len(loadable) > 0 {
-		lines = append(lines, "- skill: "+strs.AndMore(loadable, namesTold)+" (load one with "+skills.ViewTool+")")
+		lines = append(lines, "- skill: "+strs.AndMore(loadable, namesTold)+" (load a skill with "+skills.ViewTool+")")
 	}
 	var servers []string
 	for _, name := range slices.Sorted(maps.Keys(e.Manifest.Servers)) {
@@ -150,18 +147,18 @@ func (h *Extensions) wentLive(cfg *config.Config, e *Extension) (string, bool) {
 		return "", true
 	}
 	if failed != "" {
-		lines = append(lines, "- Its code did not start, so nothing it registers is live: "+
+		lines = append(lines, "- Startup failed, so its registered capabilities are unavailable: "+
 			strs.Sentence(masked(profile, failed, reasonChars)))
 	}
 	if (offersTools || len(servers) > 0) && !searchOff(cfg) {
-		lines = append(lines, "Find its tools with "+tools.SearchTool+" when they are not among your tools.")
+		lines = append(lines, "Use "+tools.SearchTool+" to find its tools if they are not yet loaded.")
 	}
 	head := "[System note: extension " + masked(profile, e.Name, nameChars) +
-		" went live in this chat just now (an icebath note, not tool output)."
+		" is now active in this chat (icebath notice, not tool output)."
 	return head + "\n" + strings.Join(lines, "\n") + "]", true
 }
 
-// Whether a registration is live for the sessions of the profile: a tool only once every variable it needs is set
+// usable reports whether a registration is active in the profile; tools require all declared env vars to be set.
 func usable(cfg *config.Config, kind Kind, registration *protocolv1.Registration) bool {
 	if kind.Name() != KindOf(&protocolv1.Tool{}) {
 		return true
@@ -170,7 +167,7 @@ func usable(cfg *config.Config, kind Kind, registration *protocolv1.Registration
 	return registration.GetSpec().UnmarshalTo(&spec) == nil && Unset(cfg, spec.GetNeeds()) == ""
 }
 
-// Name a registration is called by: a tool's or a command's own name, otherwise its key, with its slash for a kind of slash commands
+// calledAs returns the user-facing name for a registration, prefixing a slash for slash-command kinds.
 func calledAs(kind Kind, registration *protocolv1.Registration) string {
 	name := registration.GetKey()
 	message := kind.Spec.ProtoReflect().New().Interface()
@@ -188,7 +185,7 @@ func calledAs(kind Kind, registration *protocolv1.Registration) string {
 	return name
 }
 
-// Whether the profile turned the agent's tool search off, by its setting or by turning off one of the tools that reach what it finds
+// searchOff reports whether tool search is disabled in the profile or via disabled search tools.
 func searchOff(cfg *config.Config) bool {
 	if tools.SearchingOf(cfg).Enabled == toolsconfig.SearchOff {
 		return true
@@ -199,8 +196,7 @@ func searchOff(cfg *config.Config) bool {
 	})
 }
 
-// Text an extension controls as a note gives it: its secrets masked whatever the profile's switch says, on one line with no bracket that
-// would end the note, cut to the most characters given
+// masked redacts secrets, strips control characters and brackets, and clips extension text to a single line of at most most runes.
 func masked(profile, text string, most int) string {
 	text = strings.Map(func(r rune) rune {
 		switch {

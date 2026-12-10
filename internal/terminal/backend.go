@@ -8,258 +8,249 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// A place commands can run, what a backend plugin registers
+// Backend defines an execution environment registered by a backend plugin.
 type Backend struct {
-	// Value of terminal.backend that picks it, lower case
+	// Lowercase identifier matched by the terminal.backend setting.
 	Name  string
 	Title string
 	About string
-	// Where commands run as the system prompt names it when the backend isn't probed, such as "a Docker container (Linux)"
+	// Human-readable execution location for the system prompt when unprobed, such as "a Docker container (Linux)".
 	Where string
-	// Commands run off this machine
+	// Remote indicates that commands run on another machine.
 	Remote bool
-	// Its filesystem is rooted away from the host, so host paths mean nothing inside it
+	// Container indicates an isolated root filesystem where host paths are invalid.
 	Container bool
-	// Isolated keeps commands away from the host, so risky commands do not need approval
+	// Isolated indicates that commands cannot reach the host, skipping approval for risky commands.
 	Isolated bool
-	// Whether the settings hand the sandbox folders of the host, which takes Isolated back so its risky commands need approval again
+	// Exposed reports whether host directories are mounted into the sandbox, overriding Isolated and requiring approval for risky commands.
 	Exposed func(cfg *config.Config) bool
-	// Where the sandbox sees the profile folder, for the files it is handed. Empty when host paths hold
+	// Sandbox path for the profile directory when mounting profile files; empty when host paths apply directly.
 	Home string
-	// Folder commands start in when the working folder names none: ~ or an absolute path, /root when empty
+	// Default starting directory when no working directory is specified (~ or an absolute path; defaults to /root).
 	Cwd string
-	// Variables holding the backend's own credentials, kept from every command of every backend
+	// Environment variables containing backend credentials, stripped from all commands across all backends.
 	Secrets []string
-	// Key of the environment the sessions of the profile working in dir share, empty for one per session
+	// Environment key shared by profile sessions working in dir, or empty for per-session environments.
 	Shared func(cfg *config.Config, dir string) string
-	// Host folder mounted into the sandbox for a session working in dir, and where the sandbox sees it. None when host is empty
+	// Host directory mounted into the sandbox for dir and its sandbox mount path; empty host disables mounting.
 	Mount func(cfg *config.Config, dir string) (host, sandbox string)
-	// Folder of the sandbox a host folder stands for, such as one under ~ for a path in the host's home on a remote machine
+	// Sandbox path corresponding to host cwd, such as a path under ~ on a remote machine.
 	Remap func(cfg *config.Config, cwd string) string
-	// Why the backend can't run with the settings and what to do about it, nil when it can; a *MissingError when this computer lacks what
-	// it needs, such as its program
+	// Validates configuration and prerequisites, returning *MissingError if a required local dependency is missing.
 	Check func(cfg *config.Config) error
-	// What was checked of what the backend needs, as its page in Sandbox lists it, and why it can't run as Check says it, from one look
-	// that shares what both need, such as one ask of its daemon. Recent lets a slow probe take an answer a few seconds old, as the page's
-	// own reads do. Check alone says how the place stands when nil
+	// Inspects backend prerequisites for the Sandbox UI and Check status using a shared probe; when recent is true,
+	// slow probes may return cached results a few seconds old. Falls back to Check when nil.
 	Doctor func(cfg *config.Config, dir string, recent bool) ([]Check, error)
-	// Readies the backend ahead of its first command, such as building its image, saying how it goes line by line. Dir is the folder the
-	// window or command that asked works in, empty when it named none
+	// Prepares the backend before first use (e.g., building images), streaming progress lines to say; dir is the caller's working directory.
 	Prepare func(ctx context.Context, cfg *config.Config, dir string, say func(line string)) error
-	// What Prepare does, a sentence its page says of it
+	// Single-sentence summary of what Prepare does for the UI.
 	Readies string
-	// Key of the setting naming the image its sandboxes start from, which a run that names its own image sets. Empty for a backend whose
-	// commands run on no image
+	// Setting key for the sandbox base image, or empty if the backend does not use images.
 	Image string
-	// Its environments keep processes running between commands and reach them through a command of this machine, so they can host the
-	// Agent desktop
+	// Streams indicates persistent environments reachable via a local exec command, supporting the Agent desktop.
 	Streams bool
-	// Image change the profile's sandboxes wait on: those still running an older default image. nil when none waits
+	// Returns a pending default image transition for existing sandboxes, or nil if none is pending.
 	Switch func(cfg *config.Config) *Switch
-	// Keeps the profile's sandboxes on the image they run, or with approve moves them to the new one, answering the image chosen
+	// Leaves existing sandboxes on their current image or upgrades them to the new image when approve is true, returning the chosen image.
 	Decide func(cfg *config.Config, s *Switch, approve bool) (string, error)
-	// Makes an environment
+	// Create constructs a new Environment from spec.
 	Create func(ctx context.Context, spec *Spec) (Environment, error)
 }
 
-// Default image of a backend that changed under sandboxes still running the one before
+// Switch describes a default image change affecting existing sandboxes.
 type Switch struct {
-	// Image most of them run, the one they would move to, and the sandboxes running another than that one
+	// Current and target images, plus sandbox names still using another image.
 	Current, Target string
 	Sandboxes       []string
 }
 
-// One thing checked of what a backend needs
+// Check represents the result of a single backend prerequisite check.
 type Check struct {
 	OK bool
-	// What was checked, in a few words, such as Docker daemon
+	// Short name of the checked component, such as "Docker daemon".
 	Label string
-	// How it stands in a word or two, such as Running or Not set
+	// Short status label, such as "Running" or "Not set".
 	State string
-	// What was found, a sentence. Empty when the state says it all
+	// Detailed finding sentence, or empty when State is self-explanatory.
 	Detail string
-	// What to do about it when it failed, in a user's words
+	// User-facing remediation instructions when OK is false.
 	Fix string
-	// Key of the setting that fixes it, empty when the fix is outside icebath
+	// Config setting key to resolve the issue, or empty for external fixes.
 	Setting string
 }
 
-// What an environment is made for
+// Spec configures a new Environment instance.
 type Spec struct {
-	// Host the environment is kept by, whose supervisor and fence its processes go through
+	// Parent Terminal managing process supervision and lifecycle.
 	Terminal *Terminal
-	// Settings of the profile the environment serves
+	// Profile configuration for the environment.
 	Config *config.Config
-	// Folder of that profile
+	// Profile directory path.
 	Dir string
-	// Key the environment is kept under, a session or a profile wide key, safe to name a sandbox after with SafeName
+	// Session or profile-wide cache key, safe for sandbox naming via SafeName.
 	Key string
-	// Session the environment serves, empty for one every session of the profile shares
+	// Target session ID (empty selects a profile-shared environment).
 	Session string
-	// Folder commands start in
+	// Initial working directory for commands.
 	Cwd string
-	// Host folder mounted into the sandbox, empty for none
+	// Host directory mounted into the sandbox, or empty if unmounted.
 	HostCwd string
-	// Folder of this machine the session that made the environment works in, where its project's own skills are. Empty for none
+	// Host project directory for loading project-local skills, or empty if none.
 	Folder string
-	// Default for a command that names no timeout
+	// Default command execution timeout.
 	Timeout time.Duration
-	// Made only to see where commands run, torn down right after
+	// Probe marks temporary environments created solely for inspection and torn down immediately.
 	Probe bool
 }
 
-// One backend's shell, sandbox or machine, kept for a session or a profile
+// Environment represents an active shell, sandbox, or machine for a session or profile.
 type Environment interface {
 	Execute(ctx context.Context, command string, opts Exec) (*Result, error)
-	// Removes what the environment made, force reaching backends that keep sandboxes otherwise
+	// Cleanup removes environment resources; force deletes persistent sandboxes.
 	Cleanup(force bool) error
 	Backend() string
-	// Folder the next command starts in
+	// Cwd returns the starting directory for the next command.
 	Cwd() string
 	SetCwd(cwd string)
-	// Sandbox side folder of the environment's own files
+	// TempDir returns the sandbox directory for temporary environment files.
 	TempDir() string
-	// Host folder mounted into the sandbox and where the sandbox sees it, both empty when none is
+	// Mount returns the mounted host path and its sandbox path, or empty strings if unmounted.
 	Mount() (host, sandbox string)
-	// Home of the sandbox user when the backend declares one
+	// SandboxHome returns the sandbox user's home directory if declared by the backend.
 	SandboxHome() string
-	// Keeps its state across sessions
+	// Persistent reports whether environment state survives across sessions.
 	Persistent() bool
-	// Has an identity of its own session
+	// SessionScoped reports whether the environment is bound to a single session.
 	SessionScoped() bool
-	// The file tools may read and write its files on the host
+	// HostFiles reports whether file tools can access environment files directly on the host.
 	HostFiles() bool
-	// Copies a regular file of at most max bytes out of the environment
+	// FetchFile copies a regular file up to max bytes from the environment to local.
 	FetchFile(ctx context.Context, remote, local string, max int) error
-	// Path the environment resolves remote to, empty when it can't
+	// FetchRealpath resolves remote inside the environment, returning empty on failure.
 	FetchRealpath(ctx context.Context, remote string) string
 }
 
-// How one command runs
+// Exec configures a single command execution.
 type Exec struct {
-	// Folder it runs in, the environment's current one when empty
+	// Working directory for the command; defaults to the environment's current directory.
 	Cwd string
-	// How long it may run, the environment's default when zero
+	// Execution timeout; defaults to the environment timeout when zero.
 	Timeout time.Duration
-	// Text it reads on stdin, none when nil
+	// Standard input text (nil omits stdin).
 	Stdin *string
-	// Leaves `A && B &` as written, for a script the caller made safe already
+	// Raw skips background-command rewriting for pre-sanitized scripts.
 	Raw bool
-	// Most characters of output kept, its head and tail, the rest counted. All of it is kept when zero
+	// Maximum output characters retained (head and tail); zero retains all output.
 	Limit int
-	// File the whole output is copied to once it passes Limit
+	// File path to receive full output once it exceeds Limit.
 	Spill string
-	// Profile whose held secret values a kept window masks as the output arrives
+	// Profile name for which tracked secrets are masked from streamed output.
 	Profile string
-	// Whether the user asked the running tool to hand its work to the background, consumed when it answers true
+	// Yield reports whether the user requested moving the command to the background.
 	Yield func() bool
-	// Takes the still running command into the background with the output so far, its result ending the call. Held is the raw end of the
-	// output still held back from masking, the start of a value perhaps, which only the job that reads on may take, never a result. nil
-	// keeps waiting
+	// Handoff moves a running command to the background with output so far; held is the unmasked trailing buffer reserved for the background reader.
 	Handoff func(p Proc, output, held string) *Result
-	// Variables of this command alone, such as those naming the session it runs for, set over the session's own after its snapshot is
-	// sourced. A name given no value is unset
+	// Per-command environment overrides applied after sourcing the session snapshot; empty values unset the variable.
 	Env map[string]string
-	// Session the command runs for, whose own snapshot of exports it sources and leaves its exports in. The environment's own for none
+	// Session ID for which the export snapshot is sourced and updated; empty uses the environment default.
 	Session string
 }
 
-// How a command ended
+// Result describes the outcome of a command execution.
 type Result struct {
 	Output string
 	Code   int
-	// Folder the command ended in, empty when it reported none
+	// Ending working directory, or empty if unreported.
 	Cwd string
-	// Exit codes of the last pipeline, one per command
+	// Exit codes of the commands in the last pipeline.
 	Pipeline []int
-	// Characters the command wrote and where all of them were kept, when more than the limit
+	// Total characters written and the spillover file path when output exceeded Limit.
 	Total   int
 	Spilled string
-	// The command ran out its time, or was stopped
+	// TimedOut and Interrupted indicate timeout expiration or cancellation.
 	TimedOut    bool
 	Interrupted bool
-	// The sandbox was gone and made again while the command ran
+	// Recreated indicates the sandbox was missing and recreated during execution.
 	Recreated bool
-	// Why the command's stdin could not be written
+	// StdinError describes why writing to stdin failed.
 	StdinError string
-	// Background job the command went on as
+	// Background job ID if the command yielded to the background.
 	Yielded string
 	Pid     int
-	// Sudo diagnostics seen in the raw output within the part shown, which masking may have hidden
+	// Sudo diagnostic lines matched in raw output within the visible window before masking.
 	Signals []string
-	// Value of each closing marker line a kept window cut out of the raw output, by marker, nil for a line with none
+	// Values extracted from closing marker lines stripped from raw output, keyed by marker.
 	controls map[string]*string
 }
 
-// A running command
+// Proc represents a running command process.
 type Proc interface {
-	// Exit code once it finished
+	// Poll returns the exit code and true once the process exits.
 	Poll() (int, bool)
 	Kill() error
-	// Exit code once it finishes within the timeout, waiting for ever when it is zero
+	// Wait blocks up to timeout (or indefinitely if zero) and returns the exit code.
 	Wait(timeout time.Duration) (int, error)
-	// Read end of its output, stdout and stderr merged
+	// Output returns the merged stdout/stderr read pipe.
 	Output() *os.File
 	Pid() int
 }
 
-// Environment whose commands are processes of this machine, so its background jobs run here directly, read, signalled and written to
+// Spawner is an Environment that runs commands as local host processes.
 type Spawner interface {
-	// Command running the script in the background in dir, with the user's shell and the environment commands get
+	// Command builds a background execution Command for script in dir using the user's shell and environment.
 	Command(ctx context.Context, script, dir string) (Command, error)
 }
 
-// Process to start: argv, folder and environment
+// Command specifies the arguments, working directory, and environment for a process.
 type Command struct {
 	Argv []string
 	Dir  string
 	Env  []string
 }
 
-// Environment that runs an argv through a command of this machine, which opens streams and forwards ports into it
+// Streamer is an Environment reachable via a local command prefix for streaming and port forwarding.
 type Streamer interface {
-	// Argv of this machine that runs the rest inside the environment as user, with stdin kept open when interactive
+	// ExecPrefix returns local command arguments to run a command inside the environment as user.
 	ExecPrefix(user string, interactive bool) ([]string, error)
-	// Variables the argv of ExecPrefix runs with on this machine: those of the profile the environment is for that its client reads,
-	// such as where docker reaches its daemon or the agent ssh signs in with
+	// ExecEnv returns local environment variables required by the ExecPrefix client (e.g., Docker host or SSH agent socket).
 	ExecEnv() map[string]string
 }
 
-// Streamer whose client joins the argv into one line for a remote login shell
+// Joiner is a Streamer that joins arguments into a single line for a remote login shell.
 type Joiner interface {
 	ShellJoined() bool
 }
 
-// Environment in a container of a program of this machine, naming it so a later run can tell whether it is still there
+// Boxed is an Environment backed by a local container runtime.
 type Boxed interface {
-	// Id of the container and the program that runs it, the id empty while it is not started
+	// Box returns the container ID (empty if unstarted) and the runtime executable name.
 	Box() (id, program string)
 }
 
-// Environment that brings back its sandbox when a command's output says it was removed behind its back
+// Recoverer is an Environment that can recreate a sandbox removed externally.
 type Recoverer interface {
 	RecoverGone(ctx context.Context, output string) bool
 }
 
-// Environment that can run sudo without a password, probed inside it
+// Sudoer is an Environment that can probe passwordless sudo inside the sandbox.
 type Sudoer interface {
 	SudoWithoutPassword(ctx context.Context) bool
 }
 
-// Persistent sandbox stopped rather than removed when it goes idle
+// Stopper is a persistent sandbox stopped rather than removed when idle.
 type Stopper interface {
 	StopIdle() error
 }
 
-// Environment whose removal finishes in the background, waited on at exit
+// CleanupWaiter is an Environment with asynchronous cleanup that can be awaited on exit.
 type CleanupWaiter interface {
 	WaitCleanup(timeout time.Duration)
 }
 
-// Infrastructure failure of a backend, never a command's own
+// ConnectionError indicates a backend infrastructure failure rather than a command error.
 type ConnectionError struct {
 	Reason string
-	// What the model should do about it
+	// Guidance for the model on how to recover.
 	Hint string
 }
 
@@ -275,14 +266,14 @@ func NewConnectionError(reason, hint string) *ConnectionError {
 
 func (e *ConnectionError) Error() string { return e.Reason }
 
-// A backend's SDK or helper program is not installed
+// MissingError indicates a required backend SDK or helper binary is missing.
 type MissingError struct {
 	Reason string
 }
 
 func (e *MissingError) Error() string { return e.Reason }
 
-// A file that could not be copied out of an environment
+// FetchError indicates a failure copying a file from an environment.
 type FetchError struct {
 	Reason string
 }

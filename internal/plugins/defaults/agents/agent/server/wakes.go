@@ -10,10 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// wakesParent reports whether the end of a background unit wakes the agent that delegated it while nobody watches the session, so it can
-// dispatch again or tell what failed: a subagent of the unit failed. A stop that was asked for is no failure unless the stall monitor
-// stopped the unit (stalled). A unit with no results of its subagents is judged by its own state. A unit whose every subagent waits on
-// its automatic resume tells nothing, and one another than the agent started, such as an extension, reports finished work.
+// wakesParent reports whether an unattended background unit should wake its delegating agent to retry or report failure.
+// External tasks (r.By != ""), all-waiting auto-resumes, and completed/user-cancelled tasks do not wake unless stalled.
 func wakesParent(r *record, results []*entry, stalled bool) bool {
 	if r.By != "" {
 		return false
@@ -42,14 +40,12 @@ func wakesParent(r *record, results []*entry, stalled bool) bool {
 	})
 }
 
-// resumesParent reports whether the end of a background unit runs as a turn of the agent that delegated it while nobody watches the
-// session: the result of work the agent dispatched itself to carry on from, not of work another started, such as an extension.
+// resumesParent reports whether a completed background unit was delegated by the agent itself to continue work asynchronously.
 func resumesParent(r *record) bool {
 	return r.By == ""
 }
 
-// failureRecovery returns what the agent that delegated is told to do about a subagent that failed for the reason, nothing when the
-// reason names no remedy.
+// failureRecovery returns remediation guidance for non-retryable or content-policy subagent failures, or nil if none applies.
 func failureRecovery(reason string) []string {
 	reason = strings.ToLower(strings.TrimSpace(reason))
 	switch {

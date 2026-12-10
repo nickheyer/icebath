@@ -16,33 +16,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What the hub installed into a skills folder, kept in its .hub/lock.json
+// Lock represents the hub installation manifest stored in .hub/lock.json.
 type Lock struct {
 	Version int `json:"version"`
-	// By the name the skill was installed as
+	// Installed maps installed skill names to their metadata.
 	Installed map[string]*Installed `json:"installed"`
 }
 
-// One skill the hub installed
+// Installed describes a single hub-installed skill entry.
 type Installed struct {
-	// Registry it came from, such as official
+	// Source registry name, such as "official".
 	Source string `json:"source"`
-	// What it was installed by, such as official/devops/docker
+	// Hub identifier, such as "official/devops/docker".
 	Identifier string `json:"identifier"`
-	// builtin, trusted or community
+	// Trust tier: builtin, trusted, or community.
 	Trust string `json:"trust_level"`
-	// What the scan before install found
+	// Pre-install security scan verdict.
 	Verdict string `json:"scan_verdict"`
-	// ContentHash of the folder as installed
+	// SHA-256 content hash of the installed directory.
 	ContentHash string `json:"content_hash"`
-	// Its folder relative to the skills folder, with slashes
+	// Slash-separated install directory relative to the skills directory.
 	InstallPath string         `json:"install_path"`
 	Files       []string       `json:"files"`
 	Metadata    map[string]any `json:"metadata"`
 	InstalledAt string         `json:"installed_at"`
 	UpdatedAt   string         `json:"updated_at"`
 
-	// What the scan before install attested: the bundle's hash, the scanner's version, the verdict and its findings
+	// Pre-install scan provenance JSON (bundle hash, scanner version, verdict, findings).
 	ScanProvenance json.RawMessage `json:"scan_provenance,omitempty"`
 }
 
@@ -50,7 +50,7 @@ func lockPath(skillsDir string) string {
 	return filepath.Join(skillsDir, ".hub", "lock.json")
 }
 
-// The hub's lock of a skills folder, empty when there is none
+// ReadLock reads .hub/lock.json under skillsDir, returning an empty Lock if absent.
 func ReadLock(skillsDir string) (*Lock, error) {
 	lock := &Lock{Version: 1, Installed: map[string]*Installed{}}
 	data, err := os.ReadFile(lockPath(skillsDir))
@@ -62,7 +62,7 @@ func ReadLock(skillsDir string) (*Lock, error) {
 	}
 	data = []byte(strings.TrimPrefix(string(data), "\uFEFF"))
 	if err := json.Unmarshal(data, lock); err != nil {
-		return nil, fmt.Errorf("The skills hub lock %s can't be read: %w", lockPath(skillsDir), err)
+		return nil, fmt.Errorf("cannot read skills hub lock %s: %w", lockPath(skillsDir), err)
 	}
 	if lock.Installed == nil {
 		lock.Installed = map[string]*Installed{}
@@ -70,7 +70,7 @@ func ReadLock(skillsDir string) (*Lock, error) {
 	return lock, nil
 }
 
-// Writes the hub's lock of a skills folder at once
+// WriteLock atomically writes the hub lock file under skillsDir.
 func WriteLock(skillsDir string, lock *Lock) error {
 	data, err := json.MarshalIndent(lock, "", "  ")
 	if err != nil {
@@ -79,7 +79,7 @@ func WriteLock(skillsDir string, lock *Lock) error {
 	return fsx.Replace(lockPath(skillsDir), append(data, '\n'), 0o644)
 }
 
-// Names the hub installed into the profile's folder: each installed name and the name the skill at its install path declares
+// hubNames returns all installed skill names and declared names under .hub/lock.json.
 func (s *Scope) hubNames() map[string]bool {
 	out := map[string]bool{}
 	lock, err := ReadLock(s.Dir())
@@ -103,12 +103,12 @@ func (s *Scope) hubNames() map[string]bool {
 	return out
 }
 
-// Whether the hub installed the skill
+// HubInstalled reports whether name was installed from the skills hub.
 func (s *Scope) HubInstalled(name string) bool {
 	return s.hubNames()[name]
 }
 
-// Short digest of a skill folder's files and their paths, as the hub records an install
+// ContentHash returns a truncated SHA-256 digest of all files and relative paths in dir.
 func ContentHash(dir string) string {
 	h := sha256.New()
 	if !fsx.IsDir(dir) {
@@ -131,7 +131,7 @@ func ContentHash(dir string) string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// Every file under a folder by its path relative to it, with slashes, sorted
+// files returns sorted slash-separated relative file paths under dir.
 func files(dir string) []string {
 	var out []string
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -146,7 +146,7 @@ func files(dir string) []string {
 	return out
 }
 
-// Time as the hub's records write it
+// now returns the current UTC timestamp formatted for hub lock records.
 func now() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
 }

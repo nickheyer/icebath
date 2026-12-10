@@ -13,21 +13,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// check is the wait before news that a chat app could not take is tried again, and sweep the wait between drops of stale follows.
+// Retry delay when a chat platform is offline, and interval between stale subscription sweeps.
 const (
 	check = 5 * time.Second
 	sweep = time.Hour
 )
 
-// Tells the chats and sessions that follow tasks what became of them, those of the profiles whose schedules this icebath runs
+// Notifier delivers task updates to subscribed chats and sessions for profiles scheduled by this instance.
 type Notifier struct {
-	// Settings every profile shares, which hold those of the board
+	// Shared settings across all profiles, including kanban config.
 	config *config.Config
 	boards *board.Boards
 	host   *runner.Runner
 	chats  *gateway.Gateway
-	// When the follows of each board were last swept, by slug, and whether the settings kept the follows from being told at the last look;
-	// only the one look going at a time reads and writes them
+	// Last retention sweep time per board and previous enabled state; accessed only from the single poll loop.
 	swept map[string]time.Time
 	off   bool
 }
@@ -36,19 +35,18 @@ func New(cfg *config.Config, boards *board.Boards, host *runner.Runner, chats *g
 	return &Notifier{config: cfg, boards: boards, host: host, chats: chats, swept: map[string]time.Time{}}
 }
 
-// Sources of runs: none of its own, its wakes run as the board's
+// Sources returns nil because wake turns run under the board source.
 func (n *Notifier) Sources() []runner.Source { return nil }
 
-// The notifier as a service of this icebath
+// Service describes the kanban notification service for the runner host.
 func (n *Notifier) Service() runner.Service {
-	return runner.Service{Name: "kanban.news", Title: "Kanban news", About: "Sends task updates to the chats and sessions that follow them",
+	return runner.Service{Name: "kanban.news", Title: "Kanban news", About: "Sends task updates to subscribed chats and sessions",
 		Claims: true}
 }
 
-// Start tells the follows what is new each time a board changes, while a board exists.
-// A timer runs only while news waits for a chat app to connect, and hourly for the sweep.
+// Start watches board database files and delivers pending updates while boards exist.
 func (n *Notifier) Start(ctx context.Context, _ *runner.Runner) error {
-	// Another icebath's write changes a board's database files, which the runner watches without opening them
+	// Watch database files updated by other icebath instances without opening them prematurely.
 	n.host.WatchDatabases(n.boards.DataFiles)
 	settings := make(chan struct{}, 1)
 	stop := n.config.Follow(func() {
@@ -62,7 +60,7 @@ func (n *Notifier) Start(ctx context.Context, _ *runner.Runner) error {
 		if !n.boards.Any() && !n.boards.Await(ctx) {
 			return nil
 		}
-		// Both channels are taken before the look, so a write during it wakes the next one
+		// Subscribe to change signals before polling so concurrent writes trigger the next pass.
 		stirred, shifted := n.boards.Stirred(), n.host.Shifted()
 		wait := sweep
 		if n.look(ctx) {
@@ -81,15 +79,14 @@ func (n *Notifier) Start(ctx context.Context, _ *runner.Runner) error {
 	return nil
 }
 
-// look tells every board's follows what is new while the settings turn the news on, and logs when they turn it off or on.
-// It reports whether news waits for a chat app that is not connected here.
+// look polls all initialized boards for pending subscription updates and reports whether any wait on a disconnected chat platform.
 func (n *Notifier) look(ctx context.Context) bool {
 	if off := !n.config.GetBool(kanbanconfig.Notify); off != n.off {
 		n.off = off
 		if off {
-			log.Info().Msg("Task updates for following chats and sessions are turned off in the settings")
+			log.Info().Msg("Task notifications for subscribed chats and sessions are disabled in settings")
 		} else {
-			log.Info().Msg("Task updates for following chats and sessions are turned on again")
+			log.Info().Msg("Task notifications for subscribed chats and sessions are enabled")
 		}
 	}
 	if n.off {
@@ -97,17 +94,17 @@ func (n *Notifier) look(ctx context.Context) bool {
 	}
 	boards, err := n.boards.List(false)
 	if err != nil {
-		log.Warn().Err(err).Msg("The boards could not be listed to tell the chats that follow their tasks")
+		log.Warn().Err(err).Msg("Failed to list boards for task notifications")
 		return false
 	}
-	// Whether this icebath runs the schedules of each profile, asked once a look
+	// Cache runner scheduling ownership per profile for this pass.
 	served := map[string]bool{}
 	waiting := false
 	for _, b := range boards {
 		if ctx.Err() != nil {
 			break
 		}
-		// Opening the default board makes it, and a look never makes a board
+		// Skip uninitialized boards so notification polling does not create the default board.
 		if !n.boards.Made(b.Slug) {
 			continue
 		}
@@ -116,13 +113,11 @@ func (n *Notifier) look(ctx context.Context) bool {
 	return waiting
 }
 
-// board tells the board's follows what changed in their tasks, for the profiles this icebath schedules.
-// A chat app's follow hears only while the app is connected here, and once an hour the stale follows go first.
-// It reports whether news waits for a chat app that is not connected here.
+// board purges expired subscriptions hourly and delivers pending task updates for profiles scheduled here.
 func (n *Notifier) board(ctx context.Context, slug string, served map[string]bool) bool {
 	store, err := n.boards.Open(slug)
 	if err != nil {
-		log.Debug().Str("board", slug).Err(err).Msg("A board with pending follow updates could not be opened")
+		log.Debug().Str("board", slug).Err(err).Msg("Failed to open board for pending notifications")
 		return false
 	}
 	if time.Since(n.swept[slug]) >= sweep {
@@ -131,18 +126,18 @@ func (n *Notifier) board(ctx context.Context, slug string, served map[string]boo
 		purged, err := store.Purge(ctx, retention)
 		switch {
 		case err != nil:
-			log.Debug().Str("board", slug).Err(err).Msg("The follows for long-done or long-blocked tasks could not be dropped")
+			log.Debug().Str("board", slug).Err(err).Msg("Failed to purge expired subscriptions")
 		case purged > 0:
-			log.Info().Str("board", slug).Int("follows", purged).Dur("retention", retention).
-				Msg("Dropped the follows for tasks done or blocked past the configured retention")
+			log.Info().Str("board", slug).Int("subscriptions", purged).Dur("retention", retention).
+				Msg("Purged expired subscriptions past configured retention")
 		}
 	}
 	subs, err := store.Subscriptions(ctx, "", nil)
 	if err != nil {
-		log.Warn().Str("board", slug).Err(err).Msg("A board's follows could not be read")
+		log.Warn().Str("board", slug).Err(err).Msg("Failed to read board subscriptions")
 		return false
 	}
-	// Newest event of each followed task a follow is told of, read once a look
+	// Cache the latest relevant event ID per task during this pass.
 	newest := map[string]int64{}
 	waiting := false
 	for _, sub := range subs {
@@ -173,7 +168,7 @@ func (n *Notifier) board(ctx context.Context, slug string, served map[string]boo
 	return waiting
 }
 
-// Whether the place of the follow can be told something from this icebath: a session always, a chat while its app is connected here
+// reached reports whether the subscription target is reachable from this instance.
 func (n *Notifier) reached(sub board.Subscription) bool {
 	if sub.Place == board.PlaceSession {
 		return true
@@ -182,11 +177,11 @@ func (n *Notifier) reached(sub board.Subscription) bool {
 	return err == nil
 }
 
-// Id of the newest event of the task of a kind a follow is told of, zero for none or when it can't be read
+// latest returns the highest event ID for task matching kinds, or 0 if none exist or on error.
 func (n *Notifier) latest(ctx context.Context, store *board.Store, task string) int64 {
 	events, _, err := store.Events(ctx, board.EventQuery{Task: task, Kinds: kinds, Limit: 1})
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Str("task", task).Err(err).Msg("A followed task's updates could not be read")
+		log.Debug().Str("board", store.Slug()).Str("task", task).Err(err).Msg("Failed to read latest event for subscribed task")
 		return 0
 	}
 	if len(events) == 0 {

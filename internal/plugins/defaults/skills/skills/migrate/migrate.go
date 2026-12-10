@@ -21,24 +21,23 @@ type landers struct {
 	hub    *hub.Hub
 }
 
-// Skills of another agent's setup, brought in through the pipeline a skill from the hub goes through: set aside, scanned with the guard of
-// the hub as a skill of the community, then placed and recorded. One the scan finds risky patterns in comes only when the user takes it
+// Register adds the skill migration lander, which stages, scans, and installs imported skills through the hub pipeline.
 func Register(registry *migrate.Registry, skillset *skills.Registry, h *hub.Hub) {
 	l := landers{skills: skillset, hub: h}
 	registry.Register(migrate.Landers{{Kind: migrate.Skill{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// What the skill is called here, made of what it is called there
+// Normalizes the imported skill name into a local slug.
 func name(v migrate.Skill) string {
 	return migrate.Slug(v.Name, "skill")
 }
 
-// The skill as the hub takes a skill of this computer, under the name given
+// Builds a local hub adoption payload for an imported skill.
 func local(v migrate.Skill, named, source string) hub.Local {
 	return hub.Local{Name: named, Folder: v.Folder, Files: v.Files, Category: v.Category, Source: source}
 }
 
-// Program a skill comes from, as the lock and the audit name its source: the category it goes in, otherwise imported
+// Returns the source label recorded in the lockfile and audit log.
 func source(v migrate.Skill) string {
 	if v.Category != "" {
 		return v.Category
@@ -46,7 +45,7 @@ func source(v migrate.Skill) string {
 	return "imported"
 }
 
-// Sums up the files of a skill as the thing makes them, which a skill the profile holds is compared with
+// Computes a content digest for an imported skill's files.
 func digest(v migrate.Skill) string {
 	if v.Folder != "" {
 		return migrate.TreeDigest(v.Folder, ".git", "node_modules", "__pycache__", ".venv")
@@ -63,29 +62,29 @@ func (l landers) plan(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	if there {
 		fit.Digest = migrate.TreeDigest(held, ".git", "node_modules", "__pycache__", ".venv")
 		if fit.Digest == digest(v) {
-			fit.State, fit.Does = migrate.Same, "The skill "+named+" holds the same files already"
+			fit.State, fit.Does = migrate.Same, "Skill "+named+" already matches the source files"
 			return fit
 		}
 	}
 	looked, err := l.hub.Adopt(ctx, scope, local(v, named, source(v)), false, true, nil)
 	switch {
 	case err != nil:
-		return migrate.Fit{State: migrate.Refused, Why: "It could not be scanned: " + err.Error()}
+		return migrate.Fit{State: migrate.Refused, Why: "Scan failed: " + err.Error()}
 	case looked.Outcome == hub.Failed && !looked.Asks:
 		return migrate.Fit{State: migrate.Refused, Why: looked.Why}
 	case looked.Asks:
 		fit.Ask = looked.Why
 	}
 	if there {
-		fit.State, fit.Held = migrate.Differs, "a skill "+named+" with other files, in "+fsx.Tilde(held)
-		fit.Does, fit.Settles = "Puts the skill "+named+" as it is there", []migrate.Settle{migrate.Replace, migrate.Rename}
+		fit.State, fit.Held = migrate.Differs, "existing skill "+named+" with different files in "+fsx.Tilde(held)
+		fit.Does, fit.Settles = "Replaces skill "+named+" with the imported copy", []migrate.Settle{migrate.Replace, migrate.Rename}
 		return fit
 	}
-	fit.State, fit.Does = migrate.Fresh, "Adds the skill "+named
+	fit.State, fit.Does = migrate.Fresh, "Installs skill "+named
 	return fit
 }
 
-// A name of the skill no skill of the profile has: the name and imported, then numbered
+// Returns an unused skill name derived from named.
 func free(scope *skills.Scope, named string) string {
 	candidate := named + "-imported"
 	for n := 2; ; n++ {
@@ -96,7 +95,7 @@ func free(scope *skills.Scope, named string) string {
 	}
 }
 
-// Folder a skill the import replaces is kept in until the import is taken back, beside the hub's own files
+// Returns the backup path where a replaced skill is moved before import.
 func aside(scope *skills.Scope, named string) string {
 	return filepath.Join(scope.Dir(), ".hub", "replaced", time.Now().UTC().Format("20060102T150405")+"-"+named)
 }
@@ -113,10 +112,10 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		case settle == migrate.Rename:
 			named, landed.Did = free(scope, named), migrate.Renamed
 		case scope.ExternalPath(held):
-			// A skill of an extra folder belongs to others and stays where it is: the profile's own copy is found before it
+			// Skills from external folders remain untouched; the profile copy takes precedence.
 			landed.Did = migrate.Replaced
 		default:
-			// What the profile held is set aside, so taking the import back puts it in place again
+			// Back up the existing profile skill so undo can restore it.
 			kept = aside(scope, named)
 			if err := os.MkdirAll(filepath.Dir(kept), 0o700); err != nil {
 				return migrate.Landed{}, err
@@ -131,7 +130,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	if err == nil && adopted.Outcome != hub.Installed {
 		err = errors.New(adopted.Why)
 		if adopted.Why == "" {
-			err = errors.New("The skill was not installed.")
+			err = errors.New("Skill installation failed.")
 		}
 	}
 	if err != nil {
@@ -143,19 +142,19 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	landed.Name = named
 	landed.Parts = []string{adopted.Dir}
 	landed.Digest = migrate.TreeDigest(adopted.Dir, ".git", "node_modules", "__pycache__", ".venv")
-	landed.Said = "Added the skill " + named + " in " + fsx.Tilde(adopted.Dir) + ", scanned: " + adopted.Verdict + "."
+	landed.Said = "Installed skill " + named + " at " + fsx.Tilde(adopted.Dir) + " (scan: " + adopted.Verdict + ")."
 	return landed, nil
 }
 
-// Uninstalls a skill the import added, putting back the one it replaced, unless it changed since
+// Uninstalls an imported skill and restores any replaced skill if unmodified.
 func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	scope := l.skills.Scope(cfg, "")
 	dir, there := scope.Find(landed.Name)
 	if !there {
-		return "The skill " + landed.Name + " was gone already.", nil
+		return "Skill " + landed.Name + " was already removed.", nil
 	}
 	if migrate.TreeDigest(dir, ".git", "node_modules", "__pycache__", ".venv") != landed.Digest {
-		return "The skill " + landed.Name + " changed since, so it stays as it is.", nil
+		return "Skill " + landed.Name + " was modified after import and was left untouched.", nil
 	}
 	if _, _, err := l.hub.Uninstall(ctx, scope, landed.Name); err != nil {
 		return "", err
@@ -167,7 +166,7 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 		if err := os.Rename(kept, original); err != nil {
 			return "", err
 		}
-		return "Put back the skill " + landed.Name + " the import replaced.", nil
+		return "Restored the previous " + landed.Name + " skill.", nil
 	}
-	return "Removed the skill " + landed.Name + ".", nil
+	return "Removed skill " + landed.Name + ".", nil
 }

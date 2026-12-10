@@ -1,5 +1,4 @@
-// Package failure holds the words and the descriptor of a failed turn: the codes of failures no provider gave, the copy a failure is told
-// in, the gloss of a reason, the fallback switch line, the explainers of a reply that ended with no answer, and the card a client draws
+// Package failure defines turn failure codes, user-facing error copy, exit explainers, and failure surface metadata.
 package failure
 
 import (
@@ -8,10 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Code is a turn failure that is no provider verdict, or an outcome of the loop that has copy of its own
+// Code identifies an agent-loop failure or outcome that has dedicated error copy.
 type Code string
 
-// Failure codes the turn's own sites give, beside the reasons of provider.Reason
+// Failure codes produced directly by the agent loop alongside provider.Reason values.
 const (
 	Truncated   Code = "truncated"
 	Invalid     Code = "invalid_response"
@@ -23,8 +22,7 @@ const (
 	Persistence Code = "session_persistence_failed"
 )
 
-// Outcomes of the loop that Site words and that are no failure code of their own: the failure they end with carries a reason or a code
-// above
+// Loop outcomes mapped to copy by Site (they resolve to an error code or provider.Reason above).
 const (
 	Overflow       Code = Code(provider.ReasonContextOverflow)
 	TooLarge       Code = Code(provider.ReasonPayloadTooLarge)
@@ -37,8 +35,7 @@ const (
 	NoSummary      Code = "max_iterations_no_summary"
 )
 
-// Why a turn ended where it ended, the word the turn keeps as its exit. A word that ends in a detail, such as max_iterations_reached(30/30),
-// is read by its start
+// Turn exit reason prefixes recorded when a turn finishes (detailed variants append "(...)").
 const (
 	ExitEmpty              = "empty_response_exhausted"
 	ExitRetries            = "all_retries_exhausted_no_response"
@@ -61,26 +58,26 @@ const (
 	ExitCallDropped        = "length_stream_dropped"
 )
 
-// Exit is the failure verdict of a turn's exit
+// Exit describes the failure verdict derived from a turn exit reason.
 type Exit struct {
-	// A provider.Reason value or a Code
+	// Code is a provider.Reason value or a failure.Code.
 	Code      string
 	Retryable bool
-	// False for an advisory verdict: the code is told, and the turn keeps the failed and completed it ended with
+	// Fails reports whether the verdict marks the turn failed, while false preserves existing flags as advisory.
 	Fails bool
 }
 
-// The verdict of each exit that carries one, in the order its start is matched
+// Verdict mappings matched by turn exit prefix in priority order.
 var exits = []struct {
 	prefix string
 	exit   Exit
 }{
-	// The reasoning alone may be the answer, and a scheduled run stays silent on it
+	// Reasoning-only replies may suffice, and scheduled runs treat empty responses quietly.
 	{ExitEmpty, Exit{Code: string(provider.ReasonEmpty), Retryable: true}},
 	{ExitRetries, Exit{Code: string(provider.ReasonServerError), Retryable: true, Fails: true}},
-	// The loop stopped on a tool result with no text after it
+	// Loop stopped on a pending tool result with no follow-up assistant text.
 	{ExitPending, Exit{Code: string(Loop), Retryable: true, Fails: true}},
-	// A local fault that repeats on the same input is no failure of the task
+	// Repeated identical local faults are advisory rather than task failures.
 	{ExitLocal, Exit{Code: string(Loop)}},
 	{ExitRepeated, Exit{Code: string(Loop), Retryable: true, Fails: true}},
 	{ExitErrorNearSteps, Exit{Code: string(Loop), Retryable: true, Fails: true}},
@@ -88,15 +85,15 @@ var exits = []struct {
 	{ExitCompressionSpent, Exit{Code: string(provider.ReasonContextOverflow), Fails: true}},
 	{ExitSmallWindow, Exit{Code: string(provider.ReasonContextOverflow), Fails: true}},
 	{ExitPersistence, Exit{Code: string(Persistence), Retryable: true, Fails: true}},
-	// The loop ends these unfinished rather than failed, with an explainer
+	// Restart-limit exits finish as unfinished rather than failed, with an explainer.
 	{ExitRedirects, Exit{Code: string(Loop), Retryable: true}},
 	{ExitRebuilt, Exit{Code: string(Loop), Retryable: true}},
-	// A reply cut at its output limit that could not be continued: the turn keeps what came, unfinished
+	// Uncontinued truncated or dropped-call replies finish as unfinished.
 	{ExitTruncated, Exit{Code: string(Truncated), Retryable: true}},
 	{ExitCallDropped, Exit{Code: string(provider.ReasonTimeout), Retryable: true}},
 }
 
-// ExitOf returns the failure verdict of a turn's exit, false for an exit that carries none
+// ExitOf returns the failure verdict for a turn exit prefix, or false if none matches.
 func ExitOf(exit string) (Exit, bool) {
 	for _, row := range exits {
 		if strings.HasPrefix(exit, row.prefix) {
@@ -106,11 +103,10 @@ func ExitOf(exit string) (Exit, bool) {
 	return Exit{}, false
 }
 
-// Exits a turn's end gives a failure the turn named no exit for, which say less of the failure than its error does
+// Exits where the underlying error's failure card is more specific than the exit-derived verdict.
 var errorExits = []string{ExitRetries, ExitLocal, ExitPersistence}
 
-// Verdict returns the failure verdict of a turn's exit that stands over the card of the error the turn failed with, for every reader of a
-// turn's end alike: the verdict of ExitOf, false for an exit that carries none and for one the turn's end gave a failure that named no exit
+// Verdict returns the exit-derived verdict when it should override the failure card, or false otherwise.
 func Verdict(exit string) (Exit, bool) {
 	for _, word := range errorExits {
 		if strings.HasPrefix(exit, word) {

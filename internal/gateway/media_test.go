@@ -25,14 +25,14 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// The start of a picture, with filler after it
+// picture builds a synthetic PNG byte slice of size bytes.
 func picture(size int) []byte {
 	out := bytes.Repeat([]byte{9}, size)
 	copy(out, "\x89PNG\r\n\x1a\n")
 	return out
 }
 
-// A connection that reads the files only the account can, by their ids
+// vault is a mock Fetcher connection serving in-memory files by ID.
 type vault struct {
 	wire
 	files map[string][]byte
@@ -41,7 +41,7 @@ type vault struct {
 func (v *vault) Fetch(_ context.Context, file File) (io.ReadCloser, error) {
 	data, ok := v.files[file.ID]
 	if !ok {
-		return nil, errors.New("the app has no such file")
+		return nil, errors.New("the app does not have that file")
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
@@ -62,16 +62,14 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 	}))
 	defer server.Close()
 	cache := func(name string) string { return filepath.Join(cfg.ProfileDir("default"), "cache", name) }
-	// A file whose address leads into a private network, as that of the test's server does, is left out, until the profile lets such
-	// addresses be read
+	// Reject private-network file URLs (including local test servers) unless PrivateURLs is enabled.
 	if kept, problems := g.take(g.ctx, link, []File{{Kind: Image, Name: "cat.png", URL: server.URL + "/cat.png?key=secret"}}); len(kept) != 0 ||
-		len(problems) != 1 || problems[0] != "cat.png was left out: The file URL is on a private network. Turn on Private in /settings web "+
+		len(problems) != 1 || problems[0] != "cat.png was skipped: The file URL is on a private network. Turn on Private in /settings web "+
 		"to allow that." {
-		t.Fatalf("a file of a private network was kept as %+v, %q", kept, problems)
+		t.Fatalf("private network file unexpectedly kept: %+v, %q", kept, problems)
 	}
 	link.Config = cfg.With(&config.Layer{Values: map[string]any{webconfig.PrivateURLs: true}})
-	// Each file lands in the cache of what its bytes are, whatever it was sent as, and one that holds something else than was promised
-	// is left out with a line saying so, as is one the app can't be asked for
+	// Store valid files under their detected media kind and reject mismatched or missing files.
 	kept, problems := g.take(g.ctx, link, []File{
 		{Kind: Image, URL: server.URL + "/cat.png"},
 		{Kind: Document, Name: "scan.dat", ID: "f1"},
@@ -83,36 +81,36 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 		{Kind: Document, Name: "missing.txt", URL: server.URL + "/missing.txt"},
 	})
 	if len(kept) != 5 || len(problems) != 3 {
-		t.Fatalf("kept %+v, left out %q", kept, problems)
+		t.Fatalf("kept %+v, skipped %q", kept, problems)
 	}
 	for i, want := range []struct{ kind, dir, mime string }{{Image, "images", "image/png"}, {Image, "images", "image/png"},
 		{Video, "videos", "video/webm"}, {Document, "documents", "text/markdown"}, {Audio, "audio", "audio/mpeg"}} {
 		if got := kept[i]; got.Kind != want.kind || filepath.Dir(got.Path) != cache(want.dir) || got.MIME != want.mime || got.Size == 0 {
-			t.Errorf("file %d was kept as %+v", i, got)
+			t.Errorf("file %d kept as %+v", i, got)
 		}
 	}
 	if kept[1].Name != "scan.dat" || kept[3].Name != "notes.md" || !strings.HasSuffix(kept[3].Path, "_notes.md") || !strings.HasSuffix(kept[4].Path, ".mp3") {
-		t.Errorf("the files are called %q, %q and %q", kept[1].Name, kept[3].Path, kept[4].Path)
+		t.Errorf("unexpected file names/paths: %q, %q, %q", kept[1].Name, kept[3].Path, kept[4].Path)
 	}
-	if problems[0] != "gone.jpg was left out: What arrived for it is no image." || problems[1] != "lost.ogg was left out: The app has no such file." ||
-		problems[2] != "missing.txt was left out: The file URL returned 404 Not Found." {
-		t.Errorf("left out as %q", problems)
+	if problems[0] != "gone.jpg was skipped: Received content is not a valid image." || problems[1] != "lost.ogg was skipped: The app does not have that file." ||
+		problems[2] != "missing.txt was skipped: The file URL returned 404 Not Found." {
+		t.Errorf("unexpected problems: %q", problems)
 	}
-	// The agent is told where each file is kept, a file by the name its sender gave it, and a small file of text with what it says
+	// Verify wording includes cache paths, sender filenames, and small text file contents.
 	told := wording(Message{Chat: Chat{Kind: Direct}, Text: "look"}, kept, problems, nil, func(path string) string { return "/box" + path }, true)
 	for _, want := range []string{"look\n\n[The user sent an image, kept at /box" + kept[0].Path + "]",
 		"[The user sent a video, kept at /box" + kept[2].Path + "]",
 		"[The user sent the file notes.md, kept at /box" + kept[3].Path + ", which says what follows] for monday\n# Plan\n- ship",
-		"[The user sent an audio file, kept at /box" + kept[4].Path + "]", "\n\n[gone.jpg was left out: What arrived for it is no image.]"} {
+		"[The user sent an audio file, kept at /box" + kept[4].Path + "]", "\n\n[gone.jpg was skipped: Received content is not a valid image.]"} {
 		if !strings.Contains(told, want) {
-			t.Errorf("the agent was not told %q in %q", want, told)
+			t.Errorf("missing expected substring %q in %q", want, told)
 		}
 	}
-	// What is kept beside the message answered, such as what else was said in the chat, names the file and leaves its words out
+	// Context summaries omit inline text file contents.
 	if beside := worth(Message{}, kept[3:4], nil, nil, nil); beside != "[The user sent the file notes.md, kept at "+kept[3].Path+"] for monday" {
-		t.Errorf("beside the message the file reads %q", beside)
+		t.Errorf("worth returned %q", beside)
 	}
-	// A file the connection kept in its own folder is moved into the cache, one kept elsewhere is copied where the guards let it be read
+	// Files inside the link folder move into the cache, while external files are copied if allowed by file guards.
 	own := filepath.Join(link.Folder(), "incoming", "abc", "photo.png")
 	foreign := filepath.Join(t.TempDir(), "theirs.png")
 	for _, path := range []string{own, foreign} {
@@ -126,18 +124,18 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 	kept, problems = g.take(g.ctx, link, []File{{Kind: Image, Name: "photo.png", Path: own}, {Kind: Image, Name: "theirs.png", Path: foreign},
 		{Kind: Image, Name: "nothing.png", Path: filepath.Join(link.Folder(), "nothing.png")}})
 	if len(kept) != 2 || len(problems) != 1 || filepath.Dir(kept[0].Path) != cache("images") || filepath.Dir(kept[1].Path) != cache("images") {
-		t.Fatalf("kept %+v, left out %q", kept, problems)
+		t.Fatalf("kept %+v, skipped %q", kept, problems)
 	}
 	if _, err := os.Stat(own); !os.IsNotExist(err) {
-		t.Errorf("a file moved into the cache is still where the connection kept it: %v", err)
+		t.Errorf("source file in link folder still exists: %v", err)
 	}
 	if _, err := os.Stat(filepath.Dir(own)); !os.IsNotExist(err) {
-		t.Errorf("the folder made for the file is still there: %v", err)
+		t.Errorf("empty parent directory in link folder still exists: %v", err)
 	}
 	if _, err := os.Stat(foreign); err != nil {
-		t.Errorf("a file kept elsewhere went: %v", err)
+		t.Errorf("external source file unexpectedly deleted: %v", err)
 	}
-	// A file past the largest a file may be is left out, and so is one that takes the files of the message past that together
+	// Enforce per-file and per-message size limits.
 	if err := cfg.Set(gatewayconfig.MaxInbound, 1024); err != nil {
 		t.Fatal(err)
 	}
@@ -145,16 +143,16 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 	kept, problems = g.take(g.ctx, link, []File{{Kind: Image, Name: "told.png", Size: 5000, ID: "big"}, {Kind: Image, Name: "big.png", ID: "big"},
 		{Kind: Image, Name: "a.png", ID: "a"}, {Kind: Image, Name: "b.png", ID: "b"}, {Kind: Image, Name: "c.png", ID: "a"}})
 	if len(kept) != 1 || kept[0].Name != "a.png" || len(problems) != 4 {
-		t.Fatalf("kept %+v, left out %q", kept, problems)
+		t.Fatalf("kept %+v, skipped %q", kept, problems)
 	}
-	for i, want := range []string{"told.png was left out: it is 5 KB, over the 1 KB limit for chat app files.",
-		"big.png was left out: it is over the 1 KB limit for chat app files.",
-		"b.png was left out: one message's files are limited to 1 KB in total.", "c.png was left out: one message's files are limited to 1 KB in total."} {
+	for i, want := range []string{"told.png was skipped: it is 5 KB, over the 1 KB limit for chat app files.",
+		"big.png was skipped: it is over the 1 KB limit for chat app files.",
+		"b.png was skipped: one message's files are limited to 1 KB in total.", "c.png was skipped: one message's files are limited to 1 KB in total."} {
 		if problems[i] != want {
-			t.Errorf("problem %d reads %q, want %q", i, problems[i], want)
+			t.Errorf("problem[%d] = %q, want %q", i, problems[i], want)
 		}
 	}
-	// The kind an app gave a file is kept where the bytes fit it
+	// Preserve finer platform media kinds (voice, sticker, animation) when content detection matches.
 	for _, c := range []struct{ app, bytes, want string }{{Voice, "audio", Voice}, {Sticker, "image", Sticker}, {Animation, "video", Animation},
 		{Animation, "image", Animation}, {Sticker, "video", Video}, {Voice, "document", Document}, {Document, "image", Image}, {Image, "audio", Audio}} {
 		if got := settled(c.app, c.bytes); got != c.want {
@@ -179,13 +177,13 @@ func TestFilesPeopleSentAreLetGo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A file nothing touched for a day goes, unless the profile keeps files longer or for good
+	// Delete files older than Retention unless Retention is increased or set to 0 (keep forever).
 	stale()
 	if removed := tidied(cfg); removed != 1 {
-		t.Fatalf("%d files went", removed)
+		t.Fatalf("removed %d files, want 1", removed)
 	}
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Fatalf("a file a day old was kept: %v", err)
+		t.Fatalf("expired file was not deleted: %v", err)
 	}
 	for _, kept := range []time.Duration{72 * time.Hour, 0} {
 		if err := cfg.Set(mediacacheconfig.Retention, kept); err != nil {
@@ -193,7 +191,7 @@ func TestFilesPeopleSentAreLetGo(t *testing.T) {
 		}
 		stale()
 		if removed := tidied(cfg); removed != 0 {
-			t.Fatalf("%d files went from a profile that keeps them for %s", removed, kept)
+			t.Fatalf("removed %d files with retention %s, want 0", removed, kept)
 		}
 	}
 }
@@ -202,8 +200,7 @@ func TestFilesThatAreSlowToArrive(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	link.Config = cfg.With(&config.Layer{Values: map[string]any{webconfig.PrivateURLs: true}})
 	idle, wait := fetchIdle, fetchWait
-	// A read may stay a second without a byte: forty times the spacing of the slow file's pieces, so no goroutine left waiting for a core
-	// crosses it while those pieces arrive
+	// Use a 1s idle timeout (40x chunk interval) so scheduler jitter does not cause false timeouts.
 	fetchIdle, fetchWait = time.Second, time.Millisecond
 	t.Cleanup(func() { fetchIdle, fetchWait = idle, wait })
 	var mu sync.Mutex
@@ -226,7 +223,7 @@ func TestFilesThatAreSlowToArrive(t *testing.T) {
 		case r.URL.Path == "/gone.png":
 			w.WriteHeader(http.StatusGone)
 		case r.URL.Path == "/stuck.png" && n < 2, r.URL.Path == "/dead.png":
-			// The start of the file arrives, and then nothing more does
+			// Send partial headers and body, then stall.
 			w.Header().Set("Content-Length", "4000")
 			w.Write(picture(600))
 			w.(http.Flusher).Flush()
@@ -235,8 +232,7 @@ func TestFilesThatAreSlowToArrive(t *testing.T) {
 			case <-r.Context().Done():
 			}
 		case r.URL.Path == "/slow.png":
-			// A file that keeps arriving is waited for, however long it takes as a whole: one and a half times the idle limit, in pieces a
-			// fortieth of it apart
+			// Drip chunks below the idle timeout for 1.5x its duration to verify active streams succeed.
 			for i := 0; i < 60; i++ {
 				w.Write(picture(600)[i*10 : (i+1)*10])
 				w.(http.Flusher).Flush()
@@ -254,35 +250,35 @@ func TestFilesThatAreSlowToArrive(t *testing.T) {
 	kept, problems := g.take(g.ctx, link, []File{file("busy.png"), file("limited.png"), file("broken.png"), file("gone.png"), file("stuck.png"),
 		file("dead.png"), file("slow.png")})
 	if len(kept) != 4 || kept[0].Name != "busy.png" || kept[1].Name != "limited.png" || kept[2].Name != "stuck.png" || kept[3].Name != "slow.png" {
-		t.Fatalf("kept %+v, left out %q", kept, problems)
+		t.Fatalf("kept %+v, skipped %q", kept, problems)
 	}
 	for _, one := range kept {
 		if one.Size != 600 || one.Kind != Image {
-			t.Errorf("%s was kept as %+v", one.Name, one)
+			t.Errorf("%s kept as %+v", one.Name, one)
 		}
 	}
-	// What is told of a file that never came names no key its address carried
-	want := []string{"broken.png was left out: The file URL returned 502 Bad Gateway.",
-		"gone.png was left out: The file URL returned 410 Gone.", "dead.png was left out: The download stalled."}
+	// Error messages strip URL query secrets.
+	want := []string{"broken.png was skipped: The file URL returned 502 Bad Gateway.",
+		"gone.png was skipped: The file URL returned 410 Gone.", "dead.png was skipped: The download stalled."}
 	if !slices.Equal(problems, want) {
-		t.Errorf("left out as %q, want %q", problems, want)
+		t.Errorf("problems = %q, want %q", problems, want)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	// A read that may pass is made three times at most, and one that will not pass is made once
+	// Retry transient failures up to 3 times total, and fail fast on permanent HTTP errors.
 	for path, times := range map[string]int{"/busy.png": 3, "/limited.png": 2, "/broken.png": 3, "/gone.png": 1, "/stuck.png": 2, "/dead.png": 3,
 		"/slow.png": 1} {
 		if asked[path] != times {
-			t.Errorf("%s was asked for %d times, not %d", path, asked[path], times)
+			t.Errorf("%s requested %d times, want %d", path, asked[path], times)
 		}
 	}
 	if len(agents) != 1 || !agents[provider.UserAgent("icebath")] {
-		t.Errorf("the reads said they were %v", agents)
+		t.Errorf("unexpected User-Agent headers: %v", agents)
 	}
-	// Nothing half read is left in the cache
+	// Failed downloads leave no partial files in the cache.
 	entries, _ := os.ReadDir(filepath.Join(cfg.ProfileDir("default"), "cache", "images"))
 	if len(entries) != 1 {
-		t.Errorf("the cache holds %d files for the one picture", len(entries))
+		t.Errorf("cache contains %d files, want 1", len(entries))
 	}
 }
 
@@ -322,7 +318,7 @@ func TestAddressesFilesAreReadFrom(t *testing.T) {
 	}
 	t.Cleanup(func() { cfg.Close() })
 	link := Detached(t.Context(), cfg, platform, func(Message) {}, func(error) {}, func(string) {})
-	// A server the app was set up with is the app's own, on the port the setting names where it names one
+	// Configured platform server URLs count as own servers on matching ports.
 	for address, own := range map[string]bool{server.URL + "/files/1.png": true, other.URL + "/files/1.png": false, "https://files.lan/a.png": true,
 		"http://files.lan:9000/a.png": true, "https://cdn.lan:8443/a.png": true, "https://cdn.lan/a.png": false, "https://MATRIX.lan/_matrix/media/1": true,
 		"https://secret.lan/a.png": false, "http://localhost/a.png": false, "http://elsewhere.lan/a.png": false, "files.lan": false, "": false} {
@@ -330,10 +326,10 @@ func TestAddressesFilesAreReadFrom(t *testing.T) {
 			t.Errorf("own(%q) = %v", address, got)
 		}
 	}
-	// A file of the app's own server is read though the server is of a private network, and one of any other such server is not
+	// Own private-network URLs succeed while other private-network URLs are blocked.
 	body, _, err := link.Open(t.Context(), File{URL: server.URL + "/files/1.png"})
 	if err != nil {
-		t.Fatalf("a file of the app's own server gave %v", err)
+		t.Fatalf("own server download failed: %v", err)
 	}
 	body.Close()
 	for _, address := range []string{other.URL + "/files/1.png", "http://169.254.169.254/latest/meta-data", "file:///etc/passwd", "http://[::1]:1/x"} {
@@ -344,10 +340,10 @@ func TestAddressesFilesAreReadFrom(t *testing.T) {
 	}
 }
 
-// A place commands run in that is no part of this computer: its files live under a folder of the test's own
+// boxes is a mock sandbox terminal backend rooted at root with mounted directory shared.
 type boxes struct {
 	root string
-	// Folder of this computer the place shares with it
+	// Host directory mounted into the sandbox.
 	shared string
 }
 
@@ -432,17 +428,17 @@ func TestFilesOfASandboxAreSentToChats(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "etc", "passwd"), filepath.Join(root, "home", "agent", "out", "users.txt")); err != nil {
 		t.Fatal(err)
 	}
-	// The agent is told of a kept file by the path its commands see it at, and of any other by the path it has here
+	// Shown maps cached files to sandbox paths locally and leaves host paths unchanged.
 	if got := g.shown(cfg)(cached); got != "/root/.icebath/cache/images/img_1.png" {
-		t.Errorf("a kept file is shown at %q", got)
+		t.Errorf("sandboxed cache path = %q", got)
 	}
 	if got := g.shown(base)(cached); got != cached {
-		t.Errorf("where commands run here a kept file is shown at %q", got)
+		t.Errorf("local cache path = %q", got)
 	}
-	// With no sandbox running for the session, a file of the caches is still found, and nothing else is
+	// Without an active sandbox, cached files still resolve while sandbox-only paths fail.
 	text := g.fetched(g.ctx, cfg, "", "Here: MEDIA:/root/.icebath/cache/images/img_1.png and MEDIA:/home/agent/out/chart.png")
 	if text != "Here: MEDIA:\""+cached+"\" and\n\n/home/agent/out/chart.png was not sent: the sandbox it is in is not running for this chat." {
-		t.Fatalf("without a sandbox the reply reads %q", text)
+		t.Fatalf("without sandbox, reply = %q", text)
 	}
 	session := talk(t, g, link, wrote(Chat{ID: "u1", Kind: Direct}, "u1", "hello"))
 	store, err := g.store(cfg)
@@ -458,24 +454,22 @@ func TestFilesOfASandboxAreSentToChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	lease.Release()
-	// A file of the sandbox is read out of it into the cache of what it holds, by its whole path, by its place in the home of the
-	// sandbox, and with the punctuation of the sentence around it dropped
+	// Sandbox files (absolute, tilde-expanded, and HTTP URLs) resolve and copy into the media cache.
 	text = g.fetched(g.ctx, cfg, session, "Chart: MEDIA:/home/agent/out/chart.png, report: MEDIA:\"~/out/report final.pdf\" and https: MEDIA:https://example.com/a.png")
 	_, files := g.media(cfg, text)
 	if len(files) != 3 || filepath.Dir(files[0].Path) != filepath.Join(profile, "cache", "images") || files[0].Kind != Image ||
 		filepath.Dir(files[1].Path) != filepath.Join(profile, "cache", "documents") || files[1].Name != "report_final.pdf" || files[2].URL == "" {
-		t.Fatalf("the reply reads %q and names %+v", text, files)
+		t.Fatalf("resolved reply = %q, files = %+v", text, files)
 	}
 	if data, err := os.ReadFile(files[0].Path); err != nil || !bytes.Equal(data, picture(90)) {
-		t.Errorf("the chart holds %d bytes, %v", len(data), err)
+		t.Errorf("chart bytes len=%d, err=%v", len(data), err)
 	}
-	// A file of the folder the sandbox shares with this computer is sent from where it is here
+	// Files inside the shared mount resolve directly to their host paths.
 	plot := put(shared, "plots/plot.png", picture(70))
 	if text := g.fetched(g.ctx, cfg, session, "MEDIA:/workspace/plots/plot.png"); text != "MEDIA:\""+plot+"\"" {
-		t.Errorf("a file of the shared folder reads %q", text)
+		t.Errorf("shared mount file = %q", text)
 	}
-	// What a system or a home keeps for itself is never read out, nor is what a link leads there, what the sandbox was handed of the
-	// profile, a path that is not whole, or a file that is not there
+	// Block system directories, home key folders, symlinks to blocked paths, profile secrets, relative paths, and missing files.
 	for named, why := range map[string]string{"/etc/passwd": "files kept there are not sent to chats.", "~/.ssh/id_ed25519": "files kept there are not sent to chats.",
 		"/home/agent/out/users.txt": "files kept there are not sent to chats.", "/root/.icebath/auth.json": "files kept there are not sent to chats.",
 		"out/chart.png": "files sent to a chat need an absolute path.", "/home/agent/out/none.png": "there is no such file.",
@@ -484,14 +478,14 @@ func TestFilesOfASandboxAreSentToChats(t *testing.T) {
 			t.Errorf("%s gave %q", named, got)
 		}
 	}
-	// A reply still being written says nothing of the files it names, as they are had only once it is whole
+	// Draft previews strip MEDIA: tags without fetching sandbox files.
 	if shown := g.draft(cfg, "Chart: MEDIA:/home/agent/out/chart.png\n\n\n[[audio_as_voice]]\nDone."); shown != "Chart: \n\nDone." {
-		t.Errorf("a reply being written reads %q", shown)
+		t.Errorf("sandbox draft = %q", shown)
 	}
 	if shown := g.draft(base, "Chart: MEDIA:/home/agent/out/chart.png"); !strings.Contains(shown, "there is no such file") {
-		t.Errorf("where commands run here a missing file reads %q", shown)
+		t.Errorf("local missing-file draft = %q", shown)
 	}
-	// What a feature of the agent's writes into a chat names files as the agent's commands see them too
+	// Gateway.Say and Gateway.SayFrom resolve sandbox paths for media directives.
 	if err := base.Set(terminalconfig.Backend, "box"); err != nil {
 		t.Fatal(err)
 	}
@@ -501,23 +495,23 @@ func TestFilesOfASandboxAreSentToChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := said.sent(); len(got) != 1 || !strings.HasPrefix(got[0], "image img_1.png  64 ") || !slices.Equal(said.posted, []string{"u1 Kept:", "u1 "}) {
-		t.Errorf("a feature of the agent's sent %q after %q", got, said.posted)
+		t.Errorf("Say sent %q after %q", got, said.posted)
 	}
-	// One a session wrote names the files of the sandbox the session's commands run in as well
+	// SayFrom also resolves session-specific sandbox paths.
 	if _, err := g.SayFrom(g.ctx, "default", "testapp", Chat{ID: "u1", Kind: Direct}, session, "MEDIA:/home/agent/out/chart.png"); err != nil {
 		t.Fatal(err)
 	}
 	if got := said.sent(); len(got) != 1 || !strings.HasPrefix(got[0], "image img_") || !strings.Contains(got[0], ".png  90 ") {
-		t.Errorf("a session's tool sent %q", got)
+		t.Errorf("SayFrom sent %q", got)
 	}
 	if err := base.Set(terminalconfig.Backend, "local"); err != nil {
 		t.Fatal(err)
 	}
-	// Where commands run on this computer a reply is left as it is
+	// Local terminal mode leaves paths untouched.
 	if same := g.fetched(g.ctx, base, session, "MEDIA:/home/agent/out/chart.png"); same != "MEDIA:/home/agent/out/chart.png" {
-		t.Errorf("a reply of this computer became %q", same)
+		t.Errorf("local mode rewrote reply to %q", same)
 	}
-	// Folders nothing is sent from, whatever the home of the sandbox is
+	// Verify terminal.Withheld rules across sandbox home and profile paths.
 	for _, c := range []struct {
 		path, home, profile string
 		denied              bool

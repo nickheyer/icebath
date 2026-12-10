@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the report of the installation says of the bots: which profiles are bots and how their messages stand at every depth, each bot
-// with its title and what waits for it in the full one, and the bots the peers of the profile tell of in the deep one
+// Reports registered bot profiles, pending messages, and peer bots for /status.
 type report struct {
 	store *mail.Store
 	bots  *roster.Roster
@@ -49,7 +48,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Chats, Rows: rows}}
 }
 
-// How the messages of the bots stand: on the way, being answered, and those that ended not knowing what came of them in the last day
+// Summarizes queued, active, and recent ambiguous bot messages.
 func (r report) messages(ctx context.Context) status.Row {
 	going, err := r.store.List(ctx, mail.Filter{Statuses: []string{mail.Queued, mail.Running, mail.Ambiguous}, Limit: 500})
 	if err != nil {
@@ -66,7 +65,7 @@ func (r report) messages(ctx context.Context) status.Row {
 		parts = append(parts, strs.Number(float64(n))+" waiting")
 	}
 	if n := counts[mail.Running]; n > 0 {
-		parts = append(parts, strs.Number(float64(n))+" being answered")
+		parts = append(parts, strs.Number(float64(n))+" answering")
 	}
 	row := status.Row{Label: "Bot messages", Value: "None pending", Mark: status.Plain}
 	if len(parts) > 0 {
@@ -74,13 +73,13 @@ func (r report) messages(ctx context.Context) status.Row {
 	}
 	if n := counts[mail.Ambiguous]; n > 0 {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, strs.Count(n, "message")+" from the last day with an unknown outcome. /bots messages "+
-			"lists them.")
+		row.Notes = append(row.Notes, strs.Count(n, "message")+" from the last day with an unknown outcome. Run /bots messages "+
+			"to list them.")
 	}
 	return row
 }
 
-// One bot of this icebath: its title, its teammate rules, and what waits for it
+// Builds the status row for a single local bot.
 func (r report) bot(ctx context.Context, bot roster.Bot) status.Row {
 	parts := []string{bot.Name}
 	if !bot.Teammate {
@@ -100,14 +99,14 @@ func (r report) bot(ctx context.Context, bot roster.Bot) status.Row {
 		}
 		if !standing.Paused.IsZero() {
 			row.Mark = status.Warn
-			parts = append(parts, "loop guard holds until "+standing.Paused.Local().Format("15:04"))
+			parts = append(parts, "loop guard pauses until "+standing.Paused.Local().Format("15:04"))
 		}
 	}
 	row.Value = strings.Join(parts, ", ")
 	return row
 }
 
-// The bots the peers of the profile tell of, and the peers whose bots could not be read
+// Builds the status row for remote peer bots and unreachable peers.
 func (r report) abroad(ctx context.Context, ask status.Ask) status.Row {
 	abroad, unreached := r.bots.Abroad(ctx, ask.Config)
 	row := status.Row{Label: "Remote bots", Value: strs.Count(len(abroad), "bot"), Mark: status.Good}

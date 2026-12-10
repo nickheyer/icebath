@@ -22,16 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Port SMTP is encrypted on from the start
+// Standard SMTPS port using implicit TLS.
 const smtpsPort = 465
 
-// Most challenges of the server one way of signing in answers
+// Maximum SASL challenge round-trips during SMTP authentication.
 const maxChallenges = 5
 
-// Opens a connection to the server mail is sent through and signs in. It is encrypted as the security says, from the start or once
-// connected, and by the port for Automatic: from the start on the port that is and once connected on any other, where a server that
-// can't encrypt is sent no password unless it is this computer. A connection that fails is tried once more over IPv4 alone, for a
-// network whose IPv6 leads nowhere
+// dial connects to the SMTP server (retrying IPv4 on dual-stack failure), negotiates TLS/STARTTLS, and authenticates.
 func (m *mailbox) dial(ctx context.Context) (*smtp.Client, error) {
 	cfg := m.link.Config
 	host := strings.TrimSpace(cfg.GetString(emailconfig.SMTPHost))
@@ -54,7 +51,7 @@ func (m *mailbox) dial(ctx context.Context) (*smtp.Client, error) {
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("The mail server %s can't be reached: %w. Check Outgoing server, its port and its encryption in "+
+		return nil, fmt.Errorf("Could not reach mail server %s: %w. Check Outgoing server, Outgoing port, and Outgoing encryption in "+
 			"/settings email.", host, err)
 	}
 	conn.SetDeadline(time.Now().Add(sendLimit))
@@ -69,18 +66,18 @@ func (m *mailbox) dial(ctx context.Context) (*smtp.Client, error) {
 	case starts:
 		if err := client.StartTLS(secure); err != nil {
 			client.Close()
-			return nil, fmt.Errorf("The mail server %s would not encrypt the connection: %w.", host, err)
+			return nil, fmt.Errorf("Mail server %s failed TLS negotiation: %w.", host, err)
 		}
 	case security == emailconfig.StartTLS || !local(host):
 		client.Close()
-		return nil, fmt.Errorf("The mail server %s does not offer encryption on port %d, so the password was not sent. Use port 465 or 587, "+
-			"or set Outgoing encryption in /settings email.", host, port)
+		return nil, fmt.Errorf("Mail server %s does not support encryption on port %d, so the password was not sent. Use port 465 or 587, "+
+			"or change Outgoing encryption in /settings email.", host, port)
 	}
 	if signs, _ := client.Extension("AUTH"); signs {
 		if err := signIn(client, m.address, m.password); err != nil {
 			client.Close()
 			if refused, ok := errors.AsType[*textproto.Error](err); ok {
-				return nil, fmt.Errorf("The mail server %s rejected the password for %s: %s. Set Password in /settings email to the "+
+				return nil, fmt.Errorf("Mail server %s rejected the password for %s: %s. Set Password in /settings email to the "+
 					"correct password or an app password.", host, m.address, strings.TrimSpace(refused.Msg))
 			}
 			return nil, err
@@ -89,7 +86,7 @@ func (m *mailbox) dial(ctx context.Context) (*smtp.Client, error) {
 	return client, nil
 }
 
-// Signs in to the server mail is sent through and signs off again, which says whether it takes the password
+// probe verifies SMTP connectivity and credentials.
 func (m *mailbox) probe(ctx context.Context) error {
 	client, err := m.dial(ctx)
 	if err != nil {
@@ -99,7 +96,7 @@ func (m *mailbox) probe(ctx context.Context) error {
 	return client.Quit()
 }
 
-// Hands a mail to the server mail is sent through
+// deliver sends an RFC 5322 email via SMTP.
 func (m *mailbox) deliver(ctx context.Context, to string, message []byte) error {
 	client, err := m.dial(ctx)
 	if err != nil {
@@ -110,8 +107,8 @@ func (m *mailbox) deliver(ctx context.Context, to string, message []byte) error 
 		return err
 	}
 	if err := client.Rcpt(to); err != nil {
-		// A server that will not take mail for the address never will
-		return gateway.Refuse(fmt.Errorf("The mail server would not take mail for %s: %w.", to, err))
+		// Treat permanent recipient rejection as a non-retryable refusal.
+		return gateway.Refuse(fmt.Errorf("Mail server rejected recipient %s: %w.", to, err))
 	}
 	body, err := client.Data()
 	if err != nil {
@@ -126,7 +123,7 @@ func (m *mailbox) deliver(ctx context.Context, to string, message []byte) error 
 	return client.Quit()
 }
 
-// Signs in with the first of CRAM-MD5, PLAIN and LOGIN the server offers that takes the password, the next tried when one is refused
+// signIn authenticates using the first supported SASL mechanism (CRAM-MD5, PLAIN, or LOGIN) accepted by the server.
 func signIn(client *smtp.Client, user, password string) error {
 	_, offered := client.Extension("AUTH")
 	ways := strings.Fields(strings.ToUpper(offered))
@@ -143,12 +140,12 @@ func signIn(client *smtp.Client, user, password string) error {
 		return err
 	}
 	if refused == nil {
-		return fmt.Errorf("it does not offer a sign-in method that icebath supports, only %s", offered)
+		return fmt.Errorf("server does not offer a supported SMTP auth method (offered: %s)", offered)
 	}
 	return refused
 }
 
-// One exchange that signs in the way given, each challenge of the server answered until it decides: a *textproto.Error where it refuses
+// exchange runs one SASL AUTH mechanism exchange, answering server challenges up to maxChallenges.
 func exchange(text *textproto.Conn, way, user, password string) error {
 	line := "AUTH " + way
 	if way == "PLAIN" {
@@ -159,7 +156,7 @@ func exchange(text *textproto.Conn, way, user, password string) error {
 		challenge, bad := base64.StdEncoding.DecodeString(strings.TrimSpace(said))
 		if bad != nil || challenges >= maxChallenges {
 			ask(text, "*")
-			return &textproto.Error{Code: 501, Msg: "the server asked what makes no sense"}
+			return &textproto.Error{Code: 501, Msg: "invalid SMTP AUTH challenge"}
 		}
 		var answer string
 		switch way {
@@ -186,7 +183,7 @@ func exchange(text *textproto.Conn, way, user, password string) error {
 	return &textproto.Error{Code: code, Msg: said}
 }
 
-// Sends the server one line and reads its answer, whatever its code
+// ask sends one SMTP command line and returns the response code and message.
 func ask(text *textproto.Conn, line string) (int, string, error) {
 	id, err := text.Cmd("%s", line)
 	if err != nil {

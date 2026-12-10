@@ -15,8 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// messagesClient returns a client of the Messages wire on a route of a kind of its own at a loopback address nothing is sent to, with the
-// settings of a fresh profile that caches no prompt, so the bodies carry no cache markers
+// messagesClient returns a test Anthropic Messages client with prompt caching disabled.
 func messagesClient(t *testing.T, spec provider.Spec) *client {
 	t.Helper()
 	dir := t.TempDir()
@@ -42,7 +41,7 @@ func messagesClient(t *testing.T, spec provider.Spec) *client {
 	return &client{r: r, route: route}
 }
 
-// bodyOf returns the body the client builds for the request from the facts, with no lesson of a models host
+// bodyOf builds a request body using explicit facts.
 func (c *client) bodyOf(t *testing.T, request *provider.Request, facts provider.Facts) map[string]any {
 	t.Helper()
 	known := transport.Know(t.Context(), nil, c.r.config, c.route, request.Model)
@@ -50,12 +49,12 @@ func (c *client) bodyOf(t *testing.T, request *provider.Request, facts provider.
 	known.Facts.ID = request.Model
 	p, err := c.prepare(t.Context(), request, known)
 	if err != nil {
-		t.Fatalf("the request could not be built: %v", err)
+		t.Fatalf("failed to build request: %v", err)
 	}
 	return p.body
 }
 
-// sameJSON fails the test when the value, written as JSON, is not the JSON wanted, both compared as decoded data
+// sameJSON compares value against the expected JSON string.
 func sameJSON(t *testing.T, what string, value any, want string) {
 	t.Helper()
 	data, err := json.Marshal(value)
@@ -67,19 +66,19 @@ func sameJSON(t *testing.T, what string, value any, want string) {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(want), &expected); err != nil {
-		t.Fatalf("the wanted %s is no JSON: %v", what, err)
+		t.Fatalf("invalid expected JSON for %s: %v", what, err)
 	}
 	if !reflect.DeepEqual(got, expected) {
-		t.Errorf("the %s is\n%s\nwant\n%s", what, data, want)
+		t.Errorf("%s mismatch:\n%s\nwant\n%s", what, data, want)
 	}
 }
 
-// lookup is one tool in the form provider.Request takes
+// lookup is a sample tool definition.
 var lookup = []map[string]any{{"type": "function", "function": map[string]any{"name": "lookup", "description": "Looks a word up",
 	"parameters": map[string]any{"type": "object", "properties": map[string]any{"word": map[string]any{"type": "string"}},
 		"required": []any{"word"}}}}}
 
-// toolHistory is a conversation that called a tool and ends with its result
+// toolHistory returns a conversation containing a tool call and result.
 func toolHistory() []*sessionsv1.Message {
 	return []*sessionsv1.Message{
 		{Role: sessionsv1.Role_ROLE_SYSTEM, Text: "Answer briefly."},
@@ -90,7 +89,7 @@ func toolHistory() []*sessionsv1.Message {
 	}
 }
 
-// The tool history as blocks, which the API takes with tools
+// historyBlocks is the expected block-encoded tool history.
 const historyBlocks = `[
 	{"role": "user", "content": "Define ice."},
 	{"role": "assistant", "content": [{"type": "text", "text": "Looking it up."},
@@ -98,7 +97,7 @@ const historyBlocks = `[
 	{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "Frozen water."}]}
 ]`
 
-// The tool history as text, upstream tool_history_for_request's form, with the empty user message after it
+// historyText is the expected text-encoded tool history with a trailing empty user turn.
 const historyText = `[
 	{"role": "user", "content": "Define ice."},
 	{"role": "assistant", "content": [{"type": "text", "text": "Looking it up.\n[Tool calls:\n  lookup({\"word\":\"ice\"})\n]"},
@@ -106,8 +105,7 @@ const historyText = `[
 	{"role": "user", "content": "(empty message)"}
 ]`
 
-// TestNoneKeepsTheToolsAndTheirHistory checks that a request that chooses none sends the API's none choice with its tools, so its tool
-// history goes as blocks the API takes, where dropping the tools left tool_use and tool_result blocks in a request without tools.
+// TestNoneKeepsTheToolsAndTheirHistory verifies that tool_choice="none" keeps tools and block-encoded tool history.
 func TestNoneKeepsTheToolsAndTheirHistory(t *testing.T) {
 	c := messagesClient(t, provider.Spec{Name: "kind-a"})
 	for _, given := range []any{"none", map[string]any{"type": "none"}} {
@@ -117,14 +115,12 @@ func TestNoneKeepsTheToolsAndTheirHistory(t *testing.T) {
 		sameJSON(t, "messages", body["messages"], historyBlocks)
 		sameJSON(t, "system", body["system"], `"Answer briefly."`)
 		if tools, _ := body["tools"].([]any); len(tools) != 1 || tools[0].(map[string]any)["name"] != "lookup" {
-			t.Errorf("the tools sent are %v", body["tools"])
+			t.Errorf("unexpected tools: %v", body["tools"])
 		}
 	}
 }
 
-// TestNoneWhereTheEndpointRefusedItGoesWithoutTools checks that once a refusal taught that the endpoint changes or drops the none choice, a
-// request that chooses none goes without tools and without a tool choice, its tool history as text, as upstream sends it; and that a
-// lesson that lets none through leaves the none choice with its tools.
+// TestNoneWhereTheEndpointRefusedItGoesWithoutTools verifies that once "none" is refused, tools and tool_choice are omitted and tool history becomes text.
 func TestNoneWhereTheEndpointRefusedItGoesWithoutTools(t *testing.T) {
 	c := messagesClient(t, provider.Spec{Name: "kind-a"})
 	request := &provider.Request{Model: "model-a", Messages: toolHistory(), Tools: lookup, Extra: map[string]any{"tool_choice": "none"}}
@@ -134,10 +130,10 @@ func TestNoneWhereTheEndpointRefusedItGoesWithoutTools(t *testing.T) {
 		facts.Refuse(lesson[0], lesson[1])
 		body := c.bodyOf(t, request, facts)
 		if _, sent := body["tools"]; sent {
-			t.Errorf("with the lesson %v the tools went: %v", lesson, body["tools"])
+			t.Errorf("lesson %v unexpectedly kept tools: %v", lesson, body["tools"])
 		}
 		if _, sent := body["tool_choice"]; sent {
-			t.Errorf("with the lesson %v the tool choice went: %v", lesson, body["tool_choice"])
+			t.Errorf("lesson %v unexpectedly kept tool_choice: %v", lesson, body["tool_choice"])
 		}
 		sameJSON(t, "messages", body["messages"], historyText)
 	}
@@ -148,8 +144,7 @@ func TestNoneWhereTheEndpointRefusedItGoesWithoutTools(t *testing.T) {
 	sameJSON(t, "messages", body["messages"], historyBlocks)
 }
 
-// TestToollessRequestsSendHistoryAsText checks that a request that sends no tools, because it offers none or because the model takes none,
-// carries its tool history as text and no tool choice, whatever choice its fields ask.
+// TestToollessRequestsSendHistoryAsText verifies that requests without tools encode tool history as text and omit tool_choice.
 func TestToollessRequestsSendHistoryAsText(t *testing.T) {
 	c := messagesClient(t, provider.Spec{Name: "kind-a"})
 	cases := []struct {
@@ -162,7 +157,7 @@ func TestToollessRequestsSendHistoryAsText(t *testing.T) {
 		_, tools := body["tools"]
 		_, chosen := body["tool_choice"]
 		if tools || chosen {
-			t.Errorf("a request without tools sent the tools %v and the tool choice %v", body["tools"], body["tool_choice"])
+			t.Errorf("toolless request unexpectedly sent tools=%v tool_choice=%v", body["tools"], body["tool_choice"])
 		}
 		sameJSON(t, "messages", body["messages"], historyText)
 	}
@@ -173,8 +168,7 @@ func TestToollessRequestsSendHistoryAsText(t *testing.T) {
 		{"role": "assistant", "content": [{"type": "text", "text": "Frozen water."}]}, {"role": "user", "content": "And snow?"}]`)
 }
 
-// TestToolChoicesGoInTheAPIsShape checks each tool choice a request may ask, in the OpenAI shape or the API's own, at the top of its fields
-// or in extra_body, against the tool_choice the request sends with its tools: a forced tool under the alias of a name the kind reserves.
+// TestToolChoicesGoInTheAPIsShape verifies OpenAI and Anthropic tool_choice conversion and reserved tool aliasing.
 func TestToolChoicesGoInTheAPIsShape(t *testing.T) {
 	c := messagesClient(t, provider.Spec{Name: "kind-a", ReservedTools: []string{"lookup"}})
 	for _, check := range []struct {
@@ -197,15 +191,13 @@ func TestToolChoicesGoInTheAPIsShape(t *testing.T) {
 			provider.Facts{})
 		sameJSON(t, "tool choice", body["tool_choice"], check.want)
 		if tools, _ := body["tools"].([]any); len(tools) != 1 || tools[0].(map[string]any)["name"] != "icebath_lookup" {
-			t.Errorf("with the fields %v the tools sent are %v", check.extra, body["tools"])
+			t.Errorf("extra=%v sent unexpected tools: %v", check.extra, body["tools"])
 		}
 		sameJSON(t, "messages", body["messages"], historyBlocks)
 	}
 }
 
-// TestToolHistoryAsTextReadsEveryPart checks the text of tool history as upstream _text_of writes it: each part of a result on a line of
-// its own, a note for a part that holds no text, a call without a name or arguments, and a conversation that does not end in tool history
-// getting no empty user message.
+// TestToolHistoryAsTextReadsEveryPart verifies text serialization for multipart tool results, unnamed calls, and trailing assistant turns.
 func TestToolHistoryAsTextReadsEveryPart(t *testing.T) {
 	given := []map[string]any{
 		{"role": "user", "content": "Show the chart."},
@@ -222,10 +214,10 @@ func TestToolHistoryAsTextReadsEveryPart(t *testing.T) {
 		{"role": "assistant", "content": "Here it is."}
 	]`)
 	if _, kept := given[1]["tool_calls"]; !kept {
-		t.Error("writing the history as text changed the messages given")
+		t.Error("toolless mutated input messages")
 	}
 	plain := []map[string]any{{"role": "user", "content": "Hi."}}
 	if out := toolless(plain); len(out) != 1 || out[0]["content"] != "Hi." {
-		t.Errorf("messages without tool history came back as %v", out)
+		t.Errorf("unexpected output for messages without tool history: %v", out)
 	}
 }

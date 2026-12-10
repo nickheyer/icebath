@@ -12,25 +12,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// The agent as the skills host sees it: what runs sessions, with no skills of its own to bring
+// runner adapts Agent for the skills.Registry interface.
 type runner struct {
 	*Agent
 }
 
 func (runner) Sources(*config.Config) []skills.Source { return nil }
 
-// Sends the text to the model as the user's next message of the session, queued behind a reply in progress. Display is what the user typed,
-// which the session's title and transcript show in place of the text
+// Submit queues text with display as the next user message in session id.
 func (a *Agent) Submit(ctx context.Context, id, text, display string) error {
 	return a.submit(ctx, id, queued{text: text, display: display})
 }
 
-// Queues the message behind a reply in progress, starting its turn when none runs. The user's own lets what the queue held go. What runs
-// nobody types into send waits behind what is held, one a run's command line sends among it, which takes what the run asks of its turn.
-// A message whose turn takes a run's settings keeps no record in the store, so a restart never sends it, or picks its turn up, without
-// them: it is admitted as its turn begins. Any other is admitted as it queues, for the principal, under the request id and behind the
-// member check of a room that its run gives, as a room member's reply has them, and for the run's own sender under a fresh request id
-// otherwise. A member the check refuses is not admitted, and the message's turn ends with the refusal before it begins
+// submit admits and queues a user or programmatic turn message, starting the turn if idle.
 func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -39,10 +33,10 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 	if w := wantsOf(ctx); w != nil && message.wants == nil {
 		message.wants, message.auto = w, true
 	}
-	// A message a command queues for its sender is written by them
+	// Attribute command-queued messages to the caller.
 	by, _ := ctx.Value(sentByKey{}).(sentBy)
 	message.author = cmp.Or(message.author, by.author)
-	// A run nobody watches bounds how long the message's turn waits for a failing provider
+	// Bound retry waits on unwatched programmatic runs.
 	if u := unwatchedOf(ctx); u != nil {
 		message.scope = u.scoped(message.scope)
 	}
@@ -50,7 +44,7 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 		return connect.NewError(connect.CodeInvalidArgument, "Your message is empty. Type something to send.")
 	}
 	message.display = strings.TrimSpace(message.display)
-	// The store is read before the run's lock
+	// Check store readiness before acquiring r.mu.
 	if err := a.blocked(ctx, r); err != nil {
 		return err
 	}

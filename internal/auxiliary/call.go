@@ -25,12 +25,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The fallback reasons explain why a failed call moves to the next route
+// Fallback reason strings explaining why a failed call advances to the next route.
 const (
 	reasonAuth    = "auth error"
 	reasonPayment = "payment error"
-	// reasonBilling is a provider whose every account is out of credit before the call goes out. The call moves on like a rate limit, and
-	// the route is never skipped for the quarantine, as the accounts' status keeps the refusal until credit returns
+	// reasonBilling indicates all accounts on the provider are out of credit; treated like a rate limit without quarantine.
 	reasonBilling    = "out of credit"
 	reasonRateLimit  = "rate limit"
 	reasonModel      = "model incompatible with route"
@@ -41,11 +40,11 @@ const (
 	reasonTimeout    = "request timed out"
 	reasonConnection = "connection error"
 	reasonLongTier   = "long context tier"
-	// reasonStructured is a refusal with no HTTP status that still came with an error body of its own
+	// reasonStructured indicates an error without an HTTP status that included a structured error body.
 	reasonStructured = "structured provider error"
 )
 
-// The fallback reason of each failure reason that another route may cure, whatever else the failure says
+// labels maps retryable provider error reasons to fallback reasons.
 var labels = map[provider.Reason]string{
 	provider.ReasonAuth: reasonAuth, provider.ReasonAuthPermanent: reasonAuth, provider.ReasonBilling: reasonPayment,
 	provider.ReasonRateLimit: reasonRateLimit, provider.ReasonUpstreamRateLimit: reasonRateLimit, provider.ReasonModelNotFound: reasonMissing,
@@ -53,36 +52,35 @@ var labels = map[provider.Reason]string{
 	provider.ReasonServerError: reasonServer, provider.ReasonLongContextTier: reasonLongTier,
 }
 
-// Reasons of a refusal of the request's own shape. Another provider gets the same request, so it helps only once a parameter rung changed
-// the request
+// shapes lists request-shape failure reasons that only benefit from fallback after a parameter rung modified the request.
 var shapes = []provider.Reason{provider.ReasonFormat, provider.ReasonRoleAlternation, provider.ReasonToolMedia,
 	provider.ReasonReasoningMandatory, provider.ReasonGrammar, provider.ReasonImageTooLarge, provider.ReasonImageCorrupt,
 	provider.ReasonEncrypted, provider.ReasonThinkingSignature, provider.ReasonContextOverflow, provider.ReasonPayloadTooLarge,
 	provider.ReasonLongContextBeta}
 
-// shim is the reply that a router sends in place of a completion when its upstream timed out
+// shim is the placeholder text some routers return when an upstream connection times out.
 const shim = "Connect timeout, please try again later."
 
-// reasoningFields lists the request fields that carry reasoning. The call drops them all when a route refuses them
+// reasoningFields lists request extra-body keys associated with reasoning configuration.
 var reasoningFields = []string{"reasoning", "reasoning_effort", "thinking", "thinking_config", "thinkingconfig", "thinking_budget", "thinkingbudget",
 	"enable_thinking", "think", "verbosity"}
 
-// Words of a refused reply format: a grammar server that could not compile the schema, and the format fields of a native Gemini request
+// Markers for rejected response formats from grammar compilers or native Gemini schema fields.
 var (
 	grammarWords = []string{"guided_grammar", "xgrammar", "compile_grammar_error"}
 	schemaFields = []string{"response mime type", "response_schema", "response_json_schema"}
 )
 
-// Words of a refused reply format that speak of what the route's model can do rather than of the schema sent
+// Error substrings indicating an unsupported feature or parameter rather than an invalid JSON schema.
 var capabilityWords = []string{"unavailable", "does not support", "doesn't support", "not supported", "unsupported parameter",
 	"unsupported_parameter", "unknown parameter", "unrecognized request argument", "unrecognized parameter", "extra inputs are not permitted"}
 
-// Words of a refused reasoning value, beside a level outside the set the route takes, such as an effort the model does not have
+// Error substrings indicating a rejected reasoning parameter value.
 var valueWords = []string{"invalid_reasoning_effort", "unsupported value", "invalid value"}
 
 var afford = regexp.MustCompile(`(?i)can only afford\s+[0-9]`)
 
-// timeout is the error for a call that ran out of time. full reports whether the call never sent any output
+// timeout represents a call deadline or stall timeout. full is true if no output arrived before timing out.
 type timeout struct {
 	text string
 	full bool
@@ -90,41 +88,36 @@ type timeout struct {
 
 func (t *timeout) Error() string { return t.text }
 
-// Timeout reports true, so the failures that wait for a later retry count a call stopped for silence among the timeouts
+// Timeout reports true so timeout checks treat stall timeouts the same as deadline timeouts.
 func (t *timeout) Timeout() bool { return true }
 
-// noTools is the error for a call that offers tools on a route where the model has no tool support. Another route may still answer the
-// call, so the call falls back
+// noTools indicates a route's model does not support tool calls when tools were supplied.
 type noTools struct{ text string }
 
 func (e *noTools) Error() string { return e.text }
 
-// toolless returns the refusal for a call that offers tools on the route, where the model has no tool support. The refusal uses the
-// provider label that the user knows
+// toolless constructs a noTools error using the configured provider display label.
 func (c *Client) toolless(route provider.Route) error {
 	label := route.Provider
 	if instance, ok := c.Providers.Instance(c.Config, route.Provider); ok {
 		label = instance.Label()
 	}
-	return &noTools{text: fmt.Sprintf("%s on %s can't call tools, but this call offers the model tools. Pick a model that calls tools "+
+	return &noTools{text: fmt.Sprintf("%s on %s can't call tools, but this call includes tools. Pick a model that supports tools "+
 		"for the job under Helper models in /settings.", route.Model, label)}
 }
 
-// refusesTools reports whether the lessons from the provider refusals say that the route model has no tool support. A client without a
-// host has no lessons
+// refusesTools reports whether learned model facts indicate the route does not support tool calls.
 func (c *Client) refusesTools(route provider.Route) bool {
 	catalog := c.Tasks.catalog()
 	return catalog != nil && catalog.Learned(c.Config, route).Tools == provider.No
 }
 
-// attempt returns the answer from one route, and whether a parameter rung changed the request before the call failed. It retries on the
-// route while a retry can help: after a brief network error, once at a rate limit, and once without each request part that the route
-// refuses. A call that offers tools never goes to a model without tool support, and the transport never sends that call without its tools
+// attempt executes a call on a single route, applying transient retries, parameter downgrades, and tool-support guards.
 func (c *Client) attempt(ctx context.Context, task Task, s settings, next candidate, request Request) (Answer, bool, error) {
 	if next.refused != nil {
 		return Answer{}, false, next.refused
 	}
-	// A route of the session's main provider goes out with the credential the session holds now, never one kept from before a rotation
+	// Refresh credentials on the session's main provider in case a token was rotated.
 	next.route = c.live(next.route)
 	client, err := c.Transports.Client(next.route)
 	if err != nil {
@@ -132,13 +125,12 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	}
 	spec, _ := c.Providers.RouteSpec(next.route)
 	model := next.route.Model
-	// The facts include the lessons that earlier calls learned from the provider refusals
+	// Incorporate previously learned model capabilities and refusals.
 	facts := c.facts(ctx, next.route)
 	if len(request.Tools) > 0 && facts.Tools == provider.No {
 		return Answer{}, false, c.toolless(next.route)
 	}
-	// A transport that learns during the call that the model has no tool support sends the call again without the tools, so the call
-	// compares the lesson before and after the answer
+	// Track whether tools were already known unsupported so we can detect if the transport strips them mid-call.
 	refused := len(request.Tools) > 0 && c.refusesTools(next.route)
 	fields := provider.ReasoningFieldsOf(next.route.Mode)
 	call := &provider.Request{
@@ -160,13 +152,13 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 		call.Extra = map[string]any{}
 	}
 	maps.Copy(call.Extra, request.Extra)
-	// The call asks for the tier from the task Speed setting when the route model has that tier and no call field sets a tier
+	// Apply the configured speed tier unless the request already specifies a tier field.
 	if !provider.NamesTier(call.Extra) {
 		if tier, err := provider.Tier(s.speed); err == nil && provider.StaticTier(tier) {
 			maps.Copy(call.Extra, provider.TierFields(facts, next.route.Mode, tier))
 		}
 	}
-	// A task without an effort setting thinks like the profile model: the effort for that model by name, otherwise the profile effort
+	// Fall back to the profile or model reasoning effort when neither task nor request specifies one.
 	if call.Reasoning.Effort == "" && request.Reasoning == nil && !HasReasoning(call.Extra) {
 		if effort, ok := c.Providers.EffortOf(c.Config, model); ok {
 			call.Reasoning.Effort = effort
@@ -178,21 +170,21 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	if call.Format != nil && (slices.Contains(spec.UnsupportedResponseFormats, "json_schema") || facts.Structured == provider.No) {
 		call.Format = nil
 	}
-	// The call leaves out reasoning that the provider refused for the model
+	// Strip reasoning fields if learned facts mark them unsupported.
 	if !facts.Sends(fields.Switch) {
 		call.Reasoning.Effort = ""
 		for _, field := range reasoningFields {
 			delete(call.Extra, field)
 		}
 	}
-	// A route without structured output gets the shape in words
+	// Append schema instructions to the prompt when native structured output is unavailable.
 	if request.Format != nil && call.Format == nil {
 		call.Messages = instructed(request.Messages, request.Format)
 	}
 	if call.Reasoning.Effort == "none" && !facts.TurnsOff(fields) {
 		call.Reasoning.Effort = "low"
 	}
-	// The caller's own time wins over the task's, floor and all
+	// Request-level timeout overrides task timeout and floor.
 	window := request.Timeout
 	if window <= 0 {
 		window = s.timeout
@@ -205,7 +197,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 		done[rung] = true
 		return first
 	}
-	// A parameter rung changed the request, so a later failure of it is judged as one the change did not cure
+	// spent reports whether a parameter rung altered the request before failure.
 	spent := func() bool {
 		return done["temperature"] || done["format"] || done["floor"] || done["reasoning"] || done["max"]
 	}
@@ -228,8 +220,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			if response.Usage != nil {
 				out.Usage = *response.Usage
 			}
-			// A reply with tool calls is a step toward the answer, so only a reply without them must fit the schema. A raw answer is the
-			// caller's to read
+			// Skip schema validation on intermediate tool-call turns and on raw responses.
 			if err == nil && request.Format != nil && !request.Raw && len(out.Calls) == 0 {
 				out, err = c.shaped(ctx, task, client, call, request, response, out, window, stall)
 			}
@@ -240,8 +231,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 		}
 		failure, _ := errors.AsType[*provider.APIError](err)
 		text := strings.ToLower(err.Error())
-		// The kind retries a refusal on its own schedule, for example an overload that the kind reports. Otherwise the call waits out a rate
-		// limit once and briefly
+		// Use provider-specific retry schedules when specified; otherwise wait briefly once on a same-key rate limit.
 		var retry provider.Retry
 		if failure != nil {
 			retry = spec.Retry(next.route, facts, failure, scheduled+1, min(cmp.Or(failure.RetryAfter, brief()), 4*time.Second), 1)
@@ -265,7 +255,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			}
 			call.MaxTokens = limit
 		case !retry.Own && sameKey(failure) && once("rate"):
-			// A limit that lifts later sends the call to the next route at once
+			// Fall back immediately when Retry-After exceeds 5 seconds.
 			if failure.RetryAfter > 5*time.Second {
 				return Answer{}, spent(), err
 			}
@@ -292,7 +282,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			for _, field := range reasoningFields {
 				delete(call.Extra, field)
 			}
-			// A refused reasoning field applies to every later call, and a refused value applies only to this call
+			// Persist dropped reasoning fields across calls, but treat rejected values as single-call failures.
 			if !valueRefused(text) {
 				c.learn(next.route, func(learned *provider.Facts) { learned.Refuse(fields.Switch, provider.RemedyDrop) })
 			}
@@ -304,14 +294,13 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	}
 }
 
-// answer returns the reply text without thinking blocks. When the reply has no text and no tool calls, answer returns the reasoning
-// instead, but a raw answer keeps the text alone
+// answer extracts response text, falling back to reasoning text when raw is false and there is no text or tool calls.
 func answer(task Task, response *provider.Response, raw bool) (string, error) {
 	message := response.Message
 	text := strings.TrimSpace(message.GetText())
 	if text == shim && len(message.GetToolCalls()) == 0 {
-		return "", &provider.APIError{Kind: provider.ErrEmptyResponse, Message: fmt.Sprintf("A router in front of the provider gave up waiting "+
-			"for the helper job %s and sent a stand-in instead of an answer.", cmp.Or(task.Title, task.Name)), Own: true}
+		return "", &provider.APIError{Kind: provider.ErrEmptyResponse, Message: fmt.Sprintf("A router in front of the provider timed out "+
+			"waiting for helper job %s and returned a placeholder response.", cmp.Or(task.Title, task.Name)), Own: true}
 	}
 	if raw || text != "" || len(message.GetToolCalls()) > 0 {
 		return text, nil
@@ -319,9 +308,7 @@ func answer(task Task, response *provider.Response, raw bool) (string, error) {
 	return strings.TrimSpace(message.GetReasoning()), nil
 }
 
-// stream streams the reply and stops it when no output arrives within the window, when the reply stalls for the stall time after it
-// started, or at the ceiling. Each stretch a server spends reading the prompt pushes the window and the ceiling back by its length and
-// counts as progress, so a long prompt read on a server of this computer is never stopped for the time it takes
+// stream executes client.Stream with response, stall, and ceiling timers, extending deadlines while prompt reading is reported.
 func (c *Client) stream(ctx context.Context, client provider.Client, call *provider.Request, window, stall time.Duration, progress func()) (*provider.Response, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -329,7 +316,7 @@ func (c *Client) stream(ctx context.Context, client provider.Client, call *provi
 	ceiling := max(10*time.Minute, 4*window)
 	var mu sync.Mutex
 	started, finished := false, false
-	// When the first output is due, and when the call ends at the latest
+	// Deadlines for first output (due) and overall completion (last).
 	due, last := start.Add(window), start.Add(ceiling)
 	var hard, idle *time.Timer
 	mu.Lock()
@@ -343,7 +330,7 @@ func (c *Client) stream(ctx context.Context, client provider.Client, call *provi
 			hard.Reset(left)
 			return
 		}
-		cancel(&timeout{text: fmt.Sprintf("The helper model was still answering after %s, past its time limit, so it was stopped.",
+		cancel(&timeout{text: fmt.Sprintf("The helper model exceeded its %s time limit and was stopped.",
 			strs.Span(last.Sub(start).Round(time.Second)))})
 	})
 	idle = time.AfterFunc(window, func() {
@@ -357,12 +344,12 @@ func (c *Client) stream(ctx context.Context, client provider.Client, call *provi
 				idle.Reset(left)
 				return
 			}
-			cancel(&timeout{text: fmt.Sprintf("The helper model gave no output within %s.", strs.Span(max(due.Sub(start).Round(time.Second),
+			cancel(&timeout{text: fmt.Sprintf("The helper model produced no output within %s.", strs.Span(max(due.Sub(start).Round(time.Second),
 				time.Second))), full: true})
 			return
 		}
 		elapsed := time.Since(start)
-		cancel(&timeout{text: fmt.Sprintf("The helper model stopped giving output for %s, after %s, so it was stopped.",
+		cancel(&timeout{text: fmt.Sprintf("The helper model stalled for %s after running for %s and was stopped.",
 			strs.Span(max(stall.Round(100*time.Millisecond), 100*time.Millisecond)), strs.Span(max(elapsed.Round(100*time.Millisecond), 100*time.Millisecond)))})
 	})
 	mu.Unlock()
@@ -385,7 +372,7 @@ func (c *Client) stream(ctx context.Context, client provider.Client, call *provi
 		}
 	})
 	response, err := client.Stream(ctx, call, func(event provider.StreamEvent) error {
-		// Only output restarts the stall clock. A wire report about the wait never restarts the clock
+		// Only actual output resets the stall timer; status/keepalive events do not.
 		if !event.Delivers() {
 			return nil
 		}
@@ -405,14 +392,12 @@ func (c *Client) stream(ctx context.Context, client provider.Client, call *provi
 	return response, err
 }
 
-// brief returns the wait for a rate limit when the provider does not state a wait: a second plus up to half a second at random, so the
-// calls from many sessions spread out
+// brief returns a jittered 1-1.5s delay for rate-limit retries without an explicit Retry-After header.
 func brief() time.Duration {
 	return time.Second + time.Duration(rand.Float64()*float64(time.Second/2))
 }
 
-// pause waits out retry n for the call on the route that failed with err. Whoever watches the calls sees the wait line until the call
-// continues
+// pause logs and waits before retrying a call, updating the Waiting callback while sleeping.
 func (c *Client) pause(ctx context.Context, task Task, route provider.Route, retry provider.Retry, attempt int, err error) error {
 	log.Warn().Msgf("Retrying helper call in %ss (attempt %d/%d) task=%s provider=%s model=%s policy=%s error=%s",
 		strconv.FormatFloat(retry.Wait.Seconds(), 'f', -1, 64), attempt, retry.Retries, task.Name, route.Provider, route.Model,
@@ -424,7 +409,7 @@ func (c *Client) pause(ctx context.Context, task Task, route provider.Route, ret
 	return sleep(ctx, retry.Wait)
 }
 
-// sleep waits for the duration and returns the context error when the context ends first
+// sleep waits for d or until ctx is canceled.
 func sleep(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -436,16 +421,13 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// forwards reports whether the route gets the output cap from the caller: a task that asks for it everywhere, a kind that takes it, and
-// the APIs that need one. On other routes the provider cap applies, because a tight cap cuts reasoning models off
+// forwards reports whether MaxTokens should be sent on this route.
 func forwards(task Task, spec provider.Spec, route provider.Route) bool {
 	return task.Capped || spec.ForwardMaxTokens || route.Mode == provider.ModeAnthropicMessages ||
 		strings.Contains(strings.ToLower(route.BaseURL), "/anthropic") || route.Mode == provider.ModeGeminiNative
 }
 
-// transientError reports whether a failure is brief and passes when the same route gets the call again: a timeout of the call, an empty
-// reply, or a refusal the classifier reads as a passing outage that it would send again. A failure no classifier read is judged by its kind
-// and status
+// transientError reports whether err is a temporary failure worth retrying on the same route.
 func transientError(err error) bool {
 	if _, ok := errors.AsType[*timeout](err); ok {
 		return true
@@ -462,9 +444,7 @@ func transientError(err error) bool {
 	return failure.Kind == provider.ErrNetwork || failure.StatusCode == 408 || failure.StatusCode >= 500
 }
 
-// spentTimeout reports a timeout that a critical task does not wait out again on the same route: a stall once the reply began, the
-// ceiling, the transport's own timeout, or a server of this computer silent for the whole time limit. A remote model silent until the limit
-// is asked once more, since its stream may have died at the start
+// spentTimeout reports whether a timeout should skip further retries on the same route for critical tasks.
 func spentTimeout(err error, local bool) bool {
 	if late, ok := errors.AsType[*timeout](err); ok {
 		return !late.full || local
@@ -473,8 +453,7 @@ func spentTimeout(err error, local bool) bool {
 	return ok && failure.Transport == "timeout"
 }
 
-// paymentError reports whether a failure benches the provider for want of credit: the classifier's billing reason or a spent quota window,
-// and for a failure no classifier read, a 402 or a quota kind
+// paymentError reports whether err indicates exhausted credits or quota.
 func paymentError(err error) bool {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	switch {
@@ -486,7 +465,7 @@ func paymentError(err error) bool {
 	return failure.StatusCode == 402 || failure.Kind == provider.ErrQuota
 }
 
-// sameKey reports a rate limit that the same key waits out once and briefly: a limit the verdict sends again, never a spent quota window
+// sameKey reports whether failure is a retryable non-quota rate limit.
 func sameKey(failure *provider.APIError) bool {
 	switch {
 	case failure == nil:
@@ -497,18 +476,15 @@ func sameKey(failure *provider.APIError) bool {
 	return failure.Kind == provider.ErrRateLimit && failure.StatusCode != 402
 }
 
-// standing reports a refusal that no rung changing the request cures: of the content or its data use, of the reasoning effort by the
-// account's own settings, or of a request that was cancelled
+// standing reports whether failure is a policy, reasoning-config, or cancellation error that parameter changes cannot fix.
 func standing(failure *provider.APIError) bool {
 	return failure != nil && (failure.Reason.PolicyRefusal() || failure.Reason == provider.ReasonReasoningConfig ||
 		failure.Reason == provider.ReasonCancelled)
 }
 
-// fallbackReason returns why a failed call should try the next route, as the classifier's verdict and the facts it found say. spent says a
-// parameter rung changed the request before it failed. It returns an empty string when no other route would do better
+// fallbackReason returns the reason to try another route after a failure, or "" if fallback would not help.
 func fallbackReason(err error, spent bool) string {
-	// A provider that is set and can't take the call now is read as the request it would refuse: a limit, a want of credit, or a sign-in
-	// or setup problem
+	// Map local pre-flight credential unavailability to an equivalent fallback reason.
 	if unavailable, ok := errors.AsType[*Unavailable](err); ok {
 		switch unavailable.stop() {
 		case credentials.StopWaiting:
@@ -534,7 +510,7 @@ func fallbackReason(err error, spent bool) string {
 	case !ok:
 		return ""
 	case failure.Fallback != nil && !*failure.Fallback:
-		// A plugin or a hook turned the fallback down
+		// Fallback explicitly disabled by a plugin or hook.
 		return ""
 	case paymentError(failure):
 		return reasonPayment
@@ -552,7 +528,7 @@ func fallbackReason(err error, spent bool) string {
 	if failure.Structured {
 		structured = reasonStructured
 	}
-	// A refusal of the content itself, and a failure the verdict neither sends again nor elsewhere, follow the request to every provider
+	// Content policy errors and non-retryable errors apply across all providers.
 	if failure.Reason == provider.ReasonContentPolicy || !resends(failure) && !failure.FallsBack() {
 		return ""
 	}
@@ -572,7 +548,7 @@ func fallbackReason(err error, spent bool) string {
 	return structured
 }
 
-// kindReason returns the fallback reason of a failure that no classifier gave a reason, read from its kind
+// kindReason maps an unclassified ErrorKind to a fallback reason.
 func kindReason(kind provider.ErrorKind) string {
 	switch kind {
 	case provider.ErrAuth:
@@ -591,12 +567,12 @@ func kindReason(kind provider.ErrorKind) string {
 	return ""
 }
 
-// passing reports a fallback reason that passes with time, for which the calls skip the part of the backend it struck for a while
+// passing reports whether a fallback reason is temporary and warrants short-term route quarantine.
 func passing(why string) bool {
 	return why == reasonRateLimit || why == reasonConnection || why == reasonInvalid || why == reasonServer || why == reasonOverloaded
 }
 
-// resends reports whether the verdict sends the same request again, a request that a compressed context cures counted
+// resends reports whether the error hints suggest retrying the same request (including after context compaction).
 func resends(failure *provider.APIError) bool {
 	switch {
 	case failure.Retry != nil:
@@ -607,20 +583,18 @@ func resends(failure *provider.APIError) bool {
 	return failure.Retryable() || failure.Compressible()
 }
 
-// rejectsParameter reports whether a refusal names a request field that a parameter rung leaves out: the temperature, the reply format,
-// the reasoning or the output cap
+// rejectsParameter reports whether failure indicates an unsupported temperature, format, reasoning, or max-tokens field.
 func rejectsParameter(failure *provider.APIError, text string) bool {
 	return rejected(failure, text, "temperature") || formatRefused(failure, text) || reasoningRequired(failure, text) ||
 		reasoningRefused(failure, text) || capRefused(failure, text)
 }
 
-// rejected reports whether a provider turned down the named request field
+// rejected reports whether an error indicates the given field is not supported.
 func rejected(failure *provider.APIError, text, field string) bool {
 	return failure != nil && strings.Contains(text, field) && contains(transport.UnsupportedParam, text)
 }
 
-// formatRefused reports whether a provider turned down the reply format: a grammar that did not compile, a Gemini format field, or a
-// format field named beside a schema or an unsupported marker
+// formatRefused reports whether the provider rejected the structured output format.
 func formatRefused(failure *provider.APIError, text string) bool {
 	if !bounded(failure) {
 		return false
@@ -630,51 +604,50 @@ func formatRefused(failure *provider.APIError, text string) bool {
 		strings.Contains(text, "unavailable") || contains(transport.UnsupportedParam, text))
 }
 
-// capability reports whether a refusal concerns a capability, which the route refuses again every time, rather than the sent schema
+// capability reports whether the error rejects a route capability rather than the schema itself.
 func capability(text string) bool {
 	return contains(capabilityWords, text) && !strings.Contains(text, "invalid schema")
 }
 
-// capRefused reports whether a provider turned down the output cap: the refusal names a cap field, or names an unsupported parameter in
-// its words or its code
+// capRefused reports whether the provider rejected max_tokens or max_completion_tokens.
 func capRefused(failure *provider.APIError, text string) bool {
 	return strings.Contains(text, "max_tokens") || strings.Contains(text, "max_completion_tokens") || strings.Contains(text, "unsupported_parameter") ||
 		failure != nil && strings.EqualFold(strings.TrimSpace(failure.Code), "unsupported_parameter")
 }
 
-// bounded reports a refusal of the request itself: one with no HTTP status, a 400 or a 422
+// bounded reports whether an APIError is a 400, 422, or unstatused client error.
 func bounded(failure *provider.APIError) bool {
 	return failure != nil && (failure.StatusCode == 0 || failure.StatusCode == 400 || failure.StatusCode == 422)
 }
 
-// ReasoningRequired reports whether the failure says that the model always reasons, or lists the reasoning levels that the model takes
+// ReasoningRequired reports whether err indicates the model requires reasoning to be enabled.
 func ReasoningRequired(err error) bool {
 	failure, _ := errors.AsType[*provider.APIError](err)
 	return err != nil && reasoningRequired(failure, err.Error())
 }
 
-// ReasoningRefused reports whether the failure turns down the request reasoning fields
+// ReasoningRefused reports whether err indicates the provider rejected reasoning request fields.
 func ReasoningRefused(err error) bool {
 	failure, _ := errors.AsType[*provider.APIError](err)
 	return err != nil && reasoningRefused(failure, err.Error())
 }
 
-// reasoningRequired reports whether a provider said that its model always reasons, or listed the reasoning levels that the model takes
+// reasoningRequired reports whether the provider error requires reasoning to be enabled.
 func reasoningRequired(failure *provider.APIError, text string) bool {
 	return bounded(failure) && transport.ReasoningRequiredRefusal(text)
 }
 
-// reasoningRefused reports whether a provider turned down the reasoning fields
+// reasoningRefused reports whether the provider error rejected reasoning fields.
 func reasoningRefused(failure *provider.APIError, text string) bool {
 	return bounded(failure) && transport.ReasoningFieldRefusal(text)
 }
 
-// valueRefused reports whether a refusal concerns the value sent rather than the field that contained it
+// valueRefused reports whether the error rejected the reasoning effort value rather than the field itself.
 func valueRefused(text string) bool {
 	return transport.ReasoningLevelRefusal(text) || contains(valueWords, strings.ToLower(text))
 }
 
-// HasReasoning reports whether the extra fields carry a reasoning field
+// HasReasoning reports whether extra contains any known reasoning field.
 func HasReasoning(extra map[string]any) bool {
 	for _, field := range reasoningFields {
 		if _, ok := extra[field]; ok {
@@ -684,7 +657,7 @@ func HasReasoning(extra map[string]any) bool {
 	return false
 }
 
-// contains reports whether the text has any word from the list
+// contains reports whether text contains any substring from words.
 func contains(words []string, text string) bool {
 	for _, word := range words {
 		if strings.Contains(text, word) {
@@ -694,8 +667,7 @@ func contains(words []string, text string) bool {
 	return false
 }
 
-// dataUse returns the data use limits a call asks of the provider: those its messages carry, then those of each list, sorted and each
-// once. nil for none
+// dataUse merges, sorts, and deduplicates data-use restriction tags from messages and slices.
 func dataUse(messages []*sessionsv1.Message, lists ...[]string) []string {
 	var out []string
 	add := func(uses []string) {

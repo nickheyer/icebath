@@ -22,34 +22,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest one extra's install may take, a source build on a slow machine included
+// Maximum timeout for provisioning a Python extra, including source builds.
 const extraTimeout = 90 * time.Minute
 
-// A Python dependency set a feature installs on request, its requirements and the hash pinned resolution of them for every target
+// Extra defines a named Python dependency set and its hash-pinned lock resolution.
 type Extra struct {
-	// Canonical name, the key of its entry
+	// Canonical name key.
 	Name string `json:"-"`
-	// What a user calls it, what it does and the feature that needs it, which the declaring package gives
+	// User-facing title, description, and owning feature.
 	Title   string   `json:"-"`
 	About   string   `json:"-"`
 	Feature string   `json:"-"`
 	Aliases []string `json:"aliases,omitempty"`
-	// Modules whose presence proves it installed
+	// Module names used to verify installation.
 	Anchors []string `json:"anchors"`
-	// Requirements it is resolved from
+	// Top-level requirement specifiers.
 	Requires []string `json:"requires"`
-	// Package indexes some requirements come from, on the platforms their marker admits
+	// Custom package indexes mapped by package name.
 	Sources map[string]Index `json:"sources,omitempty"`
-	// Programs its source builds call, the package manager's own unless the system's on that platform
+	// Build tools required for source builds on this target.
 	Tools []string `json:"tools,omitempty"`
-	// Why it can't be installed on a target
+	// Target-specific incompatibility reasons.
 	Unsupported map[string]string `json:"unsupported,omitempty"`
-	// Packages each target compiles from source
+	// Packages compiled from source on each target.
 	Build map[string][]string `json:"build,omitempty"`
-	// The resolution: every package with the targets its marker admits and every artifact the lock allows
+	// Resolved packages and build dependencies with pinned hashes.
 	Packages  []Locked `json:"packages"`
 	BuildDeps []Locked `json:"build_requires,omitempty"`
-	// Python minor the resolution is for
+	// Target Python minor version for this resolution.
 	Python string `json:"-"`
 }
 
@@ -58,7 +58,7 @@ type Index struct {
 	Marker string `json:"marker,omitempty"`
 }
 
-// One locked package of a resolution
+// Locked represents a single hash-pinned package in an extra resolution.
 type Locked struct {
 	Name    string       `json:"name"`
 	Version string       `json:"version"`
@@ -73,20 +73,19 @@ type LockedFile struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Document of extras and their resolutions for one Python minor
+// extrasDoc stores embedded or user-updated extra resolutions for a Python minor version.
 type extrasDoc struct {
 	Schema int               `json:"schema"`
 	Python string            `json:"python"`
 	Extras map[string]*Extra `json:"extras"`
 }
 
-// What a user calls a Python set, what it does and the feature that needs it, the heading it is listed under
+// Shown stores user-facing metadata for an extra.
 type Shown struct {
 	Title, About, Feature string
 }
 
-// Extras of a document a declaring package embeds, each with how a user knows it. A document that does not read, or an extra of it with
-// none, is a mistake of the code
+// Extras parses embedded extra resolutions and attaches user-facing metadata, panicking on mismatch.
 func Extras(data []byte, shown map[string]Shown) []Extra {
 	var doc extrasDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
@@ -96,29 +95,27 @@ func Extras(data []byte, shown map[string]Shown) []Extra {
 	for _, name := range slices.Sorted(maps.Keys(doc.Extras)) {
 		words, ok := shown[name]
 		if !ok {
-			panic("packages: extra " + name + " is not said how a user knows it")
+			panic("packages: missing metadata for extra " + name)
 		}
 		e := *doc.Extras[name]
 		e.Name, e.Python, e.Title, e.About, e.Feature = name, doc.Python, words.Title, words.About, words.Feature
 		out = append(out, e)
 	}
 	if len(out) != len(shown) {
-		panic("packages: words are given for an extra the document does not have")
+		panic("packages: metadata provided for unknown extra")
 	}
 	return out
 }
 
-// File of the extras worked out again, for newer packages or for the Python the user pinned, which every profile of this computer shares
-// as it shares their environments
+// extrasPath returns the shared path to extras.json containing user-updated extra resolutions.
 func (h *Packages) extrasPath() string {
 	return filepath.Join(h.stateDir(), "extras.json")
 }
 
-// Documents of extras worked out again, kept until the file changes. Every caller only reads the extras they hold
+// Memoized extras.json contents.
 var keptRelocked kept[extrasDoc]
 
-// Extras worked out again, for newer packages or for the Python the user pinned, over the declared resolutions. The map of the document the
-// caller's own
+// relocked returns cached user-updated extra resolutions from extras.json.
 func (h *Packages) relocked() extrasDoc {
 	path := h.extrasPath()
 	doc, err := keptRelocked.of(path, func() (extrasDoc, error) {
@@ -139,12 +136,12 @@ func (h *Packages) relocked() extrasDoc {
 	return doc
 }
 
-// Every extra by canonical name, the user's resolution over the declared one
+// allExtras merges user-updated extra resolutions over embedded defaults.
 func (h *Packages) allExtras() map[string]*Extra {
 	return h.extrasOver(h.relocked())
 }
 
-// Every extra by canonical name, the resolution of the document given over the declared one
+// extrasOver overlays user extra resolutions onto declared embedded extras.
 func (h *Packages) extrasOver(user extrasDoc) map[string]*Extra {
 	_, declared := h.index()
 	out := map[string]*Extra{}
@@ -159,7 +156,7 @@ func (h *Packages) extrasOver(user extrasDoc) map[string]*Extra {
 	return out
 }
 
-// Canonical extra a name or alias selects, false for a name no feature declares
+// extra looks up an Extra by canonical name or alias.
 func (h *Packages) extra(name string) (*Extra, bool) {
 	key := extraKey(name)
 	all := h.allExtras()
@@ -174,35 +171,35 @@ func (h *Packages) extra(name string) (*Extra, bool) {
 	return nil, false
 }
 
-// Canonical names of every extra, sorted
+// extraNames returns sorted canonical names of all registered extras.
 func (h *Packages) extraNames() []string {
 	return slices.Sorted(maps.Keys(h.allExtras()))
 }
 
-// Refusal of an extra no feature declares
+// unknownExtra returns a user-facing error for an unrecognized extra name.
 func (h *Packages) unknownExtra(name string) *InstallError {
-	return Failure(name, "No icebath feature needs a program with that name.", "Pick a program in /programs.")
+	return Failure(name, "Unknown program or Python set.", "Choose a program in /programs.")
 }
 
-// Python minor and full version the pinned interpreter is
+// pinnedPython returns the minor and full version strings of the pinned Python package.
 func pinnedPython(l *lockfile) (string, string, error) {
 	version, ok := l.version(Python)
 	if !ok {
-		return "", "", errors.New("No version of Python is pinned. Pin one on the page of python in /programs.")
+		return "", "", errors.New("No Python version is pinned. Pin one under python in /programs.")
 	}
 	full, _, _ := strings.Cut(version, "+")
-	// A phone's Python is Termux's build, whose Debian version names the release of Python by its upstream part
+	// On Termux, strip the Debian epoch/revision to get the upstream Python version.
 	if OnAndroid(CurrentTarget()) {
 		full = termuxUpstream(full)
 	}
 	minor, ok := strs.MinorVersion(full)
 	if !ok {
-		return "", "", fmt.Errorf("Python is pinned at %s, which is not a version icebath can use. Pin another on the page of python in /programs.", version)
+		return "", "", fmt.Errorf("pinned Python version %s is invalid; pin another under python in /programs", version)
 	}
 	return minor, full, nil
 }
 
-// Packages of the extra a target installs, each with the wheels serving that target
+// serving filters packages and wheel URLs to those compatible with target and Python version.
 func (e *Extra) serving(packages []Locked, target, short, full string) ([]Locked, error) {
 	env, err := markerEnv(target, short, full)
 	if err != nil {
@@ -229,12 +226,12 @@ func (e *Extra) serving(packages []Locked, target, short, full string) ([]Locked
 	return out, nil
 }
 
-// TOML basic string
+// tomlQuote formats s as a TOML basic string.
 func tomlQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s) + `"`
 }
 
-// Lock document uv installs exactly, each package with only the artifacts serving this target
+// pylock generates a target-specific pylock.toml document for uv.
 func pylock(short string, packages []Locked) []byte {
 	var b strings.Builder
 	b.WriteString("lock-version = \"1.0\"\ncreated-by = \"icebath\"\nrequires-python = " + tomlQuote("=="+short+".*") + "\n")
@@ -263,7 +260,7 @@ func pylock(short string, packages []Locked) []byte {
 	return []byte(b.String())
 }
 
-// Build constraints pinning every build requirement by version and the hashes of its artifacts
+// constraints generates a pip build-constraints file with SHA-256 hashes.
 func constraints(packages []Locked) []byte {
 	var b strings.Builder
 	for _, p := range packages {
@@ -280,7 +277,7 @@ func constraints(packages []Locked) []byte {
 	return []byte(b.String())
 }
 
-// Compiler suites per system, what an extra built from source needs first
+// Compiler install commands shown when a source build requires a missing C/C++ compiler.
 var compilerInstall = []string{
 	"Debian or Ubuntu   sudo apt install build-essential",
 	"Fedora or RHEL     sudo dnf install gcc gcc-c++ make",
@@ -292,7 +289,7 @@ var compilerInstall = []string{
 	"Windows            winget install --id Microsoft.VisualStudio.2022.BuildTools --override \"--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive\"",
 }
 
-// Git per system, the one build tool left to the system outside Windows
+// Git install commands shown on non-Windows systems when git is missing.
 var gitInstall = []string{
 	"Debian or Ubuntu   sudo apt install git",
 	"Fedora or RHEL     sudo dnf install git",
@@ -303,22 +300,21 @@ var gitInstall = []string{
 	"macOS              xcode-select --install",
 }
 
-// Rust per system, what a package built from its Rust source needs besides a C compiler
+// Rust toolchain install commands shown when a Rust-based source build is missing cargo.
 var rustInstall = []string{
 	"Linux or macOS     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh",
 	"Termux             pkg install rust",
 	"Windows            winget install --id Rustlang.Rustup",
 }
 
-// Whether a source build takes a build requirement that compiles Rust, which calls cargo
+// rusty reports whether buildDeps includes a Rust build backend.
 func rusty(buildDeps []Locked) bool {
 	return slices.ContainsFunc(buildDeps, func(p Locked) bool { return p.Name == "maturin" || p.Name == "setuptools-rust" })
 }
 
 func installLines(lines []string) string { return "\n      " + strings.Join(lines, "\n      ") }
 
-// Whether a source build run in the environment can call a C and a C++ compiler: the ones its CC and CXX name or its search path holds, the
-// Visual Studio build tools on Windows and the command line tools on macOS
+// compilerPresent checks whether a C and C++ compiler is available in env or system toolchains.
 func compilerPresent(ctx context.Context, env map[string]string) bool {
 	path := env[pathKey(env)]
 	switch runtime.GOOS {
@@ -342,58 +338,56 @@ func compilerPresent(ctx context.Context, env map[string]string) bool {
 	return has(env["CC"], "cc", "gcc", "clang") && has(env["CXX"], "c++", "g++", "clang++")
 }
 
-// Refuses an extra the target can't carry, or whose source builds need a compiler or git the environment they run in lacks, before anything
-// downloads
+// preflight verifies target support and required compilers, Rust, or git before provisioning an extra.
 func preflight(ctx context.Context, e *Extra, target string, env map[string]string, r Reporter) error {
 	r = reporter(r)
 	if reason, ok := e.Unsupported[target]; ok {
-		return Failure(e.Title, "It can't be installed on this computer: "+reason, "none")
+		return Failure(e.Title, "Unsupported on this system: "+reason, "none")
 	}
 	if builds := slices.Sorted(slices.Values(e.Build[target])); len(builds) > 0 {
 		if !compilerPresent(ctx, env) {
-			return Failure(e.Title, fmt.Sprintf("It compiles %s from source here, and this computer has no C and C++ compiler.", strs.And(builds)),
-				"Install a compiler, then install "+e.Title+" again in /programs. The usual commands:"+installLines(compilerInstall))
+			return Failure(e.Title, fmt.Sprintf("Building %s from source requires a C/C++ compiler, which was not found.", strs.And(builds)),
+				"Install a C/C++ compiler and reinstall "+e.Title+" in /programs:"+installLines(compilerInstall))
 		}
-		r.Line(fmt.Sprintf("%s builds %s from source with this computer's compiler.", e.Title, strs.And(builds)), ToneDim)
+		r.Line(fmt.Sprintf("%s builds %s from source using the system compiler.", e.Title, strs.And(builds)), ToneDim)
 		if rusty(e.BuildDeps) {
 			cargo := Which("cargo", env[pathKey(env)])
 			if cargo == "" {
-				return Failure(e.Title, fmt.Sprintf("It compiles %s from its Rust source here, and this computer has no Rust toolchain on its "+
-					"search path.", strs.And(builds)), "Install Rust and put its cargo on PATH, then install "+e.Title+
-					" again in /programs. The usual commands:"+installLines(rustInstall))
+				return Failure(e.Title, fmt.Sprintf("Building %s from Rust source requires cargo on PATH.", strs.And(builds)),
+					"Install Rust with cargo on PATH and reinstall "+e.Title+" in /programs:"+installLines(rustInstall))
 			}
-			r.Line(fmt.Sprintf("%s builds with the Rust toolchain at %s.", e.Title, cargo), ToneDim)
+			r.Line(fmt.Sprintf("%s builds using Rust at %s.", e.Title, cargo), ToneDim)
 		}
 	}
 	for _, t := range e.Tools {
 		if !(t == Git && runtime.GOOS != "windows") {
-			r.Line(fmt.Sprintf("%s builds with the %s that comes with icebath.", e.Title, t), ToneDim)
+			r.Line(fmt.Sprintf("%s builds using managed %s.", e.Title, t), ToneDim)
 			continue
 		}
 		found := Which(t, env[pathKey(env)])
 		if found == "" {
-			return Failure(e.Title, fmt.Sprintf("It fetches sources with %s while it builds, and this computer has no %s.", t, t),
-				"Install it, then install "+e.Title+" again in /programs. The usual commands:"+installLines(gitInstall))
+			return Failure(e.Title, fmt.Sprintf("Building from source requires %s, which was not found.", t),
+				"Install "+t+" and reinstall "+e.Title+" in /programs:"+installLines(gitInstall))
 		}
-		r.Line(fmt.Sprintf("%s builds with %s.", e.Title, found), ToneDim)
+		r.Line(fmt.Sprintf("%s builds using %s.", e.Title, found), ToneDim)
 	}
 	return nil
 }
 
-// Pinned packages and build requirements of an extra for a target
+// merged returns the target-filtered pylock bytes and build dependencies for e.
 func (h *Packages) merged(e *Extra, target string) ([]byte, []Locked, error) {
 	return mergedWith(h.lock(), e, target)
 }
 
-// Pinned packages and build requirements of an extra for a target under the pins given
+// mergedWith resolves pylock bytes and build dependencies for e under lockfile l.
 func mergedWith(l *lockfile, e *Extra, target string) ([]byte, []Locked, error) {
 	short, full, err := pinnedPython(l)
 	if err != nil {
 		return nil, nil, err
 	}
 	if e.Python != "" && e.Python != short {
-		return nil, nil, Failure(e.Title, fmt.Sprintf("Its packages were worked out for Python %s, but the pinned Python is %s.", e.Python, short),
-			"Pin python again on its page in /programs, which works them out for that version.")
+		return nil, nil, Failure(e.Title, fmt.Sprintf("Resolved for Python %s, but Python %s is pinned.", e.Python, short),
+			"Re-pin python in /programs to re-resolve packages for that version.")
 	}
 	packages, err := e.serving(e.Packages, target, short, full)
 	if err != nil {
@@ -406,7 +400,7 @@ func mergedWith(l *lockfile, e *Extra, target string) ([]byte, []Locked, error) 
 	return pylock(short, packages), buildDeps, nil
 }
 
-// Digests of pins and build constraints a generation records, to know when its pins change
+// pinInputs hashes pylock bytes and build constraints to detect pin changes across generations.
 func pinInputs(pins []byte, buildDeps []Locked) map[string]any {
 	digest := func(data []byte) string {
 		sum := sha256.Sum256(data)
@@ -419,7 +413,7 @@ func pinInputs(pins []byte, buildDeps []Locked) map[string]any {
 	return inputs
 }
 
-// Builds or reuses a generation of root holding exactly the pins, built with exactly the build constraints in the environment given
+// pinnedGeneration creates or reuses a venv generation matching pins and buildDeps.
 func (h *Packages) pinnedGeneration(ctx context.Context, cfg *config.Config, env map[string]string, name, root string, pins []byte, buildDeps []Locked,
 	record map[string]any, tools []string, r Reporter) (string, error) {
 	inputs := pinInputs(pins, buildDeps)
@@ -447,7 +441,7 @@ func (h *Packages) pinnedGeneration(ctx context.Context, cfg *config.Config, env
 	return h.generation(ctx, cfg, name, root, inputs, selection, build, true, "", r)
 }
 
-// Environment over base putting the package manager's build tools on PATH, installed first when they are not
+// buildTools ensures managed build tools are installed and returns an environment with them on PATH.
 func (h *Packages) buildTools(ctx context.Context, cfg *config.Config, base map[string]string, tools []string, r Reporter) (map[string]string, error) {
 	var names []string
 	for _, name := range tools {
@@ -470,8 +464,7 @@ func (h *Packages) buildTools(ctx context.Context, cfg *config.Config, base map[
 	return h.EnvFor(names, base), nil
 }
 
-// Installs a lock document exactly as locked, source builds taking their requirements only from hash checked locked files, which are
-// fetched in the environment
+// installLocked installs pinned pylock.toml dependencies with hash verification using pre-fetched build requirements.
 func (h *Packages) installLocked(ctx context.Context, env httpx.Env, e *pyenv, pins []byte, buildDeps []Locked, r Reporter) error {
 	temporary, err := os.MkdirTemp("", "pm-extra-")
 	if err != nil {
@@ -499,12 +492,11 @@ func (h *Packages) installLocked(ctx context.Context, env httpx.Env, e *pyenv, p
 			if _, err := h.Download(env, []Source{{URL: f.URL, Dest: dest, SHA256: f.SHA256}}).Run(ctx, nil); err != nil {
 				remedy := retryDownloadRemedy
 				if IsDownload(err, HashMismatch) {
-					remedy = "The downloaded file does not match icebath's pin, so nothing was built with it. Check which proxy or mirror sits " +
-						"between this computer and the address, then try again."
+					remedy = "Downloaded file does not match the pinned hash. Check any proxy or mirror configuration and try again."
 				}
-				return Failure(p.Name, fmt.Sprintf("The build requirement %s %s could not be downloaded: %s", p.Name, p.Version, err), remedy)
+				return Failure(p.Name, fmt.Sprintf("Could not download build requirement %s %s: %s", p.Name, p.Version, err), remedy)
 			}
-			reporter(r).Status(fmt.Sprintf("Downloaded the build requirement %s %s", p.Name, p.Version))
+			reporter(r).Status(fmt.Sprintf("Downloaded build requirement %s %s", p.Name, p.Version))
 		}
 	}
 	args := []string{"pip", "install", "--no-config", "--python", e.executable(), "--preview-features", "pylock,build-dependency-hashes", "--requirements",
@@ -522,12 +514,12 @@ func (h *Packages) installLocked(ctx context.Context, env httpx.Env, e *pyenv, p
 	return nil
 }
 
-// Folder of the provisioned extras' environments
+// extrasRoot returns the directory storing provisioned extra environments.
 func (h *Packages) extrasRoot() string {
 	return filepath.Join(h.stateDir(), "extras")
 }
 
-// Provisions an extra in its own environment, the steps told to the user, and returns its interpreter. A feature switched on runs it
+// ProvisionExtra creates or reuses the isolated Python environment for extra name and returns its interpreter path.
 func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name string, r Reporter) (string, error) {
 	e, ok := h.extra(name)
 	if !ok {
@@ -538,8 +530,7 @@ func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name 
 	if err := preflight(ctx, e, target, env, r); err != nil {
 		return "", err
 	}
-	// A phone's Python is the build Termux's repository serves, whose version is pinned once its closure is planned: it installs first, and
-	// the sets are worked out again for it when they were worked out for another, as pinning Python does
+	// On Termux, ensure Python is installed from the repository and reconcile extra resolutions to its version.
 	if OnAndroid(target) {
 		if _, _, _, err := h.toolchain(ctx, cfg, true, true, r); err != nil {
 			return "", err
@@ -549,7 +540,7 @@ func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name 
 			return "", err
 		}
 		if !worked {
-			return "", Failure(e.Title, "Its Python packages could not be worked out for the Python Termux's repository serves.", "")
+			return "", Failure(e.Title, "Could not resolve Python packages for the Termux Python version.", "")
 		}
 	}
 	pins, buildDeps, err := h.merged(e, target)
@@ -567,20 +558,19 @@ func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name 
 	return python, nil
 }
 
-// Install error of a failed provisioning, named as the user knows the extra, with installing it again in place of a generic remedy
+// provisioningFailure rewrites generic install remedies with extra-specific reinstall instructions.
 func provisioningFailure(title string, ie *InstallError) *InstallError {
 	remedy := ie.Remedy
 	switch remedy {
 	case retryDownloadRemedy:
-		remedy = "Check that this computer can reach the address in the error, including through any proxy it uses. Then install " + title +
-			" again in /programs."
+		remedy = "Verify network and proxy access to the URL in the error, then reinstall " + title + " in /programs."
 	case usualRemedy:
-		remedy = "Install " + title + " again in /programs, or choose Check there to see what is wrong."
+		remedy = "Reinstall " + title + " in /programs, or run Check to diagnose."
 	}
 	return &InstallError{Package: title, Cause: ie.Cause, Remedy: remedy, Err: ie.Err, Log: ie.Log}
 }
 
-// Interpreter of a provisioned extra, false when it is unknown or not provisioned
+// ExtraPython returns the interpreter path for a provisioned extra, or false if not provisioned.
 func (h *Packages) ExtraPython(name string) (string, bool) {
 	e, ok := h.extra(name)
 	if !ok {
@@ -590,8 +580,7 @@ func (h *Packages) ExtraPython(name string) (string, bool) {
 	return python, err == nil && found
 }
 
-// Deletes an extra's environment under its install lock, so a build of it in another process finishes first rather than losing its tree
-// midway. The lock file stays for the next build to take
+// RemoveExtra removes a provisioned extra's environment under its install lock, preserving the lock file.
 func (h *Packages) RemoveExtra(ctx context.Context, name string) error {
 	e, ok := h.extra(name)
 	if !ok {
@@ -619,18 +608,17 @@ func (h *Packages) RemoveExtra(ctx context.Context, name string) error {
 	return errors.Join(errs...)
 }
 
-// How one extra stands on this machine
+// ExtraState describes the installation status of an extra on the current system.
 type ExtraState struct {
 	Name, Title, About, Feature string
 	Standing                    Standing
-	// Why it can't be installed on this machine, empty when it can
+	// Incompatibility reason for the current target, empty if supported.
 	Unsupported string
-	// Worked out again for newer packages than this build pins, which putting back the build's undoes
+	// True if re-resolved to newer package versions than the built-in pins.
 	Updated bool
 }
 
-// How every declared extra stands on this machine, read without running anything: the extras worked out again and the pins read once for
-// all of them
+// ExtraStates returns the status of all registered extras without mutating state or running subprocesses.
 func (h *Packages) ExtraStates() ([]ExtraState, error) {
 	target := CurrentTarget()
 	_, declared := h.index()
@@ -640,7 +628,7 @@ func (h *Packages) ExtraStates() ([]ExtraState, error) {
 	var out []ExtraState
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		e := all[name]
-		// The resolution the extra takes, which what its environment must record to stand current is worked out from
+		// Use the active resolution (user override or built-in) to compute expected pin inputs.
 		source := declared[name]
 		if got, ok := user.Extras[name]; ok && user.Python != "" {
 			source = got
@@ -656,8 +644,7 @@ func (h *Packages) ExtraStates() ([]ExtraState, error) {
 	return out, nil
 }
 
-// Where an extra stands: none for this machine, not installed, installed with the pins this build carries or older ones, or recorded with
-// an environment that no longer runs
+// extraStanding determines the Standing of extra e on target.
 func (h *Packages) extraStanding(e *Extra, target string) (Standing, error) {
 	return h.standingOf(e, target, func() (map[string]any, bool) {
 		pins, buildDeps, err := h.merged(e, target)
@@ -668,8 +655,7 @@ func (h *Packages) extraStanding(e *Extra, target string) (Standing, error) {
 	})
 }
 
-// Where an extra stands as extraStanding tells, want giving what its environment must record of its pins to stand current, false when the
-// pins give none
+// standingOf evaluates an extra's Standing against the expected pin inputs returned by want.
 func (h *Packages) standingOf(e *Extra, target string, want func() (map[string]any, bool)) (Standing, error) {
 	if e.Unsupported[target] != "" {
 		return Unsupported, nil
@@ -696,8 +682,7 @@ func (h *Packages) standingOf(e *Extra, target string, want func() (map[string]a
 	return Outdated, nil
 }
 
-// What an extra's environment must record of its pins to stand current, worked out from the resolution it was merged from under the pinned
-// Python: false when the pins give none. Kept for each extra until either moves
+// wantedOf computes and caches expected pin inputs for an extra given the current Python pin.
 func (h *Packages) wantedOf(e, source *Extra, target string, l *lockfile) (map[string]any, bool) {
 	python, _ := l.version(Python)
 	h.wanting.Lock()
@@ -719,7 +704,7 @@ func (h *Packages) wantedOf(e, source *Extra, target string, l *lockfile) (map[s
 	return w.inputs, w.ok
 }
 
-// What an extra's environment must record of its pins, worked out for one Python pin and one resolution of the extra
+// wanted caches expected pin inputs for one Python version and extra resolution.
 type wanted struct {
 	python string
 	source *Extra

@@ -17,9 +17,7 @@ func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns what the profiles' Singularity sandboxes keep on this computer. The images icebath built and its own image cache with
-// Apptainer's downloads are removed with the program. The overlays and other scratch folder entries outside the profile folders are
-// removed with their profile's data, or with every profile's data when several profiles share them.
+// Leftovers returns Singularity overlays (removed with profile data) and built images or caches (removed with the program).
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {

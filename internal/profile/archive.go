@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Stores in a profile's folder that hold credentials, never copied into an export, an archive or a distribution
+// Profile credential stores excluded from exports, archives, and distributions.
 var credentialStores = []string{"auth.json", ".env", "auth/google_oauth.json", ".op.env", "npmrc", ".anthropic_oauth.json", "google_token.json",
 	"google_oauth_pending.json", "google_client_secret.json", "google_chat_user_tokens", "google_chat_user_client_secret.json",
 	"google_chat_user_oauth_pending.json", "google_chat_user_token.json", "google_chat_user_oauth_pending", "slack_tokens.json",
@@ -37,13 +37,13 @@ var credentialStores = []string{"auth.json", ".env", "auth/google_oauth.json", "
 	"cache/op_cache.json", "runtime/photon-sidecar.json",
 	".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud", ".envrc"}
 
-// Copies of a credential store left at the top of a profile
+// Backup copies of credential stores at the profile root.
 var storeCopy = regexp.MustCompile(`^(?:auth\.json\..+|\.env\.bak.*|config\.yaml\.(?:bak-\d{8}t\d{6}z(?:\.\d+)?|bak\.\d+|corrupt\..*|bak-pre-migrate-.*))$`)
 
-// Trees of the package manager at the top of a profile, belonging to this machine alone
+// Host-local runtime directories excluded from profile exports and copies.
 var runtimeTrees = map[string]bool{"installs": true, "tools": true, "cache": true}
 
-// Text files an export masks the secrets of, by suffix
+// File extensions scanned for secret redaction during export.
 var textSuffixes = map[string]bool{".md": true, ".txt": true, ".yaml": true, ".yml": true, ".json": true, ".jsonl": true, ".toml": true, ".ini": true,
 	".cfg": true, ".conf": true, ".py": true, ".sh": true, ".bash": true, ".zsh": true, ".js": true, ".ts": true, ".tsx": true, ".jsx": true,
 	".css": true, ".html": true, ".xml": true, ".csv": true}
@@ -56,7 +56,7 @@ func folded(parts []string) []string {
 	return out
 }
 
-// Whether a path of a profile, by its parts, is a credential store, lies in one, or is a copy of one at the top
+// private reports whether parts points to or inside a credential store or a root credential backup.
 func private(parts []string) bool {
 	parts = folded(parts)
 	if len(parts) == 1 && storeCopy.MatchString(parts[0]) {
@@ -71,18 +71,16 @@ func private(parts []string) bool {
 	return false
 }
 
-// Whether a path below a profile's folder, slash separated, is a credential store, lies in one, or is a copy of one: what no export carries
-// and no copy made without credentials takes
+// credentialStore reports whether rel (slash-separated) is a credential store or backup excluded from exports.
 func credentialStore(rel string) bool {
 	return private(parts(rel)) || buried(parts(rel))
 }
 
-// buriedStores lists the credential stores that an export never includes, at any depth in a profile, not only at its top: sign-ins, keys
-// and account credential folders
+// buriedStores lists credential stores excluded from exports at any depth in a profile.
 var buriedStores = []string{"auth.json", ".env", "bot-desktop", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud",
 	".envrc"}
 
-// buried reports whether a profile path, given as its parts, ends in one of the buriedStores
+// buried reports whether parts ends with any entry in buriedStores.
 func buried(parts []string) bool {
 	for _, store := range buriedStores {
 		storeParts := strings.Split(store, "/")
@@ -93,7 +91,7 @@ func buried(parts []string) bool {
 	return false
 }
 
-// Whether a path of a profile, by its parts, holds a credential store somewhere below it
+// holdsStore reports whether a credential store exists below parts.
 func holdsStore(parts []string) bool {
 	parts = folded(parts)
 	for _, store := range credentialStores {
@@ -105,7 +103,7 @@ func holdsStore(parts []string) bool {
 	return false
 }
 
-// Whether an entry is never copied out of a profile: caches, sockets, temporary files and anything but a file, a folder or a link
+// unexportable reports whether entry should be excluded from profile exports (caches, sockets, temp files, special files).
 func unexportable(entry fs.DirEntry) bool {
 	name := entry.Name()
 	if name == "__pycache__" || strings.HasSuffix(name, ".sock") || strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".pyc") ||
@@ -116,7 +114,7 @@ func unexportable(entry fs.DirEntry) bool {
 	return !(mode.IsRegular() || mode.IsDir() || mode&fs.ModeSymlink != 0)
 }
 
-// Copies a tree, links as links and modes kept, skipping what skip says by the slash separated path below the source
+// copyTree copies src to dst preserving symlinks and permissions, omitting entries for which skip returns true.
 func copyTree(src, dst string, skip func(rel string, entry fs.DirEntry) bool) error {
 	return filepath.WalkDir(src, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -154,18 +152,18 @@ func copyTree(src, dst string, skip func(rel string, entry fs.DirEntry) bool) er
 	})
 }
 
-// Parts of a slash separated path
+// parts splits a slash-separated relative path into components.
 func parts(rel string) []string {
 	return strings.Split(rel, "/")
 }
 
-// Whether an export masks the secrets of the file by its name
+// textFile reports whether name is a text file eligible for secret redaction during export.
 func textFile(name string) bool {
 	lower := strings.ToLower(name)
 	return name == ".cursorrules" || strings.HasSuffix(lower, ".env.example") || strings.HasPrefix(lower, "config.yaml.") || textSuffixes[path.Ext(lower)]
 }
 
-// Names whose values are credentials, by the last part of their key
+// Key names treated as credentials when matching YAML fields.
 var (
 	secretNames    = []string{"api_key", "apikey", "key", "token", "access_token", "refresh_token", "id_token", "secret", "client_secret", "password", "passwd", "authorization", "private_key", "bearer", "jwt"}
 	secretEndings  = []string{"_api_key", "_token", "_secret", "_password", "_key", "_access_key"}
@@ -177,10 +175,9 @@ func secretName(key string) bool {
 	return slices.Contains(secretNames, leaf) || slices.ContainsFunc(secretEndings, func(ending string) bool { return strings.HasSuffix(leaf, ending) })
 }
 
-// Whether the value kept under the key of the settings is a credential: a setting marked secret, or for a key no setting is registered for
-// one named like a credential. An empty value or a reference to a variable never is
+// credential reports whether value under key is a credential (a secret setting or secret-named scalar, excluding empty/null/env-var references).
 func credential(cfg *config.Config, key string, value *yaml.Node) bool {
-	// An alias is what it stands for
+	// Resolve YAML aliases to their underlying node.
 	if value.Kind == yaml.AliasNode && value.Alias != nil {
 		value = value.Alias
 	}
@@ -194,7 +191,7 @@ func credential(cfg *config.Config, key string, value *yaml.Node) bool {
 	return value.Kind != yaml.MappingNode && secretName(leaf)
 }
 
-// Takes every credential out of a mapping of the settings, those below it included, the rest kept in its order
+// stripSecrets removes credential keys recursively from mapping while preserving remaining key order.
 func stripSecrets(cfg *config.Config, mapping *yaml.Node, prefix string) {
 	for i := 0; i+1 < len(mapping.Content); {
 		key, value := mapping.Content[i].Value, mapping.Content[i+1]
@@ -212,7 +209,7 @@ func stripSecrets(cfg *config.Config, mapping *yaml.Node, prefix string) {
 	}
 }
 
-// What an export writes of a file: its config.yaml without credentials, other text files with what looks like a secret masked
+// scrub removes secrets from config.yaml and masks secret patterns in exported text files.
 func scrub(cfg *config.Config, rel string, data []byte) []byte {
 	if !textFile(path.Base(rel)) || !utf8.Valid(data) {
 		return data
@@ -223,12 +220,11 @@ func scrub(cfg *config.Config, rel string, data []byte) []byte {
 			data = stripped
 		}
 	}
-	// The values held for the profile go first, as every text of a profile loses them before its shapes are masked
+	// Redact profile-specific secret values before pattern-based masking.
 	return []byte(redact.File(redact.Filled(cfg.Profile(), string(data)), true))
 }
 
-// Archive of a profile's folder under one top folder named for it, without its credentials, the stores of this machine's package manager or
-// what is never copied, with its text masked of secrets
+// Export writes a .tar.gz archive of profile name without credentials or runtime trees, returning the bytes and suggested filename.
 func (p *Profiles) Export(name string) ([]byte, string, error) {
 	canon, err := Canon(name)
 	if err != nil {
@@ -302,17 +298,16 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 	return buf.Bytes(), canon + "-" + time.Now().Format("20060102-150405") + ".tar.gz", nil
 }
 
-// Path of a member of an archive below the folder it unpacks into, an error for one that would land elsewhere
+// memberPath validates and normalizes an archive entry path, rejecting paths that escape the destination directory.
 func memberPath(name string) (string, error) {
 	cleaned := path.Clean(strings.ReplaceAll(name, `\`, "/"))
 	if path.IsAbs(cleaned) || cleaned == ".." || strings.HasPrefix(cleaned, "../") || filepath.VolumeName(cleaned) != "" {
-		return "", &ValueError{"The archive holds " + name + ", which points outside the archive, so nothing was imported."}
+		return "", &ValueError{"The archive contains " + name + ", which points outside the archive, so nothing was imported."}
 	}
 	return cleaned, nil
 }
 
-// Whether a link in the folder holding the text leads into the root, followed as the system follows it: each .. applying to what the parts
-// before it resolve to
+// leadsInside reports whether symlink target link inside dir stays within root when resolved step by step.
 func leadsInside(dir, link, root string) bool {
 	if filepath.IsAbs(link) || strings.HasPrefix(link, "/") || strings.HasPrefix(link, `\`) || filepath.VolumeName(link) != "" {
 		return false
@@ -330,8 +325,7 @@ func leadsInside(dir, link, root string) bool {
 	return fsx.Within(at, root)
 }
 
-// Permissions an unpacked file gets: no set-id or sticky bits, no write for group and others, execute only where its owner had it, read
-// and write for its owner always
+// safeMode strips set-id/sticky bits and group/other write bits while ensuring owner read/write permissions.
 func safeMode(mode int64) fs.FileMode {
 	m := fs.FileMode(mode) & 0o755
 	if m&0o100 == 0 {
@@ -340,7 +334,7 @@ func safeMode(mode int64) fs.FileMode {
 	return m | 0o600
 }
 
-// Removes what stands where a member goes unless it is a folder
+// clearTarget removes target if it exists and is not a directory.
 func clearTarget(target string) error {
 	if info, err := os.Lstat(target); err == nil && !info.IsDir() {
 		return os.Remove(target)
@@ -348,17 +342,16 @@ func clearTarget(target string) error {
 	return nil
 }
 
-// Refusal of an archive member that would land or lead outside the folder it unpacks into
+// escapes returns an error indicating an archive member points outside the extraction root.
 func escapes(name string) error {
-	return &ValueError{fmt.Sprintf("The archive contains %s, a link that points outside the archive, so nothing was imported.", name)}
+	return &ValueError{fmt.Sprintf("The archive contains %s, a symlink that points outside the archive, so nothing was imported.", name)}
 }
 
-// Unpacks a profile archive into the folder: files, folders and links that stay inside it, every link checked again once all are in, and no
-// more content than the folder's volume has room for. The top folders it holds
+// unpack extracts a .tar.gz profile archive into dest, validating symlink containment and disk space, and returns the top-level directory names.
 func unpack(data []byte, dest string) (map[string]bool, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return nil, &ValueError{"This is not a profile archive, which is a .tar.gz file: " + strs.Sentence(err.Error())}
+		return nil, &ValueError{"This is not a valid profile archive (.tar.gz): " + strs.Sentence(err.Error())}
 	}
 	root, err := filepath.EvalSymlinks(dest)
 	if err != nil {
@@ -367,7 +360,6 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 	space := room(root)
 	tr := tar.NewReader(zr)
 	tops := map[string]bool{}
-	// A link or folder made, the member it came from, the top folder it must stay in and the folder's time to set once its entries are in
 	type made struct {
 		path, name, top string
 		at              time.Time
@@ -379,7 +371,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 			break
 		}
 		if err != nil {
-			return nil, &ValueError{"The profile archive can't be read: " + strs.Sentence(err.Error())}
+			return nil, &ValueError{"Cannot read the profile archive: " + strs.Sentence(err.Error())}
 		}
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			continue
@@ -392,7 +384,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 			continue
 		}
 		target := filepath.Join(root, filepath.FromSlash(rel))
-		// The folder a member goes in, its links resolved, lies in the root before anything is made for it
+		// Verify the resolved parent directory stays inside root before creating anything.
 		if !fsx.Within(fsx.Resolved(filepath.Dir(target)), root) {
 			return nil, escapes(header.Name)
 		}
@@ -413,7 +405,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 		case tar.TypeReg, tar.TypeCont, tar.TypeGNUSparse:
 			if space >= 0 {
 				if header.Size > space {
-					return nil, &ValueError{fmt.Sprintf("%s in the archive does not fit in the space left on this disk.", header.Name)}
+					return nil, &ValueError{fmt.Sprintf("%s in the archive exceeds the available disk space.", header.Name)}
 				}
 				space -= header.Size
 			}
@@ -438,7 +430,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 				return nil, err
 			}
 		case tar.TypeSymlink:
-			// A link stays in the folder of the profile it belongs to, which is all that moves into place
+			// Symlinks must stay within their top-level profile directory.
 			if !leadsInside(filepath.Dir(target), header.Linkname, filepath.Join(root, top)) {
 				return nil, escapes(header.Name)
 			}
@@ -454,7 +446,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 			if err != nil {
 				return nil, escapes(header.Name)
 			}
-			// Linked through every link resolved, so the second name never lands on what lies outside
+			// Resolve symlinks on the hardlink target to ensure it stays inside the profile directory.
 			source := fsx.Resolved(filepath.Join(root, filepath.FromSlash(linked)))
 			if !fsx.Within(source, filepath.Join(root, top)) {
 				return nil, escapes(header.Name)
@@ -464,7 +456,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 				return nil, err
 			}
 			if !info.Mode().IsRegular() {
-				return nil, &ValueError{fmt.Sprintf("%s in the archive is a link to something that is not a file.", header.Name)}
+				return nil, &ValueError{fmt.Sprintf("%s in the archive is a hardlink to a non-file target.", header.Name)}
 			}
 			if have, err := os.Lstat(target); err != nil || !os.SameFile(info, have) {
 				if err := clearTarget(target); err != nil {
@@ -478,10 +470,10 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 				return nil, err
 			}
 		default:
-			return nil, &ValueError{fmt.Sprintf("%s in the archive is not a file, a folder or a link.", header.Name)}
+			return nil, &ValueError{fmt.Sprintf("%s in the archive is not a regular file, directory, or symlink.", header.Name)}
 		}
 	}
-	// A later member can replace a folder a link passes through with a link of its own: every link must still lead inside
+	// Re-check all symlinks after extraction in case later members replaced intermediate directories.
 	var outside error
 	for _, link := range links {
 		text, err := os.Readlink(link.path)
@@ -505,9 +497,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 	return tops, nil
 }
 
-// Makes a profile of an archive holding one top folder, named as asked or for that folder, without the stores of another machine's package
-// manager, its config.yaml and .env kept to their owner. The archive is unpacked beside the profiles and published with one rename, while
-// every other act on profiles of every process waits
+// Import extracts a profile archive into a new profile directory (named by name or the archive root folder) and applies storage permissions.
 func (p *Profiles) Import(data []byte, name string) (string, error) {
 	if err := p.ensure(p.root(), Settled(p.config)); err != nil {
 		return "", err
@@ -532,23 +522,23 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 		inferred = root
 	}
 	if inferred == "" {
-		return "", &ValueError{"icebath can't tell the name of the profile from the archive. Import it again and give it a name."}
+		return "", &ValueError{"Cannot determine the profile name from the archive. Import it again and specify a name."}
 	}
 	if root == "" {
-		return "", &ValueError{"A profile archive must hold exactly one folder at its top."}
+		return "", &ValueError{"A profile archive must contain exactly one top-level directory."}
 	}
 	canon, err := Canon(inferred)
 	if err != nil {
 		return "", err
 	}
 	if canon == Default {
-		return "", &ValueError{fmt.Sprintf("An archive can't be imported as default, the built-in profile in %s. Import it again and give it "+
-			"another name.", p.Dir(Default))}
+		return "", &ValueError{fmt.Sprintf("Cannot import an archive as default, the built-in profile in %s. Specify a "+
+			"different name.", p.Dir(Default))}
 	}
 	dir := p.Dir(canon)
 	extracted := filepath.Join(staging, root)
 	if !fsx.IsDir(extracted) {
-		return "", &ValueError{"The folder at the top of the archive, " + root + ", is missing or is not a folder."}
+		return "", &ValueError{"Top-level archive directory " + root + " is missing or not a directory."}
 	}
 	for tree := range runtimeTrees {
 		if err := os.RemoveAll(filepath.Join(extracted, tree)); err != nil {
@@ -574,13 +564,11 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The folder takes the mode and the owner the settings folder asks, as the folders of every profile do
 	p.secureProfile(filepath.Base(dir))
 	return dir, nil
 }
 
-// Saves a profile's archive where asked, always as a .tar.gz, otherwise under the file name its export gave it in the folder exports go to
-// of icebath's folder on this machine: where it went
+// SaveArchive writes a profile archive to output (normalized to .tar.gz) or to the default export path for file.
 func SaveArchive(data []byte, file, output string) (string, error) {
 	if output == "" {
 		root, _, err := Home()
@@ -599,7 +587,7 @@ func SaveArchive(data []byte, file, output string) (string, error) {
 	return output, fsx.Write(output, data, 0o600)
 }
 
-// Whether the path lies in a git checkout, true when that can't be told
+// inCheckout reports whether dir is inside a git working tree, returning true if the path cannot be resolved.
 func inCheckout(dir string) bool {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -615,13 +603,11 @@ func inCheckout(dir string) bool {
 	}
 }
 
-// Where an export goes when no output is named, under the file name the export gave it: the profile-exports folder of icebath's folder,
-// otherwise of the user's home or the temporary folder when that lies in a git checkout, refused when every one does, or the folder is a
-// link or another user's
+// ExportPath returns the default destination path for file outside any git repository, rejecting symlinks or foreign-owned export directories.
 func ExportPath(root, file string) (string, error) {
-	// The name is the server's to give and never a path
+	// Restrict file to a base name, never a path.
 	if file = filepath.Base(file); file == "." || file == string(filepath.Separator) {
-		return "", &ValueError{"The export has no archive file name. Give a file name."}
+		return "", &ValueError{"The export is missing an archive filename. Specify a filename."}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -636,18 +622,18 @@ func ExportPath(root, file string) (string, error) {
 		}
 	}
 	if dir == "" {
-		return "", &ValueError{"Every folder icebath would export to is inside a git repository, where the archive could be committed by mistake. " +
-			"Give a file outside the repository, such as ~/profile.tar.gz."}
+		return "", &ValueError{"All default export directories are inside a git repository, where archives could be committed by mistake. " +
+			"Specify an output path outside the repository, such as ~/profile.tar.gz."}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return "", &ValueError{fmt.Sprintf("The export folder %s is a link, and icebath does not write an archive through a link. Give a file "+
-			"path.", dir)}
+		return "", &ValueError{fmt.Sprintf("Export directory %s is a symlink, and icebath will not write an archive through a symlink. Specify a "+
+			"file path.", dir)}
 	}
 	if owner, ok := OwnerOf(dir); ok && owner != os.Getuid() {
-		return "", &ValueError{fmt.Sprintf("The export folder %s belongs to another user, so icebath does not write an archive there. Give a "+
+		return "", &ValueError{fmt.Sprintf("Export directory %s belongs to another user, so icebath will not write an archive there. Specify a "+
 			"file path.", dir)}
 	}
 	return filepath.Join(dir, file), nil

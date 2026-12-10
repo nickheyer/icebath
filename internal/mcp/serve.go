@@ -13,16 +13,16 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Tool a server offers its clients
+// ServerTool defines a tool exposed by the built-in MCP server.
 type ServerTool struct {
 	Name        string
 	Description string
 	InputSchema map[string]any
-	// Text of the result. An error comes back to the client as a tool error
+	// Handler executes the tool; returned errors are sent to the client as tool errors.
 	Handler func(ctx context.Context, arguments map[string]any) (string, error)
 }
 
-// MCP server icebath serves: its tools, answered over a stream of newline framed JSON-RPC
+// Server exposes MCP tools over newline-delimited JSON-RPC.
 type Server struct {
 	Name         string
 	Version      string
@@ -30,7 +30,7 @@ type Server struct {
 	Tools        []ServerTool
 }
 
-// Serves the client on the other end of in and out until in ends or ctx is done
+// Serve processes requests from in and writes responses to out until EOF or ctx cancellation.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

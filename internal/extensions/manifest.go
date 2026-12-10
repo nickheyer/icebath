@@ -23,32 +23,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Files an extension's folder is read from: icebath's own manifest, then one of the Agent Plugins format
+// Supported extension manifest filenames (native YAML and Agent Plugins JSON).
 const (
 	ManifestFile = "extension.yaml"
 	portableFile = "plugin.json"
 )
 
-// Forms an extension's code takes
+// Supported extension execution runtimes.
 const (
-	// A program of the extension's folder that speaks the protocol on its standard input and output
+	// Program runs a native executable communicating over stdin/stdout frames.
 	Program = "program"
-	// A WebAssembly module of the extension's folder, run inside icebath with no access but what its grants allow
+	// Wasm runs a WebAssembly module sandboxed inside icebath.
 	Wasm = "wasm"
 )
 
-// Highest format of the manifest this build reads
+// Highest manifest format version supported by this build.
 const manifestFormat = 1
 
-// Memory and longest call a module gets when its limits set none
+// Default module memory limit and per-call timeout when omitted from limits.
 const (
 	defaultMemoryMB    = 256
 	defaultCallSeconds = 120
 )
 
-// What an extension's folder says of it
+// Manifest describes an extension's metadata, runtime, capabilities, settings, and permission grants.
 type Manifest struct {
-	// Format of the manifest, the first when unset
+	// Manifest schema format version (defaults to 1 when unset).
 	Format      int    `yaml:"format"`
 	Name        string `yaml:"name"`
 	Title       string `yaml:"title"`
@@ -58,56 +58,54 @@ type Manifest struct {
 	Homepage    string `yaml:"homepage"`
 	License     string `yaml:"license"`
 	Tags        words  `yaml:"tags"`
-	// Version of icebath it needs at least, empty for any
+	// Minimum required icebath version, or empty if any version is allowed.
 	Icebath string `yaml:"icebath"`
-	// Extensions it works with, by name, which are said but not enforced
+	// Informational list of companion extension names.
 	Works words `yaml:"works"`
-	// Form of its code and what starts it, none for an extension of files alone
+	// Execution runtime and entrypoint arguments, or empty for asset-only extensions.
 	Runtime string `yaml:"runtime"`
 	Entry   words  `yaml:"entry"`
-	// Variables it can't run without, and those it reads when they are set
+	// Required and optional environment variables read by the extension.
 	Needs    []EnvSpec `yaml:"needs"`
 	Optional []EnvSpec `yaml:"optional"`
-	// Settings it declares, kept under extensions.<name>
+	// Extension-specific settings stored under extensions.<name>.
 	Settings []SettingSpec `yaml:"settings"`
-	// Folders of skills, files of color themes, slash commands that send a prompt, and folders of language packs laid out as a profile's
-	// own catalogs, all of its folder
+	// Relative paths to skill directories, theme files, prompt commands, and locale directories.
 	Skills   words           `yaml:"skills"`
 	Styles   words           `yaml:"styles"`
 	Commands []PromptCommand `yaml:"commands"`
 	Locales  words           `yaml:"locales"`
-	// Scheduled jobs it offers to start from among the blueprints of Jobs, a person filling in their slots
+	// Scheduled job blueprints offered by this extension.
 	Jobs []JobSpec `yaml:"jobs"`
-	// MCP servers it ships, by name
+	// Bundled MCP servers keyed by server name.
 	Servers map[string]Server `yaml:"servers"`
 	Grants  Grants            `yaml:"grants"`
 	Limits  Limits            `yaml:"limits"`
-	// What it says it adds, shown before it is installed
+	// Declared tools and hooks displayed before installation.
 	Adds Adds `yaml:"adds"`
-	// Read from a manifest of the Agent Plugins format
+	// True when loaded from an Agent Plugins plugin.json manifest.
 	Portable bool `yaml:"-"`
 }
 
-// Memory a module may use and the longest one call may run
+// Limits configures memory and call timeout caps for extension modules.
 type Limits struct {
 	MemoryMB    int `yaml:"memory_mb"`
 	CallSeconds int `yaml:"call_seconds"`
 }
 
-// Tools and hooks an extension says it adds before its code ran
+// Adds lists tools and hooks declared by an extension manifest.
 type Adds struct {
 	Tools words `yaml:"tools"`
 	Hooks words `yaml:"hooks"`
 }
 
-// One variable an extension reads: its name alone, or with what it is and where to get it
+// EnvSpec describes an environment variable used by an extension.
 type EnvSpec struct {
 	Name   string `yaml:"name"`
 	About  string `yaml:"about"`
 	URL    string `yaml:"url"`
 	Secret *bool  `yaml:"secret"`
-	// Whether no command the agent runs gets the variable and no passthrough list gives it: as the manifest says, otherwise as the kinds
-	// the extension brings say
+	// Overrides whether this variable is withheld from agent shell commands; defaults to the extension's kind privacy.
 	Private *bool `yaml:"private"`
 }
 
@@ -120,7 +118,7 @@ func (e *EnvSpec) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*plain)(e))
 }
 
-// Whether the variable holds a secret: as the manifest says, otherwise as its name says
+// Hidden reports whether this variable stores a secret, using the explicit flag or variable name heuristics.
 func (e EnvSpec) Hidden() bool {
 	if e.Secret != nil {
 		return *e.Secret
@@ -128,26 +126,24 @@ func (e EnvSpec) Hidden() bool {
 	return config.Credential(e.Name)
 }
 
-// One setting an extension declares
+// SettingSpec declares a configurable extension setting.
 type SettingSpec struct {
 	Key   string `yaml:"key"`
 	Title string `yaml:"title"`
 	About string `yaml:"about"`
 	Help  string `yaml:"help"`
-	// toggle, number, decimal, list, duration, secret or text
+	// Value type: toggle, number, decimal, list, duration, secret, or text.
 	Type    string    `yaml:"type"`
 	Default yaml.Node `yaml:"default"`
 	Options []choice  `yaml:"options"`
 	Env     words     `yaml:"env"`
-	// How a list written as one text splits into its items, by a word of config.SplitNames: words, the default, at commas and spaces;
-	// names at commas and new lines; lines, one item for each. Or arguments, as a shell splits a command line
+	// List splitting mode from config.SplitNames: words (default), names, lines, or arguments.
 	Split string `yaml:"split"`
-	// Whether no command the agent runs gets the variables the setting reads and no passthrough list gives them: as the manifest says,
-	// otherwise as the kinds the extension brings say. Those of a secret setting never reach a command
+	// Overrides whether Env variables are withheld from agent shell commands; secret settings are always withheld.
 	Private *bool `yaml:"private"`
 }
 
-// One value a setting may take: the value alone, or with its title and what it means
+// choice defines a selectable option value for a text setting.
 type choice config.Option
 
 func (c *choice) UnmarshalYAML(node *yaml.Node) error {
@@ -167,15 +163,14 @@ func (c *choice) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-// Slash command of an extension of files: the text of its prompt, $ARGUMENTS standing for what follows the command
+// PromptCommand defines a prompt-based slash command where $ARGUMENTS expands to trailing user input.
 type PromptCommand struct {
 	Name   string `yaml:"name"`
 	About  string `yaml:"about"`
 	Prompt string `yaml:"prompt"`
 }
 
-// Blueprint of a scheduled job an extension offers: what a user knows it by, the heading it is listed under, its schedule and prompt with
-// the slots in braces, where it delivers when the user picks nothing else and the skills it loads
+// JobSpec defines a scheduled job template with braced placeholder slots and optional delivery target and skills.
 type JobSpec struct {
 	Name     string     `yaml:"name"`
 	Title    string     `yaml:"title"`
@@ -188,21 +183,20 @@ type JobSpec struct {
 	Skills   words      `yaml:"skills"`
 }
 
-// One value a user fills in a job an extension offers, named in braces in its schedule or prompt
+// SlotSpec defines a user-supplied template slot referenced in braces inside a JobSpec schedule or prompt.
 type SlotSpec struct {
 	Name string `yaml:"name"`
-	// time, enum, text or weekdays, text when not given
-	Kind    string `yaml:"kind"`
-	Label   string `yaml:"label"`
-	Default string `yaml:"default"`
-	Help    string `yaml:"help"`
-	Options words  `yaml:"options"`
-	// It may be left empty, and only its options are taken
-	Optional bool `yaml:"optional"`
-	Strict   bool `yaml:"strict"`
+	// Slot type: time, enum, text (default), or weekdays.
+	Kind     string `yaml:"kind"`
+	Label    string `yaml:"label"`
+	Default  string `yaml:"default"`
+	Help     string `yaml:"help"`
+	Options  words  `yaml:"options"`
+	Optional bool   `yaml:"optional"`
+	Strict   bool   `yaml:"strict"`
 }
 
-// MCP server an extension ships
+// Server configures a bundled MCP server.
 type Server struct {
 	Command string            `yaml:"command" json:"command"`
 	Args    []string          `yaml:"args" json:"args"`
@@ -211,14 +205,13 @@ type Server struct {
 	Headers map[string]string `yaml:"headers" json:"headers"`
 }
 
-// Reference to a variable in a value of a server, ${NAME} or ${env:NAME}, which the settings the server is kept in read from the profile's
-// environment
+// Pattern matching ${NAME} or ${env:NAME} variable references in MCP server configuration.
 var reference = regexp.MustCompile(`\$\{\s*(?:env:\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\}`)
 
-// Marks of the extension's folder a server may name, written out as the folder before the server is kept, so no variable
+// Folder placeholders expanded directly to the extension directory without reading environment variables.
 var folderMarks = []string{"EXTENSION_DIR", "CLAUDE_PLUGIN_ROOT"}
 
-// Variables the server's command, arguments, address, environment and headers name
+// referenced returns all environment variable names referenced across the server's fields.
 func (s Server) referenced() []string {
 	var out []string
 	texts := slices.Concat([]string{s.Command, s.URL}, s.Args, slices.Collect(maps.Values(s.Env)), slices.Collect(maps.Values(s.Headers)))
@@ -232,9 +225,7 @@ func (s Server) referenced() []string {
 	return out
 }
 
-// What an extension may reach through icebath: files, hosts and variables, the kinds of registration of trust its code brings, each by the
-// word its kind is granted by, such as memory, and the requests its code makes that features of icebath answer, each by the word its
-// answer is granted by, such as tools, messages or questions
+// Grants declares filesystem, network, environment, capability kind, and host request permissions for an extension.
 type Grants struct {
 	Read     words `yaml:"read"`
 	Write    words `yaml:"write"`
@@ -244,19 +235,17 @@ type Grants struct {
 	Requests words `yaml:"requests"`
 }
 
-// What the user agrees to an extension reaching as it installs, kept in its record: its grants with every variable it may read in place
-// of those they name, the form its code runs in, and how each MCP server it ships starts or where it is
+// Reach snapshots the permissions approved by the user at install time, including runtime and bundled MCP servers.
 type Reach struct {
 	Grants
 	Runtime string   `json:"runtime,omitempty"`
 	Servers []string `json:"servers,omitempty"`
 }
 
-// Forms of code by how far they reach: none, a module sealed inside icebath, a program with the user's access to this computer
+// Code execution runtimes ordered from least to most privileged.
 var forms = []string{"", Wasm, Program}
 
-// Whether what was agreed to covers all the reach asks for: every file, host and variable, every kind of trust and request, a form of code
-// that reaches no further, and MCP servers each started or found as before
+// Covers reports whether r grants at least every permission, runtime privilege level, and MCP server in asked.
 func (r Reach) Covers(asked Reach) bool {
 	within := func(agreed, asked []string) bool {
 		return !slices.ContainsFunc(asked, func(item string) bool { return !slices.Contains(agreed, item) })
@@ -266,7 +255,7 @@ func (r Reach) Covers(asked Reach) bool {
 		slices.Index(forms, r.Runtime) >= slices.Index(forms, asked.Runtime) && within(r.Servers, asked.Servers)
 }
 
-// What the extension reaches, as the user agrees to it
+// Reach computes the full permission footprint requested by m.
 func (m *Manifest) Reach() Reach {
 	grants := m.Grants
 	grants.Env = m.Readable()
@@ -282,8 +271,7 @@ func (m *Manifest) Reach() Reach {
 	return Reach{Grants: grants, Runtime: m.Runtime, Servers: servers}
 }
 
-// What the extension may do, one line each in a user's words: the files, hosts and variables its grants name, and the MCP servers it
-// ships. What its kinds of trust and its requests may do is said by the host, which knows them
+// Lines formats user-facing permission sentences for filesystem, network, env, and MCP server grants.
 func (m *Manifest) Lines() []string {
 	var out []string
 	add := func(prefix string, items []string) {
@@ -294,7 +282,7 @@ func (m *Manifest) Lines() []string {
 	add("Reads", m.Grants.Read)
 	add("Writes", m.Grants.Write)
 	add("Connects to", m.Grants.Net)
-	add("Reads the variables", m.Readable())
+	add("Reads variables", m.Readable())
 	var programs, remote []string
 	for _, name := range slices.Sorted(maps.Keys(m.Servers)) {
 		if m.Servers[name].URL != "" {
@@ -304,14 +292,13 @@ func (m *Manifest) Lines() []string {
 		}
 	}
 	if len(programs) > 0 {
-		out = append(out, "Runs the MCP servers "+strings.Join(programs, ", ")+" as programs on this computer.")
+		out = append(out, "Runs MCP servers "+strings.Join(programs, ", ")+" as local programs.")
 	}
-	add("Connects the agent to the MCP servers", remote)
+	add("Connects the agent to MCP servers", remote)
 	return out
 }
 
-// Variables the extension may read: those its grants name, those it needs or reads when set, those its settings read, and those its MCP
-// servers name
+// Readable returns all sorted environment variable names declared in grants, needs, optional, settings, and MCP server references.
 func (m *Manifest) Readable() []string {
 	names := slices.Clone([]string(m.Grants.Env))
 	for _, spec := range slices.Concat(m.Needs, m.Optional) {
@@ -327,10 +314,7 @@ func (m *Manifest) Readable() []string {
 	return slices.Compact(names)
 }
 
-// Variables the extension declares as its own that no command the agent runs gets: each one it needs, reads when it is set or has a
-// setting read whose declaration keeps it, or that private keeps where the declaration says nothing, private being whether the extension
-// brings a kind whose variables are icebath's alone, and those of each secret setting whatever it says. Those its grants and its MCP
-// servers name are the user's, so none of them is kept
+// withheld returns declared env vars to hide from agent shell commands (secret settings, explicit private vars, or all vars when private is true).
 func (m *Manifest) withheld(private bool) []string {
 	var out []string
 	keep := func(said *bool, names ...string) {
@@ -352,15 +336,15 @@ func (m *Manifest) withheld(private bool) []string {
 	return slices.Compact(out)
 }
 
-// Whether the setting holds a secret, which its type says
+// secret reports whether the setting type represents a secret value.
 func (s SettingSpec) secret() bool {
 	return s.Type == "secret" || s.Type == "password"
 }
 
-// Whether the extension runs code of its own
+// Code reports whether the extension runs executable code (program or wasm).
 func (m *Manifest) Code() bool { return m.Runtime == Program || m.Runtime == Wasm }
 
-// Text of one word or of a list of words, each trimmed, empty ones left out
+// words unmarshals either a scalar string or a YAML sequence of strings into a trimmed slice.
 type words []string
 
 func (w *words) UnmarshalYAML(node *yaml.Node) error {
@@ -373,7 +357,7 @@ func (w *words) UnmarshalYAML(node *yaml.Node) error {
 			return err
 		}
 	default:
-		return fmt.Errorf("line %d holds neither text nor a list of text", node.Line)
+		return fmt.Errorf("line %d must be text or a list of strings", node.Line)
 	}
 	*w = nil
 	for _, item := range items {
@@ -384,7 +368,7 @@ func (w *words) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-// Who made an extension: a name, or a name with an email and an address
+// person unmarshals an author string or {name, email, url} object.
 type person string
 
 func (p *person) UnmarshalYAML(node *yaml.Node) error {
@@ -422,7 +406,7 @@ func (p *person) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Parts that are set, joined by commas
+// joined joins non-empty trimmed strings with commas.
 func joined(parts ...string) string {
 	var out []string
 	for _, part := range parts {
@@ -436,25 +420,24 @@ func joined(parts ...string) string {
 var (
 	extensionName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	commandName   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	// Name of a slot of a job, as its schedule and prompt name it in braces
+	// Job template slot placeholder name.
 	slotName = regexp.MustCompile(`^[a-z_]+$`)
 )
 
-// Kinds a slot of a job may be
+// Supported job slot kinds.
 var slotKinds = []string{runner.SlotTime, runner.SlotChoice, runner.SlotText, runner.SlotDays}
 
-// Name an extension can have: lower case letters, digits, dashes and underscores, 64 at most, none of the area's own settings, nor the name
-// the widgets of icebath's own are listed under
+// ValidName reports whether name is a valid extension identifier not colliding with reserved settings or built-in widget namespaces.
 func ValidName(name string) bool {
 	return extensionName.MatchString(name) && !slices.Contains(extensionsconfig.Own, name) && name != Itself
 }
 
-// Reads the manifest of an extension's folder, its own or one of the Agent Plugins format
+// ReadManifest loads and validates the extension manifest from dir (native YAML or Agent Plugins JSON).
 func ReadManifest(dir string) (*Manifest, error) {
 	return readManifest(os.DirFS(dir), dir)
 }
 
-// Reads the manifest of an extension's folder through the files of the folder
+// readManifest reads and validates an extension manifest from files.
 func readManifest(files fs.FS, dir string) (*Manifest, error) {
 	data, err := fs.ReadFile(files, ManifestFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -465,10 +448,10 @@ func readManifest(files fs.FS, dir string) (*Manifest, error) {
 	}
 	m := &Manifest{}
 	if err := yaml.Unmarshal(data, m); err != nil {
-		return nil, fmt.Errorf("%s of %s is not a manifest icebath can read: %w", ManifestFile, dir, err)
+		return nil, fmt.Errorf("invalid %s in %s: %w", ManifestFile, dir, err)
 	}
 	if m.Format > manifestFormat {
-		return nil, fmt.Errorf("%s needs a newer icebath. Its manifest uses format %d and this icebath supports up to %d.", m.Name, m.Format,
+		return nil, fmt.Errorf("%s requires a newer icebath: manifest format %d exceeds supported format %d", m.Name, m.Format,
 			manifestFormat)
 	}
 	m.Description = strs.Line(m.Description)
@@ -492,7 +475,7 @@ func readManifest(files fs.FS, dir string) (*Manifest, error) {
 	return m, m.check()
 }
 
-// Folders and files an extension has by convention when its manifest names none
+// fill auto-discovers conventional skills, styles, and locales directories when omitted from the manifest.
 func (m *Manifest) fill(files fs.FS) {
 	if len(m.Skills) == 0 {
 		if info, err := fs.Stat(files, "skills"); err == nil && info.IsDir() {
@@ -511,88 +494,86 @@ func (m *Manifest) fill(files fs.FS) {
 	}
 }
 
-// What is wrong with the manifest, nil when it can be loaded
+// check validates manifest fields and returns a user-facing error if invalid.
 func (m *Manifest) check() error {
 	if !ValidName(m.Name) {
-		return fmt.Errorf("The name %q can't be used. Use up to 64 lower case letters, digits, - and _, and avoid extension setting names.",
+		return fmt.Errorf("invalid extension name %q: use up to 64 lowercase letters, digits, '-', and '_', avoiding reserved extension setting names",
 			m.Name)
 	}
 	switch m.Runtime {
 	case "", Program, Wasm:
 	default:
-		return fmt.Errorf("%s runs as %q. icebath runs extensions as a program or a wasm module.", m.Name, m.Runtime)
+		return fmt.Errorf("%s specifies unsupported runtime %q; use program or wasm", m.Name, m.Runtime)
 	}
 	if m.Code() && len(m.Entry) == 0 {
-		return fmt.Errorf("%s runs as %s but has no entry naming what starts it.", m.Name, m.Runtime)
+		return fmt.Errorf("%s specifies runtime %s without an entry command", m.Name, m.Runtime)
 	}
 	if m.Runtime == Wasm && len(m.Entry) != 1 {
-		return fmt.Errorf("%s runs as wasm, which takes one entry: the module file inside its folder.", m.Name)
+		return fmt.Errorf("%s uses wasm runtime, which requires a single module entry path", m.Name)
 	}
 	if m.Code() && !local(m.Entry[0]) {
-		return fmt.Errorf("%s names %q as its entry, which must be a file inside its folder.", m.Name, m.Entry[0])
+		return fmt.Errorf("%s entry %q must be a relative path inside the extension folder", m.Name, m.Entry[0])
 	}
 	if m.Limits.MemoryMB < 16 || m.Limits.MemoryMB > 4096 {
-		return fmt.Errorf("%s sets limits.memory_mb to %d. It must be from 16 to 4096.", m.Name, m.Limits.MemoryMB)
+		return fmt.Errorf("%s limits.memory_mb is %d; must be between 16 and 4096", m.Name, m.Limits.MemoryMB)
 	}
 	if m.Limits.CallSeconds < 0 {
-		return fmt.Errorf("%s sets limits.call_seconds to %d. It must be more than 0.", m.Name, m.Limits.CallSeconds)
+		return fmt.Errorf("%s limits.call_seconds is %d; must be 0 or greater", m.Name, m.Limits.CallSeconds)
 	}
 	for _, dir := range slices.Concat(m.Skills, m.Styles, m.Locales) {
 		if !local(dir) {
-			return fmt.Errorf("%s names %q, which must be inside its folder.", m.Name, dir)
+			return fmt.Errorf("%s path %q must be inside the extension folder", m.Name, dir)
 		}
 	}
 	for _, command := range m.Commands {
 		if !commandName.MatchString(command.Name) || strings.TrimSpace(command.Prompt) == "" {
-			return fmt.Errorf("%s has a command %q that can't be used. Its name needs lower case letters, digits, - and _, and it needs a prompt.",
+			return fmt.Errorf("%s has invalid command %q: name must use lowercase letters, digits, '-', and '_', and prompt is required",
 				m.Name, command.Name)
 		}
 	}
 	for _, job := range m.Jobs {
 		if !commandName.MatchString(job.Name) || strings.TrimSpace(job.Schedule) == "" || strings.TrimSpace(job.Prompt) == "" && len(job.Skills) == 0 {
-			return fmt.Errorf("%s has a job %q that can't be used. Its name needs lower case letters, digits, - and _, and it needs a schedule "+
-				"and a prompt or skills.", m.Name, job.Name)
+			return fmt.Errorf("%s has invalid job %q: requires a lowercase name, schedule, and prompt or skills", m.Name, job.Name)
 		}
 		for _, slot := range job.Slots {
 			if !slotName.MatchString(slot.Name) || !slices.Contains(slotKinds, cmp.Or(slot.Kind, runner.SlotText)) {
-				return fmt.Errorf("%s has a job %q with a slot %q that can't be used. Its name needs lower case letters, digits and _, and its "+
-					"kind must be time, enum, text or weekdays.", m.Name, job.Name, slot.Name)
+				return fmt.Errorf("%s job %q has invalid slot %q: name must use lowercase letters and '_', and kind must be time, enum, text, or weekdays",
+					m.Name, job.Name, slot.Name)
 			}
 		}
 	}
 	for _, setting := range m.Settings {
 		if !config.Named(setting.Key) || slices.Contains(extensionsconfig.Reserved, setting.Key) {
-			return fmt.Errorf("%s has a setting named %q. Use lower case letters, digits, - and _, and a name other than %s.", m.Name,
+			return fmt.Errorf("%s has invalid setting key %q: use lowercase letters, digits, '-', and '_', excluding %s", m.Name,
 				setting.Key, strs.Or(extensionsconfig.Reserved))
 		}
 	}
 	for _, granted := range m.Grants.Kinds {
 		if !config.Named(granted) {
-			return fmt.Errorf("%s grants the kind %q, which can't be the name of one. Use lower case letters, digits, - and _.", m.Name, granted)
+			return fmt.Errorf("%s grants invalid capability kind %q: use lowercase letters, digits, '-', and '_'", m.Name, granted)
 		}
 	}
 	for _, granted := range m.Grants.Requests {
 		if !config.Named(granted) {
-			return fmt.Errorf("%s grants the request %q, which can't be the name of one. Use lower case letters, digits, - and _.", m.Name,
-				granted)
+			return fmt.Errorf("%s grants invalid request %q: use lowercase letters, digits, '-', and '_'", m.Name, granted)
 		}
 	}
 	for _, name := range m.Readable() {
 		if !config.EnvName(name) {
-			return fmt.Errorf("%s names %q as a variable, which can't be the name of one. Use letters, digits and _, not starting with a digit.",
+			return fmt.Errorf("%s declares invalid environment variable name %q: use letters, digits, and '_', not starting with a digit",
 				m.Name, name)
 		}
 	}
 	return nil
 }
 
-// Whether a path names something inside the extension's folder
+// local reports whether name is a non-root relative path inside the extension folder.
 func local(name string) bool {
 	clean := path.Clean(filepath.ToSlash(strings.TrimSpace(name)))
 	return clean != "." && filepath.IsLocal(clean)
 }
 
-// A manifest of the Agent Plugins format: plugin.json at the top or in .claude-plugin
+// portable models an Agent Plugins plugin.json manifest.
 type portable struct {
 	Name        string `json:"name"`
 	Version     string `json:"version"`
@@ -604,7 +585,7 @@ type portable struct {
 	Keywords    words  `json:"keywords"`
 }
 
-// MCP servers of the mcp.json or .mcp.json of an extension of the Agent Plugins format
+// portableServers models mcp.json / .mcp.json from an Agent Plugins package.
 type portableServers struct {
 	Servers map[string]struct {
 		Server
@@ -612,22 +593,21 @@ type portableServers struct {
 	} `json:"mcpServers"`
 }
 
-// Reads a manifest of the Agent Plugins format, its skills folder, its commands folder of prompts and the MCP servers of its mcp.json or
-// .mcp.json
+// readPortable loads an Agent Plugins manifest along with its commands, skills, and MCP servers.
 func readPortable(files fs.FS, dir string) (*Manifest, error) {
 	data, err := fs.ReadFile(files, portableFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		data, err = fs.ReadFile(files, ".claude-plugin/"+portableFile)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s has no %s or %s, so it is not an extension.", dir, ManifestFile, portableFile)
+		return nil, fmt.Errorf("%s is not an extension: missing %s or %s", dir, ManifestFile, portableFile)
 	}
 	if err != nil {
 		return nil, err
 	}
 	var doc portable
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("%s of %s is not JSON icebath can read: %w", portableFile, dir, err)
+		return nil, fmt.Errorf("invalid %s in %s: %w", portableFile, dir, err)
 	}
 	m := &Manifest{Name: doc.Name, Version: doc.Version, Description: strs.Line(doc.Description), Author: doc.Author,
 		Homepage: cmp.Or(doc.Homepage, doc.Repository), License: doc.License, Tags: doc.Keywords, Portable: true,
@@ -650,12 +630,12 @@ func readPortable(files fs.FS, dir string) (*Manifest, error) {
 		}
 		var servers portableServers
 		if err := json.Unmarshal(body, &servers); err != nil {
-			return nil, fmt.Errorf("%s of %s is not JSON icebath can read: %w", name, dir, err)
+			return nil, fmt.Errorf("invalid %s in %s: %w", name, dir, err)
 		}
 		m.Servers = map[string]Server{}
 		for server, settings := range servers.Servers {
 			if strings.EqualFold(settings.Type, "sse") {
-				return nil, fmt.Errorf("The MCP server %s in %s uses SSE, which the Agent Plugins format does not support.", server, m.Name)
+				return nil, fmt.Errorf("MCP server %s in %s uses SSE, which the Agent Plugins format does not support", server, m.Name)
 			}
 			m.Servers[server] = settings.Server
 		}
@@ -665,7 +645,7 @@ func readPortable(files fs.FS, dir string) (*Manifest, error) {
 	return m, m.check()
 }
 
-// Words of a portable manifest's list
+// UnmarshalJSON decodes a string or string array into a trimmed words slice.
 func (w *words) UnmarshalJSON(data []byte) error {
 	var items []string
 	if err := json.Unmarshal(data, &items); err != nil {

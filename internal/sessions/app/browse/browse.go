@@ -1,6 +1,4 @@
-// Full screen picker for icebath sessions browse in a terminal. The arrows and the wheel move through the sessions, typing searches
-// them, enter opens the session under the cursor and d deletes it after a yes. A scrollbar on the right pages and jumps through a long
-// list
+// Package browse implements the interactive full-screen session picker for `icebath sessions browse`.
 package browse
 
 import (
@@ -28,11 +26,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
-// The full screen list, given to icebath sessions browse by the terminal app
+// Picker implements the full-screen interactive session picker for `icebath sessions browse`.
 type Picker struct{}
 
-// Shows the sessions full screen when the command runs at a terminal it can measure. Anywhere else it gives false, and the command lists
-// the sessions by number. When the command's context ends, the list closes with nothing picked
+// Pick launches the full-screen session picker on attended terminals with measurable dimensions, returning false otherwise.
 func (Picker) Pick(console *cli.Console, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
 	if !console.Attended() {
 		return "", false
@@ -54,7 +51,7 @@ func (Picker) Pick(console *cli.Console, sessions []*sessionsv1.Session, remove 
 	return result.(*picker).chosen, true
 }
 
-// The list on screen. Arrows move the cursor, the wheel scrolls, typing filters, enter picks and d deletes after a yes
+// picker renders and handles input for the interactive session list.
 type picker struct {
 	all, rows     []*sessionsv1.Session
 	cursor, top   int
@@ -66,7 +63,7 @@ type picker struct {
 	width, height int
 	chosen        string
 	remove        func(session *sessionsv1.Session) error
-	// Language for the reason a delete failed
+	// language formats delete failure messages.
 	language *lang.Language
 	turns    *wheel.Wheel
 	grip     render.Grip
@@ -74,7 +71,7 @@ type picker struct {
 	theme    theme.Theme
 }
 
-// Screen row where the list starts, below the heading, the column titles and a blank line
+// listTop is the starting row index below the header, column titles, and spacer line.
 const listTop = 3
 
 func (p *picker) visible() int { return max(p.height-5, 1) }
@@ -95,8 +92,7 @@ func (p *picker) scrollTo(top int) {
 
 func (p *picker) Init() tea.Cmd { return nil }
 
-// refilter keeps the sessions with the search text in their shown title, preview, id or source. The user types the search from what
-// the screen shows.
+// refilter filters sessions against displayed title, preview, ID, and source fields.
 func (p *picker) refilter() {
 	p.rows = nil
 	needle := strings.ToLower(p.filter)
@@ -110,7 +106,7 @@ func (p *picker) refilter() {
 	p.reveal = true
 }
 
-// Result of a delete the picker started
+// removed carries the outcome of an asynchronous session deletion.
 type removed struct {
 	id  string
 	err error
@@ -122,11 +118,11 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.width, p.height = msg.Width, msg.Height
 	case removed:
 		if msg.err != nil {
-			// The footer is one row, and the reason can quote a stored id or title
-			p.flash = "The session was not deleted. " + strs.Sentence(strs.Line(term.SanitizeDisplay(rpcerr.In(p.language, msg.err))))
+			// Collapse and sanitize error text because the footer is single-line and may quote stored session metadata.
+			p.flash = "Failed to delete session. " + strs.Sentence(strs.Line(term.SanitizeDisplay(rpcerr.In(p.language, msg.err))))
 			break
 		}
-		p.flash = "Deleted the session."
+		p.flash = "Session deleted."
 		p.all = slices.DeleteFunc(p.all, func(s *sessionsv1.Session) bool { return s.GetId() == msg.id })
 		p.refilter()
 		if len(p.all) == 0 {
@@ -290,7 +286,7 @@ func (p *picker) View() tea.View {
 	p.top = min(max(p.top, 0), max(len(p.rows)-visible, 0))
 	var body []string
 	if len(p.rows) == 0 {
-		body = append(body, "  No session matches “"+p.filter+"”. Esc clears the search.")
+		body = append(body, "  No sessions match \""+p.filter+"\". Press Esc to clear search.")
 	}
 	colors := map[string]string{"complete": cli.Green, "interrupted": cli.Yellow, "error": cli.Red, "empty": cli.Gray}
 	for i := p.top; i < min(len(p.rows), p.top+visible); i++ {
@@ -329,7 +325,7 @@ func (p *picker) View() tea.View {
 	}
 	switch {
 	case p.confirming:
-		footer = cli.Painted(fmt.Sprintf("  Delete “%s”? Its history can't be brought back. [y/N]", strs.Clip(sessionscli.Label(p.rows[p.cursor]), 40)),
+		footer = cli.Painted(fmt.Sprintf("  Delete \"%s\"? This history cannot be recovered. [y/N]", strs.Clip(sessionscli.Label(p.rows[p.cursor]), 40)),
 			cli.Bold, cli.Red)
 	case p.flash != "":
 		footer = "  " + p.flash
@@ -344,7 +340,7 @@ func (p *picker) View() tea.View {
 	return view
 }
 
-// Text padded with spaces on its left to the width given
+// padLeft pads text on the left with spaces to width.
 func padLeft(text string, width int) string {
 	return strings.Repeat(" ", max(width-cli.Width(text), 0)) + text
 }

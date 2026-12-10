@@ -15,8 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Telegram's documented limits: 32 characters in a menu command's name, 256 in its description, and 50 results in one inline answer.
-// inlineKept is how many inline answers are remembered.
+// Telegram bot menu and inline query limits.
 const (
 	commandName  = 32
 	commandAbout = 256
@@ -24,26 +23,26 @@ const (
 	inlineKept   = 10
 )
 
-// What a command's name may not hold on Telegram, and underscores in a row, which a name holds one of
+// Patterns for sanitizing Telegram slash command names (lowercase ASCII letters, digits, single underscores).
 var (
 	unnamed = regexp.MustCompile(`[^a-z0-9_]`)
 	doubled = regexp.MustCompile(`_{2,}`)
 )
 
-// Dashes BotFather refuses in what a command does, each written as a hyphen
+// dashes normalizes Unicode dashes that Telegram rejects in command descriptions to ASCII hyphens.
 var dashes = strings.NewReplacer("‒", "-", "–", "-", "—", "-", "―", "-", "−", "-")
 
-// Where Telegram lists the menu of the bot: in every chat, in chats of one person, and in groups
+// menuScopes lists the chat scopes where the bot command menu is registered.
 var menuScopes = []string{"default", "all_private_chats", "all_group_chats"}
 
-// One command of the menu as Telegram takes it
+// listing represents one entry in Telegram's BotCommand list.
 type listing struct {
 	Command     string `json:"command"`
 	Description string `json:"description"`
 }
 
-// A command's name as Telegram lets one be named: in small letters, digits and single underscores, a hyphen made an underscore. Empty for
-// one that would lose letters of another alphabet or be too long, which the menu leaves out
+// menuName normalizes a command name to Telegram's [a-z0-9_] format up to commandName chars,
+// returning empty if non-ASCII letters/digits would be lost or the name exceeds the length limit.
 func menuName(raw string) string {
 	name := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), "-", "_")
 	for _, found := range unnamed.FindAllString(name, -1) {
@@ -58,8 +57,7 @@ func menuName(raw string) string {
 	return name
 }
 
-// The commands as the menu lists them: each once under the name Telegram lets it have, saying what it does, those the settings put first
-// in their order before the others, and no more than the settings let the menu list
+// listed builds the prioritized Telegram command menu up to MenuSize along with a map back to original command names.
 func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string) {
 	cfg := b.link.Config
 	first := cfg.GetStringSlice(telegramconfig.MenuFirst)
@@ -79,7 +77,7 @@ func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string) 
 			continue
 		}
 		spelled[name] = command.Name
-		// A command description can't be split, so one over Telegram's limit is cut at the limit
+		// Truncate descriptions to Telegram's 256-character limit.
 		about := strs.Fit(strs.Line(dashes.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), commandAbout, "...")
 		out = append(out, listing{Command: name, Description: about})
 	}
@@ -87,9 +85,8 @@ func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string) 
 	return out[:min(len(out), cfg.GetInt(telegramconfig.MenuSize))], spelled
 }
 
-// Lists the commands a user may run in the menu of the bot under the slash, in every chat, in chats of one person and in groups. A
-// forum, whose topics show none of the menu of groups, has the menu set for it alone the next time something is written there. Every
-// command, those the menu leaves out among them, is kept for what a user types after the bot's handle
+// Menu registers the bot's slash-command menu across default, private, and group scopes.
+// Forum supergroups receive per-chat menu registration lazily on their first incoming message.
 func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	menu, spelled := b.listed(commands)
 	b.mu.Lock()
@@ -104,8 +101,7 @@ func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	return errors.Join(failed...)
 }
 
-// Sets the menu of the bot for a forum the first time something is written there since the menu changed, as Telegram shows the topics of
-// a forum none of the menu of groups
+// forum registers the bot command menu for a specific forum supergroup because group-scoped menus do not appear inside forum topics.
 func (b *bot) forum(id int64) {
 	b.mu.Lock()
 	menu, done := b.menu, b.forums[id]
@@ -118,7 +114,7 @@ func (b *bot) forum(id int64) {
 	go func() {
 		params := map[string]any{"commands": menu, "scope": map[string]any{"type": "chat", "chat_id": id}}
 		if err := b.call(b.link.Context(), "setMyCommands", params, nil); err != nil {
-			b.link.Log().Debug().Int64("chat", id).Err(err).Msg("A forum's bot menu could not be set")
+			b.link.Log().Debug().Int64("chat", id).Err(err).Msg("Failed to set forum bot command menu")
 			b.mu.Lock()
 			delete(b.forums, id)
 			b.mu.Unlock()
@@ -126,7 +122,7 @@ func (b *bot) forum(id int64) {
 	}()
 }
 
-// The text with the command it starts with named as the host knows it, where the menu lists it under another name Telegram lets it have
+// unspelled maps a sanitized Telegram menu command name back to the host's original command name.
 func (b *bot) unspelled(text string) string {
 	word, rest := command(text)
 	if word == "" {
@@ -141,10 +137,7 @@ func (b *bot) unspelled(text string) string {
 	return strings.TrimSpace("/" + original + " " + rest)
 }
 
-// Answers what a user typed after the bot's handle, in any chat, with the commands they may pick, a page at a time from where Telegram
-// asks: those whose name starts with the first word typed, then those whose name holds it, then those whose description does, and every
-// command for no word. Picking one sends the command with what was typed after the first word. Someone the profile does not let in is
-// answered with nothing
+// inline responds to an inline query with matching slash commands for authorized users.
 func (b *bot) inline(id string, from *user, query, offset string) {
 	results := []map[string]any{}
 	next := ""
@@ -153,12 +146,11 @@ func (b *bot) inline(id string, from *user, query, offset string) {
 	}
 	params := map[string]any{"inline_query_id": id, "results": results, "cache_time": inlineKept, "is_personal": true, "next_offset": next}
 	if err := b.call(b.link.Context(), "answerInlineQuery", params, nil); err != nil {
-		b.link.Log().Debug().Err(err).Msg("Telegram did not take the commands offered for what a user typed")
+		b.link.Log().Debug().Err(err).Msg("Failed to answer inline query")
 	}
 }
 
-// The commands that fit what a user typed, one page of them from the offset as inline answers, and the offset of the next page, empty
-// when this is the last
+// picks filters and paginates commands matching query, ranked by prefix, substring, then description match.
 func (b *bot) picks(query, offset string) ([]map[string]any, string) {
 	term, args, _ := strings.Cut(strings.TrimSpace(query), " ")
 	term, args = strings.TrimLeft(strings.ToLower(term), "/"), strings.TrimSpace(args)
@@ -166,19 +158,19 @@ func (b *bot) picks(query, offset string) ([]map[string]any, string) {
 	b.mu.Lock()
 	commands := b.commands
 	b.mu.Unlock()
-	var starts, holds, says []gateway.Command
+	var starts, contains, descMatches []gateway.Command
 	for _, command := range commands {
 		name := strings.ReplaceAll(strings.ToLower(command.Name), "-", "_")
 		switch {
 		case strings.HasPrefix(name, wanted):
 			starts = append(starts, command)
 		case strings.Contains(name, wanted):
-			holds = append(holds, command)
+			contains = append(contains, command)
 		case strings.Contains(strings.ToLower(command.Help), term):
-			says = append(says, command)
+			descMatches = append(descMatches, command)
 		}
 	}
-	found := slices.Concat(starts, holds, says)
+	found := slices.Concat(starts, contains, descMatches)
 	start, _ := strconv.Atoi(offset)
 	start = min(max(start, 0), len(found))
 	end := min(start+inlinePage, len(found))

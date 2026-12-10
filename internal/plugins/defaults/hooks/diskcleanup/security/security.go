@@ -11,20 +11,19 @@ import (
 
 type checks struct{}
 
-// What disk cleanup may delete: who can change the record it deletes from, and the folders of yours it deletes in
+// Register registers security checks for disk cleanup.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "disk_cleanup.record", Title: "Who can change what disk cleanup deletes", Run: record},
-		{Name: "disk_cleanup.folders", Title: "Where disk cleanup deletes", Run: folders},
+		{Name: "disk_cleanup.record", Title: "Disk cleanup record permissions", Run: record},
+		{Name: "disk_cleanup.folders", Title: "Disk cleanup target folders", Run: folders},
 	}
 }
 
-// Whether people other than its owner may change the record or its folder: whoever can adds paths to it, which the next run deletes within
-// the folders disk cleanup may clean in
+// record checks whether other users can write to the disk-cleanup state directory or tracking file.
 func record(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(diskcleanupconfig.Enabled) {
 		return nil, nil
@@ -46,40 +45,40 @@ func record(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if len(open) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.High, Title: reach.Subject() + " can change what disk cleanup deletes",
-		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", so they can add paths of the profile's folder, the temporary " +
-			"folder or the folders set for disk cleanup to it, which its next run deletes.",
-		Fix:     "Make the disk cleanup folder of the profile yours alone.",
-		Repairs: "Makes the disk cleanup folder of the profile and the record in it yours alone.",
+	return []security.Finding{{Severity: security.High, Title: reach.Subject() + " can modify the disk-cleanup tracking record",
+		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", allowing them to inject paths inside cleanup-eligible folders for " +
+			"deletion on the next run.",
+		Fix:     "Restrict the profile disk-cleanup folder permissions to your user only.",
+		Repairs: "Restricts the disk-cleanup folder and tracking file permissions to your user only.",
 		Repair: func(context.Context) (string, error) {
 			for _, path := range open {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
 			}
-			return "The disk cleanup record is yours alone now.", nil
+			return "Restricted disk-cleanup record permissions to your user.", nil
 		}}}, nil
 }
 
-// Whether disk cleanup deletes in the folders sessions work in, the user's projects, and whether a checkpoint is taken first there
+// folders checks whether disk cleanup targets session working folders and whether checkpoints are enabled.
 func folders(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(diskcleanupconfig.Enabled) || !cfg.GetBool(diskcleanupconfig.Sessions) {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.Low, Title: "Disk cleanup deletes files the agent made in the folders sessions work in",
-		About: "Test and scratch files the agent made in your projects go without asking once its reply ends; files a git repository " +
-			"tracks and files you changed since are never touched.",
-		Fix: "Turn off Session folders in the Disk cleanup settings to keep it out of your projects."}
+	finding := security.Finding{Severity: security.Low, Title: "Disk cleanup deletes agent-created files in session working folders",
+		About: "Agent-created test and scratch files in project folders are deleted automatically after turns; git-tracked and user-modified " +
+			"files are excluded.",
+		Fix: "Disable Session folders in Disk cleanup settings to exclude project directories."}
 	if !cfg.GetBool(diskcleanupconfig.Checkpoints) {
 		finding.Severity = security.Medium
-		finding.About += " Snapshot first is off, so /rollback can't bring back what it deletes there."
-		finding.Fix += " Or turn Snapshot first on, so /rollback brings back what it deletes."
-		finding.Repairs = "Turns Snapshot first on."
+		finding.About += " Checkpoint first is disabled, so /rollback cannot restore deleted files."
+		finding.Fix += " Alternatively, enable Checkpoint first so /rollback can restore deleted files."
+		finding.Repairs = "Enables Checkpoint first."
 		finding.Repair = func(context.Context) (string, error) {
 			if err := cfg.Set(diskcleanupconfig.Checkpoints, true); err != nil {
 				return "", err
 			}
-			return "Disk cleanup takes a checkpoint before it deletes from now on.", nil
+			return "Enabled Checkpoint first for disk cleanup.", nil
 		}
 	}
 	return []security.Finding{finding}, nil

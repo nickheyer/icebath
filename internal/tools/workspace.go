@@ -11,13 +11,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Whether tools may run the project's own toolchain in the folder: it lies in a folder of the trusted folders setting, or in the git
-// worktree of one of the folders the user works in, the folders of the sessions given, unless that worktree holds the home folder. The
-// folder the server process started in is none of them, as a server many windows reach started in none of theirs
+// Trusted reports whether root is inside a configured trusted workspace or shares a non-home git worktree with an active working directory.
 func Trusted(cfg *config.Config, root string, working ...string) bool {
 	folders, _ := TrustedFolders(cfg)
 	for _, folder := range folders {
-		// A folder that is not a full path would trust the folder icebath started in
+		// Require absolute paths so relative entries do not trust the server startup directory.
 		if path := fsx.ExpandHome(folder); filepath.IsAbs(path) && Inside(root, path) {
 			return true
 		}
@@ -35,14 +33,12 @@ func Trusted(cfg *config.Config, root string, working ...string) bool {
 	return false
 }
 
-// Folders of the trusted folders setting. false when it holds anything but a list of text, which then trusts nothing
+// TrustedFolders returns configured trusted workspace paths and whether the setting is a valid string list.
 func TrustedFolders(cfg *config.Config) ([]string, bool) {
 	return Folders(cfg, toolsconfig.TrustedWorkspaces)
 }
 
-// Adds folders to the trusted folders setting, the one list of them. A folder the list trusts already, as it reads, is left out, and every
-// item the list holds stays as it is written, a ${NAME} in it kept rather than what its variable holds. A setting that holds no list is
-// replaced by the folders
+// Trust appends unique folders to the trusted_workspaces setting while preserving raw ${VAR} references in existing entries.
 func Trust(cfg *config.Config, folders ...string) error {
 	trusted, listed := TrustedFolders(cfg)
 	var list []any
@@ -64,7 +60,7 @@ func Trust(cfg *config.Config, folders ...string) error {
 	return cfg.Set(toolsconfig.TrustedWorkspaces, list)
 }
 
-// Entries of a setting that lists folders or patterns of them, empty ones left out. false when it holds anything but a list of text
+// Folders reads a string-list directory setting under key, trimming entries and returning false on non-string-list values.
 func Folders(cfg *config.Config, key string) ([]string, bool) {
 	var items []any
 	switch list := cfg.Get(key).(type) {
@@ -91,7 +87,7 @@ func Folders(cfg *config.Config, key string) ([]string, bool) {
 	return folders, true
 }
 
-// Absolute clean form of a path with a leading ~ expanded, links left as they are
+// normal expands a leading ~ and cleans path without resolving symlinks.
 func normal(path string) string {
 	path = fsx.ExpandHome(path)
 	if abs, err := filepath.Abs(path); err == nil {
@@ -100,12 +96,12 @@ func normal(path string) string {
 	return filepath.Clean(path)
 }
 
-// Whether the path is the folder or lies under it, links unresolved
+// Inside reports whether path equals or lies beneath folder (without resolving symlinks).
 func Inside(path, folder string) bool {
 	return fsx.Within(normal(path), normal(folder))
 }
 
-// Nearest folder at or above the path holding a .git file or folder, empty when there is none
+// Worktree walks up from path to find the nearest directory containing .git, or "" if none exists.
 func Worktree(path string) string {
 	dir := normal(path)
 	if fsx.IsFile(dir) {
@@ -125,13 +121,12 @@ func Worktree(path string) string {
 	}
 }
 
-// Whether the session runs as a scheduled job, which no one points at a folder: one started on the cron surface
+// Scheduled reports whether platform runs as a scheduled cron job without a user workspace.
 func Scheduled(platform string) bool {
 	return platform == "cron"
 }
 
-// Whether nobody answers a prompt of a session on the surface, however a window shows it: a chat's webhook, a Microsoft Graph webhook, the
-// API server and a kanban worker
+// Unattended reports whether prompts on platform have no interactive user to answer them.
 func Unattended(platform string) bool {
 	switch platform {
 	case "webhook", "msgraph_webhook", "api_server", "kanban":
@@ -140,8 +135,7 @@ func Unattended(platform string) bool {
 	return false
 }
 
-// Whether the folder a session of the surface works in vouches for the workspace it lies in, as one the user works in: not for a
-// scheduled job, which no one points at a folder, nor for a kanban worker, which works for the board rather than in a folder of the user's
+// Vouches reports whether a session's working directory on platform reflects a user-selected workspace.
 func Vouches(platform string) bool {
 	return !Scheduled(platform) && platform != "kanban"
 }

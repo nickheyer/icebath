@@ -20,24 +20,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// metaRows counts the state_meta rows of the key that the querier reads
+// metaRows counts state_meta rows matching key via the provided querier.
 func metaRows(t *testing.T, q querier, key string) int {
 	t.Helper()
 	var n int
 	if err := q.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM state_meta WHERE key = ?`, key).Scan(&n); err != nil {
-		t.Fatalf("counting the rows of %s: %v", key, err)
+		t.Fatalf("counting state_meta rows for %s: %v", key, err)
 	}
 	return n
 }
 
-// modeOf returns the journal mode the store opened its file in
+// modeOf returns the active SQLite journal mode for the store.
 func modeOf(st *store) string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.mode
 }
 
-// rollbackStore opens a store whose file keeps a rollback journal, as Delete in Journal mode in the settings makes it
+// rollbackStore opens a store configured with rollback DELETE journal mode.
 func rollbackStore(t *testing.T) *store {
 	t.Helper()
 	st, _ := openTestStore(t, t.TempDir())
@@ -46,12 +46,12 @@ func rollbackStore(t *testing.T) *store {
 	}
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)
 	if mode := modeOf(st); mode != sqliteconfig.Delete {
-		t.Fatalf("the store opened its file in journal mode %q, want %q", mode, sqliteconfig.Delete)
+		t.Fatalf("store journal mode = %q, want %q", mode, sqliteconfig.Delete)
 	}
 	return st
 }
 
-// flakyDisk hands SQLite the files of a folder, and fails every read while failing is set, the way a disk that reports an error does
+// flakyDisk wraps a directory VFS and fails every read while failing is set, simulating disk read errors.
 type flakyDisk struct {
 	root    string
 	failing atomic.Bool
@@ -65,7 +65,7 @@ func (d *flakyDisk) Open(name string) (fs.File, error) {
 	return flakyFile{File: f, disk: d}, nil
 }
 
-// flakyFile is a file of a flakyDisk
+// flakyFile represents an open file managed by flakyDisk.
 type flakyFile struct {
 	*os.File
 	disk *flakyDisk
@@ -73,13 +73,13 @@ type flakyFile struct {
 
 func (f flakyFile) Read(b []byte) (int, error) {
 	if f.disk.failing.Load() {
-		return 0, errors.New("the disk failed the read")
+		return 0, errors.New("simulated disk read failure")
 	}
 	return f.File.Read(b)
 }
 
-// flakyReads opens the database file at path through a flakyDisk, on one connection that read the file once already. Each later statement
-// reads the file header again as it begins, so it fails with SQLite's disk I/O error while the disk fails
+// flakyReads opens the database at path using flakyDisk on a single connection that has already performed one read. Subsequent
+// statements re-read the file header and fail with SQLite disk I/O errors while failing is true.
 func flakyReads(t *testing.T, path string) (*sql.DB, *flakyDisk) {
 	t.Helper()
 	disk := &flakyDisk{root: filepath.Dir(path)}
@@ -87,7 +87,7 @@ func flakyReads(t *testing.T, path string) (*sql.DB, *flakyDisk) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Registered before the database opens, so the database closes before the file system that serves it
+	// Register cleanup before opening the database so the database closes before the underlying VFS.
 	t.Cleanup(func() {
 		if err := files.Close(); err != nil {
 			t.Error(err)
@@ -100,15 +100,15 @@ func flakyReads(t *testing.T, path string) (*sql.DB, *flakyDisk) {
 	return db, disk
 }
 
-// countRows counts the rows of the table t of a scratch database
+// countRows counts rows in table t of a temporary database.
 func countRows(ctx context.Context, q querier) (int, error) {
 	var n int
 	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(&n)
 	return n, err
 }
 
-// Under a write-ahead log every statement of a view sees the file as it was when the view began: two reads around a write that lands
-// between them agree, the view holds, and a read after the view sees the write (upstream transcript_read_snapshot, pinned)
+// Under WAL, every statement in a snapshot sees the database state at view start: reads separated by a concurrent write agree, the
+// snapshot reports consistent=true, and a subsequent read sees the new write (upstream transcript_read_snapshot, pinned).
 func TestSnapshotUnderAWriteAheadLogHoldsAcrossAWrite(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -116,16 +116,16 @@ func TestSnapshotUnderAWriteAheadLogHoldsAcrossAWrite(t *testing.T) {
 	write := storeExec(t, st)
 	write(`INSERT INTO state_meta (key, value) VALUES ('k13b-first', '1')`)
 	if mode := modeOf(st); mode != sqliteconfig.WAL {
-		t.Fatalf("the store opened its file in journal mode %q, want %q", mode, sqliteconfig.WAL)
+		t.Fatalf("store journal mode = %q, want %q", mode, sqliteconfig.WAL)
 	}
 	held, err := st.snapshot(ctx, func(q querier) error {
 		if n := metaRows(t, q, "k13b-first"); n != 1 {
-			t.Errorf("the view counted %d rows, want 1", n)
+			t.Errorf("snapshot row count = %d, want 1", n)
 		}
 		return nil
 	})
 	if err != nil || !held {
-		t.Fatalf("a view with no write beside it answered held %v, %v", held, err)
+		t.Fatalf("snapshot without concurrent write returned consistent=%v, err=%v", held, err)
 	}
 	var before, after int
 	held, err = st.snapshot(ctx, func(q querier) error {
@@ -135,18 +135,18 @@ func TestSnapshotUnderAWriteAheadLogHoldsAcrossAWrite(t *testing.T) {
 		return nil
 	})
 	if err != nil || !held {
-		t.Fatalf("a view that a write landed in answered held %v, %v", held, err)
+		t.Fatalf("snapshot with concurrent write returned consistent=%v, err=%v", held, err)
 	}
 	if before != 0 || after != 0 {
-		t.Errorf("the reads of one view counted %d and %d rows around a write, want 0 and 0", before, after)
+		t.Errorf("snapshot reads around write returned (%d, %d), want (0, 0)", before, after)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM state_meta WHERE key = 'k13b-during'`); n != 1 {
-		t.Errorf("a read after the view counted %d rows, want 1", n)
+		t.Errorf("post-snapshot read count = %d, want 1", n)
 	}
 }
 
-// Under a write-ahead log a view whose read transaction ended before the view did, as a passing disk error ends it, does not hold once a
-// write landed after that end, so the caller reads again (upstream ReadCheck.consistent, false when the transaction ended early)
+// Under WAL, if a snapshot read transaction ends early (e.g., via a transient disk error), consistent=false is reported when a write
+// occurs afterward, signaling the caller to retry (upstream ReadCheck.consistent, false when the transaction ended early).
 func TestSnapshotWhoseReadEndedEarlyDoesNotHold(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -164,16 +164,16 @@ func TestSnapshotWhoseReadEndedEarlyDoesNotHold(t *testing.T) {
 		return nil
 	})
 	if err != nil || held {
-		t.Fatalf("a view whose read ended before a write answered held %v, %v", held, err)
+		t.Fatalf("snapshot after ended read transaction returned consistent=%v, err=%v", held, err)
 	}
 	if before != 0 || after != 1 {
-		t.Errorf("the reads around the write counted %d and %d rows, want 0 and 1", before, after)
+		t.Errorf("reads around write returned (%d, %d), want (0, 1)", before, after)
 	}
 }
 
-// Under a rollback journal a view runs statement by statement, and the change counter in the file header tells whether a write landed
-// between its statements: a view with no write beside it holds, and two reads around a write disagree and the view does not hold. A
-// header that can't be read tells nothing, so that view does not hold either (upstream transcript_read_snapshot, unpinned)
+// Under a rollback journal, a snapshot executes statement by statement and uses the file header change counter to detect concurrent
+// writes: it stays consistent without writes, reports consistent=false when reads span a write, and treats unreadable headers as
+// inconsistent (upstream transcript_read_snapshot, unpinned).
 func TestSnapshotUnderARollbackJournalCountsTheChanges(t *testing.T) {
 	t.Parallel()
 	st := rollbackStore(t)
@@ -181,12 +181,12 @@ func TestSnapshotUnderARollbackJournalCountsTheChanges(t *testing.T) {
 	write := storeExec(t, st)
 	held, err := st.snapshot(ctx, func(q querier) error {
 		if n := metaRows(t, q, "k13b-open"); n != 1 {
-			t.Errorf("the view counted %d rows, want 1", n)
+			t.Errorf("snapshot row count = %d, want 1", n)
 		}
 		return nil
 	})
 	if err != nil || !held {
-		t.Fatalf("a view with no write beside it answered held %v, %v", held, err)
+		t.Fatalf("snapshot without concurrent write returned consistent=%v, err=%v", held, err)
 	}
 	var before, after int
 	held, err = st.snapshot(ctx, func(q querier) error {
@@ -196,10 +196,10 @@ func TestSnapshotUnderARollbackJournalCountsTheChanges(t *testing.T) {
 		return nil
 	})
 	if err != nil || held {
-		t.Fatalf("a view that a write landed in answered held %v, %v", held, err)
+		t.Fatalf("snapshot with concurrent write returned consistent=%v, err=%v", held, err)
 	}
 	if before != 0 || after != 1 {
-		t.Errorf("the reads around the write counted %d and %d rows, want 0 and 1", before, after)
+		t.Errorf("reads around write returned (%d, %d), want (0, 1)", before, after)
 	}
 	db, done, err := st.read(ctx)
 	if err != nil {
@@ -211,13 +211,12 @@ func TestSnapshotUnderARollbackJournalCountsTheChanges(t *testing.T) {
 	})
 	done()
 	if err != nil || held {
-		t.Errorf("a view whose header can't be read answered held %v, %v", held, err)
+		t.Errorf("snapshot with unreadable header returned consistent=%v, err=%v", held, err)
 	}
 }
 
-// Under a rollback journal the readers open for writing, so one of them can roll back a journal that a crashed process left. They refuse
-// every change, and they wait for another process's commit as long as every statement outside a write does (upstream
-// test_delete_mode_read_waits_for_other_process_commit)
+// Under a rollback journal, reader connections open in read-write mode to recover hot journals left by crashed processes, while still
+// rejecting explicit writes and waiting for concurrent commits using connBusy (upstream test_delete_mode_read_waits_for_other_process_commit).
 func TestReadersOfARollbackJournalRefuseChanges(t *testing.T) {
 	t.Parallel()
 	st := rollbackStore(t)
@@ -236,18 +235,18 @@ func TestReadersOfARollbackJournalRefuseChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if busy != connBusy.Milliseconds() || only != 1 {
-		t.Errorf("a reader waits %d ms for a commit and refuses changes %v, want %d ms and true", busy, only == 1, connBusy.Milliseconds())
+		t.Errorf("reader busy_timeout = %d ms, query_only = %v, want %d ms and true", busy, only == 1, connBusy.Milliseconds())
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO state_meta (key, value) VALUES ('k13b-reader', '1')`); err == nil {
-		t.Error("a reader of a rollback journal wrote a row")
+		t.Error("rollback-mode reader allowed a write")
 	}
 	if n := metaRows(t, db, "k13b-reader"); n != 0 {
-		t.Errorf("the refused write left %d rows", n)
+		t.Errorf("rejected write left %d rows", n)
 	}
 }
 
-// A read with a lock wait of its own gives up behind another process's lock once that wait is over, with contention and long before the
-// wait every read has, and every reader waits as long as every read does once it is done (upstream _read_ctx_with_timeout)
+// A read with a custom lock timeout aborts with contention behind another process lock once that timeout expires, well before connBusy,
+// and restores connBusy on the reader afterward (upstream _read_ctx_with_timeout).
 func TestReadWaitingWaitsOnlyItsOwnWait(t *testing.T) {
 	t.Parallel()
 	st := rollbackStore(t)
@@ -259,7 +258,7 @@ func TestReadWaitingWaitsOnlyItsOwnWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	if during != 100 {
-		t.Errorf("the read waits %d ms for a lock, want 100", during)
+		t.Errorf("reader busy_timeout during read = %d ms, want 100", during)
 	}
 	address, err := sqlitex.URI(st.path, "_pragma=busy_timeout(0)")
 	if err != nil {
@@ -290,10 +289,10 @@ func TestReadWaitingWaitsOnlyItsOwnWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !errors.Is(err, fault.ErrContention) || !ran {
-		t.Fatalf("a read behind another connection's exclusive lock answered %v, its callback run %v", err, ran)
+		t.Fatalf("read behind exclusive lock returned %v, callback ran=%v", err, ran)
 	}
 	if waited >= connBusy {
-		t.Errorf("a read with a wait of 100 ms waited %s behind the lock", waited)
+		t.Errorf("100 ms timed read waited %s behind lock", waited)
 	}
 	reader := readerOf(st)
 	conns := make([]*sql.Conn, 0, readPool)
@@ -313,15 +312,14 @@ func TestReadWaitingWaitsOnlyItsOwnWait(t *testing.T) {
 			t.Fatal(err)
 		}
 		if busy != connBusy.Milliseconds() {
-			t.Errorf("a reader waits %d ms for a lock after a read with its own wait, want %d", busy, connBusy.Milliseconds())
+			t.Errorf("post-read busy_timeout = %d ms, want %d", busy, connBusy.Milliseconds())
 		}
 	}
 }
 
-// A read within a bound shares it between the wait for a free reader and that reader's wait for another process's lock. Behind a lock
-// it runs and fails with contention once the bound is over, long before the wait every read has. With every reader held it never runs
-// and fails with the end of the bound. Every reader waits as long as every read does once it is done (upstream _ledger_read, whose one
-// bound is the lock wait of its connection)
+// readWithin shares its timeout budget between acquiring a free reader and waiting for another process lock. Behind an exclusive lock,
+// it fails with contention at timeout; when all readers are busy, it fails with deadline exceeded without running the callback.
+// Every reader restores connBusy afterward (upstream _ledger_read bounds lock timeout on the connection).
 func TestReadWithinSharesOneBound(t *testing.T) {
 	t.Parallel()
 	st := rollbackStore(t)
@@ -334,7 +332,7 @@ func TestReadWithinSharesOneBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if during <= 0 || during > bound.Milliseconds() {
-		t.Errorf("the read waits %d ms for a lock, want what is left of %s", during, bound)
+		t.Errorf("reader busy_timeout during read = %d ms, want remaining budget from %s", during, bound)
 	}
 	address, err := sqlitex.URI(st.path, "_pragma=busy_timeout(0)")
 	if err != nil {
@@ -365,10 +363,10 @@ func TestReadWithinSharesOneBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !errors.Is(err, fault.ErrContention) || !ran {
-		t.Fatalf("a read behind another connection's exclusive lock answered %v, its callback run %v", err, ran)
+		t.Fatalf("read behind exclusive lock returned %v, callback ran=%v", err, ran)
 	}
 	if waited >= connBusy {
-		t.Errorf("a read within %s waited %s behind the lock", bound, waited)
+		t.Errorf("read within %s waited %s behind lock", bound, waited)
 	}
 	reader := readerOf(st)
 	conns := make([]*sql.Conn, 0, readPool)
@@ -388,7 +386,7 @@ func TestReadWithinSharesOneBound(t *testing.T) {
 			t.Fatal(err)
 		}
 		if busy != connBusy.Milliseconds() {
-			t.Errorf("a reader waits %d ms for a lock after a read within a bound, want %d", busy, connBusy.Milliseconds())
+			t.Errorf("post-read busy_timeout = %d ms, want %d", busy, connBusy.Milliseconds())
 		}
 	}
 	ran = false
@@ -399,16 +397,16 @@ func TestReadWithinSharesOneBound(t *testing.T) {
 	})
 	waited = time.Since(started)
 	if !errors.Is(err, context.DeadlineExceeded) || ran {
-		t.Fatalf("a read with every reader held answered %v, its callback run %v", err, ran)
+		t.Fatalf("read with all readers busy returned %v, callback ran=%v", err, ran)
 	}
 	if waited < bound || waited >= connBusy {
-		t.Errorf("a read within %s waited %s for a reader", bound, waited)
+		t.Errorf("read within %s waited %s for a reader", bound, waited)
 	}
 }
 
-// readRetrying runs a read again after SQLite's disk I/O error, three times at most, and a read that meets it fewer times answers once the
-// disk reads again. A view that meets it runs again whole and holds. A passing disk error never latches the file as damaged (upstream
-// test_transient_ioerr_on_pooled_read_is_retried_on_the_same_connection and test_transient_ioerr_on_get_messages_is_retried)
+// readRetrying retries a read up to three times after SQLite disk I/O errors and succeeds once the disk recovers. A snapshot that meets a
+// transient error retries cleanly, and transient disk errors do not latch corruption (upstream
+// test_transient_ioerr_on_pooled_read_is_retried_on_the_same_connection and test_transient_ioerr_on_get_messages_is_retried).
 func TestReadRetryingTriesADiskErrorAgain(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -421,14 +419,14 @@ func TestReadRetryingTriesADiskErrorAgain(t *testing.T) {
 			calls++
 			disk.failing.Store(calls <= failures)
 			if n := metaRows(t, db, "k13b-open"); n != 1 {
-				t.Errorf("the store's readers counted %d rows, want 1", n)
+				t.Errorf("reader row count = %d, want 1", n)
 			}
 			_, err := countRows(ctx, flaky)
 			return err
 		})
 		disk.failing.Store(false)
 		if err != nil || calls != failures+1 {
-			t.Errorf("a read that met %d disk errors answered %v after %d calls, want an answer after %d", failures, err, calls, failures+1)
+			t.Errorf("read with %d disk errors returned %v after %d calls, want nil after %d", failures, err, calls, failures+1)
 		}
 	}
 	calls := 0
@@ -441,16 +439,15 @@ func TestReadRetryingTriesADiskErrorAgain(t *testing.T) {
 	})
 	disk.failing.Store(false)
 	if err != nil || !held || calls != 2 {
-		t.Errorf("a view that met one disk error answered held %v, %v after %d calls, want held after 2", held, err, calls)
+		t.Errorf("snapshot after 1 disk error returned consistent=%v, err=%v after %d calls, want true after 2", held, err, calls)
 	}
 	if _, ok := latched(st.path); ok {
-		t.Error("a passing disk error latched the database as damaged")
+		t.Error("transient disk error latched database corruption")
 	}
 }
 
-// A disk I/O error that outlasts the retries returns as the store's transient error for it, with SQLite's error in its chain, and never
-// latches the file as damaged. A context that ends during the pause before a retry stops the retries (upstream
-// test_persistent_ioerr_propagates_after_the_budget)
+// Exhausted disk I/O retries return as a store transient error wrapping SQLite's error without latching corruption, and context
+// cancellation during the backoff stops further retries (upstream test_persistent_ioerr_propagates_after_the_budget).
 func TestReadRetryingGivesUpOnALastingDiskError(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -466,16 +463,16 @@ func TestReadRetryingGivesUpOnALastingDiskError(t *testing.T) {
 	})
 	disk.failing.Store(false)
 	if calls != readRetries+1 {
-		t.Errorf("a lasting disk error was read %d times, want %d", calls, readRetries+1)
+		t.Errorf("persistent disk error attempted %d times, want %d", calls, readRetries+1)
 	}
 	if stored, ok := errors.AsType[*fault.StoreError](err); !ok || stored.Kind != fault.ErrTransient || !errors.Is(err, fault.ErrTransient) {
-		t.Fatalf("a lasting disk error answered %T %v, not the store's transient error", err, err)
+		t.Fatalf("persistent disk error returned %T (%v), want store transient error", err, err)
 	}
 	if c, ok := code(err); !ok || c&0xff != codeIOErr {
-		t.Errorf("SQLite's disk I/O error is not in the chain of %v", err)
+		t.Errorf("SQLite disk I/O error missing from chain of %v", err)
 	}
 	if _, ok := latched(st.path); ok {
-		t.Error("a lasting disk error latched the database as damaged")
+		t.Error("persistent disk error latched database corruption")
 	}
 	ended, cancel := context.WithCancel(ctx)
 	calls = 0
@@ -488,13 +485,12 @@ func TestReadRetryingGivesUpOnALastingDiskError(t *testing.T) {
 		return err
 	})
 	if !errors.Is(err, context.Canceled) || calls != 1 {
-		t.Errorf("a read whose context ended during the pause answered %v after %d calls, want the context's error after 1", err, calls)
+		t.Errorf("canceled read during backoff returned %v after %d calls, want context error after 1", err, calls)
 	}
 }
 
-// Every other failure of a read returns at once as the store's error for it. A table that is not there is a permanent failure that names
-// the database with SQLite's error in its chain, and structural damage that a reader meets latches the file, because a reader is often
-// the only one to meet it (upstream _read_retrying_ioerr, which notes every failure it gives back with note_storage_error)
+// Non-transient read errors return immediately through the store error wrapper. A missing table returns a permanent error wrapping
+// SQLite's error and referencing the database, while reader corruption latches the file (upstream _read_retrying_ioerr).
 func TestReadRetryingTranslatesOtherFailures(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -507,13 +503,13 @@ func TestReadRetryingTranslatesOtherFailures(t *testing.T) {
 		return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM k13b_absent`).Scan(&n)
 	})
 	if stored, ok := errors.AsType[*fault.StoreError](err); !ok || stored.Kind != fault.ErrPermanent || calls != 1 {
-		t.Fatalf("a read of a table that is not there answered %T %v after %d calls", err, err, calls)
+		t.Fatalf("read of missing table returned %T (%v) after %d calls", err, err, calls)
 	}
 	if _, ok := errors.AsType[*sqlite.Error](err); !ok || !strings.Contains(err.Error(), st.path) {
-		t.Errorf("the failure lacks SQLite's error or the database: %v", err)
+		t.Errorf("error missing SQLite error or database path: %v", err)
 	}
 	if _, ok := latched(st.path); ok {
-		t.Error("a missing table latched the database as damaged")
+		t.Error("missing table error latched database corruption")
 	}
 	_, corrupt := sqliteCorrupt(t)
 	t.Cleanup(func() { unlatch(st.path) })
@@ -523,9 +519,9 @@ func TestReadRetryingTranslatesOtherFailures(t *testing.T) {
 		return corrupt
 	})
 	if stored, ok := errors.AsType[*fault.StoreError](err); !ok || stored.Kind != fault.ErrCorrupt || calls != 1 {
-		t.Fatalf("a read that met structural damage answered %T %v after %d calls", err, err, calls)
+		t.Fatalf("read on corrupt database returned %T (%v) after %d calls", err, err, calls)
 	}
 	if _, ok := latched(st.path); !ok {
-		t.Error("structural damage that a reader met did not latch the database")
+		t.Error("reader corruption did not latch database corruption")
 	}
 }

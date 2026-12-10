@@ -17,53 +17,48 @@ import (
 )
 
 const (
-	// How long the usage writer waits for a delta before it ends. The next delta queued starts another
+	// usageIdle is how long the usage writer stays idle before exiting; subsequent deltas spawn a new writer.
 	usageIdle = 30 * time.Second
-	// How long a stop of the usage writer waits for the writer to end, and then for a drain another caller took up
+	// usageStopWait is the timeout when stopping the usage writer or waiting for an in-flight drain.
 	usageStopWait = 10 * time.Second
-	// The most sessions a sum of helper usage walks up from the session it reads
+	// usageLineageMax caps ancestor hops when summing auxiliary task usage.
 	usageLineageMax = 100
 )
 
-// anonymousSource is the source and surface of a session row a usage write made before the surface that made the session was known
+// anonymousSource is the fallback source and surface for sessions created by usage writes before the real surface is known.
 const anonymousSource = "unknown"
 
-// recentRoute reads the newest main loop attribution row of a session that names a model and a provider: the newest last use first and,
-// on a tie, the row made later
+// recentRoute selects the most recent main-loop attribution row with a known model and provider.
 const recentRoute = `SELECT model, billing_provider, billing_base_url, billing_mode, api_call_count FROM session_model_usage
 	WHERE session_id = ? AND task = '' AND model <> 'unknown' AND billing_provider <> '' ORDER BY last_seen DESC, rowid DESC LIMIT 1`
 
-// queuedUsage is one delta waiting for the usage writer, with the session it bills
+// queuedUsage pairs a usage delta with its target session and queue sequence number.
 type queuedUsage struct {
 	id    string
 	delta sessions.UsageDelta
-	// seq is the queue number of the newest delta it holds. A merge of adjacent deltas takes the number of the last one it merged
+	// seq is the sequence number of the newest merged delta in this item.
 	seq uint64
 }
 
-// usageQueue is the store's queue of main loop usage deltas and the state of the one writer goroutine that applies them. Its zero value is
-// an empty queue with no writer. Every field is read and written with mu held
+// usageQueue buffers main-loop usage deltas and coordinates the single writer goroutine. All fields require mu.
 type usageQueue struct {
 	mu sync.Mutex
-	// waiting holds the deltas no one took yet, oldest first
+	// waiting holds queued deltas in FIFO order.
 	waiting []queuedUsage
-	// queued is the number of the newest delta queued, and settled the number of the newest delta applied or dropped. Deltas settle in
-	// queue order, so every delta numbered up to settled is done with
+	// queued and settled track sequence numbers in queue order; every delta <= settled is complete.
 	queued, settled uint64
-	// running is set while a writer goroutine lives. busy is set while a batch taken off the queue is being applied, by the writer or by a
-	// caller that drains the queue itself, and no one else takes a batch meanwhile
+	// running indicates an active writer goroutine; busy indicates an in-flight batch apply.
 	running, busy bool
-	// stopping is set while a stop waits out the writer and applies what is left, and no writer starts meanwhile. closed is set once the
-	// store's close stopped the writer for good, after which a delta applies at once
+	// stopping blocks new writers during shutdown; closed forces subsequent deltas to apply inline.
 	stopping, closed bool
-	// moved is closed when the state above changes, which wakes every waiter, and the next waiter makes it again
+	// moved broadcasts queue state changes to waiters and is recreated on demand.
 	moved chan struct{}
-	// cancel ends the context of the newest writer, and done is closed when that writer returns
+	// cancel cancels the active writer context; done closes when that writer exits.
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-// wake tells every waiter that the queue changed. The caller holds mu
+// wake notifies all waiters of a queue state change. Caller must hold mu.
 func (q *usageQueue) wake() {
 	if q.moved != nil {
 		close(q.moved)
@@ -71,7 +66,7 @@ func (q *usageQueue) wake() {
 	}
 }
 
-// signal returns the channel the next wake closes. The caller holds mu
+// signal returns a channel closed on the next wake call. Caller must hold mu.
 func (q *usageQueue) signal() <-chan struct{} {
 	if q.moved == nil {
 		q.moved = make(chan struct{})
@@ -79,8 +74,7 @@ func (q *usageQueue) signal() <-chan struct{} {
 	return q.moved
 }
 
-// take moves every waiting delta into a batch for the caller to apply and marks the queue busy until applyUsageBatch is done with it. The
-// caller holds mu
+// take dequeues all waiting items as a batch and marks the queue busy until applyUsageBatch finishes. Caller must hold mu.
 func (q *usageQueue) take() []queuedUsage {
 	batch := q.waiting
 	q.waiting = nil
@@ -88,8 +82,7 @@ func (q *usageQueue) take() []queuedUsage {
 	return batch
 }
 
-// giveBack puts the deltas of a batch that could not be applied back at the front of the queue, in their order and ahead of every delta
-// queued since, and frees the queue for the next batch. It takes mu itself
+// giveBack re-queues unapplied items at the front of waiting in original order and clears busy.
 func (q *usageQueue) giveBack(rest []queuedUsage) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -100,7 +93,7 @@ func (q *usageQueue) giveBack(rest []queuedUsage) {
 
 func (s *store) QueueUsage(ctx context.Context, id string, delta sessions.UsageDelta) error {
 	if id == "" {
-		return fault.Refuse(fault.ReasonInvalidParams, "session_id", "a usage delta names the session it bills")
+		return fault.Refuse(fault.ReasonInvalidParams, "session_id", "session_id is required for a usage delta")
 	}
 	if err := delta.Validate(); err != nil {
 		return err
@@ -109,7 +102,7 @@ func (s *store) QueueUsage(ctx context.Context, id string, delta sessions.UsageD
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
-		// The close stopped the writer for good, so the delta lands now and its failure goes back to the caller
+		// Writer is permanently closed; apply inline and propagate any error.
 		if err := s.landUsage(ctx, id, delta); err != nil {
 			return err
 		}
@@ -118,7 +111,7 @@ func (s *store) QueueUsage(ctx context.Context, id string, delta sessions.UsageD
 	}
 	q.queued++
 	q.waiting = append(q.waiting, queuedUsage{id: id, delta: delta, seq: q.queued})
-	// While a stop runs, the stop applies what is queued once the writer is gone
+	// During stop, stopUsage drains any remaining queued deltas after the writer exits.
 	if !q.running && !q.stopping {
 		s.startUsageWriter()
 	}
@@ -138,7 +131,7 @@ func (s *store) FlushUsage(ctx context.Context, timeout time.Duration) bool {
 	expiry := time.NewTimer(max(timeout, 0))
 	defer expiry.Stop()
 	for q.settled < target {
-		// A live writer is the only one to apply deltas, so the order holds. With none, the caller applies what waits, however long it takes
+		// Drain directly only when no writer or other drain is active.
 		if !q.running && !q.busy && len(q.waiting) > 0 {
 			batch := q.take()
 			q.mu.Unlock()
@@ -163,15 +156,14 @@ func (s *store) FlushUsage(ctx context.Context, timeout time.Duration) bool {
 	return true
 }
 
-// usageSettled reports whether every delta numbered up to target is applied or dropped
+// usageSettled reports whether all deltas up to target have settled.
 func (s *store) usageSettled(target uint64) bool {
 	s.usage.mu.Lock()
 	defer s.usage.mu.Unlock()
 	return s.usage.settled >= target
 }
 
-// startUsageWriter starts the writer goroutine of the usage queue. Its context ends at a stop of the writer, and the writer also ends once
-// it finds the queue empty after usageIdle. The caller holds the queue's mu
+// startUsageWriter launches the background usage writer goroutine. Caller must hold usage.mu.
 func (s *store) startUsageWriter() {
 	q := &s.usage
 	ctx, cancel := context.WithCancel(context.Background())
@@ -180,8 +172,7 @@ func (s *store) startUsageWriter() {
 	go s.usageWriter(ctx, cancel, done)
 }
 
-// usageWriter applies the batches of the usage queue one after another until nextUsage tells it to end. A write it began always finishes,
-// also when its context ends meanwhile
+// usageWriter applies queued usage batches until nextUsage signals exit, finishing any started write even after cancellation.
 func (s *store) usageWriter(ctx context.Context, cancel context.CancelFunc, done chan struct{}) {
 	defer close(done)
 	defer cancel()
@@ -194,9 +185,7 @@ func (s *store) usageWriter(ctx context.Context, cancel context.CancelFunc, done
 	}
 }
 
-// nextUsage waits for the writer's next batch and takes it off the queue. It reports false when the writer is to end, which it only is
-// with the queue empty: a stop asked for the end, the writer's context ended, or usageIdle passed with nothing queued. The writer is marked
-// gone in the same hold of mu, so a delta queued after that starts a new writer
+// nextUsage waits for waiting items or exits once empty after stop, context cancellation, or usageIdle.
 func (s *store) nextUsage(ctx context.Context) ([]queuedUsage, bool) {
 	q := &s.usage
 	idle := time.NewTimer(usageIdle)
@@ -213,7 +202,7 @@ func (s *store) nextUsage(ctx context.Context) ([]queuedUsage, bool) {
 			q.wake()
 			return nil, false
 		}
-		// An ended context or a spent timer would wake the wait again at once, so the wait then listens to the queue alone
+		// Disable expired timers or canceled contexts so select blocks only on remaining channels.
 		var ended <-chan struct{}
 		if ctx.Err() == nil {
 			ended = ctx.Done()
@@ -234,8 +223,7 @@ func (s *store) nextUsage(ctx context.Context) ([]queuedUsage, bool) {
 	}
 }
 
-// mergeUsage returns the batch with each run of adjacent deltas of one session merged where sessions.UsageDelta.Merge merges them, which
-// applies the same as the deltas one after the other. Order across sessions and routes stays as queued
+// mergeUsage coalesces adjacent compatible deltas for the same session while preserving ordering across sessions and routes.
 func mergeUsage(batch []queuedUsage) []queuedUsage {
 	var out []queuedUsage
 	for _, item := range batch {
@@ -250,11 +238,8 @@ func mergeUsage(batch []queuedUsage) []queuedUsage {
 	return out
 }
 
-// applyUsageBatch applies a batch taken off the queue in queue order, merged by mergeUsage, each delta in writes of its own (landUsage).
-// A delta whose write fails is logged and dropped, so accounting never fails a turn. A delta whose write could not begin because another
-// write of this process held the writer connection past the patience goes back to the front of the queue with every delta after it, in
-// order, and applyUsageBatch reports false. Each delta settles as soon as it is done with, the queue is free for the next batch at the end,
-// and the watchers hear once of the sessions whose usage landed
+// applyUsageBatch applies merged deltas in queue order, re-queueing remaining items on errWriterBusy and logging/dropping other write
+// failures so usage accounting never blocks turns.
 func (s *store) applyUsageBatch(ctx context.Context, batch []queuedUsage) bool {
 	q := &s.usage
 	var landed []string
@@ -268,13 +253,11 @@ func (s *store) applyUsageBatch(ctx context.Context, batch []queuedUsage) bool {
 		err := s.landUsage(ctx, item.id, item.delta)
 		if errors.Is(err, errWriterBusy) {
 			q.giveBack(merged[i:])
-			log.Debug().Int("deltas", len(merged)-i).Msg("The usage writer found the writer connection of this process busy past its patience, " +
-				"so its usage deltas wait at the front of the queue for the next try")
+			log.Debug().Int("deltas", len(merged)-i).Msg("Usage writer connection busy; re-queueing deltas at front of queue")
 			return false
 		}
 		if err != nil {
-			log.Warn().Str("session", item.id).Err(err).Msg("The token usage of a model call could not be saved, so the session's totals " +
-				"leave it out")
+			log.Warn().Str("session", item.id).Err(err).Msg("Failed to save token usage for model call; session totals exclude this call")
 		} else if !slices.Contains(landed, item.id) {
 			landed = append(landed, item.id)
 		}
@@ -290,10 +273,7 @@ func (s *store) applyUsageBatch(ctx context.Context, batch []queuedUsage) bool {
 	return true
 }
 
-// landUsage applies one main loop delta in two writes, in the order the usage contract gives: first the row guard (guardUsage) with the
-// delta's source, profile and model in a write of its own, which waits as long as a transcript write, so the row it makes or fills stays
-// when the accounting fails; then the accounting (applyUsage) in a write of the usual patience. Both are safe to run again, so a delta
-// given back after either write applies the same
+// landUsage ensures the target session row exists via guardUsage, then applies the usage delta via applyUsage in idempotent writes.
 func (s *store) landUsage(ctx context.Context, id string, delta sessions.UsageDelta) error {
 	var model *string
 	if route := delta.Route; route != nil && route.HasModel {
@@ -309,12 +289,7 @@ func (s *store) landUsage(ctx context.Context, id string, delta sessions.UsageDe
 	})
 }
 
-// guardUsage makes sure the session a usage write bills has its row, inside the caller's write. A session without a row gets one under
-// profile, the profile of the settings when it is empty, with the source createdSurface takes from label, or anonymousSource when the label
-// names none, and with model when it is not nil. A session id a delete retired is never made again: it is refused with *fault.Retired. A
-// row without a model takes model when it is not nil, whether or not the write accounts usage, so a route that names an empty model leaves
-// empty text there. A row whose source is still unset (unsetSource) takes the label's source, and its compression ancestors with it
-// (stampSource), and a surface a usage write left anonymous takes the source too. A row with a source of its own keeps it
+// guardUsage ensures the target session row exists, fills unset model/source/surface fields from the usage delta, and rejects retired ids.
 func (s *store) guardUsage(ctx context.Context, tx *sql.Tx, id, label, profile string, model *string) error {
 	source := createdSurface(label)
 	var named any
@@ -355,11 +330,8 @@ func (s *store) guardUsage(ctx context.Context, tx *sql.Tx, id, label, profile s
 	return stampSource(ctx, tx, id, source)
 }
 
-// stopUsage stops the usage writer: it asks the writer to end once the queue is empty, waits for it up to usageStopWait, waits up to as long
-// again for a drain another caller took up, and then applies on the caller what is left, deltas queued meanwhile included, until the queue
-// is empty. With final the stop is for good and every later delta applies at once. Otherwise the next delta starts a new writer, as after
-// LetGo, whose next use opens the file then at the path. A stop that gives up waiting ends at once and leaves the deltas to the write in
-// progress (endStop), which the log says. The caller holds no gate, which the writes of the writer and of the drain take
+// stopUsage shuts down the usage writer and drains remaining queued deltas (permanently closing the queue when final is true). Caller
+// must hold no gate that usage writes acquire.
 func (s *store) stopUsage(final bool) {
 	q := &s.usage
 	q.mu.Lock()
@@ -374,7 +346,7 @@ func (s *store) stopUsage(final bool) {
 		case <-done:
 			ended.Stop()
 		case <-ended.C:
-			s.endStop(final, "The usage writer did not stop in time")
+			s.endStop(final, "Usage writer did not stop in time")
 			return
 		}
 	}
@@ -392,12 +364,12 @@ func (s *store) stopUsage(final bool) {
 			select {
 			case <-moved:
 			case <-drained.C:
-				s.endStop(final, "Another drain of the usage queue did not finish in time")
+				s.endStop(final, "Concurrent usage queue drain did not finish in time")
 				return
 			}
 			q.mu.Lock()
 		case len(q.waiting) == 0:
-			// The stop ends in the same hold of mu that found the queue empty, so no delta waits behind it with no one to apply it
+			// Clear stopping under the same lock check that observed an empty queue.
 			q.stopping, q.closed = false, q.closed || final
 			q.wake()
 			q.mu.Unlock()
@@ -405,15 +377,14 @@ func (s *store) stopUsage(final bool) {
 		default:
 			batch := q.take()
 			q.mu.Unlock()
-			// A batch the busy writer connection sent back is tried again, since the close waits for that connection next anyway
+			// Retry batches returned because the writer connection was busy since close waits for that connection next.
 			s.applyUsageBatch(context.Background(), batch)
 			q.mu.Lock()
 		}
 	}
 }
 
-// endStop ends a stop that gave up waiting, for good with final, and logs why with how many deltas wait. Deltas that wait with no writer
-// alive get a new one, which applies them once the drain in progress is done, so none is left behind with no one to apply it
+// endStop ends a timed-out stopUsage call and ensures a writer stays active for any remaining queued deltas.
 func (s *store) endStop(final bool, why string) {
 	q := &s.usage
 	q.mu.Lock()
@@ -424,8 +395,7 @@ func (s *store) endStop(final bool, why string) {
 	}
 	q.wake()
 	q.mu.Unlock()
-	log.Warn().Int("queued", left).Dur("waited", usageStopWait).Msg(why + ", so the token usage still queued is saved once the write in " +
-		"progress ends")
+	log.Warn().Int("queued", left).Dur("waited", usageStopWait).Msg(why + "; remaining queued token usage will be saved after the active write finishes")
 }
 
 func (s *store) AuxiliaryUsage(ctx context.Context, id, task string, call sessions.AuxiliaryCall) error {
@@ -541,10 +511,8 @@ func (s *store) UsageByTask(ctx context.Context, id string) (map[string]sessions
 	return out, nil
 }
 
-// usageLineage returns the sessions whose helper usage counts for the session, the session first: the session and the sessions it
-// continues by parent, up to the first session of its conversation, which counts. A branch, a subagent, a fork and a spawned session start
-// a conversation of their own and own their spend, so the walk stops at them as it stops at a session without a parent. The walk takes at
-// most usageLineageMax sessions and never one twice, and a session the store does not have stands alone
+// usageLineage returns id followed by its compression continuation ancestors (up to usageLineageMax), stopping at branches, subagents,
+// forks, or roots. Missing sessions return just id.
 func usageLineage(ctx context.Context, q querier, id string) ([]string, error) {
 	var chain []string
 	for current := id; current != "" && len(chain) < usageLineageMax && !slices.Contains(chain, current); {
@@ -566,7 +534,7 @@ func usageLineage(ctx context.Context, q querier, id string) ([]string, error) {
 	return chain, nil
 }
 
-// taskUsage sums the attribution rows with a task, per task, over the sessions of usageLineage. Main loop rows never count
+// taskUsage aggregates non-empty task attribution rows across usageLineage(id).
 func taskUsage(ctx context.Context, q querier, id string) (map[string]sessions.TaskUsage, error) {
 	chain, err := usageLineage(ctx, q, id)
 	if err != nil {
@@ -605,7 +573,7 @@ func (s *store) CacheClock(ctx context.Context, id string) (*sessions.CacheClock
 		var text sql.NullString
 		var last sql.NullFloat64
 		var generation int64
-		// The newest active assistant message stands in for a clock only while the session read or wrote the provider's prompt cache
+		// Fall back to the latest active assistant message timestamp only if the session read or wrote prompt cache tokens.
 		err := db.QueryRowContext(ctx, `SELECT s.prompt_cache_clock, CASE WHEN s.cache_read_tokens + s.cache_write_tokens > 0 THEN
 			(SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant' AND m.active = 1) END, (`+archivedRows+`)
 			FROM sessions s WHERE s.id = ?`, id, id).Scan(&text, &last, &generation)

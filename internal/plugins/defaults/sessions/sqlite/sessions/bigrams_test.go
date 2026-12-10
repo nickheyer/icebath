@@ -11,8 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Text is split as alpha's tokenizer splits it: runs of two letters or more into their overlapping pairs, a run of one letter alone, every
-// other word as it is
+// bigrams splits runs of two or more CJK characters into overlapping bigrams while leaving single CJK characters and non-CJK tokens intact.
 func TestTextIsSplitIntoPairs(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string][]string{
@@ -26,7 +25,7 @@ func TestTextIsSplitIntoPairs(t *testing.T) {
 		"plain words": {"plain", "words"},
 	} {
 		if got := strings.Fields(bigrams(text)); !slices.Equal(got, want) {
-			t.Errorf("%q splits into %q, want %q", text, got, want)
+			t.Errorf("bigrams(%q) = %q, want %q", text, got, want)
 		}
 	}
 	for query, want := range map[string]bool{"東京": false, "東 京都": true, "ab일cd": true, "graphiti": false, "東京都": false} {
@@ -35,12 +34,11 @@ func TestTextIsSplitIntoPairs(t *testing.T) {
 		}
 	}
 	if got := bigramQuery(`東京都 OR "graphiti" Go言語`); got != `"東京 京都" OR "graphiti" "Go 言語"` {
-		t.Errorf("the query reads %s", got)
+		t.Errorf("bigramQuery = %s", got)
 	}
 }
 
-// The index finds a word of two letters or more wherever it stands in a run, holds no tool output, and its triggers keep it in step as
-// messages change and go
+// The bigram index matches multi-character terms inside CJK runs, excludes tool rows, and stays synchronized via triggers.
 func TestTheBigramIndexFindsWordsInsideRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -87,7 +85,7 @@ func TestTheBigramIndexFindsWordsInsideRuns(t *testing.T) {
 	for query, want := range map[string][]int{"일본": {1}, "선순": {1}, "京都": {3}, "東京都": {3}, "Go": {5}, "言語": {5}, "구글 OR 일본": {1, 2},
 		"住んで": {3}} {
 		if got := found(query); !slices.Equal(got, want) {
-			t.Errorf("%q finds %v, want %v", query, got, want)
+			t.Errorf("query %q = %v, want %v", query, got, want)
 		}
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE messages SET content = '大阪に住んでいます' WHERE id = 3`); err != nil {
@@ -98,21 +96,18 @@ func TestTheBigramIndexFindsWordsInsideRuns(t *testing.T) {
 	}
 	for query, want := range map[string][]int{"京都": nil, "大阪": {3}, "구글": nil} {
 		if got := found(query); !slices.Equal(got, want) {
-			t.Errorf("after the change, %q finds %v, want %v", query, got, want)
+			t.Errorf("after update/delete, query %q = %v, want %v", query, got, want)
 		}
 	}
 }
 
-// The combining dot above, and the capital I written with the dot as one letter, built from their code points so the source holds no
-// combining character
+// Construct combining dot above and precomposed dotted I from code points to avoid raw combining characters in source.
 const (
 	dotAbove = string(rune(0x0307))
 	dottedI  = string(rune(0x0130))
 )
 
-// The bigram index serves a CJK query only when each of its words is a run of two letters or more that it pairs, because the pairs of such
-// a word match exactly where the word stands in a run. A word with a Latin letter after the run is matched by its pairs and the letter as a
-// whole token without its marks, so the run with a marked i would find the run with a plain i, and the query takes another route
+// pairedWords restricts bigram index routing to pure CJK runs of length >= 2, preventing false matches on Latin combining marks.
 func TestPairedWordsKeepTheBigramIndexToRunsOfLetters(t *testing.T) {
 	t.Parallel()
 	for query, want := range map[string]bool{"東京": true, "東京都 大阪": true, `東京 OR "大阪"`: true, "東 京都": false, "東": false, "Go言語": false,
@@ -122,14 +117,11 @@ func TestPairedWordsKeepTheBigramIndexToRunsOfLetters(t *testing.T) {
 		}
 	}
 	if got := strings.Fields(bigrams("山水湖i" + dotAbove)); !slices.Equal(got, []string{"山水", "水湖", "i" + dotAbove}) {
-		t.Errorf("the run with a marked letter splits into %q", got)
+		t.Errorf("marked Latin run = %q", got)
 	}
 }
 
-// A combining mark after a CJK run stays part of the text a search matches, on each route a query of the run and a marked Latin letter
-// takes: the trigram index, and the scan of the stored rows when the trigram index does not serve, with or without the bigram index, which
-// never serves such a query. The cases are upstream's test_search_combining_marks.py: an upper case I with the mark folds to the marked
-// i, the dotted capital I is another letter, and the unmarked query finds the marked rows as well, as a part of their text
+// Combining marks trailing a CJK run remain searchable across trigram and table-scan routes (upstream test_search_combining_marks.py).
 func TestCombiningMarksAfterCJKStayPartOfTheSearchedText(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -138,7 +130,7 @@ func TestCombiningMarksAfterCJKStayPartOfTheSearchedText(t *testing.T) {
 	for _, route := range []struct {
 		name            string
 		trigram, bigram bool
-	}{{"trigram", true, true}, {"scan beside the bigram index", false, true}, {"scan", false, false}} {
+	}{{"trigram", true, true}, {"scan with bigram", false, true}, {"scan", false, false}} {
 		st, _ := openTestStore(t, t.TempDir())
 		write := storeExec(t, st)
 		write(`INSERT INTO sessions (id, profile, source, started_at) VALUES ('marks', 'default', 'cli', 1)`)
@@ -173,7 +165,7 @@ func TestCombiningMarksAfterCJKStayPartOfTheSearchedText(t *testing.T) {
 			}
 			slices.Sort(got)
 			if !slices.Equal(got, want) {
-				t.Errorf("%s: %q finds the rows %v, want %v", route.name, query, got, want)
+				t.Errorf("%s: %q matched %v, want %v", route.name, query, got, want)
 			}
 		}
 	}

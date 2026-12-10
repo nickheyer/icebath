@@ -2,5 +2,5 @@
 
 package proc
 
-// Names nothing: Windows and the other systems name a process only after its program file, as alpha leaves them
+// retitle is unsupported on this platform and returns false.
 func retitle(string) bool { return false }

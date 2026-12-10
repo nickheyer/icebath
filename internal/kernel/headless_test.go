@@ -12,13 +12,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// A headless composition is complete with no frontend. It composes over its own temporary folders the way the process does, loads the
-// settings, checks that every section keeps the scope it declares, knows the terminal app's settings, mounts every service, answers a
-// window launch with a full sentence about the missing terminal app, and closes without an error
+// TestTheHarnessRunsWithNoFrontend verifies that ComposeHeadless initializes config, validates section scopes, mounts services, and
+// handles frontend callbacks and window launches without a frontend.
 func TestTheHarnessRunsWithNoFrontend(t *testing.T) {
 	root := t.TempDir()
-	// The test reads and writes nothing that belongs to the user who runs it: not their home, their desktop folders, their icebath
-	// folder or the administrator's folder
+	// Isolate the test from host user, desktop, icebath, and managed directories.
 	for name, folder := range map[string]string{"HOME": "home", "USERPROFILE": "home", "XDG_CONFIG_HOME": "home/config",
 		"XDG_CACHE_HOME": "home/cache", "XDG_DATA_HOME": "home/data", "XDG_STATE_HOME": "home/state", "AppData": "home/appdata",
 		"LocalAppData": "home/localappdata", profile.HomeEnv: "icebath", config.ManagedDirEnv: "managed"} {
@@ -35,37 +33,36 @@ func TestTheHarnessRunsWithNoFrontend(t *testing.T) {
 	if err := cfg.Use(profile.Default); err != nil {
 		t.Fatal(err)
 	}
-	// A key's scope comes from its first name, which a fixed top section settles when it registers. A section that claims the
-	// every-profile scope without being such a section would be kept per profile without any warning
+	// Verify that every global section uses a top-level global key.
 	for _, section := range cfg.Sections() {
 		if section.Global && !cfg.Global(section.Key) {
-			t.Errorf("section %s says it is kept once for every profile, and each profile keeps it", section.Key)
+			t.Errorf("section %s is marked Global but stored per-profile", section.Key)
 		}
 	}
-	// A server with no terminal app still stores the terminal app's settings for a remote window
+	// Headless servers still register app settings for remote windows.
 	for _, key := range []string{appconfig.Style, appconfig.Keys, appconfig.Tracking, appconfig.Notify, appconfig.StartupWait,
 		appconfig.RequestWait} {
 		if _, _, ok := cfg.Setting(key); !ok {
-			t.Errorf("the headless composition does not know the setting %s", key)
+			t.Errorf("headless composition missing setting %s", key)
 		}
 	}
-	// Every registered service mounts on the server
+	// Verify that server services are mounted.
 	if made.Server.Services() == nil {
-		t.Fatal("the server did not mount its services")
+		t.Fatal("server services not mounted")
 	}
-	// Every path that would reach a frontend accepts a run with no frontend
+	// Verify that frontend callbacks handle a nil frontend.
 	if made.front != nil {
-		t.Fatalf("a headless composition has the frontend %T attached", made.front)
+		t.Fatalf("headless composition has unexpected frontend %T", made.front)
 	}
 	made.router = &WarningRouter{notices: made.Server.Notices, mask: made.lg.Masked}
 	made.shed(true)
 	made.move(profile.Default)
 	made.reached(func(reach *Reach) { reach.Profile = profile.Default })
 	err := made.launchSession(ctx, client.InProcess(made.Server.Services, nil))
-	if err == nil || !strings.Contains(err.Error(), "has no terminal app") || !strings.HasSuffix(err.Error(), ".") {
-		t.Errorf("a window launch with no frontend said %v, want a full sentence about the missing terminal app", err)
+	if err == nil || !strings.Contains(err.Error(), "does not include the terminal app") || !strings.HasSuffix(err.Error(), ".") {
+		t.Errorf("launchSession() with nil frontend = %v, want error mentioning missing terminal app", err)
 	}
 	if err := made.Stop(); err != nil {
-		t.Errorf("a headless icebath that never started did not close cleanly: %v", err)
+		t.Errorf("Stop() failed: %v", err)
 	}
 }

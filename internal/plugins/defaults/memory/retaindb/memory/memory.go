@@ -1,5 +1,4 @@
-// RetainDB as an outside memory service: it recalls what matters for each message, keeps every exchange and the agent's notes, and gives
-// the agent tools to search, remember, forget and keep files
+// Package memory integrates RetainDB as an external memory service with semantic recall, exchange ingestion, and file tools.
 package memory
 
 import (
@@ -37,19 +36,19 @@ const (
 	name  = "retaindb"
 	title = "RetainDB"
 	site  = "https://retaindb.com"
-	// The model's context budget, in characters, for a stored file's text: a longer text is cut and the result sets truncated
+	// Maximum character count returned when reading a stored file before setting truncated.
 	readChars = 32000
-	// Longest a queued exchange waits before it is sent again after a failure
+	// Retry delay after a failed queue flush.
 	retryWait = 30 * time.Second
-	// Longest a change of the queue waits for another process holding it
+	// Lock acquisition timeout for modifying the persistent send queue.
 	queueWait = 10 * time.Second
-	// Longest Close waits for the exchange being sent
+	// Maximum time Close waits for background flush and seed tasks.
 	closeWait = 5 * time.Second
-	// Longest plain body of a refusal that is taken as the service's own words, so a page of HTML or JSON is never shown as one
+	// Maximum length for a plain-text error response to be included directly.
 	refusalChars = 300
 )
 
-// Names of the tools of RetainDB
+// RetainDB tool names.
 const (
 	Profile  = "retaindb_profile"
 	Search   = "retaindb_search"
@@ -63,15 +62,15 @@ const (
 	Delete   = "retaindb_delete_file"
 )
 
-// What retaindb_context answers when memory holds nothing that bears on the task
-const Unrelated = "Nothing in memory bears on this."
+// Unrelated is returned by retaindb_context when no relevant memories are found.
+const Unrelated = "No relevant memories found."
 
-// Extensions read as text whatever the type the service gives
+// File extensions always treated as text regardless of MIME type.
 var textExtensions = []string{".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".xml", ".html", ".py", ".js", ".ts", ".go", ".rs", ".sh",
 	".toml", ".ini", ".log"}
 
 type kinds struct {
-	// Tools whose guards refuse the files a model may not upload, such as credential stores
+	// Tool registry used to enforce file-read guards on uploads.
 	guard *tools.Registry
 }
 
@@ -81,18 +80,18 @@ func Register(registry *memory.Registry, guard *tools.Registry) {
 
 func (k kinds) Kinds() []memory.Kind {
 	return []memory.Kind{{
-		Name: name, Title: title, About: "Hosted memory that recalls by meaning and keeps files", Site: site,
+		Name: name, Title: title, About: "Hosted memory that recalls by meaning and stores files", Site: site,
 		Settings: []string{retaindbconfig.APIKey, retaindbconfig.Project, retaindbconfig.User, retaindbconfig.Agent, retaindbconfig.BaseURL},
 		Tools:    defs(),
 		Lacks: func(cfg *config.Config) string {
 			if strings.TrimSpace(cfg.GetString(retaindbconfig.APIKey)) == "" {
-				return "It needs a RetainDB API key."
+				return "Requires a RetainDB API key."
 			}
 			return ""
 		},
 		Prompt: func(cfg *config.Config) string {
-			return fmt.Sprintf("# RetainDB memory\nOn, project %s. Find memories with retaindb_search, keep facts with retaindb_remember, read "+
-				"the user's profile with retaindb_profile, and recall what matters for the task with retaindb_context.", project(cfg))
+			return fmt.Sprintf("# RetainDB memory\nEnabled, project %s. Search memories with retaindb_search, save facts with retaindb_remember, "+
+				"read the user profile with retaindb_profile, and recall task context with retaindb_context.", project(cfg))
 		},
 		Open: func(cfg *config.Config) (memory.Service, error) { return open(cfg, k.guard) },
 	}}
@@ -124,47 +123,45 @@ func defs() []tools.Def {
 			Untrusted: effect == tools.ReadOnly}
 	}
 	return []tools.Def{
-		def(Profile, "RetainDB profile", "Read what RetainDB knows of you", tools.ReadOnly, tools.IconRead,
-			"Get the user's lasting profile from long term memory: preferences, facts and patterns.", nil),
-		def(Search, "RetainDB search", "Search the memories kept in RetainDB", tools.ReadOnly, tools.IconSearch,
-			"Search the memories kept by meaning. Answers ranked results with how relevant each is.",
-			map[string]any{"query": prop("What to search for.", "", nil), "top_k": prop("Most results, 8 when not given, 20 at most.", "integer", nil)},
+		def(Profile, "RetainDB profile", "Read your RetainDB user profile", tools.ReadOnly, tools.IconRead,
+			"Get the user's long-term profile: preferences, facts, and patterns.", nil),
+		def(Search, "RetainDB search", "Search memories stored in RetainDB", tools.ReadOnly, tools.IconSearch,
+			"Search stored memories semantically and return ranked results.",
+			map[string]any{"query": prop("What to search for.", "", nil), "top_k": prop("Maximum results (default 8, max 20).", "integer", nil)},
 			"query"),
-		def(Context, "RetainDB context", "Recall what matters for the current task", tools.ReadOnly, tools.IconSearch,
-			"The long term memory most relevant to the current task: the user's profile, and the memories relevant to the task.",
+		def(Context, "RetainDB context", "Recall memories relevant to the task", tools.ReadOnly, tools.IconSearch,
+			"Return the user profile and memories most relevant to the current task.",
 			map[string]any{"query": prop("The current task or question.", "", nil)}, "query"),
-		def(Remember, "RetainDB remember", "Keep a fact in RetainDB", tools.Mutates, tools.IconRecord,
-			"Keep a fact, preference or decision in long term memory.",
+		def(Remember, "RetainDB remember", "Save a fact in RetainDB", tools.Mutates, tools.IconRecord,
+			"Store a fact, preference, or decision in long-term memory.",
 			map[string]any{"content": prop("The fact to remember.", "", nil),
-				"memory_type": prop("What kind of memory it is, factual when not given.", "", map[string]any{"enum": []any{"factual", "preference",
+				"memory_type": prop("Memory type (default factual).", "", map[string]any{"enum": []any{"factual", "preference",
 					"goal", "instruction", "event", "opinion"}}),
-				"importance": prop("How much it matters, from 0 to 1, 0.7 when not given.", "number", nil)}, "content"),
+				"importance": prop("Importance score from 0 to 1 (default 0.7).", "number", nil)}, "content"),
 		def(Forget, "RetainDB forget", "Delete a memory from RetainDB", tools.Mutates, tools.IconKill,
-			"Delete one memory by its id.", map[string]any{"memory_id": prop("Memory id to delete.", "", nil)}, "memory_id"),
-		def(Upload, "RetainDB upload", "Keep a file in RetainDB", tools.Mutates, tools.IconWrite,
-			"Upload a local file to the RetainDB file store. Answers an rdb:// address any agent can use.",
-			map[string]any{"local_path": prop("File path to upload, relative to the session's folder or absolute.", "", nil),
-				"remote_path": prop("Where it goes in the store, such as /reports/q1.pdf.", "", nil),
-				"scope":       prop("Who may read it, PROJECT when not given.", "", map[string]any{"enum": []any{"USER", "PROJECT", "ORG"}}),
-				"ingest":      prop("Also take memories from the file once it is uploaded, false when not given.", "boolean", nil)}, "local_path"),
-		def(Files, "RetainDB files", "List the files kept in RetainDB", tools.ReadOnly, tools.IconFind,
-			"List the files in the store.",
-			map[string]any{"prefix": prop("Start of the paths to list, such as /reports/.", "", nil),
-				"limit": prop("Most files, 50 when not given.", "integer", nil)}),
-		def(Read, "RetainDB read file", "Read a file kept in RetainDB", tools.ReadOnly, tools.IconRead,
-			"Read the text of a stored file by its id.",
-			map[string]any{"file_id": prop("File id from an upload or the list.", "", nil)}, "file_id"),
-		def(Ingest, "RetainDB ingest", "Make a kept file searchable", tools.Mutates, tools.IconRecord,
-			"Take memories from a stored file and make its contents searchable.", map[string]any{"file_id": prop("File id.", "", nil)},
+			"Delete a memory by ID.", map[string]any{"memory_id": prop("Memory ID to delete.", "", nil)}, "memory_id"),
+		def(Upload, "RetainDB upload", "Upload a file to RetainDB", tools.Mutates, tools.IconWrite,
+			"Upload a local file to RetainDB and return its rdb:// URI.",
+			map[string]any{"local_path": prop("Local file path (absolute or relative to the working directory).", "", nil),
+				"remote_path": prop("Destination path in RetainDB, such as /reports/q1.pdf.", "", nil),
+				"scope":       prop("Access scope (default PROJECT).", "", map[string]any{"enum": []any{"USER", "PROJECT", "ORG"}}),
+				"ingest":      prop("Extract memories from the file after upload (default false).", "boolean", nil)}, "local_path"),
+		def(Files, "RetainDB files", "List files stored in RetainDB", tools.ReadOnly, tools.IconFind,
+			"List files in the RetainDB file store.",
+			map[string]any{"prefix": prop("Path prefix filter, such as /reports/.", "", nil),
+				"limit": prop("Maximum files to return (default 50).", "integer", nil)}),
+		def(Read, "RetainDB read file", "Read a file stored in RetainDB", tools.ReadOnly, tools.IconRead,
+			"Read the text content of a stored file by ID.",
+			map[string]any{"file_id": prop("File ID from an upload or file listing.", "", nil)}, "file_id"),
+		def(Ingest, "RetainDB ingest", "Make a stored file searchable", tools.Mutates, tools.IconRecord,
+			"Extract memories from a stored file so its contents are searchable.", map[string]any{"file_id": prop("File ID.", "", nil)},
 			"file_id"),
-		def(Delete, "RetainDB delete file", "Delete a file kept in RetainDB", tools.Mutates, tools.IconKill,
-			"Delete a stored file.", map[string]any{"file_id": prop("File id to delete.", "", nil)}, "file_id"),
+		def(Delete, "RetainDB delete file", "Delete a file from RetainDB", tools.Mutates, tools.IconKill,
+			"Delete a stored file.", map[string]any{"file_id": prop("File ID to delete.", "", nil)}, "file_id"),
 	}
 }
 
-// RetainDB for one profile: its own settings, the client that checks every address it reaches, and the exchanges waiting to be sent, kept
-// in the profile's cache so a restart sends them still. Every icebath of the profile shares the queue: a change of it holds its lock, and
-// one icebath at a time sends what waits, the one holding the lease
+// service implements RetainDB recall, file tools, and a cross-process persistent exchange queue.
 type service struct {
 	cfg    *config.Config
 	guard  *tools.Registry
@@ -174,7 +171,7 @@ type service struct {
 	stop   chan struct{}
 	done   chan struct{}
 	seeded sync.WaitGroup
-	// Recall readied after the last turn of each session for its next one, which the next recall hands out and forgets
+	// Prefetched recall strings keyed by session ID, consumed on the next Recall.
 	readyMu sync.Mutex
 	ready   map[string]string
 }
@@ -197,7 +194,7 @@ func (s *service) base() string {
 
 func (s *service) project() string { return project(s.cfg) }
 
-// Project the memories of the profile are kept under: the one its settings name, otherwise icebath and the profile's name
+// project returns the configured RetainDB project or defaults to icebath-<profile>.
 func project(cfg *config.Config) string {
 	return cmp.Or(strings.TrimSpace(cfg.GetString(retaindbconfig.Project)), "icebath-"+cfg.Profile())
 }
@@ -210,7 +207,7 @@ func (s *service) agent() string {
 	return cmp.Or(strings.TrimSpace(s.cfg.GetString(retaindbconfig.Agent)), "icebath")
 }
 
-// Sends one request with a JSON body when given, answering the decoded reply
+// do sends an HTTP request with an optional JSON body and decodes the response.
 func (s *service) do(ctx context.Context, method, path string, query url.Values, body any, timeout time.Duration) (any, error) {
 	var reader io.Reader
 	contentType := ""
@@ -269,7 +266,7 @@ func (s *service) send(ctx context.Context, method, path string, query url.Value
 	return data, nil
 }
 
-// A request the service answered with an error status, and why in its words
+// refusal represents an HTTP 4xx/5xx error response from RetainDB.
 type refusal struct {
 	status int
 	said   string
@@ -279,7 +276,7 @@ func (r *refusal) Error() string {
 	return "RetainDB refused the request: " + strs.Sentence(r.said)
 }
 
-// Whether the service refused what the request holds, which sending it again never changes: not a key, an address or a moment it refused
+// lasting reports whether the refusal indicates a permanent payload error that should not be retried.
 func (r *refusal) lasting() bool {
 	switch r.status {
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
@@ -288,23 +285,22 @@ func (r *refusal) lasting() bool {
 	return false
 }
 
-// Why the service could not be reached, as a sentence: the address it was asked at left out
+// unreached formats a network or context error without exposing the endpoint URL.
 func unreached(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("RetainDB did not answer in time.")
+		return errors.New("RetainDB timed out.")
 	case errors.Is(err, context.Canceled):
-		return errors.New("The request to RetainDB was stopped.")
+		return errors.New("The RetainDB request was canceled.")
 	}
 	if failed, ok := errors.AsType[*url.Error](err); ok {
 		err = failed.Err
 	}
-	// The address of the service, which its settings may name by a variable, is left out of the sentence as well
+	// Strip the base URL (which may use an env variable) from the error message.
 	return fmt.Errorf("RetainDB could not be reached: %s", strs.Sentence(httpx.Unaddressed(err).Error()))
 }
 
-// Why the service refused a request in its own words: the message of the error it answered with, otherwise its answer when that is short
-// text, otherwise the name of the status, never the body of a reply as it came
+// reason extracts a concise error summary from a JSON or short plain-text response, falling back to the HTTP status text.
 func reason(status int, data []byte) string {
 	var answer map[string]any
 	if json.Unmarshal(data, &answer) == nil {
@@ -349,7 +345,7 @@ func (s *service) remember(ctx context.Context, session, content, kind string, i
 		"importance": importance, "write_mode": "sync"}), 5*time.Second)
 }
 
-// Hands the service the agent's SOUL.md, the identity its model of the agent starts from
+// seed uploads the profile's SOUL.md identity file if present.
 func (s *service) seed() {
 	data, err := os.ReadFile(filepath.Join(s.cfg.ProfileDir(s.cfg.Profile()), "SOUL.md"))
 	soul := strings.TrimSpace(strings.TrimPrefix(string(data), "\xef\xbb\xbf"))
@@ -362,13 +358,13 @@ func (s *service) seed() {
 	})
 }
 
-// Text of a decoded value on one line, empty when it is not text
+// compact returns value as a single-line string, or empty if not a string.
 func compact(value any) string {
 	text, _ := value.(string)
 	return strs.Line(text)
 }
 
-// Up to five memories of the list not shown yet
+// fresh returns up to five unseen memory contents from items, updating seen.
 func fresh(items any, seen map[string]bool) []string {
 	list, _ := items.([]any)
 	var out []string
@@ -398,7 +394,7 @@ func bullets(items []string) []string {
 	return out
 }
 
-// What is known of the user and the memories relevant to the query, up to five of each, none of them twice
+// recalled fetches up to five unique profile and relevant memories for query.
 func (s *service) recalled(ctx context.Context, session, query string) (known, relevant []string, err error) {
 	found, err := s.query(ctx, session, query)
 	if err != nil {
@@ -414,7 +410,7 @@ func (s *service) recalled(ctx context.Context, session, query string) (known, r
 	return fresh(profileFields["memories"], seen), fresh(queryFields["results"], seen), nil
 }
 
-// The profile and the memories relevant to the query as one block, empty when there are none
+// overlay formats recalled profile and relevant memories into a single context block.
 func (s *service) overlay(ctx context.Context, session, query string) (string, error) {
 	known, relevant, err := s.recalled(ctx, session, query)
 	if err != nil || len(known) == 0 && len(relevant) == 0 {
@@ -425,7 +421,7 @@ func (s *service) overlay(ctx context.Context, session, query string) (string, e
 	return strings.Join(append(lines, bullets(relevant)...), "\n"), nil
 }
 
-// How hard the synthesis of the user thinks, by how long the message is
+// reasoning selects synthesis effort based on query length.
 func reasoning(query string) string {
 	switch n := len([]rune(query)); {
 	case n < 120:
@@ -436,8 +432,7 @@ func reasoning(query string) string {
 	return "high"
 }
 
-// What RetainDB recalls for the turn: the recall readied after the session's last turn when there is one, alpha's prefetch that hands out
-// what its queue readied. Otherwise the overlay and the synthesis asked now with the question memory made of the message
+// Recall returns prefetched context for session if available, or queries RetainDB directly.
 func (s *service) Recall(ctx context.Context, session string, ask memory.Ask) (string, error) {
 	s.readyMu.Lock()
 	readied, ok := s.ready[session]
@@ -449,8 +444,7 @@ func (s *service) Recall(ctx context.Context, session string, ask memory.Ask) (s
 	return s.recall(ctx, session, ask.Query)
 }
 
-// Readies in the background the recall of the session's next turn with what this one was searched with, alpha's queue_prefetch: the
-// overlay and the synthesis asked now, kept for the next recall
+// Queue prefetches RetainDB context in the background for the next turn.
 func (s *service) Queue(ctx context.Context, session string, ask memory.Ask) error {
 	recalled, err := s.recall(ctx, session, ask.Query)
 	if err != nil {
@@ -465,10 +459,10 @@ func (s *service) Queue(ctx context.Context, session string, ask memory.Ask) err
 	return nil
 }
 
-// Most sessions whose next recall is kept readied at once
+// Maximum number of sessions cached in ready.
 const mostReady = 256
 
-// The overlay and the service's synthesis of the user for the query, asked at once
+// recall fetches the context overlay and user synthesis concurrently.
 func (s *service) recall(ctx context.Context, session, query string) (string, error) {
 	var wait sync.WaitGroup
 	var overlay, synthesis string
@@ -496,7 +490,7 @@ func (s *service) recall(ctx context.Context, session, query string) (string, er
 	return strings.Join(parts, "\n\n"), nil
 }
 
-// An exchange waiting to be sent
+// queued represents a pending exchange waiting to be uploaded.
 type queued struct {
 	ID       string           `json:"id"`
 	Session  string           `json:"session"`
@@ -511,7 +505,7 @@ func (s *service) read() []queued {
 	return waiting
 }
 
-// Changes the queue with its lock held, which every icebath of the profile takes
+// change updates the persistent send queue while holding the cross-process file lock.
 func (s *service) change(fn func(waiting []queued) []queued) error {
 	release, err := fsx.Lock(context.Background(), s.queue+".lock", queueWait)
 	if err != nil {
@@ -542,7 +536,7 @@ func (s *service) enqueue(item queued) error {
 	return err
 }
 
-// Sends what waits in order, one at a time, waiting a while after a failure or while another icebath holds the lease
+// drain uploads queued exchanges sequentially, backing off on failures or lock contention.
 func (s *service) drain() {
 	defer close(s.done)
 	for {
@@ -563,9 +557,7 @@ func (s *service) drain() {
 	}
 }
 
-// Sends every exchange waiting while holding the lease, so no other icebath sends the same one. false when one failed and stays, or
-// another icebath holds the lease and sends them. One the service refuses for what it holds goes, said in the log, so it never holds up
-// those after it, as alpha's queue moves past a row that failed
+// flush drains queued exchanges under a lease lock, dropping entries permanently rejected by the server.
 func (s *service) flush() bool {
 	release, held, err := fsx.TryLock(s.queue + ".lease")
 	if err != nil || !held {
@@ -590,7 +582,7 @@ func (s *service) flush() bool {
 				return false
 			}
 			log.Warn().Str("profile", s.cfg.Profile()).Str("session", item.Session).Err(err).
-				Msg("An exchange that RetainDB refuses because of its contents was dropped from the send queue")
+				Msg("Dropped queued exchange permanently rejected by RetainDB")
 		}
 		if err := s.change(func(waiting []queued) []queued {
 			out := waiting[:0]
@@ -614,12 +606,12 @@ func (s *service) Sync(_ context.Context, session string, turn memory.Exchange) 
 	}})
 }
 
-// Every exchange is sent as it ends, so the end of the session adds nothing
+// Exchanges are synced at turn end, so session end requires no action.
 func (s *service) Ended(context.Context, string, []memory.Exchange) error { return nil }
 
 func (s *service) Compacted(context.Context, string, []memory.Exchange) error { return nil }
 
-// Mirrors what the agent added to its notes as a memory: a fact for its notes, a preference for what it knows of the user
+// Wrote mirrors newly added memory entries into RetainDB.
 func (s *service) Wrote(ctx context.Context, session string, write memory.Write) error {
 	if write.Action != memory.OpAdd || write.Content == "" {
 		return nil
@@ -671,18 +663,18 @@ func text(value any) string {
 	return strings.TrimSpace(s)
 }
 
-// Fields each tool can't go without
+// Required string fields per tool.
 var required = map[string]struct{ field, said string }{
-	Search: {"query", "what to search for"}, Context: {"query", "what the task is"}, Remember: {"content", "what to remember"},
-	Forget: {"memory_id", "which memory"}, Upload: {"local_path", "which file"}, Read: {"file_id", "which file"},
-	Ingest: {"file_id", "which file"}, Delete: {"file_id", "which file"},
+	Search: {"query", "search query"}, Context: {"query", "task or question"}, Remember: {"content", "content to remember"},
+	Forget: {"memory_id", "memory ID"}, Upload: {"local_path", "local file path"}, Read: {"file_id", "file ID"},
+	Ingest: {"file_id", "file ID"}, Delete: {"file_id", "file ID"},
 }
 
-// Runs a call of one of the tools of RetainDB, which a window lays out through the views of the plugin
+// Handle executes a RetainDB tool call.
 func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	args := call.Args
 	if needed, ok := required[call.Name]; ok && text(args[needed.field]) == "" {
-		return tools.JSON(map[string]any{"error": "The call did not say " + needed.said + ".", "hint": needed.field + " is required."})
+		return tools.JSON(map[string]any{"error": "Missing required parameter: " + needed.said + ".", "hint": needed.field + " is required."})
 	}
 	var out any
 	var err error
@@ -720,7 +712,7 @@ func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	case Delete:
 		out, err = s.do(ctx, http.MethodDelete, "/v1/files/"+url.PathEscape(text(args["file_id"])), nil, nil, 5*time.Second)
 	default:
-		return tools.JSON(map[string]any{"error": "RetainDB has no tool " + call.Name + "."})
+		return tools.JSON(map[string]any{"error": "Unknown RetainDB tool: " + call.Name + "."})
 	}
 	if err != nil {
 		return tools.JSON(map[string]any{"error": tools.BoundError(err.Error())})
@@ -733,8 +725,7 @@ func (s *service) ingest(ctx context.Context, id string) (any, error) {
 		"user_id": s.user(), "agent_id": s.agent()}, 60*time.Second)
 }
 
-// Uploads a file of this machine the call names: a relative path read from the session's folder, any path the tools' guards refuse to read
-// refused
+// upload reads a local file (checked against tool read guards) and uploads it to RetainDB.
 func (s *service) upload(ctx context.Context, call *tools.Call) (any, error) {
 	local := fsx.ExpandHome(text(call.Args["local_path"]))
 	if !filepath.IsAbs(local) {
@@ -746,7 +737,7 @@ func (s *service) upload(ctx context.Context, call *tools.Call) (any, error) {
 	}
 	data, err := os.ReadFile(local)
 	if errors.Is(err, os.ErrNotExist) {
-		return map[string]any{"error": "There is no file at " + local + "."}, nil
+		return map[string]any{"error": "File not found: " + local + "."}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -790,7 +781,7 @@ func (s *service) upload(ctx context.Context, call *tools.Call) (any, error) {
 	return result, nil
 }
 
-// A stored file: its text up to the most the model is handed, or what it is when it is not text
+// readFile fetches a stored file's text up to readChars, or reports why binary content is omitted.
 func (s *service) readFile(ctx context.Context, id string) (any, error) {
 	info, err := s.do(ctx, http.MethodGet, "/v1/files/"+url.PathEscape(id), nil, nil, 8*time.Second)
 	if err != nil {
@@ -806,7 +797,7 @@ func (s *service) readFile(ctx context.Context, id string) (any, error) {
 	}
 	if !isText {
 		out["content"] = nil
-		out["note"] = fmt.Sprintf("A binary file (%s), so it is not shown as text.", cmp.Or(kind, "of no known type"))
+		out["note"] = fmt.Sprintf("Binary file (%s) cannot be displayed as text.", cmp.Or(kind, "unknown type"))
 		return out, nil
 	}
 	data, err := s.send(ctx, http.MethodGet, "/v1/files/"+url.PathEscape(id)+"/content", nil, nil, "", 30*time.Second)

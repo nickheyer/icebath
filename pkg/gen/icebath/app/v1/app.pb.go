@@ -23,7 +23,7 @@ const (
 
 type SkinsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose skins are read, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -66,12 +66,12 @@ func (x *SkinsRequest) GetProfile() string {
 	return ""
 }
 
-// One skin file of the profile
+// Single skin file belonging to a profile.
 type Skin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the file without its extension, the skin's name when the file names none
+	// Filename without extension; used as the fallback skin name if the file does not specify one.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Text of the file
+	// Raw skin file contents.
 	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

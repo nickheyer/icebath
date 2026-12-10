@@ -16,7 +16,7 @@ func Register(host *status.Status, va *vault.Vault) {
 	host.Register(report{vault: va})
 }
 
-// The autofill vault, in the full report: where its key is kept, and every password manager it reads accounts from with how it stands
+// Sections reports vault key storage and password manager status in full reports.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -26,16 +26,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	key, err := r.vault.Key(cfg)
 	switch {
 	case err != nil:
-		row.Value, row.Mark, row.Notes = "Its key can't be read", status.Bad, []string{strs.Full(err.Error())}
+		row.Value, row.Mark, row.Notes = "Key unreadable", status.Bad, []string{strs.Full(err.Error())}
 	case key.Storage == "keychain":
 		row.Value = "Key in " + strs.Filled(key.Keychain, "the keychain")
 	case key.Storage == "file":
 		row.Value = "Key in " + key.Path
 	default:
-		row.Value, row.Mark = "Empty (no key yet)", status.Off
+		row.Value, row.Mark = "Empty (uninitialized)", status.Off
 	}
 	if key.Left != "" {
-		row.Notes = append(row.Notes, "An old key is left in the keychain under "+key.Left+".")
+		row.Notes = append(row.Notes, "Old keychain entry remains under "+key.Left+".")
 	}
 	for _, source := range r.vault.Sources(cfg) {
 		item := status.Row{Label: source.Title, Value: source.State, Mark: status.Good}

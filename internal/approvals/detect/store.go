@@ -7,39 +7,34 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// The icebath home and what in it the rules guard, in the spellings the home fold leaves: ~/.icebath, $home/.icebath and $icebath_home,
-// matched on lowered text
+// Folded icebath home paths (~/.icebath, $home/.icebath, $icebath_home) matched against lowercased text.
 const (
-	// The icebath home itself
+	// Folded icebath home root.
 	homeRoot = `(?:~/\.icebath|(?:\$home|\$\{home\})/\.icebath|(?:\$icebath_home|\$\{icebath_home\}))`
-	// End of a path word: an optional closing quote, then a blank, a quote, a separator, a redirect, a parenthesis or the end
+	// Path word terminator: optional closing quote followed by whitespace, delimiter, or end of string.
 	pathWordEnd = `["']?(?=[\s"'` + "`" + `;|&<>()]|$)`
-	// Folder of a profile's own files: the home, or a named profile below it, which has its own config.yaml and .env
+	// Profile directory prefix under the root or a named profile.
 	homeDir = `(?:~\/\.icebath/|(?:\$home|\$\{home\})/\.icebath/|(?:\$icebath_home|\$\{icebath_home\})/)(?:profiles/[^/\s"'` + "`" +
 		`]+/)?`
-	// A profile's .env, or the .op.env its 1Password service account token is read from, which reaches every secret the account can
+	// Profile .env or 1Password .op.env token file.
 	icebathEnv = homeDir + `(?:\.op)?\.env\b`
-	// A profile's config.yaml, which holds the approval policy and takes effect in the middle of a session once written
+	// Profile config.yaml holding approval policy settings.
 	icebathConfig = homeDir + `config\.yaml\b`
 )
 
 var (
-	// A store, its SQLite sidecar such as state.db-wal, or any path inside a folder store such as sessions/x.jsonl
+	// Protected store path, SQLite sidecars (-wal/-shm/-journal), or files inside a protected store directory.
 	storeFile = storePattern(false)
-	// A store as the target of an overwrite: a credential folder with anything in it, but sessions/ only as the folder itself, so a new
-	// transcript written into it stays clean
+	// Store path targeted by overwrites (sessions/ only matches the directory itself so transcripts inside can be written).
 	storeRoot = storePattern(true)
-	// The icebath home itself, the folder of its profiles or one profile's folder, each also as everything in it: ~/.icebath, ~/.icebath/,
-	// ~/.icebath/* and ~/.icebath/profiles/work/
+	// Icebath home root, profiles directory, or individual profile directory (with optional trailing slash or glob).
 	homeBare = homeRoot + `(?:/profiles(?:/[^/\s"'` + "`" + `]+)?)?/?\*?` + pathWordEnd
-	// A store or the home itself
+	// Protected store or home directory.
 	storePath = `(?:` + storeFile + `|` + homeBare + `)`
 )
 
-// Pattern of the stores of config.ProtectedStores below the icebath home or below any profile's folder in it, as every profile, the
-// default one too, keeps its own: each store, the -wal, -shm and -journal sidecars of a SQLite store, and any path inside a folder store,
-// up to the end of the path word. Neighbours such as state.db.bak and sessions-old.tar are not stores. With rootOnly, sessions counts
-// only as the folder itself
+// storePattern matches config.ProtectedStores paths under the icebath home or any profile subdirectory.
+// When rootOnly is true, sessions matches only the directory itself.
 func storePattern(rootOnly bool) string {
 	alts := make([]string, len(config.ProtectedStores))
 	for i, store := range config.ProtectedStores {

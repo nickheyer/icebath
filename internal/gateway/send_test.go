@@ -45,7 +45,7 @@ func TestSplit(t *testing.T) {
 	if !strings.HasPrefix(parts[1], "```go\n") {
 		t.Errorf("a block cut in two does not open again with its language: %q", parts[1])
 	}
-	// The limit counts what the app is sent, so a rendering that grows the text cuts sooner
+	// Limit counts rendered output, so expansion splits earlier.
 	doubled := func(text string) string { return text + text }
 	for _, part := range Split(strings.Repeat("ab ", 100), 40, doubled, count) {
 		if count(part) > 40 {
@@ -82,7 +82,7 @@ func TestNumbered(t *testing.T) {
 	}
 	for _, text := range []string{"1 3", "4", "0", "red", "2 apples"} {
 		if got := numbered(text, choices, false); got != nil {
-			t.Errorf("numbered(%q) = %q, want none", text, got)
+			t.Errorf("numbered(%q) = %q, want nil", text, got)
 		}
 	}
 }
@@ -95,29 +95,28 @@ func TestKindOfFile(t *testing.T) {
 	}
 }
 
-// An access token a reply and an app's failure quote
+// postedToken is a sample access token used to test redaction.
 const postedToken = "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"
 
-// A connection that takes text and refuses every file, saying why in words that quote a credential
+// fileless is a test connection that accepts text but rejects files with an error containing a credential.
 type fileless struct {
 	wire
 }
 
 func (f *fileless) Send(ctx context.Context, chat Chat, message Outgoing) (Sent, error) {
 	if len(message.Files) > 0 {
-		return Sent{}, Refuse(errors.New("the upload was refused for the account token " + postedToken))
+		return Sent{}, Refuse(errors.New("upload rejected for account token " + postedToken))
 	}
 	return f.wire.Send(ctx, chat, message)
 }
 
-// Every post has every secret in it masked before it leaves for the chat: a reply the session wrote, a notice a command gives, a result
-// sent to a chat, and the notice of a file the app refused, whose reason quotes a credential. The rest of each stays as written
+// Verify that replies, command notices, deliveries, and file-error notices all redact secrets before posting.
 func TestPostsMaskTheSecretsTheyHold(t *testing.T) {
 	g, link, agent, _, _ := routed(t)
 	conn := &fileless{}
 	link.conn = conn
 	direct := Chat{ID: "u1", Kind: Direct}
-	// A reply of the session
+	// Session reply.
 	agent.mu.Lock()
 	agent.answer = "The deploy key is " + postedToken + ", keep it safe."
 	agent.mu.Unlock()
@@ -125,9 +124,9 @@ func TestPostsMaskTheSecretsTheyHold(t *testing.T) {
 	talk(t, g, link, asked)
 	g.catchUp(g.ctx, link, kept(t, g, link, asked))
 	if last := conn.last(); !strings.Contains(last, "The deploy key is ") || !strings.HasSuffix(last, ", keep it safe.") {
-		t.Fatalf("the reply was posted as %q", last)
+		t.Fatalf("posted reply = %q", last)
 	}
-	// A notice, and a result with a file the app refuses
+	// Notice and delivery with a rejected file attachment.
 	g.tell(g.ctx, link, kept(t, g, link, asked), "Saved the token "+postedToken+" to the vault.")
 	report := filepath.Join(t.TempDir(), "report.txt")
 	if err := os.WriteFile(report, []byte("all good"), 0o600); err != nil {
@@ -145,6 +144,6 @@ func TestPostsMaskTheSecretsTheyHold(t *testing.T) {
 		t.Fatalf("posted %q", posted)
 	}
 	if raw := rawRuns(posted, postedToken[len("ghp_"):]); len(raw) > 0 {
-		t.Fatalf("the chat was shown %q of the token: %q", raw, posted)
+		t.Fatalf("chat leaked token fragments %q: %q", raw, posted)
 	}
 }

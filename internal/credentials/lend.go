@@ -8,14 +8,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Hands the credentials the providers of every profile, which a provider of a named profile with no accounts of its own borrows the
-// default profile's accounts through
+// Lend configures the provider registry used to borrow default-profile accounts for named profiles.
 func (c *Credentials) Lend(providers *provider.Registry) {
 	c.pool.providers = providers
 }
 
-// The provider of the default profile whose accounts the provider of a named profile uses: same id, same kind, accounts of its own, and
-// not a kind that runs a program. false for a provider of the default profile, one with accounts, or one with nothing to borrow
+// Lender returns the default-profile provider from which instance can borrow accounts, or false if ineligible.
 func (r *Registry) Lender(instance provider.Instance) (provider.Instance, bool) {
 	p := r.pool
 	if p == nil {
@@ -27,8 +25,7 @@ func (r *Registry) Lender(instance provider.Instance) (provider.Instance, bool) 
 	return lenderOf(p.providers, instance)
 }
 
-// The provider of the default profile that lends the provider its accounts, read through the providers given. A borrowed key goes only to
-// the address the default profile sends it to, so a provider of the named profile at another address borrows nothing
+// lenderOf returns the default-profile lender for instance if it has no own accounts, is non-ACP, and shares the base origin.
 func lenderOf(providers *provider.Registry, instance provider.Instance) (provider.Instance, bool) {
 	cfg := instance.Settings.Config()
 	if cfg == nil || !instance.Known || len(instance.Accounts) > 0 || runsProgram(providers, instance) {
@@ -48,7 +45,7 @@ func lenderOf(providers *provider.Registry, instance provider.Instance) (provide
 	return lender, true
 }
 
-// Whether the provider is of a kind that runs a program, whose sign-in is that program's own in each profile and is never lent
+// runsProgram reports whether instance uses ACP mode, where sign-ins belong to each profile individually.
 func runsProgram(providers *provider.Registry, instance provider.Instance) bool {
 	if instance.Spec.Mode == provider.ModeACP {
 		return true

@@ -12,7 +12,7 @@ import (
 func Register(registries *plugins.Registries) {
 	bundled.Register(registries)
 	optional.Register(registries)
-	// Before the skills' commands, so /design, /impeccable and Hallmark's install commands are names no skill's command takes
+	// Register before skill commands so /design, /impeccable, and Hallmark install commands take precedence.
 	design.Register(registries)
 	skills.Register(registries)
 	curator.Register(registries)

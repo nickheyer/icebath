@@ -14,27 +14,24 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// keyIndexName returns the name of the index that keyIndex makes for the model settings key
+// keyIndexName returns the partial index name for a model settings key.
 func keyIndexName(key string) string {
 	return "idx_sessions_key_" + key
 }
 
-// keyedLive returns the condition that a session holds a value under the model settings key and did not end for compression, with its
-// columns named without an alias. The index of the key keeps the sessions it matches, and RecentKeyed repeats it word for word, so SQLite
-// reads the newest sessions holding the key along that index. The key is one that plainKey accepts
+// keyedLive returns the SQL predicate matching live sessions (not ended by compression) that set key.
+// RecentKeyed repeats this exact predicate so SQLite uses the partial index.
 func keyedLive(key string) string {
 	return `json_extract(CASE WHEN json_valid(model_config) THEN model_config ELSE '{}' END, '$.` + key + `') IS NOT NULL ` +
 		`AND COALESCE(end_reason, '') <> 'compression'`
 }
 
-// keyIndex returns the statement that makes the index of the sessions holding the model settings key, newest started first. A session that
-// ended for compression is left out, because its continuation holds the conversation and the key
+// keyIndex returns the CREATE INDEX statement for live sessions setting key.
 func keyIndex(key string) string {
 	return `CREATE INDEX IF NOT EXISTS ` + keyIndexName(key) + ` ON sessions(started_at DESC) WHERE ` + keyedLive(key) + `;`
 }
 
-// keyIndexes returns the statements of keyIndex for each key of keyedIndexes. The store runs them after the table fragments wherever it
-// makes or declares its schema, with the keys of indexedKeys
+// keyIndexes returns CREATE INDEX statements for each deduplicated key in keys.
 func keyIndexes(keys ...string) []string {
 	named := keyedIndexes(keys...)
 	statements := make([]string, len(named))
@@ -44,9 +41,7 @@ func keyIndexes(keys ...string) []string {
 	return statements
 }
 
-// keyedIndexes returns the model settings keys that keyIndexes makes an index for: goalKey first and then each given key that plainKey
-// accepts, each once. A key that differs from one before it in letter case alone is left out, because SQLite reads index names without
-// regard to case, so its index name would name the index of the key before it, whose condition reads another JSON key
+// keyedIndexes returns goalKey followed by each valid, case-insensitively unique key in keys.
 func keyedIndexes(keys ...string) []string {
 	named := []string{goalKey}
 	for _, key := range keys {
@@ -57,8 +52,7 @@ func keyedIndexes(keys ...string) []string {
 	return named
 }
 
-// indexedKeys returns the model settings keys that the registrants of the store's registry name through sessions.Keying, which keyIndexes
-// makes an index for beside the goal's. A store made without a registry names none
+// indexedKeys returns the model settings keys registered for indexing via sessions.Keying.
 func (s *store) indexedKeys() []string {
 	if s.registry == nil {
 		return nil
@@ -66,8 +60,7 @@ func (s *store) indexedKeys() []string {
 	return s.registry.KeyedConfig()
 }
 
-// settingsKey refuses a model settings key that a listing can't put in a JSON path: an empty key, or a key with a character other than a
-// letter, a digit or an underscore
+// settingsKey validates that key contains only letters, digits, and underscores.
 func settingsKey(key string) error {
 	if plainKey(key) {
 		return nil
@@ -76,8 +69,7 @@ func settingsKey(key string) error {
 		"letters, digits and underscores.", key))
 }
 
-// settingsOf returns the model settings that the stored cell holds, by key, each value in its written form. NULL, blank text, text that is
-// not JSON and JSON that is not an object, a JSON null among them, hold no settings and read as an empty map, never as nil
+// settingsOf decodes cell into a non-nil map of raw JSON values, returning an empty map for NULL, blank, or non-object JSON.
 func settingsOf(cell sql.NullString) map[string]json.RawMessage {
 	settings := map[string]json.RawMessage{}
 	if !cell.Valid || strings.TrimSpace(cell.String) == "" {
@@ -89,8 +81,7 @@ func settingsOf(cell sql.NullString) map[string]json.RawMessage {
 	return settings
 }
 
-// heldValue returns the JSON that a key of the model settings holds, nil for a key that is not set and for a JSON null, which json_extract
-// reads as no value, so a key holding null counts as not set everywhere
+// heldValue returns raw unless it is empty or JSON null, treating null as unset to match json_extract.
 func heldValue(raw json.RawMessage) json.RawMessage {
 	if trimmed := strings.TrimSpace(string(raw)); trimmed == "" || trimmed == "null" {
 		return nil
@@ -98,8 +89,7 @@ func heldValue(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-// setSetting stores value under key in the model settings as its JSON, and drops the key for a nil value, an empty json.RawMessage among
-// them. A value that can't be written as JSON is refused with invalid_params
+// setSetting marshals value under key in merged, or removes key when value is nil or an empty json.RawMessage.
 func setSetting(merged map[string]json.RawMessage, key string, value any) error {
 	if raw, ok := value.(json.RawMessage); ok && len(raw) == 0 {
 		value = nil
@@ -110,22 +100,21 @@ func setSetting(merged map[string]json.RawMessage, key string, value any) error 
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return fault.Refuse(fault.ReasonInvalidParams, key, "The value for the model settings key "+key+" can't be written as JSON, so nothing was "+
-			"kept.")
+		return fault.Refuse(fault.ReasonInvalidParams, key, "The value for model settings key "+key+" cannot be encoded as JSON, so no "+
+			"changes were saved.")
 	}
 	merged[key] = data
 	return nil
 }
 
 func (s *store) ReplaceConfig(ctx context.Context, id string, config map[string]any, model string) error {
-	// A usage delta queued before the replacement lands first, so it can't bring back the model the replacement replaced as the session's
-	// first accounted route. A drain that runs out of time lets the replacement go on
+	// Flush queued usage deltas first so a pending write cannot restore the replaced model as the first accounted route.
 	s.FlushUsage(ctx, sessions.UsageFlushWait)
 	var text any
 	if len(config) > 0 {
 		data, err := json.Marshal(config)
 		if err != nil {
-			return fault.Refuse(fault.ReasonInvalidParams, "model_config", "The model settings can't be written as JSON, so nothing was kept.")
+			return fault.Refuse(fault.ReasonInvalidParams, "model_config", "The model settings cannot be encoded as JSON, so no changes were saved.")
 		}
 		text = string(data)
 	}
@@ -137,7 +126,7 @@ func (s *store) PatchAtTip(ctx context.Context, id string, patch map[string]any)
 	if id == "" || len(patch) == 0 {
 		return tip, nil
 	}
-	// Each key finds the tip in its own write, in the order of the keys, so a continuation published between two keys takes the later ones
+	// Apply keys sequentially so a continuation published between writes receives subsequent keys.
 	for _, key := range slices.Sorted(maps.Keys(patch)) {
 		value := patch[key]
 		written, err := s.UpdateAtTip(ctx, id, key, func(json.RawMessage) (any, error) { return value, nil })
@@ -158,7 +147,7 @@ func (s *store) UpdateAtTip(ctx context.Context, id, key string, edit func(curre
 	var tip string
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		tip = ""
-		// The tip is found inside the write, so no continuation is published between finding it and writing to it
+		// Resolving the tip inside the write transaction prevents any concurrent continuation from landing before the update.
 		at, err := tipOn(ctx, tx, id)
 		if err != nil {
 			return err
@@ -195,7 +184,7 @@ func (s *store) UpdateAtTip(ctx context.Context, id, key string, edit func(curre
 }
 
 func (s *store) ConfigValue(ctx context.Context, id, key string) (json.RawMessage, error) {
-	// An exact read: the usage deltas queued before it land first, and a drain that runs out of time reads what is committed
+	// Flush queued usage deltas before reading committed state.
 	s.FlushUsage(ctx, sessions.UsageFlushWait)
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -224,8 +213,7 @@ func (s *store) Keyed(ctx context.Context, profile, key string) ([]string, error
 	return s.keyedIDs(ctx, query+` ORDER BY s.started_at DESC`, args...)
 }
 
-// recentKeyed returns the query of RecentKeyed for the key, for one profile when profiled is set. Its condition is the one of the key's
-// index word for word, and it orders as the index does, so the read walks the index and stops at the limit
+// recentKeyed builds the RecentKeyed query matching the key's partial index predicate and sort order.
 func recentKeyed(key string, profiled bool) string {
 	query := `SELECT id FROM sessions WHERE ` + keyedLive(key)
 	if profiled {
@@ -247,7 +235,7 @@ func (s *store) RecentKeyed(ctx context.Context, profile, key string, limit int)
 	return s.keyedIDs(ctx, recentKeyed(key, false), limit)
 }
 
-// keyedIDs returns the session ids of every row that a listing of Keyed or RecentKeyed reads, in the order it reads them
+// keyedIDs runs query and returns the matching session IDs in order.
 func (s *store) keyedIDs(ctx context.Context, query string, args ...any) ([]string, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -262,11 +250,10 @@ func (s *store) keyedIDs(ctx context.Context, query string, args ...any) ([]stri
 }
 
 func (s *store) SetModel(ctx context.Context, id string, route sessions.Route) error {
-	// A usage delta queued before the switch lands first, so it can't bring back the route before the switch as the session's first
-	// accounted route. A drain that runs out of time lets the switch go on
+	// Flush queued usage deltas first so a pending write cannot restore the prior route as the first accounted route.
 	s.FlushUsage(ctx, sessions.UsageFlushWait)
 	sets, args := []string{"model = NULLIF(?, '')"}, []any{route.Model}
-	// A route with a provider replaces the address whatever it was, so the address of the provider before never takes the new model
+	// Overwrite or clear billing_base_url when switching providers so a prior address is never reused.
 	if route.Provider != "" {
 		sets, args = append(sets, "billing_provider = ?", "billing_base_url = NULLIF(?, '')"), append(args, route.Provider, route.BaseURL)
 	}
@@ -279,12 +266,12 @@ func (s *store) SetModel(ctx context.Context, id string, route sessions.Route) e
 			return err
 		}
 		return reconfigure(ctx, tx, id, func(merged map[string]json.RawMessage) error {
-			// The lock's route would win over the switch at the next resume
+			// Remove any runtime lock so it does not override the switch on resume.
 			delete(merged, sessions.ModelLockKey)
 			if route.Provider == "" {
 				return nil
 			}
-			// The chosen route names its model, so a fallback that writes another model later never pairs that model with this provider
+			// Storing the chosen route with its model prevents pairing a later fallback model with this provider.
 			return setSetting(merged, sessions.ChosenRouteKey, route)
 		})
 	})
@@ -295,7 +282,7 @@ func (s *store) SetModel(ctx context.Context, id string, route sessions.Route) e
 }
 
 func (s *store) SetLock(ctx context.Context, id string, lock sessions.RuntimeLock) error {
-	// A lock with a model replaces the session model, so the usage deltas queued before it land first, as before a switch
+	// Flush queued usage deltas before replacing the session model.
 	if lock.Model != "" {
 		s.FlushUsage(ctx, sessions.UsageFlushWait)
 	}
@@ -323,11 +310,11 @@ func (s *store) SetLock(ctx context.Context, id string, lock sessions.RuntimeLoc
 }
 
 func (s *store) PinTools(ctx context.Context, id string, tools json.RawMessage) error {
-	// Empty definitions drop the pin as nil does
+	// Empty tool definitions clear the pin.
 	var pin []byte
 	if len(tools) > 0 {
 		if !json.Valid(tools) {
-			return fault.Refuse(fault.ReasonInvalidParams, "tools", "The tool definitions to pin are not JSON, so nothing was pinned.")
+			return fault.Refuse(fault.ReasonInvalidParams, "tools", "The tool definitions to pin are not valid JSON, so nothing was pinned.")
 		}
 		pin = tools
 	}
@@ -335,7 +322,7 @@ func (s *store) PinTools(ctx context.Context, id string, tools json.RawMessage) 
 		if err := s.check(ctx, tx, id, false); err != nil {
 			return err
 		}
-		// The definitions are kept once by their hash however many sessions pin them, the way the prompts are
+		// Deduplicate tool definitions by hash across sessions.
 		return storeToolPin(ctx, tx, id, pin)
 	})
 	if err == nil {
@@ -381,10 +368,10 @@ func (s *store) SetDirectory(ctx context.Context, id, dir, branch, root string, 
 		}
 		sets, args := []string{"cwd = ?", "git_metadata_generation = git_metadata_generation + 1"}, []any{dir}
 		if !current.Valid || current.String != dir || replace {
-			// The git facts of another directory, or of the directory before a move, never stay: what the probe did not give reads as unknown
+			// Clear prior git metadata when switching directories or replacing.
 			sets, args = append(sets, "git_branch = NULLIF(?, '')", "git_repo_root = NULLIF(?, '')"), append(args, branch, root)
 		} else {
-			// The same directory keeps what a probe found before unless a new fact replaces it, so a failed probe never clears a fact
+			// Preserve prior git metadata for the same directory unless a non-empty value replaces it.
 			if branch != "" {
 				sets, args = append(sets, "git_branch = ?"), append(args, branch)
 			}
@@ -421,7 +408,7 @@ func (s *store) PublishGit(ctx context.Context, id, dir string, generation int64
 	written := false
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		written = false
-		// A probe of a directory or a claim that a later SetDirectory replaced has nothing to write, whoever runs the session now
+		// Ignore stale probes if their directory or generation was superseded by SetDirectory.
 		var current bool
 		switch err := tx.QueryRowContext(ctx, `SELECT COALESCE(cwd = ? AND git_metadata_generation = ?, 0) FROM sessions WHERE id = ?`, dir, generation,
 			id).Scan(&current); {

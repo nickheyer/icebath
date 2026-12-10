@@ -14,11 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Whether this build can load shared libraries
+// Supported reports whether this build can load shared libraries.
 const Supported = true
 
-// DLL opened by name, looked for in the safe default directories only, or by path, its dependencies searched beside it and the safe
-// directories first, then with the classic directories added, then in the classic altered search order
+// Open loads a DLL using safe directory search order, falling back to classic search paths.
 func Open(name string, global bool) (*Library, error) {
 	if name == "" {
 		return nil, &LoadError{Err: ErrNotFound}
@@ -48,7 +47,7 @@ func Open(name string, global bool) (*Library, error) {
 
 var classicMu sync.Mutex
 
-// DLL loaded while the classic search directories but the working one are added, removed again after
+// withClassicDirs temporarily adds Windows and PATH directories to the DLL search order.
 func withClassicDirs(path string, flags uintptr) (windows.Handle, error) {
 	classicMu.Lock()
 	defer classicMu.Unlock()
@@ -96,7 +95,7 @@ func (l *Library) Symbol(name string) (uintptr, error) {
 	return addr, nil
 }
 
-// Address of a function in any module already loaded into the process
+// Lookup returns the address of an exported function across loaded modules.
 func Lookup(name string) (uintptr, error) {
 	size := uint32(unsafe.Sizeof(windows.Handle(0)))
 	modules := make([]windows.Handle, 256)

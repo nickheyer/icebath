@@ -1,7 +1,6 @@
-// Package running keeps a record for each icebath process that uses a settings folder: what the process is, its windows and their
-// profiles, and the programs it started. A process holds the lock on its record for its whole life, so a held lock means that the
-// process runs. A free lock means that the process ended only when its system confirms the end too. For a process on another computer,
-// the lock must stay free for lockWait, because a lock file deleted by hand, or a lock file still being made, is not held either
+// Package running tracks active icebath processes, their windows, and spawned child processes under a shared config directory. Each
+// process locks its record file for its lifetime; if a lock is free, liveness is confirmed via the OS or by waiting lockWait to rule out
+// manual lock deletion or concurrent creation.
 package running
 
 import (
@@ -26,131 +25,116 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// lockMend is the maximum pause between two checks that a process makes on its own lock file through the file path. The checks run while
-// the process owns something that another process takes over once the owner counts as ended: a window, a program it started, a session,
-// or an act on a profile. A check restores a lock file that someone deleted by hand, even when the file system caches the folder for a
-// while. When the watch on the file is trusted (look), the check happens right after the file changes, and the pause does not apply
+// lockMend is the max interval between self-lock checks while this process owns resources (windows, children, or kept items). When the
+// file watch is trusted, checks run immediately on file changes instead.
 const lockMend = 2 * time.Second
 
-// lockWait is how long a lock may stay free before its process counts as ended when the system cannot confirm the end. It is three
-// times lockMend, so a living process has time for its own check, for making and locking the file, and for one watcher check
-// (lockLook), twice over
+// lockWait is how long a lock must stay free before treating an unverifiable remote process as dead (3x lockMend).
 const lockWait = 3 * lockMend
 
-// lockLook is the pause between two checks on a free lock while a watcher watches it
+// lockLook is the polling interval when watching a free lock during lockWait.
 const lockLook = 250 * time.Millisecond
 
-// endedKept is how long an ended process from another computer keeps its record and lock files here, so the processes on that computer
-// find them and report the end
+// endedKept is how long records and lock files from remote exited processes are retained before cleanup.
 const endedKept = 30 * 24 * time.Hour
 
-// placeLen is the length of the key part that identifies where a process runs: half for the computer and half for the boot
+// placeLen is the hex length of the host+boot identifier in process keys.
 const placeLen = 16
 
-// bornEnding ends the name of a lock file while the file is made and locked, before it moves into place. askEnding ends the name of
-// the file through which one process asks another process to show its lock again, when the system cannot confirm that the other
-// process runs
+// Temporary lock creation and cross-process probe file suffixes.
 const (
 	bornEnding = ".lock.new"
 	askEnding  = ".ask"
 )
 
-// folder is the settings subfolder that has the process records
+// folder is the directory under config root storing process records.
 const folder = "processes"
 
-// endedFolder keeps the records of processes that ended without closing them, until a process reads them
+// endedFolder stores records of processes that exited uncleanly or logged an exit reason until read by Ended.
 const endedFolder = "ended"
 
-// orphansFile lists the long-lived programs that kept running after the icebath process that started them ended
+// orphansFile tracks long-lived child processes that outlived their parent icebath process.
 const orphansFile = "orphans.json"
 
-// lastFile keeps for each computer the record of the newest server that ended there, however it ended, so a later process knows how the
-// server before it ended
+// lastFile stores the most recent exited server record per host.
 const lastFile = "last_server.json"
 
-// AsWindow, AsServer and AsCommand say what a process is: a terminal that runs the app, icebath server, or a command that runs once
+// Process purpose constants.
 const (
 	AsWindow  = "window"
 	AsServer  = "server"
 	AsCommand = "command"
 )
 
-// Window identifies a window in a process and its current profile
+// Window identifies a UI window and its active profile.
 type Window struct {
 	ID      string `json:"id"`
 	Profile string `json:"profile"`
 }
 
-// Child is a long-lived program started by an icebath process
+// Child describes a long-lived subprocess spawned by an icebath process.
 type Child struct {
 	PID     int       `json:"pid"`
 	Started time.Time `json:"started"`
-	// Start is the program start time from the system, which separates the program from a later program with the same pid. Zero means
-	// unknown
+	// Start is the OS process start ticks used to detect PID reuse, or zero if unavailable.
 	Start int64 `json:"start_ticks,omitempty"`
-	// Boot identifies the boot during which the program started. It is empty when the system has no boot id
+	// Boot is the OS boot ID when the process started, or empty if unavailable.
 	Boot    string `json:"boot,omitempty"`
 	Purpose string `json:"purpose"`
 	Profile string `json:"profile"`
-	// Argv has the first words from the program command line
+	// Argv contains the initial command-line arguments.
 	Argv string `json:"argv,omitempty"`
-	// Spawner is the key for the process that started the program
+	// Spawner is the parent process record key.
 	Spawner string `json:"spawner,omitempty"`
 }
 
-// Process is the record for one icebath process
+// Process represents a running or recently exited icebath process.
 type Process struct {
-	// Key comes from NewKey and is also the key for the process presence record
 	Key     string    `json:"key"`
 	PID     int       `json:"pid"`
 	Started time.Time `json:"started"`
-	// Boot identifies the current boot on the computer that runs the process. It is empty when the system has no boot id
+	// Boot is the OS boot ID, or empty if unavailable.
 	Boot    string `json:"boot,omitempty"`
 	Host    string `json:"host"`
 	Purpose string `json:"purpose"`
-	// Install, Program and Version identify the program install, the program file and its version
+	// Install, Program, and Version identify the executable installation.
 	Install string `json:"install"`
 	Program string `json:"program"`
 	Version string `json:"version,omitempty"`
-	// Start is the starting profile for the process
+	// Start is the initial profile for the process.
 	Start string `json:"start_profile,omitempty"`
-	// Spawner is the key for the icebath process that started this process. It is empty when no icebath process started it
+	// Spawner is the parent icebath process key, if any.
 	Spawner  string   `json:"spawner,omitempty"`
 	Windows  []Window `json:"windows"`
 	Children []Child  `json:"children"`
-	// Acked is the number for the last act in the settings folder journal that made this process stop its work on a profile
+	// Acked is the highest profile journal sequence number acknowledged by this process.
 	Acked int64 `json:"acked,omitempty"`
-	// Found is when another process found that this process ended without closing its record. It is zero while the process runs
+	// Found is when another process reaped this process after an unclean exit, or zero while running.
 	Found time.Time `json:"found,omitzero"`
-	// ExitCode and ExitReason give the exit code and reason recorded by the process right before it ended itself, such as 75 and
-	// startup_watchdog when the startup watchdog ended a server start that stalled. A process that ends without recording an exit leaves
-	// them zero and empty
-	ExitCode   int    `json:"exit_code,omitempty"`
-	ExitReason string `json:"exit_reason,omitempty"`
-	// Exited is when the process recorded its exit. It is zero while the process runs
-	Exited time.Time `json:"exited,omitzero"`
-	// Pressure is the host memory pressure at the last sample of the process, as monitoring.Pressure names it, empty before its first.
-	// OOMGroup and OOMHost count the processes the kernel had killed for lack of memory at that sample, in the control group Cgroup tells
-	// apart and on the whole computer, -1 where they could not be read (proc.OOMKills, proc.OOMGroup)
+	// ExitCode, ExitReason, and Exited record self-reported exit details (for example, 75 / startup_watchdog).
+	ExitCode   int       `json:"exit_code,omitempty"`
+	ExitReason string    `json:"exit_reason,omitempty"`
+	Exited     time.Time `json:"exited,omitzero"`
+	// Pressure, OOMGroup, OOMHost, and Cgroup store the latest memory pressure and OOM kill counts (-1 if unreadable).
 	Pressure string `json:"pressure,omitempty"`
 	OOMGroup int64  `json:"oom_group,omitempty"`
 	OOMHost  int64  `json:"oom_host,omitempty"`
 	Cgroup   uint64 `json:"cgroup,omitempty"`
-	// Sampled is when the process took that sample, which it takes every half minute while it runs: the last time it was known alive
+	// Sampled is the timestamp of the last memory/liveness heartbeat.
 	Sampled time.Time `json:"sampled,omitzero"`
 }
 
-// SameBoot reports whether the process of the record ran during the current boot of this computer, which the system names
+// SameBoot reports whether the record originated during the current OS boot.
 func (p Process) SameBoot() bool {
 	return p.Boot != "" && p.Boot == bootID()
 }
 
-// Recorded reports whether the process recorded its exit right before it ended itself (Self.Exiting)
+// Recorded reports whether the process logged its own exit via Self.Exiting.
 func (p Process) Recorded() bool {
 	return p.ExitReason != "" || !p.Exited.IsZero()
 }
 
-// Profiles lists each profile in use by a window in the process, once
+// Profiles returns the unique profile names open across p.Windows.
 func (p Process) Profiles() []string {
 	var out []string
 	for _, w := range p.Windows {
@@ -161,30 +145,23 @@ func (p Process) Profiles() []string {
 	return out
 }
 
-// Self is the record for this process. The process holds the record lock until Close
+// Self manages the live process record and lock file for the current process until Close.
 type Self struct {
 	dir     string
 	mu      sync.Mutex
 	process Process
-	// lock is the lock file handle held by this process. held is the file info from when the process locked the file, which separates
-	// the file from a file that someone put under the same name by hand
+	// lock is the open lock file handle, and held is its FileInfo to detect external replacement.
 	lock *os.File
 	held os.FileInfo
-	// counted reports whether the file system counted a name for the lock file when the process locked it (fsx.Linked). A file system
-	// that never counts names cannot prove that a file lost its name
+	// counted reports whether the filesystem tracks link counts on lock (fsx.Linked).
 	counted bool
 	closed  bool
-	// kept records what this process owns beyond its windows and started programs, such as a session or a profile act, by its key.
-	// Another process takes over such a thing once this process counts as ended. looks ends the checks on the lock file, and it is nil
-	// while the process owns nothing that needs them
+	// kept tracks external resources owned by this process; looks stops the self-lock monitor when empty.
 	kept  map[string]bool
 	looks chan struct{}
 }
 
-// known keeps what this process learned about keys. own has the keys for this process's records, which are always live. dead has keys
-// found dead, which stay dead. lapsed has keys with a free lock for lockWait and no system answer, which count as dead until their lock
-// is found held again. unheld maps each key with a watched lock to the number for its current watch, and watches counts the watches
-// started so far
+// known caches process key liveness and active lock-watch state.
 var known struct {
 	sync.Mutex
 	own     map[string]bool
@@ -194,17 +171,14 @@ var known struct {
 	watches int
 }
 
-// here keeps the place where this process runs, worked out once, and whether the system identifies the computer, which separates it from
-// another computer with the same name
+// here caches the host+boot place identifier for this process.
 var here struct {
 	once    sync.Once
 	place   string
 	machine bool
 }
 
-// place returns where this process runs, in the key format, with two halves. The first half identifies the computer by its host name,
-// its system machine id and its pid space. The second half identifies the current boot. A pid identifies one process only among the
-// processes in one place
+// place returns the 16-hex-char host and boot identifier used in process keys.
 func place() string {
 	here.once.Do(func() {
 		host, _ := os.Hostname()
@@ -217,20 +191,17 @@ func place() string {
 	return here.place
 }
 
-// local reports whether the place in a key is this computer, in this boot or an earlier boot
+// local reports whether where belongs to this machine (current or earlier boot).
 func local(where string) bool {
 	return len(where) == placeLen && computer(where) == computer(place())
 }
 
-// NewKey returns a new key for this process: its pid, the current time in nanoseconds, eight random hex digits, the process start time
-// from the system (zero when the system has no start time) and the place where the process runs. No two live processes share a pid at
-// one moment, and a later process with the same pid starts at a later moment, so a key found dead never identifies a live process. The
-// pid, the start time and the place let another process in the same place ask the system whether this process still runs
+// NewKey builds a unique process record key encoding PID, timestamp, random suffix, OS start ticks, and host/boot place.
 func NewKey() string {
 	var suffix [4]byte
 	rand.Read(suffix[:])
 	start, ok := proc.StartTime(os.Getpid())
-	// Ticks counted from a boot without an id cannot identify a process
+	// Reject start ticks on Linux/Android when boot_id is unavailable because ticks are relative to boot.
 	if !ok || start < 0 || (runtime.GOOS == "linux" || runtime.GOOS == "android") && bootID() == "" {
 		start = 0
 	}
@@ -238,8 +209,7 @@ func NewKey() string {
 		strconv.FormatInt(start, 36) + "-" + place()
 }
 
-// named returns the pid, start time and place in a key. The start time is zero when the system did not report a start time. A key that
-// NewKey did not make returns false
+// named parses PID, start ticks, and place from a key created by NewKey.
 func named(key string) (pid int, start int64, where string, ok bool) {
 	parts := strings.Split(key, "-")
 	if len(parts) != 5 || len(parts[4]) != placeLen {
@@ -271,23 +241,22 @@ func askPath(dir, key string) string {
 	return filepath.Join(dir, folder, key+askEnding)
 }
 
-// shaped reports whether the text can be a record key, which must also be a valid file name
+// shaped reports whether key is a valid record file stem.
 func shaped(key string) bool {
 	return key != "" && !strings.ContainsAny(key, `/\.`) && len(key) <= 64
 }
 
-// listed reports whether a name in the records folder, without its ending, is the key of a record rather than of the orphans list or of
-// the servers that ended
+// listed reports whether a stem in the processes directory is a process key rather than orphansFile or lastFile.
 func listed(key string) bool {
 	return shaped(key) && key != strings.TrimSuffix(orphansFile, ".json") && key != strings.TrimSuffix(lastFile, ".json")
 }
 
-// computer returns the half of the place in a key that identifies the computer
+// computer returns the machine portion of a place string.
 func computer(where string) string {
 	return where[:placeLen/2]
 }
 
-// bootID returns the current boot id for this computer, or an empty string when the system has no boot id
+// bootID returns the current OS boot ID, or empty if unavailable.
 func bootID() string {
 	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
@@ -296,11 +265,10 @@ func bootID() string {
 	return strings.TrimSpace(string(data))
 }
 
-// Join writes this process's record and holds its lock until Close. It fills in an empty key, pid, start, boot and host. A process that
-// cannot write its record must not own sessions
+// Join acquires the process lock and writes this process's record in dir, populating missing key, PID, start time, boot ID, and host.
 func Join(dir string, p Process) (*Self, error) {
 	p.Key = cmp.Or(p.Key, NewKey())
-	// The key identifies its process, so another process can ask the system about that process when the lock file is gone
+	// Validate key format so peers can query OS liveness if the lock file is removed.
 	if _, _, _, told := named(p.Key); !told || !shaped(p.Key) {
 		return nil, errors.New("the key " + strconv.Quote(p.Key) + " is not a valid record key")
 	}
@@ -314,7 +282,7 @@ func Join(dir string, p Process) (*Self, error) {
 	if p.Host == "" {
 		p.Host, _ = os.Hostname()
 	}
-	// The folder is private like the other folders in the settings folder. The settings folder mode decides who may use it
+	// Keep the processes directory private like other config directories.
 	if err := os.MkdirAll(filepath.Join(dir, folder), 0o700); err != nil {
 		return nil, err
 	}
@@ -337,9 +305,7 @@ func Join(dir string, p Process) (*Self, error) {
 	return s, nil
 }
 
-// locked makes the lock file at path, which must not exist yet, and takes its lock. It returns the open file and its file info. Another
-// process tests the lock for a moment when it asks whether this process runs, so locked tries a held lock again up to again times, a
-// moment apart. It never opens an existing file at the path (fsx.NewLocked)
+// locked creates and locks path exclusively (via fsx.NewLocked), retrying up to again times if a peer is probing the lock.
 func locked(path string, again int) (*os.File, os.FileInfo, error) {
 	for tries := 0; ; tries++ {
 		lock, free, err := fsx.NewLocked(path)
@@ -355,7 +321,7 @@ func locked(path string, again int) (*os.File, os.FileInfo, error) {
 		}
 		held, err := lock.Stat()
 		if err == nil {
-			// Every process with access to the folder opens the lock file to test it, regardless of the umask that created it
+			// Ensure peer processes with directory access can open the lock file to test it regardless of umask.
 			err = os.Chmod(path, 0o644)
 		}
 		if err != nil {
@@ -367,7 +333,7 @@ func locked(path string, again int) (*os.File, os.FileInfo, error) {
 	}
 }
 
-// write writes the record in its current state. Other processes read it, so it is not private
+// write persists the process record with world-readable mode so peers can inspect it.
 func (s *Self) write(p Process) error {
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -376,7 +342,7 @@ func (s *Self) write(p Process) error {
 	return fsx.Write(recordPath(s.dir, p.Key), append(data, '\n'), 0o644)
 }
 
-// Key returns the key for this process's record
+// Key returns the process record key.
 func (s *Self) Key() string {
 	if s == nil {
 		return ""
@@ -384,7 +350,7 @@ func (s *Self) Key() string {
 	return s.process.Key
 }
 
-// Dir returns the settings folder that has the record
+// Dir returns the config directory containing this process record.
 func (s *Self) Dir() string {
 	if s == nil {
 		return ""
@@ -392,15 +358,14 @@ func (s *Self) Dir() string {
 	return s.dir
 }
 
-// Process returns the current record for this process
+// Process returns a snapshot of the current process record.
 func (s *Self) Process() Process {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return clone(s.process)
 }
 
-// Update applies change to this process's record and writes the record again. The key, pid and start stay unchanged regardless of what
-// change does
+// Update mutates the process record via change and writes it to disk, preserving Key, PID, and Started.
 func (s *Self) Update(change func(*Process)) error {
 	if s == nil {
 		return nil
@@ -418,21 +383,18 @@ func (s *Self) Update(change func(*Process)) error {
 		return err
 	}
 	s.process = next
-	// The first window or program starts the checks on the lock file, and removing the last window or program ends them
+	// Start or stop the self-lock monitor based on whether windows or children remain.
 	s.guard()
 	return nil
 }
 
-// Exiting writes the exit code and reason into this process's record right before the process ends itself, so the process that later
-// finds the record knows why this process ended. The process ends anyway, so a write that fails leaves the record unchanged without an
-// error
+// Exiting records exit code and reason before process termination so subsequent processes can inspect why it exited.
 func (s *Self) Exiting(code int, reason string) {
 	s.Update(func(p *Process) { p.ExitCode, p.ExitReason, p.Exited = code, reason, time.Now() })
 }
 
-// Keep records whether this process has the named thing, which another process takes over once this process counts as ended, such
-// as a session it owns or an active profile act. While the process has any such thing, a window or a program it started, it checks its
-// lock file every lockMend
+// Keep marks whether this process owns a named resource (such as a session or profile operation), enabling periodic lock monitoring while
+// non-empty.
 func (s *Self) Keep(what string, has bool) {
 	if s == nil {
 		return
@@ -450,8 +412,7 @@ func (s *Self) Keep(what string, has bool) {
 	s.guard()
 }
 
-// guard starts the checks on the lock file when this process has something to keep and no checks run, and ends them when it has
-// nothing to keep. The caller holds the record mutex
+// guard starts or stops the self-lock monitor goroutine as needed. Caller must hold s.mu.
 func (s *Self) guard() {
 	wanted := !s.closed && (len(s.kept) > 0 || len(s.process.Windows) > 0 || len(s.process.Children) > 0)
 	switch {
@@ -464,18 +425,14 @@ func (s *Self) guard() {
 	}
 }
 
-// look checks the lock file through its path right away and again until done closes, and restores anything that is missing. It checks
-// again when the system reports that the lock, record or ask file for this process was made, replaced or removed. That watch is an
-// fsx.NewNameWatch, which never opens those files. look also checks every lockMend unless the watch is trusted (fsx.Watch.Trusted). That
-// covers a share where another computer writes, a folder that could not be watched, and a system where the watch has not passed its proof
-// in this process. Other processes rely on a check within lockMend
+// look monitors the lock, record, and probe files via fsx.NewNameWatch (plus lockMend polling until trusted) and restores deleted files.
 func (s *Self) look(done chan struct{}) {
 	key := s.process.Key
 	watch := fsx.NewNameWatch(lockPath(s.dir, key), recordPath(s.dir, key), askPath(s.dir, key))
 	defer watch.Close()
 	for {
 		s.mu.Lock()
-		// The checks may have ended while this check waited for the mutex
+		// Guard against guard() stopping this monitor while waiting for s.mu.
 		if s.looks == done {
 			s.mend(true)
 		}
@@ -502,8 +459,7 @@ func (s *Self) look(done chan struct{}) {
 	}
 }
 
-// Mend restores the lock file or the record when someone deleted either file while the process runs, so other processes still find the
-// process live
+// Mend restores the lock or record file if deleted externally while the process is running.
 func (s *Self) Mend() {
 	if s == nil {
 		return
@@ -515,10 +471,8 @@ func (s *Self) Mend() {
 	}
 }
 
-// placed reports whether the lock file path leads to the file held by this process, and whether the check could decide. It compares the
-// file at the path with the file info from when the process locked it. It never opens the lock file a second time, because closing a
-// second handle on some network file systems releases the lock on the first handle. When sure is set, it opens the folder first, because
-// a file system that caches a folder refreshes the folder on open and then answers the name lookup from fresh data
+// placed reports whether path points to this process's held lock file without opening a second handle (which would drop locks on some
+// network filesystems). When sure is true, it opens the parent directory first to bypass cached directory entries.
 func (s *Self) placed(path string, sure bool) (own, told bool) {
 	if sure {
 		if d, err := os.Open(filepath.Dir(path)); err == nil {
@@ -535,8 +489,7 @@ func (s *Self) placed(path string, sure bool) (own, told bool) {
 	return false, false
 }
 
-// opens reports whether a file exists at the path by opening it, and whether the open could decide. A file system asks its server when
-// a file opens, regardless of the name data it cached
+// opens probes whether path exists by opening it directly, bypassing cached directory metadata.
 func opens(path string) (there, told bool) {
 	f, err := os.Open(path)
 	if err == nil {
@@ -546,8 +499,8 @@ func opens(path string) (there, told bool) {
 	return false, errors.Is(err, fs.ErrNotExist)
 }
 
-// mend is Mend for a caller that holds the record mutex. When sure is set, the checks bypass the folder data that a file system caches,
-// and mend answers a process in another place that asked this process to show its lock again
+// mend repairs missing or replaced lock and record files. When sure is true, checks bypass filesystem caches and respond to peer probes.
+// Caller must hold s.mu.
 func (s *Self) mend(sure bool) {
 	key := s.process.Key
 	path, record, ask := lockPath(s.dir, key), recordPath(s.dir, key), askPath(s.dir, key)
@@ -558,13 +511,10 @@ func (s *Self) mend(sure bool) {
 			written = there
 		}
 		asked, _ = opens(ask)
-		// The process asks the file itself whether it still has a name through the handle on its lock. That check bypasses any name data
-		// a file system caches
+		// Check link count on the open handle to detect unlinking behind cached directory entries.
 		unlinked = s.lock != nil && s.counted && !fsx.Linked(s.lock)
 	}
-	// The process puts the lock file in place again when its name is gone or leads to another file. Its knowledge about the name may be
-	// older than the name itself, so it also does that when the file has no name left, when its record is gone, or when a process in
-	// another place does not see the lock held
+	// Recreate the lock file if missing, replaced, unlinked, missing record, or requested by a peer probe.
 	if told && !own || unlinked || sure && !written || asked {
 		s.remake(path)
 	}
@@ -577,21 +527,19 @@ func (s *Self) mend(sure bool) {
 	}
 }
 
-// remake puts a new lock file held by this process at the path. It makes and locks the file under another name and then moves it over,
-// so the path never leads to a free lock. It releases the previously held file afterwards, because the path no longer leads to it
+// remake atomically replaces the lock file with a newly locked file, falling back to remove-and-recreate where open handles cannot rename.
 func (s *Self) remake(path string) {
-	// A deleted folder is made private again, the same way Join makes it
+	// Recreate the processes directory with private permissions if deleted.
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	born := bornPath(s.dir, s.process.Key)
 	os.Remove(born)
 	lock, held, err := locked(born, 0)
 	if err != nil {
-		// When no file can be made now, the process keeps its current lock
+		// Retain the existing lock handle if creating a new one fails.
 		return
 	}
 	if os.Rename(born, path) != nil {
-		// On systems like Windows, a file with an open handle cannot move. The process then clears the path and makes the file there. It
-		// releases the previously held file first, because a share may keep the name for a deleted file while a handle holds the file
+		// On Windows and some network shares, open handles block rename; release the old handle before recreating at path.
 		lock.Close()
 		os.Remove(born)
 		if s.lock != nil {
@@ -609,8 +557,7 @@ func (s *Self) remake(path string) {
 	s.lock, s.held, s.counted = lock, held, fsx.Linked(lock)
 }
 
-// unbury reverses the reap by a process that wrongly found this process ended. It removes this process's record from the ended records
-// and from the servers that ended, and its programs from the orphans list
+// unbury reverses a premature reap by removing this process from ended records, last_server.json, and orphans.
 func (s *Self) unbury() {
 	os.Remove(filepath.Join(s.dir, folder, endedFolder, s.process.Key+".json"))
 	if last := filepath.Join(s.dir, folder, lastFile); fsx.Exists(last) {
@@ -626,9 +573,7 @@ func (s *Self) unbury() {
 	}
 }
 
-// Close removes the record, releases its lock and moves the children that still run to the orphans list. A record that holds the exit
-// the process recorded moves to the ended records instead, so the next process reports why it ended, and a server's record stays as the
-// newest server that ended (LastServer). A second Close does nothing
+// Close removes the process record and lock, moves remaining children to orphans, and archives recorded exits for Ended/LastServer.
 func (s *Self) Close() error {
 	if s == nil {
 		return nil
@@ -664,14 +609,14 @@ func (s *Self) Close() error {
 	return err
 }
 
-// clone returns a copy of the record with its own lists, so a change to the copy leaves the original unchanged
+// clone returns a shallow copy of p with cloned Windows and Children slices.
 func clone(p Process) Process {
 	p.Windows = slices.Clone(p.Windows)
 	p.Children = slices.Clone(p.Children)
 	return p
 }
 
-// Live reports whether the process with the key still runs. It moves the record for a dead process to the ended records
+// Live reports whether the process identified by key is still running, reaping dead processes into the ended folder.
 func Live(dir, key string) bool {
 	if !shaped(key) {
 		return false
@@ -687,11 +632,11 @@ func Live(dir, key string) bool {
 	}
 	held, err := holds(dir, key, lapsed)
 	if err != nil {
-		// A lock that cannot be tested cannot prove that its process is gone
+		// Treat an untestable lock as live rather than falsely reaping.
 		return true
 	}
 	if held {
-		// The process holds the lock, so any watch on the key ends here, and a lapsed key is live again
+		// Lock is active; cancel any pending watch and clear lapsed state.
 		known.Lock()
 		delete(known.unheld, key)
 		delete(known.lapsed, key)
@@ -714,8 +659,7 @@ func Live(dir, key string) bool {
 	return false
 }
 
-// holds reports whether a process holds the key lock now. When sure is set, it opens the folder first, because a file system that caches
-// a folder asks its server for changes when the folder opens, so it finds a lock file restored since the last check
+// holds reports whether key's lock is currently held, opening the directory first when sure is true to bypass folder caching.
 func holds(dir, key string, sure bool) (bool, error) {
 	if sure {
 		if f, err := os.Open(filepath.Join(dir, folder)); err == nil {
@@ -725,9 +669,7 @@ func holds(dir, key string, sure bool) (bool, error) {
 	return fsx.Locked(lockPath(dir, key))
 }
 
-// bury records the key as dead. A key with a dead process confirmed by the system (watch zero) stays dead for good. Any other key stays
-// dead until its lock is found held again, because only the lock speaks for that process, and a watch above zero records the key only
-// while that watch is still current on the key. bury reports whether it recorded the key
+// bury marks key as permanently dead (watch == 0) or lapsed until its lock reappears, returning whether the update applied.
 func bury(key string, watch int) bool {
 	known.Lock()
 	defer known.Unlock()
@@ -750,13 +692,7 @@ func bury(key string, watch int) bool {
 	return true
 }
 
-// ended reports whether the process with a key and a free lock has ended. A lock is free once its process ended, but also while someone
-// deleted the lock file by hand, or while the file is made and not locked yet, so the lock is not enough proof. For a process in this
-// place the system decides: the process ended when no process has its pid, or when the process with that pid started at another time. A
-// process outside the system's view, such as a process on another computer, counts as running while a watcher checks its lock for
-// lockWait, and await then settles it. A process from an earlier boot on this computer ended with that boot. A key that NewKey did not
-// make belongs to no process. sure reports whether the system answered for the exact process, which is the only proof that makes the end
-// final
+// ended checks OS process liveness for local keys or starts an async lockWait watch for remote/unverifiable keys. sure indicates OS proof.
 func ended(dir, key string) (gone, sure bool) {
 	pid, start, where, ok := named(key)
 	if !ok {
@@ -783,10 +719,7 @@ func ended(dir, key string) (gone, sure bool) {
 	return false, false
 }
 
-// old reports whether another process may remove the files under the key without a report. A watch asks after it found the lock free at
-// every check. The files qualify when the lock file exists, which a living process holds from the moment the file is in place, and
-// neither the lock file nor the record changed for endedKept. A record without a lock file stays, because its process may still run after
-// someone deleted the lock file by hand
+// old reports whether an unheld lock and its record have aged past endedKept and can be cleaned up without reporting.
 func old(dir, key string) bool {
 	lock, err := os.Lstat(lockPath(dir, key))
 	if err != nil || time.Since(lock.ModTime()) < endedKept {
@@ -796,11 +729,8 @@ func old(dir, key string) bool {
 	return err != nil || time.Since(record.ModTime()) >= endedKept
 }
 
-// await tests the key lock for lockWait. It asks the process through a file to show its lock again. A living process that owns anything
-// checks every lockMend, restores a lost lock file and answers the request, so a lock that stays free at every check belongs to a process
-// that ended, or to a process that owns nothing and is live again once its lock is found held. The watch ends at once when this check or
-// Live finds the lock held. Only a process on this computer counts as ended with its programs kept as orphans (reap). The files from a
-// process on another computer belong to the processes on that computer, and await removes them without a report once they are old
+// await probes key via askPath and polls its lock for lockWait; if still free, marks it lapsed and archives local processes or cleans up old
+// remote files.
 func await(dir, key string, watch int) {
 	ask := askPath(dir, key)
 	os.WriteFile(ask, nil, 0o644)
@@ -835,7 +765,7 @@ func await(dir, key string, watch int) {
 	}
 }
 
-// Find returns the record for the live process with the key
+// Find returns the process record for key if it is currently live.
 func Find(dir, key string) (Process, bool) {
 	if !Live(dir, key) {
 		return Process{}, false
@@ -844,29 +774,23 @@ func Find(dir, key string) (Process, bool) {
 	return p, ok
 }
 
-// Settled returns a stamp for the process records in the settings folder from one look at their folder. Every record is added,
-// rewritten and removed in full at its place there, so the stamp changes when a process arrives, changes its record or leaves. A process
-// that ends without removing its record changes nothing here, so a caller that waits on that process tests its lock. The second result
-// reports whether the folder was settled at that moment (fsx.Settled). A caller retakes a look taken while the folder was not settled,
-// because two records written within one folder clock tick can leave the stamp unchanged
+// Settled returns a directory change token and settled flag for the processes folder via fsx.Settled.
 func Settled(dir string) (string, bool) {
 	return fsx.Settled(Folder(dir))
 }
 
-// Folder returns the folder that has the process records for the settings folder, which a watch on the records watches.
+// Folder returns the processes directory path under dir.
 func Folder(dir string) string {
 	return filepath.Join(dir, folder)
 }
 
-// Orphaned reports whether the settings folder lists long-lived programs that outlived the icebath process that started them, some of
-// which may still run. It takes one look at the orphans file size, and a file with an empty list or null has no programs
+// Orphaned reports whether orphans.json exists and contains a non-empty list.
 func Orphaned(dir string) bool {
 	info, err := os.Stat(filepath.Join(dir, folder, orphansFile))
 	return err == nil && info.Size() > int64(len("null\n"))
 }
 
-// List returns the live processes in the settings folder, the oldest process first. It moves the records for dead processes to the
-// ended records
+// List returns all live processes in dir sorted by start time, reaping any dead ones found.
 func List(dir string) []Process {
 	entries, err := os.ReadDir(filepath.Join(dir, folder))
 	if err != nil {
@@ -889,8 +813,7 @@ func List(dir string) []Process {
 	return out
 }
 
-// Keys returns the keys for the live processes in the settings folder, including a process with a record or lock file that someone
-// deleted by hand
+// Keys returns the keys of all live processes in dir, including processes missing either their record or lock file.
 func Keys(dir string) []string {
 	entries, err := os.ReadDir(filepath.Join(dir, folder))
 	if err != nil {
@@ -915,7 +838,7 @@ func Keys(dir string) []string {
 	return out
 }
 
-// read returns the record at the path, and false when the file is missing or does not parse
+// read loads and parses a Process record from path, returning false if missing or invalid.
 func read(path string) (Process, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -928,8 +851,7 @@ func read(path string) (Process, bool) {
 	return p, true
 }
 
-// reap moves a dead process's record to the ended records, and to the servers that ended for a server, and its children to the orphans
-// list, and removes its lock file
+// reap archives a dead process's record to ended, updates last_server.json, adopts its children as orphans, and deletes live files.
 func reap(dir, key string) {
 	path := recordPath(dir, key)
 	p, ok := read(path)
@@ -945,7 +867,7 @@ func reap(dir, key string) {
 	os.Remove(askPath(dir, key))
 }
 
-// bank writes a record into the ended records, where Ended finds it
+// bank writes p into the ended directory for consumption by Ended.
 func bank(dir string, p Process) error {
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -954,8 +876,7 @@ func bank(dir string, p Process) error {
 	return fsx.Write(filepath.Join(dir, folder, endedFolder, p.Key+".json"), append(data, '\n'), 0o644)
 }
 
-// keepLast keeps the record of a server that ended as the newest server that ended on its computer, unless one that started later ended
-// there already
+// keepLast updates last_server.json if p is a server started at least as recently as the stored entry for this host.
 func keepLast(dir string, p Process) {
 	_, _, where, ok := named(p.Key)
 	if !ok || p.Purpose != AsServer {
@@ -973,19 +894,17 @@ func keepLast(dir string, p Process) {
 	})
 }
 
-// LastServer returns the record of the newest server on this computer that ended with the settings folder, closed or found ended. Its
-// Found is zero when it closed its record, and it holds the exit it recorded right before it ended itself, if it did
+// LastServer returns the most recently started exited server record for this host, if any.
 func LastServer(dir string) (Process, bool) {
 	kept, _ := fsx.ReadJSON[map[string]Process](filepath.Join(dir, folder, lastFile))
 	p, ok := kept[computer(place())]
 	return p, ok && p.Key != ""
 }
 
-// Ended returns the processes that ended without closing their record, and those that recorded their exit before they closed it. It
-// returns each process to one caller once and then removes it
+// Ended consumes and returns records of processes that crashed or exited with a recorded reason, sorted by start time.
 func Ended(dir string) []Process {
 	ended := filepath.Join(dir, folder, endedFolder)
-	// List moves the records for gone processes here when it finds them
+	// Trigger reaping of any dead processes before reading ended records.
 	List(dir)
 	entries, err := os.ReadDir(ended)
 	if err != nil {
@@ -998,7 +917,7 @@ func Ended(dir string) []Process {
 		}
 		path := filepath.Join(ended, entry.Name())
 		p, ok := read(path)
-		// Only the caller that removes the record reports it
+		// Only the caller that successfully removes the file reports it.
 		if os.Remove(path) != nil || !ok {
 			continue
 		}
@@ -1008,7 +927,7 @@ func Ended(dir string) []Process {
 	return out
 }
 
-// adopt adds the children to the orphans list in the settings folder
+// adopt appends children to orphans.json, deduplicating by PID and Start.
 func adopt(dir string, children []Child) error {
 	if len(children) == 0 {
 		return nil
@@ -1023,14 +942,13 @@ func adopt(dir string, children []Child) error {
 	})
 }
 
-// Orphans returns the long-lived programs that outlived their icebath process, from the last saved list. Some of them may have ended
-// since
+// Orphans returns the persisted list of child processes that outlived their parent icebath process.
 func Orphans(dir string) []Child {
 	kept, _ := fsx.ReadJSON[[]Child](filepath.Join(dir, folder, orphansFile))
 	return kept
 }
 
-// PruneOrphans keeps only the orphans that keep reports as still running
+// PruneOrphans filters orphans.json to keep only entries where keep returns true.
 func PruneOrphans(dir string, keep func(Child) bool) error {
 	path := filepath.Join(dir, folder, orphansFile)
 	if !fsx.Exists(path) {

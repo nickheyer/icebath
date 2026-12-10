@@ -9,23 +9,23 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// schemeChars lists the characters allowed in a URL scheme after its first letter
+// schemeChars lists the characters allowed after the first letter of a URL scheme.
 const schemeChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-."
 
-// hexDigits lists the hex digits allowed in an IPvFuture version
+// hexDigits lists the hex digits allowed in an IPvFuture version.
 const hexDigits = "0123456789abcdefABCDEF"
 
-// Origin is the scheme, host name and effective port in a base URL. A credential stored for one origin goes only to a URL with the same
-// origin, because two schemes or two ports on one host are two trust boundaries. Host names compare literally, so localhost and
-// 127.0.0.1 are two origins.
+// Origin represents the scheme, hostname, and effective port for a base URL. Credentials stored for one origin apply only to URLs with
+// the same origin, because different schemes or ports on one host are separate trust boundaries. Hostnames compare literally, so
+// localhost and 127.0.0.1 are distinct origins.
 type Origin struct {
 	Scheme string
 	Host   string
 	Port   int
 }
 
-// BaseHost returns the lowercased host name in a base URL without trailing dots. It returns an empty string when the URL has no host
-// or the parser refuses the URL. A bare host[:port][/path] counts as a host, so host checks and path checks agree on one URL.
+// BaseHost returns the lowercased hostname in a base URL without trailing dots, or "" if the URL has no host or fails to parse. A bare
+// host[:port][/path] counts as a host so host and path checks agree.
 func BaseHost(base string) string {
 	parts, ok := splitBase(base)
 	if !ok {
@@ -34,8 +34,7 @@ func BaseHost(base string) string {
 	return parts.hostname()
 }
 
-// BasePath returns the lowercased path in a base URL without trailing slashes. It returns an empty string when the URL is a bare host or
-// the parser refuses the URL.
+// BasePath returns the lowercased path in a base URL without trailing slashes, or "" for a bare host or unparseable URL.
 func BasePath(base string) string {
 	parts, ok := splitBase(base)
 	if !ok {
@@ -44,9 +43,8 @@ func BasePath(base string) string {
 	return strings.TrimRight(lowerFull(parts.path), "/")
 }
 
-// BaseOrigin returns the scheme, host name and effective port in a base URL. The port defaults to 443 when the scheme is https and to 80
-// when it is http. Any other scheme defaults to port 0. A URL without a host, a URL with a port that is not a number from 0 to 65535, and
-// a URL that the parser refuses all give the zero Origin.
+// BaseOrigin returns the scheme, hostname, and effective port for a base URL. Default ports are 443 for https, 80 for http, and 0 for
+// other schemes. Invalid URLs, missing hosts, or out-of-range ports return the zero Origin.
 func BaseOrigin(base string) Origin {
 	parts, ok := splitBase(base)
 	if !ok {
@@ -70,32 +68,30 @@ func BaseOrigin(base string) Origin {
 	return Origin{Scheme: parts.scheme, Host: host, Port: port}
 }
 
-// SameBaseOrigin reports whether two base URLs share one origin, so a credential stored for the first URL may go to the second. It is
-// false when the first URL has no origin, even when both texts are equal.
+// SameBaseOrigin reports whether two base URLs share a valid origin. It returns false when the first URL has no valid origin, even if
+// both strings are identical.
 func SameBaseOrigin(a, b string) bool {
 	origin := BaseOrigin(a)
 	return origin.Host != "" && origin == BaseOrigin(b)
 }
 
-// BaseHostMatches reports whether the host name in a base URL is the domain or one of its subdomains. A domain that appears only in the
-// path does not match, and neither does a host that only ends with the domain text.
+// BaseHostMatches reports whether a base URL's hostname equals domain or is a subdomain under domain.
 func BaseHostMatches(base, domain string) bool {
 	host := BaseHost(base)
 	domain = strings.TrimRight(lowerFull(trimSpace(domain)), ".")
 	return host != "" && domain != "" && (host == domain || strings.HasSuffix(host, "."+domain))
 }
 
-// urlParts has the scheme, network location and path that Python's urlparse finds in a URL. It leaves out the query, the fragment
-// and the path parameters.
+// urlParts contains the scheme, network location, and path extracted like Python's urlparse, omitting query, fragment, and path
+// parameters.
 type urlParts struct {
 	scheme string
 	netloc string
 	path   string
 }
 
-// splitBase trims Python white space from a base URL and splits the rest with splitURL. A text without :// gets a // prefix first, so a
-// bare host[:port][/path] parses into a network location and a path with no scheme. It returns false when the trimmed text is empty or
-// when urlparse would raise ValueError.
+// splitBase trims Python whitespace from base and splits it with splitURL, prepending "//" when "://" is absent so bare
+// host[:port][/path] inputs parse as network locations. It returns false when the trimmed input is empty or invalid.
 func splitBase(base string) (urlParts, bool) {
 	raw := trimSpace(base)
 	if raw == "" {
@@ -107,12 +103,9 @@ func splitBase(base string) (urlParts, bool) {
 	return splitURL(raw)
 }
 
-// splitURL splits a URL into its scheme, network location and path the way urlparse does in Python 3.14. It drops leading C0 controls
-// and spaces and every tab, CR and LF. It takes a scheme only when the text before the first colon starts with an ASCII letter and has
-// only scheme characters, and it lowercases the scheme. After a leading //, the network location runs up to the first /, ? or #. The
-// fragment and the query come off the path, and so do the parameters after a semicolon in the last path segment when the scheme
-// takes parameters. Percent escapes stay encoded. It returns false where urlparse raises ValueError: unbalanced or invalid brackets, and a
-// non-ASCII network location that gains URL delimiters under NFKC normalization.
+// splitURL splits a URL into scheme, network location, and path matching Python 3.14's urlparse. It strips leading C0 controls/spaces
+// and all tabs/CR/LF, parses valid schemes, extracts netloc and path before query/fragment/params while preserving percent-escapes, and
+// rejects invalid brackets or unsafe NFKC netlocs.
 func splitURL(text string) (urlParts, bool) {
 	text = strings.TrimLeftFunc(text, func(r rune) bool { return r <= ' ' })
 	for _, unsafe := range []string{"\t", "\r", "\n"} {
@@ -146,8 +139,7 @@ func splitURL(text string) (urlParts, bool) {
 	return parts, true
 }
 
-// takesParams reports whether urlparse splits the parameters after a semicolon off a path with the scheme. The schemes are those in
-// the uses_params list.
+// takesParams reports whether urlparse strips semicolon path parameters for scheme.
 func takesParams(scheme string) bool {
 	switch scheme {
 	case "", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel":
@@ -156,8 +148,7 @@ func takesParams(scheme string) bool {
 	return false
 }
 
-// dropParams cuts the parameters after a semicolon off the last segment in a path. A path without a slash loses everything from its
-// first semicolon.
+// dropParams strips semicolon parameters from the last path segment.
 func dropParams(path string) string {
 	from := max(strings.LastIndexByte(path, '/'), 0)
 	if i := strings.IndexByte(path[from:], ';'); i >= 0 {
@@ -166,8 +157,7 @@ func dropParams(path string) string {
 	return path
 }
 
-// nfkcSafe reports whether a network location passes the urlparse NFKC check. An ASCII location always passes. Any other location
-// passes when its NFKC form, taken with every @, :, # and ? removed first, is unchanged or still has none of /, ?, #, @ and :.
+// nfkcSafe reports whether netloc passes urlparse's NFKC delimiter check.
 func nfkcSafe(netloc string) bool {
 	if !strings.ContainsFunc(netloc, func(r rune) bool { return r >= utf8.RuneSelf }) {
 		return true
@@ -180,9 +170,7 @@ func nfkcSafe(netloc string) bool {
 	return normal == bare || !strings.ContainsAny(normal, "/?#@:")
 }
 
-// bracketed reports whether urlparse accepts the brackets in a network location that has both [ and ]. After the last @, the host may
-// have no text before its [ and only a : or nothing after its ], and the text between the brackets must be an IP literal. When the
-// brackets sit in the user info, the host before the first : must be an IP literal too.
+// bracketed reports whether a netloc containing "[" and "]" has valid IP literal syntax per urlparse.
 func bracketed(netloc string) bool {
 	hostport := netloc[strings.LastIndexByte(netloc, '@')+1:]
 	before, inside, open := strings.Cut(hostport, "[")
@@ -199,8 +187,7 @@ func bracketed(netloc string) bool {
 	return literal(host)
 }
 
-// literal reports whether a bracketed host is an IP literal that urlparse accepts: an IPvFuture literal (v, hex digits, a dot and at
-// least one more character) or an IPv6 address. An IPv4 address is refused, and so is a zone with a second %.
+// literal reports whether a bracketed host is a valid IPvFuture literal or IPv6 address (with at most one zone "%").
 func literal(host string) bool {
 	if strings.HasPrefix(host, "v") || strings.HasPrefix(host, "V") {
 		tail := strings.TrimLeft(host[1:], hexDigits)
@@ -211,8 +198,7 @@ func literal(host string) bool {
 	return err == nil && addr.Is6() && !strings.Contains(zone, "%")
 }
 
-// hostinfo returns the host text and the port text in the network location. Only the text after the last @ counts. A bracketed host
-// ends at its ], and its port text follows the next :. Any other host ends at the first :, so h:80:90 has the port text 80:90.
+// hostinfo returns the host and port substrings after the last "@" in netloc.
 func (p urlParts) hostinfo() (host, port string) {
 	hostport := p.netloc[strings.LastIndexByte(p.netloc, '@')+1:]
 	_, inside, open := strings.Cut(hostport, "[")
@@ -226,14 +212,13 @@ func (p urlParts) hostinfo() (host, port string) {
 	return host, port
 }
 
-// hostname returns the lowercased host name without trailing dots. A scoped IPv6 address keeps its zone.
+// hostname returns the lowercased host without trailing dots, preserving any IPv6 zone.
 func (p urlParts) hostname() string {
 	host, _ := p.hostinfo()
 	return strings.TrimRight(lowerFull(host), ".")
 }
 
-// port returns the port number in the network location, or -1 when the location has no port text. It returns false when the port text
-// has a character other than an ASCII digit or the number is above 65535. Leading zeros are allowed, and :0 is port 0.
+// port returns the parsed port (0-65535), -1 if omitted, or false if invalid.
 func (p urlParts) port() (int, bool) {
 	_, text := p.hostinfo()
 	if text == "" {
@@ -252,14 +237,13 @@ func (p urlParts) port() (int, bool) {
 	return number, true
 }
 
-// trimSpace trims the white space that str.strip removes in Python: the Go white space and the separators U+001C to U+001F.
+// trimSpace trims Python str.strip whitespace (Unicode whitespace plus U+001C through U+001F).
 func trimSpace(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || 0x1c <= r && r <= 0x1f })
 }
 
-// lowerFull lowercases text with the full Unicode mapping that str.lower uses in Python. It differs from strings.ToLower in two letters.
-// The capital I with a dot above (U+0130) becomes an i and a combining dot above (U+0307), and a capital sigma (U+03A3) at the end of a
-// word becomes the final sigma (U+03C2). Bytes that are not UTF-8 stay unchanged.
+// lowerFull lowercases text using Python's full Unicode mapping (handling U+0130 and final Greek sigma U+03A3), leaving invalid UTF-8
+// bytes unchanged.
 func lowerFull(text string) string {
 	var out strings.Builder
 	out.Grow(len(text))
@@ -281,27 +265,24 @@ func lowerFull(text string) string {
 	return out.String()
 }
 
-// finalSigma reports whether the capital sigma at text[at:end] ends a word. A cased letter must come before the sigma and no cased
-// letter may follow it, with case-ignorable characters skipped in both directions.
+// finalSigma reports whether the capital sigma at text[at:end] appears at the end of a word.
 func finalSigma(text string, at, end int) bool {
 	before, _ := utf8.DecodeLastRuneInString(strings.TrimRightFunc(text[:at], caseIgnorable))
 	after, _ := utf8.DecodeRuneInString(strings.TrimLeftFunc(text[end:], caseIgnorable))
 	return cased(before) && !cased(after)
 }
 
-// cased reports whether r has the Unicode Cased property: an uppercase, lowercase or titlecase letter, or another character with case.
+// cased reports whether r has the Unicode Cased property.
 func cased(r rune) bool {
 	return unicode.In(r, unicode.Lu, unicode.Ll, unicode.Lt, unicode.Other_Lowercase, unicode.Other_Uppercase)
 }
 
-// caseIgnorable reports whether r has the Unicode Case_Ignorable property: a mark, a format character, a modifier letter or symbol, or
-// an apostrophe, colon or period inside a word.
+// caseIgnorable reports whether r has the Unicode Case_Ignorable property.
 func caseIgnorable(r rune) bool {
 	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk) || midWord(r)
 }
 
-// midWord reports whether r is an apostrophe, colon or period that Unicode lets sit inside a word: the word break classes MidLetter,
-// MidNumLet and Single_Quote.
+// midWord reports whether r is a MidLetter, MidNumLet, or Single_Quote word-break character.
 func midWord(r rune) bool {
 	switch r {
 	case '\'', '.', ':', 0xb7, 0x387, 0x55f, 0x5f4, 0x2018, 0x2019, 0x2024, 0x2027, 0xfe13, 0xfe52, 0xfe55, 0xff07, 0xff0e, 0xff1a:

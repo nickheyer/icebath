@@ -24,9 +24,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// TestPostKeepsCredentialsOnTheirOrigin checks that a call to Parallel sends the key, an extra header and a credential query parameter in
-// the base URL to the first URL and to a redirect on the same origin, and that a redirect to another scheme, host or port gets none of
-// them
+// TestPostKeepsCredentialsOnTheirOrigin verifies that redirects preserve API key, custom headers, and query credentials only on the same origin.
 func TestPostKeepsCredentialsOnTheirOrigin(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, o, true)
@@ -35,36 +33,35 @@ func TestPostKeepsCredentialsOnTheirOrigin(t *testing.T) {
 		o.route(c.to)
 		body, err := b.post(context.Background(), cfg, "header-secret", "/v1beta/search", map[string]any{"objective": "words"}, false)
 		if err != nil || string(body) != "{}" {
-			t.Fatalf("%s: the call answered %q: %v", c.name, body, err)
+			t.Fatalf("%s: post() = %q, err = %v", c.name, body, err)
 		}
 		hops := o.taken()
 		if len(hops) != 2 {
-			t.Fatalf("%s: the servers took %+v", c.name, hops)
+			t.Fatalf("%s: expected 2 hops, got %+v", c.name, hops)
 		}
 		first, next := hops[0], hops[1]
 		if first.path != "/gateway/v1beta/search" || first.header.Get("X-Api-Key") != "header-secret" ||
 			first.header.Get("X-Gateway-Token") != "extra-secret" || first.query.Get("key") != "query-secret" {
-			t.Fatalf("%s: the first request came in the form %+v", c.name, first)
+			t.Fatalf("%s: unexpected first request %+v", c.name, first)
 		}
 		to, err := url.Parse(c.to)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if next.path != "/next" || next.host != to.Host || next.secure != (to.Scheme == "https") || next.method != http.MethodGet {
-			t.Fatalf("%s: the redirect came in the form %+v", c.name, next)
+			t.Fatalf("%s: unexpected redirect request %+v", c.name, next)
 		}
 		sent := []string{next.header.Get("X-Api-Key"), next.header.Get("X-Gateway-Token"), next.query.Get("key")}
 		if c.kept && !slices.Equal(sent, []string{"header-secret", "extra-secret", "query-secret"}) {
-			t.Errorf("%s: a redirect on the same origin lost its credentials: %+v", c.name, next)
+			t.Errorf("%s: same-origin redirect lost credentials: %+v", c.name, next)
 		}
 		if !c.kept && (!slices.Equal(sent, []string{"", "", ""}) || next.query.Has("key") || next.referer != "") {
-			t.Errorf("%s: a redirect to another origin got a credential: %+v", c.name, next)
+			t.Errorf("%s: cross-origin redirect leaked credentials: %+v", c.name, next)
 		}
 	}
 }
 
-// TestSendChecksRedirectsOffTheOrigin checks one Parallel call with private addresses refused and the base URL on loopback. A redirect on
-// the base URL's origin is followed, and a redirect to another scheme, host or port on loopback never gets a request
+// TestSendChecksRedirectsOffTheOrigin verifies that send follows same-origin redirects and blocks cross-origin redirects to private addresses.
 func TestSendChecksRedirectsOffTheOrigin(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, o, false)
@@ -77,15 +74,14 @@ func TestSendChecksRedirectsOffTheOrigin(t *testing.T) {
 		_, blocked := errors.AsType[*web.BlockedError](err)
 		switch {
 		case c.kept && (err != nil || response.Status != http.StatusOK || len(hops) != 2):
-			t.Errorf("%s: a redirect on the first origin ended with %v after %+v", c.name, err, hops)
+			t.Errorf("%s: same-origin redirect got %v after %+v", c.name, err, hops)
 		case !c.kept && (!blocked || len(hops) != 1):
-			t.Errorf("%s: a redirect into a private network ended with %v after %+v", c.name, err, hops)
+			t.Errorf("%s: private redirect got %v after %+v", c.name, err, hops)
 		}
 	}
 }
 
-// TestSendStopsAtTheRedirectLimit checks that one Parallel call follows a redirect loop on the base URL's origin for 10 requests with the
-// key, then stops with an error that is not a BlockedError
+// TestSendStopsAtTheRedirectLimit verifies that redirect loops stop after 10 requests with a non-BlockedError.
 func TestSendStopsAtTheRedirectLimit(t *testing.T) {
 	o := serve(t)
 	cfg := settings(t, o, true)
@@ -94,21 +90,19 @@ func TestSendStopsAtTheRedirectLimit(t *testing.T) {
 	_, err := b.send(context.Background(), cfg, o.home+"/loop", []byte(`{"objective":"words"}`), headers("header-secret", nil, false, 0))
 	hops := o.taken()
 	if err == nil || len(hops) != 10 {
-		t.Fatalf("a redirect loop ended with %v after %d requests", err, len(hops))
+		t.Fatalf("redirect loop returned %v after %d requests", err, len(hops))
 	}
 	if _, ok := errors.AsType[*web.BlockedError](err); ok {
-		t.Fatalf("a redirect loop was refused as a blocked address: %v", err)
+		t.Fatalf("redirect loop returned BlockedError: %v", err)
 	}
 	for i, hop := range hops {
 		if hop.path != "/loop" || hop.header.Get("X-Api-Key") != "header-secret" {
-			t.Fatalf("request %d of the loop came in the form %+v", i, hop)
+			t.Fatalf("loop request %d unexpected: %+v", i, hop)
 		}
 	}
 }
 
-// settings returns the default profile with the Parallel settings and the web settings that web.Client reads. The base URL is the gateway
-// path on the home server with a credential query parameter, and the extra headers carry a credential. The private argument sets whether
-// the web checks allow private addresses
+// settings builds a test config with Parallel settings, credential headers/query params, and PrivateURLs toggled.
 func settings(t *testing.T, o *origins, private bool) *config.Config {
 	t.Helper()
 	t.Setenv("PARALLEL_BASE_URL", o.home+"/gateway?key=query-secret")
@@ -129,13 +123,13 @@ func settings(t *testing.T, o *origins, private bool) *config.Config {
 	return cfg
 }
 
-// redirect is one redirect target, and whether the first request's credentials may follow it
+// redirect describes a redirect target and whether credentials should be preserved.
 type redirect struct {
 	name, to string
 	kept     bool
 }
 
-// cases returns a redirect on the same origin and one redirect for each change of scheme, host and port
+// cases returns test redirects covering same-origin and scheme, host, and port changes.
 func (o *origins) cases() []redirect {
 	return []redirect{
 		{"same origin", o.home + "/next", true},
@@ -145,7 +139,7 @@ func (o *origins) cases() []redirect {
 	}
 }
 
-// hop is one request that a test server took
+// hop records one HTTP request received by a test server.
 type hop struct {
 	secure                      bool
 	method, host, path, referer string
@@ -153,9 +147,7 @@ type hop struct {
 	query                       url.Values
 }
 
-// origins serves one handler at four addresses on loopback. home is plain HTTP, secure is TLS on the same port, mapped is the home port
-// under its IPv4-mapped IPv6 host, and other is plain HTTP on a second port. A search call on the gateway path gets a 302 to the address
-// in to, with the query passed along, so the next request is a GET without a body. /loop redirects to itself
+// origins serves a single test handler over HTTP, HTTPS, IPv4-mapped IPv6, and a second port.
 type origins struct {
 	home, secure, mapped, other string
 
@@ -164,7 +156,7 @@ type origins struct {
 	hops []hop
 }
 
-// serve starts the test servers and trusts their TLS certificate through SSL_CERT_FILE, which every client in the profile reads
+// serve starts the loopback test servers and configures SSL_CERT_FILE to trust the TLS listener.
 func serve(t *testing.T) *origins {
 	t.Helper()
 	o := &origins{}
@@ -203,14 +195,14 @@ func serve(t *testing.T) *origins {
 	return o
 }
 
-// route sets where a search call redirects, and forgets the requests taken so far
+// route sets the redirect target for search calls and clears recorded hops.
 func (o *origins) route(to string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.to, o.hops = to, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns the hops recorded since the last route call.
 func (o *origins) taken() []hop {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -236,7 +228,7 @@ func (o *origins) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "{}")
 }
 
-// side is one half of a shared port: a listener for the connections that sniff passes to it
+// side is a net.Listener half fed connections by sniff.
 type side struct {
 	net.Listener
 	conns chan net.Conn
@@ -266,8 +258,7 @@ func (s *side) pass(conn net.Conn) {
 	}
 }
 
-// sniff passes each connection on the shared listener to the sealed side when its first byte starts a TLS handshake, and to the
-// cleartext side otherwise
+// sniff routes TLS ClientHello connections to sealed and plaintext connections to cleartext.
 func sniff(shared net.Listener, cleartext, sealed *side) {
 	for {
 		conn, err := shared.Accept()
@@ -292,7 +283,7 @@ func sniff(shared net.Listener, cleartext, sealed *side) {
 	}
 }
 
-// peeked is a connection that reads the byte that sniff looked at first, then the rest
+// peeked wraps a net.Conn with a buffered reader containing the peeked first byte.
 type peeked struct {
 	net.Conn
 	reader *bufio.Reader

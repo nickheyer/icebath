@@ -1,4 +1,4 @@
-// How a window shows text_to_speech: the words spoken beside its title, and the files it wrote under the service that spoke them
+// Package app provides UI views for the text_to_speech tool.
 package app
 
 import (
@@ -21,7 +21,7 @@ func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: ttstools.Name, Line: line, Result: result}}
 }
 
-// Words spoken on one line, or the voices searched for
+// line formats a single-line summary of the text or voice query.
 func line(call toolsapp.Call) string {
 	var args struct {
 		Text  string         `json:"text"`
@@ -44,7 +44,7 @@ func line(call toolsapp.Call) string {
 	return text
 }
 
-// Files written and the service that spoke them. A voice search as its count and names
+// result renders generated audio file paths or matching voice search results.
 func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Success  bool     `json:"success"`
@@ -73,7 +73,7 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		}
 		return shown
 	}
-	about := []string{"Spoken"}
+	about := []string{"Generated"}
 	if r.Provider != "" {
 		about[0] += " by " + r.Provider
 	}

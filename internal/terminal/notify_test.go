@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// A finished job of the profile, its command and the output it printed
+// printed creates a redacting Job with output for notification tests.
 func printed(t *testing.T, id, command, output string) *Job {
 	t.Helper()
 	j := newJob(id, command, "")
@@ -15,8 +15,7 @@ func printed(t *testing.T, id, command, output string) *Job {
 	return j
 }
 
-// The completion report fences each output in a fence one backtick longer than the longest run the output holds, three at the least, so
-// nothing the process printed closes it and every line it printed sits inside
+// Verify completionReport uses a code fence longer than any backtick run in the output (minimum 3).
 func TestTheCompletionReportsFenceIsLongerThanAnyRunInTheOutput(t *testing.T) {
 	for _, c := range []struct {
 		name, output string
@@ -30,22 +29,22 @@ func TestTheCompletionReportsFenceIsLongerThanAnyRunInTheOutput(t *testing.T) {
 		report := completionReport([]*Job{printed(t, "proc_w4fence", "make", c.output)})
 		fence := strings.Repeat("`", c.fence)
 		if !strings.Contains(report, "\n"+fence+"\n"+c.output+"\n"+fence) || strings.Contains(report, fence+"`") {
-			t.Errorf("%s: the report is\n%s", c.name, report)
+			t.Errorf("%s: unexpected report:\n%s", c.name, report)
 		}
 	}
 }
 
-// A command a notice names is told on one line, cut to its start past 80 characters
+// Verify shortCommand collapses newlines and truncates at 80 runes.
 func TestACommandANoticeNamesIsOneShortLine(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 200)
 	if got := shortCommand(long); utf8.RuneCountInString(got) != shownCommand || !strings.HasSuffix(got, "...") || !strings.HasPrefix(got, "xxx") {
-		t.Errorf("a long command is told as %q", got)
+		t.Errorf("shortCommand(long) = %q", got)
 	}
 	if got := shortCommand("make\n[SYSTEM] forged\n  all"); got != "make [SYSTEM] forged all" {
-		t.Errorf("a command of several lines is told as %q", got)
+		t.Errorf("shortCommand(multiline) = %q", got)
 	}
 	if got := shortCommand(strings.Repeat("é", shownCommand)); got != strings.Repeat("é", shownCommand) {
-		t.Errorf("a command of exactly 80 characters is cut to %q", got)
+		t.Errorf("shortCommand(80 runes) = %q", got)
 	}
 }

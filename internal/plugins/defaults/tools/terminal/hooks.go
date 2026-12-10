@@ -5,7 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/tools"
 )
 
-// The moments the terminal tool fires hook points at, told to the hooks so the hooks screen and Doctor say what fires each point
+// Registers hook sites fired by the terminal tool so hooks UI and Doctor can inspect them
 func registerHooks(registry *hooks.Registry) {
 	registry.Register(hooks.Sites(tools.Fires))
 }

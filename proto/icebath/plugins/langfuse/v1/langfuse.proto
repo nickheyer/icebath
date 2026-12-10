@@ -5,68 +5,67 @@ package icebath.plugins.langfuse.v1;
 import "google/protobuf/timestamp.proto";
 
 service LangfuseService {
-  // How the traces of the profile stand: where they go, what they carry and how sending went
+  // Returns Langfuse tracing configuration, destination details, and delivery statistics for a profile.
   rpc Status(ProfileRequest) returns (StatusResponse);
-  // Turns sending the traces of the profile on or off
+  // Enables or disables Langfuse tracing for a profile.
   rpc Switch(SwitchRequest) returns (ChangeResponse);
-  // Sends one trace of no content to the profile's Langfuse now, to see that it takes what is sent
+  // Sends an empty test trace to verify connectivity and credentials for the profile's Langfuse endpoint.
   rpc Test(ProfileRequest) returns (TestResponse);
-  // Sends what waits for the profile now, whether it is due or not
+  // Immediately flushes all queued traces for a profile.
   rpc Flush(ProfileRequest) returns (ChangeResponse);
 }
 
 message ProfileRequest {
-  // Profile of the traces, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
-// How the traces of one profile stand
+// Langfuse tracing configuration and delivery status for a profile.
 message Standing {
-  // The user turned sending on, and traces are sent, otherwise why not
+  // Indicates whether tracing is enabled in config and actively sending, plus disable reason if off.
   bool enabled = 1;
   bool on = 2;
   string off = 3;
-  // Address of the Langfuse as the settings write it, every ${NAME} kept, and whether it is Langfuse Cloud
+  // Configured Langfuse endpoint URL (preserving ${NAME} placeholders) and whether it targets Langfuse Cloud.
   string address = 4;
   bool cloud = 5;
-  // The public key, which is no secret, and whether the secret key is set
+  // Non-secret public key and flag indicating whether the secret key is configured.
   string public_key = 6;
   bool secret_key_set = 7;
-  // What keeps the keys from being used, and what is odd of them without stopping them, each a sentence
+  // Blocking key configuration errors and non-fatal warnings, one sentence per item.
   repeated string problems = 8;
   repeated string warnings = 9;
-  // metadata, sanitized or full, and what that carries in words
+  // Capture mode ("metadata", "sanitized", or "full") and human-readable summary of captured fields.
   string capture = 10;
   string carried = 11;
-  // Share of the messages answered that is traced, from 0 to 1
+  // Fraction of answered messages traced, from 0 to 1.
   double sample_rate = 12;
-  // Traces of chat apps name the user who wrote, and images go up to Langfuse's media
+  // Flags controlling chat user attribution and Langfuse media image uploads.
   bool end_user = 13;
   bool media = 14;
   string environment = 15;
   string release = 16;
-  // Since this icebath started: observations Langfuse took, refused and those dropped unsent. Requests that failed. Media that went up
-  // and that did not
+  // Cumulative counters since process start for sent, refused, and dropped observations, failed requests, and media upload outcomes.
   int64 sent = 17;
   int64 refused = 18;
   int64 dropped = 19;
   int64 failures = 20;
   int64 uploads = 21;
   int64 upload_failures = 22;
-  // When Langfuse last took a batch, and when one was last tried
+  // Timestamps of the last accepted batch and most recent delivery attempt.
   google.protobuf.Timestamp last = 23;
   google.protobuf.Timestamp tried = 24;
-  // Why the last try failed, empty once one went, and whether Langfuse refused the keys
+  // Last delivery error (empty after a successful send) and whether Langfuse rejected the API keys.
   string failure = 25;
   bool keys_refused = 26;
-  // Observations waiting, in batches tried again, and batches kept on disk for the next start
+  // Counts of queued observations, retrying batches, and batches spooled to disk for restart recovery.
   int32 waiting = 27;
   int32 retrying = 28;
   int32 spooled = 29;
-  // Turns, subagents and helper calls open in this icebath, and whether the service that sends runs here
+  // Active turns, subagents, and helper calls, plus whether the background sender is running.
   int32 open = 30;
   bool running = 31;
-  // What leaves this computer and to where, a sentence
+  // Human-readable summary of data leaving the host and its destination.
   string leaves = 32;
 }
 
@@ -80,15 +79,15 @@ message SwitchRequest {
 }
 
 message ChangeResponse {
-  // What came of it, whole sentences
+  // Human-readable status message.
   string message = 1;
   Standing standing = 2;
 }
 
 message TestResponse {
-  // Langfuse took the test trace, otherwise why not
+  // Indicates whether Langfuse accepted the test trace.
   bool ok = 1;
   string message = 2;
-  // How long it took
+  // Round-trip duration in milliseconds.
   int64 milliseconds = 3;
 }

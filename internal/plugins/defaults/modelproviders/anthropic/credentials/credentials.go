@@ -17,10 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How long before its expiry a sign-in of icebath's own is renewed
+// early is the lead time before token expiry when icebath refreshes its own OAuth token.
 const early = 5 * time.Minute
 
-// Program a borrowed sign-in comes from, as its source reads and as an account that uses it names it
+// claudeCode is the source identifier for borrowed Claude Code credentials.
 const claudeCode = "Claude Code"
 
 type source struct{}
@@ -29,14 +29,12 @@ func Register(registry *credentials.Registry) {
 	registry.Register(source{})
 }
 
-// Environment of the credential functions for the account
+// Env constructs a PoolEnv from an account.
 func Env(account credentials.Account) PoolEnv {
 	return PoolEnv{Account: account.Fields, Provider: account.Provider.Settings, Ignores: account.Ignores}
 }
 
-// Credential of an account: its own sign-in, a setup token, an API key, the key in the variable it reads, or the sign-in of Claude Code on
-// this computer for an account that uses that. Outside the accounts: a token or key in the variables Claude Code reads, otherwise the
-// sign-in of Claude Code on this computer
+// Credential resolves an account's credential from saved OAuth tokens, API keys, environment variables, or Claude Code.
 func (source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != anthropicconfig.Name {
 		return credentials.Credential{}, false
@@ -64,8 +62,7 @@ func (source) Credential(account credentials.Account) (credentials.Credential, b
 	return borrowedSignIn(Env(account))
 }
 
-// Credential outside the accounts: the token or key in the variables Claude Code reads, Claude Code's renewable sign-in over a static token
-// it holds too, otherwise the sign-in of Claude Code on this computer
+// outside resolves a credential without a named account from environment variables or Claude Code.
 func outside(account credentials.Account) (credentials.Credential, bool) {
 	env := Env(account)
 	token := ResolveAnthropicToken(env)
@@ -80,8 +77,7 @@ func outside(account credentials.Account) (credentials.Credential, bool) {
 	return claudeCodeCredential(env, token), true
 }
 
-// Credential of a key kept in an account or read from a variable: a sign-in or setup token, which nothing renews, is its own principal, and
-// an API key names none
+// keyed sets the auth kind and identity fingerprint for a stored API key or static token.
 func keyed(found credentials.Credential) credentials.Credential {
 	found.Auth = auth(found.APIKey)
 	if found.Auth == provider.AuthOAuth {
@@ -90,7 +86,7 @@ func keyed(found credentials.Credential) credentials.Credential {
 	return found
 }
 
-// The sign-in of Claude Code on this computer as it keeps it, one run out included while it can be renewed
+// borrowedSignIn resolves a credential from local Claude Code credentials.
 func borrowedSignIn(env PoolEnv) (credentials.Credential, bool) {
 	token := resolveClaudeCodeTokenFromCredentials(env, nil)
 	if token == "" {
@@ -99,8 +95,7 @@ func borrowedSignIn(env PoolEnv) (credentials.Credential, bool) {
 	return claudeCodeCredential(env, token), true
 }
 
-// Credential of a token of the sign-in of Claude Code, with when that sign-in runs out and who it is of: the account its record or Claude
-// Code's state file names, which stays through every renewal, otherwise its refresh token, otherwise the token itself
+// claudeCodeCredential builds a Credential from Claude Code credentials, resolving expiry and account identity.
 func claudeCodeCredential(env PoolEnv, token string) credentials.Credential {
 	credential := credentials.Credential{APIKey: token, Auth: auth(token), Origin: credentials.External, Source: claudeCode}
 	creds := ReadClaudeCodeCredentials(env)
@@ -112,11 +107,10 @@ func claudeCodeCredential(env PoolEnv, token string) credentials.Credential {
 	return credential
 }
 
-// What Claude Code's state file names the account of its sign-in by, by the path of the file, read again once the file changes
+// Cached Claude Code account identifiers keyed by .claude.json path.
 var claudeAccounts credentials.Files[string]
 
-// Account of the sign-in of Claude Code as Claude Code's state file names it: its email, otherwise its id. The file is .claude.json in the
-// folder CLAUDE_CONFIG_DIR names, otherwise in the home folder. Empty when the file names none
+// claudeCodeAccount reads the email or UUID from Claude Code's .claude.json file.
 func claudeCodeAccount(env PoolEnv) string {
 	var path string
 	if dir := env.getenv(claudeConfigEnv); dir != "" {
@@ -146,7 +140,7 @@ func claudeCodeAccount(env PoolEnv) string {
 	})
 }
 
-// How a token signs in: a sign-in or setup token, otherwise an API key
+// auth classifies token as OAuth or API key.
 func auth(token string) provider.AuthKind {
 	if IsAnthropicOAuthToken(token) {
 		return provider.AuthOAuth
@@ -154,9 +148,7 @@ func auth(token string) provider.AuthKind {
 	return provider.AuthAPIKey
 }
 
-// Why an account that uses the sign-in of Claude Code has no credential, or the credential outside the accounts lacks it: the setting that
-// turns it off, the provider leaving it out, no sign-in where Claude Code keeps it, or one that ran out and could not be renewed. Nothing to
-// say outside the accounts while Claude Code was never signed in here, or is left out on purpose
+// Why explains why a Claude Code-backed account is missing a usable credential.
 func (source) Why(account credentials.Account) (string, bool) {
 	if account.Spec() != anthropicconfig.Name || account.Name != "" && account.Program() != claudeCode {
 		return "", false
@@ -168,17 +160,16 @@ func (source) Why(account credentials.Account) (string, bool) {
 	case account.Name == "" && account.Ignores(claudeCode):
 		return "", false
 	case account.Ignores(claudeCode):
-		return "It uses the sign-in of Claude Code, which " + label + " leaves out until you turn it on again.", true
+		return "This account uses Claude Code credentials, which are currently disabled for " + label + ".", true
 	case ReadClaudeCodeCredentials(env) != nil:
-		return "The sign-in of Claude Code in " + path + " ran out and could not be renewed. Sign in again with `claude`, then try again.", true
+		return "Claude Code credentials at " + path + " expired and could not be refreshed. Run `claude` to sign in again.", true
 	case account.Name == "":
 		return "", false
 	}
-	return "It uses the sign-in of Claude Code, and none was found in " + path + ". Sign in with `claude`, then try again.", true
+	return "No Claude Code credentials found at " + path + ". Run `claude` to sign in, then try again.", true
 }
 
-// Whether the account's own sign-in expires within five minutes and keeps the refresh token that renews it, or the credential it takes is the
-// sign-in of Claude Code, run out with the refresh token that renews it
+// Due reports whether the account's OAuth token needs renewal.
 func (s source) Due(account credentials.Account) bool {
 	if account.Spec() != anthropicconfig.Name {
 		return false
@@ -192,19 +183,18 @@ func (s source) Due(account credentials.Account) bool {
 	return time.Now().Add(early).UnixMilli() >= int64(account.Fields.GetInt(anthropicconfig.TokenExpires))
 }
 
-// Whether the credential the account takes is the sign-in of Claude Code, rather than a key or token of a variable
+// borrows reports whether the account resolves to an external Claude Code credential.
 func (s source) borrows(account credentials.Account) bool {
 	credential, ok := s.Credential(account)
 	return ok && credential.Origin == credentials.External
 }
 
-// Whether the account holds its own sign-in, whose refresh token renews it once, so a copy in another profile can't share it
+// Rotates reports whether the account stores a single-use refresh token that cannot be shared across profiles.
 func (source) Rotates(account credentials.Account) bool {
 	return account.Spec() == anthropicconfig.Name && account.Name != "" && account.Fields.GetString(anthropicconfig.RefreshToken) != ""
 }
 
-// Renews the account's own sign-in with its refresh token, or the borrowed Claude Code sign-in it or the credential outside the accounts
-// uses, writing that one back where Claude Code keeps it. An account with neither has nothing to renew
+// Renew refreshes the account's own OAuth token or the borrowed Claude Code credential.
 func (s source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != anthropicconfig.Name {
 		return false, nil
@@ -213,7 +203,7 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 	env.Ctx = ctx
 	refresh := account.Fields.GetString(anthropicconfig.RefreshToken)
 	if account.Name == "" || account.Program() == claudeCode {
-		// A key or token of a variable is never renewed, and the sign-in of Claude Code is spent only when it is what the account takes
+		// Never refresh static env tokens, and only refresh Claude Code credentials when actively borrowed.
 		if !s.borrows(account) {
 			return false, nil
 		}
@@ -225,12 +215,12 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 		if _, err := refreshClaudeCodeOAuthToken(env, creds); err != nil {
 			var failure *credentials.AuthError
 			if errors.As(err, &failure) {
-				failure.Message = "The Claude Code sign-in could not be renewed. Sign in to Claude Code again, or add an account of your own to " +
-					account.Provider.Label() + " in /providers."
+				failure.Message = "Could not refresh Claude Code credentials. Sign in to Claude Code again, or add an Anthropic account in /providers for " +
+					account.Provider.Label() + "."
 				return true, failure
 			}
-			return true, credentials.Failed(anthropicconfig.Name, "refresh_failed", "The Claude Code sign-in could not be renewed. Sign in to Claude Code again, "+
-				"or add an account of your own to "+account.Provider.Label()+" in /providers.", false, err)
+			return true, credentials.Failed(anthropicconfig.Name, "refresh_failed", "Could not refresh Claude Code credentials. Sign in to Claude Code again, "+
+				"or add an Anthropic account in /providers for "+account.Provider.Label()+".", false, err)
 		}
 		return true, nil
 	}
@@ -240,8 +230,8 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 	state, err := RefreshAnthropicOAuthPure(env, refresh, true)
 	if err != nil {
 		if IsTerminalAnthropicRefreshError(err) {
-			return true, credentials.Failed(anthropicconfig.Name, "invalid_grant", "The Claude sign-in of this account no longer works, so it leaves "+
-				"the rotation. "+credentials.Relogin(account.Provider.Label()), true, err)
+			return true, credentials.Failed(anthropicconfig.Name, "invalid_grant", "This Claude sign-in is no longer valid and has been removed from rotation. "+
+				credentials.Relogin(account.Provider.Label()), true, err)
 		}
 		return true, err
 	}
@@ -250,5 +240,5 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 		anthropicconfig.TokenExpires: int64(expires)})
 }
 
-// Error of a sign-in that ended without a token
-var errNoToken = errors.New("The sign-in did not finish, so no account was added. Start the sign-in again.")
+// errNoToken indicates an incomplete sign-in flow.
+var errNoToken = errors.New("Sign-in did not complete, so no account was added. Try again.")

@@ -8,38 +8,33 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// What a fork of a session is to do
+// ForkSpec configures a background session fork started via Host.ForkSession.
 type ForkSpec struct {
-	// What the fork's agent is to do, 8192 characters at most
+	// Prompt specifies the fork's task (max 8192 characters).
 	Prompt string
-	// Tools it may call, of those the extension registered and those the user grants it under Background run tools. Any other call is denied
+	// Tools restricts callable tools to extension tools and allowed background tools.
 	Tools []string
-	// Rounds of model calls, 8 when zero, from 1 to 16
+	// MaxIterations limits model call rounds (default 8, range 1-16).
 	MaxIterations int
-	// Input tokens it may send in all, at most the bound the user sets for background reviews, which applies when zero
+	// InputBudget limits total input tokens, or zero to use the profile's background review budget.
 	InputBudget int64
-	// Helper task of the extension whose model runs the fork, the session's own model when empty
+	// Task specifies a helper task model, or empty to use the session model.
 	Task string
-	// Longest it may run, no limit when zero and 30 minutes at most
+	// Timeout limits run duration (default unlimited, max 30m).
 	Timeout time.Duration
-	// Hears each call the fork makes of a tool it may call, in order as the calls start: the tool and its arguments as JSON with secrets
-	// masked. It is let go of once ForkStatus, AwaitFork or CancelFork gives the fork as ended. nil hears none
+	// OnTool receives ordered tool call notifications with secrets masked until the fork ends.
 	OnTool func(ctx context.Context, tool, arguments string)
 }
 
-// A fork of a session the extension started, as it stands
+// Forked describes the state and result of a session fork.
 type Forked struct {
-	// Its id, which ForkStatus, AwaitFork and CancelFork take
-	ID string
-	// One of the Fork outcomes, ForkRefused or ForkError with a colon and the reason after it
+	ID      string
 	Outcome string
-	// Its final text, empty until it ended with one
-	Result string
-	// Tools it called, of those it may call, in order
+	Result  string
 	Actions []string
 }
 
-// How a fork stands: waiting for its session to go quiet, running, then how it ended
+// Session fork states and terminal outcomes.
 const (
 	ForkDeferred   = "deferred"
 	ForkRunning    = "running"
@@ -52,7 +47,7 @@ const (
 	ForkRefused    = "refused"
 )
 
-// Whether the fork ended
+// Done reports whether the fork has reached a terminal state.
 func (f Forked) Done() bool {
 	return f.Outcome != ForkDeferred && f.Outcome != ForkRunning
 }
@@ -78,7 +73,7 @@ func (h *host) ForkSession(ctx context.Context, sessionID string, spec ForkSpec)
 	var out protocolv1.Fork
 	err := h.request(ctx, request, &out)
 	f := forked(&out)
-	// The fork may call a tool before its start is answered: the notices kept meanwhile are heard first, in order, then the hearer is kept
+	// Drain any tool notifications that arrived before the SessionFork RPC returned.
 	for {
 		p.mu.Lock()
 		var early []*protocolv1.ForkTool
@@ -130,7 +125,6 @@ func (h *host) CancelFork(ctx context.Context, id string) (Forked, error) {
 	return h.peer.settled(id, &out, h.request(ctx, &protocolv1.ForkCancel{Id: id}, &out))
 }
 
-// The fork as icebath answered it, what hears its calls let go of once it ended or icebath knows no fork of the id
 func (p *peer) settled(id string, out *protocolv1.Fork, err error) (Forked, error) {
 	if err != nil {
 		if Unknown(err) {
@@ -151,8 +145,6 @@ func (p *peer) forget(id string) {
 	delete(p.forks, id)
 }
 
-// Hands icebath's notice of a fork's call of a tool to what the fork was started with, nothing when it was started with nothing. A notice of
-// a fork not known while a fork that hears its calls is being started is kept for that start, which may be its own
 func (p *peer) forkTool(ctx context.Context, notice *protocolv1.ForkTool) {
 	p.mu.Lock()
 	heard := p.forks[notice.GetFork()]

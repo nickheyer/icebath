@@ -20,39 +20,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Surfaces someone watches as the turn runs, where a looping tool is only warned about unless the user stops it too
+// attended lists interactive surfaces where loop warnings suffice unless LoopHardStop is enabled.
 var attended = map[string]bool{"cli": true, "tui": true, "desktop": true, "acp": true, "subagent": true, "api_server": true}
 
 const (
-	// Identical calls in a row that earn the model a notice
+	// identicalThreshold is the number of consecutive identical calls that triggers a loop notice.
 	identicalThreshold = 3
-	// Longest repeating cycle of calls looked for, and how many calls are kept to look in
+	// cyclePeriod and cycleHistory bound repeating call-cycle detection.
 	cyclePeriod  = 4
 	cycleHistory = 64
-	// Smallest repeated result worth replacing by a note pointing at the first, and how much of the arguments the note quotes. The note
-	// replaces a large result to save the model's context. The quoted arguments only identify the call, a longer quote ends in "...", and
-	// the full arguments are in the model's own call, which the note gives by its id
+	// Minimum result length for replacing repeated identical outputs with a reference note, and argument preview limit.
 	referenceMinChars    = 512
 	referencePreviewRune = 120
 )
 
-// Values of an action argument that only read state: a call repeated with one of them that succeeds with a changing result observes,
-// such as a listing or a status, and replays no side effect
+// readOnlyActions lists action parameter values that only read state and do not replay side effects.
 var readOnlyActions = map[string]bool{"list": true, "status": true, "get": true, "show": true, "read": true, "view": true, "search": true,
 	"poll": true, "wait": true, "log": true, "logs": true, "info": true, "describe": true}
 
-// Keys of a result whose values a call that changes something refreshes each time it runs, such as the id, link or time of what it made,
-// and the endings that mark such keys. Everything else of the result must match for a repeated call to count as a replay of the first
+// Dynamic result keys and suffixes excluded when comparing successful calls for replay detection.
 var (
 	identifierKeys = map[string]bool{"id": true, "ids": true, "uuid": true, "guid": true, "url": true, "uri": true, "href": true, "link": true,
 		"etag": true, "timestamp": true, "created": true, "updated": true}
 	identifierSuffixes = []string{"_id", "_ids", "_url", "_uri", "_at", "_ts", "Id", "Ids", "Url", "At"}
 )
 
-// What the guardrails make of one call
+// verdict represents a guardrail decision (allow, warn, steer, block, or halt).
 type verdict struct {
-	// allow, warn, steer, block or halt. A steer refuses the call while the turn goes on, a block refuses it and the turn stops after its
-	// batch, a halt stops the turn after the batch of a call that ran
+	// allow/warn run the call, steer refuses the call without stopping the turn, and block/halt stop the turn after the batch.
 	action  string
 	code    string
 	message string
@@ -61,15 +56,15 @@ type verdict struct {
 	hash    string
 }
 
-// Whether the call runs
+// allows reports whether the call should execute.
 func (v verdict) allows() bool { return v.action == "allow" || v.action == "warn" }
 
-// Whether the turn stops once the call's batch is done
+// halts reports whether the turn should stop after the current batch finishes.
 func (v verdict) halts() bool { return v.action == "block" || v.action == "halt" }
 
-// What every steer tells the model to do in place of the call it refused
+// changeCourse is appended to steer messages to direct the model to try a different approach.
 const changeCourse = "Repeating it will not change the outcome. Change your approach (different arguments or a different tool) or answer the " +
-	"user with what you already have."
+	"user using what you already have."
 
 var verdictMessages = map[string]string{
 	"repeated_exact_failure_steer": "Not run again: this is attempt {count} of the exact same {tool_name} call with identical arguments, and every " +
@@ -100,7 +95,7 @@ const identicalCycleNotice = "[icebath note: the last {count} rounds repeated th
 const identicalSuccessNotice = "[icebath note: this is the {ordinal} consecutive call to {tool_name} with identical arguments, and each one " +
 	"succeeded. The action is already done, so repeating it unchanged only duplicates its effect. Move on to the next step or report back.]"
 
-// Fills the {name} places of a template in one pass, so a value that holds braces of its own is never filled in turn
+// fill substitutes {key} placeholders in template in a single pass.
 func fill(template string, fields map[string]string) string {
 	pairs := make([]string, 0, 2*len(fields))
 	for name, value := range fields {
@@ -109,7 +104,7 @@ func fill(template string, fields map[string]string) string {
 	return strings.NewReplacer(pairs...).Replace(template)
 }
 
-// Identity of a call: its tool and a hash of its arguments
+// signature uniquely identifies a tool call by tool name and canonical argument hash.
 type signature struct {
 	tool, args string
 }
@@ -125,7 +120,7 @@ type observed struct {
 	repeatable bool
 }
 
-// Limits of the guardrails, from the profile's settings and the surface the session is on
+// limits holds loop-detection and per-turn guardrail thresholds for a session surface.
 type limits struct {
 	warnings, hardStop                    bool
 	exactWarn, sameWarn, noProgressWarn   int
@@ -148,29 +143,27 @@ func guardLimits(settings *config.Config, platform string) limits {
 		subagents:       settings.GetInt(agentconfig.LoopMaxSubagents),
 		stalls:          settings.GetBool(agentconfig.StallGuards),
 	}
-	// Nobody watches a chat app or a scheduled run, so a tool failing over and over there stops the reply unless that is turned off
+	// Enable hard stops on unattended surfaces (chat apps, cron) unless disabled in settings.
 	if p := strings.ToLower(strings.TrimSpace(platform)); p != "" && !attended[p] && settings.GetBool(agentconfig.LoopUnattendedHardStop) {
 		l.hardStop = true
 	}
 	return l
 }
 
-// What the guardrails keep of one turn's calls: failures, results that did not change, replays of calls that succeeded, streaks and cycles
-// of identical calls, the files results were saved to, and the per turn caps. A repeated identical call never ends the turn: it is
-// refused, the count rising, and the turn's step limit is the backstop
+// guardrails tracks per-turn tool failures, no-progress loops, replay streaks, cycles, and call caps.
 type guardrails struct {
 	limits
-	// Calls of a batch run at once tell it what they did one at a time
+	// Protects concurrent updates from parallel tool calls in the same batch.
 	mu   sync.Mutex
 	defs map[string]tools.Def
-	// Failures of each call, and the calls a change landed after since they last failed, whose next failure counts from one
+	// Consecutive exact-argument failures and flags indicating a mutation occurred since the last failure.
 	exact      map[signature]int
 	progressed map[signature]bool
-	// Distinct failing calls of each tool this turn, so identical repeats count once
+	// Distinct failing call signatures per tool in the current turn.
 	failing map[string]map[signature]bool
 	stuck   map[signature]noProgress
 	halt    *verdict
-	// The call made over and over in a row whose runs all succeeded with the same result but for its identifiers, and how many times
+	// Consecutive successful identical calls (ignoring dynamic IDs) for replay detection.
 	succeeded      *signature
 	succeededHash  string
 	succeededCount int
@@ -179,9 +172,9 @@ type guardrails struct {
 	streakCount    int
 	streakFirst    string
 	history        []observed
-	// Files the results of calls were saved to, by call id, which the note in place of a later identical result points at
+	// Disk spill paths by tool call ID, used in duplicate-output reference notes.
 	saved map[string]string
-	// Web searches made and subagents started this turn
+	// Per-turn web search and subagent counters.
 	searched, spawned int
 }
 
@@ -190,7 +183,7 @@ func newGuardrails(l limits, defs map[string]tools.Def) *guardrails {
 		stuck: map[signature]noProgress{}, saved: map[string]string{}}
 }
 
-// The verdict of the code for the call, a block or a halt kept as the one the turn stops for when it is the first
+// decide builds a verdict and records the first halting verdict on g.
 func (g *guardrails) decide(action, code, tool string, count int, sig signature, extra map[string]string) verdict {
 	fields := map[string]string{"tool_name": tool, "count": strconv.Itoa(count)}
 	for key, value := range extra {
@@ -207,8 +200,7 @@ func (g *guardrails) idempotent(tool string) bool {
 	return g.defs[tool].Effect == tools.ReadOnly
 }
 
-// Whether a call that succeeded with the same arguments and result again replays a side effect: a tool that may change something, whose
-// failures are no part of its normal output, that is not polled and drives no live screen, called with no action that only reads
+// tracksReplay reports whether repeated identical successes of tool indicate an unintended side-effect replay.
 func (g *guardrails) tracksReplay(tool string, args map[string]any) bool {
 	def := g.defs[tool]
 	if def.Effect == tools.ReadOnly || def.Fallible || def.Polls || def.Live {
@@ -218,12 +210,12 @@ func (g *guardrails) tracksReplay(tool string, args map[string]any) bool {
 	return !readOnlyActions[strings.ToLower(strings.TrimSpace(action))]
 }
 
-// Whether the call replays one that succeeded in a row as many times as no progress may run; g.mu held
+// replayed reports whether sig has exceeded the consecutive identical success threshold; g.mu must be held.
 func (g *guardrails) replayed(tool string, args map[string]any, sig signature) bool {
 	return g.succeeded != nil && *g.succeeded == sig && g.tracksReplay(tool, args) && g.succeededCount >= g.noProgressBlock
 }
 
-// Failures of the call that count against it, none once a change landed since it last failed; g.mu held
+// failures returns consecutive failure count for sig, resetting to 0 after a mutating call succeeds; g.mu must be held.
 func (g *guardrails) failures(sig signature) int {
 	if g.progressed[sig] {
 		return 0
@@ -231,14 +223,13 @@ func (g *guardrails) failures(sig signature) int {
 	return g.exact[sig]
 }
 
-// The record of a read whose result did not change, and whether it repeated as many times as no progress may run; g.mu held
+// unchanged returns the no-progress record for sig and whether it reached the block threshold; g.mu must be held.
 func (g *guardrails) unchanged(tool string, sig signature) (noProgress, bool) {
 	record, ok := g.stuck[sig]
 	return record, ok && g.idempotent(tool) && record.count >= g.noProgressBlock
 }
 
-// The cap of the turn a call of the tool counts against, as the tool counts its calls: the code of its refusal, how many the call counts,
-// the cap, zero for none, and the count so far. A nil count for a call that counts against no cap; g.mu held
+// capOf returns the error code, call weight, turn limit, and counter pointer for capped tools, or nil counter; g.mu must be held.
 func (g *guardrails) capOf(tool string, args map[string]any) (string, int, int, *int) {
 	counted := g.defs[tool].Counted
 	if counted == nil {
@@ -254,9 +245,7 @@ func (g *guardrails) capOf(tool string, args map[string]any) (string, int, int, 
 	return "", 0, 0, nil
 }
 
-// Whether a call may run, given what this turn's calls did so far: a replay of a call that succeeded, a call that failed the same way as
-// often as it may and a read that returned the same result as often as it may are refused as steers on every surface, each counting the
-// refused call, and a call past a cap of the turn is blocked. Every other call is counted against its cap
+// before evaluates pre-execution loop guards and per-turn caps, incrementing caps when allowed.
 func (g *guardrails) before(tool string, args map[string]any) verdict {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -284,15 +273,14 @@ func (g *guardrails) before(tool string, args map[string]any) verdict {
 	return verdict{action: "allow", code: "allow", tool: tool, hash: sig.args}
 }
 
-// The checks a call of the tool runs inside the tools host after the pre_tool_call hooks, on the arguments they left: the compression marker
-// check, then the guardrails. steered, when set, tells whether a refusal of the guardrails was a steer, which fails nothing
+// screen builds the tools-host check for compression markers and pre-execution guardrails, recording steers if steered is non-nil.
 func (g *guardrails) screen(def tools.Def, name string, steered *bool) func(args map[string]any) *tools.Screened {
 	return func(args map[string]any) *tools.Screened {
 		if paths := prunedArguments(def, args); len(paths) > 0 {
 			blocked, _ := json.Marshal(map[string]any{"error": prunedArgumentsError, "message": prunedArgumentsMessage, "argument_paths": paths})
 			return &tools.Screened{Result: string(blocked), Type: prunedArgumentsError, Message: prunedArgumentsMessage}
 		}
-		// A steer fails nothing and the turn goes on, a block stops the turn once the batch is done
+		// Steers refuse the call without failing the turn, while blocks stop the turn after the batch completes.
 		if v := g.before(name, args); !v.allows() {
 			if steered != nil {
 				*steered = !v.halts()
@@ -303,7 +291,7 @@ func (g *guardrails) screen(def tools.Def, name string, steered *bool) func(args
 	}
 }
 
-// Whether before would refuse the call were it made now, nothing counted
+// refuses reports whether before would currently reject the call without mutating counters.
 func (g *guardrails) refuses(tool string, args map[string]any) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -315,19 +303,18 @@ func (g *guardrails) refuses(tool string, args map[string]any) bool {
 	return counter != nil && n > 0 && limit > 0 && *counter >= limit
 }
 
-// Takes in how a call went, giving the warning or the stop it earns; g.mu held
+// after updates failure, replay, and no-progress state from a completed call and returns any warning or halt; g.mu must be held.
 func (g *guardrails) after(tool string, args map[string]any, result string, failed bool) verdict {
 	sig := signatureOf(tool, args)
 	def := g.defs[tool]
 	if failed {
 		g.succeeded, g.succeededCount = nil, 0
-		// A failure after a change landed is a new attempt, not a replay
+		// Reset exact-failure count if a mutating tool succeeded since the last failure.
 		if g.progressed[sig] {
 			delete(g.progressed, sig)
 			delete(g.exact, sig)
 		}
-		// A throttled call retried later is right, so it earns no warning, though it counts toward the refusal of an endpoint that keeps
-		// throttling the same call
+		// Skip loop warnings for rate-limited errors since retrying is expected, though exact counts still track repeats.
 		throttled := rateLimited(result)
 		count := g.exact[sig] + 1
 		g.exact[sig] = count
@@ -351,8 +338,7 @@ func (g *guardrails) after(tool string, args map[string]any, result string, fail
 	}
 	delete(g.exact, sig)
 	delete(g.failing, tool)
-	// A change that landed is progress for every call still counted as failing, and the state the reads saw may have moved, so a read
-	// refused as unchanged runs again
+	// A successful mutation invalidates prior failure and unchanged-read state.
 	if def.Effect == tools.Mutates || tools.Wrote(tool, result) {
 		for s := range g.exact {
 			g.progressed[s] = true
@@ -386,9 +372,7 @@ func (g *guardrails) after(tool string, args map[string]any, result string, fail
 	return verdict{action: "allow", code: "allow", tool: tool, count: repeat, hash: sig.args}
 }
 
-// Tracks calls identical to the one before, cycles of them and replays of calls that succeeded: the notice the model is given after the
-// result, the steer that takes its place once a streak or cycle runs on, and the note that takes the place of a long result identical to
-// the first of the streak. A result with images forms no streak. It never refuses a call; g.mu held
+// observe tracks identical call streaks, cycles, and replays, returning any appended notice and duplicate-output reference; g.mu must be held.
 func (g *guardrails) observe(tool string, args map[string]any, result, id string, failed, media bool) (notice, reference string) {
 	sig := signatureOf(tool, args)
 	def := g.defs[tool]
@@ -408,8 +392,7 @@ func (g *guardrails) observe(tool string, args map[string]any, result, id string
 	var steer *verdict
 	if !def.Polls && count >= identicalThreshold {
 		notice = fill(identicalCallNotice, map[string]string{"ordinal": strs.Ordinal(count), "tool_name": tool})
-		// The streak steers at the threshold of no progress whatever the tool, the call still run, since an unchanged result may be a
-		// wait that is right
+		// At the block threshold, emit a steer note for any repeated identical call without blocking execution.
 		if count >= g.noProgressBlock {
 			v := g.decide("steer", "identical_call_streak_steer", tool, count, sig, map[string]string{"ordinal": strs.Ordinal(count)})
 			steer = &v
@@ -432,7 +415,7 @@ func (g *guardrails) observe(tool string, args map[string]any, result, id string
 			}
 		}
 	}
-	// A call that succeeded again with the same result but for its identifiers replayed its side effect, which the next one is refused for
+	// Warn when an identical mutating call repeats with only identifier fields changing.
 	succeeded := 0
 	if g.succeeded != nil && *g.succeeded == sig {
 		succeeded = g.succeededCount
@@ -447,15 +430,14 @@ func (g *guardrails) observe(tool string, args map[string]any, result, id string
 		}
 		reference = tools.Repeated(tool, g.streakFirst, preview, g.saved[g.streakFirst])
 	}
-	// The steer of a streak or cycle stands in place of the notice it follows on from
+	// Escalated steer notes supersede lower-severity notices.
 	if steer != nil {
 		notice = loopNote(*steer)
 	}
 	return notice, reference
 }
 
-// Period and laps of a cycle of identical calls ending with the last one, false when there is none. A cycle of polled calls alone is none;
-// g.mu held
+// cycle detects repeating call-and-result sequences of length 2..cyclePeriod; g.mu must be held.
 func (g *guardrails) cycle() (int, int, bool) {
 	h := g.history
 	n := len(h)
@@ -491,9 +473,7 @@ func (g *guardrails) cycle() (int, int, bool) {
 	return 0, 0, false
 }
 
-// What the guardrails make of the whole result of a call that ran, before any of it is saved aside: the note that takes its place when it
-// is identical to the first result of a streak, empty to keep it, and what follows the result: the warning or stop the call earned and the
-// notice or steer of a streak, a cycle or a replay. media for a result that hands the model images, which forms no streak
+// fold applies post-execution loop guards and stall detection to a completed tool result before spill/truncation.
 func (g *guardrails) fold(tool string, args map[string]any, result, id string, failed, media bool) (reference, after string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -511,8 +491,7 @@ func (g *guardrails) fold(tool string, args map[string]any, result, id string, f
 	return reference, after
 }
 
-// Keeps the file the session's copy of the call's result points at, when it was saved aside, for the note in place of a later identical
-// result to point at
+// kept records the spill file path for call id so repeated identical results can reference it.
 func (g *guardrails) kept(id, result string) {
 	if id == "" {
 		return
@@ -524,8 +503,7 @@ func (g *guardrails) kept(id, result string) {
 	}
 }
 
-// Result handed the model in place of a call the guardrails refused. A steer refused it with nothing failed, so it is marked a refusal no
-// failure count takes in, and says why in the words of its note
+// blockedResult serializes a guardrail block or steer payload as JSON for the model.
 func blockedResult(v verdict) string {
 	body := map[string]any{"error": v.message, "guardrail": map[string]any{"action": v.action, "code": v.code, "message": v.message,
 		"tool_name": v.tool, "count": v.count, "signature": map[string]any{"tool_name": v.tool, "args_hash": v.hash}}}
@@ -535,7 +513,7 @@ func blockedResult(v verdict) string {
 	return tools.JSON(body)
 }
 
-// The line a warning, steer or stop adds to a result
+// loopNote formats a bracketed warning, steer, or hard-stop note for tool output.
 func loopNote(v verdict) string {
 	label := "Tool loop warning"
 	switch v.action {
@@ -547,23 +525,23 @@ func loopNote(v verdict) string {
 	return fmt.Sprintf("[%s: %s; count=%d; %s]", label, v.code, v.count, v.message)
 }
 
-// What the user is told of a loop that stopped the reply
+// haltNotice formats the user-facing notification when a loop guardrail stops a turn.
 func haltNotice(v verdict, title string) string {
 	why := "kept failing"
 	if v.action == "block" {
-		why = "was called as many times as one reply allows"
+		why = "reached the per-turn call limit"
 	}
-	return fmt.Sprintf("The reply was stopped because the tool %s %s. /settings tool loops sets when this happens.", cmp.Or(title, "in use"), why)
+	return fmt.Sprintf("The reply was stopped because tool %s %s. Adjust limits in /settings tool loops.", cmp.Or(title, "in use"), why)
 }
 
-// Reply the turn ends with when the guardrails stopped it, the tool named by its title
+// haltReply formats the final assistant message when loop guardrails stop a turn.
 func haltReply(v verdict, title string) string {
 	name := cmp.Or(title, "the same tool")
 	return fmt.Sprintf("I stopped retrying because I kept running %s %d times without making progress. The last result above shows what "+
 		"blocked it. Tell me how you'd like to proceed, or send `continue` and I'll try a different approach.", name, v.count)
 }
 
-// What the model is told to do once a tool failed as often as earns a warning, more of it for a tool that runs commands
+// recoveryHint returns diagnostic guidance when a tool fails repeatedly.
 func recoveryHint(def tools.Def, tool string, count int) string {
 	common := fmt.Sprintf("%s has failed %d times this turn. This looks like a loop. ", tool, count) +
 		"Do not switch to text-only replies. Keep using tools, but diagnose before retrying. First inspect the latest error/output and verify your assumptions. "
@@ -579,7 +557,7 @@ func signatureOf(tool string, args map[string]any) signature {
 	return signature{tool: tool, args: digest(canonical(args))}
 }
 
-// Arguments as sorted compact JSON
+// canonical serializes args as sorted, compact JSON.
 func canonical(args map[string]any) string {
 	if args == nil {
 		args = map[string]any{}
@@ -587,7 +565,7 @@ func canonical(args map[string]any) string {
 	return canonicalJSON(args)
 }
 
-// A value as JSON on one line, object keys sorted and text left unescaped
+// canonicalJSON encodes value on one line without HTML escaping.
 func canonicalJSON(value any) string {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -598,8 +576,7 @@ func canonicalJSON(value any) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// Hash of a result, read as JSON when it is, so key order and spacing don't count. The keys the tool says a run again changes on its own,
-// such as the bookkeeping of a code kernel, left out
+// resultHash hashes result canonically when JSON, stripping volatile keys configured on the tool.
 func resultHash(result string, volatile []string) string {
 	parsed, ok := exactJSON(result)
 	if !ok {
@@ -613,7 +590,7 @@ func resultHash(result string, volatile []string) string {
 	return digest(canonicalJSON(parsed))
 }
 
-// Removes the key a dotted path names from the object, a key inside an object it holds for a path with dots
+// drop deletes a dot-separated key path from object.
 func drop(object map[string]any, path string) {
 	head, rest, nested := strings.Cut(path, ".")
 	if !nested {
@@ -625,8 +602,7 @@ func drop(object map[string]any, path string) {
 	}
 }
 
-// Hash of a result that succeeded for the streak of replays: its identifiers left out at every depth, so a comment posted again matches
-// the first while a poll whose state moved does not
+// replayHash hashes a successful result after stripping dynamic identifier keys at all depths.
 func replayHash(result string) string {
 	parsed, ok := exactJSON(result)
 	if !ok || parsed == nil {
@@ -635,7 +611,7 @@ func replayHash(result string) string {
 	return digest(canonicalJSON(withoutIdentifiers(parsed)))
 }
 
-// A value read from JSON with every key that names an identifier left out of the objects it holds
+// withoutIdentifiers recursively strips dynamic identifier keys from parsed JSON values.
 func withoutIdentifiers(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
@@ -656,7 +632,7 @@ func withoutIdentifiers(value any) any {
 	return value
 }
 
-// Whether a key of a result names an identifier a repeated call refreshes
+// identifierKey reports whether key matches a dynamic identifier name or suffix.
 func identifierKey(key string) bool {
 	if identifierKeys[strings.ToLower(key)] {
 		return true
@@ -676,7 +652,7 @@ func digest(text string) string {
 
 var rateLimit = regexp.MustCompile(`(?i)rate[\s_-]?limit|too many requests|\b429\b`)
 
-// Whether a failed result says the backend throttled the call, which retrying unchanged later can fix
+// rateLimited reports whether a failed tool result indicates upstream throttling.
 func rateLimited(result string) bool {
 	object := tools.Object(result)
 	if object == nil {
@@ -705,10 +681,10 @@ func rateLimited(result string) bool {
 	return text != "" && rateLimit.MatchString(text)
 }
 
-// Untrusted results: wrapped in delimiters past this size
+// Minimum length before untrusted tool output is wrapped in data delimiters.
 const wrapMinChars = 32
 
-// Bounds of the look for a provider's own elision markers in a result
+// Window bounds for scanning provider elision markers.
 const (
 	elisionMin = 1000
 	elisionMax = 65536
@@ -724,8 +700,7 @@ var elisions = []*regexp.Regexp{
 const elisionNotice = "\n[icebath note: this result contains provider-side elision markers (e.g. \"...N more items\" / has_more:true). The data " +
 	"shown is INCOMPLETE, so page/fetch the remainder before treating any enumeration as complete.]"
 
-// Result of a tool returning outside content as the model is handed it: a note when a provider cut it short, and wrapped so the model reads
-// it as data. Any other result as it is. With it, what the scanner of injected instructions found in it, which the user is told of
+// untrusted annotates elided output, scans for prompt injections, and fences untrusted tool output above wrapMinChars.
 func untrusted(def tools.Def, result string) (string, []string) {
 	if len(result) >= elisionMin {
 		window := result[:min(len(result), elisionMax)]

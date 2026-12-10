@@ -28,7 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Checks run where commands run, by extension; .tsx is left to a language server
+// Shell linters keyed by file extension; .tsx is delegated to language servers.
 var shellLinters = map[string]string{
 	".js": "node --check {file} 2>&1",
 	".ts": "npx tsc --noEmit {file} 2>&1",
@@ -36,16 +36,16 @@ var shellLinters = map[string]string{
 	".rs": "rustfmt --check {file} 2>&1",
 }
 
-// Checks run on this machine with the package manager's Node, by extension, in place of the shell ones
+// Host linters executed via managed Node.js instead of shell commands.
 var managedLinters = map[string][]string{".js": {"node", "--check"}, ".ts": {"npx", "tsc", "--noEmit"}}
 
-// Per file checks that flood phantom errors, left out when a language server checks the file
+// Extensions skipped when an active language server already checks the file.
 var serverChecked = strs.Set(".ts", ".go", ".rs")
 
-// projectToolchain has the checks that run their checkout's own toolchain.
+// Extensions that invoke workspace-local toolchains.
 var projectToolchain = strs.Set(".ts", ".rs")
 
-// Lower case output fragments saying a check's program is there but could not run
+// Lowercase output substrings indicating a linter binary is present but unusable.
 var unusable = map[string][]string{
 	"npx":     {"this is not the tsc command", "could not determine executable to run", "not found in npm registry"},
 	"rustfmt": {"no input filename given", "error: not a workspace"},
@@ -55,13 +55,13 @@ var unusable = map[string][]string{
 // lintSkip is an in-process check's result when its required program is missing.
 const lintSkip = "__SKIP__"
 
-// parsers parse structured files. A write is refused when its content does not parse.
+// In-process syntax validators for structured file formats.
 var parsers = map[string]func(content string) (bool, string){".json": lintJSON, ".yaml": lintYAML, ".yml": lintYAML, ".toml": lintTOML}
 
-// Whether the extension's check runs on the content itself rather than on the file, so a write keeps the content it replaces
+// contentChecked reports whether the linter for extension operates on in-memory content.
 func contentChecked(extension string) bool { return parsers[extension] != nil || extension == ".py" }
 
-// position returns the line and column for a byte offset in the text, both counted from 1.
+// position returns the 1-based line and column for a byte offset in text.
 func position(text string, offset int) (int, int) {
 	offset = min(max(offset, 0), len(text))
 	line := strings.Count(text[:offset], "\n") + 1
@@ -94,8 +94,7 @@ func plainConstants(text string) string {
 	return string(out)
 }
 
-// lintJSON checks JSON at any depth and number length, with NaN and Infinity accepted as values. The error gives the mistake's line and
-// column.
+// lintJSON validates JSON syntax (allowing NaN and Infinity) and reports the line and column of any syntax error.
 func lintJSON(content string) (bool, string) {
 	if strings.HasPrefix(content, utf8BOM) {
 		return false, "invalid JSON: unexpected byte order mark (U+FEFF) at the start of the text (line 1, column 1)"
@@ -140,7 +139,7 @@ func lintYAML(content string) (bool, string) {
 	}
 }
 
-// lintTOML checks TOML. The error gives the first problem's line and column.
+// lintTOML validates TOML syntax and reports the line and column of the first decode error.
 func lintTOML(content string) (bool, string) {
 	var document map[string]any
 	err := toml.Unmarshal([]byte(content), &document)
@@ -155,8 +154,7 @@ func lintTOML(content string) (bool, string) {
 	return false, err.Error()
 }
 
-// lintPython parses Python source with the command environment's Python. The error gives its kind, message and position. The check is
-// skipped without a Python.
+// lintPython parses Python source in the command environment (falling back to host Python) and reports syntax errors.
 func (o *ops) lintPython(content string) (bool, string) {
 	code := "import sys, ast\n" +
 		"src = sys.stdin.buffer.read()\n" +
@@ -181,7 +179,7 @@ func (o *ops) lintPython(content string) (bool, string) {
 	out := clean(result.output)
 	at := strings.LastIndex(out, "ICEBATH_LINT:")
 	if at < 0 {
-		// The command environment does not have Python, so the content is checked here because the check reads the content, not the file
+		// Fall back to host Python when the command environment does not have Python.
 		out = o.lintHere(code, content)
 		if at = strings.LastIndex(out, "ICEBATH_LINT:"); at < 0 {
 			return true, lintSkip
@@ -194,8 +192,7 @@ func (o *ops) lintPython(content string) (bool, string) {
 	return false, verdict
 }
 
-// lintHere returns the Python check's output from this machine's Python 3.8 or newer, otherwise from icebath's Python, installed when
-// the profile allows it. It returns "" when neither Python is available.
+// lintHere runs the Python AST check using host or managed Python, returning "" if neither is available.
 func (o *ops) lintHere(code, content string) string {
 	env := o.r.terminal.ChildEnv(o.cfg, nil)
 	python, err := o.r.packages.Python(o.ctx, o.cfg, env, "Checking Python syntax")
@@ -212,7 +209,7 @@ func (o *ops) lintHere(code, content string) string {
 	return strings.ToValidUTF8(string(output), "�")
 }
 
-// jsonConstant returns the first NaN, Infinity or -Infinity in otherwise valid JSON. It returns "" when the JSON does not contain one.
+// jsonConstant returns the first non-standard JSON constant (NaN, Infinity, -Infinity) outside strings, or "" if absent.
 func jsonConstant(text string) string {
 	if !strings.Contains(text, "NaN") && !strings.Contains(text, "Infinity") {
 		return ""
@@ -242,7 +239,7 @@ func jsonConstant(text string) string {
 	return ""
 }
 
-// refuseConstant refuses a JSON write that adds a non-standard constant to content without non-standard constants.
+// refuseConstant rejects a JSON write if it introduces NaN, Infinity, or -Infinity where none existed before.
 func refuseConstant(path, content string, before *string) string {
 	constant := jsonConstant(content)
 	if constant == "" || before != nil && jsonConstant(*before) != "" {
@@ -252,7 +249,7 @@ func refuseConstant(path, content string, before *string) string {
 		"modified. Use null or a string instead and retry."
 }
 
-// refuseUnparsed refuses JSON, YAML or TOML content that does not parse, before anything is written.
+// refuseUnparsed rejects invalid JSON, YAML, or TOML content before writing to disk.
 func refuseUnparsed(path, content string) string {
 	extension := ext(path)
 	parse := parsers[extension]
@@ -267,7 +264,7 @@ func refuseUnparsed(path, content string) string {
 		"created or modified. Fix the content and retry."
 }
 
-// lint checks a path's content with the in-process check for its extension, otherwise with a check in the command environment.
+// lint runs either an in-process syntax check or a shell/managed linter for path.
 func (o *ops) lint(path string, content *string) *lintResult {
 	extension := ext(path)
 	check := parsers[extension]
@@ -325,9 +322,7 @@ func (o *ops) lint(path string, content *string) *lintResult {
 	return &lintResult{ok: result.code == 0, output: jsonx.PyStrip(result.output)}
 }
 
-// notUsable returns the message for a linter that could not run: its program and the first output line that is not blank, without escape
-// sequences and cut to 200 characters. A package runner prints a banner of many lines before the error. The output and each line lose
-// the whitespace that Python's str.strip() trims, the separators U+001C to U+001F included.
+// notUsable formats an unusable-linter message from the first non-blank stripped line (up to 200 chars).
 func notUsable(program, output string) string {
 	cleaned := jsonx.PyStrip(term.StripANSI(output))
 	line := cleaned
@@ -340,7 +335,7 @@ func notUsable(program, output string) string {
 	return program + " not usable: " + strs.Head(line, 200)
 }
 
-// Runs a check on this machine under the package manager's Node, never installing it. false when that Node is not installed
+// managedLint runs a Node-based linter on the host using an already-installed managed Node binary.
 func (o *ops) managedLint(spec []string, path string) (run, bool) {
 	executable := packages.Which(spec[0], o.r.packages.EnvFor([]string{packages.NPM}, map[string]string{"PATH": ""})["PATH"])
 	if executable == "" {
@@ -379,7 +374,7 @@ func unusableLinter(program, output string) bool {
 	return false
 }
 
-// Whether a tsconfig.json is in the path's folder or above it, on this machine's files
+// tsconfig reports whether a tsconfig.json exists in path's directory or any ancestor directory on the host.
 func (o *ops) tsconfig(path string) bool {
 	if !o.host {
 		return false
@@ -397,7 +392,7 @@ func (o *ops) tsconfig(path string) bool {
 	}
 }
 
-// Check after a write that reports only the errors it brought in when the content it replaced is known
+// lintDelta runs post-write linting and filters out pre-existing errors when the previous content is known.
 func (o *ops) lintDelta(path string, before, after *string) *lintResult {
 	post := o.lint(path, after)
 	if post.ok || post.skipped || before == nil {
@@ -414,8 +409,7 @@ func (o *ops) lintDelta(path string, before, after *string) *lintResult {
 	return &lintResult{output: "New lint errors introduced by this edit (pre-existing errors filtered out):\n" + strings.Join(added, "\n")}
 }
 
-// introduced returns the lines in the lint output after a write that are missing from the output before it, in their order after the
-// write. Lines compare without the whitespace that Python's str.strip() trims from both ends, and blank lines never count.
+// introduced returns new non-blank lint lines in after that were absent from before (comparing trimmed lines).
 func introduced(before, after string) []string {
 	old := map[string]bool{}
 	for _, line := range diff.Split(before) {
@@ -432,8 +426,7 @@ func introduced(before, after string) []string {
 	return added
 }
 
-// working returns the user's working folders that vouch for a workspace: the session's folder, unless its surface does not vouch for
-// folders, such as a scheduled job or a kanban worker.
+// working returns the session working directory if the platform vouches for workspace trust.
 func (o *ops) working() []string {
 	if !tools.Vouches(o.call.Env.Platform) {
 		return nil

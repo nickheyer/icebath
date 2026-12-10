@@ -8,7 +8,7 @@ description: >-
   Database, auth, and storage from your Supabase projects.
 source: https://supabase.com/docs/guides/ai-tools/mcp
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration;
 # icebath's MCP client + mcp_oauth_manager handle discovery, PKCE, token
 # exchange, and refresh.

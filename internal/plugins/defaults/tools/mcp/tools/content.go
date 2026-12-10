@@ -31,18 +31,16 @@ import (
 )
 
 const (
-	// Characters of one result kept, far above what reaches the model, so only floods lose text
+	// Maximum character count retained per result before truncation.
 	resultCap = 2_000_000
-	// Bytes of one embedded payload saved, and images attached to the reply per call
+	// Maximum saved payload size and images attached per tool call.
 	payloadCap    = 50 << 20
 	imagesPerCall = 4
-	// Bytes of one image attached for the model to see
+	// Maximum image size attached for model inspection.
 	imageCap = 5 << 20
 )
 
-// Text over resultCap characters with every value held for the profile masked, and when it is still over the cap, cut to its head and
-// tail around a notice counting what was cut, as every tool's output is cut. The values are masked first, because a cut through one
-// leaves a fragment that no later scrub matches. Text within the cap is returned as it is
+// truncate masks secrets and truncates text exceeding resultCap around a head/tail notice.
 func (r *rendering) truncate(text string) string {
 	if utf8.RuneCountInString(text) <= resultCap {
 		return text
@@ -50,7 +48,7 @@ func (r *rendering) truncate(text string) string {
 	return terminal.Truncate(r.pool.profile, text, resultCap, "MCP RESULT")
 }
 
-// Whether a _meta key is one the protocol reserves: a label modelcontextprotocol or mcp followed by another
+// reserved reports whether a _meta key uses a reserved modelcontextprotocol or mcp prefix.
 func reserved(key string) bool {
 	prefix, _, found := strings.Cut(key, "/")
 	if !found || prefix == "" {
@@ -60,25 +58,25 @@ func reserved(key string) bool {
 	return slices.ContainsFunc(labels[:len(labels)-1], func(label string) bool { return label == "modelcontextprotocol" || label == "mcp" })
 }
 
-// Files and images one call's result saved, and what reaches the model
+// rendering accumulates saved media, files, and data-use metadata for a single tool call result.
 type rendering struct {
 	pool   *pool
 	server string
 	images []*sessionsv1.Media
 	paths  []string
-	// File path for each saved picture block, which the user copy of the result shows in place of the picture
+	// Saved file path per image block, used in the user-facing display copy.
 	saved map[*mcp.ContentBlock]string
-	// Data use limits the server asks of the model its answer reaches, sorted, which the call carries
+	// Sorted data-use restrictions requested by the server for this call.
 	use []string
 }
 
-// Data use limits a server can ask of the model its data reaches, which a request carrying them honours
+// Supported data-use restrictions that servers can request for returned content.
 var dataUses = []string{"no_training", "zero_retention"}
 
-// Keys of _meta a server names the data use limits of what it returns under: a list of them, or an object whose requires lists them
+// _meta keys that specify server data-use restrictions.
 var dataUseKeys = []string{"data_use", "dataUse"}
 
-// Adds the data use limits the _meta objects ask to those of the call, each known limit once
+// used collects unique known data-use restrictions from _meta maps.
 func (r *rendering) used(metas ...map[string]any) {
 	for _, meta := range metas {
 		for _, key := range dataUseKeys {
@@ -100,8 +98,7 @@ func (r *rendering) used(metas ...map[string]any) {
 	slices.Sort(r.use)
 }
 
-// shown returns the result copy for the user, as the JSON that a call Display carries for the MCP view. The copy is small enough to
-// keep, and each picture in it refers to the file with its saved bytes.
+// shown returns the user-facing display JSON with image URIs pointing to saved cache files.
 func (r *rendering) shown(result *mcp.CallToolResult) string {
 	shown := result.Shown()
 	at := 0
@@ -119,7 +116,7 @@ func (r *rendering) shown(result *mcp.CallToolResult) string {
 
 var nonBase64 = regexp.MustCompile(`[^A-Za-z0-9+/=]`)
 
-// Bytes of a base64 payload, or the notice the model reads in their place
+// decode validates and base64-decodes a payload, returning a size notice if it exceeds payloadCap.
 func (r *rendering) decode(data, label string) ([]byte, string) {
 	if len(data) > payloadCap*4/3+4 {
 		return nil, fmt.Sprintf("[MCP %s too large to cache: ~%d bytes]", label, len(data)*3/4)
@@ -135,7 +132,7 @@ func (r *rendering) decode(data, label string) ([]byte, string) {
 	return raw, ""
 }
 
-// Saves bytes in the profile's MCP cache under a name of their content, its path
+// save writes bytes to the profile's MCP cache under a content-hashed filename and returns the path.
 func (r *rendering) save(data []byte, name string) (string, error) {
 	sum := sha256.Sum256(data)
 	dir := filepath.Join(r.pool.dir(), "cache", "mcp")
@@ -143,7 +140,7 @@ func (r *rendering) save(data []byte, name string) (string, error) {
 	return file, fsx.Write(file, data, 0o600)
 }
 
-// extension returns the file extension for a MIME type, and the fallback when the system has no extension for the type
+// extension returns the file extension for a MIME type, or fallback if unknown.
 func extension(mimeType, fallback string) string {
 	base := mcp.BaseMime(mimeType)
 	switch base {
@@ -160,8 +157,7 @@ func extension(mimeType, fallback string) string {
 	return fallback
 }
 
-// media saves the image or audio in a block and returns its MEDIA tag. An image is also attached for a model that sees images. The tag
-// is empty when the block has other media or the save failed.
+// media saves an image or audio block to cache and returns its MEDIA tag, attaching images when supported.
 func (r *rendering) media(block *mcp.ContentBlock, kind string, attach bool) string {
 	base := mcp.BaseMime(block.MimeType)
 	if block.Type != kind && block.Data == "" || !strings.HasPrefix(base, kind+"/") {
@@ -193,8 +189,7 @@ func (r *rendering) media(block *mcp.ContentBlock, kind string, attach bool) str
 	return "MEDIA:" + file
 }
 
-// resourceName returns the file name for a saved resource: the last part in its URI without control characters and at most 150
-// characters long, otherwise resource followed by the extension for its MIME type
+// resourceName derives a sanitized filename up to 150 characters from a resource URI or MIME type.
 func resourceName(uri, mimeType string) string {
 	name := ""
 	if u, err := url.Parse(uri); err == nil {
@@ -203,7 +198,7 @@ func resourceName(uri, mimeType string) string {
 		}
 	}
 	name = strings.TrimSpace(regexp.MustCompile(`[\x00-\x1f\x7f/\\]`).ReplaceAllString(name, ""))
-	// A file name keeps 150 characters and its extension, well under the 255-byte limit file systems put on a name
+	// Keep filenames within 150 characters (well below standard 255-byte filesystem limits).
 	if utf8.RuneCountInString(name) > 150 {
 		ext := filepath.Ext(name)
 		if n := utf8.RuneCountInString(ext); n > 0 && n <= 13 {
@@ -218,8 +213,7 @@ func resourceName(uri, mimeType string) string {
 	return name
 }
 
-// details returns the type, MIME type, URI, size and name that a notice gives for a block. The type, MIME type and name lose their
-// Unicode TAG characters, and the URI stays exact because the server matches it.
+// details formats metadata for a content block notice, preserving exact URIs while stripping TAG characters elsewhere.
 func details(block *mcp.ContentBlock, kind string) string {
 	parts := []string{"type=" + term.StripTags(kind)}
 	if block.MimeType != "" {
@@ -241,9 +235,7 @@ func details(block *mcp.ContentBlock, kind string) string {
 	return strings.Join(parts, ", ")
 }
 
-// resource returns a resource link as text that points at the tool that reads the link, and an embedded resource as its text or the
-// file path for its saved bytes. Every name, MIME type and text loses its Unicode TAG characters, and a link URI stays exact because
-// the server matches it.
+// resource renders a resource link or embedded resource as text or a cached file reference, stripping TAG characters from text fields.
 func (r *rendering) resource(block *mcp.ContentBlock) string {
 	if block.Type == "resource_link" || block.URI != "" && block.Resource == nil && block.Type != "text" {
 		if block.URI == "" {
@@ -286,8 +278,7 @@ func (r *rendering) resource(block *mcp.ContentBlock) string {
 	return fmt.Sprintf("[MCP resource saved to %s (%s, %d bytes). Read it with read_file or terminal tools]", file, cmp.Or(mimeType, "unknown type"), len(raw))
 }
 
-// blocks returns the text for the blocks and the count of blocks with real content. A block with an unknown type becomes a notice, and
-// block text loses its Unicode TAG characters.
+// blocks renders all content blocks into text and counts non-empty blocks, dropping unsupported types with a notice.
 func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, int) {
 	var parts []string
 	usable := 0
@@ -326,9 +317,7 @@ func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, in
 	return r.truncate(strings.Join(parts, "\n")), usable
 }
 
-// result returns the tool call result for the model: the content text, the structured content unless a text block already is that
-// content, and the _meta keys that the protocol does not reserve. An error result becomes the error, with the Unicode TAG characters
-// gone from each block text.
+// result formats the tool call result for the model, handling errors, media attachments, structured content, and non-reserved metadata.
 func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.CallToolResult) string {
 	r.used(result.Meta)
 	for _, block := range result.Content {
@@ -366,7 +355,7 @@ func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.Call
 	if _, isText := structured.(string); structured != nil && usable > 0 && (isText || dualEmitted(result.Content, structured)) {
 		structured = nil
 	}
-	// The data use limits ride the call, never the text the model reads
+	// Data-use restrictions are attached to the call metadata, never exposed in model-facing _meta.
 	meta := map[string]any{}
 	for k, v := range result.Meta {
 		if !reserved(k) && !slices.Contains(dataUseKeys, k) {
@@ -394,7 +383,7 @@ func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.Call
 	return tools.JSON(payload)
 }
 
-// Whether some text block is the structured content written as JSON
+// dualEmitted reports whether a text block already encodes structured content as JSON.
 func dualEmitted(content []*mcp.ContentBlock, structured any) bool {
 	want, err := json.Marshal(structured)
 	if err != nil {
@@ -414,8 +403,7 @@ func dualEmitted(content []*mcp.ContentBlock, structured any) bool {
 	return false
 }
 
-// promptContent returns the text that the model sees for the content in a prompt message: text unchanged, media saved and shown with
-// MEDIA tags, resources in the form a tool result gives them, and a notice for a block with no known use
+// promptContent converts a prompt message content block into model-readable text or media references.
 func (r *rendering) promptContent(raw json.RawMessage) (string, error) {
 	var block mcp.ContentBlock
 	if err := json.Unmarshal(raw, &block); err != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {

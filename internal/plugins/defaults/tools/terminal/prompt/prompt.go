@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Heading and end marker of the runtime environment block
+// Section heading and end marker for the runtime environment block
 const (
 	heading = "# Icebath runtime environment"
 	end     = "<!-- End Icebath runtime environment -->"
@@ -38,10 +38,10 @@ const windowsShellHint = "Shell: on this Windows host your `terminal` tool runs 
 	"line terminator, so the child's prompt silently never returns. When a CLI offers a non-interactive path (flags, `--with-token`, config " +
 	"files, an OAuth device flow polled with curl), prefer it over driving prompts."
 
-// Says where the agent's commands run: the host's facts for a backend on this machine, only the backend's state for a remote one
+// Injects runtime environment details (local paths or remote backend info) into the prompt
 type registrant struct {
 	host *terminal.Terminal
-	// The profile's own screen, which a GUI app started from the terminal opens on while it runs
+	// Profile desktop display target for GUI apps launched from the terminal
 	desktop *botdesktop.Desktop
 }
 
@@ -73,7 +73,7 @@ func (r registrant) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Sec
 	return []prompt.Section{{Tier: prompt.Turn, Text: heading + "\n\n" + text + "\n\n" + end}}, nil
 }
 
-// What the agent is told of a remote backend: what its probe found, otherwise what the backend says it is
+// Formats prompt context for a remote terminal backend
 func (r registrant) remote(ctx context.Context, env *prompt.Env, backend terminal.Backend) string {
 	lead := "Terminal backend: " + backend.Name + ". Your `terminal`, `read_file`, `write_file`, `patch`, and `search_files` tools all operate inside "
 	if probed := r.host.Probe(ctx, env.Config, backend); probed != "" {
@@ -90,7 +90,7 @@ func (r registrant) remote(ctx context.Context, env *prompt.Env, backend termina
 		"`uname -a && whoami && pwd`."
 }
 
-// Host, home, working folder and scratch folder of this machine, with the shell notes of native Windows
+// Formats local host, home, working directory, scratch directory, and Windows shell notes
 func (r registrant) local(env *prompt.Env) []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -113,8 +113,7 @@ func (r registrant) local(env *prompt.Env) []string {
 	return []string{strings.Join(lines, "\n"), windowsShellHint}
 }
 
-// Working folder setting when it names a folder that exists, otherwise the session's folder, otherwise the folder its commands last ended
-// in; empty when none is known, never the folder the server process started in, which no window of a shared server works in
+// Resolves the session working directory from config, env, or last command cwd
 func (r registrant) cwd(env *prompt.Env) string {
 	configured := strings.TrimSpace(env.Config.GetString(hostconfig.Cwd))
 	if configured != "" {
@@ -125,7 +124,7 @@ func (r registrant) cwd(env *prompt.Env) string {
 	return cmp.Or(env.Cwd, r.host.Folder(env.Config, env.SessionID))
 }
 
-// Profile's scratch folder when the commands' temp variables point there, empty when the profile's environment points them elsewhere
+// Returns the profile scratch directory unless overridden by external temp environment variables
 func scratch(env *prompt.Env) string {
 	vars := env.Config.Environ()
 	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {

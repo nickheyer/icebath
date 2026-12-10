@@ -2,18 +2,17 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Name is the SimpleX platform identifier.
 const Name = "simplex"
 
-// Settings each profile has for SimpleX Chat
+// SimpleX Chat configuration keys.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Address of the socket the simplex-chat program listens on
+	// WebSocket URL for the local simplex-chat daemon.
 	SocketURL = Key + ".ws_url"
-	// People who ask to connect are taken as contacts without being asked
+	// Automatically accept incoming contact requests.
 	AutoAccept = Key + ".auto_accept"
 )
 
-// Where the simplex-chat program listens when it is started as the settings say to. The profile names the address itself, as naming
-// it is what says the program is there to connect to
+// UsualSocketURL is the standard local simplex-chat WebSocket address.
 const UsualSocketURL = "ws://127.0.0.1:5225"

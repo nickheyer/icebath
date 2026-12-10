@@ -11,27 +11,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Schema the records are written in, and its version
+// Schema name and version for compaction records.
 const (
 	CompactionSchema  = "icebath.compaction"
 	CompactionVersion = "1"
 )
 
-// Names of the marks: a committed rewrite of what the model sees next, and every other attempt
+// Mark names for committed history rewrites vs. other compaction attempts.
 const (
 	MarkCompaction = "compaction"
 	MarkAttempt    = "compaction.attempt"
 )
 
-// Routes an attempt record names under route: the agent's own history, or a provider that keeps the conversation itself and compacts it
-// there
+// Compaction route identifiers for local history vs. provider-managed conversations.
 const (
 	RouteOwn  = "icebath"
 	RouteHeld = "provider"
 )
 
-// The record of one attempt to rewrite a session's history, told as a mark: the session the record is of, the session the turn that made it
-// started in (a compaction that went on in a new session moves the turn off it), the name of the mark and the flat v1 record
+// CompactionMark represents a compaction attempt or committed rewrite record for a session.
 type CompactionMark struct {
 	Session string         `json:"session_id"`
 	Turn    string         `json:"turn_session_id"`
@@ -46,7 +44,7 @@ func (c CompactionMark) call() string {
 	return cmp.Or(id, c.Session)
 }
 
-// Every key of a v1 record, so a reader sees one shape; a value not known is null
+// Canonical v1 compaction record keys; unknown values default to nil.
 var compactionFields = []string{"harness", "kind", "scope", "official", "method", "trigger", "trigger_class", "overflow_reason", "outcome",
 	"failure_class", "attempt_id", "session_id", "tokens_before", "tokens_after", "tokens_reclaimed", "token_count_method", "messages_before",
 	"messages_after", "items_dropped", "context_limit", "threshold_tokens", "protected_head_tokens", "middle_window_tokens",
@@ -54,7 +52,7 @@ var compactionFields = []string{"harness", "kind", "scope", "official", "method"
 	"summarizer_model", "tool_results_pruned", "reasoning_items_pruned", "summary_input_omitted_chars", "compression_count", "in_place",
 	"session_rotated", "split_status", "cache_break", "has_focus_topic"}
 
-// Keys of a record that hold a whole number, a true or false, and a name of the summary model's that no set closes
+// Field groups normalized as integers, booleans, and open-ended model/provider strings.
 var (
 	compactionCounts = []string{"tokens_before", "tokens_after", "tokens_reclaimed", "messages_before", "messages_after", "items_dropped",
 		"context_limit", "threshold_tokens", "protected_head_tokens", "middle_window_tokens", "protected_tail_tokens", "duration_ms",
@@ -64,7 +62,7 @@ var (
 	compactionNames = []string{"summarizer_provider", "summarizer_model"}
 )
 
-// Counts of an attempt record copied as they are, by the key of the attempt record and the key of the v1 record
+// Maps source attempt record integer fields to canonical v1 record keys.
 var attemptCounts = map[string]string{"tokens_before": "tokens_before", "tokens_after": "tokens_after",
 	"tokens_reclaimed": "tokens_reclaimed", "messages_before": "messages_before", "messages_after": "messages_after",
 	"items_dropped": "items_dropped", "main_context_limit": "context_limit", "effective_threshold": "threshold_tokens",
@@ -74,7 +72,7 @@ var attemptCounts = map[string]string{"tokens_before": "tokens_before", "tokens_
 	"tool_results_pruned": "tool_results_pruned", "reasoning_items_pruned": "reasoning_items_pruned",
 	"summary_input_omitted_chars": "summary_input_omitted_chars"}
 
-// The v1 closed sets: what a categorical field of a record may hold, any other value written as other
+// Closed enum sets for v1 categorical fields; unrecognized values map to "other".
 var (
 	compactionKinds    = oneOf("summarize", "micro_summarize", "prune_tool_results", "provider_native")
 	compactionScopes   = oneOf("history", "provider")
@@ -82,17 +80,15 @@ var (
 	compactionTriggers = oneOf("manual", "turn_start_threshold", "pre_api", "post_tool", "idle", "engine_preflight", "overflow",
 		"gateway_hygiene", "cache_expiry", "between_turns", "proactive_prune", "provider", "unknown")
 	triggerClasses = oneOf("auto", "manual", "overflow", "provider", "unknown")
-	// The reasons of a failed request whose recovery shrinks the request, and so compacts with the trigger overflow
+	// Request failure reasons that trigger overflow recovery compaction.
 	overflowReasons = oneOf("context_overflow", "payload_too_large", "long_context_tier")
 	outcomes        = oneOf("committed", "aborted", "failed", "skipped", "blocked")
 	splitStatuses   = oneOf("not_applicable", "in_place_committed", "rotated_committed", "failed_not_indexed", "aborted")
 	countMethods    = oneOf("estimate_rough")
-	// Attempts that ended before anything could fail: another path held the lock, nothing could be summarized, the user stopped it, or
-	// a newer attempt took its place
+	// Failure classes representing early skips before summary generation ran.
 	skipClasses = oneOf("attempt_superseded", "empty_post_handoff_window", "explicit_interrupt", "insufficient_messages",
 		"lock_contended", "no_compressible_window", "snapshot_stale")
-	// Why an attempt was skipped or failed: the skips, the failures of a summary, and the guards, the routes a provider compacts on, lease
-	// races, an empty transcript and the outcomes of a micro pass
+	// Allowed failure_class values across skips, summary errors, guards, provider routes, and micro-compaction.
 	failureClasses = oneOf("attempt_superseded", "empty_post_handoff_window", "explicit_interrupt", "insufficient_messages",
 		"lock_contended", "no_compressible_window", "snapshot_stale", "aux_model_fallback", "commit_fence_cancelled", "empty_transcript",
 		"exception", "feasibility_skip", "no_progress", "none", "other", "pool_saturated", "rollback", "session_split_failed",
@@ -102,16 +98,16 @@ var (
 		"blocked:ineffective", "blocked:unknown", "provider_native_compaction", "provider_compaction_off", "provider_no_thread",
 		"provider_compaction_failed", "session_ownership_lost", "session_ownership_unreadable", "cooldown_state_unreadable", "summary_model_benched", "summarize_failed",
 		"exchange_skipped", "defrag_failed", "stale_generation", "watermark_unavailable")
-	// An attempt the summary ran but chose not to commit; every other abort is a failure
+	// Aborted attempts where summary generation ran but commit was declined.
 	abortedClasses = oneOf("would_grow", "no_progress", "commit_fence_cancelled")
 	commitModes    = oneOf("in_place_committed", "rotated_committed")
 )
 
-// What a micro pass ended with, as the outcome of its record. Any other end failed
+// Maps micro-compaction outcomes to canonical record outcomes; unrecognized values map to "failed".
 var microOutcomes = map[string]string{"absorbed": "committed", "defrag": "committed", "stale_generation": "skipped",
 	"watermark_unavailable": "skipped"}
 
-// Class each trigger is of when none is given: manual, overflow and provider their own, an unknown trigger unknown, every other automatic
+// Default trigger_class for each trigger when not explicitly set.
 var triggerClassOf = map[string]string{"manual": "manual", "overflow": "overflow", "provider": "provider", "unknown": "unknown",
 	"other": "unknown"}
 
@@ -123,9 +119,7 @@ func oneOf(values ...string) map[string]bool {
 	return out
 }
 
-// A record in the v1 shape from the values given: every key of v1 present and no other, each category closed to its set, each count a
-// whole number, a fresh attempt id when none is given, and for a rewrite of the history whether it broke the prompt cache when that is not
-// given, which a committed one does
+// CompactionRecord normalizes values into the canonical v1 compaction record shape.
 func CompactionRecord(values map[string]any) map[string]any {
 	record := make(map[string]any, len(compactionFields))
 	for _, field := range compactionFields {
@@ -164,9 +158,7 @@ func CompactionRecord(values map[string]any) map[string]any {
 	return record
 }
 
-// The record of one attempt of the summary, from the attempt record its telemetry logs and the summaries the session took so far, below zero
-// when that is not known. An attempt on a route whose provider keeps the conversation is a compaction of the provider's, which breaks no
-// prompt cache of the agent's
+// AttemptRecord converts an internal compaction telemetry record and prior compression count (or <0 if unknown) into a v1 record.
 func AttemptRecord(attempt map[string]any, count int) map[string]any {
 	held := text(attempt["route"]) == RouteHeld
 	failure := FailureClass(text(attempt["failure_class"]))
@@ -208,8 +200,7 @@ func AttemptRecord(attempt map[string]any, count int) map[string]any {
 	return CompactionRecord(values)
 }
 
-// Outcome of an attempt: committed once it rewrote what the model sees next, even when a later step failed, the status it was committed
-// or refused with otherwise, and for an abort skipped, aborted or failed by its class
+// attemptOutcome derives the canonical outcome from commit status, failure class, and whether history was rewritten.
 func attemptOutcome(status, failure string, rewritten bool) string {
 	switch {
 	case rewritten:
@@ -226,7 +217,7 @@ func attemptOutcome(status, failure string, rewritten bool) string {
 	return "failed"
 }
 
-// The record of one micro pass between turns, from the record the pass logs
+// MicroRecord builds a v1 compaction record from a between-turn micro-compaction telemetry entry.
 func MicroRecord(record map[string]any) map[string]any {
 	ended := text(record["outcome"])
 	outcome := cmp.Or(microOutcomes[ended], "failed")
@@ -246,7 +237,7 @@ func MicroRecord(record map[string]any) map[string]any {
 	return CompactionRecord(values)
 }
 
-// The record of a committed prune of old tool results: no model call, as many messages after it as before, its tokens counted roughly
+// PruneRecord builds a v1 compaction record for deterministic pruning of old tool results.
 func PruneRecord(session string, before, after, messages, pruned int) map[string]any {
 	return CompactionRecord(map[string]any{"kind": "prune_tool_results", "scope": "history", "official": false,
 		"trigger": "proactive_prune", "outcome": "committed", "method": "deterministic_prune", "failure_class": "none", "session_id": session,
@@ -254,8 +245,7 @@ func PruneRecord(session string, before, after, messages, pruned int) map[string
 		"messages_before": messages, "messages_after": messages, "tool_results_pruned": pruned})
 }
 
-// The record of a compaction a provider ran on the conversation it keeps, which the agent only saw, with the summaries the session took
-// so far, below zero when that is not known
+// NativeRecord builds a v1 compaction record for a provider-managed native compaction.
 func NativeRecord(session string, count int) map[string]any {
 	values := map[string]any{"kind": "provider_native", "scope": "provider", "official": false, "trigger": "provider",
 		"outcome": "committed", "method": "provider", "failure_class": "none", "session_id": session}
@@ -265,8 +255,7 @@ func NativeRecord(session string, count int) map[string]any {
 	return CompactionRecord(values)
 }
 
-// Name of the mark a record is told as: compaction for a committed rewrite of the history or of the provider's conversation, which a
-// reader takes as the history being new, compaction.attempt for every other
+// MarkName returns MarkCompaction for committed history or provider compactions, or MarkAttempt otherwise.
 func MarkName(record map[string]any) string {
 	if scope := record["scope"]; record["outcome"] == "committed" && (scope == "history" || scope == "provider") {
 		return MarkCompaction
@@ -274,8 +263,7 @@ func MarkName(record map[string]any) string {
 	return MarkAttempt
 }
 
-// Class of a failure closed to its set: an exception or a rollback keeps only that word, as the type after it may be a plugin's, none
-// for no class and other for one outside the set
+// FailureClass normalizes v to a canonical failure_class, collapsing exception:* and rollback:* prefixes.
 func FailureClass(v string) string {
 	if v == "" {
 		return "none"
@@ -289,8 +277,7 @@ func FailureClass(v string) string {
 	return "other"
 }
 
-// From fills the post_compaction event of the session that holds the compacted history now with what a committed record says of the
-// compaction, with the session the record is of as the old one when the two differ. An event that names no session takes the record's
+// From populates a Compacted post_compaction event from a committed compaction record.
 func (c Compacted) From(record map[string]any) Compacted {
 	session := text(record["session_id"])
 	c.Session = cmp.Or(c.Session, session)
@@ -311,7 +298,7 @@ func (c Compacted) From(record map[string]any) Compacted {
 	return c
 }
 
-// The value closed to its set: empty for no text, the text when the set holds it, the fallback otherwise
+// closed returns v if it is in set, empty if blank, or fallback otherwise.
 func closed(value any, set map[string]bool, fallback string) string {
 	v := text(value)
 	switch {
@@ -323,7 +310,7 @@ func closed(value any, set map[string]bool, fallback string) string {
 	return fallback
 }
 
-// The value's text, empty for any value that is no text
+// text extracts a string from string or *string values.
 func text(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -336,7 +323,7 @@ func text(value any) string {
 	return ""
 }
 
-// Text as a record holds it, null for none
+// named returns a non-empty string or nil.
 func named(v any) any {
 	if s := text(v); s != "" {
 		return s
@@ -344,7 +331,7 @@ func named(v any) any {
 	return nil
 }
 
-// A true or false as a record holds it, null for any other value
+// flag returns a bool from bool or *bool values, or nil.
 func flag(value any) any {
 	switch v := value.(type) {
 	case bool:
@@ -357,7 +344,7 @@ func flag(value any) any {
 	return nil
 }
 
-// A whole number as a record holds it: a time as its milliseconds, a number with no fraction as itself, null for any other value
+// whole converts integer, duration (as milliseconds), or integral float/json.Number values to int, or nil.
 func whole(value any) any {
 	switch v := value.(type) {
 	case nil, bool:
@@ -388,7 +375,7 @@ func whole(value any) any {
 	return nil
 }
 
-// A whole number of a record as an event holds it, nil for none
+// counted converts a record count value to *int, or nil.
 func counted(value any) *int {
 	if n, ok := whole(value).(int); ok {
 		return &n

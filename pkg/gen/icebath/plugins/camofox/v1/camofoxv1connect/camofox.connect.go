@@ -49,9 +49,9 @@ var (
 
 // CamofoxServiceClient is a client for the icebath.plugins.camofox.v1.CamofoxService service.
 type CamofoxServiceClient interface {
-	// The configured server, how sessions pick their Camofox user, and whether it answers
+	// Returns the configured server URL, session user identity mapping, and reachability.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Saves the server address and its optional key to the profile
+	// Saves the server URL and optional API key to the profile.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 
@@ -64,9 +64,9 @@ func NewCamofoxServiceClient(client *connect.Client) CamofoxServiceClient {
 // CamofoxServiceHandler is an implementation of the icebath.plugins.camofox.v1.CamofoxService
 // service.
 type CamofoxServiceHandler interface {
-	// The configured server, how sessions pick their Camofox user, and whether it answers
+	// Returns the configured server URL, session user identity mapping, and reachability.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Saves the server address and its optional key to the profile
+	// Saves the server URL and optional API key to the profile.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 

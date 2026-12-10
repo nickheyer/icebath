@@ -2,20 +2,19 @@ package credentials
 
 import "context"
 
-// One thing a status says of a sign-in, such as its region or who it signs in as
+// Detail is a non-secret status attribute for an account sign-in (such as region or identity).
 type Detail struct {
 	Name  string
 	Value string
 }
 
-// Registrant that says more of an account's sign-in than its credential does, such as the identity and region AWS signs as. A look says
-// only what is kept or on this computer. Under Checking it may ask the provider or mint a token, as a check the user asked for does.
-// False for an account it doesn't keep
+// Reporter provides extra status details for an account sign-in.
+// Under Checking, implementations may contact the provider or mint tokens; otherwise they should remain read-only.
 type Reporter interface {
 	Report(ctx context.Context, account Account) ([]Detail, bool)
 }
 
-// What the account's registrant says of its sign-in beyond its credential
+// Report returns extra sign-in details from the matching registrant Reporter.
 func (r *Registry) Report(ctx context.Context, account Account) ([]Detail, bool) {
 	for _, registrant := range r.root().registrants {
 		if reporter, ok := registrant.(Reporter); ok {
@@ -29,13 +28,12 @@ func (r *Registry) Report(ctx context.Context, account Account) ([]Detail, bool)
 
 type checkingKey struct{}
 
-// Context of a check of a sign-in the user asked for, under which a report may ask the provider who the sign-in is and whether it gives a
-// token, which a look at a provider never does
+// Checking marks ctx as an explicit user-triggered check that may make live provider requests.
 func Checking(ctx context.Context) context.Context {
 	return context.WithValue(ctx, checkingKey{}, true)
 }
 
-// Whether the report is of a check the user asked for, rather than a look
+// Checks reports whether ctx is an explicit user-triggered check.
 func Checks(ctx context.Context) bool {
 	checking, _ := ctx.Value(checkingKey{}).(bool)
 	return checking

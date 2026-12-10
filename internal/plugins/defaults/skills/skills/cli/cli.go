@@ -31,13 +31,13 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// Scope of a command: the profile of the window the command comes from, which the server takes for none, and the folder it runs in
+// Returns the command scope using the active working directory (profile defaults on the server).
 func here(ctx context.Context) *skillsv1.Scope {
 	dir, _ := os.Getwd()
 	return &skillsv1.Scope{Directory: dir}
 }
 
-// Asks the question after the lines, true for yes. The end of the input is no, which says that nothing changed
+// Prints context lines and prompts for y/N confirmation, returning false on decline or EOF.
 func confirm(cmd *cobra.Command, question string, lines ...string) bool {
 	c := cli.NewConsole(cmd)
 	for _, line := range lines {
@@ -50,7 +50,7 @@ func confirm(cmd *cobra.Command, question string, lines ...string) bool {
 	return false
 }
 
-// Where a listed skill comes from, in words
+// Formats a skill source identifier for display.
 func sourceWord(source string) string {
 	switch source {
 	case "hub":
@@ -60,17 +60,17 @@ func sourceWord(source string) string {
 	case "plugin":
 		return "Plugin"
 	}
-	return "Your own"
+	return "Local"
 }
 
-// One line naming the items when there are any
+// Prints a labeled comma-separated line if items is non-empty.
 func listed(out io.Writer, label string, items []string) {
 	if len(items) > 0 {
 		fmt.Fprintf(out, "%s: %s\n", label, strings.Join(items, ", "))
 	}
 }
 
-// Names a copy of the built-in skills copied and updated, then each thing that went wrong in it or is left for the user to do, as a warning
+// Prints copied and updated built-in skill lists along with any sync warnings.
 func copies(cmd *cobra.Command, synced *skillsv1.Synced) {
 	out := cmd.OutOrStdout()
 	listed(out, "Copied", synced.GetCopied())
@@ -93,7 +93,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root, bundles(service)}
 }
 
-// Where a listed skill comes from, as list's --source names it
+// Maps a skill source to the corresponding --source filter value.
 func kind(skill *skillsv1.Skill) string {
 	switch skill.GetSource() {
 	case "hub", "builtin":
@@ -112,7 +112,7 @@ func list(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !slices.Contains([]string{"all", "hub", "builtin", "local"}, source) {
-				return fmt.Errorf("--source takes all, hub, builtin or local, not “%s”.", source)
+				return fmt.Errorf("--source must be all, hub, builtin, or local, not “%s”.", source)
 			}
 			response, err := service.List(cmd.Context(), &skillsv1.ListRequest{Scope: here(cmd.Context()), Surface: "cli"})
 			if err != nil {
@@ -121,7 +121,7 @@ func list(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			out := cmd.OutOrStdout()
 			title := "Installed skills"
 			if enabledOnly {
-				title = "Installed skills that are on"
+				title = "Enabled installed skills"
 			}
 			fmt.Fprintln(out, title)
 			table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -147,7 +147,7 @@ func list(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				if note := skill.GetCommandNote(); note != "" {
 					status += ". " + note
 				}
-				// What its scripts need that is not installed here, which only says something when its commands run here too
+				// Append missing local Python environment hints unless commands run remotely.
 				var missing, sets []string
 				for _, set := range skill.GetPythonSets() {
 					if !set.GetInstalled() && set.GetUnsupported() == "" {
@@ -155,7 +155,7 @@ func list(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 					}
 				}
 				if len(missing) > 0 && response.GetRemote() == "" {
-					status += ". Its scripts need " + strs.And(missing) + ", which icebath pm install " + strings.Join(sets, " ") + " installs"
+					status += ". Scripts require " + strs.And(missing) + ". Install with: icebath pm install " + strings.Join(sets, " ")
 				}
 				trust := skill.GetTrust()
 				if trust == "builtin" && skill.GetSource() == "hub" {
@@ -167,25 +167,25 @@ func list(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			if err := table.Flush(); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(out, "\n%s from the skills hub, %s built in and %s of your own. On: %s. Off: %s.\n",
+			_, err = fmt.Fprintf(out, "\n%s from the skills hub, %s built-in, and %s local. Enabled: %s. Disabled: %s.\n",
 				strs.Number(float64(counts["hub"])), strs.Number(float64(counts["builtin"])), strs.Number(float64(counts["local"])),
 				strs.Number(float64(enabled)), strs.Number(float64(disabled)))
 			return err
 		},
 	}
 	command.Flags().StringVar(&source, "source", "all", "Source to list: all, hub, builtin or local")
-	command.Flags().BoolVar(&enabledOnly, "enabled-only", false, "List only the skills that are on")
+	command.Flags().BoolVar(&enabledOnly, "enabled-only", false, "List only enabled skills")
 	return command
 }
 
-// Turns skills on or off as the switches of the page of Skills do, by the name of a skill or of a category, in every app or in one alone
+// Builds the enable/disable command for skills or categories globally or per app.
 func turn(service skillsv1connect.SkillsServiceClient, on bool) *cobra.Command {
-	use, short, long := "disable <skill or category>...", "Turn skills off", "Turns off the skills named, by the name of a skill or of a category."
+	use, short, long := "disable <skill or category>...", "Turn skills off", "Disables the specified skills or categories."
 	if on {
-		use, short, long = "enable <skill or category>...", "Turn skills on", "Turns on the skills named, by the name of a skill or of a category."
+		use, short, long = "enable <skill or category>...", "Turn skills on", "Enables the specified skills or categories."
 	}
 	var app string
-	command := &cobra.Command{Use: use, Short: short, Long: long + " With --app, only in that app.", Example: "  icebath skills disable pdf-tools",
+	command := &cobra.Command{Use: use, Short: short, Long: long + " Use --app to target a single app.", Example: "  icebath skills disable pdf-tools",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.List(cmd.Context(), &skillsv1.ListRequest{Scope: here(cmd.Context()), Surface: app})
@@ -201,7 +201,7 @@ func turn(service skillsv1connect.SkillsServiceClient, on bool) *cobra.Command {
 					case skill.GetName() == word:
 						names, matched = append(names, skill.GetName()), true
 					case category && skill.GetEssential():
-						// A skill that is always on stays so when its category is turned off
+						// Essential skills remain enabled when toggling an entire category.
 						matched = true
 					case category:
 						names, matched = append(names, skill.GetName()), true
@@ -213,11 +213,11 @@ func turn(service skillsv1connect.SkillsServiceClient, on bool) *cobra.Command {
 			}
 			c := cli.NewConsole(cmd)
 			if len(unknown) > 0 {
-				c.Failure("No skill or category is called " + strings.Join(unknown, ", ") + ". icebath skills list shows them.")
+				c.Failure("Unknown skill or category: " + strings.Join(unknown, ", ") + ". Run icebath skills list to see available names.")
 				return cli.Exit(1)
 			}
 			if len(names) == 0 {
-				c.Info("Every skill named there is always on, because the agent's instructions point at it.")
+				c.Info("All matching skills are essential and always remain enabled.")
 				return nil
 			}
 			turned, err := service.Toggle(cmd.Context(), &skillsv1.ToggleRequest{Scope: here(cmd.Context()), Names: names, Enabled: on, Surface: app})
@@ -231,11 +231,11 @@ func turn(service skillsv1connect.SkillsServiceClient, on bool) *cobra.Command {
 			c.Success(turned.GetSaid())
 			return nil
 		}}
-	command.Flags().StringVar(&app, "app", "", "Turn them on or off in one app alone: tui for the terminal app, cli for the command line")
+	command.Flags().StringVar(&app, "app", "", "Target a single app: tui for the terminal app, cli for the command line")
 	return command
 }
 
-// Numbers of a selection such as 1 3-5, each counted from 1 up to n
+// Parses 1-based item numbers and ranges (such as "1 3-5") into 0-based indices.
 func selection(text string, n int) ([]int, error) {
 	var out []int
 	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == ',' }) {
@@ -260,7 +260,7 @@ func selection(text string, n int) ([]int, error) {
 	return out, nil
 }
 
-// Lets the user turn items on and off: the ones on when the user saves, false when they cancel
+// Runs an interactive terminal checklist, returning the updated flags or false if canceled.
 func checklist(cmd *cobra.Command, input *cli.Console, title string, labels []string, on []bool) ([]bool, bool) {
 	out := cmd.OutOrStdout()
 	on = slices.Clone(on)
@@ -305,8 +305,8 @@ func configure(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.InOrStdin() == os.Stdin && !term.IsTerminal(os.Stdin.Fd()) {
-				fmt.Fprint(cmd.ErrOrStderr(), "✗ icebath skills config needs a terminal to ask in, so it can't run through a pipe or from another program. "+
-					"Run it in your terminal.\n")
+				fmt.Fprint(cmd.ErrOrStderr(), "✗ icebath skills config requires an interactive terminal and cannot run from a pipe or script. "+
+					"Run it directly in your terminal.\n")
 				return cli.Exit(1)
 			}
 			out := cmd.OutOrStdout()
@@ -344,7 +344,7 @@ func configure(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				}
 				return skill.GetEssential() || !slices.Contains(skill.GetDisabledOn(), surface)
 			}
-			fmt.Fprintf(out, "\nChanging skills for: %s\n\n  1. Turn single skills on or off\n  2. Turn whole categories on or off\n", label)
+			fmt.Fprintf(out, "\nChanging skills for: %s\n\n  1. Toggle individual skills\n  2. Toggle entire categories\n", label)
 			mode, ok := input.Answer("\nNumber [1]: ")
 			if !ok {
 				return nil
@@ -365,7 +365,7 @@ func configure(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 					labels[i] = category + ", " + strs.Count(len(members[category]), "skill")
 					on[i] = slices.ContainsFunc(members[category], func(name string) bool { return wanted[name] })
 				}
-				chosen, ok := checklist(cmd, input, "Categories. Turning one on or off changes every skill in it.", labels, on)
+				chosen, ok := checklist(cmd, input, "Categories (toggling a category updates all of its skills)", labels, on)
 				if !ok {
 					fmt.Fprintln(out, "Nothing changed.")
 					return nil
@@ -429,11 +429,11 @@ func reset(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "reset <name>",
 		Short: "Resume updates for an edited built-in skill",
-		Long: "icebath stops updating a built-in skill once you edit it. reset clears that mark, so updates reach the skill again, and keeps " +
-			"your copy. With --restore, reset replaces your copy with the built-in version.",
+		Long: "icebath skips updating built-in skills after you edit them. reset clears that override to resume updates while preserving " +
+			"your copy, or use --restore to replace it with the built-in version.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if restore && !yes && !confirm(cmd, fmt.Sprintf("\nReplace your copy of %s with the built-in version? Your changes to it are deleted.", args[0])) {
+			if restore && !yes && !confirm(cmd, fmt.Sprintf("\nReplace your copy of %s with the built-in version? Your local changes will be deleted.", args[0])) {
 				return nil
 			}
 			response, err := service.Reset(cmd.Context(), &skillsv1.ResetRequest{Scope: here(cmd.Context()), Name: args[0], Restore: restore})
@@ -456,7 +456,7 @@ func modified(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "list-modified",
 		Short: "List the built-in skills you edited",
-		Long:  "Lists the built-in skills you changed. Updates leave these skills alone until you reset them.",
+		Long:  "Lists built-in skills you modified. Updates skip these skills until you reset them.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.Modified(cmd.Context(), &skillsv1.ModifiedRequest{Scope: here(cmd.Context())})
@@ -477,16 +477,16 @@ func modified(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				return err
 			}
 			if len(names) == 0 {
-				fmt.Fprintln(out, "You have not edited any built-in skill, so every one takes updates.")
+				fmt.Fprintln(out, "No built-in skills have been modified. All will receive updates.")
 				return nil
 			}
-			fmt.Fprintf(out, "\nYou edited %s, which updates leave as they are:\n", strs.Count(len(names), "built-in skill"))
+			fmt.Fprintf(out, "\nModified %s (skipped by updates):\n", strs.Count(len(names), "built-in skill"))
 			for _, name := range names {
 				fmt.Fprintln(out, "  "+name)
 			}
 			fmt.Fprintln(out, "\nSee your changes:         icebath skills diff <name>")
-			fmt.Fprintln(out, "Take updates again:       icebath skills reset <name>, which keeps your copy")
-			fmt.Fprintln(out, "Go back to the built-in:  icebath skills reset <name> --restore")
+			fmt.Fprintln(out, "Resume updates:           icebath skills reset <name> (preserves your copy)")
+			fmt.Fprintln(out, "Restore built-in version: icebath skills reset <name> --restore")
 			return nil
 		},
 	}
@@ -521,10 +521,10 @@ func diff(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				case "removed":
 					fmt.Fprintln(out, "Only in the built-in version: "+file.GetPath())
 				default:
-					fmt.Fprintf(out, "%s differs, and it is not text, so no change is shown.\n", file.GetPath())
+					fmt.Fprintf(out, "%s is binary (diff not shown).\n", file.GetPath())
 				}
 			}
-			fmt.Fprintf(out, "\nTo go back to the built-in version, run icebath skills reset %s --restore.\n", args[0])
+			fmt.Fprintf(out, "\nTo restore the built-in version, run icebath skills reset %s --restore.\n", args[0])
 			return nil
 		},
 	}
@@ -536,7 +536,7 @@ func optOut(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		Use:   "opt-out",
 		Short: "Disable built-in skill syncing for this profile",
 		Long: "Stops icebath from copying its built-in skills into this profile. Skills already copied stay, unless you pass --remove to " +
-			"delete the ones you never edited. Skills you edited, and skills from the hub or your own folders, are never touched.",
+			"delete unmodified built-in skills. Skills you edited, and skills from the hub or your own folders, are never touched.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
@@ -555,23 +555,23 @@ func optOut(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				return err
 			}
 			if len(preview.GetRemoved()) == 0 {
-				fmt.Fprintln(out, "There is no unedited built-in skill to remove. Every one is edited, your own, or not copied.")
+				fmt.Fprintln(out, "No unmodified built-in skills to remove.")
 				return nil
 			}
-			fmt.Fprintf(out, "\nThis removes %s you never edited:\n%s\n", strs.Count(len(preview.GetRemoved()), "built-in skill"), strings.Join(preview.GetRemoved(), ", "))
+			fmt.Fprintf(out, "\nThis will remove %s without local edits:\n%s\n", strs.Count(len(preview.GetRemoved()), "built-in skill"), strings.Join(preview.GetRemoved(), ", "))
 			if kept := preview.GetKept(); len(kept) > 0 {
-				fmt.Fprintf(out, "It keeps %s that you edited or that are not built in.\n", strs.Count(len(kept), "skill"))
+				fmt.Fprintf(out, "Preserving %s (edited or non-built-in).\n", strs.Count(len(kept), "skill"))
 			}
-			if !yes && !confirm(cmd, fmt.Sprintf("Delete these %s? Skills you edited, and skills from the hub or your own folders, stay.",
+			if !yes && !confirm(cmd, fmt.Sprintf("Delete these %s? Modified, hub, and local skills will not be touched.",
 				strs.Count(len(preview.GetRemoved()), "skill"))) {
-				fmt.Fprintln(out, "No skill was deleted, and built-in skills are still not copied.")
+				fmt.Fprintln(out, "No skills were deleted, and built-in syncing remains disabled.")
 				return nil
 			}
 			response, err = service.OptOut(cmd.Context(), &skillsv1.OptOutRequest{Scope: here(cmd.Context()), Out: true, Remove: true})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "✓ Removed %s you never edited, and kept %s.\n", strs.Count(len(response.GetRemoved()), "built-in skill"),
+			fmt.Fprintf(out, "✓ Removed %s without local edits and preserved %s.\n", strs.Count(len(response.GetRemoved()), "built-in skill"),
 				strs.Number(float64(len(response.GetKept()))))
 			listed(out, "Removed", response.GetRemoved())
 			return nil
@@ -595,7 +595,7 @@ func optIn(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			// The message says what the copy did, so the names it copied and updated follow it
+			// Print the status message followed by copied and updated skill names.
 			fmt.Fprintln(out, marked(response))
 			copies(cmd, response.GetSynced())
 			return nil
@@ -610,11 +610,11 @@ func repair(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "repair-official <name>",
 		Short: "Repair an official optional skill from its source",
-		Long: "Records where an official optional skill came from, when that record is missing. With --restore, repair-official also puts the official " +
-			"copy in place and moves matching copies aside as a backup.",
+		Long: "Backfills source metadata for an official optional skill when missing. With --restore, installs the official copy and backs up " +
+			"any existing copies.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if restore && !yes && !confirm(cmd, fmt.Sprintf("\nPut the official copy of %s in place? Copies of it you have are moved to a backup first.", args[0])) {
+			if restore && !yes && !confirm(cmd, fmt.Sprintf("\nRestore the official copy of %s? Existing copies will be moved to a backup directory first.", args[0])) {
 				return nil
 			}
 			response, err := service.Repair(cmd.Context(), &skillsv1.RepairRequest{Scope: here(cmd.Context()), Name: args[0], Restore: restore})
@@ -623,8 +623,8 @@ func repair(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "✓ Repaired the optional skill %s.\n", args[0])
-			listed(out, "Put in place", response.GetRestored())
-			listed(out, "Recorded where it came from", response.GetBackfilled())
+			listed(out, "Restored", response.GetRestored())
+			listed(out, "Backfilled source record", response.GetBackfilled())
 			if backed := response.GetBackedUp(); len(backed) > 0 {
 				fmt.Fprintln(out, "Backed up: "+strings.Join(backed, ", "))
 				fmt.Fprintln(out, "Backup folder: "+response.GetBackupDir())
@@ -632,7 +632,7 @@ func repair(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			return nil
 		},
 	}
-	command.Flags().BoolVar(&restore, "restore", false, "Put the official copy in place, moving matching copies aside")
+	command.Flags().BoolVar(&restore, "restore", false, "Restore the official copy and back up matching copies")
 	command.Flags().BoolVarP(&yes, "yes", "y", false, "Go ahead without asking first")
 	return command
 }
@@ -650,14 +650,14 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		}
 		fmt.Fprintf(out, "%s:\n", strs.Count(len(response.GetBundles()), "skill bundle"))
 		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(table, "Command\tName\tSkills\tWhat it is for")
+		fmt.Fprintln(table, "Command\tName\tSkills\tDescription")
 		for _, b := range response.GetBundles() {
 			fmt.Fprintf(table, "/%s\t%s\t%s\t%s\n", b.GetSlug(), b.GetName(), strs.Number(float64(len(b.GetSkills()))), cmp.Or(b.GetDescription(), "No description"))
 		}
 		if err := table.Flush(); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "\nBundles are kept in %s.\n", response.GetDir())
+		_, err = fmt.Fprintf(out, "\nBundles directory: %s\n", response.GetDir())
 		return err
 	}
 	root := &cobra.Command{
@@ -674,7 +674,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	create := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create a skill bundle",
-		Long: "Creates a bundle that loads the skills you name with --skill. The bundle's slash command is its name in lower case with " +
+		Long: "Creates a bundle that loads the skills you specify with --skill. The bundle's slash command is its name in lower case with " +
 			"hyphens. Without --skill, create asks for the skills one per line.",
 		Example: "  icebath bundles create review --skill code-review --skill security -d \"Review a change\"",
 		Args:    cobra.ExactArgs(1),
@@ -682,12 +682,12 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			out := cmd.OutOrStdout()
 			names := slices.Clone(skillNames)
 			if len(names) == 0 {
-				fmt.Fprintln(out, "No skills were given with --skill. Type one skill name per line, and an empty line to finish.")
+				fmt.Fprintln(out, "No skills specified with --skill. Enter one skill name per line, or an empty line to finish.")
 				input := cli.NewConsole(cmd)
 				for {
 					line, ok := input.Answer("Skill: ")
 					if !ok {
-						return errors.New("No bundle was made.")
+						return errors.New("Bundle creation canceled.")
 					}
 					if line == "" {
 						break
@@ -696,7 +696,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				}
 			}
 			if len(names) == 0 {
-				return errors.New("A bundle needs at least one skill.")
+				return errors.New("A bundle requires at least one skill.")
 			}
 			response, err := service.SaveBundle(cmd.Context(), &skillsv1.SaveBundleRequest{Scope: here(cmd.Context()), Name: args[0], Skills: names, Description: description, Instruction: instruction, Overwrite: force})
 			if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeAlreadyExists {
@@ -706,8 +706,8 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				return err
 			}
 			b := response.GetBundle()
-			fmt.Fprintln(out, "✓ Made the bundle "+b.GetPath()+".")
-			_, err = fmt.Fprintf(out, "  Load it with /%s, which loads %s.\n", b.GetSlug(), strs.Count(len(b.GetSkills()), "skill"))
+			fmt.Fprintln(out, "✓ Created bundle "+b.GetPath()+".")
+			_, err = fmt.Fprintf(out, "  Run /%s to load %s.\n", b.GetSlug(), strs.Count(len(b.GetSkills()), "skill"))
 			return err
 		},
 	}
@@ -742,7 +742,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 					if b.GetDescription() != "" {
 						fmt.Fprintln(out, "  "+b.GetDescription())
 					}
-					fmt.Fprintf(out, "  File: %s\n  It loads %s:\n", b.GetPath(), strs.Count(len(b.GetSkills()), "skill"))
+					fmt.Fprintf(out, "  File: %s\n  Loads %s:\n", b.GetPath(), strs.Count(len(b.GetSkills()), "skill"))
 					for _, skill := range b.GetSkills() {
 						fmt.Fprintln(out, "    "+skill)
 					}
@@ -751,7 +751,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 					}
 					return nil
 				}
-				return fmt.Errorf("There is no bundle named %s. Run icebath bundles to see your bundles.", args[0])
+				return fmt.Errorf("Bundle %s not found. Run icebath bundles to list bundles.", args[0])
 			},
 		},
 		create,
@@ -772,7 +772,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		&cobra.Command{
 			Use:   "reload",
 			Short: "Refresh skill bundles and report changes",
-			Long:  "Reads the bundles folder again, for bundles you added or removed by hand, and reports what changed.",
+			Long:  "Reloads the bundles directory to pick up manual additions or removals and reports changes.",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				response, err := service.Reload(cmd.Context(), &skillsv1.ReloadRequest{Scope: here(cmd.Context())})
@@ -804,7 +804,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	return root
 }
 
-// What an opt out or opt in said, marked done when it changed anything
+// Prefixes the opt-out/opt-in response message with a checkmark if state changed.
 func marked(response *skillsv1.OptOutResponse) string {
 	if response.GetChanged() {
 		return "✓ " + response.GetMessage()

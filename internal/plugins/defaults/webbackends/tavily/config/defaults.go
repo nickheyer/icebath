@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "Tavily",
-		About:  "Search and page retrieval for agents, with free access limits",
+		About:  "Search and page extraction for agents with free limits",
 		Order:  30,
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your Tavily API key.",

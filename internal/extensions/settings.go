@@ -12,9 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Sections of the settings of the extensions a profile installed, one for each under extensions.<name>: whether it loads, and the
-// settings its manifest declares. And under it, for one granted requests that reach what the user picks, such as MCP servers, what the
-// person allows it there
+// sections registers dynamic config sections for installed extensions and their per-request Allowed subsections.
 type sections struct {
 	host *Extensions
 }
@@ -25,12 +23,12 @@ func (sections) Prefixes() []string {
 
 func (s sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
-	// Whether each is on is not read, as reading it would make these sections again
+	// Pass on=false so discovering sections does not recursively evaluate settings.
 	for _, e := range s.host.installed(values, false) {
 		section := config.Section{Key: extensionsconfig.Section(e.Name), Parent: extensionsconfig.Key, Title: e.Title(),
 			About: e.Title() + " extension settings", Into: extensionsconfig.Key,
 			Settings: []config.Setting{{Key: extensionsconfig.Of(e.Name, extensionsconfig.Enabled), Title: "On",
-				About: "Whether the extension loads.", Default: false, Custom: true}}}
+				About: "Whether the extension is enabled.", Default: false, Custom: true}}}
 		if e.Manifest != nil {
 			for _, spec := range e.Manifest.Settings {
 				section.Settings = append(section.Settings, setting(e.Name, spec))
@@ -39,18 +37,18 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		out = append(out, section)
 		if allowed := s.host.Allowances(e); len(allowed) > 0 {
 			out = append(out, config.Section{Key: extensionsconfig.Of(e.Name, extensionsconfig.Allowed), Parent: section.Key, Title: "Allowed",
-				About: "What you let the extension reach", Into: extensionsconfig.Key, Settings: allowed})
+				About: "Resources this extension may access", Into: extensionsconfig.Key, Settings: allowed})
 		}
 	}
 	return out
 }
 
-// Whether the extension declares settings of its own beside whether it loads
+// Configurable reports whether e declares custom settings beyond its enabled toggle.
 func (e *Extension) Configurable() bool {
 	return e.Manifest != nil && len(e.Manifest.Settings) > 0
 }
 
-// Setting of an extension as its manifest declares it, of the kind its type says
+// setting converts a manifest SettingSpec into a typed config.Setting.
 func setting(extension string, spec SettingSpec) config.Setting {
 	s := config.Setting{Key: extensionsconfig.Of(extension, spec.Key), Title: cmp.Or(spec.Title, spec.Key), About: strs.Sentence(spec.About),
 		Help: spec.Help, Env: spec.Env}
@@ -70,7 +68,7 @@ func setting(extension string, spec SettingSpec) config.Setting {
 	case "list":
 		s.Split, _ = config.SplitNamed(spec.Split)
 		items := []string{}
-		// A default written as one text splits as the list does, as the same text written for the setting would
+		// Split a scalar list default using the setting's configured Split delimiter.
 		if spec.Default.Kind == yaml.ScalarNode && spec.Default.Tag != "!!null" {
 			listed, _ := s.Listed(spec.Default.Value)
 			for _, item := range listed {
@@ -105,8 +103,7 @@ func setting(extension string, spec SettingSpec) config.Setting {
 	return s
 }
 
-// A value given for a setting an extension declares, as the settings read one: a list written as one text is the items its Split splits
-// the text into, and any other value is as it is given
+// asDeclared splits string values for list settings using declared.Split, leaving other values unchanged.
 func asDeclared(declared config.Setting, value any) any {
 	if text, isText := value.(string); isText && declared.Kind() == config.List {
 		if items, ok := declared.Listed(text); ok {
@@ -116,7 +113,7 @@ func asDeclared(declared config.Setting, value any) any {
 	return value
 }
 
-// Reads a default the manifest gave into the value of its kind, leaving the zero value for none or one of another kind
+// decode unmarshals a manifest default YAML node into into if present.
 func decode(node yaml.Node, into any) {
 	if node.Kind != 0 {
 		node.Decode(into)

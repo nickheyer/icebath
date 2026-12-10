@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// held is a settings service with options written as ${NAME}. A raw read returns the resolved number that the code uses.
+// held stubs ConfigServiceClient with ${VAR} placeholders and resolved raw values.
 type held struct {
 	configv1connect.ConfigServiceClient
 	used map[string]string
@@ -24,14 +24,14 @@ func (h held) Value(_ context.Context, request *configv1.ValueRequest) (*configv
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// TestPrunesStartFromValuesInUse checks that a prune starts from each resolved option value and never from the ${NAME} text in the setting.
+// TestPrunesStartFromValuesInUse verifies that prune defaults use resolved setting values rather than raw ${NAME} placeholders.
 func TestPrunesStartFromValuesInUse(t *testing.T) {
 	s := &storage{clients: &clients{settings: held{used: map[string]string{checkpointsconfig.Retention: "14",
 		checkpointsconfig.MaxTotalSize: "500"}}}}
 	if days, err := s.used(t.Context(), "work", checkpointsconfig.Retention, 24*time.Hour); err != nil || days != 14 {
-		t.Fatalf("a prune starts at %d days: %v", days, err)
+		t.Fatalf("retention days = %d, err = %v; want 14", days, err)
 	}
 	if megabytes, err := s.used(t.Context(), "work", checkpointsconfig.MaxTotalSize, 0); err != nil || megabytes != 500 {
-		t.Fatalf("a prune starts at %d MB: %v", megabytes, err)
+		t.Fatalf("max total MB = %d, err = %v; want 500", megabytes, err)
 	}
 }

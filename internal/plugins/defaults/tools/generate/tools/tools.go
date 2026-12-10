@@ -21,31 +21,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The tools, by name
+// Tool names registered by the generate plugin.
 const (
 	Image   = "image_generate"
 	Upscale = "image_upscale"
 	Video   = generation.VideoTool
 )
 
-// Longest a video call may take: the services wait up to fifteen minutes on a job, then download it
+// Maximum duration for video generation calls including polling and download.
 const videoTimeout = 20 * time.Minute
 
-// Longest an upscale may take: a service may queue it for minutes
+// Maximum duration for image upscale calls.
 const upscaleTimeout = 10 * time.Minute
 
-// Helper task the tokens image calls take are counted under
+// Auxiliary task name for tracking image generation usage.
 const task = "image_generation"
 
 type registrant struct {
 	services *generation.Generation
 	terminal *terminal.Terminal
 	journal  *tools.Journal
-	// Tools whose guards refuse the files a model may not hand a service, such as credential stores
+	// Tool registry used to enforce file read guards on local media inputs.
 	guard *tools.Registry
 }
 
-// Groups of the tools that make images and videos, the second shared by the video tools of the xAI plugin
+// Tool group headings (videos is shared with xAI video tools).
 const (
 	images = "Images"
 	videos = "Videos"
@@ -58,60 +58,60 @@ func Register(registry *tools.Registry, services *generation.Generation, t *term
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{
-			Name: Image, Toolset: "image_gen", Title: "Image", About: "Make an image from a description", Group: images, Icon: tools.IconWrite,
+			Name: Image, Toolset: "image_gen", Title: "Image", About: "Generate an image from a description", Group: images, Icon: tools.IconWrite,
 			Subject: "prompt",
 			Schema:  imageSchema(),
 			Dynamic: r.imageSchema,
 			Handler: r.image,
 			Check:   func(env *tools.Env) bool { return r.ready(env.Config, generation.Image) },
-			Lacks:   func(*tools.Env) string { return "It needs an image service that is set up." },
-			// Calls of one reply draw at the same time, as many as the setting lets through
+			Lacks:   func(*tools.Env) string { return "Requires a configured image service." },
+			// Allow parallel calls up to the configured concurrency limit.
 			Parallel:  true,
 			Unfocused: true,
 			Workers: func(env *tools.Env) int {
 				return env.Config.GetInt(generationconfig.ImageParallel)
 			},
 			Search: tools.Rare,
-			// The results draw a card of the picture made, so they are never cut
+			// Results render as image cards, so keep the full payload.
 			Preview: tools.Preview{Whole: true},
 		},
 		{
-			Name: Upscale, Toolset: "image_gen", Title: "Upscale", About: "Make an image larger and sharper", Group: images,
+			Name: Upscale, Toolset: "image_gen", Title: "Upscale", About: "Upscale an image for higher resolution", Group: images,
 			Icon: tools.IconWrite, Subject: "image_url",
 			Schema:    upscaleSchema(nil),
 			Dynamic:   r.upscaleSchema,
 			Handler:   r.upscale,
 			Check:     r.upscaleOffered,
-			Lacks:     func(*tools.Env) string { return "It needs an image service that is set up and upscales pictures." },
+			Lacks:     func(*tools.Env) string { return "Requires a configured image service that supports upscaling." },
 			Unfocused: true,
 			Timeout:   upscaleTimeout,
 			Search:    tools.Rare,
-			// The results draw a card of the picture made larger, so they are never cut
+			// Results render as image cards, so keep the full payload.
 			Preview: tools.Preview{Whole: true},
 		},
 		{
-			Name: Video, Toolset: "video_gen", Title: "Video", About: "Make a video from a description or an image", Group: videos,
+			Name: Video, Toolset: "video_gen", Title: "Video", About: "Generate a video from a description or image", Group: videos,
 			Icon: tools.IconWrite, Subject: "prompt",
 			Schema:    videoSchema(),
 			Dynamic:   r.videoSchema,
 			Handler:   r.video,
 			Check:     r.videoOffered,
-			Lacks:     func(*tools.Env) string { return "It needs a video service that is set up." },
+			Lacks:     func(*tools.Env) string { return "Requires a configured video service." },
 			Unfocused: true,
 			Timeout:   videoTimeout,
-			// The results draw a card of the video made, so they are never cut
+			// Results render as video cards, so keep the full payload.
 			Preview: tools.Preview{Whole: true},
 		},
 	}
 }
 
-// Whether the service that makes the kind with the settings is set up
+// ready reports whether the active service for kind is configured.
 func (r *registrant) ready(cfg *config.Config, kind generation.Kind) bool {
 	service, err := r.services.Active(cfg, kind)
 	return err == nil && service.Set(cfg)
 }
 
-// Whether video_generate is offered: Videos on, the one control of it, and the service that makes them set up
+// videoOffered reports whether video generation is enabled and its active service is configured.
 func (r *registrant) videoOffered(env *tools.Env) bool {
 	return generation.On(env.Config, generation.Video) && r.ready(env.Config, generation.Video)
 }
@@ -146,8 +146,7 @@ func (r *registrant) videoSchema(env *tools.Env) map[string]any {
 	return videoSchemaFor(videos.Takes(cfg), meta)
 }
 
-// Job of a call: its settings, the tokens it takes counted against the session under the image generation task, the files of this
-// machine it reads guarded as the file tools guard them, and how far a long job got told to whoever watches the call
+// job constructs a generation.Job wired with file guards, progress callbacks, and usage tracking.
 func (r *registrant) job(call *tools.Call) *generation.Job {
 	cfg := call.Env.Config
 	j := &generation.Job{Config: cfg, Guard: func(path string) string { return r.guard.Unreadable(cfg, path) }, Progress: call.Progress}
@@ -157,7 +156,7 @@ func (r *registrant) job(call *tools.Call) *generation.Job {
 	return j
 }
 
-// Text of an argument, other values written out. Empty when absent
+// text returns args[name] as a string, or "" when nil.
 func text(args map[string]any, name string) string {
 	switch value := args[name].(type) {
 	case nil:
@@ -169,7 +168,7 @@ func text(args map[string]any, name string) string {
 	}
 }
 
-// Texts of an argument that is one text or a list of them, blanks left out
+// texts normalizes a string or string slice argument into trimmed non-empty strings.
 func texts(value any) []string {
 	var out []string
 	switch v := value.(type) {
@@ -187,7 +186,7 @@ func texts(value any) []string {
 	return out
 }
 
-// True or false of an argument that is one, or a word that says one. nil otherwise
+// flag parses a boolean or boolean-like string argument, returning nil otherwise.
 func flag(value any) *bool {
 	var on bool
 	switch v := value.(type) {
@@ -207,13 +206,12 @@ func flag(value any) *bool {
 	return &on
 }
 
-// Envelope of a failure before any service was asked
+// failure formats a pre-dispatch error envelope for kind.
 func failure(kind generation.Kind, text, errorType, service string) string {
 	return tools.JSON(generation.Call{Provider: service}.Fail(text, errorType).Envelope(kind))
 }
 
-// Draws or edits a picture with the service in use: its sources read where the agent saw them, its result kept in the cache, shown in the
-// window and handed to the model with the path the agent's commands see it at
+// image executes image_generate with source confinement, schema validation, and journaling.
 func (r *registrant) image(ctx context.Context, call *tools.Call) string {
 	cfg, args := call.Env.Config, call.Args
 	prompt := text(args, "prompt")
@@ -260,7 +258,7 @@ func (r *registrant) image(ctx context.Context, call *tools.Call) string {
 			request.Controls[name] = value
 		}
 	}
-	// The service's own arguments go only as it declares them, each checked against its schema before it is asked
+	// Validate service-specific arguments against the declared schema.
 	given := map[string]any{}
 	for name := range takes.Properties() {
 		if value, ok := args[name]; ok {
@@ -291,7 +289,7 @@ func (r *registrant) image(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(envelope)
 }
 
-// Whether image_upscale is offered: the image service in use is set up and upscales pictures
+// upscaleOffered reports whether the active image service is ready and supports upscaling.
 func (r *registrant) upscaleOffered(env *tools.Env) bool {
 	service, err := r.services.Active(env.Config, generation.Image)
 	return err == nil && service.Set(env.Config) && service.Images.Upscale != nil && len(service.Images.Takes(env.Config).Factors) > 0
@@ -305,14 +303,12 @@ func (r *registrant) upscaleSchema(env *tools.Env) map[string]any {
 	return upscaleSchema(service.Images.Takes(env.Config).Factors)
 }
 
-// Enlarges a picture with the image service in use: its source read where the agent saw it, the factor one the service takes, its progress
-// told to whoever watches, the picture kept in the cache, shown in the window and handed to the model with the path the agent's commands see
-// it at
+// upscale executes image_upscale with source confinement, factor validation, and thumbnail output.
 func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 	cfg, args := call.Env.Config, call.Args
 	source := strings.TrimSpace(text(args, "image_url"))
 	if source == "" {
-		return tools.ErrorResult(errors.New("image_url is required: the picture to upscale"))
+		return tools.ErrorResult(errors.New("image_url is required"))
 	}
 	confined, err := r.confine(ctx, call, []string{source})
 	var refused *refusal
@@ -332,7 +328,7 @@ func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 		return failure(generation.Image, err.Error(), kind, generation.Chosen(cfg, generation.Image))
 	}
 	if service.Images.Upscale == nil {
-		return failure(generation.Image, service.Title+" does not upscale pictures. The user can pick an image service that upscales with /images.", "modality_unsupported",
+		return failure(generation.Image, service.Title+" does not support image upscaling. Configure an upscaling service with /images.", "modality_unsupported",
 			service.Name)
 	}
 	asked := 0
@@ -367,7 +363,7 @@ func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(envelope)
 }
 
-// Adds where the file is on this machine and where the agent's commands see it, when they run in a sandbox that sees it elsewhere
+// shown records host and sandbox-visible paths in envelope when they differ.
 func (r *registrant) shown(call *tools.Call, envelope map[string]any, field, media string) {
 	if call.Env.Visible == nil || !filepath.IsAbs(media) {
 		return
@@ -377,7 +373,7 @@ func (r *registrant) shown(call *tools.Call, envelope map[string]any, field, med
 	}
 }
 
-// Makes a video with the service in use from text, a still or reference pictures
+// video executes video_generate for text-, image-, or reference-to-video generation.
 func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 	cfg, args := call.Env.Config, call.Args
 	for _, name := range []string{"prompt", "image_url", "aspect_ratio", "resolution", "negative_prompt"} {
@@ -446,7 +442,7 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(envelope)
 }
 
-// The groups of the tools that make images and videos, whose options are the areas of images and of videos
+// Groups returns tool groups for Images and Videos settings areas.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: images, Area: generationconfig.ImageKey, Order: 90}, {Title: videos, Area: generationconfig.VideoKey, Order: 95}}
 }

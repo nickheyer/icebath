@@ -14,34 +14,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Automated closes a turn icebath started itself, such as a scheduled run or a background result, that ended without its own last word:
-// nobody sent it, so nobody is asked to send it again
+// Automated closes an interrupted automated turn (such as a scheduled job or background task) without prompting to retry.
 const Automated = "An automated message was interrupted and was not run again. Some of its actions may already have run, so check what " +
 	"they did."
 
-// What to do after a failure that the same request may get past once the provider recovers, and after one of icebath's own
+// Standard recovery hints for provider vs. internal loop failures.
 const (
 	nextRetry = "Wait a minute and send /retry, or pick another model with /model."
 	nextLoop  = "Your message is saved. Send “continue” to try again, or start a new session with /new. If it happens again, run /doctor " +
 		"and share the details."
 )
 
-// Dropping is what Exhausted advises, as its last paragraph, for a stream a proxy or CDN kept cutting while the model wrote
+// Dropping is appended to Exhausted when a proxy or CDN repeatedly drops the streaming connection.
 const Dropping = "The connection kept dropping while the model was writing. This often happens when it writes a very large file in one " +
 	"go. Ask the agent to write the file in smaller parts."
 
-// Exhausted returns the words of a request that failed on every try and every fallback model: what the provider did on each try, when its
-// limit resets where it said and the reset is far enough off to name, and what to do. A reply the stream duration limit cut names that
-// limit instead, since the provider was answering and neither a wait nor another model helps. A connection that kept dropping while the
-// model wrote adds why that happens. alone is true when the session has no fallback model, and said is what the provider said, empty to
-// take it from the failure in err. reason empty takes the failure's own
+// Exhausted formats the failure message when all retries and fallbacks fail.
+// alone indicates the session has no fallback models configured; said overrides the provider error message if non-empty.
 func Exhausted(reason provider.Reason, label string, tries int, resets time.Time, err error, alone bool, said string) string {
 	label = cmp.Or(strings.TrimSpace(label), "The provider")
 	tries = max(tries, 1)
 	if cut, ok := errors.AsType[*transport.LifetimeError](err); ok {
 		on := "on all " + strs.Count(tries, "try")
 		if tries == 1 {
-			on = "on its one try"
+			on = "on a single try"
 		}
 		return fmt.Sprintf("The reply was still streaming when the stream duration limit of %s cut it, %s. Raise Stream duration under "+
 			"Connections in /settings, or clear it to turn the limit off, if this model streams this long.", strs.Span(cut.Cap.Round(time.Second)),
@@ -53,16 +49,16 @@ func Exhausted(reason provider.Reason, label string, tries int, resets time.Time
 	}
 	limited := reason == provider.ReasonRateLimit || reason == provider.ReasonUpstreamRateLimit
 	first := tries == 1 && limited
-	every, some, after := "on all "+strs.Count(tries, "try"), "on any of "+strs.Count(tries, "try"), "after "+strs.Count(tries, "try")
+	every, some, after := "on all "+strs.Count(tries, "try"), "across "+strs.Count(tries, "try"), "after "+strs.Count(tries, "try")
 	if tries == 1 {
-		every, some, after = "on its one try", "on its one try", "after one try"
+		every, some, after = "on a single try", "on a single try", "after a single try"
 	}
 	var lead string
 	switch {
 	case first:
 		lead = label + " is limiting requests right now."
 	case limited:
-		lead = label + " limited every one of " + strs.Count(tries, "try") + "."
+		lead = label + " rate-limited all " + strs.Count(tries, "try") + "."
 	case reason == provider.ReasonOverloaded:
 		lead = label + " said it was overloaded " + every + "."
 	case reason == provider.ReasonServerError:
@@ -87,7 +83,7 @@ func Exhausted(reason provider.Reason, label string, tries int, resets time.Time
 	case said != "":
 		text += "\n\n" + label + " said: " + strs.Sentence(said)
 	case failure != nil && failure.Own:
-		// The failure's words are icebath's own account of what went wrong, never the provider's
+		// Own failures come from icebath itself rather than the provider.
 		if own := strs.Sentence(failure.Message); own != "" {
 			text += "\n\n" + own
 		}
@@ -102,10 +98,7 @@ func Exhausted(reason provider.Reason, label string, tries int, resets time.Time
 	return text
 }
 
-// Refused returns the words of a request the provider refused in a way no retry gets past: for a refused credential by how the account
-// signs in, auth being oauth for a sign-in and api_key for a key, otherwise by the reason, with what to do and then what the provider
-// said. A sign-in that can't be renewed any more is told with its own remedy. suggestion is the model name with the vendor prefix it may
-// lack, empty when there is none
+// Refused formats a non-retryable provider refusal message using auth ("oauth" or "api_key"), failure reason, and an optional model suggestion.
 func Refused(failure *provider.APIError, label, model, auth, suggestion string) string {
 	label, model = cmp.Or(strings.TrimSpace(label), "The provider"), cmp.Or(strings.TrimSpace(model), "the model")
 	if failure == nil {
@@ -120,7 +113,7 @@ func Refused(failure *provider.APIError, label, model, auth, suggestion string) 
 	switch {
 	case signIn != nil && signIn.Code == credentials.Discontinued:
 		body = label + " did not accept your saved sign-in, so the model can't be reached. " +
-			strs.Filled(strs.Full(signIn.Message), "This sign-in can't be renewed any more. Connect the provider another way in /providers.")
+			strs.Filled(strs.Full(signIn.Message), "This sign-in can no longer be renewed. Connect the provider another way in /providers.")
 	case reason == provider.ReasonAuth, reason == provider.ReasonAuthPermanent:
 		if auth == string(provider.AuthOAuth) {
 			body = label + " did not accept your sign-in, so the model can't be reached. " + credentials.Relogin(label)
@@ -149,8 +142,7 @@ func Refused(failure *provider.APIError, label, model, auth, suggestion string) 
 	return body
 }
 
-// The sentence that says when the limit a request was refused for lifts, as the provider named it with the failure, empty for a refusal of
-// any other reason or with no reset named (upstream _stamp_limit_reset)
+// limitReset formats the rate-limit reset sentence from RetryAfter or the error message (upstream _stamp_limit_reset).
 func limitReset(reason provider.Reason, failure *provider.APIError, now time.Time) string {
 	switch reason {
 	case provider.ReasonRateLimit, provider.ReasonUpstreamRateLimit, provider.ReasonBilling:
@@ -167,11 +159,11 @@ func limitReset(reason provider.Reason, failure *provider.APIError, now time.Tim
 	return Resets(now.Add(wait), now)
 }
 
-// The words of each reason a request is refused for that no retry gets past, by the provider's label and the model
+// Refusal messages keyed by non-retryable provider.Reason.
 var refusals = map[provider.Reason]func(label, model string) string{
 	provider.ReasonReasoningConfig: func(label, model string) string {
-		return label + " refused the reasoning effort set for " + model + ". Pick an effort it offers with /reasoning, or change the effort " +
-			"of the task that made the request in /settings."
+		return label + " refused the reasoning effort set for " + model + ". Pick a supported effort with /reasoning, or change the effort " +
+			"for that task in /settings."
 	},
 	provider.ReasonModelNotFound: func(label, model string) string {
 		return label + " does not have the model " + model + ". Pick another model with /model."
@@ -194,8 +186,8 @@ var refusals = map[provider.Reason]func(label, model string) string{
 			"the provider, or pick another model with /model."
 	},
 	provider.ReasonDataPolicy: func(label, model string) string {
-		return "This session holds content that may only go to models within its data use limits, and " + model + " on " + label +
-			" is not one of them, so nothing was sent. Pick another model with /model, or start a new session with /new. Sending it again " +
+		return "This session contains content restricted by data-use limits, and " + model + " on " + label +
+			" is not permitted, so nothing was sent. Pick another model with /model, or start a new session with /new. Sending it again " +
 			"here is refused the same way."
 	},
 	provider.ReasonUpstreamBlocked: func(label, model string) string {
@@ -209,11 +201,11 @@ var refusals = map[provider.Reason]func(label, model string) string{
 	},
 	provider.ReasonGuardrail: func(label, model string) string {
 		return label + "'s prompt injection guard refused this request before it reached any model, so the key is fine. The guard reads " +
-			"the whole request, tool output included, and retrying won't help. Change the guard or allow the phrase it matched in the " +
-			"provider account's settings. The patterns it matched are in the provider's words below."
+			"the entire request, tool output included, and retrying won't help. Change the guard or allow the phrase it matched in the " +
+			"provider account's settings. The matched patterns are in the provider message below."
 	},
 	provider.ReasonBilling: func(label, model string) string {
-		return label + " says the account is out of credit or usage for " + model + ", so retrying won't help until it has room again. " +
+		return label + " reports the account is out of credit or usage for " + model + ", so retrying won't help until it has room again. " +
 			"Add credit with the provider, or pick another model with /model."
 	},
 	provider.ReasonEntitlement: func(label, model string) string {
@@ -225,12 +217,12 @@ var refusals = map[provider.Reason]func(label, model string) string{
 			"another model with /model."
 	},
 	provider.ReasonImageCorrupt: func(label, model string) string {
-		return label + " could not read an image of the request. Send the image again in another format, or pick another model with " +
+		return label + " could not read an image in the request. Send the image again in another format, or pick another model with " +
 			"/model."
 	},
 }
 
-// Filtered returns the words of a request the provider's safety filter refused, with what to do and then what the provider said
+// Filtered formats a content-policy refusal message with recovery advice and the provider's text.
 func Filtered(label, said string) string {
 	label = cmp.Or(strings.TrimSpace(label), "The provider")
 	text := label + "'s safety filter refused this request, so the model did not answer. Rewording it, removing any sensitive attachments, " +
@@ -241,16 +233,14 @@ func Filtered(label, said string) string {
 	return text
 }
 
-// Fields fill the words of Site: the model and the provider's label, the details of the failure, how many tries it took, the step limit,
-// and for a server that refused a request as too large, the tokens the session uses and the context window icebath expects
+// Fields supplies template inputs for Site error messages.
 type Fields struct {
 	Model, Label, Detail string
 	Tries, Limit         int
 	Tokens, Window       int
 }
 
-// Site returns the words of a failure code or an outcome of the loop that has copy of its own, empty for a code with none. A field left
-// empty takes its plain default
+// Site formats an agent-loop failure message for code, or returns "" if code has no template.
 func Site(code Code, fields Fields) string {
 	words, ok := sites[code]
 	if !ok {
@@ -264,10 +254,10 @@ func Site(code Code, fields Fields) string {
 	return text
 }
 
-// Codes whose words end with the details of the failure
+// Codes that append Fields.Detail to the end of the formatted message.
 var detailed = map[Code]bool{Invalid: true, Loop: true, LocalError: true, Host: true}
 
-// The words of each code and outcome Site tells
+// Message templates for internal agent-loop failures.
 var sites = map[Code]func(f Fields) string{
 	Overflow: func(f Fields) string {
 		return "This session has grown too long for " + f.Model + ", and icebath couldn't summarize enough of it. Start a new session with " +
@@ -278,8 +268,8 @@ var sites = map[Code]func(f Fields) string{
 			"Start a new session with /new, which keeps this one, or try /compress again."
 	},
 	CompressionOff: func(f Fields) string {
-		return "This session is too long for " + f.Model + ", and Shorten long sessions is off, which /settings shorten long sessions turns " +
-			"on. Type /compress to summarize it now, /new to start a new session, or pick a model with a bigger context window."
+		return "This session is too long for " + f.Model + ", and Shorten long sessions is disabled (enable it in /settings shorten long " +
+			"sessions). Type /compress to summarize it now, /new to start a new session, or pick a model with a bigger context window."
 	},
 	ServerRejected: func(f Fields) string {
 		return "The model server refused this request as too large, though the session only uses about " + strs.Thousands(f.Tokens) +
@@ -316,7 +306,7 @@ var sites = map[Code]func(f Fields) string{
 		return "icebath hit an internal error while handling the model's reply and stopped this reply. " + nextLoop
 	},
 	Shutdown: func(f Fields) string {
-		return "icebath was shutting down and stopped this reply. Your session is saved: open it again and send your message once more."
+		return "icebath was shutting down and stopped this reply. Your session is saved: reopen it and send your message again."
 	},
 	NoSummary: func(f Fields) string {
 		return "I ran out of steps for this reply after " + strs.Count(max(f.Limit, 1), "model call") + " before finishing, and couldn't " +
@@ -326,8 +316,7 @@ var sites = map[Code]func(f Fields) string{
 		return "This session is busy with another reply, so this message did not start. Send it again once that reply ends."
 	},
 	Backend: func(f Fields) string {
-		return "The connection to icebath dropped while this reply ran. Your session is saved: connect again and send your message once " +
-			"more."
+		return "The connection to icebath dropped while this reply ran. Your session is saved: reconnect and send your message again."
 	},
 	Host: func(f Fields) string {
 		return "icebath failed while running this reply. Send your message again, and if it keeps failing, run /doctor."
@@ -338,8 +327,7 @@ var sites = map[Code]func(f Fields) string{
 	},
 }
 
-// Resets returns when the provider says its limit lifts, as one sentence with the time and the wait left, the minutes rounded up. Empty
-// once that time has passed
+// Resets formats the rate-limit reset time and rounded-up remaining wait, or returns "" if at has passed.
 func Resets(at, now time.Time) string {
 	if at.IsZero() || at.Sub(now) < time.Second {
 		return ""
@@ -347,7 +335,7 @@ func Resets(at, now time.Time) string {
 	return "The limit resets at " + clock(at, now) + ", in " + wait(at.Sub(now)) + "."
 }
 
-// The time a limit lifts at, in local time: the clock alone today, the weekday within a week, the date otherwise
+// clock formats at in local time using time-only today, weekday within 7 days, or date otherwise.
 func clock(at, now time.Time) string {
 	at = at.Local()
 	now = now.In(at.Location())
@@ -366,7 +354,7 @@ func clock(at, now time.Time) string {
 	return at.Format("Jan 2 2006 15:04")
 }
 
-// The wait left until a limit lifts, in hours and minutes with the minutes rounded up, at least one minute
+// wait formats left in hours and rounded-up minutes (minimum 1m).
 func wait(left time.Duration) string {
 	minutes := max((int(left/time.Second)+59)/60, 1)
 	if hours := minutes / 60; hours > 0 {
@@ -375,14 +363,13 @@ func wait(left time.Duration) string {
 	return fmt.Sprintf("%dm", minutes)
 }
 
-// Label returns the status line of a request refused for the reason, false for a reason with none of its own, which the status names by
-// the refusal's HTTP status
+// Label returns the short status line for a refusal reason, or false if none is defined.
 func Label(reason provider.Reason) (string, bool) {
 	label, ok := labels[reason]
 	return label, ok
 }
 
-// The status line of each reason a request is refused for that has one
+// Short status lines for non-retryable refusal reasons.
 var labels = map[provider.Reason]string{
 	provider.ReasonReasoningConfig: "The provider refused the reasoning effort. Pick an effort it offers.",
 	provider.ReasonContentPolicy:   "The provider's safety filter refused this request.",
@@ -394,8 +381,7 @@ var labels = map[provider.Reason]string{
 	provider.ReasonImageTooLarge: "The request was still over the provider's size limit after its images were shrunk.",
 }
 
-// What the provider said in a failure, its credential shapes masked and the HTTP status it starts with left off. Empty when it said
-// nothing
+// told extracts and masks the provider error message, stripping any leading HTTP status prefix.
 func told(failure *provider.APIError) string {
 	if failure == nil {
 		return ""
@@ -403,7 +389,7 @@ func told(failure *provider.APIError) string {
 	return strings.TrimSpace(credentials.Masked(bare(failure)))
 }
 
-// A failure's message without the HTTP status it starts with
+// bare strips a leading "HTTP <status>:" prefix from failure.Message.
 func bare(failure *provider.APIError) string {
 	text := strings.TrimSpace(failure.Message)
 	if failure.StatusCode > 0 {
@@ -412,7 +398,7 @@ func bare(failure *provider.APIError) string {
 	return text
 }
 
-// The reason of each failure kind, for a failure no classifier gave a reason
+// Fallback reason mapping by ErrorKind when no specific Reason is set.
 var kindReasons = map[provider.ErrorKind]provider.Reason{
 	provider.ErrAuth: provider.ReasonAuth, provider.ErrRateLimit: provider.ReasonRateLimit, provider.ErrQuota: provider.ReasonBilling,
 	provider.ErrContextOverflow: provider.ReasonContextOverflow, provider.ErrModelNotFound: provider.ReasonModelNotFound,
@@ -421,7 +407,7 @@ var kindReasons = map[provider.ErrorKind]provider.Reason{
 	provider.ErrInvalidRequest: provider.ReasonFormat,
 }
 
-// ReasonOf returns the reason of a failure: the classifier's, otherwise the one its kind means, unknown for nil
+// ReasonOf returns the explicit failure Reason, falling back to its ErrorKind mapping or ReasonUnknown.
 func ReasonOf(failure *provider.APIError) provider.Reason {
 	if failure == nil {
 		return provider.ReasonUnknown
@@ -435,10 +421,10 @@ func ReasonOf(failure *provider.APIError) provider.Reason {
 	return provider.ReasonUnknown
 }
 
-// Words of a connection a proxy, a CDN or the network cut mid reply
+// droppingWords matches error strings indicating a proxy, CDN, or network mid-stream disconnect.
 var droppingWords = regexp.MustCompile(`(?i)connection lost|connection reset|connection closed|network connection|network error|terminated`)
 
-// Whether a failure is a stream a proxy or CDN cut mid reply, with no status
+// dropping reports whether a zero-status APIError looks like a mid-stream connection drop.
 func dropping(failure *provider.APIError) bool {
 	if failure.StatusCode != 0 {
 		return false

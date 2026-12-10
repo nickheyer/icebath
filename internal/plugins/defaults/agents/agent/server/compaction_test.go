@@ -17,15 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words after "held off" name why summarizing waits: a pause after a failure or after summaries that made little room, with the time
-// left when the reason gives it, a stop after summaries that made none, the rest of a reply that spent its attempts, with their count when
-// the reason gives it, and the summary engine for any other reason
+// TestHeldOffSaysWhySummarizingWaits verifies heldOff formatting across cooldown, backoff, ineffective, exhausted, and fallback reasons.
 func TestHeldOffSaysWhySummarizingWaits(t *testing.T) {
 	for reason, want := range map[string]string{
-		"cooldown:90":            " for " + strs.About(90*time.Second) + " after an attempt failed",
-		"cooldown":               " after an attempt failed",
-		"structural_backoff:600": " for " + strs.About(600*time.Second) + " because the last summaries made little room",
-		"ineffective":            "because the last summaries made no room",
+		"cooldown:90":            "for " + strs.About(90*time.Second) + " after a failed attempt",
+		"cooldown":               "after a failed attempt",
+		"structural_backoff:600": "for " + strs.About(600*time.Second) + " because recent summaries freed little space",
+		"ineffective":            "because recent summaries freed zero space",
 		"attempts_exhausted:3":   "for the rest of this reply after 3 attempts",
 		"attempts_exhausted:1":   "for the rest of this reply after 1 attempt",
 		"attempts_exhausted":     "for the rest of this reply",
@@ -38,10 +36,8 @@ func TestHeldOffSaysWhySummarizingWaits(t *testing.T) {
 	}
 }
 
-// The first turn on a profile in this process collects the saved tool results that removed sessions pointed at and that no message names,
-// from the folder of every profile, also a young one, and then removes the profile's results older than its sessions are kept that no
-// message names. A result that only a row the model reads names, and one that a session on another profile names, stay. A later turn
-// on the same profile sweeps nothing again (defect 7.12)
+// TestSweepKeepsWhatAnyMessageNames verifies that sweep collects orphaned spill files, deletes expired unreferenced files
+// on the profile, preserves files referenced by any message or profile, and runs only once per profile (defect 7.12).
 func TestSweepKeepsWhatAnyMessageNames(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
@@ -124,17 +120,17 @@ func TestSweepKeepsWhatAnyMessageNames(t *testing.T) {
 		{"work", "retired.txt", false},
 	} {
 		if there(file.profile, file.name) != file.kept {
-			t.Fatalf("after the first turn %s of %s is there: %v, want %v", file.name, file.profile, !file.kept, file.kept)
+			t.Fatalf("after first sweep, %s in %s exists=%v, want %v", file.name, file.profile, !file.kept, file.kept)
 		}
 	}
 	if retired, err := store.RetiredSpill(ctx); err != nil || len(retired) != 0 {
-		t.Fatalf("the candidates left after the sweep are %v, %v", retired, err)
+		t.Fatalf("remaining retired spill candidates = %v, err = %v", retired, err)
 	}
 
 	write("default", "later.txt", old)
 	a.sweep(cfg.In("default"))
 	a.working.Wait()
 	if !there("default", "later.txt") {
-		t.Fatal("a later turn on the profile swept the saved results again")
+		t.Fatal("second sweep call on same profile should not run again")
 	}
 }

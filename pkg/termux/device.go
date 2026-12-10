@@ -8,20 +8,20 @@ import (
 	"strings"
 )
 
-// What the Termux of a phone holds toward a program's closure, and what Android gives every app
+// Device describes the Termux packages and libraries installed on a device alongside Android system libraries.
 type Device struct {
-	// Packages installed in the prefix, by name, at their versions
+	// Installed maps installed package names to their versions.
 	Installed map[string]string
-	// Files of the prefix's lib folder by name, with the package owning each, empty for a file no package owns
+	// Libraries maps filenames in the prefix's lib directory to their owning package (or "" if unowned).
 	Libraries map[string]string
-	// Libraries Android lets an app load, by file name
+	// System contains Android public library filenames available to apps.
 	System map[string]bool
 }
 
-// Status words of dpkg under which a package's files are on disk: unpacked or configured, triggers aside
+// unpacked lists dpkg status states where package files exist on disk.
 var unpacked = []string{"unpacked", "half-configured", "triggers-awaiting", "triggers-pending", "installed"}
 
-// Packages dpkg's status file records as on disk, by name, at their versions
+// ReadStatus parses a dpkg status file into a map of installed package names to versions.
 func ReadStatus(r io.Reader) (map[string]string, error) {
 	stanzas, err := Stanzas(r)
 	if err != nil {
@@ -37,7 +37,7 @@ func ReadStatus(r io.Reader) (map[string]string, error) {
 	return out, nil
 }
 
-// Files of a dpkg file list (info/<package>.list): one path a line, a trailing slash dropped
+// ReadList parses a dpkg info/<package>.list file into paths with trailing slashes removed.
 func ReadList(r io.Reader) []string {
 	var out []string
 	scanner := bufio.NewScanner(r)
@@ -50,8 +50,7 @@ func ReadList(r io.Reader) []string {
 	return out
 }
 
-// Sections of a file of pacman's local database ("%NAME%", then its values a line each, then a blank line), by the name between the
-// percent signs
+// pacmanSections parses a pacman local database file into sections keyed by "%NAME%" headers.
 func pacmanSections(r io.Reader) map[string][]string {
 	out := map[string][]string{}
 	scanner := bufio.NewScanner(r)
@@ -72,7 +71,7 @@ func pacmanSections(r io.Reader) map[string][]string {
 	return out
 }
 
-// Name and version of a package as the desc file of pacman's local database records it
+// ReadPacmanDesc returns the package name and version from a pacman local database desc file.
 func ReadPacmanDesc(r io.Reader) (string, string) {
 	sections := pacmanSections(r)
 	first := func(name string) string {
@@ -84,7 +83,7 @@ func ReadPacmanDesc(r io.Reader) (string, string) {
 	return first("NAME"), first("VERSION")
 }
 
-// Files of a package as the files file of pacman's local database lists them, each as an absolute path, directories left out
+// ReadPacmanFiles returns absolute non-directory file paths from a pacman local database files entry.
 func ReadPacmanFiles(r io.Reader) []string {
 	var out []string
 	for _, path := range pacmanSections(r)["FILES"] {
@@ -95,7 +94,7 @@ func ReadPacmanFiles(r io.Reader) []string {
 	return out
 }
 
-// Library files of a list of files, by name: those directly in the prefix's lib folder
+// LibraryFiles returns filenames located directly under Prefix/lib.
 func LibraryFiles(paths []string) []string {
 	var out []string
 	for _, path := range paths {
@@ -106,15 +105,13 @@ func LibraryFiles(paths []string) []string {
 	return out
 }
 
-// Libraries of AOSP's list of public libraries (platform/system/core, rootdir/etc/public.libraries.android.txt), which Android installs
-// as /system/etc/public.libraries.txt: what an app may load when the phone's own lists can't be read
+// Public is AOSP's fallback list of public Android native libraries when device lists cannot be read.
 var Public = []string{"libandroid.so", "libaaudio.so", "libamidi.so", "libbinder_ndk.so", "libc.so", "libcamera2ndk.so", "libdl.so", "libEGL.so",
 	"libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libicu.so", "libicui18n.so", "libicuuc.so", "libjnigraphics.so", "liblog.so",
 	"libmediandk.so", "libm.so", "libnativehelper.so", "libnativewindow.so", "libneuralnetworks.so", "libOpenMAXAL.so", "libOpenSLES.so",
 	"libRS.so", "libstdc++.so", "libsync.so", "libvulkan.so", "libwebviewchromium_plat_support.so", "libz.so"}
 
-// Libraries a list of public libraries names for a process of the bitness given (32 or 64): a library a line, perhaps followed by 32 or
-// 64 when it is there for one bitness alone and by nopreload. Comments after #
+// ReadPublic parses an Android public.libraries.txt file for the given bitness (32 or 64).
 func ReadPublic(r io.Reader, bits int) []string {
 	var out []string
 	scanner := bufio.NewScanner(r)
@@ -137,7 +134,7 @@ func ReadPublic(r io.Reader, bits int) []string {
 	return out
 }
 
-// The mirror of the main repository a mirror file of termux-tools names ("MAIN=" a quoted address, as pkg sources it), and its weight
+// ReadMirror extracts the MAIN mirror URL and WEIGHT from a termux-tools mirror file.
 func ReadMirror(r io.Reader) (string, int) {
 	main, weight := "", 0
 	scanner := bufio.NewScanner(r)
@@ -157,8 +154,7 @@ func ReadMirror(r io.Reader) (string, int) {
 	return main, weight
 }
 
-// Addresses apt's sources name, in order: the address of each "deb" line of a sources.list, its options in brackets skipped, and of each
-// "URIs:" field of a .sources file
+// ReadSources returns repository base URLs from apt sources.list or deb822 .sources files.
 func ReadSources(r io.Reader) []string {
 	var out []string
 	scanner := bufio.NewScanner(r)

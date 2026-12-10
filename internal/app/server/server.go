@@ -1,4 +1,4 @@
-// Package server serves the data that the terminal app reads from the server besides the settings, such as the styles that a profile keeps
+// Package server serves non-config terminal app data such as custom profile styles.
 package server
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 )
 
-// Profile subfolder that contains the profile styles, one YAML file for each style
+// Profile subdirectory containing custom YAML style files.
 const stylesFolder = "styles"
 
 type service struct {
@@ -30,7 +30,7 @@ func (s *service) Mount(services *connect.Server) {
 	appv1connect.RegisterAppServiceHandler(services, s)
 }
 
-// Skins returns the style files in the profile styles folder, each named after its file name without the extension
+// Skins returns all YAML style files from the profile's styles directory.
 func (s *service) Skins(ctx context.Context, request *appv1.SkinsRequest) (*appv1.SkinsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// ExtraQuantization is the Extra key for Nebius's weight format for the model, such as fp8.
+// ExtraQuantization is the Extra map key for the model weight quantization format (e.g., fp8).
 const ExtraQuantization = "quantization"
 
-// listing reads Nebius's verbose models listing.
+// listing fetches Nebius Token Factory's verbose model listing.
 type listing struct{}
 
 func Register(registry *models.Registry) {
@@ -24,7 +24,7 @@ func (listing) Kinds() []string {
 	return []string{nebiustokenfactoryconfig.Name}
 }
 
-// List returns every model Nebius lists for the key, read from its verbose listing on its own address, with every fact each row states.
+// List fetches all available models and their capabilities from Nebius Token Factory.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	items, ok := models.Fetch(ctx, env.Config, env.Route, target(env.Route.BaseURL))
 	if !ok {
@@ -33,7 +33,7 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return models.Rows(items, Read), true
 }
 
-// target returns the verbose listing's address on Nebius's own endpoint, and the models path for any other base.
+// target returns the verbose models URL for Nebius's default endpoint, or base + "/models" for custom URLs.
 func target(base string) string {
 	custom := strings.TrimRight(strings.TrimSpace(base), "/")
 	if custom == "" || custom == strings.TrimRight(nebiustokenfactoryconfig.Endpoint, "/") {
@@ -42,8 +42,7 @@ func target(base string) string {
 	return custom + "/models"
 }
 
-// Read takes what the verbose listing states for one model beside the generic fields: its quantization, the features it lists (tool
-// calls, structured output, reasoning and image input) and the sampling parameters it takes.
+// Read extracts quantization, supported features, image input, and temperature support from a Nebius model entry.
 func Read(item map[string]any, facts *provider.Facts) {
 	if quantization := strings.TrimSpace(text(item["quantization"])); quantization != "" {
 		if facts.Extra == nil {
@@ -84,7 +83,7 @@ func text(v any) string {
 	return s
 }
 
-// words returns the non-empty lower case texts in a decoded list.
+// words returns trimmed, lowercase non-empty strings from list.
 func words(list []any) []string {
 	out := make([]string, 0, len(list))
 	for _, item := range list {

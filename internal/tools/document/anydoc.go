@@ -16,21 +16,19 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
-// The anydoc 0.2.4 document converter behind a C ABI of three exports, built with cargo build --release --target wasm32-wasip1:
-// anydoc_alloc(len) ptr, anydoc_dealloc(ptr, len), and anydoc_to_markdown(ptr, len, ext_ptr, ext_len, ext_is_fallback,
-// status_ptr), which returns the result's pointer and length packed as ptr<<32 | len
+// Embedded anydoc 0.2.4 WASI converter (exports: anydoc_alloc, anydoc_dealloc, anydoc_to_markdown returning ptr<<32 | len).
 //
 //go:embed anydoc.wasm
 var anydocWasm []byte
 
-// Statuses anydoc_to_markdown writes: Markdown, an error payload, no format told by the content or the extension
+// Status codes written by anydoc_to_markdown.
 const (
 	statusConverted    = 0
 	statusFailed       = 1
 	statusUnrecognized = 2
 )
 
-// Failure the converter reported: its variant, its message, and for NeedsOcr the 1-indexed pages that have no text layer
+// convertError captures an error payload from anydoc (plus 1-based page numbers for NeedsOcr).
 type convertError struct {
 	kind    string
 	message string
@@ -39,8 +37,7 @@ type convertError struct {
 
 func (e *convertError) Error() string { return e.message }
 
-// Cache returns the folder in the user's cache folder where the converter's compiled native code is kept. It is empty when the system
-// has no user cache folder.
+// Cache returns the directory storing compiled wazero converter code, or empty if unavailable.
 func Cache() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
@@ -49,15 +46,14 @@ func Cache() string {
 	return filepath.Join(dir, "icebath", "wazero")
 }
 
-// Compiled converter, compiled on first use with its native code cached under the user cache folder. A failed compile is tried
-// again by the next call
+// module compiles the embedded Wasm module on first use and caches native code on disk.
 func (r *Reader) module(ctx context.Context) (wazero.Runtime, wazero.CompiledModule, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.compiled != nil {
 		return r.runtime, r.compiled, nil
 	}
-	// Every later call shares what this one sets up, so the caller giving up must not undo it
+	// Detach cancellation because subsequent calls share this compiled runtime.
 	ctx = context.WithoutCancel(ctx)
 	config := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
 	var cache wazero.CompilationCache
@@ -86,8 +82,7 @@ func compile(ctx context.Context, runtime wazero.Runtime) (wazero.CompiledModule
 	return runtime.CompileModule(ctx, anydocWasm)
 }
 
-// Markdown of the bytes from a fresh instance of the converter, the content telling the format and ext, without its dot, standing in
-// when the content has no signature
+// markdown converts data to Markdown in a fresh Wasm instance, using ext (without leading dot) as a format fallback.
 func (r *Reader) markdown(ctx context.Context, data []byte, ext string) (string, error) {
 	runtime, compiled, err := r.module(ctx)
 	if err != nil {
@@ -98,7 +93,7 @@ func (r *Reader) markdown(ctx context.Context, data []byte, ext string) (string,
 	if err != nil {
 		return "", fmt.Errorf("anydoc module failed to start: %w", err)
 	}
-	// Closing the instance frees everything it allocated
+	// Closing the module instance frees guest allocations.
 	defer mod.Close(ctx)
 	alloc, convert := mod.ExportedFunction("anydoc_alloc"), mod.ExportedFunction("anydoc_to_markdown")
 	if alloc == nil || convert == nil {
@@ -147,7 +142,7 @@ func (r *Reader) markdown(ctx context.Context, data []byte, ext string) (string,
 	return "", fmt.Errorf("anydoc returned unknown status %d", status)
 }
 
-// Failure of a NUL separated payload: the variant, the message, and for NeedsOcr the comma separated pages and the page count
+// convertFailure parses a NUL-separated error payload from anydoc.
 func convertFailure(payload string) error {
 	fields := strings.Split(payload, "\x00")
 	if len(fields) < 2 {
@@ -169,7 +164,7 @@ func convertFailure(payload string) error {
 	return failure
 }
 
-// Copies bytes into guest memory, returning their pointer, zero for none
+// guestWrite allocates and copies data into guest memory, returning 0 for empty input.
 func guestWrite(ctx context.Context, mod api.Module, alloc api.Function, data []byte) (uint32, error) {
 	if len(data) == 0 {
 		return 0, nil

@@ -26,14 +26,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a program asks of the agent the way OpenAI clients do
+// chats returns the OpenAI-compatible chat completions route.
 func (a *API) chats() []Route {
 	return []Route{
 		{Name: "chat_completions", Method: http.MethodPost, Path: "/v1/chat/completions", Handle: a.chatCompletions},
 	}
 }
 
-// A request of chat completions
+// chatRequest is the JSON request body for /v1/chat/completions.
 type chatRequest struct {
 	Model    string        `json:"model"`
 	Provider string        `json:"provider"`
@@ -41,24 +41,22 @@ type chatRequest struct {
 	Stream   any           `json:"stream"`
 }
 
-// One message of the conversation a request tells
+// chatMessage is a single role/content entry in a chat request.
 type chatMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
 }
 
-// What a request of a conversation comes to: what the agent is told on top of what every session is told, the conversation so far,
-// and the message to answer
+// told holds parsed system instructions, prior conversation turns, and the final user message.
 type told struct {
 	system  string
 	history []said
 	last    content
-	// What the user wrote first, which with the system text names the conversation
+	// First user message text, used with system text to derive a conversation key.
 	first string
 }
 
-// Reads the messages of a request: those of the system are what the agent is told, the last one of the user is the one to answer,
-// and the others of the user and of the agent are the conversation so far
+// messages extracts system instructions, prior turns, and the final user message to answer.
 func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatMessage) (told, error) {
 	var out told
 	var system []string
@@ -90,7 +88,7 @@ func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatM
 				out.history = append(out.history, said{sessionsv1.Role_ROLE_USER, text})
 			}
 		case "assistant":
-			// What the agent wrote after the message to answer is no part of what it answers
+			// Ignore assistant messages appearing after the final user prompt.
 			if text != "" && i < last {
 				if n := len(out.history); n > 0 && out.history[n-1].role == sessionsv1.Role_ROLE_ASSISTANT {
 					out.history[n-1].text = text
@@ -102,13 +100,12 @@ func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatM
 	}
 	out.system = strings.Join(system, "\n\n")
 	if last < 0 || !out.last.visible() {
-		return told{}, invalid("The messages do not include a user message with content. End them with the message to answer.")
+		return told{}, invalid("Messages must include a user message with content, ending with the prompt to answer.")
 	}
 	return out, nil
 }
 
-// The model that answers a request that asks for the name: one the profile's settings give the name, any model of its providers where
-// the profile lets programs name them, and the model of the profile for every other name, as programs send names of their own
+// route resolves a requested model and provider against configured aliases and direct provider models.
 func (a *API) route(cfg *config.Config, model, from string) modelRoute {
 	model, from = strings.TrimSpace(model), strings.TrimSpace(from)
 	if _, routes := modelRoutes(cfg); model != "" {
@@ -119,7 +116,7 @@ func (a *API) route(cfg *config.Config, model, from string) modelRoute {
 	if model == "" || agentNamed(cfg, model) || !cfg.GetBool(apiconfig.DirectModels) {
 		return modelRoute{}
 	}
-	// A name that starts with a provider of the profile and a slash names a model of that provider
+	// Treat "provider/model" as a direct provider route when the prefix matches a configured instance.
 	if before, after, cut := strings.Cut(model, "/"); cut && from == "" && after != "" && a.providers != nil &&
 		slices.ContainsFunc(a.providers.Instances(cfg), func(instance provider.Instance) bool { return instance.ID == before }) {
 		return modelRoute{Provider: before, Model: after}
@@ -127,16 +124,16 @@ func (a *API) route(cfg *config.Config, model, from string) modelRoute {
 	return modelRoute{Provider: from, Model: model}
 }
 
-// Told a program whose request the agent ended without an answer for, where nothing says why
-const noAnswer = "The agent ended without an answer. Ask again."
+// Fallback error message when a turn ends without output or an explicit error.
+const noAnswer = "The agent finished without a response. Try again."
 
-// What the agent is sent for a message that shows something and says nothing
-const lookAt = "Look at what came with this message."
+// Default prompt text when a user message contains only attachments.
+const lookAt = "Inspect the attached content."
 
-// Most bytes of a file handed to a program inside a reply
+// Maximum image file size in bytes inlined into responses.
 const inlineLimit = 20 << 20
 
-// The path on this computer of a file a reply names, which names it as the sandbox of the profile sees it
+// hosted maps a sandbox path to its host filesystem path.
 func (a *API) hosted(cfg *config.Config, path string) string {
 	if a.terminal != nil {
 		if host := a.terminal.Hosted(cfg, path); host != "" {
@@ -146,15 +143,14 @@ func (a *API) hosted(cfg *config.Config, path string) string {
 	return fsx.ExpandHome(path)
 }
 
-// Hands a program the images a reply names: each replaces its name as a picture the program can show, where the profile's
-// guards let the file be read. Any other file stays named as it was
+// inlined replaces readable MEDIA: image tags with base64 Markdown images.
 func (a *API) inlined(cfg *config.Config, text string) string {
 	if !strings.Contains(text, "MEDIA:") {
 		return text
 	}
 	return gateway.MediaTags(text, func(tag, named, cut string) string {
 		path, rest := a.hosted(cfg, named), ""
-		// A bare path may run into the punctuation of its sentence, which stays after the picture unless the file is named so
+		// Preserve trailing sentence punctuation if the trimmed path exists on disk.
 		if short := a.hosted(cfg, cut); cut != named && !fsx.IsFile(path) && fsx.IsFile(short) {
 			path, rest = short, named[len(cut):]
 		}
@@ -175,19 +171,18 @@ func (a *API) inlined(cfg *config.Config, text string) string {
 	})
 }
 
-// What a chat completion says of the tokens it used
+// chatUsage formats token counts for OpenAI chat completion responses.
 func chatUsage(used usage) map[string]any {
 	return map[string]any{"prompt_tokens": used.Input, "completion_tokens": used.Output, "total_tokens": used.Input + used.Output}
 }
 
-// What an answer that did not run to its end says of itself beside the answer
+// extras builds the icebath extension object attached to incomplete or failed chat completions.
 func extras(reply runner.Reply, reason string, completed bool) map[string]any {
 	return map[string]any{"completed": completed, "partial": !completed && strings.TrimSpace(reply.Text) != "", "failed": reply.Failure != "",
 		"stopped": reply.Stopped, "waiting": reply.Waiting, "error": reply.Failure, "finish_reason": reason}
 }
 
-// chatCompletions answers a chat completions request: the agent answers the user's last message in the conversation's session, in one
-// reply or streamed while it writes.
+// chatCompletions handles /v1/chat/completions requests, returning a single reply or an SSE stream.
 func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var raw json.RawMessage
 	if err := Decode(w, r, &raw); err != nil {
@@ -195,7 +190,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	}
 	var body chatRequest
 	if err := json.Unmarshal(raw, &body); err != nil || len(body.Messages) == 0 {
-		return invalid("The request has no messages. Send them as a list under messages.")
+		return invalid("Request is missing messages. Send them as a list under messages.")
 	}
 	tuning, err := tuned(raw)
 	if err != nil {
@@ -214,7 +209,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	if err != nil {
 		return err
 	}
-	// A program that names its session goes on in it, or in the one its name led to before. Any other is told by how it starts
+	// Resume a named session if provided; otherwise derive or match the conversation session.
 	store, err := a.runner.Store(cfg)
 	if err != nil {
 		return err
@@ -285,8 +280,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	})
 }
 
-// Answers a request once however often it is sent under the same idempotency key: the first sending is answered by the work, and
-// one sent again while that goes on waits for it, both and every later one getting the same answer. A request with no key is its own
+// once deduplicates non-streaming responses by Idempotency-Key and request fingerprint.
 func (a *API) once(w http.ResponseWriter, r *http.Request, cfg *config.Config, what string, raw []byte,
 	work func() (int, map[string]string, any, error)) error {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -345,7 +339,7 @@ func (a *API) once(w http.ResponseWriter, r *http.Request, cfg *config.Config, w
 	if headers == nil {
 		headers = map[string]string{}
 	}
-	// An answer the agent gave is kept, one that failed before it answered is asked for again
+	// Cache only 2xx responses so failed requests can be retried.
 	if status/100 == 2 {
 		a.keep(cfg, func(state *kept) {
 			state.Replays[scoped] = replay{Fingerprint: fingerprint, Status: status, Headers: headers, Body: body, At: time.Now()}
@@ -355,8 +349,7 @@ func (a *API) once(w http.ResponseWriter, r *http.Request, cfg *config.Config, w
 	return nil
 }
 
-// Takes the name for this request to answer, waiting while another request under it is answered: done with nothing held once kept says
-// what the name is for was kept, otherwise held until the release handed back lets the name go, after the answer was kept
+// take acquires an in-flight lock for flight or returns early if kept reports a cached result.
 func (a *API) take(ctx context.Context, flight string, kept func() bool) (release func(), done bool, err error) {
 	for {
 		if kept() {

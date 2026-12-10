@@ -1,6 +1,4 @@
-// The tools of memory: the memory tool, with which the model saves to the built-in notes of its profile, every change of one file in one
-// batch of operations, behind the gate of memory that asks the user or holds the change for them where the profile asks first or an
-// unattended review would delete, counting the calls of each session toward its reviews. And the tools of the outside services
+// Package tools implements the built-in memory tool and registers external memory service tools.
 package tools
 
 import (
@@ -15,17 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the memory tool
+// Name is the built-in memory tool name.
 const Name = "memory"
 
-// Failures of making room a turn may meet before the tool tells the model to stop
+// Maximum consolidation failures allowed per turn before stopping further calls.
 const failuresPerTurn = 3
 
 type notes struct {
 	memory  *memory.Registry
 	reviews *review.Reviews
 	mu      sync.Mutex
-	// Failures of making room in the current turn of each session
+	// Consolidation failures in the current turn, keyed by session ID.
 	failures map[string]int
 }
 
@@ -36,7 +34,7 @@ func Register(registry *tools.Registry, host *memory.Registry, reviews *review.R
 
 func (n *notes) Tools() []tools.Def {
 	return []tools.Def{{
-		Name: Name, Toolset: memory.Toolset, Title: "Memory", About: "Save what to remember across sessions", Group: memory.Group,
+		Name: Name, Toolset: memory.Toolset, Title: "Memory", About: "Save facts to remember across sessions", Group: memory.Group,
 		Icon: tools.IconRecord, Subject: "target", Schema: schema([]string{memory.Notes, memory.User}),
 		Dynamic: func(env *tools.Env) map[string]any {
 			if on := memory.StoreOf(env.Config).On(); len(on) > 0 {
@@ -45,11 +43,11 @@ func (n *notes) Tools() []tools.Def {
 			return nil
 		},
 		Check:   func(env *tools.Env) bool { return len(memory.StoreOf(env.Config).On()) > 0 },
-		Lacks:   func(*tools.Env) string { return "Notes and About you are both off in the memory settings." },
+		Lacks:   func(*tools.Env) string { return "Notes and About you are both disabled in memory settings." },
 		Handler: n.handle,
 		Effect:  tools.Mutates,
 		Search:  tools.Listed,
-		// The agent's own notes
+		// Agent's persistent notes.
 		Housekeeping: true,
 		Summary: func(args map[string]any, content string, _, _ int) string {
 			return fmt.Sprintf("[%s] %s on %s", Name, tools.SummaryText(args, "action", "?"), tools.SummaryText(args, "target", "?")) +
@@ -58,27 +56,26 @@ func (n *notes) Tools() []tools.Def {
 	}}
 }
 
-// A call of the memory tool or of skill_manage starts again what the reviews of its session wait for
+// Dispatched notifies the review tracker when memory or skill_manage runs.
 func (n *notes) Dispatched(call *tools.Call) {
 	n.reviews.Called(call.SessionID, call.Name)
 }
 
-// Forgets the failures of the turn that ended
+// Ended clears per-turn failure counts when the turn ends.
 func (n *notes) Ended(_ *tools.Env, session string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	delete(n.failures, session)
 }
 
-// What a call of the memory tool came to: the reply the model reads, what the user is shown in its place, and whether it failed at
-// making room or at picking an entry
+// outcome stores the model reply, user-facing display text, and whether the error was a consolidation failure.
 type outcome struct {
 	reply         Reply
 	shown         string
 	consolidating bool
 }
 
-// Runs one call of the memory tool, the user shown what became of it in their words while the model reads the reply
+// handle runs a memory tool call and tracks repeated consolidation failures per turn.
 func (n *notes) handle(ctx context.Context, call *tools.Call) string {
 	o := n.run(ctx, call)
 	call.Display = o.shown
@@ -102,16 +99,16 @@ func (n *notes) handle(ctx context.Context, call *tools.Call) string {
 func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 	cfg := call.Env.Config
 	store := memory.StoreOf(cfg)
-	// A review writes for the session it reviews, whose turn it is not
+	// Reviews write to the reviewed session rather than the review runner session.
 	session := call.SessionID
 	if under, reviewing := n.reviews.Of(call.SessionID); reviewing {
 		session = under.Session
 	}
 	target, ops, refusal := parse(store, call.Args)
 	if refusal != "" {
-		shown := "Not saved because the change was incomplete."
+		shown := "Not saved because the request was incomplete."
 		if named, _ := call.Args["target"].(string); (named == memory.Notes || named == memory.User) && !store.Enabled(named) {
-			shown = memory.Title(named) + " is off in the memory settings, so nothing was saved."
+			shown = memory.Title(named) + " is disabled in memory settings, so nothing was saved."
 		}
 		return outcome{reply: refused(refusal), shown: shown}
 	}
@@ -131,7 +128,7 @@ func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 		return failed(err)
 	case gated.Held != nil:
 		return outcome{reply: Reply{"success": true, "staged": true, "pending_id": gated.Held.ID, "message": gated.Message},
-			shown: "The change waits for you on the Memory screen."}
+			shown: "Pending approval on the Memory screen."}
 	case gated.Refused != "":
 		return outcome{reply: refused(tools.BoundError(gated.Refused)), shown: gated.Message}
 	}
@@ -146,12 +143,12 @@ func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 	return outcome{reply: success(target, result), shown: told(result)}
 }
 
-// What a call that could not reach the store came to
+// failed builds an outcome for a store access error.
 func failed(err error) outcome {
 	return outcome{reply: refused(tools.BoundError(err.Error())), shown: "Not saved. " + strs.Full(err.Error())}
 }
 
-// The target and the operations of the call, or why it can't write
+// parse validates and extracts the target store and operations from call arguments.
 func parse(store *memory.Store, args map[string]any) (string, []memory.Op, string) {
 	target, _ := args["target"].(string)
 	switch target {
@@ -159,25 +156,24 @@ func parse(store *memory.Store, args map[string]any) (string, []memory.Op, strin
 	case "":
 		return "", nil, "target is required: 'memory' or 'user'. Nothing was written."
 	default:
-		return "", nil, tools.BoundError(fmt.Sprintf("There is no target '%s'. Use 'memory' or 'user'. Nothing was written.", target))
+		return "", nil, tools.BoundError(fmt.Sprintf("Unknown target '%s'. Use 'memory' or 'user'. Nothing was written.", target))
 	}
 	if !store.Enabled(target) {
-		return "", nil, fmt.Sprintf("Writes to %s are off in the memory settings. Nothing was written.", fileName(store, target))
+		return "", nil, fmt.Sprintf("Writes to %s are disabled in memory settings. Nothing was written.", fileName(store, target))
 	}
 	list, _ := args["operations"].([]any)
 	if len(list) == 0 {
-		return "", nil, "operations is required: a list of {action, content, old_text} changes, with one item for a single change. Nothing " +
-			"was written."
+		return "", nil, "operations is required: a list of {action, content, old_text} operations. Nothing was written."
 	}
 	ops := make([]memory.Op, 0, len(list))
 	for i, item := range list {
 		fields, ok := item.(map[string]any)
 		if !ok {
-			return "", nil, fmt.Sprintf("Operation %d is not an object of action, content and old_text. Nothing was written.", i+1)
+			return "", nil, fmt.Sprintf("Operation %d must be an object with action, content, and old_text. Nothing was written.", i+1)
 		}
 		if named, ok := fields["target"]; ok && named != nil && named != target {
-			return "", nil, fmt.Sprintf("Operation %d has another target. One call writes one store, so make a call for each. Nothing was "+
-				"written.", i+1)
+			return "", nil, fmt.Sprintf("Operation %d specifies a different target. All operations in a call must use the same target. "+
+				"Nothing was written.", i+1)
 		}
 		ops = append(ops, memory.Op{Action: text(fields["action"]), Content: text(fields["content"]), Old: text(fields["old_text"])})
 	}

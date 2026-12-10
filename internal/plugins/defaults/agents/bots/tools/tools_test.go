@@ -21,8 +21,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// messenger sets up the default profile as a bot in a test folder, with the relay over its session store the way icebath sets them up, and
-// returns the message tool over them, the settings and the store
+// Sets up the default profile as a bot with a relay and session store in a temporary directory.
 func messenger(t *testing.T) (registrant, *config.Config, sessions.Store) {
 	t.Helper()
 	dir := t.TempDir()
@@ -64,8 +63,7 @@ func messenger(t *testing.T) (registrant, *config.Config, sessions.Store) {
 	return registrant{relay: relay.New(cfg, nil, nil, host, nil, &stores.Registry, nil), bots: roster.New(cfg, nil, nil)}, cfg, store
 }
 
-// Only the session that holds the Bot Session title speaks for the bot: a clone that carries the Bot Session mark is refused before
-// anything is checked or sent, and the Bot Session itself passes on to the checks of the message
+// Verifies that only the titled Bot Session can send messages via message_agent; cloned sessions with the Bot Session flag are rejected.
 func TestMessagesLeaveTheBotSessionAlone(t *testing.T) {
 	ctx := t.Context()
 	r, cfg, store := messenger(t)
@@ -92,27 +90,26 @@ func TestMessagesLeaveTheBotSessionAlone(t *testing.T) {
 		}
 		var said map[string]any
 		if err := json.Unmarshal([]byte(answer), &said); err != nil {
-			t.Fatalf("the tool answered %q: %v", answer, err)
+			t.Fatalf("failed to unmarshal tool response %q: %v", answer, err)
 		}
 		text, _ := said["reason"].(string)
 		return text
 	}
 	if got := reason(clone); got != "not_bot_chat" {
-		t.Errorf("a marked clone of the Bot Session is answered with the reason %q, want not_bot_chat", got)
+		t.Errorf("cloned Bot Session reason = %q, want not_bot_chat", got)
 	}
 	if got := reason(chat); got != "invalid" {
-		t.Errorf("the Bot Session is answered with the reason %q, want invalid for the missing message", got)
+		t.Errorf("Bot Session reason = %q, want invalid for missing message", got)
 	}
 }
 
-// A read of a transcript that asks for previews keeps the answers of the message tool whole, as upstream keeps them among its card tools:
-// an answer is the record of a message handed to another bot
+// Verifies that message_agent preserves its full output in transcript previews.
 func TestMessageAnswersStayWhole(t *testing.T) {
 	defs := registrant{}.Tools()
 	if len(defs) != 1 || defs[0].Name != roster.Tool {
-		t.Fatalf("the bot tools are %d, want %s alone", len(defs), roster.Tool)
+		t.Fatalf("tool count = %d, want only %s", len(defs), roster.Tool)
 	}
 	if got := defs[0].Preview; !got.Whole || got.Long || len(got.Bodies) > 0 || len(got.Scalars) > 0 {
-		t.Errorf("%s declares the preview %+v, want it whole and nothing more", roster.Tool, got)
+		t.Errorf("%s preview = %+v, want Whole=true only", roster.Tool, got)
 	}
 }

@@ -14,12 +14,12 @@ import (
 // Digits of the longest decimal integer literal CPython converts (sys.int_info.default_max_str_digits)
 const maxIntDigits = 4300
 
-// Arguments of a call: the positional ones, starred ones included, and the keywords
+// callArgs groups positional/starred arguments and keyword arguments for a call.
 type callArgs struct {
 	args, keywords []*Node
 }
 
-// expressions: expression (',' expression)* [','], a Tuple when a comma is read
+// expressions: expression (',' expression)* [',']
 func (p *parser) expressions() *Node {
 	if !p.enter(1) {
 		return nil
@@ -28,7 +28,7 @@ func (p *parser) expressions() *Node {
 	return p.tupleOf(p.expression)
 }
 
-// star_expressions: star_expression (',' star_expression)* [','], a Tuple when a comma is read
+// star_expressions: star_expression (',' star_expression)* [',']
 func (p *parser) starExpressions() *Node {
 	if !p.enter(1) {
 		return nil
@@ -37,8 +37,7 @@ func (p *parser) starExpressions() *Node {
 	return p.tupleOf(p.starExpression)
 }
 
-// elem, or the Tuple of elem (',' elem)+ [','] | elem ','. CPython reads the elements after the first in a loop of a group, two rule
-// levels below the first
+// tupleOf parses one element or a comma-separated Tuple, matching CPython's two-level loop depth.
 func (p *parser) tupleOf(elem func() *Node) *Node {
 	start := p.pos
 	a := elem()
@@ -91,7 +90,7 @@ func (p *parser) expression() *Node {
 	})
 }
 
-// expression_without_invalid: the alternatives of expression with no invalid_* rule tried under them
+// expressionWithoutInvalid parses expression alternatives without running invalid_* error rules.
 func (p *parser) expressionWithoutInvalid() *Node {
 	if !p.enter(1) {
 		return nil
@@ -154,7 +153,7 @@ func (p *parser) starExpression() *Node {
 	})
 }
 
-// '*' bitwise_or as a Starred, else other
+// starred parses '*' bitwise_or as a Starred node, or falls back to other.
 func (p *parser) starred(other func() *Node) *Node {
 	start := p.pos
 	if p.op("*") != nil {
@@ -233,7 +232,7 @@ func (p *parser) namedExpression() *Node {
 	return nil
 }
 
-// ( assignment_expression | expression !':=' ), the element of a generator expression and a positional argument
+// assignmentOrExpression parses an assignment expression or plain expression not followed by ':='.
 func (p *parser) assignmentOrExpression() *Node {
 	if !p.enter(1) {
 		return nil
@@ -272,8 +271,7 @@ func (p *parser) conjunction() *Node {
 	})
 }
 
-// operand (word operand)+ as a BoolOp of op, or the one operand. CPython reads the operands after the first in a loop of a group, two
-// rule levels below the first
+// boolOp parses one operand or a BoolOp chain joined by word, matching CPython's two-level loop depth.
 func (p *parser) boolOp(word string, op Kind, operand func() *Node) *Node {
 	start := p.pos
 	a := operand()
@@ -355,9 +353,7 @@ func (p *parser) comparison() *Node {
 	return p.make(Compare, start, one(a), ops, comparators)
 }
 
-// compare_op_bitwise_or_pair: the comparison operator and the bitwise_or it compares with, nil when none reads; '<>' fails unless
-// barry_as_FLUFL is imported, where '!=' raises, and in the second pass raises as invalid_noteq. Each operator is a rule of its own
-// under the pair's (eq_bitwise_or, noteq_bitwise_or, ...), and '!=' a group inside noteq_bitwise_or
+// compareOpPair parses a comparison operator and right bitwise_or operand, enforcing barry_as_FLUFL '<>' / '!=' rules.
 func (p *parser) compareOpPair() (*Node, *Node) {
 	if !p.enter(2) {
 		return nil, nil
@@ -414,7 +410,7 @@ func (p *parser) compareOpPair() (*Node, *Node) {
 	p.pos++
 	b := p.bitwiseOr()
 	if b == nil && k == IsNot {
-		// isnot_bitwise_or failed: is_bitwise_or reads 'is' alone
+		// isnot_bitwise_or failed; fall back to is_bitwise_or matching bare 'is'.
 		p.pos = start + 1
 		k, last = Is, t
 		b = p.bitwiseOr()
@@ -426,7 +422,7 @@ func (p *parser) compareOpPair() (*Node, *Node) {
 	return opNode(k, t, last)[0], b
 }
 
-// Operators of the binary operations, by the rule whose loop reads them
+// Binary operator token mappings by precedence rule.
 var (
 	orOps    = map[string]Kind{"|": BitOr}
 	xorOps   = map[string]Kind{"^": BitXor}
@@ -436,7 +432,7 @@ var (
 	termOps  = map[string]Kind{"*": Mult, "/": Div, "//": FloorDiv, "%": Mod, "@": MatMult}
 )
 
-// left (op operand)*, each operator of ops read into a BinOp from token start on, left to right
+// binary parses a left-associative chain of BinOp nodes for operators in ops.
 func (p *parser) binary(start int, left *Node, ops map[string]Kind, operand func() *Node) *Node {
 	for {
 		t := p.tok()
@@ -659,8 +655,7 @@ func (p *parser) primary() *Node {
 	}
 }
 
-// One step of primary after a, read from token start on: '.' NAME, genexp, '(' [arguments] ')' or '[' slices ']'. For t_primary
-// (target) the step counts only when '(', '[' or '.' follows it
+// primarySuffix parses one attribute, call, or subscript suffix on a; when target is true, it requires a trailing '(', '[', or '.'.
 func (p *parser) primarySuffix(a *Node, start int, target bool) *Node {
 	mark := p.pos
 	ends := func(n *Node) *Node {
@@ -748,7 +743,7 @@ func (p *parser) slice() *Node {
 	lower := p.expression()
 	if p.op(":") != nil {
 		upper := p.expression()
-		// [':' [expression]], a group CPython reads with a rule of its own
+		// [':' [expression]] uses a nested depth check matching CPython's rule group.
 		var step *Node
 		if !p.enter(1) {
 			return nil
@@ -782,7 +777,7 @@ func (p *parser) atom() *Node {
 			return p.nameExpr(n, Load)
 		}
 	}
-	// The lookahead &(STRING|FSTRING_START|TSTRING_START) is a group CPython reads with a rule of its own, one level up for an instant
+	// Account for CPython's lookahead group nesting depth.
 	if !p.enter(1) {
 		return nil
 	}
@@ -813,7 +808,7 @@ func (p *parser) atom() *Node {
 	return nil
 }
 
-// The first of alts that reads, as one parenthesized group of alternatives
+// alternatives tries each parser in alts and returns the first match.
 func (p *parser) alternatives(alts ...func() *Node) *Node {
 	if !p.enter(1) {
 		return nil
@@ -829,9 +824,7 @@ func (p *parser) alternatives(alts ...func() *Node) *Node {
 	return nil
 }
 
-// Constant of the NUMBER token t; a decimal integer of more digits than CPython converts raises its error, on the number's lines with
-// no column (an offset of 0) as CPython leaves it. A decimal integer that starts with 0 is all zeros, which CPython converts whatever
-// their number
+// number builds a Constant node for t, rejecting decimal integers exceeding maxIntDigits (leading-zero sequences of '0' are exempt).
 func (p *parser) number(t *Token) *Node {
 	text := t.Text
 	decimal := text[0] != '0'
@@ -992,8 +985,7 @@ func (p *parser) dict() *Node {
 	return nil
 }
 
-// ','.double_starred_kvpair+, double_starred_kvpair: '**' bitwise_or | kvpair; the keys, nil for each '**', and the values. The
-// levels it opens are those of CPython's rule, its gather and the loop that reads the pairs after the first
+// kvpairs parses comma-separated dict key-value pairs (with nil keys for '**' unpacking), matching CPython's recursion depth accounting.
 func (p *parser) kvpairs() ([]*Node, []*Node) {
 	if !p.enter(2) {
 		return nil, nil
@@ -1021,7 +1013,7 @@ func (p *parser) kvpairs() ([]*Node, []*Node) {
 	return keys, values
 }
 
-// double_starred_kvpair: '**' bitwise_or | kvpair; the key, nil for '**', and the value, nil when none reads
+// doubleStarredKvpair parses '**' bitwise_or (returning a nil key) or kvpair.
 func (p *parser) doubleStarredKvpair() (*Node, *Node) {
 	if !p.enter(1) {
 		return nil, nil
@@ -1069,7 +1061,7 @@ func (p *parser) genexp() *Node {
 	return p.comprehension(GeneratorExp, "(", ")", p.assignmentOrExpression)
 }
 
-// open elt for_if_clauses close as a comprehension of kind k, else invalid_comprehension
+// comprehension parses a comprehension enclosed by open/close, falling back to invalid_comprehension on error.
 func (p *parser) comprehension(k Kind, open, close string, elt func() *Node) *Node {
 	if !p.enter(1) {
 		return nil
@@ -1233,8 +1225,7 @@ func (p *parser) arguments() (callArgs, bool) {
 	return a, ok
 }
 
-// args: ','.(starred_expression | (assignment_expression | expression !':=') !'=')+ [',' kwargs] | kwargs; a starred argument among the
-// keyword arguments is a positional one
+// args parses positional and keyword call arguments, grouping starred arguments with positional args.
 func (p *parser) args() (callArgs, bool) {
 	if !p.enter(1) {
 		return callArgs{}, false
@@ -1242,7 +1233,7 @@ func (p *parser) args() (callArgs, bool) {
 	defer p.leave(1)
 	start := p.pos
 	if positional := p.gather(",", p.positionalArg); positional != nil {
-		// [',' kwargs], a group CPython reads with a rule of its own
+		// [',' kwargs] uses a nested depth check matching CPython's rule group.
 		mark := p.pos
 		var kw []*Node
 		if !p.enter(1) {
@@ -1264,7 +1255,7 @@ func (p *parser) args() (callArgs, bool) {
 	return callArgs{}, false
 }
 
-// The positional arguments followed by the starred ones of kw, and the keywords of kw
+// collectArgs partitions starred items from kw into positional args and keeps remaining keyword args.
 func collectArgs(positional, kw []*Node) callArgs {
 	out := callArgs{args: positional}
 	for _, n := range kw {
@@ -1408,8 +1399,7 @@ func (p *parser) keywordArg() *Node {
 	return nil
 }
 
-// strings (memo): invalid_string_tstring_concat | (fstring | string)+ | tstring+, the pieces joined into one Constant, JoinedStr or
-// TemplateStr spanning them all
+// strings (memo): parses adjacent string, f-string, or t-string pieces into a single Constant, JoinedStr, or TemplateStr.
 func (p *parser) strings() *Node {
 	if !p.enter(1) {
 		return nil
@@ -1438,8 +1428,7 @@ func (p *parser) strings() *Node {
 	})
 }
 
-// (fstring | string)+, or tstring+ when template: each piece read, nil when none is. CPython reads the pieces in a loop, the str and
-// f-string pieces through a group: an f-string or string one rule level below the loop's piece, a t-string level with it
+// stringPieces parses one or more adjacent string/f-string (or t-string) pieces, matching CPython's recursion depth accounting.
 func (p *parser) stringPieces(template bool) []*Node {
 	if !p.enter(1) {
 		return nil
@@ -1453,7 +1442,7 @@ func (p *parser) stringPieces(template bool) []*Node {
 		case template && t.Kind == TStringStart:
 			piece = p.fstring(true)
 		case template:
-			// tstring, a rule CPython calls to find no TSTRING_START
+			// Account for CPython's tstring rule depth check.
 			if p.enter(1) {
 				p.leave(1)
 			}
@@ -1470,7 +1459,7 @@ func (p *parser) stringPieces(template bool) []*Node {
 					p.leave(1)
 				}
 			default:
-				// fstring and string, rules CPython calls to find neither token
+				// Account for CPython's fstring/string rule depth check.
 				if p.enter(1) {
 					p.leave(1)
 				}
@@ -1488,8 +1477,7 @@ func (p *parser) stringPieces(template bool) []*Node {
 	return nil
 }
 
-// invalid_string_tstring_concat: (fstring|string)+ tstring | tstring+ (fstring|string), raised from the last piece before the other
-// kind to the first piece of it
+// invalidStringTStringConcat reports an error when mixing t-strings with regular or f-strings.
 func (p *parser) invalidStringTStringConcat() {
 	if !p.enter(1) {
 		return
@@ -1508,8 +1496,7 @@ func (p *parser) invalidStringTStringConcat() {
 	}
 }
 
-// The pieces of a strings rule joined: bytes or str pieces alone into one Constant, else the literal parts and fields of every piece in
-// one JoinedStr (TemplateStr for t-strings), adjacent literal parts merged and empty ones dropped
+// concat combines parsed string pieces into a Constant, JoinedStr, or TemplateStr, merging adjacent literals and rejecting mixed bytes/nonbytes.
 func (p *parser) concat(start int, pieces []*Node, template bool) *Node {
 	bytes, text, fstr := false, false, false
 	for _, c := range pieces {
@@ -1548,8 +1535,7 @@ func (p *parser) concat(start int, pieces []*Node, template bool) *Node {
 	return &Node{Kind: kind, Start: p.toks[start].Start, End: p.endAt(), Fields: [][]*Node{mergeConstants(flat)}}
 }
 
-// The parts with each run of adjacent str Constants merged into one, spanning the run and of the first one's kind, and the empty ones
-// dropped
+// mergeConstants merges adjacent Constant nodes and drops empty string constants.
 func mergeConstants(parts []*Node) []*Node {
 	var out []*Node
 	for i := 0; i < len(parts); i++ {
@@ -1576,8 +1562,7 @@ func mergeConstants(parts []*Node) []*Node {
 	return out
 }
 
-// Constant of the STRING token t, its value decoded, a bytes value for a b prefix; nil after raising CPython's error for a value that
-// does not decode
+// stringConstant decodes a String token into a Constant node, raising a SyntaxError on invalid escapes or non-ASCII bytes.
 func (p *parser) stringConstant(t *Token) *Node {
 	text := t.Text
 	i := strings.IndexAny(text, `'"`)
@@ -1630,8 +1615,7 @@ func (p *parser) stringConstant(t *Token) *Node {
 	return n
 }
 
-// fstring: FSTRING_START fstring_middle* FSTRING_END, or tstring (template): TSTRING_START tstring_middle* TSTRING_END; a JoinedStr or
-// TemplateStr of the literal parts, decoded with the empty ones dropped, and the replacement fields
+// fstring parses an f-string or t-string into a JoinedStr or TemplateStr, decoding literal segments and dropping empty ones.
 func (p *parser) fstring(template bool) *Node {
 	if !p.enter(1) {
 		return nil
@@ -1665,10 +1649,9 @@ func (p *parser) fstring(template bool) *Node {
 	return &Node{Kind: kind, Start: open.Start, End: end.End, Fields: [][]*Node{values}}
 }
 
-// The literal text tokens of kind middle and the replacement fields that follow, in order, and the Constants of the literal text,
-// whose values are still as written; fields are Interpolations when interpolation, else FormattedValues
+// stringParts collects raw Constant literal parts and replacement fields (Interpolation or FormattedValue) until the closing token.
 func (p *parser) stringParts(middle TokenKind, template, raw, interpolation bool) (parts, middles []*Node) {
-	// CPython reads the parts in a loop of fstring_middle (fstring_format_spec in a format spec), each a rule of its own
+	// Account for CPython's loop rule depth per part.
 	if !p.enter(1) {
 		return nil, nil
 	}
@@ -1690,8 +1673,7 @@ func (p *parser) stringParts(middle TokenKind, template, raw, interpolation bool
 	return parts, middles
 }
 
-// Decodes the literal text of each Constant: doubled braces halved and, unless raw, backslash escapes read; false after raising the
-// error of one that does not decode, placed at its text
+// decodeParts unescapes doubled braces and backslash escapes in literal Constant parts, reporting any decode error.
 func (p *parser) decodeParts(middles []*Node, raw bool) bool {
 	for _, c := range middles {
 		value := halveBraces(newlines(c.Str), raw)
@@ -1708,9 +1690,7 @@ func (p *parser) decodeParts(middles []*Node, raw bool) bool {
 	return true
 }
 
-// fstring_replacement_field, or tstring_replacement_field (template): '{' annotated_rhs '='? [fstring_conversion] [':'
-// format_spec*] '}' | invalid_*_replacement_field. A FormattedValue, or an Interpolation when interpolation, after the Constant of
-// the field's text when it has the debug '='
+// replacementField parses a '{...}' field into a FormattedValue or Interpolation, prepending a debug text Constant when '=' is present.
 func (p *parser) replacementField(template, raw, interpolation bool) []*Node {
 	if !p.enter(1) {
 		return nil
@@ -1792,8 +1772,7 @@ func (p *parser) debugText(start, end int) string {
 	return newlines(b.String())
 }
 
-// fstring_conversion: '!' NAME, the NAME; it raises from the '!' to the NAME when space parts the two, or when the NAME is not s/r/a, the string named by letter
-// (_PyPegen_check_fstring_conversion)
+// conversion parses a '!' conversion specifier (s, r, or a) with no intervening whitespace (_PyPegen_check_fstring_conversion).
 func (p *parser) conversion(letter rune) *Token {
 	if !p.enter(1) {
 		return nil
@@ -1821,8 +1800,7 @@ func (p *parser) conversion(letter rune) *Token {
 	return name
 }
 
-// fstring_full_format_spec: ':' fstring_format_spec*, a JoinedStr of the spec's literal text and replacement fields (FormattedValues in
-// a t-string too); nil when no ':' follows
+// formatSpec parses an optional ':' format specifier into a JoinedStr.
 func (p *parser) formatSpec(template, raw bool) *Node {
 	if !p.enter(1) {
 		return nil
@@ -1919,7 +1897,7 @@ func (p *parser) invalidReplacementField(template, raw bool) {
 	}
 }
 
-// Text with \r\n and a lone \r read as \n, as CPython reads source before tokenizing it
+// newlines normalizes CRLF and CR line endings to LF.
 func newlines(s string) string {
 	if !strings.Contains(s, "\r") {
 		return s
@@ -1927,7 +1905,7 @@ func newlines(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }
 
-// Literal text of an f- or t-string with each doubled brace halved; outside raw text the braces of a \N{...} escape stay as written
+// halveBraces unescapes '{{' and '}}' in f-/t-string literal text while preserving '\N{...}' braces in non-raw strings.
 func halveBraces(s string, raw bool) string {
 	if !strings.Contains(s, "{{") && !strings.Contains(s, "}}") {
 		return s
@@ -1959,14 +1937,12 @@ func halveBraces(s string, raw bool) string {
 	return b.String()
 }
 
-// Value of the body of a str literal with its backslash escapes decoded, as CPython's decode_unicode_with_escapes reads it, or the
-// message of the UnicodeDecodeError it raises
+// unescape decodes backslash escapes in a string literal body (matching decode_unicode_with_escapes) or returns an error message.
 func unescape(body string) (string, string) {
 	if !strings.Contains(body, `\`) {
 		return body, ""
 	}
-	// CPython writes each non-ASCII character as \U%08x, and a backslash before one as \, before decoding, so positions in its
-	// messages count those escapes
+	// Expand non-ASCII runes to \U%08x (and precede non-ASCII backslashes with \u005c) so error byte positions match CPython.
 	var b strings.Builder
 	for i := 0; i < len(body); {
 		if body[i] == '\\' {
@@ -1991,7 +1967,7 @@ func unescape(body string) (string, string) {
 	return decodeEscapes(b.String())
 }
 
-// Reads the escapes of the ASCII text s as CPython's unicode_escape codec does
+// decodeEscapes decodes backslash escapes in ASCII text s using CPython's unicode_escape rules.
 func decodeEscapes(s string) (string, string) {
 	var out []byte
 	for i := 0; i < len(s); {
@@ -2040,7 +2016,7 @@ func decodeEscapes(s string) (string, string) {
 			case 'U':
 				count = 8
 			}
-			// CPython's message names the escape by its letter and one X per hex digit
+			// Format the escape name using its prefix letter and X placeholders per hex digit.
 			reason := `truncated \` + string(rune(c)) + strings.Repeat("X", count) + " escape"
 			var v uint32
 			for ; count > 0; count-- {
@@ -2085,7 +2061,7 @@ func decodeEscapes(s string) (string, string) {
 	return string(out), ""
 }
 
-// Message of the UnicodeDecodeError of the unicode_escape codec about s[start:end]
+// escapeError formats a CPython unicode_escape decode error for s[start:end].
 func escapeError(s string, start, end int, reason string) string {
 	if end == start+1 {
 		return fmt.Sprintf("'unicodeescape' codec can't decode byte 0x%02x in position %d: %s", s[start], start, reason)
@@ -2093,7 +2069,7 @@ func escapeError(s string, start, end int, reason string) string {
 	return fmt.Sprintf("'unicodeescape' codec can't decode bytes in position %d-%d: %s", start, end-1, reason)
 }
 
-// out with the code point r written in UTF-8, a surrogate as its three bytes (WTF-8), since a Python str can hold one alone
+// appendRune encodes r into out as UTF-8, preserving lone UTF-16 surrogates as WTF-8 bytes.
 func appendRune(out []byte, r rune) []byte {
 	if r >= 0xd800 && r <= 0xdfff {
 		return append(out, byte(0xe0|r>>12), byte(0x80|(r>>6)&0x3f), byte(0x80|r&0x3f))
@@ -2101,8 +2077,7 @@ func appendRune(out []byte, r rune) []byte {
 	return utf8.AppendRune(out, r)
 }
 
-// Value of the body of a bytes literal with its backslash escapes decoded, as CPython's _PyBytes_DecodeEscape reads it, or the message
-// of the ValueError it raises
+// unescapeBytes decodes backslash escapes in a bytes literal body (_PyBytes_DecodeEscape) or returns an error message.
 func unescapeBytes(s string) (string, string) {
 	if !strings.Contains(s, `\`) {
 		return s, ""
@@ -2159,7 +2134,7 @@ func unescapeBytes(s string) (string, string) {
 	return string(out), ""
 }
 
-// Identifier of a NAME as written, NFKC-normalized when it holds a character that is not ASCII (_PyPegen_new_identifier)
+// identifier returns s NFKC-normalized when it contains non-ASCII bytes (_PyPegen_new_identifier).
 func identifier(s string) string {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
@@ -2169,8 +2144,7 @@ func identifier(s string) string {
 	return s
 }
 
-// Python's repr of the str s: in single quotes, or double quotes when s holds a single quote and no double one, a backslash and the
-// quote escaped, \t, \n and \r by their letters, and every other character str.isprintable refuses as \x, \u or \U and its hexadecimal
+// pyRepr formats s as a Python string literal using single quotes (or double quotes if s contains ' without ") and escaping non-printable characters.
 func pyRepr(s string) string {
 	quote := '\''
 	if strings.ContainsRune(s, '\'') && !strings.ContainsRune(s, '"') {
@@ -2203,8 +2177,7 @@ func pyRepr(s string) string {
 	return b.String()
 }
 
-// Copy of the expression e in context c, CPython's _PyPegen_set_expr_context: a Name, Attribute or Subscript, and a Starred, List or
-// Tuple with its parts too; any other expression as it is
+// setCtx returns a shallow copy of expression e (and nested Starred/List/Tuple targets) with context c (_PyPegen_set_expr_context).
 func setCtx(e *Node, c Kind) *Node {
 	switch e.Kind {
 	case NameExpr, Attribute, Subscript, Starred, List, Tuple:
@@ -2227,7 +2200,7 @@ func setCtx(e *Node, c Kind) *Node {
 	return &n
 }
 
-// What CPython calls the expression e in its messages (_PyPegen_get_expr_name)
+// exprName returns CPython's human-readable name for expression e (_PyPegen_get_expr_name).
 func (p *parser) exprName(e *Node) string {
 	switch e.Kind {
 	case Attribute:
@@ -2385,7 +2358,7 @@ func (p *parser) invalidExpression() {
 	p.pos = start
 }
 
-// Whether e is the name of a Python 2 statement, print or exec (_PyPegen_check_legacy_stmt)
+// legacyStatement reports whether e is the Name "print" or "exec" (_PyPegen_check_legacy_stmt).
 func legacyStatement(e *Node) bool {
 	return e.Kind == NameExpr && (e.Ident == "print" || e.Ident == "exec")
 }
@@ -2429,8 +2402,7 @@ func (p *parser) invalidNamedExpression() {
 				return nil
 			}
 		}
-		// !(list|tuple|genexp|'True'|'None'|'False') bitwise_or '=' bitwise_or !('='|':='), the lookahead a group CPython reads with a
-		// rule of its own
+		// !(list|tuple|genexp|'True'|'None'|'False') bitwise_or '=' bitwise_or !('='|':=')
 		p.pos = start
 		excluded := false
 		if p.enter(1) {
@@ -2548,7 +2520,7 @@ func (p *parser) invalidArguments() {
 	p.pos = start
 }
 
-// The last item of the last comprehension of gens: its last condition, else its iterable (_PyPegen_get_last_comprehension_item)
+// lastComprehensionItem returns the last filter condition or iterable of the final comprehension clause.
 func lastComprehensionItem(gens []*Node) *Node {
 	last := gens[len(gens)-1]
 	if ifs := last.Fields[2]; len(ifs) > 0 {
@@ -2580,7 +2552,7 @@ func (p *parser) invalidKwarg() {
 			return
 		}
 	}
-	// !(NAME '=') expression '=', from the expression to the '='; the lookahead a group CPython reads with a rule of its own
+	// !(NAME '=') expression '='
 	p.pos = start
 	keyword := false
 	if p.enter(1) {
@@ -2647,8 +2619,7 @@ func (p *parser) invalidComprehension() {
 	p.pos = start
 }
 
-// invalid_for_if_clause: 'async'? 'for' (bitwise_or (',' bitwise_or)* [',']) !'in', the group read by a rule of its own and its
-// further targets by a loop of a group
+// invalid_for_if_clause: 'async'? 'for' (bitwise_or (',' bitwise_or)* [',']) !'in'
 func (p *parser) invalidForIfClause() {
 	if !p.enter(1) {
 		return
@@ -2707,7 +2678,7 @@ func (p *parser) invalidDoubleStarredKvpairs() {
 	p.pos = start
 }
 
-// The rest of the dictionary rules after a key: ':' '*' bitwise_or and ':' &('}'|','); whether it raised
+// invalidDictValue checks for invalid '*' unpacking or missing values after ':' in a dict literal.
 func (p *parser) invalidDictValue() bool {
 	colon := p.op(":")
 	if colon == nil {

@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The rule of the per-model efforts, and how an override's key names a model: its id, the id in another case, and the name after the
-// last slash on either side
+// TestPerModelEfforts checks effort parsing and per-model override matching (exact ID, case-insensitive ID, and suffix after the last slash).
 func TestPerModelEfforts(t *testing.T) {
 	for _, value := range []any{"", "   ", "\t", "\n", "bogus", "very-high", "0", "off", "true", "default", nil, true, "thinking",
 		map[string]any{"enabled": true}, map[string]any{"effort": 0}} {
@@ -22,10 +21,10 @@ func TestPerModelEfforts(t *testing.T) {
 		}
 	}
 	if effort, ok := provider.ParseEffort(map[string]any{"enabled": true, "effort": "thinking"}); !ok || effort != "thinking" {
-		t.Errorf("a tier of the provider's own was %q", effort)
+		t.Errorf("custom provider effort parsed as %q, want %q", effort, "thinking")
 	}
 	if effort, ok := provider.ParseEffort(map[string]any{"enabled": false, "effort": "low"}); !ok || effort != "none" {
-		t.Errorf("an entry turned off was %q", effort)
+		t.Errorf("disabled entry parsed as %q, want %q", effort, "none")
 	}
 
 	cases := []struct {
@@ -49,7 +48,7 @@ func TestPerModelEfforts(t *testing.T) {
 		{"model-a", map[string]any{"model-c": "xhigh"}, nil, ""},
 		{"model-a", map[string]any{"model-a": "xhigh", "model-c": "medium"}, nil, "xhigh"},
 		{"model-c", map[string]any{"model-a": "xhigh", "model-c": "medium"}, nil, "medium"},
-		// An id is matched as it is written: a date after it or a dot for a dash makes another id
+		// Model IDs match literally: appended dates or dot/dash differences do not match.
 		{"model-a-20250101", map[string]any{"model-a": "low"}, nil, ""},
 		{"model-1.5", map[string]any{"model-1-5": "low"}, nil, ""},
 	}

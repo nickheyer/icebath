@@ -5,49 +5,48 @@ import (
 	"strconv"
 )
 
-// Source of every run of the board, the worker sessions' and the helper sessions', which the sessions record and the tools see
+// Source identifies kanban-originated worker and helper sessions.
 const Source = "kanban"
 
-// The attempt a worker session works on: the board, the task and the run it may change, and how it was started. Every turn of the worker
-// carries it on its context
+// Attempt identifies the active board task run attached to a worker session context.
 type Attempt struct {
 	Board, Task string
 	Run         int64
-	// Claim the run holds, which names the icebath that runs it
+	// Lock claim identifier owned by the running instance.
 	Claim string
-	// Profile the worker runs as
+	// Execution profile name for the worker.
 	Profile string
-	// Folder it works in, and the branch of a worktree
+	// Working directory path and optional git branch.
 	Workspace, Branch string
-	// Title of the project the task is of, empty for none, and the kind of its workspace
+	// Linked project title (if any) and workspace kind.
 	Project, Kind string
 	Tenant        string
-	// Claimed from review, so it reviews the work rather than doing it
+	// True when claimed from review rather than ready.
 	Review bool
-	// Worked in a goal loop, with the most turns it takes
+	// True when running in a goal loop, with optional max turn count.
 	Goal  bool
 	Turns int
 }
 
 type attemptKey struct{}
 
-// Context carrying the attempt
+// Within attaches attempt to ctx.
 func Within(ctx context.Context, attempt Attempt) context.Context {
 	return context.WithValue(ctx, attemptKey{}, attempt)
 }
 
-// Attempt the context carries, false outside a worker's turn
+// AttemptOf extracts the active Attempt from ctx, if present.
 func AttemptOf(ctx context.Context) (Attempt, bool) {
 	attempt, ok := ctx.Value(attemptKey{}).(Attempt)
 	return attempt, ok
 }
 
-// Origin of the runs of an attempt, board/task/run, which stops them from any icebath
+// Origin returns the canonical board/task/run identifier for an attempt.
 func Origin(board, task string, run int64) string {
 	return board + "/" + task + "/" + strconv.FormatInt(run, 10)
 }
 
-// Asks the runner host to stop the turn of the attempt that runs the task under the run, in this icebath or another
+// stop cancels any active turn for task run via the runner host.
 func (s *Store) stop(task Task, run int64, why string) {
 	if host := s.boards.Host(); host != nil && run != 0 {
 		host.CancelOf(task.Assignee, Source, Origin(s.Slug(), task.ID, run), why)

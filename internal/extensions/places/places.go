@@ -12,32 +12,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder inside a folder of a project its extensions are kept in, as alpha names it
+// Holder is the relative directory within a project directory where local extensions live.
 const Holder = ".icebath/plugins"
 
-// Folders inside a folder of extensions that are never extensions: those of the manifests of other agents' plugins, as alpha skips them
+// Metadata directories for other agents' plugin formats that are skipped during discovery.
 var foreign = []string{".claude-plugin", ".codex-plugin", ".cursor-plugin", ".devin-plugin", ".kimi-plugin"}
 
-// Files that make a folder an extension's: icebath's manifest, or one of the Agent Plugins format at the top or in .claude-plugin
+// Manifest filenames that identify an extension directory.
 var manifests = []string{"extension.yaml", "plugin.json", ".claude-plugin/plugin.json"}
 
-// An extension's folder found in a project
+// Found describes an extension directory discovered in a project.
 type Found struct {
-	// Folder of the extension, whole and with its links followed, and the name of its folder, which its manifest must name it by
+	// Dir is the resolved extension directory, and Name is its directory name (which must match the manifest name).
 	Dir, Name string
-	// Folder of extensions it was found in, whole as the project holds it, and the folder of the project that holds that one
+	// Holder is the plugins directory containing the extension, and At is the project directory containing Holder.
 	Holder, At string
-	// Category folder it is nested in, empty for one right in its folder of extensions
+	// Category is the optional parent category directory name, or empty if directly inside Holder.
 	Category string
 }
 
-// A folder found and left out, with why, a sentence a user reads
+// Refused describes a discovered directory that was skipped, along with a user-facing reason.
 type Refused struct {
 	Dir, Why string
 }
 
-// Root of the project a folder is in: the nearest folder holding it, itself among them, that is the top of a git repository, otherwise the
-// folder itself. Both whole, with their links followed
+// Root returns the resolved git repository root containing folder, or the resolved folder itself if not in a repository.
 func Root(folder string) string {
 	folder = fsx.Resolved(folder)
 	for dir := folder; ; dir = filepath.Dir(dir) {
@@ -50,10 +49,8 @@ func Root(folder string) string {
 	}
 }
 
-// The extensions of a project for a session working in the folder, as alpha finds them in ./.icebath/plugins: the folder of extensions of
-// each folder from the session's up to the root of its project, innermost first, each holding extension folders right in it or one
-// category folder deep, sorted by name. An extension whose name one nearer to the session's folder has is left out, as is a folder of
-// extensions or an extension's folder that is a link leading out of the project, and one others can change, each with why
+// Find discovers project extensions in .icebath/plugins directories walking up from folder to root (innermost first),
+// sorted by name at each level. Shadowed extensions, symlinks escaping root, and group/world-writable directories are returned in refused.
 func Find(folder, root string) ([]Found, []Refused) {
 	folder, root = fsx.Resolved(folder), fsx.Resolved(root)
 	if !fsx.Within(folder, root) {
@@ -65,8 +62,8 @@ func Find(folder, root string) ([]Found, []Refused) {
 	for dir := folder; ; dir = filepath.Dir(dir) {
 		for _, f := range level(dir, root, &refused) {
 			if nearer, taken := named[f.Name]; taken {
-				refused = append(refused, Refused{Dir: f.Dir, Why: "An extension named " + f.Name + " closer to the session's folder, " +
-					"at " + nearer + ", overrides it."})
+				refused = append(refused, Refused{Dir: f.Dir, Why: "Overridden by a closer extension named " + f.Name +
+					" at " + nearer + "."})
 				continue
 			}
 			named[f.Name] = f.Dir
@@ -79,7 +76,7 @@ func Find(folder, root string) ([]Found, []Refused) {
 	return found, refused
 }
 
-// The extensions of the folder of extensions of one folder of the project, those that can't be taken refused
+// level collects valid extensions from a single .icebath/plugins directory under dir.
 func level(dir, root string, refused *[]Refused) []Found {
 	holder := filepath.Join(dir, filepath.FromSlash(Holder))
 	if _, err := os.Lstat(holder); err != nil {
@@ -91,8 +88,8 @@ func level(dir, root string, refused *[]Refused) []Found {
 	}
 	for _, folder := range []string{filepath.Dir(real), real} {
 		if who, err := Others(folder); err == nil && who != "" {
-			*refused = append(*refused, Refused{Dir: holder, Why: strs.Capital(who) + " can change " + folder + ", so they could add their " +
-				"own code to the project's extensions."})
+			*refused = append(*refused, Refused{Dir: holder, Why: strs.Capital(who) + " can modify " + folder +
+				" and add untrusted code to project extensions."})
 			return nil
 		}
 	}
@@ -121,16 +118,16 @@ func level(dir, root string, refused *[]Refused) []Found {
 	return out
 }
 
-// An extension's folder of a folder of extensions, refused when it leads out of the project or others can change it
+// extension validates a single extension directory within root and checks its write permissions.
 func extension(dir, name, category, holder, at, root string, refused *[]Refused) (Found, bool) {
 	real, ok := inside(dir, root, refused)
 	if !ok {
 		return Found{}, false
 	}
 	if who, err := Others(real); err != nil || who != "" {
-		why := strs.Capital(who) + " can change it, so they could add their own code."
+		why := strs.Capital(who) + " can modify this directory and add untrusted code."
 		if err != nil {
-			why = "Its write permissions can't be checked: " + err.Error()
+			why = "Cannot check write permissions: " + err.Error()
 		}
 		*refused = append(*refused, Refused{Dir: dir, Why: why})
 		return Found{}, false
@@ -138,22 +135,21 @@ func extension(dir, name, category, holder, at, root string, refused *[]Refused)
 	return Found{Dir: real, Name: name, Holder: holder, At: at, Category: category}, true
 }
 
-// Where the path leads with its links followed, refused when that is outside the project
+// inside resolves symlinks for path and verifies the target stays within root.
 func inside(path, root string, refused *[]Refused) (string, bool) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		*refused = append(*refused, Refused{Dir: path, Why: "It can't be read: " + err.Error()})
+		*refused = append(*refused, Refused{Dir: path, Why: "Cannot read path: " + err.Error()})
 		return "", false
 	}
 	if !fsx.Within(real, root) {
-		*refused = append(*refused, Refused{Dir: path, Why: "It is a link that leads out of the project, to " + real + "."})
+		*refused = append(*refused, Refused{Dir: path, Why: "Symlink points outside the project to " + real + "."})
 		return "", false
 	}
 	return real, true
 }
 
-// Names of the folders of a folder, sorted, those that are never extensions left out: dunder folders and the manifest folders of other
-// agents' plugins
+// entries returns sorted subdirectory names in dir, skipping dunder directories and foreign plugin metadata directories.
 func entries(dir string) []string {
 	list, err := os.ReadDir(dir)
 	if err != nil {
@@ -173,7 +169,7 @@ func entries(dir string) []string {
 	return out
 }
 
-// Whether a folder holds a manifest of an extension
+// holds reports whether dir contains an extension manifest file.
 func holds(dir string) bool {
 	return slices.ContainsFunc(manifests, func(name string) bool { return fsx.Lexists(filepath.Join(dir, filepath.FromSlash(name))) })
 }
@@ -183,8 +179,7 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// Who other than its owner may change the file or folder, as a user reads it, such as every user of this computer. Empty when nobody may.
-// A path that is not there is changed by nobody
+// Others returns a user-facing description of who besides the owner can modify path, or empty if restricted to the owner or missing.
 func Others(path string) (string, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {

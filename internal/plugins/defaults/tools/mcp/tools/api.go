@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How one server of a profile stands, for the screens and commands
+// Status describes the state of a configured MCP server.
 type Status struct {
 	Name      string
 	Transport string
@@ -26,41 +26,39 @@ type Status struct {
 	State string
 	Error string
 	Tools int
-	// Settings as kept
+	// Raw stored configuration.
 	Raw     map[string]any
 	Enabled bool
-	// Extension that ships it, empty for one the profile sets up
+	// Extension bundling this server, or empty if user-configured.
 	Extension string
 	OAuth     bool
 	SignedIn  bool
-	// Values its settings name as ${NAME}, and those of them that are not set
+	// Variable references (${NAME}) used in settings, and any unresolved variable names.
 	Reads       []string
 	Missing     []string
 	Sampling    map[string]int
 	Elicitation map[string]int
 }
 
-// File the servers of the profile of the settings write what they say on their error stream to
+// LogPath returns the stderr log file path for the active profile's MCP servers.
 func LogPath(cfg *config.Config) string {
 	return logPath(cfg.ProfileDir(cfg.Profile()))
 }
 
-// Every server the profile has with how it stands, by name. Nothing connects for it
+// Status returns the current status of each configured server without connecting.
 func (m *Manager) Status(cfg *config.Config) []Status {
 	p := m.pool(cfg)
 	return p.status(keptValues(p.cfg))
 }
 
-// Names of the values the profile keeps for its servers to read, sorted, never their text, and every server it has with how it stands, the
-// values read once for both
+// Listing returns the sorted variable names configured for the profile and the status of each server.
 func (m *Manager) Listing(cfg *config.Config) ([]string, []Status) {
 	p := m.pool(cfg)
 	values := table(p.cfg.Get(mcpconfig.Values))
 	return keptNames(values), p.status(func() map[string]any { return values })
 }
 
-// Every server the profile has with how it stands, by name: its servers table read once, both for the servers that run and for those left
-// out, and every server rendered with the values given
+// status builds sorted server Status entries using the provided variable values.
 func (p *pool) status(values func() map[string]any) []Status {
 	raw := table(p.cfg.Written(mcpconfig.Servers))
 	workspace := p.workspaceDir()
@@ -133,7 +131,7 @@ func (p *pool) status(values func() map[string]any) []Status {
 	return out
 }
 
-// Value under a dotted path of a table, nil when there is none
+// lookupPath returns the value at a dotted path in m, or nil if missing.
 func lookupPath(m map[string]any, path string) any {
 	var v any = m
 	for _, part := range strings.Split(strings.TrimPrefix(path, "."), ".") {
@@ -156,14 +154,13 @@ func lookupPath(m map[string]any, path string) any {
 	return v
 }
 
-// What a reload changed
+// Reload summarizes the servers and tools affected by a reload.
 type Reload struct {
 	Reconnected, Added, Removed, Failed []string
 	Tools, Servers                      int
 }
 
-// Stops every server of the profile and connects those the settings now want again, then tells the open sessions of the profile what
-// changed
+// Reload stops all servers in the profile, reconnects enabled servers, and notifies active sessions.
 func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	p := m.pool(cfg)
 	p.mu.Lock()
@@ -172,8 +169,7 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	p.close()
 	p.mu.Lock()
 	p.cooldown, p.strikes, p.failures = map[string]time.Time{}, map[string]int{}, map[string]string{}
-	// A pass still running stops at the close, or started since and connects the servers the fresh pass then leaves to it, so the reload
-	// waits for both
+	// Wait for any in-flight discovery pass to stop before running the fresh pass.
 	var passes []*discovery
 	if p.run != nil && p.run.alive() {
 		passes = append(passes, p.run)
@@ -186,8 +182,7 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 		case <-ctx.Done():
 		}
 	}
-	// The sessions of the profile take their tools whole at their next turn, every byte a server changed included, and every check of a
-	// tool counts as asked again
+	// Advance the reload counter and force tool checks to re-evaluate on the next turn.
 	m.mu.Lock()
 	m.reloads[p.profile]++
 	m.mu.Unlock()
@@ -204,7 +199,7 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	}
 	p.mu.Unlock()
 	sort.Strings(after)
-	// Both lists are sorted, so each is searched by halves
+	// Both lists are sorted, so binary search suffices.
 	for _, name := range after {
 		if _, had := slices.BinarySearch(before, name); had {
 			r.Reconnected = append(r.Reconnected, name)
@@ -224,7 +219,7 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 			r.Failed = append(r.Failed, status.Name)
 		}
 	}
-	// The note tells what the reload changed with what earlier changes left untold, and is told even when nothing changed
+	// Announce reload results together with any pending changes, even if nothing changed.
 	changed := map[string]string{}
 	for change, names := range map[string][]string{changeAdded: r.Added, changeRestarted: r.Reconnected, changeRemoved: r.Removed} {
 		for _, name := range names {
@@ -236,32 +231,31 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	return r
 }
 
-// Times the servers of the profile were loaded again from scratch, after which a session of the profile takes its tools whole
+// Reloads returns the number of full reloads completed for the profile.
 func (m *Manager) Reloads(profile string) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.reloads[profile]
 }
 
-// Tool a probe found
+// Summary describes a tool discovered by a server probe.
 type Summary struct {
 	Name        string
 	Description string
 }
 
-// What a probe found
+// Probe contains the capabilities and tools discovered from a single server connection.
 type Probe struct {
 	Tools []Summary
-	// Prompts and resources the server lists, nil when it lists none or offers none
+	// Prompt and resource counts, or nil if unsupported or unavailable.
 	Prompts, Resources *int
-	// Characters of each tool's schema as the model sees it
+	// Character count of each tool's schema and description.
 	SchemaChars map[string]int
-	// It answered the handshake
+	// True if the server completed the initialization handshake.
 	Initialized bool
 }
 
-// Connects a server once with the settings given, lists what it offers and disconnects, registering nothing. A sign in it needs goes to the
-// signer of the context
+// Probe connects to a server once to inspect its tools, prompts, and resources without registering it.
 func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, raw map[string]any, connectTimeout time.Duration, values map[string]string) (Probe, error) {
 	if issues := m.Attacks(cfg, name, raw, values); len(issues) > 0 {
 		return Probe{}, &ProbeError{Err: errors.New(strings.Join(issues, " ")), Class: "config_rejected"}
@@ -285,8 +279,8 @@ func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, ra
 	srv.mu.Unlock()
 	if err != nil {
 		if errors.Is(connectCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			err = &slowConnect{fmt.Sprintf("Connecting to the MCP server %s took longer than %s, its time limit to connect, so it stopped. A sign-in "+
-				"counts against the OAuth timeout as well.", name, strs.Span(s.ConnectTimeout))}
+			err = &slowConnect{fmt.Sprintf("Connecting to MCP server %s exceeded its %s connection timeout and was stopped. Any sign-in "+
+				"also counts toward the OAuth timeout.", name, strs.Span(s.ConnectTimeout))}
 		}
 		return result, &ProbeError{Err: errors.New(s.unrendered(mcp.Redact(describe(err)))), Class: failureClass(err), cause: err}
 	}
@@ -315,14 +309,14 @@ func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, ra
 	return result, nil
 }
 
-// Failed probe: its message with credentials redacted, and the class of the failure
-// A connect that ran past its time limit, said for a person and still a deadline to whoever checks
+// slowConnect wraps a connection timeout with a user-facing error message.
 type slowConnect struct{ msg string }
 
 func (e *slowConnect) Error() string { return e.msg }
 
 func (e *slowConnect) Unwrap() error { return context.DeadlineExceeded }
 
+// ProbeError describes a failed probe with redacted details and a failure classification.
 type ProbeError struct {
 	Err   error
 	Class string
@@ -333,7 +327,7 @@ func (e *ProbeError) Error() string { return e.Err.Error() }
 
 func (e *ProbeError) Unwrap() error { return e.cause }
 
-// Class of a failed probe: config_invalid, auth_required, server_start_failed or connect_failed
+// failureClass classifies a probe error into config_invalid, auth_required, server_start_failed, missing_credentials, or connect_failed.
 func failureClass(err error) string {
 	switch {
 	case errors.As(err, new(*mcp.InvalidURLError)):
@@ -355,38 +349,37 @@ func statusOf(err error) int {
 	return 0
 }
 
-// The one command that fixes a failed probe: sign in, the missing command, or a check
+// NextStep returns a recovery instruction for a failed server probe.
 func NextStep(name string, err error) string {
 	switch class := failureClass(err); {
 	case class == "auth_required":
-		return "The server turned down the sign-in, so sign in to " + name + " again."
+		return "The server rejected authentication. Sign in to " + name + " again."
 	case errors.As(err, new(*abiError)):
 		return "Once it is rebuilt, test " + name + " again."
 	case missing(err) != "" || strings.Contains(err.Error(), notFound):
-		return "Install that program, or set its full path as " + name + "'s command."
+		return "Install the missing program, or set its full path as the command for " + name + "."
 	}
-	return "Check that the server runs and that its address or command is right, then test " + name + " again."
+	return "Verify that the server runs and that its URL or command is correct, then test " + name + " again."
 }
 
-// Sign in to a server in progress, reached by its id
+// Signin tracks an in-progress OAuth sign-in flow by ID.
 type Signin struct {
 	ID     string
 	Server string
-	// Profile whose server it signs in to, the only one whose requests may answer it
+	// Target profile for this sign-in.
 	Profile string
 	Login   *mcp.Login
-	// Closed once it ended. Err why it failed, nil when it succeeded
+	// Closed when sign-in finishes, with Err nil on success.
 	Done  chan struct{}
 	Err   error
 	Tools int
-	// The sign in ran, yet no token came back
+	// True if the flow completed without returning an OAuth token.
 	NoToken bool
-	// Settings of the server it signs in to, which what is said of a failure names the references of as written
+	// Server specification used to restore unexpanded variable names in error messages.
 	spec *spec
 }
 
-// Why the sign in failed in a sentence, credentials masked and the server's references named as written, never the values they stand for;
-// empty when it did not fail
+// Reason returns a redacted failure message with unexpanded variable references, or empty on success.
 func (s *Signin) Reason() string {
 	if s.Err == nil {
 		return ""
@@ -394,31 +387,30 @@ func (s *Signin) Reason() string {
 	return s.spec.unrendered(mcp.Redact(s.Err.Error()))
 }
 
-// Signs in to a server again from scratch, in the browser or on another device, then reconnects it. The link waits on the sign in's Login
+// Login starts a new sign-in flow for a configured server and reconnects it on completion.
 func (m *Manager) Login(cfg *config.Config, name, flow string) (*Signin, error) {
 	p := m.pool(cfg)
 	s, ok := p.spec(name)
 	if !ok {
-		return nil, fmt.Errorf("No MCP server is called “%s”. Your servers are in /mcp.", name)
+		return nil, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
 	}
 	return m.loginWith(cfg, name, s.Raw, flow, nil)
 }
 
-// Signs in to a server of the settings given in place of the kept ones, for a server not saved yet
+// LoginWith starts a sign-in flow using the provided raw settings instead of stored configuration.
 func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any, flow string) (*Signin, error) {
 	return m.loginWith(cfg, name, raw, flow, nil)
 }
 
-// Signs in to a server of the settings given, which commit keeps once a token came. A sign in that ends without one undoes what it wrote
+// loginWith runs a sign-in flow and invokes commit once tokens are obtained, restoring previous tokens on failure.
 func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any, flow string, commit func() error) (*Signin, error) {
 	p := m.pool(cfg)
 	s := parseSpec(p.cfg, name, raw, p.workspaceDir())
 	if !s.remote() {
-		return nil, fmt.Errorf("The MCP server %s runs on this computer and has no address, so it has no sign-in.", name)
+		return nil, fmt.Errorf("MCP server %s runs locally without a URL, so it does not support sign-in.", name)
 	}
 	if s.Auth != "oauth" {
-		return nil, fmt.Errorf("The MCP server %s is reached at an address with no sign-in. Set its Connection to An address with sign-in on "+
-			"its page in /mcp first.", name)
+		return nil, fmt.Errorf("MCP server %s does not use OAuth. Enable OAuth on its configuration page in /mcp first.", name)
 	}
 	flow = cmp.Or(flow, s.OAuth.Flow)
 	if flow != "browser" && flow != "device" {
@@ -468,7 +460,7 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 			return undo(err)
 		}
 	} else if err := store.Remove(true); err != nil {
-		return fmt.Errorf("Could not remove the server's earlier sign-in: %w", err)
+		return fmt.Errorf("Could not clear previous credentials: %w", err)
 	}
 	p.forgetProvider(s.Name)
 	probe, err := m.Probe(mcp.WithSigner(ctx, signin.Login), p.cfg, s.Name, raw, max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second), nil)
@@ -481,8 +473,8 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 	signin.Tools = len(probe.Tools)
 	if !store.HasTokens() {
 		signin.NoToken = true
-		return undo(errors.New("The server answered without a sign-in token, so the sign-in did not finish. Providers such as Google Drive and " +
-			"Atlassian need an OAuth client that you create there. Enter its ID and secret as Client and Secret under Advanced, then Sign-in, on " +
+		return undo(errors.New("The server did not return an OAuth token, so sign-in did not finish. Providers such as Google Drive and " +
+			"Atlassian require an OAuth client that you create there. Enter its ID and secret under Advanced > Sign-in on " +
 			"the server's page in /mcp."))
 	}
 	if commit != nil {
@@ -500,7 +492,7 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 	return nil
 }
 
-// Sign in of the id to a server of the profile, false when there is none
+// Signin returns an active sign-in by profile and ID.
 func (m *Manager) Signin(profile, id string) (*Signin, bool) {
 	value, ok := m.logins.Load(id)
 	if !ok || value.(*Signin).Profile != profile {
@@ -509,14 +501,13 @@ func (m *Manager) Signin(profile, id string) (*Signin, bool) {
 	return value.(*Signin), true
 }
 
-// A tool of a server as another feature lists it, such as an extension that calls it: its own name, the name the model calls it by, what a
-// person calls it and what it does, and whether the server marks it read-only
+// Offered describes a server tool exposed to the model and extensions.
 type Offered struct {
 	Server, Tool, Name, Title, About string
 	ReadOnly                         bool
 }
 
-// Tools of the server of the profile it offers now, its filter applied. None for a server that is not connected
+// Offers returns the filtered tools currently offered by a connected server.
 func (m *Manager) Offers(cfg *config.Config, name string) []Offered {
 	p := m.pool(cfg)
 	p.mu.Lock()
@@ -537,7 +528,7 @@ func (m *Manager) Offers(cfg *config.Config, name string) []Offered {
 	return out
 }
 
-// Names of the tools of the server the model sees now
+// ServerTools returns the registered tool names for a server.
 func (m *Manager) ServerTools(cfg *config.Config, name string) []string {
 	p := m.pool(cfg)
 	var out []string

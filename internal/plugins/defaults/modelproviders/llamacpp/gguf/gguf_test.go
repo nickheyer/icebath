@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// fixture writes a GGUF header for the test: metadata pairs in order, then the tensor table.
+// fixture builds a synthetic GGUF header for tests.
 type fixture struct {
 	b     bytes.Buffer
 	pairs int
@@ -47,7 +47,7 @@ func (f *fixture) strings(key string, values []string) {
 	f.pairs++
 }
 
-// tensor adds an F32 tensor of the dimensions.
+// tensor appends an F32 tensor entry with the given dimensions.
 func (f *fixture) tensor(name string, dims ...uint64) {
 	f.text(&f.infos, name)
 	binary.Write(&f.infos, binary.LittleEndian, uint32(len(dims)))
@@ -70,7 +70,7 @@ func (f *fixture) bytes() []byte {
 	return out.Bytes()
 }
 
-// modelFixture returns the header of a made-up model with a vocabulary of the tokens.
+// modelFixture returns a synthetic GGUF model header with the given vocabulary tokens.
 func modelFixture(tokens []string) []byte {
 	f := &fixture{}
 	f.str("general.architecture", "arch-a")
@@ -107,26 +107,26 @@ func TestDecodeReadsTheMetadataAndTensorTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if h.Architecture() != "arch-a" || h.Layers() != 2 || h.Trained() != 4096 || h.Experts() != 4 || h.ExpertsUsed() != 1 {
-		t.Fatalf("the metadata reads as %s, %d blocks, %d trained, %d experts, %d used", h.Architecture(), h.Layers(), h.Trained(),
+		t.Fatalf("unexpected metadata: arch=%s layers=%d trained=%d experts=%d used=%d", h.Architecture(), h.Layers(), h.Trained(),
 			h.Experts(), h.ExpertsUsed())
 	}
 	if h.Vocab() != 5000 || h.VocabDigest() == "" {
-		t.Fatalf("the vocabulary reads as %d tokens with the digest %q", h.Vocab(), h.VocabDigest())
+		t.Fatalf("unexpected vocab: size=%d digest=%q", h.Vocab(), h.VocabDigest())
 	}
 	if h.TensorBytes != 4*(640+256+4096) || h.EmbeddingBytes != 4*640 || h.ExpertBytes != 4*256 {
-		t.Fatalf("the tensors read as %d bytes, %d embedding, %d experts", h.TensorBytes, h.EmbeddingBytes, h.ExpertBytes)
+		t.Fatalf("unexpected tensor bytes: total=%d embd=%d experts=%d", h.TensorBytes, h.EmbeddingBytes, h.ExpertBytes)
 	}
 	if h.Quant() != "Q4_K_M" {
-		t.Fatalf("the file type reads as %q", h.Quant())
+		t.Fatalf("Quant() = %q, want Q4_K_M", h.Quant())
 	}
 	if got := h.Repos(); !slices.Equal(got, []string{"vendor/model-b"}) {
-		t.Fatalf("the repositories read as %v", got)
+		t.Fatalf("Repos() = %v, want [vendor/model-b]", got)
 	}
 	if h.Network() != "arch-a/2/64" {
-		t.Fatalf("the network reads as %q", h.Network())
+		t.Fatalf("Network() = %q, want arch-a/2/64", h.Network())
 	}
 	if facts := h.Facts(); facts.Name != "Model A" || !facts.Abilities.Known || facts.Abilities.Thinks || facts.Abilities.Tools {
-		t.Fatalf("the facts read as %+v", facts)
+		t.Fatalf("unexpected Facts() = %+v", facts)
 	}
 }
 
@@ -136,13 +136,13 @@ func TestPeekStopsAtTheVocabulary(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !h.Partial || h.Architecture() != "arch-a" || h.Network() != "arch-a/2/64" {
-		t.Fatalf("the peek reads as partial %v, %s", h.Partial, h.Network())
+		t.Fatalf("unexpected Peek(): partial=%v network=%s", h.Partial, h.Network())
 	}
 	if _, read := h.Metadata["tokenizer.ggml.tokens"]; read || h.TensorBytes != 0 {
-		t.Fatal("the peek read past the first tokenizer key")
+		t.Fatal("Peek read past the first tokenizer key")
 	}
 	if h.Quant() != "Q8_0" {
-		t.Fatalf("the name's quantization reads as %q", h.Quant())
+		t.Fatalf("Quant() = %q, want Q8_0", h.Quant())
 	}
 }
 
@@ -156,10 +156,10 @@ func TestVocabularyDigestsTellVocabulariesApart(t *testing.T) {
 	}
 	same, again, other := read(vocabulary(5000, "t")), read(vocabulary(5000, "t")), read(vocabulary(5000, "u"))
 	if same != again || same == other {
-		t.Fatalf("the digests are %q, %q and %q", same, again, other)
+		t.Fatalf("unexpected digests: %q, %q, %q", same, again, other)
 	}
 	if short := read(vocabulary(10, "t")); short == "" || short == same {
-		t.Fatalf("a short vocabulary's digest is %q", short)
+		t.Fatalf("unexpected short vocab digest %q", short)
 	}
 }
 

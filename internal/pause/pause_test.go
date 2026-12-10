@@ -15,8 +15,7 @@ import (
 	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
 )
 
-// A feature that starts work on its own, as the runner and the agent are: what it was told to stop as stops came into force and what it
-// took up as they were lifted, each by the scope word of the stop
+// feature records Halt and Resume scope arguments received during tests.
 type feature struct {
 	mu      sync.Mutex
 	halted  []string
@@ -40,7 +39,7 @@ func (f *feature) Resume(_ context.Context, lifted Stop) {
 	f.resumed = append(f.resumed, cmp.Or(lifted.Profile, Everything))
 }
 
-// What the feature was told since it was last asked, sorted, so stops acted on in one look compare whatever their order
+// recorded returns and clears sorted halt and resume scope lists.
 func (f *feature) recorded() ([]string, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -49,15 +48,14 @@ func (f *feature) recorded() ([]string, []string) {
 	return halted, resumed
 }
 
-// A feature that only holds, as a scheduler does: no work of it goes on to stop, nothing of it to take up
+// schedule implements a hold-only registrant with no active work to halt or resume.
 type schedule struct{}
 
 func (schedule) Holds(*config.Config) []Hold {
-	return []Hold{{Title: "Scheduled jobs", Resume: "Jobs due meanwhile run as their catch-up says.", Waiting: -1}}
+	return []Hold{{Title: "Scheduled jobs", Resume: "Jobs due meanwhile run according to their catch-up policy.", Waiting: -1}}
 }
 
-// One icebath of the settings folder: its settings with the default profile in use, its stop, and the feature registered in it through a
-// registry nested as a plugin's is
+// icebath initializes a Pause instance with nested plugin registrants for testing.
 func icebath(t *testing.T, dir string) (*Pause, *feature) {
 	t.Helper()
 	cfg := config.New(dir)
@@ -72,7 +70,7 @@ func icebath(t *testing.T, dir string) (*Pause, *feature) {
 	nested := new(Registry)
 	p.Register(nested)
 	if nested.Host() != p {
-		t.Fatal("a registry nested in the stop reaches the stop as its host")
+		t.Fatal("nested registry Host() should return parent Pause")
 	}
 	f := &feature{}
 	nested.Register(f)
@@ -80,7 +78,7 @@ func icebath(t *testing.T, dir string) (*Pause, *feature) {
 	return p, f
 }
 
-// The profiles whose work passes and those whose work is held, as the icebath reads them now
+// standing partitions profiles into unpaused and paused lists.
 func standing(p *Pause, profiles []string) ([]string, []string) {
 	var passes, held []string
 	for _, profile := range profiles {
@@ -93,10 +91,7 @@ func standing(p *Pause, profiles []string) ([]string, []string) {
 	return passes, held
 }
 
-// The emergency stop as a table: each step puts stops in force or lifts them, by the scope word a user gives (all, @alpha, beta), and
-// then says whose work passes and whose is held, in this icebath and in another of the same settings folder within a second, which
-// features were told to stop what goes on and which took up what they held. Stop work going on is off for beta, so a stop of beta
-// alone stops nothing going on
+// TestStop verifies global and per-profile pausing, unpausing, cross-process sync, and halt/resume callbacks.
 func TestStop(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -119,13 +114,13 @@ func TestStop(t *testing.T) {
 		engage []string
 		reason string
 		lift   []string
-		// A stop whose file is there and does not read, as a person editing it by hand may leave it
+		// Broken stop file to test fallback behavior
 		broken string
-		// Whose work passes and whose is held, in both icebaths
+		// Expected unpaused and paused profiles
 		passes, held []string
-		// Scope words of the stops the features were told to stop work for, and of those whose held work they took up
+		// Expected halted and resumed scope arguments
 		halted, resumed []string
-		// Words the stop of the first profile held tells a user who writes to it
+		// Expected substring in alpha's pause notice
 		says string
 	}{
 		{what: "nothing paused", passes: profiles},
@@ -133,17 +128,17 @@ func TestStop(t *testing.T) {
 			held: []string{"alpha"}, halted: []string{"alpha"}, says: "The profile alpha is paused by you in the app since"},
 		{what: "the same profile paused again keeps its stop", engage: []string{"alpha"}, passes: []string{"beta", "default"},
 			held: []string{"alpha"}, says: "for a deploy."},
-		{what: "a profile whose replies go on when paused", engage: []string{"beta"}, passes: []string{"default"},
+		{what: "a profile with interrupt disabled", engage: []string{"beta"}, passes: []string{"default"},
 			held: []string{"alpha", "beta"}},
 		{what: "everything paused over the profiles", engage: []string{"all"}, reason: "an incident", held: profiles,
 			halted: []string{Everything}, says: "icebath is paused by you in the app since"},
-		{what: "everything lifted, the profiles' own stops still hold", lift: []string{Everything},
+		{what: "everything lifted while profile stops remain", lift: []string{Everything},
 			passes: []string{"default"}, held: []string{"alpha", "beta"}, resumed: []string{Everything}},
 		{what: "the profiles lifted", lift: []string{"@alpha", "beta"}, passes: profiles, resumed: []string{"alpha", "beta"}},
-		{what: "lifting what is not in force lifts nothing", lift: []string{Everything, "alpha"}, passes: profiles},
-		{what: "a stop whose file does not read holds all the same", broken: "alpha", passes: []string{"beta", "default"},
+		{what: "lifting inactive stops does nothing", lift: []string{Everything, "alpha"}, passes: profiles},
+		{what: "corrupt stop file still pauses", broken: "alpha", passes: []string{"beta", "default"},
 			held: []string{"alpha"}, halted: []string{"alpha"}, says: "The profile alpha is paused."},
-		{what: "and is lifted as any other", lift: []string{"alpha"}, passes: profiles, resumed: []string{"alpha"}},
+		{what: "corrupt stop file can be lifted", lift: []string{"alpha"}, passes: profiles, resumed: []string{"alpha"}},
 	}
 	for _, step := range steps {
 		for _, word := range step.engage {
@@ -155,9 +150,9 @@ func TestStop(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", step.what, err)
 			}
-			// What the user who put the stop in force is told it stopped is what the features here said they stopped
+			// Stopped count matches the number of features halted
 			if len(step.engage) == 1 && stopped != len(step.halted) {
-				t.Errorf("%s: the stop says it stopped %d things, and the features stopped %d", step.what, stopped, len(step.halted))
+				t.Errorf("%s: stopped count = %d, want %d", step.what, stopped, len(step.halted))
 			}
 		}
 		var scopes []string
@@ -191,10 +186,10 @@ func TestStop(t *testing.T) {
 				step.resumed)
 		}
 		if step.says != "" && !strings.Contains(here.Held("alpha"), step.says) {
-			t.Errorf("%s: a person writing to alpha is told %q, which does not say %q", step.what, here.Held("alpha"), step.says)
+			t.Errorf("%s: Held(\"alpha\") = %q, want substring %q", step.what, here.Held("alpha"), step.says)
 		}
 
-		// The other icebath holds what this one does within a second of it, and acts on it at its next look
+		// Verify the sibling instance observes the change within 2*fresh.
 		deadline := time.Now().Add(2 * fresh)
 		for {
 			passes, held = standing(there, profiles)
@@ -216,36 +211,36 @@ func TestStop(t *testing.T) {
 
 	holds := here.Holds(here.config)
 	if len(holds) != 2 || holds[0].Title != "Runs" || holds[1].Title != "Scheduled jobs" {
-		t.Errorf("what is held while paused reads %v, want the runs then the scheduled jobs", holds)
+		t.Errorf("Holds() = %v, want Runs then Scheduled jobs", holds)
 	}
 	if _, err := here.Scope("@nobody"); err == nil {
-		t.Error("a profile there is not can't be the scope of a stop")
+		t.Error("Scope(@nobody) succeeded, want error for unknown profile")
 	}
 	if _, _, _, err := here.Engage(ctx, "nobody", "you", ""); err == nil {
-		t.Error("a profile there is not can't be paused")
+		t.Error("Engage(nobody) succeeded, want error for unknown profile")
 	}
 }
 
-// What a user is told as a stop comes into force and is lifted
+// TestSaid verifies formatting of pause and unpause messages.
 func TestSaid(t *testing.T) {
 	at := time.Date(2001, 3, 4, 14, 2, 0, 0, time.Local)
 	stop := Stop{Profile: "alpha", By: "Alice on Telegram", At: at, Reason: "a deploy"}
 	if got, want := stop.Since(), "by Alice on Telegram since 4 Mar 14:02, for a deploy"; got != want {
-		t.Errorf("since reads %q, want %q", got, want)
+		t.Errorf("Since() = %q, want %q", got, want)
 	}
 	if got := Engaged(stop, false, true); !strings.Contains(got, "The profile alpha is paused, for a deploy") ||
 		!strings.Contains(got, "running replies and runs were stopped") {
-		t.Errorf("engaging tells %q", got)
+		t.Errorf("Engaged() = %q", got)
 	}
-	if got := Engaged(stop, true, false); !strings.HasPrefix(got, "The profile alpha is paused already, by Alice") {
-		t.Errorf("engaging again tells %q", got)
+	if got := Engaged(stop, true, false); !strings.HasPrefix(got, "The profile alpha is already paused, by Alice") {
+		t.Errorf("Engaged(already) = %q", got)
 	}
 	everything := Stop{At: at}
-	if got := Lifted([]Stop{everything}, stop, true); !strings.Contains(got, "icebath runs again") ||
+	if got := Lifted([]Stop{everything}, stop, true); !strings.Contains(got, "icebath resumed") ||
 		!strings.Contains(got, "The profile alpha is still paused, by Alice") {
-		t.Errorf("lifting with a stop that still holds tells %q", got)
+		t.Errorf("Lifted() = %q", got)
 	}
 	if got := Lifted(nil, Stop{}, false); got != "Nothing is paused here." {
-		t.Errorf("lifting nothing tells %q", got)
+		t.Errorf("Lifted(nil) = %q", got)
 	}
 }

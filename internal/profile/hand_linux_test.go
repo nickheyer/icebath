@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Gid of a group of the test's user other than its own, which a file of the user may be given without root. Skips without one
+// otherGroup returns a secondary GID belonging to the current user that chown allows without root, or skips the test.
 func otherGroup(t *testing.T) int {
 	t.Helper()
 	groups, err := os.Getgroups()
@@ -29,11 +29,11 @@ func otherGroup(t *testing.T) int {
 			return gid
 		}
 	}
-	t.Skip("The test's user is in no group besides its own, so no change of group can be driven without root.")
+	t.Skip("Current user has no secondary group, so unprivileged group changes cannot be tested.")
 	return 0
 }
 
-// trustedTempDir returns a temp dir whose user-owned ancestors down from TMPDIR/GOTMPDIR are not writable by others.
+// trustedTempDir returns a temp dir with user-owned ancestors from TMPDIR/GOTMPDIR not writable by others.
 func trustedTempDir(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -54,7 +54,7 @@ func trustedTempDir(t *testing.T) string {
 	return root
 }
 
-// Gid of the file at the path, its link not followed
+// gidOf returns the GID of path without following symlinks.
 func gidOf(t *testing.T, path string) int {
 	t.Helper()
 	info, err := os.Lstat(path)
@@ -64,7 +64,7 @@ func gidOf(t *testing.T, path string) int {
 	return int(info.Sys().(*syscall.Stat_t).Gid)
 }
 
-// Makes the files under the root, folders where the name ends in a slash
+// lay creates files and directories (for names ending in '/') under root.
 func lay(t *testing.T, root string, names ...string) {
 	t.Helper()
 	for _, name := range names {
@@ -84,9 +84,7 @@ func lay(t *testing.T, root string, names ...string) {
 	}
 }
 
-// A path with a link among its components is refused in the words of a link, the volume itself a link too, though Linux answers such an
-// open as it answers a file. A file in the path is refused as no folder, a missing part as not there, and a path below a folder others can
-// change is refused. Under the sticky bit others can't, and it opens
+// Verify openPath rejects symlinks, non-directories, missing segments, and world-writable ancestors without the sticky bit.
 func TestOpenPathRefusesLinksAndFoldersOthersChange(t *testing.T) {
 	root := trustedTempDir(t)
 	lay(t, root, "real/vol/", "open/vol/", "sticky/vol/", "file")
@@ -103,42 +101,41 @@ func TestOpenPathRefusesLinksAndFoldersOthersChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, refusal := range map[string]string{
-		filepath.Join(root, "link", "vol"): "goes through the link",
-		filepath.Join(root, "vol"):         "goes through the link",
-		filepath.Join(root, "file", "vol"): "is not a folder",
-		filepath.Join(root, "none", "vol"): "is not there",
-		filepath.Join(root, "open", "vol"): "takes writes from others",
+		filepath.Join(root, "link", "vol"): "traverses symlink",
+		filepath.Join(root, "vol"):         "traverses symlink",
+		filepath.Join(root, "file", "vol"): "is not a directory",
+		filepath.Join(root, "none", "vol"): "does not exist",
+		filepath.Join(root, "open", "vol"): "is writable by group or others",
 	} {
 		if fd, err := openPath(path, 0, false); err == nil || !strings.Contains(err.Error(), refusal) {
 			if err == nil {
 				unix.Close(fd)
 			}
-			t.Errorf("openPath(%s) = %v; want a refusal naming %q", path, err, refusal)
+			t.Errorf("openPath(%s) = %v; want error containing %q", path, err, refusal)
 		}
 	}
 	for _, path := range []string{filepath.Join(root, "real", "vol"), filepath.Join(root, "sticky", "vol")} {
 		fd, err := openPath(path, 0, false)
 		if err != nil {
-			t.Fatalf("openPath(%s) = %v; want it opened", path, err)
+			t.Fatalf("openPath(%s) = %v; want success", path, err)
 		}
 		unix.Close(fd)
 	}
 	if fd, err := openPath(filepath.Join(root, "open"), 0, true); err == nil {
 		unix.Close(fd)
-		t.Errorf("openPath of a folder others change, whole, was not refused")
+		t.Errorf("openPath allowed world-writable target directory with whole=true")
 	}
 	fd, err := openPath(filepath.Join(root, "made", "deep"), 0o700, false)
 	if err != nil {
-		t.Fatalf("openPath making a missing path = %v", err)
+		t.Fatalf("openPath creating missing path = %v", err)
 	}
 	unix.Close(fd)
 	if info, err := os.Stat(filepath.Join(root, "made", "deep")); err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("the folder made is %v, %v; want 0700", info, err)
+		t.Fatalf("created directory mode = %v, err = %v; want 0700", info, err)
 	}
 }
 
-// A hand-over gives the account's new gid to every file and folder that had its old one, through links never and into a mount point never,
-// changing the link's own group rather than its target's
+// Verify ownership transfer updates matching GIDs (including symlinks themselves) while skipping mount points and symlink targets.
 func TestHandGivesTheNewGroupAndStaysOutOfMounts(t *testing.T) {
 	to := otherGroup(t)
 	root := trustedTempDir(t)
@@ -166,21 +163,20 @@ func TestHandGivesTheNewGroupAndStaysOutOfMounts(t *testing.T) {
 	}
 	for _, name := range []string{".", "a.txt", "sub", "sub/b.txt", "sub/deeper", "sub/deeper/c.txt", "sub/link"} {
 		if got := gidOf(t, filepath.Join(root, name)); got != to {
-			t.Errorf("%s has the gid %d; want %d", name, got, to)
+			t.Errorf("%s gid = %d; want %d", name, got, to)
 		}
 	}
 	for _, name := range []string{"mounted", "mounted/d.txt"} {
 		if got := gidOf(t, filepath.Join(root, name)); got != os.Getgid() {
-			t.Errorf("%s, a mount point or below one, was changed to the gid %d", name, got)
+			t.Errorf("%s under mount point changed gid to %d", name, got)
 		}
 	}
 	if got := gidOf(t, filepath.Join(outside, "target.txt")); got != os.Getgid() {
-		t.Errorf("the target of a link was changed to the gid %d", got)
+		t.Errorf("symlink target changed gid to %d", got)
 	}
 }
 
-// The inode judged is the inode changed: a name swapped for another file between the look and the change leaves the new file as it was and
-// changes the one looked at, wherever it went
+// Verify change operates on the opened inode rather than a file swapped into the same path.
 func TestChangeActsOnTheInodeLookedAt(t *testing.T) {
 	to := otherGroup(t)
 	root := t.TempDir()
@@ -202,15 +198,14 @@ func TestChangeActsOnTheInodeLookedAt(t *testing.T) {
 	h := &handing{uid: os.Getuid(), gid: to, beforeUID: os.Getuid(), beforeGID: os.Getgid()}
 	h.change(entry, &st, filepath.Join(root, "x"))
 	if got := gidOf(t, filepath.Join(root, "moved")); got != to {
-		t.Errorf("the file looked at has the gid %d; want %d", got, to)
+		t.Errorf("moved original file gid = %d; want %d", got, to)
 	}
 	if got := gidOf(t, filepath.Join(root, "x")); got != os.Getgid() {
-		t.Errorf("the file swapped in under its name was changed to the gid %d", got)
+		t.Errorf("replacement file changed gid to %d", got)
 	}
 }
 
-// A folder swapped between the look and the walk below it is not entered: for another folder by its identity, for a link as a link, for a
-// file as no folder, and one gone meanwhile is found gone
+// Verify descend rejects directories swapped for another directory, symlink, regular file, or deleted entry.
 func TestDescendRefusesASwappedFolder(t *testing.T) {
 	root := t.TempDir()
 	lay(t, root, "d/", "elsewhere/")
@@ -230,7 +225,7 @@ func TestDescendRefusesASwappedFolder(t *testing.T) {
 	lay(t, root, "d/")
 	if fd, err := descend(dir, "d", &st); err == nil {
 		unix.Close(fd)
-		t.Error("a folder swapped for another was entered")
+		t.Error("descend allowed directory swapped for another directory")
 	}
 	if err := os.Remove(filepath.Join(root, "d")); err != nil {
 		t.Fatal(err)
@@ -242,7 +237,7 @@ func TestDescendRefusesASwappedFolder(t *testing.T) {
 		if err == nil {
 			unix.Close(fd)
 		}
-		t.Errorf("descend of a folder swapped for a link to it = %v; want it refused as a link", err)
+		t.Errorf("descend on swapped symlink = %v; want errLink", err)
 	}
 	if err := os.Remove(filepath.Join(root, "d")); err != nil {
 		t.Fatal(err)
@@ -252,7 +247,7 @@ func TestDescendRefusesASwappedFolder(t *testing.T) {
 		if err == nil {
 			unix.Close(fd)
 		}
-		t.Errorf("descend of a folder swapped for a file = %v; want it refused as no folder", err)
+		t.Errorf("descend on swapped file = %v; want errNoFolder", err)
 	}
 	if err := os.Remove(filepath.Join(root, "d")); err != nil {
 		t.Fatal(err)
@@ -261,12 +256,11 @@ func TestDescendRefusesASwappedFolder(t *testing.T) {
 		if err == nil {
 			unix.Close(fd)
 		}
-		t.Errorf("descend of a folder gone meanwhile = %v; want it found gone", err)
+		t.Errorf("descend on removed directory = %v; want errGone", err)
 	}
 }
 
-// A file of more names than one is left when it belongs to root or another user than the account, before or now, and changes hands when it
-// was the account's before its ids changed. A folder, which always has several names, changes hands whoever it belonged to
+// Verify judge skips foreign multi-hardlink regular files while updating directories and previously owned files.
 func TestJudgeLeavesHardLinkedFilesOfOthers(t *testing.T) {
 	h := &handing{uid: 1000, gid: 1000, beforeUID: 10000, beforeGID: 10000}
 	for _, c := range []struct {
@@ -285,14 +279,13 @@ func TestJudgeLeavesHardLinkedFilesOfOthers(t *testing.T) {
 	} {
 		uid, gid, why := h.judge(&c.st)
 		if uid != c.uid || gid != c.gid || (why != "") != c.leaves {
-			t.Errorf("judge(uid %d, gid %d, %d names, mode %o) = %d, %d, %q; want %d, %d, left %v", c.st.Uid, c.st.Gid, c.st.Nlink, c.st.Mode,
+			t.Errorf("judge(uid=%d, gid=%d, nlink=%d, mode=%o) = (%d, %d, %q); want (%d, %d, skipped=%v)", c.st.Uid, c.st.Gid, c.st.Nlink, c.st.Mode,
 				uid, gid, why, c.uid, c.gid, c.leaves)
 		}
 	}
 }
 
-// A runtime folder of another user than root and the account is refused, one of root by the account itself too, and one the account made
-// is made its own alone. A link or a file in its place is refused
+// Verify runtimeOwner and makeRuntime enforce ownership, 0700 permissions, and reject symlinks or regular files.
 func TestRuntimeFolderRefusals(t *testing.T) {
 	for _, c := range []struct {
 		uid  uint32
@@ -300,7 +293,7 @@ func TestRuntimeFolderRefusals(t *testing.T) {
 		ok   bool
 	}{{1000, false, true}, {0, true, true}, {0, false, false}, {33, true, false}, {33, false, false}} {
 		if err := runtimeOwner(&unix.Stat_t{Uid: c.uid}, 1000, c.root); (err == nil) != c.ok {
-			t.Errorf("runtimeOwner(user %d, root %v) = %v; want taken %v", c.uid, c.root, err, c.ok)
+			t.Errorf("runtimeOwner(uid=%d, root=%v) = %v; want ok=%v", c.uid, c.root, err, c.ok)
 		}
 	}
 	root := trustedTempDir(t)
@@ -313,10 +306,10 @@ func TestRuntimeFolderRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := makeRuntime(mine, uid, gid, uid, gid, false); err != nil {
-		t.Fatalf("makeRuntime of a folder there = %v", err)
+		t.Fatalf("makeRuntime on existing directory = %v", err)
 	}
 	if info, err := os.Stat(mine); err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("the runtime folder is %v, %v; want 0700", info, err)
+		t.Fatalf("runtime directory mode = %v, err = %v; want 0700", info, err)
 	}
 	if err := os.Symlink(mine, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
@@ -324,7 +317,7 @@ func TestRuntimeFolderRefusals(t *testing.T) {
 	lay(t, root, "file")
 	for name, refusal := range map[string]error{"link": errLink, "file": errNoFolder} {
 		if err := makeRuntime(filepath.Join(root, name), uid, gid, uid, gid, false); !errors.Is(err, refusal) {
-			t.Errorf("makeRuntime of a %s in its place = %v; want %v", name, err, refusal)
+			t.Errorf("makeRuntime(%s) = %v; want %v", name, err, refusal)
 		}
 	}
 }

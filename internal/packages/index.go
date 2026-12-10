@@ -7,18 +7,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Body of an upstream index page a package's newest versions are read from, remembered within one operation
+// Fetch downloads an upstream index URL, using the current operation's in-memory cache if active.
 func Fetch(cfg *config.Config, rawURL string) ([]byte, error) {
 	return fetch(cfg, rawURL)
 }
 
-// One published release of a GitHub repository, with the names of its assets
+// Release describes a published GitHub release tag and its asset filenames.
 type Release struct {
 	Tag    string
 	Assets []string
 }
 
-// Releases of up to pages pages of a GitHub repository, newest first as GitHub lists them, drafts and prereleases left out
+// GitHubReleases returns non-draft, non-prerelease releases from up to pages pages of repo.
 func GitHubReleases(cfg *config.Config, repo string, pages int) ([]Release, error) {
 	var out []Release
 	err := releasePages(cfg, repo, pages, func(r release) bool {
@@ -33,13 +33,12 @@ func GitHubReleases(cfg *config.Config, repo string, pages int) ([]Release, erro
 		return false
 	})
 	if err != nil {
-		return nil, fmt.Errorf("The releases of %s could not be read: %w", repo, err)
+		return nil, fmt.Errorf("could not fetch releases for %s: %w", repo, err)
 	}
 	return out, nil
 }
 
-// Builds of up to pages pages of a GitHub repository, newest first as GitHub lists them, drafts left out: its releases with those marked
-// prerelease, for a project that publishes every build as one
+// GitHubBuilds returns non-draft releases (including prereleases) from up to pages pages of repo.
 func GitHubBuilds(cfg *config.Config, repo string, pages int) ([]Release, error) {
 	var out []Release
 	err := releasePages(cfg, repo, pages, func(r release) bool {
@@ -54,13 +53,12 @@ func GitHubBuilds(cfg *config.Config, repo string, pages int) ([]Release, error)
 		return false
 	})
 	if err != nil {
-		return nil, fmt.Errorf("The builds of %s could not be read: %w", repo, err)
+		return nil, fmt.Errorf("could not fetch builds for %s: %w", repo, err)
 	}
 	return out, nil
 }
 
-// Digests GitHub publishes for the files of one release of a repository, in hex by the name of each file, so a pin is made without
-// downloading them. A file it publishes none for is left out
+// GitHubDigests returns published SHA-256 digests keyed by asset filename for a GitHub release tag.
 func GitHubDigests(cfg *config.Config, repo, tag string) (map[string]string, error) {
 	var published struct {
 		Assets []struct {

@@ -5,19 +5,19 @@ package icebath.plugins.checkpoints.v1;
 import "google/protobuf/timestamp.proto";
 
 service CheckpointService {
-  // Snapshots of the project a session works in, newest first
+  // Lists checkpoints for a session's project, newest first.
   rpc List(ListRequest) returns (ListResponse);
-  // What changed in the session's project since one of its snapshots
+  // Returns the diff in the session's project since a given checkpoint.
   rpc Diff(DiffRequest) returns (DiffResponse);
-  // Puts the session's project, or one file of it, back as a snapshot has it
+  // Restores a session's project or a single file to the state recorded in a checkpoint.
   rpc Restore(RestoreRequest) returns (RestoreResponse);
-  // What the snapshots of a profile take
+  // Returns disk usage and project status for a profile's checkpoint store.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Deletes the projects whose folder is gone and those not snapshotted lately, then brings the store within its size
+  // Removes orphaned and stale project stores, then enforces the maximum store size.
   rpc Prune(PruneRequest) returns (PruneResponse);
-  // Deletes every snapshot of a profile
+  // Deletes all checkpoints for a profile.
   rpc Clear(ClearRequest) returns (ClearResponse);
-  // Deletes the archives of what the checkpoint folder held before its store was made
+  // Deletes legacy checkpoint archives created before the current store format.
   rpc ClearLegacy(ClearLegacyRequest) returns (ClearLegacyResponse);
 }
 
@@ -25,9 +25,9 @@ message Checkpoint {
   string hash = 1;
   string short = 2;
   google.protobuf.Timestamp when = 3;
-  // Why it was taken, such as "before patch"
+  // Snapshot trigger reason, such as "before patch".
   string reason = 4;
-  // What it changed against the snapshot before it
+  // Diff summary relative to the preceding checkpoint.
   int32 files = 5;
   int32 insertions = 6;
   int32 deletions = 7;
@@ -35,27 +35,27 @@ message Checkpoint {
 
 message ListRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty. A session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
 message ListResponse {
-  // Snapshots are on for the session's profile
+  // Indicates whether checkpoints are enabled for the session's profile.
   bool enabled = 1;
-  // Why snapshots taken on this machine don't serve the session's terminal backend, empty when they do
+  // Reason local checkpoints cannot serve the session's terminal backend, or empty if supported.
   string refusal = 2;
-  // Project the snapshots are of
+  // Project directory path covered by the checkpoints.
   string directory = 3;
   repeated Checkpoint checkpoints = 4;
-  // Profile of the session, whose settings say whether snapshots are on
+  // Session profile name governing checkpoint settings.
   string profile = 5;
 }
 
 message DiffRequest {
   string session_id = 1;
-  // Number of the snapshot in the listing, counted from one, or its hash
+  // 1-based list index or commit hash of the target checkpoint.
   string checkpoint = 2;
-  // Profile the session runs on, the one in use when empty. A session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -67,23 +67,23 @@ message DiffResponse {
 
 message RestoreRequest {
   string session_id = 1;
-  // Number of the snapshot in the listing, counted from one, or its hash
+  // 1-based list index or commit hash of the target checkpoint.
   string checkpoint = 2;
-  // File of the project to put back alone, relative to it. Empty for all of them
+  // Relative path of a single file to restore, or empty to restore all files.
   string file = 3;
-  // Put back the files the user changed since too
+  // Overwrites user modifications made since the checkpoint when true.
   bool all = 4;
-  // Profile the session runs on, the one in use when empty. A session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
 }
 
 message RestoreResponse {
-  // Short hash of the snapshot put back and why it was taken
+  // Short hash of the restored checkpoint and its trigger reason.
   string restored_to = 1;
   string reason = 2;
   string directory = 3;
   string file = 4;
-  // The restore went by what the agent wrote, keeping what the user changed since
+  // Indicates whether user edits made since the checkpoint were preserved.
   bool safe = 5;
   repeated string restored = 6;
   repeated string kept_edits = 7;
@@ -92,14 +92,14 @@ message RestoreResponse {
 }
 
 message StatusRequest {
-  // Profile whose snapshots, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
 message Project {
   string hash = 1;
   string workdir = 2;
-  // Its folder is there now
+  // Indicates whether the project directory currently exists on disk.
   bool exists = 3;
   google.protobuf.Timestamp created = 4;
   google.protobuf.Timestamp touched = 5;
@@ -120,23 +120,23 @@ message StatusResponse {
   int64 total_bytes = 5;
   repeated Project projects = 6;
   repeated Archive archives = 7;
-  // Way out the user is told of when snapshots are on and the store is at or above its size, empty otherwise
+  // Cleanup guidance when checkpoints are enabled and store size meets or exceeds its limit, or empty otherwise.
   string footprint = 8;
-  // Profile the snapshots are of
+  // Profile name owning the checkpoint store.
   string profile = 9;
 }
 
 message PruneRequest {
-  // Projects not snapshotted for this many days go, none for zero
+  // Removes projects without snapshots in this many days; disabled when zero.
   int32 retention_days = 1;
-  // Megabytes the store is brought within, none for zero
+  // Target maximum store size in megabytes; disabled when zero.
   int32 max_size_mb = 2;
-  // Projects whose folder is gone go
+  // Removes projects with missing directories on disk.
   bool orphans = 3;
-  // Only the projects listed, by hash, go for their folder being gone
+  // Restricts orphan pruning to project hashes listed in allow.
   bool allow_listed = 4;
   repeated string allow = 5;
-  // Profile whose snapshots, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 6;
 }
 
@@ -149,7 +149,7 @@ message PruneResponse {
 }
 
 message ClearRequest {
-  // Profile whose snapshots, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
@@ -158,7 +158,7 @@ message ClearResponse {
 }
 
 message ClearLegacyRequest {
-  // Profile whose old archives, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 

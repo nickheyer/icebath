@@ -13,7 +13,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A tool of the stop tests that tells whether it ever began
+// Test tool that tracks whether execution started.
 func watchedTool(began *atomic.Bool) tools.Def {
 	return tools.Def{Name: "watched_tool", Schema: tools.Schema("Writes a file.", nil, map[string]any{}), Effect: tools.Mutates,
 		Handler: func(context.Context, *tools.Call) string {
@@ -22,18 +22,17 @@ func watchedTool(began *atomic.Bool) tools.Def {
 		}}
 }
 
-// A call the stop of the reply reached before its tool began never begins: stopped before the call is dispatched, or while it waited on
-// the approval its run asked ahead, it returns the skipped result, which says its side effect never happened
+// Stopping before dispatch or during a pre-execution approval prompt skips the tool with effect "none".
 func TestACallAStopReachedBeforeItsToolBeganNeverStarts(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		// The call's run and the stop the test makes, given the context's stop
+		// Runs the tool call and triggers cancellation using the context cancel func.
 		ahead func(stop context.CancelFunc) *preparation
 		early bool
 	}{
-		{name: "a stop before the call is dispatched", early: true},
-		{name: "a stop while the approval asked ahead is taken", ahead: func(stop context.CancelFunc) *preparation {
-			// The arguments the approval was asked on differ, so taking it takes back the prompt, the moment the stop lands
+		{name: "stopped before dispatch", early: true},
+		{name: "stopped during pre-approval", ahead: func(stop context.CancelFunc) *preparation {
+			// Mismatched arguments fall back to an interactive prompt, where stop triggers cancellation.
 			return &preparation{batch: &preparing{}, raw: `{"content":"asked on"}`, ready: make(chan struct{}), done: make(chan struct{}),
 				cancel: func(error) { stop() }}
 		}},
@@ -41,7 +40,7 @@ func TestACallAStopReachedBeforeItsToolBeganNeverStarts(t *testing.T) {
 		var began atomic.Bool
 		tool := watchedTool(&began)
 		calls := []*sessionsv1.ToolCall{{Id: "c1", Name: tool.Name, Arguments: "{}"}}
-		// Limits under which a first call passes the guardrails, so the stop alone keeps the tool from beginning
+		// Generous limits ensure only cancellation blocks execution.
 		x, _ := effects(t, limits{exactBlock: 1, noProgressBlock: 1}, calls...)
 		x.tools[tool.Name] = tool
 		ctx, stop := context.WithCancel(t.Context())
@@ -55,16 +54,16 @@ func TestACallAStopReachedBeforeItsToolBeganNeverStarts(t *testing.T) {
 		result := x.dispatch(ctx, p, *x.env, &waiting{})
 		stop()
 		if began.Load() {
-			t.Errorf("%s: the tool began", c.name)
+			t.Errorf("%s: tool started unexpectedly", c.name)
 		}
 		if !strings.HasPrefix(result.text, "[Tool execution skipped: "+toolName(p)+" was not started.") || !result.failed ||
 			result.effect != "none" {
-			t.Errorf("%s: the call answered %q, failed %v, effect %q", c.name, result.text, result.failed, result.effect)
+			t.Errorf("%s: got %q, failed=%v, effect=%q", c.name, result.text, result.failed, result.effect)
 		}
 	}
 }
 
-// A wire whose every reply calls the fork's two tools at once
+// forkWire returns replies that call both fork tools simultaneously.
 type forkWire struct{}
 
 func (forkWire) Factories() map[provider.APIMode]provider.Factory {
@@ -83,13 +82,12 @@ func (forkClient) Stream(context.Context, *provider.Request, provider.StreamFunc
 		Usage: &provider.Usage{Input: 10, Output: 5}, FinishReason: "tool_calls"}, nil
 }
 
-// Tools an extension registered for its forks
+// Fork tools registered by the test extension.
 type forkTools []tools.Def
 
 func (f forkTools) Tools() []tools.Def { return f }
 
-// A fork cancelled while one of its calls runs starts none of the calls after it in the round and ends cancelled; a fork nothing cancels
-// runs both
+// Cancelling a fork during its first tool call skips subsequent calls in that round, whereas an uncancelled fork runs both.
 func TestACancelledForkStartsNoFurtherCall(t *testing.T) {
 	rig := ledgered(t, false)
 	r := rig.run(t)
@@ -121,7 +119,7 @@ func TestACancelledForkStartsNoFurtherCall(t *testing.T) {
 
 	outcome, _, actions := rig.a.forkRounds(t.Context(), job(), r, fr, settings, &forkSpend{})
 	if outcome != ForkOK || !slices.Equal(actions, []string{"fork_first", "fork_second"}) || first.Load() != 1 || second.Load() != 1 {
-		t.Fatalf("a fork nothing cancelled ended %s after %v, the tools ran %d and %d times", outcome, actions, first.Load(), second.Load())
+		t.Fatalf("uncancelled fork ended %s after %v; tool runs=%d,%d", outcome, actions, first.Load(), second.Load())
 	}
 
 	first.Store(0)
@@ -131,13 +129,12 @@ func TestACancelledForkStartsNoFurtherCall(t *testing.T) {
 	cancelFork.Store(stop)
 	outcome, _, actions = rig.a.forkRounds(ctx, job(), r, fr, settings, &forkSpend{})
 	if outcome != ForkCancelled || !slices.Equal(actions, []string{"fork_first"}) || first.Load() != 1 || second.Load() != 0 {
-		t.Fatalf("a fork cancelled during its first call ended %s after %v, the tools ran %d and %d times", outcome, actions, first.Load(),
+		t.Fatalf("cancelled fork ended %s after %v; tool runs=%d,%d", outcome, actions, first.Load(),
 			second.Load())
 	}
 }
 
-// Once a stop of the reply is pending, a message sent as guidance is refused, so its sender queues it as a new message; the guidance
-// already waiting is neither delivered into the transcript nor holds an answer back, and stays for the reply's end to hold
+// Pending stop rejects new steering messages so callers queue them, leaves queued steering undelivered, and stops withholding answers.
 func TestAfterAStopGuidanceIsNeitherTakenNorDelivered(t *testing.T) {
 	rig := ledgered(t, false)
 	r := rig.run(t)
@@ -151,25 +148,25 @@ func TestAfterAStopGuidanceIsNeitherTakenNorDelivered(t *testing.T) {
 		r.mu.Unlock()
 	})
 	if rig.a.steerAll(t.Context(), r, "also tidy the notes", false, "", "", byline{}) {
-		t.Fatal("a message sent as guidance after a stop was taken as guidance")
+		t.Fatal("accepted steering message after stop")
 	}
 	if r.guided() {
-		t.Fatal("after a stop an answer is held back for guidance no step reads")
+		t.Fatal("withholding answer for steering after stop")
 	}
 	delivered, err := rig.a.deliverSteers(rig.store, r)
 	if err != nil || len(delivered) != 0 {
-		t.Fatalf("after a stop the guidance was delivered: %v, %v", delivered, err)
+		t.Fatalf("delivered steering after stop: %v, %v", delivered, err)
 	}
 	r.mu.Lock()
 	kept := len(r.steering) == 1 && r.steering[0] == waiting
 	r.mu.Unlock()
 	if !kept {
-		t.Fatal("after a stop the waiting guidance did not stay for the reply's end")
+		t.Fatal("pending steering was lost after stop")
 	}
 	r.mu.Lock()
 	r.halt = ""
 	r.mu.Unlock()
 	if !r.guided() {
-		t.Fatal("without a stop the person's waiting guidance holds no answer back")
+		t.Fatal("pending steering did not withhold answer after clearing halt")
 	}
 }

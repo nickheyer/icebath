@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Registers the settings of batches, the distributions a batch may sample from listed by distributions as the profile has them
+// Register adds the batch settings section and its available distribution options.
 func Register(cfg *config.Config, distributions func(values *config.Config) []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -18,7 +18,7 @@ func Register(cfg *config.Config, distributions func(values *config.Config) []co
 		Settings: []config.Setting{
 			{Key: Size, Title: "Batch size", About: "How many rows each worker processes in sequence.", Default: 10, Counts: "rows",
 				Least: config.Num(1)},
-			{Key: Workers, Title: "Workers", About: "Batches processed at once.",
+			{Key: Workers, Title: "Workers", About: "Batches processed concurrently.",
 				Help: "Each row also counts toward the profile's concurrent run limit.", Default: 4, Counts: "batches",
 				Least: config.Num(1)},
 			{Key: Distribution, Title: "Distribution", About: "Distribution used to sample toolsets for each row.",
@@ -26,14 +26,14 @@ func Register(cfg *config.Config, distributions func(values *config.Config) []co
 			{Key: Turns, Title: "Model calls", About: "Maximum model calls per row.", Default: 10, Counts: "calls",
 				Least: config.Num(1)},
 			{Key: Speed, Title: "Speed", About: "Default processing tier for batch runs.",
-				Help:    "Slow uses a cheaper tier if the provider offers one. Otherwise, rows run at normal speed.",
+				Help:    "Slow uses a cheaper tier when supported, or normal speed otherwise.",
 				Default: provider.SpeedNormal, Options: provider.SpeedOptions(provider.NormalSpeed)},
-			{Key: Limit, Title: "Row time limit", About: "A row fails if it runs longer than this.",
+			{Key: Limit, Title: "Row time limit", About: "Maximum duration before a row fails.",
 				Default: time.Duration(0), Unit: time.Minute, Empty: true},
 			{Key: Retries, Title: "Retries", About: "Retry limit per failed row.",
 				Help: "Resuming the batch retries any rows that still show as failed.", Default: 0, Counts: "retries", Least: config.Num(0)},
 			{Key: Reasoning, Title: "Reasoning required", About: "Exclude rows without reasoning in their replies.",
-				Help:    "Keeps samples without reasoning out of exported training data.",
+				Help:    "Excludes samples without reasoning from exported training data.",
 				Default: true},
 			{Key: Compress, Title: "Compress on completion", About: "Compress completed batch trajectories to the token budget.",
 				Help: "Use the budget and helper model configured in Trajectories.", Default: false},

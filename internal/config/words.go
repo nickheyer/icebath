@@ -18,33 +18,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a secret shows once one is kept, which every writer puts back to the value kept and never stores
+// Mask displayed for a stored secret. Writers preserve the existing secret instead of overwriting it.
 const Hidden = credential.Hidden
 
-// What a setting whose zero means no limit says for that zero
+// Label displayed for zero on a setting where zero disables the limit.
 const unlimitedSaid = "Unlimited"
 
-// Value of the setting as a row of the settings screen and config show say it: a number with what it counts, a length of time in the
-// largest unit that divides it, a choice by its title. Nothing for a secret not kept, empty text, an empty list or table, or the zero value
-// of an Empty setting. Unlimited for the zero of an Unlimited setting and for every value it reads as that zero. A setting that follows
-// another is said by the value Followed gives it
+// Say formats a setting value for display on the settings screen and in config show.
+// It formats numbers with units, durations in the largest dividing unit, and choices by title,
+// returns "" for unset secrets or empty/zero Empty settings, returns "Unlimited" for Unlimited zeroes,
+// and resolves Followed settings recursively.
 func (s Setting) Say(value any) string {
 	text, isText := value.(string)
 	if s.Secret {
 		switch {
 		case Reference(text):
-			// A secret held by reference to a variable is said by the reference, which shows no secret
+			// Show variable references for secrets rather than exposing the secret value.
 			return text
 		case text != "":
 			return Hidden
 		}
 		return ""
 	}
-	// Text that holds a reference is said as it is written, whatever the setting's kind, as what it stands for is no value to show
+	// Display variable references verbatim for any kind of setting, since the expanded value is unavailable here.
 	if isText && Referencing(text) {
 		return strings.TrimSpace(text)
 	}
-	// The zero of a setting whose zero means no limit is said as no limit, and so is each word and number under 0 it reads as that zero
+	// Unlimited settings render zero, negative values, and limit keywords as "Unlimited".
 	if s.Unlimited && (s.IsZero(value) || s.limitless(value)) {
 		return unlimitedSaid
 	}
@@ -69,7 +69,7 @@ func (s Setting) Say(value any) string {
 			return strs.Span(length)
 		}
 	case List:
-		// A list of records is said as how many it holds
+		// Tables render as item counts.
 		if s.Entry != nil && len(s.Entry.Fields) > 0 {
 			records, _ := value.([]any)
 			if len(records) == 0 {
@@ -93,15 +93,15 @@ func (s Setting) Say(value any) string {
 	return s.named(strings.TrimSpace(cast.ToString(value)))
 }
 
-// Followed returns the value in force and its tag.
-// The tag is the first part of the key the value came from.
-// A bad key or a loop is logged once, and the setting keeps its own value.
+// Followed returns the effective value and provenance tag.
+// The tag is the top-level section name of the followed setting.
+// Unknown keys and cyclic chains are logged once, falling back to the setting's own value.
 func (c *Config) Followed(setting Setting, value any) (any, string) {
 	return c.followed(setting, value, false)
 }
 
-// followed is Followed for use, and for showing when shown is set.
-// For showing it reads each followed setting as written, so a reference in one is shown as the reference and never as its variable's value.
+// followed resolves Followed for evaluation or display when shown is true.
+// In display mode it reads followed settings verbatim so variable references remain unexpanded.
 func (c *Config) followed(setting Setting, value any, shown bool) (any, string) {
 	follower := setting
 	key, seen := setting.Key, map[string]bool{setting.Key: true}
@@ -118,17 +118,16 @@ func (c *Config) followed(setting Setting, value any, shown bool) (any, string) 
 		switch {
 		case !ok:
 			if c.once("follows", key, followed) {
-				log.Error().Str("setting", key).Str("follows", followed).Msg("A setting follows a key no setting has")
+				log.Error().Str("setting", key).Str("follows", followed).Msg("Setting follows an unknown key")
 			}
 			return value, ""
 		case seen[next.Key]:
 			if c.once("follows", key, followed) {
-				log.Error().Str("setting", key).Str("follows", followed).Msg("A setting follows a chain that comes back to itself")
+				log.Error().Str("setting", key).Str("follows", followed).Msg("Setting follows a cyclic chain")
 			}
 			return value, ""
 		}
-		// A setting without Empty follows only while no source sets it, and only a value that a source sets.
-		// Set is judged by the rule in judge, so a written value that the setting can't take does not keep it from following
+		// Non-Empty settings follow only when no explicit valid value is configured on the setting itself.
 		if !setting.Empty {
 			_, own, _ := c.judged(setting)
 			if _, other, _ := c.judged(next); own || !other {
@@ -142,12 +141,11 @@ func (c *Config) followed(setting Setting, value any, shown bool) (any, string) 
 		}
 		key = next.Key
 	}
-	// A value of its own has no tag
+	// Direct values omit any provenance tag.
 	if len(seen) == 1 {
 		return value, ""
 	}
-	// The follower takes the followed value by its own rule: a length is counted in the follower's unit, and a value that the follower
-	// can't take, such as a blank or none, leaves the follower at its own default
+	// Coerces the followed value using the follower's rules (such as unit conversion and fallback to default if invalid).
 	if length, isLength := Length(value, setting.unit()); isLength && follower.Kind() == Duration && setting.Kind() == Duration {
 		value = follower.Kept(length)
 	}
@@ -159,33 +157,32 @@ func (c *Config) followed(setting Setting, value any, shown bool) (any, string) 
 	return taken, tag
 }
 
-// Value the setting shows for the profile of the settings and the tag after it: the value Followed gives, a path of a setting kept in the
-// profile written out below that profile's folder as GetPath writes it
+// Showing returns the effective value and provenance tag for a setting in the profile,
+// resolving Followed settings and formatting profile-relative paths like GetPath.
 func (c *Config) Showing(setting Setting, value any) (any, string) {
 	value, tag := c.followed(setting, value, true)
 	return c.inProfile(setting, value), tag
 }
 
-// fact is one fact of this computer, worked out once.
+// fact caches a lazy host-level value computed once per process.
 type fact struct {
 	once  sync.Once
 	of    func() any
 	value any
 }
 
-// facts holds the registered facts by their Follows key.
+// facts stores registered host facts keyed by Follows key.
 var facts sync.Map
 
-// Fact registers a fact of this computer and returns the key a setting puts in Follows.
-// The fact is worked out once per process, the first time a setting needs it. Its function runs no program.
-// A second Fact of the same name keeps the first.
+// Fact registers a host-level value and returns its Follows key.
+// The function runs at most once per process without launching external processes, and duplicate names retain the first registration.
 func Fact(name string, of func() any) string {
 	key := "@" + name
 	facts.LoadOrStore(key, &fact{of: of})
 	return key
 }
 
-// computerFact returns the fact registered under the key, false for a key no Fact registered.
+// computerFact looks up a registered host fact by key.
 func computerFact(key string) (any, bool) {
 	held, ok := facts.Load(key)
 	if !ok {
@@ -196,7 +193,7 @@ func computerFact(key string) (any, bool) {
 	return f.value, true
 }
 
-// The facts the base registers itself
+// Built-in setting metadata registered at startup.
 var (
 	FollowsCores = Fact("cores", func() any { return runtime.NumCPU() })
 	FollowsHost  = Fact("host", func() any {
@@ -210,7 +207,7 @@ var (
 	FollowsTemp = Fact("temp", func() any { return os.TempDir() })
 )
 
-// Title of the choice or of the named thing with the value, the value itself when none has it or has a title
+// named returns the option or item title matching value, or the raw value if none matches.
 func (s Setting) named(value string) string {
 	for _, listed := range []func() []Option{s.Options, s.Names} {
 		if listed == nil {
@@ -225,7 +222,7 @@ func (s Setting) named(value string) string {
 	return value
 }
 
-// What one entry of the table is called in the plural, entries for a table that does not say
+// noun returns the plural entry label for a table setting, defaulting to "entries".
 func (s Setting) noun() string {
 	if s.Entry == nil || s.Entry.Noun == "" {
 		return "entries"
@@ -233,7 +230,7 @@ func (s Setting) noun() string {
 	return strs.Plural(s.Entry.Noun)
 }
 
-// Whether the value is the zero value of the setting's kind: nothing, 0, empty text, off, an empty list or table
+// IsZero reports whether value is the zero value for this setting's kind.
 func (s Setting) IsZero(value any) bool {
 	if value == nil {
 		return true
@@ -255,7 +252,7 @@ func (s Setting) IsZero(value any) bool {
 	return false
 }
 
-// Zero value of the setting's kind, as the setting keeps it: what an empty input of an Empty setting stores
+// Zeroed returns the typed zero value stored for empty input on an Empty setting.
 func (s Setting) Zeroed() any {
 	switch s.Kind() {
 	case Toggle:
@@ -278,14 +275,13 @@ func (s Setting) Zeroed() any {
 	return ""
 }
 
-// What an input of the setting may be, in a few words, as a refused input is told: "1 to 10", "at least 1", "0 to 1", "30s, 5m or 2h",
-// "30s to 2h", "http:// or https://", "a folder that exists", and for a setting whose zero means no limit "1 or more, or unlimited". Empty
-// for a value that may be anything of its kind
+// Takes returns a short hint describing valid inputs (such as "1 to 10", "30s to 2h",
+// "http:// or https://", or "an existing folder"), or "" if any value of that type is allowed.
 func (s Setting) Takes() string {
 	var least, most string
 	switch s.Kind() {
 	case Number:
-		// An Empty number never shows a minimum at or below 0, because only an empty input stores its 0
+		// Empty number settings omit bounds at or below 0 because only blank input stores 0.
 		_, fraction := s.Default.(float64)
 		switch {
 		case s.Least != nil && !(s.Empty && *s.Least <= 0):
@@ -303,7 +299,7 @@ func (s Setting) Takes() string {
 			return "0% to 100%"
 		}
 	case Duration:
-		// An Empty length never shows a minimum at or below 0, because only an empty input stores its 0
+		// Empty duration settings omit bounds at or below 0 because only blank input stores 0.
 		if s.Min != nil && !(s.Empty && *s.Min <= 0) {
 			least = shortLength(*s.Min)
 		}
@@ -339,8 +335,7 @@ func (s Setting) Takes() string {
 	return ""
 }
 
-// What a setting whose zero means no limit takes, in a few words: its bounds, or what it takes with no bound to say, then unlimited, such
-// as "1 or more, or unlimited", "1 to 50, or unlimited" or "30s, 5m, 2h or unlimited"
+// limited formats a range hint with ", or unlimited" appended for Unlimited settings.
 func limited(least, most, unbound string) string {
 	switch {
 	case least != "" && most != "":
@@ -353,7 +348,7 @@ func limited(least, most, unbound string) string {
 	return unbound + " or unlimited"
 }
 
-// bound returns a number bound in typed form: a byte count in its largest whole unit, a share in percent, and any other number unchanged.
+// bound formats a numeric bound: byte counts use the largest fitting unit, shares use percentages, and other numbers stay plain.
 func (s Setting) bound(n float64) string {
 	switch s.Counts {
 	case Bytes:
@@ -365,7 +360,7 @@ func (s Setting) bound(n float64) string {
 	return strs.Number(n)
 }
 
-// Length of time as it is typed: in the largest of hours, minutes, seconds and milliseconds that divides it
+// shortLength formats length using the largest dividing unit among hours, minutes, seconds, and milliseconds.
 func shortLength(length time.Duration) string {
 	switch {
 	case length != 0 && length%time.Hour == 0:
@@ -378,8 +373,8 @@ func shortLength(length time.Duration) string {
 	return strconv.FormatInt(int64(length/time.Millisecond), 10) + "ms"
 }
 
-// Blank reports whether the setting is text or a choice whose default is empty and that an entry can do without.
-// An empty input of such a setting puts its default back, as the default is that same emptiness.
+// Blank reports whether the setting is optional text or a choice with an empty default.
+// Clearing its input restores that empty default.
 func (s Setting) Blank() bool {
 	if kind := s.Kind(); s.Need || kind != Text && kind != Choice {
 		return false
@@ -388,37 +383,35 @@ func (s Setting) Blank() bool {
 	return isText && strings.TrimSpace(def) == ""
 }
 
-// Value an input of the settings screen stores for the setting, the input sent as YAML: empty text stores the zero value of an Empty
-// setting, puts the default of a Blank one back, and is refused for any other, but a choice that has an empty option. A 0 typed for an
-// Empty number or length of time is refused with what it takes, as only an empty input writes that value, but where that zero means no
-// limit: there a 0, a number under 0 and a word for no limit such as unlimited or none store it. A choice typed in another case or with
-// spaces around it stores the option it spells. Null, the reset, and any other value are left to Check
+// Input converts raw settings-screen input into a typed YAML-ready value.
+// Empty input yields Zeroed() for Empty settings, resets Blank settings to their default, and fails otherwise unless an option allows "".
+// Typing 0 is rejected for Empty numbers and durations except on Unlimited settings (which also accept negative values, "unlimited", or "none").
+// Choices match case-insensitively with trimmed whitespace; nil, resets, and other values are left to Check.
 func (s Setting) Input(value any) (any, error) {
 	text, isText := value.(string)
-	// A word for no limit and a number under 0 are the zero of a setting whose zero means no limit, as a file or a variable reads them
+	// Accept "unlimited", "none", or negative values for Unlimited settings.
 	if s.limitless(value) {
 		return s.Zeroed(), nil
 	}
-	// A toggle typed as a word is the toggle that a file or a variable reads from the same word
+	// Accept toggle strings matching file/env parsing.
 	if isText && s.Kind() == Toggle {
 		if on, ok := toggleWords[strings.ToLower(strings.TrimFunc(text, strs.Space))]; ok {
 			return on, nil
 		}
 	}
-	// A choice typed in any case is the option that a file or a variable reads from the same text
+	// Match option values case-insensitively.
 	if isText && s.Kind() == Choice {
 		if option, ok := s.optionSpelled(text); ok {
 			return option, nil
 		}
 	}
-	// A list typed as one text is the list that a file or a variable reads from the same text, split by the setting's Split
+	// Split string input into list items using the setting's separator.
 	if isText && strings.TrimSpace(text) != "" && s.Kind() == List {
 		if items, ok := s.Listed(text); ok {
 			return items, nil
 		}
 	}
-	// Typed reads text for a number or a length. A bare number counts in the unit that the row shows: a percent for a share, and the
-	// setting's own unit for the rest
+	// Parse string input for numbers and durations using display units (percent for shares, setting unit otherwise).
 	if isText && strings.TrimSpace(text) != "" && (s.Kind() == Number || s.Kind() == Duration) {
 		unit, tag := time.Duration(0), ""
 		if s.Kind() == Duration {
@@ -438,10 +431,10 @@ func (s Setting) Input(value any) (any, error) {
 	case isText && strings.TrimSpace(text) == "" && s.Empty:
 		return s.Zeroed(), nil
 	case isText && strings.TrimSpace(text) == "" && s.Nullable:
-		// An empty input stores no value, which a typed 0 does not
+		// Empty input clears the setting, whereas an explicit 0 is invalid.
 		return nil, nil
 	case isText && strings.TrimSpace(text) == "" && s.Blank():
-		// An empty input of a text whose default is empty puts that default back
+		// Empty input on a Blank setting restores its empty default.
 		return nil, nil
 	case isText && strings.TrimSpace(text) == "" && !(s.Kind() == Choice && s.option("")):
 		if takes := s.Takes(); takes != "" {
@@ -454,8 +447,7 @@ func (s Setting) Input(value any) (any, error) {
 	return value, nil
 }
 
-// Why a number is outside the bounds of the setting, nil when it is within them, is the zero value of an Empty setting, or is a number
-// under 0 that a setting whose zero means no limit reads as that zero
+// within validates numeric bounds, returning nil when in range, for an Empty zero value, or for negative Unlimited values.
 func (s Setting) within(number any) error {
 	n, ok := numeric(number)
 	if !ok || (s.Empty && s.IsZero(number)) || s.limitless(number) {
@@ -470,29 +462,27 @@ func (s Setting) within(number any) error {
 	return nil
 }
 
-// outsideShare reports whether a share with no bound of its own lies outside 0 to 1.
+// outsideShare reports whether an unbounded share lies outside 0 to 1.
 func (s Setting) outsideShare(n float64) bool {
 	return s.Counts == Share && (s.Least == nil && n < 0 || s.Most == nil && n > 1)
 }
 
-// Invalid reports whether the source that decides the setting holds a value that was not taken whole, by the rule in judge.
-// A number, a length, a toggle or a path that can't be taken reads the default. A text that is not an option is read as written.
+// Invalid reports whether the deciding source contains a value that failed partial or full coercion in judge.
+// Invalid numbers, durations, toggles, and paths fall back to the default, whereas invalid choices remain as written.
 func (c *Config) Invalid(setting Setting) bool {
 	written, set, whole := c.judged(setting)
 	return written && (!set || !whole)
 }
 
-// Untaken reports whether the source that decides the setting holds a value that the setting can't take at all, by the rule in judge,
-// so that its default applies in its place. A reader that must not run on the default, such as one whose value is a list it hands on,
-// refuses rather than read it.
+// Untaken reports whether the deciding source contains a value that was rejected outright in judge
+// and replaced by the setting's default.
 func (c *Config) Untaken(setting Setting) bool {
 	written, set, _ := c.judged(setting)
 	return written && !set
 }
 
-// Deciding returns the value that the source deciding the setting holds, as that source writes it, every ${NAME} kept: the
-// administrator's pin, the variable, or the session's layer or the file. It is nil when only the default decides. A refusal quotes it, as
-// Written gives the default in place of a value that is not taken.
+// Deciding returns the raw unexpanded value from the highest-precedence source
+// (managed pin, environment variable, session layer, or config file), or nil if only the default applies.
 func (c *Config) Deciding(setting Setting) any {
 	look := c.planner()
 	read := reading{look: look, path: look.path(setting.Key)}
@@ -508,8 +498,7 @@ func (c *Config) Deciding(setting Setting) any {
 	return nil
 }
 
-// Unusable returns why the setting's written value can't be used, in the words a refusal says, and "" when it can.
-// A reader that refuses rather than take the default asks it before it acts.
+// Unusable returns a validation error message if the deciding value cannot be used, or "".
 func (c *Config) Unusable(setting Setting) string {
 	if !c.Invalid(setting) {
 		return ""
@@ -530,8 +519,7 @@ func (c *Config) Unusable(setting Setting) string {
 	return setting.Title + ": required"
 }
 
-// Reports whether the setting takes a number or a length of time under 0. One does only where its setting says so: by a least bound or by
-// a default under 0
+// Negative reports whether the setting accepts negative numbers or durations based on its minimum bound or negative default.
 func (s Setting) Negative() bool {
 	if s.Least != nil || s.Min != nil {
 		return true
@@ -540,8 +528,7 @@ func (s Setting) Negative() bool {
 	return ok && n < 0
 }
 
-// Number with what the setting counts: a count of bytes in the largest unit that fits, a share as a percentage, a number that names a
-// thing as it is written, any other with the word for what it counts, in the singular for exactly one
+// count formats n with the setting's unit (byte sizes, percentages, IDs, or singular/plural counted nouns).
 func (s Setting) count(n float64) string {
 	switch s.Counts {
 	case "":
@@ -556,7 +543,7 @@ func (s Setting) count(n float64) string {
 	return strs.Counted(n, s.Counts)
 }
 
-// Why text does not start the way the setting says it must, nil when it does, says nothing of it, or is empty
+// started validates required URL or string prefixes, returning nil for empty values or matching prefixes.
 func (s Setting) started(text string) error {
 	if len(s.Starts) == 0 || strings.TrimSpace(text) == "" {
 		return nil

@@ -21,7 +21,7 @@ type service struct {
 	verbs   *Verbs
 }
 
-// Mounts the disk cleanup service and gives the words of /disk-cleanup, which the slash commands run too
+// Register mounts the Connect DiskCleanupService and returns the shared slash command handler.
 func Register(registry *server.Registry, cfg *config.Config, c *cleanup.Cleanup) *Verbs {
 	verbs := &Verbs{config: cfg, cleanup: c}
 	registry.Register(&service{config: cfg, cleanup: c, verbs: verbs})
@@ -32,7 +32,7 @@ func (s *service) Mount(services *connect.Server) {
 	diskcleanupv1connect.RegisterDiskCleanupServiceHandler(services, s)
 }
 
-// A run as the service tells of it
+// ran converts an internal cleanup.Run into its protobuf representation.
 func ran(run cleanup.Run) *diskcleanupv1.Run {
 	return &diskcleanupv1.Run{At: timestamppb.New(run.At), Why: run.Why, Deleted: int32(run.Deleted), Folders: int32(run.Folders), Freed: run.Freed,
 		Kept: run.Kept, Errors: run.Errors}
@@ -116,7 +116,7 @@ func (s *service) Delete(ctx context.Context, request *diskcleanupv1.DeleteReque
 	return &diskcleanupv1.RunResponse{Run: ran(run)}, nil
 }
 
-// Runs words of /disk-cleanup typed on the screen, by the user at the window, who may run every verb
+// Command executes a /disk-cleanup command line for the selected profile.
 func (s *service) Command(ctx context.Context, request *diskcleanupv1.CommandRequest) (*diskcleanupv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

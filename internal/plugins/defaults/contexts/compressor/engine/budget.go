@@ -6,26 +6,26 @@ import (
 )
 
 const (
-	// Smallest window a session runs on, and the window a model whose size nobody knows is taken to have
+	// Minimum context window assumed when a model's context size is unknown.
 	minimumWindow = 64_000
-	// Windows below this trigger at no less than their share
+	// Models below this window size trigger compaction at least at smallWindowPercent.
 	smallWindow        = 512_000
 	smallWindowPercent = 0.75
-	// Share of the input budget the trigger never goes over, so a small window still fires
+	// Maximum fraction of input budget for the trigger so small windows still fire.
 	triggerCeiling = 0.85
-	// Share of the window the protected tail may take at most
+	// Maximum fraction of the context window allowed for the protected tail.
 	tailMaxContextFraction = 0.20
-	// Lean tail: 2.5 percent of the window between the floor and the cap, held to half the trigger
+	// Lean tail budget bounds: 2.5% of the window clamped between floor and cap, capped at half the trigger.
 	leanTailFloorTokens = 10_000
 	leanTailCapTokens   = 25_000
 	tailMaxThreshold    = 0.50
 	minSummaryTokens    = 2000
 	summaryRatio        = 0.20
-	// Most tokens a summary may take
+	// Maximum tokens allowed for a generated summary.
 	summaryTokensCeiling = 10_000
 )
 
-// Trigger share of a window: models under 512K trigger at no less than 75 percent
+// effectivePercent returns the trigger fraction, raising it to at least 75% for windows under 512K.
 func effectivePercent(window int, percent float64) float64 {
 	if window != 0 && window < smallWindow {
 		return max(percent, smallWindowPercent)
@@ -33,7 +33,7 @@ func effectivePercent(window int, percent float64) float64 {
 	return percent
 }
 
-// Window less the reply's reservation, the whole window when that leaves nothing
+// inputWindow returns window minus reserve, falling back to window if non-positive.
 func inputWindow(window, reserve int) int {
 	if w := window - reserve; w > 0 {
 		return w
@@ -41,7 +41,7 @@ func inputWindow(window, reserve int) int {
 	return window
 }
 
-// Trigger in tokens: the share of the input window, floored at the smallest window and capped so a small window still fires
+// thresholdTokens computes the compaction trigger in tokens from inputWindow and percent.
 func thresholdTokens(window int, percent float64, reserve int) int {
 	input := inputWindow(window, reserve)
 	share := int(float64(input) * percent)
@@ -56,7 +56,7 @@ func thresholdTokens(window int, percent float64, reserve int) int {
 	return floored
 }
 
-// Lean tail budget: 2.5 percent of the window inside the floor and the cap, held to half the trigger
+// leanTailBudget computes the protected tail token budget in lean mode.
 func leanTailBudget(window, threshold int) int {
 	floor, term := leanTailFloorTokens, min(leanTailCapTokens, int(float64(window)*0.025))
 	if threshold > 0 {
@@ -69,8 +69,7 @@ func leanTailBudget(window, threshold int) int {
 	return max(floor, term)
 }
 
-// Trigger share of the model from the table: the longest key the model holds wins, a provider:model key over a bare one. The default
-// when none does
+// resolveModelThreshold returns the matching per-model trigger fraction (preferring provider:model over unscoped substrings), or def.
 func resolveModelThreshold(model string, table map[string]float64, def float64, providerName string) float64 {
 	if len(table) == 0 || model == "" {
 		return def
@@ -92,7 +91,7 @@ func resolveModelThreshold(model string, table map[string]float64, def float64, 
 	return table[best]
 }
 
-// Length of the part of a key the model holds and whether it names a provider, false when the key does not apply
+// keyRank returns match length and scope priority (1 for provider:model, 0 for bare substring), or false if key does not match.
 func keyRank(key, model, providerName string) (int, int, bool) {
 	scope, part, scoped := strings.Cut(key, ":")
 	if !scoped {

@@ -18,8 +18,7 @@ func Register(registry *hooks.Registry, traced *traces.Traces) {
 	registry.Register(points{traces: traced})
 }
 
-// Callbacks of the profile on every point a trace is made from, none while the profile sends no traces, so nothing builds a payload for
-// them then. Each notes what happened in memory alone and never fails, so a tool call is never blocked because of a trace
+// Hooks returns Langfuse lifecycle hooks when enabled; handlers record in memory without failing tool or model calls.
 func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 	target := traces.Of(cfg)
 	if !target.On {
@@ -31,7 +30,7 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("Langfuse could not note what happened, so the trace leaves it out")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("Langfuse hook panicked; skipping trace event")
 					}
 				}()
 				note(ctx, event)

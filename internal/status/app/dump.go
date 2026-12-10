@@ -17,17 +17,16 @@ import (
 // dumpContext is the keymap context for the setup summary page.
 const dumpContext = "system.summary"
 
-// dump shows the profile setup summary on its own page: the text that the user pastes when asking for help. The page reads the summary
-// again when the user shows or hides the key ends.
+// dump displays the plain-text setup summary for pasting into support requests.
 type dump struct {
 	page *page
 	view *cards.Page
-	// text is the summary from the last read, and keys reports whether it shows the key ends
+	// Last fetched summary text and whether partial keys are shown
 	text string
 	keys bool
 }
 
-// summary opens the setup summary page over the report and reads the summary. When keys is true, the summary shows the key ends.
+// summary opens the setup summary page and loads the summary.
 func (p *page) summary(keys bool) tea.Cmd {
 	d := &dump{page: p, keys: keys}
 	d.view = cards.NewPage(p.kit.Env, cards.PageSpec{
@@ -58,7 +57,7 @@ func (p *page) summary(keys bool) tea.Cmd {
 	return tea.Batch(p.hub.Push(d.view), d.read())
 }
 
-// read reads the summary with the current key setting.
+// read fetches the setup summary with the current key visibility setting.
 func (d *dump) read() tea.Cmd {
 	p := d.page
 	p.hub.Busy("Writing the setup summary...")
@@ -68,7 +67,7 @@ func (d *dump) read() tea.Cmd {
 		return func() tea.Cmd {
 			p.hub.Quiet()
 			if err != nil {
-				// The page keeps what it showed, and the toast says why the summary could not be written
+				// Keep existing text visible while showing the error toast
 				return p.hub.Fail(lang.Reason(err))
 			}
 			d.text = response.GetText()
@@ -77,12 +76,12 @@ func (d *dump) read() tea.Cmd {
 	})
 }
 
-// lines returns the page's lines: the summary's purpose and whether it shows keys, then the summary itself, identical to the copied text.
+// lines formats the explanatory header and the setup summary text.
 func (d *dump) lines(w int) []string {
 	t := d.page.kit.Env.Theme
-	said := "Copy this and paste it where you ask for help. Keys and passwords only show as set, and anything else that looks like a secret is masked."
+	said := "Copy this and paste it when asking for help. Keys and passwords only show as set, and other detected secrets are masked."
 	if d.keys {
-		said = "Keys show by their first and last four characters here, so share this only with someone you trust."
+		said = "Keys show their first and last four characters, so share this only with someone you trust."
 	}
 	lines := []string{render.Dim(said, t)}
 	if d.text == "" {

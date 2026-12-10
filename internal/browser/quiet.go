@@ -14,11 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Loopback port Chromium refuses to dial, so a service endpoint moved there fails without leaving the machine
+// Unreachable loopback port used to blackhole unwanted Chromium background endpoints.
 const deadEndpoint = "http://127.0.0.1:9"
 
-// What keeps the agent's Chromium from calling Google services on its own: first run, default apps, sync, component updates, field
-// trials, push messaging, sign in, reporting and new tab doodles
+// Flags disabling Chromium telemetry, updates, sync, and Google service calls.
 var quietSwitches = []string{
 	"--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen",
 	"--disable-background-networking", "--disable-component-update", "--disable-default-apps",
@@ -31,7 +30,7 @@ var quietSwitches = []string{
 	"--google-doodle-url=" + deadEndpoint, "--third-party-doodle-url=" + deadEndpoint,
 }
 
-// Translate, network time, optimization guide, cast, autofill server, AI mode, search preconnect and the new tab bar and promos
+// Chromium features disabled to prevent background network requests and UI promos.
 var quietFeatures = []string{
 	"Translate", "NetworkTimeServiceQuerying", "OptimizationHints", "OptimizationTargetPrediction",
 	"OptimizationGuideOnDeviceModel", "MediaRouter", "AutofillServerCommunication", "AimEnabled",
@@ -44,12 +43,12 @@ const (
 	enableFeatures  = "--enable-features="
 )
 
-// Switches every agent Chromium starts with, the features as one --disable-features
+// QuietArgs returns the command-line flags applied to suppress background Chromium traffic.
 func QuietArgs() []string {
 	return append(slices.Clone(quietSwitches), disableFeatures+strings.Join(quietFeatures, ","))
 }
 
-// Argv with every --disable-features and every --enable-features joined into one switch each, at the place of its first
+// MergeFeatures combines duplicate --disable-features and --enable-features flags into single flags.
 func MergeFeatures(argv []string) []string {
 	lists := map[string][]string{}
 	out := make([]string, 0, len(argv))
@@ -82,7 +81,7 @@ func MergeFeatures(argv []string) []string {
 	return out
 }
 
-// Profile files Chromium reads at start with the keys they get, browser sign in left alone for the user's own profile
+// quietFiles builds Chromium preference overlays; owned=true also disables browser sign-in.
 func quietFiles(owned bool) map[string]map[string]any {
 	prefs := map[string]any{
 		"search":                map[string]any{"suggest_enabled": false},
@@ -106,7 +105,7 @@ func quietFiles(owned bool) map[string]map[string]any {
 	}
 }
 
-// JSON object of the existing file with the keys set over it at every depth, a missing or unreadable file read as empty
+// merge deep-merges keys into an existing JSON object, treating missing or invalid input as empty.
 func merge(existing []byte, keys map[string]any) ([]byte, error) {
 	doc := map[string]any{}
 	if len(bytes.TrimSpace(existing)) > 0 {
@@ -144,8 +143,7 @@ func setAll(dst, src map[string]any) {
 	}
 }
 
-// Writes the quiet preferences into the profile files of a user data dir on this machine, through a temp file and a rename. Owned for a
-// profile of the agent's own, which also has browser sign in off
+// Seed writes quiet Chromium preferences into userDataDir atomically.
 func Seed(userDataDir string, owned bool) error {
 	for rel, keys := range quietFiles(owned) {
 		path := filepath.Join(userDataDir, filepath.FromSlash(rel))
@@ -164,12 +162,12 @@ func Seed(userDataDir string, owned bool) error {
 	return nil
 }
 
-// Runs argv with stdin where the profile lives, answering stdout and the exit code
+// Runner executes a command with stdin in a remote or sandbox environment.
 type Runner func(argv []string, stdin []byte) ([]byte, int, error)
 
 const writeScript = `mkdir -p "$(dirname "$1")" && cat > "$1.icebath-tmp" && mv -f "$1.icebath-tmp" "$1"`
 
-// Writes the quiet preferences into the profile files of a user data dir inside a sandbox or on a remote machine, through run
+// SeedRemote writes quiet Chromium preferences into a remote or sandbox userDataDir.
 func SeedRemote(userDataDir string, owned bool, run Runner) error {
 	for rel, keys := range quietFiles(owned) {
 		path := strings.TrimRight(userDataDir, "/") + "/" + rel

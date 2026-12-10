@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// read returns a page loaded with the chat apps for a profile, in server order
+// read returns a page loaded with sample chat apps in server order.
 func read() *page {
 	now := time.Now()
 	return &page{kit: &tui.Kit{Env: &cards.Env{Theme: theme.Plain()}}, loaded: true, apps: []*gatewayv1.App{
@@ -32,10 +32,10 @@ func read() *page {
 	}}
 }
 
-// colored matches the color escape sequences in a cell. Those sequences are not part of the cell text.
+// colored strips ANSI escape sequences from rendered cells.
 var colored = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
-// read returns the cells in the row for app a, with the color escape sequences removed
+// read returns the plain text cells for app a.
 func (p *page) read(a *gatewayv1.App) []string {
 	cells := p.cells(a)
 	for i := range cells {
@@ -52,19 +52,19 @@ func actions(hints []wm.Hint) []string {
 	return out
 }
 
-func TestRowsOfTheChatApps(t *testing.T) {
+func TestChatAppRows(t *testing.T) {
 	p := read()
 	p.rows = p.order()
 	var names, headings []string
 	for _, a := range p.rows {
 		names, headings = append(names, a.GetName()), append(headings, heading(a))
 	}
-	// The apps that wait on the user come first, then those turned on, then those turned off, each in the order the apps come
+	// Apps needing attention appear first, then enabled apps, then disabled apps, preserving server order within each group.
 	if want := []string{"drum", "lantern", "smoke", "pigeon", "horn", "bell", "flag"}; !slices.Equal(names, want) {
-		t.Fatalf("the apps are listed as %q", names)
+		t.Fatalf("ordered apps = %q, want %q", names, want)
 	}
-	if want := []string{"Waiting for you", "Waiting for you", "Waiting for you", "On", "On", "On", "Off"}; !slices.Equal(headings, want) {
-		t.Fatalf("headings %q", headings)
+	if want := []string{"Needs attention", "Needs attention", "Needs attention", "On", "On", "On", "Off"}; !slices.Equal(headings, want) {
+		t.Fatalf("headings = %q, want %q", headings, want)
 	}
 	for i, a := range p.rows {
 		cells, detail, known := p.cells(a), p.detail(a), facts(a)
@@ -73,47 +73,47 @@ func TestRowsOfTheChatApps(t *testing.T) {
 		}
 	}
 	row := func(name string) *gatewayv1.App { return p.rows[slices.Index(names, name)] }
-	if cells := p.read(row("pigeon")); cells[1] != "Connected" || cells[2] != "As Coo" {
-		t.Errorf("a connected app shows as %q", cells)
+	if cells := p.read(row("pigeon")); cells[1] != "Connected" || cells[2] != "Account: Coo" {
+		t.Errorf("connected app cells = %q", cells)
 	}
 	if known := facts(row("pigeon")); len(known) != 2 || known[0].Value != "Coo" || known[1].Value == "" {
-		t.Errorf("a connected app's facts are %q", known)
+		t.Errorf("connected app facts = %q", known)
 	}
 	if cells := p.read(row("drum")); cells[1] != "Not connected" || cells[2] != "The token was refused" {
-		t.Errorf("an app that failed shows as %q", cells)
+		t.Errorf("failed app cells = %q", cells)
 	}
 	if detail := p.detail(row("drum")); len(detail) != 2 || !strings.Contains(detail[0], "The token was refused.") {
-		t.Errorf("an app that failed is described as %q", detail)
+		t.Errorf("failed app detail = %q", detail)
 	}
 	tried := &gatewayv1.App{Title: "Drum", State: gatewayv1.State_STATE_FAILED, Problem: "The token was refused",
 		Next: timestamppb.New(time.Now().Add(-time.Minute))}
 	if detail := p.detail(tried); len(detail) != 1 || !strings.Contains(detail[0], "The token was refused.") {
-		t.Errorf("an app that failed with no retry ahead is described as %q", detail)
+		t.Errorf("failed app without upcoming retry detail = %q", detail)
 	}
-	// The note about what the connection needs from the user fills the third cell and the first detail line
-	if cells := p.read(row("lantern")); cells[1] != "Waits for you" || cells[2] != "Enter the code 1234 on your phone." {
-		t.Errorf("an app that waits on the user shows as %q", cells)
+	// User action notes override the subtitle cell and appear as the first detail line.
+	if cells := p.read(row("lantern")); cells[1] != "Action needed" || cells[2] != "Enter the code 1234 on your phone." {
+		t.Errorf("action-needed app cells = %q", cells)
 	}
 	if detail := p.detail(row("lantern")); detail[0] != "Enter the code 1234 on your phone." {
-		t.Errorf("an app that waits on the user is described as %q", detail)
+		t.Errorf("action-needed app detail = %q", detail)
 	}
-	// An app that is turned off hides the note from its last connection
+	// Disabled apps hide stale notes from previous connections.
 	if cells := p.read(row("flag")); cells[1] != "Off" || cells[2] != "Messages by flag" {
-		t.Errorf("an app that is off shows as %q", cells)
+		t.Errorf("disabled app cells = %q", cells)
 	}
 	if detail := p.detail(row("flag")); detail[0] != "Messages by flag." || strings.Contains(strings.Join(detail, "\n"), "old note") {
-		t.Errorf("an app that is off is described as %q", detail)
+		t.Errorf("disabled app detail = %q", detail)
 	}
 	if cells := p.read(row("smoke")); cells[1] != "Not set up" {
-		t.Errorf("an app that lacks something shows as %q", cells)
+		t.Errorf("incomplete app cells = %q", cells)
 	}
-	if cells := p.read(row("horn")); cells[1] != "Run elsewhere" {
-		t.Errorf("an app another icebath connects shows as %q", cells)
+	if cells := p.read(row("horn")); cells[1] != "Running elsewhere" {
+		t.Errorf("elsewhere app cells = %q", cells)
 	}
 	if cells := p.read(row("bell")); cells[1] != "Connecting" {
-		t.Errorf("an app being connected shows as %q", cells)
+		t.Errorf("connecting app cells = %q", cells)
 	}
-	// Each kind of app offers its own actions. With no row selected, the page offers only the actions for the whole page
+	// Verify per-state row actions and unselected page actions.
 	for name, want := range map[string][]string{
 		"pigeon": {"hub.use", "chatapps.connect", "chatapps.turn", "chatapps.people"},
 		"drum":   {"hub.use", "chatapps.connect", "chatapps.turn", "chatapps.people"},
@@ -122,24 +122,24 @@ func TestRowsOfTheChatApps(t *testing.T) {
 		"flag":   {"hub.use", "chatapps.turn", "chatapps.people"},
 	} {
 		if got := actions(p.hints(slices.Index(names, name))); !slices.Equal(got, want) {
-			t.Errorf("%s offers %q, want %q", name, got, want)
+			t.Errorf("%s hints = %q, want %q", name, got, want)
 		}
 	}
 	if got := actions(p.hints(-1)); !slices.Equal(got, []string{"chatapps.people"}) {
-		t.Errorf("no row offers %q", got)
+		t.Errorf("unselected hints = %q", got)
 	}
-	if status := p.status(); status != "1 connected · 6 turned on" {
-		t.Errorf("status %q", status)
+	if status := p.status(); status != "1 connected · 6 enabled" {
+		t.Errorf("status = %q", status)
 	}
-	// A profile with every app turned off shows the status None turned on, and the page has no rows before the first read
+	// Verify status when all apps are disabled and empty rows before initial load.
 	for _, a := range p.apps {
 		a.State = gatewayv1.State_STATE_OFF
 	}
-	if status := p.status(); status != "None turned on" {
-		t.Errorf("status %q", status)
+	if status := p.status(); status != "None enabled" {
+		t.Errorf("status = %q", status)
 	}
 	p.loaded = false
 	if rows := p.order(); rows != nil {
-		t.Errorf("rows before the first read: %+v", rows)
+		t.Errorf("rows before initial load = %+v, want nil", rows)
 	}
 }

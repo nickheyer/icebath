@@ -2,7 +2,6 @@ package config
 
 const (
 	Key = "uninstall"
-	// StopWait is how long other icebath processes get to close after an uninstall asks them to, before they are ended with their child
-	// processes.
+	// StopWait is the grace period for other icebath processes to exit during an uninstall before forced termination.
 	StopWait = Key + ".stop_wait"
 )

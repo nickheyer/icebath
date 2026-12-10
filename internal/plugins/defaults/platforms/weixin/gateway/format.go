@@ -7,11 +7,10 @@ import (
 	"unicode/utf8"
 )
 
-// Characters past which a line is broken, as WeChat copies a long line poorly
+// Line width limit before wrapping, since WeChat renders and copies long lines poorly.
 const lineWidth = 120
 
-// Lines of Markdown that open or close a block of code, lead a heading, divide the rows of a table, are bold alone, start a numbered
-// item, or are of small type, after -#
+// Markdown line patterns for code fences, headings, table rules, standalone bold lines, numbered items, and -# subtext.
 var (
 	fenced    = regexp.MustCompile("^```[^`]*$")
 	heading   = regexp.MustCompile(`^#{1,6}\s+\S`)
@@ -21,13 +20,13 @@ var (
 	small     = regexp.MustCompile(`^-#(?:\s+(.*))?$`)
 )
 
-// A line of Markdown, whether it is a fence, and whether a block of code was open before it
+// line tracks a Markdown line, whether it is a code fence, and whether it sits inside an open code block.
 type line struct {
 	text         string
 	fence, coded bool
 }
 
-// The lines of the Markdown, each without the spaces at its end, and where the blocks of code are
+// lines splits Markdown into lines with trailing whitespace removed and tracks code-block state.
 func lines(markdown string) []line {
 	var out []line
 	coded := false
@@ -42,9 +41,7 @@ func lines(markdown string) []line {
 	return out
 }
 
-// render rewrites the Markdown for WeChat: each run of blank lines becomes a single blank line, a small type line becomes a plain line
-// because WeChat has no small type, and a long line outside code and tables is broken at its spaces because WeChat copies long lines
-// poorly.
+// render formats Markdown for WeChat: collapses blank-line runs, strips -# small-text prefixes, and wraps long lines outside code blocks and tables.
 func render(markdown string) string {
 	var out []string
 	blank := 0
@@ -72,8 +69,7 @@ func render(markdown string) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-// A long line broken at its spaces into lines of at most lineWidth characters, the indent of the line kept on the first and a word
-// longer than that whole on a line of its own
+// wrap breaks a long line at spaces into chunks up to lineWidth runes, keeping leading indentation on the first line.
 func wrap(text string) []string {
 	current := text[:len(text)-len(strings.TrimLeftFunc(text, unicode.IsSpace))]
 	var out []string
@@ -91,7 +87,7 @@ func wrap(text string) []string {
 	return append(out, current)
 }
 
-// The paragraphs and the blocks of code of the Markdown, a fence starting or ending a block of its own
+// paragraphs splits Markdown into paragraph and code-block chunks, isolating each fenced code block.
 func paragraphs(markdown string) []string {
 	var out, current []string
 	flush := func() {
@@ -117,17 +113,15 @@ func paragraphs(markdown string) []string {
 	return out
 }
 
-// The messages a part of a reply goes out as. Each line goes apart where the settings ask for it, and so do the lines of a short reply
-// of a few chatty lines, as people write on a phone. Anything else goes as one message. A line indented under another stays with it,
-// and a block of code stays whole
+// units splits a reply into separate outgoing messages when apart is true or for short chatty replies, keeping indented lines and code blocks intact.
 func units(text string, apart bool) []string {
 	if !(apart && strings.Contains(text, "\n")) && !chatty(text) {
 		return []string{text}
 	}
 	var out []string
 	for _, block := range paragraphs(text) {
-		said := strings.Split(block, "\n")
-		if fenced.MatchString(strings.TrimSpace(said[0])) {
+		lines := strings.Split(block, "\n")
+		if fenced.MatchString(strings.TrimSpace(lines[0])) {
 			out = append(out, block)
 			continue
 		}
@@ -138,7 +132,7 @@ func units(text string, apart bool) []string {
 			}
 			current = nil
 		}
-		for _, raw := range said {
+		for _, raw := range lines {
 			bare := strings.TrimRightFunc(raw, unicode.IsSpace)
 			if len(current) > 0 && strings.TrimSpace(bare) != "" && (strings.HasPrefix(raw, " ") || strings.HasPrefix(raw, "\t")) {
 				current = append(current, bare)
@@ -157,23 +151,22 @@ func units(text string, apart bool) []string {
 	return out
 }
 
-// Whether the text is a short reply of two to six chatty lines: the first neither a heading nor a short line that leads into the rest,
-// and every line one of chat
+// chatty reports whether text is a 2-6 line conversational reply suitable for splitting into separate messages.
 func chatty(text string) bool {
-	var said []string
+	var nonEmpty []string
 	for _, each := range strings.Split(text, "\n") {
 		if strings.TrimSpace(each) != "" {
-			said = append(said, each)
+			nonEmpty = append(nonEmpty, each)
 		}
 	}
-	if len(said) < 2 || len(said) > 6 {
+	if len(nonEmpty) < 2 || len(nonEmpty) > 6 {
 		return false
 	}
-	first := strings.TrimSpace(said[0])
+	first := strings.TrimSpace(nonEmpty[0])
 	if heading.MatchString(first) || utf8.RuneCountInString(first) <= 24 && (strings.HasSuffix(first, ":") || strings.HasSuffix(first, "：")) {
 		return false
 	}
-	for _, each := range said {
+	for _, each := range nonEmpty {
 		if !casual(each) {
 			return false
 		}
@@ -181,7 +174,7 @@ func chatty(text string) bool {
 	return true
 }
 
-// Whether a line reads as a short line of chat rather than an item of a list, a quote, a heading or a row of a table
+// casual reports whether a line looks like a short chat line rather than a list item, quote, heading, or table row.
 func casual(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" || utf8.RuneCountInString(trimmed) > 48 || strings.HasPrefix(text, " ") || strings.HasPrefix(text, "\t") {

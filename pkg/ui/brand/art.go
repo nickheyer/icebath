@@ -11,14 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// artTag matches one tag in banner art markup. The tag [/] resets the colors, and any other tag can set new colors
+// artTag matches banner markup tags; [/] resets colors and other tags set foreground/background colors.
 var artTag = regexp.MustCompile(`\[(/?)([^\[\]\n]*)\]`)
 
-// Text turns the banner art markup from a style into rows of backdrop cells that all have the same width. Each grapheme takes one cell
-// in the active colors, a grapheme two cells wide is followed by a cell with no glyph, and blank rows at the top and the bottom are
-// dropped. A tag gives the text color as #rrggbb or as a style part such as accent, and the ground color after the word "on". The colors
-// apply until [/], the next color tag or the end of the line. A tag with no color word stays in the text unchanged. Text outside any tag
-// uses the style text color. Text returns nil when the art draws nothing
+// Text parses banner art markup into a uniform-width grid of mosaic cells, dropping blank top/bottom rows and returning nil if empty.
 func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 	var rows [][]mosaic.Cell
 	width := 0
@@ -85,8 +81,7 @@ func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 	return rows
 }
 
-// inks returns the colors that a banner art tag gives: the text color, then the ground color after the word "on", each written as #rrggbb
-// or as a style part. It returns false when a word in the tag is not a color, so the caller keeps the tag as text
+// inks parses a banner tag's foreground and optional "on <bg>" colors from hex (#rrggbb) or theme part names.
 func inks(words string, t theme.Theme) (fg, bg color.RGBA, ok bool) {
 	colorOf := func(word string) (color.RGBA, bool) {
 		if c, ok := theme.RGB(word); ok {
@@ -115,7 +110,7 @@ func inks(words string, t theme.Theme) (fg, bg color.RGBA, ok bool) {
 	return fg, bg, true
 }
 
-// opaqueOr returns c as a fully opaque RGB color, or the zero color when c is nil
+// opaqueOr converts c to opaque RGBA, or zero RGBA if nil.
 func opaqueOr(c color.Color) color.RGBA {
 	if c == nil {
 		return color.RGBA{}

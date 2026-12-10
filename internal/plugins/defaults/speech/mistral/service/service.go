@@ -1,4 +1,4 @@
-// Mistral's voices and transcription, with the models and voices read from Mistral's own listings
+// Package service implements Mistral text-to-speech and transcription using models and voices from the Mistral API.
 package service
 
 import (
@@ -26,17 +26,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// deadline is the time limit for a Mistral call.
+// deadline is the timeout for a single Mistral API request.
 const deadline = 120 * time.Second
 
-// pagesRead is the page limit for one voice listing read.
+// pagesRead limits pagination when listing Mistral voices.
 const pagesRead = 100
 
 func Register(registry *speech.Registry) {
 	setup := speech.Setup{Keys: []string{config.KeyEnv}, Link: config.Link, Badge: "paid"}
 	registry.Register(speech.Services{
 		Speakers: []speech.Voice{{
-			Name: config.Name, Title: "Mistral TTS", About: "Voices in many languages, needs a Mistral API key", Label: "Mistral TTS",
+			Name: config.Name, Title: "Mistral TTS", About: "Multilingual voices, requires a Mistral API key", Label: "Mistral TTS",
 			Ready:      func(job *speech.Job) bool { return key(job) != "" },
 			Limit:      limit,
 			Synthesize: synthesize,
@@ -52,11 +52,11 @@ func Register(registry *speech.Registry) {
 			},
 		}},
 		Recognizing: []speech.Recognizer{{
-			Name: config.Name, Title: "Mistral", About: "Speech to text in many languages, needs a Mistral API key", Cloud: true, Rank: 5,
+			Name: config.Name, Title: "Mistral", About: "Multilingual speech-to-text, requires a Mistral API key", Cloud: true, Rank: 5,
 			Detected: "Mistral API", Warning: "STT provider 'mistral' configured but " + config.KeyEnv + " not set",
 			Missing: func(_ context.Context, job *speech.Job) string {
 				if key(job) == "" {
-					return "Mistral needs an API key. Set " + config.KeyEnv + " in your keys file."
+					return "Mistral requires an API key. Set " + config.KeyEnv + " in your keys file."
 				}
 				return ""
 			},
@@ -80,26 +80,25 @@ func Register(registry *speech.Registry) {
 
 func key(job *speech.Job) string { return job.Key(config.KeyEnv) }
 
-// ttsBase returns Mistral's speech API address.
+// ttsBase returns the configured Mistral speech API base URL.
 func ttsBase(job *speech.Job) string {
 	return strings.TrimRight(job.Text(config.TTSBaseURL, config.DefaultBase), "/")
 }
 
-// kind returns a test that a model row serves the kind and hears the language.
+// kind returns a filter matching model rows of the given kind and language.
 func kind(want, language string) func(speech.Row) bool {
 	return func(row speech.Row) bool { return row.Kind == want && row.Speaks(language) }
 }
 
-// read sends a GET to Mistral's API with the key and decodes its JSON reply.
+// read sends an authenticated GET request to the Mistral API and decodes the JSON response.
 func read(ctx context.Context, job *speech.Job, address string) (any, error) {
 	if key(job) == "" {
-		return nil, speech.Misconfigured("Mistral needs an API key to list its models and voices. Set " + config.KeyEnv + " in your keys file.")
+		return nil, speech.Misconfigured("Mistral requires an API key to list models and voices. Set " + config.KeyEnv + " in your keys file.")
 	}
 	return listing.Get(ctx, job.Config.Getenv, address, map[string]string{"Authorization": "Bearer " + key(job), "Accept": "application/json"})
 }
 
-// modelList lists Mistral's audio models at GET {base}/v1/models. A model's capabilities state which kinds of request it serves, and a
-// transcription model states the languages it hears.
+// modelList queries GET {base}/v1/models and returns audio models for speech and transcription along with supported languages.
 func modelList(job *speech.Job, base string) speech.List {
 	address := base + "/v1/models"
 	return speech.List{Service: config.Name, Name: "models", Source: []string{address, key(job)}, Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -140,7 +139,7 @@ func modelList(job *speech.Job, base string) speech.List {
 	}}
 }
 
-// voices lists every preset and custom voice for the account at GET {base}/v2/audio/voices, following its page tokens.
+// voices paginates through GET {base}/v2/audio/voices to list preset and custom voices for the account.
 func voices(job *speech.Job) speech.List {
 	address := ttsBase(job) + "/v2/audio/voices"
 	return speech.List{Service: config.Name, Name: "voices", Source: []string{address, key(job)}, Fresh: 6 * time.Hour,
@@ -178,12 +177,12 @@ func voices(job *speech.Job) speech.List {
 		}}
 }
 
-// catalog returns the record for reading and saving Mistral speech refusals.
+// catalog returns the refusal catalog for Mistral TTS at the current base URL.
 func catalog(job *speech.Job) openaiservice.Catalog {
 	return openaiservice.Catalog{Service: config.Name, Base: ttsBase(job)}
 }
 
-// limit returns the per-request text limit that Mistral's refusals taught for the current speech model. It is 0 until a refusal states one.
+// limit returns the learned character limit per request for the current speech model, or 0 if none is recorded.
 func limit(job *speech.Job) int {
 	model, err := job.Choose(job.Context(), config.TTSModel, modelList(job, ttsBase(job)), kind(speech.KindSpeech, ""), "speech model")
 	if err != nil {
@@ -192,8 +191,7 @@ func limit(job *speech.Job) int {
 	return job.Learned(catalog(job).Site(), model).Chars
 }
 
-// call sends one request to Mistral's API the way Mistral's SDK sends it, through the profile's proxy. It returns the reply object, or the
-// SDK's failure class with the error. A refused request fails with Mistral's status and body.
+// call posts a request to the Mistral API and returns the decoded JSON response or an error with its SDK error class.
 func call(ctx context.Context, job *speech.Job, address, apiKey, kind string, body []byte) (map[string]any, string, error) {
 	bounded, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
@@ -231,7 +229,7 @@ func call(ctx context.Context, job *speech.Job, address, apiKey, kind string, bo
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	apiKey := key(job)
 	if apiKey == "" {
-		return "", speech.Misconfigured("Mistral needs " + config.KeyEnv + " to read text aloud. Get a key at " + config.Link)
+		return "", speech.Misconfigured("Mistral requires " + config.KeyEnv + " for speech synthesis. Create a key at " + config.Link)
 	}
 	model, err := job.Choose(ctx, config.TTSModel, modelList(job, ttsBase(job)), kind(speech.KindSpeech, ""), "speech model")
 	if err != nil {
@@ -254,7 +252,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 			}
 			encoded, ok := reply["audio_data"].(string)
 			if !ok {
-				return errors.New("Mistral TTS failed: the reply has no audio_data")
+				return errors.New("Mistral TTS failed: response missing audio_data")
 			}
 			audio, err := speech.Base64Std(encoded)
 			if err != nil {
@@ -305,7 +303,7 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 	return r.Heard(text)
 }
 
-// learned saves the upload limits in a transcription refusal for the model, so the recording is cut under the limits and sent again.
+// learned records upload duration or size limits from a transcription error so future retries can split audio within bounds.
 func learned(job *speech.Job, model string, err error) {
 	refusal, ok := speech.Refusal(err)
 	if !ok || refusal.Status < 400 || refusal.Status >= 500 {

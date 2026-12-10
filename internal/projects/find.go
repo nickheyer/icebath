@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Every project, oldest first, the archived ones too when asked
+// List returns all projects oldest first, optionally including archived projects.
 func (p *Projects) List(archived bool) ([]Project, error) {
 	kept, err := p.Snapshot()
 	if err != nil {
@@ -23,8 +23,7 @@ func (p *Projects) List(archived bool) ([]Project, error) {
 	return kept.List(archived), nil
 }
 
-// Project the text names, archived ones too: its id, otherwise its slug, otherwise its name in any case; an *Unknown when none does, and an
-// error naming their slugs when several projects have the name
+// Get finds a project (including archived) by ID, slug, or case-insensitive name.
 func (p *Projects) Get(ref string) (Project, error) {
 	kept, err := p.Snapshot()
 	if err != nil {
@@ -33,7 +32,7 @@ func (p *Projects) Get(ref string) (Project, error) {
 	projects := kept.projects
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return Project{}, errors.New("Give the project's name, slug or id.")
+		return Project{}, errors.New("Provide the project name, slug, or ID.")
 	}
 	if found, ok := kept.ByID(ref); ok {
 		return found, nil
@@ -54,10 +53,10 @@ func (p *Projects) Get(ref string) (Project, error) {
 	case 1:
 		return clone(hits[0]), nil
 	}
-	return Project{}, fmt.Errorf("The projects %s are all named %s. Use a slug.", strs.And(slugs(hits)), hits[0].Name)
+	return Project{}, fmt.Errorf("Multiple projects are named %s: %s. Specify a slug.", hits[0].Name, strs.And(slugs(hits)))
 }
 
-// Project of the id as the file holds it now, which must not be archived: an *Unknown when there is none
+// live returns an unarchived project by ID, or an error if missing or archived.
 func (p *Projects) live(id string) (Project, error) {
 	kept, err := p.Snapshot()
 	if err != nil {
@@ -68,12 +67,12 @@ func (p *Projects) live(id string) (Project, error) {
 		return Project{}, err
 	}
 	if kept.projects[at].Archived {
-		return Project{}, fmt.Errorf("The project %s is archived. Restore it on /projects first.", kept.projects[at].Title())
+		return Project{}, fmt.Errorf("Project %s is archived. Restore it in /projects first.", kept.projects[at].Title())
 	}
 	return clone(kept.projects[at]), nil
 }
 
-// Project not archived one of whose folders holds the path, its links resolved, the innermost folder winning. false for none
+// Of: finds the unarchived project containing path, matching the deepest folder.
 func (p *Projects) Of(path string) (Project, bool) {
 	if p == nil {
 		return Project{}, false
@@ -90,20 +89,19 @@ func (p *Projects) Of(path string) (Project, bool) {
 	return clone(found), ok
 }
 
-// Where a folder led with its links followed, and when that was looked at
+// realAt caches a resolved symlink path and timestamp.
 type realAt struct {
 	real string
 	at   time.Time
 }
 
-// How long where a folder leads is kept, and how many folders at most: a page that asks every few seconds which project its session's
-// folder is in follows its links once in that time, and a link made to lead elsewhere shows on the reading after
+// Cache TTL and max entry count for resolved folder paths.
 const (
 	realFor  = 2 * time.Second
 	realKept = 256
 )
 
-// The path with its links followed, as fsx.Resolved follows them, looked at again once what was kept of it is older than a moment
+// resolved returns the symlink-resolved path for path using a short-lived cache.
 func (p *Projects) resolved(path string) string {
 	now := time.Now()
 	p.realMu.Lock()
@@ -112,7 +110,7 @@ func (p *Projects) resolved(path string) string {
 	if ok && now.Sub(kept.at) < realFor {
 		return kept.real
 	}
-	// The links are followed without the lock held, as that reads the disk
+	// Resolve symlinks outside the lock to avoid holding it during disk I/O.
 	real := fsx.Resolved(path)
 	p.realMu.Lock()
 	for folder, was := range p.real {
@@ -128,8 +126,7 @@ func (p *Projects) resolved(path string) string {
 	return real
 }
 
-// Project not archived among the projects one of whose folders holds the folder, the innermost winning: the folder with its links resolved
-// first, otherwise as it is written, such as through a link that a folder of a project became. false for none
+// within finds the deepest unarchived project folder matching real or raw path.
 func within(projects []Project, path, real string) (Project, bool) {
 	if key(real) != key(path) {
 		if found, ok := innermost(projects, real); ok {
@@ -139,7 +136,7 @@ func within(projects []Project, path, real string) (Project, bool) {
 	return innermost(projects, path)
 }
 
-// Project not archived among the projects one of whose folders holds the path, the innermost folder winning. false for none
+// innermost finds the deepest unarchived project folder containing path.
 func innermost(projects []Project, path string) (Project, bool) {
 	var found Project
 	longest := -1
@@ -156,13 +153,13 @@ func innermost(projects []Project, path string) (Project, bool) {
 	return found, longest >= 0
 }
 
-// Active returns the live project that Start project names, and false for none.
+// Active returns the unarchived project configured for new sessions in cfg, if any.
 func (p *Projects) Active(cfg *config.Config) (Project, bool) {
 	value := strings.TrimSpace(cfg.GetString(projectsconfig.Active))
 	if value == "" {
 		return Project{}, false
 	}
-	// A slug or a name written into the settings file by hand names the project as the setting's guard takes it
+	// Allow manual slugs or names in config via Get.
 	project, err := p.Get(value)
 	if err != nil || project.Archived {
 		return Project{}, false
@@ -170,8 +167,7 @@ func (p *Projects) Active(cfg *config.Config) (Project, bool) {
 	return project, true
 }
 
-// Main folder of the project the profile of the settings works in, where its sessions start when nothing names a folder. Empty for none, or
-// for a main folder gone from this computer
+// Folder returns the active project's main folder for cfg, or empty if unset or missing on disk.
 func (p *Projects) Folder(cfg *config.Config) string {
 	project, ok := p.Active(cfg)
 	if !ok || !fsx.IsDir(project.Main()) {
@@ -180,7 +176,7 @@ func (p *Projects) Folder(cfg *config.Config) string {
 	return project.Main()
 }
 
-// Has the profile of the settings work in the project of the id, so its new sessions start in its main folder, or in none for an empty id
+// Use sets the active project for cfg by ID, or clears it if id is empty.
 func (p *Projects) Use(cfg *config.Config, id string) error {
 	if id = strings.TrimSpace(id); id == "" {
 		if err := cfg.Set(projectsconfig.Active, ""); err != nil {
@@ -199,7 +195,7 @@ func (p *Projects) Use(cfg *config.Config, id string) error {
 	return nil
 }
 
-// Boards of tasks bound to the project of the id
+// Boards returns all task boards bound to project id.
 func (p *Projects) Boards(id string) ([]Board, error) {
 	if id = strings.TrimSpace(id); id == "" {
 		return nil, nil
@@ -214,7 +210,7 @@ func (p *Projects) Boards(id string) ([]Board, error) {
 	return bound, err
 }
 
-// options returns the unarchived projects as options for each profile's project setting: by id, with the title and the full main folder.
+// options returns unarchived projects as config select options.
 func (p *Projects) options() []config.Option {
 	projects, err := p.List(false)
 	if err != nil {
@@ -227,7 +223,7 @@ func (p *Projects) options() []config.Option {
 	return options
 }
 
-// chosen finds the unarchived project a Start project value names by id, slug or name.
+// chosen resolves an unarchived project value by ID, slug, or name.
 func (p *Projects) chosen(value any) (Project, bool, error) {
 	text := ""
 	if value != nil {
@@ -241,13 +237,12 @@ func (p *Projects) chosen(value any) (Project, bool, error) {
 		return Project{}, false, err
 	}
 	if project.Archived {
-		return Project{}, false, fmt.Errorf("The project %s is archived. Restore it on /projects first.", project.Title())
+		return Project{}, false, fmt.Errorf("Project %s is archived. Restore it in /projects first.", project.Title())
 	}
 	return project, true, nil
 }
 
-// judged finds the project a Start project write names, as chosen does.
-// A refusal of a variable reference names the reference, never the variable's value.
+// judged validates an active project setting value, reporting raw variable references on error.
 func (p *Projects) judged(cfg *config.Config, value any) (Project, bool, error) {
 	written, _ := value.(string)
 	if !config.Referencing(written) {
@@ -255,21 +250,19 @@ func (p *Projects) judged(cfg *config.Config, value any) (Project, bool, error) 
 	}
 	project, ok, err := p.chosen(cfg.Expanded(written))
 	if err != nil {
-		return Project{}, false, fmt.Errorf("%s is not a usable project for new sessions. Choose a project on /projects, or set the variable to "+
-			"a project id.", strings.TrimSpace(written))
+		return Project{}, false, fmt.Errorf("%s is not a valid project for new sessions. Choose a project in /projects or set the variable to "+
+			"a project ID.", strings.TrimSpace(written))
 	}
 	return project, ok, nil
 }
 
-// checkActive refuses a Start project value that names no live project.
+// checkActive validates the active project setting.
 func (p *Projects) checkActive(cfg *config.Config, _ string, value any) error {
 	_, _, err := p.judged(cfg, value)
 	return err
 }
 
-// Keeps a value of Start project as the id of the project it names, so a slug or name typed in /settings is kept as the id,
-// under the lock of the projects so none is archived meanwhile. No value is left to the write every setting has, and so is a reference to
-// a variable, which is kept as it is written and names the project the variable gives each time it is read
+// writeActive normalizes active project values to project IDs, leaving empty values and variable references as written.
 func (p *Projects) writeActive(cfg *config.Config, key string, value any) (bool, error) {
 	if _, ok, err := p.judged(cfg, value); err != nil || !ok {
 		return false, err

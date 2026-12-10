@@ -11,15 +11,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// receiptRow stores a local receipt under the creation id, whose session row the caller adds first, expecting the route and targeting
-// the target, with the stored lineage text, nil for none
+// receiptRow inserts a local receipt under owner with route, target, and optional lineage JSON.
 func receiptRow(t *testing.T, db *sql.DB, owner, route, target string, lineage any) {
 	t.Helper()
 	ledgerRun(t, db, `INSERT INTO session_receipts (session_id, profile, principal_id, request_id, route, target_id, entry_json, policy_json,
 		lineage_json, created_at) VALUES (?, 'default', 'uid:7', ?, ?, ?, '{}', '{}', ?, 1)`, owner, "req-"+owner, route, target, lineage)
 }
 
-// laneText returns the one value the query reads as text, empty for NULL
+// laneText runs query and returns the single string result (empty for NULL).
 func laneText(t *testing.T, db *sql.DB, query string, args ...any) string {
 	t.Helper()
 	var value sql.NullString
@@ -29,8 +28,7 @@ func laneText(t *testing.T, db *sql.DB, query string, args ...any) string {
 	return value.String
 }
 
-// handedIn runs movedReceipts over the targets and handOff over the receipts it finds in one transaction, and returns what handOff
-// returns
+// handedIn runs movedReceipts and handOff in a single transaction.
 func handedIn(t *testing.T, db *sql.DB, targets []string) (map[string]authority.HandedOff, []string) {
 	t.Helper()
 	tx, err := db.BeginTx(t.Context(), nil)
@@ -53,11 +51,7 @@ func handedIn(t *testing.T, db *sql.DB, targets []string) (map[string]authority.
 	return handed, touched
 }
 
-// A receipt is moved when a chat lane holds its current target: the row is keyed by another key than the route the receipt expects. A
-// target on the receipt's own route, an unkeyed one, one keyed empty and a missing one are not, and only the current target counts. The
-// chat app read is the surface of the row, and the source that made it when no surface took it up. Nil targets reads every receipt, an
-// empty list reads nothing, and a list reads through idx_receipts_target, fresh and after ANALYZE, also with many receipts on one target
-// (upstream test_local_receipt_target_lookup)
+// Verifies that movedReceipts matches only receipts with a current target keyed to a different route and uses idx_receipts_target.
 func TestMovedReceiptsFindTheTargetsALaneTook(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -89,39 +83,34 @@ func TestMovedReceiptsFindTheTargetsALaneTook(t *testing.T) {
 	}
 	want := map[string]authority.HandedOff{"owner": {Row: "head", Source: "discord"}, "made-owner": {Row: "made", Source: "telegram"}}
 	if got := moved([]string{"head", "made", "head"}); !maps.Equal(got, want) {
-		t.Fatalf("the receipts of head and made are %v, want %v", got, want)
+		t.Fatalf("moved receipts for head and made = %v, want %v", got, want)
 	}
 	for _, targets := range [][]string{{"gone", "same", "unrouted", "blank"}, {}} {
 		if got := moved(targets); len(got) != 0 {
-			t.Fatalf("the receipts of %v are %v, want none", targets, got)
+			t.Fatalf("moved receipts for %v = %v, want empty", targets, got)
 		}
 	}
 	if got := moved(nil); len(got) != crowd+2 || got["owner"] != want["owner"] || got["other-7"] != (authority.HandedOff{Row: "other",
 		Source: "telegram"}) {
-		t.Fatalf("every moved receipt reads %d receipts: %v", len(got), got["other-7"])
+		t.Fatalf("all moved receipts count = %d, other-7 = %v", len(got), got["other-7"])
 	}
 	ledgerPlan(t, db, "idx_receipts_target", movedOf, `["head"]`)
 	ledgerRun(t, db, `ANALYZE`)
 	ledgerPlan(t, db, "idx_receipts_target", movedOf, `["head"]`)
 	if got := moved([]string{"head"}); !maps.Equal(got, map[string]authority.HandedOff{"owner": want["owner"]}) {
-		t.Fatalf("after ANALYZE the receipts of head are %v", got)
+		t.Fatalf("moved receipts for head after ANALYZE = %v", got)
 	}
-	// A receipt whose target moved on is found by its new target only
+	// A receipt moved to a new target is matched only under its new target.
 	ledgerRun(t, db, `UPDATE session_receipts SET target_id = 'other' WHERE session_id = 'owner'`)
 	if got := moved([]string{"head"}); len(got) != 0 {
-		t.Fatalf("a receipt that moved on is still found by its old target: %v", got)
+		t.Fatalf("retargeted receipt still matched old target: %v", got)
 	}
 	if got := moved([]string{"other"}); len(got) != crowd+1 || got["owner"] != (authority.HandedOff{Row: "other", Source: "telegram"}) {
-		t.Fatalf("the receipts of other are %d, %v", len(got), got["owner"])
+		t.Fatalf("moved receipts for other count = %d, owner = %v", len(got), got["owner"])
 	}
 }
 
-// A hand-off gives the conversation's earlier segments the chat identity of the row the lane took, with the lane that holds that row
-// as their surface, and leaves the row itself as it is. The title of the creation id moves to the head of the segment the lane
-// continues, with its source and whether it is hidden, over a title of lower rank and never over one of equal or higher rank. The receipt
-// goes with its segment list and its adoption binding, and every row the hand-off changed is returned (upstream
-// test_release_handed_off_receipts_hands_the_conversation_to_the_lane,
-// test_record_peer_with_ancestors_hands_a_moved_conversation_to_a_messaging_lane)
+// Verifies that handOff copies lane identity onto earlier segments, moves titles by rank to the segment head, and removes receipts.
 func TestHandOffMovesTheRestOfTheConversation(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -141,7 +130,7 @@ func TestHandOffMovesTheRestOfTheConversation(t *testing.T) {
 	row := `SELECT session_key || '|' || surface || '|' || user_id || '|' || chat_id || '|' || chat_type || '|' || COALESCE(thread_id, '-') ||
 		'|' || display_name || '|' || origin_json || '|' || transport_profile FROM sessions WHERE id = ?`
 	if got, want := laneText(t, db, row, "s0"), `lane-key|telegram|u9|42|dm|-|Nine|{"o":1}|bot`; got != want {
-		t.Fatalf("the first segment carries %q, want %q", got, want)
+		t.Fatalf("first segment lane identity = %q, want %q", got, want)
 	}
 	for query, want := range map[string]string{
 		`SELECT COALESCE(title, '-') FROM sessions WHERE id = 's0'`:                          "-",
@@ -156,7 +145,7 @@ func TestHandOffMovesTheRestOfTheConversation(t *testing.T) {
 		}
 	}
 
-	// A head with a title of equal or higher rank keeps it, and the creation id keeps its own
+	// A head with a title of equal or higher rank retains its own title.
 	for i, titles := range [][4]string{{"Mine", sessions.TitleLLM, "Named", sessions.TitleUser},
 		{"Mine 2", sessions.TitleLLM, "Also", sessions.TitleLLM}} {
 		owner, head := fmt.Sprintf("k%d", i), fmt.Sprintf("k%d-head", i)
@@ -166,32 +155,29 @@ func TestHandOffMovesTheRestOfTheConversation(t *testing.T) {
 			"title": titles[2], "title_source": titles[3]})
 		receiptRow(t, db, owner, "route-k", head, fmt.Sprintf(`["%s","%s"]`, owner, head))
 		if handed, _ := handedIn(t, db, []string{head}); len(handed) != 1 {
-			t.Fatalf("the receipt of %s was not handed off: %v", owner, handed)
+			t.Fatalf("receipt %s was not handed off: %v", owner, handed)
 		}
 		if got := laneText(t, db, `SELECT title FROM sessions WHERE id = ?`, head); got != titles[2] {
-			t.Fatalf("the head %s holds %q, want its own %q", head, got, titles[2])
+			t.Fatalf("head %s title = %q, want %q", head, got, titles[2])
 		}
 		if got := laneText(t, db, `SELECT title FROM sessions WHERE id = ?`, owner); got != titles[0] {
-			t.Fatalf("the creation id %s holds %q, want %q", owner, got, titles[0])
+			t.Fatalf("creation ID %s title = %q, want %q", owner, got, titles[0])
 		}
 	}
 
-	// A title stored without a source ranks as a person's and moves over a model's
+	// A title with no stored source ranks as user-set and replaces an LLM title.
 	chatRow(t, db, "n0", map[string]any{"source": "tui", "session_key": "route-n", "title": "Notes", "ended_at": 150.0,
 		"end_reason": sessions.EndReset})
 	chatRow(t, db, "n1", map[string]any{"source": "tui", "surface": "telegram", "parent_session_id": "n0", "session_key": "lane-n",
-		"title": "Model words", "title_source": sessions.TitleLLM})
+		"title": "Model title", "title_source": sessions.TitleLLM})
 	receiptRow(t, db, "n0", "route-n", "n1", `["n0","n1"]`)
 	handedIn(t, db, []string{"n1"})
 	if got := laneText(t, db, `SELECT title || '|' || COALESCE(title_source, 'none') FROM sessions WHERE id = 'n1'`); got != "Notes|none" {
-		t.Fatalf("a title without a source left the head with %q", got)
+		t.Fatalf("head title after unattributed owner migration = %q, want Notes|none", got)
 	}
 }
 
-// The head of the segment a lane continues is found back from the target through the sessions a summary ended, and a session that a
-// reset ended stops the walk. The segments before the head take the lane's identity too, and the target keeps its own title. A receipt
-// that stores no lineage hands off its creation id alone, and one whose lineage is no list of session ids stays as it is with its rows
-// (upstream _segment_root, hand_off_conversations)
+// Verifies segmentRoot traversal across compression/reset boundaries and ensures invalid receipt lineages are skipped.
 func TestHandOffFindsTheHeadAndSkipsBrokenLineages(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -247,25 +233,24 @@ func TestHandOffFindsTheHeadAndSkipsBrokenLineages(t *testing.T) {
 	if !maps.Equal(handed, map[string]authority.HandedOff{"p0": {Row: "lane", Source: "discord"}}) || !slices.Equal(touched, []string{"lane", "p0"}) {
 		t.Fatalf("handOff = %v, %v", handed, touched)
 	}
-	// The target outside the creation id's lineage is the head, so the title moves to it
+	// Target outside lineage is its own segment root, so the owner title moves directly to it.
 	if got := laneText(t, db, `SELECT session_key || '|' || COALESCE(title, '-') FROM sessions WHERE id = 'p0'`); got != "lane-b|-" {
-		t.Fatalf("the creation id without a lineage reads %q", got)
+		t.Fatalf("creation row without lineage = %q, want lane-b|-", got)
 	}
 	if got := laneText(t, db, `SELECT title FROM sessions WHERE id = 'lane'`); got != "Plain" {
-		t.Fatalf("the target the lane holds is titled %q, want the conversation's title", got)
+		t.Fatalf("target title = %q, want Plain", got)
 	}
 	for _, owner := range []string{"b-null", "b-object", "b-number", "b-text"} {
 		if got := laneText(t, db, `SELECT session_key FROM sessions WHERE id = ?`, owner); got != "route-"+owner {
-			t.Fatalf("a broken lineage moved %s to %q", owner, got)
+			t.Fatalf("broken lineage migrated %s to %q", owner, got)
 		}
 	}
 	if n := ledgerCount(t, db, `SELECT COUNT(*) FROM session_receipts`); n != 4 {
-		t.Fatalf("%d receipts are left, want the four with a broken lineage", n)
+		t.Fatalf("remaining receipts = %d, want 4 broken-lineage receipts", n)
 	}
 }
 
-// A title a person set ranks above one a model wrote, which ranks above a derived one and any other source, and a title stored without a
-// source ranks as a person's
+// Verifies titleRank precedence across unset, user, LLM, derived, and unknown title sources.
 func TestTitleRankOrdersTheSources(t *testing.T) {
 	t.Parallel()
 	for source, want := range map[sql.NullString]int{

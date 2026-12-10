@@ -9,17 +9,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// nameSurrogate is the reparse tag bit that IsReparseTagNameSurrogate tests. It marks a reparse point that leads to another name, such as a
-// symbolic link, a junction or a link that WSL made. Other reparse points, such as cloud files that download on demand, are the file itself
+// nameSurrogate is the Windows reparse tag bit identifying name-surrogate reparse points (symlinks, junctions, WSL links).
 const nameSurrogate = 0x20000000
 
-// attributeTag mirrors FILE_ATTRIBUTE_TAG_INFO
+// attributeTag mirrors Win32 FILE_ATTRIBUTE_TAG_INFO.
 type attributeTag struct {
 	Attributes uint32
 	ReparseTag uint32
 }
 
-// basicInfo mirrors FILE_BASIC_INFO, padded to eight bytes like the Windows headers lay it out. Zero times leave the file times unchanged
+// basicInfo mirrors Win32 FILE_BASIC_INFO padded to 8 bytes; zero timestamps leave file times unchanged.
 type basicInfo struct {
 	CreationTime   int64
 	LastAccessTime int64
@@ -29,10 +28,7 @@ type basicInfo struct {
 	_              uint32
 }
 
-// owners returns the security identifiers, in string form, that the user's own files may have as owner: the user that runs this process,
-// and the Administrators group when that user is a member, enabled or not. Creating a symbolic link on Windows needs elevated rights
-// unless developer mode is on, and Windows gives the files that an elevated administrator creates to the Administrators group, so the
-// user's own links usually belong to that group. owners returns nil when the process token cannot be read
+// owners returns trusted owner SIDs for the current process: the user SID and, if the user is a member, the Administrators SID.
 func owners() []string {
 	token := windows.GetCurrentProcessToken()
 	user, err := token.GetTokenUser()
@@ -56,9 +52,7 @@ func owners() []string {
 	return trusted
 }
 
-// ownerAt returns the security identifier, in string form, that owns the link at path when link is true, and the file that the path
-// leads to otherwise. It returns an empty string when that entry cannot be opened, for example a missing link target, or when Windows
-// does not report an owner
+// ownerAt returns the owner SID string for path (opening the reparse point itself if link is true), or empty if unavailable.
 func ownerAt(path string, link bool) string {
 	flags := uint32(0)
 	if link {
@@ -80,15 +74,12 @@ func ownerAt(path string, link bool) string {
 	return owner.String()
 }
 
-// chmodPinned changes the mode through chmodNoFollow, which checks the entry through the same handle that changes it, so Windows does not
-// need a separate check first
+// chmodPinned delegates to chmodNoFollow, which validates and updates attributes via a single handle.
 func chmodPinned(path string, mode fs.FileMode) error {
 	return chmodNoFollow(path, mode)
 }
 
-// chmodNoFollow changes the read-only attribute through a handle on the entry itself, so the change never reaches a link target and never
-// resolves the path again. A link at path returns a *Planted error. A Windows lock belongs to the handle that took it, so closing this
-// handle leaves every SQLite lock in place
+// chmodNoFollow toggles the read-only attribute on path via a reparse-point handle without following symlinks or disturbing SQLite handle locks.
 func chmodNoFollow(path string, mode fs.FileMode) error {
 	h, err := openEntry(path, windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES, windows.FILE_FLAG_OPEN_REPARSE_POINT)
 	if err != nil {
@@ -119,7 +110,7 @@ func chmodNoFollow(path string, mode fs.FileMode) error {
 		return nil
 	}
 	if attributes == 0 {
-		// Zero attributes in FILE_BASIC_INFO leave the attributes unchanged, and FILE_ATTRIBUTE_NORMAL clears them
+		// Zero attributes in FILE_BASIC_INFO leave attributes unchanged; FILE_ATTRIBUTE_NORMAL clears them.
 		attributes = windows.FILE_ATTRIBUTE_NORMAL
 	}
 	info := basicInfo{Attributes: attributes}
@@ -130,8 +121,8 @@ func chmodNoFollow(path string, mode fs.FileMode) error {
 	return nil
 }
 
-// openEntry opens the entry at path for the access rights and shares it in every way, so the handle never blocks SQLite or a rename.
-// FILE_FLAG_OPEN_REPARSE_POINT in flags opens a link itself instead of its target
+// openEntry opens path with full sharing (read/write/delete) so it never blocks SQLite or renames.
+// Pass FILE_FLAG_OPEN_REPARSE_POINT in flags to open a symlink directly.
 func openEntry(path string, access, flags uint32) (windows.Handle, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

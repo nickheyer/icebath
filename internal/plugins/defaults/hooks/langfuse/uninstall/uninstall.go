@@ -15,18 +15,16 @@ import (
 type left struct {
 	config *config.Config
 	mu     sync.Mutex
-	// sent maps each profile to the Langfuse address it sent traces to, as read by the last plan before an uninstall.
+	// sent maps each profile to its configured Langfuse destination before uninstall.
 	sent map[string]string
 }
 
-// Register adds Langfuse's registrant. Langfuse creates nothing on this computer outside the profile folders. Its traces stay in the
-// user's Langfuse project, which the uninstall's account notes.
+// Register registers the Langfuse uninstall contributor.
 func Register(registry *uninstall.Registry, cfg *config.Config) {
 	registry.Register(&left{config: cfg, sent: map[string]string{}})
 }
 
-// Leftovers returns nothing to remove. It notes the profiles that send traces, so the account can mention them after their settings are
-// removed.
+// Leftovers records profiles with Langfuse enabled so post-uninstall output can note their remote data.
 func (l *left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(l.config)
 	if err != nil {
@@ -42,7 +40,7 @@ func (l *left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	return nil
 }
 
-// Told returns where the traces of each removed profile remain.
+// Told returns messages noting that exported traces remain in the user's Langfuse projects.
 func (l *left) Told(scope uninstall.Scope) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()

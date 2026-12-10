@@ -11,25 +11,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Owed is a grant revoke that this icebath owes the icebath of a room member: a grant it was handed for the seat of the member, sent
-// back to the address of the member to be revoked there, again and again until it lands or the grant stops serving. A held revoke
-// waits for its room to be disbanded, so the seat it revokes stays usable while the room lives
+// Owed represents a pending remote seat grant revocation queued for retry until acknowledged or expired.
+// Held revocations wait until room disband so active seats remain usable while the room exists.
 type Owed struct {
 	Room, Member string
-	// Digest is the GrantDigest of the grant, the key the revoke is kept and logged under
+	// Digest is the GrantDigest key used for storage and logging.
 	Digest string
-	// URL is the address of the member's profile, where the revoke is sent, and Grant is the grant it revokes. No screen shows it
+	// URL is the peer endpoint for revocation, and Grant is the bearer token (redacted by Format).
 	URL, Grant string
-	// Attempts counts the sends of the revoke that failed so far
+	// Attempts counts failed delivery attempts.
 	Attempts int
-	// Expires is when the grant stops serving, and the revoke is no longer owed after it. Next is when the revoke is due
+	// Expires is when the grant expires; Next is when the next delivery attempt is due.
 	Expires, Next time.Time
-	// Held reports a revoke that waits for its room to be disbanded
+	// Held indicates this revocation waits until the room is disbanded.
 	Held bool
 }
 
-// Format prints the owed revoke as fmt prints its fields, for every verb and flag, with the grant shown by its digest alone, so a log line
-// or an error that prints an owed revoke never carries the grant
+// Format formats o while redacting Grant as its SHA-256 digest.
 func (o Owed) Format(f fmt.State, verb rune) {
 	type fields Owed
 	shown := fields(o)
@@ -39,7 +37,7 @@ func (o Owed) Format(f fmt.State, verb rune) {
 
 const owedColumns = "room_id, member_id, digest, url, grant_token, attempts, expires_at, next_at, held"
 
-// scanOwed reads the owed revoke in a row
+// scanOwed scans one Owed row matching owedColumns.
 func scanOwed(row scanner) (Owed, error) {
 	var owed Owed
 	var expires, next int64
@@ -52,7 +50,7 @@ func scanOwed(row scanner) (Owed, error) {
 	return owed, nil
 }
 
-// owedOf reads every owed revoke that the query gives, in its order
+// owedOf queries and scans matching Owed rows in query order.
 func owedOf(ctx context.Context, q sqlitex.Querier, query string, args ...any) ([]Owed, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -70,7 +68,7 @@ func owedOf(ctx context.Context, q sqlitex.Querier, query string, args ...any) (
 	return out, rows.Err()
 }
 
-// checkOwed refuses a revoke whose room, member, member address or grant is not well formed
+// checkOwed validates room ID, member ID, peer URL, and grant token for a revocation entry.
 func checkOwed(room, member, address, grant string) error {
 	if err := exact(room, "room id"); err != nil {
 		return err
@@ -79,25 +77,21 @@ func checkOwed(room, member, address, grant string) error {
 		return err
 	}
 	if _, err := url.Parse(address); err != nil || address == "" || len(address) > 2048 || strings.ContainsAny(address, " \r\n\t") {
-		return refuse(causeInvalid, "A grant revoke needs the address of the member's profile, without spaces.")
+		return refuse(causeInvalid, "Grant revocation requires a profile URL without spaces.")
 	}
 	if grant == "" || len(grant) > maxGrant {
-		return refuse(causeInvalid, "A grant revoke needs the grant, with up to %d characters.", maxGrant)
+		return refuse(causeInvalid, "Grant revocation requires a grant token up to %d characters.", maxGrant)
 	}
 	return nil
 }
 
-// heldFull is the refusal of a held revoke past the bound for its member. It counts as ErrFull and never as ErrOwedFull, so a caller
-// keeps the grant it could not hold rather than revoking it while its room lives
+// heldFull returns an ErrFull refusal when held revocations reach the per-member cap,
+// preserving existing grants rather than revoking them prematurely.
 func heldFull(room, member string) error {
-	return refuse(causeFull, "The member %s of the room %s has too many replaced grants waiting to be revoked when the room is disbanded, so "+
-		"the new grant was not kept. Disband the room, or try again once an older grant expires.", member, room)
+	return refuse(causeFull, "Member %s in room %s has reached the limit of pending replaced grant revocations. Disband the room or wait for an older grant to expire.", member, room)
 }
 
-// owe records one owed revoke in the write at hand. The revoke is owed until the grant expires, and never past owedHorizon from now.
-// A revoke kept before under the same room, member and grant stays as it is. Then the bound for the member applies, and then the
-// bound for every member together, where the revokes of grants that expired go first to make room. A held revoke past the bound for
-// its member is refused with heldFull, and every other revoke past a bound with ErrOwedFull
+// owe inserts a pending revocation up to owedHorizon, enforcing per-member and global caps.
 func (t *tx) owe(ctx context.Context, room, member, address, grant string, expires time.Time, held bool) error {
 	now := t.stamp()
 	until := min(expires.UnixMilli(), t.now.Add(owedHorizon).UnixMilli())
@@ -118,14 +112,14 @@ func (t *tx) owe(ctx context.Context, room, member, address, grant string, expir
 		if held {
 			return heldFull(room, member)
 		}
-		return refuse(causeOwedFull, "Too many grant revokes are owed to the member %s of the room %s. Try again once they are sent.", member,
+		return refuse(causeOwedFull, "Member %s in room %s has reached the limit of pending grant revocations. Try again after pending revocations complete.", member,
 			room)
 	}
 	if err := t.QueryRowContext(ctx, `SELECT COUNT(*) FROM owed`).Scan(&count); err != nil {
 		return err
 	}
 	if count >= owedTotal {
-		// A grant past its time passes nowhere, so its revoke is the one to give up
+		// Purge already-expired revocations before failing on the global cap.
 		if _, err := t.ExecContext(ctx, `DELETE FROM owed WHERE expires_at <= ?`, now); err != nil {
 			return err
 		}
@@ -133,7 +127,7 @@ func (t *tx) owe(ctx context.Context, room, member, address, grant string, expir
 			return err
 		}
 		if count >= owedTotal {
-			return refuse(causeOwedFull, "Too many grant revokes are owed to the icebaths of room members. Try again once they are sent.")
+			return refuse(causeOwedFull, "Pending grant revocations have reached the system limit. Try again after pending revocations complete.")
 		}
 	}
 	_, err := t.ExecContext(ctx, `INSERT INTO owed (room_id, member_id, digest, url, grant_token, expires_at, attempts, next_at, created_at, `+
@@ -142,9 +136,7 @@ func (t *tx) owe(ctx context.Context, room, member, address, grant string, expir
 	return err
 }
 
-// OweRevoke records that this icebath owes the revoke of a grant it was handed for the seat of the member and never kept as the
-// member's link, due at once and owed until the grant expires. The room needs no row, so a revoke stays owed after its room is gone. It
-// refuses ErrOwedFull when the revokes owed to the member, or to every member together, reach their bound
+// OweRevoke queues an immediate revocation for grant until expires.
 func (s *Store) OweRevoke(ctx context.Context, room, member, address, grant string, expires time.Time) error {
 	if err := checkOwed(room, member, address, grant); err != nil {
 		return err
@@ -154,10 +146,7 @@ func (s *Store) OweRevoke(ctx context.Context, room, member, address, grant stri
 	})
 }
 
-// HoldRevoke keeps the revoke of a grant handed for the seat of the member until the room is disbanded, while the room lives, so the
-// seat stays usable for the room. A disbanded room, and one given up to another icebath, owe the revoke at once instead. It refuses
-// ErrNoRoom for a room the store has no row for and ErrExpired for one whose log was removed. Past a bound, a live room hosted here
-// refuses with a refusal that counts as ErrFull and never as ErrOwedFull, and any other room with ErrOwedFull
+// HoldRevoke holds grant revocation until disband while hosted locally, or queues it immediately otherwise.
 func (s *Store) HoldRevoke(ctx context.Context, room, member, address, grant string, expires time.Time) error {
 	if err := checkOwed(room, member, address, grant); err != nil {
 		return err
@@ -167,7 +156,7 @@ func (s *Store) HoldRevoke(ctx context.Context, room, member, address, grant str
 		if err != nil {
 			return err
 		}
-		// A revoke waits for the room only while the room lives here: a room given up to another icebath is never disbanded here
+		// Only hold revocations while the room is live and locally hosted so demoted rooms still revoke immediately.
 		held := found.Live() && found.Authority == s.self()
 		err = t.owe(ctx, room, member, address, grant, expires, held)
 		if held && errors.Is(err, ErrOwedFull) {
@@ -177,8 +166,7 @@ func (s *Store) HoldRevoke(ctx context.Context, room, member, address, grant str
 	})
 }
 
-// SettleRevoke forgets the owed revoke once it landed, for a zero retry time, or counts the failed send and makes the revoke due again at
-// the retry time
+// SettleRevoke deletes an owed revocation when retry is zero, or increments attempts and schedules retry.
 func (s *Store) SettleRevoke(ctx context.Context, room, member, digest string, retry time.Time) error {
 	return s.write(ctx, func(t *tx) error {
 		if retry.IsZero() {
@@ -191,12 +179,10 @@ func (s *Store) SettleRevoke(ctx context.Context, room, member, digest string, r
 	})
 }
 
-// DueRevokes returns up to limit owed revokes that are due now, not held and not expired, the one due first first, and the one recorded
-// first among those due at once. The revokes whose grant expired are deleted in a write of their own, only when one is there, so a
-// look that finds nothing expired takes no write lock
+// DueRevokes returns up to limit unheld, unexpired revocations due for delivery, pruning expired entries when present.
 func (s *Store) DueRevokes(ctx context.Context, limit int) ([]Owed, error) {
 	if limit < 1 || limit > owedTotal {
-		return nil, refuse(causeInvalid, "A read of the owed grant revokes gives between 1 and %d of them.", owedTotal)
+		return nil, refuse(causeInvalid, "Due revocation limit must be between 1 and %d.", owedTotal)
 	}
 	now := time.Now().UnixMilli()
 	var out []Owed
@@ -223,8 +209,7 @@ func (s *Store) DueRevokes(ctx context.Context, limit int) ([]Owed, error) {
 	return out, nil
 }
 
-// HeldRevokes returns, in one write, the held revokes of the room whose grant still serves, the one held first first, after deleting
-// the held revokes of the room whose grant expired
+// HeldRevokes prunes expired held entries for room and returns remaining valid held revocations in creation order.
 func (s *Store) HeldRevokes(ctx context.Context, room string) ([]Owed, error) {
 	var out []Owed
 	err := s.write(ctx, func(t *tx) error {
@@ -239,7 +224,7 @@ func (s *Store) HeldRevokes(ctx context.Context, room string) ([]Owed, error) {
 	return out, err
 }
 
-// OwesRevokes reports whether this icebath owes any grant revoke, held or not, expired or not
+// OwesRevokes reports whether any pending revocation rows remain in the store.
 func (s *Store) OwesRevokes(ctx context.Context) (bool, error) {
 	var owes bool
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -248,8 +233,7 @@ func (s *Store) OwesRevokes(ctx context.Context) (bool, error) {
 	return owes, err
 }
 
-// Obligations reports whether the room still reaches a member on another icebath: it keeps a link, or a revoke of a grant for its seats
-// is owed or held and the grant still serves
+// Obligations reports whether room has active remote links or unexpired pending revocations.
 func (s *Store) Obligations(ctx context.Context, room string) (bool, error) {
 	var bound bool
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -259,10 +243,8 @@ func (s *Store) Obligations(ctx context.Context, room string) (bool, error) {
 	return bound, err
 }
 
-// RetireLinks drops every link of the room in one write and returns how many it dropped. With owe, the grant of each link becomes an
-// owed revoke until it expires, under the bounds of OweRevoke, and the held revokes of the room become due at once. Without owe the
-// caller revoked every link and held grant itself, so the held revokes of the room are forgotten: only those whose digest is in revoked
-// when revoked is not nil, as a grant held while the caller was revoking is revoked by a later pass
+// RetireLinks removes all links for room, optionally converting grants to due revocations (owe=true)
+// or deleting already-revoked held entries (filtered by revoked digests when non-nil).
 func (s *Store) RetireLinks(ctx context.Context, room string, owe bool, revoked []string) (int, error) {
 	if err := exact(room, "room id"); err != nil {
 		return 0, err
@@ -276,7 +258,7 @@ func (s *Store) RetireLinks(ctx context.Context, room string, owe bool, revoked 
 	return gone, err
 }
 
-// retireLinks drops the links of the room in the write at hand as RetireLinks tells, and returns how many it dropped
+// retireLinks deletes room links inside tx and either promotes grants to due revocations or clears held entries.
 func (t *tx) retireLinks(ctx context.Context, room string, owe bool, revoked []string) (int, error) {
 	type seat struct{ member, address, grant string }
 	rows, err := t.QueryContext(ctx, `SELECT member_id, url, grant_token FROM links WHERE room_id = ? ORDER BY member_id`, room)

@@ -1,5 +1,4 @@
-// Package osv asks the OSV database about packages: whether it lists one a launcher runs or an installer fetches as malware, and the
-// advisories it holds of what the installation runs, which the security audit reads, each answer kept for a while in the profile's cache
+// Package osv queries the OSV database for package malware advisories and security vulnerabilities, caching results per profile.
 package osv
 
 import (
@@ -25,34 +24,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Ecosystems of the launchers the check knows, by command name
+// Supported package runner executables mapped to their OSV ecosystem.
 var launchers = map[string]string{"npx": "npm", "npx.cmd": "npm", "uvx": "PyPI", "uvx.cmd": "PyPI", "uvx.exe": "PyPI", "pipx": "PyPI", "pipx.exe": "PyPI"}
 
 var (
 	npmScoped   = regexp.MustCompile(`^(@[^/]+/[^@]+)(?:@(.+))?$`)
 	pypiPackage = regexp.MustCompile(`^([a-zA-Z0-9._-]+)(?:\[[^\]]*\])?(?:==(.+))?$`)
 	pypiName    = regexp.MustCompile(`^[a-zA-Z0-9._-]+`)
-	// An npm version OSV can look up, rather than a range or a tag such as latest
+	// Matches an exact npm version rather than a range or tag.
 	exact = regexp.MustCompile(`^v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$`)
 )
 
-// Most answers the cache keeps
+// Maximum cached malware check entries.
 const kept = 256
 
-// Ecosystem of a launcher command such as npx, uvx or pipx, empty for any other
+// Ecosystem returns the OSV ecosystem for a launcher command, or "" if unrecognized.
 func Ecosystem(command string) string {
 	return launchers[strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))]
 }
 
-// Options of each launcher whose value is the package it runs, and those whose value is anything else
+// Launcher flags specifying the target package vs. other value-taking flags.
 var (
 	packageOptions = map[string][]string{"npx": {"--package", "-p"}, "uvx": {"--from"}, "pipx": {"--spec"}}
 	valueOptions   = map[string][]string{"npx": {"--call", "-c", "--cache", "--registry"},
 		"uvx": {"--python", "-p", "--with", "--index-url", "--extra-index-url", "-i"}, "pipx": {"--python", "--pip-args", "--index-url", "-i"}}
 )
 
-// Package a launch of npx, uvx or pipx runs: the value of the launcher's package option, otherwise the first argument that is no option or
-// its value, pipx's subcommand left out
+// Launched extracts the target package specifier from an npx, uvx, or pipx invocation.
 func Launched(command string, args []string) string {
 	launcher := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
 	launcher = strings.TrimSuffix(strings.TrimSuffix(launcher, ".cmd"), ".exe")
@@ -85,8 +83,7 @@ func Launched(command string, args []string) string {
 	return ""
 }
 
-// Message refusing the package an npx, uvx or pipx launch runs when OSV lists malware advisories for it, empty when the package is clean,
-// the command is no launcher, or the check could not be made
+// Launch checks the target package of a launcher command for malware and returns a block message, or "" if clean or unchecked.
 func Launch(ctx context.Context, cfg *config.Config, command string, args []string) string {
 	ecosystem := Ecosystem(command)
 	if ecosystem == "" {
@@ -98,8 +95,7 @@ func Launch(ctx context.Context, cfg *config.Config, command string, args []stri
 	return ""
 }
 
-// Name and version of a package as a launcher or an installer of the ecosystem writes it: name@version for npm, name[extras]==version for
-// PyPI. The version empty unless it names one release
+// Parse extracts the package name and exact pinned version from an npm or PyPI package specifier.
 func Parse(ecosystem, token string) (string, string) {
 	name, version := token, ""
 	switch {
@@ -128,7 +124,7 @@ func Parse(ecosystem, token string) (string, string) {
 	return name, version
 }
 
-// One answer of the check kept on disk: when it expires, and the refusal, nil for a clean package
+// answer stores a cached malware check result and its expiration timestamp.
 type answer struct {
 	Expiry float64 `json:"expiry"`
 	Result *string `json:"result"`
@@ -143,7 +139,7 @@ func cachePath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "osv_check.json")
 }
 
-// Answers kept on disk, none when the file is missing or unreadable
+// load reads the malware check cache from disk, returning an empty map if missing or invalid.
 func load(path string) map[string]answer {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -156,7 +152,7 @@ func load(path string) map[string]answer {
 	return disk.Entries
 }
 
-// Keeps one answer, read again from disk first so another process's answers stay, the expired ones and the oldest beyond the cap dropped
+// store writes a malware check result to the disk cache, pruning expired and oldest entries.
 func store(path, key string, value answer, now float64) {
 	entries := load(path)
 	entries[key] = value
@@ -180,12 +176,11 @@ func store(path, key string, value answer, now float64) {
 		err = fsx.Write(path, data, 0o644)
 	}
 	if err != nil {
-		log.Debug().Str("path", path).Err(err).Msg("Failed to save the OSV check cache")
+		log.Debug().Str("path", path).Err(err).Msg("Failed to save OSV check cache")
 	}
 }
 
-// Check returns the message that refuses an npm or PyPI package when OSV lists malware advisories for it, for a launcher or installer to
-// print. It is empty when the package is clean or could not be checked, so an unreachable check never blocks a package.
+// Check queries OSV for malware advisories on an npm or PyPI package, returning a block message if found or "" if clean or unreachable.
 func Check(ctx context.Context, cfg *config.Config, ecosystem, token string) string {
 	name, version := Parse(ecosystem, token)
 	if name == "" {
@@ -203,7 +198,7 @@ func Check(ctx context.Context, cfg *config.Config, ecosystem, token string) str
 	advisories, err := query(ctx, cfg.Getenv, cfg.GetString(osvconfig.Endpoint), name, ecosystem, version)
 	if err != nil {
 		log.Debug().Str("ecosystem", ecosystem).Str("package", name).Err(httpx.Unaddressed(err)).
-			Msg("OSV check failed, allowing the package")
+			Msg("OSV malware check failed; allowing package")
 		return ""
 	}
 	var result *string
@@ -217,7 +212,7 @@ func Check(ctx context.Context, cfg *config.Config, ecosystem, token string) str
 			}
 			summaries[i] = strings.TrimRight(strings.TrimSpace(summary), ".;")
 		}
-		message := fmt.Sprintf("The %s package %s has known malware advisories, %s, so it was blocked. Advisory summaries: %s.", ecosystem, name,
+		message := fmt.Sprintf("Blocked %s package %s due to known malware advisories (%s): %s.", ecosystem, name,
 			strings.Join(ids, ", "), strings.Join(summaries, ". "))
 		result = &message
 	}
@@ -233,8 +228,7 @@ type advisory struct {
 	Summary string `json:"summary"`
 }
 
-// MAL advisories OSV knows of a package, asked through the proxy and authorities of the profile's environment, the other advisories left
-// out
+// query fetches MAL-prefixed malware advisories for a package from the OSV API.
 func query(ctx context.Context, env httpx.Env, endpoint, name, ecosystem, version string) ([]advisory, error) {
 	payload := map[string]any{"package": map[string]any{"name": name, "ecosystem": ecosystem}}
 	if version != "" {
@@ -258,7 +252,7 @@ func query(ctx context.Context, env httpx.Env, endpoint, name, ecosystem, versio
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("OSV answered %d %s.", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return nil, fmt.Errorf("OSV returned %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {

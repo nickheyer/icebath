@@ -5,53 +5,52 @@ package icebath.trajectories.v1;
 import "google/protobuf/timestamp.proto";
 
 service TrajectoriesService {
-  // Files of trajectories the profile keeps: the sessions saved as their replies ended, those of the batches and the compressed ones; and
-  // whether sessions are saved
+  // Lists profile trajectory files (session, batch, and compressed) and reports whether session trajectory saving is enabled.
   rpc Files(FilesRequest) returns (FilesResponse);
-  // Turns saving each session's trajectory on or off for the profile
+  // Enables or disables automatic session trajectory saving for the profile.
   rpc Save(SaveRequest) returns (ChangeResponse);
-  // Sends a file of trajectories to the user's Hugging Face dataset of trajectories, what must not leave this computer masked
+  // Uploads a trajectory file to the user's Hugging Face dataset with sensitive data redacted.
   rpc Upload(UploadRequest) returns (UploadResponse);
-  // Starts a compression of a file or a folder of trajectories to the token budget
+  // Starts an asynchronous job to compress a trajectory file or directory to a target token budget.
   rpc Compress(CompressRequest) returns (JobResponse);
-  // Compressions of the profile, newest first
+  // Lists trajectory compression jobs for the profile, newest first.
   rpc Jobs(JobsRequest) returns (JobsResponse);
-  // One compression as it stands, with its metrics
+  // Returns status and metrics for a single compression job.
   rpc Job(JobRequest) returns (JobResponse);
-  // Stops a compression going on, the trajectories it finished kept
+  // Stops an active compression job while keeping completed trajectories.
   rpc Stop(JobRequest) returns (ChangeResponse);
-  // Goes on with a compression that stopped, those it finished not compressed again
+  // Resumes a stopped compression job, skipping already compressed trajectories.
   rpc Continue(JobRequest) returns (JobResponse);
-  // Forgets a compression that ended, what it wrote kept
+  // Removes a finished compression job record while preserving its output files.
   rpc Remove(JobRequest) returns (ChangeResponse);
 }
 
-// A file of trajectories, one JSON line each
+// JSONL trajectory file metadata.
 message File {
   string path = 1;
-  // What a user calls it
+  // Display title.
   string title = 2;
-  // What made it: turns and failed for the sessions saved, batch for a batch's, compressed for a compression's
+  // Source kind: "turns" or "failed" (session saves), "batch", or "compressed".
   string kind = 3;
   int64 size = 4;
-  // Trajectories it holds
+  // Number of trajectory lines in the file.
   int64 lines = 5;
   google.protobuf.Timestamp modified = 6;
-  // Path an upload puts it at in the dataset
+  // Target path within the Hugging Face dataset.
   string name = 7;
 }
 
 message FilesRequest {
-  // Profile of the files, the one in use when empty
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
 message FilesResponse {
   repeated File files = 1;
-  // Each session's trajectory is saved as its replies end, and the folder they go to
+  // Whether automatic session saving is enabled and the output directory.
   bool saving = 2;
   string folder = 3;
-  // What a compression takes when it names nothing, as the settings say
+  // Default compression options from settings.
   CompressOptions defaults = 4;
 }
 
@@ -62,40 +61,40 @@ message SaveRequest {
 
 message UploadRequest {
   string profile = 1;
-  // File of trajectories to send
+  // Path to the trajectory file to upload.
   string path = 2;
-  // A dataset made for it is public, private otherwise
+  // Create a public dataset when true; private otherwise.
   bool public = 3;
-  // Token to send it with, the profile's own when empty
+  // Hugging Face API token; defaults to the profile token when empty.
   string token = 4;
 }
 
 message UploadResponse {
-  // What a user is told of it, and whether it went
+  // Status message and whether the upload succeeded.
   string message = 1;
   bool sent = 2;
 }
 
-// What a compression shrinks and how
+// Configuration options for a trajectory compression job.
 message CompressOptions {
-  // File or folder of JSONL files of trajectories
+  // Input JSONL file or directory of trajectory files.
   string input = 1;
-  // File or folder the compressed ones go to, beside the input with the name ending of the settings when empty
+  // Output file or directory; defaults to a sibling path using the configured suffix when empty.
   string output = 2;
-  // Tokenizer the tokens are counted with, the budget and the size of a summary. The settings' when empty or zero
+  // Tokenizer name, target token budget, and summary token size; empty or 0 uses settings defaults.
   string tokenizer = 3;
   int32 target = 4;
   int32 summary = 5;
-  // Percent of the trajectories compressed, chosen at random with the seed. Every one when zero
+  // Percentage of trajectories to sample randomly using seed; 0 compresses all trajectories.
   double sample = 6;
   int64 seed = 7;
-  // Only counts and plans, asking for no summary and writing no trajectory
+  // Dry-run mode; computes counts and plan without generating summaries or writing output.
   bool dry = 8;
-  // Provider and model of the profile, provider:model, every summary is asked of. The helper models of Trajectory summaries when empty
+  // Summarization model as "provider:model"; empty uses the configured Trajectory summaries helper models.
   string model = 9;
 }
 
-// What a compression came to, as compression_metrics.json says it
+// Aggregated compression statistics from compression_metrics.json.
 message Metrics {
   int32 total = 1;
   int32 compressed = 2;
@@ -116,7 +115,7 @@ message Metrics {
   int32 summary_errors = 17;
   double success_rate = 18;
   double duration_seconds = 19;
-  // Spread of the ratios and of the tokens saved of the trajectories compressed
+  // Min, max, and median compression ratios and token savings across compressed trajectories.
   double ratio_min = 20;
   double ratio_max = 21;
   double ratio_median = 22;
@@ -128,23 +127,23 @@ message Metrics {
 message Job {
   string id = 1;
   CompressOptions options = 2;
-  // running, stopped, done, failed, or cut when the icebath that ran it ended first
+  // Job state: "running", "stopped", "done", "failed", or "cut".
   string state = 3;
   google.protobuf.Timestamp started = 4;
   google.protobuf.Timestamp ended = 5;
   string reason = 6;
-  // Trajectories in all and those that ended, and how
+  // Total trajectory count and completion counts by outcome.
   int32 total = 7;
   int32 done = 8;
   int32 compressed = 9;
   int32 skipped = 10;
   int32 failed = 11;
   int32 timeouts = 12;
-  // Trajectories being compressed now, and the summaries asked for
+  // Active in-flight trajectory count and total summary requests.
   int32 in_flight = 13;
   int32 summaries = 14;
   Metrics metrics = 15;
-  // What it writes: the file or folder, and the file of its metrics
+  // Output file or directory path and metrics JSON file path.
   string output = 16;
   string metrics_file = 17;
   bool here = 18;

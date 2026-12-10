@@ -6,9 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// ByHost returns the kind that claims the host, given as a host name or an address: the kind whose Hostnames hold the host or a domain
-// above it, else the kind whose Claims says the host is its own, else the kind whose own address is there, else the kind whose
-// MetadataHostnames are. The closest domain wins, then the kind registered first. false when no kind claims the host
+// ByHost returns the first registered Spec claiming host (checking Hostnames, Claims, BaseURL, then MetadataHostnames, preferring the
+// longest matching domain).
 func (r *Registry) ByHost(host string) (Spec, bool) {
 	host = httpx.BaseHost(host)
 	if host == "" {
@@ -40,8 +39,7 @@ func (r *Registry) ByHost(host string) (Spec, bool) {
 	return Spec{}, false
 }
 
-// closest returns the kind with the domain closest to the host among the domains each kind gives that hold it, the kind registered first
-// on a tie. false when none holds the host
+// closest returns the first Spec matching host by the longest domain suffix.
 func closest(specs []Spec, host string, domains func(spec Spec) []string) (Spec, bool) {
 	best, near := -1, 0
 	for i, spec := range specs {
@@ -57,7 +55,7 @@ func closest(specs []Spec, host string, domains func(spec Spec) []string) (Spec,
 	return specs[best], true
 }
 
-// hostClaim returns how close a domain is to a host it holds, the length of the domain, and 0 when the domain does not hold the host.
+// hostClaim returns the length of domain if it matches host, or 0 otherwise.
 func hostClaim(host, domain string) int {
 	if !httpx.BaseHostMatches(host, domain) {
 		return 0

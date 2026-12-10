@@ -8,19 +8,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// How often the service looks whether nothing has run long enough to give memory back
+// every is the polling interval for idle memory trimming.
 const every = time.Minute
 
 type tending struct {
 	contexts *contexts.Contexts
 }
 
-// Registers the giving back of memory once nothing has run for a while, as a service of the runner host
+// Register adds the idle memory-trim background service to host.
 func Register(host *runner.Runner, cx *contexts.Contexts) {
 	host.Register(tending{contexts: cx})
 }
 
-// Runs started: none, giving memory back is no run
+// Sources returns nil because memory trimming does not spawn runs.
 func (tending) Sources() []runner.Source {
 	return nil
 }

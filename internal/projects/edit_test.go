@@ -15,16 +15,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// foldered is a store that holds the sessions given and answers the reads a refresh of prompts makes: the folders the sessions of a profile
-// recorded, the sessions a filter lists of a profile at or under a folder, and the rebuild of a prompt, which it records. Any other read
-// reaches the nil store it holds, so a refresh that makes one fails the test
+// foldered is an in-memory session store stub supporting folder listing, bare filtering, and prompt refresh tracking.
 type foldered struct {
 	sessions.Store
-	// name is the storage the settings select, under which the store registers
+	// name is the configured store key under which this stub registers.
 	name string
 	held []*sessionsv1.Session
-	// asked has the profile and the archived flag of each read of the folders, listed the filter of each listing, and refreshed the
-	// session of each rebuild of a prompt
+	// asked, listed, and refreshed record calls made during refresh.
 	asked     []string
 	listed    []*sessionsv1.Filter
 	refreshed []string
@@ -50,7 +47,7 @@ func (f *foldered) Folders(_ context.Context, profile string, archived bool) ([]
 
 func (f *foldered) Bare(_ context.Context, filter *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error) {
 	f.listed = append(f.listed, filter)
-	// A folder lists the sessions at it or under it, with either separator, as the store matches the folder of a filter
+	// Match sessions at or below filter.Directory using either path separator.
 	prefix := strings.TrimRight(filter.GetDirectory(), `/\`)
 	var out []*sessionsv1.Session
 	for _, session := range f.held {
@@ -67,11 +64,7 @@ func (f *foldered) RefreshPrompts(_ context.Context, id string) (int64, int64, e
 	return 0, 0, nil
 }
 
-// A change of a project builds the prompt again of each session of each profile in a folder whose project the change made a difference
-// to, archived ones included, each once: the store names the folders the sessions of each profile recorded, and only the sessions of a
-// folder in the project are listed, each folder on its own and every one of them a listing of one folder, so a session in a folder under
-// another one is built under its own folder. A session in a folder outside the project, in a folder given without its full path, or with no
-// folder is never built again
+// Verify that project changes refresh prompts for all affected sessions across profiles and exclude outside or invalid paths.
 func TestRefreshBuildsThePromptsInTheProjectsFolders(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -112,22 +105,22 @@ func TestRefreshBuildsThePromptsInTheProjectsFolders(t *testing.T) {
 	p.refresh(t.Context(), Project{}, Project{ID: "p-site", Slug: "site", Name: "Site", Folders: []Folder{{Path: site}}})
 	slices.Sort(store.refreshed)
 	if want := []string{"nested", "root", "shelved", "worked"}; !slices.Equal(store.refreshed, want) {
-		t.Errorf("the prompts built again are of %v, want %v", store.refreshed, want)
+		t.Errorf("refreshed prompts = %v, want %v", store.refreshed, want)
 	}
 	if want := []string{"default true", "work true"}; !slices.Equal(store.asked, want) {
-		t.Errorf("the folders were read for %v, want %v", store.asked, want)
+		t.Errorf("queried folders = %v, want %v", store.asked, want)
 	}
 	var listed []string
 	for _, filter := range store.listed {
 		listed = append(listed, filter.GetProfile()+" "+filter.GetDirectory())
 		if !filter.GetIncludeArchived() || !filter.GetIncludeHidden() || !filter.GetIncludeChildren() || !filter.GetIncludeEmpty() {
-			t.Errorf("a listing for the prompts leaves sessions out: %v", filter)
+			t.Errorf("prompt refresh filter excludes sessions: %v", filter)
 		}
 	}
 	slices.Sort(listed)
 	want := []string{"default " + site, "default " + sub, "work " + site}
 	slices.Sort(want)
 	if !slices.Equal(listed, want) {
-		t.Errorf("the listings read %v, want %v", listed, want)
+		t.Errorf("listed filters = %v, want %v", listed, want)
 	}
 }

@@ -1,4 +1,4 @@
-// whisper.cpp's command line engine, the local speech recognition of ARM64 Windows, where faster-whisper has no build
+// Package packages registers the whisper.cpp CLI binary for ARM64 Windows.
 package packages
 
 import (
@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
-// Name of the package
+// WhisperCpp is the package ID for the whisper.cpp CLI.
 const WhisperCpp = "whispercpp-cpu"
 
 //go:embed lock.json
@@ -27,10 +27,10 @@ func Register(registry *packages.Registry) {
 		Probe:  []string{"--help"},
 		URLs: func(version, target string) ([]string, error) {
 			if target != "win32-arm64" {
-				return nil, fmt.Errorf("whisper.cpp has no download for %s", target)
+				return nil, fmt.Errorf("whisper.cpp is not available for %s", target)
 			}
 			return []string{"https://github.com/ggml-org/whisper.cpp/releases/download/" + version + "/whisper-bin-win-cpu-arm64.zip"}, nil
 		},
-		// Pinned by hand: the build tags of the ARM64 Windows archive are not the release tags upstream lists
+		// Pinned manually because upstream ARM64 Windows archive tags differ from release tags.
 	}}})
 }

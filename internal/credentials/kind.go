@@ -26,13 +26,13 @@ func routeMatches(route provider.Route, spec provider.Spec, auth provider.AuthKi
 	return hasRoute(route) && (auth == "" || cmp.Or(route.Auth, spec.Auth) == auth)
 }
 
-// Adopt returns the profile's provider of the kind, adding it when a credential
+// Adopt returns the profile's provider for kind, adding it when a credential
 // is found in the profile's environment or another program.
 func (r *Registry) Adopt(providers *provider.Registry, cfg *config.Config, kind string) (provider.Instance, string, bool) {
 	return r.AdoptAuth(providers, cfg, kind, "")
 }
 
-// AdoptAuth returns the profile's provider of the kind, adding it when a
+// AdoptAuth returns the profile's provider for kind, adding it when a
 // credential matching auth (or any auth when empty) is detected on this machine.
 func (r *Registry) AdoptAuth(providers *provider.Registry, cfg *config.Config, kind string, auth provider.AuthKind) (provider.Instance, string, bool) {
 	if instance, ok := providers.First(cfg, kind); ok {
@@ -48,7 +48,7 @@ func (r *Registry) AdoptAuth(providers *provider.Registry, cfg *config.Config, k
 	}
 	instance, err := providers.Add(cfg, spec.Name, "", "", "")
 	if err != nil {
-		log.Warn().Str("kind", spec.Name).Err(err).Msg("A provider found on this computer could not be added to the profile")
+		log.Warn().Str("kind", spec.Name).Err(err).Msg("Failed to add detected provider to profile")
 		return provider.Instance{}, "", false
 	}
 	said := "Added " + instance.Label() + " to your providers. It uses " + Words(credential) + "."
@@ -115,7 +115,7 @@ func (r *Registry) routeAuth(ctx context.Context, instance provider.Instance, au
 	if !instance.Known {
 		return provider.Route{}, false
 	}
-	// A provider with no accounts of its own takes the default profile's provider's accounts after its own credential outside them
+	// Providers without configured accounts check their outside credential first, then borrow the default profile's accounts.
 	owner := r.accountsOf(instance)
 	first, spare, _ := rows(owner)
 	seen := map[string]bool{}

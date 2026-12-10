@@ -1,5 +1,4 @@
-// Package voicetest simulates Discord's voice servers in tests: a voice gateway and the UDP socket for sound, with a codec that does not
-// need a library
+// Package voicetest provides a mock Discord voice gateway and UDP media server with a stub codec for tests.
 package voicetest
 
 import (
@@ -18,30 +17,30 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// The way of encrypting the server offers, and the source number it gives the bot
+// Default transport encryption mode and bot SSRC offered by the mock server.
 const (
 	Mode = "aead_aes256_gcm_rtpsize"
 	Own  = 7
 )
 
-// How long a test waits for something the bot should do
+// Patience is the default timeout for voice test assertions.
 const Patience = 10 * time.Second
 
-// A stand-in for the voice server of one call
+// Server simulates a Discord voice gateway and UDP media server for a single call.
 type Server struct {
 	t    testing.TB
 	http *httptest.Server
 	udp  *net.UDPConn
-	// The secret of the call, and the version of the end to end encryption the server has the call be on
+	// Transport AEAD secret key and advertised DAVE protocol version.
 	Secret []byte
 	Dave   int
 	aead   cipher.AEAD
 
 	mu sync.Mutex
 	ws *websocket.Conn
-	// Where the bot's sound comes from, once it asked which address it has
+	// Learned bot UDP source address after IP discovery.
 	client *net.UDPAddr
-	// Sessions opened so far, each with what the bot said of itself
+	// Identify and Resume payloads received across sessions.
 	opened []map[string]any
 	seq    int
 
@@ -50,13 +49,13 @@ type Server struct {
 	packets chan []byte
 }
 
-// One JSON frame the bot sent
+// Frame represents a JSON frame sent by the bot over the voice gateway.
 type Frame struct {
 	Op int
 	D  map[string]any
 }
 
-// Starts a voice server that ends with the test
+// Start launches a mock voice server and registers cleanup with t.
 func Start(t testing.TB) *Server {
 	t.Helper()
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -90,15 +89,15 @@ func Start(t testing.TB) *Server {
 	return s
 }
 
-// Address Discord would name the voice gateway by
+// Endpoint returns the host:port address for the mock voice gateway.
 func (s *Server) Endpoint() string { return s.http.Listener.Addr().String() }
 
-// A dialer that trusts the server
+// Dialer returns a WebSocket dialer configured to trust the mock server's TLS certificate.
 func (s *Server) Dialer() *websocket.Dialer {
 	return &websocket.Dialer{TLSClientConfig: s.http.Client().Transport.(*http.Transport).TLSClientConfig, HandshakeTimeout: Patience}
 }
 
-// One session of the voice gateway: the bot says who it is, is greeted and told where sound goes, and picks how it is encrypted
+// serve handles one voice gateway WebSocket session.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	ws, err := upgrader.Upgrade(w, r, nil)
@@ -147,7 +146,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// What the bot said of itself as it opened the session of the number, counted from zero, or took it up again
+// Opened waits for and returns the Identify or Resume payload for the 0-indexed session.
 func (s *Server) Opened(session int) map[string]any {
 	s.t.Helper()
 	for deadline := time.Now().Add(Patience); ; time.Sleep(10 * time.Millisecond) {
@@ -158,12 +157,12 @@ func (s *Server) Opened(session int) map[string]any {
 		}
 		s.mu.Unlock()
 		if time.Now().After(deadline) {
-			s.t.Fatalf("the bot never opened session %d", session)
+			s.t.Fatalf("timed out waiting for session %d to open", session)
 		}
 	}
 }
 
-// Sends the bot a JSON frame, numbered as Discord numbers them
+// Send delivers a sequenced JSON frame to the connected bot.
 func (s *Server) Send(op int, d any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,7 +173,7 @@ func (s *Server) Send(op int, d any) {
 	s.ws.WriteJSON(map[string]any{"op": op, "d": d, "seq": s.seq})
 }
 
-// Sends the bot a frame of bytes: its number, what it says, then what it carries
+// SendBytes delivers a sequenced binary frame to the connected bot.
 func (s *Server) SendBytes(op byte, payload []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -186,7 +185,7 @@ func (s *Server) SendBytes(op byte, payload []byte) {
 	s.ws.WriteMessage(websocket.BinaryMessage, append(append(frame, op), payload...))
 }
 
-// Closes the session under way with a code
+// Hang closes the active voice WebSocket with close code.
 func (s *Server) Hang(code int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,7 +196,7 @@ func (s *Server) Hang(code int) {
 	}
 }
 
-// The next JSON frame the bot sent that says the thing asked for
+// Frame waits for and returns the next JSON frame sent by the bot with opcode op.
 func (s *Server) Frame(op int) Frame {
 	s.t.Helper()
 	deadline := time.After(Patience)
@@ -208,22 +207,22 @@ func (s *Server) Frame(op int) Frame {
 				return f
 			}
 		case <-deadline:
-			s.t.Fatalf("the bot never sent a frame that says %d", op)
+			s.t.Fatalf("timed out waiting for gateway frame op %d", op)
 		}
 	}
 }
 
-// The next frame of bytes the bot sent: what it says, and what it carries
+// Bytes waits for and returns the next binary frame sent by the bot as (opcode, payload).
 func (s *Server) Bytes() (byte, []byte) {
 	s.t.Helper()
 	select {
 	case data := <-s.binary:
 		if len(data) == 0 {
-			s.t.Fatal("the bot sent an empty frame")
+			s.t.Fatal("bot sent an empty binary frame")
 		}
 		return data[0], data[1:]
 	case <-time.After(Patience):
-		s.t.Fatal("the bot never sent a frame of bytes")
+		s.t.Fatal("timed out waiting for binary frame from bot")
 	}
 	return 0, nil
 }
@@ -234,7 +233,7 @@ func nonce(count []byte) []byte {
 	return out
 }
 
-// Reads the socket sound travels over: answers the bot which address it has, and opens each packet of sound it sends
+// sound handles UDP IP discovery and decrypts incoming bot RTP audio packets.
 func (s *Server) sound() {
 	buf := make([]byte, 4096)
 	for {
@@ -258,7 +257,7 @@ func (s *Server) sound() {
 		case n > 16 && data[0] == 0x80 && data[1] == 0x78:
 			sound, err := s.aead.Open(nil, nonce(data[n-4:]), data[12:n-4], data[:12])
 			if err != nil {
-				s.t.Errorf("a packet with the bot's audio could not be decrypted: %v", err)
+				s.t.Errorf("failed to decrypt bot audio packet: %v", err)
 				continue
 			}
 			select {
@@ -269,7 +268,7 @@ func (s *Server) sound() {
 	}
 }
 
-// The next packets of sound the bot sent, each as its header and what it carried
+// Played waits for and returns the next count decrypted audio packets sent by the bot.
 func (s *Server) Played(count int) [][]byte {
 	s.t.Helper()
 	out := make([][]byte, 0, count)
@@ -279,13 +278,13 @@ func (s *Server) Played(count int) [][]byte {
 		case packet := <-s.packets:
 			out = append(out, packet)
 		case <-deadline:
-			s.t.Fatalf("the bot sent %d packets of sound, not %d", len(out), count)
+			s.t.Fatalf("received %d audio packets, want %d", len(out), count)
 		}
 	}
 	return out
 }
 
-// Whether the bot sends no sound for the length of time given
+// Quiet reports whether the bot sends no audio packets during length.
 func (s *Server) Quiet(length time.Duration) bool {
 	for {
 		select {
@@ -301,20 +300,19 @@ func (s *Server) Quiet(length time.Duration) bool {
 	}
 }
 
-// Has a person speak in the call: who sends under the source number is announced when a user is named, then each frame is sent sealed
-// as Discord seals them
+// Say simulates a user speaking in the call by announcing ssrc (if user is non-empty) and sending encrypted RTP frames.
 func (s *Server) Say(ssrc uint32, user string, frames ...[]byte) {
 	s.t.Helper()
 	if user != "" {
 		s.Send(5, map[string]any{"speaking": 1, "ssrc": ssrc, "user_id": user})
-		// The announcement travels over another socket than the sound, which it has to reach the bot before
+		// Allow WebSocket speaking notification to arrive before UDP packets.
 		time.Sleep(100 * time.Millisecond)
 	}
 	s.mu.Lock()
 	client := s.client
 	s.mu.Unlock()
 	if client == nil {
-		s.t.Fatal("the bot never asked which address it has, so no sound can reach it")
+		s.t.Fatal("bot has not completed UDP IP discovery")
 	}
 	for i, frame := range frames {
 		header := make([]byte, 12)
@@ -328,8 +326,7 @@ func (s *Server) Say(ssrc uint32, user string, frames ...[]byte) {
 	}
 }
 
-// Codec is a codec that does not need a library: it encodes a sound frame as a marker and the frame's first sample, and decodes it
-// back to a frame filled with that sample
+// Codec is a library-free stub codec that encodes each frame as a marker plus its first sample and decodes by repeating that sample.
 type Codec struct{}
 
 func (Codec) Encode(pcm []byte) ([]byte, error) {
@@ -350,7 +347,7 @@ func (Codec) Decode(packet []byte) ([]byte, error) {
 	return out, nil
 }
 
-// One frame as the codec packs it, of the sample given
+// Packed returns a stub-encoded frame representing constant sample values.
 func Packed(sample int16) []byte {
 	return []byte{'o', byte(sample), byte(uint16(sample) >> 8)}
 }

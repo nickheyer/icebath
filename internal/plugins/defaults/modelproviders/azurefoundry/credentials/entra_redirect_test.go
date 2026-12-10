@@ -21,20 +21,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 )
 
-// heard is one request that a loopback test server took: the method, the path, the headers and the body
+// heard records an HTTP request received by a test server.
 type heard struct {
 	method, path string
 	header       http.Header
 	body         string
 }
 
-// listener records the requests that a loopback test server takes
+// listener records requests received by a test server.
 type listener struct {
 	mu    sync.Mutex
 	heard []heard
 }
 
-// handler records each request and then answers it with answer
+// handler records each request and delegates to answer.
 func (l *listener) handler(answer func(w http.ResponseWriter, r *http.Request)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -45,21 +45,20 @@ func (l *listener) handler(answer func(w http.ResponseWriter, r *http.Request)) 
 	})
 }
 
-// taken returns the recorded requests
+// taken returns recorded requests.
 func (l *listener) taken() []heard {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]heard(nil), l.heard...)
 }
 
-// rig is a pair of loopback servers on two origins: home answers every request with a redirect to the same path on other, and other
-// answers every request with a token
+// rig pairs a home server that redirects to other with an other server that returns a token.
 type rig struct {
 	home, other *httptest.Server
 	near, far   listener
 }
 
-// newRig starts a rig with the redirect status. A secure rig serves the home server over TLS
+// newRig starts a test rig with the given redirect status, using TLS on home when secure is true.
 func newRig(t *testing.T, status int, secure bool) *rig {
 	t.Helper()
 	r := &rig{}
@@ -81,26 +80,26 @@ func newRig(t *testing.T, status int, secure bool) *rig {
 	return r
 }
 
-// taken returns the requests that the home server took, and fails the test when the other server took any request
+// taken returns requests sent to home and fails if other received any request.
 func (r *rig) taken(t *testing.T, name string) []heard {
 	t.Helper()
 	if leaked := r.far.taken(); len(leaked) != 0 {
-		t.Errorf("%s: the server on the other origin took %+v", name, leaked)
+		t.Errorf("%s: unexpected request on cross-origin server: %+v", name, leaked)
 	}
 	return r.near.taken()
 }
 
-// only returns the one request that the home server took
+// only asserts and returns the single request received by home.
 func (r *rig) only(t *testing.T, name string) heard {
 	t.Helper()
 	asked := r.taken(t, name)
 	if len(asked) != 1 {
-		t.Fatalf("%s: the first server took %d requests", name, len(asked))
+		t.Fatalf("%s: expected 1 request on home server, got %d", name, len(asked))
 	}
 	return asked[0]
 }
 
-// envOf returns an environment that has only the values
+// envOf returns an environment backed by values.
 func envOf(values map[string]string) environment {
 	return func(name string) (string, bool) {
 		value, ok := values[name]
@@ -108,7 +107,7 @@ func envOf(values map[string]string) environment {
 	}
 }
 
-// written writes the text to a new file in the test folder and returns its path
+// written writes text to a temporary file and returns its path.
 func written(t *testing.T, name, text string) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), name)
@@ -118,19 +117,18 @@ func written(t *testing.T, name, text string) string {
 	return file
 }
 
-// redirects lists the statuses that each case meets: one that sends the body again and one that turns the request into a GET
+// redirects covers a body-preserving redirect (307) and a method-changing redirect (302).
 var redirects = []int{http.StatusTemporaryRedirect, http.StatusFound}
 
-// refused reports whether the error says that the address answered with the redirect status
+// refused reports whether err indicates a refused HTTP redirect with status.
 func refused(err error, status int) bool {
-	return err != nil && strings.Contains(err.Error(), "answered with a redirect, HTTP "+strconv.Itoa(status)+".")
+	return err != nil && strings.Contains(err.Error(), "returned a redirect (HTTP "+strconv.Itoa(status)+")")
 }
 
-// tokenScopes is the single scope in every test request
+// tokenScopes is the scope used in test token requests.
 var tokenScopes = []string{"https://cognitive.example.test/.default"}
 
-// TestClientRefusesRedirects checks that the environment client sends the credential to the first address and answers every redirect
-// status with the redirect itself, so the server on the other origin never gets a request
+// TestClientRefusesRedirects verifies that environment.client never follows redirects.
 func TestClientRefusesRedirects(t *testing.T) {
 	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
 		http.StatusPermanentRedirect} {
@@ -146,25 +144,24 @@ func TestClientRefusesRedirects(t *testing.T) {
 		}
 		resp.Body.Close()
 		if resp.StatusCode != status {
-			t.Errorf("%d: the client answered %d", status, resp.StatusCode)
+			t.Errorf("%d: unexpected status %d", status, resp.StatusCode)
 		}
 		hop := r.only(t, strconv.Itoa(status))
 		if hop.header.Get("Authorization") != "Bearer token-a" || hop.body != "client_secret=secret-a" {
-			t.Errorf("%d: the first server took %+v", status, hop)
+			t.Errorf("%d: unexpected request on home server: %+v", status, hop)
 		}
 	}
 }
 
-// TestTokenRequestsStayOnTheirAddress checks every token request in this file: the first address gets the credential, a redirect ends
-// the request with an error that gives the status, and the other origin never gets a request
+// TestTokenRequestsStayOnTheirAddress verifies that token requests stop on redirect without contacting the target origin.
 func TestTokenRequestsStayOnTheirAddress(t *testing.T) {
 	ctx := context.Background()
 	assertion := written(t, "token.jwt", "assertion-a")
 	for _, c := range []struct {
 		name string
-		// call asks the home address for a token through the client in the environment
+		// call sends a token request to home.
 		call func(home string) error
-		// kept reports whether the first address got the credential
+		// kept reports whether the home server received the credential.
 		kept func(hop heard) bool
 	}{{
 		name: "client secret",
@@ -243,18 +240,16 @@ func TestTokenRequestsStayOnTheirAddress(t *testing.T) {
 		for _, status := range redirects {
 			r := newRig(t, status, false)
 			if err := c.call(r.home.URL); !refused(err, status) {
-				t.Errorf("%s %d: the request ended with %v", c.name, status, err)
+				t.Errorf("%s %d: unexpected error: %v", c.name, status, err)
 			}
 			if hop := r.only(t, c.name); !c.kept(hop) {
-				t.Errorf("%s %d: the first server took %+v", c.name, status, hop)
+				t.Errorf("%s %d: unexpected request on home server: %+v", c.name, status, hop)
 			}
 		}
 	}
 }
 
-// TestServiceFabricPinsItsCertificate checks that the Service Fabric request sends its secret only to a server with the certificate
-// that IDENTITY_SERVER_THUMBPRINT identifies, or with a certificate that a trusted authority signed for the endpoint host, and that it
-// never follows a redirect
+// TestServiceFabricPinsItsCertificate verifies Service Fabric TLS pinning via thumbprint or trusted roots and redirect refusal.
 func TestServiceFabricPinsItsCertificate(t *testing.T) {
 	ctx := context.Background()
 	for _, status := range redirects {
@@ -272,38 +267,38 @@ func TestServiceFabricPinsItsCertificate(t *testing.T) {
 		}
 		other := strings.Repeat("00", sha1.Size)
 		if err := ask(other, ""); err == nil || !strings.Contains(err.Error(), "IDENTITY_SERVER_THUMBPRINT") {
-			t.Errorf("%d: a certificate with another thumbprint ended with %v", status, err)
+			t.Errorf("%d: mismatched thumbprint unexpected error: %v", status, err)
 		}
 		if asked := r.taken(t, "another thumbprint"); len(asked) != 0 {
-			t.Errorf("%d: a server with another thumbprint took %+v", status, asked)
+			t.Errorf("%d: mismatched thumbprint sent %+v", status, asked)
 		}
 		for name, c := range map[string]struct{ thumbprint, authorities string }{
 			"the thumbprint":      {strings.ToUpper(hex.EncodeToString(sum[:])), ""},
 			"a trusted authority": {other, roots},
 		} {
 			if err := ask(c.thumbprint, c.authorities); !refused(err, status) {
-				t.Errorf("%d, %s: the request ended with %v", status, name, err)
+				t.Errorf("%d, %s: unexpected error: %v", status, name, err)
 			}
 		}
 		asked := r.taken(t, "pinned")
 		if len(asked) != 2 {
-			t.Fatalf("%d: the pinned server took %d requests", status, len(asked))
+			t.Fatalf("%d: expected 2 requests on pinned server, got %d", status, len(asked))
 		}
 		for _, hop := range asked {
 			if hop.header.Get("Secret") != "secret-a" {
-				t.Errorf("%d: the pinned server took %+v", status, hop)
+				t.Errorf("%d: unexpected request on pinned server: %+v", status, hop)
 			}
 		}
 	}
 }
 
-// secretToken is the synthetic access token in the answers of the text tests. No error text may show it
+// secretToken is the synthetic access token used in test responses; it must never appear in error messages.
 const secretToken = "token-value-a"
 
-// byteOrderMark is the UTF-8 byte order mark. A JSON answer that starts with it can't be decoded
+// byteOrderMark is the UTF-8 BOM used to test malformed JSON responses.
 var byteOrderMark = string([]byte{0xef, 0xbb, 0xbf})
 
-// answering starts a loopback server that answers every request with the status, the headers and the body, and records each request
+// answering starts a test server returning status, header, and body while recording requests.
 func answering(t *testing.T, status int, header http.Header, body string) (*httptest.Server, *listener) {
 	t.Helper()
 	l := &listener{}
@@ -318,15 +313,13 @@ func answering(t *testing.T, status int, header http.Header, body string) (*http
 	return server, l
 }
 
-// leaks reports whether an error text shows the synthetic access token, the client secret or the identity header
+// leaks reports whether err exposes the synthetic access token, client secret, or identity header.
 func leaks(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), secretToken) || strings.Contains(err.Error(), "secret-a") ||
 		strings.Contains(err.Error(), "header-a"))
 }
 
-// TestTokenAnswersNeverShowTheToken checks the error text of every token request in this file for an answer that has no usable token:
-// the text gives the reason the answer states and never the access token, the client secret, the identity header or a body that may
-// hold a token
+// TestTokenAnswersNeverShowTheToken verifies that error responses never leak access tokens, secrets, or unreadable bodies.
 func TestTokenAnswersNeverShowTheToken(t *testing.T) {
 	ctx := context.Background()
 	viaSecret := func(home string) error {
@@ -347,117 +340,113 @@ func TestTokenAnswersNeverShowTheToken(t *testing.T) {
 		name   string
 		status int
 		body   string
-		// ask sends the token request to the home address
+		// ask sends the token request to home.
 		ask  func(home string) error
 		want string
 	}{
 		{"a token without an expiry time", http.StatusOK, `{"access_token":"` + secretToken + `","token_type":"Bearer"}`, viaSecret,
-			"Microsoft Entra ID gave a token without an expiry time, so icebath did not use it."},
+			"Microsoft Entra ID returned a token without an expiration time; ignoring it."},
 		{"a refusal beside a token", http.StatusBadRequest, `{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client ` +
 			`secret.","access_token":"` + secretToken + `"}`, viaSecret,
-			"Microsoft Entra ID answered with HTTP status 400 and without a token: AADSTS7000215: Invalid client secret."},
+			"Microsoft Entra ID returned HTTP 400 without a token: AADSTS7000215: Invalid client secret."},
 		{"a refusal without a reason", http.StatusUnauthorized, `{"access_token":"` + secretToken + `"}`, viaSecret,
-			"HTTP status 401 and without a token: no reason given."},
+			"HTTP 401 without a token: no reason given."},
 		{"a token answer that starts with a byte order mark", http.StatusOK, byteOrderMark + "{\"access_token\":\"" + secretToken +
-			"\",\"expires_in\":3600}", viaSecret, "HTTP status 200 and without a token: The answer is not a JSON object, so it is not shown."},
-		{"a token answer cut short", http.StatusOK, `{"access_token":"` + secretToken, viaSecret, "The answer is not a JSON object"},
+			"\",\"expires_in\":3600}", viaSecret, "HTTP 200 without a token: Response is not a JSON object and is omitted."},
+		{"a token answer cut short", http.StatusOK, `{"access_token":"` + secretToken, viaSecret, "Response is not a JSON object and is omitted."},
 		{"a token in a list", http.StatusOK, `[{"access_token":"` + secretToken + `","expires_in":3600}]`, viaSecret,
-			"The answer is not a JSON object"},
+			"Response is not a JSON object and is omitted."},
 		{"a gateway page", http.StatusBadGateway, "The gateway failed", viaSecret,
-			"HTTP status 502 and without a token: The gateway failed."},
+			"HTTP 502 without a token: The gateway failed."},
 		{"an App Service failure", http.StatusInternalServerError, `{"statusCode":500,"message":"The identity service is down.",` +
-			`"access_token":"` + secretToken + `"}`, viaAppService, "HTTP status 500 and without a token: The identity service is down."},
+			`"access_token":"` + secretToken + `"}`, viaAppService, "HTTP 500 without a token: The identity service is down."},
 		{"a Service Fabric refusal", http.StatusBadRequest, `{"error":{"code":"SecretHeaderNotFound","message":"Secret is not found in ` +
-			`the request headers."}}`, viaAppService, "HTTP status 400 and without a token: Secret is not found in the request headers."},
+			`the request headers."}}`, viaAppService, "HTTP 400 without a token: Secret is not found in the request headers."},
 		{"an App Service token without an expiry time", http.StatusOK, `{"access_token":"` + secretToken + `"}`, viaAppService,
-			"without an expiry time"},
+			"without an expiration time"},
 		{"an instance metadata refusal", http.StatusBadRequest, `{"error":"invalid_request","error_description":"Identity not found",` +
-			`"access_token":"` + secretToken + `"}`, viaIMDS, "No managed identity is assigned to this computer. Azure said: Identity not found."},
+			`"access_token":"` + secretToken + `"}`, viaIMDS, "No managed identity is assigned to this machine. Azure error: Identity not found."},
 		{"a gateway in between", http.StatusForbidden, "A socket operation was attempted to an unreachable network.", viaIMDS,
-			"a gateway in between failed: A socket operation was attempted to an unreachable network."},
+			"intermediate gateway failure: A socket operation was attempted to an unreachable network."},
 		{"an instance metadata token without an expiry time", http.StatusOK, `{"access_token":"` + secretToken + `"}`, viaIMDS,
-			"without an expiry time"},
+			"without an expiration time"},
 		{"an instance metadata answer that can't be read", http.StatusOK, byteOrderMark + "{\"access_token\":\"" + secretToken + "\"}", viaIMDS,
-			"The answer is not a JSON object"},
+			"Response is not a JSON object and is omitted."},
 	} {
 		server, heardBy := answering(t, c.status, nil, c.body)
 		err := c.ask(server.URL)
 		if err == nil || leaks(err) || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: the request ended with %v", c.name, err)
+			t.Errorf("%s: unexpected error: %v", c.name, err)
 		}
 		if asked := heardBy.taken(); len(asked) != 1 {
-			t.Errorf("%s: the server took %d requests", c.name, len(asked))
+			t.Errorf("%s: expected 1 request, got %d", c.name, len(asked))
 		}
 	}
 }
 
-// TestCallKeepsUnreadableAnswersOutOfItsFields checks that call, which the broker sign-in reads, puts a note in the error field of an
-// answer that is not a JSON object: the body itself only for an error status, and never the body of a successful answer
+// TestCallKeepsUnreadableAnswersOutOfItsFields verifies call redacts non-JSON bodies on non-error statuses.
 func TestCallKeepsUnreadableAnswersOutOfItsFields(t *testing.T) {
 	for _, c := range []struct {
 		status     int
 		body, want string
 	}{
 		{http.StatusOK, byteOrderMark + "{\"access_token\":\"" + secretToken + "\",\"expires_in\":3600}",
-			"The answer is not a JSON object, so it is not shown."},
+			"Response is not a JSON object and is omitted."},
 		{http.StatusBadGateway, "The gateway failed", "The gateway failed."},
 	} {
 		server, _ := answering(t, c.status, nil, c.body)
 		status, data, err := call(context.Background(), envOf(nil).client(10*time.Second), http.MethodPost, server.URL+"/token",
 			map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, strings.NewReader("refresh_token=secret-a"))
 		if err != nil || status != c.status {
-			t.Fatalf("%d: the call ended with %d and %v", c.status, status, err)
+			t.Fatalf("%d: call returned %d and %v", c.status, status, err)
 		}
 		if len(data) != 1 || data["error"] != c.want {
-			t.Errorf("%d: the call read %v", c.status, data)
+			t.Errorf("%d: unexpected call response: %v", c.status, data)
 		}
 	}
 }
 
-// TestArcReadsTheChallengeOfTheFirstAnswer checks that the Azure Arc sign-in reads the key file name from the 401 answer to its first
-// request, sends no second request without the key, and refuses a challenge without a file name or with a file outside the agent folder
+// TestArcReadsTheChallengeOfTheFirstAnswer verifies Azure Arc 401 challenge validation and key path restrictions.
 func TestArcReadsTheChallengeOfTheFirstAnswer(t *testing.T) {
 	for challenge, want := range map[string]string{
-		"Basic":                        `Azure Arc asked for its key file without naming the file. Its WWW-Authenticate header was "Basic".`,
-		"Basic realm=/tmp/outside.key": `Azure Arc named the key file "/tmp/outside.key" outside its own folder, so icebath refused it.`,
+		"Basic":                        `Azure Arc requested a key file without specifying its path in WWW-Authenticate: "Basic".`,
+		"Basic realm=/tmp/outside.key": `Azure Arc specified key file "/tmp/outside.key" outside its agent directory, so icebath rejected it.`,
 	} {
 		server, heardBy := answering(t, http.StatusUnauthorized, http.Header{"Www-Authenticate": {challenge}}, "")
 		_, err := managedIdentity(envOf(map[string]string{"IDENTITY_ENDPOINT": server.URL + "/metadata/identity/oauth2/token",
 			"IMDS_ENDPOINT": server.URL}), "", false, false).token(context.Background(), tokenScopes)
 		if err == nil || err.Error() != want {
-			t.Errorf("%s: the sign-in ended with %v", challenge, err)
+			t.Errorf("%s: unexpected error: %v", challenge, err)
 		}
 		if asked := heardBy.taken(); len(asked) != 1 || asked[0].header.Get("Metadata") != "true" || asked[0].header.Get("Authorization") != "" {
-			t.Errorf("%s: the server took %+v", challenge, asked)
+			t.Errorf("%s: unexpected server requests: %+v", challenge, asked)
 		}
 	}
 }
 
-// TestFailedTokenRequestsShowOnlyTheOrigin checks that a token request that gets no answer names the scheme and the host of the token
-// endpoint and never its path, and that a cancelled request reports the cancellation
+// TestFailedTokenRequestsShowOnlyTheOrigin verifies network errors omit path/query and cancellations report ErrCancelled.
 func TestFailedTokenRequestsShowOnlyTheOrigin(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	home := closed.URL
 	closed.Close()
 	_, err := request(context.Background(), envOf(map[string]string{"AZURE_AUTHORITY_HOST": home}), "tenant-a",
 		url.Values{"client_id": {"client-a"}, "client_secret": {"secret-a"}})
-	if err == nil || leaks(err) || !strings.Contains(err.Error(), "The request to Microsoft Entra ID at "+home+" failed: ") ||
+	if err == nil || leaks(err) || !strings.Contains(err.Error(), "Request to Microsoft Entra ID at "+home+" failed: ") ||
 		strings.Contains(err.Error(), "tenant-a") || strings.Contains(err.Error(), "oauth2") {
-		t.Errorf("a request to a closed port ended with %v", err)
+		t.Errorf("closed port request unexpected error: %v", err)
 	}
 	server, heardBy := answering(t, http.StatusOK, nil, `{"access_token":"`+secretToken+`","expires_in":3600}`)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := request(ctx, envOf(map[string]string{"AZURE_AUTHORITY_HOST": server.URL}), "tenant-a", url.Values{"client_id": {"client-a"}}); !errors.Is(err, credentials.ErrCancelled) || leaks(err) {
-		t.Errorf("a cancelled request ended with %v", err)
+		t.Errorf("canceled request unexpected error: %v", err)
 	}
 	if asked := heardBy.taken(); len(asked) != 0 {
-		t.Errorf("a cancelled request reached the server: %+v", asked)
+		t.Errorf("canceled request unexpectedly reached server: %+v", asked)
 	}
 }
 
-// TestSanitizeHidesToolTokens checks that a tool output loses the token in the az accessToken field, the azd token field, a field cut
-// short and the azsdk line from the Azure PowerShell script, and keeps the rest of the output
+// TestSanitizeHidesToolTokens verifies sanitize redacts tokens in az, azd, and PowerShell outputs while preserving other fields.
 func TestSanitizeHidesToolTokens(t *testing.T) {
 	for _, out := range []string{
 		"{\n  \"accessToken\": \"" + secretToken + "\",\n  \"expiresOn\": \"2026-12-08 10:00:00.000000\"\n}",
@@ -467,10 +456,10 @@ func TestSanitizeHidesToolTokens(t *testing.T) {
 	} {
 		got := sanitize(out)
 		if strings.Contains(got, secretToken) || !strings.Contains(got, "****") {
-			t.Errorf("%q became %q", out, got)
+			t.Errorf("sanitize(%q) = %q", out, got)
 		}
 	}
 	if got := sanitize(`{"expiresOn": "2026-12-08T10:00:00Z"}`); got != `{"expiresOn": "2026-12-08T10:00:00Z"}` {
-		t.Errorf("an output without a token became %q", got)
+		t.Errorf("unexpected modification of non-token output: %q", got)
 	}
 }

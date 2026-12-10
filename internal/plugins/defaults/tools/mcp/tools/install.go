@@ -23,11 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Value a manifest names for the folder its repository was cloned to
+// installDirRef is the placeholder substituted with the cloned catalog install directory.
 const installDirRef = "${INSTALL_DIR}"
 
-// Settings of a catalog entry's server, before credentials and tool filters: its command or address, how it signs in, and its trust when
-// the entry sets one
+// entryConfig builds a server configuration map from a catalog entry before user credentials or tool filters.
 func entryConfig(entry mcp.Entry, installDir string) map[string]any {
 	expand := func(s string) string { return strings.ReplaceAll(s, installDirRef, installDir) }
 	out := map[string]any{}
@@ -73,12 +72,12 @@ func entryConfig(entry mcp.Entry, installDir string) map[string]any {
 	return out
 }
 
-// Authorization header of a server naming the value its key is kept under
+// BearerHeaders returns an Authorization header map referencing the server's key variable.
 func BearerHeaders(name string) map[string]any {
 	return map[string]any{"Authorization": "Bearer ${" + mcp.KeyEnv(name) + "}"}
 }
 
-// Token pasted with or without its Bearer word
+// StripBearer trims whitespace and any leading "Bearer " prefix from token.
 func StripBearer(token string) string {
 	stripped := strings.TrimSpace(token)
 	if len(stripped) >= 7 && strings.EqualFold(stripped[:7], "bearer ") {
@@ -87,20 +86,20 @@ func StripBearer(token string) string {
 	return stripped
 }
 
-// Settings of a server as the profile keeps them, as written, every ${NAME} kept as it is. nil when it has none of that name
+// Stored returns the raw stored configuration map for a server, preserving unexpanded ${NAME} references, or nil if absent.
 func (m *Manager) Stored(cfg *config.Config, name string) map[string]any {
 	return table(table(m.config.In(cfg.Profile()).Written(mcpconfig.Servers))[name])
 }
 
-// Every server the profile keeps settings for, by name
+// StoredNames returns the sorted names of all profile-configured MCP servers.
 func (m *Manager) StoredNames(cfg *config.Config) []string {
 	return slices.Sorted(maps.Keys(table(m.config.In(cfg.Profile()).Written(mcpconfig.Servers))))
 }
 
-// Why a server's settings would be refused: a name the settings can't hold, a backdoor shape, or costs that don't parse
+// Check validates a server name, security constraints, and cost configuration, returning any issues found.
 func (m *Manager) Check(name string, settings map[string]any) []string {
 	if !config.Named(name) {
-		return []string{fmt.Sprintf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", name)}
+		return []string{fmt.Sprintf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", name)}
 	}
 	issues := validate(name, settings)
 	if _, err := parseCosts(name, settings); err != nil {
@@ -109,39 +108,32 @@ func (m *Manager) Check(name string, settings map[string]any) []string {
 	return issues
 }
 
-// Keeps a server's settings once its name and its shape check out, as written and as they read once every ${NAME} in them is put in, the
-// one way a server is saved whole: from its page, icebath mcp, the catalog, a server an extension ships once you change it, and the
-// settings service. The settings may be as the servers are listed, every secret the mask: each part sent as listed stays exactly as the
-// settings file holds it, a secret sent as the mask among them, and only the parts that changed are written, each by its own key, so the
-// comments, the order and the references of the rest stay. A server the file holds nothing of is written whole. A backdoor shape is refused
-// with the issues that refused it. Its variables are kept as a table of names and values
+// Save validates and persists a server configuration while preserving untouched fields, comments, and masked secrets.
 func (m *Manager) Save(cfg *config.Config, name string, settings map[string]any) ([]string, error) {
 	if !config.Named(name) {
-		return nil, fmt.Errorf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", name)
+		return nil, fmt.Errorf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", name)
 	}
 	own := cfg.In(cfg.Profile())
 	_, servers, _ := own.Setting(mcpconfig.Servers)
 	listed := table(table(own.Listed(servers))[name])
 	settings = normal(settings, listed)
-	// The server is judged as it will be kept: its secrets sent as the mask put back as the file holds them
+	// Restore masked secrets from the config file before running security validation.
 	kept, _ := own.Restored(servers, name, settings)
 	whole, _ := kept.(map[string]any)
 	if issues := m.Attacks(cfg, name, normal(whole, nil), nil); len(issues) > 0 {
-		return append(issues, fmt.Sprintf("The MCP server %s was not saved, because its settings look like an attack.", name)), nil
+		return append(issues, fmt.Sprintf("MCP server %s was not saved because its configuration failed security validation.", name)), nil
 	}
 	if _, err := parseCosts(name, m.rendered(cfg, whole)); err != nil {
 		return nil, err
 	}
 	if whole[mcpconfig.URL] == nil && strings.TrimSpace(fmt.Sprint(orNil(whole[mcpconfig.Command]))) == "" {
-		return nil, fmt.Errorf("The MCP server %s needs a command to run on this computer or an address to reach.", name)
+		return nil, fmt.Errorf("MCP server %s requires a command or URL.", name)
 	}
 	key := mcpconfig.Servers + "." + name
 	return nil, own.Plan(servers, name, key, settings, whole, whole).Own()
 }
 
-// Settings of a server as they are kept: the words its command is given as one line a shell splits, and its variables written as a list of
-// NAME=value as a table of names and values. A part sent as the listing shows it stays as it is, so the settings file keeps it as it holds
-// it
+// normal normalizes args and env fields for storage while preserving unchanged masked entries from listed.
 func normal(settings, listed map[string]any) map[string]any {
 	out := maps.Clone(settings)
 	if out == nil {
@@ -171,8 +163,7 @@ func normal(settings, listed map[string]any) map[string]any {
 	return out
 }
 
-// Settings a server starts from when it is changed, as written: those the profile keeps, otherwise those of the extension that ships it;
-// nil for neither
+// base returns a deep copy of the server's stored config or bundled extension defaults, or nil if neither exists.
 func (m *Manager) base(cfg *config.Config, name string) map[string]any {
 	if stored := m.Stored(cfg, name); stored != nil {
 		return cloneDeep(stored)
@@ -185,7 +176,7 @@ func (m *Manager) base(cfg *config.Config, name string) map[string]any {
 	return nil
 }
 
-// Copy of a table and of every table inside it
+// cloneDeep recursively clones nested map[string]any structures.
 func cloneDeep(table map[string]any) map[string]any {
 	out := make(map[string]any, len(table))
 	for k, v := range table {
@@ -197,8 +188,7 @@ func cloneDeep(table map[string]any) map[string]any {
 	return out
 }
 
-// Removes a server's settings and its sign in, stopping it. false when the profile has none of that name. A sign in made for a server that
-// was then never kept, as when adding one stops after its sign in, is forgotten all the same
+// Remove stops a server, clears its credentials and event subscriptions, and deletes its configuration.
 func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 	if !config.Named(name) {
 		return false, nil
@@ -212,7 +202,7 @@ func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 		return false, p.store(name).Remove(false)
 	}
 	p := m.pool(cfg)
-	// Its event subscriptions are let go at the server while it still serves, then go with it
+	// Release active event subscriptions while the server is still connected before tearing it down.
 	for _, sub := range m.Subscriptions(cfg).Of(name) {
 		m.release(context.Background(), cfg, sub)
 	}
@@ -225,13 +215,12 @@ func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 	return true, p.store(name).Remove(false)
 }
 
-// Turns a server on or off for new sessions, writing that field alone. A server an extension ships is kept by the profile from then on
+// Enable updates a server's enabled state, materializing a bundled extension server into profile config if needed.
 func (m *Manager) Enable(cfg *config.Config, name string, enabled bool) error {
 	return m.keepFields(cfg, name, map[string]any{mcpconfig.Enabled: enabled})
 }
 
-// Keeps the tool filter of a server: only the tools of values for include, all but them for exclude. No values drops the filter. The two
-// fields of the filter are written alone, the rest of the server as the settings file holds it
+// SetFilter updates the server's include or exclude tool filter, or clears both when values is nil.
 func (m *Manager) SetFilter(cfg *config.Config, name, mode string, values []string) error {
 	include, exclude := mcpconfig.Filter+"."+mcpconfig.Include, mcpconfig.Filter+"."+mcpconfig.Exclude
 	fields := map[string]any{include: nil, exclude: nil}
@@ -243,10 +232,10 @@ func (m *Manager) SetFilter(cfg *config.Config, name, mode string, values []stri
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Keeps a value the servers' settings name as ${NAME}, the one way such a value is set or, empty, removed
+// SetValue stores or removes (when empty) a profile variable referenced as ${NAME} in server configurations.
 func (m *Manager) SetValue(cfg *config.Config, name, value string) error {
 	if !envName.MatchString(name) {
-		return fmt.Errorf("“%s” is not a valid value name. Use letters, digits and underscores, and do not start with a digit.", name)
+		return fmt.Errorf("“%s” is not a valid variable name. Use letters, digits, and underscores, and do not start with a digit.", name)
 	}
 	var kept any = value
 	if value == "" {
@@ -255,7 +244,7 @@ func (m *Manager) SetValue(cfg *config.Config, name, value string) error {
 	return cfg.In(cfg.Profile()).Set(mcpconfig.Values+"."+name, kept)
 }
 
-// Names of the values of the table the profile keeps for its servers to read that hold one, sorted, never their text
+// keptNames returns sorted variable names that have non-nil values in values.
 func keptNames(values map[string]any) []string {
 	var names []string
 	for name, value := range values {
@@ -267,7 +256,7 @@ func keptNames(values map[string]any) []string {
 	return names
 }
 
-// Value a server's settings name as ${NAME}: the environment's, otherwise the profile's, empty when neither has one
+// Value returns the value for ${NAME} from the environment or profile MCP values, or empty if unset.
 func (m *Manager) Value(cfg *config.Config, name string) string {
 	if v := cfg.Getenv(name); v != "" {
 		return v
@@ -275,7 +264,7 @@ func (m *Manager) Value(cfg *config.Config, name string) string {
 	return valueIn(table(m.config.In(cfg.Profile()).Get(mcpconfig.Values)), name)
 }
 
-// Text of the value of the name in the table of the values the profile keeps, empty when it keeps none
+// valueIn returns the string value for name in values, or empty if missing or nil.
 func valueIn(values map[string]any, name string) string {
 	if v, ok := values[name]; ok && v != nil {
 		return fmt.Sprint(v)
@@ -283,26 +272,25 @@ func valueIn(values map[string]any, name string) string {
 	return ""
 }
 
-// The servers and the values a profile keeps, read once for a pass over many entries of the catalog
+// Holding caches a profile's server map and variable map for batch catalog inspections.
 type Holding struct {
 	cfg     *config.Config
 	servers map[string]any
 	values  map[string]any
 }
 
-// Servers and values the profile of the settings keeps as they are now. A value an entry asks for is looked for in the variables of the
-// settings given before them
+// Holding snapshots the current servers and variable values for cfg's profile.
 func (m *Manager) Holding(cfg *config.Config) *Holding {
 	own := m.config.In(cfg.Profile())
 	return &Holding{cfg: cfg, servers: table(own.Get(mcpconfig.Servers)), values: table(own.Get(mcpconfig.Values))}
 }
 
-// Settings of a server as the profile keeps them, nil when it has none of that name
+// Stored returns the configuration map for a server, or nil if not configured.
 func (h *Holding) Stored(name string) map[string]any {
 	return table(h.servers[name])
 }
 
-// Values an entry asks for that have none yet
+// Missing returns required environment variable specs for entry that are unset in the environment and profile values.
 func (h *Holding) Missing(entry mcp.Entry) []mcp.EnvSpec {
 	var out []mcp.EnvSpec
 	for _, spec := range entry.Auth.Env {
@@ -313,11 +301,11 @@ func (h *Holding) Missing(entry mcp.Entry) []mcp.EnvSpec {
 	return out
 }
 
-// Keeps a bearer token for a server and returns the header naming it
+// SaveBearer stores an API bearer token for a server and returns the corresponding Authorization header map.
 func (m *Manager) SaveBearer(cfg *config.Config, name, token string) (map[string]any, error) {
 	normalized := StripBearer(token)
 	if normalized == "" || strings.EqualFold(normalized, "bearer") {
-		return nil, errors.New("Give the API key or token that the server needs.")
+		return nil, errors.New("Enter the API key or token required by the server.")
 	}
 	if err := m.SetValue(cfg, mcp.KeyEnv(name), normalized); err != nil {
 		return nil, err
@@ -325,19 +313,19 @@ func (m *Manager) SaveBearer(cfg *config.Config, name, token string) (map[string
 	return BearerHeaders(name), nil
 }
 
-// Entries of the catalog for the profile. Those that can't be installed come with their problem
+// Catalog returns sorted catalog entries for cfg's profile.
 func (m *Manager) Catalog(cfg *config.Config) []mcp.Entry {
 	entries := m.catalog.Catalog(m.config.In(cfg.Profile()))
 	slices.SortFunc(entries, func(a, b mcp.Entry) int { return strings.Compare(a.Name, b.Name) })
 	return entries
 }
 
-// Entry of the catalog that can be installed under the name
+// Entry returns an installable catalog entry by name.
 func (m *Manager) Entry(cfg *config.Config, name string) (mcp.Entry, bool) {
 	return m.catalog.Entry(m.config.In(cfg.Profile()), name)
 }
 
-// Values an entry asks for that have none yet
+// Missing returns environment variable specs for entry that currently have no value.
 func (m *Manager) Missing(cfg *config.Config, entry mcp.Entry) []mcp.EnvSpec {
 	var out []mcp.EnvSpec
 	for _, spec := range entry.Auth.Env {
@@ -348,8 +336,7 @@ func (m *Manager) Missing(cfg *config.Config, entry mcp.Entry) []mcp.EnvSpec {
 	return out
 }
 
-// Settings an entry installs as: its server with the values given that are no secret written in, and the tool filter the profile had for
-// it before, otherwise the manifest's
+// InstallConfig builds the server config for a catalog entry, inlining non-secret values and preserving any prior tool filter.
 func (m *Manager) InstallConfig(cfg *config.Config, entry mcp.Entry, installDir string, values map[string]string) map[string]any {
 	out := entryConfig(entry, installDir)
 	for _, spec := range entry.Auth.Env {
@@ -380,7 +367,7 @@ func anyList(values []string) []any {
 	return out
 }
 
-// Value with every ${NAME} of a value that is no secret written in
+// replaceRef recursively substitutes non-secret ${NAME} references in v with value.
 func replaceRef(v any, name, value string) any {
 	switch x := v.(type) {
 	case string:
@@ -403,8 +390,7 @@ func replaceRef(v any, name, value string) any {
 
 var shaRef = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
-// Clones an entry's repository at its pinned ref into the profile's install folder and runs its bootstrap there, its output written as it
-// goes. The folder it was cloned to
+// GitInstall clones a catalog entry's repository at its pinned ref and runs bootstrap steps, streaming output to out.
 func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.Entry, out *bytes.Buffer) (string, error) {
 	install := entry.Install
 	if install == nil {
@@ -415,16 +401,16 @@ func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.
 		return "", err
 	}
 	dest := filepath.Join(root, entry.Name)
-	// The profile's environment as its commands get it, git never stopping to ask for a password, and its git found on that search path
+	// Use the profile's command environment with interactive git prompts disabled.
 	vars := m.helpers.Terminal.ChildEnv(cfg, map[string]string{"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_ASKPASS": "",
 		"SSH_ASKPASS": ""})
 	key, _ := terminal.PathKey(vars)
 	git := packages.Which("git", vars[key])
 	if git == "" {
-		return "", &InstallError{Class: "git_missing", Msg: "Installing this MCP server needs git, which was not found on your PATH. Install git, then try again."}
+		return "", &InstallError{Class: "git_missing", Msg: "Installing this MCP server requires git, which was not found on PATH. Install git and try again."}
 	}
 	if _, err := os.Stat(dest); err == nil {
-		fmt.Fprintf(out, "  Removing the earlier copy at %s\n", dest)
+		fmt.Fprintf(out, "  Removing existing directory at %s\n", dest)
 		if err := os.RemoveAll(dest); err != nil {
 			return "", err
 		}
@@ -442,10 +428,10 @@ func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.
 		}
 		return err
 	}
-	// A failure says why in a sentence, and the whole output of git and the setup steps is kept in the profile's logs folder, which it names
+	// Save the full install log on failure and include its path in the returned error.
 	fail := func(class, msg string) (string, error) {
 		if log := packages.Keep(cfg, "mcp-"+entry.Name, out.String()); log != "" {
-			msg += " Its whole output is in " + log + "."
+			msg += " Full log saved to " + log + "."
 		}
 		return "", &InstallError{Class: class, Msg: msg}
 	}
@@ -458,10 +444,10 @@ func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.
 	}
 	if sha {
 		if run("clone", install.URL, dest) != nil {
-			return fail("clone_failed", "Could not download "+install.URL+" with git.")
+			return fail("clone_failed", "Could not clone "+install.URL+" with git.")
 		}
 		if run("-C", dest, "checkout", install.Ref) != nil {
-			return fail("clone_failed", "Could not switch the download to "+install.Ref+" with git.")
+			return fail("clone_failed", "Could not check out ref "+install.Ref+" with git.")
 		}
 	}
 	for _, step := range install.Bootstrap {
@@ -476,13 +462,13 @@ func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.
 			if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 				code = exit.ExitCode()
 			}
-			return fail("bootstrap_failed", fmt.Sprintf("The setup step %s ended with exit code %d.", step, code))
+			return fail("bootstrap_failed", fmt.Sprintf("Setup step %s exited with code %d.", step, code))
 		}
 	}
 	return dest, nil
 }
 
-// Install failure and its class: config_invalid, config_rejected, git_missing, clone_failed, bootstrap_failed or missing_credentials
+// InstallError classifies a catalog installation failure.
 type InstallError struct {
 	Class string
 	Msg   string
@@ -490,11 +476,10 @@ type InstallError struct {
 
 func (e *InstallError) Error() string { return e.Msg }
 
-// Removes a server installed from the catalog and its cloned files. Whether anything was removed. Only a name a server can have names a
-// folder of cloned files: any other, such as one with a path in it, removes nothing
+// Uninstall removes a catalog-installed server configuration and its cloned directory.
 func (m *Manager) Uninstall(cfg *config.Config, name string) (bool, error) {
 	if !config.Named(name) {
-		return false, fmt.Errorf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", name)
+		return false, fmt.Errorf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", name)
 	}
 	removed, err := m.Remove(cfg, name)
 	if err != nil {

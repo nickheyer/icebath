@@ -22,11 +22,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// TLS settings of a server: verification on against the authorities the environment of the profile trusts, off, or against a CA bundle
-// alone, and the client certificate when it has one
+// tlsConfig builds a TLS configuration using profile trust roots, optional CA bundle override, and optional client certificate.
 func tlsConfig(env httpx.Env, server string, verify, cert, key any, passphrase string) (*tls.Config, error) {
 	config := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: httpx.Roots(env)}
-	// A toggle written as text, as a setting of text keeps it, is the toggle
+	// Accept string booleans from text configuration values.
 	if text, ok := verify.(string); ok {
 		switch strings.ToLower(strings.TrimSpace(text)) {
 		case "", "true", "on", "yes", "1":
@@ -43,16 +42,16 @@ func tlsConfig(env httpx.Env, server string, verify, cert, key any, passphrase s
 		path := fsx.ExpandHome(strings.TrimSpace(v))
 		bundle, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("The CA certificate file %s that ssl_verify names for the MCP server %s cannot be read: %w", path, server, err)
+			return nil, fmt.Errorf("cannot read ssl_verify CA certificate file %s for MCP server %s: %w", path, server, err)
 		}
-		// The bundle alone is trusted, the system's authorities and the profile's left out
+		// Trust only the specified CA bundle, excluding system and profile roots.
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(bundle) {
-			return nil, fmt.Errorf("The ssl_verify file %s for the MCP server %s has no certificates.", path, server)
+			return nil, fmt.Errorf("ssl_verify file %s for MCP server %s contains no certificates", path, server)
 		}
 		config.RootCAs = pool
 	default:
-		return nil, fmt.Errorf("ssl_verify for the MCP server %s must be true, false or a CA certificate file path.", server)
+		return nil, fmt.Errorf("ssl_verify for MCP server %s must be true, false, or a CA certificate file path", server)
 	}
 	certificate, err := clientCertificate(server, cert, key, passphrase)
 	if err != nil {
@@ -64,8 +63,7 @@ func tlsConfig(env httpx.Env, server string, verify, cert, key any, passphrase s
 	return config, nil
 }
 
-// Client certificate of client_cert and client_key: one PEM path holding both, a path for each, or a list of the two paths. The key
-// decrypted with the passphrase when one protects it. The passphrase is a setting of its own, a secret, and never an item of the list
+// clientCertificate loads a client TLS certificate from a combined PEM file, separate cert/key files, or a 2-element list, decrypting protected keys with passphrase.
 func clientCertificate(server string, rawCert, rawKey any, passphrase string) (*tls.Certificate, error) {
 	if rawCert == nil && rawKey == nil {
 		return nil, nil
@@ -73,11 +71,11 @@ func clientCertificate(server string, rawCert, rawKey any, passphrase string) (*
 	file := func(v any, label string) (string, error) {
 		text, ok := v.(string)
 		if !ok || strings.TrimSpace(text) == "" {
-			return "", fmt.Errorf("%s for the MCP server %s must be a file path.", label, server)
+			return "", fmt.Errorf("%s for MCP server %s must be a file path", label, server)
 		}
 		path := fsx.ExpandHome(strings.TrimSpace(text))
 		if !fsx.IsFile(path) {
-			return "", fmt.Errorf("%s of the MCP server %s names %s, which was not found: %w", label, server, path, os.ErrNotExist)
+			return "", fmt.Errorf("%s for MCP server %s references missing file %s: %w", label, server, path, os.ErrNotExist)
 		}
 		return path, nil
 	}
@@ -96,12 +94,11 @@ func clientCertificate(server string, rawCert, rawKey any, passphrase string) (*
 		return keyPair(certPath, keyPath, passphrase)
 	}
 	if rawKey != nil {
-		return nil, fmt.Errorf("Give the MCP server %s either client_cert as a list of the certificate and the key, or client_cert and client_key, not both.", server)
+		return nil, fmt.Errorf("MCP server %s cannot specify both a client_cert list and client_key", server)
 	}
 	if len(list) != 2 {
 		return nil,
-			fmt.Errorf("client_cert for the MCP server %s must list 2 items, the certificate and the key, not %d. The key's passphrase is "+
-				"kept under Passphrase, as client_key_passphrase.", server, len(list))
+			fmt.Errorf("client_cert list for MCP server %s must contain 2 items (certificate and key), got %d; set the key passphrase via client_key_passphrase", server, len(list))
 	}
 	certPath, err := file(list[0], "client_cert[0]")
 	if err != nil {
@@ -114,7 +111,7 @@ func clientCertificate(server string, rawCert, rawKey any, passphrase string) (*
 	return keyPair(certPath, keyPath, passphrase)
 }
 
-// Certificate and key of PEM files, the key decrypted with the passphrase when it is protected
+// keyPair loads a TLS certificate and decrypts its private key if protected.
 func keyPair(certPath, keyPath, password string) (*tls.Certificate, error) {
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
@@ -137,7 +134,7 @@ func keyPair(certPath, keyPath, password string) (*tls.Certificate, error) {
 	return &cert, nil
 }
 
-// Plain DER of the first private key block and the PEM type it has decrypted
+// privateKey extracts and decrypts the first private key block as DER bytes and PEM type.
 func privateKey(data []byte, password string) ([]byte, string, error) {
 	for rest := data; ; {
 		var block *pem.Block
@@ -150,7 +147,7 @@ func privateKey(data []byte, password string) ([]byte, string, error) {
 			return der, "PRIVATE KEY", err
 		case strings.HasSuffix(block.Type, "PRIVATE KEY"):
 			if block.Headers["Proc-Type"] == "4,ENCRYPTED" {
-				der, err := x509.DecryptPEMBlock(block, []byte(password)) //nolint:staticcheck // legacy encrypted PEM keys are still in use
+				der, err := x509.DecryptPEMBlock(block, []byte(password)) //nolint:staticcheck // support RFC 1423 encrypted PEM private keys
 				return der, block.Type, err
 			}
 			return block.Bytes, block.Type, nil
@@ -177,7 +174,7 @@ type algorithm struct {
 	Parameters asn1.RawValue `asn1:"optional"`
 }
 
-// EncryptedPrivateKeyInfo protected with PBES2 and PBKDF2, decrypted
+// decryptPKCS8 decrypts a PBES2/PBKDF2 EncryptedPrivateKeyInfo DER payload.
 func decryptPKCS8(der, password []byte) ([]byte, error) {
 	var outer struct {
 		Algo asn1.RawValue
@@ -244,7 +241,7 @@ func decryptPKCS8(der, password []byte) ([]byte, error) {
 	return plain[:len(plain)-pad], nil
 }
 
-// Hash of an HMAC identifier, SHA-1 when none is named
+// hmacHash maps an HMAC OID to its hash constructor, defaulting to SHA-1.
 func hmacHash(oid asn1.ObjectIdentifier) func() hash.Hash {
 	switch {
 	case len(oid) == 0, oid.Equal(oidHMACSHA1):

@@ -18,32 +18,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How long a change waits for another icebath to let go of the lock of the projects
+// lockWait bounds how long mutations wait for the projects file lock.
 const lockWait = 10 * time.Second
 
-// What tells whether projects.json was written since it was last read: its version then, kept only from a read of a settled file, as one
-// changed a moment ago may change again without its version moving
+// stamp tracks the settled file version from the last Snapshot read.
 type stamp struct {
 	version string
 }
 
-// Whether the version is that of the file as it was read and the file is settled
+// same reports whether the cached file version still matches a settled file.
 func (s stamp) same(version string, settled bool) bool {
 	return settled && s.version != "" && s.version == version
 }
 
-// The file as it is written: the projects in the order they were made
+// file is the JSON schema for projects.json.
 type file struct {
 	Projects []Project `json:"projects"`
 }
 
-// Path of projects.json, in the folder every profile shares
+// path returns the shared projects.json path.
 func (p *Projects) path() string {
 	return filepath.Join(p.config.Dir(), "projects.json")
 }
 
-// Takes the lock of the projects, waiting for another icebath that holds it: an error the user reads when it held it too long or the lock
-// can't be taken
+// lock acquires the projects file lock.
 func (p *Projects) lock(ctx context.Context) (func(), error) {
 	path := filepath.Join(p.config.Dir(), ".projects.lock")
 	release, err := fsx.Lock(ctx, path, lockWait)
@@ -51,16 +49,15 @@ func (p *Projects) lock(ctx context.Context) (func(), error) {
 	case err == nil:
 		return release, nil
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		return nil, errors.New("Another icebath is changing the projects, so this change was not made. Try it again.")
+		return nil, errors.New("Another icebath process is updating projects, so this change was skipped. Try again.")
 	case ctx.Err() != nil:
 		return nil, err
 	}
-	return nil, fmt.Errorf("The projects lock %s can't be acquired: %s. Check that you can write in %s, then try again.", path,
+	return nil, fmt.Errorf("Cannot acquire projects lock %s: %s. Verify write access in %s and try again.", path,
 		reason(err), filepath.Dir(path))
 }
 
-// Runs the step under the lock of the projects, so no other window or icebath archives or deletes a project between what the step reads of
-// it and what it does
+// holding runs step while holding the projects file lock.
 func (p *Projects) holding(ctx context.Context, step func() error) error {
 	release, err := p.lock(ctx)
 	if err != nil {
@@ -70,15 +67,14 @@ func (p *Projects) holding(ctx context.Context, step func() error) error {
 	return step()
 }
 
-// The projects as projects.json held them at one read, oldest first, shared by every read of it and never changed in place, with the place
-// of each among them by its id
+// Snapshot stores an immutable copy of projects.json with an index by folded project ID.
 type Snapshot struct {
 	projects []Project
-	// Place of the project of each id, folded as strings.EqualFold folds it, the first of a fold winning
+	// ids maps folded IDs (matching strings.EqualFold) to slice indices.
 	ids map[string]int
 }
 
-// Snapshot of the projects, each id placed by its fold
+// snapshot builds a Snapshot and ID index for projects.
 func snapshot(projects []Project) Snapshot {
 	ids := make(map[string]int, len(projects))
 	for i, project := range projects {
@@ -89,7 +85,7 @@ func snapshot(projects []Project) Snapshot {
 	return Snapshot{projects: projects, ids: ids}
 }
 
-// Text with each letter the least of those strings.EqualFold takes for it, so two texts fold the same exactly when EqualFold matches them
+// fold maps each rune to its minimum simple-fold rune so keys match strings.EqualFold.
 func fold(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -103,7 +99,7 @@ func fold(text string) string {
 	return b.String()
 }
 
-// Project of the id, archived ones too, found by its id alone in any case as Get finds it, a copy of its own. false for none
+// ByID looks up a cloned project by ID (including archived projects) case-insensitively.
 func (s Snapshot) ByID(id string) (Project, bool) {
 	if id = strings.TrimSpace(id); id == "" {
 		return Project{}, false
@@ -115,7 +111,7 @@ func (s Snapshot) ByID(id string) (Project, bool) {
 	return clone(s.projects[at]), true
 }
 
-// Every project, oldest first, the archived ones too when asked, each a copy of its own
+// List returns cloned projects in creation order, optionally including archived projects.
 func (s Snapshot) List(archived bool) []Project {
 	if archived {
 		return copied(s.projects)
@@ -129,8 +125,7 @@ func (s Snapshot) List(archived bool) []Project {
 	return kept
 }
 
-// Projects as the file holds them now, none when there is no file or it holds nothing, read again only once the file changed: a caller that
-// only reads looks projects up in it with no copy of them all
+// Snapshot returns the current projects snapshot, reloading only when projects.json changes.
 func (p *Projects) Snapshot() (Snapshot, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -153,7 +148,7 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, unreadable(path, reason(err))
 	}
-	// Taken before the file was read, so a change while it was read moves it. Kept only while the file is settled
+	// Cache version only when settled before read so concurrent writes invalidate it.
 	p.kept, p.stamp = snapshot(projects), stamp{}
 	if settled {
 		p.stamp = stamp{version: version}
@@ -161,8 +156,7 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	return p.kept, nil
 }
 
-// Filed reports whether the id names a project this computer keeps and has not archived, the only project an imported session stays filed
-// under. A projects file that can't be read names none
+// Filed reports whether id belongs to an existing, unarchived project.
 func (p *Projects) Filed(id string) bool {
 	snapshot, err := p.Snapshot()
 	if err != nil {
@@ -172,8 +166,7 @@ func (p *Projects) Filed(id string) bool {
 	return ok && !project.Archived
 }
 
-// Projects as the file holds them, oldest first, none when there is no file or it holds nothing: read again only once the file changed, and
-// handed out as a copy no caller changes the kept ones through
+// load returns a mutable clone of all projects from the current snapshot.
 func (p *Projects) load() ([]Project, error) {
 	kept, err := p.Snapshot()
 	if err != nil {
@@ -182,7 +175,7 @@ func (p *Projects) load() ([]Project, error) {
 	return copied(kept.projects), nil
 }
 
-// Projects the file at the path holds
+// read parses and validates projects.json at path.
 func read(path string) ([]Project, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -200,46 +193,43 @@ func read(path string) ([]Project, error) {
 	return held.Projects, nil
 }
 
-// check returns the reason that projects written into the file by hand can't be saved unchanged, or nil when they can. Each project
-// needs a unique id and slug, a name, and folders with absolute paths that no other project has. A name, mark, label or purpose can't
-// contain a control character, such as an escape that a terminal acts on, because typed text can't contain control characters either.
-// check also cleans the paths
+// check validates hand-edited projects and cleans their folder paths.
 func check(projects []Project) error {
 	ids, slugs, owners := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for i := range projects {
 		project := &projects[i]
 		switch {
 		case project.ID == "":
-			return errors.New("a project has no id")
+			return errors.New("a project is missing an ID")
 		case ids[strings.ToLower(project.ID)]:
-			return fmt.Errorf("two projects have the id %s", project.ID)
+			return fmt.Errorf("duplicate project ID %s", project.ID)
 		case !slugPattern.MatchString(project.Slug) || reserved(project.Slug) != nil:
-			return fmt.Errorf("the project %s has the slug %s, which a project can't have", project.ID, strconv.Quote(project.Slug))
+			return fmt.Errorf("project %s has invalid slug %s", project.ID, strconv.Quote(project.Slug))
 		case slugs[project.Slug]:
-			return fmt.Errorf("two projects have the slug %s", project.Slug)
+			return fmt.Errorf("duplicate project slug %s", project.Slug)
 		case strings.TrimSpace(project.Name) == "":
-			return fmt.Errorf("the project %s has no name", project.Slug)
+			return fmt.Errorf("project %s is missing a name", project.Slug)
 		case controls(project.Name, false) || controls(project.Icon, false) || controls(project.Description, true):
-			return fmt.Errorf("the project %s has a control character in its name, mark or purpose", project.Slug)
+			return fmt.Errorf("project %s contains a control character in its name, icon, or description", project.Slug)
 		case len(project.Folders) == 0:
-			return fmt.Errorf("the project %s has no folder", project.Slug)
+			return fmt.Errorf("project %s must include at least one folder", project.Slug)
 		}
 		ids[strings.ToLower(project.ID)], slugs[project.Slug] = true, true
 		for j := range project.Folders {
 			folder := &project.Folders[j]
 			switch {
 			case !filepath.IsAbs(folder.Path):
-				return fmt.Errorf("the folder %s in the project %s is not an absolute path", strconv.Quote(folder.Path), project.Slug)
+				return fmt.Errorf("folder %s in project %s is not an absolute path", strconv.Quote(folder.Path), project.Slug)
 			case controls(folder.Label, false):
-				return fmt.Errorf("the folder %s in the project %s has a control character in its label", strconv.Quote(folder.Path),
+				return fmt.Errorf("folder %s in project %s contains a control character in its label", strconv.Quote(folder.Path),
 					project.Slug)
 			}
 			folder.Path = filepath.Clean(folder.Path)
 			switch owner, held := owners[key(folder.Path)]; {
 			case held && owner == project.Slug:
-				return fmt.Errorf("the project %s has the folder %s twice", project.Slug, folder.Path)
+				return fmt.Errorf("project %s lists folder %s more than once", project.Slug, folder.Path)
 			case held:
-				return fmt.Errorf("the folder %s belongs to both %s and %s", folder.Path, owner, project.Slug)
+				return fmt.Errorf("folder %s belongs to both %s and %s", folder.Path, owner, project.Slug)
 			}
 			owners[key(folder.Path)] = project.Slug
 		}
@@ -247,12 +237,12 @@ func check(projects []Project) error {
 	return nil
 }
 
-// Refusal of a projects file that can't be read, or holds what no projects can be
+// unreadable wraps a projects.json read or validation error.
 func unreadable(path string, err error) error {
-	return fmt.Errorf("The projects file %s can't be read: %s. Fix or move it to keep projects again.", path, err)
+	return fmt.Errorf("Cannot read projects file %s: %s. Fix or remove it to manage projects again.", path, err)
 }
 
-// What failed on the file system, without the step and the path the text around it names
+// reason strips PathError wrappers so errors report the underlying cause.
 func reason(err error) error {
 	if failure, ok := errors.AsType[*fs.PathError](err); ok {
 		return failure.Err
@@ -260,7 +250,7 @@ func reason(err error) error {
 	return err
 }
 
-// Copy of the projects, each with a list of folders of its own
+// copied returns a deep clone of projects.
 func copied(projects []Project) []Project {
 	projects = slices.Clone(projects)
 	for i := range projects {
@@ -269,13 +259,13 @@ func copied(projects []Project) []Project {
 	return projects
 }
 
-// Copy of the project with a list of folders of its own
+// clone returns a copy of project with a cloned Folders slice.
 func clone(project Project) Project {
 	project.Folders = slices.Clone(project.Folders)
 	return project
 }
 
-// Writes the projects whole, so the next read takes them from the file
+// save atomically writes projects.json and invalidates the snapshot cache.
 func (p *Projects) save(projects []Project) error {
 	if projects == nil {
 		projects = []Project{}
@@ -286,7 +276,7 @@ func (p *Projects) save(projects []Project) error {
 	}
 	path := p.path()
 	if err := fsx.Replace(path, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("The projects file %s can't be written: %s. Check that you may write in %s, then try again.", path, reason(err),
+		return fmt.Errorf("Cannot write projects file %s: %s. Verify write access in %s and try again.", path, reason(err),
 			filepath.Dir(path))
 	}
 	p.mu.Lock()
@@ -295,8 +285,7 @@ func (p *Projects) save(projects []Project) error {
 	return nil
 }
 
-// change changes the projects while it holds the file's lock. It reads them again first, because another icebath may have written them,
-// and saves the result when change returns nil. Every check that depends on the other projects runs inside change
+// change reloads, transforms, and atomically writes projects while holding the file lock.
 func (p *Projects) change(ctx context.Context, change func(projects []Project) ([]Project, error)) ([]Project, error) {
 	release, err := p.lock(ctx)
 	if err != nil {

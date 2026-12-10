@@ -9,12 +9,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Sentence telling a person where to install an extra, naming it as they know it
+// InstallHint returns a user-facing instruction for installing extra in /programs.
 func (h *Packages) InstallHint(extra string) string {
 	return "Install " + h.ExtraTitle(extra) + " in /programs."
 }
 
-// What a user calls an extra, its name for one no feature declares
+// ExtraTitle returns the display title for extra name, or name if unknown.
 func (h *Packages) ExtraTitle(name string) string {
 	if e, ok := h.extra(name); ok {
 		return e.Title
@@ -22,9 +22,7 @@ func (h *Packages) ExtraTitle(name string) string {
 	return name
 }
 
-// Interpreter of a Python set a feature of the profile runs its code in: the one installed, otherwise installed now when the profile lets
-// features download what they need. The profile's use of it recorded, so it stays on this computer while the profile uses it. The refusal
-// says where to install it
+// UseExtra returns the interpreter path for Python extra name, provisioning it on demand if allowed, and records profile usage.
 func (h *Packages) UseExtra(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	e, ok := h.extra(name)
 	if !ok {
@@ -32,7 +30,7 @@ func (h *Packages) UseExtra(ctx context.Context, cfg *config.Config, name string
 	}
 	target := CurrentTarget()
 	if reason := e.Unsupported[target]; reason != "" {
-		return "", Failure(e.Title, "It can't be installed on this computer: "+reason, "none")
+		return "", Failure(e.Title, "Unsupported on this system: "+reason, "none")
 	}
 	standing, err := h.extraStanding(e, target)
 	if err != nil {
@@ -43,9 +41,9 @@ func (h *Packages) UseExtra(ctx context.Context, cfg *config.Config, name string
 		return python, nil
 	}
 	if !h.LazyAllowed(cfg) {
-		return "", refuseLazy(ctx, e.Title, "its Python packages installed", true)
+		return "", refuseLazy(ctx, e.Title, "its Python packages", true)
 	}
-	if err := agreeTo(ctx, e.Title, e.Name, e.Title+": its Python packages"); err != nil {
+	if err := agreeTo(ctx, e.Title, e.Name, e.Title+": Python packages"); err != nil {
 		return "", err
 	}
 	python, err := h.ProvisionExtra(ctx, cfg, e.Name, nil)
@@ -56,7 +54,7 @@ func (h *Packages) UseExtra(ctx context.Context, cfg *config.Config, name string
 	return python, nil
 }
 
-// Why an extra can't be installed on this machine, empty when it can. false for an extra no feature declares
+// ExtraUnsupported returns the incompatibility reason for extra name on the current target, or false if unknown.
 func (h *Packages) ExtraUnsupported(name string) (string, bool) {
 	e, ok := h.extra(name)
 	if !ok {
@@ -65,8 +63,7 @@ func (h *Packages) ExtraUnsupported(name string) (string, bool) {
 	return e.Unsupported[CurrentTarget()], true
 }
 
-// Folder of a Python package installed in a provisioned extra's environment, such as the one a native library ships in. false when the
-// extra is not provisioned or holds no such package
+// ExtraModule returns the site-packages directory for module inside a provisioned extra, or false if missing.
 func (h *Packages) ExtraModule(extra, module string) (string, bool) {
 	python, ok := h.ExtraPython(extra)
 	if !ok {

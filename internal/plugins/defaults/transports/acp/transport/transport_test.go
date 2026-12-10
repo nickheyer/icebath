@@ -21,7 +21,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A kind of provider of the test's own that runs a program: sh stands in for the program, as it is on every computer the tests run on
+// kinds provides a test ACP provider spec backed by sh.
 type kinds struct{}
 
 func (kinds) Specs() []provider.Spec {
@@ -31,19 +31,19 @@ func (kinds) Specs() []provider.Spec {
 		AccountCard: map[string]string{"cli_command": "robot login", "install": "npm install -g robot"}}}
 }
 
-// A program of the test's own, which speaks the protocol from the agent's side over the streams a started program would have
+// program implements a mock ACP agent over stdio pipes.
 type program struct {
 	t    *testing.T
 	conn *acp.Conn
 	mu   sync.Mutex
-	// What it was started with and asked
+	// Recorded launches and RPC requests.
 	launched []launch
 	hello    []acp.InitializeRequest
 	made     []acp.SessionRequest
 	prompts  []string
 	picked   []string
 	stopped  []string
-	// The session it makes, the failures it answers methods with, and what it does for a prompt
+	// Configured session state and responses.
 	state   acp.SessionState
 	refuse  map[string]error
 	answer  func(p *program, session string) (acp.PromptResponse, error)
@@ -111,7 +111,7 @@ func (p *program) Notification(_ context.Context, method string, _ json.RawMessa
 	p.mu.Unlock()
 }
 
-// Writes a piece of the reply, or of what it thinks
+// says emits a streamed agent message or thought notification.
 func (p *program) says(session, text string, thinking bool) {
 	chunk := &acp.MessageChunk{Content: acp.TextBlock(text)}
 	update := acp.SessionUpdate{AgentMessage: chunk}
@@ -119,11 +119,11 @@ func (p *program) says(session, text string, thinking bool) {
 		update = acp.SessionUpdate{AgentThought: chunk}
 	}
 	if err := p.conn.Notify(acp.MethodSessionUpdate, acp.SessionNotification{SessionID: session, Update: update}); err != nil {
-		p.t.Errorf("the program could not write: %v", err)
+		p.t.Errorf("failed to send notification: %v", err)
 	}
 }
 
-// The start of the program in place of a real one: the streams are pipes, and the program answers on them
+// start launches the mock ACP agent over in-memory pipes.
 func (p *program) start(ctx context.Context, l launch) (*process, error) {
 	p.mu.Lock()
 	p.launched = append(p.launched, l)
@@ -142,7 +142,7 @@ func (p *program) start(ctx context.Context, l launch) (*process, error) {
 		})
 	}
 	if dies != "" {
-		// A program that ends at once, having said why
+		// Simulate immediate exit with stderr output.
 		started.tail, started.code = []string{dies}, 3
 		go func() {
 			io.Copy(io.Discard, inR)
@@ -157,7 +157,7 @@ func (p *program) start(ctx context.Context, l launch) (*process, error) {
 	return started, nil
 }
 
-// A transport over a profile that has the test's kind of provider, with the test's program in place of a real one
+// wired sets up a test ACP registrant, client, config, mock agent, and home directory.
 func wired(t *testing.T) (*registrant, *client, *config.Config, *program, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -223,47 +223,46 @@ func TestAProgramAnswersARequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The reply is the text the program wrote without the call in it, the call as one the agent runs, and what the program thought
+	// Verify parsed text, reasoning, and tool call.
 	message := response.Message
 	if message.GetText() != "The disk is nearly full." || message.GetReasoning() != "Let me see." || response.FinishReason != "tool_calls" ||
 		len(message.GetToolCalls()) != 1 || message.GetToolCalls()[0].GetId() != "c1" || message.GetToolCalls()[0].GetName() != "terminal" ||
 		message.GetToolCalls()[0].GetArguments() != `{"command":"df"}` {
-		t.Errorf("the reply is %+v, ended as %q", message, response.FinishReason)
+		t.Errorf("unexpected reply %+v, finish=%q", message, response.FinishReason)
 	}
 	if used := response.Usage; used == nil || used.Input != 26 || used.CacheRead != 4 || used.Output != 9 {
-		t.Errorf("the reply used %+v", response.Usage)
+		t.Errorf("unexpected usage %+v", response.Usage)
 	}
-	// What was told on as it came holds nothing of the call
+	// Streamed output must omit the <tool_call> tag.
 	if told := strings.Join(heard, " | "); told != "reasoning_delta Let me see. | text_delta The disk is  | text_delta nearly full. " {
-		t.Errorf("the reply was told on as %q", told)
+		t.Errorf("unexpected streamed events: %q", told)
 	}
-	// The program ran in the home folder with the variables of the profile, was told who asks, and was set to the model asked for
+	// Verify working directory, env, handshake, and model selection.
 	if len(fake.launched) != 1 || !strings.HasSuffix(fake.launched[0].command, "/sh") || strings.Join(fake.launched[0].args, " ") != "--stdio" ||
 		fake.launched[0].dir != home || fake.launched[0].env["HOME"] != home {
-		t.Errorf("the program was started as %+v", fake.launched)
+		t.Errorf("unexpected launches: %+v", fake.launched)
 	}
 	if len(fake.hello) != 1 || fake.hello[0].ProtocolVersion != acp.ProtocolVersion || fake.hello[0].ClientInfo.Name != "icebath" ||
 		!fake.hello[0].ClientCapabilities.FS.ReadTextFile || len(fake.made) != 1 || fake.made[0].Cwd != home || fake.made[0].MCPServers == nil {
-		t.Errorf("the program was greeted with %+v and asked for a session with %+v", fake.hello, fake.made)
+		t.Errorf("unexpected handshake %+v or session %+v", fake.hello, fake.made)
 	}
 	if strings.Join(fake.picked, ",") != "model large" {
-		t.Errorf("the program was set to %q", fake.picked)
+		t.Errorf("unexpected model selection: %q", fake.picked)
 	}
-	// The one prompt carries how to answer, the tools on offer, and everything said so far, calls and their results among it
+	// Verify prompt structure: preamble, tools, transcript, and trailing instruction.
 	asked := fake.prompts[0]
 	for _, part := range []string{"You are being used as the active ACP agent backend for icebath.", "Available tools (OpenAI function schema).",
 		`[{"description":"Run a command","name":"terminal","parameters":{"type":"object"}}]`, "Conversation transcript:\n\nSystem:\nBe brief.\n\nUser:\nHow full is the disk?",
 		`Assistant:` + "\n" + `<tool_call>{"function":{"arguments":"{\"command\":\"ls\"}","name":"terminal"},"id":"c0","type":"function"}</tool_call>`,
 		"Tool (result of terminal, call c0):\nbin etc", "Continue the conversation from the latest user request."} {
 		if !strings.Contains(asked, part) {
-			t.Errorf("the prompt holds no %q:\n%s", part, asked)
+			t.Errorf("prompt missing %q:\n%s", part, asked)
 		}
 	}
 	if !strings.HasSuffix(asked, "Continue the conversation from the latest user request.") {
-		t.Errorf("the prompt ends otherwise:\n%s", asked)
+		t.Errorf("unexpected prompt suffix:\n%s", asked)
 	}
-	// A reply with no call is told on whole, a model the program does not offer leaves it at its own, and the program's own name asks
-	// for no model at all
+	// Replies without tool calls flush buffered prefixes; unoffered models emit a status warning; placeholder model skips selection.
 	fake.answer = func(p *program, session string) (acp.PromptResponse, error) {
 		p.says(session, "It is <tool", false)
 		return acp.PromptResponse{StopReason: acp.StopMaxTokens}, nil
@@ -278,16 +277,16 @@ func TestAProgramAnswersARequest(t *testing.T) {
 			return nil
 		})
 	if err != nil || response.Message.GetText() != "It is <tool" || response.FinishReason != "length" || response.Usage != nil || len(fake.picked) != 0 {
-		t.Errorf("the reply cut short is %+v, %v, after picking %q", response, err, fake.picked)
+		t.Errorf("unexpected truncated reply %+v, err=%v, picked=%q", response, err, fake.picked)
 	}
-	if told := strings.Join(heard, " | "); !strings.Contains(told, "status Robot could not be set to the model closed") ||
-		!strings.Contains(told, "it offers small and large") || !strings.HasSuffix(told, "text_delta It is  | text_delta <tool") {
-		t.Errorf("the reply cut short was told on as %q", told)
+	if told := strings.Join(heard, " | "); !strings.Contains(told, "status Robot could not switch to model closed") ||
+		!strings.Contains(told, "available models: small and large") || !strings.HasSuffix(told, "text_delta It is  | text_delta <tool") {
+		t.Errorf("unexpected truncated stream events: %q", told)
 	}
 	c.route.Model = "robot"
 	if _, err := c.Stream(context.Background(), &provider.Request{Config: cfg, Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Hi"}}}, nil); err != nil ||
 		len(fake.picked) != 0 {
-		t.Errorf("a request for the program's own model gave %v, picking %q", err, fake.picked)
+		t.Errorf("placeholder model request gave err=%v, picked=%q", err, fake.picked)
 	}
 }
 
@@ -302,33 +301,32 @@ func TestAProgramIsSetToAModelByAnOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Join(fake.picked, ",") != "option picker=large" {
-		t.Errorf("the program was set to %q", fake.picked)
+		t.Errorf("unexpected model selection: %q", fake.picked)
 	}
-	// The program offers the option's values as models, minus disabled values, read from a session without file access: each a chat model
-	// in the program's order, the option's value the default
+	// List returns enabled models from the model config option without exposing file capabilities.
 	offered, ok := r.List(context.Background(), &models.Env{Config: cfg, Route: c.route})
 	var ids []string
 	for _, row := range offered {
 		ids = append(ids, row.ID)
 		if row.Kind != "chat" || row.Default != (row.ID == "small") || row.Rank != len(ids) {
-			t.Errorf("the program lists %+v", row)
+			t.Errorf("unexpected listed model: %+v", row)
 		}
 	}
 	slices.Sort(ids)
 	if !ok || strings.Join(ids, ",") != "large,small" {
-		t.Errorf("the program offers %q, %v", ids, ok)
+		t.Errorf("unexpected model list: %q, ok=%v", ids, ok)
 	}
 	if last := fake.hello[len(fake.hello)-1]; last.ClientCapabilities.FS.ReadTextFile || last.ClientCapabilities.FS.WriteTextFile {
-		t.Errorf("a session that lists models was offered files: %+v", last.ClientCapabilities.FS)
+		t.Errorf("model listing exposed file capabilities: %+v", last.ClientCapabilities.FS)
 	}
-	// A route of another kind is none this transport lists the models of, and a program that offers none lists none
+	// Non-ACP routes and agents without models return no model list.
 	if _, ok := r.List(context.Background(), &models.Env{Config: cfg, Route: provider.Route{Provider: c.route.Provider,
 		Mode: provider.ModeChatCompletions}}); ok {
-		t.Error("the models of a route of another kind were listed")
+		t.Error("listed models for non-ACP route")
 	}
 	fake.state = acp.SessionState{SessionID: "s-2"}
 	if offered, ok := r.List(context.Background(), &models.Env{Config: cfg, Route: c.route}); ok || len(offered) != 0 {
-		t.Errorf("a program that offers no models lists %v", offered)
+		t.Errorf("expected no models, got %v", offered)
 	}
 }
 
@@ -372,22 +370,22 @@ func TestWhatAProgramAsksOfIcebath(t *testing.T) {
 	}
 	response, err := c.Stream(context.Background(), &provider.Request{Config: cfg, Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Go"}}}, nil)
 	if err != nil || response.Message.GetText() != "Done." || response.FinishReason != "stop" {
-		t.Fatalf("the reply is %+v, %v", response, err)
+		t.Fatalf("unexpected reply %+v, err=%v", response, err)
 	}
 	want := []string{"fs/read_text_file: ok", "one\ntwo\nthree\nfour\n", "fs/read_text_file: ok", "two\nthree\n", "fs/read_text_file: ok", "",
-		"fs/read_text_file: Invalid params: The path " + outside + " is outside the folder of the session, " + home + ".",
-		"fs/read_text_file: Invalid params: The path " + outside + " is outside the folder of the session, " + home + ".",
-		"fs/read_text_file: Invalid params: The path of a file must be a full path.", "fs/write_text_file: ok",
-		"fs/write_text_file: Invalid params: The path " + filepath.Join(filepath.Dir(home), "escaped.txt") + " is outside the folder of the session, " + home + ".",
+		"fs/read_text_file: Invalid params: Path " + outside + " is outside the session directory " + home + ".",
+		"fs/read_text_file: Invalid params: Path " + outside + " is outside the session directory " + home + ".",
+		"fs/read_text_file: Invalid params: File path must be absolute.", "fs/write_text_file: ok",
+		"fs/write_text_file: Invalid params: Path " + filepath.Join(filepath.Dir(home), "escaped.txt") + " is outside the session directory " + home + ".",
 		"session/request_permission: ok", "permission cancelled: yes", "terminal/create: Method not found"}
 	if strings.Join(got, " | ") != strings.Join(want, " | ") {
-		t.Errorf("the program was answered\n%q\nwant\n%q", got, want)
+		t.Errorf("unexpected ACP responses\n%q\nwant\n%q", got, want)
 	}
 	if written, err := os.ReadFile(filepath.Join(home, "made", "out.txt")); err != nil || string(written) != "written" {
-		t.Errorf("the file the program wrote holds %q, %v", written, err)
+		t.Errorf("unexpected written file content %q, err=%v", written, err)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(home), "escaped.txt")); err == nil {
-		t.Error("the program wrote outside the folder of the session")
+		t.Error("agent wrote outside the session directory")
 	}
 }
 
@@ -398,34 +396,34 @@ func TestAProgramThatDoesNotAnswer(t *testing.T) {
 		t.Helper()
 		failed, ok := errors.AsType[*provider.APIError](err)
 		if !ok {
-			t.Fatalf("the request failed with %v, which says nothing of the provider", err)
+			t.Fatalf("expected *provider.APIError, got %v", err)
 		}
 		return failed
 	}
-	// A program that is not signed in says so, and the user is told how to sign in
+	// Unauthenticated agents surface ErrAuth with login instructions.
 	fake.refuse[acp.MethodSessionNew] = acp.AuthRequired("no token")
 	_, err := c.Stream(context.Background(), request, nil)
-	if failed := failure(err); failed.Kind != provider.ErrAuth || failed.Error() != "Robot is not signed in. Run robot login in a terminal to sign in, then send the message again." {
-		t.Errorf("a program that is not signed in gave %q of kind %s", failed.Error(), failed.Kind)
+	if failed := failure(err); failed.Kind != provider.ErrAuth || failed.Error() != "Robot is not signed in. Run robot login in a terminal to sign in, then resend your message." {
+		t.Errorf("unexpected auth error %q (kind=%s)", failed.Error(), failed.Kind)
 	}
 	fake.refuse = map[string]error{acp.MethodSessionPrompt: acp.InternalError("the model is down")}
 	_, err = c.Stream(context.Background(), request, nil)
-	if failed := failure(err); failed.Kind != provider.ErrServer || failed.Error() != "Robot refused session/prompt: Internal error: the model is down." {
-		t.Errorf("a program that refuses the prompt gave %q", failed.Error())
+	if failed := failure(err); failed.Kind != provider.ErrServer || failed.Error() != "Robot rejected session/prompt: Internal error: the model is down." {
+		t.Errorf("unexpected prompt rejection %q", failed.Error())
 	}
-	// One that ends before it answers is told with what it wrote last, and the retired GitHub extension is named for what it is
+	// Early exits include stderr output and flag the retired gh-copilot extension.
 	fake.refuse = map[string]error{}
 	fake.dies = "fatal: no such subcommand"
 	_, err = c.Stream(context.Background(), request, nil)
-	if failed := failure(err); !strings.HasPrefix(failed.Error(), "Robot ended before it answered initialize. The program said: fatal: no such subcommand") {
-		t.Errorf("a program that ended early gave %q", failed.Error())
+	if failed := failure(err); !strings.HasPrefix(failed.Error(), "Robot exited before answering initialize. Output: fatal: no such subcommand") {
+		t.Errorf("unexpected early-exit error %q", failed.Error())
 	}
 	fake.dies = "The gh-copilot extension has been deprecated"
 	_, err = c.Stream(context.Background(), request, nil)
 	if failed := failure(err); !strings.Contains(failed.Error(), "npm install -g @github/copilot") || failed.Kind != provider.ErrInvalidRequest {
-		t.Errorf("the retired extension gave %q", failed.Error())
+		t.Errorf("unexpected retired-extension error %q", failed.Error())
 	}
-	// A request given up tells the program to stop, and one the program takes too long for says so
+	// Canceled requests notify session/cancel; timed-out requests report ErrNetwork.
 	fake.dies = ""
 	going := make(chan struct{})
 	fake.answer = func(p *program, session string) (acp.PromptResponse, error) {
@@ -439,7 +437,7 @@ func TestAProgramThatDoesNotAnswer(t *testing.T) {
 		cancel()
 	}()
 	if _, err := c.Stream(ctx, request, nil); !errors.Is(err, context.Canceled) {
-		t.Errorf("a request given up gave %v", err)
+		t.Errorf("expected context.Canceled, got %v", err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		fake.mu.Lock()
@@ -449,7 +447,7 @@ func TestAProgramThatDoesNotAnswer(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the program was told %q, never to stop", told)
+			t.Fatalf("expected %s notification, got %q", acp.MethodSessionCancel, told)
 		}
 	}
 	fake.answer = func(p *program, session string) (acp.PromptResponse, error) {
@@ -459,46 +457,45 @@ func TestAProgramThatDoesNotAnswer(t *testing.T) {
 	late := *request
 	late.Deadline = time.Now().Add(100 * time.Millisecond)
 	_, err = c.Stream(context.Background(), &late, nil)
-	if failed := failure(err); failed.Kind != provider.ErrNetwork || failed.Error() != "Robot did not answer session/prompt in time." {
-		t.Errorf("a program that takes too long gave %q", failed.Error())
+	if failed := failure(err); failed.Kind != provider.ErrNetwork || failed.Error() != "Robot timed out waiting for session/prompt." {
+		t.Errorf("unexpected timeout error %q", failed.Error())
 	}
-	// A program that is not on this computer is said to be missing, with what to install and where to name it, and the provider is
-	// not ready until it is there
+	// Missing binaries report installation/env hints and fail readiness checks.
 	t.Setenv("ROBOT_COMMAND", "no-such-robot-program")
 	before := fake.starts
 	_, err = c.Stream(context.Background(), request, nil)
-	if failed := failure(err); failed.Error() != "Robot could not be started: there is no program named no-such-robot-program on this computer. "+
-		"Install it with npm install -g robot, or set ROBOT_COMMAND to where it is." || fake.starts != before {
-		t.Errorf("a missing program gave %q after %d starts", failed.Error(), fake.starts-before)
+	if failed := failure(err); failed.Error() != "Robot could not start: executable \"no-such-robot-program\" was not found. "+
+		"Install it with npm install -g robot, or set ROBOT_COMMAND to its path." || fake.starts != before {
+		t.Errorf("unexpected missing-binary error %q after %d starts", failed.Error(), fake.starts-before)
 	}
 	instance, _ := r.providers.Instance(cfg, c.route.Provider)
 	outside := credentials.Account{Provider: instance, Fields: instance.Settings}
 	if _, ok := r.Credential(outside); ok {
-		t.Error("a provider whose program is missing is ready")
+		t.Error("expected Credential to return false for missing binary")
 	}
-	if why, ok := r.Why(outside); !ok || why != "There is no program named no-such-robot-program on this computer. Install it with npm install -g robot, "+
-		"or set ROBOT_COMMAND to where it is." {
-		t.Errorf("a provider whose program is missing says %q", why)
+	if why, ok := r.Why(outside); !ok || why != "Executable no-such-robot-program was not found. Install it with npm install -g robot, "+
+		"or set ROBOT_COMMAND to its path." {
+		t.Errorf("unexpected Why output %q", why)
 	}
 	t.Setenv("ROBOT_COMMAND", "")
 	if found, ok := r.Credential(outside); !ok || !strings.HasSuffix(found.Source, "/sh") || found.Origin != credentials.External {
-		t.Errorf("a provider whose program is there has %+v, %v", found, ok)
+		t.Errorf("unexpected Credential result %+v, ok=%v", found, ok)
 	}
-	// The variables of the kind name another program and other arguments, split the way a shell splits them
+	// Env args are parsed with shell splitting.
 	t.Setenv("ROBOT_ARGS", `--stdio --name "big robot"`)
 	command, args, err := instance.Launch(cfg.LookupEnv)
 	if err != nil || command != "sh" || strings.Join(args, "|") != "--stdio|--name|big robot" {
-		t.Errorf("the program is launched as %q %q, %v", command, args, err)
+		t.Errorf("unexpected Launch result %q %q, err=%v", command, args, err)
 	}
 	t.Setenv("ROBOT_ARGS", `--name "unclosed`)
 	if _, _, err := instance.Launch(cfg.LookupEnv); err == nil {
-		t.Error("arguments nobody can split were taken")
+		t.Error("expected Launch error for unclosed quote in ROBOT_ARGS")
 	}
 }
 
 func TestProgramsThatDoNotSpeakTheProtocol(t *testing.T) {
 	r, c, cfg, fake, home := wired(t)
-	// A program whose help names no --acp option is not started with one, and one whose help names it is
+	// Binaries without --acp in --help are rejected before spawning.
 	script := func(name, help string) string {
 		path := filepath.Join(home, name)
 		if err := os.WriteFile(path, []byte("#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then\n  printf '%s\\n' \""+help+"\"\n  exit 0\nfi\nexit 1\n"), 0o755); err != nil {
@@ -509,32 +506,31 @@ func TestProgramsThatDoNotSpeakTheProtocol(t *testing.T) {
 	t.Setenv("ROBOT_ARGS", "--acp --stdio")
 	t.Setenv("ROBOT_COMMAND", script("oldrobot", "Usage: robot [--stdio] [--version]"))
 	_, err := c.Stream(context.Background(), &provider.Request{Config: cfg, Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Hi"}}}, nil)
-	if failed, ok := errors.AsType[*provider.APIError](err); !ok || !strings.Contains(failed.Error(), "names no --acp option") || fake.starts != 0 {
-		t.Errorf("a program that names no --acp option gave %v after %d starts", err, fake.starts)
+	if failed, ok := errors.AsType[*provider.APIError](err); !ok || !strings.Contains(failed.Error(), "has no --acp option") || fake.starts != 0 {
+		t.Errorf("unexpected error for binary without --acp: %v (starts=%d)", err, fake.starts)
 	}
 	t.Setenv("ROBOT_COMMAND", script("newrobot", "Usage: robot [--acp] [--stdio]"))
 	if _, err := c.Stream(context.Background(), &provider.Request{Config: cfg, Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Hi"}}}, nil); err != nil ||
 		fake.starts != 1 {
-		t.Errorf("a program that names the option gave %v after %d starts", err, fake.starts)
+		t.Errorf("unexpected error for binary with --acp: %v (starts=%d)", err, fake.starts)
 	}
 	if _, asked := r.probed.Load(filepath.Join(home, "newrobot")); !asked {
-		t.Error("what the help of the program said was not kept")
+		t.Error("--help probe result was not cached")
 	}
 }
 
 func TestRoutesThatNameWhatAnswers(t *testing.T) {
 	r, c, cfg, fake, _ := wired(t)
 	request := &provider.Request{Config: cfg, Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Hi"}}}
-	// A route that names its own program runs that with its own arguments, whatever provider it is of, such as the route a subagent
-	// is given
+	// Routes with an explicit Command override provider defaults.
 	own := &client{r: r, route: provider.Route{Provider: "acp", Spec: "acp", Mode: provider.ModeACP, Command: "sh", Args: []string{"-s", "--"}}}
 	if _, err := own.Stream(context.Background(), request, nil); err != nil {
 		t.Fatal(err)
 	}
 	if last := fake.launched[len(fake.launched)-1]; !strings.HasSuffix(last.command, "/sh") || strings.Join(last.args, " ") != "-s --" {
-		t.Errorf("a route that names its program started %+v", last)
+		t.Errorf("unexpected explicit-command launch: %+v", last)
 	}
-	// A route to a kind by its name, with no provider of the kind added to the profile, runs what the kind says
+	// Routes targeting a provider kind directly fall back to kind defaults.
 	kind := &client{r: r, route: provider.Route{Provider: "robot", Spec: "robot", Mode: provider.ModeACP}}
 	if _, err := r.providers.Remove(context.Background(), cfg, c.route.Provider); err != nil {
 		t.Fatal(err)
@@ -543,19 +539,18 @@ func TestRoutesThatNameWhatAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if last := fake.launched[len(fake.launched)-1]; !strings.HasSuffix(last.command, "/sh") || strings.Join(last.args, " ") != "--stdio" {
-		t.Errorf("a route to a kind by its name started %+v", last)
+		t.Errorf("unexpected kind-fallback launch: %+v", last)
 	}
-	// A route to nothing the profile knows says so
+	// Unknown providers return an error.
 	lost := &client{r: r, route: provider.Route{Provider: "gone", Spec: "gone", Mode: provider.ModeACP}}
-	if _, err := lost.Stream(context.Background(), request, nil); err == nil || !strings.Contains(err.Error(), "has no provider named gone") {
-		t.Errorf("a route to a provider that is gone gave %v", err)
+	if _, err := lost.Stream(context.Background(), request, nil); err == nil || !strings.Contains(err.Error(), "Provider gone is no longer configured") {
+		t.Errorf("unexpected error for unknown provider: %v", err)
 	}
 }
 
 func TestAProgramOfThisComputerIsStartedAndEnded(t *testing.T) {
 	r, c, cfg, _, home := wired(t)
-	// The start of a real program, with a shell script as the program: it answers what it is asked line by line, as a program that
-	// speaks the protocol does. Each program started is kept, to see it end
+	// End-to-end test using a real sh script speaking ACP over stdio.
 	var programs []*process
 	r.start = func(ctx context.Context, l launch) (*process, error) {
 		p, err := start(ctx, l)
@@ -564,7 +559,7 @@ func TestAProgramOfThisComputerIsStartedAndEnded(t *testing.T) {
 		}
 		return p, err
 	}
-	// Whether the program started last ended within the wait
+	// Wait for the latest process to exit.
 	ended := func(wait time.Duration) bool {
 		select {
 		case <-programs[len(programs)-1].done:
@@ -596,55 +591,55 @@ echo "ended" >> "$HOME/robot.log"
 	request := &provider.Request{Config: cfg, Messages: []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "Hi"}}}
 	response, err := c.Stream(context.Background(), request, nil)
 	if err != nil || response.Message.GetText() != "Hello from a real program." || response.Usage == nil || response.Usage.Output != 4 {
-		t.Fatalf("the program answered %+v, %v", response, err)
+		t.Fatalf("unexpected real-script response %+v, err=%v", response, err)
 	}
-	// The program ran in the folder of the session with the arguments of the kind, and was ended once it had answered
+	// Verify the script ran in the session directory and exited cleanly.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		logged, _ := os.ReadFile(filepath.Join(home, "robot.log"))
 		if string(logged) == "started in "+home+" with --stdio\nended\n" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the program logged %q", logged)
+			t.Fatalf("unexpected script log: %q", logged)
 		}
 	}
-	// One that ends at once is told with the last it wrote to its standard error
+	// Immediate exits include buffered stderr lines.
 	t.Setenv("ROBOT_COMMAND", script("broken", "echo 'first line' >&2\necho 'robot: no license found' >&2\nexit 3\n"))
 	_, err = c.Stream(context.Background(), request, nil)
-	if failed, ok := errors.AsType[*provider.APIError](err); !ok || failed.Error() != "Robot ended before it answered initialize. The program said: "+
+	if failed, ok := errors.AsType[*provider.APIError](err); !ok || failed.Error() != "Robot exited before answering initialize. Output: "+
 		"first line\nrobot: no license found." {
-		t.Errorf("a program that ends at once gave %v", err)
+		t.Errorf("unexpected error for immediate exit: %v", err)
 	}
 	t.Setenv("ROBOT_COMMAND", script("silent", "exit 4\n"))
 	_, err = c.Stream(context.Background(), request, nil)
-	if failed, ok := errors.AsType[*provider.APIError](err); !ok || failed.Error() != "Robot ended before it answered initialize. The program said: exit code 4." {
-		t.Errorf("a program that ends with nothing said gave %v", err)
+	if failed, ok := errors.AsType[*provider.APIError](err); !ok || failed.Error() != "Robot exited before answering initialize. Output: exit code 4." {
+		t.Errorf("unexpected error for silent exit: %v", err)
 	}
-	// One that never answers and ignores being asked to end is killed
+	// Timed-out processes ignoring SIGTERM are killed after endGrace.
 	t.Setenv("ROBOT_COMMAND", script("stubborn", "trap '' TERM\nwhile :; do sleep 1; done\n"))
 	late := *request
 	late.Deadline = time.Now().Add(300 * time.Millisecond)
 	began := time.Now()
 	_, err = c.Stream(context.Background(), &late, nil)
 	if failed, ok := errors.AsType[*provider.APIError](err); !ok || failed.Kind != provider.ErrNetwork || time.Since(began) > 10*time.Second {
-		t.Errorf("a program that never answers gave %v after %s", err, time.Since(began))
+		t.Errorf("unexpected error for unresponsive script: %v after %s", err, time.Since(began))
 	}
-	// The answer did not wait for the program to go, and the program is gone once the time it is given to end is over
+	// Stream returns before exit; the process is killed after the grace period.
 	if !ended(closeGrace + endGrace + 10*time.Second) {
-		t.Fatal("a program that ignores being asked to end still runs after the time it is given")
+		t.Fatal("unresponsive process still running after grace period")
 	}
-	// One still being given time to end as icebath goes is killed at once, so it does not outlive icebath
+	// Close kills remaining processes immediately.
 	late.Deadline = time.Now().Add(300 * time.Millisecond)
 	if _, err = c.Stream(context.Background(), &late, nil); err == nil {
-		t.Fatal("a program that never answers answered")
+		t.Fatal("expected timeout error from unresponsive process")
 	}
 	began = time.Now()
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Left to the time it is given, it would run on until that time is over
+	// Without immediate kill on Close, the process would survive until endGrace.
 	if gone := ended(time.Second); !gone || time.Since(began) >= endGrace {
-		t.Errorf("a program still ending as icebath closed was gone: %v, %s later, want it killed at once", gone, time.Since(began))
+		t.Errorf("process exit on Close: gone=%v after %s, want immediate kill", gone, time.Since(began))
 	}
 	left := -1
 	for deadline := time.Now().Add(5 * time.Second); left != 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -653,7 +648,7 @@ echo "ended" >> "$HOME/robot.log"
 		r.running.mu.Unlock()
 	}
 	if left != 0 {
-		t.Errorf("%d programs are still kept as running after all of them ended", left)
+		t.Errorf("%d processes still tracked after exit", left)
 	}
 }
 
@@ -676,12 +671,12 @@ after <acp_call_1 read {"path":"a.txt"}, x write {}>`,
 			told = append(told, call.GetId()+" "+call.GetName()+" "+call.GetArguments())
 		}
 		if got := text + " <" + strings.Join(told, ", ") + ">"; got != want {
-			t.Errorf("%q came to %q, want %q", reply, got, want)
+			t.Errorf("extract(%q) = %q, want %q", reply, got, want)
 		}
 	}
 	for reply, want := range map[string]int{"Hello": 5, "Hello <": 6, "Hello <tool": 6, "Hello <tool_call>{": 6, "<tool_cal": 0, "a < b": 5, "x <tool_calx": 12} {
 		if got := shown(reply); got != want {
-			t.Errorf("%d characters of %q are shown, want %d", got, reply, want)
+			t.Errorf("shown(%q) = %d, want %d", reply, got, want)
 		}
 	}
 }

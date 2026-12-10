@@ -11,21 +11,21 @@ import (
 	"testing"
 )
 
-// hop is one request that a bench server took: the method, the path and the headers
+// hop records one HTTP request received by a bench server.
 type hop struct {
 	method string
 	path   string
 	header http.Header
 }
 
-// bench is a loopback test server that records each request and then answers it with its handler
+// bench is a loopback test server that records incoming requests.
 type bench struct {
 	server *httptest.Server
 	mu     sync.Mutex
 	hops   []hop
 }
 
-// newBench starts a bench server on 127.0.0.1 that answers each request with answer
+// newBench starts a loopback test server using answer as its handler.
 func newBench(t *testing.T, answer http.HandlerFunc) *bench {
 	t.Helper()
 	b := &bench{}
@@ -39,19 +39,19 @@ func newBench(t *testing.T, answer http.HandlerFunc) *bench {
 	return b
 }
 
-// taken returns the requests that the bench server recorded
+// taken returns a snapshot of recorded requests.
 func (b *bench) taken() []hop {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]hop(nil), b.hops...)
 }
 
-// port returns the bench server port
+// port returns the server's listening port.
 func (b *bench) port() int {
 	return b.server.Listener.Addr().(*net.TCPAddr).Port
 }
 
-// TestReloadSendsTheKey checks that a reload posts the management key to the management address and succeeds on status 200
+// TestReloadSendsTheKey verifies that reload sends the management key to the target endpoint.
 func TestReloadSendsTheKey(t *testing.T) {
 	home := newBench(t, func(http.ResponseWriter, *http.Request) {})
 	if err := reload(context.Background(), "127.0.0.1", home.port(), "mgmt-key-a"); err != nil {
@@ -59,17 +59,16 @@ func TestReloadSendsTheKey(t *testing.T) {
 	}
 	hops := home.taken()
 	if len(hops) != 1 || hops[0].method != http.MethodPost || hops[0].path != "/v1/reload" {
-		t.Fatalf("the management address took %+v", hops)
+		t.Fatalf("unexpected requests: %+v", hops)
 	}
 	if got := hops[0].header.Get("Authorization"); got != "Bearer mgmt-key-a" {
-		t.Errorf("the management address got Authorization = %q", got)
+		t.Errorf("Authorization = %q, want Bearer mgmt-key-a", got)
 	}
 }
 
-// TestReloadRefusesRedirects checks that a redirect from the management address fails the reload with the redirect status. Neither
-// another loopback port nor another host name on the same port gets a second request, so the key stays with the management address
+// TestReloadRefusesRedirects verifies that reload fails on redirects without following them or leaking the management key.
 func TestReloadRefusesRedirects(t *testing.T) {
-	// The other server starts first, so its address is set before a home server can answer a request
+	// Start the second server first so its URL is ready before home handles requests.
 	other := newBench(t, func(http.ResponseWriter, *http.Request) {})
 	targets := map[string]func(r *http.Request) string{
 		"another port": func(*http.Request) string { return other.server.URL + "/v1/reload" },
@@ -87,13 +86,13 @@ func TestReloadRefusesRedirects(t *testing.T) {
 			})
 			err := reload(context.Background(), "127.0.0.1", home.port(), "mgmt-key-a")
 			if err == nil || !strings.Contains(err.Error(), "unexpected status "+strconv.Itoa(status)) {
-				t.Errorf("%s, %d: the reload ended with %v", name, status, err)
+				t.Errorf("%s, %d: reload error = %v", name, status, err)
 			}
 			if hops := home.taken(); len(hops) != 1 || hops[0].header.Get("Authorization") != "Bearer mgmt-key-a" {
-				t.Errorf("%s, %d: the management address took %+v", name, status, hops)
+				t.Errorf("%s, %d: home requests = %+v", name, status, hops)
 			}
 			if hops := other.taken(); len(hops) != 0 {
-				t.Errorf("%s, %d: the other port took %+v", name, status, hops)
+				t.Errorf("%s, %d: redirect target requests = %+v, want 0", name, status, hops)
 			}
 		}
 	}

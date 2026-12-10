@@ -21,8 +21,7 @@ func Register(host *status.Status, ax *auxiliary.Auxiliary) {
 	host.Register(report{auxiliary: ax})
 }
 
-// The helper models in the full report: each side job with the provider and model it runs on and the speed it asks for, those left to pick
-// their own counted, and what the calls of each job took since icebath started
+// Sections reports configured helper task routes, speeds, and process usage totals for full status output.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -39,12 +38,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			automatic++
 			continue
 		}
-		// The job says the model and the provider it names, and nothing for one it leaves to be picked
+		// Omit provider name when left to automatic selection.
 		where := ""
 		switch name {
 		case "", auxiliaryconfig.Auto:
 		case auxiliaryconfig.Main:
-			where = "the session's provider"
+			where = "current session provider"
 		default:
 			where = r.auxiliary.ProviderTitle(cfg, name)
 		}
@@ -54,10 +53,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		job := status.Row{Label: task.Title, Value: value}
 		if task.From != "" {
-			job.Notes = append(job.Notes, "Brought by "+task.From+".")
+			job.Notes = append(job.Notes, "Provided by "+task.From+".")
 		}
-		// The Speed row shows the tier the job requests from its provider: normal, slow, fast or ultrafast. A model without that tier runs
-		// at normal speed
+		// Show non-empty speed tier overrides (models without the tier fall back to normal speed).
 		if speed != "" {
 			job.Rows = append(job.Rows, status.Row{Label: "Speed", Value: strs.Capital(speed)})
 		}
@@ -65,20 +63,19 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	switch {
 	case len(row.Rows) == 0:
-		row.Value = "Every side job picks its own, the main model first"
+		row.Value = "All background tasks use automatic selection (main model first)"
 	case automatic > 0:
-		row.Value = strs.Count(len(row.Rows), "side job") + " set, " + strs.Agreeing(automatic, "other", "picks its own", "pick their own")
+		row.Value = strs.Count(len(row.Rows), "task") + " configured, " + strs.Agreeing(automatic, "other", "uses automatic", "use automatic")
 	default:
-		row.Value = strs.Count(len(row.Rows), "side job") + " set"
+		row.Value = strs.Count(len(row.Rows), "task") + " configured"
 	}
 	if cfg.GetBool(auxiliaryconfig.FreeOnly) {
-		row.Notes = append(row.Notes, "Side jobs use only models listed as free.")
+		row.Notes = append(row.Notes, "Background tasks are limited to free models.")
 	}
 	return []status.Section{{Name: status.Models, Rows: []status.Row{row, r.spent(cfg, tasks)}}}
 }
 
-// What the calls of each side job of the profile took since icebath started: calls, tokens in and out, their cost where it is known, and
-// the tier the last was served at where it was not the usual one
+// spent summarizes per-task helper call counts, tokens, known costs, and non-default service tiers since startup.
 func (r report) spent(cfg *config.Config, tasks []auxiliary.Task) status.Row {
 	titles := map[string]string{}
 	for _, task := range tasks {
@@ -93,15 +90,15 @@ func (r report) spent(cfg *config.Config, tasks []auxiliary.Task) status.Row {
 		switch {
 		case spent.Unpriced == spent.Calls:
 		case spent.Unpriced > 0:
-			value += ", $" + strs.Number(spent.USD) + " for those whose price is known"
+			value += ", $" + strs.Number(spent.USD) + " for priced calls"
 		default:
 			value += ", $" + strs.Number(spent.USD)
 		}
-		// The tier the last call was served at, where it was another than the usual one
+		// Append service tier when the last call ran on a non-standard tier.
 		switch tier := spent.Served; tier {
 		case "", "default", "standard", "auto", "on_demand":
 		default:
-			value += ", the last at the " + provider.TierWord(tier) + " tier"
+			value += ", last at " + provider.TierWord(tier) + " tier"
 		}
 		label := strs.Filled(titles[spent.Task], spent.Task)
 		if spent.For != "" {
@@ -110,12 +107,12 @@ func (r report) spent(cfg *config.Config, tasks []auxiliary.Task) status.Row {
 		row.Rows = append(row.Rows, status.Row{Label: label, Value: value})
 	}
 	if calls == 0 {
-		row.Value = "None since icebath started"
+		row.Value = "None since startup"
 		return row
 	}
-	row.Value = strs.Count(calls, "call") + " since icebath started"
+	row.Value = strs.Count(calls, "call") + " since startup"
 	if usd > 0 {
-		row.Value += ", $" + strs.Number(usd) + " where the price is known"
+		row.Value += ", $" + strs.Number(usd) + " (priced calls)"
 	}
 	return row
 }

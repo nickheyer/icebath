@@ -16,14 +16,12 @@ func Register(registry *models.Registry) {
 	registry.Register(models.Listing{Provider: aigatewayconfig.Name, Public: true, Read: read})
 }
 
-// read takes the facts that only the AI Gateway's listing states for a model: the abilities in its tags, and its release time. The host
-// reads the rest of the item: the id, name, owner, type, window, output limit and token prices. A tags field
-// that is not a list of words is logged and read as stating nothing.
+// read parses AI Gateway-specific model fields (capability tags and release timestamp).
 func read(item map[string]any, facts *provider.Facts) {
 	if raw, stated := item["tags"]; stated && raw != nil {
 		list, ok := raw.([]any)
 		if !ok {
-			log.Debug().Str("model", facts.ID).Msg("The AI Gateway listed a model's tags in an unknown shape, so they were not read")
+			log.Debug().Str("model", facts.ID).Msg("AI Gateway model tags had an unexpected format; skipping")
 		} else {
 			tags := make([]string, 0, len(list))
 			for _, tag := range list {
@@ -39,8 +37,7 @@ func read(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// tagged sets the abilities that the gateway's tags state. The gateway tags every ability a model has, so a missing tag states that the
-// model lacks it.
+// tagged maps AI Gateway capability tags onto facts; omitted tags indicate unsupported capabilities.
 func tagged(tags []string, facts *provider.Facts) {
 	facts.Tools = provider.TriOf(slices.Contains(tags, "tool-use"))
 	facts.Reasoning.Known, facts.Reasoning.Takes = true, slices.Contains(tags, "reasoning")

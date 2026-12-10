@@ -9,42 +9,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bytes of PCM the pieces hold before a voice waits, and the waits of a reader when a voice gives none: for the first piece, and for each
-// piece after it
+// Buffer byte cap and reader timeouts for streamed PCM piece queues.
 const (
 	piecesHeld  = 2 << 20
 	piecesFirst = 30 * time.Second
 	piecesStall = 10 * time.Second
 )
 
-// Speech a voice hands over in numbered pieces as it makes them, played in their order whatever order they come in. The voice waits while
-// the pieces held come to the limit of bytes, so a fast voice never fills memory. A piece played or held already is dropped, as is every
-// piece once the pieces were stopped, such as when the user cut the speech. A voice that sends nothing for the stall ends the speech with
-// what was said
+// Pieces coordinates ordered playback of numbered PCM audio chunks produced concurrently.
+// Producers block when buffered bytes reach limit; duplicate or out-of-range chunks and writes after Stop are dropped.
 type Pieces struct {
 	rate  int
 	limit int
-	// Longest the reader waits for the first piece, and for each piece after it
+	// Maximum wait for the initial piece and between subsequent pieces.
 	first, stall time.Duration
 	mu           sync.Mutex
-	// Number of the piece played next, the pieces that came before their turn by number, and the bytes they hold
+	// Next expected sequence index, out-of-order buffered pieces, and total buffered bytes.
 	next  int
 	held  map[int][]byte
 	bytes int
-	// Pieces the voice made in all once it ended, -1 before, and why it failed
+	// Total piece count set on End (-1 while open) and any producer error.
 	count  int
 	failed error
-	// Stopped before every piece was played, and whether a stall of the voice stopped them
+	// Whether playback was stopped early and whether a producer timeout caused the stop.
 	stopped, stalled bool
-	// Closed and made again at each change, waking whoever waits on it
+	// Closed and replaced on state changes to wake waiting producers or readers.
 	changed chan struct{}
-	// Closed once the pieces are over: every one played, or stopped
+	// Closed once all pieces are played or playback stops.
 	done chan struct{}
 	over sync.Once
 }
 
-// Numbered pieces of PCM at the rate, holding at most limit bytes before the voice waits, the reader waiting at most first for the first
-// piece and stall for each piece after it. A limit or a wait of zero takes the host's own
+// NewPieces creates an ordered PCM chunk queue at rate, applying default buffer limit and timeouts when zero.
 func NewPieces(rate, limit int, first, stall time.Duration) *Pieces {
 	if limit <= 0 {
 		limit = piecesHeld
@@ -59,18 +55,18 @@ func NewPieces(rate, limit int, first, stall time.Duration) *Pieces {
 		done: make(chan struct{})}
 }
 
-// Wakes whoever waits on a change. The lock held
+// wake broadcasts state changes to waiting goroutines. Caller must hold p.mu.
 func (p *Pieces) wake() {
 	close(p.changed)
 	p.changed = make(chan struct{})
 }
 
-// Marks the pieces over. The lock held
+// finish closes p.done once. Caller must hold p.mu.
 func (p *Pieces) finish() {
 	p.over.Do(func() { close(p.done) })
 }
 
-// Whether the pieces are over, played or stopped. The lock held
+// ended reports whether p.done is closed. Caller must hold p.mu.
 func (p *Pieces) ended() bool {
 	select {
 	case <-p.done:
@@ -80,9 +76,8 @@ func (p *Pieces) ended() bool {
 	}
 }
 
-// Hands over the piece of the number, from 0, waiting while the pieces held come to the limit unless it is the one played next, which is
-// always taken so the speech goes on. A piece played or held already is dropped and the voice goes on. false once the pieces are over, a
-// piece past the count the voice ended with, or the context ended, the piece dropped
+// Put inserts zero-based chunk number, blocking if buffered bytes exceed limit (unless number is next).
+// Returns false if playback ended, number is invalid/past End count, or ctx is cancelled.
 func (p *Pieces) Put(ctx context.Context, number int, pcm []byte) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -110,8 +105,7 @@ func (p *Pieces) Put(ctx context.Context, number int, pcm []byte) bool {
 	}
 }
 
-// Says the voice made count pieces in all, and why it failed when it did: those before the count are still played, then the failure is
-// the reader's
+// End marks the total piece count and optional producer error; buffered pieces below count still play before err is returned.
 func (p *Pieces) End(count int, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -128,14 +122,14 @@ func (p *Pieces) End(count int, err error) {
 	p.wake()
 }
 
-// Stops the pieces before the end, what is held dropped and every piece put after it too. Nothing once they are over
+// Stop cancels playback immediately and discards any buffered or subsequent pieces.
 func (p *Pieces) Stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.halt(false)
 }
 
-// Stops the pieces, and says whether a stall did. The lock held
+// halt stops playback, recording whether a timeout caused it. Caller must hold p.mu.
 func (p *Pieces) halt(stalled bool) {
 	if p.ended() {
 		return
@@ -147,21 +141,20 @@ func (p *Pieces) halt(stalled bool) {
 	p.wake()
 }
 
-// Closed once the pieces are over: every one played, or stopped
+// Done returns a channel closed when playback completes or stops.
 func (p *Pieces) Done() <-chan struct{} { return p.done }
 
-// Whether the pieces were stopped before every one was played, and whether the voice stalled
+// Stopped reports whether playback stopped early and whether a producer timeout caused the stop.
 func (p *Pieces) Stopped() (stopped, stalled bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stopped, p.stalled
 }
 
-// Rate of the PCM
+// Rate returns the PCM sample rate in Hz.
 func (p *Pieces) Rate() int { return p.rate }
 
-// The piece played next once it came, waiting at most the wait: false when the pieces are over, with the voice's failure when it failed,
-// or with why the first piece never came
+// take waits up to wait for the next sequential piece, returning (nil, false, err) on completion, error, or timeout.
 func (p *Pieces) take(wait time.Duration, first bool) ([]byte, bool, error) {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -192,15 +185,14 @@ func (p *Pieces) take(wait time.Duration, first bool) ([]byte, bool, error) {
 			p.mu.Lock()
 			p.halt(true)
 			if first {
-				return nil, false, fmt.Errorf("the voice said nothing within %s", strs.Span(wait))
+				return nil, false, fmt.Errorf("voice produced no audio within %s", strs.Span(wait))
 			}
 			return nil, false, nil
 		}
 	}
 }
 
-// The pieces as PCM at their rate, played in their order as they come. The speech ends at the last piece, at the failure of the voice, at a
-// stall with what was said, or once the reader stops, which stops the pieces as letting go of the PCM does
+// PCM returns an ordered PCM stream that stops the queue when exhausted, failed, stalled, or closed by the reader.
 func (p *Pieces) PCM() *PCM {
 	return &PCM{Rate: p.rate, Stop: p.Stop, Chunks: func(yield func([]byte, error) bool) {
 		defer p.Stop()

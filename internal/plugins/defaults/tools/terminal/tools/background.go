@@ -13,13 +13,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Nudge for a background process nobody will hear of, almost always a bounded job missing its flag
+// silentHint warns when a background process has notify=false.
 const silentHint = "background=true without notify=true means this process runs SILENTLY: you will not be notified when it exits. If this is a " +
 	"bounded task (test suite, build, CI poller, deploy, anything with a defined end), you almost certainly wanted notify=true so the system " +
 	"pings you on exit. Re-launch with notify=true, or call process_manage(action='poll') / process_manage(action='wait') yourself to learn " +
 	"the outcome. Only ignore this hint for genuine long-lived processes that never exit (servers, watchers, daemons)."
 
-// Hint for a homebrewed CI poller shape known to fail silently
+// ciPollerHint warns against custom CI polling loops that fail silently.
 const ciPollerHint = "This looks like a homebrewed CI poller built from `gh pr view --json statusCheckRollup` and/or `gh pr checks | jq`. That " +
 	"shape fails silently again and again in real CI loops: stdout buffering kills output capture, jq null-key edge cases silently exit the " +
 	"loop, conclusion-vs-status field confusion exits early with bogus all-green verdicts, TTY-only summary banners never appear when piped. " +
@@ -30,16 +30,16 @@ const ciPollerHint = "This looks like a homebrewed CI poller built from `gh pr v
 	"(`tee -a $TMPDIR/ci.log`) and rely on `process_manage(action='log')` to read THAT file. Do not rely on background-process stdout " +
 	"capture for line-buffered shell loops."
 
-// Note for a foreground call whose only backgrounding was a trailing &
-const autoNote = "Ran in the background, the trailing & converted to background=true, and Icebath tracks the process. Do NOT re-run it. Use " +
+// autoNote informs the model that a trailing '&' command was auto-backgrounded.
+const autoNote = "Ran in the background (trailing '&' converted to background=true), and Icebath is tracking the process. Do NOT re-run it. Use " +
 	"process_manage (poll/log/wait/kill, session_id above) to check it."
 
-// Note when the session can't be told of anything once the turn ends
-const unsupportedNote = "notify_on_complete / watch_patterns are not available in this session because it cannot receive an async completion after " +
-	"the turn ends, or background notices are off in its settings. The process is running in the background. Retrieve its result with " +
+// unsupportedNote informs the model when async completion notifications are unavailable.
+const unsupportedNote = "notify_on_complete / watch_patterns are unavailable in this session because async completion notifications are not " +
+	"supported or are disabled in settings. The process is running in the background; retrieve its result with " +
 	"process_manage(action='poll') or process_manage(action='wait')."
 
-// Starts the command as a tracked background process and says how it will be heard of
+// background launches command as a tracked background process and configures completion notifications.
 func (r *registrant) background(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string, notify bool,
 	watch []string, note string, ptyOff, auto bool) string {
 	cfg := call.Env.Config
@@ -108,11 +108,10 @@ func (r *registrant) background(ctx context.Context, call *tools.Call, lease *te
 	return tools.JSON(out)
 }
 
-// Most characters of a subagent's task an attribution quotes
+// attributedGoal caps the subagent task description length included in attribution lines.
 const attributedGoal = 120
 
-// Line naming the subagent that starts a process and its task, which the notices of the process carry once they reach the agent that
-// delegated to it. Empty for a process of a session of its own
+// attribution formats a summary of the delegating subagent and its task, or "" for top-level sessions.
 func attribution(delegated *tools.Delegated) string {
 	if delegated == nil {
 		return ""

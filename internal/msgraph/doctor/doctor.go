@@ -13,17 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest the reach of Microsoft and of the receiver's address takes
+// reachLimit caps how long connectivity checks wait for Microsoft and the webhook URL.
 const reachLimit = 20 * time.Second
 
-// How long the keeper may go without looking at the subscriptions before nothing is taken to look after them
+// unkept is the staleness threshold for warning that subscription maintenance has not run.
 const unkept = 30 * time.Minute
 
 type checks struct {
 	graph *msgraph.Graph
 }
 
-// What keeps the subscriptions of Microsoft Graph from being kept or their notifications from being taken
+// Register adds Microsoft Graph diagnostic checks.
 func Register(host *doctor.Doctor, graph *msgraph.Graph) {
 	host.Register(checks{graph: graph})
 }
@@ -36,7 +36,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Has the keeper look after the subscriptions of the profile now, saying what it did
+// keep returns a repair function that reconciles profile subscriptions immediately.
 func (c checks) keep(cfg *config.Config) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		upkept, err := c.graph.Keep(ctx, cfg, false)
@@ -51,8 +51,7 @@ func (c checks) keep(cfg *config.Config) func(ctx context.Context) (string, erro
 	}
 }
 
-// Whether the subscriptions the features of the profile keep can be made and their notifications taken: the app, the address, the API
-// that serves it, the sources allowed, what Graph refused and the subscriptions that ended. Nothing for a profile that keeps none
+// subscriptions checks Microsoft Graph credentials, webhook configuration, refusals, and subscription status.
 func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !c.graph.Used(cfg) {
 		return nil, nil
@@ -108,9 +107,9 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 			live++
 			continue
 		}
-		said := map[string]string{msgraph.Missing: "Microsoft no longer has", msgraph.Removed: "Microsoft removed"}[s.Status]
+		said := map[string]string{msgraph.Missing: "Missing from Microsoft Graph:", msgraph.Removed: "Removed by Microsoft Graph:"}[s.Status]
 		if said == "" {
-			said = "It ended:"
+			said = "Expired:"
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + strs.Filled(s.Title, s.Owner) + " subscription for " +
 			s.Resource + " is not active", Detail: said + " " + s.ID, Fix: "Repair recreates it now. Otherwise the keeper recreates it within minutes.",
@@ -119,11 +118,11 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 	if looked := c.graph.Looked(cfg); time.Since(looked) > unkept && len(c.graph.Wants(cfg)) > 0 {
 		detail := ""
 		if !looked.IsZero() {
-			detail = "Last look " + looked.Local().Format(time.DateTime)
+			detail = "Last checked " + looked.Local().Format(time.DateTime)
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The Microsoft Graph subscriptions have not been checked recently",
 			Detail: detail,
-			Fix:    "Start icebath server, or bring the service up with /services up msgraph. Repair looks now.", Key: "unkept",
+			Fix:    "Start icebath server, or enable the msgraph service with /services up msgraph. Repair checks now.", Key: "unkept",
 			Repair: c.keep(cfg)})
 	}
 	if len(out) == 0 {
@@ -133,8 +132,7 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 	return out, nil
 }
 
-// Whether Microsoft signs the app in, and whether the receiver's address answers a check as Graph makes it, from outside this computer as
-// far as it can tell: the address goes out through the network and back
+// reach verifies Microsoft Graph app authentication and external webhook validation reachability.
 func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !c.graph.Used(cfg) {
 		return nil, nil
@@ -144,8 +142,8 @@ func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		return nil, nil
 	}
 	if _, err := client.Token(ctx, true); err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Microsoft does not sign the app in", Detail: doctor.Said(err), Key: "token",
-			Fix: "Check the app id, the client secret and the organisation under Microsoft Graph, or in the Teams chat app settings."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Microsoft Graph app authentication failed", Detail: doctor.Said(err), Key: "token",
+			Fix: "Verify the App ID, Client secret, and Tenant ID under Microsoft Graph or Teams chat settings."}}, nil
 	}
 	address := c.graph.Address(cfg)
 	if !strings.HasPrefix(address, "https://") {
@@ -160,19 +158,19 @@ func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	sources, _ := msgraph.Sources(cfg)
 	switch {
 	case err != nil:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The address Microsoft posts to does not answer", Detail: address + ": " +
-			doctor.Said(err), Key: "unreachable", Fix: "Check that the server's public address, or Notification address under Microsoft " +
-			"Graph, reaches icebath server from outside, through the tunnel or the proxy that adds HTTPS."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Microsoft Graph notification URL is unreachable", Detail: address + ": " +
+			doctor.Said(err), Key: "unreachable", Fix: "Verify that the server Public address or Notification address reaches icebath server " +
+			"externally over HTTPS."}}, nil
 	case status == http.StatusForbidden && len(sources) > 0:
-		// The receiver takes notifications from the networks Allowed sources names alone, which this computer is not among
-		return []doctor.Finding{{Status: doctor.Note, Text: "The address Microsoft posts to answers, and refuses this computer",
-			Detail: address + " answered " + http.StatusText(status) + ", as a receiver whose Allowed sources leave this computer out does",
-			Key:    "refused", Fix: "No action is needed if Allowed sources lists Microsoft's networks. To check the address from " +
-				"here, add this computer's address to Allowed sources for a moment."}}, nil
+		// The receiver only accepts requests from Allowed sources, which excludes this host.
+		return []doctor.Finding{{Status: doctor.Note, Text: "Notification URL responded 403 Forbidden to this host",
+			Detail: address + " returned " + http.StatusText(status) + " because this host's IP is not in Allowed sources",
+			Key:    "refused", Fix: "No action is needed if Allowed sources lists Microsoft's IP ranges. Temporarily add this host's IP to " +
+				"Allowed sources to verify locally."}}, nil
 	case status != http.StatusOK || strings.TrimSpace(string(body)) != probe:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Microsoft's notification address is not this profile's receiver",
-			Detail: address + " answered " + http.StatusText(status), Key: "elsewhere",
-			Fix: "Point it at icebath server, with /p/" + cfg.Profile() + "/api/msgraph/notify after its address."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Notification URL does not point to this profile's receiver",
+			Detail: address + " returned " + http.StatusText(status), Key: "elsewhere",
+			Fix: "Point the URL to icebath server at path /p/" + cfg.Profile() + "/api/msgraph/notify."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Microsoft signs the app in and its posts reach the receiver", Detail: address}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Microsoft Graph authentication and notification delivery succeeded", Detail: address}}, nil
 }

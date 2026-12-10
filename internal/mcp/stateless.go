@@ -12,20 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// The answer of a stateless call holds no JSON-RPC response this client recognizes
-var ErrUnrecognized = errors.New("The server answered in a form of MCP that icebath does not know.")
+// ErrUnrecognized indicates a stateless response contained no valid JSON-RPC response.
+var ErrUnrecognized = errors.New("server returned an unrecognized MCP response")
 
-// Network failure of a stateless call, before any answer came
+// RequestError wraps a network or transport failure from a stateless call.
 type RequestError struct{ Err error }
 
-// Error shows the failure through Redact: a *url.Error quotes the address of the last request, which a redirect from the server chose
-func (e *RequestError) Error() string { return "The request failed: " + Redact(e.Err.Error()) }
+// Error formats the redacted underlying error so redirect target URLs are safely masked.
+func (e *RequestError) Error() string { return "request failed: " + Redact(e.Err.Error()) }
 
 func (e *RequestError) Unwrap() error { return e.Err }
 
-// CallStateless calls one tool on a sessionless public endpoint, in one POST through the profile's proxy and certificate authorities, and
-// reads the answer as JSON or as events. A failure is a RequestError, an HTTPStatusError with the full body, an RPCError or
-// ErrUnrecognized.
+// CallStateless invokes one tool on a sessionless HTTP endpoint via POST and parses a JSON or SSE response.
 func CallStateless(ctx context.Context, env httpx.Env, endpoint, tool string, arguments map[string]any) (*CallToolResult, error) {
 	client, err := NewClient(HTTPOptions{URL: endpoint, Env: env})
 	if err != nil {
@@ -62,7 +60,7 @@ func CallStateless(ctx context.Context, env httpx.Env, endpoint, tool string, ar
 	return statelessAnswer(text)
 }
 
-// First JSON-RPC response of a body that is JSON or a stream of events
+// statelessAnswer extracts the first JSON-RPC response from a JSON or SSE body.
 func statelessAnswer(body string) (*CallToolResult, error) {
 	var candidates []string
 	if trimmed := strings.TrimSpace(body); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
@@ -81,7 +79,7 @@ func statelessAnswer(body string) (*CallToolResult, error) {
 			candidates = append(candidates, event.Data)
 		}
 	}
-	// A result without text is kept while a later one may have some
+	// Retain an empty result in case a later event has content.
 	var found *CallToolResult
 	for _, candidate := range candidates {
 		msgs, err := DecodeMessages([]byte(candidate))
@@ -95,7 +93,7 @@ func statelessAnswer(body string) (*CallToolResult, error) {
 			if msg.Result == nil {
 				continue
 			}
-			// A result of another shape holds no content
+			// Ignore non-tool-result objects without content.
 			var result CallToolResult
 			json.Unmarshal(msg.Result, &result)
 			if result.IsError || result.Text() != "" {

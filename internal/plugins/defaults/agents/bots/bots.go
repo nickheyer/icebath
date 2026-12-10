@@ -16,11 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/tools"
 )
 
-// Registers Bots: the profiles on this computer that work as teammates and message each other, together with their peers' bots. It adds
-// the settings for Bot Sessions, the messages every profile shares, the roster and the relay. The relay answers each message with a run on
-// the bot's profile through the runner host, or takes the message to a peer's icebath and brings the answer back. It also adds the tool
-// for messages between bots, the teammate rules for a Bot Session, the slash command, the routes for programs and for other icebaths, the
-// upkeep when a profile is renamed or deleted, and the facts for the doctor, the report, the audit and the backups
+// Register wires the Bots plugin into all runtime registries (config, mail store, roster, relay, tools, API, slash commands, and upkeep).
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	host := registries.Runner.Host()

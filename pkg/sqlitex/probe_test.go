@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// builtHeader returns a 100-byte SQLite header with the magic string and each field at the offset that the SQLite file format gives it
+// builtHeader constructs a 100-byte SQLite header with the given field values.
 func builtHeader(pageSize uint16, counter, pages, version, application, validFor uint32) []byte {
 	header := make([]byte, 100)
 	copy(header, "SQLite format 3\x00")
@@ -27,7 +27,7 @@ func builtHeader(pageSize uint16, counter, pages, version, application, validFor
 	return header
 }
 
-// releaseProbes closes every descriptor that the prober still keeps, so a test does not leave a descriptor open
+// releaseProbes closes all descriptors retained by p during tests.
 func releaseProbes(p *Prober) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -37,54 +37,54 @@ func releaseProbes(p *Prober) {
 	p.open, p.retired = nil, nil
 }
 
-// keptCount returns how many descriptors the prober keeps, current and retired
+// keptCount returns the number of active and retired probe descriptors in p.
 func keptCount(p *Prober) (int, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.open), len(p.retired)
 }
 
-// keptAt returns the current probe that the prober keeps for path, or nil when the prober has no probe for path
+// keptAt returns the active probe for path, or nil if none is cached.
 func keptAt(p *Prober, path string) *probe {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.open[filepath.Clean(path)]
 }
 
-// readsAs fails the test unless the probe descriptor is still open and reads want from the start of its file
+// readsAs verifies kept is open and its prefix matches want.
 func readsAs(t *testing.T, kept *probe, want string) {
 	t.Helper()
 	got := make([]byte, len(want))
 	if n, err := kept.file.ReadAt(got, 0); err != nil || string(got[:n]) != want {
-		t.Fatalf("the probe descriptor for %s read %q with the error %v, and %q was expected", kept.path, got[:n], err, want)
+		t.Fatalf("probe %s read %q (err=%v); expected %q", kept.path, got[:n], err, want)
 	}
 }
 
-// closedAt fails the test unless the probe descriptor is closed
+// closedAt verifies kept's file descriptor is closed.
 func closedAt(t *testing.T, kept *probe) {
 	t.Helper()
 	if _, err := kept.file.ReadAt(make([]byte, 1), 0); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("the probe descriptor for %s still reads, with the error %v, and a closed descriptor was expected", kept.path, err)
+		t.Fatalf("probe %s is still readable (err=%v); expected closed", kept.path, err)
 	}
 }
 
 func TestParseHeaderReadsTheFields(t *testing.T) {
 	want := Header{Valid: true, PageSize: 4096, ChangeCounter: 7, PageCount: 12, UserVersion: 3, ApplicationID: 0x1CEBA7, VersionValidFor: 7}
 	if got := ParseHeader(builtHeader(4096, 7, 12, 3, 0x1CEBA7, 7)); got != want {
-		t.Errorf("ParseHeader returned %+v, and %+v was expected", got, want)
+		t.Errorf("ParseHeader = %+v; expected %+v", got, want)
 	}
 	if got := ParseHeader(builtHeader(1, 1, 1, 0, 0, 1)); !got.Valid || got.PageSize != 65536 {
-		t.Errorf("ParseHeader read the stored page size 1 as %+v, and a valid header with the page size 65536 was expected", got)
+		t.Errorf("ParseHeader(pageSize=1) = %+v; expected PageSize=65536", got)
 	}
 	wrong := builtHeader(4096, 7, 12, 3, 0x1CEBA7, 7)
 	copy(wrong, "SQLite format 4\x00")
 	for name, header := range map[string][]byte{
-		"a buffer shorter than the header": builtHeader(4096, 7, 12, 3, 0x1CEBA7, 7)[:99],
-		"a wrong magic string":             wrong,
-		"no bytes":                         nil,
+		"truncated buffer":   builtHeader(4096, 7, 12, 3, 0x1CEBA7, 7)[:99],
+		"wrong magic string": wrong,
+		"empty":              nil,
 	} {
 		if got := ParseHeader(header); got != (Header{}) {
-			t.Errorf("ParseHeader returned %+v for %s, and the zero Header was expected", got, name)
+			t.Errorf("ParseHeader(%s) = %+v; expected zero Header", name, got)
 		}
 	}
 }
@@ -120,36 +120,36 @@ func TestParseHeaderMatchesSQLite(t *testing.T) {
 	}
 	got := ParseHeader(raw[:HeaderSize])
 	if !got.Valid || got.PageSize != pageSize || got.PageCount != pageCount || got.UserVersion != 42 || got.ApplicationID != 305419896 {
-		t.Errorf("ParseHeader read %+v from a database that SQLite wrote with the page size %d, %d pages, user version 42 and "+
-			"application id 305419896", got, pageSize, pageCount)
+		t.Errorf("ParseHeader = %+v; expected pageSize=%d, pageCount=%d, userVersion=42, applicationID=305419896",
+			got, pageSize, pageCount)
 	}
 	var p Prober
 	t.Cleanup(func() { releaseProbes(&p) })
 	if id, ok := p.ApplicationID(path); !ok || id != 305419896 {
-		t.Errorf("Prober.ApplicationID returned %d, %v for the database, and 305419896, true was expected", id, ok)
+		t.Errorf("Prober.ApplicationID = (%d, %v); expected (305419896, true)", id, ok)
 	}
 }
 
 func TestHeaderMarshalJSON(t *testing.T) {
 	valid := ParseHeader(builtHeader(4096, 2, 3, 4, 5, 6))
 	const want = `{"application_id":5,"change_counter":2,"page_count":3,"page_size":4096,"user_version":4,"valid":true,"version_valid_for":6}`
-	for name, value := range map[string]any{"a value": valid, "a pointer": &valid} {
+	for name, value := range map[string]any{"value": valid, "pointer": &valid} {
 		got, err := json.Marshal(value)
 		if err != nil || string(got) != want {
-			t.Errorf("json.Marshal wrote %s with the error %v for %s, and %s was expected", got, err, name, want)
+			t.Errorf("json.Marshal(%s) = (%s, %v); expected %s", name, got, err, want)
 		}
 	}
 	nested, err := json.Marshal(map[string]any{"header": valid})
 	if err != nil || string(nested) != `{"header":`+want+`}` {
-		t.Errorf("json.Marshal wrote %s with the error %v for a header inside a manifest map", nested, err)
+		t.Errorf("json.Marshal(nested) = (%s, %v)", nested, err)
 	}
 	for name, invalid := range map[string]Header{
-		"the zero header":                   {},
-		"an invalid header with fields set": {PageSize: 4096, UserVersion: 9},
+		"zero header":                    {},
+		"invalid header with set fields": {PageSize: 4096, UserVersion: 9},
 	} {
 		got, err := json.Marshal(invalid)
 		if err != nil || string(got) != `{"valid":false}` {
-			t.Errorf("json.Marshal wrote %s with the error %v for %s, and {\"valid\":false} was expected", got, err, name)
+			t.Errorf("json.Marshal(%s) = (%s, %v); expected {\"valid\":false}", name, got, err)
 		}
 	}
 }
@@ -157,16 +157,16 @@ func TestHeaderMarshalJSON(t *testing.T) {
 func TestApplicationIDNeedsTheMagicAndSeventyTwoBytes(t *testing.T) {
 	header := builtHeader(4096, 1, 1, 0, 0xFEEDBEEF, 1)
 	if id, ok := ApplicationID(header[:72]); !ok || id != 0xFEEDBEEF {
-		t.Errorf("ApplicationID returned %#x, %v for the first 72 bytes, and 0xfeedbeef, true was expected", id, ok)
+		t.Errorf("ApplicationID(72 bytes) = (%#x, %v); expected (0xfeedbeef, true)", id, ok)
 	}
 	if id, ok := ApplicationID(header); !ok || id != 0xFEEDBEEF {
-		t.Errorf("ApplicationID returned %#x, %v for the full header, and 0xfeedbeef, true was expected", id, ok)
+		t.Errorf("ApplicationID(full) = (%#x, %v); expected (0xfeedbeef, true)", id, ok)
 	}
 	wrong := bytes.Clone(header)
 	copy(wrong, "SQLite format 2\x00")
-	for name, bad := range map[string][]byte{"71 bytes": header[:71], "a wrong magic string": wrong, "no bytes": nil} {
+	for name, bad := range map[string][]byte{"71 bytes": header[:71], "wrong magic string": wrong, "empty": nil} {
 		if id, ok := ApplicationID(bad); ok || id != 0 {
-			t.Errorf("ApplicationID returned %#x, %v for %s, and 0, false was expected", id, ok, name)
+			t.Errorf("ApplicationID(%s) = (%#x, %v); expected (0, false)", name, id, ok)
 		}
 	}
 }
@@ -189,7 +189,7 @@ func TestProberReadsAtAnOffset(t *testing.T) {
 	} {
 		got, ok := p.Read(path, tc.off, tc.n)
 		if !ok || string(got) != tc.want {
-			t.Errorf("Read(%d, %d) returned %q, %v, and %q, true was expected", tc.off, tc.n, got, ok, tc.want)
+			t.Errorf("Read(%d, %d) = (%q, %v); expected (%q, true)", tc.off, tc.n, got, ok, tc.want)
 		}
 	}
 	for _, tc := range []struct {
@@ -197,7 +197,7 @@ func TestProberReadsAtAnOffset(t *testing.T) {
 		n   int
 	}{{-1, 4}, {0, -1}} {
 		if got, ok := p.Read(path, tc.off, tc.n); ok {
-			t.Errorf("Read(%d, %d) returned %q, true, and a refusal was expected", tc.off, tc.n, got)
+			t.Errorf("Read(%d, %d) = (%q, true); expected false", tc.off, tc.n, got)
 		}
 	}
 	want := 1
@@ -205,8 +205,7 @@ func TestProberReadsAtAnOffset(t *testing.T) {
 		want = 0
 	}
 	if current, retired := keptCount(&p); current != want || retired != 0 {
-		t.Errorf("the prober keeps %d current and %d retired descriptors after reading one file, and %d current and 0 retired "+
-			"were expected", current, retired, want)
+		t.Errorf("probe counts = (%d active, %d retired); expected (%d, 0)", current, retired, want)
 	}
 }
 
@@ -214,13 +213,13 @@ func TestProberRefusesWhatIsNotARegularFile(t *testing.T) {
 	dir := t.TempDir()
 	var p Prober
 	t.Cleanup(func() { releaseProbes(&p) })
-	for name, path := range map[string]string{"a folder": dir, "a missing path": filepath.Join(dir, "missing.db")} {
+	for name, path := range map[string]string{"directory": dir, "missing path": filepath.Join(dir, "missing.db")} {
 		if got, ok := p.Read(path, 0, 1); ok {
-			t.Errorf("Read returned %q, true for %s, and a refusal was expected", got, name)
+			t.Errorf("Read(%s) = (%q, true); expected false", name, got)
 		}
 	}
 	if current, retired := keptCount(&p); current+retired != 0 {
-		t.Errorf("the prober keeps %d current and %d retired descriptors after refusals, and none were expected", current, retired)
+		t.Errorf("probe counts = (%d active, %d retired); expected (0, 0)", current, retired)
 	}
 }
 
@@ -228,11 +227,10 @@ func TestProberNeverWaitsOnAFIFO(t *testing.T) {
 	var p Prober
 	t.Cleanup(func() { releaseProbes(&p) })
 	if runtime.GOOS == "windows" {
-		// Windows has no FIFO in its file system. Its named pipes live under \\.\pipe\, and a pipe path that nobody serves is refused at
-		// once
+		// Windows does not have FIFOs; an unserved named pipe fails immediately.
 		pipe := `\\.\pipe\icebath-probe-` + filepath.Base(t.TempDir())
 		if got, ok := p.Read(pipe, 0, 1); ok {
-			t.Errorf("Read returned %q, true for the pipe path %s, and a refusal was expected", got, pipe)
+			t.Errorf("Read(%s) = (%q, true); expected false", pipe, got)
 		}
 		return
 	}
@@ -241,18 +239,17 @@ func TestProberNeverWaitsOnAFIFO(t *testing.T) {
 		t.Fatalf("mkfifo %s failed: %v: %s", fifo, err, out)
 	}
 	if got, ok := p.Read(fifo, 0, 1); ok {
-		t.Errorf("Read returned %q, true for the FIFO %s, and a refusal was expected", got, fifo)
+		t.Errorf("Read(%s) = (%q, true); expected false", fifo, got)
 	}
-	// opened is the open that a FIFO swapped in after the check in Read meets. A FIFO without a writer blocks an ordinary open forever,
-	// so this call returning at all shows that O_NONBLOCK guards it
+	// Verify opened returns immediately without blocking on a FIFO that has no writer (via O_NONBLOCK).
 	p.mu.Lock()
 	kept := p.opened(fifo)
 	p.mu.Unlock()
 	if kept != nil {
-		t.Errorf("opened kept a descriptor on the FIFO %s, and nil was expected", fifo)
+		t.Errorf("opened(%s) returned %+v; expected nil", fifo, kept)
 	}
 	if current, retired := keptCount(&p); current+retired != 0 {
-		t.Errorf("the prober keeps %d current and %d retired descriptors after the FIFO, and none were expected", current, retired)
+		t.Errorf("probe counts = (%d active, %d retired); expected (0, 0)", current, retired)
 	}
 }
 
@@ -263,17 +260,16 @@ func TestProberRetiresAReplacedFile(t *testing.T) {
 	var p Prober
 	t.Cleanup(func() { releaseProbes(&p) })
 	if got, ok := p.Read(path, 0, 5); !ok || string(got) != "first" {
-		t.Fatalf("Read returned %q, %v before the replacement, and \"first\", true was expected", got, ok)
+		t.Fatalf("Read before replacement = (%q, %v); expected (\"first\", true)", got, ok)
 	}
 	caches := runtime.GOOS != "windows"
 	var old *probe
 	if caches {
 		old = keptAt(&p, path)
 		if old == nil {
-			t.Fatalf("the prober has no descriptor for %s after a read", path)
+			t.Fatalf("missing cached probe for %s", path)
 		}
-		// Another descriptor in this process stays open on the first file, the way a SQLite connection does when the file is replaced
-		// under it. Windows refuses to replace a file that a handle without delete sharing has open
+		// Keep an open descriptor on the old file like a live SQLite connection; Windows blocks renaming over open files without delete sharing.
 		held, err := os.Open(path)
 		if err != nil {
 			t.Fatal(err)
@@ -286,23 +282,23 @@ func TestProberRetiresAReplacedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, ok := p.Read(path, 0, 6); !ok || string(got) != "second" {
-		t.Fatalf("Read returned %q, %v after the replacement, and \"second\", true was expected", got, ok)
+		t.Fatalf("Read after replacement = (%q, %v); expected (\"second\", true)", got, ok)
 	}
 	current, retired := keptCount(&p)
 	if !caches {
 		if current+retired != 0 {
-			t.Errorf("the prober keeps %d current and %d retired descriptors on Windows, and none were expected", current, retired)
+			t.Errorf("probe counts on Windows = (%d active, %d retired); expected (0, 0)", current, retired)
 		}
 		return
 	}
 	if current != 1 || retired != 1 {
-		t.Fatalf("the prober keeps %d current and %d retired descriptors after the replacement, and 1 and 1 were expected", current, retired)
+		t.Fatalf("probe counts = (%d active, %d retired); expected (1, 1)", current, retired)
 	}
 	p.mu.Lock()
 	retiredProbe := p.retired[0]
 	p.mu.Unlock()
 	if retiredProbe != old {
-		t.Fatal("the retired descriptor is not the descriptor that read the first file")
+		t.Fatal("retired probe does not match original probe")
 	}
 	readsAs(t, old, "first file")
 	readsAs(t, keptAt(&p, path), "second file")
@@ -322,7 +318,7 @@ func TestProberCloseUnderClosesOnlyUnheldProbes(t *testing.T) {
 	t.Cleanup(func() { releaseProbes(&p) })
 	for _, each := range []string{path, alias, outside} {
 		if _, ok := p.Read(each, 0, 1); !ok {
-			t.Fatalf("Read refused %s", each)
+			t.Fatalf("Read(%s) failed", each)
 		}
 	}
 	_, lists := OwnDescriptors()
@@ -333,13 +329,13 @@ func TestProberCloseUnderClosesOnlyUnheldProbes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := p.CloseUnder(root); n != 0 {
-		t.Fatalf("CloseUnder closed %d descriptors while another descriptor in this process is open on their file, and 0 was expected", n)
+		t.Fatalf("CloseUnder closed %d descriptors while file is open; expected 0", n)
 	}
 	if caches {
 		for each, text := range map[string]string{path: "alpha", alias: "alpha", outside: "beta"} {
 			kept := keptAt(&p, each)
 			if kept == nil {
-				t.Fatalf("the prober has no descriptor for %s after a CloseUnder that closed nothing", each)
+				t.Fatalf("missing probe for %s after CloseUnder returned 0", each)
 			}
 			readsAs(t, kept, text)
 		}
@@ -351,31 +347,31 @@ func TestProberCloseUnderClosesOnlyUnheldProbes(t *testing.T) {
 	if caches {
 		probes = []*probe{keptAt(&p, path), keptAt(&p, alias)}
 	}
-	// The two probes share one file under two names. Both are the prober's own descriptors, so neither keeps the other open
+	// Both path and alias point to the same inode via prober descriptors, so neither blocks the other from closing.
 	want := 0
 	if closes {
 		want = 2
 	}
 	if n := p.CloseUnder(root); n != want {
-		t.Fatalf("CloseUnder closed %d descriptors under %s once no other descriptor was open on their file, and %d was expected", n, root, want)
+		t.Fatalf("CloseUnder(%s) closed %d; expected %d", root, n, want)
 	}
 	if closes {
 		for _, each := range probes {
 			closedAt(t, each)
 		}
 		if keptAt(&p, path) != nil || keptAt(&p, alias) != nil {
-			t.Errorf("the prober still lists a closed descriptor under %s", root)
+			t.Errorf("closed probe still cached under %s", root)
 		}
 	}
 	if caches {
 		kept := keptAt(&p, outside)
 		if kept == nil {
-			t.Fatalf("CloseUnder dropped the descriptor for %s, which lies outside %s", outside, root)
+			t.Fatalf("CloseUnder closed probe outside %s: %s", root, outside)
 		}
 		readsAs(t, kept, "beta")
 	}
 	if n := p.CloseUnder(root); n != 0 {
-		t.Errorf("a second CloseUnder closed %d descriptors under %s, and 0 was expected", n, root)
+		t.Errorf("second CloseUnder(%s) closed %d; expected 0", root, n)
 	}
 }
 
@@ -386,7 +382,7 @@ func TestProberCloseUnderClosesRetiredProbes(t *testing.T) {
 	var p Prober
 	t.Cleanup(func() { releaseProbes(&p) })
 	if _, ok := p.Read(path, 0, 1); !ok {
-		t.Fatalf("Read refused %s", path)
+		t.Fatalf("Read(%s) failed", path)
 	}
 	_, lists := OwnDescriptors()
 	caches := runtime.GOOS != "windows"
@@ -405,7 +401,7 @@ func TestProberCloseUnderClosesRetiredProbes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := p.Read(path, 0, 1); !ok {
-		t.Fatalf("Read refused %s after the replacement", path)
+		t.Fatalf("Read(%s) after replacement failed", path)
 	}
 	var old, fresh *probe
 	if caches {
@@ -416,7 +412,7 @@ func TestProberCloseUnderClosesRetiredProbes(t *testing.T) {
 		}
 		p.mu.Unlock()
 		if retired != 1 {
-			t.Fatalf("the prober keeps %d retired descriptors after the replacement, and 1 was expected", retired)
+			t.Fatalf("retired probe count = %d; expected 1", retired)
 		}
 		fresh = keptAt(&p, path)
 	}
@@ -424,9 +420,9 @@ func TestProberCloseUnderClosesRetiredProbes(t *testing.T) {
 	if closes {
 		want = 1
 	}
-	// The fresh probe is the only descriptor on the second file, and the test keeps another descriptor open on the first file
+	// The fresh probe covers the new inode, while held keeps the retired inode open.
 	if n := p.CloseUnder(root); n != want {
-		t.Fatalf("CloseUnder closed %d descriptors while the first file was held, and %d was expected", n, want)
+		t.Fatalf("CloseUnder(%s) while first inode is open = %d; expected %d", root, n, want)
 	}
 	if closes {
 		closedAt(t, fresh)
@@ -438,12 +434,12 @@ func TestProberCloseUnderClosesRetiredProbes(t *testing.T) {
 		}
 	}
 	if n := p.CloseUnder(root); n != want {
-		t.Fatalf("CloseUnder closed %d descriptors once the first file was free, and %d was expected", n, want)
+		t.Fatalf("CloseUnder(%s) after first inode released = %d; expected %d", root, n, want)
 	}
 	if closes {
 		closedAt(t, old)
 		if current, retired := keptCount(&p); current+retired != 0 {
-			t.Errorf("the prober keeps %d current and %d retired descriptors after both closed, and none were expected", current, retired)
+			t.Errorf("probe counts after closing all = (%d active, %d retired); expected (0, 0)", current, retired)
 		}
 	}
 }

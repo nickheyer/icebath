@@ -18,18 +18,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// programFor is how long what a program's name resolves to on this computer, and the version of each file it keeps its sign-in in, stand
-// before they are looked at again: the time the ACP transport keeps a lookup of a program, so a program installed or signed in to while a
-// page is open is seen within seconds
+// programFor is the cache duration for resolving CLI binaries and credential files.
 const programFor = 2 * time.Second
 
-// identity returns what the route's listing depends on beyond its provider, kind, address and account, as a digest that reveals no
-// secret: for a route that runs a program, the parts program gives; then the route's API, region, project, headers and Query parameters,
-// and who its credential signs in as, or the command its key comes from, otherwise a digest of its key
+// identity returns a non-secret fingerprint of the route's launched program, API mode, region, project, headers, query params, and credentials.
 func (m *Models) identity(cfg *config.Config, route provider.Route) string {
 	parts, _ := m.program(cfg, route)
 	parts = append(parts, "mode="+string(route.Mode), "region="+route.Region, "project="+route.Project)
-	// A header is named in any case, so the names are sorted and written in lower case, and two spellings of one name each keep a part
+	// Sort header names case-insensitively while preserving distinct case variants.
 	names := slices.SortedFunc(maps.Keys(route.Headers), func(a, b string) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a), strings.ToLower(b)), strings.Compare(a, b))
 	})
@@ -49,10 +45,7 @@ func (m *Models) identity(cfg *config.Config, route provider.Route) string {
 	return fingerprint(strings.Join(parts, "|"))
 }
 
-// program returns the parts of a route that runs a program, false for one that runs none, in a fixed order: the value of each variable
-// that may choose the program or its arguments, unset ones included; the program and the arguments a launch takes, or why the arguments
-// can't be read; the file the program's name resolves to on this process's search path with every link followed, and its version; then
-// the version and the digest of each file the kind names as holding the program's sign-in
+// program collects identifying inputs for a route that launches a subprocess, returning false if none applies.
 func (m *Models) program(cfg *config.Config, route provider.Route) ([]string, bool) {
 	if route.Mode != provider.ModeACP && route.Command == "" && m.Spec(route).ProcessCommand == "" {
 		return nil, false
@@ -66,7 +59,7 @@ func (m *Models) program(cfg *config.Config, route provider.Route) ([]string, bo
 			parts = append(parts, name+"="+value)
 		}
 	}
-	// A route that names its own program runs that, whatever its provider would
+	// Explicit route commands override provider defaults.
 	command, args, failure := route.Command, route.Args, error(nil)
 	if command == "" {
 		command, args, failure = instance.Launch(cfg.LookupEnv)
@@ -77,7 +70,7 @@ func (m *Models) program(cfg *config.Config, route provider.Route) ([]string, bo
 	} else {
 		parts = append(parts, "args="+strings.Join(args, "\x00"))
 	}
-	// The program runs with the profile's environment, so a file of its sign-in under the home folder is under the HOME of that environment
+	// Expand catalog credential paths using the profile's environment.
 	var files []string
 	for _, file := range spec.CatalogFiles {
 		if file = strings.TrimSpace(file); file != "" {
@@ -92,9 +85,7 @@ func (m *Models) program(cfg *config.Config, route provider.Route) ([]string, bo
 	return append(parts, found...), true
 }
 
-// launcher returns the provider whose program the route runs, found the way the ACP transport finds it: the provider of the profile with
-// the route's provider name, otherwise the route's kind as a provider nobody added, with the settings kept under the kind's name. A route
-// of neither names its own program and gets a provider of no kind
+// launcher resolves the provider instance or spec responsible for launching the route's subprocess.
 func (m *Models) launcher(cfg *config.Config, route provider.Route) provider.Instance {
 	if instance, ok := m.providers.Instance(cfg, route.Provider); ok {
 		return instance
@@ -113,8 +104,7 @@ func (m *Models) launcher(cfg *config.Config, route provider.Route) provider.Ins
 	return provider.Instance{ID: spec.Name, Spec: spec, Known: true, Settings: view}
 }
 
-// located returns what the program's name resolves to as a launch finds it, provider.Locate with the profile's environment, with every
-// link followed and with the version of the file it ends at, empty when there is none; then a part for each sign-in file
+// located resolves the binary path and version plus state metadata for each credential file.
 func located(command string, lookup func(name string) (string, bool), files []string) []string {
 	binary := ""
 	if found, ok := provider.Locate(command, lookup); ok {
@@ -132,8 +122,7 @@ func located(command string, lookup func(name string) (string, bool), files []st
 	return parts
 }
 
-// signedIn returns the version of a sign-in file with the digest of its bytes, missing for a file that is not there, and for any other
-// file that can't be read the reason, so that file still has a part that stays while nothing changes
+// signedIn returns a version and content digest for a credential file, or "missing" or the stat error.
 func signedIn(path string) string {
 	_, err := os.Stat(path)
 	switch {

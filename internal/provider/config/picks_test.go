@@ -12,7 +12,7 @@ func TestBesideKeepsNames(t *testing.T) {
 		"agent.max_turns":                  "",
 	} {
 		if got := Beside(key); got != want {
-			t.Fatalf("beside %s is %q, not %q", key, got, want)
+			t.Fatalf("Beside(%q) = %q, want %q", key, got, want)
 		}
 	}
 }

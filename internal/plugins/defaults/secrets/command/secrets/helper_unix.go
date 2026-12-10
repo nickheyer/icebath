@@ -20,8 +20,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Runs the helper through sh -c in a session of its own, killed with everything it started at the timeout. Its stdout, false after
-// logging only how it failed, never what it printed
+// helper runs command through sh -c in its own session and kills the process group on timeout.
+// It returns stdout and true on success, or logs only the failure reason (never output) and returns false.
 func helper(ctx context.Context, command string, timeout time.Duration, env map[string]string) (string, bool) {
 	child := maps.Clone(env)
 	if child == nil {
@@ -49,12 +49,12 @@ func helper(ctx context.Context, command string, timeout time.Duration, env map[
 				errno = unix.ErrnoName(en)
 			}
 		}
-		log.Warn().Str("errno", errno).Msg("The helper command of the secret store could not start, so it set no variables")
+		log.Warn().Str("errno", errno).Msg("Secret store helper command could not start; no variables were set")
 		return "", false
 	}
 	err := cmd.Wait()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		log.Warn().Dur("timeout", timeout).Msg("The helper command of the secret store did not finish in time, so it set no variables")
+		log.Warn().Dur("timeout", timeout).Msg("Secret store helper command timed out; no variables were set")
 		return "", false
 	}
 	if err != nil {
@@ -64,14 +64,14 @@ func helper(ctx context.Context, command string, timeout time.Duration, env map[
 		}
 		if code < 0 {
 			log.Warn().Str("signal", unix.SignalName(syscall.Signal(-code))).
-				Msg("The helper command of the secret store was stopped, so it set no variables")
+				Msg("Secret store helper command was terminated; no variables were set")
 		} else {
-			log.Warn().Int("code", code).Msg("The helper command of the secret store failed, so it set no variables")
+			log.Warn().Int("code", code).Msg("Secret store helper command failed; no variables were set")
 		}
 		return "", false
 	}
 	if stdout.Len() > maxOutput {
-		log.Warn().Int("limit", maxOutput).Msg("The helper command of the secret store printed more than it may, so it set no variables")
+		log.Warn().Int("limit", maxOutput).Msg("Secret store helper command exceeded output limit; no variables were set")
 		return "", false
 	}
 	return strings.ToValidUTF8(stdout.String(), "�"), true

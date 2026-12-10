@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The loops and heartbeats of the profile's sessions, read again whenever their file changes
+// Keeps returns the profile's loops state directory for backup tracking.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "loops", Kind: backup.State, Title: "Loops"}}
 }

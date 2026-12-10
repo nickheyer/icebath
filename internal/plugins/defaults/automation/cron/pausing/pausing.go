@@ -6,19 +6,18 @@ import (
 	"time"
 )
 
-// Reason a job made paused carries when none is given, alpha's words
+// CreatedReason is the default pause reason for jobs created in a paused state.
 const CreatedReason = "Created paused, awaiting operator approval."
 
-// What a job is told on being made paused, alpha's words
+// CreatedNotice is the notice shown when a job is created in a paused state.
 const CreatedNotice = "Created PAUSED. Resume to schedule, or explicitly run now."
 
-// The reason a job is made paused with: the one given, otherwise alpha's. Empty for a job not made paused. A reason without paused is
-// refused, as alpha refuses it
+// Created returns the normalized pause reason when paused is true, or an error if a reason is set when paused is false.
 func Created(paused bool, reason string) (string, error) {
 	reason = strings.TrimSpace(reason)
 	switch {
 	case !paused && reason != "":
-		return "", errors.New("A reason for the pause needs the job made paused. Set paused too, or leave the reason out.")
+		return "", errors.New("Cannot specify a pause reason unless paused is true.")
 	case !paused:
 		return "", nil
 	case reason == "":
@@ -27,25 +26,23 @@ func Created(paused bool, reason string) (string, error) {
 	return reason, nil
 }
 
-// Whether a job paused until the moment given resumes at now: one with a time to resume whose time came
+// Due reports whether a timed pause has reached its resume timestamp at now.
 func Due(until, now time.Time) bool {
 	return !until.IsZero() && !until.After(now)
 }
 
-// Whether a job resumed at now keeps the next run it had as due, alpha's rule: a recurring job whose next run came while it was paused
-// keeps it, so the next look fires it late or skips it as its misfire rule says. Any other job takes its schedule's next run from now
+// Keeps reports whether a recurring job resumed at now should preserve an already-past NextRunAt for misfire handling.
 func Keeps(recurring bool, held, now time.Time) bool {
 	return recurring && !held.IsZero() && !held.After(now)
 }
 
-// Whether a job is pinned to a model: it names its own provider or model, so it runs on them whatever the main model becomes
+// Pinned reports whether a job explicitly specifies a provider or model instead of tracking the main model.
 func Pinned(provider, model string) bool {
 	return strings.TrimSpace(provider) != "" || strings.TrimSpace(model) != ""
 }
 
-// The provider and model of a job after a pin, alpha's rule: a model named with the pin wins. Pinned keeps the job's own, or takes the
-// main model and its provider when it names none. Unpinned clears both, so the job follows the main model. A pin with no main model to
-// take is refused
+// Pin computes the resulting provider and model when pinning or unpinning a job.
+// Explicit overrides take precedence; unpinning clears both; pinning without an override captures the main model.
 func Pin(pinned, named bool, provider, model, mainProvider, mainModel string) (string, string, error) {
 	switch {
 	case named:
@@ -55,12 +52,12 @@ func Pin(pinned, named bool, provider, model, mainProvider, mainModel string) (s
 	case Pinned(provider, model):
 		return provider, model, nil
 	case strings.TrimSpace(mainModel) == "":
-		return "", "", errors.New("The job can't be pinned because there is no main model. Pick a main model with /model, or set the job's model.")
+		return "", "", errors.New("Cannot pin job without a main model. Select a model with /model or set the job's model.")
 	}
 	return strings.ToLower(strings.TrimSpace(mainProvider)), strings.TrimSpace(mainModel), nil
 }
 
-// The provider and model a job runs on: its own when pinned, otherwise the main model's
+// Effective returns the provider and model a job runs on, falling back to the main model when unpinned.
 func Effective(provider, model, mainProvider, mainModel string) (string, string) {
 	if Pinned(provider, model) {
 		return provider, model

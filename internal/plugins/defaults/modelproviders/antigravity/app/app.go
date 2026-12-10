@@ -14,8 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// Connectors returns the Google sign-in for an Antigravity account: icebath's own sign-in, or the sign-in that Antigravity keeps on this
-// computer
+// Connectors returns the Google sign-in connectors for Antigravity.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, antigravityconfig.Name, antigravitycredentials.SignIn, antigravitycredentials.Borrowed)}
 }

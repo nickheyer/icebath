@@ -2,9 +2,7 @@ package sessions
 
 import "testing"
 
-// An execution has one of the four kinds and statuses, its stream place never goes below zero, its receipts are numbered from one and
-// each place answers once, and neither the execution nor its session is deleted while a row points at it. A takeover reads the live
-// executions by epoch, and a check reads the executions for one session, each through its own index
+// worker_executions and worker_receipts enforce kind, status, sequence, foreign-key, and index-lookup constraints.
 func TestExecutionsAndReceiptsKeepTheirRules(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)

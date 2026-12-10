@@ -67,13 +67,13 @@ var (
 
 // ToolServiceClient is a client for the icebath.tools.v1.ToolService service.
 type ToolServiceClient interface {
-	// The tools of a profile and how each of their groups stands
+	// Lists all tools, tool groups, toolsets, and tool placement assignments for a profile.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Turns on or off the tools the words name, a word naming a tool or every tool of a group
+	// Enables or disables tools matching the specified tool names, tool titles, group titles, or toolset names.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// What tool search finds for each query among the tools of a profile it would find, as the agent's tool_search answers
+	// Runs tool_search queries against a profile's searchable tools and returns ranked matches.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Changes the tools of a place for a profile: the toolset it starts from, toolsets and tools turned on or off there, or back as shipped
+	// Configures toolset base, additions, exclusions, or defaults for a surface placement.
 	Arrange(context.Context, *v1.ArrangeRequest) (*v1.ArrangeResponse, error)
 }
 
@@ -85,13 +85,13 @@ func NewToolServiceClient(client *connect.Client) ToolServiceClient {
 
 // ToolServiceHandler is an implementation of the icebath.tools.v1.ToolService service.
 type ToolServiceHandler interface {
-	// The tools of a profile and how each of their groups stands
+	// Lists all tools, tool groups, toolsets, and tool placement assignments for a profile.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Turns on or off the tools the words name, a word naming a tool or every tool of a group
+	// Enables or disables tools matching the specified tool names, tool titles, group titles, or toolset names.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// What tool search finds for each query among the tools of a profile it would find, as the agent's tool_search answers
+	// Runs tool_search queries against a profile's searchable tools and returns ranked matches.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Changes the tools of a place for a profile: the toolset it starts from, toolsets and tools turned on or off there, or back as shipped
+	// Configures toolset base, additions, exclusions, or defaults for a surface placement.
 	Arrange(context.Context, *v1.ArrangeRequest) (*v1.ArrangeResponse, error)
 }
 

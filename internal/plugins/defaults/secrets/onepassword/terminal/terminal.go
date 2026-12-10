@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// 1Password as the terminal host reads it: no backends of its own, the token its vault accounts sign in with kept from every command
+// registrant exposes 1Password vault token withholding rules to the terminal host.
 type registrant struct{}
 
 func Register(registry *terminal.Registry) {
@@ -18,8 +18,8 @@ func Register(registry *terminal.Registry) {
 
 func (registrant) Backends() []terminal.Backend { return nil }
 
-// Variable of the service account token the 1Password accounts of the vault sign in with for the profile, which no command gets. The
-// token of the 1Password secret store is the secrets host's to declare
+// Withholds returns the vault service account token variable so terminal commands cannot read it.
+// The secret store token is withheld by the secrets host.
 func (registrant) Withholds(cfg *config.Config) []string {
 	return []string{cmp.Or(strings.TrimSpace(cfg.GetString(onepasswordconfig.VaultTokenEnv)), onepasswordconfig.DefaultTokenEnv)}
 }

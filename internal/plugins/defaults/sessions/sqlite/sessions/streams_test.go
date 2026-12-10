@@ -17,23 +17,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// streamBase is the time the rows of the scan tests are stored at, give or take a few seconds
+// streamBase is the reference timestamp for scan test messages.
 var streamBase = time.Unix(1_700_000_000, 0)
 
-// streamAt returns the time the seconds after streamBase
+// streamAt returns streamBase offset by seconds.
 func streamAt(seconds int) time.Time {
 	return streamBase.Add(time.Duration(seconds) * time.Second)
 }
 
-// stamped returns the message, stored at the seconds after streamBase
+// stamped returns a message stamped at seconds after streamBase.
 func stamped(m *sessionsv1.Message, seconds int) *sessionsv1.Message {
 	m.Time = timestamppb.New(streamAt(seconds))
 	return m
 }
 
-// Each assistant reply since the time whose calls name the word in any ASCII case comes with its session, so a caller pairs a call with a
-// result of its own session. Replies before the time, replies without calls and tool results are left out, and a zero time reads every
-// reply (upstream test_terminal_tool_call_payloads_streams_terminal_calls_since_a_time)
+// CallsNaming returns assistant replies since the threshold with tool calls matching the target name (ASCII case-insensitive), ignoring
+// replies without calls, tool results, and replies before the threshold. Zero threshold scans all records (upstream
+// test_terminal_tool_call_payloads_streams_terminal_calls_since_a_time).
 func TestCallsNamingStreamsTheCallsSinceATime(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -66,18 +66,18 @@ func TestCallsNamingStreamsTheCallsSinceATime(t *testing.T) {
 	want := []string{s + "/call-1", other + "/other", other + "/upper"}
 	slices.Sort(want)
 	if got := scan(streamAt(5)); !slices.Equal(got, want) {
-		t.Fatalf("the calls since the time are %v, want %v", got, want)
+		t.Fatalf("CallsNaming since threshold = %v, want %v", got, want)
 	}
 	want = append(want, s+"/old")
 	slices.Sort(want)
 	if got := scan(time.Time{}); !slices.Equal(got, want) {
-		t.Fatalf("every call is %v, want %v", got, want)
+		t.Fatalf("CallsNaming all = %v, want %v", got, want)
 	}
 }
 
-// Each tool result with a call id since the time whose text holds one of the words in any ASCII case comes with its session, call id, tool
-// and text, in no set order. A word matches as it is written, so a mark of a LIKE pattern in it matches only itself, and no words read
-// nothing (upstream test_blocked_tool_result_payloads_stream_marked_tool_rows_since_a_time)
+// ResultsHolding returns tool result messages with call IDs since the threshold with text matching any term (ASCII case-insensitive),
+// escaping SQL LIKE wildcards literally and returning nothing when terms are empty (upstream
+// test_blocked_tool_result_payloads_stream_marked_tool_rows_since_a_time).
 func TestResultsHoldingStreamsTheMarkedResultsSinceATime(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -106,17 +106,17 @@ func TestResultsHoldingStreamsTheMarkedResultsSinceATime(t *testing.T) {
 		s + "|lower||blocked, in lower case"}
 	slices.Sort(want)
 	if got := scan(streamAt(5), "BLOCKED", "approval"); !slices.Equal(got, want) {
-		t.Fatalf("the marked results since the time are\n%v\nwant\n%v", got, want)
+		t.Fatalf("ResultsHolding since threshold =\n%v\nwant\n%v", got, want)
 	}
 	if got := scan(time.Time{}, "approval_required"); !slices.Equal(got, []string{other + "|pending||approval_required"}) {
-		t.Fatalf("a word with an underscore reads %v", got)
+		t.Fatalf("literal underscore query returned %v", got)
 	}
 	if got := scan(time.Time{}); got != nil {
-		t.Fatalf("no words read %v", got)
+		t.Fatalf("empty terms query returned %v", got)
 	}
 }
 
-// The first error of each ends the read and comes back as each gave it, and a word no call holds reads nothing
+// The first callback error stops scanning immediately and propagates unchanged, and unmatched call names return zero results.
 func TestCallsNamingStopsAtTheFirstErrorOfEach(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -129,20 +129,19 @@ func TestCallsNamingStopsAtTheFirstErrorOfEach(t *testing.T) {
 		calls++
 		return enough
 	}); !errors.Is(err, enough) || calls != 1 {
-		t.Fatalf("a scan whose function failed answered %v after %d calls", err, calls)
+		t.Fatalf("aborted scan returned %v after %d calls", err, calls)
 	}
 	if err := st.CallsNaming(ctx, time.Time{}, "nothing_like_it", func(string, string) error {
-		t.Fatal("a call that names no such word was read")
+		t.Fatal("unmatched call name returned a match")
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// Under a write-ahead log every read made through the context of OneRead sees the state the read began with: a write made inside lands
-// without waiting, the reads after it do not see it, the display read, a read made while a scan walks its rows and a nested OneRead all see
-// that one state, and the view holds. The view is pinned, and so is the nested one and a view with no read. A read after OneRead sees the
-// write (upstream test_reads_inside_a_snapshot_see_one_generation, the pinned of both snapshots in the contract's version of it)
+// Under WAL, every read on OneRead's context observes the snapshot state at read start across writes, display queries, scan callbacks,
+// and nested OneRead calls; both outer and nested views are pinned, and subsequent reads see the write. Nil callbacks return a valid pinned
+// view (upstream test_reads_inside_a_snapshot_see_one_generation).
 func TestOneReadHoldsOneStateAcrossAWrite(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -150,7 +149,7 @@ func TestOneReadHoldsOneStateAcrossAWrite(t *testing.T) {
 	id := ownedTestSession(t, st)
 	probeAppend(t, st, id, plainMessage(sessionsv1.Role_ROLE_USER, "q1"), callMessage("c1", "{}"))
 	if mode := modeOf(st); mode != sqliteconfig.WAL {
-		t.Fatalf("the store opened its file in journal mode %q, want %q", mode, sqliteconfig.WAL)
+		t.Fatalf("store journal mode = %q, want %q", mode, sqliteconfig.WAL)
 	}
 	var before, after, scanned, nested int
 	var listed []*sessionsv1.Message
@@ -184,23 +183,23 @@ func TestOneReadHoldsOneStateAcrossAWrite(t *testing.T) {
 		return err
 	})
 	if err != nil || !held || !pinned {
-		t.Fatalf("a read with a write inside answered held %v, pinned %v, %v", held, pinned, err)
+		t.Fatalf("OneRead with concurrent write returned consistent=%v, pinned=%v, err=%v", held, pinned, err)
 	}
 	if before != 2 || after != 2 || len(listed) != 2 || scanned != 2 || nested != 2 || !nestedHeld || !nestedPinned {
-		t.Fatalf("the reads of one view counted %d, %d, %d, %d and %d messages, nested held %v and pinned %v, want 2 each, held and pinned",
+		t.Fatalf("snapshot message counts = (%d, %d, %d, %d, %d), nested consistent=%v pinned=%v; want 2 each, true, true",
 			before, after, len(listed), scanned, nested, nestedHeld, nestedPinned)
 	}
 	if n, err := st.Shown(ctx, id); err != nil || n != 3 {
-		t.Fatalf("a read after the view counted %d messages, %v, want 3", n, err)
+		t.Fatalf("post-OneRead message count = %d, err=%v; want 3", n, err)
 	}
 	if held, pinned, err := st.OneRead(ctx, nil); err != nil || !held || !pinned {
-		t.Fatalf("a view with no read answered held %v, pinned %v, %v", held, pinned, err)
+		t.Fatalf("nil OneRead returned consistent=%v, pinned=%v, err=%v", held, pinned, err)
 	}
 }
 
-// Under a rollback journal nothing is pinned: a view holds while no write lands, a write inside makes it and a nested OneRead not hold,
-// and each read is its own, so the write never waits for the view. A write of another connection to the file makes the view not hold
-// too. Neither the view nor a nested one is pinned (upstream test_a_delete_journal_store_is_not_pinned_and_any_write_makes_it_inconsistent)
+// Under a rollback journal, OneRead is unpinned: reads run independently without blocking writes, and any write inside the callback (same
+// connection or external) marks outer and nested views inconsistent (upstream
+// test_a_delete_journal_store_is_not_pinned_and_any_write_makes_it_inconsistent).
 func TestOneReadUnderARollbackJournalTellsAWriteLanded(t *testing.T) {
 	t.Parallel()
 	st := rollbackStore(t)
@@ -212,7 +211,7 @@ func TestOneReadUnderARollbackJournalTellsAWriteLanded(t *testing.T) {
 		return err
 	})
 	if err != nil || !held || pinned {
-		t.Fatalf("a view without a write answered held %v, pinned %v, %v", held, pinned, err)
+		t.Fatalf("unpinned OneRead without write returned consistent=%v, pinned=%v, err=%v", held, pinned, err)
 	}
 	var inner, innerPinned bool
 	var seen int
@@ -228,10 +227,10 @@ func TestOneReadUnderARollbackJournalTellsAWriteLanded(t *testing.T) {
 		return err
 	})
 	if err != nil || held || inner || pinned || innerPinned {
-		t.Fatalf("a view with a write inside answered held %v, nested %v, pinned %v, nested pinned %v, %v", held, inner, pinned, innerPinned, err)
+		t.Fatalf("unpinned OneRead with write returned consistent=%v, nested=%v, pinned=%v, nestedPinned=%v, err=%v", held, inner, pinned, innerPinned, err)
 	}
 	if seen != 2 {
-		t.Fatalf("a read after the write inside counted %d messages, want 2", seen)
+		t.Fatalf("read after in-callback write counted %d messages, want 2", seen)
 	}
 	address, err := sqlitex.URI(st.path, "_pragma=busy_timeout(10000)")
 	if err != nil {
@@ -250,11 +249,11 @@ func TestOneReadUnderARollbackJournalTellsAWriteLanded(t *testing.T) {
 		return err
 	})
 	if err != nil || held || pinned {
-		t.Fatalf("a view with a write of another connection inside answered held %v, pinned %v, %v", held, pinned, err)
+		t.Fatalf("unpinned OneRead with external write returned consistent=%v, pinned=%v, err=%v", held, pinned, err)
 	}
 }
 
-// A view stops holding once the store opened its file again, since its reads read the file of the readers it began with
+// A OneRead view becomes inconsistent if the store reopens its database before the view completes.
 func TestOneReadDoesNotHoldAcrossAnotherOpen(t *testing.T) {
 	t.Parallel()
 	st := rollbackStore(t)
@@ -265,15 +264,15 @@ func TestOneReadDoesNotHoldAcrossAnotherOpen(t *testing.T) {
 	counter, known := changeCounter(path)
 	same := &readView{s: st, path: path, reader: reader, counter: counter, known: known}
 	if !same.holds(ctx) {
-		t.Fatal("a view of the open readers does not hold")
+		t.Fatal("active OneRead view reported inconsistent unexpectedly")
 	}
 	moved := &readView{s: st, path: path, reader: new(sql.DB), counter: counter, known: known}
 	if moved.holds(ctx) {
-		t.Fatal("a view of readers the store no longer has holds")
+		t.Fatal("stale OneRead view after reopen still reported consistent")
 	}
 }
 
-// The reader of each view goes back to the pool without the read transaction, so a read on it later sees the writes made since
+// Each OneRead reader returns to the pool without an active read transaction so subsequent reads see newer commits.
 func TestOneReadPutsItsReaderBackWithoutItsTransaction(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -286,19 +285,19 @@ func TestOneReadPutsItsReaderBackWithoutItsTransaction(t *testing.T) {
 			return err
 		})
 		if err != nil || !held || !pinned {
-			t.Fatalf("a view answered held %v, pinned %v, %v", held, pinned, err)
+			t.Fatalf("OneRead returned consistent=%v, pinned=%v, err=%v", held, pinned, err)
 		}
 	}
 	probeAppend(t, st, id, plainMessage(sessionsv1.Role_ROLE_USER, "q2"))
 	for range readPool + 1 {
 		if n, err := st.Shown(ctx, id); err != nil || n != 2 {
-			t.Fatalf("a read after the views counted %d messages, %v, want 2", n, err)
+			t.Fatalf("post-OneRead message count = %d, err=%v; want 2", n, err)
 		}
 	}
 }
 
-// Rows a read inside OneRead left open are closed when OneRead returns: a step on them fails with errViewEnded and never touches the
-// reader, which serves the next read as usual
+// Rows left open inside OneRead are closed cleanly when OneRead returns, failing subsequent Next calls with errViewEnded without touching
+// the underlying reader.
 func TestOneReadEndsWhatItLeftOpen(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -316,16 +315,16 @@ func TestOneReadEndsWhatItLeftOpen(t *testing.T) {
 		return err
 	})
 	if err != nil || !held || leaked == nil {
-		t.Fatalf("a view that left rows open answered held %v, %v", held, err)
+		t.Fatalf("OneRead with leaked rows returned consistent=%v, err=%v", held, err)
 	}
 	defer leaked.Close()
 	if leaked.Next() {
-		t.Fatal("the rows of an ended view went on")
+		t.Fatal("leaked rows remained iterable after OneRead returned")
 	}
 	if !errors.Is(leaked.Err(), errViewEnded) {
-		t.Fatalf("a step on the rows of an ended view answered %v", leaked.Err())
+		t.Fatalf("ended-view row error = %v", leaked.Err())
 	}
 	if n, err := st.Shown(ctx, id); err != nil || n != 2 {
-		t.Fatalf("a read after the view counted %d messages, %v, want 2", n, err)
+		t.Fatalf("post-OneRead message count = %d, err=%v; want 2", n, err)
 	}
 }

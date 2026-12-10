@@ -12,55 +12,48 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A reply streamed to a chat is masked while it still arrives, and a pattern can only be trusted on text it has seen whole. So what goes
-// out before the reply ends stops at a settled boundary. Past it the text could still be a secret or complete one: the token being typed,
-// an Authorization, Bearer or password: label whose value has not come, an open quote after such a label, a private key block without
-// its END line, a PuTTY Private-Lines body, or a piece of a key the next line may go on with. Holding that back keeps the frames prefix
-// stable, so a part of a key is never shown and then masked, and no cut parts a label from its value. The boundary never moves back
-// within a message: settled text has gone out, and a frame without it would not start with the frame before.
+// Streaming reply redaction maintains a monotonically advancing safe prefix boundary (Settled).
+// Text past the boundary may still be incomplete or form a secret (in-progress tokens, unclosed labels/quotes,
+// open PEM/PGP/PuTTY key blocks, or control-split fragments), so buffering it ensures streamed frames stay prefix-stable.
 //
-// The settled text is masked in place as it grows. Each tick masks again only the newly settled text and a bounded lookback before it,
-// so a long reply costs masking work in step with its length. The lengths below count characters, as the scans read them; the functions
-// take and give byte offsets.
+// Settled text is re-redacted incrementally over a bounded lookback window so streaming cost stays linear.
+// Lengths below count runes; functions accept and return byte offsets.
 
 const (
-	// Characters back from the end, or from where an open value starts, that a label can start in
+	// Max runes before text end or an open value start to search for an open label.
 	settleTail = 512
-	// Characters of the longest label, with its separators, that an open value can follow
+	// Max runes for an open label plus its separators.
 	settleLabel = 256
-	// Characters back from the end that an open key block can start in: an 8192 bit PEM key is about 6.5 KB
+	// Max runes back from text end to search for an open key block (an 8192-bit PEM key is ~6.5 KB).
 	settleBlock = 16384
-	// Characters of settled text masked again before each newly settled piece, at most
+	// Max runes of committed text re-scanned before newly settled text.
 	settleLookback = 1024
-	// Opaque body a still arriving token is probed with, which a pass masks only when what came before makes it a key
+	// Synthetic opaque probe appended to test whether a trailing fragment can grow into a secret.
 	settleProbe = "Q7mZ2xW9rT4kL8vB3nH6pD1sF5gJ0cYa8Kd2LmP4"
-	// The text a PEM header opens with, held from its first character at the end of the text
+	// PEM header prefix buffered from its first character at text end.
 	pemBegin = "-----BEGIN"
 )
 
-// What a still arriving token is probed with: the opaque body alone, and after each separator that joins one into a credential, as in
-// id.secret, bot:token and user@host
+// Probe suffixes tested against trailing fragments (bare and after credential separators '.', ':', '-', '_', '@').
 var settleContinuations = []string{settleProbe, "." + settleProbe, ":" + settleProbe, "-" + settleProbe, "_" + settleProbe,
 	"@example.com/"}
 
-// Literal starts of secrets the prefix patterns don't carry: a JWT, a base64 PEM key, an age key and a Discord mfa. token. Their passes
-// mask them glued to a word too, so they hold wherever they stand in a token. mfa. holds from its first character, or its 84 character
-// body could go out almost whole before the pass that knows the complete token sees it
+// Unanchored secret prefixes (JWT, base64 PEM, age key, Discord mfa.), buffered even mid-word.
+// mfa. is buffered from its first character because its 84-char body would otherwise stream nearly intact before matching.
 var unanchoredLiterals = []string{"eyJ", "LS0tLS1CRUdJTi", "AGE-SECRET-KEY-1", "mfa."}
 
 const (
-	// Words of a label whose value is a secret
+	// Label keywords indicating a secret value.
 	holdKeyword = `(?:key|token|secret|passw(?:or)?d|pass(?:phrase)?|pwd|pw|credentials?|auth[` + pyWord + `]*|cookie|sig[` + pyWord +
 		`]*|bearer)`
-	// A value still open after its label: a quoted one up to its own quote, or a token
+	// Open value following a label (unclosed quoted string or non-space token).
 	holdValue = `(?:\\?"[^"\n]*|\\?'[^'\n]*|` + notBlank + `*)`
-	// The value of a command line flag, whose quoted form may run over lines up to its closing quote, as the flag pass reads it
+	// Open CLI flag value (quoted form may span lines up to closing quote).
 	holdFlagValue = `(?:\\?"(?:\\[\s\S]|[^"\\]){0,512}\\?|\\?'(?:'\\''|[^']){0,512}|` + notBlank + `*)`
 )
 
-// Labels whose value may still be arriving, each with the value as far as it has come: an Authorization or Proxy-Authorization header
-// with its scheme and credential, a bearer token, a command line flag and its value, the -p of docker login, a NAME: or NAME= pair, a
-// connection string password, which a later host= or user= masks, and a cookie list
+// Label/value patterns buffered until complete: Authorization headers, bearer tokens, CLI flags,
+// docker login -p, NAME:/NAME= pairs, connection-string passwords, and Cookie lists.
 var openLabels = []string{
 	`(?<![` + pyWord + `])(?:proxy-)?authorization` + blank + `*(?::` + blank + `*(?:` + notBlank + `+[ \t]+)?` + notBlank + `*)?`,
 	`(?<![` + pyWord + `])bearer` + blank + `*` + notBlank + `*`,
@@ -73,7 +66,7 @@ var openLabels = []string{
 	`(?<![` + pyWord + `])(?:set-)?cookie:[ \t]*(?:[^` + strs.SpaceClass + `;]+;[ \t]*)*` + notBlank + `*`,
 }
 
-// The labels as one alternation after prefix, each followed by end
+// holdLabels joins openLabels into a single alternation with prefix and end suffix.
 func holdLabels(prefix, end string) string {
 	alternatives := make([]string, len(openLabels))
 	for i, label := range openLabels {
@@ -83,41 +76,36 @@ func holdLabels(prefix, end string) string {
 }
 
 var (
-	// An open label whose value runs to the end of the text
+	// Open label with a value running to text end.
 	openTail = regexp2.MustCompile(pyCase(holdLabels("", `\z`)), regexp2.IgnoreCase)
-	// The same, matched only where the search starts
+	// Same open label pattern anchored at search start.
 	openTailAt = regexp2.MustCompile(pyCase(holdLabels(`\G`, `\z`)), regexp2.IgnoreCase)
-	// The labels alone, wherever they end: where an open label can start
+	// Open label prefixes without end anchor (to locate candidate starts).
 	openHead = regexp2.MustCompile(pyCase(holdLabels("", "")), regexp2.IgnoreCase)
-	// A Cookie: list or a connection string password=, whose values run over blanks, so the last token of a line does not anchor them
+	// Multiline-value openers (Cookie: or password=) allowing spaces in values.
 	lineOpener = regexp2.MustCompile(pyCase(`(?<![`+pyWord+`])(?:(?:set-)?cookie:|(?:password|pwd)[ \t]*=)`), regexp2.IgnoreCase)
-	// A BEGIN header still being written, or a whole one of a block the key pass masks, a PEM or PGP private key. A certificate or a
-	// public key header holds nothing
+	// Partial or full private-key BEGIN header (excludes certificates and public keys).
 	pemHold = regexp.MustCompile(`-----BEGIN(?:[A-Z0-9 ]*-{0,4}\z|[A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)`)
-	// An END line of a block
+	// Key block END line.
 	pemEnd = regexp.MustCompile(`-----END[A-Z0-9 ]*-----`)
-	// A PuTTY key's Private-Lines: header and its body lines up to the end of the text, the body still arriving: lines end in CRLF, LF or
-	// an escaped \n or \r\n and may carry a line number gutter
+	// Open PuTTY Private-Lines header and body lines running to text end.
 	ppkOpen = regexp.MustCompile(`\APrivate-Lines:[ \t]*\p{Nd}*[ \t]*` +
 		`(?:(?:\r?\n|\\r\\n|\\n)[ \t]*(?:\p{Nd}+[|:\t][ \t]*)?[A-Za-z0-9+/=]*[ \t]*)*\z`)
 )
 
-// Byte offset in text where the part that can no longer become part of a secret ends, judged by the scrub of text sent to a chat for no
-// one profile: every secret shape, the values held for every profile and phone numbers masked
+// SettledEnd returns the byte offset in text up to which content cannot form or complete a secret under chat redaction.
 func SettledEnd(text string) int {
 	return settledEnd(text, chatScrub)
 }
 
-// Text sent to a chat for no one profile, masked: what SettledEnd probes with
+// chatScrub redacts text as outbound chat output across all profiles.
 func chatScrub(text string) string {
 	return Egress("", text, false, false)
 }
 
-// Text of a reply streamed to a chat with its settled part masked by scrub, and the byte offset in it where that part ends; all of the
-// text is settled once done. scrubbed is the settled part this gave back the last time: while text still starts with it, only the newly
-// settled text and a bounded lookback before it are masked again, to a fixed point of scrub. The end never moves back, and a newly
-// settled piece that would change how the text already sent masks is held, with all after it, until the reply ends and is masked from
-// the start of its line. scrub also judges whether a still arriving token can become a secret; nil judges and masks as SettledEnd does
+// Settled incrementally redacts a streaming reply up to the safe boundary (or full text when done).
+// While text still begins with scrubbed, only the newly settled region plus a bounded lookback is re-redacted.
+// If new text would alter the already-sent prefix, Settled stops at upto until done, then redacts from line start.
 func Settled(text, scrubbed string, done bool, scrub func(string) string) (string, int) {
 	if scrub == nil {
 		scrub = chatScrub
@@ -126,7 +114,7 @@ func Settled(text, scrubbed string, done bool, scrub func(string) string) (strin
 	if strings.HasPrefix(text, scrubbed) {
 		upto = len(scrubbed)
 	}
-	// Once settled, text stays settled: a hold that fires on a later character (https://a may start am_) holds only what follows
+	// Never move the boundary backward past already-committed text.
 	settled := len(text)
 	if !done {
 		settled = max(settledEnd(text, scrub), upto)
@@ -136,7 +124,7 @@ func Settled(text, scrubbed string, done bool, scrub func(string) string) (strin
 	}
 	start := lookbackStart(text, upto)
 	if done {
-		// A value longer than the lookback may stand across upto: the masking reaches back to the start of its line
+		// Values longer than lookback may span upto; reach back to line start at completion.
 		start = min(start, strings.LastIndexByte(text[:upto], '\n')+1)
 	}
 	if settled <= start {
@@ -144,14 +132,13 @@ func Settled(text, scrubbed string, done bool, scrub func(string) string) (strin
 	}
 	masked := fixpoint(text[start:settled], scrub)
 	if !done && !strings.HasPrefix(masked, text[start:upto]) {
-		// The new text changes how the text already sent masks. That text can't be rewritten, and nothing may follow it, as the new text
-		// masks right only beside the changed form: it waits until the reply ends and is masked whole
+		// Wait until completion if new text would retroactively alter the committed prefix.
 		return text, upto
 	}
 	return text[:start] + masked + text[settled:], start + len(masked)
 }
 
-// Byte offset in text where the part that can no longer become part of a secret ends, scrub judging the still arriving token
+// settledEnd computes the safe byte boundary in text using scrub to probe trailing fragments.
 func settledEnd(text string, scrub func(string) string) int {
 	n := len(text)
 	if n == 0 {
@@ -179,9 +166,7 @@ func settledEnd(text string, scrub func(string) string) int {
 			end = run
 		}
 	}
-	// To a fixed point: the settled text must not end in an open label itself (Authorization: Bearer with its value held by another
-	// rule), and no boundary may cut a key block. A label settled apart from its value is masked alone, the scheme word becoming ***, and
-	// its value masks no more after that
+	// Iterate to a fixed point so the committed prefix neither ends inside an open label nor splits a key block.
 	for {
 		prev := end
 		start := tail
@@ -200,10 +185,9 @@ func settledEnd(text string, scrub func(string) string) int {
 	}
 }
 
-// Whether the still arriving token after context is a secret or could grow into one: it holds the literal start of a secret or ends in
-// the beginning of one, scrub masks it already, or scrub masks it once a continuation is added. The literal starts are judged on the raw
-// token and on its shadow, the text the masking passes match on: they drop escape sequences and control characters first, so
-// \x1b[32mAKIA, and its head \x1b[32mAK, starts a key there although m stands before it raw
+// tokenMayBeSecret reports whether a trailing token after context matches a secret prefix,
+// is currently redacted by scrub, or becomes redacted when a continuation probe is appended.
+// Checks both raw text and its escape-stripped shadow.
 func tokenMayBeSecret(context, token string, scrub func(string) string) bool {
 	if slices.ContainsFunc(unanchoredLiterals, func(lit string) bool { return strings.Contains(token, lit) }) || hexIDTail(token) {
 		return true
@@ -234,8 +218,7 @@ func tokenMayBeSecret(context, token string, scrub func(string) string) bool {
 	return false
 }
 
-// Whether the token ends in the 32 hex id of a Zhipu key still arriving, 8 to 32 lower case hex characters standing apart from any name
-// they could be part of: no probe completes it until its .secret part does
+// hexIDTail reports whether token ends with an 8-32 lowercase hex ID that could be the prefix of a Zhipu key.
 func hexIDTail(token string) bool {
 	run := len(token) - len(strings.TrimRight(token, "0123456789abcdef"))
 	if run < 8 || run > 32 {
@@ -248,8 +231,7 @@ func hexIDTail(token string) bool {
 	return !(asciiAlnum(c) || c == '_' || c == '.' || c == '-')
 }
 
-// Whether a literal of the prefix patterns stands in the view where no letter or digit comes before it. The prefix patterns match only
-// such a literal, so am_ inside stream_accepted never starts a key
+// anchoredLiteral reports whether view contains a prefix literal not preceded by an ASCII alphanumeric character.
 func anchoredLiteral(view string, literals []string) bool {
 	for _, lit := range literals {
 		if lit == "" {
@@ -270,9 +252,8 @@ func anchoredLiteral(view string, literals []string) bool {
 	return false
 }
 
-// Whether the view ends in the beginning of a literal, that beginning standing at the start of the view or after a character that is
-// no letter or digit. A bare number is no such beginning: it may start 1//0, but the refresh token mask keeps 1//0 and the characters
-// after it in sight, so showing the digits first leaks nothing and the frames stay prefix stable
+// endsInLiteral reports whether view ends with a non-digit prefix of any secret literal at a non-alphanumeric boundary.
+// Pure digits are excluded so refresh token masks like "1//0..." stay prefix-stable.
 func endsInLiteral(view string, literals []string) bool {
 	longest := 0
 	for _, lit := range literals {
@@ -290,8 +271,8 @@ func endsInLiteral(view string, literals []string) bool {
 	return false
 }
 
-// Start of the first key block at byte lo or after whose END line does not end by byte end, or of a header still being written at the
-// end of the text, else -1: a cut inside a block leaves both halves raw
+// openKeyBlock returns the start offset of the first unclosed key block at or after lo,
+// or of a trailing partial "-----BEGIN" header, or -1 if none.
 func openKeyBlock(text string, lo, end int) int {
 	for from := lo; from < len(text); {
 		found := pemHold.FindStringIndex(text[from:])
@@ -307,7 +288,7 @@ func openKeyBlock(text string, lo, end int) int {
 		}
 		from = stop
 	}
-	// The END line's own dashes are header characters, so its last dashes never read as a BEGIN being written
+	// Skip END dashes so they are not misread as a new BEGIN prefix.
 	for k := min(len(pemBegin), len(text)); k > 0; k-- {
 		if strings.HasPrefix(pemBegin, text[len(text)-k:]) && (k == len(text) || !pemHeaderByte(text[len(text)-k-1])) {
 			return len(text) - k
@@ -316,14 +297,13 @@ func openKeyBlock(text string, lo, end int) int {
 	return -1
 }
 
-// Whether the byte is one a PEM header line is written in: capital letters, digits and dashes
+// pemHeaderByte reports whether c is valid in a PEM armor header (uppercase ASCII, digit, or '-').
 func pemHeaderByte(c byte) bool {
 	return c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-'
 }
 
-// Where the trailing token starting at byte tokenStart is probed from. A token longer than any secret, such as a rule of dots or a long
-// path, is probed from a character that no key body holds, within settleTail characters of the end, so a key still arriving is seen
-// whole; -1 when there is none, an opaque blob held whole
+// probeStart finds a non-token boundary within settleTail runes of text end from which to probe long tokens,
+// or returns -1 if an opaque tail exceeds settleTail.
 func probeStart(text string, tokenStart int) int {
 	from := runesBack(text, len(text), settleTail)
 	if from <= tokenStart {
@@ -337,17 +317,14 @@ func probeStart(text string, tokenStart int) int {
 	return -1
 }
 
-// Whether the head of a token longer than settleTail characters is a secret or could grow into one. Such a token is probed near its end,
-// which no longer sees how it began, so an eyJ JWT or an sk- key with a long body would settle raw: its first settleTail characters, with
-// the line before them, are judged as a token still arriving, which keeps the cost bounded
+// longTokenHead probes the leading settleTail runes of an overlong trailing token so prefixes like eyJ or sk- are still caught.
 func longTokenHead(text string, tokenStart int, scrub func(string) string) bool {
 	head := text[tokenStart:runesAhead(text, tokenStart, settleTail)]
 	return tokenMayBeSecret(text[lineFrom(text, tokenStart):tokenStart], head, scrub)
 }
 
-// Start of the earliest open label and value that runs to byte end, else -1. Labels are looked for within settleTail characters of end,
-// and within settleTail characters before each place an open value can start; a candidate there is found by the labels alone and taken
-// only when it runs to end, so the cost of a tick does not grow with the length of the value
+// openTailStart returns the earliest byte offset of an open label/value running to byte end, or -1.
+// Searches within settleTail runes of end and before each anchor in openAnchors so long values stay O(1) per tick.
 func openTailStart(text string, end int) int {
 	tailLo := runesBack(text, end, settleTail)
 	best := searchIn(openTail, text, tailLo, end)
@@ -370,11 +347,8 @@ func openTailStart(text string, end int) int {
 	return best
 }
 
-// Where the open region that ends at byte end can start: its trailing token, the last separator inside that token (?token= or --key=,
-// a value's own trailing base64 padding not counted), the last double and the last single quote on its line, each kind on its own so a
-// later apostrophe never hides the opening quote of a value, and the last Cookie: list or password= on its line. An open value has no
-// fixed length, as an STS SessionToken runs to 1 or 2 KB, so its label is looked for just before one of these, never in a fixed window
-// before the end that the value outgrows
+// openAnchors returns candidate offsets where an open value ending at byte end could start:
+// trailing token start, last '=' or ':', last '"' and '\” on the line, and last multiline lineOpener.
 func openAnchors(text string, end int) []int {
 	lineStart := strings.LastIndexByte(text[:end], '\n') + 1
 	tokenStart := strings.LastIndexAny(text[:end], " \t\r\n") + 1
@@ -401,8 +375,7 @@ func openAnchors(text string, end int) []int {
 	return anchors
 }
 
-// Start of the last Cookie: list or connection string password= between bytes lo and end, else -1: their values run over blanks, so
-// the trailing token does not anchor them
+// lastLineOpener returns the start offset of the last Cookie: or password= opener in text[lo:end], or -1.
 func lastLineOpener(text string, lo, end int) int {
 	if !strings.ContainsAny(text[lo:end], ":=") {
 		return -1
@@ -417,8 +390,7 @@ func lastLineOpener(text string, lo, end int) int {
 	return last
 }
 
-// Start of the run of token characters at the end of the text that a control or zero width character ends, at byte lo or after, else
-// -1: the masking passes join a token such characters split, so the next character may still make the run a key
+// controlRun returns the start offset (at or after lo) of a trailing token/control run ending in a control character, or -1.
 func controlRun(text string, lo int) int {
 	last, size := utf8.DecodeLastRuneInString(text)
 	if size == 0 || !control(last) {
@@ -435,9 +407,7 @@ func controlRun(text string, lo int) int {
 	return start
 }
 
-// Where masking starts again before byte upto: the start of its line, at most settleLookback characters back, as patterns anchored at a
-// line start, YAML keys and connection strings among them, need it; past that the start of the word there. A candidate that spans lines
-// never reaches back this far, as settledEnd holds it until it is complete
+// lookbackStart returns the re-redaction start offset before upto (line start up to settleLookback runes, or word start).
 func lookbackStart(text string, upto int) int {
 	lo := runesBack(text, upto, settleLookback)
 	if newline := strings.LastIndexByte(text[lo:upto], '\n'); newline >= 0 {
@@ -449,9 +419,7 @@ func lookbackStart(text string, upto int) int {
 	return strings.LastIndexAny(text[:lo], " \t") + 1
 }
 
-// Text masked by scrub until it no longer changes, four passes at most. A pass masks its own output again (Bearer abcd...wxyz becomes
-// Bearer ***), and settled text is masked again beside later text and once the reply ends, so only a fixed point goes out, which those
-// passes leave as it is. Each pass only adds masks, so the passes end
+// fixpoint applies scrub iteratively (up to 4 passes) until output stabilizes.
 func fixpoint(text string, scrub func(string) string) string {
 	for range 4 {
 		again := scrub(text)
@@ -463,7 +431,7 @@ func fixpoint(text string, scrub func(string) string) string {
 	return text
 }
 
-// Start of the line holding byte at, at most settleTail characters back
+// lineFrom returns the start of the line containing byte at, capped at settleTail runes back.
 func lineFrom(text string, at int) int {
 	from := runesBack(text, at, settleTail)
 	if newline := strings.LastIndexByte(text[from:at], '\n'); newline >= 0 {
@@ -472,8 +440,7 @@ func lineFrom(text string, at int) int {
 	return from
 }
 
-// First match of re in text[:hi] that starts at byte lo or after, as Python's search with pos and endpos finds it, else -1. The one
-// character before lo stays in sight of a lookbehind, which is as far back as the patterns of the hold look
+// searchIn finds the first match offset of re in text[lo:hi] while keeping one rune before lo visible to lookbehinds, or -1.
 func searchIn(re *regexp2.Regexp, text string, lo, hi int) int {
 	if lo > hi {
 		return -1
@@ -487,7 +454,7 @@ func searchIn(re *regexp2.Regexp, text string, lo, hi int) int {
 	return base + start
 }
 
-// Byte offset of the character k characters before byte i of the text, or 0
+// runesBack returns the byte offset k runes before byte i in text, or 0.
 func runesBack(text string, i, k int) int {
 	if i <= k {
 		return 0
@@ -499,7 +466,7 @@ func runesBack(text string, i, k int) int {
 	return i
 }
 
-// Byte offset of the character k characters after byte i of the text, or len(text)
+// runesAhead returns the byte offset k runes after byte i in text, or len(text).
 func runesAhead(text string, i, k int) int {
 	if len(text)-i <= k {
 		return len(text)
@@ -511,18 +478,18 @@ func runesAhead(text string, i, k int) int {
 	return i
 }
 
-// Character of the text that ends at byte i, which is past the start
+// charBefore returns the rune ending at byte i in text.
 func charBefore(text string, i int) rune {
 	r, _ := utf8.DecodeLastRuneInString(text[:i])
 	return r
 }
 
-// Whether the byte is an ASCII letter or digit
+// asciiAlnum reports whether c is an ASCII letter or digit.
 func asciiAlnum(c byte) bool {
 	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
 }
 
-// Whether a character is a letter or a number, as Python's str.isalnum reads one
+// pyAlnum reports whether r is a Unicode letter or number (matching Python str.isalnum).
 func pyAlnum(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsNumber(r)
 }

@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Longest one connection, read or write of a readiness request may take
+// probeTimeout is the per-operation timeout for readiness HTTP requests.
 const probeTimeout = 5 * time.Second
 
-// Connection whose every read and write gets the probe's timeout
+// timedConn enforces probeTimeout on every Read and Write.
 type timedConn struct {
 	net.Conn
 }
@@ -34,15 +34,13 @@ func (c timedConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-// Failure to connect, set apart from a failure of the exchange after it
+// dialError distinguishes TCP connection failures from post-connect HTTP errors.
 type dialError struct{ err error }
 
 func (e *dialError) Error() string { return e.err.Error() }
 func (e *dialError) Unwrap() error { return e.err }
 
-// Client of the readiness probe: the proxies and authorities of the environment, such as the profile's, a timeout on each step and a few
-// redirects at most, any answer counting. It asks the started app alone, so a redirect to another host is that answer and is never
-// followed off this machine
+// probeClient builds an HTTP client configured with env proxies/CAs that stops redirects across hosts or loops.
 func probeClient(env httpx.Env) *http.Client {
 	dial := httpx.Dialing(&net.Dialer{Timeout: probeTimeout})
 	transport := &http.Transport{
@@ -76,8 +74,7 @@ func probeClient(env httpx.Env) *http.Client {
 	}}
 }
 
-// Why a readiness URL can't be asked: a port that is no number, a path holding a space, a control character or one a request line can't
-// carry
+// checkURL validates the port and request path of a readiness probe URL.
 func checkURL(url string) error {
 	rest := strings.TrimPrefix(url, "http://")
 	host, path := rest, "/"
@@ -86,7 +83,7 @@ func checkURL(url string) error {
 	}
 	if i := strings.LastIndexByte(host, ':'); i >= 0 {
 		if port := host[i+1:]; port != "" && strings.Trim(port, "0123456789") != "" {
-			return fmt.Errorf("The port %s in the address to check is not a number.", port)
+			return fmt.Errorf("Port %s in readiness URL is not numeric.", port)
 		}
 	}
 	if i := strings.IndexByte(path, '#'); i >= 0 {
@@ -95,16 +92,15 @@ func checkURL(url string) error {
 	for i, c := range []rune(path) {
 		switch {
 		case c <= 0x20 || c == 0x7f:
-			return fmt.Errorf("The path %s in the address to check has a space or a control character.", path)
+			return fmt.Errorf("Path %s in readiness URL contains whitespace or control characters.", path)
 		case c > 0x7f:
-			return fmt.Errorf("The path in the address to check has the character %c at position %d, which is not allowed in a request.", c, i)
+			return fmt.Errorf("Path in readiness URL contains disallowed character %c at index %d.", c, i)
 		}
 	}
 	return nil
 }
 
-// Asks the URL in the environment until it answers with any status or the wait runs out: whether it answered, its status, and the last
-// reason it could not be reached
+// poll probes url until it receives any HTTP response or wait expires, returning (ready, statusCode, lastError).
 func poll(ctx context.Context, env httpx.Env, url string, wait, interval time.Duration) (bool, *int, string) {
 	client := probeClient(env)
 	deadline := time.Now().Add(wait)
@@ -131,7 +127,7 @@ func poll(ctx context.Context, env httpx.Env, url string, wait, interval time.Du
 	return false, nil, failure
 }
 
-// Plain reason a readiness request failed
+// reason returns a concise error description for a failed readiness probe.
 func reason(err error) string {
 	if dial, ok := errors.AsType[*dialError](err); ok {
 		err = dial.err
@@ -140,9 +136,9 @@ func reason(err error) string {
 	var timeout net.Error
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout():
-		return "the request timed out"
+		return "request timed out"
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
-		return "the app closed the connection without an answer"
+		return "connection closed without response"
 	case errors.As(err, &errno):
 		return errno.Error()
 	}

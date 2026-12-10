@@ -6,13 +6,13 @@ import (
 	"strings"
 )
 
-// Error of the splitters for a quote that is never closed
+// errUnterminatedQuote indicates a quote was never closed.
 var errUnterminatedQuote = errors.New("unterminated quote")
 
-// Error of the POSIX splitters for a backslash ending the input with nothing left to escape
+// errTrailingBackslash indicates a trailing escape backslash at end of input.
 var errTrailingBackslash = errors.New("trailing backslash")
 
-// Words of a command line written for this host: split the way a POSIX shell splits them, and on Windows at blanks with quotes grouping and every backslash kept as typed, the way its command lines and paths use them
+// splitCommandLine splits s using POSIX shell word rules, or literal-backslash rules on Windows.
 func splitCommandLine(s string) ([]string, error) {
 	if runtime.GOOS == "windows" {
 		return split(s, literal)
@@ -20,7 +20,7 @@ func splitCommandLine(s string) ([]string, error) {
 	return split(s, 0)
 }
 
-// Splitting rules beyond plain POSIX words: comments, backslashes taken literally, operator tokens
+// mode configures optional splitting behaviors: comments, literal backslashes, and shell operators.
 type mode uint8
 
 const (
@@ -29,7 +29,7 @@ const (
 	operators
 )
 
-// Operators longer than one character, longest first so the scan takes the longest match
+// longOperators lists multi-character shell operators longest-first.
 var longOperators = []string{"<<-", "<<<", ";;&", "&>>", "&&", "||", ";;", ";&", "|&", "<<", ">>", "<&", ">&", "<>", ">|", "&>"}
 
 type scanner struct {
@@ -72,7 +72,7 @@ func split(s string, m mode) ([]string, error) {
 	}
 }
 
-// Longest operator at the scan position
+// operator reads the longest matching shell operator at the current position.
 func (sc *scanner) operator() string {
 	rest := sc.s[sc.i:]
 	n := 1
@@ -86,7 +86,7 @@ func (sc *scanner) operator() string {
 	return rest[:n]
 }
 
-// Word at the scan position, a slice of the input when it holds no quote or escape. false when it held nothing, not even empty quotes
+// word reads one shell-style word at the current position, returning false if empty and unquoted.
 func (sc *scanner) word() (string, bool, error) {
 	s, start, i := sc.s, sc.i, sc.i
 	b := sc.buf[:0]
@@ -142,7 +142,7 @@ func (sc *scanner) word() (string, bool, error) {
 	return string(b), len(b) > 0 || quoted, nil
 }
 
-// Appends the inside of a double-quoted run that starts at i, after its opening quote, and gives the position after the closing quote
+// doubleQuoted appends the body of a double-quoted segment starting at i and returns the index after its closing quote.
 func (sc *scanner) doubleQuoted(b []byte, i int) ([]byte, int, error) {
 	s := sc.s
 	escapes := sc.m&literal == 0

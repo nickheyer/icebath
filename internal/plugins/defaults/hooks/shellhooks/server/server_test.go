@@ -15,14 +15,13 @@ import (
 	hooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1"
 )
 
-// A hook and a webhook that each hold references, with a comment
+// Sample config containing env var references and an inline YAML comment.
 const settings = "hooks:\n  shell:\n    events:\n      pre_tool_call:\n        # the check\n" +
 	"        - command: ${HOOK_DIR}/check.sh --token ${HOOK_TOKEN}\n          matcher: ${HOOK_TOOLS}\n          timeout: 30\n" +
 	"    outbound:\n      team:\n        url: https://example.test/hooks/${HOOK_KEY}\n        events:\n          - post_tool_call\n" +
 	"        secret_env: ${HOOK_VARIABLE}\n"
 
-// The service of the hooks of a profile whose settings file holds the settings above, written once as icebath writes it. The service and
-// the path of the file
+// served initializes a test hooks service with the sample config and returns the service and config file path.
 func served(t *testing.T) (*service, string) {
 	t.Helper()
 	for name, value := range map[string]string{"HOOK_DIR": "/opt/hooks", "HOOK_TOKEN": "tok-never-shown", "HOOK_TOOLS": "terminal",
@@ -65,12 +64,12 @@ func file(t *testing.T, path string) string {
 	return string(data)
 }
 
-// What a listing, a change or a test tells holds no value a variable holds
+// unread fails the test if text contains any expanded env var secret value.
 func unread(t *testing.T, what string, text string) {
 	t.Helper()
 	for _, value := range []string{"tok-never-shown", "key-never-shown", "/opt/hooks", "HOOK_SIGNING_NEVER_SHOWN"} {
 		if strings.Contains(text, value) {
-			t.Fatalf("%s shows %s:\n%s", what, value, text)
+			t.Fatalf("%s leaked %s:\n%s", what, value, text)
 		}
 	}
 }
@@ -82,16 +81,16 @@ func TestListingShowsWhatIsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unread(t, "the listing", listing.String())
+	unread(t, "listing", listing.String())
 	if hooks := listing.GetHooks(); len(hooks) != 1 || hooks[0].GetCommand() != "${HOOK_DIR}/check.sh --token ${HOOK_TOKEN}" ||
 		hooks[0].GetMatcher() != "${HOOK_TOOLS}" {
-		t.Fatalf("the hooks are listed as %v", hooks)
+		t.Fatalf("unexpected hooks listing: %v", hooks)
 	}
 	webhooks := listing.GetWebhooks()
 	if len(webhooks) != 1 || webhooks[0].GetUrl() != "https://example.test/hooks/${HOOK_KEY}" ||
 		webhooks[0].GetLabel() != "https://example.test/hooks/${HOOK_KEY}" || webhooks[0].GetSecretEnv() != "${HOOK_VARIABLE}" ||
 		webhooks[0].GetUnsigned() != "${HOOK_VARIABLE} is not set" {
-		t.Fatalf("the webhooks are listed as %v", webhooks)
+		t.Fatalf("unexpected webhooks listing: %v", webhooks)
 	}
 }
 
@@ -110,18 +109,18 @@ func TestChangesNameHooksAsListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "timeout: 30", "timeout: 45", 1); got != want {
-		t.Fatalf("changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after edit, file:\n%s\nwant:\n%s", got, want)
 	}
-	unread(t, "the change", changed.String())
-	// Allowed by the command as listed, and as a user types it with its variables put in, and revoked as listed
+	unread(t, "edit response", changed.String())
+	// Allow succeeds with both raw and expanded commands, and Revoke works by raw command.
 	for _, typed := range []string{command, "/opt/hooks/check.sh --token tok-never-shown"} {
 		allowed, err := s.Allow(ctx, &hooksv1.AllowRequest{Event: "pre_tool_call", Command: typed})
 		if err != nil {
 			t.Fatal(err)
 		}
-		unread(t, "allowing", allowed.String())
+		unread(t, "allow response", allowed.String())
 		if hook := allowed.GetHooks().GetHooks()[0]; !hook.GetAllowed() {
-			t.Fatalf("allowed as %s, the hook is listed as %v", typed, hook)
+			t.Fatalf("after Allow(%q), hook=%v", typed, hook)
 		}
 	}
 	revoked, err := s.Revoke(ctx, &hooksv1.RevokeRequest{Event: "pre_tool_call", Command: command})
@@ -129,15 +128,15 @@ func TestChangesNameHooksAsListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if revoked.GetRemoved() != 1 || revoked.GetHooks().GetHooks()[0].GetAllowed() {
-		t.Fatalf("revoked, the hooks are %v", revoked)
+		t.Fatalf("unexpected revoke response: %v", revoked)
 	}
-	// A test of the hook is told by its command as written
+	// Check returns the unexpanded command in its result.
 	tested, err := s.Check(ctx, &hooksv1.CheckRequest{Event: "pre_tool_call", Command: command})
 	if err != nil {
 		t.Fatal(err)
 	}
-	unread(t, "the check", tested.String())
+	unread(t, "check response", tested.String())
 	if checks := tested.GetChecks(); len(checks) != 1 || checks[0].GetCommand() != command {
-		t.Fatalf("the check is %v", checks)
+		t.Fatalf("unexpected check response: %v", checks)
 	}
 }

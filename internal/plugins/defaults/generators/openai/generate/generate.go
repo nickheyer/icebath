@@ -15,31 +15,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// pickerLimit bounds how long a picker, a setting or a tool schema waits for a model list that is read again.
+// pickerLimit bounds model list fetches for pickers, settings, and tool schemas.
 const pickerLimit = 10 * time.Second
 
-// Services draws through OpenAI's images API with the profile's OpenAI key, and through the ChatGPT images endpoint with the Codex sign-in.
+// Services implements OpenAI image generation via either the OpenAI Images API or ChatGPT Codex OAuth.
 type Services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
 	models    *models.Models
 }
 
-// Register adds both services and returns them, for the settings that offer what their refusals taught.
+// Register registers the OpenAI image generation service and returns it for settings callbacks.
 func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry, m *models.Models) *Services {
 	s := &Services{providers: providers, creds: creds, models: m}
 	registry.Register(s)
 	return s
 }
 
-// list returns the OpenAI image list for the route: the OpenAI provider's model listing, each row with the facts that the listing and the
-// models.dev registry state.
+// list builds a generation.Listing from the OpenAI provider models merged with models.dev metadata.
 func (s *Services) list(cfg *config.Config, route provider.Route) generation.Listing {
 	return generation.Listing{Service: openaiconfig.Name, Name: "image", Source: []string{route.BaseURL, route.APIKey},
 		Read: func(ctx context.Context) ([]generation.Model, error) { return shaping.Rows(ctx, s.models, cfg, route) }}
 }
 
-// codexList returns the ChatGPT images endpoint's list under its own cache namespace so its taught models stay separate from the public OpenAI API.
+// codexList returns the Codex image model listing under its own cache namespace, isolated from the public OpenAI API.
 func codexList() generation.Listing {
 	return generation.Listing{Service: openaiconfig.CodexAlias, Name: "image"}
 }
@@ -80,7 +79,7 @@ func (s *Services) usingOAuth(cfg *config.Config) bool {
 		s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthOAuth)
 }
 
-// imageModels returns the rows that the OpenAI picker offers: models stated to draw first, then models with an unstated output.
+// imageModels returns OpenAI image models for pickers, prioritizing known image generators.
 func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	if s.usingOAuth(cfg) {
 		rows, _ := generation.Listed(ctx, cfg, codexList(), false)
@@ -90,7 +89,7 @@ func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []genera
 	return shaping.Offered(cfg, openaiconfig.Name, rows, generation.Image)
 }
 
-// imageDefault returns the model OpenAI draws with when its setting is empty.
+// imageDefault returns the fallback OpenAI model ID when no model is configured.
 func (s *Services) imageDefault(ctx context.Context, cfg *config.Config) string {
 	if s.usingOAuth(cfg) {
 		return generation.Default(ctx, cfg, codexList(), nil)
@@ -98,7 +97,7 @@ func (s *Services) imageDefault(ctx context.Context, cfg *config.Config) string 
 	return generation.Default(ctx, cfg, s.list(cfg, s.view(cfg)), shaping.Fits(cfg, openaiconfig.Name, generation.Image))
 }
 
-// chosen returns the model the service's setting names, otherwise its default, waiting a short while at most for a list read again.
+// chosen returns the configured OpenAI model or falls back to the default model.
 func (s *Services) chosen(cfg *config.Config) string {
 	if model := strings.TrimSpace(cfg.GetString(openaiconfig.Model)); model != "" {
 		return model
@@ -108,7 +107,7 @@ func (s *Services) chosen(cfg *config.Config) string {
 	return s.imageDefault(ctx, cfg)
 }
 
-// takes returns what the service's model accepts: edits unless the active backend refused them for it, with as many pictures as a refusal stated.
+// takes returns edit and reference image limits for the active OpenAI model.
 func (s *Services) takes(cfg *config.Config) generation.ImageTakes {
 	model := s.chosen(cfg)
 	known := generation.Known(cfg, s.backend(cfg), generation.Model{ID: model})
@@ -116,7 +115,7 @@ func (s *Services) takes(cfg *config.Config) generation.ImageTakes {
 	return generation.ImageTakes{Edits: !refused, References: shaping.References(known)}
 }
 
-// Qualities returns the image qualities that the active backend's refusals taught for the model its settings choose.
+// Qualities returns learned quality options for the active OpenAI model.
 func (s *Services) Qualities(cfg *config.Config, _ string) []config.Option {
 	model := s.chosen(cfg)
 	return shaping.Options(generation.Known(cfg, s.backend(cfg), generation.Model{ID: model}).Qualities)

@@ -14,7 +14,7 @@ func registerBackup(registry *backup.Registry, store *room.Store) {
 	registry.Register(kept{store: store})
 }
 
-// The rooms every profile shares, their members and logs in one file, and the files their messages carried
+// Keeps returns shared rooms database and attachment directories included in backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "rooms", Shared: true, Kind: backup.State, Database: true, Title: "Rooms"},
@@ -23,7 +23,7 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 	}
 }
 
-// The file of the rooms is let go of before a restore writes over what every profile shares
+// Release unloads the shared rooms database before restoring shared state.
 func (k kept) Release(scope backup.Scope) error {
 	if !scope.Shared {
 		return nil
@@ -31,7 +31,7 @@ func (k kept) Release(scope backup.Scope) error {
 	return k.store.Unload()
 }
 
-// The file of the rooms opens as the restore left it on its next use, in this icebath and every other one
+// Restored unloads the rooms database so the restored state is loaded on next access.
 func (k kept) Restored(scope backup.Scope) error {
 	if !scope.Shared {
 		return nil

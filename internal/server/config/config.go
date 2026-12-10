@@ -4,27 +4,24 @@ const (
 	Key     = "server"
 	Address = Key + ".address"
 	Token   = Key + ".token"
-	// Address other icebaths reach this server at, such as https://spark.example.com. None when they don't
+	// External URL where other icebath instances reach this server (for example, https://spark.example.com).
 	PublicURL = Key + ".public_url"
-	// Longest the processes left once the server stopped get between the signal to end and the kill: every other process of its container
-	// when it is the first, the processes orphaned below it when it runs below the container's init
+	// Grace period between SIGTERM and SIGKILL for remaining container or orphaned processes at shutdown.
 	KillGrace = Key + ".kill_grace"
-	// Files the process asks the system to let it hold open at once, as it starts. Zero asks for nothing more than it was given
+	// Open-file soft limit requested at startup (0 uses the OS default).
 	OpenFiles = Key + ".open_files"
-	// Most memory arenas the allocator of the C code in the process makes, as it starts, where that allocator is glibc's. Zero leaves it
+	// Maximum glibc malloc arenas configured at startup on Linux (0 uses the glibc default).
 	Arenas = Key + ".malloc_arenas"
 )
 
-// Port an icebath server listens on unless its address says another
+// Port is the default TCP port an icebath server listens on.
 const Port = "7433"
 
-// Variable that sets the address over the settings, such as a container's start gives it: a port published to a container reaches only an
-// address of the container's network
+// AddressVariable overrides the configured listen address via environment variable (useful when publishing container ports).
 const AddressVariable = "ICEBATH_SERVER_ADDRESS"
 
-// Variable that holds the key other programs reach the HTTP API of a profile with. The server makes one and keeps it in the .env of the
-// profile it runs on unless the environment supplies one, and every other profile is reached with the key its own environment holds
+// APIKeyVariable is the environment variable for a profile's HTTP API key. It is generated into the active profile's .env unless set in the environment.
 const APIKeyVariable = "API_SERVER_KEY"
 
-// Fewest characters of a key the HTTP API takes: what it guards runs commands, so a key short enough to guess is no key
+// APIKeyLength is the minimum length required for HTTP API keys.
 const APIKeyLength = 16

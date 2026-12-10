@@ -24,10 +24,10 @@ import (
 
 const api = "https://api.vercel.com"
 
-// Statuses worth another try
+// Retryable HTTP status codes.
 var transient = map[int]bool{408: true, 425: true, 429: true, 500: true, 502: true, 503: true, 504: true}
 
-// A reply of the API that is not a success
+// apiError represents a non-2xx response from the Vercel API.
 type apiError struct {
 	Status int
 	Body   string
@@ -41,7 +41,7 @@ func (e *apiError) Error() string {
 	return fmt.Sprintf("Vercel API HTTP %d: %s", e.Status, e.Body)
 }
 
-// Whether the failure looks passing: a transient status or a network failure
+// passing reports whether err is a transient HTTP status or network error worth retrying.
 func passing(err error) bool {
 	if apiErr, ok := errors.AsType[*apiError](err); ok {
 		return transient[apiErr.Status]
@@ -52,36 +52,36 @@ func passing(err error) bool {
 	return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
 }
 
-// Whether the API answered that the thing asked for does not exist
+// notFound reports whether err is an HTTP 404 response.
 func notFound(err error) bool {
 	apiErr, ok := errors.AsType[*apiError](err)
 	return ok && apiErr.Status == http.StatusNotFound
 }
 
-// Calls again after a passing failure, up to attempts with a growing pause
+// retry retries call on transient errors with linear backoff up to attempts.
 func retry[T any](label string, attempts int, call func() (T, error)) (T, error) {
 	for attempt := 1; ; attempt++ {
 		out, err := call()
 		if err == nil || attempt >= attempts || !passing(err) {
 			return out, err
 		}
-		log.Warn().Err(err).Int("attempt", attempt).Int("attempts", attempts).Msgf("Vercel: %s failed, so it is tried again", label)
+		log.Warn().Err(err).Int("attempt", attempt).Int("attempts", attempts).Msgf("Vercel: %s failed, retrying", label)
 		time.Sleep(time.Duration(100*attempt) * time.Millisecond)
 	}
 }
 
-// The token and the team and project it acts for
+// credentials stores the Vercel API token, team ID, and project ID.
 type credentials struct {
 	token, team, project string
 }
 
-// Client of the sandbox REST API for one team
+// client calls the Vercel Sandbox REST API for a team and project.
 type client struct {
 	credentials
 	http *http.Client
 }
 
-// Request with the bearer token and the team, a reply that is not a success read into an error
+// do sends an authenticated Vercel API request and parses non-2xx responses into apiError.
 func (c *client) do(ctx context.Context, method, p string, body []byte, contentType string, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	u, err := url.Parse(api + p)
 	if err != nil {
@@ -136,7 +136,7 @@ func (c *client) do(ctx context.Context, method, p string, body []byte, contentT
 	return nil, failure
 }
 
-// Body that ends the request's time limit once read
+// cancelOnClose cancels the request context when the response body closes.
 type cancelOnClose struct {
 	io.ReadCloser
 	cancel context.CancelFunc
@@ -148,7 +148,7 @@ func (c *cancelOnClose) Close() error {
 	return err
 }
 
-// JSON request decoding its reply into out, which may be nil
+// json sends a JSON API request and decodes the response into out if non-nil.
 func (c *client) json(ctx context.Context, method, p string, payload, out any, timeout time.Duration) error {
 	var body []byte
 	if payload != nil {
@@ -170,33 +170,33 @@ func (c *client) json(ctx context.Context, method, p string, payload, out any, t
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("Vercel API returned non JSON: %s", strings.TrimSpace(string(raw)))
+		return fmt.Errorf("Vercel API returned non-JSON response: %s", strings.TrimSpace(string(raw)))
 	}
 	return nil
 }
 
-// The running VM of a sandbox
+// session represents a Vercel sandbox VM session.
 type session struct {
 	ID     string `json:"id"`
 	Cwd    string `json:"cwd"`
 	Status string `json:"status"`
 }
 
-// Whether a session's status is final
+// ended reports whether status is a terminal session state.
 func ended(status string) bool {
 	return status == "aborted" || status == "failed" || status == "stopped"
 }
 
-// What a sandbox is made with
+// createParams configures a new Vercel sandbox session.
 type createParams struct {
-	// Longest the sandbox lives
+	// Maximum sandbox lifetime.
 	timeout time.Duration
-	// Runtime, which takes the v2 endpoint, or the image
+	// Deprecated runtime (uses v2 endpoint) or container image.
 	runtime, image string
 	vcpus, memory  int
 }
 
-// Makes a session, from the snapshot when one is named
+// create starts a new sandbox session, optionally restoring from snapshot.
 func (c *client) create(ctx context.Context, p createParams, snapshot string) (session, error) {
 	payload := map[string]any{"projectId": c.project, "timeout": p.timeout.Milliseconds()}
 	resources := map[string]any{}
@@ -243,7 +243,7 @@ func (c *client) stop(ctx context.Context, id string) error {
 	return c.json(ctx, "POST", "/v2/sandboxes/sessions/"+id+"/stop", nil, nil, 60*time.Second)
 }
 
-// Snapshot id of the running session's filesystem, empty when the reply names none
+// snapshot captures the session filesystem and returns the snapshot ID, if present.
 func (c *client) snapshot(ctx context.Context, id string) (string, error) {
 	var reply map[string]any
 	if err := c.json(ctx, "POST", "/v2/sandboxes/sessions/"+id+"/snapshot", nil, &reply, 120*time.Second); err != nil {
@@ -260,14 +260,14 @@ func (c *client) snapshot(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// One file to write into a sandbox
+// file represents a file upload payload for a sandbox.
 type file struct {
 	path    string
 	content []byte
 	mode    int64
 }
 
-// Writes the files as one gzipped tar unpacked at the root
+// write uploads files as a gzipped tar archive unpacked at the sandbox root.
 func (c *client) write(ctx context.Context, id string, files []file) error {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -298,7 +298,7 @@ func (c *client) write(ctx context.Context, id string, files []file) error {
 	return response.Body.Close()
 }
 
-// Bytes of one file of the sandbox
+// read downloads the raw bytes of path p from the sandbox.
 func (c *client) read(ctx context.Context, id, p string) ([]byte, error) {
 	body, err := json.Marshal(map[string]any{"path": p})
 	if err != nil {
@@ -312,7 +312,7 @@ func (c *client) read(ctx context.Context, id, p string) ([]byte, error) {
 	return io.ReadAll(response.Body)
 }
 
-// One line of a command's stream: the command as it starts and ends, or a piece of its output
+// chunk represents one ND-JSON event from a Vercel command stream.
 type chunk struct {
 	Command *struct {
 		ID       string `json:"id"`
@@ -322,7 +322,7 @@ type chunk struct {
 	Data   json.RawMessage `json:"data"`
 }
 
-// Runs a command to its end over the ND-JSON stream, answering its output in the order it arrived and its exit code
+// run executes a command over the ND-JSON stream and returns its combined output and exit code.
 func (c *client) run(ctx context.Context, id, command string, args []string, cwd string, env map[string]string) (string, int, error) {
 	if env == nil {
 		env = map[string]string{}

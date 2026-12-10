@@ -1,7 +1,5 @@
-// Package access decides who may write to the chat apps of a profile: the people its settings list, the people it approved, the pairing
-// codes strangers are given and a user approves, the chats and topics answered in, when a message must name the bot, which bots are
-// answered, who may run which commands and the guard against bots that keep answering each other. The host of the chat apps asks it once
-// for every message that arrives
+// Package access enforces chat app access control for profiles: allowlists, pairing approvals,
+// chat/topic filters, mention requirements, bot admission, command permissions, and bot-loop protection.
 package access
 
 import (
@@ -21,179 +19,173 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of chat, by the names sessions record them under
+// Chat kind identifiers recorded on sessions.
 const (
-	// One person and the bot
+	// Direct represents a 1:1 conversation with the bot.
 	Direct = "dm"
-	// Several people who all write
+	// Group represents a multi-user group chat.
 	Group = "group"
-	// A place of a server or a workspace that people post in, such as a Slack channel
+	// Channel represents a workspace or server channel such as a Slack channel.
 	Channel = "channel"
 )
 
-// Surfaces a user works in at this computer: the app, icebath chat at a terminal with one question or many, and a code editor of
-// theirs. A session a subagent, a schedule, a chat app or a program that names a surface of its own has now is none of them
+// local lists interactive local session sources (desktop, terminal chat, one-shot, editor ACP).
+// Background agents, schedules, chat apps, and custom sources are excluded.
 var local = []string{"", "tui", "cli", "oneshot", "local", "desktop", "acp"}
 
-// Whether a session the surface has is one a user works in at this computer, so a command typed in it is theirs rather than a chat app's
+// Local reports whether source is an interactive local user surface rather than a remote chat app.
 func Local(source string) bool {
 	return slices.Contains(local, strings.ToLower(strings.TrimSpace(source)))
 }
 
-// Who a message is from and where, as its chat app told it
+// Request describes an incoming chat message and its sender/chat metadata.
 type Request struct {
-	// Name of the app, such as telegram
+	// Platform is the normalized chat app name (such as "telegram").
 	Platform string
-	// Id of the chat on the app
+	// Chat is the chat ID on the platform.
 	Chat string
-	// Direct, Group or Channel
+	// Kind is Direct, Group, or Channel.
 	Kind string
-	// Id of the thread or topic inside the chat, empty for none
+	// Thread is the topic or thread ID within the chat, or empty if none.
 	Thread string
-	// Id of the sender on the app
+	// User is the primary sender ID on the platform.
 	User string
-	// Other things the app itself knows the sender by: a handle, a phone number, an email address
+	// Aliases lists alternate sender IDs such as handles, phone numbers, or email addresses.
 	Aliases []string
-	// What the sender is called
+	// Name is the sender's display name.
 	Name string
-	// The sender is a bot
+	// Bot indicates the sender is another bot.
 	Bot bool
-	// The message names the bot or answers one of its messages
+	// Mentioned indicates the message explicitly mentions the bot or replies to it.
 	Mentioned bool
-	// Roles the sender holds in the chat's server, on apps that have them
+	// Roles lists sender role IDs or names on platforms with role-based access (e.g. Discord).
 	Roles []string
-	// Other things the chat is known by there: its name, the id of the chat it is a thread of
+	// ChatAliases lists alternate chat identifiers such as channel names or parent chat IDs.
 	ChatAliases []string
-	// Text of the message, which the words that count as naming the bot and the command it starts with are looked for in
+	// Text is the message body inspected for mention patterns and leading slash commands.
 	Text string
-	// The app says the bot already takes part in the thread
+	// Joined indicates the platform reports the bot is already participating in the thread.
 	Joined bool
-	// The message names other bots and not this one
+	// Others indicates the message mentions other bots instead of this bot.
 	Others bool
-	// The app itself lets in only who may write there, as its Shape says: the sender counts as let in
+	// Trusted indicates the platform enforces its own access control and pre-authorizes senders.
 	Trusted bool
 
-	// The message is only weighed, with nothing kept, counted or said: a stranger is given no pairing code and nobody hears of them, a
-	// thread is not remembered and a bot's message is not counted (Opens)
+	// weighed enables dry-run evaluation without recording pairing requests, threads, or loop counts.
 	weighed bool
 }
 
-// What becomes of a message
+// Verdict is the access decision for an incoming message.
 type Verdict int
 
 const (
-	// It goes on to its session
+	// Allow forwards the message to its chat session.
 	Allow Verdict = iota
-	// It is dropped and nothing is said
+	// Ignore drops the message silently.
 	Ignore
-	// It is dropped and the sender is told why
+	// Refuse drops the message and sends Reply explaining why.
 	Refuse
-	// It is dropped and the sender is given a pairing code
+	// Pair drops the message and sends Reply containing a pairing code.
 	Pair
-	// It is answered by the engine itself and not passed on, like /whoami
+	// Answer handles the command directly in the access engine (e.g. /whoami).
 	Answer
 )
 
-// What the engine decided about one message
+// Decision holds the access verdict, optional reply text, diagnostic reason, and command restrictions.
 type Decision struct {
 	Verdict Verdict
-	// What to answer the sender, empty for nothing: the refusal, the pairing code with how to have it approved, or the engine's answer
+	// Reply holds user-facing refusal, pairing invitation, or command output text when non-empty.
 	Reply string
-	// Why, in a few words for the log
+	// Why gives a short log reason for the decision.
 	Why string
-	// Someone let in wrote it and it was dropped only for not naming the bot, so the history of the chat may still keep it
+	// Unaddressed is true when an allowed user's group message was dropped only for lacking a mention.
 	Unaddressed bool
-	// A message let in named the bot or was written to it alone, so whoever wrote it waits for a reply
+	// Named is true when an allowed message was direct or addressed the bot.
 	Named bool
-	// The commands the sender of a command let in may run where they wrote it, by name without the slash, where the commands are limited
-	// for them. nil where they may run every one
+	// Commands lists permitted command names without leading slashes when commands are restricted; nil means unrestricted.
 	Commands []string
 }
 
-// What of access a chat app has, which decides the settings its section lists
+// Shape describes the capabilities and config metadata of a chat app for generating access settings.
 type Shape struct {
-	// Start of the environment variables that set them, such as TELEGRAM
+	// Env is the environment variable prefix for this app's settings (e.g. "TELEGRAM").
 	Env string
-	// The app has chats of several people
+	// Groups indicates the app supports multi-user group chats or channels.
 	Groups bool
-	// People can name the bot in them
+	// Mentions indicates the app supports bot mentions.
 	Mentions bool
-	// Other bots can write to the bot
+	// Bots indicates other bots can message this bot.
 	Bots bool
-	// People hold roles a rule can name, as on Discord
+	// Roles indicates the app supports server roles (e.g. Discord).
 	Roles bool
-	// What a user's id looks like there, for the settings' help, such as "a phone number with its country code"
+	// ID gives an example user ID format for setting help text.
 	ID string
-	// What a stranger gets there while the profile says nothing of the app, such as Ignore on an app that must never answer strangers on
-	// its own. The choice every app shares when empty
+	// Strangers sets the default unapproved DM action for this app (falling back to the profile default if empty).
 	Strangers string
-	// Whoever reaches the bot there was let in by the app itself, such as a room only its members post in or a relay that checks who
-	// writes before it passes a message on: every sender counts as let in, no stranger is given a code and the settings list no people
+	// Trusted indicates the platform authenticates access itself, omitting user allowlists and pairing.
 	Trusted bool
 }
 
-// A chat app as the engine names it to people
+// App describes a registered chat app and its current enabled state.
 type App struct {
-	// Name its settings sit under, and what a user calls it
+	// Name is the config section key and Title is the user-facing display name.
 	Name, Title string
 	Shape       Shape
-	// The profile has it turned on and set up, so people can write to it
+	// On is true when the app is enabled and configured in the active profile.
 	On bool
 }
 
-// The engine that decides who may write to the chat apps of every profile, and keeps the people each profile let in
+// Access evaluates chat app access rules and persists per-profile allowlists and pairing state.
 type Access struct {
 	config *config.Config
-	// The time now
+	// now supplies the current time (overridable in tests).
 	now func() time.Time
 
 	mu sync.Mutex
-	// What lists the chat apps of a profile, nil before the host of the apps said
+	// apps returns registered chat apps for a profile.
 	apps func(cfg *config.Config) []App
-	// What tells the user on a profile something in icebath, nil for nothing
+	// tell surfaces pairing notifications inside icebath.
 	tell func(profile, text string)
-	// What posts a line in the chat an address names on an app of a profile, the home chat of the app for none. nil for nothing
+	// post delivers approval/stranger notices to a chat or home channel on a connected app.
 	post func(ctx context.Context, cfg *config.Config, platform, address, text string) error
-	// What each profile keeps, by its folder
+	// stores caches file stores keyed by profile pairing directory.
 	stores map[string]*store
-	// Messages of bots each chat brought lately
+	// loops tracks recent bot message counts per chat for loop detection.
 	loops map[chatKey]*loop
 	swept time.Time
-	// Strangers the user was told of, oldest first
+	// told deduplicates stranger notifications within this process, oldest first.
 	told []string
-	// Patterns that count as naming the bot, compiled, by the list they were written as
+	// words caches compiled mention regex slices by joined pattern key.
 	words map[string][]*regexp.Regexp
 }
 
-// Makes the engine over the settings of every profile
+// New creates an Access engine backed by cfg.
 func New(cfg *config.Config) *Access {
 	return &Access{config: cfg, now: time.Now, stores: map[string]*store{}, loops: map[chatKey]*loop{}, words: map[string][]*regexp.Regexp{}}
 }
 
-// Has the engine name the chat apps by what the host of the apps says of them
+// Listing sets the callback used to discover registered chat apps for a profile.
 func (a *Access) Listing(apps func(cfg *config.Config) []App) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.apps = apps
 }
 
-// Has the engine tell the user on a profile when a stranger writes
+// Telling sets the callback used to display in-app notifications for a profile.
 func (a *Access) Telling(tell func(profile, text string)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.tell = tell
 }
 
-// Has the engine post in the chats of the apps through what posts a line in the chat an address names on an app of a profile, the home
-// chat of the app for none, and fails where this icebath holds no connection to the app: someone just approved is told so in the chat
-// their pairing code was given in, and the user in the home chat of the app hears of a stranger who got no code
+// Answering sets the callback used to deliver approval and stranger notices to connected chat apps.
 func (a *Access) Answering(post func(ctx context.Context, cfg *config.Config, platform, address, text string) error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.post = post
 }
 
-// Chat apps of the profile of the settings, none before the host of the apps said
+// Apps returns the chat apps registered for cfg, or nil before Listing is set.
 func (a *Access) Apps(cfg *config.Config) []App {
 	a.mu.Lock()
 	apps := a.apps
@@ -204,13 +196,12 @@ func (a *Access) Apps(cfg *config.Config) []App {
 	return apps(cfg)
 }
 
-// What a user calls the app of the name
+// Title returns the user-facing display name for the chat app.
 func (a *Access) Title(cfg *config.Config, name string) string {
 	return Titles(a.Apps(cfg))(name)
 }
 
-// Titles returns a lookup from an app name to the title shown to users, for listings that show many apps: the first titled app with that
-// name gives the title, otherwise the name is turned into a title.
+// Titles returns a lookup from app name to display title, falling back to capitalized name.
 func Titles(apps []App) func(name string) string {
 	titles := make(map[string]string, len(apps))
 	for _, app := range apps {
@@ -226,12 +217,12 @@ func Titles(apps []App) func(name string) string {
 	}
 }
 
-// Name of an app as its settings and the people kept for it go by
+// normal returns the canonical lowercase app key.
 func normal(platform string) string {
 	return strings.ToLower(strings.TrimSpace(platform))
 }
 
-// What the profile of the settings keeps of who may write
+// store returns or initializes the access store for cfg's active profile.
 func (a *Access) store(cfg *config.Config) *store {
 	dir := Folder(cfg)
 	a.mu.Lock()
@@ -244,36 +235,36 @@ func (a *Access) store(cfg *config.Config) *store {
 	return s
 }
 
-// The people the profile let in and shut out. A file that does not read lets nobody in, and says so in the log
+// people loads approved and blocked lists for the active profile, falling back to empty lists on read error.
 func (a *Access) people(cfg *config.Config) people {
 	held, err := a.store(cfg).people()
 	if err != nil {
 		log.Warn().Str("profile", cfg.Profile()).Err(err).
-			Msg("The approved chat app users could not be read, so only the settings grant access")
+			Msg("Failed to read approved chat app users; granting access from config only")
 	}
 	return held
 }
 
-// Decides what becomes of a message that arrived on a chat app of the profile of the settings, and says in the log why one was not let in
+// Admit evaluates an incoming chat message and logs non-allowed outcomes.
 func (a *Access) Admit(ctx context.Context, cfg *config.Config, request Request) Decision {
 	decision := a.admit(ctx, cfg, request)
 	switch decision.Verdict {
 	case Allow, Answer:
 	case Pair:
 		log.Info().Str("profile", cfg.Profile()).Str("app", request.Platform).Str("user", request.User).Str("name", tidy(request.Name)).
-			Str("outcome", decision.Why).Msg("A stranger wrote to a chat app")
+			Str("outcome", decision.Why).Msg("Unapproved user messaged chat app")
 	case Refuse:
 		log.Info().Str("profile", cfg.Profile()).Str("app", request.Platform).Str("user", request.User).Str("name", tidy(request.Name)).
-			Str("why", decision.Why).Msg("A chat app message was refused")
+			Str("why", decision.Why).Msg("Refused chat app message")
 	default:
 		log.Debug().Str("profile", cfg.Profile()).Str("app", request.Platform).Str("chat", request.Chat).Str("user", request.User).
-			Str("why", decision.Why).Msg("A chat app message was dropped")
+			Str("why", decision.Why).Msg("Dropped chat app message")
 	}
 	return decision
 }
 
-// Whether the profile lets whoever wrote in the chat talk to the agent there, with nothing kept, counted or said. A message read from
-// the history of a chat is weighed by it, so what a stranger wrote is shown to the agent as a stranger's
+// Trusts reports whether the sender is allowed to talk to the agent in this chat without recording state.
+// Used when reading chat history so messages from unapproved senders are labeled accordingly.
 func (a *Access) Trusts(cfg *config.Config, request Request) bool {
 	app := normal(request.Platform)
 	if app == "" || !config.Named(app) {
@@ -302,18 +293,19 @@ func (a *Access) Trusts(cfg *config.Config, request Request) bool {
 	return p.admits(held, who, chat, rule, gate, several, request.Roles) != ""
 }
 
-// Whether a message of the user that turned to the bot in the chat would be let in, as Admit weighs one, with nothing kept, counted or
-// said: what the host of the apps asks before it readies the session of a chat a user opened without writing there yet
+// Opens reports whether an addressed message from this sender in this chat would be admitted,
+// performing a dry-run without recording pairing state, threads, or loop counts.
+// Used before preparing sessions for newly opened chats.
 func (a *Access) Opens(ctx context.Context, cfg *config.Config, request Request) bool {
 	request.Mentioned, request.Text, request.weighed = true, "", true
 	return a.admit(ctx, cfg, request).Verdict == Allow
 }
 
-// What becomes of the message, with why
+// admit evaluates access rules for a request and returns the Decision with a diagnostic reason.
 func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request) Decision {
 	app := normal(request.Platform)
 	if app == "" || !config.Named(app) {
-		return Decision{Verdict: Ignore, Why: "the message has no chat app"}
+		return Decision{Verdict: Ignore, Why: "missing chat app"}
 	}
 	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
 	who := known(append([]string{request.User}, request.Aliases...)...)
@@ -322,13 +314,13 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 	held := a.people(cfg)
 
 	if p.blocked(held, who) {
-		return Decision{Verdict: Ignore, Why: "the sender is blocked"}
+		return Decision{Verdict: Ignore, Why: "sender is blocked"}
 	}
 	if chat.listed(p.list(accessconfig.IgnoredChats)) {
-		return Decision{Verdict: Ignore, Why: "the chat is ignored"}
+		return Decision{Verdict: Ignore, Why: "chat is ignored"}
 	}
 	if topical(p.list(accessconfig.IgnoredTopics), chat, request.Thread) {
-		return Decision{Verdict: Ignore, Why: "the topic is ignored"}
+		return Decision{Verdict: Ignore, Why: "topic is ignored"}
 	}
 	rule := p.rule(chat, request.Thread)
 	gate := p.gate(rule, several)
@@ -339,57 +331,56 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 		}
 		switch {
 		case gate == "" && p.choice(accessconfig.GroupPolicy, accessconfig.Allowlist) == accessconfig.Disabled:
-			return Decision{Verdict: Ignore, Why: "group chats are off"}
+			return Decision{Verdict: Ignore, Why: "group chats are disabled"}
 		case request.Others && !request.Mentioned && p.toggle(accessconfig.ExclusiveMentions, true):
-			return Decision{Verdict: Ignore, Why: "the message names other bots"}
+			return Decision{Verdict: Ignore, Why: "message mentions other bots"}
 		}
 		if answered := p.list(accessconfig.AllowedChats); len(answered) > 0 && !chat.listed(answered) &&
 			!(named && p.on(accessconfig.Guests)) {
-			return Decision{Verdict: Ignore, Why: "the chat is not one of those answered in"}
+			return Decision{Verdict: Ignore, Why: "chat is not in allowlist"}
 		}
 		if topics := p.list(accessconfig.AllowedTopics); len(topics) > 0 && !topical(topics, chat, request.Thread) {
-			return Decision{Verdict: Ignore, Why: "the topic is not one of those answered in"}
+			return Decision{Verdict: Ignore, Why: "topic is not in allowlist"}
 		}
 	} else if p.choice(accessconfig.DirectPolicy, accessconfig.Auto) == accessconfig.Disabled {
-		return Decision{Verdict: Ignore, Why: "direct chats are off"}
+		return Decision{Verdict: Ignore, Why: "direct chats are disabled"}
 	}
 
 	why := ""
 	switch {
 	case request.Bot:
-		// A bot is answered when the app answers bots, or when an allow list includes that bot. Allowing every user does not admit bots.
+		// Bots require explicit bot admission or explicit ID listing; allow-all user toggles do not admit bots.
 		switch mode := p.choice(accessconfig.AllowBots, accessconfig.BotsNone); {
 		case mode == accessconfig.BotsAll, mode == accessconfig.BotsMentions && named:
-			why = "other bots are answered"
+			why = "bots are allowed"
 		default:
 			if why = listed(p, held, who, rule, several, nil, false); why != "" {
 				break
 			}
 			if mode == accessconfig.BotsMentions {
-				return Decision{Verdict: Ignore, Why: "a bot wrote without naming the bot"}
+				return Decision{Verdict: Ignore, Why: "bot message did not mention the bot"}
 			}
-			return Decision{Verdict: Ignore, Why: "other bots are not answered"}
+			return Decision{Verdict: Ignore, Why: "bots are disabled"}
 		}
 	case request.Trusted:
-		why = "the app lets in only who may write"
+		why = "app enforces access control"
 	default:
 		if why = p.admits(held, who, chat, rule, gate, several, request.Roles); why != "" {
 			break
 		}
-		// A stranger is given a pairing code only where it reaches them alone, only when the app told who they are, and never for a
-		// message that is only weighed
+		// Pairing codes require direct messages, a non-empty sender ID, and a non-dry-run request.
 		if several || strings.TrimSpace(request.User) == "" || request.weighed {
-			return Decision{Verdict: Ignore, Why: "the sender is not let in"}
+			return Decision{Verdict: Ignore, Why: "sender is not approved"}
 		}
 		return a.stranger(ctx, p, request, who)
 	}
 
 	if several && !named && p.needsMention(chat, rule, request.Thread) &&
 		!(request.Thread != "" && !p.on(accessconfig.ThreadMention) && (request.Joined || a.joined(cfg, app, request.Chat, request.Thread))) {
-		return Decision{Verdict: Ignore, Why: "the message does not mention the bot", Unaddressed: !request.Bot}
+		return Decision{Verdict: Ignore, Why: "message does not mention the bot", Unaddressed: !request.Bot}
 	}
 	if request.Bot && !request.weighed && !a.loopAdmits(cfg, app, request.Chat) {
-		return Decision{Verdict: Ignore, Why: "bots keep answering each other in the chat"}
+		return Decision{Verdict: Ignore, Why: "bot loop detected in chat"}
 	}
 	if several && request.Thread != "" && named && !request.weighed {
 		a.Engage(ctx, cfg, app, request.Chat, request.Thread)
@@ -399,11 +390,11 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 		limited, all, allowed := p.commands(who, several)
 		switch {
 		case command == whoami:
-			return Decision{Verdict: Answer, Reply: a.identity(p, request, several, limited, all, allowed), Why: "the sender asked who they are"}
+			return Decision{Verdict: Answer, Reply: a.identity(p, request, several, limited, all, allowed), Why: "handled /whoami"}
 		case limited && !all && !slices.Contains(floor, command) && !slices.Contains(allowed, command):
-			return Decision{Verdict: Refuse, Reply: refusal(command, allowed), Why: "the sender may not run /" + command + " there"}
+			return Decision{Verdict: Refuse, Reply: refusal(command, allowed), Why: "sender not permitted to run /" + command}
 		}
-		// What lists the commands, such as /help, lists those the sender may run alone
+		// Restrict advertised command lists (such as /help) to the sender's permitted commands.
 		if limited && !all {
 			commands = permitted(allowed)
 		}
@@ -411,77 +402,73 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 	return Decision{Verdict: Allow, Why: why, Named: named, Commands: commands}
 }
 
-// Remembers that the bot takes part in a thread of a chat, so what is written there needs the bot named no more. The host of the apps
-// says so when the bot answers into a thread, and the engine itself when a message in a thread names the bot
+// Engage records bot participation in a chat thread so future messages there no longer require a mention.
+// Called by the chat host when replying in a thread or by Admit when a thread message addresses the bot.
 func (a *Access) Engage(ctx context.Context, cfg *config.Config, platform, chat, id string) {
 	if chat == "" || id == "" || !cfg.Exists(cfg.Profile()) {
 		return
 	}
 	if err := a.store(cfg).join(ctx, normal(platform), chat, id, a.now()); err != nil {
-		log.Warn().Str("profile", cfg.Profile()).Str("app", platform).Err(err).Msg("A thread the bot takes part in could not be remembered")
+		log.Warn().Str("profile", cfg.Profile()).Str("app", platform).Err(err).Msg("Failed to record thread participation")
 	}
 }
 
-// Whether the bot is remembered to take part in the thread of the chat
+// joined reports whether bot participation is recorded for the chat thread.
 func (a *Access) joined(cfg *config.Config, app, chat, id string) bool {
 	_, ok := a.store(cfg).joined(app, chat, id)
 	return ok
 }
 
-// Whether a list of the app, of every app or of the people the profile shut out names the sender
+// blocked reports whether the sender appears in the app, global, or stored blocklists.
 func (p policy) blocked(held people, who names) bool {
 	return len(who) > 0 && (who.listed(p.list(accessconfig.BlockFrom)) || who.listed(entries(p.cfg.Get(accessconfig.BlockedUsers))) ||
 		among(held.Blocked[p.app], who) >= 0)
 }
 
-// Why the rule of a chat of several people shuts the sender out, empty when it does not: its list of people the bot never answers there
-// names them, or the rule closes the chat to everyone but the approvers
+// closed returns the block or closure reason if a group rule excludes the sender, or empty otherwise.
 func (p policy) closed(who names, rule map[string]any, gate string) string {
 	switch {
 	case len(who) > 0 && who.listed(entries(rule[accessconfig.RuleBlockFrom])):
-		return "the sender is blocked in the chat"
+		return "sender is blocked in chat"
 	case gate == accessconfig.Disabled && !p.approver(who):
-		return "the chat's rule closes it"
+		return "chat is disabled by rule"
 	}
 	return ""
 }
 
-// Why the user who wrote is let in where they wrote, empty when nothing lets them in: an approver always is, a chat whose rule lets in
-// the approvers alone lets in nobody else, and otherwise what lets everyone in there or a list that names them
+// admits returns the reason the sender is authorized in this context, or empty if unauthorized.
+// Approvers are always admitted; Approvers-only chat rules admit nobody else.
 func (p policy) admits(held people, who, chat names, rule map[string]any, gate string, several bool, roles []string) string {
 	switch {
 	case p.approver(who):
-		return "the sender is an approver"
+		return "sender is an approver"
 	case several && gate == accessconfig.Approvers:
 		return ""
 	}
 	return cmp.Or(p.open(chat, gate, several), listed(p, held, who, rule, several, roles, true))
 }
 
-// Why everyone is let in where a message was written, empty when not everyone is: the rule of the chat itself, which also keeps what lets
-// everyone in elsewhere out of a chat it limits, then the switches that let everyone in on the app or on every app, and what opens direct
-// chats, chats of several people or the chat
+// open returns the reason access is open to all senders in this context, or empty if restricted.
 func (p policy) open(chat names, gate string, several bool) string {
 	switch {
 	case gate == accessconfig.Open:
-		return "the chat's rule opens it"
+		return "chat is open by rule"
 	case gate != "":
 		return ""
 	case p.on(accessconfig.AllowEveryone) || on(p.cfg.Get(accessconfig.AllowAll)):
-		return "everyone is let in"
+		return "all users are allowed"
 	case several && p.choice(accessconfig.GroupPolicy, accessconfig.Allowlist) == accessconfig.Open:
 		return "group chats are open"
 	case several && chat.listed(p.list(accessconfig.OpenChats)):
-		return "the chat is open"
+		return "chat is open"
 	case !several && p.choice(accessconfig.DirectPolicy, accessconfig.Auto) == accessconfig.Open:
 		return "direct chats are open"
 	}
 	return ""
 }
 
-// Why the sender themselves is let in, empty when nothing names them: the lists of the app and of every app, the people the profile
-// approved, and in a chat of several people the lists for such chats and for that chat, then the roles the sender holds. A star in a
-// list names everyone unless star is false, as for a bot, which only an entry of its own names
+// listed returns the reason a sender or their role matches an allowlist, or empty if unmatched.
+// When star is false (e.g. for bots), "*" wildcards are ignored and explicit matches are required.
 func listed(p policy, held people, who names, rule map[string]any, several bool, roles []string, star bool) string {
 	in := func(list []string) bool {
 		if star {
@@ -493,22 +480,22 @@ func listed(p policy, held people, who names, rule map[string]any, several bool,
 	case len(who) == 0:
 		return ""
 	case in(p.list(accessconfig.AllowFrom)):
-		return "the sender is listed for the app"
+		return "sender is in app allowlist"
 	case in(entries(p.cfg.Get(accessconfig.AllowedUsers))):
-		return "the sender is listed for every app"
+		return "sender is in global allowlist"
 	case among(held.Approved[p.app], who) >= 0:
-		return "the sender was approved"
+		return "sender is approved"
 	case several && in(p.list(accessconfig.GroupAllowFrom)):
-		return "the sender is listed for group chats"
+		return "sender is in group allowlist"
 	case several && in(entries(rule[accessconfig.RuleAllowFrom])):
-		return "the sender is listed for the chat"
+		return "sender is in chat allowlist"
 	case holds(roles, p.list(accessconfig.AllowedRoles)):
-		return "the sender holds a role that is let in"
+		return "sender has an allowed role"
 	}
 	return ""
 }
 
-// Whether any role held is one of those listed, by its id or its name in any case
+// holds reports whether any sender role matches the allowed roles list.
 func holds(roles, listed []string) bool {
 	if len(roles) == 0 || len(listed) == 0 {
 		return false
@@ -516,7 +503,7 @@ func holds(roles, listed []string) bool {
 	return known(roles...).listed(listed)
 }
 
-// Place of the user among the list that the names answer to, -1 for none. A user is found by the id they were added under
+// among returns the index of the first entry in list matching who by normalized user ID, or -1.
 func among(list []Person, who names) int {
 	for i, person := range list {
 		if who.is(person.User) {
@@ -526,7 +513,7 @@ func among(list []Person, who names) int {
 	return -1
 }
 
-// Everything a chat is known by: its names, each with and without the hash a channel's name is written with
+// places returns all normalized chat identifiers, expanding channel names both with and without "#".
 func places(chat string, aliases ...string) names {
 	out := known(append([]string{chat}, aliases...)...)
 	for _, form := range out.sorted() {

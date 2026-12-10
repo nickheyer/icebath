@@ -94,20 +94,19 @@ var (
 
 // MigrateServiceClient is a client for the icebath.migrate.v1.MigrateService service.
 type MigrateServiceClient interface {
-	// The programs whose setup is on this computer, each with the places it keeps it and the newest import of each into the profile
+	// Lists supported external tools, their discovered local config paths, and the latest import per path.
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
-	// What an import would do, every thing with where it comes from, where it goes and what it would overwrite, read without changing
-	// anything
+	// Computes a read-only migration plan showing source items, destinations, and conflicts.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Brings in what the plan takes: lines as it goes, each thing as it lands, then what came of it
+	// Executes a migration plan, streaming log lines, per-item outcomes, and the final summary.
 	Apply(context.Context, *v1.ApplyRequest) (MigrateServiceApplyClientStream, error)
-	// Brings in again what changed at the source of the newest import of a program since, as the user asked of it then
+	// Re-imports source items that changed since the latest import using the previous import options.
 	Again(context.Context, *v1.AgainRequest) (MigrateServiceAgainClientStream, error)
-	// Takes an import back, each thing through the feature that took it in, leaving what changed since
+	// Reverts an import while preserving items modified after import.
 	Undo(context.Context, *v1.UndoRequest) (MigrateServiceUndoClientStream, error)
-	// Puts the folder of a program aside at the user's ask, or says where it would go and what it holds
+	// Archives an external tool's config directory, or previews the archive path and contents.
 	Clean(context.Context, *v1.CleanRequest) (*v1.CleanResponse, error)
-	// The setups the profile brought in, and, when asked to look, how each stands against its source now
+	// Lists completed imports for the profile and optionally checks them for drift against their sources.
 	Imports(context.Context, *v1.ImportsRequest) (*v1.ImportsResponse, error)
 }
 
@@ -179,20 +178,19 @@ func (s MigrateServiceUndoClientStream) Close() error {
 
 // MigrateServiceHandler is an implementation of the icebath.migrate.v1.MigrateService service.
 type MigrateServiceHandler interface {
-	// The programs whose setup is on this computer, each with the places it keeps it and the newest import of each into the profile
+	// Lists supported external tools, their discovered local config paths, and the latest import per path.
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
-	// What an import would do, every thing with where it comes from, where it goes and what it would overwrite, read without changing
-	// anything
+	// Computes a read-only migration plan showing source items, destinations, and conflicts.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Brings in what the plan takes: lines as it goes, each thing as it lands, then what came of it
+	// Executes a migration plan, streaming log lines, per-item outcomes, and the final summary.
 	Apply(context.Context, *v1.ApplyRequest, MigrateServiceApplyServerStream) error
-	// Brings in again what changed at the source of the newest import of a program since, as the user asked of it then
+	// Re-imports source items that changed since the latest import using the previous import options.
 	Again(context.Context, *v1.AgainRequest, MigrateServiceAgainServerStream) error
-	// Takes an import back, each thing through the feature that took it in, leaving what changed since
+	// Reverts an import while preserving items modified after import.
 	Undo(context.Context, *v1.UndoRequest, MigrateServiceUndoServerStream) error
-	// Puts the folder of a program aside at the user's ask, or says where it would go and what it holds
+	// Archives an external tool's config directory, or previews the archive path and contents.
 	Clean(context.Context, *v1.CleanRequest) (*v1.CleanResponse, error)
-	// The setups the profile brought in, and, when asked to look, how each stands against its source now
+	// Lists completed imports for the profile and optionally checks them for drift against their sources.
 	Imports(context.Context, *v1.ImportsRequest) (*v1.ImportsResponse, error)
 }
 

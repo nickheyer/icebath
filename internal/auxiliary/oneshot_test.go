@@ -15,61 +15,60 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A reply of the helper model with the text
+// said builds a test response with the given text.
 func said(text string) *provider.Response {
 	return &provider.Response{FinishReason: "stop", Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}}
 }
 
-// A one-shot answers from the model's text without the code fence that wraps it whole, sends blank instructions as no system message, and
-// renders a template into the instructions and input it asks with
+// Verify OneShot strips outer code fences, omits blank system prompts, and renders templates.
 func TestOneShotAsksAndUnfencesTheAnswer(t *testing.T) {
 	cfg := settled(t, nil)
 	c, wire := helperClient(cfg, &Registry{}, said("```text\nfeat(cli): add the flag\n```\n"), said("plain answer"), said("fix: x"))
 	got, err := c.OneShot(context.Background(), OneShot{Instructions: "Write a commit subject.", Input: "diff --git a/x b/x"})
 	if err != nil || got != "feat(cli): add the flag" {
-		t.Fatalf("the one-shot answered %q, %v", got, err)
+		t.Fatalf("unexpected OneShot result: %q, %v", got, err)
 	}
 	if asked := wire.asked[0].Messages; len(asked) != 2 || asked[0].GetRole() != sessionsv1.Role_ROLE_SYSTEM ||
 		asked[0].GetText() != "Write a commit subject." || asked[1].GetText() != "diff --git a/x b/x" {
-		t.Fatalf("the one-shot asked %v", asked)
+		t.Fatalf("unexpected messages: %v", asked)
 	}
 	if got, err := c.OneShot(context.Background(), OneShot{Instructions: " \n\u001f", Input: "just the input"}); err != nil || got != "plain answer" {
-		t.Fatalf("a one-shot with blank instructions answered %q, %v", got, err)
+		t.Fatalf("unexpected result with blank instructions: %q, %v", got, err)
 	}
 	if asked := wire.asked[1].Messages; len(asked) != 1 || asked[0].GetRole() != sessionsv1.Role_ROLE_USER {
-		t.Fatalf("blank instructions were sent as %v", asked)
+		t.Fatalf("expected 1 user message for blank instructions, got %v", asked)
 	}
 	got, err = c.OneShot(context.Background(), OneShot{Template: commitTemplate, Instructions: "ignored", Input: "ignored",
 		Vars: map[string]string{"diff": "diff --git a/y b/y\n+added"}})
 	if err != nil || got != "fix: x" {
-		t.Fatalf("the template one-shot answered %q, %v", got, err)
+		t.Fatalf("unexpected template result: %q, %v", got, err)
 	}
 	if asked := wire.asked[2].Messages; len(asked) != 2 || asked[0].GetText() != commitInstructions || asked[1].GetText() == "ignored" {
-		t.Fatalf("the template asked %v", asked)
+		t.Fatalf("unexpected template messages: %v", asked)
 	}
 }
 
-// A one-shot with nothing to ask, or naming a template nothing registered, is refused before any model is called
+// Verify OneShot rejects empty prompts and unknown templates without calling the provider.
 func TestOneShotRefusesBeforeAnyCall(t *testing.T) {
 	cfg := settled(t, nil)
 	c, wire := helperClient(cfg, &Registry{}, said("never"))
 	for _, o := range []OneShot{{}, {Instructions: "  ", Input: "\n\t"}, {Instructions: "\u001c\u001d\u001e", Input: "\u0085"}} {
 		if _, err := c.OneShot(context.Background(), o); !errors.Is(err, ErrNoPrompt) {
-			t.Errorf("%+v was refused with %v", o, err)
+			t.Errorf("OneShot(%+v) error = %v, want ErrNoPrompt", o, err)
 		}
 	}
 	_, err := c.OneShot(context.Background(), OneShot{Template: "no_such_template", Input: "x"})
 	var unknown *UnknownTemplate
 	if !errors.As(err, &unknown) || unknown.Name != "no_such_template" ||
-		err.Error() != "There is no prompt template named no_such_template. Name one that icebath or a plugin brings." {
-		t.Fatalf("an unknown template was refused with %v", err)
+		err.Error() != `Unknown prompt template "no_such_template". Specify a built-in or plugin template.` {
+		t.Fatalf("unexpected error for unknown template: %v", err)
 	}
 	if len(wire.asked) != 0 {
-		t.Fatalf("a refused one-shot called the model %d times", len(wire.asked))
+		t.Fatalf("expected 0 provider calls, got %d", len(wire.asked))
 	}
 }
 
-// Unfence takes off one fence that wraps the whole text and nothing else, at every kind of line break
+// Verify Unfence removes only an outer code fence across line break variants.
 func TestUnfenceTakesOffOnlyAWholeFence(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
@@ -89,13 +88,12 @@ func TestUnfenceTakesOffOnlyAWholeFence(t *testing.T) {
 		"```\u000ba\u000c```":             "a",
 	} {
 		if got := Unfence(in); got != want {
-			t.Errorf("%q unfences to %q, want %q", in, got, want)
+			t.Errorf("Unfence(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
 
-// The first whole JSON value of an answer: the answer, a fence's body, then each brace or bracket in order, so a stray one in the words
-// before the value never hides it; words after it are dropped
+// Verify jsonIn extracts the first valid JSON value across raw text, fences, and prose prefixes.
 func TestJSONInTriesEachBraceAndBracketInOrder(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
@@ -112,21 +110,20 @@ func TestJSONInTriesEachBraceAndBracketInOrder(t *testing.T) {
 	} {
 		got, ok := jsonIn(in)
 		if !ok || string(got) != want {
-			t.Errorf("%q holds %q (%v), want %q", in, got, ok, want)
+			t.Errorf("jsonIn(%q) = %q (%v), want %q", in, got, ok, want)
 		}
 		if ok && !json.Valid(got) {
-			t.Errorf("%q gave a value that is no JSON: %s", in, got)
+			t.Errorf("jsonIn(%q) returned invalid JSON: %s", in, got)
 		}
 	}
 	for _, in := range []string{"", "no json here", `[1, 2`, `{"a":`, "{ [ } ]"} {
 		if got, ok := jsonIn(in); ok {
-			t.Errorf("%q holds %q", in, got)
+			t.Errorf("jsonIn(%q) = %q, want false", in, got)
 		}
 	}
 }
 
-// Tasks of the floor tests: one with a floor above its default limit, one that inherits it, one whose default is above it, and one with no
-// floor
+// floored registers test tasks with various timeout floors and inheritance configurations.
 type floored struct{}
 
 func (floored) Tasks() []Task {
@@ -134,7 +131,7 @@ func (floored) Tasks() []Task {
 		Least: 5 * time.Minute}, {Name: "w4_plain", Timeout: 45}, {Name: "w4_set", Least: 2 * time.Minute}}
 }
 
-// A wire whose model never answers until the call's context ends, counting the calls that reached it
+// silentWire blocks until context cancellation and counts requests reached.
 type silentWire struct{ reached atomic.Int32 }
 
 func (w *silentWire) Factories() map[provider.APIMode]provider.Factory {
@@ -156,8 +153,7 @@ func (c silentCall) Stream(ctx context.Context, _ *provider.Request, _ provider.
 	return nil, context.Cause(ctx)
 }
 
-// A task's time limit is its setting, never below the floor it declares, and an inheriting task keeps its base's floor; a caller that names
-// its own time is held to it, floor and all
+// Verify task timeout floors override smaller settings (and inherit to child tasks), while explicit caller Timeouts override floors.
 func TestTheFloorHoldsAgainstTheSettingButNotTheCaller(t *testing.T) {
 	set := Task{Name: "w4_set"}
 	cfg := settled(t, func(cfg *config.Config) {
@@ -173,14 +169,14 @@ func TestTheFloorHoldsAgainstTheSettingButNotTheCaller(t *testing.T) {
 	for task, want := range map[string]time.Duration{"w4_slow": 5 * time.Minute, "w4_child": 5 * time.Minute, "w4_long": 10 * time.Minute,
 		"w4_plain": 45 * time.Second, "w4_set": 2 * time.Minute, "w4_unknown": 30 * time.Second} {
 		if got := c.Timeout(task); got != want {
-			t.Errorf("the time limit of %s is %s, want %s", task, got, want)
+			t.Errorf("Timeout(%s) = %s, want %s", task, got, want)
 		}
 	}
 	began := time.Now()
 	_, err := c.OneShot(context.Background(), OneShot{Task: "w4_slow", Input: "hi", Timeout: 40 * time.Millisecond})
-	// The bound is far above any pause of a loaded machine and far below the five minute floor, which the call would have waited out
+	// Use a generous upper bound well below the 5m floor to avoid flaking on busy hosts.
 	if err == nil || silent.reached.Load() == 0 || time.Since(began) > time.Minute {
-		t.Fatalf("a caller's own 40ms on a task with a 5 minute floor reached the model %d times and ended after %s with %v",
+		t.Fatalf("caller timeout 40ms reached model %d times and took %s (err=%v)",
 			silent.reached.Load(), time.Since(began), err)
 	}
 }

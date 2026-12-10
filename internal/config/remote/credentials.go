@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 )
 
-// Variables of the OAuth2 client credentials grant the plane's bearer comes from
+// OAuth2 client-credentials environment variable names for Remote Config authentication.
 const (
 	TokenURLEnv     = "GATEWAY_RELAY_IDP_TOKEN_URL"
 	ClientIDEnv     = "GATEWAY_RELAY_IDP_CLIENT_ID"
@@ -25,10 +25,10 @@ const (
 	ScopeEnv        = "GATEWAY_RELAY_IDP_SCOPE"
 )
 
-// Variables that decide which bearer goes to which plane, besides the one choosing Remote Config: a secret store may not supply them
+// CredentialEnv lists Remote Config connection and OAuth2 credential variables excluded from external secret stores.
 var CredentialEnv = []string{URLEnv, InstanceEnv, TokenURLEnv, ClientIDEnv, ClientSecretEnv, ScopeEnv}
 
-// No credential for the plane could be had. Retryable false when only a change of the settings helps
+// CredentialError reports missing, invalid, or rejected Remote Config authentication credentials.
 type CredentialError struct {
 	Message   string
 	Retryable bool
@@ -36,13 +36,13 @@ type CredentialError struct {
 
 func (e *CredentialError) Error() string { return e.Message }
 
-// Token the identity provider gave, until shortly before it expires
+// grant caches an OAuth2 access token until shortly before expiration.
 type grant struct {
 	expires time.Time
 	token   string
 }
 
-// Bearer for the plane once its address passes the transport policy
+// bearer validates the server URL and returns an OAuth2 bearer token.
 func (b *Backend) bearer(ctx context.Context, env Env) (string, error) {
 	if _, err := planeURL(env); err != nil {
 		return "", err
@@ -50,17 +50,17 @@ func (b *Backend) bearer(ctx context.Context, env Env) (string, error) {
 	return b.token(ctx, env)
 }
 
-// Fresh bearer from the client credentials grant, an error naming what is missing when none is set up
+// token returns a cached or freshly fetched OAuth2 client-credentials access token.
 func (b *Backend) token(ctx context.Context, env Env) (string, error) {
 	tokenURL, clientID := strings.TrimSpace(env(TokenURLEnv)), strings.TrimSpace(env(ClientIDEnv))
 	clientSecret, scope := strings.TrimSpace(env(ClientSecretEnv)), strings.TrimSpace(env(ScopeEnv))
 	if tokenURL == "" {
-		return "", &CredentialError{Message: "The remote settings need a sign-in. Set " + TokenURLEnv + ", " + ClientIDEnv + " and " +
-			ClientSecretEnv + " in the keys file, as the OAuth2 client credentials grant uses them."}
+		return "", &CredentialError{Message: "Remote settings require authentication. Set " + TokenURLEnv + ", " + ClientIDEnv + ", and " +
+			ClientSecretEnv + " in the keys file for OAuth2 client credentials."}
 	}
 	if clientID == "" || clientSecret == "" {
 		return "", &CredentialError{Message: TokenURLEnv + " is set, but " + ClientIDEnv + " and " + ClientSecretEnv +
-			" are not both set. The remote settings need both in the keys file."}
+			" are not both set. Set both in the keys file."}
 	}
 	if _, err := checkedURL(tokenURL, TokenURLEnv); err != nil {
 		return "", err
@@ -83,11 +83,11 @@ func (b *Backend) token(ctx context.Context, env Env) (string, error) {
 		if _, refused := errors.AsType[*DestinationError](err); refused {
 			return "", err
 		}
-		return "", &CredentialError{Message: fmt.Sprintf("The sign-in at %s failed: %v.", DisplayURL(tokenURL), err), Retryable: true}
+		return "", &CredentialError{Message: fmt.Sprintf("Authentication at %s failed: %v.", DisplayURL(tokenURL), err), Retryable: true}
 	}
 	accessToken, _ := payload["access_token"].(string)
 	if accessToken == "" {
-		return "", &CredentialError{Message: "The sign-in server answered without an access token.", Retryable: true}
+		return "", &CredentialError{Message: "The token server returned no access_token.", Retryable: true}
 	}
 	ttl := 60.0
 	switch seconds := payload["expires_in"].(type) {
@@ -110,7 +110,7 @@ func (b *Backend) token(ctx context.Context, env Env) (string, error) {
 	return accessToken, nil
 }
 
-// Posts the client credentials form for the profile whose environment is given and decodes the answer, empty when it is not a JSON object
+// postGrant posts a form-encoded token request and decodes the JSON object response.
 func postGrant(ctx context.Context, env Env, tokenURL, body string) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(body))
 	if err != nil {
@@ -124,14 +124,14 @@ func postGrant(ctx context.Context, env Env, tokenURL, body string) (map[string]
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("the server answered HTTP %d %s", resp.StatusCode, strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)+" "))
+		return nil, fmt.Errorf("HTTP %d %s", resp.StatusCode, strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)+" "))
 	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
 	if len(raw) > 0 && (!utf8.Valid(raw) || !json.Valid(raw)) {
-		return nil, errors.New("the answer is not valid JSON")
+		return nil, errors.New("response is not valid JSON")
 	}
 	return decodeBody(raw), nil
 }

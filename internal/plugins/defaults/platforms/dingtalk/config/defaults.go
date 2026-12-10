@@ -8,8 +8,8 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access DingTalk has: group chats, names people call the robot by, and the ids an organisation gives its staff
-var Shape = access.Shape{Env: "DINGTALK", Groups: true, Mentions: true, ID: "the staff id your organisation gives a person"}
+// Shape defines DingTalk access rules: group chats with mentions and users identified by organization staff ID.
+var Shape = access.Shape{Env: "DINGTALK", Groups: true, Mentions: true, ID: "the staff ID assigned by your organization"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{

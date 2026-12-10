@@ -10,9 +10,8 @@ import (
 	"syscall"
 )
 
-// Counts of the processes the kernel killed for lack of memory: in the control group of this process, as oom_kill of its cgroup v2
-// memory.events counts them since the group was made, and on the whole computer since it started, as oom_kill of /proc/vmstat counts
-// them. A count that can't be read is -1, as the group's is under cgroup v1, and ok is false when neither can be read
+// OOMKills returns cumulative OOM kill counts for the current cgroup v2 and the host (/proc/vmstat).
+// Unreadable counts are -1; ok is false only if both are unreadable.
 func OOMKills() (group, host int64, ok bool) {
 	group, host = -1, -1
 	if folder, found := ownGroup("/proc/self/cgroup", "/sys/fs/cgroup"); found {
@@ -26,8 +25,7 @@ func OOMKills() (group, host int64, ok bool) {
 	return group, host, group >= 0 || host >= 0
 }
 
-// What tells apart the control group whose kills OOMKills counts: the inode of its folder, which a group made again, as when a service
-// restarts, gets anew along with a count from zero. false where this process has no cgroup v2 group
+// OOMGroup returns the current cgroup v2 directory inode to detect cgroup recreation across restarts.
 func OOMGroup() (uint64, bool) {
 	folder, found := ownGroup("/proc/self/cgroup", "/sys/fs/cgroup")
 	if !found {
@@ -44,8 +42,7 @@ func OOMGroup() (uint64, bool) {
 	return uint64(stat.Ino), true
 }
 
-// Folder of the cgroup v2 group that the file of the kind of /proc/self/cgroup names on its 0:: line, under the folder the groups are
-// mounted in. false without such a line, or for a path that leads out of that folder
+// ownGroup resolves the cgroup v2 directory path from a cgroup file's 0:: entry.
 func ownGroup(self, mounted string) (string, bool) {
 	data, err := os.ReadFile(self)
 	if err != nil {
@@ -65,8 +62,7 @@ func ownGroup(self, mounted string) (string, bool) {
 	return "", false
 }
 
-// Number the file of the kind of /proc/vmstat or memory.events gives the name on a line of its own, as "name value" or "name: value".
-// false where the file can't be read or has no such line
+// statCount parses a non-negative integer value for key from a key-value stats file.
 func statCount(path, name string) (int64, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {

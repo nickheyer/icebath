@@ -1,4 +1,4 @@
-// Spring driven scalars and rectangles for terminal motion
+// Package anim provides spring-driven scalars and rectangles for terminal motion.
 package anim
 
 import (
@@ -11,36 +11,35 @@ import (
 )
 
 const (
-	// Angular frequency that settles most moves in about a third of a second
+	// DefaultFrequency settles most transitions in roughly a third of a second.
 	DefaultFrequency = 13.0
-	// Damping ratio that overshoots slightly before coming to rest
+	// DefaultDamping overshoots slightly before settling.
 	DefaultDamping = 0.8
 	restPos        = 0.05
 	restVel        = 0.6
-	// Rest of a position in terminal cells: within half a cell it already shows its target, so its tail would only spend frames, and one
-	// that creeps the last cell late reads as a stutter
+	// cellRestPos and cellRestVel stop cell animations once within half a cell of the target to avoid late single-cell stutter.
 	cellRestPos = 0.5
 	cellRestVel = 4.0
-	// Angular frequency of layout moves, settled in about a quarter second without overshoot, which in whole cells reads as a twitch
+	// layoutFrequency settles layout transitions in roughly a quarter second without overshoot.
 	layoutFrequency = 16.0
 )
 
-// Spring sets how fast a spring responds and how much it bounces. Each preset is named for the motion it gives
+// Spring configures spring angular frequency and damping ratio.
 type Spring struct {
 	Frequency float64
 	Damping   float64
 }
 
 var (
-	// Chrome that keeps up with the hand, settled in a quarter second without overshoot
+	// Snappy settles responsive UI controls in a quarter second without overshoot.
 	Snappy = Spring{Frequency: 18, Damping: 1}
-	// Fades and veils that ease in without a bounce, quick enough that a fade over the whole screen takes few frames
+	// Gentle eases fades and overlays without bounce.
 	Gentle = Spring{Frequency: 16, Damping: 1}
-	// Refusals that swing a few times before resting
+	// Rattle oscillates briefly before settling (used for rejections).
 	Rattle = Spring{Frequency: 36, Damping: 0.2}
 )
 
-// Scalar that eases toward its target with damped spring motion
+// Value is a damped-spring scalar.
 type Value struct {
 	Pos       float64
 	Vel       float64
@@ -49,31 +48,31 @@ type Value struct {
 	Damping   float64
 }
 
-// Builds a resting scalar with the default spring parameters
+// NewValue creates a resting Value with default spring parameters.
 func NewValue(v float64) Value {
 	return Value{Pos: v, Target: v, Frequency: DefaultFrequency, Damping: DefaultDamping}
 }
 
-// Builds a resting scalar that moves with the spring
+// NewValueWith creates a resting Value configured with spring s.
 func NewValueWith(v float64, s Spring) Value {
 	out := NewValue(v)
 	out.Use(s)
 	return out
 }
 
-// Switches the motion to the spring without disturbing the position
+// Use updates the spring parameters without changing Pos or Vel.
 func (v *Value) Use(s Spring) { v.Frequency, v.Damping = s.Frequency, s.Damping }
 
-// Retargets the motion while keeping the current position and velocity
+// Set updates Target while preserving Pos and Vel.
 func (v *Value) Set(target float64) { v.Target = target }
 
-// Adds velocity so the scalar overshoots and springs back to its target
+// Kick adds velocity impulse so the scalar overshoots and springs back.
 func (v *Value) Kick(impulse float64) { v.Vel += impulse }
 
-// Jumps straight to the target and stops
+// Snap moves Pos directly to Target and zeroes Vel.
 func (v *Value) Snap() { v.Pos, v.Vel = v.Target, 0 }
 
-// Advances the spring by dt seconds and reports whether it is still moving
+// Step advances the spring by dt seconds and reports whether it is still moving.
 func (v *Value) Step(dt float64) bool {
 	if v.Settled() {
 		v.Pos, v.Vel = v.Target, 0
@@ -88,13 +87,12 @@ func (v *Value) Step(dt float64) bool {
 	return true
 }
 
-// Reports whether position and velocity are both inside the rest tolerance
+// Settled reports whether Pos and Vel are within rest tolerances.
 func (v Value) Settled() bool {
 	return math.Abs(v.Pos-v.Target) < restPos && math.Abs(v.Vel) < restVel
 }
 
-// Advances a position in terminal cells by dt seconds, resting once it shows its target and has all but stopped, and reports whether it
-// is still moving
+// StepCells advances a cell-space position by dt seconds, snapping once within cell rest tolerances.
 func (v *Value) StepCells(dt float64) bool {
 	if v.Step(dt) && (math.Abs(v.Pos-v.Target) >= cellRestPos || math.Abs(v.Vel) >= cellRestVel) {
 		return true
@@ -103,10 +101,7 @@ func (v *Value) StepCells(dt float64) bool {
 	return false
 }
 
-// Advances a value by dt seconds and reports whether it is still moving. The caller draws the value at levels steps per unit, such as a
-// fade drawn in a few shades or a slide fraction drawn in whole cells. The value rests as soon as it shows its target step on the way
-// there. StepLevels suits springs that do not overshoot: such a spring never leaves the target step after it reaches that step, so no
-// frames go to a tail that draws nothing new
+// StepLevels advances a quantized value (rendered at levels steps per unit) and snaps once it reaches the target step without overshoot.
 func (v *Value) StepLevels(dt, levels float64) bool {
 	if !v.Step(dt) {
 		return false
@@ -118,18 +113,18 @@ func (v *Value) StepLevels(dt, levels float64) bool {
 	return true
 }
 
-// Box with edges that animate independently on size springs that never overshoot
+// Rect is a rectangle whose edges animate independently with critically damped springs.
 type Rect struct {
 	X, Y, W, H Value
 }
 
-// Builds a resting rectangle in cells with critically damped edges, so a card never overshoots its place by a cell and comes back
+// NewRect creates a resting Rect in cell units using critically damped edge springs.
 func NewRect(x, y, w, h float64) Rect {
 	layout := Spring{Frequency: layoutFrequency, Damping: 1}
 	return Rect{X: NewValueWith(x, layout), Y: NewValueWith(y, layout), W: NewValueWith(w, layout), H: NewValueWith(h, layout)}
 }
 
-// Retargets all four edges
+// Set updates all four edge targets.
 func (r *Rect) Set(x, y, w, h float64) {
 	r.X.Set(x)
 	r.Y.Set(y)
@@ -137,7 +132,7 @@ func (r *Rect) Set(x, y, w, h float64) {
 	r.H.Set(h)
 }
 
-// Jumps every edge straight to its target
+// Snap moves all edges directly to their targets.
 func (r *Rect) Snap() {
 	r.X.Snap()
 	r.Y.Snap()
@@ -145,7 +140,7 @@ func (r *Rect) Snap() {
 	r.H.Snap()
 }
 
-// Advances every edge by dt seconds, each resting once it shows its target, and reports whether any is still moving
+// Step advances all four edges by dt seconds and reports whether any edge is still moving.
 func (r *Rect) Step(dt float64) bool {
 	x := r.X.StepCells(dt)
 	y := r.Y.StepCells(dt)
@@ -154,17 +149,17 @@ func (r *Rect) Step(dt float64) bool {
 	return x || y || w || h
 }
 
-// Current box rounded to whole cells, the far edges rounded on their own so neither side jitters
+// Cells returns the current rectangle rounded to whole cells without jittering the far edges.
 func (r Rect) Cells() (x, y, w, h int) {
 	return cells(r.X.Pos, r.Y.Pos, r.W.Pos, r.H.Pos)
 }
 
-// Destination box rounded to whole cells
+// Target returns the target rectangle rounded to whole cells.
 func (r Rect) Target() (x, y, w, h int) {
 	return cells(r.X.Target, r.Y.Target, r.W.Target, r.H.Target)
 }
 
-// Largest remaining gap between any edge and its target
+// Distance returns the largest gap between any edge and its target.
 func (r Rect) Distance() float64 {
 	d := math.Abs(r.X.Pos - r.X.Target)
 	d = math.Max(d, math.Abs(r.Y.Pos-r.Y.Target))
@@ -179,7 +174,7 @@ func cells(x, y, w, h float64) (int, int, int, int) {
 
 func round(f float64) int { return int(math.Round(f)) }
 
-// Delivered once per animation frame with the seconds elapsed since the previous frame
+// FrameMsg delivers the elapsed seconds since the previous animation frame.
 type FrameMsg struct {
 	At  time.Time
 	DT  float64
@@ -187,7 +182,7 @@ type FrameMsg struct {
 	gen uint64
 }
 
-// Schedules frames quickly while motion is active and slowly while the screen is idle
+// Clock schedules animation frames at Active or Idle rates.
 type Clock struct {
 	Active int
 	Idle   int
@@ -198,8 +193,7 @@ type Clock struct {
 
 var clockIDs atomic.Uint64
 
-// Builds a clock with the given active and idle frame rates. An active rate under 1 runs at 60 frames per second, and an idle rate of zero
-// or less disables idle frames
+// NewClock creates a Clock; active < 1 defaults to 60 fps and idle <= 0 disables idle ticks.
 func NewClock(active, idle int) Clock {
 	if active < 1 {
 		active = 60
@@ -210,10 +204,10 @@ func NewClock(active, idle int) Clock {
 	return Clock{Active: active, Idle: idle, id: clockIDs.Add(1)}
 }
 
-// Requests a frame immediately and invalidates any frame already pending
+// Wake requests an immediate frame and invalidates any pending frame.
 func (c *Clock) Wake() tea.Cmd { return c.schedule(time.Millisecond) }
 
-// Schedules the following frame at the active or idle rate, or nil when that rate is zero
+// Next schedules the next frame at Active or Idle fps, or returns nil if disabled.
 func (c *Clock) Next(active bool) tea.Cmd {
 	fps := c.Idle
 	if active {
@@ -225,7 +219,7 @@ func (c *Clock) Next(active bool) tea.Cmd {
 	return c.schedule(time.Second / time.Duration(fps))
 }
 
-// Stamps a frame with its delta time, rejecting frames from stale schedules or other clocks
+// Accept validates msg against this clock and populates DT.
 func (c *Clock) Accept(msg FrameMsg) (FrameMsg, bool) {
 	if msg.id != c.id || msg.gen != c.gen {
 		return msg, false

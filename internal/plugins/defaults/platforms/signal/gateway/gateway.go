@@ -33,33 +33,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is Signal's 2,000 character limit for a message's text, past which Signal sends the text as a file. The host splits a
-// longer reply into several messages.
+// messageLimit stays within Signal's 2,000-character text limit; longer replies are split by the host.
 const messageLimit = 2000
 
-// Longest a call of signal-cli may take, and how much longer a send may take for each file it carries
+// Base signal-cli RPC timeout and additional timeout per attached file.
 const (
 	callLimit = 60 * time.Second
 	perFile   = 5 * time.Second
 )
 
-// Most changes of a message Signal shows, and how long after it was sent it shows them, which is as long as they are counted
+// Signal limits edits to 10 per message within 24 hours of sending.
 const (
 	editsMost   = 10
 	editsWithin = 24 * time.Hour
 )
 
-// Largest file Signal takes, how many files one message carries, and how long ffmpeg may take to put a voice message in a file of its
-// own
+// Signal attachment size limit, batch limit, and ffmpeg remux timeout.
 const (
 	fileLimit  = 100 << 20
 	batchFiles = 32
 	remuxLimit = 10 * time.Second
 )
 
-// Signal's budget of the files an account sends: how many it may send at once, how long each takes to come back until Signal says
-// otherwise, how often a send it turned away for sending too many is made, and how long a wait for the budget is before the chat is told
-// of it, at most once in so long
+// Per-account attachment rate-limit bucket, retry, and slow-send notice thresholds.
 const (
 	budgetSize  = 50
 	budgetEvery = 4 * time.Second
@@ -68,29 +64,28 @@ const (
 	noticeEvery = 5 * time.Minute
 )
 
-// The code signal-cli gives a call Signal turned away for sending too much
+// rateLimited is the signal-cli JSON-RPC error code for rate limiting.
 const rateLimited = -5
 
-// The words in which signal-cli names how long to wait before more is sent
+// retryAfter matches retry-after durations in signal-cli error text.
 var retryAfter = regexp.MustCompile(`(?i)retry after (\d+(?:\.\d+)?)\s*second`)
 
-// The budget of files of each account by its number, kept across connections as Signal keeps it
+// Per-account attachment rate-limit buckets shared across reconnects.
 var (
 	budgeting sync.Mutex
 	budgets   = map[string]*budget{}
 )
 
-// Signal's budget of the files an account sends, as tokens a file takes one of: they come back at a pace, one each 4 s until a refusal
-// of Signal's tells another, and none are counted back for the time an upload took
+// budget tracks a per-account token bucket for Signal file uploads.
 type budget struct {
 	mu     sync.Mutex
 	tokens float64
-	// Tokens that come back each second, and when they were last counted
+	// Refill rate (tokens/sec) and last update time.
 	pace float64
 	at   time.Time
 }
 
-// The budget of files of the account, a full one the first time
+// budget returns or initializes the file upload bucket for this account.
 func (a *account) budget() *budget {
 	budgeting.Lock()
 	defer budgeting.Unlock()
@@ -102,7 +97,7 @@ func (a *account) budget() *budget {
 	return known
 }
 
-// How long until the budget holds so many tokens
+// wait returns how long until files tokens are available.
 func (k *budget) wait(files int) time.Duration {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -117,7 +112,7 @@ func (k *budget) wait(files int) time.Duration {
 	return 0
 }
 
-// Waits until the budget holds so many tokens, which the send then spends
+// take sleeps until files tokens are available.
 func (k *budget) take(ctx context.Context, files int) error {
 	for {
 		wait := k.wait(files)
@@ -130,15 +125,14 @@ func (k *budget) take(ctx context.Context, files int) error {
 	}
 }
 
-// Spends the tokens of the files a send carried, none counted back for the time it took
+// spent deducts files tokens after an upload finishes.
 func (k *budget) spent(files int) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.tokens, k.at = max(0, k.tokens-float64(files)), time.Now()
 }
 
-// Signal turned a send away for sending too many files: the budget is spent, and comes back at the pace Signal named, one token each
-// so long, where it named one
+// refused empties the bucket on rate limit and updates the refill pace if given.
 func (k *budget) refused(after time.Duration) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -148,7 +142,7 @@ func (k *budget) refused(after time.Duration) {
 	k.tokens, k.at = 0, time.Now()
 }
 
-// A call Signal turned away for sending too much, with how long it said to wait before one more is sent, zero where it said nothing
+// throttled wraps a Signal rate-limit error with its optional retry-after duration.
 type throttled struct {
 	err   error
 	after time.Duration
@@ -158,8 +152,7 @@ func (t *throttled) Error() string { return t.err.Error() }
 
 func (t *throttled) Unwrap() error { return t.err }
 
-// Whether signal-cli says Signal turned a call away for sending too much, and how long it said to wait: the longest any recipient was
-// told, otherwise what its words name
+// throttling detects rate-limit errors and extracts the maximum retryAfterSeconds.
 func throttling(code int, message string, data json.RawMessage) (time.Duration, bool) {
 	lower := strings.ToLower(message)
 	if code != rateLimited && !strings.Contains(message, "[429]") && !strings.Contains(lower, "ratelimit") &&
@@ -187,43 +180,42 @@ func throttling(code int, message string, data json.RawMessage) (time.Duration, 
 	return after, true
 }
 
-// How long the stream of events may tell nothing before signal-cli is asked whether it still answers, and how often that is looked at
+// SSE stream silence threshold and health-check poll interval.
 const (
 	staleAfter = 2 * time.Minute
 	checkEvery = 30 * time.Second
 )
 
-// How many of the messages sent from here are known by when they were sent, how long the contacts are not asked again for a number
-// they did not know, and how many shows of writing may fail in a row in a chat before it is shown none for a while
+// Sent timestamp cache size, contact lookup cooldown, and typing failure backoff threshold.
 const (
 	sentKept     = 500
 	askedFor     = 30 * time.Minute
 	unshownLimit = 3
 )
 
-// Start of the id of a group as the host names chats, which tells it from a phone number
+// groupPrefix distinguishes group chat IDs from phone numbers.
 const groupPrefix = "group:"
 
-// What stands in a message's text for a name that calls someone
+// placeholder is Signal's U+FFFC inline mention marker.
 const placeholder = "\U0000FFFC"
 
-// Marks the rendering leaves around styled text, each followed by the letter of its style, which Send turns into Signal's ranges of style
+// Private-use delimiters bracketing inline style tags for Signal textStyle ranges.
 const (
 	styleOpen  = '\U0000E000'
 	styleClose = '\U0000E001'
 )
 
-// Styles of Signal by the letters the rendering marks them with
+// styles maps single-rune style codes to Signal textStyle names.
 var styles = map[rune]string{'B': "BOLD", 'I': "ITALIC", 'S': "STRIKETHROUGH", 'M': "MONOSPACE", 'P': "SPOILER"}
 
-// A style's marks around text
+// styled wraps inner with open/close delimiters for letter.
 func styled(letter rune) func(string) string {
 	return func(inner string) string {
 		return string(styleOpen) + string(letter) + inner + string(styleClose) + string(letter)
 	}
 }
 
-// Markdown as text with the marks Send turns into Signal's styles
+// dialect renders Markdown using Signal style delimiters.
 var dialect = markup.Dialect{
 	Bold:    styled('B'),
 	Italic:  styled('I'),
@@ -236,8 +228,7 @@ var dialect = markup.Dialect{
 	Bullet:  "• ",
 }
 
-// The text without the marks of the rendering, and the ranges of style they stood for as Signal takes them: where each starts and how
-// long it is in UTF-16 units, and its style
+// ranges strips style delimiters and returns UTF-16 start:length:STYLE entries.
 func ranges(text string) (string, []string) {
 	var plain []rune
 	var out []string
@@ -265,8 +256,7 @@ func ranges(text string) (string, []string) {
 	return string(plain), out
 }
 
-// The people the text calls by name as signal-cli takes them: where each call starts and how long it is in UTF-16 units, and whom it
-// calls, which Signal then shows as their name. A name that goes on into more of a word is no call of that name
+// mentioned builds Signal start:length:recipient mention ranges on word boundaries.
 func mentioned(text string, mentions []gateway.Mention) []string {
 	var out []string
 	for _, mention := range mentions {
@@ -289,19 +279,17 @@ func mentioned(text string, mentions []gateway.Mention) []string {
 	return out
 }
 
-// Characters of the text as Signal counts them, the marks of the rendering left out
+// measure counts UTF-16 code units excluding style delimiters.
 func measure(text string) int {
 	plain, _ := ranges(text)
 	return markup.UTF16(plain)
 }
 
-const hint = "You are on Signal. Bold, italic, struck text and code are shown as such, and text between two pairs of bars, ||like " +
-	"this||, is hidden until tapped. Headings become bold lines, links are written out with their address and tables are shown as " +
-	"plain text. Keep replies short and conversational. To send a file, put MEDIA:/absolute/path on its own line, and it is " +
-	"attached to the reply."
+const hint = "You are on Signal. Bold, italic, strikethrough, and code render natively, and ||spoiler|| text is hidden until tapped. " +
+	"Headings render as bold, links include their URLs, and tables render as plain text. Keep replies short and conversational. To send " +
+	"a file, put MEDIA:/absolute/path on its own line."
 
-// Registers Signal with the chat apps. The speech of the computer, when there is any, is what puts the voice messages people send in a
-// file most that read sound take
+// Register registers the Signal platform, using speech tools to remux AAC voice notes when available.
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	registry.Register(gateway.Platform{
 		Name:      signalconfig.Name,
@@ -320,7 +308,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	})
 }
 
-// A profile's Signal account as signal-cli serves it
+// account manages a signal-cli HTTP JSON-RPC and SSE connection.
 type account struct {
 	link   *gateway.Link
 	base   string
@@ -329,30 +317,28 @@ type account struct {
 	calls  atomic.Int64
 	stop   context.CancelFunc
 	done   chan struct{}
-	// The speech of the computer, nil when it has none
+	// Optional speech host for AAC voice remuxing.
 	sounds *speech.Speech
 
 	mu sync.Mutex
-	// When the stream of events last told anything, which tells a stream that went dead from one with nothing to tell
+	// Last SSE event or successful health check timestamp.
 	heard time.Time
-	// When the messages the account sent from here were sent, the oldest first: a copy of one that comes back from the account's other
-	// devices is no message of the user's, and a quote of one quotes the bot
+	// Recent outbound send timestamps to ignore sync echoes and identify own quoted messages.
 	sent []int64
-	// The id of Signal of each phone number and the number of each id, as people's messages and the contacts told them, and when the
-	// contacts were last asked for a number they did not know
+	// Phone-to-UUID bidirectional maps and contact refresh cooldown timestamps.
 	ids, numbers map[string]string
 	asked        map[string]time.Time
-	// Shows of writing that failed in a row in each chat, and until when the chat is shown none
+	// Consecutive typing indicator failures and cooldown deadlines per chat.
 	unshown map[string]int
 	resting map[string]time.Time
-	// Chats shown writing that no message of the account followed yet, and when each chat was last told that files wait for the budget
+	// Active typing chats and last file-throttle notice timestamps.
 	shown   map[string]bool
 	noticed map[string]time.Time
-	// When each message sent from here in the last day was sent and how often it was changed, by Signal's time of it
+	// Outbound message edit counts keyed by send timestamp.
 	edits map[int64]*change
 }
 
-// Checks that signal-cli answers and starts reading the messages it streams
+// connect verifies signal-cli health and starts the SSE reader.
 func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (gateway.Connection, error) {
 	a := &account{link: link, base: strings.TrimRight(link.Config.GetString(signalconfig.HTTPURL), "/"),
 		number: strings.TrimSpace(link.Config.GetString(signalconfig.Account)), client: link.Client(0), done: make(chan struct{}),
@@ -361,8 +347,8 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	checking, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := wire.JSON(checking, a.client, http.MethodGet, a.base+"/api/v1/check", nil, nil, nil); err != nil {
-		return nil, fmt.Errorf("signal-cli does not answer at %s: %w. Start it with signal-cli daemon and the http option, or change "+
-			"Address in /settings signal.", a.base, err)
+		return nil, fmt.Errorf("Cannot reach signal-cli at %s: %w. Start signal-cli daemon --http or update Address in "+
+			"/settings signal.", a.base, err)
 	}
 	reading, stop := context.WithCancel(link.Context())
 	a.stop = stop
@@ -383,13 +369,12 @@ func (a *account) Close() error {
 	return nil
 }
 
-// Calls a method of signal-cli for the account, the result read into out
+// call invokes a signal-cli JSON-RPC method with callLimit.
 func (a *account) call(ctx context.Context, method string, params map[string]any, out any) error {
 	return a.request(ctx, method, params, out, callLimit)
 }
 
-// Calls a method of signal-cli for the account within the time given, the result read into out. A call Signal turned away for sending
-// too much fails as throttled
+// request invokes a signal-cli JSON-RPC method with limit, classifying rate-limit and permanent failures.
 func (a *account) request(ctx context.Context, method string, params map[string]any, out any, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -404,14 +389,14 @@ func (a *account) request(ctx context.Context, method string, params map[string]
 	}
 	request := map[string]any{"jsonrpc": "2.0", "method": method, "params": params, "id": strconv.FormatInt(a.calls.Add(1), 10)}
 	if err := wire.JSON(ctx, a.client, http.MethodPost, a.base+"/api/v1/rpc", nil, request, &answer); err != nil {
-		return fmt.Errorf("signal-cli could not be reached: %w", err)
+		return fmt.Errorf("Failed to reach signal-cli: %w", err)
 	}
 	if answer.Error != nil {
-		err := fmt.Errorf("Signal refused %s: %s", method, answer.Error.Message)
+		err := fmt.Errorf("Signal rejected %s: %s", method, answer.Error.Message)
 		if after, ok := throttling(answer.Error.Code, answer.Error.Message, answer.Error.Data); ok {
 			return &throttled{err: err, after: after}
 		}
-		// A user who is on no Signal, or a group the account left, is never reached however often it is tried
+		// Unregistered users and missing groups are permanent failures.
 		if said := strings.ToLower(answer.Error.Message); strings.Contains(said, "unregistered") || strings.Contains(said, "not a member") ||
 			strings.Contains(said, "group not found") {
 			return gateway.Refuse(err)
@@ -424,7 +409,7 @@ func (a *account) request(ctx context.Context, method string, params map[string]
 	return nil
 }
 
-// Reads the events signal-cli streams until the connection ends, opening the stream again after a wait each time it falls
+// stream reads signal-cli SSE events continuously, reconnecting with backoff.
 func (a *account) stream(ctx context.Context) {
 	defer close(a.done)
 	failed := 0
@@ -434,20 +419,19 @@ func (a *account) stream(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// A stream that held a while fell for a reason of the moment, so the next try comes soon
+		// Reset backoff after healthy stream uptime.
 		if time.Since(began) > time.Minute {
 			failed = 0
 		}
 		failed++
-		a.link.Log().Warn().Err(err).Msg("The signal-cli stream dropped")
+		a.link.Log().Warn().Err(err).Msg("signal-cli SSE stream disconnected")
 		if !wire.Sleep(ctx, wire.Backoff(failed, time.Minute)) {
 			return
 		}
 	}
 }
 
-// Reads one stream of events to its end. A stream that told nothing for long is checked on, and taken for fallen when signal-cli does
-// not answer the check
+// read consumes one SSE connection until EOF or health-check failure.
 func (a *account) read(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -464,14 +448,14 @@ func (a *account) read(ctx context.Context) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
-		return fmt.Errorf("signal-cli answered %s", response.Status)
+		return fmt.Errorf("signal-cli returned HTTP %s", response.Status)
 	}
 	lines := bufio.NewScanner(response.Body)
 	lines.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	var data strings.Builder
 	for lines.Scan() {
 		line := lines.Text()
-		// Any line, the comments that keep the stream open among them, says the stream is alive
+		// Heartbeat comments and events both refresh liveness.
 		a.touch()
 		switch {
 		case strings.HasPrefix(line, "data:"):
@@ -487,15 +471,14 @@ func (a *account) read(ctx context.Context) error {
 	return io.EOF
 }
 
-// Notes that the stream told something
+// touch records recent stream activity.
 func (a *account) touch() {
 	a.mu.Lock()
 	a.heard = time.Now()
 	a.mu.Unlock()
 }
 
-// Looks after a stream while it is read: one quiet for long has signal-cli asked whether it still answers, and is ended so it opens
-// again when it does not
+// watch polls /api/v1/check when the SSE stream goes quiet and cancels it if unresponsive.
 func (a *account) watch(ctx context.Context, end context.CancelFunc) {
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
@@ -518,7 +501,7 @@ func (a *account) watch(ctx context.Context, end context.CancelFunc) {
 			return
 		}
 		if err != nil {
-			a.link.Log().Warn().Err(err).Msg("signal-cli did not answer while its stream was quiet, so the stream is opened again")
+			a.link.Log().Warn().Err(err).Msg("signal-cli unresponsive during quiet stream; reconnecting")
 			end()
 			return
 		}
@@ -526,7 +509,7 @@ func (a *account) watch(ctx context.Context, end context.CancelFunc) {
 	}
 }
 
-// What a message of signal-cli carries
+// dataMessage represents a Signal message payload from signal-cli.
 type dataMessage struct {
 	Timestamp int64  `json:"timestamp"`
 	Message   string `json:"message"`
@@ -548,8 +531,7 @@ type dataMessage struct {
 		UUID   string `json:"uuid"`
 		Name   string `json:"name"`
 	} `json:"mentions"`
-	// The message it answers: when that was sent, and its author by number, by id, or by either as signal-cli names authors, and by
-	// the name they gave or the name of their profile
+	// Quoted message reference and author metadata.
 	Quote *struct {
 		ID          int64  `json:"id"`
 		Number      string `json:"authorNumber"`
@@ -561,7 +543,7 @@ type dataMessage struct {
 		ProfileName string `json:"authorProfileName"`
 		Text        string `json:"text"`
 	} `json:"quote"`
-	// An emoji set on a message or taken off it: the message by when it was sent and by its author, by number, by id or by either
+	// Emoji reaction add/remove payload.
 	Reaction *struct {
 		Emoji     string `json:"emoji"`
 		Number    string `json:"targetAuthorNumber"`
@@ -570,13 +552,13 @@ type dataMessage struct {
 		Timestamp int64  `json:"targetSentTimestamp"`
 		Remove    bool   `json:"isRemove"`
 	} `json:"reaction"`
-	// The message of the sender this one takes back, by when it was sent
+	// Remote delete timestamp.
 	RemoteDelete *struct {
 		Timestamp int64 `json:"timestamp"`
 	} `json:"remoteDelete"`
 }
 
-// One event of signal-cli: a message, or one that replaces a message sent earlier, which it names by when that was sent
+// event represents a signal-cli SSE envelope.
 type event struct {
 	Envelope struct {
 		Source       string `json:"source"`
@@ -591,35 +573,33 @@ type event struct {
 			Target int64        `json:"targetSentTimestamp"`
 			Data   *dataMessage `json:"dataMessage"`
 		} `json:"editMessage"`
-		// A copy of what the account's other devices sent
+		// Synced message sent from another linked device.
 		Sync *struct {
 			Sent *sentMessage `json:"sentMessage"`
 		} `json:"syncMessage"`
 	} `json:"envelope"`
 }
 
-// A message the account's other devices sent, with whom it went to
+// sentMessage extends dataMessage with sync destination fields.
 type sentMessage struct {
 	dataMessage
 	Destination       string `json:"destination"`
 	DestinationNumber string `json:"destinationNumber"`
 }
 
-// The id the host knows a message by: when it was sent and who sent it, which Signal names a message by together
+// messageID formats a Signal message ID as "<timestamp>|<author>".
 func messageID(timestamp int64, author string) string {
 	return strconv.FormatInt(timestamp, 10) + "|" + author
 }
 
-// When a message was sent and who sent it, from the id the host knows it by
+// parseID splits a "<timestamp>|<author>" message ID.
 func parseID(id string) (int64, string) {
 	stamp, author, _ := strings.Cut(id, "|")
 	timestamp, _ := strconv.ParseInt(stamp, 10, 64)
 	return timestamp, author
 }
 
-// Hands a message people wrote to the host, and an emoji they set on a message or took off it: receipts and stories are left out. Of
-// what the account's other devices sent, what the user wrote to themselves and in groups is a message like any other, while a copy
-// of what was sent from here is none
+// took parses an SSE envelope and dispatches messages, edits, deletions, and reactions.
 func (a *account) took(data []byte) {
 	var e event
 	if json.Unmarshal(data, &e) != nil {
@@ -627,7 +607,7 @@ func (a *account) took(data []byte) {
 	}
 	envelope, m := e.Envelope, e.Envelope.Data
 	a.learn(envelope.SourceNumber, envelope.SourceUUID)
-	// A message its writer changed comes as a new one that names the one it replaces, which the host knows it by
+	// Edits carry the original message timestamp in targetSentTimestamp.
 	var changed int64
 	if edit := envelope.Edit; m == nil && edit != nil && edit.Data != nil {
 		m, changed = edit.Data, edit.Target
@@ -658,15 +638,14 @@ func (a *account) took(data []byte) {
 	if m.Group != nil && m.Group.ID != "" {
 		place = gateway.Chat{ID: groupPrefix + m.Group.ID, Kind: gateway.Group, Title: m.Group.Name}
 	}
-	// A message taken back names the one that is gone by when it was sent
+	// Remote deletes identify the deleted message by target timestamp.
 	if gone := m.RemoteDelete; gone != nil {
 		if gone.Timestamp != 0 {
 			a.link.Receive(gateway.Message{ID: messageID(gone.Timestamp, sender), Chat: place, From: from, Withdrawn: true})
 		}
 		return
 	}
-	// An emoji set on a message or taken off it names the message as the host knows it, by when it was sent and the number of whoever
-	// wrote it where that is known
+	// Reactions identify their target message by timestamp and resolved author.
 	if reaction := m.Reaction; reaction != nil {
 		author := strs.Filled(reaction.Number, a.numberOf(strs.Filled(reaction.UUID, reaction.Author)), reaction.Author, reaction.UUID)
 		if reaction.Emoji != "" && reaction.Timestamp != 0 && author != "" {
@@ -684,7 +663,7 @@ func (a *account) took(data []byte) {
 	if changed != 0 {
 		out.ID, out.Edited = messageID(changed, sender), true
 	}
-	// A name that calls someone stands in the text as one placeholder: the account's own is dropped, any other written as the name
+	// Replace U+FFFC mention placeholders: strip self-mentions and expand others.
 	text := m.Message
 	names := make([]string, 0, len(m.Mentions))
 	for _, mention := range m.Mentions {
@@ -698,7 +677,7 @@ func (a *account) took(data []byte) {
 	for _, name := range names {
 		text = strings.Replace(text, placeholder, name, 1)
 	}
-	// The account's number or id written out after an at sign, as some clients call it, is a call too, and is dropped as well
+	// Also match and strip literal @number or @UUID self-mentions.
 	dropped := slices.Contains(names, "")
 	for _, called := range a.selves() {
 		if written := regexp.MustCompile(regexp.QuoteMeta("@"+called) + `\b`); written.MatchString(text) {
@@ -711,8 +690,7 @@ func (a *account) took(data []byte) {
 	}
 	out.Text = strings.TrimSpace(text)
 	if quote := m.Quote; quote != nil {
-		// A message is known by the number of whoever wrote it where that is known, as the host knows the messages that arrive. In the
-		// user's own chats, where they write as the account too, only what was sent from here is the bot's
+		// Resolve quoted author and determine whether the quoted message is from this bot.
 		id := strs.Filled(quote.UUID, quote.ACI, quote.ServiceID)
 		author := strs.Filled(quote.Number, a.numberOf(strs.Filled(id, quote.Author)), quote.Author, id)
 		out.Reply = &gateway.Quote{ID: messageID(quote.ID, author), From: gateway.Person{ID: author, Name: strs.Filled(quote.Name,
@@ -720,7 +698,7 @@ func (a *account) took(data []byte) {
 		out.Mentioned = out.Mentioned || out.Reply.Own
 	}
 	for _, attachment := range m.Attachments {
-		// An attachment signal-cli gives no id of can't be fetched
+		// Skip attachments missing a fetchable ID.
 		if attachment.ID == "" {
 			continue
 		}
@@ -745,8 +723,7 @@ func (a *account) took(data []byte) {
 	a.link.Receive(out)
 }
 
-// Who a call is about: the group of the chat, or the user, by their id of Signal where that is known and reach says the call goes to
-// them, as it reaches a user who keeps their number to themselves
+// target sets groupId or recipient on params, resolving UUIDs when reach is true.
 func (a *account) target(ctx context.Context, place gateway.Chat, params map[string]any, reach bool) map[string]any {
 	switch group, ok := strings.CutPrefix(place.ID, groupPrefix); {
 	case ok:
@@ -759,7 +736,7 @@ func (a *account) target(ctx context.Context, place gateway.Chat, params map[str
 	return params
 }
 
-// Keeps the phone number and the id of Signal of a person together, as a message or the contacts told them
+// learn records a bidirectional phone number and Signal UUID mapping.
 func (a *account) learn(number, id string) {
 	if number == "" || id == "" || number == id {
 		return
@@ -769,14 +746,14 @@ func (a *account) learn(number, id string) {
 	a.mu.Unlock()
 }
 
-// The phone number of an id of Signal, empty when it is not known
+// numberOf returns the mapped phone number for id, or empty if unknown.
 func (a *account) numberOf(id string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.numbers[id]
 }
 
-// The account's number, and its id of Signal where that is known
+// selves returns the account phone number and its Signal UUID if known.
 func (a *account) selves() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -787,7 +764,7 @@ func (a *account) selves() []string {
 	return out
 }
 
-// Whether a number or an id of Signal is the account's own
+// self reports whether who matches the account number or UUID.
 func (a *account) self(who string) bool {
 	if who == "" {
 		return false
@@ -797,7 +774,7 @@ func (a *account) self(who string) bool {
 	return who == a.number || who == a.ids[a.number]
 }
 
-// Keeps when a message was sent from here, the oldest let go past the most kept
+// sending records an outbound send timestamp, bounding cache size to sentKept.
 func (a *account) sending(stamp int64) {
 	if stamp == 0 {
 		return
@@ -810,7 +787,7 @@ func (a *account) sending(stamp int64) {
 	a.mu.Unlock()
 }
 
-// Whether a message sent at the time was sent from here
+// ours reports whether stamp matches a message sent by this instance.
 func (a *account) ours(stamp int64) bool {
 	if stamp == 0 {
 		return false
@@ -820,8 +797,7 @@ func (a *account) ours(stamp int64) bool {
 	return slices.Contains(a.sent, stamp)
 }
 
-// A person of a chat as calls reach them: by the id of Signal their number stands for, as their messages or the contacts told it, otherwise
-// by the number. The contacts are asked once in a while for a number nothing told the id of
+// recipient resolves a phone number to a Signal UUID, refreshing contacts at most once per askedFor.
 func (a *account) recipient(ctx context.Context, number string) string {
 	if !strings.HasPrefix(number, "+") {
 		return number
@@ -845,8 +821,7 @@ func (a *account) recipient(ctx context.Context, number string) string {
 	return strs.Filled(a.ids[number], number)
 }
 
-// A person the account knows of, as signal-cli lists them: by number, by id of Signal under one name or another, by name, and by the
-// names of their profile
+// contact represents a signal-cli listContacts entry.
 type contact struct {
 	Number    string `json:"number"`
 	UUID      string `json:"uuid"`
@@ -859,7 +834,7 @@ type contact struct {
 	} `json:"profile"`
 }
 
-// The id of Signal of the contact, as signal-cli names it
+// id returns the contact's UUID or service ID.
 func (c contact) id() string {
 	if c.Profile != nil {
 		return strs.Filled(c.UUID, c.ServiceID, c.Profile.ServiceID)
@@ -867,11 +842,11 @@ func (c contact) id() string {
 	return strs.Filled(c.UUID, c.ServiceID)
 }
 
-// The people the account knows of, whose numbers and ids are kept together from then on. None when signal-cli would not list them
+// contacts fetches signal-cli contacts and updates phone-to-UUID mappings.
 func (a *account) contacts(ctx context.Context) []contact {
 	var found []contact
 	if err := a.call(ctx, "listContacts", map[string]any{"allRecipients": true}, &found); err != nil {
-		a.link.Log().Debug().Err(err).Msg("signal-cli would not list the contacts")
+		a.link.Log().Debug().Err(err).Msg("Failed to list signal-cli contacts")
 		return nil
 	}
 	for _, each := range found {
@@ -880,13 +855,12 @@ func (a *account) contacts(ctx context.Context) []contact {
 	return found
 }
 
-// Reads the bytes of a file a user sent, which signal-cli keeps and hands out by its id. A voice message is AAC sound with no file
-// around it, which most that read sound take only inside an MPEG-4 file: it comes in one, where ffmpeg can put it there
+// Fetch downloads an attachment by ID, remuxing raw AAC voice notes into M4A when possible.
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var found struct {
 		Data string `json:"data"`
 	}
-	// signal-cli answers with the bytes themselves in some versions and inside an object in others
+	// Handle both raw base64 string and {"data": "..."} response formats.
 	var raw json.RawMessage
 	if err := a.call(ctx, "getAttachment", map[string]any{"id": file.ID}, &raw); err != nil {
 		return nil, err
@@ -896,7 +870,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 	}
 	data, err := base64.StdEncoding.DecodeString(found.Data)
 	if err != nil {
-		return nil, fmt.Errorf("signal-cli gave the file in a form that can't be read: %w", err)
+		return nil, fmt.Errorf("Failed to decode signal-cli attachment: %w", err)
 	}
 	if contained, ok := a.contained(ctx, file, data); ok {
 		data = contained
@@ -904,8 +878,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
-// Sound that is AAC with no file around it, put in an MPEG-4 file as it is, false for other bytes or where there is no ffmpeg or it
-// failed, the sound then read as it came
+// contained wraps raw AAC audio in an M4A container via ffmpeg when available.
 func (a *account) contained(ctx context.Context, file gateway.File, data []byte) ([]byte, bool) {
 	family, _, _ := strings.Cut(file.MIME, "/")
 	sound := file.Kind == gateway.Voice || file.Kind == gateway.Audio || family == "audio"
@@ -929,20 +902,19 @@ func (a *account) contained(ctx context.Context, file gateway.File, data []byte)
 	argv := []string{ffmpeg, "-v", "error", "-y", "-i", in, "-c:a", "copy", "-movflags", "+faststart", out}
 	if captured, err := speech.Run(ctx, argv, remuxLimit, job.Environ(nil)); err != nil {
 		a.link.Log().Warn().Str("error", strs.Head(speech.Detail(captured, err), 300)).
-			Msg("A Signal voice message could not be wrapped in an MPEG-4 file, so the original file is used")
+			Msg("Failed to remux Signal AAC voice note; using raw audio")
 		return nil, false
 	}
 	made, err := os.ReadFile(out)
 	return made, err == nil && len(made) > 0
 }
 
-// Posts the message with its files attached and its styles as Signal takes them, quoting the message it answers
+// Send delivers text, styles, mentions, quotes, and attachments.
 func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	return a.send(ctx, place, out, 0)
 }
 
-// Sends a message, or a new text of the one sent at edit. Its files go as many to a message as Signal takes, the text, its styles and
-// the quote with the first. A message of the account ends the show of writing in the chat
+// send posts a message or edit, chunking attachments up to batchFiles per RPC call.
 func (a *account) send(ctx context.Context, place gateway.Chat, out gateway.Outgoing, edit int64) (gateway.Sent, error) {
 	if edit == 0 {
 		a.unshow(ctx, place)
@@ -994,21 +966,20 @@ func (a *account) send(ctx context.Context, place gateway.Chat, out gateway.Outg
 	return sent, nil
 }
 
-// The files of this computer a message carries, those named by an address fetched into the profile's folder first, which made names
-// for the caller to delete once they were sent. A file larger than Signal takes is refused
+// attached prepares local attachment paths, downloading remote files temporarily and enforcing fileLimit.
 func (a *account) attached(ctx context.Context, files []gateway.File) (paths, made []string, err error) {
 	for _, file := range files {
-		called := strs.Filled(file.Name, "The file")
+		called := strs.Filled(file.Name, "File")
 		if file.Name == "" && file.Path != "" {
 			called = filepath.Base(file.Path)
 		}
-		large := gateway.Refuse(fmt.Errorf("%s is larger than the %s Signal takes.", called, strs.Size(fileLimit)))
+		large := gateway.Refuse(fmt.Errorf("%s exceeds Signal's %s file size limit.", called, strs.Size(fileLimit)))
 		path := file.Path
 		if path == "" {
 			if file.Size > fileLimit {
 				return paths, made, large
 			}
-			// signal-cli attaches files of this computer, so one named by an address is fetched first
+			// Download remote files locally for signal-cli.
 			if path, err = a.fetched(ctx, file); err != nil {
 				return paths, made, err
 			}
@@ -1022,10 +993,7 @@ func (a *account) attached(ctx context.Context, files []gateway.File) (paths, ma
 	return paths, made, nil
 }
 
-// Sends one message of the account and gives its id. The files it carries wait for the account's budget of files, a long wait told in
-// the chat first, and a send Signal turned away for sending too many files is made once more once the budget allows. Signal tells how
-// the message fared with each person it went to: one that reached nobody failed, and one that missed only some of a group is said in
-// the log
+// post sends a single Signal RPC message, enforcing the attachment rate-limit bucket and inspecting per-recipient results.
 func (a *account) post(ctx context.Context, place gateway.Chat, params map[string]any, files int) (string, error) {
 	allowance := a.budget()
 	for try := 1; ; try++ {
@@ -1051,7 +1019,7 @@ func (a *account) post(ctx context.Context, place gateway.Chat, params map[strin
 		err := a.request(ctx, "send", params, &sent, max(callLimit, time.Duration(files)*perFile))
 		for _, result := range sent.Results {
 			if err == nil && result.Type == "RATE_LIMIT_FAILURE" {
-				err = &throttled{err: errors.New("Signal turned the message away for sending too much."),
+				err = &throttled{err: errors.New("Signal rate-limited the message."),
 					after: time.Duration(result.After * float64(time.Second))}
 			}
 		}
@@ -1059,7 +1027,7 @@ func (a *account) post(ctx context.Context, place gateway.Chat, params map[strin
 			allowance.refused(limited.after)
 			if try < sendTries {
 				a.link.Log().Warn().Str("chat", place.ID).Int("files", files).Dur("after", limited.after).
-					Msg("Signal turned files away for sending too many, so they wait for the budget")
+					Msg("Signal rate-limited attachments; waiting for quota")
 				continue
 			}
 		}
@@ -1076,8 +1044,8 @@ func (a *account) post(ctx context.Context, place gateway.Chat, params map[strin
 			}
 		}
 		if len(missed) > 0 && len(missed) == len(sent.Results) {
-			err := fmt.Errorf("Signal took the message and delivered it to nobody: %s.", strings.Join(missed, ", "))
-			// A user who is on no Signal is never reached however often it is tried
+			err := fmt.Errorf("Signal failed to deliver message to all recipients: %s.", strings.Join(missed, ", "))
+			// Unregistered recipients cannot succeed on retry.
 			if strings.Contains(strings.Join(missed, " "), "unregistered") {
 				return "", gateway.Refuse(err)
 			}
@@ -1085,13 +1053,13 @@ func (a *account) post(ctx context.Context, place gateway.Chat, params map[strin
 		}
 		if len(missed) > 0 {
 			a.link.Log().Warn().Str("chat", place.ID).Str("missed", strings.Join(missed, ", ")).
-				Msg("Signal did not deliver the message to everyone in the group")
+				Msg("Signal failed to deliver message to some group recipients")
 		}
 		return messageID(sent.Timestamp, a.number), nil
 	}
 }
 
-// Tells the chat that the files of a reply wait for the account's budget of files, at most once in a while in a chat
+// notice sends a throttled delay notice when attachment quota wait exceeds noticeAfter.
 func (a *account) notice(ctx context.Context, place gateway.Chat, wait time.Duration) {
 	a.mu.Lock()
 	if time.Since(a.noticed[place.ID]) < noticeEvery {
@@ -1100,19 +1068,19 @@ func (a *account) notice(ctx context.Context, place gateway.Chat, wait time.Dura
 	}
 	a.noticed[place.ID] = time.Now()
 	a.mu.Unlock()
-	text := "More files are on the way. Signal lets an account send only so many files at a time, so the next come in about " +
+	text := "More files are on the way; Signal limits attachment bursts, so the rest will arrive in about " +
 		strs.About(wait) + "."
 	var sent struct {
 		Timestamp int64 `json:"timestamp"`
 	}
 	if err := a.call(ctx, "send", a.target(ctx, place, map[string]any{"message": text}, true), &sent); err != nil {
-		a.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("A Signal chat could not be notified about pending files")
+		a.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("Failed to send Signal attachment delay notice")
 		return
 	}
 	a.sending(sent.Timestamp)
 }
 
-// Ends the show of writing in a chat it was shown in, as a message of the account follows it
+// unshow cancels the active typing indicator before sending a message.
 func (a *account) unshow(ctx context.Context, place gateway.Chat) {
 	a.mu.Lock()
 	shown := a.shown[place.ID]
@@ -1122,11 +1090,11 @@ func (a *account) unshow(ctx context.Context, place gateway.Chat) {
 		return
 	}
 	if err := a.call(ctx, "sendTyping", a.target(ctx, place, map[string]any{"stop": true}, true), nil); err != nil {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("signal-cli did not stop showing that the account writes")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Failed to stop Signal typing indicator")
 	}
 }
 
-// Keeps the bytes of a file named by an address in a file of the profile's folder until it was sent
+// fetched downloads a remote attachment into the profile's outgoing folder.
 func (a *account) fetched(ctx context.Context, file gateway.File) (string, error) {
 	body, _, err := a.link.Open(ctx, file)
 	if err != nil {
@@ -1153,16 +1121,15 @@ func (a *account) fetched(ctx context.Context, file gateway.File) (string, error
 	return path, nil
 }
 
-// Changes the text of a message the account sent. Signal shows only so many changes of a message, and none of one sent more than a day
-// ago: a change past those is refused, so what grows, a reply or the lines of tool progress, goes on in messages of its own
+// Edit updates a sent Signal message within Signal's 24-hour and 10-edit limits.
 func (a *account) Edit(ctx context.Context, place gateway.Chat, id string, out gateway.Outgoing) error {
 	stamp, _ := parseID(id)
 	if stamp == 0 {
-		return gateway.Refuse(errors.New("Signal identifies a message by its send time."))
+		return gateway.Refuse(errors.New("Signal requires a valid send timestamp to edit a message."))
 	}
 	a.mu.Lock()
 	a.aged()
-	// A message sent from here is as old as this computer's clock says, any other as old as Signal's id of it says
+	// Use local send time when tracked, otherwise fall back to message timestamp.
 	known := a.edits[stamp]
 	if known == nil {
 		known = &change{at: time.UnixMilli(stamp)}
@@ -1170,10 +1137,10 @@ func (a *account) Edit(ctx context.Context, place gateway.Chat, id string, out g
 	at, count := known.at, known.count
 	a.mu.Unlock()
 	if time.Since(at) > editsWithin {
-		return gateway.Refuse(errors.New("Signal does not show edits to messages sent more than a day ago."))
+		return gateway.Refuse(errors.New("Signal does not allow editing messages older than 24 hours."))
 	}
 	if count >= editsMost {
-		return gateway.Refuse(fmt.Errorf("Signal shows at most %d edits per message.", editsMost))
+		return gateway.Refuse(fmt.Errorf("Signal allows at most %d edits per message.", editsMost))
 	}
 	out.Reply = ""
 	if _, err := a.send(ctx, place, out, stamp); err != nil {
@@ -1188,13 +1155,13 @@ func (a *account) Edit(ctx context.Context, place gateway.Chat, id string, out g
 	return nil
 }
 
-// A message sent from here: when, and how often it was changed since
+// change tracks send time and edit count for an outbound message.
 type change struct {
 	at    time.Time
 	count int
 }
 
-// Notes when a message was sent from here, which its changes are counted from
+// dated records the send time of an outbound message.
 func (a *account) dated(id string) {
 	stamp, _ := parseID(id)
 	if stamp == 0 {
@@ -1206,7 +1173,7 @@ func (a *account) dated(id string) {
 	a.edits[stamp] = &change{at: time.Now()}
 }
 
-// Lets go of the messages sent more than a day ago, which Signal shows no change of. The lock held
+// aged prunes edit tracking entries older than editsWithin (caller holds a.mu).
 func (a *account) aged() {
 	for sent, known := range a.edits {
 		if time.Since(known.at) > editsWithin {
@@ -1215,14 +1182,13 @@ func (a *account) aged() {
 	}
 }
 
-// Takes back a message the account sent
+// Delete remotely deletes an outbound Signal message.
 func (a *account) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	stamp, _ := parseID(id)
 	return a.call(ctx, "remoteDelete", a.target(ctx, place, map[string]any{"targetTimestamp": stamp}, true), nil)
 }
 
-// Shows that the account is writing, which Signal keeps showing for a few seconds. A chat where that failed several times in a row is
-// shown none for a while, longer each time, so a chat signal-cli can't show it in is not asked again every few seconds
+// Typing sends a typing indicator, backing off per chat after repeated failures.
 func (a *account) Typing(ctx context.Context, place gateway.Chat) error {
 	a.mu.Lock()
 	resting := time.Now().Before(a.resting[place.ID])
@@ -1257,13 +1223,13 @@ func (a *account) Unreact(ctx context.Context, place gateway.Chat, id, emoji str
 func (a *account) reaction(ctx context.Context, place gateway.Chat, id, emoji string, remove bool) error {
 	stamp, author := parseID(id)
 	if stamp == 0 || author == "" {
-		return gateway.Refuse(fmt.Errorf("%q is not a valid Signal message id.", id))
+		return gateway.Refuse(fmt.Errorf("Invalid Signal message ID %q.", id))
 	}
 	return a.call(ctx, "sendReaction", a.target(ctx, place, map[string]any{"emoji": emoji, "targetAuthor": author, "targetTimestamp": stamp,
 		"remove": remove}, false), nil)
 }
 
-// What the account knows of a chat: a group by its name, a person by the name the contacts give them
+// Describe returns chat metadata for a Signal group or contact.
 func (a *account) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	if strings.HasPrefix(id, groupPrefix) {
 		groups, err := a.Chats(ctx)
@@ -1275,7 +1241,7 @@ func (a *account) Describe(ctx context.Context, id string) (gateway.Chat, error)
 				return group, nil
 			}
 		}
-		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("The Signal account is in no group %s.", strings.TrimPrefix(id, groupPrefix)))
+		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("Signal account is not in group %s.", strings.TrimPrefix(id, groupPrefix)))
 	}
 	place := gateway.Chat{ID: id, Kind: gateway.Direct}
 	for _, each := range a.contacts(ctx) {
@@ -1290,7 +1256,7 @@ func (a *account) Describe(ctx context.Context, id string) (gateway.Chat, error)
 	return place, nil
 }
 
-// The groups the account is in
+// Chats lists Signal groups the account belongs to.
 func (a *account) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	var groups []struct {
 		ID   string `json:"id"`

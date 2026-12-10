@@ -1,5 +1,4 @@
-// The curator screen: a page that runs the curator or a preview, shows each step and can stop the run, the run list with the changes each
-// run made and an undo for each run, the skills that the curator tends, the skill change log, manual cleanup and the curator options
+// Curator TUI screen registration for running curation, reviewing runs and changes, managing skills, and configuring options.
 package app
 
 import (
@@ -15,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Screen identifies the curator screen
+// Screen identifies the curator screen.
 const Screen = "curator"
 
 type screens struct{}

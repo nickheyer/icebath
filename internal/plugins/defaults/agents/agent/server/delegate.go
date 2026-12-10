@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The agent's delegate_task tool: subagents run as sessions of their own through the agent's own turns
+// delegates provides the delegate_task tool for spawning and controlling isolated subagent sessions.
 type delegates struct {
 	*Agent
 }
@@ -32,9 +32,9 @@ type delegates struct {
 const (
 	deliveryIndependent = "each ungrouped task / `group` returns on its own"
 	deliveryJoined      = "one message per call"
-	// Paragraph of how results come back for a session that waits for its subagents inside the call
+	// Delivery description for sessions that join subagent results synchronously.
 	joinedDelivery = "Parallel children are joined and their results return in this tool call.\n\n"
-	// Paragraph of how they come back to a session that hears of them later, with how the call's results are split into messages
+	// Delivery description for sessions that receive subagent results asynchronously.
 	backgroundDelivery = "Sessions without a later-result consumer (including one-shot CLI and cron) join parallel children and return results in this " +
 		"tool call. Otherwise runs in the background: dispatch returns live transcript paths and results re-enter as a new message when subagents " +
 		"finish (%s). Background results are delivered only BETWEEN your turns: finish whatever does not depend on them, then give a one-line " +
@@ -50,7 +50,7 @@ const (
 		"- Tasks needing user interaction -> subagents cannot ask questions\n" +
 		"- Durable work that must survive this session -> cronjob or terminal(background=True, notify=True, " +
 		"persist_on_release=True). /stop, /new, or process exit halts " +
-		"running subagents (whole tree), and each returns an 'interrupted' completion with partial output.\n\n" +
+		"running subagents (entire tree), and each returns an 'interrupted' completion with partial output.\n\n" +
 		"RULES:\n" +
 		"- Children do not see this conversation: pass everything needed via 'context', including any required output language, tone, or style " +
 		"(e.g. \"respond in Chinese\").\n" +
@@ -66,27 +66,27 @@ func (d delegates) Tools() []tools.Def {
 		Name:    "delegate_task",
 		Toolset: "delegation",
 		Title:   "Delegate",
-		About:   "Hand parts of a task to subagents that work on them",
+		About:   "Delegate subtasks to isolated subagents",
 		Group:   "Subagents",
 		Icon:    tools.IconAgent,
 		Subject: "goal",
 		Schema:  d.schema(nil),
 		Dynamic: d.schema,
 		Handler: d.delegate,
-		// Subagents change files and the machine like the parent does
+		// Subagents share the parent's filesystem and terminal side effects.
 		Effect: tools.Mutates,
-		// Subagents watch their own liveness, so no deadline of the agent cuts a call short
+		// Subagents manage their own liveness timeouts without a global tool deadline.
 		Timeout: -1,
-		// A spawn counts its subagents against the subagents a turn may start, and a control action counts none
+		// Count spawned subagents toward the turn cap (control actions count as 0).
 		Counted: spawnCount,
 		Search:  tools.Listed,
-		// The results draw a card of every subagent's outcome, which reads the whole of them, so they are never cut
+		// Render full subagent outcome cards without truncation.
 		Preview: tools.Preview{Whole: true},
 		Summary: delegateLine,
 	}}
 }
 
-// Line a pruned delegate_task result is kept as: a call with tasks runs them as a batch, which the line counts and names by its first goal
+// delegateLine formats a compact summary line for a pruned delegate_task result.
 func delegateLine(args map[string]any, content string, length, _ int) string {
 	tasks, _ := args["tasks"].([]any)
 	from := args
@@ -100,8 +100,7 @@ func delegateLine(args map[string]any, content string, length, _ int) string {
 	return "[delegate_task] " + goal + " (" + strs.Thousands(length) + " chars result)" + tools.SummaryFailure(content)
 }
 
-// Text on one line as Python's " ".join(text.splitlines()) puts it: each line break it knows a space, a carriage return and line feed one
-// break, and a break that ends the text none
+// joinedLines collapses line breaks into single spaces, stripping any trailing line break.
 func joinedLines(text string) string {
 	var out strings.Builder
 	for i := 0; i < len(text); {
@@ -122,8 +121,7 @@ func joinedLines(text string) string {
 	return out.String()
 }
 
-// spawnCount returns the subagents one delegate_task call starts, against tools.CapSubagents: one per task of a non-empty list, one for a
-// call that names no list, such as a continue, and none for a control action
+// spawnCount returns the subagent spawn count charged against tools.CapSubagents.
 func spawnCount(args map[string]any) (string, int) {
 	switch strings.ToLower(strings.TrimSpace(argText(args, "action"))) {
 	case "list", "steer", "stop":
@@ -135,7 +133,7 @@ func spawnCount(args map[string]any) (string, int) {
 	return tools.CapSubagents, 1
 }
 
-// Property of a schema: its type, then the keywords given, then its description
+// param builds a JSON Schema property object.
 func param(kind, description string, extra map[string]any) map[string]any {
 	out := map[string]any{"type": kind}
 	maps.Copy(out, extra)
@@ -143,7 +141,7 @@ func param(kind, description string, extra map[string]any) map[string]any {
 	return out
 }
 
-// Whether the session waits for its subagents inside the call: a one-shot run, or a chat app session the settings keep inline
+// joins reports whether the session waits synchronously for subagents inside the tool call.
 func joins(env *tools.Env) bool {
 	if env == nil {
 		return false
@@ -154,12 +152,11 @@ func joins(env *tools.Env) bool {
 	return env.Config != nil && inlineChats(env.Config, env.Platform)
 }
 
-// Surfaces with no chat thread of a user's own
+// Surfaces without a user chat thread.
 var nonMessaging = map[string]bool{"": true, "acp": true, "api_server": true, "cli": true, "codex": true, "gateway": true, "kanban": true, "local": true,
 	"msgraph_webhook": true, "tool": true, "tui": true, "webhook": true, "oneshot": true, "subagent": true, "desktop": true}
 
-// Whether a chat app session waits for the subagents of its own agent inside the turn: as the settings say, otherwise when the chat shows
-// no messages of the agent while it works, which no chat app here does
+// inlineChats reports whether a messaging platform session joins subagents inline according to config.
 func inlineChats(settings *config.Config, platform string) bool {
 	if nonMessaging[strings.ToLower(strings.TrimSpace(platform))] {
 		return false
@@ -173,9 +170,7 @@ func inlineChats(settings *config.Config, platform string) bool {
 	return false
 }
 
-// Schema of delegate_task for the session: its limits, its delivery, the backend's own task parameters and description, and the live
-// controls left out where the session waits for its subagents inside the call. The limits of a subagent's session are those of the top of
-// its spawn tree, which its own settings never raise
+// schema builds the delegate_task JSON schema for the current session using the root spawn-tree limits.
 func (d delegates) schema(env *tools.Env) map[string]any {
 	cfg := d.config
 	if env != nil && env.Config != nil {
@@ -198,8 +193,8 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 		"images": param("array", "Optional images this child must SEE (max 8): local file paths or http(s) URLs (e.g. a screenshot the user sent, a "+
 			"design mock, a chart). Vision-capable children receive the pixels on their first turn, and non-vision children get path hints for "+
 			"vision_analyze. Text files do NOT belong here, so put paths in 'context' instead.", map[string]any{"items": map[string]any{"type": "string"}}),
-		"toolsets": param("array", "Optional toolsets this child may use, a subset of the ones your own tools belong to (e.g. a read-only research "+
-			"child without the terminal). When omitted, the child may use all your toolsets. It can never get a tool you do not have.",
+		"toolsets": param("array", "Optional toolsets this child may use, a subset of the parent toolsets (e.g. a read-only research "+
+			"child without the terminal). When omitted, the child may use all your toolsets. It can never receive a tool you do not have.",
 			map[string]any{"items": map[string]any{"type": "string"}}),
 	}
 	if independent {
@@ -250,7 +245,7 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 	return tools.Schema(description, []string{}, properties)
 }
 
-// Result of a call the delegation policy declined before any subagent was started
+// refusedResult formats a policy refusal result before any subagent starts.
 func refusedResult(reason string) string {
 	return tools.JSON(map[string]any{"error": reason, "refused": true})
 }
@@ -259,46 +254,42 @@ func errorResult(message string) string {
 	return tools.JSON(map[string]any{"error": message})
 }
 
-// One call of delegate_task being carried out: its tasks, where each runs, its subagents and how they are reported
+// batch holds the resolved tasks, subagents, transcripts, and delivery state for a single delegate_task call.
 type batch struct {
 	a      *Agent
 	parent *run
 	call   *tools.Call
 	cfg    *config.Config
 	tasks  []*task
-	// Subagent of each task, nil for one refused
+	// Child handles indexed by task (nil if refused).
 	children   []*child
 	refused    []*entry
 	delegation string
 	writers    []*transcript
 	started    time.Time
-	// Context and role of the call itself
+	// Call-level context and role.
 	context, role string
-	// Completion bucket of a background unit, and its id
+	// Background completion group and unit ID.
 	group   string
 	grouped bool
 	unit    string
-	// Who started it when another than the agent did, such as the extension foo, and whether its result goes to them alone, the session
-	// told nothing of it
+	// External initiator identifier and whether results bypass the parent session.
 	by    string
 	quiet bool
-	// The batch runs in the background as a unit the ledger keeps, set before its goroutine starts and never changed after: its cost goes
-	// into its record, where whoever tells its session charges it
+	// True when running asynchronously as a ledger unit (set before launching the unit goroutine).
 	background bool
-	// The limits of the spawn tree the subagents of the call join, read from the settings of the session at its top
+	// Spawn-tree concurrency and depth limits inherited from the root session.
 	limit treeLimit
-	// The call goes to the background, where its subagents outlive the turn that made them. Each of them is then an execution of its own,
-	// which the end of that turn leaves running, rather than one the turn reserves and ends with it
+	// True when subagents run in detached background executions that outlive the dispatching turn.
 	detached bool
-	// The route of the call was given by its caller rather than placed from its tasks, so a continue can't place its subagents again
+	// True when the caller supplied an explicit route rather than placing tasks dynamically.
 	routed bool
-	// The scheduler of automatic resumes started it, so it only runs in the background, and it reports on the route of the unit its
-	// subagent stopped in, nil for another call
+	// True for auto-resume dispatches, along with the inherited delivery route.
 	auto     bool
 	restored *authority.DelegationRoute
 }
 
-// Runs a delegate_task call: a control action on running children, or the subagents of its tasks spawned, in the call or in the background
+// delegate dispatches a delegate_task tool call.
 func (d delegates) delegate(ctx context.Context, call *tools.Call) string {
 	parent, err := d.run(call.SessionID)
 	if err != nil {
@@ -307,11 +298,7 @@ func (d delegates) delegate(ctx context.Context, call *tools.Call) string {
 	return d.Agent.delegateWith(ctx, parent, call, delegating{})
 }
 
-// How a call of delegate_task is carried out beyond what it asks: the route its tasks go on in place of the backend's when one is given,
-// the effort and the speed its subagents run at over those of their route when given, such as those of the review task, in the background
-// when forced even where the session's chat would join them. And for another than the agent, such as an extension, who started it and
-// whether its result goes to them alone rather than into the session too. And for the scheduler of automatic resumes, whose continue takes
-// over its own claim and only runs in the background, the unit row its subagent stopped in, whose route the continue reports on
+// delegating configures custom routing, effort/speed overrides, background execution, or auto-resume state for delegateWith.
 type delegating struct {
 	route         *delegation.Route
 	effort, speed string
@@ -322,7 +309,7 @@ type delegating struct {
 	restored      *authority.DelegationRoute
 }
 
-// Carries out a delegate_task call of the parent as how says
+// delegateWith executes a delegate_task call with the given options.
 func (a *Agent) delegateWith(ctx context.Context, parent *run, call *tools.Call, how delegating) string {
 	raw, _ := call.Args["action"].(string)
 	switch action := strings.ToLower(strings.TrimSpace(raw)); action {
@@ -344,17 +331,13 @@ func (a *Agent) delegateWith(ctx context.Context, parent *run, call *tools.Call,
 	return tools.JSON(a.execute(ctx, b, true))
 }
 
-// depthRefusal is the refusal of a subagent below an agent that is depth levels down a spawn tree whose settings allow limit levels.
+// depthRefusal formats the error returned when delegation exceeds max_spawn_depth.
 func depthRefusal(depth, limit int) string {
 	return fmt.Sprintf("Delegation depth limit reached (depth=%d, max_spawn_depth=%d). Raise delegation.max_spawn_depth in config.yaml if "+
 		"deeper nesting is required (no hard ceiling, but each level multiplies API cost).", depth, limit)
 }
 
-// prepared builds the batch for a delegate_task spawn, creating a subagent for each task and leaving out refused tasks.
-// When the call is refused it returns nil and the call's result: spawning paused, the depth limit reached, unreadable tasks, toolsets
-// without any tools, no task given, a one-shot run's budget spent, a subagent the store refused to reserve, or a subagent that could not
-// be created. The depth and the subagents one call may start are those of the spawn tree, which the settings of the session at its top
-// set, the depth counted as the store counts it.
+// prepared validates parameters, resolves task placements and budgets, and spawns subagents for a delegate_task call.
 func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how delegating) (*batch, string) {
 	route := how.route
 	args := call.Args
@@ -429,8 +412,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 		}
 		c, err := a.spawn(ctx, b, t, places[i], b.writers[i])
 		if err != nil {
-			// The call is refused whole: the subagents made for it end their executions and go with their sessions, which never ran, and a
-			// one-shot run gets back what it was charged for them
+			// Roll back all created children, sessions, and one-shot budget if any spawn fails.
 			store, serr := a.store()
 			for _, built := range b.children {
 				if built == nil {
@@ -444,7 +426,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 				}
 			}
 			a.refundOneshot(parent, cfg, call.Env, len(tasks)-len(b.refused))
-			// A subagent the store refused is the delegation declining the call, as a limit of the settings is
+			// Surface store-level spawn refusals as delegation policy refusals.
 			if refused, ok := errors.AsType[*refusedChild](err); ok {
 				return nil, refusedResult(refused.reason)
 			}
@@ -455,7 +437,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 	return b, ""
 }
 
-// Subagents the settings let one call start, warned of once when set above ten
+// maxChildren returns the concurrent child limit and logs a one-time cost warning if configured above 10.
 func (a *Agent) maxChildren(cfg *config.Config) int {
 	n := maxChildren(cfg)
 	if n > 10 && cfg.Stored(delegationconfig.MaxConcurrent) != nil {
@@ -464,14 +446,13 @@ func (a *Agent) maxChildren(cfg *config.Config) int {
 		a.tree.warned = true
 		a.tree.mu.Unlock()
 		if !warned {
-			log.Warn().Msgf("%d parallel subagents: each one uses model tokens on its own, so cost grows with the number.", n)
+			log.Warn().Msgf("%d parallel subagents: each uses model tokens independently, so cost scales with count.", n)
 		}
 	}
 	return n
 }
 
-// Refusal once a one-shot session would start more subagents than delegation.oneshot_max_children lets it in all, the count charged
-// otherwise
+// oneshotBudget checks and reserves against delegation.oneshot_max_children for one-shot runs.
 func (a *Agent) oneshotBudget(parent *run, cfg *config.Config, env *tools.Env, requested int) string {
 	if !env.OneShot {
 		return ""
@@ -495,7 +476,7 @@ func (a *Agent) oneshotBudget(parent *run, cfg *config.Config, env *tools.Env, r
 	return ""
 }
 
-// Gives a one-shot run back what oneshotBudget charged it for a call whose subagents could not all be made
+// refundOneshot restores reserved one-shot child budget after a failed spawn.
 func (a *Agent) refundOneshot(parent *run, cfg *config.Config, env *tools.Env, charged int) {
 	if !env.OneShot || cfg.GetInt(delegationconfig.OneshotMaxChildren) == 0 {
 		return
@@ -509,8 +490,7 @@ func (a *Agent) refundOneshot(parent *run, cfg *config.Config, env *tools.Env, c
 	top.mu.Unlock()
 }
 
-// Runs the subagents of a call to their ends, several at once up to the limit, and gives what they came to. A parent's stop, when it is
-// honoured, takes the results of those still running as interrupted
+// execute runs all spawned children in the batch (respecting concurrency limits) and aggregates their results.
 func (a *Agent) execute(ctx context.Context, b *batch, honour bool) *combined {
 	var running []*child
 	for _, c := range b.children {
@@ -540,7 +520,7 @@ func (a *Agent) execute(ctx context.Context, b *batch, honour bool) *combined {
 	updateManifest(b.cfg, b.delegation, results, true)
 	out.Results = results
 	for _, e := range results {
-		// The command and purpose a subagent handed a process over with are its text, masked as the rest of what it produced
+		// Redact handoff command and note strings according to parent policy.
 		for i := range e.HandedOff {
 			e.HandedOff[i].Command, e.HandedOff[i].Note = childText(b.cfg, e.HandedOff[i].Command, false), childText(b.cfg, e.HandedOff[i].Note, false)
 		}
@@ -554,14 +534,14 @@ func (a *Agent) execute(ctx context.Context, b *batch, honour bool) *combined {
 	if b.grouped {
 		out.Group = &b.group
 	}
-	// A result the turn reads carries the data use limits of what its subagents read (upstream child_run.py)
+	// Propagate child data-use classifications onto synchronous tool results.
 	if !b.background {
 		b.call.DataUse = dataUse(b.call.DataUse, b.use())
 	}
 	return out
 }
 
-// The data use limits of what the batch's subagents read
+// use returns the combined data-use classifications for all children in the batch.
 func (b *batch) use() []string {
 	var ids []string
 	for _, c := range b.children {
@@ -572,7 +552,7 @@ func (b *batch) use() []string {
 	return b.a.sessionsUse(ids...)
 }
 
-// What one call of delegate_task, or one background unit of it, came to
+// combined is the aggregated tool output for a synchronous call or background delegation unit.
 type combined struct {
 	Results         []*entry `json:"results"`
 	TotalDuration   float64  `json:"total_duration_seconds"`
@@ -582,10 +562,7 @@ type combined struct {
 	Note            string   `json:"note,omitempty"`
 }
 
-// Runs several subagents at once, at most the settings' limit at a time, the siblings that share the first one's prompt cache held until
-// its reply begins (prefixGate). A parent's stop, when honoured, takes those not finished as interrupted. Each one's end is recorded on the
-// background unit it belongs to, a failure told to the parent early while its siblings run, unless the subagent waits for an automatic
-// resume, which reports on its own later
+// parallel runs batch children concurrently behind a shared prompt-cache gate and concurrency semaphore.
 func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour bool) []*entry {
 	slots := make(chan struct{}, b.limit.children)
 	gate := newPrefixGate(a, b, running)
@@ -601,7 +578,7 @@ func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour
 					done <- finished{c, failedEntry(c.index, "error", fmt.Sprint(p), 0)}
 				}
 			}()
-			// The gate's wait comes before the slot, so no slot idles while a sibling waits for the leader's prompt cache
+			// Wait on the prefix gate before acquiring a concurrency slot so idle waiters do not block active slots.
 			if !gate.hold(ctx, c, honour) {
 				reason := "Stopped while waiting for the batch's shared prompt cache"
 				e := failedEntry(c.index, "interrupted", reason, 0)
@@ -656,8 +633,7 @@ func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour
 	return results
 }
 
-// What the results owe the parent before it reads them: summaries cut to its room with their whole text saved, and what the subagents cost
-// added to its own
+// finalize budgets child summaries, emits stop hooks, and records subagent costs.
 func (a *Agent) finalize(ctx context.Context, b *batch, results []*entry) {
 	free := 0
 	if window, used := a.room(b.parent); window > 0 {
@@ -672,8 +648,7 @@ func (a *Agent) finalize(ctx context.Context, b *batch, results []*entry) {
 	for _, e := range results {
 		total += e.cost
 	}
-	// A background unit's cost goes into its record under the ledger's lock, with the mark that nothing more comes of the unit: the session
-	// is charged by whoever tells it, as the ledger lets each part of the cost be taken once
+	// Record settled cost on the ledger unit so the delivering process charges the parent session once.
 	if b.background {
 		a.async.update(b.unit, func(kept *record) {
 			kept.Cost += max(total, 0)
@@ -684,20 +659,16 @@ func (a *Agent) finalize(ctx context.Context, b *batch, results []*entry) {
 	if total <= 0 {
 		return
 	}
-	// A call in the turn charges the session whose turn it is, which this process runs
+	// Synchronous calls charge the parent session directly.
 	if err := a.countSubagents(ctx, b.parent.sessionID(), total); err != nil {
-		log.Warn().Str("session", b.parent.sessionID()).Err(err).Msg("Could not add the subagents' cost to the session")
+		log.Warn().Str("session", b.parent.sessionID()).Err(err).Msg("Failed to record subagent cost on session")
 	}
 }
 
-// Task the cost of subagents is kept under in the usage of the session that delegated to them: it counts in the totals of that session and
-// lands in an attribution row of its own, which names no model and counts no call
+// subagentTask is the usage attribution task name for delegated subagent costs.
 const subagentTask = "subagent"
 
-// Adds what subagents cost to the estimate of the session through the store's usage queue, as estimated where the session knows no better:
-// the cost status becomes estimated while the session states none or an unknown one, and the cost source subagent while it states none. A
-// stopped parent still pays, so nothing here ends with the caller's context. The record is read after the queue drained, so it holds what
-// the session's own calls stated, and it names the source and profile the store makes a missing row with
+// countSubagents queues estimated subagent cost onto the parent session using a non-cancellable context.
 func (a *Agent) countSubagents(ctx context.Context, session string, total float64) error {
 	store, err := a.store()
 	if err != nil {
@@ -714,8 +685,7 @@ func (a *Agent) countSubagents(ctx context.Context, session string, total float6
 			delta.CostSource = "subagent"
 		}
 	} else if r := a.here(session); r != nil {
-		// The record can't be read, so the run of the session names where a row made for it belongs, and the stored cost status and source
-		// stay as they are
+		// Fall back to the active run's source and profile if the session record is unreadable.
 		r.mu.Lock()
 		delta.Source, delta.Profile = r.known.GetSource(), r.profile
 		r.mu.Unlock()
@@ -723,8 +693,7 @@ func (a *Agent) countSubagents(ctx context.Context, session string, total float6
 	return store.QueueUsage(ctx, session, delta)
 }
 
-// Fires subagent_stop for each subagent of the batch that finished: its session, role, summary with its secrets masked, status, the tool
-// calls it made and how long it took
+// stopped fires the SubagentStop hook for each finished child in the batch.
 func (a *Agent) stopped(ctx context.Context, b *batch, results []*entry) {
 	if !a.hooks.Has(b.cfg, hooks.SubagentStop) {
 		return
@@ -759,7 +728,7 @@ func (a *Agent) stopped(ctx context.Context, b *batch, results []*entry) {
 	}
 }
 
-// Window of the parent's model and the tokens its context holds now, zeros when not known
+// room returns the parent model's context window and current token usage, or (0, 0) if unknown.
 func (a *Agent) room(r *run) (int, int) {
 	r.mu.Lock()
 	prompt := int(r.spent.prompt)
@@ -774,8 +743,7 @@ func (a *Agent) room(r *run) (int, int) {
 	return window, used
 }
 
-// Runs a control action on the children of the session's spawn tree, what it did told the user as the call's Display. The list shows the
-// subagents that wait for an automatic resume after the running ones, and a stop of one of those cancels that resume
+// control handles list, steer, and stop actions for live and auto-resuming subagents in the spawn tree.
 func (a *Agent) control(ctx context.Context, call *tools.Call, action string) string {
 	session, args := call.SessionID, call.Args
 	lineage := a.ancestry(ctx, session)
@@ -839,13 +807,13 @@ func (a *Agent) control(ctx context.Context, call *tools.Call, action string) st
 	if c == nil && action == "stop" {
 		switch a.dismiss(ctx, profile, session, lineage, id) {
 		case authority.Dismissed:
-			call.Display = "Cancelled the automatic resume of subagent " + id
-			return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "dismissed", "note": "It will not resume automatically; " +
-				"its worktree is no longer kept."})
+			call.Display = "Cancelled automatic resume for subagent " + id
+			return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "dismissed", "note": "It will not resume automatically, " +
+				"and its worktree has been removed."})
 		case authority.DismissRecorded:
-			call.Display = "Recorded the stop of subagent " + id + " for its continue"
-			return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "stop_recorded", "note": "Your continue of it is " +
-				"starting: if that continue is refused it ends stopped and never resumes automatically; if it starts, stop it again."})
+			call.Display = "Recorded stop for subagent " + id + " before continue"
+			return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "stop_recorded", "note": "A continue is already " +
+				"starting for this subagent. If refused, it will stay stopped without resuming automatically. If it starts, stop it again."})
 		}
 	}
 	if c == nil || !a.owns(c, session, lineage) {
@@ -871,15 +839,15 @@ func (a *Agent) control(ctx context.Context, call *tools.Call, action string) st
 	if !c.take(&steer{text: message, from: fromParent}) {
 		call.Display = "It was already finishing: " + goal
 		return errorResult(fmt.Sprintf("Subagent '%s' is no longer accepting steering (finishing or already finished). Its result arrives as a normal "+
-			"completion message; once it has, action='continue' with this subagent_id gives it a follow-up.", id))
+			"completion message. Once it finishes, use action='continue' with this subagent_id for a follow-up.", id))
 	}
-	call.Display = "Told the subagent on “" + goal + "”: " + strs.Line(message)
+	call.Display = "Sent steering to subagent on “" + goal + "”: " + strs.Line(message)
 	return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "queued", "note": "Steering text queued. The subagent reads it " +
 		"at its next step, right after its current model call or tool batch, and a long-running tool call is asked to move to the " +
 		"background first. If the child finishes before that, the text is reported back as missed_steer in its completion entry."})
 }
 
-// The group of the tool that hands work to subagents, whose options are the area of subagents
+// Groups returns tool group metadata for subagent settings.
 func (d delegates) Groups() []tools.Group {
 	return []tools.Group{{Title: "Subagents", Area: delegationconfig.Key, Order: 120}}
 }

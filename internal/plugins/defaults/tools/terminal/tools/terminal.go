@@ -33,19 +33,18 @@ Use read_file, search_files, patch and write_file instead of cat/head/tail, grep
 Foreground (default) returns as soon as the command finishes. To wait a fixed time, run the wait in the foreground, and never background a sleep or polling loop. Background is only for commands that must keep running after this call returns. Health-check a server in a separate call and manage jobs with process_manage. When a command changes directory, trust the result's "cwd" instead of prefixing later commands with cd.
 `
 
-// Longest the spill files of truncated output are kept
+// spillAge is the retention duration for truncated output spill files.
 const spillAge = 7 * 24 * time.Hour
 
-// Retries of a command whose run failed inside icebath, not in the command
+// retries is the maximum retry count for internal execution failures.
 const retries = 3
 
-// Whole seconds of a length of time setting of the profile, as the model gives and reads time limits
+// seconds returns a duration config value truncated to whole seconds.
 func seconds(cfg *config.Config, key string) int {
 	return int(cfg.GetDuration(key) / time.Second)
 }
 
-// Schema of the terminal tool the session's model sees, the limits of its own profile quoted; nil, the one of the profile in use, where no
-// settings are known
+// sessionSchema builds a profile-specific terminal schema, or nil if no config is attached.
 func (r *registrant) sessionSchema(env *tools.Env) map[string]any {
 	if env == nil || env.Config == nil {
 		return nil
@@ -53,7 +52,7 @@ func (r *registrant) sessionSchema(env *tools.Env) map[string]any {
 	return r.terminalSchema(env.Config)
 }
 
-// Model visible schema of the terminal tool for the profile of the settings, its default time limit and its ceiling quoted
+// terminalSchema builds the terminal tool JSON schema using timeout limits from cfg.
 func (r *registrant) terminalSchema(cfg *config.Config) map[string]any {
 	ceiling := seconds(cfg, terminalconfig.MaxForeground)
 	return tools.Schema(description, []string{"command"}, map[string]any{
@@ -78,7 +77,7 @@ func (r *registrant) terminalSchema(cfg *config.Config) map[string]any {
 	})
 }
 
-// One terminal call, its arguments read
+// request stores parsed arguments for a terminal tool call.
 type request struct {
 	command    string
 	background bool
@@ -91,7 +90,7 @@ type request struct {
 	persist    bool
 }
 
-// Kind of a JSON value as an error names it
+// kind returns a human-readable JSON type description for error messages.
 func kind(v any) string {
 	switch v.(type) {
 	case nil:
@@ -108,7 +107,7 @@ func kind(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// Reads the arguments, mapping notify onto completion and pattern notices and refusing the options a foreground call can't take
+// parse validates and normalizes terminal tool arguments, returning an error message if invalid.
 func parse(args map[string]any) (request, string) {
 	var req request
 	if _, ok := args["command"]; !ok {
@@ -178,7 +177,7 @@ func parse(args map[string]any) (request, string) {
 	return req, ""
 }
 
-// Runs a command in the environment of the session's backend, in the foreground or as a tracked background process
+// terminal executes a command in the session's backend environment.
 func (r *registrant) terminal(ctx context.Context, call *tools.Call) (out string) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -206,10 +205,10 @@ func (r *registrant) terminal(ctx context.Context, call *tools.Call) (out string
 	return fatal(err)
 }
 
-// What the model is told after the terminal tool itself failed
-const fatalHint = "The terminal tool failed inside icebath, so the command may not have run. Fix what the error names (the terminal backend, its " +
-	"sandbox image or the command arguments) and call terminal again. If the same error comes back, stop retrying and tell the user, whose " +
-	"icebath log holds the details."
+// fatalHint instructs the model how to handle an internal terminal tool failure.
+const fatalHint = "The terminal tool failed internally, so the command may not have run. Fix the issue identified in the error " +
+	"(backend, sandbox image, or command arguments) and call terminal again. If the same error persists, stop retrying and inform the " +
+	"user to check the icebath logs."
 
 func fatal(err error) string {
 	log.Error().Err(err).Msg("terminal_tool exception")
@@ -217,7 +216,7 @@ func fatal(err error) string {
 	return tools.JSON(result{ExitCode: ptr(-1), Error: &text, RetryHint: fatalHint, Status: "error"})
 }
 
-// Result of a call that ran nothing
+// failure builds a JSON error result for a call that did not execute.
 func failure(text string, code int, status string) string {
 	return tools.JSON(result{ExitCode: &code, Error: &text, Status: status})
 }
@@ -280,7 +279,7 @@ func (r *registrant) run(ctx context.Context, call *tools.Call, req request) (st
 	return out, nil
 }
 
-// Folder a command starts in as a path of this machine, empty for a backend in a sandbox or on another machine
+// startedIn returns the local filesystem start directory for a command, or "" for remote/container backends.
 func startedIn(lease *terminal.Lease, cwd string) string {
 	if lease.Backend.Remote || lease.Backend.Container || cwd == "" {
 		return ""
@@ -295,12 +294,12 @@ func startedIn(lease *terminal.Lease, cwd string) string {
 	return ""
 }
 
-// Identity of the arguments of a call: the one map both its handler and its Worked are handed
+// argsKey returns a pointer key uniquely identifying a call's argument map between Handler and Worked.
 func argsKey(args map[string]any) uintptr {
 	return reflect.ValueOf(args).Pointer()
 }
 
-// Keeps the folder a command that did not fail started in for Worked, which takes it as the call ends
+// keepStarted stores the start directory for successful calls so Worked can retrieve it.
 func (r *registrant) keepStarted(call *tools.Call, started, out string) {
 	if started == "" || call.Env.Worked == nil || call.Args == nil || tools.Failed(out) {
 		return
@@ -308,7 +307,7 @@ func (r *registrant) keepStarted(call *tools.Call, started, out string) {
 	r.started.Store(argsKey(call.Args), started)
 }
 
-// Folders a finished command worked in, in the order it used them: where it started, its git -C folders, where it ended
+// worked returns directories touched by a completed command in order: start cwd, git -C targets, and final cwd.
 func (r *registrant) worked(_ *tools.Env, args map[string]any, result string) []string {
 	kept, ok := r.started.LoadAndDelete(argsKey(args))
 	if !ok {
@@ -344,7 +343,7 @@ func degraded(lease *terminal.Lease, broken *terminal.ConnectionError) string {
 	return tools.JSON(result{ExitCode: ptr(-1), Error: &text, Status: "degraded", Reason: broken.Reason, RetryHint: broken.Hint})
 }
 
-// Runs the command and waits for it, retrying a run that failed inside icebath, handing it to the background when the user asks
+// foreground runs command synchronously, retrying internal backend failures and yielding to background on user input.
 func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string, timeout time.Duration, note string) string {
 	cfg, env := call.Env.Config, call.Env
 	run := command
@@ -391,13 +390,12 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 	return r.finish(ctx, call, lease, req, command, cwd, note, res)
 }
 
-// Note of a foreground command moved to the background because the user sent a message
+// yieldedNote informs the model when user input moved a running foreground command to the background.
 const yieldedNote = "The user sent a message while this command was running, so it was moved to the background WITHOUT being killed and is still " +
 	"running. You will be notified when it exits (notify_on_complete). Read the user's message and respond to it now, and use " +
 	"process_manage(action='poll'|'wait'|'log', session_id=...) to check on this command."
 
-// Takes the still running command into the background, notified of its end when the session can be told. The job is seeded with the
-// output so far and the raw end still held back from masking, which it masks as the rest arrives; the result shows the masked output only
+// handoff returns a callback that adopts a running foreground process into the background job manager.
 func (r *registrant) handoff(ctx context.Context, call *tools.Call, command, cwd string) func(terminal.Proc, string, string) *terminal.Result {
 	task, uses := cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID), hooks.TurnOf(ctx).DataUse
 	return func(p terminal.Proc, soFar, held string) *terminal.Result {
@@ -415,7 +413,7 @@ func (r *registrant) handoff(ctx context.Context, call *tools.Call, command, cwd
 	}
 }
 
-// File the output of a command that overflows is copied to, the folder's files older than a week pruned once
+// spill returns a temporary file path for overflowing command output, pruning files older than spillAge once per directory.
 func (r *registrant) spill(cfg *config.Config) string {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "terminal-output")
 	if _, done := r.pruned.LoadOrStore(dir, true); !done {

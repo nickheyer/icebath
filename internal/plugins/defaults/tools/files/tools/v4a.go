@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of V4A operation
+// V4A patch operation kinds.
 const (
 	v4aAdd    = "add"
 	v4aUpdate = "update"
@@ -22,7 +22,7 @@ const (
 	v4aMove   = "move"
 )
 
-// One hunk line and its prefix: space, minus or plus
+// hunkLine represents a single context (' '), removed ('-'), or added ('+') line.
 type hunkLine struct {
 	prefix  byte
 	content string
@@ -33,7 +33,7 @@ type hunk struct {
 	lines []hunkLine
 }
 
-// operation is one patch operation. To is set only for a move.
+// operation represents a single V4A file action; to is populated only for moves.
 type operation struct {
 	kind  string
 	path  string
@@ -41,7 +41,7 @@ type operation struct {
 	hunks []*hunk
 }
 
-// Whitespace as Python's str.isspace knows it, as a character class
+// Unicode whitespace character class matching Python str.isspace.
 const space = `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]`
 
 var (
@@ -57,12 +57,12 @@ var (
 		{v4aMove, regexp.MustCompile(`^\*\*\*` + space + `*Move` + space + `+File:` + space + `*(.+?)` + space + `*->` + space + `*(.+)`)},
 	}
 	hintRe = regexp.MustCompile(`^@@` + space + `*(.+?)` + space + `*@@`)
-	// singleHeader finds a patch header: the prefix, the operation and the path. moveHeader finds a move's prefix, source and destination
+	// Regexes matching V4A single-file and move headers.
 	singleHeader = regexp.MustCompile(`(?m)^(\*\*\*` + space + `*(Update|Add|Delete)` + space + `+File:` + space + `*)(.+)$`)
 	moveHeader   = regexp.MustCompile(`(?m)^(\*\*\*` + space + `*Move` + space + `+File:` + space + `*)(.+?)` + space + `*->` + space + `*(.+)$`)
 )
 
-// parseV4A returns a V4A patch's operations, or its joined parse errors.
+// parseV4A parses a V4A patch string into operations or returns a joined parse error.
 func parseV4A(text string) ([]*operation, string) {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
@@ -153,8 +153,7 @@ func parseV4A(text string) ([]*operation, string) {
 	return operations, ""
 }
 
-// headerPaths returns every header path, the paths with text the patch writes, and the paths it changes as entries. It returns the error
-// result when a path climbs out with '..'.
+// headerPaths extracts all header paths, content-modified paths, and entry-only paths, rejecting '..' traversal.
 func headerPaths(patch string) ([]string, []string, []string, string) {
 	type header struct {
 		raw    string
@@ -184,7 +183,7 @@ func headerPaths(patch string) ([]string, []string, []string, string) {
 	return all, content, entries, ""
 }
 
-// Patch with its header paths replaced by the resolved paths, so the operations act on the files the call locked
+// rewriteHeaders substitutes raw header paths with resolved paths so operations target the locked files.
 func rewriteHeaders(patch string, resolved, entries map[string]string) string {
 	pick := func(raw string, entry bool) string {
 		raw = strings.TrimSpace(raw)
@@ -248,7 +247,7 @@ func (h *hunk) split() ([]string, []string) {
 	return search, replace
 }
 
-// ambiguous counts an addition-only hunk's hint occurrences, and returns the error when there are several.
+// ambiguous counts occurrences of an addition-only hunk's context hint and returns an error if multiple match.
 func ambiguous(content, hint, tail string) (int, string) {
 	n := occurrences(content, hint)
 	if n > 1 {
@@ -257,7 +256,7 @@ func ambiguous(content, hint, tail string) (int, string) {
 	return n, ""
 }
 
-// Lines an Add creates, the added lines of every hunk
+// added returns all '+' lines from an add operation's hunks.
 func (op *operation) added() []string {
 	var out []string
 	for _, h := range op.hunks {
@@ -270,7 +269,7 @@ func (op *operation) added() []string {
 	return out
 }
 
-// Runs every operation in order over files held in memory and answers what would fail
+// validateV4A simulates all patch operations in memory and returns any validation errors.
 func (o *ops) validateV4A(operations []*operation) []string {
 	var errs []string
 	changes := 0
@@ -396,7 +395,7 @@ func (o *ops) validateV4A(operations []*operation) []string {
 	return errs
 }
 
-// applied is one applied operation's outcome: its diff or error, the write's report and its notes.
+// applied stores the result of executing a single V4A operation.
 type applied struct {
 	ok          bool
 	text        string
@@ -414,10 +413,10 @@ func bullets(errs []string) string {
 	return strings.Join(rows, "\n")
 }
 
-// parseFailure starts a V4A patch's parse error.
+// Error prefix for V4A patch parsing failures.
 const parseFailure = "Failed to parse patch: "
 
-// Parses then applies a V4A patch: every operation checked first, none applied when any would fail
+// patchV4A parses, validates, and applies a V4A patch, aborting before any writes if validation fails.
 func (o *ops) patchV4A(text string) *patchResult {
 	operations, failed := parseV4A(text)
 	if failed != "" {
@@ -479,7 +478,7 @@ func (o *ops) patchV4A(text string) *patchResult {
 	return result
 }
 
-// orderedLints has a patch's lints by file, in the file write order.
+// orderedLints serializes per-file lint results in patch write order.
 type orderedLints struct {
 	order []string
 	lints map[string]*lintResult
@@ -502,7 +501,7 @@ func (l orderedLints) MarshalJSON() ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// written returns an applied write: the error, or its diff with the write's report and the replaced bytes' sha256.
+// written converts a writeResult into an applied outcome with diff, diagnostics, and SHA-256 metadata.
 func written(result *writeResult, text, path string, read *string) applied {
 	if result.Error != "" {
 		return applied{text: result.Error}
@@ -517,7 +516,7 @@ func written(result *writeResult, text, path string, read *string) applied {
 	return applied{ok: true, text: text, diagnostics: result.LSPDiagnostics, lint: result.Lint, write: w}
 }
 
-// created returns a new file's unified diff, with only its headers when the file is empty.
+// created formats a unified diff for a newly created file.
 func created(path, content string) string {
 	if text := diff.Unified(nil, diff.Lines(content), "/dev/null", "b/"+path, 3); text != "" {
 		return text
@@ -525,7 +524,7 @@ func created(path, content string) string {
 	return "--- /dev/null\n+++ b/" + path + "\n"
 }
 
-// Unified diff of a file from its old content, a deletion when there is no new one
+// fileDiff formats a unified diff from old to updated content (or deletion when updated is nil).
 func fileDiff(path, old string, updated *string) string {
 	var after []string
 	to := "/dev/null"
@@ -535,7 +534,7 @@ func fileDiff(path, old string, updated *string) string {
 	return diff.Unified(diff.Lines(old), after, "a/"+path, to, 3)
 }
 
-// Creates a file from the added lines, refusing one that is already there
+// applyAdd creates a new file from op's added lines, failing if the target already exists.
 func (o *ops) applyAdd(op *operation) applied {
 	existing := o.readRaw(op.path)
 	if existing.Error == "" {
@@ -549,7 +548,7 @@ func (o *ops) applyAdd(op *operation) applied {
 	return written(o.writeFile(op.path, content, nil), created(op.path, content), op.path, &empty)
 }
 
-// Deletes a file, answering with the diff of what it held
+// applyDelete removes op.path and returns the deletion diff.
 func (o *ops) applyDelete(op *operation) applied {
 	existing := o.readRaw(op.path)
 	if existing.Error != "" {
@@ -566,7 +565,7 @@ func (o *ops) applyDelete(op *operation) applied {
 	return applied{ok: true, text: text}
 }
 
-// Moves a file after checking again that the destination is free
+// applyMove renames op.path to op.to after verifying the destination does not exist.
 func (o *ops) applyMove(op *operation) applied {
 	destination := o.readRaw(op.to)
 	if destination.Error == "" {
@@ -581,7 +580,7 @@ func (o *ops) applyMove(op *operation) applied {
 	return applied{ok: true, text: "# Moved: " + op.path + " -> " + op.to}
 }
 
-// Places an addition only hunk after the line of its one hint, or at the end of the file
+// addition inserts text after a unique context hint line or appends it at EOF.
 func addition(content string, h *hunk, text string) (string, string) {
 	if h.hint != "" {
 		n, unclear := ambiguous(content, h.hint, ". Provide a more unique hint")
@@ -601,7 +600,7 @@ func addition(content string, h *hunk, text string) (string, string) {
 	return strings.TrimRight(content, "\n") + "\n" + text + "\n", ""
 }
 
-// Byte offset n characters before at, or after it, clamped at the ends
+// back returns the byte offset n runes before at, clamped to 0.
 func back(s string, at, n int) int {
 	for ; n > 0 && at > 0; n-- {
 		_, size := utf8.DecodeLastRuneInString(s[:at])
@@ -618,7 +617,7 @@ func forward(s string, at, n int) int {
 	return at
 }
 
-// Applies each hunk through the fuzzy matcher, looking again near its hint when it does not match, then writes the file once
+// applyUpdate applies all hunks via fuzzy matching (falling back to a window around the hint) and writes the result.
 func (o *ops) applyUpdate(op *operation) applied {
 	existing := o.readRaw(op.path)
 	if existing.Error != "" {

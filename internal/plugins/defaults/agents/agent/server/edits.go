@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Hears of every call that returned, to note the files a session's writes landed in during the turn running, which verify on stop asks
-// about before the turn ends
+// edits tracks file paths modified by tool calls during an active turn for stop-time verification.
 type edits struct {
 	a *Agent
 }

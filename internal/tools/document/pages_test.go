@@ -10,15 +10,13 @@ import (
 	"testing"
 )
 
-// The words on the three pages of the fixtures, one a page, none part of another
+// Distinct marker words on pages 1, 2, and 3 of the PDF fixtures.
 var pageWords = []string{"Alpaca", "Walrus", "Toucan"}
 
-// A read whose search path holds no program, so a PDF is read by the converter alone, as on a computer without poppler
+// converterAlone clears PATH so extraction runs via anydoc without poppler.
 var converterAlone = Using{Env: map[string]string{"PATH": ""}}
 
-// The fixtures of PDFs of three pages and the word of their second page: the plain file, the same file with an update appended that gives
-// its second page another word, the last trailer winning, and one whose objects lie in an object stream named by a cross-reference stream,
-// its pages taking their size and resources from the page tree above them
+// Three-page PDF fixtures and the expected page-2 marker word (plain, incremental update, and object-stream/xref-stream variants).
 var pdfFixtures = []struct{ name, second string }{
 	{"three.pdf", "Walrus"},
 	{"three-update.pdf", "Wombat"},
@@ -34,30 +32,27 @@ func fixture(t *testing.T, name string) []byte {
 	return data
 }
 
-// A fixture PDF whole: the Write tool keeps no space at the end of a line, so each entry of a cross-reference table gets back the space
-// before its line feed that makes it the 20 bytes the format asks for. The fixtures' offsets are counted for the file with them
+// whole restores the trailing space on 20-byte xref table entries stripped by editors.
 func whole(t *testing.T, name string) []byte {
 	t.Helper()
 	entry := regexp.MustCompile(`(?m)^(\d{10} \d{5} [nf])$`)
 	return entry.ReplaceAll(fixture(t, name), []byte("$1 "))
 }
 
-// TestConverterReadsAPDFWhole checks that the converter reads a full PDF: its text has every page without page markers, which is why
-// Pages splits out the pages one by one.
+// TestConverterReadsAPDFWhole verifies that Extract returns text from all pages of a PDF.
 func TestConverterReadsAPDFWhole(t *testing.T) {
 	text, err := New().Extract(context.Background(), whole(t, "three.pdf"), "three.pdf", converterAlone)
 	if err != nil {
-		t.Fatalf("the PDF was not read: %v", err)
+		t.Fatalf("Extract failed: %v", err)
 	}
 	for _, word := range pageWords {
 		if !strings.Contains(text, word) {
-			t.Fatalf("the text lacks %q:\n%q", word, text)
+			t.Fatalf("extracted text missing %q:\n%q", word, text)
 		}
 	}
 }
 
-// Each fixture is read as three pages, and a page taken out of it is a PDF of that page alone that reads again as one page with what it
-// inherited, its words and none of the others
+// TestSplitterTakesOutOnePage verifies splitting a single page preserves inherited attributes and excludes other pages.
 func TestSplitterTakesOutOnePage(t *testing.T) {
 	for _, f := range pdfFixtures {
 		split, err := splitPDF(whole(t, f.name))
@@ -69,31 +64,30 @@ func TestSplitterTakesOutOnePage(t *testing.T) {
 		}
 		one, err := splitPDF(split.page(2))
 		if err != nil || one.count() != 1 {
-			t.Fatalf("%s, page 2 alone: %v", f.name, err)
+			t.Fatalf("%s, page 2 only: %v", f.name, err)
 		}
 		page := one.pages[0]
 		if _, ok := page["MediaBox"].(pdfArray); !ok {
-			t.Errorf("%s, page 2 alone has no size: %v", f.name, page)
+			t.Errorf("%s, page 2 only is missing MediaBox size: %v", f.name, page)
 		}
 		resources, _ := one.file.resolve(page["Resources"]).(pdfDict)
 		if fonts, _ := one.file.resolve(resources["Font"]).(pdfDict); fonts["F1"] == nil {
-			t.Errorf("%s, page 2 alone has no font: %v", f.name, resources)
+			t.Errorf("%s, page 2 only is missing font F1: %v", f.name, resources)
 		}
 		contents, _ := one.file.resolve(page["Contents"]).(*pdfStream)
 		if contents == nil || !strings.Contains(string(contents.raw), f.second) || strings.Contains(string(contents.raw), "Alpaca") {
-			t.Errorf("%s, page 2 alone holds %v", f.name, contents)
+			t.Errorf("%s, page 2 only contains %v", f.name, contents)
 		}
 	}
 }
 
-// Pages of a range hold their words and no word of another page, read by the converter alone page by page and, where this computer has
-// it, by pdftotext. A range past the last page is refused in words
+// TestPagesOfARange verifies page-range extraction via anydoc and pdftotext (when installed) and out-of-range errors.
 func TestPagesOfARange(t *testing.T) {
 	reads := map[string]Using{"the converter": converterAlone}
 	if pdftotextFound(searchPath(nil)) {
 		reads["pdftotext"] = Using{}
 	} else {
-		t.Log("pdftotext is not on this computer's search path, so the pages are read by the converter alone")
+		t.Log("pdftotext not on PATH; testing converter-only path")
 	}
 	r := New()
 	for _, f := range pdfFixtures {
@@ -118,12 +112,12 @@ func TestPagesOfARange(t *testing.T) {
 				}
 				for _, word := range c.has {
 					if !strings.Contains(text, word) {
-						t.Errorf("%s by %s, pages %d to %d lack %q:\n%q", f.name, by, c.first, c.last, word, text)
+						t.Errorf("%s (%s) pages %d-%d missing %q:\n%q", f.name, by, c.first, c.last, word, text)
 					}
 				}
 				for _, word := range c.lacks {
 					if strings.Contains(text, word) {
-						t.Errorf("%s by %s, pages %d to %d hold %q:\n%q", f.name, by, c.first, c.last, word, text)
+						t.Errorf("%s (%s) pages %d-%d unexpectedly contain %q:\n%q", f.name, by, c.first, c.last, word, text)
 					}
 				}
 			}
@@ -136,7 +130,7 @@ func TestPagesOfARange(t *testing.T) {
 	}
 }
 
-// Whether pdftotext is on the search path given
+// pdftotextFound reports whether pdftotext is available on path.
 func pdftotextFound(path string) bool {
 	_, missing := ocrBinaries(map[string]string{"PATH": path})
 	for _, name := range missing {
@@ -147,28 +141,27 @@ func pdftotextFound(path string) bool {
 	return true
 }
 
-// The splitter refuses a file locked with a password and one with no structure, in words. A PDF it refuses is given whole, said so with
-// why. A file that is no PDF has no pages
+// TestWhatTheSplitterRefuses verifies error handling for encrypted PDFs, malformed PDFs, and non-PDF files.
 func TestWhatTheSplitterRefuses(t *testing.T) {
 	locked := strings.Replace(string(whole(t, "three.pdf")), "<< /Size 10 /Root 1 0 R >>", "<< /Size 10 /Root 1 0 R /Encrypt << /Filter /Standard >> >>", 1)
 	if _, err := splitPDF([]byte(locked)); err == nil || !strings.Contains(err.Error(), "password") {
-		t.Fatalf("a locked file: %v", err)
+		t.Fatalf("encrypted PDF error: %v", err)
 	}
-	if _, err := splitPDF([]byte("%PDF-1.4\nnothing of a document here\n%%EOF\n")); err == nil {
-		t.Fatal("a file with no objects was split")
+	if _, err := splitPDF([]byte("%PDF-1.4\nnot a document\n%%EOF\n")); err == nil {
+		t.Fatal("splitPDF succeeded on PDF with no objects")
 	}
-	if text := untold("it is locked with a password", "the words"); !strings.HasPrefix(text,
-		"[This PDF's pages can't be separated because it is locked with a password, so its full text follows.]") ||
-		!strings.HasSuffix(text, "the words") {
+	if text := untold("the PDF is password protected", "sample text"); !strings.HasPrefix(text,
+		"[Could not split PDF pages (the PDF is password protected); returning full text.]") ||
+		!strings.HasSuffix(text, "sample text") {
 		t.Fatalf("%q", text)
 	}
 	_, err := New().Pages(context.Background(), fixture(t, "table.csv"), "table.csv", 1, 1, converterAlone)
 	if failure, ok := errors.AsType[*Error](err); !ok || !strings.Contains(failure.Message, "table.csv is not a PDF") {
-		t.Fatalf("a file that is no PDF: %v", err)
+		t.Fatalf("non-PDF error: %v", err)
 	}
 }
 
-// A file whose cross-reference table points wrong has its objects found by a scan of it
+// TestSplitterFindsObjectsWhereTheTableIsWrong verifies fallback object scanning when xref offsets are invalid.
 func TestSplitterFindsObjectsWhereTheTableIsWrong(t *testing.T) {
 	broken := strings.Replace(string(whole(t, "three.pdf")), "startxref\n863", "startxref\n123", 1)
 	split, err := splitPDF([]byte(broken))
@@ -177,11 +170,11 @@ func TestSplitterFindsObjectsWhereTheTableIsWrong(t *testing.T) {
 	}
 	moved := strings.Replace(string(whole(t, "three.pdf")), "0000000466 00000 n", "0000000400 00000 n", 1)
 	if split, err = splitPDF([]byte(moved)); err != nil || !strings.Contains(string(split.page(2)), "Walrus") {
-		t.Fatalf("an entry that points wrong: %v", err)
+		t.Fatalf("broken xref entry recovery failed: %v", err)
 	}
 }
 
-// A stream in ASCII85 gives back every byte it holds, however many runs of four zero bytes it writes as a z of one character
+// TestASCII85IsReadWhole verifies decoding of ASCII85 streams containing multiple 'z' zero-run shorthands.
 func TestASCII85IsReadWhole(t *testing.T) {
 	text := "<~9jqo^" + strings.Repeat("z", 10) + "9jqo^~>"
 	want := "Man " + strings.Repeat("\x00", 40) + "Man "
@@ -190,9 +183,7 @@ func TestASCII85IsReadWhole(t *testing.T) {
 	}
 }
 
-// The other formats the reader takes that a fixture can be written as text: each gives back the words it holds. A notebook and an RTF
-// file are documents by their name or their bytes. A CSV file is text, which read_file and @file take as it is, and the converter reads
-// it all the same
+// TestOtherFormats verifies Is and Extract across notebook, CSV, and RTF fixtures.
 func TestOtherFormats(t *testing.T) {
 	r := New()
 	for _, c := range []struct {
@@ -206,16 +197,16 @@ func TestOtherFormats(t *testing.T) {
 	} {
 		data := fixture(t, c.name)
 		if Is(data, c.name) != c.document {
-			t.Errorf("%s taken for a document: %v", c.name, !c.document)
+			t.Errorf("Is(%s) = %v, want %v", c.name, !c.document, c.document)
 		}
 		text, err := r.Extract(context.Background(), data, c.name, converterAlone)
 		if err != nil {
-			t.Errorf("%s was not read: %v", c.name, err)
+			t.Errorf("Extract(%s) failed: %v", c.name, err)
 			continue
 		}
 		for _, word := range c.words {
 			if !strings.Contains(text, word) {
-				t.Errorf("%s lacks %q:\n%q", c.name, word, text)
+				t.Errorf("%s missing %q:\n%q", c.name, word, text)
 			}
 		}
 	}

@@ -20,17 +20,16 @@ func Register(registry *status.Registry, relay *relayserver.Relay) {
 	registry.Register(report{relay: relay})
 }
 
-// The relay in the report of the install, while the profile turns it on: where it takes requests, and in the full report each client with
-// what it used
+// Sections returns status rows for the relay when enabled in the active profile.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	standing := r.relay.Standing(cfg)
 	if !standing.On {
 		return nil
 	}
-	row := status.Row{Label: "Relay", Value: "Takes requests at http://" + standing.Address + "/v1", Mark: status.Good, Notes: []string{relayconfig.Notice}}
+	row := status.Row{Label: "Relay", Value: "Listening at http://" + standing.Address + "/v1", Mark: status.Good, Notes: []string{relayconfig.Notice}}
 	if !standing.Listening {
-		row.Value, row.Mark = "On, takes no requests", status.Bad
+		row.Value, row.Mark = "Enabled, not listening", status.Bad
 		row.Notes = append([]string{strs.Full(standing.Problem)}, row.Notes...)
 	}
 	if ask.Depth != status.Brief {
@@ -50,7 +49,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Server, Rows: []status.Row{row}}}
 }
 
-// The log of the requests the relay of the profile refused, once it wrote one
+// Logs returns the relay log file if it exists.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	path := relayserver.LogPath(cfg)
 	if !fsx.IsFile(path) {

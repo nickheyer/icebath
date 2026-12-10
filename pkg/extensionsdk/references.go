@@ -11,15 +11,12 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Prefix a user writes after an @ in a message, such as @jira:PROJ-12, which attaches what Expand gives for the value written after it.
-// icebath reads the references of every message the user writes, sends the model what each attaches after the message and tells the
-// person of each that attached nothing and why. In the composer, it completes a value typed after the prefix with Complete and offers the
-// references a word typed after an @ alone matches with Match. A whole extension:
+// Reference registers an @prefix:<value> expansion and autocomplete provider for user messages.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
 //			_, err := host.Register(extensionsdk.Reference{
-//				Prefix: "jira", About: "An issue of Jira", Example: "@jira:PROJ-12", Needs: []string{"JIRA_TOKEN"},
+//				Prefix: "jira", About: "Jira issue", Example: "@jira:PROJ-12", Needs: []string{"JIRA_TOKEN"},
 //				Expand: func(ctx context.Context, asked extensionsdk.Referenced) (string, error) {
 //					token, _, err := host.Env(ctx, "JIRA_TOKEN")
 //					if err != nil {
@@ -31,7 +28,7 @@ import (
 //						return "", err
 //					}
 //					if response.Status != 200 {
-//						return "", fmt.Errorf("Jira answered %d for %s", response.Status, asked.Value)
+//						return "", fmt.Errorf("Jira returned %d for %s", response.Status, asked.Value)
 //					}
 //					return string(response.Body), nil
 //				},
@@ -45,74 +42,51 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 //
-// with a manifest that grants the host it reads and names the variable it needs:
+// Manifest permissions for the extension:
 //
 //	grants:
 //	  net: [example.atlassian.net]
 //	needs: [JIRA_TOKEN]
 type Reference struct {
-	// Word after the @: a lower case letter, then lower case letters, digits, dashes and underscores
-	Prefix string
-	// What a reference with it attaches, a short phrase completion shows beside it
-	About string
-	// The prefix as a user types it, such as @jira:PROJ-12; @prefix: when empty
-	Example string
-	// Written alone, with no value after a colon
-	Bare bool
-	// Takes a line range after its value, as @file:main.go:10-20 does, which Referenced carries
-	Lines bool
-	// Variables it needs set before its references attach anything
-	Needs []string
-	// What the block it attaches holds, which marks it as icebath's own are: file, folder, git or page. Any other for none of those
-	Sign string
-	// The text the reference attaches for the model, empty for nothing. An error says why it attaches nothing, which the user is told. A
-	// text longer than the Budget it is asked with is cut to it
-	Expand func(ctx context.Context, asked Referenced) (string, error)
-	// Values that complete what is typed after the prefix, at most the limit. nil for a prefix that completes none. Answered within three
-	// seconds, as the composer waits on it
+	Prefix   string
+	About    string
+	Example  string
+	Bare     bool
+	Lines    bool
+	Needs    []string
+	Sign     string
+	Expand   func(ctx context.Context, asked Referenced) (string, error)
 	Complete func(ctx context.Context, asked Completing) ([]Completion, error)
-	// References a word typed after an @ with no prefix matches, such as the issues whose titles hold it, each by the value written after
-	// the prefix. nil for none
-	Match func(ctx context.Context, asked Completing) ([]Completion, error)
+	Match    func(ctx context.Context, asked Completing) ([]Completion, error)
 }
 
-// A reference as icebath asks for what it attaches
+// Referenced describes an @reference token being expanded for a user message.
 type Referenced struct {
-	// What follows the prefix, its quotes taken off. Empty for a bare prefix
-	Value     string
-	SessionID string
-	// Folder the session works in, and the surface the user wrote on, such as tui or telegram
-	Cwd, Surface string
-	// The reference as the user wrote it
-	Raw string
-	// First and last line of the range it names, 0 for none, of a prefix with Lines
-	Start, End int
-	// A user wrote it in a chat app, so what it attaches is to be held to what that person may reach
-	Chat bool
-	// Tokens the session's model takes in at once, and the most the reference may attach
+	Value          string
+	SessionID      string
+	Cwd, Surface   string
+	Raw            string
+	Start, End     int
+	Chat           bool
 	Window, Budget int
 }
 
-// What is typed, as icebath asks what completes it or what it matches
+// Completing describes a partial @reference input for autocomplete or search matching.
 type Completing struct {
 	Typed     string
 	SessionID string
-	// Folder the session works in
-	Cwd string
-	// The user types in a chat app
-	Chat  bool
-	Limit int
+	Cwd       string
+	Chat      bool
+	Limit     int
 }
 
-// One value that completes what is typed after a prefix: what is written after its colon, what the row shows, what is shown beside it
+// Completion represents a single autocomplete suggestion for a reference prefix.
 type Completion struct {
 	Value, Display, Meta string
 }
 
-// Words a prefix is written with
 var prefixWord = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
-// Completions as the protocol carries them
 func offered(values []Completion) *protocolv1.ReferenceOffers {
 	out := &protocolv1.ReferenceOffers{Offers: make([]*protocolv1.ReferenceOffer, len(values))}
 	for i, value := range values {
@@ -127,14 +101,13 @@ func (r Reference) bind() (*binding, error) {
 		return nil, err
 	}
 	if !prefixWord.MatchString(prefix) {
-		return nil, fmt.Errorf("reference prefix %s is not a lower case letter followed by lower case letters, digits, dashes and "+
-			"underscores", prefix)
+		return nil, fmt.Errorf("reference prefix %s must start with a lowercase letter followed by lowercase letters, digits, dashes, or underscores", prefix)
 	}
 	if r.Expand == nil {
-		return nil, fmt.Errorf("reference prefix %s has no expand function", prefix)
+		return nil, fmt.Errorf("reference prefix %s is missing an Expand function", prefix)
 	}
 	if r.Bare && (r.Lines || r.Complete != nil || r.Match != nil) {
-		return nil, fmt.Errorf("reference prefix %s is bare, so it can't have Complete, Match or Lines", prefix)
+		return nil, fmt.Errorf("bare reference prefix %s cannot define Complete, Match, or Lines", prefix)
 	}
 	spec := &protocolv1.Reference{Prefix: prefix, About: r.About, Example: r.Example, Bare: r.Bare, Complete: r.Complete != nil, Lines: r.Lines,
 		Matches: r.Match != nil, Needs: variables(r.Needs), Sign: strings.ToLower(strings.TrimSpace(r.Sign))}

@@ -14,17 +14,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a cloud service answered: its status and body
+// Reply contains an HTTP status code and response body from a cloud provider API.
 type Reply struct {
 	Status int
 	Body   []byte
 }
 
-// Whether the service took the call
+// OK reports whether the HTTP status code indicates success (< 400).
 func (r *Reply) OK() bool { return r.Status < 400 }
 
-// Answers a cloud browser service's API with a JSON body, nil sending none, within the timeout and through the proxy and authorities of
-// the environment, the profile's
+// Call sends an HTTP request with optional JSON body using the environment's proxy and CA configuration.
 func Call(ctx context.Context, env httpx.Env, method, url string, headers map[string]string, body any, timeout time.Duration) (*Reply, error) {
 	var payload io.Reader = http.NoBody
 	if body != nil {
@@ -58,20 +57,19 @@ func Call(ctx context.Context, env httpx.Env, method, url string, headers map[st
 	return &Reply{Status: resp.StatusCode, Body: data}, nil
 }
 
-// Label of a cloud session in the logs, unique to it
+// SessionName generates a unique cloud session label for logs.
 func SessionName(task string) string {
 	return "icebath_" + task + "_" + strs.Random(4)
 }
 
-// Whether a release answer closed the session
+// Released reports whether an HTTP status code indicates a closed session.
 func Released(status int) bool { return status == 200 || status == 201 || status == 204 }
 
-// Releases a session of a service through the environment's proxy, saying how it went in the log, whether it closed. Shown is the address
-// as the log tells it, its start as the settings write it, the address itself where no setting writes it with a reference
+// Release closes a cloud browser session and logs the outcome.
 func Release(ctx context.Context, env httpx.Env, title, method, url, shown, id string, headers map[string]string, body any) bool {
 	reply, err := Call(ctx, env, method, url, headers, body, 10*time.Second)
 	if err != nil {
-		log.Error().Msgf("Exception closing %s session %s: %s", title, id, httpx.Said(err, url, shown))
+		log.Error().Msgf("Error closing %s session %s: %s", title, id, httpx.Said(err, url, shown))
 		return false
 	}
 	if Released(reply.Status) {

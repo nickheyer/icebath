@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// States of one target of a connection operation
+// Target state values for a connection operation.
 const (
 	TargetPending      = "pending"
 	TargetInitiated    = "initiated"
@@ -30,7 +30,7 @@ const (
 	TargetNotConnected = "not_connected"
 )
 
-// Why an operation settled
+// Reasons a connection operation finished.
 const (
 	SettleAllResolved = "all_resolved"
 	SettleContinue    = "continue"
@@ -42,42 +42,41 @@ const (
 var actions = []string{"install", "enable", "authorize"}
 
 const (
-	// Longest an operation stays open, and how often it is looked at while nothing wakes it
+	// Maximum operation lifetime and polling interval when idle.
 	operationDeadline = 600 * time.Second
 	operationTick     = 5 * time.Second
-	// Longest the sign ins of an authorize wait together for their links
+	// Maximum wait for initial authorize sign-in links.
 	prepareWait = 30 * time.Second
 )
 
-const cardNote = "Settled once. Do not re-ask on your own for any target the user skipped or that timed out, but a later request from the USER for that " +
-	"same app is not a re-ask, so run it. Connected targets' tools are callable now under the names listed in tools_listing. A target with " +
-	"discovery_error is authorized but its tools are unavailable. Retry discovery with manage_connections using that target's authorize or install " +
-	"action without asking for consent again."
+const cardNote = "Completed once. Do not re-ask automatically for any target the user skipped or that timed out, though a later user request for " +
+	"the same app should be run. Connected target tools are callable now under the names in tools_listing. A target with " +
+	"discovery_error is authorized, but its tools are unavailable. Retry discovery with manage_connections using authorize or install " +
+	"without asking for consent again."
 
-const noCardNote = "No connection card is drawn for this turn. Show any connect_url to the user so they open it in a browser, then ask them to say when " +
-	"they are done. Connected targets' tools are callable now under the names listed in tools_listing. A target with discovery_error is authorized but its " +
-	"tools are unavailable. Retry discovery with manage_connections using that target's authorize or install action without asking for consent again. Do " +
-	"not re-ask on your own for skipped or timed-out targets, but a later request from the USER for that same app is not a re-ask, so run it."
+const noCardNote = "No connection card is shown for this turn. Share any connect_url with the user to open in a browser, and ask them to confirm when " +
+	"finished. Connected target tools are callable now under the names in tools_listing. A target with discovery_error is authorized, but its " +
+	"tools are unavailable. Retry discovery with manage_connections using authorize or install without asking for consent again. Do " +
+	"not re-ask automatically for skipped or timed-out targets, though a later user request for the same app should be run."
 
-// One server a connection operation works on
+// Target represents one server handled by a connection operation.
 type Target struct {
 	Name         string
 	Action       string
 	State        string
 	Detail       string
 	Instructions string
-	// Link the user opens to sign in, empty when none is needed, and the sign in it belongs to, which takes the address the browser ended
-	// on
+	// OAuth sign-in URL for the user, if required, and the corresponding sign-in ID.
 	ConnectURL string
 	Signin     string
-	// Values the user gives before an install, those that have none yet
+	// Missing environment variables required from the user before installation.
 	Required []mcp.EnvSpec
-	// Names of the tools it connected with, and why they could not be listed though it signed in
+	// Tool names exposed after connection, and any discovery error after sign-in.
 	Tools          []string
 	DiscoveryError string
 }
 
-// The servers one manage_connections call works on, with the card the app draws for them
+// Operation tracks a manage_connections invocation and its UI card state.
 type Operation struct {
 	ID       string
 	Session  string
@@ -86,7 +85,7 @@ type Operation struct {
 	Action   string
 	Deadline time.Time
 	Targets  []*Target
-	// Why it settled, empty while it is open
+	// Completion reason, empty while still active.
 	Settled string
 	Seq     int
 
@@ -96,7 +95,7 @@ type Operation struct {
 	detached bool
 	wake     chan struct{}
 	mu       sync.Mutex
-	// Sign ins and installs running, by target
+	// Active sign-ins and installs keyed by target name.
 	work     map[string]*work
 	approved map[string]map[string]string
 }
@@ -107,7 +106,7 @@ type work struct {
 	err    error
 }
 
-// Open operations, one per session, and the apps watching them
+// operations tracks open connection operations per session and their UI watchers.
 type operations struct {
 	m        *Manager
 	mu       sync.Mutex
@@ -115,8 +114,7 @@ type operations struct {
 	watchers map[chan *Operation]watching
 }
 
-// What an app watches: the operations of one session of a profile, of every session of the profile for an empty one, so an app never
-// sees nor holds up the operations of another profile
+// watching filters operations to a profile and optional session ID.
 type watching struct {
 	profile, session string
 }
@@ -129,8 +127,7 @@ func newOperations(m *Manager) *operations {
 	return &operations{m: m, open: map[string]*Operation{}, watchers: map[chan *Operation]watching{}}
 }
 
-// Watches the operations of a session of the profile, of every session of it for an empty one, until ctx ends. Each change sends a copy
-// of the operation
+// Watch streams snapshots of matching operations for a profile (and optional session) until ctx ends.
 func (o *operations) Watch(ctx context.Context, profile, session string) <-chan *Operation {
 	w := watching{profile: profile, session: session}
 	o.mu.Lock()
@@ -140,8 +137,7 @@ func (o *operations) Watch(ctx context.Context, profile, session string) <-chan 
 			current = append(current, op)
 		}
 	}
-	// Room for every operation open now besides the changes to come, each sent before the watcher is added and so before any change can
-	// take its room, so sending them never waits on a reader that has not started
+	// Buffer all active operations plus upcoming updates before registering the watcher so initial sends never block.
 	ch := make(chan *Operation, len(current)+16)
 	for _, op := range current {
 		ch <- op.Snapshot()
@@ -158,7 +154,7 @@ func (o *operations) Watch(ctx context.Context, profile, session string) <-chan 
 	return ch
 }
 
-// Whether an app watches the session of the profile, so the operation draws a card
+// watched reports whether an active UI watcher is listening for the profile and session.
 func (o *operations) watched(profile, session string) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -187,7 +183,7 @@ func (o *operations) publish(op *Operation) {
 	}
 }
 
-// Open operation of the id of the profile, none for an operation of another profile
+// get returns an active operation by ID if it belongs to the given profile.
 func (o *operations) get(profile, id string) (*Operation, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -199,7 +195,7 @@ func (o *operations) get(profile, id string) (*Operation, bool) {
 	return nil, false
 }
 
-// Copy of the operation as it stands
+// Snapshot returns a deep copy of the operation's current state.
 func (op *Operation) Snapshot() *Operation {
 	op.mu.Lock()
 	defer op.mu.Unlock()
@@ -224,7 +220,7 @@ func (op *Operation) target(name string) *Target {
 
 func resolved(state string) bool { return state == TargetConnected || state == TargetSkipped }
 
-// Moves a target, refusing a move the operation's rules do not allow. false once the operation settled
+// move transitions a target to a new state if allowed by the state machine and the operation is still open.
 func (op *Operation) move(name, to string, update func(t *Target)) bool {
 	op.mu.Lock()
 	t := op.target(name)
@@ -254,7 +250,7 @@ func (op *Operation) move(name, to string, update func(t *Target)) bool {
 	return true
 }
 
-// Changes a target's fields with no move
+// update modifies a target's fields in place without changing its state.
 func (op *Operation) update(name string, update func(t *Target)) {
 	op.mu.Lock()
 	if t := op.target(name); t != nil && op.Settled == "" {
@@ -289,7 +285,7 @@ func (op *Operation) allResolved() bool {
 	return len(op.Targets) > 0
 }
 
-// Freezes the operation once, every target not resolved stamped not connected
+// settle marks the operation complete once and stamps unresolved targets as not connected.
 func (op *Operation) settle(by string) bool {
 	op.mu.Lock()
 	if op.Settled != "" {
@@ -306,18 +302,18 @@ func (op *Operation) settle(by string) bool {
 	}
 	op.Seq++
 	op.mu.Unlock()
-	log.Info().Str("op", op.ID).Str("by", by).Str("targets", strings.Join(outcomes, ", ")).Msg("connection operation settled")
+	log.Info().Str("op", op.ID).Str("by", by).Str("targets", strings.Join(outcomes, ", ")).Msg("connection operation completed")
 	op.wakeUp()
 	op.ops.publish(op)
 	return true
 }
 
-// Error a manage_connections call returns
+// connectionError formats a JSON error response for manage_connections.
 func connectionError(message string) string {
 	return tools.JSON(map[string]any{"error": message})
 }
 
-// Server names of the connectors argument, or why it is malformed
+// targetNames parses and deduplicates server names from the connectors argument.
 func targetNames(raw any) ([]string, string) {
 	var items []any
 	switch v := raw.(type) {
@@ -364,7 +360,7 @@ func targetNames(raw any) ([]string, string) {
 	return names, ""
 }
 
-// Why the names do not fit the action: install takes catalog entries, the others servers the profile has
+// validNames checks that target names match catalog entries (for install) or configured servers (for enable/authorize).
 func (m *Manager) validNames(cfg *config.Config, action string, names []string) string {
 	var catalog []string
 	for _, e := range m.catalog.Installable(m.config.In(cfg.Profile())) {
@@ -410,8 +406,7 @@ func (m *Manager) validNames(cfg *config.Config, action string, names []string) 
 	return out
 }
 
-// Runs one manage_connections call: with an app watching, a card the user works through until every server is connected or skipped, or
-// the deadline; without, every target at once, the result carrying the links the user opens
+// manage handles a manage_connections tool call, driving an interactive card when watched or running headless otherwise.
 func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 	action := strings.ToLower(strings.TrimSpace(fmt.Sprint(orNil(call.Args["action"]))))
 	names, problem := targetNames(call.Args["connectors"])
@@ -441,7 +436,7 @@ func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 	m.ops.mu.Lock()
 	if existing := m.ops.open[call.SessionID]; existing != nil && !existing.settled() {
 		m.ops.mu.Unlock()
-		return connectionError(fmt.Sprintf("a connection operation is already open in this session (%s). It settles when the user finishes with the card, on "+
+		return connectionError(fmt.Sprintf("a connection operation is already open in this session (%s). It finishes when the user completes the card, clicks "+
 			"Continue, or at its deadline. Do not start another.", existing.ID))
 	}
 	m.ops.open[call.SessionID] = op
@@ -463,7 +458,7 @@ func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 	return m.result(op, false, cardNote, "settled")
 }
 
-// Looks at the operation each tick, or when something wakes it, until it settles: every target resolved, its deadline, or the call ended
+// drive polls and waits on wakeups until the operation completes, times out, or is interrupted.
 func (m *Manager) drive(ctx context.Context, op *Operation) {
 	for !op.settled() {
 		if ctx.Err() != nil {
@@ -489,7 +484,7 @@ func (m *Manager) drive(ctx context.Context, op *Operation) {
 	}
 }
 
-// Ends an operation: sign ins it started are given up when it was interrupted, and finish on their own otherwise
+// close cancels pending sign-ins if the operation was interrupted.
 func (m *Manager) close(op *Operation) {
 	op.mu.Lock()
 	works := maps.Clone(op.work)
@@ -502,8 +497,7 @@ func (m *Manager) close(op *Operation) {
 	}
 }
 
-// First step of each target: an authorize starts its sign in, an install asks for the values it lacks. Authorize targets start together and
-// their links are waited for once
+// prepare initializes targets concurrently, starting OAuth flows or populating required install variables.
 func (m *Manager) prepare(ctx context.Context, op *Operation) {
 	var wg sync.WaitGroup
 	for _, t := range op.Snapshot().Targets {
@@ -535,14 +529,14 @@ func (m *Manager) prepare(ctx context.Context, op *Operation) {
 	}
 }
 
-// Moves a target to failed whatever it was doing, a second failure refreshing its text
+// fail transitions a target to TargetFailed and clears any pending sign-in state.
 func (m *Manager) fail(op *Operation, name, detail string) {
 	op.move(name, TargetFailed, func(t *Target) {
-		t.Detail, t.ConnectURL, t.Signin = cmp.Or(mcp.Redact(detail), "It failed without saying why."), "", ""
+		t.Detail, t.ConnectURL, t.Signin = cmp.Or(mcp.Redact(detail), "Failed without a reason."), "", ""
 	})
 }
 
-// Starts the sign in of a target, for an install with the settings it installs as, saved with its values once the sign in succeeded
+// startSignin begins an OAuth sign-in flow for a target and waits briefly for its authorization URL.
 func (m *Manager) startSignin(ctx context.Context, op *Operation, name string, install *installing) {
 	instructions := ""
 	if entry, ok := m.Entry(op.cfg, name); ok {
@@ -582,13 +576,13 @@ func (m *Manager) startSignin(ctx context.Context, op *Operation, name string, i
 	op.move(name, TargetInitiated, func(t *Target) { t.ConnectURL, t.Signin, t.Detail = link, signin.ID, detail })
 }
 
-// What an install saves once its sign in or probe succeeded
+// installing stores configuration and the commit callback for an OAuth-enabled catalog install.
 type installing struct {
 	settings map[string]any
 	commit   func() error
 }
 
-// Looks at every target still in play once
+// observe checks active target sign-ins and installations for completion.
 func (m *Manager) observe(ctx context.Context, op *Operation) {
 	for _, t := range op.Snapshot().Targets {
 		if t.State != TargetPending && t.State != TargetInitiated {
@@ -638,7 +632,7 @@ func (m *Manager) finishSignin(op *Operation, name string, signin *Signin) {
 	m.connected(context.Background(), op, name, "")
 }
 
-// A failed install asks for every declared value again, so the card shows its form once more
+// failInstall restores required environment prompts on install failure so the card re-renders the input form.
 func (m *Manager) failInstall(op *Operation, name, detail string) {
 	if entry, ok := m.Entry(op.cfg, name); ok {
 		op.update(name, func(t *Target) { t.Required = entry.Auth.Env })
@@ -646,7 +640,7 @@ func (m *Manager) failInstall(op *Operation, name, detail string) {
 	m.fail(op, name, detail)
 }
 
-// Connects a server whose settings were just committed and moves its target to connected with the names of its tools
+// connected connects a newly configured server if enabled and marks its target connected with its tool list.
 func (m *Manager) connected(ctx context.Context, op *Operation, name, discovery string) {
 	p := m.pool(op.cfg)
 	if s, ok := p.spec(name); ok && s.Enabled {
@@ -665,8 +659,7 @@ func (m *Manager) connected(ctx context.Context, op *Operation, name, discovery 
 	})
 }
 
-// Takes the card's answer to the operation of the id of the profile: a skip, an approval that starts the target's work with the values
-// given, and Continue, which settles it
+// Respond applies user decisions from a connection card to an active operation.
 func (m *Manager) Respond(profile, id string, answers []Answer, settle bool) error {
 	op, ok := m.ops.get(profile, id)
 	if !ok {
@@ -700,18 +693,17 @@ func (m *Manager) Respond(profile, id string, answers []Answer, settle bool) err
 	return nil
 }
 
-// A target the user skipped
+// ErrSkippedTarget indicates the user skipped the server in the connection card.
 var ErrSkippedTarget = errors.New("You skipped this server.")
 
-// One target's part of the card's answer
+// Answer represents a user's action and environment values for one target in a connection card.
 type Answer struct {
 	Name   string
 	Status string
 	Env    map[string]string
 }
 
-// Starts a target's work once the user approved it: an authorize signs in again, an install installs with the values given, an enable
-// turns the server on and connects it
+// approve starts target execution (OAuth sign-in, server enable, or catalog install) after user confirmation.
 func (m *Manager) approve(op *Operation, t *Target, values map[string]string) {
 	ctx := context.Background()
 	switch op.Action {
@@ -759,7 +751,7 @@ func (m *Manager) approve(op *Operation, t *Target, values map[string]string) {
 				names[i] = spec.Name
 			}
 			op.update(t.Name, func(t *Target) {
-				t.Required, t.Detail = missing, "Waiting for you to give "+strings.Join(names, ", ")+"."
+				t.Required, t.Detail = missing, "Waiting for values: "+strings.Join(names, ", ")+"."
 			})
 			return
 		}
@@ -770,12 +762,11 @@ func (m *Manager) approve(op *Operation, t *Target, values map[string]string) {
 	}
 }
 
-// Installs an entry for a card: with its own OAuth through a sign in, the settings saved once a token came. Else probed with the values
-// given and saved only once it answered
+// install clones and configures a catalog entry, running OAuth sign-in or a verification probe before saving.
 func (m *Manager) install(ctx context.Context, op *Operation, entry mcp.Entry, values map[string]string) {
 	for k := range values {
 		if !slices.ContainsFunc(entry.Auth.Env, func(spec mcp.EnvSpec) bool { return spec.Name == k }) {
-			m.failInstall(op, entry.Name, fmt.Sprintf("The catalog entry %s does not ask for %s, so it was not installed.", entry.Name, k))
+			m.failInstall(op, entry.Name, fmt.Sprintf("Catalog entry %s does not accept %s, so it was not installed.", entry.Name, k))
 			return
 		}
 	}
@@ -788,7 +779,7 @@ func (m *Manager) install(ctx context.Context, op *Operation, entry mcp.Entry, v
 	settings := m.InstallConfig(op.cfg, entry, dir, values)
 	commit := func() error {
 		if issues, err := m.Save(op.cfg, entry.Name, settings); err != nil || len(issues) > 0 {
-			return cmp.Or(err, fmt.Errorf("%s was not installed because its settings look like an attack.", entry.Name))
+			return cmp.Or(err, fmt.Errorf("%s was not installed because its configuration failed security validation.", entry.Name))
 		}
 		for _, spec := range entry.Auth.Env {
 			if v := values[spec.Name]; v != "" && spec.Secret {
@@ -818,7 +809,7 @@ func (m *Manager) install(ctx context.Context, op *Operation, entry mcp.Entry, v
 	}()
 }
 
-// Runs every target at once with no card, the result carrying the links the user opens
+// detached runs all targets immediately without a UI card, returning any OAuth links in the result.
 func (m *Manager) detached(ctx context.Context, op *Operation) string {
 	for _, t := range op.Snapshot().Targets {
 		switch op.Action {
@@ -844,7 +835,7 @@ func (m *Manager) detached(ctx context.Context, op *Operation) string {
 				}
 			}
 			if len(missing) > 0 {
-				m.fail(op, t.Name, fmt.Sprintf("%s has no value yet. Set it under Values in /mcp, then install the server again.",
+				m.fail(op, t.Name, fmt.Sprintf("%s is not set. Configure it under Values in /mcp, then install the server again.",
 					strings.Join(missing, ", ")))
 				continue
 			}
@@ -871,7 +862,7 @@ func (m *Manager) detached(ctx context.Context, op *Operation) string {
 	return m.result(op, true, noCardNote, status)
 }
 
-// Result the model reads: each target with its state and what it needs or connected with, the tools of a connected one listed
+// result formats the operation outcome and connected tool summaries as JSON for the model.
 func (m *Manager) result(op *Operation, links bool, note, status string) string {
 	snap := op.Snapshot()
 	var targets []any
@@ -911,7 +902,7 @@ func (m *Manager) result(op *Operation, links bool, note, status string) string 
 	return tools.JSON(out)
 }
 
-// Names and first lines of the tools given, cut to 1500 characters
+// listing formats tool names and first-line descriptions truncated to 1500 characters.
 func (m *Manager) listing(cfg *config.Config, names []string) string {
 	var b strings.Builder
 	for _, def := range m.pool(cfg).definitions() {
@@ -933,14 +924,14 @@ func (m *Manager) listing(cfg *config.Config, names []string) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// Wakes the operation of the id of the profile to look again at once
+// Wake triggers an immediate poll on an active operation.
 func (m *Manager) Wake(profile, id string) {
 	if op, ok := m.ops.get(profile, id); ok {
 		op.wakeUp()
 	}
 }
 
-// Runs the named targets of an open operation of the profile again
+// Retry re-runs failed or pending targets on an active operation.
 func (m *Manager) Retry(profile, id string, names []string) error {
 	op, ok := m.ops.get(profile, id)
 	if !ok {
@@ -960,7 +951,7 @@ func (m *Manager) Retry(profile, id string, names []string) error {
 	return nil
 }
 
-// Watches the connection operations of a session of the profile, every session of it for an empty one
+// WatchOperations subscribes to connection operation updates for a profile and optional session.
 func (m *Manager) WatchOperations(ctx context.Context, profile, session string) <-chan *Operation {
 	return m.ops.Watch(ctx, profile, session)
 }

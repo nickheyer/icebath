@@ -15,16 +15,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// conversion is the kind of an ElevenLabs model that changes one voice into another and does not speak text.
+// conversion identifies voice-conversion models that do not support text-to-speech.
 const conversion = "conversion"
 
-// label is the service name that unexpected listing replies are logged under.
+// label is the service name used in unexpected-response logs.
 const label = "ElevenLabs"
 
-// speaks reports whether a listed model speaks text.
+// speaks reports whether a model supports text-to-speech.
 func speaks(row speech.Row) bool { return row.Kind == speech.KindSpeech }
 
-// reply sends a GET request with the key to the ElevenLabs API address and returns its JSON reply. A refusal is a *speech.StatusError.
+// reply performs an authenticated GET request to the ElevenLabs API and decodes the JSON response.
 func reply(ctx context.Context, job *speech.Job, address string) (any, error) {
 	apiKey := key(job)
 	if apiKey == "" {
@@ -49,8 +49,7 @@ func reply(ctx context.Context, job *speech.Job, address string) (any, error) {
 	return parsed, nil
 }
 
-// models is the list of the models ElevenLabs offers on the account, read from its models endpoint: each with its text cap per request,
-// its languages, its description and its rates.
+// models fetches available ElevenLabs models, including character limits, languages, and metadata.
 func models(job *speech.Job) speech.List {
 	return speech.List{Service: config.Name, Name: "models", Source: []string{base(job), key(job)},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -96,7 +95,7 @@ func models(job *speech.Job) speech.List {
 		}}
 }
 
-// voices is the list of the account's own voices, in the order ElevenLabs gives them.
+// voices fetches the account's voices in API order.
 func voices(job *speech.Job) speech.List {
 	return speech.List{Service: config.Name, Name: "voices", Source: []string{base(job), key(job)},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -123,8 +122,7 @@ func voices(job *speech.Job) speech.List {
 		}}
 }
 
-// lookup is a one-voice list read by voice id, for a voice missing from the account's list, such as a library voice. A voice that
-// ElevenLabs does not describe is kept as a row with only its id, so ElevenLabs is not asked again until the list expires.
+// lookup fetches metadata for a single voice ID (e.g. a library voice), caching an ID-only row on 400/404.
 func lookup(job *speech.Job, id string) speech.List {
 	return speech.List{Service: config.Name, Name: "voice", Source: []string{base(job), key(job), id},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -147,7 +145,7 @@ func lookup(job *speech.Job, id string) speech.List {
 		}}
 }
 
-// voiceRow returns a voice's row from ElevenLabs' description: its traits, its verified languages and its recommended models.
+// voiceRow converts an ElevenLabs voice JSON object into a speech.Row.
 func voiceRow(voice map[string]any) speech.Row {
 	labels, _ := voice["labels"].(map[string]any)
 	row := speech.Row{About: strs.Line(listing.Text(voice["description"])), Preview: listing.Text(voice["preview_url"]),
@@ -176,18 +174,17 @@ func anyList(value any) []any {
 	return list
 }
 
-// transcription is the list of transcription models that ElevenLabs accepts. ElevenLabs does not publish this list, so it contains the
-// models its refusals listed.
+// transcription returns the cached list of transcription models learned from API error responses.
 func transcription(job *speech.Job) speech.List {
 	return speech.List{Service: config.Name, Name: speech.KindTranscription, Source: []string{sttBase(job), key(job)}}
 }
 
-// realtimeModels is the list of live transcription models that ElevenLabs accepts, taken from its refusals.
+// realtimeModels returns the cached list of live transcription models learned from API error responses.
 func realtimeModels(job *speech.Job) speech.List {
 	return speech.List{Service: config.Name, Name: speech.KindRealtime, Source: []string{sttBase(job), key(job)}}
 }
 
-// voice returns a request's voice: the call's pick, otherwise the Voice setting, otherwise the account's first voice.
+// voice resolves the voice ID from picked, the Voice setting, or the first account voice.
 func voice(ctx context.Context, job *speech.Job, picked string) (string, error) {
 	if picked = strings.TrimSpace(picked); picked != "" {
 		return picked, nil
@@ -195,8 +192,7 @@ func voice(ctx context.Context, job *speech.Job, picked string) (string, error) 
 	return job.Choose(ctx, config.VoiceID, voices(job), nil, "ElevenLabs voice")
 }
 
-// model returns the speech model: the Model setting, otherwise the voice's first recommended model that ElevenLabs lists as a speech
-// model, otherwise the first speech model that ElevenLabs lists.
+// model resolves the TTS model from the Model setting, the voice's recommended models, or the first TTS model.
 func model(ctx context.Context, job *speech.Job, voiceID string) (string, error) {
 	if set := job.Text(config.ModelID, ""); set != "" {
 		return set, nil
@@ -213,7 +209,7 @@ func model(ctx context.Context, job *speech.Job, voiceID string) (string, error)
 	return job.Choose(ctx, config.ModelID, models(job), speaks, "ElevenLabs speech model")
 }
 
-// preferred returns the recommended models that ElevenLabs states for the voice. It is empty when ElevenLabs does not state any.
+// preferred returns the recommended base model IDs for voiceID, or nil if none are listed.
 func preferred(ctx context.Context, job *speech.Job, voiceID string) []string {
 	if rows, err := job.Rows(ctx, voices(job), false); err == nil {
 		if row, ok := speech.Find(rows, voiceID); ok {
@@ -227,8 +223,7 @@ func preferred(ctx context.Context, job *speech.Job, voiceID string) []string {
 	return rows[0].Fields["model_id"]
 }
 
-// limit returns the per-request character cap for the configured voice and model, from ElevenLabs' model list or from a refusal. It is 0
-// when neither states a cap.
+// limit returns the per-request character limit for the active voice and model, or 0 if unknown.
 func limit(job *speech.Job) int {
 	ctx := job.Context()
 	voiceID, err := voice(ctx, job, "")
@@ -242,7 +237,7 @@ func limit(job *speech.Job) int {
 	return job.Facts(ctx, models(job), chosen).Chars
 }
 
-// learnLimit records the text cap stated in the refusal for a speech request with the model, so the next text is split to fit it.
+// learnLimit extracts and caches a character limit from a 4xx API error response.
 func learnLimit(job *speech.Job, model string, err error) {
 	refusal, ok := speech.Refusal(err)
 	if !ok || refusal.Status < 400 || refusal.Status >= 500 || model == "" {
@@ -253,8 +248,7 @@ func learnLimit(job *speech.Job, model string, err error) {
 	}
 }
 
-// taught returns the setting's model, otherwise the first model in the list taught by ElevenLabs' refusals. It is empty when there is
-// neither.
+// taught returns the configured setting value or the first learned model ID from list.
 func taught(job *speech.Job, setting string, list speech.List) string {
 	if value := job.Text(setting, ""); value != "" {
 		return value
@@ -266,8 +260,7 @@ func taught(job *speech.Job, setting string, list speech.List) string {
 	return ""
 }
 
-// refusedModel reads the refusal for a request sent with the model. It reports whether the refusal is about the model. When the refusal
-// lists the models that ElevenLabs accepts, they are kept as the list, and next is the first listed model other than the model sent.
+// refusedModel checks if an error response rejected the model, records accepted models, and returns an alternative model ID.
 func refusedModel(job *speech.Job, refusal listing.Refusal, list speech.List, kind, sent string) (next string, about bool) {
 	if !refusal.Names("model_id") && !refusal.Names("model") {
 		return "", false

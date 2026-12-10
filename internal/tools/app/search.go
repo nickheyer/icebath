@@ -15,17 +15,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// searchTitle is the title for the tool search row, and foundTitle is the title for the list of tools that the search finds
+// Titles for the tool search settings row and search results subpage.
 const (
 	searchTitle = "Tool search"
 	foundTitle  = "Found by search"
 )
 
-// searchCells returns the cells for the tool search row: its title and the tool search state for a new session in the profile
+// searchCells formats the table columns for the tool search summary row.
 func (c *catalog) searchCells() []string {
 	s := c.searching
-	// When the setting is Automatic and tool search is off, the tools fit under the size that turns tool search on
-	state := "Off: the tools fit"
+	// In Automatic mode, tool search stays off when the catalog fits below the threshold.
+	state := "Off: catalog fits"
 	switch {
 	case s.GetFound() == 0 && s.GetWhen() != toolsconfig.SearchOff:
 		state = "Not needed"
@@ -53,14 +53,14 @@ func (c *catalog) reached(tool *toolsv1.Tool) string {
 	return "Loaded on demand via tool search."
 }
 
-// searchSettings opens the tool search settings
+// searchSettings opens the Tool search settings section.
 func (c *catalog) searchSettings() tea.Cmd {
 	return c.kit.Open(configapp.Settings, profile.Join(c.profile, toolsconfig.Search))
 }
 
-// search runs tool search for words and shows the found tools over the page, with the same answers that the agent gets from tool_search
+// search queries the Search RPC and opens a subpage with matching tools.
 func (c *catalog) search(words string) tea.Cmd {
-	note := c.hub.Busy("Searching the tools...")
+	note := c.hub.Busy("Searching tools...")
 	return tui.Call(c.hub, func() (*toolsv1.SearchResponse, error) {
 		return c.service.Search(c.kit.Env.Ctx, &toolsv1.SearchRequest{Profile: c.profile, Queries: []string{words}})
 	}, func(r *toolsv1.SearchResponse) tea.Cmd {
@@ -73,8 +73,7 @@ func (c *catalog) search(words string) tea.Cmd {
 	})
 }
 
-// results returns the list of the tools a search found, the best first, each with its group and its description under it, and how many
-// tools the search read in the frame's trailer.
+// results builds the subpage listing matched tools and total searched count.
 func (c *catalog) results(words string, found []*toolsv1.Found, total int) *cards.List {
 	t := c.kit.Env.Theme
 	cells := make([][]string, len(found))

@@ -4,7 +4,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// Resizes the main screen to w by h, rewrapping its rows and the scrollback when the width changed
+// reflow resizes the main screen to w by h, rewrapping rows and scrollback when width changes.
 func (e *Emulator) reflow(w, h int) {
 	if w == e.w {
 		e.resizeHeight(h)
@@ -51,8 +51,7 @@ func (e *Emulator) reflow(w, h int) {
 	s.fit(w, h)
 }
 
-// Cells of the logical row starting at physical row i with their protection, the cursor offset in it or -1,
-// and the index of the row after it
+// joinRows collects cells and guards for the logical line starting at row i, returning the cursor offset (or -1) and next row index.
 func joinRows(rows []Line, i, curRow, curX int) ([]uv.Cell, []bool, int, int) {
 	var cells []uv.Cell
 	var guard []bool
@@ -87,7 +86,7 @@ func joinRows(rows []Line, i, curRow, curX int) ([]uv.Cell, []bool, int, int) {
 	}
 }
 
-// Appends the cells wrapped into rows of w to out, reporting the row and column the cursor offset landed on
+// wrapCells wraps cells into rows of width w, appending to out and returning the new cursor row and column.
 func wrapCells(out []Line, cells []uv.Cell, guard []bool, w int, marks uint8, exit, curOff int) ([]Line, int, int) {
 	row := newLine(w)
 	row.Marks, row.Exit = marks, exit
@@ -131,7 +130,7 @@ func wrapCells(out []Line, cells []uv.Cell, guard []bool, w int, marks uint8, ex
 	return out, curAt, curX
 }
 
-// Resizes the main screen to h rows at the same width, rows moving between the screen and the scrollback
+// resizeHeight adjusts the main screen height at the same width, moving rows between the screen and scrollback.
 func (e *Emulator) resizeHeight(h int) {
 	s := e.main
 	oh := len(s.lines)

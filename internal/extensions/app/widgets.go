@@ -32,66 +32,60 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The shelf screen ID, and the ID prefix for widget command screens, which a new widget reading drops before it adds the commands again
+// Screen IDs for the widget shelf and dynamically registered widget slash commands.
 const (
 	shelfScreen  = Screen + ".shelf"
 	widgetScreen = Screen + ".widget:"
 )
 
 const (
-	// Minimum widget refresh interval
+	// Minimum widget auto-refresh interval.
 	shortest = 100 * time.Millisecond
-	// Ambient widget box width in columns when the widget does not set a width, the minimum width for drawing a box, and the box height
-	// limit in a dock
+	// Default ambient widget box width, minimum drawable box width, and dock height limit.
 	ambientWidth = 44
 	narrowest    = 12
 	dockRows     = 12
 )
 
-// widgets keeps the widgets and styles from the extensions in the active profile, read through one connection. Each widget gets a slash
-// command with the widget ID as its name. Modal widgets show over the windows, and ambient widgets sit in their zones around the transcript
-// in the visible window.
+// widgets manages extension widgets and styles for the active profile, exposing widget slash commands and rendering ambient panels.
 type widgets struct {
 	kit     *tui.Kit
 	service extensionsv1connect.ExtensionServiceClient
 	modal   map[string]*widgetCard
 	ambient []*widgetCard
-	// Widgets with an open call in progress, by key, so another press on the widget command cannot open the widget a second time
+	// Keys with an in-flight OpenWidget call to prevent duplicate opens.
 	opening map[string]bool
-	// Count that moves each time what the ambient widgets show changed
+	// Incremented whenever ambient widget output changes.
 	version uint64
-	// busy marks an active reading, and again requests one more reading after it, so answers never land out of order. reports get the
-	// result from the last reading.
+	// Active reload coalescing state and completion callbacks.
 	busy    bool
 	again   bool
 	reports []func(reading) tea.Cmd
-	// Saved style name, applied once the extension styles are known when an extension provides that style
+	// Configured style name applied once extension styles finish loading.
 	style string
-	// active is the window profile from the last update, empty before the first update
+	// Active window profile name from the last settings update.
 	active string
-	// The shelf follows whether each installed extension loads, by these keys, and their values as last heard
+	// Dynamic settings tracking for enabled extension toggles.
 	tracking bool
 	tracked  []string
 	heard    map[string]string
-	// Screens are being added, so what a followed setting says now is only what it starts at
+	// True during screen re-registration to suppress redundant initial-value reloads.
 	adding     bool
 	spanStyles spanStyles
-	// unwatch ends the extension watch for the window profile, and shelved is the extension state that decides the widgets and styles, from
-	// the last update
+	// Active watch canceler and cached widget/style state key.
 	unwatch context.CancelFunc
 	shelved string
-	// placed and listed record the widgets with commands from the last reading, and styles and styled record the styles from the last
-	// reading. A reading that finds both unchanged does not add the commands or apply the styles again.
+	// Cached widget commands and style signature from the last reload to avoid unnecessary UI rebuilds.
 	placed []*extensionsv1.Widget
 	listed bool
 	styles string
 	styled bool
-	// boxes has each ambient widget box's last spot in its place's rows. held is the box that has a drag, and it is nil between drags.
+	// Ambient widget bounding boxes per zone and active scrollbar drag target.
 	boxes map[string][]boxSpot
 	held  *boxSpot
 }
 
-// boxSpot is an ambient widget box's spot in its place's rows: its first cell and its size.
+// boxSpot records an ambient widget box's position and size within its dock or corner zone.
 type boxSpot struct {
 	card       *widgetCard
 	x, y, w, h int
@@ -101,15 +95,14 @@ func newWidgets(service extensionsv1connect.ExtensionServiceClient) *widgets {
 	return &widgets{service: service, modal: map[string]*widgetCard{}, opening: map[string]bool{}, heard: map[string]string{}}
 }
 
-// adopt takes the app kit when the shelf has no kit
+// adopt stores kit on first initialization.
 func (w *widgets) adopt(kit *tui.Kit) {
 	if w.kit == nil {
 		w.kit = kit
 	}
 }
 
-// screen returns the shelf screen. The app opens it at startup to read the widgets, the styles and the installed extensions. The screen
-// follows the saved style and, once the installed extensions are known, the window profile and whether each installed extension loads.
+// screen returns the startup shelf screen that tracks styles, active profile changes, and extension enablement.
 func (w *widgets) screen() tui.Screen {
 	follows := map[string]func(*tui.Kit, string) tea.Cmd{appconfig.Style: w.wears}
 	if w.tracking {
@@ -130,7 +123,7 @@ func (w *widgets) screen() tui.Screen {
 	}
 }
 
-// scalar decodes a setting value from YAML text, and returns the value unchanged when it is not YAML text
+// scalar decodes a YAML-formatted setting string, returning value as-is if decoding fails.
 func scalar(value string) string {
 	var out string
 	if yaml.Unmarshal([]byte(value), &out) != nil {
@@ -139,14 +132,13 @@ func scalar(value string) string {
 	return out
 }
 
-// Records the saved style, so an extension style applies once its colors are known
+// Record the configured style name so extension styles apply once loaded.
 func (w *widgets) wears(_ *tui.Kit, value string) tea.Cmd {
 	w.style = scalar(value)
 	return nil
 }
 
-// switched handles a switch to another window profile. It reads the widgets and styles for that profile and follows the extensions
-// installed in that profile.
+// switched reloads widgets, styles, and extension tracking when the active window profile changes.
 func (w *widgets) switched(_ *tui.Kit, value string) tea.Cmd {
 	name := scalar(value)
 	was := w.active
@@ -158,9 +150,7 @@ func (w *widgets) switched(_ *tui.Kit, value string) tea.Cmd {
 	return tea.Batch(w.reload(nil), w.installed())
 }
 
-// follow watches the extensions in the window profile while the app runs. It tracks the installed extensions, and reads the widgets and
-// styles again when the widgets or styles that the extensions add change, or when an extension starts or stops running. When the server
-// ends a watch, follow starts a new watch a moment later, and a switch to another profile cancels the watch for the old profile.
+// follow watches extensions in the active profile and reloads widgets and styles when runtime or registration state changes.
 func (w *widgets) follow() {
 	if w.kit == nil {
 		return
@@ -181,7 +171,7 @@ func (w *widgets) follow() {
 	}()
 }
 
-// watchOnce follows one extension watch until the watch ends or its context is canceled
+// watchOnce consumes one extension watch stream until closed or canceled.
 func (w *widgets) watchOnce(ctx context.Context) {
 	stream, err := w.service.Watch(ctx, &extensionsv1.WatchRequest{})
 	if err != nil {
@@ -208,8 +198,7 @@ func (w *widgets) watchOnce(ctx context.Context) {
 	}
 }
 
-// shelved returns the extension state that decides the widgets and styles: each extension that is on and can load, whether it runs, and
-// the widgets and styles it adds
+// shelved builds a comparison fingerprint of enabled extensions' running states and widget/style names.
 func shelved(installed []*extensionsv1.Extension) string {
 	var parts []string
 	for _, e := range installed {
@@ -227,7 +216,7 @@ func shelved(installed []*extensionsv1.Extension) string {
 	return strings.Join(parts, " ")
 }
 
-// loads follows whether the extension for key loads. A value that differs from the last heard value reads the widgets and styles again
+// loads triggers a widget/style reload when an extension's enabled setting changes.
 func (w *widgets) loads(key string) func(*tui.Kit, string) tea.Cmd {
 	return func(_ *tui.Kit, value string) tea.Cmd {
 		was, heard := w.heard[key]
@@ -239,15 +228,14 @@ func (w *widgets) loads(key string) func(*tui.Kit, string) tea.Cmd {
 	}
 }
 
-// turned handles an extension in the active profile that the user enabled or disabled here. Every screen that follows the enabled setting
-// for the extension learns the new value, and the widgets and styles are read again.
+// turned notifies listening screens and reloads widgets and styles after toggling an extension in the active profile.
 func (w *widgets) turned(kit *tui.Kit, name string, on bool) tea.Cmd {
 	key, value := enabledKey(name), strconv.FormatBool(on)
 	w.heard[key] = value
 	return tea.Batch(kit.Changed(key, value), w.reload(nil))
 }
 
-// Reads which extensions the profile in use has installed, so the shelf follows whether each loads
+// installed fetches installed extensions so the shelf can subscribe to their enabled settings.
 func (w *widgets) installed() tea.Cmd {
 	if w.kit == nil {
 		return nil
@@ -257,7 +245,7 @@ func (w *widgets) installed() tea.Cmd {
 		response, err := w.service.List(ctx, &extensionsv1.ListRequest{})
 		return func() tea.Cmd {
 			if err != nil {
-				log.Warn().Err(err).Msg("The installed extensions could not be read")
+				log.Warn().Err(err).Msg("Failed to read installed extensions")
 				return nil
 			}
 			return w.track(response.GetExtensions())
@@ -265,7 +253,7 @@ func (w *widgets) installed() tea.Cmd {
 	})
 }
 
-// track follows whether each installed extension loads, and the window profile, by adding the shelf screen again
+// track updates the shelf screen's setting subscriptions for the installed extension list.
 func (w *widgets) track(installed []*extensionsv1.Extension) tea.Cmd {
 	if w.kit == nil {
 		return nil
@@ -288,29 +276,28 @@ func (w *widgets) track(installed []*extensionsv1.Extension) tea.Cmd {
 	cmd, err := w.kit.Add(w.screen())
 	w.adding = false
 	if err != nil {
-		log.Warn().Err(err).Msg("The extensions could not follow their settings")
+		log.Warn().Err(err).Msg("Failed to update extension setting subscriptions")
 	}
 	return cmd
 }
 
-// reading is the result from one widget and style reading
+// reading holds the result of loading extension widgets and styles.
 type reading struct {
-	// Widgets from enabled extensions, and whether the widget list could be read
+	// Listed extension widgets and whether the RPC succeeded.
 	widgets []*extensionsv1.Widget
 	listed  bool
-	// Parsed styles, whether the style list could be read, and every style that the extensions returned, joined in order into one text
-	// for comparison
+	// Parsed themes, whether the RPC succeeded, and serialized signature for change detection.
 	looks  []theme.Theme
 	styled bool
 	styles string
-	// Sentences of what could not be read
+	// Errors encountered while loading widgets or styles.
 	problems []string
 }
 
-// problem joins the reading problems into one text, empty when nothing went wrong
+// problem joins all reading error messages into a single string.
 func (r reading) problem() string { return strings.Join(r.problems, " ") }
 
-// said returns the toast after the extensions were read again on request, with the widgets and styles they add.
+// said formats a summary toast after reloading extensions, including loaded widget and style counts.
 func (r reading) said() string {
 	var parts []string
 	if n := len(r.widgets); n > 0 {
@@ -320,14 +307,12 @@ func (r reading) said() string {
 		parts = append(parts, strs.Count(n, "style"))
 	}
 	if len(parts) == 0 {
-		return "Read your extensions again."
+		return "Reloaded extensions."
 	}
-	return "Read your extensions again, with " + strs.And(parts) + "."
+	return "Reloaded extensions (" + strs.And(parts) + ")."
 }
 
-// reload reads the extension widgets and styles again. It adds a slash command for each widget, and drops the commands and shown cards for
-// removed widgets. A reading requested while another reading runs starts after that reading ends, and report, when given, receives the
-// result from the last reading.
+// reload fetches widgets and styles asynchronously, coalescing concurrent reload requests.
 func (w *widgets) reload(report func(reading) tea.Cmd) tea.Cmd {
 	if w.kit == nil {
 		return nil
@@ -354,7 +339,7 @@ func (w *widgets) reload(report func(reading) tea.Cmd) tea.Cmd {
 			w.reports = nil
 			if len(reports) == 0 {
 				for _, problem := range found.problems {
-					log.Warn().Str("problem", problem).Msg("Extension widgets and styles loaded with a problem")
+					log.Warn().Str("problem", problem).Msg("Failed to load extension widgets or styles")
 				}
 			}
 			cmds := []tea.Cmd{took}
@@ -366,17 +351,17 @@ func (w *widgets) reload(report func(reading) tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the widgets and the styles, each style's file read into a theme, off the UI thread
+// read fetches and parses extension widgets and styles off the UI thread.
 func (w *widgets) read(ctx context.Context) reading {
 	var found reading
 	if response, err := w.service.Widgets(ctx, &extensionsv1.WidgetsRequest{}); err != nil {
-		found.problems = append(found.problems, "Couldn't read your extensions' widgets. "+strs.Full(lang.Reason(err)))
+		found.problems = append(found.problems, "Failed to load extension widgets: "+strs.Full(lang.Reason(err)))
 	} else {
 		found.widgets, found.listed = response.GetWidgets(), true
 	}
 	response, err := w.service.Skins(ctx, &extensionsv1.SkinsRequest{})
 	if err != nil {
-		found.problems = append(found.problems, "Couldn't read your extensions' styles. "+strs.Full(lang.Reason(err)))
+		found.problems = append(found.problems, "Failed to load extension styles: "+strs.Full(lang.Reason(err)))
 		return found
 	}
 	found.styled = true
@@ -390,7 +375,7 @@ func (w *widgets) read(ctx context.Context) reading {
 	for _, style := range response.GetSkins() {
 		look, err := theme.Parse(style.GetName(), []byte(style.GetData()))
 		if err != nil {
-			found.problems = append(found.problems, strs.Full(err.Error())+" It comes with "+style.GetExtension()+".")
+			found.problems = append(found.problems, strs.Full(err.Error())+" (from extension "+style.GetExtension()+").")
 			continue
 		}
 		found.looks = append(found.looks, look)
@@ -398,8 +383,7 @@ func (w *widgets) read(ctx context.Context) reading {
 	return found
 }
 
-// take applies what a reading found: the widget commands, the shown widgets pointed at the current registrations, and the styles. Unchanged
-// styles are neither passed to the app nor applied again, because either step redraws every window.
+// take applies newly loaded widgets and styles, skipping unchanged styles to avoid redundant full-screen redraws.
 func (w *widgets) take(found reading) tea.Cmd {
 	var cmds []tea.Cmd
 	if found.listed {
@@ -415,8 +399,7 @@ func (w *widgets) take(found reading) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// place replaces the earlier widget slash commands with a command for each widget, and points the shown widgets at the current
-// registrations. When the registered widgets match the last reading, the commands added for them stay.
+// place updates registered widget slash commands and syncs open widget cards.
 func (w *widgets) place(registered []*extensionsv1.Widget) tea.Cmd {
 	if w.listed && slices.EqualFunc(registered, w.placed, func(a, b *extensionsv1.Widget) bool { return proto.Equal(a, b) }) {
 		return w.keep(registered)
@@ -431,12 +414,12 @@ func (w *widgets) place(registered []*extensionsv1.Widget) tea.Cmd {
 	}
 	added, err := w.kit.Add(commands...)
 	if err != nil {
-		log.Warn().Err(err).Msg("An extension widget was skipped")
+		log.Warn().Err(err).Msg("Skipped invalid extension widget")
 	}
 	return tea.Batch(added, w.keep(registered))
 }
 
-// command returns the slash command for a widget, which opens or closes the widget
+// command builds the tui.Screen slash command definition for widget.
 func (w *widgets) command(widget *extensionsv1.Widget) tui.Screen {
 	spec := widget.GetSpec()
 	id := spec.GetId()
@@ -450,8 +433,7 @@ func (w *widgets) command(widget *extensionsv1.Widget) tui.Screen {
 	}
 }
 
-// printable puts text that an extension gave a widget, such as its help, on one line and removes every terminal escape sequence and
-// control character
+// printable strips ANSI escapes and replaces control characters so extension text renders safely on one line.
 func printable(text string) string {
 	return strs.Line(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -461,7 +443,7 @@ func printable(text string) string {
 	}, ansi.Strip(text)))
 }
 
-// usageOf returns the widget usage text without a leading usage: label and without the widget command
+// usageOf normalizes widget usage help by stripping any leading "usage:" label and command prefix.
 func usageOf(spec *protocolv1.Widget) string {
 	usage := printable(spec.GetUsage())
 	if len(usage) >= len("usage:") && strings.EqualFold(usage[:len("usage:")], "usage:") {
@@ -470,15 +452,13 @@ func usageOf(spec *protocolv1.Widget) string {
 	return strings.TrimSpace(strings.TrimPrefix(usage, "/"+spec.GetId()))
 }
 
-// cardKey returns the widget key, made from the extension name and the key that the widget registered
+// cardKey returns the unique widget map key from extension name and registration key.
 func cardKey(extension, registered string) string { return extension + ":" + registered }
 
-// modal reports whether a widget sets the modal mode and shows over the windows. Any other widget sits beside the window.
+// modal reports whether spec configures a modal overlay widget rather than an ambient panel.
 func modal(spec *protocolv1.Widget) bool { return spec.GetMode() == protocolv1.Mode_MODE_MODAL }
 
-// keep points the shown widgets at the current registrations from their extensions. It closes each widget that no extension registers any
-// more or that changed mode, redraws each widget with a changed spec, and restarts the refresh for each widget with a changed spec or no
-// running refresh.
+// keep reconciles open widget cards with current registrations, closing removed or mode-changed widgets and updating specs.
 func (w *widgets) keep(registered []*extensionsv1.Widget) tea.Cmd {
 	find := func(c *widgetCard) *protocolv1.Widget {
 		for _, widget := range registered {
@@ -508,8 +488,8 @@ func (w *widgets) keep(registered []*extensionsv1.Widget) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Opens a widget by its command: a modal one shown is closed instead, an ambient one shown is closed by its bare command and opened again
-// by one with an argument
+// toggle opens or closes a widget when invoked by slash command.
+// Already-open modal widgets close; open ambient widgets close if argument is empty or reopen with the new argument.
 func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 	spec := widget.GetSpec()
 	key := cardKey(widget.GetExtension(), widget.GetKey())
@@ -527,8 +507,7 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 		return closing
 	}
 	w.opening[key] = true
-	// The card shows at once with a spinner, because its open call may start the extension first. An ambient card spinner turns with each
-	// frame from the window around the card, and those frames keep coming while the card loads
+	// Show the loading card immediately because OpenWidget may block while starting the extension.
 	card := &widgetCard{shelf: w, extension: widget.GetExtension(), spec: spec, key: key, registered: widget.GetKey(), overlay: modal(spec),
 		opened: time.Now()}
 	kit := w.kit
@@ -552,7 +531,7 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 			state := response.GetState()
 			switch {
 			case err != nil:
-				return tea.Batch(card.close(), kit.WM.Toast(card.Title()+" didn't open. "+strs.Full(lang.Reason(err)), wm.Error, 0))
+				return tea.Batch(card.close(), kit.WM.Toast("Failed to open "+card.Title()+": "+strs.Full(lang.Reason(err)), wm.Error, 0))
 			case !state.GetOpen():
 				return tea.Batch(card.close(), kit.WM.Toast("Usage: "+strings.TrimSpace(card.Title()+" "+usageOf(spec)), wm.Info, 0))
 			}
@@ -564,7 +543,7 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 	}))
 }
 
-// places maps each widget zone to its place. An ambient widget without a zone sits at the top right.
+// places maps widget zones to layout positions, defaulting to TopRight.
 var places = map[protocolv1.Zone]string{
 	protocolv1.Zone_ZONE_TOP_LEFT:     toolsapp.TopLeft,
 	protocolv1.Zone_ZONE_TOP_RIGHT:    toolsapp.TopRight,
@@ -574,9 +553,7 @@ var places = map[protocolv1.Zone]string{
 	protocolv1.Zone_ZONE_DOCK_BOTTOM:  toolsapp.DockBottom,
 }
 
-// Rows returns the ambient widgets' rows for a place around the visible window's transcript: a stack of boxes in a corner, or boxes side
-// by side at a dock's right end, the frame inset apart. Each box keeps its drawing until its content, its size, its first visible line or
-// the theme changes. Rows notes each box's spot for the pointer.
+// Rows renders ambient widget panels for place (stacked in corners, side-by-side at dock right edge) and records hit boxes for mouse events.
 func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 	dock := place == toolsapp.DockTop || place == toolsapp.DockBottom
 	height := dockRows
@@ -597,7 +574,7 @@ func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 	}
 	spots := w.boxes[place][:0]
 	if dock {
-		// The boxes sit side by side at the right end, the inset apart, so the first starts where their total width leaves off
+		// Right-align dock panels separated by inset gaps.
 		gap, total := w.kit.Env.InsetX(), 0
 		for i, box := range boxes {
 			if i > 0 {
@@ -614,7 +591,7 @@ func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 		w.boxes[place] = spots
 		return render.Beside(boxes, width, gap)
 	}
-	// Boxes stacked in a corner are a block apart from each other
+	// Stack corner panels vertically with space.Gap rows between them.
 	var stack []string
 	for i, box := range boxes {
 		if i > 0 {
@@ -627,7 +604,7 @@ func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 	return stack
 }
 
-// spotAt returns the box laid on the cell x, y in the place's rows. It returns nil when no box is there.
+// spotAt returns the ambient widget box at (x, y) within place, or nil if none.
 func (w *widgets) spotAt(place string, x, y int) *boxSpot {
 	for i := range w.boxes[place] {
 		b := &w.boxes[place][i]
@@ -638,8 +615,7 @@ func (w *widgets) spotAt(place string, x, y int) *boxSpot {
 	return nil
 }
 
-// Pointer delivers a mouse message at a cell in the place's rows to the box laid there. A move or a release goes to the box that has a drag,
-// wherever the pointer is. It reports whether the boxes changed.
+// Pointer dispatches a mouse event in place to the target or dragged widget box and reports whether the layout changed.
 func (w *widgets) Pointer(place string, x, y int, msg tea.MouseMsg) bool {
 	b := w.spotAt(place, x, y)
 	switch msg.(type) {
@@ -660,14 +636,13 @@ func (w *widgets) Pointer(place string, x, y int, msg tea.MouseMsg) bool {
 	return b.card.boxPointer(x-b.x, y-b.y, msg)
 }
 
-// Grabs reports whether a press at a cell in the place's rows grabs the thumb on the scrollbar in the box laid there.
+// Grabs reports whether a pointer press at (x, y) in place grabs a widget scrollbar thumb.
 func (w *widgets) Grabs(place string, x, y int) bool {
 	b := w.spotAt(place, x, y)
 	return b != nil && b.card.boxScroll.Grabs(x-b.x, y-b.y)
 }
 
-// Hover puts the pointer on a cell in the place's rows. The scrollbar part under the pointer lights, every other box's scrollbar goes dark,
-// and Hover reports whether the boxes changed.
+// Hover updates scrollbar hover state across widget boxes in place and reports whether any box changed.
 func (w *widgets) Hover(place string, x, y int) bool {
 	changed := false
 	for _, b := range w.boxes[place] {
@@ -682,15 +657,14 @@ func (w *widgets) Hover(place string, x, y int) bool {
 }
 
 func (w *widgets) Version() uint64 {
-	// Pictures the kit laid out for the widgets that came ready change what they show too
+	// Include laid-out graphics count so newly ready images trigger ambient widget redraws.
 	if w.kit == nil {
 		return w.version
 	}
 	return w.version + w.kit.Env.Graphics.Laid()
 }
 
-// Animate turns the spinner on each ambient widget that still waits for its first lines and redraws that widget box. It reports whether
-// any spinner turned. The window around the widgets calls Animate with its frames.
+// Animate advances spinners on loading ambient widgets and reports whether any frame changed.
 func (w *widgets) Animate(float64) bool {
 	turned := false
 	for _, c := range w.ambient {
@@ -702,13 +676,13 @@ func (w *widgets) Animate(float64) bool {
 	return turned
 }
 
-// Awake reports whether an ambient widget waits for its first lines, so the frames keep coming while its spinner turns
+// Awake reports whether any ambient widget is still loading and needs spinner animation frames.
 func (w *widgets) Awake() bool { return slices.ContainsFunc(w.ambient, (*widgetCard).loading) }
 
-// changed moves the version after the ambient widget content changes
+// changed increments the ambient widget version counter.
 func (w *widgets) changed() { w.version++ }
 
-// redraw draws every shown widget again, because the widget styles changed
+// redraw marks all open widgets for redraw after a theme or style change.
 func (w *widgets) redraw() {
 	for _, c := range w.ambient {
 		c.redraw()

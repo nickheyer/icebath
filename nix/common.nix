@@ -1,20 +1,15 @@
-# What the NixOS and Home Manager modules of icebath share: their options, and how what they declare reaches the program. Declared settings
-# are the administrator's settings of icebath: a folder holding config.yaml (pinned over every profile's settings), .env (variables over
-# every other) and managed.json (who declares them, so a refusal names the option and the command that applies a change), which
-# ICEBATH_MANAGED_DIR names. Every setting the module does not declare stays the person's, changed in the app
+# Shared NixOS and Home Manager module options and managed state helpers.
 { lib }:
 let
   inherit (lib) literalExpression mkOption types;
 
-  # Settings as an attribute set, the definitions of every module merged deeply
   deepConfigType = types.mkOptionType {
     name = "icebath-settings";
-    description = "icebath settings, an attribute set merged deeply";
+    description = "deep-merged icebath settings attribute set";
     check = builtins.isAttrs;
     merge = _loc: defs: lib.foldl' lib.recursiveUpdate { } (map (d: d.value) defs);
   };
 
-  # Files by their path below a folder, each given as text or as a file
   documentsType = types.attrsOf (types.either types.str types.path);
 
   sharedOptions =
@@ -31,7 +26,7 @@ let
         type = types.package;
         default = defaultPackage;
         defaultText = defaultPackageText;
-        description = "The icebath program the server runs: icebath of this flake.";
+        description = "icebath package run by the server.";
       };
 
       workingDirectory = mkOption {
@@ -39,7 +34,7 @@ let
         default = defaultWorkingDirectory;
         defaultText = defaultWorkingDirectoryText;
         description = ''
-          The folder the server starts in, which the module declares as terminal.cwd, the folder the agent's commands start in.
+          Working directory where the server and agent commands start (sets terminal.cwd).
         '';
       };
 
@@ -47,8 +42,7 @@ let
         type = types.str;
         default = "127.0.0.1:7433";
         description = ''
-          The address and port the server and its HTTP API listen on, declared as server.address. Only this computer reaches an address
-          that starts with 127.
+          Listen address and port for the server and HTTP API (sets server.address). Loopback addresses (127.*) accept local connections only.
         '';
       };
 
@@ -56,9 +50,8 @@ let
         type = deepConfigType;
         default = { };
         description = ''
-          Settings of icebath the module declares, as an attribute set by their keys, every module's definitions merged deeply. They stand
-          over the settings of every profile, so the app shows them locked and says where they are declared; every setting not declared
-          here is the person's to change in the app, kept in their own config.yaml as before.
+          Declarative icebath settings merged across modules. These override per-profile settings and appear locked in the app;
+          unset options remain user-editable in config.yaml.
         '';
         example = literalExpression ''
           {
@@ -72,8 +65,7 @@ let
         type = types.nullOr types.path;
         default = null;
         description = ''
-          A whole config.yaml to declare in place of settings, mcpServers, workingDirectory and address. Every key it holds stands over
-          every profile's settings.
+          Complete config.yaml file overriding settings, mcpServers, workingDirectory, and address. All keys override per-profile settings.
         '';
       };
 
@@ -81,8 +73,8 @@ let
         type = types.attrsOf types.str;
         default = { };
         description = ''
-          Variables that are no secret, which icebath reads over every other variable of every profile. Every user may read the Nix store,
-          so keys go in environmentFiles.
+          Non-secret environment variables that override profile environment settings. Values are world-readable in the Nix store;
+          use environmentFiles for secrets.
         '';
       };
 
@@ -90,8 +82,8 @@ let
         type = types.listOf types.str;
         default = [ ];
         description = ''
-          Files of NAME=value lines, such as API keys a secret manager writes, joined at each activation into the .env of the declared
-          settings, which only the service's user and group read. A file read later wins over one read before.
+          Paths to NAME=value files (for example, secret-manager outputs) concatenated on activation into the managed .env file,
+          readable only by the service user and group. Later files override earlier ones.
         '';
         example = literalExpression ''[ config.sops.secrets."icebath/env".path ]'';
       };
@@ -100,8 +92,8 @@ let
         type = types.attrsOf deepConfigType;
         default = { };
         description = ''
-          MCP servers declared by name, merged into settings as tools.mcp.servers. Each takes the fields of a server of the MCP page:
-          command and args (a list, or the words as a shell writes them), env, url, headers, auth, enabled, timeout and the rest.
+          MCP servers keyed by name and merged into tools.mcp.servers. Each entry accepts command, args (list or shell-quoted string),
+          env, url, headers, auth, enabled, timeout, and other standard MCP server fields.
         '';
         example = literalExpression ''
           {
@@ -119,8 +111,7 @@ let
         type = documentsType;
         default = { };
         description = ''
-          Files put into workingDirectory at each activation, by their path below it, such as AGENTS.md and notes the agent reads where
-          it works.
+          Files written into workingDirectory on activation, keyed by relative path (for example, AGENTS.md).
         '';
         example = literalExpression ''{ "AGENTS.md" = ./AGENTS.md; }'';
       };
@@ -129,47 +120,47 @@ let
         type = documentsType;
         default = { };
         description = ''
-          Files put into the icebath folder at each activation, by their path below it, such as profiles/default/SOUL.md, the identity the
-          agent of the default profile starts from.
+          Files written into the icebath data directory on activation, keyed by relative path (for example, profiles/default/SOUL.md).
         '';
-        example = literalExpression ''{ "profiles/default/SOUL.md" = "You are the on-call assistant of the infrastructure team."; }'';
+        example = literalExpression ''{ "profiles/default/SOUL.md" = "You are the infrastructure team's on-call assistant."; }'';
       };
 
       extensions = mkOption {
         type = types.attrsOf types.path;
         default = { };
         description = ''
-          Extension folders linked into the extensions folder of the profile named by extensionsProfile, by the name each is installed
-          under. A link the module made that is no longer declared goes at the next activation.
+          Extension directories symlinked into the target profile's extensions directory, keyed by extension name.
+          Stale symlinks created by this module are removed on activation.
         '';
       };
 
       extensionsProfile = mkOption {
         type = types.str;
         default = "default";
-        description = "The profile whose extensions folder the declared extensions are linked into.";
+        description = "Target profile name for extension symlinks.";
       };
 
       extraPackages = mkOption {
         type = types.listOf types.package;
         default = [ ];
-        description = "More programs on the PATH of the server, which the agent's commands can run.";
+        description = "Extra packages on server PATH for agent commands.";
       };
 
       restart = mkOption {
         type = types.str;
         default = "always";
-        description = "When systemd starts the server again after it ends, as its Restart= takes. launchd keeps it running when always.";
+        description = ''
+          Restart policy matching systemd Restart= values; on launchd, "always" enables KeepAlive.
+        '';
       };
 
       restartSec = mkOption {
         type = types.int;
         default = 5;
-        description = "Seconds before the server starts again.";
+        description = "Restart delay in seconds.";
       };
     };
 
-  # A server of mcpServers as tools.mcp.servers keeps it: arguments given as a list written as a shell writes them
   mcpServer =
     server:
     server
@@ -177,7 +168,6 @@ let
       args = lib.escapeShellArgs server.args;
     };
 
-  # Settings the module declares: the working folder and the address, then settings, then the MCP servers
   declaredSettings =
     cfg:
     lib.foldl' lib.recursiveUpdate { } [
@@ -191,11 +181,8 @@ let
       })
     ];
 
-  # Port of an address such as 127.0.0.1:7433
   portOf = address: builtins.fromJSON (lib.last (lib.splitString ":" address));
 
-  # The store's part of the declared settings: config.yaml (JSON, which YAML reads) and managed.json, which names who declares them, the
-  # options they are declared in and the command that applies a change
   mkManaged =
     {
       pkgs,
@@ -222,8 +209,7 @@ let
         cp "$declarerPath" $out/managed.json
       '';
 
-  # Writes the .env of the declared settings: the variables of environment, then each file of environmentFiles, the file made anew so a
-  # variable taken out of them goes too
+  # Build managed .env atomically so removed variables are dropped.
   mkEnvScript =
     { pkgs, environment }:
     let
@@ -245,13 +231,12 @@ let
           printf '\n' >> "$tmp"
           cat "$file" >> "$tmp"
         else
-          echo "icebath: environmentFiles names $file, which can't be read" >&2
+          echo "icebath: unreadable environmentFiles entry: $file" >&2
         fi
       done
       mv -f "$tmp" "$dest"
     '';
 
-  # Files of documents or homeFiles in the store, at their paths below its root
   mkDocumentTree =
     { pkgs, documents }:
     pkgs.runCommand "icebath-documents" { } (
@@ -273,9 +258,7 @@ let
       )
     );
 
-  # Shell that puts the declared settings in place at activation: the administrator's folder (the store's config.yaml and managed.json
-  # linked, the .env written), the documents, the files of the icebath folder and the extensions. run is the prefix of each command that
-  # changes something, owner the user:group the files of the icebath folder belong to, modes the modes of what it writes
+  # Activation script that links managed config, writes .env, installs documents, and updates extension symlinks.
   mkStateScript =
     {
       pkgs,

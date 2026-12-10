@@ -9,11 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// testAt is the time for every event in the log tests
+// testAt is the fixed timestamp used by log formatting tests.
 var testAt = time.Date(2026, 12, 8, 18, 30, 0, 0, time.UTC)
 
-// testLog returns a room log in which the helper replies, the settings make the helper the lead, a roster edit seats the reviewer in
-// place of the helper, the settings change back, and a last roster edit reorders the seats. It also returns the room after the log
+// testLog builds a sample room log covering replies, settings changes, and membership updates, returning the final room and events.
 func testLog() (room.Room, []room.Event) {
 	hermes := room.Member{ID: "default", Profile: "default", Handle: "hermes"}
 	helper := room.Member{ID: "helper", Profile: "helper", Handle: "helpy", Name: "Helper"}
@@ -38,42 +37,41 @@ func testLog() (room.Room, []room.Event) {
 	return room.Room{ID: "team", Name: "Release", Members: []room.Member{reviewer, hermes}}, events
 }
 
-// chronicle gives every member the name from the roster that the room seated when the event was written, and words each roster and
-// settings event as what changed
+// TestChronicle verifies that chronicle formats member names using historical rosters and describes roster and settings changes accurately.
 func TestChronicle(t *testing.T) {
 	found, events := testLog()
 	stamp := "#%d " + when(testAt) + "  "
 	lines := []string{
-		fmt.Sprintf(stamp, 1) + "The room was made as Release, seating hermes and Helper.",
+		fmt.Sprintf(stamp, 1) + "Created room Release with members hermes and Helper.",
 		fmt.Sprintf(stamp, 2) + "Nick: @helpy inspect the release",
 		fmt.Sprintf(stamp, 3) + "Helper: Inspected.",
 		fmt.Sprintf(stamp, 4) + "Helper answered.",
-		fmt.Sprintf(stamp, 5) + "The room settings changed: the lead, Helper, gives each message to the members who answer it and the " +
-			"purpose is \"Ship the release\". The notes say:\n    Line one\n    Line two",
-		fmt.Sprintf(stamp, 6) + "The members changed: reviewer joined and Helper left.",
-		fmt.Sprintf(stamp, 7) + "The room settings changed: every member answers each message and no purpose is set. The room has no " +
-			"notes.",
-		fmt.Sprintf(stamp, 8) + "The members were reordered: reviewer and hermes.",
+		fmt.Sprintf(stamp, 5) + "Updated room settings: lead Helper assigns each message to selected members and " +
+			"purpose is \"Ship the release\". Notes:\n    Line one\n    Line two",
+		fmt.Sprintf(stamp, 6) + "Updated members: reviewer joined and Helper left.",
+		fmt.Sprintf(stamp, 7) + "Updated room settings: all members reply to each message and no purpose is set. No notes are " +
+			"set.",
+		fmt.Sprintf(stamp, 8) + "Reordered members: reviewer and hermes.",
 	}
 	got := chronicle(found, room.Page{Events: events, Cursor: 8, Latest: 8})
 	if want := strings.Join(append([]string{"Release, events 1 to 8 of 8:"}, lines...), "\n"); got != want {
-		t.Errorf("the whole log:\nexpected %s\ngot      %s", want, got)
+		t.Errorf("full log:\nexpected %s\ngot      %s", want, got)
 	}
-	// A read that stops before the log end still shows the helper by name through the roster edit in the read
+	// A truncated read still resolves the helper's name from the membership event inside the page.
 	got = chronicle(found, room.Page{Events: events[2:6], Cursor: 6, Latest: 8, More: true})
-	want := strings.Join(append(append([]string{"Release, events 3 to 6 of 8:"}, lines[2:6]...), "The events after #6 did not fit in "+
-		"one read. A smaller count tells the newest, such as /rooms log team 5."), "\n")
+	want := strings.Join(append(append([]string{"Release, events 3 to 6 of 8:"}, lines[2:6]...), "Events after #6 did not fit in "+
+		"one response. Request fewer events to see the latest, such as /rooms log team 5."), "\n")
 	if got != want {
-		t.Errorf("a read that stops before the log end:\nexpected %s\ngot      %s", want, got)
+		t.Errorf("truncated log read:\nexpected %s\ngot      %s", want, got)
 	}
-	// Without a roster edit in the read, a member that left keeps its name through its reply
+	// Without a membership event in the page, a departed member still displays using its name from its reply event.
 	got = chronicle(found, room.Page{Events: events[2:3], Cursor: 3, Latest: 8, More: true})
 	if !strings.Contains(got, "\n"+lines[2]+"\n") {
-		t.Errorf("a read with only the helper reply: expected the line %q, got %s", lines[2], got)
+		t.Errorf("single helper reply read: expected line %q, got %s", lines[2], got)
 	}
 }
 
-// happened words every event kind and never falls back to the raw kind name. Only a discussion that settled shows nothing
+// TestHappenedWordsEveryKind verifies that happened formats every payload kind without falling back to the raw kind, hiding settled discussions.
 func TestHappenedWordsEveryKind(t *testing.T) {
 	at := room.Coordinates{Discussion: "user:1", Thread: "topic", Member: "helper", Task: "dtask:1", Turn: "d2.r0.p0.s2.m1"}
 	for _, payload := range []room.Payload{
@@ -104,43 +102,43 @@ func TestHappenedWordsEveryKind(t *testing.T) {
 	} {
 		said, shown := happened(room.Event{Payload: payload}, cast{})
 		if !shown || said == "" || strings.Contains(said, payload.Kind()) {
-			t.Errorf("the line for a %s event: expected words, got %q", payload.Kind(), said)
+			t.Errorf("event %s: expected formatted text, got %q", payload.Kind(), said)
 		}
 	}
 	if said, shown := happened(room.Event{Payload: room.Activity{Discussion: "user:1", Thread: "topic", Status: room.ActivitySettled,
 		Reason: "silent_round"}}, cast{}); shown {
-		t.Errorf("the line for a settled discussion: expected nothing, got %q", said)
+		t.Errorf("settled discussion: expected no output, got %q", said)
 	}
-	if said, _ := happened(room.Event{Payload: room.Settings{Routing: room.RoutingAuto}}, cast{}); said != "The room settings changed: "+
-		"the room picks the members who answer each message and no purpose is set. The room has no notes." {
-		t.Errorf("the line for automatic routing: got %q", said)
+	if said, _ := happened(room.Event{Payload: room.Settings{Routing: room.RoutingAuto}}, cast{}); said != "Updated room settings: "+
+		"the room selects members for each message and no purpose is set. No notes are set." {
+		t.Errorf("automatic routing settings: got %q", said)
 	}
 	if said, _ := happened(room.Event{Payload: room.Membership{Members: []room.Member{{ID: "helper", Handle: "helpy"}}}}, cast{}); said !=
-		"The members changed: helpy joined." {
-		t.Errorf("the line for a first roster: got %q", said)
+		"Updated members: helpy joined." {
+		t.Errorf("initial roster: got %q", said)
 	}
-	// The pick of who takes a message names each member from the roster of the event, and an id that no roster lists as itself
+	// Routing events resolve members from the event roster and fall back to the raw ID for unknown members.
 	voices := cast{roster: []room.Member{{ID: "default", Handle: "hermes"}, {ID: "helper", Handle: "helpy", Name: "Helper"}}}
 	for _, check := range []struct {
 		what    string
 		payload room.Payload
 		want    string
 	}{
-		{"members the router picked", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{"helper", "default"}},
-			"The room gave the message to Helper and hermes."},
-		{"a member no roster lists", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{"gone"}},
-			"The room gave the message to gone."},
-		{"every member the router picked", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true},
-			"The room gave the message to every member."},
-		{"a router call that failed", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true,
-			Fallback: true}, "The room could not pick who answers the message, so every member answers it."},
-		{"members the lead picked", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",
-			Members: []string{"helper", "default"}}, "The lead, hermes, gave the message to Helper and hermes."},
-		{"a lead that could not pick", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",
-			Members: []string{"default"}, Fallback: true}, "The lead, hermes, takes the message itself."},
+		{"members selected by router", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{"helper", "default"}},
+			"Routed the message to Helper and hermes."},
+		{"unlisted member", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{"gone"}},
+			"Routed the message to gone."},
+		{"all members selected by router", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true},
+			"Routed the message to all members."},
+		{"router fallback", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true,
+			Fallback: true}, "Automatic routing failed; all members will reply."},
+		{"members assigned by lead", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",
+			Members: []string{"helper", "default"}}, "Lead hermes assigned the message to Helper and hermes."},
+		{"lead fallback", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",
+			Members: []string{"default"}, Fallback: true}, "Lead hermes is handling the message directly."},
 	} {
 		if said, shown := happened(room.Event{Payload: check.payload}, voices); !shown || said != check.want {
-			t.Errorf("the line for %s: expected %q, got %q", check.what, check.want, said)
+			t.Errorf("%s: expected %q, got %q", check.what, check.want, said)
 		}
 	}
 }

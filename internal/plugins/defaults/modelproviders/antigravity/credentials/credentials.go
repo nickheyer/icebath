@@ -20,21 +20,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Antigravity's sign-in, as icebath signs in with it
+// Client is the Code Assist OAuth client for Antigravity.
 var Client = codeassist.Client{Spec: antigravityconfig.Name, Program: antigravityconfig.Program, ID: antigravityconfig.ClientID,
 	Secret: antigravityconfig.ClientSecret, Scopes: antigravityconfig.Scopes, Host: antigravityconfig.CallbackHost,
 	Port: antigravityconfig.CallbackPort, Path: antigravityconfig.CallbackPath, Consent: true, Plain: true,
 	RequestHeaders: headers("")}
 
-// What Antigravity says of itself when it sets an account up
+// Client metadata sent during Code Assist account setup.
 var metadata = map[string]any{"ideType": "ANTIGRAVITY"}
 
-// Antigravity's rules of a setup: placeholder projects stand for none, and an account Google offers no tier first joins the free one
+// Account setup rules: placeholder projects are ignored and tiers default to free.
 var rules = codeassist.Rules{Placeholders: antigravityconfig.Placeholders, Fallback: codeassist.FreeTier}
 
 var latestRelease = release.Latest
 
-// UserAgent is the user agent of Antigravity's hub on this computer, as its requests carry it: the setting's when it gives one
+// UserAgent returns the Antigravity Hub User-Agent header, using setting if non-empty or discovering the latest release.
 func UserAgent(ctx context.Context, env httpx.Env, setting string) string {
 	if agent := strings.TrimSpace(setting); agent != "" {
 		return agent
@@ -99,14 +99,14 @@ func signInAgent(settings map[string]string) string {
 	return ""
 }
 
-// API is the Code Assist API at the address given, Antigravity's for none, called with the user agent given, Antigravity's for none
+// API constructs the Code Assist API configuration with optional base URL and User-Agent overrides.
 func API(base, agent string) codeassist.API {
 	return codeassist.API{Spec: antigravityconfig.Name, Program: antigravityconfig.Program, Base: cmp.Or(strings.TrimSpace(base),
 		antigravityconfig.BaseURL), RequestHeaders: headers(agent), Metadata: metadata,
 		LoadMode: "FULL_ELIGIBILITY_CHECK", PollEvery: time.Second, Polls: 30, Plain: true}
 }
 
-// What accounts of the kind are signed in and set up with
+// Code Assist provider configuration for Antigravity accounts.
 var kind = codeassist.Kind{Client: Client, Rules: rules,
 	AccountClient: func(account credentials.Account) codeassist.Client {
 		return oauthClient(Setting(account.Provider.Settings))
@@ -129,7 +129,7 @@ var kind = codeassist.Kind{Client: Client, Rules: rules,
 		return oauthClient(agent), API(signInString(p.Settings, providerconfig.BaseURL), agent), signInString(p.Settings, antigravityconfig.Project)
 	}}
 
-// The accounts that use the sign-in Antigravity keeps on this computer
+// Borrowed credential handler for local Antigravity installations.
 var borrowed = &codeassist.Borrowed{Kind: kind, Importer: Importer}
 
 func Register(registry *credentials.Registry) {
@@ -137,12 +137,11 @@ func Register(registry *credentials.Registry) {
 	registry.Register(borrowed)
 }
 
-// SignIn signs a Google account in as Antigravity does, through a browser that comes back to icebath or by pasting the address the browser
-// ends on, as the provider's sign-in setting and the computer allow, and sets up its Code Assist
+// SignIn authenticates a Google account using Antigravity's OAuth flow and configures Code Assist.
 var SignIn = credentials.SignIn{Spec: antigravityconfig.Name, Title: "Google account with Google AI Pro or Ultra", Type: antigravityconfig.SignInType,
 	Run: func(p *credentials.Prompter) (credentials.Signed, error) {
 		p.Say("")
-		p.Say("Signing in to your Google account as Antigravity does, so its requests count against your Google AI plan.")
+		p.Say("Signing in to your Google account for Antigravity so requests use your Google AI plan.")
 		agent := signInAgent(p.Settings)
 		signin := kind
 		signin.Client = oauthClient(agent)
@@ -151,5 +150,5 @@ var SignIn = credentials.SignIn{Spec: antigravityconfig.Name, Title: "Google acc
 			signInString(p.Settings, antigravityconfig.Project))
 	}}
 
-// Borrowed uses the sign-in Antigravity keeps on this computer, which icebath reads and renews on its own and never changes
+// Borrowed imports and refreshes the local Antigravity sign-in without modifying Antigravity's own files.
 var Borrowed = borrowed.SignIn("Antigravity sign-in on this computer", antigravityconfig.BorrowedType)

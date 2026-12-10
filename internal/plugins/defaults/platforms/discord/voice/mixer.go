@@ -8,33 +8,31 @@ import (
 	"time"
 )
 
-// How the sound a call plays moves: how long the background takes to come in and to go, how long it takes to come back up once speech
-// ended, and how many frames a line that waits for more of its speech holds the call open before the bot stops speaking
+// Ambient bed fade-in/out duration, post-speech release duration, and max patience frames for a stalled speech line.
 const (
 	bedFade     = 200 * time.Millisecond
 	bedRelease  = 400 * time.Millisecond
 	linePatient = 25
 )
 
-// What a call plays: speech a line at a time in the order the lines were opened, short clips laid over whatever plays, and a background
-// that loops under both and gives way while anything is said. All of it is 48 kHz stereo sound
+// Mixer blends sequential speech lines, overlaid short clips, and a ducked looping ambient bed in 48 kHz stereo PCM.
 type Mixer struct {
 	mu     sync.Mutex
 	lines  []*Line
 	layers []*layer
 	bed    []byte
-	// Where the background plays from, whether it is wanted, and how loud it is now
+	// Playback cursor, enable state, and current gain of the ambient bed.
 	at    int
 	bedOn bool
 	level float64
-	// Something was said over the background, which comes back up slowly once it ended
+	// True after speech ducked the bed so it releases more gradually afterward.
 	released bool
-	// How loud the background is, how loud while something is said, and how loud speech is
+	// Target gains for idle ambient bed, ducked ambient bed, and foreground speech.
 	ambient, duck, speech float64
-	// Frames in a row the line that plays gave nothing while more of it is to come
+	// Consecutive frames waited while the head line buffered more audio.
 	waited int
 	closed bool
-	// Told whenever something was given to play
+	// Signaled whenever new audio or bed state is available to play.
 	wake chan struct{}
 }
 
@@ -42,38 +40,38 @@ func newMixer() *Mixer {
 	return &Mixer{ambient: 0.18, duck: 0.06, speech: 1, wake: make(chan struct{}, 1)}
 }
 
-// Speech that plays once the lines opened before it played: it is written to as it is made, and ended once no more comes
+// Line represents a single queued speech stream played sequentially after earlier lines finish.
 type Line struct {
 	mixer *Mixer
 	pcm   []byte
 	ended bool
-	// When the line was last given anything, its opening counting too
+	// Timestamp of creation or last Write, used to detect stalled streams.
 	fed  time.Time
 	done chan struct{}
 	once sync.Once
 }
 
-// A clip laid over whatever plays, coming in over a few frames
+// layer represents an overlaid audio clip with an optional fade-in.
 type layer struct {
 	pcm          []byte
 	fade, played int
 }
 
-// Sets how loud the background is, how loud it is while something is said, and how loud speech is
+// Tune sets target gains for idle ambient audio, ducked ambient audio, and speech.
 func (m *Mixer) Tune(ambient, duck, speech float64) {
 	m.mu.Lock()
 	m.ambient, m.duck, m.speech = max(ambient, 0), max(duck, 0), max(speech, 0)
 	m.mu.Unlock()
 }
 
-// Gives the mixer the background it loops, none to have none
+// Ambient sets the looping 48 kHz stereo PCM bed audio, or clears it when pcm is empty.
 func (m *Mixer) Ambient(pcm []byte) {
 	m.mu.Lock()
 	m.bed, m.at = whole(pcm), 0
 	m.mu.Unlock()
 }
 
-// Has the background play from now on, or go
+// Bed enables or disables playback of the ambient background loop.
 func (m *Mixer) Bed(on bool) {
 	m.mu.Lock()
 	m.bedOn = on && len(m.bed) > 0 && !m.closed
@@ -81,7 +79,7 @@ func (m *Mixer) Bed(on bool) {
 	m.woke()
 }
 
-// Opens a line of speech after those open now
+// Line opens and appends a new speech line to the playback queue.
 func (m *Mixer) Line() *Line {
 	line := &Line{mixer: m, fed: time.Now(), done: make(chan struct{})}
 	m.mu.Lock()
@@ -94,7 +92,7 @@ func (m *Mixer) Line() *Line {
 	return line
 }
 
-// Lays a clip over whatever plays, coming in over the time given
+// Layer overlays a short PCM clip over active playback with a fade-in duration.
 func (m *Mixer) Layer(pcm []byte, fade time.Duration) {
 	if len(pcm) == 0 {
 		return
@@ -107,14 +105,14 @@ func (m *Mixer) Layer(pcm []byte, fade time.Duration) {
 	m.woke()
 }
 
-// Whether anything is said now or waits to be
+// Speaking reports whether any speech lines or overlay clips are active or queued.
 func (m *Mixer) Speaking() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.lines) > 0 || len(m.layers) > 0
 }
 
-// Whether speech sounds now, rather than waits for more of itself to be made
+// Voicing reports whether foreground audio is currently ready to play without waiting for more samples.
 func (m *Mixer) Voicing() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -122,8 +120,7 @@ func (m *Mixer) Voicing() bool {
 	return m.voiced()
 }
 
-// Drops the line at the front when it gave nothing for this long while other speech waits behind it, so speech whose maker fell silent
-// without ending it does not hold up what comes after
+// Unstick drops the head line if it has stalled past after while another line is waiting behind it.
 func (m *Mixer) Unstick(after time.Duration) {
 	m.mu.Lock()
 	m.settle()
@@ -140,7 +137,7 @@ func (m *Mixer) Unstick(after time.Duration) {
 	}
 }
 
-// Drops all speech at once, that which plays and that which waits
+// Hush immediately discards all active and queued speech lines and overlay clips.
 func (m *Mixer) Hush() {
 	m.mu.Lock()
 	lines := m.lines
@@ -151,7 +148,7 @@ func (m *Mixer) Hush() {
 	}
 }
 
-// The call is over, so nothing plays any more and nothing waits to
+// close shuts down the mixer and discards all audio.
 func (m *Mixer) close() {
 	m.mu.Lock()
 	m.closed, m.bedOn, m.bed = true, false, nil
@@ -167,7 +164,7 @@ func (m *Mixer) woke() {
 	}
 }
 
-// Sound cut or filled with silence to a whole number of frames
+// whole pads pcm with zero bytes to an integer multiple of frameBytes.
 func whole(pcm []byte) []byte {
 	if len(pcm) == 0 {
 		return nil
@@ -177,7 +174,7 @@ func whole(pcm []byte) []byte {
 	return out
 }
 
-// More of the line's speech. Nothing is taken once the line ended or was dropped
+// Write appends 48 kHz stereo PCM to the line unless it has ended or been cut.
 func (l *Line) Write(pcm []byte) {
 	m := l.mixer
 	m.mu.Lock()
@@ -188,7 +185,7 @@ func (l *Line) Write(pcm []byte) {
 	m.woke()
 }
 
-// How long what the line holds and has not played yet lasts
+// Held returns the duration of unplayed audio currently buffered in the line.
 func (l *Line) Held() time.Duration {
 	m := l.mixer
 	m.mu.Lock()
@@ -196,7 +193,7 @@ func (l *Line) Held() time.Duration {
 	return time.Duration(len(l.pcm)/frameBytes) * frameLength * time.Millisecond
 }
 
-// No more of the line comes: it is over once what it holds played
+// End marks the line complete so it finishes once its buffered audio plays out.
 func (l *Line) End() {
 	m := l.mixer
 	m.mu.Lock()
@@ -205,7 +202,7 @@ func (l *Line) End() {
 	m.woke()
 }
 
-// Drops the line at once, what plays of it and what waits
+// Cut immediately cancels the line and removes it from the mixer.
 func (l *Line) Cut() {
 	m := l.mixer
 	m.mu.Lock()
@@ -223,7 +220,7 @@ func (l *Line) Cut() {
 	l.finish()
 }
 
-// Closed once the line played to its end or was dropped
+// Done returns a channel closed when the line finishes playing or is cut.
 func (l *Line) Done() <-chan struct{} { return l.done }
 
 func (l *Line) finish() { l.once.Do(func() { close(l.done) }) }
@@ -237,7 +234,7 @@ func (l *Line) finished() bool {
 	}
 }
 
-// Whether the mixer has anything to play now
+// sounding reports whether the mixer has active audio or fading ambient playback.
 func (m *Mixer) sounding() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -245,16 +242,16 @@ func (m *Mixer) sounding() bool {
 		return false
 	}
 	m.settle()
-	// A background still fading out plays only while there is one to play
+	// Only keep playing an already-fading bed if bed samples exist.
 	return m.voiced() || m.bedding() || m.level > 0 && len(m.bed) > 0
 }
 
-// Whether the background is wanted and can be heard at all. Called with the mixer held
+// bedding reports whether the ambient bed is enabled and audible (caller holds m.mu).
 func (m *Mixer) bedding() bool {
 	return m.bedOn && len(m.bed) > 0 && (m.ambient > 0 || m.duck > 0)
 }
 
-// Lets go of the lines at the front that ended with nothing left to play. Called with the mixer held
+// settle removes finished empty lines from the front of the queue (caller holds m.mu).
 func (m *Mixer) settle() {
 	for len(m.lines) > 0 && m.lines[0].ended && len(m.lines[0].pcm) == 0 {
 		m.lines[0].finish()
@@ -263,8 +260,7 @@ func (m *Mixer) settle() {
 	}
 }
 
-// Whether speech has sound to give now: a clip laid over, or a frame of the line that plays, the last of a line that ended being
-// filled with silence. Called with the mixer held
+// voiced reports whether a full speech frame or overlay clip is ready to mix (caller holds m.mu).
 func (m *Mixer) voiced() bool {
 	if len(m.layers) > 0 {
 		return true
@@ -276,8 +272,8 @@ func (m *Mixer) voiced() bool {
 	return len(first.pcm) >= frameBytes || first.ended && len(first.pcm) > 0
 }
 
-// The next 20 milliseconds of sound, false once nothing is left to play. A line that waits for more of its speech holds the call open
-// with silence for a moment, so a pause in what is being made does not sound as the end of it
+// frame mixes and returns the next 20 ms 48 kHz stereo frame, or false when idle.
+// While a buffered line waits briefly for more samples, silence frames keep the stream continuous.
 func (m *Mixer) frame() ([]byte, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -321,7 +317,7 @@ func (m *Mixer) frame() ([]byte, bool) {
 	}
 	clear(m.layers[len(kept):])
 	m.layers = kept
-	// The background gives way at once when something is said, comes back up slowly after it, and fades in and out
+	// Duck the ambient bed immediately during speech, then release smoothly afterward.
 	fade := m.ambient / float64(bedFade/(frameLength*time.Millisecond))
 	switch {
 	case !m.bedding():
@@ -360,8 +356,7 @@ func (m *Mixer) frame() ([]byte, bool) {
 	return out, true
 }
 
-// A background that loops without a seam, made here for a profile that names no sound of its own: two low tones a hair apart that beat
-// slowly against each other, under a tremolo, with a little soft noise. Every tone turns a whole number of times in the loop
+// Hum generates a seamless looping ambient background of beating low sine tones and smoothed noise.
 func Hum(length time.Duration) []byte {
 	seconds := length.Seconds()
 	count := int(float64(rate) * seconds)
@@ -375,7 +370,7 @@ func Hum(length time.Duration) []byte {
 	for i := range noise {
 		noise[i] = random.NormFloat64()
 	}
-	// The noise is smoothed over 64 samples, around the loop so its ends meet
+	// Box-filter noise circularly over 64 samples so the loop wraps cleanly.
 	const span = 64
 	soft, running := make([]float64, count), 0.0
 	for i := range span {

@@ -7,17 +7,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Efforts Meta's API takes in reasoning_effort, least first. It refuses none
+// efforts lists supported reasoning_effort values in ascending order; "none" is rejected.
 var efforts = []string{"minimal", "low", "medium", "high", "xhigh"}
 
-// shape puts reasoning_effort at the top of every body, where Meta's API takes it, whatever the facts say of the model's reasoning
+// shape sets top-level reasoning_effort on all requests to Meta's API.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, call.Facts.ApplyRefused(map[string]any{provider.FieldReasoningEffort: effort(call.Facts, call.Ask)})
 }
 
-// effort returns the effort to send for the ask: minimal for reasoning turned off or asked none, the effort asked, or the model's stated
-// default when none is asked, moved onto Meta's efforts, and medium for anything that lands off them. An effort the model's sources or a
-// refusal rule out is moved onto the ones they name.
+// effort maps the requested or default reasoning effort onto Meta's supported values, falling back to "medium".
 func effort(facts provider.Facts, ask provider.Ask) string {
 	asked := strings.ToLower(strings.TrimSpace(ask.Effort))
 	switch {

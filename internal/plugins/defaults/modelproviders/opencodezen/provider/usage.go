@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Where an OpenCode Go subscription's windows are read
+// Endpoint for OpenCode Go subscription usage windows.
 const goUsageURL = "https://opencode.ai/zen/go/v1/usage"
 
-// Windows of an OpenCode Go subscription: its rolling window, its week and its month
+// goUsage fetches rolling, weekly, and monthly quota windows for an OpenCode Go subscription.
 func goUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
 	token, err := route.Key(ctx)
 	if err != nil {
@@ -45,12 +45,12 @@ func goUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*pr
 	}
 	reading := provider.NewAccountUsage(route.Provider, "go_usage_api", windows, nil)
 	reading.Raw = payload
-	// The subscription is sold by these windows, shown as bars
+	// Display subscription windows as progress bars.
 	reading.Bars = true
 	return reading, nil
 }
 
-// percent returns a window's used share, given as a JSON number or as numeric text
+// percent parses a window usage percentage from a JSON number or numeric string.
 func percent(value any) (float64, bool) {
 	switch v := value.(type) {
 	case float64:

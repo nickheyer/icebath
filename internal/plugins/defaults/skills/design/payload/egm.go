@@ -12,18 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// Folder of Google's Elephant-Goldfish Model among the projects
+// EGM is the embedded folder name for Google's Elephant-Goldfish Model.
 const EGM = "elephant-goldfish-model"
 
-// One reviewer or orchestrator of EGM, as its file in agents names it
+// Persona represents an EGM reviewer or orchestrator agent.
 type Persona struct {
 	Name        string
 	Description string
-	// Its file below the project's folder
+	// Relative path under the EGM folder.
 	File string
 }
 
-// Folders of the EGM skills that hold a SKILL.md, sorted
+// EGMSkills returns sorted folder names for EGM skills containing SKILL.md.
 func EGMSkills() []string {
 	var out []string
 	for _, rel := range Under(EGM + "/skills") {
@@ -35,7 +35,7 @@ func EGMSkills() []string {
 	return out
 }
 
-// Every persona of EGM's agents folder, sorted by the name its frontmatter gives. An error for one with no name or a name two share
+// Personas returns sorted EGM personas parsed from agents/, failing on missing or duplicate names.
 func Personas() ([]Persona, error) {
 	var out []Persona
 	seen := map[string]string{}
@@ -51,10 +51,10 @@ func Personas() ([]Persona, error) {
 		name := strings.TrimSpace(fm.Name(""))
 		file := strings.TrimPrefix(rel, EGM+"/")
 		if name == "" {
-			return nil, fmt.Errorf("The EGM persona %s gives no name.", file)
+			return nil, fmt.Errorf("EGM persona %s is missing a name.", file)
 		}
 		if prior, twice := seen[name]; twice {
-			return nil, fmt.Errorf("The EGM personas %s and %s share the name %s.", prior, file, name)
+			return nil, fmt.Errorf("EGM personas %s and %s share the name %s.", prior, file, name)
 		}
 		seen[name] = file
 		out = append(out, Persona{Name: name, Description: fm.Description(), File: file})
@@ -63,27 +63,26 @@ func Personas() ([]Persona, error) {
 	return out, nil
 }
 
-// Folder below host the EGM skills and personas are served from, and where the guide of EGM in icebath lies in it
+// Host subfolder and icebath guide path for EGM.
 const (
 	EGMHost  = "egm"
 	egmGuide = "docs/icebath.md"
 )
 
-// Variable Claude Code replaces with the folder of a plugin in the bodies of its skills and agents
+// Placeholder replaced with the plugin root path.
 var pluginRoot = []byte("${CLAUDE_PLUGIN_ROOT}")
 
-// Link of Markdown, its text and its target
+// Regex matching Markdown links.
 var link = regexp.MustCompile(`\[([^\]]+)\]\(([^\)]+)\)`)
 
-// The line each EGM skill reads its Claude Code guide by, which the line of icebath's guide follows, and the harnesses its delegation names
+// Harness guide reference and subagent delegation list replaced for icebath.
 const (
 	harnessLine = "In Claude Code or Cowork, read `${CLAUDE_PLUGIN_ROOT}/docs/claude.md` first."
 	subagents   = "Codex: `spawn_agent`)"
 )
 
-// The layout EGM is served in, as alpha lays it out: the project as it is, every skill and persona a folder of its own with the agents
-// and resources beside it, links that break in a copy pointed at the original, and the plugin's folder written where Claude Code's variable
-// stands. Beside alpha's: the guide of EGM in icebath, which each skill reads first, and delegate_task named among the subagent tools
+// egmLayout writes the served EGM layout: individual skill and persona folders with adjacent agents/ and resources/, fixed relative
+// links, resolved plugin root placeholders, icebath's guide reference, and delegate_task.
 func egmLayout(t *Tree, files map[string]file) error {
 	origin := map[string]string{}
 	copyTree := func(prefix, dest string) {
@@ -137,11 +136,11 @@ func egmLayout(t *Tree, files map[string]file) error {
 	return nil
 }
 
-// Notice closing each copy icebath changed, as the Apache License asks of changed files
-const changed = "<!-- icebath changed this copy of the file EGM ships: links that broke in the copy point at the files they were copied " +
-	"from, the folder of the plugin is written out, and icebath's guide and delegate_task are named. -->"
+// Notice appended to modified EGM files for Apache License compliance.
+const changed = "<!-- Modified by icebath: fixed broken relative links in copied files, expanded the plugin root path, and added icebath's " +
+	"guide and delegate_task. -->"
 
-// Points a relative link that breaks in the copy, and works from the file it was copied from, at that file
+// relink rewrites relative links that do not resolve in the copied location to point to the original source file.
 func relink(files map[string]file, name, rel string, data []byte) []byte {
 	return link.ReplaceAllFunc(data, func(m []byte) []byte {
 		sub := link.FindSubmatch(m)
@@ -169,7 +168,7 @@ func relink(files map[string]file, name, rel string, data []byte) []byte {
 	})
 }
 
-// Whether the slash path is a file of the tree or a folder holding one
+// has reports whether slash path p exists as a file or folder prefix in files.
 func has(files map[string]file, p string) bool {
 	p = strings.TrimSuffix(p, "/")
 	if _, ok := files[p]; ok {
@@ -183,7 +182,7 @@ func has(files map[string]file, p string) bool {
 	return false
 }
 
-// Whether a file of the layout is the body of a skill or of an agent, where Claude Code's variable is replaced
+// promptBody reports whether name is a skill or agent Markdown file where ${CLAUDE_PLUGIN_ROOT} is expanded.
 func promptBody(name string) bool {
 	host := "host/" + EGMHost
 	if !strings.HasPrefix(name, host+"/skills/") && !strings.HasPrefix(name, host+"/personas/") {
@@ -192,16 +191,16 @@ func promptBody(name string) bool {
 	return strings.HasSuffix(name, "/SKILL.md") || strings.Contains(name, "/agents/") && strings.HasSuffix(name, ".md")
 }
 
-// The guide of EGM in icebath: how its skills load, how a Goldfish runs in a fresh context through delegate_task, and where its files lie
+// guideText renders the icebath integration guide for EGM.
 func guideText(t *Tree) string {
 	root := filepath.ToSlash(t.Payload(EGM))
 	host := filepath.ToSlash(t.Host(EGMHost))
 	return "# icebath integration\n\n" +
-		"icebath carries EGM and serves it from " + host + ", its skills as `egm:<name>`.\n" +
+		"icebath bundles EGM and serves its skills from " + host + " as `egm:<name>`.\n" +
 		"Start a run with `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review` or\n" +
-		"`/egm:egm-drift-report`. The skills keep `disable-model-invocation: true`, so\n" +
-		"icebath leaves them out of the skills index and loads them by their slash\n" +
-		"command alone. To run another EGM skill during a review (for example\n" +
+		"`/egm:egm-drift-report`. The skills set `disable-model-invocation: true`, so\n" +
+		"icebath omits them from the skills index and loads them only via slash\n" +
+		"command. To run another EGM skill during a review (for example\n" +
 		"`egm-review-loop` or `egm-resolve` in Stages 7 and 9), read its `SKILL.md` and\n" +
 		"follow it in the same thread. Keep drafting and orchestration in the main\n" +
 		"context.\n\n" +
@@ -211,11 +210,11 @@ func guideText(t *Tree) string {
 		"and `context` of its task. icebath does not register named subagent types, so for\n" +
 		"each reviewer:\n\n" +
 		"- put the prompt the skill gives, verbatim, in `goal`;\n" +
-		"- open `context` with the absolute path of the persona file and the line\n" +
-		"  \"Read this persona file first and act only as it says.\", then give the\n" +
-		"  absolute paths of the target and of every standard or resource the persona\n" +
-		"  reads, and any Goldfish context the user supplied. Never copy your own\n" +
-		"  deliberation into it.\n\n" +
+		"- open `context` with the persona file's absolute path and the line\n" +
+		"  \"Read this persona file first and follow only its instructions.\", then\n" +
+		"  give the target's absolute path, the absolute path for each standard or\n" +
+		"  resource the persona reads, and any Goldfish context the user supplied.\n" +
+		"  Never copy your own deliberation into it.\n\n" +
 		"The personas are the files in " + root + "/agents, identified by the frontmatter\n" +
 		"`name` in each file (for example `egm-zoom-out` is `zoom_out.md`).\n\n" +
 		"Put the reviewers of one stage in one `delegate_task` call, one task each, so\n" +
@@ -223,7 +222,7 @@ func guideText(t *Tree) string {
 		"review stages 5, 6, 7, 8, and 9 sequential, and complete required remediation\n" +
 		"before dispatching the next stage. Uninterrupted mode skips human checkpoints,\n" +
 		"not these stage dependencies.\n\n" +
-		"A subagent may start subagents of its own only while the delegation settings\n" +
+		"A subagent may start child subagents only while the delegation settings\n" +
 		"allow it: Orchestrate on and a Depth of 2 or more. Then `egm-synthesizer` may\n" +
 		"dispatch the reviewers of a stage. Otherwise dispatch them directly from the\n" +
 		"main context, as the skills describe for harnesses that cannot nest\n" +
@@ -231,13 +230,13 @@ func guideText(t *Tree) string {
 		"report.\n\n" +
 		"Subagents run with the session's tools and approvals. This is context\n" +
 		"isolation, not file system isolation: tell each reviewer that it only reads,\n" +
-		"and writes nothing but the report or brief it was asked for. Reviewers cannot\n" +
+		"and writes only the requested report or brief. Reviewers cannot\n" +
 		"be trusted to open URLs: save a page the review needs as a file in the\n" +
 		"workspace and pass its path instead.\n\n" +
 		"## Files\n\n" +
 		"The plugin root of the skills is " + root + ". Its `agents/`, `resources/` and\n" +
-		"`docs/` hold the personas, the document standards and the guides; each skill\n" +
-		"folder under " + host + "/skills also holds a copy of `agents/` and\n" +
+		"`docs/` store the personas, the document standards and the guides. Each skill\n" +
+		"folder under " + host + "/skills also contains a copy of `agents/` and\n" +
 		"`resources/`. Use the invoked skill's folder for its `references/`. These\n" +
 		"files belong to icebath and are written again when it updates: never edit\n" +
 		"them, and never write reviews or drafts there.\n\n" +
@@ -247,6 +246,6 @@ func guideText(t *Tree) string {
 		"relative path against the working folder. If a path from an instructions file\n" +
 		"resolves outside the working folder, after following symbolic links, ask the\n" +
 		"user to confirm it before creating the folder or writing there. If they\n" +
-		"decline or no one can confirm, use the working folder and say why. Create the\n" +
-		"folder if it does not exist.\n"
+		"decline or no one can confirm, use the working folder and explain why. Create\n" +
+		"the folder if it does not exist.\n"
 }

@@ -15,10 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/status"
 )
 
-// Registers NeMo Relay: the user's own plugins see every prompt, reply, model request and tool call in a profile's sessions and can change
-// them. The package manager installs a Python set, and the interpreter from that set runs the plugins on a bridge icebath ships, with one
-// runtime per profile. They follow the hook points, with one pipeline around every tool call and another around every model request on
-// the wire
+// Register wires up NeMo Relay packages, hooks, tool/transport middleware, runtime runner, APIs, diagnostics, and backups.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	packages.Register(registries.Packages)

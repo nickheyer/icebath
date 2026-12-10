@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Happening of each request an extension made that a feature of icebath answers, as it ended
+// Event name emitted when an extension host request finishes.
 const request = "icebath.extensions.request"
 
 type measures struct {
@@ -17,8 +17,7 @@ type measures struct {
 	extensions *extensions.Extensions
 }
 
-// What the extensions measure of themselves: those each profile installed, those whose code runs now, those with an update waiting, and
-// each request their code made of icebath, which the host tells as it ends
+// Register adds extension metrics (installed, running, updates) and host request event tracking.
 func Register(host *monitoring.Monitoring, cfg *config.Config, ex *extensions.Extensions) {
 	host.Register(measures{config: cfg, extensions: ex})
 	ex.Answering(func(answered extensions.Answered) {
@@ -40,7 +39,7 @@ func Register(host *monitoring.Monitoring, cfg *config.Config, ex *extensions.Ex
 	})
 }
 
-// A measure of each profile, its value read from the extensions of its settings
+// each evaluates an integer metric per configured profile.
 func (m measures) each(read func(cfg *config.Config) int) func(ctx context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
 		names, err := profile.Names(m.config)
@@ -61,19 +60,19 @@ func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
 		{Name: "icebath.extensions.installed", About: "Installed extensions per profile", Unit: "{extension}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: m.each(func(cfg *config.Config) int { return len(m.extensions.Installed(cfg)) })},
-		{Name: "icebath.extensions.running", About: "Extensions whose code runs now in this icebath", Unit: "{extension}", Kind: monitoring.Gauge,
+		{Name: "icebath.extensions.running", About: "Running extensions in this icebath instance", Unit: "{extension}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: m.each(func(cfg *config.Config) int { return len(m.extensions.Running(cfg.Profile())) })},
-		{Name: "icebath.extensions.updates", About: "Extensions with a newer version waiting", Unit: "{extension}", Kind: monitoring.Gauge,
+		{Name: "icebath.extensions.updates", About: "Extensions with an available update", Unit: "{extension}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: m.each(func(cfg *config.Config) int { return len(m.extensions.Updates(cfg)) })},
-		{Name: "icebath.extensions.requests", About: "Requests from extension code to icebath, by request and outcome",
+		{Name: "icebath.extensions.requests", About: "Host requests from extension code to icebath, by request and outcome",
 			Unit: "{request}", Kind: monitoring.Counter, Labels: asked, From: request},
-		{Name: "icebath.extensions.request.duration", About: "Duration of requests from extension code to icebath", Unit: "s",
+		{Name: "icebath.extensions.request.duration", About: "Duration of host requests from extension code to icebath", Unit: "s",
 			Kind: monitoring.Histogram, Labels: asked, From: request, Value: "duration"},
 	}
 }
 
 func (measures) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: request, About: "Extension code sent icebath a request that a feature answers",
+	return []monitoring.Happening{{Name: request, About: "Extension code sent a host request to icebath",
 		Severity: monitoring.Info, Labels: []monitoring.Label{{Name: "request"}, {Name: "outcome", Values: extensions.AnswerOutcomes},
 			{Name: "profile", Opaque: true}, {Name: "extension", Opaque: true}}, Values: []string{"duration"}}}
 }

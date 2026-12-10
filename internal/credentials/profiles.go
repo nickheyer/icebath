@@ -15,13 +15,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Registrant whose sign-ins hold a refresh token that works once, so a copy of one in another profile breaks the sign-in it was copied from
-// the first time either renews
+// Rotating is implemented by registrants with single-use refresh tokens that cannot be copied across profiles.
 type Rotating interface {
 	Rotates(account Account) bool
 }
 
-// Whether the account holds a sign-in its refresh token can renew only once
+// RenewsOnce reports whether account uses a single-use refresh token.
 func (r *Registry) RenewsOnce(account Account) bool {
 	for _, registrant := range r.root().registrants {
 		if rotating, ok := registrant.(Rotating); ok && rotating.Rotates(account) {
@@ -31,23 +30,19 @@ func (r *Registry) RenewsOnce(account Account) bool {
 	return false
 }
 
-// What the accounts of providers do as profiles are made: a copy of a profile drops the sign-ins whose refresh token works once, a copy made
-// without credentials drops every account that kept a key or a sign-in of its own, and a fresh profile takes the providers of the profile it
-// is made from, with their accounts but those when that is a named profile, and without the accounts it borrows when that is the default
-// profile. A provider left with no account of its own uses the default profile's accounts
+// Profiles manages provider accounts when creating or cloning profiles.
 type Profiles struct {
 	Credentials *Credentials
 	Providers   *provider.Registry
 	Config      *config.Config
 }
 
-// Accounts live in the profile's config.yaml, which goes with it
+// Delete is a no-op because accounts live in the profile's config.yaml.
 func (Profiles) Delete(string) error {
 	return nil
 }
 
-// Removes the sign-ins of the profile that can't be shared with the one they were copied from: the providers whose sign-ins were dropped,
-// those turned off included
+// dropRotating removes accounts with single-use refresh tokens from cfg, returning affected providers.
 func (p Profiles) dropRotating(cfg *config.Config) ([]provider.Instance, error) {
 	var dropped []provider.Instance
 	for _, instance := range p.Providers.Every(cfg) {
@@ -71,9 +66,7 @@ func (p Profiles) dropRotating(cfg *config.Config) ([]provider.Instance, error) 
 	return dropped, nil
 }
 
-// Removes the accounts of a copy made without credentials that kept a key or a sign-in of their own, which the copy left out: every account
-// but those that read their key from a variable or use the sign-in of another program on this computer. So no account stands without the
-// credential that makes it one
+// dropKept removes accounts with stored keys or sign-ins when cloning a profile without credentials.
 func (p Profiles) dropKept(cfg *config.Config) error {
 	for _, instance := range p.Providers.Every(cfg) {
 		for _, name := range instance.Accounts {
@@ -89,9 +82,7 @@ func (p Profiles) dropKept(cfg *config.Config) error {
 	return nil
 }
 
-// Copies the providers of the default profile into the profile without the accounts it can borrow from there, so no copy forks a sign-in
-// that renews: a provider whose kind runs a program or is one no plugin gives, and one the profile can't borrow for once copied, such as
-// one whose address there differs, keeps a copy of its accounts
+// copyLent copies default-profile providers into target without their accounts when they can borrow from default.
 func (p Profiles) copyLent(target *config.Config, held map[string]any) error {
 	copied := maps.Clone(held)
 	var stripped []string
@@ -131,7 +122,7 @@ func (p Profiles) copyLent(target *config.Config, held map[string]any) error {
 	return target.Set(providerconfig.Key, restored)
 }
 
-// Line that names the providers of the profile that use the default profile's accounts, none when no provider does
+// borrowing returns a notice listing providers in target that borrow default-profile accounts.
 func (p Profiles) borrowing(target *config.Config, name string) []string {
 	var labels []string
 	for _, instance := range p.Providers.Every(target) {
@@ -142,7 +133,7 @@ func (p Profiles) borrowing(target *config.Config, name string) []string {
 	if len(labels) == 0 {
 		return nil
 	}
-	return []string{fmt.Sprintf("The profile %s uses the accounts of the profile %s for %s, each until it gets an account of its own.", name,
+	return []string{fmt.Sprintf("Profile %s uses accounts from profile %s for %s until it configures its own.", name,
 		profile.Default, strs.And(labels))}
 }
 
@@ -164,16 +155,16 @@ func (p Profiles) Made(making profile.Making) ([]string, error) {
 			return nil, nil
 		}
 		if making.Launch == profile.Default {
-			// A profile made from the default one reads the sign-ins it keeps from there
+			// New profiles seeded from default borrow default-profile sign-ins instead of copying them.
 			if err := p.copyLent(target, held); err != nil {
 				return nil, err
 			}
-			lines = append(lines, fmt.Sprintf("Copied the providers from the profile %s.", profile.Default))
+			lines = append(lines, fmt.Sprintf("Copied providers from profile %s.", profile.Default))
 		} else {
 			if err := target.Set(providerconfig.Key, maps.Clone(held)); err != nil {
 				return nil, err
 			}
-			lines = append(lines, fmt.Sprintf("Copied accounts from the profile %s.", making.Launch))
+			lines = append(lines, fmt.Sprintf("Copied accounts from profile %s.", making.Launch))
 		}
 	}
 	dropped, err := p.dropRotating(target)
@@ -188,11 +179,11 @@ func (p Profiles) Made(making profile.Making) ([]string, error) {
 		again = append(again, instance.Label())
 	}
 	if len(lent) > 0 {
-		lines = append(lines, fmt.Sprintf("These accounts were not copied, because each can renew only once: %s.", strings.Join(lent, ", ")))
+		lines = append(lines, fmt.Sprintf("Skipped accounts with single-use refresh tokens: %s.", strings.Join(lent, ", ")))
 	}
 	if len(again) > 0 {
-		err = errors.Join(err, profile.Worded(fmt.Sprintf("These accounts were not copied, because each can renew only once: %s. Sign them in "+
-			"again on the profile %s.", strings.Join(again, ", "), making.Profile)))
+		err = errors.Join(err, profile.Worded(fmt.Sprintf("Skipped accounts with single-use refresh tokens: %s. Sign them in "+
+			"again on profile %s.", strings.Join(again, ", "), making.Profile)))
 	}
 	return append(lines, p.borrowing(target, making.Profile)...), err
 }

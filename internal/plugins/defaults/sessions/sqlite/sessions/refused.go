@@ -11,16 +11,15 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The verb of sessions.Refusals: a turn that a provider's safety filter refused leaves what the model reads, and the message that started it
-// stays on screen with the notice of the refusal
-
+// RetainRefused retains the starting user message of a provider-refused turn with a refusal notice
+// while rewinding later model-visible rows.
 func (s *store) RetainRefused(ctx context.Context, id string, boundary int64, notice string) (bool, error) {
 	if strings.TrimSpace(notice) == "" {
-		return false, fault.Refuse(fault.ReasonInvalidParams, "notice", "a refused turn needs the notice its message is shown with")
+		return false, fault.Refuse(fault.ReasonInvalidParams, "notice", "a refused turn requires a refusal notice")
 	}
 	var start int64
 	var active []int64
-	// The active rows are the rows the model reads, so one read gives the start of the turn and the active ids the write holds
+	// Active rows represent the model-visible history, so one read supplies both the turn start and the active IDs to rewind.
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		durable, err := messages(ctx, db, id, sessions.Model)
 		if err != nil {
@@ -42,9 +41,8 @@ func (s *store) RetainRefused(ctx context.Context, id string, boundary int64, no
 	return true, nil
 }
 
-// refusedStart returns the row that starts the refused turn and the ids of the active rows of the session, read in id order: the boundary
-// when it is an active user row of the session, else the newest user turn as a rewind counts the turns. It returns 0 when the session has
-// no user turn
+// refusedStart returns the starting row ID of the refused turn and the session's active row IDs in ID order:
+// the boundary if it is an active user row of the session, or the latest user turn otherwise. It returns 0 if the session has no user turn.
 func refusedStart(id string, boundary int64, durable []*sessionsv1.Message) (int64, []int64, error) {
 	active := make([]int64, len(durable))
 	start := int64(0)
@@ -67,10 +65,9 @@ func refusedStart(id string, boundary int64, durable []*sessionsv1.Message) (int
 	return plan.Target, active, nil
 }
 
-// retainIn is the write of RetainRefused, in the transaction: the guards of a write a turn makes and the leases on the session, the active
-// ids the read found, and then the rewind of the start and every later row with the handoff of a summary carrier kept, the start shown again
-// as refused when the user sent it, the notices, the rewind count and the counts. A start icebath wrote, such as a hidden prompt or a note,
-// leaves with its turn and is not shown
+// retainIn executes the RetainRefused write inside tx: run turn-write guards and session-lease checks,
+// rewind from start onward while preserving any summary handoff, re-show user-sent starts as refused,
+// and update notices and turn counts. Internal starts written by icebath (hidden prompts or notes) are removed with the turn.
 func (s *store) retainIn(ctx context.Context, tx *sql.Tx, id string, start int64, active []int64, notice string) error {
 	if err := s.turnGuards(ctx, tx, id, true); err != nil {
 		return err
@@ -90,9 +87,8 @@ func (s *store) retainIn(ctx context.Context, tx *sql.Tx, id string, start int64
 		return sessions.ErrRewindTarget
 	}
 	handoff, turn := turnOf(head)
-	// The row the user was shown of a start the user sent, read before the rewind takes it out of sight: the start itself, or the folded row
-	// of the same message that shows it while the model reads a copy only the model sees. A message the user was never shown here stays
-	// hidden
+	// Resolve the displayed row for a user-sent start before rewinding hides it: either the start itself,
+	// or the folded row that displays it while the model sees an internal copy. Never-displayed messages stay hidden.
 	shown := int64(0)
 	if turn != nil {
 		err := tx.QueryRowContext(ctx, `SELECT id FROM messages WHERE session_id = ?1 AND message_uid = ?2 AND model_only = 0
@@ -102,7 +98,7 @@ func (s *store) retainIn(ctx context.Context, tx *sql.Tx, id string, start int64
 			return err
 		}
 	}
-	// The start and every later row go the way a rewind takes them back: the active rows by id, and the folded rows by place
+	// Rewind the start row and all later rows: active rows by ID and folded rows by position.
 	if _, err := takeBack(ctx, tx, id, start, start); err != nil {
 		return err
 	}
@@ -111,7 +107,7 @@ func (s *store) retainIn(ctx context.Context, tx *sql.Tx, id string, start int64
 			return err
 		}
 	}
-	// The notices shown after the turn stay after the refused message, or after the last message kept when none is shown again
+	// Preserve post-turn notices after the refused message, or after the last kept message if none is re-shown.
 	from := start
 	if shown > 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET compacted = 1, display_kind = ?, display_metadata = json_set(CASE

@@ -9,39 +9,37 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 )
 
-// Every model a setting of the profile picks that the guards warn of and nobody accepted: one the settings never allow is refused wherever
-// it is used, and one a person never confirmed for good is refused by every run nobody watches, such as a scheduled job's. The guards may
-// ask a provider its prices
+// guards reports configured models that trigger model guard warnings or blocks.
 func (c checks) guards(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, picked := range c.models.Picked(cfg) {
 		g := c.models.Guards(ctx, cfg, models.Pick{Route: picked.Route})
 		model, key := picked.Route.Model, picked.Key+":"+picked.Route.Model
 		if never := g.Never(); len(never) > 0 {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + ", picked as " + picked.Where + ", is refused wherever it is used",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + " (" + picked.Where + ") is blocked by Model safeguards",
 				Detail: warnings(never), Key: key,
-				Fix: "Pick another model in " + picked.Where + " in /settings, or change Model safeguards there to allow it."})
+				Fix: "Choose another model for " + picked.Where + " in /settings, or update Model safeguards to allow it."})
 			continue
 		}
 		stopping := g.Stopping()
 		if len(stopping) == 0 {
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + ", picked as " + picked.Where + ", has guard warnings, so " +
-			"unattended runs refuse it", Detail: warnings(stopping), Key: key,
-			Fix: "Confirm it, which adds it to Approved models under Model safeguards in /settings, or pick another model in " + picked.Where +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + " (" + picked.Where + ") triggers guard warnings and will be " +
+			"blocked in unattended runs", Detail: warnings(stopping), Key: key,
+			Fix: "Approve it (adding it to Approved models under Model safeguards in /settings) or choose another model for " + picked.Where +
 				". " + g.Text(),
 			Repair: func(context.Context) (string, error) {
 				if err := c.models.Allow(cfg, g); err != nil {
 					return "", err
 				}
-				return "Added " + model + " to Approved models, so unattended runs can use it.", nil
+				return "Added " + model + " to Approved models so unattended runs can use it.", nil
 			}})
 	}
 	return out, nil
 }
 
-// Headings of the warnings as a list said in words
+// warnings joins warning titles into a comma-separated list.
 func warnings(said []models.Warning) string {
 	titles := make([]string, len(said))
 	for i, w := range said {

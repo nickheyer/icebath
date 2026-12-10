@@ -17,14 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 )
 
-// streamProof is the proof every stream of these tests opens with
+// streamProof is the shared proof used across stream tests.
 const streamProof = "proof-of-exec-1"
 
-// errStreamUnused answers the calls of a streamStore that a stream never makes
-var errStreamUnused = errors.New("the stream makes no such call")
+// errStreamUnused is returned by stub Executions methods that Stream never calls.
+var errStreamUnused = errors.New("unexpected stream call")
 
-// streamCall is one call a streamStore took: its entry point, the coordinates, the operation and the payload as sent, and the process
-// and the claim that came apart from the payload. The claim check and the adoption keep the secret they were given in payload
+// streamCall records a call received by streamStore.
 type streamCall struct {
 	entry     string
 	at        workers.Ident
@@ -34,8 +33,7 @@ type streamCall struct {
 	claim     workers.ChildClaim
 }
 
-// streamStep is how a streamStore answers one attempt of a write: it takes cost on the clock of the test and calls during, then answers
-// err without committing anything, or with lost commits the write first and then answers err, and with no err answers the stored result
+// streamStep scripts the delay, side effect, and outcome of one write attempt in streamStore.
 type streamStep struct {
 	cost   time.Duration
 	during func()
@@ -43,10 +41,7 @@ type streamStep struct {
 	lost   bool
 }
 
-// streamStore is an Executions over the one execution exec-1 that keeps its receipts in memory the way the receipt transaction does: a
-// write under another epoch than the one that owns the execution is stale_epoch, a write at a place that holds a receipt replays the
-// stored result when its operation and payload are the same and is admission_conflict otherwise, and a new write must take the place
-// after the last one. Each attempt takes the next step of steps, and the last step repeats
+// streamStore is an in-memory Executions test double for execution exec-1.
 type streamStore struct {
 	mu      sync.Mutex
 	calls   []streamCall
@@ -54,53 +49,52 @@ type streamStore struct {
 	keys    map[int64]string
 	results map[int64]string
 	last    int64
-	// epoch owns the execution, and session is the session it is assigned to, which a publication moves
+	// epoch and session track current ownership and assigned session across publications.
 	epoch   authority.Epoch
 	session string
-	// record is what the claim check answers, verified the error it answers in its place, and origin what ClaimOrigin answers
+	// record, verified, and origin configure VerifyClaim and ClaimOrigin responses.
 	record   workers.Record
 	verified error
 	origin   string
-	// parent replaces the parent a publication records, adoption the record an adoption answers, refused the error an adoption answers
-	// in its place, and reserved the answer of a child reservation, each when set
+	// parent, adoption, refused, and reserved override responses for publish, Adopt, and ReserveChild.
 	parent   string
 	adoption *workers.Record
 	refused  error
 	reserved string
-	// entered is told when an attempt begins, and the attempt then waits until release is closed, when they are set
+	// entered and release synchronize concurrent in-flight write tests.
 	entered chan struct{}
 	release chan struct{}
 }
 
-// newStreamStore returns a streamStore whose execution exec-1 runs on session sess-1 at generation 2 under epoch 3, with no receipt yet
+// newStreamStore creates a streamStore for exec-1 on sess-1 at generation 2, epoch 3.
 func newStreamStore(steps ...streamStep) *streamStore {
 	return &streamStore{steps: steps, keys: map[int64]string{}, results: map[int64]string{}, epoch: 3, session: "sess-1",
 		origin: "sess-1", record: workers.Record{Execution: "exec-1", Session: "sess-1", Kind: workers.KindCompute, Epoch: 3, Generation: 2,
 			Status: workers.StatusRunning}}
 }
 
-// streamOpening returns the opening of exec-1 on sess-1 at generation 2
+// streamOpening returns default Opening parameters for exec-1.
 func streamOpening() workers.Opening {
 	return workers.Opening{Execution: "exec-1", Session: "sess-1", Generation: 2, Proof: streamProof, Process: "proc-key"}
 }
 
-// openStream opens the stream of exec-1 on a new streamStore that answers with steps
+// openStream opens a Stream against a new streamStore configured with steps.
 func openStream(t *testing.T, steps ...streamStep) (*workers.Stream, *streamStore) {
 	t.Helper()
 	store := newStreamStore(steps...)
 	stream, err := workers.NewStream(t.Context(), store, streamOpening())
 	if err != nil {
-		t.Fatalf("NewStream = %v, want a stream", err)
+		t.Fatalf("NewStream = %v, want non-nil stream", err)
 	}
 	return stream, store
 }
 
-// streamAt returns the coordinates of a write of exec-1 at generation 2
+// streamAt builds an Ident for exec-1 at generation 2.
 func streamAt(epoch authority.Epoch, session string, sequence int64) workers.Ident {
 	return workers.Ident{Epoch: epoch, Execution: "exec-1", Session: session, Generation: 2, Sequence: sequence}
 }
 
-// attempt runs one attempt of a write the way the receipt transaction runs it, after the next step
+// attempt simulates one receipt transaction attempt using the next scripted streamStep.
 func (s *streamStore) attempt(call streamCall) (string, error) {
 	s.mu.Lock()
 	s.calls = append(s.calls, call)
@@ -129,16 +123,16 @@ func (s *streamStore) attempt(call streamCall) (string, error) {
 		return "", step.err
 	}
 	if call.at.Epoch != s.epoch {
-		return "", fault.Refuse(fault.ReasonStaleEpoch, "epoch", "another epoch owns the execution")
+		return "", fault.Refuse(fault.ReasonStaleEpoch, "epoch", "execution owned by another epoch")
 	}
 	key := call.operation + " " + call.payload
 	if stored, ok := s.keys[call.at.Sequence]; ok {
 		if stored != key {
-			return "", fault.Refuse(fault.ReasonAdmissionConflict, "sequence", "another payload was written at this place")
+			return "", fault.Refuse(fault.ReasonAdmissionConflict, "sequence", "sequence already used by different payload")
 		}
 	} else {
 		if call.at.Sequence != s.last+1 {
-			return "", fault.Refuse(fault.ReasonInvalidParams, "sequence", "a receipt follows the last one of its stream by 1")
+			return "", fault.Refuse(fault.ReasonInvalidParams, "sequence", "sequence must advance by 1")
 		}
 		answer, err := s.answer(call)
 		if err != nil {
@@ -152,8 +146,7 @@ func (s *streamStore) attempt(call streamCall) (string, error) {
 	return s.results[call.at.Sequence], nil
 }
 
-// answer returns the result the store records for a new write: the worker assignment of a publication, which moves the execution onto
-// the child its payload names, the reservation of a child.reserve under its claim, and the operation and place of any other write
+// answer synthesizes stored JSON results for publish, child.reserve, and generic writes.
 func (s *streamStore) answer(call streamCall) (string, error) {
 	switch call.operation {
 	case workers.OpCompressionPublish:
@@ -161,7 +154,7 @@ func (s *streamStore) answer(call streamCall) (string, error) {
 			Child string `json:"child_session_id"`
 		}
 		if err := json.Unmarshal([]byte(call.payload), &payload); err != nil || payload.Child == "" {
-			return "", fault.Refuse(fault.ReasonInvalidParams, "child_session_id", "the publication names no child")
+			return "", fault.Refuse(fault.ReasonInvalidParams, "child_session_id", "missing child_session_id")
 		}
 		parent := call.at.Session
 		if s.parent != "" {
@@ -181,7 +174,7 @@ func (s *streamStore) answer(call streamCall) (string, error) {
 	return fmt.Sprintf(`{"operation":%q,"sequence":%d,"value":null}`, call.operation, call.at.Sequence), nil
 }
 
-// writes returns every attempt of a write the store took, in order
+// writes returns all write attempts recorded by streamStore in order.
 func (s *streamStore) writes() []streamCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,7 +188,7 @@ func (s *streamStore) writes() []streamCall {
 	return out
 }
 
-// places returns the place of every attempt of a write the store took, in order
+// places returns the sequence numbers of all recorded write attempts.
 func (s *streamStore) places() []int64 {
 	var out []int64
 	for _, call := range s.writes() {
@@ -204,7 +197,7 @@ func (s *streamStore) places() []int64 {
 	return out
 }
 
-// callsOf returns the calls the store took at the entry point, in order
+// callsOf returns recorded calls matching entry in order.
 func (s *streamStore) callsOf(entry string) []streamCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -325,41 +318,38 @@ func (s *streamStore) PendingEvent(context.Context, string, string, string) (jso
 	return nil, errStreamUnused
 }
 
-// TestStreamOpensOnTheVerifiedExecution checks the open: the claim check with the proof at the session and generation of the opening,
-// then the claim origin, and a stream that writes under the epoch that owns the execution from the place after its last receipt. A
-// refused claim check passes through, a terminal execution is stale_generation, and a record that differs from the opening or fails its
-// check is a permanent store failure that carries no refusal. An execution with an unknown outcome opens, for Adopt to move.
+// TestStreamOpensOnTheVerifiedExecution checks VerifyClaim, ClaimOrigin, terminal rejection, and unknown execution opening.
 func TestStreamOpensOnTheVerifiedExecution(t *testing.T) {
 	store := newStreamStore()
 	store.record.Epoch, store.record.Sequence, store.origin = 7, 4, "sess-0"
 	stream, err := workers.NewStream(t.Context(), store, streamOpening())
 	if err != nil {
-		t.Fatalf("NewStream = %v, want a stream", err)
+		t.Fatalf("NewStream = %v, want non-nil stream", err)
 	}
 	if got, want := stream.At(), (workers.Ident{Epoch: 7, Execution: "exec-1", Session: "sess-1", Generation: 2, Sequence: 5}); got != want {
 		t.Errorf("At = %+v, want %+v", got, want)
 	}
 	if got := stream.Origin(); got != "sess-0" {
-		t.Errorf("Origin = %q, want sess-0, the session ClaimOrigin answered", got)
+		t.Errorf("Origin = %q, want sess-0", got)
 	}
 	want := []streamCall{
 		{entry: "verify", at: workers.Ident{Execution: "exec-1", Session: "sess-1", Generation: 2}, payload: streamProof},
 		{entry: "origin", at: workers.Ident{Execution: "exec-1", Session: "sess-1"}},
 	}
 	if got := store.calls; !slices.Equal(got, want) {
-		t.Errorf("the open made %+v, want %+v", got, want)
+		t.Errorf("open calls = %+v, want %+v", got, want)
 	}
 	for _, c := range []struct {
 		name   string
 		change func(*streamStore)
 		kind   error
 	}{
-		{"a refused claim check", func(s *streamStore) { s.verified = &fault.ProofRejected{Entity: "execution", ID: "exec-1"} },
+		{"refused claim check", func(s *streamStore) { s.verified = &fault.ProofRejected{Entity: "execution", ID: "exec-1"} },
 			fault.ErrProofRejected},
-		{"a terminal execution", func(s *streamStore) { s.record.Status = workers.StatusTerminal }, fault.ErrStaleGeneration},
-		{"a record of another session", func(s *streamStore) { s.record.Session = "sess-9" }, fault.ErrPermanent},
-		{"a record of another generation", func(s *streamStore) { s.record.Generation = 5 }, fault.ErrPermanent},
-		{"a record that fails its check", func(s *streamStore) { s.record.Sequence = -1 }, fault.ErrPermanent},
+		{"terminal execution", func(s *streamStore) { s.record.Status = workers.StatusTerminal }, fault.ErrStaleGeneration},
+		{"mismatched session", func(s *streamStore) { s.record.Session = "sess-9" }, fault.ErrPermanent},
+		{"mismatched generation", func(s *streamStore) { s.record.Generation = 5 }, fault.ErrPermanent},
+		{"invalid record", func(s *streamStore) { s.record.Sequence = -1 }, fault.ErrPermanent},
 	} {
 		store := newStreamStore()
 		c.change(store)
@@ -368,30 +358,29 @@ func TestStreamOpensOnTheVerifiedExecution(t *testing.T) {
 			t.Errorf("%s: NewStream = %v, want %v", c.name, err, c.kind)
 		}
 		if c.kind == fault.ErrPermanent && !fault.StoreFailure(err) {
-			t.Errorf("%s: NewStream = %v, which a settlement does not take for a store failure", c.name, err)
+			t.Errorf("%s: NewStream = %v, want fault.StoreFailure", c.name, err)
 		}
 	}
 	store = newStreamStore()
 	store.record.Status = workers.StatusUnknown
 	if _, err := workers.NewStream(t.Context(), store, streamOpening()); err != nil {
-		t.Errorf("an execution with an unknown outcome: NewStream = %v, want a stream that Adopt can move", err)
+		t.Errorf("unknown-status NewStream = %v, want non-nil stream", err)
 	}
 }
 
-// TestStreamSendsWritesInOrder checks that writes go one after another at the places 1, 2 and 3 under the epoch, on the session and at
-// the generation of the stream, each payload as sent, and that the typed verbs write through the stream.
+// TestStreamSendsWritesInOrder verifies sequential numbering across raw Persist and typed verb writes.
 func TestStreamSendsWritesInOrder(t *testing.T) {
 	stream, store := openStream(t)
 	ctx := t.Context()
 	first, err := stream.Persist(ctx, workers.OpTitleSource, json.RawMessage(`{ "source" : "user" }`))
 	if err != nil || string(first) != `{"operation":"session.title_source","sequence":1,"value":null}` {
-		t.Fatalf("Persist = %s, %v, want the stored result of place 1", first, err)
+		t.Fatalf("Persist = %s, %v, want sequence 1 result", first, err)
 	}
 	if err := workers.TouchActivity(ctx, stream, workers.Activity{}); err != nil {
-		t.Fatalf("TouchActivity on the stream = %v", err)
+		t.Fatalf("TouchActivity = %v", err)
 	}
 	if err := workers.ClearActivity(ctx, stream); err != nil {
-		t.Fatalf("ClearActivity on the stream = %v", err)
+		t.Fatalf("ClearActivity = %v", err)
 	}
 	want := []streamCall{
 		{entry: "persist", at: streamAt(3, "sess-1", 1), operation: workers.OpTitleSource, payload: `{ "source" : "user" }`},
@@ -400,37 +389,35 @@ func TestStreamSendsWritesInOrder(t *testing.T) {
 		{entry: "persist", at: streamAt(3, "sess-1", 3), operation: workers.OpActivityClear, payload: `{}`},
 	}
 	if got := store.writes(); !slices.Equal(got, want) {
-		t.Errorf("the writes went as %+v, want %+v", got, want)
+		t.Errorf("writes = %+v, want %+v", got, want)
 	}
 	if got := stream.At(); got != streamAt(3, "sess-1", 4) {
-		t.Errorf("At after three writes = %+v, want place 4", got)
+		t.Errorf("At = %+v, want sequence 4", got)
 	}
 	if err := stream.Flush(ctx); err != nil {
-		t.Errorf("Flush after three landed writes = %v, want nil", err)
+		t.Errorf("Flush = %v, want nil", err)
 	}
 	if result, err := stream.Retry(ctx); result != nil || err != nil {
-		t.Errorf("Retry with nothing pending = %s, %v, want nil and nil", result, err)
+		t.Errorf("Retry when idle = %s, %v, want nil, nil", result, err)
 	}
 }
 
-// TestStreamRoutesLedgerAndChildWrites checks the three entry points: a ledger operation goes to the ledger with the process of the
-// stream, a child.reserve sent through Persist reserves under the claim of the opening, which allows no child when it is zero, and
-// ReserveChild reserves under the claim it is given and reads the reservation back. An unreadable reservation is a permanent failure.
+// TestStreamRoutesLedgerAndChildWrites verifies routing to Ledger and ReserveChild and permanent error handling.
 func TestStreamRoutesLedgerAndChildWrites(t *testing.T) {
 	stream, store := openStream(t)
 	ctx := t.Context()
 	if err := workers.WithdrawDelegation(ctx, stream, "deleg-1"); err != nil {
-		t.Fatalf("WithdrawDelegation on the stream = %v", err)
+		t.Fatalf("WithdrawDelegation = %v", err)
 	}
 	refused, err := stream.Persist(ctx, workers.OpChildReserve, json.RawMessage(`{"secret":"0123456789abcdef0123"}`))
 	if err != nil || string(refused) != `{"refused":"delegation_depth_exceeded"}` {
-		t.Fatalf("child.reserve through Persist = %s, %v, want the depth refusal of a zero claim", refused, err)
+		t.Fatalf("Persist(child.reserve) = %s, %v, want depth refusal", refused, err)
 	}
 	claim := workers.ChildClaim{Profile: "pr", PID: 42, Birth: 1.5, Principal: "local:proc-key", Subagent: "sub-1", Children: 2, Depth: 1}
 	reservation, err := stream.ReserveChild(ctx, "fedcba9876543210fedc", claim)
 	if child := (workers.Child{Session: "sess-child", Execution: "exec-1/child:00000000000000aa"}); err != nil || reservation.Refused != "" ||
 		reservation.Child == nil || *reservation.Child != child {
-		t.Fatalf("ReserveChild = %+v, %v, want the child %+v", reservation, err, child)
+		t.Fatalf("ReserveChild = %+v, %v, want %+v", reservation, err, child)
 	}
 	want := []streamCall{
 		{entry: "ledger", at: streamAt(3, "sess-1", 1), operation: workers.OpDelegationUnscheduled, payload: `{"delegation_id":"deleg-1"}`,
@@ -440,93 +427,86 @@ func TestStreamRoutesLedgerAndChildWrites(t *testing.T) {
 			claim: claim},
 	}
 	if got := store.writes(); !slices.Equal(got, want) {
-		t.Errorf("the writes went as %+v, want %+v", got, want)
+		t.Errorf("writes = %+v, want %+v", got, want)
 	}
 	store.reserved = `{}`
 	if _, err := stream.ReserveChild(ctx, "fedcba9876543210fedd", claim); !errors.Is(err, fault.ErrPermanent) {
-		t.Errorf("a reservation with neither a child nor a code: ReserveChild = %v, want a permanent store failure", err)
+		t.Errorf("ReserveChild({}) = %v, want ErrPermanent", err)
 	}
 	if err := stream.Flush(ctx); err != nil {
-		t.Errorf("Flush after a reservation that landed and could not be read = %v, want nil, since the write landed", err)
+		t.Errorf("Flush after landed unreadable reservation = %v, want nil", err)
 	}
 }
 
-// TestStreamFailureIsSticky checks that a refused write answers its refusal, keeps its entry pending at its place, and stops the stream:
-// later writes and Flush answer Stopped with that refusal and send nothing, until Retry sends the same entry again and it lands.
+// TestStreamFailureIsSticky checks that store refusals stick as Stopped until Retry succeeds.
 func TestStreamFailureIsSticky(t *testing.T) {
 	refusal := &fault.Stale{Kind: fault.StaleGeneration, Entity: "worker_execution", ID: "exec-1"}
 	stream, store := openStream(t, streamStep{err: refusal}, streamStep{})
 	ctx := t.Context()
 	_, err := stream.Persist(ctx, workers.OpTitleSource, json.RawMessage(`{"source":"llm"}`))
 	if _, stopped := errors.AsType[*workers.Stopped](err); stopped || !errors.Is(err, fault.ErrStaleGeneration) {
-		t.Fatalf("the refused write = %v, want its stale_generation refusal itself", err)
+		t.Fatalf("refused write = %v, want unwrapped stale_generation", err)
 	}
 	_, err = stream.Persist(ctx, workers.OpTitleSource, json.RawMessage(`{"source":"user"}`))
 	if stopped, ok := errors.AsType[*workers.Stopped](err); !ok || stopped.Err != error(refusal) || !errors.Is(err, fault.ErrStaleGeneration) {
-		t.Errorf("a write after the refusal = %v, want Stopped with the refusal", err)
+		t.Errorf("write after refusal = %v, want Stopped wrapping refusal", err)
 	}
 	if err := workers.ClearActivity(ctx, stream); !errors.Is(err, fault.ErrStaleGeneration) {
-		t.Errorf("a typed verb after the refusal = %v, want Stopped with the refusal", err)
+		t.Errorf("ClearActivity after refusal = %v, want Stopped wrapping refusal", err)
 	}
 	if _, stopped := errors.AsType[*workers.Stopped](stream.Flush(ctx)); !stopped {
-		t.Errorf("Flush after the refusal = %v, want Stopped", stream.Flush(ctx))
+		t.Errorf("Flush after refusal = %v, want Stopped", stream.Flush(ctx))
 	}
 	if got := store.places(); !slices.Equal(got, []int64{1}) || stream.At().Sequence != 1 {
-		t.Errorf("after the refusal the store took places %v and the stream is at %d, want only place 1, still pending", got,
-			stream.At().Sequence)
+		t.Errorf("places=%v, sequence=%d, want [1] and 1", got, stream.At().Sequence)
 	}
 	result, err := stream.Retry(ctx)
 	if err != nil || string(result) != `{"operation":"session.title_source","sequence":1,"value":null}` {
-		t.Fatalf("Retry = %s, %v, want the stored result of the refused write", result, err)
+		t.Fatalf("Retry = %s, %v, want stored result", result, err)
 	}
 	if _, err := stream.Persist(ctx, workers.OpTitleSource, json.RawMessage(`{"source":"user"}`)); err != nil {
-		t.Fatalf("a write after the retry = %v, want it sent", err)
+		t.Fatalf("write after Retry = %v", err)
 	}
 	writes := store.writes()
 	if len(writes) != 3 || writes[1] != writes[0] || writes[2].at.Sequence != 2 || writes[2].payload != `{"source":"user"}` {
-		t.Errorf("the writes went as %+v, want the refused write twice at place 1, then the next at place 2", writes)
+		t.Errorf("writes = %+v, want retry at sequence 1 then sequence 2", writes)
 	}
 }
 
-// TestStreamKeepsThePendingEntry checks the entry a failed write keeps: the bytes the caller sent go again, though the caller changed
-// them afterwards, and a write that committed before its answer failed replays its receipt at its place, so it lands once and the next
-// write follows it.
+// TestStreamKeepsThePendingEntry checks that pending payloads are defensively cloned and lost commits replay cleanly.
 func TestStreamKeepsThePendingEntry(t *testing.T) {
 	ctx := t.Context()
 	stream, store := openStream(t, streamStep{err: fault.Refuse(fault.ReasonStaleGeneration, "", "")}, streamStep{})
 	payload := []byte(`{"content":"frozen"}`)
 	if _, err := stream.Persist(ctx, workers.OpUserContent, payload); err == nil {
-		t.Fatal("the refused write = nil, want its refusal")
+		t.Fatal("Persist = nil, want refusal")
 	}
 	copy(payload, `{"content":"change"}`)
 	if _, err := stream.Retry(ctx); err != nil {
 		t.Fatalf("Retry = %v", err)
 	}
 	if writes := store.writes(); len(writes) != 2 || writes[1].payload != `{"content":"frozen"}` || writes[1].at.Sequence != 1 {
-		t.Errorf("the writes went as %+v, want the payload as first sent again at place 1", writes)
+		t.Errorf("writes = %+v, want original payload retried at sequence 1", writes)
 	}
 
 	stream, store = openStream(t, streamStep{err: &fault.StoreError{Kind: fault.ErrPermanent}, lost: true}, streamStep{})
 	if _, err := stream.Persist(ctx, workers.OpMainUsage, json.RawMessage(`{"input_tokens":10}`)); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a write whose answer failed = %v, want the permanent failure", err)
+		t.Fatalf("Persist = %v, want ErrPermanent", err)
 	}
 	if _, err := stream.Retry(ctx); err != nil {
 		t.Fatalf("Retry = %v", err)
 	}
 	if _, err := stream.Persist(ctx, workers.OpMainUsage, json.RawMessage(`{"input_tokens":20}`)); err != nil {
-		t.Fatalf("the next write = %v", err)
+		t.Fatalf("next Persist = %v", err)
 	}
 	writes := store.writes()
 	if got := store.places(); !slices.Equal(got, []int64{1, 1, 2}) || writes[1].payload != `{"input_tokens":10}` ||
 		writes[2].payload != `{"input_tokens":20}` || len(store.keys) != 2 {
-		t.Errorf("the writes went as %+v with %d receipts, want the first one twice at place 1 and two receipts", writes, len(store.keys))
+		t.Errorf("writes = %+v (receipts=%d), want replay at sequence 1 then sequence 2", writes, len(store.keys))
 	}
 }
 
-// TestStreamResendsOnlyOnAnUnknownOutcome checks which failures send the same entry again: a write lock wait that gave up, a failing disk
-// that may have committed the write and a full disk do, after ResendPause when the attempt failed at once, and a store that can't be
-// reached does once an earlier attempt ended without a known outcome. A refusal, a permanent failure, a store that can't be reached on
-// the first attempt, a replaced database and a lost summary lease end the sends at once.
+// TestStreamResendsOnlyOnAnUnknownOutcome verifies retry behavior across transient, unavailable, and terminal errors.
 func TestStreamResendsOnlyOnAnUnknownOutcome(t *testing.T) {
 	contention := fault.Contention("The session database was busy.", nil)
 	unreachable := &fault.StoreError{Kind: fault.ErrUnavailable}
@@ -537,17 +517,17 @@ func TestStreamResendsOnlyOnAnUnknownOutcome(t *testing.T) {
 		attempts int
 		elapsed  time.Duration
 	}{
-		{"a write lock wait that gave up", []streamStep{{cost: time.Minute, err: contention}, {}}, nil, 2, time.Minute},
-		{"a failing disk after the commit", []streamStep{{err: &fault.StoreError{Kind: fault.ErrTransient}, lost: true}, {}}, nil, 2,
+		{"contention timeout", []streamStep{{cost: time.Minute, err: contention}, {}}, nil, 2, time.Minute},
+		{"transient disk error after commit", []streamStep{{err: &fault.StoreError{Kind: fault.ErrTransient}, lost: true}, {}}, nil, 2,
 			time.Second},
-		{"a full disk", []streamStep{{err: &fault.StoreError{Kind: fault.ErrDiskFull}}, {}}, nil, 2, time.Second},
-		{"a store that can't be reached after a wait that gave up",
+		{"disk full", []streamStep{{err: &fault.StoreError{Kind: fault.ErrDiskFull}}, {}}, nil, 2, time.Second},
+		{"unavailable after contention",
 			[]streamStep{{cost: time.Minute, err: contention}, {err: unreachable}, {}}, nil, 3, time.Minute + time.Second},
-		{"a refusal", []streamStep{{err: fault.Refuse(fault.ReasonStaleEpoch, "epoch", "")}, {}}, fault.ErrStaleEpoch, 1, 0},
-		{"a permanent failure", []streamStep{{err: &fault.StoreError{Kind: fault.ErrPermanent}}, {}}, fault.ErrPermanent, 1, 0},
-		{"a store that can't be reached", []streamStep{{err: unreachable}, {}}, fault.ErrUnavailable, 1, 0},
-		{"a replaced database", []streamStep{{err: &fault.StoreError{Kind: fault.ErrReplaced}}, {}}, fault.ErrReplaced, 1, 0},
-		{"a lost summary lease", []streamStep{{err: fault.CompressionBusy("sess-1", "")}, {}}, fault.ErrCompressionBusy, 1, 0},
+		{"refusal", []streamStep{{err: fault.Refuse(fault.ReasonStaleEpoch, "epoch", "")}, {}}, fault.ErrStaleEpoch, 1, 0},
+		{"permanent error", []streamStep{{err: &fault.StoreError{Kind: fault.ErrPermanent}}, {}}, fault.ErrPermanent, 1, 0},
+		{"unavailable on first attempt", []streamStep{{err: unreachable}, {}}, fault.ErrUnavailable, 1, 0},
+		{"replaced database", []streamStep{{err: &fault.StoreError{Kind: fault.ErrReplaced}}, {}}, fault.ErrReplaced, 1, 0},
+		{"compression busy", []streamStep{{err: fault.CompressionBusy("sess-1", "")}, {}}, fault.ErrCompressionBusy, 1, 0},
 	}
 	for _, c := range cases {
 		synctest.Test(t, func(t *testing.T) {
@@ -557,24 +537,20 @@ func TestStreamResendsOnlyOnAnUnknownOutcome(t *testing.T) {
 			elapsed := time.Since(start)
 			switch {
 			case c.kind == nil && (err != nil || string(result) != `{"operation":"session.title_source","sequence":1,"value":null}`):
-				t.Errorf("%s: Persist = %s, %v, want the stored result", c.name, result, err)
+				t.Errorf("%s: Persist = %s, %v, want stored result", c.name, result, err)
 			case c.kind == nil && (len(store.keys) != 1 || stream.At().Sequence != 2):
-				t.Errorf("%s: %d receipts with the stream at %d, want one receipt and place 2 next", c.name, len(store.keys), stream.At().Sequence)
+				t.Errorf("%s: receipts=%d, sequence=%d, want 1 receipt and sequence 2", c.name, len(store.keys), stream.At().Sequence)
 			case c.kind != nil && !errors.Is(err, c.kind):
 				t.Errorf("%s: Persist = %v, want %v", c.name, err, c.kind)
 			}
 			if places := store.places(); !slices.Equal(places, slices.Repeat([]int64{1}, c.attempts)) || elapsed != c.elapsed {
-				t.Errorf("%s: %d attempts over %v, want %d at place 1 over %v", c.name, len(places), elapsed, c.attempts, c.elapsed)
+				t.Errorf("%s: %d attempts in %v, want %d in %v", c.name, len(places), elapsed, c.attempts, c.elapsed)
 			}
 		})
 	}
 }
 
-// TestStreamResendWindow pins the resend forecast with the cases of upstream's table: the same entry goes again while ResendWindow,
-// counted from the first attempt, has room for another attempt as slow as the slowest so far, a store that can't be reached pauses
-// ResendPause before each attempt, and an answer ends the sends at once. Waits that fail at once are paced by ResendPause, so the store
-// is never asked in a loop. Once the sends end, the failure stands: Flush and later writes answer Stopped, nothing more is sent, and the
-// entry keeps place 1.
+// TestStreamResendWindow verifies retry window pacing, attempt counts, and sticky failure after exhaustion.
 func TestStreamResendWindow(t *testing.T) {
 	contention := func(cost time.Duration) streamStep {
 		return streamStep{cost: cost, err: fault.Contention("The session database was busy.", nil)}
@@ -587,15 +563,15 @@ func TestStreamResendWindow(t *testing.T) {
 		attempts    int
 		elapsed     time.Duration
 	}{
-		{"waits of 20 s", contention(20 * time.Second), contention(20 * time.Second), fault.ErrContention, 9, 180 * time.Second},
-		{"waits of 75 s", contention(75 * time.Second), contention(75 * time.Second), fault.ErrContention, 2, 150 * time.Second},
-		{"an unreachable store after a wait of 20 s", contention(20 * time.Second), unreachable, fault.ErrUnavailable, 142, 161 * time.Second},
-		{"an unreachable store after a wait of 75 s", contention(75 * time.Second), unreachable, fault.ErrUnavailable, 32, 106 * time.Second},
-		{"a refusal after a wait", contention(20 * time.Second), streamStep{err: fault.Refuse(fault.ReasonStaleGeneration, "", "")},
+		{"20s waits", contention(20 * time.Second), contention(20 * time.Second), fault.ErrContention, 9, 180 * time.Second},
+		{"75s waits", contention(75 * time.Second), contention(75 * time.Second), fault.ErrContention, 2, 150 * time.Second},
+		{"unavailable after 20s wait", contention(20 * time.Second), unreachable, fault.ErrUnavailable, 142, 161 * time.Second},
+		{"unavailable after 75s wait", contention(75 * time.Second), unreachable, fault.ErrUnavailable, 32, 106 * time.Second},
+		{"refusal after wait", contention(20 * time.Second), streamStep{err: fault.Refuse(fault.ReasonStaleGeneration, "", "")},
 			fault.ErrStaleGeneration, 2, 20 * time.Second},
-		{"a permanent failure after a wait", contention(20 * time.Second), streamStep{err: &fault.StoreError{Kind: fault.ErrPermanent}},
+		{"permanent error after wait", contention(20 * time.Second), streamStep{err: &fault.StoreError{Kind: fault.ErrPermanent}},
 			fault.ErrPermanent, 2, 20 * time.Second},
-		{"waits that fail at once", contention(0), contention(0), fault.ErrContention, 180, 180 * time.Second},
+		{"immediate waits", contention(0), contention(0), fault.ErrContention, 180, 180 * time.Second},
 	}
 	for _, c := range cases {
 		synctest.Test(t, func(t *testing.T) {
@@ -607,71 +583,67 @@ func TestStreamResendWindow(t *testing.T) {
 				t.Errorf("%s: Persist = %v, want %v", c.name, err, c.kind)
 			}
 			if places := store.places(); !slices.Equal(places, slices.Repeat([]int64{1}, c.attempts)) || elapsed != c.elapsed {
-				t.Errorf("%s: %d attempts over %v, want %d at place 1 over %v", c.name, len(places), elapsed, c.attempts, c.elapsed)
+				t.Errorf("%s: %d attempts in %v, want %d in %v", c.name, len(places), elapsed, c.attempts, c.elapsed)
 			}
 			if err := stream.Flush(t.Context()); !errors.Is(err, c.kind) {
-				t.Errorf("%s: Flush = %v, want Stopped with %v", c.name, err, c.kind)
+				t.Errorf("%s: Flush = %v, want Stopped wrapping %v", c.name, err, c.kind)
 			} else if _, stopped := errors.AsType[*workers.Stopped](err); !stopped {
 				t.Errorf("%s: Flush = %v, want Stopped", c.name, err)
 			}
 			if _, err := stream.Persist(t.Context(), workers.OpActivityClear, json.RawMessage(`{}`)); !errors.Is(err, c.kind) {
-				t.Errorf("%s: a later write = %v, want Stopped with %v", c.name, err, c.kind)
+				t.Errorf("%s: subsequent write = %v, want Stopped wrapping %v", c.name, err, c.kind)
 			}
 			if got := len(store.places()); got != c.attempts || stream.At().Sequence != 1 {
-				t.Errorf("%s: %d attempts after the later write with the stream at %d, want %d and place 1", c.name, got, stream.At().Sequence,
-					c.attempts)
+				t.Errorf("%s: attempts=%d, sequence=%d, want %d and 1", c.name, got, stream.At().Sequence, c.attempts)
 			}
 		})
 	}
 }
 
-// TestStreamSendsAgainAWriteItsCallerLeft checks the one failure that does not stand: a write whose caller's context ended before the
-// store saw it, or while the store ran it, goes again before the next write, and Flush sends it too. A write that committed while its
-// caller left replays its receipt, so it lands once.
+// TestStreamSendsAgainAWriteItsCallerLeft checks that caller-canceled writes remain non-sticky and resend before later writes or Flush.
 func TestStreamSendsAgainAWriteItsCallerLeft(t *testing.T) {
 	stream, store := openStream(t)
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := stream.Persist(gone, workers.OpTitleSource, json.RawMessage(`{"source":"llm"}`)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a write whose context ended = %v, want context.Canceled", err)
+		t.Fatalf("canceled Persist = %v, want context.Canceled", err)
 	}
 	if got := store.writes(); len(got) != 0 {
-		t.Fatalf("the store took %+v from a write whose context ended, want nothing", got)
+		t.Fatalf("canceled Persist wrote %+v, want 0 writes", got)
 	}
 	result, err := stream.Persist(t.Context(), workers.OpTitleSource, json.RawMessage(`{"source":"user"}`))
 	if err != nil || string(result) != `{"operation":"session.title_source","sequence":2,"value":null}` {
-		t.Fatalf("the next write = %s, %v, want its stored result at place 2", result, err)
+		t.Fatalf("next Persist = %s, %v, want sequence 2 result", result, err)
 	}
 
 	leaving, leave := context.WithCancel(t.Context())
 	store.steps = []streamStep{{during: leave, err: context.Canceled, lost: true}, {}}
 	if _, err := stream.Persist(leaving, workers.OpEnd, json.RawMessage(`{"end_reason":"user_exit"}`)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a write whose caller left while the store ran it = %v, want context.Canceled", err)
+		t.Fatalf("mid-call canceled Persist = %v, want context.Canceled", err)
 	}
 	if err := workers.ClearActivity(t.Context(), stream); err != nil {
-		t.Fatalf("the next write = %v, want it sent after the left write", err)
+		t.Fatalf("ClearActivity after mid-call cancel = %v", err)
 	}
 
 	gone, cancel = context.WithCancel(t.Context())
 	cancel()
 	if _, err := stream.Persist(gone, workers.OpActivityClear, json.RawMessage(`{}`)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a write whose context ended = %v, want context.Canceled", err)
+		t.Fatalf("canceled Persist = %v, want context.Canceled", err)
 	}
 	if err := stream.Flush(t.Context()); err != nil {
-		t.Fatalf("Flush = %v, want the left write sent and nil", err)
+		t.Fatalf("Flush = %v, want nil", err)
 	}
 	writes := store.writes()
 	if got := store.places(); !slices.Equal(got, []int64{1, 2, 3, 3, 4, 5}) || writes[0].payload != `{"source":"llm"}` ||
 		writes[1].payload != `{"source":"user"}` || writes[3] != writes[2] || writes[4].operation != workers.OpActivityClear {
-		t.Errorf("the writes went as %+v, want each left write sent before the next one, once at its own place", writes)
+		t.Errorf("writes = %+v, want sequential resend before subsequent operations", writes)
 	}
 	if len(store.keys) != 5 || stream.At().Sequence != 6 {
-		t.Errorf("%d receipts with the stream at %d, want 5 receipts and place 6 next", len(store.keys), stream.At().Sequence)
+		t.Errorf("receipts=%d, sequence=%d, want 5 receipts and sequence 6", len(store.keys), stream.At().Sequence)
 	}
 }
 
-// TestStreamPendingReceipt checks a stream with a write in flight: a call whose context ended while that write holds the stream answers
-// ErrPendingReceipt and sends nothing, Flush does too, and a write with a live context waits its turn and takes the next place.
+// TestStreamPendingReceipt checks ErrPendingReceipt when a caller context cancels while waiting behind an active write.
 func TestStreamPendingReceipt(t *testing.T) {
 	stream, store := openStream(t)
 	store.entered, store.release = make(chan struct{}, 2), make(chan struct{})
@@ -685,22 +657,22 @@ func TestStreamPendingReceipt(t *testing.T) {
 	cancel()
 	_, err := stream.Persist(gone, workers.OpTitleSource, json.RawMessage(`{"source":"user"}`))
 	if !errors.Is(err, workers.ErrPendingReceipt) || !errors.Is(err, fault.ErrConflict) {
-		t.Errorf("a write while another is in flight = %v, want ErrPendingReceipt", err)
+		t.Errorf("concurrent canceled Persist = %v, want ErrPendingReceipt", err)
 	}
 	if _, err := stream.ReserveChild(gone, "0123456789abcdef0123", workers.ChildClaim{}); !errors.Is(err, workers.ErrPendingReceipt) {
-		t.Errorf("ReserveChild while a write is in flight = %v, want ErrPendingReceipt", err)
+		t.Errorf("concurrent canceled ReserveChild = %v, want ErrPendingReceipt", err)
 	}
 	if _, err := stream.Retry(gone); !errors.Is(err, workers.ErrPendingReceipt) {
-		t.Errorf("Retry while a write is in flight = %v, want ErrPendingReceipt", err)
+		t.Errorf("concurrent canceled Retry = %v, want ErrPendingReceipt", err)
 	}
 	if _, err := stream.Adopt(gone, 4); !errors.Is(err, workers.ErrPendingReceipt) {
-		t.Errorf("Adopt while a write is in flight = %v, want ErrPendingReceipt", err)
+		t.Errorf("concurrent canceled Adopt = %v, want ErrPendingReceipt", err)
 	}
 	if err := stream.Flush(gone); !errors.Is(err, workers.ErrPendingReceipt) {
-		t.Errorf("Flush while a write is in flight = %v, want ErrPendingReceipt", err)
+		t.Errorf("concurrent canceled Flush = %v, want ErrPendingReceipt", err)
 	}
 	if got := stream.At(); got != streamAt(3, "sess-1", 1) {
-		t.Errorf("At while the first write is in flight = %+v, want place 1", got)
+		t.Errorf("At while write in flight = %+v, want sequence 1", got)
 	}
 	second := make(chan error, 1)
 	go func() {
@@ -709,71 +681,66 @@ func TestStreamPendingReceipt(t *testing.T) {
 	}()
 	close(store.release)
 	if err := <-first; err != nil {
-		t.Errorf("the write in flight = %v, want it landed", err)
+		t.Errorf("first write = %v, want nil", err)
 	}
 	if err := <-second; err != nil {
-		t.Errorf("the write that waited = %v, want it landed", err)
+		t.Errorf("queued write = %v, want nil", err)
 	}
 	writes := store.writes()
 	if got := store.places(); !slices.Equal(got, []int64{1, 2}) || writes[0].payload != `{"source":"llm"}` ||
 		writes[1].payload != `{"source":"user"}` || len(store.callsOf("adopt")) != 0 {
-		t.Errorf("the writes went as %+v, want the write in flight at place 1 and the one that waited at place 2, and no adoption", writes)
+		t.Errorf("writes = %+v, want [1, 2] without adopt", writes)
 	}
 	if err := stream.Flush(t.Context()); err != nil {
-		t.Errorf("Flush once both landed = %v, want nil", err)
+		t.Errorf("Flush = %v, want nil", err)
 	}
 }
 
-// TestStreamFollowsAPublication checks that a publication moves the stream onto the continuation its result records, so later writes
-// address it while the origin stays, and that a publication result that moved the execution away from another session is a permanent
-// failure that keeps the stream on its session and its place.
+// TestStreamFollowsAPublication verifies that compression.publish updates the stream session while preserving Origin.
 func TestStreamFollowsAPublication(t *testing.T) {
 	stream, store := openStream(t)
 	ctx := t.Context()
 	if _, err := stream.Persist(ctx, workers.OpCompressionPublish, json.RawMessage(`{"child_session_id":"sess-2"}`)); err != nil {
-		t.Fatalf("the publication = %v", err)
+		t.Fatalf("publish = %v", err)
 	}
 	if got := stream.At(); got != streamAt(3, "sess-2", 2) {
-		t.Errorf("At after the publication = %+v, want sess-2 at place 2", got)
+		t.Errorf("At after publish = %+v, want sess-2 at sequence 2", got)
 	}
 	published, err := workers.PublishCompressionChild(ctx, stream, workers.NewPublication("sess-3", "cli", nil))
 	if err != nil || published.Parent != "sess-2" || published.Session != "sess-3" {
-		t.Fatalf("PublishCompressionChild on the stream = %+v, %v, want a move from sess-2 to sess-3", published, err)
+		t.Fatalf("PublishCompressionChild = %+v, %v, want move from sess-2 to sess-3", published, err)
 	}
 	if err := workers.ClearActivity(ctx, stream); err != nil {
-		t.Fatalf("a write after two publications = %v", err)
+		t.Fatalf("ClearActivity after two publications = %v", err)
 	}
 	var sessions []string
 	for _, write := range store.writes() {
 		sessions = append(sessions, write.at.Session)
 	}
 	if !slices.Equal(sessions, []string{"sess-1", "sess-2", "sess-3"}) || stream.Origin() != "sess-1" {
-		t.Errorf("the writes addressed %v with the origin %q, want sess-1, sess-2, sess-3 and the origin sess-1", sessions, stream.Origin())
+		t.Errorf("sessions=%v, origin=%q, want [sess-1 sess-2 sess-3] and sess-1", sessions, stream.Origin())
 	}
 	store.parent = "sess-9"
 	if _, err := stream.Persist(ctx, workers.OpCompressionPublish, json.RawMessage(`{"child_session_id":"sess-4"}`)); !errors.Is(err,
 		fault.ErrPermanent) {
-		t.Errorf("a publication that moved the execution away from sess-9 = %v, want a permanent store failure", err)
+		t.Errorf("mismatched publish parent = %v, want ErrPermanent", err)
 	}
 	if got := stream.At(); got != streamAt(3, "sess-3", 4) {
-		t.Errorf("At after the mismatched publication = %+v, want sess-3 at place 4, still pending", got)
+		t.Errorf("At after mismatched publish = %+v, want sess-3 at sequence 4", got)
 	}
 	if _, err := stream.Persist(ctx, workers.OpActivityClear, json.RawMessage(`{}`)); !errors.Is(err, fault.ErrPermanent) {
-		t.Errorf("a write after the mismatched publication = %v, want Stopped with the failure", err)
+		t.Errorf("write after mismatched publish = %v, want Stopped wrapping ErrPermanent", err)
 	}
 }
 
-// TestStreamAdopt checks the adoption: a write that committed under the old epoch and lost its answer replays once under the new epoch,
-// a pending publication that committed is adopted on the continuation PublicationTarget names and replays onto it, and the stream then
-// writes on. An older epoch is refused before the store, and a refused adoption or a record that is not the adoption asked for leaves the
-// stream as it was.
+// TestStreamAdopt checks epoch adoption, pending publication target resolution, and mismatched record validation.
 func TestStreamAdopt(t *testing.T) {
 	ctx := t.Context()
 	lost := streamStep{err: &fault.StoreError{Kind: fault.ErrPermanent}, lost: true}
 
 	stream, store := openStream(t, lost, streamStep{})
 	if _, err := stream.Persist(ctx, workers.OpMainUsage, json.RawMessage(`{"input_tokens":10}`)); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a write whose answer failed = %v, want the permanent failure", err)
+		t.Fatalf("lost write = %v, want ErrPermanent", err)
 	}
 	record, err := stream.Adopt(ctx, 4)
 	want := workers.Record{Execution: "exec-1", Session: "sess-1", Kind: workers.KindCompute, Epoch: 4, Generation: 2,
@@ -782,7 +749,7 @@ func TestStreamAdopt(t *testing.T) {
 		t.Fatalf("Adopt = %+v, %v, want %+v", record, err, want)
 	}
 	if _, err := stream.Persist(ctx, workers.OpMainUsage, json.RawMessage(`{"input_tokens":5}`)); err != nil {
-		t.Fatalf("a write after the adoption = %v", err)
+		t.Fatalf("write after Adopt = %v", err)
 	}
 	adopted := []streamCall{{entry: "adopt", at: workers.Ident{Epoch: 4, Execution: "exec-1", Session: "sess-1", Generation: 2},
 		payload: streamProof}}
@@ -792,69 +759,69 @@ func TestStreamAdopt(t *testing.T) {
 		{entry: "persist", at: streamAt(4, "sess-1", 2), operation: workers.OpMainUsage, payload: `{"input_tokens":5}`},
 	}
 	if got := store.callsOf("adopt"); !slices.Equal(got, adopted) {
-		t.Errorf("the adoption asked %+v, want %+v", got, adopted)
+		t.Errorf("adopt calls = %+v, want %+v", got, adopted)
 	}
 	if got := store.writes(); !slices.Equal(got, writes) || len(store.keys) != 2 || len(store.callsOf("target")) != 0 {
-		t.Errorf("the writes went as %+v with %d receipts, want %+v with 2 receipts and no publication read", got, len(store.keys), writes)
+		t.Errorf("writes = %+v (receipts=%d), want %+v with 2 receipts and 0 target calls", got, len(store.keys), writes)
 	}
 
 	stream, store = openStream(t, lost, streamStep{})
 	publication := `{"child_session_id":"sess-2"}`
 	if _, err := stream.Persist(ctx, workers.OpCompressionPublish, json.RawMessage(publication)); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a publication whose answer failed = %v, want the permanent failure", err)
+		t.Fatalf("lost publish = %v, want ErrPermanent", err)
 	}
 	if got := stream.At(); got != streamAt(3, "sess-1", 1) {
-		t.Fatalf("At after the publication whose answer failed = %+v, want sess-1 at place 1", got)
+		t.Fatalf("At after lost publish = %+v, want sess-1 at sequence 1", got)
 	}
 	if record, err := stream.Adopt(ctx, 4); err != nil || record.Session != "sess-2" || record.Epoch != 4 {
-		t.Fatalf("Adopt with a pending publication = %+v, %v, want the execution on sess-2 under epoch 4", record, err)
+		t.Fatalf("Adopt with pending publish = %+v, %v, want sess-2 under epoch 4", record, err)
 	}
 	if got := stream.At(); got != streamAt(4, "sess-2", 2) {
-		t.Errorf("At after the adoption = %+v, want sess-2 at place 2 under epoch 4", got)
+		t.Errorf("At after Adopt = %+v, want sess-2 at sequence 2 under epoch 4", got)
 	}
 	targets := []streamCall{{entry: "target", at: streamAt(3, "sess-1", 1), operation: workers.OpCompressionPublish, payload: publication}}
 	if got := store.callsOf("target"); !slices.Equal(got, targets) {
-		t.Errorf("the publication read was %+v, want %+v", got, targets)
+		t.Errorf("PublicationTarget calls = %+v, want %+v", got, targets)
 	}
 	if got := store.callsOf("adopt"); len(got) != 1 || got[0].at.Session != "sess-2" {
-		t.Errorf("the adoption asked %+v, want it on sess-2", got)
+		t.Errorf("adopt calls = %+v, want session sess-2", got)
 	}
 	if err := workers.ClearActivity(ctx, stream); err != nil {
-		t.Fatalf("a write after the adoption = %v", err)
+		t.Fatalf("ClearActivity after Adopt = %v", err)
 	}
 	if got := store.writes(); len(got) != 3 || got[1].at != streamAt(4, "sess-1", 1) || got[2].at != streamAt(4, "sess-2", 2) ||
 		len(store.keys) != 2 {
-		t.Errorf("the writes went as %+v, want the publication replayed at its own place and session under epoch 4, then sess-2", got)
+		t.Errorf("writes = %+v (receipts=%d), want replay at sess-1 then sess-2", got, len(store.keys))
 	}
 
 	stream, store = openStream(t)
 	if _, err := stream.Persist(ctx, workers.OpActivityClear, json.RawMessage(`{}`)); err != nil {
-		t.Fatalf("a write = %v", err)
+		t.Fatalf("Persist = %v", err)
 	}
 	if _, err := stream.Adopt(ctx, 4); err != nil || stream.At() != streamAt(4, "sess-1", 2) || len(store.writes()) != 1 {
-		t.Errorf("Adopt with nothing pending = %v at %+v after %d attempts, want epoch 4 at place 2 and nothing sent", err, stream.At(),
+		t.Errorf("Adopt when idle = %v, At=%+v, writes=%d, want nil at epoch 4 sequence 2 with 1 write", err, stream.At(),
 			len(store.writes()))
 	}
 	if _, err := stream.Adopt(ctx, 2); !errors.Is(err, fault.ErrStaleEpoch) || len(store.callsOf("adopt")) != 1 {
-		t.Errorf("Adopt under an older epoch = %v after %d adoptions, want stale_epoch before the store", err, len(store.callsOf("adopt")))
+		t.Errorf("Adopt(older epoch) = %v (adopt calls=%d), want stale_epoch before store", err, len(store.callsOf("adopt")))
 	}
 
 	for _, c := range []struct {
 		name   string
 		change func(*workers.Record)
 	}{
-		{"a refused adoption", nil},
-		{"another execution", func(r *workers.Record) { r.Execution = "exec-2" }},
-		{"another generation", func(r *workers.Record) { r.Generation = 3 }},
-		{"another epoch", func(r *workers.Record) { r.Epoch = 5 }},
-		{"an execution that is not running", func(r *workers.Record) { r.Status = workers.StatusUnknown }},
-		{"another session", func(r *workers.Record) { r.Session = "sess-9" }},
-		{"another place", func(r *workers.Record) { r.Sequence = 7 }},
-		{"a record that fails its check", func(r *workers.Record) { r.Kind = "remote" }},
+		{"refused adoption", nil},
+		{"wrong execution", func(r *workers.Record) { r.Execution = "exec-2" }},
+		{"wrong generation", func(r *workers.Record) { r.Generation = 3 }},
+		{"wrong epoch", func(r *workers.Record) { r.Epoch = 5 }},
+		{"non-running status", func(r *workers.Record) { r.Status = workers.StatusUnknown }},
+		{"wrong session", func(r *workers.Record) { r.Session = "sess-9" }},
+		{"wrong sequence", func(r *workers.Record) { r.Sequence = 7 }},
+		{"invalid record", func(r *workers.Record) { r.Kind = "remote" }},
 	} {
 		stream, store := openStream(t, streamStep{err: fault.Refuse(fault.ReasonStaleEpoch, "epoch", "")}, streamStep{})
 		if _, err := stream.Persist(ctx, workers.OpActivityClear, json.RawMessage(`{}`)); !errors.Is(err, fault.ErrStaleEpoch) {
-			t.Fatalf("%s: the refused write = %v", c.name, err)
+			t.Fatalf("%s: refused write = %v", c.name, err)
 		}
 		kind := fault.ErrPermanent
 		if c.change == nil {
@@ -870,47 +837,46 @@ func TestStreamAdopt(t *testing.T) {
 		}
 		if _, err := stream.Persist(ctx, workers.OpActivityClear, json.RawMessage(`{}`)); !errors.Is(err, fault.ErrStaleEpoch) ||
 			stream.At() != streamAt(3, "sess-1", 1) || len(store.writes()) != 1 {
-			t.Errorf("%s: after the adoption a write = %v at %+v after %d attempts, want Stopped with the refusal under epoch 3 at place 1",
+			t.Errorf("%s: post-failure write = %v (At=%+v, writes=%d), want stale_epoch at epoch 3 sequence 1",
 				c.name, err, stream.At(), len(store.writes()))
 		}
 	}
 }
 
-// TestStreamPayloadChecks checks the two payload checks before a write takes a place: text that is not JSON is refused and leaves the
-// stream as it was, and a payload past MaxPayload is refused as a failure that stands, though it took no place, until Retry clears it.
+// TestStreamPayloadChecks verifies invalid JSON and MaxPayload checks before sending.
 func TestStreamPayloadChecks(t *testing.T) {
 	stream, store := openStream(t)
 	ctx := t.Context()
 	invalid := fault.Refuse(fault.ReasonInvalidParams, "payload", "")
 	for _, payload := range []json.RawMessage{json.RawMessage(`{"source":`), nil, json.RawMessage(`{"value":NaN}`)} {
 		if _, err := stream.Persist(ctx, workers.OpTitleSource, payload); !errors.Is(err, invalid) {
-			t.Errorf("Persist of %q = %v, want invalid_params for payload", payload, err)
+			t.Errorf("Persist(%q) = %v, want invalid_params for payload", payload, err)
 		}
 	}
 	if err := stream.Flush(ctx); err != nil {
-		t.Errorf("Flush after payloads that are not JSON = %v, want nil, since nothing stands", err)
+		t.Errorf("Flush after invalid JSON = %v, want nil", err)
 	}
 	large := json.RawMessage(`{"text":"` + strings.Repeat("x", workers.MaxPayload) + `"}`)
 	_, err := stream.Persist(ctx, workers.OpTitleSource, large)
 	if _, stopped := errors.AsType[*workers.Stopped](err); stopped || !errors.Is(err, invalid) {
-		t.Errorf("Persist past MaxPayload = %v, want invalid_params for payload", err)
+		t.Errorf("Persist(>MaxPayload) = %v, want unwrapped invalid_params", err)
 	}
 	if err := stream.Flush(ctx); !errors.Is(err, invalid) {
-		t.Errorf("Flush after the payload past MaxPayload = %v, want Stopped with the refusal", err)
+		t.Errorf("Flush after >MaxPayload = %v, want Stopped wrapping invalid_params", err)
 	}
 	if _, err := stream.Persist(ctx, workers.OpActivityClear, json.RawMessage(`{}`)); !errors.Is(err, invalid) {
-		t.Errorf("a write after the payload past MaxPayload = %v, want Stopped with the refusal", err)
+		t.Errorf("write after >MaxPayload = %v, want Stopped wrapping invalid_params", err)
 	}
 	if got := store.writes(); len(got) != 0 || stream.At().Sequence != 1 {
-		t.Errorf("the store took %+v with the stream at %d, want nothing and place 1", got, stream.At().Sequence)
+		t.Errorf("writes=%+v, sequence=%d, want empty at sequence 1", got, stream.At().Sequence)
 	}
 	if result, err := stream.Retry(ctx); result != nil || err != nil {
-		t.Errorf("Retry = %s, %v, want nil and nil, which clears the failure", result, err)
+		t.Errorf("Retry = %s, %v, want nil, nil", result, err)
 	}
 	if _, err := stream.Persist(ctx, workers.OpActivityClear, json.RawMessage(`{}`)); err != nil {
-		t.Errorf("a write after Retry = %v, want it sent", err)
+		t.Errorf("write after Retry = %v", err)
 	}
 	if got := store.places(); !slices.Equal(got, []int64{1}) {
-		t.Errorf("the store took places %v, want place 1", got)
+		t.Errorf("places = %v, want [1]", got)
 	}
 }

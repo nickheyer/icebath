@@ -86,18 +86,17 @@ var (
 
 // BrowserServiceClient is a client for the icebath.plugins.browser.v1.BrowserService service.
 type BrowserServiceClient interface {
-	// The endpoint the profile's browser tools attach to, none when they launch their own browser
+	// Returns the attached browser endpoint, or disconnected status when launching managed browsers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Reaches, finds or launches a debuggable browser at the address and attaches the profile's browser tools to it, keeping the address in
-	// its settings so every session uses it. Each step told as it goes and the outcome last
+	// Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings.
 	Connect(context.Context, *v1.ConnectRequest) (BrowserServiceConnectClientStream, error)
-	// Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
+	// Detaches browser tools from the current endpoint and clears the saved address.
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
-	// Ends the browser that holds the user's own profile, so its sign-ins can be copied for the agent
+	// Closes the user's local browser so its profile data and sessions can be copied for agent use.
 	CloseProfile(context.Context, *v1.CloseProfileRequest) (*v1.CloseProfileResponse, error)
-	// Where pages can open: this computer, the cloud services and the browsers that hold pages of their own, each with how it stands
+	// Lists local, cloud, and managed browser providers with their configuration status.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Browsers installed on the machine the server runs on, and the profiles of the default one, which your own profile is copied from
+	// Lists browsers installed on the server host and profiles available in the default browser.
 	Installed(context.Context, *v1.InstalledRequest) (*v1.InstalledResponse, error)
 }
 
@@ -130,18 +129,17 @@ func (s BrowserServiceConnectClientStream) Close() error {
 // BrowserServiceHandler is an implementation of the icebath.plugins.browser.v1.BrowserService
 // service.
 type BrowserServiceHandler interface {
-	// The endpoint the profile's browser tools attach to, none when they launch their own browser
+	// Returns the attached browser endpoint, or disconnected status when launching managed browsers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Reaches, finds or launches a debuggable browser at the address and attaches the profile's browser tools to it, keeping the address in
-	// its settings so every session uses it. Each step told as it goes and the outcome last
+	// Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings.
 	Connect(context.Context, *v1.ConnectRequest, BrowserServiceConnectServerStream) error
-	// Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
+	// Detaches browser tools from the current endpoint and clears the saved address.
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
-	// Ends the browser that holds the user's own profile, so its sign-ins can be copied for the agent
+	// Closes the user's local browser so its profile data and sessions can be copied for agent use.
 	CloseProfile(context.Context, *v1.CloseProfileRequest) (*v1.CloseProfileResponse, error)
-	// Where pages can open: this computer, the cloud services and the browsers that hold pages of their own, each with how it stands
+	// Lists local, cloud, and managed browser providers with their configuration status.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Browsers installed on the machine the server runs on, and the profiles of the default one, which your own profile is copied from
+	// Lists browsers installed on the server host and profiles available in the default browser.
 	Installed(context.Context, *v1.InstalledRequest) (*v1.InstalledResponse, error)
 }
 

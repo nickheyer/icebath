@@ -23,10 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often unused environments are looked for
+// How often unused environments are checked for expiration.
 const reapEvery = time.Minute
 
-// Longest the backends' removal of their sandboxes is waited on when icebath stops
+// Maximum wait time for backend cleanup during shutdown.
 const teardownWait = 15 * time.Second
 
 type Registrant interface {
@@ -35,7 +35,7 @@ type Registrant interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Terminal owning this registry (nil on the root registry).
 	host *Terminal
 }
 
@@ -51,14 +51,13 @@ func (r *Registry) Backends() []Backend {
 	return backends
 }
 
-// Registrant whose backends come and go as it runs, such as those the extensions of a profile bring: its Backends has none, and the
-// backends it brings a profile are listed again on every read, which reads no setting and starts nothing
+// Live is a Registrant with backends that change dynamically per profile (such as profile extensions).
 type Live interface {
 	Registrant
 	Live(profile string) []Backend
 }
 
-// Backends the live registrants bring the profile now, those of the registries nested in this one among them
+// Live returns dynamic backends currently available for profile.
 func (r *Registry) Live(profile string) []Backend {
 	var backends []Backend
 	for _, registrant := range r.registrants {
@@ -69,8 +68,7 @@ func (r *Registry) Live(profile string) []Backend {
 	return backends
 }
 
-// Backends fixed once they are registered, then those the live registrants bring the profile of the settings now, one of a name a
-// fixed one has left out
+// Returns fixed backends plus dynamic backends for cfg's profile, skipping duplicate names.
 func (r *Registry) Of(cfg *config.Config) []Backend {
 	backends := r.Backends()
 	for _, backend := range r.Live(cfg.Profile()) {
@@ -81,7 +79,7 @@ func (r *Registry) Of(cfg *config.Config) []Backend {
 	return backends
 }
 
-// Backend of the name
+// Backend returns the registered fixed backend with the given name.
 func (r *Registry) Backend(name string) (Backend, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, backend := range r.Backends() {
@@ -92,7 +90,7 @@ func (r *Registry) Backend(name string) (Backend, bool) {
 	return Backend{}, false
 }
 
-// Every backend of the profile of the values as a value terminal.backend may take. How each stands is what its page in Sandbox says
+// Options returns config options for all backends available to values' profile.
 func (r *Registry) Options(values *config.Config) []config.Option {
 	var options []config.Option
 	for _, backend := range r.Of(values) {
@@ -101,51 +99,49 @@ func (r *Registry) Options(values *config.Config) []config.Option {
 	return options
 }
 
-// Host the registry is nested in, through which plugins reach its environments and background jobs
+// Host returns the parent Terminal owning this registry.
 func (r *Registry) Host() *Terminal {
 	return r.host
 }
 
-// Egress proxy that keeps provider keys out of sandboxes, swapping them in their traffic for tokens of its own, as a profile has it
+// Proxy describes the egress proxy that swaps provider keys out of sandbox traffic.
 type Proxy struct {
-	// Sandbox traffic goes through the proxy, and a sandbox refuses to start while the proxy is not ready
+	// Whether sandbox traffic routes through the proxy and refuses to start if unready.
 	Enabled, Enforce bool
-	// The proxy was set up, and its process runs and listens on Port, the port after it taking plain http
+	// Proxy setup and runtime state; Port is the HTTPS proxy port and Port+1 is plain HTTP.
 	Configured, Running bool
 	Port                int
-	// Host file of the certificate of the proxy's authority, which sandboxes trust
+	// Host path to the proxy CA certificate trusted by sandboxes.
 	CA string
-	// Provider keys the proxy swaps
+	// Provider keys replaced by the proxy.
 	Tokens []ProxyToken
 }
 
-// One provider key the egress proxy swaps for a token of its own
+// ProxyToken maps a provider key and its aliases to a synthetic proxy token.
 type ProxyToken struct {
-	// Variable holding the real key, and the others that name the same key
+	// Primary environment variable name and any aliases for the same key.
 	Name    string
 	Aliases []string
 	Token   string
 }
 
-// What routes the traffic of sandboxes through the egress proxy. A registrant that does says so by having this too
+// Proxier is optionally implemented by Registrants that configure the egress proxy.
 type Proxier interface {
 	Proxy(cfg *config.Config) Proxy
 }
 
-// Registrant with work left once every environment is gone, as icebath stops. A registrant that has some says so by having this too
+// Sweeper is optionally implemented by Registrants that perform cleanup after all environments stop.
 type Sweeper interface {
 	Sweep()
 }
 
-// What hands the commands of a profile variables of its own, such as the profile a chat app's program is run as by the agent. A
-// registrant that does says so by having this too
+// Supplier is optionally implemented by Registrants that inject extra per-command environment variables.
 type Supplier interface {
-	// Variables the profile's commands get besides those of its environment. One with no value is one the registrant has nothing for
-	// now: commands get none from it, and a sandbox that was handed one before is rid of it
+	// Supplies returns extra variables for profile commands; empty values unset previously supplied variables.
 	Supplies(cfg *config.Config) map[string]string
 }
 
-// Variables the registrants hand the commands of the profile
+// Supplies collects extra environment variables from all Supplier registrants.
 func (r *Registry) Supplies(cfg *config.Config) map[string]string {
 	out := map[string]string{}
 	for _, registrant := range r.registrants {
@@ -160,13 +156,12 @@ func (r *Registry) Supplies(cfg *config.Config) map[string]string {
 	return out
 }
 
-// What has variables of its own that no command of a profile gets, such as the file a service account's key is in. A registrant that does
-// says so by having this too
+// Withholder is optionally implemented by Registrants that block specific environment variables from commands.
 type Withholder interface {
 	Withholds(cfg *config.Config) []string
 }
 
-// Variables the registrants keep from every command of the profile, those of the registries nested in this one among them
+// Withholds collects environment variable names blocked by all Withholder registrants.
 func (r *Registry) Withholds(cfg *config.Config) []string {
 	var out []string
 	for _, registrant := range r.registrants {
@@ -181,7 +176,7 @@ func (r *Registry) Withholds(cfg *config.Config) []string {
 	return out
 }
 
-// Egress proxy of the profile, off when no registrant routes sandbox traffic
+// Proxy returns the egress proxy configuration for the profile, or a zero Proxy if none.
 func (r *Registry) Proxy(cfg *config.Config) Proxy {
 	proxy, _ := r.proxy(cfg)
 	return proxy
@@ -202,7 +197,7 @@ func (r *Registry) proxy(cfg *config.Config) (Proxy, bool) {
 	return Proxy{}, false
 }
 
-// Runs the work every registrant has left as icebath stops
+// sweep runs Sweep on all Sweeper registrants during shutdown.
 func (r *Registry) sweep() {
 	for _, registrant := range r.registrants {
 		if nested, ok := registrant.(*Registry); ok {
@@ -215,37 +210,35 @@ func (r *Registry) sweep() {
 	}
 }
 
-// Where the agent's commands run: the backends plugins register, the environments kept for sessions and profiles, and the background jobs
+// Terminal manages command execution backends, session environments, and background jobs.
 type Terminal struct {
 	Registry
 	config *config.Config
-	// Keeps the process groups of commands dying with icebath
+	// Ensures command process groups terminate if icebath exits.
 	Supervisor *Supervisor
-	// Background processes
+	// Background job manager.
 	Jobs *Jobs
-	// Hook points the output of background processes passes through on its way to the model
+	// Hook points for background process output.
 	hooks *hooks.Hooks
-	// Name of the tool whose log action reads the whole output of a background process, as the plugin offering it set it, which a notice
-	// with its output cut points the agent at
+	// Tool name with a log action that reads full background job output, used in truncation notices.
 	logTool atomic.Value
-	// Variables the providers, the speech services and the secret stores read their keys, addresses and headers from for a profile. They
-	// are managed: no command of the profile gets one and no passthrough list gives one. Read as each command starts
+	// Callback returning managed secret/endpoint variable names excluded from command environments.
 	managing func(cfg *config.Config) []string
-	// Ends as icebath stops, and with it the probes of the places that run in the background
+	// Cancelled on shutdown to stop background probes.
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	mu       sync.Mutex
 	kept     map[string]*kept
 	creating map[string]*sync.Mutex
-	// Folder each session's commands last ended in, by profile and session
+	// Last working directory per profile and session.
 	folders map[string]string
-	// Sudo password each session gave, by profile and session, and the sudo passwords asked of the windows (sudoask.go)
+	// Cached sudo password per profile and session (see sudoask.go).
 	sudo map[string]string
 	asks *sudoAsks
-	// Shell of each session's client, as the session froze it, by profile and session
+	// Frozen client shell metadata per profile and session.
 	clients map[string]*tools.Client
-	// Session whose environments each session's commands run in, by profile and session, such as a subagent's in its parent's
+	// Maps subagent sessions to their shared parent session.
 	aliases  map[string]string
 	probes   map[string]string
 	reaping  bool
@@ -256,7 +249,7 @@ type Terminal struct {
 	teardown sync.WaitGroup
 }
 
-// One environment kept and what decides when it goes
+// kept tracks an active environment and its idle-reaping state.
 type kept struct {
 	env      Environment
 	backend  Backend
@@ -287,7 +280,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 	t.live.procs = map[Proc]Runner{}
 	t.Jobs = newJobs(t)
 	terminalconfig.Register(cfg, t.Options)
-	// Every write of the place in use a user asks for chooses it as the page of Sandbox does
+	// Validate and apply backend changes whenever terminal.backend is written.
 	cfg.Guard(terminalconfig.Backend, config.Guard{Write: func(cfg *config.Config, _ string, value any) (bool, error) {
 		name, ok := value.(string)
 		if !ok || strings.TrimSpace(name) == "" {
@@ -300,8 +293,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 	return t
 }
 
-// Why files for sandboxes can't be kept: each names a file inside the profile's folder, by its path from there, which no path of this
-// computer is
+// checkProfileFiles ensures credential file paths are relative to the profile directory.
 func checkProfileFiles(_ *config.Config, _ string, value any) error {
 	var names []string
 	switch held := value.(type) {
@@ -320,25 +312,24 @@ func checkProfileFiles(_ *config.Config, _ string, value any) error {
 			continue
 		}
 		if rel := filepath.Clean(name); filepath.IsAbs(name) || strings.HasPrefix(name, "~") || !filepath.IsLocal(rel) {
-			return fmt.Errorf("%s is not inside the profile's folder. Give the file's path relative to that folder, such as auth.json.", name)
+			return fmt.Errorf("%s is not inside the profile folder. Use a path relative to the profile folder, such as auth.json.", name)
 		}
 	}
 	return nil
 }
 
-// Names the tool whose log action reads the whole output of a background process, so a notice whose output was cut tells the agent where
-// the rest is
+// Logging sets the tool name with a log action that reads full background output.
 func (t *Terminal) Logging(tool string) {
 	t.logTool.Store(strings.TrimSpace(tool))
 }
 
-// Tool whose log action reads the whole output of a background process, empty while no plugin named one
+// logging returns the configured background log tool name, if any.
 func (t *Terminal) logging() string {
 	tool, _ := t.logTool.Load().(string)
 	return tool
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, binding nested registries to this Terminal.
 func (t *Terminal) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = t
@@ -346,15 +337,13 @@ func (t *Terminal) Register(registrant Registrant) {
 	t.Registry.Register(registrant)
 }
 
-// placeKeys are the terminal settings that say where commands run and what they may use and reach.
+// placeKeys lists terminal settings that control where and how commands run.
 var placeKeys = []string{terminalconfig.Backend, terminalconfig.Cwd, terminalconfig.HomeMode, terminalconfig.SudoPassword,
 	terminalconfig.EnvPassthrough, terminalconfig.ClientEnvPassthrough, terminalconfig.CredentialFiles, terminalconfig.ContainerCPU,
 	terminalconfig.ContainerMemory, terminalconfig.ContainerDisk, terminalconfig.LocalMemoryMax, terminalconfig.TempDir,
 	terminalconfig.SandboxDir, terminalconfig.ContainerProgram}
 
-// Configured returns the backend the profile picked, or an error that lists the backends there are.
-// Settings that give the sandbox the host's folders take its isolation away.
-// It refuses a place setting that holds a value it can't take, because its default would run commands somewhere nobody chose.
+// Configured returns the active backend for cfg, or an error if unknown or misconfigured.
 func (t *Terminal) Configured(cfg *config.Config) (Backend, error) {
 	if err := tools.Unusable(cfg, terminalconfig.Backend); err != nil {
 		return Backend{}, err
@@ -362,7 +351,7 @@ func (t *Terminal) Configured(cfg *config.Config) (Backend, error) {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)))
 	backend, ok := t.Named(cfg, name)
 	if !ok {
-		return Backend{}, fmt.Errorf("icebath has no place to run commands named %q. Choose one of %s in /sandbox.",
+		return Backend{}, fmt.Errorf("Unknown command environment %q. Choose %s in /sandbox.",
 			Written(cfg, terminalconfig.Backend), t.titles(cfg))
 	}
 	if err := unusable(cfg, backend); err != nil {
@@ -371,15 +360,15 @@ func (t *Terminal) Configured(cfg *config.Config) (Backend, error) {
 	return backend, nil
 }
 
-// unusable refuses the first place or backend setting that holds a value it can't take.
+// unusable returns an error if any terminal or backend setting has an invalid value.
 func unusable(cfg *config.Config, backend Backend) error {
-	// A relative folder would depend on wherever commands happen to start
+	// Reject relative directories so commands do not depend on the process cwd.
 	if cwd := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); cwd != "" && !strings.HasPrefix(cwd, "/") && !strings.HasPrefix(cwd, "~") &&
 		!filepath.IsAbs(cwd) {
-		return fmt.Errorf("Folder %q is not a full path. Set a path starting with / or ~, or empty it.", cwd)
+		return fmt.Errorf("Folder %q is not an absolute path. Use a path starting with / or ~, or leave it empty.", cwd)
 	}
 	keys := slices.Clone(placeKeys)
-	// The backend's own settings hold its target, image, mounts, resources and credentials
+	// Include backend-specific settings such as target, image, mounts, resources, and credentials.
 	if section, ok := cfg.Section(terminalconfig.Key + "." + backend.Name); ok {
 		for _, setting := range section.Settings {
 			keys = append(keys, setting.Key)
@@ -388,20 +377,19 @@ func unusable(cfg *config.Config, backend Backend) error {
 	return tools.Unusable(cfg, keys...)
 }
 
-// Titles of every backend of the profile of the settings as one list, the last after "or"
+// titles formats available backend titles as an "or"-separated list.
 func (r *Registry) titles(cfg *config.Config) string {
 	var titles []string
 	for _, backend := range r.Of(cfg) {
 		titles = append(titles, backend.Title)
 	}
 	if len(titles) == 0 {
-		return "the places that are installed"
+		return "an installed environment"
 	}
 	return strs.Or(titles)
 }
 
-// Backend of the name as the profile's settings have it, one its extensions bring among them, not isolated when they hand its sandbox the
-// folders of the host
+// Named looks up a backend by name for cfg, clearing Isolated if its host folders are exposed.
 func (t *Terminal) Named(cfg *config.Config, name string) (Backend, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	backends := t.Of(cfg)
@@ -416,7 +404,7 @@ func (t *Terminal) Named(cfg *config.Config, name string) (Backend, bool) {
 	return backend, true
 }
 
-// Why the profile's backend can't run, nil when it can
+// Check validates that the configured backend can run.
 func (t *Terminal) Check(cfg *config.Config) error {
 	backend, err := t.Configured(cfg)
 	if err != nil {
@@ -428,18 +416,17 @@ func (t *Terminal) Check(cfg *config.Config) error {
 	return nil
 }
 
-// Check for the checks of tools, of the profile the env is of: the tools that run through the terminal each ask how its backend stands,
-// and within one listing or one dispatch of tools the backend is asked once for them all, as asking it may run a program
+// CheckFor caches the backend readiness check once per tool listing or dispatch.
 func (t *Terminal) CheckFor(env *tools.Env) error {
 	return tools.Once(env, "terminal", func() error { return t.Check(env.Config) })
 }
 
-// Session's key under the profile
+// sessionKey returns the internal map key for a profile and session.
 func sessionKey(cfg *config.Config, session string) string {
 	return cfg.Profile() + "/" + cmp.Or(session, "default")
 }
 
-// Key the profile's environment for the session working in dir is kept under
+// key returns the environment lookup key and whether the environment is shared.
 func (t *Terminal) key(cfg *config.Config, backend Backend, session, dir string) (string, bool) {
 	if backend.Shared != nil {
 		if shared := backend.Shared(cfg, dir); shared != "" {
@@ -449,12 +436,12 @@ func (t *Terminal) key(cfg *config.Config, backend Backend, session, dir string)
 	return cfg.Profile() + "/" + backend.Name + "/session:" + cmp.Or(t.aliasOf(cfg, session), "default"), false
 }
 
-// Key of an environment of the backend without the profile and the backend before it, such as session:<id>, what a sandbox is named for
+// Task strips the profile and backend prefix from an environment key.
 func Task(cfg *config.Config, backend, key string) string {
 	return strings.TrimPrefix(key, cfg.Profile()+"/"+backend+"/")
 }
 
-// Whether an environment of the profile's backend is kept for the session: one it was held for, or one every session of the profile shares
+// Kept reports whether an environment is currently active for the session.
 func (t *Terminal) Kept(cfg *config.Config, session string) bool {
 	backend, err := t.Configured(cfg)
 	if err != nil {
@@ -474,7 +461,7 @@ func (t *Terminal) Kept(cfg *config.Config, session string) bool {
 	return false
 }
 
-// Sessions the environment kept under the key served, sorted
+// Sessions returns the sorted list of session IDs served by the environment under key.
 func (t *Terminal) Sessions(key string) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -490,19 +477,19 @@ func (t *Terminal) Sessions(key string) []string {
 	return sessions
 }
 
-// An environment held for one call, kept from the idle cleanup until released
+// Lease pins an active environment against idle reaping until released.
 type Lease struct {
 	Env     Environment
 	Backend Backend
 	Key     string
 	t       *Terminal
 	cfg     *config.Config
-	// Session the call is for
+	// Session associated with this lease.
 	session string
 	once    sync.Once
 }
 
-// Lets the idle cleanup have the environment again from now
+// Release decrements the active call count and updates the idle timestamp.
 func (l *Lease) Release() {
 	l.once.Do(func() {
 		l.t.mu.Lock()
@@ -514,7 +501,7 @@ func (l *Lease) Release() {
 	})
 }
 
-// Environment of the profile's backend for the session, made when there is none, held until the lease is released
+// Acquire returns the active environment for the session, creating one if needed.
 func (t *Terminal) Acquire(ctx context.Context, cfg *config.Config, session, dir string) (*Lease, error) {
 	backend, err := t.Configured(cfg)
 	if err != nil {
@@ -558,10 +545,10 @@ func (t *Terminal) Acquire(ctx context.Context, cfg *config.Config, session, dir
 	if lease := t.hold(key, cfg, backend, session); lease != nil {
 		return lease, nil
 	}
-	return nil, errors.New("The place where commands run was removed while icebath was setting it up. Run the command again.")
+	return nil, errors.New("Command environment was removed during setup. Run the command again.")
 }
 
-// Records the home a backend declared on its environment, ~ meaning the folder it started in, unless the environment found its home itself
+// stampHome sets the environment's home directory if the backend did not detect one.
 func stampHome(env Environment, backend Backend, cwd string) {
 	if env.SandboxHome() != "" {
 		return
@@ -581,7 +568,7 @@ func stampHome(env Environment, backend Backend, cwd string) {
 	}
 }
 
-// Lease of the environment of the profile's backend kept for the session working in dir, nil when none is kept. Nothing is made
+// Held returns a lease for an existing active environment without creating one.
 func (t *Terminal) Held(cfg *config.Config, session, dir string) *Lease {
 	backend, err := t.Configured(cfg)
 	if err != nil {
@@ -591,15 +578,14 @@ func (t *Terminal) Held(cfg *config.Config, session, dir string) *Lease {
 	return t.hold(key, cfg, backend, session)
 }
 
-// Removes the environment of the profile's backend kept for the session working in dir, so the next command makes it again, such as on
-// an image the user switched to
+// Evict removes the active environment for the session so the next command recreates it.
 func (t *Terminal) Evict(cfg *config.Config, session, dir string) {
 	if lease := t.Held(cfg, session, dir); lease != nil {
 		lease.Evict()
 	}
 }
 
-// Lease of the kept environment, nil when there is none
+// hold increments the active call count and returns a lease if key exists.
 func (t *Terminal) hold(key string, cfg *config.Config, backend Backend, session string) *Lease {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -624,8 +610,7 @@ func (t *Terminal) creation(key string) *sync.Mutex {
 	return lock
 }
 
-// defaultCwd returns the starting folder for commands without an explicit folder: the session's folder for a backend on this machine,
-// otherwise the backend's own folder
+// defaultCwd returns the initial working directory when none is explicitly configured.
 func defaultCwd(backend Backend, dir string) string {
 	if !backend.Remote {
 		return dir
@@ -633,8 +618,7 @@ func defaultCwd(backend Backend, dir string) string {
 	return cmp.Or(backend.Cwd, "/root")
 }
 
-// The working folder as the place the commands run in reads it, which is no path of this computer: a ~ stays for the home folder of a remote
-// place, and is written out only for a place on this computer
+// inPlace resolves cwd for the target backend, preserving ~ for remote backends.
 func inPlace(cwd string, backend Backend) string {
 	if backend.Remote && strings.HasPrefix(cwd, "~") {
 		return cwd
@@ -642,11 +626,11 @@ func inPlace(cwd string, backend Backend) string {
 	return fsx.ExpandHome(cwd)
 }
 
-// Folder a new environment starts in and the host folder it mounts
+// plan resolves the initial working directory and host mount path for a new environment.
 func (t *Terminal) plan(cfg *config.Config, backend Backend, session, dir string) (string, string) {
 	fallback := defaultCwd(backend, dir)
 	cwd := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd))
-	// The folder as the settings write it while it is the one they name, which is what a log says of it
+	// Preserve the raw written path for log messages.
 	shown := ""
 	if cwd == "" {
 		cwd = fallback
@@ -670,7 +654,7 @@ func (t *Terminal) plan(cfg *config.Config, backend Backend, session, dir string
 		}
 		if cwd != remapped {
 			log.Info().Str("cwd", cmp.Or(shown, cwd)).Str("backend", backend.Name).Str("using", remapped).
-				Msg("Ignoring the working folder for this backend (a host or relative path does not work in the sandbox)")
+				Msg("Ignoring configured working directory for backend (host or relative path is unsupported in sandbox)")
 		}
 		cwd = remapped
 	}
@@ -684,7 +668,7 @@ func (t *Terminal) remap(cfg *config.Config, backend Backend, cwd string) string
 	return cwd
 }
 
-// Path the sandbox sees a host path at, through the host folder it mounted
+// visible translates a host path into the sandbox through its mounted directory.
 func visible(p string, backend Backend, env Environment) string {
 	if p == "" || !backend.Container {
 		return p
@@ -696,8 +680,7 @@ func visible(p string, backend Backend, env Environment) string {
 	return p
 }
 
-// Folder a command of the call runs in: workdir when given, otherwise where the session's commands last ended, otherwise the default, each
-// made one the sandbox can enter
+// Folder returns the effective working directory for a command, falling back to the session's recorded cwd.
 func (l *Lease) Folder(workdir string) string {
 	backend, env := l.Backend, l.Env
 	if workdir != "" {
@@ -724,7 +707,7 @@ func (l *Lease) Folder(workdir string) string {
 	return l.t.remap(l.cfg, backend, recorded)
 }
 
-// Notes the folder the session's commands ended in
+// Record saves the last working directory for the lease's session.
 func (l *Lease) Record(cwd string) {
 	if strings.TrimSpace(cwd) == "" {
 		return
@@ -734,39 +717,35 @@ func (l *Lease) Record(cwd string) {
 	l.t.mu.Unlock()
 }
 
-// Folder the session's commands last ended in, empty before any
+// Folder returns the last recorded working directory for session, or "" if none.
 func (t *Terminal) Folder(cfg *config.Config, session string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.folders[sessionKey(cfg, session)]
 }
 
-// What became of the commands of a session that moved to another folder, as Follow answers it
+// Moved describes the result of moving a session's working directory.
 type Moved struct {
-	// Folder the session's next commands start in, as the place they run in reads it
+	// Effective starting directory in the command environment.
 	Folder string
-	// They start in the folder the session moved to, as that place sees it
+	// True if commands now start in the target directory.
 	Followed bool
-	// Place they run in, as a user names it, empty while the profile's place can't be read
+	// Human-readable backend title, or empty if unconfigured.
 	Place string
-	// Folder the session moved to
+	// Target host directory.
 	to string
 }
 
-// Line returns the message about the session's new working folder for commands and the file tools, which read relative paths from the same
-// folder.
+// Line returns a status message describing the session's current working directory.
 func (m Moved) Line() string {
 	if m.Followed {
-		return "Commands and the file tools now work in " + filepath.Clean(m.to) + "."
+		return "Commands and file tools now work in " + filepath.Clean(m.to) + "."
 	}
-	return "The agent's commands and the file tools keep running in " + m.Place + ", which can't reach " + filepath.Clean(m.to) + ", so they " +
-		"still start in " + m.Folder + " there."
+	return "Commands and file tools still run in " + m.Place + ", which cannot access " + filepath.Clean(m.to) + ", so they still start in " +
+		m.Folder + "."
 }
 
-// Has the next commands of the session start in the folder it moved to, dir, wherever the place they run in reaches that folder: on this
-// computer always, in a sandbox when it mounted that folder or one that holds it, in the one a new sandbox would mount for it, and while the
-// profile's place can't be read, in whichever place is chosen next. On another computer, or in a sandbox that can't reach the folder, they
-// keep the folder they had. Nothing is made or started. Where they start is answered
+// Follow updates the session's recorded working directory to dir if the backend can reach it.
 func (t *Terminal) Follow(cfg *config.Config, session, dir string) Moved {
 	moved := Moved{Folder: dir, Followed: true, to: dir}
 	backend, err := t.Configured(cfg)
@@ -802,14 +781,14 @@ func (t *Terminal) Follow(cfg *config.Config, session, dir string) Moved {
 	return moved
 }
 
-// Sudo password the session gave, empty when none
+// SudoPassword returns the cached sudo password for session, or "" if none.
 func (t *Terminal) SudoPassword(cfg *config.Config, session string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.sudo[sessionKey(cfg, session)]
 }
 
-// Keeps the sudo password the session gave, an empty one forgetting it
+// SetSudoPassword caches password for session, or clears it if empty.
 func (t *Terminal) SetSudoPassword(cfg *config.Config, session, password string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -820,7 +799,7 @@ func (t *Terminal) SetSudoPassword(cfg *config.Config, session, password string)
 	t.sudo[sessionKey(cfg, session)] = password
 }
 
-// Drops the environment of the call after its backend failed, so the next call makes it again
+// Evict removes a failed environment so the next call recreates it.
 func (l *Lease) Evict() {
 	l.Release()
 	l.t.mu.Lock()
@@ -836,7 +815,7 @@ func (l *Lease) Evict() {
 	}
 }
 
-// Keeps the shell of the session's client its commands on this machine start from, as the session froze it. nil keeps none
+// Bind stores the frozen client shell metadata for session, or clears it if nil.
 func (t *Terminal) Bind(cfg *config.Config, session string, client *tools.Client) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -847,22 +826,21 @@ func (t *Terminal) Bind(cfg *config.Config, session string, client *tools.Client
 	t.clients[sessionKey(cfg, session)] = client
 }
 
-// Shell of the session's client, nil when it has none
+// Client returns the frozen client shell metadata for session, or nil.
 func (t *Terminal) Client(cfg *config.Config, session string) *tools.Client {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.clients[sessionKey(cfg, session)]
 }
 
-// Ends the session, closed or deleted: kills its background processes but those kept on release, removes its own environments and
-// forgets its folder, sudo password and client
+// Release stops non-persistent background jobs for session and cleans up its unshared environments and state.
 func (t *Terminal) Release(ctx context.Context, session string) {
 	t.Jobs.Release(ctx, session)
 	t.mu.Lock()
 	var gone []*kept
 	var keys []string
 	for key, k := range t.kept {
-		// An environment the session ran in as another's, such as a subagent in its parent's, stays with that session
+		// Keep shared or parent-owned environments running when a subagent session exits.
 		if !k.shared && k.sessions[session] && strings.HasSuffix(key, "/session:"+session) {
 			gone = append(gone, k)
 			keys = append(keys, key)
@@ -891,19 +869,17 @@ func (t *Terminal) Release(ctx context.Context, session string) {
 	}
 }
 
-// Stops what runs for a profile whose data stays, before its folder moves to a new name or icebath is removed from under it: its background
-// processes and environments, a sandbox that keeps its files stopped with them kept rather than removed
+// Stop tears down background jobs and environments for profile while preserving persistent sandbox storage.
 func (t *Terminal) Stop(profile string) error {
 	return t.drop(profile, false)
 }
 
-// Stops what the deleted profile left: its background processes, those kept on release included, and its environments, a sandbox that
-// keeps its files removed with them
+// Delete tears down all background jobs, environments, and persistent storage for a deleted profile.
 func (t *Terminal) Delete(profile string) error {
 	return t.drop(profile, true)
 }
 
-// Stops the background processes and environments of the profile, force removing the files a sandbox keeps
+// drop tears down all jobs and environments for profile, optionally removing persistent storage.
 func (t *Terminal) drop(profile string, force bool) error {
 	t.Jobs.Forget(profile)
 	t.mu.Lock()
@@ -934,7 +910,7 @@ func (t *Terminal) drop(profile string, force bool) error {
 	return nil
 }
 
-// Removes an environment, or stops it for a persistent sandbox that only went idle
+// tearDown stops an idle persistent sandbox or cleans up a non-persistent environment.
 func (t *Terminal) tearDown(k *kept, key string, force, idle bool) {
 	t.closeForwards(k.env)
 	var err error
@@ -953,7 +929,7 @@ func (t *Terminal) tearDown(k *kept, key string, force, idle bool) {
 	}
 }
 
-// Starts the idle cleanup once
+// startReaper starts the background idle-environment reaper if not already running.
 func (t *Terminal) startReaper() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -966,7 +942,7 @@ func (t *Terminal) startReaper() {
 		defer close(reaped)
 		for {
 			t.reap()
-			// The reaper ends with the last environment, and the next environment made starts it again
+			// Stop the reaper once no environments remain; it restarts when a new environment is created.
 			t.mu.Lock()
 			if len(t.kept) == 0 && t.stop == stop {
 				t.reaping, t.stop, t.reaped = false, nil, nil
@@ -983,7 +959,7 @@ func (t *Terminal) startReaper() {
 	}(t.stop, t.reaped)
 }
 
-// Removes environments unused for longer than their profile's idle limit, those whose sessions run background processes kept
+// reap removes environments that have been idle past their lifetime unless their sessions have active jobs.
 func (t *Terminal) reap() {
 	now := time.Now()
 	t.mu.Lock()
@@ -1014,7 +990,7 @@ func (t *Terminal) reap() {
 	}
 }
 
-// Stops every background process, foreground command and environment, as icebath stops
+// Close stops all foreground commands, background jobs, and active environments on shutdown.
 func (t *Terminal) Close() error {
 	t.cancel()
 	t.mu.Lock()
@@ -1058,12 +1034,12 @@ func (t *Terminal) Close() error {
 	return nil
 }
 
-// Runs a backend's removal of a sandbox in the background, waited on when icebath stops
+// Background tracks an asynchronous sandbox teardown task waited on during shutdown.
 func (t *Terminal) Background(work func()) {
 	t.teardown.Go(work)
 }
 
-// Foreground commands in flight in every environment, and the fence that stops new ones once icebath exits
+// foreground tracks in-flight foreground commands and blocks new ones during shutdown.
 type foreground struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -1072,7 +1048,7 @@ type foreground struct {
 	spawning int
 }
 
-// Counts a start of a foreground command, false once icebath is exiting
+// enter registers an in-flight command start, returning false if shutdown has begun.
 func (t *Terminal) enter() bool {
 	t.live.mu.Lock()
 	defer t.live.mu.Unlock()
@@ -1083,7 +1059,7 @@ func (t *Terminal) enter() bool {
 	return true
 }
 
-// Records a started command, answering whether icebath began exiting meanwhile
+// leave records a started command and returns whether shutdown has begun.
 func (t *Terminal) leave(runner Runner, p Proc) bool {
 	t.live.mu.Lock()
 	defer t.live.mu.Unlock()
@@ -1101,7 +1077,7 @@ func (t *Terminal) forget(p Proc) {
 	t.live.mu.Unlock()
 }
 
-// Kills every foreground command in flight, now raising the fence so none starts and killing at once, answering how many
+// KillForeground terminates all in-flight foreground commands; when now is true, it fences new starts and kills immediately.
 func (t *Terminal) KillForeground(now bool) int {
 	t.live.mu.Lock()
 	if now {
@@ -1144,8 +1120,7 @@ func (t *Terminal) KillForeground(now bool) int {
 
 const probeCommand = "printf 'os=%s\\nkernel=%s\\n' \"$(uname -s 2>/dev/null || echo unknown)\" \"$(uname -r 2>/dev/null || echo unknown)\""
 
-// What the machine of a remote backend runs, as "  OS: Linux 6.1". Probed in an environment made for it once per profile, backend and
-// working folder, empty when the probe failed
+// Probe inspects the OS and kernel of a remote backend once per profile, backend, and cwd.
 func (t *Terminal) Probe(ctx context.Context, cfg *config.Config, backend Backend) string {
 	key := cfg.Profile() + "/" + backend.Name + "/" + cfg.GetString(terminalconfig.Cwd)
 	t.mu.Lock()
@@ -1156,7 +1131,7 @@ func (t *Terminal) Probe(ctx context.Context, cfg *config.Config, backend Backen
 	}
 	probed = t.probe(ctx, cfg, backend)
 	if ctx.Err() != nil {
-		// A probe the build stopped told nothing of the backend, so the next build probes again
+		// Do not cache cancelled probes so the next attempt retries.
 		return probed
 	}
 	t.mu.Lock()

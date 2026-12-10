@@ -14,17 +14,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Folder of a site's skills under its well-known path
+// Base path for well-known skill discovery indexes.
 const wellKnownPath = "/.well-known/skills"
 
-// Skills a site publishes at /.well-known/skills/index.json
+// wellKnown discovers and fetches skills published at /.well-known/skills/index.json.
 type wellKnown struct {
 	r *run
 }
 
 func (w *wellKnown) ID() string { return "well-known" }
 
-// A site's index of skills
+// siteIndex represents a parsed well-known skills index document.
 type siteIndex struct {
 	IndexURL string      `json:"index_url"`
 	BaseURL  string      `json:"base_url"`
@@ -37,14 +37,14 @@ type siteSkill struct {
 	Files       json.RawMessage `json:"files"`
 }
 
-// Name of an entry, empty when it has none that is text
+// name unmarshals the skill name string, returning empty if not a JSON string.
 func (s siteSkill) name() string {
 	var name string
 	json.Unmarshal(s.Name, &name)
 	return name
 }
 
-// Files an entry lists, SKILL.md alone when it lists none
+// files unmarshals the file list, defaulting to ["SKILL.md"] when absent or invalid.
 func (s siteSkill) files() []any {
 	var files []any
 	if json.Unmarshal(s.Files, &files) != nil || files == nil {
@@ -66,7 +66,7 @@ func (w *wellKnown) meta(indexURL, base, name, description string, files []any, 
 		Tags: []string{}, Extra: extra}
 }
 
-// Address of the index an http query names, false for any other query
+// wellKnownIndex converts an HTTP(S) query URL into its well-known index.json URL.
 func wellKnownIndex(query string) (string, bool) {
 	query = strings.TrimSpace(query)
 	if !strings.HasPrefix(query, "http://") && !strings.HasPrefix(query, "https://") {
@@ -81,7 +81,7 @@ func wellKnownIndex(query string) (string, bool) {
 	return strings.TrimRight(query, "/") + wellKnownPath + "/index.json", true
 }
 
-// Entries of the index a query names, at most limit
+// Search fetches the well-known index named by query and returns up to limit entries.
 func (w *wellKnown) Search(ctx context.Context, query string, limit int, _ string) []Meta {
 	indexURL, ok := wellKnownIndex(query)
 	if !ok {
@@ -100,7 +100,7 @@ func (w *wellKnown) Search(ctx context.Context, query string, limit int, _ strin
 	return out
 }
 
-// Where an identifier's skill is published: its index, its site's base, its name and its folder. false when it is no well-known address
+// wellKnownID holds the parsed components of a well-known skill identifier.
 type wellKnownID struct {
 	index, base, name, skill string
 }
@@ -136,7 +136,7 @@ func parseWellKnown(identifier string) (wellKnownID, bool) {
 	return id, true
 }
 
-// The index document of a site through the index cache, nil when it can't be had
+// index fetches and caches a site's index.json document, returning nil on error.
 func (w *wellKnown) index(ctx context.Context, indexURL string) *siteIndex {
 	key := "well_known_index_" + md5hex(indexURL)
 	var cached siteIndex
@@ -161,7 +161,7 @@ func (w *wellKnown) index(ctx context.Context, indexURL string) *siteIndex {
 	return idx
 }
 
-// The index's entry of the name
+// entry looks up a named skill entry in indexURL.
 func (w *wellKnown) entry(ctx context.Context, indexURL, name string) *siteSkill {
 	idx := w.index(ctx, indexURL)
 	if idx == nil {
@@ -175,7 +175,7 @@ func (w *wellKnown) entry(ctx context.Context, indexURL, name string) *siteSkill
 	return nil
 }
 
-// What the skill's SKILL.md says of it
+// Inspect fetches a well-known skill's SKILL.md and returns merged metadata.
 func (w *wellKnown) Inspect(ctx context.Context, identifier string) *Meta {
 	id, ok := parseWellKnown(identifier)
 	if !ok {
@@ -202,7 +202,7 @@ func (w *wellKnown) Inspect(ctx context.Context, identifier string) *Meta {
 	return &m
 }
 
-// Every file the index lists for the skill, nil when one is unsafe or missing, or there is no SKILL.md
+// Fetch downloads every advertised file for identifier, returning nil on missing or unsafe files.
 func (w *wellKnown) Fetch(ctx context.Context, identifier string) *Bundle {
 	id, ok := parseWellKnown(identifier)
 	if !ok {

@@ -21,19 +21,19 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A language of a profile
+// Localization metadata for a language in a profile.
 type Language struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// What the language calls itself
+	// Language name in its native script.
 	Endonym string `protobuf:"bytes,2,opt,name=endonym,proto3" json:"endonym,omitempty"`
-	// What English calls it
+	// English language name.
 	English string `protobuf:"bytes,3,opt,name=english,proto3" json:"english,omitempty"`
-	// Written right to left
+	// True for right-to-left scripts.
 	Rtl bool `protobuf:"varint,4,opt,name=rtl,proto3" json:"rtl,omitempty"`
-	// Where its words come from, as a user reads each: the catalogs icebath carries, the profile's own, a pack of an extension
+	// Human-readable catalog sources (bundled catalogs, profile overrides, or extension packs).
 	Sources []string `protobuf:"bytes,5,rep,name=sources,proto3" json:"sources,omitempty"`
-	// Texts it says in its own words, of all those icebath says that the profile knows of
+	// Translated message count and total known message count.
 	Said          int32 `protobuf:"varint,6,opt,name=said,proto3" json:"said,omitempty"`
 	Texts         int32 `protobuf:"varint,7,opt,name=texts,proto3" json:"texts,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -166,9 +166,9 @@ func (x *ListRequest) GetProfile() string {
 type ListResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Languages []*Language            `protobuf:"bytes,1,rep,name=languages,proto3" json:"languages,omitempty"`
-	// Language the profile chose, empty for Automatic
+	// Configured language ID; empty when set to Automatic.
 	Chosen string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
-	// Language the request was answered in
+	// Active language ID used to localize this response.
 	Speaking      string `protobuf:"bytes,3,opt,name=speaking,proto3" json:"speaking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -225,7 +225,7 @@ func (x *ListResponse) GetSpeaking() string {
 	return ""
 }
 
-// The words of one text: its key, and its words or the words of each form of a plural by the form's name
+// Single localized entry containing a key and either plain text or plural form strings.
 type Entry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -341,7 +341,7 @@ func (x *CatalogRequest) GetLanguage() string {
 type CatalogResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Language *Language              `protobuf:"bytes,1,opt,name=language,proto3" json:"language,omitempty"`
-	// Entries of every layer, the first layer's first, a key given once
+	// Deduplicated entries merged across all layers, ordered by highest-precedence layer first.
 	Entries       []*Entry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -445,7 +445,7 @@ func (x *ResolveRequest) GetValue() string {
 
 type ResolveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of the language, empty when the value stands for none of the profile's
+	// Resolved language ID; empty if no profile language matches.
 	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -542,7 +542,7 @@ func (x *ExportRequest) GetLanguage() string {
 
 type ExportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// File the texts were written to, and how many it holds
+	// Output catalog file path and number of exported entries.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Texts         int32  `protobuf:"varint,2,opt,name=texts,proto3" json:"texts,omitempty"`
 	unknownFields protoimpl.UnknownFields

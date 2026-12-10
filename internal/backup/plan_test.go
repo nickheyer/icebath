@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A backup host on a fresh icebath folder, for a look at what a plan takes
+// planHost creates a Backup instance backed by a temporary config directory.
 func planHost(t *testing.T) *Backup {
 	t.Helper()
 	dir := t.TempDir()
@@ -29,14 +29,13 @@ func planHost(t *testing.T) *Backup {
 	return b
 }
 
-// A folder that a capture of a retired write-ahead log made beside a database stays out of every backup whole, finished or still being
-// filled, beside a database named as SQLite names one or beside one a rule names. The database itself is taken, and so is every folder
-// whose name only looks like a capture's (upstream hermes_cli/backup.py, _EXCLUDED_PREFIXES)
+// Verify retired-WAL capture directories beside databases are excluded from backups,
+// while non-capture directories with similar names and the live databases themselves are included.
 func TestPlanLeavesCapturesOfRetiredLogsOut(t *testing.T) {
 	b := planHost(t)
 	dir := t.TempDir()
 	stamp := sqlitex.RetiredSuffix + "20261208-063005-4242"
-	// Files of the tree by whether a backup takes them
+	// Expected inclusion status for each test file.
 	files := map[string]bool{
 		"state.db":                          true,
 		"notes" + stamp + "/keep.txt":       true,
@@ -78,19 +77,19 @@ func TestPlanLeavesCapturesOfRetiredLogsOut(t *testing.T) {
 			m, got := taken[sharedPart+"/"+name]
 			switch {
 			case got != want:
-				t.Errorf("purpose %d: the backup took %s: %v; want %v", why, name, got, want)
+				t.Errorf("purpose %d: %s included = %v, want %v", why, name, got, want)
 			case got && m.database != slices.Contains(databases, name):
-				t.Errorf("purpose %d: %s was taken as a database: %v; want %v", why, name, m.database, !m.database)
+				t.Errorf("purpose %d: %s database flag = %v, want %v", why, name, m.database, !m.database)
 			}
 		}
 		if len(taken) != len(databases)+4 {
-			t.Errorf("purpose %d: the backup took %d files, %v; want the %d of the tree outside the captures", why, len(taken),
+			t.Errorf("purpose %d: included %d files (%v), want %d", why, len(taken),
 				slices.Sorted(maps.Keys(taken)), len(databases)+4)
 		}
 	}
 }
 
-// A folder is a capture only when the name before the suffix is that of a database file, and the suffix may come more than once
+// Verify retired() only matches directories prefixed by a valid database filename or database rule.
 func TestRetiredTellsACaptureByTheDatabaseBeforeTheSuffix(t *testing.T) {
 	x := &part{name: sharedPart, dir: t.TempDir()}
 	x.add("store/sessions", Kept{Kind: State, Database: true})
@@ -119,13 +118,12 @@ func TestRetiredTellsACaptureByTheDatabaseBeforeTheSuffix(t *testing.T) {
 	}
 }
 
-// The emergency copies an update makes beside a database stay out of every backup, published or still staged, beside any database,
-// and a restore never writes over one. The databases themselves are taken (upstream hermes_cli/backup.py, _EXCLUDED_PREFIXES)
+// Verify pre-update emergency backup copies and staging files are excluded from backups and skipped on restore.
 func TestPlanLeavesEmergencyCopiesOut(t *testing.T) {
 	b := planHost(t)
 	dir := t.TempDir()
 	moment := "2026-12-08T06-30-05-000001Z-4242"
-	// Files of the tree by whether a backup takes them
+	// Expected inclusion status for each test file.
 	files := map[string]bool{
 		"state.db":              true,
 		"boards/main/kanban.db": true,
@@ -153,17 +151,17 @@ func TestPlanLeavesEmergencyCopiesOut(t *testing.T) {
 		}
 		for name, want := range files {
 			if got := taken[sharedPart+"/"+name]; got != want {
-				t.Errorf("purpose %d: the backup took %s: %v; want %v", why, name, got, want)
+				t.Errorf("purpose %d: %s included = %v, want %v", why, name, got, want)
 			}
 		}
 		if len(taken) != 3 {
-			t.Errorf("purpose %d: the backup took %d files, %v; want the 3 that are no emergency copy", why, len(taken),
+			t.Errorf("purpose %d: included %d files (%v), want 3", why, len(taken),
 				slices.Sorted(maps.Keys(taken)))
 		}
 	}
 	for name, want := range files {
 		if got := keepsOwn(nil, name); got == want {
-			t.Errorf("a restore keeps the file in place of %s: %v; want %v", name, got, !want)
+			t.Errorf("keepsOwn(nil, %q) = %v, want %v", name, got, !want)
 		}
 	}
 }

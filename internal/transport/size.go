@@ -7,12 +7,11 @@ import (
 	"unicode/utf8"
 )
 
-// Part types that carry a picture
+// Content part types representing images.
 var imageParts = []string{"image", "image_url", "input_image"}
 
-// Rough tokens of the context a request body holds, about four characters a token: its messages with the system prompt and tools beside
-// them, a Responses body's input, instructions and tools, otherwise all of it. Each picture at the image price, and encrypted reasoning at
-// nothing, since its ciphertext is not what the provider bills for it
+// Tokens estimates token count for body at ~4 characters per token, pricing images at image
+// and ignoring opaque encrypted reasoning blobs.
 func Tokens(body map[string]any, image int) int {
 	if messages, ok := body["messages"]; ok {
 		return (chars(messages, "", image) + chars(body["system"], "", image) + chars(body["tools"], "", image) +
@@ -28,8 +27,7 @@ func Tokens(body map[string]any, image int) int {
 	return total / 4
 }
 
-// Characters of a value as the wire holds it, found under the parent key: a picture part at the characters of its tokens at the image
-// price, encrypted reasoning at none
+// chars estimates serialized character count for v under parent, pricing image parts at image*4 and skipping opaque reasoning.
 func chars(v any, parent string, image int) int {
 	switch c := v.(type) {
 	case nil:
@@ -78,12 +76,11 @@ func chars(v any, parent string, image int) int {
 	case map[string]any, []any:
 		return chars(d, parent, image)
 	}
-	// A number or true/false, as the wire writes it
+	// Scalar JSON value (number or boolean).
 	return len(raw)
 }
 
-// picturePart reports whether a map is a picture of a wire, with the text beside it: a typed image part with its source, a Converse image
-// block, or inline image data
+// picturePart reports whether c is an image content part across supported wire formats, returning any companion text.
 func picturePart(c map[string]any) (bool, string) {
 	if kind, ok := c["type"].(string); ok && slices.Contains(imageParts, kind) {
 		for _, key := range []string{"image_url", "image", "source", "file_id"} {
@@ -106,9 +103,7 @@ func picturePart(c map[string]any) (bool, string) {
 	return false, ""
 }
 
-// opaqueReasoning reports whether the value under key, in a map of the type found under the parent key, is encrypted reasoning: a Responses
-// item's encrypted content, the signature of signed thinking, the data of redacted thinking, or the reasoning blob of a Converse part or of
-// a generateContent part
+// opaqueReasoning reports whether key under parent/kind contains encrypted reasoning or signature data excluded from token estimates.
 func opaqueReasoning(kind, parent, key string) bool {
 	switch key {
 	case "encrypted_content", "thoughtSignature", "redactedContent":

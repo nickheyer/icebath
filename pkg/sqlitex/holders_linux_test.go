@@ -15,8 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// foreignTestChild starts a child process that keeps the files open until the test ends, and returns its pid. The files are passed to it as
-// descriptors, so the child has them open from the moment it starts
+// foreignTestChild spawns a sleep subprocess inheriting files and returns its PID.
 func foreignTestChild(t *testing.T, files ...*os.File) int {
 	t.Helper()
 	child := exec.Command("sleep", "600")
@@ -31,7 +30,7 @@ func foreignTestChild(t *testing.T, files ...*os.File) int {
 	return child.Process.Pid
 }
 
-// foreignTestFolder returns a new folder for the test with its links followed, the way /proc names the files in it
+// foreignTestFolder returns a temporary directory resolved past symlinks to match /proc paths.
 func foreignTestFolder(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -41,7 +40,7 @@ func foreignTestFolder(t *testing.T) string {
 	return dir
 }
 
-// foreignTestOpen opens the file at path for reading and writing, made when it is missing, and closes it when the test ends
+// foreignTestOpen opens or creates path for read/write and registers cleanup to close it.
 func foreignTestOpen(t *testing.T, path string) *os.File {
 	t.Helper()
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
@@ -52,7 +51,7 @@ func foreignTestOpen(t *testing.T, path string) *os.File {
 	return file
 }
 
-// foreignTestTargets returns the targets Foreign lists for the pid
+// foreignTestTargets returns non-unsure Holder.Target paths reported for pid.
 func foreignTestTargets(holders []Holder, pid int) []string {
 	var out []string
 	for _, holder := range holders {
@@ -63,8 +62,7 @@ func foreignTestTargets(holders []Holder, pid int) []string {
 	return out
 }
 
-// A process holding the database and its log is listed with each file, by the identity of the file and through a folder reached by a
-// link, and a file of another name is not a holder (upstream test_foreign_holder_uses_device_and_inode_not_path)
+// TestForeignFindsAProcessHoldingTheDatabase verifies Foreign detects child descriptors by inode across symlinks and ignores unrelated files.
 func TestForeignFindsAProcessHoldingTheDatabase(t *testing.T) {
 	real := foreignTestFolder(t)
 	path := filepath.Join(real, "held.db")
@@ -79,13 +77,12 @@ func TestForeignFindsAProcessHoldingTheDatabase(t *testing.T) {
 		targets := foreignTestTargets(Foreign(asked, nil), pid)
 		slices.Sort(targets)
 		if want := []string{path, path + "-wal"}; !slices.Equal(targets, want) {
-			t.Errorf("Foreign(%s) listed %v for the child; want %v", asked, targets, want)
+			t.Errorf("Foreign(%s) = %v; expected %v", asked, targets, want)
 		}
 	}
 }
 
-// A process keeping a removed or a replaced log open holds a generation the path no longer names, and is listed with the mark Linux gives
-// the removed name, while a process that closed it is not (upstream deleted sidecar on the database's device)
+// TestForeignFindsARemovedGeneration verifies Foreign detects unlinked or replaced WAL files still open in another process.
 func TestForeignFindsARemovedGeneration(t *testing.T) {
 	path := filepath.Join(foreignTestFolder(t), "gone.db")
 	foreignTestDatabase(t, path, "gone")
@@ -94,22 +91,21 @@ func TestForeignFindsARemovedGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if targets := foreignTestTargets(Foreign(path, nil), pid); !slices.Equal(targets, []string{path + "-wal" + foreignDeleted}) {
-		t.Fatalf("Foreign listed %v for the child holding a removed log; want the removed log", targets)
+		t.Fatalf("Foreign for unlinked WAL = %v; expected deleted WAL", targets)
 	}
 	if err := os.WriteFile(path+"-wal", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if targets := foreignTestTargets(Foreign(path, nil), pid); !slices.Equal(targets, []string{path + "-wal" + foreignDeleted}) {
-		t.Fatalf("Foreign listed %v for the child holding a replaced log; want the replaced generation", targets)
+		t.Fatalf("Foreign for replaced WAL = %v; expected deleted generation", targets)
 	}
 	free := foreignTestChild(t)
 	if targets := foreignTestTargets(Foreign(path, nil), free); len(targets) > 0 {
-		t.Fatalf("Foreign listed %v for a child holding nothing", targets)
+		t.Fatalf("Foreign for idle child = %v; expected empty", targets)
 	}
 }
 
-// The lock table names the owner and the meaning of each write lock on the database: a process lock by its process, an open file
-// description lock as one whose owner the kernel does not name
+// TestWriteLocksNamesTheLocks verifies WriteLocks reports POSIX lock owners and OFD locks from /proc/locks.
 func TestWriteLocksNamesTheLocks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "locked.db")
 	foreignTestDatabase(t, path, "locked")
@@ -124,7 +120,7 @@ func TestWriteLocksNamesTheLocks(t *testing.T) {
 	}
 	want := Describe(os.Getpid()) + " has the RESERVED lock on locked.db"
 	if !slices.Contains(lines, want) {
-		t.Fatalf("WriteLocks = %q; want a line %q", lines, want)
+		t.Fatalf("WriteLocks = %q; expected %q", lines, want)
 	}
 	posix.Type = unix.F_UNLCK
 	if err := unix.FcntlFlock(file.Fd(), unix.F_SETLK, &posix); err != nil {
@@ -136,11 +132,11 @@ func TestWriteLocksNamesTheLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines, _ = WriteLocks(path)
-	want = "An open file description lock, whose owner the kernel does not name, has the SHARED range lock on locked.db"
+	want = "An open file description lock (owner PID unavailable) has the SHARED range lock on locked.db"
 	if !slices.Contains(lines, want) {
-		t.Fatalf("WriteLocks = %q; want a line %q", lines, want)
+		t.Fatalf("WriteLocks = %q; expected %q", lines, want)
 	}
 	if slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "PID "+strconv.Itoa(os.Getpid())) }) {
-		t.Fatalf("WriteLocks = %q; the process lock given back is still listed", lines)
+		t.Fatalf("WriteLocks = %q; released POSIX lock still listed", lines)
 	}
 }

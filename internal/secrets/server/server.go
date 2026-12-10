@@ -29,13 +29,12 @@ func (s *service) Mount(services *connect.Server) {
 	secretsv1connect.RegisterSecretServiceHandler(services, s)
 }
 
-// Refusal of a change in a user's words
+// refuse wraps a validation or precondition error for RPC callers.
 func refuse(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
 
-// Every store of the profile in the order they are asked, how each stands and what the pass over them did, the pass made beside asking how
-// they stand. Fresh has each store ask again what it keeps of how it stands
+// sources evaluates store states alongside running pass (Report or Reset) and returns a SourcesResponse.
 func (s *service) sources(ctx context.Context, cfg *config.Config, fresh bool, pass func() secrets.Report) *secretsv1.SourcesResponse {
 	asked, states, report := s.secrets.States(ctx, cfg, fresh, pass)
 	done := map[string]secrets.SourceReport{}
@@ -49,7 +48,7 @@ func (s *service) sources(ctx context.Context, cfg *config.Config, fresh bool, p
 		message := &secretsv1.Source{Name: spec.Name, Label: spec.Label, Shape: spec.Shape, Enabled: state.On, Needs: state.Needs, Lacks: state.Lacks,
 			Fills: int32(state.Fills), Section: secretsconfig.Section(spec.Name), Scheme: spec.Scheme, Example: spec.Example, Find: spec.Find, TokenEnv: state.TokenEnv,
 			TokenSet: state.TokenSet}
-		// The references are said as they are written, every ${NAME} kept, and a change of one starts from them so
+		// Return unexpanded references so edits preserve ${NAME} syntax.
 		if spec.Shape == secrets.Mapped {
 			bindings := s.secrets.WrittenBindings(cfg, spec.Name)
 			for _, variable := range slices.Sorted(maps.Keys(bindings)) {
@@ -91,7 +90,7 @@ func (s *service) Reload(ctx context.Context, request *secretsv1.ReloadRequest) 
 	return s.sources(ctx, cfg, true, func() secrets.Report { return s.secrets.Reset(cfg) }), nil
 }
 
-// Label of the store of the profile with the name, the name itself for none
+// label returns the display label for the named store, falling back to name.
 func (s *service) label(cfg *config.Config, name string) string {
 	if source, ok := s.secrets.Source(cfg, name); ok {
 		return source.Spec().Label
@@ -122,9 +121,9 @@ func (s *service) Bind(ctx context.Context, request *secretsv1.BindRequest) (*se
 	if err := s.secrets.Bind(cfg, name, request.GetVariable(), request.GetReference()); err != nil {
 		return nil, refuse(err)
 	}
-	note := s.label(cfg, name) + " fills " + request.GetVariable() + " now."
+	note := s.label(cfg, name) + " now maps " + request.GetVariable() + "."
 	if !s.secrets.Enabled(cfg, name) {
-		note = s.label(cfg, name) + " fills " + request.GetVariable() + " once it is on."
+		note = s.label(cfg, name) + " will map " + request.GetVariable() + " once enabled."
 	}
 	return &secretsv1.ChangeResponse{Note: note}, nil
 }
@@ -139,9 +138,9 @@ func (s *service) Unbind(ctx context.Context, request *secretsv1.UnbindRequest) 
 		return nil, refuse(err)
 	}
 	if !removed {
-		return nil, connect.NewError(connect.CodeNotFound, s.label(cfg, request.GetName())+" does not fill "+request.GetVariable()+".")
+		return nil, connect.NewError(connect.CodeNotFound, s.label(cfg, request.GetName())+" does not map "+request.GetVariable()+".")
 	}
-	return &secretsv1.ChangeResponse{Note: s.label(cfg, request.GetName()) + " no longer fills " + request.GetVariable() + "."}, nil
+	return &secretsv1.ChangeResponse{Note: s.label(cfg, request.GetName()) + " no longer maps " + request.GetVariable() + "."}, nil
 }
 
 func (s *service) Reorder(ctx context.Context, request *secretsv1.ReorderRequest) (*secretsv1.ChangeResponse, error) {
@@ -156,7 +155,7 @@ func (s *service) Reorder(ctx context.Context, request *secretsv1.ReorderRequest
 	for _, source := range s.secrets.Asked(cfg) {
 		labels = append(labels, source.Spec().Label)
 	}
-	return &secretsv1.ChangeResponse{Note: "The stores are now asked in this order: " + strs.And(labels) + "."}, nil
+	return &secretsv1.ChangeResponse{Note: "Updated store lookup order: " + strs.And(labels) + "."}, nil
 }
 
 func (s *service) Forget(ctx context.Context, request *secretsv1.ForgetRequest) (*secretsv1.ChangeResponse, error) {
@@ -169,7 +168,7 @@ func (s *service) Forget(ctx context.Context, request *secretsv1.ForgetRequest) 
 		return nil, refuse(err)
 	}
 	if !removed {
-		return nil, connect.NewError(connect.CodeNotFound, "Your keys file has no token for "+s.label(cfg, request.GetName())+".")
+		return nil, connect.NewError(connect.CodeNotFound, "No token for "+s.label(cfg, request.GetName())+" found in your keys file.")
 	}
 	return &secretsv1.ChangeResponse{Note: "Removed the " + s.label(cfg, request.GetName()) + " token from your keys file."}, nil
 }

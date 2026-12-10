@@ -1,4 +1,4 @@
-// Picovoice Porcupine, with its library, model and built in keywords read from the pvporcupine package in its Python set
+// Package service implements local wake-word detection via the pvporcupine native library.
 package service
 
 import (
@@ -30,7 +30,7 @@ import (
 
 func Register(registry *speech.Registry) {
 	registry.Register(speech.Services{Waking: []speech.Engine{{
-		Name: config.Name, Title: "Porcupine", About: "Hears a few fixed keywords, needs a free Picovoice access key",
+		Name: config.Name, Title: "Porcupine", About: "Detects fixed keywords, requires a free Picovoice key",
 		Rank: 3, Key: true, Extra: config.Extra,
 		Supported: func(sp *speech.Speech) bool {
 			reason, known := sp.Packages().ExtraUnsupported(config.Extra)
@@ -44,14 +44,14 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// Where Porcupine is installed
+// place is the Settings path for Porcupine.
 const place = "Settings › Voice › Wake word › Listener › Porcupine"
 
-// Picovoice status codes and what each failure means
+// statuses maps Picovoice C status codes to error descriptions.
 var statuses = []string{"success", "out of memory", "I/O error", "invalid argument", "stop iteration", "key error", "invalid state", "runtime error",
 	"activation error", "activation limit reached", "activation throttled", "activation refused"}
 
-// failure is a failed library step, with its status and its error stack's messages
+// failure represents a Porcupine C API error with its status code and error stack.
 type failure struct {
 	status  int32
 	message string
@@ -76,13 +76,13 @@ func (f *failure) Error() string {
 	return text
 }
 
-// piCores maps the CPU part in the kernel's description to a Raspberry Pi core with a Porcupine build
+// piCores maps /proc/cpuinfo CPU part IDs to Raspberry Pi core names.
 var piCores = map[string]string{"0xb76": "arm11", "0xd03": "cortex-a53", "0xd08": "cortex-a72", "0xd0b": "cortex-a76"}
 
-// piMachines are the Raspberry Pi cores with Porcupine builds, including the 64 bit builds
+// piMachines are the Raspberry Pi cores with Porcupine builds, including the 64-bit builds.
 var piMachines = strs.Set("arm11", "cortex-a53", "cortex-a72", "cortex-a76", "cortex-a53-aarch64", "cortex-a72-aarch64", "cortex-a76-aarch64")
 
-// uname returns the kernel's machine name from uname -m, or Go's architecture name when uname can't be run
+// uname returns the machine architecture from uname -m, falling back to runtime.GOARCH.
 func uname() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -93,7 +93,7 @@ func uname() string {
 	return runtime.GOARCH
 }
 
-// host returns this computer's system and machine in Picovoice's naming. A Raspberry Pi's machine is its core, with -aarch64 on a 64 bit build
+// host maps the current OS and architecture to Picovoice platform and machine names.
 func host() (string, string, error) {
 	switch runtime.GOOS {
 	case "darwin":
@@ -104,7 +104,7 @@ func host() (string, string, error) {
 	default:
 		system := map[string]string{"freebsd": "FreeBSD", "openbsd": "OpenBSD", "netbsd": "NetBSD", "dragonfly": "DragonFly", "solaris": "SunOS",
 			"illumos": "SunOS", "aix": "AIX"}[runtime.GOOS]
-		return "", "", fmt.Errorf("Porcupine has no build for %s.", cmp.Or(system, strs.Capital(runtime.GOOS)))
+		return "", "", fmt.Errorf("Porcupine is unsupported on %s.", cmp.Or(system, strs.Capital(runtime.GOOS)))
 	}
 	machine := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
 	if machine == "" {
@@ -119,11 +119,11 @@ func host() (string, string, error) {
 			suffix = "-" + machine
 		}
 	default:
-		return "", "", fmt.Errorf("Porcupine has no build for %s processors.", machine)
+		return "", "", fmt.Errorf("Porcupine does not support %s processors.", machine)
 	}
 	raw, err := os.ReadFile("/proc/cpuinfo")
 	if err != nil {
-		return "", "", fmt.Errorf("This computer's processor could not be identified: %w", err)
+		return "", "", fmt.Errorf("Failed to identify processor: %w", err)
 	}
 	info := strings.ToValidUTF8(string(raw), "�")
 	part, found := "", false
@@ -135,21 +135,20 @@ func host() (string, string, error) {
 		}
 	}
 	if !found {
-		return "", "", errors.New("This computer's processor could not be identified, because /proc/cpuinfo has no CPU part line.")
+		return "", "", errors.New("Failed to identify processor: /proc/cpuinfo missing CPU part entry.")
 	}
 	if core, ok := piCores[part]; ok {
 		return "Linux", core + suffix, nil
 	}
 	if machine == "armv7l" {
-		log.Warn().Msgf("WARNING: Please be advised that this device (CPU part = %s) is not officially supported by Picovoice. Falling "+
-			"back to the armv6-based (Raspberry Pi Zero) library. This is not tested nor optimal.", part)
+		log.Warn().Msgf("Device (CPU part %s) is not officially supported by Picovoice; falling back to the armv6 library", part)
 		return "Linux", "arm11", nil
 	}
-	return "", "", fmt.Errorf("Porcupine has no build for the processor with CPU part %s.", part)
+	return "", "", fmt.Errorf("Porcupine does not support processor CPU part %s.", part)
 }
 
 func unsupported(system, machine string) error {
-	return fmt.Errorf("Porcupine has no build for %s on %s.", system, machine)
+	return fmt.Errorf("Porcupine is unsupported on %s (%s).", system, machine)
 }
 
 // library returns the host's library path in the package
@@ -167,7 +166,7 @@ func library(dir, system, machine string) (string, error) {
 	return "", unsupported(system, machine)
 }
 
-// keywords returns the host's built in keywords by name, each mapped to the package file with a name that starts with it
+// keywords maps built-in keyword names to their .ppn file paths for the host platform.
 func keywords(dir, system, machine string) (map[string]string, error) {
 	subdir := ""
 	switch {
@@ -185,7 +184,7 @@ func keywords(dir, system, machine string) (map[string]string, error) {
 	folder := filepath.Join(dir, "resources", "keyword_files", subdir)
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return nil, fmt.Errorf("Porcupine's keyword folder can't be read: %w", err)
+		return nil, fmt.Errorf("Failed to read Porcupine keyword directory: %w", err)
 	}
 	out := map[string]string{}
 	for _, entry := range entries {
@@ -194,8 +193,7 @@ func keywords(dir, system, machine string) (map[string]string, error) {
 	return out, nil
 }
 
-// Keywords lists the installed Porcupine's built in keywords for the Keyword setting, in name order. The list is empty while Porcupine is
-// not installed or has no build for this computer.
+// Keywords returns config options for built-in Porcupine keywords in alphabetical order.
 func Keywords(installed *packages.Packages) func(values *settings.Config) []settings.Option {
 	return func(*settings.Config) []settings.Option {
 		dir, ok := installed.ExtraModule(config.Extra, "pvporcupine")
@@ -212,22 +210,20 @@ func Keywords(installed *packages.Packages) func(values *settings.Config) []sett
 		}
 		options := make([]settings.Option, 0, len(builtin))
 		for _, name := range slices.Sorted(maps.Keys(builtin)) {
-			options = append(options, settings.Option{Value: name, About: "Built in keyword"})
+			options = append(options, settings.Option{Value: name, About: "Built-in keyword"})
 		}
 		return options
 	}
 }
 
-// models returns the acoustic model files that Porcupine's package ships in lib/common. Files with a name part in common with the keyword
-// file's name come first, then the rest, each group in name order. The package's file names are parts joined by underscores, with a
-// language among the parts for a model or keyword file in another language than the package's main language.
+// models lists .pv acoustic model files in lib/common, prioritizing files sharing underscore-separated name tokens with the keyword file.
 func models(dir, keyword string) ([]string, error) {
 	found, err := filepath.Glob(filepath.Join(dir, "lib", "common", "*.pv"))
 	if err != nil {
 		return nil, err
 	}
 	if len(found) == 0 {
-		return nil, fmt.Errorf("Porcupine's package in %s has no model file in lib/common. Install it again in %s.", dir, place)
+		return nil, fmt.Errorf("No .pv model file found in %s/lib/common. Reinstall Porcupine in %s.", dir, place)
 	}
 	slices.Sort(found)
 	parts := func(path string) []string {
@@ -262,23 +258,22 @@ func file(keyword string) bool {
 	return keyword != "" && fsx.Exists(keyword)
 }
 
-// need refuses a missing file that the engine needs, showing the path in its given form
+// need returns an error if path does not exist, formatting the path with shown.
 func need(path, shown, what string) error {
 	if !fsx.Exists(path) {
-		return fmt.Errorf("There is no %s at %s.", what, shown)
+		return fmt.Errorf("Missing %s at %s.", what, shown)
 	}
 	return nil
 }
 
-// Builds the engine from the profile's access key and its keyword, built in or a file. The sensitivity inverted, Porcupine's being
-// looser the higher it is
+// open initializes the Porcupine engine with the access key, keyword file, and inverted sensitivity.
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if _, ok := wake.Speech.Packages().ExtraPython(config.Extra); !ok {
 		return nil, errors.New("Porcupine is not installed. Install it in " + place + ".")
 	}
 	dir, ok := wake.Speech.Packages().ExtraModule(config.Extra, "pvporcupine")
 	if !ok {
-		return nil, errors.New("Porcupine is missing its Python package pvporcupine. Install it again in " + place + ".")
+		return nil, errors.New("Porcupine is missing the pvporcupine package. Reinstall it in " + place + ".")
 	}
 	system, machine, err := host()
 	if err != nil {
@@ -289,14 +284,13 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 		return nil, err
 	}
 	if wake.AccessKey == "" {
-		return nil, errors.New("Porcupine needs a Picovoice access key. Get one free at https://console.picovoice.ai, then set PORCUPINE_ACCESS_KEY in your keys file.")
+		return nil, errors.New("Porcupine requires a Picovoice access key. Create a free key at https://console.picovoice.ai and set PORCUPINE_ACCESS_KEY in your keys file.")
 	}
 	keyword := wake.Setting(config.Keyword)
 	if keyword == "" {
 		names := slices.Sorted(maps.Keys(builtin))
 		if len(names) == 0 {
-			return nil, errors.New("No keyword is set, and Porcupine's package has no built in keyword for this computer. Set Keyword on its page " +
-				"under Listener to a keyword file.")
+			return nil, errors.New("No keyword is set and no built-in keywords exist for this platform. Set Keyword to a .ppn file under Listener.")
 		}
 		keyword = names[0]
 	}
@@ -304,7 +298,7 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if !file(keyword) {
 		if path, ok = builtin[keyword]; !ok {
 			names := slices.Sorted(maps.Keys(builtin))
-			return nil, fmt.Errorf("Porcupine has no keyword %s. Set Keyword on its page under Listener to one of these, or to a keyword file: %s.", keyword,
+			return nil, fmt.Errorf("Unknown Porcupine keyword %q. Choose a built-in keyword (%s) or provide a .ppn file path under Listener.", keyword,
 				strings.Join(names, ", "))
 		}
 		shown = path
@@ -322,7 +316,7 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The library refuses a model in another language than the keyword file as an invalid argument, so the next model file is tried
+	// Retry remaining acoustic models when Porcupine rejects a language mismatch with invalidArgument.
 	var refused error
 	for _, model := range candidates {
 		e, err := create(wake.AccessKey, lib, model, path, float32(1-wake.Sensitivity))
@@ -332,16 +326,16 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 		if f, ok := errors.AsType[*failure](err); !ok || f.status != invalidArgument {
 			return nil, err
 		}
-		log.Debug().Err(err).Str("model", model).Msg("Porcupine refused a model file for the keyword, so the next one is tried")
+		log.Debug().Err(err).Str("model", model).Msg("Porcupine rejected acoustic model for keyword; trying next candidate")
 		refused = err
 	}
 	return nil, refused
 }
 
-// invalidArgument is the status Porcupine answers for an argument it can't use, such as a model in another language than the keyword file.
+// invalidArgument is the Porcupine status code for incompatible model or keyword arguments.
 const invalidArgument = 3
 
-// engine is one native library engine
+// engine wraps a native Porcupine instance.
 type engine struct {
 	handle  uintptr
 	process func(handle uintptr, pcm *int16, result *int32) int32
@@ -381,8 +375,7 @@ func create(key, library, model, keyword string, sensitivity float32) (*engine, 
 	return e, nil
 }
 
-// failed returns a step's failure with the native error stack's messages, and frees the stack after reading. When the stack can't be read,
-// it returns that failure
+// failed reads and frees the Porcupine native error stack for status and message.
 func (e *engine) failed(status int32, message string) error {
 	var at uintptr
 	var depth int32
@@ -399,10 +392,10 @@ func (e *engine) failed(status int32, message string) error {
 
 func (e *engine) FrameLength() int { return e.length }
 
-// Whether the frame ends a keyword
+// Process feeds one audio frame and reports whether the wake keyword was detected.
 func (e *engine) Process(frame []int16) (bool, error) {
 	if len(frame) != e.length {
-		return false, fmt.Errorf("Invalid frame length. expected %d but received %d", e.length, len(frame))
+		return false, fmt.Errorf("Invalid frame length: expected %d, got %d", e.length, len(frame))
 	}
 	var result int32
 	if status := e.process(e.handle, unsafe.SliceData(frame), &result); status != 0 {

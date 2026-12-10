@@ -19,55 +19,49 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Headers a program names the session of its conversation and the key of its conversation with, and the longest either may be
+// Session continuity headers and maximum character length.
 const (
 	sessionHeader = "X-Icebath-Session-Id"
 	keyHeader     = "X-Icebath-Session-Key"
 	headerLimit   = 256
 )
 
-// bindTries caps the binds of one session the API opened: an epoch that another begin of this process retired after it was read costs
-// one more, and so does a generation of the conversation that another request bound first
+// bindTries caps generation-binding retries on concurrent epoch or key conflicts.
 const bindTries = 4
 
-// One message of a conversation as a program tells it: who wrote it and what it said
+// said is a normalized role/text pair from a conversation transcript.
 type said struct {
 	role sessionsv1.Role
 	text string
 }
 
-// The value of a header that names a session or the key of a conversation, refused when it holds what no such name may or is longer than
-// either may be
+// named reads and validates a session or key header value.
 func named(r *http.Request, header string) (string, error) {
 	value := strings.TrimSpace(r.Header.Get(header))
 	switch {
 	case value == "":
 		return "", nil
 	case strings.ContainsAny(value, "\r\n\x00"), header == sessionHeader && (strings.ContainsAny(value, `/\`) || value == "." || value == ".."):
-		return "", invalid("%s has an invalid character. Send a plain word.", header)
+		return "", invalid("%s contains invalid characters.", header)
 	case len([]rune(value)) > headerLimit:
-		return "", invalid("%s is over the %d character limit.", header, headerLimit)
+		return "", invalid("%s exceeds the %d character limit.", header, headerLimit)
 	}
 	return value, nil
 }
 
-// Key of the conversation a request with no session of its own belongs to: the same for every request that starts as it does, so a
-// conversation a program sends again with one more message goes on where it was
+// derived computes a deterministic conversation key from system instructions and the first user message.
 func derived(system, first string) string {
 	sum := sha256.Sum256([]byte(system + "\x00" + first))
 	return "chat:" + hex.EncodeToString(sum[:16])
 }
 
-// declaredKey returns the key the store registers a conversation of the profile under, the base of its generations: a digest of the
-// conversation's own key in the chat namespace of the profile. One store serves every profile, a profile that moves takes its keys
-// along with its chats, and a digest holds no colon, so no base reads as a later generation of another (authority.GenerationRequest)
+// declaredKey hashes key into the profile-scoped conversation namespace without colons so generation suffixes cannot collide.
 func declaredKey(cfg *config.Config, key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return sessions.ChatKey(cfg.Profile(), Source, "conversation", hex.EncodeToString(sum[:16]))
 }
 
-// The messages a person and the agent wrote in the session, as a program would tell them: each message of the user, and after it the
-// last thing the agent wrote before the user wrote again
+// transcript returns visible user/assistant turns in the session, matching what clients send back in messages arrays.
 func (a *API) transcript(ctx context.Context, store sessions.Store, session string) ([]said, error) {
 	messages, err := store.Messages(ctx, session, sessions.Display)
 	if err != nil {
@@ -75,7 +69,7 @@ func (a *API) transcript(ctx context.Context, store sessions.Store, session stri
 	}
 	var out []said
 	for _, message := range messages {
-		// A message a pre_llm_call hook withheld is compared by what the user typed, which is what the program tells
+		// Compare against the original user text when a pre_llm_call hook rewrote the message.
 		text := strings.TrimSpace(cmp.Or(message.GetWithheld(), message.GetText()))
 		if message.GetRemoved() || message.GetDisplay() == "hidden" || text == "" {
 			continue
@@ -94,7 +88,7 @@ func (a *API) transcript(ctx context.Context, store sessions.Store, session stri
 	return out, nil
 }
 
-// Whether two tellings of a conversation say the same
+// same reports whether two conversation transcripts match turn-for-turn.
 func same(x, y []said) bool {
 	if len(x) != len(y) {
 		return false
@@ -107,16 +101,14 @@ func same(x, y []said) bool {
 	return true
 }
 
-// open creates an API session in the profile's default session folder and stores the conversation so far in it. A session the API binds
-// to a route takes the route as its session key when it is bound, so only one left unbound takes the key a program sends for whom it
-// talks as its session key.
+// open creates an API session in the profile's default directory with optional initial history. Bound sessions use the route as session_key.
 func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store, who, title string, history []said, bound bool) (string, error) {
 	dir, err := a.sessions.Folder(cfg)
 	if err != nil {
 		return "", err
 	}
 	made := &sessionsv1.Session{Profile: cfg.Profile(), Source: Source, Directory: dir}
-	// The key a program sends for whom it talks is who the session is with, which the sessions of one person are found by
+	// Store the caller key as Peer.UserId for per-user session queries.
 	if who != "" {
 		made.Peer = &sessionsv1.Peer{UserId: who}
 		if !bound {
@@ -139,23 +131,22 @@ func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store
 	return session.GetId(), nil
 }
 
-// The session of the profile a program names, followed to where a compression continued it. Not found for one of another profile
+// resolve looks up a profile session by ID or alias, returning 404 if missing or owned by another profile.
 func (a *API) resolve(ctx context.Context, cfg *config.Config, store sessions.Store, ref string) (*sessionsv1.Session, error) {
 	session, err := store.Resolve(ctx, cfg.Profile(), ref)
 	if errors.Is(err, sessions.ErrNotFound) || err == nil && session.GetProfile() != cfg.Profile() {
-		return nil, missing("session_not_found", "There is no session %s.", ref)
+		return nil, missing("session_not_found", "Session %s was not found.", ref)
 	}
 	return session, err
 }
 
-// The generations the store holds of one declared conversation key: the session each was bound with, by its number, and the numbers in
-// order
+// generations holds the ordered generation numbers and bound session IDs for a declared conversation key.
 type generations struct {
 	held    map[int]string
 	numbers []int
 }
 
-// Reads the generations of the declared conversation key base
+// declared loads all registered generations for base.
 func declared(ctx context.Context, store sessions.Store, base string) (generations, error) {
 	held, err := store.Bindings().DeclaredGenerations(ctx, base)
 	if err != nil {
@@ -164,8 +155,7 @@ func declared(ctx context.Context, store sessions.Store, base string) (generatio
 	return generations{held: held, numbers: slices.Sorted(maps.Keys(held))}, nil
 }
 
-// The number the next generation of the key takes: one past the last the store holds, so a gap a delete left below it is never filled
-// and the last generation is always the one bound last
+// next returns the next monotonically increasing generation number, never reusing deleted gaps.
 func (g generations) next() int {
 	if len(g.numbers) == 0 {
 		return 0
@@ -173,8 +163,7 @@ func (g generations) next() int {
 	return g.numbers[len(g.numbers)-1] + 1
 }
 
-// The sessions of the profile the generations lead to, in the order of their numbers, each followed to where a compression continued it.
-// A generation whose session moved to another profile leads nowhere here
+// leads resolves bound generations to active tip session IDs within cfg.Profile().
 func (a *API) leads(ctx context.Context, cfg *config.Config, store sessions.Store, g generations) ([]string, error) {
 	var out []string
 	for _, n := range g.numbers {
@@ -190,11 +179,8 @@ func (a *API) leads(ctx context.Context, cfg *config.Config, store sessions.Stor
 	return out, nil
 }
 
-// The session a conversation goes on in. One a program names by the key of its conversation goes on where that key last led, the
-// session of the last generation of the key the store holds, and in a new session when it led nowhere yet. One a program tells whole
-// goes on in the first generation of the key whose session holds exactly what it tells, and in a new one holding what it tells otherwise,
-// such as after the program changed what was said earlier. A new session is bound as the next generation of the key, so every process
-// that serves the profile finds it
+// conversing resolves or creates a session for key. For full-history matching, it reuses an existing generation matching history;
+// otherwise it binds a new generation.
 func (a *API) conversing(ctx context.Context, cfg *config.Config, store sessions.Store, key, who, title string, history []said,
 	whole bool) (string, error) {
 	base := declaredKey(cfg, key)
@@ -232,8 +218,7 @@ func (a *API) conversing(ctx context.Context, cfg *config.Config, store sessions
 		if err == nil {
 			return session, nil
 		}
-		// Nothing of a bind the store refused stays: the session it was for goes. When another request bound the generation first, the
-		// conversation goes on where that request left it, which the next read of the generations finds
+		// Clean up the newly opened session and retry if another request won the generation race.
 		if dropped := a.drop(ctx, store, session); dropped != nil {
 			return "", errors.Join(err, dropped)
 		}
@@ -243,8 +228,7 @@ func (a *API) conversing(ctx context.Context, cfg *config.Config, store sessions
 	}
 }
 
-// retold starts a session that holds what a program tells was said, which the conversation of the key goes on in from then on: the
-// session is bound as the next generation of the key, after every generation the store holds.
+// retold creates a session seeded with explicit history and binds it as the latest generation of key.
 func (a *API) retold(ctx context.Context, cfg *config.Config, store sessions.Store, key, who, title string, history []said) (string, error) {
 	session, err := a.open(ctx, cfg, store, who, title, history, true)
 	if err != nil {
@@ -259,18 +243,14 @@ func (a *API) retold(ctx context.Context, cfg *config.Config, store sessions.Sto
 		if err == nil {
 			return session, nil
 		}
-		// A generation another request bound first moves this session on to the generation after it, and any other failure lets the
-		// session go, so nothing of the request stays
+		// Retry on generation conflict with the next number; delete the orphaned session on fatal errors.
 		if !taken(err) || tries >= bindTries {
 			return "", errors.Join(err, a.drop(ctx, store, session))
 		}
 	}
 }
 
-// bind binds a session the API opened to its route under declared, a generation of a declared conversation key, in one write of the
-// store: the row takes the route as its session key and the person the program talks for as its user, the routing entry is stored
-// under the route, the key is registered to the session and the receipt is stored. A bind refused because another begin of this process
-// retired the epoch it read is made again under the live epoch. Every other refusal is returned as the store gave it.
+// bind atomically binds an API session to its route and declared generation, retrying on stale process epochs.
 func (a *API) bind(ctx context.Context, cfg *config.Config, store sessions.Store, session, declared, who string) error {
 	route := sessions.ChatKey(cfg.Profile(), Source, "dm", session)
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
@@ -292,7 +272,7 @@ func (a *API) bind(ctx context.Context, cfg *config.Config, store sessions.Store
 	}
 }
 
-// The live epoch of this process on the store, begun when the process holds none
+// epochOf returns the process's active epoch, or begins a new one.
 func epochOf(ctx context.Context, epochs authority.Epochs) (authority.Epoch, error) {
 	epoch, ok, err := epochs.CurrentEpoch(ctx)
 	if err != nil || ok {
@@ -301,15 +281,13 @@ func epochOf(ctx context.Context, epochs authority.Epochs) (authority.Epoch, err
 	return epochs.BeginEpoch(ctx, Source)
 }
 
-// Whether the store refused a bind because another session holds the generation of the declared conversation key
+// taken reports whether err is a declared_key admission conflict.
 func taken(err error) bool {
 	refusal, refused := fault.Refused(err)
 	return refused && refusal.Reason == fault.ReasonAdmissionConflict && refusal.Field == "declared_key"
 }
 
-// Lets go of a session the API opened for a bind the store refused, or for a model it can't be held to, also when the request that asked
-// for it is gone. The delete is a receipted change of the session for the API client of the request, as a delete the program sends is. A
-// session gone already needs nothing more
+// drop deletes a newly opened session after a failed bind or model lock, ignoring already-deleted sessions.
 func (a *API) drop(ctx context.Context, store sessions.Store, session string) error {
 	ctx = context.WithoutCancel(ctx)
 	opened, err := store.Get(ctx, session)

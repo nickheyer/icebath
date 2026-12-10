@@ -9,10 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// guardFree reports whether a new lock owner could take an exclusive lock on the file at path at this moment. A process closing the
-// database must take an exclusive lock on its shared range before it removes the log. guardFree takes and gives back an exclusive flock
-// through a new open file description, which the BSDs refuse while this process has a record lock in the file or the guard has its
-// flock. Closing that description drops the record locks this process has on the file. The span is the whole file here
+// guardFree reports whether an exclusive flock can be acquired on path (meaning no SQLite record lock or guard flock is active).
 func guardFree(path string, _ guardSpan) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {

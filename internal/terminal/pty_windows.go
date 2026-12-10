@@ -19,12 +19,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Enter as a program on a Windows pseudo console reads it
+// ptyEnter is the newline sequence expected by Windows ConPTY programs.
 const ptyEnter = "\r\n"
 
 var errNotTerminated = errors.New("The process could not be stopped.")
 
-// Program on a pseudo console, for background jobs driven through their prompts
+// ptyProc manages a background process attached to a Windows pseudo-console.
 type ptyProc struct {
 	console windows.Handle
 	process windows.Handle
@@ -35,11 +35,11 @@ type ptyProc struct {
 	code    *int
 	mu      sync.Mutex
 	closed  bool
-	// Creation time of the process, which names the job of its tree once the process was reaped
+	// Creation timestamp used to identify the process tree's job object after the process exits.
 	born int64
 }
 
-// Starts argv on a fresh pseudo console of rows by cols
+// startPty launches argv in a new Windows pseudo-console with the given dimensions.
 func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc, error) {
 	var inRead, inWrite, outRead, outWrite windows.Handle
 	if err := windows.CreatePipe(&inRead, &inWrite, nil, 0); err != nil {
@@ -78,8 +78,7 @@ func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc
 	return p, nil
 }
 
-// Creates the process attached to the pseudo console, held until it is in a job of its own (trees_windows.go) so every process of its tree
-// is in the job from the first. Where no job can be had it runs in none
+// spawn starts the process suspended, assigns it to a job object (trees_windows.go) so all descendants are tracked, and resumes it.
 func (p *ptyProc) spawn(argv []string, dir string, env []string) error {
 	attrs, err := windows.NewProcThreadAttributeList(1)
 	if err != nil {
@@ -129,7 +128,7 @@ func (p *ptyProc) spawn(argv []string, dir string, env []string) error {
 		}
 		windows.CloseHandle(job)
 	}
-	log.Debug().Int("pid", p.pid).Err(err).Msg("A command has no separate job object, so only its known descendants are ended with it")
+	log.Debug().Int("pid", p.pid).Err(err).Msg("Command has no separate job object; only known descendants will be terminated on exit")
 	return nil
 }
 
@@ -166,8 +165,7 @@ func (p *ptyProc) ExitStatus() *int {
 	return p.code
 }
 
-// Ends the console's process with every process of its tree, true once the console's process is gone: the job that holds the tree ends
-// them at once, those whose parent ended included. Where no job holds it, the process and the descendants it has are ended
+// Terminate stops the process tree via its job object, or falls back to terminating known descendants.
 func (p *ptyProc) Terminate(bool) bool {
 	if endTree(p.pid, p.born) != nil {
 		if !p.Alive() {
@@ -187,10 +185,10 @@ func (p *ptyProc) Terminate(bool) bool {
 	}
 }
 
-// Writes the console's end of file keystroke
+// SendEOF writes the Windows Ctrl+Z EOF byte.
 func (p *ptyProc) SendEOF() error { return p.Write([]byte{26}) }
 
-// Closes the console and its pipes, terminating a program still running
+// Close closes the pseudo-console and pipes, terminating any running process.
 func (p *ptyProc) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

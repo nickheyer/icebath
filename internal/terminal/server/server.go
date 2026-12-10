@@ -28,9 +28,7 @@ func (s *service) Mount(services *connect.Server) {
 	terminalv1connect.RegisterSudoServiceHandler(services, s)
 }
 
-// Lists the processes of the profile the request names, its window's for a request that names none, otherwise the one in use. A session's
-// process of another profile, such as one started before its session moved there, is not listed, so processes run for one profile stay out
-// of reach of a window of another on a shared server
+// List returns processes belonging to the requested profile (or the active/window profile when omitted), excluding processes from other profiles even within the same session.
 func (s *service) List(ctx context.Context, request *terminalv1.ListRequest) (*terminalv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -51,7 +49,7 @@ func (s *service) List(ctx context.Context, request *terminalv1.ListRequest) (*t
 	return response, nil
 }
 
-// A background process as the service answers it
+// process converts a terminal job view to its protobuf representation.
 func process(view terminal.View) *terminalv1.Process {
 	p := &terminalv1.Process{
 		Id:               view.ID,
@@ -75,7 +73,7 @@ func process(view terminal.View) *terminalv1.Process {
 	return p
 }
 
-// Kills the process of the profile in whichever of its sessions it runs, as /processes kill does
+// Kill terminates the matching process for the target profile across any session, matching /processes kill.
 func (s *service) Kill(ctx context.Context, request *terminalv1.KillRequest) (*terminalv1.KillResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -83,14 +81,13 @@ func (s *service) Kill(ctx context.Context, request *terminalv1.KillRequest) (*t
 	}
 	view, ok := s.terminal.Jobs.Find(cfg, request.GetId())
 	if !ok {
-		return &terminalv1.KillResponse{Status: "not_found", Error: "There is no background process with the ID " + request.GetId() + "."}, nil
+		return &terminalv1.KillResponse{Status: "not_found", Error: "No background process found with ID " + request.GetId() + "."}, nil
 	}
 	report := s.terminal.Jobs.Kill(ctx, cfg, "", view.ID, "process.kill", false)
 	return &terminalv1.KillResponse{Status: report.Status, Error: report.Error}, nil
 }
 
-// Stops the running processes of the session that run for the profile the request names, its window's for a request that names none,
-// otherwise the one in use, as the processes screen stops those of one session
+// Stop terminates all running processes in the given session for the requested profile.
 func (s *service) Stop(ctx context.Context, request *terminalv1.StopRequest) (*terminalv1.StopResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

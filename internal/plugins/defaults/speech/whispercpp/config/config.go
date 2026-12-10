@@ -6,7 +6,7 @@ import speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 const (
 	// Name is the service's name in stt.provider.
 	Name = "local_command"
-	// Key is the section of the bundled engine's settings. stt.local_command itself is the command setting.
+	// Key is the settings section for the bundled whisper.cpp engine; stt.local_command configures a custom command.
 	Key   = speechconfig.STT + ".whispercpp"
 	Model = Key + "." + speechconfig.ModelKey
 	VAD   = Key + ".vad_model"

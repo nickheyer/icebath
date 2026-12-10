@@ -21,17 +21,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The proofs a compaction runs before it folds a transcript (upstream coverage.py): which stored messages the compressor held, which of
-// the messages stored while the summary was made the compacted messages carry already, so none of them is stored twice, and which stored
-// messages the repair of alternating messages merged into a held message or dropped behind one. A compaction that can't prove what the
-// compressor held falls back to its watermark, which folds every message the compressor could have read.
+// Compaction coverage proofs (upstream coverage.py) determine which stored messages the compressor retained,
+// which concurrent messages are already preserved in the compacted output to avoid duplication, and which messages
+// were merged or dropped by role-alternation repair. If coverage cannot be proved, compaction falls back to the watermark.
 //
-// Two writers mark held messages: the store's history read that mends the role order for a worker, and the context compressor. The first
-// records and joins the texts of the messages, the second the texts the model reads, so a record of a stored message matches either.
+// Retained messages are tracked using either display text (role-alternation repair) or model-facing text (context compressor).
 
-// rowIdentity is what names a stored message among the rows of its session: its role, its text as insert stores it, the pictures and
-// videos it carries beside the text, the call id it answers and its tool calls (upstream _row_identity, whose content holds the text and
-// the pictures)
+// rowIdentity uniquely identifies a stored message within its session by role, stored text, media, tool call ID, and tool calls.
 type rowIdentity struct {
 	role   sessionsv1.Role
 	text   string
@@ -40,14 +36,13 @@ type rowIdentity struct {
 	calls  string
 }
 
-// identify returns the identity of the message
+// identify returns the rowIdentity for m.
 func identify(m *sessionsv1.Message) rowIdentity {
 	return rowIdentity{role: m.GetRole(), text: storedText(m.GetText()), media: mediaKey(m.GetMedia()), callID: m.GetToolCallId(),
 		calls: callsKey(m.GetToolCalls())}
 }
 
-// mediaKey returns one text for the pictures and videos of a message that two lists share only when they hold the same items in the same
-// order, each by its type and a digest of its bytes. No media give an empty text
+// mediaKey returns a canonical string encoding MIME types and SHA-256 digests for media, or empty if absent.
 func mediaKey(media []*sessionsv1.Media) string {
 	var b strings.Builder
 	for _, item := range media {
@@ -58,20 +53,17 @@ func mediaKey(media []*sessionsv1.Media) string {
 	return b.String()
 }
 
-// storedText returns the text as a row keeps it, with the bytes that are no UTF-8 made the replacement character, so a message and the
-// row read back from it compare equal
+// storedText normalizes invalid UTF-8 sequences to the replacement character to match SQLite storage.
 func storedText(text string) string {
 	return strings.ToValidUTF8(text, "�")
 }
 
-// modelText returns the text the model reads of the message, as a row keeps it: the exact text sent when it differed from the text, else
-// the text. The compressor rewrites this text of a message it keeps, and never the text the user sees
+// modelText returns the normalized model-facing text for m.
 func modelText(m *sessionsv1.Message) string {
 	return storedText(contexts.Text(m))
 }
 
-// callsKey returns one text for the tool calls that two lists of calls share only when they hold the same calls in the same order, each by
-// its id, name and arguments as insert stores them. No calls give an empty text
+// callsKey returns a canonical string encoding tool call IDs, names, and arguments in order.
 func callsKey(calls []*sessionsv1.ToolCall) string {
 	var b strings.Builder
 	for _, call := range calls {
@@ -82,27 +74,22 @@ func callsKey(calls []*sessionsv1.ToolCall) string {
 	return b.String()
 }
 
-// heldPersisted reports whether a held message without a row id came from the store: it carries the version a read of its row gave it,
-// which the repair of alternating messages takes away from a message whose stored body it changed (upstream _DB_PERSISTED_MARKER)
+// heldPersisted reports whether a source message without a row ID originated from the database.
 func heldPersisted(m *sessionsv1.Message) bool {
 	return m.GetVersion() != ""
 }
 
-// spaceRune reports whether the rune is white space to the comparisons of a compaction: Unicode white space and the four separators from
-// U+001C to U+001F, the set upstream strips
+// spaceRune reports whether r is Unicode whitespace or an ASCII separator (U+001C..U+001F).
 func spaceRune(r rune) bool {
 	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }
 
-// blankText reports whether the text holds nothing but white space
+// blankText reports whether text contains only whitespace runes.
 func blankText(text string) bool {
 	return strings.TrimFunc(text, spaceRune) == ""
 }
 
-// holdsAsBlock reports whether inner sits in outer as whole lines: an occurrence with nothing but white space between it and the line
-// edges on both sides. The compressor adds only whole blocks around the text of a message it keeps, such as a header, markers or a
-// summary, so an occurrence that starts or ends inside a line is the message losing text instead. Every occurrence is tried (upstream
-// _holds_as_block)
+// holdsAsBlock reports whether inner appears in outer as complete lines bounded only by whitespace on either side.
 func holdsAsBlock(inner, outer string) bool {
 	for from := 0; from <= len(outer); {
 		at := strings.Index(outer[from:], inner)
@@ -126,9 +113,7 @@ func holdsAsBlock(inner, outer string) bool {
 	return false
 }
 
-// imagesReplaced reports whether held is the stored message with its pictures taken out for a note, the way the compressor drops an old
-// picture: it keeps fewer pictures, each of them one the stored message has in the same order, and its model text is the stored model
-// text with one line of note after it, or the note alone for a stored message without text (upstream _images_replaced)
+// imagesReplaced reports whether the candidate matches stored with some or all media replaced by a single-line note.
 func imagesReplaced(stored, held *sessionsv1.Message) bool {
 	all, kept := stored.GetMedia(), held.GetMedia()
 	if len(kept) >= len(all) {
@@ -155,13 +140,11 @@ func imagesReplaced(stored, held *sessionsv1.Message) bool {
 	return !blankText(note) && !strings.Contains(note, "\n")
 }
 
-// stampPrefix is one time stamp a messaging gateway writes before the text of a user message, such as [Mon 2026-09-28 10:00:00 UTC] or
-// [2026-09-28T10:00:00Z], with the white space after it
+// stampPrefix matches leading gateway timestamp prefixes such as [Mon 2026-09-28 10:00:00 UTC] or [2026-09-28T10:00:00Z].
 var stampPrefix = regexp.MustCompile(`^\[(?:[A-Z][a-z]{2} \p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2} \p{Nd}{2}:\p{Nd}{2}:\p{Nd}{2}(?: [A-Za-z0-9_+\-/:]+)?|` +
 	`\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}T[^\]]+)\]`)
 
-// stripStamps returns the text without the time stamps it starts with, the white space after each included (upstream
-// strip_leading_message_timestamps)
+// stripStamps removes leading gateway timestamp prefixes and following whitespace from text.
 func stripStamps(text string) string {
 	for {
 		found := stampPrefix.FindStringIndex(text)
@@ -172,16 +155,14 @@ func stripStamps(text string) string {
 	}
 }
 
-// heldName is a compacted message as it names a stored message: its place in the list, its identity and its uid
+// heldName indexes a compacted message by list index, identity, and UID.
 type heldName struct {
 	index    int
 	identity rowIdentity
 	uid      string
 }
 
-// indexHeld indexes the compacted messages by the stored message each one names: by row id, the first message that names an id winning,
-// and by uid for a message with no row id. A message that names neither never stands for a stored message, since equal text is not the
-// same message (upstream _index_held_dicts)
+// indexHeld indexes compacted messages by row ID (first match wins) and by UID for messages without a row ID.
 func indexHeld(list []*sessionsv1.Message) (map[int64]heldName, map[string][]heldName) {
 	byRow, byUID := map[int64]heldName{}, map[string][]heldName{}
 	for i, m := range list {
@@ -201,13 +182,8 @@ func indexHeld(list []*sessionsv1.Message) (map[int64]heldName, map[string][]hel
 	return byRow, byUID
 }
 
-// carriedTail returns which of the unseen rows, active rows the summary never read, the compacted messages carry already, each with the
-// place of the message that carries it, and of those the rows a rewrite of the compressor carries. Such a row is not copied behind the
-// compaction, which would store its message twice (upstream _carried_tail_ids). Only a message that names the row, by its id or else by
-// its uid, carries it: first a message that replays the row as stored (claimStoredCopy), then, for a row whose uid no other unseen row
-// and no active row outside them has, a message whose difference the compressor's own rewrite of the row explains (rewrittenCarry). A
-// message carries one row at most and a row is carried once. A row carried by a rewrite is folded as history, never taken out of the view
-// the user sees
+// carriedTail identifies unseen active rows already preserved in list, returning row-to-list-index claims and which rows were rewritten.
+// Rewritten entries remain folded history rather than being removed from display.
 func carriedTail(ctx context.Context, q querier, session string, unseen []int64, list []*sessionsv1.Message) (map[int64]int, map[int64]bool, error) {
 	claims, rewritten := map[int64]int{}, map[int64]bool{}
 	if len(unseen) == 0 || len(list) == 0 {
@@ -260,8 +236,7 @@ func carriedTail(ctx context.Context, q querier, session string, unseen []int64,
 	return claims, rewritten, nil
 }
 
-// claimStoredCopy returns the place of the first message not taken yet that names the row, by its id or its uid, with the row's identity,
-// and replays the row as stored, or -1 for none (upstream _claim_stored_copy)
+// claimStoredCopy returns the index of the first unclaimed message in list matching row by ID or UID and identity, or -1.
 func claimStoredCopy(row *sessionsv1.Message, list []*sessionsv1.Message, byRow map[int64]heldName, byUID map[string][]heldName,
 	taken map[int]bool) int {
 	identity := identify(row)
@@ -284,9 +259,7 @@ func claimStoredCopy(row *sessionsv1.Message, list []*sessionsv1.Message, byRow 
 	return -1
 }
 
-// rewrittenCarry returns the place of the one message not taken yet that names the row, by its id when it has the row's uid, else by the
-// uid alone, when the compressor's rewrite of the row explains how it differs, or -1 for none, which copies the row behind the compaction
-// (upstream _rewritten_carry)
+// rewrittenCarry returns the index of a unique unclaimed message matching row by ID/UID with a valid compressor rewrite difference, or -1.
 func rewrittenCarry(row *sessionsv1.Message, list []*sessionsv1.Message, byRow map[int64]heldName, byUID map[string][]heldName,
 	taken map[int]bool) int {
 	var candidates []int
@@ -304,10 +277,7 @@ func rewrittenCarry(row *sessionsv1.Message, list []*sessionsv1.Message, byRow m
 	return candidates[0]
 }
 
-// replaysAs reports whether the held message gives the model what the next request would read from the stored row (upstream _replays_as).
-// The reasoning and every record of the provider it carries must be the row's, since a different one belongs to an older version of the
-// row. With sameContent its model text must be the row's as well. Without it the held message is a rewrite of the compressor, whose text
-// takes the place of the row's by design, and the record it dropped with the rewrite is no difference
+// replaysAs reports whether the candidate preserves row's reasoning, provider carriers, and optionally model text.
 func replaysAs(row, held *sessionsv1.Message, sameContent bool) bool {
 	if reasoning := held.GetReasoning(); reasoning != "" && reasoning != row.GetReasoning() {
 		return false
@@ -320,18 +290,12 @@ func replaysAs(row, held *sessionsv1.Message, sameContent bool) bool {
 	return !sameContent || modelText(held) == modelText(row)
 }
 
-// copyOfCurrentRow reports whether the held message was copied from the row as it is stored now: it carries the version of the row. Text a
-// copy holds beyond the row's is then the compressor's, while a copy with another version, or with none, may predate an edit of the row
-// that shortened it (upstream _copy_of_current_row)
+// copyOfCurrentRow reports whether the candidate matches the current row version, ensuring any extra text came from the compressor rather than an old edit.
 func copyOfCurrentRow(row, held *sessionsv1.Message) bool {
 	return held.GetVersion() != "" && held.GetVersion() == row.GetVersion()
 }
 
-// rewriteExplains reports whether the held message differs from the stored row only the way the compressor rewrites a message it keeps:
-// the same role, call id and tool calls, the reasoning and records of the row, and either the row's pictures taken out for a note, or, for a
-// copy of the row as it is stored now, the row's model text kept whole as lines inside a longer text, such as a summary merged in with a
-// header and markers around it (upstream _rewrite_explains). The summary flag alone explains nothing: a copy taken before an edit of the
-// row would put the older text back
+// rewriteExplains reports whether the candidate differs from row only by image replacement or by wrapping the current row's text as complete lines.
 func rewriteExplains(row, held *sessionsv1.Message) bool {
 	if held.GetRole() != row.GetRole() || held.GetToolCallId() != row.GetToolCallId() || callsKey(held.GetToolCalls()) != callsKey(row.GetToolCalls()) {
 		return false
@@ -349,8 +313,7 @@ func rewriteExplains(row, held *sessionsv1.Message) bool {
 	return !blankText(stored) && holdsAsBlock(stored, content)
 }
 
-// uidsActiveOutside returns the uids of the unseen rows that a held message names and that an active row outside the unseen rows has too.
-// The held message's own row is then that other row, so the unseen row is another version of the message (upstream _uids_active_outside)
+// uidsActiveOutside returns UIDs present on unseen rows that also appear on active rows outside unseen.
 func uidsActiveOutside(ctx context.Context, q querier, session string, rows []*sessionsv1.Message, unseen []int64,
 	named map[string]bool) (map[string]bool, error) {
 	var wanted []string
@@ -386,9 +349,7 @@ func uidsActiveOutside(ctx context.Context, q querier, session string, rows []*s
 	return out, found.Err()
 }
 
-// carriedTailSlots counts the claims whose carrying message is one of the last tail compacted messages, the tail the summary kept: the
-// originals of those messages are unseen rows, so the tail that stands for rows the summary read is that much shorter (upstream
-// _carried_tail_slots)
+// carriedTailSlots counts how many claimed rows sit within the last tail positions of list.
 func carriedTailSlots(claims map[int64]int, count, tail int) int {
 	if tail <= 0 {
 		return 0
@@ -402,22 +363,16 @@ func carriedTailSlots(claims map[int64]int, count, tail int) int {
 	return n
 }
 
-// timeGrain is how far apart in seconds two readings of one stored time may be: the store keeps a time as float seconds, which hold about a
-// quarter of a microsecond at present dates, so a time read back and converted can differ in its last digits
+// timeGrain is the float-seconds tolerance for round-tripping timestamps through SQLite.
 const timeGrain = 1e-6
 
-// trustedTime reports whether a time in seconds is one a match by time trusts: from 0 to 4.2e9 seconds, which leaves out a damaged value
-// and NaN (upstream coerce_epoch)
+// trustedTime reports whether at is a valid Unix timestamp in seconds within [0, 4.2e9].
 func trustedTime(at float64) bool {
 	return at >= 0 && at <= 4.2e9
 }
 
-// resolveCarried returns the active stored rows of the messages the compacted messages carry over unchanged where those are not the tail at
-// their end, such as the head and the tail around the marker of a micro compaction, each once and in order (upstream
-// _resolve_carried_row_ids). A message names its row by its id while the row still has its identity, else by the one active row that has
-// its identity at its time. A message with no time, or whose identity and time more than one row has, names nothing, and its row stays
-// folded history rather than risk taking a message out of view that nothing carries. When every message has an id only those rows are
-// read, and every active row when one of the ids no longer names its row
+// resolveCarried resolves non-tail preserved messages to their active stored row IDs by row ID or unique identity-and-timestamp match.
+// Ambiguous or unidentifiable messages are skipped so unrelated rows are never removed from display.
 func resolveCarried(ctx context.Context, q querier, session string, carried []*sessionsv1.Message) ([]int64, error) {
 	type wanted struct {
 		identity rowIdentity
@@ -528,7 +483,7 @@ func resolveCarried(ctx context.Context, q querier, session string, carried []*s
 	return distinctIDs(out), nil
 }
 
-// distinctIDs returns the ids each once, in the order they first come
+// distinctIDs deduplicates ids while preserving first-seen order.
 func distinctIDs(ids []int64) []int64 {
 	var out []int64
 	seen := map[int64]bool{}
@@ -541,7 +496,7 @@ func distinctIDs(ids []int64) []int64 {
 	return out
 }
 
-// payloadPictures returns the pictures and videos that the payload column of a row holds, none for an empty payload
+// payloadPictures extracts media attachments from a serialized message payload.
 func payloadPictures(payload []byte) ([]*sessionsv1.Media, error) {
 	if len(payload) == 0 {
 		return nil, nil
@@ -553,14 +508,13 @@ func payloadPictures(payload []byte) ([]*sessionsv1.Media, error) {
 	return extra.GetMedia(), nil
 }
 
-// payloadMedia reports whether the payload column of a row holds pictures or videos, which make its content more than its text
+// payloadMedia reports whether a serialized payload contains any media attachments.
 func payloadMedia(payload []byte) (bool, error) {
 	media, err := payloadPictures(payload)
 	return len(media) > 0, err
 }
 
-// activeMatches returns the active rows of the session with the role and the text of the held message, in id order: empty for a message
-// that was never stored, and for a message, or a row, with pictures, whose text alone does not name it (upstream _matching_active_ids)
+// activeMatches returns active row IDs without media matching m's role and stored text, or nil if m has media.
 func activeMatches(ctx context.Context, q querier, session string, m *sessionsv1.Message) ([]int64, error) {
 	if len(m.GetMedia()) > 0 {
 		return nil, nil
@@ -589,11 +543,7 @@ func activeMatches(ctx context.Context, q querier, session string, m *sessionsv1
 	return out, rows.Err()
 }
 
-// retiredMatches returns the active rows of the session, at or below the watermark, that match the record of a stored message the repair
-// of alternating messages merged or dropped without its id: the same role, the record's text as the row's text or as its model text, an
-// empty text matching an empty one, the same call id it answers and the ids of its tool calls in order (upstream _matching_retired_ids).
-// Rows past the watermark are left out: the repair ran on a history read before the watermark, so an equal row after it is another
-// writer's
+// retiredMatches returns active row IDs at or below watermark matching a retired record's role, text or sent text, and tool call IDs.
 func retiredMatches(ctx context.Context, q querier, session string, r *sessionsv1.Retired, watermark int64) ([]int64, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(content, ''), COALESCE(api_content, ''), COALESCE(tool_call_id, ''), COALESCE(tool_calls, '')
 		FROM messages WHERE session_id = ? AND active = 1 AND role = ? AND id <= ? ORDER BY id`, session, roles[r.GetRole()], watermark)
@@ -623,7 +573,7 @@ func retiredMatches(ctx context.Context, q querier, session string, r *sessionsv
 	return out, rows.Err()
 }
 
-// joinRun returns a run of merged user texts with the next text after it, the two apart by a blank line, and an empty text adding nothing
+// joinRun concatenates non-empty user message parts with a blank line separator.
 func joinRun(merged, part string) string {
 	switch {
 	case merged != "" && part != "":
@@ -634,12 +584,8 @@ func joinRun(merged, part string) string {
 	return merged
 }
 
-// mergedRun returns the active stored user messages, at or below the watermark, that the repair of alternating messages merged into the
-// held message, in order (upstream _merged_user_run). It returns none, and true, for a message the repair did not mark as merged from two
-// or more stored messages, and false when the messages can't be named: a stored message the repair dropped between them matches no single
-// row, or more than one run of rows joins to the message's text. The rows the repair dropped are taken out first, so user messages that
-// only the drop made neighbours still form the run. A run is that many user rows without pictures in a row whose texts, or whose model
-// texts, joined by blank lines are the held text, time stamps a gateway wrote at the start of either left out
+// mergedRun finds the unique contiguous run of active user rows (up to watermark, excluding repaired drops) merged into m.
+// Returns (nil, true, nil) when m is not marked as merged, and (nil, false, nil) if ambiguity or missing drops prevent identification.
 func mergedRun(ctx context.Context, q querier, session string, m *sessionsv1.Message, watermark int64) ([]int64, bool, error) {
 	width := int(m.GetMerged())
 	if m.GetRole() != sessionsv1.Role_ROLE_USER || len(m.GetMedia()) > 0 || width < 2 {
@@ -730,19 +676,8 @@ func mergedRun(ctx context.Context, q querier, session string, m *sessionsv1.Mes
 	return nil, false, nil
 }
 
-// provedCoverage returns the stored rows a compaction may fold as summarized, and the rows of those that the repair of alternating
-// messages merged into another held message, from the ids of the held messages and the held messages without an id (upstream
-// _proved_coverage, with the expansion of the records of upstream coverage_for_commit). It reports false, which keeps the watermark, when
-// covered is nil or a held stored message can't be named.
-//
-// Each record of a stored message the repair took out, on a held message without an id, must match one active row, which the proof takes;
-// a record of another message's row merged that row away, while the record of the held message's own row, which an assistant merge
-// rewrote, stands in its own place. A held message that counts more such messages than it records can't be named. A held message with a
-// record of its own row is named by that record alone, since its merged text never was a stored row. Another held message is named by the
-// run of stored user messages the repair merged into it, or else by the one active row with its role and text: a message marked as merged
-// whose run can't be found, text that more than one row has, and a message from the store that matches no row each give up the proof. A
-// message that was never stored names nothing and keeps the proof. Of a run, every row but the first was merged away, apart from the rows
-// the message lists among the ids it absorbed, which the tail count of the compaction holds already
+// provedCoverage returns the covered row IDs and merged-away subset from covered IDs and unresolved source messages.
+// Returns proved=false if covered is nil or any persisted source message cannot be uniquely matched.
 func provedCoverage(ctx context.Context, q querier, session string, covered []int64, unresolved []*sessionsv1.Message,
 	watermark int64) ([]int64, map[int64]bool, bool, error) {
 	if covered == nil {
@@ -795,7 +730,7 @@ func provedCoverage(ctx context.Context, q querier, session string, covered []in
 		if err != nil {
 			return nil, nil, false, err
 		}
-		// Any merge count the repair stamped, one that names no run of two or more included, says the message stands for stored messages
+		// Any non-zero merge count indicates the message represents stored rows, even if no run of >=2 was found.
 		if !found || m.GetMerged() != 0 && len(run) == 0 {
 			return nil, nil, false, nil
 		}
@@ -822,10 +757,7 @@ func provedCoverage(ctx context.Context, q querier, session string, covered []in
 	return distinctIDs(ids), mergedAway, true, nil
 }
 
-// uncountedMerged counts the stored messages the tail messages stand for beyond one each, which the positional fold of the watermark
-// path takes on top of the tail count (upstream _uncounted_merged_rows): for a message without a row id, the user messages merged into it
-// past the first that it does not list among the ids it absorbed, and the messages it counts that the repair dropped behind it or merged
-// into it. A message with a row id is one stored row, written back whole by an earlier compaction
+// uncountedMerged counts extra stored rows represented by merged or dropped messages in tail beyond one row per message.
 func uncountedMerged(tail []*sessionsv1.Message) int {
 	n := 0
 	for _, m := range tail {
@@ -837,8 +769,7 @@ func uncountedMerged(tail []*sessionsv1.Message) int {
 	return n
 }
 
-// tailOriginals returns the newest summarized rows that the tail messages stand for: the last tail of them, widened while the window holds
-// rows the repair merged away, since a message that merged rows stands for each of them (upstream _tail_originals)
+// tailOriginals returns the trailing summarized row IDs corresponding to tail, expanding the window for mergedAway rows.
 func tailOriginals(summarized []int64, tail int, mergedAway map[int64]bool) []int64 {
 	width := tail
 	for {

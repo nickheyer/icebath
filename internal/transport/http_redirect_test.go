@@ -13,15 +13,14 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// listened is one request that a loopback server took: the server host, the path, the query and the headers
+// listened records one HTTP request received by a loopback test server.
 type listened struct {
 	server, path string
 	query        url.Values
 	header       http.Header
 }
 
-// loopbacks is two loopback servers on two ports, so the servers are two origins. A request to a server host and path in bounce gets a 302
-// to the address there, and every other request gets 200
+// loopbacks runs two loopback servers on distinct origins, redirecting configured paths with 302.
 type loopbacks struct {
 	home, away *httptest.Server
 	mu         sync.Mutex
@@ -29,8 +28,8 @@ type loopbacks struct {
 	took       []listened
 }
 
-// newLoopbacks starts the two servers. The home path /stay redirects to /kept on the home server, /start redirects to the away server, and
-// /leave redirects to the away server, which redirects back to /back on the home server
+// newLoopbacks starts home and away servers: /stay -> /kept on home, /start -> away/next,
+// and /leave -> away/bounce -> home/back.
 func newLoopbacks(t *testing.T) *loopbacks {
 	t.Helper()
 	l := &loopbacks{}
@@ -59,7 +58,7 @@ func (l *loopbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// take returns the requests that the servers took and forgets them
+// take returns and clears recorded server requests.
 func (l *loopbacks) take() []listened {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -68,7 +67,7 @@ func (l *loopbacks) take() []listened {
 	return taken
 }
 
-// relaySettings returns the settings for a provider with the synthetic key secret-a in its Query parameters setting
+// relaySettings configures a test provider with synthetic key secret-a in extra_query.
 func relaySettings(t *testing.T) config.View {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -81,8 +80,7 @@ func relaySettings(t *testing.T) config.View {
 	return cfg.View(providerconfig.Key).View("relay")
 }
 
-// getThrough sends a GET with the authorization, an API key header, a Referer and an Accept header through the client, and returns the
-// answer status
+// getThrough sends a GET request with auth, API key, Referer, and Accept headers and returns the status code.
 func getThrough(t *testing.T, client *http.Client, address, authorization string) int {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, address, nil)
@@ -101,16 +99,14 @@ func getThrough(t *testing.T, client *http.Client, address, authorization string
 	return resp.StatusCode
 }
 
-// bare reports whether a request off the origin went without every credential: no Authorization, no API key header, no Referer and no
-// query key, with the Accept header kept
+// bare reports whether a hop stripped credentials while keeping the Accept header.
 func bare(hop listened) bool {
 	return hop.header.Get("Authorization") == "" && hop.header.Get("X-Api-Key") == "" && hop.header.Get("Referer") == "" &&
 		!hop.query.Has("key") && hop.header.Get("Accept") == "application/json"
 }
 
-// TestProviderClientsKeepCredentialsOnTheOrigin checks Client and Plain with follow on two loopback servers. A redirect on the origin keeps
-// the headers and the Query parameters, a redirect to another port gets neither, and a chain that leaves the origin and comes back gets
-// nothing back
+// TestProviderClientsKeepCredentialsOnTheOrigin verifies that same-origin redirects keep credentials
+// while cross-origin redirects (including chains returning to the original host) strip them.
 func TestProviderClientsKeepCredentialsOnTheOrigin(t *testing.T) {
 	settings := relaySettings(t)
 	pool := &Pool{}
@@ -119,71 +115,70 @@ func TestProviderClientsKeepCredentialsOnTheOrigin(t *testing.T) {
 		l := newLoopbacks(t)
 		home := strings.TrimPrefix(l.home.URL, "http://")
 		if status := getThrough(t, client, l.home.URL+"/stay", "Bearer token-a"); status != http.StatusOK {
-			t.Fatalf("%s: the redirect on the origin answered %d", name, status)
+			t.Fatalf("%s: same-origin redirect returned %d", name, status)
 		}
 		hops := l.take()
 		if len(hops) != 2 || hops[1].path != "/kept" {
-			t.Fatalf("%s: the servers took %+v", name, hops)
+			t.Fatalf("%s: unexpected hops: %+v", name, hops)
 		}
 		for i, hop := range hops {
 			if hop.query.Get("key") != "secret-a" || hop.header.Get("Authorization") != "Bearer token-a" || hop.header.Get("X-Api-Key") != "key-a" {
-				t.Errorf("%s: request %d on the origin went to %s with %v and %v", name, i, hop.path, hop.query, hop.header)
+				t.Errorf("%s: hop %d on same origin got %s with %v and %v", name, i, hop.path, hop.query, hop.header)
 			}
 		}
 
 		getThrough(t, client, l.home.URL+"/start", "Bearer token-a")
 		hops = l.take()
 		if len(hops) != 2 || hops[1].path != "/next" {
-			t.Fatalf("%s: the servers took %+v", name, hops)
+			t.Fatalf("%s: unexpected hops: %+v", name, hops)
 		}
 		if hops[0].query.Get("key") != "secret-a" || hops[0].header.Get("Authorization") != "Bearer token-a" {
-			t.Errorf("%s: the first address got %v and %v", name, hops[0].query, hops[0].header)
+			t.Errorf("%s: initial hop got %v and %v", name, hops[0].query, hops[0].header)
 		}
 		if !bare(hops[1]) {
-			t.Errorf("%s: the server on the other port got %v and %v", name, hops[1].query, hops[1].header)
+			t.Errorf("%s: cross-origin hop leaked credentials: %v %v", name, hops[1].query, hops[1].header)
 		}
 
 		getThrough(t, client, l.home.URL+"/leave", "Bearer token-a")
 		hops = l.take()
 		if len(hops) != 3 || hops[2].server != home || hops[2].path != "/back" {
-			t.Fatalf("%s: the servers took %+v", name, hops)
+			t.Fatalf("%s: unexpected hops: %+v", name, hops)
 		}
 		for i, hop := range hops[1:] {
 			if !bare(hop) {
-				t.Errorf("%s: request %d after the chain left the origin got %v and %v", name, i+1, hop.query, hop.header)
+				t.Errorf("%s: hop %d after leaving origin leaked credentials: %v %v", name, i+1, hop.query, hop.header)
 			}
 		}
 	}
 }
 
-// TestProviderClientsLeaveSignedRequestsUnchanged checks that a request that AWS signed goes without the Query parameters on the origin,
-// and that the signature stays off a redirect to another port
+// TestProviderClientsLeaveSignedRequestsUnchanged verifies that AWS-signed requests skip query parameters
+// on the initial origin and strip the signature on cross-origin redirects.
 func TestProviderClientsLeaveSignedRequestsUnchanged(t *testing.T) {
 	l := newLoopbacks(t)
 	getThrough(t, (&Pool{}).Client(relaySettings(t), 5*time.Second, true), l.home.URL+"/start", "AWS4-HMAC-SHA256 Credential=synthetic-a")
 	hops := l.take()
 	if len(hops) != 2 {
-		t.Fatalf("the servers took %+v", hops)
+		t.Fatalf("unexpected hops: %+v", hops)
 	}
 	if hops[0].query.Has("key") || !strings.HasPrefix(hops[0].header.Get("Authorization"), "AWS4-") {
-		t.Errorf("the signed request went with %v and %v", hops[0].query, hops[0].header)
+		t.Errorf("signed request got unexpected query/headers: %v %v", hops[0].query, hops[0].header)
 	}
 	if !bare(hops[1]) {
-		t.Errorf("the server on the other port got %v and %v", hops[1].query, hops[1].header)
+		t.Errorf("cross-origin hop leaked credentials: %v %v", hops[1].query, hops[1].header)
 	}
 }
 
-// TestProviderClientsWithoutFollowAnswerTheRedirect checks that a client without follow returns the redirect and sends one request
+// TestProviderClientsWithoutFollowAnswerTheRedirect checks that follow=false returns the redirect without following it.
 func TestProviderClientsWithoutFollowAnswerTheRedirect(t *testing.T) {
 	l := newLoopbacks(t)
 	status := getThrough(t, (&Pool{}).Client(relaySettings(t), 5*time.Second, false), l.home.URL+"/start", "Bearer token-a")
 	if hops := l.take(); status != http.StatusFound || len(hops) != 1 || hops[0].query.Get("key") != "secret-a" {
-		t.Errorf("the client answered %d after %+v", status, hops)
+		t.Errorf("client returned status %d with hops %+v", status, hops)
 	}
 }
 
-// TestStrayed checks the chain walk in queried: the first request and a hop on the origin stay, and a hop off the origin, a hop back on the
-// origin after it and a hop after a first request without an origin count as left
+// TestStrayed verifies origin tracking across redirect chains, including returning to the origin or missing origins.
 func TestStrayed(t *testing.T) {
 	hop := func(address string, before *http.Request) *http.Request {
 		req, err := http.NewRequest(http.MethodGet, address, nil)
@@ -199,7 +194,7 @@ func TestStrayed(t *testing.T) {
 	same := hop("https://API.example.test:443/v2", first)
 	away := hop("https://other.example.test/v1", first)
 	back := hop("https://api.example.test/v3", hop("http://api.example.test/v1", first))
-	// Port 99999 parses in Go, and httpx.BaseOrigin gives the address no origin
+	// Port 99999 parses in Go URLs, but httpx.BaseOrigin rejects it as invalid.
 	unaddressed := hop("https://api.example.test:99999/v2", hop("https://api.example.test:99999/v1", nil))
 	for name, c := range map[string]struct {
 		request *http.Request

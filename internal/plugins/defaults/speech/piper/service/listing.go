@@ -19,30 +19,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Where the speech engine project publishes Piper's voices, converted for the engine, as the archives of one release.
+// GitHub repository and release tag hosting converted Piper voice archives.
 const (
 	engineRepository = "k2-fsa/sherpa-onnx"
 	voiceRelease     = "tts-models"
 )
 
-// The release's asset name for each of Piper's voices is voicePrefix, the voice's own name, then voiceSuffix. This naming convention is the
-// only source for the voice names.
+// Voice asset filenames follow the pattern <voicePrefix><name><voiceSuffix>.
 const (
 	voicePrefix = "vits-piper-"
 	voiceSuffix = ".tar.bz2"
 )
 
-// espeakAsset is the release's archive of the phonemizer data that every voice converted from Piper's own files needs.
+// espeakAsset is the release archive containing espeak-ng phonemizer data.
 const espeakAsset = "espeak-ng-data.tar.bz2"
 
-// Where Piper publishes its own voices with a description of each, which states each voice's language.
+// Hugging Face repository and catalog file for Piper voice metadata.
 const (
 	piperRepository = "rhasspy/piper-voices"
 	piperCatalog    = "voices.json"
 )
 
-// voices returns the listing of the release's assets: Piper's voices by their own names, each with its archive's size and digest and the
-// language that Piper's own catalog states for it, and the phonemizer data's archive.
+// voices lists Piper voice archives and phonemizer data from the sherpa release, enriched with Piper catalog metadata.
 func voices(env httpx.Env) speech.List {
 	return speech.List{Service: config.Name, Name: "voices", Source: []string{engineRepository, voiceRelease, piperRepository},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -75,18 +73,17 @@ func voices(env httpx.Env) speech.List {
 		}}
 }
 
-// catalogEntry is what Piper's own catalog states about one voice.
+// catalogEntry stores language, quality, and description metadata for a Piper voice.
 type catalogEntry struct {
 	languages, styles []string
 	about             string
 }
 
-// described reads Piper's own catalog, keyed by voice name. When the catalog can't be read or has another shape, it returns nothing, and the
-// voices are listed without languages.
+// described fetches Piper's voices.json catalog keyed by voice ID, returning nil on fetch or parse errors.
 func described(ctx context.Context, env httpx.Env) map[string]catalogEntry {
 	raw, err := listing.HubFile(ctx, env, piperRepository, "main", piperCatalog)
 	if err != nil {
-		log.Debug().Err(err).Msg("Piper's voice catalog could not be read, so its voices are listed without languages")
+		log.Debug().Err(err).Msg("Failed to read Piper voice catalog; listing voices without language metadata")
 		return nil
 	}
 	var catalog map[string]struct {
@@ -130,7 +127,7 @@ func described(ctx context.Context, env httpx.Env) map[string]catalogEntry {
 	return out
 }
 
-// asset returns a listed row's download: the release's archive, checked by its digest from GitHub.
+// asset builds the download descriptor for a listed voice row.
 func asset(row speech.Row) speech.Asset {
 	a := row.Asset()
 	if name, ok := row.Extra["asset"].(string); ok && name != "" {
@@ -139,14 +136,12 @@ func asset(row speech.Row) speech.Asset {
 	return a
 }
 
-// language returns the language that a voice is picked for when none is set: the spoken language set for speech to text, otherwise the
-// profile's language, otherwise this computer's language.
+// language determines the preferred voice language from speech, profile, or system settings.
 func language(job *speech.Job) string {
 	return cmp.Or(job.Text(speechconfig.Language, ""), job.Text(languagesconfig.Use, ""), languages.Computer())
 }
 
-// fitting returns the voice fit for the job: a listed voice with the job's language as its stated language. With no language known, every
-// listed voice fits. A voice without a language in Piper's catalog does not fit any language.
+// fitting returns a filter matching listed voices for the job's preferred language, or all voices when no language is configured.
 func fitting(job *speech.Job) func(speech.Row) bool {
 	want := language(job)
 	return func(row speech.Row) bool {
@@ -164,7 +159,7 @@ func listed(ctx context.Context, job *speech.Job, id string) (speech.Row, error)
 		return row, nil
 	}
 	if err != nil {
-		return speech.Row{}, fmt.Errorf("The %s release of %s could not be read: %w", voiceRelease, engineRepository, err)
+		return speech.Row{}, fmt.Errorf("Failed to read release %s from %s: %w", voiceRelease, engineRepository, err)
 	}
-	return speech.Row{}, fmt.Errorf("The %s release of %s does not list %s.", voiceRelease, engineRepository, id)
+	return speech.Row{}, fmt.Errorf("Release %s in %s does not contain %s.", voiceRelease, engineRepository, id)
 }

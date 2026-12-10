@@ -15,23 +15,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The labels Marker gives a window.
+// Window source markers returned by Marker and MarkerOf.
 const (
-	// MarkerPinned labels a window that a setting of the profile's overrides states
+	// MarkerPinned marks a context window set by configuration overrides.
 	MarkerPinned = "pinned"
-	// MarkerFallback labels DefaultContext standing in for a window that no source states
+	// MarkerFallback marks a DefaultContext fallback when no source specifies a window.
 	MarkerFallback = "fallback"
 )
 
-// windowPins is what the profile's overrides state about the window of a route's model: the window of the model's own entry, of the entry
-// for every model of its provider and of the entry for every provider, and whether the provider's entries mention the model, which keeps
-// the entry for every provider out
+// windowPins records override context windows at model, provider, and global levels.
 type windowPins struct {
 	own, every, all int
 	mentioned       bool
 }
 
-// pins returns what the profile's overrides state about the window of the route's model.
+// pins extracts active context window overrides for the route.
 func (m *Models) pins(cfg *config.Config, route provider.Route) windowPins {
 	explicit, every := m.explicit(cfg, route), m.every(cfg, route)
 	var pins windowPins
@@ -42,16 +40,13 @@ func (m *Models) pins(cfg *config.Config, route provider.Route) windowPins {
 	return pins
 }
 
-// Marker labels the window that ContextLength gives for the route: MarkerPinned when a setting of the profile's overrides states it,
-// MarkerFallback when no source states a window and DefaultContext stands in, and empty when a source states it.
+// Marker returns MarkerPinned, MarkerFallback, or "" describing the source of the route's context window.
 func (m *Models) Marker(ctx context.Context, cfg *config.Config, route provider.Route) string {
 	window, assumed := m.Window(ctx, cfg, route)
 	return m.label(ctx, cfg, route, window, window, assumed)
 }
 
-// MarkerOf labels a window found for the route earlier, such as the window a session's context engine runs on, as Marker labels the
-// route's window: MarkerPinned when a setting states it, MarkerFallback when it is DefaultContext standing in, either because the route's
-// window is still assumed or because no source and no setting gives it any more, and empty otherwise. It is empty for no window.
+// MarkerOf returns MarkerPinned, MarkerFallback, or "" for a previously resolved window.
 func (m *Models) MarkerOf(ctx context.Context, cfg *config.Config, route provider.Route, window int) string {
 	if window <= 0 {
 		return ""
@@ -60,7 +55,7 @@ func (m *Models) MarkerOf(ctx context.Context, cfg *config.Config, route provide
 	return m.label(ctx, cfg, route, window, current, assumed)
 }
 
-// label labels the window shown for the route, given the window the route has now and whether that one was assumed.
+// label classifies shown relative to current and assumed.
 func (m *Models) label(ctx context.Context, cfg *config.Config, route provider.Route, shown, current int, assumed bool) string {
 	if pin, ok := m.pin(ctx, cfg, route); ok && pin == shown {
 		return MarkerPinned
@@ -71,9 +66,7 @@ func (m *Models) label(ctx context.Context, cfg *config.Config, route provider.R
 	return ""
 }
 
-// Advertised returns the window that the sources other than the profile's overrides state for the route's model, read only from what this
-// computer keeps: the provider's listing, the window a refusal of the provider taught, the models.dev registry and a server on this
-// machine, as Facts orders them. No server is asked. It is 0 when no source states a window.
+// Advertised returns the context window stated by non-override sources without making network requests.
 func (m *Models) Advertised(ctx context.Context, cfg *config.Config, route provider.Route) int {
 	if strings.TrimSpace(route.Model) == "" {
 		return 0
@@ -82,9 +75,7 @@ func (m *Models) Advertised(ctx context.Context, cfg *config.Config, route provi
 	return facts.Window
 }
 
-// pin returns the window a setting of the profile's overrides states for the route's model: its own entry's, then the window of the entry
-// for every model of its provider, then the window of the entry for every provider when no source names the model and the provider's
-// entries do not mention it. ok is false when no setting states the model's window.
+// pin returns the effective override context window for route, or false if none applies.
 func (m *Models) pin(ctx context.Context, cfg *config.Config, route provider.Route) (int, bool) {
 	if strings.TrimSpace(route.Model) == "" {
 		return 0, false
@@ -102,8 +93,7 @@ func (m *Models) pin(ctx context.Context, cfg *config.Config, route provider.Rou
 	return pins.all, true
 }
 
-// stated returns the route model's facts as Facts finds them without the profile's overrides, each source read from what this computer
-// keeps. known is false when no listing, registry or server names the model, which is when the entry for every provider fills in.
+// stated gathers offline model facts from non-override sources; known is true if any listing, registry, or probe matched.
 func (m *Models) stated(ctx context.Context, cfg *config.Config, route provider.Route) (provider.Facts, bool) {
 	ctx = Offline(ctx)
 	var facts provider.Facts
@@ -143,8 +133,7 @@ func (m *Models) stated(ctx context.Context, cfg *config.Config, route provider.
 	return facts, known
 }
 
-// warnPin warns once for each provider, model and window set when the window a setting of the profile's overrides states for the route's
-// model differs from the window its provider states. The setting still wins.
+// warnPin logs a one-time warning when a configured context window override differs from the provider's advertised window.
 func (m *Models) warnPin(cfg *config.Config, route provider.Route, pin, advertised int) {
 	if pin <= 0 || advertised <= 0 || advertised == pin {
 		return
@@ -157,7 +146,7 @@ func (m *Models) warnPin(cfg *config.Config, route provider.Route, pin, advertis
 	s.mu.Unlock()
 	if !seen {
 		log.Warn().Str("model", route.Model).Str("provider", route.Provider).
-			Msgf("The context window is set to %s tokens for %s, but its provider states %s. The setting wins. Clear Context window under "+
-				"model limits in /providers to use the provider's window", strs.Thousands(pin), route.Model, strs.Thousands(advertised))
+			Msgf("Context window is overridden to %s tokens for %s, while the provider advertises %s. Clear Context window under "+
+				"model limits in /providers to use the provider's value.", strs.Thousands(pin), route.Model, strs.Thousands(advertised))
 	}
 }

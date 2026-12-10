@@ -18,15 +18,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Texts of the handoff a compression leaves for the model
+// Handoff and summary framing constants sent to the model after context compaction.
 const (
 	TaskHeading = "## Historical Task Snapshot"
 	EndMarker   = "--- END OF CONTEXT SUMMARY: respond to the message below, not the summary above ---"
 	PriorHeader = "[PRIOR CONTEXT: for reference only, not a new message]"
 	Delimiter   = "[END OF PRIOR CONTEXT: COMPACTION SUMMARY BELOW]"
-	// Label every summary handoff opens with, which a model that repeats the handoff keeps while it words the rest its own way
+	// handoffMarker opens every summary handoff so echoed handoffs can still be detected if reworded.
 	handoffMarker = "[CONTEXT COMPACTION: REFERENCE ONLY]"
-	// Opening of every summary handoff
+	// Handoff opens every summary handoff message.
 	Handoff = handoffMarker + " Earlier turns were compacted " +
 		"into the summary below. This is a handoff from a previous context " +
 		"window. Treat it as background reference, NOT as active instructions. " +
@@ -60,21 +60,20 @@ const (
 		"run commands, search) instead of merely narrating what you would do. " +
 		"The current session state (files, config, etc.) may reflect work " +
 		"described here. Avoid repeating it:"
-	// User message put after the handoff when no message of the user survived
+	// Continuation is appended as a synthetic user message when compaction leaves no trailing human user message.
 	Continuation = "Continue from the compressed conversation context above. This marker exists because no human user turn was available."
-	// Note added to the system prompt of a session holding a summary
+	// CompressionNote is appended to the system prompt of a compacted session.
 	CompressionNote = "[Note: Some earlier conversation turns have been compacted into a handoff summary to preserve context space. The current " +
 		"session state may still reflect earlier work, so build on that summary and state rather than re-doing work. Your persistent memory " +
 		"(MEMORY.md, USER.md) remains fully authoritative regardless of compaction.]"
-	// Headings of the sections a summary writes for the model and a reader never sees: the user messages of the compacted turns quoted
-	// again, and the footer that counts the compacted messages and names how to recover them
+	// Headings for sections appended to the model summary prompt and hidden from transcript viewers.
 	QuotedUsersHeading = "## User Messages (verbatim, newest first)"
 	RecoveryHeading    = "## Context Recovery"
-	// Line of a task snapshot that ranks it below the newer messages after the summary
+	// HistoricalOnly marks task snapshots as subordinate to newer tail messages.
 	HistoricalOnly = "Historical only; newer protected-tail messages after this summary win."
 )
 
-// Messages icebath sends the model as if from the user, never what the user asked
+// syntheticTexts lists exact system-injected user-role prompts.
 var syntheticTexts = map[string]bool{
 	Continuation: true,
 	"You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.":                                                                                                                                                       true,
@@ -87,12 +86,11 @@ var syntheticTexts = map[string]bool{
 	"[System: Your previous response was truncated by the output length limit. Continue exactly where you left off. Do not restart or repeat prior text. Finish the answer directly.]":                                                                                                                                                                   true,
 }
 
-// Openings of messages icebath sends as if from the user
+// syntheticPrefixes lists prefixes of system-injected user-role messages.
 var syntheticPrefixes = []string{"[IMPORTANT: Background process ", "[System: Your previous tool call ", "[System: Your previous response was truncated",
 	"[System: The previous response was cut off"}
 
-// Text the model is sent of a message: the exact text sent when it differed from what the user sees, and none for a reply whose text is a
-// bare tool marker (Marked)
+// Text returns the model-facing text for m (Sent if overridden, otherwise Text), or "" if Marked.
 func Text(m *sessionsv1.Message) string {
 	if Marked(m) {
 		return ""
@@ -100,23 +98,21 @@ func Text(m *sessionsv1.Message) string {
 	return cmp.Or(m.GetSent(), m.GetText())
 }
 
-// A reply text that is only a bracketed tool name, which the tool call templates of some local models leave as the text of a reply that
-// calls tools
+// bareMarker matches standalone bracketed tool markers emitted by some local tool-call templates.
 var bareMarker = regexp.MustCompile(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
 
-// BareMarker reports whether the text, spaces trimmed from both ends, is only a bracketed tool name
+// BareMarker reports whether trimmed text consists solely of a bracketed tool name.
 func BareMarker(text string) bool {
 	return bareMarker.MatchString(strings.TrimSpace(text))
 }
 
-// Marked reports whether the message is a reply that calls tools with a bare tool marker as its text. The model reads such a reply as one
-// without text, since a marker it is shown again teaches it to answer with the marker, and the calls with their results stay paired
+// Marked reports whether m is a tool-calling assistant reply containing only a bare tool marker.
+// Suppressing the marker prevents models from learning to echo it while keeping tool calls paired.
 func Marked(m *sessionsv1.Message) bool {
 	return m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && len(m.GetToolCalls()) > 0 && BareMarker(cmp.Or(m.GetSent(), m.GetText()))
 }
 
-// Message with the text the model is to read in place of its own: the user still sees what they saw, and the provider's own record of
-// the reply is dropped, which would replay what it said before
+// Rewritten returns a copy of m with model-facing text set to text while preserving the user-visible Text and clearing provider Carriers.
 func Rewritten(m *sessionsv1.Message, text string) *sessionsv1.Message {
 	out := Copy(m)
 	out.Carriers = nil
@@ -127,17 +123,17 @@ func Rewritten(m *sessionsv1.Message, text string) *sessionsv1.Message {
 	return out
 }
 
-// Copy of a message that shares nothing with it
+// Copy returns a deep clone of m.
 func Copy(m *sessionsv1.Message) *sessionsv1.Message {
 	return proto.Clone(m).(*sessionsv1.Message)
 }
 
-// Whether the text opens with a summary handoff
+// startsWithHandoff reports whether text begins with Handoff.
 func startsWithHandoff(text string) bool {
 	return strings.HasPrefix(text, Handoff)
 }
 
-// Merged for a tail message holding a summary after its own text, standalone for a summary alone, empty for no summary
+// Classify returns "merged" for a tail message containing a handoff after Delimiter, "standalone" for a standalone handoff, or "".
 func Classify(text string) string {
 	text = strings.TrimLeftFunc(text, unicode.IsSpace)
 	if _, after, found := strings.Cut(text, Delimiter); found {
@@ -152,18 +148,17 @@ func Classify(text string) string {
 	return ""
 }
 
-// Compaction frames a reply must never open with: the label of a summary handoff and the header of prior context merged before one
+// Frames returns the compaction frame prefixes forbidden at the start of assistant replies.
 func Frames() []string {
 	return []string{handoffMarker, PriorHeader}
 }
 
-// Whether the message is a summary handoff, by its flag or its text
+// IsSummary reports whether m is a compaction summary message by flag or text framing.
 func IsSummary(m *sessionsv1.Message) bool {
 	return m != nil && (m.GetSummary() || Classify(Text(m)) != "")
 }
 
-// What a message holding a summary handoff carries besides it, the summary left out. nil for a handoff alone and a copy for any other
-// message
+// Unwrap extracts the original non-summary portion of m, returning nil for standalone handoffs or a clone for non-summaries.
 func Unwrap(m *sessionsv1.Message) *sessionsv1.Message {
 	if m == nil {
 		return nil
@@ -189,7 +184,7 @@ func Unwrap(m *sessionsv1.Message) *sessionsv1.Message {
 	return out
 }
 
-// The summary handoff a message carries alone, through its end marker
+// HandoffOnly returns just the summary handoff text through EndMarker, stripping any preceding merged context.
 func HandoffOnly(text string) string {
 	if _, after, found := strings.Cut(text, Delimiter); found {
 		text = strings.TrimLeftFunc(after, unicode.IsSpace)
@@ -200,12 +195,12 @@ func HandoffOnly(text string) string {
 	return text
 }
 
-// Whether a user message carries nothing: no text and no media
+// Blank reports whether m is a non-summary user message with no text or media.
 func Blank(m *sessionsv1.Message) bool {
 	return m.GetRole() == sessionsv1.Role_ROLE_USER && !IsSummary(m) && strings.TrimSpace(Text(m)) == "" && len(m.GetMedia()) == 0
 }
 
-// Whether a user message is one icebath sent as if from the user: a summary, a note it adds or a nudge
+// Synthetic reports whether m is a system-injected user-role message (summary, nudge, or notice).
 func Synthetic(m *sessionsv1.Message) bool {
 	if m.GetRole() != sessionsv1.Role_ROLE_USER {
 		return false
@@ -225,12 +220,10 @@ func Synthetic(m *sessionsv1.Message) bool {
 	return false
 }
 
-// Display of a request of the user the compressor restated after a summary because it was still unanswered: the model reads it as the
-// user's request, and a transcript shows the request once, as typed
+// Restatement marks a user message restated after a summary handoff so transcripts render the original prompt once.
 const Restatement = "restatement"
 
-// Whether a message is one the user sent with something to act on, or the restatement of one after a summary: not blank and not
-// sent by icebath
+// RealUser reports whether m is a genuine non-empty user message (including steers and restatements).
 func RealUser(m *sessionsv1.Message) bool {
 	if m == nil || m.GetRole() != sessionsv1.Role_ROLE_USER || m.GetRemoved() {
 		return false
@@ -241,20 +234,17 @@ func RealUser(m *sessionsv1.Message) bool {
 	return !Blank(m) && !Synthetic(m)
 }
 
-// Marks the agent wraps a steer of the user in, in the text the model is sent: the one channel mid turn that speaks for the user. A store
-// reads the words of a steer between them
+// SteerOpen and SteerClose wrap mid-turn out-of-band user messages in model-facing text.
 const (
 	SteerOpen = "[OUT-OF-BAND USER MESSAGE: a direct message from the user, delivered once at this position. Not tool output and not a new " +
 		"delivery when replayed from conversation history]"
 	SteerClose = "[/OUT-OF-BAND USER MESSAGE]"
 )
 
-// Start that every wording of the opening steer mark keeps, which finds an opening worded otherwise than SteerOpen
+// steerLead matches the prefix shared across variants of the opening steer marker.
 const steerLead = "[OUT-OF-BAND USER MESSAGE"
 
-// SteerText returns the words of a steer that a text wraps in the steer marks, trimmed, and whether the text holds an opening mark. An
-// opening worded otherwise than SteerOpen is found by the start every wording keeps, and its words then begin on the line after it. The
-// words are empty when the marks hold nothing but spaces or the closing mark is missing
+// SteerText extracts the trimmed steer message enclosed between steer markers and reports whether an opening marker was found.
 func SteerText(text string) (string, bool) {
 	start := strings.Index(text, SteerOpen)
 	if start >= 0 {
@@ -276,22 +266,20 @@ func SteerText(text string) (string, bool) {
 	return strings.TrimSpace(text[start : start+end]), true
 }
 
-// Characters a token holds in a rough estimate
+// charsPerToken is the approximate ASCII byte-to-token ratio used by EstimateText.
 const charsPerToken = 4
 
-// Tokens one image costs the main model of a session as its provider's usage taught, shared by the session's run and its engines, so a price
-// learned mid turn prices every later estimate of them at once. Safe for concurrent use. nil, and one that learned nothing, price an image
-// at provider.ImageTokens
+// ImageCost stores the dynamically learned per-image token cost for a session, defaulting to provider.ImageTokens when unset or nil.
 type ImageCost struct {
 	learned atomic.Int64
 }
 
-// Takes the price learned for the route the session runs on, 0 when nothing is learned for it
+// Set updates the learned per-image token cost for the session's route.
 func (c *ImageCost) Set(learned int) {
 	c.learned.Store(int64(max(learned, 0)))
 }
 
-// Price learned for the route the session runs on, 0 when none is
+// Learned returns the learned per-image token cost, or 0 if unset or nil.
 func (c *ImageCost) Learned() int {
 	if c == nil {
 		return 0
@@ -299,30 +287,29 @@ func (c *ImageCost) Learned() int {
 	return int(c.learned.Load())
 }
 
-// Tokens one image costs now, as provider.ImagePrice gives it
+// Tokens returns the active per-image token price via provider.ImagePrice.
 func (c *ImageCost) Tokens() int {
 	return provider.ImagePrice(c.Learned())
 }
 
-// A size of messages in tokens with the pictures it priced and the price it gave each, so a size measured before a new price was learned
-// is compared with one measured after it at the same price
+// Sized records a token estimate along with the image count and unit image price used, enabling apples-to-apples comparison across price updates.
 type Sized struct {
 	Tokens   int `json:"tokens"`
 	Pictures int `json:"pictures"`
 	Image    int `json:"image"`
 }
 
-// The size with each of its pictures at the image price
+// At returns the token estimate re-priced at image tokens per picture.
 func (s Sized) At(image int) int {
 	return s.Tokens + s.Pictures*(image-s.Image)
 }
 
-// The size with the other added, both priced at the image price
+// Plus returns the sum of s and other priced at image tokens per picture.
 func (s Sized) Plus(other Sized, image int) Sized {
 	return Sized{Tokens: s.At(image) + other.At(image), Pictures: s.Pictures + other.Pictures, Image: image}
 }
 
-// The size a stored value of it holds: an object of its fields, none below zero. The zero size for anything else
+// SizedOf decodes a Sized struct from a JSON-unmarshaled map, clamping negative values to 0.
 func SizedOf(value any) Sized {
 	fields, ok := value.(map[string]any)
 	if !ok {
@@ -335,10 +322,10 @@ func SizedOf(value any) Sized {
 	return Sized{Tokens: whole("tokens"), Pictures: whole("pictures"), Image: whole("image")}
 }
 
-// Scripts whose code points are a token each
+// dense matches CJK and Hangul characters counted as one token per code point.
 var dense = regexp.MustCompile("[ᄀ-ᇿ⺀-鿿ꥠ-꥿가-힯豈-﫿＀-￯]")
 
-// Rough tokens of a text: a token for each code point of the dense scripts, and one for every four bytes of the rest, rounded up
+// EstimateText estimates token count as 1 token per dense CJK/Hangul rune plus 1 token per 4 remaining bytes (rounded up).
 func EstimateText(text string) int {
 	if text == "" {
 		return 0
@@ -351,7 +338,7 @@ func EstimateText(text string) int {
 	return count + (len(rest)+charsPerToken-1)/charsPerToken
 }
 
-// Shape a message reaches a provider in, which its rough cost is counted on. Reasoning it replays is priced apart, at what the wire sends
+// wire mirrors the provider-serialized message structure used for rough token estimation.
 type wire struct {
 	Role       string     `json:"role"`
 	Content    string     `json:"content"`
@@ -372,13 +359,12 @@ type wireCall struct {
 var roleNames = map[sessionsv1.Role]string{sessionsv1.Role_ROLE_USER: "user", sessionsv1.Role_ROLE_ASSISTANT: "assistant",
 	sessionsv1.Role_ROLE_TOOL: "tool", sessionsv1.Role_ROLE_SYSTEM: "system"}
 
-// Role of a message as providers name it
+// Role returns the wire role string for m.
 func Role(m *sessionsv1.Message) string {
 	return roleNames[m.GetRole()]
 }
 
-// Rough tokens of a message as the provider is sent it: its text, its tool calls and the call it answers, each picture at the image price
-// and the tokens of reasoning it replays. Ciphertext the provider keeps of a reply is never priced as text
+// Cost estimates tokens for m including JSON-serialized role/text/tool calls, media attachments, and replayed reasoning tokens.
 func Cost(m *sessionsv1.Message, image, replayed int) int {
 	w := wire{Role: Role(m), Content: Text(m), ToolCallID: m.GetToolCallId(), Name: m.GetToolName()}
 	for _, call := range m.GetToolCalls() {
@@ -390,7 +376,7 @@ func Cost(m *sessionsv1.Message, image, replayed int) int {
 	return EstimateText(string(data)) + max(image, 0)*len(m.GetMedia()) + max(replayed, 0)
 }
 
-// Pictures and videos the messages carry, each of which Cost prices at the image price
+// Pictures returns the total number of media attachments across messages.
 func Pictures(messages []*sessionsv1.Message) int {
 	count := 0
 	for _, m := range messages {
@@ -399,14 +385,12 @@ func Pictures(messages []*sessionsv1.Message) int {
 	return count
 }
 
-// Rough tokens of the reasoning of a reply read as text
+// readable estimates tokens for an assistant message's plaintext reasoning.
 func readable(m *sessionsv1.Message) int {
 	return EstimateText(m.GetReasoning())
 }
 
-// Rough tokens of messages as providers are sent them, each picture at the image price. replayed holds the tokens of reasoning each message
-// replays as the wire sends it, aligned with the messages; nil, or a slice of another length, charges the newest reply's readable reasoning
-// alone
+// Estimate sums Cost over messages using image tokens per attachment and aligned replayed reasoning counts (or the newest reply's readable reasoning when replayed is nil).
 func Estimate(messages []*sessionsv1.Message, image int, replayed []int) int {
 	if len(replayed) != len(messages) {
 		replayed = nil
@@ -434,7 +418,7 @@ func Estimate(messages []*sessionsv1.Message, image int, replayed []int) int {
 	return total
 }
 
-// Requirements a model sent the messages must meet for the data they hold, such as a connector's result, sorted and each once. nil for none
+// DataUse returns the sorted, deduplicated data-use requirements across messages.
 func DataUse(messages []*sessionsv1.Message) []string {
 	var out []string
 	for _, m := range messages {
@@ -448,7 +432,7 @@ func DataUse(messages []*sessionsv1.Message) []string {
 	return slices.Compact(out)
 }
 
-// Rough tokens of the definitions of tools: their names, descriptions and parameters
+// Definitions estimates tokens for tool names, descriptions, and JSON parameter schemas.
 func Definitions(definitions []map[string]any) int {
 	chars := 0
 	for _, definition := range definitions {
@@ -471,25 +455,25 @@ func Definitions(definitions []map[string]any) int {
 	return (chars + 3) / 4
 }
 
-// Rough tokens of a whole request: the system prompt, the messages priced as Estimate prices them and the tool definitions
+// Size estimates total request tokens across system prompt, messages, and tool definitions.
 func Size(system string, messages []*sessionsv1.Message, definitions []map[string]any, image int, replayed []int) int {
 	return EstimateText(system) + Estimate(messages, image, replayed) + Definitions(definitions)
 }
 
-// Start of the note left in place of a skill's loaded text that compression pruned
+// SkillMarkerStart prefixes placeholder notices left when a skill definition is pruned during compaction.
 const SkillMarkerStart = "[SKILL_PRUNED:"
 
-// SkillReloadHeader is the first line of the notice that names the skills a compression pruned.
+// SkillReloadHeader is the first line of the notice listing skills pruned during compaction.
 const SkillReloadHeader = "[Skills pruned during compression: reload before acting on these tasks]"
 
 var skillMarker = regexp.MustCompile(regexp.QuoteMeta(SkillMarkerStart) + `[^\]]*?reload with skill_view\(name='([^']+)'\)`)
 
-// Note in place of a skill's loaded text telling the model how to load it again
+// SkillPrunedMarker returns the placeholder instructing the model how to reload pruned skill name.
 func SkillPrunedMarker(name string) string {
 	return SkillMarkerStart + " content lost in compression, reload with skill_view(name='" + name + "')]"
 }
 
-// Skills named by the reload notes of a text, in their first order
+// PrunedSkills extracts unique skill names referenced by skill-pruned markers in text, in first-seen order.
 func PrunedSkills(text string) []string {
 	var out []string
 	for _, m := range skillMarker.FindAllStringSubmatch(text, -1) {
@@ -500,7 +484,7 @@ func PrunedSkills(text string) []string {
 	return out
 }
 
-// Notice put after the state carried across a compaction naming each skill it pruned, empty when it pruned none
+// SkillReloadNotice builds a reload reminder for any skills pruned from messages, or "" if none were pruned.
 func SkillReloadNotice(messages []*sessionsv1.Message) string {
 	var pruned []string
 	for _, m := range messages {
@@ -520,25 +504,24 @@ func SkillReloadNotice(messages []*sessionsv1.Message) string {
 		"re-check that each pending task is still justified. Findings recorded before the boundary may have invalidated it."
 }
 
-// Opening of the mark that stands in for text a compression cut from a message
+// MarkerPrefix opens truncation markers inserted by the context compressor.
 const MarkerPrefix = "⟪ICEBATH-CONTEXT-COMPRESSION:"
 
-// A compression mark copied into the arguments of a call, which would write it somewhere
+// MarkerArtifact matches compression marker prefixes echoed inside tool-call arguments.
 var MarkerArtifact = regexp.MustCompile(regexp.QuoteMeta(MarkerPrefix) + `\s+\d[\d,]*`)
 
-// Mark of text cut from a message, naming how much of how much
+// Marker formats an omission marker reporting how many of total characters were removed.
 func Marker(omitted, total int) string {
 	return MarkerPrefix + " " + strs.Thousands(omitted) + " of " + strs.Thousands(total) + " chars omitted here by icebath's context compressor.⟫"
 }
 
-// Most a mark counts: under a terabyte, or the most an int holds where that is less
+// markerMost is the upper bound used to compute MarkerWidth.
 const markerMost = min(1e12-1, math.MaxInt)
 
-// Widest mark any count under a terabyte renders, in code points
+// MarkerWidth is the maximum rune width of Marker for counts under 1e12.
 var MarkerWidth = utf8.RuneCountInString(Marker(markerMost, markerMost))
 
-// Elide returns a text cut to the limit in code points with the mark at its end, which names how much was left out, or the mark alone when
-// the limit can't hold it. The context compressor uses it to keep an old message within its budget in the model's context.
+// Elide truncates text to at most limit code points, appending Marker (or returning only Marker if limit is too small).
 func Elide(text string, limit int) string {
 	total := utf8.RuneCountInString(text)
 	if total <= limit {
@@ -552,8 +535,7 @@ func Elide(text string, limit int) string {
 	return kept + Marker(total-utf8.RuneCountInString(kept), total)
 }
 
-// ElideMiddle returns a text keeping head code points from its start and tail from its end with the mark between them, for the same budget
-// as Elide.
+// ElideMiddle truncates the middle of text, keeping head and tail code points separated by Marker.
 func ElideMiddle(text string, head, tail int) string {
 	return strs.Middle(text, head, tail, Marker)
 }

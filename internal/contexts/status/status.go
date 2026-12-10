@@ -21,7 +21,7 @@ func Register(host *status.Status, cx *contexts.Contexts) {
 	host.Register(report{contexts: cx})
 }
 
-// What keeps long sessions within the model's limit, in the full report: the engine of new sessions and when compression starts
+// Sections returns context engine and compression status rows for full reports.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -41,14 +41,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if tokens := cfg.GetInt(contextsconfig.ThresholdTokens); tokens > 0 {
 			compression.Value += ", at " + strs.Count(tokens, "token")
 		} else {
-			compression.Value += ", at " + strs.Number(cast.ToFloat64(cfg.Get(contextsconfig.Threshold))*100) + "% of the window"
+			compression.Value += ", at " + strs.Number(cast.ToFloat64(cfg.Get(contextsconfig.Threshold))*100) + "% of context window"
 		}
 	}
 	row.Rows = append(row.Rows, compression)
 	return []status.Section{{Name: status.Models, Rows: []status.Row{row}}, {Name: status.Computer, Rows: []status.Row{r.trims(cfg)}}}
 }
 
-// How the memory this process no longer uses goes back to the system: whether it does, how often it went and how much, and when last
+// trims reports memory release frequency, volume, and last release time.
 func (r report) trims(cfg *config.Config) status.Row {
 	if !cfg.GetBool(contextsconfig.TrimEnabled) {
 		return status.Row{Label: "Memory release", Value: "Off", Mark: status.Off,

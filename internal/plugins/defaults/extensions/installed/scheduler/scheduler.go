@@ -1,7 +1,6 @@
-// Package scheduler registers outside schedulers from a profile's extensions. Each is a clock that the profile's job scheduler can pick by
-// name. icebath repeatedly asks the extension which jobs to fire, and claims each fire so two icebaths never run the same fire. When an
-// extension stops, is updated or stops answering, icebath's built-in clock runs the jobs until the extension starts again, and the cron
-// doctor and the Jobs screen report this
+// Package scheduler registers external job schedulers from profile extensions.
+// icebath polls the active scheduler for due jobs and claims each run to prevent duplicate execution.
+// If an extension stops or stops responding, icebath falls back to its built-in clock and reports the status in doctor and the Jobs view.
 package scheduler
 
 import (
@@ -20,35 +19,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the schedulers of extensions, as a call names it
+// kind is the extension protocol identifier for job schedulers.
 var kind = extensions.KindOf(&protocolv1.CronScheduler{})
 
 const (
-	// Longest the start of a scheduler may take, one ask of what to fire, which a program may hold until something is due, and the
-	// other asks
+	// Timeout limits for starting a scheduler, polling for due jobs, and quick RPC calls.
 	startLimit = 30 * time.Second
 	pollLimit  = 2 * time.Minute
 	quickLimit = 10 * time.Second
-	// Least and most wait between two asks the scheduler may name
+	// Minimum and maximum delay between scheduler poll requests.
 	leastWait = time.Second
 	mostWait  = 5 * time.Minute
 )
 
-// How a fire a scheduler of an extension asked for ended, as monitoring counts it
+// Monitoring outcome labels for extension scheduler job triggers.
 const (
 	fireRan     = "fired"
 	fireRefused = "refused"
 	fireFailed  = "failed"
 )
 
-// Kind of event of a fire a scheduler of an extension asked for
+// fireAsked is the monitoring event name for scheduler job triggers.
 const fireAsked = "icebath.extensions.scheduler.fire"
 
 type clocks struct {
 	host    *extensions.Extensions
 	metrics *monitoring.Registry
 	mu      sync.Mutex
-	// Handle of the start of each scheduler deciding, by profile, extension and key
+	// handles stores active scheduler handle IDs keyed by profile, extension, and registration key.
 	handles map[string]string
 }
 
@@ -60,11 +58,10 @@ func Register(registry *runner.Registry, kinds *extensions.Registry, metrics *mo
 	metrics.Register(c)
 }
 
-// Sources returns nil because clocks do not start runs themselves
+// Sources returns nil because clocks do not trigger runs independently.
 func (*clocks) Sources() []runner.Source { return nil }
 
-// Schedulers the extensions of the profile bring, as their code last registered them, a name once and only one a setting can hold. The
-// extensions of a profile none of whose code ran yet are started in the background, so their schedulers are there at the next look
+// Clocks returns job schedulers registered by initialized extensions for a profile, starting uninitialized extensions in the background.
 func (c *clocks) Clocks(cfg *config.Config) []runner.Clock {
 	known := c.host.Known(cfg.Profile())
 	if len(known) == 0 && !extensions.Safe(cfg) {
@@ -85,23 +82,23 @@ func (c *clocks) Clocks(cfg *config.Config) []runner.Clock {
 	return out
 }
 
-// Key of the start of a scheduler of an extension of a profile
+// started returns the map key for an active scheduler handle.
 func started(profile, extension, key string) string {
 	return profile + "\x00" + extension + "\x00" + key
 }
 
-// The clock one registration of an extension brings
+// clock builds a runner.Clock from an extension scheduler registration.
 func (c *clocks) clock(e *extensions.Extension, key string, spec *protocolv1.CronScheduler, name string) runner.Clock {
 	title, needs := cmp.Or(strings.TrimSpace(spec.GetTitle()), name), spec.GetNeeds()
-	out := runner.Clock{Name: name, Title: title, About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "From the extension "+e.Title()),
+	out := runner.Clock{Name: name, Title: title, About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "Provided by extension "+e.Title()),
 		Lacks: func(cfg *config.Config) string {
 			if variable := extensions.Unset(cfg, needs); variable != "" {
-				return variable + " is not set, which the extension " + e.Title() + " needs to decide when the jobs run."
+				return variable + " is not set, which extension " + e.Title() + " requires to schedule jobs."
 			}
 			for _, guest := range c.host.Known(cfg.Profile()) {
 				if guest.Extension().Name == e.Name && !guest.Running() {
 					if held := guest.Held(); held != nil {
-						return "The extension " + e.Title() + " is not started again: " + strs.Lower(strs.Full(held.Error()))
+						return "Extension " + e.Title() + " is not running: " + strs.Lower(strs.Full(held.Error()))
 					}
 				}
 			}
@@ -117,7 +114,7 @@ func (c *clocks) clock(e *extensions.Extension, key string, spec *protocolv1.Cro
 			handle := c.handles[started(cfg.Profile(), e.Name, key)]
 			c.mu.Unlock()
 			if !ok || handle == "" {
-				// It is told the jobs as they stand when it starts again
+				// The extension receives the current job list when it restarts.
 				return nil
 			}
 			return guest.Ask(ctx, kind, key, &protocolv1.ClockJobs{Handle: handle, Jobs: clockJobs(jobs)}, nil, quickLimit)
@@ -146,7 +143,7 @@ func (c *clocks) clock(e *extensions.Extension, key string, spec *protocolv1.Cro
 	return out
 }
 
-// A job as a scheduler is told of it
+// clockJob converts a runner.Job to the protocol ClockJob message.
 func clockJob(job runner.Job) *protocolv1.ClockJob {
 	out := &protocolv1.ClockJob{Id: job.ID, Name: job.Name, Kind: job.Kind, Expr: job.Expr, Schedule: job.Schedule, Zone: job.Zone, On: job.On}
 	if !job.Next.IsZero() {
@@ -155,7 +152,7 @@ func clockJob(job runner.Job) *protocolv1.ClockJob {
 	return out
 }
 
-// Jobs as a scheduler is told of them
+// clockJobs converts a slice of runner.Job values to protocol ClockJob messages.
 func clockJobs(jobs []runner.Job) []*protocolv1.ClockJob {
 	out := make([]*protocolv1.ClockJob, len(jobs))
 	for i, job := range jobs {
@@ -164,9 +161,7 @@ func clockJobs(jobs []runner.Job) []*protocolv1.ClockJob {
 	return out
 }
 
-// Has the scheduler of the extension decide for the profile until ctx ends: started with the jobs as they stand, then asked over and over
-// which to fire, each fire claimed and run through the scheduler of jobs and what came of it told at the next ask. An extension that stops,
-// starts its code again or ends the asking ends this, its words the failure the scheduler of jobs says
+// run drives an extension scheduler loop until ctx is canceled, polling for due jobs and claiming each trigger.
 func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Extension, key string, spec *protocolv1.CronScheduler,
 	fires runner.Fires) error {
 	guest, err := c.host.Up(cfg, e.Name)
@@ -179,7 +174,7 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 			return err
 		}
 		if !ready.GetOk() {
-			return errors.New("The extension " + e.Title() + " says its scheduler can't decide now.")
+			return errors.New("Extension " + e.Title() + " reported that its scheduler is not ready.")
 		}
 	}
 	jobs, err := fires.Due(ctx)
@@ -209,9 +204,9 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 		running, ok := c.host.Runs(cfg.Profile(), e.Name)
 		switch {
 		case !ok:
-			return errors.New("The extension " + e.Title() + " stopped while it decided when the jobs run.")
+			return errors.New("Extension " + e.Title() + " stopped while scheduling jobs.")
 		case running != guest:
-			return errors.New("The extension " + e.Title() + " was updated, so its scheduler starts again.")
+			return errors.New("Extension " + e.Title() + " was updated, restarting scheduler.")
 		}
 		var asked protocolv1.ClockFires
 		err := running.Ask(ctx, kind, key, &protocolv1.ClockPoll{Handle: handle, Told: answers}, &asked, pollLimit)
@@ -240,7 +235,7 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 	}
 }
 
-// Claims and runs one fire the scheduler asked for, answering what came of it
+// fire claims and runs a single job trigger requested by the scheduler.
 func (c *clocks) fire(ctx context.Context, fires runner.Fires, fire *protocolv1.ClockFire) *protocolv1.ClockTold {
 	out := &protocolv1.ClockTold{Job: fire.GetJob()}
 	claim, err := fires.Claim(ctx, fire.GetJob(), fire.GetForce(), fire.GetManual())
@@ -249,7 +244,7 @@ func (c *clocks) fire(ctx context.Context, fires runner.Fires, fire *protocolv1.
 	case err != nil:
 		out.Why, outcome = strs.Full(err.Error()), fireFailed
 	case claim == nil:
-		out.Why = "Another claim holds it, its occurrence fired already, it is not due, or it is gone."
+		out.Why = "Job already claimed, already fired, not due, or missing."
 	default:
 		if err := fires.Fire(ctx, claim); err != nil {
 			out.Why, outcome = strs.Full(err.Error()), fireFailed
@@ -267,12 +262,12 @@ func (c *clocks) fire(ctx context.Context, fires runner.Fires, fire *protocolv1.
 }
 
 func (*clocks) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: fireAsked, About: "A scheduler of an extension asked for a fire of a job",
+	return []monitoring.Happening{{Name: fireAsked, About: "Extension scheduler requested a job trigger",
 		Labels: []monitoring.Label{{Name: "outcome", Values: []string{fireRan, fireRefused, fireFailed}}}}}
 }
 
 func (*clocks) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{{Name: "icebath.extensions.scheduler.fires",
-		About: "Fires of jobs the schedulers of extensions asked for, by how each ended", Unit: "{fire}", Kind: monitoring.Counter,
+		About: "Job triggers requested by extension schedulers, by outcome", Unit: "{fire}", Kind: monitoring.Counter,
 		Labels: []monitoring.Label{{Name: "outcome"}}, From: fireAsked}}
 }

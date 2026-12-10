@@ -21,32 +21,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Why the main model's provider could not be used in a way a new sign-in fixes, kept on the session's fallback state while the session
-// runs on the route the fallback gave, so the words of a turn that route then fails lead with it
+// signInFailure records primary-provider auth failure details for display when a fallback also fails.
 type signInFailure struct {
-	// Provider of the profile, and the name a user knows it by
+	// Provider ID and display name.
 	provider, title string
-	// The failure in words, masked and cut to 300 characters, and where it is signed in again
+	// Masked failure detail (up to 300 chars) and relogin hint.
 	why, relogin string
-	// Code of the failure, and whether the provider refused the saved sign-in rather than it not being readable here
+	// Failure code and whether the provider rejected saved credentials.
 	code    string
 	refused bool
-	// What to switch to when the provider's sign-in can't be renewed any more, empty otherwise
+	// Recommended migration when credentials are discontinued.
 	remedy string
 }
 
-// Longest the failure's words are kept, and the fallback's in the place of a reason no word covers
+// Max character limits for primary auth details and fallback summaries.
 const (
 	signInWhy      = 300
 	fallbackDetail = 160
 )
 
-// Code of a sign-in failure the provider says passes in a moment, which no new sign-in fixes
+// passingSignIn marks transient provider auth outages that do not require re-authentication.
 const passingSignIn = "temporarily_unavailable"
 
-// The failure as a new sign-in fixes it, nil for one it does not: a limit, an entitlement, a passing outage, a setting that names nothing,
-// a provider turned off. A sign-in or renewal the provider refused, accounts that can't sign in or are not connected, and the provider
-// refusing the account of a request all count, so every way a dead sign-in pushes a session to its fallback leads the same way
+// signInOf extracts actionable sign-in failure details from err, or nil if re-authentication would not help.
 func signInOf(err error, instance provider.Instance) *signInFailure {
 	if err == nil {
 		return nil
@@ -57,7 +54,7 @@ func signInOf(err error, instance provider.Instance) *signInFailure {
 	failure := &signInFailure{provider: instance.ID, title: cmp.Or(instance.Label(), instance.ID)}
 	var why string
 	if auth, ok := errors.AsType[*credentials.AuthError](err); ok {
-		// A sign-in that can't be renewed any more is told with what to switch to whatever wait its last renewal was asked
+		// Skip transient rate-limit and entitlement errors, keeping discontinued notices regardless.
 		switch {
 		case credentials.Limited(err), auth.RetryAfter > 0 && auth.Code != credentials.Discontinued, credentials.Entitlement(auth.Code),
 			auth.Code == passingSignIn, auth.Code == credentials.ModelRateLimited:
@@ -67,7 +64,7 @@ func signInOf(err error, instance provider.Instance) *signInFailure {
 		failure.refused = credentials.Refused(auth.Code) || auth.Relogin
 		why = auth.Error()
 		if auth.Code == credentials.Discontinued {
-			// The message is the remedy itself, so the failure is told by its cause alone, without what the remedy already says
+			// Omit sentences already covered by the remedy text.
 			failure.remedy = strs.Full(auth.Message)
 			why = ""
 			if auth.Err != nil {
@@ -95,7 +92,7 @@ func signInOf(err error, instance provider.Instance) *signInFailure {
 	return failure
 }
 
-// The text without each of its sentences the other already says, so a cause told beside its remedy does not say the remedy twice
+// untold returns sentences from text not already present in said.
 func untold(text, said string) string {
 	var kept []string
 	for _, sentence := range strings.SplitAfter(strings.TrimSpace(text), ". ") {
@@ -106,7 +103,7 @@ func untold(text, said string) string {
 	return strings.Join(kept, " ")
 }
 
-// Name of the profile whose settings the provider reads, empty when it reads none
+// profileOf returns the profile name from instance's config, or empty.
 func profileOf(instance provider.Instance) string {
 	if cfg := instance.Settings.Config(); cfg != nil {
 		return cfg.Profile()
@@ -114,9 +111,7 @@ func profileOf(instance provider.Instance) string {
 	return ""
 }
 
-// Whether a failure to have a route moves the session to its fallback chain: a sign-in or its renewal that failed, accounts none of which
-// can take the request, a profile with no provider ready, a provider turned off. Any other failure is a setting that names something wrong,
-// which no fallback hides
+// reroutes reports whether a route-resolution error should trigger fallback to the configured chain.
 func reroutes(err error) bool {
 	if _, ok := errors.AsType[*credentials.NotConfigured](err); ok {
 		return true
@@ -131,10 +126,7 @@ func reroutes(err error) bool {
 	return ok
 }
 
-// Moves a session whose main route can't be had before any request goes out onto its fallback chain, as a failed request would, keeping
-// the main provider's sign-in failure. false when the failure is no reason to fall back, a fallback is already active, a limit resets
-// soon enough to wait for, or the chain is spent, and the turn then ends with the main route's own failure. The next turn has the main
-// route again first, as each message resolves it anew
+// unroutable fails over to the fallback chain when the primary route fails before sending a request, returning true if failover occurred.
 func (a *Agent) unroutable(ctx context.Context, r *run, settings *config.Config, err error) bool {
 	if err == nil || !reroutes(err) {
 		return false
@@ -156,7 +148,7 @@ func (a *Agent) unroutable(ctx context.Context, r *run, settings *config.Config,
 	r.mu.Lock()
 	if f := r.failover; f != nil {
 		f.resolving = true
-		// A limit keeps the main route aside until it resets, any other failure is looked at again by the next turn
+		// Keep rate-limited primary routes parked until reset, and re-check other errors next turn.
 		if !limited {
 			f.until = time.Now()
 		}
@@ -171,8 +163,7 @@ func (a *Agent) unroutable(ctx context.Context, r *run, settings *config.Config,
 	return true
 }
 
-// The main route as far as it is known when it can't be had: what a view of it gives, otherwise the provider and model the session's
-// settings name, the provider turned off when the failure names it
+// unrouted reconstructs the primary provider and model route from error context or session settings.
 func (a *Agent) unrouted(r *run, settings *config.Config, err error) provider.Route {
 	if _, route, _ := a.routeBy(r, settings, a.viewing(r)); route.Provider != "" {
 		return route
@@ -188,10 +179,7 @@ func (a *Agent) unrouted(r *run, settings *config.Config, err error) provider.Ro
 	return provider.Route{Provider: t.Provider, Model: t.Model}
 }
 
-// The words a failed turn ends with, without the mark of a failed turn, masked: led by the main provider's sign-in failure when the turn
-// failed on the fallback the session moved to for it, with what a client needs to offer the sign-in. A turn that ran on another route, such
-// as one a pick for one reply, a mixture, the voice mode model or another account of the session gave, reads only its own failure. Called
-// with r.mu held
+// ledFailure prefixes a fallback failure message with the primary provider's auth error and returns a SignIn prompt when applicable (r.mu held).
 func (a *Agent) ledFailure(r *run, err error) (string, *agentv1.SignIn) {
 	said := maskedFailure(r.profile, strings.TrimPrefix(err.Error(), agentlaunch.Failed))
 	f := r.failover
@@ -206,13 +194,13 @@ func (a *Agent) ledFailure(r *run, err error) (string, *agentv1.SignIn) {
 	fallback := f.active.Model + " on " + f.instance.Label()
 	words := s.lead(fallback, fallbackProblem(failed, f.plan, err, said))
 	if said != "" {
-		words += "\n\nThe fallback said: " + said
+		words += "\n\nThe fallback reported: " + said
 	}
 	return words, &agentv1.SignIn{SessionId: r.sessionID(), Provider: s.provider, ProviderTitle: s.title, Relogin: s.relogin, Why: s.why,
 		Fallback: fallback}
 }
 
-// The lead of a failed turn's words: the main provider wants a new sign-in, and the fallback the session moved to failed as problem says
+// lead formats the primary auth failure and fallback failure into a user-facing banner.
 func (s *signInFailure) lead(fallback, problem string) string {
 	why := ""
 	if text := strings.TrimSuffix(strings.TrimSpace(s.why), "."); text != "" {
@@ -230,16 +218,15 @@ func (s *signInFailure) lead(fallback, problem string) string {
 		" again fixes this. Adding credit to the fallback only keeps it running."
 }
 
-// What came of the fallback's request, to follow "the fallback": the refusal's kind in words, otherwise the first line of what it said.
-// plan is whether the route's provider shows the usage of a subscription plan
+// fallbackProblem summarizes the fallback route's failure for display after "the fallback".
 func fallbackProblem(route provider.Route, plan bool, err error, said string) string {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	switch {
 	case !ok:
 	case failure.StatusCode == 402 || failure.Kind == provider.ErrQuota || billingWords.MatchString(failure.Message):
-		// A subscription signed in with OAuth gets the same words for its content filter, so its refusal only says so
+		// OAuth subscription plans can return quota errors for content filters, so attribute the claim to the route.
 		if route.Auth == provider.AuthOAuth && failure.StatusCode != 402 && plan {
-			return "said it is out of credit or over its usage limit"
+			return "reported being out of credit or over its usage limit"
 		}
 		return "is out of credit or over its usage limit"
 	case failure.Kind == provider.ErrAuth:
@@ -262,10 +249,7 @@ func fallbackProblem(route provider.Route, plan bool, err error, said string) st
 	return "failed too (" + strs.Fit(first, fallbackDetail, "...") + ")"
 }
 
-// The refusal of a message from the terminal app that no route can take, with a detail a client routes on: no provider set up, a provider
-// out of credit, one whose every account waits out a limit, which says when the first frees up, or one that needs a new sign-in. nil when
-// the message can go: a route can be had, the session has a fallback chain that moves the turn, a reply runs that the message steers or
-// waits behind, or the turn runs elsewhere than the main route, on a subagent's, a mixture's or a pick for the next reply
+// unready checks whether a new turn can start on the main route and returns a structured Connect error if not.
 func (a *Agent) unready(ctx context.Context, r *run, settings *config.Config) error {
 	r.mu.Lock()
 	busy := r.busy
@@ -302,6 +286,6 @@ func (a *Agent) unready(ctx context.Context, r *run, settings *config.Config) er
 	} else {
 		return nil
 	}
-	// The terminal app, the one client this refusal goes to, says the message was not sent before the reason
+	// Return masked error detail for client routing.
 	return connect.NewError(code, strs.Full(maskedFailure(r.profileName(), text))).WithDetail(&connect.ErrorDetail{Type: detail})
 }

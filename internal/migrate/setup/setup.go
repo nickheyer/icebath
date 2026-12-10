@@ -15,20 +15,19 @@ type steps struct {
 	migrate *migrate.Migrate
 }
 
-// Registers the step of bringing in the setup of another agent program found on this computer, such as Claude Code, Codex or OpenClaw
+// Register adds the first-run setup step for importing other agent configurations.
 func Register(host *setup.Setup, mg *migrate.Migrate) {
 	host.Register(steps{migrate: mg})
 }
 
 func (s steps) Steps(*config.Config) []setup.Step {
-	return []setup.Step{{Step: firstrun.Step{ID: "import", Title: "Another agent's setup", Order: 90, Slash: "/migrate",
+	return []setup.Step{{Step: firstrun.Step{ID: "import", Title: "Other agent setup", Order: 90, Slash: "/migrate",
 		Ways:  []string{firstrun.Import},
-		About: "Import settings, memory, skills, MCP servers and more from another agent program after you review the plan."},
+		About: "Import settings, memory, skills, MCP servers, and more from another agent application after reviewing the plan."},
 		Look: s.look}}
 }
 
-// look lists other agent programs' setups on this computer that the profile has not brought in, each with its location. A setup that
-// was brought in already counts as done.
+// look checks for unimported local agent setups and reports their status.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	var left, brought []string
 	for _, found := range s.migrate.Found(cfg) {
@@ -44,9 +43,9 @@ func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	}
 	switch {
 	case len(left) > 0:
-		return firstrun.Found{Done: len(brought) > 0, Offers: left, Said: "Ready to bring in: " + strs.And(left) + "."}
+		return firstrun.Found{Done: len(brought) > 0, Offers: left, Said: "Ready to import: " + strs.And(left) + "."}
 	case len(brought) > 0:
-		return firstrun.Found{Done: true, Said: "Already brought in: " + strs.And(brought) + "."}
+		return firstrun.Found{Done: true, Said: "Already imported: " + strs.And(brought) + "."}
 	}
-	return firstrun.Found{Done: true, Said: "No other agent's setup is on this computer. /migrate can bring in a setup from an agent's export."}
+	return firstrun.Found{Done: true, Said: "No local agent setups detected. Use /migrate to import from an exported prompt reply."}
 }

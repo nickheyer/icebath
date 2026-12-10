@@ -23,7 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Answers a prompt takes
+// Prompt choices.
 const (
 	Once    = "once"
 	Session = "session"
@@ -31,17 +31,16 @@ const (
 	Deny    = "deny"
 )
 
-// The only answers that count as consent: anything else refuses, so a renamed field, a cut payload or a transport's mistake fails closed
+// consent is the set of choices that authorize execution; all other values fail closed.
 var consent = strs.Set(Once, Session, Always)
 
-// Answer recorded for one that is neither consent nor deny, which the gate refuses as no consent
+// unrecognized is recorded when a response is neither consent nor Deny; treated as no consent.
 const unrecognized = "unrecognized"
 
-// Affirmative words some chats answer with, each the narrowest consent: an Approve press is one run, never a lasting grant
+// Affirmative aliases accepted from chat clients, each mapped to the narrowest consent (Once).
 var choiceAliases = map[string]string{"approve": Once, "approved": Once, "allow": Once}
 
-// The answer in the vocabulary of the prompts: trimmed, lower case, an affirmative word read as once. Empty for anything that is no text,
-// which no prompt takes
+// Canonical normalizes a prompt response string (trimmed, lowercase, aliases mapped to Once); returns "" for non-string values.
 func Canonical(choice any) string {
 	text, ok := choice.(string)
 	if !ok {
@@ -51,8 +50,7 @@ func Canonical(choice any) string {
 	return cmp.Or(choiceAliases[text], text)
 }
 
-// Why the wait on a prompt ended, as its settle hooks are told: answered, even at the deadline; withdrawn with nobody answering, such as as
-// the session closed; out of time; the turn stopped; or it could not be delivered
+// Settlement reasons reported to prompt settle hooks.
 const (
 	SettledResolved    = "resolved"
 	SettledClosed      = "session_closed"
@@ -61,44 +59,41 @@ const (
 	SettledUndelivered = "notify_failed"
 )
 
-// Why a background child's prompt was withdrawn when the last window or chat that showed its session stopped
 const undeliveredCause = "the approval prompt could not be delivered"
 
-// Choice the user can make, with the words the prompt shows for it
+// Choice represents a prompt option value and display label.
 type Choice struct {
 	Value string
 	Label string
 }
 
-// Prompt waiting for the user's answer, as the windows of its session show it
+// Prompt represents an interactive approval request waiting for a user decision.
 type Prompt struct {
 	ID string
-	// What would run or change, its secrets masked and anything hidden in it made visible
+	// Command is the command or action text shown to the user, with secrets redacted and invisible characters escaped.
 	Command string
-	// What it was flagged as
+	// Description explains why the command or action was flagged.
 	Description string
-	// Keys an answer that lasts allows
+	// Keys lists the grant keys authorized by Session or Always responses.
 	Keys []string
-	// Answers it takes, deny last
+	// Choices lists available options, with Deny last.
 	Choices []Choice
-	// The smart reviewer judged it dangerous, so allowing it overrides that verdict
+	// SmartDenied indicates the smart reviewer rejected the command, restricting approval to single use.
 	SmartDenied bool
-	// When it was asked, and when it stops waiting
+	// Created and Deadline mark when the prompt was raised and when it expires.
 	Created  time.Time
 	Deadline time.Time
-	// Heading of a prompt that is no approval of a command, such as the confirmation of a slash command. Empty for the usual one
+	// Title overrides the prompt heading for non-command confirmations (such as destructive slash commands).
 	Title string
-	// Edits lists the action's file changes, for surfaces that can draw them. It is empty when the action does not change any file
+	// Edits lists proposed file edits for clients that render diffs, or nil when none apply.
 	Edits []tools.Edit
-	// Asked of the user for a command of theirs, such as a slash command's confirmation, which the approval and human input hooks do not
-	// hear of
+	// quiet suppresses approval and human-input hooks (used for user-initiated slash confirmations).
 	quiet bool
-	// What would run as the rules read it, which a prompt waiting already must match for its answer to be taken: two that show alike once
-	// their secrets are masked can differ
+	// identity is the unredacted rule-evaluation target used to ensure coalesced prompts match identically.
 	identity string
 }
 
-// Hook points that hear of the prompt, none for a quiet one
+// heard returns a.hooks unless p is marked quiet.
 func (a *Approvals) heard(p Prompt) *hooks.Hooks {
 	if p.quiet {
 		return nil
@@ -106,36 +101,36 @@ func (a *Approvals) heard(p Prompt) *hooks.Hooks {
 	return a.hooks
 }
 
-// One prompt and how it ended
+// prompt tracks an active Prompt and its resolution state.
 type prompt struct {
 	Prompt
 	done chan struct{}
 	once sync.Once
-	// Answer given, empty while none was, and who gave it when not the user in a window of the session
+	// Resolution fields populated when answered.
 	choice string
 	reason string
 	by     string
-	// Why it ended with nobody answering
+	// Cancellation reason when resolved without a user choice.
 	cancelled string
 	expired   bool
-	// Why its wait ended as the settle hooks are told when what withdrew it fixed it, empty to read it from how the wait ended
+	// Override settlement reason when withdrawn explicitly, or empty to derive from wait state.
 	ended string
-	// Who may answer it in a chat, pinned when it was raised
+	// authority records who may resolve this prompt in chat contexts.
 	authority Authority
-	// A card pressed in a chat may only deny it, until the chat lifts it once its card shows the whole command
+	// denyOnly restricts chat card actions to Deny until the client displays the full command.
 	denyOnly bool
-	// Background child whose prompt it is, nil for the session's own
+	// owner is the background child lease for this prompt, or nil for session-owned prompts.
 	owner *Lease
-	// Session whose queue holds it, the one its child's lease went on to when a compression moved it; a.mu guards it
+	// at is the current session ID holding this prompt (updated if transferred across continuation); guarded by a.mu.
 	at string
-	// Run once when its wait ends by any path, told why: the hook a surface set, then those observing it; a.mu guards them
+	// Callbacks invoked once when the prompt wait finishes; guarded by a.mu.
 	settle    func(reason string)
 	observers []func(reason string)
 }
 
 func (p *prompt) finish() { p.once.Do(func() { close(p.done) }) }
 
-// The prompt of the session with the id, nil when none waits; a.mu held
+// entry returns the pending prompt with id in session, or nil if not found; a.mu must be held.
 func (a *Approvals) entry(session, id string) *prompt {
 	if s := a.sessions[session]; s != nil && id != "" {
 		for _, p := range s.queue {
@@ -147,28 +142,27 @@ func (a *Approvals) entry(session, id string) *prompt {
 	return nil
 }
 
-// Answer to the prompts of a session
+// Answer represents a user or transport response to one or more pending prompts.
 type Answer struct {
-	// Prompt answered, the oldest when empty
+	// ID targets a specific prompt, or the oldest pending prompt when empty.
 	ID     string
 	Choice string
-	// Answers every prompt waiting
+	// All resolves every pending prompt in the session queue when true.
 	All bool
-	// What the user said when denying
+	// Reason records an optional denial explanation from the user.
 	Reason string
-	// Who answered when not the user in a window of the session, such as a transport and who it says answered. Empty for the user
+	// By identifies the responder when answered through an external transport or chat.
 	By string
 }
 
-// Starts telling notify whenever the prompts of the session change, which is how the user sees them
+// Watch registers notify to be called whenever pending prompts in session id change.
 func (a *Approvals) Watch(id string, notify func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.session(id).notify = notify
 }
 
-// Stops telling the session's windows, the prompts still waiting withdrawn with the cause given. A prompt of a background child still
-// running is withdrawn as one that could not be delivered, since nothing shows it now
+// Unwatch clears the notifier for session id and cancels all pending prompts. Active background-child prompts settle as SettledUndelivered.
 func (a *Approvals) Unwatch(id, cause string) {
 	a.mu.Lock()
 	s := a.sessions[id]
@@ -193,9 +187,7 @@ func (a *Approvals) Unwatch(id, cause string) {
 	}
 }
 
-// Lets go of what the approvals keep of a session that was closed or deleted, as the sessions host releases it: the leases its background
-// children hold, before the prompts still waiting are withdrawn, what was allowed for the rest of the session under every profile, whether
-// it skips asking and its smart denials in a row. A session opened again takes back whether it skips asking from its record
+// Release revokes child leases, cancels pending prompts, and discards in-memory session grants, yolo state, and denial counters for session.
 func (a *Approvals) Release(_ context.Context, session string) {
 	a.mu.Lock()
 	a.revoke(session)
@@ -206,10 +198,8 @@ func (a *Approvals) Release(_ context.Context, session string) {
 	a.forget(session)
 }
 
-// Hands what the approvals keep of a session to the one its conversation goes on in, such as after a compression continued it in a new
-// session: what was allowed for the rest of the conversation, whether it skips asking, the smart denials in a row, and the leases its
-// background children hold with their prompts still waiting go with it, its other prompts still waiting are withdrawn with the cause
-// given, and nothing is kept of that session after
+// Continue transfers session grants, yolo state, denial counts, and active child leases/prompts from previous to next, cancelling other
+// pending prompts on previous with cause.
 func (a *Approvals) Continue(previous, next, cause string) {
 	if previous == next {
 		return
@@ -241,15 +231,14 @@ func (a *Approvals) Continue(previous, next, cause string) {
 	a.forget(previous)
 }
 
-// Drops what is kept of the session; a.mu held
+// forget deletes in-memory state for session id; a.mu must be held.
 func (a *Approvals) forget(id string) {
 	delete(a.sessions, id)
 	delete(a.denials, id)
 	a.order = slices.DeleteFunc(a.order, func(key string) bool { return key == id })
 }
 
-// Starts telling fn the prompts waiting in a session whenever they change, in any session, such as for a client answering them from
-// elsewhere. The function returned stops it
+// Observe subscribes fn to pending-prompt updates across all sessions and returns an unsubscribe function.
 func (a *Approvals) Observe(fn func(session string, prompts []Prompt)) (stop func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -266,7 +255,7 @@ func (a *Approvals) Observe(fn func(session string, prompts []Prompt)) (stop fun
 	}
 }
 
-// Prompts waiting in every session, by session
+// Waiting returns all currently pending prompts keyed by session ID.
 func (a *Approvals) Waiting() map[string][]Prompt {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -279,7 +268,7 @@ func (a *Approvals) Waiting() map[string][]Prompt {
 	return out
 }
 
-// Tells the session's windows, when notify is theirs, and every observer that its prompts changed
+// tell invokes the session notifier and all registered global observers.
 func (a *Approvals) tell(id string, notify func()) {
 	if notify != nil {
 		notify()
@@ -296,7 +285,7 @@ func (a *Approvals) tell(id string, notify func()) {
 	}
 }
 
-// Prompts of the session waiting for an answer, oldest first
+// Pending returns the pending prompts for session id in FIFO order.
 func (a *Approvals) Pending(id string) []Prompt {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -309,19 +298,17 @@ func (a *Approvals) Pending(id string) []Prompt {
 	return out
 }
 
-// Answers the prompt named, the oldest, or every one waiting, giving how many were answered. The answer is read in the vocabulary of the
-// prompts first, so an Approve press counts as once; one that is neither consent nor deny is recorded as no consent, never as the user's deny
+// Resolve applies answer to the targeted, oldest, or all pending prompts in session id and returns the count resolved.
 func (a *Approvals) Resolve(id string, answer Answer) int {
 	return a.resolve(id, answer, nil)
 }
 
-// Answers as Resolve does. allowed, when set, says whether the prompt named may take the answer, read under the same hold of a.mu the answer
-// is committed under, so nothing can change between the check and the answer
+// resolve applies answer under a.mu, optionally validating the target prompt with allowed before committing.
 func (a *Approvals) resolve(id string, answer Answer, allowed func(p *prompt) bool) int {
 	choice := Canonical(answer.Choice)
 	if choice != Deny && !consent[choice] {
 		log.Warn().Str("session", id).Str("answer", strs.Head(answer.Choice, 40)).
-			Msg("An approval answer that is not once, session, always or deny counts as no consent")
+			Msg("Approval response outside once, session, always, or deny treated as no consent")
 	}
 	a.mu.Lock()
 	s := a.sessions[id]
@@ -363,8 +350,7 @@ func (a *Approvals) resolve(id string, answer Answer, allowed func(p *prompt) bo
 	return len(targets)
 }
 
-// What an answer counts as for a prompt: deny as deny, a consent the prompt doesn't offer as the nearest it does, never as more than it
-// allows, and anything else as unrecognized
+// chosen clamps choice to the options offered by choices, or returns unrecognized for non-consent values.
 func chosen(choices []Choice, choice string) string {
 	switch {
 	case choice == Deny:
@@ -377,9 +363,8 @@ func chosen(choices []Choice, choice string) string {
 	return choice
 }
 
-// Answers the prompt a card in a chat was drawn for, giving how many were answered: none for a card that names no prompt, one whose prompt
-// no longer waits, an answer other than deny to a prompt whose card may only deny it, and one may refuses for who may answer the prompt.
-// may runs under a.mu and must not call back into the approvals; nil skips the check
+// ResolveCard resolves a chat approval card by prompt ID, enforcing deny-only restrictions and optional authority validation under a.mu.
+// may must not call back into Approvals.
 func (a *Approvals) ResolveCard(session string, answer Answer, may func(Authority) bool) int {
 	if answer.ID == "" {
 		return 0
@@ -393,8 +378,7 @@ func (a *Approvals) ResolveCard(session string, answer Answer, may func(Authorit
 	})
 }
 
-// Has a card pressed in a chat only deny the prompt, or lifts that once the chat's card shows the whole command. Every prompt is raised
-// with it set
+// Restrict toggles whether chat card interactions on prompt id may only deny it.
 func (a *Approvals) Restrict(session, id string, restricted bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -403,8 +387,7 @@ func (a *Approvals) Restrict(session, id string, restricted bool) {
 	}
 }
 
-// Withdraws one prompt nobody can answer, such as one the only window attached cannot show, waking its wait at once with the cause: a
-// withdrawal, never the user's deny. False when it no longer waits
+// Withdraw cancels a single pending prompt with cause and returns true if it was still pending.
 func (a *Approvals) Withdraw(session, id, cause string) bool {
 	a.mu.Lock()
 	p := a.entry(session, id)
@@ -422,8 +405,7 @@ func (a *Approvals) Withdraw(session, id, cause string) bool {
 	return true
 }
 
-// Has settle run once when the wait on the prompt ends by any path, told why: one of the Settled values. False when it no longer waits, so
-// the surface takes back what it shows itself
+// Settle registers a single callback invoked once when prompt id leaves the pending state, returning false if already resolved.
 func (a *Approvals) Settle(session, id string, settle func(reason string)) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -435,7 +417,7 @@ func (a *Approvals) Settle(session, id string, settle func(reason string)) bool 
 	return true
 }
 
-// Has observe told once why the wait on the prompt ended, as Settle does, beside the settle hook it keeps. False when it no longer waits
+// ObserveSettle appends a settlement observer callback for prompt id, returning false if already resolved.
 func (a *Approvals) ObserveSettle(session, id string, observe func(reason string)) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -447,14 +429,14 @@ func (a *Approvals) ObserveSettle(session, id string, observe func(reason string
 	return true
 }
 
-// A client's receipt of a prompt: true while it still waits
+// Ack reports whether prompt id is still pending in session.
 func (a *Approvals) Ack(session, id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.entry(session, id) != nil
 }
 
-// Who may answer each prompt waiting in the session, by its id
+// Authorities returns a snapshot of authorized approvers for each pending prompt in session, keyed by prompt ID.
 func (a *Approvals) Authorities(session string) map[string]Authority {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -469,7 +451,7 @@ func (a *Approvals) Authorities(session string) map[string]Authority {
 	return out
 }
 
-// Prompts waiting in every session, which a server blocked on one is not idle for
+// Blocked returns the total number of pending approval prompts across all sessions.
 func (a *Approvals) Blocked() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -480,7 +462,7 @@ func (a *Approvals) Blocked() int {
 	return count
 }
 
-// Choice the prompt offers in place of one it doesn't: always falls to session, session to once, anything else to deny
+// narrowest downgrades Always -> Session -> Once -> Deny until a choice offered by choices is matched.
 func narrowest(choices []Choice, choice string) string {
 	offered := func(value string) bool {
 		return slices.ContainsFunc(choices, func(c Choice) bool { return c.Value == value })
@@ -499,41 +481,34 @@ func narrowest(choices []Choice, choice string) string {
 	return Deny
 }
 
-// How a wait for the user ended
+// outcome describes how an interactive approval wait finished.
 type outcome struct {
-	// Answer given, empty when there was none, and who gave it when not the user in a window of the session
-	choice string
-	reason string
-	by     string
-	// Why nobody answered, empty when someone did or the time ran out
-	cancelled string
-	// A background child's prompt that nothing could show
+	choice      string
+	reason      string
+	by          string
+	cancelled   string
 	undelivered bool
-	// The answer came through the transport beside the session, not from a window or chat of the session
 	transported bool
 }
 
-// Whether the session has a window to show prompts in
+// watched reports whether session id has an active UI/chat prompt notifier.
 func (a *Approvals) watched(id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.sessions[id] != nil && a.sessions[id].notify != nil
 }
 
-// Puts the prompt before the user and waits until they answer, the time runs out or the turn stops. An identical prompt already waiting
-// is waited on instead, and its answer taken unless it was for that one time only
+// await enqueues p and blocks until answered, timed out, or cancelled.
 func (a *Approvals) await(ctx context.Context, c Context, p Prompt) outcome {
 	return a.awaitQueued(ctx, c, p, nil)
 }
 
-// Waits on the prompt as await does, handing queued its id once it waits in the session, before anyone can answer it, so what else asks
-// it, such as a transport beside the session, answers it by that id. Never called for a prompt that waits on an identical one instead.
-// A prompt waits on one already asked only when both are of the same background child, or neither, and the same people may answer both.
-// A background child's prompt is not put to anyone once its lease was let go of or while nothing shows its session's prompts
+// awaitQueued enqueues p (or coalesces onto an identical pending prompt with the same owner and authority) and waits for resolution.
+// queued, if non-nil, is called with the new prompt ID immediately after enqueueing (skipped when coalescing).
 func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued func(id string)) outcome {
 	limit := timeout(c.Config)
 	authority := c.Authority()
-	// Session whose queue the prompt waits in: the one a background child's lease holds now, else the context's own
+	// Route prompts to the lease's active session when running under a background child lease.
 	home := c.Session
 	for {
 		a.mu.Lock()
@@ -542,7 +517,7 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 				ended := !l.active
 				a.mu.Unlock()
 				if ended {
-					// The human input and approval hooks hear of a prompt of a child whose lease was let go of, which could not be sent
+					// Emit hooks when a child's lease was released before delivery.
 					human, asked := humanInput(ctx, c, p), approval(ctx, c, p, c.surface())
 					a.heard(p).Fire(ctx, c.Config, human)
 					a.heard(p).Fire(ctx, c.Config, asked)
@@ -566,7 +541,7 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 			break
 		}
 		a.mu.Unlock()
-		// The approval hooks hear of a prompt that waits on an identical one already asked, and of what that one came to
+		// Emit coalesced approval hooks for the follower wait.
 		asked := approval(ctx, c, p, c.surface())
 		asked.Coalesced = true
 		a.heard(p).Fire(ctx, c.Config, asked)
@@ -578,14 +553,13 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 			By: out.by})
 		return out
 	}
-	// A prompt also put through a transport keeps the id its answer through the transport names it by
+	// Preserve preassigned ID when also dispatching through an external transport.
 	p.ID, p.Created, p.Deadline = cmp.Or(p.ID, strs.Random(16)), time.Now(), time.Now().Add(limit)
 	entry := &prompt{Prompt: p, done: make(chan struct{}), authority: authority, denyOnly: true, owner: c.Lease, at: home}
 	s := a.session(home)
 	s.queue = append(s.queue, entry)
 	notify := s.notify
 	a.mu.Unlock()
-	// The human input and approval hooks hear of the prompt put to the user and of how it ended
 	human, asked := humanInput(ctx, c, p), approval(ctx, c, p, c.surface())
 	a.heard(p).Fire(ctx, c.Config, human)
 	a.heard(p).Fire(ctx, c.Config, asked)
@@ -601,8 +575,7 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 	return result
 }
 
-// What a prompt that waits on an identical one already asked comes to, and whether that one was answered for its own time only, so the
-// prompt is asked again
+// follow waits for a coalesced leader prompt; returns again=true if the leader resolved as Once and this caller must re-prompt.
 func (a *Approvals) follow(ctx context.Context, c Context, leader *prompt) (outcome, bool) {
 	state := a.wait(ctx, c, leader, time.Until(leader.Deadline))
 	a.mu.Lock()
@@ -624,13 +597,13 @@ func (a *Approvals) follow(ctx context.Context, c Context, leader *prompt) (outc
 	return outcome{choice: choice, reason: reason, by: by}, false
 }
 
-// Waits on the prompt put to the user until they answer, the time runs out or the turn stops, the prompt taken off the queue after
+// put waits on entry, removes it from the queue, notifies clients, and invokes settle hooks once.
 func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit time.Duration) outcome {
 	state := a.wait(ctx, c, entry, limit)
 	a.mu.Lock()
 	removed := false
 	var notify func()
-	// The queue that holds it now, which a compression may have moved it to with its child's lease
+	// Use entry.at in case Continue migrated this prompt's lease while waiting.
 	at := entry.at
 	if s := a.sessions[at]; s != nil {
 		before := len(s.queue)
@@ -657,7 +630,7 @@ func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit tim
 	if removed {
 		a.tell(at, notify)
 	}
-	// The settle hooks run once, here, whatever ended the wait: an answer, the deadline, the turn stopping or a withdrawal
+	// Run all settle callbacks once regardless of how the wait ended.
 	for _, settle := range hooked {
 		func() {
 			defer func() {
@@ -683,8 +656,7 @@ const (
 	waitInterrupted
 )
 
-// Why a wait ended as the settle hooks are told: an answer that came, even at the deadline, is resolved; a wait woken with none was
-// withdrawn, as the session closed unless what withdrew it said otherwise; else out of time or the turn stopped
+// settledBy maps wait completion state to the settlement reason reported to hooks.
 func settledBy(state int, choice, ended string) string {
 	switch {
 	case choice != "" && state != waitInterrupted:
@@ -697,7 +669,7 @@ func settledBy(state int, choice, ended string) string {
 	return cmp.Or(ended, SettledClosed)
 }
 
-// Waits on the prompt, saying how long it has waited every ten seconds, and that it no longer waits once it is done
+// wait blocks until p is resolved, ctx is cancelled, or limit expires, updating activity every 10s.
 func (a *Approvals) wait(ctx context.Context, c Context, p *prompt, limit time.Duration) int {
 	deadline := time.NewTimer(max(limit, 0))
 	defer deadline.Stop()
@@ -714,20 +686,20 @@ func (a *Approvals) wait(ctx context.Context, c Context, p *prompt, limit time.D
 		case <-p.done:
 			return waitSet
 		case <-ctx.Done():
-			log.Info().Str("session", c.Session).Msg("Approval wait interrupted, so the session gets a deny")
+			log.Info().Str("session", c.Session).Msg("Approval wait interrupted; defaulting to deny")
 			return waitInterrupted
 		case <-deadline.C:
 			return waitTimeout
 		case <-tick.C:
 			if c.Activity != nil {
-				c.Activity("Waiting for your answer for " + strs.Span(time.Since(start).Truncate(time.Second)) + ".")
+				c.Activity("Waiting for your answer (" + strs.Span(time.Since(start).Truncate(time.Second)) + ").")
 				told = true
 			}
 		}
 	}
 }
 
-// Why the turn stopped waiting, for the model
+// cause returns the interruption reason for the model.
 func cause(ctx context.Context) string {
 	if err := context.Cause(ctx); err != nil && err != context.Canceled && err != context.DeadlineExceeded {
 		return err.Error()
@@ -735,7 +707,7 @@ func cause(ctx context.Context) string {
 	return "turn interrupted"
 }
 
-// Choices of a prompt: once, then for the session and always when those may last, then deny
+// choices builds the ordered list of prompt choices, including Session and Always when lasting grants are permitted.
 func choices(session, always bool) []Choice {
 	out := []Choice{{Once, "Allow once"}}
 	if session {
@@ -747,54 +719,53 @@ func choices(session, always bool) []Choice {
 	return append(out, Choice{Deny, "Deny"})
 }
 
-// Request a transport shows, never changed once made, with a digest over every field the decision must be bound to: everything the
-// built-in ways show of a prompt
+// Request is an immutable approval payload sent to external transports, bound by a SHA-256 Digest over all decision fields.
 type Request struct {
 	SchemaVersion int
 	ID            string
 	Digest        string
-	// Heading of a prompt that is no approval of a command, empty for the usual one
+	// Title overrides the heading for non-command confirmations, or empty for standard prompts.
 	Title       string
 	Command     string
 	Description string
 	Keys        []string
-	// Kind of approval: approvalsconfig.Commands, Code or Actions
+	// Kind is approvalsconfig.Commands, Code, or Actions.
 	Kind           string
 	Surface        string
 	TimeoutSeconds float64
-	// When it stops waiting and counts as denied
+	// Deadline is when the request expires and defaults to deny.
 	Deadline time.Time
-	// Answers it takes, deny last, and the words shown for each, in the same order
+	// Choices and Labels list allowed decision values and their display labels, with deny last.
 	Choices []string
 	Labels  []string
-	// The smart reviewer judged it dangerous, so allowing it overrides that verdict
+	// SmartDenied indicates the smart reviewer rejected the command.
 	SmartDenied bool
-	// Edits lists the action's file changes. It is empty when the action does not change any file
+	// Edits lists proposed file edits, or nil when none apply.
 	Edits []tools.Edit
-	// Session it is asked in, its profile, and where the session runs, such as tui or telegram
+	// Session, Profile, and Source identify where the prompt originated.
 	Session string
 	Profile string
 	Source  string
 }
 
-// Decision a transport gives for a request
+// Decision is the response returned by an external transport for a Request.
 type Decision struct {
 	ID     string
 	Digest string
 	Choice string
-	// Who answered, as the transport knows them, such as a name or an address. Empty when it can't say
+	// By identifies the responder (such as a name or address), or empty if unknown.
 	By string
-	// What they said denying it, empty for nothing
+	// Reason records an optional denial explanation.
 	Reason string
 }
 
-// The request a transport shows for the prompt: offering once and deny alone unless the profile lets answers through a transport last
+// newRequest builds a signed Request for an external transport, restricting choices to Once and Deny unless lasting is true.
 func newRequest(c Context, p Prompt, surface, kind string, lasting bool) (Request, error) {
 	limit := timeout(c.Config)
 	r := Request{SchemaVersion: 2, ID: strs.Random(16), Title: p.Title, Command: p.Command, Description: p.Description, Keys: slices.Clone(p.Keys),
 		Kind: kind, Surface: surface, TimeoutSeconds: limit.Seconds(), Deadline: time.Now().Add(limit), SmartDenied: p.SmartDenied,
 		Session: c.Session, Profile: c.Config.Profile(), Source: c.Source}
-	// A transport is handed what the files of an action would hold as the command is shown: secrets masked, anything hidden made visible
+	// Redact secrets and reveal invisible characters in file edits before sending to transports.
 	masked := func(text *string) *string {
 		if text == nil {
 			return nil
@@ -823,12 +794,12 @@ func newRequest(c Context, p Prompt, surface, kind string, lasting bool) (Reques
 	return r, nil
 }
 
-// Whether the profile lets an answer through a transport last past that one time
+// transportLasts reports whether persistent choices (Session/Always) are permitted via external transports.
 func transportLasts(cfg *config.Config) bool {
 	return cfg.GetBool(approvalsconfig.TransportLasting)
 }
 
-// Kind of approval a gate of the noun asks, as Through the channel lists it
+// kindAsked maps a gate noun to its approvalsconfig transport kind constant.
 func kindAsked(noun string) string {
 	switch noun {
 	case codeSpec.noun:
@@ -839,9 +810,8 @@ func kindAsked(noun string) string {
 	return approvalsconfig.Commands
 }
 
-// The transport approvals.transport names for an approval of the kind: whether one is picked for it at all, the transport, nil while the
-// profile has none of that name, its name as the setting writes it, every ${NAME} kept, which the log names, and whether a failure of it
-// falls back to the session. None is picked for a kind the profile keeps to the session
+// picked resolves the configured external transport for kind, returning whether one is selected, the Transport (nil if unavailable), the
+// unexpanded setting value for logging, and whether builtin fallback is enabled.
 func (a *Approvals) picked(c Context, kind string) (bool, *Transport, string, bool) {
 	name := strings.ToLower(strings.TrimSpace(c.Config.GetString(approvalsconfig.Transport)))
 	if name == "" || name == approvalsconfig.Builtin || !slices.Contains(c.Config.GetStringSlice(approvalsconfig.TransportKinds), kind) {
@@ -857,7 +827,7 @@ func (a *Approvals) picked(c Context, kind string) (bool, *Transport, string, bo
 	return true, &transports[i], written, fallback
 }
 
-// Who answered through the transport, as the hooks, the log and the model's note say it: the transport, and the user it says answered
+// answeredBy formats the responder attribution string for an external transport decision.
 func answeredBy(transport Transport, decision Decision) string {
 	if by := strings.TrimSpace(decision.By); by != "" {
 		return cmp.Or(transport.Title, transport.Name) + ", answered by " + by
@@ -865,7 +835,6 @@ func answeredBy(transport Transport, decision Decision) string {
 	return cmp.Or(transport.Title, transport.Name)
 }
 
-// What came of a request answered through a transport, as Transported tells it
 func answeredOutcome(choice string) string {
 	if choice == Deny {
 		return "denied"
@@ -873,7 +842,7 @@ func answeredOutcome(choice string) string {
 	return "allowed"
 }
 
-// Tells the transport what became of a request it showed and did not answer, behind the caller, a panic of it caught
+// tellSettled invokes transport.Settled asynchronously with a timeout and panic recovery.
 func (a *Approvals) tellSettled(transport Transport, request Request, settlement Settlement) {
 	if transport.Settled == nil {
 		return
@@ -886,11 +855,8 @@ func (a *Approvals) tellSettled(transport Transport, request Request, settlement
 	}()
 }
 
-// Longest a transport is given to take back what it showed
 const settleWait = 30 * time.Second
 
-// What became of a prompt sent through the chosen transport: not chosen, an answer and who gave it, or why it failed and whether to fall
-// back to the session
 type sent struct {
 	chosen   bool
 	choice   string
@@ -898,12 +864,11 @@ type sent struct {
 	by       string
 	failure  string
 	fallback bool
-	// The transport as approvals.transport writes it, every ${NAME} kept, which the log names
+	// name is the unexpanded approvals.transport value for logging.
 	name string
 }
 
-// send shows the prompt through the transport set in approvals.transport instead of the session, when that transport is set for this
-// approval kind
+// send presents the prompt through the configured external transport instead of the session when enabled for kind.
 func (a *Approvals) send(ctx context.Context, c Context, p Prompt, kind string) sent {
 	chosen, transport, written, fallback := a.picked(c, kind)
 	if !chosen {
@@ -920,8 +885,7 @@ func (a *Approvals) send(ctx context.Context, c Context, p Prompt, kind string) 
 		a.tellTransported(written, "error")
 		return sent{chosen: true, choice: Deny, failure: "error", name: written}
 	}
-	// The approval and human input hooks hear of the request the transport presents and of what came of it
-	// The hooks read the request as the transport is handed it, its secrets masked
+	// Fire approval and human-input hooks with the redacted command shown to the transport.
 	shown := Prompt{Command: request.Command, Description: request.Description, Keys: p.Keys}
 	asked, human := approval(ctx, c, shown, request.Surface), humanInput(ctx, c, shown)
 	asked.RequestID, asked.Digest = request.ID, request.Digest
@@ -951,15 +915,12 @@ func (a *Approvals) send(ctx context.Context, c Context, p Prompt, kind string) 
 	return sent{chosen: true, choice: decision.Choice, reason: decision.Reason, by: by, failure: failure, fallback: fallback, name: written}
 }
 
-// Puts the prompt before the user in the windows of the session and through the transport at once, the first answer taken: an answer
-// through the transport answers the prompt waiting in the windows, and one given in a window, or none in time, takes the transport's back,
-// which it is told. A transport that can't show it leaves the prompt to the windows, and a prompt that waits on an identical one already
-// asked goes through no transport again, that one's answer taken wherever it was given
+// both presents the prompt concurrently in the session queue and via transport, taking whichever resolves first and settling the other.
 func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Transport, written, kind string) outcome {
 	p.ID = strs.Random(16)
 	request, err := newRequest(c, p, "transport:"+transport.Name, kind, transportLasts(c.Config))
 	if err != nil {
-		log.Warn().Msg("Could not build redacted plugin approval request, so the prompt is asked only in the session")
+		log.Warn().Msg("Could not build redacted plugin approval request; prompting in session only")
 		a.tellTransported(written, "error")
 		return a.await(ctx, c, p)
 	}
@@ -967,7 +928,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 	defer stop()
 	took := make(chan bool, 1)
 	shown, failed := false, ""
-	// The transport is handed the prompt once it waits in the session, so an answer it brings at once finds it there
+	// Start the transport call after the prompt is enqueued so immediate transport answers resolve it cleanly.
 	out := a.awaitQueued(ctx, c, p, func(id string) {
 		shown = true
 		go func() {
@@ -1000,7 +961,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 		settlement = Settlement{How: SettledExpired}
 	}
 	a.tellSettled(transport, request, settlement)
-	// Each request is counted once: by why the transport failed when it did, otherwise by how the prompt ended without it
+	// Report each request once: transport failure if failed, otherwise the session settlement outcome.
 	switch failed {
 	case "", "timeout", "interrupted":
 		a.tellTransported(written, settlement.How)
@@ -1010,8 +971,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 	return out
 }
 
-// Runs the transport on a worker of its own and checks its decision against the request and the deadline: the decision, and why it does
-// not count, empty when it does
+// invoke runs transport.Present bounded by a worker slot and deadline, validating the returned decision against request.
 func (a *Approvals) invoke(ctx context.Context, transport Transport, request Request, limit time.Duration) (Decision, string) {
 	denied := Decision{ID: request.ID, Digest: request.Digest, Choice: Deny}
 	select {
@@ -1071,7 +1031,7 @@ func (a *Approvals) invoke(ctx context.Context, transport Transport, request Req
 	return got.decision, ""
 }
 
-// Answer of a transport and who gave it: the choice, otherwise nothing to fall back to the session, otherwise the refusal
+// transported interprets a transport result, returning the choice/attribution, empty values on fallback, or a refusal on failure.
 func (a *Approvals) transported(c Context, s sent, noun string) (string, string, *refusal) {
 	if !s.chosen {
 		return "", "", nil
@@ -1081,7 +1041,7 @@ func (a *Approvals) transported(c Context, s sent, noun string) (string, string,
 	}
 	if s.fallback {
 		log.Warn().Str("transport", s.name).Str("failure", s.failure).
-			Msg("Approval transport failed, so the session asks instead, per the fallback setting")
+			Msg("Approval transport failed; falling back to session prompt")
 		return "", "", nil
 	}
 	message := fmt.Sprintf("BLOCKED: Selected approval transport failed (%s). The user has NOT consented to this %s. Do NOT retry this %s "+

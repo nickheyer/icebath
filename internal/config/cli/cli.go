@@ -28,7 +28,7 @@ func Register(host *cli.CLI) {
 	host.Register(commands{})
 }
 
-// Usage of a command missing its key or value, with examples
+// Usage text and examples for commands missing required arguments.
 type usage struct {
 	line     string
 	examples []string
@@ -44,7 +44,7 @@ var (
 		[]string{"icebath config unset agent.model", "icebath config unset terminal.backend", "icebath config unset OPENROUTER_API_KEY"}}
 )
 
-// Prints the usage with its examples and ends the command with status 1
+// exit prints usage and examples, then exits with status 1.
 func (u usage) exit(c *cli.Console) error {
 	c.Say(u.line)
 	c.Blank()
@@ -55,31 +55,31 @@ func (u usage) exit(c *cli.Console) error {
 	return cli.Exit(1)
 }
 
-// Prints why a call failed on standard error, in the command's language and marked as a failure, and ends the command with status 1
+// refused prints a sanitized error message to stderr and exits with status 1.
 func refused(cmd *cobra.Command, err error) error {
 	fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+strs.Sentence(safe(rpcerr.Reason(cmd.Context(), err))))
 	return cli.Exit(1)
 }
 
-// What the server said, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
-// and without Unicode TAG characters, which a terminal shows as nothing and which a remote settings server can put in what it says
+// safe strips terminal escape sequences, control characters (except tabs and newlines),
+// and invisible Unicode TAG characters from server-supplied strings.
 func safe(text string) string {
 	return term.StripTags(term.SanitizeDisplay(text))
 }
 
-// Config commands, printed when an unknown command is given
+// Subcommand summary printed for unknown subcommands.
 const usageText = `Available commands:
-  icebath config                     Show every setting and where the files are
+  icebath config                     Show all settings and file locations
   icebath config edit                Open the settings file in your editor
-  icebath config get <key>           Print the value a setting has now
+  icebath config get <key>           Print the current effective value of a setting
   icebath config set <key> <value>   Change a setting or save an API key
   icebath config unset <key>         Reset a setting or remove a saved API key
-  icebath config check               Check the settings file and which API keys are set
-  icebath config path                Print where the settings file is
-  icebath config env-path            Print where the keys file is`
+  icebath config check               Validate settings and check API key status
+  icebath config path                Print the settings file path
+  icebath config env-path            Print the keys file path`
 
-// Whether a package manager keeps the settings, which it then says on standard error. The command ends without failing, because the
-// install is not broken
+// managed reports whether a package manager controls settings and prints a notice on stderr.
+// It returns true without an error because the installation itself is working.
 func managed(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string) (bool, error) {
 	files, err := service.Files(cmd.Context(), &configv1.FilesRequest{Profile: profile})
 	if err != nil {
@@ -89,26 +89,26 @@ func managed(cmd *cobra.Command, service configv1connect.ConfigServiceClient, pr
 	if system == "" {
 		return false, nil
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "✗ Settings can't be changed here. This copy of icebath is managed by %s, which keeps its settings. Change them "+
-		"through %s.\n", system, system)
+	fmt.Fprintf(cmd.ErrOrStderr(), "✗ Settings cannot be changed here. This copy of icebath is managed by %s. Update settings through "+
+		"%s.\n", system, system)
 	return true, nil
 }
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	service := configv1connect.NewConfigServiceClient(conn)
-	// The commands leave the profile empty, so the server answers each on the window's profile, which -p picks when given
+	// Leave profile empty so the server uses the active window's profile (or -p if specified).
 	const profile = ""
 	show := func(cmd *cobra.Command, _ []string) error { return showConfig(cmd, service, profile) }
 	root := &cobra.Command{
 		Use:     "config",
 		Short:   "Show and change settings",
 		GroupID: cli.GroupApp,
-		Long: "Settings are kept in config.yaml and API keys in .env, one of each for every profile. With no command, config shows every " +
-			"setting. The /settings screen in the app changes the same settings.",
+		Long: "Settings are stored in config.yaml and API keys in .env, one per profile. Without a subcommand, config lists all " +
+			"settings. The /settings screen in the app edits the same settings.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "✗ config has no command named %s.\n\n%s\n", args[0], usageText)
+				fmt.Fprintf(cmd.OutOrStdout(), "✗ Unknown config command %s.\n\n%s\n", args[0], usageText)
 				return cli.Exit(1)
 			}
 			return show(cmd, args)
@@ -131,7 +131,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				return refused(cmd, err)
 			}
 			if !response.GetFound() {
-				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+args[0]+" has no value.")
+				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+args[0]+" is not set.")
 				return cli.Exit(1)
 			}
 			if note := safe(response.GetNote()); note != "" {
@@ -170,22 +170,22 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	edit := &cobra.Command{
 		Use:   "edit",
 		Short: "Open the settings file in your editor",
-		Long: "Opens config.yaml in the editor that EDITOR names. A file that is not there yet is made first, with every setting " +
-			"commented out at its default. The file is checked once the editor closes.",
+		Long: "Opens config.yaml in $EDITOR. Creates the file with all defaults commented out if missing, then validates the " +
+			"file after editing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return editConfig(cmd, service, profile, editShared) },
 	}
 	edit.Flags().BoolVar(&editShared, "shared", false, "Edit the shared settings file instead of the profile's own file")
 	root.AddCommand(
 		&cobra.Command{Use: "show", Short: "List settings and configuration file locations", Args: cobra.NoArgs, RunE: show,
-			Long: "Prints where the settings file and the keys file are, which API keys are set, and every setting with its value."},
+			Long: "Prints the settings file and keys file paths, configured API keys, and all settings with their values."},
 		edit,
 		get,
 		&cobra.Command{
 			Use:   "set [key] [value]",
 			Short: "Change a setting or save an API key",
-			Long: "Saves a value for a setting in the settings file. A key in capitals, such as OPENROUTER_API_KEY, is saved in the keys " +
-				"file instead. A length of time may be written as 30s, 5m or 2h.",
+			Long: "Saves a setting value to the settings file, or saves uppercase keys such as OPENROUTER_API_KEY to the keys file. " +
+				"Durations accept formats like 30s, 5m, or 2h.",
 			Example: "  icebath config set terminal.backend docker\n  icebath config set terminal.timeout 5m\n  icebath config set OPENROUTER_API_KEY sk-or-...",
 			Args:    cobra.MaximumNArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -208,10 +208,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			},
 		},
 		&cobra.Command{
-			Use:   "unset [key]",
-			Short: "Reset a setting or remove a saved API key",
-			Long: "Removes the value saved for a setting, which puts the setting back to its default. A key in capitals is removed from " +
-				"the keys file.",
+			Use:     "unset [key]",
+			Short:   "Reset a setting or remove a saved API key",
+			Long:    "Removes a saved setting value to restore its default, or removes uppercase keys from the keys file.",
 			Example: "  icebath config unset agent.model\n  icebath config unset OPENROUTER_API_KEY",
 			Args:    cobra.MaximumNArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -227,7 +226,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 					return refused(cmd, err)
 				}
 				if !response.GetFound() {
-					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+args[0]+" has no saved value to remove.")
+					fmt.Fprintln(cmd.ErrOrStderr(), "✗ No saved value found for "+args[0]+".")
 					return cli.Exit(1)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "✓ Removed %s from %s.\n", args[0], response.GetDestination())
@@ -252,7 +251,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		&cobra.Command{
 			Use:   "check",
 			Short: "Check settings and configured API keys",
-			Long:  "Reports mistakes in the settings file, settings that have no effect as saved, and which API keys are set and which are not.",
+			Long:  "Reports syntax or schema issues in the settings file, ineffective settings, and configured or missing API keys.",
 			Args:  cobra.NoArgs,
 			RunE:  func(cmd *cobra.Command, _ []string) error { return checkConfig(cmd, service, profile) },
 		},
@@ -260,7 +259,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Prints what is wrong with the saved settings, then which API keys and other variables are set, the missing ones that are needed first
+// checkConfig prints saved setting diagnostics followed by missing, set, and optional API keys.
 func checkConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string) error {
 	response, err := service.Check(cmd.Context(), &configv1.CheckRequest{Profile: profile})
 	if err != nil {
@@ -295,19 +294,19 @@ func checkConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient
 		}
 	}
 	if len(missing) > 0 {
-		heading("Keys that are needed and missing")
+		heading("Missing required keys")
 		for _, variable := range missing {
 			c.Failure(named(variable))
 		}
 	}
 	if len(set) > 0 {
-		heading("Keys that are set")
+		heading("Set keys")
 		for _, variable := range set {
 			c.Success(named(variable))
 		}
 	}
 	if len(open) > 0 {
-		heading(strs.Count(len(open), "key") + " that can be set and are not")
+		heading(strs.Count(len(open), "optional key") + " not set")
 		for _, variable := range open {
 			c.Info(named(variable))
 		}
@@ -316,7 +315,7 @@ func checkConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient
 	return nil
 }
 
-// Name of the variable, then its purpose when the server knows it
+// named returns the variable name with its description when available.
 func named(variable *configv1.Variable) string {
 	if about := variable.GetAbout(); about != "" {
 		return variable.GetName() + ", " + about
@@ -324,7 +323,7 @@ func named(variable *configv1.Variable) string {
 	return variable.GetName()
 }
 
-// Runs the editor on the file at the terminal. An editor that exits with a failing status does not fail the command
+// runEditor launches the terminal editor on path. Non-zero editor exit codes are ignored.
 func runEditor(ctx context.Context, editor, path string) error {
 	run := term.EditorCommand(ctx, editor, path)
 	run.Stdin, run.Stdout, run.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -336,8 +335,7 @@ func runEditor(ctx context.Context, editor, path string) error {
 	return nil
 }
 
-// Opens the profile's config.yaml, or the shared one, in an editor: in place when it is on this machine, otherwise a copy that is saved
-// back through the server once edited. The settings are read again after
+// editConfig opens config.yaml (or the shared file) in an editor, using a temporary local copy when the file is remote, then writes and reloads it.
 func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string, shared bool) error {
 	ctx := cmd.Context()
 	files, err := service.Files(ctx, &configv1.FilesRequest{Profile: profile})
@@ -346,8 +344,8 @@ func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	}
 	out := cmd.OutOrStdout()
 	if system := files.GetManagedSystem(); system != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "✗ Settings can't be changed here. This copy of icebath is managed by %s, which keeps its settings. Change them "+
-			"through %s.\n", system, system)
+		fmt.Fprintf(cmd.ErrOrStderr(), "✗ Settings cannot be changed here. This copy of icebath is managed by %s. Update settings through "+
+			"%s.\n", system, system)
 		return nil
 	}
 	target := files.GetOwn()
@@ -355,7 +353,7 @@ func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 		target = files.GetShared()
 	}
 	if target == "" {
-		fmt.Fprintln(cmd.ErrOrStderr(), "✗ There is no settings file to open, because this profile keeps its settings on a server. Use `icebath config "+
+		fmt.Fprintln(cmd.ErrOrStderr(), "✗ No settings file exists to edit because this profile stores settings remotely. Use `icebath config "+
 			"set <key> <value>`.")
 		return cli.Exit(1)
 	}
@@ -365,14 +363,14 @@ func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	if err != nil {
 		return refused(cmd, err)
 	}
-	// A file not made yet starts as the example of its scope: every setting at its default, commented out
+	// Initialize missing files from the scope template with all defaults commented out.
 	if !read.GetExists() {
 		seeded, err := service.Seed(ctx, &configv1.SeedRequest{Path: target, Profile: profile})
 		if err != nil {
 			return refused(cmd, err)
 		}
 		if seeded.GetSeeded() {
-			fmt.Fprintf(out, "Made %s with every setting at its default.\n", target)
+			fmt.Fprintf(out, "Created %s with default settings.\n", target)
 		}
 		if read, err = service.Read(ctx, &configv1.ReadRequest{Path: target, Profile: profile}); err != nil {
 			return refused(cmd, err)
@@ -392,7 +390,7 @@ func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	}
 	chosen := term.Editor()
 	if chosen == "" {
-		fmt.Fprintln(out, "No editor was found. Set EDITOR to the editor you use, or open the settings file yourself:")
+		fmt.Fprintln(out, "No editor configured. Set EDITOR or open the settings file directly:")
 		fmt.Fprintf(out, "  %s\n", target)
 		return nil
 	}
@@ -408,7 +406,7 @@ func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 		return err
 	}
 	if !local && bytes.Equal(edited, []byte(read.GetText())) {
-		fmt.Fprintln(out, "Nothing was changed.")
+		fmt.Fprintln(out, "No changes made.")
 		return nil
 	}
 	written, err := service.Write(ctx, &configv1.WriteRequest{Path: target, Text: string(edited), Profile: profile})
@@ -417,8 +415,8 @@ func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	}
 	if problem := safe(written.GetProblem()); problem != "" {
 		c := cli.NewConsole(cmd)
-		c.Warning(fmt.Sprintf("%s has a formatting error: %s. Until it is fixed, icebath uses the last settings that worked. Run `icebath config "+
-			"check` once you have fixed it.", target, problem))
+		c.Warning(fmt.Sprintf("%s has a syntax or validation error: %s. Until it is fixed, icebath will use the last valid settings. Run `icebath config "+
+			"check` after fixing it.", target, problem))
 	}
 	return nil
 }

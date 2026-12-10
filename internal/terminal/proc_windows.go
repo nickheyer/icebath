@@ -19,12 +19,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Windows has no groups to signal: a tree is ended through the job that holds it (trees_windows.go), or else through its process list
+// Windows does not use POSIX process groups; trees are terminated via job objects or descendant enumeration.
 const groups = false
 
 const noFollow = 0
 
-// Windows processes never report a signal
+// signalOf always returns 0 on Windows.
 func signalOf(*os.ProcessState) int { return 0 }
 
 func brokenPipe(err error) bool {
@@ -33,7 +33,7 @@ func brokenPipe(err error) bool {
 
 var peekNamedPipe = windows.NewLazySystemDLL("kernel32.dll").NewProc("PeekNamedPipe")
 
-// One chunk read once the pipe holds bytes, idle for the timeout otherwise, an error on a broken pipe
+// readChunk checks PeekNamedPipe and reads available bytes, sleeping timeout if empty.
 func readChunk(f *os.File, buf []byte, timeout time.Duration) (int, bool, error) {
 	var available uint32
 	if r, _, err := peekNamedPipe.Call(f.Fd(), 0, 0, 0, uintptr(unsafe.Pointer(&available)), 0); r == 0 {
@@ -53,7 +53,7 @@ func readChunk(f *os.File, buf []byte, timeout time.Duration) (int, bool, error)
 	return 0, false, err
 }
 
-// Starts the command as the root of a process tree of its own, without a console window
+// NewSession hides the console window and starts cmd in a new process group.
 func NewSession(cmd *exec.Cmd) {
 	proc.HideWindow(cmd)
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP
@@ -61,7 +61,7 @@ func NewSession(cmd *exec.Cmd) {
 
 func groupOf(pid int) (int, error) { return pid, nil }
 
-// Asks the process to end, its windows closed
+// terminate requests graceful termination of pid via taskkill.
 func terminate(pid int) { taskkill(false, false, pid) }
 
 func kill(pid int) {
@@ -71,7 +71,7 @@ func kill(pid int) {
 	}
 }
 
-// Ends the processes through taskkill, each with its descendants when whole is set, at once when forced
+// taskkill runs taskkill.exe on pids, optionally including child trees (/T) and forcing exit (/F).
 func taskkill(whole, force bool, pids ...int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -88,8 +88,7 @@ func taskkill(whole, force bool, pids ...int) error {
 	return proc.Helper(ctx, nil, args...).Run()
 }
 
-// Whether no process of the tree rooted at the process is left: none in the job that holds it, those whose parent ended included, or the
-// root gone where no job holds it. An unclear answer keeping it covered
+// GroupGone reports whether no processes remain in the job object or root process.
 func GroupGone(pgid int) bool {
 	if n, held := treeActive(pgid); held {
 		return n == 0
@@ -97,8 +96,7 @@ func GroupGone(pgid int) bool {
 	return !Running(pgid)
 }
 
-// Ends the tree rooted at the process: at once when forced, otherwise each process of it is asked to close. ErrGone when none of it runs. A
-// tree no job holds, or whose processes can't be listed, is reached from its root
+// SignalGroup terminates processes in the job object or root tree, returning ErrGone if none are running.
 func SignalGroup(pgid int, force bool) error {
 	pids, held := treeMembers(pgid)
 	if !held {
@@ -116,14 +114,12 @@ func SignalGroup(pgid int, force bool) error {
 	return taskkill(false, false, pids...)
 }
 
-// No process of the group or pid is left
+// ErrGone is returned when the target process or tree is no longer running.
 var ErrGone = errors.New("The process is no longer running.")
 
 func leadsGroup(int) bool { return false }
 
-// Kills the process's whole tree: the job that holds it ends every process in it at once, those whose parent ended included. A process no
-// job holds is killed with every descendant while it runs. Once it ended and was reaped, Windows may have handed its pid to a stranger, so
-// only a job whose root was made when it was is ended, and the pid itself is left alone
+// killTree terminates the job object or process tree; for reaped processes, it checks creation time to avoid PID reuse.
 func killTree(p *HostProc) error {
 	pid := p.Pid()
 	if _, exited := p.Poll(); exited {
@@ -151,7 +147,7 @@ func forceKillTree(p *HostProc) { killTree(p) }
 
 func linkCount(os.FileInfo) uint64 { return 1 }
 
-// Whether the folder can be listed
+// Searchable reports whether path can be opened as a directory.
 func Searchable(path string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -161,7 +157,7 @@ func Searchable(path string) bool {
 	return true
 }
 
-// Whether a file can be made in the folder
+// Writable reports whether a temporary file can be created in path.
 func Writable(path string) bool {
 	probe, err := os.CreateTemp(path, ".icebath-probe-*")
 	if err != nil {
@@ -175,5 +171,5 @@ func Writable(path string) bool {
 
 var createPseudoConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreatePseudoConsole")
 
-// ConPTY exists from Windows 10 1809 on
+// ConPTY is available starting in Windows 10 1809.
 func ptyAvailable() bool { return createPseudoConsole.Find() == nil }

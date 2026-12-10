@@ -20,20 +20,17 @@ import (
 // Screen is the screen ID for the MCP servers page
 const Screen = "mcp"
 
-// drawable returns text from an MCP server, its catalog entry, its settings or its sign-in that is safe to draw with its line breaks kept.
-// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
-// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
-// never shows, as upstream does for every line of MCP server text its picker shows.
+// drawable strips terminal escape sequences, control characters, and bidi/TAG metadata from MCP text while keeping line breaks.
 func drawable(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+// plain normalizes drawable text into a single space-collapsed line.
 func plain(text string) string {
 	return strs.Line(drawable(text))
 }
 
-// plainAll returns each text as plain makes it
+// plainAll applies plain to every string in texts.
 func plainAll(texts []string) []string {
 	out := make([]string, len(texts))
 	for i, text := range texts {
@@ -42,7 +39,7 @@ func plainAll(texts []string) []string {
 	return out
 }
 
-// The keymap contexts for the servers screen, the server tools page, the sign-in page, the connection card and the event subscriptions page
+// Keymap contexts for MCP screens and cards.
 const (
 	serversContext    = "mcp"
 	toolsContext      = "mcp.tools"
@@ -56,7 +53,7 @@ var actions = []keys.Action{
 	{ID: "mcp.test", Context: serversContext, Label: "test", Doc: "Connect to the MCP server and count its tools", Default: []string{"T"}},
 	{ID: "mcp.signin", Context: serversContext, Label: "sign in", Doc: "Sign in to the MCP server in the browser on this computer", Default: []string{"s"}},
 	{ID: "mcp.reload", Context: serversContext, Label: "reconnect", Doc: "Connect every MCP server again, so open sessions get your changes", Default: []string{"r"}},
-	// These actions have no default keys, because a dialog gives their buttons number keys.
+	// Dialog buttons assign number keys, so these actions omit defaults.
 	{ID: "mcp.tools.all", Context: toolsContext, Label: "all", Doc: "Enable all listed tools, including only search matches when filtered"},
 	{ID: "mcp.tools.none", Context: toolsContext, Label: "none", Doc: "Disable all listed tools, including only search matches when filtered"},
 	{ID: "mcp.signin.open", Context: signinContext, Label: "open", Doc: "Open the sign-in link in the browser on this computer", Default: []string{"o"}},
@@ -67,11 +64,11 @@ var actions = []keys.Action{
 	{ID: "mcp.connection.copy", Context: connectionContext, Label: "copy", Doc: "Copy the connection's link", Default: []string{"c"}},
 	{ID: "mcp.connection.paste", Context: connectionContext, Label: "paste", Doc: "Paste the address the browser ended on, if it could not reach icebath", Default: []string{"p"}},
 	{ID: "mcp.connection.retry", Context: connectionContext, Label: "retry", Doc: "Try the failed connection again", Default: []string{"r"}},
-	{ID: "mcp.connection.skip", Context: connectionContext, Label: "skip", Doc: "Go on without this server", Default: []string{"x"}},
+	{ID: "mcp.connection.skip", Context: connectionContext, Label: "skip", Doc: "Continue without this server", Default: []string{"x"}},
 	{ID: "mcp.connection.continue", Context: connectionContext, Label: "continue", Doc: "Continue with the connected servers", Default: []string{"enter"}},
 }
 
-// eventActions lists the key actions for the event subscriptions page
+// Key actions for the MCP events page.
 var eventActions = []keys.Action{
 	{ID: "mcp.events.forget", Context: eventsContext, Label: "ask again", Doc: "Have the agent ask you again before it subscribes to this event", Default: []string{"a"}},
 }
@@ -109,7 +106,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		{
 			ID:      Screen + ".connections",
 			Startup: true,
-			// The connection cards show operations in the active window profile. When that profile changes, switched watches the new profile
+			// Switch the connection watcher when the active window profile changes.
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{profileconfig.Active: watcher.switched},
 			Open: func(kit *tui.Kit, _ string) tea.Cmd {
 				watcher.kit = kit

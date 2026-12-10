@@ -24,39 +24,39 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Ref namespace holding the archives of removed trees
+// ArchivePrefix is the ref namespace for archived worktrees.
 const ArchivePrefix = "refs/icebath/archive/"
 
-// Subject of an archive's commit, before the tree's name
+// Subject prefix for archive commit messages.
 const archiveSubject = "icebath worktree archive: "
 
-// Who an archive's commits are by
+// Git author and committer identity for archive commits.
 var archiveIdentity = map[string]string{
 	"GIT_AUTHOR_NAME": "icebath worktree archive", "GIT_AUTHOR_EMAIL": "icebath-archive@localhost",
 	"GIT_COMMITTER_NAME": "icebath worktree archive", "GIT_COMMITTER_EMAIL": "icebath-archive@localhost",
 }
 
-// Settings that keep the bytes an archive takes and gives back exactly as they are on disk
+// Git config settings to preserve exact file bytes on disk.
 var rawContent = [][2]string{{"core.autocrlf", "false"}, {"core.safecrlf", "false"}, {"core.eol", "lf"}}
 
-// Failure to snapshot or restore a tree, after which it must be kept
+// ArchiveError indicates a snapshot or restore failure, requiring the worktree to be kept.
 type ArchiveError struct{ Message string }
 
 func (e *ArchiveError) Error() string { return e.Message }
 
-// Untracked file left out of an archive for being larger than it takes
+// Skipped records an untracked file excluded from an archive for exceeding the size limit.
 type Skipped struct {
 	Path  string `json:"path"`
 	Bytes int64  `json:"bytes"`
 }
 
-// What an archive's commit message keeps of the tree
+// ArchiveMeta stores worktree metadata embedded in an archive commit message.
 type ArchiveMeta struct {
 	Version  int    `json:"version"`
 	Name     string `json:"name"`
 	Path     string `json:"path"`
 	RepoRoot string `json:"repo_root"`
-	// Branch it had checked out, empty when detached
+	// Checked-out branch, or empty if detached
 	Branch      string    `json:"branch"`
 	Head        string    `json:"head"`
 	IndexCommit string    `json:"index_commit"`
@@ -65,19 +65,18 @@ type ArchiveMeta struct {
 	Skipped     []Skipped `json:"skipped_untracked"`
 }
 
-// One archive of a removed tree
+// Archive represents a snapshotted worktree ref and its metadata.
 type Archive struct {
 	Ref     string
 	Name    string
 	Sha     string
 	Created time.Time
 	Meta    ArchiveMeta
-	// Digest of the staged entries of the index it captured, set as it is made
+	// SHA-256 digest of staged index entries at snapshot time
 	Staged string
 }
 
-// Environment of an archive's git runs: hardened for the repository, with the archive's identity and settings that keep bytes raw, on a
-// temporary index when one is given
+// archiveEnv returns a hardened git environment for archive operations, optionally targeting a temporary index file.
 func archiveEnv(ctx context.Context, dir, index string) (map[string]string, error) {
 	env := repoEnv(ctx, dir)
 	if env == nil {
@@ -93,7 +92,7 @@ func archiveEnv(ctx context.Context, dir, index string) (map[string]string, erro
 	return env, nil
 }
 
-// Copy of the environment whose read only runs never write the index
+// lockless returns a copy of env with GIT_OPTIONAL_LOCKS=0 for read-only git commands.
 func lockless(env map[string]string) map[string]string {
 	out := make(map[string]string, len(env)+1)
 	for key, value := range env {
@@ -103,7 +102,7 @@ func lockless(env map[string]string) map[string]string {
 	return out
 }
 
-// Runs git for an archive, five minutes at most when no timeout is given, stopped once the context ends
+// archiveRun executes a git command for archiving with a 5-minute default timeout.
 func archiveRun(ctx context.Context, dir string, env map[string]string, timeout time.Duration, input []byte,
 	args ...string) (*git.Result, error) {
 	if timeout == 0 {
@@ -112,12 +111,12 @@ func archiveRun(ctx context.Context, dir string, env map[string]string, timeout 
 	return git.Run(ctx, dir, env, timeout, input, args...)
 }
 
-// tail returns everything a git run printed to stderr, for an archive failure.
+// tail returns trimmed stderr from a git invocation.
 func tail(stderr string) string {
 	return strings.TrimSpace(stderr)
 }
 
-// Output of a git run for an archive that must succeed, an ArchiveError naming the command when it doesn't
+// archiveOK runs git and returns stdout, or an ArchiveError on non-zero exit.
 func archiveOK(ctx context.Context, dir string, env map[string]string, timeout time.Duration, input []byte, args ...string) (string, error) {
 	result, err := archiveRun(ctx, dir, env, timeout, input, args...)
 	if err != nil {
@@ -129,8 +128,7 @@ func archiveOK(ctx context.Context, dir string, env map[string]string, timeout t
 	return result.Stdout, nil
 }
 
-// Runs a converting command with attributes read from the empty tree, so no filter or line end conversion applies. Again without on a
-// git older than 2.40 that has no --attr-source
+// rawAttrs runs git with --attr-source set to an empty tree to bypass filters and CRLF conversion, falling back for git < 2.40.
 func rawAttrs(ctx context.Context, dir string, env map[string]string, empty string, args ...string) (string, error) {
 	result, err := archiveRun(ctx, dir, env, 0, nil, append([]string{"--attr-source", empty}, args...)...)
 	if err != nil {
@@ -147,10 +145,10 @@ func rawAttrs(ctx context.Context, dir string, env map[string]string, empty stri
 	return result.Stdout, nil
 }
 
-// One regular file of an index
+// Regular file entry from the git index.
 type indexEntry struct{ mode, sha, path string }
 
-// Regular files of the index the environment points at
+// regularEntries lists all regular file entries in the configured git index.
 func regularEntries(ctx context.Context, dir string, env map[string]string) ([]indexEntry, error) {
 	out, err := archiveOK(ctx, dir, env, 0, nil, "ls-files", "-s", "-z")
 	if err != nil {
@@ -167,7 +165,7 @@ func regularEntries(ctx context.Context, dir string, env map[string]string) ([]i
 	return entries, nil
 }
 
-// Gives every regular file of the temporary index the exact bytes it has on disk, no filter or conversion applied
+// rehashRaw re-hashes regular files in the temporary index directly from disk without filters.
 func rehashRaw(ctx context.Context, tree string, env map[string]string) error {
 	all, err := regularEntries(ctx, tree, env)
 	if err != nil {
@@ -222,7 +220,7 @@ func rehashRaw(ctx context.Context, tree string, env map[string]string) error {
 	return err
 }
 
-// Writes every regular file of the index with the exact bytes of its blob, no filter or line end conversion applied
+// writeRaw writes regular files from the archive index directly to dest without filter or line-ending conversion.
 func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 	entries, err := regularEntries(ctx, dest, env)
 	if err != nil || len(entries) == 0 {
@@ -241,11 +239,11 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 	for _, entry := range entries {
 		end := bytes.IndexByte(out[pos:], '\n')
 		if end < 0 {
-			return errors.New("A part of the git archive has no header.")
+			return errors.New("Git archive entry is missing a header.")
 		}
 		header := strings.Fields(string(out[pos : pos+end]))
 		if len(header) < 3 {
-			return errors.New("A git archive header has fewer than three fields.")
+			return errors.New("Git archive header has fewer than three fields.")
 		}
 		size, err := strconv.Atoi(header[2])
 		if err != nil {
@@ -278,7 +276,7 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 
 var refUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// A tree name made one valid part of a ref
+// RefSafe sanitizes name into a valid git ref component.
 func RefSafe(name string) string {
 	safe := strings.Trim(refUnsafe.ReplaceAllString(name, "-"), "-.")
 	if safe == "" {
@@ -287,7 +285,7 @@ func RefSafe(name string) string {
 	return strings.TrimSuffix(strings.ReplaceAll(safe, "..", "-"), ".lock")
 }
 
-// Untracked files of the tree, ignored ones left out
+// untracked lists non-ignored untracked file paths in tree.
 func untracked(ctx context.Context, tree string, env map[string]string) ([]string, error) {
 	out, err := archiveOK(ctx, tree, env, 0, nil, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
@@ -302,11 +300,10 @@ func untracked(ctx context.Context, tree string, env map[string]string) ([]strin
 	return paths, nil
 }
 
-// Start of every reason a submodule keeps a tree
+// SubmoduleReason prefixes blocker messages caused by submodules.
 const SubmoduleReason = "the submodule "
 
-// Why a submodule keeps the tree: a repository of submodules that removing the tree deletes, or a submodule whose work only its commit
-// reference holds, any gitlink at all when gitlinks is set. Empty when none does. Its runs only read, and stop once the context ends
+// SubmoduleWork reports whether tree has submodule repositories or uncommitted gitlink state that cannot be safely archived.
 func SubmoduleWork(ctx context.Context, tree string, gitlinks bool) (string, error) {
 	env, err := archiveEnv(ctx, tree, "")
 	if err != nil {
@@ -337,7 +334,7 @@ func SubmoduleWork(ctx context.Context, tree string, gitlinks bool) (string, err
 	return "", nil
 }
 
-// Digest of what the tree has staged, unchanged by a refresh of file times and moved by any add or remove
+// StagedState returns a SHA-256 digest of tree's staged index entries.
 func StagedState(tree string) (string, error) {
 	ctx := context.Background()
 	env, err := archiveEnv(ctx, tree, "")
@@ -356,7 +353,7 @@ func digestIndex(ctx context.Context, tree string, env map[string]string) (strin
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// Untracked files larger than the size in MB an archive takes, none when it takes any
+// oversized returns untracked files in paths exceeding maxMB.
 func oversized(tree string, paths []string, maxMB float64) []Skipped {
 	if maxMB <= 0 {
 		return nil
@@ -371,7 +368,7 @@ func oversized(tree string, paths []string, maxMB float64) []Skipped {
 	return skipped
 }
 
-// Why archiving and removing the tree would lose something, nil when it is safe
+// Preflight checks whether archiving and removing tree would lose unarchivable data.
 func Preflight(tree string, maxMB float64) *RemovalBlock {
 	ctx := context.Background()
 	env, err := archiveEnv(ctx, tree, "")
@@ -388,7 +385,7 @@ func Preflight(tree string, maxMB float64) *RemovalBlock {
 	return Blocker(ctx, tree, skipped, true)
 }
 
-// Makes the archive's ref: the tree's name, otherwise stamped with the time, otherwise numbered
+// createRef atomically creates a unique archive ref under ArchivePrefix for name.
 func createRef(ctx context.Context, repo, name, sha string, env map[string]string) (string, error) {
 	base := ArchivePrefix + RefSafe(name)
 	stamp := time.Now().Format("20060102T150405")
@@ -405,11 +402,10 @@ func createRef(ctx context.Context, repo, name, sha string, env map[string]strin
 			return ref, nil
 		}
 	}
-	return "", &ArchiveError{"No archive ref could be made for " + name + "."}
+	return "", &ArchiveError{"Failed to create archive ref for " + name + "."}
 }
 
-// Archives everything of the tree, tracked, staged and untracked, through a temporary index, never touching its own index or files:
-// a commit of its files whose parents are its HEAD and a commit of its index, under a ref of its name
+// Snapshot archives tree (tracked, staged, and untracked files) via a temporary index without modifying the worktree.
 func Snapshot(repo, tree, reason string, maxMB float64) (*Archive, error) {
 	ctx := context.Background()
 	env, err := archiveEnv(ctx, tree, "")
@@ -444,7 +440,7 @@ func Snapshot(repo, tree, reason string, maxMB float64) (*Archive, error) {
 	}
 	for _, path := range paths {
 		if strings.HasSuffix(path, "/") {
-			return nil, &ArchiveError{fmt.Sprintf("The untracked repository %s inside the worktree cannot be archived.", strings.TrimRight(path, "/"))}
+			return nil, &ArchiveError{fmt.Sprintf("Untracked nested repository %s cannot be archived.", strings.TrimRight(path, "/"))}
 		}
 	}
 	skipped := oversized(tree, paths, maxMB)
@@ -528,7 +524,7 @@ func Snapshot(repo, tree, reason string, maxMB float64) (*Archive, error) {
 	return &Archive{Ref: ref, Name: strings.TrimPrefix(ref, ArchivePrefix), Sha: sha, Created: time.Unix(meta.Created, 0), Meta: meta, Staged: staged}, nil
 }
 
-// Every archive of the repository, newest first. None when git can't list them or the context ended first
+// Archives lists worktree archives in repo, newest first.
 func Archives(ctx context.Context, repo string) []Archive {
 	env, err := archiveEnv(ctx, repo, "")
 	if err != nil {
@@ -562,7 +558,7 @@ func Archives(ctx context.Context, repo string) []Archive {
 	return archives
 }
 
-// Archive of the name or ref, otherwise the newest archive of a tree of that name. nil when there is none
+// Find returns the archive matching name or ref, or the newest archive for that worktree name.
 func Find(repo, name string) *Archive {
 	archives := Archives(context.Background(), repo)
 	wanted := strings.TrimPrefix(name, ArchivePrefix)
@@ -579,7 +575,7 @@ func Find(repo, name string) *Archive {
 	return nil
 }
 
-// Deletes the archives older than the retention, none for zero, or only names them for a dry run: their refs
+// Expire deletes archives older than retentionDays (or lists them when dryRun is true).
 func Expire(repo string, retentionDays float64, dryRun bool) ([]string, error) {
 	if retentionDays <= 0 {
 		return nil, nil
@@ -615,8 +611,7 @@ func Expire(repo string, retentionDays float64, dryRun bool) ([]string, error) {
 	return refs, nil
 }
 
-// Arguments of the worktree add of a restore: the archived branch when it can be had again, otherwise a detached HEAD, and whether it is
-// detached
+// addArgs builds git worktree add arguments to restore branch if available, or a detached HEAD otherwise.
 func addArgs(ctx context.Context, repo, dest, branch, head string, env map[string]string) ([]string, bool, error) {
 	base := []string{"worktree", "add", "--no-checkout"}
 	if branch != "" {
@@ -646,10 +641,10 @@ func addArgs(ctx context.Context, repo, dest, branch, head string, env map[strin
 	return append(base, "--detach", dest, head), true, nil
 }
 
-// What a restore made
+// Restored describes a worktree recreated from an archive.
 type Restored struct {
 	Path string
-	// Branch it is on, or that moved on or is checked out elsewhere when it is detached
+	// Branch checked out, or the original branch when restored detached
 	Branch   string
 	Detached bool
 	Head     string
@@ -657,11 +652,11 @@ type Restored struct {
 	Skipped  []Skipped
 }
 
-// Makes the archived tree again at its first path or the target, with its exact files and index
+// Restore recreates an archived worktree at target (or its original path) with exact file contents and index state.
 func (w *Worktrees) Restore(ctx context.Context, repo, name, target string) (*Restored, error) {
 	archive := Find(repo, name)
 	if archive == nil {
-		return nil, &ArchiveError{"There is no worktree archive named " + name + ". The archives are in /worktree."}
+		return nil, &ArchiveError{"No worktree archive named " + name + ". Check /worktree for available archives."}
 	}
 	head := cmp.Or(archive.Meta.Head, archive.Sha+"^1")
 	indexCommit := cmp.Or(archive.Meta.IndexCommit, archive.Sha+"^2")
@@ -673,10 +668,10 @@ func (w *Worktrees) Restore(ctx context.Context, repo, name, target string) (*Re
 	if info, err := os.Stat(dest); err == nil {
 		entries, _ := os.ReadDir(dest)
 		if !info.IsDir() || len(entries) > 0 {
-			return nil, &ArchiveError{dest + " already exists. Give another folder with --path."}
+			return nil, &ArchiveError{dest + " already exists. Specify another directory with --path."}
 		}
 	}
-	// The steps of a restore run to their end however the request fares, as one stopped partway leaves a tree half made
+	// Run restore steps uncanceled to avoid leaving a partial worktree on request cancellation.
 	steps := context.WithoutCancel(ctx)
 	env, err := archiveEnv(steps, repo, "")
 	if err != nil {

@@ -11,10 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/status"
 )
 
-// Registers the Teams pipeline. A Microsoft Graph subscription reports each Teams meeting's transcript. The single Graph keeper and receiver
-// renews that subscription and takes in its notifications. The pipeline finds the meeting, reads its transcript (or turns its recording
-// into text when no transcript exists), summarizes it with a helper model and delivers it to the places the profile chose, the Teams chat
-// app among them. Jobs and retries survive restarts. It also adds /teams-pipeline
+// Register wires up the Teams meeting summary pipeline, its Graph subscriptions,
+// helper task, slash commands, status/doctor checks, and API server.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	teams := pipeline.New(registries.Config, registries.Runner.Host(), registries.Speech.Host(), registries.Graph,

@@ -16,40 +16,39 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Property keys every provider takes: Anthropic and the gateways before it refuse others
+// Property key constraints enforced by Anthropic and upstream gateways.
 var (
 	keyPattern  = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 	keyBadChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
 )
 
-// Keywords as the sanitizer reads them
+// Sanitizer keyword classifications.
 var (
-	// Unions a null branch collapses out of, and what the outer union carries onto the branch that stays
+	// Union keywords that can collapse to a single non-null branch, plus metadata copied onto that branch.
 	nullUnions = []string{"anyOf", "oneOf"}
 	unionMeta  = []string{"title", "description", "default", "examples"}
-	// Names of types a bare string stands for a schema of
+	// Bare type strings converted into type schemas.
 	bareTypes = map[string]bool{"object": true, "string": true, "number": true, "integer": true, "boolean": true, "array": true, "null": true}
-	// Keywords whose value is a list of data, never of schemas
+	// Keywords containing non-schema data lists.
 	dataLists = map[string]bool{"required": true, "enum": true, "examples": true, "dependentRequired": true}
-	// Keywords whose value maps names to schemas
+	// Keywords mapping names to subschemas.
 	schemaMaps = map[string]bool{"properties": true, "$defs": true, "definitions": true, "patternProperties": true, "dependentSchemas": true}
-	// Keywords whose value is a schema or a list of them
+	// Keywords containing a subschema or list of subschemas.
 	schemaChildren = map[string]bool{"items": true, "additionalItems": true, "additionalProperties": true, "unevaluatedItems": true,
 		"unevaluatedProperties": true, "contains": true, "propertyNames": true, "not": true, "if": true, "then": true, "else": true,
 		"anyOf": true, "oneOf": true, "allOf": true, "prefixItems": true}
-	// Keywords Fireworks refuses beside $ref
+	// Sibling keywords rejected alongside $ref by Fireworks.
 	refSiblings = []string{"default"}
-	// Combinators Codex refuses at the top of the parameters
+	// Top-level combinators rejected by strict providers.
 	topForbidden = []string{"allOf", "anyOf", "oneOf", "enum", "not"}
 )
 
-// Parameters of a tool that takes nothing, or whose schema could not be read as one
+// emptyObject returns a default empty object schema.
 func emptyObject() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{}, "required": []any{}}
 }
 
-// Property key as every provider takes it: each character outside letters, digits, underscore, dot and dash made an underscore, cut to
-// 64, param when nothing is left
+// Key sanitizes a property name to [a-zA-Z0-9_.-] (max 64 chars), defaulting to "param".
 func Key(key string) string {
 	out := keyBadChars.ReplaceAllString(key, "_")
 	if len(out) > 64 {
@@ -61,8 +60,7 @@ func Key(key string) string {
 	return out
 }
 
-// Renames the sanitizer makes of the keys of a properties map, each key it renames by the key it is sent as: keys taken in sorted order, a
-// key that clashes with one taken given _2, _3 and on, cut to stay within 64; the rule a call of the tool is read back through
+// Renames computes deterministic collision-free renames for invalid property keys.
 func Renames(properties any) map[string]string {
 	props, _ := properties.(map[string]any)
 	renames := map[string]string{}
@@ -89,13 +87,9 @@ func Renames(properties any) map[string]string {
 	return renames
 }
 
-// Parameters of a tool as alpha's sanitizer sends them: a copy, the parameters given left as they are. Property keys every provider takes,
-// with suffixes where two clash and required following them. A bare type name where a schema belongs made the schema of that type, and
-// any other text the empty object. A list of types made one type, or an anyOf of one type each, null making it nullable. A property that
-// says it is required with a flag of its own, as JSON schema's third draft did, named in its object's required. An object given its
-// properties and a required naming only those. Then at the top an object with properties and required, a union of one branch and null
-// collapsed into that branch marked nullable, the combinators strict providers refuse there dropped, and default beside $ref dropped
-// everywhere. What a schema holds as data, such as a const, a default, an example or the values of an enum, is left as it is
+// Sanitize returns a deep copy of parameters normalized for all model providers.
+// It sanitizes property keys, expands bare type names and type lists, lifts draft-03 required
+// flags, collapses nullable unions, drops top-level forbidden combinators, and strips $ref siblings.
 func Sanitize(parameters any) map[string]any {
 	params, ok := asMap(parameters)
 	if !ok {
@@ -119,7 +113,7 @@ func Sanitize(parameters any) map[string]any {
 	return stripRefSiblings(collapsed).(map[string]any)
 }
 
-// The value as a map, whether a map or anything JSON reads as one
+// asMap converts value to map[string]any directly or via JSON round-trip.
 func asMap(value any) (map[string]any, bool) {
 	if m, ok := value.(map[string]any); ok {
 		return m, m != nil
@@ -128,7 +122,7 @@ func asMap(value any) (map[string]any, bool) {
 	return m, ok && m != nil
 }
 
-// Deep copy of a JSON value, lists of text made lists of values
+// clone deep-copies a JSON value and converts []string slices to []any.
 func clone(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
@@ -159,7 +153,7 @@ func clone(value any) any {
 	return value
 }
 
-// Bottom up map over a schema tree: each map rebuilt after its children, then handed to the function, which returns what stands for it
+// rewrite applies fn bottom-up across all map nodes in a schema tree.
 func rewrite(node any, fn func(map[string]any) any) any {
 	switch v := node.(type) {
 	case []any:
@@ -178,7 +172,7 @@ func rewrite(node any, fn func(map[string]any) any) any {
 	return node
 }
 
-// One fragment of a schema sanitized
+// sanitizeNode normalizes a schema fragment.
 func sanitizeNode(node any) any {
 	switch v := node.(type) {
 	case string:
@@ -206,7 +200,7 @@ func sanitizeNode(node any) any {
 	return node
 }
 
-// One map of a schema sanitized
+// sanitizeMap normalizes a schema object, renaming invalid property keys and filtering required fields.
 func sanitizeMap(node map[string]any) map[string]any {
 	propsIn, _ := asMap(node["properties"])
 	renames := Renames(propsIn)
@@ -318,7 +312,7 @@ func sanitizeMap(node map[string]any) map[string]any {
 	return out
 }
 
-// The first of two texts that is not empty
+// cmpOr returns a if non-empty, otherwise b.
 func cmpOr(a, b string) string {
 	if a != "" {
 		return a
@@ -326,7 +320,7 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// Whether the value is a list
+// isList reports whether value is []any or []string.
 func isList(value any) bool {
 	switch value.(type) {
 	case []any, []string:
@@ -335,7 +329,7 @@ func isList(value any) bool {
 	return false
 }
 
-// The value as a list of values
+// listed converts []any or []string to []any.
 func listed(value any) []any {
 	switch v := value.(type) {
 	case []any:
@@ -350,7 +344,7 @@ func listed(value any) []any {
 	return nil
 }
 
-// A list of types made one type, an anyOf of one type each or null, nullable when null was among them
+// typeArray converts a type array into a single type or an anyOf union, setting nullable for "null".
 func typeArray(value []any, out map[string]any) {
 	hasNull := false
 	var others []string
@@ -388,7 +382,7 @@ func typeArray(value []any, out map[string]any) {
 	}
 }
 
-// Default dropped beside $ref everywhere, as Fireworks refuses that pairing
+// stripRefSiblings removes unsupported sibling keywords alongside $ref.
 func stripRefSiblings(node any) any {
 	return rewrite(node, func(out map[string]any) any {
 		if _, ok := out["$ref"]; ok {
@@ -400,7 +394,7 @@ func stripRefSiblings(node any) any {
 	})
 }
 
-// Whether the branch of a union is the null type
+// nullBranch reports whether item is a {"type": "null"} schema.
 func nullBranch(item any) bool {
 	m, ok := asMap(item)
 	if !ok {
@@ -410,7 +404,7 @@ func nullBranch(item any) bool {
 	return kind == "null"
 }
 
-// Metadata of the outer union carried onto the branch that stands for it where the branch has none, a default not beside a $ref when asked
+// carryMeta copies union metadata onto replacement when not already present.
 func carryMeta(outer, replacement map[string]any, skipDefaultOnRef bool) {
 	for _, key := range unionMeta {
 		value, present := outer[key]
@@ -427,7 +421,7 @@ func carryMeta(outer, replacement map[string]any, skipDefaultOnRef bool) {
 	}
 }
 
-// Each anyOf or oneOf of one branch and null collapsed into that branch, marked nullable when asked, the union's metadata carried over
+// StripNullableUnions collapses two-branch nullable unions into the non-null branch.
 func StripNullableUnions(schema any, keepNullableHint bool) any {
 	var collapse func(map[string]any) any
 	collapse = func(stripped map[string]any) any {
@@ -461,7 +455,7 @@ func StripNullableUnions(schema any, keepNullableHint bool) any {
 	return rewrite(schema, collapse)
 }
 
-// JSON type of a branch that is a constant alone, a title or a description beside it, empty for any other branch
+// constType returns the JSON type of a constant-only union branch, or "".
 func constType(branch any) string {
 	m, ok := asMap(branch)
 	if !ok {
@@ -514,7 +508,7 @@ func constType(branch any) string {
 	return ""
 }
 
-// Type of a number read from JSON: a whole one counts as an integer
+// floatType returns "integer" for whole numbers and "number" otherwise.
 func floatType(v float64) string {
 	if math.Trunc(v) == v && !math.IsInf(v, 0) {
 		return "integer"
@@ -522,7 +516,7 @@ func floatType(v float64) string {
 	return "number"
 }
 
-// Unions of constants of one type made an enum of them, the input left as it was: one null branch makes it nullable
+// CollapseConstUnions converts homogeneous constant-only unions into typed enum schemas.
 func CollapseConstUnions(schema any) any {
 	return rewrite(clone(schema), func(out map[string]any) any {
 		for _, key := range nullUnions {
@@ -570,7 +564,7 @@ func CollapseConstUnions(schema any) any {
 	})
 }
 
-// Definitions under the legacy definitions moved to $defs, and the references to them following, the input left as it was
+// legacyDefinitions migrates draft-07 "definitions" and "#/definitions/" refs to "$defs".
 func legacyDefinitions(schema any) any {
 	return rewrite(clone(schema), func(out map[string]any) any {
 		if defs, ok := out["definitions"]; ok {
@@ -588,8 +582,7 @@ func legacyDefinitions(schema any) any {
 	})
 }
 
-// References a schema can't follow taken out, so it stays one every provider takes and nothing is ever fetched: one to a schema outside
-// it, and one inside it that points at nothing. What else the referring schema says stays
+// danglingRefs removes external or unresolvable $ref pointers while preserving sibling keywords.
 func danglingRefs(root map[string]any) map[string]any {
 	out, _ := rewrite(root, func(node map[string]any) any {
 		ref, ok := node["$ref"].(string)
@@ -604,7 +597,7 @@ func danglingRefs(root map[string]any) map[string]any {
 	return out
 }
 
-// Schema a reference inside the document points at, nil when it points at none
+// points resolves a document-local JSON pointer against root.
 func points(root map[string]any, ref string) any {
 	pointer := strings.TrimPrefix(ref, "#")
 	if pointer == "" {
@@ -627,16 +620,15 @@ func points(root map[string]any, ref string) any {
 	return node
 }
 
-// Parameters of a tool as the model is sent them, and why they could not be made valid, empty when they could
+// Made contains the normalized tool parameter schema and any validation failure reason.
 type Made struct {
 	Parameters map[string]any
 	Unfit      string
 }
 
-// Parameters of a tool made what the model is sent, the one pass every tool's schema goes through whoever registered the tool: fitted,
-// unions of constants made enums, legacy definitions moved to $defs, sanitized as Sanitize does, references that can't be followed taken
-// out, then checked with nothing fetched from outside. One that does not check is sent without its patterns and formats when that
-// checks, otherwise as an object of any properties, with why
+// Make runs the full schema normalization pipeline (fit, const-union collapse, $defs migration,
+// sanitize, dangling $ref removal, and JSON Schema validation). Invalid schemas fall back to
+// stripping patterns/formats or an unconstrained object schema with Unfit set.
 func Make(parameters any) Made {
 	params, ok := asMap(parameters)
 	if !ok {
@@ -658,9 +650,8 @@ func Make(parameters any) Made {
 	return Made{Parameters: open, Unfit: err.Error()}
 }
 
-// What the model is sent of the tools in the OpenAI shape, each tool's parameters as Make makes them: the list itself when every tool
-// already was, otherwise a copy holding each tool that was as the very map it is. And the tools whose schema could not be made valid, by
-// name with why
+// Definitions normalizes all tool parameter schemas and returns an updated slice (only cloning
+// when changed) plus a map of tool names to validation error messages.
 func Definitions(tools []map[string]any) ([]map[string]any, map[string]string) {
 	fitted, _ := FitTools(tools)
 	var out []map[string]any
@@ -695,7 +686,7 @@ func Definitions(tools []map[string]any) ([]map[string]any, map[string]string) {
 	return out, unfit
 }
 
-// Whether two values read the same as JSON
+// sameJSON reports whether a and b serialize to identical JSON.
 func sameJSON(a, b any) bool {
 	left, err := json.Marshal(a)
 	if err != nil {
@@ -705,26 +696,26 @@ func sameJSON(a, b any) bool {
 	return err == nil && bytes.Equal(left, right)
 }
 
-// Verdicts of schemas checked, by the digest of their JSON, so a schema sent with every message is compiled once
+// Cache of validated schema digests.
 var checked sync.Map
 
-// Most verdicts kept before they are all let go
+// Maximum cached validation results before clearing.
 const checkedMost = 4096
 
-// How many verdicts are kept
+// Entry count for the validation cache.
 var checkedCount struct {
 	sync.Mutex
 	n int
 }
 
-// Loader that loads nothing, so checking a schema never reaches outside it
+// unfetched blocks external schema fetches during validation.
 type unfetched struct{}
 
 func (unfetched) Load(address string) (any, error) {
-	return nil, errors.New(address + " is not fetched because a tool schema can't reference outside addresses")
+	return nil, errors.New(address + " cannot be fetched: tool schemas cannot reference external URLs")
 }
 
-// Why the schema is no valid JSON schema, nil when it is one: compiled as the latest draft reads it, nothing loaded from elsewhere
+// Check validates schema against JSON Schema without fetching external references.
 func Check(schema map[string]any) error {
 	data, err := json.Marshal(schema)
 	if err != nil {
@@ -753,7 +744,7 @@ func Check(schema map[string]any) error {
 	return err
 }
 
-// Whether the JSON of a schema compiles, read as the latest draft whatever draft it names, so no meta schema is ever looked for elsewhere
+// compiled validates serialized schema JSON using the latest JSON Schema draft without external fetches.
 func compiled(data []byte) error {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {

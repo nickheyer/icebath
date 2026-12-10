@@ -49,10 +49,9 @@ var (
 
 // ReferencesServiceClient is a client for the icebath.references.v1.ReferencesService service.
 type ReferencesServiceClient interface {
-	// What a word typed after an @ in the prompt of a session completes to: the prefixes it starts, the references it matches with none,
-	// or the values of the prefix it names, such as the paths of the session's folder after @file:
+	// Autocompletes an @-reference token in a session prompt with matching prefixes or prefix values (e.g., workspace paths after @file:).
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
-	// Prefixes a message of the profile reads, in the order they are offered, each with what it attaches
+	// Lists supported @-reference prefixes for a profile in display order along with descriptions.
 	Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error)
 }
 
@@ -65,10 +64,9 @@ func NewReferencesServiceClient(client *connect.Client) ReferencesServiceClient 
 // ReferencesServiceHandler is an implementation of the icebath.references.v1.ReferencesService
 // service.
 type ReferencesServiceHandler interface {
-	// What a word typed after an @ in the prompt of a session completes to: the prefixes it starts, the references it matches with none,
-	// or the values of the prefix it names, such as the paths of the session's folder after @file:
+	// Autocompletes an @-reference token in a session prompt with matching prefixes or prefix values (e.g., workspace paths after @file:).
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
-	// Prefixes a message of the profile reads, in the order they are offered, each with what it attaches
+	// Lists supported @-reference prefixes for a profile in display order along with descriptions.
 	Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error)
 }
 

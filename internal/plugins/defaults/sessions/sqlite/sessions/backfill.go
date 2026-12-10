@@ -25,23 +25,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Prefixes of the state_meta markers of a backfill of the word, the trigram and the bigram index: the highest id it indexes itself and how
-// far it got
+// state_meta marker prefixes for word, trigram, and bigram index backfills (tracking high_water and progress IDs).
 const (
 	wordBackfill    = "fts_rebuild"
 	trigramBackfill = "fts_trigram_rebuild"
 	bigramBackfill  = "fts_cjk_rebuild"
 )
 
-// state_meta keys of a search index rebuild: the mark that the indexes are detached after damage, and the record of a rebuild of detached
-// indexes that waits for other processes to let go of the database file
+// state_meta keys tracking detached indexes after corruption and deferred rebuild state.
 const (
 	staleKey    = "fts_stale"
 	deferralKey = "fts_rebuild_deferral"
 )
 
-// Pacing of a backfill: rows of the first chunk and their bounds, the time a chunk aims for in the foreground and the background, and how
-// much longer than its chunk a background backfill rests
+// Backfill chunk sizing, target durations, and background rest multiplier.
 const (
 	firstChunk     = 500
 	leastChunk     = 50
@@ -52,27 +49,23 @@ const (
 	leastRest      = 200 * time.Millisecond
 )
 
-// rebuildLock ends the name for the lock file beside the database that lets one process at a time rebuild its search indexes whole
+// rebuildLock is the lock file suffix beside the database used to serialize full search index rebuilds.
 const rebuildLock = ".fts_rebuild.lock"
 
-// How long a rebuild waits for the rebuild lock: an open or a rebuild someone asked for waits long enough for another process to finish a
-// whole rebuild, and the background retry does not wait, so a live holder never stalls it
+// Lock wait budgets: foreground/open rebuilds wait up to rebuildWait, and background retries fail immediately if locked.
 const (
 	rebuildWait = 120 * time.Second
 	retryWait   = 0
 )
 
-// Spacing of the background mending: how often it looks again, the wait after the first try at a rebuild, which doubles after each try
-// that does not rebuild, and the longest wait
+// Background repair polling and exponential backoff bounds.
 const (
 	mendTick     = time.Minute
 	retryFirst   = time.Minute
 	retryLongest = time.Hour
 )
 
-// When a rebuild that other processes keep from the database escalates: after this many deferrals spanning this long it ends the idle
-// orphaned servers among them and the log names them as an error. Once the same processes have kept it this many times over this long,
-// waiting is futile, and the log says to stop them
+// Thresholds for reaping orphaned servers and escalating blocked rebuild logs to futile status.
 const (
 	escalateAttempts = 3
 	escalateAfter    = time.Minute
@@ -80,18 +73,16 @@ const (
 	futileAfter      = 30 * time.Minute
 )
 
-// Bounds of one merge pass over the search indexes after writes: the pages each merge command writes at most, and the merge commands per
-// index
+// Per-pass limits for FTS5 segment merges after writes.
 const (
 	mergePages    = 500
 	mergeCommands = 4
 )
 
-// commandShown is the number of characters of a holder's command line that the log of a futile rebuild shows
+// commandShown is the maximum command-line rune count logged for processes blocking a rebuild.
 const commandShown = 120
 
-// Search index a backfill fills from its source view, with the statements that make its view and table and those of the triggers that keep
-// it in step, each named after its table
+// index describes an FTS table, its source view, backfill prefix, and maintenance SQL.
 type index struct {
 	prefix, table, source, columns string
 	body, triggers                 string
@@ -103,11 +94,10 @@ var (
 	bigramIndex  = index{bigramBackfill, "messages_fts_cjk", "messages_fts_cjk_src", "content, tool_name, tool_calls", bigramBody, bigramTriggers}
 )
 
-// Indexes for Chinese, Japanese and Korean text, kept while the settings ask for them
+// FTS indexes for East Asian text.
 var eastAsian = []index{trigramIndex, bigramIndex}
 
-// triggerNames returns the triggers that keep the index in step: its insert, delete and update triggers on messages, and for the trigram
-// index, whose view reads the source of each session, trigramSourceTrigger on sessions
+// triggerNames returns all triggers maintaining i, including trigramSourceTrigger for the trigram view.
 func (i index) triggerNames() []string {
 	names := []string{i.table + "_insert", i.table + "_delete", i.table + "_update"}
 	if i.prefix == trigramBackfill {
@@ -116,14 +106,14 @@ func (i index) triggerNames() []string {
 	return names
 }
 
-// Whether the object of the name is one of the index: its view, its table or a trigger of it
+// owns reports whether name is i's view, FTS table, or one of its triggers.
 func (i index) owns(name string) bool {
 	name = strings.ToLower(name)
 	return name == i.source || name == i.table || slices.Contains(i.triggerNames(), name)
 }
 
-// Takes the index out whole: its triggers, its view and its table, whose data tables stay behind as trash that the store clears in chunks
-// (trashIndex), so taking out a large index never holds the write lock for as long as a drop of its pages takes
+// drop removes i's triggers, view, and FTS table, queueing shadow tables for chunked cleanup (trashIndex)
+// to avoid holding the write lock during large drops.
 func (i index) drop(ctx context.Context, q querier) error {
 	for _, trigger := range i.triggerNames() {
 		if _, err := q.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+trigger); err != nil {
@@ -136,8 +126,8 @@ func (i index) drop(ctx context.Context, q querier) error {
 	return trashIndex(ctx, q, i.table)
 }
 
-// Progress of a backfill: the id it indexed up to as the marker reads, which is not held within the range, and the highest id it indexes,
-// false when none runs. A highest id that is no number above zero means none runs, and a marker that is no number reads as zero
+// progressOf returns raw (indexed, total) backfill watermarks for prefix, or ok=false if total <= 0.
+// Missing or unparseable progress markers default indexed to 0.
 func progressOf(ctx context.Context, q querier, prefix string) (int64, int64, bool, error) {
 	high, ok, err := meta(ctx, q, prefix+"_high_water")
 	if err != nil || !ok {
@@ -155,12 +145,12 @@ func progressOf(ctx context.Context, q querier, prefix string) (int64, int64, bo
 	return indexed, total, true, nil
 }
 
-// reached returns the id a backfill indexed up to, held within the range it covers
+// reached clamps indexed into [0, total].
 func reached(indexed, total int64) int64 {
 	return min(max(indexed, 0), total)
 }
 
-// Starts a backfill of the index over every message stored, which its triggers then leave to it. None when there are no messages
+// seed initializes backfill markers spanning all existing messages, or clears them when messages is empty.
 func seed(ctx context.Context, q querier, prefix string) error {
 	var high int64
 	if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM messages`).Scan(&high); err != nil {
@@ -175,11 +165,8 @@ func seed(ctx context.Context, q querier, prefix string) error {
 	return setMeta(ctx, q, prefix+"_progress", "0")
 }
 
-// reseedLost starts the backfill of the index over in the caller's write when its highest id is recorded and the marker of how far it got
-// is gone or is no whole number, as upstream's _reseed_missing_progress does. The backfill would read such a marker as zero and index again
-// what the index may hold already, so the index is emptied first unless it holds nothing, and the new backfill covers every stored message,
-// since the emptying also takes out what the triggers indexed past the old highest id. A highest id that is no whole number above zero
-// names no backfill, and its markers go
+// reseedLost resets an active backfill when its progress marker is missing or corrupt (upstream _reseed_missing_progress).
+// It clears i before reseeding across all stored messages to avoid duplicate FTS entries.
 func reseedLost(ctx context.Context, q querier, i index) error {
 	high, marked, err := meta(ctx, q, i.prefix+"_high_water")
 	if err != nil || !marked {
@@ -207,12 +194,11 @@ func reseedLost(ctx context.Context, q querier, i index) error {
 			}
 		}
 	}
-	log.Warn().Str("index", i.table).Msg("The session search index backfill had lost the mark of how far it got, so it starts over from an " +
-		"empty index")
+	log.Warn().Str("index", i.table).Msg("Session search index backfill lost its progress marker, so it is restarting from an empty index")
 	return seed(ctx, q, i.prefix)
 }
 
-// Whether the search indexes were detached after damage, as the file says, which another process may have changed
+// isStale checks the database stale marker and refreshes s.stale, falling back to the cached value on read failure.
 func (s *store) isStale(ctx context.Context, q querier) bool {
 	_, stale, err := meta(ctx, q, staleKey)
 	if err != nil {
@@ -222,9 +208,7 @@ func (s *store) isStale(ctx context.Context, q querier) bool {
 	return stale
 }
 
-// remake drops the search indexes together with any data tables left without their index table, makes them again empty with their
-// triggers, starts the backfills that fill them from the stored messages, and clears the marks of detached indexes and of a deferred
-// rebuild, all in the caller's transaction. The trigram and bigram indexes are made only while the settings ask for them
+// remake recreates search indexes and triggers, drops orphan shadow tables, seeds backfills, and clears stale/deferral markers.
 func remake(ctx context.Context, q querier, cjk bool) error {
 	for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
 		if err := i.drop(ctx, q); err != nil {
@@ -258,7 +242,7 @@ func remake(ctx context.Context, q querier, cjk bool) error {
 	return err
 }
 
-// Makes the search indexes again, empty, with their triggers, and starts backfills that fill them while writes go on
+// reindex recreates search indexes and triggers in one write transaction and seeds background backfills.
 func (s *store) reindex(ctx context.Context) error {
 	cjk := s.config.GetBool(sqliteconfig.CJKFTS)
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -272,9 +256,7 @@ func (s *store) reindex(ctx context.Context) error {
 	return err
 }
 
-// reindexStale makes the search indexes again as reindex does, when the file still says they are detached after damage, which another
-// process may have changed meanwhile. It reports whether the indexes are attached once it returns. A failed rebuild leaves them detached
-// and writes going on
+// reindexStale rebuilds detached indexes if staleKey is still set, returning whether indexes are attached afterward.
 func (s *store) reindexStale(ctx context.Context) (bool, error) {
 	if _, err := s.remakeStale(ctx); err != nil {
 		return false, err
@@ -282,9 +264,7 @@ func (s *store) reindexStale(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// remakeStale makes the search indexes again as reindex does, when the file still says they are detached after damage, and returns how
-// many indexes it made: none when the file says they are attached, which another process may have done meanwhile. A failed rebuild leaves
-// them detached and writes going on, which the log tells
+// remakeStale recreates detached indexes only if staleKey is still present, returning how many indexes were created.
 func (s *store) remakeStale(ctx context.Context) (int, error) {
 	cjk := s.config.GetBool(sqliteconfig.CJKFTS)
 	rebuilt := false
@@ -296,8 +276,8 @@ func (s *store) remakeStale(ctx context.Context) (int, error) {
 		return remake(ctx, tx, cjk)
 	})
 	if err != nil {
-		log.Error().Err(err).Msg("The automatic rebuild of the detached session search index failed. Writes go on with the index detached, and " +
-			"searches scan the messages")
+		log.Error().Err(err).Msg("Automatic rebuild of detached session search index failed. Writes continue detached and searches fall back " +
+			"to scanning")
 		return 0, err
 	}
 	s.stale.Store(false)
@@ -306,18 +286,15 @@ func (s *store) remakeStale(ctx context.Context) (int, error) {
 	}
 	s.trigram.Store(cjk)
 	s.bigram.Store(cjk)
-	log.Warn().Msg("Made the detached session search index again and restored its triggers. Until it fills from the stored messages, " +
-		"searches scan the messages it has yet to reach")
+	log.Warn().Msg("Recreated detached session search index and triggers. Searches fall back to scanning unindexed rows until backfill completes")
 	if cjk {
 		return 1 + len(eastAsian), nil
 	}
 	return 1, nil
 }
 
-// Indexes the next chunk of a backfill's messages, finishing it once it reaches the highest. The chunk is the next rows stored messages,
-// never the next rows ids, so the ids a deleted session left free neither shrink a chunk nor let the next one span a run of dense ids; the
-// last chunk takes what is left. The marker the write reads first is the claim, so backfills in two processes never index one message
-// twice. Whether it is done, the id it got to, the highest id, and how many stored messages the chunk covered
+// chunk indexes the next rows stored messages for i, advancing or clearing the progress watermark.
+// Claiming the cursor inside each write transaction lets multiple processes backfill concurrently without duplicates.
 func (s *store) chunk(ctx context.Context, i index, rows int) (bool, int64, int64, int64, error) {
 	var done bool
 	var indexed, total, covered int64
@@ -360,8 +337,7 @@ func (s *store) chunk(ctx context.Context, i index, rows int) (bool, int64, int6
 	return done, indexed, total, covered, err
 }
 
-// backfillRows counts the stored messages at or below the highest id of a backfill, and those at or below the id it got to. The count reads
-// the covering index rather than walking the ids, which takes far fewer pages on a large store
+// backfillRows counts stored messages up to total and those already indexed up to indexed using the covering index.
 func (s *store) backfillRows(ctx context.Context, indexed, total int64) (int64, int64, error) {
 	var all, done int64
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
@@ -370,13 +346,9 @@ func (s *store) backfillRows(ctx context.Context, indexed, total int64) (int64, 
 	return all, done, err
 }
 
-// Runs the backfills to their end, each chunk sized toward a target time and claiming its rows in its own write, so backfills in several
-// processes share the work without indexing a message twice. In the background the chunks always go at the slow pace, so writes barely
-// notice. In the foreground they go back to back while no other holder of the database file is there, and at the slow pace while a scan
-// every holderScan finds one, so a writer that opens the file in the middle of the fill keeps writing. A chunk that fails is tried again a
-// few times before the fill gives up (pacer). progress hears, after each chunk, how far a backfill got and whether the fill goes at the
-// slow pace. How far is told in stored messages, counted once a backfill and moved on by the messages each chunk covered, never in ids,
-// whose gaps after a prune would read as no progress and then as a leap
+// fill runs all pending backfills to completion using adaptive chunk sizing (pacer) so multiple processes can share work without
+// duplicate indexing. Background fills pace slowly to avoid impacting concurrent writes, while foreground fills pace down only when other
+// file holders are detected. progress receives cumulative stored-message counts after each chunk.
 func (s *store) fill(ctx context.Context, paced bool, progress func(label string, indexed, total int64, slow bool)) error {
 	p, err := s.pacing(ctx, paced)
 	if err != nil {
@@ -419,7 +391,7 @@ func (s *store) fill(ctx context.Context, paced bool, progress func(label string
 	return nil
 }
 
-// Whether the indexes still need work: detached after damage, or a backfill not finished
+// unmended reports whether indexes are detached (stale) or have an incomplete backfill.
 func (s *store) unmended(ctx context.Context, q querier) (bool, bool, error) {
 	stale := s.isStale(ctx, q)
 	for _, prefix := range []string{wordBackfill, trigramBackfill, bigramBackfill} {
@@ -430,9 +402,7 @@ func (s *store) unmended(ctx context.Context, q querier) (bool, bool, error) {
 	return stale, false, nil
 }
 
-// retry is the state of the retries of a rebuild of detached indexes between tries: when the next try may run, the wait it takes after
-// that try, and the processes that held the database file when the last try deferred for them, nil when it did not. The background
-// mending keeps the time and wait of a failed backfill in its own retry
+// retry tracks backoff state for rebuilding detached indexes and retrying failed fills/cleanups.
 type retry struct {
 	after     time.Time
 	interval  time.Duration
@@ -441,16 +411,13 @@ type retry struct {
 	fillWait  time.Duration
 }
 
-// recoveryRetry is the backoff of the rebuild of detached indexes that the background mending and RetrySearchRecovery share, so the two
-// never try more often than one of them would, with the lock that lets one of them try at a time
+// recoveryRetry synchronizes and shares detached-index rebuild backoff between background repair and RetrySearchRecovery.
 type recoveryRetry struct {
 	mu    sync.Mutex
 	retry retry
 }
 
-// Rebuilds detached indexes and finishes backfills in the background, looking again every minute while they need work. A rebuild that
-// other processes hold up waits a minute after its first try and twice as long after each later one, up to an hour, but goes at once when
-// the processes that held it up change
+// mend runs background repair loops on mendTick until indexes are healthy, backfilled, and shadow trash is cleared.
 func (s *store) mend(ctx context.Context) {
 	if !s.mending.CompareAndSwap(false, true) {
 		return
@@ -463,7 +430,7 @@ func (s *store) mend(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			log.Warn().Err(err).Msg("Rebuilding the session search index failed; searches scan the messages until it succeeds")
+			log.Warn().Err(err).Msg("Rebuilding the session search index failed. Searches scan messages until it succeeds")
 		}
 		select {
 		case <-ctx.Done():
@@ -473,8 +440,7 @@ func (s *store) mend(ctx context.Context) {
 	}
 }
 
-// Whether the indexes still need work, as unmended says, read from one view of the database so the stale mark and the backfill markers
-// agree. A view a write cut into is read again once
+// needs reads stale and backfill status from a consistent snapshot, retrying once on concurrent write contention.
 func (s *store) needs(ctx context.Context) (bool, bool, error) {
 	var stale, running bool
 	for range 2 {
@@ -490,9 +456,8 @@ func (s *store) needs(ctx context.Context) (bool, bool, error) {
 	return stale, running, nil
 }
 
-// mendOnce takes one look at the indexes: it rebuilds detached ones when the backoff the store keeps allows, then runs the backfills to
-// their end and clears the data tables that replaced indexes left behind, the wait after a failed backfill or clearing kept in r. It
-// reports whether nothing is left to do
+// mendOnce performs one background repair pass (rebuilding detached indexes, filling backfills, and dropping trash tables),
+// returning true when no search index work remains.
 func (s *store) mendOnce(ctx context.Context, r *retry) (bool, error) {
 	stale, running, err := s.needs(ctx)
 	if err != nil {
@@ -502,9 +467,8 @@ func (s *store) mendOnce(ctx context.Context, r *retry) (bool, error) {
 	if err != nil || !stale && !running && !trash {
 		return err == nil, err
 	}
-	// Rebuilding, filling and clearing read or rewrite much of the file, so they wait for the wall as On battery says of indexing, searches
-	// scanning the messages meanwhile
-	if power.Wait(ctx, s.config, power.Indexing, "The search index of the sessions") != nil {
+	// Heavy index maintenance yields on battery when configured while searches fall back to scanning.
+	if power.Wait(ctx, s.config, power.Indexing, "Session search indexing") != nil {
 		return false, nil
 	}
 	if stale {
@@ -531,9 +495,7 @@ func (s *store) mendOnce(ctx context.Context, r *retry) (bool, error) {
 	return true, nil
 }
 
-// retryStale tries to rebuild detached indexes from the background when the backoff allows. A halted file is never rebuilt, and its
-// backoff starts over, so a file opened again later is tried at once. Before the wait after the last try is over, it tries only when the
-// processes that held the database file at the last deferral have changed. It reports whether the indexes are attached
+// retryStale attempts a detached-index rebuild when backoff expires or the blocking PID set changes, resetting backoff on halt.
 func (s *store) retryStale(ctx context.Context, r *retry) (bool, error) {
 	s.mu.Lock()
 	halted, path := s.halted != nil, s.path
@@ -562,15 +524,13 @@ func (s *store) retryStale(ctx context.Context, r *retry) (bool, error) {
 	return attached, err
 }
 
-// recoverStale rebuilds the detached indexes when no other process holds the database file and this process gets the rebuild lock without
-// waiting. While other processes hold the file it records the deferral, keeps their pids for the next look and leaves the rebuild for a
-// later try. It reports whether the indexes are attached
+// recoverStale rebuilds detached indexes if no other process has the database open and this process acquires the rebuild lock.
 func (s *store) recoverStale(ctx context.Context, r *retry) (bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
 		return false, err
 	}
-	// The path of the file the read opened, which a move of the database to another file changes once the read is done
+	// Capturing the path used by this read connection guards against a concurrent move replacing s.path later.
 	s.mu.Lock()
 	path := s.path
 	s.mu.Unlock()
@@ -594,25 +554,22 @@ func (s *store) recoverStale(ctx context.Context, r *retry) (bool, error) {
 	}
 	release, held := admission(ctx, path, retryWait)
 	if !held {
-		log.Warn().Msg("The rebuild of the detached session search index waits, because another process holds the rebuild lock. Writes go on, " +
-			"and searches scan the messages")
+		log.Warn().Msg("Detached session search index rebuild deferred because another process owns the rebuild lock. Writes continue and " +
+			"searches scan messages")
 		return false, nil
 	}
 	defer release()
 	return s.reindexStale(ctx)
 }
 
-// blockage is what the scan before a rebuild of detached indexes found: the pids of the other processes that held the database file at
-// first, and the holders that are left once the idle orphans among them ended. found is false when no other process held the file at
-// first, and then the rebuild records no deferral
+// blockage records the external holder PIDs initially found and those remaining after reaping idle orphan servers.
 type blockage struct {
 	scanned []int
 	holders []holder
 	found   bool
 }
 
-// blockers scans for other processes that hold the database file at the path or its logs open. When the deferrals of the rebuild, as the
-// record that q reads tells, have reached the escalation, it first ends the idle orphaned servers among them and scans again
+// blockers scans for external processes holding the database or WAL open, reaping idle orphans once deferrals escalate.
 func (s *store) blockers(ctx context.Context, q querier, path string) blockage {
 	holders := foreignHolders(path)
 	if len(holders) == 0 {
@@ -625,17 +582,16 @@ func (s *store) blockers(ctx context.Context, q querier, path string) blockage {
 	}
 	if next := weighDeferral(raw, b.scanned, b.scanned, now()); next.escalated() {
 		if reaped := s.reapOrphans(path, holders, escalateAfter); len(reaped) > 0 {
-			log.Error().Ints("processes", reaped).Int64("deferrals", next.Attempts).Msg("Ended idle icebath servers that an ended icebath left " +
-				"running, which kept the session search index from its rebuild. Checking which processes hold the database again")
+			log.Error().Ints("processes", reaped).Int64("deferrals", next.Attempts).Msg("Stopped idle orphaned icebath servers that were " +
+				"blocking the session search index rebuild. Rechecking remaining database holders")
 			b.holders = foreignHolders(path)
 		}
 	}
 	return b
 }
 
-// deferral is the record of a rebuild of detached indexes that other processes keep waiting: when the first deferral was and the latest,
-// how many there were, the pids of the processes that held the file at the latest, since when and for how many deferrals that same set
-// held it, and whether waiting for them is futile. Times are seconds since 1970, and the fields go in the order of their sorted JSON keys
+// deferral tracks how long external processes have blocked a detached search index rebuild.
+// Field order matches sorted JSON keys.
 type deferral struct {
 	Attempts        int64   `json:"attempts"`
 	FirstSeen       float64 `json:"first_seen"`
@@ -646,15 +602,12 @@ type deferral struct {
 	LastSeen        float64 `json:"last_seen"`
 }
 
-// escalated reports whether the deferrals have gone on long enough to end idle orphans and to name the holders as an error
+// escalated reports whether deferrals exceeded threshold count and duration to reap orphans and log errors.
 func (d deferral) escalated() bool {
 	return d.Attempts >= escalateAttempts && d.LastSeen-d.FirstSeen >= escalateAfter.Seconds()
 }
 
-// weighDeferral counts one more deferral at the time at onto the record in raw, the JSON that the last deferral stored. scanned are the
-// pids that held the file at first and decide whether the same processes still hold it. held are the pids left holding it, which the
-// record keeps and which decide whether waiting is futile. A record that does not read as an object starts over, and so do its counts and
-// times when one of them is not a number. A first time in the future or before 1970 becomes the time at
+// weighDeferral advances the JSON deferral state for the current scan, resetting corrupt objects or changed PID sets.
 func weighDeferral(raw string, scanned, held []int, at float64) deferral {
 	var record *jsonx.Object
 	if value, err := jsonx.DecodeLoose([]byte(raw)); err == nil {
@@ -685,8 +638,7 @@ func weighDeferral(raw string, scanned, held []int, at float64) deferral {
 	return next
 }
 
-// recordFloat reads the number under the key of the record as Python's float() reads it, the fallback when the record lacks the key, and
-// false when the value is no number
+// recordFloat parses a numeric JSON value like Python float(), returning fallback when absent or false when non-numeric.
 func recordFloat(record *jsonx.Object, key string, fallback float64) (float64, bool) {
 	value, ok := record.Get(key)
 	if !ok {
@@ -696,8 +648,7 @@ func recordFloat(record *jsonx.Object, key string, fallback float64) (float64, b
 	return f, err == nil
 }
 
-// recordInt reads the whole number under the key of the record as Python's int() reads it, zero when the record lacks the key, and false
-// when the value is no whole number that fits 64 bits
+// recordInt parses an integer JSON value like Python int(), returning 0 when absent or false when invalid or out of range.
 func recordInt(record *jsonx.Object, key string) (int64, bool) {
 	value, ok := record.Get(key)
 	if !ok {
@@ -710,8 +661,7 @@ func recordInt(record *jsonx.Object, key string) (int64, bool) {
 	return n.Int64(), true
 }
 
-// recordDeferral counts one more deferral of the rebuild at the time at in the record the querier reads and writes, and returns the record
-// as stored. A record that cannot be read starts over
+// recordDeferral reads, updates, and persists the rebuild deferral state in state_meta.
 func recordDeferral(ctx context.Context, q querier, b blockage, at float64) (deferral, error) {
 	raw, _, err := meta(ctx, q, deferralKey)
 	if err != nil {
@@ -725,8 +675,7 @@ func recordDeferral(ctx context.Context, q querier, b blockage, at float64) (def
 	return next, setMeta(ctx, q, deferralKey, string(data))
 }
 
-// tellDeferral logs a deferral that the holders caused: always a warning, and an error once waiting is futile, which names each holder
-// with its command line, or once the deferrals escalated
+// tellDeferral logs blocked rebuild status as a warning and logs escalated or futile errors when thresholds are crossed.
 func tellDeferral(record deferral, holders []holder) {
 	switch {
 	case record.Futile:
@@ -736,19 +685,19 @@ func tellDeferral(record deferral, holders []holder) {
 			named[i] = fmt.Sprintf("process %d: %s", pid, string(line[:min(len(line), commandShown)]))
 		}
 		log.Error().Int64("deferrals", record.HoldersAttempts).Str("for", strs.Rounded(time.Duration((record.LastSeen-record.HoldersSince)*1e9))).
-			Strs("holders", named).Msgf("The same processes have kept the session search index from its rebuild for so long that waiting is "+
-			"futile. Stop only those other processes. This icebath keeps running, and its own retry rebuilds the index within %s of them "+
-			"letting go. The doctor report shows this too", strs.Rounded(retryFirst))
+			Strs("holders", named).Msgf("The same processes have blocked the session search index rebuild past the futile threshold. "+
+			"Stop only those external processes. This process remains running and will rebuild within %s after they release the file. "+
+			"Also reported by doctor", strs.Rounded(retryFirst))
 	case record.escalated():
-		log.Error().Int64("deferrals", record.Attempts).Strs("holders", describeBlockers(holders)).Msg("The session search index is still kept " +
-			"from its rebuild by other processes. Stop them, and this icebath rebuilds it on its next try, or quit every one of them and run " +
-			"Rebuild search in /storage. The doctor report shows this too")
+		log.Error().Int64("deferrals", record.Attempts).Strs("holders", describeBlockers(holders)).Msg("External processes are still blocking " +
+			"the session search index rebuild. Stop them for automatic recovery, or stop all instances and run Rebuild search in /storage. " +
+			"Also reported by doctor")
 	}
-	log.Warn().Int64("deferral", record.Attempts).Strs("holders", describeBlockers(holders)).Msg("Left the detached session search index for a " +
-		"later rebuild, because other processes hold the database or its logs open. Writes go on, and searches scan the messages")
+	log.Warn().Int64("deferral", record.Attempts).Strs("holders", describeBlockers(holders)).Msg("Deferred detached session search index " +
+		"rebuild because other processes have the database or logs open. Writes continue and searches scan messages")
 }
 
-// describeBlockers words each holder for the log: its pid and the files it holds, or why the scan could not tell
+// describeBlockers formats blocking holder entries for logging.
 func describeBlockers(holders []holder) []string {
 	out := make([]string, len(holders))
 	for i, h := range holders {
@@ -762,7 +711,7 @@ func describeBlockers(holders []holder) []string {
 	return out
 }
 
-// holderPIDs returns the distinct pids of the holders that name one, in order
+// holderPIDs returns sorted unique positive PIDs from holders.
 func holderPIDs(holders []holder) []int {
 	pids := []int{}
 	for _, h := range holders {
@@ -774,10 +723,7 @@ func holderPIDs(holders []holder) []int {
 	return pids
 }
 
-// admission takes the lock file beside the database at the path that lets one process at a time rebuild its search indexes whole,
-// waiting up to wait for another process to let go of it, and returns the release. A lock whose recorded holder ended for certain is
-// broken. It returns false when another process kept the lock, when this process holds it already, or when the lock could not be taken,
-// which the log tells, and the caller then leaves the rebuild for later
+// admission acquires the exclusive rebuild lock file beside path, waiting up to wait and breaking dead-process locks.
 func admission(ctx context.Context, path string, wait time.Duration) (func(), bool) {
 	lock := path + rebuildLock
 	release, held, holder, err := fsx.LockRecorded(ctx, lock, 0)
@@ -789,31 +735,24 @@ func admission(ctx context.Context, path string, wait time.Duration) (func(), bo
 		return release, true
 	case err != nil && ctx.Err() != nil:
 	case err != nil:
-		log.Warn().Str("lock", lock).Err(err).Msg("The rebuild lock of the session search index could not be taken, so the rebuild waits for a " +
-			"later try")
+		log.Warn().Str("lock", lock).Err(err).Msg("Failed to acquire session search index rebuild lock, deferring rebuild")
 	case holder != nil && holder.PID == os.Getpid():
-		log.Debug().Str("lock", lock).Msg("This process holds the rebuild lock of the session search index already, so this rebuild leaves the " +
-			"work to it")
+		log.Debug().Str("lock", lock).Msg("Session search index rebuild lock already owned by this process, skipping duplicate rebuild")
 	case wait <= 0:
-		log.Info().Str("lock", lock).Str("holder", holder.String()).Msg("Another process is rebuilding the session search index, so this try " +
-			"waits for a later one")
+		log.Info().Str("lock", lock).Str("holder", holder.String()).Msg("Another process is rebuilding the session search index, deferring retry")
 	default:
-		log.Warn().Str("lock", lock).Str("holder", holder.String()).Str("waited", strs.Rounded(wait)).Msg("Another process kept the rebuild " +
-			"lock of the session search index past the wait, so this rebuild waits for a later try")
+		log.Warn().Str("lock", lock).Str("holder", holder.String()).Str("waited", strs.Rounded(wait)).Msg("Timed out waiting for session " +
+			"search index rebuild lock, deferring rebuild")
 	}
 	return func() {}, false
 }
 
-// detach drops the triggers of the damaged search indexes and marks them stale in one transaction on the writer connection, so writes go
-// on and searches scan until a rebuild makes the indexes again. The caller holds the gate, a write or a search that met the damage. It
-// waits out another writer for as long as a write does, and before each try it checks that the file is still the one opened and not found
-// damaged, so nothing is written to a halted file. Indexes detached already give the cause back, and so does a detach that fails, which
-// the log tells
+// detach drops FTS triggers and marks staleKey in one write transaction so writes proceed and searches fall back to scans
+// until indexes are rebuilt, avoiding writes to halted databases.
 func (s *store) detach(ctx context.Context, cause error) error {
 	db, err := s.open(ctx)
 	if err != nil {
-		log.Error().Err(err).AnErr("damage", cause).Msg("The damaged session search index could not be detached, because the session " +
-			"database could not be opened for the write")
+		log.Error().Err(err).AnErr("damage", cause).Msg("Failed to detach corrupt session search index because database could not be opened for write")
 		return cause
 	}
 	if s.isStale(ctx, db) {
@@ -841,25 +780,19 @@ func (s *store) detach(ctx context.Context, cause error) error {
 			}
 			continue
 		}
-		log.Error().Err(err).AnErr("damage", cause).Msg("The damaged session search index could not be detached, so the write that met the " +
-			"damage fails")
+		log.Error().Err(err).AnErr("damage", cause).Msg("Failed to detach corrupt session search index, failing write")
 		return cause
 	}
 	s.stale.Store(true)
-	log.Error().Err(cause).Msg("The session search index is damaged. The messages are kept, and searches scan them until a background " +
-		"rebuild remakes the index")
+	log.Error().Err(cause).Msg("Session search index is corrupt. Messages are preserved and searches scan them until background rebuild completes")
 	s.remend()
 	return nil
 }
 
-// mergeIndexes runs bounded merges over each search index table the file has, so the indexes never split into more segments than a search
-// reads quickly. It first lowers each index's merge threshold to two segments, which the index keeps in its own settings, so a merge
-// works on every level. Then it runs up to commands merges per index, each writing at most pages pages, and stops on an index once a merge
-// changed nothing beyond itself. Each command commits alone, so other processes write between them. An index table that cannot be read
-// is passed over. It returns the number of merge commands it ran. Both counts must be above zero
+// mergeIndexes runs bounded FTS5 merge passes across present search index tables to limit segment fragmentation.
 func mergeIndexes(ctx context.Context, db *sql.DB, pages, commands int) (int, error) {
 	if pages <= 0 || commands <= 0 {
-		return 0, fmt.Errorf("A search index merge takes a page count and a command count above zero, not %d and %d.", pages, commands)
+		return 0, fmt.Errorf("search index merge requires positive page and command counts, got %d and %d", pages, commands)
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -899,7 +832,7 @@ func mergeIndexes(ctx context.Context, db *sql.DB, pages, commands int) (int, er
 	return ran, nil
 }
 
-// queryable reports whether the table can be read
+// queryable reports whether table responds to a zero-row SELECT.
 func queryable(ctx context.Context, q querier, table string) bool {
 	rows, err := q.QueryContext(ctx, `SELECT 1 FROM `+table+` LIMIT 0`)
 	if err != nil {
@@ -908,17 +841,15 @@ func queryable(ctx context.Context, q querier, table string) bool {
 	return rows.Close() == nil
 }
 
-// totalChanges returns the number of rows the connection changed since it opened, the statements that a statement ran for it included
+// totalChanges returns the SQLite connection's total_changes() count.
 func totalChanges(ctx context.Context, q querier) (int64, error) {
 	var n int64
 	err := q.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&n)
 	return n, err
 }
 
-// RebuildSearch rebuilds the search indexes from the stored messages, as the sessions.Searching contract says. Each index the file keeps
-// attached is rebuilt in a commit of its own over the messages its triggers keep in step, so a backfill under way keeps its place and the
-// messages it has yet to reach stay its own. Indexes set aside after damage, before the rebuild or by damage it meets, are made again
-// whole, attached and filled, so they serve searches again once it returns
+// RebuildSearch rebuilds attached search indexes in place while preserving active backfill watermarks,
+// and recreates, attaches, and backfills any detached indexes (per sessions.Searching).
 func (s *store) RebuildSearch(ctx context.Context) (int, error) {
 	path, err := s.openPath(ctx)
 	if err != nil {
@@ -928,8 +859,8 @@ func (s *store) RebuildSearch(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if holders := foreignHolders(path); len(holders) > 0 {
-		log.Warn().Strs("holders", describeBlockers(holders)).Msg("Left the session search index as it is, because other processes hold the " +
-			"database or its logs open. Writes go on")
+		log.Warn().Strs("holders", describeBlockers(holders)).Msg("Skipped session search index rebuild because other processes have the " +
+			"database or logs open. Writes continue")
 		return 0, nil
 	}
 	release, admitted := admission(ctx, path, rebuildWait)
@@ -937,7 +868,7 @@ func (s *store) RebuildSearch(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	defer release()
-	// The file may have been replaced while the rebuild waited for the lock
+	// Re-check file health in case the store was halted while waiting for the lock.
 	if err := s.health(); err != nil {
 		return 0, err
 	}
@@ -969,24 +900,20 @@ func (s *store) RebuildSearch(ctx context.Context) (int, error) {
 			return rebuilt, halted
 		}
 		if structural(err) || indexScoped(err) || schemaMalformed(err) {
-			log.Error().Str("index", i.table).Err(err).Msg("The session search index could not be rebuilt, because the database reports damage. " +
-				"Check and mend it with Repair in /storage")
+			log.Error().Str("index", i.table).Err(err).Msg("Failed to rebuild session search index due to database corruption. " +
+				"Run Repair in /storage")
 		} else {
-			log.Warn().Str("index", i.table).Err(err).Msg("The session search index could not be rebuilt")
+			log.Warn().Str("index", i.table).Err(err).Msg("Failed to rebuild session search index")
 		}
 	}
-	// A rebuild that met damage in an index set the indexes aside, and they are made again whole
+	// If rebuilding an index triggered corruption and detached indexes, recreate all indexes cleanly.
 	if rebuilt < len(present) && s.stale.Load() {
 		return s.remakeWhole(ctx)
 	}
 	return rebuilt, nil
 }
 
-// remakeWhole makes detached indexes again under the rebuild lock the caller holds and fills them from the stored messages, and returns
-// how many indexes it made: none when the file says they are attached. A fill that fails is left to the background mending, which the log
-// tells, because the indexes serve already with the scan of what they have yet to reach. The data tables the detached indexes left behind
-// are cleared by the background mending too. A make that fails leaves the indexes detached and counts none, and a file found damaged on
-// the way fails with the store's error for it
+// remakeWhole recreates detached indexes under the caller's rebuild lock and populates them immediately.
 func (s *store) remakeWhole(ctx context.Context) (int, error) {
 	made, err := s.remakeStale(ctx)
 	if err != nil {
@@ -1002,14 +929,14 @@ func (s *store) remakeWhole(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			return made, ctx.Err()
 		}
-		log.Warn().Err(err).Msg("The rebuilt session search index could not be filled now, so the background mending fills it, and searches " +
-			"scan the messages it has yet to reach")
+		log.Warn().Err(err).Msg("Failed to populate rebuilt session search index immediately. Background repair will fill it while searches " +
+			"scan unindexed rows")
 	}
 	s.remend()
 	return made, nil
 }
 
-// presentIndexes lists the search indexes whose table the file has
+// presentIndexes returns the search indexes that currently have FTS tables in the database.
 func presentIndexes(ctx context.Context, q querier) ([]index, error) {
 	var out []index
 	for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
@@ -1024,8 +951,7 @@ func presentIndexes(ctx context.Context, q querier) ([]index, error) {
 	return out, nil
 }
 
-// rebuild fills the index again from its view in the caller's transaction: it empties the index, then indexes every message its triggers
-// keep in step, which leaves the messages a backfill under way has yet to reach to that backfill
+// rebuild clears and repopulates i from its source view within a single transaction, leaving rows above any pending backfill watermark.
 func (i index) rebuild(ctx context.Context, q querier) error {
 	if _, err := q.ExecContext(ctx, `INSERT INTO `+i.table+`(`+i.table+`) VALUES ('delete-all')`); err != nil {
 		return err
@@ -1035,9 +961,7 @@ func (i index) rebuild(ctx context.Context, q querier) error {
 	return err
 }
 
-// RetrySearchRecovery makes one try at the rebuild of detached indexes that the open or a search or write that met damage put off, as the
-// sessions.Searching contract says. It shares its backoff with the background mending, and a try that one of them is making already
-// leaves the work to it. Once the indexes are attached again, the background mending fills them
+// RetrySearchRecovery attempts one detached-index rebuild if backoff allows, sharing backoff state with background repair.
 func (s *store) RetrySearchRecovery(ctx context.Context) bool {
 	if !s.retrying.mu.TryLock() {
 		return false
@@ -1045,7 +969,7 @@ func (s *store) RetrySearchRecovery(ctx context.Context) bool {
 	defer s.retrying.mu.Unlock()
 	db, done, err := s.read(ctx)
 	if err != nil {
-		log.Debug().Err(err).Msg("The retry of the detached session search index rebuild could not read the database")
+		log.Debug().Err(err).Msg("Detached session search index rebuild retry could not read database")
 		return false
 	}
 	stale := s.isStale(ctx, db)
@@ -1055,7 +979,7 @@ func (s *store) RetrySearchRecovery(ctx context.Context) bool {
 	}
 	attached, err := s.retryStale(ctx, &s.retrying.retry)
 	if err != nil {
-		log.Warn().Err(err).Msg("The retry of the detached session search index rebuild failed, and a later retry tries again")
+		log.Warn().Err(err).Msg("Detached session search index rebuild retry failed, and will retry later")
 		return false
 	}
 	if attached {
@@ -1064,16 +988,14 @@ func (s *store) RetrySearchRecovery(ctx context.Context) bool {
 	return attached
 }
 
-// Starts mending the indexes in the background of a running server, when it has started
+// remend schedules background search index repair if the server lifecycle is active.
 func (s *store) remend() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.spawn(s.mend)
 }
 
-// Indexing reports the backfill of the word, trigram and bigram indexes that is furthest from done, nil while none runs, as
-// sessions.RebuildProgress gives it: its marker as stored and its highest id. The markers are read from one view of the database, without
-// waiting for a write, and a view a chunk of a backfill cut into is read again once
+// Indexing returns progress for the slowest active backfill, or nil when all backfills are complete.
 func (s *store) Indexing(ctx context.Context) (*sessionsv1.Indexing, error) {
 	var slowest *sessionsv1.Indexing
 	for range 2 {
@@ -1100,8 +1022,7 @@ func (s *store) Indexing(ctx context.Context) (*sessionsv1.Indexing, error) {
 	return slowest, nil
 }
 
-// gap returns the matches among the messages a backfill of the word index has yet to reach, found by scanning them for every word of the
-// query, newest first: at most limit of them, and every one for a limit of -1
+// gap scans unindexed messages within the active word backfill range matching every query term, ordered newest first.
 func (s *store) gap(ctx context.Context, db querier, query string, limit int, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	indexed, total, running, err := progressOf(ctx, db, wordBackfill)
 	if err != nil || !running || limit == 0 {
@@ -1126,8 +1047,7 @@ func (s *store) gap(ctx context.Context, db querier, query string, limit int, r 
 	return s.like(ctx, db, words[0], where, args, "ORDER BY m.timestamp DESC, m.id DESC", false, page{limit: limit}, r)
 }
 
-// Hits of the index with those of the messages it has yet to reach after them, each message once, at most the limit, every one for a
-// limit of -1
+// merged appends deduplicated gap hits onto hits, bounded by limit (-1 means unlimited).
 func merged(hits, more []*sessionsv1.Hit, limit int) []*sessionsv1.Hit {
 	seen := map[int64]bool{}
 	for _, hit := range hits {
@@ -1145,17 +1065,16 @@ func merged(hits, more []*sessionsv1.Hit, limit int) []*sessionsv1.Hit {
 	return hits
 }
 
-// Line telling how far a backfill got
+// filled formats a progress status line for a backfill (upstream _BackfillProgress.info).
 func filled(label string, indexed, total int64) string {
 	name := "the search index"
 	switch {
 	case strings.Contains(label, "trigram"):
 		name = "the search index for East Asian text"
 	case label == bigramIndex.table:
-		name = "the search index for East Asian words"
+		name = "the search index for East Asian terms"
 	}
-	// A backfill whose messages are all gone has nothing left to index, so it reads done, and the count it indexed never reads past the
-	// messages there are, as upstream's _BackfillProgress.info tells it
+	// Treat total == 0 as 100% done and cap indexed at total (upstream _BackfillProgress.info).
 	percent := int64(100)
 	if total > 0 {
 		percent = min(100, indexed*100/total)

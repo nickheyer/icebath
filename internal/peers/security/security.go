@@ -25,7 +25,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// The peers of the profile reached over plain http on another computer, whose key every request carries in clear
+// urls flags keyed peers configured with unencrypted non-loopback HTTP URLs.
 func (c checks) urls(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed, err := c.peers.List(cfg)
 	if err != nil {
@@ -44,8 +44,7 @@ func (c checks) urls(_ context.Context, cfg *config.Config) ([]security.Finding,
 	return out, nil
 }
 
-// The address the profile tells other icebaths to reach it at, when it is plain http on another computer: the grants of the seats of
-// its profiles in their rooms would travel in clear over it
+// public flags an unencrypted non-loopback public server URL.
 func public(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	address := strings.TrimSpace(cfg.GetString(serverconfig.PublicURL))
 	if address == "" || !security.Cleartext(address) {

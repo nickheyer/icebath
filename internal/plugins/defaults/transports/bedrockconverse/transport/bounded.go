@@ -14,15 +14,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Field a Converse request caps its output in
+// fieldMaxTokens is the Converse request path for max output tokens.
 const fieldMaxTokens = "inferenceConfig.maxTokens"
 
-// Fields of the model's own a Converse request may carry that would lift its output past the cap of its inference settings, which a replay
-// leaves out
+// modelCaps lists model-specific cap fields removed from additionalModelRequestFields on bounded replay.
 var modelCaps = []string{"max_tokens", "max_completion_tokens", "max_output_tokens", "maxTokens"}
 
-// Bounds reports whether the attempt can go again with its output held to the cap: an attempt of this wire's API that asks no reasoning
-// budget, which the model needs room above the cap for and keys its cache on
+// Bounds reports whether a recorded Converse request can be replayed with maxTokens capped (requires no reasoning budget).
 func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	if sent == nil || sent.Mode != c.route.Mode || sent.Attempt.Budget || cap < 1 {
 		return false
@@ -31,9 +29,7 @@ func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	return ok
 }
 
-// Replay sends the attempt again as it went, to the Converse operation that answers whole, with its output held to the cap, and reads the
-// answer as a reply that came whole is read. A refusal teaches what it says of the model and is returned as it is, never sent again.
-// ErrUnbounded for a model whose provider refused the cap field
+// Replay resends a recorded Converse attempt as a non-streaming request with maxTokens set to cap, returning transport.ErrUnbounded if capped output is unsupported.
 func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*provider.Response, error) {
 	body, ok := decoded(sent.Body)
 	if !ok {
@@ -67,8 +63,7 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 	return response, nil
 }
 
-// resend sends the bounded body once to where the attempt went, with the headers it carried, signed or keyed as the route is now and with
-// the headers that keep it out of the kind's response cache, and reads the answer
+// resend dispatches the bounded Converse request using recorded headers with fresh auth and cache-bypass headers.
 func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[string]any, model string, known *transport.Model) (*provider.Response,
 	error) {
 	p := c.shape(ctx, &provider.Request{Model: model, Config: c.r.config, DataUse: sent.DataUse}, known)
@@ -76,7 +71,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 	p.refused = transport.Refused{Route: c.route, Model: model, Spec: p.spec, Sent: body, Known: known}
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("The request to Bedrock could not be built: %w", err)
+		return nil, fmt.Errorf("Failed to marshal Bedrock request: %w", err)
 	}
 	payload = transport.Resent(sent.Body, payload)
 	fresh, err := c.header(p)
@@ -102,8 +97,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 	return c.whole(ctx, p, response)
 }
 
-// sentAddress returns where the attempt goes again: the address it went to, at the operation that answers whole for one that streamed,
-// else the model's Converse operation at the route's address
+// sentAddress returns the non-streaming /converse URL corresponding to the recorded request.
 func (c *client) sentAddress(went, model string) string {
 	address, _, _ := strings.Cut(went, "?")
 	if streamed, ok := strings.CutSuffix(address, "/converse-stream"); ok {
@@ -115,22 +109,19 @@ func (c *client) sentAddress(went, model string) string {
 	return strings.TrimRight(c.route.BaseURL, "/") + aws.ModelPath(model, "converse")
 }
 
-// sentModel returns the model a recorded attempt asked, as transport.Registry.Replay reads it: the body's model, else the model of the
-// route it went on
+// sentModel extracts the model ID from the recorded body, route, or client route.
 func sentModel(sent *provider.Sent, body map[string]any, route provider.Route) string {
 	model, _ := body["model"].(string)
 	return cmp.Or(strings.TrimSpace(model), sent.Route.Model, route.Model)
 }
 
-// capHeld reports whether the facts let a request carry its output cap in the field: no refusal of the field, or one that sends its value
-// under another field
+// capHeld reports whether model facts allow setting maxTokens (or renaming it).
 func capHeld(facts provider.Facts, field string) bool {
 	remedy, refused := facts.Remedy(field)
 	return !refused || remedy.Kind == provider.RemedyRename
 }
 
-// resentHeader returns the headers an attempt goes again with: those it carried as the record keeps them, and those the record withholds,
-// such as a header whose name says it holds a secret, as the wire gives them now. Signing or the key adds the credential after them
+// resentHeader restores withheld auth headers onto recorded headers.
 func resentHeader(carried, fresh http.Header) http.Header {
 	header := carried.Clone()
 	if header == nil {

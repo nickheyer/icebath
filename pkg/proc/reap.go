@@ -1,13 +1,13 @@
 package proc
 
-// What this process does with the processes orphaned below it
+// Reaping describes how the current process handles orphaned descendant processes.
 type Reaping int
 
 const (
-	// Nothing: they go to the first process of the system or of the container, as for any program
+	// Orphans are reparented to system/container PID 1.
 	Unadopted Reaping = iota
-	// This process is the first of its container, and every process orphaned in the container is handed to it
+	// This process is container PID 1 and collects all orphaned processes.
 	First
-	// This process made itself the reaper of its descendants, and those orphaned below it are handed to it
+	// This process enabled PR_SET_CHILD_SUBREAPER to collect orphaned descendants.
 	Adopting
 )

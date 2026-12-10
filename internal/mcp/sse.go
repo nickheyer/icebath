@@ -14,10 +14,10 @@ import (
 	"time"
 )
 
-// sseIdle is how long the event stream may stay silent before the transport closes it as dead
+// Maximum idle time before an SSE stream is closed as dead.
 const sseIdle = 300 * time.Second
 
-// Legacy SSE transport: one GET event stream for answers, messages posted to the endpoint it announces
+// SSE implements the legacy MCP SSE transport (GET event stream paired with POST endpoint).
 type SSE struct {
 	client  *Client
 	stream  string
@@ -35,14 +35,14 @@ type SSE struct {
 	readyErr error
 }
 
-// Opens the event stream and waits for its endpoint within the connect timeout
+// StartSSE opens the SSE stream and waits for the endpoint event within connectTimeout.
 func StartSSE(ctx context.Context, opts HTTPOptions, connectTimeout time.Duration) (*SSE, error) {
 	client, err := NewClient(opts)
 	if err != nil {
 		return nil, err
 	}
 	t := &SSE{client: client, stream: opts.URL, headers: opts.Headers, recv: make(chan *Message, 64), done: make(chan struct{}), ready: make(chan struct{})}
-	// The stream lives as long as the transport. The connect context bounds only the time it takes to open
+	// Keep the stream alive independently of the connect context once opened.
 	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	t.cancel = cancel
 	detach := context.AfterFunc(ctx, cancel)
@@ -62,7 +62,7 @@ func StartSSE(ctx context.Context, opts HTTPOptions, connectTimeout time.Duratio
 	if kind := ContentType(resp); kind != "text/event-stream" {
 		drain(resp.Body)
 		cancel()
-		return nil, fmt.Errorf("The SSE address answered with a page of type %s instead of an event stream.", excerpt(kind))
+		return nil, fmt.Errorf("SSE endpoint returned Content-Type %s instead of text/event-stream", excerpt(kind))
 	}
 	t.body = resp.Body
 	go t.pump(resp.Body)
@@ -75,14 +75,14 @@ func StartSSE(ctx context.Context, opts HTTPOptions, connectTimeout time.Duratio
 		return t, nil
 	case <-time.After(connectTimeout):
 		t.Close()
-		return nil, errors.New("The SSE server did not say where to send messages within the time limit to connect.")
+		return nil, errors.New("SSE server did not announce a message endpoint before connect timeout")
 	case <-ctx.Done():
 		t.Close()
 		return nil, ctx.Err()
 	}
 }
 
-// One request with credentials, sent again once after a refusal the authenticator handled
+// do sends an HTTP request with auth headers and retries once if HandleUnauthorized requests it.
 func (t *SSE) do(ctx context.Context, method, target string, body []byte) (*http.Response, error) {
 	auth := t.client.opts.Auth
 	for attempt := 0; ; attempt++ {
@@ -129,19 +129,19 @@ func (t *SSE) do(ctx context.Context, method, target string, body []byte) (*http
 	}
 }
 
-// Reads events: the endpoint first, then messages, closing the stream once it is silent too long
+// pump reads SSE events, updates the message endpoint, dispatches messages, and enforces the idle timeout.
 func (t *SSE) pump(body io.ReadCloser) {
 	defer func() {
 		select {
 		case <-t.done:
 		default:
-			t.setErr(errors.New("The connection closed."))
+			t.setErr(errors.New("connection closed"))
 		}
 		close(t.recv)
 	}()
 	reader := NewSSEReader(body, MaxBodyBytes, t.stream)
 	watchdog := time.AfterFunc(sseIdle, func() {
-		t.setErr(errors.New("The SSE connection was silent for longer than its time limit to read."))
+		t.setErr(errors.New("SSE stream timed out waiting for events"))
 		body.Close()
 	})
 	defer watchdog.Stop()
@@ -157,7 +157,7 @@ func (t *SSE) pump(body io.ReadCloser) {
 		event, err := reader.Next()
 		if err != nil {
 			if !announced {
-				announce(fmt.Errorf("The SSE connection ended before the server said where to send messages: %w", err))
+				announce(fmt.Errorf("SSE stream closed before announcing message endpoint: %w", err))
 			} else if err != io.EOF {
 				t.setErr(err)
 			}
@@ -194,8 +194,7 @@ func (t *SSE) pump(body io.ReadCloser) {
 	}
 }
 
-// sameOrigin returns the endpoint resolved against the stream URL, and refuses an endpoint on another origin. The refusal shows the host
-// that the server sent through excerpt
+// sameOrigin resolves endpoint against base and rejects cross-origin targets with a redacted host.
 func sameOrigin(base, endpoint string) (string, error) {
 	b, err := url.Parse(base)
 	if err != nil {
@@ -207,7 +206,7 @@ func sameOrigin(base, endpoint string) (string, error) {
 	}
 	resolved := b.ResolveReference(e)
 	if originOf(resolved) != originOf(b) {
-		return "", fmt.Errorf("The server said to send messages to %s, which is not %s, the server icebath connected to.", excerpt(resolved.Host), b.Host)
+		return "", fmt.Errorf("server directed messages to %s instead of connected host %s", excerpt(resolved.Host), b.Host)
 	}
 	return resolved.String(), nil
 }
@@ -215,14 +214,14 @@ func sameOrigin(base, endpoint string) (string, error) {
 func (t *SSE) Send(ctx context.Context, msg *Message) error {
 	select {
 	case <-t.done:
-		return errors.New("The connection closed.")
+		return errors.New("connection closed")
 	default:
 	}
 	t.mu.Lock()
 	endpoint := t.endpoint
 	t.mu.Unlock()
 	if endpoint == "" {
-		return errors.New("The SSE server has not said where to send messages yet.")
+		return errors.New("SSE server has not announced a message endpoint yet")
 	}
 	body, err := json.Marshal(msg)
 	if err != nil {

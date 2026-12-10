@@ -14,46 +14,42 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// How often a chat is told that the agent is writing while a reply runs, which apps stop showing after a few seconds
+// typingEvery is how often typing indicators are refreshed while a reply is running.
 const typingEvery = 4 * time.Second
 
-// The first wait before a chat is brought up to its session again after a send to it failed, and the last of the waits, each twice the
-// one before
+// firstBehind and lastBehind bound exponential backoff when catching up a failed chat delivery.
 const (
 	firstBehind = 10 * time.Second
 	lastBehind  = firstBehind << (authority.ObligationMaxAttempts - 1)
 )
 
-// A session followed for its chat: what the agent tells of it goes to the chat as it happens
+// follow streams events from an active session to its linked chat.
 type follow struct {
 	link   *Link
 	route  *route
 	cancel context.CancelFunc
-	// Ends the telling that the agent is writing, nil while no reply runs
+	// Stops the typing indicator loop when no reply is active.
 	typing context.CancelFunc
-	// The reply being written as the chat sees it grow, nil while none shows (stream.go)
+	// Active streaming reply state, or nil (stream.go).
 	stream *stream
-	// The reply being read aloud while it is written, nil while none is (voice.go)
+	// Active live TTS reader state, or nil (voice.go).
 	reading *reading
-	// The connection was told that the bot works on a reply the chat hears, and that the reply takes more than writing
+	// Tracks whether live-speech work cues have been sent for the reply.
 	labouring, long bool
-	// A reply runs, the session having said it began one, and the card of tasks its tool calls show on, nil before its first call
-	// (tasks.go)
+	// Active reply flag and task card state, or nil before the first tool call (tasks.go).
 	replying bool
 	card     *card
-	// The lines the tool calls of the reply under way show as, nil before its first call (trail.go)
+	// Tool progress trail state, or nil before the first tool call (trail.go).
 	trail *trail
-	// What the reply under way does, nil while none runs, the last thinking of the model it told, and how the session stands as it last
-	// said (display.go)
+	// Active reply metadata, captured model reasoning, and session status (display.go).
 	work     *work
 	thought  string
 	standing Standing
-	// Runs once the follow ended, such as the start of the chat's next session (outgrown). nil for nothing
+	// Optional callback invoked after the follow ends, such as exhausted-session rollover.
 	after func()
 }
 
-// Follows the session of the chat when nothing follows it yet. Asked to hold, the agent takes the session up for it, which a message about
-// to be sent wants. Otherwise only a session the agent holds already is followed
+// followed starts following r's session if not already followed; hold attaches an unloaded session.
 func (g *Gateway) followed(link *Link, r *route, hold bool) {
 	agent, ok := g.agent()
 	if !ok {
@@ -62,7 +58,7 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 	r.mu.Lock()
 	session, moved := r.Session, r.moved
 	r.mu.Unlock()
-	// A chat forgotten as its session moved to another profile follows it no more
+	// Skip routes moved to another profile.
 	if moved != "" {
 		return
 	}
@@ -75,7 +71,7 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 	f := &follow{link: link, route: r, cancel: cancel}
 	g.follows[session] = f
 	g.mu.Unlock()
-	// A move that forgot the chat after the mark was read and looked for its follower before the follower was in place leaves it here
+	// Abort if the route moved to another profile while registering the follower.
 	r.mu.Lock()
 	moved = r.moved
 	r.mu.Unlock()
@@ -97,7 +93,7 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 		}
 		g.mu.Unlock()
 		if err != nil && !errors.Is(err, sessions.ErrNotFound) {
-			link.Log().Warn().Str("session", session).Err(err).Msg("A chat's session could not be followed")
+			link.Log().Warn().Str("session", session).Err(err).Msg("Could not follow chat session")
 		}
 		return
 	}
@@ -106,7 +102,7 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 			g.heard(ctx, f, event)
 		}
 		cancel()
-		// A session no more followed tells no reply ending
+		// Clear busy flag and clean up reply state when the follow stream ends.
 		f.route.mu.Lock()
 		f.route.busy = false
 		f.route.mu.Unlock()
@@ -116,17 +112,17 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 		g.untrail(link.ctx, f, false)
 		g.unwork(link.ctx, f, false)
 		g.readEnd(f, true)
-		// A reply the chat watched grow is posted from the session's transcript once the chat is brought up to it
+		// Flush any streamed reply from the transcript after catch-up completes.
 		g.unshow(link.ctx, f, true)
 		g.mu.Lock()
-		// A compression moves the chat on to another session, under whose id the chat is followed by then
+		// Remove by value because compression may have updated the session ID key.
 		for id, following := range g.follows {
 			if following == f {
 				delete(g.follows, id)
 			}
 		}
 		g.mu.Unlock()
-		// What the session wrote that the listener missed, having fallen behind or been let go, is read from its transcript
+		// Catch up on any messages missed before the follow closed.
 		if link.ctx.Err() == nil {
 			g.catchUp(link.ctx, link, r)
 		}
@@ -136,8 +132,7 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 	})
 }
 
-// Follows the session of a chat of the profile in this icebath when nothing follows it yet, so what the agent asks there outside a reply,
-// such as the questions an extension puts to the user, reaches the chat. false for a session no chat talks to here
+// Attend ensures the session for profile is actively followed so out-of-band prompts reach its chat.
 func (g *Gateway) Attend(profile, session string) bool {
 	link, r, ok := g.chatting(profile, session)
 	if !ok {
@@ -147,7 +142,7 @@ func (g *Gateway) Attend(profile, session string) bool {
 	return true
 }
 
-// Stops following the session
+// unfollowSession stops following session.
 func (g *Gateway) unfollowSession(session string) {
 	g.mu.Lock()
 	f := g.follows[session]
@@ -158,7 +153,7 @@ func (g *Gateway) unfollowSession(session string) {
 	}
 }
 
-// Stops following the sessions of the connection's chats
+// unfollow stops following all sessions associated with link.
 func (g *Gateway) unfollow(link *Link) {
 	g.mu.Lock()
 	var gone []*follow
@@ -174,11 +169,9 @@ func (g *Gateway) unfollow(link *Link) {
 	}
 }
 
-// One thing the session did, told to its chat. What lands in the chat, a message of the reply, a notice or a prompt, lands below the
-// lines of tool progress shown so far, and the lines after it go below it
+// heard processes a single session event and updates the linked chat.
 func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
-	// How far the reply got comes with what it did. The thinking that came with the message is kept for the answer, and shows above the
-	// message among the lines where the app asks so
+	// Track reply progress and save any reasoning text.
 	g.paced(f, event)
 	if event.Reasoning != "" {
 		g.thinks(ctx, f, event.Reasoning)
@@ -186,15 +179,14 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 	unshown := f.stream == nil || len(f.stream.ids) == 0
 	switch {
 	case event.Message != 0 && event.Interim && unshown && !f.link.shows(gatewayconfig.LeafInterim, true):
-		// What the agent wrote on the way to its answer is left out where the app's setting says so, but for what the chat watched grow
+		// Suppress unstreamed interim messages when interim display is disabled.
 		f.stream = nil
 		g.passed(ctx, f, event.Message)
 	case event.Message != 0:
 		g.parted(ctx, f)
-		// Where the chat is spoken to aloud, what is left of the message is read out
+		// Speak remaining reply text aloud when voice output is enabled.
 		g.readOut(ctx, f, event.Text, event.Interim)
-		// A message the chat watched grow takes its last form in place, any other is posted. An answer with the model's thinking above it
-		// and the line that says what answered below it, as the app's settings say
+		// Finalize a streamed message in place or deliver as a new message with reasoning and footer.
 		above, below := g.dressed(ctx, f, event)
 		if !g.finish(ctx, f, event.Message, event.Text, event.Interim) {
 			g.deliver(ctx, f.link, f.route, event.Message, event.Text, event.Interim, above, below)
@@ -205,29 +197,29 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		g.read(ctx, f, event)
 		g.grow(ctx, f, event)
 	case event.Notice != "":
-		// What is still read aloud of a reply that was stopped stops with it
+		// Stop live TTS playback when the reply is interrupted.
 		if event.Cut {
 			g.readEnd(f, true)
 		}
-		// The message a reply that failed answered is marked so
+		// React to the answered user message when a reply fails.
 		if event.Failed {
 			g.failed(ctx, f.link, f.route)
 		}
-		// A reply that was stopped shows no more lines of tool progress, and the lines of one that failed are never taken away
+		// Clear tool progress for stopped replies, but preserve progress lines on failure.
 		g.halted(f, event.Cut, event.Failed)
-		// A warning of the agent is kept out of the chat where the app's setting says so
+		// Suppress agent warnings when quiet warnings is enabled.
 		if event.Warning && f.link.shows(gatewayconfig.LeafQuietWarnings, false) {
 			break
 		}
 		g.parted(ctx, f)
-		// A short notice, such as what a command did, goes once Notice lifetime passed
+		// Delete short notices after NoticeLife elapses.
 		if event.Short {
 			g.brief(ctx, f.link, f.route, event.Notice)
 		} else {
 			g.tell(ctx, f.link, f.route, event.Notice)
 		}
 	case event.Taken != "":
-		// What is still read aloud of a response a correction stopped stops with it, as the reply goes on from the correction
+		// Stop live TTS playback when a correction redirects the reply.
 		if event.Taken == TakenRedirected {
 			g.readEnd(f, true)
 		}
@@ -236,7 +228,7 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 	case event.Standing != nil:
 		f.standing = *event.Standing
 	case event.Busy:
-		// A reply begins, whose tool calls show on a card and in lines of their own, and which may send again what an earlier one sent
+		// Reset prior reply artifacts and initialize progress tracking.
 		g.untask(ctx, f)
 		g.untrail(ctx, f, false)
 		g.unwork(ctx, f, false)
@@ -264,7 +256,7 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		g.untrail(ctx, f, true)
 		g.unwork(ctx, f, true)
 		g.finished(ctx, f.link, f.route)
-		// The line that closes the reply is told where the app's setting shows it
+		// Post closing summary line when summary display is enabled.
 		if event.Summary != "" && f.link.shows(gatewayconfig.LeafSummary, false) {
 			g.tell(ctx, f.link, f.route, event.Summary)
 		}
@@ -283,8 +275,7 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		}
 		g.ask(ctx, f, event.Questions)
 	}
-	// The tool calls the event tells of show on the card of tasks of the reply under way, or as lines of tool progress where no card
-	// takes their place, below the message they came with
+	// Update task cards, progress trails, and status lines for tool call events.
 	if len(event.Calls) > 0 {
 		g.tasked(ctx, f, event.Calls)
 		g.trailed(ctx, f, event.Calls)
@@ -292,8 +283,7 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 	}
 }
 
-// Tells the chat something its session's transcript does not hold, such as what a command did, as notice does for the user who last
-// wrote there
+// tell posts a non-transcript message (for example command output) to the route's chat.
 func (g *Gateway) tell(ctx context.Context, link *Link, r *route, text string) {
 	r.mu.Lock()
 	user := r.User
@@ -301,8 +291,7 @@ func (g *Gateway) tell(ctx context.Context, link *Link, r *route, text string) {
 	g.notice(ctx, link, r, text, user, false)
 }
 
-// Tells the chat a short notice, such as what a command did or why a reaction answers nothing, as tell does, taken back once Notice
-// lifetime passed
+// brief posts a short notice that is deleted after NoticeLife.
 func (g *Gateway) brief(ctx context.Context, link *Link, r *route, text string) {
 	r.mu.Lock()
 	user := r.User
@@ -310,9 +299,7 @@ func (g *Gateway) brief(ctx context.Context, link *Link, r *route, text string) 
 	g.notice(ctx, link, r, text, user, true)
 }
 
-// Tells the chat something its session's transcript does not hold, after whatever is being posted there: to the user it concerns alone
-// where the profile has notices go so. The answer to a command that came the way of the app that answers the one who wrote alone goes
-// back that way. A short notice, as fades says, is taken back once Notice lifetime passed
+// notice posts a non-transcript message to the route's chat, optionally targeting a user privately or auto-deleting.
 func (g *Gateway) notice(ctx context.Context, link *Link, r *route, text string, about Person, fades bool) {
 	r.posting.Lock()
 	defer r.posting.Unlock()
@@ -327,7 +314,7 @@ func (g *Gateway) notice(ctx context.Context, link *Link, r *route, text string,
 	}
 	sent, _, err := g.posts(ctx, link, chat, text, how)
 	if err != nil {
-		link.Log().Warn().Err(err).Msg("A session's reply was not sent to its chat")
+		link.Log().Warn().Err(err).Msg("Could not send session notice to chat")
 		return
 	}
 	if fades {
@@ -335,8 +322,7 @@ func (g *Gateway) notice(ctx context.Context, link *Link, r *route, text string,
 	}
 }
 
-// Takes a short notice back from the chat once Notice lifetime passed, on an app that takes messages back. One kept for good while the
-// lifetime is zero
+// fade schedules deletion of a short notice after NoticeLife on connections that support Deleter.
 func (g *Gateway) fade(link *Link, chat Chat, sent Sent) {
 	life := link.Config.GetDuration(gatewayconfig.NoticeLife)
 	if life <= 0 || len(sent.IDs) == 0 {
@@ -363,15 +349,13 @@ func (g *Gateway) fade(link *Link, chat Chat, sent Sent) {
 				continue
 			}
 			if err := deleter.Delete(link.ctx, chat, id); err != nil {
-				link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A short notice could not be taken back")
+				link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not delete expired short notice")
 			}
 		}
 	})
 }
 
-// Posts a notice that answers the user's message, such as why it was not let in or not handled: to them alone where it came the way of
-// the app that answers the one who wrote alone, or where the profile has notices go to the user they concern. A short one, as fades
-// says, such as the answer to a command, is taken back once Notice lifetime passed
+// reply posts a notice directly replying to message, privately when configured.
 func (g *Gateway) reply(ctx context.Context, link *Link, message Message, text string, fades bool) error {
 	how := sending{reply: message.ID, private: message.Private}
 	if !how.private {
@@ -385,8 +369,7 @@ func (g *Gateway) reply(ctx context.Context, link *Link, message Message, text s
 	return err
 }
 
-// Who a notice in the chat is shown to alone: the user it concerns, in a chat of several people where the profile has notices go to the
-// one they concern. Nobody where it is posted for everyone there
+// privy returns person when group notices should be delivered privately, or zero Person otherwise.
 func privy(link *Link, chat Chat, person Person) Person {
 	if person.ID == "" || cmp.Or(chat.Kind, Direct) == Direct ||
 		link.Config.GetString(gatewayconfig.NoticeDelivery(link.Platform.Name)) != gatewayconfig.NoticePrivate {
@@ -395,17 +378,17 @@ func privy(link *Link, chat Chat, person Person) Person {
 	return person
 }
 
-// Where the chat is now
+// chat returns the route's current Chat snapshot.
 func (r *route) chat() Chat {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.Chat
 }
 
-// Tells the chat the agent is writing, again every few seconds until the reply ends
+// writing starts refreshing the platform typing indicator until the reply ends.
 func (g *Gateway) writing(ctx context.Context, f *follow) {
 	conn, err := f.link.connection()
-	// The app's writing sign may be off
+	// Skip if typing indicator display is disabled.
 	if err != nil || !f.link.shows(gatewayconfig.LeafTyping, true) {
 		return
 	}
@@ -430,7 +413,7 @@ func (g *Gateway) writing(ctx context.Context, f *follow) {
 	}()
 }
 
-// Ends the telling that the agent is writing
+// quiet stops the typing indicator loop.
 func (g *Gateway) quiet(f *follow) {
 	if f.typing != nil {
 		f.typing()
@@ -438,7 +421,7 @@ func (g *Gateway) quiet(f *follow) {
 	}
 }
 
-// Has the chat go on in the session a compression continued it in
+// moved updates the route and follow mapping when compression advances the session ID.
 func (g *Gateway) moved(ctx context.Context, f *follow, session string) {
 	r := f.route
 	r.mu.Lock()
@@ -452,15 +435,15 @@ func (g *Gateway) moved(ctx context.Context, f *follow, session string) {
 	g.follows[session] = f
 	g.mu.Unlock()
 	if err := g.save(ctx, f.link.Config, r); err != nil {
-		f.link.Log().Warn().Str("session", session).Err(err).Msg("A chat's session could not be kept")
+		f.link.Log().Warn().Str("session", session).Err(err).Msg("Could not save updated chat session")
 	}
 }
 
-// What a chat is told, after the failure, of the new session it went on in
+// Notices posted after rolling over a session that exceeded the context limit.
 const (
-	outgrownAgain   = "🔄 This chat goes on in a new session, which answers your last message again, and /resume goes back to the one before."
-	outgrownCarried = "🔄 This chat goes on in a new session with the messages you sent since, and /resume goes back to the one before."
-	outgrownNext    = "🔄 This chat goes on in a new session from your next message, and /resume goes back to the one before."
+	outgrownAgain   = "🔄 Continuing in a new session, which will re-run your last message. Use /resume to return to the previous session."
+	outgrownCarried = "🔄 Continuing in a new session with your queued messages. Use /resume to return to the previous session."
+	outgrownNext    = "🔄 Continuing in a new session on your next message. Use /resume to return to the previous session."
 )
 
 func outgrownNote(grown Outgrowth) string {
@@ -473,8 +456,7 @@ func outgrownNote(grown Outgrowth) string {
 	return outgrownNext
 }
 
-// Starts the chat over in a new session after a reply failed on a session that outgrew the model's context window. The hand-over waits for
-// this follow to end, so the end of the old session's reply is told first. It runs on the connection's context, as this follow ends
+// exhausted prepares a new session after context-window exhaustion, transferring queued work once this follow ends.
 func (g *Gateway) exhausted(f *follow) {
 	link, r := f.link, f.route
 	if f.after != nil {
@@ -486,26 +468,26 @@ func (g *Gateway) exhausted(f *follow) {
 	agent, ok := g.agent()
 	if !ok {
 		if _, err := g.renew(link.ctx, link, r, session, sessions.EndReset); err != nil {
-			link.Log().Warn().Str("session", session).Err(err).Msg("A chat whose session outgrew the model's context window did not start over cleanly")
+			link.Log().Warn().Str("session", session).Err(err).Msg("Could not reset chat after session exceeded context limit")
 		}
 		return
 	}
 	next, err := g.reopen(link.ctx, link, r, session)
 	if next == "" {
-		// What waits in the old session goes on there
+		// Fall back to continuing in the existing session.
 		if _, err := agent.Outgrown(context.WithoutCancel(link.ctx), session, ""); err != nil && !errors.Is(err, sessions.ErrNotFound) {
-			link.Log().Debug().Str("session", session).Err(err).Msg("What waited in a session that outgrew the model's context window could not go on")
+			link.Log().Debug().Str("session", session).Err(err).Msg("Could not resume queued work in exhausted session")
 		}
 	}
 	if err != nil {
-		link.Log().Warn().Str("session", session).Err(err).Msg("A chat whose session outgrew the model's context window did not start over cleanly")
+		link.Log().Warn().Str("session", session).Err(err).Msg("Could not reset chat after session exceeded context limit")
 	}
 	if next != "" {
 		f.after = func() { g.outgrown(link, r, agent, session, next) }
 	}
 }
 
-// reopen has the chat talk to a new session in place of from, and returns it, empty when the chat went on elsewhere meanwhile (renew)
+// reopen creates and binds a replacement session for from, returning empty if the route moved concurrently.
 func (g *Gateway) reopen(ctx context.Context, link *Link, r *route, from string) (string, error) {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -527,17 +509,16 @@ func (g *Gateway) reopen(ctx context.Context, link *Link, r *route, from string)
 	return session, nil
 }
 
-// outgrown hands next what waited in from, once next has the chat's rules and the chat follows it, and tells the chat what next took. It
-// runs whole while the connection closes, as what waited in from waits on it
+// outgrown configures the replacement session, transfers queued messages from the old session, and notifies the chat.
 func (g *Gateway) outgrown(link *Link, r *route, agent Agent, from, next string) {
 	ctx := context.WithoutCancel(link.ctx)
 	g.tune(ctx, link, r, agent)
 	g.followed(link, r, true)
 	grown, err := agent.Outgrown(ctx, from, next)
 	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		link.Log().Warn().Str("session", from).Err(err).Msg("A chat whose session outgrew the model's context window did not start over cleanly")
+		link.Log().Warn().Str("session", from).Err(err).Msg("Could not transfer queued work after session exceeded context limit")
 	}
-	// The answer to the message sent again replies to it in the chat
+	// Reply directly to the retried user message in the chat.
 	if grown.Again && grown.Message != "" {
 		r.mu.Lock()
 		if r.Session == next && r.Asked == "" {
@@ -549,20 +530,14 @@ func (g *Gateway) outgrown(link *Link, r *route, agent Agent, from, next string)
 		used(ctx, link, store, next)
 	}
 	if err := g.save(ctx, link.Config, r); err != nil {
-		link.Log().Warn().Str("session", next).Err(err).Msg("A chat's session could not be kept")
+		link.Log().Warn().Str("session", next).Err(err).Msg("Could not save replacement chat session")
 	}
 	link.Log().Info().Str("session", from).Str("next", next).Bool("again", grown.Again).Int("carried", grown.Carried).
-		Msg("A chat started over in a new session because its session outgrew the model's context window")
+		Msg("Started new session after context window limit")
 	g.tell(ctx, link, r, outgrownNote(grown))
 }
 
-// Sends the chat a message its session wrote, once: one the chat was sent already is left out, and one the app could not take now is
-// sent when the chat is next brought up to its session. An answer is owed to the chat from before its first send where the profile keeps
-// answers as owed, and from then on the ledger sends it again, never the chat's catching up (obligations.go). What the agent wrote on the
-// way to its answer makes no sound where the profile keeps the sounds for what matters, and a message that is the word for staying silent
-// posts nothing where the chat may be left so. Above and below are what an answer is posted with beside its text, such as the model's
-// thinking, which is never read aloud. A post that goes on where it stopped keeps those it began with. It returns false when the post
-// failed and the chat is to be brought up to the message again, and true when the chat has the message or is never sent it from here
+// deliver sends a session message to the route's chat once, recording delivery obligations and updating r.Sent.
 func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, text string, interim bool, above, below string) bool {
 	r.posting.Lock()
 	defer r.posting.Unlock()
@@ -572,7 +547,7 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 		return true
 	}
 	chat, asked, session := r.Chat, r.Asked, r.Session
-	// A post that failed partway goes on where it stopped
+	// Resume a partially delivered multi-part post from where it stopped.
 	from := progress{Message: id}
 	if r.Partly != nil && r.Partly.Message == id {
 		from = *r.Partly
@@ -580,7 +555,7 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 	}
 	from.Above, from.Below = above, below
 	r.mu.Unlock()
-	// An answer cut off by the stop of the icebath that wrote it is sent by the boot sweep with its marker, never plainly from here
+	// Skip plain delivery for interrupted answers queued for boot-sweep recovery with a restart marker.
 	if !interim && link.crashedAt(r) == id {
 		r.mu.Lock()
 		r.Asked, r.behind, r.waited = "", time.Time{}, 0
@@ -591,15 +566,13 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 	}
 	stored := text
 	if text = r.voiced(text, interim); strings.TrimSpace(text) != "" {
-		// The files the reply names are had from the sandbox the session's commands run in, where they run in one, and an answer sends
-		// those it names bare in its text too
+		// Resolve sandbox paths and extract bare-path attachments for final replies.
 		text = g.fetched(ctx, link.Config, session, text)
 		if !interim {
 			text = g.bare(ctx, link, r, session, text)
 		}
 		quiet := interim && link.Config.GetString(gatewayconfig.Notifications(link.Platform.Name)) == gatewayconfig.NotifyImportant
-		// A chat that has the reply read aloud gets it as a voice message too
-		// The voice message says the reply with every secret in it masked, as the text the chat is sent has
+		// Synthesize voice output with secrets redacted when voice replies are enabled.
 		spoken := g.aloud(ctx, link, r, chat, terminal.RedactChat(link.Config, text), interim)
 		defer discard(spoken)
 		role := Answer
@@ -610,8 +583,7 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 		markdown := above + text + below
 		owed := ""
 		if !interim {
-			// The answer is owed to the chat before its first send, and the chat counts as sent it from then on: a stop during the send
-			// leaves it to the boot sweep, which sends it with a marker, rather than to the chat's catching up, which would send it plainly
+			// Record the obligation and advance r.Sent before the first send so crashes use the restart marker.
 			if owed = g.owe(ctx, link, r, chat, id, stored, markdown); owed != "" {
 				g.caughtUp(ctx, link, r, id)
 			}
@@ -624,7 +596,7 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 				r.mu.Lock()
 				r.Partly = &made
 				if owed != "" {
-					// The ledger sends the answer again, going on from where this post stopped
+					// Clear reply target; the ledger will retry from the partial delivery state.
 					r.Asked = ""
 				}
 				r.mu.Unlock()
@@ -632,21 +604,21 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 					link.late(r)
 				}
 				if err := g.save(ctx, link.Config, r); err != nil {
-					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How far a reply reached its chat could not be kept")
+					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Could not save reply delivery progress")
 				}
 				if owed != "" {
-					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply did not reach its chat, and the ledger sends it again later")
+					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Reply delivery failed; ledger will retry")
 					return true
 				}
-				link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply did not reach its chat and the rest of it is sent again later")
+				link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Reply delivery failed; catch-up will retry remaining parts")
 				return false
 			}
-			link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply was refused by the chat app for good")
+			link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Reply permanently rejected by chat app")
 		} else {
-			// The other sessions of a chat of several people are shown what the bot said there
+			// Mirror delivered text into shared group chat context.
 			shown, _ := g.media(link.Config, terminal.RedactChat(link.Config, text))
 			g.posted(ctx, link, r, chat, sent.IDs, shown)
-			// A reaction a user puts on the reply later is stored on the reply's row
+			// Track posted message IDs for reply reaction storage.
 			r.mu.Lock()
 			for _, posted := range sent.IDs {
 				if posted != "" {
@@ -659,12 +631,12 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 			r.mu.Unlock()
 		}
 	}
-	// The bot takes part in a thread it answered into, so what is written there next needs it named no more
+	// Mark thread as engaged so follow-up messages do not require an @mention.
 	if chat.Thread != "" && chat.Kind != Direct {
 		g.access.Engage(ctx, link.Config, link.Platform.Name, chat.ID, chat.Thread)
 	}
 	r.mu.Lock()
-	// Only the first message of a reply answers the user's
+	// Only the first message in a reply quotes the user's message.
 	r.Asked, r.behind, r.waited = "", time.Time{}, 0
 	r.unpart(id)
 	r.mu.Unlock()
@@ -672,17 +644,14 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 	return true
 }
 
-// unpart lets go of the progress the route keeps of a post once the message reached the chat or was let go: the progress of that
-// message, and that of an earlier one the chat goes on without. The progress of an answer the ledger sends again, which the chat counts
-// as sent already, stays for that send. Called while r.mu is held
+// unpart clears partial delivery progress once a message is sent or superseded. Caller must hold r.mu.
 func (r *route) unpart(id int64) {
 	if r.Partly != nil && (r.Partly.Message == id || r.Partly.Message > r.Sent) {
 		r.Partly = nil
 	}
 }
 
-// caughtUp counts the message of the session as sent to the chat, so the chat is never brought up to it again, and keeps that. Called
-// while the chat's posting is held
+// caughtUp advances r.Sent to id and persists the route. Caller must hold r.posting.
 func (g *Gateway) caughtUp(ctx context.Context, link *Link, r *route, id int64) {
 	r.mu.Lock()
 	if id > r.Sent {
@@ -691,13 +660,11 @@ func (g *Gateway) caughtUp(ctx context.Context, link *Link, r *route, id int64) 
 	chat := r.Chat
 	r.mu.Unlock()
 	if err := g.save(ctx, link.Config, r); err != nil {
-		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How far a chat was sent could not be kept")
+		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Could not save chat sent cursor")
 	}
 }
 
-// Has the chat brought up to its session again once a wait is over, as a send to it failed: each wait twice the one before, and no more
-// than authority.ObligationMaxAttempts waits in a row. It reports whether a wait was set. Past them the chat waits for the next change of
-// its session or the next connection, which bring it up again, so a chat the app keeps refusing is not tried for ever
+// late schedules an exponential backoff retry on r, returning false after authority.ObligationMaxAttempts retries.
 func (r *route) late() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -710,7 +677,7 @@ func (r *route) late() bool {
 	return true
 }
 
-// Brings the chat up to its session: every message the agent wrote there that the chat was not sent yet goes to it, oldest first
+// catchUp delivers unsent assistant messages from the route's session transcript to its chat.
 func (g *Gateway) catchUp(ctx context.Context, link *Link, r *route) {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -719,13 +686,13 @@ func (g *Gateway) catchUp(ctx context.Context, link *Link, r *route) {
 	r.mu.Lock()
 	session, sent := r.Session, r.Sent
 	r.mu.Unlock()
-	// The chat goes on wherever a compression continued its session
+	// Follow compression chains to the latest session.
 	if tip, err := store.Tip(ctx, session); err == nil && tip != "" && tip != session {
 		r.mu.Lock()
 		r.Session, session = tip, tip
 		r.mu.Unlock()
 		if err := g.save(ctx, link.Config, r); err != nil {
-			link.Log().Warn().Str("session", tip).Err(err).Msg("A chat's session could not be kept")
+			link.Log().Warn().Str("session", tip).Err(err).Msg("Could not save updated chat session")
 		}
 	}
 	messages, err := store.Messages(ctx, session, sessions.Display)
@@ -739,21 +706,18 @@ func (g *Gateway) catchUp(ctx context.Context, link *Link, r *route) {
 		if strings.TrimSpace(message.GetText()) == "" {
 			continue
 		}
-		// What comes after a message whose post failed waits for it, so the chat has the messages in the order the session wrote them
+		// Stop on delivery failure to preserve message ordering.
 		if !g.deliver(ctx, link, r, message.GetId(), message.GetText(), len(message.GetToolCalls()) > 0, "", "") {
 			return
 		}
 	}
 }
 
-// Once the connection is made, reads the chats the profile has on the app, brings each up to its session and follows those the agent
-// works in. Then does so again whenever the profile's sessions change, so what was written with no connection, or by another icebath,
-// still reaches its chat. An answer that a reply cut off by the stop of icebath left at the end of a chat's session is kept as owed
-// first, which the boot sweep of the connection sends with its marker (obligations.go)
+// resume loads persisted routes, recovers interrupted turns, catches up transcripts, and watches for store changes.
 func (g *Gateway) resume(link *Link) {
 	routes, err := g.load(link.ctx, link)
 	if err != nil {
-		link.Log().Warn().Err(err).Msg("A chat app's chats could not be read")
+		link.Log().Warn().Err(err).Msg("Could not load chat app routes")
 	}
 	for _, r := range routes {
 		g.interrupted(link.ctx, link, r)
@@ -769,7 +733,7 @@ func (g *Gateway) resume(link *Link) {
 	woken := link.wakes()
 	g.background(func() {
 		defer stop()
-		// A timer runs only while a chat is behind, set to the first one's wait. One still behind after its try waits firstBehind
+		// Run a timer only while a chat is behind, enforcing a minimum retry floor of firstBehind.
 		var floor time.Time
 		for {
 			var timer *time.Timer
@@ -825,7 +789,7 @@ func (g *Gateway) behindUntil(link *Link) time.Time {
 	return next
 }
 
-// Brings the chats whose sessions changed up to them, every chat's when the store does not say which did
+// changed syncs routes for sessions in ids, or all routes if ids is empty.
 func (g *Gateway) changed(link *Link, store sessions.Store, ids []string) {
 	if _, err := link.connection(); err != nil {
 		return
@@ -848,7 +812,7 @@ func (g *Gateway) changed(link *Link, store sessions.Store, ids []string) {
 			continue
 		}
 		g.retitle(link.ctx, link, r, found)
-		// A session that ended in a compression goes on elsewhere, which the chat follows
+		// Follow compression chains when a session ends in compression.
 		active := found.GetUpdated().AsTime()
 		if active.Equal(stamp) && found.GetEndReason() != sessions.EndCompression {
 			continue

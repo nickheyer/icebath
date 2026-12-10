@@ -12,10 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// monday is the first case's Monday, at noon in UTC.
+// monday is the baseline Monday timestamp used in tests.
 var monday = time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 
-// on returns one moment in the series on each given day after the first Monday.
+// on creates one Moment per day offset from monday for series.
 func on(series int, days ...int) []Moment {
 	var out []Moment
 	for _, day := range days {
@@ -24,7 +24,7 @@ func on(series int, days ...int) []Moment {
 	return out
 }
 
-// shown returns a row's text, which the terminal shows, and its width in cells.
+// shown concatenates the text of all runs in a row and returns its cell width.
 func shown(row []ChartRun) (string, int) {
 	var b strings.Builder
 	for _, run := range row {
@@ -33,7 +33,7 @@ func shown(row []ChartRun) (string, int) {
 	return b.String(), ansi.StringWidth(b.String())
 }
 
-// barsOf returns the bar cells per series in a row.
+// barsOf sums the cell widths of PartBar runs per series in a row.
 func barsOf(row []ChartRun) map[int]int {
 	out := map[int]int{}
 	for _, run := range row {
@@ -55,7 +55,7 @@ func TestTheStretchesOfATimeline(t *testing.T) {
 	}
 	first := stretches[0]
 	if first.Label != "2 Nov" || first.Total() != 2 || len(first.Moments) != 3 || !slices.Equal(first.Counts, []int{2, 0}) {
-		t.Fatalf("first day %+v: a moment without a series counts nowhere and stays among the moments", first)
+		t.Fatalf("first day %+v: out-of-range series should not be counted in Counts", first)
 	}
 	last := stretches[3]
 	if !slices.Equal(stretches[2].Counts, []int{1, 1}) || last.Label != "11 Nov" || !last.End.Equal(last.Start.AddDate(0, 0, 1)) {
@@ -71,10 +71,10 @@ func TestTheStretchesOfATimeline(t *testing.T) {
 		t.Fatalf("grain %v, %d stretches, the first %+v", grain, len(weeks), weeks[0])
 	}
 	if days, grain := Stretches(many, 2, 40, time.UTC); grain != Daily || len(days) != 35 {
-		t.Fatalf("rows enough for every day: grain %v, %d stretches", grain, len(days))
+		t.Fatalf("expected Daily with enough rows: grain=%v, stretches=%d", grain, len(days))
 	}
 	if month, grain := Stretches(on(0, 0, 3, 5, 8, 10, 12, 15, 18, 20, 22, 25, 27), 1, 4, time.UTC); grain != Daily || len(month) != 12 {
-		t.Fatalf("a month of days stays in days: grain %v, %d stretches", grain, len(month))
+		t.Fatalf("expected a month of days to stay Daily: grain=%v, stretches=%d", grain, len(month))
 	}
 
 	var years []Moment
@@ -102,10 +102,9 @@ func TestTheRowsOfAChartAtEveryWidth(t *testing.T) {
 	for _, width := range []int{40, 72, 120} {
 		rows := Timeline(stretches, width, inset, marks)
 		if len(rows) != len(stretches)+1 {
-			t.Fatalf("width %d: %d rows for %d stretches and the trail", width, len(rows), len(stretches))
+			t.Fatalf("width %d: got %d rows for %d stretches plus trail", width, len(rows), len(stretches))
 		}
-		// The labels take five cells, the axis takes the inset on each side, then come a column gap, three cells of counts, and the widest
-		// note after its column gap
+		// Subtract 5-cell label, axis with insets, column gap, 3-cell count, and widest note with gap.
 		barW := width - 5 - (inset + 1 + inset) - ColumnGap - 3 - (ColumnGap + 6)
 		for i, row := range rows[:len(stretches)] {
 			text, cells := shown(row)
@@ -115,11 +114,11 @@ func TestTheRowsOfAChartAtEveryWidth(t *testing.T) {
 			bars := barsOf(row)
 			for series, count := range stretches[i].Counts {
 				if count > 0 && bars[series] == 0 {
-					t.Errorf("width %d: %s holds series %d and draws none of it", width, stretches[i].Label, series)
+					t.Errorf("width %d: %s has count %d in series %d but drew 0 bar cells", width, stretches[i].Label, count, series)
 				}
 			}
 			if i == 2 && bars[0]+bars[1] != barW {
-				t.Errorf("width %d: the busiest stretch draws %d cells, want %d", width, bars[0]+bars[1], barW)
+				t.Errorf("width %d: busiest stretch drew %d cells, want %d", width, bars[0]+bars[1], barW)
 			}
 		}
 		newest, _ := shown(rows[len(stretches)-1])
@@ -138,11 +137,11 @@ func TestTheRowsOfAChartAtEveryWidth(t *testing.T) {
 	narrow := Timeline(stretches, 24, inset, marks)
 	for _, row := range narrow {
 		if text, _ := shown(row); strings.Contains(text, "now") || strings.Contains(text, "peak") {
-			t.Fatalf("a narrow chart keeps its notes: %q", text)
+			t.Fatalf("narrow chart should omit notes: %q", text)
 		}
 	}
 	if Timeline(nil, 80, inset, marks) != nil {
-		t.Fatal("a chart of nothing has rows")
+		t.Fatal("expected nil for empty timeline")
 	}
 }
 

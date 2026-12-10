@@ -23,8 +23,7 @@ func Register(registry *status.Registry, egress *terminal.Egress) {
 	registry.Register(report{egress: egress})
 }
 
-// The key proxy that keeps the real keys out of Docker sandboxes, in the full report: whether it hides them, whether it runs and listens,
-// the tokens it hands the sandboxes in place of each key, and the providers it does not cover
+// Sections reports key proxy status, listener details, token mappings, and uncovered providers.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -34,15 +33,15 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Safety, Rows: []status.Row{{Label: "Key proxy", Value: "Off", Mark: status.Off}}}}
 	}
 	standing := r.egress.Status(ctx, cfg)
-	row := status.Row{Label: "Key proxy", Value: "Hides the keys from Docker sandboxes, listening on port " + strconv.Itoa(standing.Port),
+	row := status.Row{Label: "Key proxy", Value: "Hiding keys from Docker sandboxes on port " + strconv.Itoa(standing.Port),
 		Mark: status.Good}
 	switch {
 	case !standing.Configured():
-		row.Value, row.Mark = "Turned on, not set up", status.Bad
-		row.Notes = []string{"Turn Hide off and on again in /proxy."}
+		row.Value, row.Mark = "Enabled, not configured", status.Bad
+		row.Notes = []string{"Toggle Hide off and back on in /proxy."}
 	case standing.PID == 0 || !standing.Listening:
-		row.Value, row.Mark = "Turned on, not running", status.Warn
-		row.Notes = []string{"Start it in /proxy before you start Docker sandboxes."}
+		row.Value, row.Mark = "Enabled, not running", status.Warn
+		row.Notes = []string{"Start it in /proxy before launching Docker sandboxes."}
 	}
 	if standing.Binary != "" {
 		row.Rows = append(row.Rows, status.Row{Label: "Program", Value: standing.Binary + " " + strings.TrimPrefix(standing.Version, "v")})
@@ -52,13 +51,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	if uncovered := terminal.Uncovered(cfg, nil); len(uncovered) > 0 {
 		row.Rows = append(row.Rows, status.Row{Label: "Not covered", Value: strs.And(uncovered), Mark: status.Warn,
-			Notes: []string{"Their real keys are still visible inside the sandbox."}})
+			Notes: []string{"Real keys remain visible inside the sandbox."}})
 	}
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}
 }
 
-// Logs returns the profile's key proxy log while the proxy is turned on, and its request audit after the proxy writes the audit. The
-// debug report includes their last lines, and the logs are capped at their size limit
+// Logs returns the key proxy log and non-empty audit log paths when the proxy is enabled.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	if !cfg.GetBool(ironconfig.Enabled) {
 		return nil

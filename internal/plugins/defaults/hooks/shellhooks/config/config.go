@@ -4,19 +4,19 @@ import hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
 
 const (
 	Key = hooksconfig.Key + ".shell"
-	// Commands to run on agent events, a list of definitions by event name
+	// Shell commands to run on agent events, keyed by event name.
 	Events = Key + ".events"
-	// Every hook the events name runs without asking first
+	// Skip approval prompts for configured hooks.
 	AutoAccept = Key + ".auto_accept"
-	// Addresses agent events are posted to, a table of targets by a key of their own
+	// Outbound webhook targets keyed by target name.
 	Outbound = Key + ".outbound"
-	// The hooks folders of the profile and of every profile declare in their HOOK.yaml run
+	// Load hook folders declared by HOOK.yaml manifests.
 	Folders = Key + ".folders"
-	// Hook folders, by the names of their folders, that are kept and do not run
+	// Folder names of hook folders to keep disabled.
 	FoldersOff = Key + ".folders_off"
 )
 
-// Fields of one hook of the events setting
+// Field keys for a hook entry.
 const (
 	Command = "command"
 	Matcher = "matcher"
@@ -24,19 +24,19 @@ const (
 	Block   = "fail_closed"
 )
 
-// Seconds a hook may take when its entry gives none, and the most it may take
+// Default and maximum hook runtime in seconds.
 const (
 	HookTimeout    = 60
 	MaxHookTimeout = 300
 )
 
-// Seconds a post may take when its webhook gives none, and the most it may take
+// Default and maximum webhook request timeout in seconds.
 const (
 	PostTimeout    = 10
 	MaxPostTimeout = 60
 )
 
-// Fields of one webhook of the outbound setting, besides the matcher and the time limit a hook has too
+// Additional field keys for an outbound webhook entry.
 const (
 	URL       = "url"
 	Posted    = "events"
@@ -45,6 +45,5 @@ const (
 	Secret    = "secret"
 )
 
-// Kind of thing a value of tools names, a pattern of the names of the tools a hook or a webhook is for, by the name the hooks page registers
-// its picker under
+// Picker key registered by the Hooks screen for tool patterns.
 const PickTools = "tool-pattern"

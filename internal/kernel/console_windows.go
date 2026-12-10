@@ -8,11 +8,10 @@ import (
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 )
 
-// Code page for UTF-8 on Windows
+// utf8Page is the Windows console code page for UTF-8.
 const utf8Page = 65001
 
-// Switches the Windows console to UTF-8 text while the Windows UTF-8 setting is on, for a server, a command and a window alike. The
-// returned function restores the code pages the console had. A process with no console changes nothing
+// console switches the Windows console to UTF-8 when configured and returns a function that restores the prior code pages.
 func (p *Program) console() func() {
 	if !p.Config.GetBool(appconfig.UTF8) {
 		return func() {}

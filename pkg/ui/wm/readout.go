@@ -1,14 +1,13 @@
 package wm
 
-// SetReadout sets the readout that the bar shows as its last dial, such as the frame rate, in its level's color. A nil read removes the
-// readout.
+// SetReadout configures a callback for the trailing bar dial (such as frame rate), or nil to clear it.
 func (m *Model) SetReadout(read func() (string, Level)) {
 	m.readout = read
 	m.barGen++
 	m.owed = true
 }
 
-// readoutDial returns the readout as a dial, and false while there is no readout or it says nothing.
+// readoutDial builds the readout Segment, returning false when unset or empty.
 func (m *Model) readoutDial() (Segment, bool) {
 	if m.readout == nil {
 		return Segment{}, false
@@ -20,7 +19,7 @@ func (m *Model) readoutDial() (Segment, bool) {
 	return Segment{Text: text, Style: levelStyle(level)}, true
 }
 
-// levelStyle returns the color role a dial takes for a level, the color the level's toasts show it in.
+// levelStyle maps a notification Level to its dial SegmentStyle.
 func levelStyle(level Level) SegmentStyle {
 	switch level {
 	case Success:

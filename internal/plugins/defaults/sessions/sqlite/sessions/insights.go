@@ -11,12 +11,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// assistantCallsIndex is the partial index of the assistant rows with tool calls. A read of those rows names it with INDEXED BY, so SQLite
-// reads only them, by session, whatever its statistics say
+// assistantCallsIndex is the partial index over assistant messages with tool calls, forced via INDEXED BY.
 const assistantCallsIndex = "idx_messages_assistant_calls_by_session"
 
-// Calls whose cost could not be known and calls a subscription covers among those a usage counts, by its cost status: tokens counted with
-// no call are one call
+// priced splits a usage entry's API call count into unpriced and subscription-included calls, counting token-only usage as 1 call.
 func priced(usage *sessionsv1.Usage) (int64, int64) {
 	calls := usage.GetApiCalls()
 	if calls == 0 && usage.GetInput()+usage.GetOutput()+usage.GetCacheRead()+usage.GetCacheWrite()+usage.GetReasoning() > 0 {
@@ -31,9 +29,7 @@ func priced(usage *sessionsv1.Usage) (int64, int64) {
 	return 0, 0
 }
 
-// What each model and task of the sessions of the ids took, as the usage writer and AuxiliaryUsage kept it, every group of ids in one
-// query: each attribution row with its route and billing mode, its sums, and the cost status and source the latest report gave, empty
-// where none did. The queries run on one reader, which waits insightWait for another process's lock
+// Usages returns per-model and per-task usage rows for ids, waiting up to insightWait for database locks.
 func (s *store) Usages(ctx context.Context, ids []string) ([]insights.Row, error) {
 	var out []insights.Row
 	err := s.readWaiting(ctx, insightWait, func(q querier) error {
@@ -60,7 +56,7 @@ func (s *store) Usages(ctx context.Context, ids []string) ([]insights.Row, error
 	return out, nil
 }
 
-// Rows of the per-model usage a query read, closed once read
+// usageRows scans session_model_usage query rows and closes rows before returning.
 func usageRows(rows *sql.Rows) ([]insights.Row, error) {
 	defer rows.Close()
 	var out []insights.Row
@@ -76,10 +72,7 @@ func usageRows(rows *sql.Rows) ([]insights.Row, error) {
 	return out, rows.Err()
 }
 
-// Calls of the tools named among the messages Messages reads for Display of the sessions of the ids, with their arguments and the time of
-// the message that made them, and those messages by who wrote them, every group of ids in one query each, all on one reader, which waits
-// insightWait for another process's lock. A message is decoded only where SQLite found one of the names among its calls, and the calls are
-// read through assistantCallsIndex
+// Calls returns display-visible tool calls matching names and per-role message counts for ids, using assistantCallsIndex.
 func (s *store) Calls(ctx context.Context, ids, names []string) ([]sessions.Called, insights.Roles, error) {
 	holding := make([]string, len(names))
 	for i := range names {
@@ -117,7 +110,7 @@ func (s *store) Calls(ctx context.Context, ids, names []string) ([]sessions.Call
 	return calls, by, nil
 }
 
-// Adds the messages the condition takes, by who wrote them
+// countRoles accumulates per-role message counts matching the SQL condition into by.
 func countRoles(ctx context.Context, q querier, of string, group []string, by *insights.Roles) error {
 	rows, err := q.QueryContext(ctx, `SELECT role, COUNT(*) FROM messages WHERE `+of+` GROUP BY role`, strings2any(group)...)
 	if err != nil {
@@ -142,7 +135,7 @@ func countRoles(ctx context.Context, q querier, of string, group []string, by *i
 	return rows.Err()
 }
 
-// Calls of the tools named among the stored calls the query read, closed once read
+// namedCalls extracts calls matching names from scanned assistant rows and closes rows before returning.
 func namedCalls(rows *sql.Rows, names []string) ([]sessions.Called, error) {
 	defer rows.Close()
 	var out []sessions.Called

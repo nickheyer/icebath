@@ -12,10 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/status"
 )
 
-// Registers the design skill packs alpha compiled into icebath. Google's Elephant-Goldfish Model has specs drafted here and reviewed by
-// reviewers in fresh subagents. Nutlope's Hallmark lints the agent's writing and brings its install commands. Paul Bakaus's Impeccable is
-// rendered for icebath, with /impeccable and a check for each write on the engine found or downloaded here. The pack files are shipped the
-// way alpha packed them and served from the settings folder. /design shows the packs and switches between them
+// Register registers the design skill packs (Google's Elephant-Goldfish Model, Nutlope's Hallmark, and Paul Bakaus's Impeccable),
+// along with their slash commands, hooks, health checks, and services.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	p := packs.New(registries.Terminal.Host(), registries.Packages.Host(), registries.Skills)

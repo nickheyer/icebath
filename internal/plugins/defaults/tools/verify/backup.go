@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The evidence the agent gathered that its work holds, one database the verify tools open for each call
+// Keeps registers the verification evidence SQLite database for backup.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "verification_evidence.db", Kind: backup.State, Database: true, Title: "Verification evidence"}}
 }

@@ -15,23 +15,21 @@ import (
 	"time"
 )
 
-// firstAddress is where every synthetic chain starts: user info, a credential query parameter, a short credential flag and a plain
-// query parameter
+// firstAddress is the initial synthetic URL used across redirect tests.
 const firstAddress = "https://user-a:pass-a@api.example.test/start?key=secret-a&auth=on&q=words"
 
-// given lists the headers that every synthetic request sets: credentials, a vendor header, a header key that is not canonical, an
-// explicit Referer with a token in its query, and headers that describe the request
+// given lists synthetic headers covering credentials, custom headers, non-canonical keys, Referer, and portable headers.
 var given = http.Header{"Authorization": {"Bearer token-a"}, "Cookie": {"sid=cookie-a"}, "Proxy-Authorization": {"Basic proxy-a"},
 	"X-Api-Key": {"key-a"}, "X-Vendor": {"vendor-a"}, "x-raw-secret": {"raw-a"}, "Referer": {"https://app.example.test/page?token=ref-a"},
 	"Accept": {"application/json"}, "Accept-Language": {"en"}, "Range": {"bytes=0-9"}, "User-Agent": {"agent-a"}}
 
-// staying lists the given headers that only the origin gets, and travelling lists the given headers that every hop keeps
+// staying lists headers restricted to the initial origin, and travelling lists portable headers preserved across origins.
 var (
 	staying    = []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key", "X-Vendor", "x-raw-secret", "Referer"}
 	travelling = []string{"Accept", "Accept-Language", "Range", "User-Agent"}
 )
 
-// sent is one request that a test client sent: the method, the full address with the user info, the headers and the body
+// sent records a request observed by the test relay transport.
 type sent struct {
 	method  string
 	address *url.URL
@@ -39,14 +37,13 @@ type sent struct {
 	body    string
 }
 
-// leg is the redirect that a relay answers for one address: the status and the Location header
+// leg configures a synthetic redirect response for a URL.
 type leg struct {
 	status int
 	to     string
 }
 
-// relay is the test client transport. It records each request with the full synthetic address, then asks a loopback server for the
-// answer: the redirect in legs for that address, otherwise 200
+// relay is an http.RoundTripper that records outgoing requests and serves configured redirects via a local test server.
 type relay struct {
 	server *httptest.Server
 	mu     sync.Mutex
@@ -54,8 +51,7 @@ type relay struct {
 	sent   []sent
 }
 
-// newRelay starts a relay and its loopback server. The server answers a request that has a to parameter with a redirect to that address
-// and the status from the status parameter, and answers every other request with 200
+// newRelay starts a test relay and its backing httptest.Server.
 func newRelay(t *testing.T) *relay {
 	t.Helper()
 	r := &relay{legs: map[string]leg{}}
@@ -77,12 +73,12 @@ func newRelay(t *testing.T) *relay {
 	return r
 }
 
-// spot returns the key that legs has for an address: the scheme, the host and the path
+// spot returns the scheme, host, and path lookup key for address.
 func spot(address *url.URL) string {
 	return address.Scheme + "://" + address.Host + address.Path
 }
 
-// bounce sets the redirect that the relay answers for the address: the status and the Location
+// bounce registers a redirect response for from.
 func (r *relay) bounce(t *testing.T, from string, status int, to string) {
 	t.Helper()
 	address, err := url.Parse(from)
@@ -94,7 +90,7 @@ func (r *relay) bounce(t *testing.T, from string, status int, to string) {
 	r.legs[spot(address)] = leg{status: status, to: to}
 }
 
-// take returns the requests that the relay recorded and forgets them
+// take returns and clears recorded requests.
 func (r *relay) take() []sent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -103,12 +99,12 @@ func (r *relay) take() []sent {
 	return taken
 }
 
-// client returns a test client on the relay that follows redirects with the check
+// client returns an *http.Client backed by the relay with the given CheckRedirect callback.
 func (r *relay) client(check func(*http.Request, []*http.Request) error) *http.Client {
 	return &http.Client{Transport: r, CheckRedirect: check, Timeout: 10 * time.Second}
 }
 
-// RoundTrip records the request and sends it to the loopback server, which answers with the redirect in legs for the request address
+// RoundTrip records req and forwards it to the local test server.
 func (r *relay) RoundTrip(req *http.Request) (*http.Response, error) {
 	var body []byte
 	if req.Body != nil {
@@ -140,8 +136,7 @@ func (r *relay) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// fetch sends a request with the given headers through the client and closes the answer body. A body that is not empty goes with the
-// request
+// fetch sends a request with given headers through client and closes the response body.
 func fetch(t *testing.T, client *http.Client, method, address, body string) (*http.Response, error) {
 	t.Helper()
 	var reader io.Reader
@@ -162,8 +157,7 @@ func fetch(t *testing.T, client *http.Client, method, address, body string) (*ht
 	return resp, err
 }
 
-// kept returns the first name in names that the hop lost or changed from the given headers, and an empty string when the hop has every
-// name in names unchanged
+// kept returns the first header in names that differs from given, or "" if all match.
 func kept(hop sent, names []string) string {
 	for _, name := range names {
 		if !slices.Equal(hop.header[name], given[name]) {
@@ -173,7 +167,7 @@ func kept(hop sent, names []string) string {
 	return ""
 }
 
-// leaked returns the first name in names that the hop sent, and an empty string when every name in names is absent
+// leaked returns the first header in names present on hop, or "" if none are set.
 func leaked(hop sent, names []string) string {
 	for _, name := range names {
 		if len(hop.header[name]) > 0 {
@@ -183,9 +177,7 @@ func leaked(hop sent, names []string) string {
 	return ""
 }
 
-// TestRedirectKeepsEverythingOnTheOrigin checks that the first address gets the credential headers and the Referer, and that a redirect
-// on the same origin keeps every header, the query and the user info. An explicit default port and a host in another case count as the
-// same origin
+// TestRedirectKeepsEverythingOnTheOrigin verifies that same-origin redirects preserve all headers, query params, and userinfo.
 func TestRedirectKeepsEverythingOnTheOrigin(t *testing.T) {
 	for _, to := range []string{"/next?key=secret-a&q=words", "https://api.example.test:443/next?key=secret-a&q=words",
 		"https://API.Example.TEST/next?key=secret-a&q=words"} {
@@ -196,26 +188,25 @@ func TestRedirectKeepsEverythingOnTheOrigin(t *testing.T) {
 		}
 		hops := r.take()
 		if len(hops) != 2 {
-			t.Fatalf("%s: the relay took %d requests", to, len(hops))
+			t.Fatalf("%s: got %d requests, want 2", to, len(hops))
 		}
 		for i, hop := range hops {
 			if name := kept(hop, append(slices.Clone(staying), travelling...)); name != "" {
-				t.Errorf("%s: request %d sent %s = %q", to, i, name, hop.header[name])
+				t.Errorf("%s: request %d header %s = %q", to, i, name, hop.header[name])
 			}
 			if query := hop.address.Query(); query.Get("key") != "secret-a" || query.Get("q") != "words" {
-				t.Errorf("%s: request %d went to %s", to, i, hop.address)
+				t.Errorf("%s: request %d URL = %s", to, i, hop.address)
 			}
 		}
-		// A relative Location resolves against the first address, so the user info comes along on the same origin
+		// A relative Location resolves against the first URL, preserving userinfo on the same origin.
 		if strings.HasPrefix(to, "/") && hops[1].address.User.String() != "user-a:pass-a" {
-			t.Errorf("%s: the redirect on the origin went to %s", to, hops[1].address)
+			t.Errorf("%s: same-origin redirect URL = %s", to, hops[1].address)
 		}
 	}
 }
 
-// TestRedirectDropsCredentialsOffTheOrigin checks that a change of scheme, host or port drops every header that is not portable, the
-// Referer, the repeated user info and each repeated credential query parameter, and keeps the portable headers and every other query
-// pair in place
+// TestRedirectDropsCredentialsOffTheOrigin verifies that cross-origin redirects strip non-portable headers, Referer, repeated userinfo,
+// and repeated credential query parameters while retaining portable headers.
 func TestRedirectDropsCredentialsOffTheOrigin(t *testing.T) {
 	const query = "?key=secret-a&api_key=secret-a&mirror=secret-a&auth=on&page=on&q=words&sig=sig-b"
 	for change, to := range map[string]string{
@@ -232,26 +223,25 @@ func TestRedirectDropsCredentialsOffTheOrigin(t *testing.T) {
 		}
 		hops := r.take()
 		if len(hops) != 2 {
-			t.Fatalf("%s: the relay took %d requests", change, len(hops))
+			t.Fatalf("%s: got %d requests, want 2", change, len(hops))
 		}
 		if name := kept(hops[0], staying); name != "" {
-			t.Errorf("%s: the first address got %s = %q", change, name, hops[0].header[name])
+			t.Errorf("%s: initial request header %s = %q", change, name, hops[0].header[name])
 		}
 		next := hops[1]
 		if name := leaked(next, staying); name != "" {
-			t.Errorf("%s: the redirect sent %s = %q", change, name, next.header[name])
+			t.Errorf("%s: redirect leaked %s = %q", change, name, next.header[name])
 		}
 		if name := kept(next, travelling); name != "" {
-			t.Errorf("%s: the redirect lost the portable header %s", change, name)
+			t.Errorf("%s: redirect dropped portable header %s", change, name)
 		}
 		if next.address.User != nil || next.address.RawQuery != "page=on&q=words&sig=sig-b" {
-			t.Errorf("%s: the redirect went to %s", change, next.address)
+			t.Errorf("%s: redirect URL = %s", change, next.address)
 		}
 	}
 }
 
-// TestRedirectKeepsTheTargetUserInfo checks that a redirect off the origin keeps user info that the target sets for itself, and drops
-// user info that repeats the first user name or password
+// TestRedirectKeepsTheTargetUserInfo verifies that cross-origin redirects retain target userinfo unless it matches the initial credentials.
 func TestRedirectKeepsTheTargetUserInfo(t *testing.T) {
 	for to, want := range map[string]string{
 		"https://guest@other.example.test/next":          "guest",
@@ -267,16 +257,15 @@ func TestRedirectKeepsTheTargetUserInfo(t *testing.T) {
 		}
 		hops := r.take()
 		if len(hops) != 2 {
-			t.Fatalf("%s: the relay took %d requests", to, len(hops))
+			t.Fatalf("%s: got %d requests, want 2", to, len(hops))
 		}
 		if got := hops[1].address.User.String(); got != want {
-			t.Errorf("%s: the redirect went with the user info %q, want %q", to, got, want)
+			t.Errorf("%s: redirect userinfo = %q, want %q", to, got, want)
 		}
 	}
 }
 
-// TestRedirectNeverBringsCredentialsBack checks that a chain that leaves the origin and comes back has no credential on the return or
-// on any later hop
+// TestRedirectNeverBringsCredentialsBack verifies that credentials are not restored when a redirect chain returns to the initial origin.
 func TestRedirectNeverBringsCredentialsBack(t *testing.T) {
 	r := newRelay(t)
 	r.bounce(t, firstAddress, http.StatusFound, "https://other.example.test/bounce")
@@ -287,23 +276,23 @@ func TestRedirectNeverBringsCredentialsBack(t *testing.T) {
 	}
 	hops := r.take()
 	if len(hops) != 4 || hops[2].address.Path != "/back" || hops[3].address.Path != "/again" {
-		t.Fatalf("the relay took %+v", hops)
+		t.Fatalf("unexpected hops: %+v", hops)
 	}
 	for i, hop := range hops[1:] {
 		if name := leaked(hop, staying); name != "" {
-			t.Errorf("request %d sent %s = %q", i+1, name, hop.header[name])
+			t.Errorf("request %d leaked %s = %q", i+1, name, hop.header[name])
 		}
 		if name := kept(hop, travelling); name != "" {
-			t.Errorf("request %d lost the portable header %s", i+1, name)
+			t.Errorf("request %d dropped portable header %s", i+1, name)
 		}
 		if hop.address.User != nil || hop.address.Query().Has("key") {
-			t.Errorf("request %d went to %s", i+1, hop.address)
+			t.Errorf("request %d URL = %s", i+1, hop.address)
 		}
 	}
 }
 
-// TestRedirectStopsTheBodyOffTheOrigin checks that a 307 or 308 sends the body again on the origin, that the same redirect off the origin
-// stops with the redirect as the answer, and that a 302 or 303 off the origin drops the body and continues without credentials
+// TestRedirectStopsTheBodyOffTheOrigin verifies that 307/308 stop when redirecting off-origin with a body, while 302/303 drop the body and
+// strip credentials.
 func TestRedirectStopsTheBodyOffTheOrigin(t *testing.T) {
 	const form = "client_secret=secret-a"
 	for _, c := range []struct {
@@ -328,20 +317,19 @@ func TestRedirectStopsTheBodyOffTheOrigin(t *testing.T) {
 		switch {
 		case c.stopped:
 			if resp.StatusCode != c.status || len(hops) != 1 {
-				t.Errorf("%d to %s: the client answered %d after %d requests", c.status, c.to, resp.StatusCode, len(hops))
+				t.Errorf("%d to %s: status = %d after %d requests", c.status, c.to, resp.StatusCode, len(hops))
 			}
 		case len(hops) != 2 || resp.StatusCode != http.StatusOK || hops[0].body != form:
-			t.Errorf("%d to %s: the client answered %d after %+v", c.status, c.to, resp.StatusCode, hops)
+			t.Errorf("%d to %s: status = %d, hops = %+v", c.status, c.to, resp.StatusCode, hops)
 		case c.resent && (hops[1].method != http.MethodPost || hops[1].body != form || kept(hops[1], staying) != ""):
-			t.Errorf("%d to %s: the origin got %s %q with %v", c.status, c.to, hops[1].method, hops[1].body, hops[1].header)
+			t.Errorf("%d to %s: same-origin hop = %s %q with %v", c.status, c.to, hops[1].method, hops[1].body, hops[1].header)
 		case !c.resent && (hops[1].method != http.MethodGet || hops[1].body != "" || leaked(hops[1], staying) != ""):
-			t.Errorf("%d to %s: the other origin got %s %q with %v", c.status, c.to, hops[1].method, hops[1].body, hops[1].header)
+			t.Errorf("%d to %s: cross-origin hop = %s %q with %v", c.status, c.to, hops[1].method, hops[1].body, hops[1].header)
 		}
 	}
 }
 
-// TestRedirectStopsAtTheTenthRedirect checks that a chain of 9 redirects on the origin completes with every credential, and that the
-// tenth redirect fails after 10 requests
+// TestRedirectStopsAtTheTenthRedirect verifies that 9 redirects succeed and the 10th redirect fails.
 func TestRedirectStopsAtTheTenthRedirect(t *testing.T) {
 	for _, count := range []int{9, 10, 11} {
 		r := newRelay(t)
@@ -352,17 +340,16 @@ func TestRedirectStopsAtTheTenthRedirect(t *testing.T) {
 		hops := r.take()
 		switch {
 		case len(hops) != 10:
-			t.Errorf("%d redirects: the relay took %d requests", count, len(hops))
+			t.Errorf("%d redirects: got %d requests, want 10", count, len(hops))
 		case count == 9 && (err != nil || resp.StatusCode != http.StatusOK || kept(hops[9], staying) != ""):
-			t.Errorf("%d redirects: the chain ended with %v and %v", count, err, hops[9].header)
+			t.Errorf("%d redirects: err = %v, headers = %v", count, err, hops[9].header)
 		case count > 9 && !errors.Is(err, errRedirects):
-			t.Errorf("%d redirects: the chain ended with %v", count, err)
+			t.Errorf("%d redirects: err = %v, want errRedirects", count, err)
 		}
 	}
 }
 
-// TestRedirectingKeepsTheChosenHeaders checks that Redirecting keeps the headers that keep accepts off the origin, but never the
-// credentials or the Referer, and that a nil keep keeps the Portable headers
+// TestRedirectingKeepsTheChosenHeaders verifies custom header filtering in Redirecting while always stripping bound headers.
 func TestRedirectingKeepsTheChosenHeaders(t *testing.T) {
 	asked := map[string]bool{}
 	keep := func(name string) bool {
@@ -384,25 +371,25 @@ func TestRedirectingKeepsTheChosenHeaders(t *testing.T) {
 		}
 		hops := r.take()
 		if len(hops) != 2 {
-			t.Fatalf("the relay took %d requests", len(hops))
+			t.Fatalf("got %d requests, want 2", len(hops))
 		}
 		next := hops[1]
 		if name := kept(next, c.keeps); name != "" {
-			t.Errorf("the redirect lost %s", name)
+			t.Errorf("redirect dropped %s", name)
 		}
 		if name := leaked(next, c.drops); name != "" {
-			t.Errorf("the redirect sent %s = %q", name, next.header[name])
+			t.Errorf("redirect leaked %s = %q", name, next.header[name])
 		}
 		if next.address.User != nil || next.address.RawQuery != "q=words" {
-			t.Errorf("the redirect went to %s", next.address)
+			t.Errorf("redirect URL = %s", next.address)
 		}
 	}
 	if !asked["x-raw-secret"] {
-		t.Errorf("keep got the names %v, without the header key that is not canonical", asked)
+		t.Errorf("keep received %v, missing non-canonical header key", asked)
 	}
 }
 
-// TestSecret checks which query parameter names count as credential names
+// TestSecret verifies query parameter credential detection.
 func TestSecret(t *testing.T) {
 	for name, want := range map[string]bool{
 		"apikey": true, "api_key": true, "apiKey": true, "api-key": true, "APIKey": true, "key": true, "access_token": true,
@@ -420,7 +407,7 @@ func TestSecret(t *testing.T) {
 	}
 }
 
-// TestWords checks where a parameter name splits into words
+// TestWords verifies parameter name tokenization.
 func TestWords(t *testing.T) {
 	for name, want := range map[string][]string{
 		"X-Amz-Security-Token": {"X", "AMZ", "SECURITY", "TOKEN"},
@@ -436,9 +423,7 @@ func TestWords(t *testing.T) {
 	}
 }
 
-// TestClientsCarryTheRule checks Client and PlainClient with real transports on two loopback servers. Go's default policy keeps the
-// Authorization header across a change of port on one host and keeps every other header, and both clients drop them. A client with its
-// own CheckRedirect set afterwards keeps that check
+// TestClientsCarryTheRule verifies Redirect enforcement for Client and PlainClient across ports, and overriding CheckRedirect.
 func TestClientsCarryTheRule(t *testing.T) {
 	none := Env(func(string) string { return "" })
 	var mu sync.Mutex
@@ -454,7 +439,7 @@ func TestClientsCarryTheRule(t *testing.T) {
 			w.WriteHeader(http.StatusFound)
 		}
 	})
-	// The other server starts first, so its address is set before the home server can answer a request
+	// Start other first so its URL is known before home handles a request.
 	other = httptest.NewServer(handler)
 	t.Cleanup(other.Close)
 	home := httptest.NewServer(handler)
@@ -492,23 +477,23 @@ func TestClientsCarryTheRule(t *testing.T) {
 		}
 		hops := take()
 		if len(hops) != 2 || hops[1].address.Host != strings.TrimPrefix(other.URL, "http://") {
-			t.Fatalf("%s: the servers took %+v", name, hops)
+			t.Fatalf("%s: unexpected hops %+v", name, hops)
 		}
 		for header, value := range secrets {
 			if got := hops[0].header.Get(header); got != value {
-				t.Errorf("%s: the first server got %s = %q, want %q", name, header, got, value)
+				t.Errorf("%s: first server header %s = %q, want %q", name, header, got, value)
 			}
 			if got := hops[1].header.Get(header); got != "" {
-				t.Errorf("%s: the server on the other port got %s = %q", name, header, got)
+				t.Errorf("%s: second server leaked header %s = %q", name, header, got)
 			}
 		}
 		for header, value := range describing {
 			if got := hops[1].header.Get(header); got != value {
-				t.Errorf("%s: the server on the other port got %s = %q, want %q", name, header, got, value)
+				t.Errorf("%s: second server header %s = %q, want %q", name, header, got, value)
 			}
 		}
 		if hops[1].address.RawQuery != "q=words" {
-			t.Errorf("%s: the server on the other port got the query %q", name, hops[1].address.RawQuery)
+			t.Errorf("%s: second server query = %q, want q=words", name, hops[1].address.RawQuery)
 		}
 	}
 	client := Client(none, 10*time.Second)
@@ -518,6 +503,6 @@ func TestClientsCarryTheRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if hops := take(); resp.StatusCode != http.StatusFound || len(hops) != 1 {
-		t.Errorf("a client with its own check answered %d after %d requests", resp.StatusCode, len(hops))
+		t.Errorf("custom CheckRedirect returned %d after %d requests", resp.StatusCode, len(hops))
 	}
 }

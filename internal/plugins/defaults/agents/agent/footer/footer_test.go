@@ -37,15 +37,15 @@ func TestFooterListsEveryFailedFile(t *testing.T) {
 	if len(lines) != 13 || !strings.Contains(lines[0], "12 file edit(s) FAILED") {
 		t.Fatalf("footer lines: %d %q", len(lines), lines[0])
 	}
-	if lines[1] != "  • `/repo/fa.py` — [write_file] denied `/etc/x.conf`" {
+	if lines[1] != "  • `/repo/fa.py`: [write_file] denied `/etc/x.conf`" {
 		t.Fatalf("entry: %q", lines[1])
 	}
-	if lines[12] != "  • `/repo/fl.py` — [write_file] denied `/etc/x.conf`" {
+	if lines[12] != "  • `/repo/fl.py`: [write_file] denied `/etc/x.conf`" {
 		t.Fatalf("last entry: %q", lines[12])
 	}
 	blank := &Record{}
 	blank.Failed("rel.txt", Failure{})
-	if got := Text(blank); !strings.HasSuffix(got, "  • `rel.txt` — [patch] failed") {
+	if got := Text(blank); !strings.HasSuffix(got, "  • `rel.txt`: [patch] failed") {
 		t.Fatalf("defaults: %q", got)
 	}
 }
@@ -61,17 +61,17 @@ func TestFirstFailureStaysUntilALaterSuccess(t *testing.T) {
 		t.Fatalf("%+v", failure)
 	}
 	if still := r.Still(StatOf); still.Len() != 1 {
-		t.Fatal("an untouched file stays failed")
+		t.Fatal("untouched file should remain in Still()")
 	}
 	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if still := r.Still(StatOf); still.Len() != 0 {
-		t.Fatal("a file made later in the turn drops out")
+		t.Fatal("modified file should be excluded from Still()")
 	}
 	r.Landed([]string{Identity(target, "/elsewhere", "/home/x")})
 	if r.Len() != 0 {
-		t.Fatalf("a later success clears the failure: %v", r.Paths())
+		t.Fatalf("Landed() did not clear failure: %v", r.Paths())
 	}
 }
 
@@ -81,7 +81,7 @@ func TestIdentityAndPreview(t *testing.T) {
 		t.Fatal("home not expanded")
 	}
 	if runtime.GOOS == "linux" && Identity("A.txt", "/w", home) == Identity("a.txt", "/w", home) {
-		t.Fatal("case folded where names keep it")
+		t.Fatal("case should be preserved on linux")
 	}
 	long := strings.Repeat("x ", 200)
 	if got := Preview(long); got != strings.TrimSpace(long) {

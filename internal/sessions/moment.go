@@ -9,11 +9,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// How a filter of sessions reads a moment, said where one is asked for
-const MomentHelp = "A time is a number of days, a length such as 30m, 5h, 2d or 1w, or a date such as 2026-07-05 14:30."
+// MomentHelp describes accepted session time filter formats.
+const MomentHelp = "Enter a number of days, a duration (such as 30m, 5h, 2d, or 1w), or a date (such as 2026-07-05 14:30)."
 
 var (
-	// A length whose unit config.Length does not read: days, weeks, or a unit spelled out
+	// spelled matches duration strings with units not parsed by config.Length (days, weeks, or full unit words).
 	spelled = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*([a-z]+)$`)
 	units   = map[string]time.Duration{
 		"s": time.Second, "sec": time.Second, "secs": time.Second, "second": time.Second, "seconds": time.Second,
@@ -22,14 +22,13 @@ var (
 		"d": 24 * time.Hour, "day": 24 * time.Hour, "days": 24 * time.Hour,
 		"w": 7 * 24 * time.Hour, "wk": 7 * 24 * time.Hour, "wks": 7 * 24 * time.Hour, "week": 7 * 24 * time.Hour, "weeks": 7 * 24 * time.Hour,
 	}
-	// Forms of a date, with or without its time, seconds, fraction of a second and zone. A fraction is read after seconds of any of them
+	// dates lists accepted date and timestamp layouts.
 	dates = []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02T15:04Z07:00", "2006-01-02T15:04", "2006-01-02T15",
 		"2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05", "2006-01-02 15:04Z07:00", "2006-01-02 15:04", "2006-01-02"}
 )
 
-// The moment a filter of sessions names: a number of days or a length back from now, or a date, read in the zone given when it names none
-// of its own, such as the user's own zone or UTC. false when the text names none. A length reaching back past the earliest time a session
-// can hold comes to that time
+// Moment parses raw as a day count, relative duration before now, or date/timestamp in zone.
+// Durations exceeding time.Duration range clamp to the zero time, and invalid inputs return false.
 func Moment(raw string, now time.Time, zone *time.Location) (time.Time, bool) {
 	text := strings.ToLower(strings.TrimSpace(raw))
 	if length, ok := config.Length(text, 24*time.Hour); ok && length >= 0 {
@@ -50,7 +49,7 @@ func Moment(raw string, now time.Time, zone *time.Location) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// The moment the nanoseconds back from now come to, the earliest time a session can hold for a length longer than a duration holds
+// before subtracts nanoseconds from now, clamping to the zero time on overflow.
 func before(now time.Time, nanoseconds float64) time.Time {
 	if nanoseconds >= float64(1<<63-1) {
 		return time.Time{}

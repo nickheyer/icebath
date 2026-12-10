@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// bindStampAt is the routing entry stamp of the bindings that the binding tests build
+// bindStampAt is the default routing timestamp for binding tests.
 const bindStampAt = "2026-09-16T10:00:00+00:00"
 
-// bindGood returns a local binding that Validate accepts, the binding the upstream contract suite starts every case from
+// bindGood returns a baseline valid NewBinding.
 func bindGood() NewBinding {
 	return NewBinding{
 		Profile: "default", Principal: "user-1", Request: "req-1", Session: "s-bind-1", Route: "route-bind-1",
@@ -27,7 +27,7 @@ func bindGood() NewBinding {
 	}
 }
 
-// bindAPIGood returns an API binding that Validate accepts
+// bindAPIGood returns a baseline valid NewAPIBinding.
 func bindAPIGood() NewAPIBinding {
 	route := "agent:main:api_server:dm:api-1"
 	origin := map[string]any{"platform": "api_server", "chat_id": "api-1", "user_id": "api", "chat_type": "dm"}
@@ -40,17 +40,16 @@ func bindAPIGood() NewAPIBinding {
 	}
 }
 
-// bindRefusedAt reports whether err is a refusal with reason for field
+// bindRefusedAt reports whether err is a refusal matching reason and field.
 func bindRefusedAt(err error, reason, field string) bool {
 	refusal, ok := fault.Refused(err)
 	return ok && refusal.Reason == reason && refusal.Field == field
 }
 
-// TestNewBindingRefuses checks that every identity text and every key the store reads is checked before a store is touched, each
-// refusal invalid_params for its field and the identity texts first.
+// TestNewBindingRefuses verifies invalid_params errors and validation ordering in NewBinding.Validate.
 func TestNewBindingRefuses(t *testing.T) {
 	if err := bindGood().Validate(); err != nil {
-		t.Fatalf("the good binding failed Validate: %v", err)
+		t.Fatalf("bindGood().Validate() = %v", err)
 	}
 	cases := []struct {
 		name, field string
@@ -62,30 +61,30 @@ func TestNewBindingRefuses(t *testing.T) {
 		{"empty profile", "profile_id", func(b *NewBinding) { b.Profile = "" }},
 		{"empty session", "session_id", func(b *NewBinding) { b.Session = "" }},
 		{"identity before policy", "route", func(b *NewBinding) { b.Route, b.Policy = "", nil }},
-		{"no policy source", "policy.source", func(b *NewBinding) {
+		{"missing policy source", "policy.source", func(b *NewBinding) {
 			b.Policy = map[string]any{"model": "m", "cwd": "/w", "request_json": "{}"}
 		}},
 		{"empty policy source", "policy.source", func(b *NewBinding) { b.Policy["source"] = "" }},
-		{"policy source not text", "policy.source", func(b *NewBinding) { b.Policy["source"] = 7 }},
-		{"no request_json", "policy.request_json", func(b *NewBinding) {
+		{"non-string policy source", "policy.source", func(b *NewBinding) { b.Policy["source"] = 7 }},
+		{"missing request_json", "policy.request_json", func(b *NewBinding) {
 			b.Policy = map[string]any{"source": "cli", "model": "m", "cwd": "/w"}
 		}},
-		{"request_json not text", "policy.request_json", func(b *NewBinding) { b.Policy["request_json"] = map[string]any{} }},
-		{"no model", "policy.model", func(b *NewBinding) { b.Policy = map[string]any{"source": "cli", "request_json": "{}"} }},
-		{"no cwd", "policy.cwd", func(b *NewBinding) { delete(b.Policy, "cwd") }},
-		{"model not text", "policy.model", func(b *NewBinding) { b.Policy["model"] = 3 }},
-		{"cwd not text", "policy.cwd", func(b *NewBinding) { b.Policy["cwd"] = []any{"/w"} }},
-		{"entry of another session", "entry.session_id", func(b *NewBinding) { b.Entry["session_id"] = "someone-else" }},
-		{"entry without a session", "entry.session_id", func(b *NewBinding) { delete(b.Entry, "session_id") }},
-		{"no entry", "entry.session_id", func(b *NewBinding) { b.Entry = nil }},
-		{"created_at not a time", "entry.created_at", func(b *NewBinding) { b.Entry["created_at"] = "not-a-timestamp" }},
-		{"created_at not text", "entry.created_at", func(b *NewBinding) { b.Entry["created_at"] = 1789533000 }},
-		{"updated_at missing", "entry.updated_at", func(b *NewBinding) { delete(b.Entry, "updated_at") }},
+		{"non-string request_json", "policy.request_json", func(b *NewBinding) { b.Policy["request_json"] = map[string]any{} }},
+		{"missing model", "policy.model", func(b *NewBinding) { b.Policy = map[string]any{"source": "cli", "request_json": "{}"} }},
+		{"missing cwd", "policy.cwd", func(b *NewBinding) { delete(b.Policy, "cwd") }},
+		{"non-string model", "policy.model", func(b *NewBinding) { b.Policy["model"] = 3 }},
+		{"non-string cwd", "policy.cwd", func(b *NewBinding) { b.Policy["cwd"] = []any{"/w"} }},
+		{"mismatched entry session_id", "entry.session_id", func(b *NewBinding) { b.Entry["session_id"] = "someone-else" }},
+		{"missing entry session_id", "entry.session_id", func(b *NewBinding) { delete(b.Entry, "session_id") }},
+		{"nil entry", "entry.session_id", func(b *NewBinding) { b.Entry = nil }},
+		{"invalid created_at", "entry.created_at", func(b *NewBinding) { b.Entry["created_at"] = "not-a-timestamp" }},
+		{"non-string created_at", "entry.created_at", func(b *NewBinding) { b.Entry["created_at"] = 1789533000 }},
+		{"missing updated_at", "entry.updated_at", func(b *NewBinding) { delete(b.Entry, "updated_at") }},
 		{"empty origin", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{} }},
-		{"origin chat id zero", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": 0} }},
-		{"origin chat id empty", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": ""} }},
-		{"origin chat id false", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": false} }},
-		{"origin chat id null", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": nil} }},
+		{"origin chat_id zero", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": 0} }},
+		{"origin chat_id empty", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": ""} }},
+		{"origin chat_id false", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": false} }},
+		{"origin chat_id null", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": nil} }},
 		{"origin not an object", "entry.origin", func(b *NewBinding) { b.Entry["origin"] = "s-bind-1" }},
 		{"empty lineage", "lineage", func(b *NewBinding) { b.Lineage = []string{} }},
 	}
@@ -98,23 +97,22 @@ func TestNewBindingRefuses(t *testing.T) {
 	}
 }
 
-// TestNewBindingAccepts checks the bindings the contract accepts: no creation surface, a naive stamp, null model and cwd, any chat id
-// Python reads as true, an origin read from JSON and the adoption arm.
+// TestNewBindingAccepts verifies accepted edge cases in NewBinding.Validate.
 func TestNewBindingAccepts(t *testing.T) {
 	cases := []struct {
 		name   string
 		change func(*NewBinding)
 	}{
-		{"no creation surface", func(b *NewBinding) { b.CreatedSource = "" }},
+		{"empty creation source", func(b *NewBinding) { b.CreatedSource = "" }},
 		{"naive created_at", func(b *NewBinding) { b.Entry["created_at"] = "2026-09-16T10:00:00" }},
-		{"date only updated_at", func(b *NewBinding) { b.Entry["updated_at"] = "2026-09-16" }},
+		{"date-only updated_at", func(b *NewBinding) { b.Entry["updated_at"] = "2026-09-16" }},
 		{"null model and cwd", func(b *NewBinding) { b.Policy["model"], b.Policy["cwd"] = nil, nil }},
 		{"empty request_json", func(b *NewBinding) { b.Policy["request_json"] = "" }},
-		{"number chat id", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": 7} }},
-		{"true chat id", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": true} }},
-		{"list chat id", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": []any{7}} }},
-		{"origin read from JSON", func(b *NewBinding) { b.Entry["origin"] = jsonx.NewObject("chat_id", "s-bind-1") }},
-		{"adoption arm", func(b *NewBinding) { b.Adopted, b.Lineage = b.Session, []string{b.Session} }},
+		{"numeric chat_id", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": 7} }},
+		{"bool chat_id", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": true} }},
+		{"list chat_id", func(b *NewBinding) { b.Entry["origin"] = map[string]any{"chat_id": []any{7}} }},
+		{"jsonx.Object origin", func(b *NewBinding) { b.Entry["origin"] = jsonx.NewObject("chat_id", "s-bind-1") }},
+		{"adoption fields", func(b *NewBinding) { b.Adopted, b.Lineage = b.Session, []string{b.Session} }},
 	}
 	for _, c := range cases {
 		binding := bindGood()
@@ -125,11 +123,10 @@ func TestNewBindingAccepts(t *testing.T) {
 	}
 }
 
-// TestNewAPIBindingValidate checks the checks an API binding passes before a store is touched, and that a room binding carries its
-// title.
+// TestNewAPIBindingValidate verifies validation rules for NewAPIBinding, including RoomSource title and declared_key matching.
 func TestNewAPIBindingValidate(t *testing.T) {
 	if err := bindAPIGood().Validate(); err != nil {
-		t.Fatalf("the good API binding failed Validate: %v", err)
+		t.Fatalf("bindAPIGood().Validate() = %v", err)
 	}
 	cases := []struct {
 		name, field string
@@ -138,26 +135,26 @@ func TestNewAPIBindingValidate(t *testing.T) {
 		{"empty session", "session_id", func(b *NewAPIBinding) { b.Session = "" }},
 		{"empty route", "route", func(b *NewAPIBinding) { b.Route = "" }},
 		{"empty source", "storage_source", func(b *NewAPIBinding) { b.Source = "" }},
-		{"room without a title", "title", func(b *NewAPIBinding) { b.Source = RoomSource }},
-		{"origin without a user", "origin.user_id", func(b *NewAPIBinding) { b.Origin = map[string]any{"chat_id": "api-1"} }},
-		{"origin user not text", "origin.user_id", func(b *NewAPIBinding) { b.Origin = map[string]any{"user_id": 7} }},
-		{"entry of another session", "entry.session_id", func(b *NewAPIBinding) {
+		{"room missing title", "title", func(b *NewAPIBinding) { b.Source = RoomSource }},
+		{"origin missing user_id", "origin.user_id", func(b *NewAPIBinding) { b.Origin = map[string]any{"chat_id": "api-1"} }},
+		{"origin user_id non-string", "origin.user_id", func(b *NewAPIBinding) { b.Origin = map[string]any{"user_id": 7} }},
+		{"mismatched entry session_id", "entry.session_id", func(b *NewAPIBinding) {
 			b.Entry = map[string]any{"session_id": "other", "created_at": bindStampAt, "updated_at": bindStampAt}
 		}},
-		{"created_at not a time", "entry.created_at", func(b *NewAPIBinding) {
+		{"invalid entry created_at", "entry.created_at", func(b *NewAPIBinding) {
 			b.Entry = map[string]any{"session_id": "api-1", "created_at": "nope", "updated_at": bindStampAt}
 		}},
-		{"no updated_at", "entry.updated_at", func(b *NewAPIBinding) {
+		{"missing entry updated_at", "entry.updated_at", func(b *NewAPIBinding) {
 			b.Entry = map[string]any{"session_id": "api-1", "created_at": bindStampAt}
 		}},
-		{"receipt of another session", "receipt.session_id", func(b *NewAPIBinding) { b.Receipt = map[string]any{"session_id": "other"} }},
-		{"receipt under another declared key", "receipt.declared_key", func(b *NewAPIBinding) {
+		{"mismatched receipt session_id", "receipt.session_id", func(b *NewAPIBinding) { b.Receipt = map[string]any{"session_id": "other"} }},
+		{"mismatched receipt declared_key", "receipt.declared_key", func(b *NewAPIBinding) {
 			b.Declared, b.Receipt = "conv-1", map[string]any{"session_id": b.Session, "declared_key": "conv-2"}
 		}},
-		{"receipt under a key nobody declared", "receipt.declared_key", func(b *NewAPIBinding) {
+		{"unexpected receipt declared_key", "receipt.declared_key", func(b *NewAPIBinding) {
 			b.Receipt = map[string]any{"session_id": b.Session, "declared_key": "conv-1"}
 		}},
-		{"receipt declared key not text", "receipt.declared_key", func(b *NewAPIBinding) {
+		{"non-string receipt declared_key", "receipt.declared_key", func(b *NewAPIBinding) {
 			b.Declared, b.Receipt = "7", map[string]any{"session_id": b.Session, "declared_key": 7}
 		}},
 	}
@@ -172,26 +169,24 @@ func TestNewAPIBindingValidate(t *testing.T) {
 	room.Source, room.Title, room.Declared, room.Caller = RoomSource, "Group: r", "conv-1", "my-key"
 	room.Origin = map[string]any{"user_id": ""}
 	if err := room.Validate(); err != nil {
-		t.Errorf("a room binding with its title failed Validate: %v", err)
+		t.Errorf("valid room binding failed Validate: %v", err)
 	}
-	// A receipt names the declared key, leaves it out, or holds null or the empty key of a binding that declares none
 	for name, change := range map[string]func(*NewAPIBinding){
-		"the declared key":       func(b *NewAPIBinding) { b.Declared, b.Receipt["declared_key"] = "conv-1", "conv-1" },
-		"a null declared key":    func(b *NewAPIBinding) { b.Declared, b.Receipt["declared_key"] = "conv-1", nil },
-		"no declared key":        func(b *NewAPIBinding) { b.Declared = "conv-1" },
-		"an empty key, none set": func(b *NewAPIBinding) { b.Receipt["declared_key"] = "" },
+		"matching declared_key": func(b *NewAPIBinding) { b.Declared, b.Receipt["declared_key"] = "conv-1", "conv-1" },
+		"null declared_key":     func(b *NewAPIBinding) { b.Declared, b.Receipt["declared_key"] = "conv-1", nil },
+		"omitted declared_key":  func(b *NewAPIBinding) { b.Declared = "conv-1" },
+		"empty declared_key":    func(b *NewAPIBinding) { b.Receipt["declared_key"] = "" },
 	} {
 		binding := bindAPIGood()
 		binding.Receipt = maps.Clone(binding.Receipt)
 		change(&binding)
 		if err := binding.Validate(); err != nil {
-			t.Errorf("a receipt with %s failed Validate: %v", name, err)
+			t.Errorf("%s failed Validate: %v", name, err)
 		}
 	}
 }
 
-// TestReadAPIBinding checks the stored API receipt reader: the defaults of an absent or null optional key, a room member's identity and
-// generation, Python's int for the generation, and storage_unavailable for every receipt the reader cannot hold.
+// TestReadAPIBinding verifies ReadAPIBinding defaults, room metadata decoding, and storage_unavailable errors.
 func TestReadAPIBinding(t *testing.T) {
 	plain, err := ReadAPIBinding(`{"profile_id":"default","session_id":"api-1","route":"r","entry":{"session_id":"api-1",` +
 		`"origin":{"user_id":"api"},"tags":["a"]}}`)
@@ -200,41 +195,41 @@ func TestReadAPIBinding(t *testing.T) {
 	}
 	if plain.Profile != "default" || plain.Session != "api-1" || plain.Route != "r" || plain.Declared != "" || plain.Source != APISource ||
 		plain.Room != nil || plain.RoomGeneration != 0 {
-		t.Errorf("ReadAPIBinding = %+v, want the defaults", plain)
+		t.Errorf("ReadAPIBinding = %+v, want defaults", plain)
 	}
 	origin, ok := plain.Entry["origin"].(map[string]any)
 	if tags, listed := plain.Entry["tags"].([]any); !ok || origin["user_id"] != "api" || !listed || len(tags) != 1 {
-		t.Errorf("the entry does not read as plain maps and lists: %#v", plain.Entry)
+		t.Errorf("entry did not decode to plain maps/slices: %#v", plain.Entry)
 	}
 	room, err := ReadAPIBinding(`{"profile_id":"default","session_id":"room_x","route":"r","entry":{},"declared_key":"conv-1",` +
 		`"storage_source":"bot_room","room_identity":["home","room","member","default"],"room_generation":2}`)
 	if err != nil {
-		t.Fatalf("ReadAPIBinding of a room = %v", err)
+		t.Fatalf("ReadAPIBinding(room) = %v", err)
 	}
 	if room.Declared != "conv-1" || room.Source != RoomSource || room.Room == nil ||
 		*room.Room != [4]string{"home", "room", "member", "default"} || room.RoomGeneration != 2 {
-		t.Errorf("ReadAPIBinding of a room = %+v", room)
+		t.Errorf("ReadAPIBinding(room) = %+v", room)
 	}
 	with := func(extra string) string {
 		return `{"profile_id":"p","session_id":"s","route":"r","entry":{}` + extra + `}`
 	}
 	nulls, err := ReadAPIBinding(with(`,"declared_key":null,"room_identity":null`))
 	if err != nil || nulls.Declared != "" || nulls.Source != APISource || nulls.Room != nil {
-		t.Errorf("null optional keys read as %+v, %v, want the defaults", nulls, err)
+		t.Errorf("null optional keys = %+v, %v; want defaults", nulls, err)
 	}
-	// Python's dict.get gives the default only for an absent key, so a stored null is no source and never reads as an API server's
+	// Only an omitted storage_source defaults to APISource; explicit null preserves empty source.
 	unsourced, err := ReadAPIBinding(with(`,"storage_source":null`))
 	if err != nil || unsourced.Source != "" {
-		t.Errorf("a stored null storage source reads as %q, %v, want no source", unsourced.Source, err)
+		t.Errorf("null storage_source = %q, %v; want empty string", unsourced.Source, err)
 	}
 	for text, want := range map[string]int{`"3"`: 3, `" 4 "`: 4, `2.9`: 2, `true`: 1, `-1`: -1} {
 		got, err := ReadAPIBinding(with(`,"room_generation":` + text))
 		if err != nil || got.RoomGeneration != want {
-			t.Errorf("room_generation %s reads as %d, %v, want %d", text, got.RoomGeneration, err, want)
+			t.Errorf("room_generation %s = %d, %v; want %d", text, got.RoomGeneration, err, want)
 		}
 	}
 	if empty, err := ReadAPIBinding(with(`,"storage_source":""`)); err != nil || empty.Source != "" {
-		t.Errorf("a stored empty storage source reads as %q, %v, want it kept", empty.Source, err)
+		t.Errorf("empty storage_source = %q, %v; want empty string", empty.Source, err)
 	}
 	refused := []struct{ text, field string }{
 		{`not json`, "receipt_json"},
@@ -260,7 +255,7 @@ func TestReadAPIBinding(t *testing.T) {
 	}
 }
 
-// TestBindingTarget checks that the current transcript is the entry's session id as Python's str writes it, and none without one.
+// TestBindingTarget verifies Binding.Target formatting across string, numeric, and missing session IDs.
 func TestBindingTarget(t *testing.T) {
 	cases := []struct {
 		entry map[string]any
@@ -274,13 +269,12 @@ func TestBindingTarget(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := (Binding{Entry: c.entry}).Target(); got != c.want {
-			t.Errorf("Target of %v = %q, want %q", c.entry, got, c.want)
+			t.Errorf("Target(%v) = %q, want %q", c.entry, got, c.want)
 		}
 	}
 }
 
-// TestBindingReceipt checks the JSON form of a receipt: the identity, the entry and the policy as plain copies, the lineage only when it
-// is not the session alone and the adopted id only when set, and that ReadBinding reads it back, also through its stored text.
+// TestBindingReceipt verifies Binding.Receipt deep copying, lineage/adoption omission, and ReadBinding round-tripping.
 func TestBindingReceipt(t *testing.T) {
 	binding := Binding{
 		Profile: "default", Principal: "user-1", Request: "req-1", Session: "s-1", Route: "r-1",
@@ -298,14 +292,14 @@ func TestBindingReceipt(t *testing.T) {
 	}
 	entry := receipt["entry"].(map[string]any)
 	if origin, ok := entry["origin"].(map[string]any); !ok || origin["chat_id"] != "s-1" {
-		t.Errorf("the receipt entry origin is %#v, want a plain map", entry["origin"])
+		t.Errorf("receipt entry.origin = %#v, want plain map", entry["origin"])
 	}
 	if tags, ok := receipt["policy"].(map[string]any)["tags"].([]any); !ok || len(tags) != 1 || tags[0] != "a" {
-		t.Errorf("the receipt policy tags are %#v, want a plain list", receipt["policy"])
+		t.Errorf("receipt policy.tags = %#v, want plain slice", receipt["policy"])
 	}
 	entry["session_id"] = "changed"
 	if binding.Entry["session_id"] != "s-1" {
-		t.Error("a change to the receipt changed the binding")
+		t.Error("mutating Receipt mutated source Binding")
 	}
 	back, err := ReadBinding(binding.Receipt())
 	if err != nil {
@@ -321,7 +315,7 @@ func TestBindingReceipt(t *testing.T) {
 	moved.Entry, moved.Lineage, moved.Adopted = map[string]any{"session_id": "seg-2"}, []string{"s-1", "seg-2"}, "s-1"
 	receipt = moved.Receipt()
 	if !jsonx.Equal(receipt["lineage"], []any{"s-1", "seg-2"}) || receipt["adopted_session_id"] != "s-1" {
-		t.Errorf("a moved and adopted receipt is %v", receipt)
+		t.Errorf("moved/adopted receipt = %v", receipt)
 	}
 	stored, err := StoredObject(receipt)
 	if err != nil {
@@ -333,27 +327,27 @@ func TestBindingReceipt(t *testing.T) {
 	}
 	back, err = ReadBinding(value)
 	if err != nil || back.Target() != "seg-2" || back.Adopted != "s-1" || !slices.Equal(back.Lineage, moved.Lineage) {
-		t.Errorf("ReadBinding of the stored text = %+v, %v", back, err)
+		t.Errorf("ReadBinding(stored) = %+v, %v", back, err)
 	}
 	unlined := binding
 	unlined.Lineage = nil
 	if back, err := ReadBinding(unlined.Receipt()); err != nil || back.Lineage == nil || len(back.Lineage) != 0 {
-		t.Errorf("a receipt without segments reads back as %v, %v, want an empty lineage", back.Lineage, err)
+		t.Errorf("empty lineage round-trip = %v, %v; want non-nil empty slice", back.Lineage, err)
 	}
 }
 
-// TestReadBindingRefuses checks that a receipt that does not read is storage_unavailable for the key that fails.
+// TestReadBindingRefuses verifies storage_unavailable errors for malformed receipts in ReadBinding.
 func TestReadBindingRefuses(t *testing.T) {
 	good := func() map[string]any {
 		return map[string]any{"profile_id": "p", "principal_id": "u", "request_id": "r", "session_id": "s", "route": "x",
 			"entry": map[string]any{"session_id": "s"}, "policy": map[string]any{}}
 	}
 	if _, err := ReadBinding(good()); err != nil {
-		t.Fatalf("ReadBinding of the good receipt = %v", err)
+		t.Fatalf("ReadBinding(good) = %v", err)
 	}
 	if binding, err := ReadBinding(func() map[string]any { r := good(); r["adopted_session_id"] = nil; return r }()); err != nil ||
 		binding.Adopted != "" {
-		t.Errorf("a null adopted id reads as %q, %v", binding.Adopted, err)
+		t.Errorf("null adopted_session_id = %q, %v", binding.Adopted, err)
 	}
 	cases := []struct {
 		field  string
@@ -376,12 +370,11 @@ func TestReadBindingRefuses(t *testing.T) {
 		}
 	}
 	if _, err := ReadBinding([]any{"s"}); !bindRefusedAt(err, fault.ReasonStorageUnavailable, "receipt") {
-		t.Errorf("ReadBinding of a list = %v, want storage_unavailable", err)
+		t.Errorf("ReadBinding(list) = %v, want storage_unavailable", err)
 	}
 }
 
-// TestParseISOForms checks every form datetime.fromisoformat reads, with naive times read on a UTC clock: the three date forms and the
-// week dates, every time form with a dot or a comma fraction cut to six digits, any separator character, and hour 24.
+// TestParseISOForms verifies ISO 8601 date, week-date, time, fractional-second, and hour-24 parsing.
 func TestParseISOForms(t *testing.T) {
 	day := func(y int, m time.Month, d, h, mi, s, micro int) time.Time {
 		return time.Date(y, m, d, h, mi, s, micro*1000, time.UTC)
@@ -430,8 +423,7 @@ func TestParseISOForms(t *testing.T) {
 	}
 }
 
-// TestParseISOOffsets checks a Z and every offset form: the instant, the zone of a whole-second offset, UTC for a zero or a fractional
-// one, and offsets up to just below 24 hours.
+// TestParseISOOffsets verifies Z and numeric UTC offset parsing and resulting Location zones.
 func TestParseISOOffsets(t *testing.T) {
 	ten := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -459,13 +451,12 @@ func TestParseISOOffsets(t *testing.T) {
 			continue
 		}
 		if _, offset := got.Zone(); offset != c.offset {
-			t.Errorf("ParseISO(%q) has offset %d, want %d", c.text, offset, c.offset)
+			t.Errorf("ParseISO(%q) offset = %d, want %d", c.text, offset, c.offset)
 		}
 	}
 }
 
-// TestParseISORefuses checks texts datetime.fromisoformat refuses: short and mixed dates, dates and times out of range, malformed
-// fractions and separators, hour 24 with anything after it, malformed offsets and offsets of 24 hours, and digits past ASCII.
+// TestParseISORefuses verifies invalid_params errors on malformed ISO 8601 strings.
 func TestParseISORefuses(t *testing.T) {
 	for _, text := range []string{
 		"", "nope", "2026", "2026-09", "2026-9-16", "2026-0916", "202609-16", "not-a-timestamp", "2026-13-01", "2026-02-30",
@@ -478,21 +469,19 @@ func TestParseISORefuses(t *testing.T) {
 		"2026-09-16\xff\xff10:00", "2026-09-16T10:00:00.12a",
 	} {
 		if got, err := ParseISO(text); !bindRefusedAt(err, fault.ReasonInvalidParams, "") {
-			t.Errorf("ParseISO(%q) = %v, %v, want an invalid_params refusal", text, got, err)
+			t.Errorf("ParseISO(%q) = %v, %v; want invalid_params", text, got, err)
 		}
 	}
 }
 
-// TestParseISOLocal checks that a time without an offset is read on the local clock the way Python's datetime.timestamp reads it: the
-// instant upstream pins for Asia/Kolkata, the earlier of the two readings when the clock goes back, the offset before the change for a
-// time the clock skips, and that ParseISO reads on time.Local.
+// TestParseISOLocal verifies naive timestamp resolution in local timezones across DST folds and gaps.
 func TestParseISOLocal(t *testing.T) {
 	kolkata, err := time.LoadLocation("Asia/Kolkata")
 	if err != nil {
 		t.Fatalf("LoadLocation = %v", err)
 	}
 	if got, ok := isoParse(isoRunes("2026-09-16T10:00:00"), kolkata); !ok || got.Unix() != 1789533000 || got.Location() != kolkata {
-		t.Errorf("a naive time in Asia/Kolkata = %v, %v, want 1789533000", got, ok)
+		t.Errorf("Asia/Kolkata naive time = %v, %v; want 1789533000", got, ok)
 	}
 	york, err := time.LoadLocation("America/New_York")
 	if err != nil {
@@ -513,10 +502,10 @@ func TestParseISOLocal(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got, ok := isoParse(isoRunes(c.text), york); !ok || !got.Equal(c.want) || got.Location() != york {
-			t.Errorf("isoParse(%q) in America/New_York = %v, %v, want %v", c.text, got, ok, c.want)
+			t.Errorf("isoParse(%q) in America/New_York = %v, %v; want %v", c.text, got, ok, c.want)
 		}
 	}
 	if got, err := ParseISO("2026-09-16T10:00:00"); err != nil || got.Location() != time.Local {
-		t.Errorf("ParseISO of a naive time = %v, %v, want a time on the local clock", got, err)
+		t.Errorf("ParseISO naive time = %v, %v; want time.Local", got, err)
 	}
 }

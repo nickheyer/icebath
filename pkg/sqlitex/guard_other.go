@@ -2,15 +2,14 @@
 
 package sqlitex
 
-// Guarded reports whether the guard can lock on this system. This system offers neither an open file description lock nor a flock that
-// SQLite's record locks respect, so Hold leaves every Guard unchanged here
+// Guarded reports false because this platform lacks OFD locks or SQLite-compatible flock.
 func Guarded() bool { return false }
 
-// OwnDescriptors reports false: this system has no way to list the descriptors a process has open
+// OwnDescriptors reports false because this platform cannot enumerate open descriptors.
 func OwnDescriptors() ([]Descriptor, bool) { return nil, false }
 
-// guardLock returns an empty set of locks, because Hold never calls it on a system the guard can't lock
+// guardLock is a no-op returning an empty lock map on unsupported platforms.
 func guardLock(string) (map[guardFile]guardSpan, error) { return map[guardFile]guardSpan{}, nil }
 
-// guardUnlock returns nil, because guardLock never takes a lock here
+// guardUnlock is a no-op on unsupported platforms.
 func guardUnlock(map[guardFile]guardSpan) error { return nil }

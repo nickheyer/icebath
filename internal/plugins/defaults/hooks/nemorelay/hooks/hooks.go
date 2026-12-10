@@ -19,8 +19,7 @@ func Register(registry *hooks.Registry, rt *runtimes.Runtimes) {
 	registry.Register(points{runtimes: rt})
 }
 
-// Callbacks of the profile on every point the scopes of NeMo Relay follow, none while Relay is off for it. Each takes its steps in the
-// runtime within the step limit and never fails, so nothing a turn does waits on Relay past it or is blocked by it
+// Hooks returns NeMo Relay lifecycle hooks when enabled; handlers skip cleanly on errors so turns never block.
 func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 	if !runtimes.On(cfg) {
 		return nil
@@ -31,7 +30,7 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("NeMo Relay could not take a step, so the session goes on without it")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("NeMo Relay hook panicked; continuing without it")
 					}
 				}()
 				take(ctx, event)
@@ -105,7 +104,7 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 			}
 		}),
 	}
-	// A compaction starts a new segment only where the settings ask for one
+	// Only subscribe to compaction events when segment rotation is enabled.
 	if cfg.GetBool(nemorelayconfig.RotateOnCompaction) {
 		set = append(set, on(hooks.PostCompaction, func(ctx context.Context, event hooks.Event) {
 			if e, ok := event.(hooks.Compacted); ok {

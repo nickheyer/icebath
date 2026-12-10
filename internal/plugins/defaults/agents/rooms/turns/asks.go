@@ -18,12 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// maxTold is the character limit for a tool call's arguments or result in one event the hooks hear, a cut ending in "...". It bounds what is
-// piped to every hook process for each event, and the member's session keeps the full call
+// maxTold is the character limit for tool arguments or results emitted to profile hooks, bounding per-event payload size.
 const maxTold = 4000
 
-// Told each thing the session of the run does, from what drives the run, so it returns at once: prompts that changed and a session
-// the run goes on in are kept for the worker of the room, which is woken for them, and the hooks hear what the member does
+// watch receives live runner steps, notifies the worker of prompt or session updates, and forwards activity events to hooks.
 func (a *attempt) watch(step runner.Step) {
 	if step.Prompted || step.Continued != "" {
 		a.mu.Lock()
@@ -44,9 +42,7 @@ func (a *attempt) watch(step runner.Step) {
 	}
 }
 
-// Tells the hooks of the member's profile what the step is of what a member does: the text and the reasoning its reply grows by, what
-// it says between its steps, each tool it calls, how far one got and what it gave back, an approval or a question it stops for, and
-// what its session tells beside the reply
+// told emits hook events for deltas, reasoning, interim messages, tool calls, tool progress, prompts, questions, and notices.
 func (a *attempt) told(step runner.Step) {
 	if step.Delta != "" {
 		a.tell("message.delta", step.Delta, "")
@@ -85,7 +81,7 @@ func (a *attempt) told(step runner.Step) {
 	}
 }
 
-// Tells the hooks that the member stopped for the user, once for each prompt
+// open emits a request.opened hook event once per prompt ID.
 func (a *attempt) open(id, text string) {
 	a.mu.Lock()
 	again := a.opened == id
@@ -96,7 +92,7 @@ func (a *attempt) open(id, text string) {
 	}
 }
 
-// Queues one event of what the member does for the hooks of its profile, counted from 1 within the try. Nothing when none listens
+// tell dispatches a sequential RoomActivity hook event if hooks are subscribed.
 func (a *attempt) tell(kind, text, tool string) {
 	if !a.observed {
 		return
@@ -110,7 +106,7 @@ func (a *attempt) tell(kind, text, tool string) {
 		Tool: tool, DataUse: uses})
 }
 
-// Answers a room offers for an approval: once and deny, of those the prompt takes, both when it names neither
+// choices filters prompt options to once and deny, defaulting to both if neither is present.
 func choices(prompt runner.Approval) []string {
 	var out []string
 	for _, choice := range prompt.Choices {
@@ -124,10 +120,7 @@ func choices(prompt runner.Approval) []string {
 	return out
 }
 
-// Takes the approvals of a running try to the room and their answers back: the oldest prompt its session waits on is what the room
-// shows, in place of the one before, nothing once it waits on none. And an answer given in the room, from whichever icebath, is given
-// to the session that asked, here where it runs, and the prompt let go, while the member check of the room lets the member take it: an
-// answer the check keeps, or that it could not be run for, waits in the room for the next look
+// asks syncs active session approval prompts to the room and resolves prompts answered in the room while member authorization permits.
 func (w *worker) asks(ctx context.Context, a *attempt) {
 	r := w.runtime
 	a.mu.Lock()
@@ -135,7 +128,7 @@ func (w *worker) asks(ctx context.Context, a *attempt) {
 	a.prompted = false
 	a.mu.Unlock()
 	if changed && !w.shown(ctx, a, prompts) {
-		// What could not be written is written at the next look
+		// Retry writing the prompt update on the next poll.
 		a.mu.Lock()
 		a.prompted = true
 		a.mu.Unlock()
@@ -146,7 +139,7 @@ func (w *worker) asks(ctx context.Context, a *attempt) {
 	waiting, err := r.store.Waiting(ctx, a.found.ID)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "The approvals a room waits on could not be read")
+			r.troubled(ctx, err, "Failed to read pending room approvals")
 		}
 		return
 	}
@@ -166,29 +159,28 @@ func (w *worker) asks(ctx context.Context, a *attempt) {
 	}
 }
 
-// Whether the member check of the room lets the member of the try take the answer the room holds for its approval. A member the check
-// refuses keeps the answer waiting in the room, which is logged once for the approval, and so does a check that could not run
+// approves verifies that the room's member guard still authorizes the member to accept an approval answer.
 func (w *worker) approves(ctx context.Context, a *attempt, ask room.Ask) bool {
 	r := w.runtime
 	_, allowed, err := r.allowed(ctx, a.found, a.member, nil, 0, guardApprove)
 	switch {
 	case err != nil:
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "The room could not check that a member may take the answer to its approval")
+			r.troubled(ctx, err, "Failed to check member authorization for approval answer")
 		}
 		return false
 	case !allowed:
 		if a.withheld != ask.Request {
 			a.withheld = ask.Request
 			log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Str("approval", ask.Request).
-				Msg("The room no longer lets a member take the answer to its approval, so the answer waits in the room")
+				Msg("Member no longer authorized to accept approval answer; keeping answer pending in room")
 		}
 		return false
 	}
 	return true
 }
 
-// Has the room show what the try waits on now. false when that could not be written
+// shown updates the room's displayed approval prompt for the running attempt, returning false on write failure.
 func (w *worker) shown(ctx context.Context, a *attempt, prompts []runner.Approval) bool {
 	if len(prompts) == 0 {
 		if a.asked == "" || w.took(ctx, a.ask(runner.Approval{ID: a.asked})) {
@@ -204,18 +196,18 @@ func (w *worker) shown(ctx context.Context, a *attempt, prompts []runner.Approva
 	switch {
 	case err == nil:
 		a.asked = prompts[0].ID
-	// A try that is being stopped shows no prompt any more
+	// Stopping tasks no longer display prompts.
 	case errors.Is(err, room.ErrStaleTask) || w.fenced(err):
 	default:
-		w.runtime.troubled(ctx, err, "An approval a member of a room asks for could not be shown in the room")
+		w.runtime.troubled(ctx, err, "Failed to record room approval prompt")
 		return false
 	}
 	return true
 }
 
-// The prompt as the room keeps it for the try
+// ask converts a runner approval prompt into a room.Ask record.
 func (a *attempt) ask(prompt runner.Approval) room.Ask {
-	// A prompt that names no time to stop waiting at comes with the start of the count of times, which is none
+	// Normalize unset or epoch-zero deadlines to time.Time{}.
 	until := prompt.Deadline
 	if until.Unix() <= 0 {
 		until = time.Time{}
@@ -225,11 +217,11 @@ func (a *attempt) ask(prompt runner.Approval) room.Ask {
 		Request: prompt.ID, Command: prompt.Command, Reason: prompt.Reason, Title: prompt.Title, Choices: choices(prompt), Deadline: until}
 }
 
-// Lets go of the prompt in the room, as long as the reply of its member still waits on it for this try. false when that failed
+// took removes an answered or cleared approval prompt from the room store, returning false on failure.
 func (w *worker) took(ctx context.Context, ask room.Ask) bool {
 	err := w.runtime.store.Unwait(ctx, ask)
 	if err != nil && !w.fenced(err) {
-		w.runtime.troubled(ctx, err, "A room approval could not be released")
+		w.runtime.troubled(ctx, err, "Failed to clear room approval prompt")
 	}
 	return err == nil
 }

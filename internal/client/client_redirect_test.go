@@ -13,9 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 )
 
-// TestRemoteRefusesRedirects checks both connection kinds that Remote makes against two loopback servers on two ports. The server at the
-// address answers every call with a redirect to the other server. The call fails, the server at the address gets the user and password
-// when the address has them, and the other server never gets a request
+// TestRemoteRefusesRedirects verifies that Remote rejects HTTP redirects (with and without basic auth) without forwarding requests.
 func TestRemoteRefusesRedirects(t *testing.T) {
 	type took struct {
 		server string
@@ -52,17 +50,17 @@ func TestRemoteRefusesRedirects(t *testing.T) {
 		_, err := profilev1connect.NewProfileServiceClient(Remote(c.address, NewWindow(""), none)).List(ctx, &profilev1.ListRequest{})
 		cancel()
 		if err == nil {
-			t.Errorf("%s: the call through a redirect succeeded", c.address)
+			t.Errorf("%s: call through redirect unexpectedly succeeded", c.address)
 		}
 		mu.Lock()
 		taken := heard
 		heard = nil
 		mu.Unlock()
 		if len(taken) != 1 || taken[0].server != "home" {
-			t.Fatalf("%s: the servers took %+v", c.address, taken)
+			t.Fatalf("%s: recorded requests = %+v, want 1 request to home", c.address, taken)
 		}
 		if got := taken[0]; got.signed != (c.user != "") || got.user != c.user || got.pass != c.pass {
-			t.Errorf("%s: the server at the address got %+v", c.address, got)
+			t.Errorf("%s: home server got %+v (want signed=%v user=%q pass=%q)", c.address, got, c.user != "", c.user, c.pass)
 		}
 	}
 }

@@ -21,32 +21,23 @@ import (
 )
 
 const (
-	// pixelCols and pixelRows cap the cells for a picture drawn in pixels in a transcript, and blockCols and blockRows cap the cells for a
-	// picture drawn in text blocks, matching alpha. A pixel picture gets more room so that its text stays legible
+	// pixelCols/pixelRows and blockCols/blockRows cap inline transcript image dimensions.
 	pixelCols, pixelRows = 120, 20
 	blockCols, blockRows = 64, 16
-	// layoutsKept is the number of layouts kept awake, matching the 48 in alpha. Past that number, layouts fall asleep in least recently
-	// shown order. sleepersKept is the number of layouts kept asleep
+	// layoutsKept caps awake layouts (LRU); sleepersKept caps retained sleeping layouts.
 	layoutsKept, sleepersKept = 48, 1024
-	// picturesKept is the number of byte pictures kept so that the same bytes find the same picture again
+	// picturesKept caps interned byte-keyed Picture instances.
 	picturesKept = 64
-	// pixelsKitty and pixelsITerm cap the pixel count for a picture sent to a terminal that scales the picture, matching alpha. Kitty keeps
-	// up with more pixels than iTerm2. Sixel is drawn at the pixel size of its cells
+	// pixelsKitty and pixelsITerm cap target pixel counts for terminal-scaled images.
 	pixelsKitty, pixelsITerm = 1.0e6, 0.3e6
-	// headRead caps the bytes that the UI loop decodes from a base64 picture to read its size
+	// headRead caps prefix bytes decoded on the UI loop to inspect base64 image dimensions.
 	headRead = 256 << 10
 )
 
-// seed seeds the byte sums that identify byte pictures
+// seed hashes byte payloads for Picture interning.
 var seed = maphash.MakeSeed()
 
-// gallery keeps a terminal's pictures. pictures finds a picture by its file bytes' sum, and asked keeps the order the pictures were last
-// asked for in. layouts lists every layout in the order they were last shown. marks finds a layout drawn by position by any mark on its
-// cells, and ids finds a kitty layout by the low three bytes of any image id it uses. mark is the last mark given out. out and post are
-// where the pictures write their bytes and how the program hears that they came ready. mode is the setting's mode, workers limits the work
-// in progress, and laid counts the layouts that came ready. rev counts the changes to the layouts a frame can show, and turned counts the
-// frame changes the pictures made: a stage looks through a frame again only after rev moved, and draws the pictures at their frames again
-// after turned moved.
+// gallery manages interned pictures, active layouts, placement marks, and background layout workers.
 type gallery struct {
 	mode     string
 	pictures map[pictureKey]*Picture
@@ -63,22 +54,16 @@ type gallery struct {
 	turned   uint64
 }
 
-// Picture is a picture that a card shows, laid out on a box of cells the way the terminal draws and the setting asks. A card draws the
-// rows from Rows wherever it draws them, and does nothing else for them. Kitty cells are the picture. A picture the terminal places by
-// position is found in each composed frame by its cell marks, and drawn with that frame over its visible cells.
+// Picture represents an image or animation frame sequence rendered to terminal cells or placed graphics.
 type Picture struct {
 	t   *Terminal
 	key pictureKey
-	// data, text and frames are the picture source: the bytes of an image file, the base64 text for an image file, or frames with four
-	// bytes per pixel, fw by fh each
+	// Source payload: raw file bytes, base64 text, or RGBA frame buffers (fw by fh).
 	data   []byte
 	text   string
 	frames [][]byte
 	fw, fh int
-	// The terminal lock guards the fields below. mode is the picture's own mode, and an empty mode follows the setting. w and h are the
-	// upright pixel size, and sized reports whether they were read. headless reports whether the head of the text did not give the size,
-	// so the full text gives it off the UI loop. err explains why the picture cannot be drawn, frame is the frame shown, layouts lists the
-	// layouts made from the picture, and closed reports whether the picture was released
+	// Protected by t.mu.
 	mode     string
 	w, h     int
 	sized    bool
@@ -89,15 +74,14 @@ type Picture struct {
 	closed   bool
 }
 
-// pictureKey identifies a byte picture: the sum of its bytes, the byte count, and whether the bytes are base64 text
+// pictureKey interns byte-backed images by hash, size, and encoding.
 type pictureKey struct {
 	sum     uint64
 	size    int
 	encoded bool
 }
 
-// layoutKey identifies a layout: the box of cells, the drawing protocol, the cell size in pixels, and the surface color under text blocks
-// and under sixel and iTerm2 images, which are drawn opaque over the surface
+// layoutKey uniquely identifies a rendered layout for a given box, protocol, cell size, and background.
 type layoutKey struct {
 	cols, rows int
 	proto      Protocol
@@ -105,42 +89,38 @@ type layoutKey struct {
 	surface    color.RGBA
 }
 
-// layout is a picture laid out on a box of cells. A released layout beyond the layouts kept awake sleeps: the terminal releases its
-// images, and the layout keeps its marks and its image ids, so the rows a card kept show the picture again once the layout wakes, when it
-// is asked for or found on the screen.
+// layout stores rendered rows or image reels for a Picture; evicted awake layouts sleep while retaining marks and IDs.
 type layout struct {
 	p   *Picture
 	key layoutKey
-	// mark is the first mark for a layout drawn by position, which takes three marks for each row in its box (marks). ids are the image ids
-	// for kitty's frames.
+	// mark is the base underline-color tag for placed layouts; ids are Kitty image IDs per frame.
 	mark uint32
 	ids  []uint32
 	reel *Reel
-	// blocks has the text block rows for each frame, and marked has the marked rows for a protocol that draws by position
+	// blocks holds text-block rows per frame; marked holds placeholder rows for placed protocols.
 	blocks [][]string
 	marked []string
 	ready  bool
 	making bool
 	asleep bool
-	// over keeps the kitty rows last given out over a surface, with that surface
+	// over caches Kitty cell rows wrapped in the last requested background color.
 	over struct {
 		surface color.RGBA
 		rows    []string
 	}
 }
 
-// ReadyMsg reports that pictures laid out off the UI loop are ready, or that the picture drawing mode changed. Every card is drawn again
+// ReadyMsg notifies the program when async picture layouts complete or the graphics mode changes.
 type ReadyMsg struct{}
 
-// Writing sets the writer and the notifier for pictures. Pictures write their terminal bytes to out ahead of the next frame, in write
-// order, and call post to tell the program that pictures are ready. Post is called off the UI loop
+// Writing configures the terminal output writer and notification callback for picture sequences.
 func (t *Terminal) Writing(out io.Writer, post func(tea.Msg)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.gallery.out, t.gallery.post = out, post
 }
 
-// write writes raw to the terminal writer, and does nothing when no writer is set
+// write emits raw bytes to the configured terminal writer.
 func (t *Terminal) write(raw string) {
 	if raw == "" {
 		return
@@ -153,7 +133,7 @@ func (t *Terminal) write(raw string) {
 	}
 }
 
-// tell posts ReadyMsg to the program off the UI loop, so a card drawing on the UI loop never waits on the program
+// tell posts ReadyMsg asynchronously so UI-loop callers never block.
 func (t *Terminal) tell() {
 	t.mu.Lock()
 	post := t.gallery.post
@@ -163,8 +143,7 @@ func (t *Terminal) tell() {
 	}
 }
 
-// SetMode sets the drawing mode for pictures without their own mode, from the setting value. The cards are drawn again when the mode
-// changes
+// SetMode updates the default graphics mode and triggers a redraw if changed.
 func (t *Terminal) SetMode(mode string) {
 	mode = Mode(mode)
 	t.mu.Lock()
@@ -176,15 +155,14 @@ func (t *Terminal) SetMode(mode string) {
 	}
 }
 
-// Mode returns the drawing mode for pictures without their own mode
+// Mode returns the default graphics mode.
 func (t *Terminal) Mode() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return Mode(t.gallery.mode)
 }
 
-// Laid returns a count that moves each time pictures laid out off the UI loop are ready, so a card that drew temporary rows for a picture
-// draws the picture again. It returns 0 when t is nil
+// Laid returns the number of completed background picture layouts.
 func (t *Terminal) Laid() uint64 {
 	if t == nil {
 		return 0
@@ -192,18 +170,17 @@ func (t *Terminal) Laid() uint64 {
 	return t.gallery.laid.Load()
 }
 
-// Picture returns the picture for the image file bytes in data, and the same picture for the same bytes while the gallery keeps it
+// Picture returns an interned Picture for raw image bytes.
 func (t *Terminal) Picture(data []byte) *Picture {
 	return t.interned(pictureKey{sum: maphash.Bytes(seed, data), size: len(data)}, func(p *Picture) { p.data = data })
 }
 
-// Encoded returns the picture for an image file given as base64 text, such as MCP tool content. The text is decoded off the UI loop when
-// the picture is laid out, and the UI loop reads only its head for the size
+// Encoded returns an interned Picture for base64-encoded image bytes.
 func (t *Terminal) Encoded(text string) *Picture {
 	return t.interned(pictureKey{sum: maphash.String(seed, text), size: len(text), encoded: true}, func(p *Picture) { p.text = text })
 }
 
-// interned returns the picture for key, and makes it with fill when the gallery has no such picture
+// interned looks up or creates a Picture for key, evicting oldest entries beyond picturesKept.
 func (t *Terminal) interned(key pictureKey, fill func(p *Picture)) *Picture {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -218,7 +195,7 @@ func (t *Terminal) interned(key pictureKey, fill func(p *Picture)) *Picture {
 		g.pictures = map[pictureKey]*Picture{}
 	}
 	g.pictures[key] = p
-	// A picture forgotten here keeps being drawn by the cards that hold it, and is made again for whoever asks by its bytes next
+	// Evicted entries remain valid for callers holding a reference; new callers recreate them.
 	for len(g.asked) > picturesKept {
 		delete(g.pictures, g.asked[0])
 		g.asked = g.asked[1:]
@@ -226,8 +203,7 @@ func (t *Terminal) interned(key pictureKey, fill func(p *Picture)) *Picture {
 	return p
 }
 
-// Frames returns a picture of frames shown in turn, with four bytes per pixel and straight alpha, w by h each, such as sprite moves. The
-// card releases the picture with Close
+// Frames creates an animated Picture from straight-alpha RGBA frames; call Close to release.
 func (t *Terminal) Frames(frames [][]byte, w, h int) *Picture {
 	p := &Picture{t: t, frames: frames, fw: w, fh: h, w: w, h: h, sized: true, layouts: map[layoutKey]*layout{}}
 	if len(frames) == 0 || w <= 0 || h <= 0 {
@@ -241,8 +217,7 @@ func (t *Terminal) Frames(frames [][]byte, w, h int) *Picture {
 	return p
 }
 
-// Draw makes the picture use mode regardless of the app setting, for example for the pet's own setting. An empty mode follows the app
-// setting
+// Draw overrides the graphics mode for this picture, or clears the override if empty.
 func (p *Picture) Draw(mode string) {
 	if mode != "" {
 		mode = Mode(mode)
@@ -252,12 +227,7 @@ func (p *Picture) Draw(mode string) {
 	p.mode = mode
 }
 
-// Show shows one of the picture's frames, counted from the first and around, and reports whether the rows from Rows changed with it.
-//
-// Only text blocks draw each frame in different rows, so only for text blocks does the card that draws the rows draw again. Kitty cells
-// and a picture the terminal places by position keep their rows from frame to frame: the kit draws the new frame with the next frame the
-// window writes, and writes only that picture. So a card that animates a picture calls Show on its own clock, wherever it draws, and
-// draws again only when Show reports true. Any message the window takes writes the next frame, so the animation's own tick is enough.
+// Show advances to frame (modulo Count) and reports whether card rows changed (true only for text blocks).
 func (p *Picture) Show(frame int) bool {
 	t := p.t
 	t.mu.Lock()
@@ -272,7 +242,7 @@ func (p *Picture) Show(frame int) bool {
 	return !pick.Off && pick.Protocol == None
 }
 
-// Count returns the number of frames, or 1 for a picture made from a file
+// Count returns the frame count (1 for static images).
 func (p *Picture) Count() int {
 	if p.frames != nil {
 		return len(p.frames)
@@ -280,8 +250,7 @@ func (p *Picture) Count() int {
 	return 1
 }
 
-// Size returns the upright width and height in pixels, read from the picture head the first time, or an error that explains why the
-// picture cannot be drawn
+// Size returns upright pixel dimensions from header bytes, or any decode error.
 func (p *Picture) Size() (int, int, error) {
 	p.t.mu.Lock()
 	defer p.t.mu.Unlock()
@@ -289,15 +258,14 @@ func (p *Picture) Size() (int, int, error) {
 	return p.w, p.h, p.err
 }
 
-// Way returns the current drawing pick for the picture, from its mode and the terminal
+// Way returns the resolved Pick for this picture.
 func (p *Picture) Way() Pick {
 	p.t.mu.Lock()
 	defer p.t.mu.Unlock()
 	return p.t.pickLocked(p.modeLocked())
 }
 
-// Inline returns the maximum room for a picture in a transcript width cells wide: 120 by 20 cells drawn in pixels and 64 by 16 in text
-// blocks, matching alpha
+// Inline returns the maximum transcript cell dimensions for width.
 func (p *Picture) Inline(width int) (int, int) {
 	if p.Way().Protocol == None {
 		return max(min(width, blockCols), 1), blockRows
@@ -305,7 +273,7 @@ func (p *Picture) Inline(width int) (int, int) {
 	return max(min(width, pixelCols), 1), pixelRows
 }
 
-// modeLocked returns the picture's own mode, or the setting mode when the picture has no mode
+// modeLocked returns the picture's mode override or the gallery default.
 func (p *Picture) modeLocked() string {
 	if p.mode != "" {
 		return p.mode
@@ -313,8 +281,7 @@ func (p *Picture) modeLocked() string {
 	return p.t.gallery.mode
 }
 
-// sizeLocked reads the upright pixel size from the picture head, with the lock held. A base64 picture with a head that does not give the
-// size is sized off the UI loop when it is laid out
+// sizeLocked parses image dimensions from header bytes under t.mu, deferring large headless base64 payloads to background workers.
 func (p *Picture) sizeLocked() {
 	if p.sized || p.err != nil || p.headless {
 		return
@@ -338,10 +305,7 @@ func (p *Picture) sizeLocked() {
 	}
 }
 
-// Rows returns the picture's rows laid out within cols by rows cells over a surface in the given color, the way a card draws them, and
-// whether they are the picture: kitty U+10EEEE cells, blank cells marked for the terminal to place the picture over, or block glyphs.
-// While a picture is laid out off the UI loop the first time, Rows returns blank rows in its size and reports false. It returns nil when
-// pictures are off or the picture can't be drawn.
+// Rows returns cell rows for cols by rows over surface and reports whether the layout is ready.
 func (p *Picture) Rows(cols, rows int, surface color.Color) ([]string, bool) {
 	t := p.t
 	if cols <= 0 || rows <= 0 {
@@ -387,7 +351,7 @@ func (p *Picture) Rows(cols, rows int, surface color.Color) ([]string, bool) {
 		t.wakeLocked(l)
 	}
 	frame := mod(p.frame, p.Count())
-	// Kitty cells always identify the first frame, whatever frame shows: the renderer writes them in the shown frame's color (Pictures)
+	// Kitty cells always reference frame 0; frame swaps update foreground colors in Pictures.
 	cells := func() []string { return imageCells(l.ids[0], key.cols, key.rows) }
 	marked := func() []string { return l.marked }
 	if !l.ready {
@@ -412,9 +376,7 @@ func (p *Picture) Rows(cols, rows int, surface color.Color) ([]string, bool) {
 	return nil, true
 }
 
-// lying returns the rows for a kitty picture over the surface a card draws it on, kept for that surface. Its cells take the surface's
-// color, which shows where the picture is clear and past its edge in its last cells, the same way the surface shows under sixel and
-// iTerm2 images laid over it. Rows for every other way, and rows over no surface, are returned unchanged.
+// lying wraps Kitty rows with the card's background color so transparent/partial edge cells match.
 func (l *layout) lying(surface color.Color, rows func() []string) []string {
 	if surface == nil || (l.key.proto != KittyCells && l.key.proto != KittyPlaced) {
 		return rows()
@@ -432,8 +394,7 @@ func (l *layout) lying(surface color.Color, rows func() []string) []string {
 	return out
 }
 
-// Close releases the picture. The terminal releases every image for the picture and drops every picture layout. The picture draws
-// nothing after that
+// Close marks the picture closed, drops its layouts, and releases terminal images.
 func (p *Picture) Close() {
 	t := p.t
 	t.mu.Lock()
@@ -446,14 +407,13 @@ func (p *Picture) Close() {
 	t.release(gone)
 }
 
-// placed reports whether protocol p draws a picture by screen position over marked cells
+// placed reports whether protocol p positions images over underline-marked cells.
 func placed(p Protocol) bool { return p == KittyPlaced || p == Sixel || p == ITerm }
 
-// blank returns blank rows for a box of cols by rows cells
+// blank returns cols by rows space-filled rows.
 func blank(cols, rows int) []string { return slices.Repeat([]string{strings.Repeat(" ", cols)}, rows) }
 
-// fitBox returns the cells that a picture of w by h pixels takes at its own size, or shrunk into the room with its proportions kept,
-// never grown past its pixels, for cells of cw by ch pixels, matching alpha
+// fitBox scales (w, h) pixels to fit within cols by rows cells without upscaling.
 func fitBox(w, h, cols, rows, cw, ch int) (int, int) {
 	cw, ch = max(cw, 1), max(ch, 1)
 	f := math.Min(1, math.Min(float64(cols*cw)/float64(max(w, 1)), float64(rows*ch)/float64(max(h, 1))))
@@ -462,7 +422,7 @@ func fitBox(w, h, cols, rows, cw, ch int) (int, int) {
 	return min(max(c, 1), cols), min(max(r, 1), rows)
 }
 
-// rgbaOf returns c as opaque straight RGBA, or opaque black when c is nil
+// rgbaOf converts c to opaque RGBA, defaulting to opaque black if nil.
 func rgbaOf(c color.Color) color.RGBA {
 	if c == nil {
 		return color.RGBA{A: 0xff}
@@ -471,9 +431,7 @@ func rgbaOf(c color.Color) color.RGBA {
 	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0xff}
 }
 
-// The kinds of mark in a box row: the row's first cell, the cells between, and the row's last cell. A cell's mark is the layout's first
-// mark, plus three for each row above the cell, plus the cell's kind. So a cell found on the screen tells its row, and at either end of
-// the row, its column.
+// Cell mark offsets within each row to identify row index and left/right edges.
 const (
 	markFirst = iota
 	markMiddle
@@ -481,10 +439,10 @@ const (
 	markKinds
 )
 
-// marks returns the number of marks a box with that many rows takes.
+// marks returns the total underline-color marks needed for rows.
 func marks(rows int) int { return markKinds * rows }
 
-// kindAt returns the mark kind for a column in a row that is cols wide. A row one column wide has only its first cell.
+// kindAt returns markFirst, markMiddle, or markLast for col in a row of width cols.
 func kindAt(col, cols int) int {
 	switch {
 	case col == 0:
@@ -495,8 +453,7 @@ func kindAt(col, cols int) int {
 	return markMiddle
 }
 
-// markLocked returns the first of n free consecutive marks, with the lock held. A mark is the three bytes of an underline color, never
-// zero. The layouts kept awake and asleep use a small share of the marks, so a free run is always found.
+// markLocked allocates n consecutive non-zero 24-bit underline-color marks.
 func (t *Terminal) markLocked(n int) uint32 {
 	g := &t.gallery
 	for {
@@ -519,7 +476,7 @@ func (t *Terminal) markLocked(n int) uint32 {
 	}
 }
 
-// keepLocked keeps a new layout in its picture's layouts and the terminal's layouts, with the lock held.
+// keepLocked registers layout l in the picture and gallery tables.
 func (t *Terminal) keepLocked(l *layout) {
 	g := &t.gallery
 	l.p.layouts[l.key] = l
@@ -541,7 +498,7 @@ func (t *Terminal) keepLocked(l *layout) {
 	l.asleep = true
 }
 
-// shownLocked moves l to the end of the kept layouts, which marks it as the layout shown last
+// shownLocked moves l to the MRU end of gallery.layouts.
 func (t *Terminal) shownLocked(l *layout) {
 	g := &t.gallery
 	if n := len(g.layouts); n > 0 && g.layouts[n-1] == l {
@@ -552,7 +509,7 @@ func (t *Terminal) shownLocked(l *layout) {
 	}
 }
 
-// wakeLocked lays a sleeping layout out again off the UI loop, with the lock held
+// wakeLocked schedules a sleeping layout for background rendering.
 func (t *Terminal) wakeLocked(l *layout) {
 	if l.making {
 		return
@@ -565,8 +522,7 @@ func (t *Terminal) wakeLocked(l *layout) {
 	go t.lay(l)
 }
 
-// made is the result of laying a picture out: the reel for a way drawn in pixels, the rows of text blocks, the marked rows, and the size
-// of a picture with an unknown size until then.
+// made holds the output of a background layout build.
 type made struct {
 	reel   *Reel
 	blocks [][]string
@@ -576,8 +532,7 @@ type made struct {
 	err    error
 }
 
-// lay lays the picture out off the UI loop, a few at a time, then keeps the result, puts the layouts past the kept number to sleep, sends
-// the frames of kitty cells to the terminal and tells the program.
+// lay builds layout l on a bounded worker pool, updates state, and triggers redraws.
 func (t *Terminal) lay(l *layout) {
 	t.mu.Lock()
 	workers := t.gallery.workers
@@ -598,13 +553,13 @@ func (t *Terminal) lay(l *layout) {
 		p.w, p.h, p.sized = m.w, m.h, true
 		l.ready = true
 	case l.asleep || p.closed || p.layouts[l.key] != l:
-		// The layout went to sleep or was dropped while it was being made, so the new reel is released too
+		// Release newly created reel if the layout slept or closed while building.
 		if m.reel != nil {
 			gone = append(gone, m.reel)
 		}
 	default:
 		l.reel, l.blocks, l.marked, l.ready = m.reel, m.blocks, m.marked, true
-		// Kitty cells are the picture: its frames are sent now, and its rows identify them
+		// Transmit Kitty cell frames immediately; rows already reference their IDs.
 		if l.reel != nil && l.reel.proto == KittyCells {
 			raw = l.reel.send()
 		}
@@ -618,7 +573,7 @@ func (t *Terminal) lay(l *layout) {
 	t.tell()
 }
 
-// release makes the terminal release the images for reels
+// release writes terminal delete sequences for reels.
 func (t *Terminal) release(reels []*Reel) {
 	var b strings.Builder
 	for _, r := range reels {
@@ -627,8 +582,7 @@ func (t *Terminal) release(reels []*Reel) {
 	t.write(b.String())
 }
 
-// tidyLocked puts the layouts past the number kept awake to sleep, the least recently shown first, and forgets the sleeping layouts past
-// the number kept asleep, with the lock held. It returns the reels with images the terminal is to release.
+// tidyLocked evicts excess awake layouts to sleep and drops excess sleeping layouts.
 func (t *Terminal) tidyLocked() []*Reel {
 	g := &t.gallery
 	awake, asleep := 0, 0
@@ -667,7 +621,7 @@ func (t *Terminal) tidyLocked() []*Reel {
 	return gone
 }
 
-// dropLocked forgets a layout entirely, with the lock held. It returns the layout's reel, with images the terminal is to release.
+// dropLocked removes layout l and returns its reel for release.
 func (t *Terminal) dropLocked(l *layout) []*Reel {
 	g := &t.gallery
 	g.rev++
@@ -696,8 +650,7 @@ func (t *Terminal) dropLocked(l *layout) []*Reel {
 	return []*Reel{reel}
 }
 
-// build makes the layout: the picture decoded and fitted to its box, then laid out the layout's way. A text picture with an unknown size
-// is only sized, so the next rows asked for use its own box.
+// build decodes, scales, and encodes a layout on a background worker.
 func (t *Terminal) build(l *layout, sized bool) made {
 	p, key := l.p, l.key
 	data := p.data
@@ -749,9 +702,7 @@ func (t *Terminal) build(l *layout, sized bool) made {
 	return m
 }
 
-// target returns the pixels for a box w by h pixels in the given way. Kitty and iTerm2 take the box shrunk to the pixels they accept, with
-// its proportions kept, and text blocks take the box itself. Sixel takes the box cut to whole bands of six pixel rows: a terminal draws a
-// sixel image in whole bands, and a band past the box's last row would cover the row under it, or scroll the screen from the last row.
+// target computes scaled pixel dimensions for proto, aligning Sixel height to sixelBand.
 func target(w, h int, proto Protocol) (int, int) {
 	w, h = max(w, 1), max(h, 1)
 	limit := 0.0
@@ -772,7 +723,7 @@ func target(w, h int, proto Protocol) (int, int) {
 	return max(int(float64(w)*f), 1), max(int(float64(h)*f), 1)
 }
 
-// within shrinks img to fit within w by h pixels with its proportions kept, and never grows it
+// within downscales img to fit within w by h without upscaling.
 func within(img *image.NRGBA, w, h int) *image.NRGBA {
 	iw, ih := img.Rect.Dx(), img.Rect.Dy()
 	if iw <= w && ih <= h {
@@ -782,9 +733,7 @@ func within(img *image.NRGBA, w, h int) *image.NRGBA {
 	return resampled(img, max(int(math.Round(float64(iw)*f)), 1), max(int(math.Round(float64(ih)*f)), 1))
 }
 
-// canvas returns a w by h pixel box with four bytes per pixel and the picture at its top left. For kitty, the rest of the box is clear,
-// and kitty shows the cells under the clear pixels. For sixel and iTerm2, the picture is blended over the surface and the rest of the box
-// is the opaque surface, so a frame drawn over another frame hides the earlier frame completely
+// canvas composites img onto a w by h RGBA buffer (transparent for Kitty, opaque surface-blended for Sixel/iTerm2).
 func canvas(img *image.NRGBA, w, h int, proto Protocol, surface color.RGBA) []byte {
 	out := make([]byte, w*h*4)
 	opaque := proto == Sixel || proto == ITerm
@@ -811,8 +760,7 @@ func canvas(img *image.NRGBA, w, h int, proto Protocol, surface color.RGBA) []by
 	return out
 }
 
-// blocksOf returns block glyph rows for img over cols by rows cells of cw by ch pixels, at the top left over the surface. Each cell gets
-// the mosaic glyph and two colors closest to the samples under the cell, and a cell that the picture leaves clear stays blank
+// blocksOf renders img into mosaic block-glyph rows over surface.
 func blocksOf(img *image.NRGBA, cols, rows, cw, ch int, surface color.RGBA) []string {
 	c := mosaic.New(cols, rows)
 	sw := max(int(math.Round(float64(img.Rect.Dx())*mosaic.Sub/float64(max(cw, 1)))), 1)
@@ -846,15 +794,12 @@ func blocksOf(img *image.NRGBA, cols, rows, cw, ch int, surface color.RGBA) []st
 	return out
 }
 
-// channels returns the red, green and blue values in c as SGR parameters
+// channels formats c as semicolon-separated RGB SGR parameters.
 func channels(c color.RGBA) string {
 	return strconv.Itoa(int(c.R)) + ";" + strconv.Itoa(int(c.G)) + ";" + strconv.Itoa(int(c.B))
 }
 
-// markedRows returns rows of blank cells marked by underline colors, which no underline shows: the cells a picture is placed over by
-// position, found on the screen by Scan. In each row, the first cell, the cells between and the last cell carry their kind's mark for
-// that row (kindAt). Under sixel and iTerm2 the cells have the surface color the layout is made for. Under kitty, with one layout for
-// every surface, they have no color, and lying gives them the surface each card asks for.
+// markedRows generates placeholder rows with 24-bit underline color marks encoding row and edge position.
 func markedRows(mark uint32, cols, rows int, surface color.RGBA, filled bool) []string {
 	open := func(m uint32) string {
 		seq := "\x1b[58;2;" + strconv.Itoa(int(m>>16&0xff)) + ";" + strconv.Itoa(int(m>>8&0xff)) + ";" + strconv.Itoa(int(m&0xff))
@@ -883,8 +828,7 @@ func markedRows(mark uint32, cols, rows int, surface color.RGBA, filled bool) []
 	return out
 }
 
-// markOf returns the mark on a cell placed by position, and false on any other cell. A cell placed by position is a blank one cell wide
-// with an underline color and no underline.
+// markOf extracts the 24-bit underline color mark from a marked cell.
 func markOf(c *uv.Cell) (uint32, bool) {
 	if c == nil || c.Style.UnderlineColor == nil || c.Style.Underline != uv.UnderlineNone || c.Width != 1 || c.Content != " " {
 		return 0, false
@@ -893,14 +837,13 @@ func markOf(c *uv.Cell) (uint32, bool) {
 	return r>>8<<16 | g>>8<<8 | b>>8, true
 }
 
-// Pictured reports whether a cell belongs to a picture: a kitty U+10EEEE cell or a cell marked for a picture placed by position. Its colors
-// identify the picture, so nothing that tints cells changes them, and any cell drawn over it belongs to no picture.
+// Pictured reports whether c belongs to a Kitty image cell or a placed-image mark cell.
 func Pictured(c *uv.Cell) bool {
 	_, marked := markOf(c)
 	return marked || ImageCell(c)
 }
 
-// idOf returns the low three bytes of the image id that a kitty U+10EEEE cell identifies by its color.
+// idOf extracts the 24-bit Kitty image ID from a placeholder cell.
 func idOf(c *uv.Cell) (uint32, bool) {
 	if !ImageCell(c) || c.Style.Fg == nil {
 		return 0, false
@@ -909,31 +852,28 @@ func idOf(c *uv.Cell) (uint32, bool) {
 	return r>>8<<16 | g>>8<<8 | b>>8, true
 }
 
-// Spot is a picture placed by position, the way a composed frame shows it: its box's top left cell on the screen, which may lie past an
-// edge, the box size, the visible parts of the box, and the picture.
+// Spot describes a placed image's screen rectangle and visible regions.
 type Spot struct {
 	X, Y, Cols, Rows int
-	// parts are the rectangles of visible box cells, in box cells. It is nil when the whole box shows.
+	// parts lists visible sub-rectangles in box coordinates, or nil when unclipped.
 	parts []image.Rectangle
 	l     *layout
 	reel  *Reel
 }
 
-// Scene is what a composed frame shows: the pictures placed by position, and the kitty cell layouts.
+// Scene holds placed spots and Kitty cell layouts found in a composed frame.
 type Scene struct {
 	spots []Spot
 	cells []*layout
 }
 
-// run is a run of cells from one box row drawn by position, found side by side in a screen row: the screen row, the columns from x0 up to
-// x1, the box row, and the kinds of the run's first and last cells.
+// run is a contiguous horizontal span of marked cells belonging to one layout row.
 type run struct {
 	y, x0, x1, row int
 	first, last    int
 }
 
-// runAt returns the run of cells from one row in the layout's box that starts at the column: cells side by side marked for the same row,
-// with a first cell only at the run's start and a last cell only at its end.
+// runAt scans a contiguous run of cells from the same layout row starting at x.
 func (g *gallery) runAt(line uv.Line, x, y int, l *layout, mark uint32) run {
 	at := int(mark - l.mark)
 	r := run{y: y, x0: x, x1: x + 1, row: at / markKinds, first: at % markKinds, last: at % markKinds}
@@ -952,7 +892,7 @@ func (g *gallery) runAt(line uv.Line, x, y int, l *layout, mark uint32) run {
 	return r
 }
 
-// origin returns the screen column where a run's box starts, known when the run includes the box's first or last cell.
+// origin computes the screen X coordinate of the box's left edge from a run containing a first or last cell.
 func (r run) origin(cols int) (int, bool) {
 	switch {
 	case r.first == markFirst:
@@ -963,17 +903,13 @@ func (r run) origin(cols int) (int, bool) {
 	return 0, false
 }
 
-// fits reports whether the run lies in a box that starts at the screen column, with each end of the run being the kind of cell that the
-// box has in that column.
+// fits reports whether run r aligns with a box starting at x0 of width cols.
 func (r run) fits(x0, cols int) bool {
 	c0, c1 := r.x0-x0, r.x1-x0
 	return c0 >= 0 && c1 <= cols && c1 > c0 && kindAt(c0, cols) == r.first && kindAt(c1-1, cols) == r.last
 }
 
-// spotsOf groups the runs found on the screen for a layout into the boxes they show, by the top left cell each run puts its box at. A run
-// with neither end of its row joins the one box on its rows that fits it, and is dropped where no box or several boxes fit it. A run
-// that does not fit the box its own ends point to is dropped: its cells were moved apart from the rest of the box, so they tell nothing
-// true about the box position.
+// spotsOf groups runs into placed Spot boxes, discarding fragmented runs.
 func spotsOf(l *layout, runs []run) []Spot {
 	cols, rows := l.key.cols, l.key.rows
 	type corner struct{ x, y int }
@@ -1013,8 +949,7 @@ func spotsOf(l *layout, runs []run) []Spot {
 	return spots
 }
 
-// parts returns rectangles that cover the box cells the runs show, in box cells, nil when the runs show the whole box. Each rectangle is
-// a run in a row, grown down over the rows that show the same run.
+// parts coalesces visible cell runs into maximal rectangles, returning nil if the whole box is visible.
 func parts(runs []run, x0, y0, cols, rows int) []image.Rectangle {
 	shown := make([]bool, cols*rows)
 	n := 0
@@ -1054,7 +989,7 @@ func parts(runs []run, x0, y0, cols, rows int) []image.Rectangle {
 	return out
 }
 
-// spans reports whether a box row shows every cell from the column c up to end, and neither cell beside them.
+// spans reports whether line[c:end] is exclusively true.
 func spans(line []bool, c, end int) bool {
 	if c > 0 && line[c-1] || end < len(line) && line[end] {
 		return false
@@ -1062,11 +997,7 @@ func spans(line []bool, c, end int) bool {
 	return !slices.Contains(line[c:end], false)
 }
 
-// Scan looks through a composed frame for the pictures it shows. A picture placed by position is found by its cell marks: each mark
-// identifies its layout, its box row, and whether the cell is the row's first or last cell. So each box in the frame is found with its
-// visible cells, however much of it something covers or an edge cuts. Every layout found counts as shown, and a sleeping layout wakes,
-// so a card's kept rows show the picture again. Kitty cells with frames the terminal no longer has, such as after the session was given
-// back, have their frames sent again ahead of the frame.
+// Scan inspects composed lines for marked cells and Kitty placeholders, waking sleeping layouts as needed.
 func (t *Terminal) Scan(lines []uv.Line) Scene {
 	t.mu.Lock()
 	g := &t.gallery
@@ -1122,10 +1053,7 @@ func (t *Terminal) Scan(lines []uv.Line) Scene {
 	return scene
 }
 
-// Pictures turns what a frame shows into what the renderer draws with it: each picture placed by position at its shown frame, over its
-// visible box cells, and the colors that move each picture in kitty cells to its shown frame. Kitty placed crops its image to the
-// visible parts of a box. Sixel and iTerm2 draw an image whole or not at all, so a box with a cell that something covers or an edge cuts
-// is not drawn until the whole box shows again.
+// Pictures converts a scanned Scene into tty.Pictures placement and color-swap operations.
 func (t *Terminal) Pictures(scene Scene) tty.Pictures {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1152,19 +1080,17 @@ func (t *Terminal) Pictures(scene Scene) tty.Pictures {
 	return out
 }
 
-// cellColor returns the color that kitty cells use for an image id: the id's low three bytes.
+// cellColor converts the low 24 bits of a Kitty image ID into a tty.Color.
 func cellColor(id uint32) tty.Color { return tty.RGB(uint8(id>>16), uint8(id>>8), uint8(id)) }
 
-// Revision returns the count of changes to the layouts a frame can show, and the count of frame changes the pictures made.
+// Revision returns layout and frame change counters.
 func (t *Terminal) Revision() (layouts, frames uint64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.gallery.rev, t.gallery.turned
 }
 
-// Forget deletes every image the pictures gave the terminal, and makes each picture send its images again when it is next drawn. It is
-// called when the session is given back to the shell or to a command, because a terminal may clear its images once the alternate screen
-// is left. It returns the bytes that delete the images, which the renderer writes before it leaves the alternate screen.
+// Forget invalidates transmitted terminal images before leaving the alternate screen.
 func (t *Terminal) Forget() []byte {
 	t.mu.Lock()
 	var reels []*Reel
@@ -1182,8 +1108,7 @@ func (t *Terminal) Forget() []byte {
 	return b
 }
 
-// Wipe returns the bytes that delete every image icebath gives a kitty terminal without knowing them, by the range of image ids icebath
-// gives out, for the guard to write if the program dies. It is empty where the terminal does not draw kitty's images.
+// Wipe returns the Kitty range-delete sequence for all icebath image IDs.
 func (t *Terminal) Wipe() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1193,8 +1118,7 @@ func (t *Terminal) Wipe() string {
 	return t.wipe
 }
 
-// Shed releases picture memory when the process's memory nears its limit: the least recently shown half of the awake layouts sleeps, or
-// every awake layout, and the terminal releases their images. The rows that cards kept wake the layouts when they show again.
+// Shed puts half or all awake layouts to sleep and releases their terminal images on memory pressure.
 func (t *Terminal) Shed(all bool) {
 	t.mu.Lock()
 	g := &t.gallery
@@ -1220,8 +1144,7 @@ func (t *Terminal) Shed(all bool) {
 	t.release(gone)
 }
 
-// Release makes the terminal release every image of every picture when the app quits. No picture is drawn after it, so the next frame
-// takes every picture placed by position off the screen.
+// Release deletes all terminal images on exit.
 func (t *Terminal) Release() {
 	t.mu.Lock()
 	g := &t.gallery

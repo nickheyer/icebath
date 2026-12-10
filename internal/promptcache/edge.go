@@ -11,15 +11,15 @@ import (
 )
 
 const (
-	// CompactShare is the least share of the compaction threshold a chat's context holds for the cache edge to compact it
+	// CompactShare is the minimum fraction of the compaction threshold required for cache-edge compaction
 	CompactShare = 0.5
-	// Trigger is the trigger a compaction at the cache edge is reported under
+	// Trigger is the compaction trigger label for cache-edge compactions
 	Trigger = "cache_expiry"
-	// Budget is how many idle keep-alives one user message gets
+	// Budget is the maximum number of idle keep-alives per user message
 	Budget = 3
 )
 
-// The edge actions Claim returns and the owner runs
+// Cache-edge actions returned by Claim and executed by Owner.Act.
 const (
 	Compact = "compact"
 	Offload = "offload"
@@ -27,51 +27,46 @@ const (
 
 const due = "due"
 
-// Edge is what the cache edge calls for now: Action is Compact, Offload or empty, and Compact and Offload say why each step is or is not
-// due, "due" when it is
+// Edge represents the current cache-edge decision: Action ("compact", "offload", or "") and per-action status ("due" or skip reason).
 type Edge struct {
 	Action, Compact, Offload string
 }
 
-// Pace is who paces a session: a subagent, a side agent, a session whose parent keeps its prefix warm, a run of one task nobody comes back
-// to, and the session's source
+// Pace describes session pacing flags (Delegate, Side, Skip, Finite) and the request Source.
 type Pace struct {
 	Delegate, Side, Skip, Finite bool
 	Source                       string
 }
 
-// Human reports a chat a person types into
+// Human reports whether the session is an interactive user session eligible for long cache warming.
 func (p Pace) Human() bool {
 	if p.Delegate || p.Side || p.Skip || p.Finite {
 		return false
 	}
-	// The cache duration's automatic pick is the shorter one exactly for a source that runs at a machine's pace
+	// Only interactive human sources resolve to CacheLong under automatic TTL.
 	return (*transport.Registry)(nil).CacheTime(nil, &provider.Request{Source: p.Source}, provider.Route{}) == transportconfig.CacheLong
 }
 
-// Size is what the cache edge reads of a session's context, filled by the owner from its compression engine
+// Size supplies context and compressor metrics from the owner for cache-edge decisions.
 type Size struct {
-	// Enabled reports compression on, and Holder a runtime that keeps the context itself
+	// Enabled indicates compression is active; Holder indicates the runtime manages context itself
 	Enabled, Holder bool
-	// Threshold is the prompt size compression starts at, and Context the provider's count of the newest request
+	// Threshold is the compaction token threshold; Context is the latest request token count
 	Threshold, Context int
-	// Rough is the rough size of the session now, Baseline the rough size its last compaction left, 0 when it never compacted, and Floor
-	// the growth past it a session needs before it is compacted again
+	// Rough is the current rough token count; Baseline is the post-compaction size (0 if uncompacted); Floor is the required growth before re-compacting
 	Rough, Baseline, Floor int
-	// Blocked is why the compressor holds compaction off now, empty when it does not
+	// Blocked is the compressor block reason, or empty if unblocked
 	Blocked string
 }
 
-// spent is a budget of keep-alives that ended: the moment the next keep-alive would have gone out, which the compaction edge decides at,
-// the entry's lifetime and the prompt it was for
+// spent records an exhausted keep-alive budget with the scheduled compaction check time, entry TTL, and witness.
 type spent struct {
 	due     time.Time
 	life    time.Duration
 	witness Witness
 }
 
-// Decision returns what the cache edge calls for now, without claiming it. releasing is the owner releasing the chat, which ends a live
-// budget now
+// Decision evaluates the current cache-edge action without latching it. Set releasing when the owner is releasing the chat.
 func (c *Chat) Decision(releasing bool, now time.Time, size Size, pace Pace) Edge {
 	live := c.host.owner.Witness(c.id())
 	c.mu.Lock()
@@ -80,9 +75,7 @@ func (c *Chat) Decision(releasing bool, now time.Time, size Size, pace Pace) Edg
 	return c.decide(releasing, now, &size, pace, live)
 }
 
-// Claim decides the cache edge and latches it in one step: Compact takes the ended budget, so the stretch compacts once, and at a release
-// ends the live keep-alives first; Offload marks the stretch offloaded. The owner runs the action returned; nothing is sent after either
-// until the next user message
+// Claim evaluates and latches the cache-edge action once per idle stretch, stopping active keep-alives when releasing triggers Compact.
 func (c *Chat) Claim(releasing bool, now time.Time, size Size, pace Pace) string {
 	live := c.host.owner.Witness(c.id())
 	c.mu.Lock()
@@ -92,7 +85,7 @@ func (c *Chat) Claim(releasing bool, now time.Time, size Size, pace Pace) string
 	switch action {
 	case Compact:
 		if releasing {
-			c.stop("owner releasing the agent: compacting first", true)
+			c.stop("owner releasing session for compaction", true)
 		}
 		c.spent, c.compacted = nil, true
 	case Offload:
@@ -102,14 +95,13 @@ func (c *Chat) Claim(releasing bool, now time.Time, size Size, pace Pace) string
 	return action
 }
 
-// IsCold reports whether a rewrite of the chat's history breaks no cache: its route changed, or its proven or declared window is past
-// its end and no keep-alive awaits its reply
+// IsCold reports whether rewriting c's history will not invalidate a live cache.
 func IsCold(c *Chat, now time.Time) bool {
 	window, inFlight := c.Snapshot()
 	return coldAt(window, inFlight, now)
 }
 
-// decide returns the edge decision. A nil size leaves out what only the owner knows: the context's size and the compressor's state
+// decide evaluates compaction and offload readiness; a nil size omits owner-supplied context and compressor checks.
 func (c *Chat) decide(releasing bool, now time.Time, size *Size, pace Pace, live Witness) Edge {
 	window := c.clock.window(live)
 	compact := c.compaction(releasing, now, size, pace, live, window)
@@ -126,9 +118,7 @@ func (c *Chat) decide(releasing bool, now time.Time, size *Size, pace Pace, live
 	return edge
 }
 
-// compaction returns why the compaction edge is not due now, "due" when it is: the chat's budget of keep-alives ended, at a release a
-// live one ends now, on a proven or declared window of any tier whose prompt did not change, the chat is a person's, its context is at
-// least CompactShare of the threshold and grew since its last compaction, and nothing compacted it this stretch
+// compaction returns "due" if the session is eligible for cache-edge compaction, or the reason why it is skipped.
 func (c *Chat) compaction(releasing bool, now time.Time, size *Size, pace Pace, live Witness, window *Window) string {
 	ended := c.spent
 	if ended == nil && releasing && c.run != nil {
@@ -154,7 +144,7 @@ func (c *Chat) compaction(releasing bool, now time.Time, size *Size, pace Pace, 
 	return cmp.Or(reason, due)
 }
 
-// sessionGate returns why the chat is never compacted at the cache edge, empty when it may be
+// sessionGate returns the block reason if session settings or pace prevent compaction, or empty if eligible.
 func sessionGate(size *Size, pace Pace) string {
 	switch {
 	case size != nil && !size.Enabled:
@@ -171,8 +161,7 @@ func sessionGate(size *Size, pace Pace) string {
 	return ""
 }
 
-// windowGate returns why the ended budget's window does not compact now, empty when it does. Warmth is not checked: the summary is a fresh
-// request, so a decision just past the entry's end still compacts before the next message
+// windowGate checks timing, window confidence, and witness continuity for compaction.
 func windowGate(at time.Time, witness, live Witness, window *Window, now time.Time) string {
 	switch {
 	case now.Before(at):
@@ -185,8 +174,7 @@ func windowGate(at time.Time, witness, live Witness, window *Window, now time.Ti
 	return ""
 }
 
-// offload returns why the offload edge is not due now, "due" when it is: the chat is idle and its cache is certainly over, once per
-// stretch
+// offload returns "due" when the chat is idle with a cold cache and has not yet offloaded this stretch.
 func (c *Chat) offload(now time.Time, size *Size, window *Window) string {
 	switch {
 	case c.offloaded:
@@ -201,8 +189,7 @@ func (c *Chat) offload(now time.Time, size *Size, window *Window) string {
 	return "not_cold"
 }
 
-// plan keeps one edge entry queued at the earliest moment a gate opens that no entry offered yet: the compaction moment of an ended
-// budget, and the end of a proven or declared window while no keep-alive is armed. Callers hold the chat's lock
+// plan schedules the earliest unattempted edge trigger (budget expiry, window expiry, or route move). Callers must hold c.mu.
 func (c *Chat) plan() {
 	if c.dropped {
 		c.host.drop(c.edge)
@@ -217,7 +204,7 @@ func (c *Chat) plan() {
 		!e.Estimated.IsZero() && !e.Estimated.Equal(c.triedCold) && (when.IsZero() || e.Estimated.Before(when)) {
 		when = e.Estimated
 	}
-	// A route that left the cached prefix makes the cache cold at once, so the offload is offered now
+	// Trigger offload immediately when the session moves off its cached route.
 	if c.moved && !c.triedMoved && !c.offloaded && c.run == nil {
 		when = time.Now()
 	}
@@ -233,8 +220,7 @@ func (c *Chat) plan() {
 	}
 }
 
-// see notes whether the session's live route left the route of the clock's newest reply, which makes its cache cold at once, and plans the
-// edge when that changed. Callers hold the chat's lock
+// see updates the moved flag when the live route diverges from the cached route and refreshes the edge schedule. Callers must hold c.mu.
 func (c *Chat) see(live Witness) {
 	if moved := Moved(c.clock.window(live)); moved != c.moved {
 		c.moved = moved
@@ -242,8 +228,7 @@ func (c *Chat) see(live Witness) {
 	}
 }
 
-// edged runs when an edge gate opens: when the gates the host can read pass, it tells the owner, which claims the edge with the size of
-// the session's context and runs the action the claim returns. A moment once offered is not offered again until the turn ends
+// edged fires when a scheduled edge timestamp arrives and notifies Owner.Act if an action is due.
 func (c *Chat) edged(ctx context.Context, t *ticket) {
 	c.mu.Lock()
 	if c.edge != t || c.dropped {

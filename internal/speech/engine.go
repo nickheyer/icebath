@@ -12,64 +12,61 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// Sample rate every wake engine hears, 16 kHz mono 16 bit
+// WakeRate is the required audio sample rate (16 kHz, mono, 16-bit) for wake-word engines.
 const WakeRate = 16000
 
-// An engine that hears a wake word, what a speech plugin registers. It runs where the microphone is
+// Engine describes a registered wake-word detector that runs on the host with the microphone.
 type Engine struct {
-	// As wake_word.provider names it, and the other names that pick it
+	// Provider ID used in wake_word.provider and accepted aliases.
 	Name    string
 	Aliases []string
 	Title   string
 	About   string
-	// Place in the automatic choice when a model file is set, lower first
+	// Priority when selecting an engine with a configured model file (lower wins).
 	Rank int
-	// Detects any phrase, so it is the automatic choice when no model file is set
+	// Open indicates arbitrary-phrase support so this engine is preferred when no model file is set.
 	Open bool
-	// Python set whose native library it runs, empty for one that runs on icebath's own speech engine
+	// Python extra providing the native runtime, or empty for built-in engines.
 	Extra string
-	// Whether this machine has a build of it at all
+	// Supported reports whether this engine is supported on the current host.
 	Supported func(s *Speech) bool
-	// Whether what it runs is installed now with its settings by key, never installing anything
+	// Installed reports whether runtime dependencies are installed without triggering an install.
 	Installed func(s *Speech, settings map[string]string) bool
-	// Downloads what it runs onto this computer, saying each step, for an engine whose install is a download rather than a Python set;
-	// what it would otherwise fetch the first time it listens
+	// Fetch downloads engine assets and reports progress steps via say.
 	Fetch func(ctx context.Context, wake *Wake, say func(step string)) error
-	// Setting of the model file it needs set, empty for an engine that needs none
+	// Setting key for the required model file, or empty if none is needed.
 	Model string
-	// Needs the Picovoice access key of the profile's environment
+	// Key indicates whether the engine requires a Picovoice access key from the profile environment.
 	Key bool
-	// Builds the detector of the wake settings
+	// New constructs a Hotword detector from the active wake configuration.
 	New func(ctx context.Context, wake *Wake) (Hotword, error)
 }
 
-// Wake settings of a profile as the listener arms with them, and the speech of the machine it listens on
+// Wake stores resolved wake-word settings and host state for a profile listener.
 type Wake struct {
 	Speech *Speech
 	Phrase string
-	// 0 to 1, higher catching more
+	// Detection sensitivity from 0 to 1 (higher triggers more readily).
 	Sensitivity float64
-	// Over threshold frames in a row that fire, 1 to 10
+	// Number of consecutive threshold-exceeding frames required to trigger (1 to 10).
 	Frames int
-	// The phrases other wake enabled profiles chose are heard too
+	// Routing enables listening for wake phrases across all wake-enabled profiles.
 	Routing bool
-	// Profile of the settings, and the phrase of every wake enabled profile
+	// Active profile name and wake phrases for all enabled profiles.
 	Profile  string
 	Profiles []Phrase
-	// Engine settings by key, such as its model file
+	// Provider-specific settings keyed by config path (such as model files).
 	Settings map[string]string
-	// PORCUPINE_ACCESS_KEY of the profile's environment
+	// PORCUPINE_ACCESS_KEY from the profile environment.
 	AccessKey string
 }
 
-// Folder the listener's passing files go in, such as the keywords an engine is armed with: the scratch folder of the profile, the one in
-// use for none; empty, the system's own, when it can't be made
+// Scratch returns the profile scratch directory (or system temp if unavailable) for transient listener files.
 func (w *Wake) Scratch() string {
 	return terminal.Scratch(w.Speech.config.ProfileDir(cmp.Or(w.Profile, w.Speech.config.Profile())))
 }
 
-// Variable of the environment of the profile of the settings, the one in use for none, empty when it has none or the profile can't be
-// read: what the downloads of the listener reach the network through
+// Getenv returns an environment variable from the target or active profile for listener downloads.
 func (w *Wake) Getenv(name string) string {
 	cfg, err := w.Speech.Profile(cmp.Or(w.Profile, w.Speech.config.Profile()))
 	if err != nil {
@@ -78,34 +75,33 @@ func (w *Wake) Getenv(name string) string {
 	return cfg.Getenv(name)
 }
 
-// Phrase a wake enabled profile answers to
+// Phrase pairs a profile name with its wake phrase.
 type Phrase struct {
 	Profile string
 	Phrase  string
 }
 
-// Setting of the engine, its spaces trimmed
+// Setting returns the trimmed engine setting value for key.
 func (w *Wake) Setting(key string) string {
 	return strings.TrimSpace(w.Settings[key])
 }
 
-// Hotword detector over 16 kHz frames
+// Hotword detects wake words over 16 kHz audio frames.
 type Hotword interface {
 	FrameLength() int
-	// Whether the frame completes the wake word
+	// Process feeds a frame and returns true when a wake word is detected.
 	Process(frame []int16) (bool, error)
-	// Forgets what it heard, so audio from before a pause cannot fire
+	// Reset clears buffered audio state so pre-pause audio cannot trigger.
 	Reset() error
 	Close()
 }
 
-// Detector that tells which phrase, and so which profile, its last fire heard
+// Matcher reports which phrase and profile triggered the most recent detection.
 type Matcher interface {
 	LastMatch() (phrase, profile string, ok bool)
 }
 
-// The wake phrase in effect for the profile, the one every page, message and listener says: its own, otherwise hey and the profile's name
-// while each profile has its own phrase, the profile icebath starts with keeping hey icebath, otherwise hey icebath
+// WakePhrase returns the effective wake phrase for cfg (custom phrase, "hey <profile>" with routing enabled, or DefaultPhrase).
 func WakePhrase(cfg *config.Config) string {
 	if own := strings.TrimSpace(cfg.GetString(speechconfig.WakePhrase)); own != "" {
 		return own
@@ -116,9 +112,8 @@ func WakePhrase(cfg *config.Config) string {
 	return speechconfig.DefaultPhrase
 }
 
-// Engine of the profile a wake_word.provider setting resolves to, auto taking the open vocabulary engine this machine has a build of unless
-// a model file is set, otherwise the first by rank this machine has a build of, otherwise the first by rank. false for a name no engine
-// has. The engines are in the fixed order their plugins register them, so the choice is the same on every run
+// WakeEngine resolves wake_word.provider (or "auto") to an Engine, preferring supported open-vocabulary engines
+// when no model is set, then sorting supported engines by Rank in registration order.
 func (r *Registry) WakeEngine(cfg *config.Config, provider string, model bool) (Engine, bool) {
 	if provider != "" && provider != "auto" {
 		return r.Engine(cfg, provider)

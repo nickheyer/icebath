@@ -10,78 +10,77 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Choice of the backend that picks the best one this computer runs
+// Auto selects the best supported backend for the current hardware.
 const Auto = "auto"
 
-// One build of llama.cpp for a target: its release file is llama-b<build>-bin-<Prefix><Toolkit><Suffix>, the toolkit being the version of
-// the GPU platform it was built against where its name carries one, such as CUDA's 13.4
+// Build describes a llama.cpp release archive pattern for a target platform.
 type Build struct {
 	Prefix, Toolkit, Suffix string
-	// A runtime archive of the toolkit goes beside it, as CUDA's cudart does
+	// Include companion toolkit runtime archive alongside the server binary.
 	Runtime bool
 }
 
-// Name the build has among the files of a release, between the build number and the extension, with the toolkit given
+// infix returns the platform and toolkit archive infix.
 func (b Build) infix(toolkit string) string {
 	return b.Prefix + toolkit + b.Suffix
 }
 
-// One build of llama.cpp for a kind of hardware, the package it installs as and the targets llama.cpp publishes it for
+// Backend defines a llama.cpp hardware backend package and supported targets.
 type Backend struct {
-	// Word the settings and commands name it by, and its package
+	// Config/CLI identifier and package name.
 	Name, Package string
-	// What a user calls it, and what it runs models on
+	// Display title and short option description.
 	Title, About string
-	// It runs models on a graphics processor, so a start that finds none is a start that failed
+	// True if this backend requires a GPU device at runtime.
 	GPU bool
-	// Builds by target
+	// Supported target builds.
 	Builds map[string]Build
-	// System library it loads that the computer must have, by the name Library looks for. Empty for none
+	// Required system library name checked via Library, or empty.
 	Needs string
 }
 
-// Every backend, the order in which the package manager lists them
+// Backends lists all supported llama.cpp backends in package registration order.
 var Backends = []Backend{
-	{Name: "cpu", Package: "llamacpp-cpu", Title: "CPU", About: "Runs local models on the processor, which every computer can", Builds: map[string]Build{
+	{Name: "cpu", Package: "llamacpp-cpu", Title: "CPU", About: "Run local models on the CPU", Builds: map[string]Build{
 		"darwin-arm64": {Prefix: "macos-arm64"}, "darwin-x64": {Prefix: "macos-x64"}, "linux-arm64": {Prefix: "ubuntu-arm64"},
 		"linux-arm64-bionic": {Prefix: "android-arm64"}, "linux-x64": {Prefix: "ubuntu-x64"}, "win32-arm64": {Prefix: "win-cpu-arm64"},
 		"win32-x64": {Prefix: "win-cpu-x64"}}},
-	{Name: "cuda", Package: "llamacpp-cuda", Title: "CUDA 13", About: "Runs local models on NVIDIA graphics with a driver for CUDA 13", GPU: true,
+	{Name: "cuda", Package: "llamacpp-cuda", Title: "CUDA 13", About: "Run local models on NVIDIA GPUs with a CUDA 13 driver", GPU: true,
 		Needs: "cuda", Builds: map[string]Build{
 			"linux-arm64": {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
 			"linux-x64":   {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-x64", Runtime: true},
 			"win32-arm64": {Prefix: "win-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
 			"win32-x64":   {Prefix: "win-cuda-", Toolkit: "13.4", Suffix: "-x64", Runtime: true}}},
-	{Name: "cuda12", Package: "llamacpp-cuda12", Title: "CUDA 12", About: "Runs local models on NVIDIA graphics whose driver runs CUDA 12",
+	{Name: "cuda12", Package: "llamacpp-cuda12", Title: "CUDA 12", About: "Run local models on NVIDIA GPUs with a CUDA 12 driver",
 		GPU: true, Needs: "cuda", Builds: map[string]Build{
 			"linux-x64": {Prefix: "ubuntu-cuda-", Toolkit: "12.8", Suffix: "-x64", Runtime: true},
 			"win32-x64": {Prefix: "win-cuda-", Toolkit: "12.4", Suffix: "-x64", Runtime: true}}},
-	{Name: "vulkan", Package: "llamacpp-vulkan", Title: "Vulkan", About: "Runs local models on any graphics with a Vulkan driver", GPU: true,
+	{Name: "vulkan", Package: "llamacpp-vulkan", Title: "Vulkan", About: "Run local models on GPUs with a Vulkan driver", GPU: true,
 		Needs: "vulkan", Builds: map[string]Build{
 			"linux-arm64": {Prefix: "ubuntu-vulkan-arm64"}, "linux-x64": {Prefix: "ubuntu-vulkan-x64"},
 			"win32-arm64": {Prefix: "win-vulkan-arm64"}, "win32-x64": {Prefix: "win-vulkan-x64"}}},
-	{Name: "hip", Package: "llamacpp-hip", Title: "ROCm", About: "Runs local models on AMD graphics through ROCm", GPU: true, Needs: "rocm",
+	{Name: "hip", Package: "llamacpp-hip", Title: "ROCm", About: "Run local models on AMD GPUs via ROCm", GPU: true, Needs: "rocm",
 		Builds: map[string]Build{
 			"linux-x64": {Prefix: "ubuntu-rocm-", Toolkit: "10.0", Suffix: "-x64"},
 			"win32-x64": {Prefix: "win-rocm-", Toolkit: "10.0", Suffix: "-x64"}}},
-	{Name: "metal", Package: "llamacpp-metal", Title: "Metal", About: "Runs local models on the graphics of a Mac", GPU: true, Builds: map[string]Build{
+	{Name: "metal", Package: "llamacpp-metal", Title: "Metal", About: "Run local models on Apple GPUs via Metal", GPU: true, Builds: map[string]Build{
 		"darwin-arm64": {Prefix: "macos-arm64"}, "darwin-x64": {Prefix: "macos-x64"}}},
-	{Name: "sycl", Package: "llamacpp-sycl", Title: "SYCL", About: "Runs local models on Intel graphics through oneAPI", GPU: true,
+	{Name: "sycl", Package: "llamacpp-sycl", Title: "SYCL", About: "Run local models on Intel GPUs via oneAPI", GPU: true,
 		Needs: "levelzero", Builds: map[string]Build{"linux-x64": {Prefix: "ubuntu-sycl-fp16-x64"}, "win32-x64": {Prefix: "win-sycl-x64"}}},
 	{Name: "sycl-fp32", Package: "llamacpp-sycl-fp32", Title: "SYCL FP32",
-		About: "Runs local models on Intel graphics through oneAPI in full precision", GPU: true, Needs: "levelzero",
+		About: "Run local models on Intel GPUs via oneAPI in FP32", GPU: true, Needs: "levelzero",
 		Builds: map[string]Build{"linux-x64": {Prefix: "ubuntu-sycl-fp32-x64"}}},
-	{Name: "openvino", Package: "llamacpp-openvino", Title: "OpenVINO", About: "Runs local models on Intel processors, graphics and NPUs",
+	{Name: "openvino", Package: "llamacpp-openvino", Title: "OpenVINO", About: "Run local models on Intel CPUs, GPUs, and NPUs",
 		Builds: map[string]Build{
 			"linux-x64": {Prefix: "ubuntu-openvino-", Toolkit: "2026.4.1", Suffix: "-x64"},
 			"win32-x64": {Prefix: "win-openvino-", Toolkit: "2026.4.1", Suffix: "-x64"}}},
-	{Name: "opencl", Package: "llamacpp-opencl", Title: "Adreno", About: "Runs local models on the Adreno graphics of Snapdragon laptops",
+	{Name: "opencl", Package: "llamacpp-opencl", Title: "Adreno", About: "Run local models on Adreno GPUs in Snapdragon laptops",
 		GPU: true, Needs: "opencl", Builds: map[string]Build{"win32-arm64": {Prefix: "win-opencl-adreno-arm64"}}},
-	{Name: "snapdragon", Package: "llamacpp-snapdragon", Title: "Snapdragon", About: "Runs local models on the Hexagon processor of Snapdragon chips",
+	{Name: "snapdragon", Package: "llamacpp-snapdragon", Title: "Snapdragon", About: "Run local models on the Hexagon NPU in Snapdragon chips",
 		Builds: map[string]Build{"linux-arm64": {Prefix: "linux-arm64-snapdragon"}, "linux-arm64-bionic": {Prefix: "android-arm64-snapdragon"}}},
 }
 
-// Backend of the word the settings name it by, false for a word that names none
+// Named looks up a backend by config name.
 func Named(name string) (Backend, bool) {
 	i := slices.IndexFunc(Backends, func(b Backend) bool { return b.Name == strings.ToLower(strings.TrimSpace(name)) })
 	if i < 0 {
@@ -90,7 +89,7 @@ func Named(name string) (Backend, bool) {
 	return Backends[i], true
 }
 
-// Backend a package installs, false for a package of no backend
+// packages.Of looks up a backend by package name.
 func Of(name string) (Backend, bool) {
 	i := slices.IndexFunc(Backends, func(b Backend) bool { return b.Package == name })
 	if i < 0 {
@@ -99,17 +98,17 @@ func Of(name string) (Backend, bool) {
 	return Backends[i], true
 }
 
-// What of a computer decides the backends it tries
+// Machine captures host target, GPUs, and available system libraries.
 type Machine struct {
-	// Target of the package manager it installs for
+	// Package manager target triple.
 	Target string
-	// Graphics processors, discrete ones first
+	// Detected GPUs, discrete first.
 	GPUs []proc.GPU
-	// System libraries the backends load, by the name Library looks for, and whether the computer has each
+	// Detected system libraries keyed by Backend.Needs name.
 	Libraries map[string]bool
 }
 
-// This computer as the backends see it
+// ThisMachine probes the current host target, GPUs, and system libraries.
 func ThisMachine() Machine {
 	m := Machine{Target: packages.CurrentTarget(), GPUs: proc.ReadGPUs(), Libraries: map[string]bool{}}
 	for _, name := range []string{"cuda", "vulkan", "rocm", "levelzero", "opencl"} {
@@ -118,26 +117,25 @@ func ThisMachine() Machine {
 	return m
 }
 
-// One backend a computer tries, in the order it tries them, and why it stands there
+// Step represents one candidate backend on the evaluation ladder.
 type Step struct {
 	Backend Backend
-	// Why the computer tries it, or why it can't run there, a sentence
+	// Rationale for trying this backend or reason it is excluded.
 	Why string
-	// It can't run there: llama.cpp builds none for it, or what it needs is missing
+	// True if the backend cannot run on this machine.
 	Out bool
 }
 
-// Backends the computer tries for the choice of the settings, best first, the first that is not out being the one it runs: by name, the
-// backend alone; auto, those its graphics processors are served by, then the processor's own
+// Ladder returns candidate backends ordered from best to fallback for choice and m.
 func Ladder(choice string, m Machine) []Step {
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if choice != "" && choice != Auto {
 		backend, ok := Named(choice)
 		if !ok {
 			return []Step{{Backend: Backend{Name: choice, Title: choice}, Out: true,
-				Why: fmt.Sprintf("There is no backend named %s. Pick one of %s, or auto.", choice, strings.Join(names(), ", "))}}
+				Why: fmt.Sprintf("Unknown backend %q. Choose from %s, or auto.", choice, strings.Join(names(), ", "))}}
 		}
-		return []Step{m.step(backend, "It is the one the settings name.")}
+		return []Step{m.step(backend, "Selected in settings.")}
 	}
 	var out []Step
 	add := func(name, why string) {
@@ -151,44 +149,44 @@ func Ladder(choice string, m Machine) []Step {
 		title := gpu.Title()
 		switch gpu.Vendor {
 		case proc.Apple:
-			add("metal", title+" runs models with Metal.")
+			add("metal", title+" uses Metal.")
 		case proc.NVIDIA:
-			add("cuda", title+" runs models fastest with CUDA.")
-			add("cuda12", title+" runs models with CUDA 12 where its driver is older.")
-			add("vulkan", title+" runs models with Vulkan too.")
+			add("cuda", title+" uses CUDA (fastest).")
+			add("cuda12", title+" uses CUDA 12 for older drivers.")
+			add("vulkan", title+" also supports Vulkan.")
 		case proc.AMD:
 			if strings.HasPrefix(m.Target, "darwin") {
-				add("metal", title+" runs models with Metal.")
+				add("metal", title+" uses Metal.")
 				continue
 			}
-			add("vulkan", title+" runs models with Vulkan.")
-			add("hip", title+" runs models with ROCm where it is installed.")
+			add("vulkan", title+" supports Vulkan.")
+			add("hip", title+" supports ROCm when installed.")
 		case proc.Intel:
 			if strings.HasPrefix(m.Target, "darwin") {
-				add("metal", title+" runs models with Metal.")
+				add("metal", title+" uses Metal.")
 				continue
 			}
-			add("vulkan", title+" runs models with Vulkan.")
-			add("sycl", title+" runs models with oneAPI where its runtime is installed.")
-			add("sycl-fp32", title+" runs models with oneAPI in full precision.")
-			add("openvino", title+" runs models with OpenVINO.")
+			add("vulkan", title+" supports Vulkan.")
+			add("sycl", title+" supports oneAPI when installed.")
+			add("sycl-fp32", title+" supports oneAPI in FP32.")
+			add("openvino", title+" supports OpenVINO.")
 		case proc.Qualcomm:
-			add("opencl", title+" runs models with OpenCL.")
-			add("snapdragon", title+" runs models on the Hexagon processor beside it.")
-			add("vulkan", title+" runs models with Vulkan too.")
+			add("opencl", title+" supports OpenCL.")
+			add("snapdragon", title+" supports the Hexagon NPU.")
+			add("vulkan", title+" also supports Vulkan.")
 		default:
-			add("vulkan", title+" may run models with Vulkan.")
+			add("vulkan", title+" may support Vulkan.")
 		}
 	}
-	why := "The processor runs every model, more slowly than graphics."
+	why := "Runs all models on the CPU (slower than GPU)."
 	if features := proc.CPUFeatures(); len(features) > 0 {
-		why = fmt.Sprintf("The processor runs every model, more slowly than graphics, with its %s instructions.", strings.Join(features, ", "))
+		why = fmt.Sprintf("Runs all models on the CPU with %s (slower than GPU).", strings.Join(features, ", "))
 	}
 	add("cpu", why)
 	return out
 }
 
-// Backends by the words they are named by
+// names returns all backend identifiers.
 func names() []string {
 	out := make([]string, len(Backends))
 	for i, b := range Backends {
@@ -197,12 +195,11 @@ func names() []string {
 	return out
 }
 
-// The backend as a step of the computer's ladder: out when llama.cpp builds none for the computer, its driver is too old or a library it
-// loads is missing
+// step evaluates whether b can run on m.
 func (m Machine) step(b Backend, why string) Step {
 	s := Step{Backend: b, Why: why}
 	if _, ok := b.Builds[m.Target]; !ok {
-		s.Out, s.Why = true, fmt.Sprintf("llama.cpp does not publish the %s build for %s.", b.Title, Words(m.Target))
+		s.Out, s.Why = true, fmt.Sprintf("llama.cpp does not publish a %s build for %s.", b.Title, Words(m.Target))
 		return s
 	}
 	if b.Needs != "" && !m.Libraries[b.Needs] {
@@ -219,7 +216,7 @@ func (m Machine) step(b Backend, why string) Step {
 				continue
 			}
 			if major := gpu.CUDAMajor(); major < want {
-				s.Out, s.Why = true, fmt.Sprintf("The NVIDIA driver here runs CUDA %s, and this build needs CUDA %d. A newer driver runs it.", gpu.CUDA, want)
+				s.Out, s.Why = true, fmt.Sprintf("Installed NVIDIA driver supports CUDA %s, but this build requires CUDA %d. Update the driver to use it.", gpu.CUDA, want)
 			}
 			break
 		}
@@ -227,29 +224,27 @@ func (m Machine) step(b Backend, why string) Step {
 	return s
 }
 
-// What a missing system library keeps from running, and what puts it there
+// missing returns installation guidance for a missing system library.
 func missing(library string) string {
 	switch library {
 	case "cuda":
-		return "The NVIDIA driver is not installed, so there is no CUDA to run on. Install the driver from nvidia.com."
+		return "NVIDIA driver is not installed, so CUDA is unavailable. Install it from nvidia.com."
 	case "vulkan":
 		if runtime.GOOS == "windows" {
-			return "No Vulkan driver is installed. The graphics driver of the processor's maker brings one."
+			return "No Vulkan driver is installed. Install the latest GPU driver from your hardware vendor."
 		}
-		return "The Vulkan loader, libvulkan.so.1, is not installed. Install the package of your system that has it, such as libvulkan1 " +
-			"or vulkan-loader, with the Vulkan driver of your graphics, such as mesa-vulkan-drivers."
+		return "Vulkan loader (libvulkan.so.1) is missing. Install libvulkan1 or vulkan-loader along with your GPU Vulkan driver (such as mesa-vulkan-drivers)."
 	case "rocm":
-		return "ROCm is not installed. Install it from amd.com, or use Vulkan, which needs no more than the graphics driver."
+		return "ROCm is not installed. Install it from amd.com, or use Vulkan with your GPU driver."
 	case "levelzero":
-		return "Intel's Level Zero runtime is not installed. Install the compute runtime of Intel graphics, such as intel-level-zero-gpu, or use " +
-			"Vulkan."
+		return "Intel Level Zero runtime is not installed. Install intel-level-zero-gpu or use Vulkan."
 	case "opencl":
-		return "No OpenCL driver is installed. The Qualcomm graphics driver brings one."
+		return "No OpenCL driver is installed. Install the Qualcomm GPU driver."
 	}
-	return "A library it needs is missing."
+	return "Required system library is missing."
 }
 
-// A target as a user reads it
+// Words formats a target triple into a human-readable platform description.
 func Words(target string) string {
 	switch target {
 	case "win32-x64":
@@ -261,17 +256,17 @@ func Words(target string) string {
 	case "linux-arm64":
 		return "Linux on Arm"
 	case "linux-x64-musl", "linux-arm64-musl":
-		return "Linux systems built on musl, such as Alpine"
+		return "musl-based Linux (such as Alpine)"
 	case "darwin-x64":
 		return "Intel Macs"
 	case "darwin-arm64":
-		return "Macs with Apple silicon"
+		return "Apple silicon Macs"
 	}
 	if target == packages.Bionic {
 		return "Android on Arm"
 	}
 	if strings.HasSuffix(target, "-bionic") {
-		return "Android on this processor"
+		return "Android on this CPU"
 	}
 	return target
 }

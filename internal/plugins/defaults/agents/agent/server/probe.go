@@ -13,22 +13,21 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The model new sessions of the profile answer with, routed as a reply routes it, or why no reply can reach it
+// MainRoute resolves the profile's default model route.
 func (a *Agent) MainRoute(cfg *config.Config) (provider.Route, error) {
 	_, route, err := a.routeModel(cfg, "", cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model))
 	return route, err
 }
 
-// One entry of the fallback chain of a profile as the chain reads it: its route, or why the chain leaves it out
+// Fallback represents a single entry in the profile's fallback chain.
 type Fallback struct {
-	// The entry as the settings hold it, "<provider id>:<model>"
+	// Entry in "<provider id>:<model>" format.
 	Entry string
 	Route provider.Route
 	Err   error
 }
 
-// Every entry of the fallback chain of the profile in its order, each routed as the chain routes it when the session moves to it, or with
-// why the chain leaves it out
+// Fallbacks resolves every entry in the profile's fallback chain, preserving order and errors.
 func (a *Agent) Fallbacks(cfg *config.Config) []Fallback {
 	var out []Fallback
 	resolver := a.resolver()
@@ -37,9 +36,9 @@ func (a *Agent) Fallbacks(cfg *config.Config) []Fallback {
 		id, model := resolver.Split(cfg, item.Entry)
 		switch {
 		case id == "" && strings.Contains(item.Entry, ":"):
-			item.Err = errors.New("Its provider is not in the profile. Write it as <provider id>:<model>.")
+			item.Err = errors.New("Provider is not in the profile. Write it as <provider id>:<model>.")
 		case id == "" || model == "":
-			item.Err = errors.New("It is not written as <provider id>:<model>.")
+			item.Err = errors.New("Entry must be written as <provider id>:<model>.")
 		default:
 			_, item.Route, item.Err = resolver.At(cfg, providertarget.Target{Provider: id, Model: model}, resolver.Request(a.ctx))
 		}
@@ -48,11 +47,10 @@ func (a *Agent) Fallbacks(cfg *config.Config) []Fallback {
 	return out
 }
 
-// The stream of a probe ends at the first words of the reply
+// errAnswered stops the Ping stream once the first response token arrives.
 var errAnswered = errors.New("the model answered")
 
-// Asks the model of the route for one word and waits for the first words of its reply, as a check that it answers: how long they took to
-// come, or why they did not
+// Ping sends a single-word probe to route and measures time to first response.
 func (a *Agent) Ping(ctx context.Context, cfg *config.Config, route provider.Route) (time.Duration, error) {
 	client, err := a.transports.Client(route)
 	if err != nil {

@@ -9,14 +9,13 @@ import (
 	"testing"
 )
 
-// home is the synthetic origin that owns the credentials in these tests
+// home is the synthetic origin used for credentials in these tests.
 const home = "https://mcp.example.test"
 
-// secrets are the credentials a request carries for its origin, by header
+// secrets lists credential headers attached to origin requests.
 var secrets = map[string]string{"Authorization": "Bearer token-a", "Cookie": "sid=cookie-a", "Mcp-Session-Id": "session-a", "X-Api-Key": "key-a"}
 
-// origins is a loopback server that every synthetic origin reaches. It records the request headers by path, and sends a request with a
-// to parameter on to that address. Its transport records the full address for each request by path, with the user info
+// origins is a test RoundTripper and loopback server that records request headers and target URLs per path and handles ?to= redirects.
 type origins struct {
 	server *httptest.Server
 	mu     sync.Mutex
@@ -38,8 +37,7 @@ func newOrigins(t *testing.T) *origins {
 	return o
 }
 
-// RoundTrip records the full request address, then sends the request over plain http to the loopback server, whatever scheme, host and
-// port its address names
+// RoundTrip records the target URL and forwards the request over HTTP to the loopback test server.
 func (o *origins) RoundTrip(req *http.Request) (*http.Response, error) {
 	address := *req.URL
 	o.mu.Lock()
@@ -50,27 +48,26 @@ func (o *origins) RoundTrip(req *http.Request) (*http.Response, error) {
 	return o.server.Client().Transport.RoundTrip(out)
 }
 
-// seen returns the headers the request for the path brought, nil when none came
+// seen returns the recorded headers for path, or nil if no request reached it.
 func (o *origins) seen(path string) http.Header {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.heard[path]
 }
 
-// address returns the full address that the transport took for the path, nil when none came
+// address returns the recorded URL for path, or nil if no request reached it.
 func (o *origins) address(path string) *url.URL {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.went[path]
 }
 
-// hop returns an address on the origin that redirects to the target. Its query holds a token, which the next request carries in its
-// Referer
+// hop builds a redirect URL on origin with a query credential that propagates into Referer.
 func hop(origin, target string) string {
 	return origin + "/hop?key=query-a&to=" + url.QueryEscape(target)
 }
 
-// sent sends a request with the secrets and a plain X-Tenant header to the address through a client with the options
+// sent issues a GET request to address carrying secrets and a non-secret X-Tenant header.
 func sent(t *testing.T, o *origins, opts HTTPOptions, address string) {
 	t.Helper()
 	c, err := NewClient(opts)
@@ -109,7 +106,7 @@ func TestRedirectKeepsCredentialsOnOrigin(t *testing.T) {
 		}
 	}
 	if got := o.seen("/same").Get("Referer"); !strings.Contains(got, "key=query-a") {
-		t.Errorf("Referer on the origin = %q, want the address before with its query", got)
+		t.Errorf("same-origin Referer = %q, want original URL with query", got)
 	}
 }
 
@@ -122,15 +119,15 @@ func TestRedirectDropsCredentialsOffOrigin(t *testing.T) {
 			sent(t, o, HTTPOptions{URL: home}, hop(home, target))
 			got := o.seen("/" + change)
 			if got == nil {
-				t.Fatalf("the redirect never reached %s", target)
+				t.Fatalf("redirect did not reach %s", target)
 			}
 			for _, name := range []string{"Authorization", "Cookie", "Mcp-Session-Id", "X-Api-Key", "Referer"} {
 				if value := got.Get(name); value != "" {
-					t.Errorf("%s = %q reached %s after the %s changed", name, value, target, change)
+					t.Errorf("%s = %q leaked to %s after %s change", name, value, target, change)
 				}
 			}
 			if got.Get("X-Tenant") != "tenant-a" {
-				t.Errorf("X-Tenant = %q at %s, want it kept when redirects are not strict", got.Get("X-Tenant"), target)
+				t.Errorf("X-Tenant = %q at %s, want preserved when Strict is false", got.Get("X-Tenant"), target)
 			}
 		})
 	}
@@ -142,10 +139,10 @@ func TestRedirectStrictDropsConfiguredHeaders(t *testing.T) {
 	sent(t, o, opts, hop(home, home+"/same"))
 	sent(t, o, opts, hop(home, "https://mcp.example.test:8443/port"))
 	if got := o.seen("/same").Get("X-Tenant"); got != "tenant-a" {
-		t.Errorf("X-Tenant = %q on the origin, want tenant-a", got)
+		t.Errorf("same-origin X-Tenant = %q, want tenant-a", got)
 	}
 	if got := o.seen("/port").Get("X-Tenant"); got != "" {
-		t.Errorf("X-Tenant = %q on another port, want it dropped when strict", got)
+		t.Errorf("cross-port X-Tenant = %q, want stripped when Strict is true", got)
 	}
 }
 
@@ -170,10 +167,10 @@ func TestRedirectStopsMessageOffOrigin(t *testing.T) {
 		statuses[target] = resp.StatusCode
 	}
 	if o.seen("/kept") == nil || statuses[home+"/kept"] != http.StatusOK {
-		t.Errorf("a message redirected on the origin was not sent again: status %d", statuses[home+"/kept"])
+		t.Errorf("same-origin POST redirect was not followed: status %d", statuses[home+"/kept"])
 	}
 	if o.seen("/posted") != nil || statuses["https://mcp.example.test:8443/posted"] != http.StatusTemporaryRedirect {
-		t.Errorf("a message redirected to another port was sent again: status %d", statuses["https://mcp.example.test:8443/posted"])
+		t.Errorf("cross-origin POST redirect was unexpectedly followed: status %d", statuses["https://mcp.example.test:8443/posted"])
 	}
 }
 
@@ -182,17 +179,16 @@ func TestRedirectNeverBringsCredentialsBack(t *testing.T) {
 	sent(t, o, HTTPOptions{URL: home}, hop(home, hop("https://other.example.test", home+"/back")))
 	got := o.seen("/back")
 	if got == nil {
-		t.Fatal("the redirects never came back to the origin")
+		t.Fatal("redirect chain did not return to origin")
 	}
 	for name := range secrets {
 		if value := got.Get(name); value != "" {
-			t.Errorf("%s = %q came back to the origin after a hop to another host", name, value)
+			t.Errorf("%s = %q leaked back to origin after cross-origin hop", name, value)
 		}
 	}
 }
 
-// TestRedirectKeepsAddressCredentialsOnOrigin checks that the user info and a credential query parameter in the server address go to a
-// redirect on the origin, and that a redirect to another origin that repeats them gets neither but keeps the plain query parameter
+// TestRedirectKeepsAddressCredentialsOnOrigin verifies that userinfo and credential query parameters pass to same-origin redirects and are stripped on cross-origin redirects while non-secret query parameters remain.
 func TestRedirectKeepsAddressCredentialsOnOrigin(t *testing.T) {
 	const keyed = "https://user-a:pass-a@mcp.example.test"
 	for path, target := range map[string]string{
@@ -203,21 +199,19 @@ func TestRedirectKeepsAddressCredentialsOnOrigin(t *testing.T) {
 		sent(t, o, HTTPOptions{URL: keyed}, hop(keyed, target))
 		got := o.address(path)
 		if got == nil {
-			t.Fatalf("the redirect never reached %s", target)
+			t.Fatalf("redirect did not reach %s", target)
 		}
 		kept := path == "/kept"
 		if (got.User.String() == "user-a:pass-a") != kept || got.Query().Has("key") != kept || got.Query().Get("q") != "words" {
-			t.Errorf("the redirect to %s went to %s", target, got)
+			t.Errorf("redirect to %s resolved to %s", target, got)
 		}
 		if first := o.address("/hop"); first == nil || first.User.String() != "user-a:pass-a" || first.Query().Get("key") != "query-a" {
-			t.Errorf("the server address went as %v", first)
+			t.Errorf("initial request URL = %v", first)
 		}
 	}
 }
 
-// TestRedirectDropsHeaderKeysNotInCanonicalForm checks header keys written in lower case, which Go copies onto each hop unchanged. A hop
-// off the origin drops a credential header in every case, drops a configured header when redirects are strict, and keeps a plain header
-// otherwise
+// TestRedirectDropsHeaderKeysNotInCanonicalForm verifies redirect header filtering for lowercase header keys: credential headers are always dropped cross-origin, configured headers are dropped when Strict is true, and plain headers are preserved.
 func TestRedirectDropsHeaderKeysNotInCanonicalForm(t *testing.T) {
 	for strict, tenant := range map[bool]string{false: "tenant-a", true: ""} {
 		o := newOrigins(t)
@@ -238,19 +232,19 @@ func TestRedirectDropsHeaderKeysNotInCanonicalForm(t *testing.T) {
 		}
 		resp.Body.Close()
 		if first := o.seen("/hop"); first.Get("X-Api-Key") != "key-a" || first.Get("X-Tenant") != "tenant-a" {
-			t.Errorf("strict %v: the origin got %v", strict, first)
+			t.Errorf("strict=%v: origin received %v", strict, first)
 		}
 		got := o.seen("/raw")
 		if got == nil {
-			t.Fatal("the redirect never reached the other origin")
+			t.Fatal("redirect did not reach target origin")
 		}
 		if got.Get("X-Api-Key") != "" || got.Get("X-Tenant") != tenant {
-			t.Errorf("strict %v: the other origin got X-Api-Key = %q and X-Tenant = %q", strict, got.Get("X-Api-Key"), got.Get("X-Tenant"))
+			t.Errorf("strict=%v: target origin received X-Api-Key=%q, X-Tenant=%q", strict, got.Get("X-Api-Key"), got.Get("X-Tenant"))
 		}
 	}
 }
 
-// TestRedirectStopsAtTheTenthRedirect checks that a chain of 9 redirects on the origin reaches its end and that the tenth redirect fails
+// TestRedirectStopsAtTheTenthRedirect verifies that 9 same-origin redirects succeed and the 10th fails.
 func TestRedirectStopsAtTheTenthRedirect(t *testing.T) {
 	for count, reached := range map[int]bool{9: true, 10: false} {
 		o := newOrigins(t)
@@ -268,7 +262,7 @@ func TestRedirectStopsAtTheTenthRedirect(t *testing.T) {
 			resp.Body.Close()
 		}
 		if (err == nil) != reached || (o.seen("/end") != nil) != reached {
-			t.Errorf("%d redirects: the chain ended with %v", count, err)
+			t.Errorf("%d redirects: err=%v", count, err)
 		}
 	}
 }

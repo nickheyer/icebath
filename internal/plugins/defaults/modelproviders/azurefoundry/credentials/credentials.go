@@ -23,69 +23,65 @@ import (
 )
 
 const (
-	// How long minting a token may take, and with the browser sign-in in the chain, which waits five minutes for the user
+	// Token acquisition, browser sign-in, and status probe timeouts.
 	mintWait    = 30 * time.Second
 	browserWait = 6 * time.Minute
-	// How long a status waits for a token
-	probeWait = 10 * time.Second
-	// How long a credential that couldn't be built is believed before it is built again
+	probeWait   = 10 * time.Second
+	// failedFor is the cooldown before rebuilding a failed credential.
 	failedFor = time.Minute
-	// Hint of a token the chain can't mint
+	// entraHint suggests next steps when the credential chain cannot mint a token.
 	entraHint = "Run `az login`, give this virtual machine a managed identity, or set AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET."
 )
 
-// Variables the Azure credentials read
+// variables lists the environment variables read by Azure credentials.
 var variables = []string{"AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PATH", "AZURE_CLIENT_CERTIFICATE_PASSWORD",
 	"AZURE_CLIENT_SEND_CERTIFICATE_CHAIN", "AZURE_USERNAME", "AZURE_PASSWORD", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_AUTHORITY_HOST", "AZURE_TOKEN_CREDENTIALS",
 	"AZURE_POD_IDENTITY_AUTHORITY_HOST", "IDENTITY_ENDPOINT", "IDENTITY_HEADER", "IDENTITY_SERVER_THUMBPRINT", "IMDS_ENDPOINT", "MSI_ENDPOINT", "MSI_SECRET",
 	"DEFAULT_IDENTITY_CLIENT_ID"}
 
-// Fields of an account that stand in for variables
+// overlay maps Azure environment variables to account config fields.
 var overlay = map[string]string{"AZURE_TENANT_ID": azurefoundryconfig.TenantID, "AZURE_CLIENT_ID": azurefoundryconfig.ClientID,
 	"AZURE_CLIENT_SECRET": azurefoundryconfig.ClientSecret, "AZURE_CLIENT_CERTIFICATE_PATH": azurefoundryconfig.CertificatePath,
 	"AZURE_CLIENT_CERTIFICATE_PASSWORD": azurefoundryconfig.CertificatePassword}
 
-// Members whose sign-in the profile's variables hold, rather than another program or the machine, by where a sentence says the secret is
+// secretOf maps credential type names to their user-facing source descriptions.
 var secretOf = map[string]string{"EnvironmentCredential": "the AZURE_ variables", "ClientSecretCredential": "AZURE_CLIENT_SECRET",
 	"CertificateCredential": "AZURE_CLIENT_CERTIFICATE_PATH", "WorkloadIdentityCredential": "AZURE_FEDERATED_TOKEN_FILE",
 	"UsernamePasswordCredential": "AZURE_PASSWORD"}
 
-// What a member of the chain is named by where a credential says it comes from, the name the provider leaves it out by
+// sourceOf returns the display source name for an Entra credential type.
 func sourceOf(name string) string {
 	return cmp.Or(secretOf[name], SignedInBy(name))
 }
 
-// Azure Foundry credentials: an API key of the account or of AZURE_FOUNDRY_API_KEY, or Microsoft Entra ID tokens of the account's service
-// principal or of the default Azure credential chain
+// source provides Azure Foundry credentials (API key or Microsoft Entra ID tokens).
 type source struct {
-	// Settings of every profile, and the packages the sign-in broker's library comes from
 	config   *config.Config
 	packages *packages.Registry
 	mu       sync.Mutex
-	// Entra credential of each account, by its provider and name
+	// minters caches Entra minters keyed by profile, provider, and account.
 	minters map[string]*minter
 }
 
-// Entra credential built for one account's variables and scope, and the token it minted last
+// minter manages an Entra credential and its last cached token or error.
 type minter struct {
 	mu sync.Mutex
-	// What the credential was built from, which it is built again for once it changes
+	// key hashes the inputs used to build credential; changes trigger a rebuild.
 	key        string
 	credential entra
-	// Why the credential couldn't be built, and when
+	// failed records a credential build error and its timestamp.
 	failed error
 	at     time.Time
 	scope  string
-	// Built from the account's own service principal
+	// own indicates an account-specific service principal.
 	own     bool
 	current token
-	// Why the last token couldn't be minted, and when
+	// err records the last token acquisition error and its timestamp.
 	err   error
 	errAt time.Time
 }
 
-// Token kept from the last mint while it lasts, read without waiting for a mint under way. With the failure of the last mint a moment ago
-// while none is kept. false while a mint is under way
+// kept returns a valid cached token or a recent error without waiting for an active mint.
 func (m *minter) kept() (token, error, bool) {
 	if !m.mu.TryLock() {
 		return token{}, nil, false
@@ -104,7 +100,7 @@ func Register(registry *credentials.Registry, cfg *config.Config, pk *packages.R
 	registry.Register(&source{config: cfg, packages: pk, minters: map[string]*minter{}})
 }
 
-// Library of the sign-in broker for the account, its package installed on first use when the account's profile allows installs on demand
+// library returns an msal loader that installs the msalruntime package on demand.
 func (s *source) library(account credentials.Account) msal {
 	return func(ctx context.Context) (string, error) {
 		cfg, err := s.config.Of(account.Fields.Profile())
@@ -115,7 +111,7 @@ func (s *source) library(account credentials.Account) msal {
 	}
 }
 
-// Way the account signs in: its own, otherwise its provider's, otherwise with an API key
+// Mode returns the effective auth mode from the account, provider, or default API key.
 func Mode(account credentials.Account) string {
 	for _, mode := range []string{account.Fields.GetString(azurefoundryconfig.AuthMode), account.Provider.Settings.GetString(azurefoundryconfig.AuthMode)} {
 		if mode = strings.ToLower(strings.TrimSpace(mode)); mode != "" {
@@ -125,13 +121,13 @@ func Mode(account credentials.Account) string {
 	return azurefoundryconfig.APIKey
 }
 
-// Scope of Entra tokens the provider's setting names, Azure AI Foundry's when it names none
+// scopeOf returns the configured Entra token scope or the Azure Foundry default.
 func scopeOf(setting string) string {
 	return cmp.Or(strings.TrimSpace(setting), azurefoundryconfig.DefaultScope)
 }
 
-// Variables of the account's profile, its own service principal's fields standing in for theirs. A variable the provider ignores reads
-// as unset. Whether the account has a service principal of its own
+// env resolves Azure environment variables with account fields taking precedence over ignored or process vars,
+// and reports whether own service principal fields are set.
 func env(account credentials.Account) (environment, bool) {
 	owned := false
 	if account.Name != "" {
@@ -152,12 +148,12 @@ func env(account credentials.Account) (environment, bool) {
 	}, owned
 }
 
-// Opens the browser sign-in of a chain AZURE_TOKEN_CREDENTIALS puts it in
+// open launches the system browser for interactive Entra sign-in.
 func open(link string) error {
 	return browserutil.Open(context.Background(), link)
 }
 
-// Entra credential of the account, built again when what it is built from changes or a minute after it failed to be
+// minter returns a cached minter for account, rebuilding it if inputs changed or the build failure cooldown expired.
 func (s *source) minter(account credentials.Account) *minter {
 	e, owned := env(account)
 	entraScope := scopeOf(account.Provider.Settings.GetString(azurefoundryconfig.EntraScope))
@@ -168,7 +164,7 @@ func (s *source) minter(account credentials.Account) *minter {
 		fmt.Fprintf(h, "\x00%s=%t:%s", name, ok, value)
 	}
 	key := hex.EncodeToString(h.Sum(nil))
-	// Each profile keeps minters of its own, so one never takes or replaces another's
+	// Key by profile, provider ID, and account name to isolate minters per profile.
 	id := account.Fields.Profile() + "\x00" + account.Provider.ID + "\x00" + account.Name
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -188,7 +184,7 @@ func (s *source) minter(account credentials.Account) *minter {
 	return m
 }
 
-// Token of the credential, minted again when it is near expiry or past its refresh_on, or when forced after the last was refused
+// get returns a cached Entra token if valid, or mints a fresh one.
 func (m *minter) get(ctx context.Context, force bool) (token, error) {
 	if m.failed != nil {
 		return token{}, m.failed
@@ -211,7 +207,7 @@ func (m *minter) get(ctx context.Context, force bool) (token, error) {
 	return fresh, nil
 }
 
-// How long minting may take
+// wait returns the timeout for minting a token.
 func (m *minter) wait() time.Duration {
 	if c, ok := m.credential.(*chain); ok && c.interactive() {
 		return browserWait
@@ -219,7 +215,7 @@ func (m *minter) wait() time.Duration {
 	return mintWait
 }
 
-// Name of the credential that minted, the chain's member that answered
+// answered returns the name of the credential that succeeded, or the chain name.
 func (m *minter) answered() string {
 	if c, ok := m.credential.(*chain); ok {
 		return c.answered()
@@ -230,7 +226,7 @@ func (m *minter) answered() string {
 	return m.credential.name()
 }
 
-// Token the minter has within the timeout, timed out when it takes longer
+// probe attempts to acquire a token within timeout, returning late=true if it times out.
 func probe(ctx context.Context, m *minter, timeout time.Duration) (token, bool, error) {
 	type result struct {
 		t   token
@@ -253,7 +249,7 @@ func probe(ctx context.Context, m *minter, timeout time.Duration) (token, bool, 
 	}
 }
 
-// Who a token signs in as: the user, otherwise the application of a service principal or managed identity
+// identity extracts the user or application ID from a JWT access token.
 func identity(value string) string {
 	claims := credentials.Claims(value)
 	return cmp.Or(credentials.Identity(value), credentials.Text(claims["appid"]), credentials.Text(claims["azp"]))
@@ -278,7 +274,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	}
 	credential := credentials.Credential{APIKey: t.value, Auth: provider.AuthOAuth, Identity: identity(t.value)}
 	if t.value == "" {
-		// A look mints nothing: the renewal before a request does, and a request that goes out regardless mints as it is signed
+		// Do not mint during passive lookups; attach a lazy signer for outbound requests.
 		credential.Sign = s.signer(m)
 	} else {
 		credential.Expires = time.Unix(t.expiresOn, 0)
@@ -294,7 +290,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	return credential, true
 }
 
-// Signer of a request with an Entra token, minted as the request goes out when none is kept
+// signer returns an HTTP request signer that acquires an Entra token on demand.
 func (s *source) signer(m *minter) func(request *http.Request, body []byte) error {
 	return func(request *http.Request, _ []byte) error {
 		ctx, cancel := context.WithTimeout(request.Context(), m.wait())
@@ -308,8 +304,7 @@ func (s *source) signer(m *minter) func(request *http.Request, body []byte) erro
 	}
 }
 
-// Whether a request needs an Entra token minted first: none is kept, or the one kept is near expiry or past its refresh_on. Never while a
-// token is being minted, nor a moment after minting failed
+// Due reports whether a proactive token refresh is needed before sending a request.
 func (s *source) Due(account credentials.Account) bool {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {
 		return false
@@ -326,7 +321,7 @@ func (s *source) Due(account credentials.Account) bool {
 	return m.current.value == "" || m.current.refreshOn != 0 && m.current.refreshOn <= now || m.current.expiresOn-now < refreshOffset
 }
 
-// Mints a new Entra token now, the tokens every credential kept dropped, after Azure refused the last
+// Renew forces a fresh Entra token acquisition after an authentication failure.
 func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {
 		return false, nil
@@ -338,7 +333,7 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	return true, err
 }
 
-// Why the account has no credential: the API key it lacks, or what the Entra token service answered
+// Why returns a human-readable explanation when account has no active credential.
 func (s *source) Why(account credentials.Account) (string, bool) {
 	if account.Spec() != azurefoundryconfig.Name {
 		return "", false
@@ -352,7 +347,7 @@ func (s *source) Why(account credentials.Account) (string, bool) {
 		return m.failed.Error(), true
 	}
 	if !m.mu.TryLock() {
-		return "Microsoft Entra ID is still giving a token. Try again in a moment.", true
+		return "Microsoft Entra ID is still acquiring a token. Try again in a moment.", true
 	}
 	defer m.mu.Unlock()
 	if m.err != nil {
@@ -361,8 +356,7 @@ func (s *source) Why(account credentials.Account) (string, bool) {
 	return "", false
 }
 
-// Endpoint, scope and tenant of an Entra sign-in, and the token kept from the last mint. Under a check the user asked for, whether a
-// token can be minted now, waiting at most ten seconds
+// Report returns Entra credential status details, probing live acquisition when checks are enabled.
 func (s *source) Report(ctx context.Context, account credentials.Account) ([]credentials.Detail, bool) {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {
 		return nil, false
@@ -388,19 +382,19 @@ func (s *source) Report(ctx context.Context, account credentials.Account) ([]cre
 	}
 	switch {
 	case late:
-		return append(details, credentials.Detail{Name: "State", Value: "Microsoft Entra ID gave no token within " + strs.Span(probeWait) + "."},
+		return append(details, credentials.Detail{Name: "State", Value: "Microsoft Entra ID did not return a token within " + strs.Span(probeWait) + "."},
 			credentials.Detail{Name: "Fix", Value: probeHint}), true
 	case err != nil:
 		return append(details, credentials.Detail{Name: "State", Value: err.Error()}), true
 	}
-	via := "the usual Azure sign-ins"
+	via := "local Azure credentials"
 	if found := sources(e); len(found) > 0 {
 		via = strings.Join(found, ", ")
 	}
 	if m.own {
 		via = "the account's service principal"
 	}
-	details = append(details, credentials.Detail{Name: "State", Value: "Gives a token through " + via},
+	details = append(details, credentials.Detail{Name: "State", Value: "Acquires tokens via " + via},
 		credentials.Detail{Name: "Credential", Value: SignedInBy(m.answered())},
 		credentials.Detail{Name: "Expires", Value: time.Unix(t.expiresOn, 0).Local().Format("2006-01-02 15:04")})
 	if who := identity(t.value); who != "" {

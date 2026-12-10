@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// lineEnding returns the line ending in the first 4096 characters: CRLF when present, LF when a line ends. A single line returns "".
+// lineEnding detects CRLF or LF in the first 4096 runes of sample, returning "" for single-line text.
 func lineEnding(sample string) string {
 	head := strs.Head(sample, 4096)
 	switch {
@@ -36,7 +36,7 @@ func lineEnding(sample string) string {
 	return ""
 }
 
-// Every CRLF, lone CR and LF made the ending
+// normalizeEndings normalizes CRLF, CR, and LF line endings to ending.
 func normalizeEndings(text, ending string) string {
 	lf := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	if ending == "\r\n" {
@@ -45,7 +45,7 @@ func normalizeEndings(text, ending string) string {
 	return lf
 }
 
-// osErrorText returns a failed system call's text as strerror then the file. When the error does not include a file, it uses fallback.
+// osErrorText formats an OS error as "<reason>: <path>", using fallback when the error omits a path.
 func osErrorText(err error, fallback string) string {
 	message, name := err.Error(), fallback
 	var errno syscall.Errno
@@ -76,8 +76,7 @@ func osErrorText(err error, fallback string) string {
 	return message + ": " + name
 }
 
-// nativeWrite replaces a file through a temp file in its folder and a rename. It follows a link to its target and keeps the target's
-// mode. It returns the error text when it fails.
+// nativeWrite atomically writes data to target via a temporary file and rename, preserving target permissions and symlink targets.
 func nativeWrite(target string, data []byte) string {
 	if st, err := os.Lstat(target); err == nil && st.Mode()&os.ModeSymlink != 0 {
 		target = fsx.Resolved(target)
@@ -126,8 +125,7 @@ func nativeWrite(target string, data []byte) string {
 	return ""
 }
 
-// Writes the content atomically: directly on this machine's files, otherwise through a script that writes a temp file beside the target and
-// moves it over it
+// atomicWrite writes content atomically using nativeWrite or a shell temp-file-and-mv script.
 func (o *ops) atomicWrite(path, content string) run {
 	if o.native {
 		if message := nativeWrite(o.full(path), []byte(content)); message != "" {
@@ -154,14 +152,13 @@ func (o *ops) atomicWrite(path, content string) run {
 	return o.execStdin(script, "", 0, &content)
 }
 
-// Whether the file on disk starts with a byte order mark
+// hasBOM reports whether path begins with a UTF-8 BOM.
 func (o *ops) hasBOM(path string) bool {
 	head, ok := o.sample(path, 3)
 	return ok && strings.HasPrefix(string(head), utf8BOM)
 }
 
-// probeTarget returns a write's target facts in one look: whether it starts with a byte order mark, its content when the write's check
-// needs it and the caller does not have it, and the line ending in that content or in its first 4 KB.
+// probeTarget inspects the target file for a UTF-8 BOM, existing content (when needed for linting/LSP), and line endings.
 func (o *ops) probeTarget(path string, before *string, wantBefore bool) (bool, *string, string) {
 	body := ""
 	switch {
@@ -251,7 +248,7 @@ func (o *ops) probeTarget(path string, before *string, wantBefore bool) (bool, *
 	return bom, before, ending
 }
 
-// The look at a write's target one command per question
+// probeTargetSequential falls back to separate shell commands when the batched probeTarget output cannot be parsed.
 func (o *ops) probeTargetSequential(path string, before *string, wantBefore bool) (bool, *string, string) {
 	if wantBefore && before == nil {
 		if read := o.exec("cat "+o.path(path)+" 2>/dev/null", "", 0); read.code == 0 && read.output != "" {
@@ -267,7 +264,7 @@ func (o *ops) probeTargetSequential(path string, before *string, wantBefore bool
 	return o.hasBOM(path), before, ending
 }
 
-// Hex sha256 of a file on disk, empty when it could not be taken
+// diskSha returns the hex SHA-256 digest of path on disk, or "" if unavailable.
 func (o *ops) diskSha(path string) string {
 	if o.native {
 		if data, ok := nativeRead(o.full(path)); ok {
@@ -282,7 +279,7 @@ func (o *ops) diskSha(path string) string {
 	return ""
 }
 
-// Whether the file on disk holds the bytes meant, nil when no hash could be taken
+// verify checks that the on-disk SHA-256 digest matches data, returning nil if hashing is unavailable.
 func (o *ops) verify(path string, data []byte) (*bool, string) {
 	sha := o.diskSha(path)
 	if sha == "" {
@@ -296,8 +293,7 @@ func (o *ops) verify(path string, data []byte) (*bool, string) {
 	return &ok, ""
 }
 
-// Writes the whole content atomically, keeping the target's CRLF line endings and byte order mark and refusing structured content that
-// does not parse, then checks the bytes landed and runs the syntax check and the language server
+// writeFile validates, normalizes, and atomically writes content, then verifies the digest and runs linters and LSP diagnostics.
 func (o *ops) writeFile(path, content string, before *string) *writeResult {
 	started := time.Now()
 	path = o.expand(path)
@@ -308,7 +304,7 @@ func (o *ops) writeFile(path, content string, before *string) *writeResult {
 	if refused := refuseUnparsed(path, content); refused != "" {
 		return &writeResult{Error: refused}
 	}
-	// A file a shell, git or cron runs by itself later is read as the code it will hold, as the terminal reads a command that writes it
+	// Validate executable, hook, and cron targets through approvals.ActsLater.
 	if refused := approvals.ActsLater(o.cfg, o.hostPath(path), content); refused != "" {
 		return &writeResult{Error: refused}
 	}
@@ -321,7 +317,7 @@ func (o *ops) writeFile(path, content string, before *string) *writeResult {
 	if ending == "\r\n" {
 		content = normalizeEndings(content, "\r\n")
 	}
-	// A call that runs with nothing written keeps what a read would find once it was written, the byte order mark a read leaves out
+	// Record post-write state during dry-run trials without the UTF-8 BOM.
 	if o.trial != nil {
 		o.trial.set(o, path, holding(content))
 		return &writeResult{BytesWritten: len(content), sha256: digest([]byte(content))}
@@ -349,7 +345,7 @@ func (o *ops) writeFile(path, content string, before *string) *writeResult {
 		sha256: digest(data)}
 }
 
-// Result of a replace that found nothing: a success with no change when the edit already landed, otherwise the error with the closest lines
+// noMatch returns a no-op success if the replacement is already present, or an error with nearest-line hints.
 func noMatch(path, content, old, new string, count int, reason string) *patchResult {
 	if fuzzy.Applied(content, old, new) {
 		return &patchResult{Success: true, NoChange: true, Note: "File already contains the target text, so the edit appears to be already applied " +
@@ -361,7 +357,7 @@ func noMatch(path, content, old, new string, count int, reason string) *patchRes
 	return &patchResult{Error: reason + fuzzy.NoMatchHint(reason, count, old, content)}
 }
 
-// Error when the file read back differs from what was meant once line endings are made the same
+// persisted verifies that on-disk content matches content after line-ending normalization.
 func (o *ops) persisted(path, content string) *patchResult {
 	if o.trial != nil {
 		return nil
@@ -380,7 +376,7 @@ func (o *ops) persisted(path, content string) *patchResult {
 		utf8.RuneCountInString(meant), utf8.RuneCountInString(onDisk))}
 }
 
-// Replaces old with new in a file through the fuzzy matcher, writing it with write_file's checks and answering with the diff
+// patchReplace applies a fuzzy string replacement and writes the result using writeFile.
 func (o *ops) patchReplace(path, old, new string, all bool) *patchResult {
 	path = o.expand(path)
 	if denied := o.unwritable(path, "Write", false); denied != "" {
@@ -431,7 +427,7 @@ func (o *ops) patchReplace(path, old, new string, all bool) *patchResult {
 		LSPDiagnostics: written.LSPDiagnostics, Lint: written.Lint, writes: []patchWrite{w}}
 }
 
-// Path as a pure POSIX path prints, empty and dot elements dropped and two leading slashes kept
+// pure normalizes p as a lexical POSIX path, collapsing empty and dot segments while preserving a leading //.
 func pure(p string) string {
 	if p == "" {
 		return "."
@@ -455,7 +451,7 @@ func pure(p string) string {
 	return "."
 }
 
-// Deletes one file, never a folder: directly on this machine's files, otherwise through Python where commands run
+// remove deletes a single file (never a directory) via os.Remove or a Python unlink helper.
 func (o *ops) remove(target string) string {
 	target = o.expand(target)
 	if denied := o.unwritable(target, "Delete", true); denied != "" {
@@ -515,7 +511,7 @@ func (o *ops) remove(target string) string {
 	return "Failed to delete " + target + ": " + message
 }
 
-// Moves or renames an entry after checking both ends may be written
+// move renames or moves from to to after checking write guards on both paths.
 func (o *ops) move(from, to string) string {
 	from, to = o.expand(from), o.expand(to)
 	for _, p := range []string{from, to} {
@@ -524,7 +520,7 @@ func (o *ops) move(from, to string) string {
 		}
 	}
 	if o.trial != nil {
-		// The move uses the file in the call's current state, and a file without text keeps its exact bytes
+		// Use the current dry-run state for the moved entry, preserving binary data on host backends.
 		moved, reached := o.trial.read(from)
 		if !reached {
 			moved = o.found(from)
@@ -563,7 +559,7 @@ type notesOutcome struct {
 	file      string
 }
 
-// Target of the agent's notes for the resolved local path, false for any other path or a remote backend
+// notesTarget returns the memory store target for a local path, or false if not a managed notes file.
 func (o *ops) notesTarget(resolved string) (string, bool) {
 	if !o.host || o.r.notes == nil || resolved == "" {
 		return "", false
@@ -571,7 +567,7 @@ func (o *ops) notesTarget(resolved string) (string, bool) {
 	return notes.StoreOf(o.cfg).TargetOf(resolved)
 }
 
-// Whether any resolved path in a patch call belongs to the agent's notes
+// hasNotes reports whether any path in values or entry maps to a managed notes file.
 func (o *ops) hasNotes(values []string, entry map[string]string) bool {
 	if !o.host || o.r.notes == nil {
 		return false
@@ -590,7 +586,7 @@ func (o *ops) hasNotes(values []string, entry map[string]string) bool {
 	return false
 }
 
-// Whether every path changed by a trial belongs to the agent's notes
+// allNotes reports whether every path in a dry-run trial belongs to managed notes.
 func (o *ops) allNotes(t *trial) bool {
 	if t == nil || len(t.order) == 0 {
 		return false
@@ -603,8 +599,7 @@ func (o *ops) allNotes(t *trial) bool {
 	return true
 }
 
-// Writes the text as the whole of a file of the agent's notes through the store and the gate of memory: the entries it holds become
-// the ops OpsTo makes, held for the user, refused or applied as the gate says, under the store's scan, limit, lock and mirror
+// applyNotes updates a managed notes file through the memory store and approval gate.
 func (o *ops) applyNotes(target, resolved, text string) notesOutcome {
 	store := notes.StoreOf(o.cfg)
 	file := filepath.Base(store.Path(target))
@@ -626,7 +621,7 @@ func (o *ops) applyNotes(target, resolved, text string) notesOutcome {
 	case err != nil:
 		return notesOutcome{err: strs.Full(err.Error()), file: file}
 	case gated.Held != nil:
-		return notesOutcome{staged: gated.Held, stagedMsg: gated.Message, display: "The change waits for you on the Memory screen.", file: file}
+		return notesOutcome{staged: gated.Held, stagedMsg: gated.Message, display: "Change staged for review on the Memory screen.", file: file}
 	case gated.Refused != "":
 		return notesOutcome{refused: gated.Refused, display: gated.Message, file: file}
 	}
@@ -642,7 +637,7 @@ func (o *ops) applyNotes(target, resolved, text string) notesOutcome {
 	return notesOutcome{added: len(result.Added), removed: len(result.Removed), file: file}
 }
 
-// Records a store-written notes file in the session's read and write tracking so later writes do not see a stale file
+// trackNotesWrite updates baseline and write tracking for a notes file modified via the memory store.
 func (o *ops) trackNotesWrite(storePath, resolved string) {
 	if !o.host || o.track == nil {
 		return
@@ -656,16 +651,16 @@ func (o *ops) trackNotesWrite(storePath, resolved string) {
 	}
 }
 
-// Returns the JSON tool reply for a write to a notes file
+// notesWrite formats the JSON response for writing to a managed notes file.
 func (o *ops) notesWrite(target, resolved, text string) string {
 	if o.trial != nil {
-		// A trial gathers what a write would change for its own question; the notes ask theirs when the write runs for real
+		// Skip gating during dry-run trials; the memory gate prompts during actual execution.
 		return tools.JSON(map[string]any{"success": true})
 	}
 	out := o.applyNotes(target, resolved, text)
 	switch {
 	case out.noChange:
-		return tools.JSON(map[string]any{"success": true, "message": out.file + " already holds these entries, so nothing changed."})
+		return tools.JSON(map[string]any{"success": true, "message": out.file + " already contains these entries, so nothing changed."})
 	case out.err != "":
 		return failure(out.err)
 	case out.staged != nil:
@@ -709,7 +704,7 @@ func (o *ops) notesWriteResult(target, resolved, content string) *writeResult {
 	return &writeResult{BytesWritten: len(content), Verified: &verified, sha256: digest([]byte(content))}
 }
 
-// Applies a patch whose every changed file belongs to the agent's notes
+// patchNotes applies a multi-file trial patch when all target files are managed notes.
 func (o *ops) patchNotes(t *trial) string {
 	if len(t.order) == 1 {
 		p := t.order[0]
@@ -744,7 +739,7 @@ func (o *ops) patchNotes(t *trial) string {
 			staged, stagedID = true, out.staged.ID
 			messages = append(messages, out.stagedMsg)
 		case out.noChange:
-			messages = append(messages, out.file+" already holds these entries, so nothing changed.")
+			messages = append(messages, out.file+" already contains these entries, so nothing changed.")
 		default:
 			messages = append(messages, "Saved to "+out.file+" through the memory store: "+
 				strs.Count(out.added, "entry")+" added, "+strs.Count(out.removed, "entry")+" removed.")
@@ -752,15 +747,14 @@ func (o *ops) patchNotes(t *trial) string {
 	}
 	if staged {
 		if o.call != nil {
-			o.call.Display = "The change waits for you on the Memory screen."
+			o.call.Display = "Change staged for review on the Memory screen."
 		}
 		return tools.JSON(map[string]any{"success": true, "staged": true, "pending_id": stagedID, "message": strings.Join(messages, "\n")})
 	}
 	return tools.JSON(map[string]any{"success": true, "message": strings.Join(messages, "\n")})
 }
 
-// Moves when at least one side is a notes file: the source side reads as a delete of its notes, the destination side as a write of the
-// moved text, and the non-notes side moves only once the notes side succeeds
+// moveNotes moves a file when either endpoint is a managed notes file, applying memory-store operations before touching regular files.
 func (o *ops) moveNotes(from, to, fromTarget string, fromNotes bool, toTarget string, toNotes bool) string {
 	data, failed := o.exactBytes(from)
 	if failed != nil {
@@ -824,7 +818,7 @@ func pathInSkill(scope *skills.Scope, made []string, path string) bool {
 	return slices.ContainsFunc(made, func(dir string) bool { return fsx.Below(target, dir) })
 }
 
-// Trial filtered to changes outside notes files and, when skills.write_approval is on, outside skills, so approveEdits does not ask twice
+// outsidePlanned filters a trial to exclude managed notes and guarded skill files so approveEdits does not double-prompt.
 func (o *ops) outsidePlanned(t *trial) *trial {
 	if t == nil {
 		return nil
@@ -886,7 +880,7 @@ func (o *ops) skillChanges(t *trial) []skills.FileChange {
 	return changes
 }
 
-// Runs skills.ApproveFiles once for all skill changes in a trial; returns the tool reply and true when the write must stop (refused or held)
+// approveSkillPlanned prompts once for all skill file changes in t, returning a reply and true if blocked or staged.
 func (o *ops) approveSkillPlanned(t *trial) (string, bool) {
 	if !o.skillsApproving() || t == nil || len(t.order) == 0 {
 		return "", false

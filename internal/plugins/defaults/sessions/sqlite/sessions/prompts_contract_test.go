@@ -8,9 +8,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// The system prompt is kept byte for byte, trailing spaces, line ends, both Unicode forms of a letter and an invisible character included;
-// an empty prompt clears it; the tool pin stays while the prompt changes and goes; and a prompt for an id the store does not have is not
-// found and creates nothing (upstream test_system_prompt_is_byte_stable_and_none_clears, test_prompt_and_tool_pin_are_independent)
+// Store system prompts byte-for-byte (including trailing spaces, line endings,
+// normalization forms, and invisible characters), clear on empty input, keep
+// tool pins independent, and return ErrNotFound for unknown session IDs.
 func TestSessionsContractPromptsKeepTheirBytes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -24,7 +24,7 @@ func TestSessionsContractPromptsKeepTheirBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, err := st.SystemPrompt(ctx, id); err != nil || got != prompt {
-		t.Fatalf("the prompt reads %q, %v, want %q", got, err, prompt)
+		t.Fatalf("SystemPrompt = %q, %v, want %q", got, err, prompt)
 	}
 	pin := json.RawMessage(`{"version":"v1","tools":[]}`)
 	if err := st.PinTools(ctx, id, pin); err != nil {
@@ -35,16 +35,16 @@ func TestSessionsContractPromptsKeepTheirBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got, err := st.SystemPrompt(ctx, id); err != nil || got != next {
-			t.Fatalf("the prompt reads %q, %v, want %q", got, err, next)
+			t.Fatalf("SystemPrompt = %q, %v, want %q", got, err, next)
 		}
 		if got, err := st.PinnedTools(ctx, id); err != nil || string(got) != string(pin) {
-			t.Fatalf("with the prompt %q the pin reads %s, %v, want %s", next, got, err, pin)
+			t.Fatalf("PinnedTools for prompt %q = %s, %v, want %s", next, got, err, pin)
 		}
 	}
 	if err := st.SetSystemPrompt(ctx, "sessions-missing", "p", nil); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a prompt for an id the store does not have gave %v, want not found", err)
+		t.Fatalf("SetSystemPrompt(missing) error = %v, want ErrNotFound", err)
 	}
 	if _, err := st.Get(ctx, "sessions-missing"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("the prompt made the missing session: %v", err)
+		t.Fatalf("Get(missing) error = %v, want ErrNotFound after SetSystemPrompt", err)
 	}
 }

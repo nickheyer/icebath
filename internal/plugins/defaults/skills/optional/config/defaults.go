@@ -14,8 +14,8 @@ func Register(cfg *config.Config) {
 		About:  "Additional skills available to install",
 		Order:  50,
 		Settings: []config.Setting{
-			{Key: Path, Title: "Optional", About: "Source folder for optional skills.",
-				Help: "Leave empty to use the built-in copy.", Default: "", Empty: true,
+			{Key: Path, Title: "Source folder", About: "Source folder for optional skills.",
+				Help: "Leave blank to use the built-in copy.", Default: "", Empty: true,
 				Env: []string{"ICEBATH_OPTIONAL_SKILLS"}, Path: &config.Path{Kind: config.PathFolder, Exists: true}, Advanced: true},
 		},
 	}})

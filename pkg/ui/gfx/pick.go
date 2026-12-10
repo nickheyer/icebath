@@ -7,16 +7,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// The way pictures are drawn for a setting and a terminal, and why, in a sentence a user reads
+// Pick describes the resolved image rendering mode and a user-facing explanation.
 type Pick struct {
-	// Pixel protocol in use, None for blocks of text or for nothing at all
+	// Protocol is the active graphics protocol, or None for text blocks or disabled.
 	Protocol Protocol
-	// Nothing is drawn
+	// Off indicates image display is disabled.
 	Off bool
 	Why string
 }
 
-// Name of the way, as the doctor, the report of the installation and the terminal's record say it: a protocol, blocks or off
+// Way returns the short identifier for the selected rendering mode (protocol, blocks, or off).
 func (p Pick) Way() string {
 	switch {
 	case p.Off:
@@ -27,7 +27,7 @@ func (p Pick) Way() string {
 	return p.Protocol.String()
 }
 
-// The protocol in the words a user reads in a sentence
+// Words returns a human-readable phrase for the protocol.
 func (p Protocol) Words() string {
 	switch p {
 	case KittyCells:
@@ -42,7 +42,7 @@ func (p Protocol) Words() string {
 	return "text blocks"
 }
 
-// A way name from Way in the words a user reads: a protocol in words, text blocks, or off
+// WayWords returns a human-readable phrase for a Way identifier.
 func WayWords(way string) string {
 	for _, p := range []Protocol{KittyCells, KittyPlaced, Sixel, ITerm} {
 		if p.String() == way {
@@ -55,22 +55,19 @@ func WayWords(way string) string {
 	return None.Words()
 }
 
-// The mode a setting's value names, or automatic for an unknown value
+// Mode normalizes an image mode setting value, defaulting to Auto.
 func Mode(value string) string {
 	switch value = strings.ToLower(strings.TrimSpace(value)); value {
 	case pictures.Kitty, pictures.Sixel, pictures.ITerm, pictures.Blocks, pictures.Off:
 		return value
-	// Other words for text blocks, from a value that a reference such as ${IMAGES} gives
+	// Accept legacy/alias values for text blocks.
 	case "blocks", "text":
 		return pictures.Blocks
 	}
 	return pictures.Auto
 }
 
-// The way pictures are drawn for the mode and what the terminal was found to draw: automatic takes the best protocol it answered. Kitty
-// takes cells, otherwise placed. Sixel takes it once the terminal listed it and measured its cells. iTerm2 takes it where the terminal is
-// or may be iTerm2, the same rule alpha uses for the pet. A protocol the terminal does not draw falls back to text blocks, and the reason
-// says why
+// Pick selects the best graphics protocol for mode and terminal capabilities, falling back to text blocks with a reason.
 func (t *Terminal) Pick(mode string) Pick {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -109,7 +106,7 @@ func (t *Terminal) pickLocked(mode string) Pick {
 	return Pick{Why: tty.Opening(name) + " " + t.lacksLocked(None) + ". Using text blocks."}
 }
 
-// Why the terminal does not draw the protocol, the words after its name. For None, why it draws with no protocol at all
+// lacksLocked returns a clause explaining why p (or any protocol for None) is unavailable.
 func (t *Terminal) lacksLocked(p Protocol) string {
 	switch {
 	case t.screen:
@@ -140,7 +137,7 @@ func (t *Terminal) lacksLocked(p Protocol) string {
 	return "did not report an image protocol"
 }
 
-// Best protocol worth trying when the user forces images, with the lock held
+// guessLocked returns the verified protocol or plausible iTerm2 fallback; caller must hold t.mu.
 func (t *Terminal) guessLocked() Protocol {
 	if p := t.protocolLocked(); p != None {
 		return p
@@ -151,36 +148,35 @@ func (t *Terminal) guessLocked() Protocol {
 	return None
 }
 
-// The protocols a terminal was found to draw and the way pictures are drawn in it, recorded by the app for the doctor and the installation
-// report
+// Report summarizes terminal graphics capabilities and the selected rendering mode.
 type Report struct {
 	Terminal string `json:"terminal"`
 	Title    string `json:"title"`
 	Tmux     bool   `json:"tmux,omitempty"`
 	Screen   bool   `json:"screen,omitempty"`
 	Remote   bool   `json:"remote,omitempty"`
-	// The terminal answered what it draws
+	// Answered indicates the terminal responded to capability queries.
 	Answered bool `json:"answered,omitempty"`
-	// Protocols it was found to draw, and protocols for which it rejected three images in a row
+	// Draws lists verified protocols; Refused lists protocols that rejected three consecutive images.
 	Draws   []string `json:"draws,omitempty"`
 	Refused []string `json:"refused,omitempty"`
-	// Kitty images go through shared memory
+	// Shared indicates Kitty shared memory transport is active.
 	Shared bool `json:"shared,omitempty"`
-	// Colour registers and largest sixel image it reported, zero for what it did not
+	// Registers and Sixel limits reported by the terminal (0 if unset).
 	Registers   int `json:"registers,omitempty"`
 	SixelWidth  int `json:"sixel_width,omitempty"`
 	SixelHeight int `json:"sixel_height,omitempty"`
-	// Pixels of a cell, and whether the terminal said them rather than their being assumed
+	// Cell dimensions in pixels and whether they were measured from terminal reports.
 	CellWidth  int  `json:"cell_width"`
 	CellHeight int  `json:"cell_height"`
 	Measured   bool `json:"measured,omitempty"`
-	// The setting, the way it gave and why
+	// Configured Mode, resolved Way, and explanation Why.
 	Mode string `json:"mode"`
 	Way  string `json:"way"`
 	Why  string `json:"why"`
 }
 
-// The protocols the terminal was found to draw and the way pictures are drawn in it for the mode
+// Report returns a snapshot of terminal graphics capabilities for mode.
 func (t *Terminal) Report(mode string) Report {
 	t.mu.Lock()
 	defer t.mu.Unlock()

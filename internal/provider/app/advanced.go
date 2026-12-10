@@ -21,21 +21,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// rare counts the rows on a provider's Advanced page: its rarely changed settings plus the Model timeouts row
+// rare returns the row count for a provider's Advanced page (rare settings plus Model timeouts).
 func (p *providers) rare(entry *providerv1.Provider) int {
 	_, rare := p.options.Section(entry.GetSection())
 	return len(rare) + 1
 }
 
-// limitsKey records the inputs that built the rows on a provider limits page: the Model timeouts setting, the theme and the count
-// of provider name listings kept so far
+// limitsKey caches rendered row inputs for the provider's Advanced and Model timeouts pages.
 type limitsKey struct {
 	from  *configv1.Setting
 	look  theme.ID
 	names uint64
 }
 
-// advanced opens a provider's Advanced page: its rarely changed settings in the Settings layout, then the Model timeouts row.
+// advanced opens a provider's Advanced page showing rarely changed settings and the Model timeouts row.
 func (p *providers) advanced(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	entry := p.find(name)
@@ -43,7 +42,7 @@ func (p *providers) advanced(name string) tea.Cmd {
 		return nil
 	}
 	var rows []*configv1.Setting
-	// Rows returns the last built cells again while the inputs recorded in made stay the same
+	// Cached cells and inputs to avoid redundant rebuilds while unchanged.
 	var cells [][]string
 	var made limitsKey
 	madeOK := false
@@ -92,7 +91,7 @@ func (p *providers) advanced(name string) tea.Cmd {
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(l *cards.List, i int) tea.Cmd {
 				if i < len(rows) {
-					// The address goes through the provider service, which asks for the key of an address on another origin
+					// Route base_url changes through the provider service so origin-bound key prompts run.
 					if rows[i].GetKey() == entry.GetSection()+"."+providerconfig.BaseURL {
 						if current := p.find(name); current != nil {
 							return p.address(l, current)
@@ -124,16 +123,14 @@ func (p *providers) advanced(name string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// decodedLimits caches the per-model time limits for a provider, decoded from the setting in from. A read that finds a different
-// setting decodes the limits again and replaces the cache
+// decodedLimits caches parsed per-model timeout overrides for a provider setting.
 type decodedLimits struct {
 	from  *configv1.Setting
 	table map[string]map[string]any
 	ok    bool
 }
 
-// timeouts returns the stored per-model time limits for the provider, keyed by model and decoded once per setting value. The table is
-// shared, so a caller that changes it copies it first
+// timeouts returns decoded per-model timeout overrides for entry (callers must copy before mutating).
 func (p *providers) timeouts(entry *providerv1.Provider) map[string]map[string]any {
 	setting := p.options.Setting(entry.GetSection() + "." + providerconfig.ModelTimeouts)
 	if p.limits.ok && p.limits.from == setting {
@@ -147,12 +144,12 @@ func (p *providers) timeouts(entry *providerv1.Provider) map[string]map[string]a
 	return table
 }
 
-// timeoutsWords returns in words how many models have their own time limits
+// timeoutsWords formats the count of models with custom timeouts.
 func timeoutsWords(table map[string]map[string]any) string {
 	return strs.Count(len(table), "model")
 }
 
-// seconds returns a model's limit in words, or empty when it is unset.
+// seconds formats a timeout duration in seconds, or empty if unset.
 func seconds(value any) string {
 	n, _ := value.(int)
 	if n <= 0 {
@@ -161,7 +158,7 @@ func seconds(value any) string {
 	return strs.Count(n, "second")
 }
 
-// limitsByModel opens the provider's Model timeouts page: one row per model with its timeouts, then the row that adds a model.
+// limitsByModel opens the provider's Model timeouts page.
 func (p *providers) limitsByModel(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	entry := p.find(name)
@@ -169,7 +166,7 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 		return nil
 	}
 	var models []string
-	// Rows returns the last built cells again while the inputs recorded in made stay the same
+	// Cached cells and inputs to avoid redundant rebuilds while unchanged.
 	var cells [][]string
 	var made limitsKey
 	madeOK := false
@@ -223,9 +220,9 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 					return nil
 				}
 				model := models[i]
-				l.Confirm(cards.Question{Text: "Remove the timeouts for " + model + "? It uses the " + entry.GetDisplayName() + " timeouts again.",
+				l.Confirm(cards.Question{Text: "Remove timeouts for " + model + "? It will use " + entry.GetDisplayName() + " default timeouts.",
 					Verb: "Remove"}, func() tea.Cmd {
-					return p.keepLimits(entry, model, nil, model+" uses the "+entry.GetDisplayName()+" timeouts again.")
+					return p.keepLimits(entry, model, nil, model+" now uses "+entry.GetDisplayName()+" default timeouts.")
 				})
 				return nil
 			},
@@ -291,17 +288,16 @@ func (p *providers) modelLimits(entry *providerv1.Provider, model string) tea.Cm
 					limits[name] = n
 				}
 			}
-			said := model + " uses the " + entry.GetDisplayName() + " timeouts again."
+			said := model + " now uses " + entry.GetDisplayName() + " default timeouts."
 			if len(limits) > 0 {
-				said = "Saved the timeouts for " + model + "."
+				said = "Saved timeouts for " + model + "."
 			}
 			return tea.Batch(j.End(), p.keepLimits(entry, model, limits, said))
 		})
 }
 
-// keepLimits stores the time limits for one provider model, or removes them when limits is empty, and shows the said message when the
-// save succeeds. A key splits at its dots, so a model name with a dot cannot be a single key part. For such a model, keepLimits writes
-// the full per-model table with that model in it
+// keepLimits writes or clears per-model timeouts for model and shows said on success.
+// Dotted model IDs are written via the full per-model table because config keys split on dots.
 func (p *providers) keepLimits(entry *providerv1.Provider, model string, limits map[string]any, said string) tea.Cmd {
 	key := entry.GetSection() + "." + providerconfig.ModelTimeouts
 	var kept any

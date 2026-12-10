@@ -19,33 +19,33 @@ import (
 )
 
 var (
-	// A repository as a contract names it, OWNER/REPO
+	// Repository slug pattern: OWNER/REPO.
 	contractRepo = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$`)
-	// Exact address of a pull request on GitHub, with its repository and its number
+	// Canonical GitHub pull request URL pattern.
 	contractPR = regexp.MustCompile(`^(?:https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*))$`)
-	// Commit a pull request's head is at, as GitHub names it
+	// 40-character hex SHA pattern for a pull request head commit.
 	headCommit = regexp.MustCompile(`^(?:[0-9a-f]{40})$`)
-	// Refusal of GitHub that gh tells of
+	// HTTP 401/403/404 status pattern from gh CLI output.
 	refusedHTTP = regexp.MustCompile(`HTTP (40[134])`)
 )
 
-// Contract of a task its worker completes on its own word, no pull request read
+// localOnly marks tasks that complete without verifying a pull request.
 const localOnly = "local-only"
 
-// What a completion whose pull request did not pass is told to do
+// acceptanceRecovery advises how to proceed when pull request acceptance fails.
 const acceptanceRecovery = "Fix required failures, rerun infrastructure checks or wait, then retry completion. Use kanban_block if human " +
 	"input is needed. Receipts remain on the task event log."
 
-// Longest one read of GitHub may take
+// Maximum duration for a single GitHub API call.
 const githubLimit = 30 * time.Second
 
-// Most pages of one list GitHub gives that are read, a hundred items each. A list that goes on past them is evidence not read whole
+// Maximum GitHub API pages (100 items each) fetched before treating results as truncated.
 const githubPages = 100
 
-// Variables of the profile's GitHub account that gh signs in with
+// Environment variables checked for profile-scoped GitHub tokens.
 var githubTokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 
-// Checks a completion contract as typed, the one it is kept as
+// Contract validates and normalizes a completion contract string.
 func Contract(text string) (string, error) {
 	switch text = strings.TrimSpace(text); {
 	case text == "" || text == localOnly:
@@ -53,12 +53,11 @@ func Contract(text string) (string, error) {
 	case contractRepo.MatchString(text) || contractPR.MatchString(text):
 		return text, nil
 	}
-	return "", errors.New("A completion contract is local-only, OWNER/REPO, or an exact GitHub pull request address, such as " +
+	return "", errors.New("Completion contract must be local-only, OWNER/REPO, or an exact GitHub pull request URL such as " +
 		"https://github.com/owner/repo/pull/12.")
 }
 
-// What the read of a pull request found: whether the task may complete, how the checks stand and why, the contract the task is kept as,
-// the head commit and the address of the pull request, and the payload of the pr_acceptance event that records it
+// receipt stores the result of verifying a pull request's required checks.
 type receipt struct {
 	OK                     bool
 	Classification, Detail string
@@ -66,7 +65,7 @@ type receipt struct {
 	Payload                map[string]any
 }
 
-// A read of GitHub that failed: refused when GitHub turned the account down, otherwise the evidence was not there to read
+// githubFailure distinguishes GitHub authorization errors from transient or missing evidence errors.
 type githubFailure struct {
 	refused bool
 	words   string
@@ -74,21 +73,21 @@ type githubFailure struct {
 
 func (e *githubFailure) Error() string { return e.words }
 
-// A check the base branch of a pull request requires: its name, and the app that must report it, any app for zero
+// requiredCheck identifies a status check context and optional GitHub App ID (0 allows any app).
 type requiredCheck struct {
 	context string
 	app     int64
 }
 
-// One report on the head of a pull request for a required check: a check run, or a commit status
+// checkReport represents a check run or commit status reported for the head commit.
 type checkReport struct {
 	id                    int64
 	head, url, conclusion string
-	// A check run rather than a status, and whether it finished
+	// True for check runs (vs commit statuses), and whether the run completed.
 	run, finished bool
 }
 
-// Receipt of the pull request a non-local contract names, read before the transaction. nil for a local-only task
+// acceptance verifies the pull request for non-local contracts before committing completion; returns nil for local-only tasks.
 func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]any) (*receipt, error) {
 	contract := strings.TrimSpace(task.Contract)
 	if contract == "" || contract == localOnly {
@@ -96,7 +95,7 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 	}
 	published, _ := metadata["published_pr"].(string)
 	published = strings.TrimSpace(published)
-	// A contract naming a repository is kept as the pull request the worker published in it. GitHub names a repository in any case
+	// Upgrade a repository contract to the published PR URL if it matches case-insensitively.
 	if match := contractPR.FindStringSubmatch(published); match != nil && strings.EqualFold(match[1], contract) {
 		contract = published
 	}
@@ -111,7 +110,7 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 	assignee := strings.TrimSpace(task.Assignee)
 	login := "the ambient gh account"
 	if assignee != "" {
-		login = fmt.Sprintf("assignee profile '%s''s gh account", assignee)
+		login = fmt.Sprintf("the gh account for assignee profile '%s'", assignee)
 		if !s.boards.known(assignee) {
 			r.Classification = "auth"
 			r.Detail = refusedDetail(fmt.Sprintf("assignee profile '%s' cannot be resolved", assignee), login)
@@ -134,21 +133,20 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 	if failure, ok := errors.AsType[*githubFailure](err); ok && failure.refused {
 		r.Classification, r.Detail = "auth", refusedDetail(failure.words, login)
 	} else if err != nil {
-		log.Warn().Str("task", task.ID).Str("pr", r.PR).Err(err).Msg("The checks on a task's pull request could not be read")
+		log.Warn().Str("task", task.ID).Str("pr", r.PR).Err(err).Msg("Failed to read pull request checks for task")
 		r.Classification = "infra"
 		r.Detail = "GitHub acceptance evidence unavailable or incomplete. Check gh authentication/API access and retry."
 	}
 	return r, nil
 }
 
-// Detail of a receipt GitHub refused the read of, with what it refused and whose account read it
+// refusedDetail formats an authorization error message for a rejected GitHub query.
 func refusedDetail(refusal, login string) string {
 	return fmt.Sprintf("GitHub refused the acceptance read (%s) as %s. Fix that profile's GitHub credentials/access to the repository, then "+
 		"retry completion.", refusal, login)
 }
 
-// Reads the checks the base branch of the pull request requires as they stand on its head, under the GitHub account of the settings, and
-// classifies the receipt by them: success when every one passed
+// collect fetches required status checks for the PR's base branch and evaluates them against the head commit.
 func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, repo, number string) error {
 	owner, name, _ := strings.Cut(repo, "/")
 	quotedOwner, _ := json.Marshal(owner)
@@ -188,7 +186,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 	}
 	pr := answer.Data.Repository.PullRequest
 	if pr == nil {
-		return &githubFailure{words: "the pull request " + number + " of " + repo + " is not there"}
+		return &githubFailure{words: "pull request " + number + " in " + repo + " was not found"}
 	}
 	r.Head = pr.Head
 	if !headCommit.MatchString(pr.Head) || pr.State != "OPEN" && pr.State != "MERGED" {
@@ -233,7 +231,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		whole = rules.Count < 100
 	}
 	if !whole {
-		return &githubFailure{words: "the base branch has more rule pages than icebath reads"}
+		return &githubFailure{words: "base branch exceeds the maximum rule pages supported"}
 	}
 	slices.SortFunc(required, orderChecks)
 	kept := make([]any, len(required))
@@ -274,7 +272,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		whole = len(answer.Runs) < 100 || len(runs) >= total
 	}
 	if !whole {
-		return &githubFailure{words: "the head commit has more check run pages than icebath reads"}
+		return &githubFailure{words: "head commit exceeds the maximum check-run pages supported"}
 	}
 	seen := map[int64]bool{}
 	for _, run := range runs {
@@ -301,7 +299,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		whole = len(answer) < 100
 	}
 	if !whole {
-		return &githubFailure{words: "the head commit has more status pages than icebath reads"}
+		return &githubFailure{words: "head commit exceeds the maximum commit status pages supported"}
 	}
 	var outcomes []string
 	checks := []any{}
@@ -317,7 +315,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 					finished: run.Status == "completed"})
 			}
 		}
-		// Commit statuses do not have an app, so only a check that any app can report accepts a status: the newest status with its name
+		// Commit statuses do not have an app ID, so match the newest status only when any app is allowed.
 		if check.app == 0 {
 			var newest *commitStatus
 			for i := range statuses {
@@ -369,7 +367,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 	return nil
 }
 
-// Order of required checks: by name, then by the app that reports them, any app first
+// orderChecks sorts required checks by context name, then app ID (0 first).
 func orderChecks(a, b requiredCheck) int {
 	if order := strings.Compare(a.context, b.context); order != 0 {
 		return order
@@ -383,7 +381,7 @@ func orderChecks(a, b requiredCheck) int {
 	return 0
 }
 
-// App id of a required check as the receipt keeps it, null for any app
+// appID converts a zero app ID to nil for JSON serialization.
 func appID(app int64) any {
 	if app == 0 {
 		return nil
@@ -391,8 +389,7 @@ func appID(app int64) any {
 	return app
 }
 
-// How a report stands on the head: stale for another head, pending for a run not finished, otherwise success, failure or pending as it
-// says, and infra for anything else
+// classifyCheck maps a check report to stale, pending, success, failure, or infra.
 func classifyCheck(report checkReport, head string) string {
 	switch {
 	case report.head != head:
@@ -407,12 +404,11 @@ func classifyCheck(report checkReport, head string) string {
 	return "infra"
 }
 
-// Asks gh api of GitHub for the endpoint under the settings of the profile, its own GitHub token signing gh in and nothing prompted, and
-// reads what it answered, through the jq filter given, into the value
+// github runs gh api for endpoint using profile GitHub credentials and unmarshals the JSON response into into.
 func (s *Store) github(ctx context.Context, cfg *config.Config, into any, endpoint string, args ...string) error {
 	host := s.boards.Host()
 	if host == nil {
-		return &githubFailure{words: "nothing runs programs in this icebath"}
+		return &githubFailure{words: "command execution is disabled in this instance"}
 	}
 	env := map[string]string{"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
 	for _, name := range githubTokens {
@@ -428,15 +424,15 @@ func (s *Store) github(ctx context.Context, cfg *config.Config, into any, endpoi
 		case match != nil:
 			return &githubFailure{refused: true, words: "HTTP " + match[1] + " on " + short}
 		case ran.Code == 4:
-			return &githubFailure{refused: true, words: "gh is signed in to no account for " + short}
+			return &githubFailure{refused: true, words: "gh is not authenticated for " + short}
 		}
 		return &githubFailure{words: strs.Filled(ran.Err, err.Error())}
 	}
 	if strings.HasSuffix(ran.Out, "... [output cut]") {
-		return &githubFailure{words: "the answer of gh for " + endpoint + " was longer than icebath keeps"}
+		return &githubFailure{words: "gh output for " + endpoint + " exceeded the maximum size limit"}
 	}
 	if err := json.Unmarshal([]byte(ran.Out), into); err != nil {
-		return &githubFailure{words: "the answer of gh for " + endpoint + " is not JSON: " + err.Error()}
+		return &githubFailure{words: "gh returned invalid JSON for " + endpoint + ": " + err.Error()}
 	}
 	return nil
 }

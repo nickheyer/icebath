@@ -10,32 +10,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a template treats the whitespace around its tags, as Jinja's environment options say
+// Options configures Jinja whitespace stripping and newline handling.
 type Options struct {
-	// The first newline after a block or comment tag is removed
+	// TrimBlocks removes the first newline after a block or comment tag.
 	TrimBlocks bool
-	// Spaces and tabs from the start of a line to a block or comment tag are removed
+	// LStripBlocks removes leading spaces and tabs before a block or comment tag on its line.
 	LStripBlocks bool
-	// A newline ending the template is kept
+	// KeepTrailingNewline preserves a final trailing newline in the template source.
 	KeepTrailingNewline bool
 }
 
-// What transformers renders chat templates with: blocks trimmed and stripped
+// HuggingFace configures TrimBlocks and LStripBlocks matching transformers chat templates.
 var HuggingFace = Options{TrimBlocks: true, LStripBlocks: true}
 
-// One piece of a template's source: text, or a tag with what is between its delimiters
+// chunk represents a lexed text segment or template tag.
 type chunk struct {
 	kind  byte // 't' text, 'v' {{ }}, 'b' {% %}, 'c' {# #}
 	body  string
 	line  int
 	left  byte // '-' or '+' just inside the opening delimiter
 	right byte // '-' or '+' just inside the closing delimiter
-	// The tag opens a raw block, whose text trim_blocks leaves whole, as Jinja's raw_begin takes no newline after it
+	// raw marks a {% raw %} opening tag so trim_blocks leaves its trailing newline intact.
 	raw bool
 }
 
-// The chunks of a template, whitespace control applied to the text between them as Jinja's lexer applies it. Before anything else the
-// source's \r\n, \r and \n are read as \n, and one newline ending it is dropped unless it is to be kept
+// scan tokenizes src into text and tag chunks and applies Jinja whitespace control.
+// Line endings are normalized to \n and one trailing newline is stripped unless KeepTrailingNewline is set.
 func scan(src string, opts Options) ([]chunk, error) {
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
 	if !opts.KeepTrailingNewline {
@@ -64,11 +64,10 @@ func scan(src string, opts Options) ([]chunk, error) {
 		}
 		end := closingAt(rest, closer, kind)
 		if end < 0 {
-			return nil, fmt.Errorf("chat: line %d opens %s and never closes it", line, open)
+			return nil, fmt.Errorf("chat: line %d: unclosed %s", line, open)
 		}
 		body := rest[:end]
-		// A block or comment tag ends with +, - or neither before its delimiter. A variable tag with - or neither, a + before its }}
-		// being part of its expression
+		// Block and comment tags support trailing '+' or '-'; variable tags only support '-' so trailing '+' remains part of the expression.
 		if n := len(body); n > 0 && (body[n-1] == '-' || body[n-1] == '+' && kind != 'v') {
 			c.right, body = body[n-1], body[:n-1]
 		}
@@ -77,9 +76,9 @@ func scan(src string, opts Options) ([]chunk, error) {
 		line += strings.Count(src[:consumed], "\n")
 		src = src[consumed:]
 		if kind == 'b' && strings.TrimFunc(body, strs.Space) == "raw" {
-			// Jinja's raw_begin ends with -%} or %} alone: {% raw +%} is a tag named raw, which it knows of none
+			// Jinja only recognizes -%} and %} for raw blocks; {% raw +%} is a parse error.
 			if c.right == '+' {
-				return nil, fmt.Errorf("chat: line %d: a raw block can't open with +%%}, which Jinja reads as an unknown tag raw", line)
+				return nil, fmt.Errorf("chat: line %d: raw block cannot open with +%%}", line)
 			}
 			c.raw = true
 			stop, after, inner, err := rawEnd(src)
@@ -97,7 +96,7 @@ func scan(src string, opts Options) ([]chunk, error) {
 	return out, nil
 }
 
-// Index of the next tag's opening delimiter
+// indexTag returns the index of the next opening tag delimiter, or -1 if none exists.
 func indexTag(s string) int {
 	for i := 0; i+1 < len(s); i++ {
 		if s[i] == '{' && (s[i+1] == '{' || s[i+1] == '%' || s[i+1] == '#') {
@@ -107,8 +106,7 @@ func indexTag(s string) int {
 	return -1
 }
 
-// Where the closing delimiter of a tag stands: in a comment its first, in an expression the first past every string literal and where its
-// brackets balance, as Jinja ends a block or variable tag only while no bracket is open, so {{ {'a': 1}}} ends at its last }}
+// closingAt finds the matching closing delimiter in s, tracking string literals and balanced brackets outside comments.
 func closingAt(s, closer string, kind byte) int {
 	var quote byte
 	depth := 0
@@ -142,12 +140,12 @@ func closingAt(s, closer string, kind byte) int {
 	return -1
 }
 
-// The endraw tag after a raw block: the tag, where the source goes on after it, and the text between
+// rawEnd finds the closing {% endraw %} tag and returns it, the consumed length, and the raw body.
 func rawEnd(src string) (chunk, int, string, error) {
 	for at := 0; ; {
 		i := strings.Index(src[at:], "{%")
 		if i < 0 {
-			return chunk{}, 0, "", fmt.Errorf("a raw block is never closed")
+			return chunk{}, 0, "", fmt.Errorf("unclosed raw block")
 		}
 		start := at + i
 		rest := src[start+2:]
@@ -157,7 +155,7 @@ func rawEnd(src string) (chunk, int, string, error) {
 		}
 		end := strings.Index(rest, "%}")
 		if end < 0 {
-			return chunk{}, 0, "", fmt.Errorf("a raw block is never closed")
+			return chunk{}, 0, "", fmt.Errorf("unclosed raw block")
 		}
 		body := rest[:end]
 		if n := len(body); n > 0 && (body[n-1] == '-' || body[n-1] == '+') {
@@ -172,19 +170,10 @@ func rawEnd(src string) (chunk, int, string, error) {
 	}
 }
 
-// Applies the - and + markers and the trim_blocks and lstrip_blocks options to the text beside each tag, from the start of the template
-// on, as Jinja's lexer (tokeniter) does:
-//   - a - inside a tag's opening strips all whitespace before it, and inside its closing all whitespace after it;
-//   - lstrip_blocks strips the whitespace before a block or comment tag, unless + opens it, when nothing but whitespace stands between it
-//     and the start of its line;
-//   - trim_blocks takes the newline right after a block or comment tag's %} or #}, unless + closes it, and after an endraw. Never after
-//     the tag opening a raw block, nor after a variable tag.
-//
-// A line starts at the start of the template, after a newline in the text, and where the tag before took a newline with it, as
-// trim_blocks does: Jinja's line_starting is whether the last thing it read ended with a newline. So the whitespace after a newline
-// trim_blocks took begins a line, though no newline is left in its text, and a block tag after it is stripped of it
+// trimWhitespace applies '-'/'+' markers, TrimBlocks, and LStripBlocks left-to-right matching Jinja's lexer.
+// When TrimBlocks strips a tag's trailing newline, the following text chunk still counts as starting a new line for LStripBlocks.
 func trimWhitespace(chunks []chunk, opts Options) {
-	// Whether the text after the last tag read, or at the start of the template, begins a line
+	// starts tracks whether the current position is at the beginning of a line.
 	starts := true
 	for i := range chunks {
 		c := chunks[i]
@@ -219,7 +208,7 @@ func trimWhitespace(chunks []chunk, opts Options) {
 	}
 }
 
-// A token of the expression language inside a tag
+// token represents a lexed expression token inside a template tag.
 type token struct {
 	kind byte // 'n' name, 'i' integer, 'f' float, 's' string, 'o' operator, 'e' end
 	text string
@@ -231,7 +220,7 @@ type token struct {
 var operators = []string{"//", "**", "==", "!=", "<=", ">=", "+", "-", "*", "/", "%", "~", "<", ">", "(", ")", "[", "]", "{", "}", ",",
 	":", ".", "|", "="}
 
-// The tokens of a tag's body
+// lexExpr lexes a template tag body into expression tokens.
 func lexExpr(s string) ([]token, error) {
 	var out []token
 	for i := 0; i < len(s); {
@@ -307,7 +296,7 @@ func lexExpr(s string) ([]token, error) {
 				}
 			}
 			if matched == "" {
-				return nil, fmt.Errorf("chat: unexpected %q in an expression", r)
+				return nil, fmt.Errorf("chat: unexpected character %q in expression", r)
 			}
 			out = append(out, token{kind: 'o', text: matched})
 			i += len(matched)
@@ -316,7 +305,7 @@ func lexExpr(s string) ([]token, error) {
 	return append(out, token{kind: 'e'}), nil
 }
 
-// A quoted string at the start of s with Python's escapes read, and its length
+// readString parses a quoted string literal with Python escape sequences at the start of s.
 func readString(s string) (string, int, error) {
 	quote := s[0]
 	var b strings.Builder
@@ -355,11 +344,11 @@ func readString(s string) (string, int, error) {
 		case 'x', 'u', 'U':
 			n := map[byte]int{'x': 2, 'u': 4, 'U': 8}[e]
 			if i+n > len(s) {
-				return "", 0, fmt.Errorf("chat: a string ends inside an escape")
+				return "", 0, fmt.Errorf("chat: truncated escape sequence in string literal")
 			}
 			code, err := strconv.ParseUint(s[i:i+n], 16, 32)
 			if err != nil {
-				return "", 0, fmt.Errorf("chat: \\%c%s is not a valid escape", e, s[i:i+n])
+				return "", 0, fmt.Errorf("chat: invalid escape \\%c%s", e, s[i:i+n])
 			}
 			b.WriteRune(rune(code))
 			i += n
@@ -368,5 +357,5 @@ func readString(s string) (string, int, error) {
 			b.WriteByte(e)
 		}
 	}
-	return "", 0, fmt.Errorf("chat: a string is never closed")
+	return "", 0, fmt.Errorf("chat: unterminated string literal")
 }

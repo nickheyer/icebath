@@ -17,17 +17,16 @@ func Register(host *status.Status, dg *debug.Debug) {
 	host.Register(report{debug: dg})
 }
 
-// The debug reports shared and kept online, in the full report: how many, each with its address and when it is deleted, and the paste
-// services a report goes to in their order
+// Sections reports pending shared debug pastes and configured paste services in full status reports.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
 	}
 	links := r.debug.Pending()
-	shared := status.Row{Label: "Shared debug reports", Value: "None kept online", Mark: status.Off}
+	shared := status.Row{Label: "Shared debug reports", Value: "None online", Mark: status.Off}
 	if len(links) > 0 {
-		shared = status.Row{Label: "Shared debug reports", Value: strs.Count(len(links), "paste") + " kept online", Mark: status.Warn,
-			Notes: []string{"Anyone with their links can read them until they are deleted. /debug delete deletes one sooner."}}
+		shared = status.Row{Label: "Shared debug reports", Value: strs.Count(len(links), "paste") + " online", Mark: status.Warn,
+			Notes: []string{"Anyone with these links can read them until deleted. Run /debug delete to delete one early."}}
 		for _, link := range links {
 			shared.Rows = append(shared.Rows, status.Row{Label: link.Title, Value: link.Address + ", deleted at " +
 				link.Until.Local().Format(time.DateTime)})

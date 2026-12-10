@@ -12,25 +12,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// A process of this machine with its output merged on one pipe, what a backend running a host command returns
+// HostProc wraps a local child process with a merged stdout/stderr pipe and tracked process tree.
 type HostProc struct {
 	Cmd  *exec.Cmd
 	out  *os.File
 	done chan struct{}
 	code int
-	// Stdin writer: done once it finished, its failure, and the pipe it writes, closed to release it
+	// Stdin writer completion channel, error message, and write pipe.
 	stdinDone chan struct{}
 	stdinErr  string
 	stdinW    *os.File
-	// Group the owner death supervisor covers for it, zero once released
+	// Tracked process ID registered with the supervisor, or zero after release.
 	owned int
 	owner *Supervisor
-	// Group recorded at the start and its leader's start time
+	// Recorded process group ID and leader start timestamp.
 	pgid      int
 	pgidStart int64
 }
 
-// Starts cmd with stdout and stderr merged on a pipe and stdin fed from the text when not nil
+// Start launches cmd with merged stdout/stderr and optional stdin text.
 func Start(cmd *exec.Cmd, stdin *string) (*HostProc, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -69,8 +69,7 @@ func Start(cmd *exec.Cmd, stdin *string) (*HostProc, error) {
 	return p, nil
 }
 
-// A process the caller started with pipes of its own, waited on from now so it can be owned, polled and killed with its whole tree: on
-// Windows a root of its own is first taken into a job with the descendants it has, while its pid can name no other process
+// Watch wraps an already-started cmd for supervision, polling, and tree termination.
 func Watch(cmd *exec.Cmd) *HostProc {
 	enter(cmd)
 	p := &HostProc{Cmd: cmd, done: make(chan struct{})}
@@ -81,7 +80,7 @@ func Watch(cmd *exec.Cmd) *HostProc {
 	return p
 }
 
-// Writes the stdin text on a goroutine, then closes it. A child that closed its end early is no failure
+// feed asynchronously writes data to stdin and closes the pipe, ignoring EPIPE.
 func (p *HostProc) feed(w *os.File, data string) {
 	p.stdinDone, p.stdinW = make(chan struct{}), w
 	go func() {
@@ -96,7 +95,7 @@ func (p *HostProc) feed(w *os.File, data string) {
 	}()
 }
 
-// Exit code of a finished command, minus the signal that killed it
+// exitCode returns the exit code or negative signal number for a completed process.
 func exitCode(cmd *exec.Cmd, err error) int {
 	if state := cmd.ProcessState; state != nil {
 		if code := state.ExitCode(); code >= 0 {
@@ -121,7 +120,7 @@ func (p *HostProc) Poll() (int, bool) {
 	}
 }
 
-// Kills the process itself
+// Kill sends an immediate kill signal to the process.
 func (p *HostProc) Kill() error {
 	if p.Cmd.Process == nil {
 		return nil
@@ -151,11 +150,10 @@ func (p *HostProc) Pid() int {
 	return p.Cmd.Process.Pid
 }
 
-// Whether its stdin is a pipe it was given text on
+// Piped reports whether the process was started with an open stdin pipe.
 func (p *HostProc) Piped() bool { return p.stdinDone != nil }
 
-// Waits for the stdin writer and answers its failure. Past the timeout the pipe is closed to free a writer the child's descendants keep
-// blocked, and a writer still not done reports nothing
+// joinStdin waits up to timeout for the stdin writer, closing the pipe to unblock stuck writers.
 func (p *HostProc) joinStdin(timeout time.Duration) string {
 	if p.stdinDone == nil {
 		return ""
@@ -174,8 +172,7 @@ func (p *HostProc) joinStdin(timeout time.Duration) string {
 	}
 }
 
-// Records the group of the process and has the supervisor own it, so it dies with icebath however icebath dies: its group, or on Windows
-// the job that holds its tree
+// Own registers the process with the supervisor so its group or job object terminates with icebath.
 func (p *HostProc) Own(s *Supervisor) {
 	pid := p.Pid()
 	if pid == 0 {
@@ -191,7 +188,7 @@ func (p *HostProc) Own(s *Supervisor) {
 	}
 }
 
-// Stops covering the process's group, it ended or another owner took it
+// Release unregisters the process from the supervisor.
 func (p *HostProc) Release() {
 	if owned := p.owned; owned != 0 {
 		p.owned = 0
@@ -199,22 +196,22 @@ func (p *HostProc) Release() {
 	}
 }
 
-// Kills the process's whole tree: TERM to its group, KILL after a second, then whatever escaped the group
+// KillTree terminates the process and its descendants (SIGTERM, then SIGKILL after 1s).
 func (p *HostProc) KillTree() {
 	if err := killTree(p); err != nil {
 		p.Kill()
 	}
 }
 
-// Kills the process's group at once with no grace, the host exiting next
+// ForceKill immediately terminates the process tree without grace.
 func (p *HostProc) ForceKill() {
 	forceKillTree(p)
 }
 
-// Kill, ForceKill and Finish of a Runner whose commands run as processes of this machine, for it to embed
+// HostProcs implements Runner Kill, ForceKill, and Finish for local HostProc instances.
 type HostProcs struct{}
 
-// Kills the command's whole process group, what escaped it through setsid included
+// Kill terminates the command's process group and any escaped descendants.
 func (HostProcs) Kill(p Proc) {
 	if host, ok := p.(*HostProc); ok {
 		host.KillTree()
@@ -231,14 +228,14 @@ func (HostProcs) ForceKill(p Proc) {
 	p.Kill()
 }
 
-// Stops covering a finished command's group
+// Finish releases the process from supervisor tracking.
 func (HostProcs) Finish(p Proc) {
 	if host, ok := p.(*HostProc); ok {
 		host.Release()
 	}
 }
 
-// A command run by a call into a backend's SDK on a goroutine, its output served through a pipe
+// FuncProc adapts an in-process SDK callback to the Proc interface via an output pipe.
 type FuncProc struct {
 	cancel func()
 	done   chan struct{}
@@ -247,10 +244,10 @@ type FuncProc struct {
 	pid    int
 }
 
-// Ids handed to processes that have none of their own
+// Synthetic PID counter for FuncProc instances.
 var funcProcs atomic.Int64
 
-// Runs run on a goroutine, its output and exit code becoming the process's. A panic in run reads as exit code 1
+// NewFuncProc executes run in a goroutine and streams its output through a pipe (panics exit with code 1).
 func NewFuncProc(run func() (string, int), cancel func()) (*FuncProc, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -293,7 +290,7 @@ func (p *FuncProc) Poll() (int, bool) {
 	}
 }
 
-// Cancels the backend call
+// Kill invokes the cancellation callback for the backend call.
 func (p *FuncProc) Kill() error {
 	if p.cancel != nil {
 		func() {

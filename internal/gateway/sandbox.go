@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of a file read out of a sandbox to be sent to a chat
+// sandboxLimit is the maximum file size in bytes copied out of a sandbox for chat delivery.
 const sandboxLimit = 50 << 20
 
-// A path in quotes a reply can name it in, whatever it holds
+// quoted wraps path in quotes or backticks so MEDIA: tags preserve spaces.
 func quoted(path string) string {
 	for _, mark := range []string{`"`, "'", "`"} {
 		if !strings.Contains(path, mark) {
@@ -26,10 +26,8 @@ func quoted(path string) string {
 	return `"` + path + `"`
 }
 
-// Has the files a reply names for the chat be files of this computer, where the commands of the profile run in a sandbox, whose paths
-// are no paths here. A file of the profile's caches is named by where it is kept here, one of the folder the sandbox shares with this
-// computer by its place in that folder, and any other is read out of the sandbox of the session into the media cache. One that can't
-// be had is taken out of the reply, with a line saying why. Where commands run on this computer the reply is left as it is
+// fetched resolves MEDIA: paths in markdown from a sandboxed session to host paths
+// (profile cache, shared workspace folder, or copied out of the sandbox).
 func (g *Gateway) fetched(ctx context.Context, cfg *config.Config, session, markdown string) string {
 	if g.terminal == nil || !strings.Contains(markdown, "MEDIA:") || !g.terminal.Sandboxed(cfg) {
 		return markdown
@@ -41,7 +39,7 @@ func (g *Gateway) fetched(ctx context.Context, cfg *config.Config, session, mark
 		if lower := strings.ToLower(named); strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 			return tag
 		}
-		// A bare path may run into the punctuation of its sentence, which is dropped where the file is not named so
+		// Try the trimmed path if an unquoted path absorbed trailing sentence punctuation.
 		candidates := []string{named}
 		if cut != named {
 			candidates = append(candidates, cut)
@@ -85,8 +83,7 @@ func (g *Gateway) leased(ctx context.Context, cfg *config.Config, session string
 	})
 }
 
-// The file of this computer that holds what a path of the sandbox names, read out of the sandbox where it is nowhere here, never with
-// strict sending on. Else why it can't be had
+// hosted resolves a single sandbox path to a host path or returns an error reason.
 func (g *Gateway) hosted(ctx context.Context, cfg *config.Config, sandbox func() *terminal.Lease, named string) (string, string) {
 	host, unsent := g.terminal.Fetched(ctx, cfg, sandbox, named, cfg.GetBool(gatewayconfig.StrictFiles), sandboxLimit)
 	if unsent == nil {
@@ -100,18 +97,17 @@ func (g *Gateway) hosted(ctx context.Context, cfg *config.Config, sandbox func()
 	case terminal.UnsentStopped:
 		return "", "the sandbox it is in is not running for this chat."
 	case terminal.UnsentStrict:
-		return "", "strict sending is on, and files are not read out of a sandbox for chats."
+		return "", "strict sending is enabled, so files are not copied out of a sandbox."
 	case terminal.UnsentKept:
 		return "", "files kept there are not sent to chats."
 	}
 	if unsent.Reason != "" {
 		return "", strs.Full(unsent.Reason)
 	}
-	return "", "it could not be read out of the sandbox."
+	return "", "the file could not be copied out of the sandbox."
 }
 
-// What a file kept in the media caches is called when it is sent on: the name its sender gave it for a document, which the cache keeps
-// after what it names the file by
+// called extracts the original document filename encoded in a media cache path.
 func called(file string) string {
 	return mediacache.Called(filepath.Base(file))
 }

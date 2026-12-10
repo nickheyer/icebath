@@ -6,13 +6,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
-// Name of the event of a pick of a model a person made
+// Event name for user-initiated model switches.
 const switched = "icebath.agent.model.switch"
 
-// How far a pick reaches
+// Scopes a model switch can apply to.
 var reaches = []string{reach.Session, reach.Global, reach.Once}
 
-// What the picks of a model measure: each a person made, by how far it reached, told as an event as it happens
+// Metrics and events tracking user model switches by scope.
 type switches struct{}
 
 func switching(registry *monitoring.Registry, agent *server.Agent) {
@@ -26,14 +26,14 @@ func switching(registry *monitoring.Registry, agent *server.Agent) {
 
 func (switches) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.model.switches", About: "Model switches by a user, by scope: session, profile or one reply", Unit: "{switch}",
+		{Name: "icebath.agent.model.switches", About: "User model switches, by scope (session, profile, or next reply)", Unit: "{switch}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "reach", Values: reaches}}, From: switched},
 	}
 }
 
 func (switches) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: switched, About: "A user picked a model for a session, for the profile or for one reply", Severity: monitoring.Info,
+		{Name: switched, About: "A user selected a model for a session, profile, or single reply", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "reach", Values: reaches}}},
 	}
 }

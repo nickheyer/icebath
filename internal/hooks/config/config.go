@@ -10,7 +10,7 @@ const (
 	PayloadMaxChars = Key + ".payload_max_chars"
 )
 
-// Where long text a hook hands the turn is saved, a preview kept in its place
+// Spill configuration for saving oversized hook output to disk.
 const (
 	SpillKey         = Key + ".output_spill"
 	SpillEnabled     = SpillKey + ".enabled"

@@ -10,20 +10,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Most keys whose reads a Reads keeps
+// readsLimit caps the number of cached entries in Reads before pruning.
 const readsLimit = 256
 
-// Longest one read may take, however large what it fetches, before its context ends
+// readWait caps how long an in-flight read may run before cancellation.
 const readWait = 10 * time.Minute
 
-// What slow reads gave, such as a provider's listing asked over the network, kept by key for as long as each read says: one read of a key
-// at a time, the callers that ask while it runs waiting for its answer rather than asking again
+// Reads deduplicates concurrent slow lookups by key and caches results for their returned TTL.
 type Reads[T any] struct {
 	mu   sync.Mutex
 	kept map[string]*readOf[T]
 }
 
-// What the last read of a key gave and until when it stands, and the read under way, whose channel closes as it ends
+// readOf tracks a cached value, its expiration, and any in-flight read signal.
 type readOf[T any] struct {
 	value   T
 	until   time.Time
@@ -31,10 +30,7 @@ type readOf[T any] struct {
 	running chan struct{}
 }
 
-// Value of the key: what a read gave while it stands, otherwise what the read under way gives, otherwise what read gives now, kept as long
-// as read says. Fresh reads now whatever stands, though a read under way is still waited for rather than made twice. A read runs in a
-// context of its own that the caller ending does not end, so whoever waits for it gets its answer. A caller that ends while it waits, the
-// one that started the read too, takes what stood
+// Get returns a fresh cached value, joins an in-flight read, or starts a new read in a detached context.
 func (r *Reads[T]) Get(ctx context.Context, key string, fresh bool, read func(ctx context.Context) (T, time.Duration)) T {
 	r.mu.Lock()
 	if r.kept == nil {
@@ -65,8 +61,7 @@ func (r *Reads[T]) Get(ctx context.Context, key string, fresh bool, read func(ct
 	done := make(chan struct{})
 	entry.running = done
 	r.mu.Unlock()
-	// The read runs on its own, so the caller that started it ends at its context as every caller that waits for it does. It is bounded,
-	// and a read that ends without a value still ends, so a source that never answers leaves the key to be read again
+	// Run the read in a detached, bounded context so caller cancellation does not abort shared work.
 	go func() {
 		reading, cancel := context.WithTimeout(context.WithoutCancel(ctx), readWait)
 		defer cancel()
@@ -94,8 +89,7 @@ func (r *Reads[T]) Get(ctx context.Context, key string, fresh bool, read func(ct
 	return entry.value
 }
 
-// Keeps a value read some other way for the key, standing as long as keep says, such as a listing read for the list of models that answers
-// for its details too
+// Keep stores a value directly in the cache for the specified duration.
 func (r *Reads[T]) Keep(key string, value T, keep time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -111,8 +105,7 @@ func (r *Reads[T]) Keep(key string, value T, keep time.Duration) {
 	entry.value, entry.until, entry.have = value, time.Now().Add(keep), true
 }
 
-// Drops what was read for every key that starts with the prefix, every key for an empty prefix, a read under way included: whoever waits
-// for that read still gets its answer, and the next Get of the key reads again
+// Drop removes cached entries matching prefix, or all entries when prefix is empty.
 func (r *Reads[T]) Drop(prefix string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -123,7 +116,7 @@ func (r *Reads[T]) Drop(prefix string) {
 	}
 }
 
-// Drops the reads past their time and none running, then the oldest while too many are kept. Called with mu held
+// prune removes expired entries and evicts the oldest entries until below readsLimit (caller must lock mu).
 func (r *Reads[T]) prune() {
 	now := time.Now()
 	for key, entry := range r.kept {
@@ -145,20 +138,17 @@ func (r *Reads[T]) prune() {
 	}
 }
 
-// What was made of one file of the profile's caches, used again while the file keeps its version: made once for a settled version of the
-// file however many ask for it at once, what is made never changed by those who read it
+// fileMemo caches a parsed value derived from a file until the file version changes.
 type fileMemo[T any] struct {
 	mu      sync.Mutex
 	version string
 	made    bool
 	value   T
-	// Closed as the making under way ends, nil while none runs
+	// making is closed when an active load completes, or nil when idle.
 	making chan struct{}
 }
 
-// What load makes of the file at the path as it is now, with when the file was last written. false when the file is not there or can't be
-// told, which load is not asked about. A file changed a moment ago is made again on each read and not kept, as a change right after it
-// may keep its version
+// read returns the cached value for path if settled and unchanged, otherwise calling load.
 func (f *fileMemo[T]) read(path string, load func() T) (T, time.Time, bool) {
 	version, settled := fsx.Settled(path)
 	info, err := os.Stat(path)
@@ -194,7 +184,7 @@ func (f *fileMemo[T]) read(path string, load func() T) (T, time.Time, bool) {
 	}
 }
 
-// Forgets what was made of the file, as after this code wrote it
+// forget invalidates the cached value so the next read reloads from disk.
 func (f *fileMemo[T]) forget() {
 	f.mu.Lock()
 	defer f.mu.Unlock()

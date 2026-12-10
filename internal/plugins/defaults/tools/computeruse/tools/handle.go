@@ -20,17 +20,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Element cap of a capture's result
+// Maximum number of elements returned inline per capture.
 const maxElements = 100
 
-// What an action is: how it runs, whether it is input the sticky target receives, and whether it asks approval
+// spec defines a computer_use action handler and its targeting/approval requirements.
 type spec struct {
 	run         func(c *call) (any, error)
 	input       bool
 	destructive bool
 }
 
-// The actions there are, by name
+// Supported computer_use actions keyed by action name.
 var actions = func() map[string]spec {
 	click := func(button string, count int) func(c *call) (any, error) {
 		return func(c *call) (any, error) { return c.click(button, count) }
@@ -56,18 +56,18 @@ var actions = func() map[string]spec {
 	}
 }()
 
-// Real action to suggest for a name the model guessed, never taken as an alias
+// Action name suggestions for common mistaken tool action names.
 var suggestions = map[string]string{"hotkey": "key", "press_key": "key", "keypress": "key", "key_combo": "key", "shortcut": "key", "type_text": "type",
 	"input_text": "type", "screenshot": "capture", "get_window_state": "capture", "left_click": "click", "mouse_click": "click"}
 
-// Key combinations that are refused whatever the approvals say, and the aliases folded before they are compared
+// Hard-blocked key combinations, modifier aliases, and dangerous shell text patterns.
 var (
 	blockedCombos = [][]string{{"backspace", "cmd", "shift"}, {"backspace", "cmd", "option"}, {"cmd", "ctrl", "q"}, {"cmd", "q", "shift"},
 		{"cmd", "option", "q", "shift"}, {"l", "win"}, {"ctrl", "delete", "option"}, {"ctrl", "del", "option"}, {"f4", "option"}}
 	keyAliases = map[string]string{"command": "cmd", "control": "ctrl", "alt": "option", "⌘": "cmd", "⌥": "option", "windows": "win", "super": "win",
 		"meta": "win"}
 	keySplit = regexp.MustCompile(`\s*[+\-]\s*`)
-	// blockedTyped lists shell patterns that typed text must not contain
+	// blockedTyped lists shell patterns that typed text must not contain.
 	blockedTyped = []string{`curl\s+[^|]*\|\s*bash`, `curl\s+[^|]*\|\s*sh`, `wget\s+[^|]*\|\s*bash`, `\bsudo\s+rm\s+-[rf]`, `\brm\s+-rf\s+/\s*$`,
 		`:\s*\(\)\s*\{\s*:\|:\s*&\s*\}`}
 	blockedTypedRe = func() []*regexp.Regexp {
@@ -86,7 +86,7 @@ func arg(args map[string]any, key string, def any) any {
 	return def
 }
 
-// Text of an argument, the default when it is absent
+// text returns args[key] as a string, or def if missing.
 func text(args map[string]any, key, def string) string {
 	v, ok := args[key]
 	switch {
@@ -101,7 +101,7 @@ func text(args map[string]any, key, def string) string {
 	return show(v)
 }
 
-// Text of a value as Python prints it, for what the model reads back of its own arguments
+// show formats an argument value in Python-style syntax for error and approval messages.
 func show(v any) string {
 	switch t := v.(type) {
 	case nil:
@@ -128,7 +128,7 @@ func show(v any) string {
 	return fmt.Sprint(v)
 }
 
-// Error result of a refused call, its fields in the order given
+// refusal formats a JSON error response from alternating key/value pairs.
 func refusal(pairs ...any) string {
 	out := map[string]any{}
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -137,7 +137,7 @@ func refusal(pairs ...any) string {
 	return tools.JSON(out)
 }
 
-// Refusal of input no approval may let through: shell patterns typed, destructive shortcuts, bring_to_front without foreground delivery
+// unsafe rejects dangerous typed commands, blocked key combos, and invalid bring_to_front requests.
 func unsafe(action string, args map[string]any) string {
 	if action == "type" {
 		typed := text(args, "text", "")
@@ -172,12 +172,12 @@ func unsafe(action string, args map[string]any) string {
 
 const foregroundSuffix = ". This briefly brings its window to the front"
 
-// Action of the desktop in words, as an instruction with a capital first letter
+// Display verbs for computer_use actions.
 var actionWords = map[string]string{"click": "Click", "double_click": "Double-click", "right_click": "Right-click", "middle_click": "Middle-click",
 	"drag": "Drag", "scroll": "Scroll", "type": "Type", "key": "Press keys", "set_value": "Set the value of a field", "focus_app": "Switch to an app",
 	"bring_to_front": "Bring a window to the front"}
 
-// Words of an action, one not known said with its underscores as spaces
+// said returns the human-readable verb for action.
 func said(action string) string {
 	if words, ok := actionWords[action]; ok {
 		return words
@@ -185,7 +185,7 @@ func said(action string) string {
 	return strs.Capital(strings.ReplaceAll(action, "_", " "))
 }
 
-// One line of what the action does, as the approval prompt shows it
+// summarize formats a single-line description of an action for approval prompts.
 func summarize(action string, args map[string]any) string {
 	fg := ""
 	if args["delivery_mode"] == "foreground" {
@@ -195,7 +195,7 @@ func summarize(action string, args map[string]any) string {
 	case "click", "double_click", "right_click", "middle_click":
 		where := ""
 		if el, ok := args["element"]; ok && el != nil {
-			where = " the element numbered " + strings.Trim(show(el), "'")
+			where = " element #" + strings.Trim(show(el), "'")
 		} else if coord := args["coordinate"]; config.Truthy(coord) {
 			where = " at " + show(coord)
 		}
@@ -217,7 +217,7 @@ func summarize(action string, args map[string]any) string {
 	return said(action) + fg
 }
 
-// Drag end of a prompt: the element when one is set, otherwise the point, an unknown place with neither
+// endpoint formats a drag source or destination for approval summaries.
 func endpoint(args map[string]any, side string) string {
 	end := args[side+"_element"]
 	if !config.Truthy(end) {
@@ -229,7 +229,7 @@ func endpoint(args map[string]any, side string) string {
 	return strings.Trim(show(end), "'")
 }
 
-// Asks for the action in its scope and delivery, nil when it may go ahead, otherwise the refusal the model reads
+// approve requests approval for scope via env.Gate, returning a JSON refusal if denied.
 func approve(ctx context.Context, env *tools.Env, scope string, args map[string]any) string {
 	if env.Gate == nil {
 		return ""
@@ -255,7 +255,7 @@ func approve(ctx context.Context, env *tools.Env, scope string, args map[string]
 	return refusal("error", message, "action", scope)
 }
 
-// Runs one computer_use call through the hard blocks, the approval of each scope it touches, and the session's backend
+// handle validates, authorizes, and dispatches a computer_use tool call.
 func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 	args := tc.Args
 	if raw, ok := args["action"]; ok && config.Truthy(raw) {
@@ -273,7 +273,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 		return taken(action, err)
 	}
 	desktop.Ready(ctx, cfg)
-	// Input on the agent's own screen does not take focus from the user, so it is delivered in the foreground unless the call says otherwise
+	// Default to foreground delivery when targeting the agent's own desktop so user focus is unaffected.
 	if s, ok := actions[action]; ok && s.input && args["delivery_mode"] == nil && r.onScreen(ctx, cfg) {
 		args["delivery_mode"] = "foreground"
 	}
@@ -304,7 +304,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 	if _, err := desktop.Admit(cfg); err != nil {
 		return taken(action, err)
 	}
-	// A user who took the screen over while the action ran voids its result
+	// Fail closed if the user took control of the desktop during execution.
 	fence := func() error {
 		if desktop.Epoch(cfg) != admitted {
 			return &botdesktop.HumanHasControl{Message: fenceMessage}
@@ -319,7 +319,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 		err = fence()
 	}
 	if err != nil {
-		// A failure shows its reason alone, never the screen a capture took before it failed
+		// Clear any earlier capture thumbnail when the action fails.
 		tc.Display = ""
 	}
 	if _, human := errors.AsType[*botdesktop.HumanHasControl](err); human {
@@ -333,14 +333,14 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 }
 
 const fenceMessage = "A human took over this desktop while the action ran, so its result was discarded. Tell the user what you need and re-capture " +
-	"once they hand back."
+	"once they return control."
 
-// Refusal of an action while a user holds the agent's screen
+// taken returns a human_has_control refusal payload.
 func taken(action string, err error) string {
 	return refusal("ok", false, "action", action, "code", "human_has_control", "error", err.Error())
 }
 
-// Whether the driver acts on the agent's own screen: one in the terminal backend's sandbox, or one running on this machine
+// onScreen reports whether the driver targets the agent's dedicated desktop.
 func (r *registrant) onScreen(ctx context.Context, cfg *config.Config) bool {
 	if r.driver.Desktop.InSandbox(cfg) {
 		return true
@@ -349,7 +349,7 @@ func (r *registrant) onScreen(ctx context.Context, cfg *config.Config) bool {
 	return running
 }
 
-// One action on the backend with what its arguments say
+// call stores context and parsed arguments for a single computer_use invocation.
 type call struct {
 	ctx      context.Context
 	r        *registrant
@@ -358,11 +358,11 @@ type call struct {
 	action   string
 	args     map[string]any
 	delivery cua.Delivery
-	// Fails once the screen changed hands since the action was admitted, checked before a capture is shaped for the model
+	// Returns an error if desktop control changed since admission.
 	fence func() error
 }
 
-// Runs the action, its follow-up capture when it asks for one
+// dispatch validates target constraints, runs the action, and handles follow-up captures.
 func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend *cua.Backend, action string, args map[string]any, fence func() error) (string, error) {
 	s, ok := actions[action]
 	if !ok {
@@ -402,7 +402,7 @@ func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend *cua.
 	return "", fmt.Errorf("computer_use %s returned %T", action, res)
 }
 
-// Optional whole number argument
+// whole parses an optional integer argument.
 func whole(key string, v any) (*int, error) {
 	if v == nil {
 		return nil, nil
@@ -442,7 +442,7 @@ func number(v any) (float64, error) {
 	return 0, fmt.Errorf("expected a number, got %T", v)
 }
 
-// Modifier keys, nil when absent
+// modifiers parses an optional string slice of modifier keys.
 func modifiers(args map[string]any) ([]string, error) {
 	raw, ok := args["modifiers"]
 	if !ok || raw == nil {
@@ -468,7 +468,7 @@ func coordinate(args map[string]any, key string) []any {
 	return c
 }
 
-// Point of a click or scroll
+// point extracts optional x, y coordinates from args["coordinate"].
 func (c *call) point() (*int, *int, error) {
 	coord := coordinate(c.args, "coordinate")
 	var x, y any
@@ -508,7 +508,7 @@ func (c *call) click(button string, count int) (any, error) {
 	return c.backend.Click(c.ctx, cua.Click{Element: element, X: x, Y: y, Button: button, Count: count, Modifiers: mods, Delivery: c.delivery}), nil
 }
 
-// Pair a drag end unpacks into
+// pair parses a two-integer coordinate slice.
 func pair(key string, coord []any) (*[2]int, error) {
 	switch {
 	case len(coord) == 0:
@@ -625,7 +625,7 @@ func (c *call) capture() (any, error) {
 	return c.r.respond(c.ctx, c.tc, shot, maxElements).render(c.tc), nil
 }
 
-// Apps or windows with how many there are
+// listing returns running apps or windows along with their count.
 func (c *call) listing(key string) (any, error) {
 	var items []any
 	if key == "apps" {
@@ -649,7 +649,7 @@ func (c *call) listing(key string) (any, error) {
 	return tools.JSON(map[string]any{key: items, "count": len(items)}), nil
 }
 
-// Next rung of the ladder from what the action proved, in order of precedence
+// ladder determines the verification verdict and next recommended step from an Action.
 func ladder(a *cua.Action) map[string]any {
 	effect := ""
 	if a.Effect != nil {
@@ -680,7 +680,7 @@ func ladder(a *cua.Action) map[string]any {
 	return map[string]any{"decision": "verify_fresh_state", "hint": "Transport succeeded but the effect is unproven. Re-capture and confirm before continuing."}
 }
 
-// What the model reads of an action: whether it went through, the driver's verdict and the next rung
+// payload builds the JSON result object returned for an Action.
 func payload(a *cua.Action) map[string]any {
 	out := map[string]any{"ok": a.OK, "action": a.Action, "verdict": ladder(a)}
 	if a.Message != "" {
@@ -705,7 +705,7 @@ func payload(a *cua.Action) map[string]any {
 	return out
 }
 
-// The action's result, with a capture after it when the call asked and the action went through
+// follow attaches a follow-up capture to a successful action when capture_after is set.
 func (c *call) follow(a *cua.Action) (string, error) {
 	if !config.Truthy(c.args["capture_after"]) || !a.OK {
 		return tools.JSON(payload(a)), nil

@@ -27,22 +27,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Branches never deleted, in any mode
+// Protected branches that are never deleted.
 var protected = map[string]bool{"main": true, "master": true, "develop": true, "dev": true, "trunk": true}
 
-// Trees the kanban board makes and cleans up itself, never touched here
+// Kanban task worktrees managed and cleaned up by the kanban plugin.
 var kanbanTree = regexp.MustCompile(`^t_[0-9a-f]+$`)
 
-// A branch this far ahead of upstream is a lane on a stale base, not merged scratch
+// Branches further ahead of upstream than this are treated as active work rather than merged scratch.
 const cherryAhead = 50
 
-// Errors of a git run refused because the repository's filter drivers could not be found with certainty
+// FilterDiscoveryFailed is returned when repository git filter drivers cannot be determined.
 const FilterDiscoveryFailed = "The repository's git filters could not be determined."
 
-// Verdicts whose trees a reclaim removes
+// Audit verdicts that trigger worktree removal.
 var reapVerdicts = map[string]bool{"reap": true, "reap-archive": true, "reap-keep-branch": true}
 
-// One tree under .worktrees with its reclaim verdict
+// TreeRecord stores the audit classification and metadata for a worktree under .worktrees.
 type TreeRecord struct {
 	Name    string  `json:"name"`
 	Path    string  `json:"path"`
@@ -51,18 +51,18 @@ type TreeRecord struct {
 	SizeMB  *int    `json:"size_mb"`
 	Verdict string  `json:"verdict"`
 	Reason  string  `json:"reason"`
-	// Untracked files archived before the tree goes
+	// Untracked files to archive before removal
 	Untracked []string `json:"untracked"`
 }
 
-// One local branch with its verdict, delete or keep
+// BranchRecord stores the cleanup verdict for a local branch.
 type BranchRecord struct {
 	Name    string `json:"name"`
 	Verdict string `json:"verdict"`
 	Reason  string `json:"reason"`
 }
 
-// A worktree registered outside .worktrees, shown and never touched
+// ExternalTree describes a git worktree registered outside .worktrees.
 type ExternalTree struct {
 	Path    string `json:"path"`
 	Branch  string `json:"branch"`
@@ -70,8 +70,7 @@ type ExternalTree struct {
 	Missing bool   `json:"missing"`
 }
 
-// Runs git in the folder hardened for its repository, stopped once the context ends: exit status 124 for a run that timed out, 1 for a
-// repository whose filter drivers could not be found with certainty
+// gcGit runs git in dir with repository filter hardening, returning exit code 124 on timeout.
 func gcGit(ctx context.Context, dir string, timeout time.Duration, args ...string) (*git.Result, error) {
 	env := repoEnv(ctx, dir)
 	if env == nil {
@@ -84,8 +83,7 @@ func gcGit(ctx context.Context, dir string, timeout time.Duration, args ...strin
 	return result, err
 }
 
-// Whether tracked files changed, and the untracked paths. A status that failed counts as real work. The status takes no lock of the
-// tree's index, so one stopped partway leaves nothing behind
+// dirtySplit reports whether tracked files are modified and returns untracked file paths using a lockless status check.
 func dirtySplit(ctx context.Context, path string) (bool, []string) {
 	env := repoEnv(ctx, path)
 	if env == nil {
@@ -114,7 +112,7 @@ func dirtySplit(ctx context.Context, path string) (bool, []string) {
 	return len(others) != len(lines), others
 }
 
-// Copies the untracked files of a tree about to go into the profile's archive folder: where, empty on any failure
+// archiveUntracked copies untracked paths from tree into the profile's prune archive directory.
 func archiveUntracked(cfg *config.Config, tree string, paths []string) string {
 	dest := filepath.Join(profileDir(cfg), "archive", "worktree-prune", filepath.Base(tree)+"-"+time.Now().Format("20060102-150405"))
 	for _, rel := range paths {
@@ -142,15 +140,13 @@ func archiveUntracked(cfg *config.Config, tree string, paths []string) string {
 	return dest
 }
 
-// What a verdict that keeps work not found upstream adds when the clone is shallow, its history too short to find the work in for certain:
-// as a read leaves it for a prune to deepen, and as a prune found it once deepening failed
+// Suffixes added to unpushed-worktree reasons when history is shallow.
 const (
-	shallowRead   = " (this clone is shallow, and a prune fetches its whole history before it decides)"
-	shallowFailed = " (this clone is shallow, and its whole history could not be fetched)"
+	shallowRead   = " (shallow clone, prune will fetch full history before deciding)"
+	shallowFailed = " (shallow clone, full history fetch failed)"
 )
 
-// Note a verdict that keeps work not found upstream takes, empty for a clone that is not shallow. Acting for a prune, a shallow clone is
-// deepened first and noted only when that failed. The fetch runs to its end however the context fares, its environment read under it
+// history checks whether repo is shallow and deepens it when acting is true, returning a status note if still shallow.
 func (w *Worktrees) history(ctx context.Context, cfg *config.Config, repo string, acting bool) string {
 	switch {
 	case !Shallow(ctx, repo, 5*time.Second):
@@ -163,8 +159,7 @@ func (w *Worktrees) history(ctx context.Context, cfg *config.Config, repo string
 	return shallowFailed
 }
 
-// Origin's branches of the repository read in the profile's environment: asked of origin again when acting for a prune, otherwise as a read
-// begun within headsFresh found them
+// originHeads returns origin's branch heads, fetching fresh when acting or using the short-lived cache.
 func (w *Worktrees) originHeads(ctx context.Context, cfg *config.Config, repo string, acting bool) map[string]string {
 	read := func() map[string]string { return remoteHeads(ctx, repo, w.remote(ctx, cfg), 20*time.Second) }
 	if acting {
@@ -173,12 +168,11 @@ func (w *Worktrees) originHeads(ctx context.Context, cfg *config.Config, repo st
 	return w.origins.get(ctx, repo+"\x00"+cfg.Profile(), read)
 }
 
-// Verdict, reason and untracked paths of one tree under .worktrees: heads gives origin's branches once a verdict needs them, and shallow is
-// the note a verdict that keeps work not found upstream takes
+// classifyTree determines the cleanup verdict, reason, and untracked paths for a worktree.
 func (w *Worktrees) classifyTree(ctx context.Context, repo, entry string, cache *verdicts, heads func() map[string]string,
 	shallow string) (string, string, []string) {
 	if kanbanTree.MatchString(filepath.Base(entry)) {
-		return "keep", "a kanban task tree, which the kanban cleanup removes", nil
+		return "keep", "kanban task worktree managed by kanban cleanup", nil
 	}
 	if w.lockState(ctx, repo, entry, 5*time.Second) == "live" {
 		return "keep", "in use by a running icebath session", nil
@@ -209,7 +203,7 @@ func (w *Worktrees) classifyTree(ctx context.Context, repo, entry string, cache 
 	return "reap", "clean, and fully merged or pushed", nil
 }
 
-// External returns the repository's worktrees registered outside .worktrees, with the missing ones flagged.
+// External returns the repository's worktrees registered outside .worktrees, flagging missing directories.
 func External(ctx context.Context, repo string) ([]ExternalTree, error) {
 	result, err := gcGit(ctx, repo, 10*time.Second, "worktree", "list", "--porcelain")
 	if err != nil || result.Code != 0 {
@@ -229,7 +223,7 @@ func External(ctx context.Context, repo string) ([]ExternalTree, error) {
 		}
 		branch := current["branch"]
 		if branch == "" && current["head"] != "" {
-			// A detached head shows as the 7-character short hash git itself prints and accepts.
+			// Represent detached HEAD using git's 7-character short SHA.
 			branch = "detached @" + current["head"][:min(7, len(current["head"]))]
 		}
 		_, err := os.Stat(path)
@@ -255,7 +249,7 @@ func External(ctx context.Context, repo string) ([]ExternalTree, error) {
 	return records, nil
 }
 
-// Drops the registrations of worktrees whose folder is gone, metadata only, or names them for a dry run
+// PruneMissing prunes git worktree registrations with missing directories on disk.
 func PruneMissing(repo string, dryRun bool) ([]string, error) {
 	external, err := External(context.Background(), repo)
 	if err != nil {
@@ -273,7 +267,7 @@ func PruneMissing(repo string, dryRun bool) ([]string, error) {
 	var actions []string
 	if dryRun {
 		for _, tree := range stale {
-			actions = append(actions, "Would forget the missing worktree "+tree.Path+".")
+			actions = append(actions, "Would prune missing worktree "+tree.Path+".")
 		}
 		return actions, nil
 	}
@@ -282,19 +276,16 @@ func PruneMissing(repo string, dryRun bool) ([]string, error) {
 		return nil, err
 	}
 	if result.Code != 0 {
-		return []string{"The missing worktrees could not be forgotten. git said: " + strings.TrimSpace(result.Stderr)}, nil
+		return []string{"Failed to prune missing worktrees: " + strings.TrimSpace(result.Stderr)}, nil
 	}
 	for _, tree := range stale {
-		actions = append(actions, "Forgot the missing worktree "+tree.Path+".")
+		actions = append(actions, "Pruned missing worktree "+tree.Path+".")
 	}
 	return actions, nil
 }
 
-// Classifies every tree under .worktrees without changing anything, several trees side by side; olderThanDays, when given, only keeps
-// reapable trees younger than it. Acting for a prune, a shallow clone is deepened first and origin asked for its branches again. A read
-// leaves the clone as it is, a shallow one noted on the verdicts that keep work not found upstream, and takes origin's branches as a read
-// begun within headsFresh found them. Verdicts reached on a shallow clone's history are not kept. Its runs of git stop once the context
-// ends, which it then answers
+// Audit classifies all worktrees under .worktrees concurrently without modifying them.
+// When acting is true, shallow clones are deepened and remote heads are refreshed.
 func (w *Worktrees) Audit(ctx context.Context, cfg *config.Config, repo string, sizes bool, olderThanDays *float64,
 	acting bool) ([]TreeRecord, error) {
 	dir := filepath.Join(repo, ".worktrees")
@@ -336,7 +327,7 @@ func (w *Worktrees) Audit(ctx context.Context, cfg *config.Config, repo string, 
 	return records, nil
 }
 
-// Record of one entry of .worktrees as an audit classifies it, nil for one that is no folder
+// audited inspects and classifies a single worktree directory.
 func (w *Worktrees) audited(ctx context.Context, repo, path string, sizes bool, olderThanDays *float64, cache *verdicts,
 	heads func() map[string]string, shallow string) *TreeRecord {
 	info, err := os.Stat(path)
@@ -350,7 +341,7 @@ func (w *Worktrees) audited(ctx context.Context, repo, path string, sizes bool, 
 	}
 	verdict, reason, others := w.classifyTree(ctx, repo, path, cache, heads, shallow)
 	if olderThanDays != nil && reapVerdicts[verdict] && age < *olderThanDays {
-		verdict, reason, others = "keep", fmt.Sprintf("could go, but is only %s old, younger than --older-than %s", strs.Counted(math.Round(age*10)/10, "days"),
+		verdict, reason, others = "keep", fmt.Sprintf("eligible for removal, but only %s old (younger than --older-than %s)", strs.Counted(math.Round(age*10)/10, "days"),
 			strconv.FormatFloat(*olderThanDays, 'f', -1, 64)), nil
 	}
 	var mb *int
@@ -364,7 +355,7 @@ func (w *Worktrees) audited(ctx context.Context, repo, path string, sizes bool, 
 		Untracked: others}
 }
 
-// Removes every tree of an audit whose verdict reaps it, its untracked scratch archived first, or names them for a dry run
+// Reclaim removes worktrees marked for removal, archiving untracked files first.
 func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, records []TreeRecord) []string {
 	var actions []string
 	for _, record := range records {
@@ -391,7 +382,7 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 			actions = append(actions, fmt.Sprintf("%s could not be removed: %s", record.Name, err))
 			continue
 		case removed.Code != 0:
-			actions = append(actions, fmt.Sprintf("%s could not be removed. git said: %s", record.Name, strings.TrimSpace(removed.Stderr)))
+			actions = append(actions, fmt.Sprintf("Failed to remove %s: %s", record.Name, strings.TrimSpace(removed.Stderr)))
 			continue
 		case record.Verdict == "reap-keep-branch":
 			actions = append(actions, fmt.Sprintf("Removed %s and kept its branch %s, which is pushed for a pull request.", record.Name, record.Branch))
@@ -408,10 +399,7 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 	return actions
 }
 
-// Classifies every local branch by what of it upstream holds: deleted when merged or every commit is the same change as one upstream, and
-// not checked out anywhere. Kept when git can't tell. Acting for a prune, a shallow clone is deepened first in the profile's environment;
-// a read leaves the clone as it is, a shallow one noted on the verdicts that keep commits not found upstream. Its runs of git stop once
-// the context ends
+// Branches classifies local branches against upstream merge state, deepening shallow clones when acting is true.
 func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo string, acting bool) ([]BranchRecord, error) {
 	shallow := w.history(ctx, cfg, repo, acting)
 	upstream, err := mergeBase(ctx, repo, 5*time.Second)
@@ -452,7 +440,7 @@ func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo strin
 		if err != nil {
 			return BranchRecord{}, err
 		}
-		// A count that failed or timed out tells nothing of the commits, so it never reads as none
+		// Do not treat a failed or timed-out rev-list count as zero commits.
 		if ahead.Code != 0 {
 			return BranchRecord{branch, "keep", "could not be checked, because git rev-list failed"}, nil
 		}
@@ -506,7 +494,7 @@ func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo strin
 	return records, nil
 }
 
-// Deletes every branch of an audit whose verdict deletes it, or names them for a dry run
+// ReclaimBranches deletes local branches marked for deletion (or lists them in dry-run mode).
 func ReclaimBranches(repo string, dryRun bool, records []BranchRecord) ([]string, error) {
 	var actions []string
 	for _, record := range records {
@@ -514,7 +502,7 @@ func ReclaimBranches(repo string, dryRun bool, records []BranchRecord) ([]string
 			continue
 		}
 		if dryRun {
-			actions = append(actions, fmt.Sprintf("Would delete the branch %s: %s.", record.Name, record.Reason))
+			actions = append(actions, fmt.Sprintf("Would delete branch %s: %s.", record.Name, record.Reason))
 			continue
 		}
 		result, err := gcGit(context.Background(), repo, 10*time.Second, "branch", "-D", record.Name)
@@ -522,16 +510,15 @@ func ReclaimBranches(repo string, dryRun bool, records []BranchRecord) ([]string
 			return nil, err
 		}
 		if result.Code == 0 {
-			actions = append(actions, "Deleted the branch "+record.Name+".")
+			actions = append(actions, "Deleted branch "+record.Name+".")
 		} else {
-			actions = append(actions, fmt.Sprintf("The branch %s could not be deleted. git said: %s", record.Name, strings.TrimSpace(result.Stderr)))
+			actions = append(actions, fmt.Sprintf("Failed to delete branch %s: %s", record.Name, strings.TrimSpace(result.Stderr)))
 		}
 	}
 	return actions, nil
 }
 
-// Megabytes a folder takes, through du where there is one, otherwise by walking it. nil when it could not be measured in time or before the
-// context ended
+// SizeMB returns the disk usage of path in megabytes using du or directory traversal, or nil on failure.
 func SizeMB(ctx context.Context, path string, timeout time.Duration) *int {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -566,7 +553,7 @@ func SizeMB(ctx context.Context, path string, timeout time.Duration) *int {
 	return &mb
 }
 
-// How many trees .worktrees holds and the megabytes they take, not measured once they are at least sizeBelow
+// Summary returns the worktree count under .worktrees and total disk usage in MB if below sizeBelow.
 func Summary(repo string, sizeBelow int) (int, *int) {
 	dir := filepath.Join(repo, ".worktrees")
 	entries, err := os.ReadDir(dir)

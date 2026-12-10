@@ -14,18 +14,18 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// beyondHorizon is a retirement time past the retry horizon: eight days before the test runs
+// beyondHorizon returns a retirement timestamp past the retry horizon (eight days ago).
 func beyondHorizon() float64 {
 	return now() - 8*24*3600
 }
 
-// retiredMarker stores the retirement marker of the id at the time, a sweep's when expires is set and a user's delete otherwise
+// retiredMarker inserts a retirement marker for id at the given timestamp.
 func retiredMarker(t *testing.T, st *store, id string, at float64, expires bool) {
 	t.Helper()
 	fencedExec(t, st, `INSERT INTO retired_sessions (session_id, retired_at, expires) VALUES (?, ?, ?)`, id, at, boolInt(expires))
 }
 
-// firstGeneration walks the chain and fails the test when the walk fails
+// firstGeneration calls FirstGeneration and fails the test on error.
 func firstGeneration(t *testing.T, st *store, chain authority.GenerationChain, pinned *authority.PinnedIdentity, start int) authority.GenerationPick {
 	t.Helper()
 	pick, err := st.FirstGeneration(t.Context(), chain, pinned, start)
@@ -35,7 +35,7 @@ func firstGeneration(t *testing.T, st *store, chain authority.GenerationChain, p
 	return pick
 }
 
-// retiredAs fails the test unless retiredIn and RetiredSession both answer want for the id
+// retiredAs asserts that both retiredIn and RetiredSession return want for id.
 func retiredAs(t *testing.T, st *store, id string, want bool) {
 	t.Helper()
 	if got, err := retiredIn(t.Context(), readDB(t, st), id); err != nil || got != want {
@@ -46,7 +46,7 @@ func retiredAs(t *testing.T, st *store, id string, want bool) {
 	}
 }
 
-// expiringAre fails the test unless ExpiringRetirements of the ids answers exactly want
+// expiringAre asserts that ExpiringRetirements returns exactly want for ids.
 func expiringAre(t *testing.T, st *store, ids []string, want ...string) {
 	t.Helper()
 	got, err := st.ExpiringRetirements(t.Context(), ids)
@@ -55,9 +55,8 @@ func expiringAre(t *testing.T, st *store, ids []string, want ...string) {
 	}
 }
 
-// A user's delete fences its id for good: past the retry horizon the id is still retired, a create of it is refused as session_deleted,
-// it is no sweep's marker, and a walk of a chain that starts at it moves on to the next generation, which a create may then use. A live id
-// is refused as an existing session, a free id passes, and a walk without a chain or from below zero is refused
+// User deletes permanently fence session IDs past the retry horizon, blocking
+// recreation and advancing chain walks to the next generation.
 func TestDeletedIDIsNeverRecreatedAfterTheHorizon(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -66,25 +65,25 @@ func TestDeletedIDIsNeverRecreatedAfterTheHorizon(t *testing.T) {
 	var conflict *fault.Conflict
 	if err := createConflict(ctx, readDB(t, st), live); !errors.As(err, &conflict) || conflict.Entity != "session" || conflict.ID != live ||
 		!errors.Is(err, fault.ErrConflict) {
-		t.Fatalf("a create of a live id answered %v", err)
+		t.Fatalf("createConflict(%q) for live session = %v", live, err)
 	}
 	if err := createConflict(ctx, readDB(t, st), "fresh"); err != nil {
-		t.Fatalf("a create of a free id answered %v", err)
+		t.Fatalf("createConflict(fresh) = %v", err)
 	}
 	retiredMarker(t, st, "gone", beyondHorizon(), false)
 	retiredAs(t, st, "gone", true)
 	err := createConflict(ctx, readDB(t, st), "gone")
 	var retired *fault.Retired
 	if !errors.As(err, &retired) || retired.Session != "gone" || !errors.Is(err, fault.ErrRetired) {
-		t.Fatalf("a create of a deleted id answered %v", err)
+		t.Fatalf("createConflict(gone) = %v", err)
 	}
-	refusedWith(t, err, fault.ReasonSessionDeleted, "a create of a deleted id")
+	refusedWith(t, err, fault.ReasonSessionDeleted, "create deleted ID")
 	expiringAre(t, st, []string{"gone", "fresh"})
 	expiringAre(t, st, nil)
 	chain := authority.APIChain{Session: "gone"}
 	next := authority.APIGeneration("gone", 1)
 	if pick := firstGeneration(t, st, chain, nil, 0); pick.Number != 1 || pick.Session != next || pick.Row != nil {
-		t.Fatalf("the walk past a deleted id picked %+v", pick)
+		t.Fatalf("FirstGeneration past deleted ID = %+v", pick)
 	}
 	if _, err := st.Create(ctx, &sessionsv1.Session{Id: next, Profile: "default", Source: authority.APISource, Title: "Chat"}); err != nil {
 		t.Fatal(err)
@@ -94,18 +93,16 @@ func TestDeletedIDIsNeverRecreatedAfterTheHorizon(t *testing.T) {
 		pick := firstGeneration(t, st, chain, nil, start)
 		if pick.Number != 1 || pick.Session != next || pick.Row == nil || pick.Row.Title != "Chat" || pick.Row.Source != authority.APISource ||
 			!pick.Row.Archived {
-			t.Fatalf("the walk from %d picked %+v with row %+v", start, pick, pick.Row)
+			t.Fatalf("FirstGeneration(start=%d) = %+v (row %+v)", start, pick, pick.Row)
 		}
 	}
 	_, err = st.FirstGeneration(ctx, nil, nil, 0)
-	refusedWith(t, err, fault.ReasonInvalidParams, "a walk without a chain")
+	refusedWith(t, err, fault.ReasonInvalidParams, "missing chain")
 	_, err = st.FirstGeneration(ctx, chain, nil, -1)
-	refusedWith(t, err, fault.ReasonInvalidParams, "a walk from below zero")
+	refusedWith(t, err, fault.ReasonInvalidParams, "negative start")
 }
 
-// A sweep's marker fences its id within the retry horizon and ages out past it, before any reaper runs: the id is free again for a
-// create and for a walk, and it is no longer an expiring retirement. A walk that binds its successor makes the markers it passed
-// permanent, so they never age out, and refuses to bind when a passed generation lost its marker since the walk
+// Sweep markers expire past the retry horizon unless promoted to permanent when binding a successor generation.
 func TestSweptFenceAgesOut(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -118,13 +115,13 @@ func TestSweptFenceAgesOut(t *testing.T) {
 	expiringAre(t, st, []string{"swept", "old", "deleted", "none"}, "swept")
 	var retired *fault.Retired
 	if err := createConflict(ctx, readDB(t, st), "swept"); !errors.As(err, &retired) {
-		t.Fatalf("a create of a freshly swept id answered %v", err)
+		t.Fatalf("createConflict(swept) = %v", err)
 	}
 	if err := createConflict(ctx, readDB(t, st), "old"); err != nil {
-		t.Fatalf("a create of an id whose sweep aged out answered %v", err)
+		t.Fatalf("createConflict(old) = %v", err)
 	}
 	if pick := firstGeneration(t, st, authority.APIChain{Session: "old"}, nil, 0); pick.Number != 0 || pick.Session != "old" {
-		t.Fatalf("the walk over an aged out sweep picked %+v", pick)
+		t.Fatalf("FirstGeneration(old) = %+v", pick)
 	}
 
 	keep := func(chain authority.GenerationChain, id string) bool {
@@ -143,10 +140,10 @@ func TestSweptFenceAgesOut(t *testing.T) {
 	retiredMarker(t, st, walked.ID(0), now(), true)
 	retiredMarker(t, st, walked.ID(1), now(), true)
 	if pick := firstGeneration(t, st, walked, nil, 0); pick.Number != 2 {
-		t.Fatalf("the walk over two swept generations picked %+v", pick)
+		t.Fatalf("FirstGeneration past two swept generations = %+v", pick)
 	}
 	if !keep(walked, walked.ID(2)) {
-		t.Fatal("the walk could not keep the fences it passed")
+		t.Fatal("keepPassedFences failed to lock skipped fences")
 	}
 	fencedExec(t, st, `UPDATE retired_sessions SET retired_at = ? WHERE session_id IN (?, ?)`, beyondHorizon(), walked.ID(0), walked.ID(1))
 	for n := range 2 {
@@ -154,27 +151,26 @@ func TestSweptFenceAgesOut(t *testing.T) {
 	}
 	expiringAre(t, st, []string{walked.ID(0), walked.ID(1)})
 	if !keep(walked, walked.ID(0)) {
-		t.Fatal("binding the first generation passed a fence")
+		t.Fatal("keepPassedFences(0) unexpectedly returned false")
 	}
 
 	moved := authority.APIChain{Session: "moved"}
 	retiredMarker(t, st, moved.ID(0), beyondHorizon(), true)
 	if keep(moved, moved.ID(1)) {
-		t.Fatal("a walk kept a generation whose sweep aged out")
+		t.Fatal("keepPassedFences succeeded on expired sweep marker")
 	}
 	if expires := fencedText(t, st, `SELECT expires FROM retired_sessions WHERE session_id = ?`, moved.ID(0)); expires != "1" {
-		t.Fatalf("a refused bind made the aged out sweep permanent: expires %s", expires)
+		t.Fatalf("rejected bind modified expired sweep marker: expires=%s", expires)
 	}
 	gap := authority.APIChain{Session: "gap"}
 	retiredMarker(t, st, gap.ID(0), now(), true)
 	if keep(gap, gap.ID(2)) {
-		t.Fatal("a walk kept a chain with an unfenced generation before its successor")
+		t.Fatal("keepPassedFences succeeded with an unfenced intermediate generation")
 	}
 }
 
-// An exact retry of an input to a deleted session stays on the generation it was admitted to while that generation holds its tombstone,
-// and the retired copy answers it, while a new request and another request id move on to the next generation. The deleted id is never
-// made again
+// Exact retries for a deleted session stay on the admitted generation while its
+// tombstone exists, while new requests advance to the next generation.
 func TestReplayFromATombstone(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -194,30 +190,30 @@ func TestReplayFromATombstone(t *testing.T) {
 	pinned := &authority.PinnedIdentity{Principal: "api:key", Request: "req-1"}
 	pick := firstGeneration(t, st, chain, pinned, 0)
 	if pick.Number != 0 || pick.Session != chain.ID(0) || pick.Row != nil {
-		t.Fatalf("the exact retry walked to %+v", pick)
+		t.Fatalf("FirstGeneration for exact retry = %+v", pick)
 	}
 	replayed, err := st.retryRetired(ctx, in)
 	if err != nil || replayed == nil || replayed.ID != "kept" || replayed.Outcome != authority.OutcomeCompleted ||
 		replayed.Status != authority.AdmissionTerminal || replayed.Session != pick.Session {
-		t.Fatalf("the retry on the picked generation answered %+v, %v", replayed, err)
+		t.Fatalf("retryRetired = %+v, %v", replayed, err)
 	}
 	for _, other := range []*authority.PinnedIdentity{nil, {Principal: "api:key", Request: "req-2"}, {Principal: "api:other", Request: "req-1"}} {
 		if pick := firstGeneration(t, st, chain, other, 0); pick.Number != 1 || pick.Session != chain.ID(1) {
-			t.Fatalf("a walk pinned to %+v picked %+v", other, pick)
+			t.Fatalf("FirstGeneration(pinned=%+v) = %+v", other, pick)
 		}
 	}
-	refusedWith(t, createConflict(ctx, readDB(t, st), chain.ID(0)), fault.ReasonSessionDeleted, "a create of the deleted id")
+	refusedWith(t, createConflict(ctx, readDB(t, st), chain.ID(0)), fault.ReasonSessionDeleted, "create deleted ID")
 }
 
-// A mutation receipt is found by its sender, session and request id alone, whatever change it answered, and an identity that is not an
-// identity text is refused as invalid_params before the store is read
+// HasMutationReceipt looks up receipts by principal, session, and request ID,
+// rejecting invalid identity inputs with invalid_params.
 func TestHasMutationReceiptFindsTheIdentity(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session := authoritySession(t, st)
 	if found, err := st.HasMutationReceipt(ctx, "local:p", session, "r1"); err != nil || found {
-		t.Fatalf("a receipt nobody wrote answered %v, %v", found, err)
+		t.Fatalf("HasMutationReceipt for absent receipt = %v, %v", found, err)
 	}
 	key, err := authority.ReceiptKey("local:p", session, "r1")
 	if err != nil {
@@ -226,25 +222,24 @@ func TestHasMutationReceiptFindsTheIdentity(t *testing.T) {
 	fencedExec(t, st, `INSERT INTO mutation_receipts (fingerprint, session_id, receipt_json, created_at) VALUES (?, ?, '{"digest":"d","result":{}}', 1)`,
 		key, session)
 	if found, err := st.HasMutationReceipt(ctx, "local:p", session, "r1"); err != nil || !found {
-		t.Fatalf("the stored receipt answered %v, %v", found, err)
+		t.Fatalf("HasMutationReceipt for stored receipt = %v, %v", found, err)
 	}
 	for _, other := range [][2]string{{"local:p", "r2"}, {"local:q", "r1"}} {
 		if found, err := st.HasMutationReceipt(ctx, authority.Principal(other[0]), session, other[1]); err != nil || found {
-			t.Fatalf("the identity %v answered %v, %v", other, found, err)
+			t.Fatalf("HasMutationReceipt(%v) = %v, %v", other, found, err)
 		}
 	}
 	_, err = st.HasMutationReceipt(ctx, "", session, "r1")
-	refusedWith(t, err, fault.ReasonInvalidParams, "an empty sender")
+	refusedWith(t, err, fault.ReasonInvalidParams, "empty principal")
 	_, err = st.HasMutationReceipt(ctx, "local:p", session, "")
-	refusedWith(t, err, fault.ReasonInvalidParams, "an empty request id")
+	refusedWith(t, err, fault.ReasonInvalidParams, "empty request ID")
 	_, err = st.HasMutationReceipt(ctx, "local:p", "", "r1")
-	refusedWith(t, err, fault.ReasonInvalidParams, "an empty session id")
+	refusedWith(t, err, fault.ReasonInvalidParams, "empty session ID")
 	_, err = st.HasMutationReceipt(ctx, "local:p", session, strings.Repeat("r", authority.IdentityMax+1))
-	refusedWith(t, err, fault.ReasonInvalidParams, "a request id longer than an identity text")
+	refusedWith(t, err, fault.ReasonInvalidParams, "oversized request ID")
 }
 
-// A delete that keeps pins is refused as session_pinned when any session its walk reaches is pinned, also a delegated session the named
-// one does not show, and passes once no target is pinned. The footprint of the delete names the same targets, the named session first
+// Deleting with pin protection rejects the operation with session_pinned if any reachable session is pinned.
 func TestKeptPinsRefuseTheWholeWalk(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -256,33 +251,31 @@ func TestKeptPinsRefuseTheWholeWalk(t *testing.T) {
 	}
 	targets, err := deleteTargets(ctx, readDB(t, st), parent, nil)
 	if err != nil || !slices.Equal(targets, []string{parent, child.GetId()}) {
-		t.Fatalf("the walk from the parent reached %v, %v", targets, err)
+		t.Fatalf("deleteTargets(parent) = %v, %v", targets, err)
 	}
 	footprint, err := st.DeleteFootprint(ctx, parent, nil)
 	if err != nil || !slices.Equal(footprint.Targets, targets) || !slices.Equal(footprint.Children, []string{child.GetId()}) {
-		t.Fatalf("the footprint is %+v, %v", footprint, err)
+		t.Fatalf("DeleteFootprint(parent) = %+v, %v", footprint, err)
 	}
 	if missing, err := st.DeleteFootprint(ctx, "missing", nil); err != nil || !slices.Equal(missing.Targets, []string{"missing"}) ||
 		len(missing.Children) != 0 {
-		t.Fatalf("the footprint of a missing session is %+v, %v", missing, err)
+		t.Fatalf("DeleteFootprint(missing) = %+v, %v", missing, err)
 	}
 	if err := requireUnpinned(ctx, readDB(t, st), targets); err != nil {
-		t.Fatalf("a walk without a pin answered %v", err)
+		t.Fatalf("requireUnpinned(unpinned) = %v", err)
 	}
 	fencedExec(t, st, `UPDATE sessions SET pinned = 1 WHERE id = ?`, child.GetId())
 	err = requireUnpinned(ctx, readDB(t, st), targets)
-	refusedWith(t, err, fault.ReasonSessionPinned, "a pin on a delegated session of the walk")
+	refusedWith(t, err, fault.ReasonSessionPinned, "pinned delegated child")
 	if refusal, _ := fault.Refused(err); refusal.Field != "session_id" {
-		t.Fatalf("the pin refusal names field %q", refusal.Field)
+		t.Fatalf("pin refusal field = %q, want session_id", refusal.Field)
 	}
 	if err := requireUnpinned(ctx, readDB(t, st), []string{parent}); err != nil {
-		t.Fatalf("a walk that leaves the pinned session out answered %v", err)
+		t.Fatalf("requireUnpinned excluding child = %v", err)
 	}
 }
 
-// A delete that keeps pins is refused as session_pinned, with its detail, when an earlier compression segment of the named session is
-// pinned though the named session is not, because the walk from the tip reaches the segment; a walk with no pin passes (upstream
-// test_keep_pinned_delete_refuses_when_any_walked_row_is_pinned)
+// Deleting with pin protection rejects with session_pinned when an earlier compression segment is pinned.
 func TestKeptPinsReachAnEarlierSegment(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -293,18 +286,18 @@ func TestKeptPinsReachAnEarlierSegment(t *testing.T) {
 	fencedExec(t, st, `UPDATE sessions SET pinned = 1 WHERE id = 'k-root'`)
 	targets, err := deleteTargets(ctx, readDB(t, st), "k-tip", nil)
 	if err != nil || !slices.Equal(targets, []string{"k-tip", "k-root"}) {
-		t.Fatalf("the walk from the tip reached %v, %v", targets, err)
+		t.Fatalf("deleteTargets(k-tip) = %v, %v", targets, err)
 	}
 	err = requireUnpinned(ctx, readDB(t, st), targets)
-	refusedWith(t, err, fault.ReasonSessionPinned, "a pin on an earlier segment of the walk")
-	if refusal, _ := fault.Refused(err); refusal.Detail != "the delete would remove a pinned chat" {
-		t.Fatalf("the pin refusal says %q", refusal.Detail)
+	refusedWith(t, err, fault.ReasonSessionPinned, "pinned earlier segment")
+	if refusal, _ := fault.Refused(err); refusal.Detail != "cannot delete a pinned session" {
+		t.Fatalf("pin refusal detail = %q", refusal.Detail)
 	}
 	plain, err := deleteTargets(ctx, readDB(t, st), "k-plain", nil)
 	if err != nil || !slices.Equal(plain, []string{"k-plain"}) {
-		t.Fatalf("the walk from a lone session reached %v, %v", plain, err)
+		t.Fatalf("deleteTargets(k-plain) = %v, %v", plain, err)
 	}
 	if err := requireUnpinned(ctx, readDB(t, st), plain); err != nil {
-		t.Fatalf("a walk without a pin answered %v", err)
+		t.Fatalf("requireUnpinned(k-plain) = %v", err)
 	}
 }

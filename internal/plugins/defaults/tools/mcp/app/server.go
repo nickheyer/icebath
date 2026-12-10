@@ -18,21 +18,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// byCommand, byAddress and bySignin are the choice IDs for the ways a server connects
+// Connection method choice IDs.
 const (
 	byCommand = "command"
 	byAddress = "address"
 	bySignin  = "signin"
 )
 
-// The ways a server connects as a list to pick from
+// Available connection methods for the picker.
 var ways = []tui.Choice{
 	{ID: byCommand, Title: "Local command", Detail: "Local command using standard input and output"},
 	{ID: byAddress, Title: "Web address", Detail: "Remote server URL"},
 	{ID: bySignin, Title: "Address with sign-in", Detail: "Remote server with browser sign-in"},
 }
 
-// How a server connects
+// way returns the connection method ID for server.
 func way(server *mcpv1.Server) string {
 	switch {
 	case server.GetUrl() == "":
@@ -43,7 +43,7 @@ func way(server *mcpv1.Server) string {
 	return byAddress
 }
 
-// Title of a way a server connects
+// wayTitle returns the display title for a connection method ID.
 func wayTitle(id string) string {
 	for _, choice := range ways {
 		if choice.ID == id {
@@ -53,7 +53,7 @@ func wayTitle(id string) string {
 	return ""
 }
 
-// entry is a row on a server page: an action on the server, a row that opens its own view, the connection way, or one server option
+// entry represents a row on a server detail page.
 type entry struct {
 	act      *step
 	tools    bool
@@ -66,9 +66,7 @@ type entry struct {
 // sectionOf returns the settings section key for the named server
 func sectionOf(name string) string { return mcpconfig.Servers + "." + name }
 
-// page opens the server page. The trailer shows the server state, and the rows turn the server off or on, sign in, run a test, open its tools
-// and values, change how it connects, edit its everyday settings such as the connection fields, trust and starting on first use, open its
-// advanced options and remove the server
+// page opens the detail page for the named MCP server.
 func (s *servers) page(name string) tea.Cmd {
 	t := s.kit.Env.Theme
 	var lines []entry
@@ -81,8 +79,7 @@ func (s *servers) page(name string) tea.Cmd {
 		Shared:  []string{serversContext},
 		Primary: "hub.use",
 		Free:    map[string]bool{"mcp.reload": true},
-		// The frame's trailer shows the server's status, so a change to it does not move any row.
-		// The server's extension never changes while the page is open.
+		// Keep server status in the frame header and extension immutable while open.
 		Status: func() string {
 			if server := s.find(name); server != nil {
 				return state(server)
@@ -116,8 +113,8 @@ func (s *servers) page(name string) tea.Cmd {
 			}
 			return s.options.Facts(lines[i].setting)
 		},
-		Empty: func() string { return "There is no MCP server " + plain(name) + " now." },
-		// When the page is focused again, it reads its server again and keeps watching it
+		Empty: func() string { return "MCP server " + plain(name) + " is no longer configured." },
+		// Refresh server state and resume polling on focus.
 		OnFocus: func(*cards.List) tea.Cmd { return tea.Batch(s.load(""), s.watch()) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
@@ -150,7 +147,7 @@ func (s *servers) page(name string) tea.Cmd {
 	return s.hub.Push(view)
 }
 
-// state returns a server page's trailer: the server's state in words.
+// state returns the status summary displayed in the page header.
 func state(server *mcpv1.Server) string {
 	switch server.GetShown() {
 	case "Connected":
@@ -231,7 +228,7 @@ func (s *servers) entryCells(name string, e entry) []string {
 	return []string{"Advanced", opens, render.Dim(s.advancedWords(server), t)}
 }
 
-// toolsWords sums up in a few words which server tools the agent may use
+// toolsWords summarizes the server's tool filter.
 func toolsWords(server *mcpv1.Server) string {
 	switch {
 	case server.GetIncluded():
@@ -242,7 +239,7 @@ func toolsWords(server *mcpv1.Server) string {
 	return "All"
 }
 
-// The values a server reads, in a few words
+// valuesWords summarizes configured and missing environment values.
 func valuesWords(server *mcpv1.Server) string {
 	said := strs.Count(len(server.GetValues()), "value")
 	if missing := len(server.GetMissing()); missing > 0 {
@@ -251,7 +248,7 @@ func valuesWords(server *mcpv1.Server) string {
 	return said
 }
 
-// advancedWords sums up the advanced row for a server in a few words: the number of settings, and how many changed
+// advancedWords summarizes advanced settings count and overrides.
 func (s *servers) advancedWords(server *mcpv1.Server) string {
 	settings := s.advancedSettings(server)
 	changed := 0
@@ -267,8 +264,7 @@ func (s *servers) advancedWords(server *mcpv1.Server) string {
 	return said
 }
 
-// advancedSettings returns every setting behind the advanced row for a server: the advanced server settings, then every setting in each
-// field group
+// advancedSettings collects advanced server settings and all nested group settings.
 func (s *servers) advancedSettings(server *mcpv1.Server) []*configv1.Setting {
 	_, rare := s.options.Section(sectionOf(server.GetName()))
 	for _, part := range mcpconfig.Parts(server.GetUrl() != "") {
@@ -325,7 +321,7 @@ func settingsOf(server *mcpv1.Server) map[string]any {
 	return settings
 }
 
-// Changes how a server connects: between an address and one with sign-in at once, to another way after asking what that way needs
+// reconnect switches a server's connection method, prompting for new fields when switching between local and remote.
 func (s *servers) reconnect(server *mcpv1.Server, to string) tea.Cmd {
 	from, name := way(server), server.GetName()
 	settings := settingsOf(server)
@@ -368,7 +364,7 @@ func (s *servers) reconnect(server *mcpv1.Server, to string) tea.Cmd {
 	})
 }
 
-// Fields that say what runs a server on this computer: its command and the words after it
+// commandFields returns form fields for a local command and its arguments.
 func commandFields() []cards.Field {
 	return []cards.Field{
 		{ID: "command", Label: "Command", Help: "The program that starts the server.", Check: func(typed string) string {
@@ -398,9 +394,7 @@ func addressField() cards.Field {
 	}}
 }
 
-// keep saves the server settings from the page, the listed values with the user changes, through the one function that checks the server
-// name and the settings shape. That function writes only the changed parts and keeps a secret unchanged when its value is still the mask.
-// The flow that asked for the change ends once the save succeeds
+// keep validates and saves updated server settings, preserving masked secrets.
 func (s *servers) keep(name string, settings map[string]any, told string, f *tui.Flow) tea.Cmd {
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -421,8 +415,7 @@ func (s *servers) keep(name string, settings map[string]any, told string, f *tui
 	})
 }
 
-// advanced opens the advanced server options: the advanced server settings, then a row for each field group that opens a page with the
-// fields in that group
+// advanced opens the server's advanced settings and field group subpages.
 func (s *servers) advanced(server *mcpv1.Server) tea.Cmd {
 	name := server.GetName()
 	parts := mcpconfig.Parts(server.GetUrl() != "")
@@ -433,11 +426,10 @@ func (s *servers) advanced(server *mcpv1.Server) tea.Cmd {
 	return s.optionList("Advanced", Screen+":"+name+":advanced", "Advanced "+plain(name)+" settings.", rare, parts, sectionOf(name))
 }
 
-// optionList pushes a list of option rows over the hub and draws, explains and changes each option like Settings does. After the options,
-// it adds a row for each field group, and that row opens a list with the fields in the group
+// optionList displays a settings list with subpages for each field group.
 func (s *servers) optionList(title, key, about string, settings func() []*configv1.Setting, parts []mcpconfig.Part, prefix string) tea.Cmd {
 	t := s.kit.Env.Theme
-	// A row is an option, or the group of fields at that place past the options
+	// Rows consist of settings followed by field group subpage entries.
 	var shown []*configv1.Setting
 	var view *cards.List
 	part := func(i int) (mcpconfig.Part, bool) {

@@ -18,11 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Secret store the proxy fetches its keys from when the settings say bitwarden, by the name it registers with the secrets host
+// Bitwarden identifies the Bitwarden secret source.
 const Bitwarden = ironconfig.FromBitwarden
 
-// The proxy as the terminal host reads it: no backends of its own, the egress every sandbox of the profile goes through. And as the
-// profiles read it, a daemon that stops with its profile
+// registrant connects the proxy to the terminal and profile registries.
 type registrant struct {
 	egress *Egress
 	config *config.Config
@@ -36,16 +35,14 @@ func Register(registry *terminal.Registry, profiles *profile.Registry, cfg *conf
 	return e
 }
 
-// The docker or podman program the profile's sandboxes run on, found on the search path of its environment. Empty when there is none
+// Docker returns the docker or podman executable path in the profile environment, or "" if unavailable.
 func (e *Egress) Docker(cfg *config.Config) string {
 	return sandbox.Docker(cfg, e.terminal.ChildEnv(cfg, nil))
 }
 
 func (registrant) Backends() []terminal.Backend { return nil }
 
-// Variables of every provider key the proxy swaps on the wire and the other names each key goes by, sorted and each once: whether the
-// proxy is on or off, no command of the profile gets such a key as itself, and a sandbox the proxy covers gets the proxy's token under
-// the name instead
+// Withholds returns sorted provider API key variable names and aliases withheld from profile commands.
 func (registrant) Withholds(*config.Config) []string {
 	var names []string
 	for _, p := range slices.Concat(bearers, headered) {
@@ -55,18 +52,18 @@ func (registrant) Withholds(*config.Config) []string {
 	return slices.Compact(names)
 }
 
-// Stops the daemon of the deleted profile, whose folder goes with it
+// Delete stops the proxy daemon when a profile is deleted.
 func (r registrant) Delete(name string) error {
 	_, err := r.egress.Stop(r.config.In(name))
 	return err
 }
 
-// Stops the daemon of a profile before its folder moves to a new name, where it starts again as a sandbox next needs it
+// Stop stops the proxy daemon before a profile directory is moved or renamed.
 func (r registrant) Stop(name string) error {
 	return r.Delete(name)
 }
 
-// The profile's proxy: whether it is on and enforced, set up, running and where, its authority and the keys it swaps
+// Proxy returns the current proxy state and token mappings for cfg.
 func (r registrant) Proxy(cfg *config.Config) terminal.Proxy {
 	proxy := terminal.Proxy{Enabled: cfg.GetBool(ironconfig.Enabled), Enforce: cfg.GetBool(ironconfig.Enforce)}
 	if !proxy.Enabled {
@@ -80,7 +77,7 @@ func (r registrant) Proxy(cfg *config.Config) terminal.Proxy {
 	return proxy
 }
 
-// Status of the profile's proxy as plain lines, the tokens masked unless asked to show them: what /egress shows
+// Text formats key proxy status for /egress, masking tokens unless showTokens is true.
 func (e *Egress) Text(ctx context.Context, cfg *config.Config, showTokens bool) string {
 	status := e.Status(ctx, cfg)
 	yes := func(yes bool) string {
@@ -122,16 +119,16 @@ func (e *Egress) Text(ctx context.Context, cfg *config.Config, showTokens bool) 
 		}
 	}
 	if uncovered := Uncovered(cfg, nil); len(uncovered) > 0 {
-		lines = append(lines, "", "Providers the proxy does not cover. Their real keys are still visible inside the sandbox:")
+		lines = append(lines, "", "Uncovered providers (real keys remain visible inside the sandbox):")
 		for _, name := range uncovered {
 			lines = append(lines, "  - "+name)
 		}
 	}
 	switch {
 	case enabled && !status.Configured():
-		lines = append(lines, "", "It is not set up yet. Turn Hide off and on again in /proxy.")
+		lines = append(lines, "", "Not configured yet. Toggle Hide off and back on in /proxy.")
 	case enabled && !(status.PID != 0 && status.Listening):
-		lines = append(lines, "", "It is not running. Start it in /proxy before you start Docker sandboxes.")
+		lines = append(lines, "", "Not running. Start it in /proxy before launching Docker sandboxes.")
 	}
 	return strings.Join(lines, "\n")
 }

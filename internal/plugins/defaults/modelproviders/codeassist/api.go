@@ -15,41 +15,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest one call of the Code Assist API that sets an account up or reads its limits takes
+// Timeout for a single Code Assist setup or quota API request.
 const callWait = 30 * time.Second
 
-// Google's Code Assist API as one program calls it
+// API configures requests to Google's Code Assist API for a specific client program.
 type API struct {
-	// Kind of provider it serves, by the name of its spec, and the program whose calls these are, as messages name it
+	// Provider spec name and external program name used in user-facing messages.
 	Spec, Program string
-	// Address of the API with its version, such as https://cloudcode-pa.googleapis.com/v1internal
+	// Base API URL including version, such as https://cloudcode-pa.googleapis.com/v1internal.
 	Base string
-	// Headers each call carries besides its bearer and content type, such as the program's user agent
+	// Fixed HTTP headers included on every request.
 	Headers map[string]string
-	// Headers resolved for each call, before the fixed headers above
+	// Dynamic header resolver evaluated before applying fixed headers.
 	RequestHeaders RequestHeaders
-	// What the program says of itself in the metadata of a setup call
+	// Client metadata sent in setup request payloads.
 	Metadata map[string]any
-	// Mode the setup asks of loadCodeAssist, empty for none
+	// Optional mode parameter sent to loadCodeAssist.
 	LoadMode string
-	// How often an onboarding still under way is asked after, and how many times; 0 times for no limit
+	// Polling interval and max attempts for long-running onboarding operations (0 means unlimited).
 	PollEvery time.Duration
 	Polls     int
-	// Calls as the program's own client does, over HTTP/1.1 alone with only its content type, its bearer and its headers
+	// Plain uses HTTP/1.1 with only explicit, Authorization, and Content-Type headers.
 	Plain bool
 }
 
-// Error of a call of the API: its status and what Google said, with the reason and links its details give
+// Refusal represents an error response from Google's Code Assist API.
 type Refusal struct {
 	Status  int
 	Message string
 	Reason  string
-	// Link of a verification Google asks for, of an appeal of a suspension
+	// Verification or appeal URL extracted from error details.
 	Link string
 }
 
 func (r *Refusal) Error() string {
-	text := fmt.Sprintf("Google's Code Assist API answered with HTTP status %d", r.Status)
+	text := fmt.Sprintf("Google Code Assist API returned HTTP %d", r.Status)
 	if r.Message != "" {
 		text += ": " + strs.Sentence(r.Message)
 	} else {
@@ -58,7 +58,7 @@ func (r *Refusal) Error() string {
 	return text
 }
 
-// call posts a body to a method of the API, or gets an operation when method names one by its path, and reads its answer
+// call invokes a Code Assist RPC method via POST, or polls an operation path via GET when method starts with "/".
 func (a API) call(ctx context.Context, env httpx.Env, token, method string, body any) (map[string]any, error) {
 	header := requestHeaders(ctx, env, a.RequestHeaders, a.Headers)
 	header["Authorization"] = "Bearer " + token
@@ -83,16 +83,16 @@ func (a API) call(ctx context.Context, env httpx.Env, token, method string, body
 		return nil, refusalOf(reply.Status, payload, reply.Text())
 	}
 	if decodeErr != nil {
-		return nil, fmt.Errorf("Google's Code Assist API gave an answer that can't be read: %w", decodeErr)
+		return nil, fmt.Errorf("failed to decode Google Code Assist API response: %w", decodeErr)
 	}
-	// An RPC error can come back inside a 200
+	// Google RPC errors can be returned inside an HTTP 200 body.
 	if object, ok := payload["error"].(map[string]any); ok && len(object) > 0 {
 		return nil, refusalOf(http.StatusOK, payload, reply.Text())
 	}
 	return payload, nil
 }
 
-// refusalOf reads a Google error object
+// refusalOf parses a Google RPC error payload into a Refusal.
 func refusalOf(status int, payload map[string]any, text string) *Refusal {
 	object, _ := payload["error"].(map[string]any)
 	refusal := &Refusal{Status: status, Message: strs.Filled(credentials.Text(object["message"]), strs.Head(text, 400))}
@@ -121,31 +121,31 @@ func refusalOf(status int, payload map[string]any, text string) *Refusal {
 	return refusal
 }
 
-// One tier of Code Assist an account is in, may join or can't join
+// Tier describes a Code Assist service tier returned by loadCodeAssist.
 type Tier struct {
 	ID, Name    string
 	Default     bool
 	UserProject bool
-	// AI credits the tier holds, by credit type
+	// Available AI credits keyed by credit type.
 	Credits map[string]string
-	// Why the account can't join it and where to fix that, for a tier it can't join
+	// Ineligibility reason and verification URL when the account cannot join this tier.
 	ReasonCode, Reason, ValidationURL string
 }
 
-// What loadCodeAssist says of an account
+// Load contains the parsed response from loadCodeAssist.
 type Load struct {
 	Current, Paid *Tier
 	Allowed       []Tier
 	Ineligible    []Tier
-	// Project the account's Code Assist is in, empty for none yet
+	// Assigned Code Assist project ID, or empty if none.
 	Project string
-	// Why the project asked for can't be used, empty when nothing is wrong with it
+	// Validation error if the requested project cannot be used.
 	ProjectError string
-	// Address the API asks the account's setup calls to go to, empty for the one called
+	// Alternate API endpoint returned for subsequent setup calls.
 	Endpoint string
 }
 
-// tierOf reads a tier of loadCodeAssist's answer
+// tierOf parses a tier object from loadCodeAssist.
 func tierOf(raw any) (Tier, bool) {
 	object, ok := raw.(map[string]any)
 	if !ok || len(object) == 0 {
@@ -172,7 +172,7 @@ func tierOf(raw any) (Tier, bool) {
 	return tier, true
 }
 
-// projectOf reads a project as Code Assist gives one: an id, or an object with one, under any of its names, without a projects/ prefix
+// projectOf extracts a project ID from known payload fields and strips any "projects/" prefix.
 func projectOf(payload map[string]any) string {
 	for _, key := range []string{"cloudaicompanionProject", "cloudaicompanion_project", "projectId", "project"} {
 		var id string
@@ -189,7 +189,7 @@ func projectOf(payload map[string]any) string {
 	return ""
 }
 
-// LoadCodeAssist asks what the account's Code Assist is: its tiers and its project, for the project given when it names one
+// LoadCodeAssist fetches the account's Code Assist tiers and project status.
 func (a API) LoadCodeAssist(ctx context.Context, env httpx.Env, token, project string) (Load, error) {
 	metadata := map[string]any{}
 	for key, value := range a.Metadata {
@@ -239,8 +239,7 @@ func (a API) LoadCodeAssist(ctx context.Context, env httpx.Env, token, project s
 	return load, nil
 }
 
-// Onboard puts the account in the tier, in the project given when it names one, waiting for Google's operation to finish, and gives the
-// project Code Assist then has for it
+// Onboard provisions the account in the given tier and optional project, polling until completion.
 func (a API) Onboard(ctx context.Context, env httpx.Env, token, tier, project string) (string, error) {
 	metadata := map[string]any{}
 	for key, value := range a.Metadata {
@@ -265,11 +264,11 @@ func (a API) Onboard(ctx context.Context, env httpx.Env, token, tier, project st
 		}
 		name := credentials.Text(operation["name"])
 		if name == "" {
-			// An answer that is no operation is the onboarding's own
+			// Synchronous response without an operation name.
 			return projectOf(operation), nil
 		}
 		if a.Polls > 0 && polls >= a.Polls {
-			return "", fmt.Errorf("Google did not finish setting up Code Assist for the account in time. Try again in a moment.")
+			return "", fmt.Errorf("timed out waiting for Google Code Assist setup to complete; try again shortly")
 		}
 		if err := credentials.Sleep(ctx, every); err != nil {
 			return "", err
@@ -280,18 +279,18 @@ func (a API) Onboard(ctx context.Context, env httpx.Env, token, tier, project st
 	}
 }
 
-// One quota of an account: how much of it is left and when it resets, for a model or for all of them
+// Bucket represents a single model quota bucket returned by retrieveUserQuota.
 type Bucket struct {
 	Model string
-	// Share of the quota left, 0 to 1, and the amount left when Google says it
+	// Remaining fraction (0 to 1) and optional raw remaining amount.
 	Remaining float64
 	Amount    string
 	Resets    time.Time
-	// What the quota counts, such as REQUESTS
+	// Unit counted by this bucket, such as REQUESTS.
 	Counts string
 }
 
-// Quota reads the account's quotas in the project as retrieveUserQuota gives them, one for each model it limits
+// Quota retrieves per-model usage buckets for the account's project.
 func (a API) Quota(ctx context.Context, env httpx.Env, token, project string) ([]Bucket, error) {
 	payload, err := a.call(ctx, env, token, "retrieveUserQuota", map[string]any{"project": project})
 	if err != nil {
@@ -318,7 +317,7 @@ func (a API) Quota(ctx context.Context, env httpx.Env, token, project string) ([
 	return buckets, nil
 }
 
-// AvailableModels reads the models the account may use in the project as fetchAvailableModels gives them, with their limits and quotas
+// AvailableModels calls fetchAvailableModels for the given project.
 func (a API) AvailableModels(ctx context.Context, env httpx.Env, token, project string) (map[string]any, error) {
 	body := map[string]any{}
 	if project != "" {

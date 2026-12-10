@@ -12,7 +12,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The profile's own catalogs, which the user or a translator wrote, kept by every full backup
+// Keeps returns the profile's user-written language catalog folder for full backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: languages.Folder, Kind: backup.Data, Title: "Language catalogs"}}
 }

@@ -7,9 +7,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Close returns the reply that closes messages whose interrupted end is a tool result, so the next user message never follows a tool
-// result: the hidden Interrupt for no text or NoOutput, otherwise the text trimmed, visible. stopped marks it interrupted. nil when the
-// messages end on anything else
+// Close returns an assistant closing message when messages end with a tool result, preventing a subsequent user turn from directly following a tool message.
+// It returns Interrupt for empty or NoOutput text, or a trimmed visible reply otherwise; returns nil when the last message is not a tool result.
 func Close(messages []*sessionsv1.Message, text string, stopped bool) *sessionsv1.Message {
 	if len(messages) == 0 || messages[len(messages)-1].GetRole() != sessionsv1.Role_ROLE_TOOL {
 		return nil

@@ -21,22 +21,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The bodies below are the mutation commands that publish a new target or a new route inside the write of their receipt: compress commits
-// the summary that the process running the conversation prepared, in place or as a continuation; branch copies a local conversation into
-// a new one with a route, a receipt and launch settings of its own; reset starts a new target for a local conversation, the /new that
-// keeps its creation id. Each runs inside the write of the mutation that commits it and returns plain refusals from package fault
+// Receipted mutation publishers: compress commits prepared summaries (in place or via continuation),
+// branch clones a local conversation with its route and policy, and reset (/new) creates a new target
+// session under the existing root ID. All run inside receipt transactions and return package fault refusals.
 
-// mintTries is how many session ids a reset mints at most while each one it mints is held or retired
+// mintTries caps the number of ID generation attempts for reset/branch before failing.
 const mintTries = 8
 
-// compressIn commits the summary that the process running the conversation prepared, inside the write of its mutation. It validates the
-// prepared commit against the snapshot of the conversation whose creation id is the session. With InPlace set, the active messages of the
-// target are folded away and the prepared messages are stored in their place, and the commit moves the revision of the session and its
-// target. Otherwise the target closes for compression and a continuation that this process runs starts with the prepared messages, with
-// the label and the cwd of the frozen settings and the model they name, and the receipt and the route of the conversation move to it,
-// which moves the revision of the creation id. Then the runtime generation of the session moves forward. The result names the session the
-// conversation targets now, the one it targeted before, the new generation, the count of the prepared messages and the summary, null when
-// the commit made none
+// compressIn commits a prepared summary mutation inside the caller's transaction, either compacting
+// active messages in place or closing the target and advancing the conversation receipt to a continuation child.
 func (s *store) compressIn(ctx context.Context, tx *sql.Tx, session string, prepared *authority.PreparedMutation) (applied, error) {
 	snapshot, receipt, err := s.validatePrepared(ctx, tx, session, prepared)
 	if err != nil {
@@ -58,11 +51,11 @@ func (s *store) compressIn(ctx context.Context, tx *sql.Tx, session string, prep
 		model, _ := bindingText(receipt.Policy["model"])
 		label, _ := bindingText(receipt.Policy["source"])
 		cwd, _ := bindingText(receipt.Policy["cwd"])
-		// The label of the frozen settings is the surface the continuation goes on on, which also names its source while its parent has none
+		// Frozen source serves as the continuation's surface and default source when the parent source is empty.
 		if child, err = s.continueTx(ctx, tx, publication{parent: target, messages: list, model: model, directory: cwd, surface: label}); err != nil {
 			return applied{}, err
 		}
-		// continueTx moved the receipt and the route of the conversation it found by the chat id of the target, which must be this one
+		// Confirming the receipt moved to the continuation child.
 		if err := requireMoved(ctx, tx, session, child); err != nil {
 			return applied{}, err
 		}
@@ -78,21 +71,19 @@ func (s *store) compressIn(ctx context.Context, tx *sql.Tx, session string, prep
 	return out, nil
 }
 
-// cloneMessages returns copies of the prepared messages, so every try of the write starts from the messages as the caller gave them and
-// the caller's messages never carry the ids and stamps of a try that rolled back. An empty entry is invalid_params
+// cloneMessages deep-clones prepared messages so retries and rollbacks never mutate caller structs.
 func cloneMessages(list []*sessionsv1.Message) ([]*sessionsv1.Message, error) {
 	out := make([]*sessionsv1.Message, len(list))
 	for i, m := range list {
 		if m == nil {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "messages", "an entry of the prepared messages is empty")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "messages", "prepared message entry is nil")
 		}
 		out[i] = proto.Clone(m).(*sessionsv1.Message)
 	}
 	return out, nil
 }
 
-// receiptTarget returns the session that the receipt of the conversation whose creation id is the session targets now, and an empty text
-// when the session holds no receipt
+// receiptTarget returns the current target session ID for session's receipt, or empty when missing.
 func receiptTarget(ctx context.Context, q querier, session string) (string, error) {
 	var target string
 	err := q.QueryRowContext(ctx, `SELECT target_id FROM session_receipts WHERE session_id = ?`, session).Scan(&target)
@@ -102,24 +93,20 @@ func receiptTarget(ctx context.Context, q querier, session string) (string, erro
 	return target, err
 }
 
-// requireMoved refuses storage_unavailable unless the receipt of the conversation whose creation id is the session now targets the child,
-// so a publication never closes the session a receipt targets without moving the receipt with it
+// requireMoved returns storage_unavailable if session's receipt target does not match child.
 func requireMoved(ctx context.Context, q querier, session, child string) error {
 	target, err := receiptTarget(ctx, q, session)
 	if err != nil {
 		return err
 	}
 	if target != child {
-		return fault.Refuse(fault.ReasonStorageUnavailable, "receipt", "the receipt of the conversation did not move to the new session")
+		return fault.Refuse(fault.ReasonStorageUnavailable, "receipt", "conversation receipt failed to move to new session")
 	}
 	return nil
 }
 
-// branchBoundary returns the highest message id that a branch of the target copies, with the highest place among the messages up to it.
-// through names an active message of the target, which after a summary is the continuation whose ids the viewer was shown, and zero takes
-// the newest active message, or none for a target without one. An assistant message takes the tool results that follow it, since they
-// answer its calls. Messages stored later have higher ids and stay out, also those stored in the window of this commit. A through that is
-// not an active message of the target is invalid_params
+// branchBoundary resolves the highest message ID and display slot included when branching up to through.
+// through=0 selects the newest active message, and an assistant message includes following active tool results.
 func branchBoundary(ctx context.Context, q querier, target string, through int64) (int64, int64, error) {
 	if through == 0 {
 		var newest int64
@@ -135,7 +122,7 @@ func branchBoundary(ctx context.Context, q querier, target string, through int64
 		target).Scan(&role, &place)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return 0, 0, fault.Refuse(fault.ReasonInvalidParams, "through_message_id", "the message is not an active message of the conversation")
+		return 0, 0, fault.Refuse(fault.ReasonInvalidParams, "through_message_id", "message is not an active message in this conversation")
 	case err != nil:
 		return 0, 0, err
 	case role != roles[sessionsv1.Role_ROLE_ASSISTANT]:
@@ -161,11 +148,8 @@ func branchBoundary(ctx context.Context, q querier, target string, through int64
 	return through, place, rows.Err()
 }
 
-// childPolicy returns the frozen launch settings of a branch: those of the parent, with the edit approval policy back at ask when the
-// parent has one, since a branch starts at the default, and with the editor MCP servers that the prepared commit made under the scope of
-// the child in place of the parent's, whose scope, borrowed credentials and live connections a copy would share. Without a prepared commit,
-// a parent with editor MCP servers refuses runtime_coordination_required. With one, a child id other than the prepared one, or parent
-// servers other than those the commit was prepared against, refuse revision_conflict
+// childPolicy builds launch settings for a branch, resetting edit_approval_policy to ask and substituting
+// the prepared mutation's isolated editor MCP servers and toolsets when the parent configures editor MCP servers.
 func childPolicy(policy map[string]any, child string, prepared *authority.PreparedMutation) (map[string]any, error) {
 	copied := maps.Clone(policy)
 	if copied == nil {
@@ -178,13 +162,12 @@ func childPolicy(policy map[string]any, child string, prepared *authority.Prepar
 	if prepared == nil {
 		if jsonx.Truthy(servers) {
 			return nil, fault.Refuse(fault.ReasonCoordinationRequired, "mcp_servers",
-				"the conversation has editor MCP servers, so the process running it must prepare the servers of the branch")
+				"conversation has editor MCP servers, so the owning process must prepare branch servers")
 		}
 		return copied, nil
 	}
 	if child != prepared.Child || !sameServers(servers, prepared.ParentEditorMCP) {
-		return nil, fault.Refuse(fault.ReasonRevisionConflict, "mcp_servers", "the branch or the editor MCP servers of the conversation changed after "+
-			"the branch was prepared")
+		return nil, fault.Refuse(fault.ReasonRevisionConflict, "mcp_servers", "branch child or parent editor MCP servers changed since preparation")
 	}
 	copied["editor_mcp_json"] = orNull(prepared.EditorMCP)
 	copied["toolsets"] = toolsetList(prepared.Toolsets)
@@ -192,8 +175,7 @@ func childPolicy(policy map[string]any, child string, prepared *authority.Prepar
 	return copied, nil
 }
 
-// sameServers reports whether the editor MCP selection stored in the parent's settings is the one a branch was prepared against, where an
-// empty prepared selection stands for none: an absent or null selection matches none, and a text matches the same text only
+// sameServers reports whether stored editor MCP settings match the prepared baseline.
 func sameServers(stored any, prepared string) bool {
 	if jsonx.KindOf(stored) == jsonx.KindNone {
 		return prepared == ""
@@ -202,7 +184,7 @@ func sameServers(stored any, prepared string) bool {
 	return ok && text == prepared
 }
 
-// toolsetList returns the toolsets of a prepared branch as the JSON list its settings keep, and nil when the commit names none
+// toolsetList formats prepared branch toolsets for policy JSON, or returns nil when unset.
 func toolsetList(toolsets []string) any {
 	if toolsets == nil {
 		return nil
@@ -210,17 +192,9 @@ func toolsetList(toolsets []string) any {
 	return listOf(toolsets)
 }
 
-// branchIn copies a local conversation into a new local conversation inside the write of its mutation. The session is the creation id of
-// the conversation, which must hold a receipt, else runtime_coordination_required, and the session and the target its receipt validates
-// to must be idle. The id of the copy is LocalID of the receipt's profile and sender for the request id of the prepared commit, or for a
-// fresh branch request id without one, and an id that is held or retired refuses. The copy takes the route agent:<profile>:local:dm:<id>
-// under the profile the parent route names, which must be free, else admission_conflict, and the settings childPolicy gives. It is a new
-// conversation that continues from the target with the label, model and cwd of those settings and keeps the prompt, tools, git identity,
-// billing route, project and model settings of the target, without its goal, seats, client or reset mark. It copies the active messages of
-// the target up to the boundary that through names with the folded messages shown before it, and records the highest id it copied. It
-// takes the title the command names as a user title, or else the next title in the lineage of the target's title, or of branch, as a
-// derived one. Its receipt records the picks of the parent, so a refresh of the copy keeps them as picks and not as defaults. The commit
-// moves the revision of the session, and the result names the copy and how many active messages it copied
+// branchIn forks a local conversation into a new standalone conversation inside the mutation transaction,
+// copying messages through command.Through, inheriting prompt/tools/billing/model settings, assigning a title,
+// and writing a local route and receipt for the child session.
 func (s *store) branchIn(ctx context.Context, tx *sql.Tx, session string, command authority.Branch,
 	prepared *authority.PreparedMutation) (applied, error) {
 	receipt, found, err := fullReceipt(ctx, tx, session)
@@ -229,7 +203,7 @@ func (s *store) branchIn(ctx context.Context, tx *sql.Tx, session string, comman
 		return applied{}, err
 	case !found:
 		return applied{}, fault.Refuse(fault.ReasonCoordinationRequired, "session_id",
-			"the session has no local receipt, so only the process that runs it can branch it")
+			"session has missing local receipt: only the owning process can branch it")
 	}
 	target, err := validTip(ctx, tx, receipt)
 	if err != nil {
@@ -254,7 +228,7 @@ func (s *store) branchIn(ctx context.Context, tx *sql.Tx, session string, comman
 	var one int
 	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM gateway_routing WHERE scope = '' AND session_key = ?`, route).Scan(&one); {
 	case err == nil:
-		return applied{}, fault.Refuse(fault.ReasonAdmissionConflict, "route", "another session holds the route of the branch")
+		return applied{}, fault.Refuse(fault.ReasonAdmissionConflict, "route", "branch route is already owned by another session")
 	case !errors.Is(err, sql.ErrNoRows):
 		return applied{}, err
 	}
@@ -286,7 +260,7 @@ func (s *store) branchIn(ctx context.Context, tx *sql.Tx, session string, comman
 	if n, err := made.RowsAffected(); err != nil {
 		return applied{}, err
 	} else if n != 1 {
-		return applied{}, fault.Refuse(fault.ReasonStorageUnavailable, "lineage", "the session that the receipt of the conversation targets is missing")
+		return applied{}, fault.Refuse(fault.ReasonStorageUnavailable, "lineage", "conversation receipt target session is missing")
 	}
 	copied, err := copyBranchMessages(ctx, tx, target, child, command.Through)
 	if err != nil {
@@ -319,11 +293,8 @@ func (s *store) branchIn(ctx context.Context, tx *sql.Tx, session string, comman
 		touched: []string{session, child}}, nil
 }
 
-// copyBranchMessages copies into the child every active message of the target up to the boundary that through names, with the folded
-// messages that show before it, so the copy shows the history its parent showed there. Each copy keeps every column of its message but
-// its id, its session and the message id of a chat app, since the copy is on no chat, and takes its display slot from the child's own
-// ids. It counts the messages of the child again, records the highest id the child copied, 0 when it copied nothing, so the messages the
-// branch writes itself are told apart, and returns how many active messages it copied
+// copyBranchMessages copies active messages up to through (plus earlier compacted display rows) into child,
+// clears chat-specific platform IDs, rebinds display slots, updates message counts, and records fork_after_row_id.
 func copyBranchMessages(ctx context.Context, tx *sql.Tx, target, child string, through int64) (int64, error) {
 	boundary, place, err := branchBoundary(ctx, tx, target, through)
 	if err != nil {
@@ -362,8 +333,7 @@ func copyBranchMessages(ctx context.Context, tx *sql.Tx, target, child string, t
 	return copied, err
 }
 
-// branchTitle titles the child of a branch: the title the command names, when it is not empty, as a user title, and otherwise the next
-// title in the lineage of the target's title, or of branch for an untitled target, as a derived one, so the child is a titled row of its own
+// branchTitle sets the child title to the explicit title when non-empty (TitleUser), or derives the next lineage title (TitleDerived).
 func (s *store) branchTitle(ctx context.Context, tx *sql.Tx, target, child string, title *string) error {
 	if title != nil && *title != "" {
 		_, err := s.setTitle(ctx, tx, child, *title, sessions.TitleUser)
@@ -382,8 +352,7 @@ func (s *store) branchTitle(ctx context.Context, tx *sql.Tx, target, child strin
 	return err
 }
 
-// profileOfKey returns the profile whose namespace begins the route, the reverse of sessions.ChatNamespace: default for agent:main: and for
-// a route outside the agent namespaces, main for agent:main~:, and the profile id that any other namespace names
+// profileOfKey returns the profile ID encoded in route's agent namespace, defaulting to "default".
 func profileOfKey(route string) string {
 	parts := strings.Split(route, ":")
 	if len(parts) < 2 || parts[0] != "agent" {
@@ -398,14 +367,13 @@ func profileOfKey(route string) string {
 	return parts[1]
 }
 
-// originProfile returns the profile that the origin of a routing entry names, and nil when it names none
+// originProfile extracts the optional profile field from a routing entry's origin map.
 func originProfile(entry map[string]any) any {
 	origin, _ := entry["origin"].(map[string]any)
 	return origin["profile"]
 }
 
-// localOrigin returns the origin of a local conversation in the JSON form a routing entry keeps it in: the local platform, the chat that
-// is the session, a direct chat with the sender, and the profile it runs under when the profile is set
+// localOrigin builds the JSON origin map for a local direct-chat conversation.
 func localOrigin(chat string, principal authority.Principal, profile any) map[string]any {
 	origin := map[string]any{"platform": "local", "chat_id": chat, "chat_name": nil, "chat_type": "dm", "user_id": string(principal),
 		"user_name": nil, "thread_id": nil, "chat_topic": nil}
@@ -415,9 +383,7 @@ func localOrigin(chat string, principal authority.Principal, profile any) map[st
 	return origin
 }
 
-// routeEntry returns the routing entry of a route in the JSON form the routing entries of receipts keep: the route and the session it
-// targets, both stamps at the time given, the display name, platform and chat type, every count and mark at its starting value, and the
-// origin when there is one. fresh marks the entry of a reset, whose first turn starts the chat over
+// routeEntry builds a gateway routing entry JSON object with initial zeroed counters and reset flags.
 func routeEntry(route, session string, at time.Time, origin, platform, chatType, display any, fresh bool) map[string]any {
 	stamp := pyISO(at)
 	entry := map[string]any{
@@ -434,8 +400,7 @@ func routeEntry(route, session string, at time.Time, origin, platform, chatType,
 	return entry
 }
 
-// pyISO writes the time the way the routing entries stamp it, as Python's datetime.isoformat writes a local time without an offset: the
-// date and time to the second, and the microseconds after them when they are not zero
+// pyISO formats at as a naive local ISO-8601 timestamp matching Python's datetime.isoformat().
 func pyISO(at time.Time) string {
 	at = at.Local()
 	if at.Nanosecond()/1000 == 0 {
@@ -444,13 +409,8 @@ func pyISO(at time.Time) string {
 	return at.Format("2006-01-02T15:04:05.000000")
 }
 
-// resetIn starts a new target for a local conversation inside the write of its mutation, the /new that keeps the creation id, its frozen
-// settings, its queue and its generation. The session is the creation id, which must hold a receipt, else runtime_coordination_required.
-// First the unknown executions on the runtime lineage of the session that no admission reserved are discarded, in the same write, so a
-// refusal after them rolls them back, and then the session and its target must pass requireTargetAdvanceable, where a queued input passes
-// and runs on the new target. The new target takes a fresh id and an entry that keeps the route, origin, platform, chat type and display
-// name of the receipt's entry and marks a fresh reset, and publishReset publishes it, which moves the revision of the creation id with
-// the receipt. The result names the new target, the target before it and the new generation
+// resetIn starts a new target session for a local conversation (/new) while preserving its root ID,
+// frozen policy, input queue, and advancing its execution generation.
 func (s *store) resetIn(ctx context.Context, tx *sql.Tx, session string) (applied, error) {
 	receipt, found, err := fullReceipt(ctx, tx, session)
 	switch {
@@ -458,7 +418,7 @@ func (s *store) resetIn(ctx context.Context, tx *sql.Tx, session string) (applie
 		return applied{}, err
 	case !found:
 		return applied{}, fault.Refuse(fault.ReasonCoordinationRequired, "session_id",
-			"the session has no local receipt, so only the process that runs it can start it over")
+			"session has missing local receipt: only the owning process can reset it")
 	}
 	target, err := validTip(ctx, tx, receipt)
 	if err != nil {
@@ -489,8 +449,7 @@ func (s *store) resetIn(ctx context.Context, tx *sql.Tx, session string) (applie
 		"execution_generation": int64(generation)}, touched: slices.Compact([]string{session, target, child}), owning: true}, nil
 }
 
-// resetEntry returns the routing entry of the new target of a reset: the route, origin, platform, chat type and display name of the
-// receipt's entry, the child as its session, both stamps at the time given, and the mark of a fresh reset
+// resetEntry clones metadata fields from receipt.Entry into a fresh reset routing entry for child.
 func resetEntry(receipt authority.Binding, child string, at time.Time) map[string]any {
 	previous := receipt.Entry
 	route, ok := bindingText(previous["session_key"])
@@ -512,8 +471,7 @@ func resetEntry(receipt authority.Binding, child string, at time.Time) map[strin
 	return routeEntry(route, child, at, origin, platform, chatType, previous["display_name"], true)
 }
 
-// freshID mints the id of a session that a command makes, minting again while a session holds the id or the id is retired, so a new
-// session never takes an id in use or one that was deleted. It refuses admission_conflict when every try finds the id taken
+// freshID generates an unused, unretired session ID, failing with admission_conflict after mintTries collisions.
 func freshID(ctx context.Context, q querier) (string, error) {
 	for range mintTries {
 		id := sessions.NewID(time.Now(), sessions.DefaultHex)
@@ -533,22 +491,17 @@ func freshID(ctx context.Context, q querier) (string, error) {
 			return id, nil
 		}
 	}
-	return "", fault.Refuse(fault.ReasonAdmissionConflict, "session_id", "every id minted for the new session is taken")
+	return "", fault.Refuse(fault.ReasonAdmissionConflict, "session_id", "all generated session IDs are already in use")
 }
 
-// publishReset publishes the reset continuation child of parent, the session the receipt targets, inside the caller's write: the one
-// publication that a local /new and the reset command share. The child is made from the parent with the label, model and cwd of the
-// frozen settings and with resetMarker naming the parent as its only model setting, and this process runs it; it starts a conversation of
-// its own, so it keeps no turn lease of the parent and carries neither its pin, its archive flag nor its project, and it keeps the parent's
-// billing route whole. The parent ends as a reset, which moves the conversation generation of its chat, and loses its owner; the receipt
-// and the route move to the child with the entry; and the runtime generation of the creation id moves forward, which it returns. A child
-// id that a session holds is admission_conflict, and a parent that the store lacks is storage_unavailable
+// publishReset creates child as a reset continuation of parent inside the caller's transaction,
+// closes parent with EndReset, advances the conversation receipt and route to child, and bumps execution generation.
 func (s *store) publishReset(ctx context.Context, tx *sql.Tx, receipt authority.Binding, parent, child string,
 	entry map[string]any) (authority.Generation, error) {
 	var one int
 	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, child).Scan(&one); {
 	case err == nil:
-		return 0, fault.Refuse(fault.ReasonAdmissionConflict, "entry.session_id", "a session with the new id exists already")
+		return 0, fault.Refuse(fault.ReasonAdmissionConflict, "entry.session_id", "session with new ID already exists")
 	case !errors.Is(err, sql.ErrNoRows):
 		return 0, err
 	}
@@ -576,7 +529,7 @@ func (s *store) publishReset(ctx context.Context, tx *sql.Tx, receipt authority.
 	if n, err := made.RowsAffected(); err != nil {
 		return 0, err
 	} else if n != 1 {
-		return 0, fault.Refuse(fault.ReasonStorageUnavailable, "lineage", "the session that the receipt of the conversation targets is missing")
+		return 0, fault.Refuse(fault.ReasonStorageUnavailable, "lineage", "conversation receipt target session is missing")
 	}
 	if _, err := endAndBump(ctx, tx, `UPDATE sessions SET ended_at = ?, end_reason = ?, owner = '', owner_since = NULL WHERE id = ?`,
 		[]any{at, sessions.EndReset, parent}, parent, sessions.EndReset); err != nil {

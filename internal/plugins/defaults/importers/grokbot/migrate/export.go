@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 )
 
-// What an export names itself by in its format field
+// Export document format identifier.
 const format = "grok-bot-export"
 
-// The message a user sends a bot of Grok Bot so it writes the export of itself
+// User prompt sent to a Grok Bot assistant to generate a machine-readable JSON export.
 const prompt = "I'm moving to another assistant and need a complete, machine-readable copy of your setup. Do not change, pause or delete " +
 	"anything.\n\n" +
 	"Write one JSON document with exactly this shape, then save it as grok-bot-export-<your name>.json (your name in lowercase, spaces as " +
@@ -40,8 +40,8 @@ const prompt = "I'm moving to another assistant and need a complete, machine-rea
 	"        {\"name\": \"routine name\",\n" +
 	"         \"instruction\": \"the COMPLETE instruction the routine runs, verbatim\",\n" +
 	"         \"trigger\": \"schedule | slack | github | linear | sentry | pagerduty | email | webhook | other\",\n" +
-	"         \"schedule_cron\": \"5-field cron expression in the routine's time zone, e.g. 0 8 * * 1-5 (empty when not on a schedule)\",\n" +
-	"         \"schedule_text\": \"When to run, in words, in the app's wording\",\n" +
+	"         \"schedule_cron\": \"5-field cron expression in the routine timezone, e.g. 0 8 * * 1-5 (empty if not scheduled)\",\n" +
+	"         \"schedule_text\": \"Human-readable schedule description from the app\",\n" +
 	"         \"timezone\": \"IANA time zone, e.g. America/New_York\",\n" +
 	"         \"paused\": false,\n" +
 	"         \"skills\": [\"names of skills this routine uses\"],\n" +
@@ -51,31 +51,30 @@ const prompt = "I'm moving to another assistant and need a complete, machine-rea
 	"    }\n" +
 	"  ]\n" +
 	"}\n\n" +
-	"Rules: include EVERY routine you own (paused routines too) and EVERY skill enabled for you, with full text, not summaries. If you cannot " +
-	"read something (a routine's schedule, a skill's text), leave it out and tell me in your reply what you left out. Never guess or fill " +
-	"it in from memory. Never include passwords, API keys, tokens, webhook keys, cookies or card numbers: leave those out entirely. Output " +
-	"valid JSON only (no comments).\n" +
-	"If it is too long for one message or file, split it: send several documents, each complete and valid in this same shape with the same " +
-	"bot name, each holding the part the others do not. They are imported together.\n"
+	"Rules: include EVERY routine (including paused routines) and EVERY enabled skill with full text, not summaries. If you cannot read " +
+	"something (such as a routine schedule or skill text), omit it and list what was omitted in your reply instead of guessing from memory. " +
+	"Never include passwords, API keys, tokens, webhook secrets, cookies, or card numbers. Output valid JSON only (no comments).\n" +
+	"If the export is too long for a single message or file, split it into multiple complete JSON documents using the same format and bot " +
+	"name; they will be merged on import.\n"
 
 var (
-	// A fenced block of JSON in a reply
+	// Markdown fenced JSON code block matcher.
 	fence = regexp.MustCompile("(?s)```(?:json)?\\s*\\n(.*?)\\n```")
-	// Values that read as a key or a token
+	// Patterns matching common API keys, tokens, and bearer credentials for redaction.
 	tokens = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|` +
 		`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})|(?i:bearer\s+[A-Za-z0-9._~+/-]{20,})`)
-	// Turns the curly quotes a chat writes into the straight ones JSON takes
+	// Normalizes typographic quotes into straight ASCII quotes for JSON parsing.
 	quotes = strings.NewReplacer("“", `"`, "”", `"`, "‘", "'", "'", "'")
-	// Fields of a bot that hold lists, which a split export carries part of in each document
+	// List fields merged across split export documents for the same bot.
 	lists = []string{"routines", "skills", "apps", "memories", "user_facts"}
-	// Triggers of a routine that runs on a schedule
+	// Trigger names representing scheduled execution.
 	scheduled = []string{"schedule", "scheduled", "time", "cron", "interval"}
-	// A schedule a scheduled job reads: five fields of cron, every and a span, or a time
+	// 5-field cron or simple "every N <unit>" interval patterns.
 	cronFields = regexp.MustCompile(`^[0-9*/,\-A-Za-z]+(\s+[0-9*/,\-A-Za-z?LW#]+){4}$`)
 	everySpan  = regexp.MustCompile(`(?i)^every\s+\d+\s*(s|m|h|d|sec|min|hour|day|second|minute)s?$`)
 )
 
-// Reads the bots an export holds, of a document or of every JSON block of a reply, those of one name merged
+// parse extracts and merges Grok Bot definitions from JSON or fenced JSON blocks in text.
 func parse(text string) ([]migrate.Bot, error) {
 	var candidates []string
 	blocks := fence.FindAllStringSubmatch(text, -1)
@@ -101,10 +100,10 @@ func parse(text string) ([]migrate.Bot, error) {
 	}
 	if len(documents) == 0 {
 		if strings.Count(text, "{") > strings.Count(text, "}") {
-			return nil, errors.New("the export looks cut off, with more { than }. Ask the bot to send the rest as another document with the " +
-				"same shape, or one bot per message")
+			return nil, errors.New("export appears truncated (more { than }); ask the bot to send the remaining items in another document " +
+				"or one bot per message")
 		}
-		return nil, fmt.Errorf("it does not contain a Grok Bot export, which is a JSON document with \"format\": %q and a list of \"bots\"", format)
+		return nil, fmt.Errorf("input does not contain a Grok Bot export JSON document (expected \"format\": %q and a \"bots\" list)", format)
 	}
 	var bots []migrate.Bot
 	for _, document := range documents {
@@ -117,7 +116,7 @@ func parse(text string) ([]migrate.Bot, error) {
 	return merge(bots), nil
 }
 
-// A candidate as an export document, or, when bare ones count, a list of bots or a bot of its own. nil for none
+// load parses candidate as a Grok Bot export envelope, or wraps bare bot objects/arrays when bare is true.
 func load(candidate string, bare bool) map[string]any {
 	for _, attempt := range []string{candidate, trailing(candidate), trailing(quotes.Replace(candidate))} {
 		var data any
@@ -154,7 +153,7 @@ func load(candidate string, bare bool) map[string]any {
 	return nil
 }
 
-// Text without the commas that stand right before a closing brace or bracket outside strings
+// trailing strips trailing commas before closing braces or brackets outside JSON string literals.
 func trailing(text string) string {
 	runes := []rune(text)
 	var b strings.Builder
@@ -186,7 +185,7 @@ func trailing(text string) string {
 	return b.String()
 }
 
-// Paths of the fields anywhere in a value whose names say they hold a secret
+// secretFields returns sorted JSON paths of any fields matching secret key names.
 func secretFields(value any, path string) []string {
 	var found []string
 	switch v := value.(type) {
@@ -210,34 +209,34 @@ func secretFields(value any, path string) []string {
 	return found
 }
 
-// The bots of a document: refused for another version than 1, for fields named as secrets anywhere in it, and for a bot with no name
+// validated verifies export version, rejects secret-like fields, and parses bot entries.
 func validated(document map[string]any) ([]migrate.Bot, error) {
 	if version, ok := document["version"]; ok {
 		if n, number := migrate.Number(version); !number || n != 1 {
-			return nil, fmt.Errorf("it is an export of version %v, and icebath reads version 1", version)
+			return nil, fmt.Errorf("unsupported export version %v (expected version 1)", version)
 		}
 	}
 	if secrets := secretFields(document, ""); len(secrets) > 0 {
-		return nil, fmt.Errorf("it has fields that look like keys or passwords, so it was not read: %s. Ask the bot to export again without "+
-			"them", strings.Join(secrets, ", "))
+		return nil, fmt.Errorf("export contains secret-like fields (%s) and was rejected; ask the bot to re-export without them",
+			strings.Join(secrets, ", "))
 	}
 	list, _ := document["bots"].([]any)
 	if len(list) == 0 {
-		return nil, errors.New("it has no bots")
+		return nil, errors.New("export contains no bots")
 	}
 	var bots []migrate.Bot
 	for i, raw := range list {
 		object, _ := raw.(map[string]any)
 		name := migrate.Text(object["name"])
 		if name == "" {
-			return nil, fmt.Errorf("bot %d of it has no name", i+1)
+			return nil, fmt.Errorf("bot %d is missing a name", i+1)
 		}
 		bots = append(bots, bot(object))
 	}
 	return bots, nil
 }
 
-// Reads the objects of a list value, anything else in it left out
+// objects extracts map elements from a JSON slice value, skipping non-object entries.
 func objects(value any) []map[string]any {
 	list, _ := value.([]any)
 	var out []map[string]any
@@ -249,7 +248,7 @@ func objects(value any) []map[string]any {
 	return out
 }
 
-// Reads a bot of an export as the bots of every program are read
+// bot converts a decoded export bot object into a migrate.Bot.
 func bot(object map[string]any) migrate.Bot {
 	out := migrate.Bot{Name: migrate.Text(object["name"]), Title: migrate.Text(object["title"]), Instructions: migrate.Text(object["instructions"]),
 		Memories: migrate.Texts(object["memories"]), Facts: migrate.Texts(object["user_facts"])}
@@ -278,8 +277,7 @@ func bot(object map[string]any) migrate.Bot {
 	return out
 }
 
-// Reads a routine of an export: on the schedule its cron expression, otherwise its words, say when that is one a scheduled job reads. On an
-// event otherwise, with what starts it
+// routine parses an exported routine object, resolving cron or interval schedules when applicable.
 func routine(object map[string]any) migrate.Routine {
 	out := migrate.Routine{Name: migrate.Text(object["name"]), Instruction: migrate.Text(object["instruction"]),
 		Trigger: strings.ToLower(migrate.Text(object["trigger"])), Details: migrate.Text(object["trigger_details"]),
@@ -301,7 +299,7 @@ func routine(object map[string]any) migrate.Routine {
 	return out
 }
 
-// Whether text is a schedule a scheduled job reads: five fields of cron, every and a span, or a time
+// schedule reports whether text is a supported RFC3339 timestamp, 5-field cron expression, or interval span.
 func schedule(text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -313,8 +311,7 @@ func schedule(text string) bool {
 	return cronFields.MatchString(text) || everySpan.MatchString(text)
 }
 
-// One bot a name, from every document that carries a part of it: its lists joined without repeats, a text of a later document over an
-// earlier one unless it is empty
+// merge combines split export entries sharing the same bot name, deduplicating list items.
 func merge(bots []migrate.Bot) []migrate.Bot {
 	var out []migrate.Bot
 	at := map[string]int{}
@@ -340,7 +337,7 @@ func merge(bots []migrate.Bot) []migrate.Bot {
 	return out
 }
 
-// Picks the first text that is not empty
+// first returns the first non-blank string in texts, preferring earlier entries.
 func first(texts ...string) string {
 	for _, text := range texts {
 		if strings.TrimSpace(text) != "" {
@@ -350,7 +347,7 @@ func first(texts ...string) string {
 	return ""
 }
 
-// Items of both lists, each once by its key, in the order they came
+// union concatenates held and more, deduplicating by key while preserving order.
 func union[T any](held, more []T, key func(T) string) []T {
 	seen := map[string]bool{}
 	var out []T
@@ -363,7 +360,7 @@ func union[T any](held, more []T, key func(T) string) []T {
 	return out
 }
 
-// Masks what reads as a key or a token in every text of a bot. How many it masked
+// redact replaces token/key patterns in bot text fields with "[redacted]" and returns the replacement count.
 func redact(bot *migrate.Bot) int {
 	n := 0
 	masked := func(text string) string {

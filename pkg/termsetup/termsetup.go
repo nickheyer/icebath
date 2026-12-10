@@ -4,8 +4,7 @@ import (
 	"strings"
 )
 
-// Terminals the setup knows, each with how it is told to be the one the app runs in: alpha's editors of the VS Code family first, in its
-// order, then the terminals beside them, then tmux, which runs inside another
+// Terminals lists supported terminals in detection priority order: VS Code family editors, standalone terminals, then tmux.
 var Terminals = []Terminal{
 	{ID: "vscode", Name: "VS Code", Known: "TERM_PROGRAM is vscode, or VSCODE_GIT_IPC_HANDLE is set"},
 	{ID: "cursor", Name: "Cursor", Known: "CURSOR_TRACE_ID is set, or VSCODE_GIT_ASKPASS_MAIN points into Cursor"},
@@ -22,7 +21,7 @@ var Terminals = []Terminal{
 	{ID: "tmux", Name: "tmux", Known: "TMUX is set"},
 }
 
-// The terminal of the id, false for one the setup does not know
+// Find returns the Terminal for id and whether it exists.
 func Find(id string) (Terminal, bool) {
 	for _, t := range Terminals {
 		if t.ID == strings.ToLower(strings.TrimSpace(id)) {
@@ -32,7 +31,7 @@ func Find(id string) (Terminal, bool) {
 	return Terminal{}, false
 }
 
-// The editor of the VS Code family the app runs in, alpha's way, empty outside one
+// editorOf returns the VS Code family editor ID from environment variables, or an empty string.
 func editorOf(env func(string) string) string {
 	askpass := strings.ToLower(env("VSCODE_GIT_ASKPASS_MAIN"))
 	switch {
@@ -52,8 +51,7 @@ func editorOf(env func(string) string) string {
 	return ""
 }
 
-// The terminal the app runs in, by what its environment says, empty for none known: an editor first, as alpha looks, then the others,
-// whose variables stay set inside tmux where TERM_PROGRAM names tmux
+// outer detects the outer terminal emulator from environment variables before checking tmux.
 func outer(env func(string) string) string {
 	if editor := editorOf(env); editor != "" {
 		return editor
@@ -78,7 +76,7 @@ func outer(env func(string) string) string {
 	return ""
 }
 
-// The terminals the app runs in: the one it shows in, then tmux where it runs inside tmux. None where the environment says of neither
+// Detect returns the active terminals in setup order: outer terminal first, then tmux if active.
 func Detect(sys System) []Terminal {
 	var found []Terminal
 	if id := outer(sys.Env); id != "" {
@@ -92,7 +90,7 @@ func Detect(sys System) []Terminal {
 	return found
 }
 
-// Whether the app runs over SSH, so a terminal's settings are on the computer the user connects from
+// Remote reports whether the current session is running over SSH.
 func Remote(sys System) bool {
 	for _, name := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
 		if sys.Env(name) != "" {
@@ -102,8 +100,7 @@ func Remote(sys System) bool {
 	return false
 }
 
-// What the setup of a terminal changes, from what it reads. Refused over SSH for every terminal but tmux, whose settings are on the other
-// computer, and for one of macOS elsewhere
+// Setup plans the changes needed for t, refusing remote terminals (except tmux) and macOS terminals on other OSes.
 func Setup(t Terminal, sys System) Plan {
 	if refused, ok := elsewhere(t, sys); ok {
 		return refused
@@ -116,7 +113,7 @@ func Setup(t Terminal, sys System) Plan {
 	case t.ID == "wezterm":
 		return weztermPlan(t, sys)
 	case t.ID == "kitty", t.ID == "ghostty":
-		return Plan{Terminal: t, Notes: []string{t.Name + " sends every key the app needs: the app asks it for its keyboard protocol."}}
+		return Plan{Terminal: t, Notes: []string{t.Name + " sends all required keys via the keyboard protocol."}}
 	case t.ID == "iterm2":
 		return itermPlan(t, sys)
 	case t.ID == "apple":
@@ -129,7 +126,7 @@ func Setup(t Terminal, sys System) Plan {
 	return Unknown()
 }
 
-// What undoing the setup of a terminal changes: what the setup added taken out, the rest as the user has it
+// Undo plans reverting changes made by /terminal-setup for t.
 func Undo(t Terminal, sys System) Plan {
 	if refused, ok := elsewhere(t, sys); ok {
 		return refused
@@ -143,24 +140,24 @@ func Undo(t Terminal, sys System) Plan {
 	case "apple":
 		return appleUndo(t, sys)
 	case "kitty", "ghostty":
-		return Plan{Terminal: t, Notes: []string{"/terminal-setup does not change any " + t.Name + " settings."}}
+		return Plan{Terminal: t, Notes: []string{"/terminal-setup does not modify any " + t.Name + " settings."}}
 	}
 	return Unknown()
 }
 
-// The refusal of a setup whose terminal's settings are not on this computer: over SSH, every one but tmux. One of macOS on another system
+// elsewhere refuses setups for terminals with configuration on another host or OS.
 func elsewhere(t Terminal, sys System) (Plan, bool) {
 	switch {
 	case Remote(sys) && t.ID != "tmux":
-		return Plan{Terminal: t, Refused: t.Name + " runs on the computer you connect from, so its settings are there, not here. Run " +
-			"/terminal-setup in icebath on that computer."}, true
+		return Plan{Terminal: t, Refused: t.Name + " runs on the local machine you connect from, so its settings are there, not here. Run " +
+			"/terminal-setup in icebath on that machine."}, true
 	case (t.ID == "iterm2" || t.ID == "apple") && sys.GOOS != "darwin":
-		return Plan{Terminal: t, Refused: t.Name + " runs on macOS, so its settings are on that computer, not here."}, true
+		return Plan{Terminal: t, Refused: t.Name + " runs on macOS, so its settings are on that machine, not here."}, true
 	}
 	return Plan{}, false
 }
 
-// What is said of a terminal the setup does not know
+// Unknown returns a refusal plan with fallback key hints for unrecognized terminals.
 func Unknown() Plan {
 	return Plan{Refused: "icebath does not know how to set up this terminal. If shift+enter sends the message, ctrl+j or alt+enter breaks a " +
 		"line. If alt shortcuts type characters, turn on the terminal's option that makes Option or Alt send Meta."}

@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-// An end of the test's own: what it was asked and told, and how it answers
+// end implements Handler for connection tests.
 type end struct {
 	mu       sync.Mutex
 	notified []string
-	// Closed once the request named wait was told to stop
+	// Closed when the "wait" request context is canceled.
 	stopped chan struct{}
 	conn    *Conn
 }
@@ -38,7 +38,7 @@ func (e *end) Request(ctx context.Context, method string, params json.RawMessage
 		close(e.stopped)
 		return nil, ctx.Err()
 	case "ask back":
-		// A request is answered by asking the other end in turn
+		// Answer by issuing a nested request back to the caller.
 		var got map[string]any
 		if err := e.conn.Call(ctx, "echo", map[string]any{"from": "the handler"}, &got); err != nil {
 			return nil, err
@@ -60,7 +60,7 @@ func (e *end) told() []string {
 	return append([]string(nil), e.notified...)
 }
 
-// Two ends joined by pipes, each served until the test is over
+// joined creates two bidirectional pipe-connected Conns.
 func joined(t *testing.T) (*Conn, *end, *Conn, *end) {
 	t.Helper()
 	hereReads, thereWrites := io.Pipe()
@@ -86,32 +86,32 @@ func TestConversation(t *testing.T) {
 	ctx := context.Background()
 	var got map[string]any
 	if err := a.Call(ctx, "echo", map[string]any{"text": "<b>hi</b>"}, &got); err != nil || got["text"] != "<b>hi</b>" {
-		t.Fatalf("an answer came as %v, %v", got, err)
+		t.Fatalf("echo returned %v, %v", got, err)
 	}
-	// An answer of nothing is an empty object, and a failure comes as the failure it is
+	// A nil result encodes as an empty JSON object.
 	var none map[string]any
 	if err := a.Call(ctx, "nothing", nil, &none); err != nil || none == nil || len(none) != 0 {
-		t.Errorf("an answer of nothing came as %v, %v", none, err)
+		t.Errorf("empty result returned %v, %v", none, err)
 	}
 	err := a.Call(ctx, "refuse", nil, nil)
 	if failed, ok := err.(*Error); !ok || failed.Code != CodeInvalidParams || failed.Error() != "Invalid params: no such thing" {
-		t.Errorf("a refusal came as %v", err)
+		t.Errorf("refuse returned %v", err)
 	}
 	err = a.Call(ctx, "break", nil, nil)
 	if failed, ok := err.(*Error); !ok || failed.Code != CodeInternalError || failed.Error() != "Internal error: it broke" {
-		t.Errorf("a failure came as %v", err)
+		t.Errorf("break returned %v", err)
 	}
 	err = a.Call(ctx, "no such method", nil, nil)
 	if failed, ok := err.(*Error); !ok || failed.Code != CodeMethodNotFound {
-		t.Errorf("a method there is none of came as %v", err)
+		t.Errorf("missing method returned %v", err)
 	}
-	// Either end asks the other, also while it answers
+	// Handlers can issue nested calls back to the peer.
 	if err := a.Call(ctx, "ask back", nil, &got); err != nil || got["from"] != "the handler" {
-		t.Errorf("an answer that asked back came as %v, %v", got, err)
+		t.Errorf("nested call returned %v, %v", got, err)
 	}
 	_ = here
 
-	// Notifications arrive in the order they were sent
+	// Notifications are delivered in FIFO order.
 	for i := range 50 {
 		if err := a.Notify("step", map[string]any{"n": i}); err != nil {
 			t.Fatal(err)
@@ -119,30 +119,30 @@ func TestConversation(t *testing.T) {
 	}
 	for deadline := time.Now().Add(5 * time.Second); len(there.told()) < 50; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d notifications arrived", len(there.told()))
+			t.Fatalf("received %d notifications, want 50", len(there.told()))
 		}
 	}
 	for i, told := range there.told() {
 		var held struct{ N int }
 		json.Unmarshal([]byte(strings.TrimPrefix(told, "step ")), &held)
 		if held.N != i {
-			t.Fatalf("notification %d arrived as %q", i, told)
+			t.Fatalf("notification %d arrived out of order: %q", i, told)
 		}
 	}
 
-	// A request given up tells the other end, which stops answering it
+	// Canceling a call sends $/cancel_request to the peer.
 	waiting, giveUp := context.WithCancel(ctx)
 	failed := make(chan error, 1)
 	go func() { failed <- a.Call(waiting, "wait", nil, nil) }()
 	time.Sleep(50 * time.Millisecond)
 	giveUp()
 	if err := <-failed; !errors.Is(err, context.Canceled) {
-		t.Errorf("a request given up gave %v", err)
+		t.Errorf("canceled call returned %v, want context.Canceled", err)
 	}
 	select {
 	case <-there.stopped:
 	case <-time.After(5 * time.Second):
-		t.Error("the other end kept answering a request that was given up")
+		t.Error("peer handler did not observe cancellation")
 	}
 }
 
@@ -151,18 +151,18 @@ func TestConnectionEnds(t *testing.T) {
 	failed := make(chan error, 1)
 	go func() { failed <- a.Call(context.Background(), "wait", nil, nil) }()
 	time.Sleep(50 * time.Millisecond)
-	// Whatever waits for an answer fails once the connection is closed, and nothing more can be asked
+	// Closing the connection fails pending and subsequent calls with ErrClosed.
 	a.Close()
 	if err := <-failed; !errors.Is(err, ErrClosed) {
-		t.Errorf("a request on a closed connection gave %v", err)
+		t.Errorf("pending call returned %v, want ErrClosed", err)
 	}
 	if err := a.Call(context.Background(), "echo", nil, nil); !errors.Is(err, ErrClosed) {
-		t.Errorf("a request after the end gave %v", err)
+		t.Errorf("post-close call returned %v, want ErrClosed", err)
 	}
 	_ = b
 }
 
-// What the other end writes is told as the protocol says when it is no message, or too long a one
+// TestLinesThatAreNoMessages verifies error responses for malformed JSON, oversized lines, and missing trailing newlines.
 func TestLinesThatAreNoMessages(t *testing.T) {
 	reads, writes := io.Pipe()
 	answersRead, answersWrite := io.Pipe()
@@ -190,49 +190,49 @@ func TestLinesThatAreNoMessages(t *testing.T) {
 			}
 			line = got.line
 		case <-time.After(10 * time.Second):
-			t.Fatal("the connection wrote nothing more")
+			t.Fatal("timed out waiting for connection output")
 		}
 		var got map[string]any
 		if err := json.Unmarshal(line, &got); err != nil {
-			t.Fatalf("the connection wrote %q", line)
+			t.Fatalf("invalid JSON response %q", line)
 		}
 		return got
 	}
 	go func() {
-		io.WriteString(writes, "this is no JSON\n")
+		io.WriteString(writes, "not valid JSON\n")
 		io.WriteString(writes, `{"jsonrpc":"2.0","id":"q1","method":"echo","params":{"padding":"`+strings.Repeat("x", 400)+`"}}`+"\n")
 		io.WriteString(writes, "\n")
 		io.WriteString(writes, `{"jsonrpc":"2.0","id":"q2","method":"echo","params":{"ok":true}}`+"\r\n")
-		// The last line may come without its end
+		// Final message without a trailing newline.
 		io.WriteString(writes, `{"jsonrpc":"2.0","id":7,"method":"echo","params":{"last":1}}`)
 		writes.Close()
 	}()
 	if got := next(); got["id"] != nil || got["error"].(map[string]any)["code"] != float64(CodeParseError) {
-		t.Errorf("a line that is no JSON was answered %v", got)
+		t.Errorf("malformed JSON returned %v", got)
 	}
 	if got := next(); got["id"] != "q1" || got["error"].(map[string]any)["code"] != float64(CodeInvalidRequest) {
-		t.Errorf("a line too long was answered %v", got)
+		t.Errorf("oversized line returned %v", got)
 	}
-	// The two requests are answered each on its own, so their answers come in either order
+	// Concurrent handlers may reply in either order.
 	answered := map[any]map[string]any{}
 	for range 2 {
 		got := next()
 		answered[got["id"]] = got
 	}
 	if got := answered["q2"]; got == nil || got["result"].(map[string]any)["ok"] != true || got["jsonrpc"] != "2.0" {
-		t.Errorf("a request with a string for its id was answered %v", answered)
+		t.Errorf("string-ID request returned %v", answered)
 	}
 	if got := answered[float64(7)]; got == nil || got["result"].(map[string]any)["last"] != float64(1) {
-		t.Errorf("a last line without its end was answered %v", answered)
+		t.Errorf("EOF-terminated line returned %v", answered)
 	}
 	select {
 	case <-conn.Done():
 	case <-time.After(5 * time.Second):
-		t.Error("the connection went on after its stream ended")
+		t.Error("Serve did not exit after EOF")
 	}
 }
 
-// The messages of the protocol travel in the shapes it gives them
+// TestShapes verifies JSON round-tripping and unknown-variant preservation for union types.
 func TestShapes(t *testing.T) {
 	old := "was"
 	title := "Reading main.go"
@@ -284,10 +284,10 @@ func TestShapes(t *testing.T) {
 	} {
 		data, err := json.Marshal(c.value)
 		if err != nil || string(data) != c.want {
-			t.Errorf("%+v travels as %s, %v, want %s", c.value, data, err, c.want)
+			t.Errorf("marshal(%+v) = %s (%v), want %s", c.value, data, err, c.want)
 			continue
 		}
-		// What was written reads back as what it was
+		// Verify unmarshal round-trip.
 		var back any
 		switch c.value.(type) {
 		case ContentBlock:
@@ -308,37 +308,37 @@ func TestShapes(t *testing.T) {
 		}
 		again, _ := json.Marshal(back)
 		if err != nil || string(again) != c.want {
-			t.Errorf("%s reads back as %s, %v", c.want, again, err)
+			t.Errorf("round-trip(%s) = %s (%v)", c.want, again, err)
 		}
 	}
-	// What a later version of the protocol adds is kept as it came rather than refused
+	// Unknown union variants are preserved across round-trips.
 	var update SessionUpdate
 	if err := json.Unmarshal([]byte(`{"sessionUpdate":"something_new","x":1}`), &update); err != nil || update.Other != "something_new" {
-		t.Errorf("an update of a kind not known reads as %+v, %v", update, err)
+		t.Errorf("unknown update unmarshaled as %+v (%v)", update, err)
 	}
 	if data, _ := json.Marshal(update); string(data) != `{"sessionUpdate":"something_new","x":1}` {
-		t.Errorf("an update of a kind not known travels on as %s", data)
+		t.Errorf("unknown update re-marshaled as %s", data)
 	}
 	var block ContentBlock
 	if err := json.Unmarshal([]byte(`{"type":"hologram","x":1}`), &block); err != nil || block.Other != "hologram" {
-		t.Errorf("a block of a kind not known reads as %+v, %v", block, err)
+		t.Errorf("unknown block unmarshaled as %+v (%v)", block, err)
 	}
 	if err := json.Unmarshal([]byte(`{"text":"no kind"}`), &block); err == nil {
-		t.Error("a block that says no kind was read")
+		t.Error("expected error unmarshaling block without type")
 	}
 	if _, err := json.Marshal(ContentBlock{}); err == nil {
-		t.Error("a block that holds nothing was written")
+		t.Error("expected error marshaling empty ContentBlock")
 	}
-	// A request as an editor writes it
+	// Unmarshal a client prompt and permission response.
 	var prompt PromptRequest
 	if err := json.Unmarshal([]byte(`{"sessionId":"s1","prompt":[{"type":"text","text":"fix it"},{"type":"resource","resource":{"uri":"file:///a.go",`+
 		`"mimeType":"text/x-go","text":"package a"}},{"type":"resource_link","uri":"file:///b.go","name":"b.go"}]}`), &prompt); err != nil ||
 		len(prompt.Prompt) != 3 || prompt.Prompt[0].Text.Text != "fix it" || *prompt.Prompt[1].Resource.Resource.Text != "package a" ||
 		prompt.Prompt[2].Link.Name != "b.go" {
-		t.Errorf("a prompt reads as %+v, %v", prompt, err)
+		t.Errorf("unmarshal PromptRequest = %+v (%v)", prompt, err)
 	}
 	var asked RequestPermissionResponse
 	if err := json.Unmarshal([]byte(`{"outcome":{"outcome":"selected","optionId":"deny"}}`), &asked); err != nil || asked.Outcome.OptionID != "deny" {
-		t.Errorf("an answer to a request for permission reads as %+v, %v", asked, err)
+		t.Errorf("unmarshal RequestPermissionResponse = %+v (%v)", asked, err)
 	}
 }

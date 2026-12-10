@@ -21,12 +21,12 @@ import (
 )
 
 const (
-	// The centralized index of every registry's skills, which icebath.app rebuilds from the registries every few hours
+	// IndexURL is the centralized skills index rebuilt periodically by icebath.app.
 	IndexURL = "https://icebath.app/api/skills-index.json"
 	indexTTL = 6 * time.Hour
 )
 
-// The index as it was when this build was made, for when the live one can't be had
+// Embedded fallback index used when the live index is unavailable.
 //
 //go:embed skills-index.json.zst
 var shippedArchive []byte
@@ -45,11 +45,11 @@ type indexEntry struct {
 	Path        web.Text       `json:"path"`
 	Tags        web.Texts      `json:"tags"`
 	Extra       map[string]any `json:"extra"`
-	// GitHub identifier the skill was found at
+	// Resolved GitHub identifier discovered for the skill.
 	Resolved web.Text `json:"resolved_github_id,omitempty"`
 }
 
-// Provider of an entry, lower case
+// provider returns the lowercase provider name from Extra, or empty if absent.
 func (e indexEntry) provider() string {
 	if v, ok := e.Extra["provider"]; ok && v != nil {
 		return strings.ToLower(fmt.Sprint(v))
@@ -63,8 +63,7 @@ func (e indexEntry) meta() Meta {
 		Tags: append([]string{}, e.Tags...), Extra: e.Extra}
 }
 
-// An index document, nil when it is not one. Its official skills are left out: the official source answers for them, from this build and
-// from the archive icebath.app publishes, so an index never stands in for them with folders of another build
+// decodeIndex parses an index JSON payload, filtering out official skills (served directly by the official source).
 func decodeIndex(data []byte) *index {
 	var doc struct {
 		Skills *[]indexEntry `json:"skills"`
@@ -75,7 +74,7 @@ func decodeIndex(data []byte) *index {
 	return &index{Skills: slices.DeleteFunc(*doc.Skills, func(e indexEntry) bool { return e.Source == "official" })}
 }
 
-// The index icebath ships as JSON
+// shippedJSON decompresses the embedded zstd skills index.
 func shippedJSON() ([]byte, error) {
 	decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
 	if err != nil {
@@ -85,7 +84,7 @@ func shippedJSON() ([]byte, error) {
 	return decoder.DecodeAll(shippedArchive, nil)
 }
 
-// The index icebath ships, decoded once
+// shippedIndex decodes and caches the embedded skills index.
 func (h *Hub) shippedIndex() *index {
 	h.loading.Lock()
 	defer h.loading.Unlock()
@@ -95,14 +94,13 @@ func (h *Hub) shippedIndex() *index {
 		if idx := decodeIndex(raw); err == nil && idx != nil {
 			h.shipped = idx
 		} else if err != nil {
-			log.Warn().Err(err).Msg("The shipped skills index can't be read")
+			log.Warn().Err(err).Msg("Failed to read embedded skills index")
 		}
 	}
 	return h.shipped
 }
 
-// The index: the copy cached in the last six hours, otherwise the live one, otherwise the cached copy however old, otherwise the one
-// icebath ships
+// loadIndex returns the skills index from a fresh local cache, the live endpoint, a stale local cache, or the embedded fallback.
 func (r *run) loadIndex(ctx context.Context) *index {
 	file := filepath.Join(r.cacheDir(), "skills-index.json")
 	if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) <= indexTTL {
@@ -119,7 +117,7 @@ func (r *run) loadIndex(ctx context.Context) *index {
 	default:
 		if idx := decodeIndex(resp.body); idx != nil {
 			if err := fsx.Write(file, resp.body, 0o644); err != nil {
-				log.Debug().Err(err).Msg("Could not keep the skills index")
+				log.Debug().Err(err).Msg("Failed to cache skills index")
 			}
 			return idx
 		}
@@ -130,15 +128,14 @@ func (r *run) loadIndex(ctx context.Context) *index {
 	return r.hub.shippedIndex()
 }
 
-// An index decoded from a profile's cache file, with the version of the file it was read from (fsx.Settled)
+// keptIndex caches a parsed index alongside the file version reported by fsx.Settled.
 type keptIndex struct {
 	file    string
 	version string
 	idx     *index
 }
 
-// The index the cache file holds, decoded once while the file keeps its version, and on each read while it changed a moment ago. nil when
-// it can't be read or holds no index. One file's index is kept, the one read last
+// indexFile reads and caches a skills index file while its settled file version remains unchanged.
 func (h *Hub) indexFile(file string) *index {
 	version, settled := fsx.Settled(file)
 	if version == "" {
@@ -163,7 +160,7 @@ func (h *Hub) indexFile(file string) *index {
 	return idx
 }
 
-// The skills of the centralized index, which stands in for the registries it covers
+// indexSource searches and fetches skills from the centralized skills index.
 type indexSource struct {
 	r       *run
 	once    sync.Once
@@ -177,13 +174,12 @@ func (x *indexSource) skills(ctx context.Context) []indexEntry {
 	return x.entries
 }
 
-// Whether the index holds any skill
+// available reports whether the index contains at least one skill.
 func (x *indexSource) available(ctx context.Context) bool {
 	return len(x.skills(ctx)) > 0
 }
 
-// Matches in order: the name itself, a name starting with the query, the provider itself, a word of the name or provider, the query in
-// the name, anywhere else
+// Search filters the index by provider and ranks matches by exact name, prefix, provider, word match, name substring, and general substring.
 func (x *indexSource) Search(ctx context.Context, query string, limit int, provider string) []Meta {
 	entries := x.skills(ctx)
 	if want := strings.ToLower(strings.TrimSpace(provider)); want != "" {
@@ -219,7 +215,7 @@ func (x *indexSource) Search(ctx context.Context, query string, limit int, provi
 	return out
 }
 
-// Prefixes of identifiers the index and the registries write differently
+// indexPrefixes lists source prefixes stripped when matching index and registry identifiers.
 var indexPrefixes = []string{"skills-sh/", "skills.sh/", "official/", "github/", "clawhub/"}
 
 func stripPrefix(value string, prefixes []string) string {
@@ -231,7 +227,7 @@ func stripPrefix(value string, prefixes []string) string {
 	return value
 }
 
-// Entry of the identifier: the same one, otherwise the same once source prefixes are dropped from both
+// find locates an index entry by exact identifier or stripped-prefix fallback.
 func (x *indexSource) find(ctx context.Context, identifier string) *indexEntry {
 	entries := x.skills(ctx)
 	for i := range entries {
@@ -248,8 +244,7 @@ func (x *indexSource) find(ctx context.Context, identifier string) *indexEntry {
 	return nil
 }
 
-// The skill from GitHub at the identifier the index resolved, or at its repository and path. A skills.sh entry found by its folder's
-// name in its repository when neither answers
+// Fetch downloads a skill from GitHub using its resolved ID, repo/path, or skills.sh repository discovery.
 func (x *indexSource) Fetch(ctx context.Context, identifier string) *Bundle {
 	entry := x.find(ctx, identifier)
 	if entry == nil {

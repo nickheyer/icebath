@@ -29,8 +29,7 @@ func Register(registry *status.Registry, agent *server.Agent, providers *provide
 	registry.Register(attaching{})
 }
 
-// The model new sessions answer with and how it is asked, and the sessions the agent holds open now: what they do and the goals they work
-// toward
+// Sections reports the active model configuration, open sessions, and running goals.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	model := r.model(ctx, cfg)
@@ -44,22 +43,22 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			waiting++
 		}
 	}
-	replies := status.Row{Label: "Replies", Value: strs.Agreeing(busy, "reply", "runs", "run") + " now in " + strs.Count(len(live),
+	replies := status.Row{Label: "Replies", Value: strs.Agreeing(busy, "reply", "is", "are") + " running across " + strs.Count(len(live),
 		"open session")}
 	if busy == 0 {
 		replies.Value = "None running, " + strs.Count(len(live), "open session")
 	}
 	if waiting > 0 {
-		replies.Value += ", " + strs.Agreeing(waiting, "session", "waits", "wait") + " for you"
+		replies.Value += ", " + strs.Count(waiting, "session") + " waiting for input"
 		replies.Mark = status.Warn
 	}
-	// Sessions whose provider failed after every retry and fallback, which wait to try it again
+	// Collect sessions waiting on provider recovery after exhausting retries and fallbacks.
 	outages := map[string]server.Outage{}
 	for _, outage := range r.agent.Outages(cfg.Profile()) {
 		outages[outage.Session] = outage
 	}
 	if len(outages) > 0 {
-		replies.Value += ", " + strs.Agreeing(len(outages), "session", "waits", "wait") + " for a failing provider"
+		replies.Value += ", " + strs.Count(len(outages), "session") + " waiting on a failing provider"
 		replies.Mark = status.Warn
 	}
 	if ask.Depth == status.Brief {
@@ -69,14 +68,14 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if effort := cfg.GetString(agentconfig.ReasoningEffort); effort != "" {
 		settings = append(settings, status.Row{Label: "Reasoning effort", Value: effort})
 	}
-	// The efforts of particular models, each as its entry names the model
+	// Per-model reasoning effort overrides.
 	if efforts, _ := cfg.Get(agentconfig.ReasoningOverrides).(map[string]any); len(efforts) > 0 {
 		row := status.Row{Label: "Reasoning by model", Value: strs.Count(len(efforts), "model")}
 		for _, model := range cfg.Order(agentconfig.ReasoningOverrides) {
 			effort, ok := provider.ParseEffort(efforts[model])
 			if !ok {
-				row.Rows = append(row.Rows, status.Row{Label: model, Value: "Not an effort", Mark: status.Warn,
-					Notes: []string{"Pick one of " + strs.Or(provider.Ladder) + " for it in Reasoning by model, in /settings agent."}})
+				row.Rows = append(row.Rows, status.Row{Label: model, Value: "Invalid effort", Mark: status.Warn,
+					Notes: []string{"Choose " + strs.Or(provider.Ladder) + " in Reasoning by model under /settings agent."}})
 				continue
 			}
 			row.Rows = append(row.Rows, status.Row{Label: model, Value: effort})
@@ -110,9 +109,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		outage, failing := outages[session.GetSessionId()]
 		switch {
 		case session.GetWaiting():
-			row.Value, row.Mark = "Waits for you", status.Warn
+			row.Value, row.Mark = "Waiting for input", status.Warn
 		case failing:
-			row.Value, row.Mark = fmt.Sprintf("Waits for the provider, tries again at %s, wait %d of %d", outage.Next.Local().Format(time.TimeOnly),
+			row.Value, row.Mark = fmt.Sprintf("Waiting for provider; retry at %s (attempt %d of %d)", outage.Next.Local().Format(time.TimeOnly),
 				outage.Wait, outage.Waits), status.Warn
 			row.Notes = []string{outage.Failure + "."}
 		case session.GetBusy():
@@ -129,9 +128,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	case err != nil:
 		sessions = append(sessions, status.Row{Label: "Goals", Value: "Can't be read", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}})
 	case len(goals) > 0:
-		row := status.Row{Label: "Goals", Value: strs.Count(len(goals), "goal") + " held"}
+		row := status.Row{Label: "Goals", Value: strs.Count(len(goals), "goal") + " active"}
 		for _, goal := range goals {
-			// A goal of a session without a title is named by the goal itself, never by the session's id
+			// Use the goal text as the label when the session has no title.
 			title := strs.Filled(goal.GetSessionTitle(), strs.Line(goal.GetText()))
 			value := strs.Capital(goal.GetStatus()) + ", " + strs.Number(float64(goal.GetTurnsUsed())) + " of " +
 				strs.Count(int(goal.GetMaxTurns()), "turn")
@@ -146,8 +145,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Models, Rows: settings}, {Name: status.Sessions, Rows: sessions}}
 }
 
-// Row of whether a reply of the model new sessions answer with is sent back to work when it only says what it will do, as Continue after intent
-// says for that model, with whether one that ends on a step it announced is too, as Stop when stuck says
+// intent reports whether intent-only and stalled replies are automatically prompted to continue.
 func (r report) intent(cfg *config.Config) status.Row {
 	setting := cfg.Get(agentconfig.IntentAck)
 	route, err := r.agent.MainRoute(cfg)
@@ -156,45 +154,43 @@ func (r report) intent(cfg *config.Config) status.Row {
 	case promise.All:
 		row.Value, row.Mark = "On", status.Good
 	case promise.Workspace:
-		row.Value, row.Mark = "On for replies about the workspace", status.Good
+		row.Value, row.Mark = "On for workspace replies", status.Good
 	}
 	switch value := setting.(type) {
 	case []any, []string:
-		row.Value += ", for these models: " + strs.And(cast.ToStringSlice(value))
+		row.Value += ", for models: " + strs.And(cast.ToStringSlice(value))
 	case string:
 		if strings.EqualFold(strings.TrimSpace(value), agentconfig.GuidanceAuto) {
-			row.Value += ", automatic: on for models on the Codex request format"
+			row.Value += ", automatic for Codex-format models"
 		}
 	}
 	if cfg.GetBool(agentconfig.StallGuards) {
-		row.Notes = []string{"A reply that ends on a step it announced, or on a stray fragment, is sent back to work too."}
+		row.Notes = []string{"Replies ending on an announced step or a stray fragment are also prompted to continue."}
 	} else {
-		row.Notes = []string{"A reply that ends on an announced step is left unfinished because Stop when stuck is off."}
+		row.Notes = []string{"Replies ending on an announced step are left unfinished because Stop when stuck is off."}
 	}
 	return row
 }
 
-// Row of how a reply waits for a provider that failed after every retry and fallback: how many waits, how long in all, and for work nobody
-// watches
+// recovery reports provider outage retry limits and wait budgets.
 func recovery(cfg *config.Config) status.Row {
 	tries := cfg.GetInt(agentconfig.RecoveryTries)
 	if tries <= 0 {
-		return status.Row{Label: "Recovery", Value: "Off: a reply ends once every retry and fallback failed", Mark: status.Off}
+		return status.Row{Label: "Recovery", Value: "Off: replies fail after exhausting retries and fallbacks", Mark: status.Off}
 	}
 	row := status.Row{Label: "Recovery", Value: "Up to " + strs.Count(tries, "wait")}
 	if total := cfg.GetDuration(agentconfig.RecoveryWait); total > 0 {
-		row.Value += ", " + strs.Span(total) + " in all"
+		row.Value += ", " + strs.Span(total) + " total"
 	}
 	if unattended := cfg.GetDuration(agentconfig.RecoveryUnattended); unattended > 0 {
-		row.Value += ", " + strs.Span(unattended) + " for work nobody watches"
+		row.Value += ", " + strs.Span(unattended) + " when unattended"
 	} else {
-		row.Value += ", none for work nobody watches"
+		row.Value += ", disabled when unattended"
 	}
 	return row
 }
 
-// model returns the row for the new-session model and its provider. The provider is the first ready one while the profile has no provider
-// set. Its rows are the model's facts, each "not published" when no source states the fact
+// model reports the default model, its provider, and model metadata rows.
 func (r report) model(ctx context.Context, cfg *config.Config) status.Row {
 	name, model := r.agent.Answers().Main(cfg)
 	row := status.Row{Label: "Model", Mark: status.Good}
@@ -207,13 +203,13 @@ func (r report) model(ctx context.Context, cfg *config.Config) status.Row {
 	if instance, ok := r.providers.Instance(cfg, name); ok {
 		title = instance.Label()
 	}
-	// A provider whose model can't be told is named alone
+	// Omit the model prefix when no model is resolved.
 	row.Value = title
 	if model != "" {
 		row.Value = model + " on " + title
 	}
 	if strings.TrimSpace(cfg.GetString(agentconfig.Provider)) == "" {
-		row.Value += ", the first provider ready"
+		row.Value += ", first ready provider"
 	}
 	for _, fact := range r.agent.ModelFacts(ctx, cfg, name, model) {
 		row.Rows = append(row.Rows, status.Row{Label: fact.Label, Value: fact.Value})

@@ -11,10 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Whether the speed new sessions ask for can be had: a word that names no speed, a speed on a model whose provider has no such tier for it,
-// which sends every request at normal speed, Slow, which the profile's sessions never take on its word alone, a Fast window of zero, which
-// keeps automatic and first reply speed from ever being fast. Speed of the subagents on the model they run on. And each model whose
-// provider refused the faster tier for the account in a session open now
+// speed checks configured speed tiers for the main model and subagents, and reports any provider-rejected fast tiers.
 func (c checks) speed(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	word := cfg.GetString(agentconfig.ServiceTier)
 	tier, err := provider.Tier(word)
@@ -39,7 +36,7 @@ func (c checks) speed(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 				" speed never activates", Key: "window", Fix: "Set a positive Fast window in /settings agent, or set Speed to Normal."})
 		}
 	}
-	// Speed of the subagents, on the provider and model the subagent settings name, otherwise the main ones
+	// Check subagent speed against the configured subagent model, or the main model if unset.
 	speed := cfg.GetString(delegationconfig.ServiceTier)
 	if model, where, untiered := c.providers.Untiered(ctx, cfg, c.catalog.Host(), cfg.GetString(delegationconfig.Provider),
 		cfg.GetString(delegationconfig.Model), speed); untiered {

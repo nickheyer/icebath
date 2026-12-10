@@ -50,8 +50,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// page is the shell commands page. It shows how the computer shells find icebath, the profile commands and the completions, and reads
-// them again after a setup run.
+// page manages the shell commands screen, displaying shell PATH status and applying repairs.
 type page struct {
 	kit      *tui.Kit
 	service  shellpathv1connect.ShellPathServiceClient
@@ -63,7 +62,7 @@ type page struct {
 	rows     []pathRow
 	loaded   bool
 	err      error
-	// A set up runs from this page
+	// busy tracks whether shell configuration is currently running from this page.
 	busy bool
 }
 
@@ -98,13 +97,13 @@ func (p *page) open(setup bool) tea.Cmd {
 			}
 			return p.options.Facts(p.rows[i].setting)
 		},
-		// The shell and the report's computer sit in the frame's trailer, so no row moves when the report is read
+		// Display shell and host metadata in the frame footer.
 		Status: p.status,
 		Empty: func() string {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No icebath installs yet.")
+			return tui.Waiting(p.loaded, p.err, "No icebath installs found.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -140,7 +139,7 @@ func (p *page) open(setup bool) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, p.hub, p.settings, "")
 	p.options.Watch(p.list)
-	p.hub.Busy("Looking at your shells...")
+	p.hub.Busy("Checking shells...")
 	return tea.Batch(cmd, p.options.Load(nil), p.load(setup))
 }
 
@@ -151,7 +150,7 @@ func (p *page) items() []*shellpathv1.Item {
 	return p.report.GetItems()
 }
 
-// status returns the frame's trailer: this window's starting shell, and whether the shells belong to the connected server.
+// status returns the frame footer showing the active shell and whether the server is remote.
 func (p *page) status() string {
 	if p.report == nil {
 		return ""
@@ -197,7 +196,7 @@ func (p *page) cells() [][]string {
 	return out
 }
 
-// Lines under the list about a row
+// detail returns the description, detail, and fix lines for row i.
 func (p *page) detail(i int) []string {
 	if i < 0 || i >= len(p.rows) {
 		return nil
@@ -216,7 +215,7 @@ func (p *page) detail(i int) []string {
 	return lines
 }
 
-// load reads the report again, and opens the file sheet when ask is true. A refused read keeps the earlier rows and shows why in a toast.
+// load refreshes the report and opens the confirmation prompt when ask is true.
 func (p *page) load(ask bool) tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		report, err := p.service.Report(p.kit.Env.Ctx, &shellpathv1.ReportRequest{})
@@ -238,7 +237,7 @@ func (p *page) load(ask bool) tea.Cmd {
 	})
 }
 
-// files returns every file the setup writes for the report's rows, each once.
+// files returns deduplicated repairable file paths from the report.
 func (p *page) files() []string {
 	var out []string
 	for _, it := range p.items() {
@@ -254,7 +253,7 @@ func (p *page) files() []string {
 	return out
 }
 
-// confirm lists every file the setup writes, and sets the shells up after a Write choice.
+// confirm prompts with all files to modify before applying shell integration changes.
 func (p *page) confirm() tea.Cmd {
 	files := p.files()
 	if p.busy || len(files) == 0 {
@@ -270,8 +269,7 @@ func (p *page) confirm() tea.Cmd {
 	})
 }
 
-// setup sets the shells up on a job page that shows each change and writes only the given files. It then says what this window's shell
-// needs, and reads the report again.
+// setup applies shell configuration changes to files and refreshes the report.
 func (p *page) setup(files []string) tea.Cmd {
 	if p.busy {
 		return nil
@@ -304,7 +302,7 @@ func (p *page) setup(files []string) tea.Cmd {
 		return outcome
 	}, func() tea.Cmd {
 		p.busy = false
-		p.hub.Busy("Looking at your shells...")
+		p.hub.Busy("Checking shells...")
 		return p.load(false)
 	})
 }

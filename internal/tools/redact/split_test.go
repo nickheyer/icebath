@@ -6,20 +6,19 @@ import (
 	"testing"
 )
 
-// A mask that keeps nothing of what it was given, as a pass at a safety boundary masks
+// starMask replaces matched spans with "***" to verify safety-boundary masking.
 func starMask(string) string {
 	return "***"
 }
 
-// Invisible characters a token can be split by, made from their code points so the source shows them
+// Invisible runes used to test token splitting.
 var (
 	zeroWidth     = string(rune(0x200b))
 	byteOrder     = string(rune(0xfeff))
 	lineSeparator = string(rune(0x2028))
 )
 
-// The shadow takes out whole escape sequences, 7 and 8 bit CSI, nF, SS2 and SS3 with their character and the cursor escapes, and lone
-// control and zero width characters, and maps every rune it keeps back to the original; an orphan ESC is noise alone
+// shade removes 7/8-bit CSI, nF, SS2/SS3, cursor escapes, and lone control/zero-width runes while preserving index mapping.
 func TestShadeTakesOutNoise(t *testing.T) {
 	for text, want := range map[string]string{
 		"\x1b[32mabc\x1b[0m":         "abc",
@@ -49,7 +48,7 @@ func TestShadeTakesOutNoise(t *testing.T) {
 	}
 }
 
-// Overlapping spans merge, a merged span plain only when every part is
+// union merges overlapping spans and marks a merged span plain only when all constituent spans are plain.
 func TestUnionMergesOverlaps(t *testing.T) {
 	got := union([]span{{5, 9, true}, {0, 3, false}, {2, 6, true}, {9, 12, true}, {10, 11, false}})
 	want := []span{{0, 9, false}, {9, 12, false}}
@@ -58,8 +57,7 @@ func TestUnionMergesOverlaps(t *testing.T) {
 	}
 }
 
-// A token wrapped in colour codes masks and keeps the codes, a CSI inside a token masks both fragments, and the noise is taken out of what
-// the mask is given; every shape pass in force gives the same
+// Color-wrapped and CSI-split tokens mask with noise stripped from the mask argument while preserving surrounding escape codes.
 func TestColouredTokensMask(t *testing.T) {
 	body := strings.Repeat("a", 24)
 	for _, wrap := range [][2]string{{"\x1b[32m", "\x1b[0m"}, {"\x1b[38;5;200m", "\x1b[?25h"}, {"\u009b31m", "\u009b0m"}} {
@@ -87,8 +85,7 @@ func TestColouredTokensMask(t *testing.T) {
 	}
 }
 
-// A token whose split part runs to a line break masks that part and keeps the next line; a coloured token before a line break masks; a
-// complete token before a line break is the contiguous pass's and never takes the next line in; every shape pass in force gives the same
+// Split tokens stop at line breaks; color-wrapped tokens before line breaks mask, while clean tokens are left to contiguous passes.
 func TestSplitTokensStopAtLineBreaks(t *testing.T) {
 	head, mid := "sk-"+strings.Repeat("a", 15), strings.Repeat("b", 25)
 	for _, eol := range []string{"\n", "\x1b[0m\r\n"} {
@@ -114,7 +111,7 @@ func TestSplitTokensStopAtLineBreaks(t *testing.T) {
 	token := "ghp_" + strings.Repeat("F", 29)
 	text := token + "\x1b[0m\nbutton [ref=e3]"
 	if got := maskSplit(text, spanMask, inForce()); got != text {
-		t.Errorf("the split pass took a complete token: %q", got)
+		t.Errorf("split pass matched clean token: %q", got)
 	}
 	if got := prefixPass(text, starMask); got != "***\x1b[0m\nbutton [ref=e3]" {
 		t.Errorf("prefixPass(%q) = %q", text, got)
@@ -124,8 +121,7 @@ func TestSplitTokensStopAtLineBreaks(t *testing.T) {
 	}
 }
 
-// Prose stays as it is: an orphan ESC never turns later live text into noise, a coloured word that only starts like a token is no token,
-// and a split token that runs into a KEY= name is left whole. The first two keep through every shape pass in force too
+// Prose after orphan ESCs, colored non-opaque lookalikes, and split tokens running into KEY= names stay intact.
 func TestSplitKeepsProse(t *testing.T) {
 	for i, text := range []string{
 		"sk-aaaaa\x1bNOT TOKEN, prose!\x1b[31mbbbbbbbbbb end",
@@ -141,8 +137,7 @@ func TestSplitKeepsProse(t *testing.T) {
 	}
 }
 
-// An escape that is no CSI before a token glues a letter to its head, tput sgr0's ESC ( B ESC [ m, the cursor escapes and SS3 alike, and
-// the token still masks, in the prefix pass, every shape pass in force and the egress scrub
+// Non-CSI escapes (tput sgr0, cursor saves, SS3) preceding a token do not defeat left boundary matching.
 func TestNonCSIEscapesBeforeATokenMask(t *testing.T) {
 	body := strings.Repeat("Q", 40)
 	for _, seq := range []string{"\x1b(B\x1b[m", "\x1b(B", "\x1b7", "\x1b8", "\x1bM", "\x1bOA"} {
@@ -157,8 +152,7 @@ func TestNonCSIEscapesBeforeATokenMask(t *testing.T) {
 	}
 }
 
-// A Grafana Cloud token split by a zero width character or an escape masks its base64 tail, padding and + included, and keeps what
-// follows, in the prefix pass and every shape pass in force
+// Grafana Cloud tokens split by zero-width runes or escapes mask their base64 tails while preserving trailing text.
 func TestSplitGrafanaCloudTokenMasks(t *testing.T) {
 	for _, payload := range []string{`{"o":"1234567","n":"stack-xx","k":"Zq9"}`, `{"o":"1","n":"stack-x","k":"k>>"}`} {
 		token := "glc_" + base64.StdEncoding.EncodeToString([]byte(payload))
@@ -166,16 +160,14 @@ func TestSplitGrafanaCloudTokenMasks(t *testing.T) {
 			text := token[:30] + split + token[30:] + " done"
 			for _, got := range []string{prefixPass(text, starMask), Shapes(text, Mode{Force: true})} {
 				if strings.Contains(got, token[30:len(token)-4]) || !strings.HasSuffix(got, " done") {
-					t.Errorf("a split %q gave %q", token, got)
+					t.Errorf("split %q redacted as %q", token, got)
 				}
 			}
 		}
 	}
 }
 
-// A token that a skipped or shorter match overlaps still masks: one after a skipped glued field on the line before, one after a glued
-// field mid line, one inside the tail of a refresh token match, and one past a match an earlier one holds. Every shape pass in force
-// masks each, and so does a read of a secret file, whose marks keep only a vendor label
+// Tokens overlapping skipped glued matches or swallowed inside earlier matches still mask across Force and secret-read modes.
 func TestOverlappingMatchesMask(t *testing.T) {
 	g1 := "1//" + "0aS42YiA" + zeroWidth + "3ML0Entm5qgXXDNJHdAq"
 	glc := "gl" + "c_PUxeylAbudU5oacBSIskLkgtDcQ"
@@ -185,7 +177,7 @@ func TestOverlappingMatchesMask(t *testing.T) {
 			got := Shapes(text, m)
 			for _, fragment := range fragments {
 				if strings.Contains(got, fragment) {
-					t.Errorf("Shapes(%q, %+v) = %q keeps %q", text, m, got, fragment)
+					t.Errorf("Shapes(%q, %+v) = %q leaked %q", text, m, got, fragment)
 				}
 			}
 		}
@@ -207,17 +199,17 @@ func TestOverlappingMatchesMask(t *testing.T) {
 	}
 }
 
-// Many short glued candidates, each skipped, keep the text as it is in time linear in it, in the prefix pass and every shape pass in force
+// Repeated non-opaque glued lines scan in linear time.
 func TestManyGluedLinesStayLinear(t *testing.T) {
 	text := strings.Repeat("my-sk-a.\n", 11112)
-	linearRun(t, "the prefix pass over 11,112 glued lines", func() {
+	linearRun(t, "prefixPass over 11,112 glued lines", func() {
 		if got := prefixPass(text, Ends); got != text {
-			t.Errorf("the glued lines changed")
+			t.Errorf("glued lines were modified")
 		}
 	})
-	linearRun(t, "the shape passes over 11,112 glued lines", func() {
+	linearRun(t, "Shapes over 11,112 glued lines", func() {
 		if got := Shapes(text, Mode{Force: true}); got != text {
-			t.Errorf("the shape passes changed the glued lines")
+			t.Errorf("Shapes modified glued lines")
 		}
 	})
 }

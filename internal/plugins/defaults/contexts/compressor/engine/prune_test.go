@@ -17,8 +17,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// memStore is a session store of the test's own that keeps the session's model settings and one failure cooldown in memory. With drops it
-// loses every cooldown it is asked to keep, as a store whose write failed
+// memStore is an in-memory sessions.Store double for model settings and cooldown tests; drops=true simulates persistence failures.
 type memStore struct {
 	sessions.Store
 	settings map[string]any
@@ -73,8 +72,7 @@ func (s *memStore) ActiveCooldown(_ context.Context, _ string, at time.Time) (ti
 	return s.until, s.failure, nil
 }
 
-// roundsOf returns a user's message, n rounds of a terminal call and its result, the closing reply and the user's next message. A round
-// in big answers with 20,000 characters of a letter of its own, any other with a word
+// roundsOf builds a transcript with a start user message, n tool rounds (20K-char outputs for indices in big), and a closing exchange.
 func roundsOf(n int, big map[int]bool) []*sessionsv1.Message {
 	out := []*sessionsv1.Message{userMessage(1, "u-start", "start")}
 	for i := range n {
@@ -92,7 +90,7 @@ func roundsOf(n int, big map[int]bool) []*sessionsv1.Message {
 	return append(out, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "done"}, userMessage(2, "u-next", "next"))
 }
 
-// bigRounds returns the set of the first n rounds
+// bigRounds returns a set containing round indices [0, n).
 func bigRounds(n int) map[int]bool {
 	out := map[int]bool{}
 	for i := range n {
@@ -101,10 +99,10 @@ func bigRounds(n int) map[int]bool {
 	return out
 }
 
-// A line a prune points at the archived original with
+// fullResult matches the archive path embedded in a pruned tool output line.
 var fullResult = regexp.MustCompile(`full result: (\S*cache/pruned/[A-Za-z0-9_.-]+)`)
 
-// archivedFrom returns the archived original a pruned line points at, empty when it points at none that can be read
+// archivedFrom reads the archived tool output referenced by line, or returns empty string if missing.
 func archivedFrom(t *testing.T, line string) string {
 	t.Helper()
 	match := fullResult.FindStringSubmatch(line)
@@ -118,9 +116,7 @@ func archivedFrom(t *testing.T, line string) string {
 	return string(raw)
 }
 
-// A prune rewrites nothing but the text the model reads of old tool results: every row stays, in its place with its role and ids, every
-// reply and every message of the user is the same row, the tail is untouched, every call keeps its result, the stored text of a result is
-// kept beside the line, the original is archived byte for byte before its line points at it, and the history given is never changed
+// Verify that Prune rewrites only model-facing text on eligible old tool results, preserves row order/IDs/stored text, archives originals, and leaves inputs untouched.
 func TestAPruneRewritesOnlyTheTextOfOldToolResults(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1", Config: config.New(t.TempDir()).In("default")}
@@ -133,31 +129,31 @@ func TestAPruneRewritesOnlyTheTextOfOldToolResults(t *testing.T) {
 	}
 	pruned, count, _ := c.Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: -1})
 	if count != 7 || len(pruned) != len(history) {
-		t.Fatalf("the prune cut %d results into %d rows", count, len(pruned))
+		t.Fatalf("prune cut %d results into %d rows, want 7", count, len(pruned))
 	}
 	boundary := len(history) - 4
 	for i, m := range pruned {
 		before := history[i]
 		if m.GetRole() != before.GetRole() || m.GetId() != before.GetId() || m.GetToolCallId() != before.GetToolCallId() {
-			t.Fatalf("row %d moved: %v became %v", i, before, m)
+			t.Fatalf("row %d metadata changed: %v -> %v", i, before, m)
 		}
 		if !isTool(before) || i >= boundary {
 			if m != before {
-				t.Errorf("row %d that is no old tool result was rewritten", i)
+				t.Errorf("non-prunable row %d was modified", i)
 			}
 			continue
 		}
 		read := contexts.Text(m)
 		if m.GetText() != before.GetText() || read == before.GetText() || len(read) >= len(before.GetText()) {
-			t.Errorf("old result %d reads %q over the stored text %d characters long", i, read, len(m.GetText()))
+			t.Errorf("pruned row %d sent text %q did not shrink stored text (%d chars)", i, read, len(m.GetText()))
 		}
 		if original := archivedFrom(t, read); original != before.GetText() {
-			t.Errorf("old result %d points at an archive of %d characters, not its original", i, len(original))
+			t.Errorf("pruned row %d archive length=%d, want original length=%d", i, len(original), len(before.GetText()))
 		}
 	}
 	for i, m := range history {
 		if m.String() != frozen[i] {
-			t.Fatalf("the history given was changed at %d", i)
+			t.Fatalf("prune mutated input history at %d", i)
 		}
 	}
 	open := map[string]bool{}
@@ -167,17 +163,17 @@ func TestAPruneRewritesOnlyTheTextOfOldToolResults(t *testing.T) {
 		}
 		if isTool(m) {
 			if !open[m.GetToolCallId()] {
-				t.Errorf("result %s has no call before it", m.GetToolCallId())
+				t.Errorf("tool result %s missing preceding call", m.GetToolCallId())
 			}
 			delete(open, m.GetToolCallId())
 		}
 	}
 	if len(open) > 0 {
-		t.Errorf("calls with no result: %v", open)
+		t.Errorf("unanswered tool calls: %v", open)
 	}
 }
 
-// The running turn from its user message on is never pruned, and a prune told of a turn that starts on no user message prunes nothing
+// Verify that Prune leaves the running turn untouched and aborts if TurnStart does not point to a user message.
 func TestTheRunningTurnIsNeverPruned(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1", Config: config.New(t.TempDir()).In("default")}
@@ -200,26 +196,24 @@ func TestTheRunningTurnIsNeverPruned(t *testing.T) {
 	}
 	pruned, count, _ := fresh().Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: start})
 	if count != 4 {
-		t.Fatalf("the prune cut %d results, want the 4 before the running turn", count)
+		t.Fatalf("prune cut %d results, want 4", count)
 	}
 	for i := range history {
 		if changed := pruned[i] != history[i]; changed != (i < start && isTool(history[i])) {
-			t.Errorf("row %d changed %v", i, changed)
+			t.Errorf("row %d changed=%v", i, changed)
 		}
 	}
 	if all, n, _ := fresh().Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: -1}); n != 7 || all[start+2] == history[start+2] {
-		t.Errorf("with no running turn the prune cut %d results", n)
+		t.Errorf("unbounded prune cut %d results, want 7", n)
 	}
 	for _, at := range []int{start - 4, len(history)} {
 		if same, n, patch := fresh().Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: at}); n != 0 || patch != nil || same[2] != history[2] {
-			t.Errorf("a turn start at %d that names no user message cut %d results", at, n)
+			t.Errorf("invalid TurnStart %d still cut %d results", at, n)
 		}
 	}
 }
 
-// A prune on a live cache waits for the trim size, its runway and the least reclaim, which the trims on an expired cache lower by what they
-// freed; one on an expired cache needs none of those, only its own floor of 16,000 tokens or a lower least reclaim, leaves the runway where
-// it is and adds what it freed to the credit
+// Verify warm and cold prune admission gates (pruneTokens, pruneRearm, pruneMinReclaim, coldPruneReclaim, and cold credit).
 func TestTheColdAndWarmGates(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1", Config: config.New(t.TempDir()).In("default")}
@@ -233,18 +227,18 @@ func TestTheColdAndWarmGates(t *testing.T) {
 		cold                bool
 		cut                 int
 	}{
-		{"a live cache with the trim off", 0, 4_096, 0, 0, many, 500_000, false, 0},
-		{"an expired cache with the trim off", 0, 4_096, 0, 0, many, 500_000, true, 5},
-		{"an expired cache that frees under its floor", 0, 4_096, 0, 0, one, 500_000, true, 0},
-		{"a live cache under the least reclaim", 64_000, 64_000, 0, 0, many, 100_000, false, 0},
-		{"an expired cache under the live least reclaim", 64_000, 64_000, 0, 0, many, 100_000, true, 5},
-		{"a live cache whose least reclaim the credit lowers", 64_000, 64_000, 0, 45_000, many, 100_000, false, 5},
-		{"a live cache whose credit is too small", 64_000, 64_000, 0, 30_000, many, 100_000, false, 0},
-		{"an expired cache under a lower least reclaim", 64_000, 4_096, 0, 0, one, 100_000, true, 1},
-		{"a live cache under the trim size", 64_000, 100, 0, 0, many, 40_000, false, 0},
-		{"an expired cache under the trim size", 64_000, 100, 0, 0, many, 40_000, true, 5},
-		{"a live cache short of its runway", 64_000, 100, 10_000_000, 0, many, 100_000, false, 0},
-		{"an expired cache short of the runway", 64_000, 100, 10_000_000, 0, many, 100_000, true, 5},
+		{"warm prune with pruneTokens=0", 0, 4_096, 0, 0, many, 500_000, false, 0},
+		{"cold prune with pruneTokens=0", 0, 4_096, 0, 0, many, 500_000, true, 5},
+		{"cold prune below floor", 0, 4_096, 0, 0, one, 500_000, true, 0},
+		{"warm prune below pruneMinReclaim", 64_000, 64_000, 0, 0, many, 100_000, false, 0},
+		{"cold prune below warm pruneMinReclaim", 64_000, 64_000, 0, 0, many, 100_000, true, 5},
+		{"warm prune admitted via cold credit", 64_000, 64_000, 0, 45_000, many, 100_000, false, 5},
+		{"warm prune with insufficient cold credit", 64_000, 64_000, 0, 30_000, many, 100_000, false, 0},
+		{"cold prune with lower pruneMinReclaim", 64_000, 4_096, 0, 0, one, 100_000, true, 1},
+		{"warm prune below pruneTokens", 64_000, 100, 0, 0, many, 40_000, false, 0},
+		{"cold prune below pruneTokens", 64_000, 100, 0, 0, many, 40_000, true, 5},
+		{"warm prune below pruneRearm", 64_000, 100, 10_000_000, 0, many, 100_000, false, 0},
+		{"cold prune below pruneRearm", 64_000, 100, 10_000_000, 0, many, 100_000, true, 5},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -261,7 +255,7 @@ func TestTheColdAndWarmGates(t *testing.T) {
 			}
 			if count == 0 {
 				if patch != nil || pruned[2] != c.history[2] || engine.pendingRearm != (contexts.Sized{}) {
-					t.Errorf("a prune that cut nothing gave %v and left %v waiting", patch, engine.pendingRearm)
+					t.Errorf("no-op prune returned patch=%v pendingRearm=%v", patch, engine.pendingRearm)
 				}
 				return
 			}
@@ -269,7 +263,7 @@ func TestTheColdAndWarmGates(t *testing.T) {
 			if c.cold {
 				credit := contexts.Sized{Tokens: c.credit + freed, Pictures: contexts.Pictures(c.history) - contexts.Pictures(pruned), Image: image}
 				if patch[pruneRearmKey] != engine.pruneRearm || patch[pruneCreditKey] != credit || engine.pendingRearm != (contexts.Sized{}) {
-					t.Errorf("a prune on an expired cache gave %v, freeing %d", patch, freed)
+					t.Errorf("cold prune patch=%v freed=%d", patch, freed)
 				}
 				return
 			}
@@ -279,14 +273,13 @@ func TestTheColdAndWarmGates(t *testing.T) {
 				runway.Pictures = contexts.Pictures(c.history)
 			}
 			if patch[pruneCreditKey] != (contexts.Sized{}) || patch[pruneRearmKey] != runway || engine.pendingRearm != runway {
-				t.Errorf("a prune on a live cache gave %v, freeing %d", patch, freed)
+				t.Errorf("warm prune patch=%v freed=%d", patch, freed)
 			}
 		})
 	}
 }
 
-// Of identical tool results only the newest is kept whole, every older one a note that the newest carries the same; a short result and a
-// message of the user are never noted
+// Verify that dedupeResults replaces older duplicate tool outputs while leaving the newest copy, short outputs, and user messages intact.
 func TestOlderDuplicateResultsPointAtTheNewest(t *testing.T) {
 	t.Parallel()
 	same := strings.Repeat("the same listing\n", 20)
@@ -301,24 +294,23 @@ func TestOlderDuplicateResultsPointAtTheNewest(t *testing.T) {
 	}
 	given := append([]*sessionsv1.Message(nil), messages...)
 	if n := dedupeResults(messages); n != 2 {
-		t.Fatalf("noted %d duplicates", n)
+		t.Fatalf("deduplicated %d results, want 2", n)
 	}
 	for i, m := range messages {
 		noted := strings.HasPrefix(contexts.Text(m), "[Duplicate tool output")
 		if noted != (i == 1 || i == 3) {
-			t.Errorf("row %d noted %v", i, noted)
+			t.Errorf("row %d deduplicated=%v", i, noted)
 		}
 		if noted && (m.GetToolCallId() != given[i].GetToolCallId() || given[i].GetSent() != "") {
-			t.Errorf("row %d lost its call or changed the row given", i)
+			t.Errorf("row %d lost ToolCallId or mutated input", i)
 		}
 	}
 	if messages[6] != given[6] {
-		t.Error("the newest copy was rewritten")
+		t.Error("newest duplicate copy was modified")
 	}
 }
 
-// Pictures go from every tool result but the newest three with pictures and the round still waiting on the model, each a note in their
-// place, and a picture the user attached is never taken
+// Verify that retireImages preserves only the newest keepToolImages tool outputs and any spared round, leaving user attachments untouched.
 func TestOnlyTheNewestToolPicturesStay(t *testing.T) {
 	t.Parallel()
 	picture := []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1, 2, 3}}}
@@ -333,24 +325,23 @@ func TestOnlyTheNewestToolPicturesStay(t *testing.T) {
 	}
 	given := append([]*sessionsv1.Message(nil), messages...)
 	if n := retireImages(messages, keepToolImages, 2, 3); n != 2 {
-		t.Fatalf("retired the pictures of %d results", n)
+		t.Fatalf("stripped images from %d results, want 2", n)
 	}
 	for i, m := range messages {
 		retired := len(m.GetMedia()) == 0
 		if retired != (i == 1 || i == 3) {
-			t.Errorf("row %d retired %v", i, retired)
+			t.Errorf("row %d stripped=%v", i, retired)
 		}
 		if retired && (contexts.Text(m) != fmt.Sprintf("screen %d\n%s", i-1, screenshotPlaceholder) || len(given[i].GetMedia()) == 0) {
-			t.Errorf("retired row %d reads %q", i, contexts.Text(m))
+			t.Errorf("stripped row %d text = %q", i, contexts.Text(m))
 		}
 	}
 	if messages[0] != attached {
-		t.Error("a picture the user attached was taken")
+		t.Error("user image attachment was stripped")
 	}
 }
 
-// The loaded text of a skill read in the newest ten messages, or named by the user in the tail, is never cut down, while an older one is;
-// and the round still waiting on the model is spared when it fits the tail's share of the window
+// Verify that recently loaded or tail-referenced skills and fitting pending tool rounds are spared during pruning.
 func TestASkillInUseAndTheWaitingRoundAreSpared(t *testing.T) {
 	t.Parallel()
 	skill := func(id, name string) []*sessionsv1.Message {
@@ -375,29 +366,26 @@ func TestASkillInUseAndTheWaitingRoundAreSpared(t *testing.T) {
 		}
 		cut := contexts.Text(pruned[i]) != contexts.Text(m)
 		if want := m.GetToolCallId() == "s-old"; cut != want {
-			t.Errorf("the result of %s cut %v", m.GetToolCallId(), cut)
+			t.Errorf("skill %s pruned=%v, want %v", m.GetToolCallId(), cut, want)
 		}
 	}
 	waiting := roundsOf(3, bigRounds(3))
 	waiting = waiting[:len(waiting)-2]
 	tight := &compressor{}
 	if cut, _ := tight.pruneResults(waiting, 0, 0, 200); contexts.Text(cut[len(cut)-1]) == contexts.Text(waiting[len(waiting)-1]) {
-		t.Error("a waiting round with no window to fit was spared")
+		t.Error("oversized waiting round was unexpectedly spared")
 	}
 	roomy := &compressor{window: 200_000}
 	cut, _ := roomy.pruneResults(waiting, 0, 0, 200)
 	if contexts.Text(cut[len(cut)-1]) != contexts.Text(waiting[len(waiting)-1]) || contexts.Text(cut[2]) == contexts.Text(waiting[2]) {
-		t.Error("the round waiting on the model was not spared, or an older round was")
+		t.Error("fitting waiting round was pruned or older round was spared")
 	}
 }
 
-// A summary that failed holds summaries off for the session, the later deadline kept, read back from the store another process changed,
-// and a timeout climbs a ladder of 60, 300 and 900 seconds never shorter than the step's idle limit. A wait the cleanup of the chat keeps
-// for itself is never the compressor's to take or to clear, and a wait the store failed to keep stays with this process
+// Verify cooldown recording, monotonic deadline retention, timeout ladder (60s/300s/900s), hygiene isolation, and persistence-failure fallback.
 func TestTheSummaryCooldown(t *testing.T) {
 	t.Parallel()
-	// Every wait below is set after start to end its length ahead, so what is left of it is never more than the length and never less than
-	// the length less the time since start, however slow the machine
+	// Bound remaining duration checks relative to test start to avoid timing flakes on slow hosts.
 	start := time.Now()
 	near := func(got, want time.Duration) bool { return got <= want && got >= want-time.Since(start) }
 	store := newMemStore()
@@ -405,31 +393,31 @@ func TestTheSummaryCooldown(t *testing.T) {
 	c.recordCooldown(failureCooldown, "no summary model")
 	if wait, why := c.cooldown(context.Background(), false); !near(wait, 10*time.Minute) || why != "no summary model" ||
 		!near(time.Until(store.until), 10*time.Minute) {
-		t.Fatalf("a failed summary waits %s for %q, the store %s", wait, why, time.Until(store.until))
+		t.Fatalf("cooldown=(%s, %q) stored=%s", wait, why, time.Until(store.until))
 	}
 	c.recordCooldown(time.Minute, "a shorter failure")
 	if wait, _ := c.cooldown(context.Background(), false); !near(wait, 10*time.Minute) {
-		t.Errorf("a shorter failure cut the wait to %s", wait)
+		t.Errorf("shorter failure reduced cooldown to %s", wait)
 	}
 	store.until, store.failure = time.Now().Add(time.Hour), "another process failed"
 	if wait, why := c.cooldown(context.Background(), true); !near(wait, time.Hour) || why != "another process failed" {
-		t.Errorf("the stored wait read back as %s for %q", wait, why)
+		t.Errorf("refreshed cooldown=(%s, %q)", wait, why)
 	}
 	c.clearCooldown()
 	if wait, _ := c.cooldown(context.Background(), true); wait != 0 || store.cleared != 1 {
-		t.Errorf("a cleared wait is %s, the store cleared %d times", wait, store.cleared)
+		t.Errorf("cleared cooldown=%s cleared=%d", wait, store.cleared)
 	}
 
 	ladder := &compressor{store: newMemStore(), session: "s1"}
 	for _, want := range []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 15 * time.Minute} {
 		ladder.recordTimeout("silent", "timeout", 0)
 		if wait, _ := ladder.cooldown(context.Background(), false); !near(wait, want) {
-			t.Errorf("a timeout waits %s, want %s", wait, want)
+			t.Errorf("timeout ladder cooldown=%s, want %s", wait, want)
 		}
 	}
 	idle := &compressor{store: newMemStore(), session: "s1"}
 	if idle.recordTimeout("silent", "timeout", 20*time.Minute); !near(time.Until(idle.cooldownUntil), 20*time.Minute) {
-		t.Errorf("a timeout under the idle limit waits %s", time.Until(idle.cooldownUntil))
+		t.Errorf("idle-floored timeout cooldown=%s, want ~20m", time.Until(idle.cooldownUntil))
 	}
 
 	hygiene := newMemStore()
@@ -437,11 +425,11 @@ func TestTheSummaryCooldown(t *testing.T) {
 	owner := &compressor{store: hygiene, session: "s1"}
 	owner.load(context.Background())
 	if wait, _ := owner.cooldown(context.Background(), true); wait != 0 || !owner.cooldownUntil.IsZero() {
-		t.Errorf("the chat cleanup's own wait held summaries off for %s", wait)
+		t.Errorf("cleanup-owned cooldown blocked compressor for %s", wait)
 	}
 	owner.clearCooldown()
 	if hygiene.cleared != 0 || hygiene.failure != sessions.CleanupStalled {
-		t.Error("the chat cleanup's own wait was cleared")
+		t.Error("compressor cleared cleanup-owned cooldown")
 	}
 
 	lossy := newMemStore()
@@ -449,6 +437,6 @@ func TestTheSummaryCooldown(t *testing.T) {
 	kept := &compressor{store: lossy, session: "s1"}
 	kept.recordCooldown(failureCooldown, "no summary model")
 	if wait, _ := kept.cooldown(context.Background(), true); !kept.persistFailed || !near(wait, 10*time.Minute) {
-		t.Errorf("a wait the store lost is %s, failed %v", wait, kept.persistFailed)
+		t.Errorf("unpersisted cooldown=%s persistFailed=%v", wait, kept.persistFailed)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-// Whether a cd can enter the path: a folder, through links, that this process can open, as windows keeps no search permission to ask about
+// enterable reports whether path resolves to an existing directory that this process can open.
 func enterable(path string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -18,21 +18,20 @@ func enterable(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// Process group of this process, none on windows, where a kill names processes by id or image alone
+// processGroup returns 0 on Windows (process groups are not used for kill targeting).
 func processGroup() int {
 	return 0
 }
 
-// Session of this process, none on windows
+// processSession returns 0 on Windows.
 func processSession() int {
 	return 0
 }
 
-// A path the floor reads is not a regular file, or not a folder
+// errKind indicates a path is neither a regular file nor a directory.
 var errKind = errors.New("not a regular file or folder")
 
-// Opens a regular file to read: a path that is no regular file, a named pipe or a device among them, is never opened, and one that is no
-// regular file once open is not kept
+// openRegular opens a regular file after rejecting non-regular files such as named pipes and devices.
 func openRegular(path string) (*os.File, os.FileInfo, error) {
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		return nil, nil, errKind
@@ -49,7 +48,7 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 	return f, info, nil
 }
 
-// Opens a folder to list, a path that is no folder never opened
+// openFolder opens a directory after verifying the path is a directory.
 func openFolder(path string) (*os.File, error) {
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		return nil, errKind

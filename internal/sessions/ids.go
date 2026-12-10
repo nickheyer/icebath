@@ -8,46 +8,39 @@ import (
 	"github.com/google/uuid"
 )
 
-// Widths in hex digits for the random tail on a minted session id
+// Random hex suffix lengths for minted session IDs.
 const (
-	// DefaultHex is the width for a session started anywhere except a chat app and an import: the terminal app, the API, an editor, a
-	// scheduled run, a subagent, a branch and a continuation
+	// DefaultHex is the suffix width for terminal, API, editor, scheduled, subagent, branch, and continuation sessions.
 	DefaultHex = 6
-	// GatewayHex is the width for a session started in a chat app
+	// GatewayHex is the suffix width for chat gateway sessions.
 	GatewayHex = 8
-	// ImportHex is the width for an imported session that needs a new id: a session restored from an export, adopted from another tool
-	// or brought in by a migration, because one import mints many ids within a second
+	// ImportHex is the suffix width for imported sessions to avoid collisions within the same second.
 	ImportHex = 12
 )
 
-// IDPattern matches the date and time stamp at the start of a minted session id: eight digits, an underscore, six digits and an
-// underscore. It checks only that prefix, so any random tail after it matches. A digit is any Unicode decimal digit
+// IDPattern matches the leading YYYYMMDD_HHMMSS_ timestamp prefix of a minted session ID (supporting Unicode decimal digits).
 var IDPattern = regexp.MustCompile(`^\p{Nd}{8}_\p{Nd}{6}_`)
 
-// shapes lists every session id shape that a store keeps: the stamp NewID mints, and the ids Hermes surfaces derive for scheduled runs,
-// background tasks, hosted rooms, the API server and editors, which an import or a restore keeps unchanged. A digit is any Unicode
-// decimal digit, and an id matches with one line feed after its shape too
+// shapes lists all recognized session ID patterns (with optional trailing newline) preserved during import and recovery.
 var shapes = []*regexp.Regexp{
 	IDPattern,
-	// A scheduled run: cron_, the job id, the date and the time. A job id starts with a letter or a digit
+	// Scheduled run: cron_<job_id>_YYYYMMDD_HHMMSS
 	regexp.MustCompile(`^cron_[A-Za-z0-9][A-Za-z0-9._-]*_\p{Nd}{8}_\p{Nd}{6}\n?\z`),
-	// A /bg background task: bg_, then the time of day and an underscore when the command line or a chat app started the task, then six hex
-	// digits
+	// Background task: bg_[HHMMSS_]<6 hex>
 	regexp.MustCompile(`^bg_(?:\p{Nd}{6}_)?[0-9a-f]{6}\n?\z`),
-	// A hosted room: room_ and 32 hex digits from a hash
+	// Hosted room: room_<32 hex>
 	regexp.MustCompile(`^room_[0-9a-f]{32}\n?\z`),
-	// A session made through the API server: api_, the Unix time in seconds and eight hex digits
+	// API server session: api_<unix_sec>_<8 hex>
 	regexp.MustCompile(`^api_\p{Nd}{9,}_[0-9a-f]{8}\n?\z`),
-	// A chat completions session the API server derives: api- and 16 hex digits from a hash
+	// Derived chat completions session: api-<16 hex>
 	regexp.MustCompile(`^api-[0-9a-f]{16}\n?\z`),
-	// A run started through the API server with no session given: run_ and 32 hex digits
+	// Ad-hoc API run: run_<32 hex>
 	regexp.MustCompile(`^run_[0-9a-f]{32}\n?\z`),
-	// An editor session or a responses request: a random version 4 UUID in lowercase
+	// Editor or responses session: lowercase UUIDv4
 	regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n?\z`),
 }
 
-// KnownID reports whether value has a session id shape that Hermes or icebath mints. Lost-and-found salvage reads a cell with such a
-// shape as a session id and every other cell as something else
+// KnownID reports whether value matches any recognized session ID format for salvage recovery.
 func KnownID(value string) bool {
 	for _, shape := range shapes {
 		if shape.MatchString(value) {
@@ -57,11 +50,7 @@ func KnownID(value string) bool {
 	return false
 }
 
-// NewID mints a session id: the local date and time in at to the second, an underscore, and the first width hex digits from a random
-// version 4 UUID in lowercase. A zero at means the current time. A width of 32 or more gives all 32 digits, and a negative width drops
-// that many digits from the end, so -4 gives 28 digits and -32 or less gives an empty tail. A local time before year 0 mints the stamp
-// 00000101_000000 and a local time after year 9999 mints 99991231_235959, so the date keeps eight digits and every minted id passes
-// KnownID
+// NewID generates a session ID from the local timestamp of at (clamped to years 0..9999) and width hex characters from a UUIDv4 (negative width trims from 32).
 func NewID(at time.Time, width int) string {
 	if at.IsZero() {
 		at = time.Now()

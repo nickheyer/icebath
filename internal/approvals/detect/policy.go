@@ -12,22 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/launch"
 )
 
-// Flags that pick the profile, which read the word after them as their value whatever the launch registers, and are taken out of the
-// command line from anywhere before --
+// Built-in profile flags that always consume a separate value token before --.
 var profileFlags = []string{"-p", "--profile"}
 
 const (
-	// A profile picked between config and set or before the key, as -p work or --profile=work
+	// Profile option between config and set/unset or before the setting key.
 	profileOption = `(?:(?:-p|--profile)[ \t]+[^\s]++|--profile=[^\s]++)`
-	// One shell word made of bare, single quoted and double quoted runs
+	// Single shell word composed of unquoted, single-quoted, or double-quoted spans.
 	shellWord = `(?:[^\s'"]++|'[^']*+'|"[^"]*+")*+`
 )
 
-// Pattern of icebath's own command line rewriting the approval policy: icebath config set or unset of an approvals key, so it asks as a
-// write of config.yaml by the file tools does. It is anchored to the invocation: VAR=value words, the program, its global options,
-// config, set or unset, their options and the key, so a read of the text, as in grep -r 'icebath config set' docs, stays clean. The
-// global options in valueFlags read the word after them as their value, as the launch takes them, and so do -p and --profile; any other
-// option is a bare word or --flag=value. Every option run is atomic, so a long run fails in linear time
+// PolicyPattern returns a linear-time pattern matching icebath config set/unset commands targeting approval settings.
+// valueFlags lists global CLI flags that consume a separate argument before the subcommand.
 func PolicyPattern(valueFlags []string) string {
 	names := slices.DeleteFunc(slices.Concat(profileFlags, valueFlags), func(name string) bool { return name == "" })
 	slices.SortFunc(names, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
@@ -44,8 +40,7 @@ func PolicyPattern(valueFlags []string) string {
 		`["']?` + regexp.QuoteMeta(approvalsconfig.Key) + `(?:\.[\w.-]++)*\b`
 }
 
-// Compiled rule of icebath config set or unset of an approval setting at a command position, reading past the launch flags that take a
-// value, and -p and --profile. With no flags it still reads past those two and every bare or --flag=value option
+// PolicyRule compiles a command-position rule matching icebath config set/unset for approval settings.
 func PolicyRule(flags []launch.Flag) *regexp2.Regexp {
 	var valued []string
 	for _, flag := range flags {

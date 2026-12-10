@@ -1,10 +1,9 @@
-# Hungarian words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "A katalógus nem olvasható YAML: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "A katalógus minden szöveghez a szavait rendeli, a(z) %d. sor viszont mást tartalmaz."
-"%q is in the catalog twice, the second time on line %d.": "%q kétszer szerepel a katalógusban, másodszor a(z) %d. sorban."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "A(z) %d. sor %q szövegnek %q nevű alakot ad, a többes számnak viszont csak zero, one, two, few, many és other alakja van, mind a saját szavaival."
-"%q on line %d has no words for other, which every plural needs.": "%q a(z) %d. sorban nem ad szavakat az other alakhoz, pedig minden többes számnak kell."
-"%q on line %d holds neither words nor the forms of a plural.": "%q a(z) %d. sorban sem szavakat, sem többes számú alakokat nem tartalmaz."
+"The catalog is not valid YAML: %w": "A katalógus nem érvényes YAML: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "A katalógusnak YAML-leképezésnek kell lennie, de a(z) %d. sor nem az."
+"Duplicate catalog key %q on line %d.": "Ismétlődő katalóguskulcs (%q) a(z) %d. sorban."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "A(z) %d. sorban a(z) %q bejegyzés érvénytelen %q többes számú alakot ad meg. Az érvényes alakok: zero, one, two, few, many és other."
+"Plural entry %q on line %d is missing the required 'other' form.": "A(z) %q többes számú bejegyzésből (a(z) %d. sorban) hiányzik a kötelező 'other' alak."
+"Entry %q on line %d must be a string or a plural-form mapping.": "A(z) %q bejegyzésnek (a(z) %d. sorban) szövegnek vagy többes számú alakok leképezésének kell lennie."
 "%s day ⟨plural⟩ %s days":
   one: "%s nap"
   other: "%s nap"

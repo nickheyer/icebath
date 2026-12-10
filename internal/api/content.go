@@ -27,33 +27,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// fileLimit is the model's context budget for a file sent with a message: the model gets at most this many characters of the file's text,
-// then a line saying the rest is in the saved file. remoteLimit and remoteWait bound an image or file that a message links by address: its
-// size in bytes, and its download time limit.
+// fileLimit is the maximum number of characters from a file included inline in the prompt.
+// remoteLimit and remoteWait bound remote file/image downloads by size and duration.
 const (
 	fileLimit   = 65_536
 	remoteLimit = 50 << 20
 	remoteWait  = time.Minute
 )
 
-// What a message of a request carries once it is read: its text, with what is told of each file sent with it, and the images the
-// model is shown
+// content stores extracted text and media attachments from a parsed message.
 type content struct {
 	text  string
 	media []*sessionsv1.Media
 }
 
-// Whether the message says or shows anything at all
+// visible reports whether content contains any non-whitespace text or media.
 func (c content) visible() bool {
 	return strings.TrimSpace(c.text) != "" || len(c.media) > 0
 }
 
-// unreadable returns the failure for a message part the API can't read, with the code a client recognizes it by.
+// unreadable returns a 400 Bad Request API failure with the given error code and message.
 func unreadable(code, message string, args ...any) *failure {
 	return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: code, Message: fmt.Sprintf(message, args...)}
 }
 
-// capped returns at most fileLimit characters of a file's text.
+// capped truncates text to fileLimit runes.
 func capped(text string) string {
 	if utf8.RuneCountInString(text) <= fileLimit {
 		return text
@@ -61,7 +59,7 @@ func capped(text string) string {
 	return string([]rune(text)[:fileLimit])
 }
 
-// One part of a message as clients write it, whichever of the API's dialects it is in
+// part represents a single item in a multi-part message payload across OpenAI API dialects.
 type part struct {
 	Type     string          `json:"type"`
 	Text     string          `json:"text"`
@@ -74,7 +72,7 @@ type part struct {
 	Filename string          `json:"filename"`
 }
 
-// A file a part carries: its bytes as a data URL or as base64, or the address they are read from
+// filePart contains inline data or URL fields for a file attachment.
 type filePart struct {
 	Data     string `json:"file_data"`
 	URL      string `json:"file_url"`
@@ -82,8 +80,7 @@ type filePart struct {
 	Filename string `json:"filename"`
 }
 
-// content reads a message's contents: plain text, or parts of text, images and files. With textOnly it reads only the text, as for an
-// earlier message in the conversation, because its files were handled when it was sent.
+// content parses a message content field as plain text or a list of parts. When textOnly is true, images and files are skipped.
 func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessage, textOnly bool) (content, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -95,7 +92,7 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return content{}, unreadable("invalid_content", "The content of a message is neither text nor a list of parts. Send one of them.")
+		return content{}, unreadable("invalid_content", "Message content must be a string or an array of parts.")
 	}
 	var out content
 	var texts []string
@@ -142,15 +139,15 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 			if textOnly {
 				continue
 			}
-			return content{}, unreadable("unsupported_content_type", "Unsupported content part type %q. Content parts are text/input_text, "+
-				"image_url/input_image and file/input_file.", p.Type)
+			return content{}, unreadable("unsupported_content_type", "Unsupported content part type %q. Supported types are text/input_text, "+
+				"image_url/input_image, and file/input_file.", p.Type)
 		}
 	}
 	out.text = strings.Join(texts, "\n")
 	return out, nil
 }
 
-// The bytes and the media type a data URL holds, false for what is none that carries its bytes as base64
+// dataURL decodes a base64 data: URL into raw bytes and a lowercase MIME type.
 func dataURL(address string) ([]byte, string, bool) {
 	if len(address) < 5 || !strings.EqualFold(address[:5], "data:") {
 		return nil, "", false
@@ -173,8 +170,7 @@ func dataURL(address string) ([]byte, string, bool) {
 	return data, strings.ToLower(strings.TrimSpace(kind)), true
 }
 
-// The image as a model is handed it: as it is, sent as the type its bytes say, when every vision API reads that type, otherwise its
-// first frame converted to PNG. An error for bytes that are no image icebath reads, an SVG drawing included
+// Validates image bytes and converts non-universal formats (except SVG) to PNG.
 func handed(data []byte, kind string) (*sessionsv1.Media, error) {
 	sniffed := images.Sniff(data)
 	if slices.Contains(images.Universal, sniffed) {
@@ -182,49 +178,49 @@ func handed(data []byte, kind string) (*sessionsv1.Media, error) {
 	}
 	converted, err := images.PNG(data, cmp.Or(sniffed, kind))
 	if _, bomb := errors.AsType[*images.Bomb](err); bomb {
-		return nil, unreadable("image_too_large", "An image of the message has more pixels than icebath reads. Send a smaller image.")
+		return nil, unreadable("image_too_large", "Image exceeds maximum pixel dimensions. Send a smaller image.")
 	}
 	if err != nil {
-		return nil, unreadable("unsupported_content_type", "An image of the message is no image a model can be handed. Send a PNG, "+
-			"JPEG, GIF, WebP, BMP, TIFF, HEIC, AVIF or ICO image.")
+		return nil, unreadable("unsupported_content_type", "Unsupported image format. Send a PNG, "+
+			"JPEG, GIF, WebP, BMP, TIFF, HEIC, AVIF, or ICO image.")
 	}
 	return &sessionsv1.Media{MimeType: "image/png", Data: converted}, nil
 }
 
-// Reads what an address serves, where it leads to no private network: its bytes and the media type it was served as
+// remote downloads a file or image from a public HTTP(S) URL within remoteLimit and remoteWait.
 func (a *API) remote(ctx context.Context, cfg *config.Config, address string) ([]byte, string, error) {
 	if !web.SafeURL(cfg, address) {
-		return nil, "", unreadable("invalid_file_url", "The address is on a private network, which is blocked.")
+		return nil, "", unreadable("invalid_file_url", "URL points to a blocked private network address.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, remoteWait)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, "", unreadable("invalid_file_url", "The address is none a file can be read from.")
+		return nil, "", unreadable("invalid_file_url", "Invalid file URL.")
 	}
 	response, err := web.Client(cfg, 0, true).Do(request)
 	if err != nil {
 		if _, blocked := errors.AsType[*web.BlockedError](err); blocked {
-			return nil, "", unreadable("invalid_file_url", "The address is on a private network, which is blocked.")
+			return nil, "", unreadable("invalid_file_url", "URL points to a blocked private network address.")
 		}
-		return nil, "", unreadable("file_fetch_failed", "The file could not be read from its address.")
+		return nil, "", unreadable("file_fetch_failed", "Failed to download file from URL.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
-		return nil, "", unreadable("file_fetch_failed", "The file URL returned %s.", response.Status)
+		return nil, "", unreadable("file_fetch_failed", "File URL returned HTTP %s.", response.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, remoteLimit+1))
 	if err != nil {
-		return nil, "", unreadable("file_fetch_failed", "The file could not be read from its address.")
+		return nil, "", unreadable("file_fetch_failed", "Failed to read file response body.")
 	}
 	if len(data) > remoteLimit {
-		return nil, "", unreadable("file_too_large", "The file is larger than the %s limit for files fetched by URL.", strs.Size(remoteLimit))
+		return nil, "", unreadable("file_too_large", "File exceeds the %s limit for URL downloads.", strs.Size(remoteLimit))
 	}
 	kind, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	return data, strings.ToLower(kind), nil
 }
 
-// The image a part shows: the one its data URL holds, or the one its address serves
+// image decodes an inline data URL or fetches a remote image URL.
 func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv1.Media, error) {
 	var address string
 	if json.Unmarshal(p.Image, &address) != nil {
@@ -236,7 +232,7 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 	}
 	address = strings.TrimSpace(address)
 	if address == "" {
-		return nil, unreadable("invalid_image_url", "An image part has no image. Send a URL or a data URL as image_url.")
+		return nil, unreadable("invalid_image_url", "Image part is missing a URL or data URL.")
 	}
 	lowered := strings.ToLower(address)
 	switch {
@@ -247,7 +243,7 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 		}
 		if !ok || !strings.HasPrefix(kind, "image/") || len(data) == 0 {
 			return nil, unreadable("unsupported_content_type",
-				"An image part's data URL has no base64 image. Send one as data:image/...;base64,...")
+				"Image data URL must contain a base64-encoded image (data:image/...;base64,...).")
 		}
 		return handed(data, kind)
 	case strings.HasPrefix(lowered, "http://"), strings.HasPrefix(lowered, "https://"):
@@ -260,15 +256,15 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 			kind = cmp.Or(images.Sniff(data), detected)
 		}
 		if !strings.HasPrefix(kind, "image/") || len(data) == 0 {
-			return nil, unreadable("invalid_image_url", "The image URL did not return an image.")
+			return nil, unreadable("invalid_image_url", "The image URL did not return a valid image.")
 		}
 		return handed(data, kind)
 	}
 	return nil, unreadable("invalid_image_url",
-		"An image part needs an http or https URL, or a data URL.")
+		"Image part requires an http, https, or data URL.")
 }
 
-// What a file part carries: an image the model is shown, or what the agent is told of a document, which is kept where its tools read it
+// file loads a file part as either model-visible image media or cached document text.
 func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *sessionsv1.Media, error) {
 	sent := filePart{Data: p.Data, URL: p.URL, ID: p.ID, Filename: p.Filename}
 	if p.File != nil {
@@ -283,7 +279,7 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sent.Data))
 			if err != nil {
 				return "", nil, unreadable("invalid_file_data",
-					"The file_data of a file part is neither a data URL nor base64. Send the file as one of them.")
+					"file_data must be a base64 string or a data: URL.")
 			}
 			held = decoded
 		}
@@ -291,17 +287,17 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 	case strings.TrimSpace(sent.URL) != "":
 		address := strings.TrimSpace(sent.URL)
 		if lowered := strings.ToLower(address); !strings.HasPrefix(lowered, "http://") && !strings.HasPrefix(lowered, "https://") {
-			return "", nil, unreadable("invalid_file_url", "A file part's file_url must be an http or https URL.")
+			return "", nil, unreadable("invalid_file_url", "file_url must use http or https.")
 		}
 		var err error
 		if data, kind, err = a.remote(ctx, cfg, address); err != nil {
 			return "", nil, err
 		}
 	case strings.TrimSpace(sent.ID) != "":
-		return "", nil, unreadable("invalid_content_part", "file_id refers to a Files API upload, which this server does not support. "+
-			"Send the file inline as file_data, a data: URL or base64, or as file_url.")
+		return "", nil, unreadable("invalid_content_part", "file_id is not supported. "+
+			"Send the file inline via file_data (data URL or base64) or via file_url.")
 	default:
-		return "", nil, unreadable("invalid_content_part", "File parts need file_data, a data: URL or base64, or file_url.")
+		return "", nil, unreadable("invalid_content_part", "File parts require file_data (data URL or base64) or file_url.")
 	}
 	if len(data) == 0 {
 		return "", nil, unreadable("invalid_file_data", "The file is empty.")
@@ -310,7 +306,7 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 		detected, _, _ := mime.ParseMediaType(http.DetectContentType(data))
 		kind = cmp.Or(images.Sniff(data), detected)
 	}
-	// An SVG file goes on as a document the tools read
+	// Pass SVG files as documents so tools can inspect them as text.
 	if strings.HasPrefix(kind, "image/") && kind != "image/svg+xml" {
 		image, err := handed(data, kind)
 		if err != nil {
@@ -335,17 +331,17 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 	}
 	said, err := a.read(ctx, cfg, data, name)
 	if err != nil {
-		return fmt.Sprintf("[A file came with the message: %s, kept at %s. Its contents could not be read here: %s Read the file where it "+
-			"is kept before answering.]", name, at, strings.TrimRight(err.Error(), ".")+"."), nil, nil
+		return fmt.Sprintf("[Attached file %s saved at %s. Text extraction failed: %s Read the saved file before answering.]",
+			name, at, strings.TrimRight(err.Error(), ".")+"."), nil, nil
 	}
-	told := fmt.Sprintf("[A file came with the message: %s, kept at %s. Its contents follow.]\n", name, at)
+	told := fmt.Sprintf("[Attached file %s saved at %s]\n", name, at)
 	if body := capped(said); len(body) < len(said) {
-		return told + body + "\n[It goes on past this point. Read the file where it is kept for the rest.]", nil, nil
+		return told + body + "\n[Truncated. Read the saved file for the remainder.]", nil, nil
 	}
 	return told + said, nil, nil
 }
 
-// What a document says: text as it is, anything else through the reader of documents
+// read extracts text from UTF-8 payloads directly or delegates binary documents to document.Reader.
 func (a *API) read(ctx context.Context, cfg *config.Config, data []byte, name string) (string, error) {
 	if utf8.Valid(data) && !bytes.ContainsRune(data, 0) && !document.Is(data[:min(len(data), 1024)], name) {
 		return string(data), nil

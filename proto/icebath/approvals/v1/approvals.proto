@@ -3,113 +3,113 @@ syntax = "proto3";
 package icebath.approvals.v1;
 
 service ApprovalsService {
-  // What the approval rules would do with a command, which is never run
+  // Evaluates approval rules for a command without executing it.
   rpc Test(TestRequest) returns (TestResponse);
-  // Allowlist entries proposed from the flagged commands the user kept approving
+  // Proposes allowlist entries based on frequently approved flagged commands.
   rpc Suggest(SuggestRequest) returns (SuggestResponse);
-  // The allowlist as every page shows it, the kinds of risky action it can hold, and whether a session skips asking
+  // Returns the allowlist entries, supported risky action classes, and session skip status.
   rpc List(ListRequest) returns (ListResponse);
-  // Adds entries to the allowlist
+  // Adds entries to the allowlist.
   rpc Allow(AllowRequest) returns (AllowResponse);
-  // Takes entries out of the allowlist
+  // Removes entries from the allowlist.
   rpc Disallow(DisallowRequest) returns (DisallowResponse);
-  // Puts one allowed command or pattern in the place of another
+  // Replaces an existing allowlist entry with a new command or pattern.
   rpc Change(ChangeRequest) returns (ChangeResponse);
-  // Sets when the agent asks before risky commands, for every session of the profile
+  // Sets the approval mode for all sessions in the profile.
   rpc Mode(ModeRequest) returns (ModeResponse);
-  // Skips asking in one session, or asks again
+  // Enables or disables approval prompts for a single session.
   rpc Skip(SkipRequest) returns (SkipResponse);
 }
 
 message TestRequest {
-  // Profile whose rules decide, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
   string command = 2;
-  // Terminal backend the command would run on, the profile's own when empty
+  // Terminal backend for rule evaluation. Defaults to the profile backend when empty.
   string backend = 3;
 }
 
 message TestResponse {
   string command = 1;
   string backend = 2;
-  // allow, ask-approval, hardline-deny or user-deny
+  // Verdict: "allow", "ask-approval", "hardline-deny", or "user-deny".
   string verdict = 3;
-  // 0 allow, 2 ask, 3 deny
+  // Exit code: 0 (allow), 2 (ask), or 3 (deny).
   int32 exit_code = 4;
-  // Rule that decided
+  // Matched rule name.
   string rule = 5;
   string detail = 6;
-  // Spellings of the command the rules read
+  // Normalized command variants evaluated by the rules.
   repeated string variants = 7;
 }
 
 message SuggestRequest {
   string profile = 1;
-  // Days of history read, 90 when unset, every day when 0
+  // Number of history days to scan. Defaults to 90 when unset; 0 scans all history.
   optional int32 days = 2;
-  // Approvals a pattern needs to be proposed, 2 when 0
+  // Minimum approval count required to propose a pattern. Defaults to 2 when 0.
   int32 min_count = 3;
-  // Most proposals, 20 when 0
+  // Maximum proposals to return. Defaults to 20 when 0.
   int32 limit = 4;
-  // Session store read, the profile's own when empty
+  // Session store path. Defaults to the profile store when empty.
   string store = 5;
 }
 
-// Entry the allowlist could hold
+// Proposed allowlist entry.
 message Proposal {
   string pattern = 1;
-  // glob for a command pattern, class for a kind of risky action
+  // Entry type: "glob" for a command pattern or "class" for a risky action class.
   string kind = 2;
   int32 count = 3;
-  // Kinds of risky action the commands were flagged as
+  // Risky action classes associated with the matched commands.
   repeated string classes = 4;
-  // Some of the commands approved
+  // Sample approved commands matching this pattern.
   repeated string examples = 5;
 }
 
 message SuggestResponse {
   repeated Proposal proposals = 1;
-  // Days of history read, 0 for all of it
+  // History days scanned (0 means all history).
   int32 days = 2;
-  // Entries the allowlist holds
+  // Current number of entries in the allowlist.
   int32 allowed = 3;
 }
 
 message ListRequest {
   string profile = 1;
-  // Session asked whether it skips asking, none when empty
+  // Session ID to check for skip status, or empty if not checking.
   string session = 2;
 }
 
-// Kind of risky action the allowlist can hold, and the tool or rule that asks about it
+// Risky action class and its associated tool or rule description.
 message Kind {
   string value = 1;
   string about = 2;
 }
 
-// One entry of the allowlist as every page shows it
+// Formatted allowlist entry.
 message Entry {
   string value = 1;
-  // kind for a kind of risky action, pattern for a pattern of commands, command for one command exactly
+  // Entry type: "kind", "pattern", or "command".
   string kind = 2;
-  // How a user reads it
+  // Human-readable title.
   string title = 3;
-  // What it lets through, in a few words
+  // Concise summary of what the entry permits.
   string through = 4;
-  // What asks about it, for a kind of risky action
+  // Description of the associated prompt trigger for "kind" entries.
   string about = 5;
 }
 
 message ListResponse {
-  // Entries in the order the allowlist keeps them: kinds of risky action, then patterns, then commands
+  // Allowlist entries ordered by kinds, then patterns, then commands.
   repeated string allowed = 1;
   repeated Kind kinds = 2;
   repeated Entry entries = 3;
-  // The session asked about skips asking
+  // True if prompts are skipped for the queried session.
   bool skipped = 4;
-  // What wins over Mode now, as a sentence, empty while nothing does
+  // Active override taking precedence over the configured mode, or empty if none.
   string winning = 5;
-  // Every session runs without asking since icebath started with ICEBATH_YOLO_MODE set
+  // True if ICEBATH_YOLO_MODE is set globally, bypassing all prompts.
   bool launched = 6;
 }
 
@@ -119,9 +119,9 @@ message AllowRequest {
 }
 
 message AllowResponse {
-  // Patterns that were new
+  // Newly added patterns.
   repeated string added = 1;
-  // Entries the allowlist holds now
+  // Total entries in the allowlist after addition.
   int32 size = 2;
 }
 
@@ -142,19 +142,19 @@ message ChangeResponse {}
 
 message ModeRequest {
   string profile = 1;
-  // manual, smart or off
+  // Approval mode: "manual", "smart", or "off".
   string mode = 2;
 }
 
 message ModeResponse {
-  // What the row of Mode says once it changed, and what wins over it
+  // Status summary of the updated mode and any active override.
   string note = 1;
 }
 
 message SkipRequest {
   string session = 1;
   bool on = 2;
-  // Profile the session is of, the terminal's when empty, otherwise the one in use
+  // Session profile. Defaults to the terminal profile or active profile when empty.
   string profile = 3;
 }
 

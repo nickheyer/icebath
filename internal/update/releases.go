@@ -21,24 +21,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Longest one request to GitHub may take
+// githubTimeout is the HTTP timeout for GitHub API requests.
 const githubTimeout = 60 * time.Second
 
-// Most bytes of an answer of GitHub that is no asset
+// answerLimit is the maximum response size for non-asset GitHub requests.
 const answerLimit = 32 << 20
 
-// Commit as git names it
+// commitShape matches 40-character lowercase hex commit SHAs.
 var commitShape = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// A repository of releases: its page, its API and its name
+// repo stores parsed repository web, API, owner, and name fields.
 type repo struct {
 	Web, API, Owner, Name string
 }
 
-// Repository of an address in https form or in the form ssh gives it, git@host:owner/name
+// sshRepo matches SSH git repository URLs.
 var sshRepo = regexp.MustCompile(`^(?:ssh://)?git@([^:/]+)[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`)
 
-// The repository an address names. An error a user reads for one that names none
+// parseRepo parses an HTTPS or SSH repository URL into a repo struct.
 func parseRepo(raw string) (repo, error) {
 	raw = strings.TrimSpace(raw)
 	var scheme, host, owner, name string
@@ -51,7 +51,7 @@ func parseRepo(raw string) (repo, error) {
 			parts = strings.Split(strings.Trim(u.Path, "/"), "/")
 		}
 		if err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-			return repo{}, fmt.Errorf("%q is not a repository address. Use one such as %s.", raw, install.Repository)
+			return repo{}, fmt.Errorf("%q is not a valid repository URL, such as %s.", raw, install.Repository)
 		}
 		scheme, host, owner, name = u.Scheme, u.Host, parts[0], strings.TrimSuffix(parts[1], ".git")
 	}
@@ -64,18 +64,18 @@ func parseRepo(raw string) (repo, error) {
 	return r, nil
 }
 
-// Whether it is icebath's own repository
+// official reports whether r matches the official icebath repository.
 func (r repo) official() bool {
 	own, _ := parseRepo(install.Repository)
 	return strings.EqualFold(r.Web, own.Web)
 }
 
-// Owner and name, as the channel archive names a repository
+// slug returns the owner/name repository identifier.
 func (r repo) slug() string {
 	return r.Owner + "/" + r.Name
 }
 
-// An asset of a release as GitHub lists it
+// asset represents a GitHub release asset.
 type asset struct {
 	Name   string `json:"name"`
 	URL    string `json:"browser_download_url"`
@@ -83,7 +83,7 @@ type asset struct {
 	Size   int64  `json:"size"`
 }
 
-// Digest GitHub publishes of the asset, its sha256 in lower case. Empty when it publishes none
+// sha256 returns the lowercase hex SHA-256 digest of the asset, or empty if absent.
 func (a asset) sha256() string {
 	digest, ok := strings.CutPrefix(a.Digest, "sha256:")
 	if _, err := hex.DecodeString(digest); !ok || len(digest) != 64 || err != nil {
@@ -92,7 +92,7 @@ func (a asset) sha256() string {
 	return strings.ToLower(digest)
 }
 
-// A release as GitHub lists it, with the commit its tag names once known
+// release represents a GitHub release and its resolved tag commit.
 type release struct {
 	Tag        string    `json:"tag_name"`
 	Target     string    `json:"target_commitish"`
@@ -104,7 +104,7 @@ type release struct {
 	Commit     string    `json:"-"`
 }
 
-// The asset of the name, false when the release lists none
+// asset returns the named asset, or false if not found.
 func (r *release) asset(name string) (asset, bool) {
 	for _, a := range r.Assets {
 		if a.Name == name {
@@ -114,24 +114,24 @@ func (r *release) asset(name string) (asset, bool) {
 	return asset{}, false
 }
 
-// Version the tag names, its v left out
+// version returns the tag without a leading v.
 func (r *release) version() string {
 	return strings.TrimPrefix(r.Tag, "v")
 }
 
-// Reads of the releases of one repository, made in the environment of the settings
+// github queries releases and git refs for a repository.
 type github struct {
 	repo  repo
 	env   httpx.Env
 	token string
 }
 
-// Reads of the releases of the repository, with the GitHub token of the environment when one is set
+// newGithub constructs a GitHub client with any configured auth token.
 func newGithub(r repo, env httpx.Env) *github {
 	return &github{repo: r, env: env, token: cmp.Or(strings.TrimSpace(env("ICEBATH_GITHUB_TOKEN")), strings.TrimSpace(env("GITHUB_TOKEN")))}
 }
 
-// Failure of a read of GitHub, said in a sentence
+// githubError represents an HTTP error response from GitHub.
 type githubError struct {
 	status int
 	text   string
@@ -139,8 +139,7 @@ type githubError struct {
 
 func (e *githubError) Error() string { return e.text }
 
-// Bytes of the address, an API read carrying the token and asked again without it when GitHub refuses the token. An error a user reads
-// that says what went wrong: GitHub's limit of requests, no such release, GitHub out of reach
+// get fetches a GitHub URL, retrying API calls without the token on 401.
 func (g *github) get(ctx context.Context, address string, api bool, limit int64) ([]byte, error) {
 	body, status, header, err := g.fetch(ctx, address, api, api && g.token != "", limit)
 	if status == http.StatusUnauthorized && api && g.token != "" {
@@ -152,9 +151,9 @@ func (g *github) get(ctx context.Context, address string, api bool, limit int64)
 		}
 		var timeout net.Error
 		if errors.As(err, &timeout) && timeout.Timeout() {
-			return nil, fmt.Errorf("GitHub did not answer in time (%s). Try again in a while.", g.repo.Web)
+			return nil, fmt.Errorf("GitHub request timed out (%s). Try again later.", g.repo.Web)
 		}
-		return nil, fmt.Errorf("GitHub can't be reached (%v). Check this computer's network or proxy.", httpx.Unaddressed(err))
+		return nil, fmt.Errorf("Cannot reach GitHub (%v). Check network or proxy settings.", httpx.Unaddressed(err))
 	}
 	switch {
 	case status == http.StatusForbidden && header.Get("X-RateLimit-Remaining") == "0", status == http.StatusTooManyRequests:
@@ -162,25 +161,25 @@ func (g *github) get(ctx context.Context, address string, api bool, limit int64)
 		if seconds, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
 			reset = " until " + time.Unix(seconds, 0).Format("15:04")
 		}
-		advice := "Set GITHUB_TOKEN in the profile's .env to a token from your GitHub account, which has a much higher limit."
+		advice := "Set GITHUB_TOKEN in the profile .env file for a higher rate limit."
 		if g.token != "" {
-			advice = "Wait for it to reset."
+			advice = "Wait for the rate limit to reset."
 		}
-		return nil, &githubError{status: status, text: "GitHub refuses more requests from this computer" + reset + ". " + advice}
+		return nil, &githubError{status: status, text: "GitHub rate limit exceeded" + reset + ". " + advice}
 	case status == http.StatusNotFound:
-		return nil, &githubError{status: status, text: "GitHub has nothing at " + address + "."}
+		return nil, &githubError{status: status, text: "GitHub returned 404 Not Found for " + address + "."}
 	case status < 200 || status > 299:
 		said := ""
 		var answer any
 		if json.Unmarshal(body, &answer) == nil {
 			said = httpx.Message(answer)
 		}
-		return nil, &githubError{status: status, text: strings.TrimSpace(fmt.Sprintf("GitHub answered %d for %s. %s", status, address, said))}
+		return nil, &githubError{status: status, text: strings.TrimSpace(fmt.Sprintf("GitHub returned HTTP %d for %s. %s", status, address, said))}
 	}
 	return body, nil
 }
 
-// One request of the address, its body cut at the limit, its status and headers
+// fetch executes a single GitHub HTTP request up to limit bytes.
 func (g *github) fetch(ctx context.Context, address string, api, token bool, limit int64) ([]byte, int, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -201,12 +200,12 @@ func (g *github) fetch(ctx context.Context, address string, api, token bool, lim
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err == nil && int64(len(body)) > limit {
-		err = fmt.Errorf("the answer is larger than %d bytes", limit)
+		err = fmt.Errorf("response exceeds %d bytes", limit)
 	}
 	return body, resp.StatusCode, resp.Header, err
 }
 
-// A release read whole: its tag and assets, with the commit its tag names
+// read fetches and unmarshals a single release JSON payload.
 func (g *github) read(ctx context.Context, suffix string) (*release, error) {
 	body, err := g.get(ctx, g.repo.API+suffix, true, answerLimit)
 	if err != nil {
@@ -219,7 +218,7 @@ func (g *github) read(ctx context.Context, suffix string) (*release, error) {
 	return &r, nil
 }
 
-// The latest stable release, never a draft or a prerelease, with the commit its tag names
+// latest returns the newest published stable release and its commit.
 func (g *github) latest(ctx context.Context) (*release, error) {
 	r, err := g.read(ctx, "/releases/latest")
 	if err != nil {
@@ -230,28 +229,28 @@ func (g *github) latest(ctx context.Context) (*release, error) {
 		return nil, err
 	}
 	if r.Draft || r.Prerelease || !install.Stable(r.Tag) {
-		return nil, fmt.Errorf("The latest release for %s, %s, is not a stable release.", g.repo.Web, r.Tag)
+		return nil, fmt.Errorf("Latest release for %s (%s) is not a stable release.", g.repo.Web, r.Tag)
 	}
 	return r, g.commit(ctx, r)
 }
 
-// The release of the tag, with the commit the tag names
+// tagged returns the published release for tag and its commit.
 func (g *github) tagged(ctx context.Context, tag string) (*release, error) {
 	r, err := g.read(ctx, "/releases/tags/"+url.PathEscape(tag))
 	if err != nil {
 		var missing *githubError
 		if errors.As(err, &missing) && missing.status == http.StatusNotFound {
-			return nil, fmt.Errorf("%s has not published the release %s.", g.repo.Web, tag)
+			return nil, fmt.Errorf("%s has not published release %s.", g.repo.Web, tag)
 		}
 		return nil, err
 	}
 	if r.Draft {
-		return nil, fmt.Errorf("The release %s of %s is a draft, which nobody may install yet.", tag, g.repo.Web)
+		return nil, fmt.Errorf("Release %s of %s is a draft and cannot be installed.", tag, g.repo.Web)
 	}
 	return r, g.commit(ctx, r)
 }
 
-// Every published release, newest first, up to a thousand
+// list returns up to 1000 published releases, newest first.
 func (g *github) list(ctx context.Context) ([]release, error) {
 	var all []release
 	for page := 1; page <= 10; page++ {
@@ -276,7 +275,7 @@ func (g *github) list(ctx context.Context) ([]release, error) {
 	return all, nil
 }
 
-// The newest published release built from the branch, prereleases among them, with the commit its tag names
+// branched returns the newest published release targeting branch and its commit.
 func (g *github) branched(ctx context.Context, branch string) (*release, error) {
 	all, err := g.list(ctx)
 	if err != nil {
@@ -288,11 +287,10 @@ func (g *github) branched(ctx context.Context, branch string) (*release, error) 
 			return &found, g.commit(ctx, &found)
 		}
 	}
-	return nil, fmt.Errorf("%s has not published a release built from the branch %s.", g.repo.Web, branch)
+	return nil, fmt.Errorf("%s has no published release for branch %s.", g.repo.Web, branch)
 }
 
-// Fills in the commit the release's tag names: the one the repository's git advertises for the tag, which the commit GitHub's API names
-// must agree with when it names one
+// commit resolves the tag commit via git smart HTTP refs and verifies it against the GitHub API.
 func (g *github) commit(ctx context.Context, r *release) error {
 	refs, err := g.refs(ctx)
 	if err == nil {
@@ -304,23 +302,23 @@ func (g *github) commit(ctx context.Context, r *release) error {
 	}
 	if apiErr == nil && json.Unmarshal(body, &named) == nil && commitShape.MatchString(named.SHA) {
 		if r.Commit != "" && r.Commit != named.SHA {
-			return fmt.Errorf("The tag %s in %s points to the commit %s in git and %s in GitHub's API, so the release was not trusted.", r.Tag,
+			return fmt.Errorf("Tag %s in %s points to commit %s in git and %s in the GitHub API, so it was rejected.", r.Tag,
 				g.repo.Web, r.Commit, named.SHA)
 		}
 		r.Commit = named.SHA
 	}
 	if r.Commit == "" {
-		return fmt.Errorf("The commit for the release %s in %s can't be read: %v", r.Tag, g.repo.Web, cmp.Or(err, apiErr))
+		return fmt.Errorf("Cannot resolve commit for release %s in %s: %v", r.Tag, g.repo.Web, cmp.Or(err, apiErr))
 	}
 	return nil
 }
 
-// Commit a tag names among the refs, the commit an annotated tag points at first
+// tagCommit returns the commit for tag, preferring dereferenced annotated tags.
 func tagCommit(refs map[string]string, tag string) string {
 	return cmp.Or(refs["refs/tags/"+tag+"^{}"], refs["refs/tags/"+tag])
 }
 
-// Refs the repository's git advertises over smart HTTP, by name: the commits of its branches and tags, read without git
+// refs fetches branch and tag commits via git smart HTTP without invoking git.
 func (g *github) refs(ctx context.Context) (map[string]string, error) {
 	body, err := g.get(ctx, g.repo.Web+".git/info/refs?service=git-upload-pack", false, answerLimit)
 	if err != nil {
@@ -330,14 +328,14 @@ func (g *github) refs(ctx context.Context) (map[string]string, error) {
 	for len(body) >= 4 {
 		n, err := strconv.ParseUint(string(body[:4]), 16, 16)
 		if err != nil {
-			return nil, fmt.Errorf("The refs advertised by %s are invalid.", g.repo.Web)
+			return nil, fmt.Errorf("Invalid git refs response from %s.", g.repo.Web)
 		}
 		if n == 0 {
 			body = body[4:]
 			continue
 		}
 		if int(n) > len(body) || n < 4 {
-			return nil, fmt.Errorf("The refs %s advertises end part way.", g.repo.Web)
+			return nil, fmt.Errorf("Truncated git refs response from %s.", g.repo.Web)
 		}
 		line := strings.TrimRight(string(body[4:n]), "\n")
 		body = body[n:]
@@ -351,7 +349,7 @@ func (g *github) refs(ctx context.Context) (map[string]string, error) {
 	return refs, nil
 }
 
-// How head stands against base as GitHub compares them: ahead, behind, diverged or identical, and the commits head has that base lacks
+// compare compares base and head via the GitHub API and returns status and commits ahead.
 func (g *github) compare(ctx context.Context, base, head string) (string, int, error) {
 	body, err := g.get(ctx, g.repo.API+"/compare/"+url.PathEscape(base)+"..."+url.PathEscape(head), true, answerLimit)
 	if err != nil {

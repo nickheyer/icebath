@@ -34,31 +34,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File of a profile's folder that keeps what the user said of the extensions of projects, with their settings
+// trustFile stores per-project extension approval decisions and settings inside the profile directory.
 const trustFile = "project-extensions.json"
 
-// How long what a session's folder was found to hold is kept before it is looked at again, and how long a digest of a folder's files
+// Cache lifetimes for directory discovery and folder content digests.
 const (
 	findFor   = 2 * time.Second
 	digestFor = 2 * time.Second
 )
 
-// How an extension of a project stands for the sessions working there
+// Project-local extension states for sessions working in a project directory.
 const (
-	// The user allowed it for its files as they are, and it is on
+	// Approved for the current file digest and enabled.
 	PlaceOn = "on"
-	// The user said no, or turned it off
+	// Denied or disabled by the user.
 	PlaceOff = "off"
-	// Seen for the first time, waiting for the user's word
+	// Newly discovered; awaiting user approval.
 	PlaceWaiting = "waiting"
-	// Its files changed since the user allowed it, so it waits for their word again
+	// Files changed since approval; awaiting re-approval.
 	PlaceChanged = "changed"
-	// It can't load, such as a manifest that does not read
+	// Invalid manifest or incompatible runtime/version.
 	PlaceBroken = "broken"
 )
 
-// What the user said of one extension of a project, kept in the profile's record by the identity of its folder: the files it was said of,
-// by their digest, whether it is on, what it reaches, and its settings, which live here and never in the profile's settings file
+// Agreement records the user's approval decision and isolated settings for a project-local extension directory.
 type Agreement struct {
 	Dir      string         `json:"dir"`
 	Identity string         `json:"identity"`
@@ -71,44 +70,44 @@ type Agreement struct {
 	Settings map[string]any `json:"settings,omitempty"`
 }
 
-// An extension of a project's folder as a session working there finds it
+// Local represents a discovered project-local extension and its approval state.
 type Local struct {
-	// The extension, its Place the root of the project
+	// Extension metadata with Place set to the project root.
 	Extension *Extension
 	Found     places.Found
-	// What tells its folder from every other and the digest of its files now
+	// Filesystem identity and current directory digest.
 	Identity, Digest string
 	State            string
-	// Why it stands so, a sentence: why it can't load, or why it waits
+	// User-facing reason for broken or waiting states.
 	Why string
-	// The profile installed an extension of its name, which it replaces in the sessions of the project
+	// Replaces is true when an extension with the same name is installed in the profile.
 	Replaces bool
-	// What the user said of it last, nil before they said anything
+	// Most recent user decision for this directory, or nil if undecided.
 	Agreed *Agreement
 }
 
-// What the host keeps of the extensions of projects
+// placing holds project-local extension guests, activity timestamps, discovery caches, and pending prompts.
 type placing struct {
 	mu sync.Mutex
-	// Guests of extensions of projects, by profile and folder
+	// Running project-local guests keyed by profile and extension directory.
 	guests map[placeKey]*Guest
-	// When a session of each profile last worked in each project, by its root
+	// Last session activity timestamp keyed by profile and project root.
 	worked map[placeKey]time.Time
-	// Why extensions of a project wait without being asked, by profile and folder, such as a run nobody watches
+	// Unattended deferral reasons keyed by profile and extension directory.
 	unasked map[placeKey]string
-	// Questions of the user under way, by profile, folder and digest, which a second asking waits for
+	// In-flight approval prompts keyed by profile|dir|digest so concurrent lookups wait together.
 	asking map[string]chan struct{}
-	// What a session's folder was found to hold lately, by profile and folder
+	// Cached directory scan results keyed by profile and working folder.
 	finds map[placeKey]placeFind
-	// Digests of extensions' folders as last made, by folder
+	// Cached extension directory content digests keyed by directory.
 	digests map[string]placeDigest
-	// Folders refused lately, by profile and folder, with why, which the doctor says
+	// Recently skipped extension directories and reasons, keyed by profile and directory.
 	refused map[placeKey]string
-	// The extensions of projects in effect as last read, by profile
+	// Cached active project extensions keyed by profile.
 	allowed map[string]placedOn
 }
 
-// The extensions of projects of a profile in effect, and when they were read
+// placedOn caches active project extensions for a profile along with the read timestamp.
 type placedOn struct {
 	at         time.Time
 	extensions []*Extension
@@ -116,32 +115,31 @@ type placedOn struct {
 
 type placeKey struct{ profile, dir string }
 
-// What a folder was found to hold, and when
+// placeFind caches directory discovery results and skipped folders.
 type placeFind struct {
 	at      time.Time
 	found   []places.Found
 	refused []places.Refused
 }
 
-// Digest of a folder's files, the stamp of the files it was made of and when it was made
+// placeDigest caches a directory tree digest along with its file stamp.
 type placeDigest struct {
 	stamp, digest string
 	at            time.Time
 }
 
-// Whether the profile loads the extensions projects keep, as the setting or alpha's variable says
+// ProjectsOn reports whether project-local extension loading is enabled for cfg.
 func ProjectsOn(cfg *config.Config) bool {
 	return cfg != nil && cfg.GetBool(extensionsconfig.Projects)
 }
 
-// Short name of a folder, which the data and log of an extension of a project are kept under
+// placeID returns a short stable hash identifier for a project extension directory.
 func placeID(dir string) string {
 	sum := sha256.Sum256([]byte(dir))
 	return hex.EncodeToString(sum[:6])
 }
 
-// The extensions of the project a session works in at the folder: each found in the project's folders of extensions, read, and said how it
-// stands against what the user said of it. With the folders refused. None while the profile loads no extensions of projects
+// Locals discovers project-local extensions for folder, evaluates their approval state, and returns skipped directories.
 func (h *Extensions) Locals(cfg *config.Config, folder string) ([]*Local, []places.Refused) {
 	if !ProjectsOn(cfg) || folder == "" || !filepath.IsAbs(folder) {
 		return nil, nil
@@ -156,8 +154,7 @@ func (h *Extensions) Locals(cfg *config.Config, folder string) ([]*Local, []plac
 	return out, refused
 }
 
-// What a session's folder holds of the extensions of its project, found again once what was found is older than a moment. The folders
-// refused kept for the doctor
+// find scans folder for project extensions using a short-lived cache and records skipped directories for diagnostics.
 func (h *Extensions) find(profile, folder, root string) ([]places.Found, []places.Refused) {
 	key := placeKey{profile, folder}
 	h.projects.mu.Lock()
@@ -182,7 +179,7 @@ func (h *Extensions) find(profile, folder, root string) ([]places.Found, []place
 	return found, refused
 }
 
-// One extension of a project's folder read and said how it stands
+// placeOf reads a discovered project extension and evaluates its state against saved agreements.
 func (h *Extensions) placeOf(cfg *config.Config, f places.Found, root string, agreements []Agreement) *Local {
 	id := placeID(f.Dir)
 	e := &Extension{Name: f.Name, Dir: f.Dir, Place: root,
@@ -203,19 +200,17 @@ func (h *Extensions) placeOf(cfg *config.Config, f places.Found, root string, ag
 	case got.err != nil:
 		l.State, l.Why = PlaceBroken, strs.Full(got.err.Error())
 	case e.Manifest.Name != f.Name:
-		l.State, l.Why = PlaceBroken, "Its folder is called "+f.Name+" but its manifest says "+e.Manifest.Name+"."
+		l.State, l.Why = PlaceBroken, "Folder name is "+f.Name+", but manifest declares "+e.Manifest.Name+"."
 	case e.Manifest.Code() && !slices.Contains(h.Forms(), e.Manifest.Runtime):
-		l.State, l.Why = PlaceBroken, "It runs as "+e.Manifest.Runtime+", which this build of icebath can't run."
+		l.State, l.Why = PlaceBroken, "Uses runtime "+e.Manifest.Runtime+", which this icebath build does not support."
 	case Older(e.Manifest.Icebath):
-		l.State, l.Why = PlaceBroken, "It needs icebath "+e.Manifest.Icebath+" or newer."
+		l.State, l.Why = PlaceBroken, "Requires icebath "+e.Manifest.Icebath+" or newer."
 	case l.Agreed == nil:
-		l.State, l.Why = PlaceWaiting, h.unaskedWhy(cfg.Profile(), f.Dir, "It waits for your word, which a session working in the project "+
-			"asks for.")
+		l.State, l.Why = PlaceWaiting, h.unaskedWhy(cfg.Profile(), f.Dir, "Waiting for approval from a session working in this project.")
 	case l.Agreed.Digest != l.Digest:
-		l.State, l.Why = PlaceChanged, h.unaskedWhy(cfg.Profile(), f.Dir, "Its files changed since you allowed it, so it waits for your "+
-			"word again.")
+		l.State, l.Why = PlaceChanged, h.unaskedWhy(cfg.Profile(), f.Dir, "Files changed since approval; waiting for re-approval.")
 	case !l.Agreed.On:
-		l.State, l.Why = PlaceOff, "You turned it off."
+		l.State, l.Why = PlaceOff, "Disabled by user."
 	default:
 		l.State, e.On = PlaceOn, true
 	}
@@ -225,7 +220,7 @@ func (h *Extensions) placeOf(cfg *config.Config, f places.Found, root string, ag
 	return l
 }
 
-// Why an extension of a project waits, as the last run that worked there left it unasked, otherwise the words given
+// unaskedWhy returns the recorded deferral reason for dir, or otherwise if none exists.
 func (h *Extensions) unaskedWhy(profile, dir, otherwise string) string {
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()
@@ -235,7 +230,7 @@ func (h *Extensions) unaskedWhy(profile, dir, otherwise string) string {
 	return otherwise
 }
 
-// Digest of the files of an extension's folder as an install takes it, made again once a file of it changed and at most every moment
+// digestOf computes or returns a cached content digest for dir, recomputing when directory files change.
 func (h *Extensions) digestOf(dir string) string {
 	h.projects.mu.Lock()
 	kept, ok := h.projects.digests[dir]
@@ -255,8 +250,7 @@ func (h *Extensions) digestOf(dir string) string {
 	if err != nil {
 		return ""
 	}
-	// A digest made while a file changed a moment ago is not kept, as a change right after it may keep the file's version and the
-	// extension would run as allowed with files nobody allowed
+	// Do not cache digests computed while files are still settling (mtime within granularity window) to avoid caching stale metadata.
 	if !settled {
 		return made
 	}
@@ -269,7 +263,7 @@ func (h *Extensions) digestOf(dir string) string {
 	return made
 }
 
-// How the files of a folder stand: the path and version of each, its git folder left out, and whether every one is settled
+// treeStamp builds a path-and-version fingerprint for dir (excluding .git) and reports whether all files are settled.
 func treeStamp(dir string) (string, bool) {
 	var b strings.Builder
 	all := true
@@ -288,7 +282,7 @@ func treeStamp(dir string) (string, bool) {
 	return b.String(), all
 }
 
-// What the user said of the extensions of projects in the profile, in the order they said it
+// Agreements returns saved project extension approval records for cfg's profile.
 func (h *Extensions) Agreements(cfg *config.Config) []Agreement {
 	var out []Agreement
 	if data, err := os.ReadFile(filepath.Join(cfg.ProfileDir(cfg.Profile()), trustFile)); err == nil {
@@ -297,7 +291,7 @@ func (h *Extensions) Agreements(cfg *config.Config) []Agreement {
 	return out
 }
 
-// Changes what the profile keeps of the extensions of projects under its lock, the change answering whether to write
+// agreeing updates project-extensions.json under a file lock.
 func (h *Extensions) agreeing(cfg *config.Config, change func(agreements []Agreement) []Agreement) error {
 	path := filepath.Join(cfg.ProfileDir(cfg.Profile()), trustFile)
 	release, err := fsx.Lock(h.ctx, path+".lock", 10*time.Second)
@@ -313,7 +307,7 @@ func (h *Extensions) agreeing(cfg *config.Config, change func(agreements []Agree
 	return fsx.Replace(path, append(data, '\n'), 0o600)
 }
 
-// Keeps what the user said of an extension of a project for its files as they are now, its settings kept from before
+// agree saves the user's approval and enabled state for l while preserving existing extension settings.
 func (h *Extensions) agree(cfg *config.Config, l *Local, on bool) error {
 	err := h.agreeing(cfg, func(agreements []Agreement) []Agreement {
 		var settings map[string]any
@@ -342,7 +336,7 @@ func (h *Extensions) agree(cfg *config.Config, l *Local, on bool) error {
 	return err
 }
 
-// Turns an extension of a project the user allowed on or off, or takes back what they said of it, by its folder
+// TurnPlace enables or disables an already-approved project extension at dir.
 func (h *Extensions) TurnPlace(cfg *config.Config, dir string, on bool) error {
 	found := false
 	err := h.agreeing(cfg, func(agreements []Agreement) []Agreement {
@@ -354,7 +348,7 @@ func (h *Extensions) TurnPlace(cfg *config.Config, dir string, on bool) error {
 		return agreements
 	})
 	if err == nil && !found {
-		return errors.New("There is no decision yet for an extension at " + dir + ". Allow it first.")
+		return errors.New("No approval decision exists yet for " + dir + ". Approve it first.")
 	}
 	h.unsettle(cfg.Profile())
 	if !on {
@@ -364,8 +358,7 @@ func (h *Extensions) TurnPlace(cfg *config.Config, dir string, on bool) error {
 	return err
 }
 
-// Forgets what the user said of an extension of a project, by its folder, so it asks again the next time a session works there; its
-// code stops and its settings go
+// ForgetPlace removes the saved approval and settings for dir and stops its running process.
 func (h *Extensions) ForgetPlace(cfg *config.Config, dir string) error {
 	err := h.agreeing(cfg, func(agreements []Agreement) []Agreement {
 		return slices.DeleteFunc(agreements, func(a Agreement) bool { return a.Dir == dir })
@@ -376,54 +369,51 @@ func (h *Extensions) ForgetPlace(cfg *config.Config, dir string) error {
 	return err
 }
 
-// Allows an extension of a project the user reviewed, or keeps it off when on is false, for its files as they are now: the extension of
-// the folder the session works in found again, so what is said of is what is there
+// AllowPlace approves or disables the project extension at dir within folder for its current files.
 func (h *Extensions) AllowPlace(cfg *config.Config, folder, dir string, on bool) error {
 	locals, _ := h.Locals(cfg, folder)
 	at := slices.IndexFunc(locals, func(l *Local) bool { return l.Found.Dir == dir })
 	switch {
 	case !ProjectsOn(cfg):
-		return errors.New("This profile does not load project extensions. Turn on Project extensions in the /extensions settings first.")
+		return errors.New("Project extensions are disabled for this profile. Enable Project extensions in /extensions settings first.")
 	case at < 0:
-		return errors.New("The project at " + folder + " has no extension at " + dir + ".")
+		return errors.New("No project extension found at " + dir + " for " + folder + ".")
 	case locals[at].State == PlaceBroken:
 		return errors.New(locals[at].Why)
 	}
 	return h.agree(cfg, locals[at], on)
 }
 
-// What a user reads before they allow an extension of a project: exactly what an install shows, what it replaces, what of it is
-// left out in a project, and what the scan found
+// PlaceReview formats the permission summary, replacement notice, scope restrictions, and scan findings for a project extension.
 func (h *Extensions) PlaceReview(ctx context.Context, cfg *config.Config, l *Local) []string {
 	m := l.Extension.Manifest
 	if m == nil {
 		return []string{l.Why}
 	}
-	lines := []string{strings.TrimSpace(cmp.Or(m.Title, m.Name)+" "+m.Version) + ", an extension the project at " + l.Extension.Place +
-		" keeps in " + l.Found.Dir + "."}
+	lines := []string{strings.TrimSpace(cmp.Or(m.Title, m.Name)+" "+m.Version) + ", a project extension for " + l.Extension.Place +
+		" in " + l.Found.Dir + "."}
 	switch m.Runtime {
 	case Program:
-		lines = append(lines, "Runs as a program on this computer, with your access to it.")
+		lines = append(lines, "Runs as a native program on this computer with your permissions.")
 	case Wasm:
-		lines = append(lines, "Runs sealed inside icebath, reaching only what is listed here.")
+		lines = append(lines, "Runs sandboxed inside icebath, restricted to the permissions listed here.")
 	}
 	lines = append(lines, h.Allows(m)...)
 	if l.Replaces {
-		lines = append(lines, "In this project's sessions it replaces your installed extension "+m.Name+".")
+		lines = append(lines, "Overrides your profile-installed "+m.Name+" extension in this project's sessions.")
 	}
-	lines = append(lines, "Only this project's sessions get its tools, hooks, commands and prompt sections. Everything else is "+
-		"skipped, and its trust requests are not granted.")
+	lines = append(lines, "Only this project's sessions receive its tools, hooks, commands, and prompt sections. All other capabilities "+
+		"and trusted requests are disabled.")
 	for _, name := range h.hiddenCommands(cfg, l) {
-		lines = append(lines, "Its command /"+name+" clashes with a built-in command, so it is skipped.")
+		lines = append(lines, "Command /"+name+" conflicts with a built-in command and will be skipped.")
 	}
 	if verdict, scanned, err := h.skills.Scan(ctx, cfg, l.Found.Dir, "community"); err == nil && scanned && verdict.Level != "safe" {
-		lines = append(lines, "The scan of installs found something: "+strs.Line(verdict.Report))
+		lines = append(lines, "Security scan warning: "+strs.Line(verdict.Report))
 	}
 	return lines
 }
 
-// Names of the commands the manifest of the extension of a project ships, and those its code registered where it runs, that a command
-// every session has holds first: those of the profile's extension it stands in place of aside, which run its own of their names
+// hiddenCommands returns project extension slash command names that collide with built-in commands (excluding any already overridden by the profile extension).
 func (h *Extensions) hiddenCommands(cfg *config.Config, l *Local) []string {
 	if h.commands == nil || l.Extension.Manifest == nil {
 		return nil
@@ -469,9 +459,7 @@ func (h *Extensions) hiddenCommands(cfg *config.Config, l *Local) []string {
 	return out
 }
 
-// Readies the extensions of the project a session works in as its tools are listed: each the user has not given their word for, or whose
-// files changed since, asked of them in the session with what an install shows, strictly, whatever the mode of approvals. Never asked of a
-// run nobody watches, where it stays off and that is said. Then those allowed started
+// Enter prompts for any unapproved or modified project extensions in env.Cwd and starts all approved code extensions.
 func (h *Extensions) Enter(env *tools.Env) {
 	if env == nil || env.Config == nil || env.Cwd == "" || Safe(env.Config) {
 		return
@@ -500,9 +488,7 @@ func (h *Extensions) Enter(env *tools.Env) {
 	}
 }
 
-// Asks the user of the session for their word on an extension of the project, once however many listings ask at once: yes allows it for
-// its files as they are, no keeps it off, and a run nobody watches, a prompt that ran out of time or one refused unasked leaves it waiting,
-// said in the log and on the Extensions screen
+// ask prompts the user once for a project extension needing approval, or records a deferral notice in unattended runs.
 func (h *Extensions) ask(env *tools.Env, l *Local) {
 	key := env.Config.Profile() + "|" + l.Found.Dir + "|" + l.Digest
 	h.projects.mu.Lock()
@@ -536,36 +522,36 @@ func (h *Extensions) ask(env *tools.Env, l *Local) {
 		h.changed(cfg.Profile())
 	}
 	if env.Gate == nil {
-		unasked("A run nobody watches worked in the project, so " + title + " stays off until you allow it on the Extensions screen.")
+		unasked("Unattended run cannot prompt for approval, so " + title + " stays disabled until approved on the Extensions screen.")
 		return
 	}
-	description := "Run the extension " + title + " this project keeps"
+	description := "Allow project extension " + title
 	if l.State == PlaceChanged {
-		description = "Run the extension " + title + " of this project, whose files changed since you allowed it"
+		description = "Re-allow modified project extension " + title
 	}
 	ctx := context.WithoutCancel(h.ctx)
 	err := env.Gate(ctx, tools.Gate{Key: "extensions:project:" + l.Identity + ":" + l.Digest, Description: description,
 		Target: strings.Join(h.PlaceReview(ctx, cfg, l), "\n"), Strict: true,
-		Subject: "The extension " + title + " in the project at " + l.Extension.Place, Noun: "project extensions",
-		Advice:     "Allow it on the Extensions screen once you trust the project.",
-		Blocked:    "The extension " + title + " in this project is waiting for approval, so it stays off in this run.",
-		Unanswered: "The extension " + title + " in this project is waiting for approval, so it stays off."})
+		Subject: "Project extension " + title + " at " + l.Extension.Place, Noun: "project extensions",
+		Advice:     "Approve it on the Extensions screen once you trust the project.",
+		Blocked:    "Project extension " + title + " is waiting for approval and stays disabled in this run.",
+		Unanswered: "Project extension " + title + " is waiting for approval and stays disabled."})
 	refusal, refused := errors.AsType[*tools.Refusal](err)
 	switch {
 	case err == nil:
 		if err := h.agree(cfg, l, true); err != nil {
-			log.Warn().Err(err).Str("extension", l.Extension.Name).Msg("The decision for a project extension was not saved")
+			log.Warn().Err(err).Str("extension", l.Extension.Name).Msg("Failed to save project extension approval")
 		}
 	case refused && refusal.Outcome == "denied":
 		if err := h.agree(cfg, l, false); err != nil {
-			log.Warn().Err(err).Str("extension", l.Extension.Name).Msg("The decision for a project extension was not saved")
+			log.Warn().Err(err).Str("extension", l.Extension.Name).Msg("Failed to save project extension denial")
 		}
 	default:
-		unasked("Nobody answered whether " + title + " of the project may run, so it stays off until you allow it on the Extensions screen.")
+		unasked("Approval prompt for " + title + " went unanswered, so it stays disabled until approved on the Extensions screen.")
 	}
 }
 
-// Marks a project as worked in by a session of the profile now
+// work updates the last-active timestamp for profile and project root.
 func (h *Extensions) work(profile, root string) {
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()
@@ -575,7 +561,7 @@ func (h *Extensions) work(profile, root string) {
 	h.projects.worked[placeKey{profile, root}] = time.Now()
 }
 
-// Guest of an extension of a project the user allowed, made the first time and made again once its files changed
+// placedGuest returns the Guest for an approved project extension, recreating it if the directory digest changed.
 func (h *Extensions) placedGuest(cfg *config.Config, l *Local) *Guest {
 	key := placeKey{cfg.Profile(), l.Found.Dir}
 	h.projects.mu.Lock()
@@ -594,12 +580,12 @@ func (h *Extensions) placedGuest(cfg *config.Config, l *Local) *Guest {
 	if old != nil {
 		old.Stop()
 	}
-	// The update loop sets its timer by the idle end of the projects running
+	// Refresh the idle sweep timer for active project extensions.
 	h.rouse()
 	return guest
 }
 
-// Guests of extensions of projects of the profile whose code runs now, by name
+// Placed returns all currently running project-local extension guests for profile sorted by name.
 func (h *Extensions) Placed(profile string) []*Guest {
 	var out []*Guest
 	for _, guest := range h.placedGuests() {
@@ -611,7 +597,7 @@ func (h *Extensions) Placed(profile string) []*Guest {
 	return out
 }
 
-// Every guest of an extension of a project the host made
+// placedGuests returns a snapshot of all project-local Guest handles.
 func (h *Extensions) placedGuests() []*Guest {
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()
@@ -622,9 +608,8 @@ func (h *Extensions) placedGuests() []*Guest {
 	return out
 }
 
-// Whether what the guest registered belongs in a session of the settings' profile working in the folder: the profile's own extension's in
-// every session but those of a project whose extension of its name stands in its place. A project's extension's only in the sessions
-// working in that project
+// Serves reports whether g's registrations apply to a session in cfg's profile and working folder.
+// Project extensions apply only inside their project root and override profile extensions of the same name there.
 func (g *Guest) Serves(cfg *config.Config, folder string) bool {
 	if cfg == nil || cfg.Profile() != g.profile {
 		return false
@@ -648,7 +633,7 @@ func (g *Guest) Serves(cfg *config.Config, folder string) bool {
 	return true
 }
 
-// Stops the guest of an extension of a project of the profile, by its folder
+// stopPlace stops the project-local guest at dir for profile.
 func (h *Extensions) stopPlace(profile, dir string) {
 	h.projects.mu.Lock()
 	guest := h.projects.guests[placeKey{profile, dir}]
@@ -660,8 +645,7 @@ func (h *Extensions) stopPlace(profile, dir string) {
 	}
 }
 
-// Stops the guests of the extensions of projects of the profile, of every profile for none, as the host closes or the profile's folder
-// moves or goes
+// stopPlaced stops all project-local guests for profile, or for all profiles if profile is empty.
 func (h *Extensions) stopPlaced(profile string) []error {
 	h.projects.mu.Lock()
 	var gone []*Guest
@@ -679,7 +663,7 @@ func (h *Extensions) stopPlaced(profile string) []error {
 	return errs
 }
 
-// placesDue returns when the first running project's extensions reach their idle end, false while none runs.
+// placesDue returns the earliest idle expiration time among running project extensions.
 func (h *Extensions) placesDue() (time.Time, bool) {
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()
@@ -710,8 +694,7 @@ func (h *Extensions) sweepPlaces() {
 	}
 }
 
-// Ends the code of the extensions of the project a session worked in once it was closed or deleted and no other session of its profile works
-// there of late
+// released stops project extension processes when the last active session in that project closes or is deleted.
 func (h *Extensions) released(ctx context.Context, session string) {
 	if len(h.placedGuests()) == 0 {
 		return
@@ -741,7 +724,7 @@ func (h *Extensions) released(ctx context.Context, session string) {
 	}
 }
 
-// Setting of an extension of a project as its code reads it: what its record keeps, otherwise the default its manifest declares
+// placeSetting returns a project extension setting from its saved agreement or its manifest default.
 func (h *Extensions) placeSetting(cfg *config.Config, e *Extension, key string) (*protocolv1.Setting, error) {
 	if _, err := settingKey(e.Name, key); err != nil {
 		return nil, err
@@ -763,14 +746,13 @@ func (h *Extensions) placeSetting(cfg *config.Config, e *Extension, key string) 
 	return &protocolv1.Setting{}, nil
 }
 
-// Keeps a setting of an extension of a project in its record, checked by the setting its manifest declares when it declares one. A user's
-// change and the code's own go the same way. A value nil goes back to its default
+// SetPlaceSetting persists a project extension setting in its agreement record, or resets it to default when value is nil.
 func (h *Extensions) SetPlaceSetting(cfg *config.Config, e *Extension, key string, value any) error {
 	if _, err := settingKey(e.Name, key); err != nil {
 		return err
 	}
 	if referencing(value) {
-		return wire.Denied("Settings stored by %s can't contain ${...}, which would read a profile variable.", e.Name)
+		return wire.Denied("Settings stored by %s cannot contain ${...} variable references.", e.Name)
 	}
 	if e.Manifest != nil && value != nil {
 		if at := slices.IndexFunc(e.Manifest.Settings, func(s SettingSpec) bool { return s.Key == key }); at >= 0 {
@@ -800,12 +782,12 @@ func (h *Extensions) SetPlaceSetting(cfg *config.Config, e *Extension, key strin
 		return agreements
 	})
 	if err == nil && !found {
-		return fmt.Errorf("The project extension %s has no decision yet, so its settings can't be saved. Allow it first.", e.Name)
+		return fmt.Errorf("project extension %s is not approved yet; approve it before saving settings", e.Name)
 	}
 	return err
 }
 
-// What the host answers of the settings of an extension of a project, which live in its record, and false for any other frame
+// placeFrame handles GetSetting and SetSetting frames for project extensions against their agreement records.
 func (g *Guest) placeFrame(cfg *config.Config, frame *protocolv1.Frame) (proto.Message, bool, error) {
 	e := g.extension
 	switch body := frame.GetBody().(type) {
@@ -822,16 +804,16 @@ func (g *Guest) placeFrame(cfg *config.Config, frame *protocolv1.Frame) (proto.M
 	return nil, false, nil
 }
 
-// One setting of an extension of a project as a user reads it
+// PlaceSetting describes a project extension setting for display and editing.
 type PlaceSetting struct {
 	Key, Title, About string
-	// What it holds in words, and as text a user types back to keep it as it is
+	// Formatted display value and editable input string.
 	Value, Typed string
-	// The user set it, otherwise its default stands
+	// True if overridden in the saved agreement rather than using the default.
 	Kept bool
 }
 
-// The settings an extension of a project declares, each with what it holds: what its record keeps, otherwise its default
+// PlaceSettings returns declared settings for a project extension with their current values.
 func (h *Extensions) PlaceSettings(l *Local) []PlaceSetting {
 	m := l.Extension.Manifest
 	if m == nil {
@@ -854,8 +836,7 @@ func (h *Extensions) PlaceSettings(l *Local) []PlaceSetting {
 	return out
 }
 
-// A value a setting holds as text a user types back to keep it: on or off, a length of time as 90s or 5m, a list as the line its Split
-// reads back as its items, otherwise as YAML on one line, a table as YAML on one line, any other as it is
+// typedOf formats a setting value into editable text matching ReadPlaceSetting.
 func typedOf(declared config.Setting, value any) string {
 	if value == nil {
 		return ""
@@ -872,7 +853,7 @@ func typedOf(declared config.Setting, value any) string {
 			unit = time.Second
 		}
 		if length, ok := config.Length(value, unit); ok {
-			// 1h0m0s reads back as 1h, 10m0s as 10m
+			// Format 1h0m0s as 1h and 10m0s as 10m.
 			said := length.String()
 			if strings.HasSuffix(said, "m0s") {
 				said = strings.TrimSuffix(said, "0s")
@@ -901,9 +882,7 @@ func typedOf(declared config.Setting, value any) string {
 	return fmt.Sprint(value)
 }
 
-// listLine returns the list's items as the single line a user would type to keep them, which the list's Split reads back as the same
-// items: words and names joined with commas, arguments quoted for a shell, and a single line unchanged. It returns false when a single
-// line can't represent the items
+// listLine formats list items onto a single editable line if the setting's Split rules round-trip them cleanly.
 func listLine(declared config.Setting, items []any) (string, bool) {
 	texts := make([]string, len(items))
 	for i, item := range items {
@@ -931,9 +910,7 @@ func listLine(declared config.Setting, items []any) (string, bool) {
 	return line, true
 }
 
-// Text a user typed for a setting of an extension of a project, read as the setting its manifest declares takes it: on or off for a
-// toggle, a number for a number, a length of time as 90s or 5m, a list as items split by its Split or as YAML, a table as YAML. nil for
-// nothing typed, which puts back the default. The setting then checks what was read as it checks every value
+// ReadPlaceSetting parses user input text according to the project extension setting's declared type, returning nil when empty to reset to default.
 func (h *Extensions) ReadPlaceSetting(e *Extension, key, text string) (any, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -961,7 +938,7 @@ func (h *Extensions) ReadPlaceSetting(e *Extension, key, text string) (any, erro
 		case "off", "false", "no", "0":
 			return false, nil
 		}
-		return nil, fmt.Errorf("%s takes on or off.", declared.Title)
+		return nil, fmt.Errorf("%s expects on or off.", declared.Title)
 	case config.Text, config.Choice, config.Duration:
 		return text, nil
 	case config.List:
@@ -972,12 +949,12 @@ func (h *Extensions) ReadPlaceSetting(e *Extension, key, text string) (any, erro
 	}
 	var value any
 	if err := yaml.Unmarshal([]byte(text), &value); err != nil {
-		return nil, fmt.Errorf("%s can't be read: %s", declared.Title, strs.Full(err.Error()))
+		return nil, fmt.Errorf("failed to parse %s: %s", declared.Title, strs.Full(err.Error()))
 	}
 	return value, nil
 }
 
-// The extension of the project a session works in at the folder, by its folder
+// LocalAt returns the project extension matching dir within folder.
 func (h *Extensions) LocalAt(cfg *config.Config, folder, dir string) (*Local, error) {
 	locals, _ := h.Locals(cfg, folder)
 	for _, l := range locals {
@@ -985,14 +962,12 @@ func (h *Extensions) LocalAt(cfg *config.Config, folder, dir string) (*Local, er
 			return l, nil
 		}
 	}
-	return nil, errors.New("The project at " + folder + " has no extension at " + dir + ".")
+	return nil, errors.New("No project extension found at " + dir + " for " + folder + ".")
 }
 
-// PlacedOn returns the project extensions in effect for the profile: each extension the user allowed and left on, in its allowed folder,
-// with its files unchanged since the user allowed it and not writable by anyone else, read from its folder with its project as its
-// Place. Parts that do not need code, such as the prompts in their manifests, apply to the sessions in their projects whether or not
-// their code runs yet, and each replaces the profile's extension with the same name there. The list is read again when it is older
-// than a moment, or after the user changes a choice
+// PlacedOn returns active project extensions for cfg's profile with valid directory identity, digest, and permissions.
+// Declarative parts (such as manifest prompt commands) apply in matching project sessions even before extension code starts, overriding
+// profile extensions with the same name.
 func (h *Extensions) PlacedOn(cfg *config.Config) []*Extension {
 	if !ProjectsOn(cfg) || Safe(cfg) {
 		return nil
@@ -1031,14 +1006,14 @@ func (h *Extensions) PlacedOn(cfg *config.Config) []*Extension {
 	return out
 }
 
-// Has what is in effect of the extensions of projects of the profile read again the next time it is asked
+// unsettle invalidates the active project extensions cache for profile.
 func (h *Extensions) unsettle(profile string) {
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()
 	delete(h.projects.allowed, profile)
 }
 
-// Folders of extensions of projects the profile's sessions met lately that were refused, with why
+// RefusedPlaces returns recently skipped project extension directories and reasons for profile.
 func (h *Extensions) RefusedPlaces(profile string) map[string]string {
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()
@@ -1051,7 +1026,7 @@ func (h *Extensions) RefusedPlaces(profile string) map[string]string {
 	return out
 }
 
-// Extensions of projects the profile's sessions met that wait without having been asked, by folder, with why
+// Unasked returns pending unprompted project extension directories and reasons for profile.
 func (h *Extensions) Unasked(profile string) map[string]string {
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()

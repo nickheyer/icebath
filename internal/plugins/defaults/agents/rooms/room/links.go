@@ -19,32 +19,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// LinkReady, LinkUnavailable and LinkReauthorize are the possible states for a link to a member on another icebath
+// Remote member link health status values.
 const (
-	// LinkReady means the member answers at the link address
+	// LinkReady indicates the remote member profile is reachable.
 	LinkReady = "ready"
-	// LinkUnavailable means the member icebath was unreachable on the last try, and a later try may reach it
+	// LinkUnavailable indicates the last request failed due to a transient reachability error.
 	LinkUnavailable = "unavailable"
-	// LinkReauthorize means the member icebath no longer accepts the seat grant, or it changed what the member profile may do. The
-	// member gets seated again
+	// LinkReauthorize indicates the remote peer rejected the seat grant or changed permissions.
 	LinkReauthorize = "reauthorize"
 )
 
-// LinkTLS and LinkLoopback tell how a link reaches its member: over https, or over http to this computer alone
+// Transport security classifications for remote member links.
 const (
 	LinkTLS      = "tls"
 	LinkLoopback = "loopback"
 )
 
-// maxGrant caps the characters in the seat grant that a link keeps, maxCatalog caps the bytes in its catalog, and maxLinks caps the
-// links that every room keeps together
+// Storage caps for seat grants, peer catalogs, and total remote member links.
 const (
 	maxGrant   = 16 << 10
 	maxCatalog = 64 << 10
 	maxLinks   = 512
 )
 
-// check refuses a remote member location that is not well formed
+// check validates remote member peer coordinates.
 func (p Peer) check() error {
 	if err := exact(p.Installation, "member icebath"); err != nil {
 		return err
@@ -53,7 +51,7 @@ func (p Peer) check() error {
 		return err
 	}
 	if len(p.URL) > 2048 || strings.ContainsAny(p.URL, " \r\n\t") {
-		return refuse(causeInvalid, "A member on another icebath needs its remote profile address, without spaces.")
+		return refuse(causeInvalid, "Remote member requires a profile URL without spaces.")
 	}
 	if p.Via != "" {
 		if err := exact(p.Via, "seating profile"); err != nil {
@@ -68,32 +66,28 @@ func (p Peer) check() error {
 	return nil
 }
 
-// Link is how this icebath reaches a member on another icebath for the replies in a room this icebath hosts
+// Link stores connection and authorization details for a remote member in a hosted room.
 type Link struct {
 	Room, Member string
-	// URL is the address where the remote profile takes the room replies
+	// URL is the endpoint serving the remote member profile.
 	URL string
-	// Profile is the profile at the member icebath that the grant seats, and Scope is the scope of the seat there: the SHA-256 hex
-	// digest that the member icebath keeps the runs and files of the seat under, and that a revoke of any grant of the seat revokes
-	// whole. Both come from the invitation that seated the member, and each may be empty for a link seated without them
+	// Profile and Scope identify the seated remote profile and its SHA-256 revocation scope digest.
 	Profile, Scope string
-	// Grant is the seat grant that the member icebath issued. No screen shows it
+	// Grant is the bearer token issued by the peer instance (redacted by Format).
 	Grant string
-	// Catalog is the profile catalog in JSON that the member icebath gave when the member was seated
+	// Catalog is the JSON capability catalog supplied during seating.
 	Catalog string
-	// Trace is the id of the route to the member that the logs of its replies carry. The store derives it from the room host, the room
-	// and the member the first time it keeps a link for the member, and keeps it from then on, so it never changes with a new grant
+	// Trace is a stable route identifier derived from authority, room, and member.
 	Trace string
-	// Security tells how the link reaches the member, LinkTLS or LinkLoopback. The store reads it from the address
+	// Security is LinkTLS or LinkLoopback, derived from URL.
 	Security string
 	Status   string
-	// Error gives the reason the member was unreachable on the last try. It is empty after the member answered
+	// Error records the last connection failure message (empty when LinkReady).
 	Error   string
 	Updated time.Time
 }
 
-// Format prints the link as fmt prints its fields, for every verb and flag, with the grant shown by its digest alone, so a log line or an
-// error that prints a link never carries the grant
+// Format formats l while redacting the secret grant token as its SHA-256 digest.
 func (l Link) Format(f fmt.State, verb rune) {
 	type fields Link
 	shown := fields(l)
@@ -101,8 +95,7 @@ func (l Link) Format(f fmt.State, verb rune) {
 	printHidden(f, verb, "room.Link", shown)
 }
 
-// shownGrant stands for a grant where a link or an owed revoke is printed: the digest of the grant, which the owed revokes are kept and
-// logged under, and never the grant itself
+// shownGrant formats grant as a redacted "sha256:<digest>" string.
 func shownGrant(grant string) string {
 	if grant == "" {
 		return ""
@@ -110,8 +103,7 @@ func shownGrant(grant string) string {
 	return "sha256:" + GrantDigest(grant)
 }
 
-// printHidden prints the fields of a value whose grant was already hidden, for the verb and the flags of the state, and names it as the
-// type given where %#v names its type
+// printHidden writes value using f and verb, replacing the anonymous wrapper type with typed for %#v.
 func printHidden(f fmt.State, verb rune, typed string, value any) {
 	text := fmt.Sprintf(fmt.FormatString(f, verb), value)
 	if _, rest, ok := strings.Cut(text, "{"); ok && verb == 'v' && f.Flag('#') {
@@ -122,7 +114,7 @@ func printHidden(f fmt.State, verb rune, typed string, value any) {
 
 const linkColumns = "room_id, member_id, url, profile, scope, grant_token, catalog, trace, security, status, error, updated_at"
 
-// scanLink reads the link in a row
+// scanLink scans one Link row.
 func scanLink(row scanner) (Link, error) {
 	var link Link
 	var updated int64
@@ -134,37 +126,29 @@ func scanLink(row scanner) (Link, error) {
 	return link, nil
 }
 
-// linkSecurity returns how a link at the address reaches its member, LinkTLS over https and LinkLoopback over http to this computer,
-// and refuses every other address, as a member icebath offers its profiles at no other address
+// linkSecurity validates address and returns LinkTLS for https URLs or LinkLoopback for loopback http URLs.
 func linkSecurity(address string) (string, error) {
 	parsed, err := url.Parse(address)
 	switch {
 	case err != nil || address == "" || len(address) > 2048 || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" ||
 		parsed.Fragment != "" || strings.ContainsAny(address, " \r\n\t"):
-		return "", refuse(causeInvalid, "A link needs the address of the member's profile, with no spaces, credentials, ? or # part.")
+		return "", refuse(causeInvalid, "Link URL must be a valid profile address without spaces, credentials, query parameters, or fragments.")
 	case parsed.Scheme == "https":
 		return LinkTLS, nil
 	case parsed.Scheme == "http" && httpx.Loopback(parsed.Hostname()):
 		return LinkLoopback, nil
 	}
-	return "", refuse(causeInvalid, "A link reaches the member over https, or over http on this computer alone.")
+	return "", refuse(causeInvalid, "Link URL must use https or loopback http.")
 }
 
-// linkTrace returns the route id of the member in the room hosted by the authority: trace- and the first 32 hex digits of the SHA-256
-// digest of the three, each set apart from the next
+// linkTrace derives a deterministic route trace ID from authority, room, and member.
 func linkTrace(authority, room, member string) string {
 	sum := sha256.Sum256([]byte(authority + "\x00" + room + "\x00" + member))
 	return "trace-" + hex.EncodeToString(sum[:])[:32]
 }
 
-// SaveLink stores the link to a remote member in a live room and replaces the whole link saved before for that member, keeping the
-// route id. A new link is refused with ErrFull once maxLinks links are kept, and a link that replaces another is always allowed. A
-// replaced grant that serves longer than the new grant is held until the room is disbanded, so the end of the room revokes the seat
-// for as long as that grant could pass, and a replacement past the bound for the member's held grants is refused with the link left as
-// it was. The held revoke for the new grant is dropped, because the member uses that grant again. Once the link is kept, the rooms file
-// and the logs beside it, which hold its grant, are made readable and writable by this user alone, whatever mode they were given since.
-// A room this installation no longer hosts is refused with ErrAuthority, so no seat is kept for a room given up to another icebath after
-// its seats were taken back
+// SaveLink upserts the remote link for a seated remote member in a live locally hosted room, preserving its trace ID.
+// Replaced longer-lived grants are queued as held revocations until disband; file permissions are restricted to owner-only.
 func (s *Store) SaveLink(ctx context.Context, link Link) error {
 	if err := exact(link.Room, "room id"); err != nil {
 		return err
@@ -178,11 +162,11 @@ func (s *Store) SaveLink(ctx context.Context, link Link) error {
 	}
 	switch {
 	case link.Grant == "" || len(link.Grant) > maxGrant:
-		return refuse(causeInvalid, "A link needs the seat grant, with up to %d characters.", maxGrant)
+		return refuse(causeInvalid, "Link grant must be non-empty up to %d characters.", maxGrant)
 	case len(link.Catalog) > maxCatalog:
-		return refuse(causeInvalid, "The catalog a link keeps takes %d bytes at most.", maxCatalog)
+		return refuse(causeInvalid, "Link catalog cannot exceed %d bytes.", maxCatalog)
 	case link.Scope != "" && checkScope(link.Scope) != nil:
-		return refuse(causeInvalid, "The seat scope a link keeps is a SHA-256 digest in lower case hex.")
+		return refuse(causeInvalid, "Link scope must be a lowercase hex SHA-256 digest.")
 	}
 	if link.Profile != "" {
 		if err := exact(link.Profile, "remote member profile"); err != nil {
@@ -191,7 +175,7 @@ func (s *Store) SaveLink(ctx context.Context, link Link) error {
 	}
 	status := strs.Filled(link.Status, LinkReady)
 	if status != LinkReady && status != LinkUnavailable && status != LinkReauthorize {
-		return refuse(causeInvalid, "A link is ready, unavailable or to be authorized again.")
+		return refuse(causeInvalid, "Link status must be ready, unavailable, or reauthorize.")
 	}
 	err = s.write(ctx, func(t *tx) error {
 		found, ok, err := roomOf(ctx, t, link.Room)
@@ -201,11 +185,11 @@ func (s *Store) SaveLink(ctx context.Context, link Link) error {
 		case !ok || !found.Live():
 			return ErrNoRoom
 		case found.Authority != s.self():
-			// A room given up to another icebath keeps no new seat here, so the seats Recall takes back as the room goes are all of its seats
+			// Reject link updates after authority handoff so Recall covers all locally held seats cleanly.
 			return ErrAuthority
 		}
 		if member, seated := found.Member(link.Member); !seated || !member.Remote() {
-			return refuse(causeInvalid, "The room %s has no member %s from another icebath.", link.Room, link.Member)
+			return refuse(causeInvalid, "Room %s has no remote member %s.", link.Room, link.Member)
 		}
 		var address, grant, trace string
 		err = t.QueryRowContext(ctx, `SELECT url, grant_token, trace FROM links WHERE room_id = ? AND member_id = ?`, link.Room,
@@ -217,8 +201,7 @@ func (s *Store) SaveLink(ctx context.Context, link Link) error {
 				return err
 			}
 			if kept >= maxLinks {
-				return refuse(causeFull, "This computer keeps %d links to room members on other icebaths at most. Disband a room you no "+
-					"longer need, then try again.", maxLinks)
+				return refuse(causeFull, "Local rooms can store at most %d remote member links. Disband an unused room and try again.", maxLinks)
 			}
 		case err != nil:
 			return err
@@ -248,9 +231,7 @@ func (s *Store) SaveLink(ctx context.Context, link Link) error {
 	return nil
 }
 
-// ownerOnly makes the rooms file and the logs SQLite keeps beside it readable and writable by this user alone, as they hold the grants of
-// the links. A file that is not there or can't be changed is left as it is. Windows keeps no such mode, and there the files take the access
-// list of the folder they are in
+// ownerOnly restricts Unix permissions on the rooms database and SQLite sidecar files to 0600.
 func (s *Store) ownerOnly() {
 	if runtime.GOOS == "windows" {
 		return
@@ -260,11 +241,10 @@ func (s *Store) ownerOnly() {
 	}
 }
 
-// MarkLink records the link state for the room member and the reason the member was unreachable, and reports whether the member has a
-// link. A member without a link stays unchanged, and so does a link that already stands so, its update time included
+// MarkLink updates link status and optional error for member, reporting whether a link exists.
 func (s *Store) MarkLink(ctx context.Context, room, member, status, why string) (bool, error) {
 	if status != LinkReady && status != LinkUnavailable && status != LinkReauthorize {
-		return false, refuse(causeInvalid, "A link is ready, unavailable or to be authorized again.")
+		return false, refuse(causeInvalid, "Link status must be ready, unavailable, or reauthorize.")
 	}
 	if status == LinkReady {
 		why = ""
@@ -282,7 +262,7 @@ func (s *Store) MarkLink(ctx context.Context, room, member, status, why string) 
 	return linked, err
 }
 
-// DeleteLinks deletes every link of the room in one write, once the caller revoked their grants, and returns how many it deleted
+// DeleteLinks removes all stored links for room and returns the deleted count.
 func (s *Store) DeleteLinks(ctx context.Context, room string) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {
@@ -297,16 +277,14 @@ func (s *Store) DeleteLinks(ctx context.Context, room string) (int, error) {
 	return gone, err
 }
 
-// ProbeGuest reports whether a profile of this computer holds a live seat reservation in the room of another icebath, not run out and
-// not revoked, without creating the rooms file, reshaping it or waiting on a writer. A missing file or a file without the reservations
-// table gets false, and ErrProbe reports any other failure to read it
+// ProbeGuest checks without creating or blocking on the database whether profile has an active guest reservation in room.
 func (s *Store) ProbeGuest(ctx context.Context, room, profile string) (bool, error) {
-	return s.probe(ctx, "guests", "Room seat reservations can't be checked right now. Try again in a moment.",
+	return s.probe(ctx, "guests", "Room seat reservations cannot be checked right now. Try again shortly.",
 		`SELECT EXISTS (SELECT 1 FROM guests WHERE room_id = ? AND profile = ? AND expires_at > ? AND revoked_at IS NULL)`, room, profile,
 		time.Now().UnixMilli())
 }
 
-// Link returns the link to the room member, or false when the member has no link
+// Link loads the remote member link for member in room, returning false if absent.
 func (s *Store) Link(ctx context.Context, room, member string) (Link, bool, error) {
 	var link Link
 	var ok bool
@@ -323,7 +301,7 @@ func (s *Store) Link(ctx context.Context, room, member string) (Link, bool, erro
 	return link, ok, err
 }
 
-// Links returns the room links, ordered by member id
+// Links returns all remote member links for room ordered by member ID.
 func (s *Store) Links(ctx context.Context, room string) ([]Link, error) {
 	var out []Link
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -345,8 +323,7 @@ func (s *Store) Links(ctx context.Context, room string) ([]Link, error) {
 	return out, err
 }
 
-// Through returns the names for the live rooms that this installation hosts with a member seated through the named peer in the
-// profile, sorted by name
+// Through returns names of live hosted rooms containing a remote member connected via peer on profile, sorted by name.
 func (s *Store) Through(ctx context.Context, profile, peer string) ([]string, error) {
 	var out []string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -374,26 +351,24 @@ func (s *Store) Through(ctx context.Context, profile, peer string) ([]string, er
 	return out, err
 }
 
-// Receipt records the run that a member on another icebath started for one try at a room reply, so this icebath can find that run
-// again
+// Receipt records the remote run started on a peer icebath instance for a member reply attempt.
 type Receipt struct {
 	Room, Task string
 	Generation int64
 	Member     string
-	// Authority and Epoch identify the room host and epoch when the reply was sent
+	// Authority and Epoch identify the hosting instance and epoch when dispatched.
 	Authority string
 	Epoch     int64
-	// Installation and Profile identify the member icebath and profile that run the reply, Run identifies the run there, and Session
-	// the session there that the run answers in, empty while this icebath was not told it
+	// Installation, Profile, Run, and optional Session identify the remote execution.
 	Installation, Profile, Run, Session string
-	// Created is when the receipt was first kept, and Updated when the same run was last reported for the try
+	// Created is when first recorded; Updated is when last confirmed.
 	Created, Updated time.Time
 }
 
 const receiptColumns = "room_id, task_id, generation, member_id, authority, epoch, installation, profile, run_id, session, created_at, " +
 	"updated_at"
 
-// scanReceipt reads the receipt in a row
+// scanReceipt scans one Receipt row.
 func scanReceipt(row scanner) (Receipt, error) {
 	var receipt Receipt
 	var created, updated int64
@@ -405,17 +380,14 @@ func scanReceipt(row scanner) (Receipt, error) {
 	return receipt, nil
 }
 
-// same reports whether the receipt names the same run of the same member, host and epoch as the other, in the same session
+// same reports whether two receipts refer to the same member, authority, epoch, peer, run, and session.
 func (r Receipt) same(other Receipt) bool {
 	return r.Member == other.Member && r.Authority == other.Authority && r.Epoch == other.Epoch && r.Installation == other.Installation &&
 		r.Profile == other.Profile && r.Run == other.Run && r.Session == other.Session
 }
 
-// SaveReceipt keeps the receipt for one try at a task and returns the receipt stored for that try. A try has one receipt: a second
-// answer with the same run in the same session only moves its update time, and one with another run, session, member, host or epoch is
-// refused with ErrTaskTaken and changes nothing. A new receipt also updates the room work record, which lists the remote runs. A receipt
-// belongs to a room the store keeps, live or disbanded: ErrNoRoom refuses one for a room the store has no row for, and ErrExpired one for
-// a room whose log was removed
+// SaveReceipt records or refreshes the remote run receipt for a task attempt and captures updated work evidence.
+// Returns ErrTaskTaken if a conflicting receipt already exists for that attempt.
 func (s *Store) SaveReceipt(ctx context.Context, receipt Receipt) (Receipt, error) {
 	for _, field := range [][2]string{{receipt.Room, "room id"}, {receipt.Task, "task id"}, {receipt.Member, "member id"},
 		{receipt.Authority, "host icebath"}, {receipt.Installation, "member icebath"},
@@ -430,7 +402,7 @@ func (s *Store) SaveReceipt(ctx context.Context, receipt Receipt) (Receipt, erro
 		}
 	}
 	if receipt.Generation < 1 || receipt.Epoch < 1 {
-		return Receipt{}, refuse(causeInvalid, "A receipt needs its reply's try and its room's epoch, each starting at 1.")
+		return Receipt{}, refuse(causeInvalid, "Receipt requires a 1-based attempt generation and room epoch.")
 	}
 	var kept Receipt
 	err := s.write(ctx, func(t *tx) error {
@@ -452,8 +424,8 @@ func (s *Store) SaveReceipt(ctx context.Context, receipt Receipt) (Receipt, erro
 		case err != nil:
 			return err
 		case !existing.same(receipt):
-			return refuse(causeTaskTaken, "The try %d of the reply %s already has a receipt for the run %s, so the receipt for the run %s "+
-				"was not kept.", receipt.Generation, receipt.Task, existing.Run, receipt.Run)
+			return refuse(causeTaskTaken, "Attempt %d of task %s already has a receipt for run %s (cannot overwrite with run %s).",
+				receipt.Generation, receipt.Task, existing.Run, receipt.Run)
 		}
 		if _, err := t.ExecContext(ctx, `UPDATE receipts SET updated_at = ? WHERE room_id = ? AND task_id = ? AND generation = ?`, t.stamp(),
 			receipt.Room, receipt.Task, receipt.Generation); err != nil {
@@ -469,9 +441,7 @@ func (s *Store) SaveReceipt(ctx context.Context, receipt Receipt) (Receipt, erro
 	return kept, nil
 }
 
-// DropReceipt deletes the receipt for the try of the receipt given while it still names the run of that receipt, of the same member, host
-// and epoch, at the same member icebath and profile, as the member icebath answered it holds no such run, so the try reads as one with no
-// run there. A dropped receipt also updates the room work record. It reports whether the receipt went
+// DropReceipt deletes a receipt only if all identifying fields match and refreshes room work evidence.
 func (s *Store) DropReceipt(ctx context.Context, receipt Receipt) (bool, error) {
 	var dropped bool
 	err := s.write(ctx, func(t *tx) error {
@@ -487,7 +457,7 @@ func (s *Store) DropReceipt(ctx context.Context, receipt Receipt) (bool, error) 
 	return dropped, err
 }
 
-// Receipt returns the receipt for one try at a task, or false when the try has no receipt
+// Receipt loads the stored receipt for a task attempt, returning false if absent.
 func (s *Store) Receipt(ctx context.Context, room, task string, generation int64) (Receipt, bool, error) {
 	var receipt Receipt
 	var ok bool
@@ -505,7 +475,7 @@ func (s *Store) Receipt(ctx context.Context, room, task string, generation int64
 	return receipt, ok, err
 }
 
-// Receipts returns the room receipts for replies that are not over, or with an outcome missing from the log, oldest first
+// Receipts returns receipts for tasks without logged terminal outcomes yet, oldest first.
 func (s *Store) Receipts(ctx context.Context, room string) ([]Receipt, error) {
 	var out []Receipt
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -516,10 +486,7 @@ func (s *Store) Receipts(ctx context.Context, room string) ([]Receipt, error) {
 	return out, err
 }
 
-// openReceipts reads through the querier the room receipts of tries whose reply has no outcome in the log, oldest first: a reply not
-// over, one over whose outcome the log does not tell yet, and one the file no longer keeps, whose run elsewhere is still known only by
-// its receipt. Without published the file keeps no table of what the log published, and every receipt of the room is read. A limit
-// above 0 caps how many are read
+// openReceipts returns receipts for room, optionally excluding tasks with logged outcomes, capped at limit when positive.
 func openReceipts(ctx context.Context, q sqlitex.Querier, room string, published bool, limit int) ([]Receipt, error) {
 	query := `SELECT ` + receiptColumns + ` FROM receipts r WHERE r.room_id = ?`
 	if published {
@@ -547,8 +514,7 @@ func openReceipts(ctx context.Context, q sqlitex.Querier, room string, published
 	return out, rows.Err()
 }
 
-// Secret returns the key that signs the seat grants this icebath issues when its profiles join rooms on other icebaths. The store
-// makes the key on the first call and keeps it in the rooms file after that
+// Secret returns or generates the persistent HMAC key used to sign outgoing remote seat grants.
 func (s *Store) Secret(ctx context.Context) ([]byte, error) {
 	s.mu.Lock()
 	cached := s.secret
@@ -568,7 +534,7 @@ func (s *Store) Secret(ctx context.Context) ([]byte, error) {
 	}
 	secret, err := hex.DecodeString(kept)
 	if err != nil || len(secret) < 32 {
-		return nil, errors.New("The room grant signing key is damaged in the rooms file. Move the rooms file away to generate a " +
+		return nil, errors.New("Room grant signing key in database is corrupted. Move the database file aside to generate a " +
 			"new key.")
 	}
 	s.mu.Lock()

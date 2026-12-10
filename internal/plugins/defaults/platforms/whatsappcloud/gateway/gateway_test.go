@@ -23,7 +23,7 @@ import (
 	cloudconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsappcloud/config"
 )
 
-// A Graph API of the test's own, which keeps what the number posts to it
+// fake is a test Graph API HTTP server that records sent messages and uploads.
 type fake struct {
 	mu       sync.Mutex
 	messages []map[string]any
@@ -93,7 +93,7 @@ func connected(t *testing.T, api *fake) (*number, *gatewaytest.Heard) {
 		cloudconfig.BaseURL: server.URL})
 	platform := gatewaytest.Platform(t, Register)
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with a token and a number is not ready")
+		t.Fatal("profile with token and phone number ID is not ready")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	conn, err := platform.Connect(context.Background(), link)
@@ -103,7 +103,7 @@ func connected(t *testing.T, api *fake) (*number, *gatewaytest.Heard) {
 	return conn.(*number), heard
 }
 
-// Posts to the number's address as Meta does, signed with the secret given
+// deliver signs and sends a webhook POST request to the test listener.
 func deliver(t *testing.T, n *number, body any, secret string) int {
 	t.Helper()
 	data, _ := json.Marshal(body)
@@ -135,13 +135,13 @@ func TestWebhook(t *testing.T) {
 	challenge, _ := io.ReadAll(response.Body)
 	response.Body.Close()
 	if string(challenge) != "4242" {
-		t.Errorf("the challenge was answered with %q", challenge)
+		t.Errorf("challenge response = %q, want 4242", challenge)
 	}
 	if response, _ := http.Get("http://" + n.address + "/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=NO&hub.challenge=1"); response.StatusCode != 403 {
-		t.Errorf("a wrong verify token was answered %d", response.StatusCode)
+		t.Errorf("wrong verify token status = %d, want 403", response.StatusCode)
 	}
 	if status := deliver(t, n, value(map[string]any{"from": "15550001", "id": "wamid.X", "type": "text", "text": map[string]any{"body": "no"}}), "WRONG"); status != 403 {
-		t.Errorf("a post signed with another secret was answered %d", status)
+		t.Errorf("wrong signature status = %d, want 403", status)
 	}
 	status := deliver(t, n, value(
 		map[string]any{"from": "15550001", "id": "wamid.1", "timestamp": "1700000000", "type": "text", "text": map[string]any{"body": "hello"},
@@ -152,16 +152,16 @@ func TestWebhook(t *testing.T) {
 			"interactive": map[string]any{"type": "button_reply", "button_reply": map[string]any{"id": "ap:x:once", "title": "Once"}}},
 	), "SECRET")
 	if status != 200 {
-		t.Fatalf("a signed post was answered %d", status)
+		t.Fatalf("signed webhook status = %d, want 200", status)
 	}
 	first := heard.Next(t)
 	if first.ID != "wamid.1" || first.Chat.ID != "15550001" || first.Chat.Kind != gateway.Direct || first.Text != "hello" || first.From.Name != "Ada" ||
 		first.From.Aliases[0] != "+15550001" || first.Reply == nil || first.Reply.ID != "wamid.0" || first.Time.Unix() != 1700000000 {
-		t.Errorf("the text came as %+v", first)
+		t.Errorf("text message = %+v", first)
 	}
 	image := heard.Next(t)
 	if image.Text != "look" || len(image.Files) != 1 || image.Files[0].Kind != gateway.Image || image.Files[0].ID != "MEDIA1" {
-		t.Fatalf("the image came as %+v", image)
+		t.Fatalf("image message = %+v", image)
 	}
 	body, err := n.Fetch(context.Background(), image.Files[0])
 	if err != nil {
@@ -170,13 +170,13 @@ func TestWebhook(t *testing.T) {
 	data, _ := io.ReadAll(body)
 	body.Close()
 	if string(data) != "image bytes" {
-		t.Errorf("the image's bytes came as %q", data)
+		t.Errorf("fetched image = %q", data)
 	}
 	if voice := heard.Next(t); len(voice.Files) != 1 || voice.Files[0].Kind != gateway.Voice {
-		t.Errorf("the voice message came as %+v", voice)
+		t.Errorf("voice message = %+v", voice)
 	}
 	if press := heard.Next(t); press.Press == nil || press.Press.Data != "ap:x:once" || press.Press.Message != "wamid.OUT" {
-		t.Errorf("the picked button came as %+v", press.Press)
+		t.Errorf("button press = %+v", press.Press)
 	}
 }
 
@@ -206,31 +206,31 @@ func TestSend(t *testing.T) {
 	}
 	messages := api.sent()
 	if len(messages) != 6 {
-		t.Fatalf("%d messages went, want 6: %v", len(messages), messages)
+		t.Fatalf("sent %d messages, want 6: %v", len(messages), messages)
 	}
 	if text := messages[0]; text["type"] != "text" || text["to"] != "15550001" || text["text"].(map[string]any)["body"] != "*hi*" ||
 		text["context"].(map[string]any)["message_id"] != "wamid.1" {
-		t.Errorf("the text went as %v", text)
+		t.Errorf("text payload = %v", text)
 	}
 	if kind := messages[1]["interactive"].(map[string]any)["type"]; kind != "button" {
-		t.Errorf("two choices went as %v", kind)
+		t.Errorf("2-button interactive type = %v, want button", kind)
 	}
 	if kind := messages[2]["interactive"].(map[string]any)["type"]; kind != "list" {
-		t.Errorf("four choices went as %v", kind)
+		t.Errorf("4-button interactive type = %v, want list", kind)
 	}
-	// A voice message takes no caption, so its text goes first
+	// Voice notes do not support captions, so accompanying text is sent first.
 	if messages[3]["type"] != "text" || messages[4]["type"] != "audio" || messages[4]["audio"].(map[string]any)["voice"] != true ||
 		messages[4]["audio"].(map[string]any)["id"] != "UP1" {
-		t.Errorf("the voice message went as %v then %v", messages[3], messages[4])
+		t.Errorf("voice payloads = %v then %v", messages[3], messages[4])
 	}
 	if len(api.uploads) != 1 || api.uploads[0] != "note.ogg|audio/ogg; codecs=opus|opus" {
-		t.Errorf("the upload was %v", api.uploads)
+		t.Errorf("uploads = %v", api.uploads)
 	}
 	if image := messages[5]["image"].(map[string]any); messages[5]["type"] != "image" || image["link"] != "https://example.com/a.png" || image["caption"] != "see" {
-		t.Errorf("the image went as %v", messages[5])
+		t.Errorf("image payload = %v", messages[5])
 	}
 
-	// Writing is shown by marking the last message of the user as read
+	// Typing marks the user's most recent message as read.
 	deliver(t, n, value(map[string]any{"from": "15550001", "id": "wamid.9", "type": "text", "text": map[string]any{"body": "x"}}), "SECRET")
 	heard.Next(t)
 	if err := n.Typing(ctx, place); err != nil {
@@ -238,7 +238,7 @@ func TestSend(t *testing.T) {
 	}
 	last := api.sent()
 	if typing := last[len(last)-1]; typing["status"] != "read" || typing["message_id"] != "wamid.9" {
-		t.Errorf("writing was shown with %v", typing)
+		t.Errorf("typing payload = %v", typing)
 	}
 
 	api.mu.Lock()
@@ -246,7 +246,7 @@ func TestSend(t *testing.T) {
 	api.mu.Unlock()
 	_, err = n.Send(ctx, place, gateway.Outgoing{Text: "late"})
 	if _, ok := err.(*gateway.Refusal); !ok || !strings.Contains(err.Error(), "24 hours") {
-		t.Errorf("a message past the day WhatsApp allows gave %v", err)
+		t.Errorf("expired window err = %v", err)
 	}
 }
 
@@ -258,6 +258,6 @@ func TestTokenRefused(t *testing.T) {
 	platform := gatewaytest.Platform(t, Register)
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "access token") {
-		t.Errorf("a token Meta does not take gave %v", err)
+		t.Errorf("invalid token err = %v", err)
 	}
 }

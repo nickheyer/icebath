@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words of the refusals the classifier tells apart, as providers word them in lower case
+// Lowercase substring patterns and error codes used by the failure classifier.
 var (
 	billing = []string{
 		"insufficient credits", "insufficient_quota", "insufficient balance", "credit balance",
@@ -21,19 +21,19 @@ var (
 		"model_not_supported_on_free_tier", "not available on the free tier", "isn't available on the free tier",
 		"hard billing limit",
 	}
-	// A named daily or weekly window, spent unless something says when it resets
+	// Daily or weekly quota windows treated as billing exhaustion unless a reset time is present.
 	longQuotaWindow = []string{
 		"tokens per day", "daily limit", "daily quota", "weekly usage limit", "weekly limit", "reached your session usage limit",
 	}
 	quotaWindow = slices.Concat(longQuotaWindow, []string{"quota exceeded", "quota_exceeded", "upgrade for higher limits"})
-	// A wall the account hit on a 403, 404, 429 or a refusal with no status, which the bare word billing is not
+	// Account-level quota/spending walls on 403/404/429 or statusless errors.
 	accountWall = slices.Concat(billing, quotaWindow, []string{
 		"key limit exceeded", "spending limit", "budget limit", "requires a subscription", "upgrade for access",
 	})
 	wallWords         = slices.Concat(accountWall, []string{"quota", "billing", "free tier", "free-tier"})
 	resourceExhausted = []string{"resource exhausted", "resource_exhausted", "resource-exhausted", "resourceexhausted"}
 	wall403404        = slices.Concat(accountWall, resourceExhausted)
-	// Billing words a provider also sends for a refusal of its content filter, so they prove no spent account
+	// Billing phrases that may also appear in content-filter refusals, marking the verdict unverified.
 	unverifiedBilling = []string{"out of extra usage"}
 	billingCodes      = strs.Set(
 		"insufficient_quota", "billing_not_active", "payment_required", "insufficient_credits",
@@ -50,7 +50,7 @@ var (
 		"rate increased too quickly", "throttlingexception", "too many concurrent requests",
 		"servicequotaexceededexception", "throttling",
 	})
-	// Codes of a rate limit that rotates the credential and asks no fallback
+	// Rate-limit codes that rotate credentials without falling back to another model.
 	rateLimitCodes = strs.Set("resource_exhausted", "throttled", "rate_limit_exceeded")
 	overloaded     = []string{
 		"overloaded", "temporarily overloaded", "service is temporarily overloaded",
@@ -87,12 +87,12 @@ var (
 	memoryCeiling = []string{
 		"memory guard", "memory limit exceeded", "memory_guard_tier", "dynamic ceiling",
 		"memory ceiling", "available memory", "out of memory", "insufficient memory",
-		"prefill would require", "predicted peak would", "prefill safety cap", "metal_cap",
+		"prefill would require", "predicted peak" + " would", "prefill safety cap", "metal_cap",
 	}
 	memoryCodes = strs.Set("prefill_memory_exceeded", "prefill_memory_aborted", "omlx_prefill_memory_exceeded")
-	// Codes that name a context overflow whatever the words around them say
+	// Error codes that always indicate context overflow regardless of surrounding text.
 	overflowCodes = strs.Set("context_length_exceeded", "context_window_exceeded")
-	// Overflow words of a server that reports its validation errors with 422
+	// TGI HTTP 422 context-overflow validation error substrings.
 	tgiOverflow     = []string{"`inputs` tokens + `max_new_tokens`", "`inputs` must have less than"}
 	contextOverflow = slices.Concat([]string{
 		"context length", "context size", "maximum context", "token limit", "too many tokens",
@@ -104,15 +104,15 @@ var (
 		"max input token", "input token", "exceeds the maximum number of input tokens", "maximum allowed input length",
 		"exceeds maximum input length",
 	}, tgiOverflow, []string{"range of input length should be", "must be less than max_seq_len"})
-	// A bad key some providers refuse with 400 rather than 401
+	// Invalid-key phrases some providers return with HTTP 400 instead of 401.
 	auth400 = []string{
 		"incorrect api key provided", "api key not valid", "api_key_invalid", "no connected db", "no api key passed in",
 	}
-	// The reason a Google ErrorInfo entry gives a key it does not know
+	// Google ErrorInfo reason indicating an invalid API key.
 	keyInvalidReasons = strs.Set("API_KEY_INVALID")
-	// A refusal of a model that the account behind a subscription sign-in may never use
+	// Subscription-account model entitlement refusal substring.
 	entitlementMarker = "model is not supported when using codex with a chatgpt account"
-	// Words of a route that does not serve the model it was asked for
+	// Substrings indicating a route or credential does not support the requested model.
 	routeModelRejection = []string{
 		"model is not supported", "model_not_supported", "does not support this model",
 		"is not supported when using", "not supported with this", "not supported for this account",
@@ -149,12 +149,12 @@ var (
 		"unknown parameter", "unsupported parameter", "unrecognized request argument", "unknown_parameter", "unsupported_parameter",
 	}
 	validationCodes = strs.Set("unknown_parameter", "unsupported_parameter")
-	// Codes of a request refused for its shape when a server error status carries them
+	// Error codes indicating invalid request format when returned with HTTP 5xx.
 	validation5xxCodes = strs.Set("unknown_parameter", "unsupported_parameter", "invalid_request_error")
-	// Words beside a parameter a provider refuses
+	// Rejection verbs paired with rejected parameter names.
 	paramRejection = []string{"not supported", "unsupported", "unknown", "unrecognized"}
-	// Words of a refused thinking block whose signature a change of the transcript broke
-	thinkingMutation = []string{"signature", "cannot be modified", "must remain as they were"}
+	// Phrases indicating a thinking block signature was invalidated by transcript edits.
+	thinkingMutation = []string{"signature", "cannot be modified", "must remain" + " as they were"}
 	policyBlocked    = []string{
 		"no endpoints available matching your guardrail", "no endpoints available matching your data policy",
 		"no endpoints found matching your data policy",
@@ -162,12 +162,12 @@ var (
 	accountPolicyBlock   = []string{"blocked for a previous policy violation"}
 	contentPolicyBlocked = []string{
 		"flagged for possible cybersecurity risk", "trusted access for cyber",
-		"violates our usage policies", "violates openai's usage policies", "your request was flagged by",
+		"violates our usage policies", "violates openai's usage policies", "your request was" + " flagged by",
 		"prompt was flagged by our safety", "responses cannot be generated due to safety",
 		"content_filter", "responsibleaipolicyviolation", "new_sensitive",
 		"content exists risk", "data may contain inappropriate content", "data_inspection_failed",
 	}
-	// A guardrail of the account that scanned the request for prompt injection and refused it
+	// Prompt-injection guardrail refusal substrings.
 	promptInjection = []string{"prompt injection patterns detected"}
 	auth            = []string{
 		"invalid api key", "invalid_api_key", "gateway_auth_failed", "authentication", "unauthorized",
@@ -191,7 +191,7 @@ var (
 		"server disconnected", "peer closed connection", "connection reset by peer", "connection was closed",
 		"network connection lost", "unexpected eof", "incomplete chunked read",
 	}
-	// A stream the server closed early, which another try answers and which never means the request was too large
+	// Premature stream close errors that are retryable and do not indicate oversized requests.
 	prematureClose      = []string{"connection reset", "response ended prematurely"}
 	certificateFailures = []string{
 		"certificate verify failed", "certificate_verify_failed", "unable to get local issuer certificate",
@@ -204,7 +204,7 @@ var (
 		"bad record mac", "ssl alert", "tls alert", "ssl handshake failure", "tlsv1 alert", "sslv3 alert",
 		"bad_record_mac", "ssl_alert", "tls_alert", "tls_alert_internal_error", "[ssl:",
 	}
-	// Pages of a firewall or a content network in front of the provider that blocked the request before the provider saw it
+	// Firewall or CDN challenge/block pages returned before reaching the provider.
 	upstreamBlocked = []string{
 		"your request was blocked", "request blocked", "sorry, you have been blocked",
 		"enable javascript and cookies to continue", "cdn-cgi/challenge-platform", "cf-browser-verification",
@@ -217,41 +217,40 @@ var (
 		"not available in your country", "not available in your region", "not supported in your region",
 		"user location is not supported", "region is not supported",
 	}
-	// A proxy that could not reach its upstream, relayed with a status that blames the credential
+	// Proxy upstream connection errors misreported with auth-like status codes.
 	connectRefusal = []string{
 		"all connection attempts failed", "connection refused", "connectionrefused", "econnrefused",
 		"connection aborted", "connection reset by peer", "no route to host",
 		"network is unreachable", "network unreachable",
 	}
-	// Error types of a body that refuses access rather than money
+	// Error types indicating permission denial rather than billing exhaustion.
 	permissionTypes = strs.Set("permission_error", "permission_denied")
-	// Codes some gateways put on a 403 when their upstream is down for a while
+	// Gateway 403 error codes indicating temporary upstream unavailability.
 	transient403Codes = strs.Set("upstream_unavailable")
-	// The words of a relay that stamps server_error on a 403 when the answer of its upstream was unreadable
+	// Relay wrapper text for unreadable upstream responses wrapped as 403 server_error.
 	serverErrorWrapper = []string{"upstream request failed: [server_error]"}
 	renderError        = []string{"error rendering", "rendering prompt", "jinja template", "jinja render"}
 	resetFields        = []string{"resets_in_seconds", "resets_at", "reset_at", "retry_after"}
-	// The words of the breaker that stops asking a provider that sent nothing back too many times in a row
-	staleGiveup = "in a row, so icebath stopped asking"
+	// Substring emitted by the consecutive-stall circuit breaker.
+	staleGiveup = "in a row, so icebath stopped retrying"
 )
 
-// A model id: a digit, a separator or a quote within its first 65 characters, never a word ending in a colon
+// Model ID pattern containing a digit, separator, or quote within 65 characters, excluding trailing colons.
 const modelID = "(?=[^\\s,]{0,64}[\\d\\-:/.'\"`])(?>[^\\s,]{1,96})(?<!:)"
 
-// Regular expressions of the refusals the classifier tells apart, run on lower case text with the meanings of \w, \b and \s for all of
-// Unicode, and with lookaround where the words around a phrase decide
+// Regex matchers for refusal classification on lowercase text.
 var (
-	// The request body named as over a byte cap, never a response or a parameter that names a size
+	// Request body byte-size limits, excluding response-size and parameter-length messages.
 	byteSubject = regexp2.MustCompile(`(?<!response )\b(?:(?:request ?size|(?:request )?(?:body|payload) size)(?: is)? `+
 		`(?:exceed|too large|too big)|request body(?: is)? too large|(?:request )?payload(?: is)? too large|`+
 		`\b(?:decoded|request) body exceeds \d+ bytes)`, regexp2.None)
 	tokenCount = regexp2.MustCompile(`\btokens?\b`, regexp2.None)
-	// A tail that says the account may not use something
+	// Account-gating suffix pattern.
 	gatingTail = regexp.MustCompile(`is not supported (?:when using|for) this account`)
-	// The model named right before a gating tail
+	// Model reference immediately preceding gatingTail.
 	gatedModel = regexp2.MustCompile(`(?:^|[^\w\s,]\s*)(?:(?:the|this|your|requested)\s+(?:`+modelID+`\s+)?model(?:\s+`+modelID+`)?|`+
 		`model\s+`+modelID+`|`+modelID+`\s+model)\s+$`, regexp2.None)
-	// A connection a proxy could not open to what stands behind it
+	// Proxy-to-upstream connection failure pattern.
 	upstreamConnect = regexp2.MustCompile(`\b(?:cannot|can't|could not|couldn't|unable to|failed to) connect to (?:the )?`+
 		`(?:upstream|backend|host|server|origin|endpoint|deployment)\b`, regexp2.None)
 )

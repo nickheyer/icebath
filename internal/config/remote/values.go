@@ -16,17 +16,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config/credential"
 )
 
-// Largest integer a JSON number carries exactly
+// maxSafeInteger is the largest integer representable exactly in IEEE-754 float64 / JSON.
 const maxSafeInteger = 1<<53 - 1
 
-// Value the plane refuses to store, nothing sent
+// ValueError reports a value that cannot be serialized for Remote Config.
 type ValueError struct{ Message string }
 
 func (e *ValueError) Error() string { return e.Message }
 
 func shownPath(path Path) string {
 	if len(path) == 0 {
-		return "The top of the settings"
+		return "The root settings object"
 	}
 	return Encode(path)
 }
@@ -35,7 +35,7 @@ func extend(path Path, seg string) Path {
 	return append(append(Path{}, path...), seg)
 }
 
-// Value as the plane stores it in JSON, a ValueError naming the key when it has no such form
+// toWire converts value into a JSON-compatible representation, returning *ValueError if unsupported.
 func toWire(value any, path Path) (any, error) {
 	switch v := value.(type) {
 	case nil, string, bool:
@@ -50,11 +50,11 @@ func toWire(value any, path Path) (any, error) {
 		return toWire(float64(v), path)
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, &ValueError{shownPath(path) + " holds a number that is not finite, which the remote settings can't keep."}
+			return nil, &ValueError{shownPath(path) + " contains a non-finite number, which remote settings cannot store."}
 		}
 		return v, nil
 	case time.Time:
-		// A YAML timestamp, as text with its microseconds when it has any and its zone offset
+		// Format YAML timestamps as RFC 3339 strings, preserving microsecond precision when non-zero.
 		text := v.Format("2006-01-02T15:04:05")
 		if micro := v.Nanosecond() / 1000; micro != 0 {
 			text += fmt.Sprintf(".%06d", micro)
@@ -94,7 +94,7 @@ func toWire(value any, path Path) (any, error) {
 				return nil, err
 			}
 			if _, dup := out[key]; dup {
-				return nil, &ValueError{fmt.Sprintf("%s can't be saved in the remote settings, because two of its names both become %s.", Encode(extend(path, key)), strconv.Quote(key))}
+				return nil, &ValueError{fmt.Sprintf("%s cannot be saved in remote settings because two keys normalize to %s.", Encode(extend(path, key)), strconv.Quote(key))}
 			}
 			wire, err := toWire(item, extend(path, key))
 			if err != nil {
@@ -113,10 +113,10 @@ func toWire(value any, path Path) (any, error) {
 	if _, binary := value.([]byte); binary {
 		kind = "raw bytes"
 	}
-	return nil, &ValueError{fmt.Sprintf("%s is %s, which remote settings can't store.", shownPath(path), kind)}
+	return nil, &ValueError{fmt.Sprintf("%s is %s, which remote settings cannot store.", shownPath(path), kind)}
 }
 
-// Integer as JSON carries it exactly, a decimal string with a warning beyond what a JSON number holds
+// wireInt returns n as an int if within JSON safe-integer bounds, or logs a warning and returns a decimal string.
 func wireInt(n *big.Int, path Path) any {
 	if n.IsInt64() && n.Int64() >= -maxSafeInteger && n.Int64() <= maxSafeInteger {
 		return int(n.Int64())
@@ -125,7 +125,7 @@ func wireInt(n *big.Int, path Path) any {
 	return n.String()
 }
 
-// Key of a mapping as the plane stores it, a ValueError for a key that is neither text nor a whole number
+// wireKey converts a map key to a string, rejecting non-string, non-integer keys.
 func wireKey(key any, path Path) (string, error) {
 	switch k := key.(type) {
 	case string:
@@ -137,19 +137,18 @@ func wireKey(key any, path Path) (string, error) {
 	case uint64:
 		return strconv.FormatUint(k, 10), nil
 	}
-	return "", &ValueError{fmt.Sprintf("%s has the name %v, which remote settings can't store unquoted. Put the name in quotes.", shownPath(path), key)}
+	return "", &ValueError{fmt.Sprintf("%s has unquoted key %v, which remote settings cannot store. Quote the key name.", shownPath(path), key)}
 }
 
-// The only value besides nothing that a part holding a secret may have on the plane: a reference to a variable
+// reference matches an environment variable reference allowed in place of a raw secret.
 var reference = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 
-// Whether the part at the path holds a secret by its name alone, as the plane judges a write: credential.Secret of the key its parts spell,
-// so only a key at the top reads as a variable of the .env
+// byName checks whether path identifies a credential using credential.Secret.
 func byName(path []string) bool {
 	return credential.Secret(strings.Join(path, "."))
 }
 
-// Visits the value and everything inside it, items of a list taking the key of their list
+// walk traverses value in deterministic order, propagating list parent keys to list elements.
 func walk(value any, path Path, visit func(Path, any) bool) bool {
 	if !visit(path, value) {
 		return false
@@ -171,8 +170,7 @@ func walk(value any, path Path, visit func(Path, any) bool) bool {
 	return true
 }
 
-// First key at or under the path of a set whose value is a secret itself rather than a reference to one, false when none is. The test says
-// which parts hold a secret, handed the parts of a key with an item of a list under the key of its list; nil judges each part by its name
+// secretLiteral returns the first path under value containing a literal secret rather than an empty value or ${VAR} reference.
 func secretLiteral(path Path, value any, secret func(path []string) bool) (Path, bool) {
 	if secret == nil {
 		secret = byName

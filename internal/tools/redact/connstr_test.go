@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// The password of a keyword and value connection string is masked in both grammars, ODBC braces, ADO.NET quotes and libpq conninfo,
-// the keys and the rest of the string kept
+// Connection-string passwords are masked across ODBC braces, ADO.NET quotes, and libpq conninfo while preserving keys and wrappers.
 func TestKvStringsMaskPasswords(t *testing.T) {
 	const (
 		lineSeparator = string(rune(0x2028))
@@ -33,7 +32,7 @@ func TestKvStringsMaskPasswords(t *testing.T) {
 		"psql 'host=db user=app password=s3cretpw'&& echo ok":              "psql 'host=db user=app password=***'&& echo ok",
 		"the pwd= password=s3cretpw host=db":                               "the pwd= password=*** host=db",
 		"host=db user=app password=one\nhost=db user=app password=two\r\n": "host=db user=app password=***\nhost=db user=app password=***\r\n",
-		// Each line ends at its separator, and a value runs through every character but its own stops, so the separator goes with it
+		// Line separators terminate each line; unquoted values scan past non-newline characters up to the stop delimiters.
 		"Server=db;Password=a" + lineSeparator + "host=db password=b" + fileSeparator + "Password=c": "Server=db;Password=***host=db " +
 			"password=***Password=c",
 	} {
@@ -43,7 +42,7 @@ func TestKvStringsMaskPasswords(t *testing.T) {
 	}
 }
 
-// A connection string password masked through the shapes, as a tool result, a terminal read and a file read show it
+// Connection-string passwords are masked through Shapes across default, terminal, and secret-file read modes.
 func TestConnectionStringsThroughShapes(t *testing.T) {
 	for text, secret := range map[string]string{
 		"Host=db;Username=app;Password=s3cretpw;Database=x":  "s3cretpw",
@@ -86,8 +85,8 @@ func TestConnectionStringsThroughShapes(t *testing.T) {
 	}
 }
 
-// In code a template stays, Password={0}, ${DB_PASS} and the format slots of str.format, f-strings and C#, while an ODBC braced
-// literal and a template shaped value that holds another password key are masked
+// Code templates (Password={0}, ${DB_PASS}, format slots) stay intact in code mode,
+// while ODBC braced literals and templates containing nested password keys are masked.
 func TestKvStringsKeepTemplatesInCode(t *testing.T) {
 	for _, slot := range []string{"{0}", "{cfg['pw']}", "{pw!r}", "{ get_pw() }", "{pw}"} {
 		line := "Server=db;PWD=" + slot + ";Database=x"
@@ -117,18 +116,17 @@ func TestKvStringsKeepTemplatesInCode(t *testing.T) {
 	}
 	for _, slot := range []string{"{0}", "{cfg['pw']}", "{pw!r}", "{ get_pw() }", "{ a }", "{_x!s :>10}"} {
 		if !full(formatSlot, slot) {
-			t.Errorf("%q is no format slot", slot)
+			t.Errorf("%q should match as a format slot", slot)
 		}
 	}
 	for _, literal := range []string{"{Zq7x;LmP2}", "{P@ssw0rd!}", "{Tr0ub4dor&3}", "{a#b}", "{pw!x}", "{}x", "{{0}}"} {
 		if full(formatSlot, literal) {
-			t.Errorf("%q read as a format slot", literal)
+			t.Errorf("%q matched as a format slot unexpectedly", literal)
 		}
 	}
 }
 
-// Key values that are no connection string password stay: an empty value, prose with a flag shaped word, a line with no companion key,
-// and a key inside a word
+// Non-credential values (empty passwords, prose, lines without companion keys, and substring keys) stay intact.
 func TestKvStringsKeepNonCredentials(t *testing.T) {
 	for _, text := range []string{
 		"the password= field",
@@ -146,8 +144,8 @@ func TestKvStringsKeepNonCredentials(t *testing.T) {
 	}
 }
 
-// The Azure keys: AccountKey and SharedAccessKey values masked with their keys kept, a shared access signature stopping after its sig=,
-// and source code that only names such a key left alone
+// Azure AccountKey and SharedAccessKey values are masked, SharedAccessSignature stops after sig=,
+// and source code referencing AccountKey properties is preserved.
 func TestConnectionKeys(t *testing.T) {
 	secret := "Zq8xR2vT9pL4mN7kQwErTyUi0=="
 	for text, value := range map[string]string{
@@ -164,7 +162,7 @@ func TestConnectionKeys(t *testing.T) {
 			continue
 		}
 		if got, _, _ := group(m, "value"); got != value {
-			t.Errorf("connKey took %q of %q as the value, not %q", got, text, value)
+			t.Errorf("connKey extracted %q from %q, want %q", got, text, value)
 		}
 		if !hit(connGate, text) {
 			t.Errorf("connGate missed %q", text)
@@ -175,7 +173,7 @@ func TestConnectionKeys(t *testing.T) {
 		"StorageAccountKeyFromVault", "AccountKey = config.Key", "MyAccountKey=abc",
 	} {
 		if m, _ := connKey.FindStringMatch(text); m != nil {
-			t.Errorf("connKey took %q in %q", m.String(), text)
+			t.Errorf("connKey matched %q in %q", m.String(), text)
 		}
 	}
 	for text, kept := range map[string]string{
@@ -191,11 +189,11 @@ func TestConnectionKeys(t *testing.T) {
 	}
 	out := Shapes("DefaultEndpointsProtocol=https;AccountName=acct;AccountKey="+secret+";EndpointSuffix=core.windows.net", Mode{Force: true})
 	if strings.Contains(out, secret) || !strings.Contains(out, "AccountName=acct") {
-		t.Errorf("an Azure storage string came out as %q", out)
+		t.Errorf("Azure storage string redacted as %q", out)
 	}
 }
 
-// Lines end where Python's splitlines ends them, each keeping its line break
+// lineEnd splits text on all Python splitlines line breaks while preserving each line ending.
 func TestLineEnd(t *testing.T) {
 	const (
 		nextLine           = string(rune(0x85))
@@ -212,12 +210,11 @@ func TestLineEnd(t *testing.T) {
 	want := []string{"a\n", "b\r\n", "c\r", "d\v", "e\f", "f\x1c", "g\x1d", "h\x1e", "i" + nextLine, "j" + lineSeparator,
 		"k" + paragraphSeparator, "l"}
 	if strings.Join(lines, "|") != strings.Join(want, "|") {
-		t.Errorf("the lines of %q are %q, not %q", text, lines, want)
+		t.Errorf("got lines %q from %q, want %q", lines, text, want)
 	}
 }
 
-// A run of keys whose template shaped values reach the end of the line is scanned once, in both grammars. Upstream's line holds 6000
-// keys; this one holds 24,000, so a scan that read the rest of the line again at every key would read billions of characters
+// Repeated template-like password keys scan in linear time in both grammars (24,000 keys per line).
 func TestKvStringsScanLinear(t *testing.T) {
 	for head, want := range map[string]string{
 		"Server=db;User Id=sa;Password=x;": "Server=db;User Id=sa;Password=***;${'Password=***",
@@ -228,22 +225,20 @@ func TestKvStringsScanLinear(t *testing.T) {
 			key = "password="
 		}
 		line := head + strings.Repeat("${'"+key, 24000) + "}"
-		linearRun(t, "the scan of 24,000 keys after "+head, func() {
+		linearRun(t, "scanning 24,000 keys after "+head, func() {
 			if got := kvStrings(line, true); got != want {
-				t.Errorf("kvStrings of 24,000 keys gave %q", got[:min(len(got), 120)])
+				t.Errorf("kvStrings(24,000 keys) = %q", got[:min(len(got), 120)])
 			}
 		})
-		// Upstream times the whole terminal pass over such a line, every other pass of the shapes included
-		linearRun(t, "the shapes of 24,000 keys after "+head, func() {
+		linearRun(t, "Shapes over 24,000 keys after "+head, func() {
 			if got := Shapes(line, Mode{Force: true, Code: true}); !strings.HasSuffix(got, key+"***") || strings.Contains(got, "Password=x;") {
-				t.Errorf("the shapes of 24,000 keys gave %q", got[:min(len(got), 120)])
+				t.Errorf("Shapes(24,000 keys) = %q", got[:min(len(got), 120)])
 			}
 		})
 	}
 }
 
-// Python's IGNORECASE reads the dotted capital I and the dotless i as i: a companion key, a field after a ;, the SharedAccessSignature key,
-// its sig= and a base64 run so cased read as they do in any other case
+// Python IGNORECASE folds Turkish dotted 'İ' and dotless 'ı' to 'i' across companion keys, semicolon fields, and Azure keys.
 func TestConnectionStringsReadIAsPythonIgnorecase(t *testing.T) {
 	dotted, dotless := string(rune(0x130)), string(rune(0x131))
 	for text, want := range map[string]string{
@@ -276,7 +271,7 @@ func TestConnectionStringsReadIAsPythonIgnorecase(t *testing.T) {
 			continue
 		}
 		if got, _, _ := group(m, "value"); got != value {
-			t.Errorf("connKey took %q of %q as the value, not %q", got, text, value)
+			t.Errorf("connKey extracted %q from %q, want %q", got, text, value)
 		}
 		if !hit(connGate, text) {
 			t.Errorf("connGate missed %q", text)

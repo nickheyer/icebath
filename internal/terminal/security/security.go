@@ -14,8 +14,7 @@ import (
 
 type checks struct{}
 
-// What the agent's commands are handed that they should not have: the sudo password, keys passed through to them, and files of keys copied
-// into remote sandboxes
+// Register adds security checks for saved sudo passwords, credential env passthrough, and sandbox credential files.
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
@@ -28,33 +27,33 @@ func (checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Whether the sudo password is kept for the agent's commands, which then take every right on this computer whenever they ask
+// sudo checks whether a static sudo password is saved in configuration.
 func sudo(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if cfg.GetString(terminalconfig.SudoPassword) == "" {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.High, Title: "The agent can use your saved sudo password",
-		About: "Any agent command can use the saved password to run as root. A malicious prompt could gain full access without asking you for a password.",
+	finding := security.Finding{Severity: security.High, Title: "Saved sudo password is active",
+		About: "Any agent command can use the saved password to run as root. A malicious prompt could gain full access without a password prompt.",
 		Fix:   "Clear Sudo in Terminal settings to enter the password once per session when needed."}
 	_, setting, _ := cfg.Setting(terminalconfig.SudoPassword)
 	switch source, variable := cfg.Source(setting); {
 	case source == config.FromFile:
-		finding.Repairs = "Clears the saved sudo password. Sessions will ask for it when needed."
+		finding.Repairs = "Clears the saved sudo password so sessions prompt when needed."
 		finding.Repair = func(context.Context) (string, error) {
 			if err := cfg.Set(terminalconfig.SudoPassword, nil); err != nil {
 				return "", err
 			}
-			return "The saved sudo password was cleared.", nil
+			return "Cleared saved sudo password.", nil
 		}
 	case source == config.FromEnvironment && cfg.EnvOrigin(variable) == "":
-		finding.Fix = "Remove " + variable + " from the profile's .env file and the environment used to start icebath."
+		finding.Fix = "Remove " + variable + " from the profile .env file and startup environment."
 		if _, held := cfg.Dotenv()[variable]; held {
-			finding.Repairs = "Removes " + variable + " from the profile's .env file."
+			finding.Repairs = "Removes " + variable + " from the profile .env file."
 			finding.Repair = func(context.Context) (string, error) {
 				if _, err := cfg.RemoveEnv(variable); err != nil {
 					return "", err
 				}
-				return variable + " was removed from .env. Also remove it from the environment before restarting icebath.", nil
+				return "Removed " + variable + " from .env. Also remove it from the startup environment before restarting icebath.", nil
 			}
 		}
 	case source == config.FromEnvironment:
@@ -63,11 +62,10 @@ func sudo(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return []security.Finding{finding}, nil
 }
 
-// Words in the name of a variable that holds a secret
+// Matches environment variable names likely to hold secrets.
 var secretName = regexp.MustCompile(`(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?|AUTH|SESSION|COOKIE)(?:_|$)`)
 
-// Whether variables that hold keys are passed through to the agent's commands, which then read them, send them anywhere and leave them in
-// their output
+// passthrough checks whether secret-like environment variables are exposed via env_passthrough.
 func passthrough(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed := cfg.GetStringSlice(terminalconfig.EnvPassthrough)
 	var secret []string
@@ -79,25 +77,24 @@ func passthrough(_ context.Context, cfg *config.Config) ([]security.Finding, err
 	if len(secret) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "The agent's commands see " + strings.Join(secret, ", "),
-		About: "Passthrough in the terminal settings gives these variables to every command the agent runs, so a command injected by a " +
-			"malicious prompt can read the keys and send them anywhere.",
-		Fix:     "Remove them from Passthrough, and pass a key only to the command that needs it.",
-		Repairs: "Removes " + strings.Join(secret, ", ") + " out of Passthrough.",
+	return []security.Finding{{Severity: security.Medium, Title: "Agent commands receive " + strings.Join(secret, ", "),
+		About:   "Passthrough exposes these variables to every agent command, allowing prompt-injected commands to read and exfiltrate them.",
+		Fix:     "Remove them from Passthrough, and pass keys only to commands that need them.",
+		Repairs: "Removes " + strings.Join(secret, ", ") + " from Passthrough.",
 		Repair: func(context.Context) (string, error) {
 			kept := slices.DeleteFunc(slices.Clone(listed), func(name string) bool { return slices.Contains(secret, strings.TrimSpace(name)) })
 			if err := cfg.Set(terminalconfig.EnvPassthrough, kept); err != nil {
 				return "", err
 			}
-			return "The agent's commands no longer see " + strings.Join(secret, ", ") + ".", nil
+			return "Removed " + strings.Join(secret, ", ") + " from Passthrough.", nil
 		}}}, nil
 }
 
-// Names of files that hold keys
+// Matches filenames commonly used for credentials or private keys.
 var keyFile = regexp.MustCompile(`(?i)(?:^\.env(?:\..+)?$|\.pem$|\.key$|\.p12$|\.pfx$|^id_(?:rsa|ed25519|ecdsa|dsa)$|credentials|` +
 	`secrets?|token|\.netrc$|auth\.json$)`)
 
-// Whether files of keys of the profile are copied into the sandboxes of remote services, whose machines then hold them
+// files checks whether credential or key files are copied into remote sandboxes.
 func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed := cfg.GetStringSlice(terminalconfig.CredentialFiles)
 	var keys []string
@@ -110,7 +107,6 @@ func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Low, Title: "Key files are copied into remote sandboxes",
-		About: "Files in the terminal settings include " + strings.Join(keys, ", ") + ", which are copied into cloud service sandboxes, " +
-			"so those machines and their operators have your keys for the sandbox's lifetime.",
-		Fix: "Only list files in Files that the sandbox commands need, and use keys created just for that sandbox."}}, nil
+		About: "Files lists " + strings.Join(keys, ", ") + ", which are copied into remote sandboxes and remain accessible to those hosts and their operators for the sandbox lifetime.",
+		Fix:   "Include only files required by sandbox commands, using dedicated sandbox-scoped keys."}}, nil
 }

@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Register registers the model list settings. picks is the kind of thing a provider is to the app's pickers.
+// Register registers model list settings. picks specifies the provider picker kind.
 func Register(cfg *config.Config, picks string) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -28,8 +28,7 @@ func Register(cfg *config.Config, picks string) {
 	}})
 }
 
-// Guards registers the settings of the checks a picked model goes through before it takes effect. model is the kind of thing a model is
-// to the app's pickers.
+// Guards registers model guard settings. model specifies the model picker kind.
 func Guards(cfg *config.Config, model string) {
 	cfg.Register(config.Sections{{
 		Key:    GuardsKey,

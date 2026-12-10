@@ -1,4 +1,4 @@
-// Connect service of speech, through which voice input and the pages of Voice reach the voices and recognizers of the server's profiles
+// Package server implements the speech Connect RPC service.
 package server
 
 import (
@@ -34,25 +34,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest recording a client uploads for one transcription
+// recordingCap is the maximum audio upload size for transcription.
 const recordingCap = 200 << 20
 
-// Extension a recording may carry
+// formats matches valid audio file extensions.
 var formats = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 
 type service struct {
 	config   *config.Config
 	speech   *speech.Speech
 	profiles *profile.Profiles
-	// approvals asks the session's person before a voice action installs a program, as a tool's install asks
+	// approvals prompts for user confirmation before voice actions install packages.
 	approvals *approvals.Approvals
 
 	mu sync.Mutex
-	// Live transcriptions by id
+	// lives tracks active live transcription sessions by ID.
 	lives map[string]*live
 }
 
-// One live transcription: the recognizer's session, the rate fed to it and where its events go
+// live tracks one active streaming transcription session.
 type live struct {
 	session  speech.Live
 	resample *speech.Resampler
@@ -69,7 +69,7 @@ func (s *service) Mount(services *connect.Server) {
 	speechv1connect.RegisterSpeechServiceHandler(services, s)
 }
 
-// Speech of the profile a request names, otherwise of its window's, otherwise the one in use
+// job resolves the profile speech job for the request.
 func (s *service) job(ctx context.Context, name string) (*speech.Job, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -78,7 +78,7 @@ func (s *service) job(ctx context.Context, name string) (*speech.Job, error) {
 	return s.speech.Job(cfg).For(ctx), nil
 }
 
-// Speech of the profile a request names, as job finds it, for one reading of how its services stand
+// reading resolves the profile speech job for status inspection.
 func (s *service) reading(ctx context.Context, name string) (*speech.Job, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -102,7 +102,7 @@ func (s *service) Voice(ctx context.Context, request *speechv1.VoiceRequest) (*s
 		StopPhrases: speech.StopPhrases(cfg), ThinkingSound: cfg.GetBool(speechconfig.ThinkingSound),
 		EchoTranscripts: cfg.GetBool(speechconfig.EchoTranscripts),
 	}
-	// How recognition, the voice and the wake word stand are asked side by side
+	// Query recognition, speaking, and wake word status concurrently.
 	var heard *speechv1.Recognition
 	var spoken *speechv1.Speaking
 	var woken *speechv1.Wake
@@ -114,7 +114,7 @@ func (s *service) Voice(ctx context.Context, request *speechv1.VoiceRequest) (*s
 	return &speechv1.VoiceReply{Profile: cfg.Profile(), Mode: mode, Recognition: heard, Speaking: spoken, Wake: woken}, nil
 }
 
-// How the profile's speech recognition stands, from the one answer of the speech host
+// recognition builds the recognition status message from a speech job.
 func recognition(ctx context.Context, job *speech.Job) *speechv1.Recognition {
 	cfg := job.Config
 	r := job.Recognition(ctx)
@@ -124,14 +124,14 @@ func recognition(ctx context.Context, job *speech.Job) *speechv1.Recognition {
 	return out
 }
 
-// How the profile's voice stands, from the one answer of the speech host
+// speaking builds the speaking status message from a speech job.
 func speaking(job *speech.Job) *speechv1.Speaking {
 	s := job.Speaking()
 	return &speechv1.Speaking{Voice: s.Name, Title: cmp.Or(s.Voice.Title, s.Name), Ready: s.Hindrance == nil, Streams: job.Streams(),
 		Least: int32(max(1, job.Config.GetInt(speechconfig.StreamingMinLen))), State: s.Standing.State, Hindrance: hindrance(s.Hindrance)}
 }
 
-// What keeps a part of voice from working, nil while nothing does
+// hindrance converts a speech.Hindrance into its protobuf representation.
 func hindrance(h *speech.Hindrance) *speechv1.Hindrance {
 	if h == nil {
 		return nil
@@ -139,9 +139,7 @@ func hindrance(h *speech.Hindrance) *speechv1.Hindrance {
 	return &speechv1.Hindrance{Cause: h.Cause, Lack: speechv1.Lack(h.Lack), Service: h.Service, Install: h.Install}
 }
 
-// Wake settings of the profile, with the phrase of every wake enabled profile when routing is on: each as it reads, every reference in it
-// read as the variable it names, since the listener is armed with them, its microphone, phrase, model files and keywords. The rows of the
-// page of the wake word show each setting as it is written, read from the settings themselves
+// wake returns resolved wake word settings and enrolled profile phrases when routing is enabled.
 func (s *service) wake(job *speech.Job) *speechv1.Wake {
 	cfg := job.Config
 	settings := map[string]string{}
@@ -171,7 +169,7 @@ func (s *service) wake(job *speech.Job) *speechv1.Wake {
 	return wake
 }
 
-// Phrase of every wake enabled profile, the one in effect for each
+// enrolled returns the active wake phrase for each profile with wake word enabled.
 func (s *service) enrolled() []*speechv1.Phrase {
 	names, err := s.profiles.List()
 	if err != nil {
@@ -188,8 +186,7 @@ func (s *service) enrolled() []*speechv1.Phrase {
 	return out
 }
 
-// asking returns a voice action's job, which asks the session's approvals before it installs a program, as a tool's install asks.
-// The returned Install gets the first program that was refused.
+// asking creates a speech job that prompts for approval before installing packages.
 func (s *service) asking(ctx context.Context, name, session string) (context.Context, *speech.Job, *speechv1.Install, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -220,7 +217,7 @@ func (s *service) Speak(ctx context.Context, request *speechv1.SpeakRequest, out
 			return out.Send(&speechv1.Audio{Part: &speechv1.Audio_Clip{Clip: &speechv1.Clip{Format: format, Rate: int32(rate)}}})
 		},
 		Data: func(data []byte) error {
-			// Messages stay well under the transport's limit
+			// Chunk audio data to stay below the RPC message size limit.
 			for len(data) > 0 {
 				n := min(len(data), 256<<10)
 				if err := out.Send(&speechv1.Audio{Part: &speechv1.Audio_Data{Data: data[:n]}}); err != nil {
@@ -232,7 +229,7 @@ func (s *service) Speak(ctx context.Context, request *speechv1.SpeakRequest, out
 		},
 	}
 	err = job.Speak(ctx, request.GetText(), request.GetLive(), sink)
-	// A refused install turns voice off in the app
+	// Disable voice mode in the client if a required package installation was declined.
 	if refused.GetProgram() != "" {
 		return out.Send(&speechv1.Audio{Part: &speechv1.Audio_Install{Install: refused}})
 	}
@@ -254,13 +251,13 @@ func (s *service) Transcribe(ctx context.Context, request *speechv1.TranscribeRe
 	}
 	format := strings.ToLower(strings.TrimPrefix(request.GetFormat(), "."))
 	if !formats.MatchString(format) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q is not an audio file extension.", request.GetFormat()))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q is not a valid audio file extension.", request.GetFormat()))
 	}
 	if len(request.GetAudio()) == 0 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The recording is empty.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Recording is empty.")
 	}
 	if len(request.GetAudio()) > recordingCap {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("The recording is larger than %d MB.", recordingCap>>20))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("Recording exceeds %d MB.", recordingCap>>20))
 	}
 	dir, err := os.MkdirTemp(job.Scratch(), "icebath-recording-")
 	if err != nil {
@@ -272,7 +269,7 @@ func (s *service) Transcribe(ctx context.Context, request *speechv1.TranscribeRe
 		return nil, err
 	}
 	heard := transcript(job.Recording(ctx, path))
-	// A refused install turns voice off in the app
+	// Disable voice mode in the client if a required package installation was declined.
 	if refused.GetProgram() != "" {
 		heard.Install = refused
 	}
@@ -311,7 +308,7 @@ func (s *service) Listen(ctx context.Context, request *speechv1.ListenRequest, o
 	if err := out.Send(&speechv1.Heard{Event: &speechv1.Heard_Opened{Opened: &speechv1.Opened{Id: id, Provider: name}}}); err != nil {
 		return err
 	}
-	// A recognizer that hears where the speaker stopped says so once, which ends the recording there
+	// Signal end-of-speech once if the recognizer supports endpointing.
 	var ended <-chan struct{}
 	if endpointed, ok := session.(speech.Endpointed); ok {
 		ended = endpointed.Ended()
@@ -335,8 +332,7 @@ func (s *service) Listen(ctx context.Context, request *speechv1.ListenRequest, o
 	}
 }
 
-// Feeds the live transcription of the id, which only the caller its Listen answered holds: a window that hears for the profiles wake
-// routing reaches feeds the one it opened for each
+// Feed sends audio samples or control signals to an active live transcription session.
 func (s *service) Feed(ctx context.Context, request *speechv1.FeedRequest) (*speechv1.FeedReply, error) {
 	s.mu.Lock()
 	l, ok := s.lives[request.GetId()]
@@ -378,7 +374,7 @@ func (s *service) Lease(ctx context.Context, request *speechv1.LeaseRequest) (*s
 	if lease == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "A lease needs a name.")
 	}
-	// Warming loads a local engine, which outlives the call
+	// Warming loads a local engine that outlives the RPC.
 	bound := context.WithoutCancel(ctx)
 	if request.GetActive() {
 		go s.speech.Acquire(bound, job, lease)
@@ -388,8 +384,7 @@ func (s *service) Lease(ctx context.Context, request *speechv1.LeaseRequest) (*s
 	return &speechv1.LeaseReply{}, nil
 }
 
-// Settings of a service picked from lists, with their values now as written, which the page of the service shows and puts in the field a
-// value is typed in, so no variable's value is shown or kept for a reference to it. The lists themselves read when one is opened
+// choices returns raw written setting values for service picker fields.
 func choices(job *speech.Job, given []speech.Choices) []*speechv1.Choice {
 	var out []*speechv1.Choice
 	for _, c := range given {
@@ -422,7 +417,7 @@ func setup(job *speech.Job, given speech.Setup) *speechv1.Setup {
 	return out
 }
 
-// Fills the row of a service as its page shows it: its state from the one answer of the speech host, In use for the one in use that runs
+// offered populates a service row with its resolved status and metadata.
 func offered(row *speechv1.Service, title, about string, local bool, standing speech.Standing, inUse bool) {
 	state := standing.State
 	if inUse && standing.Hindrance == nil {
@@ -432,7 +427,7 @@ func offered(row *speechv1.Service, title, about string, local bool, standing sp
 	row.State, row.Hindrance, row.InUse = state, hindrance(standing.Hindrance), inUse
 }
 
-// Items whose name no item before them took, in their order
+// distinct deduplicates items by name while preserving order.
 func distinct[T any](items []T, name func(T) string) []T {
 	seen := map[string]bool{}
 	return slices.DeleteFunc(items, func(item T) bool {
@@ -448,16 +443,15 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 		return nil, err
 	}
 	cfg := job.Config
-	// Each check may look for a program, a model or a key, bounded together
+	// Bound local program, model, and key checks together.
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	voices := distinct(s.speech.Voices(cfg), func(v speech.Voice) string { return v.Name })
-	// Recognizers by rank, the order Automatic tries them in, those of no rank after
+	// Sort recognizers by priority rank, placing unranked engines last.
 	recognizers := s.speech.Recognizers(cfg)
 	slices.SortStableFunc(recognizers, func(a, b speech.Recognizer) int { return rank(a.Rank) - rank(b.Rank) })
 	recognizers = distinct(recognizers, func(r speech.Recognizer) string { return r.Name })
-	// Every service is asked how it stands and read for its page side by side. Which is in use, and which Automatic stands for, answer from
-	// the standings the reading keeps
+	// Evaluate all services and active selections concurrently.
 	voiceRows, voiceStandings := make([]*speechv1.Service, len(voices)), make([]speech.Standing, len(voices))
 	recognizerRows, recognizerStandings := make([]*speechv1.Service, len(recognizers)), make([]speech.Standing, len(recognizers))
 	var speaking speech.Speaking
@@ -501,8 +495,7 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 	return reply, nil
 }
 
-// What the page of a service shows besides its state: its setup, its settings picked from lists, its own section of settings, and for a
-// program of yours the fields of its entry with their values
+// detail populates setup metadata, choices, section name, and custom program fields.
 func (s *service) detail(job *speech.Job, row *speechv1.Service, given speech.Setup, picks []speech.Choices, section string, program bool) {
 	cfg := job.Config
 	row.Setup, row.Choices, row.Program = setup(job, given), choices(job, picks), program
@@ -518,7 +511,7 @@ func (s *service) detail(job *speech.Job, row *speechv1.Service, given speech.Se
 	if !ok || table.Entry == nil || key == "" {
 		return
 	}
-	// The fields as the settings file writes them, every reference kept, which the page shows and puts in the field a value is typed in
+	// Read raw field values so env var references remain unexpanded.
 	entry := cast.ToStringMap(cfg.Stored(key))
 	for _, field := range table.Entry.Fields {
 		held := entry[field.Key]
@@ -551,11 +544,11 @@ func (s *service) detail(job *speech.Job, row *speechv1.Service, given speech.Se
 	}
 }
 
-// Kinds of a setting as the settings service names them
+// kinds maps internal config kinds to protobuf setting kinds.
 var kinds = map[config.Kind]configv1.Kind{config.Toggle: configv1.Kind_KIND_TOGGLE, config.Number: configv1.Kind_KIND_NUMBER, config.List: configv1.Kind_KIND_LIST,
 	config.Table: configv1.Kind_KIND_TABLE, config.Duration: configv1.Kind_KIND_DURATION, config.Choice: configv1.Kind_KIND_CHOICE, config.Text: configv1.Kind_KIND_TEXT}
 
-// Programs of yours of the section's kind
+// programs returns custom programs for the given config section.
 func (s *service) programs(section string) speech.Programs {
 	if section == speechconfig.STT {
 		return s.speech.RecognitionPrograms()
@@ -563,7 +556,7 @@ func (s *service) programs(section string) speech.Programs {
 	return s.speech.SpeechPrograms()
 }
 
-// Programs of yours of the kind asked for
+// kind returns custom programs for the requested protobuf kind.
 func (s *service) kind(kind speechv1.Kind) (speech.Programs, error) {
 	switch kind {
 	case speechv1.Kind_KIND_VOICE:
@@ -571,10 +564,10 @@ func (s *service) kind(kind speechv1.Kind) (speech.Programs, error) {
 	case speechv1.Kind_KIND_RECOGNIZER:
 		return s.speech.RecognitionPrograms(), nil
 	}
-	return speech.Programs{}, connect.NewError(connect.CodeInvalidArgument, "Say whether the program reads text aloud or turns speech into text.")
+	return speech.Programs{}, connect.NewError(connect.CodeInvalidArgument, "Specify whether the program is for text-to-speech or speech-to-text.")
 }
 
-// Refusal of a change to programs of yours, the reason a user reads kept whole
+// refused converts a program configuration error into a Connect error.
 func refused(err error) error {
 	if err == nil {
 		return nil
@@ -645,8 +638,7 @@ func (s *service) RemoveProgram(ctx context.Context, request *speechv1.RemovePro
 	return &speechv1.ProgramReply{Name: name, Chosen: chosen}, nil
 }
 
-// Microphones of the computer the server runs on, by the names the Microphone setting takes: what icebath voice microphones lists, for a
-// person who sets the microphone from the command line. The app lists those of its own computer itself, since its wake word listens there
+// Microphones lists audio input devices on the server host.
 func (s *service) Microphones(context.Context, *speechv1.MicrophonesRequest) (*speechv1.MicrophonesReply, error) {
 	found, err := voice.Microphones()
 	if err != nil {
@@ -659,7 +651,7 @@ func (s *service) Microphones(context.Context, *speechv1.MicrophonesRequest) (*s
 	return reply, nil
 }
 
-// Place of a rank among others, no rank last
+// rank returns the sort key for recognizer priority, placing 0 last.
 func rank(n int) int {
 	if n == 0 {
 		return 1 << 20
@@ -687,7 +679,7 @@ func (s *service) Values(ctx context.Context, request *speechv1.ValuesRequest) (
 		if c.Setting != request.GetSetting() {
 			continue
 		}
-		// A list may ask a service or read a catalog
+		// Fetching choices may query a remote service or catalog.
 		bounded, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		picks, err := c.List(bounded, job)
@@ -700,10 +692,10 @@ func (s *service) Values(ctx context.Context, request *speechv1.ValuesRequest) (
 		}
 		return reply, nil
 	}
-	return nil, connect.NewError(connect.CodeNotFound, request.GetService()+" picks no "+request.GetSetting()+" from a list.")
+	return nil, connect.NewError(connect.CodeNotFound, request.GetService()+" does not provide choices for "+request.GetSetting()+".")
 }
 
-// Local services first
+// boolOrder sorts true values before false.
 func boolOrder(a, b bool) int {
 	switch {
 	case a == b:

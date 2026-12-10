@@ -18,25 +18,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Variable a process stamps on each long-lived child it owns, naming the key of its own record and the child's purpose
+// SpawnEnv stamps long-lived child processes with the spawner's key and purpose.
 const SpawnEnv = "ICEBATH_SPAWN"
 
 const spawnTagVersion = "v2"
 
-// This process's record, which keeps the long-lived children it starts. nil until main.go hands it over
+// Process record tracking long-lived child processes, populated by main.go.
 var self atomic.Pointer[running.Self]
 
-// Has the long-lived children of this process kept in its record from now on
+// Running attaches the process record used to track long-lived children.
 func (t *Terminal) Running(s *running.Self) {
 	self.Store(s)
 }
 
-// Tag a long-lived child of this process is stamped with, under SpawnEnv
+// SpawnTag formats the SpawnEnv value for a child with purpose.
 func SpawnTag(purpose string) string {
 	return strings.Join([]string{spawnTagVersion, self.Load().Key(), purpose}, ":")
 }
 
-// Key of the icebath process that started this one, read from the tag it was given. Empty when no icebath process started it
+// SpawnedBy returns the spawning icebath process key from SpawnEnv, or empty if absent.
 func SpawnedBy() string {
 	parts := strings.Split(os.Getenv(SpawnEnv), ":")
 	if len(parts) != 3 || parts[0] != spawnTagVersion {
@@ -45,7 +45,7 @@ func SpawnedBy() string {
 	return parts[1]
 }
 
-// Boot of this computer, empty where the system names none
+// bootID returns the host boot ID on Linux, or empty if unavailable.
 func bootID() string {
 	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
@@ -54,7 +54,7 @@ func bootID() string {
 	return strings.TrimSpace(string(data))
 }
 
-// Adds a child this process just started to its record, dropping children that have ended
+// RegisterChild adds a started child process to the active process record and prunes dead entries.
 func RegisterChild(cfg *config.Config, pid int, purpose string) {
 	s := self.Load()
 	if pid <= 0 || s == nil {
@@ -73,11 +73,11 @@ func RegisterChild(cfg *config.Config, pid int, purpose string) {
 		p.Children = append(slices.DeleteFunc(p.Children, func(c running.Child) bool { return c.PID == pid || !ChildRunning(c) }), child)
 	})
 	if err != nil {
-		log.Debug().Err(err).Msg("A child could not be added to this process's record")
+		log.Debug().Err(err).Msg("Failed to record child process")
 	}
 }
 
-// Command line of a process of this machine, from /proc or else ps. nil when it can't be read
+// cmdline returns a host PID's argument list via /proc or ps, or nil on failure.
 func cmdline(pid int) []string {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
@@ -94,7 +94,7 @@ func cmdline(pid int) []string {
 	return argv
 }
 
-// Whether the child still runs as the program recorded, proven by its start time and the boot it started in
+// ChildRunning reports whether c is still running with its recorded start time and boot ID.
 func ChildRunning(c running.Child) bool {
 	if c.PID <= 0 || c.Start == 0 || !alive(c.PID) {
 		return false
@@ -106,7 +106,7 @@ func ChildRunning(c running.Child) bool {
 	return ok && current == c.Start
 }
 
-// Long-lived programs started by icebath processes of the settings folder that still run, including those whose process ended
+// Children returns all live child processes recorded under cfg's config directory, including orphans.
 func Children(cfg *config.Config) []running.Child {
 	var out []running.Child
 	for _, p := range running.List(cfg.Dir()) {
@@ -117,14 +117,12 @@ func Children(cfg *config.Config) []running.Child {
 		}
 	}
 	if err := running.PruneOrphans(cfg.Dir(), ChildRunning); err != nil {
-		log.Debug().Err(err).Msg("The programs of ended icebath processes could not be pruned")
+		log.Debug().Err(err).Msg("Failed to prune exited child processes")
 	}
 	return append(out, running.Orphans(cfg.Dir())...)
 }
 
-// Whether a long-lived program an icebath process started may still run and write a log of its own: one this process started that still
-// runs, otherwise one the settings folder keeps of an icebath that ended. One look at the size of the file of those while this process runs
-// none, as each other icebath answers for the programs it started
+// Outliving reports whether any child process started by icebath is still running under cfg's config directory.
 func Outliving(cfg *config.Config) bool {
 	if s := self.Load(); s != nil {
 		for _, child := range s.Process().Children {

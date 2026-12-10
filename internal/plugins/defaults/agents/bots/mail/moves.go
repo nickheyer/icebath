@@ -7,11 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// How long the claim of an icebath on a delivery holds unless it renews it, which it does every third of that while it follows it
+// Lease is the claim duration for an active delivery, renewed periodically while processing.
 const Lease = 30 * time.Second
 
-// Takes the delivery for the icebath of the process to follow: it waits, no other icebath's claim holds it, and in its lane it is the
-// first that waits and nothing else is followed. The delivery as it stands, and whether it was taken
+// Claim acquires a lease on the head-of-lane queued delivery for process.
 func (s *Store) Claim(ctx context.Context, id, process string) (Delivery, bool, error) {
 	var found Delivery
 	var taken bool
@@ -50,8 +49,7 @@ func (s *Store) Claim(ctx context.Context, id, process string) (Delivery, bool, 
 	return found, taken, err
 }
 
-// Says the delivery the process holds is sent into the session as the run given, one more try of it. ErrStale once the process no longer
-// holds it
+// Launch records the assigned session and run ID and increments Tries, returning ErrStale if the lease was lost.
 func (s *Store) Launch(ctx context.Context, id, process, session, run string) (Delivery, error) {
 	return s.move(ctx, id, func(t *tx) (bool, error) {
 		return one(t.ExecContext(ctx, `UPDATE deliveries SET session = ?, run = ?, tries = tries + 1, expires_at = ?, updated_at = ?
@@ -60,7 +58,7 @@ func (s *Store) Launch(ctx context.Context, id, process, session, run string) (D
 	})
 }
 
-// Says the reply to the delivery the process holds began. ErrStale once the process no longer holds it
+// Begin transitions a leased delivery to Running, returning ErrStale if the lease was lost.
 func (s *Store) Begin(ctx context.Context, id, process string) (Delivery, error) {
 	return s.move(ctx, id, func(t *tx) (bool, error) {
 		changed, err := one(t.ExecContext(ctx, `UPDATE deliveries SET status = ?, started_at = COALESCE(started_at, ?), updated_at = ?
@@ -68,15 +66,14 @@ func (s *Store) Begin(ctx context.Context, id, process string) (Delivery, error)
 		if err != nil || changed {
 			return changed, err
 		}
-		// Begun already, by an earlier step of the same try
+		// Allow idempotent retries when already Running under the same lease.
 		var status, holder string
 		err = t.QueryRowContext(ctx, `SELECT status, process FROM deliveries WHERE id = ?`, id).Scan(&status, &holder)
 		return err == nil && status == Running && holder == process, err
 	})
 }
 
-// Renews the claim of the process on the delivery: the delivery as it stands, a stop asked of it among it, and false once the process no
-// longer holds it
+// Renew extends the delivery lease for process and reports whether it is still active.
 func (s *Store) Renew(ctx context.Context, id, process string) (Delivery, bool, error) {
 	var found Delivery
 	var held bool
@@ -93,8 +90,7 @@ func (s *Store) Renew(ctx context.Context, id, process string) (Delivery, bool, 
 	return found, held, err
 }
 
-// Ends the delivery the process holds as the end says, and admits the answer that goes back to the bot that sent it in the same write,
-// so no delivery ever ends without its answer. ErrStale once the process no longer holds it
+// Finish marks a leased delivery terminal and atomically inserts any answer delivery, returning ErrStale if the lease was lost.
 func (s *Store) Finish(ctx context.Context, id, process string, end End) (Delivery, error) {
 	return s.move(ctx, id, func(t *tx) (bool, error) {
 		answered := ""
@@ -111,15 +107,14 @@ func (s *Store) Finish(ctx context.Context, id, process string, end End) (Delive
 			process = '', expires_at = 0, ended_at = ?, updated_at = ? WHERE id = ? AND process = ? AND status IN (?, ?)`, end.Status,
 			end.Reason, end.Error, end.Reply, flag(end.Silent), answered, t.stamp(), t.stamp(), id, process, Queued, Running))
 		if err != nil || !changed {
-			// The answer goes back only with the end it tells of
+			// Keep the transaction atomic so an answer is never inserted if Finish fails.
 			return false, err
 		}
 		return true, nil
 	})
 }
 
-// Puts the delivery the process holds back to wait for its place, the claim let go: cut says its icebath went away or stopped under it
-// before its reply began. ErrStale once the process no longer holds it
+// Requeue returns a leased delivery to Queued, incrementing Cuts when interrupted before the reply began.
 func (s *Store) Requeue(ctx context.Context, id, process string, cut bool) (Delivery, error) {
 	return s.move(ctx, id, func(t *tx) (bool, error) {
 		return one(t.ExecContext(ctx, `UPDATE deliveries SET status = ?, process = '', expires_at = 0, run = '', started_at = NULL,
@@ -128,7 +123,7 @@ func (s *Store) Requeue(ctx context.Context, id, process string, cut bool) (Deli
 	})
 }
 
-// Runs the move of a delivery within one write, and gives the delivery as it stands after it. ErrStale when the move found it changed
+// move runs a delivery state transition inside a write transaction, returning ErrStale if no row matched.
 func (s *Store) move(ctx context.Context, id string, change func(t *tx) (bool, error)) (Delivery, error) {
 	var found Delivery
 	err := s.write(ctx, func(t *tx) error {
@@ -148,9 +143,7 @@ func (s *Store) move(ctx context.Context, id string, change func(t *tx) (bool, e
 	return found, err
 }
 
-// Asks the delivery to stop, saying why: one that waits, was never given to its bot and no claim holds is cancelled at once, the answer
-// that goes back to the bot that sent it admitted with it when one is given. Any other keeps the ask, which the icebath that follows it
-// acts on. The delivery as it stands, and whether it was cancelled at once
+// Ask requests cancellation of a delivery, cancelling immediately if unlaunched and unleased, or recording the stop reason otherwise.
 func (s *Store) Ask(ctx context.Context, id, why string, answer *Mail) (Delivery, bool, error) {
 	var found Delivery
 	var cancelled bool
@@ -190,7 +183,7 @@ func (s *Store) Ask(ctx context.Context, id, why string, answer *Mail) (Delivery
 	return found, cancelled, err
 }
 
-// Lets go of the claim of the process on the delivery as it stands, so the next icebath that looks takes it up where it is
+// Free releases the lease on id owned by process.
 func (s *Store) Free(ctx context.Context, id, process string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE deliveries SET expires_at = 0, updated_at = ? WHERE id = ? AND process = ? AND status IN (?, ?)`,
@@ -199,7 +192,7 @@ func (s *Store) Free(ctx context.Context, id, process string) error {
 	})
 }
 
-// Lets go of every claim of the process, as its icebath stops: what still waits goes to the next icebath that looks, at once
+// Leave releases all active delivery leases owned by process on shutdown.
 func (s *Store) Leave(ctx context.Context, process string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE deliveries SET expires_at = 0, updated_at = ? WHERE process = ? AND status IN (?, ?)`,
@@ -208,9 +201,7 @@ func (s *Store) Leave(ctx context.Context, process string) error {
 	})
 }
 
-// Deliveries an icebath should look at now, oldest first: those that wait with no claim holding them and come first in a lane where
-// nothing is followed, every one that waits to a bot of a peer, those that waited past their queue wait without ever being given to
-// their bot, and those whose claim ran out unrenewed, as their icebath went away
+// Due returns deliveries ready for processing: unleased lane heads, peer deliveries, queue-expired items, and expired leases.
 func (s *Store) Due(ctx context.Context) ([]Delivery, error) {
 	var out []Delivery
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -229,8 +220,7 @@ func (s *Store) Due(ctx context.Context) ([]Delivery, error) {
 	return out, err
 }
 
-// Takes the delivery for the icebath of the process whatever its place in its line, one no claim holds as its icebath went away or as it
-// waited past its queue wait, so it alone settles what came of it. Whether it was taken
+// Adopt acquires a lease on an unleased or expired delivery regardless of lane order.
 func (s *Store) Adopt(ctx context.Context, id, process string) (Delivery, bool, error) {
 	var found Delivery
 	var taken bool

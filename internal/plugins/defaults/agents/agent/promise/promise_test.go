@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// One reply and what the acknowledgement detector judges of it
+// Test case for acknowledgment detection.
 type ackCase struct {
 	reply, asked string
 	results      int
@@ -22,25 +22,25 @@ func TestAck(t *testing.T) {
 		codeAck    = "Let me inspect the repository files first."
 	)
 	cases := []ackCase{
-		// A workspace announcement continues on the Codex request format, a final report does not
+		// Workspace announcements trigger a nudge on Codex, while final reports do not.
 		{reply: "Creating the migration file in the repo now.", asked: "add a migration", workspace: true, want: true},
 		{reply: "Testing complete. The repo is clean.", asked: "add a migration", workspace: true, want: false},
-		// The text of a message that also carried an image names the workspace
+		// Text prompt alongside an image references the workspace.
 		{reply: codeAck, asked: codeAsked, workspace: true, want: true},
-		// Turned on for every model, no workspace is needed
+		// Enabled for all models, with no workspace reference required.
 		{reply: reproAck, asked: reproAsked, want: true},
-		// A tool already gave a result to the request, so the reply is no acknowledgement before work
+		// A prior tool result disqualifies the reply as an unfulfilled acknowledgment.
 		{reply: codeAck, asked: codeAsked, results: 1, want: false},
 		{reply: reproAck, asked: reproAsked, results: 2, want: false},
-		// A reply that asks the user anything waits for the answer
+		// Replies asking the user a question wait for an answer.
 		{reply: "Let me know if you want me to check the repo?", asked: reproAsked, want: false},
 		{reply: "I'll check the logs. Which environment do you mean?", asked: reproAsked, want: false},
 		{reply: "Let me check the logs (is it the staging server?) and report back.", asked: reproAsked, want: false},
-		// Longer than an acknowledgement can be
+		// Replies exceeding ackLongest are not treated as acknowledgments.
 		{reply: "Let me check the logs. " + strings.Repeat("Details follow. ", 80), asked: reproAsked, want: false},
 		{reply: "", asked: reproAsked, want: false},
 	}
-	// Announcements of an action that starts now continue when the setting is on for every model. The agent's program is copilot
+	// Immediate action announcements trigger a nudge when enabled for all models.
 	agent := []string{"acme-acp", "copilot"}
 	for _, reply := range []string{
 		"Launching it now.",
@@ -48,14 +48,14 @@ func TestAck(t *testing.T) {
 		"Writing the task brief, then launching it on Copilot via acpx.",
 		"Brief written. Creating the session now.",
 		"Brief written. Creating the session on Copilot.",
-		"EXIT=1 — checking the actual log.",
-		"Exited — checking the actual log.",
+		"EXIT=1 \u2014 checking the actual log.",
+		"Exited \u2014 checking the actual log.",
 		"Relaunching with corrected arguments.",
 		"Relaunching with globals before the agent name.",
 		"Running now (pid 19441, no early exit). Checking the log\u2026",
 		"Brief written\nCreating the session now",
 		"Checking whether the service is healthy.",
-		"Launching now — see https://ci.example.com/run?id=5 for progress.",
+		"Launching now \u2014 see https://ci.example.com/run?id=5 for progress.",
 		"Creating the session now. Then launching the worker.",
 		"Checking the log now. Will report back.",
 		"Exit code 1. Checking the actual log.",
@@ -67,7 +67,7 @@ func TestAck(t *testing.T) {
 	} {
 		cases = append(cases, ackCase{reply: reply, asked: "write the brief and launch the session", agents: agent, want: true})
 	}
-	// Questions, finished reports, advice and lists of options never continue
+	// Questions, completion reports, advice, and option lists never trigger a nudge.
 	for _, reply := range []string{
 		"Should I launch it now?",
 		"Nothing to do here.",
@@ -109,7 +109,7 @@ func TestAck(t *testing.T) {
 		"Creating the migration that adds the users table.",
 		"Checking the job that failed in CI.",
 		"Running the migration via script improves speed.",
-		"Running now — this improves reliability.",
+		"Running now \u2014 this improves reliability.",
 		"Checking the actual log reveals the cause.",
 		"Relaunching with corrected arguments improves reliability.",
 		"Checking whether the service is healthy improves reliability.",
@@ -149,8 +149,7 @@ func TestAck(t *testing.T) {
 	} {
 		cases = append(cases, ackCase{reply: reply, asked: "launch the session", agents: agent, want: false})
 	}
-	// A launch counts only when it targets an agent that runs as a provider here, by the agent's name, alias or program, and not another
-	// provider or word
+	// Launches only match configured provider agents by name, alias, or binary, not unrelated providers or words.
 	named := []string{"acme-acp", "acme", "acmecli"}
 	for reply, want := range map[string]bool{
 		"Launching it on acme-acp via acpx.":    true,
@@ -162,7 +161,7 @@ func TestAck(t *testing.T) {
 	} {
 		cases = append(cases, ackCase{reply: reply, asked: "go", agents: named, want: want})
 	}
-	// With no agent running as a provider, a launch on one names nothing
+	// Without configured provider agents, agent-targeted launches do not match.
 	cases = append(cases, ackCase{reply: "Launching it on acme-acp via acpx.", asked: "go", want: false})
 	for _, c := range cases {
 		if got := Ack(c.reply, c.asked, c.results, c.workspace, c.agents); got != c.want {
@@ -173,13 +172,13 @@ func TestAck(t *testing.T) {
 
 func TestFragment(t *testing.T) {
 	const english = "Build the workbook and report back."
-	// Fragments of a collapsed reply in an English conversation
+	// Collapsed fragments in an English conversation.
 	for _, reply := range []string{"пар", "?warming up", ",and", "ошибка", "!warming"} {
 		if !Fragment(reply, english) {
-			t.Errorf("Fragment(%q) = false, want a fragment", reply)
+			t.Errorf("Fragment(%q) = false, want true", reply)
 		}
 	}
-	// Terse answers are answers
+	// Valid terse answers.
 	for _, reply := range []string{
 		"42", "SQLite", "report.csv", "3.14159", "€12.50", "你好。", "Done.", "True", "a51143fbbe",
 		"2026-09-19", "/tmp/out.log", "$5", "#123", "-1", "(a)", ".env", "~/x", "+1", "✅",
@@ -187,10 +186,10 @@ func TestFragment(t *testing.T) {
 		"Reading is a skill", "The answer is 43.", strings.Repeat("x", 25), "",
 	} {
 		if Fragment(reply, english) {
-			t.Errorf("Fragment(%q) = true, want an answer", reply)
+			t.Errorf("Fragment(%q) = true, want false", reply)
 		}
 	}
-	// Terse answers in the script the user wrote in are answers
+	// Valid terse answers in the same script as the user prompt.
 	for _, c := range []struct{ asked, reply string }{
 		{"把工作簿建好然后告诉我", "是"}, {"把工作簿建好然后告诉我", "已完成"},
 		{"Собери таблицу и отчитайся", "Готово"}, {"Собери таблицу и отчитайся", "да"},
@@ -198,7 +197,7 @@ func TestFragment(t *testing.T) {
 		{"Собери таблицу", "нет"},
 	} {
 		if Fragment(c.reply, c.asked) {
-			t.Errorf("Fragment(%q) to %q = true, want an answer", c.reply, c.asked)
+			t.Errorf("Fragment(%q, %q) = true, want false", c.reply, c.asked)
 		}
 	}
 }
@@ -212,19 +211,19 @@ func TestTrailing(t *testing.T) {
 		"Step one complete. Next: I run the tests",
 	} {
 		if !Trailing(reply) {
-			t.Errorf("Trailing(%q) = false, want the announced step", reply)
+			t.Errorf("Trailing(%q) = false, want true", reply)
 		}
 	}
 	for _, reply := range []string{
-		// The announcement is followed by more content
+		// Announcement followed by substantive content.
 		"I will now explain the tradeoffs. First, caching: the design keeps the prefix stable. Second, alternation: roles must strictly alternate.",
-		// A long substantive reply
+		// Long substantive reply.
 		strings.Repeat("Here is the full analysis. ", 30) + "Let me now summarize.",
-		// Plain final answers
+		// Plain final answers.
 		"The answer is 42.", "All tests pass and the branch is pushed.", "",
-		// Offers made to the user
+		// Offers to the user.
 		"I can help with that tomorrow if you'd like.", "If you want, I will happily review the PR once CI is green. Just say so!",
-		// Plans of reasoning are no trailing announcement
+		// Reasoning plans are not trailing announcements.
 		"Let me batch the terminal calls and run them in parallel.",
 		"...Let me load the doctrine skill first, then run checks.",
 		"Initial hypothesis: the config is stale. I need to check the log.",
@@ -232,7 +231,7 @@ func TestTrailing(t *testing.T) {
 		"嗯，长度合适。Let me check the file first.",
 	} {
 		if Trailing(reply) {
-			t.Errorf("Trailing(%q) = true, want none", reply)
+			t.Errorf("Trailing(%q) = true, want false", reply)
 		}
 	}
 }
@@ -245,14 +244,14 @@ func TestPlanned(t *testing.T) {
 		"I'm going to run the tests now",
 		"嗯，长度合适。Let me check the file first.",
 		strings.Repeat("Thinking about the task. ", 60) + "Let me read the file.",
-		"พร้อมแล้ว — จะให้ผมส่ง JANUS...",
+		"พร้อมแล้ว \u2014 จะให้ผมส่ง JANUS...",
 		"ผมจะตรวจโค้ดให้เดี๋ยวนี้เลยครับ",
 		"เข้าใจแล้ว. ต่อไปจะลองรันเทสต์ดูครับ",
 		"คิดอยู่\u2026 ขอเริ่มจากไฟล์แรกก่อนนะครับ",
 		"บั๊กอยู่ตรงนี้\nจะแก้ให้เลยครับ",
 	} {
 		if !Planned(reasoning) {
-			t.Errorf("Planned(%q) = false, want a plan", reasoning)
+			t.Errorf("Planned(%q) = false, want true", reasoning)
 		}
 	}
 	for _, reasoning := range []string{
@@ -266,7 +265,7 @@ func TestPlanned(t *testing.T) {
 		"พรุ่งนี้จะฝนตกทั่วประเทศ",
 	} {
 		if Planned(reasoning) {
-			t.Errorf("Planned(%q) = true, want none", reasoning)
+			t.Errorf("Planned(%q) = true, want false", reasoning)
 		}
 	}
 }

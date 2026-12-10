@@ -11,14 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 )
 
-// A field of cron of the form N/S with no range, which fires at N alone in OpenBot but at every step from N elsewhere
+// Matches bare N/S cron fields, which fire once at N in OpenBot rather than every S steps.
 var bareStep = regexp.MustCompile(`^\d+/\d+$`)
 
-// Days of a working week, as cron names them
+// Weekday cron range (Monday through Friday).
 const weekdays = "1-5"
 
-// Reads a value as a whole number: an integer, true or false as 1 or 0, a number cut toward zero or text of a whole number. false for
-// anything else
+// whole parses integers, booleans (1/0), truncated floats, or numeric strings as int64.
 func whole(value any) (int64, bool) {
 	switch v := value.(type) {
 	case bool:
@@ -40,7 +39,7 @@ func whole(value any) (int64, bool) {
 	return 0, false
 }
 
-// Minute and hour fields of cron of a clock time HH:MM
+// clock converts an HH:MM string into cron minute and hour fields.
 func clock(value any) (string, bool) {
 	hour, minute, ok := strings.Cut(migrate.Text(value), ":")
 	if !ok {
@@ -54,7 +53,7 @@ func clock(value any) (string, bool) {
 	return fmt.Sprintf("%d %d", m, h), true
 }
 
-// Remainder that takes the sign of the divisor
+// mod returns the non-negative remainder of a divided by b.
 func mod(a, b int64) int64 {
 	r := a % b
 	if r != 0 && (r < 0) != (b < 0) {
@@ -63,10 +62,7 @@ func mod(a, b int64) int64 {
 	return r
 }
 
-// The schedule of a scheduled job firing when an OpenBot schedule fires, in the zone given, and whether one fits. Hourly, daily, weekdays,
-// weekly and monthly as cron. An interval on the phase of its anchor when its step divides the hour or the day, otherwise every that span
-// from the import. Custom as its expression unless a bare step would fire more often than in OpenBot. Once at its time in the zone;
-// advanced as months, a rule of days and a rule of times. The zone of an interval is UTC, as its anchor is
+// cron translates an OpenBot schedule JSON object into a cron, interval, or RFC3339 schedule string.
 func cron(schedule map[string]any, zone string) (string, bool) {
 	location, err := time.LoadLocation(zone)
 	if err != nil || zone == "" {
@@ -131,7 +127,7 @@ func cron(schedule map[string]any, zone string) (string, bool) {
 	return "", false
 }
 
-// Turns an interval of OpenBot into cron on the phase of its anchor, otherwise into every that span
+// interval converts an OpenBot interval schedule to phase-aligned cron when possible, otherwise to an "every N<unit>" string.
 func interval(schedule map[string]any) (string, bool) {
 	amount, ok := whole(schedule["amount"])
 	unit := migrate.Text(schedule["unit"])
@@ -157,7 +153,7 @@ func interval(schedule map[string]any) (string, bool) {
 	return fmt.Sprintf("every %d%s", amount, unit[:1]), true
 }
 
-// A list of whole numbers joined with commas, false when one is not whole
+// numbers formats a JSON slice of integers into a comma-separated string.
 func numbers(value any) (string, bool) {
 	list, ok := value.([]any)
 	if !ok {
@@ -174,7 +170,7 @@ func numbers(value any) (string, bool) {
 	return strings.Join(parts, ","), true
 }
 
-// Months, a rule of days and a rule of times of an advanced schedule as one cron expression
+// advanced converts an OpenBot advanced schedule (months, days rule, times rule) into a 5-field cron expression.
 func advanced(schedule map[string]any) (string, bool) {
 	months, ok := numbers(schedule["months"])
 	if !ok {

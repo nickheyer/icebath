@@ -37,7 +37,7 @@ func Register(cfg *config.Config) {
 		Key:    ListenerKey,
 		Global: true,
 		Title:  "Listener",
-		About:  "Shared endpoint for all profiles' webhook events",
+		About:  "Shared listener for all profiles' webhook events",
 		Into:   Key,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Receive", About: "Accept incoming webhook events.",
@@ -53,7 +53,7 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// The fields of one declared route, each named as the route writes it, the same a webhook made in /webhooks has
+// routeFields returns the configuration fields for a declared webhook route.
 func routeFields() []config.Setting {
 	return []config.Setting{
 		{Key: "description", Title: "About", About: "Description for your reference.", Default: "", Empty: true},
@@ -79,7 +79,7 @@ func routeFields() []config.Setting {
 		{Key: "coalesce_max_wait", Title: "Maximum wait", About: "Maximum seconds to hold the first event in a group.", Default: CoalesceMaxWait,
 			Counts: "seconds", Least: config.Num(1)},
 		{Key: "toolsets", Title: "Toolsets", About: "Toolsets available when Restricted is enabled.", Default: []string{}},
-		{Key: "restricted", Title: "Restricted", About: "Limit runs to the listed toolsets. An empty list turns all tools off.", Default: false},
+		{Key: "restricted", Title: "Restricted", About: "Limit runs to the listed toolsets, or disable all tools if none are listed.", Default: false},
 		{Key: "enabled", Title: "On", About: "Accept events for this route.", Default: true},
 		{Key: "resources", Title: "Resources", About: "Microsoft Graph resources to subscribe to.", Default: []string{},
 			Split: config.SplitLines},
@@ -88,7 +88,7 @@ func routeFields() []config.Setting {
 	}
 }
 
-// The schemes of signature a declared route may name, any first
+// schemes returns the signature verification options for a declared route.
 func schemes() []config.Option {
 	var out []config.Option
 	for _, name := range hooksig.Names() {

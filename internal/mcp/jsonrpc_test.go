@@ -9,26 +9,25 @@ import (
 	"unicode/utf8"
 )
 
-// hostile is server text with a credential and an instruction hidden in Unicode TAG characters, the two things that Redact keeps from a
-// person and a model
+// hostile contains a credential and a hidden Unicode TAG instruction to verify Redact strips both.
 var hostile = "refused token=secretvalue" + smuggled
 
-// keepsSafe fails the test when the text shows the credential in hostile or a Unicode TAG character
+// keepsSafe fails if text contains the test secret or any Unicode TAG character.
 func keepsSafe(t *testing.T, what, text string) {
 	t.Helper()
 	if strings.Contains(text, "secretvalue") || hasTags(text) {
-		t.Errorf("%s shows the credential or a TAG character: %q", what, text)
+		t.Errorf("%s leaked credential or TAG character: %q", what, text)
 	}
 }
 
-// answerer is a transport that answers every request with the result that answer gives for its method
+// answerer is a mock transport that replies to every request using answer.
 type answerer struct {
 	answer func(method string) json.RawMessage
 	recv   chan *Message
 	once   sync.Once
 }
 
-// answering returns a session over an answerer, closed when the test ends
+// answering creates a test Session backed by answerer and registers cleanup.
 func answering(t *testing.T, answer func(method string) json.RawMessage) *Session {
 	t.Helper()
 	s := NewSession(&answerer{answer: answer, recv: make(chan *Message, 8)}, SessionOptions{Name: "srv"})
@@ -54,8 +53,7 @@ func (a *answerer) Close() error {
 
 func (a *answerer) Label() string { return "test" }
 
-// TestRPCErrorKeepsServerTextSafe checks the text an MCP error gives: the message loses the credential and the TAG characters, the data
-// shows as an excerpt, Message and Data keep the exact server text, and the checks that read the server's words still find them.
+// TestRPCErrorKeepsServerTextSafe verifies that Error() redacts credentials, strips TAG characters, and excerpted data stays single-line while Message, Data, and error matching retain raw values.
 func TestRPCErrorKeepsServerTextSafe(t *testing.T) {
 	data, err := json.MarshalIndent(map[string]string{"detail": "Bearer abc.def" + smuggled, "more": strings.Repeat("word ", 100)}, "", "  ")
 	if err != nil {
@@ -63,24 +61,24 @@ func TestRPCErrorKeepsServerTextSafe(t *testing.T) {
 	}
 	failure := &RPCError{Code: CodeInternalError, Message: hostile, Data: data}
 	got := failure.Error()
-	keepsSafe(t, "an error with data", got)
+	keepsSafe(t, "error with data", got)
 	head := "MCP error -32603: refused [REDACTED] ("
 	shown, opened := strings.CutPrefix(got, head)
 	shown, closed := strings.CutSuffix(shown, ")")
 	if !opened || !closed || strings.Contains(got, "abc.def") || strings.Contains(shown, "\n") || utf8.RuneCountInString(shown) != excerptLimit {
-		t.Errorf("an error with data reads %q", got)
+		t.Errorf("error with data = %q", got)
 	}
 	if failure.Message != hostile || string(failure.Data) != string(data) {
-		t.Errorf("Error changed the error from the server: %q, %s", failure.Message, failure.Data)
+		t.Errorf("Error() mutated Message/Data: %q, %s", failure.Message, failure.Data)
 	}
 	plain := &RPCError{Code: CodeInvalidParams, Message: hostile, Data: json.RawMessage("null")}
 	if got := plain.Error(); got != "MCP error -32602: refused [REDACTED]" {
-		t.Errorf("an error without data reads %q", got)
+		t.Errorf("error without data = %q", got)
 	}
 	if !StreamableRejected(&RPCError{Code: CodeInternalError, Message: "Server returned an error response" + smuggled}) {
-		t.Errorf("a Streamable HTTP rejection with TAG characters in its message is no longer seen")
+		t.Errorf("StreamableRejected failed to match message with TAG characters")
 	}
 	if !SessionExpired(&RPCError{Code: -32001, Message: "Session expired" + smuggled + " token=secretvalue"}) {
-		t.Errorf("an expired session with TAG characters and a credential in its message is no longer seen")
+		t.Errorf("SessionExpired failed to match message with TAG characters and credential")
 	}
 }

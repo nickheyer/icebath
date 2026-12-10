@@ -18,24 +18,23 @@ import (
 
 const allPaid = "All keyless web providers are pinned to paid tiers."
 
-// Longest one call to a free plan's endpoint may take
+// FreeTimeout is the maximum duration for a single free-tier endpoint call.
 const FreeTimeout = 30 * time.Second
 
-// Calls a tool of a free plan's public MCP endpoint for the profile of the settings, through its proxy, and returns the first text it
-// answers with. Every failure, of the connection, the status or the tool, is a FreeError
+// FreeMCP invokes a stateless MCP tool on a public free-tier endpoint and returns the first text content block.
+// Transport, HTTP status, and tool errors return a FreeError.
 func FreeMCP(ctx context.Context, cfg *config.Config, endpoint, tool string, arguments map[string]any) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, FreeTimeout)
 	defer cancel()
 	result, err := mcp.CallStateless(ctx, cfg.Getenv, endpoint, tool, arguments)
 	if status, ok := errors.AsType[*mcp.HTTPStatusError](err); ok {
-		// Body is the whole answer, up to 10 MB, so the failure shows its head, on one line and through Redact
+		// Truncate and redact large HTTP error bodies to a single-line prefix.
 		return "", FreeErrorf("HTTP %d: %s", status.Status, mcp.BodyHead(status.Body))
 	}
 	if err != nil {
 		return "", FreeErrorf("%s", mcp.BodyHead(err.Error()))
 	}
-	// A text block loses its Unicode TAG characters, which a model reads and a person never sees, and a block with nothing else in it
-	// counts as no text
+	// Strip hidden Unicode TAG characters before checking whether a text block is non-empty.
 	var texts []string
 	for _, block := range result.Content {
 		if block == nil {
@@ -57,7 +56,7 @@ func FreeMCP(ctx context.Context, cfg *config.Config, endpoint, tool string, arg
 	return "", FreeErrorf("%s", mcp.BodyHead(strings.Join(texts, " ")))
 }
 
-// Whether the free ring may answer: the main service is Free, or Automatic
+// FreeOn reports whether the main backend setting allows free-tier rotation (Free or Automatic).
 func FreeOn(cfg *config.Config) bool {
 	switch Main(cfg) {
 	case webconfig.Free, webconfig.Auto:
@@ -66,12 +65,12 @@ func FreeOn(cfg *config.Config) bool {
 	return false
 }
 
-// Whether a failed call to a chosen backend is tried again on the free ring
+// rescueOn reports whether failed backend calls fall back to the free ring.
 func rescueOn(cfg *config.Config) bool {
 	return cfg.GetBool(webconfig.FreeRescue)
 }
 
-// Plan pinned for the backend in web.provider_tier: free, paid, or auto
+// Tier returns the configured tier ("free", "paid", or "auto") for backend name.
 func Tier(cfg *config.Config, name string) string {
 	tiers, _ := cfg.Get(webconfig.ProviderTier).(map[string]any)
 	switch tier, _ := tiers[name].(string); normal(tier) {
@@ -83,7 +82,7 @@ func Tier(cfg *config.Config, name string) string {
 	return webconfig.Auto
 }
 
-// Whether a call to the backend goes to its own free plan: pinned free, or with no key, never when pinned paid
+// Keyless reports whether calls to name use its free tier (pinned free, or auto without an API key).
 func Keyless(cfg *config.Config, name, key string) bool {
 	switch Tier(cfg, name) {
 	case webconfig.Free:
@@ -94,7 +93,7 @@ func Keyless(cfg *config.Config, name, key string) bool {
 	return strings.TrimSpace(key) == ""
 }
 
-// Failure of a call to a free plan that the vendor or its endpoint reported
+// FreeError represents a failure returned by a free-tier backend or endpoint.
 type FreeError struct {
 	Message string
 }
@@ -110,7 +109,7 @@ func IsFreeError(err error) bool {
 	return ok
 }
 
-// Message of a failed free plan call naming the key that would make the service reliable, and other backends when there are
+// FreeFailure formats a free-tier error message suggesting an API key and optionally switching backends.
 func FreeFailure(title, kind string, err error, key, site string, others bool) string {
 	alternative := ""
 	if others {
@@ -121,7 +120,7 @@ func FreeFailure(title, kind string, err error, key, site string, others bool) s
 
 var throttleMarkers = []string{"rate limit", "rate-limit", "ratelimit", "too many requests", "429", "quota exceeded", "slow down"}
 
-// Whether a failure reads like a free plan's throttling
+// throttled reports whether message indicates a free-tier rate limit.
 func throttled(message string) bool {
 	lower := strings.ToLower(message)
 	return slices.ContainsFunc(throttleMarkers, func(marker string) bool { return strings.Contains(lower, marker) })
@@ -129,15 +128,13 @@ func throttled(message string) bool {
 
 var refused = regexp.MustCompile(`(?i)^\s*(?:keyless\s+\w+\s+search\s+failed:\s*)?(?:http(?:\s+status)?|status(?:\s+code)?|client\s+error|error\s+code)\s*[:=']*\s*(?:40[123]|5\d\d)\b`)
 
-// Whether another free backend may answer a search this one failed
+// failover reports whether another free backend should retry after message.
 func failover(message string) bool {
 	return throttled(message) || refused.MatchString(message)
 }
 
-// Free ring in the order a call starting at the backend walks it, without those pinned paid. A backend chosen or pinned free starts it
-// where it is, the start of the ring when it is not on it. Any other backend on the ring starts it where it is too, so the one picked
-// answers first. Anything else enters it at a random place. While neither Free, Automatic nor Fallback lets other services answer, the
-// backend's own free plan is the whole walk
+// order returns the free-ring backends to try starting from name, excluding paid-tier backends.
+// Returns only name's backend if neither free rotation nor fallback is enabled.
 func (r *Registry) order(cfg *config.Config, name string) []Backend {
 	ring := r.ring(cfg, 0)
 	at := slices.IndexFunc(ring, func(backend Backend) bool { return backend.Name == name })
@@ -151,8 +148,7 @@ func (r *Registry) order(cfg *config.Config, name string) []Backend {
 	})
 }
 
-// Search on the free ring from the backend named, going on to the next while one is throttled or refuses. An error a backend returns
-// stops the walk
+// FreeSearch queries free-ring backends starting at name, failing over on throttling or HTTP refusal.
 func (r *Registry) FreeSearch(ctx context.Context, cfg *config.Config, name, query string, limit int) (*Results, error) {
 	order := r.order(cfg, name)
 	if len(order) == 0 {
@@ -179,8 +175,7 @@ func (r *Registry) FreeSearch(ctx context.Context, cfg *config.Config, name, que
 	return results, nil
 }
 
-// Pages read on the free ring from the backend named, going on to the next only while every page came back throttled. An error a
-// backend returns stops the walk
+// FreeExtract extracts pages using free-ring backends starting at name, failing over only if every page is throttled.
 func (r *Registry) FreeExtract(ctx context.Context, cfg *config.Config, name string, urls []string) ([]*Page, error) {
 	order := r.order(cfg, name)
 	if len(order) == 0 {
@@ -199,13 +194,12 @@ func (r *Registry) FreeExtract(ctx context.Context, cfg *config.Config, name str
 	return pages, nil
 }
 
-// Whether a failed call to the backend is tried once more on the free ring: rescue is on and the call did not go to the ring already
+// Rescues reports whether a failed call to backend should retry on the free ring.
 func (r *Registry) Rescues(cfg *config.Config, backend Backend) bool {
 	return rescueOn(cfg) && (backend.Free == nil || backend.Free.Used == nil || !backend.Free.Used(cfg))
 }
 
-// RescueSearch answers a search with the free tier when the configured backend failed, and notes the fallback in the result. It returns
-// both failures when the free tier fails too.
+// RescueSearch retries a failed search on the free tier and annotates the result, or combines both errors on failure.
 func (r *Registry) RescueSearch(ctx context.Context, cfg *config.Config, name, failure, query string, limit int) (*Results, error) {
 	rescued, err := r.FreeSearch(ctx, cfg, name, query, limit)
 	if err != nil {
@@ -221,8 +215,8 @@ func (r *Registry) RescueSearch(ctx context.Context, cfg *config.Config, name, f
 	return Failed(fmt.Sprintf("%s (keyless rescue also failed: %s)", cmp.Or(failure, "search failed"), cmp.Or(rescued.Error, "unknown"))), nil
 }
 
-// Pages the free ring reads in place of a backend that failed every one. Pages the website blocklist refused stay as they are, and when
-// the ring fails them all as well the backend's failures stand
+// RescueExtract retries failed page extractions on the free ring, skipping pages blocked by website policy.
+// Returns original pages if all retries fail.
 func (r *Registry) RescueExtract(ctx context.Context, cfg *config.Config, name string, urls []string, pages []*Page) ([]*Page, error) {
 	aligned := len(pages) == len(urls)
 	var again []int
@@ -258,7 +252,7 @@ func (r *Registry) RescueExtract(ctx context.Context, cfg *config.Config, name s
 	return rescued, nil
 }
 
-// Whether the website blocklist refused the page, which no other backend is asked to read
+// refusedByPolicy reports whether page was rejected by the website blocklist.
 func refusedByPolicy(page *Page) bool {
 	return page.Blocked != nil || strings.Contains(strings.ToLower(page.Error), "blocked by website policy")
 }

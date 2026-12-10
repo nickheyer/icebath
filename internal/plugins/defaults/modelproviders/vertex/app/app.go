@@ -14,7 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// A Vertex account signed in with a Google service account key
+// Connectors returns the Google service account key sign-in connector for Vertex.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, vertexconfig.Name, vertexcredentials.ServiceAccount)}
 }

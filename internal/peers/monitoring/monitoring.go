@@ -14,12 +14,12 @@ type measures struct {
 	peers  *peers.Peers
 }
 
-// What the peers measure: the other icebaths each profile reaches, and those of them it keeps a key for
+// Register adds peer count metrics to monitoring.
 func Register(host *monitoring.Monitoring, cfg *config.Config, pe *peers.Peers) {
 	host.Register(measures{config: cfg, peers: pe})
 }
 
-// The peers of every profile, by profile, read once for every measure of a collection
+// listed caches per-profile peer lists for a single scrape.
 func (m measures) listed(ctx context.Context) map[string][]peers.Peer {
 	return monitoring.Shared(ctx, "peers.listed", func() map[string][]peers.Peer {
 		names, err := profile.Names(m.config)
@@ -54,9 +54,9 @@ func (m measures) Metrics() []monitoring.Metric {
 		}
 	}
 	return []monitoring.Metric{
-		{Name: "icebath.peers", About: "Other icebaths each profile reaches", Unit: "{peer}", Kind: monitoring.Gauge, Labels: profiled,
+		{Name: "icebath.peers", About: "Configured peers per profile", Unit: "{peer}", Kind: monitoring.Gauge, Labels: profiled,
 			Read: count(false)},
-		{Name: "icebath.peers.keyed", About: "Other icebaths each profile keeps a key for", Unit: "{peer}", Kind: monitoring.Gauge,
+		{Name: "icebath.peers.keyed", About: "Configured peers with API keys per profile", Unit: "{peer}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: count(true)},
 	}
 }

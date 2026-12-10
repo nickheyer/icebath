@@ -17,13 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// upkeepGroup and optionsGroup are the page headings besides the program feature headings
+// Group headings for global actions and profile settings.
 const (
 	upkeepGroup  = "Upkeep"
 	optionsGroup = "Options"
 )
 
-// row is one page row: a program, a job over every program, an option or the advanced options row
+// row represents a single entry on the Programs screen.
 type row struct {
 	program  *packagesv1.Program
 	job      *job
@@ -31,7 +31,7 @@ type row struct {
 	advanced bool
 }
 
-// group returns the heading for the row: the program feature for a program, Upkeep for a job, and Options otherwise
+// group returns the section heading for the row.
 func (r row) group() string {
 	switch {
 	case r.program != nil:
@@ -42,13 +42,13 @@ func (r row) group() string {
 	return optionsGroup
 }
 
-// Something a row does: its one word, what it does and the word on its button
+// job defines an action row with a title, description, and button label.
 type job struct {
 	title, about, verb string
 	run                func(l *cards.List) tea.Cmd
 }
 
-// open shows the page, then reads the programs and the options. A non-empty argument then opens the page for that program
+// open displays the Programs screen, loads programs and options, and optionally opens a specific program.
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -123,8 +123,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(true, then))
 }
 
-// same returns the earlier cell slice when the rows and their cells are unchanged, and the new cells otherwise. Returning the same slice
-// tells a list that its content did not change, so the list skips filtering, measuring and pane requests for its rows.
+// same reuses the previous cell slice when unchanged so the list skips re-filtering and layout.
 func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	if was != nil && slices.Equal(rows, before) && slices.EqualFunc(cells, was, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		return was
@@ -132,15 +131,15 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	return cells
 }
 
-// opened opens the page for the named program, or shows an error when no program has that name
+// opened opens the detail page for name, or shows an error if not found.
 func (p *page) opened(name string) tea.Cmd {
 	if p.program(name) == nil {
-		return p.hub.Fail("There is no program " + name + ".")
+		return p.hub.Fail("Unknown program: " + name + ".")
 	}
 	return p.programPage(name)
 }
 
-// Rows: the programs under their features, then the jobs over every program and the options
+// order builds the flat list of rows grouped by feature, upkeep, and options.
 func (p *page) order() []row {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -183,7 +182,7 @@ func (p *page) cells(r row) []string {
 	return cells
 }
 
-// installed reports whether a program is installed, at its pinned version or not, and broken or not
+// installed reports whether a program is present on disk.
 func installed(program *packagesv1.Program) bool {
 	switch program.GetState() {
 	case packagesv1.State_STATE_CURRENT, packagesv1.State_STATE_OUTDATED, packagesv1.State_STATE_BROKEN:
@@ -192,7 +191,7 @@ func installed(program *packagesv1.Program) bool {
 	return false
 }
 
-// state returns the program state as a short word, without version details.
+// state returns a short status label for a program.
 func state(program *packagesv1.Program, t theme.Theme) string {
 	switch program.GetState() {
 	case packagesv1.State_STATE_UNSUPPORTED:
@@ -213,8 +212,7 @@ func state(program *packagesv1.Program, t theme.Theme) string {
 	return render.Dim("Available", t)
 }
 
-// detail returns the detail lines for a program: a short status or warning only when the user can act on it. The row already shows the
-// summary.
+// detail returns actionable status or warning lines for a program.
 func detail(program *packagesv1.Program, t theme.Theme) []string {
 	switch program.GetState() {
 	case packagesv1.State_STATE_UNSUPPORTED:
@@ -227,7 +225,7 @@ func detail(program *packagesv1.Program, t theme.Theme) []string {
 		return []string{"Older than expected. Run Install to update."}
 	case packagesv1.State_STATE_CURRENT:
 		if program.GetRemoved() && program.GetShared() {
-			return []string{render.Dim("Removed here, kept for other profiles.", t)}
+			return []string{render.Dim("Removed from this profile, still used by other profiles.", t)}
 		}
 		if program.GetShared() && !program.GetUsed() {
 			return []string{render.Dim("Installed for other profiles.", t)}
@@ -255,7 +253,7 @@ func programFacts(program *packagesv1.Program) []render.Fact {
 	return []render.Fact{{Label: "Needed by", Value: needed}}
 }
 
-// detail returns the detail lines under the list for the selected row
+// detail returns detail lines for the selected row.
 func (p *page) detail(r row) []string {
 	switch {
 	case r.program != nil:
@@ -266,7 +264,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// Opens a program's page, runs a job, changes an option or opens the advanced options
+// use executes the primary action for the selected row.
 func (p *page) use(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.program != nil:
@@ -280,12 +278,12 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	return open()
 }
 
-// Jobs over every program, on the page itself
+// jobs returns the global upkeep action rows.
 func (p *page) jobs() []*job {
 	return []*job{
-		{title: "Install", about: "Install the programs icebath needs and the defaults this profile kept", verb: "install",
+		{title: "Install", about: "Install required programs and enabled profile defaults", verb: "install",
 			run: func(*cards.List) tea.Cmd { return p.install("Installing") }},
-		{title: "Check", about: "Make sure every installed program works, installing again what does not", verb: "check",
+		{title: "Check", about: "Verify installed programs and reinstall any that are broken", verb: "check",
 			run: func(*cards.List) tea.Cmd {
 				return p.job("Checking", func(t *packagesv1.Terminal) (Stream, error) {
 					return p.service.Check(p.kit.Env.Ctx, &packagesv1.CheckRequest{Profile: p.profile, Terminal: t})
@@ -293,9 +291,9 @@ func (p *page) jobs() []*job {
 			}},
 		{title: "Updates", about: "See which programs have newer versions, then update them", verb: "open",
 			run: func(*cards.List) tea.Cmd { return p.updatesPage() }},
-		{title: "Clean", about: "Delete downloads that nothing uses", verb: "clean",
+		{title: "Clean", about: "Remove unused downloads and old Python environments", verb: "clean",
 			run: func(l *cards.List) tea.Cmd {
-				l.Confirm(cards.Question{Text: "Delete the downloads and old Python environments that nothing uses?", Verb: "Delete", Deletes: true}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Delete unused downloads and old Python environments?", Verb: "Delete", Deletes: true}, func() tea.Cmd {
 					return p.job("Cleaning", func(t *packagesv1.Terminal) (Stream, error) {
 						return p.service.Clean(p.kit.Env.Ctx, &packagesv1.CleanRequest{Profile: p.profile, Terminal: t})
 					})
@@ -304,7 +302,7 @@ func (p *page) jobs() []*job {
 			}},
 		{title: "Variables", about: "Environment variables for running the installed programs", verb: "show",
 			run: func(*cards.List) tea.Cmd { return p.variables("Variables", nil) }},
-		{title: "History", about: "This profile's installs, checks and updates", verb: "open",
+		{title: "History", about: "Past installs, checks, and updates for this profile", verb: "open",
 			run: func(*cards.List) tea.Cmd { return p.history() }},
 	}
 }

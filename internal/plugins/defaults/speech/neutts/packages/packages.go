@@ -1,4 +1,4 @@
-// Python set NeuTTS runs in: the voice cloning model with llama.cpp, torch, torchaudio and torchao
+// Package packages registers the Python environment for NeuTTS voice cloning.
 package packages
 
 import (

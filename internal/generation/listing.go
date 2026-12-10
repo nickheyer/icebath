@@ -15,18 +15,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
-// Listing names one list of models that an image or video service offers and how to read it.
+// Listing describes a model catalog for an image or video service.
 type Listing struct {
-	// Service is the service's name.
+	// Service is the provider name.
 	Service string
-	// Name tells the service's lists apart, such as image or video.
+	// Name distinguishes lists for the same service (e.g., "image" or "video").
 	Name string
-	// Source is what the list depends on besides the service, such as the address and the key it is read with. Only a digest is kept.
+	// Source specifies cache-key inputs such as endpoint URL and API key (hashed).
 	Source []string
-	// Read asks the service for the list. An unexpected reply shape is logged and gives an error, never a guess. nil for a service that
-	// has no listing endpoint: its list is what its refusals taught.
+	// Read fetches models from the service, or nil if the service relies on learned refusals.
 	Read func(ctx context.Context) ([]Model, error)
-	// Fresh is how long a read stands before the service is asked again, a day when zero.
+	// Fresh is the cache TTL, defaulting to 24 hours when zero.
 	Fresh time.Duration
 }
 
@@ -38,9 +37,7 @@ var (
 	schemaStore   = &listing.Store[map[string]any]{File: "generation_schemas.json"}
 )
 
-// Listed returns the list: a copy kept in the profile's cache folder while it is fresh, otherwise a new read of the service, which is then
-// kept. A read that fails leaves the kept copy in use. Each model carries what the service's refusals and the profile's past jobs taught
-// about it. refresh asks the service now.
+// Listed returns cached or freshly fetched models for l, merged with learned refusals and job timings.
 func Listed(ctx context.Context, cfg *config.Config, l Listing, refresh bool) ([]Model, error) {
 	models, err := modelStore.Get(ctx, cfg, l.key(), l.Fresh, refresh, l.Read)
 	all := learnedModels.All(cfg)
@@ -51,12 +48,12 @@ func Listed(ctx context.Context, cfg *config.Config, l Listing, refresh bool) ([
 	return out, err
 }
 
-// Known returns the model with what the service's refusals and the profile's past jobs taught about it filled in.
+// Known enriches model with learned refusals and job timings for service.
 func Known(cfg *config.Config, service string, model Model) Model {
 	return known(Learned(cfg, service, model.ID), model)
 }
 
-// known returns the model with what was learned about it filled in.
+// known merges learned metadata into model.
 func known(learned Model, model Model) Model {
 	model.Refused = learned.Refused
 	model.Took = learned.Took
@@ -94,7 +91,7 @@ func known(learned Model, model Model) Model {
 	return model
 }
 
-// Taught keeps the values that a refusal listed as accepted models as the service's list, each with what the kept list already stated.
+// Taught stores model IDs learned from an API refusal error, preserving existing metadata.
 func Taught(cfg *config.Config, l Listing, kind Kind, values []string) {
 	if len(values) == 0 {
 		return
@@ -111,12 +108,12 @@ func Taught(cfg *config.Config, l Listing, kind Kind, values []string) {
 	modelStore.Put(cfg, l.key(), models, l.Read == nil)
 }
 
-// Learned returns what the service's replies, its refusals and the profile's past jobs taught about the model.
+// Learned returns learned metadata (refusals and job timings) for service and model.
 func Learned(cfg *config.Config, service, model string) Model {
 	return learnedModels.Get(cfg, service+"\x00"+model)
 }
 
-// Learn records what a reply or a refusal of the service taught about the model. change gets what was learned so far and edits it.
+// Learn updates learned metadata for service and model.
 func Learn(cfg *config.Config, service, model string, change func(learned *Model)) {
 	learnedModels.Update(cfg, service+"\x00"+model, func(learned *Model) {
 		learned.ID = model
@@ -124,8 +121,7 @@ func Learn(cfg *config.Config, service, model string, change func(learned *Model
 	})
 }
 
-// Refuse records that the service refused a request field for the model, and the value or the field to send in its place. An empty remedy
-// leaves the field out of the next request.
+// Refuse records a field refusal remedy for model (empty remedy omits the field on future requests).
 func Refuse(cfg *config.Config, service, model, field, remedy string) {
 	Learn(cfg, service, model, func(learned *Model) {
 		if learned.Refused == nil {
@@ -135,10 +131,10 @@ func Refuse(cfg *config.Config, service, model, field, remedy string) {
 	})
 }
 
-// tookKept is how many past job times a model keeps.
+// tookKept is the maximum number of job durations retained per model.
 const tookKept = 10
 
-// Timed records how long one job of the model took on this profile, which the pickers show as its speed.
+// Timed records a job duration for service and model.
 func Timed(cfg *config.Config, service, model string, took time.Duration) {
 	if model == "" || took <= 0 {
 		return
@@ -151,7 +147,7 @@ func Timed(cfg *config.Config, service, model string, took time.Duration) {
 	})
 }
 
-// Speed returns the median of past job times as a picker shows it, empty when no job was timed.
+// Speed formats the median recorded job duration for display, or returns empty if none exist.
 func Speed(took []float64) string {
 	if len(took) == 0 {
 		return ""
@@ -164,7 +160,7 @@ func Speed(took []float64) string {
 	return fmt.Sprintf("About %d minutes here", int(math.Round(median/60)))
 }
 
-// FindModel returns the model with the id, matched exactly and then without regard to case.
+// FindModel finds a model by exact ID or case-insensitive fallback.
 func FindModel(models []Model, id string) (Model, bool) {
 	for _, model := range models {
 		if model.ID == id {
@@ -179,8 +175,7 @@ func FindModel(models []Model, id string) (Model, bool) {
 	return Model{}, false
 }
 
-// FirstModel returns the first model that fits, in the service's order: models it marks as its default first, then those that are not
-// deprecated, then the rest. fits nil fits every model.
+// FirstModel returns the first model matching fits, preferring non-deprecated defaults, then non-deprecated models.
 func FirstModel(models []Model, fits func(Model) bool) (Model, bool) {
 	ok := func(model Model) bool { return model.ID != "" && (fits == nil || fits(model)) }
 	for _, pass := range []func(Model) bool{
@@ -197,8 +192,7 @@ func FirstModel(models []Model, fits func(Model) bool) (Model, bool) {
 	return Model{}, false
 }
 
-// Choose returns the model the setting names, otherwise the first listed model that fits the request, in the service's order. With an
-// empty setting and no model that fits, the error says so plainly and names the setting to fill.
+// Choose returns the configured model ID, or the first listed model matching fits.
 func Choose(ctx context.Context, cfg *config.Config, setting string, l Listing, fits func(Model) bool) (string, error) {
 	if value := strings.TrimSpace(cfg.GetString(setting)); value != "" {
 		return value, nil
@@ -213,28 +207,27 @@ func Choose(ctx context.Context, cfg *config.Config, setting string, l Listing, 
 	}
 	switch {
 	case errors.Is(err, listing.ErrNone):
-		return "", fmt.Errorf("No %s model is set, and %s does not publish a list of its models. Set %s.", l.Name, l.Service, title)
+		return "", fmt.Errorf("No %s model is configured, and %s does not publish a model list. Set %s.", l.Name, l.Service, title)
 	case err != nil:
-		return "", fmt.Errorf("No %s model is set, and the %s model list could not be read: %v. Set %s.", l.Name, l.Service, err, title)
+		return "", fmt.Errorf("No %s model is configured, and the %s model list could not be read: %v. Set %s.", l.Name, l.Service, err, title)
 	}
-	return "", fmt.Errorf("No %s model is set, and %s lists none that fits. Set %s.", l.Name, l.Service, title)
+	return "", fmt.Errorf("No %s model is configured, and %s has no matching model. Set %s.", l.Name, l.Service, title)
 }
 
-// Default returns the id that Choose would take with the setting empty, for the pickers. Empty when the list has no model that fits.
+// Default returns the fallback model ID that Choose would select, or an empty string if none match.
 func Default(ctx context.Context, cfg *config.Config, l Listing, fits func(Model) bool) string {
 	models, _ := Listed(ctx, cfg, l, false)
 	model, _ := FirstModel(models, fits)
 	return model.ID
 }
 
-// Schema returns the request schema that the service publishes for a model, read by read and kept in the profile's cache folder for a
-// day. nil when it could not be read.
+// Schema returns and caches the published input schema for model for 24 hours, or nil on error.
 func Schema(ctx context.Context, cfg *config.Config, service, model string, source []string, read func(ctx context.Context) (map[string]any, error)) map[string]any {
 	key := listing.Key(service, "schema:"+model, source...)
 	schemas, err := schemaStore.Get(ctx, cfg, key, 0, false, func(ctx context.Context) ([]map[string]any, error) {
 		schema, err := read(ctx)
 		if err != nil || schema == nil {
-			return nil, cmp.Or(err, errors.New("the service published no schema"))
+			return nil, cmp.Or(err, errors.New("service published no schema"))
 		}
 		return []map[string]any{schema}, nil
 	})
@@ -244,7 +237,7 @@ func Schema(ctx context.Context, cfg *config.Config, service, model string, sour
 	return schemas[0]
 }
 
-// Refused returns what a failed reply says: the field it refused, the values it accepts and the limit it states.
+// Refused parses a 4xx API failure into a refusal summary.
 func Refused(failure *Failure) (listing.Refusal, bool) {
 	if failure == nil || failure.Status < 400 || failure.Status >= 500 {
 		return listing.Refusal{}, false
@@ -252,8 +245,7 @@ func Refused(failure *Failure) (listing.Refusal, bool) {
 	return listing.Read(failure.Status, failure.Message), true
 }
 
-// Size returns the WxH size for the shape: of the sizes the model accepts, the one whose ratio is nearest the shape's, otherwise a size of
-// the shape at about a megapixel.
+// Size returns the closest matching WxH size from accepted for aspect, or a ~1MP default.
 func Size(aspect string, accepted []string) string {
 	want := map[string]float64{"landscape": 1.5, "square": 1, "portrait": 2.0 / 3}[aspect]
 	if want == 0 {
@@ -281,7 +273,7 @@ func Size(aspect string, accepted []string) string {
 	return "1024x1024"
 }
 
-// dimensions reads a WxH size.
+// dimensions parses a "WxH" size string.
 func dimensions(size string) (int, int, bool) {
 	w, h, ok := strings.Cut(strings.ToLower(strings.TrimSpace(size)), "x")
 	if !ok {
@@ -295,8 +287,7 @@ func dimensions(size string) (int, int, bool) {
 	return width, height, true
 }
 
-// Nearest returns the value of the list nearest the one asked for: the value itself when listed, otherwise, for ratios such as 16:9, the
-// listed ratio nearest it, otherwise the first value. Empty when the list is empty.
+// Nearest returns asked if present in listed, the closest aspect ratio if applicable, or the first item.
 func Nearest(asked string, listed []string) string {
 	if len(listed) == 0 {
 		return ""

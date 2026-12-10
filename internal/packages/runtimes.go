@@ -20,12 +20,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Pins of the runtimes the host declares itself
+// Embedded default pins for core runtimes.
 //
 //go:embed runtimes.json
 var runtimesLock []byte
 
-// Node release platform of each target
+// Node.js distribution platform names keyed by icebath target.
 var nodePlatform = map[string]string{
 	"win32-x64":        "win-x64",
 	"win32-arm64":      "win-arm64",
@@ -37,7 +37,7 @@ var nodePlatform = map[string]string{
 	"darwin-arm64":     "darwin-arm64",
 }
 
-// The runtimes features share and the host's Python environments run on: Python with uv, Node with npm, Git for Windows and the GitHub CLI
+// runtimes registers the core shared runtimes: Python, uv, Node, npm, Git for Windows, and gh.
 func runtimes() Registrant {
 	pins := Pins(runtimesLock)
 	return Declared{Tools: []Package{
@@ -45,8 +45,7 @@ func runtimes() Registrant {
 	}}
 }
 
-// Interpreter every Python environment of the package manager is built on: Astral's standalone builds, Termux's own Python with its whole
-// closure on Android
+// python defines the managed Python runtime (python-build-standalone, or Termux on Android).
 func python(pin Pin) Package {
 	return Package{
 		Name: Python, About: "Runs Python code for the agent and for features that need it", Feature: "Code", Optional: true, Pin: pin, NoProbe: true,
@@ -56,11 +55,11 @@ func python(pin Pin) Package {
 		URLs: func(version, target string) ([]string, error) {
 			release, tag, _ := strings.Cut(version, "+")
 			if tag == "" {
-				return nil, Failure(Python, fmt.Sprintf("The version %s needs its +RELEASE tag, such as 3.14.0+20251010.", version), "")
+				return nil, Failure(Python, fmt.Sprintf("Version %s requires a +RELEASE tag (for example, 3.14.0+20251010).", version), "")
 			}
 			triple, ok := RustTriple[target]
 			if !ok {
-				return nil, fmt.Errorf("There is no download for %s.", target)
+				return nil, fmt.Errorf("no download available for %s", target)
 			}
 			return []string{fmt.Sprintf("https://github.com/astral-sh/python-build-standalone/releases/download/%s/cpython-%s+%s-%s-install_only.tar.gz",
 				tag, release, tag, triple)}, nil
@@ -76,7 +75,7 @@ func python(pin Pin) Package {
 			}
 			triple, ok := RustTriple[target]
 			if !ok {
-				return nil, fmt.Errorf("There is no download for %s.", target)
+				return nil, fmt.Errorf("no download available for %s", target)
 			}
 			return standaloneVersions(cfg, minor, triple)
 		},
@@ -113,11 +112,10 @@ func python(pin Pin) Package {
 	}
 }
 
-// Identifier that keeps macOS privacy grants stable across managed Python generations
+// Code-signing identifier preserving macOS privacy permissions across managed Python updates.
 const pythonIdentifier = "ai.icebath.managed-python"
 
-// Signs the managed Python ad hoc with a stable identifier on macOS, keeping the download's signature when signing fails. codesign is a
-// program of this machine run for no profile, found on its search path and given its variables alone
+// signPython ad-hoc signs the managed macOS Python binary with a stable identifier.
 func signPython(bin string) {
 	machine := proc.Machine()
 	codesign := Which("codesign", machine[pathKey(machine)])
@@ -145,7 +143,7 @@ func signPython(bin string) {
 	}
 }
 
-// Astral's uv everywhere it builds, Termux's own uv with its closure on Android
+// uv defines the managed uv Python package manager.
 func uv(pin Pin) Package {
 	return Package{
 		Name: UV, Ecosystem: "PyPI", Deps: []string{Python}, Internal: true, OffPath: true, Pin: pin, Linked: []string{"uv", "uvx"},
@@ -154,7 +152,7 @@ func uv(pin Pin) Package {
 		URLs: func(version, target string) ([]string, error) {
 			triple, ok := RustTriple[target]
 			if !ok {
-				return nil, fmt.Errorf("There is no download for %s.", target)
+				return nil, fmt.Errorf("no download available for %s", target)
 			}
 			ext := "tar.gz"
 			if strings.HasPrefix(target, "win32") {
@@ -168,7 +166,7 @@ func uv(pin Pin) Package {
 	}
 }
 
-// Node from nodejs.org, its unofficial builds for musl, and Termux's own Node with its closure on Android
+// node defines the managed Node.js runtime.
 func node(pin Pin) Package {
 	return Package{
 		Name: Node, About: "Runs JavaScript tools and language servers", Feature: "Code", Pin: pin, Linked: []string{"node"},
@@ -177,7 +175,7 @@ func node(pin Pin) Package {
 		URLs: func(version, target string) ([]string, error) {
 			platform, ok := nodePlatform[target]
 			if !ok {
-				return nil, fmt.Errorf("There is no download for %s.", target)
+				return nil, fmt.Errorf("no download available for %s", target)
 			}
 			ext, base := "tar.xz", "https://nodejs.org/dist"
 			if strings.HasPrefix(target, "win32") {
@@ -193,7 +191,7 @@ func node(pin Pin) Package {
 	}
 }
 
-// Environment of the package manager's npm child from base: the Node and npm options of base left out, its cache pinned
+// npmEnv clears inherited Node and npm variables and sets npm_config_cache.
 func npmEnv(cache string, base map[string]string) map[string]string {
 	env := map[string]string{}
 	for k, v := range base {
@@ -207,7 +205,7 @@ func npmEnv(cache string, base map[string]string) map[string]string {
 	return env
 }
 
-// npm-cli.js of an npm tree laid out as a global prefix, the way Node ships npm and the way npm installs itself
+// npmCLI returns the path to npm-cli.js inside a global Node or npm prefix.
 func npmCLI(root, target string) string {
 	if strings.HasPrefix(target, "win32") {
 		return filepath.Join(root, "node_modules", "npm", "bin", "npm-cli.js")
@@ -215,9 +213,7 @@ func npmCLI(root, target string) string {
 	return filepath.Join(root, "lib", "node_modules", "npm", "bin", "npm-cli.js")
 }
 
-// Installs an npm tarball into the build's entry as a global package of its own prefix, Node running the npm-cli.js given in the environment
-// of the profile installing with its folder first on PATH and a cache of its own: the code npm ended with, and the file keeping all it said
-// when it failed
+// npmGlobal installs an npm tarball into b.Dir as an isolated global prefix.
 func (b *Build) npmGlobal(node, cli, archive string, flags ...string) (int, string, error) {
 	if err := os.MkdirAll(b.Dir, 0o777); err != nil {
 		return 0, "", err
@@ -238,12 +234,11 @@ func (b *Build) npmGlobal(node, cli, archive string, flags ...string) (int, stri
 	return r.code, keepLog(b.logs, "npm-install", r.stderr+r.stdout), nil
 }
 
-// Installs the npm package of the checked tarball into the build's entry as a global package of its own prefix, with the Node and npm the
-// package manager keeps. What the package needs comes from the npm registry. A failure keeps all npm said in a log
+// NpmInstall installs an npm tarball globally into b.Dir using managed Node and npm.
 func (b *Build) NpmInstall(name, archive string) error {
 	node, err := b.Binary(Node)
 	if err != nil || node == "" || !fsx.IsFile(node) {
-		return Failure(name, name+" runs on Node, which is not installed.", "Install node in /programs first.")
+		return Failure(name, name+" requires Node, which is not installed.", "Install node in /programs first.")
 	}
 	entry, err := b.Entry(NPM)
 	if err != nil {
@@ -251,19 +246,19 @@ func (b *Build) NpmInstall(name, archive string) error {
 	}
 	cli := npmCLI(entry, b.Target)
 	if !fsx.IsFile(cli) {
-		return Failure(name, "The installed npm is missing its npm-cli.js.", "Choose Check in /programs, which installs it again.")
+		return Failure(name, "Installed npm is missing npm-cli.js.", "Run Check in /programs to reinstall it.")
 	}
 	code, output, err := b.npmGlobal(node, cli, archive, "--omit=dev")
 	if err != nil || code == 0 {
 		return err
 	}
-	failure := Failure(name, fmt.Sprintf("npm could not install %s. It ended with exit code %d.", name, code),
-		"Check the connection to the npm registry, then install "+name+" again in /programs.")
+	failure := Failure(name, fmt.Sprintf("npm failed to install %s (exit code %d).", name, code),
+		"Check network access to the npm registry, then reinstall "+name+" in /programs.")
 	failure.Log = output
 	return failure
 }
 
-// npm installed by the Node it extends, offline from the checked tarball
+// npm defines the managed npm CLI package.
 func npm(pin Pin) Package {
 	return Package{
 		Name: NPM, About: "Installs the JavaScript packages tools need", Feature: "Code", Ecosystem: "npm", Deps: []string{Node}, Pin: pin, Nested: true,
@@ -285,7 +280,7 @@ func npm(pin Pin) Package {
 			}
 			nodeBin, err := b.Binary(Node)
 			if err != nil || nodeBin == "" || !fsx.IsFile(nodeBin) {
-				return Failure(NPM, "npm runs on Node, which is not installed.", "Install node in /programs first.")
+				return Failure(NPM, "npm requires Node, which is not installed.", "Install node in /programs first.")
 			}
 			entry, err := b.Entry(Node)
 			if err != nil {
@@ -293,21 +288,21 @@ func npm(pin Pin) Package {
 			}
 			cli := npmCLI(entry, b.Target)
 			if !fsx.IsFile(cli) {
-				return Failure(NPM, "The installed Node is missing the npm-cli.js that comes with it.",
-					"Choose Check in /programs, which installs it again.")
+				return Failure(NPM, "Installed Node is missing its bundled npm-cli.js.",
+					"Run Check in /programs to reinstall it.")
 			}
 			code, output, err := b.npmGlobal(nodeBin, cli, archive, "--offline", "--ignore-scripts")
 			if err != nil || code == 0 {
 				return err
 			}
-			failure := Failure(NPM, fmt.Sprintf("npm could not install itself. It ended with exit code %d.", code), "")
+			failure := Failure(NPM, fmt.Sprintf("npm failed to install itself (exit code %d).", code), "")
 			failure.Log = output
 			return failure
 		},
 	}
 }
 
-// npm's package tree under node_modules with Termux shell wrappers for npm and npx
+// npmBionic unpacks npm on Termux and creates shell wrappers for npm and npx.
 func npmBionic(b *Build, archive string) error {
 	unpacked := filepath.Join(b.Dir, ".unpacked")
 	if err := Extract(archive, unpacked); err != nil {
@@ -337,12 +332,12 @@ func npmBionic(b *Build, archive string) error {
 	return nil
 }
 
-// Git for Windows carrying the bash commands run with there, POSIX systems using their own git by choice
+// git defines PortableGit for Windows (POSIX platforms use system git).
 func git(pin Pin) Package {
 	gaps := map[string]string{}
 	for _, target := range Targets {
 		if !strings.HasPrefix(target, "win32") {
-			gaps[target] = "icebath uses the system git there"
+			gaps[target] = "icebath uses system git"
 		}
 	}
 	return Package{
@@ -351,7 +346,7 @@ func git(pin Pin) Package {
 		URLs: func(version, target string) ([]string, error) {
 			tag, build, ok := strings.Cut(version, "+")
 			if !ok {
-				return nil, fmt.Errorf("The git version %s must be two parts joined by +, such as 2.47.1+1.", version)
+				return nil, fmt.Errorf("git version %s must use + separator (for example, 2.47.1+1)", version)
 			}
 			arch := "64-bit"
 			if strings.HasSuffix(target, "arm64") {
@@ -375,8 +370,8 @@ func git(pin Pin) Package {
 		},
 		Unpack: func(b *Build, archive string) error {
 			if runtime.GOOS != "windows" {
-				return Failure(Git, "The pinned archive is a PortableGit installer, which runs only on Windows.",
-					"Prepare git for Windows on a Windows computer. Other systems use their own git.")
+				return Failure(Git, "The pinned archive is a PortableGit installer, which only runs on Windows.",
+					"Build git for Windows on a Windows system; other platforms use system git.")
 			}
 			removeQuiet(b.Dir)
 			if err := os.MkdirAll(b.Dir, 0o777); err != nil {
@@ -393,14 +388,14 @@ func git(pin Pin) Package {
 			}
 			r, err := run(b.Ctx, command{argv: []string{exe, "-o" + b.Dir, "-y"}, env: proc.Machine(), timeout: 600 * time.Second})
 			if err == errTimedOut {
-				return Failure(Git, "The PortableGit installer did not finish within 10 minutes.", "")
+				return Failure(Git, "PortableGit installer timed out after 10 minutes.", "")
 			}
 			if err != nil {
 				return err
 			}
 			if r.code != 0 {
-				return Failure(Git, fmt.Sprintf("The PortableGit installer ended with exit code %d and said nothing. The usual causes are a full disk, "+
-					"a path too long for Windows or an antivirus program holding a file.", r.code), "")
+				return Failure(Git, fmt.Sprintf("PortableGit installer exited with code %d without output (common causes: full disk, "+
+					"path length limit, or antivirus lock).", r.code), "")
 			}
 			return nil
 		},
@@ -410,7 +405,7 @@ func git(pin Pin) Package {
 	}
 }
 
-// The GitHub CLI, whose libc independent Linux build serves musl too, Termux's own build with its closure on Android
+// gh defines the managed GitHub CLI package.
 func gh(pin Pin) Package {
 	return Package{
 		Name: GH, About: "Signs in to GitHub and reads pull requests", Feature: "Code", Ecosystem: "Go", Project: "github.com/cli/cli/v2",
@@ -421,11 +416,11 @@ func gh(pin Pin) Package {
 			osName, arch, _ := strings.Cut(strings.TrimSuffix(target, "-musl"), "-")
 			platform, ok := map[string]string{"win32": "windows", "linux": "linux", "darwin": "macOS"}[osName]
 			if !ok {
-				return nil, fmt.Errorf("There is no download for the operating system %s.", osName)
+				return nil, fmt.Errorf("no download available for OS %s", osName)
 			}
 			archName, ok := map[string]string{"x64": "amd64", "arm64": "arm64"}[arch]
 			if !ok {
-				return nil, fmt.Errorf("There is no download for the processor type %s.", arch)
+				return nil, fmt.Errorf("no download available for architecture %s", arch)
 			}
 			ext := "tar.gz"
 			if osName == "win32" || osName == "darwin" {

@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// A bot of the test's own: the group it knows, and what it was asked to send
+// bot is a mock Yuanbao connection for tool unit tests.
 type bot struct {
 	members []yuanbao.Member
 	sent    []posted
@@ -45,7 +45,7 @@ func (b *bot) Group(_ context.Context, code string) (yuanbao.Group, error) {
 
 func (b *bot) Members(context.Context, string) ([]yuanbao.Member, error) { return b.members, nil }
 
-// A host of the test's own, with the bot connected unless it is said to be gone
+// hosting is a mock gateway host for Yuanbao tool tests.
 type hosting struct {
 	bot     *bot
 	gone    bool
@@ -53,7 +53,7 @@ type hosting struct {
 	denied  map[string]bool
 	said    []posted
 	profile string
-	// The sessions the messages were sent for
+	// Sessions recorded for sent direct messages.
 	sessions []string
 }
 
@@ -107,125 +107,125 @@ func TestYuanbaoTools(t *testing.T) {
 		return out
 	}
 
-	// The tools are offered wherever the bot is connected, and in a session of Yuanbao even while it is not
+	// Tools are available whenever the bot is connected, or in any Yuanbao session.
 	if !defs["yb_send_dm"].Check(env) {
-		t.Error("the tools are not offered while the bot is connected")
+		t.Error("yb_send_dm should be available while connected")
 	}
 	h.gone = true
 	if defs["yb_send_dm"].Check(env) || !defs["yb_send_dm"].Check(&tools.Env{Config: cfg, Platform: "yuanbao"}) {
-		t.Error("the tools follow neither the connection nor the session")
+		t.Error("yb_send_dm availability did not match connection and session state")
 	}
 	if got := call("yb_query_group_info", map[string]any{"group_code": "328306697"}); got["success"] != false || got["error"] != "Yuanbao is not connected" {
-		t.Errorf("without a connection a tool answered %v", got)
+		t.Errorf("disconnected group query = %v", got)
 	}
 	h.gone = false
 
 	if got := call("yb_query_group_info", map[string]any{"group_code": "328306697"}); got["success"] != true || got["group_name"] != "Tea house" ||
 		got["member_count"] != float64(5) || got["owner"].(map[string]any)["nickname"] != "Ann" {
-		t.Errorf("the group is told of as %v", got)
+		t.Errorf("group info = %v", got)
 	}
 	if got := call("yb_query_group_info", map[string]any{}); got["error"] != "group_code is required" {
-		t.Errorf("a group without a code is told of as %v", got)
+		t.Errorf("missing group_code = %v", got)
 	}
 	if got := call("yb_query_group_members", map[string]any{"group_code": "328306697", "action": "list_bots"}); got["success"] != true ||
 		len(got["members"].([]any)) != 2 || got["msg"] != "Found 2 bot(s)." {
-		t.Errorf("the bots are listed as %v", got)
+		t.Errorf("list_bots = %v", got)
 	}
 	found := call("yb_query_group_members", map[string]any{"group_code": "328306697", "action": "find", "name": "ann", "mention": true})
 	if found["success"] != true || len(found["members"].([]any)) != 2 || !strings.Contains(found["mention_hint"].(string), "@ + nickname") {
-		t.Errorf("the members called so are listed as %v", found)
+		t.Errorf("find members = %v", found)
 	}
 	if none := call("yb_query_group_members", map[string]any{"group_code": "328306697", "action": "find", "name": "zed"}); none["success"] != false ||
 		len(none["members"].([]any)) != 5 || !strings.Contains(none["msg"].(string), "No match") {
-		t.Errorf("a name nobody has is answered %v", none)
+		t.Errorf("unmatched member search = %v", none)
 	}
 
-	// Stickers are found by what they show, and sent to the chat of the session unless another is named
+	// Sticker search and sending default to the active chat unless chat_id is provided.
 	search := call("yb_search_sticker", map[string]any{"query": "比心", "limit": 3})
 	if search["success"] != true || search["count"].(float64) < 1 || search["count"].(float64) > 3 {
-		t.Fatalf("the stickers found are %v", search)
+		t.Fatalf("sticker search = %v", search)
 	}
 	first := search["results"].([]any)[0].(map[string]any)
 	if first["name"] != "比心" || first["sticker_id"] == "" || first["package_id"] != yuanbao.StickerPack {
-		t.Errorf("the best sticker is %v", first)
+		t.Errorf("top sticker = %v", first)
 	}
 	if all := call("yb_search_sticker", map[string]any{}); all["count"] != float64(10) {
-		t.Errorf("a search for nothing gives %v stickers", all["count"])
+		t.Errorf("empty sticker search count = %v, want 10", all["count"])
 	}
 	sent := call("yb_send_sticker", map[string]any{"sticker": "比心", "reply_to": "m9"})
 	if sent["success"] != true || sent["chat_id"] != "group:328306697" || sent["message_id"] != "sent1" || len(b.sent) != 1 {
-		t.Fatalf("sending a sticker answered %v", sent)
+		t.Fatalf("send sticker = %v", sent)
 	}
 	if got := b.sent[0]; got.chat.Kind != gateway.Group || got.out.Reply != "m9" || len(got.out.Files) != 1 || got.out.Files[0].Kind != gateway.Sticker ||
 		got.out.Files[0].Name != "比心" {
-		t.Errorf("the sticker went as %+v", got)
+		t.Errorf("sent sticker payload = %+v", got)
 	}
 	if other := call("yb_send_sticker", map[string]any{"sticker": first["sticker_id"], "chat_id": "direct:u3"}); other["chat_id"] != "u3" ||
 		b.sent[1].chat.Kind != gateway.Direct {
-		t.Errorf("a sticker for one person went as %v, %+v", other, b.sent[1].chat)
+		t.Errorf("direct sticker = %v, %+v", other, b.sent[1].chat)
 	}
 	if any := call("yb_send_sticker", map[string]any{}); any["success"] != true || len(b.sent) != 3 {
-		t.Errorf("any sticker went as %v", any)
+		t.Errorf("random sticker = %v", any)
 	}
 	if none := call("yb_send_sticker", map[string]any{"sticker": "qqqqzzzzxxxx"}); none["success"] != false || !strings.Contains(none["error"].(string), "Sticker not found") {
-		t.Errorf("a sticker nobody knows answered %v", none)
+		t.Errorf("unknown sticker = %v", none)
 	}
 
-	// A message to a member alone goes to the one member called so, names the group it knows them from, and carries the files
+	// Direct messages resolve a unique group member, attach group scope, and include media paths.
 	dm := call("yb_send_dm", map[string]any{"name": "bo", "message": "see you at five", "media_files": []any{map[string]any{"path": "/tmp/map one.png"}}})
 	if dm["success"] != true || dm["user_id"] != "u3" || dm["nickname"] != "Bo" || dm["message_id"] != "dm1" || len(h.said) != 1 {
-		t.Fatalf("the message answered %v", dm)
+		t.Fatalf("send DM = %v", dm)
 	}
 	if got := h.said[0]; got.chat.ID != "u3" || got.chat.Kind != gateway.Direct || got.chat.Scope != "328306697" ||
 		got.out.Text != "see you at five\nMEDIA:\"/tmp/map one.png\"" {
-		t.Errorf("the message went as %+v", got)
+		t.Errorf("sent DM payload = %+v", got)
 	}
 	several := call("yb_send_dm", map[string]any{"name": "ann", "message": "hi"})
 	if several["success"] != false || len(several["candidates"].([]any)) != 2 || !strings.Contains(several["error"].(string), "Multiple members") {
-		t.Errorf("a name two members have answered %v", several)
+		t.Errorf("ambiguous member DM = %v", several)
 	}
 	if nobody := call("yb_send_dm", map[string]any{"name": "zed", "message": "hi"}); !strings.Contains(nobody["error"].(string), "No member matching") {
-		t.Errorf("a name nobody has answered %v", nobody)
+		t.Errorf("unknown member DM = %v", nobody)
 	}
 	if empty := call("yb_send_dm", map[string]any{"name": "bo"}); empty["error"] != "message or media_files is required" {
-		t.Errorf("a message of nothing answered %v", empty)
+		t.Errorf("empty DM = %v", empty)
 	}
-	// Someone the profile does not let write to it is not written to, and an id given spares the lookup
+	// Enforce DM access rules and allow direct lookup by user_id.
 	h.denied["u9"] = true
 	if refused := call("yb_send_dm", map[string]any{"user_id": "u9", "message": "hi"}); refused["error"] != "DM access denied for this user" || len(h.said) != 1 {
-		t.Errorf("a message to someone not let in answered %v", refused)
+		t.Errorf("denied DM = %v", refused)
 	}
 	if known := call("yb_send_dm", map[string]any{"user_id": "u2", "message": "hi"}); known["success"] != true || h.said[1].chat.ID != "u2" {
-		t.Errorf("a message by id answered %v", known)
+		t.Errorf("user_id DM = %v", known)
 	}
-	// Outside a group nobody can be found by name
+	// Require group_code when looking up by name outside a group session.
 	h.here = gateway.Chat{ID: "u1", Kind: gateway.Direct}
 	if lost := call("yb_send_dm", map[string]any{"name": "bo", "message": "hi"}); lost["error"] != "group_code is required when user_id is not provided" {
-		t.Errorf("a name without a group answered %v", lost)
+		t.Errorf("missing group_code DM = %v", lost)
 	}
 	if len(h.sessions) != 2 || h.sessions[0] != "s1" {
-		t.Errorf("the messages were sent for the sessions %q", h.sessions)
+		t.Errorf("recorded sessions = %q", h.sessions)
 	}
 	if h.profile != "default" {
-		t.Errorf("the tools used the connection for profile %q, want default", h.profile)
+		t.Errorf("profile = %q, want default", h.profile)
 	}
 }
 
 func TestYuanbaoStickers(t *testing.T) {
 	if one, ok := yuanbao.StickerOf("比心"); !ok || one.Name != "比心" {
-		t.Errorf("a sticker by its name is %+v, %v", one, ok)
+		t.Errorf("StickerOf(name) = %+v, %v", one, ok)
 	}
 	byName, _ := yuanbao.StickerOf("比心")
 	if one, ok := yuanbao.StickerOf(byName.ID); !ok || one.Name != "比心" {
-		t.Errorf("a sticker by its number is %+v, %v", one, ok)
+		t.Errorf("StickerOf(id) = %+v, %v", one, ok)
 	}
 	if _, ok := yuanbao.StickerOf(""); ok {
-		t.Error("no name stands for a sticker")
+		t.Error("StickerOf(\"\") unexpectedly matched")
 	}
 	if got := yuanbao.Stickers("", 3); len(got) != 3 {
-		t.Errorf("the first stickers are %d", len(got))
+		t.Errorf("Stickers(\"\", 3) count = %d, want 3", len(got))
 	}
 	if got := yuanbao.Stickers("比心", 50); len(got) == 0 || got[0].Name != "比心" || len(got) > 50 {
-		t.Errorf("the stickers for a name are %+v", got)
+		t.Errorf("Stickers(\"比心\", 50) = %+v", got)
 	}
 }

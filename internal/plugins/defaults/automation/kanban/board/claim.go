@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Error of a claim another worker made first
-var ErrClaimed = errors.New("Another worker took the task first.")
+// ErrClaimed indicates another worker already claimed the task.
+var ErrClaimed = errors.New("Another worker already claimed the task.")
 
-// Moves a ready or review task to running for the claim, opening its run. ErrClaimed when another took it first
+// Claim transitions a ready or review task to running and opens a new run, returning ErrClaimed on contention.
 func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
 	claim = cmp.Or(claim, Owner())
 	var run Run
@@ -52,7 +52,7 @@ func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
 			refused = waiting(id, open)
 			return nil
 		}
-		if _, err := t.end(task.Run, OutcomeReclaimed, "Closed as the task was claimed again while this run was still open.", "", nil); err != nil {
+		if _, err := t.end(task.Run, OutcomeReclaimed, "Closed because the task was re-claimed while this run was open.", "", nil); err != nil {
 			return err
 		}
 		result, err := t.Exec(`UPDATE tasks SET status = ?, claim = ?, started_at = COALESCE(started_at, ?), current_run = NULL `+
@@ -94,7 +94,7 @@ func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
 	return run, err
 }
 
-// The run, and whether it is the task's open run now
+// Current returns the run record and whether it is currently the task's active open run.
 func (s *Store) Current(ctx context.Context, id string, run int64) (Run, bool, error) {
 	var found Run
 	open := false
@@ -119,7 +119,7 @@ func (s *Store) Current(ctx context.Context, id string, run int64) (Run, bool, e
 	return found, open, err
 }
 
-// Notes the worker session of the run. The first time it records spawned and fires its hook
+// Bind records the worker session ID on a run, emitting a spawned event and hook on first bind.
 func (s *Store) Bind(ctx context.Context, id string, run int64, session string, resumes int) error {
 	return s.write(ctx, func(t *tx) error {
 		was, err := t.run(run)
@@ -149,7 +149,7 @@ func (s *Store) Bind(ctx context.Context, id string, run int64, session string, 
 	})
 }
 
-// Notes a sign of progress of the run, an event too when asked
+// Beat updates the task and run heartbeat timestamps and optionally records a heartbeat event.
 func (s *Store) Beat(ctx context.Context, id string, run int64, note string, event bool) error {
 	return s.write(ctx, func(t *tx) error {
 		task, err := t.task(id)
@@ -181,7 +181,7 @@ func (s *Store) Beat(ctx context.Context, id string, run int64, note string, eve
 	})
 }
 
-// Notes a goal turn the run took
+// Turned increments the goal turn count on an open run and records a goal_verdict event.
 func (s *Store) Turned(ctx context.Context, id string, run int64, verdict, reason string) error {
 	return s.write(ctx, func(t *tx) error {
 		result, err := t.Exec(`UPDATE task_runs SET turns = turns + 1 WHERE id = ? AND task_id = ? AND ended_at IS NULL`, run, id)
@@ -203,7 +203,7 @@ func (s *Store) Turned(ctx context.Context, id string, run int64, verdict, reaso
 	})
 }
 
-// Whether an attempt of the task runs in some icebath now: its lock is held
+// Alive reports whether any instance currently owns the task's attempt lock file.
 func (s *Store) Alive(id string) bool {
 	path := s.lock(id)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -211,7 +211,7 @@ func (s *Store) Alive(id string) bool {
 	}
 	release, ok, err := fsx.TryLock(path)
 	if err != nil {
-		// A lock that can't be tried is taken as held, so no attempt that may still run is settled as gone
+		// Treat lock probe errors as alive so active attempts are not reclaimed prematurely.
 		return true
 	}
 	if ok {
@@ -220,7 +220,7 @@ func (s *Store) Alive(id string) bool {
 	return !ok
 }
 
-// Running tasks of the board
+// Held returns all tasks currently in the running status.
 func (s *Store) Held(ctx context.Context) ([]Task, error) {
 	var held []Task
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -242,7 +242,7 @@ func (s *Store) Held(ctx context.Context) ([]Task, error) {
 	return held, err
 }
 
-// Latest run of the task that ended interrupted with a session to go on in, false for none
+// Resumable returns the most recent interrupted run with a session ID matching the active lane.
 func (s *Store) Resumable(ctx context.Context, id string) (Run, bool, error) {
 	var last Run
 	ok := false

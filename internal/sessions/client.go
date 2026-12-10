@@ -9,8 +9,7 @@ import (
 	"connectrpc.com/connect/v2"
 )
 
-// OnThisMachine reports whether the client of the request runs on this machine: in this process, or connected from this machine's
-// loopback and naming this machine
+// OnThisMachine reports whether the RPC caller is local (in-process or connected via loopback with a matching hostname).
 func OnThisMachine(ctx context.Context, host string) bool {
 	info, ok := connect.CallInfoForServerContext(ctx)
 	if !ok || info.PeerAddr == "" {

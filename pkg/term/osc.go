@@ -11,7 +11,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// Carries out an operating system command
+// osc dispatches an Operating System Command sequence.
 func (e *Emulator) osc(cmd int, data []byte) {
 	e.joiner = false
 	text := string(data)
@@ -56,7 +56,7 @@ func (e *Emulator) osc(cmd int, data []byte) {
 	}
 }
 
-// Sets or answers palette entries given as pairs of an index and a color
+// paletteOp sets or queries 256-color palette entries from index;color pairs.
 func (e *Emulator) paletteOp(text string) {
 	parts := strings.Split(text, ";")
 	for i := 0; i+1 < len(parts); i += 2 {
@@ -78,7 +78,7 @@ func (e *Emulator) paletteOp(text string) {
 	}
 }
 
-// Returns palette entries to their defaults, every one when none are named
+// resetPalette resets the specified palette entries, or all entries when text is empty.
 func (e *Emulator) resetPalette(text string) {
 	if strings.TrimSpace(text) == "" {
 		e.palette = [256]color.Color{}
@@ -91,7 +91,7 @@ func (e *Emulator) resetPalette(text string) {
 	}
 }
 
-// Sets or answers the default text, background or cursor color
+// dynamicColor sets or queries default foreground, background, or cursor colors.
 func (e *Emulator) dynamicColor(cmd int, text string) {
 	for i, part := range strings.Split(text, ";") {
 		at := cmd + i
@@ -117,7 +117,7 @@ func (e *Emulator) dynamicColor(cmd int, text string) {
 	}
 }
 
-// Remembers the working directory a program announced as a file URL
+// setCwd records the working directory reported via OSC 7 file URLs.
 func (e *Emulator) setCwd(text string) {
 	u, err := url.Parse(strings.TrimSpace(text))
 	if err != nil || (u.Scheme != "file" && u.Scheme != "") {
@@ -131,7 +131,7 @@ func (e *Emulator) setCwd(text string) {
 	e.emit(Event{Kind: EventCwd, Text: path})
 }
 
-// Starts or ends a hyperlink on the pen
+// hyperlink sets or clears the active hyperlink on the cursor pen.
 func (e *Emulator) hyperlink(text string) {
 	params, uri, _ := strings.Cut(text, ";")
 	if uri == "" {
@@ -141,7 +141,7 @@ func (e *Emulator) hyperlink(text string) {
 	e.scr.cur.link = uv.Link{URL: uri, Params: params}
 }
 
-// Shows a notification or progress a program sent through OSC 9
+// notifyOp handles OSC 9 notifications and OSC 9;4 progress updates.
 func (e *Emulator) notifyOp(text string) {
 	if kind, rest, ok := strings.Cut(text, ";"); ok && kind == "4" {
 		state, value, _ := strings.Cut(rest, ";")
@@ -156,7 +156,7 @@ func (e *Emulator) notifyOp(text string) {
 	}
 }
 
-// Shows a notification sent the rxvt way, the word notify then a title and a body
+// notify777 handles rxvt-style OSC 777;notify notifications.
 func (e *Emulator) notify777(text string) {
 	kind, rest, _ := strings.Cut(text, ";")
 	if kind != "notify" {
@@ -166,7 +166,7 @@ func (e *Emulator) notify777(text string) {
 	e.emit(Event{Kind: EventNotify, Text: title, Body: body})
 }
 
-// Writes the clipboard from base64 text, or answers a query with nothing
+// clipboardOp emits a clipboard write event or replies with an empty OSC 52 query response.
 func (e *Emulator) clipboardOp(text string) {
 	target, payload, _ := strings.Cut(text, ";")
 	if target == "" {
@@ -183,7 +183,7 @@ func (e *Emulator) clipboardOp(text string) {
 	e.emit(Event{Kind: EventClipboard, Text: string(data), Body: target})
 }
 
-// Records a shell integration mark on the cursor row
+// shellMark records OSC 133 shell integration marks on the cursor row.
 func (e *Emulator) shellMark(text string) {
 	kind, rest, _ := strings.Cut(text, ";")
 	l := e.scr.line(e.scr.cur.y)
@@ -206,7 +206,7 @@ func (e *Emulator) shellMark(text string) {
 	}
 }
 
-// Color in the X11 rgb, hex triplet or named spellings programs send
+// parseColor parses an X11 rgb:, #hex, or named color string.
 func parseColor(s string) (color.Color, bool) {
 	s = strings.TrimSpace(s)
 	switch {
@@ -254,13 +254,13 @@ func parseColor(s string) (color.Color, bool) {
 	return nil, false
 }
 
-// Color as the X11 rgb answer with four hex digits per channel
+// xcolor formats c as an X11 rgb:rrrr/gggg/bbbb string.
 func xcolor(c color.Color) string {
 	r, g, b, _ := c.RGBA()
 	return fmt.Sprintf("rgb:%04x/%04x/%04x", r, g, b)
 }
 
-// Default color of a palette index, the xterm values
+// indexedRGB returns the default xterm RGB color for palette index n.
 func indexedRGB(n int) color.Color {
 	if n < 16 {
 		return basicRGB[n]
@@ -281,7 +281,7 @@ var basicRGB = [16]color.Color{
 	color.RGBA{0x5c, 0x5c, 0xff, 0xff}, color.RGBA{0xff, 0, 0xff, 0xff}, color.RGBA{0, 0xff, 0xff, 0xff}, color.RGBA{0xff, 0xff, 0xff, 0xff},
 }
 
-// X11 color names programs may set colors by
+// colorNames maps standard X11 color names to RGBA values.
 var colorNames = map[string]color.Color{
 	"black": basicRGB[0], "red": color.RGBA{0xff, 0, 0, 0xff}, "green": color.RGBA{0, 0x80, 0, 0xff}, "yellow": color.RGBA{0xff, 0xff, 0, 0xff},
 	"blue": color.RGBA{0, 0, 0xff, 0xff}, "magenta": color.RGBA{0xff, 0, 0xff, 0xff}, "cyan": color.RGBA{0, 0xff, 0xff, 0xff}, "white": basicRGB[15],

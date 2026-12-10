@@ -15,8 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// fakeWire is a helper model wire for the tests. It keeps each request it gets, runs during while the request streams, and answers with
-// the next reply in its list
+// fakeWire is a test transport that records requests, runs during if set, and returns queued replies.
 type fakeWire struct {
 	mu      sync.Mutex
 	asked   []*provider.Request
@@ -30,7 +29,7 @@ func (w *fakeWire) Factories() map[provider.APIMode]provider.Factory {
 	}}
 }
 
-// fakeCall is one client that the fake wire makes for a route
+// fakeCall implements provider.Client using fakeWire.
 type fakeCall struct {
 	wire  *fakeWire
 	route provider.Route
@@ -46,22 +45,22 @@ func (c *fakeCall) Stream(_ context.Context, request *provider.Request, _ provid
 		c.wire.during()
 	}
 	if len(c.wire.replies) == 0 {
-		return nil, errors.New("The test wire has no reply left.")
+		return nil, errors.New("test wire has no replies left")
 	}
 	reply := c.wire.replies[0]
 	c.wire.replies = c.wire.replies[1:]
 	return reply, nil
 }
 
-// mainRoute is the session main model on the fake wire
+// mainRoute is the default test main model route.
 var mainRoute = provider.Route{Provider: "provider-a", Model: "model-a", Mode: provider.ModeChatCompletions}
 
-// lookup is one tool definition in the form that provider.Request takes
-var lookup = []map[string]any{{"type": "function", "function": map[string]any{"name": "lookup", "description": "Looks a word up",
+// lookup is a sample tool definition in provider.Request format.
+var lookup = []map[string]any{{"type": "function", "function": map[string]any{"name": "lookup", "description": "Look up a word",
 	"parameters": map[string]any{"type": "object", "properties": map[string]any{"word": map[string]any{"type": "string"}},
 		"required": []any{"word"}}}}}
 
-// settled returns loaded settings in a temporary folder on the default profile, after register adds its sections
+// settled creates a loaded test config in a temporary directory using the default profile.
 func settled(t *testing.T, register func(cfg *config.Config)) *config.Config {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -78,7 +77,7 @@ func settled(t *testing.T, register func(cfg *config.Config)) *config.Config {
 	return cfg
 }
 
-// helperClient returns a client with a main model that answers on a fake wire with the replies
+// helperClient creates a test Client wired to fakeWire with the given replies.
 func helperClient(cfg *config.Config, tasks *Registry, replies ...*provider.Response) (*Client, *fakeWire) {
 	wire := &fakeWire{replies: replies}
 	wires := &transport.Registry{}
@@ -86,7 +85,7 @@ func helperClient(cfg *config.Config, tasks *Registry, replies ...*provider.Resp
 	return &Client{Tasks: tasks, Config: cfg, Providers: &provider.Registry{}, Transports: wires, Main: mainRoute}, wire
 }
 
-// hosted returns a task registry with a host that keeps the model facts, so the calls read and learn them
+// hosted returns a Registry backed by an Auxiliary host and model catalog for learning tests.
 func hosted(cfg *config.Config, providers *provider.Registry) (*Registry, *models.Models) {
 	catalog := models.New(cfg, providers)
 	a := &Auxiliary{models: catalog, spent: tallies{kept: map[tallyKey]*tally{}}, learning: newLearning(), providers: providers}
@@ -94,8 +93,8 @@ func hosted(cfg *config.Config, providers *provider.Registry) (*Registry, *model
 	return &a.Registry, catalog
 }
 
-// TestToolsReachTheProvider checks that the tools in a request reach the provider request, that the tool calls in the reply reach the
-// answer with the model that served them, and that a reply with tool calls and no text keeps an empty text instead of the reasoning.
+// TestToolsReachTheProvider verifies that request tools are forwarded, tool calls and serving model
+// are preserved in the answer, and responses with tool calls keep Text empty instead of falling back to reasoning.
 func TestToolsReachTheProvider(t *testing.T) {
 	cfg := settled(t, nil)
 	reply := &provider.Response{FinishReason: "tool_calls", Model: "vendor/model-b", Message: &sessionsv1.Message{
@@ -104,26 +103,25 @@ func TestToolsReachTheProvider(t *testing.T) {
 	client, wire := helperClient(cfg, &Registry{}, reply)
 	answer, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Define ice."), Tools: lookup})
 	if err != nil {
-		t.Fatalf("the call failed: %v", err)
+		t.Fatalf("call failed: %v", err)
 	}
 	if len(wire.asked) != 1 || len(wire.asked[0].Tools) != 1 {
-		t.Fatalf("the provider got %d requests with the tools %v", len(wire.asked), wire.asked)
+		t.Fatalf("expected 1 request with 1 tool, got %d requests: %v", len(wire.asked), wire.asked)
 	}
 	function, _ := wire.asked[0].Tools[0]["function"].(map[string]any)
-	if function["name"] != "lookup" || function["description"] != "Looks a word up" || function["parameters"] == nil {
-		t.Errorf("the provider got the tool %v", wire.asked[0].Tools[0])
+	if function["name"] != "lookup" || function["description"] != "Look up a word" || function["parameters"] == nil {
+		t.Errorf("unexpected tool sent to provider: %v", wire.asked[0].Tools[0])
 	}
 	if len(answer.Calls) != 1 || answer.Calls[0].GetId() != "call-1" || answer.Calls[0].GetName() != "lookup" ||
 		answer.Calls[0].GetArguments() != `{"word": "ice"}` {
-		t.Errorf("the answer has the calls %v", answer.Calls)
+		t.Errorf("unexpected answer calls: %v", answer.Calls)
 	}
 	if answer.Text != "" || answer.Finish != "tool_calls" || answer.Model != "vendor/model-b" || answer.Route.Model != "model-a" {
-		t.Errorf("the answer is %q, finish %q, model %q, route model %q", answer.Text, answer.Finish, answer.Model, answer.Route.Model)
+		t.Errorf("unexpected answer fields: text=%q finish=%q model=%q route.Model=%q", answer.Text, answer.Finish, answer.Model, answer.Route.Model)
 	}
 }
 
-// TestCallsWithoutToolsKeepTheirAnswers checks that the provider request for a call without tools has no tools, and that a reply with
-// only reasoning still answers with the reasoning.
+// TestCallsWithoutToolsKeepTheirAnswers verifies that toolless requests omit tools and fall back to reasoning text when Text is empty.
 func TestCallsWithoutToolsKeepTheirAnswers(t *testing.T) {
 	cfg := settled(t, nil)
 	reply := &provider.Response{FinishReason: "stop", Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT,
@@ -131,18 +129,18 @@ func TestCallsWithoutToolsKeepTheirAnswers(t *testing.T) {
 	client, wire := helperClient(cfg, &Registry{}, reply)
 	answer, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Define ice.")})
 	if err != nil {
-		t.Fatalf("the call failed: %v", err)
+		t.Fatalf("call failed: %v", err)
 	}
 	if len(wire.asked) != 1 || wire.asked[0].Tools != nil {
-		t.Fatalf("the provider got %d requests with the tools %v", len(wire.asked), wire.asked)
+		t.Fatalf("expected 1 request with nil tools, got %d requests: %v", len(wire.asked), wire.asked)
 	}
 	if answer.Text != "Ice is frozen water." || len(answer.Calls) != 0 || answer.Model != "" {
-		t.Errorf("the answer is %q with the calls %v and the model %q", answer.Text, answer.Calls, answer.Model)
+		t.Errorf("unexpected answer: text=%q calls=%v model=%q", answer.Text, answer.Calls, answer.Model)
 	}
 }
 
-// TestToolsRefusedWhereTheModelHasNone checks that a call with tools never goes to a model that the provider refusals mark as having no
-// tool support, that the refusal sends the call on to the next route, and that the same model still answers a call without tools.
+// TestToolsRefusedWhereTheModelHasNone verifies that requests with tools skip models known to lack tool support
+// and trigger model fallback, while toolless requests still succeed on the same route.
 func TestToolsRefusedWhereTheModelHasNone(t *testing.T) {
 	providers := &provider.Registry{}
 	var catalog *models.Models
@@ -154,22 +152,22 @@ func TestToolsRefusedWhereTheModelHasNone(t *testing.T) {
 	_, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Define ice."), Tools: lookup})
 	var refusal *noTools
 	if !errors.As(err, &refusal) || !strings.HasPrefix(err.Error(), "model-a on provider-a can't call tools") {
-		t.Fatalf("a call with tools came to %v", err)
+		t.Fatalf("expected noTools error, got %v", err)
 	}
 	if reason := fallbackReason(err, false); reason != reasonModel {
-		t.Errorf("the refusal falls back for %q, want %q", reason, reasonModel)
+		t.Errorf("fallbackReason = %q, want %q", reason, reasonModel)
 	}
 	if len(wire.asked) != 0 {
-		t.Fatalf("the provider got %d requests", len(wire.asked))
+		t.Fatalf("expected 0 provider requests, got %d", len(wire.asked))
 	}
 	answer, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Define ice.")})
 	if err != nil || answer.Text != "Frozen water." || len(wire.asked) != 1 {
-		t.Errorf("a call without tools came to %q, %v after %d requests", answer.Text, err, len(wire.asked))
+		t.Errorf("toolless call failed: text=%q err=%v requests=%d", answer.Text, err, len(wire.asked))
 	}
 }
 
-// TestToolsDroppedDuringTheCallAreRefused checks that a call refuses the answer when the transport learned during the call that the model
-// has no tool support, because the transport then sent the call again without the tools.
+// TestToolsDroppedDuringTheCallAreRefused verifies that calls fail with noTools when the transport learns mid-call
+// that the model lacks tool support.
 func TestToolsDroppedDuringTheCallAreRefused(t *testing.T) {
 	providers := &provider.Registry{}
 	var catalog *models.Models
@@ -181,12 +179,12 @@ func TestToolsDroppedDuringTheCallAreRefused(t *testing.T) {
 	_, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Define ice."), Tools: lookup})
 	var refusal *noTools
 	if !errors.As(err, &refusal) || len(wire.asked) != 1 {
-		t.Fatalf("a call whose tools were dropped came to %v after %d requests", err, len(wire.asked))
+		t.Fatalf("expected noTools after 1 request, got err=%v requests=%d", err, len(wire.asked))
 	}
 }
 
-// TestToolCallsSkipTheSchema checks that a reply with tool calls to a request for structured output comes back unchanged, without a
-// request to mend it, and that the final reply still has to fit the schema.
+// TestToolCallsSkipTheSchema verifies that intermediate tool-call replies bypass structured-output repair
+// while final answers still validate against the schema.
 func TestToolCallsSkipTheSchema(t *testing.T) {
 	cfg := settled(t, nil)
 	calling := &provider.Response{FinishReason: "tool_calls", Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT,
@@ -197,15 +195,15 @@ func TestToolCallsSkipTheSchema(t *testing.T) {
 	format := &provider.Format{Name: "triage", Schema: verdict}
 	answer, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Sort the issue."), Tools: lookup, Format: format})
 	if err != nil || len(answer.Calls) != 1 || len(wire.asked) != 1 {
-		t.Fatalf("the tool calls came to %v, %v after %d requests", answer.Calls, err, len(wire.asked))
+		t.Fatalf("tool call turn failed: calls=%v err=%v requests=%d", answer.Calls, err, len(wire.asked))
 	}
 	answer, err = client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Sort the issue."), Tools: lookup, Format: format})
 	if err != nil || answer.Text != `{"verdict": "bug", "score": 7}` || len(answer.Calls) != 0 {
-		t.Errorf("the final answer came to %q, %v", answer.Text, err)
+		t.Errorf("final turn failed: text=%q err=%v", answer.Text, err)
 	}
 }
 
-// heard is a hook registrant for the tests that keeps every event of its point
+// heard is a test hook listener that records events for a hook point.
 type heard struct {
 	point  string
 	mu     sync.Mutex
@@ -221,8 +219,7 @@ func (h *heard) Hooks(*config.Config) []hooks.Hook {
 	}}}
 }
 
-// TestHooksHearTheToolCount pins upstream agent/auxiliary_hooks.py pre(): the pre_auxiliary_call payload carries tool_count, the number of
-// tools the call offers the model, and 0 for a call without tools.
+// TestHooksHearTheToolCount verifies that pre_auxiliary_call includes tool_count matching the request tools.
 func TestHooksHearTheToolCount(t *testing.T) {
 	var points *hooks.Hooks
 	cfg := settled(t, func(cfg *config.Config) { points = hooks.New(cfg) })
@@ -234,17 +231,17 @@ func TestHooksHearTheToolCount(t *testing.T) {
 		return &provider.Response{FinishReason: "stop", Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}}
 	}
 	client, wire := helperClient(cfg, &host.Registry, said("Frozen water."), said("Cold."))
-	spell := map[string]any{"type": "function", "function": map[string]any{"name": "spell", "description": "Spells a word out",
+	spell := map[string]any{"type": "function", "function": map[string]any{"name": "spell", "description": "Spell out a word",
 		"parameters": map[string]any{"type": "object", "properties": map[string]any{}}}}
 	tools := []map[string]any{lookup[0], spell}
 	if _, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Define ice."), Tools: tools}); err != nil {
-		t.Fatalf("the call with tools failed: %v", err)
+		t.Fatalf("call with tools failed: %v", err)
 	}
 	if _, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Define ice.")}); err != nil {
-		t.Fatalf("the call without tools failed: %v", err)
+		t.Fatalf("call without tools failed: %v", err)
 	}
 	if len(wire.asked) != 2 || len(wire.asked[0].Tools) != 2 {
-		t.Fatalf("the provider got %d requests, the first with %d tools", len(wire.asked), len(wire.asked[0].Tools))
+		t.Fatalf("expected 2 requests (first with 2 tools), got %d requests (%d tools)", len(wire.asked), len(wire.asked[0].Tools))
 	}
 	listener.mu.Lock()
 	defer listener.mu.Unlock()
@@ -254,10 +251,10 @@ func TestHooksHearTheToolCount(t *testing.T) {
 	for i, want := range []int{2, 0} {
 		event, ok := listener.events[i].(hooks.AuxRequest)
 		if !ok {
-			t.Fatalf("pre_auxiliary_call %d got the event %T", i, listener.events[i])
+			t.Fatalf("pre_auxiliary_call %d got event %T", i, listener.events[i])
 		}
 		if payload := hooks.Payload(event); event.Tools != want || payload["tool_count"] != float64(want) {
-			t.Errorf("pre_auxiliary_call %d carried the tool count %d, written %v; want %d", i, event.Tools, payload["tool_count"], want)
+			t.Errorf("pre_auxiliary_call %d tool_count = %d (payload %v), want %d", i, event.Tools, payload["tool_count"], want)
 		}
 	}
 }

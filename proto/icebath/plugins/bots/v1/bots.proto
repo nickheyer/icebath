@@ -5,134 +5,134 @@ package icebath.plugins.bots.v1;
 import "google/protobuf/timestamp.proto";
 
 service BotsService {
-  // The bots of this icebath and of the peers of the profile, each with its Bot Session and how its messages stand
+  // Lists local and peer bots for the profile along with their bot sessions and message status.
   rpc Roster(RosterRequest) returns (RosterResponse);
-  // One bot: its Bot Session with its newest message, how its messages stand, and the newest of them
+  // Returns details, recent messages, and queue status for a single bot.
   rpc Bot(BotRequest) returns (BotResponse);
-  // Makes a profile of this icebath a bot, or gives a bot another title
+  // Registers a local profile as a bot or updates its title.
   rpc Add(AddRequest) returns (AddResponse);
-  // Takes a profile of this icebath off the roster. Its Bot Session stays
+  // Removes a local profile from the bot roster while preserving its bot session.
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // The Bot Session of a bot of this icebath, made when it has none
+  // Returns or creates the active bot session for a local bot.
   rpc Chat(ChatRequest) returns (ChatResponse);
-  // Puts the Bot Session of a bot of this icebath aside, so its next message starts a new one
+  // Archives the bot's current session so the next message starts a fresh session.
   rpc Fresh(FreshRequest) returns (FreshResponse);
-  // Sends a message to a bot, which answers it in its Bot Session. Waits a while for the answer when asked
+  // Sends a message to a bot and optionally waits for the reply.
   rpc Send(SendRequest) returns (SendResponse);
-  // Messages to and from the bots of this icebath, or of one bot, newest first
+  // Lists messages to and from local bots, newest first.
   rpc Messages(MessagesRequest) returns (MessagesResponse);
-  // One message, waiting a while for it to end when asked
+  // Retrieves a message, optionally waiting for completion.
   rpc Message(MessageRequest) returns (MessageResponse);
-  // Stops a message that waits or is being answered
+  // Cancels a queued or running message.
   rpc Stop(StopRequest) returns (StopResponse);
-  // Sends a message that did not get through again, under a new id
+  // Retries an undelivered message under a new ID.
   rpc Resend(ResendRequest) returns (ResendResponse);
-  // Lets the messages of bots into the Bot Session of a bot again before the pause of its loop guard is over
+  // Clears a bot's loop-guard pause so bot messages can be delivered immediately.
   rpc Unpause(UnpauseRequest) returns (UnpauseResponse);
-  // Runs words of /bots and gives what they answered
+  // Executes a /bots slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
-// A bot as the roster shows it
+// Roster entry representing a local or peer bot.
 message Bot {
-  // What it is addressed by with an @ before it: icebath for the default profile, the name of any other, peer/handle for a bot of a peer
+  // Mention handle: "icebath" for the default profile, profile name for others, or "peer/handle" for peer bots.
   string handle = 1;
-  // Profile of this icebath that is the bot, empty for a bot of a peer
+  // Local profile name; empty for peer bots.
   string profile = 2;
-  // Peer of the profile it lives on, empty for a bot of this icebath
+  // Peer name hosting the bot; empty for local bots.
   string peer = 3;
-  // What a user reads for it: its title, otherwise the display name of its profile, otherwise its handle
+  // Effective display name: title, profile display name, or handle.
   string name = 4;
   string title = 5;
-  // One line of what it is, as its teammates read it
+  // Single-line role summary visible to teammate bots.
   string role = 6;
   string description = 7;
-  // The bot of the profile the peer stands for, which the peer's name alone addresses
+  // True if this is the peer's primary bot, addressable by the peer name alone.
   bool own = 8;
-  // Its Bot Session is told who its teammates are and may message them
+  // True if the bot session includes teammate awareness and messaging permissions.
   bool teammate = 9;
-  // Its Bot Session, unset before it has one and for a bot of a peer
+  // Active bot session; unset if uninitialized or for peer bots.
   Chat chat = 10;
-  // How its messages stand, unset for a bot of a peer
+  // Current message queue and status; unset for peer bots.
   Standing standing = 11;
-  // The bot of the profile the request names
+  // True if this bot belongs to the requesting profile.
   bool self = 12;
-  // The newest session of its profile a user picks from, its Bot Session aside, unset for none and for a bot of a peer
+  // Most recent profile session available to resume; unset if none or for peer bots.
   Chat newest = 13;
 }
 
-// The Bot Session of a bot
+// Bot session metadata.
 message Chat {
   string session = 1;
-  // Last activity
+  // Last activity timestamp.
   google.protobuf.Timestamp active = 2;
-  // Messages a user sees of it
+  // Visible message count.
   int64 messages = 3;
-  // A reply runs in it, or a message waits for one
+  // True if a reply is running or queued.
   bool busy = 4;
-  // Newest message of it on one line, filled by Bot alone for a Bot Session. The start of its first message for the newest session
+  // Single-line preview of the latest message (populated by Bot for bot sessions, or initial message for newest session).
   string preview = 5;
-  // Title of the session
+  // Session title.
   string title = 6;
 }
 
-// How the messages of a bot stand
+// Message queue and loop-guard state for a bot.
 message Standing {
-  // Messages waiting for its Bot Session, and being answered there
+  // Counts of queued and currently executing messages.
   int32 queued = 1;
   int32 running = 2;
-  // Until when its loop guard refuses the messages of bots, unset while it does not
+  // Timestamp until which loop-guard pauses incoming bot messages; unset if not paused.
   google.protobuf.Timestamp paused = 3;
-  // The newest message sent to it or by it, unset for none
+  // Most recent message sent to or by this bot, if any.
   Message last = 4;
-  // Title of what its profile runs now that nobody types into, such as a scheduled job, empty for nothing
+  // Title of an active non-interactive background task, such as a scheduled job; empty if idle.
   string working = 5;
 }
 
-// One message to a bot, a result delivered to one, or what came of a message, and how it stands
+// Message exchanged with a bot and its delivery status.
 message Message {
   string id = 1;
-  // Handle of the bot it goes to
+  // Recipient bot handle.
   string to = 2;
-  // Who sent it: the handle of a bot, peer/handle for a bot of a peer, or what a person or a job is called
+  // Sender identifier: bot handle, "peer/handle", user name, or job name.
   string from = 3;
-  // bot, person, job or peer
+  // Sender type: "bot", "person", "job", or "peer".
   string from_kind = 4;
-  // message, result, failure, answer or note
+  // Message category: "message", "result", "failure", "answer", or "note".
   string category = 5;
-  // What the sender wrote
+  // Message body text.
   string text = 6;
-  // queued, running, settled, failed, cancelled, refused or ambiguous
+  // Delivery status: "queued", "running", "settled", "failed", "cancelled", "refused", or "ambiguous".
   string status = 7;
-  // Word of why it was refused, failed, was stopped or is not known
+  // Machine-readable reason code for refusal, failure, cancellation, or unknown state.
   string reason = 8;
-  // What went wrong, a sentence a user reads
+  // User-facing error summary.
   string error = 9;
-  // What the bot answered, and whether it stayed silent
+  // Bot reply text and whether the bot suppressed output.
   string reply = 10;
   bool silent = 11;
-  // Runs started for it
+  // Number of execution attempts.
   int32 tries = 12;
-  // Session it went into, empty before it was given to its bot
+  // Target session ID; empty before delivery.
   string session = 13;
-  // Profile of this icebath it goes to, empty for a bot of a peer
+  // Local target profile; empty for peer bots.
   string target = 14;
-  // Peer of the bot it goes to, empty for a bot of this icebath
+  // Target peer name; empty for local bots.
   string peer = 15;
-  // Profile of this icebath that sent it, empty for a bot of a peer
+  // Local sender profile; empty for peer bots.
   string author = 16;
-  // Id of what went back to the bot that sent it, empty for none
+  // ID of the reply message sent back to the sender, if any.
   string answered = 17;
-  // Why a stop was asked of it, empty while none was
+  // Reason cancellation was requested, if any.
   string stop = 18;
   google.protobuf.Timestamp created = 19;
   google.protobuf.Timestamp started = 20;
   google.protobuf.Timestamp ended = 21;
-  // When it is refused as not delivered unless its reply began, unset for no limit
+  // Expiration deadline after which undelivered messages are refused; unset for no limit.
   google.protobuf.Timestamp until = 22;
 }
 
-// A peer of the profile whose bots could not be read
+// Unreachable peer and the reason its bot roster could not be fetched.
 message Unreached {
   string peer = 1;
   string why = 2;
@@ -145,15 +145,15 @@ message RosterRequest {
 message RosterResponse {
   repeated Bot bots = 1;
   repeated Unreached unreached = 2;
-  // Profiles of this icebath that are no bot, which Add makes one
+  // Local profiles not yet registered as bots, which Add can register.
   repeated string others = 3;
 }
 
 message BotRequest {
   string profile = 1;
-  // Handle of the bot, or its title, or the name of its profile
+  // Bot handle, title, or profile name.
   string bot = 2;
-  // Most of its newest messages given with it, 20 when zero
+  // Maximum recent messages to return; defaults to 20 if zero.
   int32 messages = 3;
 }
 
@@ -164,15 +164,15 @@ message BotResponse {
 
 message AddRequest {
   string profile = 1;
-  // Profile of this icebath to make a bot
+  // Local profile name to register as a bot.
   string name = 2;
-  // Title it shows as a bot, the one it has kept when unset, none when empty
+  // Display title; preserves existing title if unset, or clears it if empty.
   optional string title = 3;
 }
 
 message AddResponse {
   Bot bot = 1;
-  // It was a bot already
+  // True if the profile was already registered as a bot.
   bool existed = 2;
 }
 
@@ -190,7 +190,7 @@ message ChatRequest {
 
 message ChatResponse {
   string session = 1;
-  // Profile the Bot Session runs on
+  // Profile hosting the bot session.
   string profile = 2;
 }
 
@@ -200,7 +200,7 @@ message FreshRequest {
 }
 
 message FreshResponse {
-  // It had a Bot Session, which was put aside
+  // True if an active bot session existed and was archived.
   bool existed = 1;
 }
 
@@ -208,27 +208,27 @@ message SendRequest {
   string profile = 1;
   string bot = 2;
   string text = 3;
-  // Id of the message, 32 to 64 lower case hex digits, made when empty: the same id again gives the message sent under it
+  // Idempotency key (32-64 lowercase hex digits); auto-generated if empty.
   string id = 4;
-  // Seconds to wait for the answer, none for zero, ten minutes at most
+  // Seconds to wait for a reply (0 for immediate return, maximum 600).
   int32 wait = 5;
 }
 
 message SendResponse {
   Message message = 1;
-  // A message of the id was sent before
+  // True if a message with this ID already existed.
   bool existed = 2;
 }
 
 message MessagesRequest {
   string profile = 1;
-  // Handle of a bot whose messages alone are listed, every bot of this icebath when empty
+  // Filter by bot handle; includes all local bots if empty.
   string bot = 2;
-  // Statuses listed, every one when none
+  // Filter by status; includes all statuses if empty.
   repeated string statuses = 3;
-  // Most listed, 100 when zero, 500 at most
+  // Maximum messages to return; defaults to 100 if zero, maximum 500.
   int32 limit = 4;
-  // Only those sent before, for the page after one read
+  // Pagination cursor returning messages created before this timestamp.
   google.protobuf.Timestamp before = 5;
 }
 
@@ -239,7 +239,7 @@ message MessagesResponse {
 message MessageRequest {
   string profile = 1;
   string id = 2;
-  // Seconds to wait for it to end, none for zero, ten minutes at most
+  // Seconds to wait for completion (0 for immediate return, maximum 600).
   int32 wait = 3;
 }
 
@@ -262,7 +262,7 @@ message ResendRequest {
 }
 
 message ResendResponse {
-  // The message sent again, under its new id
+  // Newly created retry message.
   Message message = 1;
 }
 
@@ -272,19 +272,19 @@ message UnpauseRequest {
 }
 
 message UnpauseResponse {
-  // The guard held a pause, which is over now
+  // True if a loop-guard pause was active and has been cleared.
   bool paused = 1;
 }
 
 message CommandRequest {
   string profile = 1;
-  // Session of the window in front, whose profile the words run for
+  // Active UI session ID providing the target profile context.
   string session = 2;
   string words = 3;
 }
 
 message CommandResponse {
-  // The words were understood
+  // True if the command syntax was valid.
   bool ok = 1;
   string output = 2;
 }

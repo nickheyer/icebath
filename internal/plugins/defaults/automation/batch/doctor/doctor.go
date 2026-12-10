@@ -20,7 +20,7 @@ type checks struct {
 	catalog   *models.Registry
 }
 
-// Register adds the batch checks. catalog gives the facts of the profile's model, which tell whether it has the batch speed.
+// Register adds batch health checks using catalog metadata to verify speed tier support.
 func Register(registry *doctor.Registry, batches *server.Batches, providers *provider.Registry, catalog *models.Registry) {
 	registry.Register(checks{batches: batches, providers: providers, catalog: catalog})
 }
@@ -33,8 +33,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether Speed of the batch settings asks for a tier the profile's model, which a batch that names none runs on, does not have on its
-// provider, so the rows go at normal speed
+// speed checks whether the configured batch speed tier is supported by the profile's default model.
 func (c checks) speed(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	speed := cfg.GetString(batchconfig.Speed)
 	if model, where, untiered := c.providers.Untiered(ctx, cfg, c.catalog.Host(), "", "", speed); untiered {
@@ -45,8 +44,7 @@ func (c checks) speed(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	return nil, nil
 }
 
-// Whether the folder the batches of the profile keep their files in takes writes, once the profile has batches or names a folder of its
-// own
+// folder verifies that the profile's batch storage folder is writable when it exists.
 func (c checks) folder(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	dir := server.Folder(cfg)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
@@ -54,32 +52,32 @@ func (c checks) folder(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	probe, err := os.CreateTemp(dir, ".probe-*")
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The batch folder is not writable", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Batch folder is not writable", Detail: doctor.Said(err),
 			Fix: "Make " + dir + " writable by the icebath user, free disk space, or choose another folder in Batches settings.", Key: "unwritable"}}, nil
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	return []doctor.Finding{{Status: doctor.Good, Text: "The batch folder is writable", Detail: filepath.Clean(dir)}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Batch folder is writable", Detail: filepath.Clean(dir)}}, nil
 }
 
-// Batches that were going on when the icebath that ran them ended, and batches that failed, each of which goes on from where it was
+// cut reports interrupted or failed batches that can be resumed from their last checkpoint.
 func (c checks) cut(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, record := range c.batches.Records(cfg) {
 		name := record.Name
 		switch record.State {
 		case server.Cut:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The batch " + name + " was interrupted",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Batch " + name + " was interrupted",
 				Detail: strs.Count(record.Done+record.Skipped, "row") + " of " + strs.Count(record.Total, "row") + " done",
 				Fix:    "Resume it on the Batches screen or with /batch continue " + name + ".", Key: "cut:" + name,
 				Repair: func(context.Context) (string, error) {
 					if _, err := c.batches.Continue(cfg, name); err != nil {
 						return "", err
 					}
-					return "The batch " + name + " resumed from its last checkpoint.", nil
+					return "Batch " + name + " resumed from its last checkpoint.", nil
 				}})
 		case server.Failed:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The batch " + name + " failed", Detail: strs.Full(record.Reason),
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Batch " + name + " failed", Detail: strs.Full(record.Reason),
 				Fix: "Resolve the reported error, then resume on the Batches screen or with /batch continue " + name + ".",
 				Key: "failed:" + name})
 		}

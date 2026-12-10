@@ -6,18 +6,17 @@ import (
 	"sync"
 )
 
-// Names Slack knows the emoji the host marks messages with by, which come before those of the table
+// defaultEmoji maps common Unicode emoji to their canonical Slack shortcodes.
 var emojiNames = map[string]string{"👀": "eyes", "✅": "white_check_mark", "❌": "x", "⏳": "hourglass_flowing_sand", "👍": "thumbsup",
 	"👎": "thumbsdown", "🎉": "tada", "🤔": "thinking_face", "🔥": "fire", "❤": "heart", "⚠": "warning"}
 
-// Tones of skin an emoji may carry, the lightest and the darkest, which Slack names skin-tone-2 to skin-tone-6
+// skinToneSuffixes maps Fitzpatrick skin-tone modifiers to Slack shortcode suffixes.
 const (
 	lightestTone = 0x1f3fb
 	darkestTone  = 0x1f3ff
 )
 
-// The emoji of the table by name and their names by emoji, read from the table once first needed, the names Slack gives the emoji the
-// host marks messages with among them
+// emojiMaps builds the bidirectional emoji/shortcode lookup tables once from emojiTable and defaultEmoji.
 var emojiTables = sync.OnceValues(func() (map[string]string, map[string]string) {
 	byEmoji := make(map[string]string, strings.Count(emojiTable, "\n"))
 	byName := make(map[string]string, len(byEmoji))
@@ -32,8 +31,7 @@ var emojiTables = sync.OnceValues(func() (map[string]string, map[string]string) 
 	return byEmoji, byName
 })
 
-// The emoji without the selectors that pick how it is drawn, and without the tone of skin it carries where plain says so, with that tone,
-// zero for none
+// stripEmojiModifiers strips variation selectors and, when plain is true, skin-tone modifiers, returning the skin tone suffix separately.
 func bare(emoji string, plain bool) (string, rune) {
 	var tone rune
 	out := strings.Map(func(r rune) rune {
@@ -49,7 +47,7 @@ func bare(emoji string, plain bool) (string, rune) {
 	return out, tone
 }
 
-// The name Slack knows an emoji by, with the tone of skin after it where the emoji carries one, false for an emoji no name is known for
+// toSlackName returns the Slack shortcode for an emoji, including any skin-tone suffix, or false if unknown.
 func nameOf(emoji string) (string, bool) {
 	byEmoji, _ := emojiTables()
 	whole, _ := bare(emoji, false)
@@ -70,7 +68,7 @@ func nameOf(emoji string) (string, bool) {
 	return name + "::skin-tone-" + strconv.Itoa(int(tone-lightestTone)+2), true
 }
 
-// The emoji Slack names so, with the tone of skin the name ends with, the name between colons for one the table does not know
+// fromSlackName resolves a Slack shortcode (including skin-tone suffixes) to Unicode emoji, falling back to :name:.
 func emojiOf(name string) string {
 	_, byName := emojiTables()
 	base, tone, _ := strings.Cut(name, "::skin-tone-")
@@ -84,8 +82,7 @@ func emojiOf(name string) string {
 	return emoji
 }
 
-// Every emoji GitHub names with its shortest name, which Slack knows the emoji by as well: an emoji and its name a line, the selectors that
-// pick how an emoji is drawn left out
+// emojiTable lists Unicode emoji and their shortest GitHub/Slack shortcodes per line without variation selectors.
 const emojiTable = `👍 +1
 👎 -1
 💯 100

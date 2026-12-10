@@ -5,14 +5,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
-// Name of the event of a reply of the model with nothing in it
+// Event name for empty model replies.
 const blanked = "icebath.agent.empty"
 
-// What became of such a reply
+// Possible outcomes for an empty model reply.
 var blanks = []string{server.BlankPromoted, server.BlankStreamed, server.BlankSilent, server.BlankEarlier, server.BlankNudged,
 	server.BlankPrefilled, server.BlankRetried, server.BlankRepeated, server.BlankFallback, server.BlankExhausted}
 
-// What the replies of the model with nothing in them measure: what became of each, told as an event as it happens
+// Metrics and events tracking empty model replies and their recovery outcomes.
 type blankReplies struct{}
 
 func blanking(registry *monitoring.Registry, agent *server.Agent) {
@@ -37,7 +37,7 @@ func (blankReplies) Metrics() []monitoring.Metric {
 
 func (blankReplies) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: blanked, About: "The model answered with nothing, and was helped, asked again, replaced or given up on", Severity: monitoring.Warning,
+		{Name: blanked, About: "The model returned an empty reply and triggered recovery, retry, fallback, or failure", Severity: monitoring.Warning,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "kind", Values: blanks}}},
 	}
 }

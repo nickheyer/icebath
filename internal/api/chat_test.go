@@ -30,18 +30,16 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// An agent of the test's own: it answers each message with what the test has it say, keeps the message and the answer in the session
-// as the agent does, and tells what follows the run what the test has it do on the way
+// scripted is a mock runner agent that records requests, emits scripted steps, and appends replies to the session store.
 type scripted struct {
 	store sessions.Store
 	mu    sync.Mutex
-	// The runs it drove
+	// Recorded run requests.
 	drove []runner.Request
-	// What it does on the way to the answer to a text, and how the run of a text ends. An echo of the text for a text none is set for
+	// Scripted intermediate steps and final replies keyed by prompt text. Defaults to echoing the input.
 	does map[string][]runner.Step
 	ends map[string]runner.Reply
-	// Held runs wait here until the test lets them go or they are stopped, before they do anything. Lingering ones wait here after
-	// they did what they do on the way, before they answer
+	// Optional synchronization gates to pause before emitting steps and before finishing the turn.
 	hold, linger chan struct{}
 }
 
@@ -86,13 +84,13 @@ func (s *scripted) Drive(ctx context.Context, run *runner.Run) (runner.Reply, er
 	if err := s.store.Append(ctx, run.Session, kept...); err != nil {
 		return reply, err
 	}
-	// The reply's usage goes through the store's usage writer as a model call's does, and lands before the run returns
+	// Flush reply usage synchronously before returning, matching real model calls.
 	if err := s.store.QueueUsage(ctx, run.Session, sessions.UsageDelta{Tokens: sessions.TokenCounts{Input: 11, Output: 7},
 		Route: &sessions.BillingRoute{Model: "test-model", HasModel: true}}); err != nil {
 		return reply, err
 	}
 	if !s.store.FlushUsage(ctx, sessions.UsageFlushWait) {
-		return reply, errors.New("the usage of the reply did not land")
+		return reply, errors.New("reply usage failed to flush")
 	}
 	return reply, nil
 }
@@ -101,14 +99,14 @@ func (s *scripted) Note(context.Context, string, string) error { return nil }
 
 func (s *scripted) Idle(string) bool { return true }
 
-// The runs driven so far
+// runs returns a snapshot of recorded run requests.
 func (s *scripted) runs() []runner.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]runner.Request(nil), s.drove...)
 }
 
-// The API over a session store and a host of runs of the test's own, answered by the test's agent
+// answering starts an API test server backed by a temporary SQLite session store and a scripted agent.
 func answering(t *testing.T) (*API, *config.Config, *scripted, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -159,7 +157,7 @@ func answering(t *testing.T) (*API, *config.Config, *scripted, string) {
 	return a, cfg, agent, web.URL
 }
 
-// A conversation as a program sends it: each pair is who wrote and what
+// talk builds a slice of role/content message maps from alternating pairs.
 func talk(pairs ...string) []any {
 	var out []any
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -168,12 +166,12 @@ func talk(pairs ...string) []any {
 	return out
 }
 
-// The text a chat completion answered with
+// answer extracts the assistant message content from a chat completion response.
 func answer(t *testing.T, got map[string]any) string {
 	t.Helper()
 	choices, _ := got["choices"].([]any)
 	if len(choices) != 1 {
-		t.Fatalf("the answer has %d choices: %v", len(choices), got)
+		t.Fatalf("expected 1 choice, got %d: %v", len(choices), got)
 	}
 	message, _ := choices[0].(map[string]any)["message"].(map[string]any)
 	text, _ := message["content"].(string)
@@ -186,122 +184,119 @@ func TestChatCompletions(t *testing.T) {
 		t.Helper()
 		return call(t, http.MethodPost, at+"/v1/chat/completions", body, headers)
 	}
-	// The agent answers the last message of the user, told what the system messages say, in a session of the API
+	// Verify initial user turn creates an API session and forwards system instructions.
 	status, headers, got := ask(map[string]any{"model": "model-b", "messages": talk("system", "Be brief.", "user", "Hello")}, nil)
 	first := headers.Get("X-Icebath-Session-Id")
 	if status != http.StatusOK || answer(t, got) != "You said: Hello" || got["object"] != "chat.completion" || got["model"] != "model-b" ||
 		!strings.HasPrefix(got["id"].(string), "chatcmpl-") || first == "" {
-		t.Fatalf("the answer is %d %v with %v", status, got, headers)
+		t.Fatalf("unexpected completion response %d %v with %v", status, got, headers)
 	}
 	choice := got["choices"].([]any)[0].(map[string]any)
 	used := got["usage"].(map[string]any)
 	if choice["finish_reason"] != "stop" || used["prompt_tokens"] != float64(11) || used["completion_tokens"] != float64(7) || used["total_tokens"] != float64(18) {
-		t.Errorf("the answer ended as %v and used %v", choice["finish_reason"], used)
+		t.Errorf("unexpected finish_reason %v or usage %v", choice["finish_reason"], used)
 	}
 	drove := agent.runs()
 	if len(drove) != 1 || drove[0].Text != "Hello" || drove[0].Instructions != "Be brief." || drove[0].Session != first || drove[0].Source != Source ||
 		drove[0].Profile != "default" || !drove[0].Unattended || drove[0].Model != "" {
-		t.Fatalf("the agent was asked %+v", drove)
+		t.Fatalf("unexpected agent request %+v", drove)
 	}
 	store, err := a.runner.Store(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if session, err := store.Get(context.Background(), first); err != nil || session.GetSource() != Source || session.GetProfile() != "default" {
-		t.Fatalf("the session of the conversation is %v, %v", session, err)
+		t.Fatalf("unexpected session metadata %v, %v", session, err)
 	}
-	// A conversation sent again with one more message goes on in its session, and only the new message is sent to the agent
+	// Continuing with the same history reuses the existing session and sends only the new user prompt.
 	_, headers, got = ask(map[string]any{"messages": talk("system", "Be brief.", "user", "Hello", "assistant", "You said: Hello", "user", "And then?")}, nil)
 	if headers.Get("X-Icebath-Session-Id") != first || answer(t, got) != "You said: And then?" || got["model"] != "icebath-agent" {
-		t.Errorf("the conversation went on in %q with %v", headers.Get("X-Icebath-Session-Id"), got)
+		t.Errorf("continuation used session %q with %v", headers.Get("X-Icebath-Session-Id"), got)
 	}
 	if drove = agent.runs(); len(drove) != 2 || drove[1].Text != "And then?" || drove[1].Session != first {
-		t.Fatalf("the agent was asked %+v", drove[len(drove)-1])
+		t.Fatalf("unexpected continuation request %+v", drove[len(drove)-1])
 	}
-	// One whose earlier messages a program changed goes on in a session that holds what the program tells
+	// Editing earlier history starts a new session generation seeded with the revised history.
 	_, headers, _ = ask(map[string]any{"messages": talk("system", "Be brief.", "user", "Hello", "assistant", "Something else", "user", "Really?")}, nil)
 	changed := headers.Get("X-Icebath-Session-Id")
 	if changed == "" || changed == first {
-		t.Fatalf("a changed conversation went on in %q", changed)
+		t.Fatalf("expected new session for edited history, got %q", changed)
 	}
 	if told, err := a.transcript(context.Background(), store, changed); err != nil || len(told) != 4 || told[1].text != "Something else" || told[3].text != "You said: Really?" {
-		t.Errorf("the session of the changed conversation holds %+v, %v", told, err)
+		t.Errorf("edited history transcript = %+v, %v", told, err)
 	}
-	// The store keeps both as generations of the conversation's key, and a program that tells the first conversation whole again goes on
-	// in its session
+	// Both sessions belong to the same conversation key as successive generations, so resending the first history matches first again.
 	opening := derived("\x00Be brief.", "Hello")
 	if registered(t, store, cfg, opening, 0) != first || registered(t, store, cfg, opening, 1) != changed {
-		t.Errorf("the generations of the conversation are %q and %q", registered(t, store, cfg, opening, 0), registered(t, store, cfg, opening, 1))
+		t.Errorf("conversation generations = %q, %q", registered(t, store, cfg, opening, 0), registered(t, store, cfg, opening, 1))
 	}
 	_, headers, got = ask(map[string]any{"messages": talk("system", "Be brief.", "user", "Hello", "assistant", "You said: Hello", "user", "And then?",
 		"assistant", "You said: And then?", "user", "Once more")}, nil)
 	if headers.Get("X-Icebath-Session-Id") != first || answer(t, got) != "You said: Once more" {
-		t.Errorf("the first conversation told whole again went on in %q with %v", headers.Get("X-Icebath-Session-Id"), got)
+		t.Errorf("matching original history used session %q with %v", headers.Get("X-Icebath-Session-Id"), got)
 	}
-	// A program that names its conversation goes on where the name led before, whatever it tells of what was said, and one that names
-	// a session of the profile goes on in that session
+	// Explicit X-Icebath-Session-Id continues in the named conversation or existing session ID.
 	_, headers, _ = ask(map[string]any{"messages": talk("user", "First")}, map[string]string{"X-Icebath-Session-Id": "thread-7"})
 	if headers.Get("X-Icebath-Session-Id") != "thread-7" {
-		t.Errorf("a named conversation is told back as %q", headers.Get("X-Icebath-Session-Id"))
+		t.Errorf("echoed session header = %q, want thread-7", headers.Get("X-Icebath-Session-Id"))
 	}
 	ask(map[string]any{"messages": talk("user", "Second")}, map[string]string{"X-Icebath-Session-Id": "thread-7"})
 	drove = agent.runs()
 	named := drove[len(drove)-1].Session
 	if named == "" || named != drove[len(drove)-2].Session || named == first || named == changed {
-		t.Errorf("a named conversation went on in %q after %q", named, drove[len(drove)-2].Session)
+		t.Errorf("named conversation ran in %q after %q", named, drove[len(drove)-2].Session)
 	}
 	ask(map[string]any{"messages": talk("user", "Third")}, map[string]string{"X-Icebath-Session-Id": first})
 	if drove = agent.runs(); drove[len(drove)-1].Session != first {
-		t.Errorf("a session named by its id was answered in %q", drove[len(drove)-1].Session)
+		t.Errorf("explicit session ID ran in %q, want %q", drove[len(drove)-1].Session, first)
 	}
-	// Names of the profile's own are answered by the models set for them, and any model where the profile lets programs name them
+	// Configured model aliases and direct provider/model requests resolve to the expected target.
 	if err := cfg.Set(apiconfig.ModelRoutes, map[string]any{"fast": map[string]any{"provider": "acme", "model": "small", "reasoning_effort": "low"}}); err != nil {
 		t.Fatal(err)
 	}
 	ask(map[string]any{"model": "fast", "messages": talk("user", "Quick one")}, nil)
 	if last := agent.runs(); last[len(last)-1].Provider != "acme" || last[len(last)-1].Model != "small" || last[len(last)-1].Effort != "low" {
-		t.Errorf("a name of the profile's own was answered by %+v", last[len(last)-1])
+		t.Errorf("model alias resolved to %+v", last[len(last)-1])
 	}
 	ask(map[string]any{"model": "other/big", "provider": "elsewhere", "messages": talk("user", "Any model")}, nil)
 	if last := agent.runs(); last[len(last)-1].Model != "" {
-		t.Errorf("a program named a model the profile did not let it name: %+v", last[len(last)-1])
+		t.Errorf("direct model request succeeded while disabled: %+v", last[len(last)-1])
 	}
 	if err := cfg.Set(apiconfig.DirectModels, true); err != nil {
 		t.Fatal(err)
 	}
 	ask(map[string]any{"model": "big", "provider": "elsewhere", "messages": talk("user", "Any model now")}, nil)
 	if last := agent.runs(); last[len(last)-1].Provider != "elsewhere" || last[len(last)-1].Model != "big" {
-		t.Errorf("a named model was answered by %+v", last[len(last)-1])
+		t.Errorf("direct model resolved to %+v", last[len(last)-1])
 	}
-	// A reply that failed with nothing written is a failure of the server, and one that failed after writing says so beside what it wrote
+	// Empty failures return 502; partial failures return 200 with icebath metadata and error headers.
 	agent.ends["Break"] = runner.Reply{Failure: "The model is down."}
 	status, headers, got = ask(map[string]any{"messages": talk("user", "Break")}, nil)
 	failed, _ := got["error"].(map[string]any)
 	if status != http.StatusBadGateway || failed["code"] != "agent_incomplete" || failed["message"] != "The model is down." ||
 		headers.Get("X-Icebath-Completed") != "false" || headers.Get("X-Icebath-Error") != "The model is down." {
-		t.Errorf("a failed reply gave %d %v with %v", status, got, headers)
+		t.Errorf("empty failure returned %d %v with %v", status, got, headers)
 	}
 	agent.ends["Half"] = runner.Reply{Text: "This far", Failure: "The model stopped."}
 	status, headers, got = ask(map[string]any{"messages": talk("user", "Half")}, nil)
 	if status != http.StatusOK || answer(t, got) != "This far" || got["choices"].([]any)[0].(map[string]any)["finish_reason"] != "error" ||
 		got["icebath"].(map[string]any)["partial"] != true || headers.Get("X-Icebath-Partial") != "true" {
-		t.Errorf("a reply that failed half way gave %d %v with %v", status, got, headers)
+		t.Errorf("partial failure returned %d %v with %v", status, got, headers)
 	}
-	// What makes no conversation is refused
-	for what, body := range map[string]map[string]any{"no messages": {"messages": []any{}}, "nothing of the user": {"messages": talk("system", "Be brief.")},
-		"a message that says nothing": {"messages": talk("user", "  ")}, "no body": nil} {
+	// Invalid message lists and invalid headers return 400 Bad Request.
+	for what, body := range map[string]map[string]any{"empty messages": {"messages": []any{}}, "no user message": {"messages": talk("system", "Be brief.")},
+		"blank user message": {"messages": talk("user", "  ")}, "nil body": nil} {
 		if status, _, got := ask(body, nil); status != http.StatusBadRequest || got["error"].(map[string]any)["type"] != "invalid_request_error" {
-			t.Errorf("%s gave %d %v", what, status, got)
+			t.Errorf("%s returned %d %v", what, status, got)
 		}
 	}
 	if status, _, _ := ask(map[string]any{"messages": talk("user", "Hi")}, map[string]string{"X-Icebath-Session-Id": "../etc"}); status != http.StatusBadRequest {
-		t.Errorf("a session named like a path gave %d", status)
+		t.Errorf("path-like session header returned %d", status)
 	}
 	if status, _, _ := ask(map[string]any{"messages": talk("user", "Hi")}, map[string]string{"X-Icebath-Session-Key": strings.Repeat("k", 300)}); status != http.StatusBadRequest {
-		t.Errorf("a key too long gave %d", status)
+		t.Errorf("oversized session key header returned %d", status)
 	}
-	// A request says how hard the model thinks and how fast it answers the way the OpenAI API has it said, or under model_options, which
-	// counts over the rest. A name of the profile's own says it too, for a request that does not
+	// Verify reasoning effort and service tier precedence across top-level fields, model_options, and route defaults.
 	if err := cfg.Set(apiconfig.ModelRoutes, map[string]any{"quick": map[string]any{apiconfig.RouteProvider: "acme", apiconfig.RouteModel: "a-mini",
 		apiconfig.RouteEffort: "low", apiconfig.RouteSpeed: "fast"}}); err != nil {
 		t.Fatal(err)
@@ -309,41 +304,41 @@ func TestChatCompletions(t *testing.T) {
 	for what, wanted := range map[string]struct {
 		body          map[string]any
 		effort, speed string
-	}{"the effort of a chat completion": {map[string]any{"reasoning_effort": "High"}, "high", ""},
-		"the effort of a response":         {map[string]any{"reasoning": map[string]any{"effort": "minimal", "summary": "auto"}}, "minimal", ""},
-		"reasoning turned off":             {map[string]any{"model_options": map[string]any{"reasoning": map[string]any{"enabled": false, "effort": "high"}}}, "none", ""},
-		"the tier of the OpenAI API":       {map[string]any{"service_tier": "priority"}, "", "fast"},
-		"a tier left to the provider":      {map[string]any{"service_tier": "auto"}, "", ""},
-		"model options over the rest":      {map[string]any{"reasoning_effort": "low", "service_tier": "default", "model_options": map[string]any{"reasoning_effort": "xhigh", "fast": true}}, "xhigh", "fast"},
-		"what a name of the profile says":  {map[string]any{"model": "quick"}, "low", "fast"},
-		"a request over the name it asks":  {map[string]any{"model": "quick", "reasoning_effort": "max", "model_options": map[string]any{"service_tier": "ultrafast"}}, "max", "ultrafast"},
-		"a request that says nothing more": {map[string]any{}, "", ""}} {
+	}{"top-level reasoning_effort": {map[string]any{"reasoning_effort": "High"}, "high", ""},
+		"responses reasoning object": {map[string]any{"reasoning": map[string]any{"effort": "minimal", "summary": "auto"}}, "minimal", ""},
+		"reasoning disabled":         {map[string]any{"model_options": map[string]any{"reasoning": map[string]any{"enabled": false, "effort": "high"}}}, "none", ""},
+		"top-level service_tier":     {map[string]any{"service_tier": "priority"}, "", "fast"},
+		"provider-managed tier":      {map[string]any{"service_tier": "auto"}, "", ""},
+		"model_options precedence":   {map[string]any{"reasoning_effort": "low", "service_tier": "default", "model_options": map[string]any{"reasoning_effort": "xhigh", "fast": true}}, "xhigh", "fast"},
+		"route defaults":             {map[string]any{"model": "quick"}, "low", "fast"},
+		"request overrides route":    {map[string]any{"model": "quick", "reasoning_effort": "max", "model_options": map[string]any{"service_tier": "ultrafast"}}, "max", "ultrafast"},
+		"default tuning":             {map[string]any{}, "", ""}} {
 		wanted.body["messages"] = talk("user", "Tune "+what)
 		if status, _, got := ask(wanted.body, nil); status != http.StatusOK {
-			t.Fatalf("%s gave %d %v", what, status, got)
+			t.Fatalf("%s returned %d %v", what, status, got)
 		}
 		drove := agent.runs()
 		if last := drove[len(drove)-1]; last.Effort != wanted.effort || last.Speed != wanted.speed {
-			t.Errorf("%s was run with effort %q and speed %q, want %q and %q", what, last.Effort, last.Speed, wanted.effort, wanted.speed)
+			t.Errorf("%s ran with effort %q speed %q, want %q %q", what, last.Effort, last.Speed, wanted.effort, wanted.speed)
 		}
 	}
 	if status, _, got := ask(map[string]any{"messages": talk("user", "Hi"), "reasoning_effort": "enormous"}, nil); status != http.StatusBadRequest ||
 		got["error"].(map[string]any)["code"] != "invalid_reasoning_effort" || got["error"].(map[string]any)["param"] != "reasoning_effort" {
-		t.Errorf("an effort nobody may choose gave %d %v", status, got)
+		t.Errorf("invalid reasoning effort returned %d %v", status, got)
 	}
-	// What the agent reasoned on the way is told with a whole answer, and nothing of it with an answer that came with none
+	// Assistant reasoning from completed messages is included in reasoning_content when present.
 	agent.does["Why?"] = []runner.Step{{Reasoning: "Because"}, {Delta: "It "},
 		{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Reasoning: " First the facts. ", ToolCalls: []*sessionsv1.ToolCall{{Id: "c1", Name: "look"}}}},
-		{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "c1", Reasoning: "not the agent's"}},
+		{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "c1", Reasoning: "not from the agent"}},
 		{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Reasoning: "Then the answer.", Text: "It is so."}}}
 	agent.ends["Why?"] = runner.Reply{Text: "It is so."}
 	_, _, reasoned := ask(map[string]any{"messages": talk("user", "Why?")}, nil)
 	if message := reasoned["choices"].([]any)[0].(map[string]any)["message"].(map[string]any); message["content"] != "It is so." ||
 		message["reasoning_content"] != "First the facts.\n\nThen the answer." {
-		t.Errorf("the answer with its reasoning is %v", message)
+		t.Errorf("unexpected reasoned message %v", message)
 	}
 	if _, thought := choice["message"].(map[string]any)["reasoning_content"]; thought {
-		t.Errorf("an answer the agent reasoned nothing for tells reasoning: %v", choice["message"])
+		t.Errorf("unexpected reasoning_content on non-reasoning reply: %v", choice["message"])
 	}
 }
 
@@ -354,20 +349,19 @@ func TestChatCompletionsAnswerOnce(t *testing.T) {
 	_, _, first := call(t, http.MethodPost, at+"/v1/chat/completions", body, keyed)
 	_, headers, again := call(t, http.MethodPost, at+"/v1/chat/completions", body, keyed)
 	if len(agent.runs()) != 1 || first["id"] != again["id"] || headers.Get("Idempotency-Replayed") != "true" || answer(t, again) != "You said: Charge the card" {
-		t.Fatalf("a request sent twice under one key ran %d times: %v then %v", len(agent.runs()), first, again)
+		t.Fatalf("repeated idempotent request ran %d times: %v then %v", len(agent.runs()), first, again)
 	}
-	// Another request under the same key is another request, and so is the same request under no key
+	// Different payloads or missing Idempotency-Key execute independently.
 	call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Charge another card")}, keyed)
 	call(t, http.MethodPost, at+"/v1/chat/completions", body, nil)
 	if len(agent.runs()) != 3 {
-		t.Errorf("the agent ran %d times", len(agent.runs()))
+		t.Errorf("expected 3 agent runs, got %d", len(agent.runs()))
 	}
-	// The answer kept for a request sent again is a file of its own, kept a day: after that the request is one to answer again, and
-	// the file goes with the next thing the profile keeps
+	// Cached replay bodies are stored in separate files and expire after 24 hours.
 	kept, _ := os.ReadDir(filepath.Join(cfg.ProfileDir("default"), "api", "replays"))
 	index, _ := os.ReadFile(filepath.Join(cfg.ProfileDir("default"), "api", "state.json"))
 	if len(kept) != 1 || strings.Contains(string(index), "Charge another card") || !strings.Contains(string(index), `"replays"`) {
-		t.Errorf("%d files hold the answers kept, beside %s", len(kept), index)
+		t.Errorf("expected 1 replay file without inline body in state.json: %d files, %s", len(kept), index)
 	}
 	a.state.Lock()
 	aged := a.load(cfg)
@@ -380,12 +374,12 @@ func TestChatCompletionsAnswerOnce(t *testing.T) {
 	a.state.Unlock()
 	_, headers, anew := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Charge another card")}, keyed)
 	if len(agent.runs()) != 4 || headers.Get("Idempotency-Replayed") != "" || anew["id"] == nil {
-		t.Errorf("a request sent again after a day ran the agent %d times, replayed %q", len(agent.runs()), headers.Get("Idempotency-Replayed"))
+		t.Errorf("expired replay ran %d times, replayed=%q", len(agent.runs()), headers.Get("Idempotency-Replayed"))
 	}
 	if kept, _ = os.ReadDir(filepath.Join(cfg.ProfileDir("default"), "api", "replays")); len(kept) != 1 {
-		t.Errorf("%d files are kept for the one answer of late", len(kept))
+		t.Errorf("expected 1 replay file after expiry sweep, got %d", len(kept))
 	}
-	// A profile answers no more requests at once than its settings say, and says when to try again
+	// Concurrency limits reject excess requests with 429 Too Many Requests and Retry-After.
 	if err := cfg.Set(apiconfig.MaxRuns, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -399,20 +393,20 @@ func TestChatCompletionsAnswerOnce(t *testing.T) {
 	}()
 	for deadline := time.Now().Add(10 * time.Second); len(agent.runs()) < 5; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("the slow request never reached the agent")
+			t.Fatal("timed out waiting for slow request to start")
 		}
 	}
 	status, headers, got := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Too many")}, nil)
 	if status != http.StatusTooManyRequests || headers.Get("Retry-After") != "1" || got["error"].(map[string]any)["code"] != "rate_limit_exceeded" {
-		t.Errorf("a request past the most a profile answers at once gave %d %v", status, got)
+		t.Errorf("excess concurrent request returned %d %v", status, got)
 	}
 	close(agent.hold)
 	if status := <-done; status != http.StatusOK {
-		t.Errorf("the slow request gave %d", status)
+		t.Errorf("slow request returned %d", status)
 	}
 }
 
-// The events of a stream, each as its name and its data
+// streamed posts to an SSE endpoint and returns the response headers and parsed event/data pairs.
 func streamed(t *testing.T, at string, body map[string]any) (http.Header, [][2]string) {
 	t.Helper()
 	data, _ := json.Marshal(body)
@@ -422,7 +416,7 @@ func streamed(t *testing.T, at string, body map[string]any) (http.Header, [][2]s
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
-		t.Fatalf("the stream began as %d %s", response.StatusCode, response.Header.Get("Content-Type"))
+		t.Fatalf("unexpected stream response %d %s", response.StatusCode, response.Header.Get("Content-Type"))
 	}
 	var out [][2]string
 	name := ""
@@ -440,7 +434,7 @@ func streamed(t *testing.T, at string, body map[string]any) (http.Header, [][2]s
 	return response.Header, out
 }
 
-// A tool of the test's own that says what its calls work on
+// shell is a test tool with a Subject field for stream label formatting checks.
 type shell struct{}
 
 func (shell) Tools() []tools.Def {
@@ -462,7 +456,7 @@ func TestChatCompletionsStream(t *testing.T) {
 	agent.ends["Check the disk"] = runner.Reply{Text: "The disk is 42% full."}
 	headers, events := streamed(t, at+"/v1/chat/completions", map[string]any{"model": "helper", "stream": true, "messages": talk("user", "Check the disk")})
 	if headers.Get("X-Icebath-Session-Id") == "" {
-		t.Error("the stream names no session")
+		t.Error("stream response missing X-Icebath-Session-Id header")
 	}
 	var text, thought, reason string
 	var tools, prompts []string
@@ -470,13 +464,13 @@ func TestChatCompletionsStream(t *testing.T) {
 	for i, event := range events {
 		if event[1] == "[DONE]" {
 			if i != len(events)-1 {
-				t.Errorf("the stream went on after it said it was done: %q", events[i:])
+				t.Errorf("unexpected events after [DONE]: %q", events[i:])
 			}
 			continue
 		}
 		var data map[string]any
 		if err := json.Unmarshal([]byte(event[1]), &data); err != nil {
-			t.Fatalf("an event holds %q: %v", event[1], err)
+			t.Fatalf("invalid event JSON %q: %v", event[1], err)
 		}
 		switch event[0] {
 		case "icebath.tool.progress":
@@ -489,12 +483,12 @@ func TestChatCompletionsStream(t *testing.T) {
 			prompts = append(prompts, data["approvals"].([]any)[0].(map[string]any)["id"].(string)+" of "+data["run_id"].(string))
 		case "":
 			if data["object"] != "chat.completion.chunk" || data["model"] != "helper" || !strings.HasPrefix(data["id"].(string), "chatcmpl-") {
-				t.Errorf("a piece is told as %v", data)
+				t.Errorf("unexpected completion chunk: %v", data)
 			}
 			choice := data["choices"].([]any)[0].(map[string]any)
 			delta := choice["delta"].(map[string]any)
 			if i == 0 && delta["role"] != "assistant" {
-				t.Errorf("the stream began with %v", delta)
+				t.Errorf("expected initial assistant role delta, got %v", delta)
 			}
 			if piece, ok := delta["content"].(string); ok {
 				text += piece
@@ -510,16 +504,16 @@ func TestChatCompletionsStream(t *testing.T) {
 	}
 	if text != "The disk is 42% full." || thought != "Let me look." || reason != "stop" || usage["total_tokens"] != float64(18) ||
 		len(events) == 0 || events[len(events)-1][1] != "[DONE]" {
-		t.Errorf("the stream wrote %q after thinking %q, ended as %q and used %v", text, thought, reason, usage)
+		t.Errorf("unexpected stream output text=%q thought=%q reason=%q usage=%v", text, thought, reason, usage)
 	}
 	if strings.Join(tools, ", ") != "terminal call-1 running as 💻 Run command: df -h, unknown_tool call-0 running as ⚙️ unknown_tool: unknown_tool, "+
 		"terminal call-1 completed" || len(prompts) != 1 || !strings.HasPrefix(prompts[0], "ap-1 of run_") {
-		t.Errorf("the stream told the tools as %q and the prompts as %q", tools, prompts)
+		t.Errorf("unexpected tool/approval events: tools=%q prompts=%q", tools, prompts)
 	}
 	if drove := agent.runs(); len(drove) != 1 || drove[0].Unattended {
-		t.Errorf("a stream that carries its prompts was run as %+v", drove)
+		t.Errorf("streaming request should allow interactive approvals: %+v", drove)
 	}
-	// A reply that was never written piece by piece is sent whole, a failure says why, and a profile that tells no tools tells none
+	// Non-streamed final replies are emitted in full, failures include error metadata, and disabling ToolProgress suppresses tool events.
 	if err := cfg.Set(apiconfig.ToolProgress, false); err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +524,7 @@ func TestChatCompletionsStream(t *testing.T) {
 	var last map[string]any
 	for _, event := range events {
 		if event[0] != "" {
-			t.Errorf("a profile that tells no tools told %q", event)
+			t.Errorf("unexpected custom event %q when ToolProgress is false", event)
 		}
 		var data map[string]any
 		if json.Unmarshal([]byte(event[1]), &data) == nil {
@@ -545,9 +539,9 @@ func TestChatCompletionsStream(t *testing.T) {
 	}
 	if whole != "Done without a word." || last == nil || last["choices"].([]any)[0].(map[string]any)["finish_reason"] != "error" ||
 		last["error"].(map[string]any)["message"] != "The model stopped." || last["icebath"].(map[string]any)["failed"] != true {
-		t.Errorf("a reply that failed wrote %q and ended as %v", whole, last)
+		t.Errorf("unexpected failed stream final chunk: text=%q last=%v", whole, last)
 	}
-	// A reply nobody listens to any more is stopped
+	// Disconnecting the HTTP client cancels the active run.
 	agent.mu.Lock()
 	agent.hold = make(chan struct{})
 	agent.mu.Unlock()
@@ -568,7 +562,7 @@ func TestChatCompletionsStream(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("a reply nobody listens to went on")
+			t.Fatal("timed out waiting for disconnected stream run to stop")
 		}
 	}
 }
@@ -587,39 +581,39 @@ func TestNamesAsWritten(t *testing.T) {
 	if err := cfg.Set(apiconfig.DirectModels, true); err != nil {
 		t.Fatal(err)
 	}
-	// Programs are told the names as they are written, never what the variables they name hold
+	// API responses preserve unexpanded ${VAR} references in model IDs.
 	status, _, listed := call(t, http.MethodGet, at+"/v1/models", nil, nil)
 	if status != http.StatusOK {
-		t.Fatalf("models gave %d %v", status, listed)
+		t.Fatalf("models returned %d %v", status, listed)
 	}
 	var told []string
 	for _, one := range listed["data"].([]any) {
 		model := one.(map[string]any)
 		parent, _ := model["parent"].(string)
-		told = append(told, model["id"].(string)+" root "+model["root"].(string)+" of "+parent)
+		told = append(told, model["id"].(string)+" root="+model["root"].(string)+" parent="+parent)
 	}
-	if len(told) != 2 || told[0] != "${ICEBATH_TEST_AGENT_NAME} root ${ICEBATH_TEST_AGENT_NAME} of " ||
-		told[1] != "fast root ${ICEBATH_TEST_ROUTE_MODEL} of ${ICEBATH_TEST_AGENT_NAME}" {
-		t.Errorf("the models are listed as %q", told)
+	if len(told) != 2 || told[0] != "${ICEBATH_TEST_AGENT_NAME} root=${ICEBATH_TEST_AGENT_NAME} parent=" ||
+		told[1] != "fast root=${ICEBATH_TEST_ROUTE_MODEL} parent=${ICEBATH_TEST_AGENT_NAME}" {
+		t.Errorf("models listed = %q", told)
 	}
 	if _, _, capabilities := call(t, http.MethodGet, at+"/v1/capabilities", nil, nil); capabilities["model"] != "${ICEBATH_TEST_AGENT_NAME}" {
-		t.Errorf("the capabilities name the agent %v", capabilities["model"])
+		t.Errorf("capabilities model = %v", capabilities["model"])
 	}
-	// A request answered by the agent is told its name as written
+	// Default completion requests report the unexpanded agent model name.
 	_, _, got := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "Who answers?")}, nil)
 	if got["model"] != "${ICEBATH_TEST_AGENT_NAME}" {
-		t.Errorf("an answer of the agent names %v", got["model"])
+		t.Errorf("completion model = %v", got["model"])
 	}
-	// The agent answers a program that names it either way, and a name of the profile's own runs the model its variable holds
+	// Requests matching either the literal or expanded agent model name route to the profile default, whereas alias routes expand variables.
 	for _, name := range []string{"${ICEBATH_TEST_AGENT_NAME}", "helper-of-the-team"} {
 		call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"model": name, "messages": talk("user", "Named "+name)}, nil)
 		drove := agent.runs()
 		if last := drove[len(drove)-1]; last.Text != "Named "+name || last.Model != "" || last.Provider != "" {
-			t.Errorf("a request naming the agent as %s was run by %+v", name, last)
+			t.Errorf("request with model %s routed unexpectedly: %+v", name, last)
 		}
 	}
 	call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"model": "fast", "messages": talk("user", "Quick")}, nil)
 	if drove := agent.runs(); drove[len(drove)-1].Provider != "acme" || drove[len(drove)-1].Model != "small-of-the-team" {
-		t.Errorf("a name of the profile's own was run by %+v", drove[len(drove)-1])
+		t.Errorf("model alias resolved to %+v", drove[len(drove)-1])
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// NVIDIA's listing gives the window, type and abilities of the models it describes, and only the id of the rest.
+// Read extracts NVIDIA model metadata when present and leaves minimal entries unset.
 func TestReadNvidiaListing(t *testing.T) {
 	var reply struct {
 		Data []any `json:"data"`

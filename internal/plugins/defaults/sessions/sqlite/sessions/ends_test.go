@@ -9,28 +9,28 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// endsSession inserts a session on the tui surface with the session key and the chat id, each NULL when it is empty
+// endsSession inserts a session with optional session key and chat ID.
 func endsSession(t *testing.T, st *store, id, key, chat string) {
 	t.Helper()
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, session_key, chat_id, started_at)
 		VALUES (?, 'default', 'tui', 'tui', NULLIF(?, ''), NULLIF(?, ''), 1)`, id, key, chat)
 }
 
-// endsWorker inserts a worker execution of the session with the status
+// endsWorker inserts a worker execution for session with status.
 func endsWorker(t *testing.T, st *store, id, session, status string) {
 	t.Helper()
 	fencedExec(t, st, `INSERT INTO worker_executions (execution_id, session_id, kind, owner_epoch, generation, status, adoption_digest)
 		VALUES (?, ?, 'compute', 1, 1, ?, 'digest')`, id, session, status)
 }
 
-// endsReceipt inserts the local receipt of the creation id, routed to the target, with the stored lineage text, NULL when it is empty
+// endsReceipt inserts a local receipt routing creation to target with optional lineage JSON.
 func endsReceipt(t *testing.T, st *store, owner, target, lineage string) {
 	t.Helper()
 	fencedExec(t, st, `INSERT INTO session_receipts (session_id, profile, principal_id, request_id, route, target_id, entry_json, policy_json,
 		lineage_json, created_at) VALUES (?, 'default', 'uid:7', 'req', 'route:' || ?, ?, '{}', '{}', NULLIF(?, ''), 1)`, owner, owner, target, lineage)
 }
 
-// endsOneWrite runs the call and fails the test unless the call committed exactly one write of the store
+// endsOneWrite runs fn and fails the test unless it commits exactly one store write.
 func endsOneWrite(t *testing.T, st *store, what string, call func()) {
 	t.Helper()
 	before := st.writes.Load()
@@ -40,10 +40,7 @@ func endsOneWrite(t *testing.T, st *store, what string, call func()) {
 	}
 }
 
-// A viewer close is stored over the one before it and forgotten only while it is still exactly the record, each in one write under the
-// epoch fence of this process: an earlier epoch of this process, the epoch of another process and an epoch nobody began are refused as
-// stale_epoch and change nothing. The reads answer the stored record and every close ordered by session (upstream
-// test_viewer_close_writes_are_one_write, test_a_stale_owner_cannot_delete_a_stored_close)
+// Viewer close operations overwrite records, require exact match on forget, enforce the epoch fence, and return sorted results.
 func TestViewerClosesAreStoredAndForgottenUnderTheFence(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -70,39 +67,36 @@ func TestViewerClosesAreStoredAndForgottenUnderTheFence(t *testing.T) {
 		forgot, err := st.ForgetViewerClose(ctx, stale, "chat", second)
 		staleEpoch(t, err, "forgetting a close under epoch "+stale.String())
 		if forgot {
-			t.Fatalf("a close was forgotten under epoch %s", stale)
+			t.Fatalf("close forgotten under stale epoch %s", stale)
 		}
 	}
 	if record, found, err := st.ViewerClose(ctx, "chat"); err != nil || !found || record != second {
-		t.Fatalf("the stored close reads %q, %v, %v, want the newer record", record, found, err)
+		t.Fatalf("ViewerClose = %q, %v, %v, want newer record", record, found, err)
 	}
 	want := []authority.StoredClose{{Session: "alpha", Record: first}, {Session: "chat", Record: second}}
 	if closes, err := st.ViewerCloses(ctx); err != nil || !slices.Equal(closes, want) {
-		t.Fatalf("the stored closes are %v, %v, want %v", closes, err, want)
+		t.Fatalf("ViewerCloses = %v, %v, want %v", closes, err, want)
 	}
 	if forgot, err := st.ForgetViewerClose(ctx, epoch, "chat", first); err != nil || forgot {
-		t.Fatalf("forgetting a close that a newer one replaced answered %v, %v", forgot, err)
+		t.Fatalf("forgetting superseded close = %v, %v", forgot, err)
 	}
 	endsOneWrite(t, st, "forgetting a close", func() {
 		if forgot, err := st.ForgetViewerClose(ctx, epoch, "chat", second); err != nil || !forgot {
-			t.Fatalf("forgetting the stored close answered %v, %v", forgot, err)
+			t.Fatalf("forgetting stored close = %v, %v", forgot, err)
 		}
 	})
 	if record, found, err := st.ViewerClose(ctx, "chat"); err != nil || found || record != "" {
-		t.Fatalf("the forgotten close reads %q, %v, %v", record, found, err)
+		t.Fatalf("ViewerClose after forget = %q, %v, %v", record, found, err)
 	}
 	if forgot, err := st.ForgetViewerClose(ctx, epoch, "chat", second); err != nil || forgot {
-		t.Fatalf("forgetting a close twice answered %v, %v", forgot, err)
+		t.Fatalf("second forget = %v, %v", forgot, err)
 	}
 	if closes, err := st.ViewerCloses(ctx); err != nil || !slices.Equal(closes, want[:1]) {
-		t.Fatalf("the stored closes are %v, %v, want %v", closes, err, want[:1])
+		t.Fatalf("ViewerCloses after forget = %v, %v, want %v", closes, err, want[:1])
 	}
 }
 
-// The boot sweep of viewer closes forgets, in one write under the epoch fence, exactly the closes with nothing left to finish: the
-// session holds a local receipt whose target ended other than by a summary, the session has no queued, started or unknown input, and
-// neither the session nor the target has a live worker. A close without a receipt stays, settled work holds nothing back, and a stale
-// epoch forgets nothing (upstream forget_finished_closes, _FINISHED_CLOSES_SQL)
+// ForgetFinishedViewerCloses deletes closes if their non-compaction target ended without pending work and respects the epoch fence.
 func TestForgetFinishedViewerClosesDropsOnlyFinishedOnes(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -137,7 +131,7 @@ func TestForgetFinishedViewerClosesDropsOnlyFinishedOnes(t *testing.T) {
 		}
 	})
 	if forgot != 2 {
-		t.Fatalf("the sweep forgot %d closes, want 2", forgot)
+		t.Fatalf("ForgetFinishedViewerCloses = %d, want 2", forgot)
 	}
 	closes, err := st.ViewerCloses(ctx)
 	if err != nil {
@@ -148,20 +142,19 @@ func TestForgetFinishedViewerClosesDropsOnlyFinishedOnes(t *testing.T) {
 		kept = append(kept, stored.Session)
 	}
 	if want := []string{"busy-here", "busy-there", "open", "queued", "summarized", "unbound"}; !slices.Equal(kept, want) {
-		t.Fatalf("the sweep kept the closes of %v, want %v", kept, want)
+		t.Fatalf("remaining closes = %v, want %v", kept, want)
 	}
 	if forgot, err := st.ForgetFinishedViewerCloses(ctx, epoch); err != nil || forgot != 0 {
-		t.Fatalf("a second sweep forgot %d, %v", forgot, err)
+		t.Fatalf("second ForgetFinishedViewerCloses = %d, %v", forgot, err)
 	}
 }
 
-// The ledger status of a key is the status of an unsettled input sent to it, else the status of an unsettled worker on it, and empty
-// when the key has neither or names no session (upstream pending_ledger_status, _CANONICAL_PENDING_SQL)
+// PendingLedgerStatus returns the status of any non-terminal admission or worker execution for key, or empty if idle or missing.
 func TestPendingLedgerStatusReadsUnsettledWork(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
-	for _, id := range []string{"quiet", "settled", "queued", "both", "worker"} {
+	for _, id := range []string{"idle", "settled", "queued", "both", "worker"} {
 		endsSession(t, st, id, "", "")
 	}
 	ledgerInsert(t, st, "settled-input", "settled", "[]", "terminal", "completed", 1, 1)
@@ -170,7 +163,7 @@ func TestPendingLedgerStatusReadsUnsettledWork(t *testing.T) {
 	ledgerInsert(t, st, "both-input", "both", "[]", "started", "", 1, 1)
 	endsWorker(t, st, "both-run", "both", "running")
 	endsWorker(t, st, "worker-run", "worker", "unknown")
-	for key, want := range map[string]string{"quiet": "", "settled": "", "queued": "queued", "both": "started", "worker": "unknown",
+	for key, want := range map[string]string{"idle": "", "settled": "", "queued": "queued", "both": "started", "worker": "unknown",
 		"missing": ""} {
 		if got, err := st.PendingLedgerStatus(ctx, key); err != nil || got != want {
 			t.Errorf("PendingLedgerStatus(%s) = %q, %v, want %q", key, got, err, want)
@@ -178,8 +171,7 @@ func TestPendingLedgerStatusReadsUnsettledWork(t *testing.T) {
 	}
 }
 
-// The pending probe seeks the live rows of the session in the session and status index of each table, so a session with a long settled
-// history is answered without reading that history (upstream test_pending_and_idle_probes_do_not_scan_finished_history)
+// pendingProbe uses index seeks on (session_id, status) in admissions and worker_executions without scanning finished history.
 func TestPendingProbeReadsOnlyLiveRows(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -207,17 +199,11 @@ func TestPendingProbeReadsOnlyLiveRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !seeks["admissions"] || !seeks["worker_executions"] {
-		t.Fatalf("the pending probe reads %s, want a seek on the session and the status in both tables", strings.Join(steps, "; "))
+		t.Fatalf("pendingProbe query plan = %s, want index seek on (session_id, status) in both tables", strings.Join(steps, "; "))
 	}
 }
 
-// A viewer's end waits for the ledger: unsettled work on the session, on the key, on the local chat id the session carries or on the
-// creation id whose receipt lineage lists the session keeps the session open, and the end is one write either way. Once the work settled
-// the session ends with the reason; a session that ended keeps its first end and a missing one answers true. A chat id without the local
-// prefix and a receipt that does not list the session are not its conversation, and neither is a receipt whose stored lineage is no list.
-// An end for a reset reason moves the generation of the chat's conversation once, and no other end does (upstream
-// test_end_unless_ledger_busy_refuses_while_work_is_pending, test_end_unless_ledger_busy_is_one_write, _end_unless_ledger_busy,
-// local_lineage_owner, _end_and_bump)
+// EndUnlessLedgerBusy blocks on pending work across session, key, local chat_id, or lineage, bumps generation once on reset, and treats missing or ended sessions as true.
 func TestEndUnlessLedgerBusyWaitsForTheLedger(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -237,21 +223,21 @@ func TestEndUnlessLedgerBusyWaitsForTheLedger(t *testing.T) {
 	endsSession(t, st, "view", "", "")
 	ledgerInsert(t, st, "view-input", "view", "[]", "queued", "", 1, nil)
 	var free bool
-	endsOneWrite(t, st, "an end the ledger holds back", func() { free = end("view", "", "tui_close") })
+	endsOneWrite(t, st, "an end blocked by the ledger", func() { free = end("view", "", "tui_close") })
 	if free || ended("view") != ":0" {
-		t.Fatalf("an end over a queued input answered %v and left %q", free, ended("view"))
+		t.Fatalf("EndUnlessLedgerBusy over queued input = %v, state=%q", free, ended("view"))
 	}
 	fencedExec(t, st, `UPDATE admissions SET status = 'terminal', outcome = 'cancelled', settled_at = 2 WHERE admission_id = 'view-input'`)
 	endsOneWrite(t, st, "an end the ledger allows", func() { free = end("view", "", "tui_close") })
 	if !free || ended("view") != "tui_close:1" {
-		t.Fatalf("an end after the input settled answered %v and left %q", free, ended("view"))
+		t.Fatalf("EndUnlessLedgerBusy after settling = %v, state=%q", free, ended("view"))
 	}
 	stamp := fencedText(t, st, `SELECT ended_at FROM sessions WHERE id = 'view'`)
 	if !end("view", "", "other") || ended("view") != "tui_close:1" || fencedText(t, st, `SELECT ended_at FROM sessions WHERE id = 'view'`) != stamp {
-		t.Fatalf("a second end left %q", ended("view"))
+		t.Fatalf("duplicate end mutated state to %q", ended("view"))
 	}
 	if !end("missing", "", "tui_close") {
-		t.Fatal("the end of a missing session answered false")
+		t.Fatal("EndUnlessLedgerBusy on missing session returned false")
 	}
 
 	endsSession(t, st, "keyed", "", "")
@@ -276,12 +262,12 @@ func TestEndUnlessLedgerBusyWaitsForTheLedger(t *testing.T) {
 	endsSession(t, st, "beside-broken", "", "broken")
 	for _, held := range [][2]string{{"by-key", "keyed"}, {"by-chat", ""}, {"segment", ""}, {"running", ""}} {
 		if end(held[0], held[1], "tui_close") || ended(held[0]) != ":0" {
-			t.Errorf("the end of %s with key %q went through the work its conversation holds", held[0], held[1])
+			t.Errorf("end(%s, %q) bypassed active conversation work", held[0], held[1])
 		}
 	}
 	for _, id := range []string{"stray", "by-plain", "beside-broken"} {
 		if !end(id, "", "tui_close") || ended(id) != "tui_close:1" {
-			t.Errorf("the end of %s waited for work of another conversation: %q", id, ended(id))
+			t.Errorf("end(%s) blocked on unrelated conversation: %q", id, ended(id))
 		}
 	}
 
@@ -305,31 +291,30 @@ func TestEndUnlessLedgerBusyWaitsForTheLedger(t *testing.T) {
 			fencedExec(t, st, `UPDATE sessions SET surface = 'telegram' WHERE id = ?`, step.id)
 		}
 		if !end(step.id, "", step.reason) || generation() != step.want {
-			t.Fatalf("after the end of %s for %s the conversation generation is %s, want %s", step.id, step.reason, generation(), step.want)
+			t.Fatalf("after ending %s (%s): generation=%s, want %s", step.id, step.reason, generation(), step.want)
 		}
 	}
 	endsSession(t, st, "keyless", "", "")
 	if !end("keyless", "", sessions.EndReset) || fencedText(t, st, `SELECT COUNT(*) FROM conversation_generations`) != "1" {
-		t.Fatal("the reset of a session without a chat moved a conversation generation")
+		t.Fatal("resetting unkeyed session created a conversation generation")
 	}
 
 	endsSession(t, st, "torn", "chat-key", "")
 	fencedExec(t, st, `UPDATE sessions SET surface = 'telegram' WHERE id = 'torn'`)
 	endsBumpRefused(t, st, true)
 	if _, err := st.EndUnlessLedgerBusy(ctx, "torn", "", sessions.EndReset); err == nil {
-		t.Fatal("an end whose conversation generation the store refused succeeded")
+		t.Fatal("end succeeded despite rejected conversation generation bump")
 	}
 	if ended("torn") != ":0" || generation() != "2" {
-		t.Fatalf("a failed end left %q with the conversation generation %s", ended("torn"), generation())
+		t.Fatalf("failed end left state=%q generation=%s", ended("torn"), generation())
 	}
 	endsBumpRefused(t, st, false)
 	if !end("torn", "", sessions.EndReset) || ended("torn") != sessions.EndReset+":1" || generation() != "3" {
-		t.Fatalf("the end after the failed one left %q with the conversation generation %s", ended("torn"), generation())
+		t.Fatalf("end after retry left state=%q generation=%s", ended("torn"), generation())
 	}
 }
 
-// endsBumpRefused makes the store refuse every write of a conversation generation while refused is set, and takes the refusal away
-// otherwise, so an end that moves a generation fails after its first statement
+// endsBumpRefused installs triggers that reject conversation_generations writes when refused is non-zero.
 func endsBumpRefused(t *testing.T, st *store, refused bool) {
 	t.Helper()
 	for _, event := range []string{"INSERT", "UPDATE"} {
@@ -343,12 +328,7 @@ func endsBumpRefused(t *testing.T, st *store, refused bool) {
 	}
 }
 
-// The end after a settlement ends the session only when the epoch is live and held by this process, the session's turn generation is
-// the settled one, the admission settled on the session at that generation and under its own epoch, nothing on the session is pending
-// and the session is open; every miss is false and no refusal, also a retired epoch and the epoch of another process. A settlement under
-// an earlier epoch ends under the newer one, the end is one write, and a reset reason moves the conversation generation (upstream
-// test_end_after_settlement_ends_only_a_settled_quiet_session, test_end_after_settlement_answers_false_on_a_stale_epoch,
-// test_end_after_settlement_is_one_write, finalize_webhook)
+// EndAfterSettlement requires live owned epoch, matching generation/admission, and idle ledger, bumps generation on reset, and returns false otherwise.
 func TestEndAfterSettlementEndsOnlyASettledQuietSession(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -379,11 +359,11 @@ func TestEndAfterSettlementEndsOnlyASettledQuietSession(t *testing.T) {
 		fence                    authority.Fence
 		epoch                    authority.Epoch
 	}{
-		{"a missing session", "none", "hook-turn", fence, epoch},
+		{"a missing session", "absent", "hook-turn", fence, epoch},
 		{"another admission", "hook", "other-turn", fence, epoch},
 		{"another admission epoch", "hook", "hook-turn", authority.Fence{Epoch: epoch + 5, Generation: 3}, epoch},
 		{"another generation", "hook", "hook-turn", authority.Fence{Epoch: epoch, Generation: 4}, epoch},
-		{"the epoch of another process", "hook", "hook-turn", fence, theirs},
+		{"another process's epoch", "hook", "hook-turn", fence, theirs},
 		{"an epoch nobody began", "hook", "hook-turn", fence, theirs + 10},
 	} {
 		if settle(miss.epoch, miss.session, miss.admission, miss.fence, "webhook_complete") {
@@ -392,46 +372,46 @@ func TestEndAfterSettlementEndsOnlyASettledQuietSession(t *testing.T) {
 	}
 	ledgerInsert(t, st, "hook-next", "hook", "[]", "queued", "", 1, nil)
 	if settle(epoch, "hook", "hook-turn", fence, "webhook_complete") {
-		t.Fatal("a pending input let the session end")
+		t.Fatal("pending input allowed EndAfterSettlement")
 	}
 	fencedExec(t, st, `UPDATE admissions SET status = 'terminal', outcome = 'cancelled', settled_at = 2 WHERE admission_id = 'hook-next'`)
 	endsWorker(t, st, "hook-run", "hook", "running")
 	if settle(epoch, "hook", "hook-turn", fence, "webhook_complete") {
-		t.Fatal("a running worker let the session end")
+		t.Fatal("running worker allowed EndAfterSettlement")
 	}
 	fencedExec(t, st, `UPDATE worker_executions SET status = 'terminal' WHERE execution_id = 'hook-run'`)
 	if fencedText(t, st, `SELECT ended_at IS NULL FROM sessions WHERE id = 'hook'`) != "1" {
-		t.Fatal("a miss wrote the end")
+		t.Fatal("refused EndAfterSettlement modified ended_at")
 	}
 	var ended bool
 	endsOneWrite(t, st, "the end after a settlement", func() { ended = settle(epoch, "hook", "hook-turn", fence, "webhook_complete") })
 	if !ended || fencedText(t, st, `SELECT end_reason FROM sessions WHERE id = 'hook'`) != "webhook_complete" {
-		t.Fatal("the settled quiet session did not end")
+		t.Fatal("EndAfterSettlement did not end idle session")
 	}
 	if settle(epoch, "hook", "hook-turn", fence, "webhook_complete") {
-		t.Fatal("an ended session ended again")
+		t.Fatal("EndAfterSettlement ended an already-ended session")
 	}
 
 	earlier := settledTurn("fenced")
 	newer := begunEpoch(t, st, "owner again")
 	if settle(epoch, "fenced", "fenced-turn", earlier, sessions.EndReset) {
-		t.Fatal("a retired epoch ended the session")
+		t.Fatal("retired epoch allowed EndAfterSettlement")
 	}
 	endsBumpRefused(t, st, true)
 	if _, err := st.EndAfterSettlement(ctx, newer, "fenced", "fenced-turn", earlier, sessions.EndReset); err == nil {
-		t.Fatal("an end whose conversation generation the store refused succeeded")
+		t.Fatal("end succeeded despite rejected conversation generation bump")
 	}
 	if fencedText(t, st, `SELECT ended_at IS NULL FROM sessions WHERE id = 'fenced'`) != "1" {
-		t.Fatal("a failed end after a settlement left the end written")
+		t.Fatal("failed EndAfterSettlement wrote ended_at")
 	}
 	endsBumpRefused(t, st, false)
 	if !settle(newer, "fenced", "fenced-turn", earlier, sessions.EndReset) {
-		t.Fatal("a settlement under the earlier epoch did not end under the newer one")
+		t.Fatal("settlement under prior epoch failed to end under newer epoch")
 	}
 	if got := fencedText(t, st, `SELECT generation FROM conversation_generations WHERE source = 'tui' AND session_key = 'fenced-key'`); got != "1" {
-		t.Fatalf("the reset after a settlement left the conversation generation %q", got)
+		t.Fatalf("reset generation = %q, want 1", got)
 	}
 	if got := fencedText(t, st, `SELECT COUNT(*) FROM conversation_generations WHERE session_key = 'hook-key'`); got != "0" {
-		t.Fatalf("an end for a reason that is no reset moved the conversation generation: %s rows", got)
+		t.Fatalf("non-reset end created conversation_generations rows: %s", got)
 	}
 }

@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Language id each extension or file name is opened with
+// Maps file extensions to LSP language IDs.
 var languages = func() map[string]string {
 	out := map[string]string{}
 	for _, l := range []struct {
@@ -49,10 +49,10 @@ var languages = func() map[string]string {
 	return out
 }()
 
-// Extensions of more than one part that name another language than their last one
+// Multi-part extensions checked before single-suffix extensions.
 var compound = []string{".blade.php"}
 
-// Lower case extension of a file, compound ones first, or its name when it has none
+// extOrName returns the lowercase extension (checking compound suffixes first) or base filename.
 func extOrName(path string) string {
 	base := filepath.Base(path)
 	lower := strings.ToLower(base)
@@ -67,20 +67,20 @@ func extOrName(path string) string {
 	return base
 }
 
-// Root of a file for a server within its workspace, empty to leave the file out
+// rootFunc resolves a server's project root for file within workspace, or empty to skip.
 type rootFunc func(file, workspace string) string
 
-// What a server is started with for a root, nil when it can't be found
+// spec contains the resolved command, environment, and initialization options to spawn a server.
 type spec struct {
 	command []string
 	env     map[string]string
-	// The package manager's Node goes on the server's PATH
+	// Prepend the managed Node binary to PATH.
 	node  bool
 	init  map[string]any
 	seeds bool
 }
 
-// One language server icebath knows, or one the settings declare
+// server defines a built-in or custom language server.
 type server struct {
 	id         string
 	extensions []string
@@ -91,30 +91,28 @@ type server struct {
 	multiRoot  bool
 	language   string
 	custom     bool
-	// Names its program goes by on PATH, and the program a declared server runs as written
+	// Candidate binary names on PATH and the unexpanded program name for custom servers.
 	names   []string
 	program string
-	// How a user installs it themselves, for one icebath can't install
+	// Manual installation instructions when auto-install is unavailable.
 	install string
-	// What is shown of a server the settings declare, as it is written
+	// Unexpanded display values from custom server settings.
 	shown shown
-	// The server a native checker stands in for: turning that one off turns this one off, and a project whose root declines goes to it.
-	// Declines answers with every path it looked at
+	// Fallback server ID and compatibility predicate for native checkers.
 	defersTo string
 	declines func(root string) (bool, []stamp)
 }
 
-// What the status of a server a user added shows of its entry, as they wrote it, every ${NAME} kept: the command line that starts it,
-// the program that line runs and the file types it checks
+// shown stores unexpanded display fields for a custom server.
 type shown struct {
 	command, program string
 	types            []string
 }
 
-// Whether the server takes the file, by its extension or its name
+// matches reports whether the server handles path.
 func (s *server) matches(path string) bool { return slices.Contains(s.extensions, extOrName(path)) }
 
-// Language id the file is opened with, a custom server's own winning
+// languageFor returns the LSP language ID for path.
 func (s *server) languageFor(path string) string {
 	if s != nil && s.language != "" {
 		return s.language
@@ -125,21 +123,21 @@ func (s *server) languageFor(path string) string {
 	return "plaintext"
 }
 
-// What a spawn builder reads: the service it starts for, the root and whether it is trusted
+// build provides context for building a server spawn spec.
 type build struct {
 	s       *service
 	root    string
 	trusted bool
 }
 
-// Servers that start in a workspace the user has not trusted, as they run none of its code
+// Servers safe to run in untrusted workspaces because they do not execute project code.
 var untrustedSafe = map[string]bool{"ty": true, "pyright": true, "tsrs": true, "typescript": true, "svelte-language-server": true,
 	"bash-language-server": true, "yaml-language-server": true, "dockerfile-ls": true, "intelephense": true, "clangd": true}
 
-// Folders a walk up from a file goes through at most
+// Maximum ancestor directories traversed when locating a project root.
 const maxWalk = 64
 
-// Folder of the start and its parents up to the top, at most maxWalk of them
+// walkUp returns start and its ancestor directories up to maxWalk levels.
 func walkUp(start string) []string {
 	var out []string
 	for dir := start; len(out) < maxWalk; {
@@ -162,8 +160,7 @@ func present(dir string, names []string) bool {
 	return false
 }
 
-// First folder up from the file holding a marker, a package folder of Python never one. Empty past the ceiling or once an exclude marker
-// is met
+// nearestRoot finds the nearest ancestor containing any marker (skipping Python __init__.py packages), stopping at ceiling or excludes.
 func nearestRoot(file string, markers, excludes []string, ceiling string) string {
 	start, err := filepath.Abs(fsx.ExpandHome(file))
 	if err != nil {
@@ -191,7 +188,7 @@ func nearestRoot(file string, markers, excludes []string, ceiling string) string
 	return ""
 }
 
-// Root under the markers with the workspace standing in, empty only when an exclude marker turned the server off
+// markersRoot returns a rootFunc that searches for markers and falls back to workspace unless excluded.
 func markersRoot(markers, excludes []string) rootFunc {
 	if markers == nil {
 		return func(_, workspace string) string { return workspace }
@@ -212,12 +209,12 @@ func markersRoot(markers, excludes []string) rootFunc {
 	}
 }
 
-// Full path of the first command of the names on the search path the profile's servers start with, empty when none is there
+// which finds the first matching executable on the profile's search path.
 func (m *Manager) which(cfg *config.Config, names ...string) string {
 	return m.fresh(cfg).which(names...)
 }
 
-// Binary of a server: the command the settings give when it is there, otherwise the names on PATH, otherwise an install of the recipe
+// binary resolves a server executable from settings, PATH, or automatic installation.
 func (b *build) binary(id string, names []string, recipe string) (string, error) {
 	if command := b.s.settings.commands[id]; len(command) > 0 && command[0] != "" {
 		if fsx.Exists(command[0]) {
@@ -230,7 +227,7 @@ func (b *build) binary(id string, names []string, recipe string) (string, error)
 	return b.s.m.install(b.s.m.ctx, b.s.cfg, recipe, b.s.installs(), false)
 }
 
-// Spec of a command with the settings' initialization options over the base ones, their variables and the package manager's Node
+// spec constructs a spawn spec merging configured options and environment variables.
 func (b *build) spec(id string, command []string, base map[string]any, seeds bool) *spec {
 	init := maps.Clone(base)
 	if init == nil {
@@ -240,7 +237,7 @@ func (b *build) spec(id string, command []string, base map[string]any, seeds boo
 	return &spec{command: command, env: maps.Clone(b.s.settings.envs[id]), node: true, init: init, seeds: seeds}
 }
 
-// Spawn of a server that is one binary with fixed arguments. Off trust the untrusted options replace the base ones
+// simple builds a standard spawn function for a single binary with fixed flags.
 func simple(id string, names, args []string, recipe string, base map[string]any, seeds bool, untrusted map[string]any) func(b *build) (*spec, error) {
 	return func(b *build) (*spec, error) {
 		bin, err := b.binary(id, names, recipe)
@@ -255,7 +252,7 @@ func simple(id string, names, args []string, recipe string, base map[string]any,
 	}
 }
 
-// Pyright on the project's interpreter in a trusted workspace, on the user's otherwise
+// spawnPyright configures pyright using the project virtualenv when trusted.
 func spawnPyright(b *build) (*spec, error) {
 	bin, err := b.binary("pyright", []string{"pyright-langserver", "pyright"}, "pyright")
 	if err != nil || bin == "" {
@@ -278,7 +275,7 @@ func spawnPyright(b *build) (*spec, error) {
 	return b.spec("pyright", []string{bin, "--stdio"}, base, false), nil
 }
 
-// Interpreter pyright checks against: the virtualenv the profile's environment names, the project's own, then the package manager's Python
+// python locates the Python interpreter from VIRTUAL_ENV, project venvs, or the managed Python.
 func (m *Manager) python(cfg *config.Config, project string) string {
 	var venvs []string
 	if v := cfg.Getenv("VIRTUAL_ENV"); v != "" {
@@ -300,8 +297,7 @@ func (m *Manager) python(cfg *config.Config, project string) string {
 	return ""
 }
 
-// Where the options of bash-language-server name shellcheck: shellcheckPath, or bashIde.shellcheckPath when that is not given. The value as
-// written, and whether it is the one under bashIde
+// shellcheckOption extracts shellcheckPath from bash-language-server initialization options.
 func shellcheckOption(init map[string]any) (any, bool) {
 	if v := init["shellcheckPath"]; pyTruthy(v) {
 		return v, false
@@ -312,8 +308,7 @@ func shellcheckOption(init map[string]any) (any, bool) {
 	return nil, false
 }
 
-// The shellcheck bash-language-server lints with: the path its options give, made whole, when it runs, otherwise shellcheck on the search
-// path the servers start with. Given is the path the options give as written, empty for none. An empty path when there is none to run
+// shellcheckOf resolves the shellcheck binary path from options or PATH.
 func shellcheckOf(init map[string]any, which func(names ...string) string) (path, given string) {
 	value, _ := shellcheckOption(init)
 	if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
@@ -325,25 +320,20 @@ func shellcheckOf(init map[string]any, which func(names ...string) string) (path
 	return which("shellcheck"), given
 }
 
-// What is said of the shellcheck bash-language-server found, by the key it is said once by: that the server is not started for want of
-// one, or that the one its options name does not run and the one on PATH stands in. Empty when there is nothing to say
+// shellcheckWarning returns a deduplication key and warning text for missing or invalid shellcheck.
 func shellcheckWarning(path, given string) (string, string) {
 	switch {
 	case path == "" && given != "":
-		return "shellcheck", "bash-language-server is not started, as the shellcheck its shellcheckPath option names, " + given + ", can't be run " +
-			"and shellcheck is not on PATH either. Install shellcheck, or fix shellcheckPath under Options of bash-language-server in /lsp."
+		return "shellcheck", "bash-language-server disabled: configured shellcheckPath (" + given + ") is not executable and shellcheck is not on PATH. Install shellcheck or fix shellcheckPath in /lsp."
 	case path == "":
-		return "shellcheck", "bash-language-server is not started while shellcheck is missing, as it reports nothing without it. Install " +
-			"shellcheck, which apt, brew and scoop all name shellcheck, or give its path as shellcheckPath under Options of bash-language-server in /lsp."
+		return "shellcheck", "bash-language-server disabled: shellcheck is required for diagnostics. Install shellcheck or set shellcheckPath in /lsp."
 	case given != "" && path != fsx.ExpandHome(strings.TrimSpace(given)):
-		return "shellcheck-path", "bash-language-server can't run the shellcheck its shellcheckPath option names, " + given + ", so it uses " +
-			path + " from PATH."
+		return "shellcheck-path", "bash-language-server cannot run configured shellcheckPath (" + given + "); using " + path + " from PATH instead."
 	}
 	return "", ""
 }
 
-// Shellcheck the bash server lints with, empty when there is none to run, which keeps the server from starting as it then reports
-// nothing. A path its options give that does not run is said once
+// shellcheck resolves the shellcheck binary and logs any configuration warning once.
 func (b *build) shellcheck() string {
 	path, given := shellcheckOf(b.s.settings.inits["bash-language-server"], func(names ...string) string { return b.s.m.which(b.s.cfg, names...) })
 	if key, text := shellcheckWarning(path, given); text != "" {
@@ -352,7 +342,7 @@ func (b *build) shellcheck() string {
 	return path
 }
 
-// bash-language-server, started only with a shellcheck to lint with, which it is handed where its options name one
+// spawnBash configures bash-language-server when shellcheck is available.
 func spawnBash(b *build) (*spec, error) {
 	shellcheck := b.shellcheck()
 	if shellcheck == "" {
@@ -375,13 +365,13 @@ func spawnBash(b *build) (*spec, error) {
 	return sp, nil
 }
 
-// How to install the Vue server again once its install is of no use
+// vueReinstall returns instructions to reinstall @vue/language-server.
 func vueReinstall(dir string) string {
 	return "delete " + filepath.Join(dir, "node_modules", "@vue") + " and " + filepath.Join(dir, "bin", "vue-language-server") +
 		"*, then install vue-language-server again in /lsp"
 }
 
-// node_modules folders that may hold a server and its TypeScript SDK, the one the binary lives in first
+// nodeTrees returns candidate node_modules directories ordered by priority.
 func (s *service) nodeTrees(bin, root string) []string {
 	trees := []string{filepath.Join(s.m.dir(s.cfg), "node_modules")}
 	if root != "" {
@@ -395,7 +385,7 @@ func (s *service) nodeTrees(bin, root string) []string {
 	return trees
 }
 
-// Major version of the first @vue/language-server of the trees, zero when none reads
+// vueMajor returns the major version of @vue/language-server found in trees, or 0 if unreadable.
 func vueMajor(trees []string) int {
 	for _, tree := range trees {
 		raw, err := os.ReadFile(filepath.Join(tree, "@vue", "language-server", "package.json"))
@@ -426,7 +416,7 @@ func vueMajor(trees []string) int {
 	return 0
 }
 
-// First lib folder of TypeScript under the trees that holds a JavaScript typescript.js
+// typescriptSDK returns the first typescript/lib directory containing typescript.js.
 func typescriptSDK(trees []string) string {
 	for _, tree := range trees {
 		lib := filepath.Join(tree, "typescript", "lib")
@@ -437,7 +427,7 @@ func typescriptSDK(trees []string) string {
 	return ""
 }
 
-// @vue/language-server 2, which hosts TypeScript itself with hybrid mode off and the SDK named
+// spawnVue configures @vue/language-server 2.x with hybrid mode disabled and an explicit TypeScript SDK.
 func spawnVue(b *build) (*spec, error) {
 	bin, err := b.binary("vue-language-server", []string{"vue-language-server"}, "@vue/language-server")
 	if err != nil || bin == "" {
@@ -446,21 +436,21 @@ func spawnVue(b *build) (*spec, error) {
 	trees := b.s.nodeTrees(bin, b.root)
 	dir := b.s.m.dir(b.s.cfg)
 	if vueMajor(trees) >= 3 {
-		b.s.m.warnOnce("vue-tunnel", "The installed @vue/language-server is 3.x, which works only behind a tsserver tunnel the client hosts, and "+
-			"icebath does not host one, so Vue files are not checked. To install the 2.x line, which hosts its own, "+vueReinstall(dir)+".")
+		b.s.m.warnOnce("vue-tunnel", "Installed @vue/language-server is 3.x, which requires a client tsserver tunnel that icebath does not support. "+
+			"To use 2.x instead, "+vueReinstall(dir)+".")
 		return nil, nil
 	}
 	sdk := typescriptSDK(trees)
 	if sdk == "" {
-		b.s.m.warnOnce("vue-tsdk", "vue-language-server has no TypeScript SDK (typescript/lib/typescript.js) next to it or under the project's "+
-			"node_modules, so Vue files are not checked. Its install includes one, so "+vueReinstall(dir)+".")
+		b.s.m.warnOnce("vue-tsdk", "vue-language-server could not find a TypeScript SDK (typescript/lib/typescript.js); Vue files will not be checked. "+
+			"Reinstall it to include one: "+vueReinstall(dir)+".")
 		return nil, nil
 	}
 	return b.spec("vue-language-server", []string{bin, "--stdio"}, map[string]any{"typescript": map[string]any{"tsdk": sdk},
 		"vue": map[string]any{"hybridMode": false}}, false), nil
 }
 
-// typescript-language-server, held to the SDK installed beside it in a workspace not trusted to load its own
+// spawnTypescript configures typescript-language-server, pinning its bundled SDK in untrusted workspaces.
 func spawnTypescript(b *build) (*spec, error) {
 	bin, err := b.binary("typescript", []string{"typescript-language-server"}, "typescript-language-server")
 	if err != nil || bin == "" {
@@ -470,9 +460,8 @@ func spawnTypescript(b *build) (*spec, error) {
 	if !b.trusted {
 		sdk := typescriptSDK(b.s.nodeTrees(bin, ""))
 		if sdk == "" {
-			b.s.m.warnOnce("ts-untrusted", "typescript-language-server has no TypeScript SDK next to it, and this workspace is untrusted, so its own "+
-				"node_modules/typescript is not loaded and its files are not checked. Install typescript-language-server again in /lsp, or trust the "+
-				"workspace with Trust there.")
+			b.s.m.warnOnce("ts-untrusted", "typescript-language-server cannot check this untrusted workspace without a bundled TypeScript SDK. "+
+				"Reinstall it or trust this workspace in /lsp.")
 			return nil, nil
 		}
 		base = map[string]any{"tsserver": map[string]any{"path": sdk}}
@@ -480,14 +469,13 @@ func spawnTypescript(b *build) (*spec, error) {
 	return b.spec("typescript", []string{bin, "--stdio"}, base, true), nil
 }
 
-// npm's words for this machine's system and processor, as the packages of tsrs are named
+// Platform identifiers matching @tsrs/<os>-<arch> npm packages.
 var (
 	npmOS   = map[string]string{"linux": "linux", "darwin": "darwin", "windows": "win32"}[runtime.GOOS]
 	npmArch = map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
 )
 
-// The binary of this machine's @tsrs/<os>-<arch> package beside npm's tsrs launcher, so the server runs without Node in front of it. npm
-// installs only the package of the machine's C library, so the -gnu and -musl ones are tried too. The launcher when none is there
+// tsrsNative locates the native tsrs binary in @tsrs/<os>-<arch> to avoid Node wrapper overhead.
 func tsrsNative(launcher string) string {
 	if npmOS == "" || npmArch == "" {
 		return launcher
@@ -515,8 +503,7 @@ func tsrsNative(launcher string) string {
 	return launcher
 }
 
-// tsrs, the TypeScript 7 checker in Rust, on the native binary of this machine unless the settings give its command. It loads no project
-// plugins and fetches no types, so it runs nothing a checkout ships
+// spawnTsrs configures the Rust-based tsrs TypeScript 7 language server.
 func spawnTsrs(b *build) (*spec, error) {
 	bin, err := b.binary("tsrs", []string{"tsrs"}, "tsrs")
 	if err != nil || bin == "" {
@@ -553,7 +540,7 @@ func (b *build) psesBundle() string {
 	return ""
 }
 
-// PowerShellEditorServices on pwsh with its module bundle
+// spawnPowershell configures PowerShellEditorServices using pwsh.
 func spawnPowershell(b *build) (*spec, error) {
 	pwsh := b.s.m.which(b.s.cfg, "pwsh", "powershell")
 	if pwsh == "" {
@@ -584,7 +571,7 @@ func spawnPowershell(b *build) (*spec, error) {
 		env: maps.Clone(b.s.settings.envs["powershell"]), init: init}, nil
 }
 
-// Options of one entry of the table
+// entryOptions configures a built-in server entry.
 type entryOptions struct {
 	markers   []string
 	excludes  []string
@@ -602,7 +589,7 @@ type entryOptions struct {
 	declines  func(root string) (bool, []stamp)
 }
 
-// Entry of the table, rooted by markers and spawned as one binary unless it says otherwise
+// entry constructs a built-in server definition with default marker-based root detection and spawning.
 func entry(id string, extensions []string, about string, o entryOptions) *server {
 	root := o.root
 	if root == nil {
@@ -627,9 +614,7 @@ var (
 	tsExts         = []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
 )
 
-// Servers icebath knows, looked through in order. Where several take a file, the first serves it unless it is off, failed in the file's
-// root, or hands the project back; a server whose command the settings give goes first. The native checkers lead, as they answer an edit
-// within the write itself
+// Built-in language servers in priority order; pinned commands take precedence and native checkers lead for low latency.
 var builtins = []*server{
 	entry("ty", []string{".py", ".pyi"}, "Python: Astral ty", entryOptions{markers: pyMarkers, args: []string{"server"}, recipe: "ty",
 		untrusted: map[string]any{"untrustedWorkspace": true}, multiRoot: true, defersTo: "pyright", declines: configuresPyright}),
@@ -671,8 +656,8 @@ var builtins = []*server{
 	entry("terraform-ls", []string{".tf", ".tfvars"}, "Terraform: terraform-ls", entryOptions{markers: []string{".terraform.lock.hcl", "terraform.tfstate"},
 		args: []string{"serve"}, init: map[string]any{"experimentalFeatures": map[string]any{"prefillRequiredFields": true, "validateOnSave": true}},
 		install: "Install terraform-ls from HashiCorp, such as brew install hashicorp/tap/terraform-ls."}),
-	entry("dart", []string{".dart"}, "Dart: its own language server", entryOptions{markers: []string{"pubspec.yaml", "analysis_options.yaml"},
-		args: []string{"language-server", "--lsp"}, install: "Install the Dart SDK, which brings the dart language server."}),
+	entry("dart", []string{".dart"}, "Dart: built-in language server", entryOptions{markers: []string{"pubspec.yaml", "analysis_options.yaml"},
+		args: []string{"language-server", "--lsp"}, install: "Install the Dart SDK, which includes the dart language server."}),
 	entry("haskell-language-server", []string{".hs", ".lhs"}, "Haskell: haskell-language-server", entryOptions{
 		markers: []string{"stack.yaml", "cabal.project", "hie.yaml"}, names: []string{"haskell-language-server-wrapper", "haskell-language-server"},
 		args: []string{"--lsp"}, install: "Install haskell-language-server with ghcup install hls."}),
@@ -689,22 +674,22 @@ var builtins = []*server{
 		return workspace
 	}, install: "Install nixd with nix profile install nixpkgs#nixd."}),
 	entry("zls", []string{".zig", ".zon"}, "Zig: zls", entryOptions{markers: []string{"build.zig"}, install: "Install zls with your system's package manager, such as brew install zls."}),
-	entry("gleam", []string{".gleam"}, "Gleam: its own language server", entryOptions{markers: []string{"gleam.toml"}, args: []string{"lsp"}, install: "Install Gleam, which brings the gleam language server."}),
+	entry("gleam", []string{".gleam"}, "Gleam: built-in language server", entryOptions{markers: []string{"gleam.toml"}, args: []string{"lsp"}, install: "Install Gleam, which includes the gleam language server."}),
 	entry("elixir-ls", []string{".ex", ".exs"}, "Elixir: elixir-ls", entryOptions{markers: []string{"mix.exs", "mix.lock"},
 		names: []string{"elixir-ls", "language_server.sh"}, install: "Install elixir-ls with brew install elixir-ls, or from the elixir-ls releases on GitHub."}),
-	entry("prisma", []string{".prisma"}, "Prisma: its own language server", entryOptions{markers: []string{"schema.prisma", "prisma/schema.prisma"},
-		args: []string{"language-server"}, install: "Install the Prisma command line, which brings the prisma language server, with npm install -g prisma."}),
+	entry("prisma", []string{".prisma"}, "Prisma: built-in language server", entryOptions{markers: []string{"schema.prisma", "prisma/schema.prisma"},
+		args: []string{"language-server"}, install: "Install the Prisma CLI (npm install -g prisma), which includes the prisma language server."}),
 	entry("kotlin-language-server", []string{".kt", ".kts"}, "Kotlin: kotlin-language-server", entryOptions{
 		markers: []string{"settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml"},
 		install: "Install kotlin-language-server with brew install kotlin-language-server."}),
 	entry("jdtls", []string{".java"}, "Java: Eclipse JDT Language Server", entryOptions{
 		markers: []string{"pom.xml", "build.gradle", "build.gradle.kts", ".project", ".classpath", "settings.gradle"}, install: "Install jdtls with brew install jdtls."}),
-	entry("powershell", []string{".ps1", ".psm1", ".psd1"}, "PowerShell: PowerShellEditorServices, unzipped by hand", entryOptions{
+	entry("powershell", []string{".ps1", ".psm1", ".psd1"}, "PowerShell: PowerShellEditorServices (manual install)", entryOptions{
 		markers: []string{"PSScriptAnalyzerSettings.psd1"}, spawn: spawnPowershell, names: []string{"pwsh", "powershell"},
-		install: "Install PowerShell, then unzip PowerShellEditorServices from GitHub into the profile's lsp folder."}),
+		install: "Install PowerShell, then extract PowerShellEditorServices from GitHub into the profile's lsp folder."}),
 }
 
-// Every one of the servers that takes the file, in their order
+// matching returns all servers in the slice that handle path, preserving order.
 func matching(path string, servers []*server) []*server {
 	var out []*server
 	for _, s := range servers {
@@ -715,7 +700,7 @@ func matching(path string, servers []*server) []*server {
 	return out
 }
 
-// Whether a built in server takes the extension
+// builtinHandles reports whether any built-in server handles extension.
 func builtinHandles(extension string) bool {
 	for _, s := range builtins {
 		if slices.Contains(s.extensions, extension) {
@@ -729,25 +714,23 @@ func builtin(id string) bool {
 	return slices.ContainsFunc(builtins, func(s *server) bool { return s.id == id })
 }
 
-// Spawn of a server the settings declare, its program a path or a name on PATH. One with no command yet starts nothing. Program is its
-// program as written, which a warning names
+// spawnCustom builds a spawn function for a user-defined server.
 func spawnCustom(id string, command []string, program string) func(b *build) (*spec, error) {
 	return func(b *build) (*spec, error) {
 		if len(command) == 0 {
-			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("The language server %s has no command, so it does not start. Give it a Command on its "+
-				"page in /lsp.", id))
+			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("Language server %s has no command configured; set Command in /lsp.", id))
 			return nil, nil
 		}
 		bin := b.s.m.which(b.s.cfg, fsx.ExpandHome(command[0]))
 		if bin == "" {
-			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("The language server %s can't start because its program %s is not on PATH.", id, program))
+			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("Language server %s cannot start: executable %s not found on PATH.", id, program))
 			return nil, nil
 		}
 		return b.spec(id, append([]string{bin}, command[1:]...), nil, false), nil
 	}
 }
 
-// Non empty list of non empty texts, false for any other shape
+// texts extracts a non-empty slice of non-empty strings from v.
 func texts(v any) ([]string, bool) {
 	var list []any
 	switch held := v.(type) {
@@ -770,7 +753,7 @@ func texts(v any) ([]string, bool) {
 	return out, true
 }
 
-// File types an entry a user wrote by hand names, read as kindly as they can be: a list of them, or one line of them
+// endings parses file extensions from a string or list in custom server config.
 func endings(v any) []string {
 	switch held := v.(type) {
 	case string:
@@ -789,10 +772,7 @@ func endings(v any) []string {
 	return nil
 }
 
-// Servers the settings declare: entries with extensions under a name no built in server has, in the order they are written. One whose
-// entry lacks a command or file types, which only a file written by hand holds, is a server all the same, so its page can give it what
-// it lacks: it starts nothing until then. Each runs by its entry as it is read for use, and is shown, described and warned about by its
-// entry as it is written
+// customs builds server definitions from user-configured entries.
 func (m *Manager) customs(entries []serverEntry) []*server {
 	var out []*server
 	for _, e := range entries {
@@ -805,7 +785,7 @@ func (m *Manager) customs(entries []serverEntry) []*server {
 		command := commandOf(e.raw[lspconfig.Command])
 		extensions := endings(e.raw[lspconfig.Extensions])
 		if len(command) == 0 || len(extensions) == 0 {
-			m.logf(zerolog.WarnLevel, "The language server %s checks nothing until it has both a Command and Types on its page in /lsp.", e.id)
+			m.logf(zerolog.WarnLevel, "Language server %s requires both Command and Types in /lsp before checking files.", e.id)
 		}
 		program := ""
 		if len(command) > 0 {
@@ -823,9 +803,9 @@ func (m *Manager) customs(entries []serverEntry) []*server {
 				}
 			}
 		}
-		about := "A language server you added"
+		about := "Custom language server"
 		if len(extensions) == 0 {
-			about = "A language server you added. It does not check any files until it has file types"
+			about = "Custom language server (inactive until file extensions are configured)"
 		}
 		if text, ok := e.written[lspconfig.Description].(string); ok && strings.TrimSpace(text) != "" {
 			about = strings.TrimSpace(text)

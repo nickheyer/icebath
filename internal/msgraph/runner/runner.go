@@ -11,13 +11,12 @@ type keeper struct {
 	graph *msgraph.Graph
 }
 
-// Registers the keeper of the subscriptions of Microsoft Graph as a service of the runner host: what every feature subscribes to made,
-// renewed before Graph ends it and made again when Graph removes it, while icebath runs
+// Register adds the Microsoft Graph subscription maintenance service to the runner.
 func Register(host *runner.Runner, graph *msgraph.Graph) {
 	host.Register(keeper{graph: graph})
 }
 
-// Runs started: none, keeping subscriptions is no run
+// Sources returns nil because the keeper does not dispatch agent runs.
 func (keeper) Sources() []runner.Source {
 	return nil
 }

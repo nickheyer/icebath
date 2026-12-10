@@ -1,4 +1,4 @@
-// Package packages registers the programs that the file tools run: ripgrep, which search_files prefers.
+// Package packages registers external binaries used by file tools, such as ripgrep.
 package packages
 
 import (
@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Name of the ripgrep package
+// Ripgrep is the package name for ripgrep.
 const Ripgrep = "ripgrep"
 
 //go:embed lock.json
@@ -22,8 +22,7 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{ripgrep(packages.Pins(lock)[Ripgrep])}})
 }
 
-// ripgrep returns BurntSushi's static build, with the musl build serving glibc too, and with the VC runtime from Python's entry on ARM64
-// Windows. On Android it returns Termux's build with its closure.
+// ripgrep defines the BurntSushi static musl build (or Termux package on Android) with VC runtime support on Windows ARM64.
 func ripgrep(pin packages.Pin) packages.Package {
 	return packages.Package{
 		Name: Ripgrep, About: "Searches files fast", Feature: "Files", Ecosystem: "crates.io", Pin: pin, Linked: []string{"rg"},
@@ -33,7 +32,7 @@ func ripgrep(pin packages.Pin) packages.Package {
 		URLs: func(version, target string) ([]string, error) {
 			triple, ok := packages.RustTriple[target]
 			if !ok {
-				return nil, fmt.Errorf("ripgrep has no download for %s", target)
+				return nil, fmt.Errorf("no ripgrep download available for %s", target)
 			}
 			triple = strings.ReplaceAll(triple, "-unknown-linux-gnu", "-unknown-linux-musl")
 			ext := "tar.gz"
@@ -54,11 +53,11 @@ func ripgrep(pin packages.Pin) packages.Package {
 			}
 			python, err := b.Entry(packages.Python)
 			if err != nil {
-				return packages.Failure(Ripgrep, "On Windows on Arm it needs vcruntime140.dll from Python, and Python is not installed.", "")
+				return packages.Failure(Ripgrep, "Windows on Arm requires vcruntime140.dll from Python, which is not installed.", "")
 			}
 			runtime := filepath.Join(python, "vcruntime140.dll")
 			if !fsx.IsFile(runtime) {
-				return packages.Failure(Ripgrep, "The installed Python has no vcruntime140.dll.", "")
+				return packages.Failure(Ripgrep, "Installed Python package is missing vcruntime140.dll.", "")
 			}
 			return fsx.Copy(runtime, filepath.Join(b.Dir, "vcruntime140.dll"))
 		},

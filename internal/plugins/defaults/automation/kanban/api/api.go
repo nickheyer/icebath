@@ -12,19 +12,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Register exposes the shared task board over the HTTP API. Programs list the boards and a board's tasks, read a task and add a task,
-// each answered with the JSON from /kanban --json, and run any /kanban command, answered with the /kanban text output
+// Register exposes the shared task board HTTP endpoints backed by /kanban commands.
 func Register(registry *api.Registry, verbs *server.Verbs) {
 	registry.Register(board{verbs: verbs})
 }
 
-// The words of /kanban as what answers the routes of the board
+// board adapts /kanban command verbs to HTTP API route handlers.
 type board struct {
 	verbs *server.Verbs
 }
 
-// Ids of tasks as the route of one takes them: the board makes them, so any plain word of letters and digits is one, and nothing that
-// could name something else in a path or an option of /kanban is
+// taskID matches valid task identifier path parameters.
 var taskID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 func (b board) Routes() []api.Route {
@@ -37,13 +35,12 @@ func (b board) Routes() []api.Route {
 	}
 }
 
-// Runs the words of /kanban on the board the request names, the board in use for none, as the profile the request names: what they
-// answered, or an error of what they were refused for
+// run executes a /kanban command for the request's profile and target board.
 func (b board) run(r *http.Request, cfg *config.Config, slug, line string) (string, error) {
 	return b.verbs.Run(r.Context(), server.From{Profile: cfg.Profile()}, strings.TrimSpace(slug), line)
 }
 
-// Answers what the words of /kanban answered as output, or what they were refused for as error with 400
+// answer executes a /kanban command and returns its text output or a 400 JSON error.
 func (b board) answer(w http.ResponseWriter, r *http.Request, cfg *config.Config, slug, line string) error {
 	output, err := b.run(r, cfg, slug, line)
 	if err != nil {
@@ -54,8 +51,7 @@ func (b board) answer(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	return nil
 }
 
-// Answers with the JSON the words of /kanban gave, as they ask for it with --json, as the body itself. Or with what they were refused for
-// as error with 400
+// structured executes a /kanban --json command and writes raw JSON or a 400 JSON error.
 func (b board) structured(w http.ResponseWriter, r *http.Request, cfg *config.Config, slug, line string) error {
 	output, err := b.run(r, cfg, slug, line)
 	if err != nil {
@@ -66,19 +62,17 @@ func (b board) structured(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// Answers what the request was refused for, with 400
+// refused writes a 400 Bad Request JSON error response.
 func refused(w http.ResponseWriter, message string) {
 	api.Write(w, http.StatusBadRequest, map[string]any{"error": message})
 }
 
-// Lists every board of this computer, the archived ones too, each with its tasks by status
+// boards lists all boards (including archived) with task counts by status.
 func (b board) boards(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	return b.structured(w, r, cfg, "", "boards list --all --json")
 }
 
-// Lists the tasks of the board, of the status, the profile, the tenant, the project and the session the request names, in the order it
-// names, the request's own profile's for mine, and the archived ones too when it asks. Each value given whole to its option, so none reads
-// as another option
+// tasks lists tasks filtered by query parameters, quoting values safely for the /kanban parser.
 func (b board) tasks(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
 	words := []string{"list", "--json"}
@@ -95,11 +89,11 @@ func (b board) tasks(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 	return b.structured(w, r, cfg, query.Get("board"), strs.Quote(words...))
 }
 
-// Tells one task whole, its runs of the outcome the request names alone when it names one
+// task returns full task details, optionally filtered by run outcome.
 func (b board) task(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	id := r.PathValue("task_id")
 	if !taskID.MatchString(id) {
-		refused(w, id+" is not a task id. The task list has each task's id.")
+		refused(w, id+" is not a valid task ID. Check the task list for valid IDs.")
 		return nil
 	}
 	words := []string{"show", "--json"}
@@ -109,7 +103,7 @@ func (b board) task(w http.ResponseWriter, r *http.Request, cfg *config.Config) 
 	return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote(append(words, "--", id)...))
 }
 
-// Adds a task of what follows /kanban create in the line the request sends, such as its --project, answering the task made
+// create creates a task from a /kanban create argument line and returns the created task JSON.
 func (b board) create(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body struct {
 		Board string `json:"board"`
@@ -121,7 +115,7 @@ func (b board) create(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	return b.structured(w, r, cfg, body.Board, "create --json "+body.Line)
 }
 
-// Runs the words of /kanban the request sends
+// command executes an arbitrary /kanban command string and returns its text output.
 func (b board) command(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body struct {
 		Board string `json:"board"`

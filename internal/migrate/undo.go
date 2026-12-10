@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Takes back an import into the profile of the settings, the one of the id, otherwise the newest of the source and place: what each thing
-// of it did is undone by the feature that took it in, what changed here since is left as it is and said so
+// Undo reverts an import by ID, or the latest import for source and place, preserving items modified locally since import.
 func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, id string, say Progress) (Result, error) {
 	if say == nil {
 		say = func(string, *Outcome) {}
@@ -35,11 +34,11 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 	}
 	switch {
 	case !ok && id != "":
-		return Result{}, fmt.Errorf("This profile has no import %s.", id)
+		return Result{}, fmt.Errorf("Import %s not found in this profile.", id)
 	case !ok:
-		return Result{}, errors.New("This profile has no import from it to undo.")
+		return Result{}, errors.New("No import from this source found in this profile to undo.")
 	case imp.State == Undone:
-		return Result{}, fmt.Errorf("The import %s was taken back already.", imp.ID)
+		return Result{}, fmt.Errorf("Import %s has already been undone.", imp.ID)
 	}
 	earlier := func(rel string) ([]byte, bool) {
 		if imp.Snapshot == "" {
@@ -55,8 +54,7 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 			keys = append(keys, key)
 		}
 	}
-	// What landed last goes first: jobs before the skills they load, the model before its provider, the account of a provider before the
-	// provider the same import added
+	// Undo in reverse import order (for example, jobs before skills, models before providers).
 	slices.SortFunc(keys, func(a, b string) int {
 		if order := imp.Things[b].Turn - imp.Things[a].Turn; order != 0 {
 			return order
@@ -66,13 +64,13 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 		}
 		return strings.Compare(b, a)
 	})
-	say(fmt.Sprintf("Taking back %s of %s...", strs.Count(len(keys), "thing"), imp.Title), nil)
+	say(fmt.Sprintf("Undoing %s from %s...", strs.Count(len(keys), "item"), imp.Title), nil)
 	for _, key := range keys {
 		held := imp.Things[key]
 		outcome := Outcome{Key: key, Title: held.Title, Kind: held.Kind}
 		lander, ok := m.lander(held.Kind)
 		if !ok || lander.Undo == nil {
-			outcome.Said, outcome.Failed = "No icebath feature can undo it.", true
+			outcome.Said, outcome.Failed = "No undo handler is registered for this item type.", true
 		} else if said, err := undone(ctx, cfg, lander, *held.Landed, earlier); err != nil {
 			outcome.Said, outcome.Failed = strs.Sentence(err.Error()), true
 		} else {
@@ -90,8 +88,7 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 	if err := write(cfg, record); err != nil {
 		return result, err
 	}
-	// The folder of the import goes once what it kept for the user went with the undo, its account of the import with it. A kept file
-	// that changed since stays, and the account beside it
+	// Remove report.md and the import directory if no locally modified saved files remain.
 	if entries, err := os.ReadDir(result.Folder); err == nil && len(entries) == 1 && entries[0].Name() == reportName {
 		os.Remove(filepath.Join(result.Folder, reportName))
 	}
@@ -99,11 +96,11 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 	return result, nil
 }
 
-// What the lander's undo said, a panic of it said as the undo failing rather than ending the others
+// Runs lander.Undo, converting panics into item errors.
 func undone(ctx context.Context, cfg *config.Config, lander Lander, landed Landed, earlier Earlier) (said string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			said, err = "", fmt.Errorf("icebath failed to take it back: %v", r)
+			said, err = "", fmt.Errorf("Undo panicked: %v", r)
 		}
 	}()
 	return lander.Undo(ctx, cfg, landed, earlier)

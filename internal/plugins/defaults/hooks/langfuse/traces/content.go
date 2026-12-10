@@ -9,39 +9,36 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Messages of a request a generation's input keeps after its system prompt, the newest, as alpha kept them
+// keptMessages is the maximum number of non-system messages retained in generation input.
 const keptMessages = 12
 
-// What a session said, which capture masks, cuts or leaves out as the profile asks before it leaves: a value held as it came
+// content wraps session-originated data subject to capture-mode redaction and truncation.
 type content struct {
 	value any
 }
 
-// Text that may hold JSON, such as a tool's arguments or result, read as the value it holds when it does
+// structured marks a string that may contain JSON to parse when walking.
 type structured string
 
-// The result of a tool call, with what it was called with, which capture reads as the result of that tool: JSON read as such, a file read
-// shown as the lines of its start and end
+// toolOutput pairs a tool result with its tool name and arguments for output formatting.
 type toolOutput struct {
 	name   string
 	args   map[string]any
 	result string
 }
 
-// An image or a video a message carries, kept as it came until the service writes it, when it goes up to Langfuse's media or is said by
-// its kind and size
+// media stores raw image or video bytes until replaced by an upload reference or metadata summary.
 type media struct {
 	mime string
 	data []byte
 }
 
-// Role of a message as the hooks write it, such as user, assistant or tool
+// roleOf returns the lowercase role name for a session message.
 func roleOf(m *sessionsv1.Message) string {
 	return strings.TrimPrefix(strings.ToLower(m.GetRole().String()), "role_")
 }
 
-// One message as a generation's input shows it: its role and what it says, the images and videos it carries as parts beside its text, the
-// tool calls of an answer and the call a result is of
+// message converts a protobuf session message into a generation input entry.
 func message(m *sessionsv1.Message) map[string]any {
 	role := roleOf(m)
 	row := map[string]any{"role": role}
@@ -86,7 +83,7 @@ func message(m *sessionsv1.Message) map[string]any {
 	return row
 }
 
-// One message the hooks wrote as plain data, its text and the arguments and results it holds marked as what a session said
+// plain wraps content fields in a raw message map as redactable session content.
 func plain(m map[string]any) map[string]any {
 	row := map[string]any{}
 	for key, value := range m {
@@ -107,8 +104,7 @@ func plain(m map[string]any) map[string]any {
 	return row
 }
 
-// The messages of a request as a generation's input reads them: the system prompt first, from the messages or as the request gives it
-// apart, then the newest of the rest
+// conversation builds a generation input slice with the system prompt followed by the latest non-system messages.
 func conversation(sent []*sessionsv1.Message, written []map[string]any, system string) []any {
 	var head, rest []any
 	if len(sent) > 0 {
@@ -141,7 +137,7 @@ func conversation(sent []*sessionsv1.Message, written []map[string]any, system s
 	return append(head, rest...)
 }
 
-// Characters of the system prompt a generation's input starts with, zero for none
+// systemChars returns the rune count of a leading system prompt, or 0 if absent.
 func systemChars(input []any) int {
 	if len(input) == 0 {
 		return 0
@@ -158,8 +154,7 @@ func systemChars(input []any) int {
 	return 0
 }
 
-// The tool calls of an assistant's message as the hooks wrote it, each as Langfuse reads one: its id, kind and name, and its arguments, at
-// the top and under function as the OpenAI form has them
+// toolCalls extracts OpenAI-formatted tool call entries from an assistant message map.
 func toolCalls(assistant map[string]any) []map[string]any {
 	listed, _ := assistant["tool_calls"].([]any)
 	out := make([]map[string]any, 0, len(listed))
@@ -179,7 +174,7 @@ func toolCalls(assistant map[string]any) []map[string]any {
 	return out
 }
 
-// Copy of a tool call, its function copied too, so the result laid on the turn's copy is not laid on the generation's
+// clone duplicates a tool call entry so later output attachment does not mutate the generation copy.
 func clone(call map[string]any) map[string]any {
 	out := maps.Clone(call)
 	if function, ok := call["function"].(map[string]any); ok {
@@ -188,7 +183,7 @@ func clone(call map[string]any) map[string]any {
 	return out
 }
 
-// The reply of a model call as a generation's output shows it: its text, its reasoning and the tool calls it made
+// reply formats an assistant response, reasoning, and tool calls for generation output.
 func reply(assistant map[string]any, calls []map[string]any) map[string]any {
 	listed := make([]any, len(calls))
 	for i, call := range calls {
@@ -204,7 +199,7 @@ func reply(assistant map[string]any, calls []map[string]any) map[string]any {
 	return out
 }
 
-// The assistant's message of a reply as the hooks view it, false when the view holds none
+// assistantOf extracts the assistant_message map from a helper response body.
 func assistantOf(body any) (map[string]any, bool) {
 	view, ok := body.(map[string]any)
 	if !ok {
@@ -214,8 +209,7 @@ func assistantOf(body any) (map[string]any, bool) {
 	return assistant, ok
 }
 
-// What a model call was asked with: the request format and the provider, as alpha named them, and every setting of the request the hooks
-// name, such as the temperature, the most tokens and the reasoning effort
+// parameters merges request parameters with api_mode and provider metadata.
 func parameters(given map[string]any, mode, provider string) map[string]any {
 	out := map[string]any{"api_mode": mode, "provider": provider}
 	for key, value := range given {

@@ -16,63 +16,63 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of row a speech service lists.
+// Row kinds listed by speech services.
 const (
-	// KindSpeech is a model that speaks text.
+	// KindSpeech is a text-to-speech model.
 	KindSpeech = "speech"
-	// KindTranscription is a model that turns a recording into text.
+	// KindTranscription is a speech-to-text transcription model.
 	KindTranscription = "transcription"
-	// KindRealtime is a model that transcribes speech while it is spoken.
+	// KindRealtime is a streaming speech-to-text model.
 	KindRealtime = "realtime"
-	// KindVoice is a voice that a speech model speaks with.
+	// KindVoice is a voice persona for a speech model.
 	KindVoice = "voice"
-	// KindWake is a wake word or keyword spotting model.
+	// KindWake is a wake-word or keyword-spotting model.
 	KindWake = "wake"
-	// KindFile is a file a local engine downloads, such as model weights.
+	// KindFile is a downloadable asset file for a local engine (such as model weights).
 	KindFile = "file"
 )
 
-// Row is one model, voice or downloadable file that a speech service offers, with every fact the service states about it. The model facts
-// shared with chat providers are in Facts: ID, Title, Kind, Voices, Price, Rank, Default, Deprecated, Released, Refused and Extra.
+// Row describes a model, voice, or downloadable file offered by a speech service.
+// Common model fields are embedded from provider.Facts.
 type Row struct {
 	provider.Facts
-	// Languages lists the languages it speaks or hears, as the service writes them.
+	// Languages lists supported language tags reported by the service.
 	Languages []string `json:"languages,omitempty"`
 	Gender    string   `json:"gender,omitempty"`
 	Styles    []string `json:"styles,omitempty"`
-	// About is the service's own description.
+	// About is the service-provided description.
 	About   string `json:"about,omitempty"`
 	Preview string `json:"preview,omitempty"`
-	// Rate is the sample rate of the audio it writes, 0 when not stated.
+	// Rate is the output audio sample rate in Hz, or 0 if unspecified.
 	Rate int `json:"rate,omitempty"`
-	// Chars is the text cap of one speech request, in characters.
+	// Chars is the maximum input text length per request in characters.
 	Chars int `json:"chars,omitempty"`
-	// Bytes and Seconds are the cap of one upload to transcribe.
+	// Bytes and Seconds are the upload limits for a transcription request.
 	Bytes   int64   `json:"bytes,omitempty"`
 	Seconds float64 `json:"seconds,omitempty"`
-	// Prompt is the part of a transcription prompt the model reads, in characters from its end.
+	// Prompt is the trailing prompt character limit accepted by the model.
 	Prompt int `json:"prompt,omitempty"`
-	// Fields maps a request field the model accepts to the values the service lists for it, empty when it lists none.
+	// Fields maps accepted request fields to allowed values listed by the service, or empty if unspecified.
 	Fields map[string][]string `json:"fields,omitempty"`
-	// Size, SHA256 and URL describe the download of a file: its bytes, its digest and the address it is fetched from.
+	// Size, SHA256, and URL describe downloadable file metadata.
 	Size   int64  `json:"size,omitempty"`
 	SHA256 string `json:"sha256,omitempty"`
 	URL    string `json:"url,omitempty"`
 }
 
-// FileRow returns the row of a file that a Hugging Face repository or a GitHub release lists.
+// FileRow builds a Row from a Hugging Face repository or GitHub release file.
 func FileRow(file listing.File) Row {
 	row := Row{Size: file.Size, SHA256: file.SHA256, URL: file.URL}
 	row.ID, row.Kind, row.Repo, row.Released = file.Name, KindFile, file.Repo, file.Updated
 	return row
 }
 
-// Asset returns the download of a file row, checked by the digest its listing states.
+// Asset converts a file row into a SHA-256-verified Asset download.
 func (r Row) Asset() Asset {
 	return Asset{Name: path.Base(r.ID), URL: r.URL, SHA256: r.SHA256, Size: r.Size}
 }
 
-// Fill copies into r every fact that r does not state and other does.
+// Fill copies missing fields from other into r.
 func (r *Row) Fill(other Row) {
 	r.Facts.Fill(other.Facts)
 	if len(r.Languages) == 0 {
@@ -95,8 +95,7 @@ func (r *Row) Fill(other Row) {
 	}
 }
 
-// Speaks reports whether the row fits the language: the row states no languages, or one of them is the language or shares its primary
-// subtag. An empty language fits every row.
+// Speaks reports whether the row supports language (matching exact tag or primary subtag), or returns true if unrestricted.
 func (r Row) Speaks(language string) bool {
 	language = strings.ToLower(strings.TrimSpace(language))
 	if language == "" || len(r.Languages) == 0 {
@@ -115,13 +114,12 @@ func (r Row) Speaks(language string) bool {
 	return false
 }
 
-// Is reports whether the row is of the kind. A row whose kind is not stated fits every kind.
+// Is reports whether the row matches kind (or has no kind restriction).
 func (r Row) Is(kind string) bool {
 	return r.Kind == "" || strings.EqualFold(r.Kind, kind)
 }
 
-// Describe returns what a picker says of the row beside its id: its title when it differs from the id, its languages, gender, styles,
-// rate, size, text cap, price and the service's description.
+// Describe formats row metadata into a concise picker summary.
 func (r Row) Describe() string {
 	var parts []string
 	if len(r.Languages) > 0 {
@@ -155,7 +153,7 @@ func (r Row) Describe() string {
 	return strings.Join(parts, " · ")
 }
 
-// Pick returns the row as one value of a setting's list.
+// Pick converts the row into a setting choice Pick.
 func (r Row) Pick() Pick {
 	title := ""
 	if r.Title != "" && r.Title != r.ID {
@@ -164,8 +162,7 @@ func (r Row) Pick() Pick {
 	return Pick{Value: r.ID, Title: title, About: r.Describe()}
 }
 
-// Offered returns the values of a setting read from a service's listing when the list is opened. The rows that fit are offered in the
-// service's order, those it marks deprecated after the rest. fits nil offers every row.
+// Offered builds a Choices provider from list, filtering by fits (nil includes all) and sorting deprecated rows last.
 func Offered(setting string, list func(ctx context.Context, job *Job) ([]Row, error), fits func(Row) bool) Choices {
 	return Choices{Setting: setting, List: func(ctx context.Context, job *Job) ([]Pick, error) {
 		rows, err := list(ctx, job)
@@ -187,12 +184,11 @@ func Offered(setting string, list func(ctx context.Context, job *Job) ([]Row, er
 		if err != nil {
 			return nil, err
 		}
-		return nil, errors.New("The service lists none that fits.")
+		return nil, errors.New("No matching entries returned by the service.")
 	}}
 }
 
-// First returns the first row that fits, in the service's order: rows it marks as its default first, then rows that are not deprecated,
-// then the rest. fits nil fits every row.
+// First returns the first row matching fits (prioritizing default, then non-deprecated, then remaining rows).
 func First(rows []Row, fits func(Row) bool) (Row, bool) {
 	ok := func(row Row) bool { return row.ID != "" && !row.Hidden && (fits == nil || fits(row)) }
 	for _, pass := range []func(Row) bool{
@@ -209,7 +205,7 @@ func First(rows []Row, fits func(Row) bool) (Row, bool) {
 	return Row{}, false
 }
 
-// Find returns the row with the id, matched exactly and then without regard to case.
+// Find returns the row matching id (exact match first, then case-insensitive).
 func Find(rows []Row, id string) (Row, bool) {
 	for _, row := range rows {
 		if row.ID == id {
@@ -233,36 +229,35 @@ func IDs(rows []Row) []string {
 	return ids
 }
 
-// List names one list that a speech service offers and how to read it.
+// List defines a cached speech service catalog list and its refresh loader.
 type List struct {
-	// Service is the name of the voice, recognizer or wake engine the list belongs to.
+	// Service is the voice, recognizer, or wake engine name owning the list.
 	Service string
-	// Name tells the service's lists apart, such as voices, speech or transcription.
+	// Name distinguishes multiple lists under the same service (such as voices, speech, or transcription).
 	Name string
-	// Source is what the list depends on besides the service, such as the address and the key it is read with. Only a digest is kept.
+	// Source inputs (such as endpoint URL and credential) hashed into the cache key.
 	Source []string
-	// Read asks the service for the list. An unexpected reply shape is logged and gives an error, never a guess. nil for a service that
-	// has no listing endpoint: its list is what its refusals taught.
+	// Read fetches the list from the service; nil for services without a listing endpoint (populated from refusals).
 	Read func(ctx context.Context) ([]Row, error)
-	// Fresh is how long a read stands before the service is asked again, a day when zero.
+	// Fresh specifies the cache TTL before refreshing (defaults to 24 hours when zero).
 	Fresh time.Duration
 }
 
 func (l List) key() string { return listing.Key(l.Service, l.Name, l.Source...) }
 
-// rowStore keeps the speech services' lists in the profile's cache folder.
+// rowStore caches speech service listings in the profile cache directory.
 var rowStore = &listing.Store[Row]{File: "speech_listings.json"}
 
-// learnedRows keeps what the speech services' refusals taught about each model.
+// learnedRows persists per-model constraints learned from service refusals.
 var learnedRows = listing.Learned[Row]{File: "speech_learned.json"}
 
-// Rows returns the list: a copy kept on disk while it is fresh, otherwise a new read of the service, which is then kept. A read that fails
-// leaves the kept copy in use. refresh asks the service now.
+// Rows returns the cached list if fresh, or fetches and caches a new list (falling back to stale cache on error).
+// Set refresh to true to bypass cache freshness.
 func (j *Job) Rows(ctx context.Context, l List, refresh bool) ([]Row, error) {
 	return rowStore.Get(ctx, j.Config, l.key(), l.Fresh, refresh, l.Read)
 }
 
-// Taught keeps the values that a refusal listed as accepted as the service's list, each with what the kept list already stated of it.
+// Taught updates the cached list with accepted values reported by a service refusal, preserving known metadata.
 func (j *Job) Taught(l List, kind string, values []string) {
 	if len(values) == 0 {
 		return
@@ -280,12 +275,12 @@ func (j *Job) Taught(l List, kind string, values []string) {
 	rowStore.Put(j.Config, l.key(), rows, l.Read == nil)
 }
 
-// Learned returns what the service's replies and refusals taught about the model on this profile.
+// Learned returns previously learned constraints for service and model on this profile.
 func (j *Job) Learned(service, model string) Row {
 	return learnedRows.Get(j.Config, service+"\x00"+model)
 }
 
-// Learn records what a reply or a refusal of the service taught about the model. change gets what was learned so far and edits it.
+// Learn updates learned constraints for service and model.
 func (j *Job) Learn(service, model string, change func(learned *Row)) {
 	learnedRows.Update(j.Config, service+"\x00"+model, func(learned *Row) {
 		learned.ID = model
@@ -293,7 +288,7 @@ func (j *Job) Learn(service, model string, change func(learned *Row)) {
 	})
 }
 
-// Facts returns what is known of the model: what the service's refusals taught first, then what its list states.
+// Facts merges learned constraints with listed metadata for model.
 func (j *Job) Facts(ctx context.Context, l List, model string) Row {
 	row := j.Learned(l.Service, model)
 	if rows, err := j.Rows(ctx, l, false); err == nil {
@@ -305,8 +300,8 @@ func (j *Job) Facts(ctx context.Context, l List, model string) Row {
 	return row
 }
 
-// Choose returns the setting's value, otherwise the id of the first row of the list that fits the request, in the service's order. With an
-// empty setting and no row that fits, the error says so plainly and names the setting to fill.
+// Choose returns the configured setting value, or selects the first matching row from l.
+// Returns a Misconfigured error naming setting if unset and no matching entry is available.
 func (j *Job) Choose(ctx context.Context, setting string, l List, fits func(Row) bool, what string) (string, error) {
 	if value := j.Text(setting, ""); value != "" {
 		return value, nil
@@ -321,15 +316,14 @@ func (j *Job) Choose(ctx context.Context, setting string, l List, fits func(Row)
 	}
 	switch {
 	case errors.Is(err, listing.ErrNone):
-		return "", Misconfigured(fmt.Sprintf("No %s is set, and %s does not publish a list of them. Set %s.", what, l.Service, title))
+		return "", Misconfigured(fmt.Sprintf("No %s is set, and %s does not publish a list. Set %s.", what, l.Service, title))
 	case err != nil:
 		return "", Misconfigured(fmt.Sprintf("No %s is set, and the %s list could not be read: %v. Set %s.", what, l.Service, err, title))
 	}
-	return "", Misconfigured(fmt.Sprintf("No %s is set, and %s lists none that fits. Set %s.", what, l.Service, title))
+	return "", Misconfigured(fmt.Sprintf("No %s is set, and %s has no matching entries. Set %s.", what, l.Service, title))
 }
 
-// Refusal reads a service's refusal from the error of a request: an OpenAI style API error, or a failed reply. ok is false for any other
-// error.
+// Refusal extracts structured refusal metadata from an *APIError or *StatusError.
 func Refusal(err error) (listing.Refusal, bool) {
 	if refused, ok := errors.AsType[*APIError](err); ok {
 		body := Text(refused.Body)
@@ -346,5 +340,5 @@ func Refusal(err error) (listing.Refusal, bool) {
 	return listing.Refusal{}, false
 }
 
-// Context returns the context of the request the job is for, the background for a job of no request.
+// Context returns the request context for the job, or context.Background() if unset.
 func (j *Job) Context() context.Context { return j.context() }

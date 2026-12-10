@@ -12,24 +12,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Time a server spends reading a long prompt, counted from the progress it streams before the first token. A stretch counts only when the
-// server reports more of the prompt read than before, and only as long as the smaller of the wall time since the last report and the
-// server's own reading time, so time spent queued or loading the model never counts
+// ReadingClock measures server prompt-reading time from prefill progress events,
+// excluding queuing and model-loading overhead by clamping to the minimum of wall and server delta.
 type ReadingClock struct {
 	mark      time.Time
 	processed int64
 	serverMS  int64
-	// Spent is the reading counted so far
+	// Spent accumulates counted prompt-reading duration.
 	Spent time.Duration
 }
 
-// NewReadingClock returns the reading clock of a request sent at started.
+// NewReadingClock creates a ReadingClock initialized at started.
 func NewReadingClock(started time.Time) *ReadingClock {
 	return &ReadingClock{mark: started, processed: -1}
 }
 
-// Tick counts the reading up to a progress report that came at now. It returns the stretch counted and true when the report read more of
-// the prompt than the one before, and false with no time for a report that read nothing new
+// Tick advances the clock on a progress report at now, returning the newly counted duration if progress increased.
 func (c *ReadingClock) Tick(progress map[string]any, now time.Time) (time.Duration, bool) {
 	wall := now.Sub(c.mark)
 	c.mark = now
@@ -56,8 +54,7 @@ func (c *ReadingClock) Tick(progress map[string]any, now time.Time) (time.Durati
 
 type readingKey struct{}
 
-// WithReading returns a context whose requests tell hear each stretch of prompt reading, and then the hook the context already had, so a
-// helper call inside a compression extends both its own time limit and the compression's deadline
+// WithReading attaches a prompt-reading callback to ctx, chaining any outer callback already present.
 func WithReading(ctx context.Context, hear func(time.Duration)) context.Context {
 	if hear == nil {
 		return ctx
@@ -72,14 +69,13 @@ func WithReading(ctx context.Context, hear func(time.Duration)) context.Context 
 	return context.WithValue(ctx, readingKey{}, hear)
 }
 
-// Reading returns the hook that hears the prompt reading of requests made with the context, nil when nothing listens.
+// Reading returns the prompt-reading callback attached to ctx, or nil if unset.
 func Reading(ctx context.Context) func(time.Duration) {
 	hear, _ := ctx.Value(readingKey{}).(func(time.Duration))
 	return hear
 }
 
-// ProgressPercent returns the share of the prompt a progress report says the server has read, 0 to 100, and false for a report without a
-// usable total. The counts may be numbers or numeric text
+// ProgressPercent computes the completion percentage (0-100) from a server progress payload, or false if invalid.
 func ProgressPercent(progress map[string]any) (int, bool) {
 	total, okTotal := countOrZero(progress["total"])
 	processed, okProcessed := countOrZero(progress["processed"])
@@ -89,7 +85,7 @@ func ProgressPercent(progress map[string]any) (int, bool) {
 	return int(min(100, max(0, math.RoundToEven(float64(processed)/float64(total)*100)))), true
 }
 
-// readCount returns the whole number a progress report gives under key, false when the key is missing or holds no number.
+// readCount parses an integer field from progress, returning false if missing or non-numeric.
 func readCount(progress map[string]any, key string) (int64, bool) {
 	v, ok := progress[key]
 	if !ok {
@@ -98,7 +94,7 @@ func readCount(progress map[string]any, key string) (int64, bool) {
 	return asInteger(v)
 }
 
-// countOrZero returns a count that is 0 when the value is missing, zero, false or empty, false for any other value that holds no number.
+// countOrZero parses v as an integer, treating nil, zero, false, or empty values as 0.
 func countOrZero(v any) (int64, bool) {
 	if !truthyJSON(v) {
 		return 0, true
@@ -106,8 +102,7 @@ func countOrZero(v any) (int64, bool) {
 	return asInteger(v)
 }
 
-// truthyJSON reports whether a decoded JSON value counts as given: a number other than zero, true, or a text, list or map that holds
-// something.
+// truthyJSON reports whether v is a non-zero JSON number or truthy value.
 func truthyJSON(v any) bool {
 	if n, ok := v.(json.Number); ok {
 		f, err := n.Float64()
@@ -116,8 +111,7 @@ func truthyJSON(v any) bool {
 	return config.Truthy(v)
 }
 
-// asInteger returns a value as a whole number: a number cut toward zero, true as 1 and false as 0, or decimal text. It returns false for
-// anything else. A count past what an int64 holds is held at its limit
+// asInteger converts numeric, boolean, or decimal string values into int64, clamping out-of-range values.
 func asInteger(v any) (int64, bool) {
 	switch n := v.(type) {
 	case nil:
@@ -156,7 +150,7 @@ func asInteger(v any) (int64, bool) {
 	return 0, false
 }
 
-// cutFloat returns a number cut toward zero, held at the limits of an int64, and false for a number that is not finite.
+// cutFloat truncates f toward zero and clamps to int64 bounds, returning false for NaN or infinity.
 func cutFloat(f float64) (int64, bool) {
 	switch {
 	case math.IsNaN(f) || math.IsInf(f, 0):
@@ -169,8 +163,7 @@ func cutFloat(f float64) (int64, bool) {
 	return int64(f), true
 }
 
-// integerText reads decimal text the way a whole number is read from text: spaces around it, a sign, then digits of any script with single
-// underscores between them.
+// integerText parses signed decimal integers (including Unicode digits and single underscores) from text.
 func integerText(text string) (int64, bool) {
 	text = strings.TrimFunc(text, pythonSpace)
 	negative := false
@@ -212,8 +205,7 @@ func integerText(text string) (int64, bool) {
 	return int64(min(magnitude, math.MaxInt64)), true
 }
 
-// decimalDigit returns the value of a decimal digit of any script, -1 for any other character. Decimal digits come in runs of ten that
-// start at zero
+// decimalDigit returns the 0-9 digit value for Unicode decimal runes, or -1 for non-digits.
 func decimalDigit(r rune) int {
 	if r >= '0' && r <= '9' {
 		return int(r - '0')
@@ -228,7 +220,7 @@ func decimalDigit(r rune) int {
 	return int(r-start) % 10
 }
 
-// pythonSpace reports whether a character is a space that text around a number may hold: Unicode spaces and the separators 0x1c to 0x1f.
+// pythonSpace reports whether r matches Python str.strip() whitespace (Unicode spaces plus 0x1c-0x1f).
 func pythonSpace(r rune) bool {
 	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }

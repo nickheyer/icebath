@@ -27,10 +27,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the tools screen
+// Screen is the tools screen ID.
 const Screen = "tools"
 
-// Page headings, in page order: ready groups, groups that need setup, then places and toolsets (headings in places.go), then options
+// Page headings in display order (place and toolset headings are in places.go).
 const (
 	readyHeading   = "Ready"
 	setupHeading   = "Needs setup"
@@ -63,11 +63,11 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				return turn(kit, service, name, words[0] == "enable", words[1:])
 			}
 			c := &catalog{kit: kit, service: service, settings: settings, profile: name}
-			// The search word opens the tools page and shows the agent tool search results for the remaining words over it
+			// "search" opens the tools page with tool search results for the remaining query.
 			if len(words) > 1 && words[0] == "search" {
 				return tea.Batch(c.open(""), c.search(strings.Join(words[1:], " ")))
 			}
-			// The place word opens the page for one place, where the user switches the toolsets for its sessions on and off
+			// "place" opens a place page to toggle its session toolsets.
 			if len(words) == 2 && words[0] == "place" {
 				return c.open(PlaceOf + words[1])
 			}
@@ -76,8 +76,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// turn switches tools on or off with the same server call that the page switches use, and shows the server reply in a toast. /tools enable
-// and /tools disable call it
+// turn enables or disables tools via the Turn RPC and displays the server message in a toast. Called by /tools enable and /tools disable.
 func turn(kit *tui.Kit, service toolsv1connect.ToolServiceClient, name string, on bool, words []string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := service.Turn(kit.Env.Ctx, &toolsv1.TurnRequest{Profile: name, Words: words, On: on})
@@ -86,7 +85,7 @@ func turn(kit *tui.Kit, service toolsv1connect.ToolServiceClient, name string, o
 			case err != nil:
 				return kit.WM.Toast("The tools were not changed. "+lang.Reason(err), wm.Error, wm.DefaultToastTTL)
 			case len(response.GetTurned()) == 0:
-				// The server switched nothing: the words did not match a known tool, or each matched tool has its switch on another page
+				// No tools changed: either no tool matched or matched tools are configured elsewhere.
 				return kit.WM.Toast(response.GetSaid(), wm.Warn, wm.DefaultToastTTL)
 			}
 			return kit.WM.Toast(response.GetSaid(), wm.Success, wm.DefaultToastTTL)
@@ -94,8 +93,7 @@ func turn(kit *tui.Kit, service toolsv1connect.ToolServiceClient, name string, o
 	})
 }
 
-// catalog is the tools page for one profile. It lists tool groups with their states, places, toolsets, a search through every tool and the
-// area options, and opens a page for each group
+// catalog renders the Tools screen for one profile, listing tool groups, places, toolsets, tool search, and area settings.
 type catalog struct {
 	kit      *tui.Kit
 	service  toolsv1connect.ToolServiceClient
@@ -106,14 +104,12 @@ type catalog struct {
 	options  *configapp.Rows
 	groups   []*toolsv1.Group
 	tools    []*toolsv1.Tool
-	// searching reports the tool search state for a new session on the profile
+	// searching is the tool search state for new sessions on this profile.
 	searching *toolsv1.Searching
-	// sets has every toolset on the profile and places has every place with the toolsets it gets, from the last read
+	// sets and places store the profile's toolsets and places from the most recent fetch.
 	sets   []*toolsv1.Set
 	places []*toolsv1.Place
-	// byTitle maps each title to its group, byGroup maps a group title to the group tools, titles maps a group title to the tool titles,
-	// and said maps each tool to the lowercase text that search matches. index builds them on every read so rows and their panes find
-	// things without a scan
+	// Lookup maps rebuilt by index after each fetch for row rendering and search matching.
 	byTitle map[string]*toolsv1.Group
 	byGroup map[string][]*toolsv1.Tool
 	titles  map[string][]string
@@ -121,13 +117,13 @@ type catalog struct {
 	loaded  bool
 	err     error
 	rows    []row
-	// shown has the cells last given to the list. same returns this slice again while the rows and their cells stay equal
+	// shown caches the last row cells; same reuses this slice when rows and cells are unchanged.
 	shown [][]string
-	// views tracks the lists on group pages opened over this page. They refresh each time this page reads the tools
+	// views tracks open group-page lists so they refresh when tools are reloaded.
 	views cards.Watched
 }
 
-// row is one page row: a group, a place, a toolset, a tool that a search found, the tool search row, an option or the advanced options row
+// row represents a single item on the Tools screen.
 type row struct {
 	group    *toolsv1.Group
 	tool     *toolsv1.Tool
@@ -194,19 +190,19 @@ func (c *catalog) open(argument string) tea.Cmd {
 		if argument == "" {
 			return nil
 		}
-		// A tool argument opens the page for its group with that tool selected
+		// A tool: argument opens the tool's group page with that tool selected.
 		if name, ok := strings.CutPrefix(argument, ToolOf); ok {
 			for _, tool := range c.tools {
 				if group := c.group(tool.GetGroup()); tool.GetName() == name && group != nil {
 					return c.enter(group, name)
 				}
 			}
-			return c.hub.Fail("There is no tool " + name + ".")
+			return c.hub.Fail("Unknown tool: " + name + ".")
 		}
-		// A place argument opens the page for that place, where the user switches its toolsets on and off
+		// A place: argument opens that place's toolset configuration page.
 		if name, ok := strings.CutPrefix(argument, PlaceOf); ok {
 			if c.spot(name) == nil {
-				return c.hub.Fail("There is no place " + name + ".")
+				return c.hub.Fail("Unknown place: " + name + ".")
 			}
 			return c.placePage(name)
 		}
@@ -215,18 +211,17 @@ func (c *catalog) open(argument string) tea.Cmd {
 				return c.enter(group, "")
 			}
 		}
-		return c.hub.Fail("There is no tool group " + argument + ".")
+		return c.hub.Fail("Unknown tool group: " + argument + ".")
 	}))
 }
 
 func (c *catalog) load() tea.Cmd { return c.read(false, nil) }
 
-// read reads the tools and their groups again, then runs then. A read the user asked for shows a busy note in the foot. A failed read
-// raises a toast with the reason when the failure is new or the user asked for the read.
+// read reloads tools and groups, then invokes then. User-triggered refreshes show a status indicator and report errors via toast.
 func (c *catalog) read(busy bool, then func() tea.Cmd) tea.Cmd {
 	note := 0
 	if busy {
-		note = c.hub.Busy("Reading the tools...")
+		note = c.hub.Busy("Loading tools...")
 	}
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.service.List(c.kit.Env.Ctx, &toolsv1.ListRequest{Profile: c.profile})
@@ -254,11 +249,11 @@ func (c *catalog) read(busy bool, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// index rebuilds the title, group and search text lookups from the tools last read
+// index rebuilds title, group, and search-text lookup maps from the loaded tools.
 func (c *catalog) index() {
 	c.byTitle = make(map[string]*toolsv1.Group, len(c.groups))
 	for _, group := range c.groups {
-		// The first group with a title wins when titles repeat
+		// Keep the first group when duplicate titles exist.
 		if _, taken := c.byTitle[group.GetTitle()]; !taken {
 			c.byTitle[group.GetTitle()] = group
 		}
@@ -272,8 +267,7 @@ func (c *catalog) index() {
 	}
 }
 
-// order returns the page rows: ready groups, groups that need setup, places, toolsets, the tool search row, the options and the advanced
-// options row. During a search it returns every tool that the user can switch here, and each row shows its switch
+// order returns the page rows in display order, or matching toggleable tools when searching.
 func (c *catalog) order(searching bool) []row {
 	if !c.loaded || c.err != nil {
 		return nil
@@ -318,14 +312,13 @@ func (c *catalog) order(searching bool) []row {
 	return rows
 }
 
-// group returns the group with the title from the last read, or nil when no group has that title
+// group returns the loaded group with the given title, or nil if not found.
 func (c *catalog) group(title string) *toolsv1.Group { return c.byTitle[title] }
 
-// toolsOf returns the tools in the group with the given title
+// toolsOf returns the tools belonging to the named group.
 func (c *catalog) toolsOf(title string) []*toolsv1.Tool { return c.byGroup[title] }
 
-// same returns the earlier cells when the rows and their cells are unchanged, and the new cells otherwise. Returning the same slice tells a
-// list that nothing on screen changed, so it skips filtering, measuring and asking for row panes again
+// same returns was if rows and cells match before and was, letting the list skip redundant re-filtering and layout.
 func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	if was != nil && slices.Equal(rows, before) && slices.EqualFunc(cells, was, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		return was
@@ -350,8 +343,7 @@ func (c *catalog) heading(r row) string {
 	return optionsHeading
 }
 
-// cells returns the cells for a row: a group with its state, a place, a toolset, a found tool with its group before it and its switch, an
-// option, the tool search row or the advanced row
+// cells formats the table columns for a row.
 func (c *catalog) cells(r row, searching bool) []string {
 	t := c.kit.Env.Theme
 	switch {
@@ -373,8 +365,7 @@ func (c *catalog) cells(r row, searching bool) []string {
 	return cells
 }
 
-// state returns the group state text from the server, such as On, Off or 3 of 4 on, with the note on how many enabled tools cannot run. A
-// group with its switches on another page shows its tool count instead
+// state returns the group's status text (or tool count if its toggles live in another settings area).
 func (c *catalog) state(group *toolsv1.Group) string {
 	t := c.kit.Env.Theme
 	if group.GetElsewhere() {
@@ -387,7 +378,7 @@ func (c *catalog) state(group *toolsv1.Group) string {
 	return said
 }
 
-// toolState returns the switch text for a tool: On or Off, with a dim note when an enabled tool lacks something it needs to run
+// toolState formats a tool's On/Off state and notes when an enabled tool is missing a requirement.
 func toolState(tool *toolsv1.Tool, t theme.Theme) string {
 	switch {
 	case tool.GetDisabled():
@@ -398,8 +389,7 @@ func toolState(tool *toolsv1.Tool, t theme.Theme) string {
 	return "On"
 }
 
-// words returns the text that a search matches for a row besides its cells: a tool description, name and toolset, the tool titles in a
-// group, and the details for a place, a toolset or the search row
+// words returns extra searchable keywords for a row beyond its displayed cells.
 func (c *catalog) words(r row) string {
 	switch {
 	case r.tool != nil:
@@ -512,7 +502,7 @@ func blockedSummary(group *toolsv1.Group, t theme.Theme) []string {
 	return render.Blocks(blocks...)
 }
 
-// hints returns the buttons for the selected row
+// hints returns footer key hints for the selected row.
 func (c *catalog) hints(i int) []wm.Hint {
 	if i < 0 || i >= len(c.rows) {
 		return nil
@@ -537,8 +527,7 @@ func (c *catalog) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}}
 }
 
-// use runs Enter on a row. It opens a group, or the settings area for a group with its switches there. It opens a place page or the
-// toolset settings, flips a tool, changes an option, opens the tool search settings or opens the advanced options
+// use handles the primary action on a row (opening a subpage, toggling a tool, or editing a setting).
 func (c *catalog) use(r row) tea.Cmd {
 	switch {
 	case r.group != nil && r.group.GetElsewhere():
@@ -560,7 +549,7 @@ func (c *catalog) use(r row) tea.Cmd {
 	return open()
 }
 
-// flip switches a tool on or off with the same server call that /tools enable and /tools disable use, and shows the server reply
+// flip toggles a tool via the Turn RPC and displays the server message.
 func (c *catalog) flip(tool *toolsv1.Tool) tea.Cmd {
 	to := "off"
 	if tool.GetDisabled() {
@@ -574,7 +563,7 @@ func (c *catalog) flip(tool *toolsv1.Tool) tea.Cmd {
 	})
 }
 
-// area opens the area with the group options: the page for that area when a screen has it, otherwise its settings section
+// area opens the screen or settings section associated with a group's area.
 func (c *catalog) area(group *toolsv1.Group) tea.Cmd {
 	for _, screen := range c.kit.Screens() {
 		if screen.Area == group.GetArea() {
@@ -584,7 +573,7 @@ func (c *catalog) area(group *toolsv1.Group) tea.Cmd {
 	return c.kit.Open(configapp.Settings, profile.Join(c.profile, group.GetArea()))
 }
 
-// inside returns the setting count for a section row and how many of them the settings file sets
+// inside returns a summary of settings in a section and how many are overridden in the config file.
 func (c *catalog) inside(key string) string {
 	everyday, advanced := c.options.Section(key)
 	changed := 0
@@ -600,11 +589,10 @@ func (c *catalog) inside(key string) string {
 	return said
 }
 
-// ToolOf starts a tools screen argument that opens the group page for one tool with that tool selected, such as tool:web_search
+// ToolOf prefixes a tools screen argument to open a tool's group page with that tool selected (e.g. tool:web_search).
 const ToolOf = "tool:"
 
-// toolPages returns the pages inside Tools that a Settings search finds: the page for each group, each tool as its group page with that
-// tool selected, and the page for each place. A group with its switches in another area appears under that area
+// toolPages returns searchable subpages under Tools for groups, individual tools, and places.
 func toolPages(kit *tui.Kit, service toolsv1connect.ToolServiceClient, name string) []tui.Page {
 	response, err := service.List(kit.Env.Ctx, &toolsv1.ListRequest{Profile: name})
 	if err != nil {
@@ -635,7 +623,7 @@ func toolPages(kit *tui.Kit, service toolsv1connect.ToolServiceClient, name stri
 				Words: tool.GetName() + " " + tool.GetDescription(), Argument: ToolOf + tool.GetName()})
 		}
 	}
-	// Each place has a page, where the user switches the toolsets for its sessions on and off
+	// Add a subpage for each place to toggle its session toolsets.
 	for _, place := range response.GetPlaces() {
 		pages = append(pages, tui.Page{Title: place.GetTitle() + " tools", Trail: []string{placesHeading}, About: place.GetAbout(),
 			Words: place.GetName() + " toolsets place " + place.GetBase(), Argument: PlaceOf + place.GetName(), Keys: []string{toolsconfig.Places + "."}})

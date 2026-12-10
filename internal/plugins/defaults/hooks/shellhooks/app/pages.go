@@ -18,8 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// hookPages lists the pages inside Hooks that a Settings search finds: a page for each hook under its event, for each hook folder and for
-// each webhook, the Long output page, and, while hooks exist, the pages that test an event and check every hook.
+// hookPages builds searchable subpages under Hooks for Settings search.
 func hookPages(kit *tui.Kit, service hooksv1connect.HooksServiceClient, name string) []tui.Page {
 	listing, err := service.List(kit.Env.Ctx, &hooksv1.ListRequest{Profile: name})
 	if err != nil {
@@ -28,34 +27,33 @@ func hookPages(kit *tui.Kit, service hooksv1connect.HooksServiceClient, name str
 	var pages []tui.Page
 	for _, hook := range listing.GetHooks() {
 		point := shellconfig.PointOf(hook.GetEvent())
-		pages = append(pages, tui.Page{Title: hook.GetCommand(), Trail: []string{point.Title}, About: "A hook that " + strs.Lower(point.About),
+		pages = append(pages, tui.Page{Title: hook.GetCommand(), Trail: []string{point.Title}, About: "Hook that " + strs.Lower(point.About),
 			Words: "hook " + hook.GetEvent(), Argument: hookOf + hook.GetEvent() + " " + hook.GetCommand()})
 	}
 	for _, f := range listing.GetFolders() {
-		pages = append(pages, tui.Page{Title: f.GetTitle(), Trail: []string{foldersGroup}, About: "A hook folder at " + f.GetPath(),
+		pages = append(pages, tui.Page{Title: f.GetTitle(), Trail: []string{foldersGroup}, About: "Hook folder at " + f.GetPath(),
 			Words: "hook folder HOOK.yaml " + f.GetName() + " " + strings.Join(f.GetEvents(), " "), Argument: folderOf + f.GetName()})
 	}
 	for _, webhook := range listing.GetWebhooks() {
-		pages = append(pages, tui.Page{Title: webhook.GetLabel(), Trail: []string{webhooksGroup}, About: "A webhook that posts to " + webhook.GetUrl(),
+		pages = append(pages, tui.Page{Title: webhook.GetLabel(), Trail: []string{webhooksGroup}, About: "Webhook posting to " + webhook.GetUrl(),
 			Words: "webhook " + webhook.GetUrl() + " " + eventWords(webhook.GetEvents()), Argument: webhookOf + webhook.GetKey(),
 			Keys: []string{shellconfig.Outbound + "." + webhook.GetKey() + "."}})
 	}
 	if len(listing.GetHooks()) > 0 {
 		pages = append(pages, tui.Page{Title: "Test an event", About: "Run every hook for an event once on a sample event", Argument: argTest},
-			tui.Page{Title: "Check every hook", About: "Whether each hook can run, is allowed and answers well", Words: "doctor",
+			tui.Page{Title: "Check all hooks", About: "Verify that every hook is runnable, approved, and returns valid output", Words: "doctor",
 				Argument: argCheck})
 	}
-	return append(pages, tui.Page{Title: "Long output", About: "Where long text from a hook is saved and what is kept",
+	return append(pages, tui.Page{Title: "Long output", About: "Storage and retention for oversized hook output",
 		Argument: sectionOf + hooksconfig.SpillKey, Keys: []string{hooksconfig.SpillKey + "."}})
 }
 
-// sectionPage opens a Hooks settings section over the page. It lists the everyday settings, and lists the advanced settings in place while
-// they are few or behind their own row otherwise.
+// sectionPage opens a Hooks settings subsection.
 func (p *page) sectionPage(key string) tea.Cmd {
 	t := p.kit.Env.Theme
 	info := p.options.Info(key)
 	if info == nil {
-		return p.hub.Fail("The Hooks page has no section " + key + ".")
+		return p.hub.Fail("No section named " + key + " on the Hooks page.")
 	}
 	var shown []*configv1.Setting
 	var advanced bool

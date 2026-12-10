@@ -17,42 +17,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Top level entries of a profile's folder never tracked: icebath's state, its secrets and the user's own trees, as alpha keeps them
+// Top-level profile entries excluded from tracking to protect state, secrets, and user data.
 var neverTop = strs.Set("disk-cleanup", "logs", "memories", "sessions", "config.yaml", "skills", "plugins", ".env", "USER.md", "MEMORY.md",
 	"SOUL.md", "auth.json", "icebath-agent", "patches", "projects", "skins", "themes", "contributors", "profiles", "backups", "optional-skills",
 	"workspace", "plans", "home", "kanban")
 
-// Top level folders of a profile's folder below which no folder is ever tracked or removed, as alpha keeps them
+// Top-level profile directories with subdirectories excluded from tracking and removal.
 var protectedTop = strs.Set("logs", "memories", "sessions", "cron", "cronjobs", "cache", "skills", "plugins", "disk-cleanup", "optional-skills",
 	"icebath-agent", "backups", "profiles", ".worktrees", "patches", "projects", "skins", "themes", "contributors", "workspace", "plans",
 	"home", "kanban")
 
-// Folders of a profile's scheduled jobs, whose control files the cleanup never deletes
+// Top-level directories containing scheduled job definitions and outputs.
 var cronTops = []string{"cron", "cronjobs"}
 
-// Names a test or a scratch script starts with, and ends with
+// Filename prefixes and suffixes identifying temporary test or scratch scripts.
 var (
 	testPrefixes = []string{"test_", "tmp_"}
 	testSuffixes = []string{".test.py", ".test.js", ".test.ts", ".test.md"}
 )
 
-// Start of the name of an entry of the temporary folder the cleanup may track in
+// Required prefix for tracked entries inside the system temp directory.
 const tempPrefix = "icebath-"
 
-// Longest a question to git about one path takes
+// Timeout for per-path git ls-files checks.
 const gitWait = 5 * time.Second
 
-// The temporary folder of this computer, links followed
+// tempDir returns the resolved system temporary directory.
 func tempDir() string {
 	return fsx.Resolved(os.TempDir())
 }
 
-// The profile's folder, links followed
+// profileDir returns the resolved directory for the active profile.
 func profileDir(cfg *config.Config) string {
 	return fsx.Resolved(cfg.ProfileDir(cfg.Profile()))
 }
 
-// Whether the folder is too broad to clean in: the root of a disk, the home folder or one above it, the icebath folder or one above it
+// broad reports whether dir is a filesystem root or contains the home or icebath directory.
 func broad(cfg *config.Config, dir string) bool {
 	dir = fsx.Resolved(dir)
 	if dir == "" || dir == filepath.Dir(dir) {
@@ -74,7 +74,7 @@ func homeDir() string {
 	return fsx.Resolved(dir)
 }
 
-// Folders Folders names that the cleanup may track in, those too broad left out
+// named returns configured cleanup directories, excluding overly broad paths.
 func named(cfg *config.Config) []string {
 	var out []string
 	for _, dir := range cfg.GetStringSlice(diskcleanupconfig.Folders) {
@@ -88,9 +88,7 @@ func named(cfg *config.Config) []string {
 	return out
 }
 
-// Folder the path may be tracked under and whether there is one: the profile's folder, an icebath- entry of the temporary folder, a
-// folder Folders names, or with Session folders on the folder the session works in. The path itself is never such a folder, but an entry
-// of the temporary folder may be tracked whole
+// rootOf returns the allowed cleanup root directory containing resolved, or false if out of bounds.
 func (c *Cleanup) rootOf(cfg *config.Config, resolved, cwd string) (string, bool) {
 	if profile := profileDir(cfg); resolved != profile && fsx.Within(resolved, profile) {
 		return profile, true
@@ -114,7 +112,7 @@ func (c *Cleanup) rootOf(cfg *config.Config, resolved, cwd string) (string, bool
 	return "", false
 }
 
-// Whether the folder an entry was tracked under is one the cleanup may still clean in, and the entry lies inside it, links followed
+// inside reports whether entry remains within a currently permitted cleanup root.
 func (c *Cleanup) inside(cfg *config.Config, entry Entry, resolved string) bool {
 	root := entry.Root
 	switch {
@@ -131,7 +129,7 @@ func (c *Cleanup) inside(cfg *config.Config, entry Entry, resolved string) bool 
 	return cfg.GetBool(diskcleanupconfig.Sessions) && !broad(cfg, root) && fsx.IsDir(root)
 }
 
-// Parts of the path below the profile's folder, false for one outside it
+// profileParts splits resolved into path segments relative to the profile directory.
 func profileParts(cfg *config.Config, resolved string) ([]string, bool) {
 	profile := profileDir(cfg)
 	if !fsx.Within(resolved, profile) {
@@ -147,8 +145,7 @@ func profileParts(cfg *config.Config, resolved string) ([]string, bool) {
 	return strings.Split(filepath.ToSlash(rel), "/"), true
 }
 
-// keptAt returns the Backup contract entry for the parts below the profile's folder: the kind and title for the most specific entry that
-// matches those parts or a parent folder. It returns false when no feature stores data there
+// keptAt finds the most specific backup rule matching parts inside the profile directory.
 func (c *Cleanup) keptAt(cfg *config.Config, parts []string) (backup.Kind, string, bool) {
 	if c.kept == nil || len(parts) == 0 {
 		return 0, "", false
@@ -169,7 +166,7 @@ func (c *Cleanup) keptAt(cfg *config.Config, parts []string) (backup.Kind, strin
 				break
 			}
 		}
-		// The most specific entry decides, and of two as specific one that keeps it wins over one that does not
+		// Prefer the most specific match. On ties, keep rules take precedence over Backup.Never.
 		if matched && (len(named) > depth || kind == backup.Never && kept.Kind != backup.Never) {
 			kind, title, depth = kept.Kind, kept.Title, len(named)
 		}
@@ -177,8 +174,7 @@ func (c *Cleanup) keptAt(cfg *config.Config, parts []string) (backup.Kind, strin
 	return kind, title, depth >= 0
 }
 
-// Whether the parts below the profile's folder name a control file of the scheduled jobs: their folder, its output folder, the jobs and
-// the lock of their ticks
+// cronControl reports whether parts points to a protected scheduled-job control file or directory.
 func cronControl(parts []string) bool {
 	if len(parts) == 0 || !slices.Contains(cronTops, parts[0]) {
 		return false
@@ -192,14 +188,13 @@ func cronControl(parts []string) bool {
 	return false
 }
 
-// Whether the name is one of a test or a scratch script
+// testName reports whether name matches temporary test script patterns.
 func testName(name string) bool {
 	return slices.ContainsFunc(testPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) ||
 		slices.ContainsFunc(testSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) })
 }
 
-// Why a path a git repository holds is never the cleanup's: one inside a checkout below the folder it is tracked under, or one a repository
-// at or above that folder tracks. Empty for one no repository holds. A repository that can't be asked counts as tracking it
+// gitHeld returns a reason if resolved is inside a nested Git checkout or tracked by a parent Git repository.
 func gitHeld(ctx context.Context, resolved, root string) string {
 	var below, above []string
 	for dir := filepath.Dir(resolved); ; dir = filepath.Dir(dir) {
@@ -214,7 +209,7 @@ func gitHeld(ctx context.Context, resolved, root string) string {
 	}
 	for _, dir := range below {
 		if fsx.Lexists(filepath.Join(dir, ".git")) {
-			return "it lies in the git checkout " + dir
+			return "inside git checkout " + dir
 		}
 	}
 	for _, dir := range above {
@@ -225,38 +220,37 @@ func gitHeld(ctx context.Context, resolved, root string) string {
 			":(literal)"+filepath.Base(resolved))
 		switch {
 		case err != nil:
-			return "git could not say whether the repository at " + dir + " tracks it"
+			return "failed to query git status in " + dir
 		case result.Code == 0:
-			return "the git repository at " + dir + " tracks it"
+			return "tracked by git repository at " + dir
 		}
 		return ""
 	}
 	return ""
 }
 
-// Why the cleanup must never track or delete the path, tracked under the folder, empty when it may: icebath's state and secrets, the
-// folders it keeps, the control files of the scheduled jobs, what a feature keeps for the profile, what a git repository holds
+// never returns a protection reason if resolved must not be tracked or deleted, or empty if allowed.
 func (c *Cleanup) never(ctx context.Context, cfg *config.Config, resolved, root string) string {
 	if parts, ok := profileParts(cfg, resolved); ok {
 		switch {
 		case len(parts) == 0:
-			return "it is the profile's folder"
+			return "profile root directory"
 		case neverTop[parts[0]]:
-			return "icebath keeps its state or secrets there"
+			return "protected icebath state or secrets"
 		case fsx.IsDir(resolved) && protectedTop[parts[0]]:
-			return "it is a folder icebath keeps"
+			return "protected icebath directory"
 		case cronControl(parts):
-			return "the scheduled jobs run on it"
+			return "scheduled job control file"
 		}
 		cronOutput := slices.Contains(cronTops, parts[0]) && len(parts) >= 3 && parts[1] == "output"
 		if kind, title, kept := c.keptAt(cfg, parts); kept && kind != backup.Never && !cronOutput && parts[0] != "cache" {
-			return "icebath keeps it: " + strs.Filled(title, "a feature's own file")
+			return "protected feature file: " + strs.Filled(title, "managed data")
 		}
 	}
 	return gitHeld(ctx, resolved, root)
 }
 
-// Kind of what the path is, guessed from where it lies and its name, as alpha guesses it. Empty for a path the cleanup does not track
+// guess infers the cleanup category from the path location and filename, or returns empty if ineligible.
 func (c *Cleanup) guess(ctx context.Context, cfg *config.Config, resolved, root string) string {
 	if parts, ok := profileParts(cfg, resolved); ok {
 		switch {
@@ -283,7 +277,7 @@ func (c *Cleanup) guess(ctx context.Context, cfg *config.Config, resolved, root 
 	return Test
 }
 
-// Ages and sizes past which what is tracked goes, as the settings of the profile say
+// limits stores age and size thresholds from profile configuration.
 type limits struct {
 	temp, cron, research, browser time.Duration
 	large                         int64
@@ -295,7 +289,7 @@ func limitsOf(cfg *config.Config) limits {
 		large: int64(cfg.GetInt(diskcleanupconfig.LargeSize))}
 }
 
-// Whether the entry goes without asking at the age: a test file always, a temporary file and output of a job once old enough
+// auto reports whether entry qualifies for automatic deletion at age.
 func (l limits) auto(entry Entry, age time.Duration) bool {
 	switch entry.Category {
 	case Test:
@@ -308,7 +302,7 @@ func (l limits) auto(entry Entry, age time.Duration) bool {
 	return false
 }
 
-// Whether the entry is one a run asks about before it goes: research and browser profiles once old enough, anything large
+// ask reports whether entry requires user confirmation before deletion.
 func (l limits) ask(entry Entry, age time.Duration) bool {
 	switch {
 	case entry.Category == Research && age > l.research, entry.Category == Browser && age > l.browser:

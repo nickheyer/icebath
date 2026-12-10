@@ -10,7 +10,7 @@ source: https://developers.figma.com/docs/figma-mcp-server/remote-server-install
 
 # Figma's hosted endpoint requires OAuth 2.1 + DCR. Their registration
 # endpoint allowlists *exact* client_name strings (not arbitrary clients):
-# "Claude Code" and "Codex" succeed; "icebath-agent" 403s. icebath's MCP
+# "Claude Code" and "Codex" succeed; "icebath-agent" returns 403. icebath's MCP
 # OAuth layer auto-sets client_name to "Claude Code" for this host (see
 # tools/mcp_oauth.apply_oauth_provider_defaults) so the browser flow can
 # start. Users can override via oauth.client_name if they want Codex
@@ -26,6 +26,6 @@ post_install: >-
   Ask with a link to a frame or file, such as: implement this design
   https://www.figma.com/design/<fileKey>/...
 
-  To use the Figma desktop app with no sign-in, press Shift+D in it, then
-  Inspect, then Enable desktop MCP server. Then on its page in /mcp, set
-  Connection to An address and Address to http://127.0.0.1:3845/mcp.
+  To use the Figma desktop app without signing in, press Shift+D in the app,
+  select Inspect, then enable the desktop MCP server. Then on its page in
+  /mcp, set Connection to An address and Address to http://127.0.0.1:3845/mcp.

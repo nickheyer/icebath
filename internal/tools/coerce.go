@@ -20,9 +20,8 @@ var (
 	digitGroup   = regexp.MustCompile(`([0-9])_([0-9])`)
 )
 
-// Repairs arguments a model sent as text where the schema wants a number, a boolean, a list, an object or null, and a lone value where it
-// wants a list, each key it named as the schema was sent, sanitized, read back as the key the tool declares. RawArgs follows the repaired
-// arguments, and an argument that does not read as its type is left as it came
+// coerce normalizes tool arguments against the JSON schema: restoring sanitized property names,
+// parsing stringified numbers/booleans/arrays/objects/nulls, and wrapping scalar values for array fields.
 func coerce(call *Call, parameters map[string]any) error {
 	properties, _ := parameters["properties"].(map[string]any)
 	if len(call.Args) == 0 || len(properties) == 0 {
@@ -54,9 +53,7 @@ func coerce(call *Call, parameters map[string]any) error {
 	return json.Unmarshal(raw, &call.Args)
 }
 
-// Puts back each key of the arguments the model named as the schema was sent, renamed by the sanitizer every tool's schema goes through, as
-// the key the schema declares, at every depth the schema has properties at, items of lists among them. Whether any was put back. A key
-// the arguments hold as declared is kept, the one named as sent beside it left as it came
+// restore recursively renames schema-sanitized keys back to their declared property names when not already present.
 func restore(args map[string]any, node any, root map[string]any, depth int) bool {
 	resolved, _ := resolveRef(node, root, nil).(map[string]any)
 	if resolved == nil || depth > 32 {
@@ -94,7 +91,7 @@ func restore(args map[string]any, node any, root map[string]any, depth int) bool
 	return changed
 }
 
-// One argument as its schema wants it, false when it stays as it is
+// coerceArg converts value to match schema when possible, returning the converted value and whether it changed.
 func coerceArg(tool, key string, value any, schema, root map[string]any) (any, bool) {
 	expected := schema["type"]
 	_, isList := value.([]any)
@@ -105,7 +102,7 @@ func coerceArg(tool, key string, value any, schema, root map[string]any) (any, b
 			}
 			if strings.HasPrefix(strings.TrimSpace(text), "[") {
 				log.Warn().Str("tool", tool).Str("argument", key).
-					Msg("tool argument looks like a JSON array string but could not be parsed, taking it as a single item list")
+					Msg("tool argument looks like an unparseable JSON array, wrapping it in a single-item list")
 			}
 		}
 		return []any{value}, true
@@ -146,7 +143,7 @@ func emptyType(expected any) bool {
 	return false
 }
 
-// Text read as the type the schema names, false when it does not read as one
+// coerceValue parses text into the expected JSON schema type, or returns false if incompatible.
 func coerceValue(text string, expected any, schema map[string]any) (any, bool) {
 	if allowsNull(schema) && strings.ToLower(strings.TrimSpace(text)) == "null" {
 		return nil, true
@@ -190,7 +187,7 @@ func coerceValue(text string, expected any, schema map[string]any) (any, bool) {
 	return text, false
 }
 
-// Number of a text, underscores between digits allowed, infinities, NaN and hex refused, a fraction refused for an integer
+// number parses numeric strings (allowing digit-grouping underscores, rejecting NaN/Inf/hex and fractional values for integers).
 func number(text string, integer bool) (any, bool) {
 	trimmed := strings.TrimSpace(text)
 	lower := strings.ToLower(trimmed)
@@ -220,7 +217,7 @@ func number(text string, integer bool) (any, bool) {
 	return f, true
 }
 
-// Whether the schema lets the value be null
+// allowsNull reports whether schema permits null values.
 func allowsNull(schema map[string]any) bool {
 	switch t := schema["type"].(type) {
 	case string:
@@ -246,7 +243,7 @@ func allowsNull(schema map[string]any) bool {
 	return false
 }
 
-// Whether the schema takes the kind of JSON value, through its type or any branch of a union
+// accepts reports whether schema or any union branch accepts the given JSON type.
 func accepts(schema any, kind string, root map[string]any, depth int) bool {
 	resolved, _ := resolveRef(schema, root, nil).(map[string]any)
 	if resolved == nil || depth > 32 {
@@ -273,7 +270,7 @@ func accepts(schema any, kind string, root map[string]any, depth int) bool {
 	return false
 }
 
-// Lists and objects whose items or properties hold JSON text where their schema wants a list or an object, that text parsed
+// normalizeNested recursively parses stringified JSON arrays/objects inside nested properties and array items.
 func normalizeNested(value any, schema any, root map[string]any) (any, bool) {
 	resolved, _ := resolveRef(schema, root, nil).(map[string]any)
 	if resolved == nil {
@@ -339,8 +336,7 @@ func normalizeNested(value any, schema any, root map[string]any) (any, bool) {
 	return value, changed
 }
 
-// Schema a document local $ref points to, with the referring schema's other keys kept. The schema itself when it holds no such ref or
-// the ref does not resolve
+// resolveRef resolves local JSON Pointer $ref targets against root while preserving sibling keys from the referencing schema.
 func resolveRef(schema any, root map[string]any, seen map[string]bool) any {
 	m, ok := schema.(map[string]any)
 	if !ok || root == nil {
@@ -408,7 +404,7 @@ func resolveRef(schema any, root map[string]any, seen map[string]bool) any {
 	return combined
 }
 
-// Whether a JSON pointer token holds a tilde that escapes neither 0 nor 1
+// badEscape reports whether token contains an unescaped '~' not followed by '0' or '1'.
 func badEscape(token string) bool {
 	for i := 0; i < len(token); i++ {
 		if token[i] == '~' && (i+1 >= len(token) || token[i+1] != '0' && token[i+1] != '1') {

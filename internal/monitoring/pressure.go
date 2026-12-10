@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Levels of the host memory pressure, from the memory this computer, or the control group that bounds this process, has free for new work.
-// Unknown is a reading that failed, which never reads as fine
+// Host memory pressure levels derived from available memory; PressureUnknown indicates a failed read.
 const (
 	PressureOK       = "ok"
 	PressureElevated = "elevated"
@@ -16,10 +15,10 @@ const (
 	PressureUnknown  = "unknown"
 )
 
-// The levels in the order a gauge lists them
+// PressureLevels lists memory pressure levels in display order.
 var PressureLevels = []string{PressureOK, PressureElevated, PressureCritical, PressureUnknown}
 
-// The levels under ok, worst first: a level holds when the memory free for new work is under its floor or under its share of the memory
+// pressureTiers defines non-OK pressure thresholds, ordered from worst to best.
 var pressureTiers = []struct {
 	level string
 	floor int64
@@ -29,8 +28,7 @@ var pressureTiers = []struct {
 	{PressureElevated, 128 << 20, 0.15},
 }
 
-// Pressure returns the level of a reading of proc.ReadMemory: critical under 64 MiB or 5% free, elevated under 128 MiB or 15% free, else
-// ok, and unknown for a reading that failed
+// Pressure classifies proc.ReadMemory as critical (<64 MiB or <5% free), elevated (<128 MiB or <15% free), ok, or unknown.
 func Pressure(m proc.Memory, ok bool) string {
 	if !ok || m.Available < 0 {
 		return PressureUnknown
@@ -43,21 +41,20 @@ func Pressure(m proc.Memory, ok bool) string {
 	return PressureOK
 }
 
-// How long one reading of the host memory serves the pressure gauge, as every collection reads each measure apart
+// pressureFresh caches host memory pressure readings across metric reads within one second.
 const pressureFresh = time.Second
 
-// The pressure gauge's last reading and when it was taken
+// pressureMemo caches the latest memory pressure level.
 type pressureMemo struct {
 	mu    sync.Mutex
 	at    time.Time
 	level string
 }
 
-// The one reading of the host memory pressure the gauge shares across collections, as the gauge's list is built anew for each
+// hostPressure caches the shared host memory pressure reading.
 var hostPressure pressureMemo
 
-// Level of the host memory pressure now, read again once the last reading is pressureFresh old. The reading runs outside the lock, so two
-// callers that find it old at once may both read
+// read returns the cached pressure level or refreshes it outside the lock when stale.
 func (p *pressureMemo) read() string {
 	now := time.Now()
 	p.mu.Lock()

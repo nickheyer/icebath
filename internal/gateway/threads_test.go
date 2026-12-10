@@ -14,13 +14,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A connection of an app with threads that have names, in chats of one person too when direct says so
+// forum is a test connection supporting thread creation, renaming, topics, and chat inspection.
 type forum struct {
 	wire
 	direct bool
-	// What the app knows the home chat as
+	// Chat kind returned by Describe for the home chat.
 	kind string
-	// Threads started, names given and where each post went, as lines
+	// Recorded thread creations, renames, and outbound post targets.
 	started, renamed, went []string
 	refuse                 error
 }
@@ -65,7 +65,7 @@ func TestTalksGetThreadsNamedAfterTheirSessions(t *testing.T) {
 	link.conn = conn
 	store, _ := g.store(cfg)
 	direct := Chat{ID: "u1", Kind: Direct}
-	// A chat of one person is answered in place unless the app moves its talks into threads
+	// Direct chats stay in place unless ThreadsDirect is true.
 	first := wrote(direct, "u1", "plan my trip")
 	root := talk(t, g, link, first)
 	if len(conn.started) != 0 {
@@ -73,7 +73,7 @@ func TestTalksGetThreadsNamedAfterTheirSessions(t *testing.T) {
 	}
 	conn.direct = true
 	if again := talk(t, g, link, wrote(direct, "u1", "/status")); again != root || len(conn.started) != 0 {
-		t.Fatalf("a command started %q in session %s", conn.started, again)
+		t.Fatalf("command started thread %q in session %s", conn.started, again)
 	}
 	if talk(t, g, link, first) != root || !slices.Equal(conn.started, []string{"u1 " + first.ID + " plan my trip"}) {
 		t.Fatalf("started %q", conn.started)
@@ -82,22 +82,22 @@ func TestTalksGetThreadsNamedAfterTheirSessions(t *testing.T) {
 	r := g.routes[g.key(link, Chat{ID: "u1", Kind: Direct, Thread: "t1"}, Person{ID: "u1"})]
 	g.mu.Unlock()
 	if r == nil || !r.Threaded || r.Titled != "plan my trip" || r.Chat.Topic != "plan my trip" || r.Session == root {
-		t.Fatalf("the chat of the thread: %+v", r)
+		t.Fatalf("thread route = %+v", r)
 	}
 	moved := r.Session
 	session, err := store.Get(g.ctx, moved)
 	if err != nil || session.GetTitle() != "Test App: Person u1 · plan my trip" || !strings.Contains(session.GetPeer().GetOrigin(), `"chat_topic":"plan my trip"`) {
-		t.Fatalf("the session of the thread is titled %q with %s, %v", session.GetTitle(), session.GetPeer().GetOrigin(), err)
+		t.Fatalf("thread session title=%q origin=%s err=%v", session.GetTitle(), session.GetPeer().GetOrigin(), err)
 	}
-	// What is written inside the thread stays there
+	// Follow-up messages inside the thread stay on that thread session.
 	inside := wrote(Chat{ID: "u1", Kind: Direct, Thread: "t1"}, "u1", "and the hotel")
 	if talk(t, g, link, inside) != moved || len(conn.started) != 1 {
 		t.Fatalf("started %q", conn.started)
 	}
-	// The thread takes the title a model or a user gives its session, once for each title, and none the session only derived
+	// Rename thread on LLM or user titles, ignoring derived titles.
 	g.changed(link, store, []string{moved})
 	if len(conn.renamed) != 0 {
-		t.Fatalf("renamed %q after a derived title", conn.renamed)
+		t.Fatalf("renamed after derived title: %q", conn.renamed)
 	}
 	if _, err := store.SetTitle(g.ctx, moved, "Trip to Paris", sessions.TitleLLM); err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestTalksGetThreadsNamedAfterTheirSessions(t *testing.T) {
 	if len(conn.renamed) != 2 || conn.renamed[1] != "u1/t1 Trip to Paris > Paris in May" {
 		t.Fatalf("renamed %q", conn.renamed)
 	}
-	// A thread people started in a chat of several is theirs to name
+	// User-created group threads are not renamed by the gateway.
 	if err := cfg.Set(gatewayconfig.AutoThread("testapp"), false); err != nil {
 		t.Fatal(err)
 	}
@@ -126,21 +126,20 @@ func TestTalksGetThreadsNamedAfterTheirSessions(t *testing.T) {
 	if len(conn.renamed) != 2 {
 		t.Fatalf("renamed %q", conn.renamed)
 	}
-	// An app that starts no thread now has the talk answered where it began
+	// Thread creation failures fall back to replying in the parent chat.
 	conn.refuse = errors.New("no topics here")
 	if talk(t, g, link, wrote(direct, "u1", "another talk")) != root {
-		t.Fatal("a talk whose thread could not be started left its chat")
+		t.Fatal("thread creation failure did not fall back to parent chat")
 	}
 }
 
-// The name of a thread is text the chat is shown, so every secret in it is masked: the name of the thread a message starts, the title
-// of its session it is renamed after, the thread a result is sent to by name, and the thread a session moved to the chat starts in
+// Verify that thread names, renames, topic lookups, and handoff threads redact secrets.
 func TestThreadNamesHaveTheirSecretsMasked(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	conn := &forum{direct: true}
 	link.conn = conn
 	store, _ := g.store(cfg)
-	// The message is known by an id of its own, as an app knows it, rather than by its text
+	// Assign an explicit message ID matching platform behavior.
 	asked := wrote(Chat{ID: "u1", Kind: Direct}, "u1", "rotate "+postedToken+" today")
 	asked.ID = "m1"
 	if err := g.converse(g.ctx, link, asked, true, nil); err != nil {
@@ -153,7 +152,7 @@ func TestThreadNamesHaveTheirSecretsMasked(t *testing.T) {
 	r := g.routes[g.key(link, Chat{ID: "u1", Kind: Direct, Thread: "t1"}, Person{ID: "u1"})]
 	g.mu.Unlock()
 	if r == nil {
-		t.Fatal("the message started no thread")
+		t.Fatal("missing thread route")
 	}
 	if _, err := store.SetTitle(g.ctx, r.Session, "Rotating "+postedToken, sessions.TitleLLM); err != nil {
 		t.Fatal(err)
@@ -185,13 +184,13 @@ func TestThreadNamesHaveTheirSecretsMasked(t *testing.T) {
 	}
 	names := slices.Concat(conn.started, conn.renamed, topics.did)
 	if len(topics.did) != 1 || !strings.HasPrefix(topics.did[0], "topic Report on ") {
-		t.Fatalf("the thread a result goes to was looked for as %q", topics.did)
+		t.Fatalf("topic lookup = %q", topics.did)
 	}
 	conn.mu.Lock()
 	posted := slices.Clone(conn.posted)
 	conn.mu.Unlock()
 	if raw := rawRuns(append(names, posted...), postedToken[len("ghp_"):]); len(raw) > 0 {
-		t.Fatalf("the chat was shown %q of the token: names %q, posts %q", raw, names, posted)
+		t.Fatalf("chat leaked token fragments %q: names=%q posts=%q", raw, names, posted)
 	}
 }
 
@@ -204,7 +203,7 @@ func TestResultsReachThreadsByName(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := conn.went[len(conn.went)-1]; got != want {
-			t.Errorf("%s was posted in %s, want %s", address, got, want)
+			t.Errorf("Deliver(%q) posted to %s, want %s", address, got, want)
 		}
 	}
 }
@@ -221,22 +220,22 @@ func TestSessionsHandedOverGetAThread(t *testing.T) {
 	if err := cfg.Set(gatewayconfig.Home("testapp"), "h1"); err != nil {
 		t.Fatal(err)
 	}
-	// The session goes on in a thread of the home chat named after it, which everyone there shares
+	// Group home chats create a shared thread named after the handed-off session.
 	if _, err := g.Handoff(g.ctx, cfg, desk.GetId(), "testapp"); err != nil {
 		t.Fatal(err)
 	}
 	g.handed(g.ctx, link)
 	if !slices.Equal(conn.started, []string{"h1  Desk work"}) || conn.went[len(conn.went)-1] != "h1/t1" {
-		t.Fatalf("started %q, posted in %q", conn.started, conn.went)
+		t.Fatalf("started %q, went %q", conn.started, conn.went)
 	}
-	if got := talk(t, g, link, wrote(Chat{ID: "h1", Kind: Group, Thread: "t1"}, "u7", "go on")); got != desk.GetId() {
-		t.Fatalf("the thread talks to %s", got)
+	if got := talk(t, g, link, wrote(Chat{ID: "h1", Kind: Group, Thread: "t1"}, "u7", "continue")); got != desk.GetId() {
+		t.Fatalf("thread session = %s", got)
 	}
 	session, err := store.Get(g.ctx, desk.GetId())
 	if err != nil || session.GetPeer().GetThreadId() != "t1" || session.GetPeer().GetChatType() != Group {
-		t.Fatalf("the session handed over is of %+v, %v", session.GetPeer(), err)
+		t.Fatalf("handed-off session peer = %+v, err=%v", session.GetPeer(), err)
 	}
-	// A home chat of several people that gets no thread has no session to give, each person there having their own
+	// Per-user group home chats abort handoff if thread creation fails.
 	other, err := store.Create(g.ctx, &sessionsv1.Session{Profile: "default", Source: "tui", Directory: t.TempDir(), Title: "Other work"})
 	if err != nil {
 		t.Fatal(err)
@@ -247,9 +246,9 @@ func TestSessionsHandedOverGetAThread(t *testing.T) {
 	}
 	g.handed(g.ctx, link)
 	if session, _ := store.Get(g.ctx, other.GetId()); session.GetSurface() != "tui" {
-		t.Fatalf("the session went to %s", session.GetSurface())
+		t.Fatalf("session surface = %s, want tui", session.GetSurface())
 	}
-	// With one session for everyone in the chat, it goes on in the chat itself
+	// Shared group home chats fall back to the main chat when thread creation fails.
 	if err := cfg.Set(gatewayconfig.GroupPerUser, false); err != nil {
 		t.Fatal(err)
 	}
@@ -258,6 +257,6 @@ func TestSessionsHandedOverGetAThread(t *testing.T) {
 	}
 	g.handed(g.ctx, link)
 	if got := talk(t, g, link, wrote(Chat{ID: "h1", Kind: Group}, "u8", "hello")); got != other.GetId() {
-		t.Fatalf("the home chat talks to %s", got)
+		t.Fatalf("home chat session = %s", got)
 	}
 }

@@ -14,15 +14,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Descriptors a child reads replies from and writes requests to, Windows handles when Handles is set
+// ChildPipe describes the request/reply descriptors passed to a child process (Windows handles when Handles is true).
 type ChildPipe struct {
 	Replies  uintptr
 	Requests uintptr
 	Handles  bool
 }
 
-// One run of a program of this machine that asks its caller over a pipe pair while it runs: its arguments made from the pipe it was
-// given, its stdin fed, its requests served by Serve until it ends
+// ChildRun configures a local child process communicating with its caller over a request/reply pipe pair.
 type ChildRun struct {
 	Program string
 	Args    func(pipe ChildPipe) []string
@@ -30,12 +29,12 @@ type ChildRun struct {
 	Env     map[string]string
 	Dir     string
 	Timeout time.Duration
-	// What the ledger records it as
+	// Purpose recorded in the process ledger.
 	Purpose string
 	Serve   func(ctx context.Context, requests io.Reader, replies io.Writer)
 }
 
-// Exit code and output of a child run, its line endings made newlines
+// ChildResult stores the exit code, normalized output, and timeout status of a child run.
 type ChildResult struct {
 	Code     int
 	Stdout   string
@@ -43,11 +42,10 @@ type ChildResult struct {
 	TimedOut bool
 }
 
-// Longest wait, once the child is killed, for anything outside its tree still holding an output pipe
+// Maximum time to wait for external processes holding an output pipe after killing the child.
 const childDrain = 10 * time.Second
 
-// Runs the child in a process group of its own that dies with icebath, recorded in the profile's ledger. Its whole tree killed at the
-// timeout or when ctx ends
+// RunChild runs a child process in an owned process group recorded in the ledger, killing its process tree on timeout or context cancellation.
 func (t *Terminal) RunChild(ctx context.Context, cfg *config.Config, run ChildRun) (ChildResult, error) {
 	reqR, reqW, err := os.Pipe()
 	if err != nil {
@@ -108,7 +106,7 @@ func (t *Terminal) RunChild(ctx context.Context, cfg *config.Config, run ChildRu
 	return ChildResult{Code: p.code, Stdout: textMode(stdout.Bytes()), Stderr: textMode(stderr.Bytes()), TimedOut: timedOut}, nil
 }
 
-// Valid UTF-8 with every line ending a newline
+// textMode converts bytes to valid UTF-8 with LF line endings.
 func textMode(b []byte) string {
 	return strings.ReplaceAll(strings.ReplaceAll(strings.ToValidUTF8(string(b), "�"), "\r\n", "\n"), "\r", "\n")
 }

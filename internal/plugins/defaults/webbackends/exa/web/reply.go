@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// One result of a search or a page read
+// result represents a single Exa search or contents entry.
 type result struct {
 	URL        web.Text               `json:"url"`
 	Title      web.Text               `json:"title"`
@@ -19,20 +19,19 @@ type result struct {
 	Entities   optional[list[entity]] `json:"entities"`
 }
 
-// How reading one page went
+// status represents the per-URL extraction status returned by Exa.
 type status struct {
 	ID     web.Text `json:"id"`
 	Status web.Text `json:"status"`
 	Error  cause    `json:"error"`
 }
 
-// page returns the page that Exa could not read: the page's own status when Exa gives one, otherwise Exa's tag for why on one line, cut
-// to 300 characters and with every credential and hidden character masked (mcp.BodyHead), because the model and the user read it
+// page converts a failed status into an unreadable web.Page with a sanitized single-line error.
 func (s status) page() *web.Page {
 	return web.Refused(s.ID.String(), s.Error.origin(), mcp.BodyHead(s.Error.Tag.String()), "")
 }
 
-// Why Exa could not read a page, given only by an object
+// cause describes an Exa extraction error object.
 type cause struct {
 	Tag  web.Text `json:"tag"`
 	Code any      `json:"httpStatusCode"`
@@ -46,7 +45,7 @@ func (c *cause) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*fields)(c))
 }
 
-// origin returns the origin status for a page that Exa could not read: its stated HTTP status, otherwise the status from its crawl tag.
+// origin returns the origin HTTP status code from the explicit field or crawl failure tag.
 func (c cause) origin() any {
 	if code, ok := web.Status(c.Code); ok {
 		return code
@@ -57,10 +56,10 @@ func (c cause) origin() any {
 	return nil
 }
 
-// Crawl failure tag ending a text, not glued to a word before it: the page's HTTP status in any script, or that it was not found
+// crawl matches trailing CRAWL_HTTP_<status> or CRAWL_NOT_FOUND failure tags.
 var crawl = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])CRAWL_(?:HTTP_(\p{Nd}{3})|NOT_FOUND)[\s\v\p{Z}\x{1c}-\x{1f}\x{85}]*$`)
 
-// Origin status a crawl failure tag names, 404 for a page not found
+// crawlStatus extracts an HTTP status code from a crawl failure tag, returning 404 for CRAWL_NOT_FOUND.
 func crawlStatus(text string) (int, bool) {
 	match := crawl.FindStringSubmatch(text)
 	switch {
@@ -72,8 +71,7 @@ func crawlStatus(text string) (int, bool) {
 	return web.Status(match[1])
 }
 
-// read returns an answer's results, and its statuses when requested, with the same checks that exa-py applies: an object with a readable
-// cost block, then its statuses, then its required result list, each result with entities that exa-py can parse.
+// read decodes an Exa JSON response, validating costDollars, optional statuses, and the required results array.
 func read(body []byte, statuses bool) ([]result, []status, error) {
 	var answer struct {
 		Results     json.RawMessage            `json:"results"`
@@ -90,7 +88,7 @@ func read(body []byte, statuses bool) ([]result, []status, error) {
 		}
 	}
 	if answer.Results == nil {
-		return nil, nil, errors.New("the reply has no results field")
+		return nil, nil, errors.New("missing results field in response")
 	}
 	var rows list[result]
 	if err := json.Unmarshal(answer.Results, &rows); err != nil {
@@ -99,7 +97,7 @@ func read(body []byte, statuses bool) ([]result, []status, error) {
 	return rows, failed, nil
 }
 
-// Entity exa-py parses from a result: a company or a user needs an id, a version and properties it can read, any other kind is skipped
+// entity validates company and person entity shapes in Exa results while ignoring other types.
 type entity struct{}
 
 func (*entity) UnmarshalJSON(data []byte) error {
@@ -123,16 +121,16 @@ func (*entity) UnmarshalJSON(data []byte) error {
 	}
 	switch {
 	case fields.ID == nil:
-		return fmt.Errorf("a %s entity has no id field", fields.Type)
+		return fmt.Errorf("%s entity missing id field", fields.Type)
 	case fields.Version == nil:
-		return fmt.Errorf("a %s entity has no version field", fields.Type)
+		return fmt.Errorf("%s entity missing version field", fields.Type)
 	case fields.Properties == nil:
 		return nil
 	}
 	return web.Object(fields.Properties, properties)
 }
 
-// block is an entity's nested block, read when it is not empty.
+// block validates non-empty nested entity object fields.
 type block = optional[record[struct{}]]
 
 type company struct {
@@ -166,14 +164,14 @@ type research struct {
 	NotableWorks *list[struct{}] `json:"notableWorks"`
 }
 
-// JSON object read into T
+// record unmarshals a JSON object into T.
 type record[T any] struct{ value T }
 
 func (r *record[T]) UnmarshalJSON(data []byte) error {
 	return web.Object(data, &r.value)
 }
 
-// JSON list of objects each read into T
+// list unmarshals a JSON array of objects into a slice of T.
 type list[T any] []T
 
 func (l *list[T]) UnmarshalJSON(data []byte) error {
@@ -193,7 +191,7 @@ func (l *list[T]) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// JSON value read into T only when it holds something, as exa-py reads such fields
+// optional unmarshals a JSON value into T only when non-null and non-empty.
 type optional[T any] struct{}
 
 func (*optional[T]) UnmarshalJSON(data []byte) error {

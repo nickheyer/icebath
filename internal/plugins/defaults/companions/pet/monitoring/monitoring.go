@@ -7,13 +7,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
 )
 
-// Installed and Hatched are the pet events that the service reports when they happen.
+// Installed and Hatched are the pet monitoring event names.
 const (
 	Installed = "pet.installed"
 	Hatched   = "pet.hatched"
 )
 
-// Where an installed pet came from, and how a hatch ended
+// Allowed label values for pet monitoring metrics.
 var (
 	Sources  = []string{"index", "address", "file"}
 	Outcomes = []string{"kept", "discarded", "failed", "cancelled"}
@@ -27,12 +27,12 @@ func Register(registry *monitoring.Registry, pets *store.Store) {
 	registry.Register(measures{pets: pets})
 }
 
-// Metrics lists the installed pets by origin, the installs by source, the ended hatches by outcome, and the pictures each hatch drew.
+// Metrics defines gauges, counters, and histograms for installed pets and hatches.
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
 		{Name: "icebath.pet.installed", About: "Installed pets, by origin", Unit: "{pet}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{{Name: "origin", Values: []string{"own", "hatched", "downloaded"}}}, Read: m.installed},
-		{Name: "icebath.pet.installs", About: "Pets installed since the process started, by source", Unit: "{pet}",
+		{Name: "icebath.pet.installs", About: "Pets installed since process start, by source", Unit: "{pet}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "source", Values: Sources}}, From: Installed},
 		{Name: "icebath.pet.hatches", About: "Ended hatches, by outcome", Unit: "{hatch}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{{Name: "outcome", Values: Outcomes}}, From: Hatched},
@@ -50,7 +50,7 @@ func (measures) Happenings() []monitoring.Happening {
 	}
 }
 
-// Pets installed now, by where they came from
+// installed returns current installed pet counts grouped by origin.
 func (m measures) installed(context.Context) []monitoring.Point {
 	pets, _, err := m.pets.List()
 	if err != nil {

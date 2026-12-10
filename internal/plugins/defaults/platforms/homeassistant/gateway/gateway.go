@@ -20,25 +20,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is the most characters icebath puts in one Home Assistant notification. The host splits a longer reply into several
-// notifications.
+// messageLimit is the maximum characters per Home Assistant notification; longer replies are split by the gateway.
 const messageLimit = 4096
 
-// Longest a call of Home Assistant's API, or its answer on the socket, may take
+// Timeout for Home Assistant API requests and WebSocket handshakes.
 const callLimit = 15 * time.Second
 
-// How long the socket may stay silent before it counts as fallen, and how often Home Assistant is asked whether it is there
+// WebSocket idle timeout and keepalive ping interval.
 const (
 	silence = 90 * time.Second
 	pingGap = 30 * time.Second
 )
 
-// Title of every notification an answer arrives as
+// Default title for outgoing notifications.
 const title = "icebath"
 
-const hint = "Home Assistant sends you state changes from the user's home, and nobody may be reading along as you answer: each " +
-	"message is an entity state change. Your answer arrives as a notification, so keep it to a few plain sentences, and stay " +
-	"silent with [SILENT] when a change does not need a response. Markdown renders in Home Assistant's own notifications."
+const hint = "Home Assistant sends entity state changes from the user's home, and your reply arrives as a notification. Keep replies to a " +
+	"few plain sentences, and reply with [SILENT] when a state change needs no response. Home Assistant persistent notifications render " +
+	"Markdown."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -56,20 +55,20 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's connection to the user's Home Assistant
+// home manages a Home Assistant WebSocket and notification connection.
 type home struct {
 	link        *gateway.Link
 	base, token string
 	client      *http.Client
 
 	mu sync.Mutex
-	// When each entity was last told of
+	// Last notification timestamp per entity for cooldown enforcement.
 	told map[string]time.Time
 	stop context.CancelFunc
 	done chan struct{}
 }
 
-// What Home Assistant sends over its socket
+// WebSocket frame from Home Assistant.
 type frame struct {
 	ID      int    `json:"id"`
 	Type    string `json:"type"`
@@ -84,13 +83,13 @@ type frame struct {
 	} `json:"event"`
 }
 
-// How a thing stands
+// Entity state snapshot.
 type state struct {
 	State      string         `json:"state"`
 	Attributes map[string]any `json:"attributes"`
 }
 
-// Opens the socket, which says whether Home Assistant takes the token, and keeps it open until the connection ends
+// connect opens the WebSocket connection, authenticates, and keeps it running until closed.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	h := &home{link: link, base: strings.TrimRight(strings.TrimSpace(link.Config.GetString(hassconfig.URL)), "/"),
 		token: strings.TrimSpace(link.Config.GetString(hassconfig.Token)), client: link.Client(0), told: map[string]time.Time{},
@@ -100,17 +99,17 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		if fatal, ok := errors.AsType[*wire.Fatal](err); ok {
 			return nil, fatal.Err
 		}
-		// The address is said as the settings write it, what went wrong without the address it comes to
+		// Report the unexpanded config value if URL contains env placeholders.
 		shown := strings.TrimRight(link.Written(hassconfig.URL), "/")
 		if shown != h.base {
 			err = httpx.Unaddressed(err)
 		}
-		return nil, fmt.Errorf("Home Assistant at %s can't be reached: %w. Check Address in /settings home assistant.", shown, err)
+		return nil, fmt.Errorf("Unable to reach Home Assistant at %s: %w. Check Address in /settings home assistant.", shown, err)
 	}
 	cfg := link.Config
 	if len(cfg.GetStringSlice(hassconfig.WatchDomains)) == 0 && len(cfg.GetStringSlice(hassconfig.WatchEntities)) == 0 &&
 		!cfg.GetBool(hassconfig.WatchAll) {
-		link.Tell("Home Assistant does not send changes to the agent until Watched kinds, Watched things or Watch everything is set in " +
+		link.Tell("Home Assistant will not send state changes until Watched domains, Watched entities, or Watch everything is configured in " +
 			"/settings home assistant.")
 	}
 	running, stop := context.WithCancel(link.Context())
@@ -126,7 +125,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			}
 			return h.open(ctx)
 		}, h.listen, func(err error, wait time.Duration) {
-			link.Log().Debug().Err(err).Msgf("The Home Assistant socket dropped again: %s", strs.Span(wait))
+			link.Log().Debug().Err(err).Msgf("Home Assistant WebSocket disconnected; retrying in %s", strs.Span(wait))
 		})
 		if err != nil {
 			link.Lost(err)
@@ -135,7 +134,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return h, nil
 }
 
-// Opens the socket, signs in with the token and asks to be told of every change of state
+// open dials the Home Assistant WebSocket, authenticates, and subscribes to state_changed events.
 func (h *home) open(ctx context.Context) (*websocket.Conn, error) {
 	conn, err := wire.Dial(ctx, h.link.Env(), "ws"+strings.TrimPrefix(h.base, "http")+"/api/websocket", nil)
 	if err != nil {
@@ -149,7 +148,7 @@ func (h *home) open(ctx context.Context) (*websocket.Conn, error) {
 			return got, err
 		}
 		if got.Type != kind {
-			return got, fmt.Errorf("Home Assistant said %s where %s was due", strs.Filled(got.Type, "nothing"), kind)
+			return got, fmt.Errorf("unexpected Home Assistant message type %s (expected %s)", strs.Filled(got.Type, "empty"), kind)
 		}
 		return got, nil
 	}
@@ -168,20 +167,20 @@ func (h *home) open(ctx context.Context) (*websocket.Conn, error) {
 		return fail(err)
 	}
 	if signed.Type != "auth_ok" {
-		return fail(&wire.Fatal{Err: errors.New("Home Assistant does not take the token. Make a new long-lived access token and put it " +
-			"into Token in /settings home assistant.")})
+		return fail(&wire.Fatal{Err: errors.New("Home Assistant rejected the access token. Create a new long-lived access token and update " +
+			"Token in /settings home assistant.")})
 	}
 	if err := conn.WriteJSON(map[string]any{"id": 1, "type": "subscribe_events", "event_type": "state_changed"}); err != nil {
 		return fail(err)
 	}
 	if got, err := expect("result"); err != nil || got.Success == nil || !*got.Success {
-		return fail(fmt.Errorf("Home Assistant refused the change subscription: %w", errors.Join(err, errors.New(strs.Filled(got.Message,
-			"it did not give a reason")))))
+		return fail(fmt.Errorf("Home Assistant rejected the state_changed subscription: %w", errors.Join(err, errors.New(strs.Filled(got.Message,
+			"no reason provided")))))
 	}
 	return conn, nil
 }
 
-// Reads the changes Home Assistant tells of until the socket falls, asking it now and then whether it is there
+// listen reads state_changed events until the WebSocket closes, sending periodic pings.
 func (h *home) listen(ctx context.Context, conn *websocket.Conn) error {
 	var writing sync.Mutex
 	asking := time.NewTicker(pingGap)
@@ -212,7 +211,7 @@ func (h *home) listen(ctx context.Context, conn *websocket.Conn) error {
 			return err
 		}
 		if got.Type == "auth_invalid" {
-			return &wire.Fatal{Err: errors.New("Home Assistant took the token away. Make a new long-lived access token and put it into " +
+			return &wire.Fatal{Err: errors.New("Home Assistant revoked the access token. Create a new long-lived access token and update " +
 				"Token in /settings home assistant.")}
 		}
 		if got.Type == "event" && got.Event != nil {
@@ -221,14 +220,13 @@ func (h *home) listen(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// Whether the profile watches the entity: never one it ignores, then one of a kind or a name it watches, otherwise every one when it
-// watches everything
+// watched reports whether state changes for entity should be forwarded to the agent.
 func (h *home) watched(entity string) bool {
 	cfg := h.link.Config
 	domain, _, _ := strings.Cut(entity, ".")
 	listed := func(key, item string) bool {
 		for _, entry := range cfg.GetStringSlice(key) {
-			// A list set by a variable comes as one item with commas in it
+			// Env-configured lists arrive as a single comma-separated entry.
 			for _, name := range strings.Split(entry, ",") {
 				if strings.TrimSpace(name) == item {
 					return true
@@ -246,10 +244,10 @@ func (h *home) watched(entity string) bool {
 	return cfg.GetBool(hassconfig.WatchAll)
 }
 
-// Kinds of thing that are on or off
+// Domains with binary on/off states.
 var switched = []string{"light", "switch", "fan", "input_boolean", "siren", "humidifier"}
 
-// What a change of a thing reads as, empty for one that is no change of its state
+// describe formats a state transition as a human-readable line, or returns "" if state did not change.
 func describe(entity string, old, now *state) string {
 	if now == nil {
 		return ""
@@ -296,7 +294,7 @@ func describe(entity string, old, now *state) string {
 	return fmt.Sprintf("[Home Assistant] %s (%s): changed from '%s' to '%s'", name, entity, before, after)
 }
 
-// Hands a change of a watched thing to the host as a message of the one chat of the home, unless the thing was told of a moment ago
+// changed forwards a watched entity state change unless the entity is within its cooldown window.
 func (h *home) changed(entity string, old, now *state) {
 	if entity == "" || !h.watched(entity) {
 		return
@@ -319,34 +317,34 @@ func (h *home) changed(entity string, old, now *state) {
 		Name: "Home Assistant"}, Text: text, Mentioned: true, Time: at})
 }
 
-// The one chat every change of the home arrives in
+// Synthetic chat receiving all Home Assistant state change events.
 var events = gateway.Chat{ID: hassconfig.Events, Kind: gateway.Direct, Title: "Home Assistant Events"}
 
-// What Home Assistant knows of a chat, which is the one every change arrives in
+// Describe returns metadata for the synthetic Home Assistant events chat.
 func (h *home) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	if id != hassconfig.Events {
-		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("Home Assistant has one chat, %s, and %s is not it.", hassconfig.Events, id))
+		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("Unknown Home Assistant chat %q; only %q is supported.", id, hassconfig.Events))
 	}
 	return events, nil
 }
 
-// Sends the answer through the service the profile names: a notification kept in Home Assistant, or one on a phone
+// Send delivers a reply through the configured Home Assistant notify service.
 func (h *home) Send(ctx context.Context, _ gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	if strings.TrimSpace(out.Text) == "" {
-		return gateway.Sent{}, gateway.Refuse(errors.New("Home Assistant's notifications carry text alone."))
+		return gateway.Sent{}, gateway.Refuse(errors.New("Home Assistant notifications require non-empty text."))
 	}
 	service := strings.TrimSpace(h.link.Config.GetString(hassconfig.NotifyService))
 	domain, name, ok := strings.Cut(service, ".")
 	if !ok || domain == "" || name == "" {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not a Home Assistant service. Use a form such as notify.mobile_app_my_phone in "+
-			"/settings home assistant.", service))
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("Invalid Home Assistant service %q. Use domain.service format (for example, "+
+			"notify.mobile_app_my_phone) in /settings home assistant.", service))
 	}
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	err := wire.JSON(ctx, h.client, http.MethodPost, h.base+"/api/services/"+domain+"/"+name, http.Header{"Authorization": {"Bearer " + h.token}},
 		map[string]any{"title": title, "message": out.Text}, nil)
 	if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusBadRequest || failed.Status == http.StatusNotFound) {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("Home Assistant has no service %s to send answers through.", service))
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("Home Assistant service %s was not found.", service))
 	}
 	return gateway.Sent{}, err
 }

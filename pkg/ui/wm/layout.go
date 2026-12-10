@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// Box is a rectangle measured in whole cells.
+// Box is a cell-aligned rectangle.
 type Box struct {
 	X int `json:"x"`
 	Y int `json:"y"`
@@ -23,7 +23,7 @@ func (b Box) contains(x, y int) bool {
 
 func (b Box) empty() bool { return b.W <= 0 || b.H <= 0 }
 
-// within reports whether any of the boxes holds the point.
+// within reports whether (x, y) lies inside any box in boxes.
 func within(boxes []Box, x, y int) bool {
 	for _, b := range boxes {
 		if b.contains(x, y) {
@@ -33,7 +33,7 @@ func within(boxes []Box, x, y int) bool {
 	return false
 }
 
-// Direction on the stage
+// Dir is a cardinal direction on the stage.
 type Dir int
 
 const (
@@ -43,7 +43,7 @@ const (
 	Down
 )
 
-// Mode is the tile arrangement in a workspace: a master area beside a stack, or a spiral of splits.
+// Mode selects the tiling algorithm: Master/stack or Dwindle binary splits.
 type Mode int
 
 const (
@@ -58,7 +58,7 @@ func (m Mode) String() string {
 	return "master"
 }
 
-// ParseMode returns the mode that s names, and false when s is not a mode name.
+// ParseMode parses a layout mode string ("master" or "dwindle").
 func ParseMode(s string) (Mode, bool) {
 	switch s {
 	case "master":
@@ -78,17 +78,13 @@ const (
 	maxSplit     = 0.8
 )
 
-// minimums lists the minimum sizes the layout gives a window and an area. minW by minH is the minimum frame: its height is the border, the
-// inset and minContentH rows of content, and its width is the larger of two needs, the border, the inset and minContentW columns of
-// content, and frameTitleW, the narrowest top edge with room for a title piece. It is the minimum tile, the minimum stack column width,
-// the minimum float, and the minimum side of a dwindle cut. masterW and stackW are the minimum widths for the main area and the stack side
-// by side: the border, the inset and mainContentW or stackContentW columns of content, and never under minW.
+// minimums stores minimum frame dimensions (minW/minH) and side-by-side master/stack widths (masterW/stackW).
 type minimums struct {
 	minW, minH      int
 	masterW, stackW int
 }
 
-// minimumsAt returns the layout's minimum sizes on a terminal with insetX blank columns between a frame's border and its content.
+// minimumsAt computes minimum layout dimensions for a frame with horizontal padding insetX.
 func minimumsAt(insetX int) minimums {
 	sides := 2 + 2*insetX
 	minW := max(sides+minContentW, frameTitleW)
@@ -100,17 +96,13 @@ func minimumsAt(insetX int) minimums {
 	}
 }
 
-// grid lists the gap that the layout keeps between two windows and the minimum sizes it gives them.
+// grid combines inter-window gaps with minimum frame dimensions.
 type grid struct {
 	gap
 	minimums
 }
 
-// masterCut returns how the master arrangement cuts a stage w by h between the main area and the stack: side by side or one over the
-// other, and the bounds on the main area's size along the cut. Side by side comes first on a wide stage, where both areas keep their
-// minimum widths. One over the other comes next, where both keep a minimum frame's height, then side by side with a minimum frame's width
-// each on a stage too short to stack them. On a stage too small for either, the main area keeps a minimum frame's height when it can and
-// the stack takes the rest.
+// masterCut chooses side-by-side or stacked master/stack split and returns the valid master size bounds [lo, hi].
 func masterCut(w, h int, gr grid) (side bool, lo, hi int) {
 	switch {
 	case w >= narrowWidth && w >= gr.masterW+gr.x+gr.stackW:
@@ -124,8 +116,7 @@ func masterCut(w, h int, gr grid) (side bool, lo, hi int) {
 	return false, main, main
 }
 
-// arrange returns the boxes of n tiles in a stage w by h: the first mainCount stacked in the main area and the rest stacked beside or
-// below it, every two tiles apart by the gap, and no tile under the minimum frame while the stage has room for that.
+// arrange computes layout boxes for n tiles in a w-by-h stage using masterCount, ratio, and tile weights.
 func arrange(w, h, n int, ratio float64, weights []float64, gr grid, mainCount int) []Box {
 	if n <= 0 || w <= 0 || h <= 0 {
 		return nil
@@ -156,8 +147,7 @@ func arrange(w, h, n int, ratio float64, weights []float64, gr grid, mainCount i
 	return boxes
 }
 
-// masterRange returns the bounds on the master share that still move the cut between the main area and the stack on a stage w by h: within
-// minRatio and maxRatio, and within the minimum sizes masterCut keeps on both sides. A drag and a key stop at those bounds.
+// masterRange returns the valid [lo, hi] ratio bounds for the master area on a w-by-h stage.
 func masterRange(w, h int, gr grid) (lo, hi float64) {
 	side, least, most := masterCut(w, h, gr)
 	size := h
@@ -173,9 +163,7 @@ func masterRange(w, h int, gr grid) (lo, hi float64) {
 	return lo, hi
 }
 
-// stackBoxes returns the boxes of n stack entries inside an area, in columns when rows run short and each column split by weight, every
-// two entries apart by the gap. No column is narrower than the minimum frame and no entry shorter than it while the area has room for
-// that. An area with more entries than fit at those sizes squeezes the last entries in each column.
+// stackBoxes packs n tiles into columns inside area, respecting weights, gaps, and minimum frame sizes.
 func stackBoxes(area Box, n int, weights []float64, gr grid) []Box {
 	out := make([]Box, n)
 	if n == 0 || area.W <= 0 || area.H <= 0 {
@@ -208,9 +196,7 @@ func stackBoxes(area Box, n int, weights []float64, gr grid) []Box {
 	return out
 }
 
-// split returns the sizes that share total among n parts by weight with a gap between every two. No part is smaller than floor while the
-// total has room for that. A total too small for every part at floor gives the first parts floor, and the parts after them share the rest
-// evenly with one cell or more each. A total too small for one cell each leaves the last parts empty.
+// split divides total across n weighted parts separated by gap, clamping each part to at least floor when space permits.
 func split(total int, weights []float64, n, gap, floor int) []int {
 	out := make([]int, n)
 	if n == 0 {
@@ -246,7 +232,7 @@ func split(total int, weights []float64, n, gap, floor int) []int {
 			ws[i] = weights[i]
 		}
 	}
-	// A part with a weighted share under floor takes floor, and the others share the rest by weight, until every share reaches floor
+	// Pin parts below floor to floor and redistribute remaining space proportionally.
 	fixed := make([]bool, n)
 	rest, sum := avail, 0.0
 	for {
@@ -292,7 +278,7 @@ func clampRatio(r float64) float64 { return min(max(r, minRatio), maxRatio) }
 
 func clampSplit(r float64) float64 { return min(max(r, minSplit), maxSplit) }
 
-// Box shrunk toward its center by a share of its size, where cards pop in from and out to
+// shrunk returns b scaled down around its center by share for pop-in/out animations.
 func shrunk(b Box, share float64) (x, y, w, h float64) {
 	w = float64(b.W) * (1 - share)
 	h = float64(b.H) * (1 - share)
@@ -301,8 +287,7 @@ func shrunk(b Box, share float64) (x, y, w, h float64) {
 	return x, y, w, h
 }
 
-// grown returns a box that is a share of the target size, centered on the origin box. A card opened from another card grows out of that
-// origin.
+// grown returns a box sized to share of target and centered on origin.
 func grown(origin, target Box, share float64) (x, y, w, h float64) {
 	w = float64(target.W) * share
 	h = float64(target.H) * share
@@ -311,7 +296,7 @@ func grown(origin, target Box, share float64) (x, y, w, h float64) {
 	return x, y, w, h
 }
 
-// node is a node in the dwindle split tree: a leaf with a tile, or a cut with two subtrees.
+// node is a binary split-tree node: either a leaf holding a tile or an internal split.
 type node struct {
 	leaf     *entry
 	a, b     *node
@@ -321,8 +306,7 @@ type node struct {
 	box      Box
 }
 
-// layout assigns the box to the subtree, cutting it between the children by the ratio with the gap between them. Each side of a cut gets
-// at least the size its own subtree needs while the box has room for both.
+// layout recursively assigns boxes to subtrees by ratio while honoring each subtree's minimum size.
 func (n *node) layout(box Box, gr grid) {
 	n.box = box
 	if n.leaf != nil {
@@ -343,7 +327,7 @@ func (n *node) layout(box Box, gr grid) {
 	n.b.layout(Box{box.X, box.Y + a + gr.y, box.W, max(box.H-a-gr.y, 0)}, gr)
 }
 
-// need returns the minimum box the subtree takes: a minimum frame for a tile, and for a cut its two sides' needs with the gap between them.
+// need returns the minimum width and height required by this subtree.
 func (n *node) need(gr grid) (w, h int) {
 	if n == nil || n.leaf != nil {
 		return gr.minW, gr.minH
@@ -356,8 +340,7 @@ func (n *node) need(gr grid) (w, h int) {
 	return max(aw, bw), ah + gr.y + bh
 }
 
-// cutAt returns the size the first side of a cut takes out of total: its share by the ratio, within the sizes the two sides need with the
-// gap between them. A total too small for both needs gives the side the ratio favors its need, and the other side what is left.
+// cutAt computes the first child's size from total, ratio r, subtree minimums, and gap.
 func cutAt(total int, r float64, needA, needB, gap int) int {
 	room := total - gap
 	if room <= 1 {
@@ -372,8 +355,7 @@ func cutAt(total int, r float64, needA, needB, gap int) int {
 	return max(room-needB, 1)
 }
 
-// splitRange returns the bounds on the ratio that still move the cut: within minSplit and maxSplit, and within the sizes its two sides
-// need. A drag and a key stop at those bounds.
+// splitRange returns the valid [lo, hi] ratio bounds for node n given its subtrees' minimum sizes.
 func (n *node) splitRange(gr grid) (lo, hi float64) {
 	aw, ah := n.a.need(gr)
 	bw, bh := n.b.need(gr)
@@ -401,7 +383,7 @@ func (n *node) leaves(out []*entry) []*entry {
 	return n.b.leaves(n.a.leaves(out))
 }
 
-// Leaf holding the tile
+// find returns the leaf node for e, or nil.
 func (n *node) find(e *entry) *node {
 	if n == nil {
 		return nil
@@ -415,7 +397,7 @@ func (n *node) find(e *entry) *node {
 	return n.b.find(e)
 }
 
-// even sets every cut in the subtree back to an even split.
+// even resets all split ratios in the subtree to 0.5.
 func (n *node) even() {
 	if n == nil || n.leaf != nil {
 		return
@@ -425,12 +407,12 @@ func (n *node) even() {
 	n.b.even()
 }
 
-// Cut direction a box takes when a tile is opened over it, side by side only when it is three times wider than tall in cells
+// cutOf returns true for a vertical split when b is at least three times wider than tall.
 func cutOf(b Box) bool {
 	return b.empty() || b.W >= 3*b.H
 }
 
-// Card placed in a workspace with the motion state of its frame
+// entry pairs a Card with its layout, animation, render cache, and sheet state.
 type entry struct {
 	id       int
 	card     Card
@@ -448,8 +430,7 @@ type entry struct {
 	floating bool
 	box      Box
 	fbox     Box
-	// fit is the content size used to size a dialog, a floating window or the palette's sheet. A tile keeps it zero because the layout
-	// sets a tile's size
+	// fit stores the requested content size for overlays and floats; zero for tiled windows.
 	fit     Box
 	origin  Box
 	placed  bool
@@ -457,41 +438,37 @@ type entry struct {
 	closing bool
 	dirty   bool
 	dim     float64
-	// top is the screen row where the first content row was last drawn
+	// top is the screen row of the first content line from the last render.
 	top    int
 	raw    screen
 	tinted screen
 	view   string
-	// Lines of the view as drawn into the rows, whether each draws the same on its own as within the view, and the rows drawn again since
-	// the content was last tinted
+	// Line-level incremental redraw state: cached view lines, self-contained flags, and redrawn row indices.
 	drawn   []string
 	clean   []int8
 	redrawn []int
 	hints   []hintSpan
-	// buttons lists the button actions that the bottom edge shows, in order
+	// buttons lists bottom-border button action IDs in order.
 	buttons []string
-	// button is the index of the button that enter presses. It is the first button unless tab moved the choice. first is the index of the
-	// first button on screen
+	// button is the focused button index; first is the first scrolled visible button index.
 	button, first int
-	// sheets lists the sheets that the card asked to show inside its frame. The first sheet shows, and the others wait behind it
+	// sheets is the FIFO queue of attached sheets; index 0 is active.
 	sheets []*entry
-	// host is the entry that shows this sheet in its frame, and of is the card that asked for the sheet, which may be one tab in a group.
-	// Both are nil when the entry is not a sheet
+	// host is the parent entry displaying this sheet; of is the requesting card (possibly a tab). Nil for non-sheets.
 	host *entry
 	of   Card
-	// lineX0 and lineX1 bound the screen columns for the top edge line that fires lineAction on a click. They are zero while lineAction is
-	// empty
+	// lineX0..lineX1 give the clickable screen column range for lineAction on the top border.
 	lineX0, lineX1 int
 	lineAction     string
-	// When a sheet came into view and when a key last went past it to its card while it held keys back
+	// shownAt and lastKey track sheet arm delay and host typing burst timestamps.
 	shownAt, lastKey time.Time
-	// chrome caches the frame edge drawings between frames
+	// chrome caches frame border drawings across frames.
 	chrome chrome
-	// over scrolls the card's view while it draws more rows than its content box gives it
+	// over manages scrolling when the card view exceeds its content box height.
 	over overflow
 }
 
-// hintSpan is the stage column range that one bottom edge button or legend entry covers, with the action that it fires.
+// hintSpan maps stage columns [x0, x1) on the bottom border to a button action.
 type hintSpan struct {
 	x0, x1 int
 	id     string
@@ -499,7 +476,7 @@ type hintSpan struct {
 
 func (e *entry) key() string { return keyOf(e.card) }
 
-// Workspace is a space for cards, tiled in master and stack order, with floating dialogs above the tiles.
+// Workspace manages a set of tiled and floating cards with independent focus, zoom, and layout state.
 type Workspace struct {
 	ID     string
 	tiles  []*entry
@@ -514,10 +491,10 @@ type Workspace struct {
 	shift  anim.Value
 }
 
-// Tiles the main area holds in the master arrangement
+// MainCount returns the number of tiles in the master area (at least 1).
 func (w *Workspace) MainCount() int { return max(w.main, 1) }
 
-// Cards in the workspace, tiles first then floats
+// Cards returns all cards in the workspace, tiles followed by floats.
 func (w *Workspace) Cards() []Card {
 	out := make([]Card, 0, len(w.tiles)+len(w.floats))
 	for _, e := range w.entries() {
@@ -548,9 +525,7 @@ func (w *Workspace) find(key string) *entry {
 	return nil
 }
 
-// holds returns the entry with card c, or the entry with a Holder card that has c. It searches the tiles before the floats, in the same
-// order as entries. The manager calls it for each working window on every frame, so it searches the two slices in place and does not
-// build a list.
+// holds returns the entry containing c directly or via a Holder, scanning tiles then floats without allocating.
 func (w *Workspace) holds(c Card) *entry {
 	for _, among := range [2][]*entry{w.tiles, w.floats} {
 		for _, e := range among {
@@ -581,7 +556,7 @@ func (w *Workspace) remove(e *entry) {
 	}
 }
 
-// liveFloats counts the workspace floats that are not closing.
+// liveFloats counts non-closing floating entries.
 func (w *Workspace) liveFloats() int {
 	n := 0
 	for _, e := range w.floats {
@@ -592,12 +567,12 @@ func (w *Workspace) liveFloats() int {
 	return n
 }
 
-// Puts a float on top of the pile
+// addFloat appends a floating entry to the top of the stack.
 func (w *Workspace) addFloat(e *entry) {
 	w.floats = append(w.floats, e)
 }
 
-// Raises a float to the top of the pile
+// raise moves a floating entry to the top of the stack.
 func (w *Workspace) raise(e *entry) {
 	if i := slices.Index(w.floats, e); i >= 0 {
 		w.floats = slices.Delete(w.floats, i, i+1)
@@ -605,7 +580,7 @@ func (w *Workspace) raise(e *entry) {
 	}
 }
 
-// Trades two tiles while focus stays on the same card
+// swap exchanges two tiles in the slice and dwindle tree while preserving focus.
 func (w *Workspace) swap(a, b *entry) {
 	i, j := slices.Index(w.tiles, a), slices.Index(w.tiles, b)
 	if i < 0 || j < 0 || i == j {
@@ -618,7 +593,7 @@ func (w *Workspace) swap(a, b *entry) {
 	}
 }
 
-// neighbor returns the tile with the nearest box beyond the edge of e in direction d, or nil when no tile lies that way.
+// neighbor returns the closest non-closing tile adjacent to e in direction d, or nil.
 func (w *Workspace) neighbor(e *entry, d Dir) *entry {
 	var best *entry
 	bestDist := 0
@@ -661,8 +636,7 @@ func overlaps(a, aw, b, bw int) bool {
 	return a < b+bw && b < a+aw
 }
 
-// at returns the window with the stage point inside its frame, the floats first from the top of the pile. A zoomed tile covers the tiles
-// behind it, so at returns nil when the point is outside the zoomed frame.
+// at returns the topmost visible window containing stage point (x, y), checking floats then zoomed or tiled windows.
 func (w *Workspace) at(x, y int) *entry {
 	for i := len(w.floats) - 1; i >= 0; i-- {
 		if e := w.floats[i]; !e.closing && e.frame().contains(x, y) {
@@ -683,8 +657,7 @@ func (w *Workspace) at(x, y int) *entry {
 	return nil
 }
 
-// frame returns the entry's frame box as painted now, in stage coordinates: where its motion has it, moved sideways by its workspace's
-// slide and by its rattle. Painting, the cursor and every hit test take the frame from here, so they agree to the cell.
+// frame returns the entry's animated stage-coordinate frame box including workspace slide and rattle offset.
 func (e *entry) frame() Box {
 	x, y, w, h := e.rect.Cells()
 	x += int(math.Round(e.shake.Pos))
@@ -694,7 +667,7 @@ func (e *entry) frame() Box {
 	return Box{x, y, w, h}
 }
 
-// slotAt returns the slot index for the tile with a resting box that contains the stage point, or -1 when no resting box contains it.
+// slotAt returns the tile index whose resting box contains (x, y), or -1.
 func (w *Workspace) slotAt(x, y int) int {
 	for i, e := range w.tiles {
 		if e.box.contains(x, y) {
@@ -704,7 +677,7 @@ func (w *Workspace) slotAt(x, y int) int {
 	return -1
 }
 
-// live returns the workspace tiles that are not closing.
+// live returns non-closing tiled entries.
 func (w *Workspace) live() []*entry {
 	out := make([]*entry, 0, len(w.tiles))
 	for _, e := range w.tiles {
@@ -715,7 +688,7 @@ func (w *Workspace) live() []*entry {
 	return out
 }
 
-// addTile adds a tile, cutting the focused tile in the dwindle tree or landing at the top of the master stack.
+// addTile inserts a tile into the dwindle tree or at the head of the master stack.
 func (w *Workspace) addTile(e *entry, gr grid) {
 	if w.mode == Dwindle {
 		at := w.focus
@@ -730,9 +703,8 @@ func (w *Workspace) addTile(e *entry, gr grid) {
 	w.tiles = slices.Insert(w.tiles, at, e)
 }
 
-// insertLeaf cuts the leaf of at, or the last leaf, in two with e on the right or below. A cut that cannot give both halves a minimum frame
-// is refused: the leaf is cut the other way when that fits, and otherwise the largest leaf that fits a cut either way is cut instead. Only
-// when no leaf fits a cut is the leaf of at cut anyway, and the halves under the minimum frame show their glyph chips.
+// insertLeaf splits at (or the last leaf) in the dwindle tree, falling back to the opposite axis or roomiest leaf if needed to preserve
+// minimum frame sizes.
 func (w *Workspace) insertLeaf(e, at *entry, gr grid) {
 	nl := &node{leaf: e, ratio: 0.5}
 	if w.tree == nil {
@@ -750,7 +722,7 @@ func (w *Workspace) insertLeaf(e, at *entry, gr grid) {
 		return
 	}
 	vertical := cutOf(target.box)
-	// A tree not laid out yet, as one restored before the stage has a size, has no boxes to measure
+	// Skip size checks before the tree has been laid out.
 	if !target.box.empty() {
 		if v, ok := cutFits(target.box, vertical, gr); ok {
 			vertical = v
@@ -770,7 +742,7 @@ func (w *Workspace) insertLeaf(e, at *entry, gr grid) {
 	target.parent, nl.parent = cut, cut
 }
 
-// removeLeaf drops the leaf for e and moves its sibling subtree up into the parent position.
+// removeLeaf removes e from the dwindle tree and promotes its sibling.
 func (w *Workspace) removeLeaf(e *entry) {
 	n := w.tree.find(e)
 	if n == nil {
@@ -796,7 +768,7 @@ func (w *Workspace) removeLeaf(e *entry) {
 	}
 }
 
-// Flips the cut that holds the tile, reporting whether there was one
+// flipSplit toggles the split orientation of e's parent node, returning false if e is the root.
 func (w *Workspace) flipSplit(e *entry) bool {
 	n := w.tree.find(e)
 	if n == nil || n.parent == nil {
@@ -806,7 +778,7 @@ func (w *Workspace) flipSplit(e *entry) bool {
 	return true
 }
 
-// splitFor returns the cut with a boundary on the given edge of the tile, or nil when that edge is the stage edge.
+// splitFor returns the dwindle split node adjacent to edge reg of e, or nil.
 func (w *Workspace) splitFor(e *entry, reg region) *node {
 	cur := w.tree.find(e)
 	if cur == nil {
@@ -831,8 +803,7 @@ func (w *Workspace) splitFor(e *entry, reg region) *node {
 	return nil
 }
 
-// cutFits returns the direction to cut a box in two so that both halves hold a minimum frame: the preferred direction when it fits, or the
-// other one when only that fits, and false when neither fits.
+// cutFits picks a split orientation for b that fits two minimum frames, returning false if neither axis fits.
 func cutFits(b Box, vertical bool, gr grid) (bool, bool) {
 	fits := func(v bool) bool {
 		if v {
@@ -849,8 +820,7 @@ func cutFits(b Box, vertical bool, gr grid) (bool, bool) {
 	return vertical, false
 }
 
-// roomiest returns the leaf with the largest box among those that fit a cut into two minimum frames, with the direction to cut it, and
-// false when no leaf fits one.
+// roomiest returns the largest-area leaf capable of splitting into two minimum frames, along with its split orientation.
 func (n *node) roomiest(gr grid) (*node, bool, bool) {
 	var best *node
 	vertical, area := false, -1
@@ -864,7 +834,7 @@ func (n *node) roomiest(gr grid) (*node, bool, bool) {
 	return best, vertical, best != nil
 }
 
-// rebuildTree rebuilds the tree from the tile order as a spiral laid out in the stage box.
+// rebuildTree reconstructs the dwindle split tree from current tile order.
 func (w *Workspace) rebuildTree(stage Box, gr grid) {
 	w.tree = nil
 	var prev *entry

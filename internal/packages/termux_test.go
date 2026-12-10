@@ -23,8 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/termux"
 )
 
-// A phone of the test: its Termux's folder a temporary one, as PREFIX and TERMUX_VERSION name it in Termux's shells, holding the files given
-// by their path under it
+// termuxPhone creates a temporary Termux PREFIX with the given files and environment variables.
 func termuxPhone(t *testing.T, files map[string]string) string {
 	t.Helper()
 	prefix := filepath.Join(t.TempDir(), "usr")
@@ -42,7 +41,7 @@ func termuxPhone(t *testing.T, files map[string]string) string {
 	return prefix
 }
 
-// A package manager on a settings folder of its own, with the packages given declared
+// termuxHost creates a Packages instance configured with a temporary directory and declared tools.
 func termuxHost(t *testing.T, declared ...Package) *Packages {
 	t.Helper()
 	t.Setenv(RuntimeDirEnv, "")
@@ -51,7 +50,7 @@ func termuxHost(t *testing.T, declared ...Package) *Packages {
 	return h
 }
 
-// Bytes compressed as Termux serves its indexes
+// gzipped compresses text with gzip as served by Termux indexes.
 func gzipped(t *testing.T, text string) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -65,7 +64,7 @@ func gzipped(t *testing.T, text string) []byte {
 	return b.Bytes()
 }
 
-// Lines of a release of the repository, made at the date given for the architectures given, naming each file with its SHA-256 and size
+// termuxRelease builds an unsigned Termux InRelease payload for testing.
 func termuxRelease(date, arches string, files map[string][]byte) string {
 	text := "Origin: termux-main stable\nSuite: stable\nCodename: stable\nDate: " + date + "\nArchitectures: " + arches +
 		"\nComponents: main\nSHA256:\n"
@@ -75,7 +74,7 @@ func termuxRelease(date, arches string, files map[string][]byte) string {
 	return text
 }
 
-// Text clearsigned by the key, as Termux signs its InRelease
+// clearsigned returns an OpenPGP clearsigned InRelease payload.
 func clearsigned(t *testing.T, by *openpgp.Entity, text string) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -92,7 +91,7 @@ func clearsigned(t *testing.T, by *openpgp.Entity, text string) []byte {
 	return b.Bytes()
 }
 
-// The public half of a key, binary as termux-keyring installs it, or armored
+// publicKey serializes an OpenPGP public key in binary or ASCII-armored format.
 func publicKey(t *testing.T, key *openpgp.Entity, armored bool) string {
 	t.Helper()
 	var b bytes.Buffer
@@ -115,7 +114,7 @@ func publicKey(t *testing.T, key *openpgp.Entity, armored bool) string {
 	return b.String()
 }
 
-// Index of packages of aarch64 the tests' repository serves, and its index of contents
+// Sample Termux aarch64 Packages and Contents index fixtures.
 const (
 	termuxIndex = "Package: python\nVersion: 3.14.10-1\nArchitecture: aarch64\nDepends: libandroid-support, zlib\n" +
 		"Filename: pool/main/p/python/python_3.14.10-1_aarch64.deb\nSize: 100\n" +
@@ -125,9 +124,7 @@ const (
 	termuxContents = "data/data/com.termux/files/usr/lib/libz.so.1 zlib\n"
 )
 
-// The mirrors of Termux's repository, asked in the order pkg asks them: the one the phone's sources name (main.sources before
-// sources.list), termux-tools' default, the origin, then the mirror or the group termux-change-repo chose, otherwise every group, the
-// heaviest first, dpkg's kept copies of a mirror file left out
+// TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem verifies Termux mirror selection and priority ordering.
 func TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem(t *testing.T) {
 	one := "https://one.example/termux-main"
 	mirror := func(address string, weight int) string {
@@ -147,7 +144,7 @@ func TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem(t *testing.T) {
 	every := []string{one, termux.Default, termux.Upstream, "https://b.example/termux-main", "https://d.example/termux-main",
 		"https://a.example/termux-main"}
 	if got := termuxMirrors(); !slices.Equal(got, every) {
-		t.Fatalf("with no mirror chosen the mirrors are %v, want %v", got, every)
+		t.Fatalf("with no chosen mirror: got %v, want %v", got, every)
 	}
 	chosen := filepath.Join(prefix, "etc", "termux", "chosen_mirrors")
 	if err := os.Symlink(filepath.Join(prefix, "etc", "termux", "mirrors", "europe"), chosen); err != nil {
@@ -155,7 +152,7 @@ func TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem(t *testing.T) {
 	}
 	if got, want := termuxMirrors(), []string{one, termux.Default, termux.Upstream, "https://b.example/termux-main",
 		"https://a.example/termux-main"}; !slices.Equal(got, want) {
-		t.Fatalf("with the group of Europe chosen the mirrors are %v, want %v", got, want)
+		t.Fatalf("with Europe group chosen: got %v, want %v", got, want)
 	}
 	if err := os.Remove(chosen); err != nil {
 		t.Fatal(err)
@@ -164,7 +161,7 @@ func TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := termuxMirrors(), []string{one, termux.Default, termux.Upstream, "https://d.example/termux-main"}; !slices.Equal(got, want) {
-		t.Fatalf("with one mirror chosen the mirrors are %v, want %v", got, want)
+		t.Fatalf("with single mirror chosen: got %v, want %v", got, want)
 	}
 	if err := os.Remove(chosen); err != nil {
 		t.Fatal(err)
@@ -173,7 +170,7 @@ func TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := termuxMirrors(); !slices.Equal(got, every) {
-		t.Fatalf("with a mirror chosen that is gone the mirrors are %v, want %v", got, every)
+		t.Fatalf("with missing chosen_mirrors target: got %v, want %v", got, every)
 	}
 	sources := filepath.Join(prefix, "etc", "apt", "sources.list.d", "main.sources")
 	if err := os.MkdirAll(filepath.Dir(sources), 0o755); err != nil {
@@ -183,14 +180,11 @@ func TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := termuxMirrors(); got[0] != "https://grimler.se/termux/termux-main" || slices.Contains(got, one) {
-		t.Fatalf("with main.sources the mirrors are %v", got)
+		t.Fatalf("with main.sources: got %v", got)
 	}
 }
 
-// Termux's repository is read only through a release the phone's keys signed and that apt would take now, and only through index files of
-// the SHA-256 that release names: a mirror serving a release another key signed, an expired one, one older than the release read before or
-// one for other processors is passed over, a mirror serving other bytes than the release names is passed over for the next, a kept copy is
-// taken only for its hash, and with nothing left the reading is refused in words
+// TestTermuxsRepositoryIsReadOnlyThroughItsSignedReleaseAndItsHashes verifies PGP signature, rollback, expiry, and SHA-256 checks for Termux repositories.
 func TestTermuxsRepositoryIsReadOnlyThroughItsSignedReleaseAndItsHashes(t *testing.T) {
 	trusted, err := openpgp.NewEntity("Termux", "", "termux@example.org", nil)
 	if err != nil {
@@ -215,120 +209,118 @@ func TestTermuxsRepositoryIsReadOnlyThroughItsSignedReleaseAndItsHashes(t *testi
 		if body, ok := served[rawURL]; ok {
 			return body, nil
 		}
-		return nil, errors.New("It answered 404 Not Found.")
+		return nil, errors.New("404 Not Found")
 	}
 	h := termuxHost(t)
 
-	// A release another key signed is passed over for the next mirror, which goes first from then on. The release taken is kept
+	// Skip untrusted release and promote the first mirror with a valid signature.
 	served[termux.InRelease(one)] = clearsigned(t, stranger, current)
 	served[termux.InRelease(termux.Default)] = clearsigned(t, trusted, current)
 	repo, err := h.repository(target, get)
 	if err != nil || !slices.Equal(repo.mirrors, []string{termux.Default, one, termux.Upstream}) || repo.arch != "aarch64" {
-		t.Fatalf("the repository reads as %+v, %v", repo, err)
+		t.Fatalf("repository = %+v, %v", repo, err)
 	}
 	kept := filepath.Join(h.termuxCache(), "aarch64", termuxReleaseFile)
 	if data, err := os.ReadFile(kept); err != nil || !bytes.Equal(data, served[termux.InRelease(termux.Default)]) {
-		t.Fatalf("the release taken is not kept: %v", err)
+		t.Fatalf("cached release mismatch: %v", err)
 	}
 
-	// An index whose bytes are not the release's is passed over for the next mirror, and the one taken is kept by its hash
+	// Fall back across mirrors on SHA-256 mismatch and cache valid index by digest.
 	served[termux.Dist(termux.Default, termux.PackagesFile("aarch64"))] = gzipped(t, termuxIndex+"\nPackage: planted\nVersion: 1\n"+
 		"Filename: pool/x.deb\nSHA256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n")
 	served[termux.Dist(one, termux.PackagesFile("aarch64"))] = index
 	read, err := repo.index()
 	if err != nil || len(read.Packages) != 2 || read.Packages["planted"].Name != "" {
-		t.Fatalf("the index reads as %+v, %v", read, err)
+		t.Fatalf("index = %+v, %v", read, err)
 	}
 	copied := filepath.Join(h.termuxCache(), "aarch64", "Packages.gz."+digestOf(index))
 	if data, err := os.ReadFile(copied); err != nil || !bytes.Equal(data, index) {
-		t.Fatalf("the index taken is not kept by its hash: %v", err)
+		t.Fatalf("cached index mismatch: %v", err)
 	}
 	python := &Package{Name: "python", Termux: &Termux{Package: "python", Main: "bin/python3"}}
 	if program, err := repo.program(python); err != nil || program.Version != "3.14.10-1" {
-		t.Fatalf("python of the repository is %+v, %v", program, err)
+		t.Fatalf("python package = %+v, %v", program, err)
 	}
 	if _, err := repo.program(&Package{Name: "node", Termux: &Termux{Package: "nodejs", Main: "bin/node"}}); err == nil ||
-		!strings.Contains(err.Error(), "Termux's repository has no package nodejs for aarch64.") {
-		t.Fatalf("a package the repository lacks is %v", err)
+		!strings.Contains(err.Error(), "Termux repository has no package nodejs for aarch64.") {
+		t.Fatalf("missing package error = %v", err)
 	}
 
-	// No mirror serving the bytes the release names refuses the index in words
+	// Reject when all mirrors fail SHA-256 verification.
 	for _, mirror := range []string{one, termux.Default, termux.Upstream} {
 		served[termux.Dist(mirror, termux.ContentsFile("aarch64"))] = gzipped(t, termuxContents+"data/data/com.termux/files/usr/lib/libx.so x\n")
 	}
-	if _, err := repo.contents(); err == nil || !strings.Contains(err.Error(), "No mirror of Termux's repository served its Contents-aarch64.gz.") ||
-		!strings.Contains(err.Error(), "It served other bytes than its release names.") {
-		t.Fatalf("contents of other bytes than the release names are %v", err)
+	if _, err := repo.contents(); err == nil || !strings.Contains(err.Error(), "No Termux mirror served Contents-aarch64.gz.") ||
+		!strings.Contains(err.Error(), "Downloaded bytes do not match the release SHA-256.") {
+		t.Fatalf("tampered contents error = %v", err)
 	}
 
-	// A kept copy is taken for its hash with no mirror asked, and a damaged one is fetched again
+	// Reuse cached index by digest and re-fetch if corrupted on disk.
 	for name := range served {
 		if strings.Contains(name, "/dists/stable/main/") {
 			delete(served, name)
 		}
 	}
 	if read, err := repo.index(); err != nil || len(read.Packages) != 2 {
-		t.Fatalf("the kept index reads as %v", err)
+		t.Fatalf("cached index read error = %v", err)
 	}
 	if err := os.WriteFile(copied, []byte("damaged"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.index(); err == nil {
-		t.Fatal("a damaged kept index is taken")
+		t.Fatal("expected error for corrupted cached index")
 	}
 	served[termux.Dist(termux.Upstream, termux.PackagesFile("aarch64"))] = index
 	if _, err := repo.index(); err != nil {
-		t.Fatalf("a damaged kept index is not fetched again: %v", err)
+		t.Fatalf("re-fetch after corrupted cache failed: %v", err)
 	}
 	if data, _ := os.ReadFile(copied); !bytes.Equal(data, index) {
-		t.Fatal("the index fetched again is not kept")
+		t.Fatal("re-fetched index was not cached")
 	}
 
-	// A release older than the one read before is passed over, as apt never goes back to one, and with none newer the reading is refused
+	// Reject release rollbacks older than the previously cached InRelease.
 	served[termux.InRelease(one)] = clearsigned(t, trusted, older)
 	served[termux.InRelease(termux.Default)] = clearsigned(t, trusted, older)
 	served[termux.InRelease(termux.Upstream)] = clearsigned(t, trusted, current)
 	if repo, err := h.repository(target, get); err != nil || repo.mirrors[0] != termux.Upstream {
-		t.Fatalf("with two mirrors behind the repository reads as %+v, %v", repo, err)
+		t.Fatalf("repository with stale mirrors = %+v, %v", repo, err)
 	}
 	served[termux.InRelease(termux.Upstream)] = clearsigned(t, trusted, older)
-	if _, err := h.repository(target, get); err == nil || !strings.Contains(err.Error(), "is older than the Mon, 01 Dec 2025 10:00:00 UTC release") {
-		t.Fatalf("a release older than the one read before is %v", err)
+	if _, err := h.repository(target, get); err == nil || !strings.Contains(err.Error(), "is older than cached release Mon, 01 Dec 2025 10:00:00 UTC") {
+		t.Fatalf("rollback release error = %v", err)
 	}
 
-	// An expired release and one for other processors are passed over
+	// Reject expired releases and releases missing the target architecture.
 	expired := strings.Replace(current, "Architectures:", "Valid-Until: Tue, 2 Dec 2025 10:00:00 UTC\nArchitectures:", 1)
 	for _, mirror := range []string{one, termux.Default, termux.Upstream} {
 		served[termux.InRelease(mirror)] = clearsigned(t, trusted, expired)
 	}
-	if _, err := h.repository(target, get); err == nil || !strings.Contains(err.Error(), "Termux's release expired on") {
-		t.Fatalf("an expired release is %v", err)
+	if _, err := h.repository(target, get); err == nil || !strings.Contains(err.Error(), "Termux release expired on") {
+		t.Fatalf("expired release error = %v", err)
 	}
 	for _, mirror := range []string{one, termux.Default, termux.Upstream} {
 		served[termux.InRelease(mirror)] = clearsigned(t, trusted, termuxRelease("Mon, 1 Dec 2025 10:00:00 UTC", "aarch64", files))
 	}
-	if _, err := h.repository("linux-x86-bionic", get); err == nil || !strings.Contains(err.Error(), "Its release has no packages for i686.") {
-		t.Fatalf("a release for other processors is %v", err)
+	if _, err := h.repository("linux-x86-bionic", get); err == nil || !strings.Contains(err.Error(), "Release does not include packages for i686.") {
+		t.Fatalf("missing architecture error = %v", err)
 	}
 	if _, err := h.repository("linux-mips-bionic", get); err == nil {
-		t.Fatal("a processor Termux builds nothing for has a repository")
+		t.Fatal("expected error for unsupported architecture")
 	}
 
-	// The phone's armored keys are trusted too, and a phone with no key refuses with the line that installs Termux's keys
+	// Verify armored PGP keys and error guidance when no keys are configured.
 	termuxPhone(t, map[string]string{"etc/apt/sources.list": "deb " + one + " stable main\n",
 		"etc/apt/trusted.gpg.d/termux.asc": publicKey(t, trusted, true)})
 	if _, err := termuxHost(t).repository(target, get); err != nil {
-		t.Fatalf("a release an armored key of the phone checks is refused: %v", err)
+		t.Fatalf("armored key verification failed: %v", err)
 	}
 	termuxPhone(t, map[string]string{"etc/apt/sources.list": "deb " + one + " stable main\n"})
 	if _, err := termuxHost(t).repository(target, get); err == nil || !strings.Contains(err.Error(), termux.Install("termux-keyring")) {
-		t.Fatalf("a phone with no key reads the repository: %v", err)
+		t.Fatalf("missing keyring error = %v", err)
 	}
 }
 
-// On a phone a package pins and updates to what Termux's repository serves alone, read through the index reads of the operation: a version
-// it serves is pinned, named whole, by its upstream part or not at all, any other refused in words. An update moves the pin when the
-// version moved, when an archive pinned is no longer the index's, or when no closure is pinned. Dpkg's order decides what moved
+// TestAPhonePinsAndUpdatesOnlyWhatTermuxsRepositoryServes verifies Termux version pinning, update resolution, and Debian version stripping.
 func TestAPhonePinsAndUpdatesOnlyWhatTermuxsRepositoryServes(t *testing.T) {
 	trusted, err := openpgp.NewEntity("Termux", "", "termux@example.org", nil)
 	if err != nil {
@@ -356,8 +348,8 @@ func TestAPhonePinsAndUpdatesOnlyWhatTermuxsRepositoryServes(t *testing.T) {
 			}
 		}
 		if _, err := h.pinTermux(cfg, python, "3.13.5", target); err == nil || !strings.Contains(err.Error(),
-			"Termux's repository only has python 3.14.10-1") {
-			t.Fatalf("a version the repository does not serve is pinned: %v", err)
+			"Termux repository only provides python 3.14.10-1") {
+			t.Fatalf("expected unavailable version error, got %v", err)
 		}
 		locked := "3.14.10-1"
 		served := Archives{{URL: termux.Pool(termux.Upstream, "pool/main/p/python/python_3.14.10-1_aarch64.deb"),
@@ -368,7 +360,7 @@ func TestAPhonePinsAndUpdatesOnlyWhatTermuxsRepositoryServes(t *testing.T) {
 		}{{served, false}, {nil, true}, {Archives{{URL: served[0].URL, SHA256: strings.Repeat("d", 64)}}, true}} {
 			d, err := h.resolveTermux(cfg, python, target, &locked, c.pinned)
 			if err != nil || *d.version != "3.14.10-1" || d.style != termuxStyle || d.changed() != c.changed {
-				t.Fatalf("with %v pinned the update decides %+v, %v", c.pinned, d, err)
+				t.Fatalf("resolveTermux(%v) = %+v, %v", c.pinned, d, err)
 			}
 		}
 		return true, nil
@@ -393,13 +385,12 @@ func TestAPhonePinsAndUpdatesOnlyWhatTermuxsRepositoryServes(t *testing.T) {
 	for version, upstream := range map[string]string{"3:1.27.4-1": "1.27.4", "3.14.10-1": "3.14.10", "0.13.10": "0.13.10", "1:3.6.5": "3.6.5",
 		"6.6.20260307+really6.5.20250830-1": "6.6.20260307+really6.5.20250830"} {
 		if got := termuxUpstream(version); got != upstream {
-			t.Fatalf("the upstream part of %s is %s, want %s", version, got, upstream)
+			t.Fatalf("termuxUpstream(%s) = %s, want %s", version, got, upstream)
 		}
 	}
 }
 
-// An ELF file of the processor given, 64 bit and little endian as aarch64 and x86_64 are, holding only its dynamic section: the libraries it
-// needs and, when given, its library path
+// elfFile builds a minimal 64-bit little-endian ELF shared object with DT_NEEDED and optional DT_RUNPATH entries.
 func elfFile(machine elf.Machine, needed []string, runpath string) []byte {
 	strtab := []byte{0}
 	var dynamic []elf.Dyn64
@@ -441,11 +432,9 @@ func elfFile(machine elf.Machine, needed []string, runpath string) []byte {
 	return b.Bytes()
 }
 
-// A closure staged in its entry: every ELF file's library path rewritten to lead to the entry's lib folder, the phone's libraries linked
-// there, the record written and read back. The entry's check finds every library, leaves aside a file built for another processor, and
-// says which library went once the phone's copy is gone. A program built with no library path is refused
+// TestAClosureIsStagedRecordedAndCheckedInItsEntry verifies Termux ELF relocation, library symlinking, .termux.json recording, and verification.
 func TestAClosureIsStagedRecordedAndCheckedInItsEntry(t *testing.T) {
-	prefix := termuxPhone(t, map[string]string{"lib/libandroid-support.so": "the phone's library"})
+	prefix := termuxPhone(t, map[string]string{"lib/libandroid-support.so": "device library"})
 	const target = "linux-arm64-bionic"
 	lib := termux.Prefix + "/lib"
 	entry := t.TempDir()
@@ -483,51 +472,49 @@ func TestAClosureIsStagedRecordedAndCheckedInItsEntry(t *testing.T) {
 	}
 	if to, err := os.Readlink(filepath.Join(usr, "lib", "libandroid-support.so")); err != nil || to != filepath.Join(prefix, "lib",
 		"libandroid-support.so") {
-		t.Fatalf("the phone's library is linked to %s, %v", to, err)
+		t.Fatalf("symlink target = %s, %v", to, err)
 	}
 	record, err := readTermuxRecord(entry)
 	if err != nil || record.Arch != "aarch64" || !slices.Equal(record.Taken, []string{"python 3.14.10-1", "zlib 1.3.1"}) ||
 		!maps.Equal(record.Linked, plan.Linked) || !slices.Equal(record.Wanted, plan.Wanted) ||
 		!slices.Equal(record.Foreign, []string{"python: lib/x86_64/helper.so"}) || len(record.Stranded) != 0 {
-		t.Fatalf("the record reads back as %+v, %v", record, err)
+		t.Fatalf("unexpected record %+v, %v", record, err)
 	}
 	if reason := termuxCheck(python, entry, target); reason != "" {
-		t.Fatalf("the staged closure does not check: %s", reason)
+		t.Fatalf("staged closure check failed: %s", reason)
 	}
 	if !termuxLinked(entry) {
-		t.Fatal("the libraries linked from the phone read as gone")
+		t.Fatal("termuxLinked returned false for valid links")
 	}
 
 	if err := os.Remove(filepath.Join(prefix, "lib", "libandroid-support.so")); err != nil {
 		t.Fatal(err)
 	}
 	if termuxLinked(entry) {
-		t.Fatal("a library gone from the phone reads as linked")
+		t.Fatal("termuxLinked returned true after removing target library")
 	}
-	if reason := termuxCheck(python, entry, target); !strings.Contains(reason, "bin/python3 needs the library libandroid-support.so") {
-		t.Fatalf("the check of a closure missing a library says %q", reason)
+	if reason := termuxCheck(python, entry, target); !strings.Contains(reason, "bin/python3 requires shared library libandroid-support.so") {
+		t.Fatalf("missing library check = %q", reason)
 	}
 
 	plan.Stranded = map[string][]string{"python": {"bin/python3"}}
 	err = stageTermux(b, python)
-	if failure, ok := errors.AsType[*InstallError](err); !ok || !strings.Contains(failure.Cause, "Termux built bin/python3 with no library path") ||
+	if failure, ok := errors.AsType[*InstallError](err); !ok || !strings.Contains(failure.Cause, "Termux built bin/python3 without a RUNPATH") ||
 		failure.Remedy != installInstead(termux.Install("python")) {
-		t.Fatalf("a program built with no library path is staged: %v", err)
+		t.Fatalf("expected stranded RUNPATH error, got %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(entry, termuxRecordFile), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readTermuxRecord(entry); err == nil {
-		t.Fatal("a damaged record reads")
+		t.Fatal("expected error for corrupt .termux.json")
 	}
-	if reason := termuxCheck(python, entry, target); !strings.Contains(reason, "its closure record can't be read") {
-		t.Fatalf("the check of an entry with a damaged record says %q", reason)
+	if reason := termuxCheck(python, entry, target); !strings.Contains(reason, "corrupt closure record") {
+		t.Fatalf("corrupt record check = %q", reason)
 	}
 }
 
-// An update or a pin that moved a Termux package to a version alone leaves no entry standing at that pin, even one of that version, until
-// its install plans the closure: the entry is found only as an earlier one, and stands outdated. Once the pin names the closure installed,
-// the entry stands at it
+// TestAPinWithNoClosureYetLeavesNoEntryStandingAtIt verifies that a Termux pin without resolved archives treats an existing entry as Outdated until staged.
 func TestAPinWithNoClosureYetLeavesNoEntryStandingAtIt(t *testing.T) {
 	termuxPhone(t, nil)
 	const target = "linux-arm64-bionic"
@@ -574,13 +561,13 @@ func TestAPinWithNoClosureYetLeavesNoEntryStandingAtIt(t *testing.T) {
 		}
 		at, err := h.located(p, l, target, locating{})
 		if err != nil || (at != nil) != (c.standing == Current) {
-			t.Fatalf("with %v pinned the entry is found at the pin: %v, %v", c.pinned, at != nil, err)
+			t.Fatalf("located(%v) = %v, %v", c.pinned, at != nil, err)
 		}
 		if earlier, err := h.located(p, l, target, locating{outdated: true}); err != nil || earlier == nil {
-			t.Fatalf("with %v pinned the entry is not found as an earlier one: %v", c.pinned, err)
+			t.Fatalf("located(outdated=true) = %v, %v", earlier, err)
 		}
 		if got := h.standing(p, l, f, s, target); got != c.standing {
-			t.Fatalf("with %v pinned the entry stands %v, want %v", c.pinned, got, c.standing)
+			t.Fatalf("standing(%v) = %v, want %v", c.pinned, got, c.standing)
 		}
 	}
 }

@@ -20,49 +20,49 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Word that picks the one peer that sits in calls
+// Auto selects the sole peer capable of joining Meet calls.
 const Auto = "auto"
 
-// Route a peer lists when it sits in calls, which picking a peer by itself looks for
+// JoinRoute is the capability endpoint advertised by peers that can join calls.
 const JoinRoute = "meet_join"
 
-// Longest a peer takes to tell what it serves as one is picked, and to answer one verb
+// Timeouts for peer capability discovery and RPC calls.
 const (
 	pickWait = 5 * time.Second
 	callWait = 30 * time.Second
 )
 
-// How often a call asked of a peer is looked at for its summary, and how long it is followed at most
+// Polling interval and maximum tracking duration for peer call summaries.
 const (
 	followEvery = 30 * time.Second
 	followMost  = 7 * 24 * time.Hour
 )
 
-// Code a peer refuses with when it has no such call
+// CodeNoCall is returned by a peer when the requested call ID does not exist.
 const CodeNoCall = "no_call"
 
-// What a peer is asked to join, as its API takes it
+// Asked is the peer API request payload for joining a call.
 type Asked struct {
 	URL  string `json:"url"`
 	Mode string `json:"mode,omitempty"`
 	Name string `json:"name,omitempty"`
-	// Longest the call lasts in seconds, zero for the setting there, below zero for no limit
+	// Duration limit in seconds: zero uses the peer's default, and negative disables the limit.
 	Seconds int   `json:"duration_seconds,omitempty"`
 	Headed  *bool `json:"headed,omitempty"`
 	Summary *bool `json:"summary,omitempty"`
 }
 
-// What a peer answers a join, a leave or a status with
+// Answer is the peer API response for call actions and queries.
 type Answer struct {
 	Status Status `json:"status"`
-	// Words for the user, such as that nothing there runs the bot now
+	// Informational message for the user.
 	Said string `json:"said,omitempty"`
-	// Summary of the call, once it was made, and the calls kept there
+	// Generated call summary and saved call list.
 	Summary string   `json:"summary,omitempty"`
 	Calls   []Status `json:"calls,omitempty"`
 }
 
-// The peer the words name: none for this computer, the one peer that sits in calls for auto, otherwise the peer by its name
+// Target resolves node to a peer target, returning nil for local execution.
 func (m *Meet) Target(ctx context.Context, cfg *config.Config, node string) (*peers.Target, error) {
 	node = strings.TrimSpace(node)
 	switch strings.ToLower(node) {
@@ -72,7 +72,7 @@ func (m *Meet) Target(ctx context.Context, cfg *config.Config, node string) (*pe
 		return m.pick(ctx, cfg)
 	}
 	if m.peers == nil {
-		return nil, errors.New("This icebath has no peer support.")
+		return nil, errors.New("Peer support is disabled in this instance.")
 	}
 	target, err := m.peers.Target(cfg, node)
 	if err != nil {
@@ -81,10 +81,10 @@ func (m *Meet) Target(ctx context.Context, cfg *config.Config, node string) (*pe
 	return &target, nil
 }
 
-// The one peer of the profile that sits in calls, as each tells what it serves
+// Selects the single reachable peer that advertises JoinRoute.
 func (m *Meet) pick(ctx context.Context, cfg *config.Config) (*peers.Target, error) {
 	if m.peers == nil {
-		return nil, errors.New("This icebath has no peer support.")
+		return nil, errors.New("Peer support is disabled in this instance.")
 	}
 	list, err := m.peers.List(cfg)
 	if err != nil {
@@ -115,7 +115,7 @@ func (m *Meet) pick(ctx context.Context, cfg *config.Config) (*peers.Target, err
 	wait.Wait()
 	switch len(found) {
 	case 0:
-		return nil, errors.New("None of this profile's reachable peers can join Google Meet calls. Add a peer in /peers, or give a peer.")
+		return nil, errors.New("No reachable peer supports Google Meet calls. Add a peer in /peers or specify a peer name.")
 	case 1:
 		return &found[0], nil
 	}
@@ -124,10 +124,10 @@ func (m *Meet) pick(ctx context.Context, cfg *config.Config) (*peers.Target, err
 		names[i] = target.String()
 	}
 	slices.Sort(names)
-	return nil, fmt.Errorf("Several peers can join Google Meet calls: %s. Give the peer to use.", strs.And(names))
+	return nil, fmt.Errorf("Multiple peers support Google Meet calls: %s. Specify which peer to use.", strs.And(names))
 }
 
-// Asks the peer for a call, followed here until its summary was fetched and delivered where this profile wants it
+// JoinThere starts a call on a peer and tracks it locally for summary delivery.
 func (m *Meet) JoinThere(ctx context.Context, cfg *config.Config, target *peers.Target, joining Invite) (Answer, error) {
 	asked := Asked{URL: strings.TrimSpace(joining.URL), Mode: joining.Mode, Name: joining.Name, Headed: joining.Headed, Summary: joining.Summary}
 	switch {
@@ -137,7 +137,7 @@ func (m *Meet) JoinThere(ctx context.Context, cfg *config.Config, target *peers.
 		asked.Seconds = max(int(joining.Duration/time.Second), 1)
 	}
 	if !Allowed(asked.URL) {
-		return Answer{}, errors.New("Only a Google Meet address can be joined, such as https://meet.google.com/abc-defg-hij.")
+		return Answer{}, errors.New("Only Google Meet URLs are supported, such as https://meet.google.com/abc-defg-hij.")
 	}
 	if joining.Deliver != "" {
 		if err := m.host.Check(cfg, joining.Deliver); err != nil {
@@ -149,26 +149,26 @@ func (m *Meet) JoinThere(ctx context.Context, cfg *config.Config, target *peers.
 		return Answer{}, err
 	}
 	if !ValidID(answer.Status.ID) {
-		return Answer{}, fmt.Errorf("The peer %s answered with no call this icebath can follow.", target)
+		return Answer{}, fmt.Errorf("Peer %s returned an invalid call ID.", target)
 	}
 	if answer.Status.Summary {
 		followed := Followed{Peer: target.String(), ID: answer.Status.ID, URL: answer.Status.URL, Session: joining.Session,
 			Deliver: joining.Deliver, Asked: time.Now()}
 		if err := writeJSON(followPath(cfg, followed.Peer, followed.ID), followed); err != nil {
-			answer.Said = strings.TrimSpace(answer.Said + " Its summary can't be followed here: " + strs.Full(err.Error()))
+			answer.Said = strings.TrimSpace(answer.Said + " Could not track summary locally: " + strs.Full(err.Error()))
 		}
 	}
 	return answer, nil
 }
 
-// How the profile's call on the peer stands
+// StatusThere fetches the current or last call status from a peer.
 func (m *Meet) StatusThere(ctx context.Context, target *peers.Target) (Answer, error) {
 	var answer Answer
 	err := target.Call(ctx, peers.Call{Path: "/api/meet", Timeout: callWait}, &answer)
 	return answer, err
 }
 
-// What was said in a call on the peer
+// TranscriptThere fetches a call transcript from a peer.
 func (m *Meet) TranscriptThere(ctx context.Context, target *peers.Target, id string, last int) (Transcript, error) {
 	query := url.Values{}
 	if id != "" {
@@ -186,7 +186,7 @@ func (m *Meet) TranscriptThere(ctx context.Context, target *peers.Target, id str
 	return out, err
 }
 
-// Has the bot on the peer say the text
+// SayThere queues speech text on a peer's active call.
 func (m *Meet) SayThere(ctx context.Context, target *peers.Target, text string) (string, error) {
 	var answer Answer
 	err := target.Call(ctx, peers.Call{Method: http.MethodPost, Path: "/api/meet/say", Body: map[string]string{"text": text}, Timeout: callWait},
@@ -194,21 +194,21 @@ func (m *Meet) SayThere(ctx context.Context, target *peers.Target, text string) 
 	return answer.Said, err
 }
 
-// Has the bot on the peer leave its call
+// LeaveThere requests the bot on a peer to leave its call.
 func (m *Meet) LeaveThere(ctx context.Context, target *peers.Target) (Answer, error) {
 	var answer Answer
 	err := target.Call(ctx, peers.Call{Method: http.MethodPost, Path: "/api/meet/leave", Body: map[string]string{}, Timeout: callWait}, &answer)
 	return answer, err
 }
 
-// Calls the peer keeps, newest first
+// CallsThere lists saved calls on a peer, newest first.
 func (m *Meet) CallsThere(ctx context.Context, target *peers.Target) ([]Status, error) {
 	var answer Answer
 	err := target.Call(ctx, peers.Call{Path: "/api/meet/calls", Timeout: callWait}, &answer)
 	return answer.Calls, err
 }
 
-// A call asked of a peer, followed until its summary was delivered where the profile wants it
+// Followed tracks a peer-hosted call awaiting summary retrieval.
 type Followed struct {
 	Peer    string    `json:"peer"`
 	ID      string    `json:"id"`
@@ -217,19 +217,19 @@ type Followed struct {
 	Deliver string    `json:"deliver,omitempty"`
 	Asked   time.Time `json:"asked"`
 	Tried   time.Time `json:"tried,omitzero"`
-	// Why the last look failed
+	// Most recent polling error, if any.
 	Problem string `json:"problem,omitempty"`
 }
 
-// Folder of the calls asked of peers
+// Returns the directory storing tracked peer call files.
 func followDir(cfg *config.Config) string { return filepath.Join(folder(cfg), "peers") }
 
-// File of a call asked of a peer
+// Returns the tracking file path for a peer call.
 func followPath(cfg *config.Config, peer, id string) string {
 	return filepath.Join(followDir(cfg), strings.ReplaceAll(peer, "/", "~")+"--"+id+".json")
 }
 
-// The calls the profile asked of peers that are followed now
+// Following returns all peer calls currently tracked for summary delivery.
 func (m *Meet) Following(cfg *config.Config) []Followed {
 	entries, err := os.ReadDir(followDir(cfg))
 	if err != nil {
@@ -245,8 +245,7 @@ func (m *Meet) Following(cfg *config.Config) []Followed {
 	return out
 }
 
-// Looks at each call asked of a peer that is due: once it ended and its summary was made, the summary is fetched and delivered here and
-// the call no longer followed. One the peer lost or that went past a week is dropped
+// Polls due peer calls for finished summaries and delivers them locally, expiring missing or week-old entries.
 func (m *Meet) follow(ctx context.Context, cfg *config.Config) {
 	for _, followed := range m.Following(cfg) {
 		path := followPath(cfg, followed.Peer, followed.ID)
@@ -268,7 +267,7 @@ func (m *Meet) follow(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// One look at a call asked of a peer
+// Checks a single tracked peer call and delivers its summary if ready.
 func (m *Meet) look(ctx context.Context, cfg *config.Config, followed Followed, path string) {
 	followed.Tried, followed.Problem = time.Now(), ""
 	target, err := m.Target(ctx, cfg, followed.Peer)
@@ -294,6 +293,6 @@ func (m *Meet) look(ctx context.Context, cfg *config.Config, followed Followed, 
 	if strings.TrimSpace(answer.Summary) == "" {
 		return
 	}
-	body := strings.TrimSpace(answer.Summary) + "\n\nThe bot sat in the call on the peer " + followed.Peer + "."
+	body := strings.TrimSpace(answer.Summary) + "\n\nCall hosted on peer " + followed.Peer + "."
 	m.handOut(ctx, cfg, followed.Deliver, followed.Session, titleOf(followed.URL), body, followed.ID, func(string) {})
 }

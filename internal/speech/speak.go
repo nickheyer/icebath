@@ -15,16 +15,16 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Most bytes of PCM one sentence streams before the rest is dropped
+// Maximum PCM bytes streamed for a single sentence before truncating.
 const sentenceCap = 16 << 20
 
-// Where a piece of speech the app plays comes from: the start of each clip, its format and the rate of PCM, then its bytes
+// Sink receives synthesized audio clip headers and data chunks for playback.
 type Sink struct {
 	Clip func(format string, rate int) error
 	Data func(data []byte) error
 }
 
-// streamer returns the voice that streams the profile's speech, false for whole files.
+// streamer returns the active streaming voice, or false if speech uses whole-file synthesis.
 func (j *Job) streamer() (Voice, bool) {
 	choice := Normal(j.Config.GetString(speechconfig.StreamingProvider))
 	if choice == speechconfig.AutoStreaming {
@@ -44,15 +44,13 @@ func (j *Job) streamer() (Voice, bool) {
 	return voice, true
 }
 
-// Whether the profile's speech streams as PCM while it is made
+// Streams reports whether the profile uses live PCM streaming.
 func (j *Job) Streams() bool {
 	_, ok := j.streamer()
 	return ok
 }
 
-// Speak speaks one sentence of speech text for the app to play: as PCM while it is made, when asked and a voice streams, otherwise as
-// the files text_to_speech writes, each sent as a clip and removed. The app already cleaned the sentence with its whole reply, the way
-// Spoken does, so it is read unchanged: cleaning one sentence again would read it differently from its reply.
+// Speak synthesizes one pre-cleaned sentence to sink via live PCM streaming (when enabled and supported) or whole-file TTS.
 func (j *Job) Speak(ctx context.Context, text string, live bool, sink Sink) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -85,8 +83,7 @@ func (j *Job) Speak(ctx context.Context, text string, live bool, sink Sink) erro
 	return nil
 }
 
-// stream speaks one sentence as PCM from the voice. A sentence longer than the voice accepts in one request is split into pieces under its
-// limit, so no word is lost.
+// stream synthesizes one sentence as PCM, splitting into pieces if it exceeds the voice limit.
 func (j *Job) stream(ctx context.Context, voice Voice, text string, sink Sink) error {
 	for _, piece := range Split(text, j.speakerLimit()) {
 		if err := j.streamPiece(ctx, voice, piece, sink); err != nil {
@@ -96,7 +93,7 @@ func (j *Job) stream(ctx context.Context, voice Voice, text string, sink Sink) e
 	return nil
 }
 
-// streamPiece speaks one piece of a sentence as PCM from the voice, and stops its stream at the sentence's byte cap.
+// streamPiece streams PCM for one text piece, truncating at sentenceCap bytes.
 func (j *Job) streamPiece(ctx context.Context, voice Voice, text string, sink Sink) error {
 	pcm, err := voice.Stream.Open(ctx, j, text)
 	if err != nil {

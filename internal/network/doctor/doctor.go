@@ -21,13 +21,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Longest a connection to one address of a host is waited for, alpha's
+// knock is the per-probe TCP connection timeout.
 const knock = 2 * time.Second
 
-// At most this many hosts are asked in one run
+// most caps how many targets are probed per doctor run.
 const most = 6
 
-// Host every profile reaches, asked when its providers name none
+// site is the fallback hostname probed when no provider URLs are configured.
 const site = "icebath.app"
 
 type checks struct {
@@ -35,7 +35,7 @@ type checks struct {
 	providers *provider.Registry
 }
 
-// Registers the check of the route this computer has to the hosts icebath uses over IPv6
+// Register adds the IPv6 connectivity check to doctor.
 func Register(host *doctor.Doctor, n *network.Network, providers *provider.Registry) {
 	host.Register(checks{network: n, providers: providers})
 }
@@ -45,20 +45,17 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		Limit: time.Minute, Run: c.ipv6}}
 }
 
-// One place a connection to a host goes to first: the host, or the proxy of the profile that stands before it
+// target is a destination host:port or proxy endpoint to probe.
 type target struct {
 	host, port, shown string
-	// The place is the proxy of the profile
+	// True when probing the profile's HTTP/SOCKS proxy.
 	proxy bool
 }
 
-// Whether the hosts the profile uses, its providers' and icebath's own, answer over IPv6 where they give an IPv6 address, or the route
-// this computer has for IPv6 only times out while IPv4 answers: every connection then waits for IPv6 to give up before it takes IPv4,
-// which Prefer IPv4 spares. A route that is missing whole is no fault, as connections take IPv4 at once. Alpha's probe, with IPv4 asked
-// beside it
+// ipv6 detects broken IPv6 routes where IPv6 connections time out while IPv4 succeeds.
 func (c checks) ipv6(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if c.network.IPv4() {
-		return []doctor.Finding{{Status: doctor.Good, Text: "Connections try IPv4 first, as Prefer IPv4 says"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Prefer IPv4 is enabled; connections try IPv4 first"}}, nil
 	}
 	var dead, unreached []string
 	asked, proxied := 0, false
@@ -75,11 +72,11 @@ func (c checks) ipv6(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		v4 := addresses(ctx, t.host, "ip4")
 		switch {
 		case len(v4) == 0:
-			// A host of IPv6 alone has nothing to prefer
+			// Skip IPv6-only hosts since falling back to IPv4 is impossible.
 		case knockAt(ctx, v4[0], t.port) == nil:
 			dead = append(dead, t.shown)
 		default:
-			// Neither family answers from here: a network that reaches the world through a proxy only, or a host that is down
+			// Neither IPv4 nor IPv6 succeeded: likely a proxy-only network or unreachable host.
 			unreached = append(unreached, t.shown)
 			proxied = proxied || t.proxy
 		}
@@ -87,30 +84,28 @@ func (c checks) ipv6(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	var out []doctor.Finding
 	if len(dead) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Connections over IPv6 time out while IPv4 answers",
-			Detail: strings.Join(dead, ", "), Key: "dead", Fix: "Turn on Prefer IPv4 under Network in /settings, or get this network's IPv6 route fixed. Until then every " +
-				"connection waits for IPv6 to give up before it tries IPv4.",
+			Detail: strings.Join(dead, ", "), Key: "dead", Fix: "Enable Prefer IPv4 under Network in /settings, or fix the network's IPv6 " +
+				"route so connections do not stall waiting for IPv6 timeouts.",
 			Repair: func(context.Context) (string, error) { return c.network.PreferIPv4() }})
 	}
 	if len(unreached) > 0 {
-		fix := "Prefer IPv4 does not help with this. If this computer reaches the internet only through a proxy, set HTTPS_PROXY " +
-			"in the profile's .env, and icebath's connections go through it."
+		fix := "Prefer IPv4 will not resolve this. If internet access requires a proxy, set HTTPS_PROXY in the profile's .env."
 		if proxied {
-			fix = "Prefer IPv4 does not help with this. Check that the proxy HTTPS_PROXY names is up and is the one this network uses."
+			fix = "Prefer IPv4 will not resolve this. Verify that the proxy configured in HTTPS_PROXY is running and reachable."
 		}
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Neither IPv6 nor IPv4 reaches some hosts icebath uses from this computer",
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Some hosts used by icebath are unreachable over both IPv6 and IPv4",
 			Detail: strings.Join(unreached, ", "), Key: "unreached", Fix: fix})
 	}
 	switch {
 	case len(out) > 0:
 		return out, nil
 	case asked == 0:
-		return []doctor.Finding{{Status: doctor.Good, Text: "The hosts that icebath uses have no IPv6 addresses, so connections use IPv4"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Configured hosts have no AAAA records, so connections use IPv4 directly"}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "The hosts icebath uses answer over IPv6, or this computer has no IPv6 route"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Hosts respond over IPv6 or this machine has no IPv6 route configured"}}, nil
 }
 
-// Where the connections to the hosts the profile uses go first: each provider's address, or the proxy of the profile before it, this
-// computer's own left out. Icebath's own site where none is left
+// targets collects unique external host:port or proxy targets from configured providers and site.
 func (c checks) targets(cfg *config.Config) []target {
 	var hosts []string
 	for _, instance := range c.providers.Instances(cfg) {
@@ -135,7 +130,7 @@ func (c checks) targets(cfg *config.Config) []target {
 			t.port = "443"
 		}
 		if via, err := proxy(&http.Request{Method: http.MethodGet, URL: parsed}); err == nil && via != nil {
-			t = target{host: via.Hostname(), port: via.Port(), shown: "the proxy " + via.Host, proxy: true}
+			t = target{host: via.Hostname(), port: via.Port(), shown: "proxy " + via.Host, proxy: true}
 			if t.port == "" {
 				t.port = map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}[strings.ToLower(via.Scheme)]
 			}
@@ -151,7 +146,7 @@ func (c checks) targets(cfg *config.Config) []target {
 	return out
 }
 
-// The addresses of the host of the family, ip4 or ip6, the address itself for an address of that family
+// addresses resolves IPv4 or IPv6 addresses for host.
 func addresses(ctx context.Context, host, family string) []netip.Addr {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if ip.Unmap().Is4() == (family == "ip4") {
@@ -166,7 +161,7 @@ func addresses(ctx context.Context, host, family string) []netip.Addr {
 	return found
 }
 
-// A connection to the address and port, opened and closed again within the knock
+// knockAt tests a TCP connection to ip:port with the knock timeout.
 func knockAt(ctx context.Context, ip netip.Addr, port string) error {
 	conn, err := httpx.Dialing(&net.Dialer{Timeout: knock})(ctx, "tcp", net.JoinHostPort(ip.String(), port))
 	if err != nil {
@@ -175,13 +170,13 @@ func knockAt(ctx context.Context, ip netip.Addr, port string) error {
 	return conn.Close()
 }
 
-// Whether the connection waited its whole time and gave up
+// timedOut reports whether err indicates a connection timeout.
 func timedOut(err error) bool {
 	var netErr net.Error
 	return errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, syscall.ETIMEDOUT) || errors.As(err, &netErr) && netErr.Timeout()
 }
 
-// Whether the system has no IPv6 route at all, so it refused at once: unreachable network or host, or no address to send from
+// unrouted reports whether err indicates an immediate lack of IPv6 routing rather than a timeout.
 func unrouted(err error) bool {
 	var errno syscall.Errno
 	if !errors.As(err, &errno) {

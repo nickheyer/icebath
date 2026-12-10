@@ -16,9 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The brief report lists a server start that the startup watchdog ended in a separate row, with the reason that the process recorded in
-// a note under it and the time it ended. The processes that were killed or crashed stay under the unexpected exits, and an exit older
-// than a week is left out
+// TestAWatchdogExitIsListedWithItsReason verifies brief status separates recorded exits from unexpected kills/crashes and excludes exits
+// older than one week.
 func TestAWatchdogExitIsListedWithItsReason(t *testing.T) {
 	now := time.Now()
 	started := now.Add(-time.Hour)
@@ -44,34 +43,34 @@ func TestAWatchdogExitIsListedWithItsReason(t *testing.T) {
 
 	sections := report{logs: lg}.Sections(t.Context(), status.Ask{Config: cfg, Depth: status.Brief})
 	if len(sections) != 1 || sections[0].Name != status.Logs || len(sections[0].Rows) != 2 {
-		t.Fatalf("the brief report gave %+v, want the logs section with two rows", sections)
+		t.Fatalf("Sections() brief = %+v, want Logs section with 2 rows", sections)
 	}
 	at, found := started.Local().Format(time.DateTime), now.Local().Format(time.DateTime)
 	unexpected, recorded := sections[0].Rows[0], sections[0].Rows[1]
 	if unexpected.Label != "Unexpected exits" || unexpected.Value != strs.Count(2, "process")+" in the last week" ||
 		unexpected.Mark != status.Warn {
-		t.Errorf("the unexpected exits row is %q %q %v", unexpected.Label, unexpected.Value, unexpected.Mark)
+		t.Errorf("unexpected exits row = %q %q %v", unexpected.Label, unexpected.Value, unexpected.Mark)
 	}
 	wanted := []status.Row{
 		{Label: "icebath terminal 1.0.0", Value: "started " + at + ", found gone " + found + " (crash details in crash.log)"},
 		{Label: "icebath command 1.0.0", Value: "started " + at + ", found gone " + found},
 	}
 	if !slices.EqualFunc(unexpected.Rows, wanted, func(a, b status.Row) bool { return a.Label == b.Label && a.Value == b.Value }) {
-		t.Errorf("the unexpected exits are %+v, want %+v", unexpected.Rows, wanted)
+		t.Errorf("unexpected exits = %+v, want %+v", unexpected.Rows, wanted)
 	}
-	if recorded.Label != "Processes that ended themselves" || recorded.Value != "1 process in the last week" || recorded.Mark != status.Warn ||
+	if recorded.Label != "Recorded exits" || recorded.Value != "1 process in the last week" || recorded.Mark != status.Warn ||
 		len(recorded.Notes) != 1 {
-		t.Errorf("the row for processes that recorded their reason is %q %q %v %q", recorded.Label, recorded.Value, recorded.Mark,
+		t.Errorf("recorded exits row = %q %q %v %q", recorded.Label, recorded.Value, recorded.Mark,
 			recorded.Notes)
 	}
 	if len(recorded.Rows) != 1 {
-		t.Fatalf("the row for processes that recorded their reason lists %+v, want the stalled server start", recorded.Rows)
+		t.Fatalf("recorded exits rows = %+v, want stalled server start", recorded.Rows)
 	}
 	server := recorded.Rows[0]
 	ending := started.Add(5 * time.Minute).Local().Format(time.DateTime)
-	if server.Label != "icebath server 1.0.0" || server.Value != "started "+at+", ended itself "+ending ||
+	if server.Label != "icebath server 1.0.0" || server.Value != "started "+at+", exited "+ending ||
 		!slices.Equal(server.Notes, []string{stalled.Why() + "."}) {
-		t.Errorf("the stalled server start is %q %q %q, want the time it ended and the reason it recorded", server.Label, server.Value,
+		t.Errorf("stalled server row = %q %q %q, want exit time and recorded reason", server.Label, server.Value,
 			server.Notes)
 	}
 }

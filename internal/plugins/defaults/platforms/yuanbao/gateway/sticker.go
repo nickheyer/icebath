@@ -11,15 +11,15 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// One of Yuanbao's own stickers: what it is called, the number Yuanbao knows it by, and words for what it shows
+// Sticker describes a built-in Yuanbao sticker entry with its ID and search keywords.
 type Sticker struct {
 	Name, ID, About string
 }
 
-// Pack every sticker here belongs to
+// StickerPack is the package ID shared by all built-in Yuanbao stickers.
 const StickerPack = "1003"
 
-// The stickers Yuanbao offers a bot
+// Built-in Yuanbao bot stickers.
 var stickers = []Sticker{
 	{"六六六", "278", "666 厉害 牛 棒 绝了 好强 awesome"},
 	{"我想开了", "262", "想开 佛系 释怀 顿悟 看淡了 无所谓"},
@@ -82,8 +82,7 @@ var stickers = []Sticker{
 	{"烟花", "258", "庆典 漂亮 新年 嘭 绽放 节日快乐"},
 }
 
-// The sticker a name or a number stands for: the one called exactly so or numbered so, then one whose name holds the word or is held
-// by it, then one whose words for what it shows hold it, then the nearest by spelling
+// StickerOf resolves a sticker by exact name or ID, substring match, keyword match, or fuzzy match.
 func StickerOf(query string) (Sticker, bool) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -105,29 +104,28 @@ func StickerOf(query string) (Sticker, bool) {
 			return one, true
 		}
 	}
-	// A name spelled a little off still finds its sticker, and a word that is near nothing finds none
+	// Fall back to fuzzy matching when spelling is close, returning nothing for unrelated queries.
 	if near := Stickers(query, 1); len(near) > 0 && scored(near[0], query) >= nearEnough {
 		return near[0], true
 	}
 	return Sticker{}, false
 }
 
-// How well a sticker has to answer a name that is none of its own to be taken for it: most of the name's letters are the sticker's
+// Minimum fuzzy score required for StickerOf to accept a match.
 const nearEnough = 50
 
-// Any one of the stickers
+// AnySticker returns a random built-in sticker.
 func AnySticker() Sticker { return stickers[rand.IntN(len(stickers))] }
 
-// What divides the words of a sticker's name, which a search looks past
+// Separators ignored when normalizing sticker search strings.
 var divides = regexp.MustCompile(`[\s\v\x{85}\p{Z}\-_·.,，。!！?？"“”'‘'、/\\]+`)
 
-// Text as a search compares it: in one form of each letter and in small letters
+// folded normalizes Unicode width/compatibility forms and case for sticker matching.
 func folded(text string) string {
 	return strings.ToLower(strings.TrimSpace(norm.NFKC.String(text)))
 }
 
-// How well a text answers a search, a hundred for the text itself: holding the search whole counts most, then sharing its letters,
-// its pairs of letters and its letters in their order
+// answers scores how well text matches query (0-100) using exact, substring, character-overlap, subsequence, and bigram similarity.
 func answers(text, query string) float64 {
 	hay, q := folded(text), folded(query)
 	if hay == "" || q == "" {
@@ -146,7 +144,7 @@ func answers(text, query string) float64 {
 	consider(length >= 2 && strings.HasPrefix(hay, q), 88)
 	consider(len(packedQuery) > 0 && strings.Contains(string(packedHay), string(packedQuery)), 86)
 	if len(packedQuery) > 0 {
-		// Letters of the search the text has, each counted as often as the text has it
+		// Count matching runes respecting duplicate multiplicity in text.
 		left := map[rune]int{}
 		for _, r := range packedHay {
 			left[r]++
@@ -159,7 +157,7 @@ func answers(text, query string) float64 {
 			}
 		}
 		consider(true, float64(shared)/float64(len(packedQuery))*62)
-		// Letters of the search found in the text in their order
+		// Count query runes appearing in order within text.
 		at := 0
 		for _, r := range packedHay {
 			if at < len(packedQuery) && r == packedQuery[at] {
@@ -189,7 +187,7 @@ func answers(text, query string) float64 {
 	return best
 }
 
-// How well a sticker answers a search: by its name, by the words for what it shows, which count a little less, or by its number
+// scored returns the highest match score across a sticker's name, keywords, and ID.
 func scored(one Sticker, query string) float64 {
 	number := 0.0
 	if q := folded(query); one.ID == q {
@@ -200,8 +198,7 @@ func scored(one Sticker, query string) float64 {
 	return max(answers(one.Name, query), answers(one.About, query)*0.88, number)
 }
 
-// The stickers that answer a search best, the best first and so many at most: the first of them all for no search, and only those
-// that come near the best for one
+// Stickers returns up to limit matching stickers sorted by relevance, or the first limit stickers if query is empty.
 func Stickers(query string, limit int) []Sticker {
 	if limit == 0 {
 		limit = 10
@@ -239,7 +236,7 @@ func Stickers(query string, limit int) []Sticker {
 	return out
 }
 
-// The part of a body that shows the sticker, which Yuanbao reads the sticker of from its fields in this order
+// element encodes the sticker into a TIMFaceElem payload with Yuanbao's expected field order.
 func (s Sticker) element() element {
 	data, _ := json.Marshal(struct {
 		ID      string `json:"sticker_id"`

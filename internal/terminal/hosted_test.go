@@ -10,7 +10,7 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// Places commands run in: one that is part of this computer, and one that sees the profile's folder under a path of its own
+// places provides local, container, and remote test backends.
 type places struct{}
 
 func (places) Backends() []Backend {
@@ -47,25 +47,25 @@ func TestPathsOfASandboxAndOfThisComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if tm.Sandboxed(in("here")) || !tm.Sandboxed(in("box")) || !tm.Sandboxed(in("far")) || tm.Sandboxed(in("nowhere")) {
-		t.Error("which places see files of their own is told wrong")
+		t.Error("Sandboxed returned unexpected result")
 	}
-	// A file of the caches is named by the sandbox as the sandbox sees the cache, and stands for the file kept here
+	// Sandbox paths inside CacheDirs map back to host files.
 	if seen := tm.Visible(in("box"), kept); seen != "/root/.icebath/cache/images/img_1.png" {
-		t.Errorf("the sandbox sees the file at %q", seen)
+		t.Errorf("Visible returned %q", seen)
 	}
 	for backend, named := range map[string]string{"box": "/root/.icebath/cache/images/img_1.png", "here": kept, "far": kept} {
 		if host := tm.Hosted(in(backend), named); host != kept {
-			t.Errorf("%s names %q, which stands for %q", backend, named, host)
+			t.Errorf("Hosted(%s, %q) = %q, want %q", backend, named, host, kept)
 		}
 	}
-	// A path outside the caches stands for no file here, nor does a cache itself or a path that climbs out of one
+	// Paths outside CacheDirs, bare cache directories, and traversal paths do not resolve to host files.
 	for _, named := range []string{"/root/.icebath/auth.json", "/root/.icebath/cache/images", "/root/.icebath/cache/images/../../auth.json",
 		"/etc/passwd", "cache/images/img_1.png", "", filepath.Join(profile, "auth.json"), filepath.Join(profile, "cache", "images")} {
 		if host := tm.Hosted(in("box"), named); host != "" {
-			t.Errorf("%q stands for %q", named, host)
+			t.Errorf("Hosted(%q) = %q, want empty", named, host)
 		}
 	}
-	// A path under the folder a sandbox shares with this computer is a path of that folder here
+	// Paths under the mounted host folder map to the corresponding host path.
 	shared := filepath.Join(dir, "project")
 	for _, c := range []struct{ path, mount, want string }{{"/workspace/a/b.png", "/workspace", filepath.Join(shared, "a", "b.png")},
 		{"/workspace", "/workspace/", shared}, {"/workspace2/a.png", "/workspace", ""}, {"/elsewhere/a.png", "/workspace", ""},
@@ -75,6 +75,6 @@ func TestPathsOfASandboxAndOfThisComputer(t *testing.T) {
 		}
 	}
 	if got := Unmounted("/workspace/a.png", "", "/workspace"); got != "" {
-		t.Errorf("a sandbox without a shared folder gave %q", got)
+		t.Errorf("Unmounted without host folder = %q, want empty", got)
 	}
 }

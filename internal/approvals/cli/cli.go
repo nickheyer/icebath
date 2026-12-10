@@ -20,15 +20,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Exit code a command ends with, which main hands to the shell without printing anything
+// Exit code returned directly to the shell without additional error output.
 type exit int
 
 func (e exit) Error() string { return "" }
 func (e exit) ExitCode() int { return int(e) }
 
 const usage = "Usage: icebath approvals <command>\n\nCommands:\n  list       Show what runs without asking\n" +
-	"  allow      Let a command or a pattern run without asking\n  remove     Ask again before a command or a pattern\n" +
-	"  mode       Set when the agent asks\n  suggest    Suggest commands from your past approvals\n" +
+	"  allow      Allow a command or pattern without approval\n  remove     Require approval again for a command or pattern\n" +
+	"  mode       Set the approval policy\n  suggest    Suggest allowlist entries from past approvals\n" +
 	"  test       Show whether a command would run, ask first or be refused\n\nRun icebath approvals <command> -h for more.\n"
 
 type commands struct{}
@@ -43,9 +43,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "approvals",
 		GroupID: cli.GroupSafety,
 		Short:   "Manage commands allowed without approval",
-		Long: "The agent asks before it runs a risky command, unless the command runs without asking. list shows what runs without asking, " +
-			"allow and remove change it, and mode sets when the agent asks. suggest proposes commands from the ones you approved before. test " +
-			"shows what would happen to a command, without running it.",
+		Long: "Manage when the agent asks for approval before risky commands. Use list to inspect allowed commands, allow and remove to edit " +
+			"entries, mode to change the policy, suggest to propose frequent approvals, and test to check how a command evaluates without running it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fmt.Fprint(cmd.OutOrStdout(), usage)
@@ -63,8 +62,8 @@ func suggest(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "suggest",
 		Short: "Suggest commands to allow from your past approvals",
-		Long: "Reads the risky commands you approved in past sessions and proposes the ones you approved often as allowed commands. Nothing " +
-			"changes until you run suggest again with --apply and the numbers of the proposals you want.",
+		Long: "Scan past session history for frequently approved risky commands and propose allowlist patterns. Nothing is modified until you " +
+			"rerun suggest with --apply and the chosen proposal numbers.",
 		Example: "  icebath approvals suggest\n  icebath approvals suggest --apply 1,3",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -113,14 +112,14 @@ func suggest(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&apply, "apply", "", "Proposal numbers to allow without asking, such as 1,3")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
-	cmd.Flags().IntVar(&days, "days", 90, "How many days of history to read, 0 reads all of it")
-	cmd.Flags().IntVar(&least, "min-count", 2, "How many approvals a command needs before it is proposed")
-	cmd.Flags().IntVar(&limit, "limit", 20, "Largest number of proposals to show")
-	cmd.Flags().StringVar(&store, "db", "", "Name of the session store to read instead of the profile's own store")
+	cmd.Flags().IntVar(&days, "days", 90, "Days of history to scan (0 scans all history)")
+	cmd.Flags().IntVar(&least, "min-count", 2, "Minimum approvals required before suggesting a pattern")
+	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum number of proposals to display")
+	cmd.Flags().StringVar(&store, "db", "", "Session store name to read instead of the profile default")
 	return cmd
 }
 
-// Numbers like 1,3 as indexes counted from 0, each in range and once
+// Parse comma-separated 1-based proposal numbers into deduplicated 0-based indices.
 func selection(spec string, total int) ([]int, error) {
 	var indices []int
 	for _, part := range strings.Split(spec, ",") {
@@ -129,7 +128,7 @@ func selection(spec string, total int) ([]int, error) {
 		}
 		n, err := strconv.Atoi(part)
 		if err != nil {
-			return nil, fmt.Errorf("“%s” is not a number. Give the numbers of the proposals, such as 1,3.", part)
+			return nil, fmt.Errorf("%q is not a number. Provide proposal numbers such as 1,3.", part)
 		}
 		if n < 1 || n > total {
 			return nil, fmt.Errorf("There is no proposal %d. Give numbers from 1 to %s.", n, strs.Number(float64(total)))
@@ -164,10 +163,10 @@ func render(out io.Writer, proposals []*approvalsv1.Proposal, days int) {
 			fmt.Fprintf(out, "       Kind: %s\n", class)
 		}
 		for _, example := range p.GetExamples() {
-			fmt.Fprintf(out, "       Such as: %s\n", example)
+			fmt.Fprintf(out, "       Example: %s\n", example)
 		}
 	}
-	fmt.Fprint(out, "\nNothing has changed yet. Let the ones you want run without asking by their numbers:\n  icebath approvals suggest --apply 1,3\n")
+	fmt.Fprint(out, "\nNothing has changed yet. Apply the entries you want by proposal number:\n  icebath approvals suggest --apply 1,3\n")
 }
 
 func listJSON(out io.Writer, store string, days int, proposals []*approvalsv1.Proposal) error {
@@ -197,7 +196,7 @@ func nonNil(list []string) []string {
 	return list
 }
 
-// JSON indented by two with every character past ASCII escaped
+// JSON indented by two spaces with non-ASCII characters escaped.
 func printJSON(out io.Writer, value any) error {
 	var b bytes.Buffer
 	encoder := json.NewEncoder(&b)
@@ -226,7 +225,7 @@ func ascii(text string) string {
 	return b.String()
 }
 
-// List as JSON with a space after each comma
+// JSON array formatted with a space after each comma.
 func spacedList(items []string) string {
 	parts := make([]string, len(items))
 	for i, item := range items {
@@ -236,7 +235,7 @@ func spacedList(items []string) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// What a verdict means, in words
+// Human-readable verdict summary.
 func decision(verdict string) string {
 	switch verdict {
 	case "allow":
@@ -300,7 +299,7 @@ func test(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 				if v.GetDetail() != "" {
 					fmt.Fprintf(out, "Why:      %s\n", v.GetDetail())
 				}
-				fmt.Fprintln(out, "Forms of the command the checks read:")
+				fmt.Fprintln(out, "Normalized command variants:")
 				for _, variant := range v.GetVariants() {
 					fmt.Fprintf(out, "  - %s\n", variant)
 				}
@@ -311,7 +310,7 @@ func test(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&backend, "env-type", "", "Where the command would run, such as docker, instead of this profile's choice")
+	cmd.Flags().StringVar(&backend, "env-type", "", "Execution environment (such as docker) to evaluate instead of the profile default")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
 	return cmd
 }

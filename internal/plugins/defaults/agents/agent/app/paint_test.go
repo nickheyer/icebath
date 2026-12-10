@@ -19,8 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// TestRunningLineDropsEscapes checks the line for a running call: the step a tool reports, which an MCP server can send, comes without
-// escape sequences or control characters, and the line has no step when the step is blank after that.
+// TestRunningLineDropsEscapes verifies running() strips escape sequences and control chars from MCP progress messages.
 func TestRunningLineDropsEscapes(t *testing.T) {
 	half := 4.0
 	for _, c := range []struct {
@@ -33,23 +32,20 @@ func TestRunningLineDropsEscapes(t *testing.T) {
 		{&agentv1.Progress{Progress: 3, Message: "step\u009b2J two"}, "Running... 3 · step two"},
 	} {
 		if got := running(c.progress); got != c.want {
-			t.Errorf("the running line is %q, want %q", got, c.want)
+			t.Errorf("running() = %q, want %q", got, c.want)
 		}
 	}
 }
 
-// unsafeDrawn is what stored text must never bring to the screen: an SGR sequence and a window title change, or what is left of them
-// once a terminal took the escape, the bell that ends the title change, a carriage return, a right to left override and a hidden TAG
-// character. The theme paints in full colour, so no drawing of its own holds any of these.
+// unsafeDrawn lists terminal control sequences and invisible characters that must never appear in rendered output.
 var unsafeDrawn = []string{"[31m", "]0;x", "\x07", "\r", "\u202e", "\U000E0041"}
 
-// hostile returns text the way a store, a model or a tool can hand it over: the word three times among an SGR sequence, a window title
-// change, a right to left override, a TAG character and a carriage return.
+// hostile wraps word in ANSI escapes, OSC titles, bidi overrides, TAG characters, and carriage returns.
 func hostile(word string) string {
 	return "\x1b[31m" + word + "\x1b]0;x\x07 \u202e" + word + "\U000E0041\r" + word
 }
 
-// drawnSafely fails the test when what a site drew holds anything in unsafeDrawn, or does not show the word the site was given.
+// drawnSafely asserts drawn omits unsafeDrawn sequences and preserves the visible word.
 func drawnSafely(t *testing.T, site, drawn, word string) {
 	t.Helper()
 	for _, bad := range unsafeDrawn {
@@ -62,7 +58,7 @@ func drawnSafely(t *testing.T, site, drawn, word string) {
 	}
 }
 
-// rowTexts returns the text of drawn rows, one row a line.
+// rowTexts joins drawn row strings with newlines.
 func rowTexts(rows []row) string {
 	texts := make([]string, len(rows))
 	for i, r := range rows {
@@ -71,17 +67,12 @@ func rowTexts(rows []row) string {
 	return strings.Join(texts, "\n")
 }
 
-// TestStoredTextDrawsSafely gives every kind of place in the agent screens that draws stored session, model, tool or subagent text a
-// text with an escape sequence, a window title change, a carriage return, a right to left override and a TAG character. It draws each
-// place and checks that none of them reaches the drawing while the words around them still show: session names, the status texts, the
-// transcript, a kept file's path, the goal row, the queue dock and a waiting message put back in the prompt, the question, approval and
-// account limit sheets, the subagent rows, dock and page, the completion menu and the delegate view.
+// TestStoredTextDrawsSafely verifies all rendered UI surfaces sanitize untrusted session, model, tool, and subagent strings.
 func TestStoredTextDrawsSafely(t *testing.T) {
 	look := theme.Blackwall()
 	kit := &tui.Kit{Env: &cards.Env{Theme: look}}
 
-	// Session names: a title, a first message, a subagent's goal, a listed session's title, a window's title, the computer that runs a
-	// session, a folder and a project
+	// Session names, titles, owners, folders, and projects.
 	d := &desk{numbers: map[string]int{}}
 	d.registry = newRegistry(d)
 	d.registry.live["sub"] = &agentv1.LiveSession{SessionId: "sub", Relation: relationSubagent, Goal: hostile("goal")}
@@ -95,7 +86,7 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 	drawnSafely(t, "projectCell from the project", projectCell(&sessionsv1.Session{}, &agentv1.LiveSession{Project: hostile("project")}),
 		"project")
 
-	// The status texts: the terminal's tab title with the model and the project, the session's activity and the workspace chip
+	// Status texts: terminal tab title, session activity, and workspace chip.
 	titled := &chat{title: hostile("tab"), desk: &desk{}, log: transcript{activity: hostile("activity"),
 		state: &agentv1.State{Model: hostile("model"), Project: hostile("project")}}}
 	tab := titled.terminalTitle()
@@ -105,8 +96,7 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 	drawnSafely(t, "the session's activity", titled.status(), "activity")
 	drawnSafely(t, "the workspace chip", titled.SpaceLabel(), "project")
 
-	// The transcript: a notice, a message the user sent, a reply with a tool call, the call's result with a finding of the scanner, an
-	// aside and a running call's step
+	// Transcript entries, tool calls, scanner findings, asides, and running progress.
 	c := &chat{kit: kit, desk: &desk{}, markdown: render.NewMarkdown()}
 	c.painted.owner, c.painted.opens = map[string]part{}, map[string]bool{}
 	c.log.entries = []entry{
@@ -128,7 +118,7 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 	drawnSafely(t, "an aside", rowTexts(c.draw(part{kind: partAside}, 120)), "aside")
 	drawnSafely(t, "a running call's step", running(&agentv1.Progress{Message: hostile("step")}), "step")
 
-	// The path of a file that keeps a tool's full output comes from the stored result, while it is read and once it could not be read
+	// Kept output file paths while loading and after load errors.
 	unread, loading := "/work/"+hostile("kept"), "/work/"+hostile("reading")
 	c.keptFiles = map[string]*keptFile{unread: {err: errors.New("open " + hostile("reason"))}, loading: {reading: true}}
 	kept := (&drawer{c: c, w: 120, look: look}).kept("kept", &toolsapp.Shown{Rows: []string{"one", "two"},
@@ -137,7 +127,7 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 		drawnSafely(t, "a kept file's path", strings.Join(kept, "\n"), word)
 	}
 
-	// The goal row above the prompt, what the judge said and the goal's state
+	// Goal row, judge verdict, and goal state.
 	goaled := &chat{kit: kit, log: transcript{state: &agentv1.State{Goal: &agentv1.Goal{Text: hostile("aim"), Waiting: hostile("waits")}}}}
 	aimed := strings.Join(goaled.goalRow(200), "\n")
 	for _, word := range []string{"aim", "waits"} {
@@ -146,7 +136,7 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 	drawnSafely(t, "goalJudged", goalJudged(&agentv1.Goal{LastVerdict: "done", LastReason: hostile("judged")}), "judged")
 	drawnSafely(t, "goalState", goalState(&agentv1.Goal{Waiting: hostile("waiting")}), "waiting")
 
-	// The queue dock with the subagents that read a steer, and a waiting message put back in the prompt to change
+	// Queue dock and queued message loaded into the composer for editing.
 	queued := &chat{kit: kit, composer: cards.NewComposer(look, keys.Default(), "", nil), log: transcript{queued: &agentv1.Queue{
 		Messages: []*agentv1.Pending{
 			{Id: "m1", Text: hostile("queued"), State: agentv1.PendingState_PENDING_STATE_STEERING, Subagent: hostile("helper")},
@@ -158,11 +148,11 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 		drawnSafely(t, "the queue dock", dock, word)
 	}
 	if _, ok := queued.queue("edit 1"); !ok {
-		t.Fatal("/queue edit 1 did not put the waiting message in the prompt")
+		t.Fatal("/queue edit 1 did not load the queued message into the composer")
 	}
 	drawnSafely(t, "a waiting message put back in the prompt", queued.composer.Value(), "queued")
 
-	// The question sheet with an answer given, the approval sheet and the account limit sheet
+	// Question, approval, and account limit sheets.
 	q := &inquiry{chat: &chat{kit: kit}, marks: map[int]bool{}, set: &agentv1.Questions{Id: "set", From: hostile("asker"),
 		Questions: []*agentv1.Question{{Id: "q1", Text: hostile("question"), Choices: []string{hostile("choice")}}, {Id: "q2", Text: "Which?"}},
 		Answers:   map[string]*agentv1.Answer{"q2": {Values: []string{hostile("answer")}}}}}
@@ -185,8 +175,7 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 		drawnSafely(t, "the account limit sheet", sheet, word)
 	}
 
-	// The subagent rows in the transcript and in the dock: a goal, a model, a note and a tool step with its preview, then a subagent's
-	// page with the files it read, its output and its report, and a status of another kind
+	// Subagent transcript rows, dock, detail page, and status labels.
 	spawned := &chat{kit: kit, desk: &desk{}}
 	spawned.spawn.apply(&agentv1.Subagent{Kind: "start", Id: "a1", Goal: hostile("goal"), Model: hostile("model")})
 	spawned.spawn.apply(&agentv1.Subagent{Kind: "progress", Id: "a1", Text: hostile("note")})
@@ -207,10 +196,10 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 	}
 	drawnSafely(t, "statusWord", statusWord(hostile("status")), "status")
 
-	// The completion menu's label for an offer
+	// Completion menu offer labels.
 	drawnSafely(t, "a completion's label", offerLabel(hostile("label"), "/x"), "label")
 
-	// The delegate view of a call sent to the background and of a call that finished
+	// Delegate tool view for background and completed calls.
 	for _, each := range []struct {
 		result map[string]any
 		words  []string
@@ -226,7 +215,7 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 		}
 		shown := delegateResult(toolsapp.Call{Result: string(result)}, 80, look)
 		if shown == nil {
-			t.Fatalf("the delegate view shows nothing for %s", result)
+			t.Fatalf("delegateResult() returned nil for %s", result)
 		}
 		view := strings.Join(append([]string{shown.Head}, shown.Rows...), "\n")
 		for _, word := range each.words {

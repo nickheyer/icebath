@@ -22,11 +22,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// lockWait is how long a test waits for what must happen at once before it fails. It only fails a test, it never paces one
+// lockWait bounds test waits for operations that should complete promptly under concurrency.
 const lockWait = 30 * time.Second
 
-// guardRows is what the test's store keeps of one session: its model settings, its failure cooldown and its counters with the recovery
-// deadline
+// guardRows stores in-memory per-session state for guardStore.
 type guardRows struct {
 	settings map[string]any
 	until    time.Time
@@ -34,10 +33,7 @@ type guardRows struct {
 	counters sessions.Counters
 }
 
-// guardStore is a session store of the test's own that keeps, for each session apart, what the compressor stores of it, in memory and safe
-// for the engine's callers on goroutines of their own. It writes out every method of the store the compressor calls (PatchAtTip,
-// ConfigValue, RecordCooldown, ClearCooldown, ActiveCooldown, CooldownSnapshot, RestoreCooldown, Counters, SetCounter, Overloaded and
-// SetRecovery), each as the store's contract states it
+// guardStore is an in-memory thread-safe sessions.Store test double implementing all persistence methods called by compressor.
 type guardStore struct {
 	sessions.Store
 	mu   sync.Mutex
@@ -48,7 +44,7 @@ func newGuardStore() *guardStore {
 	return &guardStore{rows: map[string]*guardRows{}}
 }
 
-// of returns the rows of the session, made the first time. Called with the lock held
+// of returns or initializes guardRows for id. Caller must hold s.mu.
 func (s *guardStore) of(id string) *guardRows {
 	rows, ok := s.rows[id]
 	if !ok {
@@ -145,7 +141,7 @@ func (s *guardStore) SetCounter(_ context.Context, id string, counter sessions.C
 	case sessions.CounterOverload:
 		rows.counters.Overload = max(value, 0)
 	default:
-		return fmt.Errorf("the test's store keeps no counter %v", counter)
+		return fmt.Errorf("unsupported test store counter: %v", counter)
 	}
 	return nil
 }
@@ -165,7 +161,7 @@ func (s *guardStore) SetRecovery(_ context.Context, id string, deadline time.Tim
 	return nil
 }
 
-// held returns what the store keeps of every session, as text, to tell whether anything was written
+// held returns a string snapshot of all session state for mutation assertions.
 func (s *guardStore) held() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -178,7 +174,7 @@ func (s *guardStore) held() string {
 	return fmt.Sprintf("%+v", out)
 }
 
-// heldOf returns what the store keeps of the session, as text
+// heldOf returns a string snapshot of session id's state.
 func (s *guardStore) heldOf(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,7 +183,7 @@ func (s *guardStore) heldOf(id string) string {
 	return fmt.Sprintf("%+v", kept)
 }
 
-// setting returns the value the store keeps under the key of the session's model settings, and whether it keeps one
+// setting returns the stored model config value for id and key, if present.
 func (s *guardStore) setting(id, key string) (any, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,8 +191,7 @@ func (s *guardStore) setting(id, key string) (any, bool) {
 	return value, ok
 }
 
-// heldMeasure is a measure of a model's window that tells entered each time it is asked, and answers window once it is freed, 0 when the
-// caller's context ends first
+// heldMeasure blocks context-window measurement until released or ctx cancels.
 type heldMeasure struct {
 	entered chan struct{}
 	release chan struct{}
@@ -218,23 +213,22 @@ func (m *heldMeasure) measure(ctx context.Context, _ provider.Route) int {
 	}
 }
 
-// free lets every measure answer, once
+// free unblocks all waiting measure calls.
 func (m *heldMeasure) free() {
 	m.once.Do(func() { close(m.release) })
 }
 
-// asked waits until the measure is asked, failing the test when it is not
+// asked waits for measure to be entered or fails the test on timeout.
 func (m *heldMeasure) asked(t *testing.T) {
 	t.Helper()
 	select {
 	case <-m.entered:
 	case <-time.After(lockWait):
-		t.Fatal("the window of the summarising model was never measured")
+		t.Fatal("summary model window measurement was never called")
 	}
 }
 
-// compressorSettings returns the settings of the profile default in a folder of the test's own, the compressor's settings declared and the
-// values given set
+// compressorSettings creates a temporary Config loaded on the default profile with values applied.
 func compressorSettings(t *testing.T, values map[string]any) *config.Config {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -255,19 +249,17 @@ func compressorSettings(t *testing.T, values map[string]any) *config.Config {
 	return settings
 }
 
-// newCompressor returns the built-in compressor as its kind makes it
+// newCompressor creates an unbound built-in compressor engine.
 func newCompressor() contexts.Engine {
 	var registry contexts.Registry
 	Register(&registry)
 	return registry.Kinds()[0].New()
 }
 
-// lockSummary is what the summarising model of the lock rig answers every summary with
+// lockSummary is the canned summary returned by heldWire in concurrency tests.
 const lockSummary = "The user asked twelve questions about the build and each was answered."
 
-// lockRig returns the built-in compressor as its kind makes it, bound to the session s1 of a store of the test's own on acme/big-1 with a
-// 200,000-token window, whose summarising model is acme/fast-1, a model of its own whose window measure answers and which answers every
-// summary at once
+// lockRig binds a new compressor to session s1 on acme/big-1 with a fast-answering auxiliary wire and custom measure hook.
 func lockRig(t *testing.T, measure func(ctx context.Context, route provider.Route) int) (contexts.Engine, *contexts.Env, *guardStore) {
 	t.Helper()
 	settings := compressorSettings(t, nil)
@@ -281,7 +273,7 @@ func lockRig(t *testing.T, measure func(ctx context.Context, route provider.Rout
 	return engine, env, store
 }
 
-// auxOn returns the helper models of a session of the settings, whose summarising model acme/fast-1 answers on the wire
+// auxOn creates an auxiliary client backed by wire on acme/fast-1.
 func auxOn(settings *config.Config, wire *heldWire) *auxiliary.Client {
 	wires := &transport.Registry{}
 	wires.Register(wire)
@@ -289,7 +281,7 @@ func auxOn(settings *config.Config, wire *heldWire) *auxiliary.Client {
 		Main: provider.Route{Provider: "acme", Model: "fast-1", Mode: provider.ModeAnthropicMessages}}
 }
 
-// lockTranscript returns twelve exchanges of a user's question and a long reply, which hold a middle to summarize
+// lockTranscript generates 12 long user/assistant message pairs for compression tests.
 func lockTranscript() []*sessionsv1.Message {
 	var messages []*sessionsv1.Message
 	for i := range 12 {
@@ -300,7 +292,7 @@ func lockTranscript() []*sessionsv1.Message {
 	return messages
 }
 
-// returnsAtOnce runs the call on a goroutine of its own and fails the test when it does not return
+// returnsAtOnce runs call in a goroutine and fails if it blocks past lockWait.
 func returnsAtOnce(t *testing.T, what string, call func()) {
 	t.Helper()
 	done := make(chan struct{})
@@ -311,17 +303,17 @@ func returnsAtOnce(t *testing.T, what string, call func()) {
 	select {
 	case <-done:
 	case <-time.After(lockWait):
-		t.Fatalf("%s did not return while the summarising model's window was measured", what)
+		t.Fatalf("%s blocked while measuring summary model window", what)
 	}
 }
 
-// compressedBy is what one Compress returned
+// compressedBy captures the return values of an asynchronous Compress call.
 type compressedBy struct {
 	result *contexts.Result
 	err    error
 }
 
-// compressAside runs Compress on a goroutine of its own and returns what it returns once it does
+// compressAside invokes engine.Compress asynchronously and returns its result channel.
 func compressAside(ctx context.Context, engine contexts.Engine, env *contexts.Env, request *contexts.Request) <-chan compressedBy {
 	done := make(chan compressedBy, 1)
 	go func() {
@@ -331,29 +323,26 @@ func compressAside(ctx context.Context, engine contexts.Engine, env *contexts.En
 	return done
 }
 
-// compressionReturned waits for a Compress to return, failing the test when it does not
+// compressionReturned waits for an asynchronous Compress call to complete.
 func compressionReturned(t *testing.T, done <-chan compressedBy) compressedBy {
 	t.Helper()
 	select {
 	case got := <-done:
 		return got
 	case <-time.After(lockWait):
-		t.Fatal("the compression did not return")
+		t.Fatal("Compress timed out")
 	}
 	return compressedBy{}
 }
 
-// steady returns the status without the seconds a hold-off has left, which run down on their own
+// steady strips volatile countdown seconds from status.Blocked for comparison.
 func steady(status contexts.Status) contexts.Status {
 	status.Blocked, _, _ = strings.Cut(status.Blocked, ":")
 	return status
 }
 
-// While a check of the summarising model's window waits on the network, the engine's lock is free: the status, the provider's count, a new
-// binding and a compaction another engine stored are each taken at once, the compaction counted. A caller that finds the check running
-// waits for it only as long as its own context lasts, and the caller of the check returns once its context ends, a check it stopped being
-// no verdict, so the next check asks again (owner's item 2; upstream compress keeps no lock across the summary call and judges each write
-// by _caller_attempt_is_current, agent/conversation_compression.py:302-310)
+// Verify that c.mu is released during feasibility window measurement, allowing Status, Observe, Bind, and Settled to run immediately,
+// and that cancelled checks do not poison future checks.
 func TestTheEngineAnswersWhileTheSummaryModelsWindowIsMeasured(t *testing.T) {
 	t.Parallel()
 	measure := newHeldMeasure(1_000_000)
@@ -372,22 +361,22 @@ func TestTheEngineAnswersWhileTheSummaryModelsWindowIsMeasured(t *testing.T) {
 	returnsAtOnce(t, "Status", func() { engine.Status() })
 	returnsAtOnce(t, "Observe", func() { engine.Observe(&provider.Usage{Input: 20_000, Output: 500}) })
 	returnsAtOnce(t, "Bind", func() { engine.Bind(env) })
-	returnsAtOnce(t, "Settled for a compaction stored elsewhere", func() {
+	returnsAtOnce(t, "Settled(Elsewhere)", func() {
 		engine.Settled(contexts.Outcome{Stored: true, Elsewhere: true, Size: contexts.Sized{Tokens: 30_000}})
 	})
 	if status := engine.Status(); status.Compressions != before.Compressions+1 || !status.Awaiting || status.After != 30_000 {
-		t.Errorf("a compaction stored elsewhere while the window was measured left %d compressions, awaiting %v, %d tokens after",
+		t.Errorf("external compaction during window check: compressions=%d awaiting=%v after=%d",
 			status.Compressions, status.Awaiting, status.After)
 	}
 
 	waiting, give := context.WithCancel(t.Context())
-	returnsAtOnce(t, "Due behind the running check, its context ended", func() {
+	returnsAtOnce(t, "cancelled Due waiting on active probe", func() {
 		go give()
 		engine.Due(waiting, minimumWindow)
 	})
 	select {
 	case <-measure.entered:
-		t.Error("a caller that found the check running measured the window again")
+		t.Error("concurrent Due started a duplicate window measurement")
 	default:
 	}
 
@@ -395,45 +384,40 @@ func TestTheEngineAnswersWhileTheSummaryModelsWindowIsMeasured(t *testing.T) {
 	select {
 	case <-due:
 	case <-time.After(lockWait):
-		t.Fatal("Due did not return once its context ended")
+		t.Fatal("Due did not exit after context cancellation")
 	}
 	measure.free()
-	returnsAtOnce(t, "Due after a stopped check", func() { engine.Due(t.Context(), minimumWindow) })
+	returnsAtOnce(t, "Due after cancelled probe", func() { engine.Due(t.Context(), minimumWindow) })
 	select {
 	case <-measure.entered:
 	default:
-		t.Error("the check after one its caller stopped did not measure the window again")
+		t.Error("Due did not re-measure window after previous probe was cancelled")
 	}
 }
 
-// A compression waiting on the network keeps the engine until another attempt claims it. A later live compression or the end of the
-// session claims it: the blocked one then returns a cancellation and no result, and the engine's status and the store stay as the claim
-// left them. A later compression whose context already ended claims nothing: it returns its own stop at once, and the blocked one, once
-// the network answers, still comes to the summary it was made for (owner's item 2; upstream _caller_attempt_is_current,
-// agent/conversation_compression.py:302-310, a superseded attempt never writes; RV4 fault 6: a try whose context already ended never takes
-// the engine from the try after it)
+// Verify that a newer live Compress or End supersedes a blocked Compress, whereas an already-cancelled Compress does not.
 func TestABlockedCompressionKeepsTheEngineUntilAnotherClaimsIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		claim func(t *testing.T, engine contexts.Engine, env *contexts.Env)
-		// The blocked compression keeps the engine and comes to its summary
+		// keeps indicates the blocked compression retains ownership and finishes.
 		keeps bool
 	}{
-		{name: "a later live compression", claim: func(t *testing.T, engine contexts.Engine, env *contexts.Env) {
+		{name: "newer live compression", claim: func(t *testing.T, engine contexts.Engine, env *contexts.Env) {
 			result, err := engine.Compress(t.Context(), env, &contexts.Request{Messages: microTranscript(), Deterministic: true})
 			if err != nil || result == nil {
-				t.Fatalf("the later compression came to %v (%v)", result, err)
+				t.Fatalf("newer Compress = (%v, %v)", result, err)
 			}
 		}},
-		{name: "the end of the session", claim: func(_ *testing.T, engine contexts.Engine, _ *contexts.Env) { engine.End(nil) }},
-		{name: "a later compression whose context already ended", keeps: true, claim: func(t *testing.T, engine contexts.Engine,
+		{name: "session End", claim: func(_ *testing.T, engine contexts.Engine, _ *contexts.Env) { engine.End(nil) }},
+		{name: "already-cancelled compression", keeps: true, claim: func(t *testing.T, engine contexts.Engine,
 			env *contexts.Env) {
 			ended, end := context.WithCancel(t.Context())
 			end()
 			if result, err := engine.Compress(ended, env, &contexts.Request{Messages: microTranscript()}); !errors.Is(err, context.Canceled) ||
 				result != nil {
-				t.Fatalf("a compression whose context ended came to %v (%v), not its stop", result, err)
+				t.Fatalf("cancelled Compress = (%v, %v), want (nil, context.Canceled)", result, err)
 			}
 		}},
 	} {
@@ -450,38 +434,33 @@ func TestABlockedCompressionKeepsTheEngineUntilAnotherClaimsIt(t *testing.T) {
 			got := compressionReturned(t, done)
 			if c.keeps {
 				if got.err != nil || got.result == nil || got.result.Record.Method != "llm_summary" {
-					t.Errorf("the compression a stopped try left the engine to came to %v (%v), not its summary", got.result, got.err)
+					t.Errorf("blocked Compress = (%v, %v), want llm_summary", got.result, got.err)
 				}
 				return
 			}
 			if !errors.Is(got.err, context.Canceled) || got.result != nil {
-				t.Errorf("the compression another attempt took the engine from returned %v with %v, not a cancellation and no result", got.err,
-					got.result)
+				t.Errorf("superseded Compress = (%v, %v), want (nil, context.Canceled)", got.result, got.err)
 			}
 			if after := steady(engine.Status()); !reflect.DeepEqual(after, status) {
-				t.Errorf("the compression another attempt took the engine from changed its status from %+v to %+v", status, after)
+				t.Errorf("superseded Compress changed status: %+v -> %+v", status, after)
 			}
 			if after := store.held(); after != held {
-				t.Errorf("the compression another attempt took the engine from wrote %s over %s", after, held)
+				t.Errorf("superseded Compress mutated store: %s -> %s", held, after)
 			}
 		})
 	}
 }
 
-// The put-back of a compression given up returns whether the compression is still blocked on the network or returned its stop, and keeps
-// what a compaction another engine stored meanwhile set: the count of compactions, the provider's count awaited, and the trim runway it
-// cleared, which comes back neither in memory nor in the store (owner's item 2: the rollback no longer waits for a lock the unwinding
-// compression holds; upstream _caller_attempt_is_current and the snapshot restore of a cancelled attempt,
-// agent/conversation_compression.py:302-310; RV4 fault 8: the restore no longer stores the runway)
+// Verify that Snapshot rollback of a cancelled compression preserves external compaction state (compressions, awaiting, pruneRearm).
 func TestARestoreAfterAGivenUpCompressionKeepsWhatAnotherStored(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
-		// The compression returned its stop before the put-back
+		// stopFirst cancels the blocked Compress before calling restore.
 		stopFirst bool
 	}{
-		{name: "while the compression is still blocked"},
-		{name: "after the compression returned its stop", stopFirst: true},
+		{name: "while compression is still blocked"},
+		{name: "after compression returned cancellation", stopFirst: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -502,41 +481,40 @@ func TestARestoreAfterAGivenUpCompressionKeepsWhatAnotherStored(t *testing.T) {
 			defer stop()
 			done := compressAside(ctx, engine, env, &contexts.Request{Messages: lockTranscript(), Tokens: 150_000})
 			measure.asked(t)
-			returnsAtOnce(t, "Settled for a compaction stored elsewhere", func() {
+			returnsAtOnce(t, "Settled(Elsewhere)", func() {
 				engine.Settled(contexts.Outcome{Stored: true, Elsewhere: true, Size: contexts.Sized{Tokens: 30_000}})
 			})
 			if c.stopFirst {
 				stop()
 				if got := compressionReturned(t, done); !errors.Is(got.err, context.Canceled) || got.result != nil {
-					t.Fatalf("the stopped compression returned %v with %v", got.err, got.result)
+					t.Fatalf("cancelled Compress = (%v, %v)", got.err, got.result)
 				}
 			}
-			returnsAtOnce(t, "The put-back of the compression", restore)
+			returnsAtOnce(t, "Snapshot restore", restore)
 			if status := engine.Status(); status.Compressions != before.Compressions+1 || !status.Awaiting || status.After != 30_000 {
-				t.Errorf("the put-back undid the compaction stored elsewhere: %d compressions, awaiting %v, %d tokens after",
+				t.Errorf("restore clobbered external compaction: compressions=%d awaiting=%v after=%d",
 					status.Compressions, status.Awaiting, status.After)
 			}
 			held.mu.Lock()
 			kept := held.pruneRearm
 			held.mu.Unlock()
 			if kept != (contexts.Sized{}) {
-				t.Errorf("the put-back brought back the runway %v the compaction stored elsewhere cleared", kept)
+				t.Errorf("restore resurrected in-memory pruneRearm=%v", kept)
 			}
 			if stored, ok := store.setting("s1", pruneRearmKey); ok {
-				t.Errorf("the put-back stored the runway %v the compaction stored elsewhere cleared", stored)
+				t.Errorf("restore resurrected stored pruneRearm=%v", stored)
 			}
 			if !c.stopFirst {
 				stop()
 				if got := compressionReturned(t, done); !errors.Is(got.err, context.Canceled) || got.result != nil {
-					t.Errorf("the stopped compression returned %v with %v", got.err, got.result)
+					t.Errorf("cancelled Compress = (%v, %v)", got.err, got.result)
 				}
 			}
 		})
 	}
 }
 
-// stuckMeasure is a measure of a model's window whose first ask ignores its caller's context and holds until it is freed, then answers
-// late, and whose every later ask answers window at once. entered is told the number of each ask
+// stuckMeasure blocks its first call until released, ignoring ctx, and returns immediately on subsequent calls.
 type stuckMeasure struct {
 	entered      chan int
 	release      chan struct{}
@@ -563,27 +541,25 @@ func (m *stuckMeasure) measure(context.Context, provider.Route) int {
 	return m.late
 }
 
-// free lets the first ask answer, once
+// free unblocks the first measure call.
 func (m *stuckMeasure) free() {
 	m.once.Do(func() { close(m.release) })
 }
 
-// asked waits for the next ask and returns its number, failing the test when none comes
+// asked waits for the next measure call and returns its call index.
 func (m *stuckMeasure) asked(t *testing.T) int {
 	t.Helper()
 	select {
 	case call := <-m.entered:
 		return call
 	case <-time.After(lockWait):
-		t.Fatal("the window of the summarising model was never measured")
+		t.Fatal("summary model window measurement was never called")
 	}
 	return 0
 }
 
-// A check of the summarising model's window whose caller was stopped, such as a try the watchdog gave up, while the network never answers
-// it, holds nobody up: the next caller takes the check over and runs one of its own at once, and the stuck check, once it answers, takes no
-// effect, so its late window never lowers the trigger (RV4 fault 4: the starter's end is recorded and a waiter that sees it takes the check
-// over; upstream gives up a check with the worker that ran it, agent/conversation_compression.py:646-665)
+// Verify that when a probe's starter context is cancelled while stuck, the next caller takes over with a fresh probe
+// and the late result of the abandoned probe is ignored.
 func TestACheckWhoseCallerWasStoppedIsTakenOver(t *testing.T) {
 	t.Parallel()
 	measure := newStuckMeasure(70_000, 1_000_000)
@@ -591,7 +567,7 @@ func TestACheckWhoseCallerWasStoppedIsTakenOver(t *testing.T) {
 	t.Cleanup(measure.free)
 	before := engine.Status().Threshold
 	if before <= 70_000 {
-		t.Fatalf("the trigger stands at %d, which a window of 70,000 would not lower", before)
+		t.Fatalf("initial threshold %d is not above 70,000", before)
 	}
 	first, stop := context.WithCancel(t.Context())
 	due := make(chan struct{})
@@ -600,44 +576,40 @@ func TestACheckWhoseCallerWasStoppedIsTakenOver(t *testing.T) {
 		engine.Due(first, minimumWindow)
 	}()
 	if call := measure.asked(t); call != 1 {
-		t.Fatalf("the first check was ask %d", call)
+		t.Fatalf("first probe call = %d, want 1", call)
 	}
 	stop()
-	returnsAtOnce(t, "Due behind a check whose caller was stopped", func() { engine.Due(t.Context(), minimumWindow) })
+	returnsAtOnce(t, "Due after cancelled starter", func() { engine.Due(t.Context(), minimumWindow) })
 	select {
 	case call := <-measure.entered:
 		if call != 2 {
-			t.Errorf("the check taken over was ask %d, not the second", call)
+			t.Errorf("takeover probe call = %d, want 2", call)
 		}
 	default:
-		t.Error("the caller behind a check whose caller was stopped did not run a check of its own")
+		t.Error("second caller did not start a fresh window probe")
 	}
 	measure.free()
 	select {
 	case <-due:
 	case <-time.After(lockWait):
-		t.Fatal("the stuck check never returned once it answered")
+		t.Fatal("stuck probe goroutine did not exit after release")
 	}
 	if after := engine.Status().Threshold; after != before {
-		t.Errorf("the check taken over moved the trigger from %d to %d once it answered late", before, after)
+		t.Errorf("abandoned probe changed threshold from %d to %d", before, after)
 	}
 }
 
-// A summary built without a model asks nothing of the summarising model: it neither waits on the check of its route and window nor is
-// refused by it, so the last resort of a request over the window still runs when that model's window can't take the request or its check
-// never answers; a summary that does ask the model is refused by the same check (RV4 fault 5: a Deterministic request skips the feasibility
-// check; owner's item 3, the over-window first stall commits the deterministic summary; upstream escalate_deterministic,
-// agent/conversation_compression.py:1128-1170)
+// Verify that Deterministic Compress skips the auxiliary feasibility check even when window measurement would hang or fail.
 func TestADeterministicSummaryAsksNothingOfTheSummaryModel(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		window int
-		// The check answers at once, rather than never
+		// answers releases measure immediately instead of blocking.
 		answers bool
 	}{
-		{name: "a check that never answers", window: 1_000_000},
-		{name: "a check that refuses the summary model", window: 10_000, answers: true},
+		{name: "hanging window measurement", window: 1_000_000},
+		{name: "too-small auxiliary window", window: 10_000, answers: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -652,11 +624,11 @@ func TestADeterministicSummaryAsksNothingOfTheSummaryModel(t *testing.T) {
 				Deterministic: true, Bypass: true}))
 			if got.err != nil || got.result == nil || got.result.Record.Method != "deterministic_fallback" ||
 				len(got.result.Messages) >= len(messages) {
-				t.Fatalf("the summary built without a model came to %v (%v), not a stand-in summary", got.result, got.err)
+				t.Fatalf("deterministic Compress = (%v, %v), want deterministic_fallback", got.result, got.err)
 			}
 			select {
 			case <-measure.entered:
-				t.Error("the summary built without a model asked for the summarising model's window")
+				t.Error("deterministic Compress invoked auxiliary window measurement")
 			default:
 			}
 			if !c.answers {
@@ -664,7 +636,7 @@ func TestADeterministicSummaryAsksNothingOfTheSummaryModel(t *testing.T) {
 			}
 			if result, err := engine.Compress(t.Context(), env, &contexts.Request{Messages: messages, Tokens: 250_000}); err == nil ||
 				result != nil {
-				t.Errorf("a summary on a model whose window is too small came to %v (%v), not refused", result, err)
+				t.Errorf("non-deterministic Compress with small aux window = (%v, %v), want error", result, err)
 			}
 			measure.asked(t)
 		})

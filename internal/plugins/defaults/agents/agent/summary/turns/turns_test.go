@@ -7,7 +7,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Replies of the agent that carry what their calls took, each at the tier given
+// replies builds a synthetic turn with assistant messages using the given tiers.
 func replies(tiers ...string) []*sessionsv1.Message {
 	out := []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "go"}}
 	for _, tier := range tiers {

@@ -9,13 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// stage finds the pictures that the terminal places by screen position in each composed frame, and passes them to the renderer, which
-// draws them with that frame. Alpha's placedimages.go was the model for it, made general for every card. A card draws its picture rows
-// anywhere. Each picture is drawn together with the frame that shows it, so it follows its box in the same frame whatever moved the box, and
-// shows exactly its visible cells.
-//
-// scene is the last frame's pictures. seen, rev and turned are the frame count and the picture change counts at the last look. hand
-// passes the pictures to the renderer, and closed is set once the window is left.
+// stage tracks placed images in each composed frame and forwards them to the renderer.
 type stage struct {
 	kit    *Kit
 	hand   func(tty.Pictures)
@@ -27,10 +21,7 @@ type stage struct {
 	closed bool
 }
 
-// frame finds the pictures placed by position in a newly composed frame, and passes them to the renderer to draw with that frame. The
-// stage looks through a frame again only after the frame or the pictures changed. When only the pictures' frames moved on, the stage
-// passes the pictures again at their new frames, so an animation writes only its pictures and composes nothing. A model without a stage,
-// such as a bare window manager, does not look for pictures.
+// frame scans lines for placed images when the frame or graphics state changes, and updates animated frames without re-scanning.
 func (s *stage) frame(lines []uv.Line, serial uint64) {
 	if s == nil || s.closed {
 		return
@@ -49,7 +40,7 @@ func (s *stage) frame(lines []uv.Line, serial uint64) {
 	}
 }
 
-// close takes every picture off the screen and has the terminal release every image when the window is left. Nothing is drawn after it.
+// close clears all placed images and releases graphics resources when the window exits.
 func (s *stage) close() {
 	if s == nil || s.closed {
 		return
@@ -62,8 +53,7 @@ func (s *stage) close() {
 	s.kit.Env.Graphics.Release()
 }
 
-// toldGraphics tells whoever keeps it what the terminal was found to draw and the way pictures are drawn in it, off the UI loop, once that
-// changed.
+// toldGraphics invokes the graphics report callback off the UI loop when the terminal's graphics state changes.
 func (k *Kit) toldGraphics() {
 	tell := k.graphics.tell
 	if tell == nil {

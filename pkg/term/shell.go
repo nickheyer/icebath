@@ -5,17 +5,16 @@ import (
 	"sync"
 )
 
-// Variables the terminal sets for every program it starts
+// termEnv lists default terminal environment variables set for child processes.
 var termEnv = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "icebath"}
 
-// Default shell as found the first time one is asked for, looked for once as looking reads the disk and the path
+// defaultPath caches the default shell lookup once to avoid repeated disk scans.
 var defaultPath = sync.OnceValue(defaultShell)
 
-// Program a terminal starts when none is configured, the login shell of the user or the plain shell of the system. The first call looks for
-// it on the disk, so the app asks for it off the UI loop
+// DefaultShell returns the default shell Command; the first call searches disk and should run outside the UI loop.
 func DefaultShell() Command { return Command{Path: defaultPath()} }
 
-// Environment a program on the terminal starts with, the terminal variables set over the given base
+// Environ returns base with terminal environment variables applied and stale size variables stripped.
 func Environ(base []string, version string) []string {
 	out := make([]string, 0, len(base)+len(termEnv)+1)
 	for _, kv := range base {

@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// The systemd unit that runs this process: systemd hands the process an INVOCATION_ID, and the last control group of the process ending
-// in .service names the unit, under a user@ unit for a user's own service manager. Without one, the runit service that runs it
+// supervisor detects a supervising systemd unit from INVOCATION_ID and /proc/self/cgroup, falling back to runit.
 func supervisor() Supervisor {
 	if os.Getenv("INVOCATION_ID") == "" {
 		return runsv()
@@ -39,9 +38,7 @@ func supervisor() Supervisor {
 	return Supervisor{}
 }
 
-// The runit service that runs this process, as termux-services runs services on Termux: runsv is its parent, or the parent of the shell
-// of the service's run script that did not hand itself over, and works in the folder of the service, which is named for it and sits in the
-// folder of every service
+// runsv inspects parent processes up to depth 2 to detect a supervising runsv process and its service directory.
 func runsv() Supervisor {
 	pid := os.Getppid()
 	for range 2 {
@@ -63,13 +60,13 @@ func runsv() Supervisor {
 	return Supervisor{}
 }
 
-// Parent of the process, as its stat file in /proc says; 0 when it can't be read
+// parentOf returns the parent PID for pid from /proc/<pid>/stat, or 0 on error.
 func parentOf(pid int) int {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return 0
 	}
-	// The name in parentheses may hold spaces and parentheses, so the fields are counted after the last closing one: state, then the parent
+	// Process names in /proc/<pid>/stat may contain spaces or parentheses, so parse fields after the last ')'.
 	end := strings.LastIndexByte(string(data), ')')
 	if end < 0 {
 		return 0

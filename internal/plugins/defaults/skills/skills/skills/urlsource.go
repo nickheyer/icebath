@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// A SKILL.md at a URL, with the supporting files it names on the same host
+// urlSource resolves a standalone SKILL.md URL and its same-host referenced files.
 type urlSource struct {
 	r *run
 }
@@ -24,7 +24,7 @@ func (u *urlSource) ID() string { return "url" }
 
 var installableName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
-// Whether a name can be a skill's: a lower case identifier other than the words a page of no name falls back on
+// installable reports whether name is a valid, non-generic skill identifier.
 func installable(name string) bool {
 	candidate := strings.ToLower(strings.TrimSpace(name))
 	switch candidate {
@@ -34,7 +34,7 @@ func installable(name string) bool {
 	return installableName.MatchString(candidate)
 }
 
-// Whether the identifier is an http URL of a markdown file this source takes, rather than a well-known one
+// claims reports whether identifier is an HTTP(S) markdown URL handled here rather than by well-known discovery.
 func (u *urlSource) claims(identifier string) bool {
 	ident := strings.TrimSpace(identifier)
 	lower := strings.ToLower(ident)
@@ -46,8 +46,7 @@ func (u *urlSource) claims(identifier string) bool {
 	return err == nil && strings.HasSuffix(strings.ToLower(parsed.Path), ".md")
 }
 
-// Name of a skill at a URL: its frontmatter's when it is a usable one, otherwise its folder's for a SKILL.md, otherwise its file's. Empty
-// when none is usable
+// urlName derives a skill name from frontmatter, a parent SKILL.md directory, or the markdown filename.
 func urlName(fm skills.Frontmatter, raw string) string {
 	if name, ok := fm["name"].(string); ok && installable(name) {
 		return strings.TrimSpace(name)
@@ -80,7 +79,7 @@ func urlName(fm skills.Frontmatter, raw string) string {
 
 func (u *urlSource) Search(context.Context, string, int, string) []Meta { return nil }
 
-// The page at the URL with its frontmatter and the name it resolves to, false when the URL is not taken or can't be read
+// load fetches and parses a claimed markdown URL along with its resolved skill name.
 func (u *urlSource) load(ctx context.Context, identifier string) (string, string, skills.Frontmatter, string, bool) {
 	if !u.claims(identifier) {
 		return "", "", nil, "", false
@@ -108,7 +107,7 @@ func (u *urlSource) Inspect(ctx context.Context, identifier string) *Meta {
 		Tags: tagsOf(fm.Meta()["tags"]), Extra: map[string]any{"url": target, "awaiting_name": name == ""}}
 }
 
-// The SKILL.md and the supporting files it names on its own host. One that can't be fetched is left out with a warning
+// Fetch downloads SKILL.md and any same-host supporting files, skipping unfetchable optional files with a warning.
 func (u *urlSource) Fetch(ctx context.Context, identifier string) *Bundle {
 	target, text, _, name, ok := u.load(ctx, identifier)
 	if !ok {

@@ -12,9 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/tools"
 )
 
-// Registers Spotify: seven tools that play, find and keep music on a profile's Spotify account, offered after the profile signs in. The
-// sign-in runs in a browser with the user's own app, and its tokens are kept in the profile's folder and renewed. /spotify signs in and
-// controls playback from a session or a terminal
+// Registers Spotify config, tools, RPC service, /spotify slash command, and health/security checks
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	accounts := account.New(registries.Config)

@@ -17,24 +17,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Word of the slash command the verbs are typed after
+// Command is the slash command name handled by Verbs.
 const Command = "security-guidance"
 
-// The words of /security-guidance as sessions, the screen and the Connect service run them, answered in text a user reads
+// Verbs implements /security-guidance subcommands for slash commands, screens, and RPCs.
 type Verbs struct {
 	config   *config.Config
 	guidance *guidance.Guidance
 }
 
-// Who runs words of /security-guidance: the profile they act on, whether a chat app limits the user to some of its commands, who then
-// reads alone, and the folder the session works in, which a path typed without its folder is read from
+// From identifies the caller profile, read-only restrictions, and working folder for path resolution.
 type From struct {
 	Profile string
 	Limited bool
 	Cwd     string
 }
 
-const guide = "/security-guidance — flag dangerous code as the agent writes it\n" +
+const guide = "/security-guidance: flag dangerous code when the agent writes it\n" +
 	"\n" +
 	"  status                  Show status and the response to dangerous code\n" +
 	"  on, off                 Enable or disable for this profile\n" +
@@ -45,12 +44,12 @@ const guide = "/security-guidance — flag dangerous code as the agent writes it
 	"\n" +
 	"Matches can be false positives. The agent must fix the code or explain why it is safe."
 
-// Words of each mode, as status says them
+// modes maps response mode constants to status descriptions.
 var modes = map[string]string{guidance.Warn: "warns the agent and allows the write",
 	guidance.First: "blocks the first matching write per file in a session, then allows retries",
 	guidance.Block: "blocks every write that introduces a dangerous pattern"}
 
-// Runs the line for who typed it, status when it is empty. What it answered, or an error the user reads
+// Run parses and executes a /security-guidance command line.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {
@@ -70,8 +69,8 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	}
 	reads := slices.Contains([]string{"status", "rules", "help", "-h", "--help", "?"}, verb)
 	if from.Limited && !reads {
-		return "", errors.New("You may only read here: /security-guidance " + verb + " changes the settings of this profile or reads its files, " +
-			"which its owner does.")
+		return "", errors.New("Read-only access: /security-guidance " + verb + " modifies profile settings or reads local files, " +
+			"which requires local owner access.")
 	}
 	usage := func(text string) error { return slash.Wrong(Command, text, "Provide the required arguments.") }
 	switch {
@@ -102,7 +101,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		if err := v.Rule(cfg, rest[0], rest[1] == "on"); err != nil {
 			return "", err
 		}
-		return "The pattern " + rest[0] + " is " + rest[1] + " for this profile.", nil
+		return "Pattern " + rest[0] + " is now " + rest[1] + " for this profile.", nil
 	case verb == "scan":
 		if len(rest) == 0 {
 			return "", usage("scan <path>")
@@ -120,21 +119,21 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		}
 		return strings.TrimSpace(guidance.Text(findings)), nil
 	}
-	return "", fmt.Errorf("Unknown command: %s. Use /security-guidance help to list commands.", strs.Typed(words[0].Text))
+	return "", fmt.Errorf("Unknown subcommand: %s. Use /security-guidance help to list commands.", strs.Typed(words[0].Text))
 }
 
-// What the variables of the environment change of what was just set, a sentence, empty when nothing
+// overridden describes active environment variable overrides, if any.
 func (v *Verbs) overridden(cfg *config.Config) string {
 	if over := guidance.Overrides(cfg); len(over) > 0 {
-		return " But " + strs.And(over) + " in this profile's environment."
+		return " Note: " + strs.And(over) + " in this profile's environment."
 	}
 	return ""
 }
 
-// Whether security guidance is on, what it does, the patterns left out and the variables that override the settings
+// status formats the current security guidance configuration and rule counts.
 func (v *Verbs) status(cfg *config.Config) string {
 	if !guidance.On(cfg) {
-		return "Security guidance is off for this profile. Use /security-guidance on to enable warnings about dangerous code." +
+		return "Security guidance is off for this profile. Use /security-guidance on to enable warnings for dangerous code." +
 			v.overridden(cfg)
 	}
 	mode := guidance.Mode(cfg)
@@ -151,14 +150,14 @@ func (v *Verbs) status(cfg *config.Config) string {
 	return said + v.overridden(cfg)
 }
 
-// Every pattern, whether it warns, and how often it matched since icebath started
+// rules lists all patterns with their enabled state and match counts.
 func (v *Verbs) rules(cfg *config.Config) string {
 	off := cfg.GetStringSlice(securityguidanceconfig.RulesOff)
 	counts := map[string]int{}
 	for _, t := range v.guidance.Tallies() {
 		counts[t.Rule] += t.Count
 	}
-	lines := []string{"Patterns of dangerous code:"}
+	lines := []string{"Dangerous code patterns:"}
 	for _, rule := range guidance.Rules {
 		state := "on"
 		switch {
@@ -176,10 +175,10 @@ func (v *Verbs) rules(cfg *config.Config) string {
 	return strings.Join(lines, "\n")
 }
 
-// Turns one pattern on or off for the profile
+// Rule enables or disables a named pattern for cfg's profile.
 func (v *Verbs) Rule(cfg *config.Config, name string, on bool) error {
 	if !slices.Contains(guidance.Names(), name) {
-		return fmt.Errorf("Security guidance has no pattern %s. /security-guidance rules lists them.", strs.Typed(name))
+		return fmt.Errorf("Unknown pattern %s. Run /security-guidance rules to list patterns.", strs.Typed(name))
 	}
 	off := slices.DeleteFunc(slices.Clone(cfg.GetStringSlice(securityguidanceconfig.RulesOff)), func(n string) bool { return n == name })
 	if !on {
@@ -188,15 +187,15 @@ func (v *Verbs) Rule(cfg *config.Config, name string, on bool) error {
 	return cfg.Set(securityguidanceconfig.RulesOff, off)
 }
 
-// The patterns a text written to the path holds, the file of this computer read when the text is empty
+// Scan checks text (or the file at path if text is empty) against enabled rules.
 func (v *Verbs) Scan(cfg *config.Config, path, text string) ([]guidance.Finding, error) {
 	if text == "" {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("%s can't be read: %w", path, err)
+			return nil, fmt.Errorf("%s cannot be read: %w", path, err)
 		}
 		if len(data) > cfg.GetInt(securityguidanceconfig.MaxSize) {
-			return nil, fmt.Errorf("%s is larger than Largest text checked, so security guidance does not look at it.", path)
+			return nil, fmt.Errorf("%s exceeds the scan size limit, so security guidance skipped it.", path)
 		}
 		text = string(data)
 	}

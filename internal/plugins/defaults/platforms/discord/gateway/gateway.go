@@ -35,9 +35,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Discord's documented limits: 2,000 characters in a message, 100 in a thread name, 80 in a button label and 100 in a select menu option
-// label, 5 action rows of 5 buttons under a message, 25 options in a select menu, and 10 files in a message. The host splits a longer reply
-// into several messages. A thread name or a label can't be split, so a longer one is cut at its limit with "...".
+// Discord API limits: 2,000 characters per message, 100 per thread name, 80 per button label, 100 per select option label,
+// 5 action rows of 5 buttons per message, 25 select menu options, and 10 files per message. Longer replies are split across messages;
+// thread names and labels are truncated with "...".
 const (
 	messageLimit = 2000
 	threadName   = 100
@@ -49,54 +49,49 @@ const (
 	mostFiles    = 10
 )
 
-// Most bytes a button carries back when pressed, and how many of the longer things buttons stand for are kept
+// Maximum custom_id byte length for buttons and maximum cached mappings for longer payloads.
 const (
 	carryLimit = 100
 	carriedMax = 1024
 )
 
-// How long after another bot called this one its next message in the channel still does, as the part of a long message that follows,
-// and how many such moments are kept before those long over are let go
+// Grace window during which follow-up messages from another bot stay in the same mention context, and max tracked entries.
 const (
 	tagWindow  = 2 * time.Second
 	taggedKept = 256
 )
 
-// A link Discord gives to a channel or to a message of it: the server, @me for a direct chat, and the channel
+// Pattern matching a Discord channel or message URL (guild ID or @me, and channel ID).
 var channelLink = regexp.MustCompile(`^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/(@me|\d+)/(\d+)(?:/\d+)?/?$`)
 
-// Largest file Discord takes from a bot in a server of each level of boosts, and in a direct chat
+// Maximum upload size per Discord server boost tier (and for DMs).
 var uploadLimits = map[discordgo.PremiumTier]int64{discordgo.PremiumTierNone: 10 << 20, discordgo.PremiumTier1: 10 << 20,
 	discordgo.PremiumTier2: 50 << 20, discordgo.PremiumTier3: 100 << 20}
 
-// How long the roles a user holds in the server that lets people write directly are remembered, and how many messages the bot posted
-// are known as its own
+// Cache TTL for DM member roles and max number of own message IDs tracked to ignore self-deletions.
 const (
 	rolesKept  = 5 * time.Minute
 	postedKept = 2048
 )
 
-// How long Discord waits for the first answer to a pressed button, how long a call of Discord's API may take, an upload among them, and
-// how long a thread Discord would not start waits to be started again
+// Interaction ack deadline, REST API timeout (including uploads), and retry delay when thread creation fails.
 const (
 	pressWait   = 3 * time.Second
 	callLimit   = 2 * time.Minute
 	threadAgain = 750 * time.Millisecond
 )
 
-// final lists Discord refusal codes that a retry never fixes: the channel, server, message or user is missing, the bot is not allowed
-// to read or write there, the user does not accept direct messages from the bot, the channel does not accept text, or Discord rejects
-// the sent content in any form
+// final lists Discord REST error codes that cannot succeed on retry (missing resource, missing permissions, DMs disabled, invalid content).
 var final = map[int]bool{10003: true, 10004: true, 10008: true, 10013: true, 40005: true, 50001: true, 50006: true, 50007: true,
 	50008: true, 50013: true, 50024: true, 50035: true, 50083: true, 160005: true}
 
-const hint = "You are on Discord. Markdown renders: bold, italic, struck text, headings, lists, quotes, code and blocks of code with a " +
-	"language for highlighting. Tables do not render, so they are shown as a block of plain text. Prefer lists. A message has a 2000 " +
-	"character limit, and a longer reply is split. Wrap a link in angle brackets to post it without a preview. To send a file, put " +
-	"MEDIA:/absolute/path on its own line, and it is attached to the reply."
+const hint = "You are on Discord. Markdown renders: bold, italic, strikethrough, headings, lists, quotes, inline code, and fenced code " +
+	"blocks with a language for highlighting. Tables do not render and appear as plain text, so prefer lists. Messages are limited to " +
+	"2000 characters, and longer replies are split. Wrap a link in angle brackets to suppress previews. To attach a file, put " +
+	"MEDIA:/absolute/path on its own line."
 
-// Registers Discord with the chat apps. The speech of the computer, when there is any, is what the bot plays files and says short
-// words with in voice channels, and what fetches the library Discord encrypts calls with
+// Register registers the Discord platform with the gateway registry.
+// sounds is used for voice channel TTS and downloading the call encryption library.
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	registry.Register(gateway.Platform{
 		Name:         discordconfig.Name,
@@ -111,7 +106,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 		Lists:        true,
 		MostFiles:    mostFiles,
 		Hint:         hint,
-		// A link to a channel or to a message of it names that channel. Any other address is the chat, then the thread after a colon
+		// Channel or message URLs map directly to that channel. Otherwise parse chatID:threadID.
 		Address: func(address string) gateway.Chat {
 			address = strings.TrimSpace(address)
 			if found := channelLink.FindStringSubmatch(address); found != nil {
@@ -128,56 +123,53 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	})
 }
 
-// A profile's bot on Discord
+// bot manages a Discord gateway connection for a profile.
 type bot struct {
 	link    *gateway.Link
 	session *discordgo.Session
-	// The connection closed, after which the gateway is opened no more, and what wakes keep() when the gateway fell
+	// Set on Close to stop keep() from reconnecting, and channel to wake keep() on disconnect.
 	closed atomic.Bool
 	wake   chan struct{}
-	// When Discord last sent anything on the gateway, in nanoseconds of the clock, and whether a catch up on missed messages runs
+	// Unix nanoseconds of the last gateway event received, and whether missed-message catch-up is active.
 	heard    atomic.Int64
 	catching atomic.Bool
 
 	mu sync.Mutex
-	// Roles people hold in the server that lets people write directly, each with when it was read
+	// Cached member roles for DM access checks, keyed by user ID.
 	roles map[string]held
-	// Presses waiting for their answer, by the token the host answers them with
+	// Pending component interactions awaiting Acknowledge, keyed by interaction ID.
 	presses map[string]*discordgo.Interaction
-	// Slash commands people ran, by the id the host knows each by, and the answers that went only to the one who ran one, by message,
-	// each with the command it answers, while Discord takes answers to it (commands.go)
+	// Active slash command interactions and their ephemeral reply mappings (commands.go).
 	commands map[string]*discordgo.Interaction
 	privates map[string]*discordgo.Interaction
-	// Messages the bot posted, as a set and oldest first, so their going is not told as a user's doing
+	// IDs of messages sent by this bot (set + FIFO order) so self-deletions are not forwarded as user withdrawals.
 	posted   map[string]bool
 	postings []string
-	// Threads Discord lets the bot rename again only after a while, with when
+	// Per-thread rate-limit cooldown timestamps for Rename.
 	renamed map[string]time.Time
-	// What buttons carry that is longer than Discord lets a button carry, by the short word the button carries in its place, and those
-	// words, the oldest first
+	// Map from short custom_id hashes to full button/select payloads, with FIFO eviction order.
 	words    map[string]string
 	wordings []string
-	// Until when the messages of another bot in a channel call this one, as that bot called it a moment before, by channel and bot
+	// Expiry timestamps for bot-to-bot follow-up mention continuity, keyed by channelID:authorID.
 	tagged map[string]time.Time
-	// Servers Discord has yet to tell of since it said the bot is ready, which a catch up waits for, and what the catch up keeps of the
-	// messages of the channels it reads, with whether that changed since it was last written (missed.go)
+	// Unavailable guilds pending Ready completion, and persistent catch-up ledger state (missed.go).
 	pending map[string]bool
 	book    *ledger
 	changed bool
-	// booked wakes the ledger writer as the ledger changes.
+	// booked wakes the ledger writer when ledger state changes.
 	booked chan struct{}
-	// Messages that grow until they take their last form, by id (missed.go)
+	// In-progress streaming messages keyed by message ID (missed.go).
 	growing map[string]growth
-	// What lets one write of what the catch up keeps run at a time
+	// Serializes writes to the catch-up ledger file.
 	writing sync.Mutex
-	// The speech of the computer, nil when it has none
+	// Speech engine for TTS and asset downloads (nil if unavailable).
 	speech *speech.Speech
-	// Voice channels the bot is in, by server, and what lets one join or leave of a server run at a time (voice.go)
+	// Active voice channels keyed by guild ID, and per-guild join/leave locks (voice.go).
 	rooms map[string]*room
 	gates map[string]*sync.Mutex
-	// The short words the bot says while it works as sound, by the voice that said each and the words
+	// Cached acknowledgment audio clips keyed by voice config + phrase.
 	acks map[string][]byte
-	// What tells Discord which voice channel the bot is in and what turns sound into Opus, the bot's own gateway and libopus when nil
+	// Optional overrides for testing voice gateway signaling and Opus encoding.
 	main  voice.Main
 	codec *voice.Codec
 }
@@ -187,7 +179,7 @@ type held struct {
 	at    time.Time
 }
 
-// Signs the bot in and opens its gateway, which Discord's library keeps open and opens again when it falls
+// connect authenticates the bot and opens the Discord gateway connection.
 func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (gateway.Connection, error) {
 	session, err := discordgo.New("Bot " + strings.TrimSpace(link.Config.GetString(discordconfig.Token)))
 	if err != nil {
@@ -200,8 +192,8 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages |
 		discordgo.IntentsMessageContent | discordgo.IntentsGuildMessageReactions | discordgo.IntentsDirectMessageReactions |
 		discordgo.IntentsGuildVoiceStates
-	// The gateway is opened again by keep() rather than by Discord's library, which would go on opening it after the connection closed
-	// and never tells of a refusal for good. Its warnings reach the log. What it says below them holds the token
+	// Handle reconnects in keep() rather than discordgo so Close stops retries and fatal errors propagate immediately.
+	// Keep log level at warning so debug output never logs the bot token.
 	session.ShouldReconnectOnError, session.ShouldRetryOnRateLimit = false, true
 	session.LogLevel = discordgo.LogWarning
 	b := &bot{link: link, session: session, roles: map[string]held{}, presses: map[string]*discordgo.Interaction{}, speech: sounds,
@@ -212,10 +204,9 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 		default:
 		}
 	})
-	// Whatever Discord sends says the gateway is alive, which the checks of the connection look at
+	// Track timestamp of every incoming gateway event for connection health checks.
 	session.AddHandler(func(_ *discordgo.Session, _ *discordgo.Event) { b.heard.Store(time.Now().UnixNano()) })
-	// Discord says the bot is ready each time a gateway opens again rather than taking up the session it had, which leaves out what was
-	// sent meanwhile: that is caught up on once the servers it then tells of came
+	// Run missed-message catch-up on each Ready event after unavailable guilds finish streaming.
 	session.AddHandler(func(_ *discordgo.Session, r *discordgo.Ready) { b.ready(r) })
 	session.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildCreate) {
 		if g.Guild != nil {
@@ -228,8 +219,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 		}
 		b.arrived(m.Message, false)
 	})
-	// A message its writer changed is read where no session read it yet, and one taken back goes from what was kept of it. Discord
-	// tells of a change for other things too, such as the preview of a link, which carry no time of a change
+	// Forward edited messages when EditedTimestamp is present, ignoring metadata-only updates such as link embeds.
 	session.AddHandler(func(_ *discordgo.Session, m *discordgo.MessageUpdate) {
 		if m.Message != nil && m.EditedTimestamp != nil {
 			b.arrived(m.Message, true)
@@ -249,7 +239,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 		b.pressed(i.Interaction)
 		b.commanded(i.Interaction)
 	})
-	// An emoji a user sets on a message or takes off it is the host's to weigh, such as an answer to a prompt
+	// Forward reaction add/remove events so the host can handle prompt responses.
 	session.AddHandler(func(_ *discordgo.Session, r *discordgo.MessageReactionAdd) {
 		if r.MessageReaction != nil {
 			b.reacted(r.MessageReaction, r.Member, false)
@@ -281,13 +271,12 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	go b.watch(link.Context())
 	go b.keepBook(link.Context())
 	if guilds := len(session.State.Guilds); guilds == 0 && session.State.User != nil {
-		link.Tell("The Discord bot is in no server yet. Invite it with " + invite(session.State.User.ID) + " and pick a server.")
+		link.Tell("The Discord bot is not in any server yet. Invite it using " + invite(session.State.User.ID) + " and select a server.")
 	}
 	return b, nil
 }
 
-// Address that invites the bot into a server with what it needs there: to read and write messages and their history, threads, files,
-// links, reactions and voice, and its commands
+// invite builds an OAuth2 invite URL with the permissions required for messaging, threads, reactions, voice, and slash commands.
 func invite(id string) string {
 	var need int64 = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionSendMessagesInThreads |
 		discordgo.PermissionReadMessageHistory | discordgo.PermissionCreatePublicThreads | discordgo.PermissionAttachFiles |
@@ -297,8 +286,7 @@ func invite(id string) string {
 		strconv.FormatInt(need, 10)
 }
 
-// Opens the gateway again each time it fell, sooner after a fall of the moment and later each time it fails, until the connection
-// closes or Discord refuses the bot for good, which ends the connection with what to do about it
+// keep reconnects the Discord gateway with exponential backoff after disconnects until closed or fatally rejected.
 func (b *bot) keep(ctx context.Context) {
 	for {
 		select {
@@ -321,9 +309,9 @@ func (b *bot) keep(ctx context.Context) {
 				b.link.Lost(explained(err))
 				return
 			}
-			b.link.Log().Warn().Err(err).Msg("The Discord gateway could not be reopened")
+			b.link.Log().Warn().Err(err).Msg("Failed to reopen Discord gateway")
 		}
-		// A close that came while the gateway opened again leaves no session behind
+		// Close immediately if Close() was called while Open() was in flight.
 		if b.closed.Load() {
 			b.session.Close()
 			return
@@ -331,9 +319,7 @@ func (b *bot) keep(ctx context.Context) {
 	}
 }
 
-// Checks the gateway as often as the profile has it, on top of the heartbeats Discord's library keeps: Discord leaving a heartbeat
-// unanswered for long, taking long to answer one, or sending nothing for long fails a check. Once as many checks in a row failed as the
-// profile allows, the gateway is closed for keep() to open it again, which takes up the session it had with what was sent meanwhile
+// watch periodically checks gateway heartbeat acks, latency, and event silence, forcing a resume reconnect after repeated failures.
 func (b *bot) watch(ctx context.Context) {
 	cfg := b.link.Config
 	every := cfg.GetDuration(discordconfig.CheckEvery)
@@ -352,26 +338,26 @@ func (b *bot) watch(ctx context.Context) {
 		why := b.unwell()
 		if why == "" {
 			if failed > 0 {
-				b.link.Log().Info().Int("failed", failed).Msg("The Discord gateway recovered")
+				b.link.Log().Info().Int("failed", failed).Msg("Discord gateway recovered")
 			}
 			failed = 0
 			continue
 		}
 		failed++
-		b.link.Log().Warn().Str("why", why).Int("failed", failed).Msg("A Discord gateway check failed")
+		b.link.Log().Warn().Str("why", why).Int("failed", failed).Msg("Discord gateway health check failed")
 		if failed < cfg.GetInt(discordconfig.CheckFailures) || b.closed.Load() {
 			continue
 		}
 		failed = 0
-		b.link.Log().Warn().Str("why", why).Msg("The Discord gateway is reopened because it failed its checks")
-		// A close of another kind than a plain one leaves the session to be taken up again
+		b.link.Log().Warn().Str("why", why).Msg("Reopening Discord gateway after failed health checks")
+		// Close with ServiceRestart so discordgo resumes the session rather than invalidating it.
 		if err := b.session.CloseWithCode(websocket.CloseServiceRestart); err != nil {
-			b.link.Log().Debug().Err(err).Msg("The Discord gateway did not close cleanly")
+			b.link.Log().Debug().Err(err).Msg("Discord gateway did not close cleanly")
 		}
 	}
 }
 
-// Why the gateway looks unwell, empty while it looks well or while it is not open, which keep() sees to
+// unwell returns a reason string if the gateway appears unhealthy, or "" when healthy or not yet connected.
 func (b *bot) unwell() string {
 	cfg := b.link.Config
 	b.session.RLock()
@@ -381,20 +367,20 @@ func (b *bot) unwell() string {
 		return ""
 	}
 	if limit, waited := cfg.GetDuration(discordconfig.CheckAck), time.Since(acked); limit > 0 && waited > limit {
-		return "Discord did not answer a heartbeat for " + strs.Span(waited)
+		return "Discord did not acknowledge a heartbeat for " + strs.Span(waited)
 	}
 	if limit, took := cfg.GetDuration(discordconfig.CheckLatency), acked.Sub(sent); limit > 0 && took > limit {
-		return "Discord took " + strs.Span(took) + " to answer a heartbeat"
+		return "Discord took " + strs.Span(took) + " to acknowledge a heartbeat"
 	}
 	if last := b.heard.Load(); last != 0 {
 		if limit, quiet := cfg.GetDuration(discordconfig.CheckSilence), time.Since(time.Unix(0, last)); limit > 0 && quiet > limit {
-			return "Discord sent nothing for " + strs.Span(quiet)
+			return "Discord sent no gateway events for " + strs.Span(quiet)
 		}
 	}
 	return ""
 }
 
-// The code Discord closed its gateway with, zero when it did not close it
+// closeCode extracts the WebSocket close code from err, or returns 0.
 func closeCode(err error) int {
 	if closed, ok := errors.AsType[*websocket.CloseError](err); ok {
 		return closed.Code
@@ -402,33 +388,33 @@ func closeCode(err error) int {
 	return 0
 }
 
-// Whether Discord refused the bot for good, as for a token or events it does not take, so opening the gateway again changes nothing
+// refused reports whether err is a permanent Discord close code that should not be retried.
 func refused(err error) bool {
 	code := closeCode(err)
 	return code == 4004 || code >= 4010 && code <= 4014
 }
 
-// Why Discord would not let the bot in, in words that say what to do
+// explained translates a fatal Discord gateway error into an actionable user-facing error.
 func explained(err error) error {
 	said, code := err.Error(), closeCode(err)
 	switch {
 	case code == 4004 || code == 0 && strings.Contains(said, "4004"):
-		return errors.New("Discord does not know the bot's token. Copy it again from your application's Bot page into Token in " +
+		return errors.New("Discord rejected the bot's token. Copy it again from your application's Bot page into Token in " +
 			"/settings discord.")
 	case code == 4014 || code == 0 && strings.Contains(said, "4014"):
-		return errors.New("Discord refuses the bot's requested intents. Turn on Message Content Intent on your application's Bot page " +
+		return errors.New("Discord rejected the bot's requested intents. Enable Message Content Intent on your application's Bot page " +
 			"at discord.com/developers.")
 	case code == 4010 || code == 4011:
-		return errors.New("Discord says the bot is in too many servers for one connection. Create a separate bot for this profile.")
+		return errors.New("Discord reported that the bot is in too many servers for one connection. Create a separate bot for this profile.")
 	case code == 4012:
-		return errors.New("Discord no longer takes the version of its gateway this icebath speaks. Update icebath.")
+		return errors.New("Discord no longer supports the gateway version used by icebath. Update icebath.")
 	case code == 4013:
-		return errors.New("Discord refuses the events the bot asks for. Update icebath.")
+		return errors.New("Discord rejected the events requested by the bot. Update icebath.")
 	}
 	return fmt.Errorf("Discord could not be reached: %w", err)
 }
 
-// Discord's library says what it does through the log of icebath, its warnings and errors kept and the rest left for debugging
+// Route discordgo warnings and errors through icebath's logger.
 func init() {
 	discordgo.Logger = func(level, _ int, format string, a ...any) {
 		line := fmt.Sprintf(format, a...)
@@ -443,7 +429,7 @@ func init() {
 	}
 }
 
-// Who the bot is on Discord
+// Identity returns the bot's own user identity on Discord.
 func (b *bot) Identity() gateway.Person {
 	self := b.session.State.User
 	if self == nil {
@@ -467,7 +453,7 @@ func (b *bot) Close() error {
 	return err
 }
 
-// The channel of the id, from what the gateway told so far, otherwise asked of Discord
+// channel returns cached channel metadata or fetches it from Discord.
 func (b *bot) channel(id string) (*discordgo.Channel, error) {
 	if channel, err := b.session.State.Channel(id); err == nil {
 		return channel, nil
@@ -480,8 +466,7 @@ func (b *bot) channel(id string) (*discordgo.Channel, error) {
 	return channel, nil
 }
 
-// Where a message of the channel is written as the host knows chats: a direct chat by its channel, a channel of a server by its id with
-// the server as its scope, and a thread as the thread of the channel it was started in
+// place converts a Discord channel and guild ID into a gateway.Chat (DM, group DM, channel, or thread).
 func (b *bot) place(channelID, guildID string) gateway.Chat {
 	place := gateway.Chat{ID: channelID, Kind: gateway.Direct, Scope: guildID}
 	channel, err := b.channel(channelID)
@@ -508,13 +493,12 @@ func (b *bot) place(channelID, guildID string) gateway.Chat {
 	return place
 }
 
-// Channel a post in the chat goes to: its thread, which is a channel of its own, otherwise the chat
+// target returns the Discord channel ID to post to (the thread ID when in a thread, otherwise the channel ID).
 func target(place gateway.Chat) string {
 	return strs.Filled(place.Thread, place.ID)
 }
 
-// The user as the host knows people, with the roles held in the server the message came from, or for a direct chat in the server the
-// profile names for that
+// person converts a Discord user and optional guild member into a gateway.Person, fetching DM roles from RoleServer if configured.
 func (b *bot) person(user *discordgo.User, member *discordgo.Member, direct bool) gateway.Person {
 	if user == nil {
 		return gateway.Person{}
@@ -531,7 +515,7 @@ func (b *bot) person(user *discordgo.User, member *discordgo.Member, direct bool
 	return person
 }
 
-// Roles the user holds in the server, remembered a few minutes
+// rolesIn returns cached role names for a user in server, refreshing after rolesKept.
 func (b *bot) rolesIn(server, user string) []string {
 	b.mu.Lock()
 	known, ok := b.roles[user]
@@ -542,7 +526,7 @@ func (b *bot) rolesIn(server, user string) []string {
 	ctx, cancel := context.WithTimeout(b.link.Context(), 15*time.Second)
 	defer cancel()
 	member, err := b.session.GuildMember(server, user, discordgo.WithContext(ctx))
-	// A failure to ask is not kept, so Discord is asked again with the next message
+	// Do not cache lookup failures so the next message retries.
 	if err != nil {
 		return nil
 	}
@@ -553,11 +537,10 @@ func (b *bot) rolesIn(server, user string) []string {
 	return roles
 }
 
-// A name that calls someone or a role, as Discord writes it into a message
+// Matches Discord user and role mentions in message text.
 var called = regexp.MustCompile(`<@[!&]?(\d+)>`)
 
-// Tells the host that a user took a message back in a channel. One of the bot's own that went, as a part of a reply the host wrote
-// again, is no one's doing to tell of
+// deleted notifies the host that a user deleted a message, ignoring messages deleted by this bot.
 func (b *bot) deleted(channelID, guildID, id string) {
 	if channelID == "" || id == "" || b.mine(id) {
 		return
@@ -565,7 +548,7 @@ func (b *bot) deleted(channelID, guildID, id string) {
 	b.link.Receive(gateway.Message{ID: id, Chat: b.place(channelID, guildID), Withdrawn: true})
 }
 
-// Keeps the ids of messages the bot posted, the oldest let go past the most kept
+// remember records sent message IDs in FIFO order, evicting the oldest entries past postedKept.
 func (b *bot) remember(ids ...string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -584,19 +567,17 @@ func (b *bot) remember(ids ...string) {
 	}
 }
 
-// Whether the bot posted the message of the id, as far as it remembers
+// mine reports whether id was recently sent by this bot.
 func (b *bot) mine(id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.posted[id]
 }
 
-// A channel as Discord writes it into a message
+// Matches Discord channel mentions in message text.
 var channelMark = regexp.MustCompile(`<#(\d+)>`)
 
-// Whether a message of another bot, sent at the time, calls this one. One that writes this bot's name does, and opens a moment within
-// which that bot's next messages in the channel do as well, as a long message of a bot comes in parts that name nobody, each part
-// keeping the moment open
+// continued tracks bot-to-bot mention continuity so multi-part messages from another bot stay addressed within tagWindow.
 func (b *bot) continued(key string, at time.Time, typed, mentioned bool) bool {
 	if at.IsZero() {
 		at = time.Now()
@@ -606,7 +587,7 @@ func (b *bot) continued(key string, at time.Time, typed, mentioned bool) bool {
 	if b.tagged == nil {
 		b.tagged = map[string]time.Time{}
 	}
-	// Moments long over are let go once many were kept
+	// Prune expired entries once the map grows large.
 	if len(b.tagged) > taggedKept {
 		for other, until := range b.tagged {
 			if time.Since(until) > tagWindow {
@@ -627,7 +608,7 @@ func (b *bot) continued(key string, at time.Time, typed, mentioned bool) bool {
 	return false
 }
 
-// Whether the thread of the chat is one the bot started
+// started reports whether place is a thread created by this bot.
 func (b *bot) started(place gateway.Chat) bool {
 	if place.Thread == "" {
 		return false
@@ -636,7 +617,7 @@ func (b *bot) started(place gateway.Chat) bool {
 	return err == nil && thread.OwnerID != "" && thread.OwnerID == b.self()
 }
 
-// Whether the profile has the chat answered without the bot being named, by the id of its channel or thread or the name of its channel
+// free reports whether place matches the configured free-chat list where mentions are not required.
 func (b *bot) free(place gateway.Chat) bool {
 	for _, chat := range b.link.Config.GetStringSlice(accessconfig.Of(discordconfig.Key, accessconfig.FreeChats)) {
 		switch chat = strings.TrimSpace(chat); chat {
@@ -649,8 +630,7 @@ func (b *bot) free(place gateway.Chat) bool {
 	return false
 }
 
-// Whether a role of a server is the bot's own: the role Discord made for the bot, or, where Discord told nothing of the role, one the
-// bot holds
+// ownRole reports whether role belongs to the bot as its managed role or when role metadata is unavailable.
 func (b *bot) ownRole(guild, role string) bool {
 	member, err := b.session.State.Member(guild, b.self())
 	if err != nil || !slices.Contains(member.Roles, role) {
@@ -660,7 +640,7 @@ func (b *bot) ownRole(guild, role string) bool {
 	return err != nil || known.Managed
 }
 
-// The roles as the host knows them: each by its id, and by its name where Discord told it, so a rule may name either
+// roleNames returns role IDs appended with their resolved display names so access rules can match either.
 func (b *bot) roleNames(guild string, roles []string) []string {
 	out := slices.Clone(roles)
 	for _, id := range roles {
@@ -671,8 +651,7 @@ func (b *bot) roleNames(guild string, roles []string) []string {
 	return out
 }
 
-// The text of a message as the agent reads it: a name that calls the bot is dropped, a user is written by the name the server knows
-// them by, a role and a channel by their names. Any other mark stays as it is
+// written resolves Discord user, role, and channel mentions in m.Content to readable names and strips mentions of this bot.
 func (b *bot) written(m *discordgo.Message) string {
 	self := b.self()
 	text := called.ReplaceAllStringFunc(m.Content, func(mention string) string {
@@ -708,15 +687,14 @@ func (b *bot) written(m *discordgo.Message) string {
 	return strings.TrimSpace(text)
 }
 
-// The files a message carries as the host knows them, those larger than the profile takes said in a line of the text instead. A sticker
-// is a picture of it, or its name for one that moves without one
+// carried extracts attachments and stickers from m, noting oversized attachments as text lines.
 func (b *bot) carried(m *discordgo.Message) ([]gateway.File, []string) {
 	var files []gateway.File
 	var lines []string
 	limit := int64(b.link.Config.GetInt(discordconfig.MaxAttachment))
 	for _, a := range m.Attachments {
 		if limit > 0 && int64(a.Size) > limit {
-			lines = append(lines, fmt.Sprintf("[%s was left out: it is %s, more than Discord's attachment size here allows.]", a.Filename,
+			lines = append(lines, fmt.Sprintf("[%s was omitted: size is %s, exceeding Discord's attachment limit here.]", a.Filename,
 				strs.Size(float64(a.Size))))
 			continue
 		}
@@ -740,7 +718,7 @@ func (b *bot) carried(m *discordgo.Message) ([]gateway.File, []string) {
 	for _, sticker := range m.StickerItems {
 		switch sticker.FormatType {
 		case discordgo.StickerFormatTypeLottie:
-			lines = append(lines, "[a sticker: "+sticker.Name+"]")
+			lines = append(lines, "[sticker: "+sticker.Name+"]")
 		case discordgo.StickerFormatTypeGIF:
 			files = append(files, gateway.File{Kind: gateway.Sticker, Name: sticker.Name + ".gif", MIME: "image/gif",
 				URL: "https://media.discordapp.net/stickers/" + sticker.ID + ".gif"})
@@ -752,17 +730,15 @@ func (b *bot) carried(m *discordgo.Message) ([]gateway.File, []string) {
 	return files, lines
 }
 
-// Hands a message people wrote to the host: the bot's own and the notes Discord writes into a channel are left out. Edited says its
-// writer changed it since it was first handed over
+// arrived converts a Discord message into a gateway.Message and forwards it to the host.
 func (b *bot) arrived(m *discordgo.Message, edited bool) {
 	if out, ok := b.message(m, edited); ok {
 		b.link.Receive(out)
 	}
 }
 
-// A message people wrote as the host knows messages, false for the bot's own, for the notes Discord writes into a channel and for one
-// that carries nothing. What a forwarded message carries comes with it, and the files of the message a reply answers. A bot calls this
-// one only by writing its name: Discord counting a reply to the bot as a call is no call from a bot
+// message builds a gateway.Message from m, returning false for own messages, system messages, or empty payloads.
+// Forwarded snapshots and replied-to attachments are included. Replies from another bot do not count as mentions unless this bot is explicitly mentioned.
 func (b *bot) message(m *discordgo.Message, edited bool) (gateway.Message, bool) {
 	self := b.self()
 	if m == nil || m.Author == nil || m.Author.ID == self {
@@ -786,7 +762,7 @@ func (b *bot) message(m *discordgo.Message, edited bool) (gateway.Message, bool)
 			out.Others = true
 		}
 	}
-	// A name that calls the bot is a call whether or not Discord counted it among the people called, and so is the bot's own role
+	// Count explicit @bot syntax or managed bot-role mentions even if discordgo did not populate Mentions.
 	out.Mentioned = out.Mentioned || typed
 	for _, role := range m.MentionRoles {
 		out.Mentioned = out.Mentioned || b.ownRole(m.GuildID, role)
@@ -798,10 +774,9 @@ func (b *bot) message(m *discordgo.Message, edited bool) (gateway.Message, bool)
 	if m.Author.Bot && !edited {
 		out.Mentioned = b.continued(m.ChannelID+":"+m.Author.ID, m.Timestamp, typed, out.Mentioned)
 	}
-	// The bot takes part in a thread it started, where the profile may have it answer without being named
+	// Mark as joined when the bot created the thread so thread replies can proceed without @mentions.
 	out.Joined = b.started(place)
-	// A message that names people and not the bot is left to them where the profile has it so, but in threads the bot started and in
-	// chats answered without the bot being named
+	// Ignore messages mentioning other users unless inside a DM, bot-started thread, or free chat.
 	if !out.Mentioned && place.Kind != gateway.Direct && b.link.Config.GetBool(discordconfig.IgnoreNoMention) &&
 		slices.ContainsFunc(m.Mentions, func(user *discordgo.User) bool { return user.ID != self }) && !b.started(place) && !b.free(place) {
 		out.Others = true
@@ -829,8 +804,7 @@ func (b *bot) message(m *discordgo.Message, edited bool) (gateway.Message, bool)
 	return out, out.Text != "" || len(out.Files) > 0
 }
 
-// Hands the press of a button to the host, and a pick of a menu as the press of the choice picked. Discord waits three seconds for an
-// answer, so the press is first told that its answer comes, and what the host answers follows as a line only the one who pressed sees
+// pressed handles button clicks and select menu choices, deferring the Discord interaction within 3 seconds before forwarding to the host.
 func (b *bot) pressed(i *discordgo.Interaction) {
 	if i == nil || i.Type != discordgo.InteractionMessageComponent || i.Message == nil {
 		return
@@ -847,13 +821,13 @@ func (b *bot) pressed(i *discordgo.Interaction) {
 		discordgo.WithContext(ctx))
 	cancel()
 	if err != nil {
-		b.link.Log().Warn().Err(err).Msg("A pressed button could not be answered in time")
+		b.link.Log().Warn().Err(err).Msg("Failed to acknowledge button interaction in time")
 		return
 	}
 	b.mu.Lock()
 	b.presses[i.ID] = i
 	b.mu.Unlock()
-	// Discord takes what follows a press for fifteen minutes
+	// Discord interaction tokens remain valid for 15 minutes.
 	time.AfterFunc(15*time.Minute, func() {
 		b.mu.Lock()
 		delete(b.presses, i.ID)
@@ -871,7 +845,7 @@ func (b *bot) pressed(i *discordgo.Interaction) {
 		Press: &gateway.Press{Data: b.uncarried(chosen), Message: i.Message.ID, Token: i.ID}})
 }
 
-// Hands the host an emoji a person set on a message or took off it, the bot's own left out
+// reacted forwards user reaction add and remove events to the host, ignoring the bot's own reactions.
 func (b *bot) reacted(r *discordgo.MessageReaction, member *discordgo.Member, removed bool) {
 	if r.UserID == "" || r.UserID == b.self() || r.MessageID == "" {
 		return
@@ -898,8 +872,7 @@ func (b *bot) reacted(r *discordgo.MessageReaction, member *discordgo.Member, re
 		Removed: removed}})
 }
 
-// Acknowledge shows the text to the user who pressed a button, and to nobody else in the chat, in as many ephemeral messages as Discord's
-// message limit needs. The press was already answered when it arrived, so an empty text needs nothing more.
+// Acknowledge sends ephemeral follow-up messages for a previously deferred component interaction.
 func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
 	b.mu.Lock()
 	interaction := b.presses[press.Token]
@@ -925,7 +898,7 @@ func (b *bot) followups(ctx context.Context, interaction *discordgo.Interaction,
 	return nil
 }
 
-// The code of Discord's refusal, zero for a failure of another kind
+// rejection returns the Discord API error code from err, or 0 for non-REST errors.
 func rejection(err error) int {
 	if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && refused.Message != nil {
 		return refused.Message.Code
@@ -933,16 +906,15 @@ func rejection(err error) int {
 	return 0
 }
 
-// Wraps a refusal no later try mends so the host gives the message up
+// settled wraps permanent Discord API errors with gateway.Refuse so the host does not retry them.
 func settled(err error) error {
 	if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && refused.Message != nil && final[refused.Message.Code] {
-		return gateway.Refuse(fmt.Errorf("Discord refused it: %s", refused.Message.Message))
+		return gateway.Refuse(fmt.Errorf("Discord rejected the request: %s", refused.Message.Message))
 	}
 	return err
 }
 
-// Rows of buttons as Discord takes them under a message: five rows of five at most, so rows past that are laid out again five buttons
-// to a row, and a label no longer than Discord shows
+// components converts button rows into Discord action rows, reflowing into 5x5 grids and truncating long labels.
 func components(rows [][]gateway.Button) []discordgo.MessageComponent {
 	if len(rows) > mostRows || slices.ContainsFunc(rows, func(row []gateway.Button) bool { return len(row) > rowButtons }) {
 		var all []gateway.Button
@@ -969,8 +941,7 @@ func components(rows [][]gateway.Button) []discordgo.MessageComponent {
 	return out
 }
 
-// The colour of a button as Discord has them: green for an answer that lets something go ahead, Discord's own for one that goes further,
-// red for one that refuses, grey for any other
+// styled maps gateway button styles to Discord button styles.
 func styled(style string) discordgo.ButtonStyle {
 	switch style {
 	case gateway.ButtonGo:
@@ -983,8 +954,7 @@ func styled(style string) discordgo.ButtonStyle {
 	return discordgo.SecondaryButton
 }
 
-// A list of choices as Discord takes it under a message: menus of 25 choices each, a row for each, five rows at most, a label no longer
-// than Discord shows and what a pick carries kept as what a button carries is
+// menus converts gateway list choices into Discord select menu action rows of up to 25 options each.
 func (b *bot) menus(choices []gateway.Button) []discordgo.MessageComponent {
 	var out []discordgo.MessageComponent
 	for at := 0; at < len(choices) && len(out) < mostRows; at += menuChoices {
@@ -1003,14 +973,13 @@ func (b *bot) menus(choices []gateway.Button) []discordgo.MessageComponent {
 	return out
 }
 
-// What goes under a message: its menus first, then its rows of buttons, five rows at most as Discord takes them
+// rows combines select menus and button rows up to Discord's 5-row limit.
 func (b *bot) rows(out gateway.Outgoing) []discordgo.MessageComponent {
 	rows := append(b.menus(out.List), components(b.carry(out.Buttons))...)
 	return rows[:min(len(rows), mostRows)]
 }
 
-// The text with the people it calls written the way Discord calls them, so it calls those a message of the bot may call. A name that
-// goes on into more of a word is no call of that name. A text that would grow past what a message holds keeps the names as they are
+// pinged replaces display mention text with Discord user mentions (<@id>), skipping word prefixes and reverting if the text exceeds messageLimit.
 func pinged(text string, mentions []gateway.Mention) string {
 	out := text
 	for _, mention := range mentions {
@@ -1042,8 +1011,7 @@ func pinged(text string, mentions []gateway.Mention) string {
 	return out
 }
 
-// The rows with what each button carries fitting Discord: what is longer than a button carries is kept here, the button carrying a
-// short word that stands for it, the same word each time for the same thing
+// carry replaces button payloads exceeding carryLimit with cached short hashes.
 func (b *bot) carry(rows [][]gateway.Button) [][]gateway.Button {
 	if len(rows) == 0 {
 		return rows
@@ -1061,7 +1029,7 @@ func (b *bot) carry(rows [][]gateway.Button) [][]gateway.Button {
 	return out
 }
 
-// The short word a button carries in the place of the data, kept until more words were made than are kept
+// word returns a deterministic short token for data and caches the mapping up to carriedMax entries.
 func (b *bot) word(data string) string {
 	sum := sha256.Sum256([]byte(data))
 	word := "~" + base64.RawURLEncoding.EncodeToString(sum[:24])
@@ -1082,7 +1050,7 @@ func (b *bot) word(data string) string {
 	return word
 }
 
-// What a pressed button stands for, what it carried itself when it carried it whole
+// uncarried resolves a cached short token back to its original button payload.
 func (b *bot) uncarried(data string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -1092,12 +1060,10 @@ func (b *bot) uncarried(data string) string {
 	return data
 }
 
-// Posts the message with its files attached, answering the message it names without calling its author again. A recording to be heard
-// as a voice message goes as one, the text that came with it in a message after it, as Discord takes no text with a voice message
+// Send posts text, components, and attachments to a Discord channel or thread, handling voice notes, multi-message file splits, and forum threads.
 func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	out.Text = pinged(out.Text, out.Mentions)
-	// An answer to a slash command goes to the one who ran it alone while Discord takes answers to it, otherwise into the chat, where the
-	// command is no message to answer
+	// Send ephemeral replies for active slash commands before falling back to channel messages.
 	if out.Private {
 		if sent, done, err := b.privately(ctx, out); done {
 			return sent, err
@@ -1106,7 +1072,7 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	if b.command(out.Reply) {
 		out.Reply = ""
 	}
-	// Discord takes ten files to a message, so more go in messages after the first, which carries the text, and into the post it opened
+	// Discord allows at most 10 files per message. Split extra files into follow-up messages.
 	if len(out.Files) > mostFiles {
 		first := out
 		first.Files = out.Files[:mostFiles]
@@ -1148,7 +1114,7 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	for _, file := range out.Files {
 		name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 		if file.Size > limit {
-			return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%s is larger than the %s Discord takes from a bot here.", name,
+			return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%s exceeds the %s upload limit for this Discord channel.", name,
 				strs.Size(float64(limit))))
 		}
 		body, _, err := b.link.Open(ctx, file)
@@ -1159,10 +1125,10 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 		send.Files = append(send.Files, &discordgo.File{Name: name, ContentType: strs.Filled(file.MIME,
 			mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))), Reader: body})
 	}
-	// A forum takes no message outside a post, so a message for the forum itself opens a post named for its first line
+	// Forum and media channels require opening a new post using the first heading/line as the title.
 	if channel, _ := b.channel(place.ID); place.Thread == "" && channel != nil && (channel.Type == discordgo.ChannelTypeGuildForum ||
 		channel.Type == discordgo.ChannelTypeGuildMedia) {
-		title := strs.Fit(strs.Filled(heading(out.Text), "A new post"), threadName, "...")
+		title := strs.Fit(strs.Filled(heading(out.Text), "New post"), threadName, "...")
 		send.Reference = nil
 		post, err := b.session.ForumThreadStartComplex(place.ID, &discordgo.ThreadStart{Name: title, AutoArchiveDuration: 1440}, send,
 			discordgo.WithContext(ctx))
@@ -1170,13 +1136,13 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			return gateway.Sent{}, settled(err)
 		}
 		b.session.State.ChannelAdd(post)
-		// The first message of a post has the id of the post, and the rest of what is posted goes on in it
+		// The starter message shares the forum thread ID.
 		b.remember(post.ID)
 		b.answers(post.ID, post.ID, out)
 		return gateway.Sent{IDs: []string{post.ID}, Thread: post.ID}, nil
 	}
 	posted, err := b.session.ChannelMessageSendComplex(target(place), send, discordgo.WithContext(ctx))
-	// A message that can't be answered, such as one Discord wrote itself, is posted without answering it
+	// Retry without MessageReference if Discord rejects replying to an unreplyable message (such as a system message).
 	if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && send.Reference != nil && len(send.Files) == 0 && refused.Message != nil &&
 		refused.Message.Code == 50035 && strings.Contains(strings.ToLower(string(refused.ResponseBody)), "reference") {
 		send.Reference = nil
@@ -1190,8 +1156,7 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	return gateway.Sent{IDs: []string{posted.ID}}, nil
 }
 
-// The first line of a text that holds anything, without the marks of a heading, as the name of a post. A line of small type, such as
-// the thinking above an answer, names the post only where no other line holds anything
+// heading extracts the first non-empty line for a forum post title, preferring normal lines over "-#" subtext.
 func heading(text string) string {
 	small := ""
 	for _, line := range strings.Split(text, "\n") {
@@ -1209,8 +1174,7 @@ func heading(text string) string {
 	return small
 }
 
-// Who a message of the bot may call, as the profile has it: the people its text names, the people of the roles it names, everyone of
-// a server, and the author of the message it answers. Nobody else is called, whatever the agent's words hold
+// mentions builds AllowedMentions from the profile configuration.
 func (b *bot) mentions() *discordgo.MessageAllowedMentions {
 	cfg := b.link.Config
 	allowed := &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{},
@@ -1227,7 +1191,7 @@ func (b *bot) mentions() *discordgo.MessageAllowedMentions {
 	return allowed
 }
 
-// Largest file Discord takes from the bot in the chat: by the boosts of its server, the least where none is known
+// uploadLimit returns the maximum attachment size for the guild's boost tier, or the default limit.
 func (b *bot) uploadLimit(place gateway.Chat) int64 {
 	if guild, err := b.session.State.Guild(place.Scope); err == nil {
 		if limit, ok := uploadLimits[guild.PremiumTier]; ok {
@@ -1237,7 +1201,7 @@ func (b *bot) uploadLimit(place gateway.Chat) int64 {
 	return uploadLimits[discordgo.PremiumTierNone]
 }
 
-// Changes the text, the menus and the buttons of a message the bot posted, one only the one who ran a command sees the way it went
+// Edit updates a previously sent message or ephemeral command reply.
 func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gateway.Outgoing) error {
 	out.Text = pinged(out.Text, out.Mentions)
 	if command := b.answering(id); command != nil {
@@ -1256,12 +1220,12 @@ func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gatew
 	return settled(err)
 }
 
-// Takes back a message the bot posted, one only the one who ran a command sees the way it went
+// Delete removes a previously sent message or ephemeral command reply.
 func (b *bot) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	if command := b.answering(id); command != nil {
 		err := b.session.FollowupMessageDelete(command, id, discordgo.WithContext(ctx))
 		if expired[rejection(err)] {
-			return gateway.Refuse(fmt.Errorf("Discord no longer allows deleting a command's answer: %w", err))
+			return gateway.Refuse(fmt.Errorf("Discord no longer allows deleting this command response: %w", err))
 		}
 		return settled(err)
 	}
@@ -1269,12 +1233,12 @@ func (b *bot) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	return settled(b.session.ChannelMessageDelete(target(place), id, discordgo.WithContext(ctx)))
 }
 
-// Shows that the bot is writing, which Discord keeps showing for ten seconds
+// Typing triggers the Discord typing indicator for 10 seconds.
 func (b *bot) Typing(ctx context.Context, place gateway.Chat) error {
 	return b.session.ChannelTyping(target(place), discordgo.WithContext(ctx))
 }
 
-// Channel a mark on a message goes to: a thread started under a message has the id of that message, which is in the channel above
+// marked returns the channel ID containing message id (the parent channel when targeting a thread's starter message).
 func marked(place gateway.Chat, id string) string {
 	if id == place.Thread {
 		return place.ID
@@ -1290,7 +1254,7 @@ func (b *bot) Unreact(ctx context.Context, place gateway.Chat, id, emoji string)
 	return settled(b.session.MessageReactionRemove(marked(place, id), id, emoji, "@me", discordgo.WithContext(ctx)))
 }
 
-// Pins a message in its channel, which takes the Manage Messages permission there
+// Pin pins a message in its channel (requires Manage Messages permission).
 func (b *bot) Pin(ctx context.Context, place gateway.Chat, id string) error {
 	return settled(b.session.ChannelMessagePin(marked(place, id), id, discordgo.WithContext(ctx)))
 }
@@ -1299,11 +1263,9 @@ func (b *bot) Unpin(ctx context.Context, place gateway.Chat, id string) error {
 	return settled(b.session.ChannelMessageUnpin(marked(place, id), id, discordgo.WithContext(ctx)))
 }
 
-// Starts a thread in the channel: under the message when one is named, otherwise on its own. In a forum, where a thread is a post, the post
-// opens with the thread's name. A message that has a thread already gives that one. A thread Discord would not start is started under
-// a message posted to carry it, and the whole is tried once more after a moment, as most such failures pass
+// Thread creates or returns a thread in place, falling back to a carrier message and one retry on transient Discord failures.
 func (b *bot) Thread(ctx context.Context, place gateway.Chat, under, name string) (gateway.Chat, error) {
-	title := strs.Fit(strs.Filled(strs.Line(name), "A new thread"), threadName, "...")
+	title := strs.Fit(strs.Filled(strs.Line(name), "New thread"), threadName, "...")
 	channel, _ := b.channel(place.ID)
 	forum := channel != nil && (channel.Type == discordgo.ChannelTypeGuildForum || channel.Type == discordgo.ChannelTypeGuildMedia)
 	var thread *discordgo.Channel
@@ -1314,14 +1276,14 @@ func (b *bot) Thread(ctx context.Context, place gateway.Chat, under, name string
 			break
 		}
 		code := rejection(err)
-		// A message has one thread, which has the id of the message
+		// Message already has a thread matching the starter message ID.
 		if code == 160004 && under != "" {
 			if existing, missing := b.channel(under); missing == nil && existing.IsThread() {
 				thread, err = existing, nil
 				break
 			}
 		}
-		// The bot may not start threads there, which no other way mends
+		// Permission errors cannot be resolved by retrying or fallback messages.
 		if code == 50001 || code == 50013 {
 			break
 		}
@@ -1367,7 +1329,7 @@ func (b *bot) begin(ctx context.Context, channel, under, title string, forum boo
 	return b.session.ThreadStartComplex(channel, start, discordgo.WithContext(ctx))
 }
 
-// What Discord knows of a channel
+// Describe fetches channel metadata from Discord and converts it to a gateway.Chat.
 func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	channel, err := b.session.Channel(id, discordgo.WithContext(ctx))
 	if err != nil {
@@ -1377,7 +1339,7 @@ func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	return b.place(channel.ID, channel.GuildID), nil
 }
 
-// The channels of the servers the bot is in that people write in
+// Chats lists all writable channels across guilds the bot belongs to.
 func (b *bot) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	b.session.State.RLock()
 	guilds := make([]string, 0, len(b.session.State.Guilds))
@@ -1390,7 +1352,7 @@ func (b *bot) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	for _, guild := range guilds {
 		channels, err := b.session.GuildChannels(guild, discordgo.WithContext(ctx))
 		if err != nil {
-			// The other servers are still told of, the failure said only when none could be read
+			// Continue listing other guilds and only return an error if every guild fails.
 			failed = settled(err)
 			continue
 		}
@@ -1407,13 +1369,12 @@ func (b *bot) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	return out, nil
 }
 
-// Whether a message of the history of a chat is one somebody wrote, rather than a note of Discord's
+// authored reports whether m is a user or reply message rather than a Discord system message.
 func authored(m *discordgo.Message) bool {
 	return m.Author != nil && (m.Type == discordgo.MessageTypeDefault || m.Type == discordgo.MessageTypeReply)
 }
 
-// The messages written in the chat before, oldest first, read a hundred at a time back to as many as asked for: their text as the agent
-// reads it, their files, and the roles of whoever wrote them
+// History fetches up to limit recent messages in place, returning them oldest first with resolved mentions, attachments, and roles.
 func (b *bot) History(ctx context.Context, place gateway.Chat, limit int, before string) ([]gateway.Message, error) {
 	limit = max(limit, 1)
 	var found []*discordgo.Message

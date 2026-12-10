@@ -15,36 +15,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// What an attempt came to, as the dispatcher settles a run nothing else closed
+// Ending describes the outcome of a worker attempt finalized by the dispatcher.
 type Ending struct {
 	Run     int64
 	Outcome string
-	// Words of what happened, kept as the run's error and the task's last failure
+	// Error message saved on the run and task.
 	Error string
-	// The failure counts toward the limit. A trip blocks the task at once and for good until a user unblocks it
+	// Counts increments the consecutive failure count; Trip forces an immediate sticky block.
 	Counts, Trip bool
-	// The failure came from icebath rather than the worker, never counted
+	// Infrastructure marks host/internal failures that never increment failure counts.
 	Infrastructure bool
-	// Failures in a row after which a task naming none is blocked
+	// Default consecutive failure limit when the task has no limit set.
 	Limit    int
 	Metadata map[string]any
-	// Fields the event of the outcome carries besides error, failures and retry_status
+	// Extra fields merged into the recorded event payload.
 	Detail map[string]any
 }
 
-// How settling left the task
+// Settled reports the task state after settling an attempt.
 type Settled struct {
 	Status   string
 	Failures int
 	GaveUp   bool
 }
 
-// Outcomes that never count toward the limit: icebath stopped, a user stopped it, it made no progress, or the provider limited requests
+// Outcomes exempt from consecutive failure counting.
 var uncounted = []string{OutcomeInterrupted, OutcomeReclaimed, OutcomeStale, OutcomeRateLimited}
 
-// Settles the task's open run, which no outcome closed yet, as the breaker counts failures: back to the column it was claimed from, to
-// todo while a parent is open, or blocked for a person once its failures in a row reach its limit or the ending trips, a trip for good
-// until a user unblocks it. An ending with no words keeps the last failure the task had
+// Settle closes an open run, returning the task to todo/retry lane or blocking it if the failure limit is reached or Trip is set.
 func (s *Store) Settle(ctx context.Context, id string, ending Ending) (Settled, error) {
 	failure := strings.TrimSpace(ending.Error)
 	var settled Settled
@@ -97,7 +95,7 @@ func (s *Store) Settle(ctx context.Context, id string, ending Ending) (Settled, 
 				payload["sticky"] = true
 			}
 		} else {
-			// A parent reopened or linked while the run went on holds the task in todo, from where it moves on once the parent is done
+			// Hold in todo if an incomplete parent dependency exists.
 			open, err := t.open(id)
 			if err != nil {
 				return err
@@ -138,8 +136,7 @@ func (s *Store) Settle(ctx context.Context, id string, ending Ending) (Settled, 
 	return settled, err
 }
 
-// Column a task goes back to when the run is let go of: review for a run claimed from review, otherwise ready. For no run, where the task's
-// newest event says it goes back to
+// retryStatus returns the resume column for a run (review if claimed from review, otherwise ready or event history).
 func retryStatus(t *tx, run Run) string {
 	if run.Lane == Review {
 		return Review
@@ -152,21 +149,21 @@ func retryStatus(t *tx, run Run) string {
 	return Ready
 }
 
-// Words of a last failure that tell of a credential, a quota or an access the provider refused, which starting again would only repeat
+// Pattern matching non-retryable authentication, quota, or billing errors.
 var refusedWords = regexp.MustCompile(`(?i)\b(quota|rate[\s_\-]?limit|429|403|auth|authenticat(?:e|es|ed|ing|ion)|` +
 	`authoriz(?:e|es|ed|ing|ation)|authoris(?:e|es|ed|ing|ation)|authz|unauthorized|forbidden|billing|subscription|access[\s_]denied|` +
 	`permission[\s_]denied|invalid[\s_]api[\s_]key)\b`)
 
-// Address of a GitHub pull request in a comment
+// Pattern matching GitHub pull request URLs in comments.
 var pullLink = regexp.MustCompile(`(?i)https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+`)
 
-// How long a recent success, and a comment naming an open pull request, keep a ready task from starting again
+// Cooldown windows guarding against rapid re-dispatch after completion or active PR comments.
 const (
 	successWindow = time.Hour
 	pullWindow    = 24 * time.Hour
 )
 
-// Why a ready or review task should not start now: a cooldown, a recent success or an open pull request. Empty when it may
+// Guard returns a dispatch suppression reason (cooldown, auth failure, recent completion, or active PR), or empty if dispatchable.
 func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Duration) (string, error) {
 	reason := ""
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -198,7 +195,7 @@ func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Durati
 			}
 			return nil
 		}
-		// What the worker last wrote, kept after the words of a crash, tells nothing of what the provider refused
+		// Ignore trailing worker output when checking for provider auth/quota errors.
 		head, _, _ := strings.Cut(failure, LastOutput)
 		if head != "" && outcome != OutcomeCrashed && refusedWords.MatchString(head) {
 			reason = "blocker_auth"
@@ -268,8 +265,7 @@ func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Durati
 	return reason, err
 }
 
-// Whether an event handed the task on: changes asked, a review reopened, or an assignment from one profile to another that the default
-// profile setting did not make
+// handoff reports whether an event indicates a manual or review handoff that clears active_pr suppression.
 func handoff(kind string, payload map[string]any) bool {
 	if kind != EventAssigned {
 		return true
@@ -282,14 +278,13 @@ func handoff(kind string, payload map[string]any) bool {
 	return to != "" && given && from != to
 }
 
-// Most of the newest ended runs of a task a count of protocol violations looks at
+// Maximum recent ended runs inspected when counting protocol violations.
 const violationScan = 50
 
-// Where the words of the worker's last reply begin in the error of a run that ended without a handoff, which the dispatcher writes the
-// words of a crash with and the guards read them by
+// LastOutput delimits the trailing worker output appended to crash error messages.
 const LastOutput = " Worker's last output: "
 
-// Trailing runs of the task that ended clean with no handoff, rate limited runs skipped
+// Violations counts consecutive trailing protocol-violation runs, skipping rate-limited runs.
 func (s *Store) Violations(ctx context.Context, id string) (int, error) {
 	streak := 0
 	err := s.read(ctx, func(q sqlitex.Querier) error {

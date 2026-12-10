@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// An extra skill folder the settings name by a reference is read from the folder the variable names, and told as the settings write it
+// Verify external skill directories configured via env vars expand while preserving variable references in display output.
 func TestExternalFoldersAreToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -41,9 +41,9 @@ func TestExternalFoldersAreToldAsWritten(t *testing.T) {
 	folders, told := s.ExternalWritten()
 	want := []string{fsx.Resolved(shared), fsx.Resolved(plain)}
 	if !slices.Equal(folders, want) || !slices.Equal(s.External(), want) {
-		t.Fatalf("the folders read are %v", folders)
+		t.Fatalf("external dirs = %v, want %v", folders, want)
 	}
 	if !slices.Equal(told, []string{"${ICEBATH_TEST_SKILLS}", want[1]}) {
-		t.Fatalf("the folders are told as %v", told)
+		t.Fatalf("display dirs = %v", told)
 	}
 }

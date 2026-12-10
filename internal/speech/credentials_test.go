@@ -8,7 +8,7 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Speech services of one profile alone, as the extensions of a profile bring them: a voice that only the profile named work has
+// profiled registers a voice available only for the "work" profile.
 type profiled struct{}
 
 func (profiled) Voices(cfg *config.Config) []Voice {
@@ -31,31 +31,29 @@ func TestTheKeysOfSpeechAreEachListedOnce(t *testing.T) {
 		Waking:      []Engine{{Name: "open", Open: true}},
 	})
 	r.Register(profiled{})
-	// The keys of the voices come before those of the recognizers, a key two services share listed once, and with no wake engine that
-	// needs it the Picovoice key is not listed
+	// Voice keys precede recognizer keys, shared keys appear once, and the Picovoice key is omitted without a keyed wake engine.
 	if got, want := r.CredentialEnv(base.In("home")), []string{"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_HEARING_KEY"}; !slices.Equal(got, want) {
-		t.Errorf("the keys of speech for home are %q, want %q", got, want)
+		t.Errorf("CredentialEnv(home) = %q, want %q", got, want)
 	}
 	nested := &Registry{}
 	nested.Register(Services{
-		// A voice of a name an earlier voice took is no voice of the profile, so its key is not listed
+		// Shadowed voice keys are ignored when an earlier voice claims the same name.
 		Speakers:    []Voice{{Name: "cloud", Setup: Setup{Keys: []string{"SAMPLE_SHADOWED_KEY"}}}},
 		Recognizing: []Recognizer{{Name: "other", Setup: Setup{Keys: []string{"SAMPLE_VOICE_KEY"}}}},
 		Waking:      []Engine{{Name: "keyed", Key: true}, {Name: "also-keyed", Key: true}},
 	})
 	r.Register(nested)
-	// The voice only the work profile has adds its key there, and the wake engines of a nested registry that need the Picovoice key add
-	// it once, after every key of a voice or a recognizer
+	// Profile-specific voices add their keys, and keyed wake engines append the Picovoice key once.
 	for profile, want := range map[string][]string{
 		"home": {"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_HEARING_KEY", speechconfig.AccessKeyEnv},
 		"work": {"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_WORK_KEY", "SAMPLE_HEARING_KEY", speechconfig.AccessKeyEnv},
 	} {
 		if got := r.CredentialEnv(base.In(profile)); !slices.Equal(got, want) {
-			t.Errorf("the keys of speech for %s are %q, want %q", profile, got, want)
+			t.Errorf("CredentialEnv(%s) = %q, want %q", profile, got, want)
 		}
 	}
 	var none Registry
 	if got := none.CredentialEnv(base.In("home")); len(got) != 0 {
-		t.Errorf("speech with no services lists the keys %q", got)
+		t.Errorf("empty registry CredentialEnv = %q, want empty", got)
 	}
 }

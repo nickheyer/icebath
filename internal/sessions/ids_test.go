@@ -10,11 +10,10 @@ import (
 
 const stampLayout = "20060102_150405"
 
-// TestNewIDWidths checks that DefaultHex, GatewayHex and ImportHex each mint the stamp, an underscore and that many lowercase hex digits,
-// and that KnownID recognises every minted id
+// TestNewIDWidths verifies DefaultHex, GatewayHex, and ImportHex produce valid KnownID strings.
 func TestNewIDWidths(t *testing.T) {
 	if DefaultHex != 6 || GatewayHex != 8 || ImportHex != 12 {
-		t.Fatalf("widths are %d, %d and %d, and the surfaces mint 6, 8 and 12", DefaultHex, GatewayHex, ImportHex)
+		t.Fatalf("widths = (%d, %d, %d), want (6, 8, 12)", DefaultHex, GatewayHex, ImportHex)
 	}
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.Local)
 	for _, width := range []int{DefaultHex, GatewayHex, ImportHex} {
@@ -24,13 +23,12 @@ func TestNewIDWidths(t *testing.T) {
 			t.Errorf("NewID(2026-01-02 03:04:05, %d) = %q", width, id)
 		}
 		if !KnownID(id) {
-			t.Errorf("KnownID(%q) = false for a minted id", id)
+			t.Errorf("KnownID(%q) = false, want true", id)
 		}
 	}
 }
 
-// TestNewIDSlicesTheUUID checks that a width past 32 gives all 32 digits, that a negative width drops digits from the end, and that the
-// digits come from a version 4 UUID
+// TestNewIDSlicesTheUUID verifies width clamping and negative suffix slicing against UUIDv4 formatting.
 func TestNewIDSlicesTheUUID(t *testing.T) {
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.Local)
 	hexDigits := regexp.MustCompile(`^[0-9a-f]*$`)
@@ -41,23 +39,22 @@ func TestNewIDSlicesTheUUID(t *testing.T) {
 		id := NewID(at, c.width)
 		tail, ok := strings.CutPrefix(id, "20260102_030405_")
 		if !ok || len(tail) != c.want || !hexDigits.MatchString(tail) {
-			t.Errorf("NewID(at, %d) = %q, want the stamp and %d lowercase hex digits", c.width, id, c.want)
+			t.Errorf("NewID(at, %d) = %q, want timestamp prefix and %d hex digits", c.width, id, c.want)
 			continue
 		}
 		if c.want > 12 && tail[12] != '4' {
-			t.Errorf("NewID(at, %d) = %q has digit 13 %q, want the UUID version 4", c.width, id, tail[12])
+			t.Errorf("NewID(at, %d) = %q has digit 13 = %q, want '4' (UUIDv4)", c.width, id, tail[12])
 		}
 		if c.want > 16 && !strings.ContainsRune("89ab", rune(tail[16])) {
-			t.Errorf("NewID(at, %d) = %q has digit 17 %q, want the UUID variant 8, 9, a or b", c.width, id, tail[16])
+			t.Errorf("NewID(at, %d) = %q has digit 17 = %q, want [89ab] (UUIDv4 variant)", c.width, id, tail[16])
 		}
 		if !KnownID(id) {
-			t.Errorf("KnownID(%q) = false for a minted id", id)
+			t.Errorf("KnownID(%q) = false, want true", id)
 		}
 	}
 }
 
-// TestNewIDClock checks that a zero time mints with the current time, that the stamp is the local time for any zone the caller gives,
-// and that a time outside the years 0 to 9999 still mints a stamp with eight digits for the date
+// TestNewIDClock verifies zero time defaults, local timezone formatting, and year clamping.
 func TestNewIDClock(t *testing.T) {
 	before := time.Now()
 	id := NewID(time.Time{}, DefaultHex)
@@ -67,7 +64,7 @@ func TestNewIDClock(t *testing.T) {
 		allowed[second.Local().Format(stampLayout)+"_"] = true
 	}
 	if len(id) < 16 || !allowed[id[:16]] {
-		t.Errorf("NewID(zero time) = %q, want a stamp between %s and %s", id, before.Local().Format(stampLayout),
+		t.Errorf("NewID(zero) = %q, want timestamp between %s and %s", id, before.Local().Format(stampLayout),
 			after.Local().Format(stampLayout))
 	}
 
@@ -75,7 +72,7 @@ func TestNewIDClock(t *testing.T) {
 	want := instant.Local().Format(stampLayout) + "_"
 	for _, at := range []time.Time{instant, instant.In(time.FixedZone("ahead", 5*60*60)), instant.In(time.FixedZone("behind", -7*60*60))} {
 		if id := NewID(at, DefaultHex); !strings.HasPrefix(id, want) {
-			t.Errorf("NewID(%s) = %q, want the local stamp %q", at, id, want)
+			t.Errorf("NewID(%s) = %q, want prefix %q", at, id, want)
 		}
 	}
 
@@ -90,29 +87,27 @@ func TestNewIDClock(t *testing.T) {
 	} {
 		id := NewID(c.at, DefaultHex)
 		if !strings.HasPrefix(id, c.want) || !KnownID(id) {
-			t.Errorf("NewID(%s) = %q, want the stamp %q", c.at, id, c.want)
+			t.Errorf("NewID(%s) = %q, want prefix %q", c.at, id, c.want)
 		}
 	}
 }
 
-// TestNewIDRandomTail checks that a thousand ids minted with ImportHex digits at one instant all differ, because an import mints many
-// ids within a second
+// TestNewIDRandomTail verifies 1000 ImportHex IDs minted at the same instant are unique.
 func TestNewIDRandomTail(t *testing.T) {
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.Local)
 	seen := map[string]bool{}
 	for range 1000 {
 		id := NewID(at, ImportHex)
 		if seen[id] {
-			t.Fatalf("NewID minted %q twice at one instant", id)
+			t.Fatalf("NewID generated duplicate %q", id)
 		}
 		seen[id] = true
 	}
 }
 
-// TestKnownID checks every id shape the surfaces mint against near misses and arbitrary cells that sit where a salvaged row keeps its id
+// TestKnownID verifies KnownID accepts valid formats (including Unicode digits) and rejects non-ID strings.
 func TestKnownID(t *testing.T) {
-	// indic swaps each ASCII digit for the Arabic-Indic digit with the same value. The stamp, cron, bg and api shapes take any Unicode
-	// decimal digit where they want a digit, and a hex digit is always ASCII
+	// indic maps ASCII digits to Arabic-Indic decimal digits; hex digits remain ASCII-only.
 	indic := func(ascii string) string {
 		return strings.Map(func(r rune) rune {
 			if r >= '0' && r <= '9' {
@@ -187,7 +182,7 @@ func TestKnownID(t *testing.T) {
 	}
 }
 
-// TestIDPattern checks that the pattern reads only the stamp at the start of an id
+// TestIDPattern verifies IDPattern matches only the leading timestamp prefix.
 func TestIDPattern(t *testing.T) {
 	for value, want := range map[string]bool{
 		"20260102_030405_":         true,

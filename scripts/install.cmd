@@ -1,6 +1,5 @@
 @echo off
-rem Installs icebath from the Command Prompt: runs install.ps1 with Windows PowerShell and every option given here, the one beside this
-rem file when there is one, else the one of the site, which is downloaded to the temporary folder first
+rem Installs icebath via Windows PowerShell using a local install.ps1 if present, or downloading it from https://icebath.app.
 setlocal
 set "ICEBATH_INSTALLER=%~dp0install.ps1"
 if exist "%ICEBATH_INSTALLER%" goto run
@@ -18,14 +17,14 @@ endlocal & exit /b 0
 
 :unreached
 echo.
-echo  The installer of icebath could not be downloaded from https://icebath.app.
-echo  Check the network of this computer, then run this again, or run in PowerShell:
+echo  Failed to download the icebath installer from https://icebath.app.
+echo  Check your internet connection and retry, or run in PowerShell:
 echo    irm https://icebath.app ^| iex
 echo.
 endlocal & exit /b 1
 
 :failed
 echo.
-echo  icebath was not installed; what went wrong is said above.
+echo  icebath installation failed (see details above).
 echo.
 endlocal & exit /b %ICEBATH_CODE%

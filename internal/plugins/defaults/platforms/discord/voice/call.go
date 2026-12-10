@@ -13,34 +13,34 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// What a call needs of the bot's own gateway to Discord
+// Main sends Discord gateway voice state updates on behalf of a call.
 type Main interface {
-	// Tells Discord which voice channel of the server the bot is in, none to leave voice there
+	// Voice updates the bot's voice state in server (an empty channel leaves voice).
 	Voice(server, channel string, mute, deaf bool) error
 }
 
-// What a call is joined with
+// Options configures a Discord voice call session.
 type Options struct {
 	Main Main
-	// Dialer of the bot's own gateway, whose proxy and authorities the voice gateway is reached through as well
+	// Dialer from the main gateway, reused for proxy and TLS configuration.
 	Dialer *websocket.Dialer
-	// What keeps the call encrypted from end to end, nil for a computer that has none of it
+	// End-to-end encryption provider, or nil if unavailable.
 	E2EE E2EE
-	// What turns sound into Opus and back, nil for libopus
+	// Opus codec provider (defaults to Opus (libopus) when nil).
 	Codec *Codec
 	Log   *zerolog.Logger
-	// Ids of the bot and of the server the call is in
+	// Bot user ID and target guild ID.
 	Self, Server string
-	// Silence sent before sound each time the bot starts to speak, so the first word is not lost while the call warms up
+	// Leading silence prepended when starting speech so initial audio is not clipped.
 	Lead time.Duration
-	// Called once the call is over for good, however it ended
+	// Invoked once when the call terminates permanently.
 	Ended func()
 }
 
-// How long a join may take
+// Join and move handshake timeout.
 const joinWait = 30 * time.Second
 
-// The bot in the voice channel of one server
+// Call manages an active Discord voice channel connection, audio playback, and E2EE state for one guild.
 type Call struct {
 	main   Main
 	dialer *websocket.Dialer
@@ -62,14 +62,14 @@ type Call struct {
 	timestamp uint32
 	counter   uint32
 	encoder   Encoder
-	// The cipher of the transport, kept for as long as the call is on the same way of encrypting and the same secret
+	// Cached transport AEAD cipher, rebuilt only when the mode or secret key changes.
 	aead   cipher.AEAD
 	mode   string
 	secret []byte
 	over   bool
 }
 
-// Joins the voice channel and waits until sound flows there. The call then plays what its mixer is given until it is left
+// Join initializes a Call for channel. Call Connect to perform the voice handshake.
 func Join(ctx context.Context, options Options, channel string) (*Call, error) {
 	codec := options.Codec
 	if codec == nil {
@@ -92,8 +92,8 @@ func Join(ctx context.Context, options Options, channel string) (*Call, error) {
 	return c, nil
 }
 
-// Has the call that was made join its channel: Discord's answers have to reach State and Server from here on, so whoever hands them on
-// knows of the call first
+// Connect performs the voice gateway handshake and starts the playback loop.
+// Gateway voice State and Server events must be routed to the Call before Connect is called.
 func (c *Call) Connect(ctx context.Context) error {
 	if err := c.conn.connect(ctx, true, joinWait, false, false, true); err != nil {
 		if errors.Is(err, ErrSlow) || ctx.Err() != nil {
@@ -105,13 +105,13 @@ func (c *Call) Connect(ctx context.Context) error {
 	return nil
 }
 
-// Discord said which channel the bot is in and under which session, no channel once it is in none
+// State delivers a Discord VOICE_STATE_UPDATE for the bot (empty channel indicates disconnect).
 func (c *Call) State(channel, session string) { c.conn.stateUpdate(c.ctx, channel, session) }
 
-// Discord said which voice server takes the call
+// Server delivers a Discord VOICE_SERVER_UPDATE for the call.
 func (c *Call) Server(token, endpoint string) { c.conn.serverUpdate(c.ctx, token, c.server, endpoint) }
 
-// Channel the bot is in
+// Channel returns the bot's current voice channel ID.
 func (c *Call) Channel() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -124,32 +124,32 @@ func (c *Call) moved(channel string) {
 	c.mu.Unlock()
 }
 
-// Whether sound flows now
+// Connected reports whether the call's voice transport is ready to send and receive audio.
 func (c *Call) Connected() bool { return c.conn.connected() }
 
-// Closed once the call is over for good
+// Done returns a channel closed when the call terminates permanently.
 func (c *Call) Done() <-chan struct{} { return c.ctx.Done() }
 
-// What the call plays
+// Mixer returns the call's audio mixer for outbound playback.
 func (c *Call) Mixer() *Mixer { return c.mixer }
 
-// Moves the bot to another voice channel of the server
+// Move switches the bot to another voice channel in the same guild.
 func (c *Call) Move(ctx context.Context, channel string) { c.conn.move(ctx, channel, joinWait) }
 
-// Leaves the call for good, waiting for Discord to say the bot left
+// Leave disconnects from the voice channel and waits for Discord's confirmation.
 func (c *Call) Leave(ctx context.Context) {
 	c.Stop()
 	c.conn.disconnect(ctx, true, true, true)
 	c.cleanup()
 }
 
-// Drops whatever speech plays or waits
+// Stop discards all active and queued speech from the mixer.
 func (c *Call) Stop() { c.mixer.Hush() }
 
-// Sends a packet that keeps the path to the voice server open while nothing is said
+// Keep sends a silent Opus packet to keep the UDP NAT mapping alive while idle.
 func (c *Call) Keep() error { return c.conn.write(silence) }
 
-// The call is over: what it holds is let go, once
+// cleanup tears down the mixer, context, and E2EE session once.
 func (c *Call) cleanup() {
 	c.mu.Lock()
 	if c.over {
@@ -168,7 +168,7 @@ func (c *Call) cleanup() {
 	}
 }
 
-// Plays what the mixer holds for as long as the call stands, resting while it holds nothing
+// play streams audio from the mixer whenever audio is available until the call closes.
 func (c *Call) play() {
 	for c.ctx.Err() == nil {
 		if !c.mixer.sounding() {
@@ -183,7 +183,7 @@ func (c *Call) play() {
 	}
 }
 
-// Sends the mixer's sound a frame every 20 milliseconds until it goes quiet, then the silence that ends a stream cleanly
+// speak paces 20 ms Opus frames from the mixer, preceded by lead-in silence and followed by trailing silence frames.
 func (c *Call) speak() {
 	c.flag(speaking)
 	began, sent := time.Now(), 0
@@ -209,7 +209,7 @@ func (c *Call) speak() {
 			break
 		}
 		if !c.conn.connected() {
-			// A call that fell is waited for, and what was to be said is dropped when it does not come back
+			// Wait briefly for an in-progress reconnect before dropping queued speech.
 			if !c.conn.wait(c.conn.patience()) || c.ctx.Err() != nil {
 				c.mixer.Hush()
 				return
@@ -218,7 +218,7 @@ func (c *Call) speak() {
 			began, sent = time.Now(), 0
 		}
 		if err := c.send(pcm, true); err != nil {
-			c.log.Warn().Err(err).Msg("Sound could not be sent to the voice channel, so what was being said is dropped")
+			c.log.Warn().Err(err).Msg("Failed to send voice audio, dropping queued speech")
 			c.mixer.Hush()
 			break
 		}
@@ -235,17 +235,16 @@ func (c *Call) speak() {
 	c.flag(silent)
 }
 
-// Says whether the bot speaks, which a call that just fell can't be told
+// flag sends a speaking state update on the voice gateway if connected.
 func (c *Call) flag(state int) {
 	if ws := c.conn.gateway(); ws != nil {
 		if err := ws.speak(state); err != nil {
-			c.log.Debug().Err(err).Msg("The bot's speaking state could not be sent to Discord")
+			c.log.Debug().Err(err).Msg("Failed to send bot speaking state")
 		}
 	}
 }
 
-// Sends one frame: sound is encoded first, then the frame is encrypted and sent. One the socket refuses is dropped, as sound that
-// arrives late is worth nothing
+// send encodes, encrypts, and writes a single 20 ms audio frame over UDP, dropping packets on write error.
 func (c *Call) send(data []byte, encode bool) error {
 	c.mu.Lock()
 	c.sequence++
@@ -263,7 +262,7 @@ func (c *Call) send(data []byte, encode bool) error {
 		return err
 	}
 	if err := c.conn.write(packet); err != nil {
-		c.log.Debug().Err(err).Msg("A packet of sound was dropped")
+		c.log.Debug().Err(err).Msg("Dropped outbound voice packet")
 	}
 	c.mu.Lock()
 	c.timestamp += frameSamples
@@ -271,7 +270,7 @@ func (c *Call) send(data []byte, encode bool) error {
 	return nil
 }
 
-// The packet of one frame of Opus: encrypted from end to end where the call is, then sealed for the transport
+// packet applies E2EE (if active) and transport AEAD encryption to an encoded Opus frame.
 func (c *Call) packet(frame []byte) ([]byte, error) {
 	conn := c.conn
 	conn.mu.Lock()

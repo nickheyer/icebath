@@ -15,8 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// On a file another process holds, the scan lists that process, the count has it, every refusal names it whether forced or not, because
-// force waives only what the scan could not inspect, and the store has a live writer
+// Holding a database file open in another process reports the holder, blocks exclusive actions regardless of force, and runs write checks on a copy.
 func TestAdminProbesAHeldFile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -28,35 +27,34 @@ func TestAdminProbesAHeldFile(t *testing.T) {
 	a := st.Admin()
 	held := a.ForeignHolders()
 	if !slices.ContainsFunc(held, func(h sessions.Holder) bool { return h.PID == pid && !h.Unsure }) {
-		t.Fatalf("the holders %+v lack the child %d that holds the file", held, pid)
+		t.Fatalf("holders %+v missing child pid %d", held, pid)
 	}
 	for _, h := range held {
 		if !h.Unsure && h.PID != pid {
-			t.Fatalf("the holders %+v name a process other than the child %d", held, pid)
+			t.Fatalf("holders %+v include unexpected pid other than child %d", held, pid)
 		}
 	}
 	if count, ok := a.HolderCount(); !ok || count < 1 {
-		t.Fatalf("the holder count of a held file is %d, %v", count, ok)
+		t.Fatalf("HolderCount = %d, %v", count, ok)
 	}
 	for _, force := range []bool{false, true} {
 		if err := a.HeldRefusal("Testing", force); !errors.Is(err, fault.ErrContention) || !strings.Contains(err.Error(), strconv.Itoa(pid)) {
-			t.Fatalf("the refusal with force %v is %v, and it names the child %d", force, err, pid)
+			t.Fatalf("HeldRefusal(force=%v) = %v, want ErrContention naming pid %d", force, err, pid)
 		}
 		if _, _, err := a.SetJournalMode(ctx, "delete", force); !errors.Is(err, fault.ErrContention) ||
 			!strings.Contains(err.Error(), strconv.Itoa(pid)) {
-			t.Fatalf("the journal mode switch of a held file with force %v answered %v, and it names the child %d", force, err, pid)
+			t.Fatalf("SetJournalMode(force=%v) = %v, want ErrContention naming pid %d", force, err, pid)
 		}
 	}
 	if mode, known, err := headerJournal(path); err != nil || !known || mode != sqliteconfig.WAL {
-		t.Fatalf("the header reads %q, %v, %v after the refused switches, and they changed nothing", mode, known, err)
+		t.Fatalf("headerJournal = %q, %v, %v after refused switches", mode, known, err)
 	}
 	if !a.LiveWriter(ctx) {
-		t.Fatal("a file another process holds has no live writer")
+		t.Fatal("LiveWriter = false for externally locked file")
 	}
 }
 
-// A process that keeps the write-ahead log and the shared memory open after their names were removed holds a retired generation: it is
-// listed, and the diagnosis stops before anything opens the file
+// Open handles to deleted WAL/SHM sidecars are reported in DeletedSidecars and stop Diagnose before opening the database.
 func TestDeletedSidecarsOfAHeldFile(t *testing.T) {
 	t.Parallel()
 	st, path := quietStore(t)
@@ -72,11 +70,11 @@ func TestDeletedSidecarsOfAHeldFile(t *testing.T) {
 	a := st.Admin()
 	retired := a.DeletedSidecars()
 	if len(retired) == 0 {
-		t.Fatal("no process holds a removed log of the file, and the child does")
+		t.Fatal("expected deleted sidecar holder to be detected")
 	}
 	for _, h := range retired {
 		if h.PID != pid {
-			t.Fatalf("the holders of a removed log %+v name a process other than the child %d", retired, pid)
+			t.Fatalf("deleted sidecar holders %+v include unexpected pid other than %d", retired, pid)
 		}
 	}
 	diagnosis, err := a.Diagnose(t.Context(), &sessionsv1.DiagnoseRequest{DeadlineSeconds: 30, Profile: "default"})
@@ -85,13 +83,11 @@ func TestDeletedSidecarsOfAHeldFile(t *testing.T) {
 	}
 	if len(diagnosis.GetDeletedSidecars()) == 0 || diagnosis.GetQuickCheck() != "" || diagnosis.GetJournalMode() != "" ||
 		diagnosis.GetWriteHealthy() || diagnosis.GetWriteHealth() != "" {
-		t.Fatalf("the diagnosis of a file with a retired log ran checks that open it: %+v", diagnosis)
+		t.Fatalf("Diagnose opened database despite deleted sidecar holders: %+v", diagnosis)
 	}
 }
 
-// The write check of a file another process holds runs on a copy, finds the damage of the search index there and leaves the file as it
-// was. Over sessions.WriteProbeLimit it skips the copy with sessions.WriteProbeSkipped, unless the caller fixes the store, which probes
-// the copy all the same
+// WriteHealth on a held file probes a copy without mutating the source, skips large files unless fixing, and still probes during repair.
 func TestWriteHealthProbesACopyOfAHeldFile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -108,7 +104,7 @@ func TestWriteHealthProbesACopyOfAHeldFile(t *testing.T) {
 	for _, fixing := range []bool{false, true} {
 		verdict, err := a.WriteHealth(ctx, fixing)
 		if err != nil || verdict.Healthy() || verdict.Unavailable || verdict.Reason == "" || verdict.Reason == sessions.WriteProbeSkipped {
-			t.Fatalf("the write check of a held damaged file with fixing %v answered %+v, %v", fixing, verdict, err)
+			t.Fatalf("WriteHealth(fix=%v) on damaged held file = %+v, %v", fixing, verdict, err)
 		}
 	}
 	after, err := os.ReadFile(path)
@@ -116,7 +112,7 @@ func TestWriteHealthProbesACopyOfAHeldFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(before, after) {
-		t.Fatal("the write check of a held file changed the file")
+		t.Fatal("WriteHealth modified the held database file")
 	}
 	probed, err := a.WriteHealth(ctx, false)
 	if err != nil {
@@ -126,10 +122,10 @@ func TestWriteHealthProbesACopyOfAHeldFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if skipped, err := a.WriteHealth(ctx, false); err != nil || skipped.Reason != sessions.WriteProbeSkipped || skipped.Unavailable {
-		t.Fatalf("the write check of a held file over the limit answered %+v, %v", skipped, err)
+		t.Fatalf("WriteHealth(fix=false) over probe limit = %+v, %v", skipped, err)
 	}
 	if fixed, err := a.WriteHealth(ctx, true); err != nil || fixed != probed {
-		t.Fatalf("the write check of a held file over the limit while fixing answered %+v, %v, and the probe of the copy found %+v", fixed,
+		t.Fatalf("WriteHealth(fix=true) over probe limit = %+v, %v, want %+v", fixed,
 			err, probed)
 	}
 }

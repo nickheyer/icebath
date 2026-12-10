@@ -5,8 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
-// Registers the tool settings: tools lists every tool, sets lists the toolsets and tools in a profile that a toolset may contain, and places
-// lists the places where sessions get tools, such as the terminal app and each chat app
+// Register registers tool and tool-search configuration sections.
 func Register(cfg *config.Config, tools func() []config.Option, sets func(values *config.Config) []config.Option, places func() []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -49,8 +48,8 @@ func Register(cfg *config.Config, tools func() []config.Option, sets func(values
 			{Key: RedactSecrets, Title: "Redact", About: "Mask secrets in tool output.",
 				Default: true, Env: []string{"ICEBATH_REDACT_SECRETS"}},
 			{Key: RedactPhones, Title: "Phone numbers", About: "Mask phone numbers in replies and chat messages.", Default: true,
-				Help: "Off shows phone numbers in replies and chat messages. Every other secret stays masked, and logs and tool output still mask them."},
-			{Key: TrustedWorkspaces, Title: "Trusted", About: "Trusted project directories.",
+				Help: "When off, phone numbers appear in replies and chat messages; other secrets and all log and tool outputs stay masked."},
+			{Key: TrustedWorkspaces, Title: "Trusted", About: "Trusted project folders.",
 				Help: "Current git worktrees are always trusted.", Default: []string{}, Entry: &config.Entry{Noun: "folder"},
 				Path: &config.Path{Kind: config.PathFolder}, Split: config.SplitLines},
 			{Key: OutputMaxBytes, Title: "Output", About: "Maximum command output size.",
@@ -97,12 +96,12 @@ func Register(cfg *config.Config, tools func() []config.Option, sets func(values
 	}})
 }
 
-// When the agent asks before it changes a file: each choice of Edit approval, which a code editor picks among for a session it follows
+// Edits returns the available options for the Edit approval setting.
 func Edits() []config.Option {
 	return []config.Option{
 		{Value: EditsOff, Title: "Never", About: "Change files without asking"},
 		{Value: EditsAsk, Title: "Always", About: "Ask before every change to a file"},
-		{Value: EditsWorkspace, Title: "Outside writable", About: "Ask outside the session's folder and the Writable folders"},
-		{Value: EditsSession, Title: "Protected files", About: "Ask for secret files and files under .git"},
+		{Value: EditsWorkspace, Title: "Outside writable", About: "Ask outside session and writable folders"},
+		{Value: EditsSession, Title: "Protected files", About: "Ask for secret files and .git paths"},
 	}
 }

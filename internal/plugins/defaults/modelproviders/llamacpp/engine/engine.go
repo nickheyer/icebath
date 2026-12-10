@@ -1,7 +1,4 @@
-// The local models of this computer: llama.cpp's server started for a session that asks for a model, kept on a port of this computer
-// alone with a key of its own and shared by every icebath of the settings folder. The models it serves, kept in a folder every profile
-// shares and launched with a window and a share of the graphics this computer's memory holds. The downloads and installs that bring them;
-// and other servers of models a user runs themselves
+// Package engine manages the local llama.cpp server, models, downloads, and hardware budgets.
 package engine
 
 import (
@@ -25,35 +22,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// What the ledger records the server as
+// Purpose identifies the managed server in the process registry.
 const Purpose = "local-models"
 
-// The local models of the settings folder and what this process does with them
+// Engine manages local llama.cpp models, downloads, and the shared server process.
 type Engine struct {
 	config     *config.Config
 	packages   *packages.Packages
 	terminal   *terminal.Terminal
 	providers  *provider.Registry
 	tokenizers *tokenizers.Tokenizers
-	// archs has what the server's logs taught of each architecture.
+	// archs stores per-architecture load behavior learned from server logs.
 	archs architectures
 
 	mu sync.Mutex
-	// Facts of the model files read, by path, kept while the file's size and time stay
+	// Cached model header facts keyed by path, valid while file size and mtime remain unchanged.
 	facts map[string]facts
-	// Jobs of this process, oldest first
+	// Active and recent background jobs for this process, oldest first.
 	jobs []*Job
-	// Models being loaded, by id, and how far each is
+	// Loading progress per model ID.
 	loading map[string]Progress
-	// When this process last sent each model a request, kept to the file every icebath writes in turn
+	// Last request time per model ID, persisted for idle-unload tracking.
 	used map[string]time.Time
-	// Why the supervision of the server is not well now, empty when it is
+	// Supervisor error message when server supervision is unhealthy. Empty when healthy.
 	unready string
-	// One start of the server at a time in this process, beside the lock every icebath takes
+	// Process-local lock serializing server startup alongside the cross-process lock.
 	starting sync.Mutex
-	// spawned wakes this process's supervisor once a server it started is recorded.
+	// spawned wakes the supervisor when this process starts a new server.
 	spawned chan struct{}
-	// reading has the cache files being read again from Hugging Face now.
+	// reading tracks cache paths currently refreshing from Hugging Face.
 	reading map[string]bool
 }
 
@@ -62,37 +59,37 @@ func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, provi
 		loading: map[string]Progress{}, used: map[string]time.Time{}, spawned: make(chan struct{}, 1), reading: map[string]bool{}}
 }
 
-// Folder of the server's record, key, presets and the rest every icebath of the settings folder shares
+// Dir returns the shared localmodels state directory for the settings root.
 func (e *Engine) Dir() string {
 	return filepath.Join(e.config.Dir(), "localmodels")
 }
 
-// ModelsDir returns the models folder with its links resolved.
+// ModelsDir returns the resolved local models directory.
 func (e *Engine) ModelsDir() string {
 	return fsx.Resolved(e.config.GetPath(llamacppconfig.ModelsDir))
 }
 
-// Folder of the companions of the models, the projectors of images and the drafts, which the server never mistakes for models
+// AssetsDir returns the directory for auxiliary files such as vision projectors and draft models.
 func (e *Engine) AssetsDir() string {
 	return filepath.Join(e.ModelsDir(), "assets")
 }
 
-// Log of the server's output
+// LogPath returns the path to the managed llama-server log file.
 func (e *Engine) LogPath() string {
 	return filepath.Join(e.config.Dir(), "logs", "llama-server.log")
 }
 
-// Whether icebath starts the server by itself for a session that uses a local model
+// Enabled reports whether autostart is enabled for local models.
 func (e *Engine) Enabled() bool {
 	return e.config.GetBool(llamacppconfig.Enabled)
 }
 
-// port returns Server port, which its bounds keep between 1 and 65535.
+// port returns the configured server port (1-65535).
 func (e *Engine) port() int {
 	return e.config.GetInt(llamacppconfig.Port)
 }
 
-// Where the server answers and the key it takes: the running one's address, otherwise the one it starts at
+// Address returns the server API base URL and API key.
 func (e *Engine) Address() (string, string) {
 	key, _ := e.key()
 	if record, ok := e.Running(); ok {
@@ -101,7 +98,7 @@ func (e *Engine) Address() (string, string) {
 	return fmt.Sprintf("http://127.0.0.1:%d/v1", e.port()), key
 }
 
-// Whether an address is the server's: this computer at the port it runs on or starts at, as opposed to a server a user runs
+// Managed reports whether base points to icebath's managed local server rather than an external server.
 func (e *Engine) Managed(base string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {
@@ -121,7 +118,7 @@ func (e *Engine) Managed(base string) bool {
 	return n == e.port()
 }
 
-// What the battery asks of the models now: as on power, lighter, or none loaded
+// battery returns the active battery policy (full performance, power saving, or paused).
 func (e *Engine) battery() string {
 	choice := e.config.GetString(llamacppconfig.OnBattery)
 	if choice == llamacppconfig.BatteryFull || choice == "" {
@@ -133,7 +130,7 @@ func (e *Engine) battery() string {
 	return llamacppconfig.BatteryFull
 }
 
-// How long a model stays loaded with nothing asking it: a minute on battery when saving power, otherwise the settings'
+// IdleUnload returns the idle timeout before unloading a model (1 minute in power-saving mode).
 func (e *Engine) IdleUnload() time.Duration {
 	if e.battery() == llamacppconfig.BatterySaving {
 		return time.Minute
@@ -141,15 +138,13 @@ func (e *Engine) IdleUnload() time.Duration {
 	return e.config.GetDuration(llamacppconfig.IdleUnload)
 }
 
-// A failure of a request to a local model, said in words, after which the session moves to its fallback model where it has one
+// refused returns a non-retriable API error with fallback enabled.
 func refused(model, text string, kind provider.ErrorKind) error {
 	no, yes := false, true
 	return &provider.APIError{Provider: llamacppconfig.Title, Model: model, Kind: kind, Message: text, Own: true, Retry: &no, Fallback: &yes}
 }
 
-// Readies the server for a request to a local model before it goes out: the server started where it is not running and the settings let
-// it start by itself, the model given a larger window when the session fills the one it has, the model loaded with its progress told in
-// place of the request's line. A route to a server a user runs is left as it is. The route on the server as it runs
+// Prepare ensures the managed server is running and the target model is loaded with an adequate context window before sending a request.
 func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request,
 	emit provider.StreamFunc) (provider.Route, error) {
 	if !e.Managed(route.BaseURL) {
@@ -162,16 +157,16 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	wait := func(text string) { _ = emit(provider.StreamEvent{Kind: provider.EventWait, Text: text}) }
 	defer wait("")
 	if e.battery() == llamacppconfig.BatteryPause {
-		return route, refused(model, "This computer runs on battery, and llama.cpp waits until it is plugged in, as On battery in /llamacpp says.",
+		return route, refused(model, "This computer is on battery power, and On battery in /llamacpp is set to pause local models until plugged in.",
 			provider.ErrServer)
 	}
 	found, ok := e.Model(model)
 	switch {
 	case !ok:
-		return route, refused(model, fmt.Sprintf("The llama.cpp model %s is not on this computer. Download it in /llamacpp, or pick a downloaded model.", model),
+		return route, refused(model, fmt.Sprintf("llama.cpp model %s is not downloaded. Download it in /llamacpp or select an existing model.", model),
 			provider.ErrModelNotFound)
 	case found.Problem != "":
-		return route, refused(model, fmt.Sprintf("The llama.cpp model %s can't be loaded: %s Download it again in /llamacpp.", model, found.Problem),
+		return route, refused(model, fmt.Sprintf("Cannot load llama.cpp model %s: %s Re-download it in /llamacpp.", model, found.Problem),
 			provider.ErrModelNotFound)
 	case found.Needs != "":
 		return route, refused(model, needsText(found), provider.ErrServer)
@@ -179,8 +174,7 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	record, running := e.Running()
 	if !running {
 		if !e.Enabled() {
-			return route, refused(model, "The llama.cpp server is not running, and Start by itself is off. Start it in /llamacpp, or turn Start by "+
-				"itself on there.", provider.ErrServer)
+			return route, refused(model, "The llama.cpp server is not running and Autostart is off. Start it in /llamacpp or enable Autostart.", provider.ErrServer)
 		}
 		wait("Starting the local model server.")
 		var err error
@@ -188,7 +182,7 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 			return route, refused(model, err.Error(), provider.ErrServer)
 		}
 	}
-	// The tokens of the request as the model's own tokenizer, read from its file, counts them with its chat template around them
+	// Count request tokens using the model's GGUF tokenizer and chat template.
 	tokens := 0
 	if request != nil {
 		counted := route
@@ -214,8 +208,7 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	return route, nil
 }
 
-// The backend and the program of the engine in use: the running server's, otherwise the one a start would take. Empty when none is
-// installed
+// serving returns the backend name and binary path of the running or selected engine.
 func (e *Engine) serving() (string, string) {
 	if record, ok := e.Running(); ok {
 		return record.Backend, record.Binary

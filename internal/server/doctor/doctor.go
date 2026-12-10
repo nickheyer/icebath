@@ -15,21 +15,19 @@ type checks struct {
 	server *server.Server
 }
 
-// Whether the processes that end in the container icebath runs in are reaped, and whether the system let icebath have the open files and
-// the memory arenas its settings ask
+// Register adds server diagnostics for container process reaping and OS resource limits.
 func Register(host *doctor.Doctor, srv *server.Server) {
 	host.Register(checks{server: srv})
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "server.orphans", Title: "Processes that ended", Area: doctor.AreaSystem, Order: 40, Run: orphans},
+		{Name: "server.orphans", Title: "Exited processes", Area: doctor.AreaSystem, Order: 40, Run: orphans},
 		{Name: "server.limits", Title: "Open files and memory arenas", Area: doctor.AreaSystem, Order: 41, Run: c.limits},
 	}
 }
 
-// Whether the processes that end in the container this icebath runs in are reaped: by icebath as its first process or as the reaper of its
-// descendants, otherwise by the first process of the container, which a shell or a program that is no init never does
+// orphans checks whether exited container processes are reaped by icebath or the container PID 1.
 func orphans(context.Context, *config.Config) ([]doctor.Finding, error) {
 	if !proc.Contained() {
 		return nil, nil
@@ -37,10 +35,10 @@ func orphans(context.Context, *config.Config) ([]doctor.Finding, error) {
 	as, reaped := proc.Adopted()
 	switch as {
 	case proc.First:
-		return []doctor.Finding{{Status: doctor.Good, Text: "icebath is PID 1 in its container and reaps every process that exits in it",
+		return []doctor.Finding{{Status: doctor.Good, Text: "icebath is PID 1 in this container and reaps all exited processes",
 			Detail: strs.Count(int(reaped), "process") + " reaped"}}, nil
 	case proc.Adopting:
-		return []doctor.Finding{{Status: doctor.Good, Text: "icebath reaps the processes that end below it",
+		return []doctor.Finding{{Status: doctor.Good, Text: "icebath reaps orphaned descendant processes",
 			Detail: strs.Count(int(reaped), "process") + " reaped"}}, nil
 	}
 	waiting := proc.Unreaped(1)
@@ -49,40 +47,39 @@ func orphans(context.Context, *config.Config) ([]doctor.Finding, error) {
 	}
 	detail := strs.Count(waiting, "process")
 	if first := proc.Command(1); first != "" {
-		detail += ", first process " + first
+		detail += ", PID 1 is " + first
 	}
-	return []doctor.Finding{{Status: doctor.Warn, Text: "Exited processes are waiting for the container's PID 1 to reap them",
+	return []doctor.Finding{{Status: doctor.Warn, Text: "Exited processes are waiting for the container PID 1 to reap them",
 		Detail: detail, Key: "unreaped",
-		Fix: "Start the container with icebath server as PID 1, like the icebath image, or with an init such as " +
-			"docker run --init. Each unreaped process keeps a process table slot until the container stops."}}, nil
+		Fix: "Start the container with icebath server as PID 1, or enable an init process such as " +
+			"docker run --init. Unreaped processes occupy process table slots until the container exits."}}, nil
 }
 
-// Whether the system let this process hold open the files Open files asks for, and capped the arenas of the allocator of glibc as Memory
-// arenas or MALLOC_ARENA_MAX ask. What each came to otherwise. Nothing to say where neither asks anything this system bounds
+// limits checks whether the startup open-file and glibc memory-arena limits were applied.
 func (c checks) limits(context.Context, *config.Config) ([]doctor.Finding, error) {
 	limits := c.server.Limits()
 	var findings []doctor.Finding
 	switch {
 	case limits.FilesWhy != "":
 		asked := strconv.FormatInt(limits.FilesAsked, 10)
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "icebath may hold fewer files open than Open files asks for",
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Open-file limit is lower than the Open files setting",
 			Detail: limits.FilesWhy, Key: "files",
-			Fix: "Raise this user's limit, such as with ulimit -n " + asked + " in the shell that starts icebath, LimitNOFILE=" + asked +
-				" in its service unit or a line in /etc/security/limits.conf, then start icebath again. Or lower Open files in " +
+			Fix: "Raise the user limit with ulimit -n " + asked + ", LimitNOFILE=" + asked +
+				" in the service unit, or /etc/security/limits.conf, then restart icebath. Alternatively, lower Open files in " +
 				"/settings."})
 	case limits.FilesAsked > 0 && limits.Files >= 0:
-		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "icebath may hold open the files Open files asks for",
-			Detail: strs.Number(float64(limits.Files)) + " at once"})
+		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "Open-file limit meets the Open files setting",
+			Detail: strs.Number(float64(limits.Files)) + " max"})
 	}
 	switch {
 	case limits.ArenasWhy != "":
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The memory arenas of glibc are not capped as asked",
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "glibc memory arenas could not be capped as configured",
 			Detail: limits.ArenasWhy, Key: "arenas",
-			Fix: "Set MALLOC_ARENA_MAX to a whole number such as 4, or take it out to have Memory arenas in /settings decide, then start " +
-				"icebath again."})
+			Fix: "Set MALLOC_ARENA_MAX to a positive integer such as 4, or unset it to use Memory arenas in /settings, then restart " +
+				"icebath."})
 	case limits.Arenas > 0:
-		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "The memory arenas of glibc are capped",
-			Detail: strs.Count(limits.Arenas, "arena") + ", by " + limits.ArenasBy})
+		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "glibc memory arenas are capped",
+			Detail: strs.Count(limits.Arenas, "arena") + ", set by " + limits.ArenasBy})
 	}
 	return findings, nil
 }

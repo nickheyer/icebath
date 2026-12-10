@@ -9,23 +9,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A session a member answers in, in the store of the sessions of its profile
+// Seat records a profile session assigned to a room member.
 type Seat struct {
 	Member  string
 	Session string
-	// When the member took the session up
+	// Seated is when the member started using this session.
 	Seated time.Time
 }
 
-// Notes that the member answers in the session from now on, as its first reply made one or as the session it had was continued in
-// another. A member keeps one session for a room, so each reply finds what the member did for the ones before. ErrInvalid for a session
-// that answers for another member, ErrNoRoom for a room that is gone or disbanded
+// Seat records or refreshes the session binding for member in room so future turns resume the same session.
 func (s *Store) Seat(ctx context.Context, room, member, session string) error {
 	if err := exact(member, "member id"); err != nil {
 		return err
 	}
 	if session == "" {
-		return refuse(causeInvalid, "A member answers in a session.")
+		return refuse(causeInvalid, "Session ID cannot be empty.")
 	}
 	return s.write(ctx, func(t *tx) error {
 		found, err := wanted(ctx, t, room, false)
@@ -45,14 +43,14 @@ func (s *Store) Seat(ctx context.Context, room, member, session string) error {
 		case err != nil:
 			return err
 		case owner != room || seated != member:
-			return refuse(causeInvalid, "That session answers for another member of a room already.")
+			return refuse(causeInvalid, "Session is already bound to another room member.")
 		}
 		_, err = t.ExecContext(ctx, `UPDATE sessions SET seated_at = ? WHERE session = ?`, t.stamp(), session)
 		return err
 	})
 }
 
-// Where the member answers: the session it took up last, empty before its first reply
+// Session returns the most recent session ID bound to member in room, or "" before the first reply.
 func (s *Store) Session(ctx context.Context, room, member string) (string, error) {
 	var session string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -67,8 +65,7 @@ func (s *Store) Session(ctx context.Context, room, member string) (string, error
 	return session, err
 }
 
-// Room and member the session answers for, which is how a tool or the prompt of a session knows the room it is in. false for a session
-// of no room, or of a room that is gone
+// Seated looks up the room ID and member ID bound to session, returning false if unbound.
 func (s *Store) Seated(ctx context.Context, session string) (room, member string, ok bool, err error) {
 	err = s.read(ctx, func(q sqlitex.Querier) error {
 		room, member, ok = "", "", false
@@ -85,7 +82,7 @@ func (s *Store) Seated(ctx context.Context, session string) (room, member string
 	return room, member, ok, nil
 }
 
-// Every session the members of the room answered in, the one taken up first first, which is what is ended as the room is disbanded
+// Sessions returns all session bindings for room ordered by seat timestamp so they can be closed on disband.
 func (s *Store) Sessions(ctx context.Context, room string) ([]Seat, error) {
 	var out []Seat
 	err := s.read(ctx, func(q sqlitex.Querier) error {

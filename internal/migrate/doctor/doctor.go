@@ -14,22 +14,22 @@ type checks struct {
 	migrate *migrate.Migrate
 }
 
-// Whether an import into the profile was cut short, and whether a setup it brought in changed at its source since
+// Register adds doctor checks for interrupted imports and upstream source changes.
 func Register(host *doctor.Doctor, mg *migrate.Migrate) {
 	host.Register(checks{migrate: mg})
 }
 
-// Longest a look at every source brought in may take, each read again
+// Maximum duration allowed for scanning all imported sources.
 const long = 2 * time.Minute
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "migrate.unfinished", Title: "Imports from other agents", Area: doctor.AreaSettings, Order: 60, Run: c.unfinished},
-		{Name: "migrate.changed", Title: "Setups brought in", Area: doctor.AreaSettings, Order: 61, Limit: long, Run: c.changed},
+		{Name: "migrate.changed", Title: "Imported setups", Area: doctor.AreaSettings, Order: 61, Limit: long, Run: c.changed},
 	}
 }
 
-// Imports that were cut short while their things were taken in: what came stands, what did not is owed, which Repair brings in
+// Reports imports that were interrupted before completion.
 func (c checks) unfinished(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	record, err := migrate.Read(cfg)
 	if err != nil {
@@ -46,18 +46,18 @@ func (c checks) unfinished(ctx context.Context, cfg *config.Config) ([]doctor.Fi
 				landed++
 			}
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + imp.Title + " import was cut short",
-			Detail: strs.Count(landed, "thing") + " came in, " + imp.At.Local().Format(time.DateTime),
-			Fix:    "/migrate again " + imp.Source + " brings in the rest; /migrate undo " + imp.Source + " takes back what came.",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + imp.Title + " import was interrupted",
+			Detail: strs.Count(landed, "item") + " imported, " + imp.At.Local().Format(time.DateTime),
+			Fix:    "Run /migrate again " + imp.Source + " to import the rest, or /migrate undo " + imp.Source + " to revert.",
 			Key:    imp.ID, Repair: c.again(cfg, imp)})
 	}
 	if len(out) == 0 && len(record.Imports) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every import from another agent finished"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All external agent imports completed"})
 	}
 	return out, nil
 }
 
-// Setups brought in that changed at their source since, which Repair brings in again as the user asked of them then
+// Reports imported sources that have changed upstream since the last import.
 func (c checks) changed(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	standings, err := c.migrate.Standings(ctx, cfg)
 	if err != nil {
@@ -68,46 +68,46 @@ func (c checks) changed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 		imp := standing.Import
 		switch {
 		case standing.Gone != "":
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: imp.Title + " can't be read again where it was brought in from",
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: imp.Title + " source is no longer readable",
 				Detail: strs.Full(standing.Gone), Key: imp.Source + ":" + imp.Place})
 		case standing.Moved():
-			text := imp.Title + " changed since it was brought in"
-			fix := "/migrate again " + imp.Source + " brings in what changed there and is untouched here."
+			text := imp.Title + " changed upstream since import"
+			fix := "Run /migrate again " + imp.Source + " to import upstream changes for untouched items."
 			if standing.Edited > 0 {
-				fix += " Local changes are kept. Resolve them on the Migrate page."
+				fix += " Locally modified items are kept; resolve conflicts on the Migrate page."
 			}
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: text, Detail: counted(standing), Fix: fix,
 				Key: imp.Source + ":" + imp.Place, Repair: c.again(cfg, imp)})
 		}
 	}
 	if len(out) == 0 && len(standings) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every imported setup is unchanged"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All imported setups are up to date"})
 	}
 	return out, nil
 }
 
-// What changed at a source since, in words
+// Formats upstream and local change counts as a human-readable summary.
 func counted(s migrate.Standing) string {
 	var parts []string
 	if s.Changed > 0 {
-		parts = append(parts, strs.Number(float64(s.Changed))+" changed there")
+		parts = append(parts, strs.Number(float64(s.Changed))+" updated upstream")
 	}
 	if s.Fresh > 0 {
-		parts = append(parts, strs.Number(float64(s.Fresh))+" new there")
+		parts = append(parts, strs.Number(float64(s.Fresh))+" new upstream")
 	}
 	if s.Edited > 0 {
-		parts = append(parts, strs.Number(float64(s.Edited))+" changed here too")
+		parts = append(parts, strs.Number(float64(s.Edited))+" modified in both")
 	}
 	return strs.And(parts)
 }
 
-// Brings in again the source and place of the import
+// Returns a repair function that re-imports imp.
 func (c checks) again(cfg *config.Config, imp migrate.Import) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		result, err := c.migrate.Again(ctx, cfg, imp.Source, imp.Place, false, nil)
 		if err != nil {
 			return "", err
 		}
-		return "Brought in " + strs.Count(len(result.Outcomes)-result.Failed, "thing") + " of " + imp.Title + " again.", nil
+		return "Re-imported " + strs.Count(len(result.Outcomes)-result.Failed, "item") + " from " + imp.Title + ".", nil
 	}
 }

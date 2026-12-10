@@ -4,7 +4,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of security guidance, the rules a user may leave out being those rules gives
+// Register adds security guidance settings to cfg, with rule options populated dynamically.
 func Register(cfg *config.Config, rules func() []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -18,7 +18,7 @@ func Register(cfg *config.Config, rules func() []config.Option) {
 			{Key: Mode, Title: "Response", About: "How to handle edits containing dangerous patterns.",
 				Help: "SECURITY_GUIDANCE_BLOCK=1 blocks all matching writes regardless of this setting.", Default: "warn", Options: config.Options(
 					config.Option{Value: "warn", Title: "Warn", About: "Allow the write and send guidance"},
-					config.Option{Value: "first", Title: "Block once", About: "Block the first write to each file; allow an identical retry"},
+					config.Option{Value: "first", Title: "Block once", About: "Block the first matching write per file, then allow identical retries"},
 					config.Option{Value: "block", Title: "Block", About: "Block every matching write and send guidance"},
 				)},
 			{Key: Repeat, Title: "Repeat warnings", About: "Warn on every match instead of once per file per session.",

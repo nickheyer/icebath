@@ -11,7 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// sessionFrom creates a session of the profile default with the source and returns its id
+// sessionFrom creates a default-profile session with the given source and returns its ID.
 func sessionFrom(t *testing.T, st *store, source string) string {
 	t.Helper()
 	made, err := st.Create(t.Context(), &sessionsv1.Session{Profile: "default", Source: source})
@@ -21,7 +21,7 @@ func sessionFrom(t *testing.T, st *store, source string) string {
 	return made.GetId()
 }
 
-// labelIs fails the test unless the session has the title, the title source and the hidden mark
+// labelIs asserts that the session matches title, source, and hidden flag.
 func labelIs(t *testing.T, st *store, id, title, source string, hidden bool) {
 	t.Helper()
 	got, err := st.Get(t.Context(), id)
@@ -29,14 +29,12 @@ func labelIs(t *testing.T, st *store, id, title, source string, hidden bool) {
 		t.Fatal(err)
 	}
 	if got.GetTitle() != title || got.GetTitleSource() != source || got.GetHidden() != hidden {
-		t.Fatalf("session %s has the title %q from %q and hidden %t, want %q from %q and hidden %t", id, got.GetTitle(), got.GetTitleSource(),
+		t.Fatalf("session %s has title=%q source=%q hidden=%t, want title=%q source=%q hidden=%t", id, got.GetTitle(), got.GetTitleSource(),
 			got.GetHidden(), title, source, hidden)
 	}
 }
 
-// A label titles and hides a session under the epoch, as upstream's label_room_session does: a session the store does not have takes
-// nothing and gives no error, a title another session holds is refused with a conflict that names that session and changes nothing, and
-// a label under an epoch a later begin retired is stale_epoch, also for a session the store does not have
+// Verifies that LabelHidden sets title and hidden under the epoch fence, ignores missing sessions, and rejects conflicts and stale epochs.
 func TestLabelHiddenTitlesAndHidesUnderTheEpoch(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -48,27 +46,24 @@ func TestLabelHiddenTitlesAndHidesUnderTheEpoch(t *testing.T) {
 	}
 	labelIs(t, st, room, "Group: r1", sessions.TitleUser, true)
 	if err := st.LabelHidden(ctx, epoch, "s-none", "Group: r9"); err != nil {
-		t.Fatalf("a label for a session the store does not have: %v", err)
+		t.Fatalf("LabelHidden on missing session: %v", err)
 	}
 	if _, err := st.Get(ctx, "s-none"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a label for a session the store did not have left one: %v", err)
+		t.Fatalf("LabelHidden created missing session: %v", err)
 	}
 	err := st.LabelHidden(ctx, epoch, other, "Group: r1")
 	conflict, taken := errors.AsType[*sessions.TitleConflict](err)
 	if !taken || conflict.Holder != room || conflict.Title != "Group: r1" || !errors.Is(err, fault.ErrConflict) {
-		t.Fatalf("a label with the title of another session: got %v, want a title conflict that names %s", err, room)
+		t.Fatalf("duplicate title returned %v, want TitleConflict naming %s", err, room)
 	}
 	labelIs(t, st, other, "", "", false)
 	begunEpoch(t, st, "instance-contract")
-	staleEpoch(t, st.LabelHidden(ctx, epoch, other, "Group: r2"), "a label under a retired epoch")
-	staleEpoch(t, st.LabelHidden(ctx, epoch, "s-none", "Group: r2"), "a label under a retired epoch for a session the store does not have")
+	staleEpoch(t, st.LabelHidden(ctx, epoch, other, "Group: r2"), "LabelHidden under retired epoch")
+	staleEpoch(t, st.LabelHidden(ctx, epoch, "s-none", "Group: r2"), "LabelHidden on missing session under retired epoch")
 	labelIs(t, st, other, "", "", false)
 }
 
-// A label is kept the way every title is: sanitized, refused when it is too long, and as a user title, so an automatic title never
-// replaces it, while an empty label clears the title. It hides every session of the conversation, leaves a bot's Bot Session as it is,
-// refuses an id that is not an identity text and a session another live process runs, and tells the watchers of the sessions it changed
-// and of nothing when the label was there already
+// Verifies title sanitization, max length, user-title precedence, conversation hiding, BotChat protection, watchers, and ownership checks.
 func TestLabelHiddenKeepsTheStoreRules(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -82,24 +77,24 @@ func TestLabelHiddenKeepsTheStoreRules(t *testing.T) {
 	labelIs(t, st, continued, "Room: alpha", sessions.TitleUser, true)
 	labelIs(t, st, first, "", "", true)
 	if stored, err := st.SetTitle(ctx, continued, "Something else", sessions.TitleLLM); err != nil || stored != "" {
-		t.Fatalf("a model title over a label: stored %q, %v, want nothing stored", stored, err)
+		t.Fatalf("LLM title over user label stored %q, %v; want empty", stored, err)
 	}
 	labelIs(t, st, continued, "Room: alpha", sessions.TitleUser, true)
 
 	long := strings.Repeat("x", sessions.MaxTitle+1)
 	_, refused := sessions.SanitizeTitle(long)
 	if err := st.LabelHidden(ctx, epoch, continued, long); err == nil || refused == nil || err.Error() != refused.Error() {
-		t.Fatalf("a label longer than a title holds: got %v, want %v", err, refused)
+		t.Fatalf("oversized label returned %v, want %v", err, refused)
 	}
 	for _, bad := range []string{"", "\xff"} {
 		refusal, ok := fault.Refused(st.LabelHidden(ctx, epoch, bad, "Room: beta"))
 		if !ok || refusal.Reason != fault.ReasonInvalidParams || refusal.Field != "session_id" {
-			t.Fatalf("a label for the id %q: got %v, want invalid_params for session_id", bad, refusal)
+			t.Fatalf("invalid session_id %q returned %v, want invalid_params", bad, refusal)
 		}
 	}
 	labelIs(t, st, continued, "Room: alpha", sessions.TitleUser, true)
 	if err := st.LabelHidden(ctx, epoch, continued, " "); err != nil {
-		t.Fatalf("an empty label: %v", err)
+		t.Fatalf("blank label failed: %v", err)
 	}
 	labelIs(t, st, continued, "", "", true)
 
@@ -108,10 +103,10 @@ func TestLabelHiddenKeepsTheStoreRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, locked := errors.AsType[*sessions.BotChatLocked](st.LabelHidden(ctx, epoch, bot.GetId(), "Room: gamma")); !locked {
-		t.Fatal("a label replaced the title of a bot's Bot Session")
+		t.Fatal("LabelHidden overwrote hidden Bot Session title")
 	}
 	if err := st.LabelHidden(ctx, epoch, bot.GetId(), sessions.BotChat); err != nil {
-		t.Fatalf("the Bot Session title on the Bot Session: %v", err)
+		t.Fatalf("re-applying BotChat title failed: %v", err)
 	}
 	labelIs(t, st, bot.GetId(), sessions.BotChat, sessions.TitleUser, true)
 
@@ -123,17 +118,17 @@ func TestLabelHiddenKeepsTheStoreRules(t *testing.T) {
 	select {
 	case ids := <-changes:
 		if !slices.Equal(ids, []string{plain}) {
-			t.Fatalf("the watchers were told of %v, want %s", ids, plain)
+			t.Fatalf("watchers received %v, want %s", ids, plain)
 		}
 	default:
-		t.Fatal("the watchers were not told of a label")
+		t.Fatal("watchers were not notified of LabelHidden")
 	}
 	if err := st.LabelHidden(ctx, epoch, plain, "Room: delta"); err != nil {
-		t.Fatalf("the same label again: %v", err)
+		t.Fatalf("idempotent LabelHidden: %v", err)
 	}
 	select {
 	case ids := <-changes:
-		t.Fatalf("the watchers were told of %v for a label that was there already", ids)
+		t.Fatalf("watchers unexpectedly notified of %v on no-op LabelHidden", ids)
 	default:
 	}
 	stop()
@@ -144,14 +139,12 @@ func TestLabelHiddenKeepsTheStoreRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, refused := errors.AsType[*sessions.Elsewhere](st.LabelHidden(ctx, epoch, theirs, "Room: epsilon")); !refused {
-		t.Fatal("a label was written to a session another live process runs")
+		t.Fatal("LabelHidden succeeded on session owned by another live process")
 	}
 	labelIs(t, elsewhere, theirs, "", "", false)
 }
 
-// Label begins an epoch when the process holds none and labels under it. It leaves a session that carries the title or a numbered form
-// of it as it is, without a write, so a session a person brought back into the lists stays there. A title another session holds takes
-// the next free number, a new title is given under a new epoch once the old one was retired, and a title too long for a session is refused
+// Verifies that sessions.Label opens an epoch if needed, deduplicates taken titles with #N suffixes, and skips redundant writes.
 func TestLabelNumbersATakenTitleAndBeginsAnEpoch(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -176,10 +169,10 @@ func TestLabelNumbersATakenTitleAndBeginsAnEpoch(t *testing.T) {
 	labelIs(t, st, first, "Room: Plans", sessions.TitleUser, true)
 	epoch, ok, err := epochs{st}.CurrentEpoch(ctx)
 	if err != nil || !ok {
-		t.Fatalf("Label began no epoch: %v", err)
+		t.Fatalf("Label did not begin an epoch: %v", err)
 	}
 	if instance := fencedText(t, st, `SELECT instance FROM runtime_epochs WHERE epoch = ?`, int64(epoch)); instance != "labels" {
-		t.Fatalf("the epoch Label began is named %q, want labels", instance)
+		t.Fatalf("epoch instance = %q, want labels", instance)
 	}
 	labeled(second, "Room: Plans", "labels", "Room: Plans #2")
 	labelIs(t, st, second, "Room: Plans #2", sessions.TitleUser, true)
@@ -193,7 +186,7 @@ func TestLabelNumbersATakenTitleAndBeginsAnEpoch(t *testing.T) {
 	labeled(second, "Room: Roadmap", "labels again", "Room: Roadmap")
 	labelIs(t, st, second, "Room: Roadmap", sessions.TitleUser, true)
 	if again, ok, err := (epochs{st}).CurrentEpoch(ctx); err != nil || !ok || again <= epoch {
-		t.Fatalf("the label after the retire ran under epoch %d, %v, %v, want a new epoch above %d", again, ok, err, epoch)
+		t.Fatalf("post-retire epoch = %d (ok=%v, err=%v), want > %d", again, ok, err, epoch)
 	}
 
 	if _, err := st.Mark(ctx, &sessionsv1.MarkRequest{Id: first, Hidden: new(false)}); err != nil {
@@ -202,6 +195,6 @@ func TestLabelNumbersATakenTitleAndBeginsAnEpoch(t *testing.T) {
 	labeled(first, "Room: Plans", "labels", "Room: Plans")
 	labelIs(t, st, first, "Room: Plans", sessions.TitleUser, false)
 	if _, err := sessions.Label(ctx, st, read(first), strings.Repeat("x", sessions.MaxTitle+1), "labels"); err == nil {
-		t.Fatal("Label gave a title longer than a session holds")
+		t.Fatal("Label accepted oversized title")
 	}
 }

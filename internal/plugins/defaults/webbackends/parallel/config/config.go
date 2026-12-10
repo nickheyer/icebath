@@ -9,11 +9,11 @@ const (
 	SearchMode = Key + ".search_mode"
 	Headers    = Key + ".custom_headers"
 
-	// DefaultBaseURL is the API address when the setting is empty
+	// DefaultBaseURL is the default Parallel API base URL.
 	DefaultBaseURL = "https://api.parallel.ai"
 )
 
-// The API's search modes.
+// Supported Parallel search modes.
 const (
 	Agentic = "agentic"
 	OneShot = "one-shot"

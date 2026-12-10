@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// act is the action that a row on a store page performs
+// act identifies the action performed by a store page row.
 type act int
 
 const (
@@ -31,18 +31,17 @@ const (
 	part
 )
 
-// storeRow is a row on a store page: an action, a part that the store adds, an option, or the advanced options row with its cells
+// storeRow represents an item on a store's detail page.
 type storeRow struct {
 	act act
-	// Section of the part the row opens
+	// part is the section key opened by the row.
 	part     string
 	setting  *configv1.Setting
 	advanced bool
 	cells    []string
 }
 
-// storePage opens a store page over the first view: the store state as a sentence, rows to turn the store on or off, set it up, see its
-// variables, fetch now and manage its token, then its options and the parts that the store adds
+// storePage opens the detail page for a single secret store.
 func (p *page) storePage(name string) tea.Cmd {
 	source := p.find(name)
 	if source == nil {
@@ -88,7 +87,7 @@ func (p *page) storePage(name string) tea.Cmd {
 			}
 			return p.options.Facts(shown[i].setting)
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no secret store "+source.GetLabel()+".") },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "Secret store "+source.GetLabel()+" not found.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -147,8 +146,7 @@ func (p *page) storePage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// storeState returns the first line on a store page: whether the store is on, how many variables it fills, and the problem that keeps it
-// from working
+// storeState returns the header line summarizing store status, fill count, and missing prerequisites.
 func (p *page) storeState(name string) []string {
 	source := p.find(name)
 	if source == nil {
@@ -164,10 +162,10 @@ func (p *page) storeState(name string) []string {
 	case source.GetFills() == 0:
 		return []string{render.Good("On.", t) + " No variables filled yet."}
 	}
-	return []string{render.Good("On.", t) + " It fills " + strs.Count(int(source.GetFills()), "variable") + "."}
+	return []string{render.Good("On.", t) + " Fills " + strs.Count(int(source.GetFills()), "variable") + "."}
 }
 
-// storeRows lists the rows on a store page for the current store state
+// storeRows builds the action and setting rows for a store page.
 func (p *page) storeRows(name string) []storeRow {
 	source := p.find(name)
 	if source == nil {
@@ -181,7 +179,7 @@ func (p *page) storeRows(name string) []storeRow {
 	if source.GetShape() == "mapped" {
 		rows = append(rows, storeRow{act: variables})
 	}
-	// A fetch is useful while no missing requirement keeps the store from working. A store with a failed last fetch can also fetch again
+	// Allow fetch and preview unless prerequisites are missing (failed fetches can be retried).
 	if source.GetEnabled() && (source.GetNeeds() == "" || source.GetNeeds() == "Failed") {
 		rows = append(rows, storeRow{act: preview}, storeRow{act: fetch})
 	}
@@ -206,8 +204,7 @@ func (p *page) storeRows(name string) []storeRow {
 	return rows
 }
 
-// storeOptions returns the settings in the store section only, the cells for the advanced options row and the function that opens that row.
-// When there are only a few advanced options, it lists them with the others and returns nil cells and a nil open function
+// storeOptions returns the store's settings and optional advanced-settings row.
 func (p *page) storeOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	source := p.find(name)
 	if source == nil {
@@ -276,7 +273,7 @@ func (p *page) storeHints(name string, r storeRow) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}}
 }
 
-// storeDetail returns the lines under the store page rows that describe the current row
+// storeDetail returns description lines for the selected store row.
 func (p *page) storeDetail(name string, r storeRow) []string {
 	source := p.find(name)
 	if source == nil {
@@ -295,7 +292,7 @@ func (p *page) storeDetail(name string, r storeRow) []string {
 	case setup:
 		return []string{"Set up how " + label + " signs in, step by step."}
 	case variables:
-		return []string{"The variables " + label + " fills, each with the reference that holds its value."}
+		return []string{"Variables filled by " + label + " from configured references."}
 	case fetch:
 		return p.fetched(source)
 	case preview:
@@ -313,13 +310,12 @@ func (p *page) storeDetail(name string, r storeRow) []string {
 	return []string{"Advanced " + label + " settings."}
 }
 
-// fetched returns the lines under the row that fetches a store again: what the row does, and what went wrong at the last fetch. The last
-// fetch's variables are facts.
+// fetched returns description lines for the Fetch now row, including the last error and warnings.
 func (p *page) fetched(source *secretsv1.Source) []string {
 	t := p.kit.Env.Theme
-	lines := []string{"Ask " + source.GetLabel() + " for its variables again now."}
+	lines := []string{"Fetch variables from " + source.GetLabel() + " now."}
 	if failure := source.GetError(); failure != "" && source.GetNeeds() == "" {
-		lines = append(lines, render.Warm("Its last fetch failed. "+strs.Full(failure), t))
+		lines = append(lines, render.Warm("Last fetch failed. "+strs.Full(failure), t))
 	}
 	for _, warning := range source.GetWarnings() {
 		lines = append(lines, render.Warm(strs.Full(warning), t))
@@ -327,8 +323,7 @@ func (p *page) fetched(source *secretsv1.Source) []string {
 	return lines
 }
 
-// fetchFacts returns the last fetch's variables by outcome: set, left as you set them, set by an earlier store in Order, skipped because
-// they contain a store token, and refused because they are not variable names.
+// fetchFacts returns labeled fact rows summarizing the last fetch's variable outcomes.
 func fetchFacts(source *secretsv1.Source) []render.Fact {
 	return []render.Fact{{Label: "Set", Value: strings.Join(source.GetApplied(), ", ")},
 		{Label: "Left as you set them", Value: strings.Join(source.GetExisting(), ", ")},
@@ -337,14 +332,14 @@ func fetchFacts(source *secretsv1.Source) []render.Fact {
 		{Label: "Not variable names", Value: strings.Join(source.GetInvalid(), ", ")}}
 }
 
-// fetchNow fetches every store again and reports the variables that this store set
+// fetchNow reloads all stores and displays the result for source.
 func (p *page) fetchNow(source *secretsv1.Source) tea.Cmd {
 	name, label := source.GetName(), source.GetLabel()
 	p.hub.Busy("Fetching from " + label + "...")
 	return tui.Call(p.hub, func() (*secretsv1.SourcesResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &secretsv1.ReloadRequest{Profile: p.profile})
 	}, func(response *secretsv1.SourcesResponse) tea.Cmd {
-		// The stores from this fetch replace any read requested earlier, and the answer to that read is dropped when it arrives
+		// Supersede any earlier pending reads.
 		p.asked++
 		p.heard, p.loaded, p.err, p.state = p.asked, true, nil, response
 		p.refresh()
@@ -359,10 +354,10 @@ func (p *page) fetchNow(source *secretsv1.Source) tea.Cmd {
 	})
 }
 
-// forget asks before removing the store token from the keys file, then removes it
+// forget confirms and removes the store's token from the keys file.
 func (p *page) forget(l *cards.List, source *secretsv1.Source) tea.Cmd {
 	name, label := source.GetName(), source.GetLabel()
-	question := cards.Question{Text: "Remove the " + label + " token from your keys file? " + label + " can't sign in until you set it " +
+	question := cards.Question{Text: "Remove the " + label + " token from your keys file? " + label + " cannot sign in until you set it " +
 		"up again.", Verb: "Remove", Deletes: true}
 	l.Confirm(question, func() tea.Cmd {
 		return p.change(func() (*secretsv1.ChangeResponse, error) {
@@ -372,7 +367,7 @@ func (p *page) forget(l *cards.List, source *secretsv1.Source) tea.Cmd {
 	return nil
 }
 
-// partPage opens the options for a store part over the store page, such as the Bitwarden offline copy
+// partPage opens a sub-section settings page for a store.
 func (p *page) partPage(name, section string) tea.Cmd {
 	info := p.options.Info(section)
 	if info == nil {
@@ -416,12 +411,12 @@ func (p *page) partPage(name, section string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// outcomes maps each fetch action to the words for what a fetch would do with a variable, or did once it ran
-var outcomes = map[string]string{"export": "Sets it", "override": "Replaces your value", "skip_set": "Keeps your value",
-	"skip_token": "Preserved: secret-store token", "skip_protected": "Preserved: set by icebath itself",
-	"skip_invalid": "Skipped: not a variable name", "unresolved": "Not found in the store", "exported": "Set", "overrode": "Replaced your value"}
+// outcomes maps preview and apply action codes to display labels.
+var outcomes = map[string]string{"export": "Sets it", "override": "Replaces existing value", "skip_set": "Keeps existing value",
+	"skip_token": "Preserved: secret-store token", "skip_protected": "Preserved: managed by icebath",
+	"skip_invalid": "Skipped: invalid variable name", "unresolved": "Not found in store", "exported": "Set", "overrode": "Replaced existing value"}
 
-// outcome returns the words for what a fetch does with a variable, or Unchanged when outcomes has no words for the action
+// outcome returns the display text for a preview action code.
 func outcome(action string) string {
 	if said, ok := outcomes[action]; ok {
 		return said
@@ -429,14 +424,12 @@ func outcome(action string) string {
 	return "Unchanged"
 }
 
-// previewPage opens a page that fetches the store without setting anything and lists what the fetch would do with each variable, with a key
-// that fetches for real
+// previewPage opens a dry-run preview of variables the store would set, with an action to apply them.
 func (p *page) previewPage(source *secretsv1.Source) tea.Cmd {
 	name, label := source.GetName(), source.GetLabel()
 	var found *secretsv1.PreviewResponse
 	var failure error
-	// rows has one row per variable and is built once the preview answers, because a store that fills every variable in it may list
-	// hundreds
+	// Build rows once after preview completes since bulk stores may return hundreds of variables.
 	var rows [][]string
 	var view *cards.List
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -461,7 +454,7 @@ func (p *page) previewPage(source *secretsv1.Source) tea.Cmd {
 							set++
 						}
 					}
-					// The preview closes wherever it sits in the hub, and Close does nothing when the user already left it
+					// Close the preview view if still open.
 					return tea.Batch(p.hub.Close(view), p.hub.Done(label+" set "+strs.Count(set, "variable")+"."), p.load(nil))
 				})
 			},

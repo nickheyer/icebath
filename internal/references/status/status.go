@@ -21,8 +21,7 @@ func Register(host *status.Status, rf *references.References) {
 	host.Register(report{references: rf})
 }
 
-// Sections reports whether messages attach with @ and every prefix they read. The full report adds each prefix with its source, the
-// limits, what a path outside the folder needs, whether chat apps attach, and the references' outcomes since icebath started.
+// Sections reports whether @ references are enabled, active prefixes, limits, and expansion tallies.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	row := status.Row{Label: "References", Value: "Disabled; @references do not attach content", Mark: status.Off}
@@ -34,7 +33,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		row.Value, row.Mark = "On: "+strs.And(names), status.Good
 		if len(known) == 0 {
-			row.Value, row.Mark = "On, and no prefix is brought, so an @ attaches nothing", status.Warn
+			row.Value, row.Mark = "On, but no prefixes are registered", status.Warn
 		}
 	}
 	if ask.Depth == status.Brief {
@@ -48,7 +47,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		child := status.Row{Label: prefix.Written(), Value: strings.TrimSuffix(value, ".")}
 		if prefix.Lacks != nil {
 			if lacks := prefix.Lacks(cfg); lacks != "" {
-				child.Mark, child.Notes = status.Warn, []string{"It attaches nothing now, as " + strs.Lower(strs.Sentence(lacks))}
+				child.Mark, child.Notes = status.Warn, []string{"Currently unavailable: " + strs.Lower(strs.Sentence(lacks))}
 			}
 		}
 		row.Rows = append(row.Rows, child)
@@ -57,7 +56,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		referencesconfig.OutsideNever: "Never read"}
 	chats := "May not attach with @"
 	if cfg.GetBool(referencesconfig.Chats) {
-		chats = "May attach web pages and files from the session's folder"
+		chats = "May attach web pages and files from the session folder"
 	}
 	tally := r.references.Tally()
 	row.Rows = append(row.Rows,
@@ -66,14 +65,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			percent(cfg.Get(referencesconfig.RefuseShare)))},
 		status.Row{Label: "External files", Value: outside[cfg.GetString(referencesconfig.Outside)]},
 		status.Row{Label: "Chat app users", Value: chats},
-		status.Row{Label: "Since startup", Value: fmt.Sprintf("%s with references, %s attached, %s failed, %s not sent",
+		status.Row{Label: "Since startup", Value: fmt.Sprintf("%s with references, %s attached, %s failed, %s rejected",
 			strs.Count(tally.Messages, "message"), strs.Count(tally.Attached, "reference"), strs.Number(float64(tally.Failed)),
 			strs.Number(float64(tally.Refused)))},
 	)
 	return []status.Section{{Name: status.Sessions, Rows: []status.Row{row}}}
 }
 
-// A share of the window as a percentage
+// percent formats a [0, 1] fraction as a percentage string.
 func percent(value any) string {
 	return fmt.Sprintf("%d%%", int(min(max(cast.ToFloat64(value), 0), 1)*100))
 }

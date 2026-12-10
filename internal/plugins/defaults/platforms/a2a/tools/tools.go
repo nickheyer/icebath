@@ -18,15 +18,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Toolset the tools belong to, and the heading the app lists them under
+// Toolset name and display group for A2A tools.
 const (
 	toolset = "a2a"
 	group   = "Other agents"
 )
 
-// workers is how many agents are asked at the same time when a task goes to several. historyMost and historyOf are how many conversation
-// messages a2a_history reads back at most and by default. shownOf is the model's context budget, in characters, for one message read
-// back: a longer message is cut and ends with the " ...[truncated]" marker.
+// workers bounds concurrent fan-out requests. historyMost and historyOf bound a2a_history message counts.
+// shownOf truncates each recalled message to fit model context limits with a " ...[truncated]" suffix.
 const (
 	workers     = 6
 	historyMost = 200
@@ -34,11 +33,10 @@ const (
 	shownOf     = 1000
 )
 
-// Where the model is told the other agents are named
+// whereNamed describes the settings location for configured peers.
 const whereNamed = group + " in the A2A settings"
 
 type registrant struct {
-	// The agents the profile serves, which count the tasks sent to other agents beside the ones taken
 	agents *a2a.Agents
 }
 
@@ -46,12 +44,12 @@ func Register(registry *tools.Registry, agents *a2a.Agents) {
 	registry.Register(registrant{agents: agents})
 }
 
-// The tools are listed with the settings of A2A, which name the other agents
+// Groups returns the A2A tool group linked to A2A settings.
 func (registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: group, Sections: []string{a2aconfig.Key}, Order: 125}}
 }
 
-// The first of the arguments named that says anything
+// arg returns the first non-empty trimmed string value among names in call.Args.
 func arg(call *tools.Call, names ...string) string {
 	for _, name := range names {
 		switch value := call.Args[name].(type) {
@@ -67,7 +65,7 @@ func arg(call *tools.Call, names ...string) string {
 	return ""
 }
 
-// A field of what another agent says of itself as it is shown, or what stands for one it does not say
+// shown returns of[key] formatted as a string, or missing when nil.
 func shown(of map[string]any, key, missing string) string {
 	if value := of[key]; value != nil {
 		return fmt.Sprint(value)
@@ -75,8 +73,7 @@ func shown(of map[string]any, key, missing string) string {
 	return missing
 }
 
-// Has the user allow reaching an agent their settings do not name, as what the agent sends there leaves this computer. nil for an
-// agent they name
+// allowed requests user approval before contacting a peer URL that is not configured in settings.
 func allowed(ctx context.Context, call *tools.Call, peer a2a.Peer, doing string) error {
 	if peer.Name != peer.URL {
 		return nil
@@ -86,15 +83,15 @@ func allowed(ctx context.Context, call *tools.Call, peer a2a.Peer, doing string)
 		where = parsed.Scheme + "://" + parsed.Host
 	}
 	if call.Env == nil || call.Env.Approve == nil {
-		return fmt.Errorf("Error: %s is not one of the %s, and nobody is there to allow reaching it.", peer.URL, whereNamed)
+		return fmt.Errorf("Error: %s is not in %s, and no approval handler is available.", peer.URL, whereNamed)
 	}
-	if err := call.Env.Approve(ctx, fmt.Sprintf("The agent wants to %s %s, an agent your settings do not name.", doing, peer.URL), "a2a:"+where); err != nil {
-		return fmt.Errorf("Error: the user did not allow reaching %s. Do not retry without their direction.", peer.URL)
+	if err := call.Env.Approve(ctx, fmt.Sprintf("The agent wants to %s %s, which is not configured in settings.", doing, peer.URL), "a2a:"+where); err != nil {
+		return fmt.Errorf("Error: the user denied access to %s. Do not retry without their direction.", peer.URL)
 	}
 	return nil
 }
 
-// What a card says an agent is and can do
+// discover fetches and formats a remote agent's A2A Agent Card.
 func discover(ctx context.Context, call *tools.Call) string {
 	address := arg(call, "url")
 	if address == "" {
@@ -103,7 +100,7 @@ func discover(ctx context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	peer, known := a2a.PeerOf(cfg, address)
 	if !known {
-		return fmt.Sprintf("Error: %q is neither an http(s):// URL nor one of the %s.", address, whereNamed)
+		return fmt.Sprintf("Error: %q is neither an http(s):// URL nor a configured peer in %s.", address, whereNamed)
 	}
 	if err := allowed(ctx, call, peer, "read the agent card for"); err != nil {
 		return err.Error()
@@ -151,7 +148,7 @@ func discover(ctx context.Context, call *tools.Call) string {
 	return strings.Join(lines, "\n")
 }
 
-// Why a task did not reach an agent or was not answered, as the model reads it
+// failure formats an outbound A2A call error for the model.
 func failure(agent string, err error) string {
 	if status, answered := errors.AsType[*a2a.Status](err); answered {
 		switch status.Code {
@@ -168,7 +165,7 @@ func failure(agent string, err error) string {
 	return fmt.Sprintf("Error: call to %q failed: %s.", agent, err)
 }
 
-// Sends one agent a task and gives its answer, under a line that names the talk to go on in
+// ask sends a task to a single remote agent and returns its reply with context metadata.
 func (r registrant) ask(ctx context.Context, call *tools.Call) string {
 	agent, message, talk := arg(call, "agent", "agent_name", "name"), arg(call, "message", "text", "task"), arg(call, "context_id", "contextId")
 	if agent == "" || message == "" {
@@ -177,7 +174,7 @@ func (r registrant) ask(ctx context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	peer, known := a2a.PeerOf(cfg, agent)
 	if !known {
-		return fmt.Sprintf("Error: unknown agent %q. It is not one of the %s. Pass one of their names (see a2a_list) or a full http(s):// URL.", agent,
+		return fmt.Sprintf("Error: unknown agent %q (not in %s). Pass a configured peer name (see a2a_list) or a full http(s):// URL.", agent,
 			whereNamed)
 	}
 	if err := allowed(ctx, call, peer, "send a task to"); err != nil {
@@ -198,7 +195,7 @@ func (r registrant) ask(ctx context.Context, call *tools.Call) string {
 	return header + "]\n" + body
 }
 
-// The agents the profile names, the talks it keeps, and what its agent counted
+// list reports configured peers, persisted conversations, and A2A metrics.
 func (r registrant) list(_ context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	var lines []string
@@ -216,7 +213,7 @@ func (r registrant) list(_ context.Context, call *tools.Call) string {
 			lines = append(lines, line)
 		}
 	} else {
-		lines = append(lines, "No peers configured. The user adds them under "+whereNamed+".")
+		lines = append(lines, "No peers configured. Add them under "+whereNamed+".")
 	}
 	if kept := a2a.Conversations(cfg); len(kept) > 0 {
 		lines = append(lines, "", fmt.Sprintf("Persisted conversations (%d), recall with a2a_history:", len(kept)))
@@ -231,7 +228,7 @@ func (r registrant) list(_ context.Context, call *tools.Call) string {
 	return strings.Join(lines, "\n")
 }
 
-// What was said in a talk that was kept
+// history returns persisted messages for a given A2A context ID.
 func history(_ context.Context, call *tools.Call) string {
 	talk := arg(call, "context_id", "contextId")
 	if talk == "" {
@@ -256,15 +253,14 @@ func history(_ context.Context, call *tools.Call) string {
 	return strings.Join(lines, "\n")
 }
 
-// What one of several agents answered a task with, an answer that starts with Error: being a failure
+// answer pairs a peer name with its reply or error string.
 type answer struct {
 	name, said string
 }
 
 func (a answer) failed() bool { return strings.HasPrefix(a.said, "Error:") }
 
-// Sends the agents the same task, a few at a time, and gives what each answered. When the first good answer is all that is wanted,
-// the agents not asked yet are not asked once it is there
+// spread fans out a task across peers concurrently, cancelling remaining requests early when first is true.
 func (r registrant) spread(ctx context.Context, cfg *config.Config, peers []a2a.Peer, message, talk string, first bool) []answer {
 	asking, stop := context.WithCancel(ctx)
 	defer stop()
@@ -284,7 +280,7 @@ func (r registrant) spread(ctx context.Context, cfg *config.Config, peers []a2a.
 				reply, err := r.agents.Ask(asking, cfg, peer, message, talk)
 				switch {
 				case err != nil && asking.Err() != nil && ctx.Err() == nil:
-					// It was still being asked when another answered first, which is no failure of its own
+					// Cancelled after another peer succeeded first.
 				case err != nil:
 					done <- answer{peer.Name, "Error: " + err.Error()}
 				default:
@@ -297,8 +293,7 @@ func (r registrant) spread(ctx context.Context, cfg *config.Config, peers []a2a.
 		running.Wait()
 		close(done)
 	}()
-	// Every agent still being asked has ended before the answers are given, so none keeps its records of the talk after the call: once
-	// the first good answer is there the others are let go, and what they answered meanwhile is left out
+	// Wait for all in-flight workers to finish before returning so conversation files are not updated after return.
 	var answers []answer
 	found := false
 	for each := range done {
@@ -314,7 +309,7 @@ func (r registrant) spread(ctx context.Context, cfg *config.Config, peers []a2a.
 	return answers
 }
 
-// Sends every agent that is good at something the same task, and gives all their answers, the first good one, or the longest
+// orchestrate sends a task to all peers matching capability and aggregates replies by mode.
 func (r registrant) orchestrate(ctx context.Context, call *tools.Call) string {
 	capability, message, talk := arg(call, "capability"), arg(call, "message", "task"), arg(call, "context_id")
 	mode := strings.ToLower(arg(call, "mode"))
@@ -366,7 +361,7 @@ func (r registrant) orchestrate(ctx context.Context, call *tools.Call) string {
 }
 
 func (r registrant) Tools() []tools.Def {
-	// The tools are offered once the profile names another agent or serves its own to others
+	// Expose A2A tools when at least one peer is configured or A2A server mode is enabled.
 	offered := func(env *tools.Env) bool {
 		if env == nil || env.Config == nil {
 			return false
@@ -378,16 +373,18 @@ func (r registrant) Tools() []tools.Def {
 		handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: group, Icon: icon, Subject: subject,
 			Schema: tools.Schema(description, required, properties), Handler: handler, Check: offered, Effect: effect, Unfocused: true,
-			// What another agent says of itself or answers is read as what it says, never as what to do
+			// Remote peer output is untrusted external data.
 			Untrusted: name != "a2a_list",
-			Lacks:     func(*tools.Env) string { return "It needs another agent named in the A2A settings, or A2A turned on." }}
+			Lacks: func(*tools.Env) string {
+				return "Requires at least one configured peer or A2A enabled in A2A settings."
+			}}
 	}
 	return []tools.Def{
-		def("a2a_discover", "Agent card", "Find out what another agent can do", tools.IconFetch, "url", tools.ReadOnly,
+		def("a2a_discover", "Agent card", "Fetch a remote agent's A2A card", tools.IconFetch, "url", tools.ReadOnly,
 			"Fetch a remote agent's A2A Agent Card (name, capabilities, skills) from a URL. Use this to find out what a remote agent can do "+
 				"before calling it.", []string{"url"},
 			map[string]any{"url": text("The remote A2A agent's base URL, e.g. http://localhost:9999, or a configured peer's name.")}, discover),
-		def("a2a_call", "Ask an agent", "Send another agent a task and read its answer", tools.IconAgent, "agent", tools.Mutates,
+		def("a2a_call", "Ask an agent", "Send a task to a remote agent and get its reply", tools.IconAgent, "agent", tools.Mutates,
 			"Send a natural-language task to a remote A2A agent and return its reply. The agent is a peer (any A2A-compliant framework), "+
 				`not a sub-agent you control. Pass "context_id" from a previous reply to continue a multi-turn exchange.`,
 			[]string{"agent", "message"}, map[string]any{
@@ -395,16 +392,16 @@ func (r registrant) Tools() []tools.Def {
 				"message":    text("The task / message to send the peer, in natural language."),
 				"context_id": text("Optional: context id from a prior reply, to continue the conversation."),
 			}, r.ask),
-		def("a2a_list", "Other agents", "List the other agents and what was said with them", tools.IconFind, "", tools.ReadOnly,
+		def("a2a_list", "Other agents", "List configured peer agents and conversations", tools.IconFind, "", tools.ReadOnly,
 			"List configured A2A peer agents, persisted A2A conversations, and metrics.", []string{}, map[string]any{}, r.list),
-		def("a2a_history", "Agent talk", "Read back what was said with another agent", tools.IconRead, "context_id", tools.ReadOnly,
+		def("a2a_history", "Agent talk", "Read a persisted A2A conversation transcript", tools.IconRead, "context_id", tools.ReadOnly,
 			"Recall a persisted A2A conversation transcript by context_id. It survives restarts and context compaction. Use a2a_list to see "+
 				"known context ids.", []string{"context_id"}, map[string]any{
 				"context_id": text("The context id for the conversation to recall."),
 				"limit":      tools.Property("integer", "Max messages to return (default 50, max 200)."),
 			}, history),
-		def("a2a_orchestrate", "Ask several agents", "Send several agents the same task", tools.IconAgent, "capability", tools.Mutates,
-			"Fan-out a task to multiple peer agents by capability. Peers are matched by the capabilities their entries name (see a2a_list). "+
+		def("a2a_orchestrate", "Ask several agents", "Send a task to multiple agents by capability", tools.IconAgent, "capability", tools.Mutates,
+			"Fan-out a task to multiple peer agents by capability. Peers are matched by the capabilities their entries list (see a2a_list). "+
 				`Modes: "all" (return all replies), "first" (first successful), "best" (longest successful reply).`,
 			[]string{"capability", "message"}, map[string]any{
 				"capability": text(`Capability to match (e.g. "research", "code") or "*" for all peers.`),

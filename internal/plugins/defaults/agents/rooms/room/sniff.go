@@ -9,8 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// What the bytes of a file are by how they begin: an image or a pdf the room knows, an archive, or text, application/octet-stream for
-// anything else
+// sniff detects a file's media type from magic bytes or UTF-8 text heuristics.
 func sniff(data []byte) string {
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
@@ -22,7 +21,7 @@ func sniff(data []byte) string {
 	case len(data) >= 12 && bytes.HasPrefix(data, []byte("RIFF")) && string(data[8:12]) == "WEBP":
 		return "image/webp"
 	case len(data) >= 26 && bytes.HasPrefix(data, []byte("BM")) && bytes.Equal(data[6:10], []byte{0, 0, 0, 0}):
-		// A bitmap holds four bytes of nothing after its size, which text that starts with BM never does
+		// BMP headers place four zero bytes after the file size, distinguishing them from plain text starting with "BM".
 		return "image/bmp"
 	case bytes.HasPrefix(data, []byte("%PDF-")):
 		return "application/pdf"
@@ -36,10 +35,8 @@ func sniff(data []byte) string {
 	return "application/octet-stream"
 }
 
-// Kind and type the room keeps a file as. An image or a pdf is one as its bytes say, whatever it was said to be. Any other file is a file
-// of the type it was said to be, otherwise of the one the end of its name gives, otherwise of what its bytes are. A type is passed over
-// that says nothing, names an image or a pdf the bytes are not, or names text the bytes are not. So the kind and the type of a file always
-// agree, and with its bytes
+// classify determines the attachment kind and validated MIME type from content bytes, claimed type, and filename extension.
+// Sniffed image and PDF signatures override claimed metadata so kind and MIME always match file content.
 func classify(name, claimed string, data []byte) (string, string) {
 	found := sniff(data)
 	switch {
@@ -59,8 +56,7 @@ func classify(name, claimed string, data []byte) (string, string) {
 	return FileOther, found
 }
 
-// The media type a text names, in lower case and without its parameters, as a file of a room is listed with it. Empty for a text that
-// names none
+// mediaType parses and lowercases text as a bare media type without parameters, returning "" if invalid.
 func mediaType(text string) string {
 	parsed, _, err := mime.ParseMediaType(strings.TrimSpace(text))
 	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {

@@ -29,10 +29,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Account the desktop and browser run as inside a sandbox image that has it
+// Default user for desktop and browser processes inside the sandbox image.
 const DesktopUser = "pn"
 
-// Programs a sandbox needs for a screen
+// Binaries required inside a sandbox for desktop support.
 var sandboxRequired = []string{"Xvnc", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd", "dbus-run-session", "xauth", "xdpyinfo", "xprop"}
 
 //go:embed launcher.sh
@@ -41,7 +41,7 @@ var launcherScript []byte
 //go:embed wallpaper.png
 var wallpaperPNG []byte
 
-// What a sandbox is known to have, probed once for each environment
+// Cached capabilities probed per sandbox environment.
 type facts struct {
 	mu       sync.Mutex
 	user     *string
@@ -54,7 +54,7 @@ func (d *Desktop) factsOf(env terminal.Environment) *facts {
 	return f.(*facts)
 }
 
-// Folder of the profile's screen in the sandbox
+// remoteDir returns the profile's desktop state directory inside the sandbox.
 func remoteDir(env terminal.Environment, profile string) string {
 	return strings.TrimRight(cmp.Or(env.TempDir(), "/tmp"), "/") + "/icebath-bot-desktop/" + profile
 }
@@ -67,7 +67,7 @@ func (d *Desktop) runIn(env terminal.Environment, argv []string, vars map[string
 	return terminal.RunIn(context.Background(), env, argv, vars, user, timeout, stdin)
 }
 
-// Desktop user when the sandbox has it, empty for the default one of its exec
+// user returns DesktopUser if present in the sandbox, or an empty string to use the default exec user.
 func (d *Desktop) user(env terminal.Environment) (string, error) {
 	f := d.factsOf(env)
 	f.mu.Lock()
@@ -90,12 +90,12 @@ func (d *Desktop) user(env terminal.Environment) (string, error) {
 	return user, nil
 }
 
-// Desktop user of the sandbox, the account its browser and screen run as
+// User returns the sandbox user for desktop and browser processes.
 func (d *Desktop) User(env terminal.Environment) (string, error) { return d.user(env) }
 
 func text(b []byte) string { return strings.ToValidUTF8(string(b), "�") }
 
-// Home of the desktop user inside the sandbox, where state outliving a container stop goes
+// home returns the desktop user's home directory inside the sandbox.
 func (d *Desktop) home(env terminal.Environment) (string, error) {
 	f := d.factsOf(env)
 	f.mu.Lock()
@@ -128,7 +128,7 @@ func (d *Desktop) home(env terminal.Environment) (string, error) {
 	return home, nil
 }
 
-// The one user data dir the agent's browser and the dock icon share inside the sandbox
+// SandboxProfile returns the shared browser user data directory inside the sandbox.
 func (d *Desktop) SandboxProfile(env terminal.Environment) (string, error) {
 	home, err := d.home(env)
 	if err != nil {
@@ -142,7 +142,7 @@ const chromiumProbe = `for d in "${PLAYWRIGHT_BROWSERS_PATH:-}" /opt/playwright 
 	` for c in "$d"/chromium-*/chrome-linux/chrome "$d"/chromium-*/chrome-linux64/chrome; do` +
 	` [ -x "$c" ] && { printf %s "$c"; exit 0; }; done; done; exit 1`
 
-// Playwright Chromium inside the sandbox, empty when its image has none
+// SandboxChromium returns the Playwright Chromium binary inside the sandbox, or empty if absent.
 func (d *Desktop) SandboxChromium(env terminal.Environment) (string, error) {
 	f := d.factsOf(env)
 	f.mu.Lock()
@@ -165,7 +165,7 @@ func (d *Desktop) SandboxChromium(env terminal.Environment) (string, error) {
 	return exe, nil
 }
 
-// Writes the quiet preferences into a browser profile inside the sandbox, as the desktop user
+// SeedSandboxProfile writes quiet browser preferences inside the sandbox.
 func (d *Desktop) SeedSandboxProfile(env terminal.Environment, dir string) error {
 	return browser.SeedRemote(dir, true, func(argv []string, stdin []byte) ([]byte, int, error) {
 		out, err := d.runIn(env, argv, nil, 30*time.Second, stdin)
@@ -176,10 +176,10 @@ func (d *Desktop) SeedSandboxProfile(env terminal.Environment, dir string) error
 	})
 }
 
-// Script printing the desktop programs the sandbox lacks, one a line
+// Shell snippet printing missing desktop binaries.
 var missingScript = "for b in " + strings.Join(sandboxRequired, " ") + `; do command -v "$b" >/dev/null 2>&1 || echo "$b"; done`
 
-// Desktop programs the sandbox lacks
+// sandboxMissing returns desktop binaries missing from PATH inside the sandbox.
 func (d *Desktop) sandboxMissing(env terminal.Environment) ([]string, error) {
 	out, err := d.runIn(env, []string{"bash", "-c", missingScript}, nil, 20*time.Second, nil)
 	if err != nil {
@@ -188,11 +188,10 @@ func (d *Desktop) sandboxMissing(env terminal.Environment) ([]string, error) {
 	return strings.Fields(text(out.Stdout)), nil
 }
 
-// Line a survey of the sandbox prints between the programs it lacks and what the screen published
+// Delimiter between missing binaries and published env output.
 const surveyMark = "--- icebath bot desktop published ---"
 
-// Desktop programs the sandbox lacks and the variables the live launcher in the folder published, asked in one command rather than one for
-// each, as sandboxMissing and sandboxPublished ask them, a user's hold the launcher recorded as abandoned handed back as there
+// sandboxSurvey checks missing binaries and published env vars in one command, falling back to separate calls if needed.
 func (d *Desktop) sandboxSurvey(cfg *config.Config, env terminal.Environment, dir string) ([]string, map[string]string, error) {
 	script := missingScript + "\nprintf '%s\\n' " + strs.Quote(surveyMark) + "\n" + publishedScript(dir)
 	out, err := d.runIn(env, []string{"bash", "-c", script}, nil, 35*time.Second, nil)
@@ -201,7 +200,7 @@ func (d *Desktop) sandboxSurvey(cfg *config.Config, env terminal.Environment, di
 	}
 	lacking, rest, found := strings.Cut(text(out.Stdout), surveyMark+"\n")
 	if !found {
-		// A sandbox whose shell printed something else is asked each part on its own
+		// Fall back to separate commands if the shell printed extra output.
 		missing, err := d.sandboxMissing(env)
 		if err != nil {
 			return nil, nil, err
@@ -212,7 +211,7 @@ func (d *Desktop) sandboxSurvey(cfg *config.Config, env terminal.Environment, di
 	return strings.Fields(lacking), d.published(cfg, out.Code, rest), nil
 }
 
-// KEY=VALUE lines, both sides trimmed, lines without an equals sign skipped
+// parseEnv parses KEY=VALUE lines, ignoring lines without '='.
 func parseEnv(raw string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' }) {
@@ -223,8 +222,7 @@ func parseEnv(raw string) map[string]string {
 	return out
 }
 
-// Variables the live launcher in the folder published, none while it is down: a user's hold the launcher of a screen that is down
-// recorded as abandoned as it stopped the screen idle is handed back
+// sandboxPublished reads published desktop env vars and releases any abandoned human lease.
 func (d *Desktop) sandboxPublished(cfg *config.Config, env terminal.Environment, dir string) (map[string]string, error) {
 	out, err := d.runIn(env, []string{"bash", "-c", publishedScript(dir)}, nil, 15*time.Second, nil)
 	if err != nil {
@@ -233,16 +231,14 @@ func (d *Desktop) sandboxPublished(cfg *config.Config, env terminal.Environment,
 	return d.published(cfg, out.Code, text(out.Stdout)), nil
 }
 
-// Script printing what the live launcher in the folder published and exiting 0, otherwise printing the hold the launcher recorded as
-// abandoned, letting go of its record, and exiting 3
+// publishedScript prints published env if the launcher is alive, otherwise prints and deletes handbackFile.
 func publishedScript(dir string) string {
 	q := strs.Quote(dir)
 	return "if kill -0 $(cat " + q + "/launcher.pid 2>/dev/null) 2>/dev/null && test -S " + q + "/rfb.sock\nthen cat " + q + "/env; exit; fi\ncat " +
 		q + "/" + handbackFile + " 2>/dev/null && rm -f " + q + "/" + handbackFile + "\nexit 3\n"
 }
 
-// Variables published as the script of publishedScript answered, by how it exited and what it printed, the abandoned hold it printed handed
-// back
+// published parses publishedScript output and releases any abandoned human lease.
 func (d *Desktop) published(cfg *config.Config, code int, printed string) map[string]string {
 	if code == 3 {
 		d.handBack(cfg, printed)
@@ -253,12 +249,12 @@ func (d *Desktop) published(cfg *config.Config, code int, printed string) map[st
 	return parseEnv(printed)
 }
 
-// tail returns the last n characters a program printed, never cutting a character in two. Only log fields use it.
+// tail returns the last n characters of b for log fields.
 func tail(b []byte, n int) string {
 	return strs.Tail(text(b), n)
 }
 
-// How a plugin's sandbox gets the desktop stack, empty for a backend icebath ships
+// imageAdvice returns setup instructions for getting desktop support into a sandbox image.
 func (d *Desktop) imageAdvice(cfg *config.Config, backend string) string {
 	setting := map[string]string{"docker": "Image on the Docker page in /sandbox", "modal": "Image on the Modal page in /sandbox",
 		"daytona": "Image on the Daytona page in /sandbox", "vercel_sandbox": "Image on the Vercel Sandbox page in /sandbox",
@@ -267,18 +263,18 @@ func (d *Desktop) imageAdvice(cfg *config.Config, backend string) string {
 	case backend == "ssh":
 		return "Install TigerVNC and the Xfce core on the SSH host."
 	case backend == "singularity":
-		return "Set " + setting + ", the sandbox icebath builds, which has the desktop."
+		return "Set " + setting + " (the icebath-built sandbox image includes desktop support)."
 	case setting != "":
-		return "Set " + setting + " to " + sandbox.Image + ", the sandbox icebath builds, which has the desktop."
+		return "Set " + setting + " to " + sandbox.Image + " (the icebath-built sandbox image includes desktop support)."
 	}
 	title := backend
 	if found, ok := d.terminal.Named(cfg, backend); ok {
 		title = found.Title
 	}
-	return "Give the " + title + " sandbox an image that has the desktop, such as " + sandbox.Image + ", the image icebath builds."
+	return "Configure the " + title + " sandbox with a desktop-enabled image such as " + sandbox.Image + "."
 }
 
-// Brings the screen up inside the sandbox, a live one kept, answering the variables it published or why it could not
+// sandboxStart launches the desktop inside the sandbox and waits for it to publish.
 func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, profile, geometry string, wait time.Duration, exec, line string) (map[string]string, error) {
 	dir := remoteDir(env, profile)
 	live, err := d.sandboxPublished(cfg, env, dir)
@@ -296,7 +292,7 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 		return nil, err
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("The agent desktop needs %s inside the sandbox where the agent's commands run, and its image does not have them. %s "+
+		return nil, fmt.Errorf("The command sandbox is missing %s for the agent desktop. %s "+
 			"Or set Location in /desktop to Local.", strings.Join(missing, ", "), d.imageAdvice(cfg, env.Backend()))
 	}
 	q := strs.Quote(dir)
@@ -305,13 +301,13 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 		"echo " + strs.Quote(base64.StdEncoding.EncodeToString(wallpaperPNG)) + " | base64 -d > wallpaper.png\n" +
 		"cat > " + idleFile + "\n" +
 		"chmod 0700 . launcher.sh"
-	// What the launcher's idle check reads, a start counting as use
+	// Write initial idle rule, since startup counts as activity.
 	out, err := d.runIn(env, []string{"bash", "-c", seed}, nil, 30*time.Second, []byte(d.rule(cfg)+"unused=0\n"))
 	if err != nil {
 		return nil, err
 	}
 	if out.Code != 0 {
-		return nil, errors.New("The agent desktop's folder in the sandbox could not be set up: " + strings.TrimSpace(text(out.Stderr)))
+		return nil, errors.New("Failed to initialize the agent desktop directory in the sandbox: " + strings.TrimSpace(text(out.Stderr)))
 	}
 	vars := map[string]string{
 		"ICEBATH_BD_PROFILE": profile, "ICEBATH_BD_DISPLAY_NUM": "20", "ICEBATH_BD_SOCKET": dir + "/rfb.sock", "ICEBATH_BD_XAUTH": dir + "/Xauthority",
@@ -326,7 +322,7 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 		return nil, err
 	}
 	if out.Code != 0 {
-		return nil, errors.New("The agent desktop in the sandbox did not start: " + strings.TrimSpace(text(out.Stderr)))
+		return nil, errors.New("Failed to start the agent desktop in the sandbox: " + strings.TrimSpace(text(out.Stderr)))
 	}
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
@@ -335,7 +331,7 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 			return nil, err
 		}
 		if got["DISPLAY"] != "" {
-			log.Info().Msgf("Bot Desktop for profile %s up inside %s on %s", profile, env.Backend(), got["DISPLAY"])
+			log.Info().Msgf("Agent desktop for profile %s started inside %s on %s", profile, env.Backend(), got["DISPLAY"])
 			return got, d.mark(cfg, env, dir, profile, got)
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -347,10 +343,10 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 	if _, err := d.sandboxStop(cfg, env, profile); err != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf("The agent desktop in the sandbox did not come up within %s. The end of its log:\n%s", strs.Span(wait.Round(time.Second)), text(end.Stdout))
+	return nil, fmt.Errorf("The agent desktop in the sandbox did not start within %s. Log tail:\n%s", strs.Span(wait.Round(time.Second)), text(end.Stdout))
 }
 
-// Host side record of the sandbox the screen lives in: its display, folder and profile, and the container that holds it
+// marker records host-side metadata for an active sandbox desktop.
 type marker struct {
 	Display   string `json:"display"`
 	Dir       string `json:"dir"`
@@ -362,7 +358,7 @@ type marker struct {
 
 func markerPath(cfg *config.Config) string { return filepath.Join(StateDir(cfg), "sandbox.json") }
 
-// Marker of the profile, nil when there is none or it can't be read
+// readMarker reads the profile's sandbox marker, or nil if missing or unreadable.
 func readMarker(cfg *config.Config) *marker {
 	raw, err := os.ReadFile(markerPath(cfg))
 	if err != nil {
@@ -375,7 +371,7 @@ func readMarker(cfg *config.Config) *marker {
 	return &m
 }
 
-// Writes the marker of the screen just found up in the sandbox
+// mark saves the sandbox marker file for a running sandbox desktop.
 func (d *Desktop) mark(cfg *config.Config, env terminal.Environment, dir, profile string, live map[string]string) error {
 	m := marker{Display: live["DISPLAY"], Dir: dir, Profile: profile, Backend: env.Backend()}
 	if boxed, ok := env.(terminal.Boxed); ok {
@@ -398,14 +394,13 @@ func dropMarker(cfg *config.Config) error {
 	return nil
 }
 
-// A container answer kept five seconds
+// Cached container liveness result.
 type aliveEntry struct {
 	at    time.Time
 	alive bool
 }
 
-// Whether the sandbox the marker of the profile names still exists: a container asked of its program in the profile's environment, which
-// names the daemon it runs on, five seconds at a time, any other kind taken as alive
+// markerAlive checks whether the container referenced in m is still running (cached for 5 seconds).
 func (d *Desktop) markerAlive(cfg *config.Config, m *marker) bool {
 	if m.Container == "" {
 		return true
@@ -429,8 +424,7 @@ func (d *Desktop) markerAlive(cfg *config.Config, m *marker) bool {
 	return alive
 }
 
-// Kills the launcher's session and every process holding the profile's folder in the sandbox, whether something was live: a user's hold
-// the launcher recorded as abandoned as it stopped the screen idle is handed back first
+// sandboxStop terminates the launcher and processes using the sandbox desktop directory, releasing any abandoned lease.
 func (d *Desktop) sandboxStop(cfg *config.Config, env terminal.Environment, profile string) (bool, error) {
 	dir := remoteDir(env, profile)
 	q, pattern := strs.Quote(dir), strs.Quote(dir+"/")
@@ -453,7 +447,7 @@ func (d *Desktop) sandboxStop(cfg *config.Config, env terminal.Environment, prof
 	return out.Code == 0, nil
 }
 
-// Program grabbing the sandbox's screen inside it, shrinking it into a box and writing one JPEG to stdout
+// Python script to capture and resize a JPEG screenshot of the sandbox X display.
 const grabScript = `
 import io, sys
 from PIL import ImageGrab
@@ -464,7 +458,7 @@ img.convert("RGB").save(buf, "JPEG", quality=int(sys.argv[4]), optimize=True)
 sys.stdout.buffer.write(buf.getvalue())
 `
 
-// One JPEG of the sandbox's screen grabbed inside it, where the X socket and its cookie live. nil when the grab fails
+// sandboxGrab captures a JPEG screenshot inside the sandbox, or nil on failure.
 func (d *Desktop) sandboxGrab(env terminal.Environment, published map[string]string, width, height, quality int) []byte {
 	display := published["DISPLAY"]
 	if display == "" {
@@ -489,8 +483,7 @@ func (d *Desktop) sandboxGrab(env terminal.Environment, published map[string]str
 	return out.Stdout
 }
 
-// Command of this machine running argv as the desktop user on the sandbox's screen with the variables, which name what it is for in a
-// refusal, and the variables of this machine it runs with: those of the profile the sandbox's client reads
+// DisplayCommand builds a host command and environment to run argv on the sandbox desktop.
 func (d *Desktop) DisplayCommand(env terminal.Environment, vars map[string]string, argv []string, what string) ([]string, map[string]string, error) {
 	user, err := d.user(env)
 	if err != nil {
@@ -498,7 +491,7 @@ func (d *Desktop) DisplayCommand(env terminal.Environment, vars map[string]strin
 	}
 	full := terminal.RemoteCommand(env, argv, vars, user, true)
 	if full == nil {
-		return nil, nil, fmt.Errorf("The %q sandbox cannot %s.", env.Backend(), what)
+		return nil, nil, fmt.Errorf("The %q sandbox does not support %s.", env.Backend(), what)
 	}
 	return full, maps.Clone(terminal.ExecVars(env)), nil
 }

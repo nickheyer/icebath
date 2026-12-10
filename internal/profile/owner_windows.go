@@ -6,21 +6,21 @@ import (
 	"context"
 	"math"
 
-	// Named for the system, as the package has windows of its own: those of the app open on a profile (windows.go)
+	// Aliased to avoid colliding with the profile package's windows type (windows.go).
 	system "golang.org/x/sys/windows"
 )
 
-// Windows files have no user id to compare, so ownership is never refused
+// OwnerOf returns false on Windows because ownership is account-based rather than numeric UID.
 func OwnerOf(string) (int, bool) {
 	return 0, false
 }
 
-// Entries of another user, which Windows files have no user id to tell: none
+// Foreign returns zero on Windows because files do not have numeric UIDs.
 func Foreign(context.Context, string, int, int) (int, string) {
 	return 0, ""
 }
 
-// Bytes a user may still store on the volume of the folder, negative when the volume tells nothing
+// room returns the available bytes for the current user on the volume containing dir, or -1 if unavailable.
 func room(dir string) int64 {
 	path, err := system.UTF16PtrFromString(dir)
 	if err != nil {

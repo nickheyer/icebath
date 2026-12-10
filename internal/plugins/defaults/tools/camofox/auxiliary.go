@@ -12,6 +12,6 @@ func registerAuxiliary(registry *auxiliary.Registry) {
 }
 
 func (tasks) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: camofoxconfig.Task, Title: "Camofox browser vision", About: "The model that reads screenshots of the Camofox browser",
+	return []auxiliary.Task{{Name: camofoxconfig.Task, Title: "Camofox browser vision", About: "Vision model for Camofox browser screenshots",
 		Order: 70, Inherit: "vision", Vision: true}}
 }

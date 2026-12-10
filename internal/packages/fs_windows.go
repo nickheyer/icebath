@@ -6,7 +6,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Whether the path is a mount point junction
+// junction reports whether path is a Windows mount-point reparse junction.
 func junction(path string) bool {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {

@@ -12,16 +12,13 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// A command of an extension a project keeps, with the name of the extension it is of and the root of the project, which alone has it
+// placedCommand associates a project-extension slash command with its extension and project root.
 type placedCommand struct {
 	slash.Command
 	extension, place string
 }
 
-// Commands of the extensions of projects of the profile in effect, the prompts their manifests ship whether or not their code runs yet and
-// those their code registered once it runs, each of the sessions working in its project alone. And the same as one command of each name,
-// which runs the one of the project the session works in, the nearest where projects nest, so projects whose extensions name a command
-// alike each have theirs
+// placed returns all project-scoped extension slash commands and merged dispatchers that resolve the nearest matching project.
 func (c commands) placed(cfg *config.Config) (all []placedCommand, merged []slash.Command) {
 	add := func(command slash.Command, e *extensions.Extension) {
 		command.Folders = []string{e.Place}
@@ -47,7 +44,7 @@ func (c commands) placed(cfg *config.Config) (all []placedCommand, merged []slas
 		if !slices.Contains(merged[at].Folders, command.place) {
 			merged[at].Folders = append(merged[at].Folders, command.place)
 		}
-		// Aliases a command of any of the projects takes are the merged one's, run as its name is
+		// Merge aliases from all project definitions onto the dispatched command.
 		for _, alias := range command.Aliases {
 			if !slices.Contains(merged[at].Aliases, alias) {
 				merged[at].Aliases = append(merged[at].Aliases, alias)
@@ -57,8 +54,7 @@ func (c commands) placed(cfg *config.Config) (all []placedCommand, merged []slas
 	return all, merged
 }
 
-// The command of the name among those of projects the session at the folder works in, the nearest project's where they nest. nil for
-// none
+// nearest returns the matching project command for the deepest enclosing project root, or nil if none match.
 func nearest(name, folder string, all []placedCommand) *placedCommand {
 	if folder == "" {
 		return nil
@@ -74,21 +70,19 @@ func nearest(name, folder string, all []placedCommand) *placedCommand {
 	return found
 }
 
-// Runs the command of the name of the project the session works in, and refuses in words in a session of no project that has it, which a
-// lookup by its name may still hand it to
+// dispatch returns a command handler that runs the matching project command for the session's working directory.
 func dispatch(name string, all []placedCommand) func(context.Context, *slash.Call) (string, error) {
 	return func(ctx context.Context, call *slash.Call) (string, error) {
 		found := nearest(name, call.Cwd, all)
 		if found == nil {
-			return "", fmt.Errorf("There is no command /%s in this session: it is one of extensions that projects keep, and this session works in "+
-				"none of those projects.", name)
+			return "", fmt.Errorf("Command /%s is unavailable in this session: it belongs to a project extension and this session is not inside any "+
+				"matching project.", name)
 		}
 		return found.Run(ctx, call)
 	}
 }
 
-// Roots of the projects of the profile whose extension of each name in effect stands in place of the profile's own of that name in their
-// sessions
+// standIns returns project roots where a project extension overrides the profile extension of the same name.
 func (c commands) standIns(cfg *config.Config) map[string][]string {
 	out := map[string][]string{}
 	for _, e := range c.host.PlacedOn(cfg) {
@@ -97,16 +91,14 @@ func (c commands) standIns(cfg *config.Config) map[string][]string {
 	return out
 }
 
-// A command of an extension of the profile as the sessions of projects have it: in one of a project whose extension of the same name stands
-// in place of the profile's, that extension's command of the name runs, the nearest project's where projects nest, and a name it lacks is
-// told absent. Elsewhere the command runs as it is
+// standing wraps a profile extension command so project overrides take precedence in matching project directories.
 func standing(command slash.Command, extension string, places []string, all []placedCommand) slash.Command {
 	if len(places) == 0 {
 		return command
 	}
 	inner, name := command.Run, command.Name
 	command.Run = func(ctx context.Context, call *slash.Call) (string, error) {
-		// The project nearest the session whose extension stands in place of the profile's
+		// Find the deepest enclosing project root where this extension overrides the profile command.
 		place := ""
 		if call.Cwd != "" {
 			cwd := fsx.Resolved(call.Cwd)
@@ -123,8 +115,8 @@ func standing(command slash.Command, extension string, places []string, all []pl
 		if at := slices.IndexFunc(all, ours); at >= 0 {
 			return all[at].Run(ctx, call)
 		}
-		return "", fmt.Errorf("There is no command /%s in this session: the extension %s of this project stands in place of yours, and it "+
-			"has none of that name.", name, extension)
+		return "", fmt.Errorf("Command /%s is unavailable in this session: project extension %s overrides the profile extension and does not "+
+			"define it.", name, extension)
 	}
 	return command
 }

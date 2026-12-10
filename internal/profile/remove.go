@@ -15,21 +15,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a delete or rename did
+// Done summarizes the outcome of a profile deletion or rename.
 type Done struct {
 	Path string
-	// Name the profile has now, or the name the default profile shows
+	// Resulting profile name, or the default profile's display name.
 	Name string
-	// What was done besides the act itself, and what failed, each a sentence. The act stands all the same, and every terminal tries what
-	// failed again as it follows the act and at its next start
+	// Completed side actions and non-fatal warnings; failed steps are retried by peer processes and on next startup.
 	Done, Failed []string
-	// Why a delete failed once nothing could stop it
+	// Error message if deleting the profile directory itself failed.
 	Failure string
-	// Other terminals are on the profile, so nothing changed: asked again with Others, the act goes ahead and they follow
+	// Number of other open terminals using the profile when confirmation is needed.
 	Windows int
 }
 
-// Removes a tree, giving the owner rights on what refuses once before trying again, never through a link at its root
+// removeTree deletes dir without following a root symlink, granting owner write permissions if permission errors occur.
 func removeTree(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -50,20 +49,18 @@ func removeTree(dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// Delete deletes a profile: every process stops its work for it, every feature removes its data, then its folder is deleted. A terminal
-// that started on it switches to the default profile, and so does the profile new terminals open with when it was this one, even when the
-// folder can't be deleted. While other terminals use it, nothing changes unless the caller says to continue, and then they move to the
-// default profile. A profile with work running in any process, or one a feature depends on, such as a room member, is not deleted.
+// Delete stops work on profile name across all processes, cleans up feature data, and removes the profile directory.
+// Open terminals and the startup profile fall back to default; prompts for confirmation via Windows count if Others is false.
 func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 	canon, err := Normalize(name)
 	if err != nil {
 		return Done{}, err
 	}
 	if canon == Default {
-		return Done{}, &ValueError{fmt.Sprintf("The default profile in %s can't be deleted. To remove everything icebath keeps, delete %s.",
+		return Done{}, &ValueError{fmt.Sprintf("Cannot delete the default profile in %s. To remove all icebath data, delete %s.",
 			p.Dir(Default), p.config.Dir())}
 	}
-	// A folder whose name breaks the rule of names, such as one made by hand, can still be deleted
+	// Allow deleting profile directories even when their names fail current validation rules.
 	if valid, err := Canon(canon); err == nil {
 		canon = valid
 	} else if !p.config.Exists(canon) {
@@ -72,7 +69,7 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 	dir := p.Dir(canon)
 	done := Done{Path: dir, Name: canon}
 	check := func() error {
-		// Another terminal may have deleted it while this one waited for its turn
+		// Re-check existence in case another terminal deleted the profile while waiting for the lock.
 		if !p.config.Exists(canon) {
 			return unknown(canon)
 		}
@@ -86,9 +83,9 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 			if err := p.config.Use(Default); err != nil {
 				return false, err
 			}
-			done.Done = append(done.Done, "This terminal is on the default profile now.")
+			done.Done = append(done.Done, "Switched this terminal to the default profile.")
 		}
-		// The windows on it move to the default profile, told so, whatever else fails from here on
+		// Move local windows to the default profile even if subsequent cleanup fails.
 		defer p.gone(canon)
 		settled := true
 		for _, err := range failures(p.Registry.Delete(canon)) {
@@ -97,12 +94,12 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 		}
 		p.config.Forget(canon)
 		if removeErr := removeTree(dir); removeErr == nil {
-			done.Done = append(done.Done, "Removed the folder "+filepath.Clean(dir)+".")
+			done.Done = append(done.Done, "Removed directory "+filepath.Clean(dir)+".")
 		} else {
-			done.Failure = fmt.Sprintf("The folder %s could not be removed: %s.", dir, failure(removeErr))
+			done.Failure = fmt.Sprintf("Could not remove directory %s: %s.", dir, failure(removeErr))
 		}
 		if p.Opening() == canon && p.SetOpening(Default) == nil {
-			done.Done = append(done.Done, "New terminals now open with the default profile.")
+			done.Done = append(done.Done, "New terminals will now open with the default profile.")
 		}
 		return settled, nil
 	})
@@ -115,9 +112,8 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 	return done, nil
 }
 
-// Renames a profile: every process stops what it runs for it, its folder moves, every feature moves what it keeps under the old name, and
-// the profile a terminal started on, the one a new terminal opens with, the terminals on it and its shell command follow. While other
-// terminals are on it nothing changes unless the one asking says to go ahead. Renaming the default profile only sets the name it shows
+// Rename renames a profile directory, migrates feature state, and updates active terminals, startup profile, and shell aliases.
+// Renaming the default profile updates only its display name.
 func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 	oldCanon, err := Normalize(old)
 	if err != nil {
@@ -126,7 +122,7 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 	if oldCanon == Default {
 		return p.displayName(renamed)
 	}
-	// A folder whose name breaks the rule of names, such as one made by hand, can still be renamed to a name that keeps it
+	// Allow renaming existing directories even when their names fail current validation rules.
 	if valid, err := Canon(oldCanon); err == nil {
 		oldCanon = valid
 	} else if !p.config.Exists(oldCanon) {
@@ -137,18 +133,18 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 		return Done{}, err
 	}
 	if newCanon == Default {
-		return Done{}, &ValueError{"No profile can be renamed to default, because that is the name of the built-in profile."}
+		return Done{}, &ValueError{"Cannot rename a profile to default, which is reserved for the built-in profile."}
 	}
 	if backend, err := p.config.Backend(); err != nil {
 		return Done{}, err
 	} else if backend != "file" {
-		return Done{}, &ValueError{fmt.Sprintf("%s can't be renamed, because its settings are kept in the %q settings store under that name, "+
-			"which can't rename them. Nothing changed.", oldCanon, backend)}
+		return Done{}, &ValueError{fmt.Sprintf("Cannot rename %s because its settings are stored in the %q backend, "+
+			"which does not support renaming. Nothing changed.", oldCanon, backend)}
 	}
 	oldDir, newDir := p.Dir(oldCanon), p.Dir(newCanon)
 	done := Done{Path: newDir, Name: newCanon}
 	check := func() error {
-		// Another terminal may have taken either name while this one waited for its turn
+		// Re-check existence and target availability after acquiring the lock.
 		if !p.config.Exists(oldCanon) {
 			return unknown(oldCanon)
 		}
@@ -162,13 +158,13 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 		if err := os.Rename(oldDir, newDir); err != nil {
 			return false, err
 		}
-		// The windows on it are on the new name from now on, told so, whatever else fails from here on
+		// Update local windows to the new profile name regardless of subsequent migration errors.
 		defer p.moved(oldCanon, newCanon, by.Window)
 		history := ReadMeta(newDir).PreviousNames
 		if !slices.Contains(history, oldCanon) {
 			history = append(history, oldCanon)
 		}
-		// The history only tells. A rename it could not record is no failure
+		// Recording name history is best-effort.
 		WriteMeta(newDir, MetaUpdate{PreviousNames: &history})
 		if p.Start() == oldCanon {
 			if err := p.config.Use(newCanon); err != nil {
@@ -176,7 +172,7 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 			}
 		}
 		if p.Opening() == oldCanon && p.SetOpening(newCanon) == nil {
-			done.Done = append(done.Done, "New terminals now open with "+newCanon+".")
+			done.Done = append(done.Done, "New terminals will now open with "+newCanon+".")
 		}
 		moved, err := p.Registry.Move(oldCanon, newCanon)
 		done.Done = append(done.Done, moved...)
@@ -194,15 +190,14 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 	return done, nil
 }
 
-// Sets the name the default profile shows, or clears it for no name so it shows as default again, its name staying default: the name
-// it shows now
+// displayName sets or clears the display name for the default profile while keeping its canonical name "default".
 func (p *Profiles) displayName(name string) (Done, error) {
 	cleaned := strings.TrimSpace(name)
 	if strings.EqualFold(cleaned, Default) {
 		cleaned = ""
 	}
 	if n := utf8.RuneCountInString(cleaned); n > 64 {
-		return Done{}, &ValueError{fmt.Sprintf("The name is %s long, and the maximum is 64.", strs.Counted(float64(n), "characters"))}
+		return Done{}, &ValueError{fmt.Sprintf("Display name is %s long, exceeding the 64-character limit.", strs.Counted(float64(n), "characters"))}
 	}
 	dir := p.Dir(Default)
 	if err := WriteMeta(dir, MetaUpdate{DisplayName: &cleaned}); err != nil {

@@ -1,6 +1,6 @@
 package tools
 
-// One entry of Target.getTargets
+// targetInfo represents an entry returned by Target.getTargets.
 type targetInfo struct {
 	TargetID string `json:"targetId"`
 	Type     string `json:"type"`

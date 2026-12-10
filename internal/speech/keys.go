@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Key of a service: the variable of the profile's environment, otherwise the account of a provider of a kind the profile connected
+// Key returns a service credential from the profile environment variable or a connected provider account.
 func (j *Job) Key(variable string, kinds ...string) string {
 	return j.KeyAuth(variable, "", kinds...)
 }
@@ -27,15 +27,14 @@ func (j *Job) KeyAuth(variable string, auth provider.AuthKind, kinds ...string) 
 	return ""
 }
 
-// Credential of a kind a reading glanced at, and whether there is one
+// glanced caches a read-only credential lookup during a status survey.
 type glanced struct {
 	credential credentials.Credential
 	ok         bool
 }
 
-// Credential of a provider of a kind the profile connected. A reading, which only tells how the services stand, reads it once for every
-// check that asks, as it is kept, nothing renewed or probed while its page waits. Any other job takes it as a call about to use it does,
-// its sign-in renewed when due under the context of the request the job is for
+// credential returns a connected provider credential, caching read-only lookups in surveys
+// and refreshing expired sign-ins on live execution jobs.
 func (j *Job) credential(kind string) (credentials.Credential, bool) {
 	return j.credentialAuth(kind, "")
 }
@@ -52,7 +51,7 @@ func (j *Job) credentialAuth(kind string, auth provider.AuthKind) (credentials.C
 	return web.CredentialAuth(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, kind, auth)
 }
 
-// Context of the request the job is for, the background for a job of no request
+// context returns the job request context, or context.Background() if unset.
 func (j *Job) context() context.Context {
 	if j.ctx != nil {
 		return j.ctx
@@ -60,13 +59,13 @@ func (j *Job) context() context.Context {
 	return context.Background()
 }
 
-// The job, for the request of the context given: its calls renew a sign-in under that context
+// For binds ctx to the job so credential refreshes respect request cancellation.
 func (j *Job) For(ctx context.Context) *Job {
 	j.ctx = ctx
 	return j
 }
 
-// Provider of the profile of a kind, by its name in the profile. Empty while the profile has none. A reading looks each kind up once
+// Provider returns the configured provider instance ID for kind, caching lookups in survey jobs.
 func (j *Job) Provider(kind string) string {
 	look := func() string {
 		for _, instance := range j.Speech.providers.Instances(j.Config) {
@@ -82,10 +81,10 @@ func (j *Job) Provider(kind string) string {
 	return look()
 }
 
-// Variable OpenAI's audio services prefer over the general OpenAI key, kept apart from routers that take OPENAI_API_KEY
+// OpenAIAudioKey is the dedicated env var preferred by OpenAI audio services over OPENAI_API_KEY.
 const OpenAIAudioKey = "VOICE_TOOLS_OPENAI_KEY"
 
-// Key of OpenAI's speech and transcription: the voice key, then the OpenAI key or account
+// OpenAIKey returns the OpenAI audio API key from OpenAIAudioKey, OPENAI_API_KEY, or a connected OpenAI account.
 func (j *Job) OpenAIKey() string {
 	if key := j.Getenv(OpenAIAudioKey); key != "" {
 		return key
@@ -93,8 +92,7 @@ func (j *Job) OpenAIKey() string {
 	return j.KeyAuth("OPENAI_API_KEY", provider.AuthAPIKey, "openai")
 }
 
-// Bearer of direct calls to xAI and where they go: the API key first when preferred, otherwise the Grok sign in first. A reading glances at
-// each kind's credential as credential does. Any other job renews the sign-in when due
+// XAI returns xAI bearer credentials, preferring the API key when preferKey is true and refreshing sign-in tokens outside surveys.
 func (j *Job) XAI(preferKey bool) (web.XAI, bool) {
 	if j.survey != nil {
 		return web.ViewXAIBearer(j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
@@ -102,7 +100,7 @@ func (j *Job) XAI(preferKey bool) (web.XAI, bool) {
 	return web.XAIBearer(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
 }
 
-// Renews the Grok sign in of the profile after xAI refused a call made with it
+// RenewXAI refreshes the profile's Grok sign-in credentials after an authentication failure.
 func (j *Job) RenewXAI(ctx context.Context) error {
 	return web.RenewXAI(ctx, j.Speech.providers, j.Speech.credentials, j.Config)
 }

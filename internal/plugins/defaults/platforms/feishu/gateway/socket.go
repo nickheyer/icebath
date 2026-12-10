@@ -25,30 +25,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of frame the socket carries: those that keep it open, and those that carry something
+// Feishu WebSocket frame method types: control (ping/pong) and data (events).
 const (
 	control = 0
 	data    = 1
 )
 
-// How often the socket is checked when the platform names no time, and how long the parts of something sent in pieces are kept
+// Default WebSocket ping interval and fragment reassembly TTL.
 const (
 	pingEvery = 2 * time.Minute
 	partsFor  = time.Minute
 )
 
-// Largest post of the platform's that is read
+// Maximum webhook HTTP request body size.
 const maxPost = 4 << 20
 
-// refused maps the platform's permanent socket refusal codes to their causes: the app is not allowed to open a socket, its secret is
-// rejected, or the app has too many open sockets.
+// refused maps permanent Feishu WebSocket refusal codes to user-actionable explanations.
 var refused = map[int]string{
-	403:        "the app may not open a connection. Turn on receiving events through a long connection in the developer console",
-	514:        "the platform does not take the app's id and secret",
-	1000040350: "the app reached its connection limit. Stop the other program that uses this app",
+	403:        "the app is not permitted to open a WebSocket connection. Enable receiving events via long connection in the developer console",
+	514:        "Feishu rejected the app ID and secret",
+	1000040350: "the app reached its connection limit. Stop other processes using this app",
 }
 
-// One frame of the socket, as the platform's own wire format lays it out
+// frame represents a Feishu protobuf-encoded WebSocket frame.
 type frame struct {
 	seq, log        uint64
 	service, method int32
@@ -67,7 +66,7 @@ func (f frame) header(key string) string {
 	return ""
 }
 
-// The frame as bytes
+// encode serializes frame in Feishu's protobuf wire format.
 func (f frame) encode() []byte {
 	var out []byte
 	out = protowire.AppendVarint(protowire.AppendTag(out, 1, protowire.VarintType), f.seq)
@@ -95,20 +94,20 @@ func (f frame) encode() []byte {
 	return out
 }
 
-// Reads a frame from bytes
+// decode parses a Feishu protobuf-encoded WebSocket frame.
 func decode(raw []byte) (frame, error) {
 	var f frame
 	for len(raw) > 0 {
 		number, kind, size := protowire.ConsumeTag(raw)
 		if size < 0 {
-			return f, errors.New("the frame can't be read")
+			return f, errors.New("malformed WebSocket frame")
 		}
 		raw = raw[size:]
 		switch kind {
 		case protowire.VarintType:
 			value, size := protowire.ConsumeVarint(raw)
 			if size < 0 {
-				return f, errors.New("the frame can't be read")
+				return f, errors.New("malformed WebSocket frame")
 			}
 			raw = raw[size:]
 			switch number {
@@ -124,7 +123,7 @@ func decode(raw []byte) (frame, error) {
 		case protowire.BytesType:
 			value, size := protowire.ConsumeBytes(raw)
 			if size < 0 {
-				return f, errors.New("the frame can't be read")
+				return f, errors.New("malformed WebSocket frame")
 			}
 			raw = raw[size:]
 			switch number {
@@ -133,11 +132,11 @@ func decode(raw []byte) (frame, error) {
 				for len(value) > 0 {
 					field, _, size := protowire.ConsumeTag(value)
 					if size < 0 {
-						return f, errors.New("the frame can't be read")
+						return f, errors.New("malformed WebSocket frame")
 					}
 					text, used := protowire.ConsumeBytes(value[size:])
 					if used < 0 {
-						return f, errors.New("the frame can't be read")
+						return f, errors.New("malformed WebSocket frame")
 					}
 					value = value[size+used:]
 					if field == 1 || field == 2 {
@@ -157,7 +156,7 @@ func decode(raw []byte) (frame, error) {
 		default:
 			size := protowire.ConsumeFieldValue(number, kind, raw)
 			if size < 0 {
-				return f, errors.New("the frame can't be read")
+				return f, errors.New("malformed WebSocket frame")
 			}
 			raw = raw[size:]
 		}
@@ -165,15 +164,15 @@ func decode(raw []byte) (frame, error) {
 	return f, nil
 }
 
-// What the platform says of how to keep the socket
+// socketSettings holds server-provided WebSocket parameters.
 type socketSettings struct {
-	// Seconds between two checks of the socket
+	// Ping interval in seconds.
 	Ping int `json:"PingInterval"`
-	// Number of the service the socket belongs to, which the address of the socket names and every frame sent on it carries
+	// Service ID parsed from the endpoint URL and echoed in control frames.
 	service int32
 }
 
-// Asks the platform where the bot's socket is and opens it. A refusal no later try mends is a *wire.Fatal
+// dial requests a Feishu WebSocket endpoint URL and opens the connection, returning *wire.Fatal on permanent refusals.
 func (b *bot) dial(ctx context.Context) (*websocket.Conn, socketSettings, error) {
 	var answer struct {
 		Code    int    `json:"code"`
@@ -188,17 +187,17 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, socketSettings, error)
 	err := wire.JSON(asking, b.client, http.MethodPost, b.domain+"/callback/ws/endpoint", http.Header{"locale": {"zh"}},
 		map[string]string{"AppID": b.app, "AppSecret": b.secret}, &answer)
 	if err != nil {
-		return nil, socketSettings{}, fmt.Errorf("Feishu can't be asked for a connection: %w. It is asked again after a wait.", err)
+		return nil, socketSettings{}, fmt.Errorf("Failed to request Feishu WebSocket endpoint: %w (retrying).", err)
 	}
 	if why, ok := refused[answer.Code]; ok {
-		return nil, socketSettings{}, &wire.Fatal{Err: fmt.Errorf("Feishu refused the connection: %s.", why)}
+		return nil, socketSettings{}, &wire.Fatal{Err: fmt.Errorf("Feishu refused WebSocket connection: %s.", why)}
 	}
 	if answer.Code != 0 || answer.Data.URL == "" {
-		return nil, socketSettings{}, fmt.Errorf("Feishu refused the connection: %s.", strs.Filled(answer.Message, strconv.Itoa(answer.Code)))
+		return nil, socketSettings{}, fmt.Errorf("Feishu refused WebSocket connection: %s.", strs.Filled(answer.Message, strconv.Itoa(answer.Code)))
 	}
 	conn, err := wire.Dial(ctx, b.link.Env(), answer.Data.URL, nil)
 	if err != nil {
-		return nil, socketSettings{}, fmt.Errorf("The connection to Feishu can't be opened: %w. It is opened again after a wait.", err)
+		return nil, socketSettings{}, fmt.Errorf("Failed to connect to Feishu WebSocket: %w (retrying).", err)
 	}
 	settings := answer.Data.Settings
 	if address, err := url.Parse(answer.Data.URL); err == nil {
@@ -208,8 +207,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, socketSettings, error)
 	return conn, settings, nil
 }
 
-// Hears on the socket until the connection ends, opening a new one after a wait each time it falls. A refusal no later try mends ends
-// the connection
+// listen runs the Feishu WebSocket loop, reconnecting with backoff until ctx is cancelled or a fatal refusal occurs.
 func (b *bot) listen(ctx context.Context, conn *websocket.Conn, settings socketSettings) {
 	for {
 		began := time.Now()
@@ -219,12 +217,12 @@ func (b *bot) listen(ctx context.Context, conn *websocket.Conn, settings socketS
 			return
 		}
 		for tries := 1; ; tries++ {
-			// A socket that held for a while fell for a reason of its own, so the next is tried soon
+			// Reset backoff after a healthy connection lasted over a minute.
 			if tries == 1 && time.Since(began) > time.Minute {
 				tries = 0
 			}
 			wait := wire.Backoff(tries, 2*time.Minute)
-			b.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The connection to Feishu fell")
+			b.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("Feishu WebSocket disconnected")
 			if !wire.Sleep(ctx, wait) {
 				return
 			}
@@ -239,7 +237,7 @@ func (b *bot) listen(ctx context.Context, conn *websocket.Conn, settings socketS
 	}
 }
 
-// Reads one socket until it fails: what arrives is handled and answered, and the socket is checked every little while
+// serve reads frames from conn, dispatches events, sends responses, and maintains ping keepalives.
 func (b *bot) serve(ctx context.Context, conn *websocket.Conn, settings socketSettings) error {
 	var writing sync.Mutex
 	write := func(f frame) error {
@@ -261,7 +259,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn, settings socketSe
 		for {
 			select {
 			case <-serving.Done():
-				// Closing the socket ends the read that waits on it
+				// Close the socket to unblock ReadMessage.
 				conn.Close()
 				return
 			case every = <-changed:
@@ -285,7 +283,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn, settings socketSe
 			continue
 		}
 		if f.method == control {
-			// The answer to a check may say how often to check from now on
+			// Update ping interval if the server returns an updated value in pong.
 			var told socketSettings
 			if f.header("type") == "pong" && json.Unmarshal(f.payload, &told) == nil && told.Ping > 0 {
 				select {
@@ -312,13 +310,13 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn, settings socketSe
 	}
 }
 
-// The parts of something the platform sent in pieces
+// pieces buffers fragments of a multi-frame WebSocket event payload.
 type pieces struct {
 	parts [][]byte
 	at    time.Time
 }
 
-// Puts together what the platform sent in pieces: it gives the whole once every piece arrived
+// assemble reassembles fragmented event frames, returning the full payload once all parts arrive.
 func assemble(waiting map[string]*pieces, f frame) ([]byte, bool) {
 	sum, _ := strconv.Atoi(f.header("sum"))
 	seq, _ := strconv.Atoi(f.header("seq"))
@@ -351,22 +349,21 @@ func assemble(waiting map[string]*pieces, f frame) ([]byte, bool) {
 	return whole, true
 }
 
-// Takes one post of the platform's: decrypted with the app's key when it is encrypted, checked against the signature or the word that
-// proves whose it is, and answered with what the kind of post waits for. A bot that hears over the connection it keeps open takes none
+// Posted handles incoming Feishu webhook HTTP requests, verifying signatures/tokens and decrypting payloads if configured.
 func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	if !b.hooked {
-		http.Error(w, "This bot uses its own connection and does not accept posts.", http.StatusNotFound)
+		http.Error(w, "This bot uses a persistent WebSocket and does not accept webhook posts.", http.StatusNotFound)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost))
 	if err != nil || r.Method != http.MethodPost {
-		http.Error(w, "Feishu posts here.", http.StatusBadRequest)
+		http.Error(w, "Invalid webhook request.", http.StatusBadRequest)
 		return
 	}
 	if b.encryptKey != "" && r.Header.Get("X-Lark-Signature") != "" {
 		sum := sha256.Sum256([]byte(r.Header.Get("X-Lark-Request-Timestamp") + r.Header.Get("X-Lark-Request-Nonce") + b.encryptKey + string(body)))
 		if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(r.Header.Get("X-Lark-Signature"))) != 1 {
-			http.Error(w, "The signature is wrong.", http.StatusForbidden)
+			http.Error(w, "Invalid signature.", http.StatusForbidden)
 			return
 		}
 	}
@@ -377,7 +374,7 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	encrypted := sealed.Encrypt != ""
 	if encrypted {
 		if body, err = b.decrypt(sealed.Encrypt); err != nil {
-			http.Error(w, "The post can't be decrypted.", http.StatusForbidden)
+			http.Error(w, "Failed to decrypt webhook payload.", http.StatusForbidden)
 			return
 		}
 	}
@@ -390,15 +387,15 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 		} `json:"header"`
 	}
 	if json.Unmarshal(body, &post) != nil {
-		http.Error(w, "That is not a Feishu post.", http.StatusBadRequest)
+		http.Error(w, "Invalid Feishu webhook payload.", http.StatusBadRequest)
 		return
 	}
-	// A post proves whose it is by being encrypted with the app's key, or by the word it carries
+	// Require either valid AES encryption or a matching verification token.
 	carried := strs.Filled(post.Header.Token, post.Token)
 	proven := encrypted && b.encryptKey != "" ||
 		b.verification != "" && subtle.ConstantTimeCompare([]byte(carried), []byte(b.verification)) == 1
 	if !proven {
-		http.Error(w, "The post is not Feishu's for this app.", http.StatusForbidden)
+		http.Error(w, "Webhook payload failed verification.", http.StatusForbidden)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -413,11 +410,11 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "{}")
 }
 
-// Decrypts a post with the app's key
+// decrypt decrypts an AES-256-CBC encrypted Feishu webhook payload.
 func (b *bot) decrypt(sealed string) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(sealed)
 	if err != nil || len(raw) < 2*aes.BlockSize || len(raw)%aes.BlockSize != 0 || b.encryptKey == "" {
-		return nil, errors.New("the post is not encrypted the way Feishu does")
+		return nil, errors.New("invalid Feishu encrypted payload")
 	}
 	key := sha256.Sum256([]byte(b.encryptKey))
 	block, err := aes.NewCipher(key[:])
@@ -428,7 +425,7 @@ func (b *bot) decrypt(sealed string) ([]byte, error) {
 	cipher.NewCBCDecrypter(block, raw[:aes.BlockSize]).CryptBlocks(plain, raw[aes.BlockSize:])
 	padding := int(plain[len(plain)-1])
 	if padding == 0 || padding > aes.BlockSize || padding > len(plain) {
-		return nil, errors.New("the post was encrypted with another key")
+		return nil, errors.New("invalid padding in encrypted payload")
 	}
 	return plain[:len(plain)-padding], nil
 }

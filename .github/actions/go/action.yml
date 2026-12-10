@@ -1,12 +1,9 @@
-# Go for a job of release.yml, with what the job's last run on main left to start from: the modules go.sum names and, for a job that names
-# one, its build cache. Caches are kept by the runs of main alone, where every branch and tag reads them, and .github/actions/go/save
-# keeps them once the job has done its work. The build cache of a job is its own (a target's packages are of no use to another target),
-# and holds only what the job's last run used
+# Sets up Go with cached go.sum modules and an optional per-target build cache (saved on branch runs by .github/actions/go/save).
 name: go
-description: Sets up Go with the go.sum modules and, when cache is set, the job's build cache from its last run on main
+description: Sets up Go with cached modules and an optional per-target build cache
 inputs:
   go-version:
-    description: The version of Go
+    description: Go version
     required: true
   cache:
     description: Build cache name for the job, such as test or a release target. Leave empty to skip the build cache
@@ -14,7 +11,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # setup-go's own cache is one for every job that shares go.sum, written once and never again, so it is left off
+    # Disable setup-go's built-in cache because it cannot be scoped per target.
     - uses: actions/setup-go@v7
       with:
         go-version: ${{ inputs.go-version }}
@@ -29,8 +26,8 @@ runs:
       with:
         path: ${{ steps.folders.outputs.modules }}
         key: go-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
-    # Every module, so the cache a job keeps serves every other job whatever it builds
-    - name: Download the modules missing from the cache
+    # Download all modules so the shared module cache covers every target.
+    - name: Download Go modules
       if: steps.modules.outputs.cache-hit != 'true'
       shell: bash
       run: go mod download
@@ -42,9 +39,8 @@ runs:
         key: go-build-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-go${{ inputs.go-version }}-${{ github.sha }}
         restore-keys: |
           go-build-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-go${{ inputs.go-version }}-
-    # Go dates a cached file it uses again, when the file is more than an hour old. Dated two hours back, every file the cache held is
-    # either used by this job, and so newer than the mark, or left as it is, which is how the save tells them apart
-    - name: Date what the build cache held before this job
+    # Go updates atime/mtime on reused cache files older than 1h; backdating by 2h lets the save action prune unused entries.
+    - name: Mark pre-existing build cache timestamps
       if: inputs.cache != ''
       shell: bash
       env:
@@ -54,7 +50,7 @@ runs:
           find "$BUILDS" -type f -exec touch -d '2 hours ago' {} +
         fi
         touch "$RUNNER_TEMP/go-builds-mark"
-    - name: Tell the save what to keep
+    - name: Export cache metadata for save action
       shell: bash
       env:
         MODULES: ${{ steps.folders.outputs.modules }}

@@ -21,12 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Where the time of Discord's ids counts from, in milliseconds of the Unix clock
+// Discord snowflake epoch in Unix milliseconds.
 const discordEpoch = 1420070400000
 
-// How long a catch up waits for the servers Discord tells of after it said the bot is ready, how long a message a catch up handed on is
-// taken for one still being answered, how long what the catch up keeps of a message is kept, how often what changed of it is written,
-// and how many messages after one are looked through for the bot's answer to it
+// Catch-up timing, retention, and reply-scan limits.
 const (
 	readyWait   = 10 * time.Second
 	claimed     = 10 * time.Minute
@@ -35,29 +33,28 @@ const (
 	answersRead = 25
 )
 
-// Most messages that grow are kept at a time, past which those kept are let go
+// Maximum tracked streaming messages before clearing the map.
 const growingKept = 1024
 
-// A line that says icebath is down, as a program may post in its place, which answers nothing
+// Matches automated offline notices posted by external proxies that do not count as bot replies.
 var downNotice = regexp.MustCompile(`\b(?:icebath|the agent|agent|the gateway|gateway)\s+` +
 	`(?:is|was|appears to be|is currently|was currently)\s+(?:down|offline|unavailable|not running)\b`)
 
-// What a catch up keeps of the messages of the channels it reads, in a file of the profile's folder for each bot
+// ledger stores persistent missed-message catch-up state per bot user.
 type ledger struct {
-	// The newest message the bot saw in each channel, as it came or as a catch up read it, by the id of the channel: those before it
-	// were seen already
+	// Highest message ID seen per channel, used as the lower bound for catch-up scans.
 	Seen map[string]seen `json:"seen"`
-	// The messages a catch up handed on, by id
+	// Messages forwarded by catch-up, keyed by message ID.
 	Handed map[string]*handed `json:"handed"`
 }
 
-// The newest message the bot saw in a channel, and whether the channel is a direct chat, which a catch up always reads
+// seen records the latest message ID seen in a channel and whether it is a DM.
 type seen struct {
 	Last   string `json:"last"`
 	Direct bool   `json:"direct,omitempty"`
 }
 
-// A message a catch up handed on: the channel it is in, how often it was handed on and when last, and whether the bot answered it since
+// Catch-up message delivery attempts and reply status.
 type handed struct {
 	Channel  string    `json:"channel"`
 	Tries    int       `json:"tries"`
@@ -65,7 +62,7 @@ type handed struct {
 	Answered bool      `json:"answered,omitempty"`
 }
 
-// The time an id of Discord was made at, the zero time for what is no id
+// stamped returns the creation timestamp encoded in a Discord snowflake ID.
 func stamped(id string) time.Time {
 	n, err := strconv.ParseUint(id, 10, 64)
 	if err != nil {
@@ -74,12 +71,12 @@ func stamped(id string) time.Time {
 	return time.UnixMilli(int64(n>>22) + discordEpoch)
 }
 
-// The highest id Discord could have made at the time, which every message made later is past
+// snowflake returns the highest possible Discord snowflake ID for timestamp at.
 func snowflake(at time.Time) string {
 	return strconv.FormatUint(uint64(at.UnixMilli()-discordEpoch)<<22|(1<<22-1), 10)
 }
 
-// Whether the id is past the other, every id being past what is no id
+// past reports whether id is newer than other (any valid ID is newer than an empty or invalid ID).
 func past(id, other string) bool {
 	a, err := strconv.ParseUint(id, 10, 64)
 	if err != nil {
@@ -89,20 +86,20 @@ func past(id, other string) bool {
 	return err != nil || a > b
 }
 
-// Whether the text is an id of Discord
+// numeric reports whether text parses as an unsigned Discord snowflake ID.
 func numeric(text string) bool {
 	_, err := strconv.ParseUint(text, 10, 64)
 	return err == nil
 }
 
-// Ids of Discord in the order they were made
+// byID compares two Discord snowflake IDs chronologically.
 func byID(a, b string) int {
 	x, _ := strconv.ParseUint(a, 10, 64)
 	y, _ := strconv.ParseUint(b, 10, 64)
 	return cmp.Compare(x, y)
 }
 
-// The file the ledger of the bot is kept in, empty while the bot's own user is not known
+// bookPath returns the ledger file path for the current bot user, or "" if unknown.
 func (b *bot) bookPath() string {
 	if self := b.self(); self != "" {
 		return filepath.Join(b.link.Folder(), "missed-"+self+".json")
@@ -110,7 +107,7 @@ func (b *bot) bookPath() string {
 	return ""
 }
 
-// The ledger, read from its file the first time, nil while the bot's own user is not known. The lock held
+// kept loads and returns the catch-up ledger (caller must hold b.mu).
 func (b *bot) kept() *ledger {
 	if b.book != nil {
 		return b.book
@@ -122,7 +119,7 @@ func (b *bot) kept() *ledger {
 	book := &ledger{}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, book); err != nil {
-			b.link.Log().Warn().Err(err).Msg("The saved Discord catch-up state could not be read, so catch-up starts over")
+			b.link.Log().Warn().Err(err).Msg("Failed to parse saved Discord catch-up state, resetting ledger")
 			book = &ledger{}
 		}
 	}
@@ -136,8 +133,7 @@ func (b *bot) kept() *ledger {
 	return book
 }
 
-// Notes that a message of the channel came, where the profile has missed messages caught up on: a catch up reads the channel only past
-// it. Guild names the server of the channel, none for a direct chat
+// saw updates the highest seen message ID for channel when missed-message catch-up is enabled.
 func (b *bot) saw(channel, guild, id string) {
 	if channel == "" || id == "" || !b.link.Config.GetBool(discordconfig.Missed) {
 		return
@@ -154,7 +150,7 @@ func (b *bot) saw(channel, guild, id string) {
 	}
 }
 
-// touched marks the ledger changed and wakes its writer, with the lock held.
+// touched marks the ledger dirty and wakes the background writer (caller must hold b.mu).
 func (b *bot) touched() {
 	b.changed = true
 	select {
@@ -163,7 +159,7 @@ func (b *bot) touched() {
 	}
 }
 
-// Notes that the bot answered a message, which a catch up then hands on no more
+// answered marks a catch-up message ID as replied so future catch-ups skip it.
 func (b *bot) answered(id string) {
 	if id == "" || !b.link.Config.GetBool(discordconfig.Missed) {
 		return
@@ -178,8 +174,7 @@ func (b *bot) answered(id string) {
 	}
 }
 
-// Notes that the agent's answer was posted in a channel, which answers what a catch up handed on there before, and what it handed on
-// in the channel above a thread started under it, whose id the thread has
+// answeredIn marks pending catch-up messages in channel (including thread starter messages) as answered.
 func (b *bot) answeredIn(channel string) {
 	if channel == "" || !b.link.Config.GetBool(discordconfig.Missed) {
 		return
@@ -198,14 +193,12 @@ func (b *bot) answeredIn(channel string) {
 	}
 }
 
-// A message that grows: the channel it is in, the message it answers, and what it is of the reply as it was last posted or changed
+// growth tracks an in-progress streaming reply until it settles.
 type growth struct {
 	channel, reply, role string
 }
 
-// Notes what a message posted in the channel answers, where the profile has missed messages caught up on. One posted whole answers the
-// message it quotes, and the agent's answer whatever a catch up handed on in the channel. One that grows, a reply still being written
-// or the lines of tool progress, is kept until it took its last form, as only then is it known to be the answer
+// answers records that a sent message answered out.Reply, deferring completion for streaming messages until Settle.
 func (b *bot) answers(id, channel string, out gateway.Outgoing) {
 	if id == "" || !b.link.Config.GetBool(discordconfig.Missed) {
 		return
@@ -225,7 +218,7 @@ func (b *bot) answers(id, channel string, out gateway.Outgoing) {
 	b.growing[id] = growth{channel: channel, reply: out.Reply, role: out.Role}
 }
 
-// What a message that grows is of the reply now, as a change of it says
+// regrow updates the role of a streaming message on edit.
 func (b *bot) regrow(id, role string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -235,15 +228,14 @@ func (b *bot) regrow(id, role string) {
 	}
 }
 
-// Lets go of a message that grew, as it was taken back
+// ungrow removes tracking for a deleted streaming message.
 func (b *bot) ungrow(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.growing, id)
 }
 
-// Notes that a message that showed a reply or the lines of tool progress took its last form: an answer whole answers the message it
-// quotes and what a catch up handed on in its channel, as one posted whole does
+// Settle marks a finished streaming message as answered once it reaches the Answer role.
 func (b *bot) Settle(_ context.Context, _ gateway.Chat, id string) error {
 	b.mu.Lock()
 	grown, ok := b.growing[id]
@@ -256,7 +248,7 @@ func (b *bot) Settle(_ context.Context, _ gateway.Chat, id string) error {
 	return nil
 }
 
-// Notes that a catch up handed the message on
+// handedOn increments the delivery attempt count for a message forwarded by catch-up.
 func (b *bot) handedOn(m *discordgo.Message) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -274,7 +266,7 @@ func (b *bot) handedOn(m *discordgo.Message) {
 	b.touched()
 }
 
-// keepBook writes the ledger a short while after each change, until the connection closes.
+// keepBook flushes dirty ledger state to disk after a debounce interval until the connection closes.
 func (b *bot) keepBook(ctx context.Context) {
 	for {
 		select {
@@ -282,7 +274,7 @@ func (b *bot) keepBook(ctx context.Context) {
 			return
 		case <-b.booked:
 		}
-		// Changes close together go out in one write
+		// Coalesce rapid updates before writing to disk.
 		gather := time.NewTimer(bookEvery)
 		select {
 		case <-ctx.Done():
@@ -294,8 +286,7 @@ func (b *bot) keepBook(ctx context.Context) {
 	}
 }
 
-// Writes the ledger when it changed, what is older than is kept let go first. One write runs at a time, so an older ledger never lands
-// after a newer one
+// write prunes expired ledger entries and persists changes to disk under b.writing.
 func (b *bot) write() {
 	b.writing.Lock()
 	defer b.writing.Unlock()
@@ -323,12 +314,11 @@ func (b *bot) write() {
 		err = fsx.Write(path, data, 0o600)
 	}
 	if err != nil {
-		b.link.Log().Warn().Err(err).Msg("The Discord catch-up state could not be written")
+		b.link.Log().Warn().Err(err).Msg("Failed to write Discord catch-up state")
 	}
 }
 
-// Discord said the bot is ready, as it does once a gateway opened again: what was sent meanwhile is caught up on, where the profile has
-// it so, once the servers Discord has yet to tell of came
+// ready starts missed-message catch-up after tracking unavailable guilds from Ready.
 func (b *bot) ready(r *discordgo.Ready) {
 	if r == nil || !b.link.Config.GetBool(discordconfig.Missed) {
 		return
@@ -345,18 +335,16 @@ func (b *bot) ready(r *discordgo.Ready) {
 	go b.catchUp(b.link.Context())
 }
 
-// Discord told of a server, which a catch up waits for
+// told removes guild from the pending unavailable-guild set.
 func (b *bot) told(guild string) {
 	b.mu.Lock()
 	delete(b.pending, guild)
 	b.mu.Unlock()
 }
 
-// Answers what people sent while the bot was offline. The messages of the catch-up channels, of the threads in them and of the direct
-// chats the bot had that it did not see, as far back as the profile has it, are read newest first in each and a channel at a time in
-// turn, as many as the profile has read, and handed on oldest first as they would have been as they came. A message a catch up handed on
-// before that nothing answered since is handed on again, as often as the profile allows. One the bot answered already, as a reply of its
-// own says, is left alone, and no more are answered than the profile has answered at a time. One catch up runs at a time
+// catchUp replays unseen and unanswered messages sent while the bot was offline.
+// It waits briefly for unavailable guilds, fetches missed history in round-robin order across channels, skips already-replied messages,
+// and forwards up to MissedReplies addressed messages.
 func (b *bot) catchUp(ctx context.Context) {
 	if !b.catching.CompareAndSwap(false, true) {
 		return
@@ -389,7 +377,7 @@ func (b *bot) catchUp(ctx context.Context) {
 		if m.Author == nil || m.Author.ID == self || !authored(m) {
 			continue
 		}
-		// A message of a server Discord read out of a channel tells nothing of its writer's place in the server, which their roles say
+		// Channel history responses omit Member, so hydrate it so access rules can inspect sender roles.
 		if m.Member == nil && m.GuildID != "" {
 			if member, err := b.session.State.Member(m.GuildID, m.Author.ID); err == nil {
 				m.Member = member
@@ -403,7 +391,7 @@ func (b *bot) catchUp(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		// What calls for no answer is handed on all the same, as what was said in the chat. What calls for one is answered once
+		// Forward unaddressed channel messages as ambient context, and skip addressed messages if already replied.
 		addressed := out.Mentioned || out.Chat.Kind == gateway.Direct || !mention || b.free(out.Chat) || b.started(out.Chat)
 		if addressed && b.replied(ctx, m) {
 			b.answered(m.ID)
@@ -419,12 +407,11 @@ func (b *bot) catchUp(ctx context.Context) {
 	b.write()
 	if len(found) > 0 {
 		b.link.Log().Info().Int("read", len(found)).Int("handed", passed).Int("answered", called).
-			Msg("Messages sent to Discord while the bot was offline were caught up on")
+			Msg("Completed Discord offline message catch-up")
 	}
 }
 
-// The messages a catch up handed on before that nothing answered, sent since the time and handed on fewer times than so many, once
-// they waited long enough for an answer, oldest first
+// unanswered returns previously forwarded catch-up messages that still have no reply and remain eligible for retry.
 func (b *bot) unanswered(ctx context.Context, since time.Time, tries int) []*discordgo.Message {
 	type due struct {
 		channel, id string
@@ -444,8 +431,8 @@ func (b *bot) unanswered(ctx context.Context, since time.Time, tries int) []*dis
 	for _, each := range dues {
 		m, err := b.session.ChannelMessage(each.channel, each.id, discordgo.WithContext(ctx))
 		if err != nil {
-			// A message that is gone, or a channel the bot no longer reads, is answered no more
-			b.link.Log().Debug().Str("channel", each.channel).Err(err).Msg("A missed Discord message could not be fetched again")
+			// Skip deleted messages or inaccessible channels.
+			b.link.Log().Debug().Str("channel", each.channel).Err(err).Msg("Failed to re-fetch missed Discord message")
 			continue
 		}
 		if channel, err := b.channel(each.channel); err == nil && m.GuildID == "" {
@@ -456,8 +443,7 @@ func (b *bot) unanswered(ctx context.Context, since time.Time, tries int) []*dis
 	return out
 }
 
-// The messages of the catch-up channels, of the threads in them and of the direct chats the bot had, past the last the bot saw in each
-// and sent since the time: the newest of each, a channel at a time in turn, at most so many
+// unseen collects unseen messages across catch-up channels, threads, and DMs in round-robin order up to most messages.
 func (b *bot) unseen(ctx context.Context, since time.Time, most int) []*discordgo.Message {
 	var lists [][]*discordgo.Message
 	for _, channel := range b.catchable() {
@@ -485,8 +471,7 @@ func (b *bot) unseen(ctx context.Context, since time.Time, most int) []*discordg
 	return out
 }
 
-// The channels a catch up reads, in the order Discord made them: those the profile names by id or by name, every channel of every
-// server for a star, the answered and the free chats where it names none, and every direct chat the bot had
+// catchable returns configured catch-up channels (or allowed/free chats by default) plus known DM channels, sorted by ID.
 func (b *bot) catchable() []*discordgo.Channel {
 	cfg := b.link.Config
 	named := cfg.GetStringSlice(discordconfig.MissedChannels)
@@ -513,7 +498,7 @@ func (b *bot) catchable() []*discordgo.Channel {
 				copied := *channel
 				add(&copied)
 			} else {
-				b.link.Log().Debug().Str("channel", name).Err(err).Msg("A Discord catch-up channel could not be read")
+				b.link.Log().Debug().Str("channel", name).Err(err).Msg("Failed to load Discord catch-up channel")
 			}
 		default:
 			for _, channel := range all {
@@ -543,7 +528,7 @@ func (b *bot) catchable() []*discordgo.Channel {
 	return out
 }
 
-// The channels of every server the bot is in that people write or post in, as copies the state of the gateway does not change
+// serverChannels returns shallow copies of message-capable channels across all cached guilds.
 func (b *bot) serverChannels() []*discordgo.Channel {
 	b.session.State.RLock()
 	defer b.session.State.RUnlock()
@@ -561,8 +546,7 @@ func (b *bot) serverChannels() []*discordgo.Channel {
 	return out
 }
 
-// The channel and the threads in it that may hold messages sent since the time: those Discord keeps open, and those it archived since.
-// A forum holds no messages of its own, only those of its posts
+// threads returns channel (unless forum/media) plus active and recently archived threads under it.
 func (b *bot) threads(ctx context.Context, channel *discordgo.Channel, since time.Time) []*discordgo.Channel {
 	var out []*discordgo.Channel
 	if channel.Type != discordgo.ChannelTypeGuildForum && channel.Type != discordgo.ChannelTypeGuildMedia {
@@ -585,7 +569,7 @@ func (b *bot) threads(ctx context.Context, channel *discordgo.Channel, since tim
 	for ctx.Err() == nil {
 		page, err := b.session.ThreadsArchived(channel.ID, before, 100, discordgo.WithContext(ctx))
 		if err != nil {
-			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("A Discord channel's archived threads could not be read")
+			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("Failed to list archived Discord threads")
 			break
 		}
 		for _, thread := range page.Threads {
@@ -607,7 +591,7 @@ func (b *bot) threads(ctx context.Context, channel *discordgo.Channel, since tim
 	return out
 }
 
-// The newest messages of a channel past the last the bot saw there and sent since the time, at most so many, oldest first
+// after fetches up to most messages in channel newer than since and the last seen ID, returning them oldest first.
 func (b *bot) after(ctx context.Context, channel *discordgo.Channel, since time.Time, most int) []*discordgo.Message {
 	anchor := snowflake(since)
 	b.mu.Lock()
@@ -615,7 +599,7 @@ func (b *bot) after(ctx context.Context, channel *discordgo.Channel, since time.
 		anchor = book.Seen[channel.ID].Last
 	}
 	b.mu.Unlock()
-	// A channel whose newest message is no newer is not read
+	// Skip channels with a last message already at or before anchor.
 	if channel.LastMessageID != "" && !past(channel.LastMessageID, anchor) {
 		return nil
 	}
@@ -625,7 +609,7 @@ func (b *bot) after(ctx context.Context, channel *discordgo.Channel, since time.
 		asked := min(most-len(found), 100)
 		page, err := b.session.ChannelMessages(channel.ID, asked, before, "", "", discordgo.WithContext(ctx))
 		if err != nil {
-			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("A Discord channel could not be read for missed messages")
+			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("Failed to read Discord channel for missed messages")
 			break
 		}
 		done := len(page) < asked
@@ -648,8 +632,7 @@ func (b *bot) after(ctx context.Context, channel *discordgo.Channel, since time.
 	return found
 }
 
-// Whether the bot answered the message already: a reply of its own to it soon after it, or a message of its own in the thread started
-// under it. A line that says icebath is down answers nothing
+// replied reports whether the bot already replied to m (ignoring automated offline notices).
 func (b *bot) replied(ctx context.Context, m *discordgo.Message) bool {
 	self := b.self()
 	answers := func(later *discordgo.Message, inThread bool) bool {

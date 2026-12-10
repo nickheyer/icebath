@@ -22,24 +22,22 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// One seat of a room: the profile of this computer that answers from it, or a profile of another icebath, and what it is called in the
-// room
+// Participant seat in a room, backed by a local or remote profile.
 type Member struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of the seat in its room, made from the handle when empty as a room is created
+	// Seat ID within the room; derived from handle if empty during creation.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile of this computer that answers, empty for a member of another icebath
+	// Local profile name, or empty for a remote peer member.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name it is addressed by with an @ before it, the name of the profile when empty as a room is created
+	// Mention handle (used with @); defaults to profile name if empty during creation.
 	Handle string `protobuf:"bytes,3,opt,name=handle,proto3" json:"handle,omitempty"`
-	// What a user reads for it, its handle when empty
+	// Display name; defaults to handle if empty.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// A member of another icebath: the peer it is seated through as the profile that seated it names it, or as a room to make names the
-	// peer to seat it at. The profile there, the peer's own when empty as a room is created. And the id of that icebath
+	// Remote peer configuration: peer name, remote profile (defaults to peer default), and remote installation ID.
 	Peer         string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
 	PeerProfile  string `protobuf:"bytes,6,opt,name=peer_profile,json=peerProfile,proto3" json:"peer_profile,omitempty"`
 	Installation string `protobuf:"bytes,7,opt,name=installation,proto3" json:"installation,omitempty"`
-	// How the room reaches a member of another icebath: ready, unavailable or reauthorize, and why it was last not reached
+	// Remote member link status ("ready", "unavailable", or "reauthorize") and last error message.
 	Link          string `protobuf:"bytes,8,opt,name=link,proto3" json:"link,omitempty"`
 	LinkError     string `protobuf:"bytes,9,opt,name=link_error,json=linkError,proto3" json:"link_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -144,28 +142,28 @@ type Room struct {
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Members []*Member              `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
-	// Icebath that hosts it, the only one that writes its log, and how often it changed hands, from 1
+	// Authoritative host installation ID and monotonically increasing epoch (1-based).
 	Authority string `protobuf:"bytes,4,opt,name=authority,proto3" json:"authority,omitempty"`
 	Epoch     int64  `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// How often its name, its members or its standing changed, from 1
+	// Revision counter incremented on name, member, or status changes (1-based).
 	Revision int64 `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
-	// Seq of the newest event of its log, 0 for an empty one
+	// Sequence number of the latest log event (0 if empty).
 	Latest  int64                  `protobuf:"varint,7,opt,name=latest,proto3" json:"latest,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
 	Updated *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated,proto3" json:"updated,omitempty"`
-	// When it was disbanded, unset while it lives
+	// Disband timestamp; unset while active.
 	Disbanded *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
-	// This icebath hosts it
+	// True if hosted by this icebath instance.
 	Here bool `protobuf:"varint,11,opt,name=here,proto3" json:"here,omitempty"`
-	// How its work stands at a glance, as a list of rooms gives it
+	// Summary status of room execution.
 	Status *Status `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`
-	// A copy kept here of a room another icebath hosts and shares with this one, what that icebath calls itself, and when it last synced
+	// Replica metadata: true if mirrored from another host, host display name, and last sync timestamp.
 	Replica bool                   `protobuf:"varint,13,opt,name=replica,proto3" json:"replica,omitempty"`
 	Home    string                 `protobuf:"bytes,14,opt,name=home,proto3" json:"home,omitempty"`
 	Synced  *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=synced,proto3" json:"synced,omitempty"`
-	// Changes queued on the copy for its home that it did not make yet
+	// Number of local mutations queued for delivery to the authoritative host.
 	Queued int32 `protobuf:"varint,16,opt,name=queued,proto3" json:"queued,omitempty"`
-	// Peers the room is shared with, of a room this icebath hosts
+	// Active peer shares for a locally hosted room.
 	Shares        []*Share `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -320,17 +318,17 @@ func (x *Room) GetShares() []*Share {
 	return nil
 }
 
-// A room this icebath hosts shared with a peer of one of its profiles
+// Replication target for a locally hosted room.
 type Share struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Peer it is shared with, as the profile that shared it names it, and that profile
+	// Target peer name and the local profile that shared the room.
 	Peer    string `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Seq of the newest event the peer keeps
+	// Sequence number of the latest event replicated to this peer.
 	Pushed int64 `protobuf:"varint,3,opt,name=pushed,proto3" json:"pushed,omitempty"`
-	// The peer is to drop its copy, after which the share goes
+	// True if pending deletion on the peer before removing the share record.
 	Removing bool `protobuf:"varint,4,opt,name=removing,proto3" json:"removing,omitempty"`
-	// Why the last sync failed, empty when it went through
+	// Last sync error message, or empty on success.
 	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
 	Synced        *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=synced,proto3" json:"synced,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -409,15 +407,15 @@ func (x *Share) GetSynced() *timestamppb.Timestamp {
 	return nil
 }
 
-// Another icebath a profile reaches, as a room may be shared with it or seat members of it
+// Remote icebath peer available for room sharing or remote membership.
 type Peer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Url   string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// Profile there the peer stands for, empty for the one its server runs on
+	// Remote profile name, or empty for the server default.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	Note    string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
-	// A key is kept for it
+	// True if an API key is configured for this peer.
 	Keyed         bool `protobuf:"varint,5,opt,name=keyed,proto3" json:"keyed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -488,12 +486,13 @@ func (x *Peer) GetKeyed() bool {
 	return false
 }
 
-// One span of the hosts of a room: the icebath that hosted it at an epoch, from which event of its log on
+// Authority tenure record for a room epoch.
 type Span struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Authority     string                 `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
-	Epoch         int64                  `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	From          int64                  `protobuf:"varint,3,opt,name=from,proto3" json:"from,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Authority string                 `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
+	Epoch     int64                  `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Starting log sequence number for this epoch.
+	From          int64 `protobuf:"varint,3,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -549,24 +548,24 @@ func (x *Span) GetFrom() int64 {
 	return 0
 }
 
-// What the host of a room was doing in it under one epoch, as it last told
+// Snapshot of active host execution state during an epoch.
 type Evidence struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Authority string                 `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
 	Epoch     int64                  `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// How often it changed under its epoch, the newest event of the log it follows, and when it was taken
+	// Room revision, latest processed log sequence number, and capture timestamp.
 	Revision int64                  `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
 	Through  int64                  `protobuf:"varint,4,opt,name=through,proto3" json:"through,omitempty"`
 	Captured *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=captured,proto3" json:"captured,omitempty"`
-	// Why it lists nothing, empty for one that tells the work whole
+	// Reason if the snapshot is incomplete, or empty if complete.
 	Partial string `protobuf:"bytes,6,opt,name=partial,proto3" json:"partial,omitempty"`
-	// Replies not over or whose outcome was not in the log, and runs of members of other icebaths, each as one line
+	// In-flight or unresolved tasks and associated remote peer runs.
 	Tasks []*EvidenceTask `protobuf:"bytes,7,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	Runs  []*EvidenceRun  `protobuf:"bytes,8,rep,name=runs,proto3" json:"runs,omitempty"`
-	// Seq and id of the stop asked last, 0 for none
+	// Sequence number and ID of the most recent stop request (0 if none).
 	StopSeq int64  `protobuf:"varint,9,opt,name=stop_seq,json=stopSeq,proto3" json:"stop_seq,omitempty"`
 	Stop    string `protobuf:"bytes,10,opt,name=stop,proto3" json:"stop,omitempty"`
-	// What a record does not tell
+	// Limitations explaining omitted data in this record.
 	Limits        []string `protobuf:"bytes,11,rep,name=limits,proto3" json:"limits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -683,7 +682,7 @@ type EvidenceTask struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Task   string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	Member string                 `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`
-	// Who answers it: a profile of this computer, or a profile of another icebath
+	// Executing profile (local or remote).
 	Answers       string `protobuf:"bytes,3,opt,name=answers,proto3" json:"answers,omitempty"`
 	Status        string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	Generation    int64  `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
@@ -848,14 +847,14 @@ func (x *EvidenceRun) GetRun() string {
 	return ""
 }
 
-// A change queued on a copy for its home
+// Outbound mutation queued on a replica for delivery to the authoritative host.
 type Queued struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// send, rename, stop, continue, approve, retry, discard, disband or fetch
+	// Operation type: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", or "fetch".
 	Op     string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
 	Queued *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=queued,proto3" json:"queued,omitempty"`
-	// Why the home refused it, empty while it waits
+	// Rejection error from the host, or empty while pending.
 	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -919,32 +918,32 @@ func (x *Queued) GetError() string {
 	return ""
 }
 
-// One reply a member owes that is not over, or what became of one
+// Pending, active, or completed member reply task.
 type Task struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Room   string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	Thread string                 `protobuf:"bytes,3,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Id of the reply in its thread
+	// Reply ID within its thread.
 	Turn   string `protobuf:"bytes,4,opt,name=turn,proto3" json:"turn,omitempty"`
 	Member string `protobuf:"bytes,5,opt,name=member,proto3" json:"member,omitempty"`
-	// queued, running, stopping, indeterminate, deferred, settled, failed or cancelled
+	// Task state: "queued", "running", "stopping", "indeterminate", "deferred", "settled", "failed", or "cancelled".
 	Status string `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
-	// How often it was started, and how often a stop of it was asked: what Retry and Discard are fenced on
+	// Attempt counter and cancellation count used as fencing tokens for Retry and Discard.
 	Generation int64 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
 	Cancels    int64 `protobuf:"varint,8,opt,name=cancels,proto3" json:"cancels,omitempty"`
-	// Seq of the message of the user it answers
+	// Log sequence number of the triggering user message.
 	Source  int64                  `protobuf:"varint,9,opt,name=source,proto3" json:"source,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created,proto3" json:"created,omitempty"`
 	Updated *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=updated,proto3" json:"updated,omitempty"`
-	// When it last started, when it ended or was put off, and when it was found lost, each unset for never
+	// Execution timestamps (start, completion/deferral, and loss detection); unset if not applicable.
 	Started *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=ended,proto3" json:"ended,omitempty"`
 	Lost    *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=lost,proto3" json:"lost,omitempty"`
-	// Why it waits or what kind of failure it was, and why it failed
+	// Deferral/failure reason category and detailed error message.
 	Reason string `protobuf:"bytes,15,opt,name=reason,proto3" json:"reason,omitempty"`
 	Error  string `protobuf:"bytes,16,opt,name=error,proto3" json:"error,omitempty"`
-	// The user may have it tried again
+	// True if the user can retry this task.
 	Retryable     bool `protobuf:"varint,17,opt,name=retryable,proto3" json:"retryable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1099,24 +1098,24 @@ func (x *Task) GetRetryable() bool {
 	return false
 }
 
-// An approval the reply of a member waits on
+// Pending approval prompt blocking a member's reply.
 type Approval struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Member string                 `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
-	// Task and try the reply that asked is, and the id the prompt is answered by: what Approve carries back
+	// Originating task ID, generation, and approval request ID passed to Approve.
 	Task       string `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
 	Generation int64  `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
 	Request    string `protobuf:"bytes,4,opt,name=request,proto3" json:"request,omitempty"`
-	// What would run or change, what it was flagged as, and the heading of a prompt that is no approval of a command
+	// Command or action details, risk classification reason, and prompt title.
 	Command string `protobuf:"bytes,5,opt,name=command,proto3" json:"command,omitempty"`
 	Reason  string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
 	Title   string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
-	// Answers it takes
+	// Valid response choices.
 	Choices []string               `protobuf:"bytes,8,rep,name=choices,proto3" json:"choices,omitempty"`
 	Asked   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=asked,proto3" json:"asked,omitempty"`
-	// When it stops waiting, unset for never
+	// Expiration timestamp; unset if there is no deadline.
 	Deadline *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=deadline,proto3" json:"deadline,omitempty"`
-	// Answer given that the reply has not taken up yet, empty while it waits
+	// Submitted choice awaiting pickup by the reply task, or empty while pending.
 	Choice        string `protobuf:"bytes,11,opt,name=choice,proto3" json:"choice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1229,21 +1228,21 @@ func (x *Approval) GetChoice() string {
 	return ""
 }
 
-// A reply, or the preparation of the room, that waits on the user
+// Deferred task or stalled room preparation awaiting user action.
 type Pending struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What Retry and Discard take: the id of a task, or prepare: and a seq for the preparation of a room that stalled
+	// Target task ID, or "prepare:<seq>" for a stalled room preparation step.
 	Task string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
-	// Member whose reply it is, empty for the preparation of the room
+	// Target member ID, or empty for room preparation.
 	Member string `protobuf:"bytes,2,opt,name=member,proto3" json:"member,omitempty"`
-	// deferred, indeterminate or stalled
+	// Status: "deferred", "indeterminate", or "stalled".
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	// Why it waits
+	// Wait reason.
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Which of Retry and Discard it takes
+	// Supported resolution actions (Retry and/or Discard).
 	Retry   bool `protobuf:"varint,5,opt,name=retry,proto3" json:"retry,omitempty"`
 	Discard bool `protobuf:"varint,6,opt,name=discard,proto3" json:"discard,omitempty"`
-	// What Retry and Discard are fenced on
+	// Fencing tokens for Retry and Discard.
 	Generation    int64                  `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
 	Cancels       int64                  `protobuf:"varint,8,opt,name=cancels,proto3" json:"cancels,omitempty"`
 	Since         *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=since,proto3" json:"since,omitempty"`
@@ -1344,16 +1343,16 @@ func (x *Pending) GetSince() *timestamppb.Timestamp {
 	return nil
 }
 
-// How the discussion that came to rest last stands for letting it go on
+// Continuation state for a discussion paused at its round or message limit.
 type Pause struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of the discussion Continue takes, and the thread it is on
+	// Discussion ID passed to Continue and its thread ID.
 	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	Thread     string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Times it was let go on already, and the most times a discussion is
+	// Number of continuations already granted and maximum allowed.
 	Grants int32 `protobuf:"varint,3,opt,name=grants,proto3" json:"grants,omitempty"`
 	Most   int32 `protobuf:"varint,4,opt,name=most,proto3" json:"most,omitempty"`
-	// It rests at the most rounds or replies it may take, and nothing stopped or replaced it since
+	// True if currently paused at the limit with no subsequent stop or replacement.
 	Paused        bool `protobuf:"varint,5,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1424,24 +1423,24 @@ func (x *Pause) GetPaused() bool {
 	return false
 }
 
-// How the work of a room stands
+// Execution summary of a room.
 type Status struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Some icebath runs the replies of the room now
+	// True if an instance is actively executing replies for this room.
 	Running bool `protobuf:"varint,1,opt,name=running,proto3" json:"running,omitempty"`
-	// A member is answering or waits to
+	// True if at least one member reply is active or queued.
 	Working bool `protobuf:"varint,2,opt,name=working,proto3" json:"working,omitempty"`
-	// A reply whose outcome is not known, or one that is being stopped, holds the next ones up
+	// True if subsequent turns are blocked by an indeterminate or stopping reply.
 	Blocked bool `protobuf:"varint,3,opt,name=blocked,proto3" json:"blocked,omitempty"`
-	// Its preparation failed too often, and is left alone until the user sends a message or has it tried again
+	// True if room preparation failed repeatedly and is paused until user intervention.
 	Stalled bool `protobuf:"varint,4,opt,name=stalled,proto3" json:"stalled,omitempty"`
-	// How many things wait on the user: approvals, and replies to try again or let go
+	// Count of pending user actions (approvals and retryable/discardable items).
 	Waiting int32 `protobuf:"varint,5,opt,name=waiting,proto3" json:"waiting,omitempty"`
-	// Replies of each standing
+	// Task counts grouped by status.
 	Counts map[string]int32 `protobuf:"bytes,6,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	// Why its preparation failed last, empty when it went well
+	// Last preparation error, or empty if healthy.
 	Error string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
-	// Replies that are not over, in the order they go. Left out of a list of rooms, as are the three below
+	// Unfinished tasks, pending approvals, and pending items in execution order (omitted in List responses).
 	Tasks         []*Task     `protobuf:"bytes,8,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	Approvals     []*Approval `protobuf:"bytes,9,rep,name=approvals,proto3" json:"approvals,omitempty"`
 	Pending       []*Pending  `protobuf:"bytes,10,rep,name=pending,proto3" json:"pending,omitempty"`
@@ -1557,14 +1556,14 @@ func (x *Status) GetPause() *Pause {
 	return nil
 }
 
-// Who wrote an event
+// Originator of a room event.
 type Actor struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// user, member, host or system
+	// Actor type: "user", "member", "host", or "system".
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Id of the member, of the icebath that hosts the room, or local for the user at this computer
+	// Member ID, host installation ID, or "local" for the local user.
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// What a user reads for it, and the profile a member answers as or a message was sent from
+	// Display name and associated profile name.
 	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1629,16 +1628,16 @@ func (x *Actor) GetProfile() string {
 	return ""
 }
 
-// One file of a message as its event lists it
+// File attachment metadata in a room event.
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id the room gave it as it was uploaded
+	// Room-assigned file ID from Upload.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// image, pdf or file
+	// File category: "image", "pdf", or "file".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Size int64  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
-	// Media type, such as image/png
+	// MIME media type (e.g., "image/png").
 	Mime          string `protobuf:"bytes,5,opt,name=mime,proto3" json:"mime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1709,17 +1708,17 @@ func (x *File) GetMime() string {
 	return ""
 }
 
-// Where a reply stands in the discussion it is part of
+// Position of a reply within a room discussion.
 type Coordinates struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of the event of the message of the user the discussion answers, and the thread that message is on
+	// Triggering user message event ID and thread ID.
 	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	Thread     string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Member whose reply it is, its place among the members that answer in its round and the round, both from 0
+	// Replying member ID, zero-based index within the round, and zero-based round number.
 	Member string `protobuf:"bytes,3,opt,name=member,proto3" json:"member,omitempty"`
 	Index  int32  `protobuf:"varint,4,opt,name=index,proto3" json:"index,omitempty"`
 	Round  int32  `protobuf:"varint,5,opt,name=round,proto3" json:"round,omitempty"`
-	// Task that runs the reply, and the id of the reply in its thread
+	// Executing task ID and thread-local reply ID.
 	Task          string `protobuf:"bytes,6,opt,name=task,proto3" json:"task,omitempty"`
 	Turn          string `protobuf:"bytes,7,opt,name=turn,proto3" json:"turn,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1805,7 +1804,7 @@ func (x *Coordinates) GetTurn() string {
 	return ""
 }
 
-// A message of the user: message.user
+// User message event payload (message.user).
 type Message struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Thread        string                 `protobuf:"bytes,1,opt,name=thread,proto3" json:"thread,omitempty"`
@@ -1866,13 +1865,13 @@ func (x *Message) GetFiles() []*File {
 	return nil
 }
 
-// A reply a member posted: message.member
+// Member reply event payload (message.member).
 type Reply struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
 	Text        string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	Files       []*File                `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
-	// Members its files are for, every member when none is named
+	// Target member IDs for attached files, or empty to share with all members.
 	To            []string `protobuf:"bytes,4,rep,name=to,proto3" json:"to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1936,11 +1935,11 @@ func (x *Reply) GetTo() []string {
 	return nil
 }
 
-// The host started a member on a reply: turn.started
+// Turn start event payload (turn.started).
 type Start struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	// Which try at the reply this is, from 1
+	// Attempt number (1-based).
 	Generation    int64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1990,13 +1989,13 @@ func (x *Start) GetGeneration() int64 {
 	return 0
 }
 
-// A member ended its reply: turn.settled
+// Turn completion event payload (turn.settled).
 type Settlement struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
-	// Seq of the newest event the member had read
+	// Highest event sequence number observed by the member.
 	Seen int64 `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
-	// Id of the event of the reply it posted, empty when it passed
+	// Posted reply event ID, or empty if the member passed.
 	Reply         string `protobuf:"bytes,3,opt,name=reply,proto3" json:"reply,omitempty"`
 	Passed        bool   `protobuf:"varint,4,opt,name=passed,proto3" json:"passed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2061,13 +2060,13 @@ func (x *Settlement) GetPassed() bool {
 	return false
 }
 
-// A reply failed: turn.failed
+// Turn failure event payload (turn.failed).
 type Failure struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
 	Seen        int64                  `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
 	Error       string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	// What kind of failure it was
+	// Failure reason category.
 	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2131,7 +2130,7 @@ func (x *Failure) GetReason() string {
 	return ""
 }
 
-// A reply was stopped before it ended: turn.cancelled
+// Turn cancellation event payload (turn.cancelled).
 type Cancellation struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Coordinates   *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
@@ -2192,12 +2191,12 @@ func (x *Cancellation) GetReason() string {
 	return ""
 }
 
-// A reply waits for the user to have it tried again or let go: turn.deferred
+// Turn deferral event payload (turn.deferred).
 type Deferral struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
 	Seen        int64                  `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
-	// Try at the reply that is put off, from 1
+	// Deferred attempt number (1-based).
 	Generation    int64  `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
 	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2262,11 +2261,11 @@ func (x *Deferral) GetReason() string {
 	return ""
 }
 
-// The room was made: room.created
+// Room creation event payload (room.created).
 type Creation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Ids of the members it seats
+	// Initial member IDs.
 	Members       []string `protobuf:"bytes,2,rep,name=members,proto3" json:"members,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2316,7 +2315,7 @@ func (x *Creation) GetMembers() []string {
 	return nil
 }
 
-// The room was given another name: room.renamed
+// Room rename event payload (room.renamed).
 type Renaming struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -2361,7 +2360,7 @@ func (x *Renaming) GetName() string {
 	return ""
 }
 
-// The room was disbanded: room.disbanded
+// Room disband event payload (room.disbanded).
 type Disbanding struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2398,10 +2397,10 @@ func (*Disbanding) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{26}
 }
 
-// The work of the room was stopped, which ends every discussion started before it: room.stop_requested
+// Stop request event payload (room.stop_requested).
 type Halt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id the stop was asked under
+	// Cancellation request ID.
 	Cancel        string `protobuf:"bytes,1,opt,name=cancel,proto3" json:"cancel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2444,14 +2443,14 @@ func (x *Halt) GetCancel() string {
 	return ""
 }
 
-// A discussion came to rest: room.activity
+// Discussion completion or pause event payload (room.activity).
 type Activity struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// settled when every member had its say, bounded when it paused at the most rounds or replies it may take
+	// Status: "settled" when all members finished, or "bounded" when paused at round/message limits.
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	// Word for why
+	// Reason code.
 	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2515,12 +2514,12 @@ func (x *Activity) GetReason() string {
 	return ""
 }
 
-// The user let a discussion that paused go on: room.continued
+// Discussion continuation event payload (room.continued).
 type Continuation struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Which time this is for the discussion, from 1
+	// Continuation grant number for this discussion (1-based).
 	Grant         int32 `protobuf:"varint,3,opt,name=grant,proto3" json:"grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2577,11 +2576,11 @@ func (x *Continuation) GetGrant() int32 {
 	return 0
 }
 
-// The members could not be given their replies: member.unavailable
+// Member unavailability event payload (member.unavailable).
 type Outage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Error string                 `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
-	// Word for what went wrong
+	// Failure reason code.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2631,14 +2630,14 @@ func (x *Outage) GetReason() string {
 	return ""
 }
 
-// This icebath took the room over from the one that hosted it: authority.claimed
+// Host takeover event payload (authority.claimed).
 type Claim struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Icebath that hosted it, and the one that hosts it from this event on at the epoch
+	// Prior host installation ID, new host installation ID, and new epoch.
 	Previous  string `protobuf:"bytes,1,opt,name=previous,proto3" json:"previous,omitempty"`
 	Authority string `protobuf:"bytes,2,opt,name=authority,proto3" json:"authority,omitempty"`
 	Epoch     int64  `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// It was a copy kept here of the room hosted there
+	// True if promoted from a local replica.
 	Promoted      bool   `protobuf:"varint,4,opt,name=promoted,proto3" json:"promoted,omitempty"`
 	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2710,7 +2709,7 @@ func (x *Claim) GetReason() string {
 	return ""
 }
 
-// Another icebath took the room over from this one: authority.lost
+// Host loss event payload (authority.lost).
 type Loss struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Previous      string                 `protobuf:"bytes,1,opt,name=previous,proto3" json:"previous,omitempty"`
@@ -2771,15 +2770,15 @@ func (x *Loss) GetEpoch() int64 {
 	return 0
 }
 
-// The settings of a room, and the event that saved them: room.context_set
+// Room context settings and update event payload (room.context_set).
 type ContextSet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the room is for, and the notes every member reads with each message
+	// Room purpose and shared notes injected into member context.
 	Purpose string `protobuf:"bytes,1,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	Notes   string `protobuf:"bytes,2,opt,name=notes,proto3" json:"notes,omitempty"`
-	// Who a message that names nobody goes to: everyone, lead or auto
+	// Unaddressed message routing policy: "everyone", "lead", or "auto".
 	Routing string `protobuf:"bytes,3,opt,name=routing,proto3" json:"routing,omitempty"`
-	// Id of the member that leads the room under lead routing
+	// Lead member ID used under "lead" routing.
 	Lead          string `protobuf:"bytes,4,opt,name=lead,proto3" json:"lead,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2843,12 +2842,12 @@ func (x *ContextSet) GetLead() string {
 	return ""
 }
 
-// The members of the room changed: room.members_changed
+// Membership update event payload (room.members_changed).
 type MembersChanged struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Previous []*Member              `protobuf:"bytes,1,rep,name=previous,proto3" json:"previous,omitempty"`
 	Members  []*Member              `protobuf:"bytes,2,rep,name=members,proto3" json:"members,omitempty"`
-	// Revision of the room the change was made against
+	// Base room revision against which this change was applied.
 	Revision      int64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2905,15 +2904,15 @@ func (x *MembersChanged) GetRevision() int64 {
 	return 0
 }
 
-// The room picked who answers a message that names nobody: room.routed
+// Automatic routing decision event payload (room.routed).
 type Routed struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Ids of the members picked, none when every member answers
+	// Selected member IDs, or empty when everyone is true.
 	Members  []string `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
 	Everyone bool     `protobuf:"varint,4,opt,name=everyone,proto3" json:"everyone,omitempty"`
-	// The pick failed, so every member answers
+	// True if routing reverted to broadcasting to all members.
 	Fallback      bool `protobuf:"varint,5,opt,name=fallback,proto3" json:"fallback,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2984,17 +2983,17 @@ func (x *Routed) GetFallback() bool {
 	return false
 }
 
-// The lead of the room gave a message that names nobody to members: room.assignment
+// Lead member routing assignment event payload (room.assignment).
 type Assignment struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	Thread     string                 `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
-	// Task the lead picked in, and the lead
+	// Executing task ID and lead member ID.
 	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
 	Lead string `protobuf:"bytes,4,opt,name=lead,proto3" json:"lead,omitempty"`
-	// Ids of the members that take the message
+	// Assigned member IDs.
 	Members []string `protobuf:"bytes,5,rep,name=members,proto3" json:"members,omitempty"`
-	// The lead named nobody or could not pick, so it takes the message itself
+	// True if the lead defaulted to handling the message itself.
 	Fallback      bool `protobuf:"varint,6,opt,name=fallback,proto3" json:"fallback,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3072,17 +3071,17 @@ func (x *Assignment) GetFallback() bool {
 	return false
 }
 
-// One event of the log of a room
+// Single event in a room's append-only log.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Room  string                 `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Its place in the log, from 1 with no gaps
+	// Contiguous 1-based sequence number.
 	Seq int64  `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
 	Id  string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Kind of event, which names the payload it holds
+	// Event type name matching the populated payload field.
 	Kind  string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
 	Actor *Actor `protobuf:"bytes,5,opt,name=actor,proto3" json:"actor,omitempty"`
-	// Epoch the room was hosted at as it was written
+	// Host epoch when this event was written.
 	Epoch int64                  `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
 	// Types that are valid to be assigned to Payload:
@@ -3504,7 +3503,7 @@ func (*Event_Assignment) isEvent_Payload() {}
 
 type CapabilitiesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile asking, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3549,24 +3548,24 @@ func (x *CapabilitiesRequest) GetProfile() string {
 
 type CapabilitiesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of this icebath as the host of rooms
+	// Installation ID of this host.
 	Authority string `protobuf:"bytes,1,opt,name=authority,proto3" json:"authority,omitempty"`
-	// Fewest and most members a room made here seats
+	// Minimum and maximum member counts allowed when creating a room.
 	LeastMembers int32 `protobuf:"varint,2,opt,name=least_members,json=leastMembers,proto3" json:"least_members,omitempty"`
 	MostMembers  int32 `protobuf:"varint,3,opt,name=most_members,json=mostMembers,proto3" json:"most_members,omitempty"`
-	// Most rounds and most replies a discussion takes before it pauses, as the settings have them, and the most times one is let go on
+	// Configured discussion limits: max rounds, max messages, and max continuations.
 	MaxRounds    int32 `protobuf:"varint,4,opt,name=max_rounds,json=maxRounds,proto3" json:"max_rounds,omitempty"`
 	MaxMessages  int32 `protobuf:"varint,5,opt,name=max_messages,json=maxMessages,proto3" json:"max_messages,omitempty"`
 	MaxContinues int32 `protobuf:"varint,6,opt,name=max_continues,json=maxContinues,proto3" json:"max_continues,omitempty"`
-	// Most events one read of a log gives, and most rooms one list does
+	// Maximum page sizes for Log and List RPCs.
 	PageLimit int32 `protobuf:"varint,7,opt,name=page_limit,json=pageLimit,proto3" json:"page_limit,omitempty"`
-	// Most bytes of one file, and most files and bytes of one message
+	// Size limits for single files and per-message attachments.
 	FileBytes    int64 `protobuf:"varint,8,opt,name=file_bytes,json=fileBytes,proto3" json:"file_bytes,omitempty"`
 	MessageFiles int32 `protobuf:"varint,9,opt,name=message_files,json=messageFiles,proto3" json:"message_files,omitempty"`
 	MessageBytes int64 `protobuf:"varint,10,opt,name=message_bytes,json=messageBytes,proto3" json:"message_bytes,omitempty"`
-	// Profiles a new room may seat
+	// Eligible local profile names for new rooms.
 	Profiles []string `protobuf:"bytes,11,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	// Most characters of the name of a room
+	// Maximum length of a room name in characters.
 	NameChars     int32 `protobuf:"varint,12,opt,name=name_chars,json=nameChars,proto3" json:"name_chars,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3689,9 +3688,9 @@ func (x *CapabilitiesResponse) GetNameChars() int32 {
 type ListRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Disbanded rooms whose logs are kept too
+	// Includes disbanded rooms with retained logs.
 	Disbanded bool `protobuf:"varint,2,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
-	// Most rooms given, as many as one list gives for 0, and how many of the first to pass over
+	// Pagination limit (uses default page size when 0) and offset.
 	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	Offset        int32 `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3759,7 +3758,7 @@ func (x *ListRequest) GetOffset() int32 {
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Rooms []*Room                `protobuf:"bytes,1,rep,name=rooms,proto3" json:"rooms,omitempty"`
-	// There are more rooms after these
+	// True if additional rooms exist beyond this page.
 	More          bool `protobuf:"varint,2,opt,name=more,proto3" json:"more,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3813,7 +3812,7 @@ type StateRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// A disbanded room whose log is kept too
+	// Allows reading a disbanded room with a retained log.
 	Disbanded     bool `protobuf:"varint,3,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3918,13 +3917,13 @@ type LogRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Seq the events come after, 0 for the start of the log
+	// Sequence number cursor; 0 starts from the beginning.
 	After int64 `protobuf:"varint,3,opt,name=after,proto3" json:"after,omitempty"`
-	// Most events given, as many as one read gives for 0
+	// Maximum events to return; uses default page size when 0.
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// The newest events of the log rather than those after a seq
+	// Returns the newest events instead of reading forward from after.
 	Newest bool `protobuf:"varint,5,opt,name=newest,proto3" json:"newest,omitempty"`
-	// Of a disbanded room whose log is kept too
+	// Allows reading a disbanded room with a retained log.
 	Disbanded     bool `protobuf:"varint,6,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4005,12 +4004,12 @@ func (x *LogRequest) GetDisbanded() bool {
 type LogResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Events []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
-	// Seq of the last event given, which the next read comes after, and of the newest event of the log
+	// Sequence number of the last returned event (for pagination) and the latest event in the log.
 	Cursor int64 `protobuf:"varint,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	Latest int64 `protobuf:"varint,3,opt,name=latest,proto3" json:"latest,omitempty"`
-	// The log holds more after the cursor
+	// True if more events exist after cursor.
 	More bool `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`
-	// Icebath that hosts the room, and the epoch it does at
+	// Authoritative host installation ID and epoch.
 	Authority     string `protobuf:"bytes,5,opt,name=authority,proto3" json:"authority,omitempty"`
 	Epoch         int64  `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4092,7 +4091,7 @@ func (x *LogResponse) GetEpoch() int64 {
 type CreateRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Id of the room, one made for it when empty. Making the same room again under its id gives the room that is there
+	// Idempotency room ID; generated if empty. Reusing an ID returns the existing room.
 	Id            string    `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	Name          string    `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Members       []*Member `protobuf:"bytes,4,rep,name=members,proto3" json:"members,omitempty"`
@@ -4161,7 +4160,7 @@ func (x *CreateRequest) GetMembers() []*Member {
 type CreateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// The room was there already
+	// True if the room already existed for this ID.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4216,7 +4215,7 @@ type RenameRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	Name    string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Id of this renaming, one made for it when empty. Renaming again under it changes nothing
+	// Idempotency operation ID; generated if empty.
 	Id            string `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4284,7 +4283,7 @@ type RenameResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
 	Event *Event                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	// It was renamed so under that id before
+	// True if this rename was already applied under the same ID.
 	Existed       bool `protobuf:"varint,3,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4397,13 +4396,13 @@ type DisbandResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Room      string                 `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
 	Disbanded *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
-	// Its log was removed already, and nothing but its id is kept
+	// True if the room log has already expired and been purged.
 	Expired bool `protobuf:"varint,3,opt,name=expired,proto3" json:"expired,omitempty"`
-	// Event that says it was disbanded, unset once its log was removed
+	// Disbanding event; unset if the log has expired.
 	Event *Event `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
-	// It was disbanded before
+	// True if the room was already disbanded.
 	Existed bool `protobuf:"varint,5,opt,name=existed,proto3" json:"existed,omitempty"`
-	// Replies that were stopped with it
+	// Number of active replies stopped by disbanding.
 	Stopped       int32 `protobuf:"varint,6,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4486,13 +4485,13 @@ type SendRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// Files uploaded for this message, as Upload gave them
+	// File attachments previously uploaded via Upload.
 	Files []*File `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
-	// Id of this message, one made for it when empty. Sending again under it gives the message that was sent
+	// Idempotency message ID; generated if empty.
 	Id string `protobuf:"bytes,5,opt,name=id,proto3" json:"id,omitempty"`
-	// Thread it goes on, the main one when empty
+	// Target thread ID; uses the main thread when empty.
 	Thread string `protobuf:"bytes,6,opt,name=thread,proto3" json:"thread,omitempty"`
-	// What the room calls its sender, the name of the profile when empty
+	// Sender display name; defaults to the profile name when empty.
 	Name          string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4580,7 +4579,7 @@ func (x *SendRequest) GetName() string {
 type SendResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Event *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
-	// It was sent under that id before
+	// True if this message was already sent under the same ID.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4634,11 +4633,11 @@ type UploadRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Id of this upload, which uploading the same bytes again under it gives the file kept the first time
+	// Idempotency upload ID; reusing it returns the previously stored file metadata.
 	Upload string `protobuf:"bytes,3,opt,name=upload,proto3" json:"upload,omitempty"`
-	// Name of the file, with no folder before it
+	// Base filename without directory components.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// Media type it is said to be, worked out from its bytes when empty
+	// MIME media type; inferred from bytes when empty.
 	Mime          string `protobuf:"bytes,5,opt,name=mime,proto3" json:"mime,omitempty"`
 	Data          []byte `protobuf:"bytes,6,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4765,7 +4764,7 @@ type DownloadRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Id of the file
+	// File ID.
 	File          string `protobuf:"bytes,3,opt,name=file,proto3" json:"file,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4878,7 +4877,7 @@ type StopRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Id of this stop, one made for it when empty. Stopping again under it changes nothing
+	// Idempotency stop ID; generated if empty.
 	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4938,9 +4937,9 @@ func (x *StopRequest) GetId() string {
 type StopResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Event *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
-	// Replies that were stopped or are being stopped
+	// Number of replies stopped or stopping.
 	Stopped int32 `protobuf:"varint,2,opt,name=stopped,proto3" json:"stopped,omitempty"`
-	// The work was stopped under that id before
+	// True if this stop request was already processed under the same ID.
 	Existed       bool `protobuf:"varint,3,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5001,7 +5000,7 @@ type ContinueRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Id of the discussion, the one that came to rest last when empty
+	// Target discussion ID; defaults to the most recently paused discussion when empty.
 	Discussion    string `protobuf:"bytes,3,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5106,9 +5105,9 @@ type RetryRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Id of the task, or prepare: and a seq for the preparation of a room that stalled, as Pending gives it
+	// Task ID or "prepare:<seq>" from Pending.
 	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
-	// Try and stops the task stood at when it was shown, as it stands for 0
+	// Expected generation and cancellation counts from the client view, or 0 to match current state.
 	Generation    int64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
 	Cancels       int64 `protobuf:"varint,5,opt,name=cancels,proto3" json:"cancels,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5182,7 +5181,7 @@ func (x *RetryRequest) GetCancels() int64 {
 
 type RetryResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The task as it stands after, unset for the preparation of the room
+	// Updated task state; unset for room preparation retries.
 	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5230,7 +5229,7 @@ type DiscardRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	Task    string                 `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
-	// Try and stops the task stood at when it was shown, as it stands for 0
+	// Expected generation and cancellation counts from the client view, or 0 to match current state.
 	Generation    int64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
 	Cancels       int64 `protobuf:"varint,5,opt,name=cancels,proto3" json:"cancels,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5351,11 +5350,11 @@ type ApproveRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	Member  string                 `protobuf:"bytes,3,opt,name=member,proto3" json:"member,omitempty"`
-	// Task, try and prompt the approval was shown for
+	// Target task ID, generation, and approval request ID.
 	Task       string `protobuf:"bytes,4,opt,name=task,proto3" json:"task,omitempty"`
 	Generation int64  `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
 	Request    string `protobuf:"bytes,6,opt,name=request,proto3" json:"request,omitempty"`
-	// One of the answers it takes
+	// Selected approval choice.
 	Choice        string `protobuf:"bytes,7,opt,name=choice,proto3" json:"choice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5487,9 +5486,9 @@ func (x *ApproveResponse) GetApproval() *Approval {
 type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What follows /rooms
+	// Raw arguments following /rooms.
 	Words string `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
-	// Session of the window it was typed in
+	// Originating session ID.
 	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5548,9 +5547,9 @@ func (x *CommandRequest) GetSession() string {
 
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The words ran, rather than being refused
+	// True if the command succeeded.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What they answered, or why they did not run
+	// Command output or error message.
 	Output        string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5603,7 +5602,7 @@ func (x *CommandResponse) GetOutput() string {
 type PeersRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Room whose shares are given too, none when empty
+	// Optional room ID to also return active shares.
 	Room          string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5655,11 +5654,11 @@ func (x *PeersRequest) GetRoom() string {
 
 type PeersResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Peers of the profile
+	// Configured peers for the profile.
 	Peers []*Peer `protobuf:"bytes,1,rep,name=peers,proto3" json:"peers,omitempty"`
-	// Peers the room is shared with
+	// Peers currently sharing the requested room.
 	Shares []*Share `protobuf:"bytes,2,rep,name=shares,proto3" json:"shares,omitempty"`
-	// Address other icebaths reach this one at, empty when none is set
+	// Public URL where peers reach this instance, or empty if unset.
 	ReachedAt     string `protobuf:"bytes,3,opt,name=reached_at,json=reachedAt,proto3" json:"reached_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5720,7 +5719,7 @@ type ShareRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Peer of the profile to share it with
+	// Target peer name.
 	Peer          string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5980,18 +5979,18 @@ func (x *ReplicaStateRequest) GetRoom() string {
 type ReplicaStateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Icebath that hosts the room, what it calls itself and where it is reached, the newest event it keeps and the newest kept here
+	// Authoritative host ID, display name, URL, latest known sequence number, and locally synced sequence number.
 	Authority string                 `protobuf:"bytes,2,opt,name=authority,proto3" json:"authority,omitempty"`
 	Home      string                 `protobuf:"bytes,3,opt,name=home,proto3" json:"home,omitempty"`
 	Url       string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
 	Known     int64                  `protobuf:"varint,5,opt,name=known,proto3" json:"known,omitempty"`
 	Kept      int64                  `protobuf:"varint,6,opt,name=kept,proto3" json:"kept,omitempty"`
 	Synced    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=synced,proto3" json:"synced,omitempty"`
-	// Profile of this computer the home shares it through
+	// Local profile receiving the shared room.
 	Through string `protobuf:"bytes,8,opt,name=through,proto3" json:"through,omitempty"`
-	// Changes queued for the home, those that wait and those it refused
+	// Queued and rejected mutations pending delivery to the host.
 	Queued []*Queued `protobuf:"bytes,9,rep,name=queued,proto3" json:"queued,omitempty"`
-	// What the home was doing in the room as it last told
+	// Last reported host execution state.
 	Work          *Evidence `protobuf:"bytes,10,opt,name=work,proto3" json:"work,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6101,7 +6100,7 @@ type PromoteRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Why the room is continued here, which its log keeps
+	// Reason for promoting this replica, recorded in the room log.
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6161,10 +6160,10 @@ func (x *PromoteRequest) GetReason() string {
 type PromoteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// Icebath that hosted it, and the epoch this one hosts it at
+	// Prior host installation ID and new local epoch.
 	Previous string `protobuf:"bytes,2,opt,name=previous,proto3" json:"previous,omitempty"`
 	Epoch    int64  `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// Changes queued on the copy that were made here as it was continued, and those that failed with why
+	// Number of queued replica mutations applied during promotion, and any that failed with errors.
 	Applied       int32    `protobuf:"varint,4,opt,name=applied,proto3" json:"applied,omitempty"`
 	Failed        []string `protobuf:"bytes,5,rep,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6290,9 +6289,9 @@ func (x *WorkRequest) GetRoom() string {
 
 type WorkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Hosts of the room from its start
+	// Chronological authority tenure spans.
 	Spans []*Span `protobuf:"bytes,1,rep,name=spans,proto3" json:"spans,omitempty"`
-	// What each host was doing, the host now first
+	// Execution evidence records, starting with the current host.
 	Records       []*Evidence `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6396,7 +6395,7 @@ func (x *SettingsRequest) GetRoom() string {
 
 type SettingsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The newest settings, the default ones for a room that never saved any
+	// Current room settings, or defaults if never configured.
 	Settings      *ContextSet `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6443,12 +6442,12 @@ type ConfigureRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Id of this save, one made for it when empty. Saving again under it gives the settings saved the first time
+	// Idempotency save ID; generated if empty.
 	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// An empty purpose or empty notes clear them
+	// Empty string clears purpose or notes.
 	Purpose string `protobuf:"bytes,4,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	Notes   string `protobuf:"bytes,5,opt,name=notes,proto3" json:"notes,omitempty"`
-	// Left out, each keeps the value the room has
+	// Unset preserves the existing routing or lead value.
 	Routing       *string `protobuf:"bytes,6,opt,name=routing,proto3,oneof" json:"routing,omitempty"`
 	Lead          *string `protobuf:"bytes,7,opt,name=lead,proto3,oneof" json:"lead,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6538,7 +6537,7 @@ type ConfigureResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Settings *ContextSet            `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
 	Event    *Event                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	// The settings were saved under that id before
+	// True if these settings were already saved under the same ID.
 	Existed       bool `protobuf:"varint,3,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6599,11 +6598,11 @@ type EditMembersRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	// Id of this change, one made for it when empty. Changing again under it gives the room as it is
+	// Idempotency change ID; generated if empty.
 	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Revision of the room the change was made against, as the room was shown
+	// Expected room revision for optimistic concurrency.
 	Revision int64 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
-	// Every member the room seats after the change, in order. A member of another icebath stays, and none is added
+	// Complete replacement member list in order; existing remote members are preserved without adding new ones.
 	Members       []*Member `protobuf:"bytes,5,rep,name=members,proto3" json:"members,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6677,7 +6676,7 @@ func (x *EditMembersRequest) GetMembers() []*Member {
 type EditMembersResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
-	// The members were changed under that id before
+	// True if this edit was already applied under the same ID.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

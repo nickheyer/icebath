@@ -9,25 +9,25 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Moment the stretches of these cases end at
+// now is the fixed reference timestamp used across insights tests.
 var now = time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
 
-// Session of the place and model that started the time before now and ran for the length given, with its tokens in and out
+// ran constructs a completed Session starting ago before now.
 func ran(id, source, model string, ago, length time.Duration, in, out int64) Session {
 	started := now.Add(-ago)
 	return Session{ID: id, Source: source, Model: model, Started: started, Ended: started.Add(length),
 		Usage: Usage{Calls: 1, Input: in, Output: out}}
 }
 
-// The stretch of the days before now, today one of them
+// stretch constructs an Input covering the last days up to now.
 func stretch(days int, source string, sessions []Session, rows []Row, calls []Call) Input {
 	since := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1-days)
 	return Input{Days: days, Since: since, Now: now, Source: source, Sessions: sessions, Rows: rows, Calls: calls}
 }
 
-// Alpha's populated store: four sessions in the last 30 days and one 45 days old, listed newest first as the store lists them
+// populated returns four sessions within 30 days and one 45 days old, ordered newest first.
 func populated() ([]Session, []Call) {
 	s1 := ran("s1", "cli", "vendor/model-a", 2*day, time.Hour, 50000, 15000)
 	s1.Messages, s1.ToolCalls = 11, 4
@@ -63,19 +63,19 @@ func TestTheTotalsOfAStretch(t *testing.T) {
 	sessions, calls := populated()
 	r := Aggregate(stretch(30, "", sessions, nil, calls))
 	if r.Sessions != 4 || r.Usage.Input != 180000 || r.Usage.Output != 68000 || r.Usage.Tokens() != 248000 {
-		t.Fatalf("sessions %d, tokens in %d out %d: the one 45 days old is counted or a total is off", r.Sessions, r.Usage.Input, r.Usage.Output)
+		t.Fatalf("sessions=%d input=%d output=%d; expired session included or total mismatch", r.Sessions, r.Usage.Input, r.Usage.Output)
 	}
 	if r.Messages != 26 || r.ToolCalls != 11 || r.ActiveDays != 4 || r.Streak != 2 {
-		t.Fatalf("messages %d, tool calls %d, active days %d, streak %d", r.Messages, r.ToolCalls, r.ActiveDays, r.Streak)
+		t.Fatalf("messages=%d toolCalls=%d activeDays=%d streak=%d", r.Messages, r.ToolCalls, r.ActiveDays, r.Streak)
 	}
 	if r.Active != 3*time.Hour+45*time.Minute {
-		t.Fatalf("the sessions ran %v", r.Active)
+		t.Fatalf("active = %v", r.Active)
 	}
 	if len(r.PerDay) != 30 || r.PerDay[29].Name != "2026-11-30" || r.PerDay[28].Count != 1 || r.PerDay[27].Count != 1 {
-		t.Fatalf("days %+v", r.PerDay)
+		t.Fatalf("PerDay = %+v", r.PerDay)
 	}
 	if r.UnpricedSessions != 4 || r.Usage.Unpriced != 4 || r.Usage.Cost != 0 {
-		t.Fatalf("records that say nothing of their cost are priced: %+v", r.Usage)
+		t.Fatalf("unreported cost should remain unpriced: %+v", r.Usage)
 	}
 	if r.Longest == nil || r.Longest.ID != "s1" {
 		t.Fatalf("longest %+v", r.Longest)
@@ -183,8 +183,7 @@ func TestHelperTasksCountUnderTheirOwnModel(t *testing.T) {
 	}
 }
 
-// A helper row never hides what the record holds beyond the rows it counts, while a voice mode row is one of those and is never counted
-// twice
+// Verify that helper-model rows do not hide unattributed session totals and voice-chat rows are not double-counted.
 func TestAHelperRowLeavesTheRecordsRemainder(t *testing.T) {
 	s := ran("s1", "cli", "main-model", time.Hour, time.Minute, 1700, 170)
 	s.Provider, s.Usage.Calls = "provider-a", 3
@@ -196,7 +195,7 @@ func TestAHelperRowLeavesTheRecordsRemainder(t *testing.T) {
 	}
 	r := Aggregate(stretch(30, "", []Session{s}, rows, nil))
 	if r.Usage.Input != 6700 || r.Usage.Output != 670 || r.Usage.Calls != 4 {
-		t.Fatalf("overview %+v: the remainder of 500 input and 50 output tokens in one call is lost or a row is counted twice", r.Usage)
+		t.Fatalf("usage = %+v; remainder (500 in, 50 out, 1 call) lost or row double-counted", r.Usage)
 	}
 	if m := models(r); m["main-model"].Input != 1500 || m["model-v"].Input != 200 || m["model-g"].Input != 5000 {
 		t.Fatalf("models %+v", r.Models)
@@ -293,7 +292,7 @@ func TestTheSkillsTheAgentLoadedAndChanged(t *testing.T) {
 		t.Fatalf("top skill %+v", top)
 	}
 	if !slices.Equal(top.Sessions, []string{"s4", "s1"}) {
-		t.Fatalf("sessions of the top skill %v, the latest first", top.Sessions)
+		t.Fatalf("top skill sessions = %v, want [s4 s1] (most recent first)", top.Sessions)
 	}
 	if s.Used[1].Name != "systematic-debugging" || s.Used[2].Name != "github-code-review" {
 		t.Fatalf("ranking %+v", s.Used)
@@ -311,12 +310,12 @@ func TestTheNameASkillCallGives(t *testing.T) {
 		`{"action":"edit","name":"one"}`: "one",
 	} {
 		if got := SkillOf(arguments); got != want {
-			t.Errorf("%s names %q, want %q", arguments, got, want)
+			t.Errorf("SkillOf(%s) = %q, want %q", arguments, got, want)
 		}
 	}
 	sessions, _ := populated()
 	if s := Aggregate(stretch(30, "", sessions, nil, []Call{{Session: "s1", Skill: " "}})).Skills; len(s.Used) != 0 || s.Loads != 0 {
-		t.Fatalf("a call naming no skill is counted: %+v", s)
+		t.Fatalf("empty skill call should be ignored: %+v", s)
 	}
 }
 
@@ -326,7 +325,7 @@ func TestSkillsNotUsedInTheStretch(t *testing.T) {
 	in.Skills = []Skill{{Name: "b", Last: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, {Name: "a"}, {Name: "github-pr-workflow"},
 		{Name: "d", Last: time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)}, {Name: "c"}}
 	if s := Aggregate(in).Skills; len(s.Unused) != 0 || s.Read || s.Known != 5 {
-		t.Fatalf("skills not read are said to be unused: %+v", s.Unused)
+		t.Fatalf("Unused should be empty when Known is false: %+v", s.Unused)
 	}
 	in.Known = true
 	var names []string
@@ -334,7 +333,7 @@ func TestSkillsNotUsedInTheStretch(t *testing.T) {
 		names = append(names, skill.Name)
 	}
 	if !slices.Equal(names, []string{"a", "c", "d", "b"}) {
-		t.Fatalf("unused %v, want those never used first, then the oldest use", names)
+		t.Fatalf("unused = %v, want [a c d b] (never-used first, then oldest)", names)
 	}
 }
 
@@ -371,13 +370,12 @@ func TestTheShareOfEachTool(t *testing.T) {
 	}
 }
 
-// The report carries the messages the sessions store beside those shown, and the tool results they store by tool, the most first with
-// their share
+// Verify that Report propagates StoredMessages, Stored role counts, and ranked tool Results.
 func TestAggregateCarriesWhatIsStored(t *testing.T) {
 	r := Aggregate(Input{Days: 1, StoredMessages: 11, Stored: Roles{User: 2, Assistant: 5, Tool: 4},
 		Results: map[string]int64{"terminal": 3, "read_file": 1}})
 	if r.StoredMessages != 11 || r.Stored != (Roles{User: 2, Assistant: 5, Tool: 4}) || len(r.Results) != 2 || r.Results[0].Name != "terminal" ||
 		r.Results[0].Count != 3 || r.Results[0].Share != 75 || r.Results[1].Name != "read_file" || r.Results[1].Share != 25 {
-		t.Fatalf("the report carries %d stored messages, %+v by author and the results %+v", r.StoredMessages, r.Stored, r.Results)
+		t.Fatalf("report: StoredMessages=%d Stored=%+v Results=%+v", r.StoredMessages, r.Stored, r.Results)
 	}
 }

@@ -19,31 +19,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Room list dialog: each room with its members and a glance at its work, read again every two seconds while the list is the top view.
-// Enter opens the room in a separate window
+// Room list modal showing members, status badges, and work summaries, refreshed every 2 seconds while on top
 type lobby struct {
 	d    *desk
 	hub  *cards.Hub
 	list *cards.List
-	// Session in the front window when the list opened, used as the target for /rooms commands
+	// Front-window session ID when opened, used as context for /rooms commands
 	chat string
-	// Rooms from the last read with live rooms first, and whether disbanded rooms with kept logs are shown
+	// Last fetched rooms (live first) and whether disbanded rooms are included
 	rooms     []*roomsv1.Room
 	disbanded bool
 	loaded    bool
 	err       error
 	watching  bool
-	// A read passed the list by while another view covered it or the dialog was out of view, so it is read once it is back on top
+	// Set when a refresh was skipped while covered or hidden so focus triggers an immediate reload
 	stale bool
-	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
+	// Sequence counters for requested vs applied reads to discard stale out-of-order responses
 	asked, heard int
-	// Count of the times the rooms changed, and the rows as last made
+	// Mutation counter and cached row table
 	gen   int
 	table table
 }
 
-// List rows from the last build and their inputs: the data generation, the theme and the build time, since the rows show how long ago
-// things happened. Rebuilt rows equal to the previous ones are returned as the previous slice, so the list sees no change
+// Cached row table that avoids recomputing and re-measuring unchanged rows
 type table struct {
 	ok   bool
 	gen  int
@@ -52,7 +50,7 @@ type table struct {
 	rows [][]string
 }
 
-// The rows, made by build only once the generation or the look changed since they were last made, or a second went by
+// Returns cached rows if data generation and theme are unchanged within the 1-second timestamp window.
 func (t *table) of(gen int, look theme.ID, build func() [][]string) [][]string {
 	now := time.Now()
 	same := t.ok && t.gen == gen && t.look == look
@@ -68,8 +66,7 @@ func (t *table) of(gen int, look theme.ID, build func() [][]string) [][]string {
 	return rows
 }
 
-// Opens the list of the rooms. Words after /rooms run as its command does and show what they answered on a page over the list. Open and a
-// room, by its id or by the name of one live room, opens that room
+// Opens the room list overlay, optionally opening a named room or running a /rooms subcommand.
 func (d *desk) lobby(argument string) tea.Cmd {
 	l := &lobby{d: d, chat: front(d.kit)}
 	t := d.kit.Env.Theme
@@ -81,10 +78,10 @@ func (d *desk) lobby(argument string) tea.Cmd {
 		Shared:  []string{roomsContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}, {Flex: 1, Rank: -1}, {}, {Right: true}},
-		// The rows are made again only once the rooms or the look changed, and once a second for how long ago each changed
+		// Rebuild rows only on data/theme change or once per second for relative timestamps
 		Rows:  func() [][]string { return l.table.of(l.gen, d.kit.Env.Theme.ID(), l.made) },
 		Group: func(i int) string { return l.group(l.room(i)) },
-		// A search also finds a room by its id and by member handles and profiles
+		// Include room IDs and member handles/profiles in list filtering
 		Words: func(i int) string {
 			found := l.room(i)
 			words := []string{found.GetId()}
@@ -97,12 +94,12 @@ func (d *desk) lobby(argument string) tea.Cmd {
 		Status: l.status,
 		Empty: func() string {
 			if !l.loaded {
-				// The hub's foot shows the first read's spinner.
+				// Spinner is shown in the hub footer during initial load
 				return ""
 			}
 			return tui.Waiting(l.loaded, l.err, "No rooms yet.")
 		},
-		// The list back on top is read at once when a read passed it by while it was covered
+		// Reload immediately when returning to focus if a refresh was skipped while covered
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !l.stale {
 				return l.watch()
@@ -134,7 +131,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 	l.list.ToggleDetail()
 	hub, cmd := d.kit.Show(Screen, l.list)
 	l.hub = hub
-	l.hub.Busy("Reading the rooms...")
+	l.hub.Busy("Loading rooms...")
 	var then func() tea.Cmd
 	words := strings.TrimSpace(argument)
 	switch first, rest, _ := strings.Cut(words, " "); {
@@ -147,7 +144,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 	return tea.Batch(cmd, l.load(then), l.watch(), d.limits())
 }
 
-// Room on row i, nil when i is out of range
+// Returns the room at row i, or nil if out of range.
 func (l *lobby) room(i int) *roomsv1.Room {
 	if i < 0 || i >= len(l.rooms) {
 		return nil
@@ -155,7 +152,7 @@ func (l *lobby) room(i int) *roomsv1.Room {
 	return l.rooms[i]
 }
 
-// Wraps an action to run on the room in the selected row, doing nothing when no row is selected
+// Wraps an action to operate on the selected room row.
 func (l *lobby) with(do func(found *roomsv1.Room) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if found := l.room(i); found != nil {
@@ -165,22 +162,22 @@ func (l *lobby) with(do func(found *roomsv1.Room) tea.Cmd) func(*cards.List, int
 	}
 }
 
-// Action on a room that lives, a disbanded one said to take it no more
+// Guards an action so it fails with an error message if the room is disbanded.
 func (l *lobby) live(do func(found *roomsv1.Room) tea.Cmd) func(found *roomsv1.Room) tea.Cmd {
 	return func(found *roomsv1.Room) tea.Cmd {
 		if found.GetDisbanded() != nil {
-			return l.hub.Fail(cmp.Or(found.GetName(), found.GetId()) + " has been disbanded and can't be changed.")
+			return l.hub.Fail(cmp.Or(found.GetName(), found.GetId()) + " has been disbanded and cannot be modified.")
 		}
 		return do(found)
 	}
 }
 
-// Opens the room in a separate window and closes the list dialog
+// Opens the selected room in its own window and closes the list overlay.
 func (l *lobby) enter(found *roomsv1.Room) tea.Cmd {
 	return tea.Batch(l.hub.Leave(), l.d.openRoom(found.GetId(), found.GetName()))
 }
 
-// Group heading for a room: live rooms, rooms shared with the user, then disbanded rooms while they are shown
+// Returns the section heading for a room row (Rooms, Shared with you, or Disbanded).
 func (l *lobby) group(found *roomsv1.Room) string {
 	switch {
 	case found == nil:
@@ -193,8 +190,7 @@ func (l *lobby) group(found *roomsv1.Room) string {
 	return "Rooms"
 }
 
-// Reads every page of rooms again, keeps the cursor on the same room, then runs then. A read for a different room set than the list
-// shows is dropped, and so is a read that answers after a later read
+// Fetches all room pages asynchronously, preserving cursor selection, and invokes then afterward.
 func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 	l.asked++
 	at, disbanded, before := l.asked, l.disbanded, l.rooms
@@ -214,8 +210,7 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 			}
 			offset += int32(len(page.GetRooms()))
 		}
-		// Live rooms first, then copies of rooms that other icebaths share, then disbanded rooms, each group in service order, most
-		// recently changed first
+		// Order live local rooms first, then shared replicas, then disbanded rooms
 		place := func(found *roomsv1.Room) int {
 			switch {
 			case found.GetDisbanded() != nil:
@@ -226,7 +221,7 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 			return 0
 		}
 		slices.SortStableFunc(rooms, func(a, b *roomsv1.Room) int { return place(a) - place(b) })
-		// A read that finds the same rooms the list had when the read was asked changes nothing. The comparison runs here, off the UI loop
+		// Compare protobuf snapshots off the UI thread to avoid unnecessary redraws
 		same := err == nil && slices.EqualFunc(rooms, before, func(a, b *roomsv1.Room) bool { return proto.Equal(a, b) })
 		return func() tea.Cmd {
 			var cmds []tea.Cmd
@@ -236,7 +231,7 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 					l.hub.Quiet()
 				}
 				changed := !same || !l.loaded || l.err != nil
-				// The first failure after a good read raises its reason as a toast, so the watch's reads do not repeat it
+				// Show a failure toast only on the first error transition so background polling stays quiet
 				if err != nil && l.err == nil {
 					cmds = append(cmds, l.hub.Fail(lang.Reason(err)))
 				}
@@ -262,12 +257,12 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the rooms again after a change, quietly, since the change already reported its outcome
+// Refreshes the room list silently after a mutation.
 func (l *lobby) reload() tea.Cmd { return l.load(nil) }
 
-// Reads the rooms again on user request, with a busy note along the bottom until the last requested read gets its answer
+// Refreshes the room list on explicit user request with a footer busy indicator.
 func (l *lobby) reread() tea.Cmd {
-	l.hub.Busy("Reading the rooms...")
+	l.hub.Busy("Loading rooms...")
 	asked := 0
 	cmd := l.load(func() tea.Cmd {
 		if asked == l.asked {
@@ -279,9 +274,7 @@ func (l *lobby) reread() tea.Cmd {
 	return cmd
 }
 
-// Reads the rooms again every two seconds while the list is the top view in the shown dialog. It stops once the dialog leaves, and the
-// list coming back on top starts it again. Only the tick ends the chain and clears the flag, so a dialog that leaves and comes back before
-// the tick fires keeps a single chain
+// Starts the 2-second background refresh loop while the list is visible; ensures at most one active timer chain.
 func (l *lobby) watch() tea.Cmd {
 	if l.watching {
 		return nil
@@ -306,7 +299,7 @@ func (l *lobby) tick() tea.Cmd {
 	})
 }
 
-// Builds the cells for every room: its status mark, its name, its members, its status words and how long ago it changed
+// Builds the rendered table cells for each room row.
 func (l *lobby) made() [][]string {
 	t := l.d.kit.Env.Theme
 	rows := make([][]string, len(l.rooms))
@@ -325,8 +318,7 @@ func (l *lobby) made() [][]string {
 	return rows
 }
 
-// Status mark for a room: warm for a room that waits on the user or is blocked, bad for a stalled room, cool for a working room, dim for
-// an idle or disbanded room
+// Returns the styled status glyph for a room row.
 func (l *lobby) mark(found *roomsv1.Room) string {
 	t := l.d.kit.Env.Theme
 	g := t.Glyphs
@@ -344,8 +336,7 @@ func (l *lobby) mark(found *roomsv1.Room) string {
 	return render.Dim(g.Hollow, t)
 }
 
-// detail returns the lines under the list for a room: its name and id, its members with their handles and profiles, its work status, its
-// stall reason, its log length, and when it was created, last changed and disbanded.
+// Builds the detail pane lines for the selected room.
 func (l *lobby) detail(found *roomsv1.Room) []string {
 	if found == nil {
 		return nil
@@ -356,7 +347,7 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 	for _, member := range found.GetMembers() {
 		answers := " · profile " + plain(member.GetProfile())
 		if peer := member.GetPeer(); peer != "" || member.GetInstallation() != "" {
-			answers = " · " + cmp.Or(plain(member.GetPeerProfile()), "the server's own profile") + " of " +
+			answers = " · " + cmp.Or(plain(member.GetPeerProfile()), "default profile") + " on " +
 				cmp.Or(plain(peer), plain(member.GetInstallation()))
 		}
 		line := called(member, t) + render.Dim(answers, t)
@@ -366,19 +357,19 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 		lines = append(lines, field("Member", line))
 	}
 	if found.GetReplica() {
-		copied := "A copy from " + cmp.Or(plain(found.GetHome()), plain(found.GetAuthority()))
+		copied := "Copy from " + cmp.Or(plain(found.GetHome()), plain(found.GetAuthority()))
 		if since := ago(found.GetSynced()); since != "" {
 			copied += ", synced " + since + " ago"
 		}
 		if n := int(found.GetQueued()); n > 0 {
-			copied += ", " + strs.Count(n, "change") + " queued for it"
+			copied += ", " + strs.Count(n, "change") + " queued"
 		}
 		lines = append(lines, render.Cool(copied+".", t))
 	}
 	for _, share := range found.GetShares() {
 		shared := "Shared with " + plain(share.GetPeer())
 		if share.GetError() != "" {
-			lines = append(lines, field("Sharing", render.Warm(shared+", not synced: "+plain(share.GetError()), t)))
+			lines = append(lines, field("Sharing", render.Warm(shared+", sync error: "+plain(share.GetError()), t)))
 			continue
 		}
 		lines = append(lines, field("Sharing", shared))
@@ -388,29 +379,29 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 	case found.GetDisbanded() != nil:
 		lines = append(lines, render.Dim("Permanently closed. The log remains available temporarily.", t))
 	case status.GetStalled():
-		text := "The members could not be given their replies"
+		text := "Could not dispatch member replies"
 		if why := plain(status.GetError()); why != "" {
 			text += ": " + why
 		}
 		lines = append(lines, render.Bad(text, t))
 	}
 	if n := int(status.GetWaiting()); n > 0 {
-		lines = append(lines, render.Warm(strs.Count(n, "thing")+" waiting on you. Open the room to answer.", t))
+		lines = append(lines, render.Warm(strs.Count(n, "item")+" waiting on you. Open the room to respond.", t))
 	}
 	if status.GetBlocked() {
-		lines = append(lines, render.Warm("A reply whose outcome is not known, or one being stopped, holds the next ones up.", t))
+		lines = append(lines, render.Warm("A reply that is stopping or has an unknown outcome is blocking subsequent replies.", t))
 	}
 	if status.GetWorking() {
-		lines = append(lines, render.Cool("A member is answering or waits to.", t))
+		lines = append(lines, render.Cool("A member is answering or queued.", t))
 	}
 	if latest := found.GetLatest(); latest > 0 {
 		lines = append(lines, field("Log", strs.Count(int(latest), "event")))
 	}
 	if made := strs.Relative(timeOf(found.GetCreated())); made != "" {
-		lines = append(lines, field("Made", made))
+		lines = append(lines, field("Created", made))
 	}
 	if changed := strs.Relative(timeOf(found.GetUpdated())); changed != "" {
-		lines = append(lines, field("Changed", changed))
+		lines = append(lines, field("Updated", changed))
 	}
 	if gone := strs.Relative(timeOf(found.GetDisbanded())); gone != "" {
 		lines = append(lines, field("Disbanded", gone))
@@ -418,7 +409,7 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 	return lines
 }
 
-// limits returns the part of the trailer that says when a discussion pauses and how often Continue extends it.
+// Formats the discussion round/reply limit summary for the footer.
 func (l *lobby) limits() string {
 	caps := l.d.caps
 	if caps == nil {
@@ -428,14 +419,14 @@ func (l *lobby) limits() string {
 		", continues up to " + strs.Count(int(caps.GetMaxContinues()), "time")
 }
 
-// Why no room can be made while fewer profiles may be seated than a room takes
+// Formats the error shown when too few profiles are available to create a room.
 func seats(least, seatable int) string {
-	return "A room seats at least " + strs.Count(least, "profile") + ", and " + strs.Agreeing(seatable, "profile", "is", "are") +
-		" available. Create another with /profiles, allow more profiles in /settings, or add a peer in /peers to seat profiles from " +
+	return "A room requires at least " + strs.Count(least, "profile") + ", and " + strs.Agreeing(seatable, "profile", "is", "are") +
+		" available. Create another with /profiles, allow more profiles in /settings, or add a peer in /peers to include profiles from " +
 		"another icebath."
 }
 
-// status returns the list's trailer: how many rooms it shows, whether disbanded rooms are shown, and when a discussion pauses.
+// Formats the room list footer showing total rooms, disbanded toggle, and discussion limits.
 func (l *lobby) status() string {
 	if !l.loaded {
 		return ""
@@ -450,7 +441,7 @@ func (l *lobby) status() string {
 	return text
 }
 
-// Buttons for the selected room, then the list buttons
+// Returns footer key hints for the selected room row and list actions.
 func (l *lobby) hints(i int) []wm.Hint {
 	shown := wm.Hint{Action: "rooms.disbanded", Label: "show disbanded"}
 	if l.disbanded {
@@ -468,8 +459,7 @@ func (l *lobby) hints(i int) []wm.Hint {
 		{Action: "hub.remove", Label: "disband"}}, list...)
 }
 
-// Opens the room matching the words: by id, otherwise the single live room with that name. A room missing from the list is looked up by
-// id, including a disbanded room with a kept log
+// Finds and opens a room by ID or unique live name, querying the service directly if not in the loaded list.
 func (l *lobby) find(words string) tea.Cmd {
 	var named []*roomsv1.Room
 	for _, found := range l.rooms {
@@ -484,22 +474,21 @@ func (l *lobby) find(words string) tea.Cmd {
 	case 1:
 		return l.enter(named[0])
 	case 0:
-		l.hub.Busy("Looking for the room " + plain(words) + "...")
+		l.hub.Busy("Looking up room " + plain(words) + "...")
 		return tui.Call(l.hub, func() (*roomsv1.StateResponse, error) {
 			return l.d.service.State(l.d.kit.Env.Ctx, &roomsv1.StateRequest{Room: words, Disbanded: true})
 		}, func(read *roomsv1.StateResponse) tea.Cmd {
 			if read.GetRoom().GetId() == "" {
-				return l.hub.Fail("Couldn't find a room named " + words + ".")
+				return l.hub.Fail("Could not find a room named " + words + ".")
 			}
 			l.hub.Quiet()
 			return l.enter(read.GetRoom())
 		})
 	}
-	return l.hub.Fail(strs.Count(len(named), "room") + " share the name " + words + ". Choose a room from the list.")
+	return l.hub.Fail(strs.Count(len(named), "room") + " share the name " + words + ". Select a room from the list.")
 }
 
-// command runs /rooms arguments and reads the list again. Output shows on its own page over the list. A command that fails with a one-line
-// output, or that succeeds without output, reports through a toast instead of a page.
+// Executes a /rooms command string and displays multi-line output on a subpage or single-line results as a footer toast.
 func (l *lobby) command(words string) tea.Cmd {
 	first, _, _ := strings.Cut(words, " ")
 	title := "/rooms " + plain(first)
@@ -527,8 +516,7 @@ func (l *lobby) command(words string) tea.Cmd {
 	})
 }
 
-// printed returns the lines of what a /rooms command printed, made safe to draw, since the output can quote room names, member text and
-// what a peer said. It returns nil for blank output
+// Sanitizes /rooms command output for safe rendering and splits it into lines, returning nil if empty.
 func printed(output string) []string {
 	output = strings.TrimSpace(drawable(output))
 	if output == "" {

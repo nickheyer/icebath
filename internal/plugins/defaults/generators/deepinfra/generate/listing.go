@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// native returns DeepInfra's own API address: the scheme and host in the route's OpenAI-compatible address.
+// native returns DeepInfra's root API URL derived from the route's base URL.
 func native(base string) string {
 	for _, address := range []string{base, deepinfraprovider.BaseURL} {
 		if u, err := url.Parse(strings.TrimSpace(address)); err == nil && u.Scheme != "" && u.Host != "" {
@@ -31,7 +31,7 @@ func native(base string) string {
 	return ""
 }
 
-// headers returns the request headers for reading DeepInfra's own API, with the key when the route has a key.
+// headers returns request headers for DeepInfra's API, including the route API key if set.
 func headers(route provider.Route) map[string]string {
 	out := map[string]string{"Accept": "application/json"}
 	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
@@ -40,8 +40,7 @@ func headers(route provider.Route) map[string]string {
 	return out
 }
 
-// read returns DeepInfra's models for the kind: from DeepInfra's own model listing, otherwise from the DeepInfra provider's listing rows
-// that state the kind.
+// read returns DeepInfra models for kind from DeepInfra's listing, falling back to provider model rows.
 func (s *services) read(ctx context.Context, cfg *config.Config, route provider.Route, kind generation.Kind) ([]generation.Model, error) {
 	rows, err := s.listed(ctx, cfg, route)
 	out := slices.DeleteFunc(rows, func(row generation.Model) bool { return row.Kind != kind })
@@ -56,8 +55,7 @@ func (s *services) read(ctx context.Context, cfg *config.Config, route provider.
 	return nil, cmp.Or(err, failed, fmt.Errorf("DeepInfra does not list any %s models", kind))
 }
 
-// listed reads DeepInfra's own model listing: every model with the kind that its type or tags state, its title, description and price,
-// and every other listed field. A reply in an unknown shape is logged and gives an empty list.
+// listed fetches and parses DeepInfra's model catalog.
 func (s *services) listed(ctx context.Context, cfg *config.Config, route provider.Route) ([]generation.Model, error) {
 	address := native(route.BaseURL) + "/models/list"
 	reply, err := listing.Get(ctx, cfg.Getenv, address, headers(route))
@@ -97,8 +95,7 @@ func (s *services) listed(ctx context.Context, cfg *config.Config, route provide
 	return rows, nil
 }
 
-// kind returns the kind of output a listed model's type states, such as image for text-to-image, and the inputs it names. A type in
-// another form leaves the kind to the surface tag the listing gives, such as image-gen.
+// kind parses the output kind and input modalities from a listed model's type or surface tags.
 func kind(item map[string]any) (generation.Kind, []string) {
 	for _, key := range []string{"type", "reported_type", "task"} {
 		if inputs, output, ok := strings.Cut(strings.ToLower(listing.Text(item[key])), "-to-"); ok && output != "" {
@@ -115,8 +112,7 @@ func kind(item map[string]any) (generation.Kind, []string) {
 	return "", nil
 }
 
-// price returns a listed price for the picker: every amount in the pricing, each with the unit in its key. Cents are shown in dollars.
-// It is empty when the pricing does not state an amount.
+// price formats model pricing entries as human-readable dollar amounts.
 func price(pricing any) string {
 	object := generation.Object(pricing)
 	var parts []string
@@ -143,8 +139,7 @@ func price(pricing any) string {
 	return strings.Join(parts, ", ")
 }
 
-// schema returns the request schema that DeepInfra publishes for the model, kept for a day. It is nil when DeepInfra publishes none or the
-// reply has an unknown shape, which is logged.
+// schema fetches and caches DeepInfra's published request schema for a model.
 func (s *services) schema(ctx context.Context, cfg *config.Config, route provider.Route, model string) map[string]any {
 	if model == "" {
 		return nil
@@ -173,7 +168,7 @@ func (s *services) schema(ctx context.Context, cfg *config.Config, route provide
 	})
 }
 
-// properties returns the schema's properties by name, each with the references it makes resolved.
+// properties returns schema properties keyed by name with $ref and composition branches resolved.
 func properties(schema map[string]any) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for name, raw := range generation.Object(schema["properties"]) {
@@ -182,7 +177,7 @@ func properties(schema map[string]any) map[string]map[string]any {
 	return out
 }
 
-// resolve returns a schema node with its $ref followed and the branches of its allOf, anyOf or oneOf merged into it.
+// resolve merges $ref targets and allOf/anyOf/oneOf branches into a schema node.
 func resolve(root, node map[string]any, depth int) map[string]any {
 	if node == nil || depth > 8 {
 		return node
@@ -211,7 +206,7 @@ func resolve(root, node map[string]any, depth int) map[string]any {
 	return out
 }
 
-// enum returns the values a schema node lists as its only ones.
+// enum extracts string enum values from a schema node.
 func enum(node map[string]any) []string {
 	var out []string
 	for _, value := range generation.List(node, "enum") {
@@ -222,7 +217,7 @@ func enum(node map[string]any) []string {
 	return out
 }
 
-// named reports whether a schema has a property with the word in its name.
+// named reports whether any schema property name contains word.
 func named(schema map[string]any, word string) bool {
 	for name := range properties(schema) {
 		if strings.Contains(strings.ToLower(name), word) {
@@ -232,8 +227,7 @@ func named(schema map[string]any, word string) bool {
 	return false
 }
 
-// stated fills in the row with the facts in the model's published request schema: the listed sizes, aspect ratios, resolutions and
-// lengths, whether it accepts a picture, and how many. A fact that the row's listing already states is kept.
+// stated populates model capabilities from its request schema without overwriting existing listing fields.
 func stated(schema map[string]any, row *generation.Model) {
 	if schema == nil {
 		return

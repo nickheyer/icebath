@@ -14,12 +14,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// self returns this process's key among the processes in the settings folder, or an empty string when the process has no key
+// self returns this process's runtime key, or "" if unset.
 func (s *store) self() string {
 	return s.registry.Key()
 }
 
-// alive reports whether the process with the key still runs
+// alive reports whether the process identified by key is still running.
 func (s *store) alive(key string) bool {
 	if key == "" {
 		return false
@@ -30,7 +30,7 @@ func (s *store) alive(key string) bool {
 	return running.Live(s.config.Dir(), key)
 }
 
-// living returns the keys for all live processes in the settings folder. The list includes this process when this process has a key
+// living returns keys for all running processes in the profile home directory, including this process if keyed.
 func (s *store) living() []string {
 	keys := running.Keys(s.config.Dir())
 	if self := s.self(); self != "" && !slices.Contains(keys, self) {
@@ -52,7 +52,7 @@ func keyPID(key string) int {
 	return pid
 }
 
-// elsewhere returns the refusal for a write to the session that the process with the key owns or created
+// elsewhere returns an *Elsewhere error for writes to a session owned or created by another live process.
 func (s *store) elsewhere(id, key string) error {
 	process, found := running.Find(s.config.Dir(), key)
 	process.Key = cmp.Or(process.Key, key)
@@ -80,7 +80,7 @@ func (s *store) check(ctx context.Context, tx *sql.Tx, id string, mine bool) err
 	case owner != "" && owner == self:
 		return nil
 	case owner != "" && s.alive(owner):
-		// A write as the session's owner means this process ran it, so another took it over: writeWithin tells the registry
+		// Update the process registry if another writer took ownership of a session this process still tracked.
 		if mine {
 			s.lost.Store(true)
 		}
@@ -103,9 +103,7 @@ func (s *store) check(ctx context.Context, tx *sql.Tx, id string, mine bool) err
 	return nil
 }
 
-// checkProfile verifies the owners before a change to all sessions in the profile and runs inside the change transaction. The change is
-// refused with *Elsewhere while another live process owns one of those sessions. Sessions with dead owners are released. Sessions that this
-// process owns remain with this process, because this process stopped them itself
+// checkProfile validates ownership across all sessions in a profile; dead owners are released while this process's owners stay intact.
 func (s *store) checkProfile(ctx context.Context, tx *sql.Tx, profile string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id, owner FROM sessions WHERE profile = ? AND owner <> ''`, profile)
 	if err != nil {
@@ -140,11 +138,7 @@ func (s *store) checkProfile(ctx context.Context, tx *sql.Tx, profile string) er
 	return nil
 }
 
-// release clears the owner of the session that a dead process owned, then takes over the live epoch of that process with everything it
-// held, inside the same write (takeover in epochs.go): the inputs its turns had started become unknown, its executions end or become
-// unknown, its locks and leases go, its other sessions are released, and a late write of the process is refused as stale_epoch. A dead
-// owner without a live epoch left nothing to settle, because it never began one or a takeover settled it already, so only its session is
-// released here
+// release clears a dead owner on session id and triggers full dead-owner epoch takeover within tx.
 func (s *store) release(ctx context.Context, tx *sql.Tx, id, owner string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = '', owner_since = NULL WHERE id = ? AND owner = ?`, id, owner); err != nil {
 		return err
@@ -152,8 +146,7 @@ func (s *store) release(ctx context.Context, tx *sql.Tx, id, owner string) error
 	return s.takeoverHolder(ctx, tx, owner)
 }
 
-// releaseAll clears the owner of every session that the dead process with the key owned. The takeover of the process's epoch runs it,
-// after it settled the turns the epoch had started
+// releaseAll clears ownership for every session owned by dead process key after its epoch takeover finalizes active turns.
 func releaseAll(ctx context.Context, tx *sql.Tx, owner string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = '', owner_since = NULL WHERE owner = ?`, owner)
 	return err
@@ -266,7 +259,7 @@ func (s *store) OwnedElsewhere(ctx context.Context, profile string, top bool) (i
 		where, args = where+" AND s.profile = ?", append(args, profile)
 	}
 	if top {
-		// A subagent belongs to its parent's turn, while a branch, a fork or a continuation counts as a session
+		// Subagents belong to their parent turn, whereas branches, forks, and continuations count as top-level sessions.
 		where += " AND COALESCE(s.relation, '') <> '" + sessions.RelationSubagent + "'"
 	}
 	var count int

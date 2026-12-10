@@ -6,10 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// The input of a user's steer passes to the claim of the running turn before the message that delivers it is written: terminal steering
-// under the claim's fence, queued again at its place when the message could not be written, and decided by the settlement of the claim,
-// steered once the turn completed with its text read, interrupted when the turn did not complete, and queued again when its text was
-// never read. A claim whose turn no longer runs and a run with no claimed turn pass nothing, and the input stays queued
+// Verify passSteers transfers admitted steers into terminal steering, reverts on write failure, and settles with the turn claim.
 func TestSteersPassToTheClaimOfTheRunningTurn(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -29,7 +26,7 @@ func TestSteersPassToTheClaimOfTheRunningTurn(t *testing.T) {
 		t.Helper()
 		got := rig.row(t, id)
 		if got.Status != status || got.Outcome != outcome {
-			t.Fatalf("the steer %s reads %s %q, want %s %q", id, got.Status, got.Outcome, status, outcome)
+			t.Fatalf("steer %s: status=%s outcome=%q, want %s %q", id, got.Status, got.Outcome, status, outcome)
 		}
 		return got
 	}
@@ -39,21 +36,21 @@ func TestSteersPassToTheClaimOfTheRunningTurn(t *testing.T) {
 	row, key := admitSteer("look at the tests too")
 	claim, passed := rig.a.passSteers(rig.store, r, []string{key})
 	if claim != first || passed[key] != row.ID {
-		t.Fatalf("passSteers passed %v, want the row %s to the running claim", passed, row.ID)
+		t.Fatalf("passSteers = %v, want row %s on first claim", passed, row.ID)
 	}
 	if got := reads(row.ID, authority.AdmissionTerminal, authority.OutcomeSteering); got.Fence() != first.fence {
-		t.Fatalf("the passed steer is bound to %+v, want the claim's fence %+v", got.Fence(), first.fence)
+		t.Fatalf("passed steer fence = %+v, want %+v", got.Fence(), first.fence)
 	}
 	if got := first.passed(); len(got) != 1 || got[row.ID] {
-		t.Fatalf("the claim holds the transfers %v, want the row with its text not read yet", got)
+		t.Fatalf("claim transfers = %v, want undelivered row %s", got, row.ID)
 	}
-	// The message that was to deliver the steer could not be written, so its input waits at its place in the queue again
+	// Simulate message write failure and verify the steer reverts to the queue.
 	rig.a.revertSteers(rig.store, r, claim, passed)
 	if got := reads(row.ID, authority.AdmissionQueued, ""); got.Generation != 0 || got.Seq != row.Seq {
-		t.Fatalf("the steer queued again holds generation %d at place %d, want none at %d", got.Generation, got.Seq, row.Seq)
+		t.Fatalf("reverted steer generation=%d seq=%d, want 0 at %d", got.Generation, got.Seq, row.Seq)
 	}
 	if got := first.passed(); len(got) != 0 {
-		t.Fatalf("the claim holds the transfers %v after the steer was queued again", got)
+		t.Fatalf("claim transfers = %v after revert, want empty", got)
 	}
 	claim, passed = rig.a.passSteers(rig.store, r, []string{key})
 	deliveredSteers(claim, passed)
@@ -68,7 +65,7 @@ func TestSteersPassToTheClaimOfTheRunningTurn(t *testing.T) {
 	unread, unreadKey := admitSteer("and then this")
 	claim, passed = rig.a.passSteers(rig.store, r, []string{readKey, unreadKey})
 	if len(passed) != 2 {
-		t.Fatalf("passSteers passed %v, want both steers", passed)
+		t.Fatalf("passSteers = %v, want 2 passed steers", passed)
 	}
 	deliveredSteers(claim, map[string]string{readKey: passed[readKey]})
 	if status, err := rig.store.Ledger().MarkUnknown(ctx, second.fence, second.admission, second.passed()); err != nil ||
@@ -77,21 +74,20 @@ func TestSteersPassToTheClaimOfTheRunningTurn(t *testing.T) {
 	}
 	reads(readRow.ID, authority.AdmissionTerminal, authority.OutcomeInterrupted)
 	if got := reads(unread.ID, authority.AdmissionQueued, ""); got.Generation != 0 || got.Seq != unread.Seq {
-		t.Fatalf("the unread steer holds generation %d at place %d, want none at %d", got.Generation, got.Seq, unread.Seq)
+		t.Fatalf("unread steer generation=%d seq=%d, want 0 at %d", got.Generation, got.Seq, unread.Seq)
 	}
-	// The turn of the claim no longer runs, so the ledger passes nothing to it
+	// Finished claims cannot accept additional steers.
 	if _, passed := rig.a.passSteers(rig.store, r, []string{unreadKey}); len(passed) != 0 {
-		t.Fatalf("a claim whose turn no longer runs took %v", passed)
+		t.Fatalf("inactive claim unexpectedly accepted %v", passed)
 	}
 	running(nil)
 	if claim, passed := rig.a.passSteers(rig.store, r, []string{unreadKey}); claim != nil || len(passed) != 0 {
-		t.Fatalf("a run with no claimed turn passed %v", passed)
+		t.Fatalf("run without claim unexpectedly passed %v", passed)
 	}
 	reads(unread.ID, authority.AdmissionQueued, "")
 }
 
-// A user's steer that the running turn reads settles with that turn and never runs as a turn of its own: steered once the turn
-// completed, interrupted when the turn was stopped after it read the steer
+// Verify steers read during a turn settle with that turn as steered or interrupted without starting a separate turn.
 func TestAReadSteerSettlesWithItsTurn(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -112,12 +108,12 @@ func TestAReadSteerSettlesWithItsTurn(t *testing.T) {
 			}
 			rig.wire.next(t)
 			if taken, why := rig.a.Steer(ctx, rig.id, "", "look at the docs too"); !taken {
-				t.Fatalf("the steer was not taken: %s", why)
+				t.Fatalf("Steer rejected: %s", why)
 			}
 			ended := authority.OutcomeCompleted
 			if c.stopped {
 				ended = authority.OutcomeInterrupted
-				// The request of the step that reads the steer waits, and the turn is stopped there
+				// Hold the request that reads the steer, then stop the turn.
 				reading := rig.wire.hold()
 				defer reading()
 				release()
@@ -132,7 +128,7 @@ func TestAReadSteerSettlesWithItsTurn(t *testing.T) {
 				return settled("look at the docs too", c.want)(rows) && settled("the first ask", ended)(rows)
 			})
 			if row := saying(rows, "look at the docs too"); row.Attempts != 0 || len(rows) != 2 {
-				t.Errorf("the read steer left %s", described(rows))
+				t.Errorf("unexpected steer ledger rows: %s", described(rows))
 			}
 		})
 	}

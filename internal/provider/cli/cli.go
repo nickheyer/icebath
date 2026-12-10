@@ -31,9 +31,9 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	providers := &cobra.Command{
 		Use:     "providers",
 		GroupID: cli.GroupModels,
-		Short:   "List your providers and whether each is connected",
-		Long: "A provider is a company or server that runs models. providers lists this profile's " +
-			"providers with their kind, account and API key, and the source for each key.",
+		Short:   "List configured providers and connection status",
+		Long: "A provider is a service or server that runs models. Lists configured providers in this profile " +
+			"with their kind, active account, API key, and credential source.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.List(cmd.Context(), &providerv1.ListRequest{})
@@ -42,7 +42,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			}
 			console := cli.NewConsole(cmd)
 			if len(response.GetProviders()) == 0 {
-				console.Say("No providers yet. Add a provider with `icebath providers add <kind>` or `icebath auth add <kind>`.")
+				console.Say("No providers configured. Add a provider with `icebath providers add <kind>` or `icebath auth add <kind>`.")
 				return nil
 			}
 			var rows [][]string
@@ -69,14 +69,14 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	add := &cobra.Command{
 		Use:   "add <kind>",
 		Short: "Add a provider to the profile",
-		Long: "Adds a provider with a kind from providers kinds to this profile and prints its command name. " +
-			"--title sets its display name, and --name sets its command name, which otherwise follows the title.",
+		Long: "Adds a provider from `providers kinds` to this profile and prints its command name. " +
+			"--title sets its display name, and --name sets its command name (derived from title by default).",
 		Example: "  icebath providers add <kind>\n  icebath providers add <kind> --name work --title \"Work account\"",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.Add(cmd.Context(), &providerv1.AddRequest{Spec: args[0], Name: name, Title: title})
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reason(cmd, err)+" Run `icebath providers kinds` to see the kinds you can add.")
+				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reason(cmd, err)+" Run `icebath providers kinds` to see available kinds.")
 				return cli.Exit(1)
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), response.GetProvider().GetName())
@@ -88,8 +88,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	providers.AddCommand(
 		&cobra.Command{
 			Use:   "kinds",
-			Short: "List the kinds of provider you can add",
-			Long: "Lists every provider kind that icebath can add, whether an API key was found for it, and your providers with " +
+			Short: "List available provider kinds",
+			Long: "Lists every supported provider kind, any detected API key, and your configured providers for " +
 				"that kind.",
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
@@ -110,7 +110,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		&cobra.Command{
 			Use:   "remove <name>",
 			Short: "Remove a provider and its accounts from the profile",
-			Long:  "Removes the provider from this profile, with every account kept for it, and clears every setting and session that named it.",
+			Long:  "Removes the provider and its accounts from this profile, clearing all settings and sessions that reference it.",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				removed, err := service.Remove(cmd.Context(), &providerv1.RemoveRequest{Provider: args[0]})
@@ -125,8 +125,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		&cobra.Command{
 			Use:   "rename <name> <title>",
 			Short: "Rename a provider",
-			Long: "Sets the provider's display name. Its command name follows the title, and every setting and session is updated " +
-				"to match. An empty title resets it to the kind's name.",
+			Long: "Sets the provider's display name and updates its command name across settings and sessions. " +
+				"An empty title resets it to the kind default.",
 			Example: "  icebath providers rename custom \"My server\"",
 			Args:    cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,7 +136,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 					return cli.Exit(1)
 				}
 				entry := renamed.GetProvider()
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "✓ Renamed the provider to %s. Commands know it as %s.\n", entry.GetDisplayName(), entry.GetName())
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "✓ Renamed provider to %s (command name: %s).\n", entry.GetDisplayName(), entry.GetName())
 				return err
 			},
 		},
@@ -146,8 +146,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "models <provider>",
 		GroupID: cli.GroupModels,
 		Short:   "List a provider's models",
-		Long: "Lists the models that the provider offers. With --details, models also shows each model's context window, output limit, " +
-			"prices and abilities.",
+		Long: "Lists models offered by the provider. With --details, also shows each model's context window, output limit, " +
+			"pricing, and capabilities.",
 		Example: "  icebath models <provider> --details",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -174,21 +174,21 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			return nil
 		},
 	}
-	modelsCmd.Flags().BoolVar(&refresh, "refresh", false, "Read the lists of models again instead of the copies kept")
-	modelsCmd.Flags().BoolVar(&details, "details", false, "Show each model's context window, output limit, prices and abilities")
+	modelsCmd.Flags().BoolVar(&refresh, "refresh", false, "Fetch model lists from the provider instead of using the cache")
+	modelsCmd.Flags().BoolVar(&details, "details", false, "Show context window, output limit, pricing, and capabilities")
 	var usageProvider string
 	var document bool
 	usage := &cobra.Command{
 		Use:     "usage",
 		GroupID: cli.GroupModels,
-		Short:   "Show your account's usage limits",
-		Long:    "Shows how much of your account's usage limits you have used and when they reset, as /usage does, without starting a session.",
+		Short:   "Show account usage limits",
+		Long:    "Shows account usage limits and reset times without starting a session, like /usage.",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.Usage(cmd.Context(), &providerv1.UsageRequest{Provider: usageProvider})
 			if err == nil && response.GetUsage() == nil {
-				err = fmt.Errorf("icebath can't get your usage for %s. It may have no account, no way to report usage, or "+
-					"it did not answer.", cmp.Or(usageProvider, "your providers"))
+				err = fmt.Errorf("Cannot fetch usage for %s: it may be missing an account, omit usage reporting, or "+
+					"failed to respond.", cmp.Or(usageProvider, "your providers"))
 			}
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reason(cmd, err))
@@ -207,18 +207,17 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			return err
 		},
 	}
-	usage.Flags().StringVar(&usageProvider, "provider", "", "Provider to ask, instead of the first connected one that can tell")
+	usage.Flags().StringVar(&usageProvider, "provider", "", "Provider to query instead of the first connected provider with usage reporting")
 	usage.Flags().BoolVar(&document, "json", false, "Print the result as JSON")
 	return append([]*cobra.Command{providers, modelsCmd, usage}, authCommands(conn, c.signins)...)
 }
 
-// reason words a failed call for the error stream: the server's reason without the escape sequences, control characters and Unicode TAG
-// characters a provider or a remote server could put in it, as a failure a command returns is printed
+// reason formats an RPC error reason for stderr, stripping terminal escape sequences, control characters, and Unicode TAG characters.
 func reason(cmd *cobra.Command, err error) string {
 	return term.StripTags(term.SanitizeDisplay(rpcerr.Reason(cmd.Context(), err)))
 }
 
-// price returns the dollars for a million tokens, empty while the price is not known.
+// price formats per-million-token pricing, returning empty when unknown.
 func price(text string) string {
 	switch text = models.PerMillion(text); {
 	case strings.TrimSpace(text) == "":
@@ -229,12 +228,12 @@ func price(text string) string {
 	return text
 }
 
-// Request formats in words, by the name a kind gives
+// formats maps API modes to human-readable request format names.
 var formats = map[string]string{string(provider.ModeChatCompletions): "Chat completions", string(provider.ModeAnthropicMessages): "Anthropic messages",
 	string(provider.ModeCodexResponses): "OpenAI responses", string(provider.ModeGeminiNative): "Google generateContent",
 	string(provider.ModeBedrockConverse): "Bedrock Converse", string(provider.ModeACP): "Agent Client Protocol"}
 
-// The icebath usage --json document. Its keys stay and only grow
+// usageDocument formats account usage as a JSON-serializable map. Keys are append-only for compatibility.
 func usageDocument(reading *providerv1.AccountUsage) map[string]any {
 	nullable := func(text string) any {
 		if text == "" {
@@ -258,11 +257,11 @@ func usageDocument(reading *providerv1.AccountUsage) map[string]any {
 		"details": append([]string{}, reading.GetDetails()...), "unavailable_reason": nullable(reading.GetUnavailable())}
 }
 
-// Where a credential comes from: saved, the variable or program that gives it, or not needed
+// credential returns a display label for a credential origin.
 func credential(origin providerv1.Origin, source string, local bool) string {
 	switch origin {
 	case providerv1.Origin_ORIGIN_SAVED:
-		return "Kept by icebath"
+		return "Managed by icebath"
 	case providerv1.Origin_ORIGIN_ENVIRONMENT, providerv1.Origin_ORIGIN_EXTERNAL:
 		return source
 	case providerv1.Origin_ORIGIN_UNNEEDED:

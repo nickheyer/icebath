@@ -37,11 +37,11 @@ const (
 	blips        = 6
 )
 
-// SignIn runs the ChatGPT OAuth flow (device code or browser) for the unified openai provider. OpenAI ends an account's older session when
-// the same account signs in again, so the sign-in is exclusive.
+// SignIn runs the ChatGPT OAuth flow (device code or browser) for the openai provider.
+// OpenAI invalidates prior sessions when the same account signs in again, so the sign-in is exclusive.
 var SignIn = credentials.SignIn{Spec: openaiconfig.Name, Title: "ChatGPT account", Type: credentials.OAuth, Run: signIn, Exclusive: true,
-	Browser: fmt.Sprintf("the browser comes back to http://localhost:%d%s, and the sign-in falls back to the device code when that port "+
-		"is busy. The setting providers.<name>.%s does the same.", callbackPort, callbackPath, openaiconfig.LoginFlow)}
+	Browser: fmt.Sprintf("redirects back to http://localhost:%d%s and falls back to device code if that port is busy "+
+		"(also configurable via providers.<name>.%s).", callbackPort, callbackPath, openaiconfig.LoginFlow)}
 
 func settingString(raw string) string {
 	raw = strings.TrimSpace(raw)
@@ -61,13 +61,12 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if p.Option("browser") == "true" || strings.EqualFold(settingString(p.Settings[openaiconfig.LoginFlow]), openaiconfig.Browser) {
 		tokens, err = browser(p)
 		if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.Code == portBusy {
-			p.Say("Port %d is busy, perhaps with a Codex CLI sign-in, and OpenAI sends the browser back only to that port. Signing in with a code "+
-				"instead.\n", callbackPort)
+			p.Say("Port %d is busy (possibly used by Codex CLI), and OpenAI only redirects to that port. Falling back to device code.\n", callbackPort)
 			tokens, err = device(p)
 		}
 	} else {
 		p.Say("Signing in to your ChatGPT account.")
-		p.Say("This sign-in is icebath's own and doesn't affect Codex CLI or VS Code.\n")
+		p.Say("This sign-in is independent and does not affect Codex CLI or VS Code.\n")
 		tokens, err = device(p)
 	}
 	if err != nil {
@@ -93,7 +92,7 @@ func device(p *credentials.Prompter) (Tokens, error) {
 	verifier := credentials.Text(granted["code_verifier"])
 	authorization := credentials.Text(granted["authorization_code"])
 	if authorization == "" || verifier == "" {
-		return Tokens{}, failed("OpenAI approved the sign-in but sent back too little to finish it. Start the sign-in again.", "device_code_incomplete_exchange", false)
+		return Tokens{}, failed("OpenAI approved the sign-in but returned an incomplete exchange payload. Start the sign-in again.", "device_code_incomplete_exchange", false)
 	}
 	return exchange(ctx, p.Env, url.Values{"grant_type": {"authorization_code"}, "code": {authorization}, "redirect_uri": {Issuer + "/deviceauth/callback"},
 		"client_id": {ClientID}, "code_verifier": {verifier}})
@@ -108,7 +107,7 @@ func deviceCode(p *credentials.Prompter) (issued, error) {
 	var reply *credentials.Reply
 	var err error
 	for attempt := 1; attempt <= 4; attempt++ {
-		if reply, err = post(p.Ctx, p.Env, Issuer+"/api/accounts/deviceauth/usercode", map[string]string{"client_id": ClientID}, "icebath could not ask OpenAI for a sign-in code.", "device_code_request_failed"); err != nil {
+		if reply, err = post(p.Ctx, p.Env, Issuer+"/api/accounts/deviceauth/usercode", map[string]string{"client_id": ClientID}, "Failed to request a sign-in code from OpenAI.", "device_code_request_failed"); err != nil {
 			return issued{}, err
 		}
 		if reply.Status != 429 || attempt == 4 {
@@ -119,7 +118,7 @@ func deviceCode(p *credentials.Prompter) (issued, error) {
 			delay = wait
 		}
 		delay = min(max(delay, time.Second), time.Minute)
-		p.Say("OpenAI is limiting sign-in requests. Trying again in %s.", strs.About(delay))
+		p.Say("OpenAI is rate-limiting sign-in requests. Retrying in %s.", strs.About(delay))
 		if err := credentials.Sleep(p.Ctx, delay); err != nil {
 			return issued{}, err
 		}
@@ -128,7 +127,7 @@ func deviceCode(p *credentials.Prompter) (issued, error) {
 	case reply.Status == 429:
 		return issued{}, throttled(reply, "")
 	case reply.Status != 200:
-		return issued{}, failed(fmt.Sprintf("OpenAI refused to hand out a sign-in code, with HTTP status %d. Try again later.", reply.Status),
+		return issued{}, failed(fmt.Sprintf("OpenAI refused to issue a sign-in code (HTTP %d). Try again later.", reply.Status),
 			"device_code_request_error", false)
 	}
 	payload, err := reply.JSON()
@@ -141,7 +140,7 @@ func deviceCode(p *credentials.Prompter) (issued, error) {
 	}
 	code := issued{user: credentials.Text(payload["user_code"]), id: credentials.Text(payload["device_auth_id"]), interval: time.Duration(max(interval, 3)) * time.Second}
 	if code.user == "" || code.id == "" {
-		return issued{}, failed("OpenAI's sign-in code came back incomplete. Start the sign-in again.", "device_code_incomplete", false)
+		return issued{}, failed("OpenAI returned an incomplete device code response. Start the sign-in again.", "device_code_incomplete", false)
 	}
 	return code, nil
 }
@@ -167,14 +166,14 @@ func poll(p *credentials.Prompter, code issued) (map[string]any, error) {
 				continue
 			}
 			if failures++; !transient(err) || failures >= blips {
-				message := fmt.Sprintf("The connection to OpenAI failed while waiting for your approval: %v.%s", err, hint(err, compact))
+				message := fmt.Sprintf("Connection to OpenAI failed while waiting for approval: %v.%s", err, hint(err, compact))
 				if failures >= blips {
-					message = fmt.Sprintf("The connection to OpenAI failed %d times in a row while waiting for your approval: %v.%s", failures, err,
+					message = fmt.Sprintf("Connection to OpenAI failed %d times in a row while waiting for approval: %v.%s", failures, err,
 						hint(err, compact))
 				}
 				return nil, credentials.Failed(openaiconfig.Name, "device_code_poll_error", message, false, err)
 			}
-			p.Say("The connection to OpenAI dropped for a moment. Trying again.")
+			p.Say("Connection to OpenAI dropped. Retrying.")
 			continue
 		}
 		failures = 0
@@ -184,10 +183,10 @@ func poll(p *credentials.Prompter, code issued) (map[string]any, error) {
 		case 403, 404:
 			continue
 		}
-		return nil, failed(fmt.Sprintf("OpenAI answered with HTTP status %d while waiting for your approval. Start the sign-in again.", reply.Status),
+		return nil, failed(fmt.Sprintf("OpenAI returned HTTP %d while waiting for approval. Start the sign-in again.", reply.Status),
 			"device_code_poll_error", false)
 	}
-	return nil, failed("The sign-in was not approved within "+strs.Span(deviceWait)+".", credentials.Expired, false)
+	return nil, failed("Sign-in was not approved within "+strs.Span(deviceWait)+".", credentials.Expired, false)
 }
 
 func exchange(ctx context.Context, env httpx.Env, form url.Values) (Tokens, error) {
@@ -199,7 +198,7 @@ func exchange(ctx context.Context, env httpx.Env, form url.Values) (Tokens, erro
 	case reply.Status == 429:
 		return Tokens{}, throttled(reply, " while finishing the sign-in")
 	case reply.Status != 200:
-		return Tokens{}, failed(fmt.Sprintf("OpenAI refused to finish the sign-in, with HTTP status %d. Start the sign-in again.", reply.Status),
+		return Tokens{}, failed(fmt.Sprintf("OpenAI rejected the token exchange (HTTP %d). Start the sign-in again.", reply.Status),
 			"token_exchange_error", false)
 	}
 	payload, err := reply.JSON()
@@ -209,7 +208,7 @@ func exchange(ctx context.Context, env httpx.Env, form url.Values) (Tokens, erro
 	tokens := Tokens{Access: credentials.Text(payload["access_token"]), Refresh: credentials.Text(payload["refresh_token"]),
 		ID: credentials.Text(payload["id_token"]), Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
 	if tokens.Access == "" {
-		return Tokens{}, failed("OpenAI finished the sign-in without sending a token. Start the sign-in again.", "token_exchange_no_access_token", false)
+		return Tokens{}, failed("OpenAI's token exchange response did not include an access token. Start the sign-in again.", "token_exchange_no_access_token", false)
 	}
 	return tokens, nil
 }
@@ -226,20 +225,20 @@ func browser(p *credentials.Prompter) (Tokens, error) {
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "id_token_add_organizations": {"true"}, "state": {state}}
 	link := Authorize + "?" + query.Encode()
 	p.Say("\nSigning in to your ChatGPT account in the browser.")
-	p.Say("This sign-in is icebath's own and doesn't affect Codex CLI or VS Code.\n")
-	p.Say("Open this address in your browser to allow icebath: %s\n", link)
+	p.Say("This sign-in is independent and does not affect Codex CLI or VS Code.\n")
+	p.Say("Open this URL in your browser to authorize icebath: %s\n", link)
 	if p.Show != nil {
 		p.Show(link, "")
 	}
 	p.Tunnel(callback.Redirect)
-	p.OpenBrowser(link, "The address is open in your browser.", "Your browser could not be opened, so open the address yourself.")
+	p.OpenBrowser(link, "Opened the URL in your browser.", "Could not open your browser automatically; open the URL manually.")
 	wait := p.Wait(callbackWait)
-	p.Pending(fmt.Sprintf("Waiting up to %s for your browser to come back to %s.", strs.Span(wait), callback.Redirect))
+	p.Pending(fmt.Sprintf("Waiting up to %s for the browser callback at %s.", strs.Span(wait), callback.Redirect))
 	code, err := callback.Wait(p.Ctx, wait, state, openaiconfig.Name)
 	if err != nil {
 		return Tokens{}, err
 	}
-	p.Say("Finishing the sign-in with OpenAI.")
+	p.Say("Completing sign-in with OpenAI.")
 	return exchange(p.Ctx, p.Env, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {callback.Redirect}, "client_id": {ClientID},
 		"code_verifier": {verifier}})
 }
@@ -251,7 +250,7 @@ func post(ctx context.Context, env httpx.Env, endpoint string, body any, what, c
 }
 
 func postForm(ctx context.Context, env httpx.Env, form url.Values) (*credentials.Reply, error) {
-	return retried(ctx, env, "icebath could not finish the sign-in with OpenAI.", "token_exchange_failed",
+	return retried(ctx, env, "Failed to complete sign-in with OpenAI.", "token_exchange_failed",
 		func(ctx context.Context, client *http.Client) (*credentials.Reply, error) {
 			return credentials.PostForm(ctx, client, TokenURL, form, nil)
 		})
@@ -287,7 +286,7 @@ func throttled(reply *credentials.Reply, during string) error {
 	if after, ok := reply.RetryAfter(); ok {
 		wait = " Try again in about " + strs.About(after) + "."
 	}
-	return failed(fmt.Sprintf("OpenAI is limiting sign-in requests at the moment%s, which is not a problem with your account.%s", during, wait), RateLimited, false)
+	return failed(fmt.Sprintf("OpenAI is currently rate-limiting sign-in requests%s; this is not an account issue.%s", during, wait), RateLimited, false)
 }
 
 func transient(err error) bool {
@@ -338,13 +337,12 @@ func handshake(err error) bool {
 func hint(err error, compact bool) string {
 	switch {
 	case certificate(err):
-		return " OpenAI's server certificate could not be checked, which happens behind a proxy or firewall that opens secure connections. " +
-			"Have this computer trust that proxy's certificate, then sign in again in /providers."
+		return " OpenAI's TLS certificate could not be verified, which can happen behind an intercepting proxy or firewall. " +
+			"Trust the proxy's certificate on this machine, then sign in again in /providers."
 	case handshake(err) && compact:
-		return " Your network refused the secure connection, even with the smaller setup icebath tried next. Check the proxy or firewall in " +
-			"between, then sign in again in /providers."
+		return " The network refused the TLS connection even with the fallback configuration. Check any proxy or firewall, then sign in again in /providers."
 	case handshake(err):
-		return " Your network refused the secure connection setup. Check the proxy or firewall in between, then sign in again in /providers."
+		return " The network refused the TLS handshake. Check any proxy or firewall, then sign in again in /providers."
 	}
 	return ""
 }

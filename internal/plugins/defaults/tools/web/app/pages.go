@@ -10,7 +10,7 @@ import (
 // BlockedOf is the web search screen argument that opens the blocked sites page
 const BlockedOf = "blocked"
 
-// servicePages returns the pages inside Web search that a Settings search finds: a page for each service, and Blocklist
+// servicePages returns searchable Settings pages for each backend and the Blocklist.
 func servicePages(kit *tui.Kit, service webv1connect.WebServiceClient, name string) []tui.Page {
 	var pages []tui.Page
 	if response, err := service.List(kit.Env.Ctx, &webv1.ListRequest{Profile: name}); err == nil {

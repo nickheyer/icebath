@@ -32,14 +32,14 @@ type service struct {
 	manager  *mcptools.Manager
 	sessions *sessions.Registry
 	tools    *tools.Registry
-	// Prompts sessions wait on the user for, which the bridge lists and answers
+	// Pending approval prompts exposed by the bridge.
 	approvals *approvals.Approvals
-	// Hooks of the tools mcp serve runs, which its --accept-hooks gives consent to
+	// Tool hooks consented to via --accept-hooks.
 	hooks *hooks.Hooks
-	// Chat apps, through whose host the bridge sends messages and lists the places it can send to
+	// Chat gateway registry for listing targets and sending bridge messages.
 	chats *gateway.Registry
 	mu    sync.Mutex
-	// Messaging bridge of each profile mcp serve reads
+	// Per-profile messaging bridges.
 	bridges map[string]*bridge
 }
 
@@ -53,7 +53,7 @@ func (s *service) Mount(services *connect.Server) {
 	mcpv1connect.RegisterMcpServiceHandler(services, s)
 }
 
-// Stops every server of every profile and every bridge as the server shuts down
+// Close stops all active bridges and MCP server connections during shutdown.
 func (s *service) Close() error {
 	s.mu.Lock()
 	for name, b := range s.bridges {
@@ -64,8 +64,7 @@ func (s *service) Close() error {
 	return s.manager.Close()
 }
 
-// Settings of the profile named, otherwise of the window's, otherwise the one in use, with the session asking when there is one, which must
-// be of that profile so a window never reaches the sessions of another
+// scope resolves the requested profile config and verifies that session, if specified, belongs to that profile.
 func (s *service) scope(ctx context.Context, profile, session string) (*config.Config, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil || session == "" {
@@ -80,13 +79,12 @@ func (s *service) scope(ctx context.Context, profile, session string) (*config.C
 	case err != nil && !errors.Is(err, sessions.ErrNotFound):
 		return nil, err
 	case err != nil || found.GetProfile() != cfg.Profile():
-		return nil, connect.NewError(connect.CodeNotFound, "There is no session "+session+" of "+cfg.Profile()+". Your sessions are in /sessions.")
+		return nil, connect.NewError(connect.CodeNotFound, "Session "+session+" was not found in profile "+cfg.Profile()+". View sessions in /sessions.")
 	}
 	return cfg, nil
 }
 
-// Profile a request names, otherwise its window's, otherwise the one in use: the only profile whose sign-ins and connection cards it
-// reaches
+// own resolves the profile name for requests scoped to that profile's sign-ins and connections.
 func (s *service) own(ctx context.Context, profile string) (string, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -101,7 +99,7 @@ func table(text string) (map[string]any, error) {
 	}
 	var m map[string]any
 	if err := json.Unmarshal([]byte(text), &m); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The server's settings cannot be read: "+err.Error()+".")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid server settings JSON: "+err.Error()+".")
 	}
 	return m, nil
 }
@@ -146,8 +144,7 @@ func (s *service) List(ctx context.Context, request *mcpv1.ListRequest) (*mcpv1.
 	}
 	kept, statuses := s.manager.Listing(cfg)
 	response := &mcpv1.ListResponse{Kept: kept}
-	// Each server as it is written, every ${NAME} kept as it is, with what its settings declare a secret masked as the settings service lists
-	// it: the values of its variables and headers, the secret of its sign-in client and the passphrase of its key
+	// Preserve ${NAME} references while masking declared secrets (env vars, headers, OAuth client secrets, and key passphrases).
 	_, servers, _ := cfg.Setting(mcpconfig.Servers)
 	for _, status := range statuses {
 		raw, _ := config.Masked(servers, map[string]any{status.Name: status.Raw}).(map[string]any)[status.Name].(map[string]any)
@@ -272,7 +269,7 @@ func (s *service) Probe(ctx context.Context, request *mcpv1.ProbeRequest) (*mcpv
 	}
 	if settings == nil {
 		if settings = s.manager.Stored(cfg, request.GetName()); settings == nil {
-			return nil, connect.NewError(connect.CodeNotFound, "No MCP server is called “"+request.GetName()+"”. Your servers are in /mcp.")
+			return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Manage servers in /mcp.")
 		}
 	}
 	timeout := time.Duration(request.GetConnectTimeout() * float64(time.Second))
@@ -352,7 +349,7 @@ func (s *service) InstallConfig(ctx context.Context, request *mcpv1.InstallConfi
 	}
 	entry, ok := s.manager.Entry(cfg, request.GetEntry())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "“"+request.GetEntry()+"” is not in the catalog. The catalog is in /mcp.")
+		return nil, connect.NewError(connect.CodeNotFound, "Catalog entry \""+request.GetEntry()+"\" not found. Browse the catalog in /mcp.")
 	}
 	return &mcpv1.InstallConfigResponse{Settings: encode(s.manager.InstallConfig(cfg, entry, request.GetInstallDir(), request.GetValues()))}, nil
 }
@@ -364,7 +361,7 @@ func (s *service) GitInstall(ctx context.Context, request *mcpv1.GitInstallReque
 	}
 	entry, ok := s.manager.Entry(cfg, request.GetEntry())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "“"+request.GetEntry()+"” is not in the catalog.")
+		return nil, connect.NewError(connect.CodeNotFound, "Catalog entry \""+request.GetEntry()+"\" not found.")
 	}
 	var out bytes.Buffer
 	dir, err := s.manager.GitInstall(ctx, cfg, entry, &out)
@@ -406,7 +403,7 @@ func (s *service) Login(ctx context.Context, request *mcpv1.LoginRequest, stream
 	select {
 	case <-signin.Done:
 	case <-ctx.Done():
-		signin.Login.Fail(errors.New("The sign-in was canceled."))
+		signin.Login.Fail(errors.New("Sign-in canceled."))
 		<-signin.Done
 	}
 	event := &mcpv1.LoginEvent{Id: signin.ID, Done: true, Tools: int32(signin.Tools), NoToken: signin.NoToken}
@@ -423,7 +420,7 @@ func (s *service) Callback(ctx context.Context, request *mcpv1.CallbackRequest) 
 	}
 	signin, ok := s.manager.Signin(profile, request.GetId())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "That sign-in is no longer running.")
+		return nil, connect.NewError(connect.CodeNotFound, "Sign-in session has expired or finished.")
 	}
 	if err := signin.Login.Deliver(request.GetPasted()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -437,7 +434,7 @@ func (s *service) CancelLogin(ctx context.Context, request *mcpv1.CancelLoginReq
 		return nil, err
 	}
 	if signin, ok := s.manager.Signin(profile, request.GetId()); ok {
-		signin.Login.Fail(errors.New("You stopped waiting, so the sign-in was canceled."))
+		signin.Login.Fail(errors.New("Sign-in canceled by user."))
 	}
 	return &mcpv1.CancelLoginResponse{}, nil
 }

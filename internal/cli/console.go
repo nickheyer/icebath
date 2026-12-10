@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Colors of a console's lines
+// ANSI color codes for console output.
 const (
 	Cyan   = "\033[36m"
 	Green  = "\033[32m"
@@ -31,21 +31,20 @@ const (
 	Reset  = "\033[0m"
 )
 
-// Failure of a command with the exit status it ends with, its lines already printed
+// Exit is an error with a command exit code when output has already been printed.
 type Exit int
 
 func (e Exit) Error() string { return "" }
 
 func (e Exit) ExitCode() int { return int(e) }
 
-// Line read from the input, or why none came
+// Line represents a single line read from input or an error.
 type Line struct {
 	Text string
 	Err  error
 }
 
-// Terminal of one command: lines in color when it is a terminal, answers read one line at a time, secrets without echo, at most one read
-// outstanding
+// Console handles terminal I/O with color output, line-buffered input, masked secrets, and single-reader coordination.
 type Console struct {
 	ctx     context.Context
 	out     io.Writer
@@ -60,7 +59,7 @@ func NewConsole(cmd *cobra.Command) *Console {
 	return console(cmd.Context(), cmd.OutOrStdout(), cmd.InOrStdin())
 }
 
-// Console of this process's own terminal, for a hook that runs around a command rather than in one
+// Terminal returns a Console bound to os.Stdout and os.Stdin.
 func Terminal(ctx context.Context) *Console {
 	return console(ctx, os.Stdout, os.Stdin)
 }
@@ -75,19 +74,19 @@ func console(ctx context.Context, out io.Writer, in io.Reader) *Console {
 		tty: in == os.Stdin && term.IsTerminal(os.Stdin.Fd())}
 }
 
-// Whether a user answers at a terminal
+// Interactive reports whether stdin is a terminal.
 func (c *Console) Interactive() bool { return c.tty }
 
-// Whether a user answers at a terminal and reads the lines on one
+// Attended reports whether both stdin and stdout are terminals.
 func (c *Console) Attended() bool { return c.tty && c.outTTY }
 
-// Where the console's lines go
+// Out returns the console's output writer.
 func (c *Console) Out() io.Writer { return c.out }
 
-// Whether the lines go to a terminal that shows color, which redraws a line in place too
+// Colored reports whether ANSI color output is enabled.
 func (c *Console) Colored() bool { return c.color }
 
-// Text in the colors given when the console shows color
+// Paint wraps text in ANSI codes when color is enabled.
 func (c *Console) Paint(text string, codes ...string) string {
 	if !c.color {
 		return text
@@ -95,7 +94,7 @@ func (c *Console) Paint(text string, codes ...string) string {
 	return Painted(text, codes...)
 }
 
-// Text in the colors given, for a screen that always shows them
+// Painted wraps text in ANSI codes unconditionally.
 func Painted(text string, codes ...string) string {
 	if len(codes) == 0 {
 		return text
@@ -103,24 +102,24 @@ func Painted(text string, codes ...string) string {
 	return strings.Join(codes, "") + text + Reset
 }
 
-// Prints a line in the colors given
+// Say prints a line styled with codes.
 func (c *Console) Say(text string, codes ...string) { fmt.Fprintln(c.out, c.Paint(text, codes...)) }
 
 func (c *Console) Blank() { fmt.Fprintln(c.out) }
 
-// Lines of a wizard: a note, a step done, a warning and a failure, each indented and marked
+// Info, Success, Warning, and Failure print indented status lines.
 func (c *Console) Info(text string)    { c.Say("  "+text, Dim) }
 func (c *Console) Success(text string) { c.Say("  ✓ "+text, Green) }
 func (c *Console) Warning(text string) { c.Say("  ⚠ "+text, Yellow) }
 func (c *Console) Failure(text string) { c.Say("  ✗ "+text, Red) }
 
-// Says a failure in red and ends the command with status 1
+// Fail prints text in red and returns Exit(1).
 func (c *Console) Fail(text string) error {
 	c.Say(text, Red)
 	return Exit(1)
 }
 
-// Yes in green or No dimmed
+// YesNo formats a boolean as green "Yes" or dimmed "No".
 func (c *Console) YesNo(on bool) string {
 	if on {
 		return c.Paint("Yes", Green)
@@ -128,7 +127,7 @@ func (c *Console) YesNo(on bool) string {
 	return c.Paint("No", Dim)
 }
 
-// On in green or Off dimmed, as a switch is shown
+// OnOff formats a boolean as green "On" or dimmed "Off".
 func (c *Console) OnOff(on bool) string {
 	if on {
 		return c.Paint("On", Green)
@@ -136,16 +135,16 @@ func (c *Console) OnOff(on bool) string {
 	return c.Paint("Off", Dim)
 }
 
-// Check mark in green
+// Tick returns a green check mark.
 func (c *Console) Tick() string { return c.Paint("✓", Green) }
 
-// Prints a step of a wizard: its number and title in bold after a blank line
+// Step prints a numbered wizard step heading.
 func (c *Console) Step(n int, title string) {
 	c.Blank()
 	fmt.Fprintln(c.out, c.Paint("Step "+strs.Number(float64(n)), Bold)+"  "+title)
 }
 
-// Starts a read of one line, or joins the one already outstanding. A secret line is not echoed
+// start begins an async line read, or returns the in-flight read channel.
 func (c *Console) start(secret bool) chan Line {
 	if c.pending != nil {
 		return c.pending
@@ -168,8 +167,7 @@ func (c *Console) start(secret bool) chan Line {
 	return ch
 }
 
-// Line typed at the terminal with a star shown for each character: backspace takes one back, enter ends it, ctrl+c and ctrl+d on an empty
-// line give up. Without raw mode nothing is echoed at all
+// masked reads a line from the terminal, echoing "*" per character or falling back to no-echo ReadPassword.
 func (c *Console) masked() (string, error) {
 	fd := os.Stdin.Fd()
 	state, err := term.MakeRaw(fd)
@@ -180,7 +178,7 @@ func (c *Console) masked() (string, error) {
 	defer term.Restore(fd, state)
 	var typed []rune
 	var pending []byte
-	// 0 outside an escape sequence, 1 after its escape, 2 inside its parameters
+	// Escape sequence parser state: 0 = normal, 1 = after ESC, 2 = inside CSI/SS3.
 	escape := 0
 	one := make([]byte, 1)
 	for {
@@ -230,7 +228,7 @@ func (c *Console) masked() (string, error) {
 	}
 }
 
-// Line typed after the prompt, false at the end of the input or on an interrupt
+// read prints prompt and waits for a line, returning false on EOF, error, or context cancellation.
 func (c *Console) read(prompt string, secret bool) (string, bool) {
 	fmt.Fprint(c.out, prompt)
 	ch := c.start(secret)
@@ -244,47 +242,46 @@ func (c *Console) read(prompt string, secret bool) (string, bool) {
 	}
 }
 
-// Context of the command the console is for
+// Context returns the console's context.
 func (c *Console) Context() context.Context { return c.ctx }
 
-// Line typed after the prompt, read while the caller waits on other things, joining a read already outstanding. Took is called once it
-// came
+// Await prints prompt and returns the line channel without blocking; call Took after consuming a value.
 func (c *Console) Await(prompt string) <-chan Line {
 	fmt.Fprint(c.out, prompt)
 	return c.start(false)
 }
 
-// Marks the line Await delivered as taken, so the next read waits for a new one
+// Took clears the pending read handle after consuming a line from Await.
 func (c *Console) Took() { c.pending = nil }
 
-// Line typed after the prompt, false at the end of the input or on an interrupt
+// Input reads a line after prompt, returning false on EOF or cancellation.
 func (c *Console) Input(prompt string) (string, bool) { return c.read(prompt, false) }
 
-// Line typed after the prompt without its surrounding spaces, false at the end of the input or on an interrupt
+// Answer reads a trimmed line after prompt, returning false on EOF or cancellation.
 func (c *Console) Answer(prompt string) (string, bool) {
 	value, ok := c.read(prompt, false)
 	return strings.TrimSpace(value), ok
 }
 
-// Line typed after the prompt without echo where the input is a terminal, false at the end of the input or on an interrupt
+// Secret reads a line after prompt without echoing characters when stdin is a terminal.
 func (c *Console) Secret(prompt string) (string, bool) {
 	if !c.tty {
-		fmt.Fprintln(c.out, c.Paint("⚠ What you type next may show on the screen.", Yellow))
+		fmt.Fprintln(c.out, c.Paint("⚠ What you type next may appear on screen.", Yellow))
 	}
 	return c.read(prompt, true)
 }
 
-// Yes or no from one line after the question and its y/N hint, the default on an empty line, the end of the input or an interrupt
+// Confirm prompts for a yes/no answer with a y/N hint, returning def on empty input, EOF, or cancellation.
 func (c *Console) Confirm(question string, def bool) bool {
 	return c.Agree(question+" ["+hint(def)+"] ", def)
 }
 
-// Confirm of a wizard: the question indented and in yellow, its hint followed by a colon
+// Ask prompts for a wizard-style yes/no confirmation.
 func (c *Console) Ask(question string, def bool) bool {
 	return c.Agree(c.Paint("  "+question+" ["+hint(def)+"]: ", Yellow), def)
 }
 
-// Yes or no from one line after the prompt as given: y or yes is yes, an empty line, the end of the input or an interrupt the default
+// Agree prompts with prompt and returns def on empty input, EOF, or cancellation.
 func (c *Console) Agree(prompt string, def bool) bool {
 	value, ok := c.Input(prompt)
 	if !ok {
@@ -300,7 +297,7 @@ func (c *Console) Agree(prompt string, def bool) bool {
 	return false
 }
 
-// Hint of a yes or no question, its default in capitals
+// hint returns the Y/n or y/N prompt suffix.
 func hint(def bool) string {
 	if def {
 		return "Y/n"
@@ -308,7 +305,7 @@ func hint(def bool) string {
 	return "y/N"
 }
 
-// Answer of a wizard to the question, indented and in yellow with its default when it is no secret. The default when nothing is typed
+// Prompt reads a wizard-style trimmed answer, returning def on empty input or cancellation.
 func (c *Console) Prompt(question, def string, secret bool) string {
 	shown := "  " + question
 	if def != "" && !secret {
@@ -324,7 +321,7 @@ func (c *Console) Prompt(question, def string, secret bool) string {
 	return value
 }
 
-// One of the items picked by its number, false when none was
+// Choose displays a numbered list and returns the selected 0-based index, or false if canceled.
 func (c *Console) Choose(title string, items []string) (int, bool) {
 	c.Blank()
 	c.Say("  "+title, Cyan, Bold)
@@ -332,7 +329,7 @@ func (c *Console) Choose(title string, items []string) (int, bool) {
 		fmt.Fprintf(c.out, "  %3d  %s\n", i+1, item)
 	}
 	for {
-		value, ok := c.Input(c.Paint("  Type a number, or press enter to quit: ", Yellow))
+		value, ok := c.Input(c.Paint("  Enter a number, or press Enter to quit: ", Yellow))
 		value = strings.ToLower(strings.TrimSpace(value))
 		if !ok || value == "" || value == "q" {
 			return 0, false
@@ -340,11 +337,11 @@ func (c *Console) Choose(title string, items []string) (int, bool) {
 		if n, err := strconv.Atoi(value); err == nil && n >= 1 && n <= len(items) {
 			return n - 1, true
 		}
-		c.Failure("Pick a number from 1 to " + strs.Number(float64(len(items))) + ".")
+		c.Failure("Enter a number from 1 to " + strs.Number(float64(len(items))) + ".")
 	}
 }
 
-// Items checked and unchecked by their numbers until the list is accepted. The picked ones, the selection given when cancelled
+// Checklist displays a multi-select list and returns selected indices, or the original selection if canceled.
 func (c *Console) Checklist(title string, items []string, selected map[int]bool) map[int]bool {
 	picked := map[int]bool{}
 	for i, on := range selected {
@@ -362,7 +359,7 @@ func (c *Console) Checklist(title string, items []string, selected map[int]bool)
 			}
 			fmt.Fprintf(c.out, "  %3d %s %s\n", i+1, mark, item)
 		}
-		value, ok := c.Input(c.Paint("  Type numbers such as 1 3-5 to check or uncheck them, a for all, n for none, enter to accept or q to cancel: ", Yellow))
+		value, ok := c.Input(c.Paint("  Enter numbers (e.g. 1 3-5) to toggle, a for all, n for none, Enter to accept, or q to cancel: ", Yellow))
 		value = strings.ToLower(strings.TrimSpace(value))
 		switch {
 		case !ok || value == "q":
@@ -386,7 +383,7 @@ func (c *Console) Checklist(title string, items []string, selected map[int]bool)
 				b, errB = strconv.Atoi(to)
 			}
 			if errA != nil || errB != nil || a < 1 || b > len(items) || a > b {
-				c.Failure("“" + word + "” is not a number or a range of numbers from the list.")
+				c.Failure(fmt.Sprintf("%q is not a valid number or range.", word))
 				continue
 			}
 			for i := a - 1; i < b; i++ {
@@ -396,7 +393,7 @@ func (c *Console) Checklist(title string, items []string, selected map[int]bool)
 	}
 }
 
-// Indexes of a selection in ascending order
+// Picked returns selected indices in sorted ascending order.
 func Picked(set map[int]bool) []int {
 	var out []int
 	for i, on := range set {
@@ -408,8 +405,7 @@ func Picked(set map[int]bool) []int {
 	return out
 }
 
-// Number from 1 to count typed after the prompt, asked again until one is; 0 for an empty line when empty is allowed, false at the end
-// of the input
+// Index prompts for a 1-based integer in [1, count], optionally allowing 0 on empty input.
 func (c *Console) Index(prompt string, count int, empty bool, emptyLine string) (int, bool) {
 	for {
 		value, ok := c.Input(prompt)
@@ -434,16 +430,16 @@ func (c *Console) Index(prompt string, count int, empty bool, emptyLine string) 
 		if n >= 1 && n <= int64(count) {
 			return int(n), true
 		}
-		c.Say("  Pick a number from 1 to "+strs.Number(float64(count))+".", Red)
+		c.Say("  Enter a number from 1 to "+strs.Number(float64(count))+".", Red)
 	}
 }
 
-// Width of a text as shown, its escape sequences left out
+// Width returns the visible character width of text excluding ANSI escape codes.
 func Width(text string) int {
 	return utf8.RuneCountInString(ansi.Strip(text))
 }
 
-// Text padded with spaces to the width shown
+// Pad right-pads text with spaces to visible width n.
 func Pad(text string, n int) string {
 	if w := Width(text); w < n {
 		return text + strings.Repeat(" ", n-w)
@@ -451,7 +447,7 @@ func Pad(text string, n int) string {
 	return text
 }
 
-// Prints a table: the headers in bold over a rule, then each row, every column as wide as its widest cell
+// Table prints headers and rows with column widths sized to fit.
 func (c *Console) Table(headers []string, rows [][]string) {
 	widths := make([]int, len(headers))
 	for i, header := range headers {
@@ -489,7 +485,7 @@ func (c *Console) Table(headers []string, rows [][]string) {
 	}
 }
 
-// Prints labels and values in two columns, the labels in bold, under a title in a frame
+// Pairs prints two-column key/value rows inside a titled panel.
 func (c *Console) Pairs(title string, rows [][2]string) {
 	labels := 0
 	for _, row := range rows {
@@ -502,7 +498,7 @@ func (c *Console) Pairs(title string, rows [][2]string) {
 	c.Panel(title, lines...)
 }
 
-// Prints lines in a frame, the title on its top edge
+// Panel prints lines inside a bordered cyan box with an optional title.
 func (c *Console) Panel(title string, lines ...string) {
 	inner := Width(title) + 2
 	for _, l := range lines {

@@ -17,8 +17,8 @@ func registerUninstall(registry *uninstall.Registry, pk *packages.Packages) {
 	registry.Register(left{packages: pk})
 }
 
-// Leftovers returns the ways the computer use driver from icebath's package manager starts automatically: systemd user services, XDG
-// autostart entries and the Windows logon task. Each would start a removed program once the program is removed.
+// Leftovers returns computer-use autostart entries (systemd units, XDG autostart files, and Windows logon tasks)
+// to remove on uninstall.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, start := range cua.Autostarts(l.packages.Fetched()) {

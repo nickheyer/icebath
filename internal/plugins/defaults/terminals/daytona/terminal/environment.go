@@ -29,20 +29,20 @@ import (
 )
 
 const (
-	// Largest disk Daytona gives a sandbox, in GB
+	// Maximum Daytona sandbox disk size in GB.
 	diskLimit = 10
-	// Longest stopping a sandbox, or removing it, may take
+	// Timeouts for stopping and deleting sandboxes.
 	stopWait    = 30 * time.Second
 	cleanupWait = 120 * time.Second
 )
 
-// Commands run in a Daytona cloud sandbox: kept stopped between sessions when sandbox files are kept, deleted otherwise
+// environment runs commands in a Daytona cloud sandbox.
 type environment struct {
 	*terminal.Shell
 	runner *runner
 }
 
-// Pushes changed host files into the sandbox now
+// SyncFiles uploads modified host files to the sandbox.
 func (e *environment) SyncFiles() {
 	if _, _, files := e.runner.current(); files != nil {
 		files.Sync(true)
@@ -54,11 +54,11 @@ type runner struct {
 	skills *skills.Registry
 	shell  *terminal.Shell
 	client *daytona.Client
-	// What a sandbox is made with, found by and named
+	// Sandbox creation parameters.
 	params types.ImageParams
-	// Sandbox files are kept between sessions
+	// Keep sandbox stopped between sessions instead of deleting it.
 	persistent bool
-	// Serializes the readiness check of the sandbox, its making again and its removal
+	// Serializes sandbox health checks, recreation, and cleanup.
 	ready sync.Mutex
 
 	mu      sync.Mutex
@@ -67,14 +67,13 @@ type runner struct {
 	sync    *terminal.FileSync
 }
 
-// What the log says of a disk asked for beyond what Daytona gives, the disk said as the settings write it
+// overLimit formats a warning when the configured disk exceeds diskLimit.
 func overLimit(cfg *config.Config) string {
-	return fmt.Sprintf("Daytona: Disk asks for %s MB, more than the platform limit of %dGB. Capping to %dGB.",
+	return fmt.Sprintf("Daytona: Disk requests %s MB, exceeding the %dGB limit. Capping to %dGB.",
 		terminal.Written(cfg, terminalconfig.ContainerDisk), diskLimit, diskLimit)
 }
 
-// create starts the key's stopped sandbox when sandbox files persist, otherwise creates a sandbox, then finds its home folder, copies
-// the profile's files there and takes the session's snapshot
+// create starts or resumes a Daytona sandbox, resolves its home directory, and syncs profile files.
 func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry) (terminal.Environment, error) {
 	cfg := spec.Config
 	if !accountOf(cfg).signed() {
@@ -88,7 +87,7 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	if err != nil {
 		return nil, err
 	}
-	// A size left empty stays 0, which the SDK leaves out, so Daytona picks its own
+	// Leave 0 so the Daytona SDK omits unset resource fields and uses account defaults.
 	cpu := int(math.Ceil(resources.CPU))
 	memoryGB := int(math.Ceil(float64(resources.Memory) / 1024))
 	diskGB := int(math.Ceil(float64(resources.Disk) / 1024))
@@ -127,18 +126,17 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	return &environment{Shell: r.shell, runner: r}, nil
 }
 
-// Sandbox, its home and its file sync, nil once cleaned up
+// current returns the active sandbox, home directory, and file sync helper.
 func (r *runner) current() (*daytona.Sandbox, string, *terminal.FileSync) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.sandbox, r.home, r.sync
 }
 
-// Error of a command after the environment was cleaned up
+// Error returned when commands run after sandbox cleanup.
 var cleaned = errors.New("The Daytona sandbox was removed. Run the command again.")
 
-// start resumes the key's sandbox or creates a sandbox, then finds its home folder, moves there when the sandbox starts in a home
-// folder, and syncs the profile's files
+// start resumes a persistent sandbox or creates a new one, resolves HOME, and initializes file sync.
 func (r *runner) start(ctx context.Context) error {
 	name, task := r.params.Name, r.params.Labels[taskLabel]
 	var sandbox *daytona.Sandbox
@@ -147,13 +145,13 @@ func (r *runner) start(ctx context.Context) error {
 	case err == nil && r.persistent:
 		if err := existing.Start(ctx); err != nil {
 			log.Warn().Str("task", task).Err(err).Msg("Daytona: failed to resume sandbox")
-			return terminal.NewConnectionError(fmt.Sprintf("Daytona: the sandbox %s kept for this session could not be started: %v", name, err), "")
+			return terminal.NewConnectionError(fmt.Sprintf("Daytona: could not start persistent sandbox %s: %v", name, err), "")
 		}
 		sandbox = existing
 		log.Info().Str("sandbox", existing.ID).Str("task", task).Msg("Daytona: resumed sandbox")
 	case err == nil:
 		if err := existing.DeleteAndWait(ctx, stopWait); err != nil {
-			log.Warn().Str("sandbox", existing.ID).Err(err).Msg("Daytona: could not delete a sandbox an earlier run left")
+			log.Warn().Str("sandbox", existing.ID).Err(err).Msg("Daytona: failed to delete leftover sandbox")
 		}
 	case !errors.Is(err, sdkerrors.ErrNotFound):
 		log.Warn().Str("task", task).Err(err).Msg("Daytona: failed to resume sandbox")
@@ -193,7 +191,7 @@ func (r *runner) start(ctx context.Context) error {
 	return nil
 }
 
-// Uploads the files one by one after one mkdir of their folders
+// upload creates parent directories and uploads files to the sandbox.
 func (r *runner) upload(files []terminal.SyncFile) error {
 	sandbox, _, _ := r.current()
 	if sandbox == nil {
@@ -213,7 +211,7 @@ func (r *runner) upload(files []terminal.SyncFile) error {
 	return nil
 }
 
-// Downloads the sandbox's icebath folder as a tar made at a temporary path of the sandbox
+// download archives the sandbox ~/.icebath directory to a local tar file.
 func (r *runner) download(dest string) error {
 	sandbox, home, _ := r.current()
 	if sandbox == nil {
@@ -241,19 +239,19 @@ func (r *runner) remove(remotes []string) error {
 	return err
 }
 
-// Variables handed each command and the names unset for it: those the profile passes through and those its skills need
+// forward returns environment variables to pass and unset for each command.
 func (r *runner) forward() (map[string]string, []string) {
 	_, extra := r.spec.Skills(r.skills)
 	return r.spec.Terminal.Forward(r.spec.Config, extra)
 }
 
-// Names of the variables handed each command, kept out of the snapshot
+// forwarded returns variable names excluded from the shell snapshot.
 func (r *runner) forwarded() []string {
 	values, unset := r.forward()
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Starts the sandbox again when an interrupt or Daytona stopped it, makes it again when it is gone, then pushes changed host files
+// Prepare restarts or recreates the sandbox if needed and syncs modified host files.
 func (r *runner) Prepare(ctx context.Context) error {
 	r.ready.Lock()
 	defer r.ready.Unlock()
@@ -264,7 +262,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 	err := sandbox.RefreshData(ctx)
 	switch {
 	case errors.Is(err, sdkerrors.ErrNotFound) || err == nil && (sandbox.State == apiclient.SANDBOXSTATE_DESTROYED || sandbox.State == apiclient.SANDBOXSTATE_DESTROYING):
-		log.Warn().Str("sandbox", sandbox.ID).Msg("Daytona: sandbox is gone, so it is made again")
+		log.Warn().Str("sandbox", sandbox.ID).Msg("Daytona: sandbox missing; recreating")
 		r.shell.MarkRecreated()
 		if err := r.start(ctx); err != nil {
 			return err
@@ -274,7 +272,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 		return terminal.NewConnectionError("Daytona sandbox could not be reached: "+err.Error(), "")
 	case sandbox.State == apiclient.SANDBOXSTATE_STOPPED || sandbox.State == apiclient.SANDBOXSTATE_ARCHIVED || sandbox.State == apiclient.SANDBOXSTATE_PAUSED:
 		if err := sandbox.Start(ctx); err != nil {
-			return terminal.NewConnectionError("Daytona sandbox could not be started again: "+err.Error(), "")
+			return terminal.NewConnectionError("Daytona sandbox could not be restarted: "+err.Error(), "")
 		}
 		log.Info().Str("sandbox", sandbox.ID).Msg("Daytona: restarted sandbox")
 	}
@@ -284,8 +282,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 	return nil
 }
 
-// Runs bash in the sandbox on a goroutine, stdin staged as a sandbox file the shell removes before running, the variables handed through
-// the exec and the scoped ones unset first. Stopping it stops the sandbox, which the next command starts again
+// Run executes bash in the sandbox, staging stdin as a temporary file and stopping the sandbox on cancellation.
 func (r *runner) Run(_ context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
 	sandbox, _, _ := r.current()
 	if sandbox == nil {
@@ -361,7 +358,7 @@ func (r *runner) Run(_ context.Context, script string, login bool, timeout time.
 func (r *runner) Kill(p terminal.Proc)      { p.Kill() }
 func (r *runner) ForceKill(p terminal.Proc) { p.Kill() }
 
-// Copies the sandbox's changes back, then stops the sandbox when sandbox files are kept and the profile stays, deletes it otherwise
+// Cleanup syncs sandbox files back to the host, then stops or deletes the sandbox.
 func (r *runner) Cleanup(force bool) error {
 	r.ready.Lock()
 	defer r.ready.Unlock()

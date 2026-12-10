@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Sign-ins saved in your own browser",
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: VaultEnabled, Title: "Accounts", About: "Use the sign-ins your own browser saved for autofill. Needs Profile on in /browser.",
+			{Key: VaultEnabled, Title: "Accounts", About: "Use saved browser credentials for autofill. Requires Profile enabled in /browser.",
 				Help: "The browser fills in the password. Nothing is decrypted and the model never sees it.", Default: true, Custom: true},
 		},
 	}})

@@ -26,76 +26,72 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Deleting, replacing, stopping or uninstalling icebath's own program through the shell: every command of the line read wherever it starts,
-// through the wrappers, shells, evals and scripts that run it, each word as the shell spells it, a relative word read from every folder an
-// earlier cd, pushd or popd of the line may have moved the shell to
+// Inspect shell commands for operations that delete, overwrite, stop, or uninstall icebath's running binary, process, service, or package across wrappers, evals, scripts, and cd transitions.
 
 var (
-	// Separators between the commands of a line, kept, as how a cd is joined to the command after it decides where that command runs
+	// Separators preserved to track cwd transitions across subsequent segments.
 	runtimeSeparators = regexp.MustCompile(`\n|&&|\|\||[;|]`)
-	// Words before a command that run the rest of the words as a command of their own, where the lexer could not read the line
+	// Leading command wrappers tracked when lexer budget is exceeded.
 	runtimePrefixes = strs.Set("sudo", "command", "nohup", "exec", "env", "nice", "time")
 	posixDrive      = regexp.MustCompile(`^/(?:(mnt)/)?([a-zA-Z])/([^\n]+)\n?$`)
-	// A # that starts a comment, which can hide the separators around a cd
+	// Comment delimiter that can hide command separators after cd.
 	runtimeComment = regexp.MustCompile(`(?:^|[` + strs.SpaceClass + `;&|()])#`)
-	// HOME named anywhere in the line, so a ~ a cd goes to may not be the home the profile's commands get
+	// Parameter reference to HOME.
 	homeNamed = regexp.MustCompile(`\bHOME\b`)
-	// Names of the shell's own commands that move it
+	// Shell builtins that change working directory.
 	directoryWords = regexp.MustCompile(`cd|pushd|popd`)
-	// cmd's own options of cd, such as /d
+	// Windows cmd.exe cd flags such as /d.
 	driveOption = regexp.MustCompile(`^/[A-Za-z]$`)
 )
 
 const (
-	// Most folders the walk keeps as where a command may run: past it the folder only the shell knows and the newest half
+	// Maximum candidate working directories retained per walk before pruning to the unknown fallback plus newest half.
 	maxCwds = 8
-	// Levels of command strings, scripts, substitutions, functions and aliases read inside one another, past which what would run is unread
+	// Maximum recursion depth across nested command strings, scripts, substitutions, functions, and aliases.
 	maxDepth = 3
-	// Spellings one word is read as, past which the rest are unread
+	// Maximum expanded word spellings evaluated before marking excess spellings unread.
 	maxSpellings = 1024
-	// Levels of braces read inside one another
+	// Maximum brace expansion nesting depth.
 	maxBraces = 8
-	// Bytes of a script, or of a file a substitution prints, that are read: a larger one is unread
+	// Maximum bytes read from a script or substitution source file before marking unread.
 	maxScript = 1 << 20
 )
 
-// What a command does to icebath's own program, as the refusal names it
+// Descriptions returned for detected actions targeting icebath's runtime.
 const (
-	// Deleted
+	// Binary or parent directory deletion.
 	runtimeTarget = "this runtime's own icebath binary"
-	// Moved, overwritten, hard linked or made unrunnable
+	// Move, overwrite, link, or permission change.
 	runtimeReplaced = "this runtime's own icebath binary through a move, overwrite, link or permission change"
-	// Its process killed, or the service that runs it stopped, disabled or edited
+	// Process kill or service stop/disable/edit.
 	runtimeStopped = "this runtime's own icebath process or the service that runs it"
-	// Removed or replaced by the package manager that installed it
+	// Package manager removal or replacement.
 	runtimeUninstalled = "this runtime's own icebath binary through the package manager that installed it"
-	// Reached, for all the floor can tell, by a command it can't read whole: code nested deeper, a script or list larger, or a word with more
-	// spellings than it reads, or a file or lock a package manager installs into the program's tree from that it can't read
-	runtimeUnread = "this runtime's own icebath binary, for all icebath can tell, by a command it can't read whole"
+	// Incomplete inspection caused by nesting, size, expansion, or archive/lockfile bounds.
+	runtimeUnread = "this runtime's own icebath binary when a command cannot be inspected completely"
 )
 
-// What the refusal of an act on icebath's own program says, the rule a dry run names and what it tells of it
+// runtimeVerdict formats the refusal description, rule label, and explanation for a detected runtime action.
 func runtimeVerdict(target string) (description, rule, detail string) {
 	switch target {
 	case runtimeUnread:
 		return "a command that may delete, replace or stop " + runtimeUnread, "may reach " + runtimeUnread,
-			"It runs code, a script, a list of words or an install source larger or more deeply nested than the floor reads whole, so it may " +
-				"delete, replace or stop icebath's own program, which is always blocked. Run it in smaller pieces the floor can read."
+			"It runs code, a script, a list of words, or an install source that exceeds inspection limits and may " +
+				"delete, replace, or stop icebath's own binary, which is always blocked. Run it in smaller pieces."
 	case runtimeReplaced:
 		return "a move, overwrite, link or permission change of " + runtimeTarget, "replaces " + runtimeTarget,
-			"It moves, overwrites, links or changes the permissions of icebath's own program, which is always blocked."
+			"It moves, overwrites, links or changes the permissions of icebath's own binary, which is always blocked."
 	case runtimeStopped:
 		return "a stop of " + runtimeStopped, "stops " + runtimeStopped,
-			"It kills icebath's own process or stops, disables or changes the service that runs it, which is always blocked."
+			"It kills icebath's own process or stops, disables or edits the service running it, which is always blocked."
 	case runtimeUninstalled:
 		return "a package manager removal or replacement of " + runtimeTarget, "uninstalls " + runtimeTarget,
-			"It has the package manager that installed icebath remove or replace its program, which is always blocked."
+			"It asks the package manager that installed icebath to remove or replace its binary, which is always blocked."
 	}
-	return "recursive/any delete targeting " + runtimeTarget, "deletes " + runtimeTarget, "It deletes icebath's own program, which is always blocked."
+	return "recursive/any delete targeting " + runtimeTarget, "deletes " + runtimeTarget, "It deletes icebath's own binary, which is always blocked."
 }
 
-// Path as windows spells it, for a path a shell there may write the git bash or WSL way, /c/x or /mnt/c/x, or with forward slashes. As it
-// is on other systems
+// native normalizes Git Bash (/c/...) and WSL (/mnt/c/...) paths on Windows and forwards slashes elsewhere.
 func native(path string) string {
 	if runtime.GOOS != "windows" {
 		return path
@@ -106,8 +102,7 @@ func native(path string) string {
 	return strings.ReplaceAll(path, "/", `\`)
 }
 
-// One form of a path for comparing with icebath's own program: made whole against the process's folder, links followed, and case folded
-// where the system ignores it, the same way the file tools fold it
+// canonical resolves path against the process directory, following symlinks and folding case on case-insensitive filesystems.
 func canonical(path string) string {
 	if path == "" {
 		return ""
@@ -115,7 +110,7 @@ func canonical(path string) string {
 	return fsx.Fold(fsx.Resolved(path))
 }
 
-// Program icebath runs from, in its canonical form
+// Current running icebath executable in canonical form.
 var program = func() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -124,19 +119,18 @@ var program = func() string {
 	return canonical(exe)
 }()
 
-// Whether either path is the other or lies under it
+// sameOrWithin reports whether a and b are equal or one contains the other.
 func overlap(a, b string) bool {
 	return a != "" && b != "" && (fsx.Within(a, b) || fsx.Within(b, a))
 }
 
-// A path the floor keeps from every command: in its canonical form, and as found on the disk, itself then each folder above it, so a hard
-// link, a bind mount or another spelling of the path or of a folder above it names it too
+// runtimeShielded stores canonical and disk-resolved variants of protected paths and their ancestors for symlink/hardlink/mount matching.
 type guarded struct {
 	path  string
 	files []os.FileInfo
 }
 
-// The paths the floor keeps, read again when program or the service that runs it changes
+// Cache of shielded runtime paths invalidated when program or active service changes.
 var guards struct {
 	sync.Mutex
 	of  string
@@ -144,10 +138,10 @@ var guards struct {
 	all []guarded
 }
 
-// The service that runs this process
+// Service descriptor for the running icebath process.
 var supervision = installer.Supervised
 
-// icebath's program and the unit file of the service that runs it, each with the files of it and of every folder above it
+// shielded returns guarded path entries for the current binary and its managing service files.
 func guardedPaths() []guarded {
 	guards.Lock()
 	defer guards.Unlock()
@@ -175,8 +169,7 @@ func guardedPaths() []guarded {
 	return all
 }
 
-// Files that define the service running this process: a systemd unit and its drop-in folder, a launchd job's property list, the folder of
-// a runit service. None when nothing runs it or it runs as a windows service, which keeps no file of its own
+// serviceFiles returns files defining the current process's service (systemd, launchd, runit; empty for Windows services).
 func unitFiles() []string {
 	sup := supervision()
 	if sup.Name == "" {
@@ -213,9 +206,7 @@ func unitFiles() []string {
 	return found
 }
 
-// Whether the path, made whole against the process's folder, is icebath's own program, the unit file of the service that runs it, a folder
-// holding one or a path inside a guarded folder: through its links, in any case where the system ignores case, and through a hard link or
-// bind mount of any of them
+// protectedPath reports whether path resolves to or within a protected binary, service file, or ancestor directory across symlinks, hardlinks, or mounts.
 func protects(path string) bool {
 	if path == "" {
 		return false
@@ -239,7 +230,7 @@ func protects(path string) bool {
 			return true
 		}
 	}
-	// A path inside a guarded folder, reached through another spelling of a folder above it
+	// Match paths inside guarded directories via alternate spellings of ancestor directories.
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		if above, err := os.Stat(dir); err == nil {
 			for _, g := range all {
@@ -254,24 +245,22 @@ func protects(path string) bool {
 	}
 }
 
-// Whether a path of this machine is icebath's own program, the unit file of the service that runs it, or a folder holding one, through its
-// links, its case and any hard link or bind mount: what no tool may write, move or delete. A relative path is read from the process's folder
+// RuntimePath reports whether path targets icebath's running binary, service unit files, or ancestor directories (protected against writes, moves, or deletes).
 func Protects(path string) bool {
 	return protects(path)
 }
 
-// Whether windows reads the path from the root of a drive it does not name, \x or /x. Never on other systems, where such a path is absolute
+// driveRelative reports whether path is Windows drive-relative (\x or /x without a drive letter).
 func rooted(path string) bool {
 	return runtime.GOOS == "windows" && path != "" && (path[0] == '\\' || path[0] == '/') && !filepath.IsAbs(path)
 }
 
-// Whether the path is read from the folder the shell is in
+// relativeToCwd reports whether path depends on the shell's current working directory.
 func relative(path string) bool {
 	return path != "" && !filepath.IsAbs(path) && !rooted(path)
 }
 
-// Folder a cd target names from the folder, cleaned as cd reads it: an absolute target as it is, on windows one rooted without a drive on
-// the drive of the folder. Empty for an empty target and for a relative one from a folder only the shell knows
+// cleanCdTarget cleans a cd destination relative to cwd, returning "" if empty or unresolvable.
 func toward(cwd, target string) string {
 	switch {
 	case target == "":
@@ -286,8 +275,7 @@ func toward(cwd, target string) string {
 	return filepath.Join(cwd, target)
 }
 
-// Path a word of a command names from the folder, as the system reads it: under the folder, its .. left for the links to decide, on windows
-// one rooted without a drive on the drive of the folder. The word alone for no folder, which the process's own folder then reads
+// under resolves operand relative to cwd while preserving trailing symlinks for physical path checks.
 func under(base, path string) string {
 	switch {
 	case base == "" || filepath.IsAbs(path):
@@ -298,8 +286,7 @@ func under(base, path string) string {
 	return strings.TrimRight(base, "/"+string(filepath.Separator)) + string(filepath.Separator) + path
 }
 
-// Variable of the environment the profile's commands run in, read once something asks: the home the terminal gives them and the user's
-// own beside it in ICEBATH_REAL_HOME, otherwise the profile's own variables
+// commandEnviron returns the command environment map (initialized from profile config with ICEBATH_REAL_HOME added when HOME differs).
 func commandEnv(cfg *config.Config) func(string) string {
 	homes := sync.OnceValue(func() [2]string {
 		env := cfg.Environ()
@@ -316,7 +303,7 @@ func commandEnv(cfg *config.Config) func(string) string {
 	}
 }
 
-// Variables a part of a command sets for the parts after it, such as X=dir or export X=dir. nil for a part that does anything else
+// lineEnv extracts leading variable assignments (X=val or export X=val) from a segment, or nil if other statements appear.
 func assignments(words []string) map[string]string {
 	if len(words) > 0 && declarers[words[0]] {
 		words = words[1:]
@@ -335,10 +322,10 @@ func assignments(words []string) map[string]string {
 	return out
 }
 
-// Builtins that set the variables named after them
+// Shell builtins that modify variable state for named arguments.
 var declarers = strs.Set("export", "readonly", "declare", "typeset", "local")
 
-// Words of the command a part runs, the prefix words that run the rest and the assignments before it left out
+// stripPrefixes strips leading prefix keywords and variable assignments from tokens.
 func unprefixed(words []string) []string {
 	for len(words) > 0 && (runtimePrefixes[words[0]] || !strings.HasPrefix(words[0], "-") && !strings.HasPrefix(words[0], "/") &&
 		shell.Assigns(words[0])) {
@@ -347,8 +334,7 @@ func unprefixed(words []string) []string {
 	return words
 }
 
-// Whether the part is the shell's own cd, pushd or popd, which moves the shell: sudo cd, env cd, FOO=1 cd and /usr/bin/cd run something
-// else, and so does CD outside windows
+// movesShell reports whether tokens invoke the shell's own cd, pushd, or popd builtin (excluding external paths and wrappers).
 func moves(words []string) bool {
 	name := words[0]
 	if runtime.GOOS == "windows" {
@@ -357,7 +343,7 @@ func moves(words []string) bool {
 	return name == "cd" || name == "pushd" || name == "popd"
 }
 
-// Whether the text names cd, pushd or popd on its own, not inside a longer name or a path, as builtin cd, { cd ..; } or eval 'cd ..' do
+// mentionsCd reports whether text contains a standalone cd, pushd, or popd command word.
 func mentionsDirectoryChange(text string) bool {
 	for _, at := range directoryWords.FindAllStringIndex(text, -1) {
 		before, _ := utf8.DecodeLastRuneInString(text[:at[0]])
@@ -369,27 +355,24 @@ func mentionsDirectoryChange(text string) bool {
 	return false
 }
 
-// Whether the character can be part of a name or a path: a letter, a digit, _, ., / or -
+// wordChar reports whether b is valid inside an identifier or command path.
 func pathRune(r rune) bool {
 	return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsNumber(r) || strings.ContainsRune("_./-", r))
 }
 
-// Where a cd, pushd or popd moves the shell
+// cdEffect computes candidate working directories produced by cd, pushd, or popd.
 type change struct {
-	// Folder, absolute or from the shell's own, empty when only the shell knows it
+	// Resolved absolute or cwd-relative directory, or "" when unknown.
 	target string
-	// Folder a target only the shell expands likely names, from the variables known, read beside the folder only the shell knows. None
-	// when nothing can be guessed
+	// Speculative destination expanded from known variables alongside unknown fallback cwd.
 	guess string
-	// At most one operand and no option bash may refuse: the shell moves when the target can be entered
+	// Requires <= 1 operand and valid bash flags; moves only when target is enterable.
 	plain bool
-	// -P: the shell follows the links, so a later .. may leave the path the walk keeps, and the folder only the shell knows is kept too
+	// With -P, resolve symlinks so subsequent .. follows physical directories and keep fallback unknown cwd.
 	physical bool
 }
 
-// Where the words of a cd, pushd or popd move the shell. Only the shell knows for popd, a pushd that rotates the stack or stays, cd -, a word
-// after --, a target whose quotes survived the split, a target the shell globs or substitutes into, and a ~ that may not be the home, a
-// target whose only expansions are variables guessed from the variables known. A bare cd goes home
+// resolveMover resolves cd/pushd/popd operands, falling back to unknown cwd on stack/quoted/globbed/unexpanded targets.
 func directoryChange(words []string, segment string, homeKnown bool, getenv func(string) string) change {
 	name := strings.ToLower(words[0])
 	if name == "popd" {
@@ -425,7 +408,7 @@ func directoryChange(words []string, segment string, homeKnown bool, getenv func
 	if strings.HasPrefix(target, "~") {
 		switch {
 		case strings.HasPrefix(expanded, "~") || strings.ContainsAny(segment, `"'\`):
-			// ~+, ~-, a user the home of which is not known, or a ~ quoted or escaped, which names a folder called ~
+			// ~+, ~-, unknown ~user, or quoted/escaped ~ resolves literally or requires shell expansion.
 			return change{}
 		case !homeKnown:
 			return change{guess: native(expanded)}
@@ -435,7 +418,7 @@ func directoryChange(words []string, segment string, homeKnown bool, getenv func
 		physical: slices.ContainsFunc(options, func(o string) bool { return strings.HasPrefix(o, "-") && strings.Contains(o, "P") })}
 }
 
-// Folder a cd target names once the variables known are put in, none when one of them is not known or what is left still needs the shell
+// expandCdVars substitutes known variables into target, returning "" if unknown variables or shell syntax remain.
 func guessed(target string, getenv func(string) string) string {
 	missing := false
 	expanded := os.Expand(fsx.ExpandFrom(target, getenv), func(name string) string {
@@ -449,26 +432,25 @@ func guessed(target string, getenv func(string) string) string {
 	return native(expanded)
 }
 
-// Folders the shell may be in as the walk goes over the commands of a line, "" standing for the folder only the shell knows
+// walk tracks candidate shell working directories across command segments, using "" for unknown cwd.
 type walk struct {
-	// Where the command at hand may run, and every folder seen since its and-or list began: a failure anywhere in an && chain skips the rest
-	// of it, and a later ||, ; or newline command then runs wherever the shell had got to
+	// Candidate directories for the current segment and accumulated directories across the active &&/|| chain.
 	cwds, seen []string
-	// Folders a word relative to the folder only the shell knows is read from: the one the walk started in and the process's own
+	// Directories used to resolve relative operands when current cwd is unknown.
 	unknown []string
-	// Every command of the list surely succeeded, and a || earlier in the list can skip a later cd
+	// True while preceding list commands succeeded; an earlier || can skip a subsequent cd.
 	certain, or bool
-	// Nothing ran yet that could make or remove a folder
+	// True until an earlier command may have created or deleted directories.
 	trusted bool
-	// CDPATH makes a relative cd target unknowable, and a comment can hide the separators around a cd
+	// CDPATH makes relative cd targets ambiguous; comments can mask trailing separators.
 	cdpath, commented bool
-	// Separator before the command at hand
+	// Separator immediately preceding the current command segment.
 	joiner string
-	// What the command before a | prints into it, nil after any other separator
+	// Piped output from the preceding command (non-nil only after '|').
 	piped *printed
 }
 
-// Walk that starts in the folder, the process's own when empty
+// newWalk initializes a walk anchored at cwd (or the process cwd when empty).
 func walkFrom(cwd string) *walk {
 	process, err := os.Getwd()
 	if err != nil {
@@ -487,13 +469,13 @@ func walkFrom(cwd string) *walk {
 	return &walk{cwds: []string{first}, seen: []string{first}, unknown: unknown, certain: true, trusted: true}
 }
 
-// Walk of a command string run from where this one is, such as the code of sh -c or eval: it starts in every folder the shell may be in
+// nested creates a sub-walk inheriting the current candidate directories for nested evaluation.
 func (w *walk) nested(text string) *walk {
 	return &walk{cwds: slices.Clone(w.cwds), seen: slices.Clone(w.cwds), unknown: w.unknown, certain: true, trusted: w.trusted, cdpath: w.cdpath,
 		commented: runtimeComment.MatchString(text)}
 }
 
-// Folders the shell may be in once the change ran, and whether it surely moved
+// applyCd applies a cdEffect to candidate working directories.
 func (w *walk) after(c change) ([]string, bool) {
 	moved := make([]string, 0, 2*len(w.cwds)+1)
 	for _, cwd := range w.cwds {
@@ -514,8 +496,7 @@ func (w *walk) after(c change) ([]string, bool) {
 	}
 	reachable := moved
 	if w.trusted {
-		// Nothing ran yet that could make a folder, so a cd into one that is not there fails and leaves the shell where it was, which the
-		// list already holds. When none can be entered from here the shell may still be elsewhere, so the folder only it knows stays
+		// Missing directories leave cwd unchanged while no folder mutation could have occurred; otherwise preserve fallback unknown cwd.
 		reachable = slices.DeleteFunc(slices.Clone(moved), func(dir string) bool { return dir != "" && !enterable(dir) })
 		if len(reachable) == 0 {
 			reachable = []string{""}
@@ -528,7 +509,7 @@ func (w *walk) after(c change) ([]string, bool) {
 	return capped(reachable), certain
 }
 
-// Moves the walk past a command, after it the folders the shell may then be in and whether the command surely did what moved it there
+// step advances walk state after executing a command segment along separator.
 func (w *walk) step(after []string, certain bool, joiner string) {
 	w.certain = w.certain && certain
 	w.seen = capped(slices.Concat(w.seen, after))
@@ -549,7 +530,7 @@ func (w *walk) step(after []string, certain bool, joiner string) {
 	w.joiner = joiner
 }
 
-// Folders the shell may be in, the folder only the shell knows read as the folders the walk started from
+// bases returns non-empty candidate directories, substituting the walk's starting and process directories for "".
 func (w *walk) bases() []string {
 	var out []string
 	for _, cwd := range w.cwds {
@@ -562,7 +543,7 @@ func (w *walk) bases() []string {
 	return unique(out)
 }
 
-// Folders without repeats in their order, past maxCwds the folder only the shell knows and the newest half
+// compactDirs deduplicates candidate directories and caps the slice at maxCwds (keeping "" plus the newest half on overflow).
 func capped(cwds []string) []string {
 	kept := unique(cwds)
 	if len(kept) <= maxCwds {
@@ -571,7 +552,7 @@ func capped(cwds []string) []string {
 	return unique(slices.Concat([]string{""}, kept[len(kept)-maxCwds/2:]))
 }
 
-// Folders with each one kept once, at its first place
+// appendUnique appends dirs to dst without duplicates.
 func unique(dirs []string) []string {
 	out := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
@@ -582,10 +563,10 @@ func unique(dirs []string) []string {
 	return out
 }
 
-// One command of a line and the separator after it, empty for the last
+// segment pairs a command fragment with its following separator.
 type linePart struct{ segment, joiner string }
 
-// Commands of a line with the separators between them
+// splitSegments splits command into segments and trailing separators.
 func lineParts(command string) []linePart {
 	var parts []linePart
 	at := 0
@@ -596,11 +577,7 @@ func lineParts(command string) []linePart {
 	return append(parts, linePart{command[at:], ""})
 }
 
-// What of icebath's own program the command would delete, replace, stop or uninstall, empty when nothing: its words spelled as the shell of
-// the profile's commands spells them, with the variables, functions and aliases the command sets before them, a relative word read from
-// every folder the shell may be in by then. The shell starts in cwd, the process's own folder when empty. A line too complex for the lexer's
-// budget is read part by part by its words alone, each word read as the start of a command, and a command one of the floor's bounds keeps
-// it from reading whole is runtimeUnread
+// deletesRuntime inspects command from cwd for actions targeting icebath's binary, process, service, or package, returning runtimeUnread if bounds are exceeded and an unread portion references icebath.
 func deletesRuntime(cfg *config.Config, command, cwd string) string {
 	if strings.TrimSpace(command) == "" || program == "" {
 		return ""
@@ -614,8 +591,7 @@ func deletesRuntime(cfg *config.Config, command, cwd string) string {
 		if found := rd.line(w, command, 0); found != "" {
 			return found
 		}
-		// What a bound of the reading left unread counts only when it names the program: in the command, in a file it reads, or in code
-		// handed to a program the floor can't read
+		// Exceeded inspection limits trigger runtimeUnread only when unread portions reference icebath.
 		if rd.unread && (rd.naming || unreadNames(cfg, cwd, command) || slices.ContainsFunc(rd.bigFiles, func(path string) bool {
 			return bigNames(path, maxBig)
 		})) {
@@ -631,20 +607,18 @@ func deletesRuntime(cfg *config.Config, command, cwd string) string {
 	return found
 }
 
-// Most bytes of a file larger than the floor reads whole that it reads for a name of the program, past which the file counts as naming it
+// Maximum bytes read from an oversized file while scanning for runtime identifiers.
 const maxBig = 64 << 20
 
-// Most words one brace expression of a command left unread is read out to for a name of the program, past which it counts as naming it
+// Maximum words expanded from an unread brace expression while scanning for runtime identifiers.
 const maxBraced = 1 << 20
 
-// Whether a command the floor left part of unread names the program: in any spelling its words have, in its text as a whole name, with the
-// quotes a shell takes off taken off, or in any word its braces expand to
+// unreadableNamesRuntime checks whether an uninspected command references icebath via word spellings, standalone identifiers, unquoted tokens, or brace expansions.
 func unreadNames(cfg *config.Config, cwd, command string) bool {
 	return NamesRuntime(cfg, cwd, true, command) || holdsName(unquoted(command)) || bracedNames(command)
 }
 
-// Whether a word some brace expression of the text expands to holds a name of the program, the expressions read out a word at a time up to
-// maxBraced, past which it counts as one
+// bracedNamesRuntime scans unquoted brace expressions up to maxBraces levels and maxBraced words for runtime identifiers.
 func bracedNames(text string) bool {
 	if !strings.Contains(text, "{") {
 		return false
@@ -678,46 +652,43 @@ func bracedNames(text string) bool {
 	return false
 }
 
-// A reading of the command for the floor
+// printed carries piped operands and text across pipeline segments.
 func newReading(l shell.Lexer, coarse bool, env func(string) string, command string) *reading {
 	return &reading{l: l, coarse: coarse, env: env, set: map[string]string{}, lists: map[string][]string{}, listsCut: map[string]bool{},
 		functions: map[string]string{}, aliases: map[string]string{}, homeKnown: !homeNamed.MatchString(command), written: map[string]*string{}}
 }
 
-// One reading of a command line for the floor
+// reading tracks environment, functions, aliases, cwd, recursion depth, unread flags, and written files across one command line evaluation.
 type reading struct {
 	l shell.Lexer
-	// The lexer ran out of its budget, so each part is read by its words alone and no lexer is used
+	// Lexer exceeded budget; fall back to word-level token scanning.
 	coarse bool
 	env    func(string) string
-	// Variables the line sets for the commands after them, the words a for loop sets one to in turn, and whether the words of a list were
-	// more than the reading reads
+	// Variables assigned earlier in the line, loop value lists, and truncated list flags.
 	set      map[string]string
 	lists    map[string][]string
 	listsCut map[string]bool
-	// Functions the line defines, by name, with their bodies, and aliases with what they stand for
+	// Functions and aliases defined inline in the command.
 	functions, aliases map[string]string
-	// Words a function the reading is in was called with, which $1, $@ and $* stand for
+	// Positional arguments ($1, $@, $*) inside the active function or set scope.
 	params []string
-	// HOME is not named in the line, so a ~ is the home of the profile's commands
+	// True while HOME has not been reassigned in the line, keeping tilde anchored to profile home.
 	homeKnown bool
-	// Folders the command at hand may run in, which pwd prints
+	// Active working directories reported by pwd.
 	here []string
-	// Shells the code at hand runs in below the one this process starts, as in sh -c or a script
+	// Nesting depth below the top-level shell (e.g. inside sh -c or script files).
 	shells int
-	// Times a bound of the reading left part of a word, a substitution or a listing unread, of them the times spell left spellings past
-	// maxSpellings, and whether a command that acts on files, processes, services or packages, or runs code, was left unread by one
+	// Counts of unread bounds encountered (including spell overflow) and whether an actionable command was unread.
 	cuts, truncations int
 	unread            bool
-	// Something left unread was found to name the program, such as code handed to an interpreter, and files too large to read whole
+	// Set when uninspected code or an oversized file matches a runtime identifier.
 	naming   bool
 	bigFiles []string
-	// Files an earlier command of the line wrote, by their canonical path, with what it wrote, nil when the floor can't tell
+	// Payloads written to canonical paths earlier in the line (nil means payload unknown).
 	written map[string]*string
 }
 
-// Variable as the command at hand reads it: one the line set, the parent of the shell this process starts, which is this process, or the
-// profile's
+// getenv returns active values for name across line assignments, process env, and profile config.
 func (rd *reading) getenv(name string) string {
 	if value, ok := rd.set[name]; ok {
 		return value
@@ -728,8 +699,7 @@ func (rd *reading) getenv(name string) string {
 	return rd.env(name)
 }
 
-// Values the variable may hold: each word of the list a for loop takes it through, otherwise the one it holds. A positional parameter holds
-// the word a function or set gave it, and $@ and $* each of them and all of them joined
+// expandVar returns active values for a named or positional shell variable.
 func (rd *reading) values(name string) []string {
 	switch {
 	case name == "@" || name == "*":
@@ -753,11 +723,11 @@ func (rd *reading) values(name string) []string {
 	return []string{rd.getenv(name)}
 }
 
-// A function definition: name () or function name, then the compound command that is its body
+// Matches shell function declarations (`name ()` or `function name`).
 var functionDefinition = regexp.MustCompile(`(?:^|[\s;&|(){}` + "`" + `])(?:function[ \t]+([A-Za-z_][A-Za-z0-9_.:-]*)(?:[ \t]*\(\s*\))?|` +
 	`([A-Za-z_][A-Za-z0-9_.:-]*)[ \t]*\(\s*\))\s*[{(]`)
 
-// Records the functions the text defines with their bodies, so a call of one reads its body, wherever in the text the call stands
+// collectFunctions records function bodies defined in text so later calls can evaluate them.
 func (rd *reading) define(text string) []string {
 	if !strings.Contains(text, "(") && !strings.Contains(text, "function") {
 		return nil
@@ -784,10 +754,9 @@ func (rd *reading) define(text string) []string {
 	return bodies
 }
 
-// The act on icebath's own program the line does, read part by part as the walk goes, empty when none. A function it defines is read as
-// run where it is defined, as a trap, a hook, command_not_found_handle or a later line may run it unnamed
+// line walks a command line segment-by-segment, tracking cwd/env transitions and scanning inline functions.
 func (rd *reading) line(w *walk, command string, depth int) string {
-	// A backslash before a newline joins the lines into one, so a word split across them is one word
+	// Join backslash-newline line continuations before lexing.
 	command = shell.JoinContinuations(command)
 	for _, body := range rd.define(command) {
 		if found, _ := rd.inline(w, body, []string{}, depth); found != "" {
@@ -801,7 +770,7 @@ func (rd *reading) line(w *walk, command string, depth int) string {
 			raw = strings.Fields(segment)
 		}
 		if len(raw) == 0 || len(raw) == 1 && raw[0] == `\` {
-			// After a | a newline or a lone \ still leaves the next command in the pipeline
+			// Trailing '|' followed by newline or line continuation keeps the next command inside the pipeline.
 			if w.joiner != "|" {
 				w.joiner = part.joiner
 			}
@@ -827,12 +796,12 @@ func (rd *reading) line(w *walk, command string, depth int) string {
 		}
 		words := unprefixed(raw)
 		if len(words) == 0 {
-			// Assignments alone still run, so a || after them skips what follows
+			// Standalone variable assignments succeed, so trailing '||' skips the next segment.
 			w.trusted = false
 			w.step(w.cwds, false, part.joiner)
 			continue
 		}
-		// A cd in a pipeline runs in a subshell of its own
+		// Commands after '|' execute inside a pipeline subshell.
 		cd := moves(raw) && w.joiner != "|" && part.joiner != "|"
 		found, reached, more := rd.part(w, segment, raw, cd, depth)
 		if found != "" {
@@ -840,14 +809,13 @@ func (rd *reading) line(w *walk, command string, depth int) string {
 		}
 		if cd {
 			c := directoryChange(raw, segment, rd.homeKnown, rd.getenv)
-			// Another command shares the part, as after a &, so the cd may run in the background
+			// Multiple commands in one segment (e.g. backgrounded '&') share execution control flow.
 			c.plain = c.plain && !more
 			moved, certain := w.after(c)
 			guesses := rd.destinations(w, raw)
 			w.step(capped(slices.Concat(moved, guesses, reached)), certain && len(guesses) == 0 && len(reached) == 0, part.joiner)
 		} else {
-			// The command may have made or removed folders, and a cd the walk does not follow, as in builtin cd or { cd ..; }, may have
-			// moved the shell to where it leads or to a folder only the shell knows
+			// Commands may create/remove directories, and unfollowed cd/pushd/popd can transition cwd arbitrarily.
 			w.trusted = false
 			next := w.cwds
 			if len(reached) > 0 || mentionsDirectoryChange(part.segment) {
@@ -862,8 +830,7 @@ func (rd *reading) line(w *walk, command string, depth int) string {
 	return ""
 }
 
-// Folders a cd, pushd or popd whose target only the shell expands may lead to, its target spelled with the variables, parameter forms and
-// substitutions the reading works out, from each folder the shell may be in
+// cdTargets resolves expanded cd/pushd/popd operands across current candidate directories.
 func (rd *reading) destinations(w *walk, words []string) []string {
 	if len(words) < 2 || !moves(words) || strings.ToLower(words[0]) == "popd" {
 		return nil
@@ -886,9 +853,7 @@ func (rd *reading) destinations(w *walk, words []string) []string {
 	return out
 }
 
-// Reads every command of the part, wherever it starts: after &, inside ( ), { }, $( ) and backquotes, after then, do, else and !. The first
-// one that acts on icebath's own program is the answer. reached: where a cd among them that the walk does not follow, or the code of an eval
-// or a sourced script, leaves the shell. more: the part runs more than one command
+// segmentAct inspects every command inside a parsed segment (subshells, loops, substitutions) and tracks unfollowed cwd transitions.
 func (rd *reading) part(w *walk, segment string, raw []string, cd bool, depth int) (found string, reached []string, more bool) {
 	piped := w.piped
 	w.piped = nil
@@ -913,11 +878,10 @@ func (rd *reading) part(w *walk, segment string, raw []string, cd bool, depth in
 		}
 		if len(plain) > 0 && moves(plain) {
 			if top && cd {
-				// The walk follows it
+				// Handled by the main cwd walk.
 				continue
 			}
-			// A cd the walk does not follow, in a subshell, a pipeline, a group, after a &, or behind builtin or command: where it leads,
-			// from every folder the shell may be in
+			// Unfollowed cd inside subshell, pipeline, group, background '&', or wrapper prefix.
 			c := directoryChange(plain, command[at:], rd.homeKnown, rd.getenv)
 			for _, cwd := range w.cwds {
 				reached = append(reached, toward(cwd, c.target))
@@ -953,8 +917,7 @@ func (rd *reading) part(w *walk, segment string, raw []string, cd bool, depth in
 	return "", reached, more
 }
 
-// What the files a command's redirections write hold once it ran, for a later command of the line that runs one: what it prints, or what
-// the floor can't tell. A file a shell, git or cron runs by itself later, a startup file, a hook or a crontab, is read as the code it holds
+// redirected records written file contents for later commands and evaluates deferred auto-run writes (shell rc, git hooks, cron).
 func (rd *reading) redirected(w *walk, command string, writes []string, out *printed, depth int) string {
 	if len(writes) == 0 {
 		return ""
@@ -977,12 +940,12 @@ func (rd *reading) redirected(w *walk, command string, writes []string, out *pri
 	return ""
 }
 
-// Startup files of shells and the files of hooks and cron, which run what they hold without being named again, by the parts of their path
+// Shell startup files, git hooks, and cron files executed automatically by filename.
 var runsLater = regexp.MustCompile(`(?i)(^|/)(\.bashrc|\.bash_profile|\.bash_login|\.bash_logout|\.profile|\.zshrc|\.zshenv|\.zprofile|\.zlogin|` +
 	`\.zlogout|\.kshrc|\.mkshrc|\.cshrc|\.tcshrc|\.login|\.logout|\.envrc|bash\.bashrc|profile(\.d/[^/]+)?|config\.fish|conf\.d/[^/]+\.fish|` +
 	`[^/]*profile\.ps1|\.git/hooks/[^/]+|cron\.(d|daily|hourly|weekly|monthly)/[^/]+|crontab|spool/cron/.+|crontabs/.+)$`)
 
-// Whether a path is a file a shell, git or cron runs what it holds from by itself, or the file BASH_ENV or ENV names
+// runsLater reports whether target is an auto-run shell startup file, git hook, crontab, or BASH_ENV/ENV file.
 func (rd *reading) runsLater(w *walk, target string) bool {
 	path := filepath.ToSlash(native(target))
 	if runsLater.MatchString(path) {
@@ -996,7 +959,7 @@ func (rd *reading) runsLater(w *walk, target string) bool {
 	return false
 }
 
-// The act of code a file or a setting holds that runs later, read as a command line of a shell of its own
+// code evaluates deferred file or config shell code inside a sub-shell.
 func (rd *reading) code(w *walk, text string, depth int) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
@@ -1012,12 +975,10 @@ func (rd *reading) code(w *walk, text string, depth int) string {
 	return found
 }
 
-// Characters that start or end a command inside a part, which the word reading of a line too complex for the lexer splits at
+// Delimiters used by the word-level fallback scanner when lexer limits are exceeded.
 const coarseBreaks = "&()`{}"
 
-// Reads a part of a line too complex for the lexer's budget by its words alone: without the lexer the reading can't tell where a command
-// starts after &, inside ( ), { }, $( ) or backquotes, or after a keyword, so every word is read as the start of one, the text inside a
-// substitution a quoted word holds read as a line of its own, and the redirections of the part as written by its first
+// wordPart inspects a fallback word-level command slice (when lexing fails) and evaluates quoted substitutions and redirects.
 func (rd *reading) coarsePart(w *walk, segment string, cd bool, piped *printed, depth int) (string, []string, bool) {
 	all, err := shell.SplitPunct(segment, coarseBreaks+"<>", false)
 	if err != nil {
@@ -1053,7 +1014,7 @@ func (rd *reading) coarsePart(w *walk, segment string, cd bool, piped *printed, 
 			w.piped = out
 		}
 	}
-	// A substitution inside a quoted word still runs
+	// Quoted words can still contain active command substitutions.
 	for _, word := range words {
 		for _, code := range substitutions(word) {
 			if depth >= maxDepth {
@@ -1070,7 +1031,7 @@ func (rd *reading) coarsePart(w *walk, segment string, cd bool, piped *printed, 
 	return "", nil, false
 }
 
-// Code of the $( ) and backquote substitutions a word holds, outside single quotes
+// embeddedSubstitutions extracts shell code inside $(...) and backtick substitutions outside single quotes.
 func substitutions(word string) []string {
 	var out []string
 	for i := 0; i < len(word); i++ {
@@ -1096,7 +1057,7 @@ func substitutions(word string) []string {
 	return out
 }
 
-// Words of a command as written, without its redirections, the paths its redirections write and the text a here-string hands it
+// splitRedirects separates command arguments from redirect write targets and here-string input.
 func (rd *reading) tokens(command string) (words, writes []string, here string) {
 	if rd.coarse {
 		all, err := shell.SplitPunct(command, "<>", false)
@@ -1168,21 +1129,20 @@ func (rd *reading) tokens(command string) (words, writes []string, here string) 
 	return words, writes, here
 }
 
-// Name a command word runs, as a shell finds it: the last part of its path, in lower case, without the .exe windows adds
+// verbName normalizes a command word to its lowercase basename without .exe.
 func commandName(word string) string {
 	word = strings.ReplaceAll(word, `\`, "/")
 	return strings.TrimSuffix(strings.ToLower(word[strings.LastIndex(word, "/")+1:]), ".exe")
 }
 
-// What a command prints into the pipe after it, read only when a command after the pipe reads it: the paths xargs hands on as operands, and
-// the text a shell reading its stdin runs
+// pipeOutput evaluates piped output only when a downstream command consumes it (xargs operands or piped shell execution).
 type printed struct {
 	of func() (items []string, text string)
-	// Part of what it prints was left unread by a bound of the reading
+	// Output truncation occurred due to inspection limits.
 	cut bool
 }
 
-// What the command prints, the reading at hand counting a part left unread as its own
+// read captures piped output items and records unread-bound truncation on the active reading.
 func (p *printed) read(rd *reading) ([]string, string) {
 	items, text := p.of()
 	if p.cut {
@@ -1191,17 +1151,17 @@ func (p *printed) read(rd *reading) ([]string, string) {
 	return items, text
 }
 
-// What commands named so do to the paths their words name
+// File-mutating command verb categories mapped to runtime impact.
 const (
-	// Each operand is deleted
+	// Delete each target operand.
 	deletes = iota + 1
-	// Each operand is rewritten in place, emptied, made a link, or changed so the system may not run it
+	// Mutate, truncate, link, or chmod permissions on operands.
 	rewrites
-	// Each source leaves its place, and the destination is replaced
+	// Move sources and replace destinations.
 	relocates
-	// The destination is replaced or written into
+	// Overwrite or write into destination.
 	copies
-	// As copies, and without -s each source gains a hard link through which a later write rewrites it
+	// Install/copy targets or create hard links to writable targets.
 	links
 )
 
@@ -1218,12 +1178,10 @@ var verbs = map[string]int{
 	"ln":  links, "link": links,
 }
 
-// The coreutils verbs a g before the name also runs, as macOS names GNU's
+// GNU coreutils aliases prefixed with 'g' (e.g. on macOS).
 var gnuPrefixed = strs.Set("rm", "rmdir", "unlink", "shred", "truncate", "tee", "chmod", "chown", "chgrp", "mv", "cp", "install", "ln", "link")
 
-// The act one command does on icebath's own program, its service or its process, its words as written, the paths its redirections write, a
-// here-string it reads, and whether xargs runs it with the items the command before the pipe prints. same: where the code of an eval or a
-// sourced script leaves the shell. out: what it prints into a pipe after it
+// commandAct inspects one command invocation (arguments, redirects, here-string, piped xargs/stdin) and returns runtime impact, updated cwd/env, and piped output.
 func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool, piped *printed, depth int) (found string, same []string,
 	out *printed) {
 	for _, target := range writes {
@@ -1233,7 +1191,7 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 			return runtimeReplaced, nil, nil
 		}
 		if rd.cuts > before {
-			// A file the command writes is past what the reading reads
+			// Redirect target exceeded inspection bounds.
 			rd.unread = true
 		}
 	}
@@ -1241,7 +1199,7 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 		return "", nil, nil
 	}
 	args := words[1:]
-	// An alias the line defined stands for its text in front of the rest of the command, read in this shell
+	// Expand inline aliases as a leading command prefix before re-evaluating.
 	if text, ok := rd.aliases[words[0]]; ok {
 		delete(rd.aliases, words[0])
 		defer func() { rd.aliases[words[0]] = text }()
@@ -1259,7 +1217,7 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 	before := rd.cuts
 	names := rd.spell(words[0], depth)
 	if rd.cuts > before {
-		// The program the command runs is past what the reading reads
+		// Command word expansion exceeded inspection bounds.
 		rd.unread = true
 	}
 	for _, spelled := range names {
@@ -1267,7 +1225,7 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 		if name == "" {
 			continue
 		}
-		// A function the line defined runs its body in this shell with the words it is called with
+		// Inline function invocation expands its body with positional arguments inside this shell.
 		if body, ok := rd.functions[spelled.text]; ok {
 			params := []string{}
 			for _, arg := range args {
@@ -1283,12 +1241,12 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 		switch {
 		case found != "" || rd.cuts == start:
 		case printers[name]:
-			// What it prints is cut, which counts for the command that reads it
+			// Piped output truncation matters for downstream consumers.
 			if out != nil {
 				out.cut = true
 			}
 		case readNames[name] || pythons.MatchString(name):
-			// A command the floor reads that one of its bounds kept from reading whole
+			// Inspection bounds prevented full scanning of this actionable command.
 			rd.unread = true
 		}
 		if found != "" || same != nil || out != nil {
@@ -1298,16 +1256,14 @@ func (rd *reading) act(w *walk, words, writes []string, here string, xargs bool,
 	return "", nil, nil
 }
 
-// Runs a reading of code nested in the command at hand, whose own commands count what the bounds of the reading left unread of them, so
-// the command around it does not count it again
+// apart isolates unread-bound tracking to a nested code block so parent commands do not double-count.
 func (rd *reading) apart(read func()) {
 	cuts, truncations := rd.cuts, rd.truncations
 	read()
 	rd.cuts, rd.truncations = cuts, truncations
 }
 
-// Reads code that runs in the shell at hand, as an alias's text or a function's body, with the words a function was called with: the act
-// it does, and where it leaves the shell. Past maxDepth it is unread
+// inlineCode evaluates aliases or function bodies within the current shell context up to maxDepth.
 func (rd *reading) inline(w *walk, code string, params []string, depth int) (string, []string) {
 	if depth >= maxDepth {
 		if strings.TrimSpace(code) != "" {
@@ -1329,8 +1285,7 @@ func (rd *reading) inline(w *walk, code string, params []string, depth int) (str
 	return "", inner.cwds
 }
 
-// Commands whose words the floor reads for an act on icebath's own program or for code they run, so a word of theirs left unread leaves
-// the command unread
+// actionableCommands list commands with arguments that can harm runtime files, processes, services, packages, or execute nested code.
 var readNames = func() map[string]bool {
 	out := strs.Set("find", "dd", "curl", "wget", "sed", "perl", "ruby", "gawk", "awk", "go", "robocopy", "fsutil", "kill", "pkill", "skill",
 		"killall", "taskkill", "tskill", "stop-process", "spps", "wmic", "systemctl", "launchctl", "sc", "net", "stop-service", "restart-service",
@@ -1368,14 +1323,13 @@ var readNames = func() map[string]bool {
 	return out
 }()
 
-// Variables whose value a shell, git or another program runs as a command, or reads a file of commands from, BASH_ENV and ENV
+// Shell, prompt, and env variables with values that can trigger execution or source external files.
 var commandVariables = strs.Set("PROMPT_COMMAND", "PS0", "PS1", "PS2", "PS4", "PROMPT", "RPROMPT", "RPS1", "EDITOR", "VISUAL", "PAGER",
 	"MANPAGER", "GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS", "GIT_EXTERNAL_DIFF",
 	"SSH_ASKPASS", "SUDO_ASKPASS", "LESSOPEN", "LESSCLOSE", "BROWSER", "FCEDIT", "SYSTEMD_EDITOR", "SYSTEMD_PAGER", "PSQL_EDITOR",
 	"PSQL_PAGER", "BASH_ENV", "ENV")
 
-// The act of what the assignments of a part set that a shell or a program runs: a command a variable holds, the substitutions of a prompt,
-// the code of the file BASH_ENV or ENV names
+// assignmentAct inspects assigned command variables, prompt command substitutions, and BASH_ENV/ENV targets.
 func (rd *reading) assigned(w *walk, raw []string, depth int) string {
 	for _, word := range raw {
 		if !shell.Assigns(word) {
@@ -1399,7 +1353,7 @@ func (rd *reading) assigned(w *walk, raw []string, depth int) string {
 			}
 			continue
 		case strings.HasPrefix(name, "PS") || strings.Contains(name, "PROMPT") && name != "PROMPT_COMMAND" || name == "RPS1":
-			// A prompt runs the substitutions its value holds each time it is shown, quoted as it was assigned or not
+			// Prompt strings execute embedded substitutions whenever displayed.
 			code = strings.Join(substitutions(value), "\n")
 		}
 		if found := rd.code(w, code, depth); found != "" {
@@ -1409,10 +1363,10 @@ func (rd *reading) assigned(w *walk, raw []string, depth int) string {
 	return ""
 }
 
-// Commands that only print, whose words left unread leave what they print unread, which counts for the command that reads it
+// Output-only builtins where uninspected words propagate unread status to downstream pipe readers.
 var printers = strs.Set("echo", "printf", "cat", "ls", "dir")
 
-// The act of a command run by the name, the word it was spelled from, and its arguments as written
+// verbAct dispatches by normalized command verb and returns any runtime action, cwd/env transition, and piped output.
 func (rd *reading) named(w *walk, name, word string, args []string, extra []spelling, here string, piped *printed, depth int) (string, []string,
 	*printed) {
 	verb := verbs[name]
@@ -1432,7 +1386,7 @@ func (rd *reading) named(w *walk, name, word string, args []string, extra []spel
 			return runtimeReplaced, nil, nil
 		}
 		if name == "tee" {
-			// tee writes what it reads into each file, which a later command of the line, or a shell by itself, may run
+			// tee writes stdin content to files, which later commands or auto-run hooks may execute.
 			var text *string
 			if piped != nil {
 				_, read := piped.read(rd)
@@ -1476,7 +1430,7 @@ func (rd *reading) named(w *walk, name, word string, args []string, extra []spel
 		if rd.hits(w, downloads) {
 			return runtimeReplaced, nil, nil
 		}
-		// What a download writes the floor can't tell, so a later command of the line that runs it is unread
+		// Downloaded file contents cannot be verified statically, so downstream executions mark unread.
 		for _, path := range downloads {
 			rd.wrote(w, path.text, nil, false)
 		}
@@ -1518,7 +1472,7 @@ func (rd *reading) named(w *walk, name, word string, args []string, extra []spel
 	return rd.carried(w, name, word, args, here, piped, depth)
 }
 
-// Spellings of the words the command reads as operands: every word but its options, every word after --
+// operands returns all spellings of non-flag arguments (or all arguments after '--').
 func (rd *reading) operands(args []string, depth int) []spelling {
 	var out []spelling
 	options := true
@@ -1536,7 +1490,7 @@ func (rd *reading) operands(args []string, depth int) []spelling {
 	return out
 }
 
-// Texts of the spellings
+// literals returns the plain text strings of spellings.
 func texts(spellings []spelling) []string {
 	out := make([]string, len(spellings))
 	for i, s := range spellings {
@@ -1545,8 +1499,7 @@ func texts(spellings []spelling) []string {
 	return out
 }
 
-// Whether a spelled path names a guarded path: an absolute one as it is, a relative one from every folder the shell may be in, a pattern
-// also as each file it matches there
+// spelledTargetsRuntime reports whether an expanded operand spelling (absolute, cwd-relative, or glob) matches a guarded path.
 func (rd *reading) hits(w *walk, spellings []spelling) bool {
 	bases := w.bases()
 	for _, s := range spellings {
@@ -1571,11 +1524,10 @@ func (rd *reading) hits(w *walk, spellings []spelling) bool {
 	return false
 }
 
-// Entries of folders one glob reads, past which the rest of what it matches is left unread
+// Maximum directory entries enumerated per glob expansion before marking excess unread.
 const maxGlobbed = 1 << 18
 
-// Every file a pattern matches, folder by folder, reading at most maxGlobbed entries of the folders it walks, and whether that is all of
-// them. A folder is never waited on
+// globMatches expands pattern against disk directories up to maxGlobbed entries without blocking on special files.
 func globbed(pattern string) ([]string, bool) {
 	pattern = filepath.Clean(pattern)
 	volume := filepath.VolumeName(pattern)
@@ -1605,7 +1557,7 @@ func globbed(pattern string) ([]string, bool) {
 			read += len(names)
 			whole = whole && all
 			for _, name := range names {
-				// A dot file counts too, as dotglob matches it
+				// Include dot files to match dotglob behavior.
 				if ok, _ := filepath.Match(part, name); ok {
 					next = append(next, filepath.Join(path, name))
 				}
@@ -1625,7 +1577,7 @@ func globbed(pattern string) ([]string, bool) {
 	return out, whole
 }
 
-// Whether a file the pattern matches is guarded, a pattern matching more than the floor reads counted as unread
+// matchedPatternRuntime checks disk glob matches for pattern and marks unread when maxGlobbed is exceeded.
 func (rd *reading) globGuards(pattern string, guards func(string) bool) bool {
 	matches, whole := globbed(pattern)
 	if !whole {
@@ -1634,7 +1586,7 @@ func (rd *reading) globGuards(pattern string, guards func(string) bool) bool {
 	return slices.ContainsFunc(matches, guards)
 }
 
-// Whether a pattern made whole matches a guarded path or a folder above one as it is spelled, whether or not the files can be listed
+// globMatchesProtected reports whether pattern matches any guarded path or ancestor string directly.
 func patternGuards(pattern string) bool {
 	if abs, err := filepath.Abs(pattern); err == nil {
 		pattern = abs
@@ -1653,7 +1605,7 @@ func patternGuards(pattern string) bool {
 	return false
 }
 
-// Whether a short option bundle of the words holds the letter, or one of the long options is there
+// hasFlag reports whether any short option bundle contains short, or long matches a long option.
 func hasOption(args []string, letter byte, long ...string) bool {
 	for _, arg := range args {
 		if arg == "--" {
@@ -1667,8 +1619,7 @@ func hasOption(args []string, letter byte, long ...string) bool {
 	return false
 }
 
-// Whether a move, copy, install or link reaches a guarded path: a source of a move leaves its place, a hard link to a source is a way to
-// rewrite it later, and the destination, a folder -t names or the last operand, is replaced, or written into under each source's name
+// touchesProtectedDest checks mv/cp/install/ln sources and destinations (including -t targets and hard links) against guarded paths.
 func (rd *reading) transfers(w *walk, name string, verb int, args []string, extra []spelling, depth int) bool {
 	var spelledArgs []string
 	for _, arg := range args {
@@ -1713,7 +1664,7 @@ func (rd *reading) transfers(w *walk, name string, verb int, args []string, extr
 		return true
 	}
 	if name == "ln" && target == "" {
-		// ln with one operand links it into the folder the shell is in, under its own name
+		// Single-operand ln links into the current working directory using the source basename.
 		for _, source := range sources {
 			if rd.hits(w, []spelling{{text: filepath.Base(native(source.text))}}) {
 				return true
@@ -1755,7 +1706,7 @@ func (rd *reading) transfers(w *walk, name string, verb int, args []string, extr
 				}
 				listed, whole := listing(path)
 				if !whole {
-					// A folder with more entries than the floor reads, whose others may be hard links the copy writes through
+					// Directory exceeded maxListing entries, leaving unchecked potential hard links.
 					rd.cuts++
 				}
 				names = listed
@@ -1770,8 +1721,7 @@ func (rd *reading) transfers(w *walk, name string, verb int, args []string, extr
 	return false
 }
 
-// Whether copying the entries of a source folder into a destination lands one on a guarded path: the entry of the source named as the part
-// of a guarded path just under the destination, or any entry when the destination lies inside a guarded folder
+// dirCopyProtected checks whether copying source directory entries into dst overwrites a guarded target.
 func landsOnGuarded(source, dest string) bool {
 	into := canonical(dest)
 	for _, g := range guardedPaths() {
@@ -1794,16 +1744,16 @@ func landsOnGuarded(source, dest string) bool {
 	return false
 }
 
-// Whether a path is on another machine, as host:path in scp and rsync
+// isRemotePath reports whether path uses SCP/rsync remote host syntax (`host:path`).
 func remote(path string) bool {
 	colon := strings.IndexByte(path, ':')
 	return colon > 1 && !strings.ContainsAny(path[:colon], `/\`)
 }
 
-// Most entries of one folder the floor reads
+// Maximum entries listed per directory read.
 const maxListing = 1 << 16
 
-// Names of the entries of a folder, a folder only, never waited on, at most maxListing of them, and whether that is all of them
+// readDirNames reads up to maxListing entry names from a directory without blocking on non-directory paths.
 func listing(dir string) ([]string, bool) {
 	f, err := openFolder(dir)
 	if err != nil {
@@ -1817,7 +1767,7 @@ func listing(dir string) ([]string, bool) {
 	return names, err == nil || err == io.EOF
 }
 
-// Spellings of the paths find starts from: the words after its options and before its expression, the folder it runs in when none
+// findRoots returns expanded spellings of starting paths before find predicates (defaulting to current directory).
 func (rd *reading) roots(args []string, depth int) []spelling {
 	var out []spelling
 	i := 0
@@ -1846,8 +1796,7 @@ func (rd *reading) roots(args []string, depth int) []spelling {
 	return out
 }
 
-// The act of a find: -delete removes what it finds under its roots, and -exec, -execdir, -ok and -okdir run a command on each, read here with
-// {} standing for each root
+// findAction inspects find -delete and -exec/-execdir/-ok/-okdir commands substituting {} with each root.
 func (rd *reading) find(w *walk, args []string, depth int) string {
 	roots := rd.roots(args, depth)
 	for i := 0; i < len(args); i++ {
@@ -1862,7 +1811,7 @@ func (rd *reading) find(w *walk, args []string, depth int) string {
 				end++
 			}
 			if depth >= maxDepth {
-				// The command find runs on each file is nested deeper than the reading reads
+				// Embedded command exceeded recursion depth limit.
 				rd.unread = rd.unread || end > i+1
 			} else {
 				for _, root := range roots {
@@ -1884,8 +1833,7 @@ func (rd *reading) find(w *walk, args []string, depth int) string {
 	return ""
 }
 
-// Paths curl or wget writes what it downloads to: -o and -O of curl, with the name each address ends in for -O and --remote-name, and -O of
-// wget, in a folder --output-dir names
+// downloadOutputs extracts curl/wget download file paths from -o, -O, --remote-name, and --output-dir flags.
 func (rd *reading) downloads(name string, args []string, depth int) []spelling {
 	var out, urls []spelling
 	dir := ""
@@ -1936,7 +1884,7 @@ func (rd *reading) downloads(name string, args []string, depth int) []spelling {
 	return out
 }
 
-// Whether an editor of text rewrites its files in place: sed -i, perl -i and ruby -i in any bundle, gawk -i inplace
+// inplaceEdit reports whether sed/perl/ruby/gawk is invoked with in-place editing flags.
 func (rd *reading) inPlace(name string, args []string, depth int) bool {
 	var spelled []string
 	for _, arg := range args {
@@ -1948,7 +1896,7 @@ func (rd *reading) inPlace(name string, args []string, depth int) bool {
 	return hasOption(spelled, 'i', "--in-place")
 }
 
-// Whether go writes icebath's own program: go build -o naming it, or go install of a package of its name into the folder it lives in
+// goBuildsRuntime reports whether `go build -o` writes the guarded binary or `go install` replaces it in its bin directory.
 func (rd *reading) builds(w *walk, args []string, depth int) bool {
 	if len(args) == 0 {
 		return false
@@ -1999,8 +1947,7 @@ func (rd *reading) builds(w *walk, args []string, depth int) bool {
 	return false
 }
 
-// Whether robocopy writes a guarded path: the files it names, or every file of its source when it names none, copied into its destination,
-// which /MIR and /PURGE also clear of what the source lacks
+// robocopyProtected checks Windows robocopy file arguments (or /MIR//PURGE sync into guarded destination directories).
 func (rd *reading) robocopies(w *walk, args []string, depth int) bool {
 	var positional, switches []string
 	for _, arg := range args {
@@ -2039,7 +1986,7 @@ func (rd *reading) robocopies(w *walk, args []string, depth int) bool {
 	return false
 }
 
-// What echo or printf prints into a pipe: its operands as items, and as text with the escapes printf and echo -e read
+// printedByEcho returns operands and formatted text from echo or printf.
 func (rd *reading) prints(name string, args []string, depth int) *printed {
 	var items, words []string
 	for _, arg := range args {
@@ -2068,8 +2015,7 @@ func (rd *reading) prints(name string, args []string, depth int) *printed {
 	return &printed{of: func() ([]string, string) { return items, text }}
 }
 
-// What cat prints into a pipe, read when the pipe is read: the text of the files it names, from the folders the shell may be in now. A file
-// larger than the reading reads leaves it cut
+// printedByCat reads file contents for piped cat invocations from active working directories, marking oversized files as cut.
 func (rd *reading) catted(w *walk, args []string, depth int) *printed {
 	names, bases := texts(rd.operands(args, depth)), w.bases()
 	p := &printed{}
@@ -2094,7 +2040,7 @@ func (rd *reading) catted(w *walk, args []string, depth int) *printed {
 				}
 				content, ok, big := readText(full)
 				if big {
-					// What a file too large to read prints is read a piece at a time for the program's names when it counts
+					// Oversized files are scanned in chunks for runtime identifiers when downstream reads matter.
 					p.cut = true
 					rd.bigFiles = append(rd.bigFiles, full)
 				}
@@ -2109,8 +2055,7 @@ func (rd *reading) catted(w *walk, args []string, depth int) *printed {
 	return p
 }
 
-// What ls prints into a pipe, read when the pipe is read: the names in the folders it lists, the folder it runs in when it names none, and
-// each file it names
+// printedByLs returns directory entry names and listed file targets for piped ls commands.
 func (rd *reading) listed(w *walk, args []string, depth int) *printed {
 	operands, bases := texts(rd.operands(args, depth)), w.bases()
 	if len(operands) == 0 {
@@ -2140,8 +2085,7 @@ func (rd *reading) listed(w *walk, args []string, depth int) *printed {
 	return p
 }
 
-// Texts of a file a command runs as a script, read from every folder the shell may be in. One larger than the reading reads leaves the
-// reading unread
+// scriptFiles reads script contents across candidate working directories, marking oversized scripts as unread.
 func (rd *reading) files(w *walk, name string) []string {
 	path := native(name)
 	var out []string
@@ -2157,8 +2101,7 @@ func (rd *reading) files(w *walk, name string) []string {
 	return out
 }
 
-// Text of a file as a shell reads it, what an earlier command of the line wrote to it standing in its place. A file larger than the reading
-// reads, or one written with what the floor can't tell, leaves the reading unread, the large one kept to be read for names of the program
+// readScriptText reads a script or redirected file payload written earlier in the line, recording large paths on overflow.
 func (rd *reading) read(path string) (string, bool) {
 	if text, ok := rd.written[canonical(path)]; ok {
 		if text == nil {
@@ -2175,7 +2118,7 @@ func (rd *reading) read(path string) (string, bool) {
 	return text, ok
 }
 
-// Records what a command wrote to a file of the line, appended to what an earlier one wrote, nil when the floor can't tell
+// wrote records payloads redirected to canonical paths earlier in the line.
 func (rd *reading) wrote(w *walk, target string, text *string, appended bool) {
 	path := native(target)
 	for _, base := range w.bases() {
@@ -2193,7 +2136,7 @@ func (rd *reading) wrote(w *walk, target string, text *string, appended bool) {
 	}
 }
 
-// Texts of a file named from each of the folders, and whether one was larger than the reading reads
+// readFiles reads contents of a named file across candidate working directories, reporting oversized hits.
 func files(bases []string, name string) ([]string, bool) {
 	path := native(name)
 	var out []string
@@ -2212,17 +2155,16 @@ func files(bases []string, name string) ([]string, bool) {
 	return out, cut
 }
 
-// Bytes a compiled program starts with, which a shell never reads as a script: ELF, Mach-O, a fat Mach-O, PE, an ar archive, gzip and zip
+// Compiled executable and archive magic headers never executed as shell scripts.
 var binaryMagics = [][]byte{[]byte("\x7fELF"), {0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf}, {0xce, 0xfa, 0xed, 0xfe},
 	{0xcf, 0xfa, 0xed, 0xfe}, {0xca, 0xfe, 0xba, 0xbe}, []byte("MZ"), []byte("!<arch>"), {0x1f, 0x8b}, []byte("PK\x03\x04")}
 
-// Whether the bytes start as a compiled program or an archive does, a #! always counting as a script
+// isBinary reports whether data starts with binary/archive magic bytes while treating #! scripts as text.
 func compiled(data []byte) bool {
 	return !bytes.HasPrefix(data, []byte("#!")) && slices.ContainsFunc(binaryMagics, func(magic []byte) bool { return bytes.HasPrefix(data, magic) })
 }
 
-// Text of a file as a shell reads it, NUL bytes dropped as bash drops them. false when it can't be read, is no regular file, or starts as a
-// compiled program; big when it is larger than maxScript, which the reading never reads part of
+// readScript reads a non-binary regular file up to maxScript bytes, stripping NUL bytes like bash.
 func readText(path string) (text string, ok, big bool) {
 	data, ok, big := readBounded(path, maxScript)
 	if !ok || compiled(data) {
@@ -2231,9 +2173,7 @@ func readText(path string) (text string, ok, big bool) {
 	return terminal.Decode(bytes.ReplaceAll(data, []byte{0}, nil)), true, false
 }
 
-// The bytes of a regular file of this machine, at most limit of them, a path a command names being one the model chooses: a FIFO, a device
-// or anything else that is no regular file is never opened or waited on, and the size is read from the file opened. false when it can't be
-// read or is no regular file; big when it is larger than limit, which the floor never reads part of
+// readRegular reads up to limit bytes from a regular file without blocking on FIFOs or device nodes; sets big if larger.
 func readBounded(path string, limit int64) (data []byte, ok, big bool) {
 	f, info, err := openRegular(path)
 	if err != nil {
@@ -2253,8 +2193,7 @@ func readBounded(path string, limit int64) (data []byte, ok, big bool) {
 	return data, true, false
 }
 
-// Whether a file larger than the floor reads whole holds a name of the program in its first bytes up to limit, read a piece at a time, a
-// name split between two pieces read too. true too when it is larger than limit or can't be read, which the floor fails closed on
+// largeFileNamesRuntime scans an oversized file chunk-by-chunk up to limit bytes for runtime identifiers, failing closed on read errors or overflow.
 func bigNames(path string, limit int64) bool {
 	f, info, err := openRegular(path)
 	if err != nil {
@@ -2279,16 +2218,15 @@ func bigNames(path string, limit int64) bool {
 	}
 }
 
-// Text with the quotes and backslashes a shell takes off taken off, so a name a pair of empty quotes splits reads whole
+// dequote strips shell quotes and backslash escapes so split tokens like `ice""bath` still match runtime names.
 func unquoted(text string) string {
 	return strings.NewReplacer(`'`, "", `"`, "", `\`, "", "`", "").Replace(text)
 }
 
-// Shells that run a command string after -c, a script file named after their options, or what they read on stdin
+// Interactive and non-interactive shells that execute -c commands, script files, or stdin.
 var shells = strs.Set("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "yash", "posh", "rbash", "lksh", "pdksh", "oksh", "csh", "tcsh")
 
-// Whether the script a program word names is one a shell runs: text that starts with a #! of a shell, or with none, which bash hands to
-// itself
+// isShellScript reports whether a resolved binary word invokes a shell script (leading #! shell or plain text without binary header).
 func shellScript(text string) bool {
 	if !strings.HasPrefix(text, "#!") {
 		return true
@@ -2310,8 +2248,7 @@ func shellScript(text string) bool {
 	return shells[name] || name == "busybox"
 }
 
-// Programs that run the command after their own options and operands, beside the wrappers the lexer peels: each option that takes the next
-// word as its value, and the operands before the command
+// Wrapper commands paired with options that consume the next argument before the wrapped command.
 var runsRest = map[string]struct {
 	values      map[string]bool
 	positionals int
@@ -2352,16 +2289,14 @@ var runsRest = map[string]struct {
 	"parallel": {strs.Set("-j", "--jobs", "-S", "--sshlogin", "--joblog", "--results", "-a", "--arg-file", "--delay", "--timeout"), 0},
 }
 
-// The act of a command that runs other commands: the code a shell takes after -c, a script it reads from a file or from stdin, eval's words,
-// a sourced file, su and runuser -c, env -S, cmd /c, powershell's command, its encoded command and its file, wsl's command, a program word
-// that names a shell script, and the command a wrapper runs after its options. same: where an eval or a sourced script leaves the shell
+// codeRunnerAct inspects shells (-c/script/stdin), eval/source, su/env/cmd/powershell/wsl, script files, and command wrappers.
 func (rd *reading) carried(w *walk, name, word string, args []string, here string, piped *printed, depth int) (string, []string, *printed) {
 	run := func(text string, same bool) (string, []string) {
 		if strings.TrimSpace(text) == "" {
 			return "", nil
 		}
 		if depth >= maxDepth {
-			// Code nested deeper than the reading reads
+			// Nested command depth limit exceeded.
 			rd.unread = true
 			return "", nil
 		}
@@ -2381,7 +2316,7 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 		return "", nil
 	}
 	if !shells[name] && !carriers[name] && !wrapping(name) {
-		// A program word that names a script a shell runs, as ./clean.sh or a script found on the PATH
+		// Program word resolves directly to a shell script (such as ./clean.sh or a PATH entry).
 		if path := rd.lookPath(word); path != "" {
 			_, written := rd.written[canonical(path)]
 			if written || scriptHead(path) {
@@ -2446,7 +2381,7 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 		}
 		return "", nil, nil
 	case name == "alias":
-		// alias name=text, and fish's alias name text: the text runs wherever the name is a command after it, and is read as code now too
+		// Register inline aliases (POSIX `alias name=text` and fish `alias name text`) and check their command text.
 		for i, arg := range spelled {
 			alias, text, ok := strings.Cut(arg, "=")
 			if !ok && i == 0 && len(spelled) == 2 && !strings.HasPrefix(arg, "-") {
@@ -2489,7 +2424,7 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 		}
 		return "", nil, nil
 	case name == "set":
-		// set -- words, or set with a first word that is no option, gives the shell its positional parameters
+		// Positional `set` updates active $1, $@, and $* bindings.
 		for i, arg := range spelled {
 			if arg == "--" || !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
 				from := i
@@ -2530,7 +2465,7 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 		}
 		return "", nil, nil
 	case name == "sg":
-		// sg GROUP [-c] COMMAND runs its last word as a command
+		// `sg GROUP [-c] COMMAND` runs its last argument as a command.
 		if len(spelled) > 1 {
 			found, _ := run(spelled[len(spelled)-1], false)
 			return found, nil, nil
@@ -2610,7 +2545,7 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 		return "", nil, nil
 	}
 	if wrapper, ok := runsRest[name]; ok {
-		// The command the wrapper runs, read as a command of its own
+		// Evaluate the wrapped command as an independent command.
 		runs := func(rest []string) (found string, same []string, out *printed) {
 			rd.apart(func() {
 				if name == "parallel" {
@@ -2647,8 +2582,7 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 	return "", nil, nil
 }
 
-// The act of a command a wrapper runs, and for chroot, of it once more with each absolute path it names read under the new root, where the
-// system finds it
+// wrapAct evaluates a wrapped command and re-checks chroot targets with paths interpreted under the new root.
 func (rd *reading) rooted(runs func([]string) (string, []string, *printed), rest []string, root string, w *walk, depth int) (string, []string,
 	*printed) {
 	found, same, out := runs(rest)
@@ -2669,19 +2603,17 @@ func (rd *reading) rooted(runs func([]string) (string, []string, *printed), rest
 	return found, same, out
 }
 
-// Commands that run code they are handed beside the shells: eval, source, su, env -S, cmd, powershell, wsl, and the builtins that set
-// aliases and positional parameters the reading keeps
+// Builtins and commands (other than shells) that execute code or update aliases/positional parameters.
 var carriers = strs.Set("eval", "source", ".", "su", "runuser", "script", "sg", "env", "cmd", "powershell", "pwsh", "wsl", "alias", "set-alias",
 	"new-alias", "sal", "nal", "set")
 
-// Whether the program runs the command after its own options and operands
+// isWrapper reports whether verb executes the remaining arguments after its options and operands.
 func wrapping(name string) bool {
 	_, ok := runsRest[name]
 	return ok
 }
 
-// Whether a file starts the way a script a shell runs does: not as a compiled program, and with a #! of a shell or none. NUL bytes do not
-// keep bash or dash from running the rest
+// looksLikeScript reports whether data is non-binary and starts with a shell #! or plain text (allowing bash/dash tolerance of NUL bytes).
 func scriptHead(path string) bool {
 	f, _, err := openRegular(path)
 	if err != nil {
@@ -2693,7 +2625,7 @@ func scriptHead(path string) bool {
 	return n > 0 && !compiled(head[:n]) && shellScript(string(bytes.ReplaceAll(head[:n], []byte{0}, nil)))
 }
 
-// The act of GNU parallel: its command run with each argument after :::, or alone when it has none
+// parallelAct evaluates GNU parallel commands paired with ::: arguments.
 func (rd *reading) parallel(w *walk, args []string, depth int) (string, []string, *printed) {
 	at := slices.IndexFunc(args, func(arg string) bool { return rd.first(arg, depth) == ":::" })
 	if at < 0 {
@@ -2707,7 +2639,7 @@ func (rd *reading) parallel(w *walk, args []string, depth int) (string, []string
 	return "", nil, nil
 }
 
-// Code of a powershell -EncodedCommand: base64 of UTF-16LE text. Empty when it is not
+// decodeEncodedCommand decodes base64 UTF-16LE PowerShell -EncodedCommand payloads, returning "" if invalid.
 func decodedCommand(encoded string) string {
 	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
 	if err != nil || len(data)%2 != 0 {
@@ -2720,8 +2652,7 @@ func decodedCommand(encoded string) string {
 	return string(utf16.Decode(units))
 }
 
-// Path a program word runs: the word itself when it names a path, otherwise the first file of its name, with an extension of PATHEXT on
-// windows, in a folder of the PATH of the profile's commands. Empty when none is found
+// resolveProgram locates an executable path (or PATHEXT entry on Windows) from PATH directories.
 func (rd *reading) lookPath(word string) string {
 	if word == "" {
 		return ""
@@ -2746,7 +2677,7 @@ func (rd *reading) lookPath(word string) string {
 	return found[0]
 }
 
-// Every file of the name in a folder of the PATH of the profile's commands, with an extension of PATHEXT on windows
+// resolveAllPrograms finds all matching executable paths for word in PATH directories (including PATHEXT extensions on Windows).
 func (rd *reading) lookAll(name string) []string {
 	exts := []string{""}
 	if runtime.GOOS == "windows" {
@@ -2766,15 +2697,14 @@ func (rd *reading) lookAll(name string) []string {
 	return out
 }
 
-// The identity of this process that a kill may name: its id, its group and session, its user and group, and the names and command line a
-// process killer matches
+// processIdentity stores cached identifiers for this process (PID, PGID, SID, UID/GID, names, command lines) used by signal/kill checks.
 type self struct {
 	pid, group, session, uid, gid int
 	users, names                  []string
 	cmdline                       []string
 }
 
-// This process as a killer sees it, read once
+// currentProcess collects process identity metadata once for kill and pkill matching.
 var own = sync.OnceValue(func() self {
 	s := self{pid: os.Getpid(), group: processGroup(), session: processSession(), uid: os.Getuid(), gid: os.Getgid(), users: []string{strconv.Itoa(os.Getuid())}}
 	if u, err := user.Current(); err == nil {
@@ -2811,15 +2741,13 @@ var own = sync.OnceValue(func() self {
 	return s
 })
 
-// Signals that kill nothing: 0 asks whether a process is there
+// Signals that probe existence without terminating the target (e.g. 0).
 func harmless(signal string) bool {
 	signal = strings.ToUpper(strings.TrimPrefix(strings.TrimPrefix(signal, "-"), "SIG"))
 	return signal == "0"
 }
 
-// Whether a kill reaches this process: kill of its id, of every process with -1 or of its group, pkill and pgrep's kin by a pattern, user,
-// group, session, parent or pid file that picks it, killall by its name or by its user alone, taskkill, Stop-Process, tskill and wmic by its id
-// or image name
+// processStopAct checks kill, pkill, pgrep-like killall, taskkill, Stop-Process, tskill, and wmic invocations targeting this process or its group.
 func (rd *reading) kills(name string, args []string, depth int) bool {
 	if !killers[name] {
 		return false
@@ -2917,17 +2845,17 @@ func (rd *reading) kills(name string, args []string, depth int) bool {
 	return false
 }
 
-// A process wmic names in its where clause, by id or by name
+// Matches WMIC `where` clauses targeting a process by ID or name.
 var wmicTarget = regexp.MustCompile(`(processid|name)\s*=\s*['"]?([^'"\s)]+)`)
 
-// Commands that kill processes, and those that stop services
+// Process-killing and service-management command names.
 var (
 	killers  = strs.Set("kill", "pkill", "pgrep", "skill", "killall", "taskkill", "tskill", "stop-process", "spps", "wmic")
 	stoppers = strs.Set("systemctl", "launchctl", "sc", "net", "stop-service", "spsv", "restart-service", "suspend-service", "remove-service",
 		"set-service", "sv", "service", "rc-service", "rc-update")
 )
 
-// Whether a name, a pattern with * or ?, picks this process, case folded where the system does
+// wildcardMatchesProcess reports whether pattern (* or ?) matches any process name for this runtime.
 func namesMatch(pattern string, me self, fold bool) bool {
 	for _, name := range me.names {
 		p, n := pattern, name
@@ -2941,8 +2869,7 @@ func namesMatch(pattern string, me self, fold bool) bool {
 	return false
 }
 
-// Whether pkill picks this process: every selector it is given names it, and its pattern, an extended regular expression, matches its name,
-// or its command line with -f, when it has one
+// pkillMatches reports whether all pkill filters (pattern, regex, user, group, session, parent, pidfile) select this process.
 func (rd *reading) pkill(args []string, me self) bool {
 	values := strs.Set("-g", "--pgroup", "-G", "--group", "-P", "--parent", "-s", "--session", "-t", "--terminal", "-u", "--euid", "-U", "--uid",
 		"-F", "--pidfile", "--ns", "--nslist", "-d", "--delimiter", "--signal", "-O", "--older", "-r", "--runstates", "--cgroup")
@@ -3041,11 +2968,11 @@ func (rd *reading) pkill(args []string, me self) bool {
 	matched := slices.ContainsFunc(subjects, func(subject string) bool {
 		return err == nil && re.MatchString(subject) || err != nil && strings.Contains(subject, pattern[0])
 	})
-	// -v picks every process the pattern does not match
+	// -v negates the pattern match.
 	return matched != inverse
 }
 
-// Whether killall picks this process: by its name, a regular expression with -r, or every process of its user when it names none
+// killallMatches reports whether killall filters (name, -r regex, or user) select this process.
 func killall(args []string, me self) bool {
 	values := strs.Set("-s", "--signal", "-u", "--user", "-o", "--older-than", "-y", "--younger-than", "-n", "--ns", "-Z", "--context")
 	regex, ignore := false, false
@@ -3099,24 +3026,23 @@ func killall(args []string, me self) bool {
 	return false
 }
 
-// systemctl verbs that stop a unit, keep it from starting again, or change it in place, and those that stop every unit of the manager
+// systemctl subcommands that stop, mask, edit, or tear down a unit or user session.
 var (
 	unitStops = strs.Set("stop", "restart", "try-restart", "condrestart", "reload-or-restart", "try-reload-or-restart", "force-reload", "kill",
 		"disable", "mask", "freeze", "set-property", "clean", "revert", "edit", "link", "preset", "reenable")
 	managerStops = strs.Set("isolate", "exit", "soft-reboot", "rescue", "emergency", "halt", "poweroff", "reboot", "kexec", "default")
-	// systemctl options that take the next word as their value
+	// systemctl flags consuming the next argument.
 	systemctlValues = strs.Set("-t", "--type", "-p", "--property", "-s", "--signal", "--kill-whom", "--kill-value", "-H", "--host", "-M",
 		"--machine", "--root", "--state", "--job-mode", "--what", "--timestamp", "-n", "--lines", "-o", "--output", "--image", "--preset-mode",
 		"--boot-loader-menu", "--boot-loader-entry", "--reboot-argument", "--drop-in", "--when")
-	// launchctl verbs that stop or unload a job
+	// launchctl verbs that stop or unload a job.
 	launchctlStops = strs.Set("stop", "kill", "bootout", "unload", "remove", "disable")
-	// runit sv verbs that leave a service down or signal it
+	// runit `sv` verbs that stop, disable, or signal a service.
 	svStops = strs.Set("down", "d", "stop", "kill", "k", "exit", "x", "restart", "t", "term", "force-stop", "force-restart", "force-shutdown",
 		"force-reload", "shutdown", "interrupt", "i", "hup", "h", "alarm", "a", "quit", "q", "usr1", "1", "usr2", "2", "pause", "p", "once", "o")
 )
 
-// Whether a command stops, restarts, kills, disables or changes in place the service that runs this process: systemctl and its unit, launchctl
-// and its job, sc and net and PowerShell's service cmdlets and the windows service, sv and its runit service, service and rc-service
+// serviceStopAct checks systemctl, launchctl, sc, net, PowerShell service cmdlets, sv, service, and rc-service invocations targeting this process's service.
 func (rd *reading) stopsService(name string, args []string, depth int) bool {
 	if !stoppers[name] {
 		return false
@@ -3198,14 +3124,13 @@ func (rd *reading) stopsService(name string, args []string, depth int) bool {
 	return false
 }
 
-// One way the shell may spell a word: the text the program gets, and whether an unquoted *, ? or [ in it is left to match files
+// spelling represents one expanded word candidate alongside whether unquoted glob characters remain active.
 type spelling struct {
 	text string
 	glob bool
 }
 
-// The first spelling of a word, empty when it has none. Spellings past maxSpellings never change the first, so leaving them unread does
-// not count
+// first returns the primary spelling of a word (ignoring maxSpellings overflow because excess spellings cannot change it).
 func (rd *reading) first(word string, depth int) string {
 	cuts, truncations := rd.cuts, rd.truncations
 	spelled := rd.spell(word, depth)
@@ -3220,9 +3145,7 @@ func (rd *reading) first(word string, depth int) string {
 	return ""
 }
 
-// Ways a word, as written, reaches the program: its braces, ~, variables, parameter forms and the substitutions the reading can work out put
-// in, quotes and escapes taken off, an unquoted expansion split into its fields. A part the reading cannot work out is left empty. At most
-// maxSpellings, the rest counted as unread
+// spell expands braces, ~, variables, parameter forms, and command substitutions in word up to maxSpellings entries, stripping quotes and escapes.
 func (rd *reading) spell(word string, depth int) []spelling {
 	var out []spelling
 	alternatives, whole := braced(word, 0)
@@ -3239,14 +3162,13 @@ func (rd *reading) spell(word string, depth int) []spelling {
 	return out
 }
 
-// Counts spellings left past maxSpellings as unread
+// noteSpells records spell overflow bounds when word expansions exceed maxSpellings.
 func (rd *reading) truncate() {
 	rd.cuts++
 	rd.truncations++
 }
 
-// The words brace expansion makes of a word, {a,b} and {1..3} outside quotes, nested and one after another, at most maxSpellings, and
-// whether that is all of them
+// expandBraces expands unquoted {a,b} and {1..3} brace expressions up to maxSpellings.
 func braced(word string, level int) ([]string, bool) {
 	open, end, items := braceAt(word)
 	if open < 0 {
@@ -3271,7 +3193,7 @@ func braced(word string, level int) ([]string, bool) {
 	return out, true
 }
 
-// Where the first brace expression of a word outside quotes opens and closes, and the words it stands for. -1 when there is none
+// firstBrace finds the first unquoted brace expression in word and returns its bounds and expanded alternatives.
 func braceAt(word string) (open, end int, items []string) {
 	for i := 0; i < len(word); i++ {
 		switch c := word[i]; {
@@ -3324,7 +3246,7 @@ func braceAt(word string) (open, end int, items []string) {
 	return -1, -1, nil
 }
 
-// Words of a brace sequence such as 1..5, a..e or 1..10..2, nil when it is none, one past maxSpellings when it has more
+// braceSequence expands numeric or alphabetic range sequences (e.g. 1..5, a..e, 1..10..2) up to maxSpellings.
 func sequenceOf(text string) []string {
 	parts := strings.Split(text, "..")
 	if len(parts) < 2 || len(parts) > 3 {
@@ -3364,7 +3286,7 @@ func sequenceOf(text string) []string {
 	return out
 }
 
-// Offset of the ) or } closing the ( or { at open, quotes and nesting read, -1 when it does not close
+// matchingDelimiter locates the closing ')' or '}' for an opener at open, respecting nested delimiters and quotes.
 func closing(text string, open int) int {
 	want, nest := byte(')'), byte('(')
 	if text[open] == '{' {
@@ -3399,7 +3321,7 @@ func closing(text string, open int) int {
 	return -1
 }
 
-// Spellings of one word without braces: the alternatives of each expansion in it crossed, at most maxSpellings
+// expandWord combines variable, parameter, tilde, and command-substitution alternatives across a single word up to maxSpellings.
 func (rd *reading) spellOne(word string, depth int) []spelling {
 	outs := []string{""}
 	glob := false
@@ -3513,7 +3435,7 @@ func (rd *reading) spellOne(word string, depth int) []spelling {
 	return out
 }
 
-// Home a ~ at the start of a word names: the profile's command home for ~, the user's for ~name. false for ~+, ~- and a user not known
+// expandTilde resolves leading ~ (profile home) or ~user, returning false for ~+, ~-, or unknown users.
 func (rd *reading) tilde(name string) (string, bool) {
 	switch name {
 	case "":
@@ -3531,8 +3453,7 @@ func (rd *reading) tilde(name string) (string, bool) {
 	return "", false
 }
 
-// How much of the text a $ at its start takes and the values it stands for: arithmetic, a substitution, a parameter form, a variable. 0
-// when the $ is a $ of its own
+// expandDollar parses a leading $ arithmetic, substitution, parameter form, or variable expansion and returns consumed length and values.
 func (rd *reading) dollar(text string, quoted bool, depth int) (int, []string) {
 	if len(text) < 2 {
 		return 0, nil
@@ -3581,7 +3502,7 @@ func (rd *reading) dollar(text string, quoted bool, depth int) (int, []string) {
 	return 0, nil
 }
 
-// Whether the text is a variable name
+// isVarName reports whether s is a valid shell identifier name.
 func validName(text string) bool {
 	if text == "" || text[0] >= '0' && text[0] <= '9' {
 		return false
@@ -3591,8 +3512,7 @@ func validName(text string) bool {
 	}) < 0
 }
 
-// Values of a ${...} parameter form: the value itself, a default, an alternative, a prefix or suffix taken off, a pattern replaced, a part,
-// or the case changed. The value and its changed forms where the change can't be worked out
+// expandParam evaluates ${...} defaults, alternatives, prefix/suffix trimming, pattern replacement, substrings, and case transforms.
 func (rd *reading) parameter(inner string, depth int) []string {
 	if strings.HasPrefix(inner, "#") && len(inner) > 1 {
 		return []string{""}
@@ -3715,7 +3635,7 @@ func (rd *reading) parameter(inner string, depth int) []string {
 	return out
 }
 
-// Regular expression of a shell pattern: * any run, ? any character, [...] a class, every other character itself
+// patternRegexp converts a shell glob pattern (*, ?, [...]) to a Go regular expression.
 func patternExpression(pattern string) string {
 	var b strings.Builder
 	for i := 0; i < len(pattern); i++ {
@@ -3748,7 +3668,7 @@ func patternExpression(pattern string) string {
 	return b.String()
 }
 
-// Value with the shortest or longest prefix or suffix the pattern matches taken off
+// trimPattern removes the shortest or longest prefix/suffix match of pattern from value.
 func stripped(value, pattern string, prefix, longest bool) string {
 	re, err := regexp.Compile(`^(?s:` + patternExpression(pattern) + `)$`)
 	if err != nil {
@@ -3769,7 +3689,7 @@ func stripped(value, pattern string, prefix, longest bool) string {
 	return value
 }
 
-// Value with the longest match of the pattern replaced: the first, every one, or only at the start or the end
+// replacePattern replaces the first, all, prefix, or suffix match of pattern in value.
 func substituted(value, pattern, replacement string, mode byte) string {
 	expression := patternExpression(pattern)
 	switch mode {
@@ -3791,11 +3711,10 @@ func substituted(value, pattern, replacement string, mode byte) string {
 	return value
 }
 
-// Values a command substitution stands for: what the reading works out its code prints, an empty value when it can't. Unquoted, each field
-// is a value of its own; quoted, the whole output too
+// commandSubstValues evaluates command substitution stdout into split fields (unquoted) or full strings (quoted).
 func (rd *reading) substitute(inner string, quoted bool, depth int) []string {
 	if depth >= maxDepth {
-		// Nested deeper than the reading reads
+		// Exceeded recursion depth limit.
 		rd.cuts++
 		return []string{""}
 	}
@@ -3809,13 +3728,10 @@ func (rd *reading) substitute(inner string, quoted bool, depth int) []string {
 	return unique(append([]string{strings.TrimRight(strings.Join(output, "\n"), "\n")}, output...))
 }
 
-// Programs whose output is part of their input, so a substitution through them prints what the command before them printed
+// Stream filter commands that forward stdin subsets while passing matching items through pipelines.
 var passThrough = strs.Set("head", "tail", "sort", "uniq", "cat", "tac", "grep", "egrep", "fgrep", "rg", "tee")
 
-// What the code of a substitution prints, line by line or field by field, as far as the reading works it out: echo and printf, which,
-// command -v, type and where looking a name up on the PATH, realpath, readlink, dirname and basename, pwd, cat of a file and $(<file), ls,
-// find's roots, pgrep and pidof naming this process. Each command of a list prints in turn, and a pipeline prints what its first command
-// prints when the rest only pass it on. nil when it can't be worked out
+// substOutput predicts printed lines/fields for echo, printf, which/type/where, realpath/readlink/dirname/basename/pwd, cat/$(<file), ls, find roots, pgrep, and pidof across pipelines.
 func (rd *reading) output(code string, depth int) []string {
 	if code == "" {
 		return nil
@@ -3864,7 +3780,7 @@ func (rd *reading) output(code string, depth int) []string {
 	return out
 }
 
-// What one command of a substitution prints, nil when the reading can't tell
+// singleSubstOutput predicts output lines/fields for one substitution command, returning nil if unknown.
 func (rd *reading) printsOf(name string, args []string, depth int) []string {
 	operands := texts(rd.operands(args, depth))
 	all := make([]string, 0, len(args))

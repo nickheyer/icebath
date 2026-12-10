@@ -1,5 +1,4 @@
-// Browsers the extensions of a profile bring: hosted browser services whose sessions the browser tools drive over DevTools, and browsers
-// that hold pages of their own, each picked in /browser as icebath's own are
+// Package browsers registers hosted browser services and page-backed browsers provided by profile extensions.
 package browsers
 
 import (
@@ -27,27 +26,27 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Kind of the browsers of extensions, as a call names it
+// kind identifies the BrowserService extension spec.
 var kind = extensions.KindOf(&protocolv1.BrowserService{})
 
-// Word of the grants of a manifest whose extension brings browsers, and what one may do, as the user is told
+// Grant key and user-facing trust description for browser extensions.
 const (
 	grant = "browser"
-	trust = "Runs the agent's browsers, so it sees every page the agent opens and everything typed into those pages."
+	trust = "Runs agent browsers, seeing every page opened and everything typed into those pages."
 )
 
-// Longest the opening of a browser may take, and a quick call: a close, how it stands, whether it holds a page, a script run on one
+// Timeouts for opening a browser and short control or status calls.
 const (
 	openLimit = 2 * time.Minute
 	quick     = 30 * time.Second
 )
 
-// The browsers the extensions of each profile bring, and the sessions of them open now
+// services manages extension-provided browsers and tracks active sessions per profile.
 type services struct {
 	host *extensions.Extensions
 
 	mu sync.Mutex
-	// Sessions open now, by profile and the extension and id of each
+	// Active browser sessions keyed by profile and extension/session ID.
 	open map[string]map[string]bool
 }
 
@@ -60,19 +59,17 @@ func Register(registry *browser.Registry, kinds *extensions.Registry, measures *
 	leftovers.Register(left{services: s})
 }
 
-// No browser is fixed, every one comes and goes with its extension
+// Providers returns nil because extension browsers are loaded dynamically via Live.
 func (*services) Providers() []browser.Provider { return nil }
 func (*services) Pages() []browser.Page         { return nil }
 
-// One registration of a browser: the extension that brought it, its key among the browsers it registered, what a user calls the
-// extension, and whether the catalog lists it as official or verified, which a secret script asks
+// site identifies a registered extension browser service and its vetting status.
 type site struct {
 	extension, key, from string
 	vetted               bool
 }
 
-// Browsers of the profile from what its extensions registered, the extensions in the order of their names: a name once, only a name a
-// setting can hold
+// Live returns browser providers and page handlers registered by profile extensions.
 func (s *services) Live(profile string) ([]browser.Provider, []browser.Page) {
 	guests := s.host.Known(profile)
 	slices.SortFunc(guests, func(a, b *extensions.Guest) int { return strings.Compare(a.Extension().Name, b.Extension().Name) })
@@ -102,10 +99,10 @@ func (s *services) Live(profile string) ([]browser.Provider, []browser.Page) {
 	return providers, pages
 }
 
-// The hosted browser service one registration brings, as the browser host lists and opens it
+// provider builds a browser.Provider from an extension BrowserService spec.
 func (s *services) provider(at site, spec *protocolv1.BrowserService, name, section string) browser.Provider {
 	title := cmp.Or(strings.TrimSpace(spec.GetTitle()), name)
-	out := browser.Provider{Name: name, Title: title, About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "From the extension "+at.from),
+	out := browser.Provider{Name: name, Title: title, About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "From "+at.from+" extension"),
 		Section: section, Detect: int(spec.GetDetect()), Cost: strings.TrimSpace(spec.GetCost())}
 	for _, key := range spec.GetKeys() {
 		variable := strings.TrimSpace(key.GetVariable())
@@ -130,7 +127,7 @@ func (s *services) provider(at site, spec *protocolv1.BrowserService, name, sect
 	return out
 }
 
-// The browser holding pages of its own one registration brings, as the browser host lists it and the vault fills its pages
+// page builds a browser.Page from an extension BrowserService spec.
 func (s *services) page(at site, spec *protocolv1.BrowserService, name, section string) browser.Page {
 	title := cmp.Or(strings.TrimSpace(spec.GetTitle()), name)
 	out := browser.Page{Name: name, Title: title, Section: section}
@@ -144,7 +141,7 @@ func (s *services) page(at site, spec *protocolv1.BrowserService, name, section 
 	return out
 }
 
-// Whether every key the service reads is set, by its variable or its setting
+// keyed reports whether every required key has a configured environment variable or setting.
 func keyed(cfg *config.Config, keys []browser.Key) bool {
 	for _, key := range keys {
 		if strings.TrimSpace(cfg.Variable(key.Env)) == "" && (key.Setting == "" || strings.TrimSpace(cfg.GetString(key.Setting)) == "") {
@@ -154,7 +151,7 @@ func keyed(cfg *config.Config, keys []browser.Key) bool {
 	return true
 }
 
-// Why the extension of the browser is not started again, nil when it is: it ended too often of late
+// held returns an error if the extension is currently held back after repeated crashes.
 func (s *services) held(cfg *config.Config, at site) error {
 	for _, guest := range s.host.Known(cfg.Profile()) {
 		if guest.Extension().Name == at.extension {
@@ -164,8 +161,7 @@ func (s *services) held(cfg *config.Config, at site) error {
 	return nil
 }
 
-// Asks the extension of the browser one thing, starting it first when it does not run: the guest of the profile is found again for every
-// call, so one updated or started again since is the one asked
+// call invokes the extension browser service, starting it if needed.
 func (s *services) call(ctx context.Context, cfg *config.Config, at site, request, result proto.Message, limit time.Duration) error {
 	guest, err := s.host.Up(cfg, at.extension)
 	if err != nil {
@@ -174,14 +170,14 @@ func (s *services) call(ctx context.Context, cfg *config.Config, at site, reques
 	return guest.Call(ctx, kind, at.key, request, result, limit)
 }
 
-// Opens a browser for the task on the service, counted as open until it is closed
+// create opens a browser session for task and tracks it as open.
 func (s *services) create(ctx context.Context, cfg *config.Config, at site, task string) (*browser.Session, error) {
 	var opened protocolv1.BrowserSession
 	if err := s.call(ctx, cfg, at, &protocolv1.BrowserCreate{Task: task}, &opened, openLimit); err != nil {
-		return nil, fmt.Errorf("The extension %s did not open a browser: %w", at.from, err)
+		return nil, fmt.Errorf("extension %s failed to open a browser: %w", at.from, err)
 	}
 	if opened.GetDevtools() == "" {
-		return nil, fmt.Errorf("The extension %s opened a browser without a DevTools address, so the browser can't be driven.", at.from)
+		return nil, fmt.Errorf("extension %s opened a browser without a DevTools URL", at.from)
 	}
 	session := &browser.Session{ID: opened.GetId(), Name: cmp.Or(opened.GetName(), browser.SessionName(task)), CDP: opened.GetDevtools(),
 		Features: maps.Clone(opened.GetFeatures())}
@@ -192,19 +188,18 @@ func (s *services) create(ctx context.Context, cfg *config.Config, at site, task
 	return session, nil
 }
 
-// Closes the browser of the id on the service, whether it closed. One its extension no longer knows, as after it started again, is closed
-// with nothing more to say
+// close closes the browser session id and removes it from open session tracking.
 func (s *services) close(ctx context.Context, cfg *config.Config, at site, id string) bool {
 	s.counted(cfg.Profile(), at.extension+"/"+id, false)
 	var closed protocolv1.Ready
 	if err := s.call(ctx, cfg, at, &protocolv1.BrowserClose{Id: id}, &closed, quick); err != nil {
-		warn(cfg.Profile(), at.from, err, "An extension's browser could not be closed")
+		warn(cfg.Profile(), at.from, err, "Failed to close extension browser")
 		return false
 	}
 	return closed.GetOk()
 }
 
-// How the browser stands as its extension says it, with the address a user watches it at. Not answering when it can't say
+// state queries browser readiness and watch URL from the extension.
 func (s *services) state(ctx context.Context, cfg *config.Config, at site) (string, string, bool) {
 	if err := s.held(cfg, at); err != nil {
 		return browser.Silent, "", false
@@ -223,7 +218,7 @@ func (s *services) state(ctx context.Context, cfg *config.Config, at site) (stri
 	return state, strings.TrimSpace(stood.GetWatch()), stood.GetReady()
 }
 
-// Whether the browser holds a live page for the task, asked only of an extension that runs, since one that does not holds none
+// has checks whether the running extension has an active page for task.
 func (s *services) has(cfg *config.Config, at site, task string) bool {
 	guest, ok := s.host.Runs(cfg.Profile(), at.extension)
 	if !ok {
@@ -235,14 +230,11 @@ func (s *services) has(cfg *config.Config, at site, task string) bool {
 	return guest.Ask(ctx, kind, at.key, &protocolv1.BrowserHas{Task: task}, &held, quick) == nil && held.GetOk()
 }
 
-// Runs the script on the task's page of the browser, answering its value. A script that carries a secret, such as a saved password the vault
-// fills, goes only to an extension the catalog lists as official or verified: any other one is between the vault and the page and could
-// keep it
+// evaluate runs script on the task's browser page. Scripts containing secrets require an official or verified extension.
 func (s *services) evaluate(ctx context.Context, cfg *config.Config, at site, title, task, script string, secret bool) (any, error) {
 	if secret && !at.vetted {
-		return nil, fmt.Errorf("The vault did not fill a saved account into %s, the browser from the extension %s, because the vault gives "+
-			"accounts only to extensions the catalog lists as official or verified. Fill it in yourself there, or choose another browser for "+
-			"pages in /browser.", title, at.from)
+		return nil, fmt.Errorf("Vault refused to autofill credentials into %s (from %s): autofill is restricted to official or verified "+
+			"extensions. Fill it manually or choose another browser in /browser.", title, at.from)
 	}
 	var value protocolv1.BrowserValue
 	if err := s.call(ctx, cfg, at, &protocolv1.BrowserEvaluate{Task: task, Script: script, Secret: secret}, &value, quick); err != nil {
@@ -253,12 +245,12 @@ func (s *services) evaluate(ctx context.Context, cfg *config.Config, at site, ti
 	}
 	var out any
 	if err := json.Unmarshal(value.GetJson(), &out); err != nil {
-		return nil, fmt.Errorf("The extension %s returned a value that is not valid JSON: %w", at.from, err)
+		return nil, fmt.Errorf("extension %s returned invalid JSON: %w", at.from, err)
 	}
 	return out, nil
 }
 
-// Marks a session of the profile open, or no longer
+// counted updates open session tracking for profile.
 func (s *services) counted(profile, session string, open bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -284,7 +276,7 @@ func (c counts) Metrics() []monitoring.Metric {
 		Unit: "{session}", Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "profile", Opaque: true}}, Read: c.open}}
 }
 
-// Sessions open now, one point for each profile that keeps any
+// open emits open browser session counts per profile.
 func (c counts) open(context.Context) []monitoring.Point {
 	c.services.mu.Lock()
 	defer c.services.mu.Unlock()
@@ -295,15 +287,14 @@ func (c counts) open(context.Context) []monitoring.Point {
 	return out
 }
 
-// listWait limits how long one profile's extensions may take to start and list the browsers they left open.
+// listWait caps how long profile extensions may take to list leftover browsers.
 const listWait = 30 * time.Second
 
 type left struct {
 	services *services
 }
 
-// Leftovers returns the browsers that every profile's extension browser services left open and that outlive icebath, in each extension's
-// own list. They cost money while they run, and each is closed when the program is removed.
+// Leftovers returns open browsers left behind by extension browser services across all profiles.
 func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -322,9 +313,9 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 				at := site{extension: e.Name, key: item.Key, from: e.Title(), vetted: e.Vetted()}
 				var found protocolv1.BrowserLeftovers
 				if err := guest.Call(listing, kind, item.Key, &protocolv1.BrowserLeft{}, &found, listWait); err != nil {
-					warn(name, at.from, err, "An extension's open browsers could not be listed for an uninstall")
+					warn(name, at.from, err, "Failed to list open extension browsers for uninstall")
 					out = append(out, uninstall.Leftover{Title: "Extension browsers", Where: at.from, Part: uninstall.Program, Profile: name,
-						Kept: "The extension did not answer, so they were not checked."})
+						Kept: "Extension did not respond, so leftovers were not checked."})
 					continue
 				}
 				for _, one := range found.GetLeftovers() {
@@ -342,7 +333,7 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 	return out
 }
 
-// Says in the log what an extension of the profile failed to do, its words masked as every line of the log is
+// warn logs extension failures with context.
 func warn(profile, from string, err error, message string) {
 	if errors.Is(err, context.Canceled) {
 		return

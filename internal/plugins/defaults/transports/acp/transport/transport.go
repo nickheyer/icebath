@@ -29,42 +29,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a program is given for one request, from its start to the end of its answer, where the request names no end of its own, and
-// for telling the models it offers
+// Default timeouts for ACP prompt requests and model discovery.
 const (
 	answerWait = 15 * time.Minute
 	modelsWait = 20 * time.Second
 )
 
-// Providers that are programs of this computer speaking the Agent Client Protocol on their standard streams, such as the Copilot CLI:
-// each request starts the program, has it make a session and answer one prompt that carries the whole of what was said, and ends it
+// registrant implements the ACP transport for local CLI providers over stdio.
 type registrant struct {
 	config    *config.Config
 	providers *provider.Registry
 	sessions  *sessions.Registry
 	tools     *tools.Registry
-	// Starts the program of a request
+	// Spawns the ACP subprocess for a request.
 	start func(ctx context.Context, l launch) (*process, error)
-	// The programs started that have not ended yet, so none outlives icebath
+	// Active subprocesses tracked so none outlive icebath.
 	running programs
-	// What the help of each program said of the protocol, by the program
+	// Cached --help probe results keyed by executable path.
 	probed sync.Map
-	// Where the programs of providers were found on the search path a moment ago
+	// Short-lived PATH lookup cache.
 	seen sightings
 }
 
-// How long icebath waits on its way out for the programs it killed to be gone
+// Maximum wait for killed subprocesses during Close.
 const goneWait = 3 * time.Second
 
-// The programs a registrant started that have not ended yet
+// programs tracks live subprocesses until they exit.
 type programs struct {
 	mu   sync.Mutex
 	held map[*process]struct{}
-	// Whether icebath is on its way out, so a program started from now on is killed as it starts
+	// True once Close begins; newly started processes are killed immediately.
 	closed bool
 }
 
-// Starts the program of a request and keeps it until it ended, so Close finds it should it still run then
+// started spawns a process and tracks it until exit.
 func (r *registrant) started(ctx context.Context, l launch) (*process, error) {
 	p, err := r.start(ctx, l)
 	if err != nil {
@@ -94,8 +92,7 @@ func (r *registrant) started(ctx context.Context, l launch) (*process, error) {
 	return p, nil
 }
 
-// Kills every program that has not ended as icebath goes, one still being given time to end among them, and waits a moment for them to
-// be gone, so no program a provider started is left running with nothing to talk to
+// Close kills all active ACP subprocesses and waits up to goneWait for them to exit.
 func (r *registrant) Close() error {
 	r.running.mu.Lock()
 	r.running.closed = true
@@ -111,41 +108,37 @@ func (r *registrant) Close() error {
 		select {
 		case <-p.done:
 		case <-gone:
-			return fmt.Errorf("%s still ran %s after they were killed", strs.Count(len(left), "program"), goneWait)
+			return fmt.Errorf("%s did not exit within %s after SIGKILL", strs.Count(len(left), "process"), goneWait)
 		}
 	}
 	return nil
 }
 
-// How long a lookup of a provider's program on the search path answers the lookups after it, as a page that lists the providers asks of
-// each of them several times in one read and reads again within seconds; short, as a user may install the program while the page is
-// open. And the most lookups kept at once
+// PATH cache TTL (kept short so newly installed binaries appear quickly) and entry limit.
 const (
 	seenFor  = 2 * time.Second
 	seenMost = 64
 )
 
-// Lookups of the programs of providers on this process's search path made a moment ago, by what each was made for
+// sightings caches recent executable lookups.
 type sightings struct {
 	mu   sync.Mutex
 	held map[sought]sighting
 }
 
-// What a lookup was made for: the program as the provider names it and with the profile's variables read into it, the profile's home
-// folder, and this process's search path with its extensions of programs
+// sought keys a cached executable lookup by command, environment expansion, and PATH.
 type sought struct {
 	command, named, home, path, extensions string
 }
 
-// What one lookup found, the program's path and whether there is one, and when it was made
+// sighting stores a cached executable lookup result and timestamp.
 type sighting struct {
 	at    time.Time
 	found string
 	ok    bool
 }
 
-// Program of the name as a launch finds it, provider.Locate with the profile's environment, false when there is none. A lookup of the
-// same name made less than seenFor ago for the same environment and search path answers again
+// look resolves command via provider.Locate using a short-lived cache.
 func (r *registrant) look(command string, lookup func(name string) (string, bool)) (string, bool) {
 	env := func(name string) string {
 		value, _ := lookup(name)
@@ -177,8 +170,7 @@ func (r *registrant) look(command string, lookup func(name string) (string, bool
 	return found, located
 }
 
-// Registers the transport, with what tells whether a provider of the kind is ready and which models its program offers, and with the
-// server, which closes it as icebath goes so no program it started is left running
+// Register registers the ACP transport, credential checks, model catalog, and server shutdown hook.
 func Register(registry *transport.Registry, creds *credentials.Registry, catalog *models.Registry, cfg *config.Config,
 	providers *provider.Registry, stores *sessions.Registry, toolset *tools.Registry, served *server.Registry) {
 	r := &registrant{config: cfg, providers: providers, sessions: stores, tools: toolset, start: start}
@@ -188,7 +180,7 @@ func Register(registry *transport.Registry, creds *credentials.Registry, catalog
 	served.Register(r)
 }
 
-// Serves nothing: the transport is registered with the server to be closed with it
+// Mount is a no-op; registration on the server ensures Close runs on shutdown.
 func (r *registrant) Mount(*connect.Server) {}
 
 func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
@@ -197,8 +189,7 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// The provider a route is of, as the settings have it now: the provider of the profile by its name, otherwise the kind itself as a provider
-// nobody added, which a route to a kind by name is of, otherwise the route alone when it names its own program
+// instance resolves the provider instance from config, spec defaults, or an explicit route command.
 func (r *registrant) instance(cfg *config.Config, route provider.Route) (provider.Instance, error) {
 	if instance, ok := r.providers.Instance(cfg, route.Provider); ok {
 		return instance, nil
@@ -216,11 +207,10 @@ func (r *registrant) instance(cfg *config.Config, route provider.Route) (provide
 			Mode: provider.ModeACP}, Settings: cfg.View(providerconfig.Key).View(cmp.Or(route.Provider, name))}, nil
 	}
 	return provider.Instance{}, &provider.APIError{Provider: route.Provider, Model: route.Model, Kind: provider.ErrInvalidRequest, Own: true,
-		Message: "The profile has no provider named " + route.Provider + " any more. Pick another model with /model."}
+		Message: "Provider " + route.Provider + " is no longer configured in this profile. Pick another model with /model."}
 }
 
-// The provider of an account is ready when its program is on this computer, whichever account it is: the program keeps the sign-in,
-// which only a request shows
+// Credential reports an external OAuth credential whenever the ACP binary exists on PATH.
 func (r *registrant) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Provider.Spec.Mode != provider.ModeACP {
 		return credentials.Credential{}, false
@@ -236,8 +226,7 @@ func (r *registrant) Credential(account credentials.Account) (credentials.Creden
 	return credentials.Credential{Auth: provider.AuthOAuth, Origin: credentials.External, Source: found}, true
 }
 
-// Why a provider of the kind is not ready: its arguments can't be read, it names no program, or its program is not on this computer.
-// Nothing to say of one whose program is there
+// Why explains why an ACP provider is unavailable (invalid args, missing command, or binary not found).
 func (r *registrant) Why(account credentials.Account) (string, bool) {
 	if account.Provider.Spec.Mode != provider.ModeACP {
 		return "", false
@@ -247,19 +236,18 @@ func (r *registrant) Why(account credentials.Account) (string, bool) {
 	case err != nil:
 		return err.Error(), true
 	case command == "":
-		return "It names no program to run. Set Command in the settings of the provider in /providers.", true
+		return "No command configured. Set Command in the provider settings in /providers.", true
 	}
 	if _, ok := r.look(command, account.Provider.Settings.LookupEnv); ok {
 		return "", false
 	}
-	return "There is no program named " + command + " on this computer. " + missing(account.Provider), true
+	return "Executable " + command + " was not found. " + missing(account.Provider), true
 }
 
-// No kind of its own: the catalog asks it of every route, and List answers each one that runs a program over the protocol
+// Kinds returns nil so List handles any ACP route regardless of provider kind.
 func (r *registrant) Kinds() []string { return nil }
 
-// List returns the models the program of the route's provider offers the account it is signed in with, asked of a session made for the
-// question: each with the name the program shows, the program's own order and the one a session starts with as the default.
+// List starts a temporary ACP session without file access to query the provider's available models.
 func (r *registrant) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	cfg, route := env.Config, env.Route
 	if route.Mode != provider.ModeACP {
@@ -291,7 +279,7 @@ type client struct {
 
 func (c *client) Route() provider.Route { return c.route }
 
-// The folder the session of a request works in, which is where the program runs: the home folder for a request of no session
+// folder returns the session working directory, falling back to the user's home directory.
 func (r *registrant) folder(ctx context.Context, cfg *config.Config, session string) string {
 	if session != "" && r.sessions != nil {
 		if store, err := r.sessions.Of(cfg); err == nil {
@@ -306,8 +294,7 @@ func (r *registrant) folder(ctx context.Context, cfg *config.Config, session str
 	return dir
 }
 
-// Has the program answer the request: one prompt that carries everything said so far and the tools on offer, answered with text, which
-// is told on as it is written, and with the calls of tools the program wrote into it
+// Stream runs an ACP subprocess for one request, streaming text/reasoning deltas and extracting tool calls.
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	cfg := request.Config
 	if cfg == nil {
@@ -332,19 +319,19 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		return nil, err
 	}
 	defer s.close()
-	// A model that is the name of the kind itself, as a route with no model of its own is given, leaves the choice to the program
+	// Skip model selection when the route uses the provider kind name as a placeholder.
 	if model := strings.TrimSpace(strings.TrimPrefix(c.route.Model, c.route.Provider+"/")); model != "" && model != instance.Spec.Name {
 		s.pick(ctx, model)
 	}
 	var ended acp.PromptResponse
 	err = s.call(ctx, acp.MethodSessionPrompt, acp.PromptRequest{SessionID: s.state.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock(asked)}},
 		&ended)
-	// What the program tells once its answer is in is no part of the reply
+	// Ignore trailing updates after the prompt completes.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.over = true
 	if err != nil {
-		// A request given up is told to the program before it is ended, so it stops what it does for it
+		// Notify the subprocess on cancellation before closing.
 		if ctx.Err() != nil {
 			s.conn.Notify(acp.MethodSessionCancel, acp.SessionNamed{SessionID: s.state.SessionID})
 		}
@@ -352,7 +339,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	}
 	written, thought := s.text.String(), s.thought.String()
 	calls, text := extract(written)
-	// What was held back while it could have been the start of a call, and was none, is told on now
+	// Flush any buffered prefix that did not form a complete <tool_call>.
 	if len(calls) == 0 && s.told < len(written) && fn != nil {
 		fn(provider.StreamEvent{Kind: provider.EventTextDelta, Text: written[s.told:]})
 	}
@@ -372,8 +359,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	return response, nil
 }
 
-// What a reply used as a program counts it. The tokens read from and written to its cache are among its input too, and taken out of it,
-// unless its total counts them apart from the input, as the protocol has it
+// spent converts ACP usage metrics, subtracting cached tokens from Input when TotalTokens already includes them separately.
 func spent(used acp.Usage) *provider.Usage {
 	count := func(n *int) int64 {
 		if n == nil {

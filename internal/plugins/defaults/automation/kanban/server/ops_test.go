@@ -9,7 +9,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
-// What /kanban says of the board's settings is what the settings write, every ${NAME} kept, never the value of the variable it names
+// Verify board settings formatting preserves raw env-var references like ${NAME} rather than expanded values.
 func TestTheBoardSettingsAreSaidAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -27,7 +27,7 @@ func TestTheBoardSettingsAreSaidAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cfg.Close() })
-	t.Setenv("ICEBATH_TEST_WORKER", "a-worker-never-said")
+	t.Setenv("ICEBATH_TEST_WORKER", "unexpanded-worker")
 	t.Setenv("ICEBATH_TEST_EVERY", "90s")
 	for key, value := range map[string]any{kanbanconfig.Profiles: []any{"${ICEBATH_TEST_WORKER}"},
 		kanbanconfig.Interval: "${ICEBATH_TEST_EVERY}", kanbanconfig.DefaultAssignee: "${ICEBATH_TEST_WORKER}"} {
@@ -37,19 +37,19 @@ func TestTheBoardSettingsAreSaidAsWritten(t *testing.T) {
 	}
 	v := &Verbs{config: cfg}
 	if got := v.allowed(); got != "${ICEBATH_TEST_WORKER}" {
-		t.Errorf("the allowed profiles are said as %q", got)
+		t.Errorf("allowed() = %q, want ${ICEBATH_TEST_WORKER}", got)
 	}
 	if got := v.said(kanbanconfig.Interval); got != "${ICEBATH_TEST_EVERY}" {
-		t.Errorf("the interval is said as %q", got)
+		t.Errorf("said(Interval) = %q, want ${ICEBATH_TEST_EVERY}", got)
 	}
-	// The board runs on what the variables name
-	if got := cfg.GetString(kanbanconfig.DefaultAssignee); got != "a-worker-never-said" {
-		t.Errorf("the default profile reads %q", got)
+	// Verify runtime GetString still resolves the env var.
+	if got := cfg.GetString(kanbanconfig.DefaultAssignee); got != "unexpanded-worker" {
+		t.Errorf("GetString(DefaultAssignee) = %q, want unexpanded-worker", got)
 	}
 	if err := cfg.Set(kanbanconfig.Interval, "2m"); err != nil {
 		t.Fatal(err)
 	}
 	if got := v.said(kanbanconfig.Interval); got == "" || got == "${ICEBATH_TEST_EVERY}" {
-		t.Errorf("an interval written as it is is said as %q", got)
+		t.Errorf("said(Interval) after literal update = %q", got)
 	}
 }

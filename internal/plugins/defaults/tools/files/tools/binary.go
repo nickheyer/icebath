@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Images, video, audio, archives, executables, documents, fonts, bytecode, databases and design files
+// Known binary file extensions across media, archives, executables, documents, fonts, databases, and design formats.
 var binaryExtensions = strs.Set(
 	".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tiff", ".tif",
 	".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".m4v", ".mpeg", ".mpg",
@@ -24,16 +24,16 @@ var binaryExtensions = strs.Set(
 	".swf", ".fla", ".lockb", ".dat", ".data",
 )
 
-// Container documents a plain text write can never make validly
+// Container document formats that cannot be produced by plain-text writes.
 var opaqueDocuments = strs.Set(".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pps", ".pot", ".pptx", ".pptm", ".ppsx", ".ppsm",
 	".odt", ".ods", ".odp", ".rtf", ".epub")
 
-// Images read_file sends to vision_analyze
+// Image extensions handled by vision_analyze.
 var imageExtensions = strs.Set(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico")
 
 var sqliteExtensions = strs.Set(".db", ".sqlite", ".sqlite3")
 
-// lastSuffix returns the path's lower case suffix from its last dot. It is empty without a dot.
+// lastSuffix returns the lowercase suffix starting at the last dot, or "" if there is no dot.
 func lastSuffix(path string) string {
 	if dot := strings.LastIndex(path, "."); dot >= 0 {
 		return strings.ToLower(path[dot:])
@@ -41,7 +41,7 @@ func lastSuffix(path string) string {
 	return ""
 }
 
-// sidecarBase returns the database suffix for a SQLite wal, shm or journal suffix, and an empty string for other suffixes.
+// sidecarBase strips a SQLite -wal, -shm, or -journal suffix and returns the base database extension.
 func sidecarBase(suffix string) string {
 	for _, marker := range []string{"-wal", "-shm", "-journal"} {
 		if base, ok := strings.CutSuffix(suffix, marker); ok && sqliteExtensions[base] {
@@ -51,7 +51,7 @@ func sidecarBase(suffix string) string {
 	return ""
 }
 
-// Whether the path's suffix is in the set, a SQLite sidecar counting as its database
+// suffixIn reports whether path's extension (or SQLite sidecar base extension) is in extensions.
 func suffixIn(path string, extensions map[string]bool) bool {
 	suffix := lastSuffix(path)
 	if base := sidecarBase(suffix); base != "" {
@@ -70,7 +70,7 @@ func pdf(path string) bool { return strings.HasSuffix(strings.ToLower(path), ".p
 
 func image(path string) bool { return imageExtensions[ext(path)] }
 
-// Whether bytes are binary: a NUL, or invalid UTF-8 anywhere but a sequence cut at the very end
+// binaryBytes reports whether sample contains a NUL byte or invalid UTF-8 (ignoring a truncated sequence at the very end).
 func binaryBytes(sample []byte) bool {
 	if len(sample) == 0 {
 		return false
@@ -90,7 +90,7 @@ func binaryBytes(sample []byte) bool {
 	return false
 }
 
-// Whether text a command printed looks binary: by the extension, a replacement character, or controls in more than 30 percent of it
+// binaryText reports whether sampled command output appears binary based on extension, replacement runes, or >30% control characters.
 func binaryText(path, sample string) bool {
 	if binaryExtension(path) {
 		return true
@@ -113,7 +113,7 @@ func binaryText(path, sample string) bool {
 	return float64(controls)/float64(min(total, 1000)) > 0.30
 }
 
-// describeBinary returns a one-line refusal for a binary file, with its kind and size.
+// describeBinary formats a one-line error describing a binary file's detected type and size.
 func describeBinary(sample []byte, size int64) string {
 	kind := tools.Identify(sample)
 	if kind == "" {
@@ -131,7 +131,7 @@ func describeBinary(sample []byte, size int64) string {
 	return "Binary file (" + kind + ", " + shown + "), which cannot display as text."
 }
 
-// UTF-16 a sample is by its byte order mark or where its zero bytes sit, empty when it is not
+// utf16Of detects UTF-16 endianness from a BOM or alternating zero bytes, returning "" if not UTF-16.
 func utf16Of(sample []byte) string {
 	switch {
 	case len(sample) >= 2 && sample[0] == 0xfe && sample[1] == 0xff:
@@ -159,7 +159,7 @@ func utf16Of(sample []byte) string {
 	return ""
 }
 
-// UTF-16 bytes as text, a replacement character for each bad unit and for a cut tail
+// decodeUTF16 decodes UTF-16 bytes to UTF-8, substituting U+FFFD for invalid code units or trailing odd bytes.
 func decodeUTF16(data []byte, big bool) string {
 	unit := func(i int) int {
 		if big {
@@ -196,7 +196,7 @@ func decodeUTF16(data []byte, big bool) string {
 	return b.String()
 }
 
-// utf16Page returns a UTF-16 file's page as UTF-8, with its line count and encoding, and false when the file is not UTF-16.
+// utf16Page decodes a UTF-16 file and returns the requested line window, total line count, and encoding.
 func utf16Page(data []byte, offset, limit int) (string, int, string, bool) {
 	encoding := utf16Of(data[:min(len(data), 512)])
 	if encoding == "" {

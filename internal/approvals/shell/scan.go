@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The rune at i and its size, a size of 1 past the end so a walk always moves
+// runeAt decodes the rune at i, returning a stride of 1 at end-of-string so loops always advance.
 func runeAt(s string, i int) (rune, int) {
 	r, size := utf8.DecodeRuneInString(s[i:])
 	if size == 0 {
@@ -18,51 +18,52 @@ func runeAt(s string, i int) (rune, int) {
 	return r, size
 }
 
-// The rune that ends right before i
+// runeBefore returns the rune immediately preceding byte offset i.
 func runeBefore(s string, i int) rune {
 	r, _ := utf8.DecodeLastRuneInString(s[:i])
 	return r
 }
 
-// Kind of step a scan takes
+// Kind identifies the token class produced by Scan.
 type Kind uint8
 
 const (
-	// One character
+	// Char is a single character.
 	Char Kind = iota
-	// A backslash and the character it escapes, never inside single quotes
+	// Escape is a backslash-escaped character (outside single quotes).
 	Escape
-	// A quote that opens or closes a quoted stretch
+	// QuoteMark is an opening or closing single or double quote.
 	QuoteMark
-	// A whole $(...), backtick or ${...} substitution
+	// Subst is a complete $(...), backtick, or ${...} substitution.
 	Subst
-	// A comment up to the end of its line, its quote syntax unread
+	// Comment is a shell comment extending to end of line.
 	Comment
 )
 
-// One lexical step: text[I:J], read in quote state Quote (0, '\” or '"'). J is -1 for an unclosed substitution under StopUnclosed
+// Step represents one lexical token text[I:J] under quote state Quote (0, '\”, or '"').
+// Under StopUnclosed, J is -1 for an unclosed substitution.
 type Step struct {
 	Kind  Kind
 	I, J  int
 	Quote byte
 }
 
-// What a scan steps over whole
+// Options configures which constructs Scan collapses into single steps.
 type Options struct {
-	// Substitutions stepped over whole outside quotes, and inside double quotes
+	// Collapse substitutions outside quotes and inside double quotes.
 	Unquoted, Quoted bool
-	// ${...} is a substitution outside quotes
+	// Collapse ${...} parameter expansions outside quotes.
 	Brace bool
-	// An unclosed substitution ends the scan with a step whose J is -1
+	// Yield a Step with J == -1 and stop when a substitution is unclosed.
 	StopUnclosed bool
-	// A backtick closes at the next backtick, escapes and all
+	// Match backticks naively to the next backtick without processing escapes.
 	NaiveBacktick bool
-	// Comments are one step each, their quote syntax unread
+	// Collapse unquoted # comments through end of line.
 	Comments bool
 }
 
-// Lexical walk over text[start:end] that expands nothing: the quote and escape state every reader of this package shares. end < 0 is
-// len(text). Each step costs one unit of the budget
+// Scan iterates lexical steps over text[start:end] without executing substitutions.
+// If end < 0, scanning continues to len(text). Each step deducts one unit from the lexer budget.
 func (l Lexer) Scan(text string, start, end int, o Options) iter.Seq[Step] {
 	return func(yield func(Step) bool) {
 		n := end
@@ -131,7 +132,7 @@ func (l Lexer) Scan(text string, start, end int, o Options) iter.Seq[Step] {
 	}
 }
 
-// Offset just past the ) that balances the $( at start, -1 when none does. Remembered for the detection call
+// parenEnd returns the offset past the closing ) for $( at start, or -1 if unclosed. Memoized per detection call.
 func (l Lexer) parenEnd(text string, start int) int {
 	return l.memoEnd(text, start, l.dollarParenEnd)
 }
@@ -155,13 +156,12 @@ func (l Lexer) dollarParenEnd(text string, start int) int {
 	return -1
 }
 
-// Offset just past the backtick that closes the one at start, only a backslash escaping inside, -1 when none does. Remembered for the
-// detection call
+// backtickEnd returns the offset past the closing backtick for start, or -1 if unclosed. Memoized per detection call.
 func (l Lexer) backtickEnd(text string, start int) int {
 	return l.memoEnd(text, start, l.closingBacktick)
 }
 
-// Finding the closer costs a step for every character from start to it, or to the end of the text when none closes
+// closingBacktick charges one step per rune scanned up to the closing backtick or end of text.
 func (l Lexer) closingBacktick(text string, start int) int {
 	end := -1
 	for i := start + 1; i < len(text); {
@@ -190,9 +190,7 @@ func (l Lexer) closingBacktick(text string, start int) int {
 	return end
 }
 
-// Whether the # at i starts a comment: it begins a word, after whitespace or one of ;&|()<> that no backslash escapes. In `echo \ #` the
-// escaped space joins the # to the word before it, so the # is literal and what follows runs; in `echo \\ #` the backslash is itself
-// escaped and the # starts a comment
+// CommentAt reports whether # at byte offset i begins a shell comment (at start or after unescaped whitespace or operator).
 func CommentAt(text string, i int) bool {
 	if text[i] != '#' {
 		return false
@@ -211,26 +209,23 @@ func CommentAt(text string, i int) bool {
 	return (i-size-1-j)%2 == 0
 }
 
-// A character of a bare heredoc delimiter word: no whitespace, quote, backslash or operator character
+// Unquoted bare delimiter characters for heredoc matching.
 const depthClass = `[^` + strs.SpaceClass + `;&|<>()'"\\]`
 
-// A heredoc redirection: whether it strips leading tabs, and its delimiter word
+// Matches a heredoc redirection operator, optional tab-stripping flag, and delimiter word.
 var depthHeredoc = regexp.MustCompile(`\A<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|` + depthClass + `)+)`)
 
-// A heredoc whose body starts after the next unquoted newline: its delimiter, whether leading tabs are stripped, and whether the delimiter
-// is quoted, which makes the body data
+// depthPending describes a heredoc starting after the next unquoted newline.
 type depthPending struct {
 	delimiter string
 	tabs      bool
 	quoted    bool
 }
 
-// Deepest $( nesting of command under shell quoting: a quoted ) or $( is data, \" inside double quotes is one literal quote, and double
-// quotes nest per level. A single-quoted stretch is literal at its level and also measured as a script of its own on top of that level,
-// as a -c payload runs it, its quote state never leaking out. A comment and the body of a heredoc with a quoted delimiter (<<'E', <<"E",
-// <<\E) are data too; a body with an unquoted delimiter expands $( and is counted
+// SubstitutionDepth returns the maximum $( nesting depth under shell quoting rules.
+// Comments and quoted-delimiter heredoc bodies count as data, while unquoted heredoc bodies and single-quoted strings are scanned for $( nesting.
 func SubstitutionDepth(text string) int {
-	// One frame per open $(: its quote state, its unquoted ( count, and whether it opened $((
+	// Track quote state, unquoted paren count, and arithmetic mode per open $( frame.
 	type frame struct {
 		quote  byte
 		parens int
@@ -247,8 +242,7 @@ func SubstitutionDepth(text string) int {
 			continue
 		}
 		c, top := text[i], &frames[len(frames)-1]
-		// A # glued to the ) that closes a $( is in the same word, so it is literal and what follows runs. A subshell or case ) is not told
-		// apart here, which only counts too much
+		// A # directly after ) closing $( is part of the same word rather than a comment.
 		if c == '#' && top.quote == 0 && (i == 0 || text[i-1] != ')') && CommentAt(text, i) {
 			k := strings.IndexByte(text[i:], '\n')
 			if k < 0 {
@@ -261,7 +255,7 @@ func SubstitutionDepth(text string) int {
 			i += 3
 			continue
 		}
-		// In $((1<<'E')) the << is a shift
+		// Inside $((1<<'E')), << is a bit shift rather than a heredoc.
 		if c == '<' && top.quote == 0 && !top.arith {
 			if m := depthHeredoc.FindStringSubmatchIndex(text[i:]); m != nil {
 				word := text[i+m[4] : i+m[5]]
@@ -275,7 +269,7 @@ func SubstitutionDepth(text string) int {
 			}
 		}
 		if c == '\n' && top.quote == 0 && len(pending) > 0 {
-			// A quoted body stays data even after a heredoc whose delimiter is unquoted
+			// Quoted heredoc bodies stay literal even after an unquoted-delimiter heredoc.
 			skips = append(skips, depthBodies(text, i, pending)...)
 			pending = pending[:0]
 		}
@@ -315,7 +309,7 @@ func SubstitutionDepth(text string) int {
 	return deepest
 }
 
-// Delimiter a heredoc word names: every \x taken as x, then every quote dropped
+// depthDelimiter resolves escapes and strips quotes from a heredoc delimiter word.
 func depthDelimiter(word string) string {
 	var b strings.Builder
 	for i := 0; i < len(word); i++ {
@@ -329,9 +323,8 @@ func depthDelimiter(word string) string {
 	return b.String()
 }
 
-// Spans of the heredoc bodies with a quoted delimiter among the pending ones, whose bodies follow the newline at newline in order. In a
-// body with an unquoted delimiter bash joins a backslash-newline before it compares a line with the delimiter, so `a\` then `D` is the
-// body line `aD`, not the end of a <<D body. A quoted body's span runs from its first line through its terminator line
+// depthBodies returns byte spans for quoted-delimiter heredoc bodies following newline.
+// Unquoted bodies join backslash-newline continuations before comparing against the delimiter.
 func depthBodies(text string, newline int, pending []depthPending) [][2]int {
 	var spans [][2]int
 	var line []byte
@@ -370,7 +363,7 @@ func depthBodies(text string, newline int, pending []depthPending) [][2]int {
 	return spans
 }
 
-// How many backslashes end line
+// depthBackslashes counts consecutive trailing backslashes on line.
 func depthBackslashes(line []byte) int {
 	n := 0
 	for n < len(line) && line[len(line)-1-n] == '\\' {

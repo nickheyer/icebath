@@ -16,8 +16,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Own data folder of the extension: its own where it has one, as an extension of a project or one a validation tries out, otherwise the one
-// of its name in the profile's folder
+// DataDir returns the extension's data folder, defaulting to the profile's extension-data folder.
 func (e *Extension) DataDir(cfg *config.Config) string {
 	if e.data != "" {
 		return e.data
@@ -25,7 +24,7 @@ func (e *Extension) DataDir(cfg *config.Config) string {
 	return DataFolder(cfg, e.Name)
 }
 
-// Log of the extension's starts: its own where it has one, otherwise the one of its name in the profile's logs folder
+// LogFile returns the extension's log file path, defaulting to the profile's extension log path.
 func (e *Extension) LogFile(cfg *config.Config) string {
 	if e.log != "" {
 		return e.log
@@ -33,8 +32,7 @@ func (e *Extension) LogFile(cfg *config.Config) string {
 	return LogPath(cfg, e.Name)
 }
 
-// What a validation's trial run of an extension's code was offered and asked: the registrations its load offered before the host took any,
-// and each thing it asked of icebath that the trial refused or answered as nothing, a sentence each
+// trial records registrations offered and host requests attempted during a validation trial run.
 type trial struct {
 	mu      sync.Mutex
 	offered []*protocolv1.Registration
@@ -49,31 +47,27 @@ func (t *trial) note(said string) {
 	}
 }
 
-// What the code of the extensions used of what their grants allow, the registrations each offered before the host took them, and the calls
-// of each that ran out of time, which the doctor reads
+// used tracks consumed manifest grants, offered registrations, and recent call timeouts for diagnostics.
 type used struct {
 	mu sync.Mutex
-	// Grants each guest's code used since it started, as grants names them: read:<path>, write:<path>, net:<host>, env:<name>,
-	// request:<word>
+	// Grants used by each guest since startup: read:<path>, write:<path>, net:<host>, env:<name>, request:<word>.
 	grants map[*Guest]map[string]bool
-	// Registrations the code of each extension offered last, by its folder
+	// Most recent registrations offered by each extension, keyed by directory.
 	offered map[string][]*protocolv1.Registration
-	// When calls of each guest ran out of time, and of which kind, kept an hour
+	// Call timeouts per guest within the retention window.
 	silent map[*Guest][]timedOut
 }
 
-// One call of a guest that ran out of time
+// timedOut records a single timed-out guest call.
 type timedOut struct {
 	at   time.Time
 	kind string
 }
 
-// How long the calls that ran out of time are kept
+// silentFor is the retention window for call timeout records.
 const silentFor = time.Hour
 
-// What the host answers of a frame of an extension before its grants are read, and false when the grants decide: the settings of an
-// extension of a project, which live in its record. And what a trial run asks beyond its own folder and data, refused and noted, as are the
-// network, the variables of the profile and settings kept. Every frame of every extension is counted against the grant it uses first
+// aside records grant usage for every frame and intercepts frames that trial runs or project extensions handle specially.
 func (g *Guest) aside(_ context.Context, cfg *config.Config, frame *protocolv1.Frame) (proto.Message, bool, error) {
 	e := g.extension
 	if e.Place != "" {
@@ -87,7 +81,7 @@ func (g *Guest) aside(_ context.Context, cfg *config.Config, frame *protocolv1.F
 		name := body.GetEnv.GetName()
 		g.host.use(g, "env:"+name)
 		if e.trial != nil {
-			e.trial.note("It asked for the variable " + name + ", which a validation answers as not set.")
+			e.trial.note("Requested environment variable " + name + ", which validation treats as unset.")
 			return &protocolv1.Variable{}, true, nil
 		}
 	case *protocolv1.Frame_ReadFile, *protocolv1.Frame_ListFolder, *protocolv1.Frame_WriteFile, *protocolv1.Frame_RemoveFile:
@@ -106,8 +100,8 @@ func (g *Guest) aside(_ context.Context, cfg *config.Config, frame *protocolv1.F
 			if write {
 				verb = "write"
 			}
-			e.trial.note("It asked to " + verb + " " + path + ", outside its own folder and data, which a validation refuses.")
-			return nil, true, wire.Denied("A validation lets an extension %s nothing outside its own folder and data.", verb)
+			e.trial.note("Requested " + verb + " access to " + path + " outside its own folder and data, which validation blocks.")
+			return nil, true, wire.Denied("Validation blocks %s access outside the extension's folder and data.", verb)
 		}
 	case *protocolv1.Frame_Fetch:
 		target, err := url.Parse(body.Fetch.GetUrl())
@@ -126,29 +120,28 @@ func (g *Guest) aside(_ context.Context, cfg *config.Config, frame *protocolv1.F
 			g.host.use(g, "net:"+pattern)
 		}
 		if e.trial != nil {
-			said := "It asked to reach " + host + ", which its grants allow. A validation run has no network access."
+			said := "Attempted network access to " + host + ", which its manifest allows. Validation runs have no network access."
 			if pattern == "" {
-				said = "It asked to reach " + host + ", which its grants do not name, so an install refuses that too."
+				said = "Attempted network access to " + host + ", which its manifest does not grant, so an install would block it too."
 			}
 			e.trial.note(said)
-			return nil, true, wire.Unavailable("A validation run has no network access.")
+			return nil, true, wire.Unavailable("Validation runs have no network access.")
 		}
 	case *protocolv1.Frame_SetSetting:
 		if e.trial != nil {
-			e.trial.note("It set its setting " + body.SetSetting.GetKey() + ", which a validation keeps nowhere.")
+			e.trial.note("Updated setting " + body.SetSetting.GetKey() + ", which validation does not persist.")
 			return nil, true, nil
 		}
 	case *protocolv1.Frame_Emit:
 		if e.trial != nil {
-			e.trial.note("It emitted the event " + body.Emit.GetEvent() + " to the profile's extensions. A validation run delivers it nowhere.")
+			e.trial.note("Emitted event " + body.Emit.GetEvent() + " to profile extensions. Validation runs do not deliver events.")
 			return &protocolv1.Count{}, true, nil
 		}
 	}
 	return nil, false, nil
 }
 
-// requesting counts a trusted request from the guest's code against its grant word, and refuses requests that a trial run or a project
-// extension is not allowed to make: a trial run can't make any requests, and a project extension is never granted trusted requests
+// requesting records trusted request grant usage and blocks requests forbidden to trial runs or project extensions.
 func (g *Guest) requesting(answer Answer) error {
 	if answer.Grant != "" {
 		g.host.use(g, "request:"+answer.Grant)
@@ -160,15 +153,15 @@ func (g *Guest) requesting(answer Answer) error {
 	}
 	switch {
 	case e.trial != nil:
-		e.trial.note("It asked icebath for " + what + ", which a validation run does not answer.")
-		return wire.Unavailable("A validation asks icebath for nothing.")
+		e.trial.note("Requested " + what + " from icebath, which validation runs do not serve.")
+		return wire.Unavailable("Validation runs cannot make host requests to icebath.")
 	case e.Place != "" && answer.Grant != "":
-		return wire.Denied("%s comes from the project at %s, and project extensions are not granted %s.", e.Title(), e.Place, what)
+		return wire.Denied("%s is a project extension at %s; project extensions cannot be granted %s.", e.Title(), e.Place, what)
 	}
 	return nil
 }
 
-// Path a frame about a file names, and whether it writes
+// pathOf extracts the file path and whether the frame is a write operation.
 func pathOf(frame *protocolv1.Frame) (string, bool) {
 	switch body := frame.GetBody().(type) {
 	case *protocolv1.Frame_ReadFile:
@@ -183,8 +176,7 @@ func pathOf(frame *protocolv1.Frame) (string, bool) {
 	return "", false
 }
 
-// Grant of the extension a file it asked for falls under, as read:<path> or write:<path>. Empty for its own folder and data, which every
-// extension reaches
+// granting returns the matching read:<path> or write:<path> grant for target, or "" if target is within the extension's own directories.
 func granting(e *Extension, target string, write bool, roots map[string]string) string {
 	grants, verb := e.Manifest.Grants.Read, "read:"
 	if write {
@@ -198,7 +190,7 @@ func granting(e *Extension, target string, write bool, roots map[string]string) 
 	return ""
 }
 
-// Counts a grant the guest's code used
+// use records that guest accessed the given grant.
 func (h *Extensions) use(g *Guest, grant string) {
 	if grant == "" || strings.HasSuffix(grant, ":") {
 		return
@@ -215,8 +207,7 @@ func (h *Extensions) use(g *Guest, grant string) {
 	h.used.grants[g][grant] = true
 }
 
-// Keeps the registrations an extension's code offered as it loaded or changed them, before the host took any, and a trial run's as it
-// ran
+// offer stores the registrations most recently offered by an extension before filtering.
 func (h *Extensions) offer(e *Extension, registrations []*protocolv1.Registration) {
 	if e.trial != nil {
 		e.trial.mu.Lock()
@@ -232,7 +223,7 @@ func (h *Extensions) offer(e *Extension, registrations []*protocolv1.Registratio
 	h.used.offered[e.Dir] = registrations
 }
 
-// Counts a call of the guest of the kind that ran out of time
+// silence records a timed-out call for guest under the given registration kind.
 func (h *Extensions) silence(g *Guest, kind string) {
 	h.prune()
 	h.used.mu.Lock()
@@ -245,7 +236,7 @@ func (h *Extensions) silence(g *Guest, kind string) {
 	h.used.silent[g] = append(kept, timedOut{at: now, kind: kind})
 }
 
-// Grants the guest's code used since it started, as Used names them, and when it started. The zero time while it never ran
+// Used returns the grants consumed by guest since its last start and its start timestamp (zero if not currently running).
 func (h *Extensions) Used(g *Guest) (map[string]bool, time.Time) {
 	g.mu.Lock()
 	var since time.Time
@@ -262,14 +253,14 @@ func (h *Extensions) Used(g *Guest) (map[string]bool, time.Time) {
 	return out, since
 }
 
-// Registrations the extension's code offered last, before the host took any. None while its code never ran
+// Offers returns the unfiltered registrations most recently offered by e, or nil if it has not run.
 func (h *Extensions) Offers(e *Extension) []*protocolv1.Registration {
 	h.used.mu.Lock()
 	defer h.used.mu.Unlock()
 	return h.used.offered[e.Dir]
 }
 
-// Calls of the guest that ran out of time in the last hour, by the kind of registration asked
+// Silent returns the count of timed-out calls per registration kind for guest within the last hour.
 func (h *Extensions) Silent(g *Guest) map[string]int {
 	h.used.mu.Lock()
 	defer h.used.mu.Unlock()
@@ -282,8 +273,7 @@ func (h *Extensions) Silent(g *Guest) map[string]int {
 	return out
 }
 
-// Lets go of what was kept of guests the host no longer holds, once more are kept than a few: those of profiles stopped, extensions
-// removed and installed again, and projects left
+// prune evicts tracking entries for guests no longer managed by the host once the cache grows beyond 64 entries.
 func (h *Extensions) prune() {
 	h.used.mu.Lock()
 	many := len(h.used.grants)+len(h.used.silent) > 64
@@ -314,7 +304,7 @@ func (h *Extensions) prune() {
 	}
 }
 
-// Whether the guest ended too often of late to be started again when it is needed, until a user starts it again
+// Spent reports whether the guest crashed too frequently to be auto-restarted until restarted manually.
 func (g *Guest) Spent() bool {
 	held := g.Held()
 	return held != nil && held != errStopped

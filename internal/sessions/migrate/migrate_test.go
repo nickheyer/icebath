@@ -23,17 +23,16 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// importing is a store that holds no session and keeps the transcripts each import hands it, and the registrant of the importer
-// agent-a, which reads a file as the conversation the test gave its name
+// importing is an in-memory test store that records imported transcripts and carrier shed requests.
 type importing struct {
 	sessions.Store
 	read     map[string]*sessions.Imported
 	imported []*sessionsv1.Transcript
-	// shed lists each shed of carriers asked for, as the session, the row below which it sheds and the carrier key
+	// shed records carrier shed requests as "<session> <before> <key>".
 	shed []string
 }
 
-// Messages returns the messages of the transcript the import stored under the id, numbered from 1 in their order
+// Messages returns stored messages for id, numbered sequentially from 1.
 func (s *importing) Messages(_ context.Context, id string, _ sessions.View) ([]*sessionsv1.Message, error) {
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "s"))
 	if err != nil || n < 1 || n > len(s.imported) {
@@ -48,14 +47,13 @@ func (s *importing) Messages(_ context.Context, id string, _ sessions.View) ([]*
 	return out, nil
 }
 
-// ShedCarriers keeps the shed asked for, and rewrites nothing
+// ShedCarriers records the shed request without modifying stored messages.
 func (s *importing) ShedCarriers(_ context.Context, id string, before int64, key string, _ func([]byte) ([]byte, bool)) (int, error) {
 	s.shed = append(s.shed, id+" "+strconv.FormatInt(before, 10)+" "+key)
 	return 0, nil
 }
 
-// landShedWire is a transport registrant whose replies keep a checkpoint of the provider's own compaction under the carrier key wire, as a
-// carrier that reads checkpoint
+// landShedWire is a test transport that treats "checkpoint" values under key "wire" as prunable checkpoints.
 type landShedWire struct{}
 
 func (landShedWire) Factories() map[provider.APIMode]provider.Factory { return nil }
@@ -98,8 +96,7 @@ func (s *importing) Import(_ context.Context, _ string, transcripts []*sessionsv
 	return response, nil
 }
 
-// landing returns the lander over a store that holds no session, the store, the settings of the profile default, and the paths of
-// the session files of agent-a, one for each conversation the test gives
+// landing creates a lander backed by an empty store, default profile config, and agent-a test files.
 func landing(t *testing.T, read map[string]*sessions.Imported) (landers, *importing, *config.Config, []string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -136,8 +133,8 @@ func landing(t *testing.T, read map[string]*sessions.Imported) (landers, *import
 	return landers{sessions: host}, store, cfg, paths
 }
 
-// A conversation the import checks refuse is left out and counted, and the rest of the import still comes: a time outside the trust
-// window and more messages than one session may hold each leave their conversation out
+// Verify that conversations failing import validation (e.g., out-of-range timestamps or oversized transcripts)
+// are skipped and counted while valid ones are imported.
 func TestLandLeavesOutWhatTheImportChecksRefuse(t *testing.T) {
 	modified := time.Unix(1_700_000_000, 0)
 	kept := &sessions.Imported{Importer: "agent-a", Modified: modified, Messages: []*sessionsv1.Message{
@@ -153,11 +150,11 @@ func TestLandLeavesOutWhatTheImportChecksRefuse(t *testing.T) {
 		read map[string]*sessions.Imported
 		said string
 	}{
-		{"none refused", map[string]*sessions.Imported{"kept.jsonl": kept}, "Brought in 1 session of Agent A."},
+		{"none refused", map[string]*sessions.Imported{"kept.jsonl": kept}, "Imported 1 session from Agent A."},
 		{"one refused", map[string]*sessions.Imported{"kept.jsonl": kept, "future.jsonl": future},
-			"Brought in 1 session of Agent A. 1 session was left out, because it breaks a limit or rule of an import."},
+			"Imported 1 session from Agent A. 1 session was skipped because it exceeds import limits or rules."},
 		{"two refused", map[string]*sessions.Imported{"kept.jsonl": kept, "future.jsonl": future, "long.jsonl": long},
-			"Brought in 1 session of Agent A. 2 sessions were left out, because they break a limit or rule of an import."},
+			"Imported 1 session from Agent A. 2 sessions were skipped because they exceed import limits or rules."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l, store, cfg, paths := landing(t, tc.read)
@@ -167,18 +164,17 @@ func TestLandLeavesOutWhatTheImportChecksRefuse(t *testing.T) {
 			}
 			if len(store.imported) != 1 || len(store.imported[0].GetMessages()) != 2 ||
 				store.imported[0].GetMessages()[0].GetText() != "Plan the trip" {
-				t.Fatalf("the import stored %v, want the kept conversation alone", store.imported)
+				t.Fatalf("stored = %v, want only kept conversation", store.imported)
 			}
 			if !slices.Equal(landed.Parts, []string{"s1 2"}) || landed.Said != tc.said {
-				t.Fatalf("the import landed %v and said %q, want [s1 2] and %q", landed.Parts, landed.Said, tc.said)
+				t.Fatalf("landed = (%v, %q), want ([s1 2], %q)", landed.Parts, landed.Said, tc.said)
 			}
 		})
 	}
 }
 
-// Once a landing stored a conversation, it sheds there, through the transports it was handed, the checkpoints of a provider's own
-// compaction that the live replies keep below the newest live reply that keeps one, and a reply kept out of the model context never
-// counts as the newest. A lander handed no transports sheds nothing (upstream _portability.py _prune_shadowed_checkpoints)
+// Verify that after storing a conversation, landing prunes shadowed provider compaction checkpoints
+// below the newest live reply via transports, ignoring compacted replies and skipping when transports is nil.
 func TestLandShedsTheCheckpointsANewerReplyShadows(t *testing.T) {
 	reply := func(compacted bool) *sessionsv1.Message {
 		return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "Here is a plan", Compacted: compacted,
@@ -205,10 +201,10 @@ func TestLandShedsTheCheckpointsANewerReplyShadows(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !slices.Equal(landed.Parts, []string{"s1 4"}) {
-				t.Fatalf("the import landed %v, want [s1 4]", landed.Parts)
+				t.Fatalf("landed.Parts = %v, want [s1 4]", landed.Parts)
 			}
 			if !slices.Equal(store.shed, tc.shed) {
-				t.Fatalf("the landing shed %v, want %v", store.shed, tc.shed)
+				t.Fatalf("store.shed = %v, want %v", store.shed, tc.shed)
 			}
 		})
 	}

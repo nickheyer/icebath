@@ -13,85 +13,85 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a user asks of a source: which setup, which of it, and how
+// Ask specifies what to import from a source and how to handle options and conflicts.
 type Ask struct {
-	// Name of the source
+	// Source identifier.
 	Source string
-	// Where to read, the first place found when empty, none for a reply pasted
+	// Source path; defaults to the first discovered location, or empty for pasted input.
 	Place string
-	// Reply pasted, for a source that takes one
+	// Pasted export text for sources that support it.
 	Text string
-	// Options taken that are off unless taken, and options left, by id
+	// Option IDs to explicitly enable or exclude.
 	With, Without []string
-	// Which preset of the source applies, its options taken in place of those on by default
+	// Preset name overriding the source's default options.
 	Preset string
-	// What the user gave, each value by name, such as the folder OpenClaw's workspace instructions go to
+	// User-supplied field values keyed by field name.
 	Values map[string]string
-	// Which pieces of the setup are taken, every one when none, such as the bots of a Grok Bot export
+	// Sub-parts to include (for example, specific bots), or all if empty.
 	Parts []string
-	// Whether keys, tokens and passwords come too
+	// Whether to import secrets such as keys, tokens, and passwords.
 	Keys bool
-	// How a conflict is settled unless the thing is settled on its own: kept when empty
+	// Default conflict resolution; defaults to Keep when empty.
 	Settle Settle
-	// Things taken or left, and how each conflict is settled, by key, over what the rest says
+	// Per-item overrides keyed by item key.
 	Choices map[string]Choice
-	// Profile made for the setup, which it all comes into. The profile of the settings when empty
+	// Target profile to create and import into; defaults to the active profile.
 	Into string
-	// Goes on while the program runs
+	// Force import even while the source application is running.
 	Anyway bool
 }
 
-// What the user said of one thing of a plan
+// Choice overrides inclusion and conflict resolution for a single plan item.
 type Choice struct {
 	Take   bool
 	Settle Settle
 }
 
-// What an earlier import of the same source and place did with a thing
+// Again describes how an item relates to a previous import from the same source.
 type Again int
 
 const (
-	// It was never seen
+	// Never imported before.
 	First Again = iota
-	// It came, and it is the same at its source since
+	// Imported previously and unchanged at the source.
 	Unchanged
-	// It came, and it changed at its source since while what the import left here did not: it comes again over that
+	// Imported previously, updated at the source, and untouched locally.
 	Changed
-	// It came, and it changed at its source and here since: a conflict
+	// Imported previously and modified in both places.
 	Edited
-	// The user left it
+	// Skipped in the previous import.
 	Dropped
 )
 
-// A thing of a plan: what it is, how it fits, what an earlier import did with it, and whether and how it comes
+// Item pairs a source Thing with its profile Fit, prior-import status, and import decision.
 type Item struct {
 	Thing Thing
 	Fit   Fit
 	Again Again
 	Take  bool
-	// How it lands when it differs from what the profile holds
+	// Conflict resolution to apply if the item differs locally.
 	Settle Settle
 }
 
-// What an import would do
+// Plan previews the items, conflicts, and notes for an import.
 type Plan struct {
 	Source Source
 	Place  Place
-	// Which profile it comes into, and whether that profile is made for it
+	// Target profile name and whether it will be created.
 	Profile string
 	Made    bool
 	Items   []Item
-	// Sentences said above the things, and what of the setup has no place here
+	// Advisory notes and unsupported items excluded from import.
 	Notes, Left []string
-	// Processes of the program running now
+	// Running source application processes.
 	Running []string
-	// Import of the same source and place this one follows, empty for the first
+	// Previous import ID for this source and location, or empty if first.
 	After string
-	// What the plan would do, summed up, which an import checks again before it writes
+	// Plan digest used to detect changes before applying.
 	Digest string
 }
 
-// Items the plan takes in
+// Taken returns the plan items selected for import.
 func (p Plan) Taken() []Item {
 	var out []Item
 	for _, item := range p.Items {
@@ -102,7 +102,7 @@ func (p Plan) Taken() []Item {
 	return out
 }
 
-// Whether the item comes in: taken, and settled otherwise than kept where it differs from what the profile holds
+// Comes reports whether the item will actually be written during import.
 func (i Item) Comes() bool {
 	if !i.Take || i.Fit.State == Refused || i.Fit.State == Same {
 		return false
@@ -110,7 +110,7 @@ func (i Item) Comes() bool {
 	return i.Fit.State != Differs && i.Again != Edited || i.Settle != Keep && i.Settle != ""
 }
 
-// Settle the item lands with: none for one the profile holds nothing of, as settled for one that differs
+// Landing returns the effective conflict resolution for the item.
 func (i Item) Landing() Settle {
 	if i.Fit.State == Fresh {
 		return ""
@@ -118,7 +118,7 @@ func (i Item) Landing() Settle {
 	return cmp.Or(i.Settle, Replace)
 }
 
-// Finds the source the ask names, refused with the names icebath knows when there is none of its name
+// Looks up a source by name or returns an error listing valid sources.
 func (m *Migrate) source(name string) (Source, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if source, ok := m.Source(name); ok {
@@ -129,15 +129,15 @@ func (m *Migrate) source(name string) (Source, error) {
 		names = append(names, source.Name)
 	}
 	if name == "" {
-		return Source{}, fmt.Errorf("Give the program to import: %s.", strs.Or(names))
+		return Source{}, fmt.Errorf("Specify a program to import: %s.", strs.Or(names))
 	}
-	return Source{}, fmt.Errorf("icebath can't bring in a program named %s. It knows %s.", name, strs.Or(names))
+	return Source{}, fmt.Errorf("Unknown program %s. Supported programs: %s.", name, strs.Or(names))
 }
 
-// Finds where the ask reads: the place it names, the reply it pasted, otherwise the first place the source finds
+// Resolves the source location from pasted text, explicit path, or auto-discovery.
 func place(source Source, cfg *config.Config, ask Ask) (Place, error) {
 	if source.Pasted && strings.TrimSpace(ask.Text) != "" {
-		return Place{Label: "the reply you pasted"}, nil
+		return Place{Label: "pasted input"}, nil
 	}
 	found := source.Find(cfg)
 	if path := strings.TrimSpace(ask.Place); path != "" {
@@ -148,33 +148,33 @@ func place(source Source, cfg *config.Config, ask Ask) (Place, error) {
 			}
 		}
 		if !fsx.Exists(path) {
-			return Place{}, fmt.Errorf("There is nothing at %s.", ask.Place)
+			return Place{}, fmt.Errorf("Path %s does not exist.", ask.Place)
 		}
 		return Place{Path: path, Label: filepath.Clean(path)}, nil
 	}
 	if len(found) == 0 {
 		if source.Pasted {
-			return Place{}, fmt.Errorf("No %s export was found on this computer. Get one by giving it the prompt from /migrate prompt %s, then "+
-				"paste its reply on the Migrate page or save it in Downloads.", source.Title, source.Name)
+			return Place{}, fmt.Errorf("No %s export found. Run /migrate prompt %s to get the export prompt, then "+
+				"paste the reply on the Migrate page or save it to Downloads.", source.Title, source.Name)
 		}
-		return Place{}, fmt.Errorf("No %s setup was found on this computer.", source.Title)
+		return Place{}, fmt.Errorf("No %s configuration found.", source.Title)
 	}
 	return found[0], nil
 }
 
-// The settings of the profile the ask brings the setup into: the one of the settings, otherwise the one it names to make
+// Resolves the target profile config and whether the profile must be created.
 func (m *Migrate) target(cfg *config.Config, ask Ask) (*config.Config, bool, error) {
 	into := strings.ToLower(strings.TrimSpace(ask.Into))
 	if into == "" || into == cfg.Profile() {
 		return cfg, false, nil
 	}
 	if !config.Named(into) {
-		return nil, false, fmt.Errorf("%q is not a valid profile name. Use lower case letters, digits, dashes and underscores.", ask.Into)
+		return nil, false, fmt.Errorf("%q is not a valid profile name. Use lowercase letters, digits, dashes, and underscores.", ask.Into)
 	}
 	return cfg.In(into), !cfg.Exists(into), nil
 }
 
-// Whether the option comes as the ask takes options: the preset's, otherwise those on unless left and those off when taken
+// Reports whether option id is enabled by ask's preset, overrides, and defaults.
 func taking(source Source, ask Ask, id string) bool {
 	if id == "" {
 		return true
@@ -194,7 +194,7 @@ func taking(source Source, ask Ask, id string) bool {
 	return !ok || !option.Off
 }
 
-// Plans bringing in what the source holds at the place the ask names into the profile of the settings, or the one it makes
+// Plan builds an import preview for ask against cfg without modifying any state.
 func (m *Migrate) Plan(ctx context.Context, cfg *config.Config, ask Ask) (Plan, error) {
 	source, err := m.source(ask.Source)
 	if err != nil {
@@ -208,11 +208,11 @@ func (m *Migrate) Plan(ctx context.Context, cfg *config.Config, ask Ask) (Plan, 
 		if len(names) == 0 {
 			return Plan{}, fmt.Errorf("%s has no presets.", source.Title)
 		}
-		return Plan{}, fmt.Errorf("%s has no preset named %s. It has %s.", source.Title, ask.Preset, strs.Or(names))
+		return Plan{}, fmt.Errorf("%s has no preset named %s. Available presets: %s.", source.Title, ask.Preset, strs.Or(names))
 	}
 	for _, id := range append(slices.Clone(ask.With), ask.Without...) {
 		if _, ok := source.Option(id); !ok {
-			return Plan{}, fmt.Errorf("%s has no part named %s. Its parts are %s.", source.Title, id, strs.Or(optionIDs(source)))
+			return Plan{}, fmt.Errorf("%s has no option named %s. Available options: %s.", source.Title, id, strs.Or(optionIDs(source)))
 		}
 	}
 	at, err := place(source, cfg, ask)
@@ -252,7 +252,7 @@ func (m *Migrate) Plan(ctx context.Context, cfg *config.Config, ask Ask) (Plan, 
 	return plan, nil
 }
 
-// Every option id of the source
+// Returns all option IDs defined on source.
 func optionIDs(source Source) []string {
 	var out []string
 	for _, option := range source.Options {
@@ -261,20 +261,19 @@ func optionIDs(source Source) []string {
 	return out
 }
 
-// One thing of a plan: how it fits as the feature taking it says, what an earlier import did with it, and whether and how it comes by what
-// the ask says, what the user chose last time, and what the user chose of it now
+// Evaluates a single item against the target profile, import history, and user choices.
 func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, ask Ask, thing Thing, standing map[string]Held) Item {
-	// A server comes without the values of its secrets unless keys come, which the user fills in on its page
+	// Strip server secret values unless keys are included; users can supply them later.
 	if server, ok := thing.Value.(Server); ok && !ask.Keys && len(server.Secrets)+len(server.SecretHeaders) > 0 {
 		thing.Value = server.Bare()
-		thing.Note = strings.TrimSpace(thing.Note + " Its " + strs.Count(len(server.Secrets)+len(server.SecretHeaders), "secret") +
-			" are only imported with keys. Without keys, enter each one on the server's page.")
+		thing.Note = strings.TrimSpace(thing.Note + " Includes " + strs.Count(len(server.Secrets)+len(server.SecretHeaders), "secret") +
+			" that require --keys; otherwise enter them on the server's page.")
 	}
 	item := Item{Thing: thing, Settle: cmp.Or(ask.Settle, Keep)}
 	lander, ok := m.lander(thing.Kind())
 	switch {
 	case !ok:
-		item.Fit = Fit{State: Refused, Why: "This build can't import " + strings.ToLower(thing.Kind().Title()) + "."}
+		item.Fit = Fit{State: Refused, Why: "This build does not support importing " + strings.ToLower(thing.Kind().Title()) + "."}
 	default:
 		item.Fit = guarded(ctx, cfg, lander, thing)
 	}
@@ -286,7 +285,7 @@ func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, a
 		case held.Digest == thing.Sum():
 			item.Again = Unchanged
 		case item.Fit.Digest == held.Landed.Digest:
-			// What the import left is held as it left it, or, for a kind that only adds, nothing of it is compared
+			// Local state still matches what the previous import wrote (or append-only).
 			item.Again = Changed
 		default:
 			item.Again = Edited
@@ -297,7 +296,7 @@ func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, a
 	case thing.Secret && !ask.Keys, item.Fit.Ask != "":
 		item.Take = false
 	case item.Again == Unchanged, item.Again == Dropped:
-		// Nothing to do, or the user left it last time: it comes only when they take it now
+		// Unchanged or previously skipped items remain unselected unless explicitly chosen.
 		item.Take = false
 	case item.Again == Changed:
 		item.Settle = Replace
@@ -317,17 +316,17 @@ func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, a
 	return item
 }
 
-// What the lander says of the thing, a panic of it said as the thing refused rather than ending the plan
+// Evaluates lander.Plan for thing, converting panics into a Refused fit.
 func guarded(ctx context.Context, cfg *config.Config, lander Lander, thing Thing) (fit Fit) {
 	defer func() {
 		if r := recover(); r != nil {
-			fit = Fit{State: Refused, Why: fmt.Sprintf("icebath failed to look at it: %v.", r)}
+			fit = Fit{State: Refused, Why: fmt.Sprintf("Failed to inspect item: %v.", r)}
 		}
 	}()
 	return lander.Plan(ctx, cfg, thing)
 }
 
-// Sums up what the plan would do: each thing, how it fits and whether and how it comes
+// Computes a deterministic plan digest from the target and item actions.
 func (p Plan) digest() string {
 	type line struct {
 		Key, Sum, Digest string
@@ -340,8 +339,7 @@ func (p Plan) digest() string {
 		lines = append(lines, line{Key: item.Thing.Key, Sum: item.Thing.Sum(), Digest: item.Fit.Digest, State: item.Fit.State, Take: item.Take,
 			Settle: item.Settle})
 	}
-	// By key, as a source may list things of one kind in another order each time it is read, such as those of a table of names, and the
-	// same plan must sum up the same
+	// Sort by key so map iteration order in sources does not alter the digest.
 	slices.SortFunc(lines, func(a, b line) int { return strings.Compare(a.Key, b.Key) })
 	return Digest(struct {
 		Source, Place, Profile string

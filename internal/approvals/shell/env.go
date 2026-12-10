@@ -10,15 +10,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// GNU env -S escapes and the characters they stand for. \_ and \c are read apart: \_ ends a word outside quotes and is a space inside them,
-// and \c ends the string
+// envEscapes maps GNU env -S escape sequences to characters; \_ and \c are handled separately.
 var envEscapes = map[rune]string{'f': "\f", 'n': "\n", 'r': "\r", 't': "\t", 'v': "\v", '#': "#", '$': "$", '"': "\"", '\'': "'", '\\': "\\"}
 
-// Times a split string that starts with an option is read again as env's own options (env -S '-S reboot')
+// Maximum recursive env -S passes when a split string starts with another option (e.g., env -S '-S reboot').
 const maxEnvSplits = 8
 
-// Words GNU env -S makes of its string: env's own quotes and escapes, not a shell's. false when env would refuse the string or needs an
-// expansion to know it, as ${NAME} is never evaluated: the environment the command runs in need not be this process's
+// SplitEnv splits a GNU env -S string using env's quoting and escape rules.
+// Returns false on syntax errors or unresolved $ expansions.
 func SplitEnv(payload string) ([]string, bool) {
 	args := []string{}
 	var word strings.Builder
@@ -100,21 +99,19 @@ func SplitEnv(payload string) ([]string, bool) {
 	return args, true
 }
 
-// Words GNU env -S makes of a string holding ${NAME} expansions, read without their values: an expansion in an argument stays as written,
-// and the executable is the word env runs when every expansion before it is empty. A word made only of unquoted expansions vanishes, as env
-// drops an empty word, while a quote anywhere in it, even "", keeps it. false when env would refuse the string, a $ not opening ${NAME} or
-// a quote that never closes. Its work is charged to the lexer's budget
+// SplitEnvUnresolved splits an env -S string containing ${NAME} expansions without evaluating them.
+// Leading NAME=value assignments and empty unquoted expansions are skipped to find the executable, while quoted words are retained.
 func (l Lexer) SplitEnvUnresolved(payload string) ([]string, bool) {
 	l.spend(utf8.RuneCountInString(payload))
 	var out strings.Builder
 	var names []string
 	var quote byte
-	// No character of the current word read yet
+	// True when no characters have been added to the current word yet.
 	fresh := true
 	for i := 0; i < len(payload); {
 		c := payload[i]
 		if quote == 0 && (c == '#' && fresh || strings.HasPrefix(payload[i:], `\c`)) {
-			// env ignores the rest after a comment word or \c, so a $ there is no error
+			// env ignores trailing text after a comment word or \c, so a $ there is allowed.
 			if c == '\\' {
 				out.WriteString(`\c`)
 			} else {
@@ -136,7 +133,7 @@ func (l Lexer) SplitEnvUnresolved(payload string) ([]string, bool) {
 		fresh = quote == 0 && strings.IndexByte(" \t\n\r\v\f", c) >= 0
 		if (c == '\'' || c == '"') && (quote == 0 || quote == c) {
 			if quote == 0 {
-				// The marker outlives the quote's removal, so the word stays even when nothing else is in it
+				// Marker survives quote removal so empty quoted words are preserved.
 				out.WriteByte(c)
 				out.WriteString("\x00Q\x00")
 				quote = c
@@ -159,7 +156,7 @@ func (l Lexer) SplitEnvUnresolved(payload string) ([]string, bool) {
 		i += size
 	}
 	marked := out.String()
-	// The literal split and the marker passes read the marked string once each
+	// Charges the budget for both the literal split and marker passes.
 	l.spend(utf8.RuneCountInString(marked))
 	args, ok := SplitEnv(marked)
 	if !ok {
@@ -173,7 +170,7 @@ func (l Lexer) SplitEnvUnresolved(payload string) ([]string, bool) {
 	return words, true
 }
 
-// Offset just past the ${NAME} expansion at i, -1 when the text there is not one
+// expansionEnd returns the offset past a ${NAME} expansion at i, or -1 if invalid.
 func expansionEnd(text string, i int) int {
 	if !strings.HasPrefix(text[i:], "${") || i+2 >= len(text) || !envNameStart(text[i+2]) {
 		return -1
@@ -189,14 +186,13 @@ func expansionEnd(text string, i int) int {
 	return -1
 }
 
-// Whether c may start a variable name: an ASCII letter or an underscore
+// envNameStart reports whether c can start an environment variable name.
 func envNameStart(c byte) bool {
 	return c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
 }
 
-// Index of the word env runs among the marked words: past leading NAME=value words, which env sets and reads on from, so A=${X} ${Y} sudo
-// runs sudo, and past words made only of unquoted expansions, which vanish. The assignments are left out of the projection because, quoted
-// again as 'A=${X}', a shell walker would read one as the command. The word found loses its markers in place
+// executableField returns the index of the command word after skipping leading assignments and unquoted expansions.
+// Assignments are omitted because re-quoting them (e.g., 'A=${X}') would look like a command name.
 func executableField(args []string) int {
 	first := 0
 	for first < len(args) {
@@ -221,15 +217,14 @@ func executableField(args []string) int {
 	return first
 }
 
-// A marker the unresolved split writes into its string: \x00Q\x00 where a quote opens, \x00N\x00 for the Nth ${NAME} expansion
+// envMarker marks a quote (\x00Q\x00) or ${NAME} expansion (\x00N\x00) in a split field.
 type envMarker struct {
 	start, end int
-	// The expansion it stands for, -1 for a quote, the limit given for a number past it
+	// Expansion index (-1 for quote markers, or capped at the expansion count).
 	index int
 }
 
-// Markers of a marked word, left to right and apart, read as Python reads \x00(\d+|Q)\x00 with Unicode digits. A NUL, digits and a NUL
-// written in the string itself read as a marker too, and its number past every expansion stands for nothing
+// envMarkers extracts non-overlapping markers matching \x00(\d+|Q)\x00 from left to right.
 func envMarkers(field string, limit int) []envMarker {
 	var out []envMarker
 	for i := 0; i < len(field); {
@@ -265,8 +260,7 @@ func envMarkers(field string, limit int) []envMarker {
 	return out
 }
 
-// Marked word with each marker replaced by the expansion it stands for. A quote's marker and a number past the last expansion stand for
-// nothing
+// expandMarkers replaces marker tokens in field with their corresponding variable expressions.
 func expandMarkers(field string, names []string) string {
 	found := envMarkers(field, len(names))
 	if len(found) == 0 {
@@ -285,9 +279,7 @@ func expandMarkers(field string, names []string) string {
 	return b.String()
 }
 
-// Value of a decimal digit of any script as Python's \d and int read one, -1 for any other character. Unicode puts each script's ten
-// decimal digits on consecutive code points from zero to nine, so a digit's value is its offset in its run of ten. strs.Digit keeps out
-// the digits CPython does not know
+// decimalDigit returns the numeric value of a Unicode decimal digit, or -1 if non-digit or unsupported by CPython.
 func decimalDigit(r rune) int {
 	if r >= '0' && r <= '9' {
 		return int(r - '0')
@@ -308,11 +300,8 @@ func decimalDigit(r rune) int {
 	return -1
 }
 
-// Command line GNU env runs for the env -S or --split-string string among the tokens, whose first is env, joined as shlex.join quotes
-// words so a separator inside one stays data: only a real shell -c carrier turns these bytes into code. false when env's own options end
-// before a split string or the string can't be read. unresolved also reads a string holding ${NAME} expansions, which only the
-// approvals.deny projection asks for. A split that still starts with an option after eight readings goes to capped when it is given and
-// gives false, so the caller refuses rather than read an option as the command
+// EnvSplit reconstructs the command line executed by env -S or --split-string using shell-safe quoting.
+// If unresolved is true, ${NAME} expansions are preserved, and if nested options exceed maxEnvSplits, the remainder is appended to capped.
 func (l Lexer) EnvSplit(tokens []string, unresolved bool, capped *[]string) (string, bool) {
 	return l.envSplit(tokens, 0, unresolved, capped)
 }
@@ -330,7 +319,7 @@ func (l Lexer) envSplit(tokens []string, depth int, unresolved bool, capped *[]s
 		case option == "--split-string":
 			attached, has = value, equals
 		case strings.HasPrefix(token, "--"):
-			// env takes no abbreviated long option here: --s=... and --split are not the split string
+			// env does not abbreviate --split-string here.
 			if !equals && walkValued["env"][option] {
 				i += 2
 			} else {
@@ -338,7 +327,7 @@ func (l Lexer) envSplit(tokens []string, depth int, unresolved bool, capped *[]s
 			}
 			continue
 		default:
-			// A getopt bundle: the first option taking a value owns the rest of the word (-iS'nice', and -uS, where S is -u's value)
+			// The first option taking a value in a short option bundle consumes the rest of the word.
 			_, owner, rest := ShortBundle("env", token)
 			if owner != "-S" {
 				if owner != "" && rest == "" {
@@ -360,14 +349,14 @@ func (l Lexer) envSplit(tokens []string, depth int, unresolved bool, capped *[]s
 		}
 		args, ok := SplitEnv(payload)
 		if !ok && unresolved {
-			// env still splits an argv: separators stay data, and the executable is the word left when its expansions are empty
+			// Retains separators as literal data while preserving the resolved command word.
 			args, ok = l.SplitEnvUnresolved(payload)
 		}
 		if !ok {
 			return "", false
 		}
 		rebuilt := append(args, tokens[min(i+1, len(tokens)):]...)
-		// env reads a split string that starts with an option as more of its own options (env -S '-S reboot')
+		// env treats a split string starting with a dash as additional env options.
 		leading := len(rebuilt) > 0 && strings.HasPrefix(rebuilt[0], "-")
 		if leading && depth < maxEnvSplits {
 			if nested, ok := l.envSplit(append([]string{"env"}, rebuilt...), depth+1, unresolved, capped); ok {

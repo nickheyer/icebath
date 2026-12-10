@@ -14,30 +14,27 @@ import (
 	"time"
 )
 
-// Longest line a connection reads unless it is told another, which leaves room for the pictures a prompt may carry, and how long
-// the requests being answered are given to finish once the other end wrote its last
+// DefaultLineLimit caps incoming line length (leaving room for embedded images); closingGrace bounds shutdown after EOF.
 const (
 	DefaultLineLimit = 50 << 20
 	closingGrace     = 5 * time.Second
 )
 
-// What answers the other end of a connection
+// Handler processes incoming JSON-RPC requests and notifications.
 type Handler interface {
-	// Answers a request with what is sent back, an empty object for nothing, or with the failure it is refused with. The context ends
-	// once the connection does, or once the other end says it no longer waits for the answer
+	// Request handles a request and returns a result, nil (serialized as {}), or an error. ctx is canceled on close or peer cancellation.
 	Request(ctx context.Context, method string, params json.RawMessage) (any, error)
-	// Takes a notification. Notifications are handed over one at a time, in the order they arrived
+	// Notification handles a notification; calls are serialized in arrival order.
 	Notification(ctx context.Context, method string, params json.RawMessage)
 }
 
-// An answer with something to do once it was written, such as telling the other end what it could not be told before it knew the
-// answer
+// Then wraps a request result with a callback invoked after the response is written.
 type Then struct {
 	Result any
 	After  func()
 }
 
-// One message as it travels: a request with an id and a method, a notification with a method alone, or the answer to a request
+// frame represents a JSON-RPC 2.0 request, notification, or response.
 type frame struct {
 	Version string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -47,54 +44,51 @@ type frame struct {
 	Error   *Error          `json:"error,omitempty"`
 }
 
-// The answer to a request this end made
+// answer stores the outcome of an outbound request.
 type answer struct {
 	result json.RawMessage
 	err    error
 }
 
-// A notification that waits its turn
+// note queues a pending notification.
 type note struct {
 	method string
 	params json.RawMessage
 }
 
-// One end of a conversation in the protocol over a stream: it answers what the other end asks through its handler, and asks the other
-// end in turn
+// Conn manages a bidirectional ACP JSON-RPC 2.0 stream.
 type Conn struct {
 	reader  io.Reader
 	writer  io.Writer
 	handler Handler
 	limit   int
 
-	// One message is written at a time
+	// Serializes outbound writes.
 	writing sync.Mutex
 
 	mu sync.Mutex
-	// Requests this end made that wait for their answers, by id, and the id of the last one
+	// Pending outbound requests keyed by ID.
 	waiting map[int64]chan answer
 	last    int64
-	// Requests of the other end being answered, by id as it wrote it, each with what stops its answer
+	// Active inbound request cancellations keyed by raw JSON ID.
 	serving map[string]context.CancelFunc
-	// Notifications that wait their turn, and what wakes whoever hands them over
+	// Queued inbound notifications and their condition variable.
 	notes  []note
 	wake   *sync.Cond
 	closed bool
-	// How many notifications arrived and how many of them were handed over, and what wakes whoever waits for the two to meet
+	// Notification delivery counters for Settle.
 	arrived, handed int64
 	settled         *sync.Cond
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	// Requests being answered and the handing over of notifications, which the end of the connection waits for, and the requests
-	// alone, which a stream that ended is kept open for a while
+	// Tracks all background goroutines and active request handlers for graceful shutdown.
 	work      sync.WaitGroup
 	answering sync.WaitGroup
 	done      chan struct{}
 }
 
-// A connection that reads the other end from the reader and writes to it through the writer, answering through the handler. Nothing is
-// read until it is served
+// NewConn constructs a Conn over reader and writer using handler. Call Serve to start reading.
 func NewConn(reader io.Reader, writer io.Writer, handler Handler) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Conn{reader: reader, writer: writer, handler: handler, limit: DefaultLineLimit, waiting: map[int64]chan answer{},
@@ -104,17 +98,16 @@ func NewConn(reader io.Reader, writer io.Writer, handler Handler) *Conn {
 	return c
 }
 
-// Sets the longest line the connection reads, before it is served
+// Limit sets the maximum accepted line length before Serve is called.
 func (c *Conn) Limit(longest int) *Conn {
 	c.limit = longest
 	return c
 }
 
-// Closed once the connection was served to its end, with everything it was answering over
+// Done returns a channel closed when Serve exits.
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
-// Reads the other end until its stream ends, the context is done or the connection is closed, answering what it asks. It returns nil
-// for a stream that ended, and what went wrong otherwise. Every request still waiting for its answer fails once it returns
+// Serve reads from the stream until EOF, ctx cancellation, or Close, failing all pending calls on exit.
 func (c *Conn) Serve(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, c.cancel)
 	defer stop()
@@ -125,8 +118,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 	select {
 	case err = <-failed:
 		if err == nil {
-			// The other end wrote its last: what it asked before is still answered, as it may read on, and what it told before is
-			// still handed over
+			// Wait up to closingGrace for in-flight handlers and queued notifications after EOF.
 			answered := make(chan struct{})
 			go func() {
 				c.answering.Wait()
@@ -148,7 +140,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 	return err
 }
 
-// Ends the connection: what is being answered is stopped, and whatever waits for an answer fails. The stream is the caller's to close
+// Close terminates the connection and fails pending requests; the caller owns the underlying stream.
 func (c *Conn) Close() error {
 	c.end()
 	return nil
@@ -172,13 +164,13 @@ func (c *Conn) end() {
 	}
 }
 
-// What the start of a line too long to read tells of the message it holds: its id, and that it names a method
+// Regexes to extract the id and method from oversized request lines.
 var (
 	longID     = regexp.MustCompile(`"id"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9]+)`)
 	longMethod = regexp.MustCompile(`"method"\s*:\s*"`)
 )
 
-// Reads the lines of the other end, each a message, until the stream ends
+// read consumes newline-delimited frames from the reader until EOF or error.
 func (c *Conn) read() error {
 	lines := bufio.NewReaderSize(c.reader, 64<<10)
 	for {
@@ -188,7 +180,7 @@ func (c *Conn) read() error {
 			chunk, err := lines.ReadSlice('\n')
 			if !over {
 				if line = append(line, chunk...); c.limit > 0 && len(line) > c.limit+1 {
-					// The rest of the line is read past, and its start says whom to tell
+					// Drain the remainder of the oversized line and retain its prefix for error reporting.
 					over, line = true, bytes.Clone(line[:min(len(line), 4<<10)])
 				}
 			}
@@ -222,7 +214,7 @@ func (c *Conn) read() error {
 	}
 }
 
-// Takes one message: a request is answered on its own, a notification waits its turn, and an answer goes to whoever asked
+// take dispatches a parsed JSON-RPC frame.
 func (c *Conn) take(line []byte) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
@@ -230,7 +222,7 @@ func (c *Conn) take(line []byte) {
 	}
 	var got frame
 	if err := json.Unmarshal(line, &got); err != nil {
-		// What can't be read is told as the protocol says, to no request in particular
+		// Report JSON syntax errors with a null ID per JSON-RPC 2.0.
 		c.write(frame{ID: json.RawMessage("null"), Error: &Error{Code: CodeParseError, Message: "Parse error",
 			Data: map[string]any{"details": err.Error()}}})
 		return
@@ -271,7 +263,7 @@ func (c *Conn) take(line []byte) {
 	}
 }
 
-// Answers a request of the other end on its own, so one that takes long holds no other up
+// answer handles an inbound request concurrently.
 func (c *Conn) answer(got frame) {
 	key := string(got.ID)
 	ctx, cancel := context.WithCancel(context.WithValue(c.ctx, idKey{}, got.ID))
@@ -317,33 +309,32 @@ func (c *Conn) answer(got frame) {
 	})
 }
 
-// Key of the id of the request a handler answers, in the context it is handed
+// idKey stores the inbound request ID in the handler context.
 type idKey struct{}
 
-// Id the other end gave the request a handler answers, as it wrote it. Empty outside the answer to a request
+// RequestID returns the raw JSON ID of the inbound request being handled, or nil outside a handler.
 func RequestID(ctx context.Context) json.RawMessage {
 	id, _ := ctx.Value(idKey{}).(json.RawMessage)
 	return id
 }
 
-// requested returns the handler's answer to a request. A panic in the handler becomes the request's refusal error, so one request that
-// breaks does not end any other requests.
+// requested invokes the request handler and converts panics into internal errors.
 func (c *Conn) requested(ctx context.Context, method string, params json.RawMessage) (result any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			result, err = nil, InternalError(fmt.Sprintf("Answering %s broke: %v.", method, p))
+			result, err = nil, InternalError(fmt.Sprintf("handler panicked on %s: %v", method, p))
 		}
 	}()
 	return c.handler.Request(ctx, method, params)
 }
 
-// Hands one notification to the handler, a panic of the handler dropping the notification alone
+// notified invokes the notification handler and recovers from panics.
 func (c *Conn) notified(method string, params json.RawMessage) {
 	defer func() { recover() }()
 	c.handler.Notification(c.ctx, method, params)
 }
 
-// Stops the answer to the request the other end says it no longer waits for
+// cancelled aborts an in-flight inbound request when $/cancel_request arrives.
 func (c *Conn) cancelled(params json.RawMessage) {
 	var named struct {
 		ID json.RawMessage `json:"requestId"`
@@ -359,7 +350,7 @@ func (c *Conn) cancelled(params json.RawMessage) {
 	}
 }
 
-// Hands the notifications over one at a time, in the order they arrived, until the connection ends
+// deliver dispatches queued notifications sequentially until the connection closes.
 func (c *Conn) deliver() {
 	for {
 		c.mu.Lock()
@@ -381,10 +372,8 @@ func (c *Conn) deliver() {
 	}
 }
 
-// Waits until every notification that had arrived by now was handed over. An answer is read as soon as it arrives, ahead of the
-// notifications that came before it and still wait their turn, so whoever acts on an answer by what the other end told before it
-// settles first. It returns early with the failure of a context that is done, and at once for a connection that ended. Never called
-// from a handler of notifications, which would wait for itself
+// Settle blocks until all notifications received so far have been processed, ctx expires, or the connection closes.
+// Must not be called from within a Notification handler.
 func (c *Conn) Settle(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() {
 		c.mu.Lock()
@@ -400,7 +389,7 @@ func (c *Conn) Settle(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// The value as JSON, with the marks of a web page written as they are
+// encode marshals value to JSON without HTML escaping.
 func encode(value any) (json.RawMessage, error) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -411,7 +400,7 @@ func encode(value any) (json.RawMessage, error) {
 	return bytes.TrimRight(out.Bytes(), "\n"), nil
 }
 
-// Writes one message on a line of its own
+// write serializes and writes a single JSON-RPC frame line.
 func (c *Conn) write(message frame) error {
 	message.Version = "2.0"
 	line, err := encode(message)
@@ -429,7 +418,7 @@ func (c *Conn) write(message frame) error {
 	return err
 }
 
-// The parameters of a message as JSON, an empty object for none
+// parameters marshals params to JSON, defaulting to {} when nil.
 func parameters(params any) (json.RawMessage, error) {
 	if params == nil {
 		return json.RawMessage("{}"), nil
@@ -437,8 +426,7 @@ func parameters(params any) (json.RawMessage, error) {
 	return encode(params)
 }
 
-// Asks the other end and waits for its answer, which is read into result unless that is nil. A failure the other end answers with is
-// an *Error. The request is given up once the context is done, which the other end is told
+// Call sends a request and waits for its response into result, notifying the peer if ctx is canceled.
 func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
 	sent, err := parameters(params)
 	if err != nil {
@@ -484,7 +472,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 	}
 }
 
-// Tells the other end something it sends no answer to
+// Notify sends a one-way JSON-RPC notification.
 func (c *Conn) Notify(method string, params any) error {
 	sent, err := parameters(params)
 	if err != nil {

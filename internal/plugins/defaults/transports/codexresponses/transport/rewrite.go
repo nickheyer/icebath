@@ -8,10 +8,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The carrier of a reply whose calls the agent split or dropped before it stored the reply: each call split, by the id it had, gives its
-// place in the reply's output to every child it kept, so the children replay where the call stood, in their order, and each call dropped
-// loses its place, every other place and item kept. The carrier as given when it places none of those calls or can't be read, nil when
-// nothing a replay sends is left
+// Rewrite updates stored call output indices when tool calls are split into child calls or dropped before saving.
 func (r *registrant) Rewrite(raw []byte, dropped map[string]bool, split map[string][]*sessionsv1.ToolCall) []byte {
 	var kept carried
 	if json.Unmarshal(raw, &kept) != nil || len(kept.Calls) == 0 {
@@ -61,7 +58,7 @@ func (r *registrant) Rewrite(raw []byte, dropped map[string]bool, split map[stri
 	return out
 }
 
-// Id a call's place in its reply's output is kept by: its call id, or the call id of its item id when it has only that
+// placeKey returns the call ID used to index a tool call's output position.
 func placeKey(raw string) string {
 	id, item := splitToolID(raw)
 	return cmp.Or(id, fromItemID(item))

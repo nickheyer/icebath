@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Limits for live xAI speech.
+// Live xAI speech limits.
 const (
 	openTimeout    = 10 * time.Second
 	receiveTimeout = 60 * time.Second
@@ -34,14 +34,13 @@ const (
 	closeTimeout   = 10 * time.Second
 	messageLimit   = 1 << 20
 	sentenceCap    = 16 << 20
-	// Chunks read ahead of the player
+	// Chunks buffered ahead of playback.
 	queued = 64
-	// maxRedirects is the redirect limit when opening a socket.
+	// Redirect limit when opening a socket.
 	maxRedirects = 10
 )
 
-// stream opens a sentence's speech in 24 kHz PCM from xAI's speech socket: the text is sent, then each audio.delta is read until
-// audio.done, ahead of the player on its own goroutine.
+// stream opens a 24 kHz PCM stream from the xAI speech socket, buffering audio.delta frames on a background goroutine until audio.done.
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	return &speech.PCM{Rate: config.DefaultRate, Chunks: func(yield func([]byte, error) bool) {
 		queue, stop, failure := make(chan []byte, queued), make(chan struct{}), make(chan error, 1)
@@ -61,8 +60,7 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 	}}, nil
 }
 
-// streamVoice returns the voice for streamed speech: the setting's voice, otherwise the first voice in xAI's listing, otherwise an empty
-// voice, so xAI uses its default voice.
+// streamVoice returns the configured voice ID, falling back to the first listed xAI voice or an empty string to use the server default.
 func streamVoice(ctx context.Context, job *speech.Job) string {
 	if voice := job.Text(config.VoiceID, ""); voice != "" {
 		return voice
@@ -74,7 +72,7 @@ func streamVoice(ctx context.Context, job *speech.Job) string {
 	return ""
 }
 
-// pump sends the sentence and queues every decoded audio.delta until audio.done, an error event, or the sentence's byte limit.
+// pump sends text to the socket and queues decoded audio.delta chunks until audio.done, an error event, or sentenceCap.
 func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte, stop <-chan struct{}) error {
 	bearer, ok := job.XAI(true)
 	if !ok || bearer.Key == "" {
@@ -157,7 +155,7 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 		}
 		event, isObject := decoded.(map[string]any)
 		if !isObject {
-			return fmt.Errorf("TTS stream event is %s instead of a mapping with a type", speech.Kind(decoded))
+			return fmt.Errorf("TTS stream event is %s instead of an object with a type field", speech.Kind(decoded))
 		}
 		switch event["type"] {
 		case "audio.delta":
@@ -174,7 +172,7 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 				return err
 			}
 			if total += len(pcm); total > sentenceCap {
-				log.Warn().Msgf("xAI streaming TTS exceeded %d bytes for one sentence, so the upstream is closed", sentenceCap)
+				log.Warn().Msgf("xAI streaming TTS exceeded %d bytes for one sentence; closing connection", sentenceCap)
 				return nil
 			}
 			select {
@@ -197,7 +195,7 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 	}
 }
 
-// closeMeanings maps close codes to the meanings shown in a closed socket's frames.
+// WebSocket close code descriptions.
 var closeMeanings = map[int]string{
 	1000: "OK", 1001: "going away", 1002: "protocol error", 1003: "unsupported data", 1005: "no status received [internal]",
 	1006: "abnormal closure [internal]", 1007: "invalid frame payload data", 1008: "policy violation", 1009: "message too big",
@@ -205,7 +203,7 @@ var closeMeanings = map[int]string{
 	1015: "TLS handshake failure [internal]",
 }
 
-// Close frame as text: its code, what the code means and its reason
+// closeFrame formats a WebSocket close code, its description, and reason.
 func closeFrame(code int, reason string) string {
 	meaning := closeMeanings[code]
 	switch {
@@ -224,7 +222,7 @@ func closeFrame(code int, reason string) string {
 	return text
 }
 
-// Websocket address, refused when it is not one
+// socketAddress parses and validates a ws:// or wss:// WebSocket URL.
 func socketAddress(raw string) (*url.URL, error) {
 	invalid := func(why string) error { return fmt.Errorf("%s isn't a valid URI: %s", raw, why) }
 	parsed, err := url.Parse(raw)
@@ -240,15 +238,13 @@ func socketAddress(raw string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// connect opens the socket within ten seconds through the environment's proxy and certificate authorities, and follows redirects that stay
-// on a secure address. Every redirect goes through httpx.Redirect, the one redirect rule of every client with a credential: once the chain
-// leaves the first address's origin, that hop and every later one keep only the portable headers, so the xAI key never reaches another
-// origin, and the next address loses each credential query parameter of the first address that it repeats.
+// connect opens the WebSocket through the configured proxy and root CAs, following secure redirects via httpx.Redirect so credentials
+// and sensitive query parameters are stripped once a redirect leaves the initial origin.
 func connect(ctx context.Context, env httpx.Env, address string, headers http.Header) (*websocket.Conn, error) {
 	dialing, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
 	dialer := websocket.Dialer{Proxy: httpx.Proxy(env), TLSClientConfig: &tls.Config{RootCAs: httpx.Roots(env)}, NetDialContext: httpx.Dial}
-	// The handshakes dialed so far, in the form the redirect rule reads
+	// Handshake requests dialed so far for redirect origin checks.
 	var hops []*http.Request
 	for range maxRedirects {
 		current, err := socketAddress(address)
@@ -297,8 +293,7 @@ func connect(ctx context.Context, env httpx.Env, address string, headers http.He
 	return nil, fmt.Errorf("more than %d redirects", maxRedirects)
 }
 
-// handshake returns a copy of a ws or wss address with the http or https scheme its opening handshake goes on, the form whose origin the
-// redirect rule reads, so a ws address has the default port 80 and a wss address the default port 443, as the dialer has them
+// handshake returns a copy of address with an http or https scheme so origin checks apply the standard ports 80 and 443.
 func handshake(address *url.URL) *url.URL {
 	copied := *address
 	switch strings.ToLower(copied.Scheme) {
@@ -310,7 +305,7 @@ func handshake(address *url.URL) *url.URL {
 	return &copied
 }
 
-// keepalive pings every twenty seconds, and fails the socket with 1011 when a pong does not arrive in time.
+// keepalive sends periodic pings and closes the socket with code 1011 on pong timeout.
 func keepalive(conn *websocket.Conn, pongs <-chan struct{}, done <-chan struct{}, failed *atomic.Bool) {
 	for {
 		select {
@@ -338,7 +333,7 @@ func keepalive(conn *websocket.Conn, pongs <-chan struct{}, done <-chan struct{}
 	}
 }
 
-// closedText returns the reason that a socket read failed, and reports whether the service closed the socket cleanly.
+// closedText formats the socket close reason and reports whether the close was clean.
 func closedText(err error, failed bool) (string, bool) {
 	closed, isClose := errors.AsType[*websocket.CloseError](err)
 	switch {
@@ -352,7 +347,7 @@ func closedText(err error, failed bool) (string, bool) {
 	return "no close frame received or sent", false
 }
 
-// Sends the close frame, waits up to ten seconds for the service to answer it, then drops the connection
+// closeGracefully sends a normal close frame, drains remaining frames until closeTimeout, and closes the connection.
 func closeGracefully(conn *websocket.Conn, peerClosed bool) {
 	if !peerClosed {
 		if conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(closeTimeout)) == nil {
@@ -367,7 +362,7 @@ func closeGracefully(conn *websocket.Conn, peerClosed bool) {
 	conn.Close()
 }
 
-// invalidUTF8 returns the reason and position for text that is not UTF-8, in a decoder's wording. It is false for valid text.
+// invalidUTF8 validates UTF-8 bytes and returns a failure description and byte offset if invalid.
 func invalidUTF8(data []byte) (string, bool) {
 	for i := 0; i < len(data); {
 		r, size := utf8.DecodeRune(data[i:])
@@ -380,7 +375,7 @@ func invalidUTF8(data []byte) (string, bool) {
 	return "", false
 }
 
-// utf8Failure returns the failure for a bad byte's sequence: an invalid start byte, a continuation byte out of range, or a cut sequence.
+// utf8Failure describes why the byte sequence at seq is invalid UTF-8.
 func utf8Failure(seq []byte) string {
 	lead := seq[0]
 	var need int
@@ -417,7 +412,7 @@ func utf8Failure(seq []byte) string {
 	return "invalid continuation byte"
 }
 
-// Live transcription through xAI's speech socket with interim results. None without XAI_API_KEY
+// live opens a streaming xAI transcription session with interim results, returning nil if XAI_API_KEY is unset.
 func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	key := job.Getenv(config.KeyEnv)
 	if key == "" {
@@ -435,7 +430,7 @@ func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func
 		&interim{job: job, model: hints.Model}, partial), nil
 }
 
-// interim is the wire for an xAI live session: complete utterances, final chunks in the current utterance, and its interim words.
+// interim tracks state for a live xAI transcription session across finalized utterances, chunks, and partial text.
 type interim struct {
 	job        *speech.Job
 	model      string
@@ -447,7 +442,7 @@ type interim struct {
 
 func (w *interim) Open(*speech.Socket) error { return nil }
 
-// The service drops audio sent before transcript.created
+// Audio sent before transcript.created is dropped by the server.
 func (w *interim) Ready() bool { return w.created }
 
 func (w *interim) Send(socket *speech.Socket, pcm []byte) error { return socket.Binary(pcm) }

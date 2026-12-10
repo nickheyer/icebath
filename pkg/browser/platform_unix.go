@@ -12,10 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Graphical browsers started directly when no desktop opener is installed
+// desktopBrowsers lists GUI browsers tried directly when no desktop opener is available.
 var desktopBrowsers = []string{"firefox", "google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"}
 
-// Openers of a Linux or BSD host found on PATH: Termux's, then from WSL the Windows URL handler (rundll32 first, which takes the URL without any shell or cmd.exe reading it), then the desktop's under a display server
+// platformLaunchers returns Unix launchers on PATH: Termux, WSL (rundll32 before wslview), and desktop openers/browsers.
 func platformLaunchers() []Launcher {
 	var out []Launcher
 	add := func(args ...string) {
@@ -45,16 +45,16 @@ func platformLaunchers() []Launcher {
 	return out
 }
 
-// Whether the kernel names itself a WSL kernel, read once
+// wslKernel reports whether /proc/sys/kernel/osrelease indicates a Microsoft WSL kernel.
 var wslKernel = sync.OnceValue(func() bool {
 	release, err := os.ReadFile("/proc/sys/kernel/osrelease")
 	return err == nil && strings.Contains(strings.ToLower(string(release)), "microsoft")
 })
 
-// Whether this process runs inside the Windows Subsystem for Linux
+// insideWSL reports whether the process is running under Windows Subsystem for Linux.
 func insideWSL() bool {
 	return os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "" || wslKernel()
 }
 
-// No operating system URL handler outside Windows, every opener here is a command
+// systemOpen is unused on Unix because all launchers invoke commands.
 func systemOpen(string) error { return errors.ErrUnsupported }

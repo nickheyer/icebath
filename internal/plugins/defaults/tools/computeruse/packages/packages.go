@@ -1,4 +1,4 @@
-// The computer use driver, cua-driver, shipped by default wherever upstream builds it
+// Package packages registers the default cua-driver package.
 package packages
 
 import (
@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Name of the driver's package
+// CuaDriver is the package name for cua-driver.
 const CuaDriver = "cua-driver"
 
-// Variables that keep the driver from sending usage data, and from checking for its own updates
+// Environment variables disabling cua-driver telemetry and self-update checks.
 var (
 	TelemetryOff = map[string]string{"CUA_DRIVER_RS_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY": "0", "DO_NOT_TRACK": "1"}
 	UpdateCheck  = "CUA_DRIVER_RS_UPDATE_CHECK"
@@ -26,17 +26,17 @@ var (
 //go:embed lock.json
 var lock []byte
 
-// Declares the driver, which settle readies for this computer each time a user installs it
+// Register declares the cua-driver package and its post-install setup hook.
 func Register(registry *packages.Registry, settle packages.Settle) {
 	registry.Register(packages.Declared{Tools: []packages.Package{cuaDriver(packages.Pins(lock)[CuaDriver])}})
 	registry.Register(packages.Settles{CuaDriver: settle})
 }
 
-// trycua's release builds: macOS takes the folder archive carrying the signed app, the other targets the bare binary
+// cuaDriver defines the package metadata for upstream trycua/cua releases.
 func cuaDriver(pin packages.Pin) packages.Package {
-	gaps := map[string]string{packages.Android: "cua-driver has no build for Android"}
+	gaps := map[string]string{packages.Android: "cua-driver does not provide an Android build"}
 	for target := range packages.Musl {
-		gaps[target] = "cua-driver has no build for Linux systems built on musl, such as Alpine"
+		gaps[target] = "cua-driver does not provide builds for musl-based Linux (such as Alpine)"
 	}
 	return packages.Package{
 		Name: CuaDriver, About: "Lets the agent use the apps on your screen", Feature: "Computer use", Optional: true, Default: true, Gaps: gaps, Pin: pin,
@@ -50,7 +50,7 @@ func cuaDriver(pin packages.Pin) packages.Package {
 			arch, ok := map[string]string{"darwin-x64": "darwin-universal", "darwin-arm64": "darwin-universal", "linux-x64": "linux-x86_64",
 				"linux-arm64": "linux-arm64", "win32-x64": "windows-x86_64", "win32-arm64": "windows-arm64"}[target]
 			if !ok {
-				return nil, fmt.Errorf("cua-driver has no download for %s", target)
+				return nil, fmt.Errorf("no cua-driver download available for %s", target)
 			}
 			ext, variant := "tar.gz", "-binary"
 			if strings.HasPrefix(target, "win32") {
@@ -65,15 +65,14 @@ func cuaDriver(pin packages.Pin) packages.Package {
 		Latest: func(cfg *config.Config, target, locked string) ([]string, error) {
 			return packages.GitHubTags(cfg, "trycua/cua", "cua-driver-rs-v")
 		},
-		// The release folder is hoisted and its bundled SDK dropped
+		// Hoist the release directory contents and remove the bundled SDK.
 		Stage: func(b *packages.Build) error {
 			if err := packages.Flatten(b.Dir); err != nil {
 				return err
 			}
 			return os.RemoveAll(filepath.Join(b.Dir, "sdk"))
 		},
-		// The smoke run is a first run of a program of this machine for no profile, so it sees the machine's variables alone and never mints
-		// telemetry state
+		// Run smoke probes with the base machine environment and telemetry disabled.
 		ProbeEnv: func() map[string]string {
 			env := proc.Machine()
 			maps.Copy(env, TelemetryOff)

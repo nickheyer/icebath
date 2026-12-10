@@ -1,5 +1,4 @@
-// Package markup writes the Markdown of the agent's replies the way each chat app shows text: its own marks for bold, code and links where
-// it has them, and plain words where it has none
+// Package markup translates Markdown replies into chat-app-specific formatting or plain text.
 package markup
 
 import (
@@ -10,39 +9,35 @@ import (
 	"unicode/utf8"
 )
 
-// How one chat app writes what Markdown marks. A nil function leaves what it would mark as its text alone
+// Dialect defines formatting hooks for a target chat app. Nil hooks leave text unformatted.
 type Dialect struct {
-	// Makes plain text safe to stand among the app's marks
+	// Escape escapes plain text so it does not trigger formatting markup.
 	Escape func(text string) string
-	// Each takes what is inside, already written the app's way
+	// Bold, Italic, and Strike wrap already-formatted inner text.
 	Bold, Italic, Strike func(inner string) string
-	// Text hidden until a user shows it, written between two pairs of bars. The bars kept as they are when nil, for an app that reads
-	// them itself or has no such text
+	// Spoiler formats ||spoiler|| spans; if nil, the bars are preserved verbatim.
 	Spoiler func(inner string) string
-	// Code within a line, and a block of it with the language its fence named. Both take the code as it was written
+	// Code and Pre format inline code and fenced code blocks using raw code text.
 	Code func(code string) string
 	Pre  func(language, code string) string
-	// A link, its text already written the app's way
+	// Link formats hyperlinks using already-formatted label text and a raw URL.
 	Link func(text, address string) string
-	// A heading of the level, and lines quoted from someone
+	// Heading and Quote format headings (1-6) and blockquotes.
 	Heading func(level int, text string) string
 	Quote   func(text string) string
-	// What starts an item of a list with no numbers, a dash and a space when empty
+	// Bullet prefixes unordered list items (defaults to "- ").
 	Bullet string
-	// What a line that only divides is written as, three dashes when empty
+	// Rule renders horizontal rules (defaults to "---").
 	Rule string
-	// The app draws tables itself, so one is left as it was written rather than set in a block of code
+	// Tables preserves Markdown pipe tables verbatim instead of converting them to preformatted grids.
 	Tables bool
-	// A line of small type, written in Markdown as a line that starts with -#, as Discord shows it, such as the model's thinking above an
-	// answer. The line as the rest of the text when nil, so no app shows the -#
+	// Small formats Discord-style -# subtext lines; if nil, lines render as normal text without the -# prefix.
 	Small func(text string) string
-	// The app reads Markdown itself: each line goes on exactly as it was written, its escapes and marks left to the app, but for what the
-	// dialect has a way of its own for: a heading where Heading is set, lines quoted where Quote is, an item of a list where Bullet is, a
-	// dividing line where Rule is, a block of code where Pre is, a table where Tables is not, and a line of small type
+	// Markdown preserves Markdown syntax verbatim except for block elements that have custom hooks or Tables=false.
 	Markdown bool
 }
 
-// The Markdown as it was written, for an app that shows Markdown itself
+// Same returns markdown unchanged.
 func Same(markdown string) string { return markdown }
 
 var (
@@ -54,9 +49,8 @@ var (
 	smallLine   = regexp.MustCompile(`^-#(?:\s+(.*))?$`)
 )
 
-// Writes the Markdown the way the dialect's app shows it, line by line: blocks of code, headings, quotes, tables and the items of lists
-// each in the app's own way, and within a line bold, italic, struck text, code and links. An app that reads Markdown itself gets it as
-// it was written, but for what its dialect has a way of its own for
+// Render converts markdown according to d, handling block elements (code fences, tables, quotes, headings, rules, lists)
+// and inline spans (code, links, bold, italic, strikethrough, spoilers).
 func Render(markdown string, d Dialect) string {
 	if d.Markdown {
 		return d.markdown(markdown)
@@ -66,7 +60,7 @@ func Render(markdown string, d Dialect) string {
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		if open := fenceLine.FindStringSubmatch(line); open != nil {
-			// A block whose fence is never closed runs to the end, as the apps that show Markdown take it
+			// Unclosed fenced code blocks run to the end of the message, matching CommonMark behavior.
 			var code []string
 			for i++; i < len(lines); i++ {
 				if end := fenceLine.FindStringSubmatch(lines[i]); end != nil && strings.HasPrefix(end[1], open[1][:1]) && len(end[1]) >= len(open[1]) &&
@@ -141,9 +135,7 @@ func orElse(text, other string) string {
 	return text
 }
 
-// The Markdown as an app that reads Markdown itself takes it: each line as it was written, but for what the dialect has a way of its
-// own for. A block of code goes on as it was fenced, a fence never closed running to the end, unless the dialect writes blocks its own
-// way, and nothing inside one is read as anything but code
+// markdown applies block-level hooks while preserving native Markdown syntax.
 func (d Dialect) markdown(markdown string) string {
 	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
 	var out []string
@@ -200,7 +192,7 @@ func (d Dialect) markdown(markdown string) string {
 		case heading != nil && d.Heading != nil:
 			out = append(out, d.Heading(len(heading[1]), heading[2]))
 		case ruleLine.MatchString(line):
-			// A dividing line, which a dash that starts it would otherwise make an item of a list
+			// Check horizontal rules before bullet lines so "---" is not treated as a list item.
 			out = append(out, orElse(d.Rule, line))
 		case bullet != nil && d.Bullet != "":
 			out = append(out, bullet[1]+d.Bullet+bullet[2])
@@ -211,7 +203,7 @@ func (d Dialect) markdown(markdown string) string {
 	return strings.Join(out, "\n")
 }
 
-// A block of code the app's way, as it was fenced when the app has no way of its own
+// pre renders a code block using Pre, or a fenced block if Pre is nil.
 func (d Dialect) pre(language, code string) string {
 	if d.Pre != nil {
 		return d.Pre(language, code)
@@ -219,7 +211,7 @@ func (d Dialect) pre(language, code string) string {
 	return "```" + language + "\n" + code + "\n```"
 }
 
-// Plain text made safe for the app
+// escape escapes plain text when Escape is set.
 func (d Dialect) escape(text string) string {
 	if d.Escape != nil {
 		return d.Escape(text)
@@ -227,7 +219,7 @@ func (d Dialect) escape(text string) string {
 	return text
 }
 
-// Cells of one row of a table, the bars at its ends dropped
+// cells splits a pipe-delimited Markdown table row into trimmed cell values.
 func cells(line string) []string {
 	line = strings.TrimSpace(line)
 	line = strings.TrimSuffix(strings.TrimPrefix(line, "|"), "|")
@@ -238,7 +230,7 @@ func cells(line string) []string {
 	return parts
 }
 
-// A table as lines of text with its columns in line, a rule under its head
+// grid formats table rows as an aligned plain-text table with a dashed header separator.
 func grid(rows [][]string) string {
 	var widths []int
 	for _, row := range rows {
@@ -271,7 +263,7 @@ func grid(rows [][]string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Marks that pair up around text within a line, longest first, each with the dialect's way of writing what they hold
+// marks returns inline delimiter pairs ordered longest-first.
 func (d Dialect) marks() []struct {
 	mark string
 	wrap func(string) string
@@ -283,7 +275,7 @@ func (d Dialect) marks() []struct {
 		{"_", d.Italic}}
 }
 
-// What is both bold and italic, the app's way, as it was marked when the app marks neither
+// both formats combined bold and italic spans.
 func (d Dialect) both(inner string) string {
 	if d.Bold == nil && d.Italic == nil {
 		return "***" + inner + "***"
@@ -297,7 +289,7 @@ func (d Dialect) both(inner string) string {
 	return inner
 }
 
-// One line the app's way: code, links and the marks that pair up around text, everything else made safe
+// inline formats inline code, links, URLs, and emphasis spans within a line.
 func (d Dialect) inline(text string) string {
 	var out, plain strings.Builder
 	flush := func() {
@@ -352,7 +344,7 @@ func (d Dialect) inline(text string) string {
 				continue
 			}
 		case strings.HasPrefix(rest, "http://") || strings.HasPrefix(rest, "https://"):
-			// An address written bare is kept whole, so the marks inside it pair with nothing
+			// Preserve bare URLs intact so underscores or asterisks inside them are not parsed as emphasis.
 			end := strings.IndexFunc(rest, unicode.IsSpace)
 			if end < 0 {
 				end = len(rest)
@@ -371,7 +363,7 @@ func (d Dialect) inline(text string) string {
 				continue
 			}
 			flush()
-			// An app with no way of its own for a mark is sent the mark as it was written
+			// Preserve original delimiters when the dialect provides no formatter for this span.
 			shown := d.inline(inner)
 			if m.wrap != nil {
 				shown = m.wrap(shown)
@@ -394,8 +386,7 @@ func (d Dialect) inline(text string) string {
 	return out.String()
 }
 
-// The text between a mark at the place and the mark that closes it, with how much of the line both take. A mark opens only before
-// something that is no space and closes only after something that is none, and an underscore inside a word marks nothing
+// paired finds the matching closing delimiter for mark starting at at, enforcing whitespace and intraword underscore rules.
 func paired(text string, at int, mark string) (inner string, size int, ok bool) {
 	start := at + len(mark)
 	if start >= len(text) || text[start] == ' ' || text[start] == '\t' || text[start] == mark[0] {
@@ -414,7 +405,7 @@ func paired(text string, at int, mark string) (inner string, size int, ok bool) 
 		end += from
 		after := end + len(mark)
 		closes := end > start && text[end-1] != ' ' && text[end-1] != '\t' && text[end-1] != '\\'
-		// A single mark right before another of its kind is the start of a longer one, not the end of this
+		// Skip adjacent delimiter characters so single marks do not prematurely close longer runs.
 		if closes && len(mark) == 1 && after < len(text) && text[after] == mark[0] {
 			closes = false
 			after++
@@ -434,7 +425,7 @@ func paired(text string, at int, mark string) (inner string, size int, ok bool) 
 	}
 }
 
-// A link or a picture at the start of the text: its words, its address and how much of the line it takes
+// link parses a Markdown link or image at the start of text.
 func link(text string) (label, address string, size int, ok bool) {
 	start := 1
 	if strings.HasPrefix(text, "!") {
@@ -467,7 +458,7 @@ func link(text string) (label, address string, size int, ok bool) {
 		case ')':
 			if depth--; depth == 0 {
 				address = strings.TrimSpace(text[end+2 : i])
-				// A title after the address is no part of it
+				// Strip optional link title after the URL.
 				if space := strings.IndexAny(address, " \t"); space > 0 {
 					address = address[:space]
 				}
@@ -484,8 +475,7 @@ func link(text string) (label, address string, size int, ok bool) {
 	return "", "", 0, false
 }
 
-// Markdown as text with no marks at all, for an app that shows text as it is: what was bold or italic as its words, a link as its words
-// and its address, a heading as its line
+// Plain strips formatting markup for plain-text chat apps.
 var Plain = Dialect{
 	Bold:    unmarked,
 	Italic:  unmarked,
@@ -497,10 +487,8 @@ var Plain = Dialect{
 	Bullet:  "• ",
 }
 
-// What a mark held, with the mark gone
 func unmarked(inner string) string { return inner }
 
-// A link as its words with its address after them, the address alone when the words say nothing more
 func plainLink(text, address string) string {
 	if text == "" || text == address {
 		return address
@@ -508,7 +496,7 @@ func plainLink(text, address string) string {
 	return text + " (" + address + ")"
 }
 
-// Markdown as the HTML a chat app takes: the few tags Telegram and its like know, with every line end kept as it is
+// HTML formats Markdown into the HTML subset supported by Telegram and similar apps.
 var HTML = Dialect{
 	Escape:  html.EscapeString,
 	Bold:    func(inner string) string { return "<b>" + inner + "</b>" },
@@ -531,14 +519,12 @@ var HTML = Dialect{
 	Rule:    "———",
 }
 
-// Makes text safe among Slack's marks
 var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// Slack's own forms written in a reply, which Slack reads as they are: a person, a channel or a group called, everyone in a channel called,
-// and an address with the words it shows
+// slackEntity matches Slack mrkdwn tokens (<@user>, <#channel>, <!here>, <url|label>) to keep unescaped.
 var slackEntity = regexp.MustCompile(`<(?:[@#!][^<>\s]+|(?:https?|mailto):[^<>\s]+)>`)
 
-// Makes text safe among Slack's marks, Slack's own forms written in it left as they are
+// slackSafe escapes text for Slack mrkdwn while preserving Slack entity tags.
 func slackSafe(text string) string {
 	var b strings.Builder
 	last := 0
@@ -551,7 +537,7 @@ func slackSafe(text string) string {
 	return b.String()
 }
 
-// Markdown as Slack's own marks, Slack's own forms such as a user called by their id kept as they are
+// Slack formats Markdown as Slack mrkdwn while preserving Slack entity mentions.
 var Slack = Dialect{
 	Escape:  slackSafe,
 	Bold:    func(inner string) string { return "*" + inner + "*" },
@@ -565,7 +551,7 @@ var Slack = Dialect{
 	Bullet:  "• ",
 }
 
-// Markdown as the marks WhatsApp, Signal's like and Google Chat share: stars for bold, underscores for italic, tildes for struck text
+// Stars formats Markdown for apps using *bold*, _italic_, and ~strike~ (WhatsApp, Signal, Google Chat).
 var Stars = Dialect{
 	Bold:    func(inner string) string { return "*" + inner + "*" },
 	Italic:  func(inner string) string { return "_" + inner + "_" },
@@ -577,14 +563,13 @@ var Stars = Dialect{
 	Bullet:  "• ",
 }
 
-// Markdown for an app that shows Markdown itself but draws no tables: as it was written, each table set in a block of code and each
-// line of small type as a plain line
+// Tableless preserves Markdown except converting tables to code blocks and stripping -# subtext prefixes.
 var Tableless = Dialect{Markdown: true}
 
-// Markdown for an app that shows Markdown itself, tables too: as it was written, each line of small type as a plain line
+// Native preserves Markdown and tables while stripping -# subtext prefixes.
 var Native = Dialect{Markdown: true, Tables: true}
 
-// Markdown as Discord shows it: as it was written, each table set in a block of code, and a line of small type as Discord's own, after -#
+// Discord preserves Markdown, converts tables to code blocks, and keeps -# subtext lines.
 var Discord = Dialect{Markdown: true, Small: func(text string) string {
 	if text == "" {
 		return ""
@@ -592,7 +577,7 @@ var Discord = Dialect{Markdown: true, Small: func(text string) string {
 	return "-# " + text
 }}
 
-// Characters of the text as an app that counts in UTF-16 units counts them, such as Telegram
+// UTF16 returns the length of text in UTF-16 code units (used by Telegram limits).
 func UTF16(text string) int {
 	n := 0
 	for _, r := range text {
@@ -604,5 +589,5 @@ func UTF16(text string) int {
 	return n
 }
 
-// Bytes of the text, for an app whose limit counts those
+// Bytes returns the byte length of text.
 func Bytes(text string) int { return len(text) }

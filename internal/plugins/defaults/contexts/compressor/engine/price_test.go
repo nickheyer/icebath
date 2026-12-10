@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// priceRig returns the built-in compressor as its kind makes it, bound to the session s1 of a store of the test's own on acme/big-1 with a
-// 200,000-token window, pricing each image at the live price the session shares with it
+// priceRig creates a compressor bound to session s1 on acme/big-1 with the given live ImageCost.
 func priceRig(t *testing.T, cost *contexts.ImageCost) contexts.Engine {
 	t.Helper()
 	engine := newCompressor()
@@ -18,10 +17,7 @@ func priceRig(t *testing.T, cost *contexts.ImageCost) contexts.Engine {
 	return engine
 }
 
-// The size a compaction left is kept with the pictures it priced and their price, and the status reads it at the price the session learned
-// since, without the engine being bound again: the size after the compaction and the baseline the cache edge grows from move by the
-// difference of the price for each picture, back and forth as the price changes (owner's item 4; upstream agent/image_token_cost.py, one
-// learned price per route read at every estimate)
+// Verify that Status.After and Status.Baseline dynamically reflect updates to the live ImageCost without rebinding.
 func TestAStoredSizeIsReadAtTheLiveImagePrice(t *testing.T) {
 	t.Parallel()
 	left := contexts.Sized{Tokens: 30_000, Pictures: 3, Image: provider.ImageTokens}
@@ -29,8 +25,8 @@ func TestAStoredSizeIsReadAtTheLiveImagePrice(t *testing.T) {
 		name    string
 		outcome contexts.Outcome
 	}{
-		{name: "a compaction of this engine", outcome: contexts.Outcome{Stored: true, Size: left}},
-		{name: "a compaction stored elsewhere", outcome: contexts.Outcome{Stored: true, Elsewhere: true, Size: left}},
+		{name: "local compaction", outcome: contexts.Outcome{Stored: true, Size: left}},
+		{name: "external compaction", outcome: contexts.Outcome{Stored: true, Elsewhere: true, Size: left}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -47,7 +43,7 @@ func TestAStoredSizeIsReadAtTheLiveImagePrice(t *testing.T) {
 			} {
 				cost.Set(step.learned)
 				if status := engine.Status(); status.After != step.want || status.Baseline != step.want {
-					t.Errorf("at %d tokens an image the status reads %d tokens after the compaction and a baseline of %d, not %d", cost.Tokens(),
+					t.Errorf("at imageCost=%d: After=%d Baseline=%d, want %d", cost.Tokens(),
 						status.After, status.Baseline, step.want)
 				}
 			}
@@ -55,10 +51,7 @@ func TestAStoredSizeIsReadAtTheLiveImagePrice(t *testing.T) {
 	}
 }
 
-// The runway of the early trim is kept with the pictures it priced and their price, held or read back from the store as {tokens, pictures,
-// image}, and compared with the session at the price an image costs as the trim starts: a runway the session's weight passed at the flat
-// price holds the trim off once each of its pictures costs more, and lets it through again once they cost less (owner's item 4; the runway
-// repriced where it is compared)
+// Verify that pruneRearm (in memory or loaded from the store) reprices against the current ImageCost when gating a warm prune.
 func TestTheTrimRunwayIsComparedAtTheLivePrice(t *testing.T) {
 	t.Parallel()
 	weight := pruning(newMemStore()).weigh(buildRound(), provider.ImageTokens)
@@ -66,15 +59,15 @@ func TestTheTrimRunwayIsComparedAtTheLivePrice(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		learned int
-		// The runway is read back from the store rather than held
+		// stored loads pruneRearm from the session store instead of setting it in memory.
 		stored bool
 		trims  bool
 	}{
-		{name: "flat price", learned: 0, trims: true},
-		{name: "dearer pictures", learned: 4000},
-		{name: "cheaper pictures", learned: 1000, trims: true},
-		{name: "stored, flat price", learned: 0, stored: true, trims: true},
-		{name: "stored, dearer pictures", learned: 4000, stored: true},
+		{name: "default image price", learned: 0, trims: true},
+		{name: "higher image price", learned: 4000},
+		{name: "lower image price", learned: 1000, trims: true},
+		{name: "loaded from store, default image price", learned: 0, stored: true, trims: true},
+		{name: "loaded from store, higher image price", learned: 4000, stored: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -88,7 +81,7 @@ func TestTheTrimRunwayIsComparedAtTheLivePrice(t *testing.T) {
 					"image": float64(runway.Image)}
 				trim.load(t.Context())
 				if trim.pruneRearm != runway {
-					t.Fatalf("the runway stored as %v was read back as %v", store.settings[pruneRearmKey], trim.pruneRearm)
+					t.Fatalf("loaded pruneRearm=%v from %v, want %v", trim.pruneRearm, store.settings[pruneRearmKey], runway)
 				}
 			} else {
 				trim.pruneRearm = runway
@@ -96,7 +89,7 @@ func TestTheTrimRunwayIsComparedAtTheLivePrice(t *testing.T) {
 			env := &contexts.Env{Session: "s1", Config: config.New(t.TempDir()).In("default")}
 			_, count, _ := trim.Prune(t.Context(), env, buildRound(), 60_000, contexts.Pruning{TurnStart: -1})
 			if (count > 0) != c.trims {
-				t.Errorf("at %d tokens an image a session of %d tokens under a runway of %v trimmed %d results; trims: %v", cost.Tokens(), weight,
+				t.Errorf("at imageCost=%d (weight=%d rearm=%v): cut %d results, want trims=%v", cost.Tokens(), weight,
 					runway, count, c.trims)
 			}
 		})

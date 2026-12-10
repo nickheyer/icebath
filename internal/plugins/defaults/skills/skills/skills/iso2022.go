@@ -4,11 +4,10 @@ import (
 	"strings"
 )
 
-// CPython's ISO-2022 codecs, Modules/cjkcodecs/_codecs_iso2022.c: escape sequences designate a character set to G0, G1 or G2,
-// SO and SI shift between G0 and G1 where the codec shifts, a line feed shifts back to G0, and ISO-2022-JP-2's ESC N takes
-// one character from G2
+// CPython ISO-2022 codecs (Modules/cjkcodecs/_codecs_iso2022.c): escape sequences designate G0/G1/G2 character sets,
+// SO/SI shift between G0 and G1, newlines reset shifts to G0, and ISO-2022-JP-2 ESC N reads one character from G2.
 
-// Control bytes and character set marks: a set of two byte characters carries the high bit on its final byte
+// Control bytes and charset markers; DBCS sets carry the high bit on their marker byte.
 const (
 	isoESC         = 0x1b
 	isoSO          = 0x0e
@@ -25,15 +24,14 @@ const (
 	isoUnmappable  = 0xffff
 )
 
-// A character set a codec designates: its mark, its width in bytes, and what a character of it decodes to, isoUnmappable for
-// none and a pair as the first character above the second's 16 bits
+// isoSet describes a designated character set; multi-rune mappings pack the first rune in the upper bits.
 type isoSet struct {
 	mark   byte
 	width  int
 	decode func(t *charsetTables, d []byte) rune
 }
 
-// An ISO-2022 codec: its flags and the sets it designates
+// isoConfig configures an ISO-2022 codec variant.
 type isoConfig struct {
 	flags byte
 	sets  []isoSet
@@ -58,7 +56,7 @@ func isoJISX0208(t *charsetTables, d []byte) rune {
 	return isoUnmappable
 }
 
-// JIS X 0201 Roman: ASCII with 0x5C as U+00A5 and 0x7E as U+203E
+// isoJISX0201Roman decodes JIS X 0201 Roman (ASCII with 0x5C -> U+00A5 and 0x7E -> U+203E).
 func isoJISX0201Roman(t *charsetTables, d []byte) rune {
 	switch c := d[0]; {
 	case c == 0x5c:
@@ -71,7 +69,7 @@ func isoJISX0201Roman(t *charsetTables, d []byte) rune {
 	return isoUnmappable
 }
 
-// JIS X 0201 katakana, by the seven bit byte
+// isoJISX0201Kana decodes 7-bit JIS X 0201 katakana.
 func isoJISX0201Kana(t *charsetTables, d []byte) rune {
 	if c := d[0] ^ 0x80; c >= 0xa1 && c <= 0xdf {
 		return 0xfec0 + rune(c)
@@ -79,12 +77,12 @@ func isoJISX0201Kana(t *charsetTables, d []byte) rune {
 	return isoUnmappable
 }
 
-// A set CPython designates to G2 only, which decodes nothing in G0
+// isoNone rejects G0 use for charsets that CPython only designates to G2.
 func isoNone(t *charsetTables, d []byte) rune {
 	return isoUnmappable
 }
 
-// JIS X 0213 plane 1 as ISO-2022-JP-2004 reads it, or ISO-2022-JP-3 for the year 2000
+// isoJISX0213Plane1 decodes JIS X 0213 plane 1 for ISO-2022-JP-2004 (or year=2000 for ISO-2022-JP-3).
 func isoJISX0213Plane1(year int) func(t *charsetTables, d []byte) rune {
 	return func(t *charsetTables, d []byte) rune {
 		c1, c2 := d[0], d[1]
@@ -123,7 +121,7 @@ var (
 	isoSetPlane2      = isoSet{'P' | isoDBCS, 2, isoJISX0213Plane2}
 )
 
-// The seven ISO-2022 codecs by module name
+// isoConfigs maps the seven ISO-2022 module names to their configurations.
 var isoConfigs = map[string]isoConfig{
 	"iso2022_kr":   {0, []isoSet{isoSetKSX1001}},
 	"iso2022_jp":   {isoNoShift | isoJISX0208Ext, []isoSet{isoSetJISX0208, isoSetRoman, isoSetJISX0208Old}},
@@ -138,7 +136,7 @@ var isoConfigs = map[string]isoConfig{
 		isoSetJISX0208Old}},
 }
 
-// The set the codec designates with the mark
+// set returns the isoSet matching mark.
 func (c isoConfig) set(mark byte) (isoSet, bool) {
 	for _, s := range c.sets {
 		if s.mark == mark {
@@ -148,18 +146,18 @@ func (c isoConfig) set(mark byte) (isoSet, bool) {
 	return isoSet{}, false
 }
 
-// Whether a byte ends an escape sequence: a capital letter or @
+// isoEscEnd reports whether c terminates an ISO-2022 escape sequence (A-Z or @).
 func isoEscEnd(c byte) bool {
 	return c >= 'A' && c <= 'Z' || c == '@'
 }
 
-// A fresh decoder: G0, G1 and G2 hold ASCII and nothing is shifted
+// isoInit resets decoder state to ASCII in G0/G1/G2 with no active shifts.
 func isoInit(st *mbState) {
 	st.g = [3]byte{isoASCII, isoASCII, isoASCII}
 	st.flags = 0
 }
 
-// The escape sequence at i: it designates a set, or does not decode, giving its length, or is cut off by the end
+// escape parses an ISO-2022 designation sequence at i, returning (0, next) on success or (len/reason, i) on error.
 func (c isoConfig) escape(st *mbState, b []byte, i int) (int, int) {
 	n := len(b) - i
 	esclen := 0
@@ -220,8 +218,7 @@ func (c isoConfig) escape(st *mbState, b []byte, i int) (int, int) {
 	return 0, i + esclen
 }
 
-// ESC N and the byte it takes from G2. CPython has no rule for a G2 that holds JIS X 0201 Roman, which ESC . J designates:
-// that is its internal codec error
+// singleShift decodes ESC N from G2; ESC . J (JIS X 0201 Roman) triggers CPython's internal codec error.
 func (c isoConfig) singleShift(t *charsetTables, st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	ch := b[i+2]
 	switch st.g[2] {
@@ -250,13 +247,13 @@ func (c isoConfig) singleShift(t *charsetTables, st *mbState, b []byte, i int, o
 	return 0, i + 3
 }
 
-// The decoder of the codec
+// decoder returns an mbDecoder for this ISO-2022 configuration.
 func (c isoConfig) decoder() mbDecoder {
 	return func(t *charsetTables, st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 		for n := len(b); i < n; {
 			ch := b[i]
 			if st.flags&isoThroughout != 0 {
-				// After ESC and a byte that opens no sequence the codec knows, bytes read as Latin-1 up to one that ends a sequence
+				// After an unrecognized ESC sequence, pass bytes through as Latin-1 until a sequence terminator.
 				out.WriteRune(rune(ch))
 				i++
 				if isoEscEnd(ch) {

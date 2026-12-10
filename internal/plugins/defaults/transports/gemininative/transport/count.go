@@ -14,17 +14,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Fields of a generateContent request Vertex's countTokens reads beside the model
+// vertexCountFields lists generateContent fields accepted by Vertex countTokens.
 var vertexCountFields = []string{"contents", "systemInstruction", "tools", "generationConfig"}
 
-// Fields of a generateContent request Code Assist's countTokens reads beside the model
+// assistCountFields lists generateContent fields accepted by Code Assist countTokens.
 var assistCountFields = []string{"contents", "systemInstruction", "tools"}
 
-// Longest a count is waited for
+// countTimeout limits how long icebath waits for a token count response.
 const countTimeout = 20 * time.Second
 
-// The tokens of a request as Google counts them, at the model's countTokens method: the Gemini API's is sent the whole generateContent
-// request the turn would send, Vertex's its contents, system instruction, tools and generation settings
+// Count returns the request token count from the provider's countTokens endpoint.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
 	p, err := c.prepare(ctx, request, nil)
 	if err != nil {
@@ -33,7 +32,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	var body map[string]any
 	address := c.base + "/models/" + p.model + ":countTokens"
 	if c.assist != nil {
-		// Code Assist counts the parts of the request the count reads, under the model the kind sends, at its own method
+		// Code Assist counts only supported fields under the wrapped model name.
 		model := cmp.Or(transport.Text(p.envelope["model"]), p.model)
 		counted := map[string]any{"model": "models/" + model}
 		for _, field := range assistCountFields {
@@ -89,7 +88,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		TotalTokens *int `json:"totalTokens"`
 	}
 	if err := json.Unmarshal(answer, &counted); err != nil || counted.TotalTokens == nil {
-		return 0, errors.New("Google's count of the request did not say a number of tokens.")
+		return 0, errors.New("Google token count response did not include totalTokens.")
 	}
 	return *counted.TotalTokens, nil
 }

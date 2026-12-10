@@ -13,7 +13,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// rowsTexts returns the text of each message in order
+// rowsTexts extracts the Text field from each message.
 func rowsTexts(list []*sessionsv1.Message) []string {
 	out := make([]string, len(list))
 	for i, m := range list {
@@ -22,7 +22,7 @@ func rowsTexts(list []*sessionsv1.Message) []string {
 	return out
 }
 
-// rowsAll reads every row of the session, of every visibility, in id order
+// rowsAll returns all session rows across every visibility level in ID order.
 func rowsAll(t *testing.T, st *store, id string) []*sessionsv1.Message {
 	t.Helper()
 	list, err := st.Messages(t.Context(), id, sessions.All)
@@ -32,7 +32,7 @@ func rowsAll(t *testing.T, st *store, id string) []*sessionsv1.Message {
 	return list
 }
 
-// rowsCounts reads the message and tool call counts of the session
+// rowsCounts returns the cached message and tool call counts for a session.
 func rowsCounts(t *testing.T, st *store, id string) (int64, int64) {
 	t.Helper()
 	var messages, calls int64
@@ -44,7 +44,7 @@ func rowsCounts(t *testing.T, st *store, id string) (int64, int64) {
 	return messages, calls
 }
 
-// rowsExec runs one statement in a write of the store
+// rowsExec runs a SQL statement inside a store write transaction.
 func rowsExec(t *testing.T, st *store, text string, args ...any) {
 	t.Helper()
 	if err := st.write(t.Context(), func(tx *sql.Tx) error {
@@ -55,9 +55,7 @@ func rowsExec(t *testing.T, st *store, text string, args ...any) {
 	}
 }
 
-// Each replace mode makes the messages the live transcript and sets the counts to the rows left live: ReplaceAll leaves no trace of the old
-// rows, ReplaceArchive keeps the old rows rewound and the leading rows the replacement repeats in place, and ReplaceLive spares every row
-// that is not active
+// Replace replaces the active transcript and updates counts across ReplaceAll, ReplaceArchive, and ReplaceLive modes.
 func TestReplaceTakesEachMode(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -77,10 +75,10 @@ func TestReplaceTakesEachMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := rowsTexts(rowsAll(t, st, all)); !slices.Equal(got, []string{"new-user"}) {
-		t.Errorf("after ReplaceAll the session stores %v", got)
+		t.Errorf("after ReplaceAll: stored rows = %v, want [new-user]", got)
 	}
 	if messages, calls := rowsCounts(t, st, all); messages != 1 || calls != 0 {
-		t.Errorf("after ReplaceAll the session counts %d messages and %d calls, want 1 and 0", messages, calls)
+		t.Errorf("after ReplaceAll: counts = (%d messages, %d calls), want (1, 0)", messages, calls)
 	}
 
 	archive := seed()
@@ -96,15 +94,15 @@ func TestReplaceTakesEachMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := rowsTexts(model); !slices.Equal(got, []string{"new-user", "new-assistant"}) || !slices.Equal(rowIDList(model), rowIDList(replacement)) {
-		t.Errorf("after ReplaceArchive the model reads %v as %v, want the replacement stored as %v", got, rowIDList(model), rowIDList(replacement))
+		t.Errorf("after ReplaceArchive: model texts = %v, IDs = %v, want IDs %v", got, rowIDList(model), rowIDList(replacement))
 	}
 	everything := rowsAll(t, st, archive)
 	if got := rowsTexts(everything); !slices.Equal(got, []string{"old-user", "old-assistant", "new-user", "new-assistant"}) ||
 		!everything[0].GetRemoved() || !everything[1].GetRemoved() {
-		t.Errorf("after ReplaceArchive the session stores %v, the old rows rewound %v and %v", got, everything[0].GetRemoved(), everything[1].GetRemoved())
+		t.Errorf("after ReplaceArchive: rows = %v, removed = (%v, %v)", got, everything[0].GetRemoved(), everything[1].GetRemoved())
 	}
 	if messages, calls := rowsCounts(t, st, archive); messages != 2 || calls != 2 {
-		t.Errorf("after ReplaceArchive the session counts %d messages and %d calls, want 2 and 2", messages, calls)
+		t.Errorf("after ReplaceArchive: counts = (%d messages, %d calls), want (2, 2)", messages, calls)
 	}
 
 	live := seed()
@@ -115,27 +113,25 @@ func TestReplaceTakesEachMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := rowsTexts(rowsAll(t, st, live)); !slices.Equal(got, []string{"old-user", "old-assistant", "gen-3"}) {
-		t.Errorf("after ReplaceLive the session stores %v", got)
+		t.Errorf("after ReplaceLive: stored rows = %v, want [old-user old-assistant gen-3]", got)
 	}
 	if err := st.Replace(ctx, live, sessions.ReplaceAll, false, []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, "gen-4")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := rowsTexts(rowsAll(t, st, live)); !slices.Equal(got, []string{"gen-4"}) {
-		t.Errorf("after ReplaceAll the session stores %v", got)
+		t.Errorf("after ReplaceAll: stored rows = %v, want [gen-4]", got)
 	}
 
-	// An empty replacement leaves no active row
+	// Empty replacement clears all active rows.
 	if err := st.Replace(ctx, live, sessions.ReplaceArchive, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ids, err := st.ActiveIDs(ctx, live); err != nil || len(ids) != 0 {
-		t.Errorf("an empty replacement leaves the active rows %v (%v)", ids, err)
+		t.Errorf("after empty replacement: active IDs = %v (%v), want empty", ids, err)
 	}
 }
 
-// ReplaceArchive keeps in place the leading active rows the replacement repeats, with their ids, and gives the repeated messages what an
-// insert would have given them. The rows a compaction folded stay folded, the divergent live rows are rewound, and the notices after them
-// move to the last row kept
+// ReplaceArchive preserves matching prefix rows, keeps compacted rows folded, rewinds divergent rows, and shifts notices backward.
 func TestReplaceArchiveKeepsTheRepeatedRows(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -153,7 +149,7 @@ func TestReplaceArchiveKeepsTheRepeatedRows(t *testing.T) {
 	if err := st.Append(ctx, id, liveUser, liveReply); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Note(ctx, id, liveReply.GetId(), "a notice after the live reply"); err != nil {
+	if err := st.Note(ctx, id, liveReply.GetId(), "notice after live reply"); err != nil {
 		t.Fatal(err)
 	}
 	model, err := st.Messages(ctx, id, sessions.Model)
@@ -166,7 +162,7 @@ func TestReplaceArchiveKeepsTheRepeatedRows(t *testing.T) {
 	}
 	stored := model[0]
 	if again.GetId() != stored.GetId() || again.GetUid() != stored.GetUid() || again.GetVersion() != stored.GetVersion() || !again.GetTime().AsTime().Equal(stored.GetTime().AsTime()) {
-		t.Errorf("the repeated summary took id %d, uid %q and version %q, want the stored row's %d, %q and %q", again.GetId(), again.GetUid(),
+		t.Errorf("repeated summary got (id=%d, uid=%q, version=%q), want stored (%d, %q, %q)", again.GetId(), again.GetUid(),
 			again.GetVersion(), stored.GetId(), stored.GetUid(), stored.GetVersion())
 	}
 	after, err := st.Messages(ctx, id, sessions.Model)
@@ -174,37 +170,36 @@ func TestReplaceArchiveKeepsTheRepeatedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := rowIDList(after); !slices.Equal(got, []int64{stored.GetId(), edited.GetId()}) {
-		t.Errorf("the model reads the rows %v, want the kept summary %d and the new row %d", got, stored.GetId(), edited.GetId())
+		t.Errorf("model messages = %v, want [%d %d]", got, stored.GetId(), edited.GetId())
 	}
 	for _, m := range rowsAll(t, st, id) {
 		switch m.GetId() {
 		case oldUser.GetId(), oldReply.GetId():
 			if !m.GetCompacted() {
-				t.Errorf("the folded row %q lost its fold", m.GetText())
+				t.Errorf("compacted row %q lost compacted flag", m.GetText())
 			}
 		case liveUser.GetId(), liveReply.GetId():
 			if !m.GetRemoved() {
-				t.Errorf("the divergent row %q is not rewound", m.GetText())
+				t.Errorf("divergent row %q was not rewound", m.GetText())
 			}
 		}
 	}
 	if got := rowsTexts(shownMessages(t, st, id)); !slices.Equal(got, []string{"old-u", "old-a", "edited-u"}) {
-		t.Errorf("the user is shown %v", got)
+		t.Errorf("shown messages = %v, want [old-u old-a edited-u]", got)
 	}
 	if messages, _ := rowsCounts(t, st, id); messages != 2 {
-		t.Errorf("the session counts %d messages, want 2", messages)
+		t.Errorf("message count = %d, want 2", messages)
 	}
 	notes, err := st.Notes(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(notes) != 1 || notes[0].After != liveUser.GetId()-1 {
-		t.Errorf("the notice is placed after %v, want after the row before %d", notes, liveUser.GetId())
+		t.Errorf("notes = %v, want single note after %d", notes, liveUser.GetId()-1)
 	}
 }
 
-// Replace refuses before it writes: a live turn lease or summary lock with guard, a session a summary ended with the tip to go on in, a
-// session this process does not run, a session the store does not have, and a missing message or an unknown mode
+// Replace validates leases, locks, compression state, ownership, existence, nil messages, and modes before writing.
 func TestReplaceRefusesBeforeItWrites(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -217,7 +212,7 @@ func TestReplaceRefusesBeforeItWrites(t *testing.T) {
 	unchanged := func(what string) {
 		t.Helper()
 		if got := rowIDList(rowsAll(t, st, id)); !slices.Equal(got, before) {
-			t.Errorf("%s left the rows %v, want %v", what, got, before)
+			t.Errorf("%s left rows = %v, want %v", what, got, before)
 		}
 	}
 	edit := func() []*sessionsv1.Message {
@@ -225,45 +220,45 @@ func TestReplaceRefusesBeforeItWrites(t *testing.T) {
 	}
 
 	if won, err := st.Coordination().TryTurnLease(ctx, id, "live-turn", time.Minute, time.Second); err != nil || !won {
-		t.Fatalf("the turn lease was not taken: %v", err)
+		t.Fatalf("TryTurnLease failed: %v", err)
 	}
 	if err := st.Replace(ctx, id, sessions.ReplaceArchive, true, edit()); !errors.Is(err, fault.ErrTurnLeaseLost) ||
 		!strings.Contains(err.Error(), "A turn is running") {
-		t.Fatalf("a guarded replace under a live turn lease answered %v", err)
+		t.Fatalf("guarded Replace under active turn lease returned %v, want ErrTurnLeaseLost", err)
 	}
-	unchanged("a refused replace")
+	unchanged("refused Replace")
 	if expiry, err := st.Coordination().TurnLeaseExpiry(ctx, id, "live-turn"); err != nil || expiry.IsZero() {
-		t.Errorf("the refusal took the lease from its holder: %v, %v", expiry, err)
+		t.Errorf("refusal revoked holder turn lease: expiry=%v, err=%v", expiry, err)
 	}
 	if err := st.Coordination().ReleaseTurnLease(ctx, id, "live-turn"); err != nil {
 		t.Fatal(err)
 	}
 	if won, err := st.Coordination().TryCompressionLock(ctx, id, "compressor", time.Minute); err != nil || !won {
-		t.Fatalf("the summary lock was not taken: %v", err)
+		t.Fatalf("TryCompressionLock failed: %v", err)
 	}
 	if err := st.Replace(ctx, id, sessions.ReplaceArchive, true, edit()); !errors.Is(err, fault.ErrCompressionInProgress) {
-		t.Fatalf("a guarded replace under a live summary lock answered %v", err)
+		t.Fatalf("guarded Replace under active compression lock returned %v, want ErrCompressionInProgress", err)
 	}
-	unchanged("a replace refused for the summary lock")
-	// Without the guard no lease or lock is read
+	unchanged("compression lock refusal")
+	// Unguarded Replace skips lease and lock checks.
 	unguarded := edit()
 	if err := st.Replace(ctx, id, sessions.ReplaceArchive, false, unguarded); err != nil {
 		t.Fatal(err)
 	}
 	if ids, err := st.ActiveIDs(ctx, id); err != nil || !slices.Equal(ids, rowIDList(unguarded)) {
-		t.Errorf("the unguarded replace left the active rows %v (%v)", ids, err)
+		t.Errorf("unguarded Replace active IDs = %v (%v), want %v", ids, err, rowIDList(unguarded))
 	}
 	before = rowIDList(rowsAll(t, st, id))
 
 	if err := st.Replace(ctx, id, sessions.ReplaceArchive, false, []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, "x"), nil}); err == nil {
-		t.Error("a replacement with a missing message was stored")
+		t.Error("Replace stored nil message")
 	} else if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonInvalidParams {
-		t.Errorf("a replacement with a missing message answered %v", err)
+		t.Errorf("Replace with nil message returned %v, want ReasonInvalidParams", err)
 	}
 	if refusal, ok := fault.Refused(st.Replace(ctx, id, sessions.ReplaceMode(9), false, edit())); !ok || refusal.Reason != fault.ReasonInvalidParams {
-		t.Error("an unknown replace mode was not refused as invalid_params")
+		t.Error("Replace with unknown mode was not refused as invalid_params")
 	}
-	unchanged("an invalid replacement")
+	unchanged("invalid replacement")
 	if err := st.Coordination().ReleaseCompressionLock(ctx, id, "compressor"); err != nil {
 		t.Fatal(err)
 	}
@@ -272,25 +267,24 @@ func TestReplaceRefusesBeforeItWrites(t *testing.T) {
 	for _, guard := range []bool{false, true} {
 		var closed *fault.CompressionClosed
 		if err := st.Replace(ctx, id, sessions.ReplaceArchive, guard, edit()); !errors.As(err, &closed) || closed.Session != id || closed.Tip != id {
-			t.Errorf("a replace of a session a summary ended answered %v", err)
+			t.Errorf("Replace on compression-ended session returned %v, want CompressionClosed", err)
 		}
 	}
-	unchanged("a replace of an ended session")
+	unchanged("ended session")
 
 	created, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "app"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Replace(ctx, created.GetId(), sessions.ReplaceAll, false, edit()); !errors.Is(err, sessions.ErrNotOwned) {
-		t.Errorf("a replace of a session this process does not run answered %v", err)
+		t.Errorf("Replace on unowned session returned %v, want ErrNotOwned", err)
 	}
 	if err := st.Replace(ctx, "missing", sessions.ReplaceAll, false, edit()); !errors.Is(err, sessions.ErrNotFound) {
-		t.Errorf("a replace of a missing session answered %v", err)
+		t.Errorf("Replace on missing session returned %v, want ErrNotFound", err)
 	}
 }
 
-// ReplaceLive deletes the live row of a pruned message and spares its archived twin, which takes the place of the message's first row, so
-// a later insert of the message lands at the same place and the message shows once
+// ReplaceLive deletes active rows of pruned messages while preserving and reslotting their archived twins.
 func TestReplaceLiveReslotsAPrunedMessage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -305,10 +299,10 @@ func TestReplaceLiveReslotsAPrunedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if slot := displaySlot(t, st, twin); slot.Valid {
-		t.Errorf("the twin keeps the slot %d of a deleted row", slot.Int64)
+		t.Errorf("archived twin kept display slot %d after active deletion", slot.Int64)
 	}
 	if got := rowIDList(shownMessages(t, st, id)); !slices.Equal(got, []int64{twin}) {
-		t.Errorf("the user is shown %v, want the archived body %d", got, twin)
+		t.Errorf("shown IDs = %v, want [%d]", got, twin)
 	}
 	again := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, Text: "[pruned]", ToolCallId: "call-1", ToolName: "terminal", Uid: result.GetUid(),
 		ModelOnly: true}
@@ -316,16 +310,15 @@ func TestReplaceLiveReslotsAPrunedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if slot := displaySlot(t, st, again.GetId()); !slot.Valid || slot.Int64 != twin {
-		t.Errorf("the message stored again has the slot %v, want the twin %d", slot, twin)
+		t.Errorf("reinserted message display slot = %v, want %d", slot, twin)
 	}
 	shown := shownMessages(t, st, id)
 	if got := rowIDList(shown); !slices.Equal(got, []int64{twin}) || shown[0].GetText() != "long output" {
-		t.Errorf("the user is shown %v, want the archived body %d once", got, twin)
+		t.Errorf("shown IDs = %v, want [%d]", got, twin)
 	}
 }
 
-// Empty deletes every row of every visibility with the reactions on them, sets the counts to zero and takes no guard, so a session a summary
-// ended is emptied too. Its notices stay, placed before the rows that are gone, and a session the store does not have stays absent
+// Empty deletes all rows and reactions, resets counts, ignores guards, preserves notices, and ignores missing sessions.
 func TestEmptyDeletesEveryRow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -350,10 +343,10 @@ func TestEmptyDeletesEveryRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := rowsAll(t, st, id); len(got) != 0 {
-		t.Errorf("the emptied session keeps %v", rowsTexts(got))
+		t.Errorf("emptied session still contains %v", rowsTexts(got))
 	}
 	if messages, calls := rowsCounts(t, st, id); messages != 0 || calls != 0 {
-		t.Errorf("the emptied session counts %d messages and %d calls", messages, calls)
+		t.Errorf("emptied session counts = (%d messages, %d calls), want (0, 0)", messages, calls)
 	}
 	var reactions int
 	var reason string
@@ -366,27 +359,24 @@ func TestEmptyDeletesEveryRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reactions != 0 || reason != sessions.EndCompression {
-		t.Errorf("the emptied session keeps %d reactions and ends for %q", reactions, reason)
+		t.Errorf("emptied session has %d reactions and end_reason %q", reactions, reason)
 	}
 	notes, err := st.Notes(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(notes) != 1 || notes[0].After != ask.GetId()-1 {
-		t.Errorf("the notice is placed after %v, want after %d", notes, ask.GetId()-1)
+		t.Errorf("notes = %v, want single note after %d", notes, ask.GetId()-1)
 	}
 	if err := st.Empty(ctx, "missing"); err != nil {
-		t.Errorf("emptying a missing session answered %v", err)
+		t.Errorf("Empty on missing session returned %v", err)
 	}
 	if _, err := st.Get(ctx, "missing"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Errorf("emptying a missing session made it: %v", err)
+		t.Errorf("Empty created missing session: %v", err)
 	}
 }
 
-// The reads answer from the active rows of the named session alone: ids and the newest id, the active row that still carries a message, the
-// newest row of a role with an offset and blank rows skipped, the newest role that is not a system row and the role of one row. The platform
-// probe reads every row of the session through its partial index and matches one line of a many-line id, and the pull request scan reads
-// the tool rows of every session given, oldest first
+// Row read helpers query active rows (except HasPlatformID across all visibilities and PullRequests across all sessions oldest-first).
 func TestRowReadsAnswerFromTheActiveRows(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -410,16 +400,16 @@ func TestRowReadsAnswerFromTheActiveRows(t *testing.T) {
 	all := []*sessionsv1.Message{first, reply, second, answer, blank, system, later}
 
 	if ids, err := st.ActiveIDs(ctx, id); err != nil || !slices.Equal(ids, rowIDList(all)) {
-		t.Errorf("the active ids are %v (%v), want %v", ids, err, rowIDList(all))
+		t.Errorf("ActiveIDs = %v (%v), want %v", ids, err, rowIDList(all))
 	}
 	if ids, err := st.ActiveIDs(ctx, "nobody"); err != nil || len(ids) != 0 {
-		t.Errorf("a missing session has the active ids %v (%v)", ids, err)
+		t.Errorf("missing session ActiveIDs = %v (%v), want empty", ids, err)
 	}
 	if last, err := st.Watermark(ctx, id); err != nil || last != later.GetId() {
-		t.Errorf("the watermark is %d (%v), want %d", last, err, later.GetId())
+		t.Errorf("Watermark = %d (%v), want %d", last, err, later.GetId())
 	}
 	if last, err := st.Watermark(ctx, "nobody"); err != nil || last != 0 {
-		t.Errorf("a missing session has the watermark %d (%v)", last, err)
+		t.Errorf("missing session Watermark = %d (%v), want 0", last, err)
 	}
 	for _, c := range []struct {
 		role   sessionsv1.Role
@@ -436,49 +426,49 @@ func TestRowReadsAnswerFromTheActiveRows(t *testing.T) {
 		{sessionsv1.Role_ROLE_USER, -1, true, 0},
 	} {
 		if got, err := st.LatestRow(ctx, id, c.role, c.offset, c.text); err != nil || got != c.want {
-			t.Errorf("the latest %v row offset %d text %v is %d (%v), want %d", c.role, c.offset, c.text, got, err, c.want)
+			t.Errorf("LatestRow(%v, %d, %v) = %d (%v), want %d", c.role, c.offset, c.text, got, err, c.want)
 		}
 	}
 	if got, err := st.LatestRow(ctx, "nobody", sessionsv1.Role_ROLE_USER, 0, true); err != nil || got != 0 {
-		t.Errorf("a missing session has the latest row %d (%v)", got, err)
+		t.Errorf("missing session LatestRow = %d (%v), want 0", got, err)
 	}
 	if got, err := st.LastRole(ctx, id); err != nil || got != sessionsv1.Role_ROLE_TOOL {
-		t.Errorf("the last role is %v (%v), want the tool row", got, err)
+		t.Errorf("LastRole = %v (%v), want ROLE_TOOL", got, err)
 	}
 	if held, err := st.Deactivate(ctx, id, later.GetId()); err != nil || !held {
-		t.Fatalf("the tool row was not deactivated: %v", err)
+		t.Fatalf("Deactivate failed: %v", err)
 	}
 	if got, err := st.LastRole(ctx, id); err != nil || got != sessionsv1.Role_ROLE_USER {
-		t.Errorf("past a system row the last role is %v (%v), want the blank user row", got, err)
+		t.Errorf("LastRole skipping system = %v (%v), want ROLE_USER", got, err)
 	}
-	// A session with no row left but a system row, and a session the store does not have, have no last role
+	// Sessions with only system rows or missing sessions return ROLE_UNSPECIFIED.
 	notes := ownedTestSession(t, st)
-	if err := st.Append(ctx, notes, plainMessage(sessionsv1.Role_ROLE_SYSTEM, "a system note")); err != nil {
+	if err := st.Append(ctx, notes, plainMessage(sessionsv1.Role_ROLE_SYSTEM, "system note")); err != nil {
 		t.Fatal(err)
 	}
 	for _, session := range []string{notes, "nobody"} {
 		if got, err := st.LastRole(ctx, session); err != nil || got != sessionsv1.Role_ROLE_UNSPECIFIED {
-			t.Errorf("the session %q has the last role %v (%v), want none", session, got, err)
+			t.Errorf("LastRole(%q) = %v (%v), want ROLE_UNSPECIFIED", session, got, err)
 		}
 	}
 	if got, err := st.RoleOf(ctx, id, reply.GetId()); err != nil || got != sessionsv1.Role_ROLE_ASSISTANT {
-		t.Errorf("the reply has the role %v (%v)", got, err)
+		t.Errorf("RoleOf = %v (%v), want ROLE_ASSISTANT", got, err)
 	}
 	for _, message := range []int64{pull.GetId(), later.GetId(), 999_999} {
 		if got, err := st.RoleOf(ctx, id, message); err != nil || got != sessionsv1.Role_ROLE_UNSPECIFIED {
-			t.Errorf("the row %d has the role %v (%v), want none", message, got, err)
+			t.Errorf("RoleOf(%d) = %v (%v), want ROLE_UNSPECIFIED", message, got, err)
 		}
 	}
 	if got, err := st.RoleOf(ctx, "nobody", reply.GetId()); err != nil || got != sessionsv1.Role_ROLE_UNSPECIFIED {
-		t.Errorf("a session the store does not have gives the row %d the role %v (%v), want none", reply.GetId(), got, err)
+		t.Errorf("RoleOf on missing session = %v (%v), want ROLE_UNSPECIFIED", got, err)
 	}
 	for platform, want := range map[string]bool{"p-1": true, "p-3": true, "p-2": true, "p": false, "p-2\np-3": true, "": false} {
 		if got, err := st.HasPlatformID(ctx, id, platform); err != nil || got != want {
-			t.Errorf("the platform id %q is held %v (%v), want %v", platform, got, err, want)
+			t.Errorf("HasPlatformID(%q) = %v (%v), want %v", platform, got, err, want)
 		}
 	}
 	if got, err := st.HasPlatformID(ctx, other, "p-1"); err != nil || got {
-		t.Errorf("another session holds the platform id: %v (%v)", got, err)
+		t.Errorf("HasPlatformID matched different session: %v (%v)", got, err)
 	}
 	var plan []string
 	if err := st.readRetrying(ctx, func(db *sql.DB) error {
@@ -500,30 +490,29 @@ func TestRowReadsAnswerFromTheActiveRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(plan, func(step string) bool { return strings.Contains(step, "idx_messages_platform_msg_id") }) {
-		t.Errorf("the platform probe reads %v, want idx_messages_platform_msg_id", plan)
+		t.Errorf("platform query plan = %v, want idx_messages_platform_msg_id", plan)
 	}
 	hits, err := st.PullRequests(ctx, []string{id, "", other, id})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []sessions.PullHit{{Session: other, Text: pull.GetText()}, {Session: id, Text: later.GetText()}}; !slices.Equal(hits, want) {
-		t.Errorf("the pull request rows are %v, want %v", hits, want)
+		t.Errorf("PullRequests = %v, want %v", hits, want)
 	}
 	if hits, err := st.PullRequests(ctx, []string{""}); err != nil || len(hits) != 0 {
-		t.Errorf("no session gives the pull request rows %v (%v)", hits, err)
+		t.Errorf("PullRequests for empty ID = %v (%v), want empty", hits, err)
 	}
 
-	// A compaction moves the rows stored after its watermark into copies, and a held id of a moved row finds its copy until a rewind takes
-	// the copy back
+	// Compaction creates active copies for post-watermark rows; Live resolves old IDs to copies until rewound.
 	summary := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "summary", Summary: true, ModelOnly: true}
 	if err := st.Compact(ctx, id, reply.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if live, err := st.Live(ctx, id, summary.GetId()); err != nil || live != summary.GetId() {
-		t.Errorf("an active row resolves to %d (%v), want itself", live, err)
+		t.Errorf("Live(summary) = %d (%v), want %d", live, err, summary.GetId())
 	}
 	if live, err := st.Live(ctx, id, first.GetId()); err != nil || live != 0 {
-		t.Errorf("a folded row with no active copy resolves to %d (%v)", live, err)
+		t.Errorf("Live(compacted row) = %d (%v), want 0", live, err)
 	}
 	model, err := st.Messages(ctx, id, sessions.Model)
 	if err != nil {
@@ -531,27 +520,27 @@ func TestRowReadsAnswerFromTheActiveRows(t *testing.T) {
 	}
 	copied := messageWithUID(model, second.GetUid())
 	if copied == nil || copied.GetId() == second.GetId() {
-		t.Fatalf("the compaction left no copy of the second question in %v", rowIDList(model))
+		t.Fatalf("compaction produced no new copy for second question in %v", rowIDList(model))
 	}
 	if live, err := st.Live(ctx, id, second.GetId()); err != nil || live != copied.GetId() {
-		t.Errorf("a moved row resolves to %d (%v), want its copy %d", live, err, copied.GetId())
+		t.Errorf("Live(moved row) = %d (%v), want %d", live, err, copied.GetId())
 	}
 	if _, err := st.Rewind(ctx, id, copied.GetId()); err != nil {
 		t.Fatal(err)
 	}
 	for _, message := range []int64{second.GetId(), copied.GetId()} {
 		if live, err := st.Live(ctx, id, message); err != nil || live != 0 {
-			t.Errorf("after the rewind the row %d resolves to %d (%v)", message, live, err)
+			t.Errorf("Live(%d) after rewind = %d (%v), want 0", message, live, err)
 		}
 	}
 	if live, err := st.Live(ctx, other, first.GetId()); err != nil || live != 0 {
-		t.Errorf("a row of another session resolves to %d (%v)", live, err)
+		t.Errorf("Live on wrong session = %d (%v), want 0", live, err)
 	}
 	if live, err := st.Live(ctx, id, 999_999); err != nil || live != 0 {
-		t.Errorf("an unknown row resolves to %d (%v)", live, err)
+		t.Errorf("Live on unknown row = %d (%v), want 0", live, err)
 	}
-	// A rewound row still holds its platform id, since the probe reads every visibility
+	// HasPlatformID matches all visibilities, including rewound rows.
 	if got, err := st.HasPlatformID(ctx, id, "p-3"); err != nil || !got {
-		t.Errorf("the rewound row's platform id is held %v (%v)", got, err)
+		t.Errorf("HasPlatformID on rewound row = %v (%v), want true", got, err)
 	}
 }

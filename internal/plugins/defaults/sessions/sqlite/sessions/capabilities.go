@@ -2,16 +2,13 @@ package sessions
 
 import "github.com/nickheyer/icebath/v2/internal/sessions"
 
-// Capabilities returns the facts the SQLite store declares about itself. It does not read a file, a setting or an open database, so
-// it answers the same before the store opens a file, while a file is open and after LetGo.
+// Capabilities returns the declared capability flags for the SQLite store without touching disk or configuration,
+// returning identical values before Open, while open, and after LetGo.
 func (s *store) Capabilities() sessions.Capabilities {
 	return declared(s)
 }
 
-// declared returns the facts for a SQLite store with the earning methods that s has. Every process on the computer shares the
-// database file, Search finds messages by whole words and by any part of a word, and committed writes survive LetGo, so those four
-// facts hold from the start. The store is never remote. Each other fact turns true once the facet that keeps its promise declares the
-// fact's earning method on *store in the facet's main file, and never before
+// declared computes capabilities from static SQLite properties and facet marker interfaces implemented on s.
 func declared(s any) sessions.Capabilities {
 	_, claims := s.(claiming)
 	_, fences := s.(fencing)
@@ -32,18 +29,16 @@ func declared(s any) sessions.Capabilities {
 	}
 }
 
-// Each interface below has one earning method, which one facet declares on *store with an empty body. Declaring the same method twice
-// does not compile, so each fact has exactly one facet behind it
+// Marker interfaces satisfied by individual facet files to declare runtime capabilities once implemented on *store.
 type (
-	// claiming is a store that takes compression locks, turn leases and delegation claims inside one transaction (leases.go)
+	// claiming marks stores implementing transactional locks and leases (leases.go).
 	claiming interface{ earnsClaims() }
-	// fencing is a store with authority verbs that check the epoch, revision and generation inside their write transaction
-	// (authority.go)
+	// fencing marks stores implementing fenced runtime authority checks (authority.go).
 	fencing interface{ earnsFences() }
-	// admitting is a store that keeps the admission ledger (admissions.go)
+	// admitting marks stores implementing the admission ledger (admissions.go).
 	admitting interface{ earnsAdmissions() }
-	// receipting is a store that commits each composite change together with its retry receipt (persist.go)
+	// receipting marks stores committing composite changes with retry receipts (persist.go).
 	receipting interface{ earnsReceipts() }
-	// administering is a store that answers the physical admin verbs on its file (doctor.go)
+	// administering marks stores implementing database inspection and repair commands (doctor.go).
 	administering interface{ earnsAdmin() }
 )

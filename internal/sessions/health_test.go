@@ -2,8 +2,7 @@ package sessions
 
 import "testing"
 
-// The words a probe and the latched state report reach clients, which compare them as strings: a probe is ok or degraded, the state
-// is ok or corrupt, and a store with no file yet and a damaged store each give their own detail
+// TestHealthWords verifies the wire string constants for health states, probe statuses, and details.
 func TestHealthWords(t *testing.T) {
 	for _, pair := range [][2]string{
 		{string(StateOK), "ok"},
@@ -14,7 +13,7 @@ func TestHealthWords(t *testing.T) {
 		{DetailCorrupt, "corrupt"},
 	} {
 		if pair[0] != pair[1] {
-			t.Errorf("a health word is %q, and clients compare it with %q", pair[0], pair[1])
+			t.Errorf("health constant = %q, want %q", pair[0], pair[1])
 		}
 	}
 }

@@ -12,7 +12,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// spillAppend appends the messages to the session and fails the test when the append fails
+// spillAppend appends messages to the session and fails the test on error.
 func spillAppend(t *testing.T, st *store, id string, messages ...*sessionsv1.Message) {
 	t.Helper()
 	if err := st.Own(t.Context(), id); err != nil {
@@ -28,8 +28,7 @@ func spillAppend(t *testing.T, st *store, id string, messages ...*sessionsv1.Mes
 	}
 }
 
-// spillRecorded returns the names of the spill candidates of the store, sorted, and fails the test unless each candidate is keyed by the
-// folder of saved results and its name and stores the name as JSON text
+// spillRecorded returns sorted spillover candidate names in the store, verifying their key prefix and JSON string encoding.
 func spillRecorded(t *testing.T, st *store) []string {
 	t.Helper()
 	retired, err := st.RetiredSpill(t.Context())
@@ -39,10 +38,10 @@ func spillRecorded(t *testing.T, st *store) []string {
 	names := []string{}
 	for key, name := range retired {
 		if key != spillKeyPrefix+name {
-			t.Fatalf("the spill candidate of %q is keyed %q", name, key)
+			t.Fatalf("spill candidate for %q has key %q", name, key)
 		}
 		if raw := fencedText(t, st, `SELECT value_json FROM retired_media WHERE key = ? AND kind = 'spillover'`, key); raw != `"`+name+`"` {
-			t.Fatalf("the spill candidate %s stores %s", key, raw)
+			t.Fatalf("spill candidate %s stores %s", key, raw)
 		}
 		names = append(names, name)
 	}
@@ -50,12 +49,10 @@ func spillRecorded(t *testing.T, st *store) []string {
 	return names
 }
 
-// A delete records, in its own write, one candidate for each saved tool result that the rows of the session and of the subagent session
-// its walk reaches name: a host path, a path under the home folder, a Windows path as it is in the text sent for a row and escaped in JSON
-// text, two names in one row, the second with the full stop the name rule keeps, and a row only the model reads that no window shows. A
-// pointer at a sandbox's own folder or at a command's output and the bare folder word name nothing, and a session the delete leaves records
-// nothing. A later delete that names a recorded result keeps the one candidate (upstream test_spillover_retirement_contract.py
-// test_a_delete_records_every_archive_its_rows_and_its_delegates_rows_name)
+// Deleting a session records spillover candidates for all referenced tool result files across the session and its subagent tree,
+// handling host, home, and JSON-escaped Windows paths, punctuation suffixes, and model-only rows, while ignoring sandbox paths, shell
+// outputs, bare marker tokens, and unrelated sessions, and leaving duplicate candidate keys deduplicated (upstream
+// test_spillover_retirement_contract.py test_a_delete_records_every_archive_its_rows_and_its_delegates_rows_name).
 func TestDeleteRecordsTheSavedResultsItsRowsName(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -74,7 +71,7 @@ func TestDeleteRecordsTheSavedResultsItsRowsName(t *testing.T) {
 	spillAppend(t, st, child, plainMessage(sessionsv1.Role_ROLE_USER, "spillover/child.txt"))
 	spillAppend(t, st, keep, plainMessage(sessionsv1.Role_ROLE_USER, "spillover/keep.txt"))
 	if got := spillRecorded(t, st); len(got) != 0 {
-		t.Fatalf("the store holds the spill candidates %v before any delete", got)
+		t.Fatalf("store has spill candidates %v before any delete", got)
 	}
 	removed, err := st.Delete(ctx, root)
 	if err != nil {
@@ -85,7 +82,7 @@ func TestDeleteRecordsTheSavedResultsItsRowsName(t *testing.T) {
 	}
 	want := []string{"a.txt", "b.log.", "child.txt", "out-1.txt", "out-2.txt", "out-3.txt", "out-4.txt", "unseen.txt"}
 	if got := spillRecorded(t, st); !slices.Equal(got, want) {
-		t.Fatalf("the delete recorded %v, want %v", got, want)
+		t.Fatalf("delete recorded %v, want %v", got, want)
 	}
 	again := authoritySession(t, st)
 	spillAppend(t, st, again, plainMessage(sessionsv1.Role_ROLE_USER, "spillover/out-1.txt again"))
@@ -93,12 +90,12 @@ func TestDeleteRecordsTheSavedResultsItsRowsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := spillRecorded(t, st); !slices.Equal(got, want) {
-		t.Fatalf("a later delete naming a recorded result left %v, want %v", got, want)
+		t.Fatalf("subsequent delete recorded %v, want %v", got, want)
 	}
 }
 
-// A delete that the store still matches records the saved results of what it removes, one whose check fails deletes nothing and records
-// nothing, and a delete refused for live work records nothing either, because the record shares the write that rolls back
+// Only deletions that succeed record spillover candidates; failed, unmet-condition, or busy-session deletions roll back without
+// recording any candidates.
 func TestOnlyACommittedDeleteRecordsSavedResults(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -110,25 +107,24 @@ func TestOnlyACommittedDeleteRecordsSavedResults(t *testing.T) {
 		t.Fatalf("DeleteChecked() with other targets = %v, %v", removed, err)
 	}
 	if got := spillRecorded(t, st); len(got) != 0 {
-		t.Fatalf("a delete that removed nothing recorded %v", got)
+		t.Fatalf("no-op delete recorded %v", got)
 	}
 	ledgerInsert(t, st, "busy-input", busy, "[]", "queued", "", nil, nil)
 	_, err := st.Delete(ctx, busy)
-	refusedWith(t, err, fault.ReasonSessionBusy, "a delete of a session with a queued input")
+	refusedWith(t, err, fault.ReasonSessionBusy, "deleting a session with queued input")
 	if got := spillRecorded(t, st); len(got) != 0 {
-		t.Fatalf("a refused delete recorded %v", got)
+		t.Fatalf("refused delete recorded %v", got)
 	}
 	if removed, err := st.DeleteChecked(ctx, checked, sessions.DeleteCheck{}); err != nil || !slices.Equal(removed, []string{checked}) {
 		t.Fatalf("DeleteChecked() = %v, %v", removed, err)
 	}
 	if got := spillRecorded(t, st); !slices.Equal(got, []string{"checked.txt"}) {
-		t.Fatalf("the checked delete recorded %v", got)
+		t.Fatalf("checked delete recorded %v", got)
 	}
 }
 
-// A profile delete records the saved results of every session it removes, named in the text of a row and in the text sent for it, and
-// the sessions of another profile record nothing (upstream test_spillover_retirement_contract.py
-// test_a_bulk_delete_records_the_archives_of_the_sessions_it_removes)
+// Deleting a profile records spillover candidates from content and api_content of all removed sessions while leaving other profiles
+// untouched (upstream test_spillover_retirement_contract.py test_a_bulk_delete_records_the_archives_of_the_sessions_it_removes).
 func TestProfileDeleteRecordsTheSavedResultsOfItsSessions(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -140,13 +136,13 @@ func TestProfileDeleteRecordsTheSavedResultsOfItsSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := spillRecorded(t, st); !slices.Equal(got, []string{"many-1.txt", "many-2.txt"}) {
-		t.Fatalf("the profile delete recorded %v", got)
+		t.Fatalf("profile delete recorded %v", got)
 	}
 }
 
-// The write of a sweep records the saved results of the sessions it removes and nothing of the ones it leaves, and the delete command of
-// the runtime authority records those of its targets inside its write (upstream test_spillover_retirement_contract.py
-// test_a_prune_records_the_archives_of_the_ended_sessions_it_removes and test_a_runtime_delete_records_the_archives_of_its_targets)
+// Prune sweeps and runtime delete commands record spillover candidates for removed sessions inside their write transactions (upstream
+// test_spillover_retirement_contract.py test_a_prune_records_the_archives_of_the_ended_sessions_it_removes and
+// test_a_runtime_delete_records_the_archives_of_its_targets).
 func TestSweepsAndRuntimeDeletesRecordSavedResults(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -163,27 +159,26 @@ func TestSweepsAndRuntimeDeletesRecordSavedResults(t *testing.T) {
 		return deleteRows(ctx, tx, swept)
 	})
 	if got := spillRecorded(t, st); !slices.Equal(got, []string{"old.txt"}) {
-		t.Fatalf("the sweep recorded %v", got)
+		t.Fatalf("sweep recorded %v", got)
 	}
 	retiringIn(t, st, func(tx *sql.Tx) error {
 		_, err := st.deleteInTransaction(ctx, tx, commanded, "", false, nil)
 		return err
 	})
 	if got := spillRecorded(t, st); !slices.Equal(got, []string{"mut.txt", "old.txt"}) {
-		t.Fatalf("the runtime delete left %v", got)
+		t.Fatalf("runtime delete left %v", got)
 	}
 }
 
-// The names the messages point at are read from every row of the store: each session of each profile, in the text of a row or in the
-// text sent for it, and rows of every visibility, a rewound row, a folded one, one only the model reads and a hidden one alike. A row
-// without a pointer and the bare folder word give nothing, and a store with no message gives no name (upstream
-// test_message_verbs_contract.py test_has_any_message_and_spillover_reference_rows_read_the_whole_scope; defect 7.12)
+// SpillReferences extracts referenced filenames across every session, profile, visibility, and content/api_content column, ignoring
+// unreferenced rows and bare marker tokens (upstream test_message_verbs_contract.py
+// test_has_any_message_and_spillover_reference_rows_read_the_whole_scope; defect 7.12).
 func TestSpillReferencesReadEveryRow(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	if got, err := st.SpillReferences(ctx); err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("SpillReferences() of an empty store = %v, %v", got, err)
+		t.Fatalf("SpillReferences() on empty store = %v, %v", got, err)
 	}
 	home, moved := authoritySession(t, st), besideSession(t, st, "work", "")
 	spillAppend(t, st, home,
@@ -210,9 +205,9 @@ func TestSpillReferencesReadEveryRow(t *testing.T) {
 	}
 }
 
-// The names are read from every row that points at a saved result, with no cap on the rows (upstream test_message_verbs_contract.py
+// SpillReferences reads all matching rows without a row cap (upstream test_message_verbs_contract.py
 // test_spillover_reference_rows_have_no_row_cap and test_message_reference_reads.py
-// test_spillover_reference_rows_stream_every_referencing_row)
+// test_spillover_reference_rows_stream_every_referencing_row).
 func TestSpillReferencesHaveNoRowCap(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -230,9 +225,8 @@ func TestSpillReferencesHaveNoRowCap(t *testing.T) {
 	}
 }
 
-// The spill candidates read back by their keys with the names they store, a value that is not JSON text naming no file, and a key that
-// is a SHA-256 digest in hex as a name stays apart from the media candidate with that key. Forgetting takes the spill candidates with the
-// keys and leaves a media candidate, a key no candidate has and every other spill candidate
+// RetiredSpill returns all spillover candidates, decoding invalid JSON strings to empty names and distinguishing hex-digest spillover keys
+// separate from media candidates. ForgetSpill removes only the specified spillover candidates while preserving media and other candidates.
 func TestRetiredSpillAndForgetSpill(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -265,6 +259,6 @@ func TestRetiredSpillAndForgetSpill(t *testing.T) {
 		t.Fatalf("RetiredSpill() after ForgetSpill() = %v, %v", retired, err)
 	}
 	if n := readCount(t, st, `SELECT COUNT(*) FROM retired_media WHERE key = ? AND kind = 'media'`, digest); n != 1 {
-		t.Fatalf("ForgetSpill() took the media candidate under the key it was given")
+		t.Fatalf("ForgetSpill() deleted media candidate under the shared hex key")
 	}
 }

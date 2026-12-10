@@ -67,14 +67,13 @@ var (
 
 // GatewayServiceClient is a client for the icebath.gateway.v1.GatewayService service.
 type GatewayServiceClient interface {
-	// Every chat app of the profile with how its connection stands
+	// Lists all configured chat apps and their connection status.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes the profile's connection to an app again now, such as after what was wrong with it was put right
+	// Triggers an immediate reconnection attempt for a chat app.
 	Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error)
-	// Turns an app on or off for the profile, keeping what was set up for it
+	// Enables or disables a chat app for the profile while preserving its configuration.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// The chats of an app that a setting can name, as far as this icebath knows them: the home chat, the chats the app is talked to in and
-	// those its connection lists
+	// Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
 	Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error)
 }
 
@@ -86,14 +85,13 @@ func NewGatewayServiceClient(client *connect.Client) GatewayServiceClient {
 
 // GatewayServiceHandler is an implementation of the icebath.gateway.v1.GatewayService service.
 type GatewayServiceHandler interface {
-	// Every chat app of the profile with how its connection stands
+	// Lists all configured chat apps and their connection status.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes the profile's connection to an app again now, such as after what was wrong with it was put right
+	// Triggers an immediate reconnection attempt for a chat app.
 	Reconnect(context.Context, *v1.ReconnectRequest) (*v1.ReconnectResponse, error)
-	// Turns an app on or off for the profile, keeping what was set up for it
+	// Enables or disables a chat app for the profile while preserving its configuration.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// The chats of an app that a setting can name, as far as this icebath knows them: the home chat, the chats the app is talked to in and
-	// those its connection lists
+	// Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
 	Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error)
 }
 

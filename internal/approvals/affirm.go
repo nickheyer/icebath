@@ -5,25 +5,22 @@ import (
 	"strings"
 )
 
-// Something a user asked for that a guard warns of, which they affirm before it takes effect, such as a model they picked that costs
-// far more than most
+// Affirmation describes a guarded user-requested action that requires confirmation before taking effect, such as selecting a high-cost model.
 type Affirmation struct {
-	// Heading of the prompt, such as Expensive model
+	// Title is the prompt heading, such as "Expensive model".
 	Title string
-	// What takes effect once affirmed, as the prompt shows it, such as /model vendor/model-a
+	// Subject is the action shown in the prompt, such as "/model vendor/model-a".
 	Subject string
-	// What the guard says of it, whole sentences
+	// Detail is the guard's explanation in complete sentences.
 	Detail string
-	// Name of what is affirmed, the same each time it is asked, so the same question waiting already is answered once
+	// Key identifies the affirmed action consistently so duplicate pending prompts coalesce.
 	Key string
-	// Words of the answer that goes ahead and has the guard stop asking, empty where none can be given
+	// Lasting is the label for the permanent-confirmation option, or empty if only single-use confirmation is offered.
 	Lasting string
 }
 
-// Asks the user of the session to affirm what they asked for, where they asked: in the window of the terminal app or the chat the session
-// is shown in, the asker waiting for the answer. The answer is Once, Always (offered where the affirmation names a lasting answer) or
-// Deny, a prompt that ran out of time counting as Deny; false, nothing asked, where nobody can be asked: a one-shot run, a scheduled job,
-// a surface nobody answers
+// Affirm prompts the user in the active session to confirm q. It returns Once, Always (when q.Lasting is non-empty), or Deny (including on
+// timeout), with ok=true if a prompt was shown, or ("", false) in non-interactive contexts.
 func (a *Approvals) Affirm(ctx context.Context, c Context, q Affirmation) (string, bool) {
 	if c.Answer != nil || !a.present(c) {
 		return "", false
@@ -42,8 +39,7 @@ func (a *Approvals) Affirm(ctx context.Context, c Context, q Affirmation) (strin
 	return Deny, true
 }
 
-// Whether a user can be asked in the session of the context: no one-shot run, no scheduled job, no surface nobody answers, nobody
-// answering in their place
+// Answerable reports whether the context supports interactive user prompts.
 func (a *Approvals) Answerable(c Context) bool {
 	return c.Answer == nil && a.present(c)
 }

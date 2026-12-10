@@ -11,24 +11,24 @@ import (
 	"time"
 )
 
-// A tokenizer kept in icebath's folder: an encoding of OpenAI's or the tokenizer files of a repository of the hub at a revision
+// Kept describes a tokenizer cached in icebath's local directory.
 type Kept struct {
-	// Name is an encoding's name, or a repository as owner/name.
+	// Name is the encoding name or owner/name repository ID.
 	Name string
-	// An encoding or a repository of the hub
+	// Encoding is true when the source is a tiktoken encoding rather than a hub repository.
 	Encoding bool
-	// The revision of a repository, such as main, and the commit it was at when its files were fetched
+	// Revision and Commit identify the cached repository branch/tag and resolved commit SHA.
 	Revision, Commit string
-	// Its files and their bytes
+	// Files and Size give the cached file count and total byte size.
 	Files int
 	Size  int64
-	// When its files were fetched
+	// Fetched records when the tokenizer was downloaded.
 	Fetched time.Time
-	// Where its files are
+	// Folder is the local cache directory path.
 	Folder string
 }
 
-// What the tokenizer is listed as: its name, with the revision of a repository other than main
+// Title returns the display name, appending @revision for non-main repository revisions.
 func (k Kept) Title() string {
 	if k.Revision != "" && k.Revision != "main" {
 		return k.Name + "@" + k.Revision
@@ -36,7 +36,7 @@ func (k Kept) Title() string {
 	return k.Name
 }
 
-// The tokenizers kept in icebath's folder, by name
+// Kept returns all locally cached tokenizers sorted by name and revision.
 func (t *Tokenizers) Kept() []Kept {
 	var out []Kept
 	_ = filepath.WalkDir(t.Folder(), func(path string, d fs.DirEntry, err error) error {
@@ -62,7 +62,7 @@ func (t *Tokenizers) Kept() []Kept {
 	return out
 }
 
-// Bytes of every tokenizer kept
+// Size returns the total byte size of all cached tokenizers.
 func (t *Tokenizers) Size() int64 {
 	var total int64
 	for _, k := range t.Kept() {
@@ -71,23 +71,23 @@ func (t *Tokenizers) Size() int64 {
 	return total
 }
 
-// What is wrong with a tokenizer's files: one missing, or not the bytes that were downloaded and checked, each a sentence
+// Problems verifies a cached tokenizer's files against its metadata record and returns any errors.
 func (t *Tokenizers) Problems(k Kept) []string {
 	r, err := readRecord(k.Folder)
 	if err != nil {
-		return []string{fmt.Sprintf("The download record can't be read: %s.", strings.TrimSuffix(err.Error(), "."))}
+		return []string{fmt.Sprintf("Cannot read download record: %s.", strings.TrimSuffix(err.Error(), "."))}
 	}
 	return r.problems(k.Folder)
 }
 
-// Removes a tokenizer's files, which are downloaded again the next time a model counts with it, the tokenizer loaded from them let go
+// Remove deletes a cached tokenizer's directory and evicts it from the in-memory cache.
 func (t *Tokenizers) Remove(k Kept) error {
 	within, err := filepath.Rel(t.Folder(), k.Folder)
 	if err != nil || within == "." || strings.HasPrefix(within, "..") {
-		return fmt.Errorf("%s is not an icebath tokenizer folder, so it was not removed.", k.Folder)
+		return fmt.Errorf("%s is not inside the icebath tokenizer cache and was not removed.", k.Folder)
 	}
 	if err := os.RemoveAll(k.Folder); err != nil {
-		return fmt.Errorf("The files for %s could not be removed: %w", k.Title(), err)
+		return fmt.Errorf("Failed to remove files for %s: %w", k.Title(), err)
 	}
 	t.mu.Lock()
 	for key, m := range t.loaded {

@@ -8,8 +8,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// FitTitle keeps a short title as SanitizeTitle keeps it and cuts a long one with "..." to MaxTitle less the room for a number, counting
-// characters and not bytes, so the title with the largest number NextTitle gives still fits a session
+// TestFitTitle verifies FitTitle sanitizes, truncates by rune count, and leaves room for "#999999".
 func TestFitTitle(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"short", "Room: Plans", "Room: Plans"},
@@ -24,15 +23,15 @@ func TestFitTitle(t *testing.T) {
 			t.Errorf("%s: FitTitle(%q) = %q, want %q", c.name, c.in, got, c.want)
 		}
 		if n := utf8.RuneCountInString(got); n > MaxTitle-titleNumber {
-			t.Errorf("%s: FitTitle gave %d characters, more than %d", c.name, n, MaxTitle-titleNumber)
+			t.Errorf("%s: FitTitle rune count = %d, max %d", c.name, n, MaxTitle-titleNumber)
 		}
 		if _, err := SanitizeTitle(got + " #999999"); err != nil {
-			t.Errorf("%s: the fitted title with a number does not fit a session: %v", c.name, err)
+			t.Errorf("%s: numbered title failed SanitizeTitle: %v", c.name, err)
 		}
 	}
 }
 
-// Labeled accepts the title and the title with the number NextTitle gives it, and nothing else
+// TestLabeled verifies Labeled matches exact and numbered titles.
 func TestLabeled(t *testing.T) {
 	for _, c := range []struct {
 		held, title string

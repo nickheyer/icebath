@@ -18,14 +18,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/msgraph"
 )
 
-// A meeting, transcript or recording Graph does not have, or does not have yet
+// NotFound indicates that Microsoft Graph could not find the requested meeting, transcript, or recording.
 type NotFound struct {
 	Text string
 }
 
 func (n *NotFound) Error() string { return n.Text }
 
-// The collection of the meetings of the organizer, which an app's own access needs, otherwise the one of Graph
+// collection returns the Microsoft Graph onlineMeetings base path for organizer or application-wide lookups.
 func collection(organizer string) string {
 	if organizer != "" {
 		return "/users/" + url.PathEscape(organizer) + "/onlineMeetings"
@@ -33,12 +33,12 @@ func collection(organizer string) string {
 	return "/communications/onlineMeetings"
 }
 
-// Path of the meeting in Graph
+// meetingPath returns the Microsoft Graph API path for m.
 func meetingPath(m Meeting) string {
 	return collection(m.Organizer) + "/" + url.PathEscape(m.ID)
 }
 
-// A meeting as Graph answers it
+// onlineMeeting represents a Microsoft Graph onlineMeeting resource.
 type onlineMeeting struct {
 	ID       string    `json:"id"`
 	Subject  string    `json:"subject"`
@@ -56,7 +56,7 @@ type onlineMeeting struct {
 	} `json:"participants"`
 }
 
-// Name of a participant of Graph: its own, otherwise its identity's user's
+// participantName extracts the display name or UPN from a Graph participant object.
 func participantName(p map[string]any) string {
 	if name, _ := p["displayName"].(string); strings.TrimSpace(name) != "" {
 		return strings.TrimSpace(name)
@@ -74,13 +74,13 @@ func participantName(p map[string]any) string {
 	return ""
 }
 
-// The meeting the reference names, by its id or by its join address, refusing a transcript's id, which Graph does not take as a meeting's
+// Resolve looks up a meeting by ID or join URL, rejecting transcript IDs when no join URL is present.
 func Resolve(ctx context.Context, client *msgraph.Client, ref Meeting) (Meeting, error) {
 	id := ref.ID
 	if id != "" && transcriptID(id, "") {
 		if ref.JoinURL == "" {
-			return Meeting{}, errors.New("The notification has a transcript id but no meeting, and Graph can't look up a meeting by transcript " +
-				"id. Subscribe to the organizer's meeting transcripts instead. Those notifications include the meeting.")
+			return Meeting{}, errors.New("The notification includes a transcript ID without a meeting reference, and Microsoft Graph cannot " +
+				"look up a meeting by transcript ID. Subscribe to the organizer's meeting transcripts instead so notifications include the meeting.")
 		}
 		id = ""
 	}
@@ -89,7 +89,7 @@ func Resolve(ctx context.Context, client *msgraph.Client, ref Meeting) (Meeting,
 	case id != "":
 		if err := client.Get(ctx, collection(ref.Organizer)+"/"+url.PathEscape(id), nil, &found); err != nil {
 			if msgraph.StatusOf(err) == http.StatusNotFound {
-				return Meeting{}, &NotFound{Text: "Teams has no meeting " + id + "."}
+				return Meeting{}, &NotFound{Text: "Teams meeting " + id + " not found."}
 			}
 			return Meeting{}, err
 		}
@@ -102,14 +102,14 @@ func Resolve(ctx context.Context, client *msgraph.Client, ref Meeting) (Meeting,
 			return Meeting{}, err
 		}
 		if len(listing.Value) == 0 {
-			return Meeting{}, &NotFound{Text: "Teams has no meeting at " + ref.JoinURL + "."}
+			return Meeting{}, &NotFound{Text: "Teams meeting at " + ref.JoinURL + " not found."}
 		}
 		found = listing.Value[0]
 	default:
-		return Meeting{}, errors.New("Give a meeting id or join address.")
+		return Meeting{}, errors.New("Provide a meeting ID or join URL.")
 	}
 	if found.ID == "" {
-		return Meeting{}, &NotFound{Text: "Teams has no meeting " + id + "."}
+		return Meeting{}, &NotFound{Text: "Teams meeting " + id + " not found."}
 	}
 	out := ref
 	out.ID, out.Subject, out.JoinURL, out.Calendar = found.ID, found.Subject, first(found.JoinURL, ref.JoinURL), found.Calendar
@@ -124,7 +124,7 @@ func Resolve(ctx context.Context, client *msgraph.Client, ref Meeting) (Meeting,
 	return out, nil
 }
 
-// A transcript or a recording as Graph lists it
+// listed represents a transcript or recording entry returned by Microsoft Graph.
 type listed struct {
 	ID            string    `json:"id"`
 	Name          string    `json:"displayName"`
@@ -142,7 +142,7 @@ type listed struct {
 	Size          int64     `json:"size"`
 }
 
-// Transcripts or recordings of the meeting, every page of them
+// artifacts fetches all pages of transcripts or recordings for m.
 func artifacts(ctx context.Context, client *msgraph.Client, m Meeting, kind string) ([]Artifact, error) {
 	items, err := client.Collect(ctx, meetingPath(m)+"/"+kind+"s", nil)
 	if err != nil {
@@ -168,7 +168,7 @@ func artifacts(ctx context.Context, client *msgraph.Client, m Meeting, kind stri
 	return out, nil
 }
 
-// Rank of a transcript, alpha's: completed first, then one with an address to download from, then the newest
+// better ranks transcripts by completion status, download URL presence, and timestamp.
 func better(a, b Artifact) bool {
 	done := func(x Artifact) bool {
 		switch strings.ToLower(x.Status) {
@@ -192,7 +192,7 @@ func better(a, b Artifact) bool {
 	return stamp(a).After(stamp(b))
 }
 
-// Downloads an artifact into the file: from the address Graph gave for it, otherwise its content in Graph
+// download saves an artifact to file using its download URL or the Graph content endpoint.
 func download(ctx context.Context, client *msgraph.Client, m Meeting, a Artifact, file, accept string) error {
 	path := a.Download
 	if path == "" {
@@ -200,20 +200,19 @@ func download(ctx context.Context, client *msgraph.Client, m Meeting, a Artifact
 	}
 	_, _, err := client.Download(ctx, path, file, accept)
 	if msgraph.StatusOf(err) == http.StatusNotFound {
-		return &NotFound{Text: fmt.Sprintf("The %s %s of meeting %s is not there.", strings.ReplaceAll(a.Kind, "_", " "), a.ID, m.ID)}
+		return &NotFound{Text: fmt.Sprintf("The %s %s for meeting %s was not found.", strings.ReplaceAll(a.Kind, "_", " "), a.ID, m.ID)}
 	}
 	return err
 }
 
-// A cue of WebVTT: its start, and the voice tag that names who speaks
+// WebVTT cue timestamp, speaker voice tag, and HTML tag patterns.
 var (
 	cueTime = regexp.MustCompile(`^(\d{1,2}:)?(\d{2}):(\d{2})[.,]\d{3}\s+-->`)
 	voice   = regexp.MustCompile(`^<v(?:\.[^ >]*)?\s+([^>]+)>(.*?)(?:</v>)?$`)
 	tags    = regexp.MustCompile(`</?[^>]+>`)
 )
 
-// The lines of a WebVTT transcript as [HH:MM:SS] Speaker: text, the speaker from the voice tag Teams writes. Text that is no WebVTT is
-// kept as it is
+// readVTT formats WebVTT cues as "[HH:MM:SS] Speaker: text", returning non-VTT input trimmed as-is.
 func readVTT(text string) string {
 	if !strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, string(rune(0xfeff)))), "WEBVTT") {
 		return strings.TrimSpace(text)
@@ -233,7 +232,7 @@ func readVTT(text string) string {
 			at = fmt.Sprintf("[%02d:%s:%s] ", hours, m[2], m[3])
 			continue
 		case at == "":
-			// A cue's id before its time
+			// Skip cue identifier lines before the first timestamp.
 			continue
 		}
 		if m := voice.FindStringSubmatch(line); m != nil {
@@ -245,7 +244,7 @@ func readVTT(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// The transcript Teams made of the meeting, its best one, as text. None when it has none yet or it is empty
+// Transcript downloads the best available WebVTT transcript for m and returns its parsed text.
 func Transcript(ctx context.Context, client *msgraph.Client, m Meeting, scratch string) (*Artifact, string, error) {
 	found, err := artifacts(ctx, client, m, TranscriptKind)
 	if err != nil {
@@ -283,7 +282,7 @@ func Transcript(ctx context.Context, client *msgraph.Client, m Meeting, scratch 
 	return best, text, nil
 }
 
-// Recordings of the meeting, newest first
+// Recordings returns all recordings for m, ordered newest first.
 func Recordings(ctx context.Context, client *msgraph.Client, m Meeting) ([]Artifact, error) {
 	found, err := artifacts(ctx, client, m, RecordingKind)
 	if err != nil {
@@ -297,7 +296,7 @@ func Recordings(ctx context.Context, client *msgraph.Client, m Meeting) ([]Artif
 	return found, nil
 }
 
-// The call record of the meeting with what it measured, none when it names none, Graph has none, or the app may not read it
+// CallRecord fetches call record metadata and metrics by ID, returning nil if missing or inaccessible.
 func CallRecord(ctx context.Context, client *msgraph.Client, id string) (*Artifact, error) {
 	if id == "" {
 		return nil, nil

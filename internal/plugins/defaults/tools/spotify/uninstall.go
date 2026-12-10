@@ -19,8 +19,7 @@ func registerUninstall(registry *uninstall.Registry, accounts *account.Accounts)
 	registry.Register(left{accounts: accounts})
 }
 
-// Leftovers returns the access each signed-in profile gave the Spotify app with its Client ID. Spotify keeps that access after the
-// sign-in is removed with the profile folder, until the user revokes it on their Spotify account page.
+// Leftovers reports Spotify app grants that remain active on the user's Spotify account after local data is removed.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {

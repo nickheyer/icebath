@@ -206,43 +206,43 @@ var (
 
 // CuratorServiceClient is a client for the icebath.plugins.curator.v1.CuratorService service.
 type CuratorServiceClient interface {
-	// How the curator stands, its runs and the skills it tends
+	// Returns curator configuration, run history, and managed skill states.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Runs the curator now, or a preview of it, each step as it happens
+	// Executes a curator pass or dry-run preview, streaming progress events.
 	Run(context.Context, *v1.RunRequest) (CuratorServiceRunClientStream, error)
-	// Stops the run going on now, in this icebath or another
+	// Aborts an active curator run.
 	Stop(context.Context, *v1.StopRequest) (*v1.ChangeResponse, error)
-	// Pauses the curator's own runs, or lets them go on
+	// Pauses or resumes scheduled curator runs.
 	Pause(context.Context, *v1.PauseRequest) (*v1.ChangeResponse, error)
-	// Pins a skill, so the curator leaves it as it is, or unpins it
+	// Pins or unpins a skill to exempt it from curator changes.
 	Pin(context.Context, *v1.PinRequest) (*v1.ChangeResponse, error)
-	// Locks a skill, so the agent can't change it, or unlocks it
+	// Locks or unlocks a skill to prevent agent edits.
 	Lock(context.Context, *v1.LockRequest) (*v1.ChangeResponse, error)
-	// Makes a skill the agent's own, so the curator tends it
+	// Adopts a skill under agent ownership so the curator manages its lifecycle.
 	Adopt(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
-	// Moves a skill to the archive
+	// Moves a skill to the archive.
 	Archive(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
-	// Brings a skill back from the archive
+	// Restores an archived skill.
 	Restore(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
-	// Puts back every change a run made
+	// Reverts all file changes made by a specific curator run.
 	Undo(context.Context, *v1.UndoRequest) (*v1.ChangeResponse, error)
-	// Archives the skills nobody used for so many days, or says which it would
+	// Archives skills unused for the specified number of days, or previews matches.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Deletes the archived skills older than so many days, or says which it would
+	// Permanently deletes archived skills older than the specified number of days, or previews matches.
 	Purge(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Changes made to the skills, newest first
+	// Lists recorded skill modifications, newest first.
 	Changes(context.Context, *v1.ChangesRequest) (*v1.ChangesResponse, error)
-	// Takes one change to the skills back
+	// Reverts a single recorded skill change.
 	Revert(context.Context, *v1.RevertRequest) (*v1.ChangeResponse, error)
-	// Snapshots of the skills taken before runs changed them, newest first
+	// Lists skill tree snapshots taken before runs, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
-	// What a run changed: its snapshot against the one after it, or against the skills as they are for the newest
+	// Compares a snapshot against the subsequent snapshot or the current skill tree.
 	SnapshotDiff(context.Context, *v1.SnapshotRequest) (*v1.SnapshotDiffResponse, error)
-	// Puts the skills back as a snapshot holds them, or one skill
+	// Restores all skills or a single skill from a snapshot.
 	RestoreSnapshot(context.Context, *v1.RestoreSnapshotRequest) (*v1.ChangeResponse, error)
-	// Removes a snapshot
+	// Deletes a snapshot.
 	RemoveSnapshot(context.Context, *v1.SnapshotRequest) (*v1.ChangeResponse, error)
-	// Takes a snapshot of the skills by hand
+	// Creates a manual snapshot of the skill tree.
 	TakeSnapshot(context.Context, *v1.TakeSnapshotRequest) (*v1.ChangeResponse, error)
 }
 
@@ -275,43 +275,43 @@ func (s CuratorServiceRunClientStream) Close() error {
 // CuratorServiceHandler is an implementation of the icebath.plugins.curator.v1.CuratorService
 // service.
 type CuratorServiceHandler interface {
-	// How the curator stands, its runs and the skills it tends
+	// Returns curator configuration, run history, and managed skill states.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Runs the curator now, or a preview of it, each step as it happens
+	// Executes a curator pass or dry-run preview, streaming progress events.
 	Run(context.Context, *v1.RunRequest, CuratorServiceRunServerStream) error
-	// Stops the run going on now, in this icebath or another
+	// Aborts an active curator run.
 	Stop(context.Context, *v1.StopRequest) (*v1.ChangeResponse, error)
-	// Pauses the curator's own runs, or lets them go on
+	// Pauses or resumes scheduled curator runs.
 	Pause(context.Context, *v1.PauseRequest) (*v1.ChangeResponse, error)
-	// Pins a skill, so the curator leaves it as it is, or unpins it
+	// Pins or unpins a skill to exempt it from curator changes.
 	Pin(context.Context, *v1.PinRequest) (*v1.ChangeResponse, error)
-	// Locks a skill, so the agent can't change it, or unlocks it
+	// Locks or unlocks a skill to prevent agent edits.
 	Lock(context.Context, *v1.LockRequest) (*v1.ChangeResponse, error)
-	// Makes a skill the agent's own, so the curator tends it
+	// Adopts a skill under agent ownership so the curator manages its lifecycle.
 	Adopt(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
-	// Moves a skill to the archive
+	// Moves a skill to the archive.
 	Archive(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
-	// Brings a skill back from the archive
+	// Restores an archived skill.
 	Restore(context.Context, *v1.SkillRequest) (*v1.ChangeResponse, error)
-	// Puts back every change a run made
+	// Reverts all file changes made by a specific curator run.
 	Undo(context.Context, *v1.UndoRequest) (*v1.ChangeResponse, error)
-	// Archives the skills nobody used for so many days, or says which it would
+	// Archives skills unused for the specified number of days, or previews matches.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Deletes the archived skills older than so many days, or says which it would
+	// Permanently deletes archived skills older than the specified number of days, or previews matches.
 	Purge(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Changes made to the skills, newest first
+	// Lists recorded skill modifications, newest first.
 	Changes(context.Context, *v1.ChangesRequest) (*v1.ChangesResponse, error)
-	// Takes one change to the skills back
+	// Reverts a single recorded skill change.
 	Revert(context.Context, *v1.RevertRequest) (*v1.ChangeResponse, error)
-	// Snapshots of the skills taken before runs changed them, newest first
+	// Lists skill tree snapshots taken before runs, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
-	// What a run changed: its snapshot against the one after it, or against the skills as they are for the newest
+	// Compares a snapshot against the subsequent snapshot or the current skill tree.
 	SnapshotDiff(context.Context, *v1.SnapshotRequest) (*v1.SnapshotDiffResponse, error)
-	// Puts the skills back as a snapshot holds them, or one skill
+	// Restores all skills or a single skill from a snapshot.
 	RestoreSnapshot(context.Context, *v1.RestoreSnapshotRequest) (*v1.ChangeResponse, error)
-	// Removes a snapshot
+	// Deletes a snapshot.
 	RemoveSnapshot(context.Context, *v1.SnapshotRequest) (*v1.ChangeResponse, error)
-	// Takes a snapshot of the skills by hand
+	// Creates a manual snapshot of the skill tree.
 	TakeSnapshot(context.Context, *v1.TakeSnapshotRequest) (*v1.ChangeResponse, error)
 }
 

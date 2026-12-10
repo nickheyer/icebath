@@ -27,7 +27,7 @@ func (s *service) ShowPack(ctx context.Context, request *extensionsv1.ShowPackRe
 	return packReview(r), nil
 }
 
-// A pack waiting for the user's word as the app shows it
+// packReview converts an internal pack review into the protobuf response.
 func packReview(r *extensions.PackReview) *extensionsv1.PackReview {
 	out := &extensionsv1.PackReview{Token: r.Token, Name: r.Pack.Name, Description: r.Pack.Description, Author: r.Pack.Author,
 		Version: r.Pack.Version, Source: r.Source}
@@ -101,16 +101,16 @@ func (s *service) ExportPack(ctx context.Context, request *extensionsv1.ExportPa
 	return response, nil
 }
 
-// Writes an exported pack to a file of the server's computer named whole or under ~, answering where it went
+// writePack writes an exported pack to an absolute or ~/ path and returns the cleaned destination path.
 func writePack(path string, text []byte) (string, error) {
 	path = fsx.ExpandHome(path)
 	if !filepath.IsAbs(path) {
-		// The server may run in another folder than the window, so a file is named whole
-		return "", errors.New("Give an absolute path for the pack file, such as ~/packs/mine.yaml.")
+		// Require an absolute path because the server working directory may differ from the client working directory.
+		return "", errors.New("Provide an absolute path for the pack file, such as ~/packs/mine.yaml.")
 	}
 	path = filepath.Clean(path)
 	if err := fsx.Write(path, text, 0o644); err != nil {
-		return "", connect.NewError(connect.CodeFailedPrecondition, "The pack could not be written to "+path+": "+err.Error())
+		return "", connect.NewError(connect.CodeFailedPrecondition, "Cannot write pack to "+path+": "+err.Error())
 	}
 	return path, nil
 }
@@ -123,7 +123,7 @@ func (s *service) Packs(ctx context.Context, request *extensionsv1.PacksRequest)
 	return &extensionsv1.PacksResponse{Packs: s.installedPacks(cfg)}, nil
 }
 
-// The packs the profile installed as the app shows them, each with what it lacks and what removing it would take along
+// installedPacks builds the protobuf list of installed packs, including missing components and exclusive dependencies.
 func (s *service) installedPacks(cfg *config.Config) []*extensionsv1.Pack {
 	var out []*extensionsv1.Pack
 	for _, record := range s.host.Packs(cfg) {

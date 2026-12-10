@@ -13,25 +13,16 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A page of a transcript. A read of one session pages the shown messages by slot on the display page index, and the rows of the model
-// view or of every row by id. A read over the compression lineage of a session joins the rows of its sessions by message uid, gives each
-// message the place of its lowest slot, and cuts the page out of the folded messages in memory. Every route lists the page's rows first and
-// then reads those rows once, whole or with long tool results cut. In this store the place of a shown message is the id of the first row
-// stored with its uid, a row taken back included, and a page of the model view or of every row places each row at its own id, so the
-// position and the durable id of every cursor a page gives out are one id
+// Transcript pagination across display slots (via display page index) or row IDs (model and all-rows views).
+// Compression lineage queries join segments by message_uid at each message's minimum slot and slice in memory.
+// Queries fetch row references first and hydrate rows afterward with optional tool-output previews.
 
-// shownEntry is one message of a read in reading order: First is the id of the first stored row of the message, Rep the id of the row the
-// page returns for it, and Position the place the read orders it by
+// shownEntry identifies a message in reading order: First stored row ID, representative row ID, and ordering Position.
 type shownEntry struct {
 	First, Rep, Position int64
 }
 
-// pageShown cuts the page that a read asks for out of entries and reports whether messages remain past it, the way every in-memory page of
-// shown messages is cut. With a cursor the page ends before the first entry whose first or returned row is the cursor's durable id, or
-// failing that before the first entry placed at or after the cursor's position, and holds at most limit entries; more tells whether entries
-// lie before it. A negative limit or offset counts from the end as a slice does, newest first when latest, and leaves more false. Latest
-// takes the page offset entries from the newest end, and otherwise the page starts offset entries from the oldest end. A nil limit takes
-// every entry that is left
+// pageShown slices entries by cursor, offset, and limit (supporting negative bounds) and reports whether older entries remain.
 func pageShown(entries []shownEntry, limit *int, offset int, latest bool, before *sessions.Cursor) ([]shownEntry, bool) {
 	if before != nil {
 		end := slices.IndexFunc(entries, func(e shownEntry) bool { return e.First == before.Durable || e.Rep == before.Durable })
@@ -45,7 +36,7 @@ func pageShown(entries []shownEntry, limit *int, offset int, latest bool, before
 		case limit == nil:
 			return entries[:end], false
 		case *limit < 0:
-			// The page would start past its own end, so it is empty, with messages before it
+			// Start exceeds total entries; return empty slice while preserving more.
 			return entries[:0], true
 		}
 		start := max(0, end-*limit)
@@ -77,8 +68,7 @@ func pageShown(entries []shownEntry, limit *int, offset int, latest bool, before
 	return entries[start:end], *limit < len(entries)-offset
 }
 
-// sliced returns list[offset:][:limit] as a slice of a list does: a negative offset starts that many entries before the end, a negative
-// limit drops that many entries from the end of what is left, a nil limit keeps all of it, and a bound past either end stops at the end
+// sliced returns list[offset:][:limit] using Python-style negative bounds clamped to slice length.
 func sliced(list []shownEntry, offset int, limit *int) []shownEntry {
 	start := min(offset, len(list))
 	if offset < 0 {
@@ -105,7 +95,7 @@ func (s *store) Page(ctx context.Context, id string, read sessions.Read) (sessio
 		if err != nil {
 			return sessions.Page{}, err
 		}
-		// A session the store does not have reads as itself, which holds no rows
+		// Unknown sessions return empty results cleanly.
 		if len(lineage) > 0 {
 			segments = lineage
 		}
@@ -133,9 +123,8 @@ func (s *store) Page(ctx context.Context, id string, read sessions.Read) (sessio
 	return page, nil
 }
 
-// pageIn reads the page over one view of the database: a lineage of more than one session by the lineage route, one session's shown
-// messages by the display page index and its other views by id. It then reads the page's rows, cut by the previews of the read, with
-// their reactions, and sets the cursor for the page before it when a latest read left older messages
+// pageIn selects entries across lineage, display index, or ID views, hydrates rows with previews and reactions,
+// and attaches a cursor when latest reads have older entries remaining.
 func pageIn(ctx context.Context, q querier, id string, segments []string, read sessions.Read) (sessions.Page, error) {
 	var entries []shownEntry
 	var more bool
@@ -154,8 +143,7 @@ func pageIn(ctx context.Context, q querier, id string, segments []string, read s
 	return pageOf(ctx, q, entries, more, segments[0], read)
 }
 
-// pageOf reads the rows that the entries return, cut by the previews of the read, fills their reactions and sets the cursor for the page
-// before them when a latest read left older messages. root is the first session of the lineage the page was read from
+// pageOf hydrates rows for entries with optional previews and reactions, returning a cursor for preceding entries when applicable.
 func pageOf(ctx context.Context, q querier, entries []shownEntry, more bool, root string, read sessions.Read) (sessions.Page, error) {
 	ids := make([]int64, len(entries))
 	for i, e := range entries {
@@ -176,8 +164,7 @@ func pageOf(ctx context.Context, q querier, entries []shownEntry, more bool, roo
 	return page, nil
 }
 
-// probeOf returns the LIMIT a read by SQL asks for and whether it can tell that more rows remain: one row past the limit when the limit
-// and the offset are not negative, and otherwise the limit itself, with -1 for no limit, which SQLite reads as every row
+// probeOf computes SQL LIMIT and whether one extra row is requested to detect more entries (-1 means unlimited).
 func probeOf(read sessions.Read) (int64, bool) {
 	if read.Limit == nil {
 		return -1, false
@@ -189,8 +176,7 @@ func probeOf(read sessions.Read) (int64, bool) {
 	return min(limit, math.MaxInt64-1) + 1, true
 }
 
-// probed keeps the page out of the rows a read by SQL returned in reading order, one past the limit when it probed, and reports whether
-// rows remain past the page: the newest rows when latest, else the oldest
+// probed trims any probe row and returns entries in reading order along with the more flag.
 func probed(raw []shownEntry, read sessions.Read, probing bool) ([]shownEntry, bool) {
 	if !probing || len(raw) <= *read.Limit {
 		return raw, false
@@ -201,10 +187,8 @@ func probed(raw []shownEntry, read sessions.Read, probing bool) ([]shownEntry, b
 	return raw[:*read.Limit], true
 }
 
-// indexedPage lists the shown messages of one session for a page, oldest first, on the display page index: the slots of the displayable
-// rows, newest first when latest, each with its first candidate in the index, which is the row the shown-row rule picks. A cursor starts
-// the page below the slot where its message shows now, the way a stored read finds it (cursorPlace), and below the cursor's position when
-// the message was taken back or the row the cursor names is not in the session
+// indexedPage lists shown messages for one session via the display page index, picking the first candidate row per slot
+// and falling back to cursor position when the cursor row was withdrawn or removed.
 func indexedPage(ctx context.Context, q querier, id string, read sessions.Read) ([]shownEntry, bool, error) {
 	probe, probing := probeOf(read)
 	keyset, args := "", []any{id}
@@ -246,8 +230,7 @@ func indexedPage(ctx context.Context, q querier, id string, read sessions.Read) 
 	return page, more, nil
 }
 
-// plainPage lists the rows of one session that the model view or the view of every row reads for a page, oldest first, by id: past
-// read.After when it is set, else below the cursor's row, newest first when latest
+// plainPage lists rows for model or all-rows views ordered by row ID, after read.After or before the cursor.
 func plainPage(ctx context.Context, q querier, id string, read sessions.Read) ([]shownEntry, bool, error) {
 	probe, probing := probeOf(read)
 	bound, args := "", []any{id}
@@ -283,13 +266,8 @@ func plainPage(ctx context.Context, q querier, id string, read sessions.Read) ([
 	return page, more, nil
 }
 
-// lineagePage lists the messages of a compression lineage for a page, oldest first. A latest page that has more messages before it is read
-// from the newest sessions alone when no earlier session can change it (tailPage). Otherwise it reads the state of every row of the
-// lineage's sessions that the view reads, without their bodies (lineageStates), folds them into one entry for each message uid and cuts the
-// page out of the entries. The display view folds by the lineage rule, so a message shows its newest candidate at the place of its lowest
-// slot and a message whose newest row of any kind was taken back shows nothing. The model view and the view of every row fold by
-// foldGenerations: of the rows of a uid that are not model only, whatever their state, the active one and then the newest, at the lowest slot
-// of any row of the uid
+// lineagePage lists messages across a compression lineage ordered oldest-first, using tailPage fast paths when earlier
+// segments cannot change the window, and otherwise folding per-UID states (lineageStates) by view rules.
 func lineagePage(ctx context.Context, q querier, segments []string, read sessions.Read) ([]shownEntry, bool, error) {
 	filter, fold := "", foldGenerations
 	if read.View == sessions.Model {

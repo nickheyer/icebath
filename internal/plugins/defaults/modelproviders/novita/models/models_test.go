@@ -20,8 +20,7 @@ func items(t *testing.T, raw string) []any {
 	return reply.Data
 }
 
-// NovitaAI's listing gives each model's kind, features, API surfaces, window, output cap and prices, every tier chained for a model billed
-// by tiers.
+// Read parses NovitaAI model types, capabilities, API modes, limits, and tiered pricing.
 func TestReadNovitaListing(t *testing.T) {
 	rows := models.Rows(items(t, `{"data": [
 		{"id": "vendor/model-a", "object": "model", "created": 1767225600, "display_name": "Model A", "model_type": "chat",

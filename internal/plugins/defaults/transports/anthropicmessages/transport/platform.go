@@ -18,21 +18,21 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Where a Messages request is served: Anthropic's API or an endpoint speaking it, Bedrock's runtime, or Vertex AI
+// Target platforms for Anthropic Messages requests.
 const (
 	direct    = "direct"
 	onBedrock = provider.PlatformBedrock
 	onVertex  = provider.PlatformVertex
 )
 
-// Versions of the API the cloud platforms take in the body
+// API version strings required in request bodies.
 const (
 	apiVersion     = "2023-06-01"
 	bedrockVersion = "bedrock-2023-05-31"
 	vertexVersion  = "vertex-2023-10-16"
 )
 
-// Betas of the requests to Anthropic's API and the endpoints that speak it
+// Anthropic beta feature flags.
 const (
 	interleavedBeta = "interleaved-thinking-2025-05-14"
 	streamingBeta   = "fine-grained-tool-streaming-2025-05-14"
@@ -41,11 +41,10 @@ const (
 	fallbackBeta    = "server-side-fallback-2026-07-01"
 )
 
-// Field of a Bedrock reply that says a guardrail replaced it
+// guardrailAction marks a Bedrock response intercepted by a guardrail.
 const guardrailAction = "amazon-bedrock-guardrailAction"
 
-// Platform the route's requests are served on: the one its signing names, else the one the kind claiming its address or the route's kind
-// serves Messages requests on
+// platform returns direct, onBedrock, or onVertex based on route auth and provider specs.
 func platform(route provider.Route, spec, hosted provider.Spec) string {
 	kind := cmp.Or(hosted.MessagesPlatform, spec.MessagesPlatform)
 	switch {
@@ -57,8 +56,7 @@ func platform(route provider.Route, spec, hosted provider.Spec) string {
 	return direct
 }
 
-// Betas the endpoint takes: interleaved thinking and tool streaming, the 1M window on Bedrock and where the kind gates it behind its beta
-// unless it was refused, neither of the last two where the kind refuses them
+// betas returns the anthropic-beta flags enabled for the target platform and provider spec.
 func betas(where string, spec, hosted provider.Spec, drop1M bool) []string {
 	out := []string{interleavedBeta, streamingBeta}
 	switch {
@@ -78,8 +76,7 @@ func betas(where string, spec, hosted provider.Spec, drop1M bool) []string {
 	return out
 }
 
-// Address and body of a Messages request on the platform: the API's /v1/messages. Bedrock's InvokeModel of the model, the version and
-// betas in the body. Vertex's rawPredict of the model under the project and region its address names
+// target builds the final request URL and marshaled JSON body for direct, Bedrock, or Vertex.
 func (p *prepared) target(stream bool) (string, []byte, error) {
 	body := maps.Clone(p.body)
 	switch p.where {
@@ -120,11 +117,11 @@ func (p *prepared) target(stream bool) (string, []byte, error) {
 	} else {
 		delete(body, "stream")
 	}
-	// A route that names no address is on the one its kind gives
+	// Fall back to the provider spec base URL when the route omits it.
 	base := cmp.Or(normalized(p.route.BaseURL), normalized(p.spec.BaseURL))
 	target, err := url.Parse(base)
 	if err != nil || target.Scheme == "" || target.Host == "" {
-		return "", nil, fmt.Errorf("The Base URL %s must be a full address, such as https://host.", cmp.Or(p.route.BaseURL, p.spec.BaseURL))
+		return "", nil, fmt.Errorf("Base URL %q must include scheme and host, such as https://host.", cmp.Or(p.route.BaseURL, p.spec.BaseURL))
 	}
 	target.Path = strings.TrimRight(target.Path, "/") + "/v1/messages"
 	if version := cmp.Or(p.hosted.MessagesAPIVersion, p.spec.MessagesAPIVersion); version != "" && !strings.Contains(base, "api-version") {
@@ -136,11 +133,11 @@ func (p *prepared) target(stream bool) (string, []byte, error) {
 	return target.String(), data, err
 }
 
-// Origin, project and region of a Vertex address of the form projects/P/locations/R, the global region and its origin when it names none
+// vertexTarget parses the origin, project, and region (defaulting to global) from a Vertex AI base URL.
 func vertexTarget(base string) (string, string, string, error) {
 	u, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", "", "", fmt.Errorf("The Vertex AI address %s must be a full address, such as https://host.", base)
+		return "", "", "", fmt.Errorf("Vertex AI URL %q must include scheme and host, such as https://host.", base)
 	}
 	project, region := "", ""
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
@@ -153,14 +150,13 @@ func vertexTarget(base string) (string, string, string, error) {
 		}
 	}
 	if project == "" {
-		return "", "", "", errors.New("No Google Cloud project is known for Vertex AI. Set the project in /providers or set VERTEX_PROJECT_ID, or use credentials that include a project.")
+		return "", "", "", errors.New("No Google Cloud project configured for Vertex AI. Set the project in /providers, set VERTEX_PROJECT_ID, or use credentials with a default project.")
 	}
-	// The host is the route's own, which the provider's plugin sets for the project's region, or which a proxy in front of Vertex AI is at
+	// Preserve the configured scheme and host (regional host or custom proxy).
 	return u.Scheme + "://" + u.Host, project, cmp.Or(region, "global"), nil
 }
 
-// Next Messages event of a Bedrock stream, the Anthropic event inside each chunk frame as a frame of its own. An exception frame as the
-// provider's error
+// bedrockEvents decodes AWS event-stream chunk frames into Anthropic SSE frames.
 func bedrockEvents(body io.Reader, header http.Header) func() (*transport.Frame, error) {
 	stream := transport.NewEventStream(body)
 	return func() (*transport.Frame, error) {
@@ -183,7 +179,7 @@ func bedrockEvents(body io.Reader, header http.Header) func() (*transport.Frame,
 			}
 			data, err := base64.StdEncoding.DecodeString(*chunk.Bytes)
 			if err != nil {
-				return nil, fmt.Errorf("A piece of the Bedrock reply can't be read: %w", err)
+				return nil, fmt.Errorf("Failed to decode Bedrock stream chunk: %w", err)
 			}
 			var payload map[string]any
 			if json.Unmarshal(data, &payload) != nil {
@@ -199,7 +195,7 @@ func bedrockEvents(body io.Reader, header http.Header) func() (*transport.Frame,
 	}
 }
 
-// Whether the platform can't stream the request: a stream not supported, events out of order, or IAM denying Bedrock's streaming call
+// streamless reports whether an error indicates streaming is unsupported or denied by IAM.
 func streamless(err error, where string) bool {
 	if err == nil {
 		return false

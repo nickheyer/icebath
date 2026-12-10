@@ -8,7 +8,7 @@ import (
 
 type blank struct{}
 
-// Registers what the blank slate does of file checkpoints: no snapshot of the files the agent changes is taken
+// Register disables file checkpoints for minimal setup.
 func Register(host *setup.Setup) {
 	host.Register(blank{})
 }

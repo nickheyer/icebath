@@ -7,14 +7,10 @@ import (
 	"strings"
 )
 
-// Says a page held no text
+// blankPage marks a PDF page without an extractable text layer.
 const blankPage = "[This page has no text layer: it is a scanned image, or blank.]"
 
-// Pages returns the text of a PDF's pages from first to last, each headed by its page number. It uses pdftotext page by page when
-// pdftotext is on the read's search path. Otherwise it splits each requested page into its own PDF file (split.go) and reads that file
-// with the converter, because the converter reads a full PDF without page markers. A page without a text layer goes to OCR, the same as
-// a full document. For a PDF with an unreadable structure, it returns the full text with a note that gives the reason. A *Error gives
-// the reason when there is no text.
+// Pages extracts text for PDF pages first..last using pdftotext if available, or by splitting pages into individual PDFs for anydoc/OCR.
 func (r *Reader) Pages(ctx context.Context, data []byte, name string, first, last int, using Using) (string, error) {
 	if !isPDF(data) {
 		return "", fail("%s is not a PDF, so it has no pages", name)
@@ -63,12 +59,12 @@ func (r *Reader) Pages(ctx context.Context, data []byte, name string, first, las
 // noText is the error message for a document without extractable text.
 const noText = "Document has no extractable text"
 
-// The whole text of a PDF whose pages can't be told apart, headed by why
+// untold prepends a warning explaining why PDF pages could not be split before the full text.
 func untold(why, text string) string {
-	return "[This PDF's pages can't be separated because " + why + ", so its full text follows.]\n" + text
+	return "[Could not split PDF pages (" + why + "); returning full text.]\n" + text
 }
 
-// The pages of the range from the text of each page, a page with no text at all said so
+// paged formats pages first..last from per-page extracted text.
 func paged(texts []string, first, last int, name string) (string, error) {
 	if first > len(texts) {
 		return "", fail("%s has %d pages, so it has no page %d", name, len(texts), first)

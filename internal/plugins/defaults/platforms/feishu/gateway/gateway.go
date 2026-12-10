@@ -19,21 +19,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is the most characters icebath puts in one Feishu message. The host splits a longer reply into several messages.
+// messageLimit is the maximum character length per Feishu message before splitting.
 const messageLimit = 8000
 
 const callLimit = 60 * time.Second
 
-// How many of the bot's own messages, people's names and threads are remembered
+// Maximum cached entries for sent messages, user/chat names, threads, and reactions.
 const mostKnown = 2000
 
-// Codes the open platform answers with for a token it no longer takes
+// Feishu API error codes indicating an expired or invalid tenant access token.
 var staleToken = map[int]bool{99991661: true, 99991663: true, 99991668: true, 99991664: true}
 
-const hint = "You are in Feishu, which is called Lark outside China. Markdown is shown: bold, italic, struck text, links, lists, quotes, " +
-	"headings, code and blocks of code. Tables are shown as a block of plain text. To send a file, put MEDIA:/absolute/path on its " +
-	"own line: images show in the chat, an .opus file with [[audio_as_voice]] is sent as a voice message, an .mp4 as a video, and other " +
-	"files as documents. In document comments your reply is posted as plain text."
+const hint = "You are in Feishu (called Lark outside China). Markdown renders: bold, italic, strikethrough, links, lists, quotes, " +
+	"headings, inline code, and code blocks. Tables render as plain text. To attach a file, put MEDIA:/absolute/path on its own line: " +
+	"images display inline, .opus files with [[audio_as_voice]] send as voice messages, .mp4 files send as videos, and other files " +
+	"send as documents. Document comment replies are posted as plain text."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -53,22 +53,22 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// An answer of the open platform that is no success
+// apiError represents a non-zero status code returned by the Feishu API.
 type apiError struct {
 	Code    int
 	Message string
 }
 
 func (e *apiError) Error() string {
-	return fmt.Sprintf("Feishu answered %d: %s", e.Code, e.Message)
+	return fmt.Sprintf("Feishu API error %d: %s", e.Code, e.Message)
 }
 
-// An answer of the open platform that is no success, as the agent's tools of Feishu tell of it
+// Refused represents a Feishu API error returned to Feishu document tools.
 type Refused = apiError
 
-// What the bot does with documents beside chatting, which the agent's tools of Feishu ask of the profile's connection
+// Documents provides authenticated Feishu API access for Feishu document tools.
 type Documents interface {
-	// Calls the open platform with the bot's token and gives what the answer holds under data, or the *Refused it answered with
+	// Call invokes a Feishu Open API endpoint and returns the raw JSON data field, or *Refused on API errors.
 	Call(ctx context.Context, method, path string, query url.Values, body any) (json.RawMessage, error)
 }
 
@@ -80,46 +80,45 @@ func (b *bot) Call(ctx context.Context, method, path string, query url.Values, b
 	return data, nil
 }
 
-// What is remembered of a message the bot posted
+// posted tracks metadata for a message sent by the bot.
 type posted struct {
 	chat gateway.Chat
-	// The message is a card, which is changed another way than text and as often as needed
+	// Interactive cards are patched via PATCH without the 20-edit limit on text posts.
 	card bool
-	// How often its text was changed, which Feishu allows twenty times
+	// Edit count for non-card messages (Feishu allows up to 20).
 	edits int
 }
 
-// A profile's bot in Feishu or Lark
+// bot manages a Feishu/Lark gateway connection.
 type bot struct {
 	link                     *gateway.Link
 	domain, app, secret      string
 	encryptKey, verification string
 	client                   *http.Client
 	token                    *wire.Token
-	// Who the bot is on the platform
+	// Bot identity returned by /open-apis/bot/v3/info.
 	id, name string
-	// Address of this computer the platform's posts are taken on, and whether the bot hears by posts at all rather than over the
-	// connection it keeps open
+	// Bound webhook listener address (when using a dedicated server) and webhook mode flag.
 	address string
 	hooked  bool
 
 	mu sync.Mutex
-	// The bot's own messages of late, and the order they were posted in
+	// Recently sent messages and FIFO eviction order.
 	sent  map[string]*posted
 	order []string
-	// Names of people and titles of chats, read from the platform once
+	// Cached user display names and chat titles.
 	names map[string]string
-	// A message of each thread that was heard from, which a reply into the thread answers
+	// Latest message ID per thread ID, used as the reply target for thread replies.
 	threads map[string]string
-	// Marks the bot set on messages, by message and emoji, each the id that takes it off
+	// Reaction IDs created by this bot keyed by "<messageID> <emojiType>".
 	marks map[string]string
-	// Comments that are on a whole document, by their ids: a reply to one stands as a comment of its own
+	// Comment IDs known to target whole documents rather than quoted text.
 	whole map[string]bool
 	stop  context.CancelFunc
 	done  chan struct{}
 }
 
-// Signs the bot in, which says whether the platform takes the app's secret, and starts hearing the way the settings say
+// connect authenticates the Feishu app and starts either the webhook server or the WebSocket listener.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	b := &bot{link: link, domain: strings.TrimRight(cfg.GetString(feishuconfig.Domain), "/"),
@@ -137,19 +136,19 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	}
 	if err := b.raw(ctx, http.MethodGet, "/open-apis/bot/v3/info", nil, nil, &info); err != nil {
 		if failed, ok := errors.AsType[*apiError](err); ok {
-			return nil, fmt.Errorf("Feishu does not take the app's id and secret: %s. Check them in /settings feishu, and that the app has "+
-				"its bot turned on.", failed.Message)
+			return nil, fmt.Errorf("Feishu rejected app credentials: %s. Check them in /settings feishu and ensure the app's bot "+
+				"capability is enabled.", failed.Message)
 		}
-		return nil, fmt.Errorf("Feishu can't be reached at %s: %w. Check Address in /settings feishu.", b.domain, err)
+		return nil, fmt.Errorf("Could not reach Feishu at %s: %w. Check Address in /settings feishu.", b.domain, err)
 	}
 	b.id, b.name = info.Bot.OpenID, info.Bot.Name
 	running, stop := context.WithCancel(link.Context())
 	b.stop = stop
 	if cfg.GetString(feishuconfig.Connection) == feishuconfig.Webhook {
-		// A post proves whose it is by its encryption or by the word it carries, so one of the two is needed to take any
+		// Require at least one webhook verification mechanism.
 		if b.encryptKey == "" && b.verification == "" {
 			stop()
-			return nil, errors.New("Posts from Feishu can't be verified. Set Encrypt key or Verification token in /settings feishu.")
+			return nil, errors.New("Cannot verify Feishu webhook requests. Set Encryption key or Verification token in /settings feishu.")
 		}
 		mux := http.NewServeMux()
 		b.hooked = true
@@ -163,7 +162,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		close(b.done)
 		return b, nil
 	}
-	// The first socket is opened here, so an app that may not open one fails the connection with why
+	// Dial the initial WebSocket synchronously so connection/permission errors surface immediately.
 	opened, settings, err := b.dial(ctx)
 	if err != nil {
 		stop()
@@ -176,7 +175,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return b, nil
 }
 
-// Asks the platform for a token of the app
+// signIn requests a tenant access token from Feishu.
 func (b *bot) signIn(ctx context.Context) (string, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -197,8 +196,7 @@ func (b *bot) signIn(ctx context.Context) (string, time.Duration, error) {
 	return granted.Token, time.Duration(granted.Seconds) * time.Second, nil
 }
 
-// Calls the open platform with the bot's token and reads the whole answer into out, once more with a new token when the platform no
-// longer takes the one kept. An answer whose code is no success is an *apiError
+// raw executes an authenticated Feishu API request, refreshing expired tokens once and returning *apiError on non-zero status codes.
 func (b *bot) raw(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -213,7 +211,7 @@ func (b *bot) raw(ctx context.Context, method, path string, query url.Values, bo
 		}
 		var answer json.RawMessage
 		err = wire.JSON(ctx, b.client, method, address, http.Header{"Authorization": {"Bearer " + bearer}}, body, &answer)
-		// The platform says what went wrong in the body of an answer that is no success too
+		// Parse Feishu error details from HTTP error response bodies too.
 		if failed, ok := errors.AsType[*wire.Error](err); ok {
 			answer = json.RawMessage(failed.Body)
 		} else if err != nil {
@@ -227,14 +225,14 @@ func (b *bot) raw(ctx context.Context, method, path string, query url.Values, bo
 			if err != nil {
 				return err
 			}
-			return errors.New("Feishu answered with something that can't be read.")
+			return errors.New("Feishu returned unreadable JSON.")
 		}
 		if staleToken[status.Code] && try == 0 {
 			b.token.Drop()
 			continue
 		}
 		if status.Code != 0 {
-			return &apiError{Code: status.Code, Message: strs.Filled(status.Message, "no reason given")}
+			return &apiError{Code: status.Code, Message: strs.Filled(status.Message, "unknown error")}
 		}
 		if out != nil {
 			return json.Unmarshal(answer, out)
@@ -243,7 +241,7 @@ func (b *bot) raw(ctx context.Context, method, path string, query url.Values, bo
 	}
 }
 
-// Calls the open platform and reads what the answer holds under data into out
+// call invokes a Feishu API endpoint and unmarshals its data field into out.
 func (b *bot) call(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	var answer struct {
 		Data json.RawMessage `json:"data"`
@@ -270,7 +268,7 @@ func (b *bot) Close() error {
 	return nil
 }
 
-// Remembers a message as the bot's own
+// remember caches a sent message ID in FIFO order.
 func (b *bot) remember(id string, chat gateway.Chat, card bool) {
 	if id == "" {
 		return
@@ -284,7 +282,7 @@ func (b *bot) remember(id string, chat gateway.Chat, card bool) {
 	}
 }
 
-// What a user is called, asked of the platform once. Empty when the app has no leave to read it
+// called returns a cached or fetched user display name, or "" if the app lacks contact read permission.
 func (b *bot) called(ctx context.Context, openID string) string {
 	if openID == "" {
 		return ""
@@ -305,7 +303,7 @@ func (b *bot) called(ctx context.Context, openID string) string {
 	return found.User.Name
 }
 
-// What a chat is called, asked of the platform once
+// titled returns a cached or fetched chat title.
 func (b *bot) titled(ctx context.Context, chat string) string {
 	b.mu.Lock()
 	name, ok := b.names[chat]
@@ -321,7 +319,7 @@ func (b *bot) titled(ctx context.Context, chat string) string {
 	return found.Name
 }
 
-// Remembers what a person or a chat is called, all of it forgotten once too many are remembered
+// keep caches a user or chat name, clearing the map if it reaches mostKnown.
 func (b *bot) keep(id, name string) {
 	b.mu.Lock()
 	if len(b.names) >= mostKnown {
@@ -331,8 +329,7 @@ func (b *bot) keep(id, name string) {
 	b.mu.Unlock()
 }
 
-// What the platform tells of a chat: its name, and whether it is a chat with one person. A thread of comments on a document as the
-// document it is on
+// Describe fetches chat metadata (title and DM vs. group kind) from Feishu.
 func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	if strings.HasPrefix(id, documentPrefix) {
 		return gateway.Chat{ID: id, Kind: gateway.Group}, nil
@@ -352,7 +349,7 @@ func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	return chat, nil
 }
 
-// The chats the bot is in
+// Chats lists all group chats the bot has joined.
 func (b *bot) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	var out []gateway.Chat
 	for page := ""; ; {

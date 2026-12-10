@@ -1,6 +1,4 @@
-// Package app draws the Sandbox page in the settings menu: the places where the agent's commands run, a page for each place with its checks
-// and its options, setup for a place, the options for where commands run, and the key proxy. It also asks the user at the window for the
-// sudo passwords that commands need.
+// Package app implements the Sandbox settings screen and sudo password prompt.
 package app
 
 import (

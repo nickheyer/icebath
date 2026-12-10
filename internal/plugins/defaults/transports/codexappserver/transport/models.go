@@ -12,34 +12,32 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// How long the models Codex offered are trusted before Codex is asked again
+// Cache TTL for Codex model listings.
 const modelsKept = 10 * time.Minute
 
-// The models Codex offered a profile, with when they were read
+// offered caches the model list fetched for a profile.
 type offered struct {
 	rows []provider.Facts
 	at   time.Time
 }
 
-// Models Codex offered each profile, by profile
+// modelLists caches Codex model listings keyed by profile name.
 type modelLists struct {
 	mu   sync.Mutex
 	held map[string]offered
 }
 
-// The Codex app answers for the routes of its own request format before the kinds of their providers
+// Format returns provider.ModeCodexAppServer so Codex handles model discovery for its routes.
 func (c *Codex) Format() provider.APIMode {
 	return provider.ModeCodexAppServer
 }
 
-// Kinds returns nil: the Codex app lists for the routes of its own request format, whatever the kind of their provider
+// Kinds returns nil so Codex handles all provider specs routed through ModeCodexAppServer.
 func (c *Codex) Kinds() []string {
 	return nil
 }
 
-// List returns the models Codex offers a provider on the Codex app with Codex's own sign-in, as its account reaches them whatever the
-// provider lists, in Codex's order: each with its name, whether Codex hides it or starts with it, and the efforts it takes. false for a
-// route Codex reaches with the provider's account, whose kind lists them, and when Codex can't be asked.
+// List returns models offered by Codex when using Codex's own sign-in, or false to fall back to provider listing.
 func (c *Codex) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	cfg, route := env.Config, env.Route
 	if route.Mode != provider.ModeCodexAppServer || cfg.GetString(codexappconfig.SignIn) != codexappconfig.ByCodex {

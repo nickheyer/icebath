@@ -22,45 +22,45 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a restore is asked to write back
+// Restoring configures which parts of a backup to restore and confirmation flags.
 type Restoring struct {
-	// Profiles of the backup whose folders it writes back, every one it holds when none
+	// Profiles selects specific profiles to restore; empty restores all profiles in the backup.
 	Profiles []string
-	// What every profile shares, and what lay outside icebath's folder, is left as it is
+	// Alone skips shared data and external paths.
 	Alone bool
-	// Only what every profile shares, and what lay outside icebath's folder, is written back, no profile's folder
+	// Common restores only shared data and external paths, skipping profile directories.
 	Common bool
-	// The one profile asked for is written back under this name, as a new profile or over the one of that name
+	// As restores a single selected profile under a new or existing target profile name.
 	As string
-	// The user confirmed restoring a backup another installation signed, or none signed
+	// Trust confirms restoring an unsigned backup or one signed by another installation.
 	Trust bool
-	// The windows working on the profiles may go on while their files are written over
+	// Others permits overwriting files while other terminals have the target profiles active.
 	Others bool
-	// Window that asks, which never counts among the windows on the profiles
+	// Window identifies the requesting terminal so it is excluded from active-window checks.
 	Window string
 }
 
-// What a restore did
+// Outcome summarizes the result of a restore operation.
 type Outcome struct {
 	Manifest *Manifest
 	Signer   Signer
-	// What it wrote over
+	// Scope identifies the restored profiles and shared data.
 	Scope Scope
-	// Files written back
+	// Written is the number of files successfully restored.
 	Written int
-	// Files of the backup this computer keeps its own of, such as a lock or what no backup holds, and those that could not be written, each
-	// with why
+	// Kept lists excluded local files; Failed lists members that failed to restore.
 	Kept   []string
 	Failed []string
-	// Snapshot of what it wrote over, taken first, which restores it as it was
+	// Undo is the pre-restore snapshot ID created before modifying files.
 	Undo string
-	// Stores that hold fewer records than before, each a sentence
+	// Fewer lists warnings for databases with decreased record counts after restore.
 	Fewer []string
-	// Terminals working on the profiles, which stopped it with nothing done until the one asking says to go ahead
+	// Windows is the count of active terminals blocking the restore until Others is set.
 	Windows int
 }
 
-// Refusal of a backup signed by another installation or by none, until the user says to restore it all the same
+// UntrustedError indicates a backup requires explicit user confirmation because it is unsigned
+// or signed by an untrusted installation.
 type UntrustedError struct {
 	Signer Signer
 	Key    string
@@ -68,53 +68,47 @@ type UntrustedError struct {
 
 func (e *UntrustedError) Error() string {
 	if e.Signer == Unsigned {
-		return "This backup is not signed, so its origin and integrity can't be verified. Restore it only if you know where it " +
-			"came from, and confirm to continue."
+		return "This backup is not signed, so its origin and integrity cannot be verified. Restore it only if you trust its source, " +
+			"and confirm to continue."
 	}
-	return "Another installation signed this backup with the key " + e.Key + ". Restore it only if you made it there, and confirm to " +
-		"continue. Add the key to Trusted keys in /settings to restore its backups without asking."
+	return "This backup was signed by another installation (key " + e.Key + "). Restore it only if you created it there, and confirm to " +
+		"continue. Add the key to Trusted keys in /settings to restore without asking."
 }
 
-// Registrant whose databases hand out numbers that must never be handed out twice, such as the epochs of the processes that write a store
-// and the sequence of what it admitted, so a restore of an older copy keeps them from going back
+// Floorer prevents monotonic sequence numbers or process epochs in restored databases from moving backward.
 type Floorer interface {
-	// Raises the numbers the database at staged hands out next to those the database at live handed out, where those of live are higher.
-	// staged is a private copy a restore writes over live, which is what at names, and live may not be there yet. It reports whether it
-	// raised any. A live database whose numbers can't be read refuses the restore with the error, because a restore over it could hand a
-	// number out again. Nothing for what the feature does not keep
+	// Floor advances sequence counters in the staged database copy to match or exceed live,
+	// returning true if staged was modified. Any error aborts the restore without touching live.
 	Floor(ctx context.Context, cfg *config.Config, at Kept, staged, live string) (bool, error)
 }
 
-// Registrant whose databases hold records of more than one sort a user counts, such as the sessions of a store and their messages, so a
-// restore that leaves fewer of any sort says so
+// Tallier counts multiple record types in a database so restores can report decreased counts.
 type Tallier interface {
-	// How many records of each sort the database at the path holds, which is what at names, in the order a user reads them. False for what
-	// the feature does not keep, or a database that can't be counted
+	// Tally returns ordered record counts for the database at path, or false if uncountable.
 	Tally(ctx context.Context, at Kept, path string) ([]Tally, bool)
 }
 
-// How many records of one sort a database holds, and what they are in the plural
+// Tally holds the count and plural label for one record category in a database.
 type Tally struct {
 	N    int64
 	What string
 }
 
-// How long the restore of a database waits for the connections that hold it
+// restoreWait bounds how long SQLite restore waits for active database connections.
 const restoreWait = 30 * time.Second
 
-// One member a restore writes, and where
+// writing pairs a manifest entry with its resolved destination path on disk.
 type writing struct {
 	entry Entry
 	at    string
-	// Folder of the part it is written into, which a link of an archive not trusted must stay in
+	// part is the destination root directory used to confine untrusted relative symlinks.
 	part string
-	// Profile the part is of on this computer, empty for the others
+	// profile is the target profile name on this host, or empty for shared/external entries.
 	profile string
 }
 
-// Writes the backup at the path, an archive or the folder of a snapshot, back into this installation: its every member checked against
-// its digest before anything changes, a snapshot taken of what it writes over, the profiles held from every rename and delete while
-// nothing runs in them, and every icebath of this computer told to take the files up again
+// Restore verifies the backup at path, takes a pre-restore snapshot, restores matching members
+// while holding profile and backup locks, and signals sibling processes to reload.
 func (b *Backup) Restore(ctx context.Context, path string, r Restoring, progress Progress) (Outcome, error) {
 	what := "Restore"
 	if fsx.IsDir(path) {
@@ -135,7 +129,7 @@ func (b *Backup) Restore(ctx context.Context, path string, r Restoring, progress
 	return out, err
 }
 
-// restore restores while the backup and restore lock is held.
+// restore performs backup verification and restoration while holding the backup lock.
 func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress Progress) (Outcome, error) {
 	src, err := openSource(path)
 	if err != nil {
@@ -149,7 +143,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	out := Outcome{Manifest: m, Signer: signer}
 	switch {
 	case signer == Forged:
-		return out, errors.New("This backup's signature is invalid. Its manifest changed after signing, so nothing was restored.")
+		return out, errors.New("Invalid backup signature: manifest changed after signing, so nothing was restored.")
 	case signer < Trusted && !r.Trust:
 		return out, &UntrustedError{Signer: signer, Key: m.Key}
 	}
@@ -159,10 +153,10 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	}
 	out.Scope, out.Kept = scope, kept
 	if len(writes) == 0 {
-		return out, errors.New("The backup contains none of the requested parts, so nothing was restored.")
+		return out, errors.New("The backup contains none of the requested parts; nothing was restored.")
 	}
-	// Every member is read whole and found as it was taken before anything is written
-	progress("Checking the backup...", 0, len(writes))
+	// Verify every member checksum and database integrity before modifying any files.
+	progress("Checking backup...", 0, len(writes))
 	scratch, err := os.MkdirTemp("", "icebath-restore-check-")
 	if err != nil {
 		return out, err
@@ -179,7 +173,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 		}
 	}
 	if len(damaged) > 0 {
-		return out, errors.New("The backup is damaged, so nothing was restored. " + problems(damaged))
+		return out, errors.New("The backup is damaged; nothing was restored. " + problems(damaged))
 	}
 	if short := room(writes); short != "" {
 		return out, errors.New(short)
@@ -199,13 +193,13 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	return out, err
 }
 
-// What of the backup a restore writes and where, the files of it this computer keeps its own of with why, and what it writes over
+// writings resolves target paths, excluded local files, and affected scope for a restore request.
 func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope, error) {
 	held := heldProfiles(m)
 	asked := r.Profiles
 	switch {
 	case r.Common && (r.Alone || !m.Holds(sharedPart)):
-		return nil, nil, Scope{}, errors.New("The backup has no shared data.")
+		return nil, nil, Scope{}, errors.New("The backup contains no shared data.")
 	case r.Common:
 		asked = nil
 	case len(asked) == 0:
@@ -213,16 +207,16 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	}
 	for _, name := range asked {
 		if !slices.Contains(held, name) {
-			return nil, nil, Scope{}, fmt.Errorf("The backup has no profile named %s. It has %s.", name, strs.Or(held))
+			return nil, nil, Scope{}, fmt.Errorf("Profile %s is not in this backup. Available profiles: %s.", name, strs.Or(held))
 		}
 	}
 	as := strings.TrimSpace(r.As)
 	if as != "" {
 		if len(asked) != 1 {
-			return nil, nil, Scope{}, errors.New("Pick one profile from the backup to restore under another name.")
+			return nil, nil, Scope{}, errors.New("Select a single profile from the backup to restore under a different name.")
 		}
 		if !config.Named(as) {
-			return nil, nil, Scope{}, fmt.Errorf("%q can't be the name of a profile. Use lower case letters, digits, dashes and underscores.", as)
+			return nil, nil, Scope{}, fmt.Errorf("%q is not a valid profile name. Use lowercase letters, digits, dashes, and underscores.", as)
 		}
 	}
 	target := func(name string) string {
@@ -235,7 +229,7 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	for _, name := range asked {
 		scope.Profiles = append(scope.Profiles, target(name))
 	}
-	// This computer's features decide what of the backup they keep their own of
+	// Load local Never/passing rules for existing profiles so local-only files are preserved.
 	parts := map[string]*part{}
 	found, err := b.parts(b.present(scope.Profiles), true)
 	if err != nil {
@@ -276,10 +270,10 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 		}
 		local := filepath.FromSlash(rel)
 		if rel == "" || !filepath.IsLocal(local) {
-			return nil, nil, Scope{}, fmt.Errorf("The backup names %s, which lies outside its part, so nothing was restored.", e.Name)
+			return nil, nil, Scope{}, fmt.Errorf("Invalid member path %s escapes its backup root; nothing was restored.", e.Name)
 		}
 		if keepsOwn(own, rel) {
-			kept = append(kept, e.Name+": this computer keeps its own")
+			kept = append(kept, e.Name+": preserved local file")
 			continue
 		}
 		w.at = filepath.Join(w.part, local)
@@ -288,8 +282,7 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	return out, kept, scope, nil
 }
 
-// Whether this computer keeps its own of the file at the path below the part, so a restore never writes over it: what its features say no
-// backup holds, and the files of the moment such as locks. The part is nil for a profile this computer does not have yet
+// keepsOwn reports whether rel should not be overwritten on restore (ephemeral files or Never rules).
 func keepsOwn(p *part, rel string) bool {
 	names := strings.Split(rel, "/")
 	if passing(names[len(names)-1], 0) {
@@ -302,8 +295,7 @@ func keepsOwn(p *part, rel string) bool {
 	return ok && decided.kind == Never
 }
 
-// Why the volumes the restore writes to can't take what it writes, empty when they can or can't be measured: each needs what the files add
-// beyond those they replace, and room to stage the largest
+// room checks whether target volumes have sufficient free space for net size growth plus staging the largest file.
 func room(writes []writing) string {
 	type volume struct {
 		need, largest int64
@@ -326,14 +318,14 @@ func room(writes []writing) string {
 	for dir, v := range volumes {
 		free, _, ok := fsx.Disk(dir)
 		if ok && v.need+v.largest > free {
-			return fmt.Sprintf("Restoring this backup needs %s free under %s, and %s is, so nothing was restored. Free some space and try again.",
+			return fmt.Sprintf("Restoring requires %s of free space in %s (%s available); nothing was restored. Free up space and try again.",
 				strs.Size(float64(v.need+v.largest)), dir, strs.Size(float64(free)))
 		}
 	}
 	return ""
 }
 
-// Nearest folder at or above the path that is there
+// existing walks up from dir until an existing directory is found.
 func existing(dir string) string {
 	for {
 		if fsx.IsDir(dir) {
@@ -347,41 +339,38 @@ func existing(dir string) string {
 	}
 }
 
-// What the writes of one restore share: the snapshot of what it writes over, whose copy of each database is taken again right before the
-// restore first changes that database, and the records each database it wrote holds
+// putting tracks shared state during a restore: the pre-restore undo snapshot and post-restore database counts.
 type putting struct {
-	// Folder and manifest of the snapshot of what the restore writes over, the manifest nil when there is none or it does not read
+	// undo is the snapshot directory path; manifest is nil if missing or unreadable.
 	undo     string
 	manifest *Manifest
-	// Records of each sort each database written holds, by its member, counted in the copy written
+	// after maps database member names to record counts captured from the restored copy.
 	after map[string][]Tally
 }
 
-// Writes the members back while the profiles are held: a snapshot of what it writes over first, the features that hold their files let
-// go of them, every member written, then every icebath of this computer told to take them up again
+// putBack creates a pre-restore snapshot, releases open handles, writes all members, and notifies processes to reload.
 func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []writing, scope Scope, progress Progress, out *Outcome) error {
-	progress("Taking a snapshot of what the restore writes over...", -1, -1)
+	progress("Taking pre-restore snapshot...", -1, -1)
 	undo, err := b.snapshot(ctx, "before restoring "+m.ID, ByRestore, scope)
 	if err != nil {
-		return fmt.Errorf("A snapshot of what the restore writes over could not be taken, so nothing was restored: %s", strs.Sentence(err.Error()))
+		return fmt.Errorf("Failed to take pre-restore snapshot; nothing was restored: %s", strs.Sentence(err.Error()))
 	}
 	out.Undo = undo
 	u := &putting{undo: b.snapshotDir(undo), after: map[string][]Tally{}}
 	if u.undo != "" {
 		if u.manifest, _, err = b.read(folder{dir: u.undo}); err != nil {
-			log.Warn().Err(err).Str("snapshot", undo).Msg("The snapshot taken before a restore does not read, so its copies of the databases " +
-				"are not taken again right before the restore changes them")
+			log.Warn().Err(err).Str("snapshot", undo).Msg("Pre-restore snapshot is unreadable; skipping live database recopy")
 		}
 	}
 	if err := b.release(scope); err != nil {
-		log.Warn().Err(err).Msg("A feature could not release its files before a restore. It reloads them afterwards")
+		log.Warn().Err(err).Msg("Feature failed to release files before restore; it will reload afterwards")
 	}
 	defer func() {
 		b.restored(scope)
 		b.markRestored(scope)
 	}()
 	trusted := out.Signer >= Trusted
-	// What a restore cut short before staged beside the places this one writes goes first
+	// Clean up temporary files left by any previously interrupted restore in target directories.
 	swept := map[string]bool{}
 	for _, w := range writes {
 		if dir := filepath.Dir(w.at); !swept[dir] {
@@ -411,11 +400,11 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 	}
 	slices.Sort(out.Fewer)
 	log.Info().Str("backup", m.ID).Int("written", out.Written).Int("failed", len(out.Failed)).Strs("profiles", scope.Profiles).
-		Bool("shared", scope.Shared).Msg("Restored a backup")
+		Bool("shared", scope.Shared).Msg("Restored backup")
 	return nil
 }
 
-// Records of each sort each database the restore writes holds now, by its member, as the features that count them count
+// counts returns pre-restore record tallies for existing destination databases.
 func (b *Backup) counts(ctx context.Context, writes []writing) map[string][]Tally {
 	out := map[string][]Tally{}
 	for _, w := range writes {
@@ -430,8 +419,7 @@ func (b *Backup) counts(ctx context.Context, writes []writing) map[string][]Tall
 	return out
 }
 
-// How many records of each sort the database at the path holds, which is what at names, as the feature that keeps it counts them: by
-// every sort for a feature that counts more than one, by one sort for one that counts one. False when no feature counts it
+// tally returns domain record counts for the database at path via Tallier or Counter registrants.
 func (b *Backup) tally(ctx context.Context, at Kept, path string) ([]Tally, bool) {
 	for _, tallier := range capable[Tallier](&b.Registry) {
 		if found, ok := tallier.Tally(ctx, at, path); ok && len(found) > 0 {
@@ -446,8 +434,7 @@ func (b *Backup) tally(ctx context.Context, at Kept, path string) ([]Tally, bool
 	return nil, false
 }
 
-// The sentence that says the database of the member holds fewer records of some sort now than before, every sort it counts named with
-// both counts, such as "shared/sessions.db has 3 sessions and 40 messages now, 4 and 52 before." Empty when no sort holds fewer
+// shrunk formats a warning message if any counted record category decreased between was and now.
 func shrunk(name string, was, now []Tally) string {
 	var nows, befores []string
 	fewer := false
@@ -466,10 +453,7 @@ func shrunk(name string, was, now []Tally) string {
 	return fmt.Sprintf("%s has %s now, %s before.", name, strs.And(nows), strs.And(befores))
 }
 
-// put writes one member over its location and returns why it failed, empty when it succeeded: a database into the file in use through
-// SQLite, with the numbers it hands out kept from going back and the copy of it the snapshot of what the restore writes over holds taken
-// again right before it changes, a link when it stays in its part or the backup is trusted, a file from a backup without keys with the
-// current file's credentials restored, and any other file through a temporary file beside it that replaces it.
+// put extracts and installs a single backup member, returning an error description or "" on success.
 func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare bool, u *putting) string {
 	if err := os.MkdirAll(filepath.Dir(w.at), 0o700); err != nil {
 		return strs.Sentence(err.Error())
@@ -482,14 +466,13 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		return strs.Sentence(err.Error())
 	}
 	defer r.Close()
-	// The staged file's name keeps at most 50 characters of the restored file's name, so with the process id and the random part beside
-	// it the name stays within the file system's 255-byte limit even when each character takes 4 bytes.
+	// Cap the staged filename prefix to 50 chars so PID and random suffix stay under 255-byte filesystem limits.
 	staged, err := os.CreateTemp(filepath.Dir(w.at), "."+strs.Head(filepath.Base(w.at), 50)+"."+strconv.Itoa(os.Getpid())+"-*.restore")
 	if err != nil {
 		return strs.Sentence(err.Error())
 	}
 	stagedPath := staged.Name()
-	// The journals SQLite keeps beside a staged database once it reads or raises it go with it
+	// Remove SQLite sidecar files created alongside the staged copy.
 	defer sqlitex.Remove(stagedPath)
 	digest := sha256.New()
 	_, err = io.Copy(io.MultiWriter(staged, digest), r)
@@ -503,9 +486,9 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		return strs.Sentence(err.Error())
 	}
 	if hexOf(digest) != w.entry.Digest {
-		return "its bytes changed since the backup was checked"
+		return "checksum mismatch after backup verification"
 	}
-	// Only a file that holds credentials among other things is read here, never a database, which only SQLite reads
+	// Rekey non-database mixed files with live credentials when restoring a secret-free backup.
 	if bare && w.entry.Mixed && !w.entry.Database && fsx.IsFile(w.at) {
 		live, err := os.ReadFile(w.at)
 		if err != nil {
@@ -528,7 +511,7 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 	}
 	if w.entry.Database {
 		_, at := b.placed(w.entry)
-		// The copy written is counted, not the file in use, which another icebath may write again once the restore is through
+		// Count records from the staged copy before live processes can modify the restored file.
 		written, counted := b.tally(ctx, at, stagedPath)
 		if err := b.restoreDatabase(ctx, w.entry, stagedPath, w.at, func() error { return b.retake(ctx, u, w.at) }); err != nil {
 			return strs.Sentence(err.Error())
@@ -545,7 +528,7 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		return strs.Sentence(err.Error())
 	}
 	if info, err := os.Lstat(w.at); err == nil && info.IsDir() {
-		return "a folder is where the file goes"
+		return "destination path is a directory"
 	}
 	if err := fsx.Retry(func() error { return os.Rename(stagedPath, w.at) }); err != nil {
 		return strs.Sentence(err.Error())
@@ -556,13 +539,8 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 	return ""
 }
 
-// restoreDatabase writes the database at staged, a private copy of what a backup holds of the member, over the database at live through
-// SQLite, page by page into the file in place so the processes that hold it read the restored pages. Every feature that keeps the numbers
-// of the database from going back raises those of staged first to the ones live handed out. Right before live first changes, while the
-// restore holds its write lock so no other connection can commit to it, before runs, and the numbers are raised again to any live handed
-// out since: such a change of staged makes SQLite start its copy over from the first page, so the pages that land hold the raised numbers.
-// A before that fails, like a floor that can't be read, stops the restore with live unchanged. staged is changed, so it is never a copy a
-// user keeps
+// restoreDatabase copies staged over live via SQLite online backup, enforcing Floorer checks both
+// before and under live's write lock (after before runs) so restored pages always retain raised counters.
 func (b *Backup) restoreDatabase(ctx context.Context, e Entry, staged, live string, before func() error) error {
 	cfg, at := b.placed(e)
 	floorers := capable[Floorer](&b.Registry)
@@ -587,9 +565,8 @@ func (b *Backup) restoreDatabase(ctx context.Context, e Entry, staged, live stri
 	})
 }
 
-// restoreCopy restores the database at from over the database at live as restoreDatabase does, through a private copy of the bytes of from
-// staged beside live under the name a restore stages with, which goes whatever happens. from itself is only read as bytes, never opened
-// through SQLite, so a snapshot it lies in stays as its manifest names it, with no journal left beside it
+// restoreCopy stages a byte copy of from beside live and restores it via restoreDatabase,
+// avoiding any SQLite writes or sidecars in the source snapshot directory.
 func (b *Backup) restoreCopy(ctx context.Context, e Entry, from, live string, before func() error) error {
 	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {
 		return err
@@ -617,12 +594,8 @@ func (b *Backup) restoreCopy(ctx context.Context, e Entry, from, live string, be
 	return b.restoreDatabase(ctx, e, stagedPath, live, before)
 }
 
-// retake copies the database at live into the snapshot of what the restore writes over, in place of the copy the snapshot took a moment
-// before, so the snapshot holds every commit the database acknowledged until the restore changed it. It runs while the restore holds the
-// write lock of live, which a reader of SQLite reads past. A database the snapshot holds no copy of, such as one over its size limit, stays
-// out of it, and so does one no longer there or one SQLite finds damaged, which keeps the copy the snapshot took. The copy is taken whole
-// through SQLite beside the earlier one, its digest and size go into the manifest, and the manifest is sealed again. The earlier copy goes
-// aside first, so a step that fails puts it, the manifest and the signature back and leaves the snapshot as it was
+// retake refreshes live's copy inside the pre-restore undo snapshot while holding live's write lock,
+// capturing any commits made right before restore overwrites the database.
 func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 	if u == nil || u.manifest == nil {
 		return nil
@@ -644,13 +617,12 @@ func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 		return nil
 	}
 	if err := sqlitex.Copy(ctx, live, fresh, copyWait); err != nil {
-		// A file whose bytes SQLite finds wrong holds no commit to keep, and the restore exists to replace it
+		// If live is corrupt, leave the earlier snapshot copy intact so restore can replace it.
 		if ctx.Err() == nil && sqlitex.Check(ctx, live, true, true, checkLimit).Valid == sqlitex.Bad {
-			log.Warn().Err(err).Str("database", live).Msg("A damaged database could not be copied again into the snapshot taken before a " +
-				"restore, which keeps the copy it took")
+			log.Warn().Err(err).Str("database", live).Msg("Failed to recopy damaged database into pre-restore snapshot; keeping initial snapshot copy")
 			return nil
 		}
-		return fmt.Errorf("The copy of %s in the snapshot %s could not be taken again: %s", live, filepath.Base(u.undo), strs.Sentence(err.Error()))
+		return fmt.Errorf("Failed to recopy %s into snapshot %s: %s", live, filepath.Base(u.undo), strs.Sentence(err.Error()))
 	}
 	digest, size, err := digestOf(fresh)
 	if err != nil {
@@ -675,7 +647,7 @@ func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 	if err != nil {
 		return err
 	}
-	// The journals a read of the earlier copy left beside it belong to that copy and to none that takes its name
+	// Remove stale SQLite sidecars left by prior reads of the replaced snapshot copy.
 	for _, journal := range sqlitex.Journals(dst) {
 		os.Remove(journal)
 	}
@@ -684,8 +656,8 @@ func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 	}
 	back := func() {
 		if err := fsx.Retry(func() error { return os.Rename(aside, dst) }); err != nil {
-			log.Error().Err(err).Str("snapshot", u.undo).Str("copy", aside).Msg("A copy in the snapshot taken before a restore could not be " +
-				"put back after taking it again failed. It is kept beside its place")
+			log.Error().Err(err).Str("snapshot", u.undo).Str("copy", aside).Msg("Failed to restore previous snapshot copy after recopy error; " +
+				"leaving backup copy beside target")
 		}
 	}
 	if err := fsx.Retry(func() error { return os.Rename(fresh, dst) }); err != nil {
@@ -701,10 +673,10 @@ func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 		os.Remove(dst)
 		back()
 		if err := fsx.Write(manifestPath, oldManifest, 0o600); err != nil {
-			log.Error().Err(err).Str("snapshot", u.undo).Msg("The manifest of the snapshot taken before a restore could not be put back")
+			log.Error().Err(err).Str("snapshot", u.undo).Msg("Failed to restore manifest in pre-restore snapshot")
 		}
 		if err := fsx.Write(signaturePath, oldSignature, 0o600); err != nil {
-			log.Error().Err(err).Str("snapshot", u.undo).Msg("The signature of the snapshot taken before a restore could not be put back")
+			log.Error().Err(err).Str("snapshot", u.undo).Msg("Failed to restore signature in pre-restore snapshot")
 		}
 		return err
 	}
@@ -713,7 +685,7 @@ func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
 	return nil
 }
 
-// digestOf returns the SHA-256 of the file at path, hex, and its size
+// digestOf returns the hex-encoded SHA-256 checksum and byte size of path.
 func digestOf(path string) (string, int64, error) {
 	in, err := os.Open(path)
 	if err != nil {
@@ -728,8 +700,7 @@ func digestOf(path string) (string, int64, error) {
 	return hexOf(digest), n, nil
 }
 
-// Permissions a file written back gets: those of the file it replaces when there is one, otherwise those it had, never more than its owner
-// may write. Credentials for their owner alone
+// mode computes the file permissions for a restored file (always 0600 for Secret entries).
 func mode(w writing) fs.FileMode {
 	if kindOf(w.entry.Kind) == Secret {
 		return 0o600
@@ -744,19 +715,19 @@ func mode(w writing) fs.FileMode {
 	return m | 0o600
 }
 
-// Makes the link a backup holds, why not when it can't: a backup not trusted makes only links that lead inside the part they are in
+// link recreates a symlink member, confining untrusted backups to targets inside the part directory.
 func link(w writing, trusted bool) string {
 	text := w.entry.Link
 	if !trusted {
 		inside := !filepath.IsAbs(text) && filepath.VolumeName(text) == "" &&
 			fsx.Within(filepath.Join(filepath.Dir(w.at), filepath.FromSlash(text)), w.part)
 		if !inside {
-			return "it is a link that leads outside the backup, which only a trusted backup makes"
+			return "symlink target escapes backup directory (only allowed for trusted backups)"
 		}
 	}
 	if info, err := os.Lstat(w.at); err == nil {
 		if info.IsDir() && info.Mode()&fs.ModeSymlink == 0 {
-			return "a folder is where the link goes"
+			return "destination path is a directory"
 		}
 		if err := os.Remove(w.at); err != nil {
 			return strs.Sentence(err.Error())

@@ -22,94 +22,85 @@ const (
 	ClarifyTimeout      = Key + ".clarify_timeout"
 	ImageInput          = Key + ".image_input_mode"
 	ReplayImages        = Key + ".replay_recent_images"
-	// A run's final reply lists the file edits that failed during the run and were never made good
+	// FailedEdits appends unresolved file edit failures to the final CLI reply.
 	FailedEdits = Key + ".file_mutation_verifier"
-	// A reply that ends without an answer says why, for example when the provider's safety filter held it back
+	// ExplainEndings explains why a reply ended without an answer (e.g., safety filter).
 	ExplainEndings = Key + ".explain_endings"
-	// A line closes each reply in the terminal app: the agent's actions, the time they took, the tokens and the cost
+	// TurnSummary appends a summary line (actions, duration, tokens, cost) after each reply in the terminal app.
 	TurnSummary = Key + ".turn_summary"
-	// Efforts particular models think with over Reasoning effort, by the model's id as any of its spellings writes it
+	// ReasoningOverrides maps model IDs to per-model reasoning effort overrides over ReasoningEffort.
 	ReasoningOverrides = Key + ".reasoning_overrides"
-	// Models tried in turn when the main one fails, each provider:model with the provider named as in the profile
+	// Fallbacks lists fallback provider:model targets tried in order when the primary model fails.
 	Fallbacks = Key + ".fallback_providers"
-	// Seconds within which a rate limited main model's limit must end for the session to stay on it rather than fall back
+	// FallbackStayPut is the maximum rate-limit reset wait (seconds) before falling back to another model.
 	FallbackStayPut = Key + ".fallback_min_switch_reset_seconds"
-	// Recovery after every retry and fallback failed: how many times a request to the model is tried again after a wait, the total wait, and
-	// the total wait for unattended work such as a scheduled job or a subagent
+	// Recovery settings after retries and fallbacks fail: retry cycle count, total wait, and unattended wait.
 	RecoveryTries      = Key + ".auto_recovery_cycles"
 	RecoveryWait       = Key + ".auto_recovery_wait"
 	RecoveryUnattended = Key + ".auto_recovery_unattended_wait"
-	// How a message sent while the agent works is handled, and how a message from a chat app is handled, which follows Enter while busy
-	// when left blank
+	// Input handling while the agent is busy; BusyChatMode defaults to BusyInputMode when blank.
 	BusyInputMode = Key + ".busy_input_mode"
 	BusyChatMode  = Key + ".busy_chat_mode"
-	// Speed tier the model is asked for: normal, fast (priority processing, Anthropic's fast mode), ultrafast, auto (fast for a while after
-	// each message a user sends) or cold (the same on a session's first reply alone)
+	// ServiceTier selects the speed tier (normal, fast, ultrafast, auto, or cold).
 	ServiceTier = Key + ".service_tier"
-	// How long auto and cold ask for the fast tier after the message that starts a reply, or after the user's last word during it
+	// FastWindow sets how long auto and cold modes keep fast tier active after user activity.
 	FastWindow = Key + ".fast_auto_seconds"
-	// Time limit for one run in seconds, after which the agent is told to wrap up
+	// RunBudget sets the per-run time limit in seconds before prompting the agent to wrap up.
 	RunBudget = Key + ".run_budget_seconds"
-	// Longest a turn may go without progress before the liveness watchdog stops it and stops renewing its lease, never for zero
+	// TurnLiveness is the stall timeout before stopping a turn and releasing its lease (0 disables).
 	TurnLiveness = Key + ".turn_liveness.timeout_s"
-	// How often the liveness watchdog checks a running turn for progress
+	// TurnLivenessPoll sets how often the liveness watchdog checks a running turn for progress.
 	TurnLivenessPoll = Key + ".turn_liveness.poll_s"
-	// Each model request is written to a file in the profile's logs folder before it is sent
+	// DumpRequests writes each outgoing model request to a file in the profile logs folder.
 	DumpRequests = Key + ".debug.dump_requests"
-	// Repairs of blank messages within ten minutes after which the session is warned once, never for zero
+	// HealEscalation is the 10-minute blank-message repair threshold before warning once (0 disables).
 	HealEscalation = Key + ".sanitizer_heal_escalation_threshold"
-	// The notes a model writes between steps show in the transcript, otherwise they stay in its reasoning
+	// ShowCommentary displays inter-step model notes in the transcript instead of keeping them in reasoning.
 	ShowCommentary = Key + ".show_commentary"
-	// Background warnings stay out of the session windows, and so does the reply the agent gives to one
+	// QuietWarnings suppresses background warnings and their resulting replies from session windows.
 	QuietWarnings = Key + ".suppress_warning_notifications"
-	// Share of the step limit at which the agent is told to checkpoint its progress
+	// BudgetWarning sets the step-limit fraction at which the agent is prompted to checkpoint progress.
 	BudgetWarning = Key + ".budget_warning_ratio"
-	// Longest a batch of tool calls run together, and one call run alone, may take, in seconds
+	// Tool timeouts in seconds for concurrent batches and individual sequential calls.
 	ToolBatchTimeout = Key + ".tool_timeouts.concurrent_batch"
 	ToolCallTimeout  = Key + ".tool_timeouts.sequential_call"
-	// Stops the agent when it repeats the same calls without progress, and sends back to work a reply that ends on a step it announced
+	// StallGuards enables detection of repeated no-progress tool calls and announced-intent-only replies.
 	StallGuards = Key + ".stall_guards"
-	// Whether a reply that only says what the agent will do is sent back to work: auto, always, never, or a list of parts of model names
+	// IntentAck controls continuation when a reply only announces intent (auto, always, never, or model substrings).
 	IntentAck = Key + ".intent_ack_continuation"
-	// Limits on retrying a blank reply, which is otherwise retried three times: one retry when an attempt costs the threshold in dollars or
-	// more, and no retry after the same request came back blank twice
+	// Empty-reply retry limits: single retry above cost threshold, and stop after repeated identical blank responses.
 	EmptyGuard     = Key + ".empty_response_guard.enabled"
 	EmptyThreshold = Key + ".empty_response_guard.cost_threshold_usd"
-	// Short names for models, each giving a model and its provider
+	// Aliases maps model shortcut names to provider/model targets.
 	Aliases = Key + ".aliases"
-	// Custom slash commands: each runs a shell command, or another slash command under a new name
+	// QuickCommands defines custom slash commands that execute shell commands or alias other slash commands.
 	QuickCommands = Key + ".quick_commands"
-	// Turns a standing goal set with /goal may use before it pauses
+	// GoalsMaxTurns sets how many turns a /goal session runs before pausing.
 	GoalsMaxTurns = Key + ".goals.max_turns"
-	// The provider and the model that a chat's rules last set for the chat's session, one per line. The session keeps them, so a model
-	// picked in the chat afterwards stays until the rules choose a different one
+	// ChatModel stores the provider and model last selected by chat rules for a session.
 	ChatModel = Key + ".chat_model"
-	// The model the user picked for the next reply only, and after that reply starts, the model the session used before. The session keeps
-	// it, so a pick not used yet outlasts a restart
+	// ModelOnce stores a one-turn model override that reverts to the session model once started.
 	ModelOnce = Key + ".model_once"
-	// /model changes the profile's model, not only the session's model, unless the user says the pick is for this session or the next reply
-	// only
+	// SaveSwitches persists /model selections to the profile default unless scoped to the session or next reply.
 	SaveSwitches = Key + ".save_model_switches"
 )
 
-// ContextFileWait is the default project file wait.
+// ContextFileWait is the default project instruction file read timeout.
 const ContextFileWait = 5 * time.Second
 
-// ToolLimit is the default tool batch limit.
+// ToolLimit is the default concurrent tool batch timeout.
 const ToolLimit = 7 * time.Minute
 
-// AdviceTask is the helper task that runs a mixture's advisers.
+// AdviceTask is the helper task name used by mixture advisers.
 const AdviceTask = "moa_reference"
 
-// TraceFolder is the default mixture record folder, relative to the profile's folder.
+// TraceFolder is the default mixture trace folder relative to the profile directory.
 const TraceFolder = "moa_traces"
 
-// NeedsModel is the error detail sent when a message is refused because no model is set.
-// The terminal app then opens the Model step and keeps the message.
+// NeedsModel is the error detail code returned when no model is configured.
 const NeedsModel = "icebath.agent.NeedsModel"
 
-// Error details sent when a message from the terminal app is refused because no route can take it: no provider is set up or connected,
-// the provider needs a new sign-in, its accounts are out of credit, or it waits out a rate limit, with the reset time in the message
+// Provider routing error detail codes returned when no provider route can serve a message.
 const (
 	ProviderNotConfigured        = "icebath.agent.ProviderNotConfigured"
 	ProviderCredentialsExhausted = "icebath.agent.ProviderCredentialsExhausted"
@@ -117,13 +108,13 @@ const (
 	ProviderSignIn               = "icebath.agent.ProviderSignIn"
 )
 
-// Kinds of a quick command: a shell command run, another slash command
+// Quick command types.
 const (
 	QuickExec  = "exec"
 	QuickAlias = "alias"
 )
 
-// Status values for a standing goal
+// Standing goal status values.
 const (
 	GoalActive  = "active"
 	GoalPaused  = "paused"
@@ -131,30 +122,29 @@ const (
 	GoalCleared = "cleared"
 )
 
-// Helper model task that judges whether a goal is done and drafts completion contracts, and the setting that limits the length of its
-// answer
+// Goal-evaluation helper task name and max-tokens setting key.
 const (
 	GoalJudgeTask      = "goal_judge"
 	GoalJudgeMaxTokens = "max_tokens"
 )
 
-// Mixtures: adviser models each advise on the session, then the acting model does the work with their advice
+// Mixture-of-agents configuration keys.
 const (
 	Mixtures = Key + ".moa"
-	// Mixtures by name. Each sets an acting model with a provider and effort, the advisers, and how the advisers are asked
+	// MixturePresets maps preset names to acting model, adviser list, and fanout options.
 	MixturePresets = Mixtures + ".presets"
-	// Mixture /moa sends one message through
+	// MixtureDefault selects the default preset for /moa.
 	MixtureDefault = Mixtures + ".default_preset"
-	// Mixture used for every reply, or blank to use the session model
+	// MixtureActive selects the preset used for every reply, or "" for the session model.
 	MixtureActive = Mixtures + ".active_preset"
-	// Private details hidden from what the mixture shows, and from what its acting model reads too
+	// MixturePrivacy controls redaction of private details in mixture display and prompts.
 	MixturePrivacy = Mixtures + ".privacy_filter"
-	// Each round of advice is saved to a file in the folder
+	// Mixture trace persistence settings.
 	MixtureTraces   = Mixtures + ".save_traces"
 	MixtureTraceDir = Mixtures + ".trace_dir"
 )
 
-// Mixture fields, below the mixture name
+// Mixture preset field keys.
 const (
 	MixModel        = "model"
 	MixProvider     = "provider"
@@ -170,7 +160,7 @@ const (
 	MixEvery        = "fanout_every"
 )
 
-// How often a mixture's advisers are asked, how it reports advisers that failed to answer, and what its privacy filter hides
+// Mixture fanout cadence, degraded-adviser policy, and privacy filter values.
 const (
 	CadenceMessage = "user_turn"
 	CadenceStep    = "per_iteration"
@@ -182,10 +172,10 @@ const (
 	PrivacyFull    = "full"
 )
 
-// Name for the mixture built from the profile's models before any mixture is written
+// DefaultMixture is the name of the auto-generated default mixture preset.
 const DefaultMixture = "default"
 
-// Tool loop guardrails
+// Tool loop guardrail keys.
 const (
 	LoopKey                 = Key + ".tool_loop_guardrails"
 	LoopWarnings            = LoopKey + ".warnings_enabled"
@@ -206,7 +196,7 @@ const (
 	Personality   = PromptKey + ".personality"
 	Personalities = PromptKey + ".personalities"
 	SystemPrompt  = PromptKey + ".system_prompt"
-	// Extra instructions for a chat app session, from the rules the profile keeps for that chat. The session keeps them
+	// ChatInstructions stores per-session instructions injected by chat rules.
 	ChatInstructions         = PromptKey + ".chat_instructions"
 	CodingContext            = PromptKey + ".coding_context"
 	CodingInstructions       = PromptKey + ".coding_instructions"
@@ -220,11 +210,11 @@ const (
 	PlatformHints            = PromptKey + ".platform_hints"
 	PassSessionID            = PromptKey + ".pass_session_id"
 	PrefillMessagesFile      = PromptKey + ".prefill_messages_file"
-	// Instruction files in a folder are added after the result from the first tool call that enters the folder
+	// SubdirectoryHints injects folder instruction files after the first tool result entering a folder.
 	SubdirectoryHints = PromptKey + ".subdirectory_hints"
 )
 
-// Values of coding_context
+// Coding context modes.
 const (
 	CodingAuto  = "auto"
 	CodingFocus = "focus"
@@ -232,25 +222,21 @@ const (
 	CodingOff   = "off"
 )
 
-// Values of the guidance settings that automatic turns on while the session's record shows the model may announce actions without
-// making them
+// Guidance mode values; automatic enables guidance when history suggests intent-only replies.
 const (
 	GuidanceAuto   = "auto"
 	GuidanceAlways = "always"
 	GuidanceNever  = "never"
 )
 
-// Values of busy_input_mode
+// Busy input handling modes.
 const (
 	BusyQueue     = "queue"
 	BusySteer     = "steer"
 	BusyInterrupt = "interrupt"
 )
 
-// How session windows show transcripts and status lines, set by the app's switches: the time beside each message, the room between
-// parts, how much of the agent's work shows and which tool calls get a line, where the status line sits and the facts it shows, and the
-// battery among them. These settings are kept once for every profile, so the section sits at the top beside the agent section, and each
-// profile keeps the agent settings for itself
+// Global display settings shared across all profiles.
 const (
 	DisplayKey   = "agent_display"
 	Timestamps   = DisplayKey + ".timestamps"
@@ -260,15 +246,14 @@ const (
 	StatusBar    = DisplayKey + ".status_bar"
 	StatusFields = DisplayKey + ".status_fields"
 	Battery      = DisplayKey + ".battery"
-	// How the parts of a transcript fold, all of them and each on its own, whether reasoning shows whole, and how the times are written
+	// Transcript folding, full-reasoning display, and timestamp formatting keys.
 	Folds         = DisplayKey + ".folds"
 	Sections      = DisplayKey + ".sections"
 	ReasoningFull = DisplayKey + ".reasoning_full"
 	TimeFormat    = DisplayKey + ".time_format"
 )
 
-// Parts of a transcript that fold each on its own, by the names Sections takes: the tool calls, the subagents a reply runs, and what the
-// agent is doing
+// Foldable transcript section names used by Sections.
 const (
 	PartTools     = "tools"
 	PartSubagents = "subagents"

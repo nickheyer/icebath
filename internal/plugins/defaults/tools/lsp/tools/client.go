@@ -34,7 +34,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Budgets and retries of one client
+// Timeouts, debounce intervals, and buffer limits for a single LSP client.
 const (
 	initializeTimeout   = 45 * time.Second
 	documentWait        = 5 * time.Second
@@ -53,7 +53,7 @@ const (
 	shutdownRequestWait = 2 * time.Second
 )
 
-// Lifecycle states of a client
+// Client lifecycle states.
 const (
 	stopped  = "stopped"
 	starting = "starting"
@@ -79,21 +79,21 @@ var capabilities = map[string]any{
 	"general": map[string]any{"positionEncodings": []string{"utf-16"}},
 }
 
-// What a client is started with
+// launch specifies the command and environment used to start an LSP server.
 type launch struct {
 	server  string
 	root    string
 	command []string
-	// Variables set over the child environment, and whether the package manager's Node goes on its PATH
+	// Extra environment variables and whether to prepend the managed Node binary to PATH.
 	env  map[string]string
 	node bool
 	cwd  string
 	init map[string]any
-	// The server's first push per document is a seed sent before it looked at the text
+	// True when the server sends an initial empty/seed diagnostics push before analyzing the text.
 	seeds bool
 }
 
-// One language server process serving one workspace root, more for a server that takes several
+// client manages a single language server process for one or more workspace roots.
 type client struct {
 	launch
 	m   *Manager
@@ -107,17 +107,17 @@ type client struct {
 	next     int64
 	docs     *documents
 	syncKind int
-	// The server answers pulled diagnostics. It turned the synchronous tsserver request down
+	// pullOK tracks diagnostic pull support; syncOff tracks synchronous tsserver request rejection.
 	pullOK  bool
 	syncOff bool
-	// Shutdown asked for, so a closed connection is no failure
+	// True once shutdown is requested so closing pipes are not treated as crashes.
 	stopping bool
-	// Closed and replaced at each push
+	// Broadcast channel closed and replaced whenever diagnostics are pushed.
 	pushed chan struct{}
-	// Last lines of stderr, and the exit once the process ended
+	// Recent stderr lines and the process exit code once terminated.
 	tail []string
 	exit *int
-	// One cleanup of the process at a time
+	// Serializes process cleanup.
 	cleaning sync.Mutex
 }
 
@@ -126,7 +126,7 @@ type reply struct {
 	err    error
 }
 
-// A started server and the pipes the client holds
+// process tracks a running server process and its stdio pipes.
 type process struct {
 	cmd     *exec.Cmd
 	pid     int
@@ -136,14 +136,14 @@ type process struct {
 	exited  chan struct{}
 	code    int
 	closing atomic.Bool
-	// Messages the writer sends in order, closed lost once a write failed, quit once stdin is closed, written once the writer is done
+	// Ordered outbound message queue and pipe lifecycle channels.
 	out     chan []byte
 	lost    chan struct{}
 	lose    sync.Once
 	quit    chan struct{}
 	written chan struct{}
 	unwatch func()
-	// Readers of stdout and stderr ended
+	// Closed when the stdout reader and stderr drain goroutines exit.
 	read    chan struct{}
 	drained chan struct{}
 }
@@ -153,7 +153,7 @@ func (p *process) broken() {
 	p.lose.Do(func() { close(p.lost) })
 }
 
-// Exit status once the process ended, nil while it runs
+// status returns the exit code if the process has exited, or nil if still running.
 func (p *process) status() *int {
 	select {
 	case <-p.exited:
@@ -181,7 +181,7 @@ func (c *client) logf(level zerolog.Level, format string, args ...any) {
 
 func live(state string) bool { return state == starting || state == running }
 
-// Whether the connection is open, with the lock held
+// openLocked reports whether the process and pipes are still active. Caller must hold c.mu.
 func (c *client) openLocked() bool {
 	p := c.proc
 	if !live(c.state) || p == nil || p.status() != nil || p.closing.Load() {
@@ -201,7 +201,7 @@ func (c *client) open() bool {
 	return c.openLocked()
 }
 
-// Whether the client runs over an open connection
+// running reports whether the client is initialized with an open connection.
 func (c *client) running() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -214,7 +214,7 @@ func (c *client) snapshot() (state string, folders []string, isRunning bool) {
 	return c.state, slices.Clone(c.folders), c.state == running && c.openLocked()
 }
 
-// Starts the server and runs the handshake. On failure the process is killed and its exit and last stderr lines join the error
+// start spawns the server and runs the LSP initialize handshake, cleaning up on failure.
 func (c *client) start(ctx context.Context) error {
 	c.mu.Lock()
 	if live(c.state) {
@@ -251,7 +251,7 @@ func (c *client) start(ctx context.Context) error {
 	return err
 }
 
-// Waits for the channel to close within the timeout, whether it did
+// wait waits up to timeout for ch to close and reports whether it closed.
 func wait(ch <-chan struct{}, timeout time.Duration) bool {
 	t := time.NewTimer(timeout)
 	defer t.Stop()
@@ -267,7 +267,7 @@ func cancelled(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && !lspFailure(err)
 }
 
-// Executable of argv0 as the child's own PATH finds it, an empty entry standing for its folder
+// lookPath resolves argv0 using the child environment's PATH, treating empty entries as cwd.
 func lookPath(name string, env map[string]string, cwd string) (string, error) {
 	if runtime.GOOS == "windows" {
 		key, _ := terminal.PathKey(env)
@@ -295,7 +295,7 @@ func lookPath(name string, env map[string]string, cwd string) (string, error) {
 	return "", fmt.Errorf("%s: %s", syscall.ENOENT, name)
 }
 
-// Starts the server in a session of its own with the child environment, its readers and its writer
+// spawn starts the server process in a new session along with its I/O goroutines.
 func (c *client) spawn() error {
 	argv := slices.Clone(c.command)
 	if lower := strings.ToLower(argv[0]); runtime.GOOS == "windows" && (strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat")) {
@@ -375,7 +375,7 @@ func (c *client) spawn() error {
 	return nil
 }
 
-// Keeps reading the server's stderr so its pipe never fills, its last lines kept for a failure report
+// drain reads stderr continuously to prevent blocking and retains the last stderrTail lines.
 func (c *client) drain(p *process) {
 	defer close(p.drained)
 	r := bufio.NewReaderSize(p.stderr, 64<<10)
@@ -398,7 +398,7 @@ func (c *client) drain(p *process) {
 	}
 }
 
-// Exit of the process, kept once it ended
+// record stores the process exit code once it terminates.
 func (c *client) record(p *process) {
 	if code := p.status(); code != nil {
 		c.mu.Lock()
@@ -409,7 +409,7 @@ func (c *client) record(p *process) {
 	}
 }
 
-// How the server ended and the last lines it wrote to stderr
+// failure formats the exit code and recent stderr lines for error reporting.
 func (c *client) failure() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -427,7 +427,7 @@ func (c *client) failure() string {
 	return strings.Join(parts, ", ")
 }
 
-// Hands each message of the server on until its stdout ends or breaks, then retires a client that was not asked to stop
+// reader dispatches incoming JSON-RPC messages until stdout closes, cleaning up on unexpected exit.
 func (c *client) reader(p *process) {
 	r := bufio.NewReaderSize(p.stdout, 64<<10)
 	for {
@@ -504,7 +504,7 @@ func (c *client) dispatch(p *process, e *envelope) {
 	}
 }
 
-// Answers a request of the server, those it has no handler for with method not found
+// answer responds to server-initiated JSON-RPC requests.
 func (c *client) answer(p *process, e *envelope) {
 	method := *e.Method
 	var message map[string]any
@@ -537,7 +537,7 @@ func (c *client) answer(p *process, e *envelope) {
 	}
 }
 
-// Sections the server asks for, walked by their dotted path through the initialization options, null when missing
+// configuration resolves requested dotted config sections from initialization options.
 func (c *client) configuration(params json.RawMessage) []any {
 	var asked struct {
 		Items []json.RawMessage `json:"items"`
@@ -583,7 +583,7 @@ func (c *client) section(section string) any {
 	return current
 }
 
-// Workspace folder of a root
+// folder returns the LSP WorkspaceFolder object for root.
 func folder(root string) (map[string]any, error) {
 	name := filepath.Base(strings.TrimRight(root, string(filepath.Separator)))
 	if name == "" || name == "." || name == string(filepath.Separator) {
@@ -608,7 +608,7 @@ func folderList(roots []string) ([]any, error) {
 	return out, nil
 }
 
-// Attaches another root to a running server that takes several, kept before it is announced
+// addFolder registers an additional workspace root with a multi-root server.
 func (c *client) addFolder(ctx context.Context, root string) error {
 	c.mu.Lock()
 	if slices.Contains(c.folders, root) {
@@ -624,7 +624,7 @@ func (c *client) addFolder(ctx context.Context, root string) error {
 	return c.notify(ctx, "workspace/didChangeWorkspaceFolders", map[string]any{"event": map[string]any{"added": []any{f}, "removed": []any{}}})
 }
 
-// Detaches a root from a server that keeps serving the others
+// removeFolder unregisters a workspace root from a multi-root server.
 func (c *client) removeFolder(ctx context.Context, root string) error {
 	c.mu.Lock()
 	i := slices.Index(c.folders, root)
@@ -641,7 +641,7 @@ func (c *client) removeFolder(ctx context.Context, root string) error {
 	return c.notify(ctx, "workspace/didChangeWorkspaceFolders", map[string]any{"event": map[string]any{"added": []any{}, "removed": []any{f}}})
 }
 
-// The handshake: initialize, the change kind the server syncs by, initialized and the settings it was given
+// initialize performs the LSP initialize/initialized handshake and sends initial configuration.
 func (c *client) initialize(ctx context.Context) error {
 	uri, err := fileURI(c.root)
 	if err != nil {
@@ -689,7 +689,7 @@ func (c *client) initialize(ctx context.Context) error {
 	return nil
 }
 
-// Runs fn under a deadline, the deadline passing reading as a timeout and the caller giving up as a cancellation
+// within executes fn with a timeout, distinguishing deadline expiry from caller cancellation.
 func within[T any](ctx context.Context, d time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
 	inner, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
@@ -700,7 +700,7 @@ func within[T any](ctx context.Context, d time.Duration, fn func(ctx context.Con
 	return v, err
 }
 
-// Shutdown and exit, a grace for the server to leave, then the kill of its tree
+// shutdown sends LSP shutdown and exit notifications, then kills remaining processes.
 func (c *client) shutdown(ctx context.Context) error {
 	c.mu.Lock()
 	if c.stopping {
@@ -738,7 +738,7 @@ func (c *client) shutdown(ctx context.Context) error {
 	return err
 }
 
-// Ends the pipe readers, reaps or kills the process tree and hands its group back. From the reader itself its own end is not waited for
+// cleanup closes pipes, terminates the process tree, and releases supervisor tracking; skip waiting for p.read when called from reader.
 func (c *client) cleanup(fromReader bool) {
 	c.cleaning.Lock()
 	defer c.cleaning.Unlock()
@@ -771,7 +771,7 @@ func (c *client) cleanup(fromReader bool) {
 	c.m.terminal.Supervisor.Release(p.pid)
 }
 
-// Stops the watcher and the writer, then closes the stdin pipe
+// closeStdin stops the close watcher and writer goroutines, then closes stdin.
 func (c *client) closeStdin(p *process) {
 	p.broken()
 	close(p.quit)
@@ -780,7 +780,7 @@ func (c *client) closeStdin(p *process) {
 	<-p.written
 }
 
-// Queues a message behind every earlier one, waiting only while the queue is full
+// write enqueues an encoded JSON-RPC message to the process stdin writer.
 func (c *client) write(ctx context.Context, message map[string]any) error {
 	data, err := encode(message)
 	if err != nil {
@@ -790,13 +790,13 @@ func (c *client) write(ctx context.Context, message map[string]any) error {
 	p := c.proc
 	c.mu.Unlock()
 	if p == nil || p.closing.Load() {
-		return errors.New("Connection lost")
+		return errors.New("connection lost")
 	}
 	select {
 	case p.out <- data:
 		return nil
 	case <-p.lost:
-		return errors.New("Connection lost")
+		return errors.New("connection lost")
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -809,7 +809,7 @@ func (c *client) requireOpen(method string) error {
 	return nil
 }
 
-// Sends a request and waits for its answer
+// request sends a JSON-RPC request and waits for its response.
 func (c *client) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	if err := c.requireOpen(method); err != nil {
 		return nil, err
@@ -841,7 +841,7 @@ func (c *client) request(ctx context.Context, method string, params any) (json.R
 	}
 }
 
-// Sends a request, a ContentModified answer retried with a backoff that doubles
+// retried sends a request, retrying ContentModified errors with exponential backoff.
 func (c *client) retried(ctx context.Context, method string, params any, timeout time.Duration) (json.RawMessage, error) {
 	for attempt := 0; ; attempt++ {
 		result, err := within(ctx, timeout, func(ctx context.Context) (json.RawMessage, error) { return c.request(ctx, method, params) })
@@ -856,7 +856,7 @@ func (c *client) retried(ctx context.Context, method string, params any, timeout
 	}
 }
 
-// Sends a notification, a failed write logged and let go
+// notify sends a JSON-RPC notification, logging write errors without failing.
 func (c *client) notify(ctx context.Context, method string, params any) error {
 	if err := c.requireOpen(method); err != nil {
 		return err
@@ -870,7 +870,7 @@ func (c *client) notify(ctx context.Context, method string, params any) error {
 	return nil
 }
 
-// Keeps a push tagged with the version it echoes or the document's current one. The seed push of a seeding server untagged
+// published stores pushed diagnostics for a document, ignoring initial seed pushes on seeding servers.
 func (c *client) published(params json.RawMessage) {
 	var push struct {
 		URI         *string           `json:"uri"`
@@ -897,7 +897,7 @@ func (c *client) published(params json.RawMessage) {
 	c.pushed = make(chan struct{})
 }
 
-// Sends didOpen the first time and didChange after, the text read from disk when none is given. The version it is synced at
+// openFile syncs a file via didOpen or didChange, reading from disk when content is nil, and returns the synced version.
 func (c *client) openFile(ctx context.Context, path, language string, content *string) (int, error) {
 	if !c.running() {
 		return 0, protocolErrorf("client not running")
@@ -961,7 +961,7 @@ func (c *client) openFile(ctx context.Context, path, language string, content *s
 		"contentChanges": []any{contentChange}})
 }
 
-// Drops the least recently touched documents past the cap, closing those the server has open
+// evict closes the least recently used documents when open documents exceed maxDocuments.
 func (c *client) evict(ctx context.Context) error {
 	for {
 		c.mu.Lock()
@@ -984,7 +984,7 @@ func (c *client) evict(ctx context.Context) error {
 	}
 }
 
-// Sends didSave, which some linters wait for before they look again
+// saveFile sends a textDocument/didSave notification.
 func (c *client) saveFile(ctx context.Context, path string) error {
 	if !c.running() {
 		return nil
@@ -996,7 +996,7 @@ func (c *client) saveFile(ctx context.Context, path string) error {
 	return c.notify(ctx, "textDocument/didSave", map[string]any{"textDocument": map[string]any{"uri": uri}})
 }
 
-// Pulls the document's diagnostics into its pull store, tagged with the version it had when asked
+// pull requests textDocument/diagnostic results and stores them under the document version.
 func (c *client) pull(ctx context.Context, abs string) error {
 	c.mu.Lock()
 	sent := -1
@@ -1046,7 +1046,7 @@ func (c *client) pull(ctx context.Context, abs string) error {
 	return nil
 }
 
-// Waits for fresh diagnostics at the version, pulled and pushed at once. false means no data rather than no errors
+// awaitDiagnostics waits for fresh push or pull diagnostics at version, returning false on timeout.
 func (c *client) awaitDiagnostics(ctx context.Context, path string, version int, mode string, timeout time.Duration) (bool, error) {
 	if timeout <= 0 {
 		timeout = documentWait
@@ -1063,7 +1063,7 @@ func (c *client) awaitDiagnostics(ctx context.Context, path string, version int,
 	c.mu.Lock()
 	pullOK := c.pullOK
 	c.mu.Unlock()
-	// The pull and the push wait run together. Each channel is set to nil once its wait ended, which a select then never picks
+	// Run pull and push waits concurrently; nil completed channels so select skips them.
 	var pulled, pushed chan struct{}
 	if pullOK {
 		pulled = make(chan struct{})
@@ -1116,7 +1116,7 @@ func (c *client) awaitDiagnostics(ctx context.Context, path string, version int,
 	}
 }
 
-// Waits for the next push or the timeout, whether a push came
+// awaitPush waits for the next diagnostics push up to timeout.
 func (c *client) awaitPush(ctx context.Context, since chan struct{}, timeout time.Duration) (bool, error) {
 	t := time.NewTimer(timeout)
 	defer t.Stop()
@@ -1130,7 +1130,7 @@ func (c *client) awaitPush(ctx context.Context, since chan struct{}, timeout tim
 	}
 }
 
-// Waits for a fresh push at the version, then a moment more for the second push some servers send right after
+// freshPush waits for a push matching version, plus a short debounce for follow-up pushes.
 func (c *client) freshPush(ctx context.Context, abs string, version int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -1153,7 +1153,7 @@ func (c *client) freshPush(ctx context.Context, abs string, version int, timeout
 	}
 }
 
-// Waits for the seed push of a document on a seeding server, and what it carried
+// awaitSeed waits for the initial seed push on a seeding server.
 func (c *client) awaitSeed(ctx context.Context, abs string, timeout time.Duration) ([]diagnostic, bool, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -1177,7 +1177,7 @@ func (c *client) awaitSeed(ctx context.Context, abs string, timeout time.Duratio
 	}
 }
 
-// Text last synced for a path, false when it was never opened
+// synced returns the last synced text for abs, or false if never opened.
 func (c *client) synced(abs string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1187,7 +1187,7 @@ func (c *client) synced(abs string) (string, bool) {
 	return "", false
 }
 
-// Pushed and pulled diagnostics together, each store counted only while fresh at the document's version
+// diagnosticsFor merges fresh push and pull diagnostics for abs.
 func (c *client) diagnosticsFor(abs string) []diagnostic {
 	c.mu.Lock()
 	defer c.mu.Unlock()

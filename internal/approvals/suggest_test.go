@@ -18,38 +18,36 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Name of a synthetic tool that runs commands. Suggest knows it only from the tool's definition
+// shellTool is the synthetic command-running tool name for tests.
 const shellTool = "run_shell"
 
-// Tools of a registry: one that reads pages and runs nothing, the one that runs commands, whose command is its command argument, and one
-// that runs code
+// registryTools simulates a non-command tool, a command-running tool, and a code-running tool.
 var registryTools = []tools.Def{{Name: "read_page"}, {Name: shellTool, Runs: tools.RunsCommands, Subject: "command"},
 	{Name: "run_script", Runs: tools.RunsCode, Subject: "code"}}
 
-// A stored assistant reply with tool calls: its session, the stored text of its calls and its time
+// callRow represents a stored assistant message containing serialized tool calls.
 type callRow struct {
 	session, calls string
 	at             time.Time
 }
 
-// A stored tool result: its session, call id, tool, text and time
+// resultRow represents a stored tool result entry.
 type resultRow struct {
 	session, call, tool, text string
 	at                        time.Time
 }
 
-// A store of a few sessions and their tool traffic that answers the reads Suggest makes the way the store does, and keeps what each read
-// asked. Any other read reaches the nil store it holds, so a test that makes one fails
+// trafficStore is an in-memory sessions.Store fake that records Suggest query parameters; unexpected methods panic on the embedded nil Store.
 type trafficStore struct {
 	sessions.Store
 	listed  []*sessionsv1.Session
 	calls   []callRow
 	results []resultRow
-	// failing is what the reads of the calls answer when it is set
+	// failing is returned by CallsNaming when non-nil.
 	failing error
 
 	filter *sessionsv1.Filter
-	// named holds the word of each read of the calls, held the words of each read of the results, and since the time of each read
+	// Recorded query arguments for CallsNaming, ResultsHolding, and timestamps.
 	named []string
 	held  [][]string
 	since []time.Time
@@ -96,7 +94,7 @@ func (f *trafficStore) ResultsHolding(_ context.Context, since time.Time, words 
 	return nil
 }
 
-// toolCall returns a call of the tool under the id with the text under the argument
+// toolCall constructs a storedCall with argument set to text.
 func toolCall(t *testing.T, id, tool, argument, text string) storedCall {
 	t.Helper()
 	arguments, err := json.Marshal(map[string]string{argument: text})
@@ -108,13 +106,13 @@ func toolCall(t *testing.T, id, tool, argument, text string) storedCall {
 	return call
 }
 
-// shellCall returns a call of the tool that runs commands under the id, running the command
+// shellCall constructs a storedCall for shellTool running command.
 func shellCall(t *testing.T, id, command string) storedCall {
 	t.Helper()
 	return toolCall(t, id, shellTool, "command", command)
 }
 
-// replyText returns the text the store keeps for the tool calls of one reply
+// replyText serializes tool calls as stored on an assistant message.
 func replyText(t *testing.T, calls ...storedCall) string {
 	t.Helper()
 	text, err := json.Marshal(calls)
@@ -124,18 +122,13 @@ func replyText(t *testing.T, calls ...storedCall) string {
 	return string(text)
 }
 
-// What the terminal tool stores for a run a person approved at the prompt, and for a run nobody had to approve
+// Sample tool result JSON strings with and without user approval notes.
 const (
 	approvedNote = `{"output": "done", "exit_code": 0, "approval": "Command required approval (flagged) and was approved by the user."}`
 	ranNote      = `{"output": "done", "exit_code": 0}`
 )
 
-// A proposal counts only the calls a person approved at the prompt: a result of the call's own session under its id holds the note the
-// gate gives such a run. The window is read from the whole store, never session by session: once for the calls of the tool that runs
-// commands, which the tool's definition names, once for the results that hold an approval note, and once for every call ever stored, which
-// counts the ids. Only the profile's sessions count, a call stored twice counts once, and a call older than the window is left out
-// (upstream test_scan_finds_approved_dangerous_commands, test_a_call_compaction_carried_forward_counts_once,
-// test_a_legacy_composite_call_id_matches_its_bare_result_id, test_days_window_filters_old_history)
+// Verify Suggest mines user-approved commands within the window in a bounded pass, deduplicating compacted copies and composite IDs while filtering other profiles and old entries.
 func TestSuggestReadsTheWindowAndTheHistoryOnceEach(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	now := time.Now()
@@ -143,7 +136,7 @@ func TestSuggestReadsTheWindowAndTheHistoryOnceEach(t *testing.T) {
 		listed: []*sessionsv1.Session{{Id: "s1", Profile: "default"}, {Id: "s2", Profile: "default"}, {Id: "s9", Profile: "other"}},
 		calls: []callRow{
 			{"s1", replyText(t, shellCall(t, "c1", "docker restart web")), now.Add(-2 * time.Hour)},
-			// The copy a compaction stored of the same reply
+			// Duplicate compacted copy of the same reply.
 			{"s1", replyText(t, shellCall(t, "c1", "docker restart web")), now.Add(-time.Hour)},
 			{"s2", replyText(t, toolCall(t, "c2", "read_page", "url", "docker restart page"), shellCall(t, "c3|fc_3", "docker restart db")),
 				now.Add(-2 * time.Hour)},
@@ -165,7 +158,7 @@ func TestSuggestReadsTheWindowAndTheHistoryOnceEach(t *testing.T) {
 	}
 	lifecycle := a.reader(cfg).Dangerous("docker restart web")
 	if proposable[lifecycle] == nil || a.reader(cfg).Dangerous("docker kill cache") != lifecycle {
-		t.Fatalf("the reader flags docker restart as %q and docker kill as %q", lifecycle, a.reader(cfg).Dangerous("docker kill cache"))
+		t.Fatalf("unexpected risk classes: docker restart=%q, docker kill=%q", lifecycle, a.reader(cfg).Dangerous("docker kill cache"))
 	}
 	before := time.Now()
 	proposals, err := a.Suggest(t.Context(), cfg, store, registryTools, 90, 1, 20)
@@ -179,36 +172,34 @@ func TestSuggestReadsTheWindowAndTheHistoryOnceEach(t *testing.T) {
 		{Pattern: "docker kill *", Kind: "glob", Count: 1, Classes: []string{lifecycle}, Examples: []string{"docker kill cache"}},
 	}
 	if !reflect.DeepEqual(proposals, want) {
-		t.Fatalf("Suggest proposed\n%+v\nrather than\n%+v", proposals, want)
+		t.Fatalf("Suggest returned\n%+v\nwant\n%+v", proposals, want)
 	}
 	if !slices.Equal(store.named, []string{shellTool, shellTool}) || len(store.held) != 1 || !slices.Equal(store.held[0], []string{approvalKey}) {
-		t.Fatalf("Suggest read the calls naming %v and the results holding %v", store.named, store.held)
+		t.Fatalf("unexpected store queries: named=%v, held=%v", store.named, store.held)
 	}
-	// The calls and the results of the window are read from ninety days back, and the calls that count the ids from the start
+	// Windowed calls/results queries start 90 days back; full call-ID uniqueness scan starts at zero time.
 	if len(store.since) != 3 || !store.since[2].IsZero() {
-		t.Fatalf("Suggest read from %v", store.since)
+		t.Fatalf("unexpected since timestamps: %v", store.since)
 	}
 	for _, since := range store.since[:2] {
 		if since.Before(before.Add(-90*24*time.Hour)) || since.After(after.Add(-90*24*time.Hour)) {
-			t.Fatalf("Suggest read from %v, not ninety days back", since)
+			t.Fatalf("expected 90-day cutoff, got since=%v", since)
 		}
 	}
 	if store.filter.GetProfile() != "default" || store.filter.GetActiveAfter() != nil {
-		t.Fatalf("Suggest listed the sessions with %v", store.filter)
+		t.Fatalf("unexpected session filter: %v", store.filter)
 	}
-	// The least count leaves a pattern approved once out
+	// Patterns below the minimum count threshold are excluded.
 	if proposals, err = a.Suggest(t.Context(), cfg, store, registryTools, 90, 2, 20); err != nil || !reflect.DeepEqual(proposals, want[:1]) {
-		t.Fatalf("with a least count of 2 Suggest proposed %+v, %v", proposals, err)
+		t.Fatalf("Suggest with least=2 returned %+v, err=%v", proposals, err)
 	}
-	// Each approved command was judged once by the profile's reader, the one that proposes nothing too, and the verdicts are kept for the
-	// next call
+	// All approved commands were classified and cached under the profile detector key.
 	if a.mines.key != a.reader(cfg).Key() || len(a.mines.verdicts) != 4 {
-		t.Fatalf("the verdicts kept are %d under %q", len(a.mines.verdicts), a.mines.key)
+		t.Fatalf("cached %d verdicts under key %q", len(a.mines.verdicts), a.mines.key)
 	}
 }
 
-// Without a window every approved call the store holds counts, the store is read from the start, and the one read of the calls counts the
-// ids too
+// Verify Suggest scans full history with a single CallsNaming pass when days <= 0.
 func TestSuggestReadsEveryCallWithoutAWindow(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	old := time.Now().Add(-1000 * 24 * time.Hour)
@@ -222,51 +213,50 @@ func TestSuggestReadsEveryCallWithoutAWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(proposals) != 1 || proposals[0].Pattern != "docker restart *" {
-		t.Fatalf("without a window Suggest proposed %+v", proposals)
+		t.Fatalf("Suggest without window returned %+v", proposals)
 	}
 	if store.filter.GetActiveAfter() != nil || !slices.Equal(store.named, []string{shellTool}) {
-		t.Fatalf("without a window the sessions were listed with %v and the calls read %v", store.filter, store.named)
+		t.Fatalf("unexpected queries without window: filter=%v, named=%v", store.filter, store.named)
 	}
 	for _, since := range store.since {
 		if !since.IsZero() {
-			t.Fatalf("without a window the store was read from %v", since)
+			t.Fatalf("expected zero since timestamp, got %v", since)
 		}
 	}
 }
 
-// A registry with no tool that runs commands has no commands to mine, so nothing is read
+// Verify Suggest skips store queries when no command-running tool exists for the profile.
 func TestSuggestReadsNothingWithoutAToolThatRunsCommands(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	store := &trafficStore{listed: []*sessionsv1.Session{{Id: "s1", Profile: "default"}}}
 	proposals, err := a.Suggest(t.Context(), cfg, store, []tools.Def{{Name: "read_page"}, {Name: "run_script", Runs: tools.RunsCode}}, 90, 1, 20)
 	if err != nil || proposals != nil {
-		t.Fatalf("Suggest proposed %+v, %v", proposals, err)
+		t.Fatalf("Suggest returned %+v, err=%v; want nil", proposals, err)
 	}
 	if store.filter != nil || store.named != nil || store.held != nil {
-		t.Fatal("Suggest read the store without a tool that runs commands")
+		t.Fatal("Suggest unexpectedly queried store without command-running tools")
 	}
-	// A tool that runs commands for another profile alone is not the profile's
+	// Tools scoped to other profiles must also be ignored.
 	other := []tools.Def{{Name: shellTool, Runs: tools.RunsCommands, Subject: "command", Profile: "other"}}
 	if proposals, err := a.Suggest(t.Context(), cfg, store, other, 90, 1, 20); err != nil || proposals != nil || store.named != nil {
-		t.Fatalf("a tool of another profile was read: %+v, %v, %v", proposals, err, store.named)
+		t.Fatalf("tool for other profile was queried: proposals=%+v, err=%v, named=%v", proposals, err, store.named)
 	}
 }
 
-// A read that fails stops Suggest with its error, and nothing is read after it
+// Verify Suggest stops immediately on store read failure.
 func TestSuggestStopsAtAFailedRead(t *testing.T) {
 	a, cfg, _ := approving(t, "")
-	failure := errors.New("the store is gone")
+	failure := errors.New("store unavailable")
 	store := &trafficStore{listed: []*sessionsv1.Session{{Id: "s1", Profile: "default"}}, failing: failure}
 	if _, err := a.Suggest(t.Context(), cfg, store, registryTools, 90, 1, 20); !errors.Is(err, failure) {
-		t.Fatalf("a failed read gave %v", err)
+		t.Fatalf("expected store error %v, got %v", failure, err)
 	}
 	if store.held != nil {
-		t.Fatal("the results were read after the calls failed")
+		t.Fatal("ResultsHolding was queried after CallsNaming failed")
 	}
 }
 
-// A proposal counts every command approved like it and shows the first three of them, each once, ranked by count and then by glob, and the
-// least count leaves out a glob approved fewer times (upstream test_ranking_orders_by_frequency, test_min_count_threshold)
+// Verify proposals deduplicate examples, cap at exampleLimit, sort by count then pattern, and enforce least and limit.
 func TestSuggestShowsThreeExamples(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	store := &trafficStore{listed: []*sessionsv1.Session{{Id: "s1", Profile: "default"}}}
@@ -281,22 +271,22 @@ func TestSuggestShowsThreeExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := proposalPatterns(proposals); !slices.Equal(got, []string{"docker restart *", "docker stop *", "docker kill *"}) {
-		t.Fatalf("Suggest ranked %v", got)
+		t.Fatalf("Suggest ordering = %v", got)
 	}
 	if proposals[0].Count != 5 || !slices.Equal(proposals[0].Examples, []string{"docker restart a", "docker restart b", "docker restart c"}) {
-		t.Fatalf("Suggest proposed %+v", proposals[0])
+		t.Fatalf("unexpected top proposal %+v", proposals[0])
 	}
 	if proposals, err = a.Suggest(t.Context(), cfg, store, registryTools, 90, 2, 20); err != nil ||
 		!slices.Equal(proposalPatterns(proposals), []string{"docker restart *", "docker stop *"}) {
-		t.Fatalf("with a least count of 2 Suggest proposed %v, %v", proposalPatterns(proposals), err)
+		t.Fatalf("Suggest with least=2 returned %v, err=%v", proposalPatterns(proposals), err)
 	}
 	if proposals, err = a.Suggest(t.Context(), cfg, store, registryTools, 90, 1, 1); err != nil ||
 		!slices.Equal(proposalPatterns(proposals), []string{"docker restart *"}) {
-		t.Fatalf("with a limit of 1 Suggest proposed %v, %v", proposalPatterns(proposals), err)
+		t.Fatalf("Suggest with limit=1 returned %v, err=%v", proposalPatterns(proposals), err)
 	}
 }
 
-// proposalPatterns returns the glob of each proposal, in order
+// proposalPatterns extracts Pattern from each proposal in order.
 func proposalPatterns(proposals []Proposal) []string {
 	out := make([]string, len(proposals))
 	for i, p := range proposals {
@@ -305,10 +295,7 @@ func proposalPatterns(proposals []Proposal) []string {
 	return out
 }
 
-// Only the note the gate gives a run a person approved counts, read from the result's own JSON object: a run that smart approval, an
-// allowlist entry or a mode that asks nothing let through leaves another note or none, and the command's output never stands in for it.
-// Text appended after the object leaves the note, and a run cut short keeps it (upstream test_only_a_persons_approval_counts,
-// test_text_appended_after_the_result_keeps_its_approval, test_an_approved_run_that_was_interrupted_counts)
+// Verify approvedRun recognizes prompt/channel approval notes only on top-level result JSON objects.
 func TestApprovedRunReadsTheNoteOfTheResult(t *testing.T) {
 	for text, want := range map[string]bool{
 		approvedNote: true,
@@ -331,12 +318,7 @@ func TestApprovedRunReadsTheNoteOfTheResult(t *testing.T) {
 	}
 }
 
-// A call id that two different commands used never counts, since a result under it could answer either, while an id stored again with the
-// same command is one approved command. A result pairs only with a call of its own session and of the tool that runs commands, and an
-// approval in the window lends nothing to a call that shares its id from before it. A call whose arguments are no object reads as no command
-// and stops nothing (upstream test_a_call_id_used_by_two_commands_never_counts,
-// test_an_approval_whose_call_predates_the_window_is_not_lent_to_another_command, test_an_approval_note_on_another_tools_result_never_counts,
-// test_an_approval_from_another_session_never_counts, test_a_malformed_call_older_than_the_window_does_not_stop_the_scan)
+// Verify Suggest only counts approvals tied to matching session, command-running tool, non-ambiguous call ID, and active time window.
 func TestSuggestCountsOnlyApprovalsOfTheCallItself(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	now := time.Now()
@@ -351,10 +333,10 @@ func TestSuggestCountsOnlyApprovalsOfTheCallItself(t *testing.T) {
 			{"s1", replyText(t, shellCall(t, "derived", "docker restart web")), now},
 			{"s1", replyText(t, shellCall(t, "derived", "docker restart web")), now},
 			{"s1", replyText(t, shellCall(t, "call_1", "docker stop web")), now},
-			// Approved under an id whose call is before the window, in another session that used it for another command
+			// Call predates the window in another session that used the same call ID for another command.
 			{"s2", replyText(t, shellCall(t, "call_7", "docker kill web")), cutoff.Add(-time.Minute)},
 			{"s1", replyText(t, shellCall(t, "call_7", "docker stop db")), now},
-			// Approved only on the result of another tool, and only in another session
+			// Approved only on another tool's result or in another session.
 			{"s1", replyText(t, shellCall(t, "call_f", "docker kill api")), now},
 			{"s1", replyText(t, shellCall(t, "call_g", "docker kill cache")), now},
 			{"s1", replyText(t, malformed), now.Add(-200 * 24 * time.Hour)},
@@ -381,17 +363,11 @@ func TestSuggestCountsOnlyApprovalsOfTheCallItself(t *testing.T) {
 		{Pattern: "docker stop *", Kind: "glob", Count: 1, Classes: []string{lifecycle}, Examples: []string{"docker stop web"}},
 	}
 	if !reflect.DeepEqual(proposals, want) {
-		t.Fatalf("Suggest proposed\n%+v\nrather than\n%+v", proposals, want)
+		t.Fatalf("Suggest returned\n%+v\nwant\n%+v", proposals, want)
 	}
 }
 
-// A command proposes only the glob of its kind's shape: a docker container restart, stop or kill, by name or from a system folder root
-// owns, and only when the allowlist check would let that glob approve the command as it was written. Another kind, a wider or longer glob,
-// a folder the agent can write, a command of several lines and a compound command propose nothing (upstream
-// test_classes_whose_key_approves_too_much_are_not_proposed, test_a_command_without_a_glob_of_its_class_shape_is_not_proposed,
-// test_an_absolute_docker_path_in_a_system_bin_dir_keeps_its_glob, test_an_absolute_docker_path_the_agent_could_write_is_not_proposed,
-// test_glob_that_cannot_match_its_source_is_not_proposed, test_proposal_counts_only_commands_the_runtime_would_approve,
-// test_every_proposable_class_is_one_the_detector_produces)
+// Verify judge only proposes exact `<program> <subcommand> *` globs for proposable classes and skips multiline, compound, or non-system paths.
 func TestJudgeProposesOnlyTheGlobsOfTheProposableKinds(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	r := a.reader(cfg)
@@ -399,7 +375,7 @@ func TestJudgeProposesOnlyTheGlobsOfTheProposableKinds(t *testing.T) {
 		if !slices.ContainsFunc([]string{"docker restart web", "docker stop web", "docker kill web"}, func(command string) bool {
 			return r.Dangerous(command) == kind
 		}) {
-			t.Errorf("no command the detector flags is of the proposable kind %q", kind)
+			t.Errorf("detector flagged no sample command for proposable class %q", kind)
 		}
 	}
 	for command, want := range map[string]string{
@@ -418,30 +394,27 @@ func TestJudgeProposesOnlyTheGlobsOfTheProposableKinds(t *testing.T) {
 	} {
 		v := judge(r, command)
 		if got := v.pattern; v.proposes != (want != "") || got != want {
-			t.Errorf("judge(%q) proposes %v with %q, want %q", command, v.proposes, got, want)
+			t.Errorf("judge(%q) = (proposes=%v, pattern=%q), want %q", command, v.proposes, got, want)
 		}
 	}
 }
 
-// An example keeps a hundred characters of the command, the last three of them dots when it was cut
+// Verify example trims whitespace and truncates commands past exampleChars with "...".
 func TestExampleCutsALongCommand(t *testing.T) {
 	long := "docker restart " + strings.Repeat("w", 200)
 	if got := example(long); len([]rune(got)) != exampleChars || !strings.HasSuffix(got, "...") || !strings.HasPrefix(got, long[:exampleChars-3]) {
-		t.Errorf("a long command shows as %q", got)
+		t.Errorf("example(long) = %q", got)
 	}
 	if got := example("  docker restart web  "); got != "docker restart web" {
-		t.Errorf("a short command shows as %q", got)
+		t.Errorf("example(short) = %q", got)
 	}
 	exact := strings.Repeat("x", exampleChars)
 	if got := example(exact); got != exact {
-		t.Errorf("a command of exactly the limit shows as %q", got)
+		t.Errorf("example(exact) = %q", got)
 	}
 }
 
-// A proposal shows its commands as every approval display shows them: a credential a command carries masked with the shape of the command
-// kept, a value held for the profile masked by its mark, and a code point that could hide part of it made visible. A command whose glob
-// would keep a credential is never proposed (upstream test_render_masks_credential_in_example_line,
-// test_json_payload_masks_credential_in_examples, test_credential_in_glob_tokens_is_not_proposed)
+// Verify proposal examples mask secrets and unprintable runes and drop suggestions where the glob pattern would leak a credential.
 func TestProposalsShowTheirCommandsMasked(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	const token = "ghp_16C7e42F292c6912E7710c838347Ae178B4a"
@@ -465,62 +438,60 @@ func TestProposalsShowTheirCommandsMasked(t *testing.T) {
 	}
 	restart, stop := proposals[0].Examples, proposals[1].Examples
 	if len(restart) != 1 || strings.Contains(restart[0], token) || !strings.HasPrefix(restart[0], "docker restart https://x-access-token") {
-		t.Errorf("a command carrying a token shows as %q", restart)
+		t.Errorf("token not masked in restart example: %q", restart)
 	}
 	if len(stop) != 1 || stop[0] != "docker stop "+redact.SourceMark {
-		t.Errorf("a command holding a value held for the profile shows as %q", stop)
+		t.Errorf("profile secret not masked in stop example: %q", stop)
 	}
 	for _, p := range proposals {
 		if strings.Contains(p.Pattern, token) || strings.Contains(p.Pattern, held) {
-			t.Errorf("a proposed glob keeps a secret: %q", p.Pattern)
+			t.Errorf("proposed pattern leaked secret: %q", p.Pattern)
 		}
 	}
 	lifecycle := a.reader(cfg).Dangerous("docker restart web")
-	// A glob the masking reaches is no glob of the command as it is masked, so it is not proposed
+	// Reject patterns affected by redaction so masked tokens cannot turn into literal wildcards.
 	if c, ok := proposed(cfg.Profile(), verdict{proposes: true, description: lifecycle, pattern: token + " restart *",
 		folded: token + " restart web"}); ok {
-		t.Errorf("a glob keeping a token was proposed as %+v", c)
+		t.Errorf("proposed pattern overlapping redacted token: %+v", c)
 	}
 	if _, ok := proposed(cfg.Profile(), verdict{description: lifecycle, pattern: "docker restart *", folded: "docker restart web"}); ok {
-		t.Error("a verdict that proposes nothing was proposed")
+		t.Error("non-proposing verdict returned ok=true")
 	}
-	// A left-to-right isolate, which renders as nothing
+	// Left-to-right isolate rune is invisible unless normalized for display.
 	isolate := rune(0x2066)
 	hidden := "docker kill web" + string(isolate)
 	c, ok := proposed(cfg.Profile(), verdict{proposes: true, description: lifecycle, pattern: "docker kill *", folded: hidden})
 	if !ok || c.pattern != "docker kill *" || c.description != lifecycle || c.example == hidden || strings.ContainsRune(c.example, isolate) ||
 		!strings.HasPrefix(c.example, "docker kill web") {
-		t.Errorf("a command holding a hidden code point shows as %+v, %v", c, ok)
+		t.Errorf("hidden rune not sanitized in example: %+v, ok=%v", c, ok)
 	}
 }
 
-// Kinds no glob may approve for good are never proposed, whatever proposable holds: a command the scan could not read to its end, the
-// registry writes, which outlive the session that approved them, and the docker kinds that destroy containers or their data (upstream
-// test_approvals_suggest_never_proposes_an_unread_command, the registry write rows, test_destruction_classes_are_never_proposed_for_the_allowlist)
+// Verify incomplete scans, registry writes, and destructive container commands are never proposed.
 func TestRiskyKindsAreNeverProposed(t *testing.T) {
 	a, cfg, _ := approving(t, "")
 	r := a.reader(cfg)
 	if !unsafeClass.MatchString(detect.ScanIncomplete) {
-		t.Errorf("a command the scan could not read to its end could be proposed as %q", detect.ScanIncomplete)
+		t.Errorf("unsafeClass missed incomplete scan class %q", detect.ScanIncomplete)
 	}
 	for _, command := range []string{`reg add HKCU\Environment /v ICEBATH_TEST /t REG_SZ /d x /f`, `regedit /s settings.reg`,
 		"setx PATH x", "docker rm -f web", "docker volume prune -f", "docker container prune -f", "docker system prune -af",
 		"podman system reset -f", "docker compose down"} {
 		description := r.Dangerous(command)
 		if description == "" {
-			t.Errorf("%q is not flagged", command)
+			t.Errorf("expected dangerous classification for %q", command)
 			continue
 		}
 		if v := judge(r, command); v.proposes {
-			t.Errorf("%q, flagged as %q, proposes %q", command, description, v.pattern)
+			t.Errorf("judge(%q) (class %q) unexpectedly proposed %q", command, description, v.pattern)
 		}
 		if _, known := proposable[description]; known {
-			t.Errorf("%q is of the proposable kind %q", command, description)
+			t.Errorf("destructive class %q for %q must not be proposable", description, command)
 		}
 	}
 }
 
-// The command of a call is the argument the tool names as what it works on, or the first text argument of a tool that names none
+// Verify commandOf reads def.Subject when set or falls back to the first non-empty string argument.
 func TestCommandOfReadsTheArgumentTheToolNames(t *testing.T) {
 	named := tools.Def{Name: shellTool, Subject: "command"}
 	unnamed := tools.Def{Name: shellTool}
@@ -539,22 +510,21 @@ func TestCommandOfReadsTheArgumentTheToolNames(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := commandOf(c.def, c.arguments); got != c.want {
-			t.Errorf("the command of %s is %q, want %q", c.arguments, got, c.want)
+			t.Errorf("commandOf(%s) = %q, want %q", c.arguments, got, c.want)
 		}
 	}
 }
 
-// A call pairs with its result by the id before the bar a bridge writes
+// Verify bareID strips the trailing bridge item ID after '|'.
 func TestBareIDCutsAtTheBar(t *testing.T) {
 	for id, want := range map[string]string{"call_1|fc_2": "call_1", " call_1 ": "call_1", "|fc_2": "|fc_2", "": ""} {
 		if got := bareID(id); got != want {
-			t.Errorf("the bare id of %q is %q, want %q", id, got, want)
+			t.Errorf("bareID(%q) = %q, want %q", id, got, want)
 		}
 	}
 }
 
-// The verdicts kept belong to one reader and never pass the budget: another reader's verdicts replace them, and verdicts that would pass
-// the budget replace them too
+// Verify mines caches verdicts for a single reader key and evicts older entries on budget overflow or key change.
 func TestMinesKeepOneReaderWithinTheBudget(t *testing.T) {
 	var m mines
 	full := make(map[string]verdict, minedBudget)
@@ -563,24 +533,24 @@ func TestMinesKeepOneReaderWithinTheBudget(t *testing.T) {
 	}
 	m.keep("reader", full)
 	if m.key != "reader" || len(m.verdicts) != minedBudget {
-		t.Fatalf("a full budget kept %d verdicts under %q", len(m.verdicts), m.key)
+		t.Fatalf("full budget stored %d verdicts under key %q", len(m.verdicts), m.key)
 	}
-	// Verdicts the store holds already add nothing, so they fit
+	// Updating an existing entry does not grow the map past budget.
 	m.keep("reader", map[string]verdict{"command 0": {proposes: true}})
 	if len(m.verdicts) != minedBudget || !m.verdicts["command 0"].proposes {
-		t.Fatalf("a verdict given again left %d verdicts", len(m.verdicts))
+		t.Fatalf("updating existing verdict resulted in %d entries", len(m.verdicts))
 	}
 	m.keep("reader", map[string]verdict{"one more": {}})
 	if _, ok := m.verdicts["one more"]; !ok || len(m.verdicts) != 1 {
-		t.Fatalf("a verdict past the budget left %d verdicts", len(m.verdicts))
+		t.Fatalf("overflow eviction resulted in %d entries", len(m.verdicts))
 	}
 	m.keep("other reader", map[string]verdict{"a": {}, "b": {}})
 	if m.key != "other reader" || len(m.verdicts) != 2 {
-		t.Fatalf("another reader's verdicts left %d verdicts under %q", len(m.verdicts), m.key)
+		t.Fatalf("key switch resulted in %d entries under key %q", len(m.verdicts), m.key)
 	}
-	// A verdict another reader gave is not given for this one
+	// Cached verdicts from another reader key are not reused.
 	got, err := m.judged(t.Context(), func() *detect.Reader { return detect.New(detect.Options{Profile: "default"}) }, []string{"a"})
 	if err != nil || len(got) != 1 || m.key == "other reader" {
-		t.Fatalf("a command another reader judged gave %v, %v, under %q", got, err, m.key)
+		t.Fatalf("judged with new reader key returned got=%v, err=%v, key=%q", got, err, m.key)
 	}
 }

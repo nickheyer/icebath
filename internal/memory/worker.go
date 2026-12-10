@@ -7,32 +7,31 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Bounds of the calls of an outside service, alpha's
+// Operational limits for external memory service calls and shutdown draining.
 const (
-	// Longest Close waits for the work queued for the services before it lets the rest go
+	// drainBound is the maximum time Close waits for queued service tasks before dropping remaining work.
 	drainBound = 5 * time.Second
-	// A call in the background running longer than this counts as stuck
+	// stall is the duration after which a background service call is considered stuck.
 	stall = 30 * time.Second
-	// New calls stop once this many calls started since the last that answered are overdue
+	// mostStuck is the number of overdue calls that triggers the circuit breaker.
 	mostStuck = 4
-	// While calls are stopped one goes through every so long, to see whether the service answers again
+	// probeEvery is the interval between probe calls allowed through while the circuit breaker is open.
 	probeEvery = time.Minute
-	// Most calls in flight for one service of one profile, those left running past their bound among them
+	// mostInFlight caps concurrent in-flight calls (including timed-out calls) per profile and service.
 	mostInFlight = 16
 )
 
-// Service of a profile a gate admits calls of
+// gateKey identifies a per-profile, per-service circuit breaker bucket.
 type gateKey struct {
 	profile, service string
 }
 
-// A call the gate admitted: when it started and when it is overdue
+// gateCall tracks the start time and deadline of an admitted call.
 type gateCall struct {
 	start, deadline time.Time
 }
 
-// Admission of one kind of call of the outside services, by profile and service: a service whose calls keep running past their bound is
-// asked no more, but for one call every so often, until one answers
+// gate implements a per-profile, per-service circuit breaker for overdue external memory calls.
 type gate struct {
 	mu      sync.Mutex
 	calls   map[gateKey]map[uint64]gateCall
@@ -46,8 +45,8 @@ func newGate() *gate {
 		skipped: map[gateKey]int{}}
 }
 
-// Admits the call under the token, overdue past the bound, false when the gate is shut. With how many calls are stuck and how many the
-// gate skipped in a row
+// enter attempts to admit a call under token with timeout bound.
+// Returns (admitted, stuckCount, consecutiveSkippedCount).
 func (g *gate) enter(key gateKey, token uint64, bound time.Duration) (bool, int, int) {
 	now := time.Now()
 	g.mu.Lock()
@@ -89,7 +88,7 @@ func (g *gate) enter(key gateKey, token uint64, bound time.Duration) (bool, int,
 	return true, stuck, 0
 }
 
-// The call of the token ended, ok when it answered: a key with no call left is forgotten
+// leave marks the call for token complete, updating lastOK if ok is true and cleaning up empty buckets.
 func (g *gate) leave(key gateKey, token uint64, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -110,7 +109,7 @@ func (g *gate) leave(key gateKey, token uint64, ok bool) {
 	delete(g.skipped, key)
 }
 
-// Calls of the profile's services that are stuck now, and those the gate skipped in a row
+// standing returns total stuck calls and skipped-call counts across all services for profile.
 func (g *gate) standing(profile string) (stuck, skipped int) {
 	now := time.Now()
 	g.mu.Lock()
@@ -130,7 +129,7 @@ func (g *gate) standing(profile string) (stuck, skipped int) {
 	return stuck, skipped
 }
 
-// States of a task of a worker
+// Worker task lifecycle states.
 const (
 	taskPending = iota
 	taskRunning
@@ -138,7 +137,7 @@ const (
 	taskCancelled
 )
 
-// One task of a worker, and what it is: a write of what a session did, or a recall readied for the next turn
+// task represents a queued write or background prefetch operation on a profile worker.
 type task struct {
 	run   func()
 	kind  string
@@ -146,7 +145,7 @@ type task struct {
 	over  chan struct{}
 }
 
-// Whether the task ran or was let go
+// ended reports whether the task has finished or been cancelled.
 func (t *task) ended() bool {
 	select {
 	case <-t.over:
@@ -156,14 +155,13 @@ func (t *task) ended() bool {
 	}
 }
 
-// Kinds of the tasks of a worker
+// Worker task kinds.
 const (
 	writeTask    = "write"
 	prefetchTask = "prefetch"
 )
 
-// One worker of a profile that runs its tasks one at a time in the order they came, so the service hears what a session did in order: it
-// starts with the first task and ends once shut and its queue is empty
+// worker executes queued tasks sequentially for a single profile, starting on first submission and exiting once shut and drained.
 type worker struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -179,7 +177,7 @@ func newWorker() *worker {
 	return w
 }
 
-// Queues the task, false once the worker is shut
+// submit enqueues a task, returning false if the worker is closed.
 func (w *worker) submit(run func(), kind string) (*task, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -225,7 +223,7 @@ func (w *worker) work() {
 	}
 }
 
-// Takes no more tasks. Those queued still run
+// shut marks the worker closed so no new tasks are accepted while queued tasks drain.
 func (w *worker) shut() {
 	w.mu.Lock()
 	w.closed = true
@@ -233,7 +231,7 @@ func (w *worker) shut() {
 	w.mu.Unlock()
 }
 
-// Lets go of a task that has not started, false once it runs or ran
+// cancel cancels a pending task before it starts, returning false if already running or done.
 func (w *worker) cancel(t *task) bool {
 	w.mu.Lock()
 	if t.state != taskPending {
@@ -247,7 +245,7 @@ func (w *worker) cancel(t *task) bool {
 	return true
 }
 
-// Tasks queued or running
+// tasks returns all currently pending or running tasks.
 func (w *worker) tasks() []*task {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -258,20 +256,20 @@ func (w *worker) tasks() []*task {
 	return out
 }
 
-// Runs the work, a panic of a service told rather than ending the worker
+// recovered executes work and logs any panic instead of crashing the worker goroutine.
 func recovered(work func()) {
 	defer func() {
 		if failure := recover(); failure != nil {
-			log.Warn().Interface("panic", failure).Msg("a memory service call panicked")
+			log.Warn().Interface("panic", failure).Msg("memory service call panicked")
 		}
 	}()
 	work()
 }
 
-// How the last close of memory let go of the work queued for the services
+// Drain reports the outcome of draining profile workers during Memory.Close.
 type Drain struct {
-	// drained, or timed out with work let go
+	// Status is "drained" or "timed out".
 	Status string
-	// Writes and recalls that never ran, and tasks still running when the bound passed
+	// Counts of dropped writes, dropped prefetches, and tasks still running after drainBound.
 	Writes, Prefetches, Running int
 }

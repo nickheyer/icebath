@@ -2,19 +2,19 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Name is the Signal platform identifier.
 const Name = "signal"
 
-// Settings each profile has for its Signal account, which a signal-cli of the user's own keeps
+// Signal configuration keys.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Address signal-cli serves its HTTP API at
+	// Base URL for the signal-cli HTTP daemon.
 	HTTPURL = Key + ".http_url"
-	// Phone number of the account signal-cli is signed in to
+	// Registered Signal account phone number.
 	Account = Key + ".account"
-	// Stories people post are left unread
+	// Whether to ignore incoming Signal stories.
 	IgnoreStories = Key + ".ignore_stories"
 )
 
-// Address signal-cli serves at when started as its documentation shows
+// DefaultURL is the default signal-cli HTTP daemon address.
 const DefaultURL = "http://127.0.0.1:8080"

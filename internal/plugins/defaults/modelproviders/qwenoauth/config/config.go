@@ -11,11 +11,11 @@ const (
 	BaseURLEnv = "QWEN_BASE_URL"
 )
 
-// Fields of an account, below its name
+// Account credential fields stored under the account name.
 const (
 	AccessToken  = "access_token"
 	RefreshToken = "refresh_token"
 	ResourceURL  = "resource_url"
-	// When the access token expires, in Unix milliseconds
+	// Expiry stores token expiration in Unix milliseconds.
 	Expiry = "expiry"
 )

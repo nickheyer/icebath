@@ -11,27 +11,25 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// KeepWait is the longest the bookkeeping of a helper call that answered may take, its price looked up and its usage stored, whatever
-// stopped the caller
+// KeepWait bounds post-call usage pricing and persistence so cancelled callers do not hang.
 const KeepWait = 10 * time.Second
 
-// What the calls of one task of a profile took in this process, on every route they answered on
+// Spent summarizes completed auxiliary calls for a task (and optional caller label) within a profile.
 type Spent struct {
 	Task string
-	// Whom the calls were made for under a task several share, such as an extension asking through the task of questions of extensions;
-	// empty for the task's own calls
+	// For identifies the caller sharing a common task (for example, an extension name); empty for direct task calls.
 	For string
-	// Calls that answered, and the tokens they took
+	// Calls and aggregated token usage.
 	Calls int
 	Usage provider.Usage
-	// USD of the calls whose price is known, and how many answered on a route with no known price
+	// Total known cost in USD and count of calls with unknown pricing.
 	USD      float64
 	Unpriced int
-	// Tier the last call that answered was served at, by its name in the answer, such as flex. Empty where the answer named none
+	// Served records the service tier reported by the most recent call (for example, "flex"), or empty if unreported.
 	Served string
 }
 
-// The calls of one task of a profile as they are counted, and the tier the last of them was served at
+// tally accumulates call counts, token usage, cost, and last-seen tier.
 type tally struct {
 	calls, unpriced int
 	usage           provider.Usage
@@ -43,14 +41,13 @@ type tallyKey struct {
 	profile, task, of string
 }
 
-// Tallies of the calls of every task of every profile that answered in this process
+// tallies stores per-process auxiliary usage keyed by profile, task, and caller.
 type tallies struct {
 	mu   sync.Mutex
 	kept map[tallyKey]*tally
 }
 
-// Counts one call of the task that answered for the profile of the settings, made for whom of is, with the tokens it took and what they
-// cost on the route
+// spend records a completed call's usage and estimated cost under cfg's profile.
 func (a *Auxiliary) spend(ctx context.Context, cfg *config.Config, task, of string, route provider.Route, usage *provider.Usage) {
 	used := provider.Usage{}
 	if usage != nil {
@@ -78,13 +75,13 @@ func (a *Auxiliary) spend(ctx context.Context, cfg *config.Config, task, of stri
 	}
 }
 
-// Adds another tally to this one
+// add merges another tally into t.
 func (t *tally) add(other *tally) {
 	t.calls, t.unpriced, t.usd = t.calls+other.calls, t.unpriced+other.unpriced, t.usd+other.usd
 	t.usage = t.usage.Add(other.usage)
 }
 
-// Counts a call of the task that answered for the host the registry is part of. Nothing for tasks of no host
+// spend delegates usage recording to the attached Auxiliary host, if any.
 func (r *Registry) spend(ctx context.Context, cfg *config.Config, task, of string, route provider.Route, usage *provider.Usage) {
 	if r == nil || r.host == nil || cfg == nil {
 		return
@@ -92,8 +89,7 @@ func (r *Registry) spend(ctx context.Context, cfg *config.Config, task, of strin
 	r.host.spend(ctx, cfg, task, of, route, usage)
 }
 
-// What the calls of each task of the profile of the settings took in this process, by the task's name and whom they were made for; tasks
-// that made none left out
+// Spent returns per-task usage summaries for cfg's profile, sorted by task and caller.
 func (a *Auxiliary) Spent(cfg *config.Config) []Spent {
 	a.spent.mu.Lock()
 	defer a.spent.mu.Unlock()
@@ -108,7 +104,7 @@ func (a *Auxiliary) Spent(cfg *config.Config) []Spent {
 	return out
 }
 
-// Every profile's tallies, for the measures of the calls, by profile then task, the calls of a task made for others summed with its own
+// Tallied returns per-profile usage summaries aggregated across callers per task.
 func (a *Auxiliary) Tallied() map[string][]Spent {
 	a.spent.mu.Lock()
 	defer a.spent.mu.Unlock()
@@ -131,7 +127,7 @@ func (a *Auxiliary) Tallied() map[string][]Spent {
 	return out
 }
 
-// Lets go of the tallies of a deleted profile
+// Delete drops usage tallies for a deleted profile.
 func (a *Auxiliary) Delete(profile string) error {
 	a.spent.mu.Lock()
 	defer a.spent.mu.Unlock()
@@ -143,7 +139,7 @@ func (a *Auxiliary) Delete(profile string) error {
 	return nil
 }
 
-// Moves the tallies of a profile to its new name once it was renamed. It says nothing of what it moved
+// Move migrates usage tallies from old profile name to renamed.
 func (a *Auxiliary) Move(old, renamed string) ([]string, error) {
 	a.spent.mu.Lock()
 	defer a.spent.mu.Unlock()

@@ -2,14 +2,14 @@ package transport
 
 import "github.com/nickheyer/icebath/v2/internal/provider"
 
-// Sends one event on to the consumer of a stream, when there is one
+// Say emits a single stream event if fn is non-nil.
 func Say(fn provider.StreamFunc, kind provider.EventKind, text string) {
 	if fn != nil {
 		_ = fn(provider.StreamEvent{Kind: kind, Text: text})
 	}
 }
 
-// Sends a reply that came whole on as the events a stream would have given: its reasoning, its text and its tool calls
+// Replay emits reasoning, text, and tool-start events for a completed response.
 func Replay(response *provider.Response, fn provider.StreamFunc) error {
 	if fn == nil || response == nil || response.Message == nil {
 		return nil

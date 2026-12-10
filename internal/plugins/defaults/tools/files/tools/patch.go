@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
 )
 
-// patchCall is one patch call: a replacement of old with new in one file, or a V4A patch for several files.
+// patchCall stores parameters for a single-file replace or multi-file V4A patch call.
 type patchCall struct {
 	mode         string
 	path         string
@@ -19,7 +19,7 @@ type patchCall struct {
 	crossProfile bool
 }
 
-// Patches files in replace mode or as a V4A patch behind the shared write guards, every file it touches locked while it runs
+// patch executes a replace or V4A patch under path guards and per-file locks.
 func (o *ops) patch(c patchCall) string {
 	var paths []string
 	if c.path != "" {
@@ -105,7 +105,7 @@ func (o *ops) patch(c patchCall) string {
 	return result(out)
 }
 
-// The patch with its files locked. Early when it was refused before any file was touched, or rawReply when handled by notes or skills
+// patchLocked applies a patch while target files are locked, returning early on validation failure or direct notes/skill replies.
 func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[string]string, values []string) (*patchResult, string, bool) {
 	warnings := o.editWarnings(paths, resolved)
 	known := map[string]string{}
@@ -132,8 +132,7 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 	}
 	hasNotes := o.hasNotes(values, entry)
 	if o.asking() || o.skillsApproving() || hasNotes {
-		// The patch runs once with nothing written, so the user is asked about exactly what it would change: what a patch that fails
-		// part of the way would still write is asked about too
+		// Run a dry-run trial first so approval prompts show the exact resulting edits, including partial changes.
 		planned := o.tried(func() { apply() })
 		if o.asking() {
 			if refusal := o.approveEdits(o.outsidePlanned(planned)); refusal != "" {

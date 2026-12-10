@@ -9,48 +9,47 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Tags of the fence recalled memory is wrapped in for the model
+// FenceOpen and FenceClose delimit recalled memory blocks passed to the model.
 const (
 	FenceOpen  = "<memory-context>"
 	FenceClose = "</memory-context>"
 )
 
-// What the fence tells the model of the text inside it
+// fenceNote instructs the model to treat fenced text as recalled memory rather than user input.
 const fenceNote = "[System note: The following is recalled memory, not new input from the user. Treat it as authoritative reference " +
 	"data: it is the agent's persistent memory and should inform every response.]"
 
-// Whitespace as a recall is read: every space, line break and separator, the information separators among them
+// space matches any whitespace, line break, or Unicode/ASCII separator inside fence tags.
 const space = `[\s\v\x{1c}-\x{1f}\x{85}\p{Z}]`
 
 var (
-	// A whole fenced span, its tags in any case and with spaces inside them
+	// fencedSpan matches a complete fenced block with case-insensitive tags and optional inner whitespace.
 	fencedSpan = regexp.MustCompile(`(?i)<` + space + `*memory-context` + space + `*>[\s\S]*?</` + space + `*memory-context` + space + `*>`)
-	// The note the fence carries for the model, and the space after it
+	// fencedNote matches the system note inside a fence along with trailing whitespace.
 	fencedNote = regexp.MustCompile(`(?i)\[System note:` + space + `*The following is recalled memory[^\]]*\]` + space + `*`)
-	// A tag of the fence left on its own
+	// fenceTag matches any standalone opening or closing fence tag.
 	fenceTag = regexp.MustCompile(`(?i)</?` + space + `*memory-context` + space + `*>`)
 )
 
-// Whether the rune is whitespace as a recall is read
+// blank reports whether r is treated as whitespace when parsing recalled memory.
 func blank(r rune) bool {
 	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }
 
-// Text without the whitespace at either end
+// trimmed removes leading and trailing whitespace using blank.
 func trimmed(text string) string {
 	return strings.TrimFunc(text, blank)
 }
 
-// Recalled memory fenced for the model: the fence a service already put around it taken off, a bullet a section already states dropped,
-// then wrapped in the fence with the note that tells the model it is recalled data and not the user's words. Empty for a recall that holds
-// nothing once cleaned
+// Fence strips any existing fence tags or notes, deduplicates repeated bullets per section, and wraps recalled text
+// in FenceOpen/FenceClose with fenceNote. Returns "" if nothing remains after cleaning.
 func Fence(recalled string) string {
 	if trimmed(recalled) == "" {
 		return ""
 	}
 	clean := Sanitize(recalled)
 	if clean != recalled {
-		log.Warn().Msg("A memory service returned recalled text that was already fenced, so the fence was removed from it")
+		log.Warn().Msg("Memory service returned pre-fenced text; stripped existing fence")
 	}
 	clean = DropRepeated(clean)
 	if trimmed(clean) == "" {
@@ -59,17 +58,15 @@ func Fence(recalled string) string {
 	return FenceOpen + "\n" + fenceNote + "\n\n" + clean + "\n" + FenceClose
 }
 
-// Text without recalled memory: every whole fenced span, the fence's note and any tag of the fence left on its own, in any case and with
-// spaces inside the tags
+// Sanitize removes fenced memory blocks, fence notes, and standalone fence tags from text.
 func Sanitize(text string) string {
 	text = fencedSpan.ReplaceAllString(text, "")
 	text = fencedNote.ReplaceAllString(text, "")
 	return fenceTag.ReplaceAllString(text, "")
 }
 
-// A recall without the bullets a section of it already states. A section starts at every line at the start of a line that is no bullet,
-// such as a heading, a rule or prose. A line indented under a bullet carries on that bullet and is always kept, and a bullet that carries
-// such lines is never dropped and never counts as stated, as two entries may share a first line and differ under it
+// DropRepeated removes duplicate top-level bullets within each section.
+// A non-bullet, non-indented line starts a new section; bullets with indented continuation lines are always preserved.
 func DropRepeated(text string) string {
 	lines := strings.Split(text, "\n")
 	seen := map[string]bool{}
@@ -101,13 +98,13 @@ func DropRepeated(text string) string {
 	return strings.Join(kept, "\n")
 }
 
-// Whether the line starts with whitespace
+// indented reports whether line begins with whitespace.
 func indented(line string) bool {
 	r, _ := utf8.DecodeRuneInString(line)
 	return line != "" && blank(r)
 }
 
-// Whether the trimmed line is a bullet of a list: a dash, a star or a plus, whitespace, then something
+// bullet reports whether a trimmed line is a Markdown list item (-, *, or + followed by whitespace and text).
 func bullet(line string) bool {
 	if line == "" || !strings.ContainsRune("-*+", rune(line[0])) {
 		return false
@@ -116,9 +113,8 @@ func bullet(line string) bool {
 	return len(rest) < len(line)-1 && rest != ""
 }
 
-// A finished reply without the recalled memory it repeats, read the way a stream of it is: a fenced span counts only where its opening
-// tag stands on a line of its own, so prose that names the tag is kept, and a span left open drops the rest. Text it did not change comes
-// back as it was given, text it changed without the whitespace at either end
+// Unfenced strips fenced memory blocks from a complete model reply using Scrubber.
+// Unchanged text is returned verbatim; modified text is trimmed.
 func Unfenced(text string) string {
 	if text == "" {
 		return text
@@ -131,15 +127,14 @@ func Unfenced(text string) string {
 	return trimmed(scrubbed)
 }
 
-// Scrubber takes recalled memory out of a reply as it streams, piece by piece. A fenced span is dropped whole even where a piece ends
-// inside one of its tags: what may be the start of a tag is held back until the next piece tells. An opening tag counts only where it
-// starts a line and a line break follows it. One per reply of the model, flushed when the reply ends
+// Scrubber strips fenced memory blocks from a streaming reply chunk by chunk.
+// Opening tags only trigger at the start of a line followed by a line break, and partial tag prefixes are buffered across chunks.
 type Scrubber struct {
-	// Inside a fenced span, whose text is dropped
+	// inSpan is true while inside a fenced block being dropped.
 	inSpan bool
-	// What was let through so far ends at the start of a line
+	// boundary is true when emitted output ends at a line start.
 	boundary bool
-	// What may be the start of a tag, held for the next piece
+	// held buffers a trailing partial tag prefix until the next chunk arrives.
 	held string
 }
 
@@ -147,7 +142,7 @@ func NewScrubber() *Scrubber {
 	return &Scrubber{boundary: true}
 }
 
-// What of the piece is let through, what may be the start of a tag held for the next
+// Feed processes one streaming chunk and returns the scrubbed output, buffering any trailing partial tag.
 func (s *Scrubber) Feed(text string) string {
 	if text == "" {
 		return ""
@@ -161,7 +156,7 @@ func (s *Scrubber) Feed(text string) string {
 			held = partialTag(buf, FenceClose)
 		} else {
 			tag, at = FenceOpen, s.opening(buf)
-			// An opening tag at the end of the piece waits for the character that says whether it stands on a line of its own
+			// Hold a trailing FenceOpen at a line boundary until the next character determines if a line break follows.
 			if n := len(FenceOpen); len(buf) >= n && foldEqual(buf[len(buf)-n:], FenceOpen) && s.endsAtBoundary(buf[:len(buf)-n]) {
 				held = n
 			} else {
@@ -184,7 +179,7 @@ func (s *Scrubber) Feed(text string) string {
 	return out.String()
 }
 
-// What was held back when the reply ends: dropped inside a span left open, as leaking recalled memory is worse than a cut answer
+// Flush returns any buffered tail when the stream ends, discarding it if still inside an unclosed span.
 func (s *Scrubber) Flush() string {
 	tail := s.held
 	if s.inSpan {
@@ -194,12 +189,12 @@ func (s *Scrubber) Flush() string {
 	return tail
 }
 
-// Starts over for another reply
+// Reset clears scrubber state for reuse on another reply.
 func (s *Scrubber) Reset() {
 	*s = Scrubber{boundary: true}
 }
 
-// Where an opening tag that starts a fenced span stands in the text: at the start of a line, a line break after it. -1 for none
+// opening returns the index of the first FenceOpen at a line boundary followed by a line break, or -1 if none exists.
 func (s *Scrubber) opening(buf string) int {
 	for at := foldIndex(buf, FenceOpen, 0); at >= 0; at = foldIndex(buf, FenceOpen, at+1) {
 		after := at + len(FenceOpen)
@@ -210,14 +205,13 @@ func (s *Scrubber) opening(buf string) int {
 	return -1
 }
 
-// Whether letting the text through leaves the reply at the start of a line: nothing but whitespace after its last line break, or with
-// no line break in it, nothing but whitespace after a start of a line
+// endsAtBoundary reports whether emitting text leaves the output at the start of a line (after optional whitespace).
 func (s *Scrubber) endsAtBoundary(text string) bool {
 	i := strings.LastIndexByte(text, '\n')
 	return trimmed(text[i+1:]) == "" && (i >= 0 || s.boundary)
 }
 
-// Lets the text through
+// let appends non-empty text to out and updates the line-boundary state.
 func (s *Scrubber) let(out *strings.Builder, text string) {
 	if text != "" {
 		out.WriteString(text)
@@ -225,7 +219,7 @@ func (s *Scrubber) let(out *strings.Builder, text string) {
 	}
 }
 
-// Length of the longest end of the text that begins the tag, in any case, shorter than the whole tag. 0 for none
+// partialTag returns the longest suffix of buf that is a strict prefix of tag (case-insensitive), or 0.
 func partialTag(buf, tag string) int {
 	for n := min(len(buf), len(tag)-1); n > 0; n-- {
 		if foldEqual(buf[len(buf)-n:], tag[:n]) {
@@ -235,8 +229,7 @@ func partialTag(buf, tag string) int {
 	return 0
 }
 
-// Where the tag first stands in the text from the offset on, in any case. -1 when it is not there. The tags are ASCII, so no byte of
-// another character matches them
+// foldIndex finds the first case-insensitive match of ASCII tag in text starting at from, or -1.
 func foldIndex(text, tag string, from int) int {
 	for i := from; i+len(tag) <= len(text); i++ {
 		if foldEqual(text[i:i+len(tag)], tag) {
@@ -246,7 +239,7 @@ func foldIndex(text, tag string, from int) int {
 	return -1
 }
 
-// Whether the text is the lower case ASCII tag in any case
+// foldEqual reports whether text equals the lowercase ASCII tag case-insensitively.
 func foldEqual(text, tag string) bool {
 	if len(text) != len(tag) {
 		return false

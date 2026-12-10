@@ -4,54 +4,49 @@ package icebath.packages.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// The programs icebath keeps for its features on the machine its server runs on. Every profile of that machine runs the one copy of each,
-// at the version pinned for all of them. What each profile removed and uses, its past runs and their logs are its own
+// Manages shared binaries and Python package sets on the server machine.
+// Installations and pinned versions are shared across profiles, while active usage, removals, run history, and logs are tracked per profile.
 service PackageService {
-  // Every program and Python set with how it stands on this machine and what the profile chose of it, under the feature that needs it
+  // Lists all programs and Python package sets with machine status, profile selection, and owning feature.
   rpc List(ListRequest) returns (ListResponse);
-  // Installs programs and Python sets by name, which the profile uses from then on, otherwise the programs icebath needs and the defaults the
-  // profile did not remove
+  // Installs specified programs and Python package sets for the profile, or defaults and required programs if none are specified.
   rpc Install(InstallRequest) returns (stream Event);
-  // Removes programs and Python sets from the profile, its installs skipping a default it removed. What no other profile uses is deleted from
-  // this machine
+  // Removes programs and Python package sets from the profile, deleting machine files only when no other profile uses them.
   rpc Remove(RemoveRequest) returns (stream Event);
-  // Checks the programs and Python sets named, otherwise every installed one with the Python environments of the profile's features, installing
-  // again what no longer works
+  // Verifies specified programs and Python sets (or all installed items and feature environments if empty), reinstalling broken items.
   rpc Check(CheckRequest) returns (stream Event);
-  // What an update would change, looked up without changing anything
+  // Checks for available updates without modifying the machine.
   rpc Updates(UpdatesRequest) returns (UpdatesResponse);
-  // Moves programs to the newest versions upstream offers and installs them, and Python sets to the newest packages they allow. With no names
-  // every program, then the Python sets built with older versions and the packages the profile's features installed
+  // Updates specified programs and Python sets to the latest compatible versions, or all outdated items and feature packages if empty.
   rpc Update(UpdateRequest) returns (stream Event);
-  // Pins a program to a version and installs it, or puts back the version this build of icebath pins, or for a Python set the packages it
-  // pins
+  // Pins a program to a specific version and installs it, or resets a program or Python set to the build-pinned version.
   rpc Pin(PinRequest) returns (stream Event);
-  // Deletes downloads nothing uses, and old Python environments of the Python sets and of the profile's features
+  // Removes unused downloads and stale Python environments.
   rpc Clean(CleanRequest) returns (stream Event);
-  // Variables the installed programs give the programs that run them
+  // Returns environment variables exported by the installed programs.
   rpc Env(EnvRequest) returns (EnvResponse);
-  // Past runs the profile started, newest first
+  // Lists past package management runs for the profile, newest first.
   rpc History(HistoryRequest) returns (HistoryResponse);
-  // The whole output of a step of the profile's runs that failed, from its log
+  // Returns the full log output for a failed step in a profile run.
   rpc Log(LogRequest) returns (LogResponse);
 }
 
-// What shows a job's output: a terminal that redraws statuses in place, or plain lines
+// Output formatting options for streaming job events.
 message Terminal {
   bool live = 1;
-  // Columns of that terminal
+  // Terminal column width.
   int32 width = 2;
 }
 
-// How a line of a job reads
+// Severity or style hint for a streamed log line.
 enum Tone {
   TONE_UNSPECIFIED = 0;
-  // The heading of a step
+  // Step header.
   TONE_STEP = 1;
   TONE_GOOD = 2;
   TONE_WARN = 3;
   TONE_BAD = 4;
-  // Said by the way, such as where a file is
+  // Secondary informational detail, such as a file path.
   TONE_DIM = 5;
 }
 
@@ -60,76 +55,76 @@ message Line {
   Tone tone = 2;
 }
 
-// One step of a running job
+// Progress event from a streaming package operation.
 message Event {
   oneof kind {
-    // A line of what happened
+    // Log line describing an action or outcome.
     Line line = 1;
-    // What goes on now, shown in place of the last status until the next line
+    // Transient status text replacing the previous status until the next log line.
     string status = 2;
     Done done = 3;
   }
 }
 
-// How the job ended
+// Final completion status for a streaming job.
 message Done {
-  // It did all it was asked
+  // True if the operation completed successfully.
   bool ok = 1;
-  // A failure the job did not say as a line
+  // Error message if the failure was not already emitted as a log line.
   string error = 2;
 }
 
 message ListRequest {
-  // Profile whose choices the programs are listed with, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
-// Where a program stands on this machine
+// Installation state of a program on the machine.
 enum State {
   STATE_UNSPECIFIED = 0;
-  // Not installed
+  // Not installed.
   STATE_ABSENT = 1;
-  // Installed as this build of icebath pins it
+  // Installed at the build-pinned version.
   STATE_CURRENT = 2;
-  // Installed at another version than its pin, or a Python set built with older versions
+  // Installed at a different version than pinned, or a Python set built with older package versions.
   STATE_OUTDATED = 3;
-  // Recorded as installed, but its files are gone or no longer run
+  // Marked as installed, but files are missing or non-functional.
   STATE_BROKEN = 4;
-  // No build of it for this machine
+  // No compatible build exists for this platform.
   STATE_UNSUPPORTED = 5;
 }
 
-// A program icebath downloads for a feature, or a set of Python packages a feature runs in
+// Managed binary or Python package set for a feature.
 message Program {
-  // Name it installs by, and what a user calls it
+  // Package identifier and display title.
   string name = 1;
   string title = 2;
-  // What it does, and the feature that needs it, the heading it is listed under
+  // Short description and the owning feature section title.
   string about = 3;
   string feature = 4;
   State state = 5;
-  // Why it can't be installed on this machine, empty when it can
+  // Reason this package cannot be installed on this machine, if unsupported.
   string unsupported = 6;
-  // A set of Python packages rather than a program of its own: installed, updated and removed, never pinned to a version
+  // True for a Python package set (cannot be pinned to a single version).
   bool python = 7;
-  // Version installed, empty when none is
+  // Currently installed version, if installed.
   string version = 8;
-  // Version pinned, the one an install brings, empty when none is
+  // Active pinned version used during installation, if any.
   string pinned = 9;
-  // Version this build of icebath pins, which a pin of the user's own replaces
+  // Default version pinned by this icebath build, unless overridden by a user pin.
   string build = 10;
-  // Installed only when asked for, and installed with the others though optional
+  // Optional and default installation flags.
   bool optional = 11;
   bool default = 12;
-  // A default the profile removed, which its installs skip
+  // True if this default package was explicitly removed by the profile.
   bool removed = 13;
-  // What is installed that needs it, as a user calls each, which keeps it from being removed
+  // Display names of installed dependents blocking removal.
   repeated string needed_by = 14;
-  // The profile uses it: icebath needs it, it is a default the profile kept, or the profile installed it or a feature of it ran it
+  // True if used by the profile (required, kept default, explicitly installed, or used by a feature).
   bool used = 15;
-  // Another profile uses it, so removing it from this one keeps it on this machine
+  // True if another profile also uses this package, preventing machine-wide deletion.
   bool shared = 16;
-  // A Python set worked out again for newer packages than this build pins
+  // True if this Python set was resolved to newer packages than the build-pinned versions.
   bool updated = 17;
 }
 
@@ -138,10 +133,10 @@ message ListResponse {
 }
 
 message InstallRequest {
-  // Profile the programs are installed for, whose settings the downloads go out with, the one in use when empty
+  // Target profile for installation and download settings; defaults to the active profile if empty.
   string profile = 1;
   Terminal terminal = 2;
-  // Programs and Python sets, by name. None for the programs icebath needs and the defaults the profile did not remove
+  // Program and Python set names to install; installs required and non-removed defaults if empty.
   repeated string names = 3;
 }
 
@@ -154,45 +149,43 @@ message RemoveRequest {
 message CheckRequest {
   string profile = 1;
   Terminal terminal = 2;
-  // Programs and Python sets to check, by name. None for every installed one and the Python environments of the profile's features
+  // Program and Python set names to check; checks all installed items and feature environments if empty.
   repeated string names = 3;
 }
 
 message UpdatesRequest {
   string profile = 1;
-  // Programs and Python sets to look up, every program a user can update when empty
+  // Program and Python set names to check for updates; checks all updatable programs if empty.
   repeated string names = 2;
 }
 
-// What an update would move one program to on the machine the server runs on, whose pins are its own
+// Available update details for a single program on the server.
 message Newer {
   string name = 1;
-  // Version pinned now, empty when none is, and the newest upstream offers
+  // Current pinned version (if any) and latest upstream version.
   string pinned = 2;
   string newest = 3;
-  // Upstream rebuilt the version pinned, so it stays and takes the newer downloads
+  // True if upstream republished the currently pinned version with updated artifacts.
   bool rebuilt = 4;
-  // Why its newest version could not be found, empty when it was
+  // Error message if checking the latest version failed.
   string failure = 5;
 }
 
 message UpdatesResponse {
-  // Programs that would move, and those whose newest version could not be found
+  // Programs with available updates or lookup failures.
   repeated Newer programs = 1;
-  // Python sets an update installs again, as a user calls them: those named, worked out again for the newest packages they allow, otherwise
-  // those built with older versions than icebath pins now
+  // Display names of Python sets that would be resolved and reinstalled.
   repeated string sets = 2;
-  // Python packages the profile's features installed in environments of their own, moved to the newest their requirements allow
+  // Feature Python environments with packages eligible for upgrade within constraints.
   repeated string environments = 3;
-  // Node packages the profile's features installed, updated in the folders they are in
+  // Directories containing feature Node packages that would be updated.
   repeated string node = 4;
 }
 
 message UpdateRequest {
   string profile = 1;
   Terminal terminal = 2;
-  // Programs and Python sets to update. When empty every program, the Python sets built with older versions and the packages the profile's
-  // features installed
+  // Programs and Python sets to update; updates all programs, outdated sets, and feature packages if empty.
   repeated string names = 3;
 }
 
@@ -200,7 +193,7 @@ message PinRequest {
   string profile = 1;
   Terminal terminal = 2;
   string name = 3;
-  // Version to pin, empty to put back the one this build pins, or the packages it pins for a Python set
+  // Target version to pin; empty resets to the build-pinned version or packages.
   string version = 4;
 }
 
@@ -210,7 +203,7 @@ message CleanRequest {
 }
 
 message EnvRequest {
-  // Programs whose variables are composed, every pinned one when empty
+  // Program names for merging environment variables; uses all pinned programs if empty.
   repeated string names = 1;
 }
 
@@ -222,7 +215,7 @@ message HistoryRequest {
   string profile = 1;
 }
 
-// What a run changed
+// Operation type for a historical run.
 enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_INSTALL = 1;
@@ -233,30 +226,30 @@ enum Kind {
   KIND_CLEAN = 6;
 }
 
-// One thing a run did to one program
+// Outcome of a single program step within a run.
 message Step {
-  // What a user calls what it was about
+  // Display name of the target program.
   string name = 1;
   bool ok = 2;
-  // What happened, such as the version it moved to, or why it failed
+  // Outcome details, such as the new version or failure reason.
   string detail = 3;
-  // File holding the whole output of what failed, empty when there is none
+  // Log file path containing full output on failure, if any.
   string log = 4;
   google.protobuf.Timestamp at = 5;
 }
 
-// One run of an install, removal, check, update, pin or clean: what it was about, each step, its warnings and how it ended
+// Historical package operation record.
 message Run {
   Kind kind = 1;
   google.protobuf.Timestamp started = 2;
-  // Unset when it did not finish
+  // Completion timestamp; unset if the run did not finish.
   google.protobuf.Timestamp finished = 3;
   bool ok = 4;
-  // Programs it was about, every one when empty
+  // Target package names; empty if the run targeted all packages.
   repeated string names = 5;
   repeated Step steps = 6;
   repeated string warnings = 7;
-  // Why it refused to install something, empty when it did not
+  // Reason the operation refused to install a package, if any.
   string refusal = 8;
 }
 
@@ -266,7 +259,7 @@ message HistoryResponse {
 
 message LogRequest {
   string profile = 1;
-  // File of the log, as a step names it
+  // Log file path as returned in a step record.
   string path = 2;
 }
 

@@ -8,8 +8,7 @@ import (
 	"golang.org/x/text/feature/plural"
 )
 
-// A key reads back as the text it was made of, whatever lines its English holds: only the plural mark makes a plural and only the marks of
-// a context at its end make a context, and a catalog of such keys says each text in its language
+// TestAKeyReadsBackAsItWasMade verifies catalog key round-tripping and multi-line lookups.
 func TestAKeyReadsBackAsItWasMade(t *testing.T) {
 	cases := []struct {
 		name                  string
@@ -17,29 +16,29 @@ func TestAKeyReadsBackAsItWasMade(t *testing.T) {
 		plural                bool
 		key                   string
 	}{
-		{name: "a text of two lines", english: "First line.\nSecond line.", key: "First line.\nSecond line."},
-		{name: "a plural", english: "%d files", one: "%d file", plural: true, key: "%d file ⟨plural⟩ %d files"},
-		{name: "a plural whose forms hold line breaks", english: "Removed %d files.\nThey are in the trash.",
+		{name: "two-line text", english: "First line.\nSecond line.", key: "First line.\nSecond line."},
+		{name: "plural", english: "%d files", one: "%d file", plural: true, key: "%d file ⟨plural⟩ %d files"},
+		{name: "multiline plural", english: "Removed %d files.\nThey are in the trash.",
 			one: "Removed %d file.\nIt is in the trash.", plural: true,
 			key: "Removed %d file.\nIt is in the trash. ⟨plural⟩ Removed %d files.\nThey are in the trash."},
-		{name: "a text with a context and a line break", english: "Off\nfor now", context: "state", key: "Off\nfor now ⟨state⟩"},
-		{name: "a text with the word of the mark as its context", english: "Off", context: "plural", key: "Off ⟨plural⟩"},
+		{name: "multiline text with context", english: "Off\nfor now", context: "state", key: "Off\nfor now ⟨state⟩"},
+		{name: "context matching plural delimiter", english: "Off", context: "plural", key: "Off ⟨plural⟩"},
 	}
 	for _, c := range cases {
 		key := Key(c.english, c.one, c.context, c.plural, false)
 		if key != c.key {
-			t.Errorf("%s: the key is %q, want %q", c.name, key, c.key)
+			t.Errorf("%s: got key %q, want %q", c.name, key, c.key)
 		}
 		english, one, context, plural := Parts(key)
 		if english != c.english || one != c.one || context != c.context || plural != c.plural {
-			t.Errorf("%s: %q reads back as %q, %q, %q, plural %v", c.name, key, english, one, context, plural)
+			t.Errorf("%s: Parts(%q) = (%q, %q, %q, %v)", c.name, key, english, one, context, plural)
 		}
 		if Marked(c.english) || Marked(c.one) || Marked(c.context) {
-			t.Errorf("%s: its English holds a mark of a key", c.name)
+			t.Errorf("%s: English contains key delimiter", c.name)
 		}
 	}
 	if !Marked("a ⟨b⟩") || !Marked("⟩") || Marked("a\nb") {
-		t.Error("Marked does not tell the characters the marks are made of")
+		t.Error("Marked failed to detect key delimiter characters")
 	}
 
 	catalog, err := Parse([]byte(`"First line.\nSecond line.": "Erste Zeile.\nZweite Zeile."
@@ -68,14 +67,12 @@ func TestAKeyReadsBackAsItWasMade(t *testing.T) {
 		{English.T("First line.\nSecond line."), "First line.\nSecond line."},
 	} {
 		if said.got != said.want {
-			t.Errorf("said %q, want %q", said.got, said.want)
+			t.Errorf("got %q, want %q", said.got, said.want)
 		}
 	}
 }
 
-// A percent sign starts a placeholder only where fmt reads a verb of an argument after it with no space among its flags, read as fmt's own
-// doPrintf reads a format: flags first, an argument in brackets, a width, a precision, one rune. Every other percent sign is a percent
-// sign, so a percentage is written as each language writes it and said as written
+// TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument verifies fmt placeholder parsing and literal percentage handling.
 func TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument(t *testing.T) {
 	for _, c := range []struct {
 		format string
@@ -109,21 +106,21 @@ func TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument(t *testing.T) {
 		{"failed: %w", []Verb{{1, "w"}}, 1},
 	} {
 		if got := Verbs(c.format); !slices.Equal(got, c.want) {
-			t.Errorf("%q holds the placeholders %v, want %v", c.format, got, c.want)
+			t.Errorf("Verbs(%q) = %v, want %v", c.format, got, c.want)
 		}
 		if got := Takes(c.format); got != c.takes {
-			t.Errorf("%q takes %d arguments, want %d", c.format, got, c.takes)
+			t.Errorf("Takes(%q) = %d, want %d", c.format, got, c.takes)
 		}
 	}
-	// What fmt itself writes for each format with the arguments it takes, a percent sign that starts no placeholder as it is written
+	// Verify rendered output matches fmt.Sprintf while preserving literal '%' signs.
 	for _, c := range []struct {
 		format string
 		args   []any
 		want   string
 	}{
 		{"%d%% done", []any{40}, "40% done"},
-		{"Caches go at 70% of the memory. At 88% icebath ends itself.", nil, "Caches go at 70% of the memory. At 88% icebath ends itself."},
-		{"Such as 80%: below it the work waits.", nil, "Such as 80%: below it the work waits."},
+		{"Caches flush at 70% of memory. At 88% icebath exits.", nil, "Caches flush at 70% of memory. At 88% icebath exits."},
+		{"For example 80%: below it tasks pause.", nil, "For example 80%: below it tasks pause."},
 		{"%d of them, 100%", []any{3}, "3 of them, 100%"},
 		{"%-5d|%5-d|", []any{7}, "7    |%5-d|"},
 		{"%[2]*[1]d|", []any{7, 4}, "   7|"},
@@ -132,13 +129,13 @@ func TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument(t *testing.T) {
 		{"no placeholder", []any{"left over"}, "no placeholder"},
 	} {
 		if got := T(c.format, c.args...).String(); got != c.want {
-			t.Errorf("%q says %q, want %q", c.format, got, c.want)
+			t.Errorf("T(%q) = %q, want %q", c.format, got, c.want)
 		}
 	}
 
-	catalog, err := Parse([]byte(`"Caches go and a dump is written at 70% of the memory icebath may use. At 88% icebath writes a dump and ends itself cleanly.": "Bei 70 % des Speichers, den icebath nutzen darf, werden die Caches geleert und ein Abbild geschrieben. Bei 88 % schreibt icebath ein Abbild und beendet sich sauber."
+	catalog, err := Parse([]byte(`"Caches flush and write a dump at 70% of the memory limit. At 88% icebath writes a dump and exits cleanly.": "Bei 70 % des Speicherlimits werden die Caches geleert und ein Abbild geschrieben. Bei 88 % schreibt icebath ein Abbild und beendet sich sauber."
 "The agent is warned when 80% of the time has passed.": "Der Agent wird gewarnt, wenn 80 % der Zeit vergangen sind."
-"Such as 80%: below it the work waits for the wall, above it the work runs.": "Etwa 80 %: darunter wartet die Arbeit auf die Wand, darüber läuft sie."
+"For example 80%: below it tasks wait, above it tasks run.": "Etwa 80 %: darunter warten Aufgaben, darüber laufen sie."
 "Below %s% of the limit": "Unter %s % des Limits"
 "%d%% done": "%d %% erledigt"
 "%s took %d of %d": "%[3]d, davon %[2]d: %[1]s"
@@ -148,7 +145,7 @@ func TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument(t *testing.T) {
 	}
 	for key, entry := range catalog {
 		if !Agree(key, entry.Text, plural.Other, false) {
-			t.Errorf("the German text for %q has different placeholders: %q", key, entry.Text)
+			t.Errorf("German translation for %q has mismatched placeholders: %q", key, entry.Text)
 		}
 	}
 	for _, c := range []struct {
@@ -167,23 +164,23 @@ func TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument(t *testing.T) {
 		{"%.f", "%.0f", plural.Other, false, true},
 	} {
 		if got := Agree(c.english, c.translation, c.form, c.plural); got != c.want {
-			t.Errorf("%q agrees with %q: %v, want %v", c.translation, c.english, got, c.want)
+			t.Errorf("Agree(%q, %q) = %v, want %v", c.english, c.translation, got, c.want)
 		}
 	}
 	german := New(Known{ID: "de", Endonym: "Deutsch", English: "German"}, catalog)
 	for _, said := range []struct{ got, want string }{
 		{german.Copy("", "The agent is warned when 80% of the time has passed."), "Der Agent wird gewarnt, wenn 80 % der Zeit vergangen sind."},
-		{german.Copy("", "Such as 80%: below it the work waits for the wall, above it the work runs."),
-			"Etwa 80 %: darunter wartet die Arbeit auf die Wand, darüber läuft sie."},
+		{german.Copy("", "For example 80%: below it tasks wait, above it tasks run."),
+			"Etwa 80 %: darunter warten Aufgaben, darüber laufen sie."},
 		{german.Copy("", "Below 70% of the limit"), "Unter 70 % des Limits"},
 		{german.Copy("", "Below a third% of the limit"), "Unter a third % des Limits"},
-		{german.Copy("", "Nothing holds 90% of this"), "Nothing holds 90% of this"},
+		{german.Copy("", "Unmatched 90% of limit"), "Unmatched 90% of limit"},
 		{german.T("%d%% done", 40), "40 % erledigt"},
 		{german.T("%s took %d of %d", "The run", 3, 9), "9, davon 3: The run"},
 		{german.T("The agent is warned when 80% of the time has passed."), "Der Agent wird gewarnt, wenn 80 % der Zeit vergangen sind."},
 	} {
 		if said.got != said.want {
-			t.Errorf("said %q, want %q", said.got, said.want)
+			t.Errorf("got %q, want %q", said.got, said.want)
 		}
 	}
 }

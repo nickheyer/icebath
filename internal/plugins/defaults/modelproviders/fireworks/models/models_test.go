@@ -17,12 +17,12 @@ func TestTheControlPlaneFillsTheListing(t *testing.T) {
 		map[string]any{"displayName": "no name"},
 	})
 	if len(control) != 1 {
-		t.Fatalf("the control plane rows are %+v", control)
+		t.Fatalf("Control returned %+v; want 1 row", control)
 	}
 	rows[0].Fill(control[0])
 	a := rows[0]
 	if a.Kind != "chat" || a.Tools != provider.Yes || a.Window != 131072 || a.Title != "Model A" || !a.Takes("image") ||
 		a.Repo != "vendor/model-a" || !a.Deprecated {
-		t.Errorf("the row is %+v", a)
+		t.Errorf("unexpected merged row: %+v", a)
 	}
 }

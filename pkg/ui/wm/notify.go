@@ -22,22 +22,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
-// noteState is how far the user has seen a notification.
+// noteState tracks whether the user has seen a notification.
 type noteState uint8
 
 const (
-	// noteShowing is a notification with its toast on screen, which the user may still see in full.
+	// noteShowing is actively displayed as a toast.
 	noteShowing noteState = iota
-	// noteUnseen is a possibly missed notification, which the bell counts.
+	// noteUnseen is unread and counted by the bell badge.
 	noteUnseen
-	// noteSeen is a notification the user has seen.
+	// noteSeen has been viewed in the tray or dismissed.
 	noteSeen
 )
 
-// maxNotes is the log's notification limit. The oldest notifications go first.
+// maxNotes caps the notification history length (oldest entries are dropped first).
 const maxNotes = 200
 
-// note is one notification in the log: its text, its level, its arrival time and its seen state. drawn caches its tray rows.
+// note is a logged notification entry with cached tray row rendering.
 type note struct {
 	text  string
 	level Level
@@ -46,7 +46,7 @@ type note struct {
 	drawn noteLook
 }
 
-// record adds a notification to the log and drops the oldest notifications past maxNotes.
+// record appends a notification and trims the log to maxNotes.
 func (m *Model) record(n *note) {
 	m.notes = append(m.notes, n)
 	if over := len(m.notes) - maxNotes; over > 0 {
@@ -55,7 +55,7 @@ func (m *Model) record(n *note) {
 	m.notesRev++
 }
 
-// removeNote takes one notification out of the log.
+// removeNote deletes n from the notification log.
 func (m *Model) removeNote(n *note) {
 	if i := slices.Index(m.notes, n); i >= 0 {
 		m.notes = slices.Delete(m.notes, i, i+1)
@@ -64,7 +64,7 @@ func (m *Model) removeNote(n *note) {
 	}
 }
 
-// seeAll marks every notification in the log seen.
+// seeAll marks all logged notifications as seen.
 func (m *Model) seeAll() {
 	for _, n := range m.notes {
 		n.state = noteSeen
@@ -72,7 +72,7 @@ func (m *Model) seeAll() {
 	m.owed = true
 }
 
-// unseen returns the unseen notification count and the most severe level among those notifications.
+// unseen returns the count and highest severity among unread notifications.
 func (m *Model) unseen() (int, Level) {
 	count, worst := 0, Info
 	for _, n := range m.notes {
@@ -84,17 +84,16 @@ func (m *Model) unseen() (int, Level) {
 	return count, worst
 }
 
-// Unseen returns the count of notifications the user may have missed, which the bell shows.
+// Unseen returns the number of unread notifications.
 func (m *Model) Unseen() int {
 	count, _ := m.unseen()
 	return count
 }
 
-// Silenced reports whether notifications only enter the log, without a toast.
+// Silenced reports whether toast popups are suppressed.
 func (m *Model) Silenced() bool { return m.silenced }
 
-// ToggleSilence turns toasts off or on. While they are off, notifications still enter the log and the bell counts them. The choice is
-// saved between runs with the layout.
+// ToggleSilence toggles toast popups while still logging notifications and updating the bell count; persisted with the layout.
 func (m *Model) ToggleSilence() tea.Cmd {
 	m.silenced = !m.silenced
 	m.reshaped = true
@@ -102,7 +101,7 @@ func (m *Model) ToggleSilence() tea.Cmd {
 	return nil
 }
 
-// silenceTitle returns the palette's title for the silence command, which says what it does now.
+// silenceTitle returns the localized palette label for the silence toggle.
 func (m *Model) silenceTitle() string {
 	if m.silenced {
 		return lang.Copy("command", "notify.silence", "undo", "Unsilence notifications")
@@ -110,7 +109,7 @@ func (m *Model) silenceTitle() string {
 	return lang.Copy("command", "notify.silence", "title", "Silence notifications")
 }
 
-// ClearNotifications removes every notification and the toasts showing them, and closes the tray.
+// ClearNotifications removes all notifications, dismisses active toasts, and closes the tray.
 func (m *Model) ClearNotifications() tea.Cmd {
 	for _, t := range m.liveToasts() {
 		m.dismissToast(t, toastTaken)
@@ -122,11 +121,10 @@ func (m *Model) ClearNotifications() tea.Cmd {
 	return tea.Batch(m.closeTray(), m.wake())
 }
 
-// bellMost is the bell's full count limit. A larger count shows as bellMost and a plus.
+// bellMost caps the numeric bell badge before displaying "99+".
 const bellMost = 99
 
-// bellCount returns the count the bell shows after its mark: the unseen notifications up to bellMost, then 99+, and empty while none is
-// unseen.
+// bellCount formats the bell badge count, capping at "99+" and returning "" for 0.
 func bellCount(n int) string {
 	switch {
 	case n <= 0:
@@ -137,7 +135,7 @@ func bellCount(n int) string {
 	return strconv.Itoa(n)
 }
 
-// bellGlyph returns the bell's mark, or the muted mark while toasts are silenced.
+// bellGlyph returns the active or muted bell icon.
 func (m *Model) bellGlyph() string {
 	if m.silenced {
 		return m.theme.Glyphs.Muted
@@ -145,14 +143,13 @@ func (m *Model) bellGlyph() string {
 	return m.theme.Glyphs.Bell
 }
 
-// bellWidth returns the columns the bell's box takes with its widest mark and its widest count, so the dials before it stay where they are
-// while the count comes and goes.
+// bellWidth returns the maximum bell badge width including margins and worst-case count.
 func (m *Model) bellWidth() int {
 	g := m.theme.Glyphs
 	return 1 + max(ansi.StringWidth(g.Bell), ansi.StringWidth(g.Muted)) + 1 + len(bellCount(bellMost+1)) + 1
 }
 
-// bellActualWidth returns the columns the bell's box takes right now (without reserving room for unseen counts when unseen == 0).
+// bellActualWidth returns the current bell badge width for the active unseen count.
 func (m *Model) bellActualWidth() int {
 	w := 1 + ansi.StringWidth(m.bellGlyph()) + 1
 	if count, _ := m.unseen(); count > 0 {
@@ -161,7 +158,7 @@ func (m *Model) bellActualWidth() int {
 	return w
 }
 
-// bellSlot returns the columns the bar keeps for the bell at its right end, and none when the fit removed the bell.
+// bellSlot returns the bar width reserved for the bell, or 0 if cut.
 func (m *Model) bellSlot() int {
 	if m.cut().bell {
 		return 0
@@ -169,12 +166,10 @@ func (m *Model) bellSlot() int {
 	return m.bellActualWidth()
 }
 
-// bellSlotX returns the bell slot's first column. The slot ends edgeX columns from the screen's right side.
+// bellSlotX returns the starting column of the bell slot.
 func (m *Model) bellSlotX() int { return m.width - m.edgeX() - m.bellSlot() }
 
-// bellBox returns the bell's first column and its width on the bar: a box with a blank at each end around the mark, and the count after a
-// blank while there is one, ending edgeX columns from the screen's right side. Its width is zero on a screen too narrow for it and when the
-// bar's fit removed it. Painting and the mouse both use it.
+// bellBox returns the bell's column and width on the bar, or (0, 0) if hidden or out of room.
 func (m *Model) bellBox() (x, w int) {
 	if m.cut().bell {
 		return 0, 0
@@ -186,9 +181,7 @@ func (m *Model) bellBox() (x, w int) {
 	return x, w
 }
 
-// paintBell draws the bell. Its mark is dim while every notification is seen, and otherwise bright, with the count after it in the most
-// severe unseen level's color. It is raised under the pointer like a dial, and tinted like the active chip while the tray is open. An open
-// field hides it.
+// paintBell renders the notification bell badge and unseen count unless covered by the open search field.
 func (m *Model) paintBell(buf screen) {
 	x, w := m.bellBox()
 	if w == 0 || m.underField(x, x+w) {
@@ -220,19 +213,18 @@ func (m *Model) paintBell(buf screen) {
 	m.write(buf, x, 0, " ", flat(st))
 }
 
-// trayItemExtra is the columns a tray item takes beside its mark lead and its text: a blank at each end of the item, so the text keeps off
-// the edges of the lit item, and a blank before its close mark with the mark. trayExtra adds the scrollbar's rail.
+// trayItemExtra is horizontal padding plus close icon around each tray item; trayExtra includes the scrollbar rail.
 const (
 	trayItemExtra = 4
 	trayExtra     = trayItemExtra + space.Rail
 )
 
-// trayPart is the part of the tray under the pointer.
+// trayPart identifies the hit-testable region inside the notification tray.
 type trayPart int
 
 const (
 	trayNone trayPart = iota
-	// trayFrame is the tray's border, its inset, or a content row without a notification.
+	// trayFrame is the tray border, padding, or empty space.
 	trayFrame
 	trayClose
 	trayItem
@@ -240,17 +232,14 @@ const (
 	trayRail
 )
 
-// trayHot is the tray part under the pointer, with an item's notification and a button's action.
+// trayHot identifies the hovered tray element and associated note or action.
 type trayHot struct {
 	part trayPart
 	note *note
 	id   string
 }
 
-// trayState is the notification tray. on is true while it is open, fade is its shown share while it fades, top is its first visible content
-// row, grip is its scrollbar's pointer state, and hot is the part under the pointer. ticks counts the tray ticks asked for, and only the
-// last tick counts. frame caches its title and its ring, laid caches its rows, and empty, buttons and rail cache its empty line, its
-// buttons and its scrollbar.
+// trayState stores the notification tray's visibility, scroll position, scrollbar grip, and render caches.
 type trayState struct {
 	on      bool
 	fade    anim.Value
@@ -266,8 +255,7 @@ type trayState struct {
 	turns   *wheel.Wheel
 }
 
-// trayFit is the tray's place this frame, in screen cells: its frame and content box, its mark lead, its text width, its item width with
-// the close mark, the total content rows, the visible rows, and whether the frame shows only the bell's chip.
+// trayFit describes the computed geometry and visibility of the notification tray.
 type trayFit struct {
 	frame, content     Box
 	lead, textW, itemW int
@@ -275,11 +263,7 @@ type trayFit struct {
 	chip               bool
 }
 
-// trayFit returns the tray's place. Its frame has the standard border and the full inset and fits an item and the scrollbar rail. It sits
-// under the bell with its right side edgeX columns from the screen's right side and its top on the stage's top row, and grows with its
-// content up to the stage's height. A screen too small for that frame with one content row gets the bell's chip frame instead, a
-// frame with no text, and a screen too small even for that has no tray. trayFit also keeps the first visible row within the scrolling rows.
-// Painting, the mouse and the keys all use it.
+// trayFit computes the notification tray bounds beneath the bell, falling back to a compact icon chip or hiding on tiny screens.
 func (m *Model) trayFit() trayFit {
 	f := trayFit{lead: m.markLead(), textW: m.noteWidth(trayExtra)}
 	f.itemW = f.lead + f.textW + trayItemExtra
@@ -309,40 +293,38 @@ func (m *Model) trayFit() trayFit {
 	return f
 }
 
-// trayScrollbar returns the scrollbar beside the tray's rows, lit where the pointer is on it.
+// trayScrollbar builds the Scrollbar state for the tray.
 func (m *Model) trayScrollbar(f trayFit) render.Scrollbar {
 	return m.tray.grip.On(render.Scrollbar{Height: f.rows, Total: f.total, Offset: m.tray.top, Visible: f.rows})
 }
 
-// onTrayRail reports whether a screen cell lies on the open tray's scrollbar rail, its blank column and the bar, while the rows run past
-// the content.
+// onTrayRail reports whether (x, y) is on the tray scrollbar rail.
 func onTrayRail(f trayFit, x, y int) bool {
 	return f.content.contains(x, y) && f.total > f.rows && x >= f.content.X+f.content.W-space.Rail
 }
 
-// trayRow is one tray content row: a notification's text line, its arrival time, or the gap between two notifications.
+// trayRow represents one content row in the tray (a text line, timestamp, or gap).
 type trayRow struct {
-	// note is the notification on the row. It is nil when the row is a gap.
+	// note is nil for spacer rows.
 	note *note
-	// line is the text line on the row, or -1 for the arrival time.
+	// line is the wrapped line index, or -1 for the relative timestamp row.
 	line int
 }
 
-// trayLaidKey is the tray layout key: the log's change count, the mark lead and the text width.
+// trayLaidKey is the cache key for tray row layout.
 type trayLaidKey struct {
 	rev         uint64
 	lead, textW int
 }
 
-// trayLaid is the tray's last row layout and its key.
+// trayLaid caches computed tray rows.
 type trayLaid struct {
 	ok   bool
 	key  trayLaidKey
 	rows []trayRow
 }
 
-// trayRows returns the tray's content rows: the notifications newest first, each with its wrapped text and then its arrival time, and two
-// notifications space.Gap rows apart. The rows are laid out again only after the log or the width changed.
+// trayRows builds the tray row list newest-first with wrapped text, timestamps, and gaps.
 func (m *Model) trayRows(lead, textW int) []trayRow {
 	l := &m.tray.laid
 	key := trayLaidKey{rev: m.notesRev, lead: lead, textW: textW}
@@ -366,8 +348,7 @@ func (m *Model) trayRows(lead, textW int) []trayRow {
 	return l.rows
 }
 
-// noteLook caches a notification's tray drawing: its text wrapped to textW columns, its plain and lit text rows, and its plain and lit
-// arrival time rows.
+// noteLook caches wrapped text lines and rendered normal/hovered strips for a note.
 type noteLook struct {
 	textW int
 	lines []string
@@ -375,14 +356,14 @@ type noteLook struct {
 	time  [2]strip[noteKey]
 }
 
-// noteKey is a notification row's drawing key besides its text: the theme, the mark lead, the item width and the arrival time words.
+// noteKey is the render cache key for a single tray note row.
 type noteKey struct {
 	look        uint64
 	lead, width int
 	label       string
 }
 
-// noteLines returns the notification's text wrapped to textW columns, and wraps it again only after the width changed.
+// noteLines wraps n.text to textW columns, caching the result.
 func (m *Model) noteLines(n *note, textW int) []string {
 	d := &n.drawn
 	if d.lines == nil || d.textW != textW {
@@ -392,7 +373,7 @@ func (m *Model) noteLines(n *note, textW int) []string {
 	return d.lines
 }
 
-// litBg returns the hovered tray item's background, the palette's selected row color.
+// litBg returns the background color for a hovered tray item.
 func (m *Model) litBg() color.Color {
 	t := m.theme
 	if t.Plain {
@@ -401,9 +382,7 @@ func (m *Model) litBg() color.Color {
 	return theme.Mix(t.Surface, t.Ice, 0.1)
 }
 
-// noteRow returns the drawing for a notification's tray row, plain or lit. Every row is as wide as the item and starts with a blank, so the
-// text keeps off the lit item's edge. A text row has the mark in its own column after that blank and a text line in the full text color,
-// and the time row has the kit's relative arrival time under the text.
+// noteRow renders and caches a single text or timestamp row for a notification.
 func (m *Model) noteRow(r trayRow, f trayFit, lit bool) *strip[noteKey] {
 	n, d := r.note, &r.note.drawn
 	t := m.theme
@@ -437,13 +416,13 @@ func (m *Model) noteRow(r trayRow, f trayFit, lit bool) *strip[noteKey] {
 	})
 }
 
-// trayEmptyKey is the empty tray line's drawing key: the theme, the language and the wrap width.
+// trayEmptyKey is the render cache key for the empty-tray message.
 type trayEmptyKey struct {
 	look, lang uint64
 	width      int
 }
 
-// trayEmpty returns the empty tray line's rows, wrapped to width columns. They are drawn again only after their key changed.
+// trayEmpty renders and caches the wrapped empty-tray message.
 func (m *Model) trayEmpty(width int) []strip[trayEmptyKey] {
 	key := trayEmptyKey{look: m.look, lang: lang.Version(), width: width}
 	tr := &m.tray
@@ -460,7 +439,7 @@ func (m *Model) trayEmpty(width int) []strip[trayEmptyKey] {
 	return tr.empty
 }
 
-// railCells caches a scrollbar's cells that the manager paints itself, one per row, with the scrollbar and the theme they show.
+// railCells caches rendered scrollbar cells for a given Scrollbar state and theme.
 type railCells struct {
 	ok    bool
 	at    render.Scrollbar
@@ -468,8 +447,7 @@ type railCells struct {
 	cells []strip[uint64]
 }
 
-// of returns the scrollbar's cells, drawn again only after the scrollbar, its lit part or the theme changed. A cell without a background
-// gets the surface color.
+// of returns cached scrollbar cells, rebuilding when state or theme changes and backfilling Surface background.
 func (r *railCells) of(m *Model, bar render.Scrollbar) []strip[uint64] {
 	if r.ok && r.look == m.look && r.at.Same(bar) {
 		return r.cells
@@ -488,20 +466,18 @@ func (r *railCells) of(m *Model, bar render.Scrollbar) []strip[uint64] {
 	return r.cells
 }
 
-// trayRailCells returns the tray scrollbar's cells.
+// trayRailCells returns rendered scrollbar cells for the tray.
 func (m *Model) trayRailCells(f trayFit) []strip[uint64] {
 	return m.tray.rail.of(m, m.trayScrollbar(f))
 }
 
-// edgeButton is a button on the tray's bottom edge: its action, its word, the key that presses it, and the columns it covers counted from
-// the frame's left edge.
+// edgeButton defines a bottom-border action button on the notification tray.
 type edgeButton struct {
 	id, label, chord string
 	x0, x1           int
 }
 
-// trayTyped reports whether a number typed while the tray is open goes into the text of the window under it, so the tray's buttons
-// ignore numbers then.
+// trayTyped reports whether digits pass through to a text-input window beneath the tray.
 func (m *Model) trayTyped() bool {
 	under := m.overlay
 	if under == nil {
@@ -510,10 +486,7 @@ func (m *Model) trayTyped() bool {
 	return under != nil && TakesText(under.card)
 }
 
-// trayButtons returns the buttons on the bottom edge of a tray w columns wide: Clear while there is a notification, then Silence or
-// Unsilence, each with the number that presses it after its word, 1 for the first. The numbers are left out while the window under the
-// tray takes text, because a number types there. The row has a blank cell at each end and fits the edge between its corners and line
-// cells. On an edge too narrow for them the last button goes first. Painting, the keys and the mouse all use it.
+// trayButtons builds bottom-border action buttons (Clear, Silence/Unsilence) that fit within width w.
 func (m *Model) trayButtons(w int) []edgeButton {
 	var out []edgeButton
 	if len(m.notes) > 0 {
@@ -556,9 +529,7 @@ func (m *Model) trayButtons(w int) []edgeButton {
 	return out
 }
 
-// trayButtonsKey lists what the tray's buttons are drawn from: the theme and the language their words come from, the tray's width,
-// whether toasts are silenced, whether the log has a notification, whether the buttons show their numbers, and the button under the
-// pointer.
+// trayButtonsKey is the render cache key for tray bottom-border buttons.
 type trayButtonsKey struct {
 	look, lang           uint64
 	w                    int
@@ -566,7 +537,7 @@ type trayButtonsKey struct {
 	hot                  string
 }
 
-// paintTrayButtons draws the tray's buttons into its bottom edge, the one under the pointer lit as a window's button is.
+// paintTrayButtons renders bottom-border buttons onto the tray frame.
 func (m *Model) paintTrayButtons(face screen, f trayFit) {
 	buttons := m.trayButtons(f.frame.W)
 	if len(buttons) == 0 {
@@ -599,10 +570,7 @@ func (m *Model) paintTrayButtons(face screen, f trayFit) {
 	}).draw(face, edgeLead, f.frame.H-1)
 }
 
-// paintTray draws the open tray, and the closing tray while it fades out: a frame with the standard chrome, a still lit ring, its title,
-// its close mark and its buttons on its bottom edge, and the notifications newest first in its content, beside the scrollbar while they
-// run past its rows. A screen too small for that frame shows the bell's chip in a frame instead. It floats over the toasts and does not
-// dim anything under it.
+// paintTray renders the notification tray (or compact bell chip) with alpha blending.
 func (m *Model) paintTray() {
 	tr := &m.tray
 	alpha := stepped(tr.fade.Pos, fadeSteps)
@@ -642,9 +610,7 @@ func (m *Model) paintTray() {
 	m.stamp(face, placed{x: b.X, y: b.Y, w: b.W, h: b.H, alpha: alpha})
 }
 
-// paintTrayRows draws the visible tray rows into its content: each notification's mark, text and arrival time, the hovered item lit with
-// its close mark on its first visible row and a blank after the mark, and the scrollbar in the rail while the rows run past the content.
-// An empty tray shows its empty line only, under the text column.
+// paintTrayRows renders visible notification rows, hover close icon, and scrollbar inside the tray.
 func (m *Model) paintTrayRows(face screen, f trayFit) {
 	tr := &m.tray
 	t := m.theme
@@ -685,7 +651,7 @@ func (m *Model) paintTrayRows(face screen, f trayFit) {
 	}
 }
 
-// trayPartAt returns the open tray's part over the screen cell, and no part off the tray.
+// trayPartAt returns the tray element under screen cell (x, y).
 func (m *Model) trayPartAt(f trayFit, x, y int) trayHot {
 	b := f.frame
 	if !m.tray.on || !b.contains(x, y) {
@@ -712,8 +678,7 @@ func (m *Model) trayPartAt(f trayFit, x, y int) trayHot {
 	return trayHot{part: trayFrame}
 }
 
-// hoverTray finds the open tray's part under the pointer, and reports whether that part changed, which lights or darkens it. On the
-// scrollbar it reports whether the bar's lit part changed: a cap, the track or the thumb.
+// hoverTray updates tray and scrollbar hover state at (x, y), returning true if visuals changed.
 func (m *Model) hoverTray(x, y int) bool {
 	hot := trayHot{}
 	railed := false
@@ -730,22 +695,19 @@ func (m *Model) hoverTray(x, y int) bool {
 	return true
 }
 
-// dropHover takes the pointer's light off the windows and the bar for a pointer over a toast or the tray, and reports whether anything was
-// lit.
+// dropHover clears window and bar hover highlights when the pointer enters a toast or tray.
 func (m *Model) dropHover() bool {
 	lit := m.hover != nil || m.hot != (barSpot{}) || m.hintHot != "" || m.hoverGrip
 	m.hover, m.hoverEdge, m.hot, m.hoverGrip, m.hintHot = nil, rNone, barSpot{}, false, ""
 	return lit
 }
 
-// dragging reports whether a window drag is in progress: a carried window, a resize, a held control or a text sweep.
+// dragging reports whether a window drag, resize, grab, or text selection is active.
 func (m *Model) dragging() bool {
 	return m.grab != nil || m.resizer != nil || m.held != nil || m.sel != nil
 }
 
-// notifyMouse routes the mouse to the notification layers over everything else, the open tray and then the toasts, and reports false when
-// the event passes to the bar, the overlay or the windows. A click on a toast dismisses it, and the click, the wheel and the pointer's
-// light stop at the toast. A drag in progress passes under a toast.
+// notifyMouse routes mouse events to the open tray and visible toasts above other layers.
 func (m *Model) notifyMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	mo := msg.Mouse()
 	if m.tray.on {
@@ -786,9 +748,7 @@ func (m *Model) notifyMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// trayMouse routes the mouse while the tray is open, and reports false for events that pass to the toasts, the bar and the windows:
-// pointer motion, a wheel turn or a release off the tray's frame, and the motion and the release of a window drag. A scrollbar thumb drag
-// follows the pointer anywhere. A click outside the tray's frame closes the tray and stops there, including a click on the bell.
+// trayMouse handles mouse input inside the open tray (clicks outside dismiss it; active drags pass through).
 func (m *Model) trayMouse(msg tea.MouseMsg, x, y int) (tea.Cmd, bool) {
 	tr := &m.tray
 	f := m.trayFit()
@@ -798,7 +758,7 @@ func (m *Model) trayMouse(msg tea.MouseMsg, x, y int) (tea.Cmd, bool) {
 			if top, held := tr.grip.Drag(m.trayScrollbar(f), y-f.content.Y, msg.Button == tea.MouseLeft); held {
 				return m.scrollTray(f, top-tr.top), true
 			}
-			// A move with no button down missed the release, so the thumb was released and puts out its light
+			// Treat a missed release on motion without the mouse button pressed as a release.
 			m.owed = true
 			m.hoverTray(x, y)
 		case tea.MouseReleaseMsg:
@@ -808,7 +768,7 @@ func (m *Model) trayMouse(msg tea.MouseMsg, x, y int) (tea.Cmd, bool) {
 			return m.wake(), true
 		}
 	}
-	// The pointer, the wheel and a release stop at the tray only over its frame, and a click anywhere off the frame closes the tray
+	// Consume motion, wheel, and release only within the tray frame; clicks outside dismiss.
 	on := f.frame.contains(x, y)
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
@@ -845,8 +805,7 @@ func (m *Model) trayMouse(msg tea.MouseMsg, x, y int) (tea.Cmd, bool) {
 	return nil, on
 }
 
-// trayClick carries out a left click on the open tray: the close mark closes it, a button fires its action, a click on a notification
-// removes it from the log, and the scrollbar pages or grabs its thumb.
+// trayClick handles left clicks on the tray close button, bottom buttons, items, or scrollbar.
 func (m *Model) trayClick(f trayFit, x, y int) tea.Cmd {
 	switch hot := m.trayPartAt(f, x, y); hot.part {
 	case trayClose:
@@ -864,7 +823,7 @@ func (m *Model) trayClick(f trayFit, x, y int) tea.Cmd {
 		case render.ScrollPageDown:
 			return m.scrollTray(f, max(f.rows-1, 1))
 		case render.ScrollJump:
-			// The held thumb lights even where the press left the rows where they were
+			// Request a redraw so the dragged thumb stays highlighted.
 			m.owed = true
 			return tea.Batch(m.scrollTray(f, top-m.tray.top), m.wake())
 		}
@@ -872,7 +831,7 @@ func (m *Model) trayClick(f trayFit, x, y int) tea.Cmd {
 	return nil
 }
 
-// scrollTray scrolls the tray's rows by d within the scrolling rows, and leaves the screen unchanged when the rows stay.
+// scrollTray scrolls the tray by d rows, returning nil if clamped.
 func (m *Model) scrollTray(f trayFit, d int) tea.Cmd {
 	top := min(max(m.tray.top+d, 0), max(f.total-f.rows, 0))
 	if top == m.tray.top {
@@ -884,8 +843,7 @@ func (m *Model) scrollTray(f trayFit, d int) tea.Cmd {
 	return m.wake()
 }
 
-// trayKey handles the keys the open tray answers: the palette's close key closes it, a button's number presses it, and the list keys
-// without text scroll it. Every other key reaches the window, so typing continues while the tray is open.
+// trayKey handles tray close, button digit shortcuts, and list navigation keys.
 func (m *Model) trayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if slices.Contains(m.keys.Lookup([]string{keys.Palette}, msg), "palette.close") {
 		return m.closeTray(), true
@@ -925,8 +883,7 @@ func (m *Model) trayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// trayAdded keeps the visible rows still when a notification arrives at the top of a scrolled tray. A tray at its first row shows the new
-// notification at the top, over the others.
+// trayAdded shifts scroll offset down to keep the viewport stable when a new note arrives while scrolled.
 func (m *Model) trayAdded(n *note) {
 	if m.tray.top == 0 || len(m.notes) < 2 {
 		return
@@ -934,7 +891,7 @@ func (m *Model) trayAdded(n *note) {
 	m.tray.top += len(m.noteLines(n, m.noteWidth(trayExtra))) + 1 + space.Gap
 }
 
-// ToggleTray opens the notification tray, or closes it while it is open.
+// ToggleTray opens or closes the notification tray.
 func (m *Model) ToggleTray() tea.Cmd {
 	if m.tray.on {
 		return m.closeTray()
@@ -942,7 +899,7 @@ func (m *Model) ToggleTray() tea.Cmd {
 	return m.openTray()
 }
 
-// openTray opens the tray at its first row. The tray shows every notification, so all of them count as seen, and the toasts leave.
+// openTray opens the tray at the top, dismissing active toasts and marking all notes seen.
 func (m *Model) openTray() tea.Cmd {
 	tr := &m.tray
 	tr.on, tr.top = true, 0
@@ -962,7 +919,7 @@ func (m *Model) openTray() tea.Cmd {
 	return tea.Batch(m.wake(), m.trayTick())
 }
 
-// closeTray closes the tray, which fades out and no longer takes the mouse or the keys.
+// closeTray closes the tray and starts its fade-out.
 func (m *Model) closeTray() tea.Cmd {
 	tr := &m.tray
 	if !tr.on {
@@ -978,7 +935,7 @@ func (m *Model) closeTray() tea.Cmd {
 	return m.wake()
 }
 
-// stepTray fades the tray in or out in the standard fade steps, and reports whether it is still moving.
+// stepTray advances the tray fade animation and reports whether it is still moving.
 func (m *Model) stepTray(dt float64) bool {
 	f := &m.tray.fade
 	f.Set(flag(m.tray.on))
@@ -989,16 +946,15 @@ func (m *Model) stepTray(dt float64) bool {
 	return f.StepLevels(dt/m.motion, fadeSteps)
 }
 
-// trayTickMsg asks the open tray to draw its arrival times again. n is the tick's number, and only the last tick counts.
+// trayTickMsg refreshes relative timestamps in the open tray.
 type trayTickMsg struct{ n int }
 
-// trayTick asks for a tick at the next change to an arrival time's words in the open tray. It returns nil while the tray is closed or when
-// every time is a date, which does not change.
+// trayTick schedules the next timestamp refresh tick while the tray is open.
 func (m *Model) trayTick() tea.Cmd {
 	if !m.tray.on {
 		return nil
 	}
-	// The kit's relative words read the wall clock
+	// strs.Relative reads the wall clock directly.
 	now := time.Now()
 	var next time.Duration
 	for _, n := range m.notes {

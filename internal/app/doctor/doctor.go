@@ -13,8 +13,7 @@ import (
 
 type checks struct{}
 
-// Register adds the terminal app checks: the saved shortcuts, including the leader key, the desktop notifications that the terminal shows,
-// and the images that the terminals draw. Host terminal configs are never checked or modified proactively.
+// Register registers terminal diagnostics for shortcuts, notifications, and image rendering. Host terminal configs are never probed or modified proactively.
 func Register(host *doctor.Doctor) {
 	host.Register(checks{})
 }
@@ -22,17 +21,16 @@ func Register(host *doctor.Doctor) {
 func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "app.keys", Title: "Shortcuts", Area: doctor.AreaSettings, Order: 70, Run: shortcuts},
 		{Name: "app.notify", Title: "Terminal notifications", Area: doctor.AreaSystem, Order: 70, Run: notifications},
-		// Reports which images each terminal draws and why (graphics.go)
+		// Report terminal image rendering capabilities and fallback reasons (graphics.go).
 		{Name: "app.graphics", Title: "Terminal images", Area: doctor.AreaSystem, Order: 71, Run: graphics}}
 }
 
-// shortcuts checks whether every saved app shortcut can be used, and the leader key most of all: without a leader key, no leader shortcut
-// can be reached. The app skips a saved shortcut that the key map refuses and reports the refusal only in its log
+// shortcuts validates saved keybindings and ensures a leader key is bound.
 func shortcuts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	bound, refused, _, err := app.Shortcuts(cfg)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The saved shortcuts can't be read", Detail: doctor.Said(err),
-			Fix: "Reset every shortcut with /keys reset, or let the doctor repair it.", Key: "unread", Repair: forget(cfg, "")}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Saved shortcuts cannot be read", Detail: doctor.Said(err),
+			Fix: "Reset shortcuts with /keys reset or run doctor repair.", Key: "unread", Repair: forget(cfg, "")}}, nil
 	}
 	var findings []doctor.Finding
 	for _, r := range refused {
@@ -41,28 +39,27 @@ func shortcuts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 		if known {
 			name = action.LabelText()
 		}
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The saved shortcut for " + name + " is not used",
-			Detail: strings.TrimSuffix(r.Why, "."), Fix: "Give it another key in Shortcuts (/keys), or let the doctor restore its default.",
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Saved shortcut for " + name + " is unused",
+			Detail: strings.TrimSuffix(r.Why, "."), Fix: "Assign a valid key in Shortcuts (/keys) or run doctor repair to restore the default.",
 			Key: "refused:" + r.Action, Repair: forget(cfg, r.Action)})
 	}
 	lead := bound.Display(keys.LeaderID)
 	if lead == "" {
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The leader has no key, so leader shortcuts can't be used",
-			Fix: "Give it a key in Shortcuts (/keys leader), or let the doctor restore ctrl+x.", Key: "leader", Repair: forget(cfg, keys.LeaderID)})
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "No leader key is bound, so leader shortcuts are unreachable",
+			Fix: "Bind a leader key in Shortcuts (/keys leader) or run doctor repair to restore ctrl+x.", Key: "leader", Repair: forget(cfg, keys.LeaderID)})
 	}
 	if len(findings) > 0 {
 		return findings, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Every saved shortcut can be used", Detail: "The leader is " + lead}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "All saved shortcuts are valid", Detail: "Leader key: " + lead}}, nil
 }
 
-// forget returns a repair that restores the default keys for the action by dropping its saved shortcut. An empty action resets every
-// saved shortcut
+// forget returns a repair callback that clears saved bindings for action (or all actions if empty).
 func forget(cfg *config.Config, action string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		if action == "" {
 			return "All shortcuts reset to defaults.", cfg.Set(appconfig.Keys, nil)
 		}
-		return "The shortcut for " + action + " is back to its default.", cfg.SetNamed(appconfig.Keys, nil, action)
+		return "Reset shortcut for " + action + " to default.", cfg.SetNamed(appconfig.Keys, nil, action)
 	}
 }

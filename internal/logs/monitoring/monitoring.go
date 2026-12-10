@@ -11,8 +11,7 @@ type measures struct {
 	logs *logs.Logs
 }
 
-// What the logs measure of themselves: the log files whose writes fail. Their warnings and errors are told to monitoring as they are
-// written, through what main.go hands the logs
+// Register exposes log write-failure gauge metrics; warning and error events are forwarded via Logs.Watching.
 func Register(host *monitoring.Monitoring, lg *logs.Logs) {
 	host.Register(measures{logs: lg})
 }

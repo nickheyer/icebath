@@ -23,7 +23,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile it is of, the terminal's when empty
+	// Target profile name; defaults to the terminal's active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -66,18 +66,18 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
-// One pattern of dangerous code
+// Security pattern rule for detecting unsafe code writes.
 type Rule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// It warns: the profile does not leave it out
+	// Indicates whether the pattern is active for the profile.
 	On bool `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
-	// Writes it warned of and refused since icebath started
+	// Cumulative warnings and blocked writes since icebath started.
 	Warned  int32 `protobuf:"varint,5,opt,name=warned,proto3" json:"warned,omitempty"`
 	Refused int32 `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
-	// Why its pattern does not compile, empty for one that does
+	// Pattern compilation error message, or empty if valid.
 	Broken        string `protobuf:"bytes,7,opt,name=broken,proto3" json:"broken,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -165,12 +165,12 @@ func (x *Rule) GetBroken() string {
 type StatusResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// warn, first or block
+	// Enforcement mode: "warn", "first", or "block".
 	Mode string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
-	// A pattern warns each time rather than once per file in a session
+	// Re-warns on every match rather than once per file per session when true.
 	Repeat bool    `protobuf:"varint,3,opt,name=repeat,proto3" json:"repeat,omitempty"`
 	Rules  []*Rule `protobuf:"bytes,4,rep,name=rules,proto3" json:"rules,omitempty"`
-	// Variables of the environment that override the settings, each with what it does
+	// Environment variable overrides affecting settings, each with a description of its effect.
 	Overrides     []string `protobuf:"bytes,5,rep,name=overrides,proto3" json:"overrides,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -340,9 +340,9 @@ func (*RuleResponse) Descriptor() ([]byte, []int) {
 type ScanRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// File of this computer, or the path a text is written to
+	// Local file path to scan, or the destination path when scanning inline text.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Text to look at in place of the file, empty to read the file
+	// Inline text to scan instead of reading from disk; reads the file at path when empty.
 	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -454,7 +454,7 @@ func (x *Finding) GetReminder() string {
 type ScanResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Findings []*Finding             `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
-	// The guidance the agent is handed for them, empty for none
+	// Formatted guidance message passed to the agent for matched findings, or empty if none.
 	Guidance      string `protobuf:"bytes,2,opt,name=guidance,proto3" json:"guidance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -18,65 +18,64 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folders every new profile has from the start: those read before anything writes them, such as the home its commands start in. Every other
-// folder is made by the feature that writes it, as it first writes
+// Subdirectories created in every new profile so commands have standard paths before first write.
 var layout = []string{"memories", "skills", "styles", "logs", "home"}
 
-// Files a clone of a profile's settings copies when the source has them
+// Files copied when cloning a profile's settings.
 var cloneFiles = []string{"config.yaml", ".env", "SOUL.md", "memories/MEMORY.md", "memories/USER.md"}
 
-// Entries at the top of a profile a full clone never copies: its history and what it keeps of its runs
+// Top-level runtime history directories omitted from full clones.
 var history = map[string]bool{"state.db": true, "state.db-wal": true, "state.db-shm": true, "shell-output": true, "backups": true,
 	"state-snapshots": true, "checkpoints": true, "cron": true, "webhooks": true, "loops": true, "runs": true, "webapp": true}
 
-// Files and folders a full clone drops so the copy never attaches to what the source runs
+// Runtime files and sockets removed from full clones so the copy does not attach to the source's live processes.
 var runtimeFiles = []string{"gateway.pid", "gateway_state.json", "jobs", "bot-desktop/launcher.pid", "bot-desktop/env", "bot-desktop/rfb.sock",
 	"bot-desktop/lease.json", "bot-desktop/lease.lock", "bot-desktop/browser-profile/DevToolsActivePort", "bot-desktop/browser-profile/SingletonLock",
 	"bot-desktop/browser-profile/SingletonCookie", "bot-desktop/browser-profile/SingletonSocket"}
 
-// File in a profile's folder that keeps bundled skills out of it
+// Marker file indicating a profile opts out of optional bundled skills.
 const noSkillsMarker = ".no-bundled-skills"
 
-// Everything a create can be asked for, the zero value a fresh profile taking the keys, sign-ins and model of the profile it is made from
+// Request specifies options for creating or cloning a profile.
 type Request struct {
 	Name string
-	// Copies the settings, keys, skills and extensions of a profile: the one named by From, otherwise the one in use
+	// Copy settings, keys, skills, and extensions from From (or Launch if From is empty).
 	Clone bool
 	From  string
-	// Copies every file of the source but its history, not its settings alone
+	// Copy all source files except runtime history.
 	All bool
-	// Copies the messaging channels of the source too
+	// Copy messaging channels from the source profile.
 	Channels bool
-	// Carries over where agent imports sync from
+	// Copy agent import sync state from the source profile.
 	SyncImports bool
-	// NoSkills skips seeding the bundled skills
+	// Skip seeding optional bundled skills.
 	NoSkills bool
 	Soul     string
-	// NoCredentials skips copying keys, sign-ins and the model: from the launch profile for a fresh profile, or from the source for a copy
+	// Skip copying API keys, sign-ins, and model settings from Launch or From.
 	NoCredentials bool
-	// Profile the request came from, the one in use when empty
+	// Originating profile for the request (defaults to the active startup profile).
 	Launch string
-	// Model to pin, with its provider
+	// Default model and provider to configure on the new profile.
 	Model, Provider string
 }
 
-// What a create did
+// Made describes the created profile and any warnings or notes produced during setup.
 type Made struct {
 	Name string
 	Path string
-	// Profile it was cloned from, or the one it took keys from
+	// Source profile used for cloning or key copying.
 	Source string
-	// Profile the request came from
+	// Profile that originated the request.
 	Launch string
-	// What features put into it, and what they carried over into it from the profile it came from
+	// Items seeded or carried over during creation.
 	Seeded, Notes []string
-	// Steps that failed, the profile made all the same
+	// Non-fatal warnings encountered after the profile directory was created.
 	Warnings []string
-	// Keys of the launch profile's .env were copied into it
+	// Whether API keys were copied from Launch's .env file.
 	Keys bool
 }
 
-// Folder of the profile's files to copy from: the one named, otherwise the one the request came from
+// source resolves the source profile name and directory for cloning.
 func (p *Profiles) source(r Request) (string, string, error) {
 	label := r.Launch
 	if r.From != "" {
@@ -88,28 +87,26 @@ func (p *Profiles) source(r Request) (string, string, error) {
 	}
 	dir := p.Dir(label)
 	if !fsx.IsDir(dir) {
-		return "", "", &NotFoundError{fmt.Sprintf("There is no profile named %s to copy from, because its folder %s is missing.", label, dir)}
+		return "", "", &NotFoundError{fmt.Sprintf("Profile %s does not exist to copy from because %s is missing.", label, dir)}
 	}
 	return label, dir, nil
 }
 
-// Refuses what no create takes
+// refuseRequest validates mutually exclusive profile creation options.
 func refuseRequest(r Request) error {
 	cloning := r.Clone || r.From != "" || r.All
 	switch {
 	case r.NoSkills && cloning:
-		return &ValueError{"A copy gets the source profile's skills, so it can't also skip the bundled skills."}
+		return &ValueError{"A cloned profile inherits the source profile's skills and cannot skip bundled skills."}
 	case r.SyncImports && !cloning:
-		return &ValueError{"Only a copy keeps syncing imports, because it takes the record of imported agents from the profile it copies."}
+		return &ValueError{"Syncing imports requires cloning from an existing profile."}
 	case r.Channels && !cloning:
-		return &ValueError{"Chat app channels can only be copied when the profile is a copy."}
+		return &ValueError{"Chat app channels can only be copied when cloning a profile."}
 	}
 	return nil
 }
 
-// Makes a profile in a hidden staging folder published with one rename, then has every feature do its part for it. Only the make itself
-// fails it, what a feature could not do coming back as a warning. Every act on profiles of every process waits for it, so no two makes of
-// one name and no rename to that name meet
+// Create stages a new profile directory, atomically renames it into place, and runs feature seeders/makers.
 func (p *Profiles) Create(r Request) (Made, error) {
 	if err := refuseRequest(r); err != nil {
 		return Made{}, err
@@ -119,7 +116,7 @@ func (p *Profiles) Create(r Request) (Made, error) {
 		return Made{}, err
 	}
 	if canon == Default {
-		return Made{}, &ValueError{fmt.Sprintf("There is a profile named default already, the built-in one in %s. Pick another name.", p.Dir(Default))}
+		return Made{}, &ValueError{fmt.Sprintf("Profile default already exists in %s. Choose another name.", p.Dir(Default))}
 	}
 	var made Made
 	check := func() error {
@@ -135,7 +132,7 @@ func (p *Profiles) Create(r Request) (Made, error) {
 	return made, err
 }
 
-// Makes the profile of the canonical name as Create says, under the act that holds every other act off
+// create builds and publishes a new profile directory under the profile operation lock.
 func (p *Profiles) create(canon string, r Request) (Made, error) {
 	dir := p.Dir(canon)
 	if r.Launch == "" {
@@ -186,7 +183,7 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 			return Made{}, err
 		}
 	}
-	// What the features have the profile leave behind of the one it is made from goes before the profile is in place
+	// Strip feature-excluded settings and env vars before publishing the staged profile.
 	left := p.Leaves(making)
 	gone, err := leave(staging, left)
 	if err != nil {
@@ -199,7 +196,6 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 		return Made{}, err
 	}
 	published = true
-	// The folder takes the mode and the owner the home asks, as the folders of every profile do
 	p.secureProfile(canon)
 	made := Made{Name: canon, Path: dir, Source: label, Launch: r.Launch}
 	seeded, err := p.Seed(making)
@@ -208,21 +204,20 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	if !r.NoCredentials {
 		copied, err := mirrorKeys(p.Dir(r.Launch), dir, variables(left))
 		if err != nil {
-			made.Warnings = append(made.Warnings, "The API keys from "+r.Launch+" could not be copied into the keys file: "+failure(err)+".")
+			made.Warnings = append(made.Warnings, "Could not copy API keys from "+r.Launch+" into .env: "+failure(err)+".")
 		}
 		made.Keys = copied
 	}
 	notes, err := p.Made(making)
 	if len(gone) > 0 {
-		notes = append([]string{fmt.Sprintf("Did not copy %s from the profile %s.", strs.And(gone), label)}, notes...)
+		notes = append([]string{fmt.Sprintf("Excluded %s from profile %s.", strs.And(gone), label)}, notes...)
 	}
 	made.Notes = notes
 	made.Warnings = append(made.Warnings, warnings(err)...)
 	return made, nil
 }
 
-// Takes out of the profile being made in the folder what the features have it leave behind: their settings from its config.yaml and the
-// variables that set them from its .env. The titles of those it held anything of, in order
+// leave removes excluded settings from config.yaml and excluded variables from .env in dir, returning the titles of features that matched.
 func leave(dir string, left []Left) ([]string, error) {
 	if len(left) == 0 {
 		return nil, nil
@@ -272,7 +267,7 @@ func leave(dir string, left []Left) ([]string, error) {
 			kept = append(kept, text[from:one.Start]...)
 			from = one.After(text)
 		}
-		// Nothing taken out leaves the file as it is, its encoding included
+		// Skip rewriting .env if no variables were removed to preserve its original encoding.
 		if from > 0 {
 			if err := fsx.Write(env, append(kept, text[from:]...), 0o600); err != nil {
 				return nil, err
@@ -288,7 +283,7 @@ func leave(dir string, left []Left) ([]string, error) {
 	return titles, nil
 }
 
-// Takes the setting at the path out of the mapping, each part of the path matched in any case as a key is read. Whether it held it
+// dropKey deletes the case-insensitive key path from mapping and reports whether it existed.
 func dropKey(mapping *yaml.Node, path []string) bool {
 	if mapping == nil || mapping.Kind != yaml.MappingNode || len(path) == 0 {
 		return false
@@ -306,7 +301,7 @@ func dropKey(mapping *yaml.Node, path []string) bool {
 	return false
 }
 
-// Variables of the .env the features have a new profile leave behind
+// variables collects all environment variable names across left.
 func variables(left []Left) []string {
 	var out []string
 	for _, one := range left {
@@ -315,7 +310,7 @@ func variables(left []Left) []string {
 	return out
 }
 
-// Warning lines of what features could not do for a profile just made
+// warnings formats non-fatal errors from post-creation hooks as capitalized sentences.
 func warnings(err error) []string {
 	var out []string
 	for _, one := range failures(err) {
@@ -324,14 +319,14 @@ func warnings(err error) []string {
 	return out
 }
 
-// Copies every file of the source but its history and the files of its runs
+// cloneAll copies all profile files from source to dest except runtime history and (if bare) credential stores.
 func cloneAll(source, dest string, bare bool, dirMode fs.FileMode) error {
 	if err := copyTree(source, dest, func(rel string, entry fs.DirEntry) bool {
 		return !strings.Contains(rel, "/") && history[rel] || unexportable(entry) || bare && credentialStore(rel)
 	}); err != nil {
 		return err
 	}
-	// Files a profile writes in place are its own, so a linked one in the source is never written through from the copy
+	// Replace symlinks for mutable root files with regular copies so edits stay isolated.
 	for _, name := range []string{".env", "config.yaml", "SOUL.md"} {
 		at := filepath.Join(dest, name)
 		if info, err := os.Lstat(at); err != nil || info.Mode()&fs.ModeSymlink == 0 {
@@ -360,7 +355,7 @@ func cloneAll(source, dest string, bare bool, dirMode fs.FileMode) error {
 	return nil
 }
 
-// Fresh layout, with the settings, keys, skills, memory files and installed extensions of the source when there is one
+// bootstrap creates the layout directories in dest and copies core config, memory, skill, and extension files from source if provided.
 func bootstrap(source, dest string, syncImports, bare bool, dirMode fs.FileMode) error {
 	for _, dir := range layout {
 		if err := os.MkdirAll(filepath.Join(dest, dir), dirMode); err != nil {
@@ -394,7 +389,7 @@ func bootstrap(source, dest string, syncImports, bare bool, dirMode fs.FileMode)
 	return nil
 }
 
-// Copies one file of the source's folder when it has it, a .env kept to its owner
+// copyFile copies rel from source to dest if present, restricting .env to owner-only permissions.
 func copyFile(source, dest, rel string) error {
 	from := filepath.Join(source, filepath.FromSlash(rel))
 	if !fsx.IsFile(from) {
@@ -413,7 +408,7 @@ func copyFile(source, dest, rel string) error {
 	return nil
 }
 
-// Writes a file unless something is already there
+// seedFile writes text to path only if nothing already exists at path.
 func seedFile(path, text string, mode os.FileMode) error {
 	if fsx.Lexists(path) {
 		return nil
@@ -421,7 +416,7 @@ func seedFile(path, text string, mode os.FileMode) error {
 	return fsx.Write(path, []byte(text), mode)
 }
 
-// Files a new profile has from the start: its .env, its SOUL.md and the opt out of bundled skills
+// finish writes initial .env, SOUL.md, and optional bundled-skills marker files in dir.
 func finish(dir string, r Request) error {
 	if r.Soul != "" {
 		if err := fsx.Write(filepath.Join(dir, "SOUL.md"), []byte(r.Soul), 0o644); err != nil {
@@ -438,8 +433,8 @@ func finish(dir string, r Request) error {
 		return err
 	}
 	if r.NoSkills {
-		if err := seedFile(filepath.Join(dir, noSkillsMarker), "This profile was made without the bundled skills, so it gets only the "+
-			"essential bundled skills.\nDelete this file, and the next time icebath starts it copies every bundled skill into this profile.\n",
+		if err := seedFile(filepath.Join(dir, noSkillsMarker), "This profile was created without bundled skills, so it receives only "+
+			"essential bundled skills.\nDelete this file to copy all bundled skills into this profile on next startup.\n",
 			0o644); err != nil {
 			return err
 		}
@@ -447,9 +442,7 @@ func finish(dir string, r Request) error {
 	return nil
 }
 
-// Takes the keys and sign-ins out of a copy of a profile before it is published: its keys file goes, to be made again as a new profile's
-// is, and its settings file keeps everything but its credentials, told by the settings of the profile it was copied from, whose providers
-// and accounts declare what theirs are
+// forgetKeys removes .env and strips secret settings from config.yaml in dir using source's config schema.
 func forgetKeys(source *config.Config, dir string) error {
 	if err := os.Remove(filepath.Join(dir, ".env")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -469,8 +462,7 @@ func forgetKeys(source *config.Config, dir string) error {
 	return fsx.Write(path, stripped, 0o600)
 }
 
-// Copies the launch profile's .env into a new profile whose .env is still the empty file it starts with, never over keys of its own, every
-// assignment that sets one of the variables left behind left out
+// mirrorKeys copies launch's .env into dir if dir's .env is still empty, omitting variables listed in left.
 func mirrorKeys(launch, dir string, left []string) (bool, error) {
 	from, to := filepath.Join(launch, ".env"), filepath.Join(dir, ".env")
 	held, err := config.ReadDotenv(from)

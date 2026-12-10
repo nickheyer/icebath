@@ -7,12 +7,12 @@ import (
 	"strings"
 )
 
-// RGB is a color that a style file sets with #rrggbb
+// RGB represents a 24-bit color parsed from #rrggbb.
 type RGB struct {
 	R, G, B uint8
 }
 
-// Color reads a color written as #rrggbb. The # may be left out, and spaces around the color are ignored. False for any other text.
+// Color parses a #rrggbb hex color (with or without a leading # and surrounding whitespace).
 func Color(text string) (RGB, bool) {
 	digits := strings.TrimPrefix(strings.TrimSpace(text), "#")
 	if len(digits) != 6 {
@@ -25,47 +25,45 @@ func Color(text string) (RGB, bool) {
 	return RGB{R: uint8(n >> 16), G: uint8(n >> 8), B: uint8(n)}, true
 }
 
-// Shape is the kind of value a glyph takes in a style file
+// Shape identifies the value format expected for a glyph in a style file.
 type Shape int
 
 const (
-	// Text is one text that is not blank, such as the prompt glyph
+	// Text is a non-blank string, such as the prompt glyph.
 	Text Shape = iota + 1
-	// Symbol is one character that is not blank. A terminal may draw a combining mark beside the letter before it, so a glyph that sits
-	// in a single cell takes one character and no more
+	// Symbol is a single non-blank rune so it renders within one terminal cell.
 	Symbol
-	// Frames is a list of texts that are not blank, the frames the spinner turns through
+	// Frames is a non-empty list of non-blank spinner frame strings.
 	Frames
-	// Ramp is one text with Steps symbols, from the lowest level in a bar graph to the highest
+	// Ramp is a single string containing Steps runes for bar graphs.
 	Ramp
-	// Fixed is a glyph that looks the same in every style, so a style file can't set it
+	// Fixed marks a glyph that cannot be overridden by style files.
 	Fixed
 )
 
-// Steps is how many symbols a ramp has
+// Steps is the number of runes required for a Ramp glyph.
 const Steps = 8
 
-// The built-in styles by name, sorted. A style file may start from one of them as its base, and may not take one of their names
+// builtin lists the built-in style names in sorted order; custom style files may inherit from them but not reuse their names.
 var builtin = []string{"blackwall", "contrast", "cyberpunk", "dracula", "light", "plain", "taro"}
 
-// DefaultName is the built-in style a session starts in, and the base for a style file that leaves base out. A light terminal starts in
-// the light style instead
+// DefaultName is the default built-in style and fallback base style (light terminals default to "light").
 const DefaultName = "blackwall"
 
-// Builtin lists the built-in styles by name, sorted
+// Builtin returns a sorted list of built-in style names.
 func Builtin() []string {
 	return slices.Clone(builtin)
 }
 
-// Keys under colors, one for each part a style file paints
+// parts lists the color keys supported under colors.
 var parts = []string{"bg", "surface", "text", "text_dim", "steel", "steel_bright", "ghost", "accent", "ice", "pulse", "alive", "alarm"}
 
-// Parts lists the keys under colors in a style file, such as accent and text_dim. Each key sets the color for one part in the style
+// Parts returns the list of color keys supported under colors in a style file.
 func Parts() []string {
 	return slices.Clone(parts)
 }
 
-// Every glyph a style file knows by name, with the shape its value takes
+// shapes maps every recognized glyph name to its expected Shape.
 var shapes = func() map[string]Shape {
 	out := map[string]Shape{"bell": Symbol, "muted": Symbol, "spinner": Frames, "ramp": Ramp, "ellipsis": Fixed, "chords": Fixed}
 	for _, name := range []string{"brand", "session", "trace", "agent", "approval", "metrics", "findings", "jobs", "mission", "sessions",
@@ -80,12 +78,12 @@ var shapes = func() map[string]Shape {
 	return out
 }()
 
-// Glyphs lists every glyph a style file knows by name, with the shape its value takes. A Fixed glyph is known but can't be set
+// Glyphs returns a map of recognized glyph names to their Shape.
 func Glyphs() map[string]Shape {
 	return maps.Clone(shapes)
 }
 
-// Glyph names by the form they fold to
+// folded maps normalized glyph names to their canonical names.
 var folded = func() map[string]string {
 	out := make(map[string]string, len(shapes))
 	for name := range shapes {
@@ -94,8 +92,7 @@ var folded = func() map[string]string {
 	return out
 }()
 
-// Fold gives the form a glyph name is matched in: lower case, with underscores and outer spaces left out. Heavy_Tick, HEAVYTICK and
-// heavy_tick all fold to heavytick
+// Fold normalizes a glyph name by trimming whitespace, lowercasing, and removing underscores.
 func Fold(name string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "_", "")
 }

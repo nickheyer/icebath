@@ -14,8 +14,7 @@ type measures struct {
 	accounts *account.Accounts
 }
 
-// What Spotify measures of itself: the profiles signed in, and the calls of the Web API by how they ended, such as those Spotify limited
-// or that found no device to play on
+// Registers Spotify sign-in status gauges and Web API call outcome counters
 func Register(registry *monitoring.Registry, cfg *config.Config, accounts *account.Accounts) {
 	registry.Register(measures{config: cfg, accounts: accounts})
 }

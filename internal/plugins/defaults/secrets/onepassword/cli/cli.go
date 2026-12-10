@@ -1,4 +1,4 @@
-// The secrets onepassword commands: set the store up, see it, rotate its token, bind and unbind variables, resolve now, turn it off
+// Package cli registers the CLI subcommands for managing the 1Password secret store.
 package cli
 
 import (
@@ -32,8 +32,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	o := onepassword{service: onepasswordv1connect.NewOnePasswordServiceClient(conn), stores: secretsv1connect.NewSecretServiceClient(conn),
 		settings: configv1connect.NewConfigServiceClient(conn)}
 	root := &cobra.Command{Use: onepasswordconfig.Name, Aliases: []string{"op", "1password"}, Short: "Load API keys from 1Password",
-		Long: "Sets environment variables from op:// references to 1Password items each time icebath starts. icebath reads them with op, the 1Password " +
-			"command line tool, signed in to your account or with a service account token. icebath secrets on and off turn it on and off.",
+		Long: "Sets environment variables from op:// references to 1Password items on startup using the op CLI (signed in or with a " +
+			"service account token). Use 'icebath secrets on' and 'icebath secrets off' to toggle it.",
 		Args: cobra.NoArgs}
 	root.AddCommand(o.setup(), o.status(), o.token(), o.set(), o.remove(), o.sync())
 	return []*cobra.Command{root}
@@ -41,24 +41,24 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 
 type onepassword struct {
 	service onepasswordv1connect.OnePasswordServiceClient
-	// The service every store shares, which fills variables, fetches now and turns stores on and off
+	// stores manages shared secret store operations such as variable binding, previewing, and toggling.
 	stores secretsv1connect.SecretServiceClient
-	// The settings service, which gives the text of a setting written as a reference
+	// settings reads raw unexpanded configuration values.
 	settings configv1connect.ConfigServiceClient
 }
 
 func (o onepassword) setup() *cobra.Command {
 	var account, tokenEnv, token, binaryPath string
 	command := &cobra.Command{Use: "setup", Short: "Set up 1Password step by step",
-		Long: "Checks that op is installed and signs in, with a service account token or your account on this computer, then keeps the token " +
-			"or the account and turns 1Password on. Nothing is kept while op can't sign in. Then set each variable from an item with set.",
+		Long: "Checks that op is installed and authenticated (via service account token or local account), saves the configuration, " +
+			"and enables 1Password. Nothing is saved if sign-in fails. Bind variables afterward with 'set'.",
 		Example: "  icebath secrets onepassword setup --account my.1password.com",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			c.Panel("", c.Paint("Set up 1Password", cli.Bold), "", "icebath reads references such as "+c.Paint("op://vault/item/field", cli.Cyan)+
-				" with op,", "the 1Password command line tool, installed and signed in on this computer.", "",
-				"To install op and sign in, follow "+c.Paint(onepasswordconfig.Docs, cli.Cyan)+".")
+				" using op,", "the 1Password CLI, installed and signed in on this computer.", "",
+				"To install op and sign in, see "+c.Paint(onepasswordconfig.Docs, cli.Cyan)+".")
 			c.Step(1, "Find op")
 			set, err := o.service.Setup(cmd.Context(), &onepasswordv1.SetupRequest{Account: account, TokenEnv: tokenEnv, Token: token, BinaryPath: binaryPath})
 			if err != nil {
@@ -66,11 +66,11 @@ func (o onepassword) setup() *cobra.Command {
 			}
 			if set.GetBinaryMissing() {
 				if set.GetBinaryPath() != "" {
-					c.Failure(set.GetBinaryPath() + " is not a program icebath can run.")
+					c.Failure(set.GetBinaryPath() + " is not an executable program.")
 				} else {
-					c.Failure("op is not installed, or it is not on PATH.")
+					c.Failure("op is not installed or not on PATH.")
 				}
-				c.Info("Install the 1Password command line tool from " + onepasswordconfig.Docs + ".")
+				c.Info("Install the 1Password CLI from " + onepasswordconfig.Docs + ".")
 				return cli.Exit(1)
 			}
 			if version := set.GetVersion(); version != "" && version != "version unknown" {
@@ -84,36 +84,36 @@ func (o onepassword) setup() *cobra.Command {
 			c.Step(2, "Sign in")
 			switch {
 			case set.GetNotSignedIn() && (strings.TrimSpace(token) != "" || set.GetEnvToken()):
-				c.Failure("1Password refused the service account token, so nothing changed.")
+				c.Failure("1Password rejected the service account token; no changes were made.")
 				return cli.Exit(1)
 			case set.GetNotSignedIn():
-				c.Failure("op is not signed in, so nothing changed.")
-				c.Info("Run " + c.Paint("op signin", cli.Cyan) + " to sign in, or pass a service account token with --token. Then run setup again.")
+				c.Failure("op is not signed in; no changes were made.")
+				c.Info("Run " + c.Paint("op signin", cli.Cyan) + " to sign in, or pass a service account token with --token, then run setup again.")
 				return cli.Exit(1)
 			case set.GetSavedToken():
-				c.Success("The service account token is kept in " + set.GetEnvPath() + " as " + set.GetTokenEnv() + ", signed in as " + set.GetIdentity() + ".")
+				c.Success("Saved service account token to " + set.GetEnvPath() + " as " + set.GetTokenEnv() + ", signed in as " + set.GetIdentity() + ".")
 			case set.GetEnvToken():
-				c.Success("icebath uses the service account token in " + set.GetTokenEnv() + ", signed in as " + set.GetIdentity() + ".")
+				c.Success("Using service account token in " + set.GetTokenEnv() + ", signed in as " + set.GetIdentity() + ".")
 			default:
-				c.Success("icebath uses op, which is signed in as " + set.GetIdentity() + ".")
+				c.Success("Using op signed in as " + set.GetIdentity() + ".")
 			}
 			c.Blank()
-			c.Say("✓ 1Password is on.", cli.Green)
+			c.Say("✓ 1Password is enabled.", cli.Green)
 			c.Say("  Set a variable from an item:    " + c.Paint(`icebath secrets onepassword set OPENAI_API_KEY "op://Private/OpenAI/api key"`, cli.Cyan) +
-				"\n  See what would be set:          " + c.Paint("icebath secrets onepassword sync", cli.Cyan) +
-				"\n  See how it is set up:           " + c.Paint("icebath secrets onepassword status", cli.Cyan))
+				"\n  Preview resolved secrets:       " + c.Paint("icebath secrets onepassword sync", cli.Cyan) +
+				"\n  Check current status:           " + c.Paint("icebath secrets onepassword status", cli.Cyan))
 			return nil
 		}}
-	command.Flags().StringVar(&account, "account", "", "1Password account, by shorthand or sign-in address, as op --account takes it")
-	command.Flags().StringVar(&tokenEnv, "token-env", "", "Variable holding a service account token, instead of "+onepasswordconfig.DefaultTokenEnv)
-	command.Flags().StringVar(&token, "token", "", "Service account token to keep in the keys file, instead of typing it")
-	command.Flags().StringVar(&binaryPath, "binary-path", "", "Path to the op program, instead of looking for it on PATH")
+	command.Flags().StringVar(&account, "account", "", "1Password account shorthand or sign-in address (passed to op --account)")
+	command.Flags().StringVar(&tokenEnv, "token-env", "", "Environment variable containing a service account token (defaults to "+onepasswordconfig.DefaultTokenEnv+")")
+	command.Flags().StringVar(&token, "token", "", "Service account token to save in the keys file instead of prompting")
+	command.Flags().StringVar(&binaryPath, "binary-path", "", "Path to the op binary instead of searching PATH")
 	return command
 }
 
 func (o onepassword) status() *cobra.Command {
-	return &cobra.Command{Use: "status", Short: "Show the 1Password settings and references",
-		Long: "Shows the 1Password settings, whether op is installed and every variable that is set from an op:// reference.",
+	return &cobra.Command{Use: "status", Short: "Show 1Password settings and secret references",
+		Long: "Displays 1Password settings, op installation status, and all variables mapped to op:// references.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -127,7 +127,7 @@ func (o onepassword) status() *cobra.Command {
 				binary = state.GetBinary() + ", " + state.GetVersion()
 			}
 			reuse := strs.Span(time.Duration(state.GetCacheTtl()) * time.Second)
-			// For settings written as references, the rows show the reference text. Every other row shows the value from the state
+			// Show raw reference strings when configured as references; otherwise show resolved state values.
 			written := secretscli.References(cmd.Context(), o.settings, "", onepasswordconfig.Enabled,
 				onepasswordconfig.Override, onepasswordconfig.CacheTTL)
 			c.Pairs("1Password", [][2]string{
@@ -148,8 +148,8 @@ func (o onepassword) status() *cobra.Command {
 				c.Table([]string{"Variable", "Reference"}, rows)
 			}
 			if !state.GetEnabled() {
-				c.Say("\n  Run " + c.Paint("icebath secrets on onepassword", cli.Cyan) + " to turn 1Password on, or " +
-					c.Paint("icebath secrets onepassword setup", cli.Cyan) + " to set it up.")
+				c.Say("\n  Run " + c.Paint("icebath secrets on onepassword", cli.Cyan) + " to enable 1Password, or " +
+					c.Paint("icebath secrets onepassword setup", cli.Cyan) + " to configure it.")
 				return nil
 			}
 			if state.GetBinary() != "" && !state.GetTokenSet() {
@@ -158,11 +158,11 @@ func (o onepassword) status() *cobra.Command {
 					c.Success("op is signed in as " + state.GetSession() + ".")
 				} else {
 					c.Blank()
-					c.Warning("op is not signed in and " + state.GetTokenEnv() + " is not set, so icebath skips 1Password and warns you each time it starts.")
+					c.Warning("op is not signed in and " + state.GetTokenEnv() + " is not set; icebath will skip 1Password and warn on startup.")
 				}
 			}
 			if len(state.GetReferences()) == 0 {
-				c.Say("\n  " + c.Paint("No 1Password variables yet.", cli.Yellow))
+				c.Say("\n  " + c.Paint("No 1Password variables configured.", cli.Yellow))
 			}
 			return nil
 		}}
@@ -172,8 +172,8 @@ func (o onepassword) token() *cobra.Command {
 	var token string
 	noVerify := false
 	command := &cobra.Command{Use: "token", Short: "Replace the service account token",
-		Long: "Asks for a new service account token, checks it with 1Password and keeps it in the keys file. With --no-verify, token keeps " +
-			"it without the check.",
+		Long: "Prompts for a new service account token, verifies it with 1Password, and saves it to the keys file. Pass --no-verify to save " +
+			"without verifying.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -185,20 +185,20 @@ func (o onepassword) token() *cobra.Command {
 			token = strings.TrimSpace(token)
 			if token == "" {
 				if !c.Interactive() {
-					return c.Fail("✗ There is no terminal to type the token in. Pass it with --token.")
+					return c.Fail("✗ No interactive terminal available. Pass the token with --token.")
 				}
-				c.Say("Make a new service account token at https://my.1password.com under Developer › Service accounts.\n")
-				typed, ok := c.Secret(fmt.Sprintf("Paste the new token, which icebath keeps as %s: ", state.GetTokenEnv()))
+				c.Say("Create a service account token at https://my.1password.com under Developer › Service accounts.\n")
+				typed, ok := c.Secret(fmt.Sprintf("Paste the new token to save as %s: ", state.GetTokenEnv()))
 				if !ok {
 					return cli.Exit(1)
 				}
 				token = strings.TrimSpace(typed)
 			}
 			if token == "" {
-				return c.Fail("✗ No token was pasted, so nothing changed.")
+				return c.Fail("✗ No token provided; no changes were made.")
 			}
 			if !noVerify {
-				c.Say("Checking the token with op...")
+				c.Say("Verifying token with op...")
 			}
 			rotated, err := o.service.Token(ctx, &onepasswordv1.TokenRequest{Token: token, Verify: !noVerify})
 			if err != nil {
@@ -206,28 +206,28 @@ func (o onepassword) token() *cobra.Command {
 			}
 			switch {
 			case rotated.GetBinaryMissing():
-				return c.Fail("✗ op is not installed, so the token can't be checked. Install it from " + onepasswordconfig.Docs +
-					", or run the command again with --no-verify to keep the token unchecked.")
+				return c.Fail("✗ op is not installed, so the token cannot be verified. Install it from " + onepasswordconfig.Docs +
+					", or re-run with --no-verify to save it unchecked.")
 			case rotated.GetRejected():
-				return c.Fail("✗ 1Password refused the new token, so nothing changed.")
+				return c.Fail("✗ 1Password rejected the token; no changes were made.")
 			}
 			if !noVerify {
-				c.Success("1Password accepted the token, which signs in as " + rotated.GetIdentity() + ".")
+				c.Success("1Password verified the token (signed in as " + rotated.GetIdentity() + ").")
 			}
-			c.Success("The token is kept in " + rotated.GetEnvPath() + " as " + rotated.GetTokenEnv() + ", and icebath uses it from now on.")
+			c.Success("Saved token to " + rotated.GetEnvPath() + " as " + rotated.GetTokenEnv() + ".")
 			if rotated.GetDisabled() {
-				c.Warning("1Password is off. Run icebath secrets on onepassword to turn it on.")
+				c.Warning("1Password is disabled. Run 'icebath secrets on onepassword' to enable it.")
 			}
 			return nil
 		}}
-	command.Flags().StringVar(&token, "token", "", "New service account token, instead of typing it")
-	command.Flags().BoolVar(&noVerify, "no-verify", false, "Keep the token without checking it with 1Password first")
+	command.Flags().StringVar(&token, "token", "", "New service account token instead of prompting")
+	command.Flags().BoolVar(&noVerify, "no-verify", false, "Save the token without verifying it with 1Password")
 	return command
 }
 
 func (o onepassword) set() *cobra.Command {
 	return &cobra.Command{Use: "set <env_var> <reference>", Short: "Set a variable from an op:// reference",
-		Long:    "Fills the environment variable from a 1Password item each time icebath starts. The reference is checked before it is kept.",
+		Long:    "Sets the environment variable from a 1Password item on startup after validating the op:// reference.",
 		Example: "  icebath secrets onepassword set OPENAI_API_KEY op://Private/OpenAI/credential",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -242,8 +242,8 @@ func (o onepassword) set() *cobra.Command {
 }
 
 func (o onepassword) remove() *cobra.Command {
-	return &cobra.Command{Use: "remove <env_var>", Short: "Stop setting a variable from 1Password",
-		Long: "Removes the op:// reference for the environment variable, so icebath no longer sets the variable from 1Password.",
+	return &cobra.Command{Use: "remove <env_var>", Short: "Stop loading a variable from 1Password",
+		Long: "Removes the op:// reference for the environment variable so icebath stops setting it from 1Password.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
@@ -256,34 +256,33 @@ func (o onepassword) remove() *cobra.Command {
 		}}
 }
 
-// Painted words for what a sync did or would do with one variable
+// action formats a human-readable sync outcome for a single variable.
 func action(c *cli.Console, kind string) string {
 	switch kind {
 	case "exported":
 		return c.Paint("Set", cli.Green)
 	case "overrode":
-		return c.Paint("Set over the value you had", cli.Green)
+		return c.Paint("Overrode existing value", cli.Green)
 	case "unresolved":
-		return c.Paint("Could not be read, as the warnings below say", cli.Red)
+		return c.Paint("Failed to read (see warnings)", cli.Red)
 	case "skip_token":
-		return c.Paint("Left alone, because it holds the token", cli.Dim)
+		return c.Paint("Skipped (token variable)", cli.Dim)
 	case "skip_protected":
-		return c.Paint("Left alone, because icebath itself sets it", cli.Dim)
+		return c.Paint("Skipped (managed by icebath)", cli.Dim)
 	case "skip_invalid":
-		return c.Paint("Left alone, because no variable can have that name", cli.Dim)
+		return c.Paint("Skipped (invalid variable name)", cli.Dim)
 	case "skip_set":
-		return c.Paint("Left alone, because it is set already", cli.Dim)
+		return c.Paint("Skipped (already set)", cli.Dim)
 	case "override":
-		return c.Paint("Would be set over the value you have", cli.Green)
+		return c.Paint("Would override existing value", cli.Green)
 	}
-	return c.Paint("Would be set", cli.Green)
+	return c.Paint("Would set", cli.Green)
 }
 
 func (o onepassword) sync() *cobra.Command {
 	apply := false
-	command := &cobra.Command{Use: "sync", Short: "Read the references now and show what would change",
-		Long: "Reads every op:// reference now and shows what each one would do. Nothing changes unless you pass --apply, which sets the " +
-			"values in this profile's running icebath.",
+	command := &cobra.Command{Use: "sync", Short: "Preview resolved references and pending changes",
+		Long: "Reads all op:// references and shows what each would do. Nothing changes unless --apply is passed to update the running profile.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -292,7 +291,7 @@ func (o onepassword) sync() *cobra.Command {
 				return c.Fail("✗ " + strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 			}
 			if len(synced.GetOutcomes()) == 0 && len(synced.GetWarnings()) == 0 {
-				c.Say("No 1Password variables yet.", cli.Yellow)
+				c.Say("No 1Password variables configured.", cli.Yellow)
 				return nil
 			}
 			var rows [][]string
@@ -309,13 +308,13 @@ func (o onepassword) sync() *cobra.Command {
 			}
 			if apply {
 				c.Blank()
-				c.Success("Set " + strs.Count(set, "secret") + " in this profile's running icebath.")
+				c.Success("Applied " + strs.Count(set, "secret") + " to this profile's running icebath instance.")
 				return nil
 			}
-			c.Say("\n  Nothing changed, and icebath reads these references on its own each time it starts. To set them now in this " +
-				"profile's running icebath, add " + c.Paint("--apply", cli.Cyan) + ".")
+			c.Say("\n  Preview only; icebath resolves these references automatically on startup. Pass " + c.Paint("--apply", cli.Cyan) +
+				" to apply them now.")
 			return nil
 		}}
-	command.Flags().BoolVar(&apply, "apply", false, "Set the values in this profile's running icebath")
+	command.Flags().BoolVar(&apply, "apply", false, "Apply resolved values to this profile's running icebath instance")
 	return command
 }

@@ -13,17 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words /debug takes
+// usage lists supported /debug subcommands.
 const usage = "[share | local | pending | delete <address>...]"
 
-// Session source of the terminal app, the one place the report is shown whole
+// app identifies the terminal app platform where /debug local is supported.
 const app = "tui"
 
 type commands struct {
 	debug *debug.Debug
 
 	mu sync.Mutex
-	// Token of the report /debug made last in each session, by the session, which /debug share uploads
+	// Latest collected report token per session ID for /debug share.
 	made map[string]string
 }
 
@@ -37,9 +37,7 @@ func (c *commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// /debug says what a report would hold and where it would go, /debug share uploads exactly that, /debug local shows it in the terminal app,
-// /debug pending lists the pastes kept to be deleted and /debug delete deletes pastes by their addresses. A chat app shares the report alone,
-// the logs shared whole staying for the Debug report screen of the terminal app
+// run handles /debug subcommands: preview/collect, share, local, pending, and delete.
 func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -86,7 +84,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered("", given.Wrong("Use /debug share, local, pending or delete."))
 }
 
-// Makes the report the session would share and says what it holds and where it would go, kept for /debug share
+// collect builds and caches a debug report for the session and summarizes its contents and destination.
 func (c *commands) collect(ctx context.Context, call *slash.Call) string {
 	bundle := c.debug.Collect(ctx, call.Config, 0, true)
 	c.mu.Lock()
@@ -105,7 +103,7 @@ func (c *commands) collect(ctx context.Context, call *slash.Call) string {
 	return said
 }
 
-// Uploads the report /debug made last in the session and gives its links
+// share uploads the last report prepared by /debug in the current session.
 func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) {
 	c.mu.Lock()
 	token, ok := c.made[call.SessionID]
@@ -131,27 +129,27 @@ func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) 
 	return out.String(), nil
 }
 
-// The pastes kept to be deleted, the first due first
+// pending formats the list of shared pastes scheduled for deletion.
 func (c *commands) pending() string {
 	links := c.debug.Pending()
 	if len(links) == 0 {
 		return "No shared reports are pending deletion."
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "**%s kept online**\n\n", strs.Count(len(links), "paste"))
+	fmt.Fprintf(&out, "**%s online**\n\n", strs.Count(len(links), "paste"))
 	for _, link := range links {
 		fmt.Fprintf(&out, "- %s: %s, %s\n", link.Title, link.Address, until(link))
 	}
 	return out.String()
 }
 
-// What becomes of the paste and when, in words
+// until formats a paste's service and retention status.
 func until(link debug.Link) string {
 	switch {
 	case link.Until.IsZero():
-		return "on " + link.Service + " for good"
+		return "on " + link.Service + " permanently"
 	case link.Deletes:
 		return "on " + link.Service + ", deleted at " + link.Until.Local().Format(time.DateTime)
 	}
-	return "on " + link.Service + " until " + link.Until.Local().Format(time.DateTime) + ", which can't be deleted sooner"
+	return "on " + link.Service + " until " + link.Until.Local().Format(time.DateTime) + " (cannot be deleted early)"
 }

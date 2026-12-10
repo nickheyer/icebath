@@ -103,21 +103,21 @@ var (
 
 // PeersServiceClient is a client for the icebath.peers.v1.PeersService service.
 type PeersServiceClient interface {
-	// The peers of the profile, by name
+	// Lists configured peers for the profile, sorted by name.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a peer, or changes the one of its name, and keeps its key
+	// Creates or updates a peer entry and stores its API key.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Takes a peer out of the registry of the profile with its key
+	// Removes a peer and its stored key from the profile.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Asks a peer what it is and whether it takes the key kept for it
+	// Checks peer connectivity, version, and API key validity.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Starts a run at a peer that answers a text, and leaves it going
+	// Starts an asynchronous prompt run on a peer.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// How a run at a peer stands
+	// Returns the current status of a peer run.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Stops a run at a peer
+	// Cancels an active run on a peer.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Runs words of /peers and gives what they answered
+	// Executes a /peers CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -129,21 +129,21 @@ func NewPeersServiceClient(client *connect.Client) PeersServiceClient {
 
 // PeersServiceHandler is an implementation of the icebath.peers.v1.PeersService service.
 type PeersServiceHandler interface {
-	// The peers of the profile, by name
+	// Lists configured peers for the profile, sorted by name.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a peer, or changes the one of its name, and keeps its key
+	// Creates or updates a peer entry and stores its API key.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Takes a peer out of the registry of the profile with its key
+	// Removes a peer and its stored key from the profile.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Asks a peer what it is and whether it takes the key kept for it
+	// Checks peer connectivity, version, and API key validity.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Starts a run at a peer that answers a text, and leaves it going
+	// Starts an asynchronous prompt run on a peer.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// How a run at a peer stands
+	// Returns the current status of a peer run.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Stops a run at a peer
+	// Cancels an active run on a peer.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Runs words of /peers and gives what they answered
+	// Executes a /peers CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

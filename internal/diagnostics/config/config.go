@@ -2,25 +2,25 @@ package config
 
 const (
 	Key = "diagnostics"
-	// File the processor time of each icebath process is profiled into while it runs, none when empty
+	// CPUProfile is the file path where CPU usage is profiled while running (disabled when blank).
 	CPUProfile = Key + ".cpu_profile"
-	// The memory watch: a warning on fast growth, caches let go of and a dump at the high level, a dump and an end at the last one
+	// Watch enables memory growth warnings, cache shedding, and clean shutdown before out-of-memory kills.
 	Watch = Key + ".watch"
-	// Live heap in bytes at which the memory watch clears caches and writes a dump, 70% of the memory limit when 0
+	// MemoryHigh sets the live-heap threshold in bytes for cache shedding and dumps (defaults to 70% of the memory budget when 0).
 	MemoryHigh = Key + ".memory_high"
-	// Folder the memory dumps go to, the dumps folder of the settings folder when empty
+	// DumpFolder sets the directory for memory dumps (defaults to Heapdumps inside the settings directory).
 	DumpFolder = Key + ".dump_folder"
-	// Automatic dumps write the heap profile beside the memory facts
+	// DumpProfiles includes full heap profiles in automatic memory dumps.
 	DumpProfiles = Key + ".dump_profiles"
-	// Bytes the dumps may take before the oldest are deleted, the newest always kept
+	// DumpSpace caps total dump storage in bytes before oldest dumps are deleted (always preserving the newest).
 	DumpSpace = Key + ".dump_space"
-	// Least time between two automatic dumps of the high level
+	// DumpPause sets the minimum interval between automatic high-threshold dumps.
 	DumpPause = Key + ".dump_pause"
-	// A dump is written as the process starts
+	// DumpAtStart writes a memory dump at startup.
 	DumpAtStart = Key + ".dump_at_start"
 )
 
-// Variables that set them, as alpha's
+// Environment variable overrides for diagnostics settings.
 const (
 	CPUProfileVariable   = "ICEBATH_CPUPROFILE"
 	DumpFolderVariable   = "ICEBATH_HEAPDUMP_DIR"
@@ -30,5 +30,5 @@ const (
 	DumpAtStartVariable  = "ICEBATH_HEAPDUMP_ON_START"
 )
 
-// Folder of the settings folder the memory dumps go to when Dump folder names none
+// Heapdumps is the default subdirectory name for memory dumps.
 const Heapdumps = "heapdumps"

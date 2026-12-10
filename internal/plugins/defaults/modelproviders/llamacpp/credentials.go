@@ -7,7 +7,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// Variable a llama.cpp server a user runs reads its key from, which icebath reads it from as well
+// Environment variable for an external llama.cpp server API key.
 const keyEnv = "LLAMA_API_KEY"
 
 type source struct {
@@ -18,8 +18,7 @@ func registerCredentials(registry *credentials.Registry, e *engine.Engine) {
 	registry.Register(source{engine: e})
 }
 
-// The key and address of icebath's own server for a provider at its address, the key a user gave for a server of their own otherwise;
-// none for a server of their own that takes requests without one
+// Credential returns the managed server address and key for icebath's llama.cpp server, or looks up the user-configured key for external servers.
 func (s source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != llamacppconfig.Name {
 		return credentials.Credential{}, false

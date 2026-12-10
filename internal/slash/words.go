@@ -9,10 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Mark a usage error of a command starts with, which Answered reads as the command's answer
+// usageMark prefixes usage errors returned by Answered as user-visible replies rather than hard errors.
 const usageMark = "⚠"
 
-// Whether the word asks for help: help, -h, --help or ?, in any case
+// Helping reports whether word is a help flag or keyword.
 func Helping(word string) bool {
 	switch strings.ToLower(word) {
 	case "help", "-h", "--help", "?":
@@ -21,9 +21,7 @@ func Helping(word string) bool {
 	return false
 }
 
-// Whether the words after a verb ask what it takes: -h or --help first, or --help among its options before a -- that ends them, and before
-// the text of a verb that takes the rest of the line after its first raw words as its text, every word not led by a dash counted as one
-// of those, so no text is ever read as asking
+// Asked reports whether words request help (-h or --help before -- or any raw-text boundary).
 func Asked(words []strs.Word, raw int) bool {
 	read := 0
 	for i, word := range words {
@@ -39,33 +37,28 @@ func Asked(words []strs.Word, raw int) bool {
 	return false
 }
 
-// Options a verb of a command takes, each a list of names separated by spaces: those that stand alone, those that take one value, and
-// those that take one each time they are given
+// Options defines space-separated --flag, single-value, and repeatable-list option names for a subcommand.
 type Options struct {
 	Flags, Values, Lists string
-	// Words of its own after which the rest of the line is its text as typed, options and all. None for zero
+	// Number of leading positional words before the remainder of the line is treated as raw text (0 disables).
 	Raw int
 }
 
-// What a verb of a command was given: the words that are no option, in order, and its options by name, each with the values given it in
-// order
+// Given stores parsed positional words, option values, and original line spans for a subcommand.
 type Given struct {
 	Words   []string
 	options map[string][]string
-	// Line the words were typed in, and where each of the words lies in it with its quotes
+	// Original input line and [start, end) byte spans for each positional word.
 	line  string
 	spans [][2]int
-	// Command and usage of the verb, which a usage error names
+	// Command name and usage string for formatting error messages.
 	command, usage string
 }
 
-// Takes the words after the verb of the command apart by the options it takes: --name with its value as the next word or after =, a name
-// that stands alone with none, and every other word in order among the words. -- ends the options, and so do the words of a verb that
-// takes the rest of the line as its text once the words before its text are read. The verb is empty for a command that has none. A usage
-// error the user reads for an option the verb does not take, one given a value it stands without, or one given none it needs
+// Parse extracts positional words and options from words according to takes, returning a usage error on invalid flags or missing values.
 func Parse(command, verb, usage string, takes Options, line string, words []strs.Word) (Given, error) {
 	flags, values, lists := strings.Fields(takes.Flags), strings.Fields(takes.Values), strings.Fields(takes.Lists)
-	// Whether the word names an option the verb takes, so it is no value of the option before it
+	// Check whether word is a known option so it is not consumed as the preceding option's value.
 	option := func(word string) bool {
 		named, ok := strings.CutPrefix(word, "--")
 		name, _, _ := strings.Cut(named, "=")
@@ -108,19 +101,19 @@ func Parse(command, verb, usage string, takes Options, line string, words []strs
 			}
 			given.options[name] = append(given.options[name], value)
 		default:
-			return Given{}, Wrong(command, usage, fmt.Sprintf("%s has no option --%s. Put -- before words that start with -- to keep them "+
-				"as words.", strings.TrimSpace("/"+command+" "+verb), strs.Typed(name)))
+			return Given{}, Wrong(command, usage, fmt.Sprintf("%s has no option --%s. Use -- before arguments starting with --.",
+				strings.TrimSpace("/"+command+" "+verb), strs.Typed(name)))
 		}
 	}
 	return given, nil
 }
 
-// Whether the option was given
+// Has reports whether the named option was provided.
 func (g Given) Has(name string) bool {
 	return len(g.options[name]) > 0
 }
 
-// Value the option was given last, trimmed. Empty when it was not given
+// Value returns the last trimmed value for the named option, or empty if omitted.
 func (g Given) Value(name string) string {
 	values := g.options[name]
 	if len(values) == 0 {
@@ -129,7 +122,7 @@ func (g Given) Value(name string) string {
 	return strings.TrimSpace(values[len(values)-1])
 }
 
-// Value the option was given last, trimmed. nil when it was not given
+// Pointer returns a pointer to the last trimmed value for the named option, or nil if omitted.
 func (g Given) Pointer(name string) *string {
 	if !g.Has(name) {
 		return nil
@@ -138,7 +131,7 @@ func (g Given) Pointer(name string) *string {
 	return &value
 }
 
-// Every value the option was given, trimmed, blank ones left out
+// All returns all non-empty trimmed values for the named option.
 func (g Given) All(name string) []string {
 	var out []string
 	for _, value := range g.options[name] {
@@ -149,7 +142,7 @@ func (g Given) All(name string) []string {
 	return out
 }
 
-// The one word the verb takes, a usage error saying why when it was given none or more
+// One returns the single positional word, or a usage error using why when zero or multiple words were provided.
 func (g Given) One(why string) (string, error) {
 	if len(g.Words) != 1 {
 		return "", g.Wrong(why)
@@ -157,7 +150,7 @@ func (g Given) One(why string) (string, error) {
 	return g.Words[0], nil
 }
 
-// The words from the one at i on as the line holds them, quotes and line breaks as typed. One word alone as it reads
+// Text returns the unparsed remainder of the input line starting at word i, preserving quotes and line breaks.
 func (g Given) Text(i int) string {
 	switch {
 	case i >= len(g.Words):
@@ -168,7 +161,7 @@ func (g Given) Text(i int) string {
 	return strings.TrimSpace(g.line[g.spans[i][0]:])
 }
 
-// The words from the one at i on joined as they lay apart in the line: by the line breaks that stood between two, otherwise by a space
+// Rest joins positional words from index i onward, preserving line breaks between words.
 func (g Given) Rest(i int) string {
 	var out strings.Builder
 	for j := i; j < len(g.Words); j++ {
@@ -184,18 +177,17 @@ func (g Given) Rest(i int) string {
 	return strings.TrimSpace(out.String())
 }
 
-// Usage error of the verb the words were given to, saying why they don't fit it
+// Wrong returns a formatted usage error using why.
 func (g Given) Wrong(why string) error {
 	return Wrong(g.command, g.usage, why)
 }
 
-// Usage error of a verb of the command: what it takes, then why the words given don't fit it
+// Wrong formats a usage error showing command, usage, and reason.
 func Wrong(command, usage, why string) error {
 	return errors.New(usageMark + " /" + command + " usage: " + usage + "\n" + why)
 }
 
-// What a command answers of its words: what they said, or a usage error as the answer itself, shown as it is so a session reads what the
-// command takes rather than a refusal
+// Answered converts usage errors prefixed with usageMark into normal command replies.
 func Answered(said string, err error) (string, error) {
 	if err != nil && strings.HasPrefix(err.Error(), usageMark) {
 		return err.Error(), nil

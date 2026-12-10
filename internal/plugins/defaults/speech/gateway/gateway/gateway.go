@@ -19,25 +19,23 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Sentences waiting to be read that a reply being read aloud holds at most, the newest text waiting behind them
+// waiting is the maximum number of queued sentences for a streaming reply.
 const waiting = 256
 
-// The chats of the chat apps hear and speak through speech: what people say in voice messages and in rooms is turned into text by the
-// recognizer of the profile, and replies are read aloud in its voice
+// Register connects the speech subsystem to the messaging gateway.
 func Register(registry *gateway.Registry, host *speech.Speech) {
 	registry.Register(chats{speech: host})
 }
 
-// Speech as the chats use it
+// chats implements gateway.Speech using speech.Speech.
 type chats struct {
 	speech *speech.Speech
 }
 
-// Speech brings no chat apps of its own
+// Platforms returns nil because speech registers no messaging platforms.
 func (chats) Platforms(*config.Config) []gateway.Platform { return nil }
 
-// The words of a recording as the profile's recognizer hears them. A service on the network that fails is tried again with the
-// recognizer of this computer, so a voice message is still read when the service is down
+// Transcribe converts an audio file to text, falling back to a local recognizer if a cloud provider fails.
 func (c chats) Transcribe(ctx context.Context, cfg *config.Config, path string, live bool) (string, error) {
 	hear := func(job *speech.Job) speech.Transcript {
 		if live {
@@ -53,7 +51,7 @@ func (c chats) Transcribe(ctx context.Context, cfg *config.Config, path string, 
 				local := c.speech.Job(cfg.With(&config.Layer{Values: map[string]any{speechconfig.STTProvider: name}}))
 				if again := hear(local); again.Success {
 					log.Info().Str("service", used.Name).Str("local", name).
-						Msg("A recording the speech service failed on was read by a recognizer of this computer")
+						Msg("Cloud STT failed; using local fallback recognizer")
 					heard = again
 				}
 			}
@@ -68,7 +66,7 @@ func (c chats) Transcribe(ctx context.Context, cfg *config.Config, path string, 
 	return strings.TrimSpace(heard.Text), nil
 }
 
-// The first recognizer of this computer that can run now, by the order the recognizers are tried in
+// local returns the highest-ranked available local recognizer.
 func (c chats) local(ctx context.Context, job *speech.Job) (string, bool) {
 	ranked := slices.DeleteFunc(c.speech.Recognizers(job.Config), func(r speech.Recognizer) bool { return !r.Local })
 	slices.SortStableFunc(ranked, func(a, b speech.Recognizer) int { return a.Rank - b.Rank })
@@ -80,18 +78,18 @@ func (c chats) local(ctx context.Context, job *speech.Job) (string, bool) {
 	return "", false
 }
 
-// How long a recording lasts
+// Length returns the duration of the audio file at path.
 func (c chats) Length(ctx context.Context, cfg *config.Config, path string) (time.Duration, bool) {
 	seconds, ok := c.speech.Job(cfg).Duration(ctx, path)
 	return time.Duration(seconds * float64(time.Second)), ok && seconds > 0
 }
 
-// Whether the voice of the profile can read aloud now
+// Speaks reports whether TTS is currently configured and ready.
 func (c chats) Speaks(cfg *config.Config) bool {
 	return c.speech.Job(cfg).CanSpeak()
 }
 
-// The text read aloud into files under the upload limit of the app, voice messages where the voice makes what the app shows as one
+// Speak synthesizes text into audio files sized for platform upload limits.
 func (c chats) Speak(ctx context.Context, cfg *config.Config, platform, text string) ([]gateway.File, error) {
 	job := c.speech.Job(cfg)
 	job.Platform = platform
@@ -117,13 +115,12 @@ func (c chats) Speak(ctx context.Context, cfg *config.Config, platform, text str
 	return files, nil
 }
 
-// The recording as the kind of file an app plays as a voice message, made with ffmpeg where it is of another kind
+// Voiced converts an audio file into the voice-note format required by platform.
 func (c chats) Voiced(ctx context.Context, cfg *config.Config, path, format string) (string, bool) {
 	return c.speech.Job(cfg).VoiceNote(ctx, path, format)
 }
 
-// Reads a reply aloud while it is written: the text cut into sentences as speech cuts them, each spoken once it is whole, in order, into
-// what the connection plays
+// Read streams TTS audio incrementally as reply text arrives, chunked into sentences.
 func (c chats) Read(ctx context.Context, cfg *config.Config, platform string, into gateway.Talk) gateway.Reading {
 	job := c.speech.Job(cfg)
 	job.Platform = platform
@@ -134,7 +131,7 @@ func (c chats) Read(ctx context.Context, cfg *config.Config, platform string, in
 	return r
 }
 
-// One reply being read aloud
+// reader manages incremental sentence chunking and TTS playback for a reply.
 type reader struct {
 	job    *speech.Job
 	into   gateway.Talk
@@ -144,19 +141,19 @@ type reader struct {
 	mu      sync.Mutex
 	chunker *speech.Chunker
 	closed  bool
-	// Sentences waiting to be spoken, closed once the reply ended
+	// Queued sentences awaiting synthesis; closed when the reply finishes.
 	lines chan string
-	// Closed once every sentence was spoken or dropped
+	// Closed after all queued sentences are processed.
 	done chan struct{}
 }
 
-// Queues sentences to be spoken, the newest dropped when more wait than a reply should ever hold. Called with the reader held
+// queue enqueues sentences for synthesis, dropping excess items if the buffer is full. Caller must hold r.mu.
 func (r *reader) queue(sentences []string) {
 	for _, sentence := range sentences {
 		select {
 		case r.lines <- sentence:
 		default:
-			log.Warn().Msg("A reply read aloud fell too far behind, so some of it was left out")
+			log.Warn().Msg("TTS playback queue full; dropping sentence")
 		}
 	}
 }
@@ -169,7 +166,7 @@ func (r *reader) Feed(delta string) {
 	}
 }
 
-// Drops what was taken and not handed to the voice yet, a message written again starting from nothing
+// Restart discards buffered un-chunked text when a reply restarts.
 func (r *reader) Restart() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -186,7 +183,7 @@ func (r *reader) Flush() {
 	}
 }
 
-// Ends the reading: what waits is still spoken unless the reply was cut, and what plays it is told the speech ended
+// Close ends streaming playback; if cut is true, remaining queued audio is aborted immediately.
 func (r *reader) Close(cut bool) {
 	r.mu.Lock()
 	if r.closed {
@@ -200,25 +197,24 @@ func (r *reader) Close(cut bool) {
 	close(r.lines)
 	r.mu.Unlock()
 	if cut {
-		// What plays the reply stops at once, whatever the voice still makes of the sentence under way
+		// Abort synthesis and stop the audio sink immediately.
 		r.cancel()
 		if err := r.into.Close(true); err != nil {
-			log.Debug().Err(err).Msg("What played a reply aloud did not stop cleanly")
+			log.Debug().Err(err).Msg("Failed to abort TTS audio sink cleanly")
 		}
 		return
 	}
-	// The voice finishes behind whoever closed, which is the chat's own line of work
+	// Finish draining queued sentences asynchronously before closing the sink.
 	go func() {
 		<-r.done
 		r.cancel()
 		if err := r.into.Close(false); err != nil {
-			log.Debug().Err(err).Msg("What played a reply aloud did not end cleanly")
+			log.Debug().Err(err).Msg("Failed to close TTS audio sink cleanly")
 		}
 	}()
 }
 
-// Speaks the sentences in order until the reply ends, a failure of the voice ending the reading, as does someone talking over it, which
-// ends it quietly
+// speak synthesizes queued sentences in order until closed, cancelled, or interrupted.
 func (r *reader) speak() {
 	defer close(r.done)
 	sink := speech.Sink{Clip: r.into.Clip, Data: r.into.Write}
@@ -228,7 +224,7 @@ func (r *reader) speak() {
 		}
 		if err := r.job.Speak(r.ctx, sentence, true, sink); err != nil && r.ctx.Err() == nil {
 			if !errors.Is(err, gateway.ErrTalkCut) {
-				log.Warn().Err(err).Msg("A reply could not be read aloud")
+				log.Warn().Err(err).Msg("Failed to synthesize streaming reply")
 			}
 			r.cancel()
 		}

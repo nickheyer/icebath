@@ -16,15 +16,14 @@ func Register(registry *status.Registry, manager *tools.Manager) {
 	registry.Register(report{manager: manager})
 }
 
-// The language servers that check the code the agent edits, in the full report: whether code is checked, the servers running now and
-// where, those installed, and the folders kept out for not being trusted
+// Sections returns detailed language server status rows for non-brief status reports.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
 	}
 	read, err := r.manager.Report(ask.Config)
 	if err != nil {
-		return []status.Section{{Name: status.Tools, Rows: []status.Row{{Label: "Code checks", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Tools, Rows: []status.Row{{Label: "Code checks", Value: "Unavailable", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	row := status.Row{Label: "Code checks", Value: "Off", Mark: status.Off}
@@ -50,7 +49,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		if len(read.Skipped) > 0 {
 			row.Rows = append(row.Rows, status.Row{Label: "Not trusted", Value: strs.And(read.Skipped), Mark: status.Warn,
-				Notes: []string{"Code in these folders is not checked until they are trusted in /lsp."}})
+				Notes: []string{"Code in these folders is skipped until trusted in /lsp."}})
 		}
 	}
 	return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}

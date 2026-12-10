@@ -20,8 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Opens a category page over the area page: a count of its skills that are on in the trailer, then one switch per skill, enter opening
-// the skill's page and t turning it on or off, then switches for the whole category, in every app and in each single app
+// categoryPage opens a category subpage with per-skill toggles and bulk category actions.
 func (s *screen) categoryPage(name string) tea.Cmd {
 	t := s.kit.Env.Theme
 	title := plain(name)
@@ -30,7 +29,7 @@ func (s *screen) categoryPage(name string) tea.Cmd {
 	}
 	var shown []*skillsv1.Skill
 	var every []*act
-	// Cells as last made, with the reading generation and the theme they were made for. The same cells are returned until either changes
+	// Cached row cells stamped with load generation and theme ID.
 	var made cached
 	var view *cards.List
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
@@ -40,7 +39,7 @@ func (s *screen) categoryPage(name string) tea.Cmd {
 		Context: context,
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
-		// The frame's trailer counts the category's skills that are on, so turning skills on or off moves nothing.
+		// Show enabled counts in the footer without shifting list rows.
 		Status: func() string {
 			if category := s.category(name); category != nil {
 				return categoryStatus(category)
@@ -117,13 +116,13 @@ func (s *screen) categoryPage(name string) tea.Cmd {
 	return s.hub.Push(view)
 }
 
-// categoryStatus returns the category page's trailer: how many of the category's skills are on.
+// categoryStatus formats the enabled/total summary for a category footer.
 func categoryStatus(category *skillsv1.Category) string {
 	switch on, total := category.GetOn(), category.GetTotal(); {
 	case total == 1 && on == 1:
-		return "Its one skill is on"
+		return "1 skill on"
 	case total == 1:
-		return "Its one skill is off"
+		return "1 skill off"
 	case on == total:
 		return fmt.Sprintf("All %d skills on", total)
 	case on == 0:
@@ -133,7 +132,7 @@ func categoryStatus(category *skillsv1.Category) string {
 	}
 }
 
-// Buttons for a skill row: open, then its switch or the reason it stays on, then uninstall for a hub skill
+// Returns footer hints for a skill row.
 func (s *screen) switchHints(skill *skillsv1.Skill) []wm.Hint {
 	hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 	switch {
@@ -150,19 +149,18 @@ func (s *screen) switchHints(skill *skillsv1.Skill) []wm.Hint {
 	return hints
 }
 
-// Flips a skill row's switch to match the state the row shows: a skill that is off only in this app comes back on here, and any other
-// skill goes on or off in every app
+// Toggles a skill locally if disabled only on this surface, or globally otherwise.
 func (s *screen) turn(skill *skillsv1.Skill) tea.Cmd {
 	switch {
 	case skill.GetEssential():
-		return s.hub.Fail(skill.GetName() + " stays enabled, because the agent's instructions mention it.")
+		return s.hub.Fail(skill.GetName() + " is essential and cannot be disabled.")
 	case skill.GetEnabled() && slices.Contains(skill.GetDisabledOn(), surface):
 		return s.toggle(skill, surface)
 	}
 	return s.toggle(skill, "")
 }
 
-// Turns a skill on or off for every app or for one app only, through the shared switch call, and shows the note the service returns
+// Toggles a single skill globally or for a specific app surface.
 func (s *screen) toggle(skill *skillsv1.Skill, where string) tea.Cmd {
 	if skill == nil {
 		return nil
@@ -174,21 +172,19 @@ func (s *screen) toggle(skill *skillsv1.Skill, where string) tea.Cmd {
 	return s.switchSkills([]string{skill.GetName()}, on, where)
 }
 
-// Turns the named skills on or off, in every app or only in the named app, and shows what the service says it did
+// Calls Toggle for names globally or on a specific surface and displays the result.
 func (s *screen) switchSkills(names []string, on bool, where string) tea.Cmd {
 	s.hub.Busy("Saving...")
 	request := &skillsv1.ToggleRequest{Scope: s.scope(), Names: names, Enabled: on, Surface: where}
 	return tui.Call(s.hub, func() (*skillsv1.ToggleResponse, error) {
 		return s.service.Toggle(s.kit.Env.Ctx, request)
 	}, func(response *skillsv1.ToggleResponse) tea.Cmd {
-		// The busy note stays until the rows show what the change did
+		// Keep the busy indicator active until reloaded rows reflect the change.
 		return tea.Batch(s.read(func() tea.Cmd { return s.hub.Done(response.GetSaid()) }), s.options.Load(nil))
 	})
 }
 
-// Switches for every skill in a category. The first works in every app: it turns them off while every skill that can be turned off is on,
-// and on otherwise. Then one per app, this app first, for the skills turned on in every app: it turns them off there while all of them are
-// on there, and on otherwise. There are no switches when no skill can be turned off
+// Builds global and per-app bulk toggle actions for a category's non-essential skills.
 func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 	var names, enabled []string
 	for _, skill := range list {
@@ -203,10 +199,10 @@ func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 	if len(names) == 0 {
 		return nil
 	}
-	out := []*act{{title: "Disable all", about: "The agent is offered none of these skills, in any app. Those always on stay on.", verb: "disable",
+	out := []*act{{title: "Disable all", about: "Disables all non-essential skills in this category across every app.", verb: "disable",
 		run: func(*cards.List) tea.Cmd { return s.switchSkills(names, false, "") }}}
 	if len(enabled) < len(names) {
-		out[0] = &act{title: "Enable all", about: "The agent is offered every one of these skills again.", verb: "enable",
+		out[0] = &act{title: "Enable all", about: "Enables all skills in this category across every app.", verb: "enable",
 			run: func(*cards.List) tea.Cmd { return s.switchSkills(names, true, "") }}
 	}
 	if len(enabled) == 0 {
@@ -221,10 +217,10 @@ func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 			return everywhere[skill.GetName()] && slices.Contains(skill.GetDisabledOn(), p.app)
 		})
 		who := strings.TrimPrefix(p.where, "in ")
-		a := &act{title: "Turn all off " + p.where, about: "Only " + who + " stops offering these skills. The other apps keep them.", verb: "disable",
+		a := &act{title: "Turn all off " + p.where, about: "Disables these skills only in " + who + ".", verb: "disable",
 			run: func(*cards.List) tea.Cmd { return s.switchSkills(enabled, false, p.app) }}
 		if !on {
-			a = &act{title: "Turn all on " + p.where, about: strs.Capital(who) + " offers these skills again.", verb: "enable",
+			a = &act{title: "Turn all on " + p.where, about: "Re-enables these skills in " + who + ".", verb: "enable",
 				run: func(*cards.List) tea.Cmd { return s.switchSkills(enabled, true, p.app) }}
 		}
 		out = append(out, a)
@@ -232,10 +228,10 @@ func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 	return out
 }
 
-// An app with its own skill switches, and the words that place something in it
+// Target app surface identifier and display suffix.
 type place struct{ app, where string }
 
-// The apps with their own skill switches, each with the words that place something in it: this app first, then the others
+// Returns available app surfaces with the current app ordered first.
 func (s *screen) places() []place {
 	var out []place
 	for _, known := range s.state.GetSurfaces() {
@@ -248,20 +244,18 @@ func (s *screen) places() []place {
 	return out
 }
 
-// Skill page row: something done to the skill
+// Row model for a skill detail action.
 type deed struct {
 	title, about, verb string
 	opens              bool
 	run                func(l *cards.List) tea.Cmd
 }
 
-// skillPage opens a skill's page: its About row, with its state and origin in the detail pane, then turning it on or off, reading it,
-// installing what its scripts need, turning it on or off in a single app, and the acts that its source allows: comparing and resetting
-// your changes, updating, scanning, restoring, publishing and uninstalling.
+// skillPage opens a skill's detail view showing status, origin, toggles, preview, and source actions.
 func (s *screen) skillPage(name string) tea.Cmd {
 	t := s.kit.Env.Theme
 	var shown []deed
-	// Cells as last made, with the reading generation and the theme they were made for. The same cells are returned until either changes
+	// Cached row cells stamped with load generation and theme ID.
 	var made cached
 	var view *cards.List
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
@@ -275,7 +269,7 @@ func (s *screen) skillPage(name string) tea.Cmd {
 			if look := s.kit.Env.Theme.ID(); !made.ok || made.gen != s.gen || made.look != look {
 				shown = s.deeds(name)
 				if skill := s.skill(name); skill != nil {
-					// The About row runs nothing, and its detail pane shows the skill's state and facts.
+					// The About row is non-interactive and displays state and metadata in the detail pane.
 					shown = append([]deed{{title: "About", about: plain(skill.GetShown())}}, shown...)
 				}
 				cells := make([][]string, len(shown))
@@ -326,26 +320,26 @@ func (s *screen) skillPage(name string) tea.Cmd {
 	return s.hub.Push(view)
 }
 
-// The state of a skill as a sentence, then where it comes from, its slash command, how it was used and what holds it
+// Formats a skill's availability summary followed by origin and metadata facts.
 func (s *screen) skillState(skill *skillsv1.Skill) []string {
 	var said string
 	switch skill.GetShown() {
 	case "Always on":
-		said = "Always on, because the agent's instructions point at it."
+		said = "Always enabled (referenced by agent instructions)."
 	case "Off":
-		said = "Off, so the agent is never offered it."
+		said = "Disabled in all apps."
 	case "Off in this app":
-		said = "Off in this app. Other apps still offer it to the agent."
+		said = "Disabled in this app; enabled in other apps."
 	default:
 		said = "On."
 		if away := s.offIn(skill); away != "" {
-			said = "On here, and off in the " + away + "."
+			said = "Enabled here; disabled in " + away + "."
 		}
 	}
 	return append([]string{said}, s.facts(skill)...)
 }
 
-// The apps besides this one a skill is turned off in alone, by what a user calls them
+// Returns a formatted list of other apps where this skill is disabled.
 func (s *screen) offIn(skill *skillsv1.Skill) string {
 	var titles []string
 	for _, known := range s.state.GetSurfaces() {
@@ -356,42 +350,42 @@ func (s *screen) offIn(skill *skillsv1.Skill) string {
 	return strs.And(titles)
 }
 
-// How far the skill hub trusts a skill, in words
+// Display labels for hub trust levels.
 var trustWords = map[string]string{"builtin": "Official", "trusted": "Trusted", "community": "Community"}
 
-// Where a skill comes from, in a sentence
+// Formats a sentence describing a skill's origin.
 func origin(skill *skillsv1.Skill) string {
 	switch skill.GetSource() {
 	case "builtin":
 		if skill.GetModified() {
-			return "Comes with icebath. You changed it, so updates leave it alone."
+			return "Built-in skill (modified locally; skipped by updates)."
 		}
-		return "Comes with icebath."
+		return "Built-in skill."
 	case "hub":
 		if trust := trustWords[skill.GetTrust()]; trust != "" {
 			return "Installed from the skill hub. " + trust + "."
 		}
 		return "Installed from the skill hub."
 	case "local":
-		return "Your own skill."
+		return "Local personal skill."
 	case "project":
-		return "Comes with this project."
+		return "Project skill."
 	case "create_dir":
-		return "Made in your folder of new skills."
+		return "Created in your new-skills directory."
 	case "external":
-		return "From one of your extra folders."
+		return "Loaded from an external skills directory."
 	case "plugin":
-		return "Comes with a plugin."
+		return "Provided by a plugin."
 	}
-	return "From " + plain(skill.GetSource()) + "."
+	return "Source: " + plain(skill.GetSource()) + "."
 }
 
-// Skill facts under its state: where it comes from, its slash command, how it was used, what holds it, and its file
+// Builds detail lines for origin, slash command, usage, locks, and Python environments.
 func (s *screen) facts(skill *skillsv1.Skill) []string {
 	t := s.kit.Env.Theme
 	lines := []string{render.Dim(origin(skill), t)}
 	if command := plain(skill.GetCommand()); command != "" {
-		lines = append(lines, render.Dim("Its slash command is /"+command+".", t))
+		lines = append(lines, render.Dim("Slash command: /"+command+".", t))
 	} else if note := drawable(skill.GetCommandNote()); note != "" {
 		lines = append(lines, render.Warm(note+".", t))
 	}
@@ -399,22 +393,22 @@ func (s *screen) facts(skill *skillsv1.Skill) []string {
 		lines = append(lines, render.Dim(usage, t))
 	}
 	if skill.GetPinned() {
-		lines = append(lines, render.Dim("Pinned, so it is never put away as unused.", t))
+		lines = append(lines, render.Dim("Pinned (exempt from unused archiving).", t))
 	}
 	if skill.GetLocked() {
-		lines = append(lines, render.Dim("Locked, so the agent can't change it.", t))
+		lines = append(lines, render.Dim("Locked (protected from agent edits).", t))
 	}
 	switch skill.GetState() {
 	case "stale":
-		lines = append(lines, render.Warm("Not used for a long time.", t))
+		lines = append(lines, render.Warm("Unused for an extended period.", t))
 	case "archived":
-		lines = append(lines, render.Warm("Put away as unused.", t))
+		lines = append(lines, render.Warm("Archived due to inactivity.", t))
 	}
 	lines = append(lines, s.python(skill)...)
-	return append(lines, render.Dim("Its file is "+plain(skill.GetPath())+".", t))
+	return append(lines, render.Dim("Path: "+plain(skill.GetPath())+".", t))
 }
 
-// How often a skill was used, read and changed, leaving out zero counts, and when last. Empty when the skill was never used
+// Formats non-zero usage, read, and edit counts with last-activity date.
 func used(skill *skillsv1.Skill) string {
 	var parts []string
 	for _, count := range []struct {
@@ -437,7 +431,7 @@ func used(skill *skillsv1.Skill) string {
 	return said
 }
 
-// Python set titles, joined into a list for the user, safe to draw
+// Joins sanitized Python environment titles into a list.
 func setTitles(sets []*skillsv1.PythonSet) string {
 	titles := make([]string, len(sets))
 	for i, set := range sets {
@@ -446,8 +440,7 @@ func setTitles(sets []*skillsv1.PythonSet) string {
 	return strs.And(titles)
 }
 
-// The state of each Python set a skill's scripts need, one line per set: installed, missing, or unable to be installed here. While commands
-// run elsewhere, a single line says to set them up there
+// Formats availability lines for each Python environment required by a skill.
 func (s *screen) python(skill *skillsv1.Skill) []string {
 	t := s.kit.Env.Theme
 	sets := skill.GetPythonSets()
@@ -456,24 +449,24 @@ func (s *screen) python(skill *skillsv1.Skill) []string {
 		if len(sets) > 1 {
 			it = "them"
 		}
-		return []string{render.Dim("Its scripts need "+setTitles(sets)+". Commands run on "+plain(remote)+", so set "+it+" up there following the skill's instructions.", t)}
+		return []string{render.Dim("Scripts require "+setTitles(sets)+". Because commands run on "+plain(remote)+", install "+it+" remotely per the skill's instructions.", t)}
 	}
 	var lines []string
 	for _, set := range sets {
 		title := plain(set.GetTitle())
 		switch {
 		case set.GetUnsupported() != "":
-			lines = append(lines, render.Warm("Its scripts need "+title+", which can't be installed on this computer: "+strs.Full(drawable(set.GetUnsupported())), t))
+			lines = append(lines, render.Warm("Scripts require "+title+" (unsupported here: "+strs.Full(drawable(set.GetUnsupported()))+")", t))
 		case set.GetInstalled():
-			lines = append(lines, render.Dim("Its scripts need "+title+", which is installed.", t))
+			lines = append(lines, render.Dim("Scripts require "+title+" (installed).", t))
 		default:
-			lines = append(lines, render.Warm("Its scripts need "+title+", which is not installed.", t))
+			lines = append(lines, render.Warm("Scripts require "+title+" (not installed).", t))
 		}
 	}
 	return lines
 }
 
-// Python sets of a skill's scripts that are missing and can be installed here, none while commands run elsewhere
+// Returns missing, installable local Python environments for skill.
 func (s *screen) missingPython(skill *skillsv1.Skill) []*skillsv1.PythonSet {
 	if s.state.GetRemote() != "" {
 		return nil
@@ -487,8 +480,7 @@ func (s *screen) missingPython(skill *skillsv1.Skill) []*skillsv1.PythonSet {
 	return out
 }
 
-// Installs the Python sets a skill's scripts need on the computer that runs the server, the same way Programs installs them, on a job page
-// that keeps running to its end when the page is closed. The skills are read again once it ends
+// Installs missing Python environments via the package service on a background job page.
 func (s *screen) installPython(sets []*skillsv1.PythonSet) tea.Cmd {
 	names := make([]string, len(sets))
 	for i, set := range sets {
@@ -509,7 +501,7 @@ func (s *screen) installPython(sets []*skillsv1.PythonSet) tea.Cmd {
 	}, s.reload)
 }
 
-// Actions available for a skill in its current state
+// Actions available for a skill in its current state.
 func (s *screen) deeds(name string) []deed {
 	skill := s.skill(name)
 	if skill == nil {
@@ -517,15 +509,15 @@ func (s *screen) deeds(name string) []deed {
 	}
 	var out []deed
 	if !skill.GetEssential() {
-		turn := deed{"Disable", "The agent is never offered it, in any app.", "disable", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
+		turn := deed{"Disable", "Disables this skill across all apps.", "disable", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
 		if !skill.GetEnabled() {
-			turn = deed{"Enable", "The agent is offered it again.", "enable", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
+			turn = deed{"Enable", "Enables this skill across all apps.", "enable", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
 		}
 		out = append(out, turn)
 	}
-	out = append(out, deed{"Read", "Shows its instructions and files.", "read", true, func(*cards.List) tea.Cmd { return s.readSkill(name) }})
+	out = append(out, deed{"Read", "Displays skill instructions, metadata, and files.", "read", true, func(*cards.List) tea.Cmd { return s.readSkill(name) }})
 	if missing := s.missingPython(skill); len(missing) > 0 {
-		out = append(out, deed{"Install " + setTitles(missing), "Downloads what its scripts need onto this computer.", "install", false,
+		out = append(out, deed{"Install " + setTitles(missing), "Installs required Python packages locally.", "install", false,
 			func(*cards.List) tea.Cmd { return s.installPython(missing) }})
 	}
 	if skill.GetEnabled() && !skill.GetEssential() {
@@ -534,46 +526,45 @@ func (s *screen) deeds(name string) []deed {
 	switch skill.GetSource() {
 	case "builtin":
 		if skill.GetModified() {
-			out = append(out, deed{"Compare", "How your copy differs from the copy icebath comes with.", "open", true,
+			out = append(out, deed{"Compare", "Shows differences from the bundled version.", "open", true,
 				func(*cards.List) tea.Cmd { return s.diff(name) }})
 		}
-		out = append(out, deed{"Reset", "Takes updates again, or puts back the copy icebath comes with.", "reset", true,
+		out = append(out, deed{"Reset", "Resumes updates or restores the bundled version.", "reset", true,
 			func(l *cards.List) tea.Cmd { return s.reset(l, name) }})
 	case "local", "create_dir":
-		out = append(out, deed{"Publish", "Shares it with others, on GitHub or ClawHub.", "publish", true,
+		out = append(out, deed{"Publish", "Publishes this skill to GitHub or ClawHub.", "publish", true,
 			func(*cards.List) tea.Cmd { return s.publish(s.skill(name)) }})
 	case "hub":
-		out = append(out, deed{"Update", "Gets its newest version, keeping it as it is if you changed it.", "update", false,
+		out = append(out, deed{"Update", "Updates to the latest version unless locally modified.", "update", false,
 			func(*cards.List) tea.Cmd { return s.update(name, false, s.reload) }},
-			deed{"Update over your changes", "Gets its newest version, replacing changes you made to it.", "update", false,
+			deed{"Update over your changes", "Updates to the latest version, overwriting local edits.", "update", false,
 				func(*cards.List) tea.Cmd { return s.update(name, true, s.reload) }},
-			deed{"Scan", "Looks for danger in it again, its Python code too.", "scan", false, func(*cards.List) tea.Cmd { return s.audit(name) }})
+			deed{"Scan", "Re-runs security and deep Python scans.", "scan", false, func(*cards.List) tea.Cmd { return s.audit(name) }})
 		if skill.GetTrust() == "builtin" {
-			out = append(out, deed{"Restore", "Puts the official copy back, keeping yours aside.", "restore", false,
+			out = append(out, deed{"Restore", "Restores the official copy and backs up yours.", "restore", false,
 				func(*cards.List) tea.Cmd { return s.repair(name, true) }})
 		}
-		out = append(out, deed{"Uninstall", "Deletes its files.", "uninstall", false, func(l *cards.List) tea.Cmd { return s.uninstall(l, s.skill(name)) }})
+		out = append(out, deed{"Uninstall", "Deletes this skill's files.", "uninstall", false, func(l *cards.List) tea.Cmd { return s.uninstall(l, s.skill(name)) }})
 	}
 	return out
 }
 
-// Per-app switches for a skill that is on: this app first, then every other app with its own skill switches
+// Builds per-app enable/disable actions for an enabled non-essential skill.
 func (s *screen) apps(name string, skill *skillsv1.Skill) []deed {
 	var out []deed
 	for _, p := range s.places() {
 		turn := func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), p.app) }
 		who := strings.TrimPrefix(p.where, "in ")
-		d := deed{"Turn off " + p.where, "Only " + who + " stops offering it. The other apps keep it.", "disable", false, turn}
+		d := deed{"Turn off " + p.where, "Disables this skill only in " + who + ".", "disable", false, turn}
 		if slices.Contains(skill.GetDisabledOn(), p.app) {
-			d = deed{"Turn on " + p.where, strs.Capital(who) + " offers it again.", "enable", false, turn}
+			d = deed{"Turn on " + p.where, "Re-enables this skill in " + who + ".", "enable", false, turn}
 		}
 		out = append(out, d)
 	}
 	return out
 }
 
-// Reads the skill the way the agent loads it and opens a page showing what it is for, what it still needs, its tags, files and task, how it
-// is written, and its SKILL.md
+// Fetches skill details as loaded by the agent and opens the read view.
 func (s *screen) readSkill(name string) tea.Cmd {
 	s.hub.Busy("Reading " + plain(name) + "...")
 	request := &skillsv1.ShowRequest{Scope: s.scope(), Name: name}
@@ -583,14 +574,13 @@ func (s *screen) readSkill(name string) tea.Cmd {
 	})
 }
 
-// A skill the way the agent loads it, with its SKILL.md body after the front matter. The page puts the front matter into words above the
-// body
+// Stores the ShowResponse and parsed SKILL.md body.
 type reading struct {
 	response *skillsv1.ShowResponse
 	body     string
 }
 
-// Reads a skill the way the agent loads it and parses its SKILL.md, off the UI loop
+// Fetches skill metadata and parses its SKILL.md body.
 func (s *screen) fetch(request *skillsv1.ShowRequest) (reading, error) {
 	response, err := s.service.Show(s.kit.Env.Ctx, request)
 	if err != nil {
@@ -600,48 +590,46 @@ func (s *screen) fetch(request *skillsv1.ShowRequest) (reading, error) {
 	return reading{response: response, body: body}, nil
 }
 
-// Page showing a skill the way the agent loads it, with its formatted SKILL.md under the page's notes about it
+// Pushes a fitted page displaying skill metadata and formatted SKILL.md.
 func (s *screen) readPage(name string, read reading) tea.Cmd {
 	return s.drawnPage("Read "+name, Screen+":read", func(w int, t theme.Theme) []string { return s.readBody(read, w, t) })
 }
 
-// readBody returns the lines of a skill's read page at the width: the notes about the skill, then its SKILL.md formatted. The skill's
-// author wrote the SKILL.md, so it is made safe to draw before it is read as markdown
+// readBody formats metadata blocks and sanitized SKILL.md markdown.
 func (s *screen) readBody(read reading, w int, t theme.Theme) []string {
 	return render.Blocks(readLines(read.response, w, t), render.Section("SKILL.md", s.markdown.Lines(drawable(read.body), w, t), t))
 }
 
-// readLines returns the blocks above a skill's SKILL.md, wrapped to the width for a fitted page: what it is for and what it still needs,
-// its tags, related skills and files as kit facts, its task, and how it is written. Every word from the skill reads safe to draw.
+// readLines formats sanitized metadata, warnings, blueprint info, and lint findings above SKILL.md.
 func readLines(response *skillsv1.ShowResponse, w int, t theme.Theme) []string {
 	about := []string{described(response.GetSkill().GetDescription())}
 	if note := drawable(response.GetSetupNote()); note != "" {
 		about = append(about, render.Warm(note, t))
 	}
-	// A skill that can't work on this computer gets a warning, because no setup fixes that
+	// Warn when a skill is unsupported on the current platform.
 	if response.GetReadiness() == skills.Unsupported {
-		about = append(about, render.Warm("This skill does not work on this computer, so the agent can't load it here.", t))
+		about = append(about, render.Warm("This skill is not supported on this platform and cannot load here.", t))
 	}
 	facts := render.Facts([]render.Fact{{Label: "Tags", Value: strings.Join(plainAll(response.GetTags()), ", ")},
 		{Label: "Related", Value: strings.Join(plainAll(response.GetRelated()), ", ")},
 		{Label: "Files", Value: strings.Join(plainAll(response.GetFiles()), ", ")}}, w, t)
 	var lines []string
 	if b := response.GetBlueprint(); b != nil {
-		line := "Sets up a task that runs on the schedule " + plain(b.GetSchedule())
+		line := "Configures a scheduled task on " + plain(b.GetSchedule())
 		if b.GetDeliver() != "origin" {
-			line += " and sends its result to " + plain(b.GetDeliver())
+			line += " delivering output to " + plain(b.GetDeliver())
 		}
 		if b.GetNoAgent() {
-			line += ", without the agent"
+			line += " without invoking the agent"
 		}
 		lines = append(lines, render.Cool(line+".", t))
 	}
 	if problem := response.GetBlueprintError(); problem != "" {
-		lines = append(lines, render.Bad("The task it sets up can't be read: "+drawable(problem), t))
+		lines = append(lines, render.Bad("Invalid blueprint configuration: "+drawable(problem), t))
 	}
 	var findings []string
 	for _, f := range response.GetFindings() {
-		// An error breaks the skill, a warning only weakens it
+		// Errors prevent loading; warnings reduce quality.
 		paint := render.Warm
 		if f.GetSeverity() == "error" {
 			paint = render.Bad
@@ -651,8 +639,7 @@ func readLines(response *skillsv1.ShowResponse, w int, t theme.Theme) []string {
 	return render.Blocks(render.Item("", about, w), facts, render.Item("", lines, w), render.Section("How it is written", render.Item("", findings, w), t))
 }
 
-// Lets a built-in skill take updates again, or puts the copy icebath comes with back after the question, picked from the two on the skill's
-// page l
+// Prompts to resume updates for a modified built-in skill or restore its original files.
 func (s *screen) reset(l *cards.List, name string) tea.Cmd {
 	run := func(restore bool) tea.Cmd {
 		s.hub.Busy("Resetting " + plain(name) + "...")
@@ -663,7 +650,7 @@ func (s *screen) reset(l *cards.List, name string) tea.Cmd {
 			return s.read(func() tea.Cmd { return s.copied(response.GetMessage(), response.GetSynced()) })
 		})
 	}
-	return s.kit.PickFrom(s.hub, "Reset "+plain(name), []string{"What to do with your copy of " + plain(name) + "."}, "reset", resetChoices(name), "",
+	return s.kit.PickFrom(s.hub, "Reset "+plain(name), []string{"Choose how to reset " + plain(name) + "."}, "reset", resetChoices(name), "",
 		func(choice tui.Choice) tea.Cmd {
 			if choice.ID != "restore" {
 				return run(false)
@@ -673,27 +660,27 @@ func (s *screen) reset(l *cards.List, name string) tea.Cmd {
 		})
 }
 
-// resetChoices returns the two ways to reset the built-in skill with the name: taking updates again, or putting back the original
+// resetChoices returns reset options for a modified built-in skill.
 func resetChoices(name string) []tui.Choice {
 	return []tui.Choice{
-		{ID: "follow", Title: "Resume updates", Detail: "Your copy stays until the next " + plain(name) + " update replaces it", Verb: "Reset"},
-		{ID: "restore", Title: "Restore the original", Detail: "Deletes your copy, after a question", Verb: "Restore"},
+		{ID: "follow", Title: "Resume updates", Detail: "Keeps your copy until the next " + plain(name) + " update replaces it", Verb: "Reset"},
+		{ID: "restore", Title: "Restore the original", Detail: "Deletes your edits after confirmation", Verb: "Restore"},
 	}
 }
 
-// restoringCopy is the question asked before the copy of the built-in skill with the name that icebath comes with goes back in place
+// restoringCopy builds the confirmation prompt before overwriting a modified built-in skill.
 func restoringCopy(name string) cards.Question {
-	return cards.Question{Text: "Put back the copy of " + plain(name) + " icebath comes with? Your copy and the changes in it are deleted.",
+	return cards.Question{Text: "Restore the bundled copy of " + plain(name) + "? Your local edits will be deleted.",
 		Verb: "Restore", Deletes: true}
 }
 
-// uninstalling is the question asked before a skill the hub installed is uninstalled
+// uninstalling builds the confirmation prompt before uninstalling a hub skill.
 func uninstalling(skill *skillsv1.Skill) cards.Question {
-	return cards.Question{Text: "Uninstall " + plain(skill.GetName()) + "? Its files are deleted, and the agent is no longer offered it.",
+	return cards.Question{Text: "Uninstall " + plain(skill.GetName()) + "? Its files will be deleted.",
 		Verb: "Uninstall", Deletes: true}
 }
 
-// Uninstalls a skill the hub installed, after the question
+// Prompts to uninstall a hub skill and closes its detail page if open.
 func (s *screen) uninstall(l *cards.List, skill *skillsv1.Skill) tea.Cmd {
 	if skill == nil {
 		return nil
@@ -707,8 +694,7 @@ func (s *screen) uninstall(l *cards.List, skill *skillsv1.Skill) tea.Cmd {
 			if !response.GetOk() {
 				return s.hub.Fail(response.GetMessage())
 			}
-			// A skill page closes when its skill is uninstalled. Any other list stays open, and the done note appears once the list no
-			// longer shows the skill
+			// Close single-skill detail pages after uninstall; keep parent lists open.
 			var back tea.Cmd
 			if strings.HasPrefix(l.Key(), Screen+":skill:") && s.hub.Holds(l) {
 				back = s.hub.Close(l)

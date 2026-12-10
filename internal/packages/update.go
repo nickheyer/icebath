@@ -27,19 +27,17 @@ var (
 	pbsTag      = regexp.MustCompile(`^[0-9]{8}$`)
 )
 
-// Index reads of one operation: the context they are asked under, and the answers of upstream indexes, so an index read for several
-// packages or versions is asked once
+// reading caches HTTP responses within a single remembering operation.
 type reading struct {
 	ctx       context.Context
 	mu        sync.Mutex
 	responses map[string][]byte
 }
 
-// Operations under way by the settings each hands its index reads, which are its own
+// Active remembering operations keyed by cloned Config pointer.
 var readings sync.Map
 
-// Runs an operation whose index reads are asked under the context, so they stop with it, and remembered until it ends. The operation is
-// handed settings of its own that read as those given do, through which every index read it makes, a declaring plugin's included, finds it
+// remembering runs operation with a cloned Config that shares an in-memory HTTP response cache and context.
 func remembering[T any](ctx context.Context, cfg *config.Config, operation func(cfg *config.Config) (T, error)) (T, error) {
 	own := *cfg
 	readings.Store(&own, &reading{ctx: ctx, responses: map[string][]byte{}})
@@ -47,8 +45,7 @@ func remembering[T any](ctx context.Context, cfg *config.Config, operation func(
 	return operation(&own)
 }
 
-// Body of an index address asked through the proxy and authorities of the profile's environment, remembered within the operation the
-// settings are of and asked under its context, GitHub asked with the token of that environment, which lifts its anonymous rate limit
+// fetch downloads rawURL using cfg's environment, authenticating GitHub API requests and caching within remembering.
 func fetch(cfg *config.Config, rawURL string) ([]byte, error) {
 	ctx := context.Background()
 	var within *reading
@@ -85,19 +82,19 @@ func fetch(cfg *config.Config, rawURL string) ([]byte, error) {
 	return body, nil
 }
 
-// JSON of an index address
+// fetchJSON downloads rawURL and unmarshals the JSON response into into.
 func fetchJSON(cfg *config.Config, rawURL string, into any) error {
 	body, err := fetch(cfg, rawURL)
 	if err != nil {
 		return err
 	}
 	if err := json.Unmarshal(body, into); err != nil {
-		return fmt.Errorf("%s did not answer with the JSON icebath expects: %w", rawURL, err)
+		return fmt.Errorf("invalid JSON response from %s: %w", rawURL, err)
 	}
 	return nil
 }
 
-// One release of a GitHub releases listing
+// release models an entry from the GitHub releases API.
 type release struct {
 	Tag        string `json:"tag_name"`
 	Draft      bool   `json:"draft"`
@@ -107,7 +104,7 @@ type release struct {
 	} `json:"assets"`
 }
 
-// Releases of up to pages pages of a GitHub repository, stopping at a short page or when each says so
+// releasePages iterates up to pages pages of GitHub releases until each returns true or a short page is reached.
 func releasePages(cfg *config.Config, repo string, pages int, each func(release) bool) error {
 	for page := 1; page <= pages; page++ {
 		var listed []release
@@ -126,7 +123,7 @@ func releasePages(cfg *config.Config, repo string, pages int, each func(release)
 	return nil
 }
 
-// Newest first version tags of a GitHub repository's releases, a prefix stripped, drafts and prereleases left out
+// GitHubTags returns numeric version tags from non-draft, non-prerelease GitHub releases.
 func GitHubTags(cfg *config.Config, repo, strip string) ([]string, error) {
 	tags := []string{}
 	err := releasePages(cfg, repo, 3, func(r release) bool {
@@ -142,20 +139,19 @@ func GitHubTags(cfg *config.Config, repo, strip string) ([]string, error) {
 	return tags, err
 }
 
-// Newest version of an npm package on the registry the profile's environment sets, what its latest dist tag names, for a package a plugin
-// declares that npm installs
+// NpmLatest returns the "latest" dist-tag version for npm package name.
 func NpmLatest(cfg *config.Config, name string) (string, error) {
 	tags := map[string]string{}
 	if err := fetchJSON(cfg, npmRegistry(cfg.Getenv)+"-/package/"+name+"/dist-tags", &tags); err != nil {
 		return "", err
 	}
 	if tags["latest"] == "" {
-		return "", fmt.Errorf("The npm registry has no latest version for %s.", name)
+		return "", fmt.Errorf("npm registry has no latest version for %s", name)
 	}
 	return tags["latest"], nil
 }
 
-// Newest first Node versions of nodejs.org's index
+// nodeVersions returns Node.js release versions from nodejs.org.
 func nodeVersions(cfg *config.Config) ([]string, error) {
 	var index []struct {
 		Version string `json:"version"`
@@ -172,7 +168,7 @@ func nodeVersions(cfg *config.Config) ([]string, error) {
 	return out, nil
 }
 
-// The interpreter of the newest python-build-standalone release that builds the minor for the triple, as release+tag
+// standaloneVersions returns the newest python-build-standalone version string matching minor and triple.
 func standaloneVersions(cfg *config.Config, minor, triple string) ([]string, error) {
 	var found []string
 	err := releasePages(cfg, "astral-sh/python-build-standalone", 2, func(r release) bool {
@@ -191,25 +187,22 @@ func standaloneVersions(cfg *config.Config, minor, triple string) ([]string, err
 	return found, err
 }
 
-// What an update decided for one package on this computer
+// decision represents the update calculation for a single package.
 type decision struct {
 	name   string
 	locked *string
 	style  string
-	// Version to pin, nil when none: the newest, or for a package compared by its minor version alone the version pinned while that minor
-	// stays and its archives did not move
+	// Target version to pin (nil if none; for "minor" style, stays on locked while minor and URLs match).
 	version *string
-	// Version whose archives this computer installs: the newest upstream offers, the newest of the newest minor for a package compared by
-	// its minor version
+	// Upstream version to install archives for.
 	build string
-	// Why its newest version could not be looked up, empty when it was
+	// Lookup error message, empty on success.
 	failure string
-	// Addresses of the archives of that build for a package compared by its minor version, when they are not the pinned ones. nil when they
-	// are
+	// Updated archive URLs for "minor" style when downloads changed within the same minor.
 	moved []string
 }
 
-// Whether the decision moves the pin
+// changed reports whether decision updates the package pin or download URLs.
 func (d *decision) changed() bool {
 	switch {
 	case d.version == nil:
@@ -226,9 +219,7 @@ func (d *decision) changed() bool {
 	return strs.CompareVersions(*d.version, *d.locked) > 0
 }
 
-// Newest version upstream offers a package for the target from what its pin there is, and for a package compared by its minor version
-// alone whether the archives of the newest build of its newest minor differ from the pinned ones. No version for a package pinned by hand
-// or one upstream lists none of. The settings are those of the operation that asks, whose index reads it shares
+// resolvePackage queries upstream versions for p on target and returns an update decision.
 func resolvePackage(cfg *config.Config, p *Package, target string, locked *string, pinned Archives) (*decision, error) {
 	d := &decision{name: p.Name, locked: locked, style: p.style()}
 	if p.Latest == nil {
@@ -276,10 +267,9 @@ func resolvePackage(cfg *config.Config, p *Package, target string, locked *strin
 	return d, nil
 }
 
-// Archives of a decision for this computer, whose pins are its own, the digests of addresses that did not change kept and the others taken
-// from upstream or hashed, upstream asked with the variables of the profile whose update it is. The status says which download is checked
+// pinArtifacts resolves archive SHA-256 digests and sizes for a package update decision.
 func pinArtifacts(ctx context.Context, cfg *config.Config, p *Package, d *decision, current Archives, r Reporter) (map[string]Archives, error) {
-	// The closure of a Termux package is planned by its install, from the repository as it stands then
+	// Termux closures are resolved during install.
 	if p.termux(CurrentTarget()) {
 		return map[string]Archives{}, nil
 	}
@@ -299,12 +289,11 @@ func pinArtifacts(ctx context.Context, cfg *config.Config, p *Package, d *decisi
 	})
 }
 
-// Archives of a version for this computer, whose pins are its own, each digest taken from upstream or hashed, upstream asked with the
-// variables of the profile whose pin it is. The status says which download is checked
+// pinVersion resolves archive URLs and digests for an explicit package version on the current target.
 func (h *Packages) pinVersion(ctx context.Context, cfg *config.Config, p *Package, version string, r Reporter) (map[string]Archives, error) {
 	target := CurrentTarget()
 	if reason := p.Missing(target); reason != "" {
-		return nil, fmt.Errorf("There is no build of it for this computer: %s", reason)
+		return nil, fmt.Errorf("unsupported on this system: %s", reason)
 	}
 	urls, err := p.urls(version, target)
 	if err != nil {
@@ -313,15 +302,14 @@ func (h *Packages) pinVersion(ctx context.Context, cfg *config.Config, p *Packag
 	return archives(ctx, cfg, p, version, urls, nil, r)
 }
 
-// Archives of the addresses of a version for this computer, a digest already known kept and the others taken from upstream or hashed, the
-// index reads of the operation that asks remembered
+// archives resolves or hashes SHA-256 digests for urls, reusing known entries.
 func archives(ctx context.Context, cfg *config.Config, p *Package, version string, urls []string, known map[string]Artifact, r Reporter) (map[string]Archives,
 	error) {
 	var pinned Archives
 	for i, u := range urls {
 		pin := known[u]
 		if pin.SHA256 == "" {
-			reporter(r).Status(fmt.Sprintf("Checking the %s %s downloads: %d of %d", p.Name, version, i+1, len(urls)))
+			reporter(r).Status(fmt.Sprintf("Checking %s %s downloads (%d/%d)...", p.Name, version, i+1, len(urls)))
 			pin = Artifact{URL: u}
 			var err error
 			if p.Digest != nil {

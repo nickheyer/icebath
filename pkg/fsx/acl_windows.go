@@ -16,15 +16,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Every right on a file or folder, as Windows names FILE_ALL_ACCESS: what the user is given back
+// fileAllAccess is the Windows access mask for full file or directory control.
 const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1FF
 
-// Whether this process runs elevated: an administrator's token with its rights in force, as an update run as administrator has
+// Elevated reports whether the current process has an elevated administrator token.
 func Elevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }
 
-// The user of this process, as its token names it
+// tokenUser returns the SID of the user running the current process.
 func tokenUser() (*windows.SID, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -33,7 +33,7 @@ func tokenUser() (*windows.SID, error) {
 	return user.User.Sid, nil
 }
 
-// Opens the entry itself for the rights, never what a link or a junction at it names
+// openEntry opens path directly without following symlinks or junctions.
 func openEntry(path string, access uint32) (windows.Handle, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -43,7 +43,7 @@ func openEntry(path string, access uint32) (windows.Handle, error) {
 		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 }
 
-// Where the system says the open entry is, every link on its way followed, without the \\?\ it writes before it
+// finalPath returns the resolved path for an open handle with any \\?\ prefix removed.
 func finalPath(h windows.Handle) (string, error) {
 	n := uint32(windows.MAX_PATH)
 	for {
@@ -63,8 +63,8 @@ func finalPath(h windows.Handle) (string, error) {
 	}
 }
 
-// Whether the access list gives the user every right on the entry, and for a folder on what comes to be in it: an allowing entry of the
-// user, not only for what is inside, inherited by files and folders for a folder. No list at all lets anyone do anything
+// holds reports whether dacl grants user full access to the entry (and object/container inheritance for directories).
+// A nil DACL permits all access.
 func holds(dacl *windows.ACL, user *windows.SID, dir bool) (bool, error) {
 	if dacl == nil {
 		return true, nil
@@ -90,8 +90,7 @@ func holds(dacl *windows.ACL, user *windows.SID, dir bool) (bool, error) {
 	return false, nil
 }
 
-// What the repair sees of one entry: what it is, its names, where the system places it and whether the user already holds it. Why it
-// could not be looked at when it could not
+// look inspects a single path and returns its Seen metadata, recording any error in Problem.
 func look(path string, user *windows.SID) Seen {
 	seen := Seen{Path: path}
 	h, err := openEntry(path, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES)
@@ -134,8 +133,8 @@ func look(path string, user *windows.SID) Seen {
 	return seen
 }
 
-// Looks at the tree at the root as its repair needs, never entering a link or a junction, at most the count of entries given, none for no
-// bound: its own place as the system names it, and what was seen of each entry
+// Survey walks root without traversing reparse points, inspecting up to most entries (unlimited if most <= 0).
+// It returns the resolved root path and the inspected entries.
 func Survey(root string, most int) (string, []Seen, error) {
 	user, err := tokenUser()
 	if err != nil {
@@ -178,10 +177,8 @@ func Survey(root string, most int) (string, []Seen, error) {
 	return real, seen, nil
 }
 
-// Gives the user full control of the entry, inherited by what comes to be in a folder, through the entry itself: refused for a link or a
-// junction, a file of other names, or one the system places elsewhere than expected (empty expects nothing). Nothing for an entry the
-// user holds already. The access list keeps every entry it had and its inheritance. Only the user's grant is added, never one to anyone
-// else. Where Windows refuses the native write, icacls makes the same grant, for an entry with no link below it
+// give grants user full control of path (inheritable for directories) without following reparse points.
+// It preserves existing ACEs, skips entries user already controls, and falls back to icacls when direct DACL writes fail on unbounded paths.
 func give(path string, dir, bounded bool, expected string, user *windows.SID) error {
 	h, err := openEntry(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES)
 	if err != nil {
@@ -195,9 +192,9 @@ func give(path string, dir, bounded bool, expected string, user *windows.SID) er
 	dir = info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
 	switch {
 	case info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
-		return fmt.Errorf("%s is a link, a junction or another reparse point, which nothing is granted through.", path)
+		return fmt.Errorf("%s is a reparse point (symlink or junction) and cannot be granted access directly.", path)
 	case !dir && info.NumberOfLinks > 1:
-		return fmt.Errorf("%s is a file of %d names, whose others may be outside the folder.", path, info.NumberOfLinks)
+		return fmt.Errorf("%s has %d hard links that may extend outside the target directory.", path, info.NumberOfLinks)
 	}
 	if expected != "" {
 		final, err := finalPath(h)
@@ -205,7 +202,7 @@ func give(path string, dir, bounded bool, expected string, user *windows.SID) er
 			return err
 		}
 		if !samePath(final, expected) {
-			return fmt.Errorf("%s is placed at %s by the system, not at %s.", path, final, expected)
+			return fmt.Errorf("%s resolves to %s instead of %s.", path, final, expected)
 		}
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
@@ -241,8 +238,8 @@ func give(path string, dir, bounded bool, expected string, user *windows.SID) er
 	return icacls(path, dir, user)
 }
 
-// Makes the grant through icacls, which Windows carries down a folder's tree: never for a folder holding a link below it, which the caller
-// knows, and of the entry itself, not what a link at it names
+// icacls grants user full control on path without following symlinks (/L).
+// Callers must only invoke this on unbounded directories that contain no descendant reparse points.
 func icacls(path string, dir bool, user *windows.SID) error {
 	program, err := exec.LookPath("icacls")
 	if err != nil {
@@ -254,13 +251,12 @@ func icacls(path string, dir bool, user *windows.SID) error {
 	}
 	out, err := exec.Command(program, path, "/grant", grant, "/Q", "/L").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("icacls did not grant %s: %s", path, strings.TrimSpace(string(out)))
+		return fmt.Errorf("icacls failed for %s: %s", path, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-// Writes the access list of the entry, through its open handle, which the system never carries to what is in a folder, or by its path,
-// which it carries down the tree as the inheritance of the list says: the one place icebath writes who may use a file or folder
+// writeDACL applies a DACL either to an open handle (without propagation) or by path (propagating inheritance).
 func writeDACL(h windows.Handle, path string, dacl *windows.ACL, what windows.SECURITY_INFORMATION) error {
 	if h != 0 {
 		return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, what, nil, nil, dacl, nil)
@@ -268,8 +264,7 @@ func writeDACL(h windows.Handle, path string, dacl *windows.ACL, what windows.SE
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, what, nil, nil, dacl, nil)
 }
 
-// Gives the user of this process back the entry an elevated run left to the administrators, as give does, inherited by what comes to be in
-// a folder. Nothing where the process is not elevated or the user holds it already
+// Give grants the current user full control of path when running elevated.
 func Give(path string) error {
 	if !Elevated() {
 		return nil
@@ -285,8 +280,7 @@ func Give(path string) error {
 	return give(path, info.IsDir(), true, "", user)
 }
 
-// Makes the folder and those missing above it with the mode, each given to the user of this process when it runs elevated, so the same user
-// unelevated can still use them
+// MakeUserDir creates path and missing parent directories, granting the current user full control when running elevated.
 func MakeUserDir(path string, mode os.FileMode) error {
 	var made []string
 	for probe := filepath.Clean(path); !Lexists(probe) && filepath.Dir(probe) != probe; probe = filepath.Dir(probe) {
@@ -310,8 +304,8 @@ func MakeUserDir(path string, mode os.FileMode) error {
 	return nil
 }
 
-// Gives the user of this process back every entry of the tree an elevated run left to the administrators, as Plan plans it, never through a
-// link or a junction. Not elevated, what the administrators hold can't be given: ErrNotElevated with what was done of the rest
+// RepairTree inspects root and grants the current user full control over entries lacking it, skipping reparse points.
+// If any grant returns access denied in an unelevated process, it returns partial results with ErrNotElevated.
 func RepairTree(root string) (Repair, error) {
 	user, err := tokenUser()
 	if err != nil {
@@ -344,9 +338,8 @@ func RepairTree(root string) (Repair, error) {
 	return repair, nil
 }
 
-// Gives the file or folder an access list of its own that inherits nothing: its owner, the administrators and the system may do anything
-// with it, nobody else anything, every user of this computer still reading and running it when readable. For a folder what is in it the
-// same, carried down its tree
+// Protect sets a protected DACL on path granting full control to the current user, Administrators, and SYSTEM.
+// When readable is true, Users also receive read and execute access; directories propagate inheritance to descendants.
 func Protect(path string, dir, readable bool) error {
 	inheritance := uint32(windows.NO_INHERITANCE)
 	if dir {

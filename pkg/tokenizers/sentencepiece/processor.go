@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// A loaded SentencePiece model with its normalizer
+// Processor encodes and decodes text using a loaded SentencePiece model and normalizer.
 type Processor struct {
 	spec         Spec
 	model        segmenter
@@ -16,7 +16,7 @@ type Processor struct {
 	denormalizer *normalizer
 }
 
-// Reads a model file
+// Load reads a serialized SentencePiece model file and returns a Processor.
 func Load(modelFile string) (*Processor, error) {
 	serialized, err := os.ReadFile(modelFile)
 	if err != nil {
@@ -25,7 +25,7 @@ func Load(modelFile string) (*Processor, error) {
 	return New(serialized)
 }
 
-// The model and normalizer of a serialized ModelProto
+// New constructs a Processor from a serialized ModelProto.
 func New(serialized []byte) (*Processor, error) {
 	pieces, spec, err := parseModelProto(serialized)
 	if err != nil {
@@ -34,7 +34,7 @@ func New(serialized []byte) (*Processor, error) {
 	return FromPieces(pieces, spec)
 }
 
-// A model of pieces and a spec given whole, such as those a GGUF file carries
+// FromPieces constructs a Processor from explicit vocabulary pieces and a Spec.
 func FromPieces(pieces []Piece, spec Spec) (*Processor, error) {
 	p := &Processor{spec: spec}
 	var err error
@@ -53,15 +53,14 @@ func FromPieces(pieces []Piece, spec Spec) (*Processor, error) {
 	return p, nil
 }
 
-// One piece of an encoded text: its text, id, and the byte range of the input it stands for
+// Span represents an encoded piece with its text, vocabulary ID, and byte range in the original input.
 type Span struct {
 	Piece      string
 	ID         int
 	Start, End int
 }
 
-// Pieces of one text with their ids and where each is in it: a run of unknown characters one piece, or spelled as bytes under byte
-// fallback, as SentencePieceProcessor::Encode gives them
+// Encode tokenizes input into spans, merging consecutive unknown characters unless ByteFallback is enabled.
 func (p *Processor) Encode(input string) ([]Span, error) {
 	spans := []Span{}
 	if input == "" {
@@ -72,7 +71,7 @@ func (p *Processor) Encode(input string) ([]Span, error) {
 	for _, piece := range p.model.encode(normalized) {
 		w := piece.piece
 		if w == "" {
-			return nil, fail("the model produced an empty piece")
+			return nil, fail("model produced an empty piece")
 		}
 		start, end := orig[piece.start], orig[piece.end]
 		kind := p.table.kind(piece.id)
@@ -100,7 +99,7 @@ func (p *Processor) Encode(input string) ([]Span, error) {
 	return spans, nil
 }
 
-// Pieces of one text
+// Pieces returns the encoded piece strings for input.
 func (p *Processor) Pieces(input string) ([]string, error) {
 	spans, err := p.Encode(input)
 	if err != nil {
@@ -113,7 +112,7 @@ func (p *Processor) Pieces(input string) ([]string, error) {
 	return out, nil
 }
 
-// Piece ids of one text
+// IDs returns the encoded token IDs for input.
 func (p *Processor) IDs(input string) ([]int, error) {
 	spans, err := p.Encode(input)
 	if err != nil {
@@ -126,8 +125,7 @@ func (p *Processor) IDs(input string) ([]int, error) {
 	return out, nil
 }
 
-// Text of piece ids as SentencePieceProcessor::Decode gives it: control pieces invisible, the unknown piece as its surface, byte pieces
-// joined into the characters they spell, the space symbol a space and the dummy prefix's space dropped
+// Decode converts token IDs back into text, omitting control pieces, rendering unknown pieces with UnkSurface, joining byte pieces, and removing the dummy prefix.
 func (p *Processor) Decode(ids []int) string {
 	var text strings.Builder
 	var pending []byte
@@ -188,10 +186,10 @@ func (p *Processor) Decode(ids []int) string {
 	return out
 }
 
-// Number of pieces the model defines
+// Size returns the vocabulary size.
 func (p *Processor) Size() int { return len(p.table.pieces) }
 
-// Id of a piece the model defines
+// PieceID returns the vocabulary ID for piece, if defined.
 func (p *Processor) PieceID(piece string) (int, bool) {
 	if id, ok := p.table.reserved[piece]; ok {
 		return id, true
@@ -200,7 +198,7 @@ func (p *Processor) PieceID(piece string) (int, bool) {
 	return id, ok
 }
 
-// Piece of an id with its kind
+// Piece returns the vocabulary piece for id, if present.
 func (p *Processor) Piece(id int) (Piece, bool) {
 	if id < 0 || id >= len(p.table.pieces) {
 		return Piece{}, false
@@ -208,5 +206,5 @@ func (p *Processor) Piece(id int) (Piece, bool) {
 	return p.table.pieces[id], true
 }
 
-// What the model says of how it segments and normalizes
+// Spec returns the model's segmentation and normalization specification.
 func (p *Processor) Spec() Spec { return p.spec }

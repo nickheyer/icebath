@@ -20,21 +20,18 @@ import (
 )
 
 const (
-	// Told the model whose reply only said what it will do, or ended on a step or a plan it did not take
+	// System nudge when a model promises work without calling tools.
 	continueNow = "[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]"
-	// Told the model whose reply ended the work on a fragment that is no answer
+	// System nudge when a model ends on a non-answer fragment.
 	fragmentNudge = "[System: Your previous message ended the turn with a fragment that is not a usable answer. If the task is unfinished, " +
 		"continue it and then give the complete answer. If that fragment WAS your complete answer, send it again exactly as before.]"
-	// Times in a row a reply is sent back to work before one stands as it is
+	// Max consecutive nudges before accepting a reply.
 	promiseRetries = 2
-	// Finish reason of a reply kept as interim while the turn goes on after it was sent back to work
+	// Finish reason recorded for interim replies nudged back to work.
 	sentBack = "incomplete"
 )
 
-// Sends a reply that calls no tool back to work when it only says what the model will do, ends on a step it announced, gives a plan in its
-// reasoning alone or ends the work on a fragment: the reply stays in the transcript as an interim answer the user reads, the nudge goes to
-// the model as a message the user is not shown, and the turn goes on. true then. At most promiseRetries times in a row, the count
-// starting over once a reply stands. Sent counts them over the turn
+// sendBack checks whether a toolless reply should be nudged to continue, persisting it as interim and queueing a system nudge.
 func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, settings *config.Config, th *turning, route provider.Route,
 	reply *sessionsv1.Message, asked string, history []*sessionsv1.Message, offered bool, sent *int) (bool, error) {
 	if *sent >= promiseRetries {
@@ -52,7 +49,7 @@ func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, sett
 		logged = log.Warn()
 	}
 	logged.Str("session", r.sessionID()).Str("model", route.Model).Str("kind", kind).Int("results", resultsSince(history)).
-		Msgf("The reply ended on %s without a tool call, asking the model to act (%d/%d)", endedOn[kind], *sent, promiseRetries)
+		Msgf("Reply ended on %s without a tool call; nudging model (%d/%d)", endedOn[kind], *sent, promiseRetries)
 	reply.FinishReason = sentBack
 	words := heldInterim(r, settings, th, reply)
 	if err := a.append(store, r, reply); err != nil {
@@ -66,7 +63,7 @@ func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, sett
 	return true, nil
 }
 
-// What each kind of reply sent back ended on, for the log
+// endedOn maps nudge kinds to log descriptions.
 var endedOn = map[string]string{
 	NudgePromise:  "a promise of work",
 	NudgeTrailing: "a step it announced",
@@ -74,11 +71,7 @@ var endedOn = map[string]string{
 	NudgeFragment: "a fragment",
 }
 
-// Why a reply that calls no tool is sent back to work, and what the model is told. Empty when it stands. What the reply says is its text
-// as the user reads it, or its reasoning when it shows no text. A step it announced at its end or a plan of its reasoning go back while
-// Stop when stuck is on and the turn offers tools. A fragment after the turn's tools gave results while Stop when stuck is on and Continue
-// after intent is not off for the model. A reply that only promises work while Continue after intent is on for it and the turn offers
-// tools, one about the workspace alone where that is all it is on for
+// unkept classifies a toolless reply into a nudge kind and message, or returns empty if acceptable.
 func (a *Agent) unkept(settings *config.Config, route provider.Route, reply *sessionsv1.Message, asked string, history []*sessionsv1.Message,
 	offered bool) (string, string) {
 	scrub := transport.NewScrubber()
@@ -108,7 +101,7 @@ func (a *Agent) unkept(settings *config.Config, route provider.Route, reply *ses
 	return "", ""
 }
 
-// Tool results the session got since the last message the model was sent as the user's, the user's own or one icebath added
+// resultsSince counts tool results after the last user-role message.
 func resultsSince(history []*sessionsv1.Message) int {
 	n := 0
 	for i := len(history) - 1; i >= 0; i-- {
@@ -122,8 +115,7 @@ func resultsSince(history []*sessionsv1.Message) int {
 	return n
 }
 
-// Names a model may give an agent that runs as a provider here when it says it starts work on one: each such kind by its name, title,
-// aliases and program, and each provider of the profile of such a kind by its name, title and the program it is set to start
+// agentNames returns configured ACP provider names, titles, aliases, and commands.
 func (a *Agent) agentNames(settings *config.Config) []string {
 	var names []string
 	add := func(more ...string) {
@@ -139,7 +131,7 @@ func (a *Agent) agentNames(settings *config.Config) []string {
 		}
 		return filepath.Base(command)
 	}
-	// A kind that runs as an agent program here names the program it starts
+	// Collect ACP provider spec identifiers and process names.
 	for _, spec := range a.providers.Specs() {
 		if spec.Mode == provider.ModeACP {
 			add(spec.Name, spec.DisplayName, program(spec.ProcessCommand))

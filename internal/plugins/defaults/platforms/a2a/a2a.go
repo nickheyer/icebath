@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/tools"
 )
 
-// A2A: the profile's agent served to other agents over the Agent2Agent protocol, its skills read from the tools every profile has, and
-// tools for it to ask other agents in turn, which count beside what its agent took
+// Register registers the Agent2Agent (A2A) platform, config, tools, and security checks.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	agents := gateway.Register(registries.Gateway, registries.Tools)

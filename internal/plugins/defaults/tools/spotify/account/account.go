@@ -1,5 +1,3 @@
-// The Spotify account of each profile: its sign-in kept in the profile's folder and renewed before it expires, the sign-ins running in a
-// browser, and the Web API called on it
 package account
 
 import (
@@ -25,8 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder of a profile the Spotify sign-in is kept in, its file, named as every sign-in store is so no export of the profile carries it, the
-// lock its changes take, and the folder of the certificate an https redirect is served with
+// Storage paths within a profile directory for Spotify credentials, file lock, and TLS loopback certs
 const (
 	Folder = "spotify"
 	File   = "auth.json"
@@ -34,24 +31,23 @@ const (
 	Certs  = "loopback"
 )
 
-// Kind of provider the failures of the sign-in name
+// Auth provider identifier used in credential error reporting
 const Provider = "spotify"
 
-// How long before it expires an access token is renewed, how long one lives when Spotify says nothing of it, and longest a change of the
-// sign-in waits for another process changing it
+// Token refresh skew, fallback lifetime, and file lock timeout
 const (
 	skew    = 2 * time.Minute
 	defLife = time.Hour
 	held    = 30 * time.Second
 )
 
-// What a sign-in keeps
+// Stored OAuth credentials and user metadata for a profile's Spotify sign-in
 type Signin struct {
 	ClientID string `json:"client_id"`
 	Redirect string `json:"redirect_uri"`
-	// Address the sign-in was made at, where it is renewed
+	// Accounts service URL used for initial sign-in and token refresh
 	Accounts string `json:"accounts_base_url"`
-	// Permissions asked for and those Spotify gave, separated by spaces
+	// Space-delimited OAuth scopes requested and granted
 	Asked   string    `json:"scope"`
 	Granted string    `json:"granted_scope"`
 	Type    string    `json:"token_type"`
@@ -59,51 +55,51 @@ type Signin struct {
 	Refresh string    `json:"refresh_token"`
 	Made    time.Time `json:"obtained_at"`
 	Expires time.Time `json:"expires_at"`
-	// Who signed in: the Spotify user id and the name the account shows
+	// Authenticated Spotify user ID and display name
 	User string `json:"user_id"`
 	Name string `json:"display_name"`
-	// Why Spotify refused to renew it for good, which only a new sign-in mends. Empty while it renews
+	// Fatal token refresh error message requiring a fresh sign-in
 	Refused string `json:"refused,omitempty"`
 }
 
-// Whether the sign-in can call the Web API: an access token that holds or can be renewed, and no refusal
+// Reports whether the credentials can make Web API calls
 func (s Signin) Usable() bool {
 	return s.Access != "" && s.Refused == "" && (s.Refresh != "" || time.Now().Before(s.Expires))
 }
 
-// Whether the access token is to be renewed before a call
+// Reports whether the access token is missing or near expiration
 func (s Signin) due() bool {
 	return s.Access == "" || time.Until(s.Expires) < skew
 }
 
-// Permissions the sign-in holds, those asked for when Spotify named none
+// Returns the granted scopes, falling back to the requested scopes
 func (s Signin) Scopes() []string {
 	return strings.Fields(cmp.Or(s.Granted, s.Asked))
 }
 
-// Name of the user signed in, as a user reads it: the name the account shows, otherwise its user id
+// Returns the user's display name, falling back to the Spotify user ID
 func (s Signin) Who() string {
 	return cmp.Or(strings.TrimSpace(s.Name), s.User)
 }
 
-// What reading the sign-in of a profile came to
+// Cached file read result for a profile's sign-in
 type kept struct {
 	signin Signin
 	found  bool
 	err    error
 }
 
-// One count of calls of the Web API: the profile they were of and how they ended
+// Metric key counting Web API calls per profile and outcome
 type tally struct{ profile, outcome string }
 
-// The Spotify accounts of every profile
+// Manages Spotify credentials, active sign-in flows, and Web API metrics across profiles
 type Accounts struct {
 	config *config.Config
 	files  credentials.Files[kept]
 	mu     sync.Mutex
-	// Sign-in running for each profile, at most one
+	// Active browser sign-in flow per profile
 	running map[string]*Signing
-	// Calls of the Web API by profile and how they ended, since the process started
+	// Web API call counts by profile and outcome since process start
 	tallies map[tally]int
 }
 
@@ -111,17 +107,17 @@ func New(cfg *config.Config) *Accounts {
 	return &Accounts{config: cfg, running: map[string]*Signing{}, tallies: map[tally]int{}}
 }
 
-// Folder the Spotify sign-in of the profile of the settings is kept in
+// Returns the Spotify credential folder for cfg's profile
 func Dir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), Folder)
 }
 
-// File the Spotify sign-in of the profile of the settings is kept in
+// Returns the Spotify credential file path for cfg's profile
 func Path(cfg *config.Config) string {
 	return filepath.Join(Dir(cfg), File)
 }
 
-// Permissions a sign-in of the profile asks for: those the settings name, each once, otherwise those the tools use
+// Returns unique OAuth scopes configured for cfg, or DefaultScopes if empty
 func Scopes(cfg *config.Config) []string {
 	var out []string
 	for _, scope := range cfg.GetStringSlice(spotifyconfig.Scopes) {
@@ -135,7 +131,7 @@ func Scopes(cfg *config.Config) []string {
 	return out
 }
 
-// Permissions the tools use that the sign-in does not hold
+// Returns required default scopes missing from signin
 func Missing(signin Signin) []string {
 	held := signin.Scopes()
 	var out []string
@@ -147,7 +143,7 @@ func Missing(signin Signin) []string {
 	return out
 }
 
-// Permissions the sign-in holds beyond those the tools use
+// Returns granted scopes beyond DefaultScopes
 func Beyond(signin Signin) []string {
 	var out []string
 	for _, scope := range signin.Scopes() {
@@ -158,7 +154,7 @@ func Beyond(signin Signin) []string {
 	return out
 }
 
-// Reads the sign-in kept at the path, false when none is
+// Reads and parses credentials at path, returning found=false if missing
 func read(path string) kept {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -174,20 +170,20 @@ func read(path string) kept {
 	return kept{signin: signin, found: signin.Access != ""}
 }
 
-// The sign-in kept for the profile of the settings, false when it has none. Read again only once its file changed
+// Returns cached credentials for cfg's profile, reloading when the file changes
 func (a *Accounts) Kept(cfg *config.Config) (Signin, bool, error) {
 	path := Path(cfg)
 	k := a.files.Read(path, func() kept { return read(path) })
 	return k.signin, k.found, k.err
 }
 
-// The sign-in of the profile when it can call the Web API, for the standing of the tools: read from its file, nothing renewed
+// Reports whether cfg's profile currently has usable credentials without refreshing
 func (a *Accounts) Glance(cfg *config.Config) (Signin, bool) {
 	signin, found, err := a.Kept(cfg)
 	return signin, err == nil && found && signin.Usable()
 }
 
-// Keeps the sign-in for the profile, readable by this user alone
+// Writes credentials atomically with owner-only permissions
 func (a *Accounts) write(cfg *config.Config, signin Signin) error {
 	data, err := json.MarshalIndent(signin, "", "  ")
 	if err != nil {
@@ -198,24 +194,22 @@ func (a *Accounts) write(cfg *config.Config, signin Signin) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// Takes the lock every change of the sign-in of the profile takes, of whichever process makes it
+// Acquires the cross-process advisory file lock for cfg's Spotify credentials
 func locked(ctx context.Context, cfg *config.Config) (func(), error) {
 	return fsx.Lock(ctx, filepath.Join(Dir(cfg), lock), held)
 }
 
-// Failure of a profile that has no sign-in
+// Returns the AuthError for an unauthenticated profile
 func signedOut() error {
 	return credentials.Failed(Provider, "signed_out", "This profile is not signed in to Spotify. Sign in to Spotify in /spotify first.", true, nil)
 }
 
-// Failure of a sign-in Spotify refused to renew
+// Returns the AuthError for credentials rejected on refresh
 func refused(why string) error {
 	return credentials.Failed(Provider, "refused", strings.TrimSuffix(why, ".")+". Sign in to Spotify again in /spotify.", true, nil)
 }
 
-// The sign-in of the profile with an access token that holds: renewed first when it is about to expire, or when it is still the token stale,
-// which Spotify just refused. Renewals of several processes take turns, a process that waited reading what the one before it kept. A
-// renewal Spotify refuses for good is kept as such, so nothing asks again until the user signs in again
+// Returns valid credentials for cfg's profile, refreshing under a lock if due or equal to stale
 func (a *Accounts) Token(ctx context.Context, cfg *config.Config, stale string) (Signin, error) {
 	signin, found, err := a.Kept(cfg)
 	switch {
@@ -261,7 +255,7 @@ func (a *Accounts) Token(ctx context.Context, cfg *config.Config, stale string) 
 	return renewed, nil
 }
 
-// Address the sign-in is renewed at: where it was made, otherwise where the settings say
+// Returns the Spotify accounts base URL for refreshing signin
 func accountsOf(cfg *config.Config, signin Signin) string {
 	if signin.Accounts != "" {
 		return strings.TrimRight(signin.Accounts, "/")
@@ -269,16 +263,15 @@ func accountsOf(cfg *config.Config, signin Signin) string {
 	return accountsBase(cfg)
 }
 
-// Address the settings say Spotify signs in at
+// Returns the configured Spotify accounts base URL
 func accountsBase(cfg *config.Config) string {
 	return strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(spotifyconfig.AccountsBase)), spotifyconfig.DefaultAccounts), "/")
 }
 
-// renew renews the sign-in with its refresh token. It returns a new access token, a new refresh token if Spotify sends a new refresh
-// token, and the sign-in's current permissions.
+// Refreshes signin using its refresh token and returns updated credentials
 func (a *Accounts) renew(ctx context.Context, cfg *config.Config, signin Signin) (Signin, error) {
 	if signin.Refresh == "" {
-		return Signin{}, credentials.Failed(Provider, "no_refresh_token", "The Spotify sign-in has nothing to renew it with", true, nil)
+		return Signin{}, credentials.Failed(Provider, "no_refresh_token", "The Spotify sign-in cannot auto-renew without a refresh token", true, nil)
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {signin.Refresh},
 		"client_id": {cmp.Or(signin.ClientID, strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID)))}}
@@ -289,8 +282,7 @@ func (a *Accounts) renew(ctx context.Context, cfg *config.Config, signin Signin)
 	return made(signin, payload), nil
 }
 
-// What the token endpoint answered: the payload of a token, otherwise why it refused or could not be reached, a refusal of the grant or the
-// client being one only a new sign-in mends
+// Posts form to the Spotify token endpoint and returns the parsed JSON response
 func token(ctx context.Context, cfg *config.Config, accounts string, form url.Values, what string) (map[string]any, error) {
 	reply, err := credentials.PostForm(ctx, credentials.Client(cfg.Getenv, cfg.GetDuration(spotifyconfig.Timeout)), accounts+"/api/token", form, nil)
 	if err != nil {
@@ -302,9 +294,9 @@ func token(ctx context.Context, cfg *config.Config, accounts string, form url.Va
 	if reply.Status >= http.StatusBadRequest {
 		code := credentials.Text(payload["error"])
 		detail := cmp.Or(credentials.Text(payload["error_description"]), code, reply.Text())
-		message := fmt.Sprintf("Spotify refused to %s, with HTTP status %d", what, reply.Status)
+		message := fmt.Sprintf("Spotify rejected request to %s (HTTP %d)", what, reply.Status)
 		if detail != "" {
-			message += ". It said: " + strings.TrimSuffix(detail, ".")
+			message += ": " + strings.TrimSuffix(detail, ".")
 		}
 		relogin := reply.Status == http.StatusBadRequest || reply.Status == http.StatusUnauthorized
 		failure := credentials.Failed(Provider, cmp.Or(code, "token_refused"), message, relogin, nil)
@@ -314,13 +306,12 @@ func token(ctx context.Context, cfg *config.Config, accounts string, form url.Va
 		return nil, failure
 	}
 	if payload == nil || credentials.Text(payload["access_token"]) == "" {
-		return nil, credentials.Failed(Provider, "token_invalid", "Spotify answered without an access token when asked to "+what, false, nil)
+		return nil, credentials.Failed(Provider, "token_invalid", "Spotify responded without an access token when asked to "+what, false, nil)
 	}
 	return payload, nil
 }
 
-// The sign-in after a token answer over the one before: the new access token, the refresh token Spotify gave otherwise the one kept, the
-// permissions it granted otherwise those kept, and when it expires
+// Merges new token response fields into signin
 func made(signin Signin, payload map[string]any) Signin {
 	now := time.Now().UTC()
 	life := defLife
@@ -335,7 +326,7 @@ func made(signin Signin, payload map[string]any) Signin {
 	return signin
 }
 
-// Forgets the sign-in of the profile and stops a sign-in running for it. Whether there was one to forget
+// Deletes credentials for cfg's profile and cancels any active sign-in flow
 func (a *Accounts) SignOut(ctx context.Context, cfg *config.Config) (bool, error) {
 	a.Stop(cfg.Profile())
 	release, err := locked(ctx, cfg)
@@ -355,20 +346,20 @@ func (a *Accounts) SignOut(ctx context.Context, cfg *config.Config) (bool, error
 	return true, nil
 }
 
-// Counts a call of the Web API of the profile by how it ended
+// Increments the Web API outcome counter for cfg's profile
 func (a *Accounts) count(cfg *config.Config, outcome string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.tallies[tally{profile: cfg.Profile(), outcome: outcome}]++
 }
 
-// One count of calls: the profile, how they ended and how many
+// Per-profile count of Web API calls for a single outcome
 type Tally struct {
 	Profile, Outcome string
 	Calls            int
 }
 
-// Calls of the Web API since the process started, by profile and how they ended
+// Returns sorted Web API call counts by profile and outcome
 func (a *Accounts) Tallies() []Tally {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -382,7 +373,7 @@ func (a *Accounts) Tallies() []Tally {
 	return out
 }
 
-// Ways a call of the Web API ends, as the tallies and the measures name them
+// Canonical Web API call outcomes used in metrics
 const (
 	Ok        = "ok"
 	Refusal   = "refused"
@@ -393,10 +384,10 @@ const (
 	Unreached = "failed"
 )
 
-// Every way a call ends
+// All canonical Web API call outcomes
 var Outcomes = []string{Ok, Refusal, SignedOut, Premium, NoDevice, Limited, Unreached}
 
-// How a call that failed with the error ended
+// Maps an error to a canonical outcome label
 func outcomeOf(err error) string {
 	if failure, ok := errors.AsType[*Failure](err); ok {
 		return failure.Outcome
@@ -407,7 +398,7 @@ func outcomeOf(err error) string {
 	return Unreached
 }
 
-// Profiles signed in to Spotify among those named, for the measures
+// Reports sign-in readiness for each requested profile
 func (a *Accounts) Signed(cfg *config.Config, profiles []string) map[string]bool {
 	out := make(map[string]bool, len(profiles))
 	for _, name := range profiles {
@@ -417,7 +408,7 @@ func (a *Accounts) Signed(cfg *config.Config, profiles []string) map[string]bool
 	return out
 }
 
-// When the access token of a sign-in expires, as a user reads it
+// Formats the remaining lifetime of signin's access token for display
 func Expiry(signin Signin) string {
 	if signin.Expires.IsZero() {
 		return ""

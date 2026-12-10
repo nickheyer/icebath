@@ -12,7 +12,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The images and videos the services made for the profile
+// Keeps returns the generated media cache directory for backup inclusion.
 func (kept) Keeps(*config.Config) []backup.Kept {
-	return []backup.Kept{{Path: generation.Generated, Title: "Images and videos made"}}
+	return []backup.Kept{{Path: generation.Generated, Title: "Generated images and videos"}}
 }

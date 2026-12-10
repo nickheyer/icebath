@@ -16,9 +16,9 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 	w := &taped{}
 	wires.Register(w)
 	answers := agent.Answers()
-	// The model the agent of the profile answers with while nothing names another
+	// Verify profile default provider and model before any overrides.
 	if name, model := answers.Main(cfg.In("default")); name != "acme" || model != "a1" {
-		t.Errorf("the profile answers with model %q from provider %q", model, name)
+		t.Errorf("Main() = (%q, %q), want (acme, a1)", name, model)
 	}
 	kept := func() *sessionsv1.Session {
 		t.Helper()
@@ -28,7 +28,7 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 		}
 		return session
 	}
-	// The model the next reply of the session comes from
+	// Sending a message returns the model used for the resulting reply.
 	answered := func() string {
 		t.Helper()
 		w.mu.Lock()
@@ -49,50 +49,50 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 				return last.model
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("the session was sent nothing more after %d requests", count)
+				t.Fatalf("timed out waiting for assistant reply after %d requests", count)
 			}
 		}
 	}
 	if held := answers.Held(kept()); held != (api.Hold{}) {
-		t.Fatalf("a session nobody held to a model is held to %+v", held)
+		t.Fatalf("unheld Held() = %+v, want zero", held)
 	}
 	if from := answered(); from != "a1" {
-		t.Fatalf("a session nobody held to a model was answered by %q", from)
+		t.Fatalf("unheld reply used model %q, want a1", from)
 	}
-	// Held to a model, every later reply of the session comes from it, thinking as hard as was said
+	// Hold to a specific model, effort, and speed.
 	if err := answers.Hold(ctx, id, api.Hold{Model: "a2", Effort: "high", Speed: "priority"}); err != nil {
 		t.Fatal(err)
 	}
 	if held := answers.Held(kept()); held != (api.Hold{Provider: "acme", Model: "a2", Effort: "high", Speed: "fast"}) {
-		t.Errorf("the session is held to %+v", held)
+		t.Errorf("Held() = %+v, want a2/high/fast", held)
 	}
 	if from := answered(); from != "a2" {
-		t.Errorf("the held session was answered by %q", from)
+		t.Errorf("held reply used model %q, want a2", from)
 	}
-	// A hold nobody can make changes nothing: an effort nobody may choose, a provider the profile lacks
-	for what, hold := range map[string]api.Hold{"an effort nobody may choose": {Model: "a3", Effort: "enormous"},
-		"a speed nobody may choose": {Model: "a3", Speed: "warp"}, "a provider the profile lacks": {Provider: "nobody", Model: "a3"}} {
+	// Invalid holds must leave existing overrides unchanged.
+	for what, hold := range map[string]api.Hold{"invalid effort": {Model: "a3", Effort: "enormous"},
+		"invalid speed": {Model: "a3", Speed: "warp"}, "unknown provider": {Provider: "nobody", Model: "a3"}} {
 		if err := answers.Hold(ctx, id, hold); err == nil {
-			t.Errorf("%s was taken", what)
+			t.Errorf("Hold(%s) unexpectedly succeeded", what)
 		}
 	}
 	if held := answers.Held(kept()); held != (api.Hold{Provider: "acme", Model: "a2", Effort: "high", Speed: "fast"}) {
-		t.Errorf("after holds nobody can make the session is held to %+v", held)
+		t.Errorf("Held() after invalid holds = %+v, want unchanged", held)
 	}
-	// A hold with no effort lets go of the effort alone, and one with nothing lets go of the model too
+	// Omitting effort or speed clears them, and omitting provider and model clears all overrides.
 	if err := answers.Hold(ctx, id, api.Hold{Provider: "acme", Model: "a3"}); err != nil {
 		t.Fatal(err)
 	}
 	if held := answers.Held(kept()); held != (api.Hold{Provider: "acme", Model: "a3"}) {
-		t.Errorf("the session held again is held to %+v", held)
+		t.Errorf("updated Held() = %+v, want a3 only", held)
 	}
 	if err := answers.Hold(ctx, id, api.Hold{Effort: "high"}); err != nil {
 		t.Fatal(err)
 	}
 	if held := answers.Held(kept()); held != (api.Hold{}) {
-		t.Errorf("the session let go of is held to %+v", held)
+		t.Errorf("cleared Held() = %+v, want zero", held)
 	}
 	if from := answered(); from != "a1" {
-		t.Errorf("the session let go of was answered by %q", from)
+		t.Errorf("cleared reply used model %q, want a1", from)
 	}
 }

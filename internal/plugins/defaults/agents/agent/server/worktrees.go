@@ -18,10 +18,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Worktrees returns the git checkouts the session and its subagents worked in, from the record of the session at the top of its delegation
-// tree: for a subagent's session only the rows of its own lane and of the subagents below it. A subagent's rows name the newest session of
-// its compression chain. The branch of each checkout and the main checkout of its repository are read when asked. A folder that is gone,
-// that is no checkout any more, or that lies in the folder of another profile, its repository's main checkout included, is left out
+// Worktrees returns git checkouts modified by the session (or a subagent's subtree), resolving each subagent lane to its latest continuation,
+// populating current branches/main repos, and excluding deleted paths or checkouts inside other profile directories.
 func (a *Agent) Worktrees(ctx context.Context, request *agentv1.WorktreesRequest) (*agentv1.WorktreesResponse, error) {
 	session, err := a.inScope(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
@@ -90,10 +88,8 @@ func (a *Agent) Worktrees(ctx context.Context, request *agentv1.WorktreesRequest
 	return response, nil
 }
 
-// worked returns what records the folders the tool calls of the run's session worked in, for the env of those calls: the checkout of each
-// folder goes on the record of the session at the top of the session's delegation tree, in the lane of the subagent the session runs, by
-// its session and its task, or in the lane of the session's own agent. A relative folder is read from cwd, the session's folder. nil where
-// no record is kept
+// worked returns a callback for tool environments that records modified git checkouts under the root delegation session's worktree log.
+// Relative dirs resolve against cwd. Returns nil when worktree tracking is disabled.
 func (a *Agent) worked(r *run, cwd string) func(dirs []string) {
 	if a.worktrees == nil {
 		return nil
@@ -111,16 +107,15 @@ func (a *Agent) worked(r *run, cwd string) func(dirs []string) {
 		}
 		store, err := a.store()
 		if err != nil {
-			log.Debug().Err(err).Str("session", top.sessionID()).Msg("The checkouts a session worked in could not be recorded")
+			log.Debug().Err(err).Str("session", top.sessionID()).Msg("Failed to record session checkouts")
 			return
 		}
-		// The record is kept after the call already ran, so a stop of the turn landing as the call ends does not lose it
+		// Record worktrees under a.ctx so a turn cancellation right as the tool finishes does not drop the entry.
 		a.worktrees.Note(a.ctx, store, top.sessionID(), lane, checkouts)
 	}
 }
 
-// Checkouts the folders lie in, in the order of the folders. A checkout that lies in the folder of a profile other than one of the
-// profiles, or whose repository's main checkout does, is left out
+// checkouts resolves unique git checkouts for dirs, filtering out paths or main repos belonging to other profiles.
 func (a *Agent) checkouts(cwd string, dirs, profiles []string) []string {
 	var found []string
 	for _, dir := range dirs {
@@ -135,8 +130,7 @@ func (a *Agent) checkouts(cwd string, dirs, profiles []string) []string {
 	return slices.DeleteFunc(found, func(top string) bool { return !admitted(fences, top, worktrees.Main(top)) })
 }
 
-// Checkout the folder a tool reported lies in, as a whole clean path. Empty outside one, for a folder that is no readable path, and for a
-// relative folder without a whole folder of the session to read it from
+// checkoutOf resolves the git checkout root containing dir (expanding relative paths from cwd), or empty if outside any valid checkout.
 func checkoutOf(cwd, dir string) string {
 	if strings.TrimSpace(dir) == "" || strings.ContainsRune(dir, 0) || !utf8.ValidString(dir) {
 		return ""
@@ -159,20 +153,18 @@ func checkoutOf(cwd, dir string) string {
 	return top
 }
 
-// Whether the path names its place without a folder to read it from: a whole path, one from the root of a drive or of the file system,
-// such as a drive path Git Bash writes on Windows, or one on a share
+// rooted reports whether path is absolute, includes a drive volume, or starts with a separator.
 func rooted(path string) bool {
 	return filepath.IsAbs(path) || filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0])
 }
 
-// Folders a path a session of one profile names may not lie in, links followed and names folded as this system compares them: the folder
-// the profiles are kept in and each place an entry of that folder leads to outside it, the profile's own folder excepted
+// profileFence rejects symlinks and paths residing in other profiles' directories.
 type profileFence struct {
 	own    string
 	others []string
 }
 
-// Fences of the profiles, each profile once, the one in use for an empty name
+// fences constructs deduplicated profileFence rules for profiles.
 func (a *Agent) fences(profiles ...string) []profileFence {
 	var fences []profileFence
 	seen := map[string]bool{}
@@ -187,7 +179,7 @@ func (a *Agent) fences(profiles ...string) []profileFence {
 		f := profileFence{own: fsx.Fold(fsx.Resolved(own)), others: []string{fsx.Fold(fsx.Resolved(folder))}}
 		entries, _ := os.ReadDir(folder)
 		for _, entry := range entries {
-			// An entry that is a link may lead anywhere, an entry that is a folder lies in the folder of the profiles already
+			// Check symlink targets that escape the profiles root directory.
 			led := fsx.Fold(fsx.Resolved(filepath.Join(folder, entry.Name())))
 			if led != f.own && !fsx.Within(led, f.others[0]) {
 				f.others = append(f.others, led)
@@ -198,13 +190,13 @@ func (a *Agent) fences(profiles ...string) []profileFence {
 	return fences
 }
 
-// Whether the path, links followed, lies in the profile's own folder or outside every folder of the fence
+// admits reports whether path resides inside the allowed profile directory or outside all profile roots.
 func (f profileFence) admits(path string) bool {
 	path = fsx.Fold(fsx.Resolved(path))
 	return fsx.Within(path, f.own) || !slices.ContainsFunc(f.others, func(other string) bool { return fsx.Within(path, other) })
 }
 
-// Whether every fence admits every one of the paths
+// admitted reports whether every path satisfies every fence.
 func admitted(fences []profileFence, paths ...string) bool {
 	for _, f := range fences {
 		for _, path := range paths {
@@ -216,8 +208,7 @@ func admitted(fences []profileFence, paths ...string) bool {
 	return true
 }
 
-// Session at the top of the delegation tree of the stored session, found over the starts of subagents and the continuations compression
-// made, and whether the session is a subagent's. Empty when a session on the way is gone or the way comes back to a session it passed
+// treeTop walks subagent parents and compression continuations to find the root session ID and whether session is delegated.
 func treeTop(look *lineageReader, session *sessionsv1.Session) (string, bool, error) {
 	delegated := false
 	seen := map[string]bool{}
@@ -247,9 +238,8 @@ func treeTop(look *lineageReader, session *sessionsv1.Session) (string, bool, er
 	return "", false, nil
 }
 
-// Rows with each subagent lane named by the newest session of the subagent's compression chain, so the rows a subagent kept before and
-// after a compression are one lane, and a checkout that lane names twice kept once at its later place, as a lane's last row is where it
-// works now. The rows of the session's own agent keep their places
+// laned normalizes subagent IDs to their latest compression-chain tips and deduplicates repeated checkouts per lane,
+// keeping the root session's first order and each subagent's most recent order.
 func laned(ctx context.Context, store sessions.Store, rows []worktrees.Touched) ([]worktrees.Touched, error) {
 	tips := map[string]string{}
 	for i, row := range rows {

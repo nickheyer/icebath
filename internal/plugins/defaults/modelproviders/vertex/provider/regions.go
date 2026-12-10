@@ -2,7 +2,7 @@ package provider
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Regions Vertex AI serves models in, global first
+// regions returns the supported Vertex AI regions, with global first.
 func regions() []config.Option {
 	options := make([]config.Option, 0, len(vertexRegions))
 	for _, region := range vertexRegions {
@@ -11,7 +11,7 @@ func regions() []config.Option {
 	return options
 }
 
-// Regions of Vertex AI, each with the place Google names it after
+// vertexRegions maps Vertex AI region IDs to human-readable location labels.
 var vertexRegions = [][2]string{
 	{"global", "Google picks the region"}, {"us", "Google picks a region in the United States"},
 	{"eu", "Google picks a region in the European Union"}, {"us-central1", "Iowa"}, {"us-east1", "South Carolina"}, {"us-east4", "Northern Virginia"},

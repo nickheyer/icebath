@@ -19,87 +19,82 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where a failure happened, the part of the way to a model a client draws its card for
+// Failure layers used by clients to categorize failures and offer remediation.
 const (
-	// The provider refused the request or failed it
+	// LayerProvider indicates the upstream model provider refused or failed the request.
 	LayerProvider = "provider"
-	// The network on the way to a server whose address the user gave
+	// LayerEndpoint indicates a network failure reaching a user-configured server address.
 	LayerEndpoint = "endpoint"
-	// The stream of the reply dropped while it came
+	// LayerStreaming indicates the reply stream dropped mid-response.
 	LayerStreaming = "streaming"
-	// The provider did not accept the account's credential
+	// LayerAuth indicates rejected account credentials.
 	LayerAuth = "auth"
-	// The account is out of credit or usage
+	// LayerBilling indicates insufficient account credit or usage limits.
 	LayerBilling = "billing"
-	// icebath itself failed
+	// LayerGateway indicates an internal icebath failure.
 	LayerGateway = "gateway"
-	// The disk that holds the sessions is full
+	// LayerDisk indicates the session storage disk is full.
 	LayerDisk = "disk"
 )
 
-// How a client fixes a refused credential: signing in again, or a new key
+// Credential remediation kinds.
 const (
 	authSignIn = string(provider.AuthOAuth)
 	authKey    = string(provider.AuthAPIKey)
 )
 
-// Codes a surface carries that are neither a reason nor a Code: a full disk, a stream that dropped with no reason given, and a provider
-// the profile no longer has
+// Surface codes without a matching provider.Reason or failure.Code.
 const (
 	codeDiskFull        = "disk_full"
 	codeStreamDrop      = "stream_drop"
 	codeInvalidProvider = "invalid_provider"
 )
 
-// Surface is why a turn failed, for a client to draw its card and offer the fix
+// Surface describes why a turn failed for client error presentation and remediation.
 type Surface struct {
 	Layer, Code string
 	Retryable   bool
-	// Provider of the profile by its name there and as a user knows it, and the model
+	// Provider ID, display title, and model ID.
 	Provider, Title, Model string
-	// For the auth layer: oauth for a sign-in, api_key for a key, and the variable the key is read from
+	// Credential remediation type ("oauth" or "api_key") and optional API key env var.
 	Auth, KeyEnv string
-	// When the provider takes requests again, zero when it named no time
+	// Rate-limit reset timestamp, or zero if unknown.
 	Resets time.Time
-	// Words for the card in place of the client's own
+	// Override error message replacing client default text.
 	Message string
 }
 
-// The layer of each code and reason that has one of its own: a code that is no provider's verdict is icebath's, so a client offers no
-// other provider for it, and the ones the model or the provider caused stay with the provider
+// layers maps failure codes and reasons to the layer responsible for handling or retrying them.
 var layers = map[string]string{
 	string(provider.ReasonAuth): LayerAuth, string(provider.ReasonAuthPermanent): LayerAuth, string(provider.ReasonBilling): LayerBilling,
 	string(Loop): LayerGateway, string(Shutdown): LayerGateway, string(Busy): LayerGateway, string(Backend): LayerGateway,
 	string(Host): LayerGateway, string(Persistence): LayerGateway,
 	string(Truncated): LayerProvider, string(provider.ReasonEmpty): LayerProvider, string(Invalid): LayerProvider,
-	// A model with a bigger context window is the fix, so another provider helps
+	// A larger context window resolves overflow, so keep it on the provider layer.
 	string(provider.ReasonContextOverflow): LayerProvider,
 }
 
-// Reasons that come from the network on the way to the server, and so from the user's own server when its address is theirs
+// Transport-level reasons attributed to LayerEndpoint when using a user-configured server.
 var transports = map[provider.Reason]bool{provider.ReasonTimeout: true, provider.ReasonCertificate: true}
 
-// Reasons and codes the same request never gets past, which the retry verdict of a failure that carries none is read from. The failure
-// kinds that always mean one of them are here too
+// Non-retryable reasons and error kinds used when a failure does not include an explicit retry flag.
 var nonRetryable = strs.Set(string(provider.ReasonAuth), string(provider.ReasonAuthPermanent), string(provider.ReasonBilling),
 	string(provider.ReasonContentPolicy), string(provider.ReasonPolicyBlocked), string(provider.ReasonDataPolicy),
 	string(provider.ReasonModelNotFound), string(provider.ReasonFormat), string(provider.ReasonCertificate),
 	string(provider.ReasonContextOverflow), string(provider.ReasonUpstreamBlocked), string(provider.ReasonRegionBlocked),
 	string(provider.ReasonGuardrail), string(provider.ReasonReasoningConfig), string(provider.ErrQuota), string(provider.ErrContentFilter))
 
-// NonRetryable reports whether a failure of the reason, kind or code is one the same request never gets past, for a failure that carries
-// no retry verdict of its own
+// NonRetryable reports whether reason is non-retryable by default.
 func NonRetryable(reason string) bool {
 	return nonRetryable[strings.ToLower(strings.TrimSpace(reason))]
 }
 
-// Words of a stream the network, a proxy or the provider cut while the reply came
+// streamWords matches error strings indicating a mid-stream connection drop.
 var streamWords = regexp.MustCompile(`(?i)stream connection|peer closed connection|incomplete chunked read|connection broken|` +
 	`stream ended prematurely|\bsse\b|mid-stream|connection lost|connection reset|connection closed|network connection|network error|` +
 	`terminated`)
 
-// Of returns why a turn failed with the error, for the route it failed on, the provider of the profile the route is of (zero when the
-// profile no longer has it) and the credential the route carried (zero when it carried none known). false for no error
+// Classify err via Of into a Surface describing failure layer, code, retryability, and credential context, or return false if err is nil.
 func Of(err error, route provider.Route, instance provider.Instance, credential credentials.Credential) (Surface, bool) {
 	if err == nil {
 		return Surface{}, false
@@ -164,8 +159,7 @@ func Of(err error, route provider.Route, instance provider.Instance, credential 
 	return s, true
 }
 
-// The surface of a sign-in or its renewal that failed: a limit as a limit, an account that lacks a subscription or credit as billing, a
-// passing outage as an overload, a sign-in that can't be renewed any more with its remedy, and any other as a credential to sign in again
+// signIn classifies credential and OAuth renewal errors into a Surface.
 func (s Surface) signIn(failure *credentials.AuthError, err error, route provider.Route, instance provider.Instance,
 	credential credentials.Credential) Surface {
 	switch {
@@ -176,13 +170,13 @@ func (s Surface) signIn(failure *credentials.AuthError, err error, route provide
 		}
 	case failure.Code == credentials.Discontinued:
 		s.Layer, s.Code = LayerAuth, string(provider.ReasonAuthPermanent)
-		s.Message = strs.Filled(strs.Full(failure.Message), "This sign-in can't be renewed any more. Connect the provider another way in "+
+		s.Message = strs.Filled(strs.Full(failure.Message), "This sign-in can no longer be renewed. Connect the provider another way in "+
 			"/providers.")
 		s.Auth = authSignIn
 	case credentials.Entitlement(failure.Code):
 		s.Layer, s.Code, s.Message = LayerBilling, string(provider.ReasonBilling), credentials.Explain(err, "")
 	case failure.Code == "temporarily_unavailable" || failure.RetryAfter > 0 && !failure.Relogin:
-		// A passing failure keeps its own code, unless it names none, the outage itself or a firewall, whose card would hide the retry
+		// Preserve specific transient codes except generic/firewall ones that would hide retry advice.
 		s.Layer, s.Code, s.Retryable = LayerProvider, failure.Code, true
 		switch failure.Code {
 		case "", "temporarily_unavailable", string(provider.ReasonUpstreamBlocked):
@@ -198,8 +192,7 @@ func (s Surface) signIn(failure *credentials.AuthError, err error, route provide
 	return s
 }
 
-// The surface of a provider none of whose accounts can take the request: a wait as a limit with when the first account frees up, credit
-// as billing, a provider the profile no longer has as gone, and accounts that can't sign in as a credential to fix
+// unready classifies credential and account-pool exhaustion errors into a Surface.
 func (s Surface) unready(unready *credentials.Unready, gone bool, route provider.Route, instance provider.Instance,
 	credential credentials.Credential) Surface {
 	switch {
@@ -218,8 +211,7 @@ func (s Surface) unready(unready *credentials.Unready, gone bool, route provider
 	return s
 }
 
-// The layer of a failure with the code and its reason: the code's own, then a stream that dropped with no reason given, then a network
-// failure on the way to the user's own server as theirs, then a stream that dropped while the reply came, and otherwise the provider's
+// layerOf maps a failure code, reason, and route to its UI failure layer.
 func layerOf(code string, reason provider.Reason, err error, route provider.Route, instance provider.Instance) string {
 	if layer, ok := layers[code]; ok {
 		return layer
@@ -235,7 +227,7 @@ func layerOf(code string, reason provider.Reason, err error, route provider.Rout
 	return LayerProvider
 }
 
-// Whether the route's server is one whose address the user gave, as a server of their own's is
+// own reports whether the route targets a user-configured server address.
 func own(route provider.Route, instance provider.Instance) bool {
 	if route.Local || instance.Own || instance.ID != "" && instance.Spec.Own() {
 		return true
@@ -243,8 +235,7 @@ func own(route provider.Route, instance provider.Instance) bool {
 	return route.Resolved != nil && (route.Resolved.Owned || route.Resolved.Own())
 }
 
-// Whether a failure is a stream cut while the reply came: a watch of the stream that cut it, a body that ended early, or a provider's
-// failure in the words of a connection that dropped. A refusal that came with an HTTP status is none
+// cut reports whether err represents a mid-stream connection drop without an HTTP status.
 func cut(err error) bool {
 	failure, refused := errors.AsType[*provider.APIError](err)
 	if refused && failure.StatusCode != 0 {
@@ -275,8 +266,7 @@ func cut(err error) bool {
 	return streamWords.MatchString(text)
 }
 
-// Whether a store failure is one the same message may get past: anything but damage, a replaced file, or a store that refuses every
-// later write
+// stored reports whether a storage failure is transient and safe to retry.
 func stored(err error) bool {
 	switch fault.CauseOf(err) {
 	case fault.CauseCorrupt, fault.CauseIndex, fault.CauseReplaced, fault.CauseDeletedWAL:
@@ -285,8 +275,7 @@ func stored(err error) bool {
 	return !errors.Is(err, fault.ErrPermanent) && !errors.Is(err, fault.ErrReplaced)
 }
 
-// How the route's credential is fixed: oauth for a sign-in, including another program's, otherwise api_key with the variable the key is
-// read from, the account's own or the first its kind reads
+// authOf determines the credential remediation type ("oauth" or "api_key") and optional API key env var.
 func authOf(route provider.Route, instance provider.Instance, credential credentials.Credential) (auth, keyEnv string) {
 	kind := credential.Auth
 	if kind == "" {
@@ -311,9 +300,7 @@ func authOf(route provider.Route, instance provider.Instance, credential credent
 	return authKey, ""
 }
 
-// Primary returns the surface of a failed fallback's refused credential as the main model's: when the session moved off its main model
-// for a sign-in a new one fixes and the fallback was refused its credential too, signing the main provider in again is the fix, so the
-// card names that provider. A surface of any other layer is kept
+// Primary remaps a fallback auth failure back to the primary provider instance so the user re-authenticates the primary.
 func (s Surface) Primary(instance provider.Instance) Surface {
 	if s.Layer != LayerAuth || instance.ID == "" {
 		return s
@@ -323,8 +310,7 @@ func (s Surface) Primary(instance provider.Instance) Surface {
 	return primary
 }
 
-// Surface returns why a turn failed on its exit, for a turn that ended without an error to read it from, on the route it ended on and the
-// provider of the profile the route is of
+// Surface converts an exit-derived verdict into a Surface for route and provider instance.
 func (e Exit) Surface(route provider.Route, instance provider.Instance) Surface {
 	s := Surface{Code: e.Code, Retryable: e.Retryable, Provider: strings.TrimSpace(route.Provider), Model: strings.TrimSpace(route.Model)}
 	if s.Provider == "" {
@@ -341,7 +327,7 @@ func (e Exit) Surface(route provider.Route, instance provider.Instance) Surface 
 	return s
 }
 
-// Proto returns the surface as the event a client reads
+// Proto converts Surface to its protobuf wire representation.
 func (s Surface) Proto() *agentv1.Failure {
 	failure := &agentv1.Failure{Layer: s.Layer, Code: s.Code, Retryable: s.Retryable, Provider: s.Provider, ProviderTitle: s.Title,
 		Model: s.Model, Auth: s.Auth, KeyEnv: s.KeyEnv, Message: s.Message}

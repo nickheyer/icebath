@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The copy kept here of the room of the id, false for a room this installation keeps as its own or keeps nothing of
+// copyOf returns the local replica for id if it is not hosted locally, or false otherwise.
 func (v *Verbs) copyOf(ctx context.Context, id string, disbanded bool) (room.Replica, bool, error) {
 	id = strings.TrimSpace(id)
 	if _, err := v.store.Room(ctx, id, true); err == nil || !errors.Is(err, room.ErrNoRoom) || errors.Is(err, room.ErrExpired) {
@@ -26,8 +26,7 @@ func (v *Verbs) copyOf(ctx context.Context, id string, disbanded bool) (room.Rep
 	return copied, err == nil, err
 }
 
-// The room of the id as this installation hosts it, for a change of it by its owner: room.ErrOwner for a room the caller does not own,
-// and ErrAuthority, with who took it over, for one another icebath hosts by now
+// own returns the locally owned room for id, returning room.ErrOwner if unowned or room.ErrAuthority if hosted elsewhere.
 func (v *Verbs) own(ctx context.Context, id string, disbanded bool) (room.Room, error) {
 	found, err := v.store.Room(ctx, id, disbanded)
 	if err != nil {
@@ -41,19 +40,19 @@ func (v *Verbs) own(ctx context.Context, id string, disbanded bool) (room.Room, 
 		return room.Room{}, err
 	}
 	if found.Authority != authority {
-		return room.Room{}, refuse(room.ErrAuthority, "%s is hosted by another icebath since it took the room over at epoch %d, so it changes "+
-			"there.", found.Name, found.Epoch)
+		return room.Room{}, refuse(room.ErrAuthority, "%s is hosted by another icebath instance since epoch %d and must be modified there.",
+			found.Name, found.Epoch)
 	}
 	return found, nil
 }
 
-// The copy as State gives a room: how its work stands as its home last told it, the whole of it when asked, and the changes queued on it
+// replicaState builds a State for a local replica from its last reported host status and queued outbox count.
 func (v *Verbs) replicaState(ctx context.Context, copied room.Replica, whole bool) (State, error) {
 	state := State{Room: copied.Room, Replica: &copied}
 	if copied.Status != "" {
 		var told Told
 		if err := json.Unmarshal([]byte(copied.Status), &told); err != nil {
-			log.Warn().Str("room", copied.Room.ID).Err(err).Msg("A shared room's work status from its host could not be read")
+			log.Warn().Str("room", copied.Room.ID).Err(err).Msg("Failed to decode shared room status from host")
 		} else {
 			state.Standing, state.Stall = told.Standing, told.Stall
 			if whole {
@@ -73,10 +72,10 @@ func (v *Verbs) replicaState(ctx context.Context, copied room.Replica, whole boo
 	return state, nil
 }
 
-// Queues a change of the copy for its home, refused for a copy of a room disbanded there. The id it is queued under
+// queue appends an operation to the replica outbox and wakes the sync pump; fails if the replica is disbanded.
 func (v *Verbs) queue(ctx context.Context, copied room.Replica, op string, params any) (string, error) {
 	if !copied.Room.Live() {
-		return "", refuse(room.ErrNoRoom, "%s was disbanded at its home, so nothing more is done in it.", copied.Room.Name)
+		return "", refuse(room.ErrNoRoom, "%s was disbanded by its host and cannot be modified.", copied.Room.Name)
 	}
 	id, err := v.store.Queue(ctx, copied.Room.ID, op, params)
 	if err == nil {
@@ -85,7 +84,7 @@ func (v *Verbs) queue(ctx context.Context, copied room.Replica, op string, param
 	return id, err
 }
 
-// What a message queued on a copy carries: the event id it is sent under, its thread, text and files, and who sent it
+// queuedSend is the outbox payload for a message queued on a replica.
 type queuedSend struct {
 	Client string      `json:"client"`
 	Thread string      `json:"thread"`
@@ -94,8 +93,7 @@ type queuedSend struct {
 	Files  []room.File `json:"files,omitempty"`
 }
 
-// Queues a message on the copy for its home: checked as the home checks it, its files uploaded to the copy first, the event it is
-// written under there told back as it will be, its seq and time not known yet
+// sendCopy validates a user message locally, verifies uploaded attachments, and queues it in the replica outbox.
 func (v *Verbs) sendCopy(ctx context.Context, from From, copied room.Replica, client, thread, name, text string,
 	files []room.File) (room.Event, bool, error) {
 	if client = strings.TrimSpace(client); client == "" {
@@ -121,7 +119,7 @@ func (v *Verbs) sendCopy(ctx context.Context, from From, copied room.Replica, cl
 	return room.Event{Room: copied.Room.ID, ID: draft.ID, Actor: sender, Epoch: copied.Room.Epoch, Payload: draft.Payload}, false, nil
 }
 
-// What a queued change of a copy names beside its kind
+// queuedChange is the outbox payload for non-message replica mutations.
 type queuedChange struct {
 	Name       string `json:"name,omitempty"`
 	Event      string `json:"event,omitempty"`
@@ -136,7 +134,7 @@ type queuedChange struct {
 	File       string `json:"file,omitempty"`
 }
 
-// The bytes of a file of the copy as its home sent them. Otherwise a fetch of it queued for the home, and a refusal that says it comes
+// downloadCopy returns a cached replica file if present, or queues a fetch request and asks the caller to retry.
 func (v *Verbs) downloadCopy(ctx context.Context, copied room.Replica, file string) (room.File, []byte, error) {
 	found, data, ok, err := v.store.Fetched(ctx, copied.Room.ID, file)
 	if err != nil {
@@ -162,6 +160,6 @@ func (v *Verbs) downloadCopy(ctx context.Context, copied room.Replica, file stri
 		}
 		v.pump.Wake()
 	}
-	return room.File{}, nil, refuse(room.ErrNoFile, "The file is being fetched from %s, the room's host. Ask for it again in a moment.",
+	return room.File{}, nil, refuse(room.ErrNoFile, "Fetching file from host %s. Try again shortly.",
 		copied.Label)
 }

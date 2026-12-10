@@ -115,24 +115,23 @@ var (
 // TrajectoriesServiceClient is a client for the icebath.trajectories.v1.TrajectoriesService
 // service.
 type TrajectoriesServiceClient interface {
-	// Files of trajectories the profile keeps: the sessions saved as their replies ended, those of the batches and the compressed ones; and
-	// whether sessions are saved
+	// Lists profile trajectory files (session, batch, and compressed) and reports whether session trajectory saving is enabled.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Turns saving each session's trajectory on or off for the profile
+	// Enables or disables automatic session trajectory saving for the profile.
 	Save(context.Context, *v1.SaveRequest) (*v1.ChangeResponse, error)
-	// Sends a file of trajectories to the user's Hugging Face dataset of trajectories, what must not leave this computer masked
+	// Uploads a trajectory file to the user's Hugging Face dataset with sensitive data redacted.
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
-	// Starts a compression of a file or a folder of trajectories to the token budget
+	// Starts an asynchronous job to compress a trajectory file or directory to a target token budget.
 	Compress(context.Context, *v1.CompressRequest) (*v1.JobResponse, error)
-	// Compressions of the profile, newest first
+	// Lists trajectory compression jobs for the profile, newest first.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// One compression as it stands, with its metrics
+	// Returns status and metrics for a single compression job.
 	Job(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Stops a compression going on, the trajectories it finished kept
+	// Stops an active compression job while keeping completed trajectories.
 	Stop(context.Context, *v1.JobRequest) (*v1.ChangeResponse, error)
-	// Goes on with a compression that stopped, those it finished not compressed again
+	// Resumes a stopped compression job, skipping already compressed trajectories.
 	Continue(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Forgets a compression that ended, what it wrote kept
+	// Removes a finished compression job record while preserving its output files.
 	Remove(context.Context, *v1.JobRequest) (*v1.ChangeResponse, error)
 }
 
@@ -146,24 +145,23 @@ func NewTrajectoriesServiceClient(client *connect.Client) TrajectoriesServiceCli
 // TrajectoriesServiceHandler is an implementation of the
 // icebath.trajectories.v1.TrajectoriesService service.
 type TrajectoriesServiceHandler interface {
-	// Files of trajectories the profile keeps: the sessions saved as their replies ended, those of the batches and the compressed ones; and
-	// whether sessions are saved
+	// Lists profile trajectory files (session, batch, and compressed) and reports whether session trajectory saving is enabled.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Turns saving each session's trajectory on or off for the profile
+	// Enables or disables automatic session trajectory saving for the profile.
 	Save(context.Context, *v1.SaveRequest) (*v1.ChangeResponse, error)
-	// Sends a file of trajectories to the user's Hugging Face dataset of trajectories, what must not leave this computer masked
+	// Uploads a trajectory file to the user's Hugging Face dataset with sensitive data redacted.
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
-	// Starts a compression of a file or a folder of trajectories to the token budget
+	// Starts an asynchronous job to compress a trajectory file or directory to a target token budget.
 	Compress(context.Context, *v1.CompressRequest) (*v1.JobResponse, error)
-	// Compressions of the profile, newest first
+	// Lists trajectory compression jobs for the profile, newest first.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// One compression as it stands, with its metrics
+	// Returns status and metrics for a single compression job.
 	Job(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Stops a compression going on, the trajectories it finished kept
+	// Stops an active compression job while keeping completed trajectories.
 	Stop(context.Context, *v1.JobRequest) (*v1.ChangeResponse, error)
-	// Goes on with a compression that stopped, those it finished not compressed again
+	// Resumes a stopped compression job, skipping already compressed trajectories.
 	Continue(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Forgets a compression that ended, what it wrote kept
+	// Removes a finished compression job record while preserving its output files.
 	Remove(context.Context, *v1.JobRequest) (*v1.ChangeResponse, error)
 }
 

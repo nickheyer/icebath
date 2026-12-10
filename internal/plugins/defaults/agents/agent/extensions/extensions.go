@@ -23,28 +23,24 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Bounds of what an extension asks the user at once: questions, the characters of a heading, a question, a choice, and choices
+// Validation limits for extension prompts, messages, and side questions.
 const (
 	mostQuestions = 10
 	mostHeader    = 100
 	mostText      = 2000
 	mostChoice    = 200
 	mostChoices   = 20
-	// Characters of a message an extension sends to a session, and of a side question
-	mostMessage = 100_000
-	mostSide    = 4096
+	mostMessage   = 100_000
+	mostSide      = 4096
 )
 
 type answers struct {
 	agent *server.Agent
-	// Host of the extensions, which says what each one registered and reaches its code
+	// host manages loaded extensions and dispatches calls to them.
 	host *extensions.Extensions
 }
 
-// What the agent answers the code of extensions: the agent's tools run in a session as its own calls run there, messages sent to a session
-// as the user's, questions asked of the user of a session, side questions to the agent about a session's conversation, forks of a session
-// that run in the background, subagents, and where subagents run. And the session's own environment for what any feature runs there for an
-// extension
+// Register exposes agent tools, messaging, prompts, side questions, background forks, subagents, and delegation methods to extensions.
 func Register(registry *extensions.Registry, agent *server.Agent) {
 	registry.Register(answers{agent: agent, host: registry.Host()})
 }
@@ -52,8 +48,7 @@ func Register(registry *extensions.Registry, agent *server.Agent) {
 func (answers) Runtimes() []extensions.Runtime { return nil }
 func (answers) Kinds() []extensions.Kind       { return nil }
 
-// The session's own environment for what an extension runs in it, as the agent's own calls run there. With no session and no folder
-// named, the extension's data folder
+// Bind returns the tool execution environment for a session or the extension's data folder.
 func (a answers) Bind(ctx context.Context, asker extensions.Asker, session, cwd string) (*tools.Env, func(), error) {
 	if session == "" && cwd == "" {
 		cwd = asker.Data()
@@ -64,16 +59,16 @@ func (a answers) Bind(ctx context.Context, asker extensions.Asker, session, cwd 
 func (a answers) Answers() []extensions.Answer {
 	return []extensions.Answer{
 		{Request: &protocolv1.RunTool{}, Name: "run_tool", Grant: "tools", Noun: "the agent's tools",
-			Trust:  "Runs the agent's tools in your sessions, your approvals and rules deciding what they may do as for the agent's own calls.",
+			Trust:  "Runs the agent's tools in your sessions, subject to your approvals and rules.",
 			Starts: true, Limit: 2 * time.Minute, Most: 10 * time.Minute, Often: 120, Together: 4, Serve: a.tool},
 		{Request: &protocolv1.Send{}, Name: "send", Grant: "messages", Noun: "messages to your sessions",
-			Trust: "Sends messages to your sessions as if you wrote them, which the agent answers.", Starts: true, Limit: 30 * time.Second, Often: 30,
+			Trust: "Sends messages to your sessions as if you wrote them, triggering agent replies.", Starts: true, Limit: 30 * time.Second, Often: 30,
 			Together: 2, Serve: a.send},
 		{Request: &protocolv1.AskUser{}, Name: "ask_user", Grant: "questions", Noun: "questions to you",
-			Trust: "Asks you questions in your sessions and reads your answers, secrets you type included.", Limit: 5 * time.Minute,
+			Trust: "Asks you questions in your sessions and reads your answers, including secrets.", Limit: 5 * time.Minute,
 			Most: time.Hour, Often: 30, Together: 2, Serve: a.ask},
 		{Request: &protocolv1.SideQuestion{}, Name: "side_question", Grant: "side_questions", Noun: "side questions to your agent",
-			Trust:  "Asks your agent questions about your sessions: the model reads the whole conversation and spends your main model's tokens.",
+			Trust:  "Asks your agent questions about your sessions; the model reads the full conversation and spends main-model tokens.",
 			Starts: true, Limit: time.Minute, Most: 3 * time.Minute, Often: 10, Together: 1, Serve: a.side},
 		{Request: &protocolv1.SessionFork{}, Name: "session_fork", Grant: "session_forks", Noun: forks, Trust: forking, Starts: true,
 			Limit: time.Minute, Often: 10, Together: 1, Serve: a.fork},
@@ -99,39 +94,38 @@ func (a answers) Answers() []extensions.Answer {
 	}
 }
 
-// What a user calls the right to start subagents, and what an extension granted it may do
+// Grant label and trust description for subagent permissions.
 const (
 	subagents = "subagents in your sessions"
-	spawns    = "Starts subagents in your sessions with the tools the session has, which spend your models' tokens, and steers and stops those it " +
-		"started."
+	spawns    = "Starts subagents in your sessions using session tools and tokens, and steers or stops subagents it started."
 )
 
-// Bounds of a subagent an extension starts: characters of its goal and of its context
+// Character limits for extension-started subagent goals and context.
 const (
 	mostGoal    = 16_000
 	mostContext = 32_000
 )
 
-// Who an extension stands as among those who start subagents
+// by returns the caller identifier used for extension-owned subagents.
 func by(asker extensions.Asker) string {
 	return "extension:" + asker.Extension.Name
 }
 
-// Starts a subagent for a session of the extension's profile, in the background
+// spawn starts a background subagent for an extension-owned session.
 func (a answers) spawn(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SubagentStart)
 	goal := strings.TrimSpace(asked.GetGoal())
 	switch {
 	case goal == "":
-		return nil, errors.New("A subagent needs a goal.")
+		return nil, errors.New("Subagent goal is required.")
 	case utf8.RuneCountInString(goal) > mostGoal:
-		return nil, fmt.Errorf("A subagent goal has %d characters at most.", mostGoal)
+		return nil, fmt.Errorf("Subagent goal cannot exceed %d characters.", mostGoal)
 	case utf8.RuneCountInString(asked.GetContext()) > mostContext:
-		return nil, fmt.Errorf("A subagent context has %d characters at most.", mostContext)
+		return nil, fmt.Errorf("Subagent context cannot exceed %d characters.", mostContext)
 	}
 	role := strings.TrimSpace(asked.GetRole())
 	if role != "" && role != "leaf" && role != "orchestrator" {
-		return nil, fmt.Errorf("A subagent role is leaf or orchestrator, not %s.", role)
+		return nil, fmt.Errorf("Subagent role must be leaf or orchestrator, not %s.", role)
 	}
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
 		return nil, err
@@ -148,7 +142,7 @@ func (a answers) spawn(ctx context.Context, asker extensions.Asker, request prot
 	return subagent(spawned), nil
 }
 
-// A subagent the extension started in a session, as it stands
+// look returns the current state of an extension-started subagent.
 func (a answers) look(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SubagentLook)
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
@@ -157,7 +151,7 @@ func (a answers) look(ctx context.Context, asker extensions.Asker, request proto
 	return known(a.agent.Subagent(asked.GetSession(), by(asker), asked.GetId()))
 }
 
-// A subagent the extension started, once it ended or the time ran out
+// await waits for an extension-started subagent to finish or time out.
 func (a answers) await(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SubagentWait)
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
@@ -166,7 +160,7 @@ func (a answers) await(ctx context.Context, asker extensions.Asker, request prot
 	return known(a.agent.Await(ctx, asked.GetSession(), by(asker), asked.GetId()))
 }
 
-// Guidance to a subagent the extension started
+// steer sends steering input to an extension-started subagent.
 func (a answers) steer(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SubagentSteer)
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
@@ -176,7 +170,7 @@ func (a answers) steer(ctx context.Context, asker extensions.Asker, request prot
 	return &protocolv1.SubagentSteered{Taken: taken, Reason: reason}, nil
 }
 
-// Stops a subagent the extension started, and gives it as it stands
+// stop cancels an extension-started subagent and returns its latest state.
 func (a answers) stop(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SubagentStop)
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
@@ -186,7 +180,7 @@ func (a answers) stop(ctx context.Context, asker extensions.Asker, request proto
 	return known(a.agent.Subagent(asked.GetSession(), by(asker), asked.GetId()))
 }
 
-// The subagent as the extension reads it, or the refusal of an id it did not start
+// known maps server subagent lookup errors to protocol unknown errors.
 func known(spawned server.Spawned, err error) (proto.Message, error) {
 	if errors.Is(err, server.ErrNoSubagent) {
 		return nil, wire.Unknown("%s", err.Error())
@@ -197,7 +191,7 @@ func known(spawned server.Spawned, err error) (proto.Message, error) {
 	return subagent(spawned), nil
 }
 
-// A subagent in the protocol's words
+// subagent converts server.Spawned to the extension protocol representation.
 func subagent(s server.Spawned) *protocolv1.Subagent {
 	out := &protocolv1.Subagent{Id: s.ID, Delegation: s.Delegation, Session: s.Session, Goal: s.Goal, Role: s.Role, Model: s.Model,
 		State: s.State, ToolCalls: int32(s.Calls), Tool: s.Tool, Doing: s.Doing, Done: s.Done, Summary: s.Summary, Error: s.Error,
@@ -208,15 +202,15 @@ func subagent(s server.Spawned) *protocolv1.Subagent {
 	return out
 }
 
-// Asks the agent of a session of the extension's profile a side question about its conversation, which stays as it is
+// side answers an extension's side question about a session without mutating session history.
 func (a answers) side(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SideQuestion)
 	question := strings.TrimSpace(asked.GetQuestion())
 	switch {
 	case question == "":
-		return nil, errors.New("A side question needs text.")
+		return nil, errors.New("Side question text is required.")
 	case utf8.RuneCountInString(question) > mostSide:
-		return nil, fmt.Errorf("A side question has %d characters at most.", mostSide)
+		return nil, fmt.Errorf("Side question cannot exceed %d characters.", mostSide)
 	}
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
 		return nil, err
@@ -229,28 +223,26 @@ func (a answers) side(ctx context.Context, asker extensions.Asker, request proto
 		CacheRead: side.Usage.CacheRead, CacheWrite: side.Usage.CacheWrite}, nil
 }
 
-// What a user calls the right to fork sessions, and what an extension granted it may do
+// Grant label and trust description for background session forks.
 const (
 	forks   = "background runs of your agent"
-	forking = "Runs your agent in the background on a session with this extension's own tools, approvals denied, which spends your main " +
-		"model's tokens."
+	forking = "Runs your agent in the background on a session with this extension's tools (approvals denied), spending main-model tokens."
 )
 
-// Longest an extension waits for its tool's notice of a call a fork makes
+// heardLimit is the timeout for notifying an extension of a fork tool invocation.
 const heardLimit = 5 * time.Second
 
-// Kind of the tools of extensions, which the notice of a fork's call of a tool is asked of
+// toolKind identifies registered extension tools for fork tool-call notifications.
 var toolKind = extensions.KindOf(&protocolv1.Tool{})
 
-// Starts a fork of a session of the extension's profile in the background, with the tools asked for of those the extension may hold, on the
-// model of a helper task of its own when it names one
+// fork starts a background session fork scoped to the extension's tools and optional helper task.
 func (a answers) fork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SessionFork)
 	switch {
 	case strings.TrimSpace(asked.GetPrompt()) == "":
-		return nil, errors.New("A fork needs a prompt.")
+		return nil, errors.New("Fork prompt is required.")
 	case utf8.RuneCountInString(asked.GetPrompt()) > server.MostForkPrompt:
-		return nil, fmt.Errorf("A fork's prompt has %d characters at most.", server.MostForkPrompt)
+		return nil, fmt.Errorf("Fork prompt cannot exceed %d characters.", server.MostForkPrompt)
 	}
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
 		return nil, err
@@ -273,7 +265,7 @@ func (a answers) fork(ctx context.Context, asker extensions.Asker, request proto
 	return forkOf(started), nil
 }
 
-// A fork the extension started, as it stands
+// lookFork returns the current state of an extension-owned fork.
 func (a answers) lookFork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	f, err := a.ownFork(ctx, asker, request.(*protocolv1.ForkLook).GetId())
 	if err != nil {
@@ -282,7 +274,7 @@ func (a answers) lookFork(ctx context.Context, asker extensions.Asker, request p
 	return forkOf(f), nil
 }
 
-// A fork the extension started, once it ended or the time asked for ran out, still running then
+// awaitFork waits for an extension-owned fork to finish or time out.
 func (a answers) awaitFork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.ForkWait)
 	if _, err := a.ownFork(ctx, asker, asked.GetId()); err != nil {
@@ -303,7 +295,7 @@ func (a answers) awaitFork(ctx context.Context, asker extensions.Asker, request 
 	return forkOf(f), nil
 }
 
-// Cancels a fork the extension started, and gives it as it stands
+// cancelFork cancels an extension-owned fork and returns its latest state.
 func (a answers) cancelFork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	id := request.(*protocolv1.ForkCancel).GetId()
 	if _, err := a.ownFork(ctx, asker, id); err != nil {
@@ -317,8 +309,7 @@ func (a answers) cancelFork(ctx context.Context, asker extensions.Asker, request
 	return forkOf(f), nil
 }
 
-// The fork with the id when the extension started it for a session of its own profile, which it still reaches, refused as unknown otherwise,
-// so another extension's or another profile's fork is never read nor told of
+// ownFork looks up a fork owned by asker's extension and profile, returning ErrNoFork otherwise.
 func (a answers) ownFork(ctx context.Context, asker extensions.Asker, id string) (server.Fork, error) {
 	f, ok := a.agent.LookFork(id)
 	if !ok || f.Extension != asker.Extension.Name || f.Profile != asker.Config.Profile() || asker.Owned(ctx, f.Session) != nil {
@@ -327,12 +318,11 @@ func (a answers) ownFork(ctx context.Context, asker extensions.Asker, id string)
 	return f, nil
 }
 
-// Name of the helper task of the extension a fork runs on, by the task's name or its key: one the extension registered and the profile has
-// under its name, so a task of icebath's own or of another extension never routes the fork
+// forkTask resolves an extension-registered helper task by name or key, rejecting conflicts.
 func (a answers) forkTask(asker extensions.Asker, asked string) (string, error) {
 	guest, ok := a.host.Runs(asker.Config.Profile(), asker.Extension.Name)
 	if !ok {
-		return "", fmt.Errorf("%s is not running, so it has no helper task to run a fork on.", asker.Title())
+		return "", fmt.Errorf("%s is not running, so its helper tasks are unavailable for forks.", asker.Title())
 	}
 	for _, item := range extensions.Specs[protocolv1.AuxiliaryTask](guest) {
 		name := strings.ToLower(strings.TrimSpace(cmp.Or(item.Spec.GetName(), item.Key)))
@@ -342,18 +332,16 @@ func (a answers) forkTask(asker extensions.Asker, asked string) (string, error) 
 		task, ok := a.agent.HelperTask(asker.Config, name)
 		switch {
 		case !ok:
-			return "", fmt.Errorf("The helper task %s from %s can't run a fork: its name can't be part of a setting's key. Use only lower "+
-				"case letters, digits, - and _ in its name.", asked, asker.Title())
+			return "", fmt.Errorf("Helper task %s from %s cannot run a fork: use only lowercase letters, digits, - and _ in its name.", asked, asker.Title())
 		case task.From != from(asker):
-			return "", fmt.Errorf("The helper task %s from %s can't run a fork: %s already has a task with that name. Give the task another "+
-				"name.", name, asker.Title(), cmp.Or(task.From, "icebath"))
+			return "", fmt.Errorf("Helper task %s from %s cannot run a fork: %s already defines a task with that name.", name, asker.Title(), cmp.Or(task.From, "icebath"))
 		}
 		return name, nil
 	}
-	return "", fmt.Errorf("A fork runs on a helper task %s registered, and it has none called %s.", asker.Title(), asked)
+	return "", fmt.Errorf("Extension %s has no registered helper task named %s.", asker.Title(), asked)
 }
 
-// What gives the names of the tools the extension registered for its profile, false once it no longer runs there
+// own returns a callback listing tool names currently registered by asker's extension.
 func (a answers) own(asker extensions.Asker) func() ([]string, bool) {
 	profile, name := asker.Config.Profile(), asker.Extension.Name
 	return func() ([]string, bool) {
@@ -370,8 +358,7 @@ func (a answers) own(asker extensions.Asker) func() ([]string, bool) {
 	}
 }
 
-// What has then run once the extension no longer runs for its profile, such as once it was turned off, removed or stopped for good, heard
-// each time how the profile's extensions stand changes, and at once when it already does not run. Its answer lets go of the hearing
+// gone returns a watcher that invokes then once when asker's extension stops running in its profile.
 func (a answers) gone(asker extensions.Asker) func(then func()) func() {
 	profile, name := asker.Config.Profile(), asker.Extension.Name
 	return func(then func()) func() {
@@ -391,9 +378,7 @@ func (a answers) gone(asker extensions.Asker) func(then func()) func() {
 	}
 }
 
-// What tells the extension of each call its forks make of a tool they may call, as the call starts: asked of the registration of the tool
-// when the extension registered it, otherwise under the tool's name, which the extension's library hands to the fork that called it. A
-// notice that fails is said in the log and the call goes ahead
+// heard returns a callback notifying the extension of each tool call made by its forks, logging and ignoring failures.
 func (a answers) heard(asker extensions.Asker) func(ctx context.Context, fork, tool, arguments string) {
 	profile, name := asker.Config.Profile(), asker.Extension.Name
 	return func(ctx context.Context, fork, tool, arguments string) {
@@ -410,17 +395,17 @@ func (a answers) heard(asker extensions.Asker) func(ctx context.Context, fork, t
 		}
 		notice := &protocolv1.ForkTool{Fork: fork, Tool: tool, Arguments: arguments}
 		if err := guest.Ask(ctx, toolKind, key, notice, nil, heardLimit); err != nil && ctx.Err() == nil {
-			log.Debug().Str("extension", name).Str("fork", fork).Str("tool", tool).Err(err).Msg("An extension was not told of a call its fork made")
+			log.Debug().Str("extension", name).Str("fork", fork).Str("tool", tool).Err(err).Msg("Failed to notify extension of fork tool call")
 		}
 	}
 }
 
-// A fork in the protocol's words
+// forkOf converts server.Fork to the extension protocol representation.
 func forkOf(f server.Fork) *protocolv1.Fork {
 	return &protocolv1.Fork{Id: f.ID, Outcome: f.Outcome, Result: f.Result, Actions: f.Actions}
 }
 
-// Length of time of a number of seconds a request gives, at most the most. Zero for none, a negative number or one that is no number
+// span converts seconds to a duration capped at most, returning 0 for non-positive or NaN values.
 func span(seconds float64, most time.Duration) time.Duration {
 	if math.IsNaN(seconds) || seconds <= 0 {
 		return 0
@@ -428,11 +413,11 @@ func span(seconds float64, most time.Duration) time.Duration {
 	return time.Duration(min(seconds, most.Seconds()) * float64(time.Second))
 }
 
-// Runs a tool of the agent for a session of the extension's profile, or for none in the folder it names, its data folder by default
+// tool executes an agent tool in the requested session or working directory (defaulting to the extension's data folder).
 func (a answers) tool(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.RunTool)
 	if strings.TrimSpace(asked.GetName()) == "" {
-		return nil, errors.New("Give the tool to run.")
+		return nil, errors.New("Tool name is required.")
 	}
 	session, cwd := asked.GetSession(), asked.GetCwd()
 	if session != "" {
@@ -449,15 +434,15 @@ func (a answers) tool(ctx context.Context, asker extensions.Asker, request proto
 	return &protocolv1.Text{Text: a.agent.Tool(ctx, asker.Config, session, cwd, from(asker), asked.GetName(), string(args))}, nil
 }
 
-// Sends text to a session of the extension's profile as the user's next message
+// send submits text as a user message to an extension-owned session.
 func (a answers) send(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.Send)
 	text := asked.GetText()
 	switch {
 	case strings.TrimSpace(text) == "":
-		return nil, errors.New("A message needs text.")
+		return nil, errors.New("Message text is required.")
 	case utf8.RuneCountInString(text) > mostMessage:
-		return nil, fmt.Errorf("An extension message has %d characters at most.", mostMessage)
+		return nil, fmt.Errorf("Extension message cannot exceed %d characters.", mostMessage)
 	}
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
 		return nil, err
@@ -465,7 +450,7 @@ func (a answers) send(ctx context.Context, asker extensions.Asker, request proto
 	return nil, a.agent.Submit(ctx, asked.GetSession(), text, text)
 }
 
-// Asks the user of a session of the extension's profile the questions, shown as the extension's, and gives back how they answered
+// ask prompts the user in an extension-owned session and returns their answers.
 func (a answers) ask(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.AskUser)
 	questions, err := checked(asked.GetQuestions())
@@ -489,11 +474,10 @@ func (a answers) ask(ctx context.Context, asker extensions.Asker, request proto.
 	return out, nil
 }
 
-// The questions as the agent asks them, a heading put before its question, each id its place from 1 when it names none. Refused in a
-// sentence when there are none or too many, an id is taken twice or a text, a choice or the choices are too long
+// checked validates and converts extension user questions into tools.Question slices.
 func checked(asked []*protocolv1.UserQuestion) ([]tools.Question, error) {
 	if len(asked) == 0 || len(asked) > mostQuestions {
-		return nil, fmt.Errorf("Ask from 1 to %d questions at once, not %d.", mostQuestions, len(asked))
+		return nil, fmt.Errorf("Ask between 1 and %d questions at once, not %d.", mostQuestions, len(asked))
 	}
 	out := make([]tools.Question, 0, len(asked))
 	seen := map[string]bool{}
@@ -505,19 +489,19 @@ func checked(asked []*protocolv1.UserQuestion) ([]tools.Question, error) {
 		text, header := strings.TrimSpace(q.GetText()), strings.TrimSpace(q.GetHeader())
 		switch {
 		case seen[id]:
-			return nil, fmt.Errorf("Two questions have the id %s. Give each its own.", id)
+			return nil, fmt.Errorf("Duplicate question id %s.", id)
 		case text == "":
-			return nil, fmt.Errorf("The question %s has no text.", id)
+			return nil, fmt.Errorf("Question %s has empty text.", id)
 		case utf8.RuneCountInString(text) > mostText || utf8.RuneCountInString(header) > mostHeader:
-			return nil, fmt.Errorf("The question %s is too long: %d characters at most, and %d for its heading.", id, mostText, mostHeader)
+			return nil, fmt.Errorf("Question %s exceeds limits (%d chars text, %d chars header).", id, mostText, mostHeader)
 		case len(q.GetChoices()) > mostChoices:
-			return nil, fmt.Errorf("The question %s has %d choices, and %d is the most.", id, len(q.GetChoices()), mostChoices)
+			return nil, fmt.Errorf("Question %s has %d choices (maximum %d).", id, len(q.GetChoices()), mostChoices)
 		case q.GetMany() && len(q.GetChoices()) == 0:
-			return nil, fmt.Errorf("The question %s allows multiple choices but has no choices.", id)
+			return nil, fmt.Errorf("Question %s allows multiple selections but has no choices.", id)
 		}
 		for _, choice := range q.GetChoices() {
 			if strings.TrimSpace(choice) == "" || utf8.RuneCountInString(choice) > mostChoice {
-				return nil, fmt.Errorf("A choice of the question %s is empty or longer than %d characters.", id, mostChoice)
+				return nil, fmt.Errorf("Question %s has a choice that is empty or exceeds %d characters.", id, mostChoice)
 			}
 		}
 		seen[id] = true
@@ -529,7 +513,7 @@ func checked(asked []*protocolv1.UserQuestion) ([]tools.Question, error) {
 	return out, nil
 }
 
-// Who asks, as the user is shown it
+// from returns the display attribution string for an extension caller.
 func from(asker extensions.Asker) string {
 	return "the extension " + asker.Title()
 }

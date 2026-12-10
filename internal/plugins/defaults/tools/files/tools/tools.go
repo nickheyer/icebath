@@ -35,10 +35,10 @@ import (
 
 const toolset = "file"
 
-// Heading the Tools screen lists the file tools under
+// Group heading for file tools in the Tools screen.
 const group = "Files"
 
-// Tool names
+// Tool names.
 const (
 	ReadFile    = "read_file"
 	WriteFile   = "write_file"
@@ -46,8 +46,7 @@ const (
 	SearchFiles = "search_files"
 )
 
-// How a read of a transcript with previews cuts the results of the file tools. A write and an edit draw the change they made, so they stay
-// whole. A read and a search are long text, cut inside their JSON object: the text cut short, the counts, flags and path kept
+// Preview configuration for transcript rendering: edits render whole, while reads and searches truncate body fields.
 var (
 	changePreview = tools.Preview{Whole: true}
 	readPreview   = tools.Preview{Long: true, Bodies: []string{"content"}, Scalars: []string{"total_lines", "file_size", "path", "truncated",
@@ -62,23 +61,22 @@ type registrant struct {
 	documents *document.Reader
 	memory    *memory
 	walks     *walks
-	// commands has each environment's command facts, by the environment's key
+	// commands caches environment command availability keyed by lease key.
 	mu       sync.Mutex
 	commands map[string]*commands
-	// checkers is the tools' registry. Its checkers, including the language servers, check the writes
+	// checkers provides language server and guard integrations.
 	checkers *tools.Registry
-	// packages is the package manager. search_files prefers its ripgrep, and the JavaScript and TypeScript checks run on its Node
+	// packages supplies managed ripgrep and Node.js binaries.
 	packages *packages.Packages
-	// models reaches the session's main model facts, which the patch tool's description follows
+	// models provides main-model metadata used to tailor the patch tool description.
 	models *models.Registry
-	// The agent's notes of each profile, whose files the tools write only through the store and its gate
+	// notes routes writes targeting managed memory files through the memory store gate.
 	notes *notes.Registry
-	// Folders the files of a write or an edit that did not fail landed in, by the identity of the call's arguments, until Worked takes them
+	// landed maps call argument pointers to modified directories until Worked consumes them.
 	landed sync.Map
 }
 
-// Register registers the file tools. models reaches the facts that the patch tool's description reads for the session's main model, and
-// writes the agent's notes, whose host is read when a tool runs, since nesting sets it after registration.
+// Register registers the file tools with the tool and profile registries.
 func Register(registry *tools.Registry, profiles *profile.Registry, host *terminal.Terminal, backends *web.Registry, sources *skills.Registry,
 	pm *packages.Packages, models *models.Registry, writes *notes.Registry) {
 	r := &registrant{terminal: host, web: backends, skills: sources, documents: document.New(), memory: newMemory(), walks: newWalks(),
@@ -87,29 +85,29 @@ func Register(registry *tools.Registry, profiles *profile.Registry, host *termin
 	profiles.Register(r)
 }
 
-// Delete forgets a deleted profile's sessions.
+// Delete clears tracked session state for a deleted profile.
 func (r *registrant) Delete(named string) error {
 	r.memory.drop(named)
 	return nil
 }
 
-// Stop forgets a profile's session reads before its folder is renamed, because the paths it read are no longer valid.
+// Stop clears tracked session reads before a profile directory is renamed.
 func (r *registrant) Stop(named string) error {
 	r.memory.drop(named)
 	return nil
 }
 
-// KnownReads returns the paths that the session read through the file tools, with its own writes counted as reads.
+// KnownReads returns all paths read or written by the session.
 func (r *registrant) KnownReads(cfg *config.Config, session string) []string {
 	return r.memory.knownReads(cfg, session)
 }
 
-// Paths among those given that a session besides the one left out wrote last since the time, by that session
+// WritesSince returns paths from the given list modified after since by sessions other than exclude.
 func (r *registrant) WritesSince(cfg *config.Config, exclude string, since time.Time, paths []string) map[string][]string {
 	return r.memory.writesSince(exclude, since, paths)
 }
 
-// Another tool is about to run: the session's reads and searches in a row start counting again
+// Dispatched resets consecutive read/search counters when a non-read/search tool runs.
 func (r *registrant) Dispatched(call *tools.Call) {
 	if call.Name == ReadFile || call.Name == SearchFiles {
 		return
@@ -122,8 +120,7 @@ func (r *registrant) Dispatched(call *tools.Call) {
 	}
 }
 
-// Compacted is called when the session's context was compacted. Its earlier reads are no longer in the model's context, so a read of the
-// same region again is not answered with the note that the file is unchanged.
+// Compacted invalidates read-deduplication state after context compaction so future reads return full content.
 func (r *registrant) Compacted(cfg *config.Config, session string) {
 	r.memory.mu.Lock()
 	t := r.memory.sessions[sessionKey(cfg, session)]
@@ -133,8 +130,7 @@ func (r *registrant) Compacted(cfg *config.Config, session string) {
 	}
 }
 
-// Outdated is called when files changed under the session from outside it, such as a restored checkpoint. The session's earlier reads
-// for those files are stale.
+// Outdated invalidates cached read state for externally modified paths or directories.
 func (r *registrant) Outdated(cfg *config.Config, session, folder string, paths []string) {
 	r.memory.mu.Lock()
 	t := r.memory.sessions[sessionKey(cfg, session)]
@@ -144,10 +140,10 @@ func (r *registrant) Outdated(cfg *config.Config, session, folder string, paths 
 	}
 }
 
-// available reports whether a file tool can run, which needs a working terminal backend for the profile.
+// available reports whether the profile's terminal backend is ready.
 func (r *registrant) available(env *tools.Env) bool { return r.terminal.CheckFor(env) == nil }
 
-// lacks returns the reason that the profile's terminal backend can't run a file tool.
+// lacks returns the terminal backend error explaining why file tools are unavailable.
 func (r *registrant) lacks(env *tools.Env) string {
 	if err := r.terminal.CheckFor(env); err != nil {
 		return err.Error()
@@ -160,26 +156,25 @@ func (r *registrant) Tools() []tools.Def {
 		{Name: ReadFile, Toolset: toolset, Title: "Read", About: "Read a file, including PDFs and office documents", Group: group, Icon: tools.IconRead, Subject: "path", Line: "offset", Schema: r.readSchema(nil), Dynamic: r.readSchema,
 			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: -1, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed,
 			Preview: readPreview, Summary: readSummary},
-		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create a file, or replace everything in one", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: writeSchema,
+		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create or overwrite a file", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: writeSchema,
 			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed,
 			Preview: changePreview, Worked: r.worked, Summary: writeSummary},
-		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: patchSchema(""),
+		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Edit parts of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: patchSchema(""),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
 			Search: tools.Listed, Preview: changePreview, Worked: r.worked, Summary: patchSummary},
-		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search inside files, or find files by their name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
+		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search file contents or find files by name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
 			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview,
 			Summary: searchSummary},
 	}
 }
 
-// Line a pruned result of a read is kept as: the file, the line the read started at and the size of what came back
+// readSummary formats a one-line summary for pruned read_file results.
 func readSummary(args map[string]any, content string, length, _ int) string {
 	return fmt.Sprintf("[read_file] read %s from line %s (%s chars)", tools.SummaryText(args, "path", "?"), tools.SummaryText(args, "offset", "1"),
 		strs.Thousands(length)) + tools.SummaryFailure(content)
 }
 
-// Line a pruned result of a write is kept as: the file and how many lines were written to it, or how the write failed, which changed
-// nothing
+// writeSummary formats a one-line summary for pruned write_file results.
 func writeSummary(args map[string]any, content string, _, _ int) string {
 	path := tools.SummaryText(args, "path", "?")
 	if failed := tools.SummaryFailure(content); failed != "" {
@@ -192,10 +187,10 @@ func writeSummary(args map[string]any, content string, _, _ int) string {
 	return "[write_file] wrote to " + path + " (" + written + " lines)"
 }
 
-// The match count a search's result gives, read in its text so a result cut short still gives it
+// totalCount extracts total_count from serialized search output.
 var totalCount = regexp.MustCompile(`"total_count"\s*:\s*(\d+)`)
 
-// Line a pruned result of a search is kept as: what was searched for where, and how many matches it found
+// searchSummary formats a one-line summary for pruned search_files results.
 func searchSummary(args map[string]any, content string, _, _ int) string {
 	count := "?"
 	if m := totalCount.FindStringSubmatch(content); m != nil {
@@ -205,14 +200,13 @@ func searchSummary(args map[string]any, content string, _, _ int) string {
 		tools.SummaryText(args, "path", ".") + " -> " + count + " matches"
 }
 
-// Line a pruned result of an edit is kept as: the mode, the file and the size of what came back
+// patchSummary formats a one-line summary for pruned patch results.
 func patchSummary(args map[string]any, content string, length, _ int) string {
 	return fmt.Sprintf("[patch] %s in %s (%s chars result)", tools.SummaryText(args, "mode", "replace"), tools.SummaryText(args, "path", "?"),
 		strs.Thousands(length)) + tools.SummaryFailure(content)
 }
 
-// paths returns the paths that a call reads or writes, so calls in the same reply that touch them wait: the requested path, a search's
-// starting folder, every file in a V4A patch. A call without paths gets nil and runs alone.
+// paths returns the file or directory paths accessed by a call for concurrency scheduling.
 func paths(writes bool) func(env *tools.Env, args map[string]any) ([]string, bool) {
 	return func(_ *tools.Env, args map[string]any) ([]string, bool) {
 		if mode, _ := args["mode"].(string); mode == "patch" {
@@ -233,7 +227,7 @@ func paths(writes bool) func(env *tools.Env, args map[string]any) ([]string, boo
 	}
 }
 
-// readSchema returns read_file's schema from the session's settings. It lists scanned PDFs when hosted or local OCR can read them.
+// readSchema builds read_file's JSON schema, noting scanned PDF support when OCR is available.
 func (r *registrant) readSchema(env *tools.Env) map[string]any {
 	budget, lines, pdfs := filesconfig.ReadChars, readLimit, "PDF (text layer)"
 	if env != nil {
@@ -267,7 +261,7 @@ var writeSchema = tools.Schema("Write content to a file, completely replacing ex
 	"content": tools.Property("string", "Complete content to write to the file"),
 })
 
-// patchSchema returns the patch tool's schema for the session, with the guidance from its main model's facts.
+// patchSchema builds the patch tool schema with model-specific mode guidance.
 func (r *registrant) patchSchema(env *tools.Env) map[string]any {
 	if env == nil {
 		return patchSchema("")
@@ -278,9 +272,7 @@ func (r *registrant) patchSchema(env *tools.Env) map[string]any {
 	return patchSchema(r.patchGuidance(env))
 }
 
-// patchGuidance returns the patch tool's added sentence for the session's main model. It is empty when no fact gives a sentence. When
-// the model's V4A patches failed to parse more often than they applied on this profile, the sentence prefers replace mode. When the
-// provider's listing states an apply-patch tool type for the model, the sentence says that patch mode is its trained edit format.
+// patchGuidance returns mode guidance for the active main model based on parse failure history and provider metadata.
 func (r *registrant) patchGuidance(env *tools.Env) string {
 	main := env.Main()
 	if main.Model == "" {
@@ -302,21 +294,21 @@ func (r *registrant) patchGuidance(env *tools.Env) string {
 }
 
 const (
-	// applyPatchKind is the listing field that states a model's trained apply-patch tool type.
+	// applyPatchKind is the provider metadata key for a model's trained apply-patch format.
 	applyPatchKind = "apply_patch_tool_type"
-	// patchFailures is how many failed V4A parses a model needs before the patch tool steers it to replace mode.
+	// patchFailures is the failed V4A parse threshold before recommending replace mode.
 	patchFailures = 3
-	// factsWait is how long the patch tool's description waits for the main model's facts.
+	// factsWait bounds how long patchGuidance waits for model metadata.
 	factsWait = 3 * time.Second
 )
 
-// patchRecord counts a model's V4A patches on a profile: those that applied, and those that failed to parse.
+// patchRecord tracks applied and failed V4A patch counts per model.
 type patchRecord struct {
 	Applied int `json:"applied,omitempty"`
 	Failed  int `json:"failed,omitempty"`
 }
 
-// patchRecords saves each model's V4A patch outcomes in the profile's cache folder.
+// patchRecords persists V4A patch outcomes in the profile cache.
 var patchRecords = listing.Learned[patchRecord]{File: "patch_outcomes.json"}
 
 // patchKey returns the storage key for a route model's patch outcomes.
@@ -324,7 +316,7 @@ func patchKey(route provider.Route) string {
 	return listing.Key(route.Provider, route.Model, route.BaseURL)
 }
 
-// recordPatch saves the session's main model's V4A patch outcome: applied, or failed to parse.
+// recordPatch increments applied or failed V4A patch counters for the main model.
 func recordPatch(env *tools.Env, applied bool) {
 	main := env.Main()
 	if main.Model == "" {
@@ -339,7 +331,7 @@ func recordPatch(env *tools.Env, applied bool) {
 	})
 }
 
-// patchSchema returns the patch tool's schema with both modes, and the guidance sentence when there is one.
+// patchSchema constructs the patch schema with optional model guidance.
 func patchSchema(guidance string) map[string]any {
 	properties := map[string]any{
 		"path":       tools.Property("string", "File path to edit."),
@@ -363,7 +355,7 @@ func patchSchema(guidance string) map[string]any {
 	return tools.Schema(description, []string{"mode"}, all)
 }
 
-// macNote returns the search description's macOS note. On macOS, broad searches skip the folders that privacy prompts guard.
+// macNote returns a macOS-specific note about skipping TCC-protected folders in broad searches.
 func macNote() string {
 	if runtime.GOOS != "darwin" {
 		return ""
@@ -393,7 +385,7 @@ var searchSchema = tools.Schema("Search file contents or find files by name. Use
 	"context": map[string]any{"type": "integer", "default": 0, "description": "Number of context lines before and after each match (grep mode only)"},
 })
 
-// cacheFor returns the environment's command facts, recreated when the key has a new environment.
+// cacheFor returns the cached command state for lease, resetting if the underlying environment changed.
 func (r *registrant) cacheFor(lease *terminal.Lease) *commands {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -405,8 +397,7 @@ func (r *registrant) cacheFor(lease *terminal.Lease) *commands {
 	return c
 }
 
-// with runs one call's operations in the session's terminal environment, created when missing and held until they end. First, the file
-// tools forget their records for sessions with a removed environment, the same way an environment cleanup does.
+// with acquires a terminal lease for call, sweeps stale session trackers, and runs work.
 func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *ops) string) string {
 	cfg := call.Env.Config
 	r.memory.sweep(r.terminal.Kept)
@@ -429,7 +420,7 @@ func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *op
 	r.memory.mu.Unlock()
 	out := work(o)
 	if o.err != nil {
-		log.Error().Str("tool", call.Name).Str("backend", lease.Backend.Name).Err(o.err).Msg("file tool failed in its terminal environment")
+		log.Error().Str("tool", call.Name).Str("backend", lease.Backend.Name).Err(o.err).Msg("file tool failed in terminal environment")
 		if _, broken := errors.AsType[*terminal.ConnectionError](o.err); broken {
 			lease.Evict()
 		}
@@ -438,7 +429,7 @@ func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *op
 	return out
 }
 
-// Text of an optional text argument, nil when it is absent or null
+// optional returns a string pointer for args[key], or nil if missing or null.
 func optional(args map[string]any, key string) *string {
 	v, ok := args[key]
 	if !ok || v == nil {
@@ -451,7 +442,7 @@ func optional(args map[string]any, key string) *string {
 	return &s
 }
 
-// Text argument with a default when it is absent
+// text returns args[key] as a string, or fallback if missing or null.
 func text(args map[string]any, key, fallback string) string {
 	v, ok := args[key]
 	if !ok || v == nil {
@@ -536,8 +527,7 @@ func (r *registrant) patch(ctx context.Context, call *tools.Call) string {
 	return out
 }
 
-// Folders of the files a write or an edit landed in, as its result names them, in the order it names them. None on a sandbox or another
-// machine, whose paths mean nothing to this one
+// landedIn returns host parent directories for files modified by a call, or nil for remote or container backends.
 func (o *ops) landedIn(out string) []string {
 	if !o.host || o.lease.Backend.Remote || o.lease.Backend.Container {
 		return nil
@@ -552,7 +542,7 @@ func (o *ops) landedIn(out string) []string {
 	return dirs
 }
 
-// Keeps the folders a write or an edit that did not fail landed in for Worked, which takes them as the call ends
+// keepWorked stores modified directories for Worked when a mutating call succeeds.
 func (r *registrant) keepWorked(call *tools.Call, out string, dirs []string) {
 	if len(dirs) == 0 || call.Env == nil || call.Env.Worked == nil || call.Args == nil || tools.Failed(out) {
 		return
@@ -560,7 +550,7 @@ func (r *registrant) keepWorked(call *tools.Call, out string, dirs []string) {
 	r.landed.Store(argsKey(call.Args), dirs)
 }
 
-// Folders a finished write or edit landed its files in
+// worked returns and clears the directories modified by a completed call.
 func (r *registrant) worked(_ *tools.Env, args map[string]any, _ string) []string {
 	kept, ok := r.landed.LoadAndDelete(argsKey(args))
 	if !ok {
@@ -569,7 +559,7 @@ func (r *registrant) worked(_ *tools.Env, args map[string]any, _ string) []strin
 	return kept.([]string)
 }
 
-// Identity of the arguments of a call: the one map both its handler and its Worked are handed
+// argsKey returns the pointer identity of args to correlate handlers with Worked.
 func argsKey(args map[string]any) uintptr {
 	return reflect.ValueOf(args).Pointer()
 }
@@ -607,12 +597,12 @@ func (o *ops) serverHandles(extension string) bool {
 	return extension != "" && o.host && o.r.checkers.Handles(o.cfg, extension)
 }
 
-// Whether a language server checks the file
+// serverChecks reports whether a language server checks path.
 func (o *ops) serverChecks(path string) bool {
 	return o.host && o.r.checkers.Checks(o.cfg, path)
 }
 
-// Diagnostics a write brought in, from a language server that checks the file, late ones going to the session
+// diagnostics collects language-server diagnostics introduced by a write.
 func (o *ops) diagnostics(path string, before, after *string, started time.Time) string {
 	if !o.serverChecks(path) {
 		return ""
@@ -624,7 +614,7 @@ func (o *ops) diagnostics(path string, before, after *string, started time.Time)
 	return o.r.checkers.Check(o.ctx, o.cfg, o.full(path), before, after, owner, started)
 }
 
-// Groups returns the file tools' group, with the files section as its options.
+// Groups returns the Files tool group metadata.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: group, Sections: []string{filesconfig.Key}, Order: 10}}
 }

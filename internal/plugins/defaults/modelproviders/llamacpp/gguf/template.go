@@ -10,28 +10,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
 )
 
-// Abilities is what a chat template does with what a request hands it, found by rendering the template with and without each value and
-// comparing the text. Known is false when the template is missing or does not render.
+// Abilities describes chat template capabilities detected by rendering test inputs.
 type Abilities struct {
 	Known bool `json:"known,omitempty"`
-	// Tools reports that the template writes the definitions of the tools a request offers.
+	// True when the template renders tool definitions.
 	Tools bool `json:"tools,omitempty"`
-	// Thinks reports that the template takes a switch of thinking, an effort, or the reasoning of an earlier reply.
+	// True when the template supports thinking toggles, effort levels, or prior reasoning content.
 	Thinks bool `json:"thinks,omitempty"`
-	// Toggle reports that the template renders differently with enable_thinking on and off.
+	// True when enable_thinking changes rendered output.
 	Toggle bool `json:"toggle,omitempty"`
-	// Efforts lists the values of reasoning_effort, weakest first, that change what the template renders.
+	// Supported reasoning_effort values in ascending order.
 	Efforts []string `json:"efforts,omitempty"`
 }
 
-// probeMark is text the probes put in a conversation and look for in what the template renders.
+// probeMark is a sentinel string injected during template capability probing.
 const probeMark = "icebath-probe-7f3a"
 
 var probed sync.Map
 
-// Probe returns what the chat template takes, from renders of a short conversation: with a tool offered, with thinking switched on and
-// off, with each effort of the ladder and with one no template knows, and with the reasoning of an earlier reply. The result is kept for
-// each template text.
+// Probe inspects template by rendering test conversations and caches results by template hash.
 func Probe(template string) Abilities {
 	if template == "" {
 		return Abilities{}

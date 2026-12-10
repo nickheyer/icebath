@@ -10,38 +10,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A docs sample in a password slot, the whole of it: a lower case or ALL CAPS name in angle brackets (<password>), an upper case
-// variable reference (${REDIS_PASSWORD}) or a Windows one (%PW%). $ecretPassw0rd and <Zq8x...> are real passwords that start the same way
+// Documentation placeholder in a password slot (<password>, ${REDIS_PASSWORD}, %PW%); rejects real passwords like $ecretPassw0rd.
 var dsnPlaceholder = wholeOf(`<(?:[a-z][a-z_ -]*|[A-Z][A-Z_ -]*)>|\$\{?[A-Z_][A-Z0-9_]*\}?|%[A-Z_][A-Z0-9_]*%`, regexp2.None)
 
-// Words docs write in a password slot, user:password@host, naming the field rather than filling it in
+// Placeholder words commonly used in documentation password slots.
 var sampleWords = map[string]bool{"password": true, "passwd": true, "pass": true, "pw": true, "pwd": true, "secret": true,
 	"token": true}
 
 var (
-	// A database address with a query, and its jdbc: and SQLAlchemy +driver forms: the scheme, the authority and path up to the next ://
-	// so a run of addresses stays linear, then the query up to a blank, a fragment, a quote or an angle bracket. Case folds as Python's
-	// does, a Turkish upper casing of mariadb included
+	// Database URL with query parameters (including jdbc: and SQLAlchemy +driver forms),
+	// stopping before any subsequent "://" so scans stay linear.
 	dsnQuery = regexp2.MustCompile(pyCase(`(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?)(?:\+(?>[a-z0-9]+))?://`+
 		`(?>(?:[^`+strs.SpaceClass+`?#:]|:(?!//))*)\?[^`+strs.SpaceClass+`#"<>]+`), regexp2.IgnoreCase)
-	// A password key of such a query
+	// Password query parameter key in a database URL.
 	dsnPassword = regexp.MustCompile(`(?i)[?&;](?:(?:ssl)?password|passwd|pwd)=`)
 )
 
-// Whether a password is a template (user:{pw}@, {{ pw }}), a docs sample or the name of the field, never a literal secret
+// sample reports whether password is a template ({pw}), documentation placeholder, or field-name literal.
 func sample(password string) bool {
 	return strings.HasPrefix(password, "{") && strings.HasSuffix(password, "}") || full(dsnPlaceholder, password) ||
 		sampleWords[cases.Fold().String(password)]
 }
 
-// Whether a query value is a template: a raw { is no part of a URL query, so a value opening one is a template cut at its first blank or
-// quote ({{ .Values.pw }}, ${{ secrets.PG }}, {cfg['pw']}), or a sample
+// template reports whether a query parameter value is a template or documentation placeholder.
 func template(value string) bool {
 	return strings.HasPrefix(value, "{") || strings.HasPrefix(value, "${") || sample(value)
 }
 
-// Text with the password parameters of database address queries masked: unlike the query of a web address, such a query is never a
-// token a workflow passes back, so password=, pwd=, passwd= and sslpassword= values always mask
+// dsnQueries masks password=, pwd=, passwd=, and sslpassword= query parameters in database URLs.
 func dsnQueries(text string) string {
 	return sub(dsnQuery, text, func(m *regexp2.Match) string {
 		start, length := m.ByteRange()
@@ -49,10 +45,8 @@ func dsnQueries(text string) string {
 	})
 }
 
-// The query of a database address with its password values masked. A value runs to the next &, # or blank, as these schemes join
-// parameters with &, so a ; is password data (password=Zq7x;a=b) and a ;sslmode=... after a password masks with it, failing closed. The
-// one exception is a template followed by a ;key= sibling (password=${PG};password=...): the template ends at that ; and the sibling is
-// judged on its own. A template is kept only as the whole value: PASSWORD;Zq7x and {pw};Zq7x are data
+// dsnParams masks password query values in a database URL, stopping at '&', '#', or whitespace.
+// Semicolons are treated as password data unless they terminate a template followed by a ";key=" sibling.
 func dsnParams(query string) string {
 	var b strings.Builder
 	pos := 0
@@ -66,7 +60,7 @@ func dsnParams(query string) string {
 		head := query[key:headEnd]
 		b.WriteString(query[pos:key])
 		if template(head) && sibling(query, headEnd) {
-			// Nothing past the sibling's ; was read, so the scan stays linear
+			// Stop before the sibling semicolon so the scan stays linear.
 			b.WriteString(head)
 			pos = headEnd
 			continue
@@ -83,7 +77,7 @@ func dsnParams(query string) string {
 	return b.String()
 }
 
-// Where a value that starts at byte i ends: at the first of the stops or of Python's blanks
+// valueRun returns the end offset of a parameter value starting at byte i, stopping at any rune in stops or whitespace.
 func valueRun(s string, i int, stops string) int {
 	for j, c := range s[i:] {
 		if strings.ContainsRune(stops, c) || strs.Space(c) {
@@ -93,7 +87,7 @@ func valueRun(s string, i int, stops string) int {
 	return len(s)
 }
 
-// Whether a ;key= sibling starts at byte i of the query
+// sibling reports whether a ";key=" parameter starts at byte i.
 func sibling(query string, i int) bool {
 	if i >= len(query) || query[i] != ';' {
 		return false

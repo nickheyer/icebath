@@ -21,34 +21,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A named Apptainer or Singularity instance and the bash its commands run in, the runner under the environment's shell
+// instance runs bash commands inside a named Apptainer or Singularity instance.
 type instance struct {
 	terminal.HostProcs
 	r     *registrant
 	spec  *terminal.Spec
 	shell *terminal.Shell
 	exe   string
-	// Environment of the profile the program runs in
+	// Environment variables for the profile.
 	env   map[string]string
 	image string
 	id    string
-	// Writes land in an overlay folder kept until icebath stops, otherwise in a tmpfs gone with the instance
+	// When true, writes go to a persistent overlay directory until icebath exits; otherwise they use an ephemeral tmpfs.
 	persistent bool
 	overlay    string
 	cpu        float64
 	memory     int
-	// Read only binds of the files and folders it is handed
+	// Read-only bind mount flags for mounted files and directories.
 	binds   []string
 	started atomic.Bool
 }
 
-// The environment's shell over its instance
+// environment wraps a shell backed by a Singularity or Apptainer instance.
 type environment struct {
 	*terminal.Shell
 	box *instance
 }
 
-// Starts a hardened instance of the image with its overlay, binds and limits, and takes the snapshot of its login shell
+// create starts a hardened container instance with overlay, binds, and resource limits, then initializes the shell.
 func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.Environment, error) {
 	cfg := spec.Config
 	r.checkUsage(cfg)
@@ -103,7 +103,7 @@ func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.
 	return &environment{Shell: i.shell, box: i}, nil
 }
 
-// Starts the instance contained, without the host's home, writing to its overlay or a writable tmpfs, with its binds and limits
+// start launches the isolated instance without host home access, configuring its overlay or tmpfs, binds, and resource limits.
 func (i *instance) start(ctx context.Context) error {
 	argv := []string{i.exe, "instance", "start", "--containall", "--no-home"}
 	if i.persistent && i.overlay != "" {
@@ -133,19 +133,19 @@ func (i *instance) start(ctx context.Context) error {
 	return nil
 }
 
-// Variables handed each command: those the profile passes through and those the skills of the sessions read, with the names to unset
+// forwarded returns environment variables passed to each command from profile settings and active skills, plus variable names to unset.
 func (i *instance) forwarded() (map[string]string, []string) {
 	_, values := i.spec.Skills(i.r.skills)
 	return i.spec.Terminal.Forward(i.spec.Config, values)
 }
 
-// Names of the variables handed each command, kept out of the shell's snapshot
+// names returns forwarded and unset variable names to exclude from the shell snapshot.
 func (i *instance) names() []string {
 	values, unset := i.forwarded()
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Prefix of the client's variables the program sets inside an instance that keeps the host's environment out
+// envPrefix returns the environment variable prefix used to pass variables into the clean container environment.
 func (i *instance) envPrefix() string {
 	if strings.Contains(strings.ToLower(filepath.Base(i.exe)), "singularity") {
 		return "SINGULARITYENV_"
@@ -153,12 +153,12 @@ func (i *instance) envPrefix() string {
 	return "APPTAINERENV_"
 }
 
-// The program's exec into the instance from its root folder, never the host folder it lacks, with the host's environment kept out
+// prefix returns the exec command arguments to run inside the instance from root with a clean environment.
 func (i *instance) prefix() []string {
 	return []string{i.exe, "exec", "--cleanenv", "--pwd", "/", "instance://" + i.id}
 }
 
-// Starts bash in the instance, the variables handed to it set through the client's environment, the profile's own
+// Run executes bash inside the instance with forwarded variables injected via the container env prefix.
 func (i *instance) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
 	if !i.started.Load() {
 		return nil, errors.New("Singularity instance not started")
@@ -184,7 +184,7 @@ func (i *instance) Run(_ context.Context, script string, login bool, _ time.Dura
 	return p, nil
 }
 
-// Stops the instance. A persistent overlay stays until icebath stops
+// Cleanup stops the instance. Persistent overlays remain until icebath exits.
 func (i *instance) Cleanup(bool) error {
 	if !i.started.Load() {
 		return nil
@@ -203,7 +203,7 @@ func (i *instance) Cleanup(bool) error {
 	return nil
 }
 
-// The program's exec into the instance, nil before it started. Instances run as the user who started them, whoever is asked for
+// ExecPrefix returns the exec arguments for the instance, or nil if it has not started. Instances always run as the invoking user.
 func (e *environment) ExecPrefix(string, bool) ([]string, error) {
 	if !e.box.started.Load() {
 		return nil, nil
@@ -211,7 +211,7 @@ func (e *environment) ExecPrefix(string, bool) ([]string, error) {
 	return e.box.prefix(), nil
 }
 
-// Environment of the profile the program of ExecPrefix runs in, whose variables its settings read
+// ExecEnv returns a copy of the profile environment used by ExecPrefix.
 func (e *environment) ExecEnv() map[string]string {
 	return maps.Clone(e.box.env)
 }

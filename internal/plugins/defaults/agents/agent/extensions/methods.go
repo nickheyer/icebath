@@ -9,14 +9,13 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// What a user calls the right to see and switch where subagents run, and what an extension granted it may do
+// Grant label and trust description for delegation method access.
 const (
 	places   = "where your subagents run"
-	switches = "Lists where your subagents may run and switches it for your new sessions, and for a session it names from its next message."
+	switches = "Lists available subagent backends and switches the backend for new sessions or a session's next message."
 )
 
-// Every method the subagents of the extension's profile may run with, the built-in one first and the rest by name, those that can't run
-// here with why
+// methods lists available delegation methods for the extension's profile.
 func (a answers) methods(_ context.Context, asker extensions.Asker, _ proto.Message) (proto.Message, error) {
 	infos := a.agent.DelegationMethods(asker.Config)
 	out := &protocolv1.DelegationMethodList{Methods: make([]*protocolv1.DelegationMethod, 0, len(infos))}
@@ -27,8 +26,7 @@ func (a answers) methods(_ context.Context, asker extensions.Asker, _ proto.Mess
 	return out, nil
 }
 
-// Sets where the subagents of the new sessions of the extension's profile run, and with now those of the session it names from the
-// session's next message
+// setMethod updates the delegation method for new sessions or, when now is true, for a session's next message.
 func (a answers) setMethod(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SetDelegationMethod)
 	if session := asked.GetSession(); session != "" {

@@ -23,8 +23,7 @@ func hitIDs(hits []*sessionsv1.Hit) []int64 {
 	return out
 }
 
-// The searches of the conversation roles and of the tool role merge by taking turns for relevance, which the two routes do not share, and
-// by time and then id for a sort by time, ties keeping the conversation hit first, each at most the limit (upstream _search_rows)
+// Verifies that mergeLegs interleaves relevance results and sorts timed results by timestamp then ID
 func TestMergeLegsTakesTurnsForRelevanceAndMergesByTime(t *testing.T) {
 	newest := [][]*sessionsv1.Hit{{hitAt(1, 30), hitAt(2, 10)}, {hitAt(3, 20), hitAt(4, 5), hitAt(5, 1)}}
 	oldest := [][]*sessionsv1.Hit{{hitAt(2, 10), hitAt(1, 30)}, {hitAt(5, 1), hitAt(4, 5), hitAt(3, 20)}}
@@ -50,8 +49,7 @@ func TestMergeLegsTakesTurnsForRelevanceAndMergesByTime(t *testing.T) {
 	}
 }
 
-// A row that only searched holds the words of the query because an earlier agent looked them up: an assistant row without text whose
-// calls are all lookups of past sessions or of tools, alone or bridged. Any other row is history (upstream _is_search_echo)
+// Verifies that echo detects text-free assistant messages containing only lookup calls
 func TestEchoIsARowThatOnlySearched(t *testing.T) {
 	calling := func(text string, calls ...*sessionsv1.ToolCall) *sessionsv1.Message {
 		return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text, ToolCalls: calls}
@@ -63,24 +61,24 @@ func TestEchoIsARowThatOnlySearched(t *testing.T) {
 		m    *sessionsv1.Message
 		want bool
 	}{
-		"a search of past sessions": {calling("", call(Name, `{"query":"deploy"}`)), true},
-		"a search of tools":         {calling("", call(tools.SearchTool, `{"query":"deploy"}`)), true},
-		"a bridged search":          {calling("", call(tools.CallTool, `{"calls":[{"name":"`+Name+`","arguments":{"query":"x"}}]}`)), true},
-		"a bridged write":           {calling("", call(tools.CallTool, `{"calls":[{"name":"`+Name+`","arguments":{}},{"name":"write_file","arguments":{}}]}`)), false},
-		"a bridge without calls":    {calling("", call(tools.CallTool, `{}`)), false},
-		"a search beside a write":   {calling("", call(Name, `{}`), call("write_file", `{}`)), false},
-		"a reply with text":         {calling("I looked it up", call(Name, `{}`)), false},
-		"a reply without calls":     {calling(""), false},
-		"a user row":                {&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, ToolCalls: []*sessionsv1.ToolCall{call(Name, `{}`)}}, false},
-		"no row":                    {nil, false},
+		"session search":       {calling("", call(Name, `{"query":"deploy"}`)), true},
+		"tool search":          {calling("", call(tools.SearchTool, `{"query":"deploy"}`)), true},
+		"bridged search":       {calling("", call(tools.CallTool, `{"calls":[{"name":"`+Name+`","arguments":{"query":"x"}}]}`)), true},
+		"bridged write":        {calling("", call(tools.CallTool, `{"calls":[{"name":"`+Name+`","arguments":{}},{"name":"write_file","arguments":{}}]}`)), false},
+		"bridge without calls": {calling("", call(tools.CallTool, `{}`)), false},
+		"search beside write":  {calling("", call(Name, `{}`), call("write_file", `{}`)), false},
+		"reply with text":      {calling("I looked it up", call(Name, `{}`)), false},
+		"reply without calls":  {calling(""), false},
+		"user row":             {&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, ToolCalls: []*sessionsv1.ToolCall{call(Name, `{}`)}}, false},
+		"nil message":          {nil, false},
 	} {
 		if got := echo(c.m); got != c.want {
-			t.Errorf("%s reads as an echo %v, want %v", name, got, c.want)
+			t.Errorf("%s: echo() = %v, want %v", name, got, c.want)
 		}
 	}
 }
 
-// A hit left the live context in a compaction when its row was folded away or it is an original a compaction cut down
+// Verifies that compactedHit returns true for compacted or superseded messages
 func TestCompactedHitIsFoldedOrSuperseded(t *testing.T) {
 	for _, c := range []struct {
 		hit     *sessionsv1.Hit
@@ -93,19 +91,18 @@ func TestCompactedHitIsFoldedOrSuperseded(t *testing.T) {
 		{&sessionsv1.Hit{}, nil, false},
 	} {
 		if got := compactedHit(c.hit, c.located); got != c.want {
-			t.Errorf("the hit %v of the row %v reads compacted %v, want %v", c.hit, c.located, got, c.want)
+			t.Errorf("compactedHit(%v, %v) = %v, want %v", c.hit, c.located, got, c.want)
 		}
 	}
 }
 
-// A read of a transcript with previews cuts the results as long text, even while a reply of their turn holds a media reference (upstream
-// GENERIC_LARGE_TEXT_TOOL_NAMES, persistence/conversation/messages.py)
+// Verifies that session_search marks its result preview as long text
 func TestSessionSearchResultsAreLongInPreviews(t *testing.T) {
 	defs := registrant{}.Tools()
 	if len(defs) != 1 || defs[0].Name != Name {
-		t.Fatalf("the plugin declares %d tools, want %s", len(defs), Name)
+		t.Fatalf("got %d tools, want %s", len(defs), Name)
 	}
 	if p := defs[0].Preview; p.Whole || !p.Long || len(p.Bodies) > 0 || len(p.Scalars) > 0 {
-		t.Errorf("%s previews its results as %+v, want them long", Name, p)
+		t.Errorf("%s preview = %+v, want Long=true", Name, p)
 	}
 }

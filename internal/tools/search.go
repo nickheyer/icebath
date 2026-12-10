@@ -20,40 +20,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
-// Names of the three tools that reach the tools found by search: tool_search finds them, tool_describe gives their schemas and tool_call
-// runs them. No other tool may take them
+// Bridge tool names for on-demand tool discovery, schema inspection, and invocation.
 const (
 	SearchTool   = toolsearch.SearchTool
 	DescribeTool = toolsearch.DescribeTool
 	CallTool     = toolsearch.CallTool
 )
 
-// How a session with more tools than its requests should carry reaches a tool while tool search is on
+// Reach controls whether a tool is sent in every request or deferred to tool search.
 type Reach int
 
 const (
-	// A tool search finds, as the tools of plugins and MCP servers are
+	// Deferred and discovered via tool_search (default for plugin and MCP tools).
 	Found Reach = iota
-	// Sent with every request, as the agent's own tools that most sessions use are
+	// Included directly in every request (core session tools).
 	Listed
-	// One of the agent's own tools that most sessions never use, found by search
+	// Built-in tool that is deferred unless explicitly listed.
 	Rare
 )
 
-// Tool search as the settings of a profile have it, every number within its bounds
+// Searching holds resolved tool-search configuration for a profile.
 type Searching struct {
-	// When the search is used and when its listing is given: auto, on or off
+	// Mode for tool search and its listing: "auto", "on", or "off".
 	Enabled, Listing string
-	// Percent of the context window the definitions of the tools found by search may take before auto turns the search on, which bounds
-	// the listing too
+	// Context-window percentage threshold for enabling tool search in auto mode (also caps listing budget).
 	Share float64
-	// Most tokens the listing takes, most tools one search returns and how many it returns when the agent asks for no number
+	// Token budget for the tool_search listing, max results per query, and default results per query.
 	ListingTokens, Most, Default int
-	// Tools the settings name to be found by search, and to be sent with every request
+	// Tool names explicitly forced into deferred search or direct listing.
 	Defer, Listed []string
 }
 
-// Tool search as the settings say, read the way a user may write them: yes, true and 1 for on, no, false and 0 for off
+// SearchingOf reads and clamps tool-search settings from cfg, accepting boolean-like aliases for modes.
 func SearchingOf(cfg *config.Config) Searching {
 	most := bounded(cfg.Get(toolsconfig.SearchMost), 25, 1, 50)
 	share := cast.ToFloat64(cfg.Get(toolsconfig.SearchShare))
@@ -69,7 +67,7 @@ func SearchingOf(cfg *config.Config) Searching {
 	}
 }
 
-// One of auto, on and off a value says
+// switched normalizes a config mode string ("on", "off", or "auto").
 func switched(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case toolsconfig.SearchOn, "true", "yes", "1":
@@ -80,7 +78,7 @@ func switched(value string) string {
 	return toolsconfig.SearchAuto
 }
 
-// Whole number a value says, the fallback when it says none, within the bounds
+// bounded parses an integer setting clamped to [least, most], falling back to fallback on error or nil.
 func bounded(value any, fallback, least, most int) int {
 	n, err := cast.ToIntE(value)
 	if err != nil || value == nil {
@@ -89,7 +87,7 @@ func bounded(value any, fallback, least, most int) int {
 	return min(max(n, least), most)
 }
 
-// Names with the space around them gone, those left blank dropped
+// trimmed trims whitespace from each entry in names and drops empty strings.
 func trimmed(names []string) []string {
 	var out []string
 	for _, name := range names {
@@ -100,26 +98,24 @@ func trimmed(names []string) []string {
 	return out
 }
 
-// Why tool search finds the tool rather than every request carrying it, in a user's words. Empty for a tool every request carries,
-// as the three tools of the search themselves are
+// Why returns a user-facing explanation of why def is deferred to tool search, or "" if included directly.
 func (s Searching) Why(def Def) string {
 	switch {
 	case toolsearch.Bridge(def.Name), slices.Contains(s.Listed, def.Name):
 		return ""
 	case slices.Contains(s.Defer, def.Name):
-		return "Named in the tools always found by search"
+		return "Configured in deferred tools list"
 	case def.Search == Listed:
 		return ""
 	case def.Search == Rare:
-		return "One of the agent's own tools that few sessions use"
+		return "Specialized built-in tool"
 	case def.MCP != "":
-		return "A tool from the " + def.MCP + " MCP server"
+		return "Tool from " + def.MCP + " MCP server"
 	}
-	return "Not one of the tools every session needs"
+	return "Not a core session tool"
 }
 
-// Threshold returns the share's tokens in a context window of the given size, or in the default window (models.DefaultContext) when the
-// window is not known.
+// Threshold returns the token threshold in a context window of the given size, defaulting to models.DefaultContext.
 func (s Searching) Threshold(window int) int {
 	if window <= 0 {
 		window = models.DefaultContext
@@ -127,12 +123,12 @@ func (s Searching) Threshold(window int) int {
 	return int(float64(window) * s.Share / 100)
 }
 
-// Most tokens the listing takes in a context window of that many tokens: the listing's own size, or the share when smaller
+// Budget returns the maximum token budget for the tool_search listing in the given context window.
 func (s Searching) Budget(window int) int {
 	return max(min(s.ListingTokens, s.Threshold(window)), 0)
 }
 
-// Whether the search is on for tools found by search whose definitions take that many tokens of a window of that many
+// On reports whether tool search should be enabled given deferred count, token usage, and window size.
 func (s Searching) On(found, tokens, window int) bool {
 	switch {
 	case found == 0, s.Enabled == toolsconfig.SearchOff:
@@ -143,46 +139,38 @@ func (s Searching) On(found, tokens, window int) bool {
 	return tokens >= s.Threshold(window)
 }
 
-// What a request of a session carries of the tools it is offered
+// Assembly describes the assembled tool set and prompt definitions for a session request.
 type Assembly struct {
 	Searching Searching
-	// Tools the request carries, in the order they are sent: those listed, then while tool search is on the three that reach the others,
-	// and what the model is sent of them
+	// Tools sent in requests (direct tools plus bridge tools when search is on) and their serialized provider schemas.
 	Defs        []Def
 	Definitions []map[string]any
-	// Tools found by search in place of being sent, none while tool search is off
+	// Tools deferred to tool_search (empty when search is off).
 	Deferred []Def
-	// Tool search is on for the request. Why not when it is off though some tool would be found by search, and whether that is the tools of
-	// the search turned off for the profile
+	// Whether tool search is active, reason if disabled despite deferred tools, and whether bridge tools themselves were disabled.
 	On    bool
 	Off   string
 	Muted bool
-	// How many of the tools offered search would find, the tokens their definitions take, the tokens of the share of the window that
-	// turns the search on, and the most tokens the listing may take
+	// Deferred tool count, deferred schema tokens, activation threshold, and listing token budget.
 	Found, Tokens, Threshold, Budget int
-	// How much of the tools found by search the description of tool_search names, as the session keeps it
+	// Format of the cached tool_search description listing.
 	Form toolsearch.Form
-	// Groups of tools search finds that the description the session keeps does not name, such as the tools of a server that came after,
-	// and groups it names that search no longer finds, each with how many tools it has
+	// Live tool groups missing from the cached tool_search listing, and listed groups no longer present.
 	Unlisted, Gone []string
 }
 
-// Name the session keeps the description of tool_search under, which a pin of the session's tools keeps beside the bytes of tool_search
+// KeptSearch is the Env.Keep key for the pinned tool_search description so prompt caches stay stable across turns.
 const KeptSearch = "tool_search"
 
-// What the session keeps of the description of tool_search: the text, how much of the tools it names and the groups it names with how many
-// tools each has
+// searchPin caches the rendered tool_search description, listing form, and group counts across turns.
 type searchPin struct {
 	Description string          `json:"description"`
 	Form        toolsearch.Form `json:"form"`
 	Groups      map[string]int  `json:"groups"`
 }
 
-// What a request of the session of the env carries of the tools it is offered, the one way every request is made: while tool search is on
-// for them, the tools it finds leave the request and tool_search, tool_describe and tool_call take their place. The description of
-// tool_search is made once for the session and kept, so its requests carry the same tools until its prompt is built again and a provider's
-// prompt cache holds. The search reads the live catalog. The env keeps what the three tools read of the session. A tool that runs code is
-// held back while the assembler offers no tool that runs commands, whatever left it out, the env keeping why for a call of it
+// Assemble partitions offered tools into direct and deferred sets, switches to bridge tools if tool search is active,
+// and caches the tool_search description on env for prompt-cache stability. Code-execution tools are withheld if no command tool is offered.
 func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	root := r.root()
 	offered = root.withhold(env, offered)
@@ -211,7 +199,7 @@ func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	}
 	out.On = s.On(len(deferred), out.Tokens, env.Window)
 	if out.On && root.bridgeOff(env.Config) {
-		out.On, out.Off, out.Muted = false, "The tools of tool search are turned off.", true
+		out.On, out.Off, out.Muted = false, "Tool search bridge tools are disabled.", true
 	}
 	switch {
 	case out.Found == 0 || out.On:
@@ -234,7 +222,7 @@ func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	return out
 }
 
-// What the session keeps of the description of tool_search, made the first time from the tools the scope has search find
+// keptSearch returns the pinned tool_search description and metadata, generating and caching it on first use.
 func (r *Registry) keptSearch(env *Env, s Searching, scope *searched, budget int) searchPin {
 	made := func() searchPin {
 		listing, form := r.listing(env, s, scope, budget)
@@ -251,8 +239,7 @@ func (r *Registry) keptSearch(env *Env, s Searching, scope *searched, budget int
 	return pin
 }
 
-// Fills in how much of the tools search finds the kept description of tool_search names, the groups of tools search finds that it does not
-// name, and the groups it names that search finds no longer
+// told compares the pinned tool_search listing groups against live deferred tools to populate Unlisted and Gone.
 func (a *Assembly) told(pin searchPin, deferred []Def) {
 	a.Form, a.Unlisted, a.Gone = pin.Form, nil, nil
 	if pin.Form == toolsearch.None {
@@ -271,10 +258,8 @@ func (a *Assembly) told(pin searchPin, deferred []Def) {
 	}
 }
 
-// Fits the assembly to the definitions the session's requests carry in place of those it made, such as those a pin of the session's tools
-// holds so a provider's prompt cache holds: the tools of the definitions in their order, a definition of a tool no registrant has left out.
-// While the definitions carry the three tools of tool search, each tool the assembly offered that they leave out is found by search, and
-// otherwise none is. What the three tools read of the session, and what the assembly tells of the search, follow the definitions
+// Refit reconciles assembly and env.search with a pinned list of request definitions (e.g., to preserve provider prompt caches).
+// Offered tools omitted from definitions become deferred when bridge tools are present.
 func (r *Registry) Refit(env *Env, assembly *Assembly, definitions []map[string]any) {
 	root := r.root()
 	known := map[string]Def{}
@@ -288,13 +273,12 @@ func (r *Registry) Refit(env *Env, assembly *Assembly, definitions []map[string]
 			offered = append(offered, def)
 		}
 	}
-	// A tool the assembly did not offer is the one of the session's profile among those of the name, which runs only while the session may
-	// use it
+	// Include profile-eligible tools outside the original assembly so pinned calls validate readiness at execution time.
 	profile := env.Config.Profile()
 	for _, def := range root.Tools() {
 		if _, seen := known[def.Name]; !seen && def.Schema != nil && def.Handler != nil && (def.Profile == "" || def.Profile == profile) {
 			def.carried = true
-			// Nothing is asked ahead for a call of it the session may not make, which is refused as it runs
+			// Skip preflight approval preparation when the tool is disallowed at call time.
 			if prepare := def.Prepare; prepare != nil {
 				lacking := def
 				def.Prepare = func(ctx context.Context, call *Call) (Prepared, bool) {
@@ -353,16 +337,14 @@ func (r *Registry) Refit(env *Env, assembly *Assembly, definitions []map[string]
 	assembly.told(root.keptSearch(env, assembly.Searching, scope, assembly.Budget), deferred)
 }
 
-// Name of the tool a definition is of, as the model is sent it
+// definitionName extracts function.name from a provider tool definition map.
 func definitionName(definition map[string]any) string {
 	function, _ := definition["function"].(map[string]any)
 	name, _ := function["name"].(string)
 	return name
 }
 
-// Tools the settings of the session of the env let it be offered, whatever their checks say now: those of its profile its place gets that
-// are set up and not turned off, and the three tools of tool search unless one of them is turned off. Those an assembly may carry or have
-// search find for the session, in the order the registrants give them
+// Permitted returns tools allowed by profile, surface bundle, and disabled settings without running runtime Check predicates.
 func (r *Registry) Permitted(env *Env) []Def {
 	root := r.root()
 	off, profile := disabledSet(env.Config), env.Config.Profile()
@@ -383,19 +365,18 @@ func (r *Registry) Permitted(env *Env) []Def {
 	return out
 }
 
-// Registrant whose tools a person can load again from scratch for a profile, such as the MCP servers a profile connects
+// Reloader is implemented by registrants that support reloading profile tools from scratch (e.g., MCP servers).
 type Reloader interface {
-	// Times the tools of the profile were loaded again from scratch
+	// Reloads returns the reload counter for profile.
 	Reloads(profile string) uint64
 }
 
-// Times the registrants loaded the tools of the profile again from scratch, together. A session of the profile takes the tools it is
-// offered whole, with every byte a reload changed, once the count moved
+// Reloads returns the combined reload counter across all Reloader registrants for profile.
 func (r *Registry) Reloads(profile string) uint64 {
 	return r.root().reloads(profile)
 }
 
-// Times the registrants of this registry and of those nested in it loaded the tools of the profile again from scratch
+// reloads sums Reloads across r and any nested registries.
 func (r *Registry) reloads(profile string) uint64 {
 	var n uint64
 	for _, registrant := range r.registrants {
@@ -409,7 +390,7 @@ func (r *Registry) reloads(profile string) uint64 {
 	return n
 }
 
-// About describes tool search status in a short phrase.
+// About summarizes tool search status in a short phrase.
 func (a Assembly) About() string {
 	switch {
 	case a.Found == 0:
@@ -420,14 +401,14 @@ func (a Assembly) About() string {
 	return a.Off
 }
 
-// What a new session of the profile would be sent of its tools, as far as can be told where the context window of its model is not known
+// Catalog returns a preview Assembly for cfg using the default context window estimate.
 func (t *Tools) Catalog(cfg *config.Config) Assembly {
 	env := &Env{Config: cfg}
 	return t.Assemble(env, t.Offered(env))
 }
 
-// What tool search finds for each query among the tools of the profile it would find, whether it is on or not, at most the limit for each
-// within the settings, their default for 0; and how many tools it looks through
+// Find searches deferred tools for cfg across queries (clamped to settings limits; 0 uses default),
+// returning per-query matches and total searchable tool count.
 func (t *Tools) Find(cfg *config.Config, queries []string, limit int) ([][]toolsearch.Entry, int) {
 	scope := t.reach(&Env{Config: cfg})
 	if limit <= 0 {
@@ -442,22 +423,21 @@ func (t *Tools) Find(cfg *config.Config, queries []string, limit int) ([][]tools
 	return found, catalog.Len()
 }
 
-// Note returns a one-time note for the model's next message about tool groups that the saved tool_search listing omits, and about listed
-// groups that are gone. It is empty when the listing covers every group.
+// Note returns a model-facing notice about deferred tool groups missing from or removed since the cached tool_search listing.
 func (a Assembly) Note() string {
 	var parts []string
 	if len(a.Unlisted) > 0 {
-		parts = append(parts, fmt.Sprintf("[icebath note: %s also finds tools from %s, which the listing in its description does not name.]",
+		parts = append(parts, fmt.Sprintf("[icebath note: %s also discovers tools from %s, which are omitted from its description listing.]",
 			SearchTool, strings.Join(a.Unlisted, ", ")))
 	}
 	if len(a.Gone) > 0 {
-		parts = append(parts, fmt.Sprintf("[icebath note: tools from %s in the %s listing can no longer be called.]",
+		parts = append(parts, fmt.Sprintf("[icebath note: tools from %s in the %s listing are no longer available.]",
 			strings.Join(a.Gone, ", "), SearchTool))
 	}
 	return strings.Join(parts, "\n")
 }
 
-// How many tools each group a listing names has, by the word it is grouped under
+// groups counts deferred tools by group label.
 func groups(defs []Def) map[string]int {
 	out := map[string]int{}
 	for _, def := range defs {
@@ -466,18 +446,18 @@ func groups(defs []Def) map[string]int {
 	return out
 }
 
-// Word a tool found by search is grouped under: its MCP server, otherwise its toolset
+// label returns the display group for a deferred tool (MCP server name, toolset, or "other").
 func label(def Def) string {
 	return cmp.Or(def.MCP, def.Toolset, "other")
 }
 
-// Whether a tool of the search is turned off for the profile, which turns the search off
+// bridgeOff reports whether any tool-search bridge tool is disabled for cfg's profile.
 func (r *Registry) bridgeOff(cfg *config.Config) bool {
 	off := disabledSet(cfg)
 	return off[SearchTool] || off[DescribeTool] || off[CallTool]
 }
 
-// Tokens of the text and of the definitions as the session counts them, estimated where it counts none
+// tokens counts tokens using Env.Count when available, falling back to an estimate.
 func (e *Env) tokens(text string, definitions []map[string]any) int {
 	if e.Count != nil {
 		return e.Count(text, definitions)
@@ -491,7 +471,7 @@ func (e *Env) tokens(text string, definitions []map[string]any) int {
 	return toolsearch.Estimate(b.String())
 }
 
-// Text the session keeps under the name, made the first time. Made each time where the session keeps nothing
+// kept retrieves or computes a session-pinned value via Env.Keep, or computes it directly if Env.Keep is nil.
 func (e *Env) kept(name string, make func() string) string {
 	if e.Keep == nil {
 		return make()
@@ -499,7 +479,7 @@ func (e *Env) kept(name string, make func() string) string {
 	return e.Keep(name, make)
 }
 
-// The listing of the tools search finds that fits the budget, with the servers set up for the profile whose tools can't run
+// listing formats the tool_search description listing and unavailable MCP servers within budget.
 func (r *Registry) listing(env *Env, s Searching, scope *searched, budget int) (string, toolsearch.Form) {
 	if s.Listing == toolsconfig.SearchOff {
 		return "", toolsearch.None
@@ -524,41 +504,40 @@ func (r *Registry) listing(env *Env, s Searching, scope *searched, budget int) (
 		s.Listing == toolsconfig.SearchOn)
 }
 
-// Description the model reads of a tool
+// describe returns the model-facing description string for def in env.
 func describe(def Def, env *Env) string {
 	description, _ := def.For(env)["description"].(string)
 	return description
 }
 
-// What tool search finds for one session, as its tools were assembled: the tools of the session it finds and those every request carries,
-// with the catalog it searches made the first time it is searched
+// searched holds the deferred-tool catalog and availability state for a session.
 type searched struct {
 	host     *Registry
 	env      Env
 	settings Searching
 	on       bool
-	// Tools of the session search finds by name, the same in the order they were offered, and the names of those every request carries
+	// Deferred tools keyed by name, ordered deferred list, and directly listed tool names.
 	deferred map[string]Def
 	order    []Def
 	listed   map[string]bool
-	// Catalog of what search finds and the servers set up for the profile whose tools can't run, made once
+	// Lazily constructed search index and unavailable MCP servers.
 	once      sync.Once
 	catalog   *toolsearch.Catalog
 	unreached []toolsearch.Hidden
 }
 
-// Whether tool search finds the tool of the name for the session of the env, so the session calls it through tool_call
+// Deferred reports whether tool name is deferred to tool_call in env.
 func (e *Env) Deferred(name string) bool {
 	return e.search != nil && e.search.found(name)
 }
 
-// Whether the session calls the tool of the name through tool_call
+// found reports whether name is active in the deferred search set.
 func (s *searched) found(name string) bool {
 	_, ok := s.deferred[name]
 	return s.on && ok
 }
 
-// The catalog search looks through and the servers it can't reach, made the first time either is asked for
+// made lazily builds the search catalog and unavailable MCP server list.
 func (s *searched) made() {
 	s.once.Do(func() {
 		entries := make([]toolsearch.Entry, 0, len(s.order))
@@ -579,19 +558,19 @@ func (s *searched) made() {
 	})
 }
 
-// Catalog of the tools search finds
+// index returns the lazily built deferred-tool catalog.
 func (s *searched) index() *toolsearch.Catalog {
 	s.made()
 	return s.catalog
 }
 
-// Servers set up for the profile whose every tool that is on can't run now
+// unreachable returns configured MCP servers with enabled tools that cannot currently run.
 func (s *searched) unreachable() []toolsearch.Hidden {
 	s.made()
 	return s.unreached
 }
 
-// Servers set up for the profile whose every tool that is on can't run now, each with how many tools it has and why, by name
+// unreachable returns configured MCP servers for env's profile where no enabled tool passes readiness checks.
 func (r *Registry) unreachable(env *Env) []toolsearch.Hidden {
 	profile := env.Config.Profile()
 	off := disabledSet(env.Config)
@@ -613,8 +592,7 @@ func (r *Registry) unreachable(env *Env) []toolsearch.Hidden {
 	return out
 }
 
-// Rows of the sources search finds tools of, for a query that found nothing: each group with how many tools it has, and each server that
-// can't be reached with why, by name
+// sources formats available tool groups and unavailable MCP servers for empty tool_search results.
 func (s *searched) sources() []any {
 	counts := map[string]int{}
 	for _, entry := range s.index().Entries() {
@@ -639,8 +617,8 @@ func (s *searched) sources() []any {
 	return out
 }
 
-// clipped returns a text within so many characters, marked "..." where it was cut. Tool search lists many tools in one result inside the
-// model's context, so each description keeps a budget there, and tool_describe gives a tool's full description.
+// clipped truncates text to most runes with a trailing "..." so tool_search results stay compact;
+// full descriptions are loaded via tool_describe.
 func clipped(text string, most int) string {
 	if utf8.RuneCountInString(text) <= most {
 		return text

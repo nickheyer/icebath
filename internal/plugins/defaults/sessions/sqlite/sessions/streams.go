@@ -14,11 +14,10 @@ import (
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 )
 
-// The reads of sessions.Probes that run the caller's function while they last: the scans of the whole store that hand over each row they
-// find, and OneRead, which holds one state of the store across every read the caller's function makes. Each takes a reader while it holds
-// the gate and lets the gate go before the caller's function runs, so a write that function makes never waits for the read and a task that
-// closes or rewrites the file never waits for that function. A reader taken that way stays usable until it goes back to the pool, also
-// when the store closes its readers meanwhile, and the pool closes it then
+// Probe read helpers running caller callbacks: store-wide scans yielding rows incrementally, and OneRead preserving a consistent snapshot
+// across multiple reads. Each acquires a reader under the store gate and releases the gate before invoking the callback so writes or
+// database reopens never block on caller execution. Checked-out readers stay valid until returned, even if the store closes its pool
+// concurrently.
 
 func (s *store) CallsNaming(ctx context.Context, since time.Time, word string, each func(session, calls string) error) error {
 	after, args := sinceClause(since)
@@ -44,7 +43,7 @@ func (s *store) ResultsHolding(ctx context.Context, since time.Time, words []str
 		[]any{&session, &call, &tool, &text}, func() error { return each(session, call, tool, text) })
 }
 
-// sinceClause returns the condition that keeps the rows stored at the time or after it, and its argument. A zero time keeps every row
+// sinceClause builds a SQL timestamp filter predicate (non-zero lower bound inclusive) and its bound argument.
 func sinceClause(since time.Time) (string, []any) {
 	if since.IsZero() {
 		return "", nil
@@ -52,10 +51,9 @@ func sinceClause(since time.Time) (string, []any) {
 	return ` AND timestamp >= ?`, []any{seconds(since)}
 }
 
-// stream runs the query on one reader and scans each row it finds into dest, then calls deliver, until the rows end or deliver fails. A
-// failure of deliver ends the read and comes back as deliver gave it. A disk I/O error met before any row reached deliver runs the query
-// again, up to readRetries times, each after readBackoff, as readRetrying does; once a row reached deliver the failure comes back, so no
-// row reaches deliver twice. LIKE in SQLite matches letters in any ASCII case, which is the case rule of the scans
+// stream executes query on a reader, scans each row into dest, and invokes deliver until exhaustion or error. Delivery errors abort
+// immediately and propagate unchanged. Transient disk I/O errors before delivering any row retry up to readRetries times after
+// readBackoff; once any row is delivered, errors return immediately to avoid duplicates. LIKE in SQLite is ASCII case-insensitive.
 func (s *store) stream(ctx context.Context, query string, args, dest []any, deliver func() error) error {
 	for attempt := 0; ; attempt++ {
 		handed, stopped, again, err := s.streamOnce(ctx, query, args, dest, deliver)
@@ -71,8 +69,8 @@ func (s *store) stream(ctx context.Context, query string, args, dest []any, deli
 	}
 }
 
-// streamOnce is one try of stream. It reports whether a row reached deliver, the failure of deliver, and whether a disk I/O error may be
-// tried again, which an error of the open of the database itself may not
+// streamOnce runs a single scan attempt, returning whether any row was delivered, any delivery error, and whether disk I/O errors are
+// retryable (false if the error happened while opening the database).
 func (s *store) streamOnce(ctx context.Context, query string, args, dest []any, deliver func() error) (handed bool, stopped error, again bool,
 	err error) {
 	var conn *sql.Conn
@@ -106,7 +104,7 @@ func (s *store) streamOnce(ctx context.Context, query string, args, dest []any, 
 	return handed, nil, true, translate(path, rows.Err())
 }
 
-// waitRead waits readBackoff before a read is tried again, and returns the error of the context when it ends first
+// waitRead pauses for readBackoff before retrying a read, returning ctx.Err() if the context cancels first.
 func waitRead(ctx context.Context) error {
 	timer := time.NewTimer(readBackoff)
 	defer timer.Stop()
@@ -118,15 +116,12 @@ func waitRead(ctx context.Context) error {
 	}
 }
 
-// OneRead runs read over one view of the store, the way upstream's read_snapshot does. Under a write-ahead log the view is one read
-// transaction on one reader, and read carries it in its context: every store read made through that context runs in that transaction, as
-// read hands it out in place of the readers, and a nested OneRead reuses it. A write never waits for that transaction, and the view holds
-// unless the transaction ended before read did and a write landed after that end. Under a rollback journal a read transaction held that
-// long would keep every write waiting, and a write made inside read would wait for it, so nothing is pinned: each read is its own, and
-// the view holds when the change counter in the file header did not move while read ran. A view never holds once the store opened its
-// file again meanwhile. A disk I/O error met while the view starts, before read runs, starts it again as readRetrying does; read itself
-// runs once. Pinned tells the two views apart, and a nested OneRead answers the pinned of the view it reuses. A nil read reads nothing
-// over a view of its own
+// OneRead executes read against a consistent view of the store (matching upstream read_snapshot). Under WAL, the view is a single read
+// transaction attached to ctx so nested reads and nested OneRead calls reuse it without blocking concurrent writes; it remains consistent
+// unless the read transaction ends early and a write lands afterward. Under a rollback journal, no transaction is pinned so writes do not
+// deadlock; consistency is checked via the file header change counter. Reopening the database invalidates the view. Transient disk I/O
+// errors before read runs trigger retries; read itself runs once. pinned reports whether WAL pinning was used. Nil read performs a no-op
+// check against a fresh view.
 func (s *store) OneRead(ctx context.Context, read func(ctx context.Context) error) (bool, bool, error) {
 	if read == nil {
 		read = func(context.Context) error { return nil }
@@ -148,8 +143,8 @@ func (s *store) OneRead(ctx context.Context, read func(ctx context.Context) erro
 	}
 }
 
-// oneRead is one try of OneRead. It reports whether read ran, whether the view held, whether the view was one read transaction, and
-// whether a failure before read ran may be tried again, which a failure of the open of the database itself may not
+// oneRead executes one attempt of OneRead, reporting whether read ran, whether the view remained consistent, whether pinning was active,
+// and whether setup disk I/O errors are retryable.
 func (s *store) oneRead(ctx context.Context, read func(ctx context.Context) error) (ran, held, pinned, again bool, err error) {
 	v := &readView{s: s}
 	var conn *sql.Conn
@@ -183,12 +178,11 @@ func (s *store) oneRead(ctx context.Context, read func(ctx context.Context) erro
 		entered = true
 		base, ok := driverConn.(readerConn)
 		if !ok {
-			err = fmt.Errorf("The SQLite driver handed over a reader of the session database at %s without the methods a reader needs, so "+
-				"icebath can't read the database. Reinstall icebath.", v.path)
+			err = fmt.Errorf("SQLite driver returned a reader for %s missing required methods; cannot read the database. Reinstall icebath.", v.path)
 			return err
 		}
 		v.pin(base)
-		// A reader whose transaction could not be rolled back never goes back to the pool, so no later read sees this view's state
+		// Never return a reader if transaction rollback fails, preventing subsequent reads from seeing stale view state.
 		defer func() {
 			if !v.end(ctx) {
 				released = errors.Join(released, driver.ErrBadConn)
@@ -212,14 +206,13 @@ func (s *store) oneRead(ctx context.Context, read func(ctx context.Context) erro
 	return ran, held, pinned, again, err
 }
 
-// errViewEnded is what a statement of a view of OneRead gets once OneRead returned, because the reader of the view went back to the pool
-var errViewEnded = errors.New("The read this statement was part of has ended, so the statement did not run. Read again.")
+// errViewEnded is returned when a statement executes on a OneRead view after OneRead has returned and released its reader.
+var errViewEnded = errors.New("statement executed after its OneRead snapshot ended; retry the read")
 
-// viewKey is the key under which a context carries the view that OneRead holds of the store, one key for each store, so a OneRead of one
-// store inside a OneRead of another leaves the view of the other in the context
+// viewKey keys the active OneRead view per store instance in context so nested OneRead calls on separate stores remain independent.
 type viewKey struct{ s *store }
 
-// viewIn returns the view of the store that the context carries while that view lasts, nil otherwise
+// viewIn returns the active OneRead view for s in ctx, or nil if none exists.
 func viewIn(ctx context.Context, s *store) *readView {
 	v, ok := ctx.Value(viewKey{s: s}).(*readView)
 	if !ok {
@@ -233,8 +226,7 @@ func viewIn(ctx context.Context, s *store) *readView {
 	return v
 }
 
-// pinned returns the database that a read made through the context reads in place of the readers: the one read transaction of the view
-// OneRead holds under a write-ahead log, while that view lasts. It returns nil otherwise, and the read takes the store's readers
+// pinned returns the pinned read-transaction database for s in ctx under WAL mode while the view is active, or nil to use store readers.
 func (s *store) pinned(ctx context.Context) *sql.DB {
 	if v := viewIn(ctx, s); v != nil {
 		return v.db
@@ -242,21 +234,20 @@ func (s *store) pinned(ctx context.Context) *sql.DB {
 	return nil
 }
 
-// readView is the one state of the store that OneRead holds
+// readView tracks the consistent database state pinned or monitored by OneRead.
 type readView struct {
 	s    *store
 	path string
-	// reader is the store's reader pool when the view began, which a store that opened its file again since no longer has
+	// Store reader pool when the view started (changed if the store reopens its database).
 	reader *sql.DB
-	// Under a rollback journal: the change counter in the file header when the view began, and whether the header could be read
+	// Under rollback mode: file header change counter at view start and whether reading the header succeeded.
 	counter uint32
 	known   bool
-	// Under a write-ahead log: the database whose every connection is a handle on the reader of the view, nil under a rollback journal,
-	// and the data version of the reader when its read transaction began
+	// Under WAL mode: wrapper DB sharing the view's reader (nil under rollback mode) and data_version when the read transaction began.
 	db    *sql.DB
 	first int64
 
-	// mu guards the reader and what is open on it, and the end of the view. Each call of a handle holds it, so the handles take turns
+	// mu serializes access to the underlying reader, open statements/rows, and view teardown across handle calls.
 	mu    sync.Mutex
 	conn  readerConn
 	rows  map[*viewRows]struct{}
@@ -264,13 +255,13 @@ type readView struct {
 	ended bool
 }
 
-// pin makes the database of the view over the reader
+// pin creates the wrapper *sql.DB bound to the view's reader.
 func (v *readView) pin(conn readerConn) {
 	v.conn, v.rows, v.stmts = conn, map[*viewRows]struct{}{}, map[*viewStmt]struct{}{}
 	v.db = sql.OpenDB(viewConnector{v: v})
 }
 
-// begin starts the read transaction of the view. The first read of the schema starts it, so the data version read next is the one it sees
+// begin starts the view's read transaction via a schema query, then captures the resulting connection data_version.
 func (v *readView) begin(ctx context.Context) error {
 	if _, err := v.db.ExecContext(ctx, `BEGIN`); err != nil {
 		return err
@@ -282,9 +273,8 @@ func (v *readView) begin(ctx context.Context) error {
 	return v.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&v.first)
 }
 
-// holds reports whether every read of the view saw one state of the store so far. A pinned view holds while its reader keeps the data
-// version it began with, which it keeps while its read transaction lasts, and a view under a rollback journal holds while the change
-// counter in the file header stays where it was. Neither holds once the store opened its file again
+// holds reports whether the view remained consistent: data_version unchanged under WAL, change counter unchanged under rollback, and the
+// store did not reopen its database.
 func (v *readView) holds(ctx context.Context) bool {
 	v.s.mu.Lock()
 	same := v.s.reader == v.reader
@@ -300,16 +290,15 @@ func (v *readView) holds(ctx context.Context) bool {
 	return v.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&last) == nil && last == v.first
 }
 
-// close ends a view under a rollback journal, which holds nothing
+// close ends an unpinned rollback-mode view.
 func (v *readView) close() {
 	v.mu.Lock()
 	v.ended = true
 	v.mu.Unlock()
 }
 
-// end ends a pinned view: it closes the database of the view and every statement and every rows still open on the reader, so a handle a
-// caller kept gets errViewEnded and never touches the reader again, then rolls the read transaction back. It reports whether the rollback
-// went through, which tells the reader holds no transaction and may go back to the pool
+// end closes the view wrapper DB along with any leaked statements or rows so callers see errViewEnded, then rolls back the read
+// transaction. Returns whether rollback succeeded so the reader can safely return to the pool.
 func (v *readView) end(ctx context.Context) bool {
 	v.db.Close()
 	v.mu.Lock()
@@ -327,7 +316,7 @@ func (v *readView) end(ctx context.Context) bool {
 	return err == nil
 }
 
-// track keeps the rows a query on the reader opened, so the end of the view closes them when the caller did not. The caller holds mu
+// track records open rows on the reader so view teardown can close any unclosed rows. Callers must lock mu.
 func (v *readView) track(rows driver.Rows, err error) (driver.Rows, error) {
 	if err != nil {
 		return nil, err
@@ -337,9 +326,8 @@ func (v *readView) track(rows driver.Rows, err error) (driver.Rows, error) {
 	return kept, nil
 }
 
-// viewConnector opens the connections of the database of a view, each a handle on the one reader of the view, so every statement of the
-// view runs in its read transaction. database/sql keeps a connection for as long as the rows of its query are open, so a read that queries
-// again while it walks rows gets a handle of its own, and the handles take turns on the reader one call at a time
+// viewConnector creates serialized handles over the view's single reader so concurrent nested queries inside the view share its read
+// transaction safely.
 type viewConnector struct{ v *readView }
 
 func (c viewConnector) Connect(context.Context) (driver.Conn, error) {
@@ -353,14 +341,14 @@ func (c viewConnector) Connect(context.Context) (driver.Conn, error) {
 
 func (c viewConnector) Driver() driver.Driver { return viewDriver(c) }
 
-// viewDriver opens a handle on the reader of a view, whatever the name it is given
+// viewDriver opens a handle on the view's reader regardless of DSN.
 type viewDriver struct{ v *readView }
 
 func (d viewDriver) Open(string) (driver.Conn, error) {
 	return viewConnector(d).Connect(context.Background())
 }
 
-// viewConn is one handle on the reader of a view. Closing it leaves the reader open, since the view owns the reader
+// viewConn is a handle to a view's reader. Closing it leaves the shared reader open because the view owns its lifetime.
 type viewConn struct{ v *readView }
 
 func (c *viewConn) Prepare(query string) (driver.Stmt, error) {
@@ -380,8 +368,7 @@ func (c *viewConn) PrepareContext(ctx context.Context, query string) (driver.Stm
 	prepared, ok := stmt.(readerStmt)
 	if !ok {
 		stmt.Close()
-		return nil, fmt.Errorf("The SQLite driver prepared a statement on the session database at %s without the methods a reader needs, "+
-			"so icebath can't read the database. Reinstall icebath.", c.v.path)
+		return nil, fmt.Errorf("SQLite driver prepared a statement for %s missing required methods; cannot read the database. Reinstall icebath.", c.v.path)
 	}
 	kept := &viewStmt{v: c.v, stmt: prepared}
 	c.v.stmts[kept] = struct{}{}
@@ -394,7 +381,7 @@ func (c *viewConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
 
-// BeginTx joins the read transaction of the view, which outlasts the transaction begun here, so its end changes nothing
+// BeginTx joins the view's existing read transaction; closing or committing this wrapper transaction is a no-op.
 func (c *viewConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	c.v.mu.Lock()
 	defer c.v.mu.Unlock()
@@ -431,7 +418,7 @@ func (c *viewConn) Ping(ctx context.Context) error {
 	return c.v.conn.Ping(ctx)
 }
 
-// ResetSession readies the handle for its next statement, and drops it once the view ended
+// ResetSession prepares the handle for the next statement and drops it if the view has ended.
 func (c *viewConn) ResetSession(context.Context) error {
 	c.v.mu.Lock()
 	defer c.v.mu.Unlock()
@@ -441,20 +428,20 @@ func (c *viewConn) ResetSession(context.Context) error {
 	return nil
 }
 
-// IsValid reports whether the handle may serve another statement: the view lasts and its reader is still usable
+// IsValid reports whether the handle can serve another statement while the view and its reader remain open.
 func (c *viewConn) IsValid() bool {
 	c.v.mu.Lock()
 	defer c.v.mu.Unlock()
 	return !c.v.ended && c.v.conn.IsValid()
 }
 
-// viewTx is a transaction begun inside a view, which the read transaction of the view stands for
+// viewTx represents a transaction wrapper inside a OneRead view, backed by the view's read transaction.
 type viewTx struct{}
 
 func (viewTx) Commit() error   { return nil }
 func (viewTx) Rollback() error { return nil }
 
-// viewStmt is a statement prepared on the reader of a view
+// viewStmt wraps a statement prepared on the view's reader.
 type viewStmt struct {
 	v      *readView
 	stmt   readerStmt
@@ -517,7 +504,7 @@ func (s *viewStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (
 	return s.v.track(s.stmt.QueryContext(ctx, args))
 }
 
-// viewRows is the result of a query on the reader of a view. The column types of the driver come through as the driver gives them
+// viewRows wraps query rows from the view's reader while preserving driver column type metadata.
 type viewRows struct {
 	v      *readView
 	rows   driver.Rows

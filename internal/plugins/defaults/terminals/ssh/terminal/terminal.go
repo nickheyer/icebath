@@ -24,10 +24,10 @@ import (
 )
 
 type registrant struct {
-	// Host whose environment of a profile the ssh client runs in
+	// Host terminal providing the profile environment.
 	host   *terminal.Terminal
 	skills *skills.Registry
-	// What the test of a connection last came to for the page of the place, by what it asked
+	// Cached SSH connection probe results.
 	tests *terminal.Probes[reached]
 }
 
@@ -36,7 +36,7 @@ func Register(registry *terminal.Registry, skillset *skills.Registry) {
 	registry.Register(registrant{host: host, skills: skillset, tests: terminal.NewProbes[reached](host)})
 }
 
-// What a test of the connection came to: whether it worked, and why not
+// reached stores the outcome and error detail of an SSH connection probe.
 type reached struct {
 	ok     bool
 	detail string
@@ -46,7 +46,7 @@ func (r registrant) Backends() []terminal.Backend {
 	return []terminal.Backend{{
 		Name:    "ssh",
 		Title:   "SSH",
-		About:   "Another computer that commands reach over SSH",
+		About:   "A remote host accessed over SSH",
 		Where:   "a remote host reached over SSH (likely Linux)",
 		Remote:  true,
 		Home:    "~/.icebath",
@@ -55,7 +55,7 @@ func (r registrant) Backends() []terminal.Backend {
 		Check:   r.check,
 		Doctor:  r.doctor,
 		Prepare: r.prepare,
-		Readies: "Tests the connection with your key, the way commands make it.",
+		Readies: "Tests the SSH connection using your configured credentials.",
 		Streams: true,
 		Create: func(ctx context.Context, spec *terminal.Spec) (terminal.Environment, error) {
 			return create(ctx, spec, r.skills)
@@ -63,26 +63,25 @@ func (r registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// Machine and account commands run as, from the settings
+// target stores resolved SSH connection settings and their unexpanded display values.
 type target struct {
 	host, user string
 	port       int
-	// Private key file, empty for the SSH agent and default keys
+	// Private key file; empty uses the SSH agent and default keys.
 	key string
-	// Machine, account and port as the settings write them, every ${NAME} kept: what a user is told of the target, never the value of a
-	// variable they name
+	// Unexpanded setting values with ${NAME} placeholders preserved for user-facing messages.
 	shownHost, shownUser, shownPort string
 }
 
 func targetOf(cfg *config.Config) (target, error) {
-	// A port or host the settings can't take would connect to their default in its place
+	// Reject unusable settings early so invalid values do not fall back to defaults.
 	if err := tools.Unusable(cfg, sshconfig.Host, sshconfig.User, sshconfig.Port, sshconfig.KeyFile); err != nil {
 		return target{}, err
 	}
 	written := func(key string) string { return strings.TrimSpace(cast.ToString(cfg.Written(key))) }
 	port, err := cast.ToIntE(cfg.Get(sshconfig.Port))
 	if err != nil {
-		said := fmt.Sprintf("Port on the SSH page of /sandbox is set to %q, which is not a whole number.", written(sshconfig.Port))
+		said := fmt.Sprintf("Port on the SSH page of /sandbox is set to %q, which is not an integer.", written(sshconfig.Port))
 		if _, setting, ok := cfg.Setting(sshconfig.Port); ok {
 			if unset := cfg.Unset(setting, cfg.Written(sshconfig.Port)); unset != "" {
 				said += " " + unset
@@ -102,30 +101,30 @@ func targetOf(cfg *config.Config) (target, error) {
 
 func (t target) login() string { return t.user + "@" + t.host }
 
-// Account and machine as a user is told them, as the settings write them
+// shown returns the unexpanded user@host display string.
 func (t target) shown() string { return t.shownUser + "@" + t.shownHost }
 
-// The ssh client of a profile and the environment it runs in, the profile's own, whose agent it signs in with
+// client pairs the ssh executable path with the profile environment.
 type client struct {
 	ssh string
 	env map[string]string
 }
 
-// The ssh program on the PATH of the profile's environment, or why it can't run
+// client locates the ssh executable in the profile environment.
 func (r registrant) client(cfg *config.Config) (client, error) {
 	return clientOf(r.host.ChildEnv(cfg, nil))
 }
 
-// The ssh program on the PATH of the environment, or why it can't run
+// clientOf locates the ssh executable in env or returns a MissingError.
 func clientOf(env map[string]string) (client, error) {
 	ssh := packages.Lookup("ssh", env)
 	if ssh == "ssh" {
-		return client{}, &terminal.MissingError{Reason: "The ssh program is not installed or not on your PATH. " + installClient()}
+		return client{}, &terminal.MissingError{Reason: "The ssh command is not installed or not on your PATH. " + installClient()}
 	}
 	return client{ssh: ssh, env: env}, nil
 }
 
-// How a user installs the OpenSSH client: Termux packages it as openssh
+// installClient returns OS-appropriate instructions for installing the OpenSSH client.
 func installClient() string {
 	if proc.Termux() {
 		return "Install the OpenSSH client with `pkg install openssh`."
@@ -140,22 +139,22 @@ func (r registrant) check(cfg *config.Config) error {
 	return incomplete(targetOf(cfg))
 }
 
-// Why the machine the settings name can't be reached, its port wrong or its host or user not set. nil when every one is set
+// incomplete returns any configuration error or missing host/user error.
 func incomplete(t target, err error) error {
 	if err != nil {
 		return err
 	}
 	if t.host == "" || t.user == "" {
-		return errors.New("The SSH host and user are not set. Enter them on the SSH page of /sandbox, or choose another place to run commands there.")
+		return errors.New("SSH host and user are not configured. Set them on the SSH page in /sandbox, or choose another terminal there.")
 	}
 	return nil
 }
 
-// The SSH client, the host and user, and a connection made the way commands make it. And why SSH can't run as check says it
+// doctor verifies the ssh client, host/user settings, and live SSH connectivity.
 func (r registrant) doctor(cfg *config.Config, _ string, recent bool) ([]terminal.Check, error) {
 	c, err := r.client(cfg)
 	if err != nil {
-		return []terminal.Check{{Label: "Client", State: "Not installed", Detail: "The ssh program is not on your PATH.",
+		return []terminal.Check{{Label: "Client", State: "Not installed", Detail: "The ssh command is not on your PATH.",
 			Fix: installClient()}}, err
 	}
 	checks := []terminal.Check{{OK: true, Label: "Client", State: "Installed"}}
@@ -164,17 +163,17 @@ func (r registrant) doctor(cfg *config.Config, _ string, recent bool) ([]termina
 	switch {
 	case err != nil:
 		return append(checks, terminal.Check{Label: "Connection", State: "Not tried", Detail: "The port is not a number from 1 to 65,535.",
-			Fix: "Set Port to the port the SSH server listens on, 22 for most.", Setting: sshconfig.Port}), verdict
+			Fix: "Set Port to the SSH server port (usually 22).", Setting: sshconfig.Port}), verdict
 	case t.host == "":
-		return append(checks, terminal.Check{Label: "Connection", State: "Not tried", Detail: "The computer that commands run on is not set.",
-			Fix: "Set Host to the name or address of the computer, and User to your account there.", Setting: sshconfig.Host}), verdict
+		return append(checks, terminal.Check{Label: "Connection", State: "Not tried", Detail: "Remote host is not configured.",
+			Fix: "Set Host to the remote hostname or IP, and User to your account.", Setting: sshconfig.Host}), verdict
 	case t.user == "":
-		return append(checks, terminal.Check{Label: "Connection", State: "Not tried", Detail: "The account that commands sign in as is not set.",
+		return append(checks, terminal.Check{Label: "Connection", State: "Not tried", Detail: "Remote username is not configured.",
 			Fix: "Set User to your account on " + t.shownHost + ".", Setting: sshconfig.User}), verdict
 	}
 	if test := r.test(c, t, recent); !test.ok {
 		return append(checks, terminal.Check{Label: "Connection", State: "Failed", Detail: "Could not connect to " + t.shownHost +
-			" over SSH. It said: " + reason(test.detail) + ".", Fix: "Check Host, User and Key, and that " + t.shownHost + " takes your key.",
+			" over SSH: " + reason(test.detail) + ".", Fix: "Check Host, User, and Key, and verify that " + t.shownHost + " accepts your key.",
 			Setting: sshconfig.Host}), verdict
 	}
 	checks = append(checks, terminal.Check{OK: true, Label: "Connection", State: "Connected",
@@ -183,7 +182,7 @@ func (r registrant) doctor(cfg *config.Config, _ string, recent bool) ([]termina
 		" only when its SSH server accepts their names with AcceptEnv."}), verdict
 }
 
-// A test of the connection the way commands make it for the page of the place, an answer a few seconds old taken where recent allows
+// test probes SSH connectivity via the probe cache, reusing recent results when allowed.
 func (r registrant) test(c client, t target, recent bool) reached {
 	return r.tests.Ask(terminal.ProbeKey(probeArgv(c, t), c.env), recent, func(ctx context.Context) reached {
 		ok, detail := probe(ctx, c, t)
@@ -191,7 +190,7 @@ func (r registrant) test(c client, t target, recent bool) reached {
 	})
 }
 
-// Tests the connection the way commands make it
+// prepare verifies SSH configuration and tests live connectivity.
 func (r registrant) prepare(ctx context.Context, cfg *config.Config, _ string, say func(string)) error {
 	if err := r.check(cfg); err != nil {
 		return err
@@ -203,23 +202,23 @@ func (r registrant) prepare(ctx context.Context, cfg *config.Config, _ string, s
 	t, _ := targetOf(cfg)
 	say("Testing the SSH connection to " + t.shownHost + "...")
 	if ok, detail := probe(ctx, c, t); !ok {
-		return fmt.Errorf("Could not connect to %s over SSH: %s. Check Host, User and Key on the SSH page of /sandbox.", t.shownHost,
+		return fmt.Errorf("Could not connect to %s over SSH: %s. Check Host, User, and Key on the SSH page in /sandbox.", t.shownHost,
 			reason(detail))
 	}
 	say("Connected to " + t.shownHost + " over SSH.")
 	return nil
 }
 
-// Why a connection failed as the middle of a sentence: one line, no closing period, and words for no answer at all
+// reason formats a connection failure detail as a single line without a trailing period.
 func reason(detail string) string {
 	detail = strings.TrimRight(strs.Line(detail), ".")
 	if detail == "" {
-		return "no answer came"
+		return "no response received"
 	}
 	return detail
 }
 
-// Command that runs echo ok over a fresh batch mode connection that takes a new host's key as commands do
+// probeArgv constructs the ssh command arguments to run "echo ok" in batch mode.
 func probeArgv(c client, t target) []string {
 	argv := []string{c.ssh, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5"}
 	if httpx.IPv4() {
@@ -238,7 +237,7 @@ func probeArgv(c client, t target) []string {
 	return append(argv, login, "echo ok")
 }
 
-// Runs echo ok over a fresh batch mode connection that takes a new host's key as commands do, answering whether it worked and why not
+// probe runs a non-interactive SSH connectivity check and returns whether it succeeded and any error detail.
 func probe(ctx context.Context, c client, t target) (bool, string) {
 	result, err := terminal.Capture(ctx, probeArgv(c, t), 15*time.Second, proc.Environ(c.env))
 	if err != nil {
@@ -250,7 +249,7 @@ func probe(ctx context.Context, c client, t target) (bool, string) {
 	return true, ""
 }
 
-// Remote folder for a host folder: one under the home commands get here becomes the same place under the remote home
+// remap translates local paths under the subprocess home directory to equivalent paths under remote ~.
 func remap(cfg *config.Config, cwd string) string {
 	text := strings.TrimSpace(cwd)
 	if text == "" {

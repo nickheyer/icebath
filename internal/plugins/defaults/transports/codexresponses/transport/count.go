@@ -16,17 +16,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// countFields lists the Responses request fields that the input_tokens endpoint reads. The other fields shape the reply or how the reply
-// is stored, and a count request has no reply to shape or store
+// countFields lists the Responses request fields accepted by the input_tokens endpoint.
 var countFields = []string{"model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "text", "truncation",
 	"conversation", "previous_response_id"}
 
-// countTimeout limits how long icebath waits for a count
+// countTimeout limits how long icebath waits for a token count response.
 const countTimeout = 20 * time.Second
 
-// Count returns the request token count from the responses/input_tokens endpoint on OpenAI's own API, for the body that icebath would send
-// for the request. ChatGPT's Codex backend and the other endpoints that speak the Responses API do not offer this count, so Count returns
-// provider.ErrNoCount for them.
+// Count returns the request token count from OpenAI's /responses/input_tokens endpoint, or provider.ErrNoCount if unsupported.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
 	if spec, hosted := c.kinds(cmp.Or(request.Config, c.r.config)); !spec.ResponsesCounts && !hosted.ResponsesCounts {
 		return 0, provider.ErrNoCount
@@ -58,7 +55,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	call.Header = p.header.Clone()
 	if c.route.Sign != nil {
 		if err := c.route.Sign(call, payload); err != nil {
-			return 0, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
+			return 0, fmt.Errorf("failed to sign request to %s: %w", c.route.Provider, err)
 		}
 	}
 	response, err := c.r.pool.Client(p.settings, countTimeout, false).Do(call)
@@ -80,13 +77,12 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		InputTokens *int `json:"input_tokens"`
 	}
 	if err := json.Unmarshal(data, &answer); err != nil || answer.InputTokens == nil {
-		return 0, errors.New("OpenAI's count of the request did not say a number of tokens.")
+		return 0, errors.New("OpenAI token count response did not include input_tokens.")
 	}
 	return *answer.InputTokens, nil
 }
 
-// Wired returns the rough tokens of the body the request would go out as, when that body asks for the provider's own compaction and
-// replays from its checkpoint, so it holds less than the session's messages. False for every other body, which holds them all
+// Wired returns the estimated token count of the prepared request body when native compaction is active and a checkpoint is present.
 func (c *client) Wired(ctx context.Context, request *provider.Request) (int, bool) {
 	p, err := c.prepare(ctx, request, nil)
 	if err != nil {

@@ -24,8 +24,7 @@ import (
 	"time"
 )
 
-// heard is one request that a loopback test server took: the method, the path, the headers, the body, and whether the client showed a
-// certificate
+// heard records an HTTP request received by a loopback test server.
 type heard struct {
 	method, path string
 	header       http.Header
@@ -33,13 +32,13 @@ type heard struct {
 	certified    bool
 }
 
-// listener records the requests that a loopback test server takes
+// listener records requests received by a test server.
 type listener struct {
 	mu    sync.Mutex
 	heard []heard
 }
 
-// handler records each request and then answers it with answer
+// handler records each incoming request and delegates the response to answer.
 func (l *listener) handler(answer func(w http.ResponseWriter, r *http.Request)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -58,14 +57,13 @@ func (l *listener) taken() []heard {
 	return append([]heard(nil), l.heard...)
 }
 
-// rig is a pair of loopback servers on two origins: home answers every request with a redirect to the same path on other, and other
-// answers every request with a token
+// rig pairs two test servers: home redirects every request to other, which returns a token.
 type rig struct {
 	home, other *httptest.Server
 	near, far   listener
 }
 
-// newRig starts a rig with the redirect status. start starts the home server, and a nil start serves plain HTTP
+// newRig starts a redirect test rig; start customizes the home server or defaults to plain HTTP.
 func newRig(t *testing.T, status int, start func(s *httptest.Server)) *rig {
 	t.Helper()
 	r := &rig{}
@@ -88,20 +86,20 @@ func newRig(t *testing.T, status int, start func(s *httptest.Server)) *rig {
 	return r
 }
 
-// only returns the one request that the home server took, and fails the test when the other server took any request
+// only asserts that home received one request and other received none, returning home's request.
 func (r *rig) only(t *testing.T, name string) heard {
 	t.Helper()
 	if leaked := r.far.taken(); len(leaked) != 0 {
-		t.Errorf("%s: the server on the other origin took %+v", name, leaked)
+		t.Errorf("%s: redirect target received unexpected requests: %+v", name, leaked)
 	}
 	asked := r.near.taken()
 	if len(asked) != 1 {
-		t.Fatalf("%s: the first server took %d requests", name, len(asked))
+		t.Fatalf("%s: home server received %d requests, want 1", name, len(asked))
 	}
 	return asked[0]
 }
 
-// profileEnv returns an environment that has only the values
+// profileEnv returns an environment containing only values.
 func profileEnv(values map[string]string) environment {
 	return environment{lookup: func(name string) (string, bool) {
 		value, ok := values[name]
@@ -138,16 +136,15 @@ func certificatePEM(s *httptest.Server) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}))
 }
 
-// redirects lists the statuses that each case meets: one that sends the body again and one that turns the request into a GET
+// redirects lists redirect status codes covering both body-preserving and GET-rewriting redirects.
 var redirects = []int{http.StatusTemporaryRedirect, http.StatusFound}
 
-// refused reports whether the error says that the address answered with the redirect status
+// refused reports whether err indicates an unfollowed redirect with the given status.
 func refused(err error, status int) bool {
 	return err != nil && strings.Contains(err.Error(), "answered with a redirect, HTTP "+strconv.Itoa(status)+".")
 }
 
-// TestClientRefusesRedirects checks that the environment client sends the credential to the first address and answers every redirect
-// status with the redirect itself, so the server on the other origin never gets a request
+// TestClientRefusesRedirects verifies the environment HTTP client returns redirect responses directly without forwarding credentials.
 func TestClientRefusesRedirects(t *testing.T) {
 	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
 		http.StatusPermanentRedirect} {
@@ -163,26 +160,24 @@ func TestClientRefusesRedirects(t *testing.T) {
 		}
 		resp.Body.Close()
 		if resp.StatusCode != status {
-			t.Errorf("%d: the client answered %d", status, resp.StatusCode)
+			t.Errorf("status %d: got %d", status, resp.StatusCode)
 		}
 		hop := r.only(t, strconv.Itoa(status))
 		if hop.header.Get("Authorization") != "Bearer token-a" || hop.body != "client_secret=secret-a" {
-			t.Errorf("%d: the first server took %+v", status, hop)
+			t.Errorf("status %d: unexpected request on home server: %+v", status, hop)
 		}
 	}
 }
 
-// TestTokenRequestsStayOnTheirAddress checks every request in this file that carries a credential or asks for a token: the first
-// address gets the credential, a redirect ends the request with an error that gives the status, and the other origin never gets a
-// request
+// TestTokenRequestsStayOnTheirAddress verifies that token and credential requests fail on redirects without contacting the redirect target.
 func TestTokenRequestsStayOnTheirAddress(t *testing.T) {
 	ctx := context.Background()
 	key := ecKey(t)
 	for _, c := range []struct {
 		name string
-		// call sends the request to the home address through the client in the environment
+		// call sends the request to home using e.
 		call func(e environment, home string) error
-		// kept reports whether the first address got the credential
+		// kept reports whether the home server received the expected credential.
 		kept func(hop heard) bool
 	}{{
 		name: "service account",
@@ -277,32 +272,30 @@ func TestTokenRequestsStayOnTheirAddress(t *testing.T) {
 		for _, status := range redirects {
 			r := newRig(t, status, nil)
 			if err := c.call(profileEnv(nil), r.home.URL); !refused(err, status) {
-				t.Errorf("%s %d: the request ended with %v", c.name, status, err)
+				t.Errorf("%s %d: got error %v, want redirect refusal", c.name, status, err)
 			}
 			if hop := r.only(t, c.name); !c.kept(hop) {
-				t.Errorf("%s %d: the first server took %+v", c.name, status, hop)
+				t.Errorf("%s %d: unexpected home request %+v", c.name, status, hop)
 			}
 		}
 	}
 }
 
-// TestComputeEngineProbeStaysOnItsAddress checks that the Compute Engine probe sends the metadata flavor header to the metadata address
-// and reads a redirect as a machine that is not on Compute Engine
+// TestComputeEngineProbeStaysOnItsAddress verifies the GCE probe sends Metadata-Flavor and treats redirects as non-GCE.
 func TestComputeEngineProbeStaysOnItsAddress(t *testing.T) {
 	for _, status := range redirects {
 		r := newRig(t, status, nil)
 		e := profileEnv(map[string]string{"GCE_METADATA_IP": strings.TrimPrefix(r.home.URL, "http://")})
 		if onGCE(context.Background(), e) {
-			t.Errorf("%d: the probe read the redirect as Compute Engine", status)
+			t.Errorf("%d: probe treated redirect as Compute Engine", status)
 		}
 		if hop := r.only(t, strconv.Itoa(status)); hop.header.Get("Metadata-Flavor") != "Google" {
-			t.Errorf("%d: the metadata address took %+v", status, hop)
+			t.Errorf("%d: unexpected metadata probe request %+v", status, hop)
 		}
 	}
 }
 
-// TestCustomTransportsRefuseRedirects checks the two clients with a custom transport: the GDCH exchange that trusts the
-// authority in ca_cert_path, and the mTLS token exchange that presents a workload certificate
+// TestCustomTransportsRefuseRedirects verifies custom TLS transports for GDCH and mTLS token exchange refuse redirects.
 func TestCustomTransportsRefuseRedirects(t *testing.T) {
 	ctx := context.Background()
 	for _, status := range redirects {
@@ -314,10 +307,10 @@ func TestCustomTransportsRefuseRedirects(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, _, err := g.mint(ctx); !refused(err, status) {
-			t.Errorf("GDCH %d: the exchange ended with %v", status, err)
+			t.Errorf("GDCH %d: got error %v, want redirect refusal", status, err)
 		}
 		if hop := r.only(t, "GDCH"); !strings.Contains(hop.body, `"subject_token"`) {
-			t.Errorf("GDCH %d: the first server took %+v", status, hop)
+			t.Errorf("GDCH %d: unexpected home request %+v", status, hop)
 		}
 	}
 	for _, status := range redirects {
@@ -339,10 +332,10 @@ func TestCustomTransportsRefuseRedirects(t *testing.T) {
 		}
 		_, err = stsPost(ctx, e, r.home.URL+"/v1/token", url.Values{"subject_token": {"subject-a"}}, "", "", client)
 		if !refused(err, status) {
-			t.Errorf("mTLS %d: the exchange ended with %v", status, err)
+			t.Errorf("mTLS %d: got error %v, want redirect refusal", status, err)
 		}
 		if hop := r.only(t, "mTLS"); !hop.certified || !strings.Contains(hop.body, "subject_token=subject-a") {
-			t.Errorf("mTLS %d: the first server took %+v", status, hop)
+			t.Errorf("mTLS %d: unexpected home request %+v", status, hop)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-// Transcription on Groq through its OpenAI compatible API
+// Package service implements Groq speech-to-text via its OpenAI-compatible API.
 package service
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
-// transcriber asks for Groq's transcription model.
+// transcriber specifies the Groq STT model lookup parameters.
 var transcriber = openaiservice.Ask{Setting: config.Model, Kind: speech.KindTranscription, What: "transcription model"}
 
 func Register(registry *speech.Registry) {
@@ -47,13 +47,12 @@ func key(job *speech.Job) string { return job.Key(config.KeyEnv) }
 
 func base(job *speech.Job) string { return job.Text(config.BaseURL, config.DefaultBase) }
 
-// catalog returns Groq's model listing, which states each model's context window and whether it is active.
+// catalog returns Groq's OpenAI-compatible model catalog.
 func catalog(job *speech.Job) openaiservice.Catalog {
 	return openaiservice.Catalog{Service: config.Name, Base: base(job), Key: key(job)}
 }
 
-// limit returns the upload limits for the model from Groq's listing: the model reads a prompt up to its context window, counted at four
-// characters per token. The byte and duration limits are learned from Groq's refusals.
+// limit returns prompt character limits derived from the model's context window (4 chars/token).
 func limit(ctx context.Context, job *speech.Job, model string) speech.Limit {
 	facts := job.Facts(ctx, catalog(job).List(job), model)
 	return speech.Limit{Prompt: facts.Window * 4}

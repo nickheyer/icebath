@@ -12,34 +12,33 @@ import (
 	"time"
 )
 
-// Virtual audio device of macOS the bot's voice goes into, which macOS takes as the input of Chrome once a person chose it
+// macOS virtual audio device used to route bot speech into Chrome.
 const blackHole = "BlackHole 2ch"
 
-// Longest one command of the audio system takes
+// Timeout for audio system CLI commands.
 const bridgeLimit = 10 * time.Second
 
-// A virtual microphone of this computer the bot's voice goes into: on Linux a PulseAudio null sink and a virtual source on its monitor,
-// loaded for the call and unloaded after it. On macOS BlackHole, which a user installs
+// Virtual microphone bridge for routing speech into the browser (PulseAudio on Linux, BlackHole on macOS).
 type bridge struct {
-	// Sink the voice is played into, and the source Chrome takes as its microphone
+	// Playback sink and corresponding microphone source names.
 	sink, source string
-	// Modules loaded, unloaded newest first
+	// Loaded PulseAudio module IDs in creation order.
 	modules []int
 }
 
-// Name the modules of a profile's call start with, which an uninstall finds left ones by
+// ModulePrefix is the PulseAudio module name prefix used to identify icebath Meet audio devices.
 const ModulePrefix = "icebath_meet"
 
-// Characters of a profile's name that a module name keeps
+// Matches characters replaced when sanitizing a profile name for PulseAudio.
 var moduleName = regexp.MustCompile(`[^a-z0-9_]+`)
 
-// A device ffmpeg lists among those of AVFoundation: its index and its name
+// Matches an AVFoundation audio device entry from ffmpeg output.
 var deviceLine = regexp.MustCompile(`\[(\d+)\]\s+(.+)$`)
 
-// A CoreAudio device the AudioToolbox output of ffmpeg lists: its index, its name and, after the last comma, its UID
+// Matches an AudioToolbox device entry from ffmpeg output.
 var toolboxLine = regexp.MustCompile(`\[(\d+)\]\s+(.*),\s*[^,]*$`)
 
-// Runs a program of the audio system and gives its output, an error with what it said when it fails
+// Runs an audio utility command with a timeout and returns its trimmed output.
 func audioCommand(ctx context.Context, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, bridgeLimit)
 	defer cancel()
@@ -47,14 +46,14 @@ func audioCommand(ctx context.Context, name string, args ...string) (string, err
 	text := strings.TrimSpace(strings.ToValidUTF8(string(out), "�"))
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return text, fmt.Errorf("%s is not on this computer.", name)
+			return text, fmt.Errorf("%s is not installed.", name)
 		}
 		return text, fmt.Errorf("%s failed: %s", name, strings.TrimSuffix(firstLine(text, err.Error()), "."))
 	}
 	return text, nil
 }
 
-// First line of the text, otherwise the fallback
+// Returns the first non-empty line of text, or fallback.
 func firstLine(text, fallback string) string {
 	if line, _, _ := strings.Cut(strings.TrimSpace(text), "\n"); line != "" {
 		return line
@@ -62,13 +61,13 @@ func firstLine(text, fallback string) string {
 	return fallback
 }
 
-// What keeps this computer from giving the bot a virtual microphone, empty when nothing does
+// DeviceMissing returns a reason why virtual microphone routing is unavailable, or an empty string if ready.
 func DeviceMissing(ctx context.Context) string {
 	switch runtime.GOOS {
 	case "linux":
 		for _, program := range []string{"pactl", "paplay"} {
 			if _, err := exec.LookPath(program); err != nil {
-				return program + " is not on this computer. Install pulseaudio-utils (pipewire-pulse gives the same programs)."
+				return program + " is not installed. Install pulseaudio-utils (or pipewire-pulse)."
 			}
 		}
 		if _, err := audioCommand(ctx, "pactl", "info"); err != nil {
@@ -78,18 +77,17 @@ func DeviceMissing(ctx context.Context) string {
 	case "darwin":
 		out, err := audioCommand(ctx, "system_profiler", "SPAudioDataType")
 		if err != nil {
-			return "This Mac's audio devices can't be read: " + err.Error()
+			return "Cannot read macOS audio devices: " + err.Error()
 		}
 		if !strings.Contains(out, "BlackHole") {
-			return "BlackHole is not installed. Install it with brew install blackhole-2ch, then choose BlackHole 2ch as the input in System " +
-				"Settings, Sound."
+			return "BlackHole is not installed. Install it with brew install blackhole-2ch, then select BlackHole 2ch as the sound input in System Settings."
 		}
 		return ""
 	}
-	return "icebath only supports a virtual microphone on Linux and macOS, so the bot speaks through the call page here."
+	return "Virtual microphones are only supported on Linux and macOS; speaking through the call page instead."
 }
 
-// Sets the virtual microphone up for a call of the profile
+// Creates and configures the virtual microphone bridge for a profile.
 func setUp(ctx context.Context, profile string) (*bridge, error) {
 	if missing := DeviceMissing(ctx); missing != "" {
 		return nil, errors.New(missing)
@@ -123,20 +121,20 @@ func setUp(ctx context.Context, profile string) (*bridge, error) {
 	return b, nil
 }
 
-// Module id pactl load-module prints as the last word of its first line
+// Parses the PulseAudio module ID from pactl load-module output.
 func moduleID(out string) (int, error) {
 	fields := strings.Fields(firstLine(out, ""))
 	if len(fields) == 0 {
-		return 0, errors.New("pactl load-module did not return a module.")
+		return 0, errors.New("pactl load-module returned no module ID.")
 	}
 	id, err := strconv.Atoi(fields[len(fields)-1])
 	if err != nil {
-		return 0, fmt.Errorf("pactl load-module returned %q, which is not a module id.", strings.TrimSpace(out))
+		return 0, fmt.Errorf("pactl load-module returned invalid module ID %q.", strings.TrimSpace(out))
 	}
 	return id, nil
 }
 
-// Unloads what the bridge loaded, newest first, never failing
+// Unloads bridge audio modules in reverse creation order.
 func (b *bridge) tearDown() {
 	if b == nil {
 		return
@@ -147,7 +145,7 @@ func (b *bridge) tearDown() {
 	b.modules = nil
 }
 
-// Modules of calls of any profile still loaded, by their ids, as an uninstall or a stop after a crash finds them
+// Leftover returns IDs of loaded PulseAudio modules created by icebath Meet.
 func Leftover(ctx context.Context) []int {
 	if runtime.GOOS != "linux" {
 		return nil
@@ -169,7 +167,7 @@ func Leftover(ctx context.Context) []int {
 	return ids
 }
 
-// Unloads modules of calls by their ids
+// Unload removes PulseAudio modules by ID.
 func Unload(ctx context.Context, ids []int) error {
 	var errs []error
 	for _, id := range ids {
@@ -180,8 +178,7 @@ func Unload(ctx context.Context, ids []int) error {
 	return errors.Join(errs...)
 }
 
-// Index the AudioToolbox output of ffmpeg takes for the device of the name: among every CoreAudio device, as that output lists them,
-// else among the inputs AVFoundation lists, as alpha read it; 0 when neither lists it
+// Finds the ffmpeg AudioToolbox or AVFoundation index for the named audio device, defaulting to "0".
 func deviceIndex(ctx context.Context, ffmpeg, name string) string {
 	ctx, cancel := context.WithTimeout(ctx, bridgeLimit)
 	defer cancel()
@@ -194,7 +191,7 @@ func deviceIndex(ctx context.Context, ffmpeg, name string) string {
 		}
 		return "", false
 	}
-	// The output lists its devices as it opens, so it is handed a moment of silence to open with
+	// Feed brief silence so ffmpeg opens AudioToolbox and prints available devices.
 	out, _ := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "0.05", "-f",
 		"audiotoolbox", "-list_devices", "true", "-").CombinedOutput()
 	if index, ok := find(out, toolboxLine); ok {

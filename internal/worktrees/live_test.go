@@ -15,9 +15,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A tree is kept while a session that works in it has an input of the admission ledger that waits, runs or was cut short, read in one
-// look for every session there, and, unless only those inputs count, while such a session has messages. A tree no session works in, and
-// one whose sessions hold nothing, is not kept
+// TestTreesAreKeptForTheInputsOfTheirSessions verifies that trees are retained for pending, running, or interrupted ledger inputs
+// and (when pendingOnly is false) resumable sessions with messages.
 func TestTreesAreKeptForTheInputsOfTheirSessions(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
@@ -54,13 +53,13 @@ func TestTreesAreKeptForTheInputsOfTheirSessions(t *testing.T) {
 	kept := func(what string, all, waiting bool) {
 		t.Helper()
 		if got := w.retained(ctx, tree, false); got != all {
-			t.Errorf("%s: the tree is kept %v, want %v", what, got, all)
+			t.Errorf("%s: retained(false) = %v, want %v", what, got, all)
 		}
 		if got := w.retained(ctx, tree, true); got != waiting {
-			t.Errorf("%s: the tree is kept for waiting inputs %v, want %v", what, got, waiting)
+			t.Errorf("%s: retained(true) = %v, want %v", what, got, waiting)
 		}
 	}
-	kept("a tree no session works in", false, false)
+	kept("tree with no sessions", false, false)
 	idle, err := store.Create(ctx, &sessionsv1.Session{Directory: tree, Profile: "default", Source: "testapp"})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +68,7 @@ func TestTreesAreKeptForTheInputsOfTheirSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept("sessions that hold nothing", false, false)
+	kept("empty sessions", false, false)
 	epoch, live, err := store.Epochs().CurrentEpoch(ctx)
 	if err == nil && !live {
 		epoch, err = store.Epochs().BeginEpoch(ctx, "worktrees")
@@ -83,26 +82,26 @@ func TestTreesAreKeptForTheInputsOfTheirSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept("an input that waits its turn", true, true)
+	kept("queued ledger input", true, true)
 	claimed, _, err := ledger.Claim(ctx, epoch, working.GetId(), nil, authority.HeadAt(row.ID))
 	if err != nil || claimed == nil {
-		t.Fatalf("the input was not claimed: %v", err)
+		t.Fatalf("Claim() failed: %v", err)
 	}
-	kept("an input whose turn runs", true, true)
+	kept("claimed ledger input", true, true)
 	if _, err := ledger.MarkUnknown(ctx, claimed.Fence(), row.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	kept("an input whose turn was cut short", true, true)
+	kept("interrupted ledger input", true, true)
 	if _, err := ledger.ResolveUnknown(ctx, epoch, row.ID, claimed.Generation, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	kept("an input whose turn ended", false, false)
-	// A session with messages can be resumed, which keeps the tree unless only waiting inputs count
+	kept("resolved ledger input", false, false)
+	// A session with messages is resumable and retains the tree unless pendingOnly is true.
 	if err := store.Own(ctx, idle.GetId()); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Append(ctx, idle.GetId(), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "hello"}); err != nil {
 		t.Fatal(err)
 	}
-	kept("a session with messages", true, false)
+	kept("session with messages", true, false)
 }

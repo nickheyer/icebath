@@ -14,11 +14,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// searchStart is the time the search tests place their sessions and rows around, in seconds since 1970
+// searchStart is the base timestamp in Unix seconds used by search tests.
 const searchStart = 1_790_000_000.0
 
-// searchRow is a message row a search test stores as it is. State is empty for a live row, rewound for a row taken back and folded for a
-// row a compaction folded away
+// searchRow defines a message row inserted directly for search tests ("", "rewound", or "folded").
 type searchRow struct {
 	role, content, tool, calls, kind, uid, state string
 	at                                           float64
@@ -27,7 +26,7 @@ type searchRow struct {
 	payload                                      []byte
 }
 
-// searchFixture stores sessions and rows straight into the tables of a store, the way the store leaves them, for the search tests
+// searchFixture manages a test store and direct message insertions for search tests.
 type searchFixture struct {
 	t     *testing.T
 	st    *store
@@ -40,7 +39,7 @@ func newSearchFixture(t *testing.T) *searchFixture {
 	return &searchFixture{t: t, st: st}
 }
 
-// session stores a session of the default profile from the source, started at the time
+// session inserts a session in the default profile from source at started.
 func (f *searchFixture) session(id, source string, started float64) {
 	f.t.Helper()
 	f.sessionIn(id, "default", source, started)
@@ -51,7 +50,7 @@ func (f *searchFixture) sessionIn(id, profile, source string, started float64) {
 	storeExec(f.t, f.st)(`INSERT INTO sessions (id, profile, source, started_at, model) VALUES (?, ?, ?, ?, 'm')`, id, profile, source, started)
 }
 
-// add stores the row in the session and returns its id
+// add inserts a message row into session and returns its row ID.
 func (f *searchFixture) add(session string, r searchRow) int64 {
 	f.t.Helper()
 	f.count++
@@ -81,7 +80,7 @@ func (f *searchFixture) add(session string, r searchRow) int64 {
 	return id
 }
 
-// rows stores the rows of (role, content, tool name) in the session, one second apart from searchStart plus start, and returns their ids
+// rows inserts (role, content, tool) rows spaced 1s apart from searchStart + start and returns their IDs.
 func (f *searchFixture) rows(session string, start float64, rows [][3]string) []int64 {
 	f.t.Helper()
 	ids := make([]int64, len(rows))
@@ -100,7 +99,7 @@ func (f *searchFixture) hits(r *sessionsv1.SearchRequest) []*sessionsv1.Hit {
 	return hits
 }
 
-// ids returns the ids of the hits of the search, in their order
+// ids returns hit IDs returned by r in result order.
 func (f *searchFixture) ids(r *sessionsv1.SearchRequest) []int64 {
 	f.t.Helper()
 	var out []int64
@@ -110,14 +109,14 @@ func (f *searchFixture) ids(r *sessionsv1.SearchRequest) []int64 {
 	return out
 }
 
-// set returns the ids sorted, for an answer whose order is the index's rank
+// sortedIDs returns a sorted copy of ids for comparing rank-ordered results.
 func sortedIDs(ids []int64) []int64 {
 	out := slices.Clone(ids)
 	slices.Sort(out)
 	return out
 }
 
-// picked returns the ids at the positions
+// picked returns the elements of ids at the given indices.
 func picked(ids []int64, at ...int) []int64 {
 	out := make([]int64, len(at))
 	for i, n := range at {
@@ -130,7 +129,7 @@ func searchFor(text string) *sessionsv1.SearchRequest {
 	return &sessionsv1.SearchRequest{Query: text, Unlimited: true}
 }
 
-// lexicon is upstream's corpus of the search contract, its marked word renamed
+// lexicon is the standard search contract corpus.
 var lexicon = [][3]string{
 	{"user", "the quick brown fox"},
 	{"assistant", "deploy chat-send now via my-app.config.ts"},
@@ -149,8 +148,7 @@ var lexicon = [][3]string{
 	{"user", "QUICK uppercase Fox"},
 }
 
-// A word matches whole words of a row's text, tool name and tool call JSON in any role, without regard to case or Latin accents, and an
-// underscore splits words
+// Word queries match full tokens across content, tool_name, and tool_calls case- and accent-insensitively, splitting on underscores.
 func TestSearchMatchesWholeWordsOfTextToolNamesAndCalls(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -159,23 +157,22 @@ func TestSearchMatchesWholeWordsOfTextToolNamesAndCalls(t *testing.T) {
 	calls := f.add("lex", searchRow{role: "assistant", content: "hello", at: searchStart + 50,
 		calls: `[{"id":"c1","type":"function","function":{"name":"callneedle","arguments":"{}"}}]`})
 	if got := sortedIDs(f.ids(searchFor("quick"))); !slices.Equal(got, picked(lex, 0, 3, 4, 6, 7, 14)) {
-		t.Errorf("quick finds %v", got)
+		t.Errorf("quick hits = %v", got)
 	}
 	if got := f.ids(searchFor("web_search")); !slices.Equal(got, picked(lex, 3)) {
-		t.Errorf("web_search finds %v", got)
+		t.Errorf("web_search hits = %v", got)
 	}
 	if got := f.ids(searchFor("callneedle")); !slices.Equal(got, []int64{calls}) {
-		t.Errorf("callneedle finds %v", got)
+		t.Errorf("callneedle hits = %v", got)
 	}
 	for _, text := range []string{"cafe", "crème", "creme"} {
 		if got := f.ids(searchFor(text)); !slices.Equal(got, picked(lex, 8)) {
-			t.Errorf("%s finds %v", text, got)
+			t.Errorf("%s hits = %v", text, got)
 		}
 	}
 }
 
-// Phrases, prefixes and the operators bind as the syntax says, punctuated words are phrases, and the characters the index refuses are
-// spaces
+// Phrases, prefixes, boolean operators, and sanitized punctuation match according to FTS5 syntax rules.
 func TestSearchQuerySyntax(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -188,12 +185,12 @@ func TestSearchQuerySyntax(t *testing.T) {
 		"my-app.config.ts": {1}, "P2.2": {13}, "quick_brown": {0, 7}, "WARN: fix": {6}, "fox+brown": {0, 4}, `"quick bro"*`: {0, 7},
 		"quick*fox*": {0, 4, 14}, "NOT quick": six, "quick OR": six, "quick%": six} {
 		if got := sortedIDs(f.ids(searchFor(text))); !slices.Equal(got, sortedIDs(picked(lex, want...))) {
-			t.Errorf("%s finds %v, want the rows %v", text, got, want)
+			t.Errorf("%s hits = %v, want rows %v", text, got, want)
 		}
 	}
 }
 
-// Blank text, text the sanitizer leaves empty and text the index syntax still refuses match nothing, with no retry
+// Empty, stop-only, or syntactically invalid FTS queries return no matches without fallback retries.
 func TestSearchOfNothingSearchableMatchesNothing(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -203,14 +200,12 @@ func TestSearchOfNothingSearchableMatchesNothing(t *testing.T) {
 	for _, text := range []string{"", "   ", ":::", "OR", "AND NOT", `""`, "(^~)", "((((", "a OR NOT b", "-quick", "quick.", "fox -brown",
 		nul + "quick", nul + "0" + nul, "quick AND AND fox", "and"} {
 		if got := f.ids(searchFor(text)); len(got) > 0 {
-			t.Errorf("%q finds %v", text, got)
+			t.Errorf("%q hits = %v, want empty", text, got)
 		}
 	}
 }
 
-// A word that matches no whole word is tried again as a part of a word of rows that are not tool rows and not in cron or subagent
-// sessions, when every word has three characters or more, and then an implicit AND query is tried with its words joined by OR. An explicit
-// OR or NOT is never loosened
+// Full-word misses fall back to trigram/bigram substring matching (>=3 runes, excluding tool/cron/subagent for trigram) and then OR-joined terms.
 func TestSearchMissRetriesPartsOfWordsThenAnyWord(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -220,29 +215,28 @@ func TestSearchMissRetriesPartsOfWordsThenAnyWord(t *testing.T) {
 	cron := f.rows("cron", 40, [][3]string{{"user", "concatenated cron digest"}})
 	tool := f.add("lex", searchRow{role: "tool", content: "toolconcatenation", at: searchStart + 60})
 	if got := f.ids(searchFor("cat")); !slices.Equal(got, picked(lex, 5)) || slices.Contains(got, cron[0]) || slices.Contains(got, tool) {
-		t.Errorf("cat finds %v", got)
+		t.Errorf("cat hits = %v", got)
 	}
 	if got := f.ids(searchFor("youer")); !slices.Equal(got, picked(lex, 11)) {
-		t.Errorf("youer finds %v", got)
+		t.Errorf("youer hits = %v", got)
 	}
 	if got := f.ids(searchFor("ca")); len(got) > 0 {
-		t.Errorf("ca finds %v", got)
+		t.Errorf("ca hits = %v", got)
 	}
 	f.session("decoy", "cli", searchStart)
 	decoy := f.add("decoy", searchRow{role: "user", content: "brown the fox quick zebra", at: searchStart + 70})
 	if got := f.ids(searchFor(`"quick zebra"`)); !slices.Contains(got, decoy) {
-		t.Errorf("the phrase finds %v", got)
+		t.Errorf("phrase hits = %v", got)
 	}
 	for text, want := range map[string][]int64{"sarah standup weekly": picked(lex, 12), "sarah AND weekly": picked(lex, 12),
 		"zebrafish OR weekly": nil, "sarah zebrafish NOT weekly": nil} {
 		if got := f.ids(searchFor(text)); !slices.Equal(got, want) {
-			t.Errorf("%s finds %v, want %v", text, got, want)
+			t.Errorf("%s hits = %v, want %v", text, got, want)
 		}
 	}
 }
 
-// A tool role filter scans the stored text: the words of an OR group must all appear without regard to ASCII case, NOT leaves out the next
-// word, and the whole tool result is read, newest first and by id at equal times. The snippet is the text around the first word, unmarked
+// Filtering by role=tool scans full stored tool outputs via LIKE in timestamp order with unmarked snippets.
 func TestToolRoleSearchScansTheStoredText(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -260,39 +254,38 @@ func TestToolRoleSearchScansTheStoredText(t *testing.T) {
 	}{{"dep", tool, "", []int{3, 2}}, {"dep*", tool, "", []int{3, 2}}, {"hammer", tool, "", []int{3, 2}}, {"Quick", both, "", []int{4, 1, 0}},
 		{"Quick", both, "oldest", []int{0, 1, 4}}, {"quick NOT toolbody", both, "", []int{4, 0}}, {"fox OR body", both, "", []int{5, 2, 1, 0}}} {
 		if got := f.ids(&sessionsv1.SearchRequest{Query: c.text, Roles: c.roles, Sort: c.sort}); !slices.Equal(got, picked(rows, c.want...)) {
-			t.Errorf("%s in %v finds %v, want the rows %v", c.text, c.roles, got, c.want)
+			t.Errorf("%s in %v = %v, want rows %v", c.text, c.roles, got, c.want)
 		}
 	}
 	if got := f.ids(searchFor("deepneedle")); len(got) > 0 {
-		t.Errorf("the word index finds %v past the start of a long tool result", got)
+		t.Errorf("word index unexpectedly matched %v beyond tool prefix", got)
 	}
 	hits := f.hits(&sessionsv1.SearchRequest{Query: "deepneedle", Roles: tool})
 	start := strings.Index(long, "deepneedle") - 40
 	if len(hits) != 1 || hits[0].GetId() != rows[5] || hits[0].GetSnippet() != long[start:min(start+120, len(long))] {
-		t.Errorf("the tool scan finds %v", hits)
+		t.Errorf("tool scan hits = %v", hits)
 	}
 	if hits := f.hits(&sessionsv1.SearchRequest{Query: "dep", Roles: tool}); len(hits) == 0 || hits[0].GetSnippet() != "deployment logs attached" {
-		t.Errorf("the snippet of dep reads %v", hits)
+		t.Errorf("dep snippet = %v", hits)
 	}
 	var tied []int64
 	for i := range 3 {
 		tied = append(tied, f.add("tools", searchRow{role: "tool", content: "tiedtool " + string(rune('a'+i)), at: searchStart + 99}))
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "tiedtool", Roles: tool}); !slices.Equal(got, []int64{tied[2], tied[1], tied[0]}) {
-		t.Errorf("tied rows come newest first as %v", got)
+		t.Errorf("tied newest-first hits = %v", got)
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "tiedtool", Roles: tool, Sort: "oldest"}); !slices.Equal(got, tied) {
-		t.Errorf("tied rows come oldest first as %v", got)
+		t.Errorf("tied oldest-first hits = %v", got)
 	}
 }
 
-// cjkRows is upstream's CJK corpus of the search contract
+// cjkRows is the CJK search contract corpus.
 var cjkRows = [][3]string{{"user", "广西漓江的风景"}, {"user", "hello english only"}, {"user", "桂林山水甲天下"}, {"user", "漓字和江字和水字分开出现"},
 	{"user", "今天漓江水很清"}, {"tool", "工具输出也包含漓江水字样", "terminal"}, {"user", "桂林ABC"}, {"user", "桂林abc"}, {"user", "前𠀀𠀁后"},
 	{"user", "上海的夏天"}}
 
-// Short CJK text matches any one word as plain text, newest first whatever the sort, operators ignored and tool rows included. A store
-// that pairs CJK letters finds the same rows for runs of two letters or more, in its own order
+// Short CJK queries fall back to bigram matching (for >=2-rune runs) or LIKE scans newest-first across all roles.
 func TestShortCJKMatchesAnyWordNewestFirst(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -302,38 +295,37 @@ func TestShortCJKMatchesAnyWordNewestFirst(t *testing.T) {
 		"漓江水 NOT 今天": {5, 4}, "桂林abc": {7, 6}, "𠀀": {8}, "夏天 OR 风景": {9, 0}}
 	for text, want := range cases {
 		if got := sortedIDs(f.ids(searchFor(text))); !slices.Equal(got, sortedIDs(picked(rows, want...))) {
-			t.Errorf("with the bigram index %s finds %v, want the rows %v", text, got, want)
+			t.Errorf("bigram %s hits = %v, want rows %v", text, got, want)
 		}
 	}
 	f.st.bigram.Store(false)
 	for text, want := range cases {
 		for _, sort := range []string{"", "oldest"} {
 			if got := f.ids(&sessionsv1.SearchRequest{Query: text, Sort: sort}); !slices.Equal(got, picked(rows, want...)) {
-				t.Errorf("%s sorted %q finds %v, want the rows %v", text, sort, got, want)
+				t.Errorf("%s sort=%q hits = %v, want rows %v", text, sort, got, want)
 			}
 		}
 	}
 	if hits := f.hits(searchFor("西")); len(hits) != 1 || hits[0].GetSnippet() != "广西漓江的风景" {
-		t.Errorf("the snippet of 西 reads %v", hits)
+		t.Errorf("snippet for 西 = %v", hits)
 	}
 }
 
-// CJK words of three characters or more match parts of the rows the trigram index holds, with marked snippets. The index leaves out tool
-// rows and cron and subagent sessions, which a filter for them and shorter text still reach
+// CJK terms with three or more runes use the trigram index with marked snippets, excluding tool rows and cron/subagent sessions unless filtered.
 func TestLongCJKMatchesPartsOfIndexedRows(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("cjk", "cli", searchStart)
 	rows := f.rows("cjk", 1, cjkRows)
 	if hits := f.hits(searchFor("漓江水")); len(hits) != 1 || hits[0].GetId() != rows[4] || hits[0].GetSnippet() != "今天>>>漓江水<<<很清" {
-		t.Errorf("漓江水 finds %v", hits)
+		t.Errorf("漓江水 hits = %v", hits)
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: `"漓江水"`, Sort: "oldest"}); !slices.Equal(got, picked(rows, 4)) {
-		t.Errorf("the quoted word finds %v", got)
+		t.Errorf("quoted trigram hits = %v", got)
 	}
 	for _, text := range []string{"漓江水", "漓"} {
 		if got := f.ids(&sessionsv1.SearchRequest{Query: text, Roles: []string{"tool"}}); !slices.Equal(got, picked(rows, 5)) {
-			t.Errorf("%s in tool rows finds %v", text, got)
+			t.Errorf("%s in tool rows = %v", text, got)
 		}
 	}
 	sourced := map[string]int64{}
@@ -342,25 +334,24 @@ func TestLongCJKMatchesPartsOfIndexedRows(t *testing.T) {
 		sourced[source] = f.rows("s-"+source, 20, [][3]string{{"user", "sourced 桂林山水 row"}})[0]
 	}
 	if got := sortedIDs(f.ids(searchFor("桂林山水"))); !slices.Equal(got, sortedIDs([]int64{rows[2], sourced["telegram"]})) {
-		t.Errorf("桂林山水 finds %v", got)
+		t.Errorf("桂林山水 hits = %v", got)
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "桂林山水", ExcludeSources: []string{"telegram"}}); !slices.Equal(got, picked(rows, 2)) {
-		t.Errorf("桂林山水 without telegram finds %v", got)
+		t.Errorf("桂林山水 excluding telegram = %v", got)
 	}
 	for _, r := range []*sessionsv1.SearchRequest{{Query: "桂林山水", Sources: []string{"cron"}},
 		{Query: "桂林山水", SourceScope: &sessionsv1.SourceScope{Names: []string{"cron"}}}} {
 		if got := f.ids(r); !slices.Equal(got, []int64{sourced["cron"]}) {
-			t.Errorf("桂林山水 of cron finds %v", got)
+			t.Errorf("桂林山水 for cron = %v", got)
 		}
 	}
 	want := sortedIDs([]int64{rows[2], rows[6], rows[7], sourced["cron"], sourced["subagent"], sourced["telegram"]})
 	if got := sortedIDs(f.ids(searchFor("桂林"))); !slices.Equal(got, want) {
-		t.Errorf("桂林 finds %v, want %v", got, want)
+		t.Errorf("桂林 hits = %v, want %v", got, want)
 	}
 }
 
-// Live and folded rows match, a row taken back only with include_inactive, and a row hidden from the person or one only the model reads
-// never
+// Active and compacted rows match by default, rewound rows require include_inactive, and hidden or model-only rows never match.
 func TestSearchVisibility(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -372,30 +363,28 @@ func TestSearchVisibility(t *testing.T) {
 	folded := f.add("vis", searchRow{role: "user", content: "visterm echo original", at: searchStart + 5, state: "folded"})
 	f.add("vis", searchRow{role: "tool", content: "visterm model copy", at: searchStart + 6, modelOnly: true})
 	if got := sortedIDs(f.ids(searchFor("visterm"))); !slices.Equal(got, sortedIDs([]int64{live, notice, folded})) {
-		t.Errorf("visterm finds %v", got)
+		t.Errorf("visterm hits = %v", got)
 	}
 	every := &sessionsv1.SearchRequest{Query: "visterm", IncludeInactive: true, Unlimited: true}
 	if got := sortedIDs(f.ids(every)); !slices.Equal(got, sortedIDs([]int64{live, rewound, notice, folded})) {
-		t.Errorf("visterm with taken back rows finds %v", got)
+		t.Errorf("visterm include_inactive = %v", got)
 	}
 	if got := f.ids(searchFor("trailing")); len(got) > 0 {
-		t.Errorf("trailing finds %v", got)
+		t.Errorf("trailing matched inactive row %v", got)
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "trailing", IncludeInactive: true}); !slices.Equal(got, []int64{rewound}) {
-		t.Errorf("trailing with taken back rows finds %v", got)
+		t.Errorf("trailing include_inactive = %v", got)
 	}
 	for _, roles := range [][]string{nil, {"tool", "user"}} {
 		for _, text := range []string{"hidden", "copy"} {
 			if got := f.ids(&sessionsv1.SearchRequest{Query: text, IncludeInactive: true, Roles: roles}); len(got) > 0 {
-				t.Errorf("%s in %v finds %v", text, roles, got)
+				t.Errorf("%s in %v matched %v", text, roles, got)
 			}
 		}
 	}
 }
 
-// A session scope keeps the rows of its sessions and a scope with none keeps nothing. Compacted_in keeps the rows of that session that
-// left its live transcript: folded rows and an original taken back while a copy with its uid holds other text, which the hit marks, also
-// once that copy is folded itself
+// Session/source scopes restrict results, and compacted_in returns compacted rows and superseded originals.
 func TestSearchScopesAndRowsThatLeftASession(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -411,17 +400,17 @@ func TestSearchScopesAndRowsThatLeftASession(t *testing.T) {
 	near := f.add("near", searchRow{role: "user", content: "scopeterm elsewhere", at: searchStart + 7})
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "scopeterm", Sessions: &sessionsv1.SessionScope{Ids: []string{"near"}}}); !slices.Equal(got,
 		[]int64{near}) {
-		t.Errorf("the scope of near finds %v", got)
+		t.Errorf("session scope near = %v", got)
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "scopeterm", Sessions: &sessionsv1.SessionScope{}}); len(got) > 0 {
-		t.Errorf("an empty scope finds %v", got)
+		t.Errorf("empty session scope = %v", got)
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "scopeterm", SourceScope: &sessionsv1.SourceScope{}}); len(got) > 0 {
-		t.Errorf("an empty source scope finds %v", got)
+		t.Errorf("empty source scope = %v", got)
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "scopeterm", SourceScope: &sessionsv1.SourceScope{Names: []string{"telegram"}}}); !slices.Equal(got,
 		[]int64{near}) {
-		t.Errorf("the telegram scope finds %v", got)
+		t.Errorf("telegram source scope = %v", got)
 	}
 	for _, c := range []struct {
 		roles []string
@@ -429,30 +418,29 @@ func TestSearchScopesAndRowsThatLeftASession(t *testing.T) {
 	}{{[]string{"user", "assistant"}, folded}, {[]string{"tool"}, original}} {
 		hits := f.hits(&sessionsv1.SearchRequest{Query: "scopeterm", Roles: c.roles, CompactedIn: "own", IncludeInactive: true})
 		if len(hits) != 1 || hits[0].GetId() != c.want {
-			t.Errorf("the rows of own that left it in %v are %v, want %d", c.roles, hits, c.want)
+			t.Errorf("compacted_in own %v = %v, want %d", c.roles, hits, c.want)
 		} else if hits[0].GetSuperseded() != (c.want == original) {
-			t.Errorf("the hit %d is marked superseded %v", c.want, hits[0].GetSuperseded())
+			t.Errorf("hit %d superseded = %v", c.want, hits[0].GetSuperseded())
 		}
 	}
 	if got := f.ids(&sessionsv1.SearchRequest{Query: "scopeterm", Roles: []string{"user"}, CompactedIn: "own"}); slices.Contains(got, live) {
-		t.Errorf("the live row is among the rows that left the session: %v", got)
+		t.Errorf("compacted_in included live row: %v", got)
 	}
 	second := f.add("own", searchRow{role: "tool", content: "scopeterm second body", tool: "terminal", at: searchStart + 8, state: "rewound",
 		uid: "u-gone"})
 	f.add("own", searchRow{role: "tool", content: "scopeterm archived copy", tool: "terminal", at: searchStart + 9, state: "folded", uid: "u-gone"})
 	got := f.ids(&sessionsv1.SearchRequest{Query: "scopeterm", Roles: []string{"tool"}, CompactedIn: "own", Unlimited: true})
 	if !slices.Contains(got, second) || !slices.Contains(got, original) {
-		t.Errorf("the tool rows that left own are %v, want %d and %d among them", got, original, second)
+		t.Errorf("compacted_in tool rows = %v, want %d and %d", got, original, second)
 	}
 	for _, hit := range f.hits(&sessionsv1.SearchRequest{Query: "scopeterm", IncludeInactive: true, Unlimited: true}) {
 		if want := hit.GetId() == original || hit.GetId() == second; hit.GetSuperseded() != want {
-			t.Errorf("the hit %d is marked superseded %v", hit.GetId(), hit.GetSuperseded())
+			t.Errorf("hit %d superseded = %v, want %v", hit.GetId(), hit.GetSuperseded(), want)
 		}
 	}
 }
 
-// Sources keeps sessions of those sources, exclude_sources drops them, an empty role list filters nothing, after is inclusive and before
-// exclusive on the start of the session, and the profile keeps its own sessions
+// Search filters match sources, exclude_sources, roles, [after, before) session start bounds, and profile.
 func TestSearchFilters(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -483,7 +471,7 @@ func TestSearchFilters(t *testing.T) {
 		"before 300": {&sessionsv1.SearchRequest{Before: timestampOf(fromSeconds(searchStart + 300))}, sortedIDs([]int64{early, found["cron"]})},
 		"between 200, 400": {&sessionsv1.SearchRequest{After: at(searchStart + 200).GetAfter(),
 			Before: timestampOf(fromSeconds(searchStart + 400))}, sortedIDs([]int64{found["cron"], found["subagent"]})},
-		"the other profile": {&sessionsv1.SearchRequest{Profile: "other"}, []int64{other}},
+		"other profile": {&sessionsv1.SearchRequest{Profile: "other"}, []int64{other}},
 	} {
 		r := proto.Clone(c.r).(*sessionsv1.SearchRequest)
 		r.Query = "sourced"
@@ -491,19 +479,17 @@ func TestSearchFilters(t *testing.T) {
 			r.Profile = "default"
 		}
 		if got := sortedIDs(f.ids(r)); !slices.Equal(got, c.want) {
-			t.Errorf("%s finds %v, want %v", name, got, c.want)
+			t.Errorf("%s hits = %v, want %v", name, got, c.want)
 		}
 	}
 	scan := at(searchStart + 300)
 	scan.Query, scan.Roles, scan.Profile = "sourced", []string{"tool", "user"}, "default"
 	if got := f.ids(scan); !slices.Equal(got, []int64{found["telegram"], found["subagent"]}) {
-		t.Errorf("the scan after 300 finds %v", got)
+		t.Errorf("scan after 300 = %v", got)
 	}
 }
 
-// The sorts order by message time, the limit and the offset slice the ordered hits, a negative limit or unlimited keeps every hit, a
-// negative offset is zero, equal times keep every hit once across pages, and an offset past the end of a smaller result reaches the next
-// retry
+// Sort, limit, and offset paginate results deterministically across tied timestamps and fallback retries.
 func TestSearchSortLimitAndOffsortedIDs(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -529,14 +515,14 @@ func TestSearchSortLimitAndOffsortedIDs(t *testing.T) {
 	} {
 		c.r.Query = "pagetoken"
 		if got := f.ids(c.r); !slices.Equal(got, c.want) {
-			t.Errorf("%s finds %v, want %v", name, got, c.want)
+			t.Errorf("%s hits = %v, want %v", name, got, c.want)
 		}
 	}
 	if n := len(f.ids(&sessionsv1.SearchRequest{Query: "pagetoken"})); n != 7 {
-		t.Errorf("the default limit gives %d hits", n)
+		t.Errorf("default limit hit count = %d", n)
 	}
 	if n := len(f.ids(&sessionsv1.SearchRequest{Query: "pagetoken", Limit: 5})); n != 5 {
-		t.Errorf("a limit of 5 gives %d hits", n)
+		t.Errorf("limit=5 hit count = %d", n)
 	}
 	var tied []int64
 	for i := range 4 {
@@ -545,22 +531,21 @@ func TestSearchSortLimitAndOffsortedIDs(t *testing.T) {
 	first := f.ids(&sessionsv1.SearchRequest{Query: "tiedterm", Sort: "oldest", Limit: 3})
 	second := f.ids(&sessionsv1.SearchRequest{Query: "tiedterm", Sort: "oldest", Limit: 3, Offset: 3})
 	if len(first) != 3 || len(second) != 1 || !slices.Equal(sortedIDs(append(first, second...)), sortedIDs(tied)) {
-		t.Errorf("the pages of tied rows are %v and %v", first, second)
+		t.Errorf("tied pages = %v and %v", first, second)
 	}
 	g := newSearchFixture(t)
 	g.session("edge", "cli", searchStart)
 	edge := g.rows("edge", 1, [][3]string{{"user", "the quick brown fox"}, {"user", "quick bridge"}, {"user", "brown quick"},
 		{"user", "quick needle"}, {"user", "QUICK"}, {"user", "unrelated words"}})
 	if got := g.ids(&sessionsv1.SearchRequest{Query: "quick brown", Sort: "oldest"}); !slices.Equal(got, picked(edge, 0, 2)) {
-		t.Errorf("quick brown finds %v", got)
+		t.Errorf("quick brown hits = %v", got)
 	}
 	if got := g.ids(&sessionsv1.SearchRequest{Query: "quick brown", Sort: "oldest", Offset: 2}); !slices.Equal(got, picked(edge, 2, 3, 4)) {
-		t.Errorf("quick brown past the exact hits finds %v", got)
+		t.Errorf("quick brown offset=2 hits = %v", got)
 	}
 }
 
-// A hit carries the row's id, session, role, time and tool name, its session's source, model and start, and a snippet that marks each match
-// and marks cuts of long text
+// Hits populate message and session metadata along with highlighted and ellipsized snippets.
 func TestSearchHitFieldsAndSnippets(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -569,22 +554,22 @@ func TestSearchHitFieldsAndSnippets(t *testing.T) {
 	rows := f.rows("lex", 1, lexicon)
 	hits := f.hits(searchFor("toolbody"))
 	if len(hits) != 1 {
-		t.Fatalf("toolbody finds %v", hits)
+		t.Fatalf("toolbody hits = %v", hits)
 	}
 	hit := hits[0]
 	if hit.GetId() != rows[3] || hit.GetSessionId() != "lex" || hit.GetRole() != sessionsv1.Role_ROLE_TOOL || hit.GetToolName() != "web_search" ||
 		!hit.GetTime().AsTime().Equal(fromSeconds(searchStart+4)) {
-		t.Errorf("the hit of the row reads %v", hit)
+		t.Errorf("hit message fields = %v", hit)
 	}
 	if hit.GetSource() != "cli" || hit.GetModel() != "lex-model" || hit.GetTitle() != "The lexicon" ||
 		!hit.GetSessionStarted().AsTime().Equal(fromSeconds(searchStart-5)) {
-		t.Errorf("the hit of the session reads %v", hit)
+		t.Errorf("hit session fields = %v", hit)
 	}
 	if hit.GetSnippet() != ">>>toolbody<<< quick result" {
-		t.Errorf("the snippet reads %q", hit.GetSnippet())
+		t.Errorf("snippet = %q", hit.GetSnippet())
 	}
 	if hits := f.hits(searchFor("web_search")); len(hits) != 1 || hits[0].GetSnippet() != ">>>web_search<<<" {
-		t.Errorf("the tool name snippet reads %v", hits)
+		t.Errorf("tool_name snippet = %v", hits)
 	}
 	var snippets []string
 	for _, hit := range f.hits(searchFor("quick fox")) {
@@ -593,21 +578,18 @@ func TestSearchHitFieldsAndSnippets(t *testing.T) {
 	slices.Sort(snippets)
 	if want := []string{">>>QUICK<<< uppercase >>>Fox<<<", "brown the >>>fox<<< >>>quick<<<", "the >>>quick<<< brown >>>fox<<<"}; !slices.Equal(snippets,
 		want) {
-		t.Errorf("the snippets read %q", snippets)
+		t.Errorf("snippets = %q", snippets)
 	}
 	f.add("lex", searchRow{role: "assistant", content: strings.Repeat("prefix ", 300) + "zanzibar " + strings.Repeat("suffix ", 300),
 		at: searchStart + 60})
 	if hits := f.hits(searchFor("zanzibar")); len(hits) != 1 || !strings.HasPrefix(hits[0].GetSnippet(), "...prefix") ||
 		!strings.HasSuffix(hits[0].GetSnippet(), "suffix...") || !strings.Contains(hits[0].GetSnippet(), ">>>zanzibar<<<") ||
 		len(hits[0].GetSnippet()) >= 400 {
-		t.Errorf("the long snippet reads %v", hits)
+		t.Errorf("long snippet = %v", hits)
 	}
 }
 
-// The context of a hit is the row its session shows at the next lower place, the hit itself and the row shown at the next higher place:
-// taken back rows and rows only the model reads are passed over, a row with media and no text reads as such, each text is cut to 200
-// characters, and the folded original of a pruned message sits at the place of the message, not at its late id, so it is the next row of
-// the message stored before the prune and the rows stored after the prune come after it
+// Hit context includes adjacent visible rows in display-slot order, skipping inactive and model-only rows and truncating to 200 chars.
 func TestSearchContextIsTheShownNeighbours(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -644,26 +626,26 @@ func TestSearchContextIsTheShownNeighbours(t *testing.T) {
 		"middle >>>ctxterm<<<":  {"ctxterm alpha lead", "middle ctxterm", multimodal},
 		"closing >>>ctxterm<<<": {strings.Repeat("y", 200), "closing ctxterm", "prunedbody original text"}} {
 		if !slices.Equal(got[snippet], want) {
-			t.Errorf("the context of %q reads %q, want %q", snippet, got[snippet], want)
+			t.Errorf("context for %q = %q, want %q", snippet, got[snippet], want)
 		}
 	}
 	if got := texts("prunedbody"); !slices.Equal(got[">>>prunedbody<<< original text"], []string{"closing ctxterm", "prunedbody original text",
 		"after the prune"}) {
-		t.Errorf("the context of the pruned original reads %q", got)
+		t.Errorf("context for pruned original = %q", got)
 	}
 	if got := f.ids(searchFor("replacement")); len(got) > 0 {
-		t.Errorf("the row only the model reads is a hit: %v", got)
+		t.Errorf("model-only row matched: %v", got)
 	}
 	if hits := f.hits(searchFor("middle")); len(hits) != 1 || len(hits[0].GetContext()) > 0 {
-		t.Errorf("a search that does not ask for context reads %v", hits)
+		t.Errorf("unrequested context populated: %v", hits)
 	}
 	if hits := f.hits(&sessionsv1.SearchRequest{Query: "middle", Fields: []string{"context"}}); len(hits) != 1 || len(hits[0].GetContext()) != 3 ||
 		hits[0].GetContext()[1].GetRole() != sessionsv1.Role_ROLE_USER {
-		t.Errorf("a search that names the context field reads %v", hits)
+		t.Errorf("context-only field projection = %v", hits)
 	}
 }
 
-// Fields projects each hit to the fields it names, and a name that is no hit field is refused before the query is read
+// Fields projects hits to requested fields and rejects unknown field names before querying.
 func TestSearchFieldsProjectTheHit(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -671,21 +653,21 @@ func TestSearchFieldsProjectTheHit(t *testing.T) {
 	rows := f.rows("lex", 1, lexicon)
 	want := &sessionsv1.Hit{Id: rows[3], Role: sessionsv1.Role_ROLE_TOOL}
 	if hits := f.hits(&sessionsv1.SearchRequest{Query: "toolbody", Fields: []string{"role", "id"}}); len(hits) != 1 || !proto.Equal(hits[0], want) {
-		t.Errorf("the projection reads %v, want %v", hits, want)
+		t.Errorf("projection = %v, want %v", hits, want)
 	}
 	hits := f.hits(&sessionsv1.SearchRequest{Query: "toolbody", Fields: []string{"context", "snippet"}})
 	if len(hits) != 1 || len(hits[0].GetContext()) == 0 || hits[0].GetSnippet() == "" || hits[0].GetId() != 0 || hits[0].GetTime() != nil {
-		t.Errorf("the projection of context and snippet reads %v", hits)
+		t.Errorf("context/snippet projection = %v", hits)
 	}
 	for _, text := range []string{"toolbody", ""} {
 		_, err := f.st.Search(t.Context(), &sessionsv1.SearchRequest{Query: text, Fields: []string{"id", "bogus"}})
 		if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonInvalidParams || refusal.Field != "fields" {
-			t.Errorf("an unknown field in a search of %q gave %v", text, err)
+			t.Errorf("unknown field for %q = %v", text, err)
 		}
 	}
 }
 
-// Rows the store's own verbs write are found with the fields of their session (upstream test_public_transcript_writes_are_searchable)
+// Messages written via store.Append are indexed with session metadata.
 func TestSearchFindsWhatTheStoreVerbsWrote(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -699,13 +681,11 @@ func TestSearchFindsWhatTheStoreVerbsWrote(t *testing.T) {
 	}
 	if len(hits) != 1 || hits[0].GetSessionId() != id || hits[0].GetSource() != "app" || hits[0].GetSessionStarted() == nil ||
 		hits[0].GetRole() != sessionsv1.Role_ROLE_USER {
-		t.Errorf("the search finds %v", hits)
+		t.Errorf("search hits = %v", hits)
 	}
 }
 
-// A ranked search over an index posting whose row the index lost reports damage that SQLite masks as damage to the whole file. The probe
-// finds it is the index's own, so the store sets the indexes aside, answers from the stored rows, and keeps the file open for writes
-// (upstream test_fts_rank_corruption_scope.py)
+// Ranked search corruption isolated to an FTS index detaches the indexes, falls back to scan, and leaves the database writable.
 func TestRankedSearchOverADamagedIndexStaysIndexScoped(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -716,19 +696,18 @@ func TestRankedSearchOverADamagedIndexStaysIndexScoped(t *testing.T) {
 		orphan)
 	hits := f.hits(searchFor("orphanword"))
 	if !slices.ContainsFunc(hits, func(hit *sessionsv1.Hit) bool { return strings.Contains(hit.GetSnippet(), "survives") }) {
-		t.Errorf("the search over the damaged index finds %v", hits)
+		t.Errorf("damaged-index fallback hits = %v", hits)
 	}
 	if !f.st.stale.Load() {
-		t.Error("the damaged index was not set aside")
+		t.Error("damaged index was not marked stale")
 	}
 	if err := f.st.health(); err != nil {
-		t.Errorf("the store took index damage for damage to the file: %v", err)
+		t.Errorf("store treated index corruption as database corruption: %v", err)
 	}
 	f.session("after", "cli", searchStart)
 }
 
-// While the indexes are set aside, a search scans the stored rows, and a miss of an implicit AND query is tried again with its words
-// joined by OR
+// Stale search scans stored rows and retries implicit AND queries with OR terms on miss.
 func TestStaleSearchRetriesAnyWord(t *testing.T) {
 	t.Parallel()
 	st := staleStore(t)
@@ -737,19 +716,17 @@ func TestStaleSearchRetriesAnyWord(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(hits) != 1 || !strings.Contains(hits[0].GetSnippet(), "kept before the damage") {
-		t.Errorf("the scan of kept zebra finds %v", hits)
+		t.Errorf("stale OR fallback hits = %v", hits)
 	}
 	if hits, err := st.Search(t.Context(), searchFor("detached")); err != nil || len(hits) != 1 {
-		t.Errorf("the scan finds %v, %v for a row written while the indexes were set aside", hits, err)
+		t.Errorf("stale scan for detached row = %v, %v", hits, err)
 	}
 	if hits, err := st.Search(t.Context(), searchFor("kept OR")); err != nil || len(hits) != 1 {
-		t.Errorf("the scan finds %v, %v for kept", hits, err)
+		t.Errorf("stale scan for kept = %v, %v", hits, err)
 	}
 }
 
-// While the trigram and bigram indexes fill after they were made again, they serve the messages they hold, and the messages their backfills
-// have yet to reach are scanned for beside them, so a part of a word finds what it found before: still no tool rows and no cron or
-// subagent sessions for the trigram index. Once the backfills are done the indexes answer the same
+// Substring and CJK queries combine partial trigram/bigram indexes with unreached-row scans during backfill.
 func TestSearchFindsPartsOfWordsWhileTheTrigramIndexFills(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -763,7 +740,7 @@ func TestSearchFindsPartsOfWordsWhileTheTrigramIndexFills(t *testing.T) {
 	queries := []string{"cat", "youer", "漓江水", "桂林", "桂林山水"}
 	before := answers(f, queries...)
 	if !slices.Equal(before["cat"], picked(lex, 5)) || !slices.Equal(before["漓江水"], picked(cjk, 4)) {
-		t.Fatalf("before the indexes were made again cat finds %v and 漓江水 finds %v", before["cat"], before["漓江水"])
+		t.Fatalf("pre-reindex answers: cat=%v 漓江水=%v", before["cat"], before["漓江水"])
 	}
 	if err := f.st.reindex(ctx); err != nil {
 		t.Fatal(err)
@@ -775,18 +752,16 @@ func TestSearchFindsPartsOfWordsWhileTheTrigramIndexFills(t *testing.T) {
 		}
 	}
 	if n := readCount(t, f.st, `SELECT COUNT(*) FROM messages_fts_trigram_docsize`); n != 0 {
-		t.Fatalf("the trigram index made again holds %d rows before its backfill", n)
+		t.Fatalf("trigram index has %d rows before backfill, want 0", n)
 	}
-	sameAnswers(t, "while the trigram and bigram indexes fill", answers(f, queries...), before)
+	sameAnswers(t, "during trigram/bigram backfill", answers(f, queries...), before)
 	if err := f.st.fill(ctx, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	sameAnswers(t, "once the backfills are done", answers(f, queries...), before)
+	sameAnswers(t, "after backfill", answers(f, queries...), before)
 }
 
-// A quoted run keeps a prefix star after it and matches only where its words follow one another, and its snippet marks the run whole. A
-// phrase of punctuation finds its literal text as a part of a word, while the same characters unquoted are cleaned away or refused by the
-// index syntax and match nothing (upstream test_search_quoted_prefix.py and the phrase cases of test_reference_message_parity.py)
+// Quoted prefixes match adjacent terms with highlighted spans; quoted punctuation matches substrings while unquoted punctuation is ignored.
 func TestSearchQuotedPrefixesAndPunctuationPhrases(t *testing.T) {
 	t.Parallel()
 	corpus := func(texts ...string) (*searchFixture, []int64) {
@@ -802,7 +777,7 @@ func TestSearchQuotedPrefixesAndPunctuationPhrases(t *testing.T) {
 	for text, want := range map[string][]int{`"quick bro"*`: {0, 1}, `"quick bro"**`: {0, 1}, `"zeb"*`: {2, 3}, `"zeb"* AND quick`: {2, 3},
 		`"zebra*"`: {2}} {
 		if got := sortedIDs(f.ids(searchFor(text))); !slices.Equal(got, sortedIDs(picked(rows, want...))) {
-			t.Errorf("%s finds %v, want the rows %v", text, got, want)
+			t.Errorf("%s hits = %v, want rows %v", text, got, want)
 		}
 	}
 	senders := []string{"chat sender", "chat-send", "chat x sender", "sender chat"}
@@ -817,28 +792,25 @@ func TestSearchQuotedPrefixesAndPunctuationPhrases(t *testing.T) {
 		for i, hit := range f.hits(&sessionsv1.SearchRequest{Query: c.text, Sort: "oldest", Unlimited: true}) {
 			got = append(got, hit.GetId())
 			if i < len(c.want) && hit.GetSnippet() != ">>>"+c.texts[c.want[i]]+"<<<" {
-				t.Errorf("%s gives the snippet %q", c.text, hit.GetSnippet())
+				t.Errorf("%s snippet = %q", c.text, hit.GetSnippet())
 			}
 		}
 		if !slices.Equal(got, picked(rows, c.want...)) {
-			t.Errorf("%s finds %v, want the rows %v", c.text, got, c.want)
+			t.Errorf("%s hits = %v, want rows %v", c.text, got, c.want)
 		}
 	}
 	f, rows = corpus("plain text", "!!!", "???", "!!", "!", ".", "...", "prefix !!! suffix")
 	for text, want := range map[string][]int{"!!!": {1, 7}, "???": {2}, "...": {6}, "!!": nil, "!": nil, ";;;": nil} {
 		if got := f.ids(&sessionsv1.SearchRequest{Query: `"` + text + `"`, Sort: "oldest", Unlimited: true}); !slices.Equal(got, picked(rows, want...)) {
-			t.Errorf("the phrase %q finds %v, want the rows %v", text, got, want)
+			t.Errorf("phrase %q hits = %v, want rows %v", text, got, want)
 		}
 		if got := f.ids(searchFor(text)); len(got) > 0 {
-			t.Errorf("%q unquoted finds %v", text, got)
+			t.Errorf("unquoted %q matched %v", text, got)
 		}
 	}
 }
 
-// Short CJK text matches by plain text, which ignores ASCII case alone, newest first whatever the sort, with unmarked snippets and a
-// trailing star dropped. CJK text of three characters or more goes through the trigram index, which folds the case of one character at a
-// time and never makes one character two, and its snippet marks the text as stored (upstream test_reference_message_parity.py: the CJK
-// substring, prefix, case and folding cases)
+// Short CJK queries match case-insensitively on ASCII in newest-first scan order; >=3-rune CJK queries use trigram case folding.
 func TestSearchCJKCaseFollowsItsRoute(t *testing.T) {
 	t.Parallel()
 	corpus := func(texts ...string) (*searchFixture, []int64) {
@@ -858,18 +830,18 @@ func TestSearchCJKCaseFollowsItsRoute(t *testing.T) {
 			got, snippets = append(got, hit.GetId()), append(snippets, hit.GetSnippet())
 		}
 		if !slices.Equal(got, picked(rows, 2, 1, 0)) || !slices.Equal(snippets, []string{"前桂林ABC后", "桂林abc", "桂林ABC"}) {
-			t.Errorf("%s finds %v with the snippets %q", text, got, snippets)
+			t.Errorf("%s = %v snippets=%q", text, got, snippets)
 		}
 	}
 	for text, texts := range map[string][]string{"林": {"桂林山水", "林山水", "桂山水"}, "桂林ab": {"前桂林ABC后", "桂林abc", "桂林xyz"}} {
 		f, rows := corpus(texts...)
 		hits := f.hits(searchFor(text + "*"))
 		if got := f.ids(searchFor(text + "*")); !slices.Equal(got, picked(rows, 1, 0)) {
-			t.Errorf("%s* finds %v", text, got)
+			t.Errorf("%s* hits = %v", text, got)
 		}
 		for _, hit := range hits {
 			if !strings.Contains(strings.ToLower(hit.GetSnippet()), strings.ToLower(text)) {
-				t.Errorf("%s* gives the snippet %q", text, hit.GetSnippet())
+				t.Errorf("%s* snippet = %q", text, hit.GetSnippet())
 			}
 		}
 	}
@@ -878,7 +850,7 @@ func TestSearchCJKCaseFollowsItsRoute(t *testing.T) {
 		f, rows := corpus(stem+"É", query, stem+"e")
 		for _, text := range []string{query, `"` + query + `"`, query + "*"} {
 			if got := sortedIDs(f.ids(searchFor(text))); !slices.Equal(got, sortedIDs(picked(rows, want...))) {
-				t.Errorf("%s finds %v, want the rows %v", text, got, want)
+				t.Errorf("%s hits = %v, want rows %v", text, got, want)
 			}
 		}
 	}
@@ -907,22 +879,21 @@ func TestSearchCJKCaseFollowsItsRoute(t *testing.T) {
 				marked = append(marked, ">>>"+c.texts[at]+"<<<")
 			}
 			if !slices.Equal(got, picked(rows, c.want...)) || !slices.Equal(snippets, marked) {
-				t.Errorf("%q finds %v with the snippets %q, want the rows %v", text, got, snippets, c.want)
+				t.Errorf("%q = %v snippets=%q, want rows %v", text, got, snippets, c.want)
 			}
 		}
 		if got := f.ids(searchFor("山水湖z")); len(got) > 0 {
-			t.Errorf("山水湖z finds %v", got)
+			t.Errorf("山水湖z matched %v", got)
 		}
 	}
 	f, rows = corpus(dottedI + "前 山水湖I 后山水湖" + dotless)
 	if hits := f.hits(searchFor("山水湖i")); len(hits) != 1 || hits[0].GetId() != rows[0] ||
 		hits[0].GetSnippet() != dottedI+"前 >>>山水湖I<<< 后山水湖"+dotless {
-		t.Errorf("the marks of the folded match read %v", hits)
+		t.Errorf("folded match hits = %v", hits)
 	}
 }
 
-// A row hidden from the person never matches, on the word route or the scan, with or without the rows taken back, and it stays the
-// neighbour it is in the context of the hit beside it (upstream test_search_excludes_hidden_candidates_but_keeps_context)
+// Hidden rows are excluded from search results while remaining visible in neighbor context.
 func TestSearchHidesHiddenRowsButKeepsThemAsContext(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -933,19 +904,17 @@ func TestSearchHidesHiddenRowsButKeepsThemAsContext(t *testing.T) {
 		for _, roles := range [][]string{nil, {"tool", "user"}} {
 			hits := f.hits(&sessionsv1.SearchRequest{Query: "needle", IncludeInactive: inactive, Roles: roles, Context: true})
 			if len(hits) != 1 || hits[0].GetId() != visible {
-				t.Errorf("needle in %v with taken back rows %v finds %v", roles, inactive, hits)
+				t.Errorf("needle roles=%v inactive=%v hits = %v", roles, inactive, hits)
 				continue
 			}
 			if !slices.ContainsFunc(hits[0].GetContext(), func(row *sessionsv1.Neighbour) bool { return row.GetText() == "needle hidden" }) {
-				t.Errorf("the context of the hit in %v leaves out the hidden row: %v", roles, hits[0].GetContext())
+				t.Errorf("context in %v omitted hidden row: %v", roles, hits[0].GetContext())
 			}
 		}
 	}
 }
 
-// A search sees what the store's own verbs write: an appended row, the same row after a rebuild of the indexes, its new text and not its
-// old one after an edit, and nothing of it once it is taken back unless the request asks for rows taken back (upstream
-// test_search_observes_public_transcript_writes)
+// Search observes Append, RebuildSearch, SetUserText, and Deactivate mutations immediately.
 func TestSearchFollowsTheWritesOfTheStoreVerbs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -968,36 +937,35 @@ func TestSearchFollowsTheWritesOfTheStoreVerbs(t *testing.T) {
 		return ids
 	}
 	if got := found("uniqueapple", false); !slices.Equal(got, row) {
-		t.Fatalf("the appended row is found as %v", got)
+		t.Fatalf("appended row hits = %v", got)
 	}
 	if _, err := st.RebuildSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := found("uniqueapple", false); !slices.Equal(got, row) {
-		t.Errorf("after the rebuild the row is found as %v", got)
+		t.Errorf("post-rebuild hits = %v", got)
 	}
 	if _, err := st.SetUserText(ctx, id, row[0], "uniquebanana", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := found("uniqueapple", false); len(got) > 0 {
-		t.Errorf("the old text is found in %v after the edit", got)
+		t.Errorf("stale text matched %v after edit", got)
 	}
 	if got := found("uniquebanana", false); !slices.Equal(got, row) {
-		t.Errorf("the new text is found as %v", got)
+		t.Errorf("edited text hits = %v", got)
 	}
 	if _, err := st.Deactivate(ctx, id, row[0]); err != nil {
 		t.Fatal(err)
 	}
 	if got := found("uniquebanana", false); len(got) > 0 {
-		t.Errorf("the row taken back is found as %v", got)
+		t.Errorf("deactivated row matched %v", got)
 	}
 	if got := found("uniquebanana", true); !slices.Equal(got, row) {
-		t.Errorf("the row taken back is found as %v with the rows taken back", got)
+		t.Errorf("deactivated row with include_inactive = %v", got)
 	}
 }
 
-// No text a user types fails a search: every hit is a stored row, and a search that was refused or failed gives back its search permit
-// (upstream test_search_messages_never_raises_on_user_input and test_invalid_search_releases_admission)
+// Arbitrary user inputs never error during search, and invalid search requests always release their search permits.
 func TestSearchNeverFailsOnUserInput(t *testing.T) {
 	t.Parallel()
 	f := newSearchFixture(t)
@@ -1009,25 +977,22 @@ func TestSearchNeverFailsOnUserInput(t *testing.T) {
 		for _, roles := range [][]string{nil, {"tool"}} {
 			for _, hit := range f.hits(&sessionsv1.SearchRequest{Query: text, Roles: roles, Limit: 10}) {
 				if !slices.Contains(stored, hit.GetId()) {
-					t.Errorf("%q in %v finds the row %d, which was not stored", text, roles, hit.GetId())
+					t.Errorf("%q in %v returned unknown row %d", text, roles, hit.GetId())
 				}
 			}
 		}
 	}
 	for range searchPool * 2 {
 		if _, err := f.st.Search(t.Context(), &sessionsv1.SearchRequest{Query: "quick", Fields: []string{"unknown"}}); err == nil {
-			t.Fatal("a search naming an unknown field was not refused")
+			t.Fatal("expected unknown field search to fail")
 		}
 	}
 	if n := len(budgetOf(f.st.path).searches); n != 0 {
-		t.Errorf("%d search permits are still out after every search ended", n)
+		t.Errorf("%d search permits leaked", n)
 	}
 }
 
-// Two rebuilds at once never run together: each rebuilds every attached index once the other let go of the rebuild lock, or gives 0 while
-// the other holds it. A rebuild while this process holds the lock gives 0 and touches nothing, and the next one rebuilds. Every profile's
-// search answers as before, and no backfill is left pending (upstream test_search.py: the race of two rebuilds, a rebuild denied by a live
-// holder of the lock, and a rebuild that leaves the other scopes untouched)
+// RebuildSearch serializes on the rebuild lock, skips when owned by another caller, and rebuilds all indexes cleanly.
 func TestRebuildSearchContendersAndTheRebuildLock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1056,41 +1021,41 @@ func TestRebuildSearchContendersAndTheRebuildLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if foreign && uncontended != 0 || !foreign && uncontended != 3 {
-		t.Errorf("an uncontended rebuild with other holders %v rebuilt %d indexes", foreign, uncontended)
+		t.Errorf("uncontended RebuildSearch (foreign=%v) = %d", foreign, uncontended)
 	}
 	for _, rebuilt := range outcomes {
 		if rebuilt != 0 && rebuilt != uncontended {
-			t.Errorf("the contenders rebuilt %v, want each 0 or %d", outcomes, uncontended)
+			t.Errorf("concurrent rebuild outcomes = %v, want 0 or %d", outcomes, uncontended)
 		}
 	}
-	sameAnswers(t, "after the contenders", answers(f, queries...), before)
+	sameAnswers(t, "after concurrent rebuilds", answers(f, queries...), before)
 	if got := indexing(t, f.st); got != nil {
-		t.Errorf("the rebuilds left a backfill pending: %v", got)
+		t.Errorf("rebuild left pending backfill: %v", got)
 	}
 	release, held := admission(ctx, f.st.path, 0)
 	if !held {
-		t.Fatal("the test could not take the rebuild lock")
+		t.Fatal("failed to acquire rebuild lock")
 	}
-	// The word index loses the first row, which only a rebuild that runs gives it back
+	// Delete one FTS entry so only a full rebuild restores the count.
 	indexed := readCount(t, f.st, `SELECT COUNT(*) FROM messages_fts_docsize`)
 	storeExec(t, f.st)(`INSERT INTO messages_fts(messages_fts, rowid, content, tool_name, tool_calls) VALUES ('delete', ?, ?, NULL, NULL)`, lex[0],
 		lexicon[0][1])
 	denied, err := f.st.RebuildSearch(ctx)
 	release()
 	if err != nil || denied != 0 {
-		t.Errorf("a rebuild while the lock is held gave %d, %v", denied, err)
+		t.Errorf("RebuildSearch while locked = %d, %v", denied, err)
 	}
 	if n := readCount(t, f.st, `SELECT COUNT(*) FROM messages_fts_docsize`); n != indexed-1 {
-		t.Errorf("a rebuild denied the lock left the word index with %d rows, want the %d it had", n, indexed-1)
+		t.Errorf("locked rebuild altered word index count to %d, want %d", n, indexed-1)
 	}
 	rebuilt, err := f.st.RebuildSearch(ctx)
 	if err != nil || foreign && rebuilt != 0 || !foreign && rebuilt != 3 {
-		t.Errorf("the rebuild after the lock was let go gave %d, %v", rebuilt, err)
+		t.Errorf("RebuildSearch after lock release = %d, %v", rebuilt, err)
 	}
 	if !foreign {
 		if n := readCount(t, f.st, `SELECT COUNT(*) FROM messages_fts_docsize`); n != indexed {
-			t.Errorf("the rebuild left the word index with %d rows, want %d", n, indexed)
+			t.Errorf("rebuilt word index count = %d, want %d", n, indexed)
 		}
-		sameAnswers(t, "after the lock was let go", answers(f, queries...), before)
+		sameAnswers(t, "after lock release", answers(f, queries...), before)
 	}
 }

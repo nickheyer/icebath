@@ -14,13 +14,12 @@ import (
 
 type report struct{}
 
-// What background work does on battery, among the rows of this computer
+// Register adds the battery status section.
 func Register(host *status.Status) {
 	host.Register(report{})
 }
 
-// In the full report, on a computer with a battery: the kinds of background work that wait for the wall, and each piece of work waiting
-// now with since when and why
+// Sections returns the battery policy and any tasks currently waiting for AC power.
 func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -32,12 +31,12 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	for _, kind := range ask.Config.GetStringSlice(powerconfig.Waits) {
 		kinds = append(kinds, strings.ToLower(power.Title(kind)))
 	}
-	row := status.Row{Label: "On battery", Value: "Background work runs as on the wall", Mark: status.Off}
+	row := status.Row{Label: "On battery", Value: "Background tasks run on battery", Mark: status.Off}
 	if len(kinds) > 0 {
-		row = status.Row{Label: "On battery", Value: strs.Capital(strs.And(kinds)) + " wait for the wall", Mark: status.Good}
+		row = status.Row{Label: "On battery", Value: strs.Capital(strs.And(kinds)) + " wait for AC power", Mark: status.Good}
 	}
 	for _, w := range power.Waiting(ask.Config) {
-		row.Rows = append(row.Rows, status.Row{Label: w.What, Value: "Waits since " + strs.Rounded(time.Since(w.Since)) + " ago",
+		row.Rows = append(row.Rows, status.Row{Label: w.What, Value: "Waiting for " + strs.Rounded(time.Since(w.Since)),
 			Mark: status.Warn, Notes: []string{w.Why}})
 	}
 	return []status.Section{{Name: status.Computer, Rows: []status.Row{row}}}

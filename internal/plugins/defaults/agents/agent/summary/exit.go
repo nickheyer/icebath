@@ -8,9 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the summary printed as the app quits says of a session the user wrote to from the window: its id and title, the profile it runs
-// on where it is not the one icebath was started on, how long the window had it open, its messages in all, those of the user and the
-// calls of tools, what its model calls took and the tally of its tool calls
+// Visit holds session statistics printed when exiting the terminal app.
 type Visit struct {
 	ID, Title, Profile string
 	Lasted             time.Duration
@@ -20,7 +18,7 @@ type Visit struct {
 	Tally              *Tally
 }
 
-// Length of time in hours, minutes and seconds, each said when it is not zero: 1 hour, 2 minutes and 5 seconds
+// Lasted formats a duration in non-zero hours, minutes, and seconds.
 func Lasted(d time.Duration) string {
 	var parts []string
 	for _, unit := range []struct {
@@ -38,8 +36,7 @@ func Lasted(d time.Duration) string {
 	return strs.And(parts)
 }
 
-// What the edits counted did, as the line closing a reply says it: edited 3 files +120 -14, the lines where the results of the edits told
-// them. Empty for none
+// Edited formats the file edit count and line diff summary, or returns an empty string if no files were edited.
 func (t *Tally) Edited() string {
 	if t == nil {
 		return ""
@@ -55,15 +52,13 @@ func (t *Tally) Edited() string {
 	return out
 }
 
-// The lines of a session as the app quits, alpha's and more: how to come back to it, in the app and by the command lines icebath has, its
-// profile named where it is another. Then its id, title, how long it was open here, its messages, the tokens and the cost of its model
-// calls, and the files its edits changed, each line only where there is something to say
+// Lines formats the exit summary and resume instructions for a visited session.
 func (v Visit) Lines() []string {
 	flag := ""
 	if v.Profile != "" {
 		flag = " -p " + v.Profile
 	}
-	lines := []string{"To come back to this session, type /resume " + v.ID + " in icebath, or run:", "  icebath" + flag + " --resume " + v.ID}
+	lines := []string{"To resume this session, type /resume " + v.ID + " in icebath, or run:", "  icebath" + flag + " --resume " + v.ID}
 	if v.Title != "" {
 		lines = append(lines, "  icebath"+flag+" -c "+strconv.Quote(v.Title))
 	}

@@ -26,7 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// Value a secret shows once it is set, the secret itself never leaving the server
+// masked is the placeholder displayed for configured secrets.
 const masked = config.Hidden
 
 var kinds = map[config.Kind]configv1.Kind{
@@ -36,7 +36,7 @@ var kinds = map[config.Kind]configv1.Kind{
 	config.Choice: configv1.Kind_KIND_CHOICE,
 	config.List:   configv1.Kind_KIND_LIST,
 	config.Table:  configv1.Kind_KIND_TABLE,
-	// A length of time, its value the number of its unit
+	// Duration represents a time span stored with its unit.
 	config.Duration: configv1.Kind_KIND_DURATION,
 }
 
@@ -55,45 +55,41 @@ var sources = map[config.Source]configv1.Source{
 
 type service struct {
 	config *config.Config
-	// Kinds of provider, whose key variables config check and config show list
+	// providers supplies declared key variables for config check and config show.
 	providers *provider.Registry
-	// What else changes when config set or unset writes a credential variable of the profile's .env
+	// credentials propagates .env credential updates and removals to dependent settings.
 	credentials Credentials
-	// The chat apps config show lists, and config check names when they could connect but are turned off
+	// apps lists chat platforms and configured-but-disabled platforms.
 	apps Apps
-	// What config check says of the tools of the places as the settings save them
+	// places reports problems with place tool configuration.
 	places Places
-	// What each registered setting is whatever value a profile holds, kept from one answer to the next
+	// shapes caches invariant setting metadata across List and Get calls.
 	shapes shapes
 }
 
-// The chat apps of a profile: the host of the chat apps
+// Apps enumerates configured chat platforms for a profile.
 type Apps interface {
-	// Calls each for every chat app of the profile of the settings, with what a user calls the app and whether the profile has it
-	// turned on with all it needs to connect
+	// Apps invokes each with the display title and enabled-and-configured status of each chat platform.
 	Apps(cfg *config.Config, each func(title string, set bool))
 }
 
-// What the chat apps of a profile that could connect are doing while turned off: an ability of the host of the chat apps
+// Idle optionally reports chat platforms that have valid credentials but are disabled.
 type Idle interface {
-	// Calls each for every chat app of the profile of the settings that has what it needs to connect while it is turned off, with what a
-	// user calls the app
+	// Idle invokes each with the display title of every disabled but ready chat platform.
 	Idle(cfg *config.Config, each func(title string))
 }
 
-// The problems of the tools of the places as the settings save them: the tools host
+// Places reports configuration issues for place tools.
 type Places interface {
-	// Each problem as a sentence of what is wrong and one of what sets it right
+	// Problems returns user-facing problem descriptions and fixes.
 	Problems(cfg *config.Config) []string
 }
 
-// What else changes when config set or unset writes a credential variable of the profile's .env: the credentials host
+// Credentials synchronizes .env credential changes with dependent settings and provider state.
 type Credentials interface {
-	// After the variable was saved over the value it held: copies of the old value in api key settings take the new one, the providers that
-	// read it take it again, and what held back the accounts it is the key of on the old value is cleared
+	// Saved updates API key settings and clears account holdbacks when a .env variable changes.
 	Saved(cfg *config.Config, name, old, value string) error
-	// After the variable was removed: the providers that read it leave it out until it is set again, and copies of its old value in api key
-	// settings are removed. Whether a setting held a copy
+	// Removed clears dependent API key settings and provider state when a .env variable is unset.
 	Removed(cfg *config.Config, name, old string) (bool, error)
 }
 
@@ -105,14 +101,13 @@ func (s *service) Mount(services *connect.Server) {
 	configv1connect.RegisterConfigServiceHandler(services, s)
 }
 
-// Every section in the order the settings screen lists them, the settings of each in the order they were registered, and the groups the
-// sections at the top are listed under
+// List returns all configuration groups, sections, and settings for the requested profile.
 func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*configv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	// Every setting is found in the sections as they stand now, made once for the listing
+	// Snapshot dynamic sections once for the entire listing.
 	cfg = cfg.Reading()
 	listing := s.shapes.begin()
 	response := &configv1.ListResponse{Profile: cfg.Profile()}
@@ -147,34 +142,31 @@ func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*con
 			}
 		}
 	}
-	// What the listing found nowhere has left the registry
+	// Evict cached shapes that did not appear in this full listing.
 	s.shapes.sweep(listing)
 	spoken(lang.Of(ctx), response)
 	return response, nil
 }
 
-// The declared fields of every entry the table holds, each a setting keyed below its entry, the entries by name, a name with a dot written
-// \. in the keys of its fields. The table's value is the one its own message was filled in with, and each field takes its form from the
-// form of the table, drawn once for the answer: EntryField gives, for an entry of any name, the first field declared with the key under the
-// entry's key
+// entryFields expands declared fields for each named entry in table into standalone Setting messages.
 func (s *service) entryFields(values *config.Config, section config.Section, table config.Setting, shaped *form, whole any,
 	options bool) ([]*configv1.Setting, error) {
 	held, _ := whole.(map[string]any)
 	declared := table.Entry.Fields
-	// Index of the field EntryField gives for each declared field: the first declared with its key
+	// Map each field to the index of the first field sharing its key, matching EntryField lookup semantics.
 	first := make([]int, len(declared))
 	for i, field := range declared {
 		first[i] = slices.IndexFunc(declared, func(other config.Setting) bool { return other.Key == field.Key })
 	}
-	// Form of the empty setting EntryField gives for a declared key that holds a dot, drawn once when a field has one
+	// Lazily build the fallback empty-setting form when an entry key contains dots.
 	var odd *form
 	var out []*configv1.Setting
 	for _, name := range slices.Sorted(maps.Keys(held)) {
-		// An entry with a blank name has no field a key could name: it is listed by what it holds, and renamed or removed whole
+		// Entries with blank names cannot be addressed by dotted keys; manage them via the parent table.
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		// An entry with a section of its own, such as a server whose page lists its fields, is listed by that section alone
+		// Entries with their own dedicated section are listed by that section.
 		if _, own := values.Section(table.Key + "." + config.Escape(name)); own {
 			continue
 		}
@@ -213,15 +205,14 @@ func (s *service) Get(ctx context.Context, request *configv1.GetRequest) (*confi
 		return nil, err
 	}
 	key := request.GetKey()
-	// A key no fixed section declares is looked for among the sections that come and go, made once for every read below rather than once
-	// for each of them
+	// Resolve dynamic sections once per request for non-fixed keys.
 	if !cfg.Fixed(key) {
 		cfg = cfg.Reading()
 	}
 	section, setting, ok := cfg.Setting(key)
 	place, entryOf, table := setting.Key, "", config.Setting{}
 	if !ok {
-		// A declared field of one entry of a table is a setting of its own too
+		// Fall back to declared fields inside a table setting.
 		if under, path, found := cfg.Under(key); found {
 			table = under
 			setting, ok = table.EntryField(path)
@@ -246,8 +237,7 @@ func (s *service) Get(ctx context.Context, request *configv1.GetRequest) (*confi
 	return &configv1.GetResponse{Setting: shaped.message}, nil
 }
 
-// Place of the declared field of the table's entries that EntryField gave for the path inside the table: the first field declared with
-// the key the field's own key ends in, under the place of the table
+// entryPlace returns the cache key for the declared field inside table matching field.
 func entryPlace(table config.Setting, path string, field config.Setting) string {
 	name, _, _ := strings.Cut(path, ".")
 	key := strings.TrimPrefix(field.Key, table.Key+"."+name+".")
@@ -257,9 +247,7 @@ func entryPlace(table config.Setting, path string, field config.Setting) string 
 	return ""
 }
 
-// Marks a declared field of one entry of a table as such. A field the file holds at its default reads as the default: the entry does the
-// same without it, and the settings file keeps no empty entry, so a thing with nothing changed is kept by its fields' defaults. The value is
-// the one the message was filled in with, written as the message writes it unless the field declares secrets, which the message masks
+// entryMessage tags a table-entry field message with EntryOf and treats file values matching DefaultValue as Source_SOURCE_DEFAULT.
 func entryMessage(table config.Setting, message *configv1.Setting, value any, secrets bool) {
 	message.EntryOf = table.Key
 	if message.Source != configv1.Source_SOURCE_FILE {
@@ -274,7 +262,7 @@ func entryMessage(table config.Setting, message *configv1.Setting, value any, se
 	}
 }
 
-// Whether two values written in YAML are the same value, a whole number and the same number with a point being one
+// same compares two YAML scalar strings, treating numerically equal floats (such as 1 and 1.0) as equivalent.
 func same(x, y string) bool {
 	if x == y {
 		return true
@@ -284,18 +272,14 @@ func same(x, y string) bool {
 	return errX == nil && errY == nil && numberX == numberY
 }
 
-// Saves a value written in YAML, null putting the default back, once the setting it is for takes it. A part of a table setting, such as one
-// entry, takes any value, and a section takes a mapping of its settings, written as one change. A secret sent back as the mask the listing
-// answers it with stays as it is kept, and every part of a table or a list sent as the listing answers it stays as the settings file holds
-// it, only what changed written. A new key for a secret is kept in the profile's .env and the setting refers to it. The owner of a key that
-// guards it checks the write and may make it itself
+// Set updates a .env variable, setting, table entry, or section from YAML input while preserving secret masks and unchanged structure.
 func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*configv1.SetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
 	key := request.GetKey()
-	// A variable of the profile's .env is saved there as config set saves it, its one value the text of the YAML scalar as written
+	// Save .env variables directly as scalar text.
 	if s.envKey(cfg, key) {
 		if locked := cfg.Lock(key); locked != nil {
 			return nil, refusal(locked, connect.CodePermissionDenied)
@@ -305,8 +289,8 @@ func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*confi
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
 		if !scalar {
-			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%s is a variable of the keys file, which holds one line of "+
-				"text, so it can't take a list or a set of named values. Nothing was changed.", strings.ToUpper(key)))
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%s is a keys file variable and only accepts a single line of "+
+				"text, not a list or map. Nothing was changed.", strings.ToUpper(key)))
 		}
 		saved, err := s.putEnv(cfg, key, text)
 		if err != nil {
@@ -325,7 +309,7 @@ func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*confi
 	if err := yaml.Unmarshal([]byte(request.GetValue()), &value); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	// What the owners of the keys say of the writes they make, which the answer carries after what it says of the keys kept in a .env
+	// Collect owner notes emitted during writeAll, appending them after .env extraction notes.
 	var notes []string
 	noted := cfg.Noting(func(note string) { notes = append(notes, note) })
 	writes := []*write{&w}
@@ -347,8 +331,7 @@ func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*confi
 	return &configv1.SetResponse{Note: strings.Join(append(held, notes...), " ")}, nil
 }
 
-// Text of a value written in YAML that is one scalar, as it is written without its quotes, empty for no value; false for a list or a set of
-// named values
+// scalarText extracts the unquoted scalar string from YAML input, returning false for lists or maps.
 func scalarText(written string) (string, bool, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(written), &doc); err != nil {
@@ -372,24 +355,23 @@ func scalarText(written string) (string, bool, error) {
 	return node.Value, true, nil
 }
 
-// Types of the details a refused write carries, so a client tells one refusal from another without reading its words
+// Machine-readable error detail codes attached to rejected configuration RPCs.
 const (
-	// Something above the person decides the key: the administrator, a system that declares the settings, Remote Config or a package manager
+	// LockedRefusal indicates a key is locked by managed config, declarative config, Remote Config, or a package manager.
 	LockedRefusal = "config_key_locked"
-	// This run leaves the settings files out
+	// IgnoredRefusal indicates user config files are ignored for this run.
 	IgnoredRefusal = "config_ignored"
-	// The value puts a masked copy of a key where a key is kept
+	// MaskRefusal indicates a write attempted to store a masked copy of a secret.
 	MaskRefusal = "config_masked"
-	// The key would make a name beside one that holds it with a dot, which no read finds
+	// PhantomRefusal indicates a key conflicts with a dotted sibling key.
 	PhantomRefusal = "config_phantom"
-	// A settings file that does not read or parse, which the write would replace
+	// UnreadableRefusal indicates a config file failed to read or parse.
 	UnreadableRefusal = "config_unreadable"
-	// The folder of the profile is gone
+	// GoneRefusal indicates the target profile directory no longer exists.
 	GoneRefusal = "config_profile_gone"
 )
 
-// Error of a write as the caller reads it: a refusal of the settings by its type, with the detail that names it, and any other error with
-// the code given. A refusal already made is left as it is
+// refusal converts config errors into Connect errors with structured ErrorDetail metadata.
 func refusal(err error, otherwise connect.Code) error {
 	if refused, ok := err.(*connect.Error); ok {
 		return refused
@@ -416,14 +398,13 @@ func refusal(err error, otherwise connect.Code) error {
 	return refused
 }
 
-// Whether the error is, or wraps, a refusal of the type
+// refusedAs reports whether err or any wrapped error matches type E.
 func refusedAs[E error](err error) bool {
 	_, ok := errors.AsType[E](err)
 	return ok
 }
 
-// Setting as the profile of the values has it, with the values it may take when options says so: its form, whose message is filled in
-// with the value, and the value. What is kept of the setting is kept at the place, nothing for no place
+// describe builds the form metadata and populates the current value for setting under place.
 func (s *service) describe(values *config.Config, section config.Section, setting config.Setting, place string, options bool) (*form, any, error) {
 	shaped, err := s.shapes.shape(setting, place, options)
 	if err != nil {
@@ -436,11 +417,7 @@ func (s *service) describe(values *config.Config, section config.Section, settin
 	return shaped, value, nil
 }
 
-// Fills in the message what the profile of the values holds for the setting, whose form is the one given: where its value comes from, why
-// it can't be changed here, and the value in words and as YAML as it is written, every reference to a variable kept as it is and never the
-// variable's value, a secret masked once it holds anything, as is every part of the value that the setting declares a secret. A value
-// whose references name variables that are not set says so: the variables are named, and its help says where they are looked for. The
-// value as it is written
+// valued populates source, lock, missing-variable hints, display text, and masked YAML value on message.
 func valued(values *config.Config, section config.Section, setting config.Setting, shaped *form, message *configv1.Setting) (any, error) {
 	source, variable := values.Source(setting)
 	message.Section, message.Source, message.Variable = section.Key, sources[source], variable
@@ -448,7 +425,7 @@ func valued(values *config.Config, section config.Section, setting config.Settin
 		message.Locked = locked.Reason()
 	}
 	value := values.Written(setting.Key)
-	// What a variable or the administrator gives is no text whose references a read puts values in
+	// Environment and managed overrides are not expanded by variable reference lookup.
 	if source != config.FromEnvironment && source != config.FromManaged {
 		var names []string
 		missing := values.Unresolved(setting, value)
@@ -478,7 +455,7 @@ func valued(values *config.Config, section config.Section, setting config.Settin
 		}
 	}
 	if setting.Secret {
-		// A secret that is a list or a table is the mask too, said as a secret of text is said. One held by reference is that reference
+		// Mask non-empty secret containers as strings while preserving standalone variable references.
 		if filled(value) {
 			text, _ := config.Masked(setting, value).(string)
 			written, err := encode(text)
@@ -501,9 +478,7 @@ func valued(values *config.Config, section config.Section, setting config.Settin
 	return value, nil
 }
 
-// A setting as one answer draws it, whatever value a profile holds for it: its message, the setting reading each of its lists at most once
-// for the answer, what is kept of it, the form of each field of its entries in the order they are declared, and whether it declares a
-// secret, itself or in a field of its entries at any depth
+// form holds a setting's protobuf template, cached schema metadata, and nested entry field forms.
 type form struct {
 	message *configv1.Setting
 	said    config.Setting
@@ -512,7 +487,7 @@ type form struct {
 	secrets bool
 }
 
-// Value as one line of YAML, the default's YAML kept with the form standing for a value that is the default
+// written encodes value as single-line YAML, reusing the cached default string when equal.
 func (f *form) written(value any) (string, error) {
 	if alike(value, f.said.DefaultValue()) {
 		return f.kept.defaultValue, nil
@@ -520,9 +495,7 @@ func (f *form) written(value any) (string, error) {
 	return encode(value)
 }
 
-// What a setting is, whatever value a profile holds for it: its words, its kind, its default, what its zero value means, its bounds and
-// the fields of its entries, with the values it may take when options says so. What its own fields make of it comes from what is kept at
-// the place, and the fields of its entries are kept at its place and their index
+// shape constructs a form for setting using cached metadata from place when available.
 func (m *shapes) shape(setting config.Setting, place string, options bool) (*form, error) {
 	k, err := m.made(setting, place)
 	if err != nil {
@@ -568,8 +541,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 	if options && said.Names != nil {
 		message.Names = listed(said.Names())
 	}
-	// An Empty setting whose default is a value shows that default, as only its empty text is a chosen nothing. The zero of a setting whose
-	// zero means no limit is a value: Unlimited
+	// Empty settings with non-zero defaults display those defaults; Unlimited zero values display as Unlimited.
 	if !setting.Secret && !(setting.Empty && !setting.Unlimited && setting.IsZero(setting.DefaultValue())) && setting.Follows == "" {
 		message.DefaultShown = k.defaultShown
 		if !k.shown {
@@ -600,7 +572,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 	return shaped, nil
 }
 
-// List read at its first call, every call after it given the same list. nil for no list
+// readOnce memoizes list so it is evaluated at most once per response.
 func readOnce(list func() []config.Option) func() []config.Option {
 	if list == nil {
 		return nil
@@ -615,7 +587,7 @@ func readOnce(list func() []config.Option) func() []config.Option {
 	}
 }
 
-// Options as a message lists them, none for none
+// listed converts config.Option values to protobuf Option messages.
 func listed(options []config.Option) []*configv1.Option {
 	if len(options) == 0 {
 		return nil
@@ -627,8 +599,7 @@ func listed(options []config.Option) []*configv1.Option {
 	return out
 }
 
-// New message saying of its setting all the template says of its own whatever its value, for a setting of the same form: the parts it
-// holds as messages and lists are the template's, which nothing changes once an answer is drawn
+// copyOf creates a shallow copy of template suitable for populating entry-specific values while sharing immutable nested slices.
 func copyOf(template *configv1.Setting) *configv1.Setting {
 	return &configv1.Setting{
 		Key:          template.Key,
@@ -666,33 +637,30 @@ func copyOf(template *configv1.Setting) *configv1.Setting {
 	}
 }
 
-// Most places the memo of the settings keeps, far more than a registry declares with the fields of its entries: its bound for when no
-// listing comes to drop what left the registry
+// keptPlaces bounds the shape cache size when sweep is not called.
 const keptPlaces = 1 << 14
 
-// What each registered setting is whatever value a profile holds, by place: the key of a setting, and below it the index of each field of
-// its entries. What is kept at a place is taken again only for a setting with the same fields it was made from, so a section made again
-// with other fields, for another profile or after a change of the code that makes it, is drawn again. A listing of every setting drops at
-// its end what it did not find and nothing found since it began, so what is kept follows the registry
+// shapes caches profile-independent setting metadata keyed by setting path or table-field index.
+// Cache entries are invalidated when traits or defaults change and swept at the end of each full List.
 type shapes struct {
 	mu   sync.Mutex
 	kept map[string]*kept
-	// Listings of every setting begun
+	// listings tracks the active List generation counter for sweep eviction.
 	listings uint64
 }
 
-// What a setting is whatever value a profile holds, as far as its own fields make it, with what of those fields it was made from
+// kept stores cached schema traits, YAML default strings, and bounds for a setting.
 type kept struct {
 	traits traits
-	// Copy of the default, which what is kept was made from
+	// held stores a deep copy of setting.Default for equality checks.
 	held any
 	kind configv1.Kind
-	// The default and the bounds as YAML, what an input may be in words, and the unit of a length of time
+	// Cached YAML-formatted bounds, default, and duration unit strings.
 	defaultValue, least, most, bounds, unit string
-	// The default in words, held when the setting is no secret and reads no list to say it
+	// defaultShown caches the human-readable default when independent of dynamic Option/Name lookups.
 	defaultShown string
 	shown        bool
-	// Number of the latest listing begun when it was last found
+	// found records the latest listing generation that referenced this entry.
 	found uint64
 }
 
@@ -710,7 +678,7 @@ type traits struct {
 	fields                    int
 }
 
-// Bound of a setting as traits hold it: whether there is one, and the bits of its value
+// limit encodes an optional numeric or duration bound as a comparable bit pattern.
 type limit struct {
 	set  bool
 	bits uint64
@@ -744,7 +712,7 @@ func traitsOf(setting config.Setting) traits {
 	return t
 }
 
-// Begins a listing of every setting, its number
+// begin increments and returns the listing generation counter.
 func (m *shapes) begin() uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -752,7 +720,7 @@ func (m *shapes) begin() uint64 {
 	return m.listings
 }
 
-// Drops what was last found before the listing began, which it did not find either
+// sweep evicts entries not visited since listing began.
 func (m *shapes) sweep(listing uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -763,7 +731,7 @@ func (m *shapes) sweep(listing uint64) {
 	}
 }
 
-// What is kept at the place, nil for nothing, found by the latest listing begun
+// find looks up place in the cache and marks it as seen in the current listing.
 func (m *shapes) find(place string) *kept {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -774,7 +742,7 @@ func (m *shapes) find(place string) *kept {
 	return k
 }
 
-// Keeps what was made at the place, found by the latest listing begun, unless the memo is full and holds nothing there yet
+// keep caches k at place unless the cache is full and place is new.
 func (m *shapes) keep(place string, k *kept) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -788,8 +756,7 @@ func (m *shapes) keep(place string, k *kept) {
 	m.kept[place] = k
 }
 
-// What is kept of the setting at the place: what was kept there when the setting's fields are the ones it was made from, otherwise what its
-// fields make now, kept when its default and zero value can be copied. Nothing is kept for no place
+// made returns a cached kept entry for setting at place if traits and Default match, otherwise building and caching a new one.
 func (m *shapes) made(setting config.Setting, place string) (*kept, error) {
 	t := traitsOf(setting)
 	if place == "" {
@@ -799,7 +766,7 @@ func (m *shapes) made(setting config.Setting, place string) (*kept, error) {
 		return k, nil
 	}
 	held, keep := copied(setting.Default)
-	// What is kept is made from the copy it is compared by, so no later change of the values the setting holds reaches it
+	// Build from the cloned Default so external mutations do not diverge from the cached value.
 	if keep {
 		setting.Default = held
 	}
@@ -814,7 +781,7 @@ func (m *shapes) made(setting config.Setting, place string) (*kept, error) {
 	return k, nil
 }
 
-// What the setting is whatever value a profile holds, as far as its own fields make it
+// newKept computes YAML defaults, bounds, and display metadata for setting.
 func newKept(setting config.Setting, t traits) (*kept, error) {
 	k := &kept{traits: t, kind: kinds[setting.Kind()], bounds: setting.Takes()}
 	var err error
@@ -838,15 +805,14 @@ func newKept(setting config.Setting, t traits) (*kept, error) {
 	if k.defaultValue, err = encode(setting.DefaultValue()); err != nil {
 		return nil, err
 	}
-	// The default in words is kept only where no list can give it a title, as the lists are read again for each answer
+	// Cache defaultShown only when it does not depend on dynamic Options or Names callbacks.
 	if !setting.Secret && setting.Options == nil && setting.Names == nil {
 		k.defaultShown, k.shown = setting.Say(setting.DefaultValue()), true
 	}
 	return k, nil
 }
 
-// Copy of a value made of what a registry declares and YAML reads, which no change of the value copied reaches: nothing, toggles, numbers
-// other than NaN, text, lengths of time, and lists and tables of those. false for any other value
+// copied deep-copies supported default value types (primitives, durations, slices, and maps), returning false for unsupported or NaN values.
 func copied(value any) (any, bool) {
 	switch v := value.(type) {
 	case nil, bool, int, int64, uint64, string, time.Duration:
@@ -885,8 +851,7 @@ func copied(value any) (any, bool) {
 	return nil, false
 }
 
-// Whether two values of the kinds copied copies are the same: of one type at every depth, text and whole numbers equal, numbers with a
-// point bit for bit, and lists and tables nil or not alike. false for a value of any other kind
+// alike compares two cached values with exact type matching, bitwise float64 equality, and nil-preserving slice/map equality.
 func alike(a, b any) bool {
 	switch x := a.(type) {
 	case nil:
@@ -942,8 +907,7 @@ func alike(a, b any) bool {
 	return false
 }
 
-// Value as one line of YAML, lists and tables written inline. Nothing, a toggle, a number, text YAML writes as it is, empty text and an
-// empty list or table are written here as the YAML library writes them. Any other value is written by the library
+// encode formats value as a single-line YAML string with flow style for non-empty containers.
 func encode(value any) (string, error) {
 	switch v := value.(type) {
 	case nil:
@@ -959,7 +923,7 @@ func encode(value any) (string, error) {
 	case float64:
 		return yamlFloat(v), nil
 	case string:
-		// Empty text reads as nothing unquoted, so YAML quotes it
+		// Quote empty strings so they do not parse back as YAML null.
 		if v == "" {
 			return `""`, nil
 		}
@@ -982,7 +946,7 @@ func encode(value any) (string, error) {
 	return marshal(value)
 }
 
-// Value as one line of YAML as the library writes it, lists and tables written inline
+// marshal encodes value using the YAML library with flow style for containers.
 func marshal(value any) (string, error) {
 	var node yaml.Node
 	if err := node.Encode(value); err != nil {
@@ -1011,10 +975,7 @@ func yamlFloat(n float64) string {
 	return strconv.FormatFloat(n, 'g', -1, 64)
 }
 
-// Whether YAML writes the text as it is, with no quotes, and reads it back as the same text: text YAML takes for text and not for a number,
-// a date, a toggle or nothing, that starts with no character YAML gives a meaning there, holds no colon before a space or at its end and no
-// # after a space, has no space at either end, and holds only characters YAML prints as they are on one line. Any other text is left to the
-// library
+// plain reports whether text can be emitted unquoted as a single-line plain YAML scalar without ambiguity.
 func plain(text string) bool {
 	if text == "" || text[len(text)-1] == ' ' || !utf8.ValidString(text) {
 		return false

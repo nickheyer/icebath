@@ -24,36 +24,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is the most bytes icebath puts in one Teams message, under Teams' documented 28 KB limit for a whole message. The host
-// splits a longer reply into several messages.
+// messageLimit caps a single Teams message below Teams' documented 28 KB limit; longer replies are split by the host.
 const messageLimit = 20000
 
-// Longest a call of a service of Microsoft's may take
+// callLimit bounds the duration of a Microsoft API request.
 const callLimit = 60 * time.Second
 
-// Largest post of Teams' that is read
+// maxPost bounds the incoming Teams webhook request body size.
 const maxPost = 4 << 20
 
-// Who signs the posts of Teams, the app of Microsoft's that posts for Agent 365, and how many organisations' keys are kept at once
+// Bot Framework token issuer, Agent 365 caller app ID, and max cached tenant JWKS sets.
 const (
 	frameworkIssuer = "https://api.botframework.com"
 	agentPlatform   = "5a807f24-c9de-44ee-a3a7-329e88a00ffc"
 	mostTenants     = 100
 )
 
-// How many of the bot's own messages are remembered, so an answer to one is known as such
+// mostSent bounds the recent outgoing activity IDs remembered for reply-mention detection.
 const mostSent = 500
 
-// Hosts of Microsoft's that the bot's token is sent to
+// serviceHosts lists Microsoft Bot Framework service hosts allowed to receive the bot's bearer token.
 var serviceHosts = []string{"smba.trafficmanager.net", "smba.infra.gov.teams.microsoft.us"}
 
-const hint = "You are in Microsoft Teams. Markdown is shown: bold, italic, struck text, links, lists, quotes, code and blocks of code. " +
-	"Headings become bold lines and tables are shown as a block of plain text. To send a file, put MEDIA:/absolute/path on its own " +
-	"line: images show in the chat, and other files are offered to the user in a chat with one person and put into a channel's " +
-	"files."
+const hint = "You are in Microsoft Teams. Markdown is supported: bold, italic, strikethrough, links, lists, quotes, inline code, and code blocks. " +
+	"Headings render as bold lines and tables render as plain text blocks. To send a file, put MEDIA:/absolute/path on its own " +
+	"line: images display inline, and other files are offered via consent in direct chats or uploaded to channel files."
 
-// Markdown as Teams shows it, which reads Markdown itself and has neither headings nor tables: a heading is a bold line, a table a
-// block of plain text, and everything else goes as it was written
+// dialect formats Markdown for Teams, turning headings into bold lines and tables into plain text blocks.
 var dialect = markup.Dialect{Markdown: true, Heading: func(_ int, text string) string { return "**" + text + "**" }}
 
 func Register(registry *gateway.Registry) {
@@ -66,8 +63,7 @@ func Register(registry *gateway.Registry) {
 		Render:  func(markdown string) string { return markup.Render(markdown, dialect) },
 		Buttons: true,
 		Hint:    hint,
-		// A chat of Teams has a colon in its id, so the thread of an address is the number after its last colon, which is the id of
-		// the message a thread of a channel hangs under
+		// Channel thread addresses append :<rootMessageID> after the conversation ID, which itself contains colons.
 		Address: func(address string) gateway.Chat {
 			at := strings.LastIndexByte(address, ':')
 			if at > 0 && at < len(address)-1 && strings.Trim(address[at+1:], "0123456789") == "" && strings.Contains(address[:at], ":") {
@@ -80,7 +76,7 @@ func Register(registry *gateway.Registry) {
 			return strings.TrimSpace(cfg.GetString(teamsconfig.ClientID)) != "" && strings.TrimSpace(cfg.GetString(teamsconfig.ClientSecret)) != ""
 		},
 		Connect: connect,
-		// The bot's app registration, which Microsoft Graph takes too where the organisation granted it Graph's permissions
+		// Expose the app credentials so Microsoft Graph integrations can reuse them when tenant permissions allow.
 		SignIn: func(cfg *config.Config) (gateway.SignIn, bool) {
 			client, secret := strings.TrimSpace(cfg.GetString(teamsconfig.ClientID)), strings.TrimSpace(cfg.GetString(teamsconfig.ClientSecret))
 			if client == "" || secret == "" {
@@ -92,46 +88,44 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A chat the bot heard from, with what it takes to write there
+// conversation stores metadata for a seen Teams chat so outbound messages survive restarts.
 type conversation struct {
-	// Address of the service the chat is written through
 	Service string `json:"service"`
 	Kind    string `json:"kind"`
 	Title   string `json:"title,omitempty"`
-	// Organisation the chat is in, and for a channel the team it belongs to
-	Tenant string `json:"tenant,omitempty"`
-	Team   string `json:"team,omitempty"`
-	// For a user named by the id of their organisation's, the chat that was opened with them
+	Tenant  string `json:"tenant,omitempty"`
+	Team    string `json:"team,omitempty"`
+	// Opened stores the 1:1 conversation ID created for a user referenced by AAD object ID.
 	Opened string `json:"opened,omitempty"`
 }
 
-// A profile's bot in Teams
+// bot manages a profile's Microsoft Teams Bot Framework connection.
 type bot struct {
 	link                      *gateway.Link
 	app, secret, tenant       string
 	login, service, graphBase string
 	client                    *http.Client
-	// Token the bot writes with, and the one it puts files into the folders of channels with
+	// Bearer token providers for Bot Framework and Microsoft Graph.
 	token, graph *wire.Token
-	// Keys Teams signs its posts with, and those of the organisations whose posts come through Agent 365
+	// JWKS verifier for Bot Framework tokens; tenant-specific keys are cached for Agent 365 requests.
 	keys    *wire.Keys
 	address string
 
 	mu      sync.Mutex
 	tenants map[string]*wire.Keys
 	order   []string
-	// Chats the bot heard from, kept in the profile's folder so they can be written to after a restart
+	// Known conversations persisted in the profile directory.
 	chats map[string]conversation
-	// What Teams calls the bot, learned from the posts it gets
+	// Bot display name learned from incoming activities.
 	name string
-	// The bot's own messages of late
+	// Recent outgoing activity IDs for detecting replies to the bot.
 	sent  map[string]bool
 	sends []string
-	// Files offered to a person that wait for their yes, by the word the offer carries
+	// Pending direct-chat file consent offers keyed by offer token.
 	offers map[string]offer
 }
 
-// Signs the bot in, which says whether Microsoft takes the app's secret, and takes Teams' posts on the address the settings name
+// connect authenticates the Teams bot, loads saved conversations, and starts the webhook listener.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	b := &bot{link: link, app: strings.TrimSpace(cfg.GetString(teamsconfig.ClientID)),
@@ -148,16 +142,16 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	}}
 	b.graph = &wire.Token{Fetch: func(ctx context.Context) (string, time.Duration, error) {
 		if b.tenant == "" {
-			return "", 0, errors.New("The bot has no organisation set for signing in to files. Set Organisation in /settings teams.")
+			return "", 0, errors.New("No tenant ID is configured for file uploads. Set Tenant ID in /settings teams.")
 		}
 		return b.signIn(ctx, b.tenant, "https://graph.microsoft.com/.default")
 	}}
 	if _, err := b.token.Get(ctx); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusUnauthorized ||
 			failed.Status == http.StatusBadRequest) {
-			return nil, fmt.Errorf("Microsoft does not take the bot's app id and client secret: %s. Check them in /settings teams.", said(failed))
+			return nil, fmt.Errorf("Microsoft rejected the bot app ID and client secret: %s. Check them in /settings teams.", errorMessage(failed))
 		}
-		return nil, fmt.Errorf("Microsoft can't be reached to sign the bot in: %w. Check that this computer reaches the internet.", err)
+		return nil, fmt.Errorf("Cannot reach Microsoft to sign in: %w. Check your internet connection.", err)
 	}
 	if data, err := os.ReadFile(b.chatsPath()); err == nil {
 		json.Unmarshal(data, &b.chats)
@@ -172,8 +166,8 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return b, nil
 }
 
-// What Microsoft said went wrong, in its own words where it gave any
-func said(failed *wire.Error) string {
+// errorMessage extracts a human-readable error message from a Microsoft OAuth/API error payload.
+func errorMessage(failed *wire.Error) string {
 	var body struct {
 		Description string `json:"error_description"`
 		Error       any    `json:"error"`
@@ -189,7 +183,7 @@ func said(failed *wire.Error) string {
 	return strs.Line(strs.Filled(body.Description, body.Message, text, failed.Error()))
 }
 
-// Asks Microsoft for a token of the app in the organisation, good for the service the scope names
+// signIn requests an OAuth2 client-credentials token for the given tenant and scope.
 func (b *bot) signIn(ctx context.Context, tenant, scope string) (string, time.Duration, error) {
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {b.app}, "client_secret": {b.secret}, "scope": {scope}}
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
@@ -210,7 +204,7 @@ func (b *bot) signIn(ctx context.Context, tenant, scope string) (string, time.Du
 	return granted.Token, time.Duration(granted.Seconds) * time.Second, nil
 }
 
-// File of the profile the chats the bot heard from are kept in
+// chatsPath returns the path to the persisted conversations map.
 func (b *bot) chatsPath() string {
 	return filepath.Join(b.link.Folder(), "conversations.json")
 }
@@ -223,7 +217,7 @@ func (b *bot) Identity() gateway.Person {
 
 func (b *bot) Close() error { return nil }
 
-// Whether an address is one the bot's token may be sent to: a service of Microsoft's over https, or the service the settings name
+// trusted reports whether address is an approved Microsoft service host or the configured ServiceURL.
 func (b *bot) trusted(address string) bool {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Host == "" {
@@ -244,13 +238,12 @@ func (b *bot) trusted(address string) bool {
 	return false
 }
 
-// Checks the token a post carries: signed by Teams for this bot and the service the post names, or by an organisation's own sign-in
-// for Agent 365
+// admit verifies a Bot Framework or Agent 365 bearer JWT against the expected issuer, audience, and serviceUrl.
 func (b *bot) admit(ctx context.Context, token, service string) error {
 	if token == "" {
-		return errors.New("the post has no token")
+		return errors.New("missing authorization token")
 	}
-	// Who the token says signed it tells whose keys it is checked with, and nothing more
+	// Unverified claims are used only to select the matching tenant JWKS endpoint before signature verification.
 	unverified := wire.Peek(token)
 	issuer, tenant := unverified.Text("iss"), unverified.Text("tid")
 	audiences := []string{b.app, "api://" + b.app, "api://botid-" + b.app}
@@ -261,7 +254,7 @@ func (b *bot) admit(ctx context.Context, token, service string) error {
 		}
 		caller := strs.Filled(claims.Text("azp"), claims.Text("appid"))
 		if !claims.For(audiences...) || !strings.EqualFold(caller, agentPlatform) {
-			return errors.New("the token belongs to an app that is not allowed to post here")
+			return errors.New("unauthorized caller application")
 		}
 		return nil
 	}
@@ -270,15 +263,15 @@ func (b *bot) admit(ctx context.Context, token, service string) error {
 		return err
 	}
 	if claims.Text("iss") != frameworkIssuer || !claims.For(audiences...) {
-		return errors.New("the token is not Teams' for this bot")
+		return errors.New("invalid Bot Framework token")
 	}
 	if strings.TrimRight(claims.Text("serviceurl"), "/") != strings.TrimRight(service, "/") {
-		return errors.New("the token is for another service than the post names")
+		return errors.New("token serviceUrl mismatch")
 	}
 	return nil
 }
 
-// The keys an organisation signs with, those of the organisation heard from longest ago dropped past a hundred
+// tenantKeys returns the cached JWKS verifier for tenant, evicting the oldest entry past mostTenants.
 func (b *bot) tenantKeys(tenant string) *wire.Keys {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -294,7 +287,7 @@ func (b *bot) tenantKeys(tenant string) *wire.Keys {
 	return keys
 }
 
-// One thing Teams tells the bot of
+// activity represents an incoming Bot Framework Activity payload.
 type activity struct {
 	Type       string `json:"type"`
 	ID         string `json:"id"`
@@ -348,28 +341,28 @@ type activity struct {
 	Value json.RawMessage `json:"value"`
 }
 
-// Takes one post of Teams', which must carry a token Microsoft signed for this bot, and answers the kinds of post that wait for an answer
+// Posted handles an incoming Teams webhook activity request.
 func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost))
 	var a activity
 	if err != nil || r.Method != http.MethodPost || json.Unmarshal(body, &a) != nil {
-		http.Error(w, "Teams posts here.", http.StatusBadRequest)
+		http.Error(w, "Invalid Teams activity request.", http.StatusBadRequest)
 		return
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
 	if err := b.admit(r.Context(), token, a.ServiceURL); err != nil {
-		b.link.Log().Warn().Err(err).Msg("A post that was not Teams' was turned away")
-		http.Error(w, "The token is not Teams' for this bot.", http.StatusUnauthorized)
+		b.link.Log().Warn().Err(err).Msg("Rejected unauthenticated Teams webhook request")
+		http.Error(w, "Invalid authorization token.", http.StatusUnauthorized)
 		return
 	}
 	if !b.trusted(a.ServiceURL) {
-		b.link.Log().Warn().Str("service", a.ServiceURL).Msg("A post that names a service of nobody known was turned away")
-		http.Error(w, "The service is not a Microsoft service.", http.StatusForbidden)
+		b.link.Log().Warn().Str("service", a.ServiceURL).Msg("Rejected Teams webhook request with untrusted serviceUrl")
+		http.Error(w, "Untrusted serviceUrl.", http.StatusForbidden)
 		return
 	}
 	b.learn(a)
 	answer := b.arrived(a)
-	// A pressed choice of a card waits for a line to show the user. Every other post only for word that it arrived
+	// Adaptive Card invoke requests expect a status message payload; other activities only need 200 OK.
 	if a.Type != "invoke" || a.Name != "adaptiveCard/action" {
 		w.WriteHeader(http.StatusOK)
 		return
@@ -378,7 +371,7 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"statusCode": 200, "type": "application/vnd.microsoft.activity.message", "value": answer})
 }
 
-// The chat a post came from: its id without the message a thread hangs under, and that message
+// place extracts the gateway.Chat identifier, kind, and channel thread ID from activity.
 func place(a activity) gateway.Chat {
 	id, thread, _ := strings.Cut(a.Conversation.ID, ";messageid=")
 	out := gateway.Chat{ID: id, Kind: gateway.Direct, Title: a.Conversation.Name}
@@ -392,14 +385,14 @@ func place(a activity) gateway.Chat {
 	return out
 }
 
-// Remembers the chat a post came from and what Teams calls the bot there
+// learn records conversation metadata and the bot's display name from an incoming activity.
 func (b *bot) learn(a activity) {
 	if a.Conversation.ID == "" {
 		return
 	}
 	chat := place(a)
 	b.mu.Lock()
-	// A post that leaves out what an earlier one said of the chat takes nothing of it away
+	// Preserve existing metadata fields when an activity omits them.
 	before := b.chats[chat.ID]
 	known := conversation{Service: a.ServiceURL, Kind: chat.Kind, Title: strs.Filled(chat.Title, before.Title),
 		Team: strs.Filled(a.ChannelData.Team.ID, before.Team), Tenant: strs.Filled(a.Conversation.Tenant, a.ChannelData.Tenant.ID, before.Tenant),
@@ -414,15 +407,15 @@ func (b *bot) learn(a activity) {
 	b.mu.Unlock()
 	if changed {
 		if err := fsx.Write(b.chatsPath(), data, 0o600); err != nil {
-			b.link.Log().Warn().Err(err).Msg("The Teams chat list could not be saved")
+			b.link.Log().Warn().Err(err).Msg("Failed to save Teams conversation list")
 		}
 	}
 }
 
-// Names of the bot in a message, as Teams writes them
+// atTag matches Teams <at>...</at> mention tags.
 var atTag = regexp.MustCompile(`(?s)<at[^>]*>.*?</at>`)
 
-// What a pressed choice of a card carries
+// pressed decodes button callback data from an Adaptive Card submission.
 type pressed struct {
 	Data   string `json:"icebath"`
 	Action struct {
@@ -432,8 +425,7 @@ type pressed struct {
 	} `json:"action"`
 }
 
-// Hands a post to the host: a message as what the user wrote and sent, a pressed choice as a press, and a yes or no to a file the bot
-// offered as the file sent or taken back. What it gives is the line Teams shows the user for a post that waits for an answer
+// arrived dispatches an incoming activity (message, edit, delete, card action, or file consent) to the host.
 func (b *bot) arrived(a activity) string {
 	chat := place(a)
 	from := gateway.Person{ID: strs.Filled(a.From.Object, a.From.ID), Name: a.From.Name, Aliases: []string{a.From.ID}, Bot: a.From.Role == "bot"}
@@ -450,13 +442,12 @@ func (b *bot) arrived(a activity) string {
 	case a.Type == "invoke" && a.Name == "adaptiveCard/action", a.Type == "message" && strs.Filled(press.Data, press.Action.Data.Data) != "":
 		data := strs.Filled(press.Data, press.Action.Data.Data)
 		if data == "" {
-			return "That choice is no longer open."
+			return "That option is no longer available."
 		}
 		b.link.Receive(gateway.Message{ID: strs.Filled(a.ID, strs.Random(12)), Chat: chat, From: from,
 			Press: &gateway.Press{Data: data, Message: a.ReplyTo}})
 		return "Got it."
 	case a.Type == "messageDelete":
-		// A message its writer took back is one that is gone
 		if a.ID != "" {
 			b.link.Receive(gateway.Message{ID: a.ID, Chat: chat, From: from, Withdrawn: true})
 		}
@@ -464,7 +455,6 @@ func (b *bot) arrived(a activity) string {
 	case a.Type != "message" && a.Type != "messageUpdate":
 		return ""
 	}
-	// A message its writer changed, or put back after taking it back, comes as it stands now under the id it had
 	out := gateway.Message{ID: a.ID, Chat: chat, From: from, Mentioned: chat.Kind == gateway.Direct, Edited: a.Type == "messageUpdate"}
 	out.Time, _ = time.Parse(time.RFC3339, a.Timestamp)
 	text := a.Text
@@ -474,14 +464,14 @@ func (b *bot) arrived(a activity) string {
 		}
 		if own[entity.Mentioned.ID] {
 			out.Mentioned = true
-			// The name that calls the bot is no part of what the user asks
+			// Strip mentions of the bot itself from the user prompt.
 			text = strings.ReplaceAll(text, entity.Text, "")
 		} else if strings.HasPrefix(entity.Mentioned.ID, "28:") {
 			out.Others = true
 		}
 	}
 	out.Others = out.Others && !out.Mentioned
-	// A name of someone else stays in the text as the name alone
+	// Replace <at>Name</at> tags for other participants with @Name.
 	out.Text = strings.TrimSpace(atTag.ReplaceAllStringFunc(text, func(tag string) string {
 		open := strings.IndexByte(tag, '>')
 		return "@" + strings.TrimSuffix(tag[open+1:], "</at>")
@@ -508,13 +498,13 @@ func (b *bot) arrived(a activity) string {
 			name := strs.Filled(attachment.Name, strings.TrimSuffix("document."+strings.TrimLeft(info.Type, "."), "."))
 			out.Files = append(out.Files, gateway.File{Kind: gateway.KindOf(name), Name: name, URL: info.URL})
 		case strings.HasPrefix(kind, "application/vnd.microsoft.card"), attachment.ContentURL == "":
-			// The message over again as a page, or a card, neither of which is a file
+			// Skip HTML mirrors and Adaptive Cards, which are not downloadable files.
 		default:
 			file := gateway.File{Kind: gateway.KindOf(attachment.Name), Name: attachment.Name, MIME: attachment.ContentType, URL: attachment.ContentURL}
 			if family, _, _ := strings.Cut(kind, "/"); family == "image" {
 				file.Kind = gateway.Image
 			}
-			// A file kept by the service is read with the bot's token, which the host has none of
+			// Attachments hosted on trusted Bot Framework URLs require the bot's bearer token.
 			if b.trusted(attachment.ContentURL) {
 				file.ID = attachment.ContentURL
 			}
@@ -528,10 +518,10 @@ func (b *bot) arrived(a activity) string {
 	return ""
 }
 
-// Reads the bytes of a file a user sent that the service keeps, which hands it out for the bot's token
+// Fetch downloads a Bot Framework-hosted attachment using the bot's bearer token.
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	if !b.trusted(file.ID) {
-		return nil, errors.New("The file is kept somewhere the bot's token may not be sent.")
+		return nil, errors.New("Untrusted file URL; refusing to send bot token.")
 	}
 	token, err := b.token.Get(ctx)
 	if err != nil {
@@ -548,12 +538,12 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	}
 	if response.StatusCode/100 != 2 {
 		response.Body.Close()
-		return nil, fmt.Errorf("Teams answered %s for the file.", response.Status)
+		return nil, fmt.Errorf("Teams returned %s when downloading the file.", response.Status)
 	}
 	return response.Body, nil
 }
 
-// What the bot knows of a chat it heard from, or of the user the id of their organisation's names
+// Describe returns stored metadata for a conversation ID or AAD user object ID.
 func (b *bot) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	b.mu.Lock()
 	known, ok := b.chats[id]
@@ -564,7 +554,7 @@ func (b *bot) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return gateway.Chat{ID: id, Kind: known.Kind, Title: known.Title, Scope: known.Team}, nil
 }
 
-// The chats the bot heard from
+// Chats returns all known Teams conversations.
 func (b *bot) Chats(context.Context) ([]gateway.Chat, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

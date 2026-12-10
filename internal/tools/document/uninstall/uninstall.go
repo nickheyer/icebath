@@ -15,8 +15,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns the document converter's compiled code cache in this user's cache folder. It is removed with the program, and once
-// more after icebath closes, because an open window can convert a document and fill it again until then.
+// Leftovers returns the document converter's compiled code cache directory for cleanup during uninstall.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := document.Cache()
 	if dir == "" || !fsx.Lexists(dir) {

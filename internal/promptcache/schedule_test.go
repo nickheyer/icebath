@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// An owner that sends nothing and knows every session at generation 0 on no route
+// quietOwner is a no-op Owner stub for scheduler unit tests.
 type quietOwner struct{}
 
 func (quietOwner) Replay(context.Context, string, *provider.Sent, int) (*provider.Response, provider.Route, error) {
@@ -30,7 +30,7 @@ func (quietOwner) Act(string, string) {}
 
 func (quietOwner) Changed(string) {}
 
-// A host with no settings, catalog or knower, which its scheduler alone needs none of
+// scheduling creates a minimal Host for scheduler tests.
 func scheduling(t *testing.T) *Host {
 	t.Helper()
 	h := New(context.Background(), nil, nil, nil, quietOwner{})
@@ -38,10 +38,10 @@ func scheduling(t *testing.T) *Host {
 	return h
 }
 
-// How long a test waits for something that is due now before it gives up: far longer than any pause of a loaded machine
+// patience is the timeout for asynchronous assertions under CI load.
 const patience = 30 * time.Second
 
-// Waits until the condition holds, failing once patience ran out. It returns as soon as the condition holds
+// eventually polls until holds returns true or patience expires.
 func eventually(t *testing.T, what string, holds func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(patience); !holds(); time.Sleep(time.Millisecond) {
@@ -51,7 +51,7 @@ func eventually(t *testing.T, what string, holds func() bool) {
 	}
 }
 
-// Waits for the channel to close or yield, failing once patience ran out
+// arrives waits for a value from ch or fails after patience.
 func arrives[T any](t *testing.T, what string, ch <-chan T) T {
 	t.Helper()
 	select {
@@ -64,7 +64,7 @@ func arrives[T any](t *testing.T, what string, ch <-chan T) T {
 	return zero
 }
 
-// The goroutines of the process running a scheduler loop, and those a scheduler loop started for an action
+// schedulerGoroutines counts active Host.loop goroutines and action goroutines spawned by them.
 func schedulerGoroutines() (loops, actions int) {
 	buf := make([]byte, 1<<20)
 	for {
@@ -86,29 +86,28 @@ func schedulerGoroutines() (loops, actions int) {
 	return loops, actions
 }
 
-// One goroutine schedules every action of a host however many are queued, no action runs before it is due, and the goroutine is gone once
-// the host closed
+// Verify a single scheduler goroutine manages all queued actions and exits on Close.
 func TestTheSchedulerIsOneGoroutine(t *testing.T) {
-	eventually(t, "the end of every earlier host", func() bool { loops, actions := schedulerGoroutines(); return loops == 0 && actions == 0 })
+	eventually(t, "prior host goroutines to exit", func() bool { loops, actions := schedulerGoroutines(); return loops == 0 && actions == 0 })
 	h := New(context.Background(), nil, nil, nil, quietOwner{})
-	// A failure below still ends the host's loop, which the tests after this one count
+	// Ensure Close runs on failure so subsequent goroutine checks stay clean.
 	defer h.Close()
 	far := time.Now().Add(time.Hour)
 	for range 50 {
 		if h.at(far, func(context.Context, *ticket) {}) == nil {
-			t.Fatal("an action was refused before the host closed")
+			t.Fatal("expected at() to succeed before Close")
 		}
 	}
-	// The loop shows in the stacks once it first ran, which a busy machine can put off
-	eventually(t, "one scheduler loop and no action for fifty queued", func() bool {
+	// Wait for the scheduler goroutine to appear in runtime stacks.
+	eventually(t, "one scheduler loop with zero action goroutines", func() bool {
 		loops, actions := schedulerGoroutines()
 		return loops == 1 && actions == 0
 	})
 	h.Close()
-	eventually(t, "the end of the closed host's scheduler", func() bool { loops, actions := schedulerGoroutines(); return loops == 0 && actions == 0 })
+	eventually(t, "scheduler goroutine to exit after Close", func() bool { loops, actions := schedulerGoroutines(); return loops == 0 && actions == 0 })
 }
 
-// The queue holds the earliest action first, whatever order they were queued in
+// Verify the timer heap orders tickets earliest-first regardless of insertion order.
 func TestTheQueueHoldsTheEarliestActionFirst(t *testing.T) {
 	h := scheduling(t)
 	base := time.Now().Add(time.Hour)
@@ -120,12 +119,12 @@ func TestTheQueueHoldsTheEarliestActionFirst(t *testing.T) {
 	for want := 1; want <= 5; want++ {
 		next := heap.Pop(&h.queue).(*ticket)
 		if got := int(next.when.Sub(base) / time.Minute); got != want {
-			t.Fatalf("action %d came out of the queue where %d was due first", got, want)
+			t.Fatalf("popped action %d, want %d", got, want)
 		}
 	}
 }
 
-// Each action fires once and never before its due moment; one already due fires at once, ahead of the timer set for a later one
+// Verify actions never fire early and overdue actions dispatch immediately ahead of future timers.
 func TestActionsFireNeverBeforeTheirDueTime(t *testing.T) {
 	h := scheduling(t)
 	start := time.Now()
@@ -138,48 +137,47 @@ func TestActionsFireNeverBeforeTheirDueTime(t *testing.T) {
 		h.at(when, func(_ context.Context, _ *ticket) { got <- fired{when: when, at: time.Now()} })
 	}
 	for range 3 {
-		if f := arrives(t, "a due action", got); f.at.Before(f.when) {
-			t.Fatalf("an action fired %s before its time", f.when.Sub(f.at))
+		if f := arrives(t, "due action", got); f.at.Before(f.when) {
+			t.Fatalf("action fired %s early", f.when.Sub(f.at))
 		}
 	}
 	later := make(chan struct{})
 	h.at(time.Now().Add(time.Hour), func(context.Context, *ticket) { close(later) })
 	now := make(chan struct{})
 	h.at(time.Now().Add(-time.Minute), func(context.Context, *ticket) { close(now) })
-	arrives(t, "the action already due", now)
+	arrives(t, "overdue action", now)
 	select {
 	case <-later:
-		t.Fatal("an action an hour away fired")
+		t.Fatal("future action fired prematurely")
 	default:
 	}
 }
 
-// An action taken out of the queue is gone from it, and one that fired can no longer be taken out
+// Verify drop removes pending tickets and returns false once already dropped or fired.
 func TestADroppedActionLeavesTheQueue(t *testing.T) {
 	h := scheduling(t)
 	var dropped atomic.Bool
 	queued := h.at(time.Now().Add(time.Hour), func(context.Context, *ticket) { dropped.Store(true) })
 	if !h.drop(queued) || h.drop(queued) || h.drop(nil) {
-		t.Fatal("a queued action could not be dropped once, or was dropped twice")
+		t.Fatal("unexpected drop behavior on queued ticket")
 	}
 	h.timers.Lock()
 	left := len(h.queue)
 	h.timers.Unlock()
 	if left != 0 || queued.index != -1 {
-		t.Fatalf("a dropped action stays in the queue: %d queued", left)
+		t.Fatalf("dropped ticket remained in queue: len=%d index=%d", left, queued.index)
 	}
 	ran := make(chan *ticket, 1)
 	kept := h.at(time.Now().Add(-time.Second), func(_ context.Context, t *ticket) { ran <- t })
-	if fired := arrives(t, "the action left in the queue", ran); fired != kept {
-		t.Fatal("the action that fired is not its own ticket")
+	if fired := arrives(t, "remaining action", ran); fired != kept {
+		t.Fatal("fired ticket did not match scheduled ticket")
 	}
 	if dropped.Load() || h.drop(kept) {
-		t.Fatal("a dropped action fired, or an action that fired was taken out of the queue")
+		t.Fatal("dropped ticket fired or fired ticket was dropped")
 	}
 }
 
-// Close cancels the context of a running action and waits until it returns; the scheduler is gone after it, nothing queued fires, and
-// nothing can be queued
+// Verify Close cancels active actions, waits for completion, stops the scheduler, and rejects new tickets.
 func TestCloseCancelsAndWaitsAndNothingFiresAfter(t *testing.T) {
 	h := New(context.Background(), nil, nil, nil, quietOwner{})
 	started := make(chan struct{})
@@ -192,23 +190,23 @@ func TestCloseCancelsAndWaitsAndNothingFiresAfter(t *testing.T) {
 	})
 	var late atomic.Bool
 	h.at(time.Now().Add(time.Hour), func(context.Context, *ticket) { late.Store(true) })
-	arrives(t, "the start of the due action", started)
+	arrives(t, "running action start", started)
 	h.Close()
 	if !returned.Load() {
-		t.Fatal("Close returned before the running action did")
+		t.Fatal("Close returned before running action finished")
 	}
 	if h.at(time.Now().Add(-time.Second), func(context.Context, *ticket) { late.Store(true) }) != nil {
-		t.Fatal("an action was queued on a closed host")
+		t.Fatal("expected at() to return nil after Close")
 	}
-	eventually(t, "the end of the closed host's scheduler", func() bool { loops, _ := schedulerGoroutines(); return loops == 0 })
+	eventually(t, "scheduler goroutine to exit after Close", func() bool { loops, _ := schedulerGoroutines(); return loops == 0 })
 	if late.Load() {
-		t.Fatal("an action fired after Close")
+		t.Fatal("future action fired after Close")
 	}
-	// Closing again is safe
+	// Close is idempotent.
 	h.Close()
 }
 
-// A chat dropped or closed with its host ends its keep-alives and its edge entry, and its host keeps nothing of it
+// Verify Drop cancels scheduled edge tickets and removes the chat from Host.
 func TestADroppedChatLeavesNothingQueued(t *testing.T) {
 	h := scheduling(t)
 	var wg sync.WaitGroup
@@ -221,7 +219,7 @@ func TestADroppedChatLeavesNothingQueued(t *testing.T) {
 	}
 	wg.Wait()
 	if h.Chat("a") != h.Chat("a") {
-		t.Fatal("a session's chat is made twice")
+		t.Fatal("Host.Chat returned different instances for same session")
 	}
 	c := h.Chat("b")
 	c.mu.Lock()
@@ -232,9 +230,9 @@ func TestADroppedChatLeavesNothingQueued(t *testing.T) {
 	queued := len(h.queue)
 	h.timers.Unlock()
 	if queued != 0 {
-		t.Fatalf("a dropped chat leaves %d actions queued", queued)
+		t.Fatalf("dropped chat left %d queued actions", queued)
 	}
 	if h.Chat("b") == c {
-		t.Fatal("a dropped chat is handed out again")
+		t.Fatal("expected new Chat instance after Drop")
 	}
 }

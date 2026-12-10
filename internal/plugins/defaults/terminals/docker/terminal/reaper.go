@@ -18,23 +18,22 @@ import (
 )
 
 const (
-	// Label of every container icebath makes, and the labels it finds them again by
+	// Container labels applied by icebath for lookup and matching.
 	agentLabel       = "icebath-agent"
 	taskLabel        = "icebath-task-id"
 	profileLabel     = "icebath-profile"
 	egressLabel      = "icebath-egress"
 	environmentLabel = "icebath-environment"
-	// Digest of the host folder a persistent container serves one workspace of, which stops rather than goes when idle
+	// Label storing the workspace path digest for persistent idle containers.
 	workspaceLabel = "icebath-workspace"
 )
 
-// Task of a container serving one workspace, ending in the digest of its folder
+// Matches task IDs scoped to a specific workspace.
 var workspaceTask = regexp.MustCompile(`:ws:([0-9a-f]{16})$`)
 
 var workspaceDigest = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// Removes the exited containers of the profile left by earlier runs, once per profile and run, unless the setting keeps them. Those that
-// sat stopped for less than twice the idle limit, and stopped workspace containers waiting for their sessions, stay
+// reap removes old exited containers for the profile once per run, preserving recently stopped and idle workspace containers.
 func (r *registrant) reap(ctx context.Context, cfg *config.Config, docker engine, shared string) {
 	if !cfg.GetBool(dockerconfig.OrphanReaper) {
 		return
@@ -49,7 +48,7 @@ func (r *registrant) reap(ctx context.Context, cfg *config.Config, docker engine
 	r.mu.Unlock()
 	maxAge := 2 * max(cfg.GetDuration(terminalconfig.Lifetime), time.Minute)
 	if removed := r.reapOrphans(ctx, cfg, docker, maxAge, profile); removed > 0 {
-		// The shared name is said as the settings write it rather than as the label made of it
+		// Log the unexpanded shared key rather than its label hash.
 		record := log.Info().Int("count", removed).Str("profile", cfg.Profile())
 		if shared != "" {
 			record = record.Str("shared", terminal.Written(cfg, dockerconfig.SharedContainerKey))
@@ -95,7 +94,7 @@ func (r *registrant) reapOrphans(ctx context.Context, cfg *config.Config, docker
 	return removed
 }
 
-// When a stopped container finished, false when docker can't say
+// finishedAt parses the container's State.FinishedAt timestamp.
 func finishedAt(ctx context.Context, docker engine, id string) (time.Time, bool) {
 	captured := docker.query(ctx, 10*time.Second, "orphan reaper docker inspect failed", "", "inspect", "--format", "{{.State.FinishedAt}}", id)
 	if captured == nil || captured.Code != 0 {
@@ -113,14 +112,14 @@ func finishedAt(ctx context.Context, docker engine, id string) (time.Time, bool)
 	return finished, true
 }
 
-// Whether a stopped container is a workspace's, kept for its sessions to start again
+// idleWorkspace reports whether a container is a persistent workspace container kept for reuse.
 func idleWorkspace(ctx context.Context, docker engine, id string) bool {
 	captured := docker.query(ctx, 10*time.Second, "orphan reaper docker inspect failed", "", "inspect", "--format",
 		`{{index .Config.Labels "`+workspaceLabel+`"}}`, id)
 	return captured != nil && captured.Code == 0 && workspaceDigest.MatchString(strings.TrimSpace(captured.Stdout))
 }
 
-// Key the persistent container of the sessions working in a folder is kept under, by a digest of the folder it resolves to
+// workspaceKey returns a deterministic task key for a workspace directory.
 func workspaceKey(dir string) string {
 	sum := sha256.Sum256([]byte(fsx.Written(dir)))
 	return "default:ws:" + hex.EncodeToString(sum[:])[:16]

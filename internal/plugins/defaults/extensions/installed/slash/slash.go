@@ -1,4 +1,4 @@
-// Slash commands of the extensions of a profile: the prompts their manifests ship, sent to the agent, and the commands their code registers
+// Package slash registers slash commands from profile extensions (manifest prompt templates and extension-implemented handlers).
 package slash
 
 import (
@@ -13,12 +13,12 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Kind of the commands of extensions, as a call names it
+// kind is the extension protocol identifier for slash commands.
 var kind = extensions.KindOf(&protocolv1.Command{})
 
 type commands struct {
 	host *extensions.Extensions
-	// What takes the prompt of a command into its session as the user's next message
+	// sessions submits prompt-command text as a user message in the active session.
 	sessions *skills.Registry
 }
 
@@ -27,9 +27,7 @@ func Register(registry *slash.Registry, kinds *extensions.Registry, sessions *sk
 	registry.Register(commands{host: kinds.Host(), sessions: sessions})
 }
 
-// Commands of the extensions of the profile, those whose code runs started first, then those of the extensions of projects that run, each
-// of the sessions working in its project alone. In the sessions of a project whose extension stands in place of the profile's of its
-// name, the profile's commands of that extension run the project's of their names, and those it lacks are told absent
+// Commands returns slash commands from enabled profile extensions and project extensions.
 func (c commands) Commands(cfg *config.Config) []slash.Command {
 	all, merged := c.placed(cfg)
 	standIns := c.standIns(cfg)
@@ -44,15 +42,13 @@ func (c commands) Commands(cfg *config.Config) []slash.Command {
 			out = append(out, standing(run(guest, item), guest.Extension().Name, standIns[guest.Extension().Name], all))
 		}
 	}
-	// One of a name another command holds is left out where the registry lists them, and the profile's command of its extension runs it in
-	// the sessions where that extension stands in place of the profile's
+	// Duplicate command names are deduplicated by the registry, and profile commands handle project overrides via standing.
 	return append(out, merged...)
 }
 
-// Command that sends the agent a prompt the manifest ships, what follows the command put where the prompt says $ARGUMENTS, otherwise after
-// it
+// prompt builds a slash command that submits a manifest prompt template with $ARGUMENTS expansion.
 func (c commands) prompt(e *extensions.Extension, command extensions.PromptCommand) slash.Command {
-	return slash.Command{Name: command.Name, Usage: "[what to add]", Help: cmp.Or(command.About, "Send the agent a prompt from "+e.Title()),
+	return slash.Command{Name: command.Name, Usage: "[arguments]", Help: cmp.Or(command.About, "Send the agent a prompt from "+e.Title()),
 		Extra: true, Run: func(ctx context.Context, call *slash.Call) (string, error) {
 			text := strings.ReplaceAll(command.Prompt, "$ARGUMENTS", call.Argument)
 			if !strings.Contains(command.Prompt, "$ARGUMENTS") && strings.TrimSpace(call.Argument) != "" {
@@ -62,7 +58,7 @@ func (c commands) prompt(e *extensions.Extension, command extensions.PromptComma
 		}}
 }
 
-// Command the code of an extension runs, in the folder the session works in
+// run builds a slash command backed by an extension RPC handler.
 func run(guest *extensions.Guest, item extensions.Item[*protocolv1.Command]) slash.Command {
 	spec := item.Spec
 	return slash.Command{Name: cmp.Or(spec.GetName(), item.Key), Aliases: spec.GetAliases(), Usage: spec.GetUsage(),

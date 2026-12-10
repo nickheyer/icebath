@@ -3,60 +3,60 @@ syntax = "proto3";
 package icebath.peers.v1;
 
 service PeersService {
-  // The peers of the profile, by name
+  // Lists configured peers for the profile, sorted by name.
   rpc List(ListRequest) returns (ListResponse);
-  // Adds a peer, or changes the one of its name, and keeps its key
+  // Creates or updates a peer entry and stores its API key.
   rpc Save(SaveRequest) returns (SaveResponse);
-  // Takes a peer out of the registry of the profile with its key
+  // Removes a peer and its stored key from the profile.
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Asks a peer what it is and whether it takes the key kept for it
+  // Checks peer connectivity, version, and API key validity.
   rpc Check(CheckRequest) returns (CheckResponse);
-  // Starts a run at a peer that answers a text, and leaves it going
+  // Starts an asynchronous prompt run on a peer.
   rpc Run(RunRequest) returns (RunResponse);
-  // How a run at a peer stands
+  // Returns the current status of a peer run.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Stops a run at a peer
+  // Cancels an active run on a peer.
   rpc Stop(StopRequest) returns (StopResponse);
-  // Runs words of /peers and gives what they answered
+  // Executes a /peers CLI subcommand and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
-// Another icebath the profile reaches over its HTTP API, by the name the profile gives it
+// Remote icebath instance reachable over HTTP.
 message Peer {
   string name = 1;
-  // Address of its server
+  // Base server URL.
   string url = 2;
-  // Profile there the peer stands for, empty for the one its server runs on
+  // Remote profile name. Uses the server default when empty.
   string profile = 3;
   string note = 4;
-  // A key is kept for it, and the variable of the profile's .env it is kept in
+  // True if an API key is stored, plus the profile .env variable name.
   bool keyed = 5;
   string variable = 6;
-  // What of icebath counts on it, each in words a user reads, such as a room shared with it
+  // Human-readable list of local features depending on this peer (e.g., shared rooms).
   repeated string needs = 7;
 }
 
 message ListRequest {
-  // Profile asking, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
 }
 
 message ListResponse {
   repeated Peer peers = 1;
-  // Address other icebaths reach this one at, empty when none is set
+  // Public URL where peers reach this instance, or empty if unset.
   string reached_at = 2;
 }
 
 message SaveRequest {
   string profile = 1;
   Peer peer = 2;
-  // Key the profile there takes, the one kept when empty
+  // API key for the remote profile. Preserves the existing key when empty.
   string key = 3;
 }
 
 message SaveResponse {
   Peer peer = 1;
-  // It was added rather than changed
+  // True if a new peer was created rather than updated.
   bool added = 2;
 }
 
@@ -69,35 +69,35 @@ message RemoveResponse {}
 
 message CheckRequest {
   string profile = 1;
-  // Name of the peer, and the profile there after a slash where it is not the peer's own
+  // Peer name, optionally followed by "/<profile>" to override the peer's default profile.
   string target = 2;
 }
 
 message CheckResponse {
-  // It answered, and took the key kept for it
+  // Reachability and authentication check results.
   bool reached = 1;
   bool keyed = 2;
-  // Version of icebath it runs, and the profile its key is of
+  // Remote icebath version and authenticated profile name.
   string version = 3;
   string profile = 4;
-  // What the features of this icebath do with a peer that it serves, and what it does not, each in their words
+  // Supported and missing capabilities reported for this peer.
   repeated string serves = 5;
   repeated string lacks = 6;
-  // Milliseconds it took to answer
+  // Round-trip latency in milliseconds.
   int64 took = 7;
-  // Why it could not be reached or refused the key, empty when it took it
+  // Error message if unreachable or unauthorized, or empty on success.
   string problem = 8;
 }
 
 message RunRequest {
   string profile = 1;
-  // Name of the peer, and the profile there after a slash where it is not the peer's own
+  // Peer name, optionally followed by "/<profile>" to override the peer's default profile.
   string target = 2;
-  // What the run answers
+  // Prompt text for the run.
   string text = 3;
-  // Idempotency-Key of the run: the same key again gives the run it started. One is made when empty
+  // Idempotency key for deduplicating retries. Generated when empty.
   string key = 4;
-  // Session of the peer the run answers in, one made for it when empty
+  // Target session ID on the peer. Creates a new session when empty.
   string session = 5;
 }
 
@@ -106,9 +106,9 @@ message RunResponse {
   string status = 2;
   string session = 3;
   string key = 4;
-  // The key started that run before
+  // True if this response replays an earlier run with the same idempotency key.
   bool replayed = 5;
-  // The peer keeps its replay across a restart
+  // True if the peer persists idempotency state across restarts.
   bool durable = 6;
 }
 
@@ -118,16 +118,16 @@ message StatusRequest {
   string run = 3;
 }
 
-// How a run of a peer stands
+// Current status of a remote peer run.
 message Standing {
   string run = 1;
-  // queued, running, waiting_for_approval, stopping, completed, failed or cancelled
+  // Run state: "queued", "running", "waiting_for_approval", "stopping", "completed", "failed", or "cancelled".
   string status = 2;
   string session = 3;
-  // What it answered once it ended, and why it failed
+  // Final response text and failure error message.
   string output = 4;
   string error = 5;
-  // Approvals it waits on
+  // Number of pending approval requests.
   int32 waiting = 6;
 }
 
@@ -147,13 +147,13 @@ message StopResponse {
 
 message CommandRequest {
   string profile = 1;
-  // What follows /peers
+  // Raw arguments following /peers.
   string words = 2;
 }
 
 message CommandResponse {
-  // The words ran, rather than being refused
+  // True if the command succeeded.
   bool ok = 1;
-  // What they answered, or why they did not run
+  // Command output or error message.
   string output = 2;
 }

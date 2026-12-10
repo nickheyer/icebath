@@ -23,15 +23,15 @@ const (
 
 type CompleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the session runs on, the one of the terminal for none
+	// Target profile name; defaults to the terminal's active profile if empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session the prompt is of, empty for a window whose session is not made yet
+	// Target session ID, or empty for a new unsaved session.
 	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Word typed, from its @ to the cursor, such as @file:src/ma
+	// Partial token from "@" to the cursor, such as "@file:src/ma".
 	Word string `protobuf:"bytes,3,opt,name=word,proto3" json:"word,omitempty"`
-	// Folder the session works in, read when the server knows no session of the id
+	// Working directory path used when session_id is unknown to the server.
 	Directory string `protobuf:"bytes,4,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Most offers, 30 for none
+	// Maximum number of completion suggestions; defaults to 30 when zero.
 	Limit         int32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -102,14 +102,14 @@ func (x *CompleteRequest) GetLimit() int32 {
 	return 0
 }
 
-// One completion of the word
+// Single autocomplete candidate for an @-reference token.
 type Offer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Text that replaces the word, such as @file:src/main.go
+	// Replacement text inserted for the token, such as "@file:src/main.go".
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// What the row shows, the text when empty
+	// Display label in the completion list; defaults to text if empty.
 	Display string `protobuf:"bytes,2,opt,name=display,proto3" json:"display,omitempty"`
-	// What is shown beside it, such as a size or the subject of a commit
+	// Secondary metadata shown alongside the label, such as file size or commit subject.
 	Meta          string `protobuf:"bytes,3,opt,name=meta,proto3" json:"meta,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -254,18 +254,18 @@ func (x *PrefixesRequest) GetProfile() string {
 	return ""
 }
 
-// A prefix a message reads
+// Supported @-reference prefix definition.
 type Prefix struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Word after the @, such as file
+	// Prefix identifier following "@", such as "file".
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// What a reference with it attaches
+	// Description of the context attached by this reference.
 	About string `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
-	// The prefix as a user types it, such as @git:5
+	// Example typed syntax, such as "@git:5".
 	Written string `protobuf:"bytes,3,opt,name=written,proto3" json:"written,omitempty"`
-	// Written alone, with no value after a colon
+	// True if used standalone without a colon-separated value.
 	Bare bool `protobuf:"varint,4,opt,name=bare,proto3" json:"bare,omitempty"`
-	// What brings it, such as icebath or the extension jira
+	// Source providing the prefix, such as "icebath" or an extension name.
 	From          string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -339,7 +339,7 @@ func (x *Prefix) GetFrom() string {
 type PrefixesResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Prefixes []*Prefix              `protobuf:"bytes,1,rep,name=prefixes,proto3" json:"prefixes,omitempty"`
-	// The settings let messages of the profile attach with @
+	// Indicates whether @-reference expansion is enabled in profile settings.
 	Enabled       bool `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

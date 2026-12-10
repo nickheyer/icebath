@@ -1,10 +1,9 @@
-# Turkish words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "Katalog okunabilir bir YAML değil: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "Katalog her metni kendi sözcükleriyle eşleştirir, %d. satır ise başka bir şey içeriyor."
-"%q is in the catalog twice, the second time on line %d.": "%q katalogda iki kez var, ikincisi %d. satırda."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "%d. satır %q metnine %q adlı bir biçim veriyor, oysa çoğulun yalnızca zero, one, two, few, many ve other biçimleri vardır ve her birinin kendi sözcükleri olur."
-"%q on line %d has no words for other, which every plural needs.": "%[2]d. satırdaki %[1]q için other sözcükleri yok, her çoğul buna ihtiyaç duyar."
-"%q on line %d holds neither words nor the forms of a plural.": "%[2]d. satırdaki %[1]q ne sözcük ne de çoğul biçimleri içeriyor."
+"The catalog is not valid YAML: %w": "Katalog geçerli YAML değil: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "Katalog bir YAML eşlemesi olmalıdır, ancak %d. satır değildir."
+"Duplicate catalog key %q on line %d.": "Yinelenen katalog anahtarı %q (%d. satır)."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "%d. satırda %q girdisi için geçersiz çoğul biçimi: %q. Geçerli biçimler: zero, one, two, few, many ve other."
+"Plural entry %q on line %d is missing the required 'other' form.": "%[2]d. satırdaki %[1]q çoğul girdisinde gerekli 'other' biçimi eksik."
+"Entry %q on line %d must be a string or a plural-form mapping.": "%[2]d. satırdaki %[1]q girdisi bir metin veya çoğul biçim eşlemesi olmalıdır."
 "%s day ⟨plural⟩ %s days":
   one: "%s gün"
   other: "%s gün"

@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// A cut of a pre-tokenizer: the text of each piece and the byte range of the input it stands for
+// cut stores a pre-tokenizer output substring and its input byte span.
 type cut struct {
 	s    string
 	a, b int
@@ -38,7 +38,7 @@ func cuts(t *testing.T, raw string, input string) []cut {
 	return out
 }
 
-// tk-encode's pre_tokenizers tests of the Whitespace, WhitespaceSplit, BertPreTokenizer, Punctuation and Digits components
+// Reference pre-tokenizer cases from tk-encode for Whitespace, WhitespaceSplit, BertPreTokenizer, Punctuation, and Digits.
 func TestPreTokenizersCutAsTheReferenceDoes(t *testing.T) {
 	cases := []struct {
 		raw, input string
@@ -76,7 +76,7 @@ func TestPreTokenizersCutAsTheReferenceDoes(t *testing.T) {
 	}
 }
 
-// tk-encode's normalizers metaspace.rs CASES, read off released tokenizers 0.23.1, with offset the byte the input starts at in its sequence
+// Reference MetaspaceNormalizer cases from tokenizers 0.23.1, where offset is the input's starting byte in the sequence.
 func TestMetaspaceNormalizerWritesTheDelimiterWhereTheReleasedCratePutsIt(t *testing.T) {
 	cases := []struct {
 		scheme string
@@ -114,7 +114,7 @@ func TestMetaspaceNormalizerWritesTheDelimiterWhereTheReleasedCratePutsIt(t *tes
 	}
 }
 
-// tk-encode's strip_accents.rs and utils.rs (Lowercase) tests
+// Reference cases from tk-encode strip_accents.rs and utils.rs (Lowercase).
 func TestStripAccentsAndLowercase(t *testing.T) {
 	strip, err := parser{}.normalizer([]byte(`{"type":"StripAccents"}`))
 	if err != nil {
@@ -137,7 +137,7 @@ func TestStripAccentsAndLowercase(t *testing.T) {
 	}
 }
 
-// A model of a tokenizer.json model object
+// modelOf parses a tokenizer.json model object for testing.
 func modelOf(t *testing.T, raw string) model {
 	t.Helper()
 	m, byteLevel, err := parseModel([]byte(raw))
@@ -150,7 +150,7 @@ func modelOf(t *testing.T, raw string) model {
 	return m
 }
 
-// A byte level model as the pipeline runs it: each word turned into byte level characters first
+// byteLevelModel wraps a model to convert words into byte-level characters before tokenization.
 type byteLevelModel struct{ model }
 
 func (m byteLevelModel) tokenize(word string) ([]tok, error) {
@@ -172,7 +172,7 @@ func ids(t *testing.T, m model, word string) []int {
 
 const hello = `"vocab":{"h":0,"e":1,"l":2,"o":3,"he":4,"hel":5,"hell":6,"hello":7},"merges":[["h","e"],["he","l"],["hel","l"],["hell","o"]]`
 
-// tk-encode's models/bpe/tests.rs: merges, unknown characters dropped, replaced and fused, byte fallback, ignore_merges, affixes
+// Reference BPE cases from tk-encode models/bpe/tests.rs.
 func TestBPEModelMatchesTheReferenceTests(t *testing.T) {
 	plain := modelOf(t, `{"type":"BPE",`+hello+`}`)
 	for word, want := range map[string][]int{"hello": {7}, "hell": {6}, "helo": {5, 3}, "oleh": {3, 2, 1, 0}, "hxe": {4}, "": {}} {
@@ -245,7 +245,7 @@ func TestBPEModelMatchesTheReferenceTests(t *testing.T) {
 	}
 }
 
-// A byte level BPE as tk-encode's tests build one: the 256 bytes at their own ids, more tokens and merges given in raw bytes
+// byteLevelBPE builds a byte-level BPE model from raw-byte tokens and merges for testing.
 func byteLevelBPE(t *testing.T, extra map[string]int, merges [][2]string, more string) model {
 	t.Helper()
 	project := func(s string) string { return newText(s).byteLevel().s }
@@ -276,7 +276,7 @@ func byteLevelBPE(t *testing.T, extra map[string]int, merges [][2]string, more s
 	return modelOf(t, b.String()+`]}`)
 }
 
-// tk-encode's byte_level_merges_raw_bytes and byte_level_ignore_merges_whole_word
+// Reference cases for byte-level merges and ignore_merges on whole words.
 func TestByteLevelBPEMergesRawBytes(t *testing.T) {
 	m := byteLevelBPE(t, map[string]int{"he": 300, " he": 301}, [][2]string{{"h", "e"}, {" ", "he"}}, "")
 	for word, want := range map[string][]int{" he": {301}, "é": {0xC3, 0xA9}, "\x00\x7f": {0x00, 0x7f}, "hé llo": {'h', 0xC3, 0xA9, ' ', 'l', 'l', 'o'}} {
@@ -293,7 +293,7 @@ func TestByteLevelBPEMergesRawBytes(t *testing.T) {
 	}
 }
 
-// tk-encode's models/unigram/tests.rs test_encode and test_encode2, runs of unknown characters fused as the model fuses them
+// Reference Unigram segmentation cases from tk-encode models/unigram/tests.rs.
 func TestUnigramSegmentsAsTheReferenceDoes(t *testing.T) {
 	segments := func(m *unigram, word string) []string {
 		parts, err := m.segment(word)
@@ -343,22 +343,22 @@ func TestUnigramSegmentsAsTheReferenceDoes(t *testing.T) {
 	}
 }
 
-// tokenizers' tk-serialize vendored.rs: a Unigram score read as serde_json reads it lands a bit off the correctly rounded value
+// Verifies serdeFloat matches serde_json's double-rounding behavior from tk-serialize vendored.rs.
 func TestUnigramScoresAreReadAsSerdeJSONReadsThem(t *testing.T) {
 	const literal = "-3.8403830528259277"
 	correct, _ := strconv.ParseFloat(literal, 64)
 	if got := serdeFloat(literal); got == correct {
-		t.Errorf("%s read correctly rounded, which is not what the ids were made with", literal)
+		t.Errorf("%s matched standard float64 parsing instead of serde_json rounding", literal)
 	}
 	for _, simple := range []string{"0", "-1", "2.5", "1e3", "-0.125"} {
 		want, _ := strconv.ParseFloat(simple, 64)
 		if got := serdeFloat(simple); got != want {
-			t.Errorf("%s read as %v", simple, got)
+			t.Errorf("%s parsed as %v, want %v", simple, got, want)
 		}
 	}
 }
 
-// tk-encode's vocab/bucket_added_vocabulary.rs sparse_ids_round_trip: the first added token, raw or normalized
+// Verifies raw and normalized added-token matching with sparse IDs.
 func TestAddedTokensAreFoundWhereTheyStart(t *testing.T) {
 	a := newAdded()
 	if err := a.add([]AddedToken{{ID: 200000, Content: "<|end|>", Special: true}, {ID: 5, Content: "[CLS]", Special: true},
@@ -374,7 +374,7 @@ func TestAddedTokensAreFoundWhereTheyStart(t *testing.T) {
 	}
 }
 
-// The converter's lowering of the BertProcessing and RobertaProcessing components into templates, tokenizers' tk-convert convert.rs
+// Verifies BertProcessing and RobertaProcessing template lowering from tk-convert convert.rs.
 func TestProcessingComponentsFrameAsTheConverterWritesThem(t *testing.T) {
 	doc := func(post string) string {
 		return `{"pre_tokenizer":{"type":"Whitespace"},"post_processor":` + post + `,"model":{"type":"WordLevel","vocab":{"[CLS]":0,"[SEP]":1,"a":2,"b":3},"unk_token":"[CLS]"}}`
@@ -409,7 +409,7 @@ func TestProcessingComponentsFrameAsTheConverterWritesThem(t *testing.T) {
 	}
 }
 
-// Encoding::truncate of tk-encode's utils/truncation.rs: parts of max ids each, every one after the first opening with the stride ids before it
+// Verifies right and left truncation with stride overlap matching tk-encode utils/truncation.rs.
 func TestTruncationKeepsWhatOverflowsWithItsStride(t *testing.T) {
 	e := plain([]int{1, 2, 3, 4, 5, 6, 7}, nil)
 	if err := e.truncate(3, 1, false); err != nil {
@@ -432,8 +432,7 @@ func TestTruncationKeepsWhatOverflowsWithItsStride(t *testing.T) {
 	}
 }
 
-// alpha's pkg/tokenizers load_test.go: tokenizer.json is preferred to other files, and the settings' tokens are added in order from the
-// next free id, as transformers' fast tokenizer adds a config's added_tokens_decoder
+// Verifies Load prefers tokenizer.json and assigns sequential IDs to config added_tokens_decoder entries.
 func TestLoadPrefersTokenizerJSONAndAddsDeclaredTokens(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) {
@@ -458,7 +457,7 @@ func TestLoadPrefersTokenizerJSONAndAddsDeclaredTokens(t *testing.T) {
 	}
 }
 
-// alpha's load_test.go: a snapshot of no tokenizer file says which files are read
+// Verifies Load reports supported formats when no tokenizer files exist in the snapshot.
 func TestLoadNamesTheFormatsWhenASnapshotShipsNone(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "tokenizer_config.json"), []byte(`{"tokenizer_class":"TokenizerA"}`), 0o644); err != nil {
@@ -469,7 +468,7 @@ func TestLoadNamesTheFormatsWhenASnapshotShipsNone(t *testing.T) {
 	}
 }
 
-// A GGUF header as ggml's docs/gguf.md lays it out reads back key for key
+// Verifies ReadGGUF parses standard GGUF header metadata.
 func TestGGUFHeaderReads(t *testing.T) {
 	var b bytes.Buffer
 	b.WriteString("GGUF")
@@ -502,7 +501,7 @@ func TestGGUFHeaderReads(t *testing.T) {
 	}
 }
 
-// A GGUF file written key by key, as ggml's docs/gguf.md lays it out
+// ggufFile builds synthetic GGUF header streams for testing.
 type ggufFile struct {
 	b     bytes.Buffer
 	pairs int
@@ -569,7 +568,7 @@ func (f *ggufFile) read(t *testing.T) *GGUF {
 	return g
 }
 
-// A byte-level vocabulary of a, b, a space and their merges, with a start token of the control type at id 5
+// byteLevelGGUF builds a minimal gpt2 GGUF fixture with an optional add_bos_token flag.
 func byteLevelGGUF(pre string, addBOS *bool) *ggufFile {
 	f := &ggufFile{}
 	f.text("tokenizer.ggml.model", "gpt2")
@@ -586,8 +585,7 @@ func byteLevelGGUF(pre string, addBOS *bool) *ggufFile {
 	return f
 }
 
-// A byte-level GGUF vocabulary is cut by the split rules of the pre-tokenizer the file states, the default rules when it states none, and
-// framed only as the file asks
+// Verifies GGUF byte-level BPE uses the stated pre-tokenizer (or default) and respects add_bos_token.
 func TestGGUFByteLevelVocabularyReadsWhatTheFileStates(t *testing.T) {
 	yes := true
 	for _, tc := range []struct {
@@ -604,18 +602,18 @@ func TestGGUFByteLevelVocabularyReadsWhatTheFileStates(t *testing.T) {
 			t.Errorf("pre %q add_bos %v: %v %v, want %v", tc.pre, tc.addBOS, e.IDs, err, tc.framed)
 		}
 		if role := snapshot.Tokenizer.Roles()["bos"]; role != "<start-a>" {
-			t.Errorf("pre %q: the start token is %q", tc.pre, role)
+			t.Errorf("pre %q: BOS token is %q, want <start-a>", tc.pre, role)
 		}
 		if snapshot.AddBOS != (tc.addBOS != nil && *tc.addBOS) {
 			t.Errorf("pre %q: AddBOS %t", tc.pre, snapshot.AddBOS)
 		}
 	}
 	if _, err := byteLevelGGUF("pre-a", nil).read(t).Tokenizer(); err == nil || !strings.Contains(err.Error(), `"pre-a"`) {
-		t.Errorf("a pre-tokenizer no rules are known for gave %v", err)
+		t.Errorf("expected error for unknown pre-tokenizer, got %v", err)
 	}
 }
 
-// Every split rule of a stated pre-tokenizer compiles
+// Verifies every split regex in ggufPre compiles successfully.
 func TestEveryGGUFPreTokenizerCompiles(t *testing.T) {
 	for stated, pre := range ggufPre {
 		splits := make([]part, 0, len(pre.splits))
@@ -634,7 +632,7 @@ func TestEveryGGUFPreTokenizerCompiles(t *testing.T) {
 	}
 }
 
-// A snapshot folder with the files given
+// snapshotDir writes files into a temporary directory and returns it as a Dir.
 func snapshotDir(t *testing.T, files map[string]string) Dir {
 	t.Helper()
 	dir := t.TempDir()
@@ -646,11 +644,10 @@ func snapshotDir(t *testing.T, files map[string]string) Dir {
 	return Dir(dir)
 }
 
-// The rank file of a, b, a space and ab
+// ranksA defines tiktoken ranks for a, b, space, and ab.
 const ranksA = "YQ== 0\nYg== 1\nIA== 2\nYWI= 3\n"
 
-// The Python tokenizer module of a snapshot with a tiktoken rank file: its split pattern joined from a list, its reserved ids, and a call
-// that passes pat_str on as a keyword argument
+// moduleA is a sample Python tokenizer module defining pat_str, reserved tokens, and chunk/run bounds.
 const moduleA = `import tiktoken
 
 TIKTOKEN_MAX_ENCODE_CHARS = 400_000
@@ -673,7 +670,7 @@ class TokenizerA:
         )
 `
 
-// A tiktoken rank file is cut by the split pattern its snapshot's Python module states, with the ids the module reserves after the ranks
+// Verifies tiktoken rank files read pat_str, reserved IDs, and bounds from the Python tokenizer module.
 func TestRankFileReadsThePatternItsModuleStates(t *testing.T) {
 	config := `{"auto_map":{"AutoTokenizer":["tokenization_a.TokenizerA",null]},"added_tokens_decoder":{"4":{"content":"<|a|>","special":true}}}`
 	snapshot, err := Load(snapshotDir(t, map[string]string{"tiktoken.model": ranksA, "tokenization_a.py": moduleA, "tokenizer_config.json": config}))
@@ -685,20 +682,20 @@ func TestRankFileReadsThePatternItsModuleStates(t *testing.T) {
 		t.Errorf("ab ab encodes as %v %v", e.IDs, err)
 	}
 	if e, err := tok.Encode("<|a|>ab", Options{Specials: true}); err != nil || !slices.Equal(e.IDs, []int{4, 3}) {
-		t.Errorf("the special token and ab encode as %v %v", e.IDs, err)
+		t.Errorf("unexpected encoding for <|a|>ab: %v %v", e.IDs, err)
 	}
 	if tok.Size() != 8 {
-		t.Errorf("%d ids, want the 4 ranks and 4 reserved ids", tok.Size())
+		t.Errorf("got size %d, want 8 (4 ranks + 4 reserved)", tok.Size())
 	}
 	if rt, ok := tok.(*rankTokenizer); !ok || rt.chunk != 400_000 || rt.run != 25_000 {
-		t.Errorf("the module's bounds were read as %+v", tok)
+		t.Errorf("unexpected bounds on rankTokenizer: %+v", tok)
 	}
 	if _, err := Load(snapshotDir(t, map[string]string{"tiktoken.model": ranksA})); err == nil || !strings.Contains(err.Error(), "split pattern") {
-		t.Errorf("a rank file without a module gave %v", err)
+		t.Errorf("expected missing split pattern error, got %v", err)
 	}
 }
 
-// Python string expressions read as Python reads them, and expressions that need running are refused
+// Verifies static Python string expression evaluation and rejection of dynamic expressions.
 func TestPythonStringsReadAsPythonReadsThem(t *testing.T) {
 	for expr, want := range map[string]string{
 		`"a" 'b'`:                   "ab",
@@ -710,25 +707,25 @@ func TestPythonStringsReadAsPythonReadsThem(t *testing.T) {
 		"\"a\" \\\n  \"b\"  # tail": "ab",
 	} {
 		if got, err := pythonString(expr); err != nil || got != want {
-			t.Errorf("%s reads as %q %v, want %q", expr, got, err, want)
+			t.Errorf("%s parsed as %q (err=%v), want %q", expr, got, err, want)
 		}
 	}
 	for _, expr := range []string{`f"a{b}"`, `self.pat_str,`, `"a".upper()`, `"a`} {
 		if got, err := pythonString(expr); err == nil {
-			t.Errorf("%s read as %q", expr, got)
+			t.Errorf("expected error for %s, got %q", expr, got)
 		}
 	}
 }
 
-// A repository's file belongs to its tokenizer snapshot when Load reads it or it is a Python tokenizer module at the top
+// Verifies Wanted and Readable file matching rules.
 func TestWantedFiles(t *testing.T) {
 	for name, want := range map[string]bool{"tokenizer.json": true, "tokenization_a.py": true, "sub/tokenization_a.py": false,
 		"modeling_a.py": false, "config.json": false, "model-a.safetensors": false} {
 		if Wanted(name) != want {
-			t.Errorf("Wanted(%q) is %t", name, !want)
+			t.Errorf("Wanted(%q) = %t, want %t", name, !want, want)
 		}
 	}
 	if !Readable([]string{"vocab.json", "merges.txt"}) || Readable([]string{"vocab.json", "tokenizer_config.json"}) {
-		t.Error("Readable does not match the files Load reads")
+		t.Error("Readable does not match Load's supported files")
 	}
 }

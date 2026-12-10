@@ -27,8 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Labels a user may give every request, by the settings or OTEL_RESOURCE_ATTRIBUTES, each with what a user calls it: a label of
-// another name is never sent
+// resourceNames lists allowed user-configured resource attributes.
 var resourceNames = []config.Option{
 	{Value: "service.name", Title: "Service name", About: "icebath's name in the collector. Default: icebath"},
 	{Value: "service.namespace", Title: "Service group", About: "icebath's service group"},
@@ -40,20 +39,18 @@ var resourceNames = []config.Option{
 	{Value: "k8s.namespace.name", Title: "Kubernetes namespace", About: "The namespace icebath runs in"},
 }
 
-// Labels a user may give, as the settings offer them
+// labelOptions returns the selectable resource attribute options for settings.
 func labelOptions() []config.Option {
 	return slices.Clone(resourceNames)
 }
 
-// What a label a user gave may hold: words of letters, digits and the marks of names and addresses, at most 128
+// safeValue restricts user resource attribute values to safe identifier characters.
 var safeValue = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 
-// Words whose redaction is remembered, the most of them: the words of the code that labels carry are few, and a word past these is checked
-// each time it comes
+// cleanKept caps the cached redaction checks for label values.
 const cleanKept = 4096
 
-// Whether the one redaction of what leaves this computer leaves the text as it is, so it holds no secret, address of mail or number; what
-// it said of a word is remembered, as the same words come with every event
+// clean reports whether text passes shared redaction unchanged, caching results up to cleanKept.
 func (m *Monitoring) clean(text string) bool {
 	m.cleaning.Lock()
 	said, ok := m.cleaned[text]
@@ -70,11 +67,10 @@ func (m *Monitoring) clean(text string) bool {
 	return said
 }
 
-// Bytes of the key ids are made with
+// keySize is the HMAC key length in bytes.
 const keySize = 32
 
-// The key the ids of what a user named are made with: read from the monitoring folder of the settings folder, made there the first time;
-// a key of this process alone when it can't be kept, which the doctor says
+// secret loads or generates the persistent HMAC key for opaque IDs, falling back to an ephemeral key on error.
 func (m *Monitoring) secret() []byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -85,7 +81,7 @@ func (m *Monitoring) secret() []byte {
 	return m.key
 }
 
-// Why the key can't be kept, so the ids change at every start. Empty while it is kept
+// KeyIssue returns any persistence error for the opaque ID key.
 func (m *Monitoring) KeyIssue() string {
 	m.secret()
 	m.mu.Lock()
@@ -93,7 +89,7 @@ func (m *Monitoring) KeyIssue() string {
 	return m.keyIssue
 }
 
-// The key at the path, made and written there when it is missing. One made for this process with why when it can't be read or written
+// loadKey reads the HMAC key from path or generates and saves a new one.
 func loadKey(path string) ([]byte, string, bool) {
 	data, err := os.ReadFile(path)
 	if err == nil && len(data) >= keySize {
@@ -102,29 +98,27 @@ func loadKey(path string) ([]byte, string, bool) {
 	key := make([]byte, keySize)
 	rand.Read(key)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return key, "The key for the ids sent to the collector can't be read, so the ids change on every start: " + err.Error() + ".", true
+		return key, "Cannot read the monitoring ID key, so exported IDs will change on restart: " + err.Error() + ".", true
 	}
 	if err := fsx.Write(path, key, 0o600); err != nil {
-		return key, "The key for the ids sent to the collector can't be saved, so the ids change on every start: " + err.Error() + ".", true
+		return key, "Cannot save the monitoring ID key, so exported IDs will change on restart: " + err.Error() + ".", true
 	}
 	return key, "", true
 }
 
-// The id a thing a user named leaves this computer as, such as a profile or a job: sixteen hex digits of its digest under a key that
-// never leaves, the same for the same thing on this install and saying nothing of it elsewhere
+// Opaque hashes a user-chosen identifier into 16 hex characters using a local-only HMAC key.
 func (m *Monitoring) Opaque(value string) string {
 	mac := hmac.New(sha256.New, m.secret())
 	mac.Write([]byte(value))
 	return hex.EncodeToString(mac.Sum(nil))[:16]
 }
 
-// One label every request carries, of the process it comes from
+// Attribute is a resource key-value pair included on exported telemetry.
 type Attribute struct {
 	Key, Value string
 }
 
-// What every request says of the process it comes from, in the order it is sent, and the labels a user gave that are not sent, each with
-// why
+// Resource returns the ordered process resource attributes and any rejected user attribute warnings.
 func (m *Monitoring) Resource() ([]Attribute, []string) {
 	given, dropped := m.given()
 	version := release()
@@ -153,8 +147,7 @@ func (m *Monitoring) Resource() ([]Attribute, []string) {
 	return attributes, dropped
 }
 
-// The id of this process as the collector names it: of the install, the settings folder and the server, the same from one start to the
-// next. Or of a window, which is one process and starts again each time
+// Instance returns a stable service.instance.id for the server or a per-process ID for windows.
 func (m *Monitoring) Instance() string {
 	of := "instance:" + install.ID() + ":" + m.config.Dir() + ":" + string(m.Purpose())
 	if m.Purpose() != install.Server {
@@ -163,7 +156,7 @@ func (m *Monitoring) Instance() string {
 	return m.Opaque(of)
 }
 
-// Version of this build as the export names it, the marks a label can't hold taken out
+// release formats the build version for resource labels.
 func release() string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -174,7 +167,7 @@ func release() string {
 	}, cmp.Or(install.Running().Shown(), "dev"))
 }
 
-// What supervises this process, one word: systemd, launchd, service, runit, container, or none
+// supervisor returns the process supervisor name (systemd, launchd, service, runit, container, or none).
 func supervisor() string {
 	if kind := install.Supervised().Kind; kind != "" {
 		return kind
@@ -185,8 +178,7 @@ func supervisor() string {
 	return "none"
 }
 
-// The labels a user gave every request, by name, kept to the names allowed and values that are safe words: the settings first, then
-// OTEL_SERVICE_NAME, then OTEL_RESOURCE_ATTRIBUTES. And what was not kept, each in a sentence
+// given collects valid user resource attributes from settings, OTEL_SERVICE_NAME, and OTEL_RESOURCE_ATTRIBUTES, returning rejected entries.
 func (m *Monitoring) given() (map[string]string, []string) {
 	kept, dropped := map[string]string{}, []string{}
 	take := func(name, value, from string) {
@@ -195,11 +187,11 @@ func (m *Monitoring) given() (map[string]string, []string) {
 			return
 		}
 		if !slices.ContainsFunc(resourceNames, func(o config.Option) bool { return o.Value == name }) {
-			dropped = append(dropped, "The label "+name+" of "+from+" is not one that is sent.")
+			dropped = append(dropped, "Label "+name+" from "+from+" is not in the allowed resource attribute list.")
 			return
 		}
 		if !safeValue.MatchString(value) || !m.clean(value) {
-			dropped = append(dropped, "The label "+name+" of "+from+" holds more than a plain word, so it is not sent.")
+			dropped = append(dropped, "Label "+name+" from "+from+" contains disallowed characters or secrets and was skipped.")
 			return
 		}
 		kept[name] = value

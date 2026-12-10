@@ -1,5 +1,4 @@
-// Package pet reads and draws petdex pets: small animated companions kept as a folder holding a pet.json and a sheet of frames, one row
-// of cells for each state a pet is shown in, as petdex.dev publishes them and as /hatch makes them
+// Package pet loads and animates petdex sprite sheets and manifests.
 package pet
 
 import (
@@ -8,29 +7,29 @@ import (
 	"time"
 )
 
-// Pixels of one cell of a sheet
+// Pixel dimensions of a single sprite sheet frame cell.
 const (
 	FrameW = 192
 	FrameH = 208
 )
 
-// Time one frame of an animation is shown before the next
+// Frame is the duration each animation frame is displayed.
 const Frame = 160 * time.Millisecond
 
-// How big a pet is drawn, as a share of the pixels of its sheet: the least, the most and the size it has unless a user sets another
+// Display scale bounds and default scale factor relative to native frame pixel size.
 const (
 	MinScale     = 0.1
 	MaxScale     = 3.0
 	DefaultScale = 0.33
 )
 
-// Columns a pet drawn in text blocks takes at least, and those its full size takes: one for every eight pixels of a cell
+// Terminal column bounds for block-rendered pets (1 column per 8 pixels at full size).
 const (
 	MinCols  = 16
 	fullCols = FrameW / 8
 )
 
-// What a pet is shown doing
+// State identifies a pet animation state.
 type State string
 
 const (
@@ -41,30 +40,28 @@ const (
 	Review  State = "review"
 	Jump    State = "jump"
 	Waiting State = "waiting"
-	// Nothing happened for a while: the first frame of idle, held still
+	// Static first frame of idle, shown after prolonged inactivity.
 	Asleep State = "asleep"
-	// The head turned toward something, one frame for each way it looks, the frame facing front last: what a pet of the second layout of
-	// petdex does at rest while something is worth a look
+	// Directional look-around frames (v2 layout), ending with the front-facing neutral frame.
 	Look State = "look"
 )
 
-// Ways a pet of the second layout looks: 0 up, then on clockwise in steps of 22.5 degrees (4 right, 8 down, 12 left), the frames of rows 9
-// and 10 of its sheet in that order. The way its head turns back to, down toward the user, before it faces front. And the frame of Look
-// that faces front, the neutral frame in row 0, column 6 of the sheet, which a sheet may leave blank
+// Directional look constants: 16 clockwise angles in 22.5-degree steps starting up (rows 9-10),
+// Rest (downward toward the user), and Front (optional neutral frame at row 0, column 6).
 const (
 	Directions = 16
 	Rest       = 8
 	Front      = Directions
 )
 
-// Direction of a vector of the screen in pixels, x to the right and y down, among the ways a pet looks
+// Direction quantizes a screen-space vector (dx right, dy down) into one of the 16 look indices.
 func Direction(dx, dy float64) int {
 	step := 2 * math.Pi / Directions
 	d := int(math.Round(math.Atan2(dx, -dy) / step))
 	return (d%Directions + Directions) % Directions
 }
 
-// Direction a step from one toward another, the shorter way round, the same once there
+// Turn steps from one look direction toward to along the shorter arc, returning from when equal.
 func Turn(from, to int) int {
 	switch diff := ((to-from)%Directions + Directions) % Directions; {
 	case diff == 0:
@@ -75,26 +72,23 @@ func Turn(from, to int) int {
 	return (from + Directions - 1) % Directions
 }
 
-// Every state a pet is shown in, in the order a preview goes through them
+// States lists all previewable pet states in display order.
 var States = []State{Idle, Wave, Run, Failed, Review, Jump, Waiting, Asleep}
 
-// Rows of a sheet of nine rows, the first layout of petdex. The two rows a sheet of eleven adds, its second layout (spriteVersionNumber 2),
-// which hold the sixteen ways the pet looks, Directions in their order, with the neutral frame facing front in row 0, column 6; and the
-// rows of a sheet of eight, the layout of older pets
+// Sheet row layouts: 9-row v1 layout, 2-row v2 directional extension (spriteVersionNumber 2), and 8-row v0 layout.
 var (
 	Rows      = []string{"idle", "running-right", "running-left", "waving", "jumping", "failed", "waiting", "running", "review"}
 	LookRows  = []string{"look-1-8", "look-9-16"}
 	EightRows = []string{"idle", "wave", "run", "failed", "review", "jump", "extra1", "extra2"}
 )
 
-// Rows of a sheet of the second layout of petdex: the nine, then the two of the ways the pet looks
+// lookingRows combines the 9-row v1 layout with the 2 look-around rows.
 var lookingRows = append(slices.Clone(Rows), LookRows...)
 
-// Other names of the rows of a state, in the order they are looked for
+// aliases maps State values to candidate sheet row names in lookup order.
 var aliases = map[State][]string{Wave: {"wave", "waving"}, Jump: {"jump", "jumping"}, Run: {"run", "running"}, Asleep: {"idle"}}
 
-// Layout of a sheet of so many rows: the eleven of the second layout of petdex for eleven or more, its nine for nine or ten, the older
-// eight otherwise
+// Layout returns the row-name slice corresponding to a sheet with rows total rows.
 func Layout(rows int) []string {
 	switch {
 	case rows >= len(lookingRows):
@@ -105,7 +99,7 @@ func Layout(rows int) []string {
 	return EightRows
 }
 
-// Row of a sheet of so many rows that holds the state, the idle row when the sheet has none for it
+// Row returns the row index for state in a sheet with rows total rows, falling back to 0 (idle).
 func Row(state State, rows int) int {
 	layout := Layout(rows)
 	names := aliases[state]
@@ -120,7 +114,7 @@ func Row(state State, rows int) int {
 	return 0
 }
 
-// The size kept between the least and the most, the default for no size at all
+// Clamp constrains scale to [MinScale, MaxScale], returning DefaultScale if zero or NaN.
 func Clamp(scale float64) float64 {
 	if scale == 0 || math.IsNaN(scale) {
 		return DefaultScale
@@ -128,7 +122,7 @@ func Clamp(scale float64) float64 {
 	return max(MinScale, min(MaxScale, scale))
 }
 
-// Columns a pet drawn in text blocks takes: those set when any are, otherwise those the size gives, never fewer than the least
+// Cols returns the column width for a block-rendered pet, using set if positive or deriving from scale.
 func Cols(scale float64, set int) int {
 	if set > 0 {
 		return set

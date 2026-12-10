@@ -22,32 +22,32 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A bot as the roster shows it
+// Roster entry representing a local or peer bot.
 type Bot struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it is addressed by with an @ before it: icebath for the default profile, the name of any other, peer/handle for a bot of a peer
+	// Mention handle: "icebath" for the default profile, profile name for others, or "peer/handle" for peer bots.
 	Handle string `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	// Profile of this icebath that is the bot, empty for a bot of a peer
+	// Local profile name; empty for peer bots.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Peer of the profile it lives on, empty for a bot of this icebath
+	// Peer name hosting the bot; empty for local bots.
 	Peer string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
-	// What a user reads for it: its title, otherwise the display name of its profile, otherwise its handle
+	// Effective display name: title, profile display name, or handle.
 	Name  string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// One line of what it is, as its teammates read it
+	// Single-line role summary visible to teammate bots.
 	Role        string `protobuf:"bytes,6,opt,name=role,proto3" json:"role,omitempty"`
 	Description string `protobuf:"bytes,7,opt,name=description,proto3" json:"description,omitempty"`
-	// The bot of the profile the peer stands for, which the peer's name alone addresses
+	// True if this is the peer's primary bot, addressable by the peer name alone.
 	Own bool `protobuf:"varint,8,opt,name=own,proto3" json:"own,omitempty"`
-	// Its Bot Session is told who its teammates are and may message them
+	// True if the bot session includes teammate awareness and messaging permissions.
 	Teammate bool `protobuf:"varint,9,opt,name=teammate,proto3" json:"teammate,omitempty"`
-	// Its Bot Session, unset before it has one and for a bot of a peer
+	// Active bot session; unset if uninitialized or for peer bots.
 	Chat *Chat `protobuf:"bytes,10,opt,name=chat,proto3" json:"chat,omitempty"`
-	// How its messages stand, unset for a bot of a peer
+	// Current message queue and status; unset for peer bots.
 	Standing *Standing `protobuf:"bytes,11,opt,name=standing,proto3" json:"standing,omitempty"`
-	// The bot of the profile the request names
+	// True if this bot belongs to the requesting profile.
 	Self bool `protobuf:"varint,12,opt,name=self,proto3" json:"self,omitempty"`
-	// The newest session of its profile a user picks from, its Bot Session aside, unset for none and for a bot of a peer
+	// Most recent profile session available to resume; unset if none or for peer bots.
 	Newest        *Chat `protobuf:"bytes,13,opt,name=newest,proto3" json:"newest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -174,19 +174,19 @@ func (x *Bot) GetNewest() *Chat {
 	return nil
 }
 
-// The Bot Session of a bot
+// Bot session metadata.
 type Chat struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Last activity
+	// Last activity timestamp.
 	Active *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
-	// Messages a user sees of it
+	// Visible message count.
 	Messages int64 `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
-	// A reply runs in it, or a message waits for one
+	// True if a reply is running or queued.
 	Busy bool `protobuf:"varint,4,opt,name=busy,proto3" json:"busy,omitempty"`
-	// Newest message of it on one line, filled by Bot alone for a Bot Session. The start of its first message for the newest session
+	// Single-line preview of the latest message (populated by Bot for bot sessions, or initial message for newest session).
 	Preview string `protobuf:"bytes,5,opt,name=preview,proto3" json:"preview,omitempty"`
-	// Title of the session
+	// Session title.
 	Title         string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -264,17 +264,17 @@ func (x *Chat) GetTitle() string {
 	return ""
 }
 
-// How the messages of a bot stand
+// Message queue and loop-guard state for a bot.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Messages waiting for its Bot Session, and being answered there
+	// Counts of queued and currently executing messages.
 	Queued  int32 `protobuf:"varint,1,opt,name=queued,proto3" json:"queued,omitempty"`
 	Running int32 `protobuf:"varint,2,opt,name=running,proto3" json:"running,omitempty"`
-	// Until when its loop guard refuses the messages of bots, unset while it does not
+	// Timestamp until which loop-guard pauses incoming bot messages; unset if not paused.
 	Paused *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=paused,proto3" json:"paused,omitempty"`
-	// The newest message sent to it or by it, unset for none
+	// Most recent message sent to or by this bot, if any.
 	Last *Message `protobuf:"bytes,4,opt,name=last,proto3" json:"last,omitempty"`
-	// Title of what its profile runs now that nobody types into, such as a scheduled job, empty for nothing
+	// Title of an active non-interactive background task, such as a scheduled job; empty if idle.
 	Working       string `protobuf:"bytes,5,opt,name=working,proto3" json:"working,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -345,47 +345,47 @@ func (x *Standing) GetWorking() string {
 	return ""
 }
 
-// One message to a bot, a result delivered to one, or what came of a message, and how it stands
+// Message exchanged with a bot and its delivery status.
 type Message struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Handle of the bot it goes to
+	// Recipient bot handle.
 	To string `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
-	// Who sent it: the handle of a bot, peer/handle for a bot of a peer, or what a person or a job is called
+	// Sender identifier: bot handle, "peer/handle", user name, or job name.
 	From string `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`
-	// bot, person, job or peer
+	// Sender type: "bot", "person", "job", or "peer".
 	FromKind string `protobuf:"bytes,4,opt,name=from_kind,json=fromKind,proto3" json:"from_kind,omitempty"`
-	// message, result, failure, answer or note
+	// Message category: "message", "result", "failure", "answer", or "note".
 	Category string `protobuf:"bytes,5,opt,name=category,proto3" json:"category,omitempty"`
-	// What the sender wrote
+	// Message body text.
 	Text string `protobuf:"bytes,6,opt,name=text,proto3" json:"text,omitempty"`
-	// queued, running, settled, failed, cancelled, refused or ambiguous
+	// Delivery status: "queued", "running", "settled", "failed", "cancelled", "refused", or "ambiguous".
 	Status string `protobuf:"bytes,7,opt,name=status,proto3" json:"status,omitempty"`
-	// Word of why it was refused, failed, was stopped or is not known
+	// Machine-readable reason code for refusal, failure, cancellation, or unknown state.
 	Reason string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
-	// What went wrong, a sentence a user reads
+	// User-facing error summary.
 	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
-	// What the bot answered, and whether it stayed silent
+	// Bot reply text and whether the bot suppressed output.
 	Reply  string `protobuf:"bytes,10,opt,name=reply,proto3" json:"reply,omitempty"`
 	Silent bool   `protobuf:"varint,11,opt,name=silent,proto3" json:"silent,omitempty"`
-	// Runs started for it
+	// Number of execution attempts.
 	Tries int32 `protobuf:"varint,12,opt,name=tries,proto3" json:"tries,omitempty"`
-	// Session it went into, empty before it was given to its bot
+	// Target session ID; empty before delivery.
 	Session string `protobuf:"bytes,13,opt,name=session,proto3" json:"session,omitempty"`
-	// Profile of this icebath it goes to, empty for a bot of a peer
+	// Local target profile; empty for peer bots.
 	Target string `protobuf:"bytes,14,opt,name=target,proto3" json:"target,omitempty"`
-	// Peer of the bot it goes to, empty for a bot of this icebath
+	// Target peer name; empty for local bots.
 	Peer string `protobuf:"bytes,15,opt,name=peer,proto3" json:"peer,omitempty"`
-	// Profile of this icebath that sent it, empty for a bot of a peer
+	// Local sender profile; empty for peer bots.
 	Author string `protobuf:"bytes,16,opt,name=author,proto3" json:"author,omitempty"`
-	// Id of what went back to the bot that sent it, empty for none
+	// ID of the reply message sent back to the sender, if any.
 	Answered string `protobuf:"bytes,17,opt,name=answered,proto3" json:"answered,omitempty"`
-	// Why a stop was asked of it, empty while none was
+	// Reason cancellation was requested, if any.
 	Stop    string                 `protobuf:"bytes,18,opt,name=stop,proto3" json:"stop,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=created,proto3" json:"created,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=ended,proto3" json:"ended,omitempty"`
-	// When it is refused as not delivered unless its reply began, unset for no limit
+	// Expiration deadline after which undelivered messages are refused; unset for no limit.
 	Until         *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=until,proto3" json:"until,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -575,7 +575,7 @@ func (x *Message) GetUntil() *timestamppb.Timestamp {
 	return nil
 }
 
-// A peer of the profile whose bots could not be read
+// Unreachable peer and the reason its bot roster could not be fetched.
 type Unreached struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Peer          string                 `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
@@ -676,7 +676,7 @@ type RosterResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Bots      []*Bot                 `protobuf:"bytes,1,rep,name=bots,proto3" json:"bots,omitempty"`
 	Unreached []*Unreached           `protobuf:"bytes,2,rep,name=unreached,proto3" json:"unreached,omitempty"`
-	// Profiles of this icebath that are no bot, which Add makes one
+	// Local profiles not yet registered as bots, which Add can register.
 	Others        []string `protobuf:"bytes,3,rep,name=others,proto3" json:"others,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -736,9 +736,9 @@ func (x *RosterResponse) GetOthers() []string {
 type BotRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Handle of the bot, or its title, or the name of its profile
+	// Bot handle, title, or profile name.
 	Bot string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
-	// Most of its newest messages given with it, 20 when zero
+	// Maximum recent messages to return; defaults to 20 if zero.
 	Messages      int32 `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -850,9 +850,9 @@ func (x *BotResponse) GetMessages() []*Message {
 type AddRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Profile of this icebath to make a bot
+	// Local profile name to register as a bot.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Title it shows as a bot, the one it has kept when unset, none when empty
+	// Display title; preserves existing title if unset, or clears it if empty.
 	Title         *string `protobuf:"bytes,3,opt,name=title,proto3,oneof" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -912,7 +912,7 @@ func (x *AddRequest) GetTitle() string {
 type AddResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Bot   *Bot                   `protobuf:"bytes,1,opt,name=bot,proto3" json:"bot,omitempty"`
-	// It was a bot already
+	// True if the profile was already registered as a bot.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1105,7 +1105,7 @@ func (x *ChatRequest) GetBot() string {
 type ChatResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Profile the Bot Session runs on
+	// Profile hosting the bot session.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1209,7 +1209,7 @@ func (x *FreshRequest) GetBot() string {
 
 type FreshResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It had a Bot Session, which was put aside
+	// True if an active bot session existed and was archived.
 	Existed       bool `protobuf:"varint,1,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1257,9 +1257,9 @@ type SendRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Bot     string                 `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
 	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// Id of the message, 32 to 64 lower case hex digits, made when empty: the same id again gives the message sent under it
+	// Idempotency key (32-64 lowercase hex digits); auto-generated if empty.
 	Id string `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
-	// Seconds to wait for the answer, none for zero, ten minutes at most
+	// Seconds to wait for a reply (0 for immediate return, maximum 600).
 	Wait          int32 `protobuf:"varint,5,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1333,7 +1333,7 @@ func (x *SendRequest) GetWait() int32 {
 type SendResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Message *Message               `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
-	// A message of the id was sent before
+	// True if a message with this ID already existed.
 	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1386,13 +1386,13 @@ func (x *SendResponse) GetExisted() bool {
 type MessagesRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Handle of a bot whose messages alone are listed, every bot of this icebath when empty
+	// Filter by bot handle; includes all local bots if empty.
 	Bot string `protobuf:"bytes,2,opt,name=bot,proto3" json:"bot,omitempty"`
-	// Statuses listed, every one when none
+	// Filter by status; includes all statuses if empty.
 	Statuses []string `protobuf:"bytes,3,rep,name=statuses,proto3" json:"statuses,omitempty"`
-	// Most listed, 100 when zero, 500 at most
+	// Maximum messages to return; defaults to 100 if zero, maximum 500.
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Only those sent before, for the page after one read
+	// Pagination cursor returning messages created before this timestamp.
 	Before        *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=before,proto3" json:"before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1511,7 +1511,7 @@ type MessageRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Seconds to wait for it to end, none for zero, ten minutes at most
+	// Seconds to wait for completion (0 for immediate return, maximum 600).
 	Wait          int32 `protobuf:"varint,3,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1762,7 +1762,7 @@ func (x *ResendRequest) GetId() string {
 
 type ResendResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The message sent again, under its new id
+	// Newly created retry message.
 	Message       *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1859,7 +1859,7 @@ func (x *UnpauseRequest) GetBot() string {
 
 type UnpauseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The guard held a pause, which is over now
+	// True if a loop-guard pause was active and has been cleared.
 	Paused        bool `protobuf:"varint,1,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1905,7 +1905,7 @@ func (x *UnpauseResponse) GetPaused() bool {
 type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session of the window in front, whose profile the words run for
+	// Active UI session ID providing the target profile context.
 	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	Words         string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1965,7 +1965,7 @@ func (x *CommandRequest) GetWords() string {
 
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The words were understood
+	// True if the command syntax was valid.
 	Ok            bool   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Output        string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
 	unknownFields protoimpl.UnknownFields

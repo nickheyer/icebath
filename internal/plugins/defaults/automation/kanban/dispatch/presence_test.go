@@ -8,7 +8,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
-// Why a task of no profile waits names the default profile as the settings write it, ${NAME} and all, never the variable's value
+// Verify Presence formats an unassigned task's wait message using the raw DefaultAssignee config string rather than its expanded env value.
 func TestTheDefaultProfileIsNamedAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: kanbanconfig.DispatchKey, Title: "Dispatch", Settings: []config.Setting{
@@ -23,16 +23,16 @@ func TestTheDefaultProfileIsNamedAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cfg.Close() })
-	t.Setenv("ICEBATH_TEST_ASSIGNEE", "a-profile-never-said")
+	t.Setenv("ICEBATH_TEST_ASSIGNEE", "unreferenced-profile")
 	if err := cfg.Set(kanbanconfig.DefaultAssignee, "${ICEBATH_TEST_ASSIGNEE}"); err != nil {
 		t.Fatal(err)
 	}
 	d := &Dispatcher{config: cfg}
 	if got, want := d.Presence(""), fmt.Sprintf(missingWait, "${ICEBATH_TEST_ASSIGNEE}"); got != want {
-		t.Fatalf("a task of no profile waits as %q", got)
+		t.Fatalf("Presence(\"\") = %q, want %q", got, want)
 	}
-	// A profile a task names is named as it is
+	// Explicit assignee names are formatted verbatim.
 	if got, want := d.Presence("elsewhere"), fmt.Sprintf(missingWait, "elsewhere"); got != want {
-		t.Fatalf("a task of a profile waits as %q", got)
+		t.Fatalf("Presence(\"elsewhere\") = %q, want %q", got, want)
 	}
 }

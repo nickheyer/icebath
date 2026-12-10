@@ -15,45 +15,43 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Windows has no process groups. The tree of a process started as a root of its own (NewSession) is held in a job object instead, which
-// holds every process the tree starts, those whose parent ended included, and ends them all at once. The trees are kept by their root's pid
+// Windows tracks process trees (root PIDs from NewSession) using job objects keyed by root PID.
 var trees = struct {
 	sync.Mutex
 	held map[int]*tree
 }{held: map[int]*tree{}}
 
-// A job holding a tree, with its root's process held open so the root's pid names no other process while the tree is kept
+// tree stores a Windows job object and an open root process handle to prevent PID reuse.
 type tree struct {
 	job  windows.Handle
 	root windows.Handle
-	// Creation time of the root
+	// Root process creation timestamp.
 	born int64
-	// The job ends what it holds once its last handle closes, as Windows closes it when icebath ends however it ends
+	// When true, closing the last handle terminates all processes in the job.
 	owned bool
 }
 
-// What every job allows: a process that asks to leave its job may, as one may leave its group on the other systems
+// Default job limits allowing child processes to break away into their own jobs.
 const jobLimits = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
 
-// Access to the root of a tree: to put it in a job, run it once it is there, end it and read when it was made
+// Access rights required on the root process handle.
 const rootAccess = windows.PROCESS_SET_QUOTA | windows.PROCESS_TERMINATE | windows.PROCESS_SUSPEND_RESUME |
 	windows.PROCESS_QUERY_LIMITED_INFORMATION | windows.SYNCHRONIZE
 
 var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
 
-// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, which golang.org/x/sys/windows leaves out
+// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION layout missing from golang.org/x/sys/windows.
 type jobAccounting struct {
 	TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime int64
 	TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses     uint32
 }
 
-// Whether the command was made the root of a tree of its own
+// rooted reports whether cmd starts as a new process group root.
 func rooted(cmd *exec.Cmd) bool {
 	return cmd.SysProcAttr != nil && cmd.SysProcAttr.CreationFlags&windows.CREATE_NEW_PROCESS_GROUP != 0
 }
 
-// Starts the command. A root of its own starts held, enters a job of its own and only then runs, so every process of its tree is in the job
-// from the first. Where no job can be had it runs in none
+// launch starts cmd suspended, assigns its process tree to a job object, and resumes it.
 func launch(cmd *exec.Cmd) error {
 	if !rooted(cmd) || ntResumeProcess.Find() != nil {
 		return cmd.Start()
@@ -71,7 +69,7 @@ func launch(cmd *exec.Cmd) error {
 	}
 	job, err := jobFor(root)
 	if err != nil {
-		log.Debug().Int("pid", pid).Err(err).Msg("A command has no separate job object, so only its known descendants are ended with it")
+		log.Debug().Int("pid", pid).Err(err).Msg("Command has no separate job object; only known descendants will be terminated on exit")
 	}
 	if status, _, _ := ntResumeProcess.Call(uintptr(root)); status != 0 {
 		if job != 0 {
@@ -88,14 +86,14 @@ func launch(cmd *exec.Cmd) error {
 	return nil
 }
 
-// Ends a command that started held and could not be run, waits for it and answers why
+// abandon kills a suspended process that failed during job setup and returns err.
 func abandon(cmd *exec.Cmd, err error) error {
 	cmd.Process.Kill()
 	cmd.Wait()
 	return err
 }
 
-// Holds a root of its own its caller started, and the descendants it has by now, in a job of their own, unless a job holds it already
+// enter adopts an already-started process group root and its descendants into a job object.
 func enter(cmd *exec.Cmd) {
 	if cmd.Process == nil || !rooted(cmd) {
 		return
@@ -108,11 +106,11 @@ func enter(cmd *exec.Cmd) {
 	}
 	pruneTreesLocked()
 	if _, err := adoptLocked(pid); err != nil && Running(pid) {
-		log.Debug().Int("pid", pid).Err(err).Msg("A command has no separate job object, so only its known descendants are ended with it")
+		log.Debug().Int("pid", pid).Err(err).Msg("Command has no separate job object; only known descendants will be terminated on exit")
 	}
 }
 
-// A job of its own holding the process, which lets a process that asks leave it and no handle of which a child inherits
+// jobFor creates a new Windows job object assigned to process.
 func jobFor(process windows.Handle) (windows.Handle, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -128,7 +126,7 @@ func jobFor(process windows.Handle) (windows.Handle, error) {
 	return job, nil
 }
 
-// Sets the limits of a job to the flags alone
+// limitJob sets the job object's limit flags.
 func limitJob(job windows.Handle, flags uint32) error {
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	info.BasicLimitInformation.LimitFlags = flags
@@ -137,7 +135,7 @@ func limitJob(job windows.Handle, flags uint32) error {
 	return err
 }
 
-// Creation time of the process, zero when it can't be read
+// bornOf returns the process creation timestamp, or 0 if unreadable.
 func bornOf(process windows.Handle) int64 {
 	var created, exited, kernel, user windows.Filetime
 	if windows.GetProcessTimes(process, &created, &exited, &kernel, &user) != nil {
@@ -146,7 +144,7 @@ func bornOf(process windows.Handle) int64 {
 	return created.Nanoseconds()
 }
 
-// keepTree saves the tree under its root's pid, after it closes the trees that have no processes left
+// keepTree records a tree under its root PID after pruning finished trees.
 func keepTree(pid int, t *tree) {
 	trees.Lock()
 	defer trees.Unlock()
@@ -154,8 +152,7 @@ func keepTree(pid int, t *tree) {
 	trees.held[pid] = t
 }
 
-// Holds a running process and the descendants it has in a job of their own, kept as its tree. Never icebath itself. The caller holds the
-// lock of the trees
+// adoptLocked attaches pid and its descendants to a new job object. Caller must hold trees.Lock().
 func adoptLocked(pid int) (*tree, error) {
 	if pid <= 0 || pid == os.Getpid() {
 		return nil, ErrGone
@@ -180,7 +177,7 @@ func adoptLocked(pid int) (*tree, error) {
 	return t, nil
 }
 
-// pruneTreesLocked closes the trees that have no processes left, which no process can join again. The caller holds the trees' lock
+// pruneTreesLocked closes and removes trees with no active processes. Caller must hold trees.Lock().
 func pruneTreesLocked() {
 	for pid, t := range trees.held {
 		if n, err := jobActive(t.job); err == nil && n == 0 {
@@ -191,7 +188,7 @@ func pruneTreesLocked() {
 	}
 }
 
-// How many processes of the tree kept under the pid run, and whether one is kept. One whose count can't be read counts as running
+// treeActive returns the active process count for pid's tree and whether the tree is tracked.
 func treeActive(pid int) (uint32, bool) {
 	trees.Lock()
 	defer trees.Unlock()
@@ -206,7 +203,7 @@ func treeActive(pid int) (uint32, bool) {
 	return n, true
 }
 
-// The pids of the processes of the tree kept under the pid, and whether one is kept whose processes can be listed
+// treeMembers returns the PIDs of active processes in pid's tree and whether the tree is tracked.
 func treeMembers(pid int) ([]int, bool) {
 	trees.Lock()
 	defer trees.Unlock()
@@ -218,8 +215,7 @@ func treeMembers(pid int) ([]int, bool) {
 	return pids, err == nil
 }
 
-// Ends every process of the tree kept under the pid at once. A creation time names the root the tree must have, for a pid the caller no
-// longer holds. ErrGone when no such tree is kept
+// endTree terminates all processes in pid's tree if born matches (or is 0), returning ErrGone if missing.
 func endTree(pid int, born int64) error {
 	trees.Lock()
 	defer trees.Unlock()
@@ -230,7 +226,7 @@ func endTree(pid int, born int64) error {
 	return windows.TerminateJobObject(t.job, 1)
 }
 
-// How many processes of the job run
+// jobActive returns the active process count in job.
 func jobActive(job windows.Handle) (uint32, error) {
 	var usage jobAccounting
 	err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&usage)),
@@ -238,7 +234,7 @@ func jobActive(job windows.Handle) (uint32, error) {
 	return usage.ActiveProcesses, err
 }
 
-// The pids of the processes of the job, from its JOBOBJECT_BASIC_PROCESS_ID_LIST: two counts in the first eight bytes, then a word a pid
+// jobMembers returns all process IDs from JOBOBJECT_BASIC_PROCESS_ID_LIST.
 func jobMembers(job windows.Handle) ([]int, error) {
 	word := unsafe.Sizeof(uintptr(0))
 	header := 8 / word

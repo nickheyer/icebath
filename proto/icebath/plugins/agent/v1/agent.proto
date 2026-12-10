@@ -9,124 +9,122 @@ service AgentService {
   rpc Send(SendRequest) returns (SendResponse);
   rpc Stop(StopRequest) returns (StopResponse);
   rpc Watch(WatchRequest) returns (stream WatchResponse);
-  // Sessions the server runs on the profile, and what each is doing
+  // Lists active sessions managed by the server for a profile and their current status.
   rpc Live(LiveRequest) returns (LiveResponse);
-  // Stops running a session here, stopping its turn. It stays stored
+  // Stops running a session in memory and cancels any active turn while keeping stored history.
   rpc Shut(ShutRequest) returns (ShutResponse);
-  // Ends a session now because its window starts a new session: its reply is stopped, it is no longer run here, its store marks it ended,
-  // and its hooks hear of the end. It stays stored. The session that takes its place names it in the left field of its first message
+  // Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
   rpc End(EndRequest) returns (EndResponse);
-  // Takes back a message the user sent and everything after it, then sends the text in its place
+  // Rewinds a user message and all subsequent messages, then submits replacement text.
   rpc Edit(EditRequest) returns (EditResponse);
-  // Answers an approval prompt of the session yes, once, for the session or always
+  // Grants an approval prompt once, for the session, or permanently.
   rpc Approve(ApproveRequest) returns (ApproveResponse);
-  // Answers an approval prompt of the session no, with what the user said
+  // Denies an approval prompt with an explanation passed to the agent.
   rpc Deny(DenyRequest) returns (DenyResponse);
-  // Asks the user in the session before a command that deletes or resets something, unless confirmations are off
+  // Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled.
   rpc Confirm(ConfirmRequest) returns (ConfirmResponse);
-  // Locks the answer of one question the agent asked, the last one settling the set
+  // Records the answer to a single agent question, resolving the question set when all questions are answered.
   rpc Answer(AnswerRequest) returns (AnswerResponse);
-  // Dismisses the questions the agent asked, the answers locked so far kept
+  // Dismisses an active question set while preserving answers recorded so far.
   rpc Dismiss(DismissRequest) returns (DismissResponse);
-  // Live subagents of the session's spawn tree, the spawn pause, the limits of delegation and the session's failed background delegations
+  // Lists live subagents in a session's spawn tree, pause state, delegation limits, and failed background tasks.
   rpc Subagents(SubagentsRequest) returns (SubagentsResponse);
-  // Stops one subagent of the session's spawn tree at its next step, its tools asked to cancel
+  // Stops a subagent in the session's spawn tree at its next step and cancels its running tools.
   rpc Interrupt(InterruptRequest) returns (InterruptResponse);
-  // Sends guidance to the reply running, read at its next step: by the session's agent and every subagent running under it, or by one
-  // subagent of its spawn tree
+  // Sends steering instructions read at the next step of the active reply (all agents or a specific subagent).
   rpc Steer(SteerRequest) returns (SteerResponse);
-  // Blocks or lets through new subagents of the session's spawn tree, those running going on. Answers the state set
+  // Pauses or resumes spawning new subagents in the session's spawn tree without stopping running ones.
   rpc Pause(PauseRequest) returns (PauseResponse);
-  // Newest part of the live transcript of a subagent the session's spawn tree ran, running or finished
+  // Returns the trailing portion of a subagent's live transcript.
   rpc Tail(TailRequest) returns (TailResponse);
-  // Keeps a finished spawn tree of the session as the app showed it, for /replay
+  // Persists a completed session spawn tree for /replay.
   rpc SaveTree(SaveTreeRequest) returns (SaveTreeResponse);
-  // Spawn trees kept for the session, or for every session, newest first
+  // Lists saved spawn trees for a session or all sessions, ordered newest first.
   rpc Trees(TreesRequest) returns (TreesResponse);
-  // One kept spawn tree, by its path
+  // Loads a saved spawn tree by file path.
   rpc LoadTree(LoadTreeRequest) returns (LoadTreeResponse);
-  // Puts the session on one account of a provider, or on the provider's rotation, and sets what it does once that account runs out
+  // Pins a session to a provider account or rotation mode and configures exhaustion behavior.
   rpc SetAccount(SetAccountRequest) returns (SetAccountResponse);
-  // Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
+  // Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry.
   rpc WaitAccount(WaitAccountRequest) returns (WaitAccountResponse);
-  // Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the user
+  // Ends sessions and runs lifecycle hooks (e.g., on app exit), returning any hook messages for the user.
   rpc Finalize(FinalizeRequest) returns (FinalizeResponse);
-  // Tells the session's pre_command hooks of a slash command the app runs itself
+  // Notifies pre_command hooks about a slash command handled directly by the client app.
   rpc Observe(ObserveRequest) returns (ObserveResponse);
-  // What the session keeps for itself over the settings of new sessions, with what is in effect for it
+  // Returns session-level setting overrides and effective settings for a session.
   rpc Chat(ChatRequest) returns (ChatResponse);
-  // Holds the session to a model of a provider of its profile, or lets it take the model of new sessions again
+  // Overrides the session's model or resets it to the default for new sessions.
   rpc SetModel(SetModelRequest) returns (SetModelResponse);
-  // Sets how hard the session's model thinks, or lets it take the effort of new sessions again
+  // Overrides the session's reasoning effort or resets it to the default for new sessions.
   rpc SetEffort(SetEffortRequest) returns (SetEffortResponse);
-  // Sets what a message sent while the session's agent works does, or lets it take the choice of new sessions again
+  // Sets how user messages are handled while the agent is busy, or resets to the default for new sessions.
   rpc SetBusy(SetBusyRequest) returns (SetBusyResponse);
-  // Sets how fast the session's model is asked to answer, or lets it take the speed of new sessions again
+  // Sets the session's model response speed tier, or resets to the default for new sessions.
   rpc SetSpeed(SetSpeedRequest) returns (SetSpeedResponse);
-  // Sends the session's replies through a mixture of agents or through none, or lets it take the mixture of new sessions again
+  // Configures a mixture-of-agents preset for the session, or resets to the default for new sessions.
   rpc SetMixture(SetMixtureRequest) returns (SetMixtureResponse);
-  // Standing goals of the profile's sessions: the active and paused ones, and those reached
+  // Lists active, paused, and completed standing goals across profile sessions.
   rpc Goals(GoalsRequest) returns (GoalsResponse);
-  // Sets a standing goal on the session in place of the one it has, and starts the agent on it
+  // Assigns or replaces a session's standing goal and starts agent execution toward it.
   rpc SetGoal(SetGoalRequest) returns (SetGoalResponse);
-  // Pauses the session's goal until it is resumed
+  // Pauses a session's standing goal until resumed.
   rpc PauseGoal(PauseGoalRequest) returns (PauseGoalResponse);
-  // Goes on toward the session's paused goal with all its turns again
+  // Resumes a paused standing goal with a refreshed turn budget.
   rpc ResumeGoal(ResumeGoalRequest) returns (ResumeGoalResponse);
-  // Lets go of the session's goal
+  // Clears a session's standing goal.
   rpc ClearGoal(ClearGoalRequest) returns (ClearGoalResponse);
-  // Has the agent go on toward the session's parked goal now, without waiting
+  // Wakes a parked standing goal immediately without waiting for its scheduled condition.
   rpc UnwaitGoal(UnwaitGoalRequest) returns (UnwaitGoalResponse);
-  // Adds a criterion the session's goal must also meet, takes one out, or takes them all out
+  // Adds, removes, or clears subgoal criteria on a session's standing goal.
   rpc AddSubgoal(AddSubgoalRequest) returns (AddSubgoalResponse);
   rpc RemoveSubgoal(RemoveSubgoalRequest) returns (RemoveSubgoalResponse);
   rpc ClearSubgoals(ClearSubgoalsRequest) returns (ClearSubgoalsResponse);
-  // Adds a command that must pass before the session's goal counts as done, takes one out, or takes them all out
+  // Adds, removes, or clears shell command verification gates on a session's standing goal.
   rpc AddGate(AddGateRequest) returns (AddGateResponse);
   rpc RemoveGate(RemoveGateRequest) returns (RemoveGateResponse);
   rpc ClearGates(ClearGatesRequest) returns (ClearGatesResponse);
-  // Messages the user sent that the agent has not read yet, in the order they go
+  // Lists unread queued, steering, and held messages in processing order.
   rpc ListQueue(ListQueueRequest) returns (ListQueueResponse);
-  // Gives a message that waits new text, its attachments kept
+  // Updates the text of a queued message while preserving its attachments.
   rpc EditQueued(EditQueuedRequest) returns (EditQueuedResponse);
-  // Takes a message that waits out of the queue
+  // Removes a pending message from the queue.
   rpc RemoveQueued(RemoveQueuedRequest) returns (RemoveQueuedResponse);
-  // Puts a queued or held message at another place among them
+  // Reorders a queued or held message within the queue.
   rpc MoveQueued(MoveQueuedRequest) returns (MoveQueuedResponse);
-  // Has the agent read a queued message at the next step of the reply running, rather than once it ends
+  // Promotes a queued message to steer the active reply at its next step.
   rpc SteerQueued(SteerQueuedRequest) returns (SteerQueuedResponse);
-  // Sends the held messages now, in their order
+  // Immediately dispatches all held messages in order.
   rpc ReleaseQueue(ReleaseQueueRequest) returns (ReleaseQueueResponse);
-  // Takes every message that waits out of the queue
+  // Removes all pending messages from the queue.
   rpc ClearQueue(ClearQueueRequest) returns (ClearQueueResponse);
-  // Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
+  // Streams live server sessions initially and on every list or state change.
   rpc Ongoing(OngoingRequest) returns (stream OngoingResponse);
-  // One model call outside any conversation, from instructions and input or from a named prompt template
+  // Executes a standalone model completion outside any conversation from direct inputs or a named prompt template.
   rpc OneShot(OneShotRequest) returns (OneShotResponse);
-  // What fills the session's context, part by part, with the window it fills and where the count comes from
+  // Returns a breakdown of session context token usage, window limits, and context files.
   rpc ContextView(ContextViewRequest) returns (ContextViewResponse);
-  // The git checkouts the session and its subagents worked in
+  // Lists Git worktrees used by the session and its subagents.
   rpc Worktrees(WorktreesRequest) returns (WorktreesResponse);
 }
 
-// A session's standing goal, which the agent works toward turn after turn until a judge model finds it done
+// Persistent session goal pursued across turns until a judge model verifies completion.
 message Goal {
   string session_id = 1;
   string session_title = 2;
   string text = 3;
-  // active, paused, done or cleared
+  // Goal status: "active", "paused", "done", or "cleared".
   string status = 4;
   int32 turns_used = 5;
   int32 max_turns = 6;
-  // Criteria added with /subgoal, in order
+  // Ordered subgoal criteria added via /subgoal.
   repeated string subgoals = 7;
-  // Commands that must pass before the goal counts as done
+  // Shell commands that must succeed before completion.
   repeated GoalGate gates = 8;
-  // Fields of the completion contract that are set, each with its title
+  // Structured completion contract terms with titles.
   repeated GoalTerm contract = 9;
-  // What a parked goal waits on in words, empty while it does not wait
+  // Human-readable wait condition for a parked goal, or empty when active.
   string waiting = 10;
-  // Why the goal was paused, and what the judge said last
+  // Pause reason and latest judge verdict/rationale.
   string paused_reason = 11;
   string last_verdict = 12;
   string last_reason = 13;
@@ -136,7 +134,7 @@ message Goal {
 
 message GoalGate {
   string command = 1;
-  // Exit code of its last run, unset before the first
+  // Last execution exit code, or unset before the first run.
   optional int32 exit_code = 2;
   int32 attempts = 3;
   int32 max_retries = 4;
@@ -149,7 +147,7 @@ message GoalTerm {
 
 message GoalsRequest {
   string profile = 1;
-  // Goals that were reached or cleared are listed too
+  // Includes completed and cleared goals when true.
   bool all = 2;
 }
 
@@ -159,27 +157,26 @@ message GoalsResponse {
 
 message SetGoalRequest {
   string session_id = 1;
-  // What the agent should achieve, with lines such as verify: go test ./... giving parts of its completion contract
+  // Target goal description; lines like "verify: go test ./..." populate completion contract terms.
   string text = 2;
-  // The judge's model drafts the completion contract from the text
+  // Uses the judge model to draft a completion contract from text when true.
   bool draft = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
-  // The goal set again keeps the subgoals and quality gates of the one it replaces, and its completion contract but for the parts the text or
-  // the draft gives
+  // Preserves existing subgoals, gates, and unspecified contract terms when replacing a goal.
   bool keep = 5;
 }
 
 message SetGoalResponse {
-  // What the user is told
+  // Human-readable confirmation message.
   string said = 1;
-  // The goal as it stands after, unset when the session has none
+  // Resulting goal state, or unset if none exists.
   Goal goal = 2;
 }
 
 message PauseGoalRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -190,7 +187,7 @@ message PauseGoalResponse {
 
 message ResumeGoalRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -201,7 +198,7 @@ message ResumeGoalResponse {
 
 message ClearGoalRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -211,7 +208,7 @@ message ClearGoalResponse {
 
 message UnwaitGoalRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -223,7 +220,7 @@ message UnwaitGoalResponse {
 message AddSubgoalRequest {
   string session_id = 1;
   string text = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -234,9 +231,9 @@ message AddSubgoalResponse {
 
 message RemoveSubgoalRequest {
   string session_id = 1;
-  // Place of the subgoal, from 1
+  // 1-based index of the subgoal to remove.
   int32 index = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -247,7 +244,7 @@ message RemoveSubgoalResponse {
 
 message ClearSubgoalsRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -258,9 +255,9 @@ message ClearSubgoalsResponse {
 
 message AddGateRequest {
   string session_id = 1;
-  // Shell command that must pass, run in the session's environment
+  // Shell command executed in the session's environment that must exit zero.
   string command = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -271,9 +268,9 @@ message AddGateResponse {
 
 message RemoveGateRequest {
   string session_id = 1;
-  // Place of the gate, from 1
+  // 1-based index of the gate to remove.
   int32 index = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -284,7 +281,7 @@ message RemoveGateResponse {
 
 message ClearGatesRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -293,66 +290,65 @@ message ClearGatesResponse {
   Goal goal = 2;
 }
 
-// Where a message the user sent that the agent has not read yet is
+// Processing state for an unread queued message.
 enum PendingState {
   PENDING_STATE_UNSPECIFIED = 0;
-  // Sent once the reply running ends
+  // Dispatched after the current active reply finishes.
   PENDING_STATE_QUEUED = 1;
-  // Read at the next step of the reply running
+  // Injected at the next step of the active reply.
   PENDING_STATE_STEERING = 2;
-  // Waits out of line until the user sends another message or sends it from the queue
+  // Held until the user sends another message or releases the queue.
   PENDING_STATE_HELD = 3;
 }
 
-// A message the agent has not read yet: a message the user sent, or a background result that waits for the user
+// Unread user message or held background subagent result awaiting delivery.
 message Pending {
-  // Stable while it waits, which a change of it names
+  // Stable identifier while pending, referenced by queue mutation RPCs.
   string id = 1;
-  // As the user typed it. A background result's title
+  // User message text or background result title.
   string text = 2;
   PendingState state = 3;
-  // Subagent a steering message is for, by its goal. Empty for the session's own agent and every subagent running under it
+  // Target subagent goal for steering messages, or empty to target the main agent and all running subagents.
   string subagent = 4;
-  // Subagents that read a steering message so far, by their goals
+  // Goals of subagents that have read this steering message so far.
   repeated string reached = 5;
-  // A background subagent's result that was not sent to the agent automatically. It waits until the user sends a message or sends the
-  // queue. It can be moved or removed, and its text can't be changed
+  // True for a held background subagent result (can be reordered or removed, but text cannot be edited).
   bool result = 6;
 }
 
 message ListQueueRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
 message ListQueueResponse {
-  // In the order they go: those steering the reply first, then the queued and held ones
+  // Pending messages in dispatch order: steering first, then queued, then held.
   repeated Pending messages = 1;
-  // Why the held messages wait, empty while none is held
+  // Reason messages are held, or empty if none are held.
   string held = 2;
 }
 
 message EditQueuedRequest {
   string session_id = 1;
-  // Message changed, by its id
+  // Target message ID.
   string id = 2;
   string text = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
 message EditQueuedResponse {
   string said = 1;
-  // The messages that wait after the change
+  // Updated pending message list.
   repeated Pending messages = 2;
 }
 
 message RemoveQueuedRequest {
   string session_id = 1;
-  // Message taken out, by its id
+  // Target message ID.
   string id = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -363,10 +359,10 @@ message RemoveQueuedResponse {
 
 message MoveQueuedRequest {
   string session_id = 1;
-  // Message moved, by its id, and the place among the queued and held messages it moves to, from 1
+  // Target message ID and 1-based destination position among queued and held messages.
   string id = 2;
   int32 to = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -377,9 +373,9 @@ message MoveQueuedResponse {
 
 message SteerQueuedRequest {
   string session_id = 1;
-  // Queued message that steers the reply, by its id
+  // Target queued message ID to promote to steering.
   string id = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -390,7 +386,7 @@ message SteerQueuedResponse {
 
 message ReleaseQueueRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -401,7 +397,7 @@ message ReleaseQueueResponse {
 
 message ClearQueueRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -411,94 +407,85 @@ message ClearQueueResponse {
 
 message ChatRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
 message ChatResponse {
   reserved 1;
   string profile = 2;
-  // Provider of the model in effect, by its name in the profile and as a user knows it, and the model. No model while none is known
+  // Effective provider identifier, display title, and model ID (empty if unconfigured).
   string provider = 3;
   string provider_title = 4;
   string model = 5;
-  // The session holds a model of its own rather than the one of new sessions
+  // True if the session uses a session-specific model override rather than the profile default.
   bool own_model = 6;
-  // Effort in effect, empty for the model's own, and whether the session holds one of its own
+  // Effective reasoning effort (empty for model default) and whether it is a session-specific override.
   string effort = 7;
   bool own_effort = 8;
-  // What a message sent while the agent works does: queue, steer or interrupt. And whether the session holds a choice of its own
+  // Busy input mode ("queue", "steer", or "interrupt") and whether it is a session-specific override.
   string busy = 9;
   bool own_busy = 10;
-  // Account of the provider the session is held to, @rotate for the accounts that take turns, empty for the provider's own choice; and
-  // the name a user knows it by
+  // Pinned provider account ID ("@rotate" for rotation, empty for default) and display title.
   string account = 11;
   string account_title = 12;
-  // Accounts the provider of the model in effect has
+  // Number of configured accounts for the effective provider.
   int32 accounts = 13;
-  // Speed the session asks its model for: normal, fast, ultrafast, auto or cold. Whether the session holds one of its own. And the service
-  // tier its requests carry for it, the fast one while the window of auto and cold is open, empty at normal speed or where its model has no
-  // faster tier
+  // Requested speed mode ("normal", "fast", "ultrafast", "auto", or "cold"), session override flag, and active service tier.
   string speed = 14;
   bool own_speed = 15;
   string tier = 16;
-  // Mixture of agents the session's replies go through, empty for none, and whether the session holds a choice of its own
+  // Active mixture-of-agents preset (empty if none) and whether it is a session-specific override.
   string mixture = 17;
   bool own_mixture = 18;
-  // Tokens the session holds as its last request was measured, which a switch of its model has the new model read again; 0 for none
+  // Measured token count of the last request (re-evaluated on model switch), or 0 if unmeasured.
   int64 held = 19;
-  // Where the effort in effect comes from: subagent, run, chat (its own), model (Reasoning by model), profile (Reasoning effort), empty
-  // for the model's own default
+  // Source of the effective reasoning effort: "subagent", "run", "chat", "model", "profile", or empty for model default.
   string effort_from = 20;
-  // Effort Reasoning by model gives the model in effect in every session of the profile, empty for none
+  // Profile-wide reasoning effort override configured for this model, or empty if none.
   string model_effort = 21;
-  // Where the speed in effect comes from: subagent (its task's route), run (what a run asks of the reply running), chat (its own), profile
-  // (Speed)
+  // Source of the effective speed mode: "subagent", "run", "chat", or "profile".
   string speed_from = 22;
-  // When the window of auto and cold speed closes, the requests asking for the fast tier until then. Unset while it is closed
+  // Expiration timestamp of the fast-tier window for "auto" and "cold" modes, or unset when closed.
   google.protobuf.Timestamp fast_until = 23;
-  // Model the user picked for their next reply alone, empty for none
+  // One-time model override for the next reply only, or empty if none.
   string model_once = 24;
 }
 
 message SetModelRequest {
   string session_id = 1;
-  // Provider of the profile, by its name there. None for a model shortcut, which says where it runs
+  // Provider ID in the profile, or empty when specifying a model shortcut.
   string provider = 2;
-  // Model or model shortcut. None takes the provider's default model
+  // Target model ID or shortcut; empty selects the provider's default model.
   string model = 3;
-  // Lets go of the session's own model, the one of new sessions applying again
+  // Clears the session's model override so the default applies again.
   bool clear = 4;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
-  // Token of the confirmation the user gave where they picked the model, as the provider service's Guard made it for this pick: what the
-  // guards of the models host warn of is not asked again. Empty asks the user in the session's window or chat app
+  // Guard confirmation token returned by the provider service to bypass interactive confirmation prompts.
   string confirm = 6;
-  // Nobody is there to answer what the guards ask, such as a query of the command line: a pick they warn of goes ahead only where the
-  // settings let a run nobody watches use it, and is refused otherwise
+  // Marks the request as unattended; guarded model changes proceed only if unattended policy permits them.
   bool unattended = 7;
-  // How far the pick reaches: session (this session, the reach when empty), global (the model of the profile, of new sessions and of this
-  // one) or once (the user's next reply alone, after which the session goes back to the model it had)
+  // Override scope: "session" (default), "global" (profile default), or "once" (next reply only).
   string reach = 8;
-  // Effort the pick comes with, none, minimal, low, medium, high, xhigh or max, as far as the pick reaches. Empty leaves the effort as it is
+  // Reasoning effort to pair with the model selection ("none", "minimal", "low", "medium", "high", "xhigh", "max"), or empty to keep current.
   string effort = 9;
 }
 
 message SetModelResponse {
-  // What the user is told, the note the control gives
+  // Human-readable confirmation or advisory note.
   string said = 1;
 }
 
 message SetEffortRequest {
   string session_id = 1;
-  // none, minimal, low, medium, high, xhigh or max
+  // Reasoning effort level: "none", "minimal", "low", "medium", "high", "xhigh", or "max".
   string effort = 2;
-  // Lets go of the session's own effort, the effort of new sessions applying again
+  // Clears the override so the inherited default applies again.
   bool clear = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
-  // Sets the effort of the model the session runs on in every session of the profile, as Reasoning by model keeps it, ultra among the
-  // efforts. With clear the model thinks as Reasoning effort says again
+  // Applies the effort setting profile-wide for the session's current model rather than only this session.
   bool for_model = 5;
 }
 
@@ -508,11 +495,11 @@ message SetEffortResponse {
 
 message SetBusyRequest {
   string session_id = 1;
-  // queue, steer or interrupt
+  // Busy input handling mode: "queue", "steer", or "interrupt".
   string mode = 2;
-  // Lets go of the session's own choice, the choice of new sessions applying again
+  // Clears the session override so the default for new sessions applies again.
   bool clear = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -522,15 +509,13 @@ message SetBusyResponse {
 
 message SetSpeedRequest {
   string session_id = 1;
-  // normal, fast, ultrafast, auto (fast for a while after each message the user sends) or cold (the same on the session's first reply
-  // alone)
+  // Speed mode: "normal", "fast", "ultrafast", "auto" (fast window after each user message), or "cold" (fast window on first reply only).
   string speed = 2;
-  // Lets go of the session's own speed, the speed of new sessions applying again
+  // Clears the speed override so the inherited default applies again.
   bool clear = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
-  // Sets Speed of the profile, the speed of new sessions and of every session that keeps none of its own, rather than the session's; with
-  // clear new sessions run at normal speed again
+  // Updates the profile-wide default speed instead of only this session (resets to "normal" when clear=true).
   bool global = 5;
 }
 
@@ -540,11 +525,11 @@ message SetSpeedResponse {
 
 message SetMixtureRequest {
   string session_id = 1;
-  // Name of the mixture, empty for none
+  // Mixture preset name, or empty for none.
   string mixture = 2;
-  // Lets go of the session's own choice, the mixture of new sessions applying again
+  // Clears the session override so the default for new sessions applies again.
   bool clear = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
@@ -554,25 +539,25 @@ message SetMixtureResponse {
 
 message FinalizeRequest {
   repeated string session_ids = 1;
-  // Why they end, such as shutdown
+  // Termination reason, such as "shutdown".
   string reason = 2;
-  // Profile the sessions run on, the one in use when empty: those of another profile are left as they are
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are skipped.
   string profile = 3;
 }
 
 message FinalizeResponse {
-  // What the hooks have to tell the user, in the order of the sessions
+  // User-facing messages emitted by session hooks, ordered by session.
   repeated string messages = 1;
 }
 
 message ObserveRequest {
   string session_id = 1;
-  // Command as the app knows it, and the name it was typed as
+  // Canonical command name and typed alias.
   string command = 2;
   string alias = 3;
-  // What followed the command on its line
+  // Command argument string.
   string args = 4;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
 }
 
@@ -588,80 +573,78 @@ enum ApprovalScope {
 message Delta {
   string text = 1;
   string reasoning = 2;
-  // The reply streamed so far was dropped, such as one asked for again. What streams next starts it over
+  // Resets previously streamed reply content (e.g., on retry) when true.
   bool restart = 3;
 }
 
-// Answer an approval prompt takes, with the words it shows for it
+// Selectable option on an approval prompt.
 message Choice {
-  // once, session, always or deny
+  // Option value: "once", "session", "always", or "deny".
   string value = 1;
   string label = 2;
 }
 
-// Prompt waiting for the user's answer
+// Pending tool or command approval prompt.
 message Approval {
-  // What would run or change, its secrets masked and anything hidden in it made visible
+  // Command or change preview with secrets masked and hidden characters revealed.
   string command = 1;
-  // What it was flagged as
+  // Classification reason that triggered the approval prompt.
   string reason = 2;
   string id = 3;
-  // Keys an answer that lasts allows
+  // Permission rule keys granted by persistent approval options.
   repeated string keys = 4;
-  // Answers it takes, deny last
+  // Available response options, with "deny" last.
   repeated Choice choices = 5;
-  // The smart reviewer judged it dangerous, so allowing it overrides that verdict
+  // True if the smart reviewer flagged this action as dangerous.
   bool smart_denied = 6;
-  // When it stops waiting and counts as denied
+  // Expiration timestamp after which the prompt automatically resolves as denied.
   google.protobuf.Timestamp deadline = 7;
-  // Heading of a prompt that is no approval of a command, such as the confirmation of a slash command. Empty for the usual one
+  // Custom prompt heading (e.g., for slash command confirmation), or empty for standard tool approval.
   string title = 8;
-  // edits lists the action's file changes, which a surface that draws diffs shows as diffs. It is empty when the action does not change
-  // any file.
+  // File edits performed by this action for diff rendering; empty if the action does not modify files.
   repeated Edit edits = 9;
 }
 
-// One change to a file that waits on an answer
+// Single pending file modification awaiting approval.
 message Edit {
   string path = 1;
-  // What the file holds before, absent for a file that is not there
+  // Previous file contents, or unset for newly created files.
   optional string before = 2;
-  // What the file would hold, absent for a file that goes
+  // Proposed file contents, or unset for deleted files.
   optional string after = 3;
 }
 
-// Approval prompts of the session waiting for an answer, oldest first. None when nothing waits
+// Pending approval prompts for a session, ordered oldest first.
 message Approvals {
   repeated Approval pending = 1;
 }
 
-// Question of a set the agent asks the user at once
+// Individual question in an agent question batch.
 message Question {
-  // Stable within the set, the key of its answer
+  // Stable key identifying this question within the batch.
   string id = 1;
   string text = 2;
-  // Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
+  // Selectable choices (recommended option first), or empty for free-text input.
   repeated string choices = 3;
-  // Whether any number of the choices may be picked
+  // Allows selecting multiple choices when true.
   bool multi_select = 4;
-  // The answer is a secret, such as a password: masked as it is typed and never shown again
+  // Masks input as a secret (e.g., password) and avoids echoing it.
   bool secret = 5;
-  // Only one of the choices answers it, as with what a command asks: anything else written where a chat app shows it is a message like
-  // any other, and the question waits no more
+  // True if only listed choices are accepted; other inputs in chat surfaces are treated as normal messages and dismiss the prompt.
   bool closed = 6;
 }
 
-// Answer locked for one question: the picked choices or the typed text, none for a question skipped
+// Recorded answer for a single question (selected choices or typed text; empty if skipped).
 message Answer {
   repeated string values = 1;
 }
 
-// Questions the agent waits on the user for, with the answers locked so far by question id. No id clears them
+// Active question batch awaiting user responses, keyed by question id (empty id clears active questions).
 message Questions {
   string id = 1;
   repeated Question questions = 2;
   map<string, Answer> answers = 3;
-  // Who asks, as a user reads it, such as the extension Foo. Empty for the agent
+  // Human-readable source label (e.g., an extension name), or empty for the agent itself.
   string from = 4;
 }
 
@@ -669,15 +652,15 @@ message Rewind {
   uint32 messages = 1;
 }
 
-// How far a running tool call got, as the tool tells it
+// Execution progress update reported by a running tool call.
 message Progress {
   string tool_call_id = 1;
-  // Tool running, by name
+  // Running tool name.
   string name = 2;
   double progress = 3;
-  // Of how much, unset when the tool does not know
+  // Total expected progress units, or unset if indeterminate.
   optional double total = 4;
-  // What it is doing now
+  // Current status message.
   string message = 5;
 }
 
@@ -686,168 +669,156 @@ message State {
   string model = 2;
   string reasoning_effort = 3;
   bool yolo = 4;
-  // Profile the session runs on
+  // Active profile name for the session.
   string profile = 5;
-  // Tokens of the session's context as the provider last counted them with what came since estimated, and its model's window; 0 when
-  // not known
+  // Current context tokens (last provider count plus local estimate) and model context limit; 0 if unknown.
   int64 context_used = 6;
   int64 context_max = 7;
-  // Part of the context used is estimated rather than counted by the provider
+  // True if context_used relies partially or wholly on local token estimation.
   bool context_estimated = 8;
-  // Compressions of the session's context so far
+  // Number of context compressions performed so far.
   int32 compressions = 9;
-  // cost is the session's model call cost so far in dollars, using the provider's figure when the provider gave a figure. It is 0 when
-  // the cost is not known.
+  // Cumulative model call cost in USD (uses provider-reported cost when available; 0 if unknown).
   double cost = 10;
-  // What a message sent while the session's agent works does: queue, steer or interrupt
+  // Busy input handling mode: "queue", "steer", or "interrupt".
   string busy_input_mode = 11;
-  // Name a user knows the provider by
+  // Human-readable provider display name.
   string provider_title = 12;
-  // The session runs on the profile of the terminal watching it, the profile in use for a watcher that names none
+  // True if the session runs on the watching terminal's active profile.
   bool profile_in_use = 13;
-  // Standing goal of the session, unset while it has none
+  // Active standing goal for the session, or unset if none.
   Goal goal = 14;
-  // Mixture of agents preset the session's replies go through, empty for none
+  // Active mixture-of-agents preset, or empty if none.
   string mixture = 15;
-  // Folder the session works in
+  // Session working directory.
   string directory = 16;
-  // Title of the project the session's folder lies in, its mark before its name, empty for none
+  // Project title with prefix mark for the working directory, or empty if outside any project.
   string project = 17;
-  // Where reasoning_effort comes from: subagent, run, chat (its own), model (Reasoning by model), profile (Reasoning effort), empty for the
-  // model's own default
+  // Source of reasoning_effort: "subagent", "run", "chat", "model", "profile", or empty for model default.
   string effort_from = 18;
-  // The session's model takes the images a message attaches as they are. false for one they are left out for, to which the pages of a PDF
-  // go as their text
+  // True if the active model accepts image attachments directly; false if images are omitted and PDFs are extracted as text.
   bool images = 19;
-  // Speed the session's requests ask for: fast, ultrafast, auto or cold. Empty at normal speed, where its model has no faster tier, where its
-  // provider refused the faster tier for the account, and for cold once its first reply's window closed
+  // Active speed mode ("fast", "ultrafast", "auto", or "cold"), or empty for normal speed or when faster tiers are unavailable/refused.
   string speed = 20;
-  // When the window of auto and cold speed closes, its requests asking for the fast tier until then. Unset while it is closed
+  // Expiration timestamp for the active fast-tier window under "auto" or "cold" speed, or unset when closed.
   google.protobuf.Timestamp fast_until = 21;
-  // Where the model comes from: once (picked for the next reply only) or session (the session's own)
+  // Model override source: "once" (next reply only) or "session".
   string model_from = 22;
-  // Model the user picked for their next reply only, which the session goes back from once that reply ends. Empty for none
+  // Temporary model selected for the next reply only, or empty if none.
   string model_once = 23;
-  // Start of the session's conversation. Unset while not known
+  // Conversation start timestamp, or unset if unknown.
   google.protobuf.Timestamp started = 24;
-  // Share in percent of the prompt tokens of the session's model calls that the provider read from its cache; 0 while none was
+  // Percentage of prompt tokens served from provider cache; 0 if none.
   int32 cache_hit = 25;
-  // Seconds the newest model calls of the session took on average, and the tokens a second they wrote over that time; 0 before a call
-  // ran here
+  // Rolling average response latency in seconds and output throughput in tokens/sec; 0 before first call.
   double latency = 26;
   double tokens_per_second = 27;
-  // Background tasks the session started with /background that still run
+  // Count of running background tasks started via /background.
   int32 background = 28;
-  // Title of the account the session is on
+  // Display title of the active provider account.
   string account = 29;
-  // Process that runs the session
+  // Process owning the session.
   icebath.sessions.v1.Owner owner = 30;
-  // Terminal or code editor that holds it, empty for the server itself
+  // Client terminal or editor holding the session, or empty if server-managed.
   string holder = 31;
-  // The terminal or code editor asking may write it
+  // True if the querying client has write ownership of the session.
   bool mine = 32;
-  // continuation, branch, subagent, fork or spawned. Empty for none
+  // Session lineage type: "continuation", "branch", "subagent", "fork", "spawned", or empty.
   string relation = 33;
   string parent_id = 34;
   string conversation_id = 35;
-  // Why its calls run where model and provider say: fallback, mixture or voice. Empty for its own model
+  // Active routing override reason ("fallback", "mixture", or "voice"), or empty for primary model.
   string route_from = 36;
-  // Tokens the session's own model calls wrote since its reply began; 0 before the first call of a reply
+  // Output tokens generated since the current reply began; 0 before first model call.
   int64 reply_output = 37;
-  // How long the provider keeps the session's prompt cached, unset while its calls never touched a cache
+  // Observed provider prompt cache lifetime state, or unset if caching has not occurred.
   PromptCache prompt_cache = 38;
-  // Model the session's last call asked for, and the model the provider says served it. Each is empty when the same as model or not known
+  // Requested model ID and actual serving model ID reported by the provider (empty if identical to model or unknown).
   string requested_model = 39;
   string served_model = 40;
-  // Where context_used comes from: provider_usage, provider_usage_plus_estimate or local_estimate
+  // Token count source: "provider_usage", "provider_usage_plus_estimate", or "local_estimate".
   string context_source = 41;
-  // pinned when a setting states the window of context_max, fallback when nothing states one and a default stands in, empty otherwise
+  // Context window source marker: "pinned", "fallback", or empty.
   string context_marker = 42;
 }
 
-// How long the provider keeps the session's prompt cached, as its model calls showed it
+// Observed provider prompt cache lifetime tracking for a session.
 message PromptCache {
-  // The whole prompt is cached before this, unset for no guarantee
+  // Timestamp until which the full prompt is guaranteed cached, or unset if not guaranteed.
   google.protobuf.Timestamp guaranteed_until = 1;
-  // The cache is certainly gone after this, unset when not known
+  // Timestamp after which the cache is assumed expired, or unset if unknown.
   google.protobuf.Timestamp estimated_until = 2;
-  // Cache lifetime of the earliest deadline, such as 5m or 1h. Empty when not known
+  // Cache TTL tier of the earliest deadline (e.g., "5m" or "1h"), or empty if unknown.
   string tier = 3;
-  // proven, declared, assumed or unknown, and the rule that gave it
+  // Confidence level ("proven", "declared", "assumed", or "unknown") and determining rule.
   string confidence = 4;
   string reason = 5;
-  // When the request that last read or wrote the cache was sent, unset when not known
+  // Timestamp of the last request that read or wrote the cache, or unset if unknown.
   google.protobuf.Timestamp refreshed_at = 6;
-  // Keep-alives missed on this route twice in a row, so nothing warms the cache again in this session
+  // True after two consecutive keep-alive misses on this route, disabling further cache warming for the session.
   bool warming_off = 7;
-  // What icebath learned of how the route caches: no-cache, write-on-hit or short-lived. Empty for nothing learned
+  // Observed route caching behavior ("no-cache", "write-on-hit", or "short-lived"), or empty if unknown.
   string learned = 8;
-  // The chat's cache lifetime moves from 5m to 1h at its first pause over 5 minutes
+  // True when cache TTL transitions from 5m to 1h on the first idle pause exceeding 5 minutes.
   bool tier_pending = 9;
-  // When the cache goes cold, a keep-alive waiting for its reply counted. Unset when not known
+  // Timestamp when the cache expires including pending keep-alive refreshes, or unset if unknown.
   google.protobuf.Timestamp warm_until = 10;
-  // live, cold, or empty when not known
+  // Cache liveness state: "live", "cold", or empty if unknown.
   string state = 11;
 }
 
 message SendRequest {
   string session_id = 1;
   string text = 2;
-  // Variables of the shell the client runs in that its sessions take, frozen with the session by the first message it is sent: the
-  // behaviour variables, the toolchain and the names terminal.client_env_passthrough lists
+  // Client shell environment variables captured on the first message (behavior vars, toolchain vars, and terminal.client_env_passthrough entries).
   map<string, string> client_env = 3;
-  // Name of the machine the client runs on, which with a connection from this machine proves the client's toolchain holds here
+  // Client hostname used to verify whether the client toolchain applies on the host machine.
   string client_host = 4;
-  // The session runs every command without asking from this message on, as a one-shot run of the command line does, kept with the session
+  // Enables auto-approval for all subsequent commands in this session (similar to CLI one-shot mode).
   bool yolo = 5;
-  // What the launch of the command line asks of the session from this message on, kept with it. Each field set replaces what it held
+  // CLI launch overrides applied persistently to the session; each populated field replaces its previous value.
   Launch launch = 6;
-  // The user spoke the message in voice mode: its turn runs on the voice mode helper's model when one is set
+  // Marks the message as spoken in voice mode so the turn uses the voice helper model when configured.
   bool voice = 7;
-  // The user cut a spoken reply off before sending the message, typed or spoken, which the model is told
+  // Indicates the user interrupted a spoken response before submitting this message.
   bool interrupted = 8;
-  // Session the window left with /new for the one this message starts, whose end and reset the session hooks hear of
+  // Previous session ID replaced by /new, triggering end/reset session hooks on the replaced session.
   string left = 9;
-  // The client waits for this message's turn alone and leaves once it ends, as a query run of the command line does: nobody answers its
-  // prompts, and work the session would hear of later stays inside the turn. Each message sets it again
+  // Restricts client wait to this single turn (like a CLI query run): unattended prompts are denied and deferred work stays within the turn.
   bool finite = 10;
-  // Commands the window answers itself, which the answer to a mistyped command names among the nearest
+  // Client-handled slash commands used to suggest nearest matches for mistyped commands.
   repeated string known = 11;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 12;
-  // Surface the window shows the session on, tui for the terminal app and cli or oneshot for a query of the command line, which takes the
-  // session up as its own when it was another's, as a chat app or a code editor takes up the sessions people write to from there: its
-  // turns from then on carry that surface's hints, tools and approvals. None changes nothing
+  // Client surface identifier (e.g., "tui", "cli", "oneshot"); claims session ownership and applies surface hints, tools, and approvals on future turns.
   string surface = 13;
-  // Images the message hands the model, such as files the user dropped on the terminal: each of a type the model reads (PNG, JPEG, GIF
-  // or WebP) and at most 20 MB. A message that carries images waits its turn rather than steer the reply running
+  // Image attachments (PNG, JPEG, GIF, or WebP, max 20 MB each). Messages with images always queue rather than steering an active reply.
   repeated icebath.sessions.v1.Media media = 14;
-  // The message as the user typed it where long pastes went into it folded into chips, each label of a chip standing for the paste the
-  // text carries in its place. Empty when the text is as typed. Kept as the message's shown, which the transcript draws it from
+  // User-typed text containing collapsed paste chips (empty if text matches typed input), preserved for transcript display.
   string shown = 15;
-  // An icebath turn started the client that sends this message, such as a command of the terminal tool: its prompts are not a person's
+  // True when invoked from an icebath-launched client process (e.g., inside a terminal tool) where interactive user prompts are absent.
   bool launched = 16;
-  // Who wrote the message when the client sends it for someone else, such as a relay. Unset for the person at the window
+  // Original sender metadata when submitted on behalf of another user (e.g., via a relay); unset for direct client input.
   icebath.sessions.v1.Author author = 17;
 }
 
-// What a launch of the command line asks of the sessions it runs, over the settings of their profile
+// CLI launch overrides layered on top of profile settings for a session.
 message Launch {
-  // Skills loaded into the session's prompt
+  // Skills preloaded into the session prompt.
   repeated string skills = 1;
-  // Most model calls of a reply
+  // Maximum model calls per reply.
   optional int32 max_turns = 2;
-  // Seconds a reply may take before the agent is told to wrap up, 0 for no limit
+  // Maximum reply duration in seconds before instructing the agent to wrap up (0 for unlimited).
   optional double run_budget = 3;
-  // The session's id goes into its prompt
+  // Includes the session ID in the system prompt.
   optional bool pass_session_id = 4;
-  // No project instructions, SOUL.md, memory or preloaded skills go into its prompt
+  // Excludes project instructions, SOUL.md, memory, and preloaded skills from the prompt.
   optional bool ignore_rules = 5;
-  // The profile's config files are left out, the defaults standing in for them. Credentials in its .env still count
+  // Ignores profile config files and uses defaults while still reading credentials from .env.
   optional bool ignore_user_config = 6;
-  // Every customization is left out: the config files, project instructions and memory, and MCP servers
+  // Disables all customizations: config files, project instructions, memory, and MCP servers.
   optional bool safe_mode = 7;
-  // Files are snapshotted before the agent changes them, for /rollback
+  // Snapshots files before agent edits to support /rollback.
   optional bool checkpoints = 8;
 }
 
@@ -855,7 +826,7 @@ message SendResponse {}
 
 message StopRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -864,73 +835,73 @@ message StopResponse {}
 message ApproveRequest {
   string session_id = 1;
   ApprovalScope scope = 2;
-  // Prompt answered, the oldest when empty
+  // Target prompt ID; defaults to the oldest pending prompt if empty.
   string id = 3;
-  // Answers every prompt waiting
+  // Approves all pending prompts when true.
   bool all = 4;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
 }
 
 message ApproveResponse {
-  // Prompts answered
+  // Number of prompts resolved.
   int32 count = 1;
 }
 
 message DenyRequest {
   string session_id = 1;
-  // What the user said, which the agent reads
+  // Denial reason passed to the agent.
   string reason = 2;
-  // Prompt answered, the oldest when empty
+  // Target prompt ID; defaults to the oldest pending prompt if empty.
   string id = 3;
-  // Answers every prompt waiting
+  // Denies all pending prompts when true.
   bool all = 4;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
 }
 
 message ConfirmRequest {
   string session_id = 1;
-  // Command asked about as typed, without its slash, such as "quit --delete"
+  // Slash command invocation without leading slash, such as "quit --delete".
   string command = 2;
-  // What it deletes or resets
+  // Description of the resource being deleted or reset.
   string detail = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
 message ConfirmResponse {
-  // Whether to go ahead
+  // Indicates whether execution should proceed.
   bool ok = 1;
-  // What to tell the user: why it was cancelled, or that it won't ask again
+  // User-facing status message (cancellation reason or permanent suppression notice).
   string note = 2;
 }
 
 message DenyResponse {
-  // Prompts answered
+  // Number of prompts resolved.
   int32 count = 1;
 }
 
 message AnswerRequest {
   string session_id = 1;
-  // Set of questions, the id of its Questions event
+  // Question batch ID from the Questions event.
   string id = 2;
   string question_id = 3;
   Answer answer = 4;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
 }
 
 message AnswerResponse {
-  // Questions of the set still waiting for an answer
+  // Question IDs in the batch still awaiting answers.
   repeated string remaining = 1;
 }
 
 message DismissRequest {
   string session_id = 1;
-  // Set of questions, the id of its Questions event
+  // Question batch ID from the Questions event.
   string id = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -938,7 +909,7 @@ message DismissResponse {}
 
 message WatchRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -952,116 +923,114 @@ message WatchResponse {
     Rewind rewind = 6;
     State state = 7;
     Questions questions = 8;
-    // Title the session was given
+    // Updated session title.
     string title = 9;
     Progress progress = 10;
-    // Session the conversation goes on in from now on, the watched one closed by a compression that continued it there
+    // Replacement session ID created after context compaction closed the watched session.
     string continued = 11;
-    // What the session does besides the reply, such as compacting its context, shown while it lasts. Empty once it is done
+    // Active background operation label (e.g., context compaction), cleared to empty when finished.
     string activity = 12;
-    // How a subagent of the session's spawn tree goes
+    // Lifecycle update for a subagent in the session's spawn tree.
     Subagent subagent = 13;
-    // The account the session is on ran out, and icebath does not move it to another by itself
+    // Notification that the active provider account exhausted its quota and did not auto-rotate.
     AccountExhausted exhausted = 14;
-    // Messages the user sent that the agent has not read yet, sent whenever they change
+    // Updated list of pending unread messages, emitted on any queue change.
     Queue queue = 15;
-    // A message of the transcript as it stands now, what it said having changed since it was shown, such as one its writer took back in a
-    // chat app
+    // Updated transcript message when an existing message is edited or retracted (e.g., in a chat app).
     icebath.sessions.v1.Message changed = 16;
-    // A turn failed because the session's provider needs the user to sign in again, which a client offers
+    // Notification that the turn failed because the session's provider requires re-authentication.
     SignIn sign_in = 17;
-    // The turn that just ended: its id, the row of the user message that started it (0 when it stored none), and why it ended
+    // Completed turn boundary: turn ID, originating user message row (0 if unstored), and exit reason.
     TurnBoundary turn = 18;
-    // A turn failed, sent beside its failed message
+    // Structured turn failure details sent alongside the failed message.
     Failure failure = 19;
   }
 }
 
-// One turn of the session that ended
+// Completed session turn boundary metadata.
 message TurnBoundary {
   string turn_id = 1;
   int64 user_row = 2;
   string exit = 3;
 }
 
-// Why a turn failed, for a client to draw its card and offer the fix
+// Structured turn failure details for client error rendering and remediation actions.
 message Failure {
-  // provider, endpoint, streaming, auth, billing, gateway or disk
+  // Failure layer: "provider", "endpoint", "streaming", "auth", "billing", "gateway", or "disk".
   string layer = 1;
-  // The classifier's reason, such as rate_limit, or the turn's own code, such as truncated or loop_error
+  // Classifier reason (e.g., "rate_limit") or turn error code (e.g., "truncated", "loop_error").
   string code = 2;
-  // Sending the message again can work
+  // Indicates whether retrying the message may succeed.
   bool retryable = 3;
-  // Provider of the profile that failed, by its name there and as a user knows it, and the model
+  // Failing provider identifier, display title, and model ID.
   string provider = 4;
   string provider_title = 5;
   string model = 6;
-  // For the auth layer: oauth for a sign-in, api_key for a key, and the variable the key is read from
+  // Auth failure details: auth type ("oauth" or "api_key") and environment variable name for API keys.
   string auth = 7;
   string key_env = 8;
-  // When the provider takes requests again, unset when it named no time
+  // Timestamp when the provider is expected to accept requests again, or unset if not specified.
   google.protobuf.Timestamp resets = 9;
-  // Words for the card in place of the client's own, such as why a provider of the session is gone
+  // Custom error message overriding the client's default card text (e.g., when a provider was removed).
   string message = 10;
 }
 
-// The session's provider needs a new sign-in: its sign-in failed, the session moved to its fallback, and the fallback failed the turn
+// Re-authentication prompt emitted when a provider login fails and the fallback route also fails.
 message SignIn {
   string session_id = 1;
-  // Provider of the profile, by its name there, and the name a user knows it by
+  // Provider identifier and display title.
   string provider = 2;
   string provider_title = 3;
-  // How to sign it in again, as the user is told
+  // Human-readable re-authentication instructions.
   string relogin = 4;
-  // Why its sign-in failed, masked
+  // Redacted authentication failure reason.
   string why = 5;
-  // Fallback the session moved to, as a user knows it
+  // Display title of the fallback provider attempted.
   string fallback = 6;
 }
 
-// Messages the user sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
-// held ones
+// Pending unread messages in dispatch order: steering first, then queued, then held.
 message Queue {
   repeated Pending messages = 1;
-  // Why the held messages wait, empty while none is held
+  // Reason messages are held, or empty if none are held.
   string held = 2;
 }
 
-// One tool result among the last a subagent got
+// Recent tool execution output preview from a subagent.
 message SubagentOutput {
-  // Title of the tool, and a line a user reads of what it gave back, or of what the call worked on when its result is no text
+  // Tool display title, one-line output or subject preview, and error flag.
   string tool = 1;
   string preview = 2;
   bool error = 3;
 }
 
-// One step of a subagent of the session's spawn tree
+// Lifecycle event for a subagent in a session's spawn tree.
 message Subagent {
-  // spawn_requested, start, thinking, progress, tool or complete
+  // Event kind: "spawn_requested", "start", "thinking", "progress", "tool", or "complete".
   string kind = 1;
-  // Its id in the spawn tree, and that of the subagent that started it, empty under the session's own agent
+  // Subagent node ID and parent subagent ID (empty if spawned directly by the main session agent).
   string id = 2;
   string parent_id = 3;
-  // Session it runs in
+  // Parent session ID.
   string session_id = 4;
-  // Call of delegate_task that started it
+  // Originating delegate_task call ID.
   string delegation_id = 5;
-  // Levels below the session's own agent, 0 for a child of it
+  // Tree nesting depth (0 for direct children of the main session agent).
   int32 depth = 6;
-  // Place of its task in the call, and the tasks of the call
+  // Task index within the delegation call and total task count.
   int32 task_index = 7;
   int32 task_count = 8;
   string goal = 9;
   string model = 10;
-  // leaf, or orchestrator for one that may start subagents of its own
+  // Subagent role: "leaf" or "orchestrator" (permitted to spawn child subagents).
   string role = 11;
-  // Tools it called so far, and for a tool step the title of the tool and what it works on, as a line beside the title
+  // Cumulative tool call count, plus active tool title and preview for "tool" events.
   int32 tool_count = 12;
   string tool = 13;
   string preview = 14;
-  // What a thinking, progress or complete step says
+  // Status text for "thinking", "progress", or "complete" events.
   string text = 15;
-  // queued, running, completed, failed, error, timeout or interrupted
+  // Execution status: "queued", "running", "completed", "failed", "error", "timeout", or "interrupted".
   string status = 16;
   string summary = 17;
   double duration_seconds = 18;
@@ -1069,28 +1038,28 @@ message Subagent {
   int64 output_tokens = 20;
   int64 reasoning_tokens = 21;
   int32 api_calls = 22;
-  // Dollars its model calls cost, 0 when not known
+  // Model call cost in USD, or 0 if unknown.
   double cost = 23;
   repeated string files_read = 24;
   repeated string files_written = 25;
   repeated SubagentOutput output_tail = 26;
   google.protobuf.Timestamp started = 27;
-  // Live transcript it streams to
+  // Live transcript stream path.
   string transcript = 28;
-  // Kind of failure that ended it, such as rate_limit or auth. Empty when it did not fail on its model
+  // Model failure classification (e.g., "rate_limit", "auth"), or empty if not a model failure.
   string failure_reason = 29;
 }
 
-// One account of a provider
+// Provider account reference.
 message Account {
   string id = 1;
   string name = 2;
 }
 
-// The account a session is on ran out: when its limit lifts, why, the provider's other accounts ready now, and whether it has a rotation
+// Quota exhaustion notice for a session's active provider account.
 message AccountExhausted {
   string session_id = 1;
-  // Provider of the profile, by its id there, and its kind
+  // Provider identifier and provider kind.
   string provider = 2;
   string kind = 3;
   Account account = 4;
@@ -1098,57 +1067,57 @@ message AccountExhausted {
   string reason = 6;
   repeated Account ready = 7;
   bool rotation = 8;
-  // What the session does once the account runs out: fail or rotate
+  // Configured exhaustion policy: "fail" or "rotate".
   string on_exhausted = 9;
-  // Name a user knows the provider by
+  // Human-readable provider display name.
   string provider_title = 10;
 }
 
 message LiveRequest {
-  // Profile whose sessions are listed, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
-// Session the server runs
+// Active server-managed session summary.
 message LiveSession {
   string session_id = 1;
-  // Running a turn
+  // True while executing an agent turn.
   bool busy = 2;
-  // Waiting on the user: a command to allow, or questions to answer
+  // True while awaiting user approval or question responses.
   bool waiting = 3;
-  // Windows watching it
+  // Number of active stream watchers.
   int32 watchers = 4;
-  // Terminal or code editor that holds it, empty for the server itself
+  // Client terminal or editor holding the session, or empty if server-managed.
   string holder = 5;
-  // The terminal or code editor asking may write it
+  // True if the querying client has write ownership of the session.
   bool mine = 6;
-  // Session it came from, as relation says
+  // Parent session ID associated with the relation field.
   string parent_id = 7;
-  // continuation, branch, subagent, fork or spawned. Empty for none
+  // Lineage relation: "continuation", "branch", "subagent", "fork", "spawned", or empty.
   string relation = 8;
   string title = 9;
-  // Start of its conversation
+  // Conversation start timestamp.
   google.protobuf.Timestamp started = 10;
   string profile = 11;
-  // Surface that has it now, such as "tui" or a chat app
+  // Active client surface, such as "tui" or a chat app.
   string surface = 12;
   string model = 13;
-  // Name a user knows its provider by
+  // Human-readable provider display name.
   string provider_title = 14;
-  // Its last turn failed
+  // True if the most recent turn failed.
   bool failed = 15;
-  // What it does now besides the reply, such as a tool running
+  // Current background activity label (e.g., a running tool).
   string activity = 16;
   string conversation_id = 17;
-  // Id of a subagent in its parent's subagents, empty for a session of its own
+  // Subagent node ID in the parent session, or empty for top-level sessions.
   string subagent_id = 18;
-  // Goal of a subagent, or the standing goal of a session
+  // Subagent task goal or session standing goal.
   string goal = 19;
-  // Working directory of the session
+  // Working directory of the session.
   string directory = 20;
-  // Named project title if the directory matches one
+  // Named project title if the directory matches one.
   string project = 21;
-  // Active git branch when inside a repository
+  // Active git branch when inside a repository.
   string git_branch = 22;
 }
 
@@ -1158,9 +1127,9 @@ message LiveResponse {
 
 message ShutRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
-  // Close it only while no reply runs in it and no work of it goes on. It is left as it is otherwise
+  // Closes the session only if idle (no active reply or pending work); leaves active sessions untouched.
   bool idle = 3;
 }
 
@@ -1168,39 +1137,39 @@ message ShutResponse {}
 
 message EndRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
 message EndResponse {
-  // The messages that the session's hooks have for the user
+  // User-facing messages emitted by session end hooks.
   repeated string messages = 1;
 }
 
 message EditRequest {
   string session_id = 1;
-  // Message the user sent that is taken back with all after it
+  // Target user message ID to rewind along with all subsequent messages.
   int64 message_id = 2;
-  // Text sent in its place, none to only take it back
+  // Replacement message text, or empty to rewind without resending.
   string text = 3;
-  // The user cut a spoken reply off before sending the text, which the model is told
+  // Indicates the user interrupted a spoken response before submitting the replacement text.
   bool interrupted = 4;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
 }
 
 message EditResponse {
-  // Messages taken back
+  // Number of messages removed by the rewind.
   uint32 removed = 1;
 }
 
 message SubagentsRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
-// One subagent running in the session's spawn tree
+// Active subagent entry in a session's spawn tree.
 message LiveSubagent {
   string id = 1;
   string parent_id = 2;
@@ -1209,12 +1178,12 @@ message LiveSubagent {
   string delegation_id = 5;
   string model = 6;
   google.protobuf.Timestamp started = 7;
-  // queued or running
+  // Execution status: "queued" or "running".
   string status = 8;
   int32 tool_count = 9;
-  // Title of the tool it runs now
+  // Display title of the currently running tool.
   string last_tool = 10;
-  // It takes guidance until it starts finishing
+  // True while the subagent accepts steering messages (before entering finalization).
   bool steering = 11;
   string transcript = 12;
   string session_id = 13;
@@ -1222,7 +1191,7 @@ message LiveSubagent {
   int32 task_count = 15;
 }
 
-// One task of a background delegation of the session that failed
+// Failed background delegation task record.
 message FailedDelegation {
   string delegation_id = 1;
   int32 task_index = 2;
@@ -1235,65 +1204,64 @@ message FailedDelegation {
 
 message SubagentsResponse {
   repeated LiveSubagent subagents = 1;
-  // Newest first
+  // Failed delegation tasks ordered newest first.
   repeated FailedDelegation failed = 2;
-  // New subagents of the session's spawn tree are refused
+  // True if spawning new subagents is currently paused for the session.
   bool paused = 3;
   int32 max_spawn_depth = 4;
   int32 max_concurrent_children = 5;
-  // Subagents that stopped and wait to resume by themselves, those running left out
+  // Stopped subagents awaiting automatic resumption (excludes running subagents).
   repeated WaitingSubagent waiting = 6;
 }
 
-// A subagent of the session that stopped and waits to resume by itself
+// Stopped subagent awaiting automatic resumption.
 message WaitingSubagent {
   string id = 1;
   string goal = 2;
   string model = 3;
-  // When it tries next, unset for once icebath is back up
+  // Scheduled next retry timestamp, or unset if waiting for server restart recovery.
   google.protobuf.Timestamp next_attempt = 4;
-  // Automatic resumes it tried so far, and when it gives up
+  // Automatic resume attempt count and expiration timestamp.
   int32 attempts = 5;
   google.protobuf.Timestamp gives_up = 6;
-  // What it waits on, in words
+  // Human-readable description of the wait condition.
   string note = 7;
 }
 
 message InterruptRequest {
   string session_id = 1;
   string subagent_id = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
 message InterruptResponse {
-  // It was still running
+  // True if the target subagent was found in an active or waiting state.
   bool found = 1;
-  // interrupt_requested for one running, dismissed for one that waited to resume and no longer will, stop_recorded for one whose continue
-  // is starting and ends stopped
+  // Outcome: "interrupt_requested" (running), "dismissed" (waiting resume cancelled), or "stop_recorded" (resuming subagent will stop).
   string outcome = 2;
 }
 
 message SteerRequest {
   string session_id = 1;
-  // Subagent steered, the session's own agent with every subagent running under it when empty
+  // Target subagent ID, or empty to steer the main session agent and all running subagents.
   string subagent_id = 2;
   string text = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
 message SteerResponse {
-  // The guidance waits for the next step of the agent it is for, which the queue of the session shows
+  // True if the steering message was queued for the next step (visible in the session queue).
   bool queued = 1;
-  // Why it did not
+  // Rejection reason when queued is false.
   string reason = 2;
 }
 
 message PauseRequest {
   bool paused = 1;
   string session_id = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
@@ -1304,35 +1272,35 @@ message PauseResponse {
 message TailRequest {
   string session_id = 1;
   string subagent_id = 2;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
 }
 
 message TailResponse {
-  // The subagent left a transcript
+  // Indicates whether a transcript exists for the subagent.
   bool available = 1;
   string text = 2;
-  // Only the newest part of it is given
+  // True if only the trailing portion of the transcript was returned.
   bool truncated = 3;
-  // Stored session of the subagent, whose messages the sessions service pages, empty when none is known. And whether it still runs
+  // Persisted subagent session ID for pagination via SessionsService (empty if unavailable) and active status.
   string child_session_id = 4;
   bool running = 5;
 }
 
-// A spawn tree as the app keeps it: every subagent it showed and how each went
+// Saved snapshot of a session's subagent spawn tree.
 message SpawnTree {
   string session_id = 1;
   google.protobuf.Timestamp started = 2;
   google.protobuf.Timestamp finished = 3;
   string label = 4;
   repeated Subagent subagents = 5;
-  // File it is kept in
+  // Storage file path.
   string path = 6;
 }
 
 message SaveTreeRequest {
   SpawnTree tree = 1;
-  // Profile the tree's session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
@@ -1342,24 +1310,24 @@ message SaveTreeResponse {
 
 message TreesRequest {
   string session_id = 1;
-  // Trees of every session of the profile
+  // Lists spawn trees across all sessions in the profile when true.
   bool every = 2;
-  // Number of trees to list. Every tree is listed when it is 0
+  // Maximum number of trees to return; unlimited when 0.
   int32 limit = 3;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 4;
 }
 
 message TreesResponse {
-  // Without their subagents, newest first
+  // Spawn tree summaries without subagent details, ordered newest first.
   repeated SpawnTree trees = 1;
-  // Subagents of each tree, in the order of the trees
+  // Subagent count per tree, matching the order of trees.
   repeated int32 counts = 2;
 }
 
 message LoadTreeRequest {
   string path = 1;
-  // Profile among whose kept trees the path must be, the one in use when empty
+  // Profile scoping the saved tree path; defaults to the active profile if empty.
   string profile = 2;
 }
 
@@ -1369,47 +1337,47 @@ message LoadTreeResponse {
 
 message SetAccountRequest {
   string session_id = 1;
-  // Provider of the profile the choice is for, the session's current one when empty
+  // Target provider ID in the profile; defaults to the session's active provider if empty.
   string provider = 2;
-  // Account to use: its id or name, @rotate for the provider's rotation. Empty keeps the one in use
+  // Target account ID or name ("@rotate" for account rotation); empty keeps the current selection.
   string account = 3;
-  // What the session does once that account runs out: fail or rotate. Empty keeps what it does
+  // Quota exhaustion policy ("fail" or "rotate"); empty keeps the current policy.
   string on_exhausted = 4;
-  // Sends the last turn again on the new choice
+  // Retries the last turn immediately using the updated account selection.
   bool retry = 5;
-  // Drops the session's own choice so the profile's applies again
+  // Clears the session's account override so profile defaults apply again.
   bool clear = 6;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 7;
 }
 
 message SetAccountResponse {
-  // The account the session is on now, empty for the profile's choice
+  // Active session account ID, or empty if using the profile default.
   string account = 1;
   string on_exhausted = 2;
-  // The choice is for the session's current provider and applies from its next turn
+  // True if the target provider matches the session's active provider and takes effect on the next turn.
   bool current = 3;
   bool retried = 4;
-  // Why the choice could not apply now. The choice is kept
+  // Non-fatal warning explaining why the change did not take effect immediately (setting is still persisted).
   string warning = 5;
-  // What the user is told
+  // Human-readable confirmation message.
   string said = 6;
 }
 
 message WaitAccountRequest {
   string session_id = 1;
-  // Provider of the profile, the session's current one when empty
+  // Target provider ID in the profile; defaults to the session's active provider if empty.
   string provider = 2;
-  // Sends the last turn again now rather than at the reset
+  // Retries the last turn immediately instead of waiting for the quota reset.
   bool now = 3;
-  // Drops a retry armed
+  // Cancels a pending scheduled retry.
   bool cancel = 4;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 5;
 }
 
 message WaitAccountResponse {
-  // armed, retried, cancelled, or idle when nothing was waited for
+  // Retry status: "armed", "retried", "cancelled", or "idle".
   string state = 1;
   google.protobuf.Timestamp retry_at = 2;
   Account account = 3;
@@ -1422,108 +1390,108 @@ message OngoingResponse {
 }
 
 message OneShotRequest {
-  // Session whose model answers, without its fallbacks. A helper task's model answers when empty
+  // Optional session ID to use its primary model without fallbacks; uses a helper task model when empty.
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
-  // Prompt template that makes the instructions and input from the variables, such as commit_message. It wins over instructions and input
+  // Prompt template name (e.g., "commit_message") generating instructions and input from variables; overrides direct instructions/input.
   string template = 3;
   string instructions = 4;
   string input = 5;
   map<string, string> variables = 6;
-  // Helper task whose model answers when no session is named, title_generation when empty
+  // Helper task name used when session_id is empty; defaults to "title_generation" if empty.
   string task = 7;
-  // Sampling temperature, 0.3 when unset, and the most tokens of the answer, 1024 when 0
+  // Sampling temperature (defaults to 0.3 when unset) and maximum output tokens (defaults to 1024 when 0).
   optional double temperature = 8;
   int32 max_tokens = 9;
 }
 
 message OneShotResponse {
-  // The answer, without a code fence that wraps it whole
+  // Generated text with any outer wrapping code fence stripped.
   string text = 1;
 }
 
 message ContextViewRequest {
   string session_id = 1;
-  // With what each skill and each toolset costs, as /context all shows it
+  // Includes per-skill and per-toolset token breakdowns (matching "/context all").
   bool all = 2;
-  // Profile the session runs on, empty for the window's
+  // Target profile name; defaults to the active profile if empty.
   string profile = 3;
 }
 
-// One part of what fills the context
+// Token breakdown entry for a single context section.
 message ContextCategory {
-  // system_prompt, tool_definitions, rules, skills, mcp, subagent_definitions, memory or conversation, and what a user calls it
+  // Category ID ("system_prompt", "tool_definitions", "rules", "skills", "mcp", "subagent_definitions", "memory", or "conversation") and display label.
   string id = 1;
   string label = 2;
   int64 tokens = 3;
 }
 
-// Tokens of one skill: its line in the skills index, and its SKILL.md once loaded
+// Token cost breakdown for a single skill (index entry and loaded SKILL.md content).
 message ContextSkillCost {
   string name = 1;
   int64 index_tokens = 2;
   int64 skill_tokens = 3;
 }
 
-// Tools of one toolset and the tokens of their schemas
+// Tool count and schema token cost for a single toolset.
 message ContextToolsetCost {
   string toolset = 1;
   int32 tools = 2;
   int64 schema_tokens = 3;
 }
 
-// One context file the session's prompt looks for, as /context lists it
+// Prompt context file discovery status for /context.
 message ContextFile {
-  // Name the list shows, and where the file is
+  // Display label and file path.
   string label = 1;
   string path = 2;
-  // Size of the file in characters and in estimated tokens
+  // File size in characters and estimated tokens.
   int64 chars = 3;
   int64 tokens = 4;
-  // loaded, truncated, flagged, shadowed, blocked, empty, unreadable or skipped
+  // Discovery status: "loaded", "truncated", "flagged", "shadowed", "blocked", "empty", "unreadable", or "skipped".
   string status = 5;
-  // Whether the file's text went into the prompt
+  // Indicates whether the file's contents were included in the prompt.
   bool loaded = 6;
 }
 
 message ContextViewResponse {
-  // In the order they are shown: conversation always, the others when they hold tokens
+  // Context categories in display order (conversation is always present; others appear when non-zero).
   repeated ContextCategory categories = 1;
-  // Tokens of the categories together, as estimated
+  // Sum of estimated category token counts.
   int64 estimated_total = 2;
-  // Tokens the context holds, at most max, the model's window, and the share in percent. Each is 0 when not known
+  // Current context tokens, model context window limit, and utilization percentage (0 if unknown).
   int64 used = 3;
   int64 max = 4;
   int32 percent = 5;
-  // Where used comes from: provider_usage, provider_usage_plus_estimate or local_estimate. And whether part of it is estimated
+  // Token count source ("provider_usage", "provider_usage_plus_estimate", or "local_estimate") and estimation flag.
   string source = 6;
   bool estimated = 7;
   string model = 8;
-  // pinned when a setting states the window, fallback when nothing states one and a default stands in, empty otherwise
+  // Context window source marker: "pinned", "fallback", or empty.
   string window_marker = 9;
-  // With all: what each skill and each toolset costs
+  // Per-skill and per-toolset token breakdowns when all=true.
   repeated ContextSkillCost skills = 10;
   repeated ContextToolsetCost toolsets = 11;
-  // The view as /context writes it
+  // Pre-formatted /context output text.
   string text = 12;
-  // The context files the session's prompt looks for, in the order it looks
+  // Context files inspected by the session prompt in search order.
   repeated ContextFile context_files = 13;
 }
 
 message WorktreesRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
 }
 
-// A git checkout the session or one of its subagents worked in
+// Git checkout directory used by a session or subagent.
 message SessionWorktree {
-  // Folder of the checkout, its branch now, and the main checkout of its repository
+  // Worktree directory path, active branch, and main repository path.
   string path = 1;
   string branch = 2;
   string repo = 3;
-  // Subagent that worked in it, by its session id, and its task. Both are empty for the session's own agent
+  // Subagent session ID and task goal, or empty for the main session agent.
   string subagent_id = 4;
   string goal = 5;
 }

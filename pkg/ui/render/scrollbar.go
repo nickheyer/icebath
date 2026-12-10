@@ -7,76 +7,70 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// ScrollbarWidth is the width that a view needs before it gives the scrollbar's rail its last space.Rail columns.
+// ScrollbarWidth is the minimum view width required before reserving space.Rail columns for a scrollbar.
 const ScrollbarWidth = 12
 
-// BarWidth is the number of columns that the scrollbar itself takes, in the last column inside a pane's rail. The rail's other columns
-// are always blank, so a highlighted row's background never reaches the bar.
+// BarWidth is the width in columns of the scrollbar itself (1 cell), placed at the rightmost column
+// so preceding rail columns stay blank and prevent row highlights from touching the bar.
 const BarWidth = 1
 
-// Scrollbar is the scrollbar beside scrolling content: a column with one cell per row, caps that show the paging keys, and a track that
-// marks turns and matches, with a thumb as long as the content's visible share. Every scrolling pane draws it in its rail's last column,
-// and a Grip keeps its pointer state.
-//
-// The bar shows only while the content runs past the visible rows. Three rows or more show both caps and a track between them, two rows
-// show only the caps, and one row shows the one cap that pages toward the content left to see: down until the end, then up.
+// Scrollbar renders a vertical scrollbar track with paging caps, turn/search markers, and a proportional thumb.
+// It is visible only when Total > Visible: 3+ rows show both caps and track, 2 rows show both caps,
+// and 1 row shows a single directional cap.
 type Scrollbar struct {
-	// Height in rows, the total content lines, the first visible line and the visible line count
+	// Height, Total, Offset, and Visible define the viewport geometry in rows and lines.
 	Height, Total, Offset, Visible int
-	// Lines that start a turn, ticked along the track, and lines holding a search match
+	// Marks and Hits list line indices highlighted along the track for turns and search matches.
 	Marks, Hits []int
-	// Chords that page up and down, shown on the caps
+	// Up and Down name the keybindings shown as paging cap glyphs.
 	Up, Down string
-	// Point is one past the bar row under the pointer, and zero while the pointer is off the bar. Held reports whether the thumb is held
-	// through a drag. Together they light the part of the bar that the pointer is on.
+	// Point is the 1-based hovered bar row (0 when unhovered), and Held indicates an active thumb drag.
 	Point int
 	Held  bool
 }
 
-// ScrollHit is the request that a click on a scrollbar makes.
+// ScrollHit identifies the action triggered by clicking a scrollbar row.
 type ScrollHit int
 
 const (
-	// ScrollNone is a click that misses the scrollbar, or a click while nothing scrolls.
+	// ScrollNone indicates a click outside the scrollbar or when content does not scroll.
 	ScrollNone ScrollHit = iota
-	// ScrollPageUp is a page toward the start, from the top cap.
+	// ScrollPageUp requests paging toward the start from the top cap.
 	ScrollPageUp
-	// ScrollPageDown is a page toward the end, from the bottom cap.
+	// ScrollPageDown requests paging toward the end from the bottom cap.
 	ScrollPageDown
-	// ScrollJump is a press on the track, which grabs the thumb: on the thumb it keeps the offset, and beside it the thumb's middle jumps
-	// to the pressed place.
+	// ScrollJump indicates a track or thumb press that grabs the thumb and jumps to the pressed position if outside the thumb.
 	ScrollJump
 )
 
-// ScrollPart is a part of a scrollbar, which lights while the pointer is on it.
+// ScrollPart identifies the hovered or active region of a scrollbar.
 type ScrollPart int
 
 const (
-	// PartNone means that the pointer is off the bar, or that nothing scrolls.
+	// PartNone indicates the pointer is outside the scrollbar or content does not scroll.
 	PartNone ScrollPart = iota
-	// PartUp is the top cap, which pages toward the start.
+	// PartUp is the top paging cap.
 	PartUp
-	// PartDown is the bottom cap, which pages toward the end.
+	// PartDown is the bottom paging cap.
 	PartDown
-	// PartTrack is the track beside the thumb.
+	// PartTrack is the track area outside the thumb.
 	PartTrack
-	// PartThumb is the thumb.
+	// PartThumb is the draggable thumb.
 	PartThumb
 )
 
-// track returns the track's first row and its length, between the two caps. A bar under three rows has no track.
+// track returns the starting row index and length of the track between the caps.
 func (s Scrollbar) track() (start, length int) {
 	return 1, max(s.Height-2, 0)
 }
 
-// Scrolls reports whether the content runs past the visible rows.
+// Scrolls reports whether content exceeds the visible viewport.
 func (s Scrollbar) Scrolls() bool { return s.Total > s.Visible && s.Total > 0 }
 
-// last returns the largest offset, which shows the content's last line on the last visible row.
+// last returns the maximum scroll offset.
 func (s Scrollbar) last() int { return max(s.Total-s.Visible, 0) }
 
-// thumbLen returns the thumb's length on a track tl rows long: the visible share of the content, rounded, never under one row, and short
-// of the full track whenever the track has two rows or more, so a content one line longer than the rows still moves the thumb.
+// thumbLen computes the rounded thumb height on a track of length tl, leaving at least 1 row of travel when tl >= 2.
 func (s Scrollbar) thumbLen(tl int) int {
 	if tl <= 1 {
 		return tl
@@ -84,9 +78,8 @@ func (s Scrollbar) thumbLen(tl int) int {
 	return min(max((2*s.Visible*tl+s.Total)/(2*s.Total), 1), tl-1)
 }
 
-// thumbAt returns the thumb's first track row, counted from the track's first row, for offset o on a track with room rows to spare beside the
-// thumb. The thumb touches the top of the track at offset zero and the bottom at the last offset, and on a track with room for it, it
-// touches neither end at any offset between them, so the bar always shows whether there is more to see.
+// thumbAt computes the thumb's starting offset within the track for scroll offset o and slack room,
+// keeping interior positions strictly between the ends when room >= 2.
 func (s Scrollbar) thumbAt(o, room int) int {
 	last := s.last()
 	switch {
@@ -102,7 +95,7 @@ func (s Scrollbar) thumbAt(o, room int) int {
 	return at
 }
 
-// thumb returns the bar rows that the thumb covers, zero rows while nothing scrolls or the bar has no track.
+// thumb returns the bar row range covered by the thumb.
 func (s Scrollbar) thumb() (start, length int) {
 	ts, tl := s.track()
 	if tl <= 0 || !s.Scrolls() {
@@ -112,10 +105,10 @@ func (s Scrollbar) thumb() (start, length int) {
 	return ts + s.thumbAt(s.Offset, tl-length), length
 }
 
-// lone reports whether the bar is one row tall, which shows a single cap: the bottom cap until the content's end, then the top cap.
+// lone reports whether the scrollbar is 1 row tall and shows a single cap.
 func (s Scrollbar) lone() bool { return s.Height == 1 }
 
-// Part returns the part of the bar on row y, PartNone off the bar or while nothing scrolls.
+// Part returns the scrollbar part at row y, or PartNone if out of bounds or not scrollable.
 func (s Scrollbar) Part(y int) ScrollPart {
 	if y < 0 || y >= s.Height || !s.Scrolls() {
 		return PartNone
@@ -136,7 +129,7 @@ func (s Scrollbar) Part(y int) ScrollPart {
 	return PartTrack
 }
 
-// Lit returns the part of the bar that lights: the thumb while it is held, otherwise the part under the pointer.
+// Lit returns the highlighted part: PartThumb while dragging, or the part under Point.
 func (s Scrollbar) Lit() ScrollPart {
 	switch {
 	case !s.Scrolls():
@@ -149,14 +142,13 @@ func (s Scrollbar) Lit() ScrollPart {
 	return PartNone
 }
 
-// OnTrack reports whether row y lies on the track between the caps while the content scrolls, where a press grabs the thumb.
+// OnTrack reports whether row y is within the clickable track region between the caps.
 func (s Scrollbar) OnTrack(y int) bool {
 	ts, tl := s.track()
 	return s.Scrolls() && y >= ts && y < ts+tl
 }
 
-// Grab returns the thumb row that a press on row y grabbed, or the thumb's middle for a press on the track beside it, where the thumb then
-// jumps.
+// Grab returns the thumb-relative row grabbed at y, or the thumb midpoint when clicking the track.
 func (s Scrollbar) Grab(y int) int {
 	th, thl := s.thumb()
 	if y >= th && y < th+thl {
@@ -165,10 +157,8 @@ func (s Scrollbar) Grab(y int) int {
 	return thl / 2
 }
 
-// DragTo returns the offset that puts the thumb's held row under bar row y. The pointer may be anywhere, above or under the bar included:
-// the thumb stops at its track's ends. An offset that keeps the thumb in place stays unchanged, so grabbing the thumb never moves the
-// content, and the thumb at either end of its track shows the content's start or its end exactly. Between the ends, it returns the offset
-// that puts the thumb nearest the pointer.
+// DragTo computes the scroll offset that places the grabbed thumb row at bar row y,
+// clamping at the top and bottom of the track and keeping Offset unchanged if the thumb does not move.
 func (s Scrollbar) DragTo(y, held int) int {
 	ts, tl := s.track()
 	thl := s.thumbLen(tl)
@@ -186,7 +176,7 @@ func (s Scrollbar) DragTo(y, held int) int {
 	case at == room:
 		return last
 	}
-	// The thumb's row only grows with the offset, so halving finds the first offset that puts the thumb on the row
+	// Binary search for the first offset where thumbAt reaches at.
 	lo, hi := 0, last
 	for lo < hi {
 		mid := (lo + hi) / 2
@@ -202,7 +192,7 @@ func (s Scrollbar) DragTo(y, held int) int {
 	return lo
 }
 
-// rowOf returns a content line's track row, and the row beside the line itself while nothing scrolls.
+// rowOf maps a content line index to its corresponding track row.
 func (s Scrollbar) rowOf(line int) int {
 	ts, tl := s.track()
 	if !s.Scrolls() {
@@ -211,7 +201,7 @@ func (s Scrollbar) rowOf(line int) int {
 	return ts + line*tl/s.Total
 }
 
-// capOf returns the glyph a scrollbar's cap shows for a paging chord: the theme's symbol for the chord's key, otherwise the arrow.
+// capOf returns the glyph for a paging cap keybinding, falling back to arrow.
 func capOf(chord, arrow string, t theme.Theme) string {
 	if sym, ok := t.Glyphs.Chords[chord]; ok {
 		return sym
@@ -219,8 +209,7 @@ func capOf(chord, arrow string, t theme.Theme) string {
 	return arrow
 }
 
-// Column returns the scrollbar's cells from the top, one per row, blank while nothing scrolls. It draws from the theme's colors and glyphs,
-// so the bar reads the same way in the ASCII glyph set and the plain style.
+// Column renders the scrollbar cells top-to-bottom for theme t, or blank spaces when not scrollable.
 func (s Scrollbar) Column(t theme.Theme) []string {
 	if s.Height <= 0 {
 		return nil
@@ -234,7 +223,7 @@ func (s Scrollbar) Column(t theme.Theme) []string {
 	}
 	gl := t.Glyphs
 	lit := s.Lit()
-	// A cap under the pointer is drawn in reverse, like a pressed key
+	// Draw hovered caps in reverse video.
 	capCell := func(glyph string, part ScrollPart) string {
 		if lit == part {
 			return tintedOn(glyph, t.Bg, t.Ice, true)
@@ -268,8 +257,7 @@ func (s Scrollbar) Column(t theme.Theme) []string {
 			}
 		}
 	}
-	// The pointer anywhere on the bar brightens the track. The track under the pointer takes its own ground, and the thumb under the
-	// pointer or held is drawn in reverse. The thumb then lights apart from the track in every style, including the plain style
+	// Brighten the track on hover, tint hovered track background, and invert the thumb when hovered or dragged.
 	trackFg := t.Steel
 	if lit != PartNone {
 		trackFg = t.SteelBright
@@ -279,7 +267,7 @@ func (s Scrollbar) Column(t theme.Theme) []string {
 		trackBg = t.Ghost
 	}
 	thumbLit := lit == PartThumb
-	// Each cell is one glyph in a color, wrapped in its color's sequences, learned once instead of styled again for every row
+	// Render each track cell using cached ANSI style sequences.
 	for row := ts; row < ts+tl; row++ {
 		onThumb := row >= th && row < th+thl
 		fg, bg, bold, glyph := trackFg, trackBg, false, gl.Track
@@ -308,8 +296,7 @@ func (s Scrollbar) Column(t theme.Theme) []string {
 	return out
 }
 
-// Hit returns the meaning of a press on scrollbar row y, and for a press on the track the offset it moves to: the offset unchanged on the
-// thumb, and beside the thumb the offset that puts the thumb's middle on the row pressed.
+// Hit returns the ScrollHit action and target offset for a click at row y.
 func (s Scrollbar) Hit(y int) (ScrollHit, int) {
 	switch s.Part(y) {
 	case PartUp:
@@ -322,32 +309,28 @@ func (s Scrollbar) Hit(y int) (ScrollHit, int) {
 	return ScrollNone, 0
 }
 
-// Same reports whether two scrollbars draw the same, including their marks, their hits and their lit part.
+// Same reports whether two scrollbars produce identical rendered output.
 func (s Scrollbar) Same(o Scrollbar) bool {
 	return s.Height == o.Height && s.Total == o.Total && s.Offset == o.Offset && s.Visible == o.Visible && s.Up == o.Up && s.Down == o.Down &&
 		s.Lit() == o.Lit() && slices.Equal(s.Marks, o.Marks) && slices.Equal(s.Hits, o.Hits)
 }
 
-// Grip is a scrollbar's pointer state, which every scrolling pane keeps beside its bar: the bar row under the pointer, which lights the part
-// there, and the thumb row held through a drag. A pane dresses its bar with the grip (On) whenever it builds the bar.
+// Grip tracks pointer hover and drag state for a scrollbar across frames.
 type Grip struct {
-	// point is one past the bar row under the pointer, and zero while the pointer is off the bar. held is one past the thumb row held
-	// through a drag, and zero between drags.
+	// point is the 1-based hovered row (0 when off), and held is the 1-based grabbed thumb row (0 when idle).
 	point, held int
 }
 
-// On returns the bar with the grip's pointer and hold on it, so the bar lights the part the pointer is on.
+// On applies the grip's hover and drag state to s.
 func (g Grip) On(s Scrollbar) Scrollbar {
 	s.Point, s.Held = g.point, g.held > 0
 	return s
 }
 
-// Holding reports whether the thumb is held through a drag.
+// Holding reports whether the thumb is currently being dragged.
 func (g Grip) Holding() bool { return g.held > 0 }
 
-// Press takes a left press on bar row y. A cap returns its page request, which the pane carries out with its own paging. A press on the
-// track grabs the thumb and returns ScrollJump with the offset to show: the same offset on the thumb, and beside it the offset that puts
-// the thumb's middle under the pointer. The drag then follows the pointer until the button comes up (Drag).
+// Press handles a left mouse press at row y, starting a thumb drag on track/thumb hits.
 func (g *Grip) Press(s Scrollbar, y int) (ScrollHit, int) {
 	hit, at := s.Hit(y)
 	if hit == ScrollJump {
@@ -356,9 +339,7 @@ func (g *Grip) Press(s Scrollbar, y int) (ScrollHit, int) {
 	return hit, at
 }
 
-// Drag follows the pointer at bar row y while the thumb is held, wherever the pointer is, and returns the offset that keeps the held thumb
-// row under the pointer. pressed is false when the pointer moved with no button down: the release was missed, so the thumb is released.
-// It reports false while the thumb is not held.
+// Drag returns the updated scroll offset for pointer row y while dragging, releasing the thumb if pressed is false.
 func (g *Grip) Drag(s Scrollbar, y int, pressed bool) (int, bool) {
 	if g.held == 0 {
 		return s.Offset, false
@@ -370,15 +351,14 @@ func (g *Grip) Drag(s Scrollbar, y int, pressed bool) (int, bool) {
 	return g.On(s).DragTo(y, g.held-1), true
 }
 
-// Release releases the thumb and reports whether it was held.
+// Release ends any active thumb drag and reports whether a drag was active.
 func (g *Grip) Release() bool {
 	held := g.held > 0
 	g.held = 0
 	return held
 }
 
-// Hover puts the pointer on bar row y while on is true, and off the bar otherwise, and reports whether the bar's lit part changed, which
-// is the only case in which the pane draws again.
+// Hover updates the hovered row y when on is true and reports whether the highlighted part changed.
 func (g *Grip) Hover(s Scrollbar, y int, on bool) bool {
 	before := g.On(s).Lit()
 	g.point = 0
@@ -388,21 +368,19 @@ func (g *Grip) Hover(s Scrollbar, y int, on bool) bool {
 	return g.On(s).Lit() != before
 }
 
-// Drop forgets the pointer and releases the thumb, for a bar that is no longer drawn, and reports whether either was set.
+// Drop clears hover and drag state and reports whether either was active.
 func (g *Grip) Drop() bool {
 	had := g.point > 0 || g.held > 0
 	g.point, g.held = 0, 0
 	return had
 }
 
-// scrolledKey is one row laid beside a scrollbar: its text and its scrollbar cell.
+// scrolledKey caches a composed body line paired with its scrollbar cell.
 type scrolledKey struct {
 	text, cell string
 }
 
-// Scrolled keeps a body's rows laid beside a scrollbar at the last paint. The scrollbar's column is drawn again only when the scrollbar
-// changed, and each row is composed again only when its text or its scrollbar cell changed, so a view that only moved a spinner composes
-// one row again.
+// Scrolled caches composed body-and-scrollbar rows so unchanged scrollbar columns and unchanged lines are not recomposed.
 type Scrolled struct {
 	ok   bool
 	bar  Scrollbar
@@ -412,9 +390,8 @@ type Scrolled struct {
 	made map[scrolledKey]string
 }
 
-// Lay returns the body's rows beside the scrollbar in a pane w columns wide, one row for each scrollbar row: each row fitted to the pane's
-// width less the bar, then the scrollbar's cell in the pane's last column. A row, a highlighted row's background included, ends before the
-// rail, so the rail's blank columns stay blank and set every row and every highlight apart from the bar.
+// Lay combines body lines with the rendered scrollbar column in a pane w columns wide,
+// padding each line to w - BarWidth so row backgrounds do not touch the bar.
 func (b *Scrolled) Lay(bar Scrollbar, body []string, w int, t theme.Theme) []string {
 	look := t.ID()
 	if !b.ok || !b.bar.Same(bar) || b.look != look {

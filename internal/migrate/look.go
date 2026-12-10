@@ -7,32 +7,31 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Refusal of bringing in again what was never brought in
-var errNothing = errors.New("This profile brought nothing in from it yet, so there is nothing to bring in again. Bring it in first.")
+// Returned when re-importing a source that has not been imported yet.
+var errNothing = errors.New("Nothing has been imported from this source into this profile yet. Run an initial import first.")
 
-// How a setup a profile brought in stands against its source now
+// Standing compares an imported source against its current state on disk.
 type Standing struct {
-	// Newest import of it not taken back
+	// Latest active import for this source.
 	Import Import
-	// Why its source can't be read again, empty when it can
+	// Reason the source could not be re-read, or empty if readable.
 	Gone string
-	// Things changed at the source since and untouched here, new at the source since, and changed at the source and here too
+	// Counts of source changes since import: changed only at source, newly added at source, and modified in both places.
 	Changed, Fresh, Edited int
 }
 
-// Whether the source changed since it was brought in
+// Moved reports whether any items changed or were added since the last import.
 func (s Standing) Moved() bool {
 	return s.Changed+s.Fresh+s.Edited > 0
 }
 
-// What the user asked of an import, asked again of its source
+// AskOf reconstructs an Ask from a recorded Import.
 func AskOf(imp Import) Ask {
 	return Ask{Source: imp.Source, Place: imp.Place, With: imp.With, Without: imp.Without, Preset: imp.Preset, Values: imp.Values,
 		Parts: imp.Parts, Keys: imp.Keys, Settle: imp.Settle}
 }
 
-// Every setup the profile of the settings brought in and did not take back, newest first, each read again from its source and set against
-// what its imports did, so a source that changed since is seen
+// Standings checks each active imported source in cfg for upstream changes, newest first.
 func (m *Migrate) Standings(ctx context.Context, cfg *config.Config) ([]Standing, error) {
 	record, err := Read(cfg)
 	if err != nil {
@@ -47,7 +46,7 @@ func (m *Migrate) Standings(ctx context.Context, cfg *config.Config) ([]Standing
 		standing := Standing{Import: last}
 		switch {
 		case last.Place == "":
-			standing.Gone = "It came from a reply pasted, which is not read again."
+			standing.Gone = "Imported from pasted text, which cannot be re-read."
 		default:
 			plan, err := m.Plan(ctx, cfg, AskOf(last))
 			if err != nil {
@@ -70,9 +69,8 @@ func (m *Migrate) Standings(ctx context.Context, cfg *config.Config) ([]Standing
 	return out, nil
 }
 
-// Brings in again what changed at the source and place of the newest import of them into the profile of the settings, as the user asked
-// of it then: what is unchanged is left, what changed there and is untouched here comes over what the import left, what changed here too
-// stays as it is. Anyway goes on while the program runs
+// Again re-imports changes from source and place using the original options. Upstream updates overwrite untouched items;
+// locally edited items are preserved. Set anyway to ignore running processes.
 func (m *Migrate) Again(ctx context.Context, cfg *config.Config, source, place string, anyway bool, say Progress) (Result, error) {
 	record, err := Read(cfg)
 	if err != nil {

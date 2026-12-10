@@ -22,45 +22,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The subagent records of every profile are the rows of resumable_subagents: a parent continues a child from its row after the child
-// stopped or the process that ran it ended, the worktree sweep keeps the worktrees of the pinned rows, and the scheduler of the automatic
-// resume keeps its bookkeeping in the run record. Each verb is one ledger write or one read of one profile. A write that the caller
-// computed from a row it read applies only while the stored row still equals that row, compared inside the write, and whether the parent
-// still wants its child is read inside the same write. A profile that no longer exists gets nothing written. The pinned read and the owed
-// probe read through a connection of their own that can't write and never creates the database file
+// Subagent records for every profile live in resumable_subagents: a parent resumes a child after it stops or its process exits, worktree
+// cleanup preserves pinned rows, and the auto-resume scheduler stores bookkeeping in record_json. Each method performs one ledger write or
+// read for one profile. Compare-and-swap writes verify the stored row and check parent status inside the same transaction, while deleted
+// profiles skip writes. Pinned and due probes use read-only connections that never create the database file.
 
-// subagents is the facet that keeps the resumable subagent records of every profile
+// subagents manages resumable subagent records across profiles.
 type subagents struct{ s *store }
 
 const (
-	// subagentColumns selects a row of resumable_subagents in the order scanSubagent reads
+	// subagentColumns selects resumable_subagents columns in the order scanSubagent expects.
 	subagentColumns = `subagent_id, profile, state, pinned, COALESCE(stop_cause, ''), COALESCE(owner, ''), record_json, created_at, updated_at,
 	expires_at`
-	// subagentOwed holds for a record whose parent is owed exactly one report: its stop promised an automatic resume, and no give-up was
-	// recorded since
+	// subagentOwed matches records where the parent expects a completion report (auto_promised true and auto_gave_up unset).
 	subagentOwed = `json_extract(record_json, '$.auto_promised') AND json_extract(record_json, '$.auto_gave_up') IS NULL`
-	// subagentCancelDebt is the json_set pair that clears the debt of a record in the write that records the cancel: auto_promised false
+	// subagentCancelDebt clears auto_promised when recording a cancellation.
 	subagentCancelDebt = `'$.auto_promised', json('false')`
-	// keepWaitingUnits ends the condition of a prune of async_delegations, with one argument, the profile: a unit row stays while an owed
-	// resumable or expired record of the profile reports on it at unit_id. A unit whose child waits is often delivered already, the first
-	// kind a prune deletes, and the give-up failure of the child is routed through that row
+	// keepWaitingUnits filters async_delegations pruning for one profile: a unit stays while a due resumable or expired record still
+	// points to unit_id, because child give-up failures route through that row.
 	keepWaitingUnits = ` AND delegation_id NOT IN (SELECT json_extract(waiting.record_json, '$.unit_id') FROM resumable_subagents waiting
 	WHERE waiting.profile = ? AND waiting.state IN ('resumable', 'expired') AND json_extract(waiting.record_json, '$.auto_promised')
 	AND json_extract(waiting.record_json, '$.auto_gave_up') IS NULL AND json_extract(waiting.record_json, '$.unit_id') IS NOT NULL)`
-	// subagentTimes holds for a stored time that a recency can trust: seconds from 0 to 4.2e9. A text, and a number past the window such
-	// as one salvaged from a damaged page, is no time a session was active at
+	// subagentTimes accepts valid stored epoch seconds (0 to 4.2e9), rejecting strings or corrupted out-of-range numbers.
 	subagentTimes = `BETWEEN 0.0 AND 4200000000.0`
-	// subagentActive is the last activity of the continuation child when it is a time the recency trusts, and NULL otherwise
+	// subagentActive evaluates child.last_activity_at when within subagentTimes, or NULL.
 	subagentActive = `CASE WHEN child.last_activity_at ` + subagentTimes + ` THEN child.last_activity_at END`
-	// subagentNewest is the newest message time of the continuation child that the recency trusts, and NULL when it has none
+	// subagentNewest evaluates the latest trusted message timestamp for child, or NULL.
 	subagentNewest = `(SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = child.id AND m.timestamp ` + subagentTimes + `)`
-	// subagentStarted is the start of the continuation child when it is a time the recency trusts, and NULL otherwise
+	// subagentStarted evaluates child.started_at when within subagentTimes, or NULL.
 	subagentStarted = `CASE WHEN child.started_at ` + subagentTimes + ` THEN child.started_at END`
-	// subagentChainStep reads the continuation that the compression chain goes on to from a session of the profile that ended for
-	// compression: one that was compressed again first, then one that did not end, then the most recently active, then the latest
-	// started, then the greatest id. A session is as recent as the newer of its last activity and its newest message, and as its start
-	// when it has neither, each counted only while it is a time the recency trusts; a session with no such time is the least recent. Its
-	// arguments are the session, the profile, the compression end reason, the continuation relation and the compression end reason again
+	// subagentChainStep finds the next continuation in a compression chain for a compressed parent, preferring re-compressed children,
+	// then open children, then most recently active, latest started, and highest id. Parameters: parent id, profile, compression end
+	// reason, continuation relation, compression end reason.
 	subagentChainStep = `SELECT child.id FROM sessions parent JOIN sessions child ON child.parent_session_id = parent.id
 	WHERE parent.id = ? AND parent.profile = ? AND parent.end_reason = ? AND child.relation = ? AND child.profile = parent.profile
 	ORDER BY CASE WHEN child.end_reason = ? THEN 0 WHEN child.ended_at IS NULL THEN 1 ELSE 2 END,
@@ -69,16 +62,16 @@ const (
 )
 
 const (
-	// subagentPinnedWait is the longest the pinned read waits for a connection that holds the database
+	// subagentPinnedWait is the busy timeout for read-only pinned subagent queries.
 	subagentPinnedWait = 2 * time.Second
-	// subagentOwedWait is the longest the owed probe waits for a connection that holds the database
+	// subagentOwedWait is the busy timeout for read-only due-subagent probes.
 	subagentOwedWait = 5 * time.Second
 )
 
-// errSubagentRouteMoved rolls a give-up back when the unit row it reports on changed since the caller read it
-var errSubagentRouteMoved = errors.New("The unit row of the give-up changed since the caller read it.")
+// errSubagentRouteMoved rolls back a give-up when the target unit row changed after being read.
+var errSubagentRouteMoved = errors.New("unit row changed before give-up could be recorded")
 
-// Subagent returns the record with the id, or nil when the profile has none.
+// Subagent returns the record for id in profile, or nil if missing.
 func (f subagents) Subagent(ctx context.Context, profile, id string) (*authority.Subagent, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
 		return nil, err
@@ -95,13 +88,12 @@ func (f subagents) Subagent(ctx context.Context, profile, id string) (*authority
 	return row, nil
 }
 
-// InflightSubagents returns every running or claimed record, oldest updated first, for the boot recovery to judge each owner.
+// InflightSubagents returns all running or claimed records in profile, oldest updated first, for boot recovery.
 func (f subagents) InflightSubagents(ctx context.Context, profile string) ([]*authority.Subagent, error) {
 	return f.list(ctx, profile, `profile = ? AND state IN ('running', 'claimed') ORDER BY updated_at, subagent_id`, profile)
 }
 
-// ContinuableSubagents returns the ids of the resumable records that the background unit reports, the records whose Unit is unit,
-// oldest created first.
+// ContinuableSubagents returns ids of resumable records linked to unit, oldest created first.
 func (f subagents) ContinuableSubagents(ctx context.Context, profile, unit string) ([]string, error) {
 	if err := subagentTexts("profile", profile, "unit_id", unit); err != nil {
 		return nil, err
@@ -124,9 +116,8 @@ func (f subagents) ContinuableSubagents(ctx context.Context, profile, unit strin
 	return ids, nil
 }
 
-// PinnedSubagents returns the records the worktree sweep keeps: pinned records in resumable, superseded, running or claimed that have not
-// expired by at, newest updated first, at most limit of them. It reads through a connection of its own that can't write, so a database
-// file that does not exist answers no records and is not created, and a database it cannot read answers no records.
+// PinnedSubagents returns up to limit unexpired pinned records in resumable, superseded, running, or claimed state, newest updated first.
+// Uses a read-only connection that never creates a missing database and returns nil on probe errors.
 func (f subagents) PinnedSubagents(ctx context.Context, profile string, limit int, at time.Time) ([]*authority.Subagent, error) {
 	if err := authority.Identity("profile", profile); err != nil {
 		return nil, err
@@ -145,7 +136,7 @@ func (f subagents) PinnedSubagents(ctx context.Context, profile string, limit in
 	case err != nil && ctx.Err() != nil:
 		return nil, ctx.Err()
 	case err != nil:
-		log.Debug().Err(err).Str("profile", profile).Msg("The pinned subagent records could not be read, so the worktree sweep was told of none")
+		log.Debug().Err(err).Str("profile", profile).Msg("Failed to read pinned subagent records, returning empty slice")
 		return nil, nil
 	case !found:
 		return nil, nil
@@ -153,8 +144,7 @@ func (f subagents) PinnedSubagents(ctx context.Context, profile string, limit in
 	return pinned, nil
 }
 
-// AutoResumeCandidates returns the records the scheduler acts on, oldest updated first: the resumable ones and the owed expired ones, or
-// with owedOnly only the owed ones of those.
+// AutoResumeCandidates returns resumable and due expired records, oldest updated first, optionally filtered to due records.
 func (f subagents) AutoResumeCandidates(ctx context.Context, profile string, owedOnly bool) ([]*authority.Subagent, error) {
 	where := `profile = ? AND (state = 'resumable' OR (state = 'expired' AND ` + subagentOwed + `))`
 	if owedOnly {
@@ -163,9 +153,8 @@ func (f subagents) AutoResumeCandidates(ctx context.Context, profile string, owe
 	return f.list(ctx, profile, where+` ORDER BY updated_at, subagent_id`, profile)
 }
 
-// HasOwedSubagents reports whether a resumable or expired record is owed its report. It reads through a connection of its own that can't
-// write, so a database file that does not exist answers false and is not created, and a database it cannot read answers true, which
-// leaves the decision to the writing pass that follows.
+// HasOwedSubagents reports whether profile has any due resumable or expired record. Uses a read-only connection that never creates a
+// missing database and returns true on probe failure so the write pass decides.
 func (f subagents) HasOwedSubagents(ctx context.Context, profile string) (bool, error) {
 	if err := authority.Identity("profile", profile); err != nil {
 		return false, err
@@ -189,21 +178,19 @@ func (f subagents) HasOwedSubagents(ctx context.Context, profile string) (bool, 
 	case err != nil && ctx.Err() != nil:
 		return false, ctx.Err()
 	case err != nil:
-		log.Debug().Err(err).Str("profile", profile).Msg("The owed subagent records could not be read, so the writing pass decides")
+		log.Debug().Err(err).Str("profile", profile).Msg("Failed to probe pending subagent records, deferring to write pass")
 		return true, nil
 	}
 	return found && owed, nil
 }
 
-// WaitingSubagents returns the owed resumable records that have not expired by at, oldest updated first: the children that wait on a
-// promised automatic resume.
+// WaitingSubagents returns unexpired due resumable records, oldest updated first.
 func (f subagents) WaitingSubagents(ctx context.Context, profile string, at time.Time) ([]*authority.Subagent, error) {
 	return f.list(ctx, profile, `profile = ? AND state = 'resumable' AND `+subagentOwed+` AND (expires_at IS NULL OR expires_at > ?)
 		ORDER BY updated_at, subagent_id`, profile, subagentClock(at))
 }
 
-// ParentSuperseded returns authority.ParentSupersededNote for the live tip of the compression chain of the parent session inside the
-// profile, and an empty string while the parent still wants its child.
+// ParentSuperseded returns authority.ParentSupersededNote for the live tip of parent's compression chain, or "" if the parent is open.
 func (f subagents) ParentSuperseded(ctx context.Context, profile, parent string) (string, error) {
 	if err := authority.Identity("profile", profile); err != nil {
 		return "", err
@@ -220,7 +207,7 @@ func (f subagents) ParentSuperseded(ctx context.Context, profile, parent string)
 	return note, nil
 }
 
-// DelegationRoute returns the ledger row of the background unit with the id, or nil when the profile has none.
+// DelegationRoute returns the async_delegations row for id in profile, or nil if missing.
 func (f subagents) DelegationRoute(ctx context.Context, profile, id string) (*authority.DelegationRoute, error) {
 	if err := subagentTexts("profile", profile, "delegation_id", id); err != nil {
 		return nil, err
@@ -256,9 +243,8 @@ func (f subagents) DelegationRoute(ctx context.Context, profile, id string) (*au
 	return route, nil
 }
 
-// PutSubagent writes the whole row while the stored row equals expected, and a nil expected means no row yet. An update keeps the created
-// time. With limits, the limits of the profile apply after the write in the same transaction. It returns false and writes nothing when the
-// row moved or the profile no longer exists. An id that a record of another profile holds is refused as admission_conflict.
+// PutSubagent writes the full row if the stored row matches expected (nil requires an empty slot), preserving created_at on update and
+// applying limits if non-nil. Returns false if the row changed or the profile was removed, rejecting cross-profile id collisions.
 func (f subagents) PutSubagent(ctx context.Context, profile, id string, write authority.SubagentWrite, expected *authority.Subagent,
 	limits *authority.SubagentLimits, at time.Time) (bool, error) {
 	if err := subagentChecks(profile, id, write); err != nil {
@@ -289,11 +275,9 @@ func (f subagents) PutSubagent(ctx context.Context, profile, id string, write au
 	return wrote, nil
 }
 
-// StartAutoResumedRun writes the run record of a run that the scheduler started, in one transaction that first gives the parent its last
-// word. A row that owner holds through an unstarted automatic claim whose parent still wants it takes the compare-and-swap of PutSubagent
-// against expected. When the parent of that claim moved on, the row is noted superseded, its attempt goes back and the answer carries the
-// cancel. A stopped or superseded row has its attempt given back and answers its note. Any other row, a claim of another owner and no row
-// answer that the record moved, with nothing written. A profile that no longer exists answers neither field.
+// StartAutoResumedRun writes the running record for a scheduled auto-resume after re-checking parent status. An unstarted automatic claim
+// owned by owner succeeds if expected matches. If superseded, it marks the row superseded, refunds the attempt, and returns the
+// cancellation. Stopped or superseded rows refund the attempt and return their note, and other states return record moved.
 func (f subagents) StartAutoResumedRun(ctx context.Context, profile, id string, write authority.SubagentWrite, expected *authority.Subagent,
 	owner string, at time.Time) (authority.AutoStart, error) {
 	if err := subagentChecks(profile, id, write); err != nil {
@@ -355,8 +339,7 @@ func (f subagents) StartAutoResumedRun(ctx context.Context, profile, id string, 
 	return answer, nil
 }
 
-// CheckpointSubagent stores cwd and baselines at cwd and repo_baselines in the document of a running row and stamps the updated time, a
-// nil baselines as an empty object. It reports whether a row changed, and leaves a row in any other state alone.
+// CheckpointSubagent updates cwd, repo_baselines (defaulting nil to {}), and updated_at on a running row.
 func (f subagents) CheckpointSubagent(ctx context.Context, profile, id, cwd string, baselines *jsonx.Object, at time.Time) (bool, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
 		return false, err
@@ -379,8 +362,8 @@ func (f subagents) CheckpointSubagent(ctx context.Context, profile, id, cwd stri
 	return changed, nil
 }
 
-// MarkShutdown writes authority.StopShutdown as the stop cause of every running row that owner holds, in every profile that still exists,
-// in one write. Nothing else moves, the updated time included. It returns how many rows it marked.
+// MarkShutdown sets stop_cause to authority.StopShutdown on all running rows owned by owner across active profiles without changing
+// updated_at, returning the number of marked rows.
 func (f subagents) MarkShutdown(ctx context.Context, owner string) (int, error) {
 	if err := authority.Identity("owner", owner); err != nil {
 		return 0, err
@@ -399,8 +382,7 @@ func (f subagents) MarkShutdown(ctx context.Context, owner string) (int, error) 
 		}
 		for _, profile := range profiles {
 			if !f.s.registry.HasProfile(profile) {
-				log.Debug().Str("profile", profile).Msg("The running subagent records of a profile that no longer exists were not marked " +
-					"for the shutdown")
+				log.Debug().Str("profile", profile).Msg("Skipping shutdown mark for missing profile")
 				continue
 			}
 			result, err := tx.ExecContext(ctx, `UPDATE resumable_subagents SET stop_cause = ? WHERE state = 'running' AND owner = ? AND profile = ?`,
@@ -422,8 +404,7 @@ func (f subagents) MarkShutdown(ctx context.Context, owner string) (int, error) 
 	return marked, nil
 }
 
-// ApplySubagentLimits applies the limits of the profile in one write and returns the row with the id as it is after that, or nil when id
-// is empty, the row is gone or the profile no longer exists.
+// ApplySubagentLimits applies limits to profile and returns the resulting row for id, or nil if id is empty or missing.
 func (f subagents) ApplySubagentLimits(ctx context.Context, profile string, limits authority.SubagentLimits, id string,
 	at time.Time) (*authority.Subagent, error) {
 	if err := authority.Identity("profile", profile); err != nil {
@@ -451,8 +432,7 @@ func (f subagents) ApplySubagentLimits(ctx context.Context, profile string, limi
 	return row, nil
 }
 
-// ClaimSubagent is the own continue of the parent: while the row is in from it becomes claimed by owner, its updated time is stamped and
-// its debt is cleared. It reports whether this call moved the row.
+// ClaimSubagent transitions a row from expected state to claimed by owner, updating updated_at and clearing auto_promised.
 func (f subagents) ClaimSubagent(ctx context.Context, profile, id string, from authority.SubagentState, owner string,
 	at time.Time) (bool, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id, "owner", owner); err != nil {
@@ -476,10 +456,8 @@ func (f subagents) ClaimSubagent(ctx context.Context, profile, id string, from a
 	return claimed, nil
 }
 
-// HandBackSubagent returns a claimed row to state and removes auto_claim and auto_cancel, only a row that owner holds when owner is not
-// empty. A cancel recorded during the claim wins: no debt stays, and a hand-back to resumable takes the state and the note of the cancel
-// instead, unpinned when that state is stopped. Otherwise promised, when it is not nil, is stored as auto_promised. The updated time does
-// not move.
+// HandBackSubagent returns a claimed row to state and removes auto_claim and auto_cancel without changing updated_at. If auto_cancel was
+// recorded during the claim, it clears auto_promised and applies the cancelled state and note when returning to resumable.
 func (f subagents) HandBackSubagent(ctx context.Context, profile, id string, state authority.SubagentState, promised *bool,
 	owner string) error {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
@@ -508,7 +486,7 @@ func (f subagents) HandBackSubagent(ctx context.Context, profile, id string, sta
 			return err
 		}
 		target, record, params, unpin, hand := string(state), "record_json", []any{}, "", promised
-		// The parent cancelled the child while its own continue held the row, so no automatic resume and no report follow
+		// Parent cancelled this child during a manual claim, so suppress auto-resume and reporting.
 		if jsonx.Truthy(cancelled) {
 			hand = new(bool)
 			if state == authority.SubagentResumable {
@@ -529,8 +507,7 @@ func (f subagents) HandBackSubagent(ctx context.Context, profile, id string, sta
 	return err
 }
 
-// NoteSubagent stores note.Note at auto_note, removes auto_claim and stamps the updated time on a row that note admits, and moves it to
-// note.State when that is set. It reports whether a row changed.
+// NoteSubagent stores note.Note in auto_note, removes auto_claim, updates updated_at, and optionally transitions state.
 func (f subagents) NoteSubagent(ctx context.Context, profile, id string, note authority.SubagentNote, at time.Time) (bool, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
 		return false, err
@@ -558,8 +535,7 @@ func (f subagents) NoteSubagent(ctx context.Context, profile, id string, note au
 	return changed, nil
 }
 
-// CancelExpiredSubagent stores note at auto_note on an owed expired row, clears its debt and stamps the updated time. It reports whether
-// a row changed.
+// CancelExpiredSubagent stores note in auto_note, clears auto_promised, and updates updated_at on a due expired row.
 func (f subagents) CancelExpiredSubagent(ctx context.Context, profile, id, note string, at time.Time) (bool, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
 		return false, err
@@ -577,16 +553,15 @@ func (f subagents) CancelExpiredSubagent(ctx context.Context, profile, id, note 
 	return changed, nil
 }
 
-// CancelManualClaim records a cancel on a row that the own continue of the parent holds, claimed without auto_claim, for the hand-back of
-// that claim to apply, and stamps the updated time. state is stopped or superseded, and any other state is refused as invalid_params. It
-// reports whether a row changed.
+// CancelManualClaim records a pending cancellation on a manually claimed row (no auto_claim) for hand-back to apply. Requires state
+// stopped or superseded.
 func (f subagents) CancelManualClaim(ctx context.Context, profile, id string, state authority.SubagentState, note string,
 	at time.Time) (bool, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
 		return false, err
 	}
 	if !state.Cancels() {
-		return false, fault.Refuse(fault.ReasonInvalidParams, "state", "a cancel moves a record to stopped or superseded")
+		return false, fault.Refuse(fault.ReasonInvalidParams, "state", "state must be stopped or superseded")
 	}
 	stamp := subagentClock(at)
 	changed := false
@@ -601,10 +576,8 @@ func (f subagents) CancelManualClaim(ctx context.Context, profile, id string, st
 	return changed, nil
 }
 
-// ClaimAutoResume is the automatic claim in one transaction. A row that is still resumable, not turned off, promised, with exactly attempts
-// spent and attempts below authority.AutoResumeMax is checked against its parent: when the parent moved on, the row is noted superseded
-// and the answer carries the note, and otherwise the row becomes claimed by owner, spends the attempt before its run and names the parent
-// at auto_claim, and the answer carries the claimed row. Any other row answers neither and writes nothing.
+// ClaimAutoResume atomically checks parent status and claims an eligible resumable record for owner, incrementing auto_attempts and
+// setting auto_claim. Marks the row superseded instead if the parent ended or disappeared.
 func (f subagents) ClaimAutoResume(ctx context.Context, profile, id string, attempts int, parent, owner string,
 	at time.Time) (authority.AutoResumeClaim, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id, "owner", owner); err != nil {
@@ -650,9 +623,8 @@ func (f subagents) ClaimAutoResume(ctx context.Context, profile, id string, atte
 	return answer, nil
 }
 
-// ConfirmAutoStart runs right before a dispatch, in one transaction. It returns an empty string while an automatic continue holds the row
-// with no run started and the parent still wants it. When the parent moved on, it notes the row superseded as an unstarted claim and
-// returns the cancel with the note. Any other row, no row and a profile that no longer exists return authority.AutoResumeCancelled.
+// ConfirmAutoStart verifies before dispatch that an unstarted auto-claim still exists and its parent is open, marking it superseded if
+// the parent ended.
 func (f subagents) ConfirmAutoStart(ctx context.Context, profile, id string) (string, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
 		return "", err
@@ -688,10 +660,8 @@ func (f subagents) ConfirmAutoStart(ctx context.Context, profile, id string) (st
 	return answer, nil
 }
 
-// SettleAutoRefusal settles a continue that was refused before anything ran, on the row in whatever state it is: cancelled and transient
-// store attempts at auto_attempts, transient also note at auto_note, and permanent stores note at both auto_off and auto_note. auto_claim
-// is removed, and a row that owner holds as claimed returns to resumable while a row of another owner keeps its state. The updated time
-// does not move.
+// SettleAutoRefusal settles a pre-run auto-resume refusal without changing updated_at, clearing auto_claim and returning rows claimed by
+// owner to resumable.
 func (f subagents) SettleAutoRefusal(ctx context.Context, profile, id string, kind authority.AutoRefusal, attempts int, note,
 	owner string) error {
 	if err := subagentTexts("profile", profile, "subagent_id", id, "owner", owner); err != nil {
@@ -704,7 +674,7 @@ func (f subagents) SettleAutoRefusal(ctx context.Context, profile, id string, ki
 	var params []any
 	switch kind {
 	case authority.AutoRefusalCancelled:
-		// A decision of the parent already wrote the row, so only the attempt goes back
+		// Parent already updated this row, so restore only the attempt count.
 		record, params = `json_set(record_json, '$.auto_attempts', ?)`, []any{attempts}
 	case authority.AutoRefusalTransient:
 		record, params = `json_set(record_json, '$.auto_attempts', ?, '$.auto_note', ?)`, []any{attempts, note}
@@ -720,13 +690,8 @@ func (f subagents) SettleAutoRefusal(ctx context.Context, profile, id string, ki
 	return err
 }
 
-// GiveUpAutoResume records that a promised record will not be resumed, in one transaction, so a crash on either side of the commit leaves
-// the report to replay and never doubles it. An owed resumable or expired row takes reason at auto_gave_up, auto_off and auto_note and its
-// updated time is stamped, and a row that is not owed answers authority.GiveUpNotOwed. Without completion, or when its unit row is gone,
-// the answer is authority.GiveUpNoRoute. A unit row with another updated time than completion.UnitUpdated rolls everything back and
-// answers authority.GiveUpRouteMoved. Otherwise the failed completion is inserted as its own pending ledger row unless a row of the profile
-// has its id, and the answer is authority.GiveUpRecorded. An id that a ledger row of another profile holds rolls everything back and is
-// refused as admission_conflict for field delegation_id.
+// GiveUpAutoResume marks a due resumable or expired record as given up and atomically inserts a pending failed completion row in
+// async_delegations if the unit route still matches.
 func (f subagents) GiveUpAutoResume(ctx context.Context, profile, id, reason string, completion *authority.GaveUpCompletion,
 	at time.Time) (authority.GiveUp, error) {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
@@ -743,7 +708,7 @@ func (f subagents) GiveUpAutoResume(ctx context.Context, profile, id, reason str
 	outcome := authority.GiveUpNotOwed
 	ran, err := f.s.subagentWrite(ctx, profile, func(tx *sql.Tx) error {
 		outcome = authority.GiveUpNotOwed
-		// A cancel since the caller read the record cleared the debt, so there is nothing to report
+		// Debt was already cleared after the caller read this record.
 		marked, err := subagentChanged(tx.ExecContext(ctx, `UPDATE resumable_subagents SET record_json = json_set(record_json, '$.auto_gave_up', ?,
 			'$.auto_off', ?, '$.auto_note', ?), updated_at = ? WHERE subagent_id = ? AND profile = ? AND state IN ('resumable', 'expired') AND `+
 			subagentOwed, reason, reason, reason, stamp, id, profile))
@@ -754,7 +719,7 @@ func (f subagents) GiveUpAutoResume(ctx context.Context, profile, id, reason str
 		if failed == nil {
 			return nil
 		}
-		// A prune keeps the unit row of a waiting child, so only a nested or joined child has none
+		// Waiting child unit rows remain during prune because only nested or joined children miss a route.
 		var updated float64
 		err = tx.QueryRowContext(ctx, `SELECT updated_at FROM async_delegations WHERE delegation_id = ? AND profile = ?`, completion.Unit, profile).
 			Scan(&updated)
@@ -783,11 +748,8 @@ func (f subagents) GiveUpAutoResume(ctx context.Context, profile, id, reason str
 	return outcome, nil
 }
 
-// SupersedeSubagents runs when a person stopped, reset or closed a conversation, in one transaction. Among the rows whose unit_id names a
-// unit of the profile that scope selects, every claimed row, every resumable row (only the owed ones with promisedOnly) and every owed
-// expired row is noted superseded with note, an unstarted automatic claim included, or has its expired debt cancelled, or has the cancel
-// recorded for the own continue of the parent that holds it. It returns how many rows changed, and a scope with no field set returns zero
-// without a write.
+// SupersedeSubagents marks claimed, resumable (only due if promisedOnly), and due expired records matching scope as superseded or
+// cancelled. Returns the number of changed rows.
 func (f subagents) SupersedeSubagents(ctx context.Context, profile, note string, scope authority.SupersedeScope,
 	promisedOnly bool) (int, error) {
 	if err := authority.Identity("profile", profile); err != nil {
@@ -871,15 +833,12 @@ func (f subagents) SupersedeSubagents(ctx context.Context, profile, note string,
 	return changed, nil
 }
 
-// DismissSubagent is the stop of the parent on a waiting child it owns, while the row still equals expected. A row that the own continue
-// of the parent holds records the cancel as stopped and answers authority.DismissRecorded. Otherwise a resumable or superseded row, or one
-// held by an unstarted automatic claim, is noted stopped with note and unpinned, or an owed expired row has its debt cancelled, and the
-// answer is authority.Dismissed. It answers an empty Dismissal when nothing changed or the row moved. A nil expected is refused as
-// invalid_params.
+// DismissSubagent stops a waiting child if the row matches expected, recording a pending stop on a manual claim or stopping and
+// unpinning otherwise.
 func (f subagents) DismissSubagent(ctx context.Context, profile string, expected *authority.Subagent, note string,
 	at time.Time) (authority.Dismissal, error) {
 	if expected == nil {
-		return "", fault.Refuse(fault.ReasonInvalidParams, "subagent_id", "a dismissal names the record it expects")
+		return "", fault.Refuse(fault.ReasonInvalidParams, "subagent_id", "dismissal requires an expected record")
 	}
 	if err := subagentTexts("profile", profile, "subagent_id", expected.ID); err != nil {
 		return "", err
@@ -893,7 +852,7 @@ func (f subagents) DismissSubagent(ctx context.Context, profile string, expected
 			return err
 		}
 		if row.State == authority.SubagentClaimed && !row.UnstartedAutoClaim() {
-			// The own continue of the parent goes on, and the hand-back ends the row stopped when that continue is refused
+			// Manual continue is running, so hand-back applies the stopped state if that continue is refused.
 			done, err := cancelSubagentClaim(ctx, tx, profile, row.ID, authority.SubagentStopped, note, stamp)
 			if done {
 				answer = authority.DismissRecorded
@@ -917,7 +876,7 @@ func (f subagents) DismissSubagent(ctx context.Context, profile string, expected
 	return answer, nil
 }
 
-// list returns the rows of the profile that the condition selects, and none for a profile that no longer exists
+// list returns rows matching where for profile, or nil if profile does not exist.
 func (f subagents) list(ctx context.Context, profile, where string, args ...any) ([]*authority.Subagent, error) {
 	if err := authority.Identity("profile", profile); err != nil {
 		return nil, err
@@ -934,11 +893,8 @@ func (f subagents) list(ctx context.Context, profile, where string, args ...any)
 	return rows, nil
 }
 
-// recoverSubagents is the subagent half of the boot recovery of the delegation ledger, on the transaction of that recovery: each recovery
-// whose row of the profile is still running or claimed and still stamped with the owner of the recovery, the process that is gone, is
-// written as its Write gives it, and the limits apply after each when they are not nil. An empty owner names a row that no process holds,
-// whose owner is gone as surely as a dead one, so its recovery takes a running or claimed row with no owner. A row that moved on is left as
-// it is
+// recoverSubagents applies boot recovery updates for inflight records still owned by their dead owner (or unowned when recovery.Owner is
+// empty).
 func (s *store) recoverSubagents(ctx context.Context, tx *sql.Tx, profile string, recoveries []authority.SubagentRecovery,
 	limits *authority.SubagentLimits, at float64) error {
 	for _, recovery := range recoveries {
@@ -977,22 +933,19 @@ func (s *store) recoverSubagents(ctx context.Context, tx *sql.Tx, profile string
 	return nil
 }
 
-// clearSubagents deletes every subagent record of the profile, inside the write that clears a removed profile
+// clearSubagents deletes all subagent records for a removed profile.
 func clearSubagents(ctx context.Context, tx *sql.Tx, profile string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM resumable_subagents WHERE profile = ?`, profile)
 	return err
 }
 
-// moveSubagents moves every subagent record of the profile to its new name, inside the write that moves a renamed profile
+// moveSubagents updates profile on subagent records for a renamed profile.
 func moveSubagents(ctx context.Context, tx *sql.Tx, old, renamed string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE resumable_subagents SET profile = ? WHERE profile = ?`, renamed, old)
 	return err
 }
 
-// subagentWrite runs fn in one ledger write while the profile exists, asked before the write and again inside each try of it, and runs
-// nothing when the profile no longer exists. It reports whether fn ran in the try that committed: a verb answers what a write that changed
-// nothing answers when it did not, also after an earlier try that ran fn rolled back and the profile went before the next. fn may run
-// again when the write retries, so it sets every answer it gives from the start
+// subagentWrite runs fn in a ledger write transaction while profile exists, returning whether fn ran in the committed attempt.
 func (s *store) subagentWrite(ctx context.Context, profile string, fn func(tx *sql.Tx) error) (bool, error) {
 	present := s.registry.HasProfile(profile)
 	if present {
@@ -1007,15 +960,12 @@ func (s *store) subagentWrite(ctx context.Context, profile string, fn func(tx *s
 		}
 	}
 	if !present {
-		log.Debug().Str("profile", profile).Msg("A resumable subagent record was skipped, because its profile no longer exists")
+		log.Debug().Str("profile", profile).Msg("Skipped resumable subagent write because profile no longer exists")
 	}
 	return present, nil
 }
 
-// subagentRead runs fn on one reader of the store within the ledger patience, which the wait for a free reader and the wait for another
-// process's lock share, and runs nothing when the profile no longer exists, so the verb answers no row. A disk I/O error runs fn again
-// and every failure comes back as the store's error for it, structural damage latched, as readWithin gives it, so fn sets every answer
-// it gives from the start
+// subagentRead runs fn on a store reader within ledger patience, returning immediately if profile is missing.
 func (s *store) subagentRead(ctx context.Context, profile string, fn func(ctx context.Context, q querier) error) error {
 	if !s.registry.HasProfile(profile) {
 		return nil
@@ -1025,11 +975,7 @@ func (s *store) subagentRead(ctx context.Context, profile string, fn func(ctx co
 	})
 }
 
-// subagentProbe runs read on a connection of its own to the database file that the settings name, which can't write, never creates the
-// file and waits at most wait for a connection that holds the database. It reports false without a read when the file is not there. The
-// connection counts as one of this process's open connections to the file from before it opens until after it closes, so no raw read of
-// the file's bytes closes a descriptor under it and drops its locks. A read that meets structural damage latches the file as damaged, as
-// the health probe does
+// subagentProbe opens a read-only connection that never creates a missing database file and tracks it as an open descriptor.
 func (s *store) subagentProbe(ctx context.Context, wait time.Duration, read func(db *sql.DB) error) (bool, error) {
 	path, err := s.file()
 	if err != nil {
@@ -1059,8 +1005,7 @@ func (s *store) subagentProbe(ctx context.Context, wait time.Duration, read func
 	return true, nil
 }
 
-// scanSubagent reads one row that subagentColumns selected. A stored run record that is not a JSON object is refused as
-// storage_unavailable
+// scanSubagent scans a row selected with subagentColumns and decodes record_json as a JSON object.
 func scanSubagent(scan func(dest ...any) error) (*authority.Subagent, error) {
 	var r authority.Subagent
 	var state, record string
@@ -1076,7 +1021,7 @@ func scanSubagent(scan func(dest ...any) error) (*authority.Subagent, error) {
 	value, err := jsonx.DecodeLoose([]byte(record))
 	document, object := value.(*jsonx.Object)
 	if err != nil || !object {
-		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "record_json", "the stored run record of a subagent is not a JSON object")
+		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "record_json", "stored subagent run record is not a JSON object")
 	}
 	r.State, r.Pinned, r.Document = authority.SubagentState(state), pinned != 0, document
 	r.Created, r.Updated = fromSeconds(created), fromSeconds(updated)
@@ -1086,7 +1031,7 @@ func scanSubagent(scan func(dest ...any) error) (*authority.Subagent, error) {
 	return &r, nil
 }
 
-// subagentRow returns the record of the profile with the id, and nil when the profile has none
+// subagentRow returns the record for id in profile, or nil if missing.
 func subagentRow(ctx context.Context, q querier, profile, id string) (*authority.Subagent, error) {
 	row, err := scanSubagent(q.QueryRowContext(ctx, `SELECT `+subagentColumns+` FROM resumable_subagents WHERE subagent_id = ? AND profile = ?`,
 		id, profile).Scan)
@@ -1096,7 +1041,7 @@ func subagentRow(ctx context.Context, q querier, profile, id string) (*authority
 	return row, err
 }
 
-// subagentRows returns the records that the condition after WHERE selects, in the order it gives
+// subagentRows returns all rows matching where.
 func subagentRows(ctx context.Context, q querier, where string, args ...any) ([]*authority.Subagent, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+subagentColumns+` FROM resumable_subagents WHERE `+where, args...)
 	if err != nil {
@@ -1114,8 +1059,7 @@ func subagentRows(ctx context.Context, q querier, where string, args ...any) ([]
 	return out, rows.Err()
 }
 
-// upsertSubagent writes the whole row: it inserts it with both times at, or updates every column of the row of the profile but its
-// created time. An id that a record of another profile holds is refused as admission_conflict
+// upsertSubagent inserts or updates a subagent row for profile, preserving created_at on update and rejecting cross-profile id collisions.
 func upsertSubagent(ctx context.Context, tx *sql.Tx, profile, id string, write authority.SubagentWrite, at float64) error {
 	record, err := subagentJSON("document", write.Record(), true)
 	if err != nil {
@@ -1138,14 +1082,13 @@ func upsertSubagent(ctx context.Context, tx *sql.Tx, profile, id string, write a
 	case err != nil:
 		return err
 	case n == 0:
-		return fault.Refuse(fault.ReasonAdmissionConflict, "subagent_id", "a subagent record of another profile has this id")
+		return fault.Refuse(fault.ReasonAdmissionConflict, "subagent_id", "another profile owns this subagent id")
 	}
 	return nil
 }
 
-// applySubagentLimits applies the limits of the profile inside the write: a finished row whose expiry is at or before at becomes expired
-// and unpinned, an expired row that is not owed and was last updated more than the horizon of the limits before at is deleted, and every
-// pinned row past the newest cap of the limits by updated time loses its pin while the row stays continuable
+// applySubagentLimits expires finished rows past expires_at, deletes unowed expired rows past the retention horizon, and unpins oldest
+// rows beyond the cap.
 func applySubagentLimits(ctx context.Context, tx *sql.Tx, profile string, limits authority.SubagentLimits, at float64) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE resumable_subagents SET pinned = 0, state = 'expired' WHERE profile = ? AND expires_at IS NOT NULL
 		AND expires_at <= ? AND state IN ('resumable', 'completed', 'stopped', 'superseded')`, profile, at); err != nil {
@@ -1161,10 +1104,7 @@ func applySubagentLimits(ctx context.Context, tx *sql.Tx, profile string, limits
 	return err
 }
 
-// noteSubagentRow records why the scheduler does not run the row, or no longer runs it, inside the write: note.Note at auto_note,
-// auto_claim removed and the updated time stamped, on a row whose state is in note.From or, with note.UnstartedClaim, a row that an
-// automatic continue holds before its run starts. note.State moves the row when it is set, unpinned with note.Unpin, and a move to stopped
-// or superseded also clears the debt. It reports whether the row changed
+// noteSubagentRow updates auto_note, removes auto_claim, stamps updated_at, and optionally updates state and pinned.
 func noteSubagentRow(ctx context.Context, tx *sql.Tx, profile, id string, note authority.SubagentNote, at float64) (bool, error) {
 	record := `json_set(record_json, '$.auto_note', ?)`
 	if note.State.Cancels() {
@@ -1193,16 +1133,13 @@ func noteSubagentRow(ctx context.Context, tx *sql.Tx, profile, id string, note a
 		args...))
 }
 
-// cancelSubagentDebt records a cancel that landed after the TTL moved an owed row to expired and before a tick reported it: note at
-// auto_note, the debt cleared and the updated time stamped. It reports whether the row changed
+// cancelSubagentDebt clears auto_promised and sets auto_note on a due expired row.
 func cancelSubagentDebt(ctx context.Context, tx *sql.Tx, profile, id, note string, at float64) (bool, error) {
 	return subagentChanged(tx.ExecContext(ctx, `UPDATE resumable_subagents SET record_json = json_set(record_json, '$.auto_note', ?, `+
 		subagentCancelDebt+`), updated_at = ? WHERE subagent_id = ? AND profile = ? AND state = 'expired' AND `+subagentOwed, note, at, id, profile))
 }
 
-// cancelSubagentClaim records a cancel that landed while the own continue of the parent holds the row, claimed without auto_claim, before
-// that continue ran: the state and the note ride on the row at auto_cancel for the hand-back, and the updated time is stamped. It reports
-// whether the row changed
+// cancelSubagentClaim stores auto_cancel on a manually claimed row for HandBackSubagent to apply.
 func cancelSubagentClaim(ctx context.Context, tx *sql.Tx, profile, id string, state authority.SubagentState, note string,
 	at float64) (bool, error) {
 	return subagentChanged(tx.ExecContext(ctx, `UPDATE resumable_subagents SET record_json = json_set(record_json, '$.auto_cancel',
@@ -1210,17 +1147,14 @@ func cancelSubagentClaim(ctx context.Context, tx *sql.Tx, profile, id string, st
 		AND json_extract(record_json, '$.auto_claim') IS NULL`, string(state), note, at, id, profile))
 }
 
-// refundSubagent gives an automatic attempt back: auto_attempts minus one, an unset count read as one, never below zero
+// refundSubagent decrements auto_attempts by 1, floored at 0.
 func refundSubagent(ctx context.Context, tx *sql.Tx, profile, id string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE resumable_subagents SET record_json = json_set(record_json, '$.auto_attempts',
 		MAX(COALESCE(json_extract(record_json, '$.auto_attempts'), 1) - 1, 0)) WHERE subagent_id = ? AND profile = ?`, id, profile)
 	return err
 }
 
-// subagentSuperseded returns why the parent no longer wants its child resumed, read from the live tip of the compression chain of the
-// parent inside the profile on q. Inside a write nothing the parent does lands between this answer and the write that acts on it. The
-// walk follows at most sessions.ChainLimit steps, stops at a continuation with an empty or NULL id and never returns to a session it
-// passed. An empty parent, and a tip that is not a session of the profile, no longer exist
+// subagentSuperseded walks up to sessions.ChainLimit continuations from parent and returns why the parent no longer wants child resumption.
 func subagentSuperseded(ctx context.Context, q querier, profile, parent string) (string, error) {
 	if parent == "" {
 		return authority.ParentSupersededNote("", false), nil
@@ -1255,8 +1189,7 @@ func subagentSuperseded(ctx context.Context, q querier, profile, parent string) 
 	return authority.ParentSupersededNote(reason.String, true), nil
 }
 
-// subagentCompletion is the failed completion of a give-up, ready for its ledger row: each value of the event bound the way the Python
-// driver binds it, and a nil time standing for the time of the give-up
+// subagentCompletion stores validated fields for inserting a failed completion row into async_delegations.
 type subagentCompletion struct {
 	id, owner                             string
 	sessionKey, uiSession, parent, origin any
@@ -1264,9 +1197,7 @@ type subagentCompletion struct {
 	event, result, task                   string
 }
 
-// prepareSubagentCompletion checks the completion and reads its row values before the write: the unit, the id and the owner with
-// authority.Identity, the route and the times from the event, text that is empty when the event has none and a parent that is NULL when
-// the event has none, and the event, the result and the task as JSON with every character past ASCII escaped
+// prepareSubagentCompletion validates and encodes fields from c for async_delegations.
 func prepareSubagentCompletion(c *authority.GaveUpCompletion) (*subagentCompletion, error) {
 	if err := subagentTexts("unit_id", c.Unit, "delegation_id", c.ID(), "owner", c.Owner); err != nil {
 		return nil, err
@@ -1307,10 +1238,7 @@ func prepareSubagentCompletion(c *authority.GaveUpCompletion) (*subagentCompleti
 	return p, nil
 }
 
-// insert adds the completion to the ledger of the profile as its own row, failed and waiting for delivery with no attempt spent, and never
-// in place of a row that has its id. A row of the profile with the id stays as it is, the completion already recorded, while an id that a
-// row of another profile holds is refused as admission_conflict for field delegation_id: one store keeps the ledgers of every profile, so
-// the completion of this profile could land in no row of its own and its parent would never get the report
+// insert adds the failed completion row as pending with 0 delivery attempts, rejecting cross-profile delegation_id collisions.
 func (p *subagentCompletion) insert(ctx context.Context, tx *sql.Tx, profile string, at float64) error {
 	var held string
 	switch err := tx.QueryRowContext(ctx, `SELECT profile FROM async_delegations WHERE delegation_id = ?`, p.id).Scan(&held); {
@@ -1318,7 +1246,7 @@ func (p *subagentCompletion) insert(ctx context.Context, tx *sql.Tx, profile str
 	case err != nil:
 		return err
 	case held != profile:
-		return fault.Refuse(fault.ReasonAdmissionConflict, "delegation_id", "another profile holds this delegation id")
+		return fault.Refuse(fault.ReasonAdmissionConflict, "delegation_id", "another profile owns this delegation id")
 	}
 	dispatched, completed := p.dispatched, p.completed
 	if dispatched == nil {
@@ -1334,8 +1262,7 @@ func (p *subagentCompletion) insert(ctx context.Context, tx *sql.Tx, profile str
 	return err
 }
 
-// subagentBound returns a value of an event the way the Python driver binds it: text and numbers as they are, a bool as 1 or 0, and None
-// as NULL. An int past 64 bits, a list and an object are refused as invalid_params for field, as that driver refuses to bind them
+// subagentBound converts a JSON event value into an SQLite parameter, rejecting oversized integers, arrays, and objects.
 func subagentBound(field string, v any) (any, error) {
 	switch jsonx.KindOf(v) {
 	case jsonx.KindNone:
@@ -1353,10 +1280,10 @@ func subagentBound(field string, v any) (any, error) {
 			return x, nil
 		}
 	}
-	return nil, fault.Refuse(fault.ReasonInvalidParams, field, "the value is not text or a number the store can keep")
+	return nil, fault.Refuse(fault.ReasonInvalidParams, field, "value must be a string, number, boolean, or null")
 }
 
-// subagentTexts checks each field and value pair with authority.Identity, in order
+// subagentTexts validates each field/value pair with authority.Identity.
 func subagentTexts(pairs ...string) error {
 	for i := 0; i+1 < len(pairs); i += 2 {
 		if err := authority.Identity(pairs[i], pairs[i+1]); err != nil {
@@ -1366,8 +1293,7 @@ func subagentTexts(pairs ...string) error {
 	return nil
 }
 
-// subagentChecks checks a whole row write before its transaction: the profile and the subagent id with authority.Identity, the state in
-// its vocabulary, and the owner with authority.Identity unless it is empty, which writes a row that no process holds
+// subagentChecks validates profile, id, state, and optional owner.
 func subagentChecks(profile, id string, write authority.SubagentWrite) error {
 	if err := subagentTexts("profile", profile, "subagent_id", id); err != nil {
 		return err
@@ -1381,7 +1307,7 @@ func subagentChecks(profile, id string, write authority.SubagentWrite) error {
 	return nil
 }
 
-// subagentChanged reports whether the statement changed exactly one row
+// subagentChanged reports whether the SQL result affected exactly one row.
 func subagentChanged(result sql.Result, err error) (bool, error) {
 	if err != nil {
 		return false, err
@@ -1390,7 +1316,7 @@ func subagentChanged(result sql.Result, err error) (bool, error) {
 	return n == 1, err
 }
 
-// subagentClock returns at in seconds since the epoch, and the clock of the store for the zero time
+// subagentClock returns at as epoch seconds, or the current time if zero.
 func subagentClock(at time.Time) float64 {
 	if at.IsZero() {
 		return now()
@@ -1398,21 +1324,19 @@ func subagentClock(at time.Time) float64 {
 	return seconds(at)
 }
 
-// subagentJSON returns v as JSON text the way Python's json.dumps writes it, with text past ASCII kept as it is when unicode is set. A
-// text with a lone surrogate is written with every character past ASCII escaped, so the store keeps valid UTF-8. A value that does not
-// convert is refused as invalid_params for field
+// subagentJSON encodes v as JSON, falling back to ASCII escaping if lone surrogates produce invalid UTF-8.
 func subagentJSON(field string, v any, unicode bool) (string, error) {
 	text, err := jsonx.Dumps(v, jsonx.Style{Unicode: unicode})
 	if err == nil && !utf8.Valid(text) {
 		text, err = jsonx.Dumps(v, jsonx.Style{})
 	}
 	if err != nil {
-		return "", fault.Refuse(fault.ReasonInvalidParams, field, "the value does not convert to JSON")
+		return "", fault.Refuse(fault.ReasonInvalidParams, field, "value cannot be encoded as JSON")
 	}
 	return string(text), nil
 }
 
-// subagentObject returns o, or an empty object when o is nil
+// subagentObject returns o, or an empty object if nil.
 func subagentObject(o *jsonx.Object) *jsonx.Object {
 	if o == nil {
 		return jsonx.NewObject()
@@ -1420,15 +1344,14 @@ func subagentObject(o *jsonx.Object) *jsonx.Object {
 	return o
 }
 
-// subagentStored returns a stored JSON value of a ledger row read back, and nil when the row has none. A value that does not parse is
-// refused as storage_unavailable for field
+// subagentStored decodes a nullable JSON column from the delegation ledger, or nil if empty.
 func subagentStored(field string, text sql.NullString) (any, error) {
 	if !text.Valid || text.String == "" {
 		return nil, nil
 	}
 	value, err := jsonx.DecodeLoose([]byte(text.String))
 	if err != nil {
-		return nil, fault.Refuse(fault.ReasonStorageUnavailable, field, "a stored value of the delegation ledger is not JSON")
+		return nil, fault.Refuse(fault.ReasonStorageUnavailable, field, "stored delegation ledger value is not valid JSON")
 	}
 	return value, nil
 }

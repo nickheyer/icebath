@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// The teammate rules of a bot, in the prompt of its Bot Session alone: who its teammates are, how it messages them and how it answers them
+// sections injects the teammate roster and messaging rules into a bot's active Bot Session prompt.
 type sections struct {
 	bots  *roster.Roster
 	relay *relay.Relay
@@ -19,13 +19,12 @@ func registerPrompt(registry *prompt.Registry, bots *roster.Roster, messages *re
 	registry.Register(sections{bots: bots, relay: messages})
 }
 
-// Kept with the memory and the skills, as the rules change only once the roster does, which builds the prompt of the Bot Session again
+// Placed in the Kept prompt tier because teammate rules only change when the roster updates.
 func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
 	if env.Config == nil || !env.Config.GetBool(botsconfig.Chat) {
 		return nil, nil
 	}
-	// The teammate rules belong to the bot's Bot Session alone: a session that carries the mark without holding the title, such as a
-	// clone of the Bot Session or one archived on purpose, is not it. A lookup that fails leaves the mark to decide
+	// Restrict teammate rules to the active Bot Session, excluding cloned or archived sessions that still have the Chat flag.
 	if chat, err := s.relay.Chat(ctx, env.Config.Profile(), false); err == nil && (chat == nil || chat.GetId() != env.SessionID) {
 		return nil, nil
 	}

@@ -4,11 +4,11 @@ import transportconfig "github.com/nickheyer/icebath/v2/internal/transport/confi
 
 const (
 	Key = transportconfig.Key + ".anthropic_messages"
-	// Output cap of a request that asks none, 0 for the model's own ceiling
+	// MaxTokens sets the default max_tokens when a request omits it (0 uses the model limit).
 	MaxTokens = Key + ".max_tokens"
-	// Lets the Anthropic API answer a refused request with its fallback model
+	// Fallbacks enables Anthropic server-side fallback models on rejected requests.
 	Fallbacks = Key + ".fallbacks"
-	// Address Anthropic Messages requests to Bedrock go to in place of the region's runtime endpoint, such as a VPC endpoint
+	// BedrockBaseURL overrides the default regional Bedrock runtime URL (for example, a VPC endpoint).
 	BedrockBaseURL = Key + ".bedrock_base_url"
 )
 

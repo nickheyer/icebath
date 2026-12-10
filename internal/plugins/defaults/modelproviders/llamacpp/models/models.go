@@ -1,5 +1,4 @@
-// Package models lists the local models for the models host: the models of the folder icebath's own server runs, and the models a
-// llama.cpp server a user runs lists, each with the facts its file or the server states.
+// Package models registers the llama.cpp model lister for managed and external servers.
 package models
 
 import (
@@ -19,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Carrier is the reply field llama.cpp's server puts a model's reasoning in.
+// Carrier is the response field containing model reasoning text.
 const Carrier = "reasoning_content"
 
-// lister is the models.Lister of the local models.
+// lister implements models.Lister for llama.cpp servers.
 type lister struct {
 	engine *engine.Engine
 }
@@ -155,15 +154,12 @@ func (lister) EnrichEndpoint(ctx context.Context, cfg *config.Config, rows []pro
 	}
 }
 
-// own reports whether the route goes to icebath's own server rather than one a user runs.
+// own reports whether route targets icebath's managed local server.
 func (l lister) own(route provider.Route) bool {
 	return route.BaseURL == "" || l.engine.Managed(route.BaseURL)
 }
 
-// List returns a row for every model of the route's server. For icebath's own server, every model of the folder, with the window it can
-// grow to on this computer, the abilities its chat template shows, image input where a projector is beside it, and the Hugging Face
-// repository it was downloaded from. For a server a user runs, every model it lists, with the windows it states and the abilities of the
-// chat template it reports for each.
+// List returns model facts for the managed models directory or an external llama.cpp server.
 func (l lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	if l.own(route) {
@@ -206,8 +202,7 @@ func (l lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bo
 	return rows, true
 }
 
-// folder returns a row for every model of the folder icebath's own server runs. A model whose architecture the engine in use refused is
-// hidden until the engine is updated.
+// folder builds model facts for all valid models in the managed directory.
 func (l lister) folder() []provider.Facts {
 	b := l.engine.Budget(true)
 	var rows []provider.Facts
@@ -232,8 +227,7 @@ func (l lister) folder() []provider.Facts {
 	return rows
 }
 
-// abilities sets the facts that rendering a model's chat template showed: whether it takes tools, whether it thinks, its switch of
-// thinking and the efforts it takes. Nothing is set for a template that did not render.
+// abilities populates tool and reasoning flags on row from probed template capabilities.
 func abilities(row *provider.Facts, a gguf.Abilities) {
 	if !a.Known {
 		return

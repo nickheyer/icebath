@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Streams the values of the keys whenever one changes. The values are read again each time the settings say anything they come from
-// changed, through the one look all the settings folder's followers share (Config.Follow), and nothing is read while nothing changed
+// Watch streams raw value changes for the requested keys via Config.Follow notifications.
 func (s *service) Watch(ctx context.Context, request *configv1.WatchRequest, stream configv1connect.ConfigServiceWatchServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

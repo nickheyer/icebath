@@ -12,7 +12,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// A driver the settings name by a reference runs from the program the variable names, and is said as the settings write it
+// TestTheDriverIsSaidAsWritten verifies that env var references in driver_command resolve for execution while staying unexpanded in display output.
 func TestTheDriverIsSaidAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -46,12 +46,12 @@ func TestTheDriverIsSaidAsWritten(t *testing.T) {
 	d := New(host, nil, nil)
 	binary, err := d.Command(base, "")
 	if err != nil || binary != program {
-		t.Fatalf("the driver runs from %q: %v", binary, err)
+		t.Fatalf("Command() = %q, err = %v; want %q", binary, err, program)
 	}
 	if shown := d.Shown(base, binary); shown != "${ICEBATH_TEST_DRIVER}" {
-		t.Fatalf("the driver is said as %q", shown)
+		t.Fatalf("Shown() = %q, want %q", shown, "${ICEBATH_TEST_DRIVER}")
 	}
 	if shown := d.Shown(base, "/elsewhere/cua-driver"); shown != "/elsewhere/cua-driver" {
-		t.Fatalf("another driver is said as %q", shown)
+		t.Fatalf("Shown() = %q, want %q", shown, "/elsewhere/cua-driver")
 	}
 }

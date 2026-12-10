@@ -18,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// journeyContext is the keymap context for the journey views. Its own keys switch between the timeline and the list
+// journeyContext is the keymap context shared by the journey timeline and list views.
 const journeyContext = "journey"
 
-// happeningColor returns the theme color for a timeline event kind
+// happeningColor returns the theme color for a timeline event kind.
 func happeningColor(kind string) func(t theme.Theme) color.Color {
 	return func(t theme.Theme) color.Color {
 		switch kind {
@@ -36,8 +36,7 @@ func happeningColor(kind string) func(t theme.Theme) color.Color {
 	}
 }
 
-// timeline returns the journey's timeline: what happened, with a row for each day, week, month or year that fits. The cursor on a stretch
-// shows every event in it and opens it to read each one.
+// timeline constructs the journey timeline chart grouped by adaptive time buckets.
 func (p *journeyPage) timeline() *cards.Chart {
 	var series []cards.ChartSeries
 	for _, kind := range memory.Happenings() {
@@ -72,8 +71,7 @@ func (p *journeyPage) timeline() *cards.Chart {
 	})
 }
 
-// moments returns the timeline marks, one for each dated event in the last journey read. It builds the marks again only after a newer
-// read arrives
+// moments returns cached chart moments for dated journey events, rebuilding only when a newer read arrives.
 func (p *journeyPage) moments() []render.Moment {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -93,7 +91,7 @@ func (p *journeyPage) moments() []render.Moment {
 	return out
 }
 
-// eventsOf returns the stretch's events from the current journey, oldest first.
+// eventsOf returns the journey events belonging to stretch s in chronological order.
 func (p *journeyPage) eventsOf(s render.Stretch) []*memoryv1.JourneyEvent {
 	events := p.state.GetEvents()
 	var out []*memoryv1.JourneyEvent
@@ -105,7 +103,7 @@ func (p *journeyPage) eventsOf(s render.Stretch) []*memoryv1.JourneyEvent {
 	return out
 }
 
-// stretchLines returns the lines under the timeline about the stretch under the cursor: its label and how much of each kind happened in it.
+// stretchLines summarizes event counts by kind for the highlighted timeline stretch.
 func (p *journeyPage) stretchLines(s render.Stretch) []string {
 	t := p.kit.Env.Theme
 	var counts []string
@@ -117,7 +115,7 @@ func (p *journeyPage) stretchLines(s render.Stretch) []string {
 	return []string{render.Heading(s.Label, t), render.Dim(strs.Capital(strs.And(counts))+".", t)}
 }
 
-// stretchFacts returns every event in the stretch under the cursor, each by its time.
+// stretchFacts lists each event and timestamp inside the highlighted timeline stretch.
 func (p *journeyPage) stretchFacts(s render.Stretch) []render.Fact {
 	t := p.kit.Env.Theme
 	events := p.eventsOf(s)
@@ -128,7 +126,7 @@ func (p *journeyPage) stretchFacts(s render.Stretch) []render.Fact {
 	return facts
 }
 
-// openStretch opens the stretch's page: each event in it, readable where the journey still has the item it happened to.
+// openStretch opens a list page showing all events in stretch s.
 func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 	events := p.eventsOf(s)
 	if len(events) == 0 {
@@ -161,7 +159,7 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 				if node := p.nodeOf(events[i]); node != nil {
 					return p.read(node)
 				}
-				return p.hub.Say(events[i].GetName()+" was not opened because the agent no longer has it.", cards.NoteInfo)
+				return p.hub.Say(events[i].GetName()+" cannot be opened because the item no longer exists.", cards.NoteInfo)
 			},
 		},
 	})
@@ -169,7 +167,7 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// nodeOf returns the event's node from the last journey read, or nil when the journey no longer has that node
+// nodeOf looks up event's current Node from the latest journey state, or returns nil if removed.
 func (p *journeyPage) nodeOf(event *memoryv1.JourneyEvent) *memoryv1.Node {
 	if event.GetNode() == "" {
 		return nil
@@ -182,7 +180,7 @@ func (p *journeyPage) nodeOf(event *memoryv1.JourneyEvent) *memoryv1.Node {
 	return nil
 }
 
-// Shows the list of what the agent learned, coming back to it where it is open already
+// showList activates the journey list view, popping back if it is already on the stack.
 func (p *journeyPage) showList() tea.Cmd {
 	if p.hub.Holds(p.root) {
 		return p.hub.PopTo(p.root)
@@ -190,7 +188,7 @@ func (p *journeyPage) showList() tea.Cmd {
 	return p.hub.Push(p.root)
 }
 
-// Shows the timeline, coming back to it where it is open already
+// showTimeline activates the journey timeline view, popping back if it is already on the stack.
 func (p *journeyPage) showTimeline() tea.Cmd {
 	if p.hub.Holds(p.chart) {
 		return p.hub.PopTo(p.chart)

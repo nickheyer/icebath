@@ -9,8 +9,7 @@ import (
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
-// The helper models of the board, each run as a session of its own: the one that writes up the tasks people drop into triage, and the
-// one that splits them into tasks routed to profiles
+// tasks registers auxiliary session models for task specification and decomposition.
 type tasks struct{}
 
 func registerAuxiliary(registry *auxiliary.Registry) {
@@ -19,15 +18,14 @@ func registerAuxiliary(registry *auxiliary.Registry) {
 
 func (tasks) Tasks() []auxiliary.Task {
 	return []auxiliary.Task{
-		{Name: kanbanconfig.SpecifyTask, Title: "Task specs", About: "The model that writes specs for rough board tasks", Order: 85,
+		{Name: kanbanconfig.SpecifyTask, Title: "Task specs", About: "Model that writes specifications for rough board tasks", Order: 85,
 			Session: true, Settings: []config.Setting{limit("Time limit for writing one task's spec.", 2*time.Minute)}},
-		{Name: kanbanconfig.DecomposeTask, Title: "Task splitting", About: "The model that splits rough tasks into routed tasks", Order: 86,
+		{Name: kanbanconfig.DecomposeTask, Title: "Task splitting", About: "Model that splits rough tasks into routed subtasks", Order: 86,
 			Session: true, Settings: []config.Setting{limit("Time limit for splitting one task.", 3*time.Minute)}},
 	}
 }
 
-// Setting of how long one session of a helper task may run, which the task keeps as one of its own: a task run as a session has only its
-// provider, model, effort and speed from what every task keeps
+// limit builds the timeout setting for an auxiliary task session.
 func limit(about string, length time.Duration) config.Setting {
 	return config.Setting{Key: auxiliaryconfig.Timeout, Title: "Time limit", About: about, Default: length, Min: config.Bound(time.Second),
 		Advanced: true}

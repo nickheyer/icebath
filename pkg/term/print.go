@@ -7,17 +7,17 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Width method the grid measures graphemes with, matching the host renderer
+// widthOf measures grapheme widths consistently with the host renderer.
 var widthOf = uv.WidthMethod(ansi.GraphemeWidth)
 
-// DEC special graphics, the box drawing set programs select with ESC ( 0
+// graphics maps DEC Special Graphics characters selected by ESC ( 0.
 var graphics = map[rune]rune{
 	'`': '◆', 'a': '▒', 'b': '␉', 'c': '␌', 'd': '␍', 'e': '␊', 'f': '°', 'g': '±', 'h': '␤', 'i': '␋',
 	'j': '┘', 'k': '┐', 'l': '┌', 'm': '└', 'n': '┼', 'o': '⎺', 'p': '⎻', 'q': '─', 'r': '⎼', 's': '⎽',
 	't': '├', 'u': '┤', 'v': '┴', 'w': '┬', 'x': '│', 'y': '≤', 'z': '≥', '{': 'π', '|': '≠', '}': '£', '~': '·',
 }
 
-// Rune as the character set in force maps it
+// translate maps r through the active G-slot character set.
 func (e *Emulator) translate(r rune) rune {
 	c := &e.scr.cur
 	set := c.g[c.gl]
@@ -40,7 +40,7 @@ func (e *Emulator) translate(r rune) rune {
 	return r
 }
 
-// Reports whether the rune extends the grapheme before it rather than starting a cell of its own
+// joins reports whether r extends the preceding grapheme instead of starting a new cell.
 func joins(r rune) bool {
 	switch {
 	case r == 0x200d, r == 0xfe0f, r == 0xfe0e:
@@ -57,7 +57,7 @@ func joins(r rune) bool {
 
 func regional(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
 
-// Puts a printable rune at the cursor, wrapping, inserting and joining graphemes as the modes ask
+// print writes a printable rune at the cursor, handling wrapping, insertion, and grapheme joining.
 func (e *Emulator) print(r rune) {
 	r = e.translate(r)
 	s := e.scr
@@ -102,7 +102,7 @@ func (e *Emulator) print(r rune) {
 	e.advance(w)
 }
 
-// Moves the cursor right by w columns after a print, pending a wrap at the right margin
+// advance moves the cursor right by w columns, setting pending wrap at the right margin.
 func (e *Emulator) advance(w int) {
 	s := e.scr
 	c := &s.cur
@@ -115,7 +115,7 @@ func (e *Emulator) advance(w int) {
 	c.wrap = false
 }
 
-// Ends the row with a soft wrap and moves to the start of the next row
+// wrapLine marks the current row as soft-wrapped and advances to the next line.
 func (e *Emulator) wrapLine() {
 	s := e.scr
 	s.line(s.cur.y).Wrapped = true
@@ -124,7 +124,7 @@ func (e *Emulator) wrapLine() {
 	e.index()
 }
 
-// Reports whether the cell before the cursor holds one regional indicator awaiting its pair
+// lastRegional reports whether the previous cell contains a single unpaired regional indicator.
 func (e *Emulator) lastRegional() bool {
 	cell := e.lastCell()
 	if cell == nil {
@@ -134,7 +134,7 @@ func (e *Emulator) lastRegional() bool {
 	return len(rs) == 1 && regional(rs[0])
 }
 
-// Cell the last print landed in, nil when the cursor sits at the start of a fresh row
+// lastCell returns the most recently printed cell, or nil at the start of a fresh row.
 func (e *Emulator) lastCell() *uv.Cell {
 	s := e.scr
 	c := s.cur
@@ -160,7 +160,7 @@ func (e *Emulator) lastCell() *uv.Cell {
 	return nil
 }
 
-// Appends the rune to the grapheme of the last cell, widening it when the cluster grew, false when there is none
+// join appends r to the last cell's grapheme cluster, widening it if needed.
 func (e *Emulator) join(r rune) bool {
 	cell := e.lastCell()
 	if cell == nil {
@@ -197,7 +197,7 @@ func (e *Emulator) join(r rune) bool {
 	return true
 }
 
-// Shifts the cells from the cursor right by n inside the margins, dropping those pushed past the right margin
+// insertCells shifts cells right by n from the cursor within margins, dropping overflow.
 func (e *Emulator) insertCells(n int) {
 	s := e.scr
 	c := s.cur
@@ -215,7 +215,7 @@ func (e *Emulator) insertCells(n int) {
 	e.splitWide(l, s.right+1)
 }
 
-// Blanks a wide character whose halves fell on either side of column x
+// splitWide clears orphaned halves of a wide character split at column x.
 func (e *Emulator) splitWide(l *Line, x int) {
 	if x <= 0 || x >= len(l.Cells) {
 		return
@@ -228,7 +228,7 @@ func (e *Emulator) splitWide(l *Line, x int) {
 	}
 }
 
-// Removes n cells at the cursor inside the margins, blanks filling in from the right margin
+// deleteCells deletes n cells at the cursor within margins, filling from the right margin.
 func (e *Emulator) deleteCells(n int) {
 	s := e.scr
 	c := s.cur
@@ -246,14 +246,14 @@ func (e *Emulator) deleteCells(n int) {
 	e.splitWide(l, s.right+1)
 }
 
-// Blanks n cells from the cursor
+// eraseCells blanks n cells starting at the cursor.
 func (e *Emulator) eraseCells(n int) {
 	s := e.scr
 	c := s.cur
 	s.line(c.y).fill(c.x, min(c.x+n-1, e.w-1), blank(c.pen))
 }
 
-// Moves the cursor down a row, scrolling the region when it sits on the bottom margin
+// index moves the cursor down one row, scrolling the region if at the bottom margin.
 func (e *Emulator) index() {
 	s := e.scr
 	c := &s.cur
@@ -266,7 +266,7 @@ func (e *Emulator) index() {
 	c.wrap = false
 }
 
-// Moves the cursor up a row, scrolling the region down when it sits on the top margin
+// reverseIndex moves the cursor up one row, scrolling the region down if at the top margin.
 func (e *Emulator) reverseIndex() {
 	s := e.scr
 	c := &s.cur
@@ -279,12 +279,12 @@ func (e *Emulator) reverseIndex() {
 	c.wrap = false
 }
 
-// Scrolls the region up n rows, rows leaving a full width region at the top of the screen going to the scrollback
+// scrollRegionUp scrolls the region up n rows, pushing full-width top-screen rows to scrollback.
 func (e *Emulator) scrollRegionUp(n int) {
 	s := e.scr
 	left, right := e.hMargins()
 	if s.top == 0 && left == 0 && right == e.w-1 && s == e.main {
-		// Each row leaving goes to the scrollback as it is and its place takes cells handed back, which the scroll then blanks
+		// Push evicted rows to scrollback and reuse returned cell slices before scrolling clears them.
 		for i := 0; i < min(n, s.bot-s.top+1); i++ {
 			l := &s.lines[s.top+i]
 			*l = Line{Cells: e.scrollOut(*l)}
@@ -293,14 +293,14 @@ func (e *Emulator) scrollRegionUp(n int) {
 	s.scrollUp(s.top, s.bot, left, right, n, blank(s.cur.pen))
 }
 
-// Scrolls the region down n rows
+// scrollRegionDown scrolls the region down n rows.
 func (e *Emulator) scrollRegionDown(n int) {
 	s := e.scr
 	left, right := e.hMargins()
 	s.scrollDown(s.top, s.bot, left, right, n, blank(s.cur.pen))
 }
 
-// Left and right margins in force, the whole width unless margins mode is on
+// hMargins returns the active horizontal margins (full width unless margin mode is set).
 func (e *Emulator) hMargins() (int, int) {
 	if e.modes.margins {
 		return e.scr.left, e.scr.right
@@ -308,7 +308,7 @@ func (e *Emulator) hMargins() (int, int) {
 	return 0, e.w - 1
 }
 
-// Moves the cursor to the start of the row, the left margin when it sits at or past it
+// carriageReturn moves the cursor to the left margin (or column 0 if already before the margin).
 func (e *Emulator) carriageReturn() {
 	s := e.scr
 	c := &s.cur
@@ -320,7 +320,7 @@ func (e *Emulator) carriageReturn() {
 	c.wrap = false
 }
 
-// Feeds a line, returning to the start of the row too in newline mode
+// lineFeed performs a line feed and optional carriage return in newline mode.
 func (e *Emulator) lineFeed() {
 	e.index()
 	if e.modes.newline {
@@ -328,7 +328,7 @@ func (e *Emulator) lineFeed() {
 	}
 }
 
-// Moves the cursor left a column, back onto the row above in reverse wrap mode
+// backspace moves the cursor left one column, wrapping back to the prior row in reverse-wrap mode.
 func (e *Emulator) backspace() {
 	s := e.scr
 	c := &s.cur
@@ -350,7 +350,7 @@ func (e *Emulator) backspace() {
 	}
 }
 
-// Moves the cursor to the next tab stop
+// tab advances the cursor to the next tab stop.
 func (e *Emulator) tab() {
 	s := e.scr
 	c := &s.cur
@@ -358,7 +358,7 @@ func (e *Emulator) tab() {
 	c.wrap = false
 }
 
-// Places the cursor at the column and row, both zero based and clamped, honoring origin mode
+// moveTo moves the cursor to 0-based (x, y), clamped to active margins and origin mode.
 func (e *Emulator) moveTo(x, y int) {
 	s := e.scr
 	c := &s.cur
@@ -377,7 +377,7 @@ func (e *Emulator) moveTo(x, y int) {
 	c.wrap = false
 }
 
-// Moves the cursor by dx columns and dy rows, stopping at the margins the cursor is inside
+// moveBy moves the cursor by (dx, dy), clamped within active margins.
 func (e *Emulator) moveBy(dx, dy int) {
 	s := e.scr
 	c := &s.cur
@@ -394,7 +394,7 @@ func (e *Emulator) moveBy(dx, dy int) {
 	c.wrap = false
 }
 
-// Blanks the screen below the cursor for 0, above it for 1, all of it for 2 and the scrollback for 3
+// eraseDisplay blanks the screen below (0), above (1), entirely (2), or clears scrollback (3).
 func (e *Emulator) eraseDisplay(mode int, selective bool) {
 	s := e.scr
 	c := s.cur
@@ -422,7 +422,7 @@ func (e *Emulator) eraseDisplay(mode int, selective bool) {
 	s.cur.wrap = false
 }
 
-// Blanks part of the row as EL does, 0 right of the cursor, 1 left of it and 2 the whole row
+// eraseLine blanks the row to the right of the cursor (0), to the left (1), or entirely (2).
 func (e *Emulator) eraseLine(mode int, selective bool) {
 	s := e.scr
 	c := s.cur
@@ -438,7 +438,7 @@ func (e *Emulator) eraseLine(mode int, selective bool) {
 	s.cur.wrap = false
 }
 
-// Blanks columns of a row, the whole span or only the cells not protected when selective
+// eraseRow blanks columns [from, to], skipping protected cells when selective is true.
 func (e *Emulator) eraseRow(y, from, to int, fill uv.Cell, selective bool) {
 	l := e.scr.line(y)
 	if !selective {
@@ -455,7 +455,7 @@ func (e *Emulator) eraseRow(y, from, to int, fill uv.Cell, selective bool) {
 	}
 }
 
-// Inserts n blank rows at the cursor inside the scroll region
+// insertLines inserts n blank rows at the cursor inside the scroll region.
 func (e *Emulator) insertLines(n int) {
 	s := e.scr
 	c := s.cur
@@ -471,7 +471,7 @@ func (e *Emulator) insertLines(n int) {
 	s.cur.wrap = false
 }
 
-// Deletes n rows at the cursor inside the scroll region
+// deleteLines deletes n rows at the cursor inside the scroll region.
 func (e *Emulator) deleteLines(n int) {
 	s := e.scr
 	c := s.cur
@@ -487,7 +487,7 @@ func (e *Emulator) deleteLines(n int) {
 	s.cur.wrap = false
 }
 
-// Inserts n blank columns at the cursor across the scroll region
+// insertColumns inserts n blank columns across the scroll region.
 func (e *Emulator) insertColumns(n int) {
 	s := e.scr
 	c := s.cur
@@ -505,7 +505,7 @@ func (e *Emulator) insertColumns(n int) {
 	}
 }
 
-// Deletes n columns at the cursor across the scroll region
+// deleteColumns deletes n columns across the scroll region.
 func (e *Emulator) deleteColumns(n int) {
 	s := e.scr
 	c := s.cur
@@ -523,7 +523,7 @@ func (e *Emulator) deleteColumns(n int) {
 	}
 }
 
-// Fills the screen with E, the DECALN alignment test
+// alignmentTest fills the screen with 'E' (DECALN).
 func (e *Emulator) alignmentTest() {
 	s := e.scr
 	cell := uv.Cell{Content: "E", Width: 1}
@@ -536,13 +536,13 @@ func (e *Emulator) alignmentTest() {
 	s.cur.x, s.cur.y, s.cur.wrap = 0, 0, false
 }
 
-// Saves the cursor with its pen, character sets and origin mode
+// saveCursor saves the cursor position, pen, character sets, and origin mode.
 func (e *Emulator) saveCursor() {
 	e.scr.saved = e.scr.cur
 	e.scr.kept = true
 }
 
-// Restores the saved cursor, the home position when none was saved
+// restoreCursor restores the saved cursor, or moves home if none was saved.
 func (e *Emulator) restoreCursor() {
 	s := e.scr
 	if !s.kept {
@@ -558,7 +558,7 @@ func (e *Emulator) restoreCursor() {
 	s.cur.ss = 0
 }
 
-// Shows the alternate screen or the main one, clearing and saving the cursor as the mode asks
+// switchScreen switches between the main and alternate screens, optionally clearing and saving the cursor.
 func (e *Emulator) switchScreen(alt, clear, save bool) {
 	if alt == e.modes.alt {
 		if alt && clear {

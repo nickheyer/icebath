@@ -15,15 +15,11 @@ import (
 	"golang.org/x/crypto/blake2b"
 )
 
-// listDigestSize is the length in bytes of the digest of the session list
+// listDigestSize is the length in bytes of the session list digest.
 const listDigestSize = 16
 
-// ListRevision returns the session list revision and the schema cookie of the file, both read in one view of the file whose wait for
-// another process's lock lasts at most wait. The revision counts the writes that changed a column a session list shows, so an activity
-// stamp never moves it. A copy restored over the file can carry the revision the file had over other rows, and SQLite moves the cookie
-// of the file it restores into, so a list is current only while both are unchanged. kept is false, with zero for both numbers, when the
-// file keeps no revision: it has no state_meta table, or one of the three triggers that move the revision is missing. A list then
-// compares ListDigest. A lock held past wait fails with contention
+// ListRevision reads state_meta list revision and SQLite schema_version in one transaction, waiting at most wait on contention.
+// kept is false (and both numbers are 0) if state_meta or any of the three list triggers is missing, signaling callers to use ListDigest.
 func (s *store) ListRevision(ctx context.Context, wait time.Duration) (revision, cookie int64, kept bool, err error) {
 	err = s.listView(ctx, wait, func(q querier) error {
 		revision, cookie, kept = 0, 0, false
@@ -35,7 +31,7 @@ func (s *store) ListRevision(ctx context.Context, wait time.Duration) (revision,
 		if err != nil {
 			return err
 		}
-		// The stored value is read the way the triggers read it when they move it, so a value they would take as zero reads as zero
+		// Match trigger parsing semantics so non-integer or unset metadata coerces to 0.
 		var counted int64
 		args := slices.Concat([]any{listRevisionKey}, strings2any(listTriggers), []any{len(listTriggers)})
 		err = q.QueryRowContext(ctx, `SELECT CAST(COALESCE((SELECT value FROM state_meta WHERE key = ?), '0') AS INTEGER)
@@ -59,11 +55,8 @@ func (s *store) ListRevision(ctx context.Context, wait time.Duration) (revision,
 	return revision, cookie, kept, nil
 }
 
-// ListDigest returns the listed columns that the sessions table has, in the order of listFields, and a 16 byte digest of the names of
-// those columns and of their values in every session ordered by id, read in one view of the file whose wait for another process's lock
-// lasts at most wait. A change to a listed column moves the digest and no other change does, so a list compares it when the file keeps
-// no revision. Both are nil when the table has none of the listed columns, as a file without a sessions table has none. A lock held past
-// wait fails with contention
+// ListDigest returns the present listFields columns and a 16-byte BLAKE2b digest over column metadata and every session's values ordered
+// by id, read within one consistent transaction waiting at most wait on contention.
 func (s *store) ListDigest(ctx context.Context, wait time.Duration) (fields []string, digest []byte, err error) {
 	err = s.listView(ctx, wait, func(q querier) error {
 		fields, digest = nil, nil
@@ -84,9 +77,7 @@ func (s *store) ListDigest(ctx context.Context, wait time.Duration) (fields []st
 	return fields, digest, nil
 }
 
-// listView runs fn inside one read transaction on one reader whose wait for another process's lock is at most wait, so every statement of
-// fn sees the file as it was at one moment and none waits longer than the caller allows. The reader waits connBusy again once fn is done,
-// whatever became of fn. A disk I/O error runs the view again, and every failure returns as the store's error for it, as readWaiting does
+// listView executes fn inside a read transaction bounded by wait, retrying transient disk I/O errors via readRetrying.
 func (s *store) listView(ctx context.Context, wait time.Duration, fn func(q querier) error) error {
 	return s.readRetrying(ctx, func(db *sql.DB) error {
 		conn, err := db.Conn(ctx)
@@ -105,8 +96,7 @@ func (s *store) listView(ctx context.Context, wait time.Duration, fn func(q quer
 	})
 }
 
-// listColumns returns the listed columns that the sessions table has, in the order of listFields, and whether it has the id column, by
-// which the digest orders the sessions. A file without a sessions table has none of them
+// listColumns returns the subset of listFields present on the sessions table and whether the id column exists.
 func listColumns(ctx context.Context, q querier) ([]string, bool, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_info('sessions')`)
 	if err != nil {
@@ -125,8 +115,7 @@ func listColumns(ctx context.Context, q querier) ([]string, bool, error) {
 	return fields, slices.Contains(names, "id"), nil
 }
 
-// listDigest returns the digest of the count and names of the fields, and then of the values in those columns of every session, ordered by
-// id when the table has that column
+// listDigest hashes the field count, field names, and scanned column values across all sessions.
 func listDigest(ctx context.Context, q querier, fields []string, ordered bool) ([]byte, error) {
 	h, err := blake2b.New(listDigestSize, nil)
 	if err != nil {
@@ -167,27 +156,20 @@ func listDigest(ctx context.Context, q querier, fields []string, ordered bool) (
 	return sum.Sum(nil), nil
 }
 
-// listHash is the digest of the session list as it is written. Each value goes in as a byte for its kind and then its content: eight bytes
-// for a number, the length and then the bytes for a text or a blob, and nothing more for NULL. Two different runs of values therefore
-// never write the same bytes
+// listHash encodes typed SQLite values with unambiguous length-prefixed framing into an underlying hash.Hash.
 type listHash struct {
 	hash.Hash
-	// buf holds the bytes of the value written last, for the next value to reuse
 	buf []byte
 }
 
-// number writes a whole number
 func (h *listHash) number(n int64) {
 	h.write(binary.BigEndian.AppendUint64(append(h.buf[:0], 'i'), uint64(n)))
 }
 
-// text writes a text
 func (h *listHash) text(s string) {
 	h.write(append(binary.AppendUvarint(append(h.buf[:0], 't'), uint64(len(s))), s...))
 }
 
-// value writes one value as the sessions table gives it: NULL, a whole number, a real number, a text or a blob, the five kinds SQLite
-// stores. Any other kind fails
 func (h *listHash) value(v any) error {
 	switch v := v.(type) {
 	case nil:
@@ -201,12 +183,11 @@ func (h *listHash) value(v any) error {
 	case []byte:
 		h.write(append(binary.AppendUvarint(append(h.buf[:0], 'b'), uint64(len(v))), v...))
 	default:
-		return fmt.Errorf("The session list digest can't read a value of the type %T.", v)
+		return fmt.Errorf("unsupported column type %T in session list digest", v)
 	}
 	return nil
 }
 
-// write adds the bytes of one value to the digest and keeps them for the next value to reuse. Writing to a digest never fails
 func (h *listHash) write(b []byte) {
 	h.buf = b
 	h.Hash.Write(b)

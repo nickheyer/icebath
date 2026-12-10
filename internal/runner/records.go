@@ -18,8 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A run as every icebath sees it: kept in the profile's folder while it goes on, so another icebath lists and stops it, and once it ended,
-// so the runs of a profile outlive the icebath that ran them
+// Record is the persisted state of a live or completed run inside a profile directory.
 type Record struct {
 	ID      string `json:"id"`
 	Source  string `json:"source"`
@@ -28,44 +27,44 @@ type Record struct {
 	Title   string `json:"title,omitempty"`
 	State   string `json:"state"`
 	Deliver string `json:"deliver,omitempty"`
-	// Session the run is in, empty before one is made
+	// Session is the active or final session ID, or empty if none was created.
 	Session string    `json:"session,omitempty"`
 	Started time.Time `json:"started"`
 	Ended   time.Time `json:"ended,omitzero"`
 	Reply   Reply     `json:"reply"`
 	Sent    []Sending `json:"sent,omitempty"`
-	// Process of this computer that runs it while it goes on, and the id of its icebath
+	// PID and Owner identify the process running an active run.
 	PID   int    `json:"pid,omitempty"`
 	Owner string `json:"owner,omitempty"`
-	// Its number among the attempts of the run, 1 for the first
+	// Attempt is the 1-based attempt number for this run.
 	Attempt int `json:"attempt,omitempty"`
-	// What was asked of it, which its live record keeps for an icebath that takes it up after a stop
+	// Asked stores the serializable request fields for recovery if the run is interrupted.
 	Asked *asked `json:"asked,omitempty"`
 }
 
-// Ends of the files of a run going on: what it is, the lock its icebath holds while it runs, and what another icebath asks of it
+// Live run file extensions for the JSON state, instance lock, and remote stop marker.
 const (
 	recordExt = ".json"
 	lockExt   = ".lock"
 	stopExt   = ".stop"
 )
 
-// Folder of the profile its runs are kept in: those that ended, those going on, the places of its limit and the claim on its schedules
+// folder returns the runs directory for profile.
 func (r *Runner) folder(profile string) string {
 	return filepath.Join(r.config.ProfileDir(profile), "runs")
 }
 
-// File of a run of the profile going on, by its end
+// livePath returns the path for an active run file with extension ext.
 func (r *Runner) livePath(profile, id, ext string) string {
 	return filepath.Join(r.folder(profile), "live", id+ext)
 }
 
-// File of a run of the profile that ended
+// endedPath returns the path for a completed run record.
 func (r *Runner) endedPath(profile, id string) string {
 	return filepath.Join(r.folder(profile), id+recordExt)
 }
 
-// The run as it stands, copied under the host's lock
+// Record returns a snapshot of run under r.mu.
 func (r *Runner) Record(run *Run) Record {
 	session := run.Current()
 	r.mu.Lock()
@@ -82,24 +81,23 @@ func (r *Runner) Record(run *Run) Record {
 	return out
 }
 
-// Keeps the run as it stands in the profile's folder: among those going on while it does, among those that ended once it did. One save of
-// the run goes at a time, the state read and written together, so a delivery tried again never lands an older state over a newer one
+// save writes run to disk in the live or ended directory. Serialization under run.saving prevents delivery retries from overwriting newer
+// state with an older snapshot.
 func (r *Runner) save(run *Run) {
 	run.saving.Lock()
 	defer run.saving.Unlock()
 	record := r.Record(run)
 	data, err := json.Marshal(record)
 	if record.Ended.IsZero() {
-		// The live record keeps what was asked, so an icebath that finds it cut off takes it up
+		// Include the serializable request in live records so interrupted runs can be recovered.
 		data, err = liveRecord(record, run)
 	}
 	if err != nil {
 		return
 	}
-	// A run of a profile deleted meanwhile, such as one that ended as the delete stopped it, is not kept: the write would make the
-	// profile's folder again
+	// Skip saving if the profile was deleted mid-run so we do not recreate its directory.
 	if !r.config.Exists(record.Profile) {
-		log.Debug().Str("run", record.ID).Str("profile", record.Profile).Msg("A run for a removed profile was not saved")
+		log.Debug().Str("run", record.ID).Str("profile", record.Profile).Msg("Skipped saving run for removed profile")
 		return
 	}
 	path := r.endedPath(record.Profile, record.ID)
@@ -107,22 +105,22 @@ func (r *Runner) save(run *Run) {
 	case record.Ended.IsZero():
 		path = r.livePath(record.Profile, record.ID, recordExt)
 	case run.kept && !fsx.IsFile(path):
-		// The run went with the oldest the profile lets go of since it was kept, so a delivery tried again keeps it no more
+		// Skip re-saving if the record was already pruned from history.
 		return
 	}
 	defer r.readings.forget(path)
 	if err := fsx.Write(path, data, 0o600); err != nil {
-		log.Warn().Str("run", record.ID).Str("profile", record.Profile).Err(err).Msg("A run could not be kept in its profile's folder")
+		log.Warn().Str("run", record.ID).Str("profile", record.Profile).Err(err).Msg("Failed to save run record")
 		return
 	}
 	if !record.Ended.IsZero() {
 		run.kept = true
-		// The file's time stays when the run ended, which the runs a profile keeps are let go of by, however often a delivery updates it
+		// Preserve the run end timestamp as mtime so history trimming stays ordered across delivery updates.
 		os.Chtimes(path, time.Time{}, record.Ended)
 	}
 }
 
-// Lets go of what told every icebath the run goes on, once it ended and was kept with those that did
+// ended removes the live record, stop marker, and instance lock once a run finishes.
 func (r *Runner) ended(run *Run) {
 	os.Remove(r.livePath(run.Profile, run.ID, recordExt))
 	os.Remove(r.livePath(run.Profile, run.ID, stopExt))
@@ -133,7 +131,7 @@ func (r *Runner) ended(run *Run) {
 	}
 }
 
-// Lets the runs of the profile that ended go past the number it keeps, the oldest first
+// trim removes the oldest completed run files beyond the profile's configured history limit.
 func (r *Runner) trim(cfg *config.Config) {
 	kept := cfg.GetInt(runnerconfig.Kept)
 	for i, file := range r.endedFiles(cfg.Profile()) {
@@ -143,7 +141,7 @@ func (r *Runner) trim(cfg *config.Config) {
 	}
 }
 
-// Files of the runs of the profile that ended, newest first
+// endedFiles returns completed run files for profile sorted newest first by mtime.
 func (r *Runner) endedFiles(profile string) []recordFile {
 	folder := r.folder(profile)
 	matches, _ := filepath.Glob(filepath.Join(folder, "*"+recordExt))
@@ -162,7 +160,7 @@ func (r *Runner) endedFiles(profile string) []recordFile {
 	return files
 }
 
-// Runs of the profile that ended, in this process or another, newest first, as many as the profile keeps
+// Recent returns up to the profile's configured history limit of completed runs across all processes, newest first.
 func (r *Runner) Recent(profile string) []Record {
 	if profile == "" {
 		return nil
@@ -181,58 +179,55 @@ func (r *Runner) Recent(profile string) []Record {
 			out = append(out, record)
 		}
 	}
-	// What was read of the files past those the list takes now is let go, so no more runs are kept as read than the list shows
+	// Evict cached entries beyond the visible history window.
 	r.readings.prune(r.folder(cfg.Profile()), files[:read])
 	slices.SortStableFunc(out, func(a, b Record) int { return b.Ended.Compare(a.Ended) })
-	// How their results stand now, as the queue keeps them
+	// Overlay live delivery queue status onto the cached records.
 	r.overlay(cfg.Profile(), out)
 	return out
 }
 
-// What tells whether a file of runs was written since it was read: its version as a listing found it (fsx.Settled), which its time, size,
-// file and time of change make, whether it was settled then, as one changed a moment ago may change again without its version moving, and
-// the time its bytes changed, which orders the files
+// facts records file metadata used to detect changes before reusing cached run records.
 type facts struct {
 	version  string
 	settled  bool
 	modified time.Time
 }
 
-// A file of runs as a listing of its folder found it: the folder, its path and its facts
+// recordFile pairs a run record path with its folder and stat metadata.
 type recordFile struct {
 	folder, path string
 	facts        facts
 }
 
-// A run as a file held it when read, and the file as it was then. false for a file that does not read as a run
+// reading caches a parsed run record alongside the file facts when it was read.
 type reading struct {
 	file   recordFile
 	record Record
 	ok     bool
 }
 
-// Whether the reading still stands for the file as now listed: the file was settled as it was listed before it was read, and keeps the
-// version it had then
+// holds reports whether the cached reading is still valid for now.
 func (k reading) holds(now recordFile) bool {
 	return k.file.facts.settled && k.file.facts.version == now.facts.version
 }
 
-// Most folders of runs whose files are kept as read at once, past which the one listed longest ago is let go
+// keptFolders caps the number of profile run folders retained in the in-memory cache.
 const keptFolders = 64
 
-// What was read of the files of runs, by folder then by path, each folder holding only the files its last listing found
+// readings caches parsed run records per folder, guarded by mu.
 type readings struct {
 	mu      sync.Mutex
 	folders map[string]*shelf
 }
 
-// The files of one folder of runs as read, and when the folder was last listed
+// shelf stores cached run records for one folder and its last access timestamp.
 type shelf struct {
 	files map[string]reading
 	used  time.Time
 }
 
-// Shelf of the folder, made when missing, the one listed longest ago let go past the most kept. Called holding the lock of the readings
+// shelfOf returns or creates the cache shelf for folder, evicting the least recently used folder if over capacity. Caller must hold k.mu.
 func (k *readings) shelfOf(folder string) *shelf {
 	if k.folders == nil {
 		k.folders = map[string]*shelf{}
@@ -255,7 +250,7 @@ func (k *readings) shelfOf(folder string) *shelf {
 	return held
 }
 
-// The run the file keeps as readRecord reads it, a copy of its own, read again only once the file changed since it was last read
+// record returns a cloned Record for file, re-reading from disk only if the cached version is stale or missing.
 func (k *readings) record(file recordFile) (Record, bool) {
 	k.mu.Lock()
 	kept, found := k.shelfOf(file.folder).files[file.path]
@@ -275,7 +270,7 @@ func (k *readings) record(file recordFile) (Record, bool) {
 	return record, true
 }
 
-// Lets go of what was read of the files of the folder but those given, the ones its listing found and the call read
+// prune drops cached entries for folder not present in listed.
 func (k *readings) prune(folder string, listed []recordFile) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -294,7 +289,7 @@ func (k *readings) prune(folder string, listed []recordFile) {
 	}
 }
 
-// Lets go of what was read of the file at the path, as it is written
+// forget invalidates the cached entry for path.
 func (k *readings) forget(path string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -303,8 +298,7 @@ func (k *readings) forget(path string) {
 	}
 }
 
-// The run a file of the profile's folder keeps. false for one that does not read, or whose id is not the name of its file, so no record
-// names files outside the folder of runs to stop or remove
+// readRecord reads and validates a run record file, verifying that record.ID matches the file name.
 func readRecord(path string) (Record, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -317,16 +311,14 @@ func readRecord(path string) (Record, bool) {
 	return record, true
 }
 
-// Runs of the profile going on in other icebaths of this computer, oldest first. A run whose icebath ended without seeing it to its end is
-// told as left, even when a later icebath came to have the pid it had: the keeper takes it up as its feature asks, and until then it is
-// one of the profile's runs still, so nothing takes it for gone
+// elsewhere returns active or interrupted runs for profile belonging to other processes, oldest first.
 func (r *Runner) elsewhere(profile string) []Record {
 	folder := filepath.Join(r.folder(profile), "live")
 	matches, _ := filepath.Glob(filepath.Join(folder, "*"+recordExt))
 	var out []Record
 	var listed []recordFile
 	for _, path := range matches {
-		// A file keeps the run its name is the id of, so a run of this icebath is known by the name alone and its file never read
+		// Skip runs owned by this runner instance without reading their files.
 		r.mu.Lock()
 		_, own := r.live[strings.TrimSuffix(filepath.Base(path), recordExt)]
 		r.mu.Unlock()
@@ -349,14 +341,13 @@ func (r *Runner) elsewhere(profile string) []Record {
 			continue
 		}
 		if !free {
-			// A run of this icebath that ended a moment ago holds its lock until it let go of its files
+			// Skip records from this same PID that are still finishing cleanup.
 			if record.PID != os.Getpid() {
 				out = append(out, record)
 			}
 			continue
 		}
-		// Its icebath let go of the lock: the run ended there, whose files go, or that icebath ended first, or stopped and left it cut off,
-		// which the keeper of the icebath running the profile's schedules takes up as its feature asks
+		// Lock is free: either the run ended and awaits cleanup, or its process exited mid-run and awaits recovery.
 		if fsx.Exists(path) && !fsx.IsFile(r.endedPath(profile, record.ID)) {
 			release()
 			r.nudge()
@@ -374,15 +365,15 @@ func (r *Runner) elsewhere(profile string) []Record {
 	return out
 }
 
-// Asks the icebath that runs the run of the profile to stop it, saying why, which it does within a few seconds
+// ask writes a stop marker file for a run executing in another process.
 func (r *Runner) ask(profile, id, why string) error {
 	return fsx.Write(r.livePath(profile, id, stopExt), []byte(why), 0o600)
 }
 
-// Most of a stop's reason that is read, a sentence being far less
+// maxWhy caps the number of bytes read from a remote stop marker file.
 const maxWhy = 4 << 10
 
-// Why another icebath asked the run of the profile to stop, false when nothing asked
+// asked checks whether a remote stop marker exists for run id and returns its reason.
 func (r *Runner) asked(profile, id string) (string, bool) {
 	f, err := os.Open(r.livePath(profile, id, stopExt))
 	if err != nil {
@@ -393,7 +384,7 @@ func (r *Runner) asked(profile, id string) (string, bool) {
 	return cmp.Or(strings.TrimSpace(strings.ToValidUTF8(string(data), "")), "The run was stopped."), true
 }
 
-// Whether the profile has runs going on in another icebath of this computer
+// runsElsewhere reports whether another icebath process has active runs for profile.
 func (r *Runner) runsElsewhere(profile string) bool {
 	return len(r.elsewhere(profile)) > 0
 }

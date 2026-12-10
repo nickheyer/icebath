@@ -17,28 +17,26 @@ const CostUnit = "credits"
 
 const (
 	Key = toolsconfig.Key + ".mcp"
-	// Servers the agent connects to, by name
+	// Configured MCP servers keyed by name.
 	Servers = Key + ".servers"
-	// Key of the servers a program lent one session, such as those a code editor hands the sessions it follows: kept among the session's
-	// own settings, while the servers, with the secrets the program handed them, are held apart for as long as the program holds them,
-	// and connected for the sessions that keep their key alone
+	// Session config key referencing transient servers lent by an external host (e.g., an editor).
 	Lent = Key + ".lent"
-	// Values server settings name as ${NAME}, by name
+	// Named secret and environment values referenced as ${NAME} in server settings.
 	Values = Key + ".env"
-	// Folder of catalog manifests used in place of the built-in catalog
+	// Directory containing replacement catalog manifests.
 	CatalogDir = Key + ".catalog_dir"
-	// Servers connecting at the same time
+	// Maximum concurrent server connection attempts.
 	DiscoveryConcurrency = Key + ".discovery_concurrency"
-	// Seconds a turn waits for servers to connect, and a one-shot query
+	// Connection discovery timeouts for standard turns and single-query runs.
 	DiscoveryTimeout   = Key + ".discovery_timeout"
 	SingleQueryTimeout = Key + ".single_query_discovery_timeout"
-	// Seconds one call of a server's tool may run when the server sets no timeout of its own
+	// Default tool call timeout when a server does not specify one.
 	ToolTimeout = Key + ".tool_call_timeout"
-	// Whether /reload-mcp asks before reconnecting the servers
+	// Whether /reload-mcp prompts for confirmation before reconnecting servers.
 	ReloadConfirm = Key + ".reload_confirm"
-	// Whether a change of the servers settings reconnects the servers it touches at once, rather than waiting for Reconnect or /reload-mcp
+	// Whether server config changes automatically reconnect affected servers.
 	AutoReload = Key + ".auto_reload"
 )
 
-// Helper task that answers the sampling requests of servers
+// Auxiliary task name for MCP sampling requests.
 const Task = "mcp"

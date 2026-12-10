@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Yuanbao has: groups where people name the bot, and the role of owner for whoever made the bot
+// Shape defines access control options for Yuanbao: groups, @mentions, and the owner role for the bot creator.
 var Shape = access.Shape{Env: "YUANBAO", Groups: true, Mentions: true, Roles: true, ID: "a Yuanbao account ID"}
 
 func Register(cfg *config.Config) {

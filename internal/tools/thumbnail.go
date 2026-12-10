@@ -16,15 +16,15 @@ import (
 )
 
 const (
-	// Longest side of the picture the window shows of a result, twice the cells it draws it on at most so it stays sharp
+	// Maximum thumbnail edge length in pixels (2x cell grid for retina sharpness).
 	thumbnailSide = 128
-	// Largest picture a thumbnail is made from, in bytes and in pixels
+	// Upper limits on input image size and pixel count to avoid excessive memory use.
 	thumbnailBytes  = 40 << 20
 	thumbnailPixels = 100_000_000
 )
 
-// Small copy of a picture a tool made or looked at, which the window draws with the call's result, as JPEG or PNG bytes and their type; nil
-// when it can't be read
+// Thumbnail scales an encoded image down to at most thumbnailSide pixels per side, returning JPEG (opaque) or PNG bytes and MIME type.
+// Returns nil, "" if the image cannot be decoded or exceeds size limits.
 func Thumbnail(data []byte) ([]byte, string) {
 	if len(data) == 0 || len(data) > thumbnailBytes {
 		return nil, ""
@@ -61,8 +61,7 @@ func Thumbnail(data []byte) ([]byte, string) {
 	return out.Bytes(), mime
 }
 
-// Thumbnail of the picture in a file as a data URL, which a call's Display carries for its view to draw. Empty when it is no picture that
-// can be read
+// ThumbnailFile reads an image file and returns a base64 data URL thumbnail for UI display, or "" on error.
 func ThumbnailFile(file string) string {
 	if !fsx.IsFile(file) {
 		return ""

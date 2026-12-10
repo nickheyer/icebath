@@ -26,10 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// sampler answers a server that asks the model to write. A request runs on the helper models for the session with a call running on the
-// server, otherwise on the helper models for the profile, within the rate limit and the model allowlist in the server settings. With
-// client tools on in the server settings, a request may offer the model the server tools, and the model answers with tool calls that the
-// server runs, up to the round limit in the server settings
+// sampler handles server sampling requests via the calling session's or profile's auxiliary models, enforcing rate limits, model allowlists, and tool-round caps.
 type sampler struct {
 	server *server
 	config samplingConfig
@@ -37,11 +34,11 @@ type sampler struct {
 	mu      sync.Mutex
 	window  []time.Time
 	metrics map[string]int
-	// rounds counts the tool-use answers in a row since the last text answer or tool loop refusal
+	// rounds tracks consecutive tool_use replies since the last text reply or loop refusal.
 	rounds int
 }
 
-// Capabilities declares sampling, with the tools capability when the server settings let a request offer the model tools
+// Capabilities returns sampling capabilities, advertising tools when configured.
 func (s *sampler) Capabilities() map[string]any {
 	if s.config.Tools {
 		return map[string]any{"tools": map[string]any{}}
@@ -49,8 +46,7 @@ func (s *sampler) Capabilities() map[string]any {
 	return map[string]any{}
 }
 
-// Metrics returns the requests answered, the errors, the tokens used and the tool-use answers, for the server status. A request with tools
-// that the settings refuse counts as a tool use too. A count that never moved is zero
+// Metrics returns sampling request, error, token, and tool-use counts for server status.
 func (s *sampler) Metrics() map[string]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -66,7 +62,7 @@ func (s *sampler) fail(message string) *mcp.RPCError {
 	return &mcp.RPCError{Code: -1, Message: message}
 }
 
-// admit reports whether the request fits in the budget for the last minute, and counts the request when it does
+// admit checks the per-minute rate limit window and records the request if within budget.
 func (s *sampler) admit() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,16 +75,13 @@ func (s *sampler) admit() bool {
 	return true
 }
 
-// stopReasons maps the finish reason in a helper model text answer to the MCP stop reason. Every other finish reason is endTurn, and a
-// text answer never reports toolUse because its content has no tool_use block
+// stopReasons maps helper model finish reasons to MCP stopReason values (unmatched reasons default to endTurn).
 var stopReasons = map[string]string{"stop": "endTurn", "length": "maxTokens"}
 
-// toolChoices maps each toolChoice mode in a sampling request to the tool_choice field that the helper model call sends. The auto mode is
-// the provider default, so the call leaves the field out
+// toolChoices maps MCP toolChoice modes to auxiliary request tool_choice values, omitting the provider default "auto".
 var toolChoices = map[string]string{"auto": "", "required": "required", "none": "none"}
 
-// CreateMessage answers one sampling request from the server with a text answer, or with the tool calls that the model made when the
-// request offers tools
+// CreateMessage fulfills a server sampling request, returning either a text message or tool_use blocks.
 func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessageParams) (any, *mcp.RPCError) {
 	name := s.server.name
 	if !s.admit() {
@@ -118,14 +111,14 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 	if err != nil {
 		return nil, &mcp.RPCError{Code: mcp.CodeInvalidParams, Message: err.Error()}
 	}
-	// Tool history goes as real tool calls only in a request that offers tools, because a provider may refuse tool history without tools
+	// Only send structured tool history when tools are offered, as providers may reject tool messages without tool definitions.
 	calling := len(params.Tools) > 0
 	messages, err := samplingMessages(params, calling)
 	if err != nil {
 		return nil, &mcp.RPCError{Code: mcp.CodeInvalidParams, Message: err.Error()}
 	}
 	offered := samplingTools(params.Tools)
-	// A request without a token limit gets the cap from the server settings
+	// Default maxTokens to the server's configured cap when omitted.
 	maxTokens := s.config.MaxTokens
 	if params.MaxTokens > 0 {
 		maxTokens = min(params.MaxTokens, maxTokens)
@@ -141,7 +134,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 	if choice := toolChoices[mode]; calling && choice != "" {
 		request.Extra = map[string]any{"tool_choice": choice}
 	}
-	// A model picked with its provider runs there, regardless of the provider for the MCP helper task
+	// Route explicitly configured model+provider pairs directly rather than using the default task route.
 	if s.config.Provider != "" && model == s.config.Model {
 		request.Model, request.Entry = "", providerconfig.Pair(s.config.Provider, model)
 	}
@@ -158,7 +151,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 	s.metrics["tokens_used"] += used
 	s.mu.Unlock()
 	answered := cmp.Or(answer.Model, answer.Route.Model, model)
-	// A reply cut at its token cap answers in text, because its tool calls may lack the end of their arguments
+	// Truncated replies return text only because tool call arguments may be incomplete.
 	if calling && mode != "none" && len(answer.Calls) > 0 && answer.Finish != "length" {
 		return s.toolUse(answer, answered, used)
 	}
@@ -171,10 +164,7 @@ func (s *sampler) CreateMessage(ctx context.Context, params *mcp.CreateMessagePa
 		"stopReason": cmp.Or(stopReasons[answer.Finish], "endTurn")}, nil
 }
 
-// toolUse answers a reply with tool calls the way upstream _build_tool_use_result does: a tool_use block for each call with the call id,
-// the tool name and the arguments, after a text block with the model text when the model wrote text, and the stop reason toolUse. Each
-// tool-use answer counts one round. A round past max_tool_rounds, or any round when max_tool_rounds is 0, gets a refusal that starts the
-// count again
+// toolUse formats tool call responses while enforcing max_tool_rounds limits.
 func (s *sampler) toolUse(answer auxiliary.Answer, answered string, used int) (any, *mcp.RPCError) {
 	name := s.server.name
 	limit := s.config.MaxToolRounds
@@ -205,9 +195,7 @@ func (s *sampler) toolUse(answer auxiliary.Answer, answered string, used int) (a
 	return map[string]any{"role": "assistant", "model": answered, "content": content, "stopReason": "toolUse"}, nil
 }
 
-// toolInput returns the input object for a tool_use block from the tool call arguments that the helper model wrote, the way upstream
-// _parse_tool_call_arguments reads the arguments: the JSON object in the model key order, an empty object when the arguments are blank,
-// and otherwise the text under _raw, with a warning in the log
+// toolInput decodes JSON object arguments preserving key order, wrapping non-object strings under _raw.
 func (s *sampler) toolInput(arguments string) any {
 	if strings.TrimSpace(arguments) == "" {
 		return jsonx.NewObject()
@@ -218,12 +206,11 @@ func (s *sampler) toolInput(arguments string) any {
 		}
 	}
 	log.Warn().Str("server", s.server.name).Str("arguments", strs.Head(term.StripTags(arguments), 100)).
-		Msg("MCP sampling model wrote tool call arguments that are not a JSON object, so they go to the server under _raw")
+		Msg("MCP sampling model returned non-object tool arguments, passing raw text under _raw")
 	return map[string]any{"_raw": arguments}
 }
 
-// toolMode returns the toolChoice mode in a sampling request, or an empty string when the request has no mode. A mode other than auto,
-// required or none is an error for the server, because the protocol allows only these three
+// toolMode validates and extracts the toolChoice mode (auto, required, or none).
 func toolMode(choice map[string]any) (string, error) {
 	raw, set := choice["mode"]
 	if !set || raw == nil {
@@ -234,12 +221,10 @@ func toolMode(choice map[string]any) (string, error) {
 			return mode, nil
 		}
 	}
-	return "", fmt.Errorf("Invalid params: the toolChoice mode %q is not auto, required or none", fmt.Sprint(raw))
+	return "", fmt.Errorf("Invalid params: toolChoice mode %q must be auto, required, or none", fmt.Sprint(raw))
 }
 
-// samplingTools returns the server tools in a sampling request as function definitions for the helper model, the way upstream
-// _build_llm_call offers them: the name exact because the server matches it, the description without hidden metadata characters, and the
-// parameters with every free text string cleaned the same way. A tool without an input schema takes an object with no properties
+// samplingTools converts MCP sampling tools into function definitions with sanitized metadata and exact names.
 func samplingTools(offered []mcp.SamplingTool) []map[string]any {
 	if len(offered) == 0 {
 		return nil
@@ -257,10 +242,7 @@ func samplingTools(offered []mcp.SamplingTool) []map[string]any {
 	return out
 }
 
-// samplingMessages returns the messages in a sampling request as helper model messages: the system prompt first, then each message from
-// the server. With calling set, the tool history goes as real tool calls and tool messages, and each tool message carries the tool name
-// from the call that it answers. Server text loses its Unicode TAG characters, and a message that the protocol does not allow is an error
-// for the server
+// samplingMessages converts MCP sampling messages into auxiliary session messages, linking tool results to their tool call names.
 func samplingMessages(params *mcp.CreateMessageParams, calling bool) ([]*sessionsv1.Message, error) {
 	var messages []*sessionsv1.Message
 	if system := term.StripTags(params.SystemPrompt); system != "" {
@@ -285,12 +267,7 @@ func samplingMessages(params *mcp.CreateMessageParams, calling bool) ([]*session
 	return messages, nil
 }
 
-// sampled returns one sampling message as helper model messages. It joins the text blocks with line breaks, attaches the images and
-// mentions each audio block. With calling set, the tool_use blocks become tool calls on the message, each tool_result block becomes a tool
-// message before the message, in the order that upstream _convert_sampling_message keeps, and a message with tool calls keeps only its
-// text. A message with only tool results then adds nothing after its tool messages. Otherwise the tool calls and the tool results go as
-// text. The role, text, MIME types, call ids, tool arguments and tool results lose their Unicode TAG characters, and a tool name stays
-// exact because the server matches it.
+// sampled converts a single MCP sampling message into one or more session messages, stripping TAG characters while preserving exact tool names.
 func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, error) {
 	out := &sessionsv1.Message{}
 	switch term.StripTags(msg.Role) {
@@ -299,13 +276,13 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 	case "assistant":
 		out.Role = sessionsv1.Role_ROLE_ASSISTANT
 	default:
-		return nil, fmt.Errorf("the role %q is neither user nor assistant", msg.Role)
+		return nil, fmt.Errorf("role %q must be user or assistant", msg.Role)
 	}
 	blocks, err := contentBlocks(msg.Content)
 	if err != nil {
 		return nil, err
 	}
-	// texts has every block in text form, and written has only the text blocks, which a message with tool calls keeps
+	// texts collects all blocks rendered as text, while written collects only text blocks for messages with tool calls.
 	var texts, written []string
 	var results []*sessionsv1.Message
 	content, calls := false, 0
@@ -315,18 +292,18 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 		case "text":
 			text, ok := block.Value("text").(string)
 			if !ok {
-				return nil, errors.New("a text block has no text")
+				return nil, errors.New("text block is missing text")
 			}
 			texts, written, content = append(texts, term.StripTags(text)), append(written, term.StripTags(text)), true
 		case "image":
 			data, hasData := block.Value("data").(string)
 			mimeType, hasType := block.Value("mimeType").(string)
 			if !hasData || !hasType {
-				return nil, errors.New("an image block needs both data and mimeType")
+				return nil, errors.New("image block requires both data and mimeType")
 			}
 			raw, err := base64.StdEncoding.DecodeString(data)
 			if err != nil {
-				return nil, fmt.Errorf("an image block is not base64: %w", err)
+				return nil, fmt.Errorf("image block is not valid base64: %w", err)
 			}
 			out.Media, content = append(out.Media, &sessionsv1.Media{MimeType: term.StripTags(mimeType), Data: raw}), true
 		case "audio":
@@ -335,7 +312,7 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 		case "tool_use":
 			toolName, ok := block.Value("name").(string)
 			if !ok {
-				return nil, errors.New("a tool_use block has no name")
+				return nil, errors.New("tool_use block is missing name")
 			}
 			id, ok := block.Value("id").(string)
 			if !ok {
@@ -352,7 +329,7 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 		case "tool_result":
 			id, ok := block.Value("toolUseId").(string)
 			if !ok {
-				return nil, errors.New("a tool_result block has no toolUseId")
+				return nil, errors.New("tool_result block is missing toolUseId")
 			}
 			if calling {
 				results = append(results, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: term.StripTags(id),
@@ -379,10 +356,9 @@ func sampled(msg mcp.SamplingMessage, calling bool) ([]*sessionsv1.Message, erro
 	return append(results, out), nil
 }
 
-// contentBlocks returns the content in a sampling message as a list of blocks, with the key order the server wrote. A single block is a
-// list of one
+// contentBlocks decodes sampling message content as an ordered slice of content block objects.
 func contentBlocks(raw []byte) ([]*jsonx.Object, error) {
-	refused := errors.New("the content is neither a content block nor a list of them")
+	refused := errors.New("content must be a content block or a list of content blocks")
 	value, err := jsonx.Decode(raw)
 	if err != nil {
 		return nil, refused
@@ -402,8 +378,7 @@ func contentBlocks(raw []byte) ([]*jsonx.Object, error) {
 	return blocks, nil
 }
 
-// callInput returns the arguments in a tool call as Python's json.dumps with ensure_ascii off writes them, in the key order the server
-// wrote, without Unicode TAG characters
+// callInput serializes tool arguments preserving server key order, non-ASCII Unicode, and stripping TAG characters.
 func callInput(input any) string {
 	text, err := jsonx.Dumps(term.StripTagsDeep(input), jsonx.Style{Unicode: true})
 	if err != nil {
@@ -412,8 +387,7 @@ func callInput(input any) string {
 	return string(text)
 }
 
-// resultText returns the text blocks in the content of a tool result joined by line breaks, without Unicode TAG characters. Other
-// blocks, images for example, add nothing
+// resultText joins text blocks from a tool result with newlines, stripping Unicode TAG characters.
 func resultText(content any) string {
 	items, listed := content.([]any)
 	if !listed {
@@ -430,8 +404,7 @@ func resultText(content any) string {
 	return strings.Join(texts, "\n")
 }
 
-// callContext returns the context for the call running on the server and its environment, otherwise the request context and no
-// environment
+// callContext returns the active call's uncanceled context and environment, or the request context with nil env.
 func (s *server) callContext(ctx context.Context) (context.Context, *tools.Env) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -441,7 +414,7 @@ func (s *server) callContext(ctx context.Context) (context.Context, *tools.Env) 
 	return ctx, nil
 }
 
-// helpers returns the helper models for the calling session, otherwise the helper models for the profile, routed by the profile settings
+// helpers returns the calling session's auxiliary client, or constructs a profile-level auxiliary client.
 func (s *server) helpers(env *tools.Env) *auxiliary.Client {
 	if env != nil && env.Aux != nil {
 		return env.Aux

@@ -27,14 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes one piece of a file carries between icebath and an extension, and the largest copy of a sandbox's files a place without
-// files of its own hands back through its commands
+// Transfer chunk size for extension file operations and max inline transfer size for shell-based file sync.
 const (
 	piece      = 8 << 20
 	mostCopied = 256 << 20
 )
 
-// Longest the making of an environment, the start of a command, one piece of a file and the cleanup of an environment may take
+// Timeouts for environment creation, command startup, file chunks, and cleanup.
 const (
 	makeLimit    = 10 * time.Minute
 	startLimit   = time.Minute
@@ -42,41 +41,39 @@ const (
 	cleanupLimit = 5 * time.Minute
 )
 
-// The environment of a place of an extension as the terminal host keeps it: icebath's shell over the processes of the extension, with
-// what the place registered of copying files, streams into it, sandboxes made again and stopped when idle
+// environment wraps terminal.Shell for an extension-managed terminal backend.
 type environment struct {
 	*terminal.Shell
 	runner *runner
 }
 
-// What runs the commands of a place on its extension
+// runner executes commands and manages lifecycle state for an extension terminal environment.
 type runner struct {
 	places *places
 	site   site
 	cfg    *config.Config
-	// The place's registration, and what the terminal host made the environment for. Both nil for the process that readies a place
+	// spec and asked are nil during backend readiness checks.
 	spec  *protocolv1.TerminalBackend
 	asked *terminal.Spec
 	shell *terminal.Shell
-	// Ends once the environment was cleaned up, and with it the reads of its commands
+	// ctx and cancel terminate active command output readers on cleanup.
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	mu sync.Mutex
-	// What the extension made, nil once cleaned up, and the copies of the profile's files it keeps
+	// made is the active extension environment metadata (nil after cleanup), and files syncs profile files.
 	made  *protocolv1.TerminalCreated
 	files *terminal.FileSync
-	// The environment is being made again, so a command of that making that finds it unknown again fails rather than make it once more
+	// remaking prevents recursive recreation attempts when recreation itself loses the environment.
 	remaking bool
-	// Variables of the profile the argv of the place runs with, as its extension last gave them
+	// argv caches environment variables returned by the extension for local execution prefixes.
 	argv map[string]string
 }
 
-// Why a command of an environment that was cleaned up did not start
-var cleaned = errors.New("The place of the extension was removed. Run the command again.")
+// cleaned is returned when starting a command in a cleaned-up environment.
+var cleaned = errors.New("Extension terminal environment was removed. Run the command again.")
 
-// Has the extension make an environment for what the terminal host asks, takes the snapshot of its login shell and keeps copies of the
-// profile's files in it
+// create initializes an extension terminal environment, captures its shell snapshot, and starts file synchronization.
 func (p *places) create(ctx context.Context, at site, name string, spec *protocolv1.TerminalBackend, asked *terminal.Spec) (terminal.Environment,
 	error) {
 	cfg := asked.Config
@@ -115,17 +112,17 @@ func (r *runner) make(ctx context.Context) error {
 	asked := &protocolv1.TerminalCreate{Key: r.asked.Key, Session: r.asked.Session, Cwd: r.asked.Cwd, HostCwd: r.asked.HostCwd,
 		Folder: r.asked.Folder, Timeout: durationpb.New(r.asked.Timeout), Probe: r.asked.Probe, Cpu: resources.CPU,
 		Memory: int32(resources.Memory), Disk: int32(resources.Disk), Persistent: resources.Persistent}
-	// The image a run names over the place's own setting reaches the extension through the settings of the run alone
+	// Any per-run image override reaches the extension exclusively through run settings.
 	if image := strings.TrimSpace(r.spec.GetImage()); config.Named(image) {
 		asked.Image = strings.TrimSpace(r.cfg.GetString(extensionsconfig.Of(r.site.extension, image)))
 	}
 	var made protocolv1.TerminalCreated
 	if err := r.places.call(ctx, r.cfg, r.site, asked, &made, makeLimit); err != nil {
-		return terminal.NewConnectionError(fmt.Sprintf("The extension %s did not make a place for the commands: %s", r.site.from,
+		return terminal.NewConnectionError(fmt.Sprintf("Extension %s failed to create command environment: %s", r.site.from,
 			strs.Full(err.Error())), "")
 	}
 	if made.GetEnvironment() == "" {
-		return terminal.NewConnectionError("The extension "+r.site.from+" did not make a place for the commands.", "")
+		return terminal.NewConnectionError("Extension "+r.site.from+" did not create a command environment.", "")
 	}
 	r.mu.Lock()
 	r.made = &made
@@ -133,27 +130,26 @@ func (r *runner) make(ctx context.Context) error {
 	return nil
 }
 
-// What the extension made, nil once the environment was cleaned up
+// current returns the active environment metadata, or nil if cleaned up.
 func (r *runner) current() *protocolv1.TerminalCreated {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.made
 }
 
-// Copies of the profile's files the environment keeps, nil for none
+// syncer returns the file synchronizer, or nil if unconfigured.
 func (r *runner) syncer() *terminal.FileSync {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.files
 }
 
-// Makes the environment again under its key, as the extension no longer knows the one it made, such as after it started again: the next
-// result says the sandbox was made again, the shell takes its snapshot again and the profile's files go in again
+// again recreates an environment lost by the extension and re-initializes shell state and synced files.
 func (r *runner) again(ctx context.Context) error {
 	r.mu.Lock()
 	if r.remaking {
 		r.mu.Unlock()
-		return errors.New("The extension " + r.site.from + " lost the place it had just made again.")
+		return errors.New("Extension " + r.site.from + " lost the environment it just recreated.")
 	}
 	r.remaking = true
 	r.mu.Unlock()
@@ -163,7 +159,7 @@ func (r *runner) again(ctx context.Context) error {
 		r.mu.Unlock()
 	}()
 	log.Warn().Str("extension", r.site.extension).Str("key", r.asked.Key).
-		Msg("A place's extension no longer knew its environment, so the environment is recreated")
+		Msg("Extension lost terminal environment, recreating it")
 	if err := r.make(ctx); err != nil {
 		return err
 	}
@@ -176,20 +172,19 @@ func (r *runner) again(ctx context.Context) error {
 	return nil
 }
 
-// Variables handed each command and the names unset for it: those the profile passes through and those its skills need
+// forward returns environment variables to pass to each command and names to unset.
 func (r *runner) forward() (map[string]string, []string) {
 	_, extra := r.asked.Skills(r.places.skills)
 	return r.asked.Terminal.Forward(r.cfg, extra)
 }
 
-// Names of the variables handed each command, kept out of the snapshot
+// forwarded returns variable names excluded from the shell snapshot.
 func (r *runner) forwarded() []string {
 	values, unset := r.forward()
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Starts bash with the script in the environment, the variables of the command handed over and those it must not see unset first; an
-// environment the extension no longer knows, as after it started again, is made again under its key first
+// Run starts bash in the environment with forwarded variables applied, recreating the environment if the extension lost it.
 func (r *runner) Run(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
 	values, unset := r.forward()
 	asked := &protocolv1.TerminalRun{Script: terminal.Unset(script, unset), Login: login, Timeout: durationpb.New(timeout), Env: values}
@@ -208,7 +203,7 @@ func (r *runner) Run(ctx context.Context, script string, login bool, timeout tim
 	return r.follow(id)
 }
 
-// Has the extension start the command, answering what names its process
+// start launches a command in the extension environment and returns its process ID.
 func (r *runner) start(ctx context.Context, asked *protocolv1.TerminalRun) (string, error) {
 	made := r.current()
 	if made == nil {
@@ -222,7 +217,7 @@ func (r *runner) start(ctx context.Context, asked *protocolv1.TerminalRun) (stri
 	return started.GetProcess(), nil
 }
 
-// The failure of a command that did not start as the model reads it: the place's failure, not the command's
+// unreachable wraps command startup errors as terminal connection errors.
 func (r *runner) unreachable(err error) error {
 	if errors.Is(err, cleaned) {
 		return terminal.NewConnectionError(err.Error(), "")
@@ -230,7 +225,7 @@ func (r *runner) unreachable(err error) error {
 	if _, ok := errors.AsType[*terminal.ConnectionError](err); ok {
 		return err
 	}
-	return terminal.NewConnectionError(fmt.Sprintf("The extension %s that runs this place did not start the command: %s", r.site.from,
+	return terminal.NewConnectionError(fmt.Sprintf("Extension %s failed to start command: %s", r.site.from,
 		strs.Full(err.Error())), "")
 }
 
@@ -243,13 +238,12 @@ func (r *runner) kill(p terminal.Proc, force bool) {
 	}
 }
 
-// Folder of the environment's own files, as the extension told it
+// TempDir returns the environment's temporary directory path.
 func (r *runner) TempDir() string {
 	return cmp.Or(strings.TrimRight(r.current().GetTemp(), "/"), "/tmp")
 }
 
-// Readies the environment before each command where the place wakes its sandboxes, such as one stopped behind its back, made again when
-// the extension lost it, then brings the copies of the profile's files up to date
+// Prepare wakes paused environments if supported and syncs modified profile files before each command.
 func (r *runner) Prepare(ctx context.Context) error {
 	made := r.current()
 	if made == nil {
@@ -264,7 +258,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 				return r.unreachable(err)
 			}
 		case err != nil:
-			return terminal.NewConnectionError(fmt.Sprintf("The extension %s could not ready the place for the command: %s", r.site.from,
+			return terminal.NewConnectionError(fmt.Sprintf("Extension %s failed to prepare environment: %s", r.site.from,
 				strs.Full(err.Error())), "")
 		case woke.GetRecreated():
 			r.shell.MarkRecreated()
@@ -280,16 +274,14 @@ func (r *runner) Prepare(ctx context.Context) error {
 	return nil
 }
 
-// Copies what the commands changed of the profile's files back, then has the extension remove the environment, or stop one it keeps
-// between sessions, behind the host, which waits for it as icebath stops
+// Cleanup syncs changed profile files back and tears down the environment asynchronously.
 func (r *runner) Cleanup(force bool) error {
 	return r.release(func(environment string) proto.Message {
 		return &protocolv1.TerminalCleanup{Environment: environment, Force: force}
 	})
 }
 
-// Lets go of the environment with the request the extension is asked, behind the terminal host, the reads of its commands ending with it;
-// an environment let go of already asks nothing
+// release syncs files back and sends the teardown RPC in the background. Subsequent calls are no-ops.
 func (r *runner) release(request func(environment string) proto.Message) error {
 	r.mu.Lock()
 	made, files := r.made, r.files
@@ -307,14 +299,13 @@ func (r *runner) release(request func(environment string) proto.Message) error {
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupLimit)
 		defer cancel()
 		if err := r.places.call(ctx, r.cfg, r.site, request(made.GetEnvironment()), nil, cleanupLimit); err != nil && !unknown(err) {
-			r.places.log(r.cfg.Profile(), r.site.from, err, "A place's extension did not release an environment")
+			r.places.log(r.cfg.Profile(), r.site.from, err, "Extension failed to release terminal environment")
 		}
 	})
 	return nil
 }
 
-// Stops a sandbox kept between sessions that went idle, where the place stops its sandboxes rather than removing them. One that does not
-// is cleaned up as any environment goes
+// StopIdle pauses a persistent sandbox when idle, or falls back to standard cleanup.
 func (e *environment) StopIdle() error {
 	if !e.runner.spec.GetIdles() {
 		return e.runner.Cleanup(false)
@@ -322,15 +313,14 @@ func (e *environment) StopIdle() error {
 	return e.runner.release(func(environment string) proto.Message { return &protocolv1.TerminalIdle{Environment: environment} })
 }
 
-// Pushes the profile's files that changed into the environment now, however recently it last did
+// SyncFiles forces an immediate upload of modified profile files.
 func (e *environment) SyncFiles() {
 	if files := e.runner.syncer(); files != nil {
 		files.Sync(true)
 	}
 }
 
-// Whether the output of a command says the extension's sandbox was removed behind its back, made again when it was, where the place can
-// tell
+// RecoverGone checks command output for signs of a disappeared sandbox and recreates it if supported.
 func (e *environment) RecoverGone(ctx context.Context, output string) bool {
 	r := e.runner
 	made := r.current()
@@ -371,8 +361,7 @@ func (e *environment) ExecPrefix(user string, interactive bool) ([]string, error
 	return argv.GetArgv(), nil
 }
 
-// Variables the argv of the place runs with on this computer: those a command of the profile gets, with those the extension named for
-// it. None for a place without one
+// ExecEnv returns host environment variables for executing the local argv prefix, or nil if unsupported.
 func (e *environment) ExecEnv() map[string]string {
 	r := e.runner
 	if !r.spec.GetStreams() || !r.site.program {
@@ -390,13 +379,12 @@ func (e *environment) ExecEnv() map[string]string {
 	return r.asked.Terminal.ChildEnv(r.cfg, given)
 }
 
-// Whether the argv of the place joins the rest into one line for a remote login shell, as the extension said making the environment
+// ShellJoined reports whether the environment's argv expects a single joined command string.
 func (e *environment) ShellJoined() bool {
 	return e.runner.current().GetJoined()
 }
 
-// Copies a file of at most max bytes out of the environment: through the extension where it moves files itself, through a command of the
-// environment otherwise
+// FetchFile copies a remote file out of the environment via extension RPC or shell fallback.
 func (e *environment) FetchFile(ctx context.Context, remote, local string, max int) error {
 	if !e.runner.spec.GetFiles() {
 		return e.Shell.FetchFile(ctx, remote, local, max)
@@ -404,8 +392,7 @@ func (e *environment) FetchFile(ctx context.Context, remote, local string, max i
 	return e.runner.get(ctx, remote, local, int64(max))
 }
 
-// Keeps copies of the profile's files in the environment where the place keeps them in a home of its own: its credential files and the
-// skills its sessions need, as every remote place does
+// syncing sets up bidirectional profile file synchronization for environments with a separate home directory.
 func (r *runner) syncing() {
 	home, made := strings.TrimSpace(r.spec.GetHome()), r.current()
 	if home == "" || made == nil || made.GetHostFiles() {
@@ -426,8 +413,7 @@ func (r *runner) syncing() {
 	files.Sync(true)
 }
 
-// Runs a script of icebath's own in the environment, such as one that makes folders, answering what it wrote. One that ends with another
-// code than 0 fails with the end of what it wrote
+// command runs an internal helper script in the environment and returns its output.
 func (r *runner) command(ctx context.Context, script string) (string, error) {
 	id, err := r.start(ctx, &protocolv1.TerminalRun{Script: script, Timeout: durationpb.New(pieceLimit)})
 	if err != nil {
@@ -441,13 +427,12 @@ func (r *runner) command(ctx context.Context, script string) (string, error) {
 	proc.out.Close()
 	code, _ := proc.Wait(0)
 	if err == nil && code != 0 {
-		err = fmt.Errorf("it ended with code %d: %s", code, strings.TrimSpace(string(output)))
+		err = fmt.Errorf("command exited with code %d: %s", code, strings.TrimSpace(string(output)))
 	}
 	return string(output), err
 }
 
-// Writes a file of this computer into the environment: in pieces through the extension where it moves files itself, as text the shell
-// decodes otherwise
+// upload writes a local file into the environment via chunked extension RPCs or base64 shell encoding.
 func (r *runner) upload(host, remote string) error {
 	file, err := os.Open(host)
 	if err != nil {
@@ -464,7 +449,7 @@ func (r *runner) upload(host, remote string) error {
 			return err
 		}
 		if len(data) > mostCopied {
-			return fmt.Errorf("%s is larger than %d MB, the most copied into a place through its commands", host, mostCopied>>20)
+			return fmt.Errorf("%s exceeds the %d MB shell file transfer limit", host, mostCopied>>20)
 		}
 		delimiter := "ICEBATH_FILE_" + strs.Random(6)
 		_, err = r.command(r.ctx, fmt.Sprintf("mkdir -p %s && base64 -d > %s << '%s' && chmod %o %s\n%s\n%s", strs.Quote(path.Dir(remote)),
@@ -482,7 +467,7 @@ func (r *runner) upload(host, remote string) error {
 		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return err
 		}
-		// An empty file is made by one piece of nothing
+		// Upload a single zero-byte chunk for empty files.
 		if n > 0 || offset == 0 {
 			put := &protocolv1.TerminalPut{Environment: made.GetEnvironment(), Path: remote, Data: buffer[:n], Offset: offset,
 				Mode: uint32(info.Mode().Perm())}
@@ -500,7 +485,7 @@ func (r *runner) upload(host, remote string) error {
 	}
 }
 
-// Writes many files into the environment, the folders they go in made first
+// uploads creates parent directories and uploads a batch of synced files.
 func (r *runner) uploads(files []terminal.SyncFile) error {
 	if parents := terminal.Parents(files); len(parents) > 0 {
 		if _, err := r.command(r.ctx, terminal.MkdirCommand(parents)); err != nil {
@@ -520,7 +505,7 @@ func (r *runner) remove(remotes []string) error {
 	return err
 }
 
-// Writes a tar of the environment's copies of the profile's files to the path, made inside it and copied out
+// download archives synced profile files into a tar file and copies it locally.
 func (r *runner) download(base, tar string) error {
 	remote := cmp.Or(strings.TrimRight(r.current().GetTemp(), "/"), "/tmp") + "/.icebath_sync." + strs.Random(8) + ".tar"
 	ctx, cancel := context.WithTimeout(r.ctx, pieceLimit)
@@ -535,7 +520,7 @@ func (r *runner) download(base, tar string) error {
 	return r.get(ctx, remote, tar, 4*mostCopied)
 }
 
-// Copies a file of at most most bytes out of the environment through the extension, in pieces
+// get downloads a remote file from the environment in chunks via extension RPCs.
 func (r *runner) get(ctx context.Context, remote, local string, most int64) error {
 	made := r.current()
 	if made == nil {
@@ -568,12 +553,12 @@ func (r *runner) get(ctx context.Context, remote, local string, most int64) erro
 	}
 }
 
-// Says in the log what an extension of the profile failed to do, its words masked as every line of the log is
+// log records an extension terminal warning with redacted context.
 func (p *places) log(profile, from string, err error, message string) {
 	log.Warn().Str("profile", profile).Str("extension", from).Err(err).Msg(message)
 }
 
-// Whether the extension that brings the place runs as a program, the one form that may name programs of this computer to run
+// program reports whether the extension uses the program runtime (which can spawn local binaries).
 func program(e *extensions.Extension) bool {
 	return e.Manifest != nil && e.Manifest.Runtime == extensions.Program
 }

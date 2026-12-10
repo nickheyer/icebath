@@ -21,8 +21,7 @@ func Register(registry *provider.Registry, e *engine.Engine) {
 	registry.Register(&specs{engine: e})
 }
 
-// The local models: the llama.cpp server icebath runs on this computer, or a server a user runs at an address they choose. Chat
-// completions work without the user's key, and the plugin's models.Lister lists each model's window and abilities from its file
+// Specs registers the llama.cpp provider supporting icebath's managed server and external servers.
 func (s *specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               llamacppconfig.Name,
@@ -46,7 +45,7 @@ func (s *specs) Specs() []provider.Spec {
 	}}
 }
 
-// evicts returns the model idle timeout of the server icebath runs plus two sweeps of its supervisor, zero for a server a user runs
+// evicts returns the idle unload timeout plus two supervisor sweep intervals for managed routes, or 0 for external servers.
 func (s *specs) evicts(_ *config.Config, route provider.Route) time.Duration {
 	if !s.engine.Managed(route.BaseURL) {
 		return 0
@@ -58,13 +57,10 @@ func (s *specs) evicts(_ *config.Config, route provider.Route) time.Duration {
 	return unload + 2*engine.SweepEvery
 }
 
-// effortField is the field where llama.cpp gives a chat template the requested effort, and where a refusal to take that effort is kept.
+// effortField is the chat template parameter path for reasoning effort.
 const effortField = "chat_template_kwargs.reasoning_effort"
 
-// shape returns thinking in the form the model's chat template takes, through the values llama.cpp gives the template. The thinking
-// switch is on unless the session turns it off, where the template has a switch or its inputs are unknown. The requested effort is kept
-// within the efforts the template takes, and is the least effort when thinking is off and the template can't turn it off. It returns
-// nothing when the session asks nothing, or when the model does not think.
+// shape maps requested reasoning settings into llama.cpp chat_template_kwargs parameters.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	reasoning := call.Facts.Reasoning
 	if !call.Ask.Set || reasoning.Known && !reasoning.Takes {
@@ -90,24 +86,21 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, map[string]any{"chat_template_kwargs": values}
 }
 
-// Explains a llama.cpp server's refusal and what to do about it, beside the server's message
+// hint returns actionable guidance for common llama.cpp server errors.
 func hint(status int, _, message string) []string {
 	text := strings.ToLower(message)
 	switch {
 	case strings.Contains(text, "exceeds the available context size") || strings.Contains(text, "exceed_context_size"):
-		return []string{"The session no longer fits the local model's context window. Type /compress to shorten it, or raise Context " +
-			"size in /llamacpp if this computer has the memory."}
+		return []string{"Session exceeds the model's context window. Run /compress to shorten it, or increase Context size in /llamacpp."}
 	case status == http.StatusServiceUnavailable || strings.Contains(text, "loading model"):
 		return []string{"The local model is still loading into memory. Send your message again in a moment."}
 	case strings.Contains(text, "model") && strings.Contains(text, "not found"):
-		return []string{"The local server does not have that model. Pick a model in /llamacpp."}
+		return []string{"Model not found on the local server. Select a model in /llamacpp."}
 	case strings.Contains(text, "error parsing grammar") || strings.Contains(text, "json-schema-to-grammar") ||
 		strings.Contains(text, "unable to generate parser"):
-		return []string{"The local model's chat template can't handle the tool arguments. Pick another model in /llamacpp, or download a " +
-			"newer build of this model."}
+		return []string{"Model chat template failed to parse tool arguments. Select another model in /llamacpp or download a newer version."}
 	case strings.Contains(text, "failed to load") || strings.Contains(text, "out of memory") || strings.Contains(text, "unable to allocate"):
-		return []string{"The local model did not fit in memory. Close programs that use the GPU, pick a smaller model in /llamacpp, or set " +
-			"a smaller Context size there."}
+		return []string{"Model failed to fit in memory. Close other GPU applications, choose a smaller model in /llamacpp, or lower Context size."}
 	}
 	return nil
 }

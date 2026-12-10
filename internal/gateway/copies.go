@@ -11,19 +11,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The chat apps as a profile is made from another: the bot of an app answers one profile at a time, so a new profile takes the chat apps of
-// the one it is made from only as a copy made to take them, and such a copy is refused while those apps are connected
+// Profiles implements profile copy and deletion hooks for gateway-managed chat apps.
 type Profiles struct {
 	Gateway *Gateway
 }
 
-// The chat apps keep what they have of a profile in its settings and its folder, which go with it
+// Delete is a no-op because chat app state is stored with the profile settings and folder.
 func (Profiles) Delete(string) error {
 	return nil
 }
 
-// A copy made to take the chat apps of a profile whose apps are connected now would hold the same bots, and both would take the messages
-// of each: why it is refused, empty when it is not
+// Refuses returns an error if the source profile has connected chat apps, preventing duplicate bots.
 func (p Profiles) Refuses(making profile.Making) string {
 	if making.Source == "" || !making.Channels {
 		return ""
@@ -41,12 +39,11 @@ func (p Profiles) Refuses(making profile.Making) string {
 		return ""
 	}
 	slices.Sort(connected)
-	return fmt.Sprintf("The chat apps %s in the profile %s are connected now, and a copy with the same bots would steal their "+
-		"messages. Turn them off in %s first, or make the copy without its chat apps.", strs.And(connected), making.Source, making.Source)
+	return fmt.Sprintf("Chat apps %s in profile %s are currently connected; copying them would create duplicate bots that steal "+
+		"messages. Disable them in %s first, or copy without chat apps.", strs.And(connected), making.Source, making.Source)
 }
 
-// What a new profile leaves behind of the chat apps of the profile it takes settings or keys from: every app's settings and the variables
-// of the .env that set them, unless it is a copy made to take them
+// Leaves lists each profile chat app's settings and environment variables omitted when creating a non-channel copy.
 func (p Profiles) Leaves(making profile.Making) []profile.Left {
 	from := cmp.Or(making.Source, making.Launch)
 	if making.Channels || from == "" {
@@ -57,7 +54,7 @@ func (p Profiles) Leaves(making profile.Making) []profile.Left {
 	var left []profile.Left
 	for _, platform := range p.Gateway.Platforms(cfg.In(from)) {
 		key := gatewayconfig.Platform(platform.Name)
-		app := profile.Left{Title: "the chat app " + cmp.Or(platform.Title, platform.Name), Keys: []string{key}}
+		app := profile.Left{Title: "chat app " + cmp.Or(platform.Title, platform.Name), Keys: []string{key}}
 		for _, section := range sections {
 			for _, setting := range section.Settings {
 				if strings.EqualFold(setting.Key, key) || strings.HasPrefix(strings.ToLower(setting.Key), strings.ToLower(key)+".") {

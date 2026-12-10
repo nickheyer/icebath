@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
-// live opens a live transcription through ElevenLabs' realtime speech to text, committed by its voice detection, with the Live model
-// setting, otherwise the first model ElevenLabs' refusals listed, otherwise no model named. It opens none without a key.
+// live starts a WebSocket live transcription session using VAD commit, returning nil if no API key is configured.
 func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	apiKey := key(job)
 	if apiKey == "" {
@@ -34,8 +33,7 @@ func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func
 		&realtime{job: job, model: model}, partial), nil
 }
 
-// realtime is an ElevenLabs realtime session's wire. It keeps the committed text, the uncommitted words, and the session's model, so the
-// model's refusal can be read.
+// realtime implements speech.SocketHandler for an ElevenLabs WebSocket transcription session.
 type realtime struct {
 	job       *speech.Job
 	model     string
@@ -86,7 +84,7 @@ func (w *realtime) Event(session *speech.Session, event map[string]any) (*speech
 		if failure, ok := event["error"]; ok {
 			message := fmt.Sprintf("%s: %s", kind, speech.Text(failure))
 			if _, about := refusedModel(w.job, listing.Read(0, speech.Text(event)), realtimeModels(w.job), speech.KindRealtime, w.model); about {
-				message += fmt.Sprintf(". Set Live model (%s) to a model ElevenLabs accepts.", config.RealtimeModelID)
+				message += fmt.Sprintf(". Set Live model (%s) to a supported ElevenLabs model.", config.RealtimeModelID)
 			}
 			return session.Refused(message), nil
 		}

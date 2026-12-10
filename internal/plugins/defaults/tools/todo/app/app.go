@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// indents is the maximum subtask indentation depth
+// indents is the maximum subtask indentation depth.
 const indents = 4
 
 type views struct{}
@@ -21,14 +21,12 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// Views shows the task list as a checklist, once for each reply, using the latest call in the reply. Each call line reports what the call
-// did to the list and how many tasks in the list are done.
+// Views renders the latest todo_list call in each reply as a task checklist.
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: todotools.Name, Line: line, Result: checklist, Latest: true, Tasks: tasks}}
 }
 
-// tasks returns how many tasks in the list are done after the call and the total task count. It returns false when the call failed or
-// when its result is unreadable or has no tasks.
+// tasks returns (completed, total, ok) from a todo_list result.
 func tasks(call toolsapp.Call) (int, int, bool) {
 	var result todotools.Result
 	if call.Failed || !call.Decode(&result) || result.Summary.Total == 0 {
@@ -42,7 +40,7 @@ type arguments struct {
 	Merge bool            `json:"merge"`
 }
 
-// written reports whether the call wrote the list, whether it merged into the list, and how many items it sent
+// written reports whether todos were provided, whether merge mode was used, and the item count.
 func (a arguments) written() (bool, bool, int) {
 	var todos []json.RawMessage
 	if len(a.Todos) == 0 || string(a.Todos) == "null" {
@@ -52,7 +50,7 @@ func (a arguments) written() (bool, bool, int) {
 	return true, a.Merge, len(todos)
 }
 
-// line describes what the call does or did to the list, and adds the done and total task counts after the result arrives
+// line formats the one-line summary for a todo_list call.
 func line(call toolsapp.Call) string {
 	var args arguments
 	call.Args(&args)
@@ -85,8 +83,7 @@ func line(call toolsapp.Call) string {
 	return strs.Count(count, "task")
 }
 
-// checklist shows the list as a checklist under a head that counts the open items. It folds the checklist after every item is settled and
-// the reply is over. When a reply ended with open items, the head reports how many tasks the reply left undone.
+// checklist renders the task list card, folding automatically once the reply ends with no open items.
 func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var result todotools.Result
 	if !call.Decode(&result) {
@@ -104,7 +101,7 @@ func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 	settled := open == 0
 	head := render.Heading("Tasks", look) + render.Dim(fmt.Sprintf(" · %d of %d open", open, len(result.Todos)), look)
 	if call.Ended && open > 0 {
-		head += render.Dim(" · the reply ended with "+strs.Count(open, "task")+" not done", look)
+		head += render.Dim(" · reply ended with "+strs.Count(open, "task")+" remaining", look)
 	}
 	shown := &toolsapp.Shown{Head: head, Open: !call.Ended || !settled}
 	if settled {
@@ -114,11 +111,11 @@ func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 				dropped++
 			}
 		}
-		said := strs.Count(len(result.Todos), "task") + " done"
+		summary := strs.Count(len(result.Todos), "task") + " done"
 		if dropped > 0 {
-			said = fmt.Sprintf("%d of %s done, %d dropped", len(result.Todos)-dropped, strs.Count(len(result.Todos), "task"), dropped)
+			summary = fmt.Sprintf("%d of %s done, %d dropped", len(result.Todos)-dropped, strs.Count(len(result.Todos), "task"), dropped)
 		}
-		shown.Folded = render.Good(look.Glyphs.Check+" "+said, look)
+		shown.Folded = render.Good(look.Glyphs.Check+" "+summary, look)
 	}
 	for _, row := range tree(result.Todos) {
 		depth := min(row.depth, indents)
@@ -143,8 +140,7 @@ type node struct {
 	depth int
 }
 
-// tree orders the items depth first, with each parent before its subtasks. An item with a missing parent, with itself as the parent, or in
-// a parent loop goes at the top level.
+// tree orders items depth-first under their parents, promoting orphans, self-parents, and cycles to the top level.
 func tree(items []todotools.Item) []node {
 	ids := map[string]bool{}
 	for _, item := range items {

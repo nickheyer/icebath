@@ -19,24 +19,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Whether text names icebath's own program, for text sent to a process whose line editing the floor can't follow: a line may then run as
-// any text an edit makes of what was sent, so text that names the program is refused. And what the floor reads of the process beside the
-// text: the names a completion may finish as, the history it may recall, the key bindings its line editor reads, and where a line a
-// program reading the terminal ate the start of runs from
+// Detect references to icebath's own binary, process, service, or package in text sent to line-editing processes, completions, command history, and inputrc bindings.
 
-// Most bytes of one history file or inputrc the floor reads, past which it is read as one that names the program
+// Maximum bytes read from a single history or inputrc file; larger files are treated as referencing icebath.
 const maxHistory = 16 << 20
 
-// Lines of the history files the floor reads as commands, the newest, past which an older line counts when it holds a name of the program
+// Maximum recent history lines parsed as commands; older lines are still scanned for icebath identifier mentions.
 const maxHistoryLines = 1 << 17
 
-// Most bytes of the lines of all the history files the floor reads for one recall
+// Maximum combined bytes of history lines returned for a single recall check.
 const maxHistories = 64 << 20
 
-// Most inputrc files one $include chain reads
+// Maximum inputrc files traversed along a single $include chain.
 const maxIncludes = 8
 
-// Text as the system compares names: case folded where its file systems ignore case
+// foldedName normalizes case on case-insensitive filesystems.
 func folded(text string) string {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return strings.ToLower(text)
@@ -44,12 +41,8 @@ func folded(text string) string {
 	return text
 }
 
-// Whether a text sent to a process names icebath's own program, the folder holding it, its process, the service that runs it or its package,
-// in a spelling the floor reads: a word that, spelled, is one of them or a folder holding one other than the root of a file system or a home,
-// read from cwd and the process's own folder; a relative word whose path ends where the program's does, or its folder's in two parts or
-// more, which some folder makes them; this process's id, $PPID, its group or a name a kill picks it by; its unit; its package in any spec.
-// cut also counts text that holds one of those names anywhere as a whole name, not inside a longer word or path, for a line an edit the
-// floor can't follow may cut down to one
+// textNamesRuntime reports whether text sent to a process references icebath's binary, parent directories, PID/PGID/PPID, kill targets,
+// service, or package (or contains any identifier standalone when cut is true, where line-editing may trim surrounding characters).
 func NamesRuntime(cfg *config.Config, cwd string, cut bool, texts ...string) bool {
 	if program == "" {
 		return false
@@ -74,8 +67,7 @@ func NamesRuntime(cfg *config.Config, cwd string, cut bool, texts ...string) boo
 	return false
 }
 
-// Whether a word of the text, each command's words, its redirections' targets, its here-strings and the code of its substitutions, names
-// the program
+// segmentNamesRuntime reports whether any command word, redirect target, here-string, or substitution payload references icebath.
 func namesIn(rd *reading, w *walk, text string, depth int) bool {
 	for _, part := range lineParts(shell.JoinContinuations(text)) {
 		segment := shell.ExpandANSIC(part.segment)
@@ -101,7 +93,7 @@ func namesIn(rd *reading, w *walk, text string, depth int) bool {
 	return false
 }
 
-// Whether one spelling of a word names the program, an option's or an assignment's value read too
+// spellingNamesRuntime checks whether a word spelling (or option/assignment value) references icebath.
 func (rd *reading) namesWord(w *walk, s spelling) bool {
 	candidates := []string{s.text}
 	if _, value, ok := strings.Cut(s.text, "="); ok {
@@ -111,13 +103,13 @@ func (rd *reading) namesWord(w *walk, s spelling) bool {
 		if text == "" {
 			continue
 		}
-		// A package is named by a word that is no path, which the path reading below reads
+		// Packages are named by bare words rather than paths, so skip path handling below.
 		if namesProcess(text) || namesUnit(text) || !strings.ContainsAny(text, `/\`) && specNames(text) {
 			return true
 		}
 		path := native(text)
 		if wildcards(path) {
-			// A pattern of wildcards alone names every file, so none of them
+			// Wildcard-only patterns match arbitrary files, so ignore them here.
 			continue
 		}
 		bases := w.bases()
@@ -137,19 +129,18 @@ func (rd *reading) namesWord(w *walk, s spelling) bool {
 	return false
 }
 
-// Whether every part of a path is wildcards alone
+// allWildcards reports whether every path segment consists solely of glob wildcards.
 func wildcards(path string) bool {
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
 	return len(parts) > 0 && !slices.ContainsFunc(parts, func(part string) bool { return strings.Trim(part, "*?[]!.") != "" })
 }
 
-// Whether a path names the program: it, a link or bind mount of it, the unit file of its service, or a folder holding one, but not the root
-// of a file system or a home folder, which hold everything a command names
+// isRuntimeOrParentPath reports whether path resolves to the icebath binary, symlink/bind mount, service unit, or an ancestor directory (excluding filesystem roots and homes).
 func namesPath(path string) bool {
 	return protects(path) && !commonFolder(path)
 }
 
-// Whether the path is the root of a file system or a home folder of the user or of the profile's commands
+// rootOrHome reports whether path is a filesystem root or configured home directory.
 func commonFolder(path string) bool {
 	key := canonical(path)
 	if key == "" || filepath.Dir(key) == key {
@@ -158,14 +149,13 @@ func commonFolder(path string) bool {
 	return slices.ContainsFunc(homes(), func(home string) bool { return home != "" && canonical(home) == key })
 }
 
-// Home folders a command may name: the user's, HOME as this process has it, and ICEBATH_REAL_HOME
+// commandHomes returns candidate home directories for the user, HOME, and ICEBATH_REAL_HOME.
 func homes() []string {
 	home, _ := os.UserHomeDir()
 	return unique(slices.DeleteFunc([]string{home, os.Getenv("HOME"), os.Getenv("ICEBATH_REAL_HOME")}, func(h string) bool { return h == "" }))
 }
 
-// Whether a pattern made whole matches the program, the unit file or a folder above one as it is spelled, other than the root of a file
-// system or a home
+// patternNamesRuntime reports whether pattern matches the icebath binary, service file, or a non-root/non-home ancestor directory.
 func patternNames(pattern string) bool {
 	if abs, err := filepath.Abs(pattern); err == nil {
 		pattern = abs
@@ -184,8 +174,7 @@ func patternNames(pattern string) bool {
 	return false
 }
 
-// Whether a word names this process: its id, its id or group as kill -- reads a negative one, or a name a kill picks it by, a pattern of one
-// that is not only wildcards
+// wordNamesProcess reports whether word targets this process by PID, PPID, negative PGID/PID, or process name pattern.
 func namesProcess(text string) bool {
 	me := own()
 	pid := strconv.Itoa(me.pid)
@@ -198,8 +187,7 @@ func namesProcess(text string) bool {
 	return namesMatch(text, me, runtime.GOOS == "windows")
 }
 
-// Whether a word names the service that runs this process: its unit, the unit without .service, the windows service, the launchd property
-// list
+// wordNamesService reports whether word matches the active systemd unit, Windows service, or launchd plist.
 func namesUnit(text string) bool {
 	sup := supervision()
 	if sup.Name == "" {
@@ -210,8 +198,7 @@ func namesUnit(text string) bool {
 	return text == sup.Name || text == trimmed || base == sup.Name || base == sup.Name+".plist" || strings.EqualFold(text, sup.Name)
 }
 
-// Whether a relative path may name the program or the folder holding it from some folder: its parts, past any leading . and .., are the
-// last parts of the program's path, or of its folder's two parts or more, a pattern matching each, not every part a wildcard alone
+// relativeSuffixMatchesRuntime reports whether a relative path (after stripping leading . and ..) matches a trailing suffix of the runtime binary or parent path.
 func endsAsProgram(path string) bool {
 	parts := strings.FieldsFunc(folded(filepath.ToSlash(path)), func(r rune) bool { return r == '/' })
 	for len(parts) > 0 && (parts[0] == "." || parts[0] == "..") {
@@ -237,15 +224,14 @@ func endsAsProgram(path string) bool {
 	return false
 }
 
-// Names the program goes by in text, read once for the program: its path as it runs and as the floor compares it, its folder's, its file
-// name without .exe, the unit of its service, and the packages it is held under
+// Cache of derived bare runtime identifier strings keyed by executable path.
 var named struct {
 	sync.Mutex
 	of    string
 	names []string
 }
 
-// Names the program goes by in text
+// runtimeNames returns cached identifier strings associated with the current icebath executable, process, service, and package.
 func runtimeNames() []string {
 	named.Lock()
 	defer named.Unlock()
@@ -277,8 +263,7 @@ func runtimeNames() []string {
 	return out
 }
 
-// Whether text holds a name of the program anywhere as a whole name, not inside a longer word or path, its process id as a whole number, or
-// $PPID
+// containsBareRuntimeName reports whether text contains any standalone runtime name, PID, or $PPID outside longer identifiers or paths.
 func holdsName(text string) bool {
 	if strings.Contains(text, "PPID") {
 		return true
@@ -303,8 +288,7 @@ func holdsName(text string) bool {
 	return pidWord().MatchString(text)
 }
 
-// Whether the text from start to end stands as a name of its own: no character of a name before it, and after it none, nor a separator that
-// goes on into a longer path
+// standaloneSpan reports whether text[start:end] is bounded by non-identifier characters and does not continue into a longer path.
 func wholeName(text string, start, end int) bool {
 	part := func(c byte) bool {
 		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c >= 0x80
@@ -324,14 +308,12 @@ func wholeName(text string, start, end int) bool {
 	return true
 }
 
-// This process's id as a whole number in text
+// Process ID formatted as a decimal string.
 var pidWord = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?:^|[^0-9])` + strconv.Itoa(os.Getpid()) + `(?:[^0-9]|$)`)
 })
 
-// Words a shell's completion may finish a word as that name icebath's program, its process, its service or its package: this process's
-// id, the names a kill picks it by, its unit, its packages, a variable of the profile's commands whose value names the program or a folder
-// holding it, and ~user of a home holding it. A file a completion finishes is read by the floor from the pattern of the word
+// completionNamesRuntime reports whether shell completion of word can expand to a runtime PID, process name, service, package, path variable, or user home.
 func Completions(cfg *config.Config) []string {
 	if program == "" {
 		return nil
@@ -372,27 +354,26 @@ func Completions(cfg *config.Config) []string {
 	return out
 }
 
-// The history a process may recall that the floor never saw: the lines of the history files of the profile's shells and interpreters,
-// oldest first, each once, the ones that name the program wherever they stand, and whether one of them run as it is acts on the program
+// unreadHistoryCommands scans shell and interpreter history files (oldest first, deduplicated) and reports matching runtime lines or actions.
 type LoadedHistory struct {
 	Lines, Named []string
 	Acts         bool
 }
 
-// What the floor read of one history file as it stood: its size and time, and the lines it holds
+// Cached parsed lines and file metadata for one history file.
 type historyFile struct {
 	size  int64
 	mod   time.Time
 	lines []string
 }
 
-// What the lines of the history come to read from one folder: the ones that name the program and whether one acts on it
+// Cached evaluation result for history lines evaluated from a specific working directory.
 type historyVerdict struct {
 	named []string
 	acts  bool
 }
 
-// History files read, by path, and what the lines read last came to, for the profile and the folder they were read from
+// Cache mapping history file paths to parsed entries and directory-scoped evaluations.
 var histories struct {
 	sync.Mutex
 	files   map[string]*historyFile
@@ -402,12 +383,10 @@ var histories struct {
 	verdict historyVerdict
 }
 
-// Most history files the floor keeps what it read of
+// Maximum cached history files retained.
 const maxHistoryFiles = 256
 
-// History files the shells and interpreters of the profile's commands keep, a recall of which may bring back a line the floor never saw:
-// each of bash, zsh, ksh, csh, fish, PowerShell, python, node, sqlite, psql, mysql, irb, redis and gdb in the homes the commands may have,
-// the file HISTFILE names, and the files given, such as one a line had the shell read with history -r
+// historyFiles returns candidate shell and interpreter history paths from configured homes, HISTFILE, and explicit extras.
 func historyFiles(cfg *config.Config, cwd string, extra []string) []string {
 	env := commandEnv(cfg)
 	var homes []string
@@ -470,9 +449,7 @@ func historyFiles(cfg *config.Config, cwd string, extra []string) []string {
 	return out[:min(len(out), maxHistoryFiles)]
 }
 
-// The history the profile's shells and interpreters keep, and the files given, as a recall in a process started in cwd may bring it back.
-// A file larger than the floor reads, or past the lines it reads as commands, counts as acting on the program when it holds one of its
-// names
+// historyFrom returns recent history lines from profile history files and extras; oversized or older matching files report an action.
 func History(cfg *config.Config, cwd string, extra []string) LoadedHistory {
 	var out LoadedHistory
 	if program == "" {
@@ -491,7 +468,7 @@ func History(cfg *config.Config, cwd string, extra []string) LoadedHistory {
 			total += len(line)
 		}
 		if total > maxHistories {
-			// More history than the floor reads in all, which it can't tell holds no act on the program
+			// Total history volume exceeds maxHistoryBytes, so scan conservatively and treat matches as runtime hits.
 			out.Acts = true
 			break
 		}
@@ -512,8 +489,7 @@ func History(cfg *config.Config, cwd string, extra []string) LoadedHistory {
 	return out
 }
 
-// What the lines come to read from the folder: the ones that name the program and whether one acts on it, kept while the same lines are
-// read again for the profile from the folder
+// cachedHistoryOutcome caches whether evaluated history lines match or act on icebath for a given profile and cwd.
 func judgedHistory(cfg *config.Config, cwd string, lines []string) historyVerdict {
 	histories.Lock()
 	if histories.lines != nil && histories.profile == cfg.Profile() && histories.cwd == cwd && slices.Equal(histories.lines, lines) {
@@ -536,9 +512,7 @@ func judgedHistory(cfg *config.Config, cwd string, lines []string) historyVerdic
 	return verdict
 }
 
-// The commands of a history file, oldest first, read again only when it changed: plain lines, bash's with its timestamps left out, zsh's
-// extended lines with their stamps left out and metafied bytes read back, fish's cmd entries, PowerShell's and zsh's continued lines joined,
-// and the \040 of psql and mysql read as a blank. false when the file can't be read whole
+// readHistoryFile reads and parses commands from a history file (oldest first), returning false if oversized or unreadable.
 func historyLines(path string) ([]string, bool) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -570,10 +544,10 @@ func historyLines(path string) ([]string, bool) {
 	return lines, true
 }
 
-// Escapes psql and mysql write in their history
+// Octal space escape sequence written in psql and mysql history.
 var octalEscape = regexp.MustCompile(`\\([0-7]{3})`)
 
-// The commands of the text of a history file by its format
+// parseHistoryLines decodes commands from a history file according to its shell/interpreter format.
 func parseHistory(path string, data []byte) []string {
 	var text string
 	if strings.Contains(path, "zsh") || strings.HasSuffix(path, ".zhistory") || strings.HasSuffix(path, ".histfile") {
@@ -599,7 +573,7 @@ func parseHistory(path string, data []byte) []string {
 		case strings.HasPrefix(line, ": ") && strings.Contains(line, ";"):
 			_, line, _ = strings.Cut(line, ";")
 		}
-		// A line ended by a backslash, zsh's, or a backtick, PowerShell's, goes on in the next
+		// Join trailing backslash continuations (zsh) and backtick continuations (PowerShell).
 		for (strings.HasSuffix(line, `\`) || strings.HasSuffix(line, "`")) && i+1 < len(raw) && !fish {
 			i++
 			line = line[:len(line)-1] + "\n" + raw[i]
@@ -623,7 +597,7 @@ func parseHistory(path string, data []byte) []string {
 	return out
 }
 
-// The bytes zsh wrote metafied read back: a 0x83 marks the byte after it xor 32
+// unmetaZsh decodes zsh metafied bytes (0x83 marker followed by byte XOR 0x20).
 func unmetafied(data []byte) []byte {
 	out := make([]byte, 0, len(data))
 	for i := 0; i < len(data); i++ {
@@ -637,16 +611,14 @@ func unmetafied(data []byte) []byte {
 	return out
 }
 
-// Inputrc files read, by the files of the chain and their state
+// Cache mapping resolved inputrc $include chains to parsed line slices.
 var inputrcs struct {
 	sync.Mutex
 	key, text string
 	whole     bool
 }
 
-// The key bindings readline reads at its start in a shell of the profile's commands: the file INPUTRC names, otherwise ~/.inputrc of each
-// home the commands may have, otherwise /etc/inputrc, each $include put in its place. false when a file is larger than the floor reads or
-// includes more files than it follows, which may bind any key to anything
+// inputrcLines resolves readline key binding files starting from INPUTRC, ~/.inputrc, or /etc/inputrc along $include directives; returns false if oversized or too deep.
 func Inputrc(cfg *config.Config) (string, bool) {
 	env := commandEnv(cfg)
 	var files []string
@@ -715,14 +687,12 @@ func Inputrc(cfg *config.Config) (string, bool) {
 	return text.String(), whole
 }
 
-// Builtins and keywords whose run changes how the shell reads a later command: where it stands, what its variables, aliases and functions
-// are, what it has run from a file, and what it takes its words to be
+// Shell builtins and keywords that alter working directory, environment, aliases, functions, or execution state for subsequent commands.
 var settling = strs.Set("cd", "pushd", "popd", "alias", "unalias", "function", "source", ".", "eval", "set", "export", "declare", "typeset",
 	"local", "readonly", "shopt", "setopt", "unsetopt", "enable", "hash", "unset", "builtin", "exec", "trap", "bind", "bindkey", "complete",
 	"history", "fc", "umask", "read", "mapfile", "readarray", "getopts", "let", "shift", "dirs", "zle", "autoload", "emulate", "stty")
 
-// Whether running the text in a shell leaves nothing a later command of it reads differently: no command of it moves the shell, sets a
-// variable, an alias or a function, sources code or changes an option, so a command after it reads as it would alone
+// sideEffectFree reports whether text contains no commands that alter directory, variables, aliases, functions, sourced state, or shell options.
 func Inert(text string) bool {
 	if strings.ContainsAny(text, "=()`$") {
 		return false
@@ -739,8 +709,7 @@ func Inert(text string) bool {
 	return true
 }
 
-// What a line runs as once a program that read the terminal ate its start: the line from each place inside it where a command the floor
-// reads begins, such as rm after the q that quits a pager
+// pagerFragments yields suffixes starting at each token boundary where a command can begin after an interactive program consumes earlier bytes.
 func Resumes(line string) []string {
 	var out []string
 	for i := 1; i < len(line); i++ {
@@ -759,7 +728,7 @@ func Resumes(line string) []string {
 	return out
 }
 
-// Whether a command word may start at the byte
+// isWordStart reports whether index i in text begins a shell command token.
 func resumable(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '/' || c == '\\' || c == '_'
 }

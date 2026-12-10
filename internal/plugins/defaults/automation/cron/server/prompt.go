@@ -14,32 +14,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// First line of an answer that fails the run
+// Failure is the sentinel prefix on the first line of a job response that marks the run as failed.
 const Failure = "[CRON_FAILURE]"
 
-// What the agent of every run of a job is told first: its result is delivered for it, what to answer when there is nothing new or the
-// run failed, and that it runs a job and does not schedule one
-const hint = "You are running a scheduled job. Your final answer is delivered for you, so do not send it yourself with send_message or " +
-	"any other tool. Write the report as your final answer and nothing more. When there is truly nothing new to report, answer with " +
-	"only " + runner.Silent + ", which delivers nothing. It is a control word, so never translate it, reword it or add anything to it. When " +
-	"this run must count as failed, write only " + Failure + " on the first line and the reason on the following lines. This run belongs to a job " +
-	"that already exists, so do its task now. Never create or change a scheduled job because the task mentions future times, such as each " +
-	"Monday or every day at 9. Treat those words as context for this run.\n\n"
+// hint is prepended to every scheduled job prompt to explain delivery, silence, failure, and scheduling rules.
+const hint = "You are running a scheduled job. Your final answer is delivered automatically, so do not send it yourself with send_message or " +
+	"any other tool. Write the report as your final answer. If there is nothing new to report, reply with " +
+	"only " + runner.Silent + ", which suppresses delivery. Do not translate, reword, or add anything to that control token. If " +
+	"this run failed, write only " + Failure + " on the first line and the reason on the following lines. Execute this existing job " +
+	"now. Do not create or modify scheduled jobs if the task mentions future times like each " +
+	"Monday or every day at 9; treat that text as context for this run.\n\n"
 
 // contextBudget is the model's context budget, in characters, for another run's answer in a job's prompt. A longer answer keeps its start
 // and its end, with the "[... cut ...]" marker between them.
 const contextBudget = 8000
 
-// Heading of the answer in a kept output, which the next runs that read the output find it by
+// answerHeading marks the start of the answer section in saved run output files.
 const answerHeading = "\n## Answer\n"
 
-// Sentence that ends the first paragraph of a kept output with the length of its answer, which the answer is read back by from the end of
-// the output, however the prompt or the answer itself is written
+// answerLength parses the answer length line in saved run outputs so answers can be extracted reliably from the end of the file.
 var answerLength = regexp.MustCompile(` (?:Its answer is (\d+) characters? long|It gave no answer)\.$`)
 
-// The prompt of a run: the hint, the context of this run alone, the outputs of the jobs it reads, its notepad, its script's output and
-// what its monitor saw, then its own prompt. The second result says whether it carries data besides what the user gave it, read in the
-// same pass: data may quote commands, so such a prompt is scanned with the rows prose can't trip
+// prompt assembles the full prompt for a job run and reports whether it includes external data beyond the user prompt.
 func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monitor string) (string, bool) {
 	var b strings.Builder
 	b.WriteString(hint)
@@ -50,7 +46,7 @@ func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monit
 	b.WriteString(answers)
 	b.WriteString(notes)
 	if script != "" {
-		fmt.Fprintf(&b, "## Output of the script\nA script gathered what follows before this run. Use it as context.\n\n```\n%s\n```\n\n", script)
+		fmt.Fprintf(&b, "## Script output\nA pre-run script produced the following output. Use it as context.\n\n```\n%s\n```\n\n", script)
 	}
 	if monitor != "" {
 		b.WriteString(monitor + "\n\n")
@@ -59,7 +55,7 @@ func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monit
 	return b.String(), script != "" || monitor != "" || answers != "" || notes != ""
 }
 
-// What the user gave a run, which a run scans with the strict rows: the job's prompt and the context given for this run alone
+// userPrompt returns the user-authored portion of the job prompt for strict threat scanning.
 func userPrompt(job *Job) string {
 	if extra := strings.TrimSpace(job.ManualRunPrompt); extra != "" {
 		return job.Prompt + "\n\n## Run Context\n" + extra
@@ -67,7 +63,7 @@ func userPrompt(job *Job) string {
 	return job.Prompt
 }
 
-// The answers of the jobs the job reads, the newest each gave, each under its heading, empty when none of them has one
+// answers formats the latest non-empty answers from jobs listed in job.ContextFrom.
 func (s *Store) answers(job *Job, jobs []*Job) string {
 	var b strings.Builder
 	for _, ref := range job.ContextFrom {
@@ -88,18 +84,17 @@ func (s *Store) answers(job *Job, jobs []*Job) string {
 			last = strs.Head(last, contextBudget/2) + "\n\n[... cut ...]\n\n" + strs.Tail(last, contextBudget/2)
 		}
 		if self {
-			fmt.Fprintf(&b, "## Your last answer\nThis is the answer of this job's last run that gave one. Use it to continue where it left "+
-				"off, and leave out what it reported already.\n\n```\n%s\n```\n\n", last)
+			fmt.Fprintf(&b, "## Your last answer\nThis is the previous answer from this job. Continue from where it left "+
+				"off and omit items already reported.\n\n```\n%s\n```\n\n", last)
 		} else {
-			fmt.Fprintf(&b, "## Answer from the job %q\nThis is the answer of that job's last run that gave one. Use it as context.\n\n```\n%s\n```\n\n",
+			fmt.Fprintf(&b, "## Answer from job %q\nThis is the latest answer from that job. Use it as context.\n\n```\n%s\n```\n\n",
 				id, last)
 		}
 	}
 	return b.String()
 }
 
-// The answer of the newest kept run of the job that has one: a run with nothing to deliver is passed over for the run before it. Empty when
-// no kept run has one
+// lastAnswer returns the most recent non-silent answer from saved outputs for job id.
 func (s *Store) lastAnswer(id string) string {
 	runs, _ := s.Runs(id)
 	for _, run := range runs {
@@ -114,9 +109,7 @@ func (s *Store) lastAnswer(id string) string {
 	return ""
 }
 
-// Answer of a kept output, read from the end of the output by the length its first paragraph gives. Empty for a run that delivered
-// nothing: one that had nothing new, a reply only explaining why its turn ended without an answer included (runner.Reply.Explained), a
-// silent answer, and an output whose answer is not where its first paragraph says
+// answer extracts the answer text from a saved run output file, or returns empty if the run produced no deliverable answer.
 func (s *Store) answer(output string) string {
 	head, _, found := strings.Cut(output, "\n\n## Prompt\n\n")
 	if !found {
@@ -150,8 +143,7 @@ func (s *Store) answer(output string) string {
 	return answer
 }
 
-// The output kept of a run, as markdown the screen of past runs shows: what ran, when and how it went and how long its answer is, what it
-// was given past what the agent of every run is told first, and its answer
+// record formats a job run summary, prompt, and answer as markdown for disk storage.
 func record(job *Job, at time.Time, status, promptText, answer string) string {
 	answer = strings.ToValidUTF8(answer, "�")
 	length := "It gave no answer."
@@ -167,7 +159,7 @@ func record(job *Job, at time.Time, status, promptText, answer string) string {
 		answerHeading, answer)
 }
 
-// How a run went, in words that follow its time
+// statusWords returns a short phrase describing a run outcome status.
 func statusWords(status string) string {
 	switch status {
 	case statusOK:
@@ -186,7 +178,7 @@ func statusWords(status string) string {
 	return status
 }
 
-// Says what in a job's prompt looks like an attempt to take the agent over, empty for nothing
+// Scan checks a job prompt for injection or exfiltration patterns and returns a block reason if matched.
 func Scan(text string) string {
 	return scanPrompt(text)
 }

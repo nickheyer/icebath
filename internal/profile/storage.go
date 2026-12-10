@@ -16,7 +16,7 @@ import (
 
 const managedKeptPrefix = "the package manager "
 
-// Unavailable storage folder for icebath's settings or profiles, as distinct from invalid settings
+// StorageError indicates an unavailable data or profile directory (distinct from invalid settings).
 type StorageError struct {
 	Path  string
 	Links []string
@@ -25,7 +25,7 @@ type StorageError struct {
 
 func (e *StorageError) Error() string {
 	var b strings.Builder
-	b.WriteString("icebath can't use the folder ")
+	b.WriteString("icebath cannot use directory ")
 	b.WriteString(e.Path)
 	if e.Err != nil {
 		cause := strings.TrimRight(e.Err.Error(), ".")
@@ -36,11 +36,11 @@ func (e *StorageError) Error() string {
 		b.WriteByte('.')
 	}
 	if len(e.Links) > 0 {
-		b.WriteString(" The links on the way: ")
+		b.WriteString(" Symlinks along path: ")
 		b.WriteString(strings.Join(e.Links, "; "))
 		b.WriteByte('.')
 	}
-	b.WriteString(" Check the folder, where each link points and that its drive is mounted, and the permissions, then start icebath again. icebath did not replace a link or make what a link points to.")
+	b.WriteString(" Verify the directory, symlink targets, mounted drives, and permissions, then restart icebath. icebath will not replace symlinks or create symlink targets.")
 	return b.String()
 }
 
@@ -60,7 +60,7 @@ func linkTarget(path string, info fs.FileInfo) (string, bool) {
 	return target, true
 }
 
-// Every link component from the volume root down to path as "link -> target", and an error naming the first whose target is not a folder
+// Links inspects path components from the volume root down, returning "link -> target" entries and the first non-directory or missing-target error.
 func Links(path string) ([]string, error) {
 	if path == "" {
 		return nil, nil
@@ -106,15 +106,15 @@ func Links(path string) ([]string, error) {
 		switch {
 		case serr == nil && !targetInfo.IsDir():
 			if target != "" {
-				firstErr = fmt.Errorf("%s points to %s, which is not a folder", part, target)
+				firstErr = fmt.Errorf("%s points to %s, which is not a directory", part, target)
 			} else {
-				firstErr = fmt.Errorf("%s does not point to a folder", part)
+				firstErr = fmt.Errorf("%s does not point to a directory", part)
 			}
 		case serr != nil && errors.Is(serr, fs.ErrNotExist):
 			if target != "" {
-				firstErr = fmt.Errorf("%s points to %s, which is not there", part, target)
+				firstErr = fmt.Errorf("%s points to %s, which does not exist", part, target)
 			} else {
-				firstErr = fmt.Errorf("%s points to a missing folder", part)
+				firstErr = fmt.Errorf("%s points to a missing directory", part)
 			}
 		case serr != nil:
 			if target != "" {
@@ -127,7 +127,7 @@ func Links(path string) ([]string, error) {
 	return found, firstErr
 }
 
-// Whether any component from root (included) down to dir is a link, ignoring links above root
+// operatorLinked reports whether root or any path segment below it down to dir is a symlink (ignoring symlinks above root).
 func operatorLinked(root, dir string) bool {
 	if root == "" || dir == "" {
 		return false
@@ -161,8 +161,7 @@ func operatorLinked(root, dir string) bool {
 	return false
 }
 
-// Ensures the folder exists without creating any link target; under a package manager, requires the home root to already exist and makes
-// missing subfolders group-shared with any parent setgid bit
+// ensure creates dir without creating symlink targets; for package-managed homes, root must already exist.
 func (p *Profiles) ensure(dir string, h home.Home) error {
 	found, err := Links(dir)
 	if err != nil {
@@ -194,9 +193,7 @@ func (p *Profiles) ensure(dir string, h home.Home) error {
 	return nil
 }
 
-// Gives a folder icebath made in a home a package manager keeps the group-shared mode the home makes folders with, and the set-group bit of
-// the folder above it, as the umask of the user who made it is not the install's. Nothing for a home whose modes icebath decides or that a
-// container, ICEBATH_SKIP_CHMOD or Windows keeps, nothing through a link and nothing for what is no folder
+// shareMade applies group-shared permissions and any parent setgid bit to directories created inside a package-managed home.
 func shareMade(h home.Home, dir string) error {
 	if !strings.HasPrefix(h.Kept, managedKeptPrefix) || runtime.GOOS == "windows" {
 		return nil
@@ -236,12 +233,12 @@ func ensureManaged(root, dir, manager string, mode fs.FileMode, found []string) 
 		return &StorageError{
 			Path:  cleanRoot,
 			Links: found,
-			Err:   fmt.Errorf("%s is not there. %s makes it; run its activation again", cleanRoot, manager),
+			Err:   fmt.Errorf("%s does not exist. %s creates it; run its activation again", cleanRoot, manager),
 		}
 	case err != nil:
 		return &StorageError{Path: cleanRoot, Links: found, Err: err}
 	case !info.IsDir():
-		return &StorageError{Path: cleanRoot, Links: found, Err: fmt.Errorf("%s is not a folder", cleanRoot)}
+		return &StorageError{Path: cleanRoot, Links: found, Err: fmt.Errorf("%s is not a directory", cleanRoot)}
 	}
 	rel, err := filepath.Rel(cleanRoot, cleanDir)
 	if err != nil || !filepath.IsLocal(rel) {
@@ -263,7 +260,7 @@ func ensureManaged(root, dir, manager string, mode fs.FileMode, found []string) 
 				return &StorageError{Path: cur, Links: found, Err: serr}
 			}
 			if !sinfo.IsDir() {
-				return &StorageError{Path: cur, Links: found, Err: fmt.Errorf("%s is not a folder", cur)}
+				return &StorageError{Path: cur, Links: found, Err: fmt.Errorf("%s is not a directory", cur)}
 			}
 			continue
 		} else if !errors.Is(lerr, fs.ErrNotExist) {

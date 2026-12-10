@@ -12,13 +12,13 @@ const (
 	ModelsURL  = "https://openrouter.ai/api/v1/models"
 )
 
-// Names of the settings of an OpenRouter provider, below its name in the profile
+// Provider setting keys under the openrouter profile section.
 const (
-	// Upstream providers requests may go to: only, ignore, order, sort, require_parameters and data_collection, and the same by model under models
+	// Routing configures upstream provider routing rules (only, ignore, order, sort, require_parameters, data_collection, and per-model overrides).
 	Routing = "routing"
-	// MinCodingScore is the lowest coding score a routing model may pick a model with, sent with every request while it is set
+	// MinCodingScore sets the minimum coding score threshold for Pareto router models.
 	MinCodingScore = "min_coding_score"
-	// Whether OpenRouter may answer from its cache of identical requests, and for how many seconds it keeps them
+	// Response caching toggle and TTL (in seconds) for identical OpenRouter requests.
 	ResponseCache    = "response_cache"
 	ResponseCacheTTL = "response_cache_ttl"
 )

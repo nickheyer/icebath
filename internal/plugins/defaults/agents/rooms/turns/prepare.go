@@ -12,8 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// limits returns how long a discussion goes before it pauses under the current settings. When the settings allow more than the index
-// keeps, it widens the index first, so the index keeps a whole discussion
+// limits returns the configured discussion limits, widening the snapshot index capacity if needed.
 func (r *Runtime) limits(ctx context.Context) (policy.Limits, error) {
 	limits := policy.Limits{Rounds: r.config.GetInt(roomsconfig.MaxRounds), Messages: r.config.GetInt(roomsconfig.MaxMessages)}
 	capacity := limits.Capacity()
@@ -32,17 +31,14 @@ func (r *Runtime) limits(ctx context.Context) (policy.Limits, error) {
 	return limits, nil
 }
 
-// Prepare prepares the room now in this icebath: it writes the reply outcomes that the log is missing, then queues the next reply or
-// records that the discussion came to rest. It leaves a stalled room untouched unless force is set, and a forced preparation that fails
-// stalls the room at once. Any icebath may run it, also one that does not run the room replies, because every write it makes is one
-// that any icebath may make
+// Prepare writes missing reply outcomes and queues the next reply or settles the discussion.
+// Skips stalled rooms unless force is true; safe to call from any instance.
 func (r *Runtime) Prepare(ctx context.Context, binding room.Binding, force bool) error {
 	_, err := r.prepare(ctx, binding, force)
 	return err
 }
 
-// prepare runs one room preparation at a time in this icebath and records the result: a success clears the noted failures, and a failure
-// counts toward the room stall. It reports whether anything was written
+// prepare runs one serialized room preparation, updating stall state on failure or clearing prior failure counts on success.
 func (r *Runtime) prepare(ctx context.Context, binding room.Binding, force bool) (bool, error) {
 	lock := r.gateOf(binding.Room)
 	lock.Lock()
@@ -59,18 +55,16 @@ func (r *Runtime) prepare(ctx context.Context, binding room.Binding, force bool)
 		r.failed(ctx, binding, err, force)
 		return wrote, err
 	}
-	// Clearing runs only when failures were noted, so a room that goes well writes nothing
+	// Clear stall state only when prior failures were recorded.
 	if !stall.At.IsZero() {
 		if err := r.store.Unstall(ctx, binding.Room); err != nil {
-			r.troubled(ctx, err, "A room's preparation failure count could not be reset after a success")
+			r.troubled(ctx, err, "Failed to clear room preparation failure count after success")
 		}
 	}
 	return wrote, nil
 }
 
-// advance runs one preparation: it writes the reply outcomes that the log is missing, each fenced on the snapshot position, then queues
-// the next reply or records the end of the discussion, fenced on the same position. A write that finds the log moved reads the room
-// again, a few times at most. A write that lands reads the room again as often as needed, because each landed write leaves less to write
+// advance loops through publish and plan steps until nothing remains, retrying concurrently modified writes up to appendTries.
 func (r *Runtime) advance(ctx context.Context, binding room.Binding) (bool, error) {
 	limits, err := r.limits(ctx)
 	if err != nil {
@@ -78,7 +72,7 @@ func (r *Runtime) advance(ctx context.Context, binding room.Binding) (bool, erro
 	}
 	wrote, clashes := false, 0
 	for {
-		// The room is read before the index, so the snapshot never lags behind the room read
+		// Read the room before its snapshot so the snapshot is never behind the room state.
 		found, err := r.store.Room(ctx, binding.Room, false)
 		if err != nil {
 			return wrote, err
@@ -112,21 +106,19 @@ func (r *Runtime) advance(ctx context.Context, binding room.Binding) (bool, erro
 	}
 }
 
-// step reports how one preparation step ended
+// step reports the outcome of a single preparation step.
 type step int
 
 const (
-	// stepNone wrote nothing, because nothing was left to write
+	// stepNone indicates no writes were needed.
 	stepNone step = iota
-	// stepWrote wrote something, so the room is read again for the next step
+	// stepWrote indicates a write succeeded and preparation should re-read and continue.
 	stepWrote
-	// stepClashed found the log or the room moved before a fenced write landed, so the room is read again
+	// stepClashed indicates a fenced write conflicted with a concurrent update and should retry.
 	stepClashed
 )
 
-// revised reports a clash when the room revision moved between the room read and the snapshot, such as by a roster edit, so that the
-// policy plans with the roster that the room seats at the end of the snapshot. A message that landed in between moves only the log,
-// which the policy reads from the snapshot
+// revised detects if the room revision changed between reading the room and its snapshot (for example via a roster edit).
 func (r *Runtime) revised(ctx context.Context, found room.Room, shot room.Snapshot) (step, error) {
 	if shot.Through == found.Latest {
 		return stepNone, nil
@@ -141,9 +133,7 @@ func (r *Runtime) revised(ctx context.Context, found room.Room, shot room.Snapsh
 	return stepNone, nil
 }
 
-// publish writes the reply outcomes that the log is missing: for each task the reply that it posted and then its outcome, every event
-// fenced on the snapshot position, because a newer user message changes the outcome that the log records. The policy judges every event
-// under the roster that the room seated when the event was written. An event already in the log stays where it is
+// publish appends unpublished task replies and outcomes fenced on the snapshot position using historical event rosters.
 func (r *Runtime) publish(ctx context.Context, found room.Room, shot room.Snapshot) (step, error) {
 	owed, err := r.store.Unpublished(ctx, found.ID)
 	if err != nil {
@@ -182,12 +172,7 @@ func (r *Runtime) publish(ctx context.Context, found room.Room, shot room.Snapsh
 	return stepNone, nil
 }
 
-// plan queues the next reply that the room owes or records that its discussion came to rest, unless a reply is still to come: one that
-// waits, runs or is being stopped. The policy plans only from the log, so while a reply waits, the outcome for another reply that lands
-// meanwhile would make it plan that member a second reply. A deferred reply is in the log, so the discussion continues past it. A lost
-// reply plans again as the same task, which queues nothing, and no reply starts before it is found. The policy judges every snapshot
-// event under the roster that the room seated when the event was written. It plans under the room settings saved before the message of
-// the discussion. A message the router call routes starts the call and writes nothing
+// plan queues the next reply, records discussion settlement, or triggers async routing when no task is queued, running, or stopping.
 func (r *Runtime) plan(ctx context.Context, found room.Room, shot room.Snapshot, limits policy.Limits) (step, error) {
 	coming, err := r.store.Tasks(ctx, found.ID, room.Queued, room.Running, room.Stopping)
 	if err != nil || len(coming) > 0 {
@@ -199,7 +184,7 @@ func (r *Runtime) plan(ctx context.Context, found room.Room, shot room.Snapshot,
 	}
 	switch decision.Kind {
 	case policy.Admit:
-		// A reply planned again while its task is not over is that task, and nothing is written
+		// Skip if the task is already active or pending.
 		if _, err := r.store.Task(ctx, decision.Identity); !errors.Is(err, room.ErrNoTask) {
 			return stepNone, err
 		}
@@ -211,12 +196,12 @@ func (r *Runtime) plan(ctx context.Context, found room.Room, shot room.Snapshot,
 			return stepNone, err
 		}
 		log.Debug().Str("room", found.ID).Str("task", decision.Identity.Task).Str("member", decision.Work.Member).
-			Msg("Queued a room's next reply")
+			Msg("Queued next room reply")
 		return stepWrote, nil
 	case policy.Rest:
 		_, replayed, err := r.store.Append(ctx, decision.Draft)
 		switch {
-		// An event already in the log was written after the snapshot, which the next room read shows
+		// Treat replayed events as clashes since they were appended after the snapshot.
 		case clashed(err) || err == nil && replayed:
 			return stepClashed, nil
 		case err != nil:
@@ -224,21 +209,18 @@ func (r *Runtime) plan(ctx context.Context, found room.Room, shot room.Snapshot,
 		}
 		return stepWrote, nil
 	case policy.Route:
-		// The router call runs on its own, writes its pick and wakes the rooms, so nothing is written here meanwhile
+		// Automatic routing runs asynchronously and wakes rooms once its selection is appended.
 		r.route(ctx, found, shot, settings, decision)
 	}
 	return stepNone, nil
 }
 
-// clashed reports whether a fenced write found the log moved, which reading the room again mends. A message with files that are not
-// committed to it is a different failure
+// clashed reports whether err indicates a concurrent log change rather than missing file commitments.
 func clashed(err error) bool {
 	return errors.Is(err, room.ErrChanged) && !errors.Is(err, room.ErrFiles)
 }
 
-// passing reports whether a later try fixes a preparation failure without the user, so the failure does not count toward the room
-// stall: a busy file, a log that moved, a room that is gone or hosted elsewhere by now, a lease taken by another run, and icebath
-// stopping
+// passing reports whether err is transient and should not count toward stalling the room.
 func passing(err error) bool {
 	for _, kind := range []error{room.ErrBusy, room.ErrAuthority, room.ErrNoRoom, room.ErrLeaseHeld, room.ErrStaleLease, room.ErrClosed,
 		context.Canceled, context.DeadlineExceeded} {
@@ -249,8 +231,7 @@ func passing(err error) bool {
 	return clashed(err)
 }
 
-// failed records that the room preparation failed: a forced try stalls the room at once, and any other failure counts toward the room
-// stall. When this failure stalls the room, the room log records the stall once
+// failed records a preparation failure toward stalling the room (or stalls immediately if forced).
 func (r *Runtime) failed(ctx context.Context, binding room.Binding, cause error, force bool) {
 	if ctx.Err() != nil || errors.Is(cause, room.ErrClosed) || errors.Is(cause, room.ErrNoRoom) {
 		return
@@ -258,26 +239,26 @@ func (r *Runtime) failed(ctx context.Context, binding room.Binding, cause error,
 	why := strs.Full(cause.Error())
 	if force {
 		if err := r.store.Stall(ctx, binding.Room, why); err != nil {
-			r.troubled(ctx, err, "A room whose preparation failed again could not be noted as stalled")
+			r.troubled(ctx, err, "Failed to mark room stalled after forced retry")
 		}
 		return
 	}
 	stalled, err := r.store.Failed(ctx, binding.Room, why, !passing(cause))
 	if err != nil {
-		r.troubled(ctx, err, "A room preparation failure could not be recorded")
+		r.troubled(ctx, err, "Failed to record room preparation failure")
 		return
 	}
 	if passing(cause) {
-		log.Debug().Str("room", binding.Room).Err(cause).Msg("A room could not be prepared this time, which the next look tries again")
+		log.Debug().Str("room", binding.Room).Err(cause).Msg("Transient room preparation failure; will retry on next poll")
 		return
 	}
-	log.Warn().Str("room", binding.Room).Bool("stalled", stalled).Err(cause).Msg("A room could not be prepared")
+	log.Warn().Str("room", binding.Room).Bool("stalled", stalled).Err(cause).Msg("Room preparation failed")
 	if stalled {
 		r.outage(ctx, binding, why)
 	}
 }
 
-// outage records in the room log that the members could not get their replies, unless the newest log event already records that
+// outage appends an outage event to the room log when preparation stalls, unless the latest event is already an outage.
 func (r *Runtime) outage(ctx context.Context, binding room.Binding, why string) {
 	found, err := r.store.Room(ctx, binding.Room, false)
 	if err == nil && found.Latest > 0 {
@@ -295,6 +276,6 @@ func (r *Runtime) outage(ctx context.Context, binding room.Binding, why string) 
 		_, _, err = r.store.Append(ctx, policy.Outage(found, found.Latest, "Members could not be woken: "+why))
 	}
 	if err != nil {
-		r.troubled(ctx, err, "A room's stall could not be written to its log")
+		r.troubled(ctx, err, "Failed to append room outage event")
 	}
 }

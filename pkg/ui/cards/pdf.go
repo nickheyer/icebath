@@ -7,14 +7,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// paged reports whether the app turns PDFs into pages and the dropped file at path has a .pdf extension
+// paged reports whether PDF page rendering is enabled and path has a .pdf extension.
 func (c *Composer) paged(path string) bool {
 	return c.Pages != nil && strings.EqualFold(filepath.Ext(path), ".pdf")
 }
 
-// PlaceImages puts a label for each file in paths at the cursor in one edit, with a space between the labels and the surrounding words.
-// Sending the line attaches the image for each label, the same way a file drop attaches its image. It leaves the prompt unchanged while
-// a history search runs
+// PlaceImages inserts image labels for paths at the cursor as a single undoable edit, returning nil during history search.
 func (c *Composer) PlaceImages(paths []string) tea.Cmd {
 	if len(paths) == 0 || c.search != nil {
 		return nil
@@ -26,8 +24,7 @@ func (c *Composer) PlaceImages(paths []string) tea.Cmd {
 	return c.Place(strings.Join(labels, " "))
 }
 
-// Place puts text at the cursor in one edit that undo takes back. It adds a space on either side where text would touch other characters,
-// so a reference that Place writes stays a separate word
+// Place inserts text at the cursor as a single undoable edit, adding spaces around it when adjacent to non-whitespace.
 func (c *Composer) Place(text string) tea.Cmd {
 	if text == "" || c.search != nil {
 		return nil
@@ -47,7 +44,7 @@ func (c *Composer) Place(text string) tea.Cmd {
 	return c.persist()
 }
 
-// isSpace reports whether r is a space, tab or line break, which keeps the characters on each side apart
+// isSpace reports whether r is a space, tab, or newline character.
 func isSpace(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
 }

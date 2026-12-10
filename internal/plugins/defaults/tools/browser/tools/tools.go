@@ -1,5 +1,4 @@
-// The browser tools: browser_exec runs the model's Python against a real browser, browser_cdp and browser_dialog reach a browser attached
-// over DevTools, browser_vault fills what the user saved into the page
+// Package tools implements the browser plugin tools: browser_exec, browser_cdp, browser_dialog, and browser_vault.
 package tools
 
 import (
@@ -19,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/vault"
 )
 
-// Names of the browser tools, which the views in a window name too
+// Tool names registered by the browser plugin.
 const (
 	Exec   = "browser_exec"
 	CDP    = "browser_cdp"
@@ -28,7 +27,7 @@ const (
 )
 
 type registrant struct {
-	// Tools of the session, asked whether it is offered vision_analyze
+	// Tool registry used to check sibling tool availability.
 	registry *tools.Registry
 	config   *config.Config
 	browser  *browser.Browser
@@ -48,7 +47,7 @@ type registrant struct {
 	real        realLocks
 }
 
-// The browser host of the plugin: what /browser and `icebath browser` reach
+// Browser exposes the browser plugin host interface for /browser and icebath browser.
 type Browser struct{ r *registrant }
 
 func Register(registry *tools.Registry, stores *sessionstore.Registry, profiles *profile.Registry, cfg *config.Config, host *browser.Browser,
@@ -64,8 +63,7 @@ func Register(registry *tools.Registry, stores *sessionstore.Registry, profiles 
 	return b
 }
 
-// Owner of the address of your own browser: every write of it a user asks for attaches to it, or with none disconnects, as the page of
-// Browser does. The address written is kept and shown as it is, ${NAME} and all, and the browser tools drive the address it comes to
+// guard synchronizes writes to browser.cdp_url with the live endpoint override while preserving ${NAME} syntax.
 func (b *Browser) guard() config.Guard {
 	return config.Guard{Write: func(cfg *config.Config, _ string, value any) (bool, error) {
 		written, _ := value.(string)
@@ -94,24 +92,24 @@ func (r *registrant) Tools() []tools.Def {
 			Schema:  r.execSchema(nil),
 			Dynamic: r.execSchema,
 			Handler: r.execute,
-			// A script that ran changed the page, and a red script or a page that timed out is its ordinary output
+			// Scripts mutate page state and may fail or time out during normal use.
 			Effect:    tools.Mutates,
 			Fallible:  true,
 			Untrusted: true,
-			// timeout_s stops it, up to its own limit
+			// Enforced via timeout_s up to execMax.
 			Timeout: -1,
 			Search:  tools.Listed,
 			Live:    true,
-			// The model's Python on this computer is running commands by another name: a session without the terminal never regains it here
+			// Executes Python locally via the code runner; unavailable without terminal access.
 			Runs: tools.RunsCode,
-			// What a script prints of the pages it drives is long text, so a cut keeps its start
+			// Keep leading lines when truncating long script output.
 			Preview: tools.Preview{Long: true},
 		},
 		{
 			Name:      CDP,
 			Toolset:   "browser-cdp",
 			Title:     "Browser command",
-			About:     "Send low-level commands to the browser you connected",
+			About:     "Send low-level commands to a connected browser",
 			Group:     "Browser",
 			Icon:      tools.IconFetch,
 			Subject:   "method",
@@ -129,7 +127,7 @@ func (r *registrant) Tools() []tools.Def {
 			Name:      Dialog,
 			Toolset:   "browser-cdp",
 			Title:     "Page pop-up",
-			About:     "Answer a pop-up that blocks a page in the browser you connected",
+			About:     "Answer a pop-up blocking a page in a connected browser",
 			Group:     "Browser",
 			Icon:      tools.IconAsk,
 			Subject:   "action",
@@ -146,7 +144,7 @@ func (r *registrant) Tools() []tools.Def {
 			Name:    Vault,
 			Toolset: "browser",
 			Title:   "Autofill",
-			About:   "Fill your saved accounts, codes and cards into a web page",
+			About:   "Fill saved accounts, codes, and cards into a web page",
 			Group:   "Browser",
 			Icon:    tools.IconWrite,
 			Subject: "action",
@@ -160,7 +158,7 @@ func (r *registrant) Tools() []tools.Def {
 	}
 }
 
-// Closes the browsers of the turn's task as it ends, unless browser.headed keeps the window for someone watching
+// Ended tears down task browsers at turn end unless browser.headed keeps the window visible.
 func (r *registrant) Ended(env *tools.Env, session string) {
 	if session == "" || headed(env.Config) {
 		return
@@ -168,7 +166,7 @@ func (r *registrant) Ended(env *tools.Env, session string) {
 	r.cleanupTask(context.Background(), env.Config, session)
 }
 
-// Closes the deleted profile's browsers and forgets the values its fills wrote
+// Delete closes browsers and clears vault redaction entries for a deleted profile.
 func (r *registrant) Delete(name string) error {
 	if r.config.Exists(name) {
 		r.cleanupProfile(context.Background(), r.config.In(name))
@@ -178,7 +176,7 @@ func (r *registrant) Delete(name string) error {
 	return nil
 }
 
-// Closes a profile's browsers before its folder moves to a new name
+// Stop closes a profile's browsers before its directory is renamed.
 func (r *registrant) Stop(name string) error {
 	if r.config.Exists(name) {
 		r.cleanupProfile(context.Background(), r.config.In(name))
@@ -187,42 +185,40 @@ func (r *registrant) Stop(name string) error {
 	return nil
 }
 
-// Keeps scrubbing the values the vault filled for a renamed profile under its new name
+// Move updates vault redaction tracking when a profile is renamed.
 func (r *registrant) Move(old, renamed string) ([]string, error) {
 	redact.Rename(old, renamed)
 	return nil, nil
 }
 
-// Closes every browser this process started and reaps what crashed runs left, as icebath stops
+// Close stops all browsers launched by this process and reaps orphans on exit.
 func (r *registrant) Close() error {
 	r.emergency(context.Background())
 	return nil
 }
 
-// Endpoint the profile drives over DevTools, empty when none is attached
+// Endpoint returns the active DevTools override URL, or "".
 func (b *Browser) Endpoint(cfg *config.Config) string { return b.r.overrideRaw(cfg) }
 
-// Endpoint the profile drives over DevTools as a user is shown it, empty when none is attached: the one attached as it was given, otherwise
-// browser.cdp_url as the settings write it, every ${NAME} kept rather than the value of the variable it names
+// Shown returns the display form of the active DevTools override URL, preserving ${NAME} references.
 func (b *Browser) Shown(cfg *config.Config) string { return b.r.shownRaw(cfg) }
 
-// Attaches the profile's browser tools to the endpoint, an empty one detaching them. The profile's browsers closed on each side of the
-// change. Shown is the endpoint as a user is shown it, the endpoint itself for none
+// Attach binds the profile's browser tools to endpoint (or detaches if empty), closing active sessions around the change.
 func (b *Browser) Attach(ctx context.Context, cfg *config.Config, endpoint, shown string) {
 	b.r.cleanupProfile(ctx, cfg)
 	b.r.live.set(cfg.Profile(), strings.TrimSpace(endpoint), strings.TrimSpace(shown))
 	b.r.cleanupProfile(ctx, cfg)
 }
 
-// Ends the browser holding the user's own profile, that of the browser named or else of the default one
+// CloseProfile closes the browser holding the user's real profile.
 func (b *Browser) CloseProfile(cfg *config.Config, name string) (bool, string) {
 	return CloseProfile(cfg, name)
 }
 
-// What the browser tools that drive your own browser lack to run
-func unattached(*tools.Env) string { return "It needs your own browser connected." }
+// unattached explains why connected browser tools cannot run without a connected browser.
+func unattached(*tools.Env) string { return "Requires a connected browser." }
 
-// The group of the browser tools, whose options are the area of the browser
+// Groups returns the settings group metadata for the Browser tools.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Browser", Area: browserconfig.Key, Order: 40}}
 }

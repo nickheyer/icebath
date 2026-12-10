@@ -1,5 +1,4 @@
-// The curator as the runner host sees it: the source of its merge passes, the work it does on its own while a long-lived server runs, and
-// its run of a profile stopped before the profile's folder moves or goes
+// Background runner registration for curator merge passes, scheduled curation, and profile lock coordination.
 package curator
 
 import (

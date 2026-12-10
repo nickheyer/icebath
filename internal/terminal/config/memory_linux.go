@@ -12,8 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// halfMemory returns the cap in MB that a background command's scope gets when the setting is empty.
-// It is half this computer's memory from 64 MB to 4 GB, kept under this process's own cgroup limit.
+// halfMemory returns half of host memory in MB (clamped between 64 MB and 4 GB), bounded by this process's cgroup limit.
 func halfMemory() any {
 	const least, most, unread = 64 << 20, 4 << 30, 1 << 30
 	var candidates []int64
@@ -30,7 +29,7 @@ func halfMemory() any {
 	return int(slices.Min(candidates) >> 20)
 }
 
-// cgroupMemory returns memory.max from the cgroup v2 this process runs in, false when it can't be read or is unlimited.
+// cgroupMemory returns memory.max for this process's cgroup v2, or false if unavailable or unlimited.
 func cgroupMemory() (int64, bool) {
 	data, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {

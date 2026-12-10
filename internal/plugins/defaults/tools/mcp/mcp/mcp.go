@@ -19,12 +19,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Manifests of the servers icebath ships in its catalog, one folder each
+// Bundled catalog manifests.
 //
 //go:embed catalog
 var bundled embed.FS
 
-// Version of the manifest format this build reads
+// Supported catalog manifest format version.
 const manifestVersion = 1
 
 var (
@@ -34,20 +34,18 @@ var (
 	oauthKeys    = []string{"client_id", "client_secret", "redirect_host", "redirect_port", "scope"}
 )
 
-// Folders of manifests whose reads are kept at most, those read least lately let go first
+// Maximum number of external catalog directories cached in memory.
 const keptFolders = 4
 
-// Manifests of the catalog: the bundled ones read once, as they never change while icebath runs, and those of a folder read again only
-// when the file of one changed
+// catalog loads bundled and user-configured MCP server manifests with directory caching.
 type catalog struct {
 	mu sync.Mutex
-	// Manifests of each folder tools.mcp.catalog_dir named lately as they were last read, by folder, and the folders from the one read
-	// least lately to the one read last
+	// Cached manifest entries per catalog directory and LRU directory order.
 	folders map[string]map[string]read
 	order   []string
 }
 
-// Entry of one manifest of a folder and the version of the file it was read from
+// read pairs a parsed catalog entry with its file version stamp.
 type read struct {
 	version string
 	entry   mcp.Entry
@@ -57,8 +55,7 @@ func Register(registry *mcp.Registry) {
 	registry.Register(&catalog{folders: map[string]map[string]read{}})
 }
 
-// Entries of the folder tools.mcp.catalog_dir names, otherwise of the bundled manifests. A manifest that can't be read is an entry with its
-// problem
+// Catalog returns entries from tools.mcp.catalog_dir if set, or the bundled catalog. Invalid manifests set Problem.
 func (c *catalog) Catalog(cfg *config.Config) []mcp.Entry {
 	if dir := cfg.GetPath(mcpconfig.CatalogDir); dir != "" {
 		return c.folder(dir)
@@ -66,7 +63,7 @@ func (c *catalog) Catalog(cfg *config.Config) []mcp.Entry {
 	return slices.Clone(shipped())
 }
 
-// Entries of the bundled manifests, read the first time they are asked for
+// shipped loads and caches the bundled catalog manifests once.
 var shipped = sync.OnceValue(func() []mcp.Entry {
 	root, _ := fs.Sub(bundled, "catalog")
 	children, err := fs.ReadDir(root, ".")
@@ -85,8 +82,7 @@ var shipped = sync.OnceValue(func() []mcp.Entry {
 	return entries
 })
 
-// Entries of the manifests of a folder of this computer, a manifest whose file has the version it had when it was last read taken as it was
-// read then. One read from a file changed a moment ago is not kept, as a change right after it may keep its version
+// folder reads catalog manifests from dir, reusing cached entries with matching unchanged file stamps.
 func (c *catalog) folder(dir string) []mcp.Entry {
 	root := os.DirFS(dir)
 	children, err := fs.ReadDir(root, ".")
@@ -121,8 +117,7 @@ func (c *catalog) folder(dir string) []mcp.Entry {
 	return entries
 }
 
-// Keeps the manifests of a folder as they were read, letting go of the folders read least lately past keptFolders. A table once kept is
-// never changed, so a read of it needs the lock only to find it
+// keep updates the cached manifests for dir and evicts the least recently used directories beyond keptFolders.
 func (c *catalog) keep(dir string, reads map[string]read) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -134,8 +129,7 @@ func (c *catalog) keep(dir string, reads map[string]read) {
 	}
 }
 
-// Entry of the manifest at rel of the root, path naming it to a person, an entry with its problem when it can't be installed. false when
-// its file could not be read, which a later read tries again
+// load reads and validates a catalog manifest file, returning a Problem entry on error and whether the file could be read.
 func load(root fs.FS, rel, path, name string) (mcp.Entry, bool) {
 	var entry mcp.Entry
 	data, err := fs.ReadFile(root, rel)
@@ -152,27 +146,27 @@ func load(root fs.FS, rel, path, name string) (mcp.Entry, bool) {
 	return entry, true
 }
 
-// Entry of one manifest, checked the way the catalog's review checks it
+// manifest parses and validates a catalog manifest YAML document.
 func manifest(data []byte, path string) (mcp.Entry, error) {
 	var doc map[string]any
 	err := yaml.Unmarshal(data, &doc)
 	if err != nil {
-		return mcp.Entry{}, fmt.Errorf("Could not read the catalog file %s: %w", path, err)
+		return mcp.Entry{}, fmt.Errorf("Could not read catalog file %s: %w", path, err)
 	}
 	if doc == nil {
-		return mcp.Entry{}, fmt.Errorf("The catalog file %s must hold a table.", path)
+		return mcp.Entry{}, fmt.Errorf("Catalog file %s must contain a table.", path)
 	}
 	if version, ok := doc["manifest_version"].(int); !ok || version != manifestVersion {
-		return mcp.Entry{}, fmt.Errorf("The catalog file %s has manifest_version %v, but this icebath reads version %d.", path, doc["manifest_version"], manifestVersion)
+		return mcp.Entry{}, fmt.Errorf("Catalog file %s has manifest_version %v, but this icebath reads version %d.", path, doc["manifest_version"], manifestVersion)
 	}
-	// The name is the one the server is kept under and its files are cloned to, so it is one a server can have
+	// Validate name since it becomes the server key and source checkout directory name.
 	name, _ := doc["name"].(string)
 	if !config.Named(name) {
-		return mcp.Entry{}, fmt.Errorf("The catalog file %s has no usable name. A name can only have lower case letters, digits, - and _.", path)
+		return mcp.Entry{}, fmt.Errorf("Catalog file %s has an invalid name: use lowercase letters, digits, -, and _.", path)
 	}
 	description := strings.TrimSpace(text(doc["description"]))
 	if description == "" {
-		return mcp.Entry{}, fmt.Errorf("The catalog file %s needs a description.", path)
+		return mcp.Entry{}, fmt.Errorf("Catalog file %s requires a description.", path)
 	}
 	entry := mcp.Entry{Name: name, Description: description, Source: strings.TrimSpace(text(doc["source"])), PostInstall: text(doc["post_install"]), Manifest: path}
 	if entry.Launch, err = launch(path, doc["transport"]); err != nil {
@@ -276,13 +270,13 @@ func launch(path string, raw any) (mcp.Launch, error) {
 		l.Headers[k] = value
 	}
 	if kind == "stdio" && len(l.Headers) > 0 {
-		return mcp.Launch{}, fmt.Errorf("The catalog file %s runs a local server, which can't have headers.", path)
+		return mcp.Launch{}, fmt.Errorf("Catalog file %s uses stdio transport and cannot define headers.", path)
 	}
 	if kind == "stdio" && l.Command == "" {
-		return mcp.Launch{}, fmt.Errorf("The catalog file %s runs a server on this computer, so it needs a command.", path)
+		return mcp.Launch{}, fmt.Errorf("Catalog file %s uses stdio transport and requires a command.", path)
 	}
 	if kind == "http" && l.URL == "" {
-		return mcp.Launch{}, fmt.Errorf("The catalog file %s reaches a server over HTTP, so it needs a url.", path)
+		return mcp.Launch{}, fmt.Errorf("Catalog file %s uses HTTP transport and requires a url.", path)
 	}
 	return l, nil
 }
@@ -329,7 +323,7 @@ func auth(path string, raw any, name string, http bool) (mcp.Auth, error) {
 		declared[envName] = true
 	}
 	if http && kind == "api_key" && !declared[mcp.KeyEnv(name)] {
-		return mcp.Auth{}, fmt.Errorf("The catalog file %s signs in to an HTTP server with an API key, so auth.env must declare %s, which the Authorization header uses.", path, mcp.KeyEnv(name))
+		return mcp.Auth{}, fmt.Errorf("Catalog file %s uses API key auth over HTTP and must declare %s in auth.env for the Authorization header.", path, mcp.KeyEnv(name))
 	}
 	oauth, err := mapping(path, "auth.oauth", a["oauth"], map[string]any{})
 	if err != nil {
@@ -352,16 +346,16 @@ func auth(path string, raw any, name string, http bool) (mcp.Auth, error) {
 			}
 		case int:
 		default:
-			return mcp.Auth{}, fmt.Errorf("auth.oauth in the catalog file %s takes text or whole numbers for %s only.", path, strings.Join(oauthKeys, ", "))
+			return mcp.Auth{}, fmt.Errorf("auth.oauth in catalog file %s only supports string or integer values for %s.", path, strings.Join(oauthKeys, ", "))
 		}
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		return mcp.Auth{}, fmt.Errorf("auth.oauth in the catalog file %s takes text or whole numbers for %s only, not %s.", path, strings.Join(oauthKeys, ", "), strings.Join(unknown, ", "))
+		return mcp.Auth{}, fmt.Errorf("auth.oauth in catalog file %s only supports %s, not %s.", path, strings.Join(oauthKeys, ", "), strings.Join(unknown, ", "))
 	}
 	if len(undeclared) > 0 {
 		slices.Sort(undeclared)
-		return mcp.Auth{}, fmt.Errorf("auth.oauth in the catalog file %s uses variables that auth.env does not declare: %s.", path, strings.Join(undeclared, ", "))
+		return mcp.Auth{}, fmt.Errorf("auth.oauth in catalog file %s references undeclared auth.env variables: %s.", path, strings.Join(undeclared, ", "))
 	}
 	out.OAuth = oauth
 	scopes, err := list(path, "auth.scopes", a["scopes"])
@@ -405,7 +399,7 @@ func toolDefaults(path string, raw any) (mcp.ToolDefaults, error) {
 		return d, err
 	}
 	if d.Enabled != nil && d.Excluded != nil {
-		return d, fmt.Errorf("The catalog file %s may set tools.default_enabled or tools.default_excluded, not both.", path)
+		return d, fmt.Errorf("Catalog file %s cannot set both tools.default_enabled and tools.default_excluded.", path)
 	}
 	return d, nil
 }
@@ -423,7 +417,7 @@ func install(path string, raw any) (*mcp.GitInstall, error) {
 	}
 	g := &mcp.GitInstall{URL: text(m["url"]), Ref: text(m["ref"])}
 	if g.URL == "" || g.Ref == "" {
-		return nil, fmt.Errorf("The catalog file %s needs both install.url and install.ref.", path)
+		return nil, fmt.Errorf("Catalog file %s requires both install.url and install.ref.", path)
 	}
 	steps, err := list(path, "install.bootstrap", m["bootstrap"])
 	if err != nil {

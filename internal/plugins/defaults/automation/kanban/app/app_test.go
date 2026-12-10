@@ -15,38 +15,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// hostile is stored text with a color and a window title escape sequence, a carriage return, a bidi override and a hidden TAG character
-// in it. calm is the same words with the line break that the carriage return makes, which is what a screen draws in its place.
+// hostile contains ANSI escapes, carriage returns, bidi overrides, and hidden TAG characters;
+// calm is the expected sanitized text.
 const (
 	hostile = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\U0000202E\U000E0041"
 	calm    = "Plan the\nrelease"
 )
 
-// colors matches the color sequences a theme draws with, which are no part of the drawn text
+// colors matches ANSI SGR color sequences emitted by themes.
 var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// drawsSafely checks one kind of site, where draw returns what the screen draws for the stored text: the hostile text draws exactly as the
-// calm text does, its words stay, and no escape sequence, carriage return, bell, bidi control or TAG character reaches the drawn text.
+// drawsSafely verifies that draw sanitizes hostile input to match calm without leaking control sequences.
 func drawsSafely(t *testing.T, site string, draw func(text string) []string) {
 	t.Helper()
 	got, want := strings.Join(draw(hostile), "\n"), strings.Join(draw(calm), "\n")
 	if got != want {
-		t.Errorf("%s draws the stored text as %q, want %q", site, got, want)
+		t.Errorf("%s rendered %q, want %q", site, got, want)
 	}
 	bare := colors.ReplaceAllString(got, "")
 	if !strings.Contains(bare, "Plan the") || !strings.Contains(bare, "release") {
-		t.Errorf("%s lost the stored words: %q", site, bare)
+		t.Errorf("%s dropped expected text: %q", site, bare)
 	}
 	if strings.ContainsFunc(bare, func(r rune) bool {
 		return r == 0x1b || r == '\r' || r == 0x07 || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f
 	}) {
-		t.Errorf("%s draws %q", site, bare)
+		t.Errorf("%s leaked control characters: %q", site, bare)
 	}
 }
 
-// drawnField returns what a form draws for a field: its label, its help, its text, the words for its choice or for each item of its list,
-// and every choice it offers with its meaning. A choice or an item reads as the choice's label, then as the field's Says makes it, then
-// as itself, the way the form reads it
+// drawnField collects all rendered text for a form field.
 func drawnField(fd cards.Field) []string {
 	words := func(item string) string {
 		for _, c := range fd.Choices {
@@ -76,7 +73,7 @@ func drawnField(fd cards.Field) []string {
 	return lines
 }
 
-// entries returns what the list draws for each of a list's rows: its cells, the lines under the list and its facts
+// entries collects all rendered cells, details, and facts from sheet rows.
 func entries(rows []entry) []string {
 	var lines []string
 	for _, e := range rows {
@@ -88,7 +85,7 @@ func entries(rows []entry) []string {
 	return lines
 }
 
-// board returns a page with a board read whose name, column, project, profiles and every task's text are text
+// board constructs a test page populated with text in every user-visible field.
 func board(t *testing.T, text string) *page {
 	at := timestamppb.New(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
 	kit := &tui.Kit{Env: &cards.Env{Theme: theme.Plain(), Keys: keys.Default(), Ctx: t.Context()}}
@@ -102,13 +99,10 @@ func board(t *testing.T, text string) *page {
 			Project: "web", ProjectTitle: text}}
 }
 
-// TestScreensDrawStoredTextSafely gives the kanban screen stored text with an escape sequence, a carriage return, a bidi override and a
-// TAG character in it, draws it, and checks that none of them reaches the drawn text: the board's rows, headings, details, facts and
-// trailer, a task's page with its links, comments, attempts, files and warnings, a warning's remedies, the moves, the profiles and the
-// questions asked about a task, the forms of a task and of a board, the boards page, the events, and the output of a /kanban command.
+// TestScreensDrawStoredTextSafely verifies that all kanban views sanitize control and bidi sequences.
 func TestScreensDrawStoredTextSafely(t *testing.T) {
 	at := timestamppb.New(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	drawsSafely(t, "the board's rows, headings, details, facts and trailer", func(text string) []string {
+	drawsSafely(t, "board rows, headings, details, facts, and footer", func(text string) []string {
 		p := board(t, text)
 		p.order()
 		var lines []string
@@ -124,7 +118,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return append(lines, p.status())
 	})
-	drawsSafely(t, "a task's page", func(text string) []string {
+	drawsSafely(t, "task sheet", func(text string) []string {
 		p := board(t, text)
 		linked := &kanbanv1.Row{Id: "linked", Title: text, Status: text, Assignee: text}
 		s := &sheet{p: p, id: text, read: &kanbanv1.TaskResponse{Task: p.view.GetTasks()[0], Parents: []*kanbanv1.Row{linked},
@@ -137,7 +131,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 			Moves: []*kanbanv1.Move{{Verb: complete, To: "done", About: text}}}}
 		return append(entries(s.made()), s.status())
 	})
-	drawsSafely(t, "a warning's remedies and the questions asked about a task", func(text string) []string {
+	drawsSafely(t, "warning remedies and confirmation prompts", func(text string) []string {
 		var lines []string
 		for _, choice := range remedyChoices([]*kanbanv1.Action{{Label: text, Command: text}, {Label: "see /settings " + text, Kind: "command"},
 			{Label: text, Suggested: true}}) {
@@ -147,7 +141,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		return append(lines, reclaiming(task).Text, removing(task).Text, removing(&kanbanv1.Row{Title: text, Status: archived}).Text,
 			handing(task, text).Text, handing(&kanbanv1.Row{Title: text, Status: running}, "").Text)
 	})
-	drawsSafely(t, "the moves and the profiles a task can go to", func(text string) []string {
+	drawsSafely(t, "moves and assignees", func(text string) []string {
 		p := board(t, text)
 		var lines []string
 		for _, choice := range p.moveChoices([]*kanbanv1.Move{{Verb: block, To: "blocked", About: text}, {Verb: "specify", To: text}}) {
@@ -161,7 +155,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return lines
 	})
-	drawsSafely(t, "the forms of a task and of a board", func(text string) []string {
+	drawsSafely(t, "task and board forms", func(text string) []string {
 		p := board(t, text)
 		p.order()
 		var lines []string
@@ -180,7 +174,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return lines
 	})
-	drawsSafely(t, "the boards page", func(text string) []string {
+	drawsSafely(t, "boards list", func(text string) []string {
 		p := board(t, text)
 		b := &kanbanv1.Board{Slug: text, Name: text, Description: text, Icon: text, Color: text, Workdir: text, Project: "site",
 			ProjectTitle: text, Total: 2, Counts: map[string]int32{"blocked": 1, text: 1}}
@@ -197,7 +191,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return append(lines, restoring(b).Text, unboarding(b).Text, unboarding(&kanbanv1.Board{Slug: text, Archived: true}).Text)
 	})
-	drawsSafely(t, "the events", func(text string) []string {
+	drawsSafely(t, "events feed", func(text string) []string {
 		look := theme.Plain()
 		e := &kanbanv1.Event{Id: 1, Task: text, Title: text, Kind: text, Payload: text, At: at, Assignee: text, Run: 2}
 		lines := append(eventCells(e, true, look), eventCells(&kanbanv1.Event{Task: text, Kind: text, At: at}, true, look)...)
@@ -207,14 +201,13 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return append(lines, narrowed(text, text, []string{text}))
 	})
-	drawsSafely(t, "the output of a /kanban command", func(text string) []string {
+	drawsSafely(t, "/kanban command output", func(text string) []string {
 		said := board(t, text).output(text, text+"\n"+text)
 		return []string{said.Title(), said.View(120, 40)}
 	})
 }
 
-// TestFormsLeftAsTheyOpenedChangeNothing sends the forms of a task and of a board whose stored text is hostile as they opened: the safe
-// text the fields show changes nothing, and a field the user changed sends what the user typed
+// TestFormsLeftAsTheyOpenedChangeNothing verifies that unchanged sanitized fields produce empty update requests.
 func TestFormsLeftAsTheyOpenedChangeNothing(t *testing.T) {
 	p := board(t, hostile)
 	task := p.view.GetTasks()[0]
@@ -223,11 +216,11 @@ func TestFormsLeftAsTheyOpenedChangeNothing(t *testing.T) {
 		values[fd.ID] = fd.Value
 	}
 	if request := edited(task, values); request.Title != nil || request.Body != nil || request.Priority != nil || request.Writable != nil {
-		t.Errorf("the task form sent as it opened saves %v", request)
+		t.Errorf("unchanged task form produced non-empty updates: %v", request)
 	}
 	values["title"] = "Plan the release again"
 	if request := edited(task, values); request.GetTitle() != "Plan the release again" || request.Body != nil {
-		t.Errorf("a changed title saves %v, want the typed title alone", request)
+		t.Errorf("changed title produced %v, want only title updated", request)
 	}
 	b := &kanbanv1.Board{Slug: "work", Name: hostile, Description: hostile, Icon: hostile, Color: hostile, Workdir: hostile, Project: "gone",
 		Writable: []string{hostile}}
@@ -238,10 +231,10 @@ func TestFormsLeftAsTheyOpenedChangeNothing(t *testing.T) {
 	request := &kanbanv1.SaveBoardRequest{Slug: "work"}
 	if boardChanges(b, values, request); request.Name != nil || request.Description != nil || request.Icon != nil || request.Color != nil ||
 		request.Workdir != nil || request.Project != nil || request.Writable != nil {
-		t.Errorf("the board form sent as it opened saves %v", request)
+		t.Errorf("unchanged board form produced non-empty updates: %v", request)
 	}
 	values["description"] = "Plan the release"
 	if boardChanges(b, values, request); request.GetDescription() != "Plan the release" || request.Name != nil {
-		t.Errorf("a changed description saves %v, want the typed description alone", request)
+		t.Errorf("changed description produced %v, want only description updated", request)
 	}
 }

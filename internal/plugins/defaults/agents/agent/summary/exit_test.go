@@ -14,7 +14,7 @@ func TestExitLines(t *testing.T) {
 	visit := Visit{ID: "3f2a9c41", Title: "Fix the login bug", Profile: "work", Lasted: 12*time.Minute + 5*time.Second + 400*time.Millisecond,
 		Messages: 42, Mine: 6, Calls: 17, Spent: Spent{Tokens: 1_234_567, Cost: 0.4215}, Tally: tally}
 	want := []string{
-		"To come back to this session, type /resume 3f2a9c41 in icebath, or run:",
+		"To resume this session, type /resume 3f2a9c41 in icebath, or run:",
 		"  icebath -p work --resume 3f2a9c41",
 		`  icebath -p work -c "Fix the login bug"`,
 		"",
@@ -29,10 +29,10 @@ func TestExitLines(t *testing.T) {
 	if got := visit.Lines(); !slices.Equal(got, want) {
 		t.Fatalf("got\n%q\nwant\n%q", got, want)
 	}
-	// A session of the profile icebath was started on, with no title, a message alone and nothing spent, says only what is so
+	// A bare session on the default profile with no title or usage omits empty fields.
 	bare := Visit{ID: "abc", Lasted: 300 * time.Millisecond, Messages: 1, Mine: 1}
 	want = []string{
-		"To come back to this session, type /resume abc in icebath, or run:",
+		"To resume this session, type /resume abc in icebath, or run:",
 		"  icebath --resume abc",
 		"",
 		"Session:  abc",

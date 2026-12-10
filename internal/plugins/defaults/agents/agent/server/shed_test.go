@@ -11,11 +11,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The carrier key of the shedding wire of the test
+// shedKey is the test carrier key used to verify checkpoint shedding.
 const shedKey = "test-wire"
 
-// shedding is a wire whose replies keep, under its carrier key, one item a line, of which a line that starts checkpoint: is a checkpoint of
-// the provider's own compaction
+// shedding implements a mock transport carrier that strips "checkpoint:" lines.
 type shedding struct{}
 
 func (shedding) Factories() map[provider.APIMode]provider.Factory { return nil }
@@ -39,8 +38,7 @@ func (shedding) Shed(key string, _, carrier []byte) ([]byte, bool) {
 	return []byte(strings.Join(kept, "\n")), true
 }
 
-// A reply stored with a checkpoint of the provider's own compaction sheds the checkpoints the older replies of the session keep, each of
-// their other items kept, and leaves itself whole. A reply without a checkpoint and a message of the user shed nothing
+// Verify that storing an assistant reply with a checkpoint strips older checkpoints while keeping other carrier data, and ignores user messages.
 func TestANewerCheckpointShedsTheOlderOnes(t *testing.T) {
 	rig := ledgered(t, false)
 	r := rig.run(t)
@@ -69,13 +67,13 @@ func TestANewerCheckpointShedsTheOlderOnes(t *testing.T) {
 		return out
 	}
 	stored(reply("reasoning:one", "checkpoint:one"))
-	stored(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "go on", Carriers: map[string][]byte{shedKey: []byte("checkpoint:user")}})
+	stored(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "continue", Carriers: map[string][]byte{shedKey: []byte("checkpoint:user")}})
 	stored(reply("reasoning:two"))
 	if got, want := carried(), []string{"reasoning:one\ncheckpoint:one", "reasoning:two"}; !slices.Equal(got, want) {
-		t.Fatalf("before a newer checkpoint the replies keep %q, want %q", got, want)
+		t.Fatalf("before newer checkpoint: carriers = %q, want %q", got, want)
 	}
 	stored(reply("reasoning:three", "checkpoint:three"))
 	if got, want := carried(), []string{"reasoning:one", "reasoning:two", "reasoning:three\ncheckpoint:three"}; !slices.Equal(got, want) {
-		t.Fatalf("after a newer checkpoint the replies keep %q, want %q", got, want)
+		t.Fatalf("after newer checkpoint: carriers = %q, want %q", got, want)
 	}
 }

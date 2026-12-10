@@ -5,10 +5,7 @@ import (
 	"testing"
 )
 
-// TestTextRowsAreSafeToDraw checks the rows every tool view and the kept full output draw. Escape sequences go, each line keeps the
-// text after its last carriage return, and the control characters that ansi.Strip keeps go too: the bell, a backspace, DEL and C1
-// controls. A byte that is not UTF-8 becomes U+FFFD, tabs become spaces, trailing spaces go, and rows that are blank at both ends are
-// dropped. Bidi embedding, override and isolate controls and hidden TAG characters go, and a flag written as an emoji tag sequence stays.
+// TestTextRowsAreSafeToDraw verifies that Text strips ANSI escapes, control characters, bidi controls, and hidden TAG runes while preserving emoji tag sequences.
 func TestTextRowsAreSafeToDraw(t *testing.T) {
 	for _, c := range []struct {
 		in   string
@@ -31,7 +28,7 @@ func TestTextRowsAreSafeToDraw(t *testing.T) {
 		{"flag \U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F", []string{"flag \U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"}},
 	} {
 		if got := Text(c.in); !slices.Equal(got, c.want) {
-			t.Errorf("%q gives the rows %q, want %q", c.in, got, c.want)
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

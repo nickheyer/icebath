@@ -49,9 +49,9 @@ var (
 
 // LineServiceClient is a client for the icebath.plugins.lines.v1.LineService service.
 type LineServiceClient interface {
-	// Runs the line, each piece of output told as it comes and how it ended last. Ending the call stops it
+	// Runs a shell command, streaming output chunks followed by the final record; cancelling the stream stops the process.
 	Run(context.Context, *v1.RunRequest) (LineServiceRunClientStream, error)
-	// Lines run in the session, oldest first
+	// Lists shell commands run in the session in chronological order.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 }
 
@@ -83,9 +83,9 @@ func (s LineServiceRunClientStream) Close() error {
 
 // LineServiceHandler is an implementation of the icebath.plugins.lines.v1.LineService service.
 type LineServiceHandler interface {
-	// Runs the line, each piece of output told as it comes and how it ended last. Ending the call stops it
+	// Runs a shell command, streaming output chunks followed by the final record; cancelling the stream stops the process.
 	Run(context.Context, *v1.RunRequest, LineServiceRunServerStream) error
-	// Lines run in the session, oldest first
+	// Lists shell commands run in the session in chronological order.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 }
 

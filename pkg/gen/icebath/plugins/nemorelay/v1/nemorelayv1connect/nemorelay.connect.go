@@ -103,21 +103,21 @@ var (
 
 // NemoRelayServiceClient is a client for the icebath.plugins.nemorelay.v1.NemoRelayService service.
 type NemoRelayServiceClient interface {
-	// How NeMo Relay stands for the profile: on or off, its runtime, its plugins, what it did and what went wrong
+	// Returns NeMo Relay status, runtime state, loaded plugins, counters, and recent failures for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Turns NeMo Relay on for the profile, its runtime installed and started first with each step said, or off
+	// Enables or disables NeMo Relay for a profile, streaming installation and startup steps.
 	Switch(context.Context, *v1.SwitchRequest) (NemoRelayServiceSwitchClientStream, error)
-	// The profile's plugins file and what NeMo Relay finds of it
+	// Returns the profile's plugins configuration file and validation results.
 	Plugins(context.Context, *v1.ProfileRequest) (*v1.PluginsResponse, error)
-	// Writes the profile's plugins file once NeMo Relay read the text without an error, or only reads it
+	// Validates and optionally writes the profile's plugins configuration file.
 	Save(context.Context, *v1.SaveRequest) (*v1.PluginsResponse, error)
-	// Keeps a plugin of the file off for the profile, or lets it run again
+	// Toggles whether a plugin from the configuration file is disabled for the profile.
 	Keep(context.Context, *v1.KeepRequest) (*v1.StatusResponse, error)
-	// Starts the profile's runtime again from the first step
+	// Restarts the profile's NeMo Relay runtime.
 	Restart(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Installs the runtime again from its pins, each step said
+	// Reinstalls the runtime from pinned dependencies, streaming progress steps.
 	Reinstall(context.Context, *v1.ProfileRequest) (NemoRelayServiceReinstallClientStream, error)
-	// The end of the log of the profile's runtime
+	// Returns trailing lines from the profile runtime's log file.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
 }
 
@@ -172,21 +172,21 @@ func (s NemoRelayServiceReinstallClientStream) Close() error {
 // NemoRelayServiceHandler is an implementation of the icebath.plugins.nemorelay.v1.NemoRelayService
 // service.
 type NemoRelayServiceHandler interface {
-	// How NeMo Relay stands for the profile: on or off, its runtime, its plugins, what it did and what went wrong
+	// Returns NeMo Relay status, runtime state, loaded plugins, counters, and recent failures for a profile.
 	Status(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Turns NeMo Relay on for the profile, its runtime installed and started first with each step said, or off
+	// Enables or disables NeMo Relay for a profile, streaming installation and startup steps.
 	Switch(context.Context, *v1.SwitchRequest, NemoRelayServiceSwitchServerStream) error
-	// The profile's plugins file and what NeMo Relay finds of it
+	// Returns the profile's plugins configuration file and validation results.
 	Plugins(context.Context, *v1.ProfileRequest) (*v1.PluginsResponse, error)
-	// Writes the profile's plugins file once NeMo Relay read the text without an error, or only reads it
+	// Validates and optionally writes the profile's plugins configuration file.
 	Save(context.Context, *v1.SaveRequest) (*v1.PluginsResponse, error)
-	// Keeps a plugin of the file off for the profile, or lets it run again
+	// Toggles whether a plugin from the configuration file is disabled for the profile.
 	Keep(context.Context, *v1.KeepRequest) (*v1.StatusResponse, error)
-	// Starts the profile's runtime again from the first step
+	// Restarts the profile's NeMo Relay runtime.
 	Restart(context.Context, *v1.ProfileRequest) (*v1.StatusResponse, error)
-	// Installs the runtime again from its pins, each step said
+	// Reinstalls the runtime from pinned dependencies, streaming progress steps.
 	Reinstall(context.Context, *v1.ProfileRequest, NemoRelayServiceReinstallServerStream) error
-	// The end of the log of the profile's runtime
+	// Returns trailing lines from the profile runtime's log file.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
 }
 

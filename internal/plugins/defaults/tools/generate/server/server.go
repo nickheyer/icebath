@@ -29,7 +29,7 @@ func (s *service) Mount(services *connect.Server) {
 	generatev1connect.RegisterGenerateServiceHandler(services, s)
 }
 
-// Kind a request names, pictures unless it names videos
+// kind converts a proto Kind enum to generation.Kind, defaulting to images.
 func kind(k generatev1.Kind) generation.Kind {
 	if k == generatev1.Kind_KIND_VIDEO {
 		return generation.Video
@@ -82,15 +82,14 @@ func (s *service) List(ctx context.Context, request *generatev1.ListRequest) (*g
 	return response, nil
 }
 
-// The providers of a profile as one list read the services' accounts from: of each kind, the first provider of the profile in the order
-// they are listed, and the name a kind is shown by when the profile has none
+// accounts indexes the first configured provider instance per provider kind for a profile.
 type accounts struct {
 	providers *provider.Registry
 	first     map[string]provider.Instance
 	titles    map[string]string
 }
 
-// The providers of the profile, read once for every service a list shows
+// accounts builds an accounts lookup for cfg.
 func (s *service) accounts(cfg *config.Config) *accounts {
 	a := &accounts{providers: s.providers, first: map[string]provider.Instance{}, titles: map[string]string{}}
 	for _, instance := range s.providers.Instances(cfg) {
@@ -101,7 +100,7 @@ func (s *service) accounts(cfg *config.Config) *accounts {
 	return a
 }
 
-// The provider of the profile whose account a service uses, the first of its kinds the profile has. The kind a user adds when it has none
+// of populates entry's provider fields from the first matching configured provider instance or spec display name.
 func (a *accounts) of(svc generation.Service, entry *generatev1.Service) {
 	kinds := svc.Setup.Providers
 	if len(kinds) == 0 {
@@ -132,7 +131,7 @@ func (s *service) Models(ctx context.Context, request *generatev1.ModelsRequest)
 	k := kind(request.GetKind())
 	svc, ok := s.services.Service(cfg, k, request.GetService())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "No image or video service is called “"+request.GetService()+"”.")
+		return nil, connect.NewError(connect.CodeNotFound, `Unknown image or video service "`+request.GetService()+`".`)
 	}
 	var models []generation.Model
 	response := &generatev1.ModelsResponse{}
@@ -176,9 +175,9 @@ func (s *service) Videos(ctx context.Context, request *generatev1.VideosRequest)
 	if err := generation.SetVideos(cfg, request.GetOn()); err != nil {
 		return nil, err
 	}
-	note := "Videos are off now, so the agent can't make them."
+	note := "Video generation disabled."
 	if request.GetOn() {
-		note = "Videos are on now, so the agent can make them."
+		note = "Video generation enabled."
 	}
 	return &generatev1.ChooseResponse{Note: note}, nil
 }

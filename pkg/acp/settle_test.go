@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// A handler that takes its time over each notification and keeps them in the order they were handed over
+// slow delays notification handling to test Settle ordering.
 type slow struct {
 	mu   sync.Mutex
 	took []string
@@ -32,7 +32,7 @@ func (s *slow) seen() string {
 }
 
 func TestWhatWasToldBeforeAnAnswerIsSettled(t *testing.T) {
-	// The other end tells three things and then answers: the answer is read at once, and settling waits for the three
+	// Peer sends three notifications before replying, so Settle must wait for all three.
 	toUs, fromThem := io.Pipe()
 	toThem, fromUs := io.Pipe()
 	handler := &slow{}
@@ -54,11 +54,11 @@ func TestWhatWasToldBeforeAnAnswerIsSettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := conn.Settle(context.Background()); err != nil || handler.seen() != "one,two,three" {
-		t.Errorf("after settling %q was handed over, %v", handler.seen(), err)
+		t.Errorf("after Settle: got %q, err=%v; want %q", handler.seen(), err, "one,two,three")
 	}
-	// With nothing told there is nothing to wait for, and a context that is done ends the wait
+	// Settle returns immediately when idle and respects context cancellation.
 	if err := conn.Settle(context.Background()); err != nil {
-		t.Errorf("settling with nothing told gave %v", err)
+		t.Errorf("idle Settle returned %v", err)
 	}
 	io.WriteString(fromThem, `{"jsonrpc":"2.0","method":"four"}`+"\n"+`{"jsonrpc":"2.0","method":"five"}`+"\n")
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
@@ -72,19 +72,19 @@ func TestWhatWasToldBeforeAnAnswerIsSettled(t *testing.T) {
 	short, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
 	if err := conn.Settle(short); err == nil {
-		t.Error("a wait given up went on to its end")
+		t.Error("expected error when Settle context is canceled")
 	}
-	// What the other end told last is still handed over once its stream ends
+	// Remaining notifications are flushed before Serve exits on EOF.
 	fromThem.Close()
 	select {
 	case <-conn.Done():
 	case <-time.After(10 * time.Second):
-		t.Fatal("the connection never ended")
+		t.Fatal("timed out waiting for Serve to exit")
 	}
 	if handler.seen() != "one,two,three,four,five" {
-		t.Errorf("by the end of the stream %q was handed over", handler.seen())
+		t.Errorf("after EOF: got %q, want %q", handler.seen(), "one,two,three,four,five")
 	}
 	if err := conn.Settle(context.Background()); err != nil {
-		t.Errorf("settling a connection that ended gave %v", err)
+		t.Errorf("post-close Settle returned %v", err)
 	}
 }

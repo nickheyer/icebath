@@ -1,46 +1,45 @@
 package config
 
-// Settings each profile has for the summaries of its Microsoft Teams meetings. The app registration Graph is reached with, the address
-// Microsoft posts to and the subscriptions' upkeep are the settings of Microsoft Graph, one for every feature of the profile
+// Profile settings for Microsoft Teams meeting summaries.
+// Graph app credentials, webhook URL, and subscription settings live under Microsoft Graph.
 const (
 	Key = "teams_pipeline"
-	// Meetings are summarized as Microsoft tells of their transcripts
+	// Enable automatic Teams meeting summarization.
 	Enabled = Key + ".enabled"
-	// What of the meetings Microsoft tells of
+	// Microsoft Graph meeting resources to subscribe to.
 	Resources = Key + ".resources"
-	// When a transcript is wanted: whether one is required, whether a recording stands in for none, how short counts as none, how long
-	// to wait for one, and how many tries a job gets
+	// Transcript retrieval, recording fallback, and retry behavior.
 	TranscriptRequired = Key + ".transcript_required"
 	RecordingFallback  = Key + ".recording_fallback"
 	TranscriptMinChars = Key + ".transcript_min_chars"
 	TranscriptWait     = Key + ".transcript_wait"
 	Retries            = Key + ".retries"
-	// Places a summary goes, as the deliveries of scheduled jobs name them
+	// Scheduled-job delivery destinations for summaries.
 	Deliver = Key + ".deliver"
-	// Posting through Microsoft Graph as a person: their token, and the chat or the channel of a team
+	// User-delegated Microsoft Graph token and target chat or team channel.
 	GraphToken   = Key + ".graph_token"
 	TeamsChat    = Key + ".teams_chat"
 	TeamsTeam    = Key + ".teams_team"
 	TeamsChannel = Key + ".teams_channel"
-	// A Notion database each summary becomes a page of, and the names of its properties
+	// Notion database ID and property mappings for summary pages.
 	NotionDatabase = Key + ".notion_database"
 	NotionTitle    = Key + ".notion_title"
 	NotionSummary  = Key + ".notion_summary"
 	NotionMeeting  = Key + ".notion_meeting"
-	// A Linear team each summary becomes an issue of
+	// Linear team ID for creating summary issues.
 	LinearTeam = Key + ".linear_team"
-	// Jobs kept
+	// Maximum number of finished jobs to retain.
 	Keep = Key + ".keep"
 )
 
-// Resources of Graph a subscription may be of
+// Microsoft Graph subscription resource paths for Teams meetings.
 const (
 	Transcripts = "communications/onlineMeetings/getAllTranscripts"
 	Recordings  = "communications/onlineMeetings/getAllRecordings"
 	CallRecords = "communications/callRecords"
 )
 
-// Variables of the secrets the sinks of Notion and Linear take
+// Environment/secret variable names for Notion and Linear sinks.
 const (
 	NotionKey = "NOTION_API_KEY"
 	LinearKey = "LINEAR_API_KEY"

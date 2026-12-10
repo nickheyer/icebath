@@ -1,5 +1,5 @@
-// Package pattern compiles the regular expressions tokenizers cut text with, written for Oniguruma (Hugging Face tokenizers) or for
-// Rust's fancy-regex (tiktoken, tekken.json, llama.cpp), into what regexp2 runs with the same matches
+// Package pattern translates Oniguruma (Hugging Face) and fancy-regex (tiktoken, tekken.json, llama.cpp)
+// regexes into regexp2 patterns.
 package pattern
 
 import (
@@ -12,18 +12,17 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// Syntax an expression is written in
+// Dialect selects the source regex dialect.
 type Dialect int
 
 const (
-	// Oniguruma as Hugging Face tokenizers compiles it: ^ and $ at the ends of lines, \h a hex digit, POSIX brackets and class
-	// intersections
+	// Oniguruma enables multiline ^/$ anchors, \h, POSIX character classes, and class intersections.
 	Oniguruma Dialect = iota
-	// Rust's fancy-regex: ^ and $ at the ends of the whole text
+	// Fancy matches Rust fancy-regex semantics (^/$ anchored to start/end of input).
 	Fancy
 )
 
-// Expression compiled for regexp2
+// Compile translates expr in dialect and compiles it with regexp2.
 func Compile(expr string, dialect Dialect) (*regexp2.Regexp, error) {
 	translated, err := Translate(expr, dialect)
 	if err != nil {
@@ -35,12 +34,12 @@ func Compile(expr string, dialect Dialect) (*regexp2.Regexp, error) {
 	}
 	re, err := regexp2.Compile(translated, options)
 	if err != nil {
-		return nil, fmt.Errorf("pattern: %q does not compile: %w", expr, err)
+		return nil, fmt.Errorf("pattern: failed to compile %q: %w", expr, err)
 	}
 	return re, nil
 }
 
-// Byte ranges of every match of the expression in s, in order and without overlap
+// Find returns ordered, non-overlapping [start, end] byte match ranges for re in s.
 func Find(re *regexp2.Regexp, s string) ([][2]int, error) {
 	found, err := re.FindAllStringIndex(s, -1)
 	if err != nil {
@@ -53,7 +52,7 @@ func Find(re *regexp2.Regexp, s string) ([][2]int, error) {
 	return out, nil
 }
 
-// Classes of Unicode regular expressions spelled out, as both dialects read them
+// Unicode regex character class expansions shared across dialects.
 const (
 	wordSet = `\p{L}\p{M}\p{Nd}\p{Pc}`
 	hexSet  = `0-9a-fA-F`
@@ -65,7 +64,7 @@ var posixSets = map[string]string{
 	"print": `^\p{Cc}\p{Cn}\p{Cs}`, "ascii": `\x00-\x7F`,
 }
 
-// Long names of Unicode categories both dialects take, by the short name regexp2 knows
+// longNames maps long Unicode category names to regexp2 short category codes.
 var longNames = map[string]string{
 	"Letter": "L", "Lowercase_Letter": "Ll", "Uppercase_Letter": "Lu", "Titlecase_Letter": "Lt", "Modifier_Letter": "Lm",
 	"Other_Letter": "Lo", "Mark": "M", "Nonspacing_Mark": "Mn", "Spacing_Mark": "Mc", "Enclosing_Mark": "Me", "Number": "N",
@@ -76,7 +75,7 @@ var longNames = map[string]string{
 	"Format": "Cf", "Private_Use": "Co", "Unassigned": "Cn", "Surrogate": "Cs",
 }
 
-// Length of the atom that starts at i: an escape with its braces, a class, or one rune
+// atomLen returns the byte length of the regex atom (escape, character class, or single rune) at expr[i:].
 func atomLen(expr string, i int) int {
 	switch expr[i] {
 	case '\\':
@@ -126,7 +125,7 @@ func isHex(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
-// An escape as regexp2 reads it: \x{...} as the rune it names, \pL with braces, long category names short
+// escape converts \x{...}, \pL, and long Unicode category escapes into regexp2 syntax.
 func escape(part string) string {
 	switch {
 	case strings.HasPrefix(part, `\x{`) && strings.HasSuffix(part, "}"):
@@ -154,7 +153,7 @@ func escape(part string) string {
 	return part
 }
 
-// Rune an escape stands for alone, such as \x41, é, \x{17F}, \n or \-; -1 for an escape of a set
+// single decodes a single-character escape sequence, or returns -1 for class/multi-character escapes.
 func single(part string) rune {
 	if len(part) < 2 || part[0] != '\\' {
 		return -1
@@ -192,7 +191,7 @@ func single(part string) rune {
 	return -1
 }
 
-// A rune as an expression matching it alone
+// literal escapes r so it matches only itself in a regex or character class.
 func literal(r rune) string {
 	if r < 128 && strings.ContainsRune(`\.+*?()|[]{}^$#&-~ `, r) {
 		return `\` + string(r)
@@ -203,7 +202,7 @@ func literal(r rune) string {
 	return string(r)
 }
 
-// Every rune the rune matches when case is ignored, itself first, as Unicode's simple case folding pairs them
+// folds returns r followed by all runes equivalent to r under Unicode simple case folding.
 func folds(r rune) []rune {
 	out := []rune{r}
 	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
@@ -212,8 +211,7 @@ func folds(r rune) []rune {
 	return out
 }
 
-// A class as regexp2 reads it: Oniguruma's \w \h, POSIX brackets and intersections with a negated class spelled out, letters given every
-// case when case is ignored
+// translateClass converts a character class to regexp2 syntax, expanding \w/\h, POSIX brackets, intersections, and case folds.
 func translateClass(cls string, fold bool) (string, error) {
 	body := cls[1 : len(cls)-1]
 	negated := strings.HasPrefix(body, "^")
@@ -233,7 +231,7 @@ func translateClass(cls string, fold bool) (string, error) {
 				items.WriteString(hexSet)
 			case 'W', 'H':
 				if complement != "" {
-					return "", fmt.Errorf("pattern: class %s negates two sets at once", cls)
+					return "", fmt.Errorf("pattern: class %s cannot negate two sets", cls)
 				}
 				complement = map[byte]string{'W': wordSet, 'H': hexSet}[body[i+1]]
 			default:
@@ -248,16 +246,16 @@ func translateClass(cls string, fold bool) (string, error) {
 		case strings.HasPrefix(body[i:], "[:"):
 			end := strings.Index(body[i:], ":]")
 			if end < 0 {
-				return "", fmt.Errorf("pattern: class %s has an unclosed bracket name", cls)
+				return "", fmt.Errorf("pattern: class %s has an unclosed POSIX bracket", cls)
 			}
 			name := body[i+2 : i+end]
 			set, ok := posixSets[strings.TrimPrefix(name, "^")]
 			if !ok {
-				return "", fmt.Errorf("pattern: class %s uses the unknown bracket set %q", cls, name)
+				return "", fmt.Errorf("pattern: class %s uses unknown POSIX class %q", cls, name)
 			}
 			if strings.HasPrefix(name, "^") || strings.HasPrefix(set, "^") {
 				if complement != "" {
-					return "", fmt.Errorf("pattern: class %s negates two sets at once", cls)
+					return "", fmt.Errorf("pattern: class %s cannot negate two sets", cls)
 				}
 				complement = strings.TrimPrefix(set, "^")
 			} else {
@@ -272,12 +270,12 @@ func translateClass(cls string, fold bool) (string, error) {
 				return "", err
 			}
 			if i+2+n != len(body) || minus != "" || strings.Contains(inner, "-[") {
-				return "", fmt.Errorf("pattern: class %s intersects more than one negated class", cls)
+				return "", fmt.Errorf("pattern: class %s cannot intersect multiple negated classes", cls)
 			}
 			minus = "[" + inner[2:]
 			i += 2 + n
 		case strings.HasPrefix(body[i:], "&&"):
-			return "", fmt.Errorf("pattern: class %s intersects with something other than a negated class", cls)
+			return "", fmt.Errorf("pattern: class %s can only intersect with a negated class", cls)
 		case body[i] == '[':
 			n := atomLen(body, i)
 			inner, err := translateClass(body[i:i+n], fold)
@@ -337,7 +335,7 @@ func translateClass(cls string, fold bool) (string, error) {
 		return out + "]", nil
 	}
 	if minus != "" {
-		return "", fmt.Errorf("pattern: class %s both negates a set and intersects", cls)
+		return "", fmt.Errorf("pattern: class %s cannot both negate a set and intersect", cls)
 	}
 	rest := "[" + complement + "]"
 	if set != "" {
@@ -349,7 +347,7 @@ func translateClass(cls string, fold bool) (string, error) {
 	return `[\s\S-` + rest + "]", nil
 }
 
-// Length of a counted repetition such as {2,5} at the head of s, zero when s opens none
+// intervalLen returns the byte length of a counted repetition like {2,5} at the start of s, or 0 if invalid.
 func intervalLen(s string) int {
 	i := 1
 	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == ',') {
@@ -361,14 +359,13 @@ func intervalLen(s string) int {
 	return 0
 }
 
-// One open group: where it starts in the output and whether case is ignored inside it
+// group tracks the output start offset and active case-folding state for an open parenthesized group.
 type group struct {
 	start int
 	fold  bool
 }
 
-// The expression in the syntax regexp2 compiles: possessive quantifiers as atomic groups, ignored case spelled out as classes of every case
-// Unicode folds together, and for Rust's syntax $ at the end of the text
+// Translate converts expr from dialect into regexp2 syntax (expanding possessive quantifiers, inline (?i) case folding, and Fancy $).
 func Translate(expr string, dialect Dialect) (string, error) {
 	var out strings.Builder
 	var groups []group

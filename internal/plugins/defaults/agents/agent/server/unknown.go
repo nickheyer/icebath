@@ -8,9 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Answer to a slash word no command has: the nearest names among the commands of the session's profile, its quick commands among them,
-// those of the project the session works in in the folder, and those the window that sent it answers itself, when some are near enough to
-// be what was meant
+// unknownCommand builds an unrecognized slash command message with near matches across profile, quick, project, and client commands.
 func (a *Agent) unknownCommand(settings *config.Config, folder, word string, answered []string) string {
 	var known []string
 	for _, command := range a.slash.Commands(settings) {

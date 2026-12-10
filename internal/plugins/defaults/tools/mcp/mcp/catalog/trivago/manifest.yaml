@@ -6,7 +6,7 @@ name: trivago
 description: 'trivago hotel search: compare prices by city and dates.'
 source: https://mcp.trivago.com/mcp
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). No authentication required (verified live:
 # initialize succeeds anonymously).
 
@@ -18,4 +18,5 @@ auth:
   type: none
 
 post_install: >-
-  It only searches. You book on the sites it links to, never in the chat.
+  trivago only searches hotels. Complete bookings on the linked partner
+  sites, never in chat.

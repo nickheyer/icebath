@@ -17,44 +17,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// importJobs returns a job for each agent importer on the server, with the place where that agent keeps its sessions, then a job for a
-// session file from any of those agents, then the job that restores an icebath backup
+// importJobs builds import job entries for each registered agent importer, generic file import, and JSONL backup restore.
 func (s *storage) importJobs() []*job {
 	var jobs []*job
 	var titles []string
 	for _, importer := range s.importers {
 		titles = append(titles, importer.GetTitle())
-		jobs = append(jobs, &job{title: importer.GetTitle(), about: "Copy a conversation " + importer.GetTitle() + " keeps " + sessions.Kept(importer) +
-			" into icebath", verb: "choose", run: func(*cards.List) tea.Cmd { return s.discover(importer) }})
+		jobs = append(jobs, &job{title: importer.GetTitle(), about: "Import conversations stored by " + importer.GetTitle() + " " + sessions.Kept(importer),
+			verb: "choose", run: func(*cards.List) tea.Cmd { return s.discover(importer) }})
 	}
 	if len(titles) > 0 {
-		jobs = append(jobs, &job{title: "File", about: "Copy a conversation from a " + strs.Or(titles) + " session file",
+		jobs = append(jobs, &job{title: "File", about: "Import a conversation from a " + strs.Or(titles) + " session file",
 			verb: "choose", run: func(*cards.List) tea.Cmd { return s.fromFile() }})
 	}
 	return append(jobs, &job{title: "Backup", about: "Restore sessions from an icebath JSONL export into this profile", verb: "choose",
 		run: func(*cards.List) tea.Cmd { return s.fromBackup() }})
 }
 
-// discover lists the conversations that the agent kept, newest first, and imports the conversation that the user picks
+// discover lists importable sessions from importer and imports the user's selection.
 func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 	title := importer.GetTitle()
-	s.hub.Busy("Looking for " + title + " sessions...")
+	s.hub.Busy("Searching for " + title + " sessions...")
 	return tui.Call(s.hub, func() (*sessionsv1.ImportableResponse, error) {
 		return s.service.Importable(s.kit.Env.Ctx, &sessionsv1.ImportableRequest{Importer: importer.GetName(), Profile: s.profile})
 	}, func(found *sessionsv1.ImportableResponse) tea.Cmd {
 		s.hub.Quiet()
 		conversations := found.GetSessions()
 		if len(conversations) == 0 {
-			return s.hub.Fail("There are no " + title + " sessions in " + fsx.Tilde(found.GetFolder()) + ".")
+			return s.hub.Fail("No " + title + " sessions found in " + fsx.Tilde(found.GetFolder()) + ".")
 		}
-		return s.kit.PickFrom(s.hub, title, []string{"icebath only reads these files and never changes them."}, "Import",
+		return s.kit.PickFrom(s.hub, title, []string{"icebath only reads these files and never modifies them."}, "Import",
 			importChoices(conversations), "", func(choice tui.Choice) tea.Cmd { return s.adopt(choice.ID, importer.GetName()) })
 	})
 }
 
-// importChoices returns a choice for each conversation another agent kept: its title, or its file name without the extension, then when
-// it changed, the folder it worked in and its message count. The title, the file name and the folder come from a file another agent
-// wrote, so each shows as one line that is safe to draw, as the sessions import command prints them. The choice keeps the path as it is.
+// importChoices formats discovered sessions into sanitized picker choices while keeping raw paths as IDs.
 func importChoices(conversations []*sessionsv1.Importable) []tui.Choice {
 	choices := make([]tui.Choice, len(conversations))
 	for i, f := range conversations {
@@ -69,17 +66,15 @@ func importChoices(conversations []*sessionsv1.Importable) []tui.Choice {
 	return choices
 }
 
-// fromFile asks for the path to another agent's session file and imports it. When the path does not identify the agent, adopt asks which
-// agent made the file
+// fromFile prompts for a session file path and imports it.
 func (s *storage) fromFile() tea.Cmd {
-	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A session file from another agent."}
+	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "Path to a session file from another agent."}
 	return s.kit.Ask(s.hub, "Import a file", field, "Import", func(text string) tea.Cmd {
 		return s.adopt(s.path(text), "")
 	})
 }
 
-// adopt stores the file conversation as a new profile session, unless the profile imported it before, then opens that session. When the
-// file path does not identify exactly one agent, adopt first asks which agent made the file
+// adopt imports path using importer (prompting to disambiguate if needed) and opens the resulting session.
 func (s *storage) adopt(path, importer string) tea.Cmd {
 	s.hub.Busy("Importing...")
 	return tui.Call(s.hub, func() (*sessionsv1.AdoptResponse, error) {
@@ -89,31 +84,29 @@ func (s *storage) adopt(path, importer string) tea.Cmd {
 		if choices := adopted.GetChoices(); len(choices) > 0 {
 			picks := make([]tui.Choice, len(choices))
 			for i, choice := range choices {
-				picks[i] = tui.Choice{ID: choice.GetName(), Title: choice.GetTitle(), Detail: strs.Capital("keeps its sessions " + sessions.Kept(choice))}
+				picks[i] = tui.Choice{ID: choice.GetName(), Title: choice.GetTitle(), Detail: strs.Capital("stores sessions " + sessions.Kept(choice))}
 			}
-			return s.kit.Pick(s.hub, "Which agent made it?", "Import", picks, "", func(choice tui.Choice) tea.Cmd { return s.adopt(path, choice.ID) })
+			return s.kit.Pick(s.hub, "Which agent created this file?", "Import", picks, "", func(choice tui.Choice) tea.Cmd { return s.adopt(path, choice.ID) })
 		}
-		note := "Imported the " + adopted.GetTitle() + " session."
+		note := "Imported session " + adopted.GetTitle() + "."
 		if adopted.GetBefore() {
-			note = "This " + adopted.GetTitle() + " session was imported before."
+			note = "Session " + adopted.GetTitle() + " was already imported."
 		}
 		return tea.Batch(s.hub.Leave(), s.kit.WM.Toast(note, wm.Success, wm.DefaultToastTTL),
 			s.kit.OpenSession(adopted.GetProfile(), adopted.GetSessionId()), s.load())
 	})
 }
 
-// fromBackup asks for an icebath JSONL export, then restores on a job page each session from the export that the store lacks, into the
-// page profile
+// fromBackup prompts for an icebath JSONL export path and restores missing sessions into the current profile.
 func (s *storage) fromBackup() tea.Cmd {
-	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "An icebath JSONL export."}
+	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "Path to an icebath JSONL export."}
 	return s.kit.Ask(s.hub, "Restore a backup", field, "Restore", func(text string) tea.Cmd {
 		request := &sessionsv1.RestoreRequest{Path: s.path(text), Profile: s.profile}
 		return s.kit.Job(s.hub, "Restoring", func(out tui.Output) tui.Outcome { return s.restore(request, out) }, s.load)
 	})
 }
 
-// restore restores the sessions in the export that the store lacks and writes each line and status of the restore to out. A line and a
-// status can quote a session title or id from the export file, so each is made safe to draw first.
+// restore streams backup restore progress to out, sanitizing control characters from untrusted file lines and statuses.
 func (s *storage) restore(request *sessionsv1.RestoreRequest, out tui.Output) tui.Outcome {
 	stream, err := s.service.Restore(s.kit.Env.Ctx, request)
 	if err != nil {

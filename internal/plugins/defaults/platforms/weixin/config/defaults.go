@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Weixin has: group chats, and people known by the ids the iLink service gives them
+// Shape defines Weixin access rules: group chats and iLink user IDs.
 var Shape = access.Shape{Env: "WEIXIN", Groups: true, ID: "an iLink user ID"}
 
 func Register(cfg *config.Config) {

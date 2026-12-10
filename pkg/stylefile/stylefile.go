@@ -1,6 +1,4 @@
-// Package stylefile reads style files, the YAML files that users and extensions ship to change how icebath looks. A style file starts
-// from a built-in style and sets colors, ring colors, glyphs, greetings and banner art over it. Parse checks the whole format and draws
-// nothing, so a server, a command and a window all refuse a bad file the same way.
+// Package stylefile parses and validates YAML style files used to customize icebath colors, glyphs, greetings, and banners.
 package stylefile
 
 import (
@@ -17,51 +15,50 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File is a style file that Parse read and found valid
+// File represents a validated style file parsed by Parse.
 type File struct {
-	// The name the style goes by, in lower case
+	// Name is the lowercased style name.
 	Name string
-	// A few words on how the style looks. Empty when the file leaves about out
+	// About is a short description of the style, or empty if omitted.
 	About string
-	// The built-in style the file starts from, in lower case. DefaultName when the file leaves base out
+	// Base is the lowercased built-in style name to inherit from, defaulting to DefaultName.
 	Base string
-	// The colors the file sets, keyed by part. A part the file leaves out keeps the color from its base
+	// Colors maps overridden part names to their RGB values.
 	Colors map[string]RGB
-	// Ring colors in order. Empty when the file keeps the ring from its base
+	// Ring lists custom ring colors in order, or is empty to inherit from Base.
 	Ring []RGB
-	// The glyphs the file sets, keyed by glyph name
+	// Glyphs maps glyph names to their parsed definitions.
 	Glyphs map[string]Glyph
-	// The line over the banner in a new session and the line written as icebath quits, trimmed
+	// Welcome and Goodbye are the trimmed session startup and exit messages.
 	Welcome, Goodbye string
-	// Banner art in text, the wide art and the stacked art, with blank lines at either end trimmed
+	// Logo and Hero are the wide and stacked banner strings with leading and trailing blank lines removed.
 	Logo, Hero string
-	// The keys the file sets that the format does not have. Parse leaves them out, and a check for an author warns about them
+	// Unread records unrecognized keys ignored during parsing so validation can warn about them.
 	Unread []Unread
 }
 
-// Glyph is one glyph a style file sets, in the field its shape uses
+// Glyph represents a single glyph override stored in the field matching its Shape.
 type Glyph struct {
 	Shape Shape
-	// The glyph for Text and Symbol
+	// Text is the string value for Text and Symbol shapes.
 	Text string
-	// The frames for Frames
+	// Frames lists animation frames for Frames shapes.
 	Frames []string
-	// The symbols for Ramp, Steps in all
+	// Symbols lists the Steps runes for Ramp shapes.
 	Symbols []rune
 }
 
-// Unread is a key in a style file that the format does not have
+// Unread describes an unrecognized key encountered while parsing a style file.
 type Unread struct {
-	// The key with the keys above it, such as colors.acent
+	// Key is the dotted key path, such as "colors.acent".
 	Key string
-	// Line number for the key
+	// Line is the 1-based YAML line number for Key.
 	Line int
-	// The keys the format has at the same place, written the same way, to suggest the one meant
+	// Known lists valid keys at the same nesting level to suggest corrections.
 	Known []string
 }
 
-// Error is why Parse refused a style file: a sentence for the user, and the line it is about. The line is zero when the sentence is
-// about the whole file.
+// Error reports a style-file validation failure with its user-facing message and 1-based line number (0 for file-level errors).
 type Error struct {
 	Line int
 	Text string
@@ -71,7 +68,7 @@ func (e *Error) Error() string {
 	return e.Text
 }
 
-// Keys a style file reads at the top, under colors, under brand and under banner
+// Recognized YAML keys at the top level and inside colors, brand, and banner sections.
 var (
 	topKeys    = []string{"name", "about", "base", "colors", "glyphs", "brand", "banner"}
 	colorKeys  = append(slices.Clone(parts), "ring")
@@ -79,11 +76,11 @@ var (
 	bannerKeys = []string{"logo", "hero"}
 )
 
-// The line number in a YAML error
+// errorLine extracts the line number from a YAML parser error.
 var errorLine = regexp.MustCompile(`line ([0-9]+)`)
 
-// Parse reads a style file and checks it against the format. The style takes the fallback as its name when the file leaves name out, for
-// example the file name without its extension. Every error Parse returns is an *Error.
+// Parse reads and validates a style file against the format, falling back to fallback when name is omitted.
+// Any error returned is an *Error.
 func Parse(fallback string, data []byte) (File, error) {
 	r := &reader{named: called(fallback), merging: map[*yaml.Node]bool{}}
 	var doc yaml.Node
@@ -129,21 +126,21 @@ func Parse(fallback string, data []byte) (File, error) {
 	return r.file, nil
 }
 
-// The state of one Parse
+// reader tracks state for a single Parse call.
 type reader struct {
 	file File
-	// How messages refer to the style, such as the style frost
+	// named is the label used in error messages, such as "the style frost".
 	named string
-	// The mappings that entries is expanding through <<, to catch a mapping merged into itself
+	// Active << merge targets, tracked to detect self-referential merges.
 	merging map[*yaml.Node]bool
 }
 
-// One key in a mapping, with its value
+// entry pairs a YAML mapping key node with its value node.
 type entry struct {
 	key, value *yaml.Node
 }
 
-// name reads the name of the style, or takes the fallback, and checks that no built-in style has it
+// name parses the style name or fallback and rejects conflicts with built-in styles.
 func (r *reader) name(e entry, fallback string) error {
 	name, err := r.text(e, "name")
 	if err != nil {
@@ -152,15 +149,15 @@ func (r *reader) name(e entry, fallback string) error {
 	r.file.Name = strings.ToLower(strings.TrimSpace(cmp.Or(strings.TrimSpace(name), fallback)))
 	switch {
 	case r.file.Name == "":
-		return r.refuse(e.key, "The style has no name. Give it a name under the key name.")
+		return r.refuse(e.key, "The style is missing a name. Set one under the name key.")
 	case slices.Contains(builtin, r.file.Name):
-		return r.refuse(e.key, "%s has the same name as a built-in style. Give it another name.", strs.Capital(called(r.file.Name)))
+		return r.refuse(e.key, "%s conflicts with a built-in style name. Choose another name.", strs.Capital(called(r.file.Name)))
 	}
 	r.named = called(r.file.Name)
 	return nil
 }
 
-// base reads the built-in style the file starts from
+// base parses the built-in base style name.
 func (r *reader) base(e entry) error {
 	base, err := r.text(e, "base")
 	if err != nil {
@@ -169,13 +166,13 @@ func (r *reader) base(e entry) error {
 	base = strings.TrimSpace(base)
 	r.file.Base = cmp.Or(strings.ToLower(base), DefaultName)
 	if !slices.Contains(builtin, r.file.Base) {
-		return r.refuse(e.value, "%s starts from the base %s, which is not a built-in style. Use %s.", strs.Capital(r.named), base,
+		return r.refuse(e.value, "%s specifies unknown base style %s. Use %s.", strs.Capital(r.named), base,
 			strs.Or(builtin))
 	}
 	return nil
 }
 
-// colors reads the colors under colors and the ring
+// colors parses color overrides and the ring palette under colors.
 func (r *reader) colors(e entry) error {
 	keys, err := r.keys(e.value, "colors", colorKeys)
 	if err != nil {
@@ -192,14 +189,14 @@ func (r *reader) colors(e entry) error {
 		}
 		if strings.TrimSpace(text) == "" {
 			if hidden := commented(set.value, set.key); hidden != "" {
-				return r.refuse(set.key, "%s sets the color %s to nothing, because YAML reads %s as a comment. Put the color in quotes: %q.",
+				return r.refuse(set.key, "%s leaves color %s empty because YAML parses %s as a comment. Quote the color: %q.",
 					strs.Capital(r.named), part, hidden, hidden)
 			}
 			continue
 		}
 		c, ok := Color(text)
 		if !ok {
-			return r.refuse(set.value, "%s sets the color %s to %q, which is not a #rrggbb color.", strs.Capital(r.named), part, text)
+			return r.refuse(set.value, "%s sets color %s to %q, which is not a valid #rrggbb color.", strs.Capital(r.named), part, text)
 		}
 		if r.file.Colors == nil {
 			r.file.Colors = map[string]RGB{}
@@ -209,7 +206,7 @@ func (r *reader) colors(e entry) error {
 	return r.ring(keys["ring"])
 }
 
-// ring reads the ring colors in order. A missing or empty list keeps the ring from the base
+// ring parses ordered ring colors. Missing or empty values inherit from the base style.
 func (r *reader) ring(e entry) error {
 	if e.value == nil || null(e.value) {
 		return nil
@@ -221,7 +218,7 @@ func (r *reader) ring(e entry) error {
 		item = target(item)
 		if null(item) {
 			if hidden := commented(item); hidden != "" {
-				return r.refuse(item, "%s has an empty ring color, because YAML reads %s as a comment. Put the color in quotes: %q.",
+				return r.refuse(item, "%s has an empty ring color because YAML parses %s as a comment. Quote the color: %q.",
 					strs.Capital(r.named), hidden, hidden)
 			}
 			return r.refuse(item, "%s has an empty ring color. Write each ring color as #rrggbb.", strs.Capital(r.named))
@@ -232,14 +229,14 @@ func (r *reader) ring(e entry) error {
 		}
 		c, ok := Color(text)
 		if !ok {
-			return r.refuse(item, "%s has the ring color %q, which is not a #rrggbb color.", strs.Capital(r.named), text)
+			return r.refuse(item, "%s has ring color %q, which is not a valid #rrggbb color.", strs.Capital(r.named), text)
 		}
 		r.file.Ring = append(r.file.Ring, c)
 	}
 	return nil
 }
 
-// glyphs reads the glyphs the file sets, each found by the form its name folds to
+// glyphs parses glyph overrides after normalizing their names.
 func (r *reader) glyphs(e entry) error {
 	list, err := r.entries(e.value, "glyphs")
 	if err != nil {
@@ -251,11 +248,11 @@ func (r *reader) glyphs(e entry) error {
 		name, known := folded[Fold(as)]
 		switch {
 		case !known:
-			return r.refuse(set.key, "%s sets the glyph %s, which icebath does not have.", strs.Capital(r.named), as)
+			return r.refuse(set.key, "%s defines unknown glyph %s.", strs.Capital(r.named), as)
 		case shapes[name] == Fixed:
-			return r.refuse(set.key, "%s sets the glyph %s, which looks the same in every style.", strs.Capital(r.named), as)
+			return r.refuse(set.key, "%s sets glyph %s, which is fixed across all styles.", strs.Capital(r.named), as)
 		case written[name] != "":
-			return r.refuse(set.key, "%s sets the glyph %s twice, written %s and %s.", strs.Capital(r.named), name, written[name], as)
+			return r.refuse(set.key, "%s defines glyph %s twice (as %s and %s).", strs.Capital(r.named), name, written[name], as)
 		}
 		written[name] = as
 		glyph, err := r.glyph(set.value, as, shapes[name])
@@ -270,10 +267,10 @@ func (r *reader) glyphs(e entry) error {
 	return nil
 }
 
-// glyph reads the value for one glyph in the shape it takes
+// glyph parses a single glyph node according to its expected Shape.
 func (r *reader) glyph(node *yaml.Node, as string, shape Shape) (Glyph, error) {
 	bad := func(at *yaml.Node, want string) (Glyph, error) {
-		return Glyph{}, r.refuse(at, "The glyph %s in %s must be %s, not %s.", as, r.named, want, shown(at))
+		return Glyph{}, r.refuse(at, "Glyph %s in %s must be %s, not %s.", as, r.named, want, shown(at))
 	}
 	out := Glyph{Shape: shape}
 	text, isText := word(node)
@@ -283,37 +280,37 @@ func (r *reader) glyph(node *yaml.Node, as string, shape Shape) (Glyph, error) {
 			return bad(node, "a list of frames")
 		}
 		if len(node.Content) == 0 {
-			return Glyph{}, r.refuse(node, "The glyph %s in %s must have at least one frame.", as, r.named)
+			return Glyph{}, r.refuse(node, "Glyph %s in %s must include at least one frame.", as, r.named)
 		}
 		for _, item := range node.Content {
 			item = target(item)
 			frame, ok := word(item)
 			if !ok || strings.TrimSpace(frame) == "" {
-				return Glyph{}, r.refuse(item, "The glyph %s in %s has the frame %s, and every frame must be text that is not blank.", as,
+				return Glyph{}, r.refuse(item, "Glyph %s in %s has frame %s, which must be a non-blank string.", as,
 					r.named, shown(item))
 			}
 			out.Frames = append(out.Frames, frame)
 		}
 	case Ramp:
 		if !isText || utf8.RuneCountInString(text) != Steps {
-			return bad(node, fmt.Sprintf("text with %d symbols", Steps))
+			return bad(node, fmt.Sprintf("a string of %d symbols", Steps))
 		}
 		out.Symbols = []rune(text)
 	case Symbol:
 		if !isText || utf8.RuneCountInString(text) != 1 || strings.TrimSpace(text) == "" {
-			return bad(node, "one character that is not blank")
+			return bad(node, "a single non-blank character")
 		}
 		out.Text = text
 	default:
 		if !isText || strings.TrimSpace(text) == "" {
-			return bad(node, "text that is not blank")
+			return bad(node, "a non-blank string")
 		}
 		out.Text = text
 	}
 	return out, nil
 }
 
-// words reads the greetings under brand and the banner art under banner
+// words parses greeting strings under brand and banner art under banner.
 func (r *reader) words(brand, banner entry) error {
 	greetings, err := r.keys(brand.value, "brand", brandKeys)
 	if err != nil {
@@ -343,12 +340,12 @@ func (r *reader) words(brand, banner entry) error {
 	return nil
 }
 
-// lines trims the blank lines at either end of banner art and keeps the spaces that place its letters
+// lines trims leading and trailing newlines from banner art while preserving indentation.
 func lines(art string) string {
 	return strings.Trim(art, "\n")
 }
 
-// keys reads a mapping with the keys given. A key the mapping sets that is not among them goes to Unread
+// keys extracts recognized keys from a mapping and records unrecognized keys in Unread.
 func (r *reader) keys(node *yaml.Node, at string, known []string) (map[string]entry, error) {
 	list, err := r.entries(node, at)
 	if err != nil {
@@ -369,9 +366,7 @@ func (r *reader) keys(node *yaml.Node, at string, known []string) (map[string]en
 	return out, nil
 }
 
-// entries lists the keys a mapping sets, with their values. A key the mapping sets itself wins over a key merged in with <<, and an
-// earlier mapping in a merge wins over a later one. A key set twice in one mapping is an error, as in any YAML. A value of nothing gives an
-// empty list, and any value besides a mapping is an error
+// entries expands YAML << merges (local keys override merged keys, and earlier merge items take precedence) and rejects duplicate keys or non-mappings.
 func (r *reader) entries(node *yaml.Node, at string) ([]entry, error) {
 	node = target(node)
 	if node == nil || null(node) {
@@ -426,27 +421,27 @@ func (r *reader) entries(node *yaml.Node, at string) ([]entry, error) {
 	return out, nil
 }
 
-// text reads a key that takes text. Empty when the key is missing or set to nothing
+// text reads a scalar string value, returning "" when the key is missing or null.
 func (r *reader) text(e entry, at string) (string, error) {
 	if e.value == nil {
 		return "", nil
 	}
 	var out string
 	if e.value.Kind != yaml.ScalarNode || e.value.Decode(&out) != nil {
-		return "", r.wrong(e.value, at, "text")
+		return "", r.wrong(e.value, at, "a string")
 	}
 	return out, nil
 }
 
-// wrong refuses a key set to the wrong kind of value. An empty path stands for the whole file
+// wrong returns a type error for key path at, or for the root document when at is empty.
 func (r *reader) wrong(node *yaml.Node, at, want string) error {
 	if at == "" {
 		return r.refuse(node, "%s must be a YAML mapping, with keys such as name, base and colors.", strs.Capital(r.named))
 	}
-	return r.refuse(node, "The key %s in %s must be %s, not %s.", at, r.named, want, shown(node))
+	return r.refuse(node, "Key %s in %s must be %s, not %s.", at, r.named, want, shown(node))
 }
 
-// refuse makes the error about a node in the file, at the line the node is on
+// refuse constructs an *Error anchored at node's line number.
 func (r *reader) refuse(node *yaml.Node, format string, args ...any) error {
 	line := 0
 	if node != nil {
@@ -455,7 +450,7 @@ func (r *reader) refuse(node *yaml.Node, format string, args ...any) error {
 	return &Error{Line: line, Text: fmt.Sprintf(format, args...)}
 }
 
-// called words a style for a message, such as the style frost
+// called formats a style label for error messages (for example, "the style frost").
 func called(name string) string {
 	if name = strings.TrimSpace(name); name == "" {
 		return "the style"
@@ -463,7 +458,7 @@ func called(name string) string {
 	return "the style " + name
 }
 
-// under gives the path to a key below the keys at, such as colors.accent
+// under joins a parent key path and child key with a dot.
 func under(at, key string) string {
 	if at == "" {
 		return key
@@ -471,7 +466,7 @@ func under(at, key string) string {
 	return at + "." + key
 }
 
-// target follows an alias to the node it points at. Any other node is its own target
+// target dereferences YAML alias nodes.
 func target(node *yaml.Node) *yaml.Node {
 	if node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
 		return node.Alias
@@ -479,12 +474,12 @@ func target(node *yaml.Node) *yaml.Node {
 	return node
 }
 
-// null is whether a node is YAML's nothing, such as ~ or a key with no value after it
+// null reports whether node is a YAML !!null scalar.
 func null(node *yaml.Node) bool {
 	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null"
 }
 
-// word gives the text of a node that YAML reads as a string. False for a number, true or false, nothing, a list and a mapping
+// word returns the string content of a !!str scalar node.
 func word(node *yaml.Node) (string, bool) {
 	if node == nil || node.Kind != yaml.ScalarNode || node.ShortTag() != "!!str" {
 		return "", false
@@ -492,11 +487,11 @@ func word(node *yaml.Node) (string, bool) {
 	return node.Value, true
 }
 
-// shown words a value for a message: a string in quotes, a number or true or false as written, and a list, a mapping or nothing by its kind
+// shown formats a YAML node kind or value for error messages.
 func shown(node *yaml.Node) string {
 	switch {
 	case node == nil || null(node):
-		return "nothing"
+		return "null"
 	case node.Kind == yaml.SequenceNode:
 		return "a list"
 	case node.Kind == yaml.MappingNode:
@@ -507,8 +502,7 @@ func shown(node *yaml.Node) string {
 	return node.Value
 }
 
-// commented finds a #rrggbb color that YAML read as a comment, which happens when a file writes a color without quotes. It looks only at a
-// value that is nothing, and at the comments on that value and on the nodes given with it. Empty when no comment is a color
+// commented returns a #rrggbb value accidentally written as an unquoted YAML line comment on a null node.
 func commented(value *yaml.Node, with ...*yaml.Node) string {
 	if value == nil || !null(value) {
 		return ""

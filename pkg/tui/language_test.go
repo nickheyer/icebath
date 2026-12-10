@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Catalog folders below the module root and the domain files a window speaks with: the terminal app's catalogs with the kit's domain
-// file, and the host's catalogs with the domain file for a language's forms
+// Catalog directories relative to the module root and the domain files loaded for UI tests.
 const (
 	appCatalogs  = "internal/languages/app/locales"
 	hostCatalogs = "internal/languages/locales"
@@ -23,13 +22,12 @@ const (
 	formsDomain  = "lang"
 )
 
-// A language with the catalogs a window speaks it with: the kit's catalog and the forms catalog, read from the module tree above the
-// folder the test runs in
+// carried loads a bundled language with the kit and lang locale catalogs from the module root.
 func carried(t *testing.T, id string) *base.Language {
 	t.Helper()
 	root, err := os.Getwd()
 	if err != nil {
-		t.Fatalf("the folder the test runs in can't be read: %v", err)
+		t.Fatalf("failed to read working directory: %v", err)
 	}
 	for {
 		if _, err := os.Stat(filepath.Join(root, "go.mod")); err == nil {
@@ -37,37 +35,36 @@ func carried(t *testing.T, id string) *base.Language {
 		}
 		parent := filepath.Dir(root)
 		if parent == root {
-			t.Fatalf("no go.mod is above the folder the test runs in")
+			t.Fatalf("go.mod not found above working directory")
 		}
 		root = parent
 	}
 	known, ok := base.Describe(id)
 	if !ok {
-		t.Fatalf("%s is not a known language", id)
+		t.Fatalf("unknown language: %s", id)
 	}
 	var layers []base.Catalog
 	for _, file := range []struct{ folder, domain string }{{appCatalogs, kitDomain}, {hostCatalogs, formsDomain}} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.folder), id, file.domain+".yaml"))
 		if err != nil {
-			t.Fatalf("the %s catalog for %s can't be read: %v", file.domain, id, err)
+			t.Fatalf("failed to read %s catalog for %s: %v", file.domain, id, err)
 		}
 		catalog, err := base.Parse(data)
 		if err != nil {
-			t.Fatalf("the %s catalog for %s is invalid: %v", file.domain, id, err)
+			t.Fatalf("invalid %s catalog for %s: %v", file.domain, id, err)
 		}
 		layers = append(layers, catalog)
 	}
 	return base.New(known, layers...)
 }
 
-// The commands a window gives when it takes a language: the setting changes for the cards and the raw text for the terminal
+// spoken collects card setting changes and raw terminal sequences emitted by a language switch.
 type spoken struct {
 	settings []cards.SettingChangedMsg
 	raw      []string
 }
 
-// Runs the command and every command it returns, like the UI loop, and keeps the setting changes for the cards and the raw text for the
-// terminal
+// run recursively executes cmd like the UI loop and records SettingChangedMsg and RawMsg outputs.
 func (s *spoken) run(cmd tea.Cmd) {
 	if cmd == nil {
 		return
@@ -86,17 +83,14 @@ func (s *spoken) run(cmd tea.Cmd) {
 	}
 }
 
-// A text a language says its own way, a function that says it in the window, and the words wanted
+// saying pairs a test description, a localized formatter call, and the expected output.
 type saying struct {
 	what string
 	say  func() string
 	want string
 }
 
-// After tui.Language the window speaks each of the sixteen languages icebath carries. The kit's messages, plurals with the language's
-// forms, dates, sizes and lists come out in its words, and the cards get the language setting. A language written right to left makes the
-// terminal stop ordering text itself, and a language written left to right after it makes the terminal order text again. The same
-// language twice changes nothing, and English after them speaks English again
+// Verify tui.Language switches the window across all bundled languages, updating translations, plurals, dates, sizes, lists, and terminal bidi mode.
 func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 	t.Cleanup(func() { lang.Use(base.English) })
 	m := &model{kit: &Kit{WM: wm.New(), shared: &shared{settings: map[string]string{}}}}
@@ -110,32 +104,32 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 	number := func(n int) string { return lang.Window().Number(n) }
 	exact := map[string][]saying{
 		"de": {
-			{"a day of a month", func() string { return lang.Window().DayMonth(may) }, "2. Mai"},
-			{"a month of a year", func() string { return lang.Window().MonthYear(march) }, "Mär 2026"},
-			{"a size", func() string { return lang.Window().Size(1536) }, "1,5 KB"},
-			{"a list", func() string { return lang.Window().List("a", "b", "c") }, "a, b und c"},
+			{"day and month", func() string { return lang.Window().DayMonth(may) }, "2. Mai"},
+			{"month and year", func() string { return lang.Window().MonthYear(march) }, "Mär 2026"},
+			{"byte size", func() string { return lang.Window().Size(1536) }, "1,5 KB"},
+			{"list", func() string { return lang.Window().List("a", "b", "c") }, "a, b und c"},
 		},
 		"ru": {
-			{"a day of a month", func() string { return lang.Window().DayMonth(may) }, "2 мая"},
-			{"a month of a year", func() string { return lang.Window().MonthYear(may) }, "май 2026 г."},
-			{"a plural for a few", func() string { return lang.N(2, "%s line", "%s lines", number(2)) }, "2 строки"},
-			{"a plural of many", func() string { return lang.N(5, "%s line", "%s lines", number(5)) }, "5 строк"},
+			{"day and month", func() string { return lang.Window().DayMonth(may) }, "2 мая"},
+			{"month and year", func() string { return lang.Window().MonthYear(may) }, "май 2026 г."},
+			{"few plural", func() string { return lang.N(2, "%s line", "%s lines", number(2)) }, "2 строки"},
+			{"many plural", func() string { return lang.N(5, "%s line", "%s lines", number(5)) }, "5 строк"},
 		},
 		"ar": {
-			{"a plural of two", func() string { return lang.N(2, "%s line", "%s lines", number(2)) }, "سطران"},
+			{"dual plural", func() string { return lang.N(2, "%s line", "%s lines", number(2)) }, "سطران"},
 		},
 		"ga": {
-			{"a plural of many", func() string {
+			{"many plural", func() string {
 				return lang.N(7, "%s stashed message", "%s stashed messages", number(7))
 			}, "7 dteachtaireacht curtha i leataobh"},
 		},
 		"hu": {
-			{"a day of a month", func() string { return lang.Window().DayMonth(may) }, "máj. 2."},
-			{"a month of a year", func() string { return lang.Window().MonthYear(may) }, "2026. máj."},
+			{"day and month", func() string { return lang.Window().DayMonth(may) }, "máj. 2."},
+			{"month and year", func() string { return lang.Window().MonthYear(may) }, "2026. máj."},
 		},
 		"ja": {
-			{"a day of a month", func() string { return lang.Window().DayMonth(may) }, "5月2日"},
-			{"a month of a year", func() string { return lang.Window().MonthYear(may) }, "2026年5月"},
+			{"day and month", func() string { return lang.Window().DayMonth(may) }, "5月2日"},
+			{"month and year", func() string { return lang.Window().MonthYear(may) }, "2026年5月"},
 		},
 	}
 	was := base.English
@@ -146,10 +140,10 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 		l := carried(t, known.ID)
 		told := speak(l)
 		if lang.Window() != l {
-			t.Fatalf("after tui.Language(%s), the window language is %s", known.ID, lang.Window().ID())
+			t.Fatalf("after tui.Language(%s), window language = %s", known.ID, lang.Window().ID())
 		}
 		if len(told.settings) != 1 || told.settings[0].Key != LanguageSetting || told.settings[0].Value != known.ID {
-			t.Errorf("speaking %s told the cards %v, want the setting %s once with its id", known.ID, told.settings, LanguageSetting)
+			t.Errorf("switching to %s emitted %v, want single %s setting", known.ID, told.settings, LanguageSetting)
 		}
 		var bidi []string
 		switch {
@@ -159,7 +153,7 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 			bidi = []string{implicitBidi}
 		}
 		if len(told.raw) != len(bidi) || len(bidi) == 1 && told.raw[0] != bidi[0] {
-			t.Errorf("speaking %s after %s wrote %q to the terminal, want %q", known.ID, was.ID(), told.raw, bidi)
+			t.Errorf("switching %s -> %s wrote %q, want %q", was.ID(), known.ID, told.raw, bidi)
 		}
 		for _, said := range []struct{ got, english string }{
 			{lang.T("Nothing matches."), "Nothing matches."},
@@ -168,24 +162,24 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 			{lang.Window().Date(may), base.English.Date(may)},
 		} {
 			if said.got == "" || said.got == said.english {
-				t.Errorf("the window speaking %s says %q as %q", known.ID, said.english, said.got)
+				t.Errorf("language %s translated %q as %q", known.ID, said.english, said.got)
 			}
 		}
 		for _, said := range exact[known.ID] {
 			if got := said.say(); got != said.want {
-				t.Errorf("the window speaking %s says %s as %q, want %q", known.ID, said.what, got, said.want)
+				t.Errorf("language %s formatted %s as %q, want %q", known.ID, said.what, got, said.want)
 			}
 		}
 		if again := speak(l); len(again.settings) != 0 || len(again.raw) != 0 {
-			t.Errorf("speaking %s a second time told %v and wrote %q, want nothing", known.ID, again.settings, again.raw)
+			t.Errorf("repeating %s emitted %v and wrote %q, want none", known.ID, again.settings, again.raw)
 		}
 		was = l
 	}
 	told := speak(base.English)
 	if lang.Window() != base.English || lang.T("Nothing matches.") != "Nothing matches." {
-		t.Fatalf("after English the window speaks %s and says %q", lang.Window().ID(), lang.T("Nothing matches."))
+		t.Fatalf("after English reset, window language = %s and text = %q", lang.Window().ID(), lang.T("Nothing matches."))
 	}
 	if len(told.settings) != 1 || told.settings[0].Value != "en" {
-		t.Errorf("speaking English again told the cards %v", told.settings)
+		t.Errorf("switching back to English emitted %v", told.settings)
 	}
 }

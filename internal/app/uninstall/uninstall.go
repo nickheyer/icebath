@@ -16,8 +16,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns the key settings /terminal-setup added to each terminal app's configuration on this computer. Each is taken out with
-// the program the same way undoing the setup takes it out, which backs up the file and leaves the rest of the configuration unchanged.
+// Leftovers lists /terminal-setup changes in host terminal configs and provides undo handlers that back up modified files.
 func (left) Leftovers(ctx context.Context, _ *config.Config) []uninstall.Leftover {
 	sys := termsetup.Here(ctx)
 	var out []uninstall.Leftover

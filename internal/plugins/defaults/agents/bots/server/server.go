@@ -17,14 +17,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1/botsv1connect"
 )
 
-// The bots as the screens reach them: each request one verb, its answer in the shape of the proto
+// ConnectRPC handler for bot roster and message operations
 type service struct {
 	config *config.Config
 	store  *mail.Store
 	verbs  *Verbs
 }
 
-// Serves the bots to the screens and gives back the verbs for /bots and the HTTP API
+// Register mounts the BotsService ConnectRPC handler and returns the shared Verbs layer for /bots and HTTP routes.
 func Register(registry *server.Registry, cfg *config.Config, store *mail.Store, bots *roster.Roster, messages *relay.Relay,
 	host *runner.Runner) *Verbs {
 	verbs := &Verbs{config: cfg, store: store, bots: bots, relay: messages, host: host}
@@ -36,17 +36,17 @@ func (s *service) Mount(services *connect.Server) {
 	botsv1connect.RegisterBotsServiceHandler(services, s)
 }
 
-// Closes the file of the messages of the bots as the server stops
+// Closes the bot mail store when the server shuts down.
 func (s *service) Close() error {
 	return s.store.Close()
 }
 
-// Code the service answers each kind of refusal with
+// Connect error codes mapped from bot API refusal codes
 var codes = map[string]connect.Code{relay.CodeNoBot: connect.CodeNotFound, relay.CodeNotFound: connect.CodeNotFound,
 	relay.CodeTaken: connect.CodeAlreadyExists, relay.CodeInvalid: connect.CodeInvalidArgument,
 	relay.CodeRefused: connect.CodeFailedPrecondition, relay.CodeClosed: connect.CodeUnavailable, relay.CodeBusy: connect.CodeUnavailable}
 
-// The error as the service answers it: a refusal of the bots under the code of its kind, in its own words. Anything else as it is
+// Converts a bot refusal error into a ConnectRPC error with the matching status code.
 func failure(err error) error {
 	if err == nil {
 		return nil
@@ -60,7 +60,7 @@ func failure(err error) error {
 	return err
 }
 
-// Who asks as the request names them: the profile it names, otherwise the one its window works on, otherwise the one in use
+// Resolves the caller profile from the request, falling back to the context or active profile.
 func (s *service) from(ctx context.Context, profile string) (From, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -69,7 +69,7 @@ func (s *service) from(ctx context.Context, profile string) (From, error) {
 	return From{Profile: cfg.Profile()}, nil
 }
 
-// Seconds of a request as a length of time
+// Converts an integer seconds count into a non-negative duration.
 func waited(seconds int32) time.Duration {
 	return time.Duration(max(seconds, 0)) * time.Second
 }
@@ -228,7 +228,7 @@ func (s *service) Unpause(ctx context.Context, request *botsv1.UnpauseRequest) (
 	return &botsv1.UnpauseResponse{Paused: paused}, nil
 }
 
-// Runs the words of /bots as the screen sends them: what they answered, or why they did not run, never an error of the call
+// Command executes a /bots command string and returns its formatted output without failing the RPC on command errors.
 func (s *service) Command(ctx context.Context, request *botsv1.CommandRequest) (*botsv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

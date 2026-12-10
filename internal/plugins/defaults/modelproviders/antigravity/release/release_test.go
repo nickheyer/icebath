@@ -36,7 +36,7 @@ func binaryZip(t *testing.T, changelist string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The stamp crosses a scan-buffer boundary, and another binary carries a different stamp.
+	// The stamp crosses a scan-buffer boundary, and another binary has a different stamp.
 	io.WriteString(file, strings.Repeat("x", (128<<10)-12))
 	if changelist != "" {
 		fmt.Fprintf(file, "changelist %s with baseline 1 in a mint client based on //depot/branches/antigravity_web_release_branch/1", changelist)
@@ -64,7 +64,7 @@ func TestDiscoveryReadsTheManifestAndTheLanguageServersStamp(t *testing.T) {
 			t.Error("archive fetch did not request an unencoded byte range")
 		}
 		if failRanges {
-			w.Write(archive) // A server ignoring Range must not trigger a whole-archive download.
+			w.Write(archive) // Ignore Range requests to verify full-archive fallback protection.
 			return
 		}
 		http.ServeContent(w, r, "Antigravity.zip", time.Time{}, bytes.NewReader(archive))
@@ -83,7 +83,7 @@ func TestDiscoveryReadsTheManifestAndTheLanguageServersStamp(t *testing.T) {
 	}
 	before := rangeCalls.Load()
 	if _, err := discover(ctx, client, server.URL+"/manifest", found); err != nil || rangeCalls.Load() != before {
-		t.Fatalf("an unchanged artifact was downloaded again: %v", err)
+		t.Fatalf("cached artifact was downloaded again: %v", err)
 	}
 	distributionMu.Lock()
 	artifact = "build-b"
@@ -91,28 +91,28 @@ func TestDiscoveryReadsTheManifestAndTheLanguageServersStamp(t *testing.T) {
 	distributionMu.Unlock()
 	rebuilt, err := discover(ctx, client, server.URL+"/manifest", found)
 	if err != nil || rebuilt.Changelist != "2000000001" || rebuilt.Version != found.Version {
-		t.Fatalf("a rebuilt release was not discovered: %+v, %v", rebuilt, err)
+		t.Fatalf("rebuilt release was not discovered: %+v, %v", rebuilt, err)
 	}
 	distributionMu.Lock()
 	version = "3.1.0"
 	archive = binaryZip(t, "")
 	distributionMu.Unlock()
 	if _, err := discover(ctx, client, server.URL+"/manifest", rebuilt); err == nil {
-		t.Fatal("an unstamped language server borrowed another binary's changelist")
+		t.Fatal("unstamped language server matched another binary's changelist")
 	}
 	distributionMu.Lock()
 	archive = binaryZip(t, "2000000002")
 	failRanges = true
 	distributionMu.Unlock()
 	if _, err := discover(ctx, client, server.URL+"/manifest", rebuilt); err == nil {
-		t.Fatal("an ignored Range header was accepted")
+		t.Fatal("server ignoring Range header was accepted")
 	}
 	distributionMu.Lock()
 	failRanges = false
 	version = "2.38.0"
 	distributionMu.Unlock()
 	if got, err := discover(ctx, client, server.URL+"/manifest", rebuilt); err != nil || got.Identity != rebuilt.Identity {
-		t.Fatalf("a stale manifest downgraded the identity: %+v, %v", got, err)
+		t.Fatalf("stale manifest downgraded identity: %+v, %v", got, err)
 	}
 }
 
@@ -123,7 +123,7 @@ func TestFailedUpdatesKeepTheCompleteCachedIdentityAcrossRestarts(t *testing.T) 
 	resolver := cache{fetch: func(context.Context, httpx.Env, string, snapshot) (snapshot, error) {
 		calls++
 		if broken {
-			return snapshot{}, errors.New("new release has no readable stamp")
+			return snapshot{}, errors.New("new release does not contain a readable stamp")
 		}
 		return snapshot{Identity: Identity{"3.0.0", "2000000000"}, Artifact: "release-a"}, nil
 	}}
@@ -133,24 +133,24 @@ func TestFailedUpdatesKeepTheCompleteCachedIdentityAcrossRestarts(t *testing.T) 
 	}
 	resolver.latest(context.Background(), nil, path, "manifest")
 	if calls != 1 {
-		t.Fatal("a fresh cache triggered discovery")
+		t.Fatal("fresh cache triggered discovery")
 	}
 	resolver.next = time.Time{}
 	broken = true
 	if got := resolver.latest(context.Background(), nil, path, "manifest"); got != want {
-		t.Fatalf("an incomplete update replaced a good pair: %+v", got)
+		t.Fatalf("failed update overwrote cached identity: %+v", got)
 	}
 	resolver.latest(context.Background(), nil, path, "manifest")
 	if calls != 2 {
-		t.Fatal("a failed refresh was retried without backoff")
+		t.Fatal("failed refresh retried before backoff")
 	}
 	restarted := cache{fetch: resolver.fetch}
 	if got := restarted.latest(context.Background(), nil, path, "manifest"); got != want || calls != 2 {
-		t.Fatalf("restart lost the cached release: %+v, calls %d", got, calls)
+		t.Fatalf("restart lost cached release: %+v, calls %d", got, calls)
 	}
 	restarted.next = time.Time{}
 	if got := restarted.latest(context.Background(), nil, path, "manifest"); got != want {
-		t.Fatalf("an offline restart lost the last successful identity: %+v", got)
+		t.Fatalf("offline restart lost last known identity: %+v", got)
 	}
 }
 
@@ -174,7 +174,7 @@ func TestConcurrentDiscoveryIsSharedAndWaitingCanBeCanceled(t *testing.T) {
 		wg.Go(func() {
 			got := resolver.latest(context.Background(), nil, path, "manifest")
 			if got != (Identity{"3.0.0", "2000000000"}) {
-				t.Errorf("concurrent request used %+v", got)
+				t.Errorf("concurrent request got %+v", got)
 			}
 		})
 	}
@@ -204,10 +204,10 @@ func TestManifestRejectsInvalidVersionsAndUnofficialArtifacts(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(manifest)), Header: http.Header{}}, nil
 		})}
 		if _, err := discover(context.Background(), client, "https://example.com/manifest", snapshot{Identity: fallback()}); err == nil {
-			t.Fatal("an invalid manifest was accepted")
+			t.Fatal("invalid manifest was accepted")
 		}
 		if requests != 1 {
-			t.Fatal("an invalid manifest triggered an artifact download")
+			t.Fatal("invalid manifest triggered artifact download")
 		}
 	}
 }

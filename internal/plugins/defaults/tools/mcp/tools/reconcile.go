@@ -14,18 +14,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Key the note of what changed among the MCP servers of a profile is announced under, a newer note taking the place of an older one
+// reconcileKey is the announcement key used for profile MCP server reconciliation updates.
 const reconcileKey = "mcp:reconcile"
 
-// Most servers a note names in one list and tells a line each of, and most characters it gives of one name and of why a server did not
-// connect
+// Formatting bounds for server reconciliation notices.
 const (
 	noteServers     = 12
 	noteNameChars   = 80
 	noteReasonChars = 300
 )
 
-// What a reload or an applied change of the settings did to one server, as the note names it
+// Server change categories reported in reconciliation notices.
 const (
 	changeAdded     = "added"
 	changeRestarted = "restarted"
@@ -33,9 +32,7 @@ const (
 	changeRemoved   = "removed"
 )
 
-// What the change of a server since the last note comes to once a later change of it is kept: a server added and then removed was never
-// told and comes to nothing, one removed and then back is restarted, one added stays added whatever changed it since, and one restarted
-// stays restarted through a change that only updated it
+// netChange combines an unannounced prior server state transition with a new one.
 func netChange(was, now string) string {
 	switch {
 	case was == "":
@@ -54,8 +51,7 @@ func netChange(was, now string) string {
 	return now
 }
 
-// Keeps what a reload or an applied change did to the servers of the pool beside what no note told yet, and gives the number of this change
-// and the discovery passes still running that its note waits for
+// keepChanges merges new server changes into unnoted, tracks pending discovery passes, and returns the sequence number.
 func (p *pool) keepChanges(changed map[string]string, passes ...*discovery) (uint64, []*discovery) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -79,8 +75,7 @@ func (p *pool) keepChanges(changed map[string]string, passes ...*discovery) (uin
 	return p.changes, slices.Clone(p.noting)
 }
 
-// Tells the open sessions of the profile what the changes no note told yet did once the discovery passes they wait for ended, unless the
-// manager closes first, which waits for it. Nothing is told by a manager registered in no tools host
+// announceAfter waits for pending discovery passes to finish and then announces accumulated changes unless superseded.
 func (p *pool) announceAfter(n uint64, passes []*discovery) {
 	m := p.m
 	if m.tools == nil {
@@ -106,9 +101,7 @@ func (p *pool) announceAfter(n uint64, passes []*discovery) {
 	}()
 }
 
-// Tells the open sessions of the profile what the changes no note told yet did, and clears them, unless a later change was kept since
-// the one numbered, whose note tells both. failed names the servers that did not connect besides those the changes name. A note that would
-// name no server is told only when always is set, as a reload tells it
+// announce formats and broadcasts pending server changes to open sessions if n matches the latest change sequence.
 func (p *pool) announce(n uint64, failed []string, always bool) {
 	if p.m.tools == nil || p.retired() != "" {
 		return
@@ -128,10 +121,7 @@ func (p *pool) announce(n uint64, failed []string, always bool) {
 	p.m.tools.Announce(p.profile, reconcileKey, note)
 }
 
-// Note that tells the open sessions of the profile what a reload or an applied change of its MCP servers did: the servers added,
-// restarted, updated, removed and not connected, then a line for each server of them that is still set up, with how many tools it serves
-// and the start of their names, or why it is not connected, and how many MCP tools the sessions have now. Every name and reason is masked,
-// on one line and cut short, and the body cannot close the reminder it is in
+// reconcileNote builds an XML-escaped <system-reminder> summarizing reconciled MCP servers, tool counts, and connection errors.
 func reconcileNote(profile string, changed map[string]string, failed []string, statuses []Status, total int, search bool) string {
 	byName := map[string]Status{}
 	for _, status := range statuses {
@@ -153,7 +143,7 @@ func reconcileNote(profile string, changed map[string]string, failed []string, s
 		switch status.State {
 		case "connected", "lazy", "recycled":
 			if status.Tools == 0 {
-				line += "connected, with no tools."
+				line += "connected, no tools."
 			} else {
 				serving = true
 				line += strs.Count(status.Tools, "tool") + ", " + noteText(profile, toolPrefix(name), nameLimit) + "*."
@@ -162,7 +152,7 @@ func reconcileNote(profile string, changed map[string]string, failed []string, s
 			line += "still connecting."
 		default:
 			unconnected = append(unconnected, name)
-			reason := "It did not start."
+			reason := "Failed to start."
 			if status.Error != "" {
 				reason = strs.Full(noteText(profile, status.Error, noteReasonChars))
 			}
@@ -173,7 +163,7 @@ func reconcileNote(profile string, changed map[string]string, failed []string, s
 	if len(lines) > noteServers {
 		lines = append(lines[:noteServers-1], "- "+strs.Count(len(lines)-noteServers+1, "more MCP server")+".")
 	}
-	// A server still set up that did not connect again is named as not connected, not as removed
+	// Report still-configured servers that failed to reconnect under "not connected" rather than "removed".
 	groups[changeRemoved] = slices.DeleteFunc(groups[changeRemoved], func(name string) bool { return slices.Contains(unconnected, name) })
 	slices.Sort(unconnected)
 	var parts []string
@@ -196,9 +186,9 @@ func reconcileNote(profile string, changed map[string]string, failed []string, s
 		head += " (" + strings.Join(parts, "; ") + ")"
 	}
 	if total > 0 {
-		head += "; " + strs.Count(total, "MCP tool") + " available."
+		head += ", with " + strs.Count(total, "MCP tool") + " available."
 	} else {
-		head += "; no MCP tools available."
+		head += ", with no MCP tools available."
 	}
 	body := append([]string{head}, lines...)
 	if serving && search {
@@ -207,17 +197,16 @@ func reconcileNote(profile string, changed map[string]string, failed []string, s
 	return "<system-reminder>\n" + escaped.Replace(strings.Join(body, "\n")) + "\n</system-reminder>"
 }
 
-// Marks of a note's body that could open or close a tag, written as entities
+// escaped escapes XML special characters so server text cannot prematurely close the system-reminder tag.
 var escaped = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// Start of the name of every tool of the server, as long as a name cut to what providers take keeps it whole
+// toolPrefix returns the sanitized MCP tool name prefix for server within the length cap.
 func toolPrefix(server string) string {
 	prefix := Prefix + sanitize(server) + "__"
 	return prefix[:min(len(prefix), nameLimit-hashChars-1)]
 }
 
-// Text a server or the settings control as a note gives it: its secrets masked whatever the profile's switch says, on one line with no
-// control or format character, cut to the most characters given
+// noteText force-redacts secrets, replaces control/format characters with spaces, collapses to one line, and clips to most characters.
 func noteText(profile, text string, most int) string {
 	text = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
@@ -228,7 +217,7 @@ func noteText(profile, text string, most int) string {
 	return strs.Clip(strs.Line(text), most)
 }
 
-// Whether the profile turned the agent's tool search off, by its setting or by turning off one of the tools that reach what it finds
+// searchOff reports whether tool search is disabled by setting or by disabling any search meta-tool.
 func searchOff(cfg *config.Config) bool {
 	if tools.SearchingOf(cfg).Enabled == toolsconfig.SearchOff {
 		return true

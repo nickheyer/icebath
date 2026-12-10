@@ -4,7 +4,7 @@ package clock
 
 import "time"
 
-// No clock that counts suspend is read on the other systems, so Deadline counts by the monotonic clock from the moment the package loaded
+// counted returns false on unsupported platforms so Deadline falls back to process monotonic time.
 func counted() (time.Duration, bool) {
 	return 0, false
 }

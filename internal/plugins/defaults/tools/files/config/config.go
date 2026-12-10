@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// JobFolders checks the Writable folders a job keeps, each a full path, ~ written out.
+// JobFolders expands and validates writable folder paths, requiring absolute or ~/ paths.
 func JobFolders(folders []string) ([]string, error) {
 	var out []string
 	for _, folder := range folders {
@@ -19,15 +19,14 @@ func JobFolders(folders []string) ([]string, error) {
 			continue
 		}
 		if !filepath.IsAbs(folder) {
-			return nil, errors.New("Writable folders: a full path starting with / or ~")
+			return nil, errors.New("Writable folders must be absolute paths starting with / or ~")
 		}
 		out = append(out, filepath.Clean(folder))
 	}
 	return out, nil
 }
 
-// JobSettings returns the session settings for a job's Writable folders, or nil when the job does not list any. A folder that is not a
-// full path is included too, so the file tools limit the run to its session's folder.
+// JobSettings returns session overrides for write_safe_root from folders, or nil if empty.
 func JobSettings(folders []string) map[string]any {
 	var written []string
 	for _, folder := range folders {
@@ -45,19 +44,19 @@ const (
 	Key = toolsconfig.Key + ".files"
 	// ReadMaxChars is the character limit for one read_file call
 	ReadMaxChars = Key + ".read_max_chars"
-	// ProtectInstructions asks before edits to agent instruction files, such as AGENTS.md
+	// ProtectInstructions requires approval before editing agent instruction files such as AGENTS.md.
 	ProtectInstructions = Key + ".protected_instruction_files"
-	// ExtraInstructions adds file name patterns for agent instruction files
+	// ExtraInstructions adds file name patterns for agent instruction files.
 	ExtraInstructions = Key + ".protected_instruction_extra_patterns"
-	// WriteSafeRoot lists the folders written without asking besides the session's folder.
+	// WriteSafeRoot lists extra folders where file writes do not require approval.
 	WriteSafeRoot = Key + ".write_safe_root"
-	// NativeRead reads, writes and searches local files directly instead of through shell commands
+	// NativeRead reads, writes and searches local files directly instead of through shell commands.
 	NativeRead = Key + ".native_read"
-	// Refuses a write to a file the agent has not read in full or that changed since it read it
+	// StateGuard blocks overwrites unless the file was read in full and has not changed.
 	StateGuard = Key + ".state_guard"
-	// NoStateGuardEnv turns the stale write guard off for a run, regardless of the setting
+	// NoStateGuardEnv disables StateGuard for the current run.
 	NoStateGuardEnv = "ICEBATH_DISABLE_FILE_STATE_GUARD"
 )
 
-// ReadChars is the default character limit for one read: the read limit setting's default.
+// ReadChars is the default character limit per read_file call.
 const ReadChars = 100_000

@@ -11,8 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The MCP servers a code editor hands the sessions it follows are connected for those sessions, and held connected while the editor
-// follows them
+// Register wires editor-supplied MCP servers into the ACP registry.
 func Register(registry *acp.Registry, manager *tools.Manager) {
 	registry.Register(servers{manager: manager})
 }
@@ -21,11 +20,10 @@ type servers struct {
 	manager *tools.Manager
 }
 
-// The servers bring nothing a user sets on a session
+// Options returns nil because ACP-lent MCP servers expose no per-session options.
 func (servers) Options(*config.Config, *sessionsv1.Session) []acp.Option { return nil }
 
-// A server an editor hands a session as a server of the settings is set up: one started as a program with its arguments and
-// environment, or one reached at an address with its headers. Nil for one that names neither a program nor an address
+// entry converts an ACP MCPServer definition into a profile server config map.
 func entry(server protocol.MCPServer) map[string]any {
 	named := func(pairs []protocol.Named) map[string]any {
 		out := map[string]any{}
@@ -66,7 +64,7 @@ func entry(server protocol.MCPServer) map[string]any {
 	return nil
 }
 
-// The servers an editor hands a session, by name, each as a server of the settings is set up
+// lent converts editor-supplied MCP servers into a map keyed by server name.
 func lent(handed []protocol.MCPServer) map[string]any {
 	out := map[string]any{}
 	for _, server := range handed {
@@ -79,9 +77,7 @@ func lent(handed []protocol.MCPServer) map[string]any {
 	return out
 }
 
-// The settings that point a session that works in the folder at the servers lent it, under the key the sessions keep lent servers by:
-// what the servers are, with the secrets an editor hands them, is held apart and never kept. With no servers nothing is under the key,
-// which takes back what was handed before
+// Settings returns session config pointing to the lent server key, or nil to clear previous lent servers.
 func (s servers) Settings(cfg *config.Config, cwd string, handed []protocol.MCPServer) map[string]any {
 	if key := tools.LentKey(cfg.Profile(), cwd, lent(handed)); key != "" {
 		return map[string]any{mcpconfig.Lent: key}
@@ -89,7 +85,7 @@ func (s servers) Settings(cfg *config.Config, cwd string, handed []protocol.MCPS
 	return map[string]any{mcpconfig.Lent: nil}
 }
 
-// Connects the servers an editor hands the sessions that work in the folder, and holds them connected until they are let go of
+// Lend connects editor-supplied MCP servers for cwd and returns a loan handle.
 func (s servers) Lend(cfg *config.Config, cwd string, handed []protocol.MCPServer) acp.Loan {
 	if loan := s.manager.Lend(cfg, cwd, lent(handed)); loan != nil {
 		return loan

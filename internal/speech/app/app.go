@@ -1,5 +1,4 @@
-// Package app draws the Voice page in the settings menu: voice input and spoken replies, and the Speech to text, Text to speech and
-// wake word pages with their services, listeners, setup and options.
+// Package app implements the Voice settings screen and its Speech to text, Text to speech, and Wake word subpages.
 package app
 
 import (
@@ -26,34 +25,32 @@ import (
 )
 
 const (
-	// Voice is the Voice page and its settings menu area
+	// Voice is the Voice settings screen ID and area.
 	Voice = "voice"
-	// RecordAction is the key action that starts and stops a recording. The Voice page shows the key, and Keyboard shortcuts changes it
+	// RecordAction is the key action that starts and stops recording.
 	RecordAction = "tui.voice"
 )
 
-// The word after the profile in the Voice argument picks where the Voice page opens
+// Navigation targets within the Voice settings screen.
 const (
-	// On Voice input, saying how to talk once it is on
+	// AtInput opens Voice input focused on the Input toggle.
 	AtInput = "input"
-	// On Text to speech, under the line that says what keeps replies from being read aloud
+	// AtSpeaking opens Text to speech focused on the speaking status.
 	AtSpeaking = "speaking"
-	// The Speech to text page
+	// AtRecognition opens the Speech to text page.
 	AtRecognition = "recognition"
-	// The Text to speech page
+	// AtSpeech opens the Text to speech page.
 	AtSpeech = "speech"
-	// The wake word page
+	// AtWake opens the Wake word page.
 	AtWake = "wake"
-	// The wake word page after the user turns the wake word on with a step missing: the cursor sits on the row for that step, with a
-	// note on what to do first
+	// AtWakeOn opens the Wake word page focused on the first missing setup step.
 	AtWakeOn = "wake-on"
 )
 
-// keysScreen is the keyboard shortcuts screen, where the user changes the record key.
+// keysScreen is the keyboard shortcuts screen ID.
 const keysScreen = "keys"
 
-// Screen returns the Voice page as the screen for its settings area. It uses the speech service on conn, the speech on this machine in
-// sp, and this app's voice input in mode, with a wake word that listens for the profile that mode follows.
+// Screen returns the Voice settings screen backed by conn, sp, and mode.
 func Screen(conn *connect.Client, sp *speech.Speech, mode *voice.Mode) tui.Screen {
 	service := speechv1connect.NewSpeechServiceClient(conn)
 	settings := configv1connect.NewConfigServiceClient(conn)
@@ -63,7 +60,7 @@ func Screen(conn *connect.Client, sp *speech.Speech, mode *voice.Mode) tui.Scree
 		Group: tui.GroupVoice,
 		Order: 10,
 		Title: "Voice",
-		Short: "Talk to the agent and hear its replies",
+		Short: "Talk to the agent and hear spoken replies",
 		Area:  speechconfig.Voice,
 		Pages: func(kit *tui.Kit, name string) []tui.Page { return voicePages(kit, service, sp, name) },
 		Pickers: map[string]tui.Picker{
@@ -77,7 +74,7 @@ func Screen(conn *connect.Client, sp *speech.Speech, mode *voice.Mode) tui.Scree
 	}
 }
 
-// page is the Voice page for one profile, with the state that every page inside it reads.
+// page stores state for the Voice settings screen and its subpages.
 type page struct {
 	kit      *tui.Kit
 	sp       *speech.Speech
@@ -85,38 +82,35 @@ type page struct {
 	service  speechv1connect.SpeechServiceClient
 	settings configv1connect.ConfigServiceClient
 	packages packagesv1connect.PackageServiceClient
-	// profile is the page profile. Empty selects the profile in use.
+	// Target profile name (empty uses the active profile).
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
-	// options draws and changes the option rows the same way Settings does
+	// options renders and updates setting rows consistently with Settings.
 	options *configapp.Rows
-	// views lists the lists over the hub that every page read refreshes. wakeList is the wake word page while it is open.
+	// views tracks open subpage lists to refresh on reload. wakeList is the open wake word list.
 	views    cards.Watched
 	wakeList *cards.List
-	// voice and services are the server answers for voice and its services. hearing and wake add what this machine knows: whether voice
-	// can hear the user and whether the wake word can listen here.
+	// voice and services store server state; hearing and wake store local device checks.
 	voice    *speechv1.VoiceReply
 	services *speechv1.ServicesReply
 	hearing  voice.Hearing
 	wake     voice.WakeCheck
-	// listen is the wake word listener state on this machine, found with the voice answer and the local profile settings
+	// listen stores local wake word listener status.
 	listen listening
-	// live is the current wake word state for this app, or nil while this app follows another profile
+	// live stores the active wake word state for this app, or nil when following another profile.
 	live   *voice.WakeState
 	loaded bool
 	err    error
-	// reads counts the requested voice reads, so an answer for an older read does not replace the result from the last read
+	// reads tracks the latest load sequence so stale responses are ignored.
 	reads uint64
-	// phrase caches the wake phrase setting value from the last read, and own, the phrase that the profile set in that value
+	// phrase caches the decoded wake phrase setting value.
 	phrase struct {
 		value, own string
 	}
 }
 
-// load reads voice, its services and the option rows, then draws every list again and runs then after both are read, so the rows it goes
-// to are the rows shown. Whatever this machine adds, such as its listeners' state, is found off the UI loop with the answer. A failed
-// read raises one toast with the reason when the failure is new or a change waits on it, unless the option rows failed too and raised it.
+// load fetches voice state, services, and options, refreshes all views, and runs then on success.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	ctx := p.kit.Env.Ctx
 	key := p.kit.Env.Keys.Reach(RecordAction)
@@ -173,18 +167,18 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	return tea.Batch(read, p.options.Load(done))
 }
 
-// Draws every list of the page again
+// refresh redraws every watched list.
 func (p *page) refresh() {
 	p.views.Refresh()
 }
 
-// Keeps a list among those drawn again on every read
+// watch registers a list to be refreshed on every reload.
 func (p *page) watch(view *cards.List) {
 	p.views.Add(view)
 	p.options.Watch(view)
 }
 
-// Saves values of settings by key, a nil value putting the default back, then says the note and reads the page again
+// write saves setting values (nil resets to default), shows note, and reloads.
 func (p *page) write(note string, values map[string]any) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (bool, error) {
@@ -210,7 +204,7 @@ func (p *page) write(note string, values map[string]any) tea.Cmd {
 	})
 }
 
-// follow sends the new key values to the screens that follow the settings, when this app's voice input follows the page profile.
+// follow notifies listeners of changed settings when this app follows the page profile.
 func (p *page) follow(values map[string]any) tea.Cmd {
 	if p.mode == nil || p.voice == nil || p.mode.Settings().GetProfile() != p.voice.GetProfile() {
 		return nil

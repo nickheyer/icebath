@@ -11,22 +11,20 @@ import (
 
 type checks struct{}
 
-// What of the content of sessions leaves for Langfuse and how: keys and content in clear over the network, all of the text unmasked, and
-// the ids of the people who write in chat apps
+// Register registers security checks for Langfuse trace export.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "langfuse.cleartext", Title: "How traces reach Langfuse", Run: cleartext},
-		{Name: "langfuse.capture", Title: "Trace contents", Run: capture},
-		{Name: "langfuse.attribution", Title: "Whom traces name", Run: attribution},
+		{Name: "langfuse.cleartext", Title: "Langfuse transport security", Run: cleartext},
+		{Name: "langfuse.capture", Title: "Langfuse trace content", Run: capture},
+		{Name: "langfuse.attribution", Title: "Langfuse user attribution", Run: attribution},
 	}
 }
 
-// Traces sent to a Langfuse of another computer over plain HTTP: the project's keys and the content of every session cross the network
-// unencrypted
+// cleartext checks whether enabled Langfuse tracing uses unencrypted HTTP.
 func cleartext(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	target := traces.Of(cfg)
 	if !target.Enabled || !security.Cleartext(target.Base) {
@@ -37,38 +35,38 @@ func cleartext(_ context.Context, cfg *config.Config) ([]security.Finding, error
 		Fix:   "Use an HTTPS URL in Langfuse settings or connect through an HTTPS proxy."}}, nil
 }
 
-// Traces that carry all the text of sessions, what memory and files put before the model among it, only the profile's own keys masked
+// capture warns when full trace capture is enabled without redaction.
 func capture(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	target := traces.Of(cfg)
 	if !target.Enabled || target.Capture != langfuseconfig.CaptureFull {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Traces carry all the text of sessions unmasked",
-		About: "Passwords, tokens of other services, emails and phone numbers that sessions read or write go to " + target.Shown +
-			" as they are, and so does what memory and files put before the model. Anyone who sees the Langfuse project reads them.",
-		Fix:     "Set Content under Langfuse in the settings to Masked, or to Sizes only for a project other people see.",
-		Repairs: "Sets Content under Langfuse to Masked.", Repair: func(context.Context) (string, error) {
+	return []security.Finding{{Severity: security.Medium, Title: "Langfuse traces export unmasked session text",
+		About: "Passwords, third-party tokens, emails, phone numbers, memory, and file contents sent to models are exported unmasked to " +
+			target.Shown + ", visible to anyone with access to the Langfuse project.",
+		Fix:     "Set Content in Langfuse settings to Masked, or Metadata only for shared projects.",
+		Repairs: "Sets Langfuse Content to Masked.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(langfuseconfig.Capture, langfuseconfig.CaptureSanitized); err != nil {
 				return "", err
 			}
-			return "Traces carry masked text from now on.", nil
+			return "Set Langfuse Content to Masked.", nil
 		}}}, nil
 }
 
-// Traces that name the user who wrote in a chat app by the id the app gives them, unmasked
+// attribution warns when chat sender user IDs are included in traces.
 func attribution(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	target := traces.Of(cfg)
 	if !target.Enabled || !target.EndUser {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "Traces name the people who write in chat apps",
-		About: "Each trace of a chat app message carries the id the app gives its writer, such as a Telegram user id or a phone number, to " +
-			target.Shown + ", where it ties what they wrote to them.",
-		Fix:     "Turn Name the sender off under Langfuse in the settings unless the project needs to tell people apart.",
-		Repairs: "Turns Name the sender off.", Repair: func(context.Context) (string, error) {
+	return []security.Finding{{Severity: security.Low, Title: "Langfuse traces include chat user IDs",
+		About: "Traces of chat messages include the platform sender ID (such as a Telegram user ID or phone number) sent to " +
+			target.Shown + ".",
+		Fix:     "Disable Include user IDs in Langfuse settings unless per-user grouping is required.",
+		Repairs: "Disables Include user IDs.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(langfuseconfig.EndUser, false); err != nil {
 				return "", err
 			}
-			return "Traces name no sender from now on.", nil
+			return "Disabled Include user IDs in Langfuse traces.", nil
 		}}}, nil
 }

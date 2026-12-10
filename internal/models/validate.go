@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Verdict is the outcome of checking the model a switch requests: whether the switch goes ahead, and the message the user gets about the
-// model.
+// Verdict is the validation result for a requested model switch.
 type Verdict struct {
 	Accepted bool
 	Message  string
@@ -27,7 +26,7 @@ func accept(message string) Verdict { return Verdict{Accepted: true, Message: me
 
 func reject(message string) Verdict { return Verdict{Message: message} }
 
-// suggestions returns the line that suggests close matches of a model missing from a catalog. It is empty when no id is close.
+// suggestions returns a formatted line of up to three close model ID matches, or "".
 func suggestions(model string, ids []string, cutoff float64) string {
 	byLower := map[string]string{}
 	var pool []string
@@ -49,8 +48,7 @@ func suggestions(model string, ids []string, cutoff float64) string {
 	return "\nSimilar models: " + strings.Join(quoted, ", ")
 }
 
-// private reports whether a host is loopback, on a private network or a single label, which means an endpoint the user runs rather than a
-// vendor's.
+// private reports whether host is loopback, private, or single-label (indicating a local or user-run server).
 func private(host string) bool {
 	host = strings.TrimRight(strings.ToLower(host), ".")
 	switch {
@@ -76,8 +74,7 @@ func hostOf(base string) string {
 	return parsed.Hostname()
 }
 
-// spaced reports whether a model id with spaces can be valid on the route: a local server, a provider whose address is the user's to give,
-// or the user's own base URL rather than the kind's.
+// spaced reports whether model IDs containing spaces are allowed on route.
 func spaced(route provider.Route, spec provider.Spec, own bool) bool {
 	if route.Local || spec.Local || own {
 		return true
@@ -90,11 +87,7 @@ func spaced(route provider.Route, spec provider.Spec, own bool) bool {
 	return private(host) || stock != "" && host != stock
 }
 
-// Validate checks the model that a switch to the route requests, without rewriting its id. It refuses an empty id, an id with spaces,
-// which vendor catalogs never use, a model the provider's listing states does not answer in text, or a model missing from the provider's
-// listing. It accepts the model with a note when the models.dev registry's models replace the listing, when no list could be read, or
-// when the listing can omit models. For a model that is not listed, it suggests up to three close matches, and names the other providers
-// of the profile that list it, or that its vendor/ part names, with the command that picks it there. It never switches the provider.
+// Validate checks whether route.Model is valid for route, rejecting invalid or non-chat models and suggesting alternatives when unlisted.
 func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provider.Route) Verdict {
 	model := strings.TrimSpace(route.Model)
 	spec := m.Spec(route)
@@ -109,12 +102,12 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 	case model == "":
 		return reject("Enter a model.")
 	case strings.ContainsFunc(model, unicode.IsSpace) && !spaced(route, spec, own):
-		return reject("A model name can't have spaces.")
+		return reject("Model names cannot contain spaces.")
 	}
 	if rows, ok := m.Listing(ctx, cfg, route, false); ok {
 		if row, ok := Find(rows, model); ok {
 			if facts := m.merged(ctx, cfg, route, &row, false); !chats(row, facts) {
-				return reject("`" + model + "` makes " + cmp.Or(facts.Kind, "media") + " and can't chat. Pick a chat model.")
+				return reject("`" + model + "` is a " + cmp.Or(facts.Kind, "media") + " model and cannot chat. Pick a chat model.")
 			}
 		}
 	}
@@ -125,9 +118,9 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 	elsewhere := m.elsewhere(cfg, route, model)
 	switch {
 	case len(catalog.IDs) == 0 && catalog.Unlisted != nil:
-		return accept(fmt.Sprintf("`%s` was accepted without a check. %s", model, catalog.Unlisted.Reason(label)) + elsewhere)
+		return accept(fmt.Sprintf("`%s` was accepted without validation. %s", model, catalog.Unlisted.Reason(label)) + elsewhere)
 	case len(catalog.IDs) == 0:
-		return accept(fmt.Sprintf("%s did not list any models, so `%s` was accepted without a check.", label, model) + elsewhere)
+		return accept(fmt.Sprintf("%s returned no models, so `%s` was accepted without validation.", label, model) + elsewhere)
 	}
 	cutoff := 0.5
 	if route.Mode == provider.ModeAnthropicMessages || spec.Mode == provider.ModeAnthropicMessages {
@@ -136,27 +129,25 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 	similar := suggestions(model, catalog.IDs, cutoff) + elsewhere
 	switch {
 	case catalog.StandIn:
-		return accept(fmt.Sprintf("`%s` is not among the %s models models.dev lists, and %s could not be asked. It still works if %s has it.",
+		return accept(fmt.Sprintf("`%s` is not in the models.dev list for %s, and %s could not be queried. It will still work if %s supports it.",
 			model, label, label, label) + similar)
 	case route.Mode == provider.ModeACP || spec.Mode == provider.ModeACP:
-		return accept(fmt.Sprintf("`%s` is not among the models %s offers your account. When the program does not have the model, it answers "+
-			"with a model it picks.", model, label) + similar)
+		return accept(fmt.Sprintf("`%s` is not in the models %s offers your account. If unavailable, the program may choose a different model.",
+			model, label) + similar)
 	case own:
-		return accept(fmt.Sprintf("`%s` is not in the list of models at %s. It still works if the server has hidden models or other names for "+
-			"them.", model, cmp.Or(spec.ModelsURL, route.Address.Put(strings.TrimRight(route.BaseURL, "/")+"/models"))) + similar)
+		return accept(fmt.Sprintf("`%s` is not listed at %s. It will still work if the server exposes hidden models or aliases.",
+			model, cmp.Or(spec.ModelsURL, route.Address.Put(strings.TrimRight(route.BaseURL, "/")+"/models"))) + similar)
 	case route.Mode == provider.ModeAnthropicMessages:
-		return accept(fmt.Sprintf("`%s` is not in %s's list of models, so it was accepted without a check. It still works if your account has "+
-			"early access, or the provider knows the model by another name.", model, label) + similar)
+		return accept(fmt.Sprintf("`%s` is not in %s's model list, so it was accepted without validation. It will still work if your account has "+
+			"access or uses an alias.", model, label) + similar)
 	case route.Local || spec.Local:
-		return accept(fmt.Sprintf("`%s` is not in the list of models on this computer's server. It still works if the server has hidden models "+
-			"or other names for them.", model) + similar)
+		return accept(fmt.Sprintf("`%s` is not in the local server's model list. It will still work if the server exposes hidden models "+
+			"or aliases.", model) + similar)
 	}
-	return reject(fmt.Sprintf("%s has no model `%s`.%s", label, model, similar))
+	return reject(fmt.Sprintf("%s does not offer model `%s`.%s", label, model, similar))
 }
 
-// elsewhere returns the line that names where else in the profile a model missing from the route's catalog is: the other providers whose
-// kept listing lists it, and a provider whose id is the vendor part of a vendor/model id, each with the command that picks it there. It is
-// empty when there is none. Nothing is fetched and nothing switches.
+// elsewhere suggests other configured providers listing model or matching its vendor prefix.
 func (m *Models) elsewhere(cfg *config.Config, route provider.Route, model string) string {
 	owners := m.Owners(cfg, route, model)
 	var lines []string
@@ -165,13 +156,13 @@ func (m *Models) elsewhere(cfg *config.Config, route provider.Route, model strin
 		for i, owner := range owners {
 			labels[i], picks[i] = owner.Label, pickCommand(owner.Provider, owner.Model)
 		}
-		lines = append(lines, fmt.Sprintf("`%s` is listed by %s. Pick it there with %s.", model, strs.And(labels), strs.Or(picks)))
+		lines = append(lines, fmt.Sprintf("`%s` is listed by %s. Select it with %s.", model, strs.And(labels), strs.Or(picks)))
 	}
 	if vendor, rest, ok := strings.Cut(model, "/"); ok && strings.TrimSpace(rest) != "" {
 		instance, found := m.providers.Instance(cfg, vendor)
 		listed := slices.ContainsFunc(owners, func(owner Owner) bool { return owner.Provider == instance.ID })
 		if found && !instance.Disabled && !strings.EqualFold(instance.ID, route.Provider) && !listed {
-			lines = append(lines, fmt.Sprintf("`%s` names %s, a provider of this profile. Pick it there with %s.", model, instance.Label(),
+			lines = append(lines, fmt.Sprintf("`%s` matches provider %s in this profile. Select it with %s.", model, instance.Label(),
 				pickCommand(instance.ID, strings.TrimSpace(rest))))
 		}
 	}
@@ -181,8 +172,7 @@ func (m *Models) elsewhere(cfg *config.Config, route provider.Route, model strin
 	return "\n" + strings.Join(lines, " ")
 }
 
-// pickCommand returns the /model command that picks the model on the provider with the id, each word quoted where a session reads it as
-// more than itself.
+// pickCommand formats the /model command for selecting model on provider id.
 func pickCommand(id, model string) string {
 	return "`/model " + strs.Quote(model) + " --provider " + strs.Quote(id) + "`"
 }

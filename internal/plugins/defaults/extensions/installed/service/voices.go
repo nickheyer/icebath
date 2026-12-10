@@ -26,8 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Time limits for an extension voice: to begin a stream, to answer one poll for its pieces, to cancel a stream, to find its voices, and to
-// load or release its model.
+// RPC timeouts for starting, polling, and canceling a voice stream, listing voices, and warming or releasing a model.
 const (
 	speechStart  = 30 * time.Second
 	speechPoll   = 15 * time.Second
@@ -36,41 +35,39 @@ const (
 	voiceWarm    = 2 * time.Minute
 )
 
-// Limits for an extension voice's stream: the PCM bytes buffered ahead of playback, the wait for its first piece, and the wait for each
-// later piece.
+// Stream buffer and timeout limits for initial and subsequent audio chunks.
 const (
 	streamHeld  = 1 << 20
 	streamFirst = 30 * time.Second
 	streamStall = 10 * time.Second
 )
 
-// streamRank is the extension voice streams' position in the tts.streaming.provider auto order, after icebath's built-in streams.
+// streamRank places extension voice streams after built-in providers in tts.streaming.provider auto ordering.
 const streamRank = 100
 
-// listingKept is how long a saved voice page from an extension voice is used before the extension is asked again.
+// listingKept is the cache lifetime for a voice listing page.
 const listingKept = 5 * time.Minute
 
-// voicePages saves the voice pages that extension voices list, in the profile's cache folder. A page stays in use when the extension
-// can't be asked again.
+// voicePages caches extension voice pages per profile, falling back to cached results when the extension is unreachable.
 var voicePages = &listing.Store[speech.Page]{File: "extension_voices.json"}
 
-// Setting names for an extension voice's or recognizer's picks, each under its own section in the extension's settings.
+// Setting keys for voice and recognizer selections under an extension's section.
 const (
 	pickedVoice    = "voice"
 	pickedModel    = "model"
 	pickedLanguage = "language"
 )
 
-// formatWord matches a file format that a voice can give: lower case letters and digits, like a file name's ending.
+// formatWord matches valid lowercase alphanumeric audio file extensions.
 var formatWord = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 
-// One voice an extension registered
+// voice adapts an extension Voice registration for the speech host.
 type voice struct {
 	s     services
 	guest *extensions.Guest
 	key   string
 	spec  *protocolv1.Voice
-	// name is the tts.provider value, and title is the name that a user knows
+	// name is the tts.provider key, and title is the display name.
 	name, title string
 }
 
@@ -86,13 +83,12 @@ func (s services) Voices(cfg *config.Config) []speech.Voice {
 	return out
 }
 
-// offered returns the voice for the speech host: its whole files, its stream when it streams, its voice catalog when it lists voices, its
-// models, and its model loaded when speech turns on, for a voice that keeps a model loaded.
+// offered converts the voice registration into a speech.Voice.
 func (v voice) offered() speech.Voice {
 	e, needs := v.guest.Extension(), v.spec.GetNeeds()
 	ready := func(job *speech.Job) bool { return job.Config != nil && extensions.Unset(job.Config, needs) == "" }
 	opus, format := writes(v.spec.GetFormats())
-	out := speech.Voice{Name: v.name, Title: v.title, About: cmp.Or(v.spec.GetAbout(), "From the extension "+e.Title()), Label: label(v.title, e),
+	out := speech.Voice{Name: v.name, Title: v.title, About: cmp.Or(v.spec.GetAbout(), "Provided by extension "+e.Title()), Label: label(v.title, e),
 		Setup: speech.Setup{Keys: needs}, Ready: ready, Synthesize: v.synthesize, Opus: opus, Format: format}
 	if limit := int(v.spec.GetLimit()); limit > 0 {
 		out.Limit = func(*speech.Job) int { return limit }
@@ -115,17 +111,17 @@ func (v voice) offered() speech.Voice {
 	return out
 }
 
-// voicesSection returns the settings section for an extension's voice picks.
+// voicesSection returns the settings section key for an extension's voices.
 func voicesSection(extension string) string {
 	return extensionsconfig.Of(extension, extensionsconfig.Voices)
 }
 
-// setting returns one of the voice's pick settings, under its section in the extension's settings.
+// setting returns a voice setting key under the extension's settings section.
 func (v voice) setting(name string) string {
 	return voicesSection(v.guest.Extension().Name) + "." + v.name + "." + name
 }
 
-// picked returns a request's voice: the call's pick, otherwise the user's pick on the voice's page. An empty value selects the voice's default.
+// picked returns the requested voice, the configured voice, or "" to use the voice's default.
 func (v voice) picked(job *speech.Job, asked string) string {
 	if asked = strings.TrimSpace(asked); asked != "" || !v.spec.GetLists() || !config.Named(v.name) || job.Config == nil {
 		return asked
@@ -133,7 +129,7 @@ func (v voice) picked(job *speech.Job, asked string) string {
 	return strings.TrimSpace(job.Config.GetString(v.setting(pickedVoice)))
 }
 
-// model returns a request's model: the user's pick, otherwise the voice's default.
+// model returns the configured model or the voice's default model.
 func (v voice) model(job *speech.Job) string {
 	if len(v.spec.GetModels()) > 0 && config.Named(v.name) && job.Config != nil {
 		if model := strings.TrimSpace(job.Config.GetString(v.setting(pickedModel))); model != "" {
@@ -143,12 +139,12 @@ func (v voice) model(job *speech.Job) string {
 	return v.spec.GetDefaultModel()
 }
 
-// models returns the voice's model picks for its page.
+// models returns the voice's available model choices.
 func (v voice) models(context.Context, *speech.Job) ([]speech.Pick, error) {
 	return modelPicks(v.spec.GetModels()), nil
 }
 
-// modelPicks returns a voice's or recognizer's models in picker form.
+// modelPicks converts protocol SpeechModel entries into speech.Pick items.
 func modelPicks(models []*protocolv1.SpeechModel) []speech.Pick {
 	var out []speech.Pick
 	for _, model := range models {
@@ -159,9 +155,7 @@ func modelPicks(models []*protocolv1.SpeechModel) []speech.Pick {
 	return out
 }
 
-// writes returns the voice's Ogg Opus source for a voice bubble, and its only output format regardless of the request, from its stated
-// formats. The Opus is native when the voice writes ogg, opus or any requested format, otherwise it is transcoded from its files. An opus
-// file is Ogg Opus, so a voice that writes only opus writes ogg.
+// writes determines the Ogg Opus compatibility and fixed output format from the voice's supported formats.
 func writes(formats []string) (speech.Opus, string) {
 	var known []string
 	for _, format := range formats {
@@ -182,8 +176,7 @@ func writes(formats []string) (speech.Opus, string) {
 	return opus, known[0]
 }
 
-// synthesize writes the request's speech as one complete file, at the path in the format of its ending, or at that path with the ending
-// for the voice's reply format.
+// synthesize generates a complete audio file at the requested path, updating the file extension if the response specifies another.
 func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	ending := filepath.Ext(request.Path)
 	asked := &protocolv1.Speak{Text: request.Text, Format: strings.TrimPrefix(ending, "."), Instructions: request.Instructions,
@@ -196,14 +189,14 @@ func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.R
 		return "", err
 	}
 	if len(audio.GetAudio()) == 0 {
-		return "", fmt.Errorf("the voice %s from the extension %s did not make any speech", v.title, v.guest.Extension().Title())
+		return "", fmt.Errorf("voice %s from extension %s returned empty audio", v.title, v.guest.Extension().Title())
 	}
 	path := request.Path
 	format := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(audio.GetFormat()), "."))
 	switch {
 	case format == "" || "."+format == ending:
 	case !formatWord.MatchString(format):
-		return "", fmt.Errorf("the voice %s from the extension %s answered with speech in the format %q, which is not valid in a file name",
+		return "", fmt.Errorf("voice %s from extension %s returned invalid audio format %q",
 			v.title, v.guest.Extension().Title(), audio.GetFormat())
 	default:
 		path = strings.TrimSuffix(path, ending) + "." + format
@@ -216,7 +209,7 @@ func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.R
 	return path, fsx.Write(path, audio.GetAudio(), 0o644)
 }
 
-// open opens one sentence's stream at the extension and polls it for pieces behind the reader, who plays them in order when they arrive.
+// open starts a streaming synthesis session and returns a PCM reader fed by background polling.
 func (v voice) open(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	start := &protocolv1.SpeechStart{Text: text, Voice: v.picked(job, ""), Model: v.model(job)}
 	if speed, set := job.Speed(speech.Request{}, ""); set {
@@ -231,19 +224,17 @@ func (v voice) open(ctx context.Context, job *speech.Job, text string) (*speech.
 	rate := int(cmp.Or(opened.GetRate(), v.spec.GetRate()))
 	switch {
 	case handle == "":
-		return nil, fmt.Errorf("The voice %s from the extension %s began a stream without a handle for requesting its speech.", v.title, title)
+		return nil, fmt.Errorf("Voice %s from extension %s started a stream without a session handle.", v.title, title)
 	case rate <= 0:
 		v.cancel(handle)
-		return nil, fmt.Errorf("The voice %s from the extension %s streams without a rate, so its speech can't be played.", v.title, title)
+		return nil, fmt.Errorf("Voice %s from extension %s streams without a sample rate and cannot be played.", v.title, title)
 	}
 	pieces := speech.NewPieces(rate, streamHeld, streamFirst, streamStall)
 	go v.pump(ctx, handle, pieces, began)
 	return pieces.PCM(), nil
 }
 
-// pump polls the stream for pieces until the last one, forwards each in order, and asks again only after they were taken, so a voice
-// that is faster than playback waits at the extension. The stream is canceled at the extension after the pieces were stopped, when the
-// user cuts the speech, a voice stalls or icebath stops listening, and monitoring receives the stream's outcome.
+// pump polls the extension for audio chunks until completion, cancellation, or timeout, and reports stream metrics.
 func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, began time.Time) {
 	polling, stop := context.WithCancel(ctx)
 	defer stop()
@@ -288,7 +279,7 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 		var why error
 		if failure := strings.TrimSpace(got.GetFailure()); failure != "" {
 			failed = true
-			why = fmt.Errorf("The voice %s from the extension %s failed mid-sentence: %s", v.title, v.guest.Extension().Title(),
+			why = fmt.Errorf("Voice %s from extension %s failed mid-sentence: %s", v.title, v.guest.Extension().Title(),
 				strs.Lower(strs.Full(failure)))
 		}
 		pieces.End(int(after), why)
@@ -305,7 +296,7 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 	case stalled:
 		outcome = streamStalled
 		log.Warn().Str("extension", v.guest.Extension().Name).Str("voice", v.name).
-			Msgf("The voice %s from the extension %s stalled mid-sentence, so the sentence ends with the speech so far", v.title, v.guest.Extension().Title())
+			Msgf("Voice %s from extension %s stalled mid-sentence, ending with partial audio", v.title, v.guest.Extension().Title())
 	case stopped:
 		outcome = streamStopped
 	case failed:
@@ -317,26 +308,24 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 	v.s.told.spoke(outcome, time.Since(began), first)
 }
 
-// lost returns the user-facing reason that the voice's stream ended before its last piece.
+// lost formats the error when a voice stream terminates unexpectedly.
 func (v voice) lost(err error) error {
 	title := v.guest.Extension().Title()
 	switch answered, coded := errors.AsType[*wire.Error](err); {
 	case coded && answered.Code == protocolv1.Code_CODE_UNKNOWN:
-		return fmt.Errorf("The extension %s started again while its voice %s spoke, so the rest of the sentence was not said.", title, v.title)
+		return fmt.Errorf("Extension %s restarted while voice %s was speaking, dropping remainder of sentence.", title, v.title)
 	case !v.guest.Running():
-		return fmt.Errorf("The extension %s stopped while its voice %s spoke, so the rest of the sentence was not said.", title, v.title)
+		return fmt.Errorf("Extension %s stopped while voice %s was speaking, dropping remainder of sentence.", title, v.title)
 	}
-	return fmt.Errorf("The voice %s from the extension %s stopped mid-sentence: %s", v.title, title, strs.Lower(strs.Full(err.Error())))
+	return fmt.Errorf("Voice %s from extension %s disconnected mid-sentence: %s", v.title, title, strs.Lower(strs.Full(err.Error())))
 }
 
-// cancel cancels a stream at the extension while its code runs, so it stops making unplayed speech.
+// cancel aborts an active stream at the extension.
 func (v voice) cancel(handle string) {
 	v.guest.Ask(context.Background(), voiceKind, v.key, &protocolv1.SpeechCancel{Handle: handle}, nil, speechCancel)
 }
 
-// find returns one voice page that the voice lists for a search. The page is saved in the profile's cache folder, so a reopened picker
-// or a repeated find_voices page does not ask the extension each time, and a saved page stays in use while the extension can't answer.
-// A page saved before the profile's extensions changed is read again.
+// find returns a cached or freshly fetched voice listing page, invalidating entries written before the profile's extensions changed.
 func (v voice) find(ctx context.Context, job *speech.Job, search speech.Search) (speech.Page, error) {
 	read := func(ctx context.Context) ([]speech.Page, error) {
 		page, err := v.ask(ctx, search)
@@ -371,7 +360,7 @@ func (v voice) find(ctx context.Context, job *speech.Job, search speech.Search) 
 	return pages[0], nil
 }
 
-// ask asks the extension for one voice page that the voice lists for a search.
+// ask queries the extension for a single voice listing page.
 func (v voice) ask(ctx context.Context, search speech.Search) (speech.Page, error) {
 	asked := &protocolv1.VoiceFind{Query: search.Query, Language: search.Language, Gender: search.Gender, Cursor: search.Cursor,
 		Size: int32(min(max(search.Size, 0), 1000))}
@@ -387,12 +376,12 @@ func (v voice) ask(ctx context.Context, search speech.Search) (speech.Page, erro
 	return page, nil
 }
 
-// Loads what the voice keeps between requests as speech turns on, starting its extension when it does not run
+// warm preloads the voice model when speech is enabled, starting the extension if needed.
 func (v voice) warm(ctx context.Context, _ *speech.Job) error {
 	return v.guest.Call(ctx, voiceKind, v.key, &protocolv1.VoiceWarm{}, nil, voiceWarm)
 }
 
-// release releases the voice's loaded model after speech turns off, while its extension runs.
+// release unloads the voice model when speech is disabled while the extension is running.
 func (v voice) release(ctx context.Context, _ *speech.Job) error {
 	if !v.guest.Running() {
 		return nil
@@ -400,27 +389,27 @@ func (v voice) release(ctx context.Context, _ *speech.Job) error {
 	return v.guest.Ask(ctx, voiceKind, v.key, &protocolv1.VoiceRelease{}, nil, voiceWarm)
 }
 
-// listings records when each profile's extensions last changed, so a voice page saved before then is read again.
+// listings tracks when each profile's extensions last changed to invalidate stale cached voice pages.
 type listings struct {
 	mu      sync.Mutex
 	changes map[string]time.Time
 }
 
-// changed returns when the profile's extensions last changed in this process, the zero time when they did not change.
+// changed returns when the profile's extensions last changed, or the zero time if unchanged.
 func (l *listings) changed(profile string) time.Time {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.changes[profile]
 }
 
-// drop records that the profile's extensions changed now.
+// drop records the current time as the last extension change for a profile.
 func (l *listings) drop(profile string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.changes[profile] = time.Now()
 }
 
-// voiceFaults returns the problems in an extension's voice spec that the spec reader does not report.
+// voiceFaults validates fields in an extension voice spec.
 func voiceFaults(spec proto.Message) []string {
 	v, ok := spec.(*protocolv1.Voice)
 	if !ok {
@@ -428,29 +417,29 @@ func voiceFaults(spec proto.Message) []string {
 	}
 	var out []string
 	if v.GetStreams() && v.GetRate() <= 0 {
-		out = append(out, "It streams speech without a rate, so each stream must give its own rate or it can't be played.")
+		out = append(out, "Streaming is enabled without a default sample rate, so each stream must provide its own rate to play.")
 	}
 	for _, format := range v.GetFormats() {
 		if !formatWord.MatchString(strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "."))) {
-			out = append(out, fmt.Sprintf("It says it writes %q, which is not valid in a file name, so it is left out.", format))
+			out = append(out, fmt.Sprintf("Invalid audio format %q, ignoring entry.", format))
 		}
 	}
 	if v.GetPicks() && !v.GetLists() {
-		out = append(out, "It lets the model pick a voice but does not list any voices.")
+		out = append(out, "Model voice selection is enabled without listing any voices.")
 	}
 	if v.GetLimit() < 0 {
-		out = append(out, "It takes fewer than no characters a request, so icebath's own limit is taken.")
+		out = append(out, "Negative character limit, using built-in limit instead.")
 	}
 	var ids []string
 	for _, model := range v.GetModels() {
 		if id := strings.TrimSpace(model.GetId()); id == "" {
-			out = append(out, "A model it names has no id, so it can't be picked.")
+			out = append(out, "A listed model is missing an id and cannot be selected.")
 		} else {
 			ids = append(ids, id)
 		}
 	}
 	if fallback := v.GetDefaultModel(); fallback != "" && len(ids) > 0 && !slices.Contains(ids, fallback) {
-		out = append(out, fmt.Sprintf("Its default model %s is not one of its listed models.", fallback))
+		out = append(out, fmt.Sprintf("Default model %s is not in the listed models.", fallback))
 	}
 	return out
 }

@@ -8,11 +8,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// childSession returns the stored session a subagent of the session's spawn tree runs or ran in last, found by its id after the spawn
-// tree forgot it: the newest segment of the subagent's own compression chain. A subagent id is short and random, so a session that
-// carries it counts only when its chain of parents reaches the session or a session of its compression chain, and each hop of that chain
-// is a subagent's start under the agent that delegated it or a continuation of a session that compression ended. A branch, a fork or any
-// other session never lends its subagents. Empty when no such session is stored.
+// childSession finds the newest continuation segment of a subagent session matching id under the current session's lineage.
+// Only subagent launches and compression continuations qualify (excluding branches and forks), returning "" if none exists.
 func (a *Agent) childSession(ctx context.Context, session, id string, lineage func() []string) (string, error) {
 	if id == "" {
 		return "", nil
@@ -49,8 +46,8 @@ func (a *Agent) childSession(ctx context.Context, session, id string, lineage fu
 	for _, s := range owned {
 		held[s] = true
 	}
-	// Every segment carries the subagent's id, so the newest one is the owned segment that no owned segment continues. The store lists the
-	// newest first, and its start time only orders a tie, since the clock can step back between the two rows of a compression
+	// This finds the leaf segment that no other owned segment continues via compression.
+	// Store ordering is newest-first because timestamps can tie or step backward during compaction.
 	continued := map[string]bool{}
 	for _, s := range owned {
 		row, err := look.get(s)
@@ -76,18 +73,17 @@ func (a *Agent) childSession(ctx context.Context, session, id string, lineage fu
 	return "", nil
 }
 
-// lineageReader walks the parents of stored sessions for one lookup of childSession: each row read from the store once, and the verdict of
-// every row a walk passed kept, since the segments of one subagent share the chain above them
+// lineageReader caches store lookups and ancestor verdicts across segments of a subagent lookup.
 type lineageReader struct {
 	ctx       context.Context
 	store     sessions.Store
 	ancestors map[string]bool
-	// Rows read so far by id, nil for a session the store does not have
+	// Cached sessions by ID, with nil entries recording missing sessions.
 	rows     map[string]*sessionsv1.Session
 	verdicts map[string]bool
 }
 
-// get returns the stored session with the id, nil when the store does not have it
+// get returns the stored session for id, or nil if not found.
 func (l *lineageReader) get(id string) (*sessionsv1.Session, error) {
 	if row, ok := l.rows[id]; ok {
 		return row, nil
@@ -103,7 +99,7 @@ func (l *lineageReader) get(id string) (*sessionsv1.Session, error) {
 	return row, nil
 }
 
-// continues reports whether the session continues its parent where compression ended the parent
+// continues reports whether row continues its parent via compression.
 func (l *lineageReader) continues(row *sessionsv1.Session) (bool, error) {
 	if row.GetRelation() != sessions.RelationContinuation || row.GetParentId() == "" {
 		return false, nil
@@ -115,9 +111,7 @@ func (l *lineageReader) continues(row *sessionsv1.Session) (bool, error) {
 	return parent.GetEndReason() == sessions.EndCompression, nil
 }
 
-// owns reports whether the chain of parents of the session reaches one of the ancestors, each hop the start of a subagent under the agent
-// that delegated it or a continuation of a session compression ended. A row met twice ends the walk as a cycle. Each rotation of a
-// long-lived subagent is a hop, so the walk has no other bound
+// owns walks parent links to check whether id descends from an ancestor via subagent or compression-continuation hops, stopping on cycles.
 func (l *lineageReader) owns(id string) (bool, error) {
 	seen := map[string]bool{}
 	var walked []string

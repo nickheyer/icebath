@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// Fields of the message of a whole profile in the format of pprof, profile.proto of github.com/google/pprof, by their numbers
+// Field numbers in google/pprof profile.proto.
 const (
 	profileSampleType    = 1
 	profileSample        = 2
@@ -31,24 +31,24 @@ const (
 	profileDocURL        = 15
 )
 
-// A type of value of the format: the indexes of its type and unit in the strings
+// valueType indexes a sample value type and unit in the string table.
 type valueType struct {
 	kind, unit int64
 }
 
-// A label of a sample
+// label indexes a sample label key, string value, numeric value, and unit.
 type label struct {
 	key, str, num, unit int64
 }
 
-// A sample: where it was taken, its values and its labels
+// sample records a stack trace, sample values, and labels.
 type sample struct {
 	locations []uint64
 	values    []int64
 	labels    []label
 }
 
-// A mapping of the memory of the program
+// mapping describes a process memory mapping.
 type mapping struct {
 	id, start, limit, offset uint64
 	file, build              int64
@@ -56,26 +56,26 @@ type mapping struct {
 	inlines                  bool
 }
 
-// A line of a location
+// line represents a source line within a location.
 type line struct {
 	function   uint64
 	line, from int64
 }
 
-// A place in the code
+// location represents a symbolized or unsymbolized address.
 type location struct {
 	id, mapping, address uint64
 	lines                []line
 	folded               bool
 }
 
-// A function
+// function describes a source function.
 type function struct {
 	id                         uint64
 	name, system, file, starts int64
 }
 
-// One profile as read: its tables with the indexes and ids of its own
+// profile represents a decoded pprof protobuf profile.
 type profile struct {
 	types                   []valueType
 	samples                 []sample
@@ -90,12 +90,12 @@ type profile struct {
 	doc                     int64
 }
 
-// Profiles of pprof added up one after another into one: each string, function, mapping and location kept once, the values of samples
-// taken at the same place with the same labels summed, the time of the first and the durations of all
+// merger combines incremental pprof profiles into one, deduplicating strings, functions, mappings, and locations while summing matching
+// samples.
 type merger struct {
 	into    profile
 	started bool
-	// Where each string, function, mapping, location and sample of the profile added up is, by what tells it from the others
+	// Lookup tables for deduplicating strings, functions, mappings, locations, and samples.
 	stringAt   map[string]int64
 	functionAt map[function]uint64
 	mappingAt  map[mapping]uint64
@@ -108,7 +108,7 @@ func newMerger() *merger {
 		mappingAt: map[mapping]uint64{}, locationAt: map[string]int{}, sampleAt: map[string]int{}}
 }
 
-// Adds one profile as the runtime wrote it, gzipped or not
+// add merges one gzipped or raw pprof profile.
 func (m *merger) add(data []byte) error {
 	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
 		reader, err := gzip.NewReader(bytes.NewReader(data))
@@ -121,7 +121,7 @@ func (m *merger) add(data []byte) error {
 	}
 	var p profile
 	if err := p.read(data); err != nil {
-		return fmt.Errorf("a part of the CPU profile is unreadable: %w", err)
+		return fmt.Errorf("failed to parse CPU profile chunk: %w", err)
 	}
 	text := func(i int64) int64 {
 		if i <= 0 || int(i) >= len(p.strings) {
@@ -208,7 +208,7 @@ func (m *merger) add(data []byte) error {
 	return nil
 }
 
-// Index of a string in the profile added up, kept the first time it comes
+// text interns s in the merged string table and returns its index.
 func (m *merger) text(s string) int64 {
 	if at, ok := m.stringAt[s]; ok {
 		return at
@@ -219,7 +219,7 @@ func (m *merger) text(s string) int64 {
 	return at
 }
 
-// What tells a location from another: its mapping, address, lines and whether they are folded
+// locationKey returns a deduplication key for a location.
 func locationKey(l location) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d|%d|%t", l.mapping, l.address, l.folded)
@@ -229,7 +229,7 @@ func locationKey(l location) string {
 	return b.String()
 }
 
-// What tells a sample from another: where it was taken and its labels
+// sampleKey returns a deduplication key for a sample.
 func sampleKey(s sample) string {
 	var b strings.Builder
 	for _, id := range s.locations {
@@ -242,7 +242,7 @@ func sampleKey(s sample) string {
 	return b.String()
 }
 
-// The profile added up, gzipped, as pprof reads it
+// encode serializes and gzips the merged profile.
 func (m *merger) encode() ([]byte, error) {
 	var out bytes.Buffer
 	writer := gzip.NewWriter(&out)
@@ -255,7 +255,7 @@ func (m *merger) encode() ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Each field of a message: the value of a number in v, that of a message, a string or packed numbers in data
+// fields iterates over protobuf wire fields in b.
 func fields(b []byte, each func(num protowire.Number, typ protowire.Type, v uint64, data []byte) error) error {
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)
@@ -290,7 +290,7 @@ func fields(b []byte, each func(num protowire.Number, typ protowire.Type, v uint
 	return nil
 }
 
-// The numbers of a repeated field, one written alone or several packed
+// numbers decodes a singular or packed varint repeated field.
 func numbers(typ protowire.Type, v uint64, data []byte) ([]uint64, error) {
 	if typ != protowire.BytesType {
 		return []uint64{v}, nil
@@ -307,7 +307,7 @@ func numbers(typ protowire.Type, v uint64, data []byte) ([]uint64, error) {
 	return out, nil
 }
 
-// The numbers of the fields of a message of numbers alone, by the field, such as a value type, a label, a line or a function
+// scalars decodes a submessage containing only varint fields.
 func scalars(data []byte) (map[protowire.Number]uint64, error) {
 	out := map[protowire.Number]uint64{}
 	err := fields(data, func(num protowire.Number, _ protowire.Type, v uint64, _ []byte) error {
@@ -317,7 +317,7 @@ func scalars(data []byte) (map[protowire.Number]uint64, error) {
 	return out, err
 }
 
-// Reads a profile of the format
+// read parses a serialized pprof profile into p.
 func (p *profile) read(b []byte) error {
 	return fields(b, func(num protowire.Number, typ protowire.Type, v uint64, data []byte) error {
 		switch num {
@@ -411,7 +411,7 @@ func (p *profile) read(b []byte) error {
 	})
 }
 
-// Appends a number to a message, nothing for zero as the format leaves it out
+// appendNumber encodes a non-zero varint field.
 func appendNumber(b []byte, num protowire.Number, v uint64) []byte {
 	if v == 0 {
 		return b
@@ -419,12 +419,12 @@ func appendNumber(b []byte, num protowire.Number, v uint64) []byte {
 	return protowire.AppendVarint(protowire.AppendTag(b, num, protowire.VarintType), v)
 }
 
-// Appends a message, a string or packed numbers to a message
+// appendMessage encodes a length-delimited field.
 func appendMessage(b []byte, num protowire.Number, body []byte) []byte {
 	return protowire.AppendBytes(protowire.AppendTag(b, num, protowire.BytesType), body)
 }
 
-// Appends repeated numbers packed, nothing for none
+// appendPacked encodes a non-empty packed varint field.
 func appendPacked(b []byte, num protowire.Number, values []uint64) []byte {
 	if len(values) == 0 {
 		return b
@@ -436,7 +436,7 @@ func appendPacked(b []byte, num protowire.Number, values []uint64) []byte {
 	return appendMessage(b, num, body)
 }
 
-// One for true, as the format writes a flag
+// bit converts a bool to a protobuf uint64 flag.
 func bit(on bool) uint64 {
 	if on {
 		return 1
@@ -444,12 +444,12 @@ func bit(on bool) uint64 {
 	return 0
 }
 
-// A value type as the format writes it
+// write serializes a valueType.
 func (t valueType) write() []byte {
 	return appendNumber(appendNumber(nil, 1, uint64(t.kind)), 2, uint64(t.unit))
 }
 
-// The profile in the format, every number of a repeated field packed as pprof writes it
+// write serializes the profile with packed repeated fields.
 func (p *profile) write() []byte {
 	var b []byte
 	for _, t := range p.types {

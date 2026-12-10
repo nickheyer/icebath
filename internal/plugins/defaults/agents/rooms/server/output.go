@@ -10,23 +10,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// when returns the time the way the /rooms lines give it: to the minute, in the local time zone
+// when formats a timestamp to minute precision in the local time zone.
 func when(at time.Time) string {
 	return at.Local().Format("2006-01-02 15:04")
 }
 
-// clause returns text that goes inside a sentence: on one line, without a period at its end
+// clause normalizes text to a single line without a trailing period for inline sentences.
 func clause(text string) string {
 	return strings.TrimSuffix(strs.Line(text), ".")
 }
 
-// named returns what a user reads for the member: its name, otherwise its handle, otherwise its id
+// named returns the display label for a member: name, handle, or ID.
 func named(member room.Member) string {
 	return cmp.Or(member.Name, member.Handle, member.ID)
 }
 
-// memberOf returns what a user reads for the member with the id that the room seats now, and the id itself for a member that the room
-// does not seat
+// memberOf returns the display label for a current room member, or the raw ID if not found.
 func memberOf(found room.Room, id string) string {
 	if member, ok := found.Member(id); ok {
 		return named(member)
@@ -34,8 +33,7 @@ func memberOf(found room.Room, id string) string {
 	return id
 }
 
-// handleOf returns the handle for the member with the id that the room seats now, and the id itself for a member that the room does not
-// seat
+// handleOf returns the handle for a current room member, or the raw ID if not found.
 func handleOf(found room.Room, id string) string {
 	if member, ok := found.Member(id); ok {
 		return member.Handle
@@ -43,13 +41,12 @@ func handleOf(found room.Room, id string) string {
 	return id
 }
 
-// asked returns what the approval is about, to go inside a sentence: the command that would run, otherwise the prompt heading, and
-// empty when the approval has neither
+// asked returns a short inline description of an approval prompt.
 func asked(ask room.Ask) string {
 	return cmp.Or(clause(ask.Command), clause(ask.Title))
 }
 
-// stops returns how many replies a stop reached as a sentence, with the given words after stopped
+// stops formats the count of stopped replies as a sentence with an optional suffix.
 func stops(n int, with string) string {
 	if n == 0 {
 		return "No reply was running or waiting."
@@ -57,8 +54,7 @@ func stops(n int, with string) string {
 	return strs.Agreeing(n, "reply", "was", "were") + " stopped" + with + "."
 }
 
-// glance returns the Rooms screen summary for the room work: disbanded, hosted elsewhere, stalled, working, blocked, and how many things
-// wait on the user. It is empty when the room is idle
+// glance returns a comma-separated summary of active room conditions, or "" when idle.
 func glance(state State) string {
 	var parts []string
 	if !state.Room.Live() {
@@ -82,15 +78,15 @@ func glance(state State) string {
 	return strings.Join(parts, ", ")
 }
 
-// roster returns the answer to /rooms list: each room with its name, id, members and work summary, then how to read one room
+// roster formats the /rooms list response.
 func roster(states []State, more, all bool) string {
 	if len(states) == 0 {
 		if all {
-			return "There are no rooms, and no disbanded room whose log is kept."
+			return "No active or disbanded rooms found."
 		}
 		return "No rooms yet."
 	}
-	lines := []string{"Rooms, the one that changed last first:"}
+	lines := []string{"Rooms (most recently updated first):"}
 	for _, state := range states {
 		members := make([]string, len(state.Room.Members))
 		for i, member := range state.Room.Members {
@@ -98,33 +94,31 @@ func roster(states []State, more, all bool) string {
 		}
 		line := fmt.Sprintf("• %s  %s  %s", state.Room.Name, state.Room.ID, strs.And(members))
 		if standing := glance(state); standing != "" {
-			line += " — " + standing
+			line += ": " + standing
 		}
 		lines = append(lines, line)
 	}
 	if more {
-		lines = append(lines, "Not all rooms fit in one answer. The Rooms screen in the terminal app lists all rooms.")
+		lines = append(lines, "Not all rooms fit in one response. Open the Rooms screen in the terminal app to list all rooms.")
 	}
 	return strings.Join(append(lines, "/rooms show <room> shows a room's status."), "\n")
 }
 
-// welcomed returns the answer to /rooms new: the room made, or the room that was there already, its id, the members it seats, and how
-// to write to it
+// welcomed formats the /rooms new response.
 func welcomed(made room.Room, fresh bool) string {
-	said := "Created " + made.Name + "."
+	header := "Created " + made.Name + "."
 	if !fresh {
-		said = made.Name + " is there already."
+		header = made.Name + " already exists."
 	}
 	seats := make([]string, len(made.Members))
 	for i, member := range made.Members {
 		seats[i] = fmt.Sprintf("%s @%s", named(member), member.Handle)
 	}
-	return fmt.Sprintf("%s Its id is %s, and it seats %s. /rooms send %s <text> posts a message to it.", said, made.ID, strs.And(seats),
+	return fmt.Sprintf("%s Room ID: %s. Members: %s. Use /rooms send %s <text> to post a message.", header, made.ID, strs.And(seats),
 		made.ID)
 }
 
-// described returns the answer to /rooms show: the room name and id, its members, when it was made and changed, then each reply in
-// progress and each request that waits on the user with the commands that answer it, the preparation stall, and the paused discussion
+// described formats the /rooms show response with members, timestamps, replica/share status, active tasks, approvals, stalls, and pauses.
 func described(state State) string {
 	found := state.Room
 	lines := []string{found.Name + "  " + found.ID, "Members:"}
@@ -133,39 +127,38 @@ func described(state State) string {
 			lines = append(lines, fmt.Sprintf("  %s  @%s  profile %s", named(member), member.Handle, member.Profile))
 			continue
 		}
-		line := fmt.Sprintf("  %s  @%s  %s of %s", named(member), member.Handle, cmp.Or(member.Peer.Profile, "the server's own profile"),
+		line := fmt.Sprintf("  %s  @%s  %s on %s", named(member), member.Handle, cmp.Or(member.Peer.Profile, "the server profile"),
 			cmp.Or(member.Peer.Name, member.Peer.Installation))
 		if kept, ok := state.Links[member.ID]; ok {
 			switch kept.Status {
 			case room.LinkUnavailable:
-				line += fmt.Sprintf(", can't be reached: %s", clause(kept.Error))
+				line += fmt.Sprintf(", unreachable: %s", clause(kept.Error))
 			case room.LinkReauthorize:
-				line += fmt.Sprintf(", has to be seated again: %s", clause(kept.Error))
+				line += fmt.Sprintf(", needs re-authorization: %s", clause(kept.Error))
 			}
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, fmt.Sprintf("Made %s, last changed %s, %s in its log.", when(found.Created), when(found.Updated),
+	lines = append(lines, fmt.Sprintf("Created %s, last updated %s, %s in log.", when(found.Created), when(found.Updated),
 		strs.Count(int(found.Latest), "event")))
 	if copied := state.Replica; copied != nil {
-		synced := "It did not sync yet."
+		synced := "Not synced yet."
 		if !copied.Synced.IsZero() {
-			synced = "It last synced " + when(copied.Synced) + "."
+			synced = "Last synced " + when(copied.Synced) + "."
 		}
-		lines = append(lines, fmt.Sprintf("A copy from %s, shared through the profile %s. %s", copied.Label, copied.Profile, synced))
+		lines = append(lines, fmt.Sprintf("Replica from %s, shared via profile %s. %s", copied.Label, copied.Profile, synced))
 		if state.Queued > 0 {
-			lines = append(lines, fmt.Sprintf("%s queued for %s, made there at the next sync.", strs.Agreeing(state.Queued, "change", "is",
-				"are"), copied.Label))
+			lines = append(lines, fmt.Sprintf("%s queued for %s; applied on the next sync.", strs.Count(state.Queued, "change"), copied.Label))
 		}
 	}
 	for _, share := range state.Shares {
-		line := fmt.Sprintf("Shared with %s through the profile %s, which has %s.", share.Peer, share.Profile, strs.Count(int(share.Pushed),
+		line := fmt.Sprintf("Shared with %s via profile %s (%s synced).", share.Peer, share.Profile, strs.Count(int(share.Pushed),
 			"event"))
 		switch {
 		case share.Removing:
-			line = fmt.Sprintf("Being unshared from %s through the profile %s, which drops its copy at the next sync.", share.Peer, share.Profile)
+			line = fmt.Sprintf("Unsharing from %s via profile %s; its replica will be removed on the next sync.", share.Peer, share.Profile)
 		case share.Error != "":
-			line += " Its last sync failed: " + clause(share.Error) + "."
+			line += " Last sync failed: " + clause(share.Error) + "."
 		}
 		lines = append(lines, line)
 	}
@@ -173,7 +166,7 @@ func described(state State) string {
 		return strings.Join(append(lines, "Disbanded "+when(found.Disbanded)+"."), "\n")
 	}
 	if !state.Here && state.Replica == nil {
-		lines = append(lines, "Another icebath hosts it, so its replies run there.")
+		lines = append(lines, "Hosted by another icebath instance; replies run there.")
 	}
 	before := len(lines)
 	for _, task := range state.Tasks {
@@ -183,7 +176,7 @@ func described(state State) string {
 		lines = append(lines, "• "+awaited(found, ask))
 	}
 	if state.Stall.Stalled {
-		lines = append(lines, fmt.Sprintf("• The members could not be given their replies: %s. /rooms retry %s tries again.",
+		lines = append(lines, fmt.Sprintf("• Room preparation failed: %s. Run /rooms retry %s to try again.",
 			clause(state.Stall.Error), found.ID))
 	}
 	if state.Pause.Paused {
@@ -195,65 +188,62 @@ func described(state State) string {
 	return strings.Join(lines, "\n")
 }
 
-// progress returns the Rooms screen line for a reply that is not over, with the commands that answer a reply that waits on the user
+// progress formats the status line for an active or pending reply task.
 func progress(found room.Room, task room.Task) string {
 	who, handle := memberOf(found, task.Work.Member), handleOf(found, task.Work.Member)
 	switch task.Status {
 	case room.Queued:
-		return who + " waits to answer."
+		return who + " is queued to reply."
 	case room.Running:
-		return who + " is answering."
+		return who + " is replying."
 	case room.Stopping:
-		return who + " is being stopped."
+		return who + " is stopping."
 	case room.Indeterminate:
-		return fmt.Sprintf("It is unknown whether %s answered. /rooms discard %s %s discards the reply.", who, found.ID, handle)
+		return fmt.Sprintf("It is unknown whether %s replied. Run /rooms discard %s %s to discard the reply.", who, found.ID, handle)
 	case room.Deferred:
 		why := ""
 		if task.Result != nil && task.Result.Reason != "" {
 			why = " (" + clause(task.Result.Reason) + ")"
 		}
-		return fmt.Sprintf("%s will answer later%s. /rooms retry %s %s tries again, /rooms discard %s %s discards it.", who, why, found.ID,
+		return fmt.Sprintf("%s reply deferred%s. Run /rooms retry %s %s to retry, or /rooms discard %s %s to discard.", who, why, found.ID,
 			handle, found.ID, handle)
 	}
-	return fmt.Sprintf("The reply from %s is %s.", who, task.Status)
+	return fmt.Sprintf("Reply from %s: %s.", who, task.Status)
 }
 
-// awaited returns the line for an approval request from a reply, with the commands that answer it, or for an answer that the reply did
-// not take up yet
+// awaited formats the status line for a pending or answered approval request.
 func awaited(found room.Room, ask room.Ask) string {
 	who, handle := memberOf(found, ask.Member), handleOf(found, ask.Member)
 	if ask.Choice != "" {
-		return fmt.Sprintf("%s was answered %s, which its reply takes up next.", who, ask.Choice)
+		return fmt.Sprintf("%s received answer %s and will resume shortly.", who, ask.Choice)
 	}
-	said := who + " waits on your approval."
+	prompt := who + " is waiting for your approval."
 	switch {
 	case ask.Command != "":
-		said = fmt.Sprintf("%s asks to run %s.", who, clause(ask.Command))
+		prompt = fmt.Sprintf("%s requests permission to run %s.", who, clause(ask.Command))
 	case ask.Title != "":
-		said = fmt.Sprintf("%s asks: %s.", who, clause(ask.Title))
+		prompt = fmt.Sprintf("%s asks: %s.", who, clause(ask.Title))
 	}
 	if !ask.Deadline.IsZero() {
-		said += " It stops waiting at " + when(ask.Deadline) + "."
+		prompt += " Expires at " + when(ask.Deadline) + "."
 	}
-	return fmt.Sprintf("%s /rooms approve %s %s or /rooms deny %s %s answers it.", said, found.ID, handle, found.ID, handle)
+	return fmt.Sprintf("%s Run /rooms approve %s %s or /rooms deny %s %s to respond.", prompt, found.ID, handle, found.ID, handle)
 }
 
-// paused returns the line for the paused discussion, with the continues left and the command that continues it
+// paused formats the status line for a paused discussion.
 func paused(found room.Room, pause room.Pause) string {
 	left := room.MaxContinues - pause.Grants
 	if left <= 0 {
 		return "The discussion paused and has reached its continue limit."
 	}
-	return fmt.Sprintf("The discussion paused. Continue resumes it, and %s left out of %d: /rooms continue %s.",
-		strs.Agreeing(left, "time", "is", "are"), room.MaxContinues, found.ID)
+	return fmt.Sprintf("The discussion paused. Run /rooms continue %s to resume (%d of %d continuations remaining).",
+		found.ID, left, room.MaxContinues)
 }
 
-// chronicle returns the answer to /rooms log: the events read, oldest first, each on its own line with its seq and time. Every member
-// is named by the roster that the room seated when the event was written, which the read works out from the current roster and the
-// roster edits in the read
+// chronicle formats the /rooms log response in chronological order, resolving historical member names from roster edits in the page.
 func chronicle(found room.Room, page room.Page) string {
 	if len(page.Events) == 0 {
-		return "The log for " + found.Name + " has no events."
+		return "The log for " + found.Name + " is empty."
 	}
 	last := page.Events[len(page.Events)-1].Seq
 	lines := []string{fmt.Sprintf("%s, events %d to %d of %d:", found.Name, page.Events[0].Seq, last, page.Latest)}
@@ -264,14 +254,13 @@ func chronicle(found room.Room, page room.Page) string {
 		}
 	}
 	if page.More {
-		lines = append(lines, fmt.Sprintf("The events after #%d did not fit in one read. A smaller count tells the newest, such as "+
+		lines = append(lines, fmt.Sprintf("Events after #%d did not fit in one response. Request fewer events to see the latest, such as "+
 			"/rooms log %s 5.", last, found.ID))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// seen returns the roster for each event in the read: the current roster, carried back through every roster edit in the read from the
-// newest event to the oldest. A roster edit event itself gets the roster that it made
+// seen reconstructs the active roster at each event in the page by walking backward from the current roster.
 func seen(found room.Room, events []room.Event) [][]room.Member {
 	out := make([][]room.Member, len(events))
 	roster := found.Members
@@ -284,8 +273,7 @@ func seen(found room.Room, events []room.Event) [][]room.Member {
 	return out
 }
 
-// known returns by id every member that the room seats now or that a roster edit in the read lists. A member id never moves to another
-// member, so a member that left the room after the read ends keeps its name through any roster that lists it
+// known indexes every member in the current roster or any membership change in the page by member ID.
 func known(found room.Room, events []room.Event) map[string]room.Member {
 	out := map[string]room.Member{}
 	for _, event := range events {
@@ -306,14 +294,13 @@ func known(found room.Room, events []room.Event) map[string]room.Member {
 	return out
 }
 
-// cast picks the member names in one log line: from the roster that the room seated when the event was written, then from every member
-// that the read knows
+// cast resolves member names from the event's historical roster first, falling back to all known members in the page.
 type cast struct {
 	roster []room.Member
 	known  map[string]room.Member
 }
 
-// seat returns the seat for the member with the id: on the event roster, otherwise among the members that the read knows
+// seat looks up a member by ID in the event's roster, then in the page's known members.
 func (s cast) seat(id string) (room.Member, bool) {
 	for _, member := range s.roster {
 		if member.ID == id {
@@ -324,7 +311,7 @@ func (s cast) seat(id string) (room.Member, bool) {
 	return member, ok
 }
 
-// name returns what a user reads for the member with the id, and the id itself for a member that no roster in the read lists
+// name returns the display label for a member ID, falling back to the raw ID.
 func (s cast) name(id string) string {
 	if member, ok := s.seat(id); ok {
 		return named(member)
@@ -332,8 +319,7 @@ func (s cast) name(id string) string {
 	return id
 }
 
-// spoken returns the text of a message the way a log line gives it, with its later lines set in under the first, then the files it
-// carries and the members they are for
+// spoken formats message or reply text with indented continuation lines and attached files.
 func spoken(seated cast, text string, files []room.File, to []string) string {
 	said := strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n    ")
 	if len(files) == 0 {
@@ -357,8 +343,7 @@ func spoken(seated cast, text string, files []room.File, to []string) string {
 	return said + " [" + carried + "]"
 }
 
-// happened returns the Rooms screen line for one log event, with every member named through the cast. It reports false when a discussion
-// came to rest after every member was heard, because the log shows that as nothing
+// happened formats one log event for display, returning false when an event produces no visible output (such as a settled discussion).
 func happened(event room.Event, seated cast) (string, bool) {
 	switch said := event.Payload.(type) {
 	case room.Message:
@@ -371,26 +356,26 @@ func happened(event room.Event, seated cast) (string, bool) {
 		return who + ": " + spoken(seated, said.Text, said.Files, said.To), true
 	case room.Start:
 		if said.Generation > 1 {
-			return fmt.Sprintf("%s began the reply again, the %s try.", seated.name(said.Member), strs.Place(int(said.Generation))), true
+			return fmt.Sprintf("%s retried the reply (%s attempt).", seated.name(said.Member), strs.Place(int(said.Generation))), true
 		}
-		return seated.name(said.Member) + " began a reply.", true
+		return seated.name(said.Member) + " started a reply.", true
 	case room.Settlement:
 		if said.Passed {
 			return seated.name(said.Member) + " passed.", true
 		}
 		return seated.name(said.Member) + " answered.", true
 	case room.Failure:
-		return fmt.Sprintf("%s could not answer: %s.", seated.name(said.Member), clause(said.Error)), true
+		return fmt.Sprintf("%s failed to reply: %s.", seated.name(said.Member), clause(said.Error)), true
 	case room.Cancellation:
 		return seated.name(said.Member) + " was stopped.", true
 	case room.Deferral:
-		return fmt.Sprintf("%s will answer later (%s).", seated.name(said.Member), clause(said.Reason)), true
+		return fmt.Sprintf("%s deferred reply (%s).", seated.name(said.Member), clause(said.Reason)), true
 	case room.Creation:
 		names := make([]string, len(said.Members))
 		for i, id := range said.Members {
 			names[i] = seated.name(id)
 		}
-		return fmt.Sprintf("The room was made as %s, seating %s.", said.Name, strs.And(names)), true
+		return fmt.Sprintf("Created room %s with members %s.", said.Name, strs.And(names)), true
 	case room.Renaming:
 		return "Renamed to " + said.Name + ".", true
 	case room.Disbanding:
@@ -400,76 +385,74 @@ func happened(event room.Event, seated cast) (string, bool) {
 	case room.Membership:
 		return reseated(said), true
 	case room.Halt:
-		return "The work in the room was stopped.", true
+		return "Stopped room work.", true
 	case room.Activity:
 		if said.Status != room.ActivityBounded {
 			return "", false
 		}
 		return "The discussion paused. Use Continue to resume it.", true
 	case room.Continuation:
-		return fmt.Sprintf("The discussion was continued for the %s time out of %d.", strs.Place(said.Grant), room.MaxContinues), true
+		return fmt.Sprintf("Continued discussion (%s of %d).", strs.Place(said.Grant), room.MaxContinues), true
 	case room.Outage:
-		return "The members could not be given their replies: " + clause(said.Error) + ".", true
+		return "Failed to prepare member replies: " + clause(said.Error) + ".", true
 	case room.Claim:
 		if said.Promoted {
-			text := fmt.Sprintf("The room was continued at %s from the copy it kept, as %s hosted it no more", said.Authority, said.Previous)
+			text := fmt.Sprintf("Resumed room at %s from its local replica because %s stopped hosting it", said.Authority, said.Previous)
 			if why := clause(said.Reason); why != "" {
 				text += ": " + why
 			}
 			return text + ".", true
 		}
-		return fmt.Sprintf("%s hosts the room from this point, at epoch %d, taken over from %s.", said.Authority, said.Epoch, said.Previous), true
+		return fmt.Sprintf("%s took over hosting the room at epoch %d (previously %s).", said.Authority, said.Epoch, said.Previous), true
 	case room.Loss:
-		return fmt.Sprintf("%s took the room over from %s, which hosts it no more.", said.Authority, said.Previous), true
+		return fmt.Sprintf("%s took over the room from %s.", said.Authority, said.Previous), true
 	case room.Routed:
 		switch {
 		case said.Fallback:
-			return "The room could not pick who answers the message, so every member answers it.", true
+			return "Automatic routing failed; all members will reply.", true
 		case said.Everyone:
-			return "The room gave the message to every member.", true
+			return "Routed the message to all members.", true
 		}
 		names := make([]string, len(said.Members))
 		for i, id := range said.Members {
 			names[i] = seated.name(id)
 		}
-		return "The room gave the message to " + strs.And(names) + ".", true
+		return "Routed the message to " + strs.And(names) + ".", true
 	case room.Assignment:
 		if said.Fallback {
-			return "The lead, " + seated.name(said.Lead) + ", takes the message itself.", true
+			return "Lead " + seated.name(said.Lead) + " is handling the message directly.", true
 		}
 		names := make([]string, len(said.Members))
 		for i, id := range said.Members {
 			names[i] = seated.name(id)
 		}
-		return "The lead, " + seated.name(said.Lead) + ", gave the message to " + strs.And(names) + ".", true
+		return "Lead " + seated.name(said.Lead) + " assigned the message to " + strs.And(names) + ".", true
 	}
-	// Every payload kind in the room package has its own case above
+	// Every payload kind in the room package has a case above.
 	return "", false
 }
 
-// configured returns the line for saved room settings: who answers each message, the purpose, and the notes with their lines set in
-// under the sentence
+// configured formats a room settings event line.
 func configured(seated cast, said room.Settings) string {
-	routing := "every member answers each message"
+	routing := "all members reply to each message"
 	switch said.Routing {
 	case room.RoutingLead:
-		routing = fmt.Sprintf("the lead, %s, gives each message to the members who answer it", seated.name(said.Lead))
+		routing = fmt.Sprintf("lead %s assigns each message to selected members", seated.name(said.Lead))
 	case room.RoutingAuto:
-		routing = "the room picks the members who answer each message"
+		routing = "the room selects members for each message"
 	}
 	purpose := "no purpose is set"
 	if text := clause(said.Purpose); text != "" {
-		purpose = "the purpose is \"" + text + "\""
+		purpose = "purpose is \"" + text + "\""
 	}
-	line := "The room settings changed: " + strs.And([]string{routing, purpose}) + "."
+	line := "Updated room settings: " + strs.And([]string{routing, purpose}) + "."
 	if notes := strings.TrimSpace(said.Notes); notes != "" {
-		return line + " The notes say:\n    " + strings.ReplaceAll(notes, "\n", "\n    ")
+		return line + " Notes:\n    " + strings.ReplaceAll(notes, "\n", "\n    ")
 	}
-	return line + " The room has no notes."
+	return line + " No notes are set."
 }
 
-// reseated returns the line for a roster edit: the members who joined and the members who left, or the new seat order when the edit
-// only reordered the seats
+// reseated formats a membership change event line.
 func reseated(said room.Membership) string {
 	before, after := map[string]bool{}, map[string]bool{}
 	for _, member := range said.Previous {
@@ -499,7 +482,7 @@ func reseated(said room.Membership) string {
 		for i, member := range said.Members {
 			seats[i] = named(member)
 		}
-		return "The members were reordered: " + strs.And(seats) + "."
+		return "Reordered members: " + strs.And(seats) + "."
 	}
-	return "The members changed: " + strs.And(changes) + "."
+	return "Updated members: " + strs.And(changes) + "."
 }

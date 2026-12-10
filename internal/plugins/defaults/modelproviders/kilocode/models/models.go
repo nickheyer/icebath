@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Extra keys a listed row carries, for the kind's guard and the API note.
+// Extra metadata keys stored on Kilo Code model rows.
 const (
 	// ExtraTrains is true when the model's provider may train on the prompts sent to it.
 	ExtraTrains = "trains_on_input"
@@ -20,7 +20,7 @@ const (
 	ExtraRetires = "retires_on"
 	// ExtraModerated is true when the gateway's top provider moderates the model's requests.
 	ExtraModerated = "moderated"
-	// ExtraTokenizer is the tokenizer family the gateway names for the model.
+	// ExtraTokenizer is the tokenizer family reported by the gateway.
 	ExtraTokenizer = "tokenizer"
 	// ExtraProviders is the list of inference providers that serve the model.
 	ExtraProviders = "providers"
@@ -33,7 +33,7 @@ const (
 	ExtraReasoningPrice = "reasoning_price"
 )
 
-// training is the kind of the guard's warning.
+// training is the warning kind for models that may train on prompts.
 const training = "training"
 
 func Register(registry *models.Registry) {
@@ -41,16 +41,16 @@ func Register(registry *models.Registry) {
 	registry.Register(guard{})
 }
 
-// Read takes the facts that only the Kilo gateway's listing states from one listed item.
+// Read extracts Kilo gateway-specific metadata from a model listing entry.
 func Read(item map[string]any, facts *provider.Facts) {
 	extra := map[string]any{}
 	pricing, priced := item["pricing"].(map[string]any)
 	switch free, _ := item["isFree"].(bool); {
 	case free:
-		// The free flag holds over the rates, which a free router lists for the models it routes to
+		// isFree overrides per-token rates that free router entries list for routed models.
 		facts.Price = &provider.Price{Input: "0", Output: "0", Version: models.FromProvider}
 	case priced:
-		// A negative rate marks a price that depends on the routed model, so a rate that is missing or no price leaves the price unknown
+		// Negative or invalid rates indicate dynamic per-routed-model pricing, so clear Price.
 		for _, key := range []string{"prompt", "completion"} {
 			if _, ok := models.Rate(pricing[key]); !ok {
 				facts.Price = nil
@@ -102,7 +102,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// reasoned takes the reasoning options the gateway lists for a model: the effort values, and a switch that turns reasoning off.
+// reasoned parses gateway-specific reasoning options and variants into Reasoning.
 func reasoned(item map[string]any, reasoning *provider.Reasoning) {
 	opencode, _ := item["opencode"].(map[string]any)
 	options, _ := opencode["reasoning_options"].([]any)
@@ -137,19 +137,19 @@ func reasoned(item map[string]any, reasoning *provider.Reasoning) {
 	}
 }
 
-// guard warns when the listing says that a picked model's provider may train on prompts.
+// guard warns when a selected model may train on user prompts.
 type guard struct{}
 
 func (guard) Kinds() []string {
 	return []string{kilocodeconfig.Name}
 }
 
-// Guard returns the training warning for a pick on the Kilo gateway when the listed facts say the model's provider may train on prompts.
+// Guard returns a lasting warning if the selected Kilo gateway model may train on prompts.
 func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []models.Warning {
 	if strings.TrimSpace(pick.Route.Model) == "" {
 		return nil
 	}
-	// A route of another kind at the gateway's address is listed by the gateway's listing too.
+	// Also check non-kilocode routes that point at the Kilo gateway host.
 	if pick.Route.Spec != kilocodeconfig.Name && env.Host.Kind(pick.Route.BaseURL) != kilocodeconfig.Name {
 		return nil
 	}
@@ -157,14 +157,13 @@ func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []mod
 	if trains, _ := facts.Extra[ExtraTrains].(bool); !trains {
 		return nil
 	}
-	text := fmt.Sprintf("The %s model list says that %s's provider may use your prompts and the answers to train its models. Don't "+
-		"send anything confidential, private or sensitive to it. Go ahead only if training on what you send is fine.", kilocodeconfig.Title,
+	text := fmt.Sprintf("%s reports that %s's provider may use your prompts and responses for model training. Do not "+
+		"send confidential or sensitive data unless you accept that risk.", kilocodeconfig.Title,
 		pick.Route.Model)
 	return []models.Warning{{Kind: training, Title: "Data-training model", Text: text, Lasting: true}}
 }
 
-// perMillion returns a listed price for a token as decimal text for a million tokens. ok is false when the price is not a positive
-// number.
+// perMillion converts a per-token price into a per-million-token decimal string.
 func perMillion(v any) (string, bool) {
 	listed, ok := models.Rate(v)
 	if !ok || listed.Sign() <= 0 {
@@ -174,7 +173,7 @@ func perMillion(v any) (string, bool) {
 	return strings.TrimSuffix(strings.TrimRight(text, "0"), "."), true
 }
 
-// amount returns a listed price, given as a number or as its text. ok is false for a value that is no price.
+// amount parses a numeric or string price into float64.
 func amount(v any) (float64, bool) {
 	listed, ok := models.Rate(v)
 	if !ok {
@@ -189,7 +188,7 @@ func text(v any) string {
 	return strings.TrimSpace(s)
 }
 
-// firstText returns the first text under the keys that is not empty.
+// firstText returns the first non-empty string value among keys in item.
 func firstText(item map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value := text(item[key]); value != "" {
@@ -199,7 +198,7 @@ func firstText(item map[string]any, keys ...string) string {
 	return ""
 }
 
-// words returns the non-empty texts in a decoded list.
+// words returns trimmed non-empty strings from a decoded JSON slice.
 func words(v any) []string {
 	list, _ := v.([]any)
 	var out []string

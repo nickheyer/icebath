@@ -34,29 +34,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Source of the runs of scheduled jobs, which the approval settings of scheduled jobs apply to
+// Source is the runner source name for scheduled cron jobs.
 const Source = "cron"
 
-// The scheduler: runs the jobs of each profile whose schedules this icebath runs when they are due by the clock its setting picks, its own
-// or an outside one, and any job at once when asked. A run of a job holds the job's lock in the profile's folder, so no two icebaths run
-// one job at once
+// Scheduler runs due cron jobs across active profiles using either the built-in ticker or an external clock, coordinating cross-process locks.
 type Scheduler struct {
 	config *config.Config
 	host   *runner.Runner
 	skills *skills.Registry
 	tools  *tools.Registry
-	// How its work went in this process
+	// In-process scheduler metrics.
 	pulse pulse
 	mu    sync.Mutex
-	// Outside clocks deciding for profiles, by profile
+	// Active external clock drivers keyed by profile.
 	drives map[string]*drive
-	// Who hears of the incidents of jobs, and what this process told of them (incidents.go)
+	// Incident hooks and recent state transitions (incidents.go).
 	told tellings
-	// The hosts a pin of a job's model asks: the main model, and the guards of models (pins.go)
+	// Provider and model registries for pinned model validation (pins.go).
 	pins pinning
-	// wake takes one signal when a job is made, changed or resumed in this process.
+	// wake takes one signal when a job is created, edited, or resumed in this process.
 	wake chan struct{}
-	// files are the jobs files the last look read, which the runner watches for other icebaths' writes. s.mu guards it.
+	// files lists jobs.json paths observed during the last tick; guarded by s.mu.
 	files []string
 }
 
@@ -68,21 +66,21 @@ func (s *Scheduler) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "Job"}}
 }
 
-// The scheduler as a service of this icebath
+// Service describes the cron scheduler service metadata.
 func (s *Scheduler) Service() runner.Service {
-	return runner.Service{Name: "cron", Title: "Scheduled jobs", About: "Runs due jobs for this icebath's profiles",
+	return runner.Service{Name: "cron", Title: "Scheduled jobs", About: "Runs due jobs for configured profiles",
 		Claims: true}
 }
 
 // Start checks for due jobs immediately, then on every configured tick while the service runs (ticker.go), and drives the external clock
-// for each profile that uses an external clock. It returns after every external clock it started has ended
+// for each profile that uses an external clock. It returns after every external clock it started has ended.
 func (s *Scheduler) Start(ctx context.Context, _ *runner.Runner) error {
 	s.ticking(ctx)
 	s.halt()
 	return nil
 }
 
-// Blueprints of icebath's own catalog, which the screens list with those other registrants offer
+// Blueprints returns a copy of the built-in cron blueprint catalog.
 func (s *Scheduler) Blueprints(*config.Config) []runner.Blueprint {
 	return slices.Clone(catalog)
 }
@@ -94,11 +92,7 @@ func zone(cfg *config.Config) *time.Location {
 	return time.Local
 }
 
-// Runs every job that is due of each profile whose schedules this icebath runs, each once. A profile a stop of icebath holds is passed over,
-// so its jobs due meanwhile run late or are skipped once the stop is lifted, as each job's catch-up and grace say
-//
-// The clock the setting of each profile picks decides when its jobs fire: this one, or an outside one driven for the profile, after which
-// this tick fires only what the outside clock let pass its grace unfired, as alpha's misfire catch-up does
+// tick checks all active profiles for due jobs, launching external clocks where configured and catching up jobs past their misfire grace.
 func (s *Scheduler) tick(ctx context.Context) error {
 	s.pulse.ticked(false)
 	read := true
@@ -121,11 +115,10 @@ func (s *Scheduler) tick(ctx context.Context) error {
 	return nil
 }
 
-// Lock a run of the job holds, which tells every icebath the job runs now
+// running returns the path to the per-job active-run lock file.
 func (s *Store) running(id string) string { return filepath.Join(s.dir, "running", id+".lock") }
 
-// Whether a run of the job goes on in this icebath or another. A run holds its lock file, which no holder removes, so a job with no lock file
-// runs nowhere, and its lock is tried only when the file is there
+// busy reports whether job id is currently running in any process.
 func (s *Store) busy(id string) bool {
 	if _, err := os.Stat(s.running(id)); errors.Is(err, fs.ErrNotExist) {
 		return false
@@ -141,22 +134,20 @@ func (s *Store) busy(id string) bool {
 	return true
 }
 
-// Takes the jobs of the profile that are due: each moved to its next run before it starts, so a run is never started twice. false when the
-// jobs could not be read. With an outside clock deciding for the profile, only the jobs it let pass the misfire grace unfired are taken, a
-// job that runs once only while no more than two minutes late, and each is fired whatever catch-up says, since icebath ran meanwhile
+// due evaluates a profile's jobs, advances next run times atomically, and starts due runs. Returns false if the job store could not be read.
 func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) bool {
 	store := storeOf(cfg)
 	now := time.Now()
 	loc := zone(cfg)
 	var fire []*Job
-	// Runs late skipped as runs missed are not made up, runs late made up, and runs an outside clock never fired. The jobs of those skipped
+	// Counters for skipped late runs, caught-up late runs, and missed external clock runs.
 	skipped, caught, missed := 0, 0, 0
 	var lapsed []*Job
-	// A job a provider's limit holds is not fired while the hold lasts, its missed time going by its misfire rule once it ends
+	// Skip jobs delayed by active provider rate-limit delays; catch-up runs when the delay expires.
 	holds := s.Holds(cfg)
-	// A job paused until a time resumes once its time came, a run missed meanwhile kept due for its misfire rule (pauses.go)
+	// Unpause jobs with an elapsed ResumeAt timestamp.
 	var resumed []*Job
-	// The look reads the kept copy, and the lock and a write come only when some job has to change
+	// Fast path: skip locking and writing if no job needs updates.
 	listed, err := store.Load()
 	if err == nil && !slices.ContainsFunc(listed, func(job *Job) bool {
 		at := lookAt(cfg, store, holds, job, now, outside)
@@ -183,7 +174,7 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) b
 			}
 			allowed := grace(job, cfg.GetDuration(cronconfig.Grace), jobZone(job, loc))
 			late := now.Sub(job.NextRunAt) > allowed
-			// A run an outside clock let pass unfired is fired here as alpha's misfire catch-up says (cron/clocks)
+			// In external-clock mode, only fire runs that exceeded the misfire grace period.
 			if outside && !clocks.Misfired(job.NextRunAt, now, cfg.GetDuration(cronconfig.Misfire), job.Schedule.Recurring()) {
 				continue
 			}
@@ -199,7 +190,7 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) b
 				continue
 			}
 			if late && !catchUp && job.Schedule.Recurring() {
-				// Too late, and runs missed are not made up: on to the next, the run missed booked in the ledger of runs
+				// Skip recurring runs past grace when catch-up is disabled, and record the miss.
 				skipped++
 				lapsed = append(lapsed, job)
 				continue
@@ -213,17 +204,16 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) b
 	})
 	if err != nil {
 		s.pulse.failed(cfg.Profile(), err)
-		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Could not read the scheduled jobs")
+		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Failed to read scheduled jobs")
 		return false
 	}
-	// Runs late are counted once the jobs moved on past them are kept, so a tick that kept nothing counts nothing
+	// Record pulse metrics only after job state updates are persisted.
 	for range skipped {
 		s.pulse.lateRun(cfg.Profile(), false)
 	}
 	for _, job := range lapsed {
-		if err := s.host.Missed(cfg, Source, job.ID, job.Title(), 1, job.Fired, "It was due while no icebath ran it, and the job does "+
-			"not catch up a run it missed."); err != nil {
-			log.Warn().Str("job", job.ID).Err(err).Msg("A scheduled job's missed run could not be recorded in the run ledger")
+		if err := s.host.Missed(cfg, Source, job.ID, job.Title(), 1, job.Fired, "Scheduled run missed while inactive; catch-up is disabled for this job."); err != nil {
+			log.Warn().Str("job", job.ID).Err(err).Msg("Failed to record missed scheduled run in ledger")
 		}
 	}
 	for range caught {
@@ -234,12 +224,12 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) b
 	}
 	if missed > 0 {
 		log.Warn().Str("profile", cfg.Profile()).Int("jobs", missed).
-			Msg("Scheduled jobs the outside scheduler never fired passed their grace, so this icebath fired them")
+			Msg("External scheduler missed grace for scheduled jobs; firing locally")
 	}
 	for _, job := range resumed {
-		log.Info().Str("profile", cfg.Profile()).Str("job", job.ID).Msg("A paused job resumed at its time")
+		log.Info().Str("profile", cfg.Profile()).Str("job", job.ID).Msg("Paused job resumed at scheduled time")
 		if err := s.register(ctx, cfg, job); err != nil {
-			log.Warn().Str("job", job.ID).Err(err).Msg("A job that resumed could not be registered with the outside scheduler")
+			log.Warn().Str("job", job.ID).Err(err).Msg("Failed to register resumed job with external scheduler")
 		}
 	}
 	if len(resumed) > 0 {
@@ -251,7 +241,7 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) b
 	return true
 }
 
-// Moves the job to its next run after now
+// advance updates job.NextRunAt to the next scheduled occurrence after now.
 func (s *Scheduler) advance(job *Job, now time.Time, loc *time.Location) {
 	next, err := NextRun(job.Schedule, time.Time{}, now, jobZone(job, loc), job.Repeat.Completed)
 	if err != nil {
@@ -269,47 +259,45 @@ func jobZone(job *Job, loc *time.Location) *time.Location {
 	return loc
 }
 
-// Runs the job in the background under its lock, the context given for this run alone, and lets go of the claim of the fire the holder
-// named once the run ended. false when it runs already here or in another icebath
+// start acquires the job run lock and executes the job asynchronously, returning false if already running.
 func (s *Scheduler) start(cfg *config.Config, id, extra, by string) bool {
 	release, free, err := fsx.TryLock(storeOf(cfg).running(id))
 	if err != nil || !free {
 		return false
 	}
 	s.host.Go(cfg.Profile(), func(ctx context.Context) {
-		// The run may finish, retry or reschedule the job, so the scheduler looks again after the run releases it
+		// Re-evaluate schedules once the run finishes and releases its lock.
 		defer s.poke()
 		defer release()
 		defer s.unclaim(cfg, id, by)
 		if err := s.run(ctx, cfg, id, extra); err != nil {
-			log.Warn().Str("profile", cfg.Profile()).Str("job", id).Err(err).Msg("A scheduled job did not run")
+			log.Warn().Str("profile", cfg.Profile()).Str("job", id).Err(err).Msg("Scheduled job failed to start")
 		}
 	})
 	return true
 }
 
-// What one run of a job came to
+// outcome stores the result of a single job execution.
 type outcome struct {
 	status, answer, failure string
 	silent                  bool
 	session                 string
-	// What the failure's notice says beside it of the job's ladder and its provider's hold (outages.go)
+	// Additional retry and provider-hold context appended to failure alerts (outages.go).
 	more string
 }
 
-// Statuses of a run
+// Run outcome status constants.
 const (
 	statusOK      = "ok"
 	statusError   = "error"
 	statusSilent  = "silent"
 	statusNoWake  = "no_change"
 	statusStopped = "stopped"
-	// The job's own session had a reply going, so the run waits for the next one
+	// Target session was busy with an active turn.
 	statusBusy = "busy"
 )
 
-// The session the job's runs go on in when it keeps one: the one of its last run while it is there and of the job's profile, none for a
-// new one, so a job a distribution or a copy brought along never goes on in a session of another profile
+// session returns the job's attached session ID if it still exists in the same profile.
 func (s *Scheduler) session(ctx context.Context, cfg *config.Config, job *Job) string {
 	if !job.Attach || job.Session == "" {
 		return ""
@@ -325,12 +313,12 @@ func (s *Scheduler) session(ctx context.Context, cfg *config.Config, job *Job) s
 	return job.Session
 }
 
-// The speed the job's runs ask of their provider: the job's own, otherwise Speed of the jobs settings, normal where neither names one
+// Speed returns the effective provider speed tier for job, defaulting to the jobs setting or normal.
 func Speed(cfg *config.Config, job *Job) string {
 	return cmp.Or(job.Speed, strings.TrimSpace(cfg.GetString(cronconfig.Speed)), provider.SpeedNormal)
 }
 
-// One run of the job through the runner: its script, its monitor, then the agent, then what came of it recorded and delivered
+// run executes a job end-to-end: pre-run script/monitor, runner execution, state/incident updates, and result delivery.
 func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra string) error {
 	store := storeOf(cfg)
 	jobs, err := store.Load()
@@ -345,10 +333,10 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 		job.ManualRunPrompt = strings.TrimSpace(job.ManualRunPrompt + "\n\n" + extra)
 	}
 	started := time.Now()
-	// What the steps before the agent came to, empty when the agent was sent the prompt
+	// Early outcome if pre-run checks or scripts short-circuit execution.
 	var early outcome
 	promptText := ""
-	// The model and its provider come as a pair, the job's when it names either, otherwise those the settings give jobs
+	// Resolve model and provider as a pair from the job or fall back to jobs settings.
 	model, provider := job.Model, job.Provider
 	if model == "" && provider == "" {
 		model, provider = cfg.GetString(cronconfig.Model), cfg.GetString(cronconfig.Provider)
@@ -356,14 +344,14 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: job.ID, Title: job.Title(), Directory: fsx.ExpandHome(job.Workdir),
 		Display: job.Prompt, Model: model, Provider: provider, Effort: job.ReasoningEffort, Skills: job.Skills, Unattended: true, Limit: job.Limit,
 		Settings: filesconfig.JobSettings(job.Writable),
-		// The job's own speed, otherwise the one the settings give jobs, normal unless a person chose another: never the profile's Speed
+		// Use job speed, falling back to jobs settings or normal (never the profile's interactive Speed).
 		Speed: Speed(cfg, job),
-		// The answer is delivered once the run ends, so a message the agent sends to the same place on the way would say it twice
+		// Suppress mid-run deliveries since the final answer is delivered once on completion.
 		Promised: job.Deliver,
-		// The run's turn is a cron execution, and its message is admitted for the scheduler, whichever icebath or person fired the job
+		// Identify this execution as a scheduled cron run under the cron principal.
 		Worker: string(workers.KindCron), Principal: authority.CronPrincipal,
 		Prepare: func(ctx context.Context, run *runner.Run) (string, *runner.Reply, error) {
-			// The message is admitted under the request id that names the job and this run, the id its attempts have in the ledger of runs
+			// Bind the request ID to the job and run ID for ledger tracking.
 			run.RequestID = authority.CronRequest(job.ID, run.ID)
 			early, promptText = s.prepare(ctx, cfg, store, job, jobs)
 			if early.status != "" {
@@ -377,8 +365,7 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 	if job.EnabledToolsets != nil {
 		request.Toolsets, request.Restricted = *job.EnabledToolsets, true
 	}
-	// A provider out of reach is waited out by the job's ladder rather than inside the run, while the ladder would take the run again; a
-	// job that names its own model is held to it, walking no fallback models (pins.go)
+	// Delegate unreachable retries to the backoff ladder; pinned jobs do not fall back to other models (pins.go).
 	request.Rerun = rerun(cfg, job, started)
 	request.Pinned = pausing.Pinned(job.Provider, job.Model)
 	reaching := outageOf(job)
@@ -397,11 +384,11 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 		kept, err := store.keep(job, started, record(job, started, result.status, promptText, cmp.Or(result.answer, result.failure)),
 			cfg.GetInt(cronconfig.Outputs))
 		if err != nil {
-			log.Warn().Str("job", job.ID).Err(err).Msg("Could not keep the output of a scheduled job")
+			log.Warn().Str("job", job.ID).Err(err).Msg("Failed to save scheduled job output")
 		}
 		output = kept
 	}
-	// A failure opens or adds to the incident of its kind, told once and again only after the gap. A run that went well resolves them
+	// Update failure incidents and determine whether to send an alert.
 	notice := true
 	var incident *incidents.Incident
 	switch result.status {
@@ -431,14 +418,14 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 		default:
 			stored.FailureStreak = 0
 		}
-		// The run again of a rung is the run it repeats, so it does not count as one of the job's runs
+		// Retries on the backoff ladder repeat the original run and do not increment Repeat.Completed.
 		if result.status != statusStopped && !reaching.retried {
 			stored.Repeat.Completed++
 		}
 		if (stored.Repeat.Times != nil && stored.Repeat.Completed >= *stored.Repeat.Times) || stored.Schedule.Kind == KindOnce {
 			stored.State, stored.NextRunAt = Completed, time.Time{}
 		}
-		// The ladder and a run made up after a hold set the next run apart from the schedule. A failure a rung runs again is not told yet
+		// Update NextRunAt for any pending retry or quota delay; suppress alerts while retries remain pending.
 		reaching.plan(cfg, stored, time.Now())
 		if stored.Retry != nil {
 			notice = false
@@ -465,7 +452,7 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 	return nil
 }
 
-// What a reply of the agent came to for the job
+// judged classifies an agent reply into a job outcome.
 func judged(reply runner.Reply) outcome {
 	result := outcome{session: reply.Session, answer: reply.Text}
 	first, rest, _ := strings.Cut(strings.TrimSpace(reply.Text), "\n")
@@ -475,19 +462,18 @@ func judged(reply runner.Reply) outcome {
 	case reply.Failure != "":
 		result.status, result.failure = statusError, reply.Failure
 	case strings.TrimSpace(first) == Failure:
-		result.status, result.failure, result.answer = statusError, cmp.Or(strings.TrimSpace(rest), "The run said it failed."), ""
+		result.status, result.failure, result.answer = statusError, cmp.Or(strings.TrimSpace(rest), "Job reported failure."), ""
 	case reply.Quiet || runner.IsSilent(reply.Text):
 		result.status, result.silent = statusSilent, true
 	case strings.TrimSpace(reply.Text) == "":
-		result.status, result.failure = statusError, "The agent ended its reply without an answer."
+		result.status, result.failure = statusError, "Agent finished without producing a response."
 	default:
 		result.status = statusOK
 	}
 	return result
 }
 
-// Runs the job's checks, script and monitor, what came of them when the agent is not to be sent anything, and otherwise the prompt the
-// agent is given
+// prepare runs preflight checks, pre-run scripts, monitors, and prompt assembly/scanning.
 func (s *Scheduler) prepare(ctx context.Context, cfg *config.Config, store *Store, job *Job, jobs []*Job) (outcome, string) {
 	if cfg.GetBool(cronconfig.Preflight) {
 		if problem := s.preflight(cfg, job); problem != "" {
@@ -526,7 +512,7 @@ func (s *Scheduler) prepare(ctx context.Context, cfg *config.Config, store *Stor
 	skilled := len(job.Skills) > 0
 	if skilled || injected {
 		var problem string
-		// What the user gave the run gets the strict scan too where data alone, no skill, joined it
+		// Strictly scan user-authored prompt text when only data (not skills) was injected.
 		if assembled, problem = scanAssembled(assembled); problem == "" && !skilled {
 			problem = scanPrompt(userPrompt(job))
 		}
@@ -539,8 +525,7 @@ func (s *Scheduler) prepare(ctx context.Context, cfg *config.Config, store *Stor
 	return outcome{}, assembled
 }
 
-// What the job needs that the profile lacks, the skills it loads on the surface its runs are shown on and the toolsets it is held to; empty
-// when it has all
+// preflight verifies that all required skills and restricted toolsets exist in the profile.
 func (s *Scheduler) preflight(cfg *config.Config, job *Job) string {
 	if len(job.Skills) > 0 {
 		have := map[string]bool{}
@@ -559,10 +544,10 @@ func (s *Scheduler) preflight(cfg *config.Config, job *Job) string {
 			}
 		}
 		if len(missing) == 1 {
-			return fmt.Sprintf("The job loads %s, which this profile does not have. Install it, or take it out of the job.", missing[0])
+			return fmt.Sprintf("Job requires skill %s, which is not available in this profile. Install it or remove it from the job.", missing[0])
 		}
 		if len(missing) > 1 {
-			return fmt.Sprintf("The job loads %s, which this profile does not have. Install them, or take them out of the job.", strs.And(missing))
+			return fmt.Sprintf("Job requires skills %s, which are not available in this profile. Install them or remove them from the job.", strs.And(missing))
 		}
 	}
 	if job.EnabledToolsets != nil {
@@ -574,14 +559,13 @@ func (s *Scheduler) preflight(cfg *config.Config, job *Job) string {
 			}
 		}
 		if len(missing) > 0 {
-			return fmt.Sprintf("The job is held to toolsets there are none of here: %s. Change its toolsets.", strs.And(missing))
+			return fmt.Sprintf("Job is restricted to unavailable toolsets: %s. Update its toolsets.", strs.And(missing))
 		}
 	}
 	return ""
 }
 
-// Delivers the answer, or the failure, where the job says, through the runner so a place that failed is tried again. What stays
-// undelivered once no try is to come is kept with the job
+// deliver dispatches the job output or failure alert to the configured delivery targets.
 func (s *Scheduler) deliver(cfg *config.Config, ran *runner.Run, job *Job, result outcome, incident *incidents.Incident, notice bool) {
 	addresses := cmp.Or(job.Deliver, runner.Local)
 	delivery := runner.Delivery{Title: job.Title(), Source: Source, Origin: job.ID, Session: result.session,
@@ -590,8 +574,8 @@ func (s *Scheduler) deliver(cfg *config.Config, ran *runner.Run, job *Job, resul
 	case result.status == statusOK && !result.silent:
 		delivery.Text = result.answer
 	case result.status == statusError && !notice:
-		// The incident of this failure was told already, or a user acknowledged it
-		log.Info().Str("job", job.ID).Msg("A scheduled job failure is not reported again because its incident was already reported or acknowledged")
+		// Skip alert if this incident was already alerted or acknowledged.
+		log.Info().Str("job", job.ID).Msg("Skipping duplicate scheduled job failure alert; incident already alerted or acknowledged")
 		return
 	case result.status == statusError:
 		addresses = cmp.Or(job.FailureDeliver, addresses)
@@ -606,23 +590,23 @@ func (s *Scheduler) deliver(cfg *config.Config, ran *runner.Run, job *Job, resul
 			}
 		}
 		if incident != nil {
-			delivery.Text += "\n\nIncident " + incident.ID + ": its failures are reported once, then again every " +
-				strs.Span(cfg.GetDuration(cronconfig.RepeatAlert)) + " while they continue. /cron ack " + incident.ID + " stops the reports."
+			delivery.Text += "\n\nIncident " + incident.ID + ": failures are reported once, then every " +
+				strs.Span(cfg.GetDuration(cronconfig.RepeatAlert)) + " while they continue. Run /cron ack " + incident.ID + " to stop these alerts."
 		}
 	default:
 		return
 	}
-	// What leaves for a chat, a room or any other place is masked once here whatever the profile says, the job's name too
+	// Redact outgoing delivery text and title once before dispatching.
 	delivery.Title = redact.Egress(cfg.Profile(), delivery.Title, false, false)
 	delivery.Text = redact.Egress(cfg.Profile(), delivery.Text, false, false)
 	delivery.Masked = true
 	if addresses == runner.Local && delivery.Failure {
-		// A failure of a job that delivers nowhere is still told in the app
+		// Route local-only job failures to app notices.
 		addresses = "notice"
 	}
 	s.host.Deliver(ran, cfg, addresses, delivery, func(problems string) {
 		if problems == "" {
-			// The incident counts as told once its notice went out
+			// Record alert timestamp once delivery succeeds.
 			if incident != nil {
 				s.alerted(cfg, job, incident.ID)
 			}
@@ -632,12 +616,12 @@ func (s *Scheduler) deliver(cfg *config.Config, ran *runner.Run, job *Job, resul
 			stored.LastDeliveryError = keptError(cfg, problems)
 			return nil
 		}); err != nil {
-			log.Warn().Str("job", job.ID).Err(err).Msg("Could not keep why a scheduled job's result was not delivered")
+			log.Warn().Str("job", job.ID).Err(err).Msg("Failed to save job delivery error")
 		}
 	})
 }
 
-// Jobs of the profile, as other features see them
+// Jobs returns public summaries of all jobs in cfg.
 func (s *Scheduler) Jobs(_ context.Context, cfg *config.Config) ([]runner.Job, error) {
 	jobs, err := storeOf(cfg).Load()
 	if err != nil {
@@ -662,13 +646,13 @@ func (s *Scheduler) Job(_ context.Context, cfg *config.Config, ref string) (runn
 	return public(job), nil
 }
 
-// The job as other features see it
+// public converts an internal Job to a runner.Job summary.
 func public(job *Job) runner.Job {
 	out := runner.Job{ID: job.ID, Name: job.Title(), Schedule: job.Schedule.Display, Skills: slices.Clone(job.Skills), Kind: job.Schedule.Kind,
 		Zone: job.Timezone, Next: job.NextRunAt, On: job.Runnable()}
 	switch job.Schedule.Kind {
 	case KindCron:
-		// H worked out from the job's id, so a scheduler elsewhere fires what this one would
+		// Resolve H offsets using the job ID so external schedulers match local timing.
 		out.Expr = crontab.Hashed(job.Schedule.Expr, job.ID)
 	case KindInterval:
 		out.Expr = job.Schedule.Every.String()
@@ -678,15 +662,15 @@ func public(job *Job) runner.Job {
 	return out
 }
 
-var errRunning = errors.New("That job is running already. It runs again once this run ended.")
+var errRunning = errors.New("Job is already running. Wait for the current run to finish.")
 
-// Runs the job now in the background, what fired it given to the agent for this run alone
+// Fire immediately triggers job ref in the background with optional one-time prompt context.
 func (s *Scheduler) Fire(ctx context.Context, cfg *config.Config, ref, extra string) error {
 	job, err := s.Job(ctx, cfg, ref)
 	if err != nil {
 		return err
 	}
-	// The context given for this run alone is the user's text, refused before the run starts when the strict scan of a prompt flags it
+	// Strictly scan manual context before starting the run.
 	if problem := scanPrompt(extra); problem != "" {
 		return errors.New(problem)
 	}
@@ -696,8 +680,7 @@ func (s *Scheduler) Fire(ctx context.Context, cfg *config.Config, ref, extra str
 	return nil
 }
 
-// Runs the job now in the background for an outside event, such as a webhook's, what the event says given to the agent for this run
-// alone. The event is not refused here: a run whose event the strict scan of a prompt flags fails, and the failure is kept with the job
+// Event immediately triggers job ref for an external event; unsafe event payloads fail during the run so the error is recorded.
 func (s *Scheduler) Event(ctx context.Context, cfg *config.Config, ref, event string) error {
 	job, err := s.Job(ctx, cfg, ref)
 	if err != nil {

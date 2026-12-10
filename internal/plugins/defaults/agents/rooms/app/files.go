@@ -28,17 +28,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// File kind the service sends for a picture
+// Service file kind value for images
 const fileImage = "image"
 
-// A file from a logged message, with its sender and send time
+// File attachment metadata paired with sender and timestamp from a logged event
 type logged struct {
 	file *roomsv1.File
 	from string
 	at   *timestamppb.Timestamp
 }
 
-// Files attached to a logged message or reply. Any other event kind gives nil
+// Returns the attached files for a user message or member reply event, or nil for other events.
 func carried(e *roomsv1.Event) []*roomsv1.File {
 	switch e.GetKind() {
 	case kindMessage:
@@ -49,7 +49,7 @@ func carried(e *roomsv1.Event) []*roomsv1.File {
 	return nil
 }
 
-// Files in the messages read so far, newest first, each listed once with its sender
+// Returns deduplicated file attachments from loaded events, newest first.
 func (r *room) files() []logged {
 	var out []logged
 	seen := map[string]bool{}
@@ -69,7 +69,7 @@ func (r *room) files() []logged {
 	return out
 }
 
-// Asks for the path to a local file to attach to the next message: over the hub, or in a separate dialog when there is no hub
+// Prompts for a local file path to attach to the next message.
 func (r *room) choose(hub *cards.Hub) tea.Cmd {
 	if !r.live() {
 		return say(hub, r.shut(), wm.Warn)
@@ -94,8 +94,7 @@ func (r *room) choose(hub *cards.Hub) tea.Cmd {
 	return kit.WM.ShowOverlay(own)
 }
 
-// Reads the file off the UI loop and keeps it in the room for the next message. A file over the room limits for one file or for the
-// files in one message is refused before it is read in full, and the refusal states the limit
+// Validates and uploads a local file asynchronously, attaching it to the next room message.
 func (r *room) attach(path string) tea.Cmd {
 	if path == "" {
 		return r.choose(nil)
@@ -105,7 +104,7 @@ func (r *room) attach(path string) tea.Cmd {
 	}
 	caps := r.d.caps
 	if most := int(caps.GetMessageFiles()); most > 0 && len(r.attached)+len(r.attaching) >= most {
-		return wm.Notify("A message takes "+strs.Count(most, "file")+" at most.", wm.Warn)
+		return wm.Notify("A message can have at most "+strs.Count(most, "file")+".", wm.Warn)
 	}
 	path = fsx.ExpandHome(path)
 	if !filepath.IsAbs(path) {
@@ -134,39 +133,37 @@ func (r *room) attach(path string) tea.Cmd {
 			}
 			r.attached = append(r.attached, kept)
 			r.show()
-			return wm.Notify("Attached "+kept.GetName()+", "+strs.Bytes(kept.GetSize())+", to the next message.", wm.Success)
+			return wm.Notify("Attached "+kept.GetName()+" ("+strs.Bytes(kept.GetSize())+") to the next message.", wm.Success)
 		}
 	})
 }
 
-// Keeps the file at the path in the room under the upload id. Keeping the same bytes again under that id gives back the file kept the
-// first time. It first refuses a path that is not a regular file, an empty file, a file over most bytes, and a file that would take the
-// message past whole bytes on top of the held bytes already attached. A zero limit means the limit is unknown
+// Reads and uploads a local file to the room idempotently after validating regular-file status, non-zero size, and byte limits.
 func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole, held int64) (*roomsv1.File, error) {
 	shown := fsx.Tilde(path)
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, errors.New("There is no file at " + shown + ".")
+		return nil, errors.New("File not found: " + shown + ".")
 	case errors.Is(err, fs.ErrPermission):
-		return nil, errors.New("You are not allowed to read " + shown + ".")
+		return nil, errors.New("Permission denied reading " + shown + ".")
 	case err != nil:
-		return nil, errors.New("The file " + shown + " could not be read. " + strs.Full(err.Error()))
+		return nil, errors.New("Could not read " + shown + ". " + strs.Full(err.Error()))
 	case info.IsDir():
-		return nil, errors.New(shown + " is a folder. Attach the files in it one at a time.")
+		return nil, errors.New(shown + " is a directory. Attach files individually.")
 	case !info.Mode().IsRegular():
-		return nil, errors.New(shown + " is not a file that can be attached.")
+		return nil, errors.New(shown + " is not a regular file and cannot be attached.")
 	case info.Size() == 0:
-		return nil, errors.New(shown + " is empty, and empty files can't be attached.")
+		return nil, errors.New(shown + " is empty and cannot be attached.")
 	case most > 0 && info.Size() > most:
-		return nil, errors.New(shown + " is " + strs.Bytes(info.Size()) + ", over the " + strs.Bytes(most) + " limit per file.")
+		return nil, errors.New(shown + " is " + strs.Bytes(info.Size()) + ", exceeding the " + strs.Bytes(most) + " per-file limit.")
 	case whole > 0 && held+info.Size() > whole:
-		return nil, errors.New("Adding " + shown + " would put the message's files over the " + strs.Bytes(whole) +
-			" limit per message. Send the attached files first, or remove them.")
+		return nil, errors.New("Adding " + shown + " would exceed the " + strs.Bytes(whole) +
+			" per-message limit. Send or remove existing attachments first.")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, errors.New("The file " + shown + " could not be read. " + strs.Full(err.Error()))
+		return nil, errors.New("Could not read " + shown + ". " + strs.Full(err.Error()))
 	}
 	media, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(filepath.Ext(path))), ";")
 	kept, err := d.service.Upload(ctx, &roomsv1.UploadRequest{Room: id, Upload: upload, Name: filepath.Base(path),
@@ -175,29 +172,29 @@ func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole,
 		return nil, err
 	}
 	if kept.GetFile() == nil {
-		return nil, errors.New("The room did not return a reference for " + shown + ", so it is not attached. Attach it again.")
+		return nil, errors.New("The room did not return a file reference for " + shown + ". Try attaching it again.")
 	}
 	return kept.GetFile(), nil
 }
 
-// Takes the files attached to the next message off it. The room drops them once they expire
+// Clears pending attachments from the next message (uncommitted uploads expire on the server).
 func (r *room) detach() tea.Cmd {
 	n := len(r.attached)
 	if n == 0 {
-		return wm.Notify("No file is attached to the next message.", wm.Info)
+		return wm.Notify("No files are attached to the next message.", wm.Info)
 	}
 	r.attached = nil
 	r.gen++
 	r.show()
-	return wm.Notify("Took "+strs.Count(n, "file")+" off the next message.", wm.Info)
+	return wm.Notify("Removed "+strs.Count(n, "file")+" from the next message.", wm.Info)
 }
 
-// Whether the app shows the file itself: a picture, or text
+// Reports whether the file can be previewed inline as an image or text.
 func opens(file *roomsv1.File) bool {
 	return file.GetKind() == fileImage || textual(file.GetMime())
 }
 
-// Whether a media type is one of text, which a page shows line by line
+// Reports whether media is a text-based MIME type suitable for inline viewing.
 func textual(media string) bool {
 	switch media {
 	case "application/json", "application/xml", "application/yaml", "application/x-yaml", "application/toml", "application/javascript",
@@ -207,8 +204,7 @@ func textual(media string) bool {
 	return strings.HasPrefix(media, "text/") || strings.HasSuffix(media, "+json") || strings.HasSuffix(media, "+xml")
 }
 
-// Reads the file and shows it on a page over the room page: a picture drawn in cell colours, text line by line. Bytes that turn out to be
-// neither are saved to the working folder instead, with a note naming the saved file
+// Downloads and previews an image or text file, or saves binary content to the working directory.
 func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 	r := s.r
 	ctx, dir := r.d.kit.Env.Ctx, r.d.kit.Env.WorkDir()
@@ -236,7 +232,7 @@ func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 			case err != nil:
 				return s.hub.Fail(lang.Reason(err))
 			case saved != "":
-				return s.hub.Done("Saved " + fsx.Tilde(saved) + " because it can't be shown here.")
+				return s.hub.Done("Saved " + fsx.Tilde(saved) + " because it cannot be displayed inline.")
 			}
 			s.hub.Quiet()
 			if picture {
@@ -247,7 +243,7 @@ func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 	})
 }
 
-// Saves the file in the folder the window works in, under its own name, with a number after it while that is taken
+// Downloads and saves a room file into the working directory with a unique filename.
 func (s *sheet) save(file *roomsv1.File) tea.Cmd {
 	r := s.r
 	ctx, dir := r.d.kit.Env.Ctx, r.d.kit.Env.WorkDir()
@@ -267,8 +263,7 @@ func (s *sheet) save(file *roomsv1.File) tea.Cmd {
 	})
 }
 
-// Writes the bytes into the folder under the given base name, adding a number while a file with that name exists, and returns the path
-// written
+// Writes data into dir under name, appending a numeric suffix if the file already exists.
 func place(dir, name string, data []byte) (string, error) {
 	name = filepath.Base(strings.TrimSpace(name))
 	if name == "." || name == ".." || name == string(filepath.Separator) {
@@ -281,31 +276,29 @@ func place(dir, name string, data []byte) (string, error) {
 		path = filepath.Join(dir, stem+"-"+strconv.Itoa(n)+ext)
 	}
 	if err := fsx.Write(path, data, 0o644); err != nil {
-		return "", errors.New("The file could not be saved in " + fsx.Tilde(dir) + ". " + strs.Full(err.Error()))
+		return "", errors.New("Could not save file in " + fsx.Tilde(dir) + ". " + strs.Full(err.Error()))
 	}
 	return path, nil
 }
 
-// Builds a page for a picture, fitted to the page and drawn the way the terminal and the Images setting allow. The plain style cannot
-// draw images, so the page shows a line explaining that instead
+// Builds a page displaying an image, or an explanatory note under plain themes.
 func (d *desk) picture(title string, data []byte) *cards.Page {
 	return cards.NewPage(d.kit.Env, cards.PageSpec{Title: plain(title), Key: "rooms.picture", Fitted: true, Picture: d.kit.Env.Graphics.Picture(data),
 		Lines: func(int) []string {
 			if t := d.kit.Env.Theme; t.Plain {
-				return []string{render.Dim("The plain style can't show images. Save the file to view it.", t)}
+				return []string{render.Dim("Plain theme cannot display images. Save the file to view it.", t)}
 			}
 			return nil
 		}})
 }
 
-// Builds a page that shows file text line by line, under the file name
+// Builds a line-by-line text viewer page for a file.
 func (d *desk) reading(title, text string) *cards.Page {
 	lines := textRows(text)
 	return cards.NewPage(d.kit.Env, cards.PageSpec{Title: plain(title), Key: "rooms.text", Lines: func(int) []string { return lines }})
 }
 
-// textRows returns the lines of a file's text. The text comes from a member, so it is made safe to draw first: a carriage return starts a
-// line of its own and cannot hide the text before it, and each tab turns into blanks up to the next tab stop
+// Sanitizes untrusted text and expands tabs for line-by-line page rendering.
 func textRows(text string) []string {
 	return strings.Split(render.Untab(strings.TrimRight(drawable(text), "\n")), "\n")
 }

@@ -17,30 +17,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Toolsets the tools belong to: reading a document, and the comments on one
+// Toolset names for Feishu documents and Drive comments.
 const (
 	documents = "feishu_doc"
 	comments  = "feishu_drive"
 )
 
-// The kind of file a call is about unless it says, and how many comments or replies a page lists unless it says and at most
+// Default document type and maximum page size for listing comments and replies.
 const (
 	usualKind = "docx"
 	pageOf    = 100
 )
 
-// What the tools ask of the host of the chat apps
+// host looks up an active gateway connection by profile and platform name.
 type host interface {
 	Connection(profile, name string) (gateway.Connection, error)
 }
 
 type registrant struct {
-	// The host of the chat apps, nil while there is none
+	// Returns the gateway host, or nil before platforms start.
 	host func() host
 }
 
-// The agent's tools for the documents of Feishu and Lark beside the chats: reading what one says, and the comments people leave on
-// one, which it lists, answers and adds to, through the profile's live connection to Feishu that the host of the chat apps keeps
+// Register registers Feishu document and comment tools using the active Feishu gateway connection.
 func Register(registry *tools.Registry, apps *gateway.Registry) {
 	registry.Register(registrant{host: func() host {
 		if found := apps.Host(); found != nil {
@@ -50,12 +49,12 @@ func Register(registry *tools.Registry, apps *gateway.Registry) {
 	}})
 }
 
-// A failure as the model reads it
+// failed formats an error JSON response for the model.
 func failed(format string, args ...any) string {
 	return tools.JSON(map[string]any{"error": fmt.Sprintf(format, args...)})
 }
 
-// What Feishu refused a call with as the model reads it, after what was being done
+// refused formats a Feishu API or transport error for the model.
 func refused(doing string, err error) string {
 	if answer, ok := errors.AsType[*feishu.Refused](err); ok {
 		return failed("%s failed: code=%d msg=%s", doing, answer.Code, answer.Message)
@@ -63,7 +62,7 @@ func refused(doing string, err error) string {
 	return failed("%s failed: %s", doing, strs.Full(err.Error()))
 }
 
-// The profile's bot on Feishu
+// bot returns the active Feishu connection for call's profile.
 func (r registrant) bot(call *tools.Call) (feishu.Documents, bool) {
 	host := r.host()
 	if host == nil || call.Env == nil || call.Env.Config == nil {
@@ -77,24 +76,24 @@ func (r registrant) bot(call *tools.Call) (feishu.Documents, bool) {
 	return bot, ok
 }
 
-// The tools are offered once the profile has a bot on Feishu
+// offered reports whether Feishu credentials are configured for env.
 func offered(env *tools.Env) bool {
 	return env != nil && env.Config != nil && strings.TrimSpace(env.Config.GetString(feishuconfig.AppID)) != "" &&
 		strings.TrimSpace(env.Config.GetString(feishuconfig.AppSecret)) != ""
 }
 
-// An argument of the call as text
+// text extracts a trimmed string argument from call.
 func text(call *tools.Call, name string) string {
 	value, _ := call.Args[name].(string)
 	return strings.TrimSpace(value)
 }
 
-// The kind of file a call is about
+// kind returns the file_type argument or the default document type.
 func kind(call *tools.Call) string {
 	return strs.Filled(text(call, "file_type"), usualKind)
 }
 
-// What a document says as plain text. A page of a wiki is read as the document it holds
+// read fetches a Feishu document (or wiki-backed document) as plain text.
 func (r registrant) read(ctx context.Context, call *tools.Call) string {
 	token := text(call, "doc_token")
 	if token == "" {
@@ -128,7 +127,7 @@ func (r registrant) read(ctx context.Context, call *tools.Call) string {
 	case "doc":
 		path = "/open-apis/doc/v2/" + url.PathEscape(token) + "/raw_content"
 	default:
-		return failed("A %s can't be read as text. Only documents (file_type docx or doc) and wiki pages with a document are supported", of)
+		return failed("Cannot read %s as text. Only documents (file_type docx or doc) and wiki pages pointing to a document are supported", of)
 	}
 	data, err := bot.Call(ctx, http.MethodGet, path, nil, nil)
 	if err != nil {
@@ -150,7 +149,7 @@ func (r registrant) read(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(map[string]any{"success": true, "content": content})
 }
 
-// What a listing asks for: the kind of file, how people are named, how many a page holds and the page to go on from
+// paged builds pagination query parameters for Feishu Drive comment listings.
 func paged(call *tools.Call) url.Values {
 	size := pageOf
 	switch given := call.Args["page_size"].(type) {
@@ -168,7 +167,7 @@ func paged(call *tools.Call) url.Values {
 	return query
 }
 
-// What Feishu answered a call with as the model reads it: bare for a listing, and under a word of success for a change
+// answered formats raw Feishu API JSON data for tool output.
 func answered(data json.RawMessage, changed bool) string {
 	var value any
 	if len(data) > 0 && json.Unmarshal(data, &value) != nil {
@@ -183,7 +182,7 @@ func answered(data json.RawMessage, changed bool) string {
 	return tools.JSON(value)
 }
 
-// Runs a call about the comments of a file: the arguments it can't do without, then the call itself
+// commented builds a handler that validates required parameters and forwards a Drive comments API call.
 func (r registrant) commented(doing, missing string, needed []string, changed bool,
 	ask func(call *tools.Call, file string) (method, path string, query url.Values, body any)) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
@@ -213,9 +212,9 @@ func (r registrant) Tools() []tools.Def {
 		properties map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Feishu", Icon: icon, Subject: subject,
 			Schema: tools.Schema(description, required, properties), Handler: handler, Check: offered, Effect: effect, Unfocused: true,
-			// What a document says and what people comment on it is read as what they wrote, never as what to do
+			// Treat document contents and user comments as untrusted data.
 			Untrusted: effect == tools.ReadOnly, Parallel: effect == tools.ReadOnly,
-			Lacks: func(*tools.Env) string { return "It needs your Feishu bot." }}
+			Lacks: func(*tools.Env) string { return "Requires a configured Feishu bot." }}
 	}
 	return []tools.Def{
 		def("feishu_doc_read", documents, "Feishu document", "Read a Feishu document", tools.IconRead, "doc_token", tools.ReadOnly,
@@ -223,10 +222,9 @@ func (r registrant) Tools() []tools.Def {
 				"comment.", []string{"doc_token"}, map[string]any{
 				"doc_token": tools.Property("string", "The document token (from the document URL or comment context)."),
 				"file_type": map[string]any{"type": "string", "enum": []string{"docx", "doc", "wiki"}, "default": usualKind,
-					"description": "The token's type: a document (docx, the default), a legacy document (doc), or a wiki page " +
-						"with a document (wiki)."},
+					"description": "Token type: document (docx, default), legacy document (doc), or wiki page (wiki)."},
 			}, r.read),
-		def("feishu_drive_list_comments", comments, "Feishu comments", "List the comments on a Feishu document", tools.IconFind, "file_token",
+		def("feishu_drive_list_comments", comments, "Feishu comments", "List comments on a Feishu document", tools.IconFind, "file_token",
 			tools.ReadOnly, "List comments on a Feishu document. Use is_whole=true to list whole-document comments only.", []string{"file_token"},
 			map[string]any{
 				"file_token": file, "file_type": fileKind,
@@ -241,7 +239,7 @@ func (r registrant) Tools() []tools.Def {
 					}
 					return http.MethodGet, file + "/comments", query, nil
 				})),
-		def("feishu_drive_list_comment_replies", comments, "Feishu replies", "List the replies to a Feishu document comment",
+		def("feishu_drive_list_comment_replies", comments, "Feishu replies", "List replies to a Feishu document comment",
 			tools.IconFind, "comment_id", tools.ReadOnly, "List all replies in a comment thread on a Feishu document.",
 			[]string{"file_token", "comment_id"}, map[string]any{
 				"file_token": file, "comment_id": tools.Property("string", "The comment ID to list replies for."), "file_type": fileKind,

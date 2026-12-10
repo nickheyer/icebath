@@ -9,12 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Longest the user is waited on for a sudo password
+// sudoWait caps how long sudo prompts wait for user input.
 const sudoWait = 45 * time.Second
 
-// The command with each sudo it runs reading its password from stdin, and that stdin: the configured password, otherwise the one the
-// session gave, otherwise one the user is asked for when sudo can't run without one, in the session where it has a place to ask, otherwise
-// at the terminals of icebath. The command as it was when no password is had
+// sudo rewrites sudo invocations to read from stdin and returns the command and password input, if available.
 func (r *registrant) sudo(ctx context.Context, call *tools.Call, lease *terminal.Lease, command string) (string, *string) {
 	rewritten, count := terminal.RewriteSudo(command)
 	if count == 0 {
@@ -35,15 +33,13 @@ func (r *registrant) sudo(ctx context.Context, call *tools.Call, lease *terminal
 	if password == "" {
 		return command, nil
 	}
-	// Published for the profile's exact masking before the line reaches stdin, so no output of this command carries it unmasked: sudo -S
-	// reads its line only when it authenticates, and a later reader of stdin prints a line left there. A configured password and a typed
-	// one are both published, each under an origin of its own that is never withdrawn
+	// Publish the password for redaction before writing to stdin so sudo prompts or echoed input stay masked.
 	terminal.PublishSudo(cfg.Profile(), password)
 	stdin := strings.Repeat(password+"\n", count)
 	return rewritten, &stdin
 }
 
-// Asks the user for the sudo password, empty when they skip it, time runs out or nobody answers
+// askSudo prompts the user for a sudo password, returning "" on cancel or timeout.
 func askSudo(ctx context.Context, env *tools.Env, command string) string {
 	ctx, cancel := context.WithTimeout(ctx, sudoWait)
 	defer cancel()
@@ -59,15 +55,14 @@ func askSudo(ctx context.Context, env *tools.Env, command string) string {
 	return reply.Answers["sudo"][0]
 }
 
-// Output with what to do about a failed sudo, and whether sudo turned the password down and the session's one was forgotten for it.
-// Sudo's messages are looked for in the output and in the signals, the messages the capture saw in the raw output before it masked a
-// password that can be one of their words. The output returned stays the masked one
+// sudoNotes appends sudo diagnostics and clears cached passwords on authentication failure,
+// inspecting pre-redaction signals while returning the redacted output.
 func (r *registrant) sudoNotes(call *tools.Call, command, output string, signals []string) (string, bool, bool) {
 	cfg := call.Env.Config
 	evidence := strings.Join(append([]string{output}, signals...), "\n")
 	if call.Env.Clarify == nil && terminal.SudoHeadless(evidence) {
-		output += "\n\n💡 Tip: This session can't ask for a sudo password, and no icebath terminal provided one. Set Sudo in " +
-			"/sandbox (or SUDO_PASSWORD in the environment icebath runs in), or run the command without sudo."
+		output += "\n\n💡 Tip: This session cannot prompt for a sudo password, and no icebath terminal provided one. Set Sudo in " +
+			"/sandbox (or SUDO_PASSWORD in the icebath process environment), or run the command without sudo."
 	}
 	failed := terminal.SudoWrongPassword(evidence)
 	_, sudos := terminal.RewriteSudo(command)

@@ -10,14 +10,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// toKeychain and toFile are the vault key destinations that MoveKeyRequest.To accepts
+// Valid destinations for MoveKeyRequest.To.
 const (
 	toKeychain = "keychain"
 	toFile     = "file"
 )
 
-// keyPage opens the vault key page: a sentence about where the key is kept, then the moves to the keychain or to a file. Each move first
-// asks a question that explains what happens to the key
+// keyPage opens the vault encryption key management screen.
 func (p *page) keyPage() tea.Cmd {
 	t := p.kit.Env.Theme
 	var moves []string
@@ -28,7 +27,7 @@ func (p *page) keyPage() tea.Cmd {
 		Key:     Screen + ":" + KeyOf,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The key's location is one line over the rows, so no row moves
+		// Show key status in the intro header above the action rows.
 		Intro:   func() []string { return p.keyState() },
 		Columns: []render.Column{{}},
 		Rows: func() [][]string {
@@ -61,8 +60,7 @@ func (p *page) keyPage() tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// moves returns the moves open to the key from its current place: to the keychain from a file, to a file from the keychain or while the
-// keychain still has a copy, and either way before a key exists
+// moves returns available key migration actions for the current storage state.
 func (p *page) moves() []string {
 	key := p.state.GetKey()
 	var moves []string
@@ -75,7 +73,7 @@ func (p *page) moves() []string {
 	return moves
 }
 
-// moveTitle returns the row title for a key move
+// moveTitle returns the action label for destination to.
 func moveTitle(to string) string {
 	if to == toKeychain {
 		return "Move it to the keychain"
@@ -83,13 +81,13 @@ func moveTitle(to string) string {
 	return "Move it to a file"
 }
 
-// keyState returns the first line of the vault key's page: where the key is kept.
+// keyState describes where the vault encryption key is currently stored.
 func (p *page) keyState() []string {
 	key := p.state.GetKey()
 	var lines []string
 	switch {
 	case key.GetStorage() == "file":
-		lines = append(lines, "Kept in a file beside the vault.")
+		lines = append(lines, "Stored in a file beside the vault.")
 	case key.GetStorage() == "keychain":
 		lines = append(lines, "Stored in this computer's keychain.")
 	case key.GetConfigured() == "keychain":
@@ -100,7 +98,7 @@ func (p *page) keyState() []string {
 	return lines
 }
 
-// moveDetail returns the line under a move's row: what the move does. The key's current place is in its facts.
+// moveDetail explains the effect of moving the key to destination to.
 func (p *page) moveDetail(to string) []string {
 	if to == toKeychain {
 		return []string{"After the move, profile backups will include the vault but not its key."}
@@ -108,7 +106,7 @@ func (p *page) moveDetail(to string) []string {
 	return []string{"Store the key with the vault so you can use both when you move the profile to another computer."}
 }
 
-// keyFacts returns where the vault key is now: its file, its keychain entry and account, and the system keychain.
+// keyFacts returns key storage metadata for the facts pane.
 func (p *page) keyFacts() []render.Fact {
 	key := p.state.GetKey()
 	file, entry := "", key.GetService()
@@ -121,7 +119,7 @@ func (p *page) keyFacts() []render.Fact {
 	return []render.Fact{{Label: "File", Value: file}, {Label: "Keychain entry", Value: entry}, {Label: "System keychain", Value: key.GetKeychain()}}
 }
 
-// moveQuestion returns the question before a key move, which explains what happens to the key
+// moveQuestion builds the confirmation prompt for moving the vault key to destination to.
 func (p *page) moveQuestion(to string) cards.Question {
 	if p.state.GetKey().GetStorage() == "none" {
 		if to == toKeychain {
@@ -136,7 +134,7 @@ func (p *page) moveQuestion(to string) cards.Question {
 	return cards.Question{Text: "Move the vault key to a file beside the vault? The keychain entry is deleted once the file opens the vault.", Verb: "Move"}
 }
 
-// moveKey moves the vault key and reports where the key is after the move
+// moveKey migrates the vault key and displays the new storage location.
 func (p *page) moveKey(to string) tea.Cmd {
 	return p.change("Moving the vault key...", func() (string, error) {
 		key, err := p.service.MoveKey(p.kit.Env.Ctx, &vaultv1.MoveKeyRequest{Profile: p.profile, To: to})

@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registrant that runs MCP servers of its own: it hands over the servers it was given and keeps the folder and the settings it was asked
-// with
+// handingServers records cwd and cfg passed to Hand and returns configured server entries.
 type handingServers struct {
 	servers []Handed
 	asked   *[]string
@@ -25,14 +24,13 @@ func (h handingServers) Hand(_ context.Context, cfg *config.Config, cwd string) 
 	return h.servers
 }
 
-// Registrant whose tools are its own, which runs no MCP server
+// toolsAlone is a registrant that exposes tools without implementing Hander.
 type toolsAlone []Def
 
 func (t toolsAlone) Tools() []Def { return t }
 
-// The registry hands over the servers of every registrant that runs MCP servers, found by what each registrant can do and nested
-// registries among them, each asked for the session's settings and folder: sorted by name, the servers of one name in the order their
-// registrants were registered. A registrant that runs no server adds none, and a registry without one hands over nothing
+// TestRegistryHandsEveryRegistrantsServers verifies that Hand collects servers across nested registries,
+// passes cfg and cwd, sorts stably by name, and returns nil when no Hander is registered.
 func TestRegistryHandsEveryRegistrantsServers(t *testing.T) {
 	var asked []string
 	var first, second *config.Config
@@ -40,7 +38,7 @@ func TestRegistryHandsEveryRegistrantsServers(t *testing.T) {
 	own := handingServers{servers: []Handed{{Name: "zeta", Enabled: true}, {Name: "alpha", Command: "/bin/first", Timeout: time.Minute}},
 		asked: &asked, with: &first}
 	nested := &Registry{}
-	nested.Register(handingServers{servers: []Handed{{Name: "alpha", URL: "https://second.test/mcp"}, {Name: "mid", Kept: "Kept here."}},
+	nested.Register(handingServers{servers: []Handed{{Name: "alpha", URL: "https://second.test/mcp"}, {Name: "mid", Kept: "Managed locally."}},
 		asked: &asked, with: &second})
 	r := &Registry{}
 	r.Register(toolsAlone{{Name: "read_file"}})
@@ -48,16 +46,16 @@ func TestRegistryHandsEveryRegistrantsServers(t *testing.T) {
 	r.Register(nested)
 	got := r.Hand(context.Background(), cfg, "/work")
 	want := []Handed{{Name: "alpha", Command: "/bin/first", Timeout: time.Minute}, {Name: "alpha", URL: "https://second.test/mcp"},
-		{Name: "mid", Kept: "Kept here."}, {Name: "zeta", Enabled: true}}
+		{Name: "mid", Kept: "Managed locally."}, {Name: "zeta", Enabled: true}}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("the registry hands over %+v, want %+v", got, want)
+		t.Errorf("Hand() = %+v, want %+v", got, want)
 	}
 	if !reflect.DeepEqual(asked, []string{"/work", "/work"}) || first != cfg || second != cfg {
-		t.Errorf("the registrants were asked for the folders %q, with the session's settings %t and %t", asked, first == cfg, second == cfg)
+		t.Errorf("Hand() passed dirs %q with cfg match (%t, %t)", asked, first == cfg, second == cfg)
 	}
 	alone := &Registry{}
 	alone.Register(toolsAlone{{Name: "read_file"}})
 	if got := alone.Hand(context.Background(), cfg, "/work"); got != nil {
-		t.Errorf("a registry whose registrants run no MCP server hands over %+v", got)
+		t.Errorf("Hand() without Handers = %+v, want nil", got)
 	}
 }

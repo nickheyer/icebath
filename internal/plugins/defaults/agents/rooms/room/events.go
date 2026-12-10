@@ -14,31 +14,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The room logs stay within these limits
+// Room log retention and read limits.
 const (
-	// MaxEventBytes caps the bytes in one event payload
+	// MaxEventBytes caps the byte size of one event payload.
 	MaxEventBytes = 256 << 10
-	// MaxEvents caps the events in one room log
+	// MaxEvents caps the event count in one room log.
 	MaxEvents = 50_000
-	// maxRoomBytes caps the bytes that the events in one room take
+	// maxRoomBytes caps total event bytes in one room.
 	maxRoomBytes = 256 << 20
-	// maxStoreBytes caps the bytes that the events in every room on this computer take together, four rooms' worth like the room
-	// files. Past that limit the store purges disbanded rooms in the order they were disbanded, and once no disbanded room remains the
-	// store writes no more events
+	// maxStoreBytes caps total event bytes across all local rooms (four rooms' worth, matching room files).
+	// Past this limit the store purges disbanded rooms oldest-first and stops writing events once none remain.
 	maxStoreBytes = 4 * maxRoomBytes
-	// reserveEvents and reserveBytes let a full room still record a stop and the host's word about a reply past the limits above. The
-	// event that disbands a room is written regardless of the limits
+	// reserveEvents and reserveBytes allow a full room to still record a stop or host delivery note.
+	// Room disband events bypass both limits.
 	reserveEvents = 64
 	reserveBytes  = 1 << 20
-	// pageBytes caps the event bytes that one log read returns
+	// pageBytes caps event bytes returned per log read.
 	pageBytes = 2 << 20
-	// maxActorBytes caps the bytes in the stored event author
+	// maxActorBytes caps stored event author byte length.
 	maxActorBytes = 4 << 10
-	// MaxContinues caps how often the user lets one paused discussion continue
+	// MaxContinues caps user continuations for one paused discussion.
 	MaxContinues = 5
 )
 
-// The event kinds in a room log, each with exactly one payload type below
+// Room log event kinds, each paired with one payload type below.
 const (
 	KindMessage      = "message.user"
 	KindReply        = "message.member"
@@ -104,46 +103,46 @@ type Actor struct {
 	Kind string `json:"kind"`
 	// ID is the member id, the id for the icebath that hosts the room, or local for the user at this computer
 	ID string `json:"id"`
-	// Name is the label a user reads, and Profile is the profile that a member answers as or that sent a message
+	// Name is the display label, and Profile is the member or sender profile ID.
 	Name    string `json:"name,omitempty"`
 	Profile string `json:"profile,omitempty"`
 }
 
-// system returns the room itself as the author of changes made to the room
+// system returns the system actor for room control changes.
 func system() Actor {
 	return Actor{Kind: ActorSystem, ID: "room-control"}
 }
 
-// handover returns the room itself as the author of a change to the icebath that hosts the room
+// handover returns the system actor for room authority transfers.
 func handover() Actor {
 	return Actor{Kind: ActorSystem, ID: "authority-control"}
 }
 
-// Payload is the content of an event. Each kind has one payload type, and only the types in this package are payloads
+// Payload is the event body. Only package-defined payload types are supported.
 type Payload interface {
-	// Kind returns the event kind for the payload
+	// Kind returns the event kind string for this payload.
 	Kind() string
-	// check refuses a malformed payload
+	// check validates the payload fields.
 	check() error
-	// of returns the thread, the discussion and the task the event belongs to. Each is empty when the event has no such link
+	// of returns the linked thread, discussion, and task IDs (empty when absent).
 	of() (thread, discussion, task string)
 }
 
-// Coordinates locates a reply in its discussion
+// Coordinates locates a reply within its discussion.
 type Coordinates struct {
-	// Discussion is the event id for the user message that the discussion answers, and Thread is the thread with that message
+	// Discussion is the triggering user message event ID, and Thread is its thread ID.
 	Discussion string `json:"discussion"`
 	Thread     string `json:"thread"`
-	// Member owns the reply. Index is the member place among the members answering in the round, and Round counts rounds, both from 0
+	// Member is the replying member ID, Index is its zero-based position in the round, and Round is the zero-based round number.
 	Member string `json:"member"`
 	Index  int    `json:"index"`
 	Round  int    `json:"round"`
-	// Task runs the reply, and Turn is the reply id in its thread
+	// Task is the reply task ID, and Turn is the reply turn ID in its thread.
 	Task string `json:"task"`
 	Turn string `json:"turn"`
 }
 
-// check refuses coordinates that point at no reply: every id well formed, and the place and the round counted from 0
+// check validates that all coordinate IDs are well formed and Index and Round are zero-based.
 func (c Coordinates) check() error {
 	for _, field := range [][2]string{{c.Discussion, "discussion id"}, {c.Thread, "reply thread"}, {c.Member, "member id"},
 		{c.Task, "task id"}, {c.Turn, "turn id"}} {
@@ -152,22 +151,22 @@ func (c Coordinates) check() error {
 		}
 	}
 	if c.Index < 0 || c.Index >= MaxMembers || c.Round < 0 {
-		return refuse(causeInvalid, "A reply has a place in its round and a round, both counted from 0.")
+		return refuse(causeInvalid, "Reply index and round must start at 0.")
 	}
 	return nil
 }
 
-// of returns the reply thread, discussion and task
+// of returns the reply thread, discussion, and task IDs.
 func (c Coordinates) of() (string, string, string) {
 	return c.Thread, c.Discussion, c.Task
 }
 
-// seat returns the member that owns the reply in the event
+// seat returns the replying member ID for the event.
 func (c Coordinates) seat() string {
 	return c.Member
 }
 
-// Message is a user message: message.user
+// Message is a user message event (message.user).
 type Message struct {
 	Thread string `json:"thread"`
 	Text   string `json:"text"`
@@ -181,19 +180,19 @@ func (m Message) check() error {
 		return err
 	}
 	if !utf8.ValidString(m.Text) {
-		return refuse(causeInvalid, "A message is text.")
+		return refuse(causeInvalid, "Message text must be valid UTF-8.")
 	}
 	return checkFiles(m.Files)
 }
 
 func (m Message) of() (string, string, string) { return m.Thread, "", "" }
 
-// Reply is a reply that a member posted: message.member
+// Reply is a member reply event (message.member).
 type Reply struct {
 	Coordinates
 	Text  string `json:"text"`
 	Files []File `json:"files,omitempty"`
-	// To lists the members the files are for. An empty list means every member
+	// To lists target member IDs for attached files (empty means all members).
 	To []string `json:"to,omitempty"`
 }
 
@@ -204,7 +203,7 @@ func (r Reply) check() error {
 		return err
 	}
 	if !utf8.ValidString(r.Text) {
-		return refuse(causeInvalid, "A reply is text.")
+		return refuse(causeInvalid, "Reply text must be valid UTF-8.")
 	}
 	seen := map[string]bool{}
 	for _, member := range r.To {
@@ -212,17 +211,17 @@ func (r Reply) check() error {
 			return err
 		}
 		if seen[member] {
-			return refuse(causeInvalid, "The member %s is listed twice in a reply's file recipients.", member)
+			return refuse(causeInvalid, "Member %s is listed twice in file recipients.", member)
 		}
 		seen[member] = true
 	}
 	return checkFiles(r.Files)
 }
 
-// Start records that the host started a member on a reply: turn.started
+// Start records the start of a member reply attempt (turn.started).
 type Start struct {
 	Coordinates
-	// Generation counts the tries at the reply, from 1
+	// Generation is the 1-based attempt number for this reply.
 	Generation int64 `json:"generation"`
 }
 
@@ -230,17 +229,17 @@ func (Start) Kind() string { return KindStart }
 
 func (s Start) check() error {
 	if s.Generation < 1 {
-		return refuse(causeInvalid, "A try at a reply is counted from 1.")
+		return refuse(causeInvalid, "Reply attempt generation must start at 1.")
 	}
 	return s.Coordinates.check()
 }
 
-// Settlement records that a member ended its reply: turn.settled
+// Settlement records completion of a member reply (turn.settled).
 type Settlement struct {
 	Coordinates
-	// Seen is the seq for the last event that the member read
+	// Seen is the sequence number of the last event read by the member.
 	Seen int64 `json:"seen"`
-	// Reply is the event id for the posted reply, and stays empty when the member passed
+	// Reply is the posted reply event ID, empty if Passed is true.
 	Reply  string `json:"reply,omitempty"`
 	Passed bool   `json:"passed"`
 }
@@ -250,9 +249,9 @@ func (Settlement) Kind() string { return KindSettlement }
 func (s Settlement) check() error {
 	switch {
 	case s.Seen < 1:
-		return refuse(causeInvalid, "A finished reply needs its member's last read event.")
+		return refuse(causeInvalid, "A finished reply requires the member's last seen event sequence.")
 	case s.Passed && s.Reply != "":
-		return refuse(causeInvalid, "A member that passed can't also post a reply.")
+		return refuse(causeInvalid, "A passed turn cannot include a reply.")
 	case !s.Passed:
 		if err := exact(s.Reply, "reply event id"); err != nil {
 			return err
@@ -261,12 +260,12 @@ func (s Settlement) check() error {
 	return s.Coordinates.check()
 }
 
-// Failure records a failed reply: turn.failed
+// Failure records a failed reply turn (turn.failed).
 type Failure struct {
 	Coordinates
 	Seen  int64  `json:"seen"`
 	Error string `json:"error"`
-	// Reason is a word from the vocabulary that describes every agent failure
+	// Reason is a standardized failure category identifier.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -274,7 +273,7 @@ func (Failure) Kind() string { return KindFailure }
 
 func (f Failure) check() error {
 	if f.Seen < 1 || strings.TrimSpace(f.Error) == "" {
-		return refuse(causeInvalid, "A failed reply needs its member's last read event and a failure reason.")
+		return refuse(causeInvalid, "A failed reply requires the member's last seen event sequence and an error message.")
 	}
 	if f.Reason != "" {
 		if err := exact(f.Reason, "failure kind"); err != nil {
@@ -284,7 +283,7 @@ func (f Failure) check() error {
 	return f.Coordinates.check()
 }
 
-// Cancellation records a reply stopped before it ended: turn.cancelled
+// Cancellation records a cancelled reply turn (turn.cancelled).
 type Cancellation struct {
 	Coordinates
 	Seen   int64  `json:"seen"`
@@ -295,16 +294,16 @@ func (Cancellation) Kind() string { return KindCancellation }
 
 func (c Cancellation) check() error {
 	if c.Seen < 1 || strings.TrimSpace(c.Reason) == "" {
-		return refuse(causeInvalid, "A stopped reply needs its member's last read event and a stop reason.")
+		return refuse(causeInvalid, "A cancelled reply requires the member's last seen event sequence and a reason.")
 	}
 	return c.Coordinates.check()
 }
 
-// Deferral records a reply that waits for the user to retry it or discard it: turn.deferred
+// Deferral records a deferred reply waiting for user retry or discard (turn.deferred).
 type Deferral struct {
 	Coordinates
 	Seen int64 `json:"seen"`
-	// Generation is the deferred try at the reply, from 1
+	// Generation is the 1-based attempt number that was deferred.
 	Generation int64  `json:"generation"`
 	Reason     string `json:"reason"`
 }
@@ -313,15 +312,15 @@ func (Deferral) Kind() string { return KindDeferral }
 
 func (d Deferral) check() error {
 	if d.Seen < 1 || d.Generation < 1 || strings.TrimSpace(d.Reason) == "" {
-		return refuse(causeInvalid, "A deferred reply needs its member's last read event, its try number and a wait reason.")
+		return refuse(causeInvalid, "A deferred reply requires the member's last seen event sequence, attempt number, and reason.")
 	}
 	return d.Coordinates.check()
 }
 
-// Creation records a new room: room.created
+// Creation records room creation (room.created).
 type Creation struct {
 	Name string `json:"name"`
-	// Members lists the ids for the seated members
+	// Members lists the initial member IDs.
 	Members []string `json:"members"`
 }
 
@@ -341,7 +340,7 @@ func (c Creation) check() error {
 
 func (Creation) of() (string, string, string) { return "", "", "" }
 
-// Renaming records a new room name: room.renamed
+// Renaming records a room rename (room.renamed).
 type Renaming struct {
 	Name string `json:"name"`
 }
@@ -351,14 +350,14 @@ func (Renaming) Kind() string { return KindRenaming }
 func (r Renaming) check() error {
 	name, err := named(r.Name)
 	if err == nil && name != r.Name {
-		return refuse(causeInvalid, "The name of a room has no spaces around it.")
+		return refuse(causeInvalid, "Room names cannot have leading or trailing whitespace.")
 	}
 	return err
 }
 
 func (Renaming) of() (string, string, string) { return "", "", "" }
 
-// Disbanding records that the room was disbanded: room.disbanded
+// Disbanding records that the room was disbanded (room.disbanded).
 type Disbanding struct{}
 
 func (Disbanding) Kind() string { return KindDisbanding }
@@ -367,8 +366,9 @@ func (Disbanding) check() error { return nil }
 
 func (Disbanding) of() (string, string, string) { return "", "", "" }
 
-// Settings records the room settings: room.context_set. Purpose says what the room is for and Notes are shared notes that every member
-// reads. Routing picks which members a user message reaches, and Lead is the member that leads the room under lead routing
+// Settings records room context and routing configuration (room.context_set).
+// Purpose describes the room goal, Notes provides shared member context,
+// Routing selects recipients for unaddressed user messages, and Lead specifies the lead member ID under lead routing.
 type Settings struct {
 	Purpose string `json:"purpose"`
 	Notes   string `json:"notes"`
@@ -384,15 +384,15 @@ func (s Settings) check() error {
 		return err
 	}
 	if normal != s {
-		return refuse(causeInvalid, "Room settings are stored with their spaces trimmed and with a lead only under lead routing.")
+		return refuse(causeInvalid, "Room settings must have trimmed whitespace and specify a lead only under lead routing.")
 	}
 	return nil
 }
 
 func (Settings) of() (string, string, string) { return "", "", "" }
 
-// Membership records a roster edit: room.members_changed. Previous is the roster before the edit and Members is the roster after it.
-// Revision is the room revision that the editor saw
+// Membership records a member roster update (room.members_changed).
+// Previous and Members store the roster before and after the change at room Revision.
 type Membership struct {
 	Previous []Member `json:"previous"`
 	Members  []Member `json:"members"`
@@ -403,7 +403,7 @@ func (Membership) Kind() string { return KindMembers }
 
 func (m Membership) check() error {
 	if m.Revision < 1 {
-		return refuse(causeInvalid, "A roster edit records the room revision it was made against, from 1.")
+		return refuse(causeInvalid, "A roster edit requires the 1-based base room revision.")
 	}
 	for _, roster := range [][]Member{m.Previous, m.Members} {
 		kept, _, err := seated(roster)
@@ -411,7 +411,7 @@ func (m Membership) check() error {
 			return err
 		}
 		if !slices.EqualFunc(kept, roster, sameSeat) {
-			return refuse(causeInvalid, "A roster edit lists its members with their ids, handles and names trimmed.")
+			return refuse(causeInvalid, "Member IDs, handles, and names must have trimmed whitespace.")
 		}
 	}
 	return nil
@@ -419,7 +419,7 @@ func (m Membership) check() error {
 
 func (Membership) of() (string, string, string) { return "", "", "" }
 
-// sameSeat reports whether two seats are equal in every field, including the remote member address
+// sameSeat reports whether two member definitions match across all fields including peer address.
 func sameSeat(a, b Member) bool {
 	if (a.Peer == nil) != (b.Peer == nil) {
 		return false
@@ -430,8 +430,8 @@ func sameSeat(a, b Member) bool {
 	return a.ID == b.ID && a.Profile == b.Profile && a.Handle == b.Handle && a.Name == b.Name
 }
 
-// Routed records whom the router call gave a user message that names nobody to: room.routed. Members lists the ids of the members it
-// picked, and Everyone gives the message to every member, with Fallback set when the call failed or gave no valid pick
+// Routed records router selection for an unaddressed user message (room.routed).
+// Members lists selected IDs, Everyone broadcasts to all members when true, and Fallback is set if routing failed.
 type Routed struct {
 	Discussion string   `json:"discussion"`
 	Thread     string   `json:"thread"`
@@ -451,18 +451,17 @@ func (r Routed) check() error {
 	}
 	switch {
 	case r.Members == nil:
-		return refuse(causeInvalid, "A routed message lists the members picked, and the list is empty when every member takes it.")
+		return refuse(causeInvalid, "Routed events require a members slice (empty when everyone receives the message).")
 	case r.Everyone == (len(r.Members) > 0) || r.Fallback && !r.Everyone:
-		return refuse(causeInvalid, "A routed message goes to the members picked or to every member, and a failed pick gives it to "+
-			"every member.")
+		return refuse(causeInvalid, "Routed events must target specific members or everyone, and fallback routing must target everyone.")
 	}
 	return distinct(r.Members)
 }
 
 func (r Routed) of() (string, string, string) { return r.Thread, r.Discussion, "" }
 
-// Assignment records whom the lead of the room gave a user message that names nobody to, in its routing task: room.assignment. Fallback
-// is set when the lead named nobody it could pick or the routing task failed, which gives the message to the lead alone
+// Assignment records lead routing for an unaddressed user message (room.assignment).
+// Fallback is set when the lead routing task failed or returned no valid pick, assigning only the lead.
 type Assignment struct {
 	Discussion string   `json:"discussion"`
 	Thread     string   `json:"thread"`
@@ -483,19 +482,19 @@ func (a Assignment) check() error {
 	}
 	switch {
 	case len(a.Members) == 0:
-		return refuse(causeInvalid, "A lead gives a message to one member at least.")
+		return refuse(causeInvalid, "Lead assignment must target at least one member.")
 	case a.Fallback && (len(a.Members) != 1 || a.Members[0] != a.Lead):
-		return refuse(causeInvalid, "A lead that could not pick takes the message alone.")
+		return refuse(causeInvalid, "Fallback lead assignment must target only the lead.")
 	}
 	return distinct(a.Members)
 }
 
 func (a Assignment) of() (string, string, string) { return a.Thread, a.Discussion, a.Task }
 
-// distinct refuses member ids that are not well formed, an id named twice, and more ids than a room seats
+// distinct rejects malformed, duplicate, or excess member IDs.
 func distinct(members []string) error {
 	if len(members) > MaxMembers {
-		return refuse(causeInvalid, "A room seats %d members at most.", MaxMembers)
+		return refuse(causeInvalid, "A room can have at most %d members.", MaxMembers)
 	}
 	seen := map[string]bool{}
 	for _, member := range members {
@@ -503,16 +502,16 @@ func distinct(members []string) error {
 			return err
 		}
 		if seen[member] {
-			return refuse(causeInvalid, "The member %s is named twice.", member)
+			return refuse(causeInvalid, "Member %s is listed twice.", member)
 		}
 		seen[member] = true
 	}
 	return nil
 }
 
-// Halt records that the room work stopped, which ends every discussion started before it: room.stop_requested
+// Halt records a room stop request, ending all prior discussions (room.stop_requested).
 type Halt struct {
-	// Cancel is the stop id that the request gave
+	// Cancel is the stop request ID.
 	Cancel string `json:"cancel"`
 }
 
@@ -522,11 +521,11 @@ func (h Halt) check() error { return exact(h.Cancel, "stop id") }
 
 func (Halt) of() (string, string, string) { return "", "", "" }
 
-// Activity records that a discussion came to rest: room.activity
+// Activity records that a discussion has ended (room.activity).
 type Activity struct {
 	Discussion string `json:"discussion"`
 	Thread     string `json:"thread"`
-	// Status is ActivitySettled or ActivityBounded, and Reason is the word for why
+	// Status is ActivitySettled or ActivityBounded, and Reason is the completion reason identifier.
 	Status string `json:"status"`
 	Reason string `json:"reason"`
 }
@@ -535,10 +534,10 @@ func (Activity) Kind() string { return KindActivity }
 
 func (a Activity) check() error {
 	if a.Status != ActivitySettled && a.Status != ActivityBounded {
-		return refuse(causeInvalid, "A discussion comes to rest settled or bounded.")
+		return refuse(causeInvalid, "Activity status must be settled or bounded.")
 	}
 	for _, field := range [][2]string{{a.Discussion, "discussion id"}, {a.Thread, "discussion thread"},
-		{a.Reason, "reason a discussion came to rest"}} {
+		{a.Reason, "activity reason"}} {
 		if err := exact(field[0], field[1]); err != nil {
 			return err
 		}
@@ -548,11 +547,11 @@ func (a Activity) check() error {
 
 func (a Activity) of() (string, string, string) { return a.Thread, a.Discussion, "" }
 
-// Continuation records that the user let a paused discussion continue: room.continued
+// Continuation records a user continuation of a paused discussion (room.continued).
 type Continuation struct {
 	Discussion string `json:"discussion"`
 	Thread     string `json:"thread"`
-	// Grant counts the continues for the discussion, from 1 to MaxContinues
+	// Grant is the 1-based continuation count, up to MaxContinues.
 	Grant int `json:"grant"`
 }
 
@@ -560,7 +559,7 @@ func (Continuation) Kind() string { return KindContinuation }
 
 func (c Continuation) check() error {
 	if c.Grant < 1 || c.Grant > MaxContinues {
-		return refuse(causeInvalid, "A discussion goes on %d times at most after it paused.", MaxContinues)
+		return refuse(causeInvalid, "A paused discussion can continue at most %d times.", MaxContinues)
 	}
 	if err := exact(c.Discussion, "discussion id"); err != nil {
 		return err
@@ -570,10 +569,10 @@ func (c Continuation) check() error {
 
 func (c Continuation) of() (string, string, string) { return c.Thread, c.Discussion, "" }
 
-// Outage records that the members could not get their replies: member.unavailable
+// Outage records that members were unreachable when requesting replies (member.unavailable).
 type Outage struct {
 	Error string `json:"error"`
-	// Reason is the word for the failure
+	// Reason is a standardized failure category identifier.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -581,7 +580,7 @@ func (Outage) Kind() string { return KindOutage }
 
 func (o Outage) check() error {
 	if strings.TrimSpace(o.Error) == "" {
-		return refuse(causeInvalid, "Unreachable members need an error.")
+		return refuse(causeInvalid, "Outage events require an error message.")
 	}
 	if o.Reason == "" {
 		return nil
@@ -591,15 +590,15 @@ func (o Outage) check() error {
 
 func (Outage) of() (string, string, string) { return "", "", "" }
 
-// Claim records that this icebath took the room over from the icebath that hosted it: authority.claimed
+// Claim records room authority takeover by this icebath instance (authority.claimed).
 type Claim struct {
-	// Previous hosted the room before. Authority is this icebath, and Epoch is the first epoch it hosts the room at
+	// Previous is the prior host instance ID, Authority is this instance ID, and Epoch is the new host epoch.
 	Previous  string `json:"previous"`
 	Authority string `json:"authority"`
 	Epoch     int64  `json:"epoch"`
-	// Promoted reports whether this icebath continued its local copy of a room hosted elsewhere
+	// Promoted reports whether this instance promoted its local replica of a remotely hosted room.
 	Promoted bool `json:"promoted"`
-	// Reason gives the takeover reason, worded by the user who took the room over
+	// Reason is an optional user-supplied takeover reason.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -613,19 +612,19 @@ func (c Claim) check() error {
 		return err
 	}
 	if c.Epoch < 2 {
-		return refuse(causeInvalid, "A room taken over is hosted at an epoch after the first.")
+		return refuse(causeInvalid, "Takeover authority epoch must be at least 2.")
 	}
 	if utf8.RuneCountInString(c.Reason) > MaxName {
-		return refuse(causeInvalid, "A takeover reason has %d characters at most.", MaxName)
+		return refuse(causeInvalid, "Takeover reason cannot exceed %d characters.", MaxName)
 	}
 	return nil
 }
 
 func (Claim) of() (string, string, string) { return "", "", "" }
 
-// Loss records that another icebath took the room over from this icebath: authority.lost
+// Loss records room authority loss to another icebath instance (authority.lost).
 type Loss struct {
-	// Previous is this icebath, and Authority is the icebath that hosts the room now, at Epoch
+	// Previous is this instance ID, and Authority is the new host instance ID at Epoch.
 	Previous  string `json:"previous"`
 	Authority string `json:"authority"`
 	Epoch     int64  `json:"epoch"`
@@ -641,14 +640,14 @@ func (l Loss) check() error {
 		return err
 	}
 	if l.Epoch < 2 {
-		return refuse(causeInvalid, "A room taken over is hosted at an epoch after the first.")
+		return refuse(causeInvalid, "Takeover authority epoch must be at least 2.")
 	}
 	return nil
 }
 
 func (Loss) of() (string, string, string) { return "", "", "" }
 
-// decode parses stored payload text into the payload type for the event kind
+// decode unmarshals JSON payload text into the concrete Payload type for kind.
 func decode(kind, raw string) (Payload, error) {
 	switch kind {
 	case KindMessage:
@@ -692,10 +691,10 @@ func decode(kind, raw string) (Payload, error) {
 	case KindLoss:
 		return parsed[Loss](raw)
 	}
-	return nil, refuse(causeInvalid, "The log has an event with the kind %s, which this icebath does not support.", kind)
+	return nil, refuse(causeInvalid, "Unsupported room event kind %s.", kind)
 }
 
-// parsed decodes the text into the payload type for its kind
+// parsed unmarshals raw JSON into payload type T.
 func parsed[T Payload](raw string) (Payload, error) {
 	var payload T
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
@@ -704,63 +703,62 @@ func parsed[T Payload](raw string) (Payload, error) {
 	return payload, nil
 }
 
-// Event is one event in a room log
+// Event is an entry in a room event log.
 type Event struct {
 	Room string
-	// Seq places the event in the log, from 1 with no gaps
+	// Seq is the contiguous 1-based log sequence number.
 	Seq int64
 	ID  string
-	// Actor wrote the event while the room was hosted at Epoch
+	// Actor is the author that wrote this event at Epoch.
 	Actor   Actor
 	Epoch   int64
 	Payload Payload
 	At      time.Time
 }
 
-// Kind returns the event kind
+// Kind returns the event kind string.
 func (e Event) Kind() string {
 	return e.Payload.Kind()
 }
 
-// Draft is an event to write
+// Draft describes a new event to append to a room log.
 type Draft struct {
-	// Binding is the target room, with the host and epoch that the writing icebath knows
+	// Binding identifies the room, host authority, and epoch expected by the writer.
 	Binding
-	// ID is the event id. Writing the same event again under the id returns the event written first
+	// ID is the idempotent event ID. Rewriting the same event returns the first entry.
 	ID string
-	// Actor is the author of a user message or a reply. A user message without an author belongs to local, and a reply belongs to its
-	// member. The host or the room itself writes every other kind, and the draft leaves the actor empty for them
+	// Actor specifies the author for user messages and member replies (defaulting to local or the member ID).
+	// System and host events ignore Actor or leave it empty.
 	Actor   Actor
 	Payload Payload
-	// Fenced writes the event only while the log ends at the seq After. After is 0 when the log is empty
+	// Fenced enables optimistic concurrency checking against After (0 when the log is empty).
 	After  int64
 	Fenced bool
-	// Reserve lets a host event use the reserve, so the host's word about a reply still reaches a full room
+	// Reserve permits host events to use reserved log space past normal limits.
 	Reserve bool
 }
 
-// Page is one log read
+// Page is a slice of events returned by a room log read.
 type Page struct {
 	Events []Event
-	// Cursor is the seq for the last event returned, or the requested seq when the page is empty, and Latest is the seq for the newest
-	// log event
+	// Cursor is the last returned sequence number (or requested offset when empty), and Latest is the log head sequence.
 	Cursor, Latest int64
-	// More reports whether the log continues after the cursor
+	// More reports whether additional events follow Cursor.
 	More bool
-	// Authority hosts the room at Epoch
+	// Authority is the current room host at Epoch.
 	Authority string
 	Epoch     int64
 }
 
 const eventColumns = "room_id, seq, id, kind, actor, epoch, payload, created_at"
 
-// pageQuery reads room events after a seq, oldest first, up to the requested count and within the byte budget. It takes the room, the
-// seq, the event count and the byte budget
+// pageQuery selects events after a given sequence number, ordered oldest-first within row and byte limits.
+// Parameters: room_id, after seq, limit, max bytes.
 const pageQuery = `WITH page AS (SELECT ` + eventColumns + `, SUM(LENGTH(CAST(id AS BLOB)) + LENGTH(CAST(kind AS BLOB)) + ` +
 	`LENGTH(CAST(actor AS BLOB)) + LENGTH(CAST(payload AS BLOB))) OVER (ORDER BY seq) AS bytes FROM events WHERE room_id = ? AND seq > ? ` +
 	`ORDER BY seq LIMIT ?) SELECT ` + eventColumns + ` FROM page WHERE bytes <= ? ORDER BY seq`
 
-// scanEvent reads the event in a row, with the stored payload text
+// scanEvent scans one event row and returns the decoded Event plus raw JSON payload text.
 func scanEvent(row scanner) (Event, string, error) {
 	var event Event
 	var kind, actor, payload string
@@ -779,7 +777,7 @@ func scanEvent(row scanner) (Event, string, error) {
 	return event, payload, nil
 }
 
-// events returns the events that a query reads, in query order
+// events queries and scans multiple event rows in query order.
 func events(ctx context.Context, q sqlitex.Querier, query string, args ...any) ([]Event, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -797,7 +795,7 @@ func events(ctx context.Context, q sqlitex.Querier, query string, args ...any) (
 	return out, rows.Err()
 }
 
-// eventOf returns the room log event with the id, and false when the log has no such event
+// eventOf fetches a single room event by ID, returning false when not found.
 func eventOf(ctx context.Context, q sqlitex.Querier, room, id string) (Event, bool, error) {
 	event, _, err := scanEvent(q.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM events WHERE room_id = ? AND id = ?`, room, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -806,7 +804,7 @@ func eventOf(ctx context.Context, q sqlitex.Querier, room, id string) (Event, bo
 	return event, err == nil, err
 }
 
-// author returns the actor that writes an event with the given kind into a room that the authority hosts, starting from the draft actor
+// author validates and normalizes the event author for kind, host authority, and payload.
 func author(kind string, given Actor, authority string, payload Payload) (Actor, error) {
 	actor := given
 	switch authors[kind] {
@@ -826,27 +824,27 @@ func author(kind string, given Actor, authority string, payload Payload) (Actor,
 			actor.ID = reply.Member
 		}
 		if actor.ID != reply.Member {
-			return Actor{}, refuse(causeInvalid, "A reply must be written by its own member.")
+			return Actor{}, refuse(causeInvalid, "A reply must be authored by its owning member.")
 		}
 	case ActorHost:
 		if given != (Actor{}) && given != (Actor{Kind: ActorHost, ID: authority}) {
-			return Actor{}, refuse(causeInvalid, "A %s event must be written by the room's host icebath.", kind)
+			return Actor{}, refuse(causeInvalid, "A %s event must be authored by the room's host icebath.", kind)
 		}
 		return Actor{Kind: ActorHost, ID: authority}, nil
 	case ActorSystem:
-		return Actor{}, refuse(causeInvalid, "A %s event is written by the room itself when the room changes, so it can't be appended.",
+		return Actor{}, refuse(causeInvalid, "A %s event is generated by room state changes and cannot be appended directly.",
 			kind)
 	default:
-		return Actor{}, refuse(causeInvalid, "Rooms do not have %s events.", kind)
+		return Actor{}, refuse(causeInvalid, "Unknown room event kind %s.", kind)
 	}
 	if actor.Kind != authors[kind] {
-		return Actor{}, refuse(causeInvalid, "A %s event can't be written by a %s.", kind, actor.Kind)
+		return Actor{}, refuse(causeInvalid, "A %s event cannot be authored by a %s.", kind, actor.Kind)
 	}
 	if err := exact(actor.ID, "event author id"); err != nil {
 		return Actor{}, err
 	}
 	if actor.Name = jsonx.PyStrip(actor.Name); utf8.RuneCountInString(actor.Name) > MaxName {
-		return Actor{}, refuse(causeInvalid, "An event author's name has %d characters at most.", MaxName)
+		return Actor{}, refuse(causeInvalid, "Event author name cannot exceed %d characters.", MaxName)
 	}
 	if actor.Profile != "" {
 		if err := profiled(actor.Profile); err != nil {
@@ -856,9 +854,7 @@ func author(kind string, given Actor, authority string, payload Payload) (Actor,
 	return actor, nil
 }
 
-// fits refuses an event that neither the room nor the store has space for: ErrFull once the room reaches its event or byte limit, or
-// every room together does and no disbanded room is left to purge. An event written from the reserve goes past those limits by the
-// reserve, and the store never refuses the event that ends a log
+// fits enforces room and store capacity bounds, pruning disbanded rooms if needed and honoring reserved/final margins.
 func (t *tx) fits(ctx context.Context, found Room, size int64, past margin) error {
 	if past == marginLast {
 		return nil
@@ -892,8 +888,7 @@ func (t *tx) fits(ctx context.Context, found Room, size int64, past margin) erro
 	return nil
 }
 
-// put writes the event at the next log position for the room read earlier and moves the room forward, in the current write. It
-// returns ErrFull when the room has no space for the event, and ErrChanged when the log moved since the read
+// put inserts the next event row and advances the room sequence counter atomically.
 func (t *tx) put(ctx context.Context, found Room, id string, actor Actor, payload Payload, past margin) (Event, error) {
 	who, err := json.Marshal(actor)
 	if err != nil {
@@ -905,9 +900,9 @@ func (t *tx) put(ctx context.Context, found Room, id string, actor Actor, payloa
 	}
 	switch {
 	case len(who) > maxActorBytes:
-		return Event{}, refuse(causeInvalid, "The author of an event takes %d bytes at most.", maxActorBytes)
+		return Event{}, refuse(causeInvalid, "Event author cannot exceed %d bytes.", maxActorBytes)
 	case len(what) > MaxEventBytes:
-		return Event{}, refuse(causeInvalid, "A room event is %d bytes at most.", MaxEventBytes)
+		return Event{}, refuse(causeInvalid, "Event payload cannot exceed %d bytes.", MaxEventBytes)
 	}
 	kind := payload.Kind()
 	size := int64(len(id) + len(kind) + len(who) + len(what))
@@ -932,21 +927,17 @@ func (t *tx) put(ctx context.Context, found Room, id string, actor Actor, payloa
 	return Event{Room: found.ID, Seq: seq, ID: id, Actor: actor, Epoch: found.Epoch, Payload: payload, At: time.UnixMilli(t.stamp())}, nil
 }
 
-// seats refuses member ids that have no seat in the room
+// seats verifies that every member ID belongs to the room roster.
 func (r Room) seats(members ...string) error {
 	for _, id := range members {
 		if _, ok := r.Member(id); !ok {
-			return refuse(causeInvalid, "The room %s has no member %s.", r.ID, id)
+			return refuse(causeInvalid, "Room %s has no member %s.", r.ID, id)
 		}
 	}
 	return nil
 }
 
-// append writes the checked draft at the end of the room log under the actor, in the current write. It returns the event written
-// earlier under the draft id, and true, when that event matches: the same kind, author, epoch and payload, regardless of the author's
-// current name. The files in a message or a reply stay with the event for good. It refuses ErrEventTaken for an id with a different
-// event, ErrNoRoom for a missing or disbanded room, ErrAuthority when another icebath hosts the room, ErrChanged when the draft is fenced
-// and the log moved forward, ErrFiles when the files are not committed to the event, and ErrFull when the room has no space for it
+// append validates and writes draft under actor, handling idempotent replays and retaining attached files.
 func (t *tx) append(ctx context.Context, draft Draft, actor Actor) (Event, bool, error) {
 	kind := draft.Payload.Kind()
 	what, err := json.Marshal(draft.Payload)
@@ -999,8 +990,7 @@ func (t *tx) append(ctx context.Context, draft Draft, actor Actor) (Event, bool,
 	return written, false, err
 }
 
-// Append writes the event at the end of the room log. It returns the event written earlier under the same id, and true, when that
-// event matches the draft, and refuses with the errors that append gives
+// Append writes draft to the end of the room log, returning existing and true on an identical idempotent replay.
 func (s *Store) Append(ctx context.Context, draft Draft) (Event, bool, error) {
 	room, err := ident(draft.Room, "room id")
 	if err != nil {
@@ -1011,13 +1001,13 @@ func (s *Store) Append(ctx context.Context, draft Draft) (Event, bool, error) {
 		return Event{}, false, err
 	}
 	if draft.Payload == nil {
-		return Event{}, false, refuse(causeInvalid, "An event holds something.")
+		return Event{}, false, refuse(causeInvalid, "Event payload cannot be nil.")
 	}
 	if err := draft.Payload.check(); err != nil {
 		return Event{}, false, err
 	}
 	if draft.Epoch < 1 || draft.Fenced && draft.After < 0 {
-		return Event{}, false, refuse(causeInvalid, "An event needs its room's host epoch, starting at 1, and its previous log position.")
+		return Event{}, false, refuse(causeInvalid, "Events require a 1-based host epoch and a non-negative fence sequence.")
 	}
 	if err := exact(draft.Authority, "host icebath id"); err != nil {
 		return Event{}, false, err
@@ -1040,8 +1030,7 @@ func (s *Store) Append(ctx context.Context, draft Draft) (Event, bool, error) {
 	return written, replayed, nil
 }
 
-// Event returns the room log event with the id, including events in a disbanded room with a kept log when asked. It returns false when
-// the log has no such event
+// Event fetches a single room event by ID, optionally including disbanded rooms with retained logs.
 func (s *Store) Event(ctx context.Context, room, id string, disbanded bool) (Event, bool, error) {
 	var event Event
 	var ok bool
@@ -1059,18 +1048,18 @@ func (s *Store) Event(ctx context.Context, room, id string, disbanded bool) (Eve
 	return event, ok, nil
 }
 
-// Events reads the room log after the given seq, oldest first, up to limit events and within the read byte budget. A disbanded room
-// with a kept log is readable too when asked
+// Events returns up to limit log events after sequence number after within the read byte budget.
+// When disbanded is true, rooms with retained logs remain readable.
 func (s *Store) Events(ctx context.Context, room string, after int64, limit int, disbanded bool) (Page, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
 		return Page{}, err
 	}
 	if limit < 1 || limit > PageLimit {
-		return Page{}, refuse(causeInvalid, "A log read returns between 1 and %d events.", PageLimit)
+		return Page{}, refuse(causeInvalid, "Log page limit must be between 1 and %d events.", PageLimit)
 	}
 	if after < 0 {
-		return Page{}, refuse(causeInvalid, "A log is read from its start or after one of its events.")
+		return Page{}, refuse(causeInvalid, "Log offset cannot be negative.")
 	}
 	var page Page
 	err = s.read(ctx, func(q sqlitex.Querier) error {
@@ -1079,7 +1068,7 @@ func (s *Store) Events(ctx context.Context, room string, after int64, limit int,
 			return err
 		}
 		if after > found.Latest {
-			return refuse(causeInvalid, "The room's log ends at event %d, before the requested position.", found.Latest)
+			return refuse(causeInvalid, "Room log ends at event %d before the requested offset.", found.Latest)
 		}
 		page = Page{Cursor: after, Latest: found.Latest, Authority: found.Authority, Epoch: found.Epoch}
 		page.Events, err = events(ctx, q, pageQuery, room, after, limit, pageBytes)
@@ -1098,8 +1087,7 @@ func (s *Store) Events(ctx context.Context, room string, after int64, limit int,
 	return page, nil
 }
 
-// Stop records that the room work stopped under the given stop id, which ends every discussion started before it. It returns the
-// event written earlier when a stop was already requested under that id, and true
+// Stop records a room stop request under cancel, returning the existing event and true on replay.
 func (s *Store) Stop(ctx context.Context, binding Binding, cancel string) (Event, bool, error) {
 	cancel, err := ident(cancel, "stop id")
 	if err != nil {

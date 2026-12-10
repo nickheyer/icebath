@@ -20,8 +20,7 @@ func Register(registry *status.Registry, codex *codexapptransport.Codex) {
 	registry.Register(report{codex: codex})
 }
 
-// The Codex app in the report of the install, while a provider of the profile runs on it: the providers, the program and its release,
-// whose sign-in it uses, and the app servers running for sessions. The deep report reads Codex's own sign-in from Codex
+// Sections returns Codex app status details when any provider in the profile uses Codex app mode.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	names := r.codex.Providers(cfg)
@@ -43,28 +42,28 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 		row.Rows = append(row.Rows, status.Row{Label: "Program", Value: program})
 	}
-	signIn := status.Row{Label: "Sign-in", Value: "The provider's account"}
+	signIn := status.Row{Label: "Sign-in", Value: "Provider account"}
 	if standing.SignIn == codexappconfig.ByCodex {
-		signIn.Value = "Codex's own account"
+		signIn.Value = "Codex account"
 		if ask.Depth == status.Deep {
 			switch account, err := r.codex.Account(ctx, cfg); {
 			case err != nil:
 				signIn.Mark, signIn.Notes = status.Warn, []string{strs.Full(err.Error())}
 			case !account.Signed:
-				signIn.Value, signIn.Mark = "Codex's own account, signed out", status.Bad
-				signIn.Notes = []string{"Type /codex signin to sign Codex in."}
+				signIn.Value, signIn.Mark = "Codex account, signed out", status.Bad
+				signIn.Notes = []string{"Run /codex signin to sign Codex in."}
 				row.Mark = status.Bad
 			case account.Kind == "":
-				signIn.Value, signIn.Mark = "Codex's own settings, which need no sign-in", status.Good
+				signIn.Value, signIn.Mark = "Codex settings (no sign-in required)", status.Good
 			default:
 				signIn.Value += ", " + account.Said()
 				signIn.Mark = status.Good
 			}
 		}
 	}
-	row.Rows = append(row.Rows, signIn, status.Row{Label: "Folder", Value: standing.Folder},
+	row.Rows = append(row.Rows, signIn, status.Row{Label: "Directory", Value: standing.Folder},
 		status.Row{Label: "Sandbox", Value: said(cfg, codexappconfig.Sandbox)},
-		status.Row{Label: "Tools offered", Value: said(cfg, codexappconfig.Tools)},
+		status.Row{Label: "Tools exposed", Value: said(cfg, codexappconfig.Tools)},
 		status.Row{Label: "MCP servers", Value: said(cfg, codexappconfig.Servers)})
 	running := status.Row{Label: "App servers", Value: "None running"}
 	if len(standing.Live) > 0 {
@@ -82,7 +81,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Models, Rows: []status.Row{row}}}
 }
 
-// Value of a setting in words, as the settings screen says it
+// said formats a setting value using its display option title when available.
 func said(cfg *config.Config, key string) string {
 	if _, setting, ok := cfg.Setting(key); ok {
 		return setting.Say(cfg.Get(key))
@@ -90,7 +89,7 @@ func said(cfg *config.Config, key string) string {
 	return cfg.GetString(key)
 }
 
-// What the app servers of the profile said on their standard error, once one wrote it
+// Logs returns the Codex app server stderr log file if it exists.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	path := codexapptransport.Log(cfg)
 	if !fsx.IsFile(path) {

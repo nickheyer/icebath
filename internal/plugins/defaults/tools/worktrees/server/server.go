@@ -27,9 +27,9 @@ type service struct {
 	config    *config.Config
 	worktrees *worktrees.Worktrees
 	sessions  *sessions.Registry
-	// Projects whose one move of a session's folder a session entering a worktree goes through
+	// projects handles session directory moves when entering a worktree.
 	projects *projects.Projects
-	// Tops of the checkouts folders lie in as the reads of the Worktrees page found them lately
+	// roots caches recent git repository root lookups for status/audit reads.
 	roots roots
 }
 
@@ -41,24 +41,22 @@ func (s *service) Mount(services *connect.Server) {
 	worktreesv1connect.RegisterWorktreeServiceHandler(services, s)
 }
 
-// How long the top of the checkout a folder lies in answers the reads of the Worktrees page before git is asked again: long enough for one
-// opening of the page, its status and then its audit, to ask git once. A folder made a repository, or one no longer, shows within it
+// rootFresh caps how long cached git root lookups remain valid across back-to-back Status and Audit calls.
 const rootFresh = 5 * time.Second
 
-// Tops of the checkouts folders lie in as the reads of the Worktrees page found them lately, by folder
+// roots caches git root paths keyed by directory.
 type roots struct {
 	mu   sync.Mutex
 	kept map[string]root
 }
 
-// Top of the checkout a folder lies in, empty outside one, and when git was asked for it
+// root records a cached git root lookup and its timestamp.
 type root struct {
 	repo string
 	at   time.Time
 }
 
-// Top of the checkout the folder lies in as git found it within rootFresh, otherwise as git finds it on being asked. One asked as the
-// context ended is not kept, and the folders not asked of within rootFresh are let go of as each is kept
+// of returns a cached git root for dir within rootFresh, or queries git and prunes expired entries.
 func (r *roots) of(ctx context.Context, dir string) string {
 	asked := time.Now()
 	r.mu.Lock()
@@ -85,8 +83,7 @@ func (r *roots) of(ctx context.Context, dir string) string {
 	return repo
 }
 
-// Repository a folder is in, a refusal the user reads outside one: as the reads of the page found it within rootFresh for a read, otherwise
-// as git finds it on being asked, such as for a change
+// repository resolves the git root for dir (using the cache for read-only operations) or returns FailedPrecondition.
 func (s *service) repository(ctx context.Context, dir string, read bool) (string, error) {
 	repo := ""
 	if read {
@@ -100,8 +97,7 @@ func (s *service) repository(ctx context.Context, dir string, read bool) (string
 	return "", connect.NewError(connect.CodeFailedPrecondition, "This folder is not inside a git repository.")
 }
 
-// Settings of the profile a request names, otherwise of the terminal it came from, otherwise the one in use, whose worktree settings and
-// records the request works on
+// profile resolves the target profile configuration for the RPC request.
 func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
 	return server.Profile(ctx, s.config, name)
 }
@@ -131,10 +127,10 @@ func (s *service) List(ctx context.Context, request *worktreesv1.ListRequest) (*
 	return response, nil
 }
 
-// Days a request holds back young trees by, refused below zero
+// olderThan validates that an optional age threshold is non-negative.
 func olderThan(days *float64) error {
 	if days != nil && *days < 0 {
-		return connect.NewError(connect.CodeInvalidArgument, "The age a worktree is kept until must be 0 days or more.")
+		return connect.NewError(connect.CodeInvalidArgument, "Minimum age threshold must be 0 days or greater.")
 	}
 	return nil
 }
@@ -157,8 +153,7 @@ func skipped(list []worktrees.Skipped) []*worktreesv1.Skipped {
 	return out
 }
 
-// The trees, the worktrees outside .worktrees, the branches and the archives of the repository, read side by side and answered as they
-// stand: a shallow clone is left as it is, and git's config is read once for all of them
+// Audit concurrently inspects managed worktrees, external worktrees, branches, and archives for the repository.
 func (s *service) Audit(ctx context.Context, request *worktreesv1.AuditRequest) (*worktreesv1.AuditResponse, error) {
 	repo, err := s.repository(ctx, request.GetDirectory(), true)
 	if err != nil {
@@ -221,13 +216,12 @@ func decision(d *worktrees.Decision) *worktreesv1.Decision {
 	return out
 }
 
-// Whether an audit verdict keeps a tree for the work it holds, rather than for being a kanban tree or in use
+// preserved reports whether a kept worktree is preserved for user changes rather than kanban or active-process locks.
 func preserved(r worktrees.TreeRecord) bool {
 	return r.Verdict == "keep" && !strings.Contains(r.Reason, "kanban") && !strings.Contains(r.Reason, "in use")
 }
 
-// Reclaims the trees and branches that hold no work, deepening a shallow clone first so every verdict it acts on is told from the whole
-// history. Once it starts it runs to its end however the request fares, git's config read once for its audits
+// Prune reclaims safe worktrees and merged branches after deepening shallow clones, running to completion once started.
 func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) (*worktreesv1.PruneResponse, error) {
 	repo, err := s.repository(ctx, request.GetDirectory(), false)
 	if err != nil {
@@ -268,7 +262,7 @@ func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) 
 					}
 				}
 				for _, ref := range expired {
-					response.Actions = append(response.Actions, "Deleted the old archive "+ref+".")
+					response.Actions = append(response.Actions, "Deleted expired archive "+ref+".")
 				}
 			}
 			missing, err := worktrees.PruneMissing(repo, dry)
@@ -303,7 +297,7 @@ func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) 
 	return response, nil
 }
 
-// Trees of an audit the attended reclaim may take: none the user keeps. After a sweep, none it decided on and none a process works in
+// attended filters audited worktrees to exclude user-kept, sweep-handled, and live-process worktrees.
 func (s *service) attended(cfg *config.Config, records []worktrees.TreeRecord, plan []*worktrees.Decision, keep string, sweep bool) []worktrees.TreeRecord {
 	var free []worktrees.TreeRecord
 	owned := map[string]bool{}
@@ -340,7 +334,7 @@ func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreReque
 		return nil, err
 	}
 	if request.GetName() == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Give the archived worktree to restore.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify the archived worktree name to restore.")
 	}
 	restored, err := s.worktrees.Restore(ctx, repo, request.GetName(), request.GetPath())
 	if failure, ok := errors.AsType[*worktrees.ArchiveError](err); ok {
@@ -365,7 +359,7 @@ func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest
 	}
 	if request.GetLaunch() && response.Repo != "" {
 		if err := s.worktrees.PruneStale(ctx, cfg, response.Repo, 24); err != nil {
-			say("✗ Could not make the worktree: " + err.Error() + ".")
+			say("✗ Could not create worktree: " + err.Error() + ".")
 			return response, nil
 		}
 		go git.Maintain(context.WithoutCancel(ctx), response.Repo, nil)
@@ -378,8 +372,7 @@ func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest
 	return response, nil
 }
 
-// Settings of the profile named, otherwise of the terminal's, the store and the folder of the session of the id, which must be of that
-// profile so a terminal never moves the sessions of another
+// session resolves the config, store, and directory for session id, ensuring it belongs to the target profile.
 func (s *service) session(ctx context.Context, profile, id string) (*config.Config, sessions.Store, string, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -394,7 +387,7 @@ func (s *service) session(ctx context.Context, profile, id string) (*config.Conf
 	case err != nil && !errors.Is(err, sessions.ErrNotFound):
 		return nil, nil, "", err
 	case err != nil || session.GetProfile() != cfg.Profile():
-		return nil, nil, "", connect.NewError(connect.CodeNotFound, "There is no session "+id+" of "+cfg.Profile()+". Your sessions are in /sessions.")
+		return nil, nil, "", connect.NewError(connect.CodeNotFound, "Session "+id+" was not found in profile "+cfg.Profile()+". See /sessions.")
 	}
 	return cfg, store, session.GetDirectory(), nil
 }
@@ -402,7 +395,7 @@ func (s *service) session(ctx context.Context, profile, id string) (*config.Conf
 func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) (*worktreesv1.EnterResponse, error) {
 	made := from(request.GetTree())
 	if !fsx.IsDir(made.Path) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "The worktree "+made.Path+" is gone.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Worktree "+made.Path+" no longer exists.")
 	}
 	response := &worktreesv1.EnterResponse{Lines: []string{"✓ The worktree " + made.Path + " is ready.", "Branch: " + made.Branch}}
 	if request.GetSessionId() == "" {
@@ -418,8 +411,7 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 	if err != nil {
 		return nil, err
 	}
-	// The session moves the one way every move of a session's folder goes: its commands follow where the place they run in reaches the
-	// worktree, the user is told where they start, and every feature hears of it
+	// Move the session directory through projects.Move so terminal cwd and subscribers stay synchronized.
 	moved, err := s.projects.Move(ctx, cfg, request.GetSessionId(), made.Path, false)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())

@@ -12,8 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What a swap of the program is about to do, written before it starts and removed once it is over, so a swap a kill cut short is finished
-// or put back at the next start of any icebath of the install
+// journal records an in-progress binary swap so interrupted updates can be recovered on startup.
 type journal struct {
 	Update  string    `json:"update"`
 	Program string    `json:"program"`
@@ -26,8 +25,7 @@ func journalPath(id string) string {
 	return filepath.Join(shared(id), "swap.json")
 }
 
-// Puts the staged program in place of the program under the journal. Where the old one went on Windows, empty elsewhere. A program left
-// missing by a failure is put back at once
+// swap replaces program with staged under the swap journal, reverting on failure.
 func swap(id, update, staged, program string) (string, error) {
 	digest, err := fsx.Digest(staged)
 	if err != nil {
@@ -46,15 +44,13 @@ func swap(id, update, staged, program string) (string, error) {
 		if _, settled := settleSwap(id); settled != nil {
 			err = errors.Join(err, settled)
 		}
-		return "", fmt.Errorf("The new program could not be put in place of %s: %w", program, err)
+		return "", fmt.Errorf("Failed to replace %s with new binary: %w", program, err)
 	}
 	os.Remove(journalPath(id))
 	return aside, nil
 }
 
-// Finishes or puts back a swap the journal says was under way: a missing program is the staged one when that is still there, otherwise the
-// one moved aside. A program in place is kept, whichever it is, and what is left of the staged one removed. What it did in a sentence,
-// empty when there was no journal
+// settleSwap completes or reverts an interrupted binary swap recorded in the journal.
 func settleSwap(id string) (string, error) {
 	data, err := os.ReadFile(journalPath(id))
 	if errors.Is(err, os.ErrNotExist) {
@@ -69,28 +65,28 @@ func settleSwap(id string) (string, error) {
 	switch {
 	case fsx.Lexists(j.Program):
 		if digest, err := fsx.Digest(j.Program); err == nil && digest == j.Digest {
-			said = "The update " + j.Update + " had put its new program in place before it ended."
+			said = "Update " + j.Update + " already installed the new binary before stopping."
 		} else {
-			said = "The update " + j.Update + " ended before it installed its new program, so the program was not changed."
+			said = "Update " + j.Update + " stopped before replacing the binary, so the installation is unchanged."
 		}
 		os.Remove(j.Staged)
 	case fsx.Lexists(j.Staged):
 		if _, err := install.Replace(j.Staged, j.Program); err != nil {
-			return "", fmt.Errorf("The update %s ended with no program at %s, and its new program could not be put there: %w", j.Update,
+			return "", fmt.Errorf("Update %s left no binary at %s and failed to install the new binary: %w", j.Update,
 				j.Program, err)
 		}
-		said = "The update " + j.Update + " ended with no program in place, so its new program was put there."
+		said = "Update " + j.Update + " left no binary in place and completed installing the new binary."
 	default:
 		aside := install.Aside(j.Program)
 		if len(aside) == 0 {
-			return "", fmt.Errorf("The update %s ended with no program at %s and none to put there. Install icebath again with the install "+
+			return "", fmt.Errorf("Update %s left no binary at %s and no backup to restore. Reinstall icebath using the install "+
 				"script: %s", j.Update, j.Program, install.Installer())
 		}
 		if err := os.Rename(aside[len(aside)-1], j.Program); err != nil {
-			return "", fmt.Errorf("The update %s ended with no program at %s, and the old one could not be put back: %w", j.Update, j.Program,
+			return "", fmt.Errorf("Update %s left no binary at %s and failed to restore the previous binary: %w", j.Update, j.Program,
 				err)
 		}
-		said = "The update " + j.Update + " ended with no program in place, so the old one was put back."
+		said = "Update " + j.Update + " left no binary in place and restored the previous binary."
 	}
 	os.Remove(journalPath(id))
 	return said, nil

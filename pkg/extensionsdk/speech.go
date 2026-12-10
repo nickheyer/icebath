@@ -15,10 +15,9 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// A voice that reads text aloud beside icebath's own, picked as Speech under Voice and heard in voice mode, the text_to_speech tool and the
-// voice messages of chat apps. It writes whole files with Speak. With Stream it hands a sentence over as 16 bit little endian mono PCM in
-// pieces as it makes them, so speech starts before the sentence is made. With Voices it lists the voices it speaks with, which a person
-// picks from on its page and, with Picks, the model picks from for each call. A whole extension:
+// Voice registers a text-to-speech provider selectable under Voice > Speech.
+// Implementations provide full-file synthesis via Speak and optional 16-bit little-endian
+// mono PCM streaming via Stream. Canceling Stream's context or failing send indicates playback stopped.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -48,74 +47,56 @@ import (
 //	}
 //
 //	func main() { extensionsdk.Main() }
-//
-// The manifest names the hosts it reaches (grants.net) and the variables it needs. A sentence icebath stops hearing, as the user cuts
-// the speech, ends the context Stream is handed and fails send. A module goes on making pieces between icebath's asks for them, as a
-// program does
 type Voice struct {
-	Name  string
-	Title string
-	About string
-	Needs []string
-	// Most characters one request takes, which longer text is split under. Icebath's own limit when zero
-	Limit int
-	// Formats of the files it writes, the first the one it writes when asked for one it does not. Any format it is asked for when none
+	Name    string
+	Title   string
+	About   string
+	Needs   []string
+	Limit   int
 	Formats []string
-	// Models a user can pick, and the one it speaks with when none is picked
 	Models  []SpeechModel
 	Default string
-	// Speech of the text as one file, in the format asked for or another it names
-	Speak func(ctx context.Context, request SpeakRequest) (audio []byte, format string, err error)
-	// Speaks a sentence as 16 bit little endian mono PCM at Rate, each piece handed to send as it is made. nil for a voice that writes
-	// whole files only. send waits while icebath holds as much as it plays ahead, and fails once icebath stopped listening
-	Stream func(ctx context.Context, request SpeakRequest, send func(pcm []byte) error) error
-	Rate   int
-	// One page of the voices it speaks with that a search finds, nil for a voice that lists none. With Picks the model may pick one of them
-	// for each call
-	Voices func(ctx context.Context, search VoiceSearch) (VoicePage, error)
-	Picks  bool
-	// Loads what it keeps between requests as speech turns on, and lets go of it once nothing holds speech. nil for a voice that keeps
-	// nothing
-	Warm, Release func(ctx context.Context) error
+	Speak   func(ctx context.Context, request SpeakRequest) (audio []byte, format string, err error)
+	// Stream emits 16-bit little-endian mono PCM at Rate. send blocks on backpressure and fails after playback stops.
+	Stream  func(ctx context.Context, request SpeakRequest, send func(pcm []byte) error) error
+	Rate    int
+	Voices  func(ctx context.Context, search VoiceSearch) (VoicePage, error)
+	Picks   bool
+	Warm    func(ctx context.Context) error
+	Release func(ctx context.Context) error
 }
 
-// Model of a voice or a recognizer: its id, the name a user knows it by, and what it is good at
+// SpeechModel describes a selectable voice synthesis or transcription model.
 type SpeechModel struct {
 	ID    string
 	Title string
 	About string
 }
 
-// Text to speak and how
+// SpeakRequest configures a Voice.Speak or Voice.Stream call.
 type SpeakRequest struct {
-	Text string
-	// Format asked for, such as mp3, ogg or wav. Empty for a stream, which is PCM
-	Format string
-	// From 0.25 to 4, the voice's own when zero
-	Speed float64
-	// How to speak, for a voice that takes directions. The voice the call picked, otherwise the one the user picked, the voice's own when
-	// empty; the model the user picked, the voice's own when empty
+	Text         string
+	Format       string
+	Speed        float64
 	Instructions string
 	Voice        string
 	Model        string
 }
 
-// A search of the voices a voice speaks with: words of a name or description, a language as a BCP 47 code, a gender, the cursor of the
-// page asked for, empty for the first, and the most voices the page holds
+// VoiceSearch specifies filters and pagination for Voice.Voices.
 type VoiceSearch struct {
 	Query, Language, Gender, Cursor string
 	Size                            int
 }
 
-// One page of voices, the cursor of the next page, empty after the last, and how many voices the search finds in all, 0 when not known
+// VoicePage contains a paginated list of available voices.
 type VoicePage struct {
 	Voices []VoiceEntry
 	Next   string
 	Total  int
 }
 
-// One voice: the id a request names it by, the name a user knows it by, the languages it speaks, its gender, the styles it speaks in,
-// the samples a second of its audio, what it is, and the address of a sample of it
+// VoiceEntry describes an individual voice offered by a Voice provider.
 type VoiceEntry struct {
 	ID, Name  string
 	Languages []string
@@ -133,13 +114,13 @@ func (v Voice) bind() (*binding, error) {
 	}
 	switch {
 	case v.Speak == nil:
-		return nil, fmt.Errorf("voice %s has no speak function", name)
+		return nil, fmt.Errorf("voice %s is missing a Speak function", name)
 	case v.Stream != nil && v.Rate <= 0:
-		return nil, fmt.Errorf("voice %s streams but has no PCM sample rate", name)
+		return nil, fmt.Errorf("voice %s enables Stream without a positive sample Rate", name)
 	case v.Picks && v.Voices == nil:
-		return nil, fmt.Errorf("voice %s lets the model pick a voice but has an empty voice list", name)
+		return nil, fmt.Errorf("voice %s enables Picks without a Voices function", name)
 	case (v.Warm == nil) != (v.Release == nil):
-		return nil, fmt.Errorf("voice %s needs both a load and an unload function, or neither", name)
+		return nil, fmt.Errorf("voice %s must provide both Warm and Release, or neither", name)
 	}
 	spec := &protocolv1.Voice{Name: name, Title: v.Title, About: v.About, Needs: variables(v.Needs), Limit: count(v.Limit), Formats: v.Formats,
 		Streams: v.Stream != nil, Rate: count(v.Rate), Lists: v.Voices != nil, Picks: v.Picks, Models: speechModels(v.Models),
@@ -203,7 +184,6 @@ func (v Voice) bind() (*binding, error) {
 		}}, nil
 }
 
-// Models as the protocol carries them
 func speechModels(models []SpeechModel) []*protocolv1.SpeechModel {
 	var out []*protocolv1.SpeechModel
 	for _, model := range models {
@@ -212,32 +192,25 @@ func speechModels(models []SpeechModel) []*protocolv1.SpeechModel {
 	return out
 }
 
-// Bytes of PCM a stream holds that icebath has not taken before its voice waits, the most one answer of a poll carries, and how long a
-// poll waits for a piece before it answers with none, during which a module goes on making them
 const (
 	speechQueue = 512 << 10
 	speechBatch = 256 << 10
 	speechHold  = 2 * time.Second
 )
 
-// Why send fails once icebath stopped listening to a stream
-var errUnheard = errors.New("icebath stopped listening to the speech")
+var errUnheard = errors.New("icebath stopped listening to speech stream")
 
-// Streams a voice speaks now, by handle
 type speakings struct {
 	mu      sync.Mutex
 	made    int
 	running map[string]*speaking
-	// The voice was disposed or the extension unloaded, so a stream asked for late is refused
-	closed bool
+	closed  bool
 }
 
-// One stream: its pieces icebath has not let go of yet, numbered from first, the bytes they hold, and once it ended whether its voice failed
 type speaking struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	// Closed and made again at each change, waking whoever waits
+	ctx     context.Context
+	cancel  context.CancelFunc
+	mu      sync.Mutex
 	changed chan struct{}
 	first   int64
 	pieces  [][]byte
@@ -246,13 +219,12 @@ type speaking struct {
 	err     error
 }
 
-// Wakes whoever waits on the stream. Its lock held
+// wake broadcasts state changes under s.mu.
 func (s *speaking) wake() {
 	close(s.changed)
 	s.changed = make(chan struct{})
 }
 
-// Starts speaking on a context of its own, which icebath's cancel ends, and answers the stream's handle
 func (m *speakings) start(stream func(context.Context, SpeakRequest, func([]byte) error) error, request SpeakRequest) (string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &speaking{ctx: ctx, cancel: cancel, changed: make(chan struct{})}
@@ -260,7 +232,7 @@ func (m *speakings) start(stream func(context.Context, SpeakRequest, func([]byte
 	if m.closed {
 		m.mu.Unlock()
 		cancel()
-		return "", errors.New("the voice was disposed or the extension unloaded")
+		return "", errors.New("voice was disposed or extension unloaded")
 	}
 	m.made++
 	handle := strconv.Itoa(m.made)
@@ -276,8 +248,6 @@ func (m *speakings) start(stream func(context.Context, SpeakRequest, func([]byte
 	return handle, nil
 }
 
-// Hands icebath PCM as it is made, a piece of it at a time no larger than one answer of a poll carries. Failing once icebath stopped
-// listening
 func (s *speaking) send(pcm []byte) error {
 	for len(pcm) > 0 {
 		n := min(len(pcm), speechBatch)
@@ -289,7 +259,6 @@ func (s *speaking) send(pcm []byte) error {
 	return nil
 }
 
-// Keeps one piece for icebath, waiting while the pieces it has not taken hold the stream's limit
 func (s *speaking) put(pcm []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -314,14 +283,12 @@ func (s *speaking) put(pcm []byte) error {
 	return nil
 }
 
-// The pieces of the stream from the number after, letting go of those before it, once there is one or the stream ended or the hold ran
-// out. An ended stream is let go of once its last piece was told
 func (m *speakings) poll(ctx context.Context, handle string, after int64) (*protocolv1.SpeechPieces, error) {
 	m.mu.Lock()
 	s := m.running[handle]
 	m.mu.Unlock()
 	if s == nil {
-		return nil, wire.Unknown("no speech is being made as %s", handle)
+		return nil, wire.Unknown("speech stream %s is not active", handle)
 	}
 	timer := time.NewTimer(speechHold)
 	defer timer.Stop()
@@ -369,7 +336,6 @@ func (m *speakings) poll(ctx context.Context, handle string, after int64) (*prot
 	return out, nil
 }
 
-// Stops the stream of the handle and lets go of it
 func (m *speakings) cancel(handle string) {
 	m.mu.Lock()
 	s := m.running[handle]
@@ -380,7 +346,6 @@ func (m *speakings) cancel(handle string) {
 	}
 }
 
-// Stops every stream, as the voice is disposed or the extension unloads
 func (m *speakings) close() {
 	m.mu.Lock()
 	running := m.running
@@ -391,10 +356,8 @@ func (m *speakings) close() {
 	}
 }
 
-// Service that turns speech into text beside icebath's own, picked as Speech to text under Voice and heard in voice mode and the voice
-// messages of chat apps. It transcribes files whole with Transcribe. With Listen it hears speech as it is spoken, telling icebath the words
-// as it hears them, interim ones replaced by final ones, and with Endpoints where the speaker stopped, which ends the recording there
-// rather than at the silence the microphone hears. A whole extension:
+// Recognizer registers a speech-to-text backend selectable under Voice > Speech to text.
+// Implementations provide full-file transcription via Transcribe and optional live streaming via Listen.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -410,7 +373,6 @@ func (m *speakings) close() {
 //		})
 //	}
 //
-//	// Each piece of 16 kHz PCM is heard as it comes: the words so far as interim ones, a pause ending them as final ones
 //	func (s *stream) Push(pcm []byte) error {
 //		words, paused := s.model.Accept(pcm)
 //		if !paused {
@@ -432,35 +394,24 @@ func (m *speakings) close() {
 //	func (s *stream) Close() { s.model.Free() }
 //
 //	func main() { extensionsdk.Main() }
-//
-// A transcript of Finish with no text takes the final words told. icebath feeds the audio in order, one feed at a time, and gives a live
-// transcription up by closing it. A module hears between icebath's feeds, as a program does
 type Recognizer struct {
-	Name  string
-	Title string
-	About string
-	Needs []string
-	// Languages it hears as BCP 47 codes, any when none, which a user picks from on its page
-	Languages []string
-	// Models a user can pick, and the one it hears with when none is picked
-	Models  []SpeechModel
-	Default string
-	// It runs elsewhere, so silence is trimmed from a recording before it is sent
-	Cloud bool
-	// Most bytes and the longest audio one file it is sent holds, a longer recording cut at its pauses; 25 MB and any length when zero
-	MaxBytes  int64
-	MaxLength time.Duration
-	// Text of one audio file
+	Name       string
+	Title      string
+	About      string
+	Needs      []string
+	Languages  []string
+	Models     []SpeechModel
+	Default    string
+	Cloud      bool
+	MaxBytes   int64
+	MaxLength  time.Duration
 	Transcribe func(ctx context.Context, speech Speech) (Transcript, error)
-	// Opens a live transcription of 16 kHz 16 bit little endian mono PCM, the words it hears told through hearing as they come. nil for a
-	// recognizer that transcribes whole files only
-	Listen func(ctx context.Context, listening Listening, hearing *Hearing) (Listener, error)
-	// It hears where the speaker stopped and says so with Hearing.Stopped
+	Listen     func(ctx context.Context, listening Listening, hearing *Hearing) (Listener, error)
+	// Endpoints enables speech-endpoint signaling via Hearing.Stopped.
 	Endpoints bool
 }
 
-// What a recognizer transcribes: the bytes of an audio file in the format its extension names, and the model, language and hint text
-// asked for
+// Speech contains audio bytes and hints for Recognizer.Transcribe.
 type Speech struct {
 	Audio    []byte
 	Format   string
@@ -469,29 +420,27 @@ type Speech struct {
 	Prompt   string
 }
 
-// Text heard, NoSpeech set when nothing was said
+// Transcript contains recognized text or indicates silence via NoSpeech.
 type Transcript struct {
 	Text     string
 	NoSpeech bool
 }
 
-// What a live transcription hears with: the language, hint text and model asked for, and the samples a second of its audio, 16000
+// Listening configures a live transcription session in Recognizer.Listen.
 type Listening struct {
 	Language, Prompt, Model string
 	Rate                    int
 }
 
-// One live transcription a recognizer holds
+// Listener consumes incremental 16 kHz PCM audio chunks during live transcription.
 type Listener interface {
-	// Takes the next piece of audio as it is spoken
 	Push(pcm []byte) error
-	// The audio ended: the whole transcript once it is heard, its text empty to take the final words told
+	// Finish finalizes transcription after audio ends. An empty Text uses accumulated Final segments.
 	Finish(ctx context.Context) (Transcript, error)
-	// Lets go of what it holds, icebath being done with it
 	Close()
 }
 
-// Tells icebath what a live transcription hears as it hears it, from any goroutine
+// Hearing receives interim, final, and endpoint events from a live Listener.
 type Hearing struct {
 	mu      sync.Mutex
 	words   []*protocolv1.ListenWords
@@ -499,13 +448,13 @@ type Hearing struct {
 	changed chan struct{}
 }
 
-// Words heard so far that may still change, replacing the interim words told before them
+// Interim emits a replaceable partial transcription hypothesis.
 func (h *Hearing) Interim(text string) { h.tell(text, false) }
 
-// Words heard that stand, kept as they are
+// Final emits a finalized transcription segment.
 func (h *Hearing) Final(text string) { h.tell(text, true) }
 
-// The speaker stopped, which ends the recording there, for a recognizer with Endpoints
+// Stopped signals an end-of-speech endpoint to stop recording when Endpoints is enabled.
 func (h *Hearing) Stopped() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -520,13 +469,12 @@ func (h *Hearing) tell(text string, final bool) {
 	h.wake()
 }
 
-// Wakes a feed waiting on what is heard. The lock held
+// wake broadcasts updates under h.mu.
 func (h *Hearing) wake() {
 	close(h.changed)
 	h.changed = make(chan struct{})
 }
 
-// What was told since the last take, and whether the speaker stopped since
 func (h *Hearing) take() ([]*protocolv1.ListenWords, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -535,7 +483,6 @@ func (h *Hearing) take() ([]*protocolv1.ListenWords, bool) {
 	return words, ended
 }
 
-// Closed once something is heard after the moment of asking
 func (h *Hearing) next() <-chan struct{} {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -549,11 +496,11 @@ func (r Recognizer) bind() (*binding, error) {
 	}
 	switch {
 	case r.Transcribe == nil:
-		return nil, fmt.Errorf("recognizer %s has no transcribe function", name)
+		return nil, fmt.Errorf("recognizer %s is missing a Transcribe function", name)
 	case r.Endpoints && r.Listen == nil:
-		return nil, fmt.Errorf("recognizer %s hears where the speaker stops but does not listen live", name)
+		return nil, fmt.Errorf("recognizer %s enables Endpoints without a Listen function", name)
 	case r.MaxBytes < 0 || r.MaxLength < 0:
-		return nil, fmt.Errorf("recognizer %s takes files of less than nothing", name)
+		return nil, fmt.Errorf("recognizer %s cannot have negative MaxBytes or MaxLength", name)
 	}
 	spec := &protocolv1.Recognizer{Name: name, Title: r.Title, About: r.About, Needs: variables(r.Needs), Live: r.Listen != nil,
 		Endpoints: r.Endpoints, Languages: r.Languages, Models: speechModels(r.Models), DefaultModel: r.Default, Cloud: r.Cloud,
@@ -586,22 +533,18 @@ func (r Recognizer) bind() (*binding, error) {
 		}}, nil
 }
 
-// Live transcriptions a recognizer holds now, by handle
 type listenings struct {
 	mu      sync.Mutex
 	made    int
 	running map[string]*listening
-	// The recognizer was disposed or the extension unloaded, so a transcription asked for late is refused
-	closed bool
+	closed  bool
 }
 
-// One live transcription: what it hears with, the number of the feed due next, and once its audio ended its transcript or why it failed
 type listening struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	listener Listener
-	hearing  *Hearing
-	// Held through a feed, so feeds are heard one at a time
+	ctx        context.Context
+	cancel     context.CancelFunc
+	listener   Listener
+	hearing    *Hearing
 	mu         sync.Mutex
 	next       int64
 	finishing  bool
@@ -610,7 +553,6 @@ type listening struct {
 	err        error
 }
 
-// Opens a live transcription on a context of its own, which icebath's cancel ends, and answers its handle
 func (m *listenings) start(listen func(context.Context, Listening, *Hearing) (Listener, error), asked Listening) (string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	hearing := &Hearing{changed: make(chan struct{})}
@@ -621,7 +563,7 @@ func (m *listenings) start(listen func(context.Context, Listening, *Hearing) (Li
 		return "", err
 	case listener == nil:
 		cancel()
-		return "", errors.New("the recognizer did not open a live transcription")
+		return "", errors.New("recognizer returned a nil Listener")
 	}
 	l := &listening{ctx: ctx, cancel: cancel, listener: listener, hearing: hearing, done: make(chan struct{})}
 	m.mu.Lock()
@@ -629,7 +571,7 @@ func (m *listenings) start(listen func(context.Context, Listening, *Hearing) (Li
 		m.mu.Unlock()
 		cancel()
 		listener.Close()
-		return "", errors.New("the recognizer was disposed or the extension unloaded")
+		return "", errors.New("recognizer was disposed or extension unloaded")
 	}
 	m.made++
 	handle := strconv.Itoa(m.made)
@@ -638,20 +580,17 @@ func (m *listenings) start(listen func(context.Context, Listening, *Hearing) (Li
 	return handle, nil
 }
 
-// Hears one feed: its audio pushed in order, the end of the audio finishing the transcription behind the feed, and what was heard since
-// answered at once while audio comes, or after the end once more was heard, it finished or the hold ran out. A transcription that is done
-// is let go of once that is told
 func (m *listenings) feed(ctx context.Context, asked *protocolv1.ListenFeed) (*protocolv1.ListenHeard, error) {
 	m.mu.Lock()
 	l := m.running[asked.GetHandle()]
 	m.mu.Unlock()
 	if l == nil {
-		return nil, wire.Unknown("no live transcription is open as %s", asked.GetHandle())
+		return nil, wire.Unknown("live transcription %s is not active", asked.GetHandle())
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if asked.GetNumber() != l.next {
-		return nil, fmt.Errorf("the audio numbered %d came where %d was due", asked.GetNumber(), l.next)
+		return nil, fmt.Errorf("received audio chunk %d, expected %d", asked.GetNumber(), l.next)
 	}
 	l.next++
 	if pcm := asked.GetPcm(); len(pcm) > 0 && !l.finishing {
@@ -685,7 +624,6 @@ func (m *listenings) feed(ctx context.Context, asked *protocolv1.ListenFeed) (*p
 	out := &protocolv1.ListenHeard{Words: words, Ended: ended}
 	select {
 	case <-l.done:
-		// What the recognizer told as it finished goes with its transcript
 		later, stopped := l.hearing.take()
 		out.Words, out.Ended = append(out.Words, later...), out.Ended || stopped
 		out.Done, out.Text, out.NoSpeech = true, l.transcript.Text, l.transcript.NoSpeech
@@ -698,7 +636,6 @@ func (m *listenings) feed(ctx context.Context, asked *protocolv1.ListenFeed) (*p
 	return out, nil
 }
 
-// Stops the live transcription of the handle and lets go of it
 func (m *listenings) cancel(handle string) {
 	m.mu.Lock()
 	l := m.running[handle]
@@ -710,7 +647,6 @@ func (m *listenings) cancel(handle string) {
 	}
 }
 
-// Stops every live transcription, as the recognizer is disposed or the extension unloads
 func (m *listenings) close() {
 	m.mu.Lock()
 	running := m.running

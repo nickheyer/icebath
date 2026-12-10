@@ -4,7 +4,7 @@ package msalruntime
 
 import "unsafe"
 
-// NUL terminated os_char string, UTF-8 bytes outside Windows
+// osString is a NUL-terminated UTF-8 byte string on non-Windows platforms.
 type osString []byte
 
 func encodeOSString(s string) osString {
@@ -15,14 +15,14 @@ func encodeOSString(s string) osString {
 
 func (o osString) ptr() uintptr { return uintptr(unsafe.Pointer(&o[0])) }
 
-// Buffer of os_char units a string getter fills
+// osBuffer is a byte buffer populated by a native string getter.
 type osBuffer []byte
 
 func newOSBuffer(n int32) osBuffer { return make([]byte, n) }
 
 func (b osBuffer) ptr() uintptr { return uintptr(unsafe.Pointer(&b[0])) }
 
-// Text up to the first NUL
+// text returns the string up to the first NUL byte.
 func (b osBuffer) text() string {
 	for i, c := range b {
 		if c == 0 {
@@ -32,7 +32,7 @@ func (b osBuffer) text() string {
 	return string(b)
 }
 
-// Text of a NUL terminated os_char string the runtime owns
+// decodeOSString decodes a NUL-terminated string owned by the runtime.
 func decodeOSString(p uintptr) string {
 	if p == 0 {
 		return ""

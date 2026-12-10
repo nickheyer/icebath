@@ -2,5 +2,5 @@
 
 package install
 
-// The Apps and Features entries of Windows, which no other system has
+// wingetEntry is a stub on non-Windows platforms.
 func wingetEntry(string) (string, string, bool, bool) { return "", "", false, false }

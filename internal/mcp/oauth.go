@@ -31,30 +31,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// refreshWait is how long a request waits for another process to finish renewing the same sign-in
+// Maximum wait for another process to finish refreshing a shared token.
 const refreshWait = 30 * time.Second
 
-// OAuthFlowError is an OAuth failure in the flow itself: a wrong state or issuer, or a missing code
+// OAuthFlowError indicates an OAuth authorization flow failure (mismatching state/issuer or missing code).
 type OAuthFlowError struct{ Msg string }
 
 func (e *OAuthFlowError) Error() string { return e.Msg }
 
-// Token endpoint refusal or an unusable token answer
+// OAuthTokenError indicates a token endpoint rejection or malformed token response.
 type OAuthTokenError struct{ Msg string }
 
 func (e *OAuthTokenError) Error() string { return e.Msg }
 
-// Client registration refusal or an unusable registration
+// OAuthRegistrationError indicates a dynamic client registration rejection or invalid registration response.
 type OAuthRegistrationError struct{ Msg string }
 
 func (e *OAuthRegistrationError) Error() string { return e.Msg }
 
-// Sign in needed where no one can sign in, such as a connection made in the background
+// NonInteractiveError indicates interactive sign-in is required in a non-interactive context.
 type NonInteractiveError struct{ Msg string }
 
 func (e *NonInteractiveError) Error() string { return e.Msg }
 
-// Whether the failure is one of authentication: an OAuth failure, or an HTTP 401
+// AuthFailure reports whether err is an OAuth authentication error or HTTP 401.
 func AuthFailure(err error) bool {
 	if err == nil {
 		return false
@@ -69,33 +69,33 @@ func AuthFailure(err error) bool {
 	return flow || token || registration || interactive
 }
 
-// OAuthConfig is the oauth block in the settings for a server
+// OAuthConfig stores the OAuth configuration block for a server.
 type OAuthConfig struct {
 	ClientID     string
 	ClientSecret string
-	// ClientName is the client name to register, which the user reads when the server asks them to allow the client. Empty means icebath
+	// Client name shown during consent; defaults to "icebath" if empty.
 	ClientName string
 	Scope      string
-	// Where the browser comes back: a whole URI, otherwise the loopback host and port
+	// Explicit redirect URI, or loopback host and port.
 	RedirectURI  string
 	RedirectHost string
 	RedirectPort int
-	// AuthMethod is how the client authenticates at the token endpoint. A public client sets it to none
+	// Token endpoint auth method ("none" for public clients).
 	AuthMethod string
-	// native when empty
+	// OAuth application_type; defaults to "native".
 	ApplicationType string
-	// User-Agent of token requests, the default one when empty
+	// Custom User-Agent for token requests.
 	UserAgent string
-	// Client ID metadata document presented in place of registering, the published one when empty. Off when CIMD is false
+	// Client ID metadata document URL used instead of dynamic registration; disabled when CIMD is false.
 	MetadataURL string
 	CIMD        bool
-	// browser or device
+	// Flow type: "browser" or "device".
 	Flow string
-	// Timeout is how long a user gets to sign in
+	// Timeout for completing interactive sign-in.
 	Timeout time.Duration
 }
 
-// ParseOAuthConfig reads an oauth block that its caller filled from the declared sign-in fields.
+// ParseOAuthConfig parses and validates a server's OAuth configuration map.
 func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 	text := func(key string) string {
 		if v, ok := block[key]; ok && v != nil {
@@ -107,7 +107,7 @@ func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 		RedirectURI: text("redirect_uri"), RedirectHost: text("redirect_host"), AuthMethod: text("token_endpoint_auth_method"),
 		ApplicationType: text("application_type"), UserAgent: text("user_agent"), MetadataURL: text("client_metadata_url"),
 		CIMD: block["cimd"] != false, Flow: strings.ToLower(text("flow"))}
-	// A port of 0 is an empty field, which takes any free port
+	// Port 0 selects any available ephemeral loopback port.
 	if port := text("redirect_port"); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 0 || n > 65535 {
@@ -134,17 +134,17 @@ func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 	return c, nil
 }
 
-// Token is what a server issued at sign-in: the access token, the refresh token and their scope
+// Token stores an OAuth access token, optional refresh token, and metadata.
 type Token struct {
 	AccessToken  string
 	TokenType    string
 	RefreshToken string
 	Scope        string
-	// Seconds the access token lived for when issued, zero when it did not say
+	// Token lifetime in seconds when issued, or 0 if omitted.
 	ExpiresIn int64
-	// When the access token stops working, zero when it does not say
+	// Token expiration timestamp, or zero if omitted.
 	Expiry time.Time
-	// extra has the token answer fields this client ignores, unchanged from the server answer
+	// Preserved token response fields ignored by this client.
 	extra map[string]any
 }
 
@@ -202,12 +202,12 @@ func (t *Token) object() map[string]any {
 	return m
 }
 
-// Whether the access token is held and not past its expiry
+// Valid reports whether the token has a non-empty access token that is not expired.
 func (t *Token) Valid() bool {
 	return t != nil && t.AccessToken != "" && (t.Expiry.IsZero() || time.Now().Before(t.Expiry))
 }
 
-// Number of a decoded JSON value
+// number converts a decoded JSON numeric value to float64.
 func number(v any) (float64, bool) {
 	switch n := v.(type) {
 	case json.Number:
@@ -234,14 +234,14 @@ func texts(v any) []string {
 	return out
 }
 
-// ClientInfo is this client's registration at an authorization server
+// ClientInfo stores dynamic or configured OAuth client registration data.
 type ClientInfo struct {
 	ClientID     string
 	ClientSecret string
 	AuthMethod   string
 	RedirectURIs []string
 	GrantTypes   []string
-	// Issuer is the authorization server that registered the client. It is empty when the registration is not bound to a server
+	// Authorization server issuer that registered the client, or "" if unbound.
 	Issuer string
 	raw    map[string]any
 }
@@ -284,7 +284,7 @@ func (c *ClientInfo) object() map[string]any {
 	return m
 }
 
-// Authorization server metadata, RFC 8414 or OpenID
+// ServerMetadata contains RFC 8414 or OpenID Connect authorization server metadata.
 type ServerMetadata struct {
 	Issuer                string
 	AuthorizationEndpoint string
@@ -324,7 +324,7 @@ func parseServerMetadata(m map[string]any, allowDevice bool) (*ServerMetadata, e
 	return md, nil
 }
 
-// Protected resource metadata, RFC 9728
+// ResourceMetadata contains RFC 9728 protected resource metadata.
 type ResourceMetadata struct {
 	Resource             string
 	AuthorizationServers []string
@@ -346,17 +346,16 @@ func parseResourceMetadata(data []byte) (*ResourceMetadata, error) {
 	return prm, nil
 }
 
-// CIMDURL is the published client metadata document, on an origin that never redirects.
+// CIMDURL is the published client metadata document URL on a non-redirecting origin.
 const CIMDURL = "https://icebath.app/oauth/client-metadata.json"
 
-// Loopback callback ports and hosts the published document declares
+// Loopback callback ports and hosts declared in the published CIMD document.
 var (
 	cimdPorts = []int{27890, 27891, 27892, 27893, 27894}
 	cimdHosts = map[string]bool{"127.0.0.1": true, "localhost": true}
 )
 
-// The client ID metadata document icebath.app publishes at CIMDURL: this client as a native one without a secret, which signs in with
-// an authorization code on every loopback callback it may present the document with
+// ClientMetadata returns the client ID metadata document JSON published at CIMDURL.
 func ClientMetadata() []byte {
 	var redirects []string
 	for _, port := range cimdPorts {
@@ -379,13 +378,13 @@ func ClientMetadata() []byte {
 	return append(data, '\n')
 }
 
-// Figma's remote MCP registers only allowlisted client names, the default scope it grants
+// Figma remote MCP only allows dynamic registration for allowlisted client names.
 const (
 	figmaClientName = "Claude Code"
 	figmaScope      = "mcp:connect"
 )
 
-// Whether the server is Figma's hosted remote MCP endpoint
+// figma reports whether the server is Figma's hosted remote MCP endpoint.
 func figma(server, serverURL string) bool {
 	host := ""
 	if u, err := url.Parse(serverURL); err == nil {
@@ -398,15 +397,14 @@ func figma(server, serverURL string) bool {
 	return strings.Contains(strings.ToLower(server), "figma") && (serverURL == "" || strings.Contains(host, "figma"))
 }
 
-// Provider defaults the settings leave unset: Figma's allowlisted client name, scope and auth method
+// defaults applies provider-specific OAuth defaults when fields are unset.
 func (c *OAuthConfig) defaults(server, serverURL string) {
 	if !figma(server, serverURL) {
 		return
 	}
 	if c.ClientName == "" {
 		c.ClientName = figmaClientName
-		log.Info().Str("server", server).Msg("MCP OAuth: Figma only registers client names on its allowlist, so icebath registers as Claude " +
-			"Code. Change this under Name in its Sign-in settings in /mcp")
+		log.Info().Str("server", server).Msg("MCP OAuth: registering as Claude Code for Figma's client-name allowlist; override under Name in Sign-in settings in /mcp")
 	}
 	c.Scope = cmp.Or(c.Scope, figmaScope)
 	if c.AuthMethod == "none" && c.ClientSecret == "" {
@@ -414,44 +412,40 @@ func (c *OAuthConfig) defaults(server, serverURL string) {
 	}
 }
 
-// HumanizeRegistration returns the step the user can take after a registration refusal, or false to keep the error unchanged
+// HumanizeRegistration formats an actionable user error for dynamic client registration rejections.
 func HumanizeRegistration(server, msg, serverURL string) (string, bool) {
 	lowered := strings.ToLower(msg)
 	registration := strings.Contains(lowered, "regist") || strings.Contains(lowered, "dcr") || strings.Contains(lowered, "dynamic client")
 	if strings.Contains(msg, "404") && (strings.Contains(lowered, "not found") || strings.Contains(lowered, "/register")) && registration {
-		return fmt.Sprintf("%s does not let icebath register itself: its registration address answered 404, like Google's Gmail and Drive servers. "+
-			"Create an OAuth client at the provider, then open %s in /mcp, go to Advanced, then Sign-in, and enter the client's ID and secret as "+
-			"Client and Secret. Then sign in again.", server, server), true
+		return fmt.Sprintf("%s does not support dynamic client registration (404 at registration endpoint, similar to Google's Gmail and Drive servers). "+
+			"Create an OAuth client at the provider, open %s in /mcp, go to Advanced > Sign-in, enter Client and Secret, then sign in again.", server, server), true
 	}
 	if !(strings.Contains(msg, "403") || strings.Contains(lowered, "forbidden")) || !(registration || strings.Contains(msg, "403") && strings.Contains(lowered, "forbidden") || strings.TrimSpace(lowered) == "forbidden") {
 		return "", false
 	}
 	if figma(server, serverURL) {
-		return fmt.Sprintf("%s is the Figma server, which lets only some client names register, such as “%s” and “Codex”, and refuses the rest. "+
-			"icebath uses “%s” unless Name is set: open %s in /mcp, go to Advanced, then Sign-in, and change Name to one of those names or "+
-			"clear it. Then sign in again.", server, figmaClientName, figmaClientName, server), true
+		return fmt.Sprintf("%s is the Figma server, which only allows certain client names (such as “%s” and “Codex”). "+
+			"icebath defaults to “%s” when Name is empty. Open %s in /mcp, go to Advanced > Sign-in, update or clear Name, then sign in again.", server, figmaClientName, figmaClientName, server), true
 	}
-	return fmt.Sprintf("%s accepts only OAuth clients it approved before and refused to register icebath with 403, so no sign-in can start. "+
-		"Open %s in /mcp, go to Advanced, then Sign-in, and set Name to a name that the provider accepts, or enter the Client and Secret for a "+
-		"client you created at the provider. Otherwise use its local server or an API key.", server, server), true
+	return fmt.Sprintf("%s rejected dynamic client registration with HTTP 403 (requires a pre-approved client). "+
+		"Open %s in /mcp, go to Advanced > Sign-in, and set an accepted Name or enter Client and Secret from the provider, or use its local server or an API key.", server, server), true
 }
 
-// Issuers that advertise the iss parameter of RFC 9207 but leave it out of their redirects
+// Issuers that advertise RFC 9207 iss support but omit iss from authorization redirects.
 var issOmitting = map[string]bool{"https://accounts.google.com": true}
 
 const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code"
 
-// Signs requests to a server with OAuth 2.1: discovers its authorization server, registers or presents this client, has a person sign in
-// and refreshes the tokens
+// Provider handles OAuth 2.1 discovery, client registration, interactive sign-in, and token refresh for an MCP server.
 type Provider struct {
 	server string
 	url    string
 	config OAuthConfig
 	store  *Store
 	client *http.Client
-	// Redirect URI this provider registered and authorizes with
+	// Redirect URI used for authorization.
 	redirect string
-	// Client ID metadata document presented, empty when this client registers
+	// Client ID metadata document URL in use, or "" for dynamic registration.
 	cimd string
 
 	sem       chan struct{}
@@ -467,8 +461,7 @@ type Provider struct {
 	preloaded bool
 }
 
-// NewProvider returns the OAuth provider for a server. It sends its requests with the TLS and proxy settings for the server and never
-// follows a redirect
+// NewProvider creates an OAuth Provider for server using the configured HTTP client settings without following redirects.
 func NewProvider(server, serverURL string, config OAuthConfig, store *Store, opts HTTPOptions) (*Provider, error) {
 	config.defaults(server, serverURL)
 	opts.URL, opts.Auth = cmp.Or(opts.URL, serverURL), nil
@@ -488,8 +481,7 @@ func (p *Provider) Store() *Store { return p.store }
 
 func (p *Provider) Config() OAuthConfig { return p.config }
 
-// Chooses the redirect URI: the configured one, otherwise the loopback port configured, registered before, of the client ID metadata
-// document, or free now. And with a configured client, keeps its registration
+// choose selects the redirect URI and persists any preconfigured client registration.
 func (p *Provider) choose() error {
 	c := p.config
 	cached := p.store.Client()
@@ -520,7 +512,7 @@ func (p *Provider) choose() error {
 		os.Remove(p.store.TokensPath())
 		os.Remove(p.store.metaPath())
 		log.Warn().Str("server", p.server).
-			Msg("The MCP OAuth client changed, so the old client's tokens were dropped. Sign in again from /mcp")
+			Msg("MCP OAuth client changed; cleared previous tokens. Sign in again from /mcp")
 	}
 	p.preloaded = true
 	return p.store.SetClient(&ClientInfo{ClientID: c.ClientID, ClientSecret: c.ClientSecret, AuthMethod: c.AuthMethod, RedirectURIs: []string{p.redirect},
@@ -531,7 +523,7 @@ func loopback(host string, port int) string {
 	return fmt.Sprintf("http://%s:%d/callback", host, port)
 }
 
-// Whether this client may present the published metadata document rather than register
+// cimdEligible reports whether the client may use the published CIMD document instead of dynamic registration.
 func (p *Provider) cimdEligible(cached *ClientInfo) bool {
 	c := p.config
 	if md := p.store.Metadata(); md != nil && !md.CIMDSupported {
@@ -541,7 +533,7 @@ func (p *Provider) cimdEligible(cached *ClientInfo) bool {
 		c.RedirectURI == "" && c.RedirectPort == 0 && cimdHosts[c.RedirectHost] && cached == nil && !p.store.CIMDRejected()
 }
 
-// Whether a URL may be a client ID: https, a path other than the root, no user, fragment or dot segments
+// validCIMD reports whether raw is an HTTPS URL with a non-root path and no userinfo, fragment, or dot segments.
 func validCIMD(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Path == "" || u.Path == "/" || u.User != nil || u.Fragment != "" {
@@ -561,7 +553,7 @@ func (p *Provider) lock(ctx context.Context) error {
 
 func (p *Provider) unlock() { <-p.sem }
 
-// Reads the tokens and registration again when another process changed them since they were read
+// load reloads stored tokens and registration if another process modified them on disk.
 func (p *Provider) load() {
 	stamp := p.store.Stamp()
 	if p.loaded && p.stamp.Holds(stamp) {
@@ -574,7 +566,7 @@ func (p *Provider) load() {
 	p.bindIssuer()
 }
 
-// issuer returns the issuer in the discovered metadata without a trailing slash. It is empty before discovery
+// issuer returns the discovered issuer URL without a trailing slash, or "" before discovery.
 func (p *Provider) issuer() string {
 	if p.asm == nil {
 		return ""
@@ -582,7 +574,7 @@ func (p *Provider) issuer() string {
 	return strings.TrimRight(p.asm.Issuer, "/")
 }
 
-// Drops a refresh token minted by another issuer than the one in use, stamping files written before issuers were recorded
+// bindIssuer drops a stored refresh token if it belongs to a different issuer than the active one.
 func (p *Provider) bindIssuer() {
 	current := p.issuer()
 	if current == "" || p.tokens == nil || p.tokens.RefreshToken == "" {
@@ -595,13 +587,13 @@ func (p *Provider) bindIssuer() {
 	}
 	if stored != current {
 		log.Warn().Str("server", p.server).Str("from", stored).Str("to", current).
-			Msg("MCP OAuth authorization server changed, so the stored refresh token is dropped rather than sent to another issuer")
+			Msg("MCP OAuth authorization server changed; clearing stored refresh token")
 		p.store.StripRefresh()
 		p.tokens.RefreshToken = ""
 	}
 }
 
-// Whether the tokens kept on disk are there
+// HasTokens reports whether a token file exists on disk.
 func (p *Provider) HasTokens() bool { return p.store.HasTokens() }
 
 func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
@@ -612,7 +604,7 @@ func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
 	p.load()
 	p.protocol = req.Header.Get("MCP-Protocol-Version")
 	if !p.tokens.Valid() && p.tokens != nil && p.tokens.RefreshToken != "" && p.info != nil {
-		// One process at a time spends the refresh token. Tokens that another process renewed during the wait are read and used unchanged
+		// Serialize refresh attempts across processes; reuse tokens refreshed by another process during the wait.
 		release, err := fsx.Lock(ctx, p.store.TokensPath()+".lock", refreshWait)
 		if err != nil {
 			return err
@@ -632,8 +624,7 @@ func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
 	return nil
 }
 
-// Refreshes the tokens, keeping the refresh token and scope the answer leaves out. A refusal drops them unless another process already
-// rotated them
+// refresh exchanges the refresh token for new tokens, preserving omitted refresh tokens or scopes and clearing tokens on failure unless rotated concurrently.
 func (p *Provider) refresh(ctx context.Context) error {
 	if p.info.AuthMethod == "" || p.info.AuthMethod == "none" {
 		if p.info.ClientSecret != "" {
@@ -652,9 +643,9 @@ func (p *Provider) refresh(ctx context.Context) error {
 		return err
 	}
 	if resp.status < 200 || resp.status >= 300 {
-		log.Warn().Str("server", p.server).Int("status", resp.status).Msg("MCP OAuth token refresh refused")
+		log.Warn().Str("server", p.server).Int("status", resp.status).Msg("MCP OAuth token refresh rejected")
 		p.inspect(resp)
-		// The stamp is taken before the file is read, so a write after the read moves it
+		// Capture stamp before reading so concurrent writes invalidate it.
 		stamp := p.store.Stamp()
 		if disk := p.store.Tokens(); disk != nil && disk.RefreshToken != p.tokens.RefreshToken && disk.Valid() {
 			p.tokens, p.stamp = disk, stamp
@@ -665,7 +656,7 @@ func (p *Provider) refresh(ctx context.Context) error {
 	}
 	fresh, err := tokenOf(resp.body)
 	if err != nil {
-		log.Warn().Str("server", p.server).Err(err).Msg("MCP OAuth refresh answer unusable")
+		log.Warn().Str("server", p.server).Err(err).Msg("MCP OAuth refresh response invalid")
 		p.tokens = nil
 		return nil
 	}
@@ -683,7 +674,7 @@ func tokenOf(body []byte) (*Token, error) {
 	return parseToken(m)
 }
 
-// Holds and keeps the tokens, stamped with the issuer that minted them
+// keep saves t to memory and disk bound to the active issuer.
 func (p *Provider) keep(t *Token) error {
 	p.tokens = t
 	if issuer := p.issuer(); issuer != "" {
@@ -692,13 +683,12 @@ func (p *Provider) keep(t *Token) error {
 	if err := p.store.SetTokens(t); err != nil {
 		return err
 	}
-	// The next look reads the files again, so when another process writes right after this one, its version is read and an old stamp
-	// cannot hide it
+	// Clear the in-memory stamp so subsequent reads check disk for concurrent updates.
 	p.stamp = Stamp{}
 	return nil
 }
 
-// flowResponse is the whole answer to one sign-in request. The client never follows a redirect, so this is always the first answer
+// flowResponse contains the single non-redirected HTTP response from an OAuth flow request.
 type flowResponse struct {
 	status int
 	header http.Header
@@ -731,7 +721,7 @@ func (p *Provider) get(ctx context.Context, target string) (*flowResponse, error
 	return p.do(req)
 }
 
-// Form posted to a token endpoint with this client's authentication
+// post submits a form-encoded request with client authentication.
 func (p *Provider) post(ctx context.Context, target string, data url.Values) (*flowResponse, error) {
 	header := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
 	if p.info != nil && p.info.ClientSecret != "" {
@@ -757,28 +747,25 @@ func (p *Provider) post(ctx context.Context, target string, data url.Values) (*f
 
 var invalidClient = regexp.MustCompile(`\binvalid_client\b`)
 
-// htmlTag matches an HTML tag, which an error excerpt drops
+// htmlTag matches HTML tags stripped from error excerpts.
 var htmlTag = regexp.MustCompile(`<[^>]+>`)
 
-// excerptLimit is how many characters of a refusal body an error shows
+// Maximum characters included in an error excerpt.
 const excerptLimit = 200
 
-// excerpt returns a refusal body that a server sent, fit to show in an error: HTML tags dropped, spaces and line breaks made single
-// spaces, secrets masked and Unicode TAG characters removed by Redact, and then cut to excerptLimit characters. Redact runs before the
-// cut, so a cut can never leave part of a secret that the whole secret would have matched.
+// excerpt strips HTML tags, collapses whitespace, redacts secrets and TAG characters, and truncates to excerptLimit.
 func excerpt(body string) string {
 	return strs.Head(Redact(strs.Line(htmlTag.ReplaceAllString(body, " "))), excerptLimit)
 }
 
-// Drops a registration the token endpoint refused as invalid_client, retiring a refused metadata document too, so the next sign in
-// registers again
+// inspect clears stored client registration (and rejects CIMD if active) when the token endpoint returns invalid_client.
 func (p *Provider) inspect(resp *flowResponse) {
 	if p.preloaded || resp.status != http.StatusBadRequest && resp.status != http.StatusUnauthorized || !invalidClient.Match(bytes.ToLower(resp.body)) {
 		return
 	}
 	if p.cimd != "" && p.info != nil && p.info.ClientID == p.cimd {
 		log.Warn().Str("server", p.server).
-			Msg("MCP OAuth authorization server refused the client ID metadata document, so icebath registers itself instead")
+			Msg("MCP OAuth server rejected client ID metadata document; falling back to dynamic registration")
 		p.cimd = ""
 		p.store.MarkCIMDRejected()
 	}
@@ -793,7 +780,7 @@ func (p *Provider) tokenEndpoint() string {
 	return root(p.url) + "/token"
 }
 
-// root returns the scheme and authority in a URL
+// root returns the scheme://host authority of raw.
 func root(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -802,8 +789,7 @@ func root(raw string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// resource returns the RFC 8707 resource for the server: its URL with the scheme and host in lower case and no fragment, or the
-// protected resource when the URL sits under it
+// resource returns the normalized RFC 8707 resource URI for the server.
 func (p *Provider) resource() string {
 	resource := p.url
 	if u, err := url.Parse(p.url); err == nil {
@@ -816,7 +802,7 @@ func (p *Provider) resource() string {
 	return resource
 }
 
-// Whether a requested resource sits under a configured one on the same origin
+// under reports whether requested is on the same origin and under configured's path prefix.
 func under(requested, configured string) bool {
 	r, err1 := url.Parse(requested)
 	c, err2 := url.Parse(configured)
@@ -833,7 +819,7 @@ func under(requested, configured string) bool {
 	return strings.HasPrefix(rp, cp)
 }
 
-// Whether OAuth requests carry the resource parameter: with protected resource metadata, or for a server on 2025-06-18 or later
+// resourceParam reports whether OAuth requests should include the RFC 8707 resource parameter.
 func (p *Provider) resourceParam() bool {
 	return p.prm != nil || p.protocol != "" && VersionAtLeast(p.protocol, "2025-06-18")
 }
@@ -843,7 +829,7 @@ func (p *Provider) google() bool {
 	return err == nil && u.Host == "accounts.google.com"
 }
 
-// Value of a WWW-Authenticate field, quoted or bare
+// challengeField extracts a quoted or unquoted parameter from WWW-Authenticate headers.
 func challengeField(h http.Header, field string) (string, bool) {
 	header := strings.Join(h.Values("WWW-Authenticate"), ", ")
 	m := regexp.MustCompile(regexp.QuoteMeta(field) + `=(?:"([^"]+)"|([^\s,]+))`).FindStringSubmatch(header)
@@ -853,7 +839,7 @@ func challengeField(h http.Header, field string) (string, bool) {
 	return cmp.Or(m[1], m[2]), true
 }
 
-// Discovers, registers and has a person sign in on a 401 or a 403 asking for more scope. true when the request should be sent again
+// HandleUnauthorized runs OAuth discovery, registration, and interactive login on 401 or insufficient_scope 403, returning whether to retry.
 func (p *Provider) HandleUnauthorized(ctx context.Context, req *http.Request, resp *http.Response) (bool, error) {
 	if err := p.lock(ctx); err != nil {
 		return false, err
@@ -877,7 +863,7 @@ func (p *Provider) HandleUnauthorized(ctx context.Context, req *http.Request, re
 	return true, nil
 }
 
-// Signs in again from scratch, whatever is held, through the user of the context
+// Login runs a fresh interactive OAuth sign-in using the Signer in ctx.
 func (p *Provider) Login(ctx context.Context) error {
 	if err := p.lock(ctx); err != nil {
 		return err
@@ -888,8 +874,7 @@ func (p *Provider) Login(ctx context.Context) error {
 	return p.authorize(ctx, http.StatusUnauthorized, p.challenge(ctx), false)
 }
 
-// challenge sends the server an unauthenticated request and returns the 401 answer headers, which carry the resource metadata link and
-// the scope
+// challenge sends an unauthenticated initialize probe to retrieve WWW-Authenticate metadata headers.
 func (p *Provider) challenge(ctx context.Context) http.Header {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, strings.NewReader(`{"jsonrpc":"2.0","id":"_probe","method":"initialize","params":{"protocolVersion":"`+
 		HandshakeVersion+`","capabilities":{},"clientInfo":{"name":"`+ClientName+`","version":"`+provider.Version()+`"}}}`))
@@ -933,7 +918,7 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 		}
 	}
 	if p.config.Flow == "device" || slices.Contains(p.info.GrantTypes, deviceGrant) && !slices.Contains(p.info.GrantTypes, "authorization_code") {
-		return &NonInteractiveError{"Signing in with a code on another device starts from /mcp, as a reconnect in the background cannot start it."}
+		return &NonInteractiveError{"Device-code sign-in must be started from /mcp; background reconnects cannot initiate it."}
 	}
 	code, verifier, err := p.grant(ctx)
 	if err != nil {
@@ -953,12 +938,12 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	}
 	if resp.status < 200 || resp.status >= 300 {
 		p.inspect(resp)
-		return &OAuthTokenError{strings.TrimRight(fmt.Sprintf("The server did not finish the sign-in, with HTTP status %d: %s", resp.status,
+		return &OAuthTokenError{strings.TrimRight(fmt.Sprintf("OAuth sign-in failed with HTTP status %d: %s", resp.status,
 			excerpt(string(resp.body))), ": ")}
 	}
 	t, err := tokenOf(resp.body)
 	if err != nil {
-		return &OAuthTokenError{"The token answer from the server could not be read."}
+		return &OAuthTokenError{"Invalid token response from server."}
 	}
 	if err := p.keep(t); err != nil {
 		return err
@@ -971,8 +956,7 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	return nil
 }
 
-// scopes returns the scope to ask for: the challenged scope, otherwise the scopes the protected resource lists, otherwise the scopes the
-// authorization server lists. It adds offline_access when the authorization server offers it, so the tokens can be refreshed
+// scopes selects the OAuth scope from the challenge, resource metadata, or server metadata, adding offline_access if supported.
 func (p *Provider) scopes(challenged string) string {
 	selected := challenged
 	switch {
@@ -988,13 +972,12 @@ func (p *Provider) scopes(challenged string) string {
 	return selected
 }
 
-// union returns the scopes in both lists, in order and without repeats
+// union combines space-separated scopes in order without duplicates.
 func union(previous, next string) string {
 	return strings.Join(strs.Unique(append(strings.Fields(previous), strings.Fields(next)...)), " ")
 }
 
-// discover reads the protected resource metadata and then the authorization server metadata, and drops credentials bound to another
-// server. A URL, issuer or resource from the server reaches an error only through Redact
+// discover fetches RFC 9728 protected resource metadata and RFC 8414/OIDC server metadata, dropping mismatched credentials.
 func (p *Provider) discover(ctx context.Context, header http.Header, failures *[]string) error {
 	link, _ := challengeField(header, "resource_metadata")
 	failed := 0
@@ -1017,18 +1000,18 @@ func (p *Provider) discover(ctx context.Context, header http.Header, failures *[
 			continue
 		}
 		if prm.Resource != "" && !under(p.resource(), prm.Resource) {
-			return &OAuthFlowError{fmt.Sprintf("The server says it is %s, but icebath expected %s, so the sign-in stopped.", Redact(prm.Resource),
+			return &OAuthFlowError{fmt.Sprintf("Protected resource mismatch: server reported %s, expected %s.", Redact(prm.Resource),
 				Redact(p.resource()))}
 		}
 		p.prm, p.authURL = prm, prm.AuthorizationServers[0]
 		break
 	}
 	if p.prm == nil && failed != 0 {
-		return &OAuthFlowError{fmt.Sprintf("The server did not say where to sign in, with HTTP status %d.", failed)}
+		return &OAuthFlowError{fmt.Sprintf("Failed to discover authorization server metadata (HTTP %d).", failed)}
 	}
 	expected := cmp.Or(p.authURL, root(p.url))
 	if p.info != nil && p.info.ClientID != p.cimd && p.info.Issuer != "" && !sameIssuer(p.info.Issuer, expected) {
-		log.Info().Str("server", p.server).Msg("MCP OAuth authorization server changed, so the bound registration and tokens are dropped")
+		log.Info().Str("server", p.server).Msg("MCP OAuth authorization server changed; clearing registration and tokens")
 		p.info, p.tokens, p.asm = nil, nil, nil
 	}
 	for _, candidate := range serverMetadataURLs(p.authURL, p.url) {
@@ -1057,7 +1040,7 @@ func (p *Provider) discover(ctx context.Context, header http.Header, failures *[
 			expected = asm.Issuer
 		}
 		if !sameIssuer(asm.Issuer, expected) {
-			return &OAuthFlowError{fmt.Sprintf("The sign-in server says it is %s, but icebath expected %s, so the sign-in stopped.", Redact(asm.Issuer),
+			return &OAuthFlowError{fmt.Sprintf("Authorization server issuer mismatch: server reported %s, expected %s.", Redact(asm.Issuer),
 				Redact(expected))}
 		}
 		p.asm = asm
@@ -1066,13 +1049,12 @@ func (p *Provider) discover(ctx context.Context, header http.Header, failures *[
 	return nil
 }
 
-// Whether two issuers are one, a root issuer matching itself with a trailing slash
+// sameIssuer reports whether two issuers match, ignoring a trailing slash on root issuers.
 func sameIssuer(a, b string) bool {
 	return a == b || strings.TrimRight(a, "/") == strings.TrimRight(b, "/") && (root(a) == strings.TrimRight(a, "/") || root(b) == strings.TrimRight(b, "/"))
 }
 
-// resourceMetadataURLs returns where protected resource metadata may be: the link in the challenge, then the well-known documents for
-// the path and for the root
+// resourceMetadataURLs returns candidate protected resource metadata URLs from the challenge and well-known paths.
 func resourceMetadataURLs(link, serverURL string) []string {
 	var urls []string
 	if link != "" {
@@ -1089,7 +1071,7 @@ func resourceMetadataURLs(link, serverURL string) []string {
 	return append(urls, base+"/.well-known/oauth-protected-resource")
 }
 
-// Authorization server metadata URLs: RFC 8414 path aware then OpenID, the server's own origin when no authorization server is named
+// serverMetadataURLs returns candidate RFC 8414 and OpenID Connect metadata URLs.
 func serverMetadataURLs(authServer, serverURL string) []string {
 	if authServer == "" {
 		return []string{root(serverURL) + "/.well-known/oauth-authorization-server"}
@@ -1106,8 +1088,7 @@ func serverMetadataURLs(authServer, serverURL string) []string {
 	return []string{base + "/.well-known/oauth-authorization-server", base + "/.well-known/openid-configuration"}
 }
 
-// identify presents the client ID metadata document when the server supports client ID metadata documents, otherwise registers this
-// client dynamically
+// identify registers the client via CIMD if supported, or via dynamic client registration.
 func (p *Provider) identify(ctx context.Context) error {
 	issuer := ""
 	if p.asm != nil {
@@ -1121,9 +1102,8 @@ func (p *Provider) identify(ctx context.Context) error {
 	endpoint := root(p.url) + "/register"
 	if p.asm != nil {
 		if p.asm.RegistrationEndpoint == "" {
-			return &OAuthRegistrationError{fmt.Sprintf("%s does not support client registration: it has no registration endpoint, and guessing %s "+
-				"would fail the way it does for Google's Gmail and Drive servers. Create an OAuth client at the provider, then open %s in /mcp and enter "+
-				"its ID and secret as Client and Secret under Advanced, then Sign-in. Then sign in again there.", p.server, endpoint, p.server)}
+			return &OAuthRegistrationError{fmt.Sprintf("%s does not advertise a registration endpoint (guessing %s is unsupported, similar to Google's Gmail and Drive servers). "+
+				"Create an OAuth client at the provider, open %s in /mcp, enter Client and Secret under Advanced > Sign-in, then sign in again.", p.server, endpoint, p.server)}
 		}
 		endpoint = p.asm.RegistrationEndpoint
 	}
@@ -1156,29 +1136,29 @@ func (p *Provider) identify(ctx context.Context) error {
 	if resp.status != http.StatusOK && resp.status != http.StatusCreated {
 		note := ""
 		if location := resp.header.Get("Location"); resp.status >= 300 && resp.status < 400 && location != "" {
-			note = ", sending it on to " + Redact(location)
+			note = ", redirecting to " + Redact(location)
 		}
-		return &OAuthRegistrationError{strings.TrimSpace(fmt.Sprintf("The server refused to register icebath, with HTTP status %d%s. %s", resp.status, note,
+		return &OAuthRegistrationError{strings.TrimSpace(fmt.Sprintf("Client registration failed with HTTP status %d%s. %s", resp.status, note,
 			excerpt(string(resp.body))))}
 	}
 	value, err := DecodeExact(resp.body)
 	m, ok := value.(map[string]any)
 	if err != nil || !ok {
-		return &OAuthRegistrationError{"The registration answer from the server is not a JSON object."}
+		return &OAuthRegistrationError{"Client registration response is not a JSON object."}
 	}
 	delete(m, "issuer")
 	info, err := parseClientInfo(m)
 	if err != nil {
-		return &OAuthRegistrationError{"The registration answer from the server is incomplete: " + err.Error() + "."}
+		return &OAuthRegistrationError{"Client registration response is incomplete: " + err.Error() + "."}
 	}
 	switch info.AuthMethod {
 	case "", "none", "client_secret_post", "client_secret_basic":
 	default:
-		return &OAuthRegistrationError{fmt.Sprintf("The server registered icebath with the sign-in method “%s”, which icebath does not support.",
+		return &OAuthRegistrationError{fmt.Sprintf("Client registration returned unsupported token endpoint auth method “%s”.",
 			Redact(info.AuthMethod))}
 	}
 	if (info.AuthMethod == "client_secret_post" || info.AuthMethod == "client_secret_basic") && info.ClientSecret == "" {
-		return &OAuthRegistrationError{fmt.Sprintf("The server registered icebath for the sign-in method “%s” but did not return a client_secret.",
+		return &OAuthRegistrationError{fmt.Sprintf("Client registration specified auth method “%s” without a client_secret.",
 			info.AuthMethod)}
 	}
 	if issuer != "" && (p.asm.RegistrationEndpoint != "" || root(issuer) == root(p.url)) {
@@ -1191,19 +1171,18 @@ func (p *Provider) identify(ctx context.Context) error {
 	return p.store.SetClient(info)
 }
 
-// grant asks the signer in the context to sign in at the authorization endpoint, and returns the code and the PKCE verifier for it. The
-// signer gets the link through ShownLink, and text from the redirect reaches an error only through Redact
+// grant drives interactive authorization via the context Signer and returns the authorization code and PKCE verifier.
 func (p *Provider) grant(ctx context.Context) (string, string, error) {
 	signer := SignerOf(ctx)
 	if signer == nil {
-		return "", "", &NonInteractiveError{fmt.Sprintf("The MCP server %s needs you to sign in, and no one can sign in here. Sign in to %s from /mcp, "+
-			"then connect the servers again with /reload-mcp.", p.server, p.server)}
+		return "", "", &NonInteractiveError{fmt.Sprintf("MCP server %s requires sign-in, which cannot run non-interactively. Sign in to %s from /mcp, "+
+			"then reconnect with /reload-mcp.", p.server, p.server)}
 	}
 	endpoint := root(p.url) + "/authorize"
 	if p.asm != nil && p.asm.AuthorizationEndpoint != "" {
 		endpoint = p.asm.AuthorizationEndpoint
 	}
-	// 96 random bytes make 128 characters, the maximum verifier length
+	// 96 random bytes encode to 128 characters, the maximum PKCE verifier length.
 	verifier, challenge := credentials.PKCE(96)
 	state := strs.Token(32)
 	params := url.Values{"response_type": {"code"}, "client_id": {p.info.ClientID}, "redirect_uri": {p.redirect}, "state": {state},
@@ -1237,19 +1216,19 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 	back, err := signer.Authorize(signCtx, link, p.redirect)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return "", "", &OAuthFlowError{fmt.Sprintf("The sign-in to %s stopped after waiting %s for the browser.", p.server, strs.Span(p.config.Timeout))}
+			return "", "", &OAuthFlowError{fmt.Sprintf("Sign-in to %s timed out after waiting %s for the browser.", p.server, strs.Span(p.config.Timeout))}
 		}
 		return "", "", err
 	}
 	if failure := back.Get("error"); failure != "" {
-		return "", "", &OAuthFlowError{"The sign-in server refused the sign-in: " + excerpt(cmp.Or(back.Get("error_description"), failure))}
+		return "", "", &OAuthFlowError{"Authorization server denied sign-in: " + excerpt(cmp.Or(back.Get("error_description"), failure))}
 	}
 	returned := back.Get("state")
 	if returned == "" {
-		return "", "", &OAuthFlowError{"The browser came back with no state, so this sign-in stopped. Sign in again."}
+		return "", "", &OAuthFlowError{"OAuth callback is missing the state parameter. Sign in again."}
 	}
 	if subtle.ConstantTimeCompare([]byte(returned), []byte(state)) != 1 {
-		return "", "", &OAuthFlowError{fmt.Sprintf("The browser came back from a different sign-in, with state %s instead of %s, so this one stopped.",
+		return "", "", &OAuthFlowError{fmt.Sprintf("OAuth callback state mismatch (%s != %s). Sign in again.",
 			excerpt(returned), state)}
 	}
 	iss := back.Get("iss")
@@ -1261,50 +1240,49 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 	}
 	code := back.Get("code")
 	if code == "" {
-		return "", "", &OAuthFlowError{"The browser came back without an authorization code, so this sign-in stopped. Sign in again."}
+		return "", "", &OAuthFlowError{"OAuth callback is missing the authorization code. Sign in again."}
 	}
 	return code, verifier, nil
 }
 
-// checkIss compares the RFC 9207 iss in the redirect with the issuer. The redirect must carry iss when the server advertises it
+// checkIss validates the RFC 9207 iss callback parameter against the discovered issuer.
 func (p *Provider) checkIss(iss string) error {
 	if iss != "" {
 		if p.asm == nil {
-			return &OAuthFlowError{fmt.Sprintf("The browser came back from the sign-in server %s, which this sign-in never asked, so it stopped.",
+			return &OAuthFlowError{fmt.Sprintf("OAuth callback returned unexpected issuer %s.",
 				excerpt(iss))}
 		}
 		if expected := p.asm.Issuer; iss != expected {
-			return &OAuthFlowError{fmt.Sprintf("The browser came back from the sign-in server %s instead of %s, so the sign-in stopped.", excerpt(iss),
+			return &OAuthFlowError{fmt.Sprintf("OAuth callback issuer mismatch: got %s, expected %s.", excerpt(iss),
 				Redact(expected))}
 		}
 		return nil
 	}
 	if p.asm != nil && p.asm.IssParameter {
-		return &OAuthFlowError{"The browser came back without the iss parameter that the sign-in server promised, so the sign-in stopped."}
+		return &OAuthFlowError{"OAuth callback is missing the required iss parameter."}
 	}
 	return nil
 }
 
 type signerKey struct{}
 
-// Person who signs in: shown the link, they bring back the query the browser came back to the redirect URI with
+// Signer handles interactive browser authorization for an OAuth flow.
 type Signer interface {
 	Authorize(ctx context.Context, link, redirect string) (url.Values, error)
 }
 
-// WithSigner returns a context that sends its sign-ins to the signer
+// WithSigner attaches signer to ctx.
 func WithSigner(ctx context.Context, signer Signer) context.Context {
 	return context.WithValue(ctx, signerKey{}, signer)
 }
 
-// SignerOf returns the signer in the context, or nil when no one can sign in
+// SignerOf returns the Signer in ctx, or nil.
 func SignerOf(ctx context.Context) Signer {
 	signer, _ := ctx.Value(signerKey{}).(Signer)
 	return signer
 }
 
-// Sign in on another device: the user opens the verification link anywhere and enters the code shown, while this client asks the token
-// endpoint until they approved
+// LoginDevice runs the OAuth 2.0 device authorization flow, calling show with the verification link and code.
 func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)) error {
 	if err := p.lock(ctx); err != nil {
 		return err
@@ -1316,13 +1294,13 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		return err
 	}
 	if p.asm == nil {
-		return errors.New("The server does not say where to sign in.")
+		return errors.New("Server did not publish authorization metadata.")
 	}
 	if p.asm.DeviceEndpoint == "" {
-		return errors.New("The server does not offer sign-in with a code on another device. Sign in with the browser from /mcp instead.")
+		return errors.New("Server does not support device-code sign-in. Use browser sign-in from /mcp instead.")
 	}
 	if p.asm.HasGrantTypes && !slices.Contains(p.asm.GrantTypes, deviceGrant) {
-		return errors.New("The server does not offer sign-in with a code on another device.")
+		return errors.New("Server does not support device-code sign-in.")
 	}
 	p.scope = cmp.Or(p.scopes(""), p.config.Scope)
 	if err := p.registerDevice(ctx); err != nil {
@@ -1349,14 +1327,14 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		ExpiresIn       json.Number `json:"expires_in"`
 	}
 	if resp.status < 200 || resp.status >= 300 {
-		return fmt.Errorf("The server refused to start a sign-in with a code, with HTTP status %d.", resp.status)
+		return fmt.Errorf("Device authorization failed with HTTP status %d.", resp.status)
 	}
 	if err := json.Unmarshal(resp.body, &started); err != nil {
-		return fmt.Errorf("The server answered the sign-in with a code in a way icebath cannot read: %w", err)
+		return fmt.Errorf("Invalid device authorization response: %w", err)
 	}
 	for field, value := range map[string]string{"device_code": started.DeviceCode, "user_code": started.UserCode, "verification_uri": started.VerificationURI} {
 		if value == "" {
-			return errors.New("The server's answer to the sign-in with a code lacks " + field + ".")
+			return errors.New("Device authorization response is missing " + field + ".")
 		}
 	}
 	interval, err := started.Interval.Float64()
@@ -1364,21 +1342,21 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		interval, err = 5, nil
 	}
 	if err != nil || interval <= 0 {
-		return errors.New("The server's answer to the sign-in with a code has an unusable interval.")
+		return errors.New("Device authorization response has an invalid interval.")
 	}
 	expires, err := started.ExpiresIn.Float64()
 	if err != nil || expires <= 0 {
-		return errors.New("The server's answer to the sign-in with a code has an unusable expires_in.")
+		return errors.New("Device authorization response has an invalid expires_in.")
 	}
 	link, ok := webLink(started.Complete)
 	if !ok {
 		if link, ok = webLink(started.VerificationURI); !ok {
-			return errors.New("The server's answer to the sign-in with a code has an unusable verification_uri.")
+			return errors.New("Device authorization response has an invalid verification_uri.")
 		}
 	}
 	code := strs.Line(term.SanitizeDisplay(term.StripToolMetadata(started.UserCode)))
 	if code == "" {
-		return errors.New("The server's answer to the sign-in with a code has an unusable user_code.")
+		return errors.New("Device authorization response has an invalid user_code.")
 	}
 	show(link, code)
 	deadline := time.Now().Add(min(time.Duration(expires*float64(time.Second)), p.config.Timeout))
@@ -1404,7 +1382,7 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		if answer.status >= 200 && answer.status < 300 {
 			t, err := tokenOf(answer.body)
 			if err != nil {
-				return &OAuthTokenError{"The token answer from the server could not be read."}
+				return &OAuthTokenError{"Invalid token response from server."}
 			}
 			return p.keep(t)
 		}
@@ -1418,11 +1396,11 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		case "slow_down":
 			wait += 5 * time.Second
 		case "access_denied":
-			return &OAuthFlowError{"The sign-in with a code was refused at the server."}
+			return &OAuthFlowError{"Device sign-in was denied by the server."}
 		case "expired_token":
 			return errors.New("The code expired before you approved it. Sign in again from /mcp.")
 		default:
-			return &OAuthTokenError{strings.TrimRight(fmt.Sprintf("The server did not finish the sign-in with a code, with HTTP status %d: %s", answer.status,
+			return &OAuthTokenError{strings.TrimRight(fmt.Sprintf("Device sign-in failed with HTTP status %d: %s", answer.status,
 				excerpt(cmp.Or(refusal.Description, refusal.Error, string(answer.body)))), ": ")}
 		}
 	}
@@ -1436,7 +1414,7 @@ func cloneValues(v url.Values) url.Values {
 	return out
 }
 
-// Registers a device client, or adopts the configured one, bound to the authorization server
+// registerDevice registers a device client or uses the configured ClientID.
 func (p *Provider) registerDevice(ctx context.Context) error {
 	issuer := cmp.Or(p.authURL, p.asm.Issuer)
 	if p.config.ClientID != "" {
@@ -1445,8 +1423,8 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 		return p.store.SetClient(p.info)
 	}
 	if p.asm.RegistrationEndpoint == "" {
-		return errors.New("The server does not let icebath register itself. Create an OAuth client at the server, then open the server in " +
-			"/mcp, go to Advanced, then Sign-in, and enter the client's ID as Client and any client secret as Secret.")
+		return errors.New("Server does not support dynamic client registration. Create an OAuth client at the server, open it in /mcp, " +
+			"and enter Client and Secret under Advanced > Sign-in.")
 	}
 	metadata := map[string]any{"client_name": cmp.Or(p.config.ClientName, "icebath"), "grant_types": []string{deviceGrant, "refresh_token"},
 		"response_types": []string{}, "token_endpoint_auth_method": p.config.AuthMethod, "redirect_uris": []string{p.redirect}}
@@ -1464,12 +1442,12 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 		return err
 	}
 	if resp.status < 200 || resp.status >= 300 {
-		return fmt.Errorf("The server refused to register icebath, with HTTP status %d.", resp.status)
+		return fmt.Errorf("Client registration failed with HTTP status %d.", resp.status)
 	}
 	value, err := DecodeExact(resp.body)
 	m, ok := value.(map[string]any)
 	if err != nil || !ok {
-		return errors.New("The server's registration response could not be parsed.")
+		return errors.New("Invalid client registration response from server.")
 	}
 	m["issuer"] = issuer
 	info, err := parseClientInfo(m)
@@ -1482,34 +1460,27 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 	switch {
 	case info.AuthMethod != "" && info.AuthMethod != "none" && info.AuthMethod != "client_secret_post" && info.AuthMethod != "client_secret_basic",
 		info.AuthMethod != "" && info.AuthMethod != "none" && info.ClientSecret == "":
-		return errors.New("The OAuth client for sign-in with a code signs in to the server in a way icebath does not support, or lacks part of it.")
+		return errors.New("Device OAuth client uses an unsupported auth method or is missing client_secret.")
 	}
 	p.info = info
 	return p.store.SetClient(info)
 }
 
-// secretShapes matches the credential shapes that an MCP server puts in its errors and messages, which Redact keeps out of text that
-// users and models read
+// secretShapes matches common credential patterns that Redact replaces with [REDACTED].
 var secretShapes = regexp.MustCompile(`(?i)(?:ghp_[A-Za-z0-9_]{1,255}|sk-[A-Za-z0-9_-](?:\.?[A-Za-z0-9_-]){0,254}|Bearer\s+\S+` +
 	`|(?:token|key|API_KEY|password|secret)=[^\s&,;"']{1,255})`)
 
-// Redact returns server text for a person or a model to read: without Unicode TAG characters, with each credential shaped part replaced
-// by [REDACTED], and with every other secret shape that redact knows masked the way redact masks it, a JWT, a private key or the password
-// in a URL for example. The TAG characters go first, because a TAG character inside a secret would break the secret shape for the match
-// and leave the whole secret once removed.
+// Redact strips Unicode TAG characters and masks credential patterns, JWTs, private keys, and URL passwords.
 func Redact(text string) string {
 	return redact.File(secretShapes.ReplaceAllString(term.StripTags(text), "[REDACTED]"), true)
 }
 
-// ShownLink returns a link in a form that a user can read safely and a browser opens unchanged: every character in it that does not
-// show, a Unicode TAG character or a bidirectional control for example, and every byte that is not UTF-8, is percent-encoded, which is
-// what a browser sends for it anyway. url.URL encodes such characters in some parts and keeps the query as written, so the encoding runs
-// over the whole link.
+// ShownLink percent-encodes non-graphic characters and invalid UTF-8 across the full URL so it displays safely and opens identically.
 func ShownLink(u *url.URL) string {
 	return encodeHidden(u.String())
 }
 
-// webLink returns an absolute http or https link with a host in the form ShownLink gives. Any other text gives false
+// webLink parses raw as an absolute HTTP/HTTPS URL with a host and returns it via ShownLink.
 func webLink(raw string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" {
@@ -1518,7 +1489,7 @@ func webLink(raw string) (string, bool) {
 	return ShownLink(u), true
 }
 
-// encodeHidden returns text with every character that is not graphic, and every byte that is not UTF-8, percent-encoded as its bytes
+// encodeHidden percent-encodes non-graphic runes and invalid UTF-8 bytes in text.
 func encodeHidden(text string) string {
 	if utf8.ValidString(text) && !strings.ContainsFunc(text, hidden) {
 		return text
@@ -1538,6 +1509,5 @@ func encodeHidden(text string) string {
 	return b.String()
 }
 
-// hidden reports whether r shows nothing a reader can see: a Unicode TAG character, a format or bidirectional control, or a control
-// character
+// hidden reports whether r is non-graphic (such as a Unicode TAG or bidirectional control character).
 func hidden(r rune) bool { return !unicode.IsGraphic(r) }

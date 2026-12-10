@@ -12,28 +12,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Mode is what an uninstall removes.
+// Mode specifies what an uninstall removes.
 type Mode string
 
 const (
-	// Keep removes the program and everything installing and running it created, and keeps every profile's data.
+	// Keep removes the binary and installation artifacts while preserving all profile data.
 	Keep Mode = "program"
-	// Everything removes the program and the selected profiles' data.
+	// Everything removes the binary and selected profile data.
 	Everything Mode = "everything"
-	// Wipe removes the selected profiles' data and keeps the program.
+	// Wipe deletes selected profile data while keeping the binary installed.
 	Wipe Mode = "data"
 )
 
-// Modes lists every mode in the order they are offered to the user.
+// Modes lists all uninstall modes in display order.
 var Modes = []Mode{Keep, Everything, Wipe}
 
-// ModeOf returns the mode for the word, and false when the word is not a mode.
+// ModeOf parses a mode string and reports whether it is valid.
 func ModeOf(word string) (Mode, bool) {
 	mode := Mode(strings.ToLower(strings.TrimSpace(word)))
 	return mode, slices.Contains(Modes, mode)
 }
 
-// Title returns the mode's name for the user.
+// Title returns the display name for the mode.
 func (m Mode) Title() string {
 	switch m {
 	case Everything:
@@ -44,7 +44,7 @@ func (m Mode) Title() string {
 	return "Program only"
 }
 
-// About returns one sentence that says what the mode removes.
+// About returns a short summary of what the mode removes.
 func (m Mode) About() string {
 	switch m {
 	case Everything:
@@ -52,13 +52,13 @@ func (m Mode) About() string {
 	case Wipe:
 		return "Deletes profile data and keeps icebath installed."
 	}
-	return "Removes icebath and keeps every profile's data."
+	return "Removes icebath while keeping profile data."
 }
 
-// Scope is what an uninstall removes: the mode and, for a mode that removes data, the profiles to remove.
+// Scope defines the uninstall mode and target profiles.
 type Scope struct {
 	Mode Mode
-	// Profiles lists the profiles to remove, by name. All removes every profile and their shared settings.
+	// Profiles lists profile names to delete. All deletes every profile and shared settings.
 	Profiles []string
 	All      bool
 }
@@ -66,23 +66,23 @@ type Scope struct {
 // program reports whether the scope removes the program.
 func (s Scope) program() bool { return s.Mode == Keep || s.Mode == Everything }
 
-// data reports whether the scope removes any data.
+// data reports whether the scope removes any profile data.
 func (s Scope) data() bool { return s.Mode == Everything || s.Mode == Wipe }
 
-// takes reports whether the scope removes the profile's data.
+// takes reports whether the scope removes the given profile's data.
 func (s Scope) takes(name string) bool {
 	return s.data() && (s.All || slices.Contains(s.Profiles, name))
 }
 
-// everyone reports whether the scope removes all shared profile data, including the settings folder.
+// everyone reports whether the scope removes all profile data, including shared settings.
 func (s Scope) everyone() bool { return s.data() && s.All }
 
-// same reports whether two checked scopes remove the same things.
+// same reports whether two validated scopes are identical.
 func (s Scope) same(other Scope) bool {
 	return s.Mode == other.Mode && s.All == other.All && slices.Equal(s.Profiles, other.Profiles)
 }
 
-// key returns the scope's key in the review store.
+// key returns the review store key for the scope.
 func (s Scope) key() string {
 	if s.All {
 		return string(s.Mode) + "|*"
@@ -90,8 +90,8 @@ func (s Scope) key() string {
 	return string(s.Mode) + "|" + strings.Join(s.Profiles, ",")
 }
 
-// Takes reports whether the scope removes an item with the given part and profile. An empty profile means the item belongs to every
-// profile.
+// Takes reports whether the scope removes an item with the given part and profile. An empty profile indicates a shared item across all
+// profiles.
 func (s Scope) Takes(part Part, profile string) bool {
 	switch {
 	case part&Program != 0 && s.program():
@@ -104,7 +104,7 @@ func (s Scope) Takes(part Part, profile string) bool {
 	return false
 }
 
-// keeps returns why the scope leaves the item in place. It is empty when the scope removes the item.
+// keeps returns the reason an item is preserved, or an empty string if the scope removes it.
 func (s Scope) keeps(l Leftover) string {
 	switch {
 	case l.Kept != "":
@@ -112,55 +112,52 @@ func (s Scope) keeps(l Leftover) string {
 	case s.Takes(l.Part, l.Profile):
 		return ""
 	case l.Part&Data == 0:
-		return "It belongs to icebath, which stays installed."
+		return "Belongs to icebath, which remains installed."
 	case !s.data():
-		return "It belongs to profile data, which stays."
+		return "Belongs to profile data, which is kept."
 	case l.Profile != "":
-		return "It belongs to profile " + l.Profile + ", which stays."
+		return "Belongs to profile " + l.Profile + ", which is kept."
 	}
-	return "Every profile shares it, and some profiles stay."
+	return "Shared across profiles, and some profiles are kept."
 }
 
-// Item is a leftover with its place in one uninstall plan.
+// Item pairs a Leftover with its plan decision.
 type Item struct {
 	Leftover
-	// Goes is true when the planned uninstall stops or removes the item. Kept says why an item stays.
+	// Goes is true when the plan stops or removes the item; Kept explains why an item is preserved.
 	Goes bool
-	// folder is the profile when the item is that profile's folder, or all when the item is the settings folder. It is empty when a
-	// registrant reported the item.
+	// folder is the profile name for a profile directory, all for the settings directory, or empty for registrant items.
 	folder string
 }
 
-// all marks the settings folder's item.
+// all marks the settings directory item.
 const all = "*"
 
-// Titles of the items the plan adds itself.
+// Plan item titles added by the planner.
 const (
 	profileFolder   = "Profile folder"
 	settingsFolder  = "Settings folder"
 	profileActivity = "Profile activity"
-	// linkSuffix is added to a folder's title when the folder is a link, which the uninstall removes without following it.
+	// linkSuffix is appended to a directory title when the path is a symlink (removed without following it).
 	linkSuffix = " link"
 )
 
-// Plan lists what an uninstall would stop, remove and keep for one scope, read without changing anything.
+// Plan lists items that an uninstall would stop, remove, or keep for a scope without modifying disk state.
 type Plan struct {
 	Scope Scope
-	// Computer is the name of the computer the uninstall runs on. Confirm is the word the user types to confirm: the computer's name, or
-	// uninstall when the computer has no name.
+	// Computer is the hostname. Confirm is the confirmation string (the hostname, or "uninstall" if empty).
 	Computer, Confirm string
-	// Profiles lists every profile, the default one first.
+	// Profiles lists all profiles, with the default profile first.
 	Profiles []string
 	Items    []Item
 }
 
-// Refused is an uninstall refusal caused by a wrong request. Its text is shown to the user unchanged.
+// Refused is a user-facing refusal error returned as-is.
 type Refused string
 
 func (r Refused) Error() string { return string(r) }
 
-// check validates the scope against the existing profiles. It returns the scope with canonical profile names in list order, and a scope
-// that lists every profile becomes a scope for all profiles.
+// check validates scope against existing profiles, normalizing names and collapsing full selections into All.
 func (u *Uninstall) check(scope Scope, names []string) (Scope, error) {
 	if _, ok := ModeOf(string(scope.Mode)); !ok {
 		return Scope{}, Refused(fmt.Sprintf("%q is not a valid uninstall mode. Use %s.", scope.Mode,
@@ -182,11 +179,11 @@ func (u *Uninstall) check(scope Scope, names []string) (Scope, error) {
 			return Scope{}, Refused(strs.Full(err.Error()))
 		}
 		if !slices.Contains(names, canon) {
-			return Scope{}, Refused("There is no profile " + canon + ". The profiles are " + strs.And(names) + ".")
+			return Scope{}, Refused("Unknown profile " + canon + ". Available profiles: " + strs.And(names) + ".")
 		}
 		chosen[canon] = true
 	}
-	// A scope that lists every profile also removes their shared settings.
+	// Selecting every profile also removes shared settings.
 	if len(chosen) == len(names) {
 		return Scope{Mode: scope.Mode, All: true}, nil
 	}
@@ -199,7 +196,7 @@ func (u *Uninstall) check(scope Scope, names []string) (Scope, error) {
 	return out, nil
 }
 
-// computer returns this computer's name. It is empty when the computer has no name.
+// computer returns the local hostname, or empty if unavailable.
 func computer() string {
 	name, err := os.Hostname()
 	if err != nil {
@@ -208,7 +205,7 @@ func computer() string {
 	return strings.TrimSpace(name)
 }
 
-// confirmWord returns the word the user types to confirm an uninstall on the named computer.
+// confirmWord returns the confirmation string required for the given hostname.
 func confirmWord(name string) string {
 	if name == "" {
 		return "uninstall"
@@ -216,13 +213,12 @@ func confirmWord(name string) string {
 	return name
 }
 
-// confirmed reports whether the typed text confirms the uninstall, ignoring case and surrounding spaces.
+// confirmed reports whether typed matches the confirmation word (case-insensitive, trimmed).
 func confirmed(typed, word string) bool {
 	return strings.EqualFold(strings.TrimSpace(typed), word)
 }
 
-// Plan lists what an uninstall with the scope would stop, remove and keep, without changing anything. Each affected profile's activity
-// comes first, then every registrant's items, then the profile folders and the settings folder.
+// Plan computes what an uninstall would stop, remove, or keep without modifying anything.
 func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 	names, err := u.profiles.List()
 	if err != nil {
@@ -248,8 +244,7 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 	for _, name := range names {
 		dir := u.profiles.Dir(name)
 		folder := Leftover{Title: linked(profileFolder, dir), Where: dir, Part: Data, Profile: name}
-		// The record keeps the folder's path so the doctor can remove it again. The default profile and the settings folder have no path
-		// there, because icebath recreates both at every start and the doctor must never offer to delete what the user uses again.
+		// Record non-default profile paths for doctor cleanup; omit default profile and settings paths because icebath recreates both on startup.
 		if name != DefaultProfile {
 			folder.Paths = []string{dir}
 		}
@@ -260,7 +255,7 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 	return plan, nil
 }
 
-// linked returns the folder's title, marked as a link when the folder is one.
+// linked appends linkSuffix if dir is a symlink.
 func linked(title, dir string) string {
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 		return title + linkSuffix
@@ -268,8 +263,7 @@ func linked(title, dir string) string {
 	return title
 }
 
-// Review plans the scope like Plan and stores the result as the plan the asking window showed the user. Run starts only when it would
-// remove exactly what the window last reviewed for the scope.
+// Review generates a plan and stores it as the last plan shown to the requesting window; Run requires an exact match.
 func (u *Uninstall) Review(ctx context.Context, scope Scope) (Plan, error) {
 	plan, err := u.Plan(ctx, scope)
 	if err != nil {
@@ -287,12 +281,12 @@ func (u *Uninstall) Review(ctx context.Context, scope Scope) (Plan, error) {
 	return plan, nil
 }
 
-// reviewKey returns the review store key for one window and one scope.
+// reviewKey returns the review store key for a window and scope.
 func reviewKey(window string, scope Scope) string {
 	return window + "\x00" + scope.key()
 }
 
-// reviewed returns the plan the window last reviewed for the checked scope, and false when it reviewed none.
+// reviewed returns the last valid plan reviewed by window for scope.
 func (u *Uninstall) reviewed(window string, scope Scope) (Plan, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -303,7 +297,7 @@ func (u *Uninstall) reviewed(window string, scope Scope) (Plan, bool) {
 	return kept.plan, true
 }
 
-// forget drops every review the window kept, once its uninstall started.
+// forget clears stored reviews for window once an uninstall starts.
 func (u *Uninstall) forget(window string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -314,7 +308,7 @@ func (u *Uninstall) forget(window string) {
 	}
 }
 
-// item returns the leftover with the scope's decision and reason.
+// item pairs a Leftover with its scope decision and reason.
 func item(scope Scope, leftover Leftover, folder string) Item {
 	why := scope.keeps(leftover)
 	out := Item{Leftover: leftover, Goes: why == "", folder: folder}
@@ -322,7 +316,7 @@ func item(scope Scope, leftover Leftover, folder string) Item {
 	return out
 }
 
-// shown returns the item's title and place as one phrase.
+// shown combines an item's title and location into one string.
 func shown(l Leftover) string {
 	if l.Where == "" {
 		return l.Title
@@ -330,13 +324,13 @@ func shown(l Leftover) string {
 	return l.Title + " " + l.Where
 }
 
-// Removes reports whether the plan stops or removes anything.
+// Removes reports whether the plan stops or removes any item.
 func (p Plan) Removes() bool {
 	return slices.ContainsFunc(p.Items, func(i Item) bool { return i.Goes })
 }
 
-// identity identifies an item when two plans are compared. A running item is also matched by kind, because a reviewed process kind can
-// restart under a new process id between review and run.
+// identity identifies an item across plans. Running items also match by kind because a process can restart with a new PID between review
+// and run.
 type identity struct {
 	title, where, profile string
 	runs                  bool
@@ -350,9 +344,8 @@ func (it Item) kind() identity {
 	return identity{title: it.Title, profile: it.Profile, runs: true}
 }
 
-// changed compares a fresh plan with the plan the user reviewed. It returns why the fresh plan would do something the user did not review,
-// or an empty string when it would not. It also returns the reviewed items that would go but are no longer on the computer, which the run
-// reports as already removed.
+// changed compares a fresh plan against the reviewed plan. It returns a mismatch reason if they differ, plus reviewed items that no longer
+// exist.
 func changed(reviewed, fresh Plan) (string, []Item) {
 	switch {
 	case !reviewed.Scope.same(fresh.Scope):
@@ -360,7 +353,7 @@ func changed(reviewed, fresh Plan) (string, []Item) {
 	case !slices.Equal(reviewed.Profiles, fresh.Profiles):
 		return "the profile list changed after review", nil
 	case reviewed.Computer != fresh.Computer:
-		return "the computer's name changed after review", nil
+		return "the hostname changed after review", nil
 	}
 	before := map[identity]bool{}
 	kinds := map[identity]bool{}
@@ -380,7 +373,7 @@ func changed(reviewed, fresh Plan) (string, []Item) {
 			continue
 		}
 		if !before[id] && !(it.Runs && kinds[it.kind()]) {
-			return "this item was found after review: " + shown(it.Leftover), nil
+			return "an item appeared after review: " + shown(it.Leftover), nil
 		}
 	}
 	var vanished []Item
@@ -391,7 +384,7 @@ func changed(reviewed, fresh Plan) (string, []Item) {
 		goes, there := after[it.identity()]
 		switch {
 		case there && !goes:
-			return "this item can no longer be removed: " + shown(it.Leftover), nil
+			return "an item can no longer be removed: " + shown(it.Leftover), nil
 		case !there:
 			vanished = append(vanished, it)
 		}

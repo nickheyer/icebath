@@ -13,24 +13,21 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// How a pick of a model is answered where the guards of the models host warn of it, as the context of the pick says
+// picking carries model-safeguard prompt context through a model selection call.
 type picking struct {
-	// Token of the confirmation the user gave where they picked, such as in the picker of the app. Empty for none
+	// Confirmation token supplied by the caller, or empty.
 	confirmed string
-	// The pick is a run's, which no person made there and then: the switch of a session it holds is no user's switch
+	// True if initiated by an automated run rather than a user action.
 	run bool
-	// Nobody can be asked: a run nobody watches
+	// True when no interactive user is available to confirm prompts.
 	unattended bool
-	// How far the pick reaches: the session's (empty), the profile's or the next reply's alone (reach.go). A pick for the profile is a setting
-	// picked, so one confirmed counts as accepted for good
+	// Change scope: session (empty), global profile, or next turn only (reach.go).
 	reach string
 }
 
-// Key of the context of a pick
 type pickingKey struct{}
 
-// The context of a pick a person made through a window or a program: the token of the confirmation they gave where they made it, empty
-// for none. Unattended where nobody is there to answer, such as a query of the command line
+// pickedBy attaches user confirmation and attendance flags to ctx for model safeguard checks.
 func pickedBy(ctx context.Context, token string, unattended bool) context.Context {
 	if token == "" && !unattended {
 		return ctx
@@ -38,15 +35,12 @@ func pickedBy(ctx context.Context, token string, unattended bool) context.Contex
 	return context.WithValue(ctx, pickingKey{}, picking{confirmed: token, unattended: unattended})
 }
 
-// The context of the model a run names, which nobody can be asked about when the run is unattended
+// runPick marks ctx as an automated model selection by a running job.
 func runPick(ctx context.Context, unattended bool) context.Context {
 	return context.WithValue(ctx, pickingKey{}, picking{run: true, unattended: unattended})
 }
 
-// What the guards of the models host say of the session landing on the values, answered as the context of the pick says: with nothing
-// said it goes ahead. With the token of the user's confirmation it goes ahead. Otherwise the user is asked where they picked, the pick
-// waiting for the answer; else, nobody to ask, it goes ahead only on what the settings let a run nobody watches use. The note to add to
-// what the pick says, or the refusal that keeps the model the session had
+// vetPick evaluates model safeguards for a proposed model/provider change, prompting or refusing if required.
 func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (string, error) {
 	model, _ := values[agentconfig.Model].(string)
 	named, _ := values[agentconfig.Provider].(string)
@@ -54,10 +48,10 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 	_, current, _ := a.routeBy(r, settings, a.viewing(r))
 	instance, route, err := a.routeModelBy(settings, named, settings.GetString(agentconfig.Provider), model, a.viewing(r))
 	if err != nil && (instance.ID == "" || route.Model == "") {
-		// A pick that names no provider or model of the profile is refused by the switch itself, in its own words
+		// The switch path rejects unknown providers or models with its own error.
 		return "", nil
 	}
-	// A provider not ready now still has its route read without a credential, so the guards judge its kind, model, prices and tier
+	// Route without requiring ready credentials so safeguards can inspect provider kind, model, pricing, and tier.
 	how, _ := ctx.Value(pickingKey{}).(picking)
 	pick := models.Pick{Route: route, From: current.Model}
 	if !how.run {
@@ -72,7 +66,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 		host.Answered(g, models.AnsweredRefused)
 		return "", errors.New(g.Refusal(never, false))
 	}
-	// A pick for the profile is a setting picked: confirmed, it counts as accepted for good
+	// Automatically allow confirmed global profile models so future picks do not re-prompt.
 	confirmed := func() (string, error) {
 		if how.reach != reach.Global {
 			return "", nil
@@ -80,7 +74,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 		if err := host.Allow(a.config.In(r.profileName()), g); err != nil {
 			return "", err
 		}
-		return "icebath won't ask about " + route.Model + " again because it is the profile's model.", nil
+		return "icebath will not ask about " + route.Model + " again because it is the profile's model.", nil
 	}
 	if g.Confirmed(how.confirmed) {
 		host.Answered(g, models.AnsweredOnce)
@@ -104,10 +98,10 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 				if err := host.Allow(a.config.In(r.profileName()), g); err != nil {
 					return "", err
 				}
-				return "icebath won't ask about " + route.Model + " again: it is listed in Approved models, under Model safeguards in /settings.", nil
+				return "icebath will not ask about " + route.Model + " again: it is listed in Approved models under Model safeguards in /settings.", nil
 			}
 			host.Answered(g, models.AnsweredNo)
-			return "", errors.New("Nothing changed: you chose to keep " + a.modelWords(r) + " rather than " + g.Picked() + ".")
+			return "", errors.New("Nothing changed: you chose to keep " + a.modelWords(r) + " instead of " + g.Picked() + ".")
 		}
 	}
 	stopping := g.Stopping()
@@ -116,10 +110,10 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 		return "", errors.New(g.Refusal(stopping, true))
 	}
 	host.Answered(g, models.AnsweredOnce)
-	return "Model safeguards warn of it (" + warnedOf(g.Warnings) + "), and the settings let a run nobody watches use it.", nil
+	return "Model safeguards warn about this model (" + warnedOf(g.Warnings) + "), and settings allow unattended runs to use it.", nil
 }
 
-// Headings of the warnings, as a list said in words
+// warnedOf formats safeguard warning titles as a comma-separated lowercase list.
 func warnedOf(warnings []models.Warning) string {
 	said := make([]string, len(warnings))
 	for i, w := range warnings {
@@ -128,8 +122,7 @@ func warnedOf(warnings []models.Warning) string {
 	return strings.Join(said, ", ")
 }
 
-// Where the user of the session is asked about the pick, the window or the chat app the session is shown in, what the pick does said as the
-// subject: their answer, and whether anyone could be asked
+// affirmPick prompts the user in the active surface to confirm a guarded model selection.
 func (a *Agent) affirmPick(ctx context.Context, r *run, g models.Guarded, subject string) (string, bool) {
 	c, ok := a.asked(ctx, r)
 	if !ok {
@@ -137,13 +130,13 @@ func (a *Agent) affirmPick(ctx context.Context, r *run, g models.Guarded, subjec
 	}
 	lasting := ""
 	if g.Lasting() {
-		lasting = "Go ahead, stop asking about it"
+		lasting = "Proceed and stop asking about this"
 	}
 	return a.approvals.Affirm(ctx, c, approvals.Affirmation{Title: g.Title(), Subject: subject, Detail: g.Text(), Key: g.Token,
 		Lasting: lasting})
 }
 
-// Who the session's prompts are put to, as its turns put them. false when its record can't be read
+// asked constructs an approvals.Context for the session, returning false if the session cannot be loaded.
 func (a *Agent) asked(ctx context.Context, r *run) (approvals.Context, bool) {
 	store, err := a.store()
 	if err != nil {
@@ -157,16 +150,13 @@ func (a *Agent) asked(ctx context.Context, r *run) (approvals.Context, bool) {
 		Launched: r.launched.Load()}, true
 }
 
-// What the guards say of an entry of the fallback chain the session would move to: whether it is skipped, and what is said of it
+// fallen holds the safeguard evaluation outcome for a fallback chain candidate.
 type fallen struct {
 	skip bool
 	note string
 }
 
-// fallbackGuard checks the guards for the session's next fallback chain entry. It runs while the session is not locked,
-// because the guards can ask a provider for its prices. An entry the settings never allow is skipped. In a session where nobody can
-// answer a question, an entry that the guards stop for an unwatched run is skipped too. Any other entry is used, with the guard warnings
-// beside it. Alpha does not guard any chain, because the user set the chain up through the picker, which asks.
+// fallbackGuard checks model safeguards for a fallback chain candidate without holding the run lock.
 func (a *Agent) fallbackGuard(r *run, settings *config.Config, next provider.Route, failed provider.Route) fallen {
 	host := a.models.Host()
 	g := host.Guards(a.ctx, settings, models.Pick{Route: next, From: failed.Model})
@@ -176,12 +166,12 @@ func (a *Agent) fallbackGuard(r *run, settings *config.Config, next provider.Rou
 	shown := next.Model + " on " + a.providerTitle(settings, next.Provider)
 	if len(g.Never()) > 0 {
 		host.Answered(g, models.AnsweredRefused)
-		return fallen{skip: true, note: "⚠ Skipped the fallback model " + shown + ": Model safeguards in /settings never allow it (" +
+		return fallen{skip: true, note: "⚠ Skipped fallback model " + shown + ": Model safeguards in /settings never allow it (" +
 			warnedOf(g.Never()) + ")."}
 	}
 	if c, ok := a.asked(a.ctx, r); (!ok || !a.approvals.Answerable(c)) && len(g.Stopping()) > 0 {
 		host.Answered(g, models.AnsweredRefused)
-		return fallen{skip: true, note: "⚠ Skipped the fallback model " + shown + ": nobody is here to confirm it (" + warnedOf(g.Stopping()) + ")."}
+		return fallen{skip: true, note: "⚠ Skipped fallback model " + shown + ": no user is present to confirm it (" + warnedOf(g.Stopping()) + ")."}
 	}
-	return fallen{note: " Model safeguards warn of it: " + warnedOf(g.Warnings) + "."}
+	return fallen{note: " Model safeguards warn about it: " + warnedOf(g.Warnings) + "."}
 }

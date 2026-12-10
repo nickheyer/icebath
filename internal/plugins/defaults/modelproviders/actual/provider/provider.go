@@ -17,7 +17,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               actualconfig.Name,
 		Shape:              shape,
 		DisplayName:        actualconfig.Title,
-		Description:        "Actual Computer's models or your own server",
+		Description:        "Actual Computer models or a self-hosted server",
 		SignupURL:          "https://actual.inc",
 		BaseURL:            base,
 		BaseURLEnv:         actualconfig.BaseURLEnv,

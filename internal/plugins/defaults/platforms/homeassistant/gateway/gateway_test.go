@@ -84,26 +84,26 @@ func TestHomeAssistant(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	// The light is not watched, the second change of the door comes within the cooldown, and the shed is ignored
+	// light.hall is unwatched, the second door event falls within cooldown, and binary_sensor.shed is ignored.
 	first := heard.Next(t)
 	if first.Chat.ID != hassconfig.Events || !strings.Contains(first.Text, "binary_sensor.door: triggered") || first.From.ID != "homeassistant" {
-		t.Errorf("the door's change came as %+v", first)
+		t.Errorf("unexpected door event: %+v", first)
 	}
 	if second := heard.Next(t); !strings.Contains(second.Text, "alarm state changed from 'disarmed' to 'armed_away'") {
-		t.Errorf("after the door came %q, want the alarm", second.Text)
+		t.Errorf("got %q after door event, want alarm state change", second.Text)
 	}
 	if _, err := conn.Send(context.Background(), first.Chat, gateway.Outgoing{Text: "The door is open."}); err != nil {
 		t.Fatal(err)
 	}
 	if sent := <-notified; sent["path"] != "/api/services/persistent_notification/create" || sent["message"] != "The door is open." ||
 		sent["auth"] != "Bearer TOKEN" {
-		t.Errorf("the answer went as %v", sent)
+		t.Errorf("unexpected notification request: %v", sent)
 	}
 
 	settings[hassconfig.Token] = "OTHER"
 	cfg = gatewaytest.Config(t, hassconfig.Register, settings)
 	link, _ = gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "long-lived access token") {
-		t.Errorf("a token Home Assistant does not take gave %v", err)
+		t.Errorf("expected invalid token error, got %v", err)
 	}
 }

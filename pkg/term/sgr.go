@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Applies a select graphic rendition sequence to the pen
+// sgr applies an SGR sequence to the active cursor pen.
 func (e *Emulator) sgr(params ansi.Params) {
 	pen := &e.scr.cur.pen
 	if len(params) == 0 {
@@ -94,7 +94,7 @@ func (e *Emulator) sgr(params ansi.Params) {
 	}
 }
 
-// Underline style named by the subparameter of SGR 4
+// underlineStyle maps an SGR 4 subparameter to a uv.Underline style.
 func underlineStyle(n int) uv.Underline {
 	switch n {
 	case 0:
@@ -111,7 +111,7 @@ func underlineStyle(n int) uv.Underline {
 	return uv.UnderlineSingle
 }
 
-// Color named after SGR 38, 48 or 58 at i, in semicolon or colon form, with the parameters it used
+// extendedColor parses an SGR 38, 48, or 58 color sequence at index i, returning the color and consumed parameter count.
 func extendedColor(params ansi.Params, i int) (color.Color, int) {
 	kind, more, ok := params.Param(i+1, -1)
 	if !ok {
@@ -126,7 +126,7 @@ func extendedColor(params ansi.Params, i int) (color.Color, int) {
 		return ansi.IndexedColor(n), 2
 	case 2:
 		at := i + 2
-		// The colon form may carry a color space id before the channels
+		// Colon form may include a color space ID before RGB channels.
 		if more && len(params) > i+5 && params[i+1].HasMore() && params[i+2].HasMore() && params[i+3].HasMore() && params[i+4].HasMore() {
 			at = i + 3
 		}

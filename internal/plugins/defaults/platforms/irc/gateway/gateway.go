@@ -23,37 +23,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of text one line carries where the profile sets no other length, which leaves room in the 512 a line may be for who it
-// is from and to
+// Default maximum payload bytes per IRC line, leaving headroom for the 512-byte RFC limit and prefix.
 const lineLimit = 400
 
-// How long the server may stay silent before the connection counts as fallen, and how often it is asked whether it is there
+// Connection idle timeout and keepalive ping interval.
 const (
 	silence = 4 * time.Minute
 	pingGap = 90 * time.Second
 )
 
-// Lines sent at once before the rest are spaced out, and the space between them, so the network does not drop the nick for flooding
+// Flood-protection burst count and delay between subsequent lines.
 const (
 	burst   = 4
 	spacing = 700 * time.Millisecond
 )
 
-// Longest the sign-in on the server may take, and the longest the channels wait for NickServ to say the nick is known, as a channel
-// may let in only nicks that are
+// Registration timeout and delay before joining channels after NickServ IDENTIFY.
 const (
 	welcomeWait  = 45 * time.Second
 	identifyWait = 3 * time.Second
 )
 
-const hint = "You are on IRC, in plain text: no Markdown, because its markup would show literally. Every line is sent as a separate " +
-	"message, so answer in a few short lines, never in long paragraphs or lists. Files can't be sent, so share a link instead."
+const hint = "You are on IRC, using plain text (do not use Markdown, as markup renders literally). Each line is sent as a separate " +
+	"message, so reply in short lines rather than long paragraphs or lists. File attachments are not supported; share a link instead."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:      ircconfig.Name,
 		Title:     "IRC",
-		About:     "A nick on an IRC network",
+		About:     "An IRC network connection",
 		Render:    func(markdown string) string { return markup.Render(markdown, markup.Plain) },
 		Hint:      hint,
 		Soundless: true,
@@ -65,33 +63,33 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's nick on an IRC network
+// client manages a connection to an IRC server.
 type client struct {
 	link *gateway.Link
 
 	mu sync.Mutex
-	// The connection lines are written to, nil while there is none, and the nick the network knows the profile by now
+	// Active TCP/TLS connection (nil while disconnected) and current nickname.
 	conn net.Conn
 	nick string
-	// The server carries the tags of IRCv3 on the connection, which the ids of messages and reactions ride on
+	// True when the server acknowledged the IRCv3 message-tags capability.
 	tagged bool
-	// The connection whose channels are yet to be joined, once NickServ knows the nick or has had long enough to say so
+	// Connection awaiting channel joins once NickServ identification finishes.
 	unjoined net.Conn
-	// Lines sent in a row lately, which spaces out the ones past a burst
+	// Recent line counter and timestamp for flood-protection throttling.
 	sent int
 	last time.Time
 	stop context.CancelFunc
 	done chan struct{}
 }
 
-// One line of the protocol: the tags of IRCv3 it carries, who it is from, what it says to do and what with
+// Parsed IRC protocol line.
 type line struct {
 	tags            map[string]string
 	prefix, command string
 	params          []string
 }
 
-// Reads a line of the protocol apart
+// parse splits a raw IRC protocol line into tags, prefix, command, and parameters.
 func parse(raw string) line {
 	var l line
 	raw = strings.TrimRight(raw, "\r\n")
@@ -121,15 +119,15 @@ func parse(raw string) line {
 	return l
 }
 
-// How the value of a tag is written on a line, and what each mark stands for
+// IRCv3 tag value escape sequences.
 var tagMarks = strings.NewReplacer(`\`, `\\`, ";", `\:`, " ", `\s`, "\r", `\r`, "\n", `\n`)
 
-// The value of a tag as a line carries it
+// escaped encodes an IRCv3 tag value.
 func escaped(value string) string {
 	return tagMarks.Replace(value)
 }
 
-// The value of a tag as it was before a line carried it
+// unescaped decodes an IRCv3 tag value.
 func unescaped(value string) string {
 	var out strings.Builder
 	for i := 0; i < len(value); i++ {
@@ -154,14 +152,13 @@ func unescaped(value string) string {
 	return out.String()
 }
 
-// The nick a line is from, and the rest of who sent it
+// who splits the line prefix into nickname and user@host mask.
 func (l line) who() (nick, mask string) {
 	nick, mask, _ = strings.Cut(l.prefix, "!")
 	return nick, mask
 }
 
-// The nick tried once the network said the one tried before is taken: the nick asked for with an underscore after it, then with a
-// number after that which grows with each try
+// another generates an alternate nickname when the requested one is already in use.
 func another(asked, taken string) string {
 	if taken == asked {
 		return asked + "_"
@@ -174,12 +171,12 @@ func another(asked, taken string) string {
 	return asked + "_1"
 }
 
-// Whether a chat of IRC is a channel rather than a nick
+// channel reports whether id begins with an IRC channel prefix.
 func channel(id string) bool {
 	return id != "" && strings.ContainsAny(id[:1], "#&!+")
 }
 
-// Signs the nick in on the server and joins its channels, then keeps the connection: opened again after a wait each time it falls
+// connect dials the IRC server, completes registration, and starts the reconnect loop.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	c := &client{link: link, done: make(chan struct{})}
 	conn, reader, err := c.dial(ctx)
@@ -207,7 +204,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			for {
 				failed++
 				wait := wire.Backoff(failed, time.Minute)
-				link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The connection to the IRC server fell")
+				link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("IRC connection lost")
 				if !wire.Sleep(running, wait) {
 					return
 				}
@@ -220,8 +217,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return c, nil
 }
 
-// Opens a connection to the server and signs the nick in: the tags of IRCv3 asked for, its passwords given, a nick that is taken tried
-// again as another, and once the server said welcome NickServ told who the nick is and the channels of the profile joined
+// dial connects to the IRC server, negotiates capabilities, authenticates, and initiates channel joins.
 func (c *client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	cfg := c.link.Config
 	host := strings.TrimSpace(cfg.GetString(ircconfig.Server))
@@ -236,7 +232,7 @@ func (c *client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 		conn, err = httpx.Dialing(dialer)(ctx, "tcp", address)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("The IRC server at %s can't be reached: %w. Check Server and Port in /settings irc.", address, err)
+		return nil, nil, fmt.Errorf("Unable to connect to IRC server at %s: %w. Check Server and Port in /settings irc.", address, err)
 	}
 	asked := strings.TrimSpace(cfg.GetString(ircconfig.Nickname))
 	nick := asked
@@ -248,7 +244,7 @@ func (c *client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	if password := cfg.GetString(ircconfig.ServerPassword); password != "" {
 		write("PASS " + password)
 	}
-	// A server that knows no tags says so, or says nothing, and signs the nick in all the same
+	// Request message-tags if supported; servers without CAP support still proceed with NICK/USER.
 	write("CAP REQ :message-tags")
 	write("NICK " + nick)
 	if err := write("USER " + nick + " 0 * :icebath"); err != nil {
@@ -262,7 +258,7 @@ func (c *client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 		raw, err := reader.ReadString('\n')
 		if err != nil {
 			conn.Close()
-			return nil, nil, fmt.Errorf("The IRC server at %s did not let the nick in: %w.", address, err)
+			return nil, nil, fmt.Errorf("IRC server at %s closed during registration: %w.", address, err)
 		}
 		switch l := parse(raw); l.command {
 		case "PING":
@@ -277,7 +273,7 @@ func (c *client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 			write("NICK " + nick)
 		case "464", "465", "ERROR":
 			conn.Close()
-			return nil, nil, fmt.Errorf("The IRC server at %s refused the nick: %s. Check Nick and Server password in /settings irc.",
+			return nil, nil, fmt.Errorf("IRC server at %s rejected registration: %s. Check Nick and Server password in /settings irc.",
 				address, strings.Join(l.params, " "))
 		case "001":
 			if len(l.params) > 0 && l.params[0] != "" {
@@ -297,7 +293,7 @@ func (c *client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	}
 }
 
-// Joins the channels of the profile on the connection, once, while it is still the one in use
+// join joins all configured channels once for the active connection.
 func (c *client) join(conn net.Conn) {
 	c.mu.Lock()
 	if c.unjoined != conn || c.conn != conn {
@@ -307,7 +303,7 @@ func (c *client) join(conn net.Conn) {
 	c.unjoined = nil
 	c.mu.Unlock()
 	for _, entry := range c.link.Config.GetStringSlice(ircconfig.Channels) {
-		// A list set by a variable comes as one item with commas in it
+		// Env-configured lists arrive as a single comma-separated entry.
 		for _, name := range strings.Split(entry, ",") {
 			if name = strings.TrimSpace(name); name == "" {
 				continue
@@ -320,7 +316,7 @@ func (c *client) join(conn net.Conn) {
 	}
 }
 
-// Reads what the server says until the connection falls, answering its pings and asking it now and then whether it is there
+// listen reads incoming IRC lines until the connection closes, answering pings and dispatching messages.
 func (c *client) listen(ctx context.Context, conn net.Conn, reader *bufio.Reader) error {
 	asking := time.NewTicker(pingGap)
 	defer asking.Stop()
@@ -347,14 +343,14 @@ func (c *client) listen(ctx context.Context, conn net.Conn, reader *bufio.Reader
 		case "PING":
 			c.write("PONG :" + strings.Join(l.params, " "))
 		case "NICK":
-			// The network may give the nick another name, which is the one people call from then on
+			// Track server-initiated nickname changes.
 			if nick, _ := l.who(); len(l.params) > 0 && nick == c.name() {
 				c.mu.Lock()
 				c.nick = l.params[0]
 				c.mu.Unlock()
 			}
 		case "900":
-			// NickServ knows the nick now, so a channel that lets in only known nicks lets it in
+			// NickServ login confirmed; join channels requiring registered nicks.
 			c.join(conn)
 		case "NOTICE":
 			if nick, _ := l.who(); strings.EqualFold(nick, "NickServ") {
@@ -370,14 +366,14 @@ func (c *client) listen(ctx context.Context, conn net.Conn, reader *bufio.Reader
 	}
 }
 
-// The nick the network knows the profile by now
+// name returns the client's current nickname.
 func (c *client) name() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.nick
 }
 
-// Writes one line to the server, ErrOffline while no connection is open
+// write sends one raw IRC line to the server, returning ErrOffline when disconnected.
 func (c *client) write(text string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -389,8 +385,7 @@ func (c *client) write(text string) error {
 	return err
 }
 
-// Hands something said in a channel or to the nick to the host, by the id the server gave it where it gives ids. A message that starts
-// with the nick, or names it, calls the profile
+// arrived parses an incoming PRIVMSG and forwards it to the gateway link.
 func (c *client) arrived(l line) {
 	if len(l.params) < 2 {
 		return
@@ -401,7 +396,7 @@ func (c *client) arrived(l line) {
 	if nick == "" || strings.EqualFold(nick, self) {
 		return
 	}
-	// What a user does rather than says comes wrapped as an action, and anything else wrapped so is no message
+	// Convert CTCP ACTION to "* nick action" and ignore other CTCP requests.
 	if strings.HasPrefix(text, "\x01") {
 		action, ok := strings.CutPrefix(strings.Trim(text, "\x01"), "ACTION ")
 		if !ok {
@@ -432,13 +427,13 @@ func (c *client) arrived(l line) {
 	c.link.Receive(out)
 }
 
-// The nick by the network it is on, as one nick is another user's on another network
+// Identity returns the bot's network-scoped IRC identity.
 func (c *client) Identity() gateway.Person {
 	nick := c.name()
 	return gateway.Person{ID: nick + "@" + strings.ToLower(strings.TrimSpace(c.link.Config.GetString(ircconfig.Server))), Name: nick, Bot: true}
 }
 
-// What IRC tells of a chat: a channel by its name, otherwise the user of the nick
+// Describe builds a gateway.Chat for an IRC channel or direct-message nickname.
 func (c *client) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	if channel(id) {
 		return gateway.Chat{ID: strings.ToLower(id), Kind: gateway.Channel, Title: id}, nil
@@ -446,8 +441,7 @@ func (c *client) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return gateway.Chat{ID: id, Kind: gateway.Direct, Title: id}, nil
 }
 
-// Hands a reaction someone set on a message, or took off it, to the host: a tag message of IRCv3 that names the message by its id,
-// in a channel or to the nick
+// reacted forwards an IRCv3 draft reaction TAGMSG to the gateway link.
 func (c *client) reacted(l line) {
 	nick, mask := l.who()
 	target := l.tags["+draft/reply"]
@@ -472,29 +466,28 @@ func (c *client) reacted(l line) {
 	c.link.Receive(gateway.Message{Chat: chat, From: from, Reaction: &gateway.Reaction{Message: target, Emoji: emoji, Removed: removed}})
 }
 
-// Marks a message with an emoji, as the clients that know the reactions of IRCv3 show it
+// React sends an IRCv3 +draft/react TAGMSG for a message.
 func (c *client) React(_ context.Context, chat gateway.Chat, id, emoji string) error {
 	return c.mark(chat, id, "+draft/react", emoji)
 }
 
-// Takes the mark of an emoji off a message, where the clients know how
+// Unreact sends an IRCv3 +draft/unreact TAGMSG for a message.
 func (c *client) Unreact(_ context.Context, chat gateway.Chat, id, emoji string) error {
 	return c.mark(chat, id, "+draft/unreact", emoji)
 }
 
-// Sends the tag of a reaction to the message of the id, which rides on the tags of IRCv3 alone
+// mark sends an IRCv3 reaction TAGMSG if message-tags are supported.
 func (c *client) mark(chat gateway.Chat, id, tag, emoji string) error {
 	c.mu.Lock()
 	tagged := c.tagged
 	c.mu.Unlock()
 	if !tagged || id == "" {
-		return errors.New("The IRC server does not support reactions because its messages have no ids.")
+		return errors.New("This IRC server does not support message reactions (IRCv3 message-tags missing).")
 	}
 	return c.write("@+draft/reply=" + escaped(id) + ";" + tag + "=" + escaped(emoji) + " TAGMSG " + chat.ID)
 }
 
-// Parts of a line that each fit the bytes one message carries, cut at spaces where there are any and never inside a character, one
-// character a part where the limit holds less
+// wrapped splits text into UTF-8-safe chunks of at most limit bytes, preferring word boundaries.
 func wrapped(text string, limit int) []string {
 	var out []string
 	for len(text) > limit {
@@ -517,15 +510,14 @@ func wrapped(text string, limit int) []string {
 	return out
 }
 
-// Says the message in the channel or to the user, each line of it a message of its own within the length the profile sets and what
-// a line to the chat leaves room for, the lines past the first few spaced out so the network does not take the nick for a flood
+// Send wraps and transmits outgoing text line by line, applying flood-protection pacing after the initial burst.
 func (c *client) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	if len(out.Files) > 0 && out.Text == "" {
-		return gateway.Sent{}, gateway.Refuse(errors.New("IRC does not support files."))
+		return gateway.Sent{}, gateway.Refuse(errors.New("IRC does not support file attachments."))
 	}
 	target := place.ID
 	if strings.ContainsAny(target, " \r\n,") || target == "" {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not an IRC channel or nick.", target))
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("Invalid IRC target %q.", target))
 	}
 	limit := c.link.Config.GetInt(ircconfig.LineLength)
 	if limit <= 0 {
@@ -553,7 +545,7 @@ func (c *client) Send(ctx context.Context, place gateway.Chat, out gateway.Outgo
 	return gateway.Sent{}, nil
 }
 
-// Leaves the network
+// Close sends QUIT and shuts down the IRC connection.
 func (c *client) Close() error {
 	c.write("QUIT :icebath is leaving")
 	c.stop()

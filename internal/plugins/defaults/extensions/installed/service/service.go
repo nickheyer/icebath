@@ -1,7 +1,6 @@
-// Package service offers the voices, recognizers and wake engines that a profile's extension code registers. The settings list them
-// while they are read, so listing does not start an extension: the host starts the current profile's extensions when it starts, and a
-// session starts its profile's extensions. A streaming voice sends its speech in pieces while it makes them, and a live recognizer
-// receives the speech while it is spoken, each over polls that a WebAssembly module handles the same way a program does.
+// Package service registers voices, recognizers, and wake engines provided by profile extensions.
+// Listing settings inspects running extensions without starting stopped extensions.
+// Streaming voices and live recognizers communicate over polling RPCs supported by both program and WebAssembly extensions.
 package service
 
 import (
@@ -26,15 +25,15 @@ var (
 	wakeKind       = extensions.KindOf(&protocolv1.WakeEngine{})
 )
 
-// frameLimit is the time limit for one frame in an extension's detector before the listener gives up on it.
+// frameLimit is the RPC timeout for processing a single wake-engine audio frame.
 const frameLimit = 2 * time.Second
 
 type services struct {
 	host *extensions.Extensions
-	// speech is the services' registry. Its host reports which voice or recognizer took a name
+	// speech is used to check which voice or recognizer registered a given name.
 	speech *speech.Registry
 	told   measures
-	// listed records when each profile's extensions changed, which makes saved voice pages stale
+	// listed tracks when each profile's extensions changed to invalidate cached voice pages.
 	listed *listings
 }
 
@@ -47,7 +46,7 @@ func Register(registry *speech.Registry, cfg *config.Config, kinds *extensions.R
 	cfg.Register(settings{host: s.host})
 	checks.Register(s)
 	metrics.Register(s.told)
-	// A profile's saved extension voice pages are read again after its extensions changed, such as after a restart
+	// Invalidate cached voice pages when a profile's extensions change.
 	s.host.Listen(s.listed.drop)
 }
 
@@ -64,13 +63,12 @@ func serviceName(name, key string) string {
 	return speech.Normal(cmp.Or(name, key))
 }
 
-// label returns an extension service's log name, which also distinguishes it from a same-named service in another extension.
+// label returns a unique log label combining the service title and extension title.
 func label(title string, e *extensions.Extension) string {
-	return title + " of the extension " + e.Title()
+	return title + " from extension " + e.Title()
 }
 
-// Engines returns the wake engines from the profile's running extensions, which listen where the microphone is. Each counts as installed
-// while the profile has the variables it needs
+// Engines returns wake engines registered by running extensions for the profile.
 func (s services) Engines(cfg *config.Config) []speech.Engine {
 	var out []speech.Engine
 	for _, guest := range s.running(cfg) {
@@ -84,7 +82,7 @@ func (s services) Engines(cfg *config.Config) []speech.Engine {
 func engine(cfg *config.Config, guest *extensions.Guest, item extensions.Item[*protocolv1.WakeEngine]) speech.Engine {
 	spec, title := item.Spec, guest.Extension().Title()
 	name, needs := serviceName(spec.GetName(), item.Key), spec.GetNeeds()
-	return speech.Engine{Name: name, Title: cmp.Or(spec.GetTitle(), name), About: cmp.Or(spec.GetAbout(), "From the extension "+title),
+	return speech.Engine{Name: name, Title: cmp.Or(spec.GetTitle(), name), About: cmp.Or(spec.GetAbout(), "Provided by extension "+title),
 		Open: spec.GetOpen(), Rank: 100, Installed: func(*speech.Speech, map[string]string) bool { return extensions.Unset(cfg, needs) == "" },
 		New: func(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 			profiles := make([]*protocolv1.WakePhrase, 0, len(wake.Profiles))
@@ -98,14 +96,14 @@ func engine(cfg *config.Config, guest *extensions.Guest, item extensions.Item[*p
 				return nil, err
 			}
 			if detector.GetFrameLength() <= 0 {
-				return nil, fmt.Errorf("The wake engine %s from %s has no frame length.", name, title)
+				return nil, fmt.Errorf("Wake engine %s from %s returned an invalid frame length.", name, title)
 			}
 			frame := int(detector.GetFrameLength())
 			return &hotword{guest: guest, key: item.Key, handle: detector.GetHandle(), frame: frame, pcm: make([]byte, 0, 2*frame)}, nil
 		}}
 }
 
-// A wake detector made in an extension, fed each frame through it
+// hotword wraps an extension wake-word detector.
 type hotword struct {
 	guest           *extensions.Guest
 	key, handle     string
@@ -131,7 +129,7 @@ func (h *hotword) Process(frame []int16) (bool, error) {
 	return heard.GetFired(), nil
 }
 
-// The phrase and profile its last fire heard, matched when it named either: a profile heard without its phrase still picks that profile
+// LastMatch returns the phrase and profile from the last detection, succeeding if either is non-empty.
 func (h *hotword) LastMatch() (string, string, bool) {
 	return h.phrase, h.profile, h.phrase != "" || h.profile != ""
 }
@@ -150,21 +148,19 @@ func (s services) Checks(*config.Config) []doctor.Check {
 		Run: s.check}}
 }
 
-// check finds the voices and recognizers from the profile's running extensions that the profile can't fully use: one with a name that an
-// earlier voice or recognizer already has, which is left out, and one with a name that can't be part of a setting's key, so the user
-// can't pick its voice, model or language.
+// check reports extension voices and recognizers that conflict with an existing name or use invalid setting key characters.
 func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := s.speech.Host()
 	var out []doctor.Finding
 	taken := func(noun, name, title string, e *extensions.Extension, other string) {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + noun + " " + title + " of the extension " + e.Title() +
-			" is left out: " + other + " has the name " + name, Key: e.Name + "/" + noun + "/" + name,
-			Fix: "Turn off the other in /extensions, or ask whoever wrote " + e.Title() + " to rename the " + noun + "."})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Extension " + e.Title() + " " + noun + " " + title +
+			" was skipped because " + other + " already uses name " + name, Key: e.Name + "/" + noun + "/" + name,
+			Fix: "Disable the conflicting extension in /extensions, or ask the " + e.Title() + " author to rename the " + noun + "."})
 	}
 	unpicked := func(noun, name, title string, e *extensions.Extension) {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Settings for the " + noun + " " + title + " from the extension " + e.Title() +
-			" are unavailable: its name " + name + " can't be part of a setting's key", Key: e.Name + "/" + noun + "/" + name,
-			Fix: "Ask whoever wrote " + e.Title() + " to rename the " + noun + " with lower case letters, digits, - and _."})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Settings for " + noun + " " + title + " from extension " + e.Title() +
+			" are unavailable because name " + name + " contains invalid setting key characters", Key: e.Name + "/" + noun + "/" + name,
+			Fix: "Ask the " + e.Title() + " author to rename the " + noun + " using lowercase letters, digits, -, and _."})
 	}
 	for _, guest := range s.running(cfg) {
 		e := guest.Extension()

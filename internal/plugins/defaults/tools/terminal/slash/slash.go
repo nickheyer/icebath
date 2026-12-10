@@ -19,9 +19,9 @@ import (
 
 type commands struct {
 	host *terminal.Terminal
-	// Tools of every plugin, whose background work of a session /stop ends with its processes
+	// Registered tools with background tasks that /stop terminates alongside processes.
 	tools *tools.Registry
-	// Session stores, whose titles name the sessions /processes lists the processes under
+	// Session stores used to resolve session titles in /processes output.
 	stores *sessions.Registry
 }
 
@@ -36,25 +36,21 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// What /processes takes, said when it is given something else
-var errUsage = errors.New("/processes takes an id to show its output, or kill and an id, such as /processes kill proc_ab12cd.")
+// Usage error returned for invalid /processes arguments.
+var errUsage = errors.New("/processes accepts a process ID to view output, or 'kill <id>' (e.g., /processes kill proc_ab12cd).")
 
-// Which processes a /processes may reach: those of the profile of the session it was typed in, and of that session alone unless the
-// person at this computer typed it
+// reach scopes /processes visibility to the active profile, and to the current session for non-local surfaces.
 type reach struct {
 	cfg     *config.Config
 	session string
 }
 
-// Whether the process is one the command may see
+// sees reports whether view is within the caller's scope.
 func (r reach) sees(view terminal.View) bool {
 	return view.Profile == r.cfg.Profile() && (r.session == "" || view.Session == r.session)
 }
 
-// Lists every background process of the session's profile under the title of its session, this session's first, shows one's output, or
-// kills one, in whichever session of the profile it runs: what the processes screen of the app does, by the same rules. That is for the
-// person at this computer. Typed in a session of any other origin, such as one a chat app, a schedule or another program started, it
-// lists, shows and kills the processes of that session alone. A session never reaches the processes of another profile
+// processes lists, inspects, or kills background processes within the caller's profile or session scope.
 func (c commands) processes(ctx context.Context, call *slash.Call) (string, error) {
 	r := reach{cfg: call.Config}
 	if !c.own(ctx, r.cfg, call.SessionID) {
@@ -71,13 +67,10 @@ func (c commands) processes(ctx context.Context, call *slash.Call) (string, erro
 	return "", errUsage
 }
 
-// Surfaces a user works in at this computer: the app, the icebath chat command at a shell, with one question or many, and a code
-// editor, which shows the sessions it follows. A session a subagent, a schedule, a chat app or a program that names a surface of its own has now is none of
-// them
+// here lists interactive local surfaces where users have profile-wide process visibility.
 var here = map[string]bool{"": true, "tui": true, "cli": true, "oneshot": true, "local": true, "desktop": true, "acp": true}
 
-// Whether the session is one of the profile that the user at this computer works in, who may see and kill the processes of every
-// session of the profile. false for one that can't be read
+// own reports whether session belongs to cfg's profile and originated from a local interactive surface.
 func (c commands) own(ctx context.Context, cfg *config.Config, session string) bool {
 	store, err := c.stores.Of(cfg)
 	if err != nil {
@@ -87,8 +80,7 @@ func (c commands) own(ctx context.Context, cfg *config.Config, session string) b
 	return err == nil && found.GetProfile() == cfg.Profile() && here[sessions.Surface(found)]
 }
 
-// The process of the id, or the one whose id starts with it as the processes screen reads a short one, a bare tail standing for proc_ and
-// that tail, among those the command may see: any of the profile for the user at this computer, otherwise one of the session alone
+// find looks up a visible process by full ID, proc_ prefix, or 4+ character short suffix.
 func (c commands) find(id string, r reach) (terminal.View, bool) {
 	id = strings.TrimSpace(id)
 	query := id
@@ -116,7 +108,7 @@ func (c commands) list(ctx context.Context, session string, r reach) string {
 	if len(views) == 0 {
 		return "No background processes."
 	}
-	// This session first, then the others in the order of their first process
+	// Order the current session first, followed by other sessions in appearance order.
 	var ids []string
 	for _, view := range views {
 		if !slices.Contains(ids, view.Session) {
@@ -140,11 +132,11 @@ func (c commands) list(ctx context.Context, session string, r reach) string {
 			}
 		}
 	}
-	out.WriteString("\n/processes and an id shows the output of one, and /processes kill and an id kills it.")
+	out.WriteString("\nRun /processes <id> to view output, or /processes kill <id> to stop a process.")
 	return out.String()
 }
 
-// Processes in the order a user looks for them: running ones first, the longest running first, then those that ended, the latest first
+// order sorts running processes oldest-first, followed by exited processes newest-first.
 func order(views []terminal.View) []terminal.View {
 	views = slices.Clone(views)
 	slices.SortStableFunc(views, func(a, b terminal.View) int {
@@ -162,7 +154,7 @@ func order(views []terminal.View) []terminal.View {
 	return views
 }
 
-// Titles of the sessions by id, read from the store the settings of the profile name. One it cannot read has none
+// titles fetches session titles by ID from the profile's session store.
 func (c commands) titles(ctx context.Context, cfg *config.Config, ids []string) map[string]string {
 	titles := map[string]string{}
 	store, err := c.stores.Of(cfg)
@@ -180,7 +172,7 @@ func (c commands) titles(ctx context.Context, cfg *config.Config, ids []string) 
 	return titles
 }
 
-// Heading of the processes of a session: its title, or what stands for a session that has none
+// heading returns the display heading for a session ID.
 func heading(id string, titles map[string]string) string {
 	switch {
 	case id == "":
@@ -188,11 +180,11 @@ func heading(id string, titles map[string]string) string {
 	case titles[id] != "":
 		return titles[id]
 	}
-	// A session with no title is named by its id
+	// Fall back to the session ID when no title is set.
 	return id
 }
 
-// How the process stands: running and for how long, or how it ended and how long ago
+// state formats a process's running duration or exit reason and elapsed time.
 func state(view terminal.View) string {
 	if view.Status == "running" {
 		return "Running for " + strs.Rounded(time.Since(view.Started))
@@ -211,9 +203,9 @@ func state(view terminal.View) string {
 	return "Ended " + ago
 }
 
-// Sentence saying no process has the id
+// absent returns a not-found error for a process ID.
 func absent(id string) error {
-	return fmt.Errorf("There is no background process %s.", id)
+	return fmt.Errorf("Background process %s not found.", id)
 }
 
 func (c commands) read(id string, r reach) (string, error) {
@@ -228,7 +220,7 @@ func (c commands) read(id string, r reach) (string, error) {
 	return head + "\n\n```\n" + strings.TrimRight(view.Tail, "\n") + "\n```", nil
 }
 
-// Kills the process the command may see, in whichever session of the profile it runs, by the same call as the processes screen of the app
+// kill terminates a visible background process.
 func (c commands) kill(ctx context.Context, id string, r reach) (string, error) {
 	view, ok := c.find(id, r)
 	if !ok {
@@ -243,26 +235,26 @@ func (c commands) kill(ctx context.Context, id string, r reach) (string, error) 
 	case "not_found":
 		return "", absent(view.ID)
 	}
-	return "", fmt.Errorf("Could not kill %s. %s", view.ID, strs.Full(cmp.Or(report.Error, "The reason is not known.")))
+	return "", fmt.Errorf("Failed to kill %s: %s", view.ID, strs.Full(cmp.Or(report.Error, "Unknown reason.")))
 }
 
-// Kills every running background process of the session and ends the background work its tools keep, such as running subagents
+// stop kills all running background processes and cancels active tool tasks (such as subagents) for the session.
 func (c commands) stop(ctx context.Context, call *slash.Call) (string, error) {
 	killed := c.host.Jobs.KillAll(ctx, call.SessionID, "process.stop", false)
 	ended := c.tools.Stop(call.SessionID)
-	var said []string
+	var notes []string
 	if killed > 0 {
-		said = append(said, "Stopped "+strs.Count(killed, "background process")+".")
+		notes = append(notes, "Stopped "+strs.Count(killed, "background process")+".")
 	}
 	switch ended {
 	case 0:
 	case 1:
-		said = append(said, "Stopped 1 subagent, and what it did so far still comes back.")
+		notes = append(notes, "Stopped 1 subagent; partial results will still be returned.")
 	default:
-		said = append(said, "Stopped "+strs.Count(ended, "subagent")+", and what they did so far still comes back.")
+		notes = append(notes, "Stopped "+strs.Count(ended, "subagent")+"; partial results will still be returned.")
 	}
-	if len(said) == 0 {
+	if len(notes) == 0 {
 		return "Nothing was running in this session.", nil
 	}
-	return strings.Join(said, " "), nil
+	return strings.Join(notes, " "), nil
 }

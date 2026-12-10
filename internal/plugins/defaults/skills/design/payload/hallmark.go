@@ -7,26 +7,26 @@ import (
 	"strings"
 )
 
-// Folder of Nutlope's Hallmark skill among the projects, and of the project's manifest for Claude Code
+// Embedded paths for Hallmark skill, Hallmark manifest, and EGM manifest.
 const (
 	HallmarkSkill    = "hallmark/skills/hallmark"
 	hallmarkManifest = "hallmark/.claude-plugin/plugin.json"
 	egmManifest      = EGM + "/plugin.json"
 )
 
-// Node scripts Hallmark ships beside its skill that icebath runs, each the name of its file without .mjs
+// HallmarkScripts lists Node script names shipped with Hallmark.
 var HallmarkScripts = []string{"capture", "imagegen", "install", "install-hook", "lint-hook", "picture", "refcheck", "sloplint",
 	"sloplint-render", "theme"}
 
-// Path below the projects of one of Hallmark's scripts. An error for a script it does not ship
+// HallmarkScript returns the embedded path for a named Hallmark script.
 func HallmarkScript(name string) (string, error) {
 	if !slices.Contains(HallmarkScripts, name) {
-		return "", fmt.Errorf("Hallmark does not ship a script named %s.", name)
+		return "", fmt.Errorf("Hallmark has no script named %s.", name)
 	}
 	return HallmarkSkill + "/scripts/" + name + ".mjs", nil
 }
 
-// Theme briefs of Hallmark, below the projects, which /hallmark-install checks
+// HallmarkThemes returns sorted theme brief paths checked by /hallmark-install.
 func HallmarkThemes() []string {
 	var out []string
 	for _, rel := range Under(HallmarkSkill + "/references/themes") {
@@ -37,7 +37,7 @@ func HallmarkThemes() []string {
 	return out
 }
 
-// Manifest of a project read from its file
+// manifest loads and decodes a plugin manifest file.
 func manifest(rel string) (Manifest, error) {
 	var m Manifest
 	data, err := File(rel)
@@ -45,17 +45,17 @@ func manifest(rel string) (Manifest, error) {
 		return m, err
 	}
 	if err := json.Unmarshal(data, &m); err != nil {
-		return m, fmt.Errorf("The manifest %s does not read: %w", rel, err)
+		return m, fmt.Errorf("failed to parse manifest %s: %w", rel, err)
 	}
 	return m, nil
 }
 
-// Hallmark's name, version, licence and home, as its manifest for Claude Code gives them
+// Hallmark returns the Hallmark plugin manifest.
 func Hallmark() (Manifest, error) {
 	return manifest(hallmarkManifest)
 }
 
-// The Elephant-Goldfish Model's name, version, licence and home, as its manifest gives them
+// Goldfish returns the EGM plugin manifest.
 func Goldfish() (Manifest, error) {
 	return manifest(egmManifest)
 }

@@ -7,10 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
 )
 
-// Shortest the weather is asked again: two questions a refresh stay far under Open-Meteo's 600 a minute and 10,000 a day
+// WeatherFloor is the minimum refresh interval for weather; two requests per refresh stay well under Open-Meteo's 600/min and 10,000/day limits.
 const WeatherFloor = 5 * time.Minute
 
-// The sources of the ticker as Ticker sources offers them, in the order they are asked unless it names another
+// sources returns the ticker price sources in default priority order.
 func sources() []config.Option {
 	var out []config.Option
 	for _, source := range feeds.Sources {
@@ -19,7 +19,7 @@ func sources() []config.Option {
 	return out
 }
 
-// sourceNames returns every ticker source's name, in the order they are asked.
+// sourceNames returns ticker source names in default priority order.
 func sourceNames() []string {
 	var out []string
 	for _, source := range feeds.Sources {
@@ -28,12 +28,11 @@ func sourceNames() []string {
 	return out
 }
 
-// Variable each source's key is read from where none is written
+// keyVariables maps source names to environment variable fallbacks for API keys.
 var keyVariables = map[string]string{feeds.SourceTwelveData: "TWELVE_DATA_API_KEY", feeds.SourceFinnhub: "FINNHUB_API_KEY",
 	feeds.SourceAlphaVantage: "ALPHA_VANTAGE_API_KEY"}
 
-// Each source's own setting: the key of one that needs it, said as needed until one is set with where to get one free and what its terms
-// say. The switch of one whose terms forbid programs, off, which asks before it is turned on with the words of its terms
+// perSource builds per-source API key settings and opt-in toggles for restricted sources.
 func perSource() []config.Setting {
 	var out []config.Setting
 	for _, source := range feeds.Sources {
@@ -41,14 +40,14 @@ func perSource() []config.Setting {
 		case source.KeyAt != "":
 			out = append(out, config.Setting{Key: SourceKey(source.Name), Title: source.Title + " key", Secret: true, Default: "",
 				About: "Your API key for " + source.Title + ", used for stock prices.", Empty: true,
-				Help: "Free at " + source.KeyAt + ". The terms say " + `"` + source.Terms.Quoted + `".`,
+				Help: "Free at " + source.KeyAt + `. Terms: "` + source.Terms.Quoted + `".`,
 				Env:  []string{keyVariables[source.Name]}})
 		case !source.Terms.Allowed:
 			out = append(out, config.Setting{Key: SourceOn(source.Name), Title: source.Title, Default: false, Advanced: true,
-				About: "Query " + source.Title + ", whose terms prohibit automated data collection.",
-				Help:  `The terms say: "` + source.Terms.Quoted + `".`,
-				Consent: source.Title + `'s terms forbid this: "` + source.Terms.Quoted + `", at ` + source.Terms.At + ". Ask " +
-					source.Title + " all the same, in your name?"})
+				About: "Query " + source.Title + " despite terms prohibiting automated collection.",
+				Help:  `Terms: "` + source.Terms.Quoted + `".`,
+				Consent: source.Title + ` terms prohibit automated access ("` + source.Terms.Quoted + `", ` + source.Terms.At + "). Query " +
+					source.Title + " anyway?"})
 		}
 	}
 	return out

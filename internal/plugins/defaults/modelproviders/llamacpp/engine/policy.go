@@ -6,34 +6,34 @@ import (
 	"strings"
 )
 
-// The window every model is given at the least, and the one a model aims for once it fits
+// Minimum and target context windows for local models.
 const (
 	Floor  = 64 * 1024
 	Target = 144 * 1024
 )
 
 const (
-	// Each rung of windows past the floor is half as large again as the one below it
+	// Growth factor between context ladder rungs.
 	rungGrowth = 1.5
-	// Share of the window a session fills before its model is given the next rung
+	// Context fill fraction that triggers automatic window expansion.
 	growAt = 0.85
-	// Share of the graphics' memory the cache may take while the weights spill to the computer's memory
+	// Max GPU memory fraction allowed for KV cache when weights spill to system RAM.
 	earlyCost = 0.15
-	// Tokens a second below which a window grows no more and the session is compressed instead
+	// Minimum decode speed (tok/s) required for automatic context growth.
 	speedFloor = 6.0
-	// Bytes the runtime itself holds beside a model
+	// Fixed runtime memory overhead reserved alongside a model.
 	Overhead = int64(1.5 * (1 << 30))
-	// Microbatch of a model that drafts tokens of its own, and of one that reads prompts in large batches
+	// Microbatch sizes for self-drafting and standard prefill postures.
 	draftUbatch   = 512
 	prefillUbatch = 2048
-	// Override moving the experts' weights to the computer's memory, and the one moving the feed forward weights of recurrent blocks
+	// Tensor override patterns for offloading MoE experts or recurrent FFN weights to CPU.
 	expertSpill    = `blk\.\d+\.ffn_.*_exps\.weight=CPU`
 	recurrentSpill = `blk\.(%s)\.ffn_.*\.weight=CPU`
-	// Tokens drafted ahead of the model, by heads of its own or by a draft model
+	// Maximum speculative draft tokens per step.
 	DraftDepth = 3
 )
 
-// Windows from the floor up, each half as large again, the trained window last
+// Ladder generates context window steps from Floor up to trained using rungGrowth.
 func Ladder(trained int) []int {
 	var rungs []int
 	for step := float64(Floor); step < float64(trained); step *= rungGrowth {
@@ -42,8 +42,7 @@ func Ladder(trained int) []int {
 	return append(rungs, trained)
 }
 
-// The window a model is launched with, the bytes of its weights that spill to the computer's memory, and whether its cache stays on the
-// graphics
+// Decision records the chosen context window, spilled bytes, GPU cache placement, and rationale.
 type Decision struct {
 	Window int
 	Spill  int64
@@ -55,19 +54,17 @@ func (d *Decision) Spilled() bool {
 	return d.Spill > 0
 }
 
-// The window a model is launched with or why it is refused, the posture it reads prompts at, the overhead it was priced with and the
-// profile it priced
+// Plan stores a launch Decision or Refusal alongside posture, overhead, and profile.
 type Plan struct {
 	Decision *Decision
 	Refusal  *Refusal
-	// Read prompts in large batches beside drafting tokens of its own
+	// Use large prefill batches alongside self-drafting.
 	Prefill  bool
 	Overhead int64
 	Profile  Profile
 }
 
-// Launch window as the largest rung that leaves no weights spilled, otherwise the floor with the cache held to a share of the graphics'
-// memory
+// initial selects the largest context rung fitting entirely on GPU, or Floor (with bounded KV cache) if weights spill to RAM.
 func initial(p Profile, b Budget, flash bool, overhead int64) (*Decision, *Refusal) {
 	if refusal := Physics(p, b, Floor, flash, overhead); refusal != nil {
 		return nil, refusal
@@ -88,7 +85,7 @@ func initial(p Profile, b Budget, flash bool, overhead int64) (*Decision, *Refus
 	var window int
 	var reason string
 	if found && best >= min(Floor, native) {
-		window, reason = best, fmt.Sprintf("the largest window that fits on the graphics, %dK", best/1024)
+		window, reason = best, fmt.Sprintf("largest window fitting on GPU (%dK)", best/1024)
 	} else {
 		limit := int64(float64(b.Usable) * earlyCost)
 		window = min(Floor, native)
@@ -101,13 +98,13 @@ func initial(p Profile, b Budget, flash bool, overhead int64) (*Decision, *Refus
 			}
 			window = rung
 		}
-		reason = fmt.Sprintf("the floor of %dK, with weights spilled to the computer's memory", window/1024)
+		reason = fmt.Sprintf("minimum %dK window with weights spilled to RAM", window/1024)
 	}
 	return &Decision{Window: window, Reason: reason, Spill: max(0, need(window)-b.Usable),
 		OnGPU: ContextBytes(p, window, flash)+overhead <= b.Usable}, nil
 }
 
-// Profile at one posture: the compute buffers of the window scaled by the microbatch and the contexts it keeps
+// posture adjusts p's compute buffer rate for the active microbatch and context count.
 func posture(p Profile, drafts, prefill bool) Profile {
 	ubatch := int64(draftUbatch)
 	if prefill || !drafts {
@@ -121,7 +118,7 @@ func posture(p Profile, drafts, prefill bool) Profile {
 	return p
 }
 
-// Bytes of the logits buffer on the graphics at the posture, from the vocabulary
+// logits returns GPU logits buffer size in bytes for the vocabulary and posture.
 func logits(vocab int64, drafts, prefill bool) int64 {
 	v := max(0, vocab)
 	switch {
@@ -133,8 +130,7 @@ func logits(vocab int64, drafts, prefill bool) int64 {
 	return 2048 * v * 4
 }
 
-// Window first, then the posture prompts are read at, both priced at the window. A window asked for, such as one a session grew to or the
-// settings give, taken where the computer holds it
+// PlanLaunch chooses the launch window and batch posture for p, honoring asked when it fits.
 func PlanLaunch(p Profile, b Budget, drafts bool, fixed int64, asked int) Plan {
 	if drafts && p.Scale == 1.0 {
 		p.Scale = 1.2
@@ -153,7 +149,7 @@ func PlanLaunch(p Profile, b Budget, drafts bool, fixed int64, asked int) Plan {
 			if target > decision.Window && Physics(at, b, target, true, overhead) == nil {
 				need := Footprint(at, target, true, overhead)
 				decision = &Decision{Window: target, Spill: max(0, need-b.Usable), OnGPU: ContextBytes(at, target, true)+overhead <= b.Usable,
-					Reason: fmt.Sprintf("the window asked for, %dK", target/1024)}
+					Reason: fmt.Sprintf("requested %dK window", target/1024)}
 			}
 		}
 		return Plan{Decision: decision, Refusal: refusal, Prefill: prefill, Overhead: overhead, Profile: at}
@@ -181,7 +177,7 @@ func PlanLaunch(p Profile, b Budget, drafts bool, fixed int64, asked int) Plan {
 	return lean
 }
 
-// A plan that leaves no weights spilled, narrowed to the window the memory free now holds beside other programs, never below the floor
+// FitFree narrows a GPU-resident plan to fit currently free GPU memory without spilling.
 func FitFree(plan Plan, p Profile, live Budget, drafts bool, fixed int64) Plan {
 	if plan.Decision == nil || plan.Decision.Spilled() {
 		return plan
@@ -192,7 +188,7 @@ func FitFree(plan Plan, p Profile, live Budget, drafts bool, fixed int64) Plan {
 			return plan
 		}
 		narrowed := *now.Decision
-		narrowed.Reason = fmt.Sprintf("%dK, which fits beside the graphics memory other programs hold", now.Decision.Window/1024)
+		narrowed.Reason = fmt.Sprintf("%dK fitting within free GPU memory", now.Decision.Window/1024)
 		now.Decision = &narrowed
 		return now
 	}
@@ -203,36 +199,35 @@ func FitFree(plan Plan, p Profile, live Budget, drafts bool, fixed int64) Plan {
 	if plan.Decision.Window <= floor {
 		return plan
 	}
-	plan.Decision = &Decision{Window: floor, OnGPU: true, Reason: fmt.Sprintf("the floor of %dK, as other programs hold most of the graphics "+
-		"memory", floor/1024)}
+	plan.Decision = &Decision{Window: floor, OnGPU: true, Reason: fmt.Sprintf("minimum %dK window due to GPU memory used by other programs",
+		floor/1024)}
 	return plan
 }
 
-// What the end of a request decides of a model's window: grow it to the next rung, hold it, or leave the session to its compression
+// Growth describes whether and why a loaded model's context window should expand.
 type Growth struct {
 	Grow   bool
 	Next   int
 	Reason string
 }
 
-// Whether a session of the tokens on a model at the window grows it: past the share it grows at, below its trained window, the server
-// idle, its speed above the floor where measured, and the next rung within the computer's memory
+// DecideGrowth checks whether a model should expand its context window to the next rung.
 func DecideGrowth(p Profile, b Budget, window, tokens int, speed float64, idle, flash bool) Growth {
 	if float64(tokens) < float64(window)*growAt {
-		return Growth{Reason: "the session fills less of the window than it grows at"}
+		return Growth{Reason: "usage below growth threshold"}
 	}
 	native := p.Trained
 	if native == 0 {
 		native = window
 	}
 	if window >= native {
-		return Growth{Reason: "the model is at the window it was trained for"}
+		return Growth{Reason: "already at native context length"}
 	}
 	if !idle {
-		return Growth{Reason: "the server is busy, so the window grows once it is idle"}
+		return Growth{Reason: "server busy, deferring growth until idle"}
 	}
 	if speed > 0 && speed < speedFloor {
-		return Growth{Reason: fmt.Sprintf("the model writes %.1f tokens a second, below the %.0f a larger window keeps", speed, speedFloor)}
+		return Growth{Reason: fmt.Sprintf("decode speed %.1f tok/s is below %.0f tok/s growth floor", speed, speedFloor)}
 	}
 	next := native
 	for _, rung := range Ladder(native) {
@@ -242,12 +237,12 @@ func DecideGrowth(p Profile, b Budget, window, tokens int, speed float64, idle, 
 		}
 	}
 	if p.Weights+ContextBytes(p, next, flash) > b.Usable+b.RAM {
-		return Growth{Reason: "the next window does not fit this computer"}
+		return Growth{Reason: "next context rung exceeds available memory"}
 	}
 	return Growth{Grow: true, Next: next, Reason: fmt.Sprintf("from %dK to %dK", window/1024, next/1024)}
 }
 
-// Fewest of the lowest recurrent blocks whose feed forward bytes cover the spill, every one when their bytes are not known or fall short
+// spillBlocks selects the lowest recurrent blocks with FFN weights covering spill.
 func spillBlocks(p Profile, spill int64) []int {
 	var recurrent []int
 	for i, l := range p.Layers {
@@ -272,8 +267,7 @@ func spillBlocks(p Profile, spill int64) []int {
 	return chosen
 }
 
-// Overrides moving the experts' weights, or those of recurrent blocks, to the computer's memory, so attention and the cache stay on the
-// graphics
+// spillOverrides returns llama-server -ot flags to offload MoE experts or recurrent FFN weights to CPU.
 func spillOverrides(p Profile, spill int64) []string {
 	if p.MoE {
 		return []string{"-ot", expertSpill}
@@ -289,8 +283,7 @@ func spillOverrides(p Profile, spill int64) []string {
 	return []string{"-ot", fmt.Sprintf(recurrentSpill, strings.Join(ids, "|"))}
 }
 
-// The server's flags of a model at the decision: its window, its batches, the drafting of its own tokens, the cache in q8_0 under flash
-// attention, and on discrete graphics the weights that spill placed on the computer's memory
+// launchArgs builds llama-server CLI flags for the model launch decision.
 func launchArgs(p Profile, d *Decision, drafts bool, kind string, depth int, shared, prefill bool) []string {
 	args := []string{"-c", strconv.Itoa(d.Window)}
 	if drafts {

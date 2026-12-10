@@ -1,5 +1,4 @@
-// The tools commands: how the groups of the agent's tools stand, every tool, and turning tools on or off through the function the page of
-// Tools uses
+// Package cli implements the tools CLI commands for listing and toggling agent tools.
 package cli
 
 import (
@@ -15,15 +14,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Exit status a command ends with, its lines already printed
+// exit returns a process exit code after output has already been printed.
 type exit int
 
 func (e exit) Error() string { return "" }
 
 func (e exit) ExitCode() int { return int(e) }
 
-// What the server said, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
-// and without Unicode TAG characters, which a terminal shows as nothing and which a tool's name or a server's reason can carry
+// safe strips ANSI escapes, unsafe control characters, and hidden Unicode TAG runes from server text.
 func safe(text string) string {
 	return term.StripTags(term.SanitizeDisplay(text))
 }
@@ -45,7 +43,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "✗ There is no tools command called “%s”. Run icebath tools --help to see them.\n", args[0])
+				fmt.Fprintf(cmd.ErrOrStderr(), "✗ Unknown tools subcommand %q. Run icebath tools --help for usage.\n", args[0])
 				return exit(2)
 			}
 			response, err := service.List(cmd.Context(), &toolsv1.ListRequest{})
@@ -56,7 +54,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			for _, group := range response.GetGroups() {
 				state := group.GetState()
 				if group.GetElsewhere() {
-					state = "With the server"
+					state = "Server-managed"
 				}
 				rows = append(rows, []string{group.GetTitle(), state, safe(group.GetNote())})
 			}
@@ -67,7 +65,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List tools and their enabled status",
-		Long:  "Lists every agent tool by group: its name, whether it is on, and what is missing if it is on but can't run.",
+		Long:  "Lists all agent tools by group, showing their enabled state and any missing requirements.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.List(cmd.Context(), &toolsv1.ListRequest{})

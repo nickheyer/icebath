@@ -2,20 +2,20 @@ package config
 
 import "strings"
 
-// Settings of the chat apps of a profile: those every app shares sit under the key itself, those of one app under the key and its name
+// Shared gateway configuration keys. Per-app settings live under gateway.<app>.
 const (
 	Key = "gateway"
-	// Longest an app gets to connect before the try counts as failed
+	// ConnectTimeout is the maximum time allowed for a chat app connection attempt.
 	ConnectTimeout = Key + ".connect_timeout"
-	// Longest an app gets to end its connection as icebath stops
+	// DisconnectTimeout is the maximum time allowed for a chat app to disconnect on shutdown.
 	DisconnectTimeout = Key + ".disconnect_timeout"
-	// Largest file taken from a message a user sent, and the most the files of one message may be together
+	// MaxInbound limits the maximum size in bytes of incoming attachments per file and per message.
 	MaxInbound = Key + ".max_inbound_media_bytes"
-	// Connections to the chat apps use the proxy and certificate variables of the profile's environment
+	// TrustEnv enables proxy and certificate environment variables for chat app connections.
 	TrustEnv = Key + ".trust_env"
 )
 
-// Settings of the pause before each file of a reply: the mode, and the shortest and longest pause of the custom mode
+// Delay settings applied before sending each attachment in a reply.
 const (
 	HumanDelayKey  = Key + ".human_delay"
 	HumanDelayMode = HumanDelayKey + ".mode"
@@ -23,134 +23,123 @@ const (
 	HumanDelayMax  = HumanDelayKey + ".max"
 )
 
-// Modes of the pause before each file of a reply
+// Attachment pacing modes.
 const (
-	// No pause
-	DelayOff = "off"
-	// A random pause of the natural range, from 800 ms to 2.5 s
-	DelayNatural = "natural"
-	// A random pause between the shortest and the longest the settings give
-	DelayCustom = "custom"
+	DelayOff     = "off"
+	DelayNatural = "natural" // Random delay between 800 ms and 2.5 s.
+	DelayCustom  = "custom"  // Random delay between HumanDelayMin and HumanDelayMax.
 )
 
-// Key of the section of a chat app's own settings, by the name sessions started on the app record as their source, such as telegram
+// Platform returns the config section key for a chat app by its session source name (e.g., telegram).
 func Platform(name string) string {
 	return Key + "." + name
 }
 
-// Key of the setting that turns the app of the name on for the profile
+// Enabled returns the config key that enables or disables a chat app.
 func Enabled(name string) string {
 	return Platform(name) + ".enabled"
 }
 
-// Key of the setting naming the chat of the app that results go to when a delivery names the app alone
+// Home returns the config key for an app's default destination chat.
 func Home(name string) string {
 	return Platform(name) + ".home_channel"
 }
 
-// Key of the setting that has the app of the name mark a message with an emoji while the agent works on it
+// Reactions returns the config key controlling progress emoji reactions on incoming messages.
 func Reactions(name string) string {
 	return Platform(name) + ".reactions"
 }
 
-// Key of the setting that says which messages of the app of the name make a sound on the user's phone
+// Notifications returns the config key controlling which messages trigger notification sounds.
 func Notifications(name string) string {
 	return Platform(name) + ".notifications"
 }
 
-// Key of the setting that has the app of the name answer in a thread started under the message that begins a talk
+// AutoThread returns the config key enabling automatic reply threads under incoming messages.
 func AutoThread(name string) string {
 	return Platform(name) + ".auto_thread"
 }
 
-// Key of the setting listing the chats of the app of the name that are answered in place, never in a thread
+// NoThread returns the config key listing chats where replies are posted inline without threads.
 func NoThread(name string) string {
 	return Platform(name) + ".no_thread_chats"
 }
 
-// Key of the setting that says which messages of a reply posted in parts quote the message the reply answers, on the app of the name
+// ReplyMode returns the config key controlling quote behavior for multi-part replies.
 func ReplyMode(name string) string {
 	return Platform(name) + ".reply_to_mode"
 }
 
-// Which messages of a reply quote the message it answers
+// Reply quoting modes.
 const (
-	// The first alone, as it is when the app has no such setting
-	QuoteFirst = "first"
-	// Every one
-	QuoteAll = "all"
-	// None
-	QuoteOff = "off"
+	QuoteFirst = "first" // Quote only the first message part (default).
+	QuoteAll   = "all"   // Quote every message part.
+	QuoteOff   = "off"   // Never quote.
 )
 
-// Key of the setting that says who sees the notices of the app of the name in a chat of several people: everyone there, or the user
-// each concerns alone
+// NoticeDelivery returns the config key controlling group chat notice visibility.
 func NoticeDelivery(name string) string {
 	return Platform(name) + ".notice_delivery"
 }
 
-// Who sees a notice in a chat of several people
+// Group notice visibility modes.
 const (
-	// Everyone in the chat
-	NoticePublic = "public"
-	// The user it concerns alone
-	NoticePrivate = "private"
+	NoticePublic  = "public"  // Visible to everyone in the chat.
+	NoticePrivate = "private" // Visible only to the recipient when supported.
 )
 
-// Key of the setting that has the app of the name show the tools a reply runs as a card of tasks
+// TaskCards returns the config key enabling interactive task cards for tool calls.
 func TaskCards(name string) string {
 	return Platform(name) + ".task_cards"
 }
 
-// Leaves of the keys of the settings of how the chats of an app show the work on a reply, each under the app's own section: what
-// Has.Display gives an app's own default of over the default of its tier
+// Per-app display setting leaf keys, used under each app section and overridden via Has.Display or tier defaults.
 const (
-	// What a chat is shown of the tools a reply runs
+	// LeafProgress controls tool progress detail shown in chat.
 	LeafProgress = "tool_progress"
-	// Whether those lines build up in one message or each goes alone
+	// LeafGrouping controls whether tool progress lines accumulate in one message or post separately.
 	LeafGrouping = "tool_progress_grouping"
-	// Those messages are taken away once the reply is in
+	// LeafCleanup deletes progress messages after the final reply is sent.
 	LeafCleanup = "cleanup_progress"
-	// Replies show as they are written
+	// LeafStreaming streams replies incrementally during generation.
 	LeafStreaming = "streaming"
-	// What the agent writes on the way to its answer shows
+	// LeafInterim shows intermediate assistant text before the final reply.
 	LeafInterim = "interim_assistant_messages"
-	// A notice tells, every little while, that a long reply still runs
+	// LeafLongRunning sends periodic reminders while a long reply is still running.
 	LeafLongRunning = "long_running_notifications"
-	// The answer to a message sent while the agent works says what the agent is doing
+	// LeafBusyDetail includes current activity details in busy acknowledgments.
 	LeafBusyDetail = "busy_ack_detail"
-	// A message sent while the agent works that steers the reply is answered so
+	// LeafSteerAck acknowledges messages queued to steer an in-flight reply.
 	LeafSteerAck = "busy_steer_ack_enabled"
-	// The thinking of the model shows above its answer, and how
+	// LeafReasoning and LeafReasoningStyle control displaying model reasoning above the final reply.
 	LeafReasoning      = "show_reasoning"
 	LeafReasoningStyle = "reasoning_style"
-	// The thinking of the model shows among the lines of tool progress
+	// LeafThinking includes reasoning snippets in tool progress updates.
 	LeafThinking = "thinking_progress"
-	// Tools are named in plain words rather than by their names
+	// LeafFriendly replaces raw tool identifiers with readable titles.
 	LeafFriendly = "friendly_tool_labels"
-	// What the app's line of what the bot does says
+	// LeafLiveStatus controls detail shown in the app's native status line.
 	LeafLiveStatus = "live_status"
-	// Warnings of the agent are kept out of the chat
+	// LeafQuietWarnings suppresses agent warning notices in chat.
 	LeafQuietWarnings = "suppress_warning_notifications"
-	// A line under each answer says what answered and how much of its context is used, and which details it gives
+	// LeafFooter and LeafFooterFields control displaying model and context usage below replies.
 	LeafFooter       = "runtime_footer"
 	LeafFooterFields = "runtime_footer_fields"
-	// A line after each reply says what its tool calls did, how long it took, its tokens and its cost
+	// LeafSummary appends a summary of tool calls, duration, tokens, and cost after each reply.
 	LeafSummary = "turn_summary"
-	// The chat is shown the agent writes, and the words an app that shows words then shows (Has.Words)
+	// LeafTyping and LeafTypingText control typing indicators and custom thinking status text.
 	LeafTyping     = "typing_indicator"
 	LeafTypingText = "typing_status_text"
-	// The user's own phrases for the notice that a long reply still runs, in this app over those of every app
+	// LeafStill lists custom reminder phrases for long-running replies on this app.
 	LeafStill = "still_phrases"
 )
 
-// Key of the setting of the leaf of the app of the name, such as Display(name, LeafStreaming)
+// Display returns the config key for a per-app display setting leaf.
 func Display(name, leaf string) string {
 	return Platform(name) + "." + leaf
 }
 
-// Tiers of the defaults of how the chats of an app show the work on a reply, by how much the app's people want to see: everything, some,
-// little, or nothing but the answer
+// Display default tiers ordered from most verbose to quietest.
 const (
 	TierHigh    = "high"
 	TierMedium  = "medium"
@@ -158,189 +147,158 @@ const (
 	TierMinimal = "minimal"
 )
 
-// Key of the setting that says what the chats of the app of the name are shown of the tools a reply runs while it runs
+// Progress returns the tool progress setting key for a chat app.
 func Progress(name string) string {
 	return Display(name, LeafProgress)
 }
 
-// What a chat is shown of the tools a reply runs
+// Tool progress verbosity levels.
 const (
-	// Nothing
-	ProgressOff = "off"
-	// A line each time the reply turns to another tool
-	ProgressNew = "new"
-	// A line for each call
-	ProgressAll = "all"
-	// A line for each call with what the agent called the tool with
-	ProgressVerbose = "verbose"
-	// Nothing in the chat: each call is written to the log of tool calls in the logs folder of the profile
-	ProgressLog = "log"
+	ProgressOff     = "off"     // No tool progress shown.
+	ProgressNew     = "new"     // Post a line when switching to a different tool.
+	ProgressAll     = "all"     // Post a line for every tool call.
+	ProgressVerbose = "verbose" // Post a line with tool arguments for every call.
+	ProgressLog     = "log"     // Write calls to tool_calls.log instead of chat.
 )
 
-// Key of the setting that says whether the lines of tool progress of the app of the name build up in one message or each goes in one
-// of its own
+// ProgressGrouping returns the tool progress grouping setting key for a chat app.
 func ProgressGrouping(name string) string {
 	return Display(name, LeafGrouping)
 }
 
-// How the lines of tool progress go
+// Tool progress grouping modes.
 const (
-	// Together in one message, which is changed as lines come
-	ProgressTogether = "accumulate"
-	// Each in a message of its own
-	ProgressApart = "separate"
+	ProgressTogether = "accumulate" // Update a single message with progress lines.
+	ProgressApart    = "separate"   // Post a separate message per call.
 )
 
-// Key of the setting that has the messages of tool progress of the app of the name taken away once the reply is in
+// ProgressCleanup returns the cleanup_progress setting key for a chat app.
 func ProgressCleanup(name string) string {
 	return Display(name, LeafCleanup)
 }
 
-// Lets /verbose typed in a chat change what the chats of its app are shown of the tools a reply runs
+// ProgressCommand allows /verbose in chat to cycle tool progress levels for that app.
 const ProgressCommand = Key + ".tool_progress_command"
 
-// The tip that /verbose shows less was told in a chat already, so it is never told again
+// ProgressTipped records whether the /verbose hint has already been shown in chat.
 const ProgressTipped = Key + ".tool_progress_tipped"
 
-// How the notice of a long reply tells it still runs
+// Long-running reminder modes.
 const (
-	// With how long it ran and what the agent does now
-	LongOn = "on"
-	// With a phrase that says the work goes on
-	LongGeneric = "generic"
-	// Not at all
-	LongOff = "off"
+	LongOn      = "on"      // Include elapsed time and current activity.
+	LongGeneric = "generic" // Show a generic progress phrase only.
+	LongOff     = "off"     // Disable periodic reminders.
 )
 
-// How the thinking of the model shows above its answer
+// Model reasoning display styles.
 const (
-	// In a block of code
-	ReasoningCode = "code"
-	// Quoted
-	ReasoningQuote = "blockquote"
-	// In small type, as Discord shows a line that starts with -#
-	ReasoningSubtext = "subtext"
+	ReasoningCode    = "code"       // Code block.
+	ReasoningQuote   = "blockquote" // Blockquote.
+	ReasoningSubtext = "subtext"    // Small subtext (e.g., Discord -# prefix).
 )
 
-// What the line of an app that says what the bot does says
+// Live status line modes.
 const (
-	// The tool and what it works on
-	StatusFull = "full"
-	// The tool alone
-	StatusVerb = "verb"
-	// Nothing
-	StatusOff = "off"
+	StatusFull = "full" // Active tool and target.
+	StatusVerb = "verb" // Active tool only.
+	StatusOff  = "off"  // Disabled.
 )
 
-// Details the line under an answer gives
+// Reply footer field identifiers.
 const (
-	// The model that answered
-	FooterModel = "model"
-	// The model the provider said served the answer, where it is not the one asked for
-	FooterServed = "served_model"
-	// How much of the model's context the session uses
-	FooterContext = "context_pct"
-	// How long the reply took
-	FooterLatency = "latency"
-	// The folder the session works in
-	FooterFolder = "cwd"
+	FooterModel   = "model"        // Requested model.
+	FooterServed  = "served_model" // Actual served model if different from requested.
+	FooterContext = "context_pct"  // Context window utilization percentage.
+	FooterLatency = "latency"      // Reply elapsed duration.
+	FooterFolder  = "cwd"          // Session working directory.
 )
 
-// Answers a message sent while the agent works with what became of it, where the app's settings allow
+// BusyAck enables acknowledging messages received while the agent is busy.
 const BusyAck = Key + ".busy_ack_enabled"
 
-// How often a chat is told that a long reply still runs, never when zero
+// NotifyInterval sets the interval between long-running progress reminders (0 disables).
 const NotifyInterval = Key + ".notify_interval"
 
-// The tip the agent gives with what became of a message sent while it worked was told in a chat already, so it is never told again
+// BusyTipped records whether the busy-message tip has already been shown in chat.
 const BusyTipped = Key + ".busy_tipped"
 
-// How long a short notice of a chat, such as what a command did, stays before it is taken back, on an app that takes messages back; kept
-// for good at zero
+// NoticeLife sets how long temporary chat notices stay before deletion (0 keeps them permanently).
 const NoticeLife = Key + ".notice_life"
 
-// The phrases of the user's own for the notice that a long reply still runs (LeafStill) are said alone, none of icebath's with them
+// StillOnly uses only custom LeafStill reminder phrases without built-in phrases.
 const StillOnly = Key + ".still_phrases_only"
 
-// A reaction a user puts on a reply of the agent is told to the agent with its next reply
+// ReactionsHeard passes user reactions on agent replies to the next reply as context.
 const ReactionsHeard = Key + ".reactions_heard"
 
-// Each answer is kept as owed to its chat from before its first send until the chat app took it, so an answer that a stop, a lost
-// connection or a refused send left unsent goes out again, a few times at most and never once a day passed
+// DeliveryLedger persists pending outbound replies so failed or interrupted sends can retry up to 3 times within 24 hours.
 const DeliveryLedger = Key + ".delivery_ledger"
 
-// Which messages make a sound
+// Notification sound modes.
 const (
-	// Every message
-	NotifyAll = "all"
-	// The answer of a reply and what waits on the user, never what the agent writes on the way
-	NotifyImportant = "important"
+	NotifyAll       = "all"       // Every message triggers a notification.
+	NotifyImportant = "important" // Only final answers and user prompts notify.
 )
 
-// Start of the environment variables that set an app's settings, by the name of the app: its letters in upper case
+// Env returns the uppercase environment variable prefix for a chat app name.
 func Env(name string) string {
 	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(name))
 }
 
-// Kind of thing the picker of chats picks, which the settings naming a chat of an app open, such as the one results are delivered to
+// PickChat is the picker kind identifier for selecting a chat app destination.
 const PickChat = "chat"
 
-// What a setting naming a chat of the app of the name picks it with: the picker of chats, listing the chats of that app
+// PickChatOf returns the picker specifier for selecting a chat on the named app.
 func PickChatOf(name string) string {
 	return PickChat + ":" + name
 }
 
-// Settings of which session each chat of a profile's chat apps talks to
+// Chat session routing and message batching settings.
 const (
 	SessionsKey = Key + ".sessions"
-	// In a chat of several people each person talks to a session of their own, rather than all of them to one
+	// GroupPerUser gives each user a separate session in group chats.
 	GroupPerUser = SessionsKey + ".group_per_user"
-	// Inside a thread or a topic each person talks to a session of their own too, rather than the thread being one session
+	// ThreadPerUser gives each user a separate session inside threads and topics.
 	ThreadPerUser = SessionsKey + ".thread_per_user"
-	// Messages that start a chat over in a new session, each matched whole and in any case
+	// ResetWords are case-insensitive full-message commands that start a fresh session.
 	ResetWords = SessionsKey + ".reset_words"
-	// A chat nothing was written in for this long starts over in a new session, never when zero
+	// IdleReset starts a new session after this duration of inactivity (0 disables).
 	IdleReset = SessionsKey + ".idle_reset"
-	// DailyResetOn turns on the daily fresh start at the DailyReset hour.
+	// DailyResetOn enables resetting sessions daily at the DailyReset hour.
 	DailyResetOn = SessionsKey + ".daily_reset_on"
 	// DailyReset is an hour from 0 to 23.
 	DailyReset = SessionsKey + ".daily_reset"
-	// Rules that have chats of this profile's accounts answered by another profile, the one that names the most of a message winning
+	// ProfileRoutes routes matching chats from this profile's accounts to another profile, with the most specific rule winning.
 	ProfileRoutes = SessionsKey + ".profile_routes"
-	// A session of a chat of several people is shown what else was said there since it was last sent a message, with the next one
+	// ChatContext includes recent non-mention group messages as context on the next mention.
 	ChatContext = SessionsKey + ".chat_context"
-	// Most messages of it a session is shown with one message, which is also how many of each chat are kept
+	// ContextMessages sets how many recent chat messages are retained and included as context.
 	ContextMessages = SessionsKey + ".chat_context_messages"
-	// A message that arrives this soon after a reply began waits for the reply where it would otherwise stop it, never when zero
+	// FollowupGrace queues rapid follow-ups during the initial grace window instead of interrupting (0 disables).
 	FollowupGrace = SessionsKey + ".followup_grace"
-	// Messages of text one person sends in a row within this long of each other are read as one, never when zero, and within the longer
-	// wait after one that fills what the app takes in a message, which the app may have cut from a longer one
+	// BatchDelay and BatchSplitDelay combine rapid consecutive messages and split-message bursts (0 disables).
 	BatchDelay      = SessionsKey + ".text_batch_delay"
 	BatchSplitDelay = SessionsKey + ".text_batch_split_delay"
-	// While a reply runs, the quiet that closes a burst of messages, and the longest a burst is held from its first message however fast
-	// the next come
+	// BusyGap and BusyCap control coalescing bursts received while a reply is in progress.
 	BusyGap = SessionsKey + ".busy_batch_gap"
 	BusyCap = SessionsKey + ".busy_batch_cap"
 )
 
-// Settings of the cleanup of a long chat before a reply: the older messages of a chat grown too long are summarized before the agent
-// answers there
+// Long chat summarization settings before a reply.
 const (
 	CleanupKey = Key + ".cleanup"
-	// Messages a chat may hold before it is shortened however few tokens they take, which is also the most a reply is sent of a chat
-	// that could not be shortened
+	// CleanupLimit is the hard message count cap triggering summarization or tail truncation on failure.
 	CleanupLimit = CleanupKey + ".hard_message_limit"
-	// Longest a new message waits for the cleanup, after which the reply starts on the chat as it stands
+	// CleanupHold is the maximum time an incoming message waits for summarization before replying immediately.
 	CleanupHold = CleanupKey + ".max_turn_hold_seconds"
-	// Longest the cleanup may go without a word from the summary model, and longest it may take in all
+	// CleanupIdle and CleanupCeiling bound per-call inactivity and total time for summarization.
 	CleanupIdle    = CleanupKey + ".timeout_seconds"
 	CleanupCeiling = CleanupKey + ".total_ceiling_seconds"
-	// Wait after a cleanup failed before the next is tried, which failures in a row lengthen
+	// CleanupCooldown is the base backoff delay after a failed summarization attempt.
 	CleanupCooldown = CleanupKey + ".failure_cooldown_seconds"
 )
 
-// Fields of one rule that has chats answered by another profile: the app, the chat, the thread and the user it is for, any of them
-// left out standing for every one, and the profile that answers
+// Profile route matching fields (omitted fields act as wildcards).
 const (
 	RouteApp     = "app"
 	RouteChat    = "chat"
@@ -349,47 +307,41 @@ const (
 	RouteProfile = "profile"
 )
 
-// Settings of how the chats of a profile's chat apps see a reply while it is written
+// Live reply streaming settings.
 const (
 	StreamingKey = Key + ".streaming"
-	// A reply shows in the chat as it is written, in a message that grows, rather than once it is whole, where the app's own setting,
-	// LeafStreaming, lets it too
+	// Streaming enables incremental message updates when the app also enables LeafStreaming.
 	Streaming = StreamingKey + ".enabled"
-	// How a reply being written is shown: Auto, Edit, Draft or Off
+	// StreamingTransport selects how streamed replies are delivered: Auto, Edit, Draft, or Off.
 	StreamingTransport = StreamingKey + ".transport"
-	// Least time between two changes of the message a reply grows in
+	// EditInterval sets the minimum interval between streamed message edits.
 	EditInterval = StreamingKey + ".edit_interval"
-	// Characters a reply grows by before the message that shows it is changed
+	// BufferThreshold sets the minimum character delta before sending the next streamed update.
 	BufferThreshold = StreamingKey + ".buffer_threshold"
-	// Mark at the end of a reply that is still being written
+	// Cursor is the indicator appended to in-progress streamed replies.
 	Cursor = StreamingKey + ".cursor"
-	// A reply that took longer than this to write is posted as a new message at its end, never when zero
+	// FreshFinal reposts long replies as a new message when completed after this duration (0 disables).
 	FreshFinal = StreamingKey + ".fresh_final_after"
 )
 
-// How a reply being written is shown
+// Streaming transport modes.
 const (
-	// As a draft where the app has drafts and the chat is one user's, otherwise in a message that is changed
-	TransportAuto = "auto"
-	// In a message that is changed as the reply grows
-	TransportEdit = "edit"
-	// As a draft of the app, nothing on apps without drafts
-	TransportDraft = "draft"
-	// Not at all
-	TransportOff = "off"
+	TransportAuto  = "auto"  // Use native drafts in direct chats when supported, or edit a posted message otherwise.
+	TransportEdit  = "edit"  // Edit a posted message as text arrives.
+	TransportDraft = "draft" // Use native drafts only, skipping streaming when unsupported.
+	TransportOff   = "off"   // Disable streaming.
 )
 
-// Settings of which files of this computer the chats of a profile's chat apps are sent
+// Outgoing local file attachment settings.
 const (
 	FilesKey = Key + ".files"
-	// A file an answer names bare in its text by its whole path goes to the chat with it, the path taken out of the text
+	// NamedFiles attaches local files referenced by absolute path in replies and strips the bare path from text.
 	NamedFiles = FilesKey + ".named"
-	// Files go only from the media caches and the folders of SendableFolders, and a new one where RecentFiles says so
+	// StrictFiles restricts attachments to media caches, SendableFolders, and optionally recently modified files.
 	StrictFiles = FilesKey + ".strict"
-	// With strict sending on, a file changed within the window goes too, none when it is zero
+	// RecentFiles and RecentWindow allow attaching recently modified files under strict sending.
 	RecentFiles  = FilesKey + ".trust_recent"
 	RecentWindow = FilesKey + ".recent_window"
-	// Folders whose files go whether or not sending is strict, even inside a folder nothing else goes from, but for the folders of keys
-	// inside them
+	// SendableFolders lists folders allowed for attachments even under strict sending (excluding credential paths).
 	SendableFolders = FilesKey + ".folders"
 )

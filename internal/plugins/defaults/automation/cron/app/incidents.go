@@ -13,43 +13,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// incidentWords describes an incident in a sentence: its ID, its state, its kind of failure and how many failures since when, plus how to
-// stop the failure reports while it is open. The stored words read safe to draw
+// incidentWords formats a single-line summary of an incident, including acknowledgement instructions when open.
 func incidentWords(i *cronv1.Incident) string {
-	said := "Incident " + plain(i.GetId()) + ", " + plain(i.GetState()) + ": " + strings.ReplaceAll(plain(i.GetKind()), "_", " ") + ", " +
+	said := "Incident " + plain(i.GetId()) + " (" + plain(i.GetState()) + "): " + strings.ReplaceAll(plain(i.GetKind()), "_", " ") + ", " +
 		strs.Count(int(i.GetFailures()), "failure") + " since " + strs.Relative(i.GetFirst().AsTime()) + "."
 	if i.GetState() == "detected" || i.GetState() == "alerted" {
-		said += " Acknowledge it to stop failure reports."
+		said += " Acknowledge it to silence failure alerts."
 	}
 	return said
 }
 
-// incidentsRead is a job's incidents with its failed attempts from the runner's ledger
+// incidentsRead pairs a job's incidents with its failed ledger attempts.
 type incidentsRead struct {
 	incidents *cronv1.IncidentsResponse
 	failed    []*runnerv1.Attempt
 }
 
-// incidents lists a job's incidents on a page, newest activity first, each with its last error, above the runner's ledger entries for its
-// failed attempts. Picking an open incident acknowledges it
+// incidents fetches a job's incidents and failed ledger runs, allowing the user to acknowledge an open incident.
 func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
-	j.hub.Busy("Reading incidents for " + plain(job.GetTitle()) + "...")
+	j.hub.Busy("Loading incidents for " + plain(job.GetTitle()) + "...")
 	return tui.Call(j.hub, func() (incidentsRead, error) {
 		listed, err := j.service.Incidents(j.kit.Env.Ctx, &cronv1.IncidentsRequest{Profile: j.profile, Job: job.GetId()})
 		if err != nil {
 			return incidentsRead{}, err
 		}
-		// When the ledger can't be read, the incidents show without the ledger note
+		// Omit ledger counts if the ledger query fails.
 		return incidentsRead{incidents: listed, failed: j.failedRuns(job)}, nil
 	}, func(read incidentsRead) tea.Cmd {
 		j.hub.Quiet()
 		found := read.incidents.GetIncidents()
 		if len(found) == 0 {
-			return j.hub.Done(job.GetTitle() + " has no incidents.")
+			return j.hub.Done("No incidents for " + job.GetTitle() + ".")
 		}
 		var notes []string
 		if n := len(read.failed); n > 0 {
-			notes = []string{"The ledger has " + strs.Count(n, "failed run") + ". Newest: " + strs.Relative(read.failed[0].GetClaimed().AsTime()) + "."}
+			notes = []string{"Ledger contains " + strs.Count(n, "failed run") + " (latest: " + strs.Relative(read.failed[0].GetClaimed().AsTime()) + ")."}
 		}
 		return j.kit.PickFrom(j.hub, plain(job.GetTitle())+" incidents", notes, "Acknowledge", incidentChoices(found), "",
 			func(choice tui.Choice) tea.Cmd {
@@ -63,8 +61,7 @@ func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
 	})
 }
 
-// incidentChoices returns a choice for each incident: its ID and state, and as the detail how many failures it counts, when the last came
-// and its last error on one line. The incident's stored words and the error the run left read safe to draw
+// incidentChoices builds sanitized picker choices for job incidents.
 func incidentChoices(found []*cronv1.Incident) []tui.Choice {
 	choices := make([]tui.Choice, len(found))
 	for i, incident := range found {
@@ -75,11 +72,10 @@ func incidentChoices(found []*cronv1.Incident) []tui.Choice {
 	return choices
 }
 
-// failedPage is the number of failed run attempts that one ledger read returns
+// failedPage is the page size used when querying failed run attempts from the ledger.
 const failedPage = 500
 
-// failedRuns reads every failed run attempt for the job from the runner's ledger, newest first, one page at a time. It returns nil when the
-// ledger can't be read
+// failedRuns fetches all failed run attempts for job from the ledger, returning nil if unreadable.
 func (j *jobs) failedRuns(job *cronv1.Job) []*runnerv1.Attempt {
 	var failed []*runnerv1.Attempt
 	for {
@@ -95,20 +91,19 @@ func (j *jobs) failedRuns(job *cronv1.Job) []*runnerv1.Attempt {
 	}
 }
 
-// acking is the question asked along the bottom of the list before an incident is acknowledged
+// acking returns the confirmation prompt for acknowledging an incident.
 func acking(incident *cronv1.Incident) cards.Question {
-	return cards.Question{Text: "Acknowledge incident " + plain(incident.GetId()) + "? Failures with the same error are no longer reported. " +
-		"A failure with another error opens a new incident.", Verb: "Acknowledge"}
+	return cards.Question{Text: "Acknowledge incident " + plain(incident.GetId()) + "? Failures with this error will no longer trigger alerts; " +
+		"new errors will open a new incident.", Verb: "Acknowledge"}
 }
 
-// ack acknowledges an open incident after the question, so its failures are no longer reported. For an incident that is not open, it shows
-// the state instead
+// ack prompts for confirmation and acknowledges an open incident, or reports its status if already closed.
 func (j *jobs) ack(incident *cronv1.Incident) tea.Cmd {
 	if incident == nil {
 		return nil
 	}
 	if incident.GetState() != "detected" && incident.GetState() != "alerted" {
-		return j.hub.Done("Incident " + incident.GetId() + " is " + incident.GetState() + " already.")
+		return j.hub.Done("Incident " + incident.GetId() + " is already " + incident.GetState() + ".")
 	}
 	j.list.Confirm(acking(incident), func() tea.Cmd {
 		j.hub.Busy("Acknowledging...")

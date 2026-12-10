@@ -17,20 +17,19 @@ type checks struct {
 	source    *bedrockcredentials.Source
 }
 
-// Registers what makes a Bedrock provider's FIPS hosts less than FIPS: an address that overrides them, and icebath's own cryptography
-// outside Go's FIPS 140-3 module
+// Register registers Bedrock FIPS compliance security checks.
 func Register(registry *security.Registry, providers *provider.Registry, source *bedrockcredentials.Source) {
 	registry.Register(checks{providers: providers, source: source})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "bedrock.fips_override", Title: "FIPS hosts of AWS Bedrock overridden", Run: c.overridden},
-		{Name: "bedrock.fips_module", Title: "icebath's cryptography under FIPS", Run: c.module},
+		{Name: "bedrock.fips_override", Title: "AWS Bedrock FIPS endpoints overridden", Run: c.overridden},
+		{Name: "bedrock.fips_module", Title: "icebath cryptography outside FIPS mode", Run: c.module},
 	}
 }
 
-// fips returns the Bedrock providers that ask for FIPS hosts.
+// fips returns Bedrock provider instances with FIPS enabled.
 func (c checks) fips(cfg *config.Config) []provider.Instance {
 	var out []provider.Instance
 	for _, instance := range c.providers.Instances(cfg) {
@@ -44,8 +43,7 @@ func (c checks) fips(cfg *config.Config) []provider.Instance {
 	return out
 }
 
-// overridden reports each call that a provider asking for FIPS hosts sends to an address a user configured instead. That includes the
-// requests that the Anthropic Messages API's Bedrock URL sends away from the runtime.
+// overridden reports calls from FIPS-enabled providers routed to custom endpoints.
 func (c checks) overridden(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, instance := range c.fips(cfg) {
@@ -54,30 +52,30 @@ func (c checks) overridden(_ context.Context, cfg *config.Config) ([]security.Fi
 				continue
 			}
 			out = append(out, security.Finding{Key: instance.ID + ":" + call.Title, Severity: security.Medium,
-				Title: instance.Label() + " asks for FIPS hosts, but its " + call.Title + " goes to " + call.Endpoint.URL,
-				About: call.Endpoint.Configured + " sets that address, and icebath sends to it whatever AWS publishes. Unless it is a FIPS host " +
-					"itself, such as a VPC endpoint for a FIPS host, its TLS is not validated against FIPS 140 and the requests leave the FIPS boundary.",
-				Fix: "Make sure the address is a FIPS host, or remove " + call.Endpoint.Configured + " so icebath calls the FIPS host AWS publishes."})
+				Title: instance.Label() + " has FIPS enabled, but " + call.Title + " routes to " + call.Endpoint.URL,
+				About: call.Endpoint.Configured + " overrides the published AWS endpoint. Unless that address is a FIPS endpoint " +
+					"(such as a FIPS VPC endpoint), its TLS is not FIPS 140 validated and traffic leaves the FIPS boundary.",
+				Fix: "Verify the address is a FIPS endpoint, or remove " + call.Endpoint.Configured + " to use the published AWS FIPS endpoint."})
 		}
 		if base := cfg.Variable(bedrockconfig.MessagesBaseURLEnv); base != "" {
 			out = append(out, security.Finding{Key: instance.ID + ":messages", Severity: security.Medium,
-				Title: instance.Label() + " asks for FIPS hosts, but its Anthropic Messages requests go to " + base,
-				About: "The Anthropic Messages API's Bedrock URL sends that API's Bedrock requests to this address instead of the provider's " +
-					"FIPS host. Unless the address is a FIPS host itself, its TLS is not validated against FIPS 140.",
-				Fix: "Make sure the address is a FIPS host, or clear the Anthropic Messages API's Bedrock URL in /settings and unset " +
+				Title: instance.Label() + " has FIPS enabled, but Anthropic Messages requests route to " + base,
+				About: "The Anthropic Messages Bedrock URL routes requests to this custom address instead of the provider's " +
+					"FIPS endpoint. Unless that address is a FIPS endpoint, its TLS is not FIPS 140 validated.",
+				Fix: "Verify the address is a FIPS endpoint, or clear the Anthropic Messages Bedrock URL in /settings and unset " +
 					bedrockconfig.MessagesBaseURLEnv + "."})
 		}
 	}
 	return out, nil
 }
 
-// A provider asks for FIPS hosts while icebath's own side of the connection uses Go's cryptography outside its FIPS 140-3 module
+// module warns when FIPS endpoints are enabled while icebath runs without Go FIPS 140-3 mode.
 func (c checks) module(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if fips140.Enabled() || len(c.fips(cfg)) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "FIPS hosts of AWS are asked, but icebath's cryptography is outside FIPS 140-3 mode",
-		About: "AWS's FIPS hosts validate the TLS on their side. icebath's side of each connection, and its signing of requests, uses Go's " +
-			"cryptography without its validated FIPS 140-3 module, which a FIPS requirement may also cover.",
-		Fix: "Start icebath with GODEBUG=fips140=on in the environment it starts in, so Go's FIPS 140-3 module serves every connection."}}, nil
+	return []security.Finding{{Severity: security.Low, Title: "AWS FIPS endpoints are enabled, but icebath cryptography is not in FIPS 140-3 mode",
+		About: "AWS FIPS endpoints validate TLS on the server side, while icebath client TLS and request signing use Go's " +
+			"non-FIPS cryptography module unless FIPS 140-3 mode is enabled.",
+		Fix: "Start icebath with GODEBUG=fips140=on so Go's FIPS 140-3 module handles all cryptographic operations."}}, nil
 }

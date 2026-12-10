@@ -9,12 +9,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The record of a compaction that rewrote the session measures what it replaced and what it stored at the one price an image cost as the
-// attempt began, though another is learned before the record is written, each message with the reasoning it replays on the run's wire: the
-// wire's figure for a stored message it priced, the readable reasoning of a reply stored since, and with no figures from the wire the newest
-// reply's readable reasoning alone. A session that shares no price measures each picture at the default (owner's item 4: compression
-// telemetry priced with the learned price; upstream _emit_attempt_telemetry, agent/conversation_compression_telemetry.py, tokens_before and
-// tokens_after from the one estimator)
+// Compaction telemetry records tokens_before and tokens_after using the image token price active when the attempt started,
+// along with replayed reasoning (wire figure first, then stored readable reasoning, or only the latest reply's readable reasoning if absent).
 func TestACompactionRecordIsMeasuredAtThePriceItBeganWith(t *testing.T) {
 	t.Parallel()
 	reply := func(id int64, text, reasoning string) *sessionsv1.Message {
@@ -32,17 +28,16 @@ func TestACompactionRecordIsMeasuredAtThePriceItBeganWith(t *testing.T) {
 	wired := replays{stored: []int{0, 30, 0, 45}, byID: map[int64]int{1: 0, 2: 30, 3: 0, 4: 45}}
 	for _, c := range []struct {
 		name string
-		// began is the price learned as the attempt began, nil for a session that shares none; learned the one learned before the record
+		// began is the learned image price at attempt start (nil if unset), and learned is the updated price before recording.
 		began, learned *int
 		replay         replays
 		image          int
-		// The reasoning each message of before and after replays as the record must price it, nil for the newest reply's readable
-		// reasoning alone
+		// Expected per-message reasoning sizes in before and after, or nil to test default latest-reply-only readable reasoning.
 		replayedBefore, replayedAfter []int
 	}{
 		{name: "a dearer price learned before, a cheaper one during", began: new(4000), learned: new(900), replay: wired, image: 4000,
 			replayedBefore: []int{0, 30, 0, 45}, replayedAfter: []int{0, 45, contexts.EstimateText("a reply stored since")}},
-		{name: "none learned before, one during", began: new(0), learned: new(4000), replay: wired, image: provider.ImageTokens,
+		{name: "unset at start, updated during", began: new(0), learned: new(4000), replay: wired, image: provider.ImageTokens,
 			replayedBefore: []int{0, 30, 0, 45}, replayedAfter: []int{0, 45, contexts.EstimateText("a reply stored since")}},
 		{name: "no reasoning figures from the wire", began: new(4000), learned: new(900), image: 4000},
 		{name: "no shared price", image: provider.ImageTokens, replay: wired, replayedBefore: []int{0, 30, 0, 45},
@@ -65,11 +60,11 @@ func TestACompactionRecordIsMeasuredAtThePriceItBeganWith(t *testing.T) {
 				rewritten: &rewritten}, 0)
 			wantBefore, wantAfter := contexts.Estimate(before, c.image, c.replayedBefore), contexts.Estimate(after, c.image, c.replayedAfter)
 			if record["tokens_before"] != wantBefore || record["tokens_after"] != wantAfter || record["tokens_reclaimed"] != wantBefore-wantAfter {
-				t.Errorf("the record measured %v tokens before, %v after and %v reclaimed, not %d, %d and %d at %d tokens an image",
+				t.Errorf("got tokens_before=%v, tokens_after=%v, tokens_reclaimed=%v; want %d, %d, %d (image=%d)",
 					record["tokens_before"], record["tokens_after"], record["tokens_reclaimed"], wantBefore, wantAfter, wantBefore-wantAfter, c.image)
 			}
 			if record["messages_before"] != len(before) || record["messages_after"] != len(after) || record["token_count_method"] != "estimate_rough" {
-				t.Errorf("the record counts %v messages before and %v after by %v", record["messages_before"], record["messages_after"],
+				t.Errorf("got messages_before=%v, messages_after=%v, method=%v", record["messages_before"], record["messages_after"],
 					record["token_count_method"])
 			}
 		})

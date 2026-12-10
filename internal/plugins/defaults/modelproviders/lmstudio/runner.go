@@ -13,26 +13,26 @@ type releasing struct {
 	loader *loader.Loader
 }
 
-// Registers the unloading of the models icebath had LM Studio load as a service of the runner
+// registerRunner registers the shutdown service that unloads idle-configured models on exit.
 func registerRunner(registry *runner.Registry, l *loader.Loader) {
 	registry.Register(releasing{loader: l})
 }
 
-// Runs started: none, unloading models is no run
+// Sources returns nil because cleanup runs only on shutdown.
 func (releasing) Sources() []runner.Source {
 	return nil
 }
 
 func (releasing) Service() runner.Service {
 	return runner.Service{Name: "lmstudio", Title: "LM Studio models",
-		About: "Unloads the models icebath had LM Studio load as icebath stops, where Unload after asks them to go"}
+		About: "Unloads LM Studio models loaded by icebath on shutdown when Idle timeout is set"}
 }
 
-// Waits until icebath stops, then unloads the models it loaded that Unload after has go once unasked: they are asked no more
+// Start waits for shutdown and unloads models managed by the loader.
 func (r releasing) Start(ctx context.Context, _ *runner.Runner) error {
 	<-ctx.Done()
 	if err := r.loader.Close(); err != nil {
-		log.Warn().Err(err).Msg("LM Studio did not unload every model icebath loaded as it stopped")
+		log.Warn().Err(err).Msg("Failed to unload some LM Studio models on shutdown")
 	}
 	return nil
 }

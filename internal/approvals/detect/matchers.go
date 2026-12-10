@@ -14,19 +14,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The matchers stand in for rules a regular expression can't read in linear time. Those that search one text from many positions read it
-// in runes: regexp2 decodes a string again for every search it starts, and a match found in runes knows only rune indices. A regexp2 search
-// errs only past a MatchTimeout, which no pattern of this package sets, so an error reads as no match
+// Custom linear-time matchers replacing regex rules that would exhibit super-linear backtracking.
+// Patterns here do not set MatchTimeout, so regexp2 errors evaluate as non-matching.
 
-// A text decoded to runes once, with the byte offset of each rune and of the end
+// runeText caches rune slices and byte-offset mappings so repeated searches avoid re-decoding UTF-8.
 type runeText struct {
 	text string
 	r    []rune
-	// Byte offset in text of each rune, and len(text) past the last
+	// Byte offset of each rune in text, plus len(text) at index len(r).
 	at []int
 }
 
-// The text in runes, a byte that is not UTF-8 one rune of its own, as regexp2 reads it
+// runesOf decodes text into a runeText, treating invalid UTF-8 bytes as individual runes (matching regexp2).
 func runesOf(text string) *runeText {
 	s := &runeText{text: text, r: make([]rune, 0, len(text)), at: make([]int, 0, len(text)+1)}
 	for i, c := range text {
@@ -37,8 +36,7 @@ func runesOf(text string) *runeText {
 	return s
 }
 
-// First match of the pattern that starts at or after rune from, in the runes before rune end, which the pattern reads as the end of the
-// text, as Python's search with a pos and an endpos does; nil for none. A lookbehind still sees the runes before from
+// find returns the first match of re starting at or after rune from before rune end (preserving lookbehind into earlier runes).
 func (s *runeText) find(re *regexp2.Regexp, from, end int) *regexp2.Match {
 	if from > end {
 		return nil
@@ -47,17 +45,17 @@ func (s *runeText) find(re *regexp2.Regexp, from, end int) *regexp2.Match {
 	return m
 }
 
-// Rune index of a byte offset that starts a rune or ends the text
+// index returns the rune index corresponding to byte offset in s.text.
 func (s *runeText) index(offset int) int {
 	return sort.SearchInts(s.at, offset)
 }
 
-// Rune index just past a capture
+// matchEnd returns the rune index immediately after capture c.
 func matchEnd(c *regexp2.Capture) int {
 	return c.RuneIndex + c.RuneLength
 }
 
-// Text of the named group of a match, and whether the group took part in the match
+// captured returns the text of named capture group name and whether it participated in m.
 func captured(m *regexp2.Match, name string) (string, bool) {
 	g := m.GroupByName(name)
 	if g == nil || len(g.Captures) == 0 {
@@ -66,7 +64,7 @@ func captured(m *regexp2.Match, name string) (string, bool) {
 	return g.String(), true
 }
 
-// Text with the first match of the pattern taken out, as re.sub with count=1 and an empty replacement does
+// cutFirst removes the first match of re from text.
 func cutFirst(re *regexp2.Regexp, text string) string {
 	m, _ := re.FindStringMatch(text)
 	if m == nil {
@@ -76,7 +74,7 @@ func cutFirst(re *regexp2.Regexp, text string) string {
 	return text[:start] + text[start+length:]
 }
 
-// Offset of the first rune at or after pos that is not whitespace as Python's str.isspace reads it
+// pastBlanks advances pos past any whitespace recognized by Python's str.isspace.
 func pastBlanks(text string, pos int) int {
 	for pos < len(text) {
 		r, size := utf8.DecodeRuneInString(text[pos:])
@@ -88,8 +86,7 @@ func pastBlanks(text string, pos int) int {
 	return pos
 }
 
-// Text with the inside of every quoted stretch blanked byte for byte: quote marks, unquoted text and the substitutions inside double quotes
-// stay as they are, so an offset into it is the same offset into the text and a rule that matches anywhere can't match quoted prose
+// blankProse replaces quoted text with spaces byte-for-byte while preserving quote marks and double-quoted substitutions.
 func blankProse(l shell.Lexer, text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -103,8 +100,7 @@ func blankProse(l shell.Lexer, text string) string {
 	return b.String()
 }
 
-// Pieces of the pipe sink: a shell, path qualified, quoted or .exe, and a stdin reading interpreter with no script or with -, either one
-// followed by output redirects only. The lookaheads keep shred, shellcheck, bash-helper and python3 -m json.tool out
+// Pipeline sink components: path-qualified/quoted shells and stdin-reading interpreters followed only by output redirects.
 var (
 	pipeShellToken       = `['"]?` + pipePathPrefix + `(?:` + pipeShells + `)(?:\.exe)?(?=['"\s;&|<>)` + "`" + `]|$)`
 	pipeOutputRedirect   = `\s*+(?:[0-9]*+>>?|&>>?)\s*+(?:&[0-9-]|[^\s;&|<>()` + "`" + `]++)`
@@ -113,23 +109,21 @@ var (
 )
 
 var (
-	// A pipe or process substitution into a shell or a stdin interpreter, through group openers and launcher words, matched at the operator
+	// Matches a pipe or process substitution feeding a shell or stdin interpreter through groupings and launchers.
 	pipeSink = regexp2.MustCompile(dialect(`\G(?:\|&?\s*|>\(\s*)(?:[({]\s*+)*+`+pipeWrappers+`(?:`+pipeShellToken+`|`+pipeInterpreterToken+`)`),
 		regexp2.IgnoreCase)
-	// The bare or slash qualified shell right after a pipe, read on the raw text, so a quoted payload any carrier runs stays flagged
+	// Matches a bare or path-qualified shell immediately after a pipe on raw text (so carrier payloads remain detected).
 	pipeBareSink = regexp2.MustCompile(dialect(`\G\|\s*(?:[/\w]*/)?(?:`+shells+`)(?:\s|$|-c)`), regexp2.IgnoreCase)
-	// Lookups that name a shell without running it: command -v, sudo -l with l a flag of its own. In sudo -pl the l is the value of -p
+	// Matches non-executing lookup flags mentioning a shell (command -v, sudo -l/--list, excluding -p values like sudo -pl).
 	pipeLookupOnly = regexp2.MustCompile(dialect(`\G`+pipePathPrefix+`(?:command\s+-[a-zA-Z]*[vV]|sudo\s+(?:-(?-i:[^\W\dugUCDhpRrtT])*l|--list))\b`),
 		regexp2.IgnoreCase)
-	// A pipe, |& or >( with the blanks after it
+	// Pipe, |&, or >( operator with trailing whitespace.
 	pipeOperator = regexp2.MustCompile(dialect(`\|&?\s*|>\(\s*`), regexp2.None)
-	// The operators of the widened sink, where || is an or-list and no pipe
+	// Pipe operator excluding || logical OR.
 	pipeOnlyOperator = regexp2.MustCompile(dialect(`(?<!\|)\|(?!\|)&?\s*|>\(\s*`), regexp2.None)
 )
 
-// Whether the text pipes what curl or wget fetched into a shell or a stdin interpreter. The first fetch is found once and a sink is tried
-// only at each operator after it, so the scan stays linear. The bare sink reads the raw text, as every carrier's quoted payload is code;
-// the widened sink reads the text with quoted prose blanked, unless a shell carrier runs quoted text as code
+// pipeRemoteToShell reports whether text pipes curl or wget output into a shell or stdin interpreter.
 func pipeRemoteToShell(l shell.Lexer, text string) bool {
 	rt := runesOf(text)
 	fetch := rt.find(fetchWriter, 0, len(rt.r))
@@ -147,7 +141,7 @@ func pipeRemoteToShell(l shell.Lexer, text string) bool {
 	return scanPipe(widened, widened.index(rt.at[from]), pipeSink, pipeOnlyOperator, true)
 }
 
-// Whether the sink matches at one of the operators from rune pos on, a sink that is only a lookup passed over when lookup is set
+// scanPipe checks whether sink matches at any operator starting from rune offset pos, skipping lookup-only sinks when lookup is true.
 func scanPipe(rt *runeText, pos int, sink, operator *regexp2.Regexp, lookup bool) bool {
 	n := len(rt.r)
 	for op := rt.find(operator, pos, n); op != nil; op = rt.find(operator, pos, n) {
@@ -159,9 +153,8 @@ func scanPipe(rt *runeText, pos int, sink, operator *regexp2.Regexp, lookup bool
 	return false
 }
 
-// Whether a redirect operator of the text opens a /dev/tcp or /dev/udp target: a reverse shell. The operators are found with quoted prose
-// blanked, so prose that quotes a redirect stays quiet, and each operand is read from the real text and dequoted, so a quoted target
-// such as > "/dev/tcp/h/1" or > /"dev"/tcp/h/1 still counts
+// devSocketRedirect reports whether text opens a /dev/tcp or /dev/udp socket via shell redirection.
+// Operators are detected with quoted prose blanked, while targets are dequoted from the original text.
 func devSocketRedirect(l shell.Lexer, text string) bool {
 	masked := blankProse(l, text)
 	for i := 0; i < len(masked); {
@@ -178,8 +171,7 @@ func devSocketRedirect(l shell.Lexer, text string) bool {
 	return false
 }
 
-// End of the redirect operator bash opens a socket target for at offset i, -1 when none starts there: &> and &>>, <>, >>, >&, <&, >|, a
-// lone < that is no heredoc and >. Leading descriptor digits are not read, as only the end of the operator matters
+// socketRedirect returns the offset past a redirection operator at i that can open a socket, or -1 (excluding << heredocs).
 func socketRedirect(text string, i int) int {
 	next := func(k int) byte {
 		if k < len(text) {
@@ -216,7 +208,7 @@ func socketRedirect(text string, i int) int {
 	return -1
 }
 
-// Whether a dequoted word names bash's network socket files
+// devSocket reports whether a dequoted word begins with /dev/tcp/ or /dev/udp/.
 func devSocket(word string) bool {
 	if len(word) < len("/dev/tcp/") {
 		return false
@@ -225,7 +217,7 @@ func devSocket(word string) bool {
 	return head == "/dev/tcp/" || head == "/dev/udp/"
 }
 
-// End of the shell redirection operator at pos, its descriptor digits included, -1 when none is there
+// shellRedirect returns the offset past a redirection operator (including leading fd digits) at pos, or -1.
 func shellRedirect(text string, pos int) int {
 	k := pos
 	for k < len(text) && text[k] >= '0' && text[k] <= '9' {
@@ -243,17 +235,15 @@ func shellRedirect(text string, pos int) int {
 	return -1
 }
 
-// Merged byte ranges, starts ascending, where an upload flag of the command may belong to curl or wget. awk -F, cut -d and sort -t share
-// the flag letters but take a delimiter and upload nothing. A range runs from a word that may run curl or wget (xargs curl, ssh host curl,
-// $CURL) to the end of its simple command, and covers the inside of a quoted word holding a blank, which another program may parse again as
-// a command (eval "curl -d ...", ssh host "curl ..."). The command is read once, so many delimiter flags cost one parse
+// uploadOwners returns merged, sorted byte ranges where upload flags can belong to curl or wget (excluding awk -F, cut -d, sort -t).
+// Ranges also cover quoted segments with whitespace that wrappers like eval or ssh can re-parse as commands.
 func uploadOwners(l shell.Lexer, command string) (starts, ends []int) {
 	var ranges [][2]int
 	for ws := range l.CommandWords(command) {
 		end := ws.Start + len(l.CommandAt(command, ws.Start))
 		for pos := ws.Start; pos < end; {
 			if at := shellRedirect(command, pastBlanks(command, pos)); at >= 0 {
-				// ssh host >/dev/null curl ...: a redirection doesn't end the command
+				// Redirections do not terminate the command (e.g., ssh host >/dev/null curl ...).
 				_, pos, _ = l.ReadWord(command, at)
 				continue
 			}
@@ -289,18 +279,16 @@ func uploadOwners(l shell.Lexer, command string) (starts, ends []int) {
 	return starts, ends
 }
 
-// Whether the upload flag at byte offset at lies in one of the ranges uploadOwners gives
+// ownedUpload reports whether byte offset at falls inside any range returned by uploadOwners.
 func ownedUpload(starts, ends []int, at int) bool {
 	i := sort.Search(len(starts), func(i int) bool { return starts[i] > at }) - 1
 	return i >= 0 && at < ends[i]
 }
 
-// Names a fetcher's program word may have, for the glob check
+// Known fetcher executable names for glob matching.
 var fetcherNames = []string{"curl", "wget", "curl.exe", "wget.exe"}
 
-// Whether a command word may run curl or wget: curl or wget themselves (curl.exe, C:\tools\curl.exe), a glob that may match one of them
-// (/usr/bin/cur[l], wge*), or a name holding an expansion the shell resolves at run time ($CURL, "$(which curl)", /usr/bin/$CURL,
-// c${suffix}). An option (-d) or an assignment (x="$A") can't name the command
+// mayRunFetcher reports whether word can invoke curl or wget (directly, via glob, or via runtime expansion).
 func mayRunFetcher(l shell.Lexer, word string) bool {
 	last := word
 	if i := strings.LastIndexAny(word, `\/`); i >= 0 {
@@ -329,9 +317,7 @@ func mayRunFetcher(l shell.Lexer, word string) bool {
 	return !strings.HasPrefix(unquoted, "-") && !shell.Assignment(word) && strings.ContainsAny(word, "$`")
 }
 
-// Whether name matches the glob as Python's fnmatch.fnmatchcase reads it: * matches any run of characters and ? any one, slashes and line
-// breaks included; [...] is a set, ! first negates it and ] right after the opener or the ! is a member; an unclosed [ is itself; nothing
-// escapes. The glob is translated into a regular expression as fnmatch translates it
+// globMatch matches name against glob using Python fnmatchcase semantics (*, ?, and [...] sets without escapes).
 func globMatch(name, glob string) bool {
 	p := []rune(glob)
 	var b strings.Builder
@@ -376,8 +362,7 @@ func globMatch(name, glob string) bool {
 	return err == nil && re.MatchString(name)
 }
 
-// The regular expression of the inside of one glob set, as fnmatch translates it: a hyphen between two members makes a range, a range whose
-// ends are reversed is dropped, other hyphens are members. A set left empty never matches, and a negated empty set matches any character
+// globSet translates the interior of a [...] fnmatch character set into a Go regexp pattern.
 func globSet(set []rune) string {
 	var chunks [][]rune
 	if !slices.Contains(set, '-') {
@@ -443,12 +428,11 @@ func globSet(set []rune) string {
 	return b.String()
 }
 
-// The opening of a cmd script: cmd /c or cmd /k
+// Matches cmd /c or cmd /k invocations.
 var cmdScript = regexp2.MustCompile(dialect(`\Acmd(?:\.exe)?\s+/[ck]\b`), regexp2.IgnoreCase|regexp2.Singleline)
 
-// Whether a launcher at command position runs the quoted text the pattern matches as code (ssh, cmd /c, iex, a shell carrier, pwsh): the
-// match must sit in that launcher's own command, or in the stage piped into a PowerShell reading stdin (echo "..." | pwsh -). A launcher
-// word elsewhere (echo ssh "...", pwsh -v && echo "...") leaves the quoted text prose
+// quotedTextExecuted reports whether re matches inside a command-position launcher segment that executes quoted text as code
+// (e.g., ssh, cmd /c, iex, pwsh, or a pipeline feeding pwsh stdin).
 func quotedTextExecuted(l shell.Lexer, variant string, re *regexp2.Regexp) bool {
 	previous := -1
 	for ws := range l.CommandWords(variant) {

@@ -7,12 +7,12 @@ import (
 	"unicode"
 )
 
-// Starts of an id that say what kind of thing it is and are no part of it, such as tel: before a phone number
+// schemes lists ID prefixes that indicate the ID type and are stripped when normalizing.
 var schemes = []string{"tel:", "mailto:", "sip:", "user:", "uuid:", "id:"}
 
-// Everything one way of naming a person or a chat answers to, in lower case: the text as written, the address inside a name with angle
-// brackets or a mention, the text without the kind it starts with, a handle without its @, a phone number as its digits alone, the
-// number a WhatsApp address starts with, and the hex form of a Nostr public key. Two names are the same when they share one
+// forms returns all normalized lowercase forms of an ID or address: the raw text, bracketed or mention addresses,
+// scheme-stripped forms, @-stripped handles, phone digit forms, WhatsApp bare numbers, and hex Nostr public keys.
+// Two identifiers match when they share any normalized form.
 func forms(text string) []string {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -25,7 +25,7 @@ func forms(text string) []string {
 		}
 	}
 	add(text)
-	// A mail-style name with an address, or a Discord or Slack mention
+	// Extract email display-name address or Discord/Slack mention token.
 	if open := strings.LastIndex(text, "<"); open >= 0 && strings.HasSuffix(text, ">") {
 		inner, _, _ := strings.Cut(text[open+1:len(text)-1], "|")
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(inner), "@!&#"))
@@ -44,12 +44,12 @@ func forms(text string) []string {
 	}
 	if digits, ok := phone(text); ok {
 		add(digits)
-		// The same number dialed from abroad
+		// Also record the number without its leading "00" international dialing prefix.
 		if abroad, ok := strings.CutPrefix(digits, "00"); ok && len(abroad) >= 7 {
 			add(abroad)
 		}
 	}
-	// An address whose name is a number, as WhatsApp writes its people, with the device after a colon left out
+	// Strip optional WhatsApp device suffix after ":" when the local part is digits.
 	if name, server, ok := strings.Cut(text, "@"); ok && server != "" {
 		number, _, device := strings.Cut(name, ":")
 		if digits(number) {
@@ -65,7 +65,7 @@ func forms(text string) []string {
 	return out
 }
 
-// Whether the text is one or more digits and nothing else
+// digits reports whether text contains only one or more ASCII digits.
 func digits(text string) bool {
 	if text == "" {
 		return false
@@ -78,8 +78,8 @@ func digits(text string) bool {
 	return true
 }
 
-// Digits of a phone number written with a plus, spaces, brackets, dots or dashes, false for text that is no phone number: one that starts
-// with anything but a plus, a digit or a bracket, such as the id of a group that starts with a dash, or holds fewer than five digits
+// phone extracts digits from a phone number written with "+", spaces, parentheses, dots, or hyphens.
+// Rejects strings that do not begin with "+", a digit, or "(" (such as negative group IDs) or contain fewer than 5 digits.
 func phone(text string) (string, bool) {
 	text = strings.TrimPrefix(strings.TrimSpace(text), "+")
 	if text == "" || text[0] != '(' && (text[0] < '0' || text[0] > '9') {
@@ -101,10 +101,10 @@ func phone(text string) (string, bool) {
 	return b.String(), true
 }
 
-// Letters a Nostr public key is written in
+// bech32 defines the Bech32 character set used for Nostr public keys.
 const bech32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
-// Hex form of a Nostr public key written as npub1 and the letters after it, empty for text that is none or whose check letters are wrong
+// npub decodes a Bech32 Nostr public key ("npub1...") into lowercase hex, or returns empty if invalid or checksum fails.
 func npub(text string) string {
 	text = strings.ToLower(strings.TrimSpace(text))
 	data, ok := strings.CutPrefix(text, "npub1")
@@ -119,7 +119,7 @@ func npub(text string) string {
 		}
 		values = append(values, byte(at))
 	}
-	// The check is over the kind spread out, a zero between, then the letters
+	// Verify Bech32 checksum with expanded "npub" HRP: [3,3,3,3, 0, 14,16,21,2].
 	check := []byte{3, 3, 3, 3, 0, 14, 16, 21, 2}
 	if polymod(append(check, values...)) != 1 {
 		return ""
@@ -140,7 +140,7 @@ func npub(text string) string {
 	return hex.EncodeToString(key)
 }
 
-// Remainder the check letters of bech32 text bring to one
+// polymod computes the Bech32 checksum remainder.
 func polymod(values []byte) uint32 {
 	generators := [5]uint32{0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3}
 	check := uint32(1)
@@ -156,10 +156,10 @@ func polymod(values []byte) uint32 {
 	return check
 }
 
-// Everything a sender or a chat is known by, as the set of forms its names answer to
+// names holds all normalized forms for a user or chat.
 type names map[string]bool
 
-// The forms of every name given
+// known builds a names set from all normalized forms of the given strings.
 func known(given ...string) names {
 	out := names{}
 	for _, name := range given {
@@ -170,7 +170,7 @@ func known(given ...string) names {
 	return out
 }
 
-// Whether a list names it: a star names everything, any other entry what shares a form with it
+// listed reports whether entries contains "*" or any ID sharing a normalized form with n.
 func (n names) listed(entries []string) bool {
 	for _, entry := range entries {
 		if entry == "*" || n.is(entry) {
@@ -180,12 +180,12 @@ func (n names) listed(entries []string) bool {
 	return false
 }
 
-// Whether the name is one of those it is known by
+// is reports whether name shares any normalized form with n.
 func (n names) is(name string) bool {
 	return slices.ContainsFunc(forms(name), func(form string) bool { return n[form] })
 }
 
-// The forms in order, for what is kept by them
+// sorted returns all normalized forms in lexicographical order.
 func (n names) sorted() []string {
 	out := make([]string, 0, len(n))
 	for form := range n {
@@ -195,7 +195,7 @@ func (n names) sorted() []string {
 	return out
 }
 
-// The entries of a list a user wrote that name it, for taking them out again
+// among returns the non-wildcard elements in entries that match n, for removal operations.
 func (n names) among(entries []string) []string {
 	var out []string
 	for _, entry := range entries {
@@ -206,7 +206,7 @@ func (n names) among(entries []string) []string {
 	return out
 }
 
-// Whether a list of topics names the topic of the chat: an entry is a topic of any chat, or a chat and a topic with a colon between
+// topical reports whether entries matches the thread topic ("*", bare topic ID, or "<chat>:<topic>").
 func topical(entries []string, chat names, thread string) bool {
 	thread = strings.ToLower(strings.TrimSpace(thread))
 	if thread == "" {

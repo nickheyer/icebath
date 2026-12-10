@@ -9,28 +9,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// vnodeNotes selects the events that a watched folder or file reports: a write, a growth, changed attributes, removal and renaming.
-// A folder reports a write when an entry is made, removed or renamed in it, and reports nothing when a file in it is written.
+// vnodeNotes selects vnode kqueue events for watched directories and files (writes, growth, attribute changes, deletion, rename).
 const vnodeNotes = unix.NOTE_WRITE | unix.NOTE_EXTEND | unix.NOTE_ATTRIB | unix.NOTE_DELETE | unix.NOTE_RENAME | unix.NOTE_REVOKE
 
-// selfNotes selects the events for a folder that is watched only because a watched folder lies below it: its own removal and renaming.
+// selfNotes selects vnode events for ancestor directories watched only for deletion or rename.
 const selfNotes = unix.NOTE_DELETE | unix.NOTE_RENAME | unix.NOTE_REVOKE
 
-// sysWatch watches folders through kqueue, with one open descriptor per folder.
-// A watch that may open files also keeps one descriptor per named file, because only the file itself reports a write in place.
+// sysWatch monitors paths using kqueue with one descriptor per directory (and per file unless names-only mode is active).
 type sysWatch struct {
 	w    *Watch
 	kq   int
 	wake [2]int
 	mu   sync.Mutex
-	// fds maps each watched path to its descriptor, paths maps each descriptor to its path, and files maps each descriptor to the
-	// device and inode that it was opened on
+	// fds maps path -> fd; paths maps fd -> path; files maps fd -> (device, inode).
 	fds   map[string]int
 	paths map[int]string
 	files map[int][2]uint64
-	// notes maps each descriptor to the events that it reports
+	// notes maps each descriptor to its registered kqueue filter flags.
 	notes map[int]uint32
-	// folders lists the watched folders and the entries that each one looks for
+	// folders maps watched directory paths to their target filters.
 	folders map[string]*watchTarget
 	closed  bool
 }
@@ -61,9 +58,8 @@ func newSysWatch(w *Watch) (*sysWatch, error) {
 	return s, nil
 }
 
-// arm watches the folders in want and closes the descriptors that are not needed any more.
-// Unless names is set, it also watches every file that a folder looks for by name.
-// It reports whether every folder is watched, and every such file that exists.
+// arm registers kqueue filters for want (and named files when names is false) and closes obsolete descriptors.
+// It returns true if every required directory and existing file is actively watched.
 func (s *sysWatch) arm(want map[string]*watchTarget, names bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,9 +67,9 @@ func (s *sysWatch) arm(want map[string]*watchTarget, names bool) bool {
 		return false
 	}
 	s.folders = want
-	// Each path maps to the events that its descriptor must report
+	// Map each path to its desired kqueue vnode event mask.
 	notes := map[string]uint32{}
-	// A path in files is a named file, which may be missing, and every other path is a folder, which must exist
+	// files tracks non-directory file targets that may not exist yet.
 	files := map[string]bool{}
 	for dir, target := range want {
 		if target.self() {
@@ -105,8 +101,7 @@ func (s *sysWatch) arm(want map[string]*watchTarget, names bool) bool {
 		if !open {
 			var err error
 			if fd, err = unix.Open(path, watchOpen, 0); err != nil {
-				// A missing file is not a failure, because its folder reports when it appears.
-				// A folder further up that this user may not open is skipped, because only an administrator can rename it
+				// Missing files are watched via their parent directory; unreadable ancestor directories only change under root.
 				missing := files[path] && (err == unix.ENOENT || err == unix.ENOTDIR)
 				if !missing && !(need == selfNotes && err == unix.EACCES) {
 					whole = false
@@ -121,7 +116,7 @@ func (s *sysWatch) arm(want map[string]*watchTarget, names bool) bool {
 			}
 			s.fds[path], s.paths[fd], s.files[fd] = fd, path, [2]uint64{uint64(st.Dev), uint64(st.Ino)}
 		}
-		// Adding the event again for a descriptor that already has one replaces the events that the descriptor reports
+		// Re-adding an already registered descriptor updates its filter flags in place.
 		var ev unix.Kevent_t
 		unix.SetKevent(&ev, fd, unix.EVFILT_VNODE, unix.EV_ADD|unix.EV_ENABLE|unix.EV_CLEAR)
 		ev.Fflags = need
@@ -135,13 +130,13 @@ func (s *sysWatch) arm(want map[string]*watchTarget, names bool) bool {
 	return whole
 }
 
-// same reports whether the path still leads to the file or folder that the descriptor was opened on.
+// same reports whether path still resolves to the same device and inode as fd.
 func (s *sysWatch) same(fd int, path string) bool {
 	var st unix.Stat_t
 	return unix.Stat(path, &st) == nil && [2]uint64{uint64(st.Dev), uint64(st.Ino)} == s.files[fd]
 }
 
-// drop stops watching the path, and closing the descriptor also removes its event from the queue.
+// drop closes fd and removes path from the kqueue tracking maps.
 func (s *sysWatch) drop(path string, fd int) {
 	unix.Close(fd)
 	delete(s.fds, path)
@@ -150,8 +145,7 @@ func (s *sysWatch) drop(path string, fd int) {
 	delete(s.notes, fd)
 }
 
-// close wakes the reader, which then closes the queue and every descriptor.
-// It writes nothing once the reader has closed them, because the pipe's descriptor number may belong to another file by then.
+// close signals the reader loop via the wake pipe to close kqueue and all descriptors.
 func (s *sysWatch) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -160,7 +154,7 @@ func (s *sysWatch) close() {
 	}
 }
 
-// read reports each batch that has an event on a watched path, until the watch closes.
+// read loops over kevent batches and notifies Watch until closed or broken.
 func (s *sysWatch) read() {
 	events := make([]unix.Kevent_t, 32)
 	for {
@@ -187,14 +181,13 @@ func (s *sysWatch) read() {
 			if !known {
 				continue
 			}
-			// A folder's event does not say which entry changed, so it counts for every name that the folder looks for
+			// Directory events do not include entry names, so treat any directory event as relevant.
 			relevant = true
 			if folder || ev.Fflags&(unix.NOTE_DELETE|unix.NOTE_RENAME|unix.NOTE_REVOKE) != 0 {
 				rearm = true
 			}
 		}
-		// The watch looks for its folders and files again before the caller is told, so the caller's next look comes after they are
-		// watched
+		// Rearm before signaling callers so subsequent checks see updated watches.
 		if rearm {
 			s.w.rearm()
 		}
@@ -204,7 +197,7 @@ func (s *sysWatch) read() {
 	}
 }
 
-// shut closes the queue, the pipe and every descriptor.
+// shut closes the kqueue descriptor, wake pipe, and all watched descriptors.
 func (s *sysWatch) shut() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

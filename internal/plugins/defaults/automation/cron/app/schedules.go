@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// previewWords returns the schedule preview shown along the bottom: its meaning, its next three runs and any note about them
+// previewWords formats a schedule preview string with its meaning, next three runs, and any note.
 func previewWords(p *cronv1.PreviewResponse) string {
 	words := []string{cmp.Or(p.GetMeaning(), "Runs "+p.GetDisplay()+"."), runsWords(p.GetNext())}
 	if p.GetNote() != "" {
@@ -19,7 +19,7 @@ func previewWords(p *cronv1.PreviewResponse) string {
 	return strings.Join(words, " ")
 }
 
-// The next three runs as a sentence, or that none is to come
+// runsWords formats the next three scheduled timestamps as a sentence.
 func runsWords(next []*timestamppb.Timestamp) string {
 	if len(next) == 0 {
 		return "No upcoming runs."

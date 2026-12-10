@@ -12,8 +12,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The tokens the MCP servers of the profile signed in with, the servers installed from their sources, which are fetched again, and the
-// subscriptions to events of the servers with the approvals for good their person gave
+// Keeps declares backup items for MCP OAuth tokens, event subscriptions, and excluded server installs.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "mcp-tokens", Kind: backup.Secret, Title: "MCP sign-ins"},

@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// The agent hearing the findings of the scanner, which brings no section of its own
+// Registers the agent's prompt-injection hearer without adding prompt sections.
 type hearing struct {
 	prompt.Hearer
 }

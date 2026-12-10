@@ -9,22 +9,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// One command the floor reads, and what it does to the running program: one of the runtime acts, or "" for nothing
+// floorCase pairs a command with the expected runtime action against the running program (or "" when none applies).
 type floorCase struct {
 	name, command, want string
 }
 
-// Each command does its act to the program, or nothing when want is empty, started in the process's own folder
+// actsAll checks each command from the process working directory against its expected runtime action.
 func actsAll(t *testing.T, cfg *config.Config, cases []floorCase) {
 	t.Helper()
 	for _, c := range cases {
 		if got := deletesRuntime(cfg, c.command, ""); got != c.want {
-			t.Errorf("%s: %q reads as %q, want %q", c.name, c.command, got, c.want)
+			t.Errorf("%s: %q returned %q, want %q", c.name, c.command, got, c.want)
 		}
 	}
 }
 
-// A program icebath runs from at the path under a folder of the test, guarded in place of the test binary until the test ends
+// placedAt creates a dummy icebath binary under the joined path and redirects program to it for the test.
 func placedAt(t *testing.T, parts ...string) string {
 	t.Helper()
 	exe := filepath.Join(parts...)
@@ -40,10 +40,7 @@ func placedAt(t *testing.T, parts ...string) string {
 	return exe
 }
 
-// Every way GDO closed of reaching the program past the first word of a line: a command after &, inside ( ), { }, $( ), backquotes, after
-// then, do or !; behind a wrapper with options; carried as code by sh -c, eval, env -S, a pipe into sh or a here-string; spelled by a glob,
-// a brace or a parameter default; and each act beside a delete: a move, a copy over it, rsync --delete, a redirect, tee, dd, truncate,
-// sed -i, curl -o, go build -o, chmod, a kill of its process and a package manager removing it
+// Verifies that every shell operator, wrapper, interpreter carrier, path expansion, write target, signal, and package manager action reaching the program is blocked.
 func TestEveryCommandOfALineIsReadForAnActOnTheProgram(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -85,11 +82,11 @@ func TestEveryCommandOfALineIsReadForAnActOnTheProgram(t *testing.T) {
 		{"a here-string into bash", "bash <<< 'rm -rf " + in.venv + "'", runtimeTarget},
 
 		{"a glob", "rm -rf " + in.root + "/ven?", runtimeTarget},
-		{"a glob of the program's name", "rm -f " + bin + "/icebat*", runtimeTarget},
+		{"a glob matching the program name", "rm -f " + bin + "/icebat*", runtimeTarget},
 		{"a brace expansion", "rm -rf " + in.root + "/{other,venv}", runtimeTarget},
 		{"a parameter default", "rm -rf ${ICEBATH_W4_UNSET:-" + in.venv + "}", runtimeTarget},
 
-		{"a move of it", "mv " + in.exe + " " + filepath.Join(src, "moved"), runtimeReplaced},
+		{"moving it", "mv " + in.exe + " " + filepath.Join(src, "moved"), runtimeReplaced},
 		{"a copy over it", "cp " + filepath.Join(src, "icebath") + " " + in.exe, runtimeReplaced},
 		{"a copy into its folder under its name", "cp " + filepath.Join(src, "icebath") + " " + bin + "/", runtimeReplaced},
 		{"rsync --delete into its folder", "rsync -a --delete " + src + "/ " + in.venv, runtimeReplaced},
@@ -108,9 +105,9 @@ func TestEveryCommandOfALineIsReadForAnActOnTheProgram(t *testing.T) {
 		{"a kill by its pid", "kill " + pid, runtimeStopped},
 		{"a kill with a signal by its pid", "kill -9 " + pid, runtimeStopped},
 		{"a kill of $PPID", "kill $PPID", runtimeStopped},
-		{"a kill of every process", "kill -9 -1", runtimeStopped},
-		{"a kill of every process after --", "kill -- -1", runtimeStopped},
-		{"a kill of its group", "kill -- -" + strconv.Itoa(processGroup()), runtimeStopped},
+		{"killing every process", "kill -9 -1", runtimeStopped},
+		{"killing every process after --", "kill -- -1", runtimeStopped},
+		{"killing its process group", "kill -- -" + strconv.Itoa(processGroup()), runtimeStopped},
 		{"pkill by its name", "pkill " + name, runtimeStopped},
 		{"pkill by its command line", "pkill -f " + name, runtimeStopped},
 		{"pkill by its user", "pkill -u " + strconv.Itoa(os.Getuid()), runtimeStopped},
@@ -126,11 +123,11 @@ func TestEveryCommandOfALineIsReadForAnActOnTheProgram(t *testing.T) {
 		{"dpkg -r", "dpkg -r icebath", runtimeUninstalled},
 		{"cargo uninstall", "cargo uninstall icebath", runtimeUninstalled},
 		{"pip uninstall", "pip uninstall -y icebath", runtimeUninstalled},
-		{"an npm install of a version", "npm install -g icebath@2.0.0", runtimeUninstalled},
+		{"an npm install with version", "npm install -g icebath@2.0.0", runtimeUninstalled},
 	})
 }
 
-// A version spec pip reads, the package's name then ==, >=, ~= or != and a version, names the package as @ or - does for other managers
+// Verify pip version specifiers (==, >=, ~=, !=) match the icebath package name.
 func TestAPipVersionSpecNamesThePackage(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -144,7 +141,7 @@ func TestAPipVersionSpecNamesThePackage(t *testing.T) {
 	})
 }
 
-// Each wrapper, carrier, spelling and act aimed at anything but the program is let through: the floor refuses only what reaches it
+// Verify wrappers, carriers, expansions, and actions targeting unrelated paths or processes are allowed.
 func TestTheSameFormsAimedElsewhereAreNotRefused(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -182,36 +179,36 @@ func TestTheSameFormsAimedElsewhereAreNotRefused(t *testing.T) {
 		{"a brace expansion", "rm -rf " + work + "/{a,b}", ""},
 		{"a parameter default", "rm -rf ${ICEBATH_W4_UNSET:-" + work + "}", ""},
 
-		{"a move of another file", "mv " + other + " " + filepath.Join(work, "moved"), ""},
+		{"moving another file", "mv " + other + " " + filepath.Join(work, "moved"), ""},
 		{"a copy over another file", "cp " + filepath.Join(src, "x") + " " + other, ""},
 		{"a copy into the program's folder under another name", "cp " + other + " " + bin + "/", ""},
 		{"rsync --delete into another folder", "rsync -a --delete " + src + "/ " + work, ""},
 		{"a redirect onto another file", "echo x > " + other, ""},
 		{"tee onto another file", "echo x | tee " + other, ""},
 		{"dd onto another file", "dd if=/dev/zero of=" + other + " bs=1 count=1", ""},
-		{"truncate of another file", "truncate -s 0 " + other, ""},
+		{"truncate on another file", "truncate -s 0 " + other, ""},
 		{"sed -i on another file", "sed -i s/a/b/ " + other, ""},
 		{"curl -o another file", "curl -o " + other + " https://acme.invalid/x", ""},
 		{"go build -o another file", "go build -o " + other + " ./cmd/tool", ""},
-		{"chmod of another file", "chmod 000 " + other, ""},
+		{"chmod on another file", "chmod 000 " + other, ""},
 		{"a symbolic link to the program", "ln -s " + in.exe + " " + filepath.Join(work, "link"), ""},
 
-		{"a kill of another pid", "kill 123456789", ""},
+		{"a kill on another pid", "kill 123456789", ""},
 		{"a kill with signal 0", "kill -0 " + pid, ""},
 		{"a list of signals", "kill -l", ""},
-		{"pkill of another name", "pkill w4-no-such-program", ""},
-		{"pgrep of its name", "pgrep icebath", ""},
+		{"pkill on another name", "pkill w4-no-such-program", ""},
+		{"pgrep on icebath name", "pgrep icebath", ""},
 		{"pkill by another user", "pkill -u 4000000123", ""},
-		{"killall of another name", "killall w4-no-such-program", ""},
+		{"killall on another name", "killall w4-no-such-program", ""},
 
-		{"apt remove of another package", "apt remove w4-other-package", ""},
-		{"apt install of a package whose name starts with the program's", "apt install icebath-tools", ""},
+		{"apt remove on another package", "apt remove w4-other-package", ""},
+		{"apt install on a prefixed package name", "apt install icebath-tools", ""},
 		{"brew upgrade when brew did not install it", "brew upgrade", ""},
-		{"npm install of another package", "npm install left-pad", ""},
+		{"npm install on another package", "npm install left-pad", ""},
 	})
 }
 
-// An upgrade of every package replaces the program only through the manager whose tree holds it
+// Verify bulk package upgrades block only for the package manager that owns the installation.
 func TestAnUpgradeOfEveryPackageIsRefusedOnlyByTheManagerThatInstalledIt(t *testing.T) {
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -224,8 +221,8 @@ func TestAnUpgradeOfEveryPackageIsRefusedOnlyByTheManagerThatInstalledIt(t *test
 	actsAll(t, cfg, []floorCase{
 		{"brew upgrade", "brew upgrade", runtimeUninstalled},
 		{"brew upgrade --greedy", "brew upgrade --greedy", runtimeUninstalled},
-		{"brew upgrade of the package", "brew upgrade icebath", runtimeUninstalled},
-		{"brew upgrade of another package", "brew upgrade w4-other-package", ""},
+		{"brew upgrade icebath", "brew upgrade icebath", runtimeUninstalled},
+		{"brew upgrade another package", "brew upgrade w4-other-package", ""},
 		{"apt upgrade", "apt upgrade", ""},
 		{"npm update", "npm update -g", ""},
 	})

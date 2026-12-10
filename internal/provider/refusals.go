@@ -9,16 +9,14 @@ import (
 	"time"
 )
 
-// Remedies a refusal of a request field can teach, as Facts.Refused keeps them under the field's path. Every wire reads and applies them
-// through RemedyOf, so all wires agree on what each one changes:
-//   - drop: send the request without the field;
-//   - rename:<field>: send the field's value under the other field;
-//   - value:<JSON>: send the field with the value instead of the one asked;
-//   - oneof:<a>,<b>,...: the field takes only the values named, so the value asked is moved onto them;
-//   - on: the provider refuses the field's off form, so the field is never sent turned off;
-//   - off: the provider refuses the field's feature, so the field is sent only in its off form;
-//   - until:<RFC 3339 time>: the provider refused the field for a while, such as a faster tier with no room on the account, so the field is
-//     left out until the time and sent again after it.
+// Remedies stored in Facts.Refused by dotted field path and applied via RemedyOf:
+//   - drop: omit the field from requests;
+//   - rename:<field>: move the field's value to <field>;
+//   - value:<JSON>: replace the field's value with <JSON>;
+//   - oneof:<a>,<b>,...: clamp or map the value onto the allowed values;
+//   - on: omit the field when disabled because the provider rejects the off form;
+//   - off: force the field to its disabled form;
+//   - until:<RFC 3339 time>: omit the field until the specified timestamp.
 const (
 	RemedyDrop   = "drop"
 	RemedyRename = "rename"
@@ -29,72 +27,65 @@ const (
 	RemedyUntil  = "until"
 )
 
-// Request fields the host's own request code reads remedies of, each as a path of keys joined by dots from the top of the body. A wire
-// that teaches a remedy of one of these keeps it under the same path.
+// Dotted JSON paths for request body fields tracked in Facts.Refused.
 const (
-	// FieldTemperature is the sampling temperature of every wire.
+	// FieldTemperature is the sampling temperature across wire formats.
 	FieldTemperature = "temperature"
-	// FieldReasoningEffort is the effort of an OpenAI compatible chat request.
+	// FieldReasoningEffort is the effort field in OpenAI-compatible chat requests.
 	FieldReasoningEffort = "reasoning_effort"
-	// FieldReasoning is the reasoning object of a Responses request and of a router's chat request, and FieldReasoningObjectEffort the
-	// effort in it.
+	// FieldReasoning is the reasoning object in Responses and router requests, and FieldReasoningObjectEffort is its effort key.
 	FieldReasoning             = "reasoning"
 	FieldReasoningObjectEffort = "reasoning.effort"
-	// FieldThinking is the thinking object of an Anthropic Messages request, FieldThinkingBudget its token budget, and FieldOutputEffort
-	// the effort of its adaptive thinking.
+	// FieldThinking is the thinking object in Anthropic Messages requests, FieldThinkingBudget is its token budget, and FieldOutputEffort is adaptive effort.
 	FieldThinking       = "thinking"
 	FieldThinkingBudget = "thinking.budget_tokens"
 	FieldOutputEffort   = "output_config.effort"
-	// FieldThinkingConfig is the thinking config of a Gemini request, FieldThinkingLevel its level and FieldThinkingTokens its budget.
+	// FieldThinkingConfig is the thinking config object in Gemini requests, with FieldThinkingLevel and FieldThinkingTokens.
 	FieldThinkingConfig = "thinkingConfig"
 	FieldThinkingLevel  = "thinkingConfig.thinkingLevel"
 	FieldThinkingTokens = "thinkingConfig.thinkingBudget"
 )
 
-// Request fields of the messages a wire builds, kept under a path that names the messages list and no key in a body, so ApplyRefused
-// leaves them alone and the wire that builds the messages applies each remedy itself.
+// Message-level refusal keys handled directly by message builders rather than ApplyRefused.
 const (
-	// FieldAlternation is the order of the messages' roles. Remedy on: adjacent user messages are sent merged into one.
+	// FieldAlternation controls message role alternation. Remedy on merges adjacent user messages.
 	FieldAlternation = "messages.alternate"
-	// FieldToolPartMarkers is the cache markers on the content parts of tool messages. Remedy drop: tool messages carry no part marker.
+	// FieldToolPartMarkers controls cache markers on tool result parts. Remedy drop omits them.
 	FieldToolPartMarkers = "messages.tool.cache_control"
 )
 
-// RoleField returns the path a refusal of the message role is kept under, such as messages.role.system. Remedy value:"<role>": the
-// messages are sent with that role instead; drop: their text goes at the start of the first user message.
+// RoleField returns the refusal key for a message role (e.g. messages.role.system).
 func RoleField(role string) string {
 	return "messages.role." + role
 }
 
-// CarrierField returns the path a refusal of a key that replayed messages carry beside their text is kept under, such as
-// messages.carrier.reasoning_content. Remedy drop: the wire that owns the key sends no message with it.
+// CarrierField returns the refusal key for a replayed message metadata carrier (e.g. messages.carrier.reasoning_content).
 func CarrierField(name string) string {
 	return "messages.carrier." + name
 }
 
-// TierRefusal returns the key that Facts.Refused keeps a refused speed or service tier under, such as tier:flex. Its remedy is drop for a
-// tier the provider does not serve the model at, which then goes at the usual tier, or until for a tier with no room at the moment.
+// TierRefusal returns the Facts.Refused key for a rejected speed or service tier (e.g. tier:flex).
 func TierRefusal(tier string) string {
 	return "tier:" + tier
 }
 
-// Remedy is the change a learned refusal makes to a request field.
+// Remedy represents a parsed field mutation learned from a provider refusal.
 type Remedy struct {
-	// Field is the path of the field the provider refused.
+	// Field is the rejected request field's dotted path.
 	Field string
-	// Kind is one of the Remedy constants. It is empty for text that names no remedy, which changes nothing.
+	// Kind is one of the Remedy constants, or empty if unparsed.
 	Kind string
-	// To is the field a rename sends the value under.
+	// To is the target field path for RemedyRename.
 	To string
-	// Value is the value a value remedy sends, decoded from its JSON.
+	// Value is the decoded JSON replacement for RemedyValue.
 	Value any
-	// Values are the values a oneof remedy lets through.
+	// Values lists allowed values for RemedyOneOf.
 	Values []string
-	// At is the time an until remedy lasts to.
+	// At is the expiration timestamp for RemedyUntil.
 	At time.Time
 }
 
-// RemedyOf returns the change that a refusal of the field, kept with the remedy text, makes to a request.
+// RemedyOf parses a stored refusal string for field into a Remedy.
 func RemedyOf(field, remedy string) Remedy {
 	kind, rest, _ := strings.Cut(strings.TrimSpace(remedy), ":")
 	out := Remedy{Field: field}
@@ -127,12 +118,12 @@ func RemedyOf(field, remedy string) Remedy {
 	return out
 }
 
-// Holds reports whether the remedy still changes a request: every remedy does, but an until remedy only before its time.
+// Holds reports whether the remedy is currently active (always true except for expired RemedyUntil).
 func (r Remedy) Holds(now time.Time) bool {
 	return r.Kind != "" && (r.Kind != RemedyUntil || now.Before(r.At))
 }
 
-// String returns the remedy as Facts.Refused keeps it.
+// String encodes r into the format stored in Facts.Refused.
 func (r Remedy) String() string {
 	switch r.Kind {
 	case RemedyRename:
@@ -147,12 +138,12 @@ func (r Remedy) String() string {
 	return r.Kind
 }
 
-// Rename returns the remedy text that sends a refused field's value under the field given.
+// Rename returns a remedy string that moves a field to field.
 func Rename(field string) string {
 	return RemedyRename + ":" + field
 }
 
-// UseValue returns the remedy text that sends a refused field with the value given.
+// UseValue returns a remedy string that replaces a field's value with value.
 func UseValue(value any) string {
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -161,18 +152,17 @@ func UseValue(value any) string {
 	return RemedyValue + ":" + string(encoded)
 }
 
-// Until returns the remedy text that leaves a refused field out until the time.
+// Until returns a remedy string that suppresses a field until the given time.
 func Until(at time.Time) string {
 	return RemedyUntil + ":" + at.UTC().Format(time.RFC3339)
 }
 
-// OneOf returns the remedy text that lets a refused field take only the values given.
+// OneOf returns a remedy string restricting a field to values.
 func OneOf(values ...string) string {
 	return RemedyOneOf + ":" + strings.Join(values, ",")
 }
 
-// Remedy returns what a refusal of the field taught about the model. ok is false when nothing did, and once an until remedy passed its
-// time.
+// Remedy returns the active learned Remedy for field, or false if none is active.
 func (f Facts) Remedy(field string) (Remedy, bool) {
 	text, ok := f.Refused[field]
 	if !ok {
@@ -182,8 +172,7 @@ func (f Facts) Remedy(field string) (Remedy, bool) {
 	return remedy, remedy.Holds(time.Now())
 }
 
-// Refuse records that the provider refused the field for the model, with the remedy text. It is what a wire hands Models.Learn after a
-// refusal it read.
+// Refuse records a learned refusal remedy for field on f.
 func (f *Facts) Refuse(field, remedy string) {
 	if f.Refused == nil {
 		f.Refused = map[string]string{}
@@ -191,14 +180,13 @@ func (f *Facts) Refuse(field, remedy string) {
 	f.Refused[field] = remedy
 }
 
-// Sends reports whether a request may carry the field: false once the provider refused it with the remedy drop.
+// Sends reports whether field is permitted (not suppressed by RemedyDrop).
 func (f Facts) Sends(field string) bool {
 	remedy, ok := f.Remedy(field)
 	return !ok || remedy.Kind != RemedyDrop
 }
 
-// Apply makes the remedy's change to the body, each field a path of keys joined by dots, and reports whether it changed anything. A body
-// without the field is left as it is.
+// Apply mutates body according to r and reports whether body changed.
 func (r Remedy) Apply(body map[string]any) bool {
 	parent, key, ok := fieldOf(body, r.Field)
 	if !ok {
@@ -247,8 +235,7 @@ func (r Remedy) Apply(body map[string]any) bool {
 	return true
 }
 
-// ApplyRefused makes in the body the change of every refusal the model's facts learned, in the order of the fields' paths, and returns the
-// body. Refused tiers are left to the tier code.
+// ApplyRefused applies all non-tier learned field remedies in f to body in sorted field order.
 func (f Facts) ApplyRefused(body map[string]any) map[string]any {
 	for _, field := range slices.Sorted(maps.Keys(f.Refused)) {
 		if strings.HasPrefix(field, "tier:") {
@@ -261,7 +248,7 @@ func (f Facts) ApplyRefused(body map[string]any) map[string]any {
 	return body
 }
 
-// fieldOf returns the table that holds the last key of the path and that key. ok is false when the body lacks the path.
+// fieldOf resolves the parent map and final key for a dotted path, or false if missing.
 func fieldOf(body map[string]any, path string) (map[string]any, string, bool) {
 	keys := strings.Split(path, ".")
 	table := body
@@ -279,7 +266,7 @@ func fieldOf(body map[string]any, path string) (map[string]any, string, bool) {
 	return table, last, true
 }
 
-// made returns the table that holds the last key of the path, each table on the way made when the body lacks it, and that key.
+// made resolves the parent map and final key for a dotted path, creating intermediate maps as needed.
 func made(body map[string]any, path string) (map[string]any, string) {
 	keys := strings.Split(path, ".")
 	table := body
@@ -294,8 +281,7 @@ func made(body map[string]any, path string) (map[string]any, string) {
 	return table, keys[len(keys)-1]
 }
 
-// onto returns the value moved onto the values a field takes: as it is when allowed, an effort clamped onto the allowed efforts, a number
-// to the nearest allowed number. ok is false when nothing allowed stands in for it.
+// onto maps value onto allowed (exact match, clamped reasoning effort, or nearest numeric candidate).
 func onto(value any, allowed []string) (any, bool) {
 	text := strings.TrimSpace(textOf(value))
 	if slices.Contains(allowed, text) {
@@ -327,7 +313,7 @@ func abs(n float64) float64 {
 	return n
 }
 
-// textOf returns a value as text, empty for a table or a list.
+// textOf formats scalar values as strings, or empty for maps and slices.
 func textOf(value any) string {
 	switch typed := value.(type) {
 	case string:
@@ -342,8 +328,7 @@ func textOf(value any) string {
 	return ""
 }
 
-// offForm reports whether a value turns its feature off in any shape a wire writes: false, an effort of none, a budget of 0, or a table
-// with type disabled, enabled false, an effort of none or a budget of 0.
+// offForm reports whether value represents a disabled feature state.
 func offForm(value any) bool {
 	switch typed := value.(type) {
 	case bool:
@@ -373,8 +358,7 @@ func offForm(value any) bool {
 	return false
 }
 
-// turnedOff returns a value in its off form, in the shape the value has: false, none, 0, or a table with its type disabled, enabled false,
-// its effort none or its budget 0. ok is false for a value with no off form, which is then left out.
+// turnedOff returns the disabled equivalent of value while preserving its structure, or false if unsupported.
 func turnedOff(value any) (any, bool) {
 	switch typed := value.(type) {
 	case bool:

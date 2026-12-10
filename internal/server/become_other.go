@@ -2,7 +2,7 @@
 
 package server
 
-// Becomes no one: no process here starts from the container image of icebath, which is Linux alone, so the account is always the zero one
+// Become is a no-op outside Linux container images.
 func (s *Server) Become(Account) error {
 	return nil
 }

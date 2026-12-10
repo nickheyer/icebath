@@ -23,70 +23,65 @@ import (
 	"github.com/spf13/cast"
 )
 
-// Least time between two answers to messages sent while the agent works on one reply
+// ackEvery is the minimum interval between busy-acknowledgment notices during an active reply.
 const ackEvery = 30 * time.Second
 
-// Phrases a notice that the reply still runs says where the app's setting asks for a phrase alone
+// stillPhrases lists fallback status messages when long-running generic mode is selected.
 var stillPhrases = []string{"still on it", "still working through it", "this is taking a bit, still running", "still checking",
 	"not stuck, just still running", "waiting on the slow part", "still alive, still working", "letting it finish", "still processing this",
 	"one sec, this is still going", "still making progress", "waiting for the result", "still here, checking",
 	"the slow bit is still running", "still working on the useful answer", "no result yet, still waiting", "still running the check",
-	"waiting on the backend bit", "this one needs a minute", "still moving", "still going, not frozen", "waiting for the useful output",
+	"waiting on the backend bit", "this is taking a minute", "still moving", "still going, not frozen", "waiting for the useful output",
 	"still chewing through it", "one sec, long bit is still running", "still waiting on the result", "working through the slow step",
 	"this is taking longer than usual", "still checking, no panic", "still in progress", "letting the slow thing finish"}
 
-// How an answer to a message sent while the agent works begins and ends, by what became of the message
+// ackWords maps busy-message outcomes to their prefix and suffix text.
 var ackWords = map[string][2]string{
-	TakenQueued:     {"⏳ Queued for after this reply", ". Your message is answered after the current reply."},
-	TakenSteered:    {"⏩ Steered into the current reply", ". The agent reads your message at its next step."},
-	TakenRedirected: {"↪ Redirected the current reply", ". The agent takes your correction now."},
-	TakenStopping:   {"⚡ Stopping the current reply", ". Your message is answered next."},
+	TakenQueued:     {"⏳ Queued for after this reply", ". Your message will be answered after the current reply."},
+	TakenSteered:    {"⏩ Steered into the current reply", ". The agent will read your message at its next step."},
+	TakenRedirected: {"↪ Redirected the current reply", ". The agent will apply your correction now."},
+	TakenStopping:   {"⚡ Stopping the current reply", ". Your message will be answered next."},
 }
 
-// What the reply under way does, as the notices of a long reply and the answers to messages sent meanwhile tell it
+// work tracks timing, active tool calls, step counts, and long-running status notices for an in-flight reply.
 type work struct {
 	mu sync.Mutex
-	// When the reply began, and when a message sent meanwhile was last answered
+	// Reply start time and last busy-acknowledgment timestamp.
 	began, acked time.Time
-	// Tool calls still running, the newest last, each by its id with what it is called, and what the agent last said it does beside them
+	// Active tool calls in start order and the latest agent activity label.
 	ids, titles []string
 	activity    string
-	// Model calls the reply made and the most it may make, zero for no limit, and the model its last call asked for with the one the
-	// provider said served it
+	// Current step count, step limit (0 if unlimited), requested model, and provider-reported model.
 	step, steps   int
 	asked, served string
-	// The app's line of what the bot does says something now
+	// True while the platform status line is populated.
 	status bool
-	// The notice that the reply still runs: the message that shows it, every message it posted, what ends its timer, and the phrases it
-	// said lately
+	// Message ID and posted IDs for the long-running status notice, cancellation hook, and recent generic phrases.
 	notice string
 	posted []string
 	stop   context.CancelFunc
 	said   []string
-	// The reply failed, so its notices stay where they are
+	// Set when the reply fails so progress notices are preserved.
 	failed bool
 }
 
-// Whether the setting of the leaf of how the chats of the link show the work on a reply is on, unset saying what an app whose section
-// has no such setting does
+// shows reports whether a display leaf setting is enabled for link.
 func (l *Link) shows(leaf string, unset bool) bool {
 	return gatewayconfig.ShownOn(l.Config, l.Platform.Name, leaf, unset)
 }
 
-// What the app of the connection shows while the agent thinks, for an app that shows words then (Has.Words), as the profile set them;
-// empty for the app's own words
+// ThinkingWords returns the configured thinking indicator text for link, or "" to use the platform default.
 func (l *Link) ThinkingWords() string {
 	return strings.TrimSpace(gatewayconfig.ShownText(l.Config, l.Platform.Name, gatewayconfig.LeafTypingText))
 }
 
-// Most phrases of the user's own the notice that a long reply still runs takes, and the longest each may be, as alpha bounds them
+// Bounds on user-configured long-running status phrases.
 const (
 	stillMost    = 80
 	stillLongest = 160
 )
 
-// Phrases the notice that a long reply still runs says one of: the user's own set for the app, otherwise those set for every app, each
-// once, with icebath's unless Only your words says theirs alone. Icebath's where the user set none
+// stills returns long-running status phrases for link, combining configured phrases with defaults unless StillOnly is enabled.
 func (l *Link) stills() []string {
 	given := gatewayconfig.ShownList(l.Config, l.Platform.Name, gatewayconfig.LeafStill)
 	var own []string
@@ -102,14 +97,12 @@ func (l *Link) stills() []string {
 	return append(own, stillPhrases...)
 }
 
-// What the setting of the leaf of how the chats of the link show the work on a reply says, unset where the app's section has no such
-// setting
+// says returns the configured string value for a display leaf setting, or unset if not configured.
 func (l *Link) says(leaf, unset string) string {
 	return cmp.Or(gatewayconfig.ShownText(l.Config, l.Platform.Name, leaf), unset)
 }
 
-// Readies what the reply that begins does, and has the chat told every while the profile sets that it still runs, where the app's setting
-// asks for that notice
+// began initializes reply progress tracking and starts the long-running status ticker when enabled.
 func (g *Gateway) began(f *follow) {
 	link, r := f.link, f.route
 	w := &work{began: time.Now()}
@@ -124,9 +117,7 @@ func (g *Gateway) began(f *follow) {
 	g.background(func() { g.beat(ctx, link, r, w, mode, every) })
 }
 
-// Tells the chat, each time the interval is over while the reply runs, that it still does, in one message changed each time where the
-// app changes messages: how long it ran and what the agent does now, or a phrase that says the work goes on. A reply that may be left out
-// is told nothing
+// beat periodically posts or updates a long-running status notice while the reply is running.
 func (g *Gateway) beat(ctx context.Context, link *Link, r *route, w *work, mode string, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -144,8 +135,8 @@ func (g *Gateway) beat(ctx context.Context, link *Link, r *route, w *work, mode 
 		}
 		detail := link.shows(gatewayconfig.LeafBusyDetail, true)
 		w.mu.Lock()
-		// How far the reply got where the app's setting asks for that detail, then the tool that runs or what the agent last said it does
-		text := "⏳ Working — " + strconv.Itoa(int(time.Since(w.began).Minutes())) + " min"
+		// Format elapsed minutes, optional step count, and current tool or activity.
+		text := "⏳ Working: " + strconv.Itoa(int(time.Since(w.began).Minutes())) + " min"
 		var parts []string
 		if iteration := w.iteration(); detail && iteration != "" {
 			parts = append(parts, iteration)
@@ -154,7 +145,7 @@ func (g *Gateway) beat(ctx context.Context, link *Link, r *route, w *work, mode 
 			parts = append(parts, doing)
 		}
 		if len(parts) > 0 {
-			text += " — " + strings.Join(parts, ", ")
+			text += " - " + strings.Join(parts, ", ")
 		}
 		if mode == gatewayconfig.LongGeneric {
 			phrases := link.stills()
@@ -173,8 +164,7 @@ func (g *Gateway) beat(ctx context.Context, link *Link, r *route, w *work, mode 
 	}
 }
 
-// Shows the notice that the reply still runs: in its message where it was posted and the app changes messages, otherwise in a new one.
-// What the agent said it does may quote a secret, which the notice masks as all text a chat is sent does
+// still sends or edits the long-running status notice in the chat, redacting any secrets.
 func (g *Gateway) still(ctx context.Context, link *Link, r *route, w *work, id, text string) {
 	conn, err := link.connection()
 	if err != nil {
@@ -189,7 +179,7 @@ func (g *Gateway) still(ctx context.Context, link *Link, r *route, w *work, id, 
 	}
 	sent, err := conn.Send(ctx, chat, out)
 	if err != nil {
-		link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("The notice that a long reply still runs could not be posted")
+		link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not post long-running status notice")
 		return
 	}
 	w.mu.Lock()
@@ -198,7 +188,7 @@ func (g *Gateway) still(ctx context.Context, link *Link, r *route, w *work, id, 
 	w.mu.Unlock()
 }
 
-// The last of the texts, empty for none
+// latest returns the last element of texts, or empty if texts is empty.
 func latest(texts []string) string {
 	if len(texts) == 0 {
 		return ""
@@ -206,8 +196,7 @@ func latest(texts []string) string {
 	return texts[len(texts)-1]
 }
 
-// Ends what the reply did: the notice that it still runs stops, the app's line of what the bot does is taken away, and where the reply
-// ended here without failing and the profile has tool progress cleaned up, the notices it posted go too
+// unwork stops the long-running ticker, clears the status line, and deletes progress notices if cleanup is enabled.
 func (g *Gateway) unwork(ctx context.Context, f *follow, ended bool) {
 	w := f.work
 	f.work = nil
@@ -228,7 +217,7 @@ func (g *Gateway) unwork(ctx context.Context, f *follow, ended bool) {
 	chat := r.chat()
 	if liner, ok := conn.(StatusLine); ok && status {
 		if err := liner.ShowStatus(ctx, chat, ""); err != nil {
-			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("The app's line of what the bot does could not be taken away")
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not clear platform status line")
 		}
 	}
 	deleter, ok := conn.(Deleter)
@@ -239,13 +228,12 @@ func (g *Gateway) unwork(ctx context.Context, f *follow, ended bool) {
 	defer r.posting.Unlock()
 	for _, id := range posted {
 		if err := deleter.Delete(ctx, chat, id); err != nil {
-			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A notice that a long reply still ran could not be taken away")
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not delete long-running status notice")
 		}
 	}
 }
 
-// doing tracks which of the current reply's tool calls still run, and shows the most recent one on the app's status line, as the profile's
-// status line setting asks. The line clears when the call ends.
+// doing updates active tool call tracking and the platform status line for the latest call.
 func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 	w := f.work
 	if w == nil || !f.replying {
@@ -279,11 +267,11 @@ func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 			if subject := def.SubjectOf(call.Arguments); mode == gatewayconfig.StatusFull && subject != "" {
 				phrase += ": " + subject
 			}
-			// The line is text the chat is shown, so a secret in what the call works on is masked there
+			// Redact secrets before displaying the status line in chat.
 			phrase = terminal.RedactChat(link.Config, phrase+"...")
 		}
 		if err := liner.ShowStatus(ctx, f.route.chat(), phrase); err != nil {
-			link.Log().Debug().Err(err).Msg("The app's line of what the bot does could not be changed")
+			link.Log().Debug().Err(err).Msg("Could not update platform status line")
 			continue
 		}
 		w.mu.Lock()
@@ -292,20 +280,19 @@ func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 	}
 }
 
-// Keeps how far the reply under way got, as the agent tells it with its messages, tool calls and what became of a message sent meanwhile
+// paced records the latest model step count and model names on the active reply.
 func (g *Gateway) paced(f *follow, event Event) {
 	w := f.work
 	if w == nil || event.Step == 0 && event.Served == "" && event.Model == "" {
 		return
 	}
-	// Each carries what the reply holds now, the served model empty where the last call named none
+	// Each event contains the current step state (Served is empty when unreported).
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.step, w.steps, w.asked, w.served = event.Step, event.Steps, event.Model, event.Served
 }
 
-// How far the reply got in words, "iteration 3/90", or "iteration 3" where its model calls have no limit. Empty before the first.
-// Called with the work held
+// iteration formats the current model step count (for example "iteration 3/90"). Caller must hold w.mu.
 func (w *work) iteration() string {
 	switch {
 	case w.step == 0:
@@ -316,7 +303,7 @@ func (w *work) iteration() string {
 	return fmt.Sprintf("iteration %d", w.step)
 }
 
-// Keeps what the agent last said it does beside the tool calls of the reply under way
+// busied updates the current non-tool activity label for the in-flight reply.
 func (g *Gateway) busied(f *follow, activity string) {
 	if w := f.work; w != nil {
 		w.mu.Lock()
@@ -325,12 +312,7 @@ func (g *Gateway) busied(f *follow, activity string) {
 	}
 }
 
-// Answers a message the user sent while the agent worked on a reply with what became of it, as the profile's settings say: where the
-// profile answers such messages at all, one that steers the reply only where the app's setting answers those, at most once in 30
-// seconds, with how long the reply ran, how far it got against its limit and the tool it runs where the app's setting asks for that
-// detail. The tip the agent gives with it is told the first time an answer goes on the profile, and never again: it is recorded first, and
-// a record that could not be saved leaves the tip for the next answer. The session tells every chat and window that follows it what became
-// of a message, so only a chat that sent a message since the reply began is answered
+// acked posts a rate-limited acknowledgment for a message received while a reply is in flight.
 func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	link, w := f.link, f.work
 	words, known := ackWords[taken]
@@ -363,7 +345,7 @@ func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 		if minutes := int(time.Since(w.began).Minutes()); minutes > 0 {
 			parts = append(parts, strconv.Itoa(minutes)+" min in")
 		}
-		// The count of model calls is said only where they have a limit to count against
+		// Only display step progress when a step limit is configured.
 		if w.steps > 0 {
 			parts = append(parts, w.iteration())
 		}
@@ -379,7 +361,7 @@ func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	text += words[1]
 	if tip != "" && !link.Config.GetBool(gatewayconfig.BusyTipped) {
 		if err := link.Config.Change(gatewayconfig.BusyTipped, true); err != nil {
-			link.Log().Debug().Err(err).Msg("The busy tip's shown-once record could not be saved, so the tip waits for the next answer")
+			link.Log().Debug().Err(err).Msg("Could not save busy-tip shown state: tip will show on the next acknowledgment")
 		} else {
 			text += "\n\n" + tip
 		}
@@ -387,8 +369,7 @@ func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	g.tell(ctx, link, f.route, text)
 }
 
-// thinks saves the model's thinking for the current reply, which an answer posted in one message shows above itself when the app's setting
-// asks, and shows it among the tool progress lines when the app's setting asks for thinking lines and no task card replaces them.
+// thinks saves model reasoning for the final reply and posts it to the progress trail when thinking lines are enabled.
 func (g *Gateway) thinks(ctx context.Context, f *follow, reasoning string) {
 	if !f.replying || reasoning == "" {
 		return
@@ -415,8 +396,7 @@ func (g *Gateway) thinks(ctx context.Context, f *follow, reasoning string) {
 	g.showLines(ctx, f, t, false)
 }
 
-// Counts a message of the session as sent to the chat without posting it, as what the agent writes on the way to its answer where the
-// app's setting keeps that out, so the chat is never brought up to it later
+// passed advances the chat's sent cursor past a suppressed interim message.
 func (g *Gateway) passed(ctx context.Context, f *follow, id int64) {
 	link, r := f.link, f.route
 	r.posting.Lock()
@@ -427,13 +407,11 @@ func (g *Gateway) passed(ctx context.Context, f *follow, id int64) {
 	}
 	r.mu.Unlock()
 	if err := g.save(ctx, link.Config, r); err != nil {
-		link.Log().Warn().Str("chat", r.chat().ID).Err(err).Msg("How far a chat was sent could not be kept")
+		link.Log().Warn().Str("chat", r.chat().ID).Err(err).Msg("Could not save chat sent cursor")
 	}
 }
 
-// dressed returns what goes above and below a reply's answer: the model's full thinking, when the app's setting shows it and the answer is
-// posted in one message, and the footer line that says what answered, when the app's setting adds it. Interim messages and the silent
-// marker get neither.
+// dressed returns reasoning prefix and footer suffix blocks for a complete reply message.
 func (g *Gateway) dressed(ctx context.Context, f *follow, event Event) (above, below string) {
 	if event.Interim || silent(event.Text) {
 		return "", ""
@@ -451,8 +429,7 @@ func (g *Gateway) dressed(ctx context.Context, f *follow, event Event) (above, b
 	return above, below
 }
 
-// reasoned returns the model's full thinking for the top of an answer, in the style the app's setting picks: in a block of code, quoted,
-// or in small type.
+// reasoned formats model reasoning according to the configured style (code block, quote, or subtext).
 func reasoned(thought, style string) string {
 	shown := strings.ReplaceAll(strings.TrimSpace(thought), "\r\n", "\n")
 	label, mark, blank := "", "", ""
@@ -475,12 +452,10 @@ func reasoned(thought, style string) string {
 	return label + "\n" + strings.Join(quoted, "\n")
 }
 
-// Details the line under an answer gives where the app's setting names none
+// footerFields lists the default metadata fields shown in reply footers.
 var footerFields = []string{gatewayconfig.FooterModel, gatewayconfig.FooterContext, gatewayconfig.FooterFolder}
 
-// The line under an answer that says what answered, the details the app's setting names joined by a middle dot, each where it is known:
-// the model, the one the provider said served it where that is another, how much of its context the session uses, how long the reply
-// took, and the folder the session works in
+// footer builds the reply footer line from configured metadata fields.
 func (g *Gateway) footer(ctx context.Context, f *follow) string {
 	link, r := f.link, f.route
 	fields := gatewayconfig.ShownList(link.Config, link.Platform.Name, gatewayconfig.LeafFooterFields)
@@ -494,7 +469,7 @@ func (g *Gateway) footer(ctx context.Context, f *follow) string {
 		case gatewayconfig.FooterModel:
 			value = f.standing.Model[strings.LastIndex(f.standing.Model, "/")+1:]
 		case gatewayconfig.FooterServed:
-			// The model asked for, short, and the one that served it, where the provider named another
+			// Show "requested -> served" when the provider routed to a different model.
 			if w := f.work; w != nil {
 				w.mu.Lock()
 				asked, served := cmp.Or(w.asked, f.standing.Model), w.served
@@ -521,7 +496,7 @@ func (g *Gateway) footer(ctx context.Context, f *follow) string {
 	return strings.Join(parts, " · ")
 }
 
-// How long a reply took, as the line under its answer says it: under a second, in seconds, or in minutes and seconds
+// took formats a reply duration for the footer.
 func took(length time.Duration) string {
 	seconds := int(math.RoundToEven(length.Seconds()))
 	switch {
@@ -533,7 +508,7 @@ func took(length time.Duration) string {
 	return fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
 }
 
-// The folder the chat's session works in, the home folder written as a tilde. Empty where it can't be told
+// folder returns the session working directory formatted with a leading tilde for the user's home directory.
 func (g *Gateway) folder(ctx context.Context, link *Link, r *route) string {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -553,8 +528,7 @@ func (g *Gateway) folder(ctx context.Context, link *Link, r *route) string {
 	return folder
 }
 
-// Has the chat app of the chat a session of the profile talks to add the line under each answer that says what answered, or not, as the
-// argument says: on, off, status to tell how it stands, or nothing to turn it the other way. What the chat is told
+// Footer enables, disables, toggles, or reports the reply footer setting for session's linked chat app.
 func (g *Gateway) Footer(ctx context.Context, cfg *config.Config, session, argument string) (string, error) {
 	link, r, ok := g.chatting(cfg.Profile(), session)
 	if !ok {
@@ -563,12 +537,11 @@ func (g *Gateway) Footer(ctx context.Context, cfg *config.Config, session, argum
 	name, title := link.Platform.Name, link.Platform.Title
 	key := gatewayconfig.Display(name, gatewayconfig.LeafFooter)
 	on := link.shows(gatewayconfig.LeafFooter, false)
-	// The fields are said as the settings write them, never with the value of a variable they name, and those the line gives where the
-	// settings name none
+	// Report unexpanded config entries so variable references stay unrevealed.
 	fields := strings.Join(cast.ToStringSlice(gatewayconfig.ShownWritten(link.Config, name, gatewayconfig.LeafFooterFields)), ", ")
 	switch word := strings.ToLower(strings.TrimSpace(argument)); word {
 	case "status", "?":
-		return fmt.Sprintf("The line under each answer in %s is %s, giving %s.", title, onOff(on),
+		return fmt.Sprintf("The footer under each answer in %s is %s, giving %s.", title, onOff(on),
 			cmp.Or(fields, strings.Join(footerFields, ", "))), nil
 	case "on", "off", "":
 		on = word == "on" || word == "" && !on
@@ -576,17 +549,17 @@ func (g *Gateway) Footer(ctx context.Context, cfg *config.Config, session, argum
 		return "", errors.New("Usage: /footer [on|off|status]")
 	}
 	if err := link.Config.Change(key, on); err != nil {
-		return "", fmt.Errorf("The line under each answer in %s was not changed. %s", title, strs.Full(err.Error()))
+		return "", fmt.Errorf("Could not update footer setting for %s. %s", title, strs.Full(err.Error()))
 	}
 	said := fmt.Sprintf("The footer under each answer in %s is now %s, starting with the next message.", title, onOff(on))
-	// What the line will give that is known before a reply, such as the folder of the session
+	// Include a preview of pre-known fields such as the session working directory.
 	if line := g.footer(ctx, &follow{link: link, route: r}); on && line != "" {
-		said += " Such as: " + line
+		said += " Example: " + line
 	}
 	return said, nil
 }
 
-// On or off, as a setting is said to be
+// onOff returns "on" or "off" for a boolean setting.
 func onOff(on bool) string {
 	if on {
 		return "on"
@@ -594,12 +567,12 @@ func onOff(on bool) string {
 	return "off"
 }
 
-// Posts the line that says what answered below an answer the chat watched grow, which took its last form in place
+// footnote posts the reply footer as a follow-up message after a streamed reply finishes.
 func (g *Gateway) footnote(ctx context.Context, f *follow, line string) {
 	link, r := f.link, f.route
 	r.posting.Lock()
 	defer r.posting.Unlock()
 	if _, _, err := g.posts(ctx, link, r.chat(), strings.TrimSpace(line), sending{quiet: true}); err != nil {
-		link.Log().Debug().Err(err).Msg("The line under an answer could not be posted")
+		link.Log().Debug().Err(err).Msg("Could not post reply footer")
 	}
 }

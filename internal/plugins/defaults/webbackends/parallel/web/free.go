@@ -9,14 +9,12 @@ import (
 )
 
 const (
-	// freeEndpoint is the free plan's anonymous MCP endpoint
+	// freeEndpoint is the anonymous Parallel MCP endpoint for the free tier.
 	freeEndpoint = "https://search.parallel.ai/mcp"
 	unexpected   = "Keyless Parallel search returned an unexpected payload: "
 )
 
-// freeSearch searches on the free plan with the query as both the objective and the only query, and cuts the results to the limit
-// unless the limit is 0. An answer that is not JSON or does not contain a result list is unexpected. An answer that is not an object,
-// or with results that are not objects, fails the call.
+// freeSearch queries the free Parallel MCP endpoint and trims results to limit (unlimited when 0).
 func (b backends) freeSearch(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_search", map[string]any{"objective": query, "search_queries": []string{query},
 		"session_id": b.session})
@@ -51,9 +49,7 @@ func (b backends) freeSearch(ctx context.Context, cfg *config.Config, query stri
 	return web.Found(hits), nil
 }
 
-// freeExtract reads pages on the free plan: the read pages with their full content, otherwise their content, otherwise their excerpts,
-// then the failed pages, then a failure for each URL missing from the answer. An answer that is not an object with these lists fails the
-// call.
+// freeExtract fetches URLs through the free Parallel MCP endpoint and records per-URL failures or missing entries.
 func (b backends) freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web.Page, error) {
 	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_fetch", map[string]any{"urls": urls, "objective": "Full page content",
 		"session_id": b.session})

@@ -12,42 +12,41 @@ import (
 )
 
 type checks struct {
-	// Chat apps of the profiles, whose people may attach with @
+	// Gateway managing chat apps with @ reference support.
 	chats *gateway.Gateway
 }
 
-// What the @ references of a message may reach: files outside a session's folder read without asking, and pages of private networks
-// people in chat apps can have read
+// Register adds reference security checks.
 func Register(host *security.Security, gw *gateway.Gateway) {
 	host.Register(checks{chats: gw})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "references.outside", Title: "Files outside a session's folder", Run: outside},
-		{Name: "references.chats", Title: "Pages people in chat apps can have read", Run: c.private},
+		{Name: "references.outside", Title: "Files outside the session folder", Run: outside},
+		{Name: "references.chats", Title: "Private URLs reachable from chat apps", Run: c.private},
 	}
 }
 
-// Whether a file outside the session's folder is attached without anyone asked
+// outside flags configurations that read files outside the session folder without confirmation.
 func outside(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(referencesconfig.Enabled) || cfg.GetString(referencesconfig.Outside) != referencesconfig.OutsideAllow {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Files outside a session's folder are attached without asking",
-		About: "Whatever writes a message in this app or a code editor, a pasted text among them, can have the agent read any file you can " +
-			"read by naming it with @file, such as keys and settings elsewhere in your home.",
+	return []security.Finding{{Severity: security.Medium, Title: "Files outside the session folder are attached without asking",
+		About: "Any message in this app or a connected editor (including pasted text) can read any accessible file via @file, " +
+			"such as keys and settings in your home directory.",
 		Fix:     "Set Outside paths to Ask under References in /settings.",
 		Repairs: "Sets Outside paths to Ask.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Change(referencesconfig.Outside, referencesconfig.OutsideAsk); err != nil {
 				return "", err
 			}
-			return "A file outside a session's folder is attached once you allow it now.", nil
+			return "Files outside the session folder now require confirmation before attaching.", nil
 		}}}, nil
 }
 
-// Whether people who write in the chat apps set up can have pages of private and internal networks read with @url
+// private flags chat app access to private/internal network URLs via @url.
 func (c checks) private(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(referencesconfig.Enabled) || !cfg.GetBool(referencesconfig.Chats) || !cfg.GetBool(webconfig.PrivateURLs) || c.chats == nil {
 		return nil, nil
@@ -61,15 +60,15 @@ func (c checks) private(_ context.Context, cfg *config.Config) ([]security.Findi
 	if len(apps) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "People in chat apps can have pages of private networks read",
-		About: "Private addresses are allowed for web pages, so anyone who may write in " + strs.And(apps) + " can use @url to make icebath read pages " +
-			"on this computer and its networks, such as a router or a service that trusts its own network.",
-		Fix:     "Turn off Private under Web search in /settings, or turn off In chat apps under References in /settings.",
-		Repairs: "Turns off In chat apps under References.",
+	return []security.Finding{{Severity: security.Medium, Title: "Chat app users can fetch private network URLs",
+		About: "Private addresses are enabled for web fetching, so anyone in " + strs.And(apps) + " can use @url to read local " +
+			"services or internal network endpoints.",
+		Fix:     "Disable Private under Web search in /settings, or disable In chat apps under References in /settings.",
+		Repairs: "Disables In chat apps under References.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Change(referencesconfig.Chats, false); err != nil {
 				return "", err
 			}
-			return "People in chat apps no longer attach with @.", nil
+			return "Chat app users can no longer attach @ references.", nil
 		}}}, nil
 }

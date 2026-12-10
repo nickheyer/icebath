@@ -7,21 +7,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/pause"
 )
 
-// Kinds of event of the emergency stop
+// Pause lifecycle event names.
 const (
 	engaged = "icebath.pause.engaged"
 	lifted  = "icebath.pause.lifted"
 )
 
-// What a stop holds: every profile, or one
+// Valid scope label values.
 var scopes = []string{"all", "profile"}
 
 type measures struct {
 	pause *pause.Pause
 }
 
-// What the emergency stop measures and tells of: the stops in force by what they hold, and each stop put in force and lifted as it happens,
-// told by the host through the function handed to it here
+// Register adds pause metrics and lifecycle events to monitoring.
 func Register(host *monitoring.Monitoring, ps *pause.Pause) {
 	host.Register(measures{pause: ps})
 	ps.Telling(func(stop pause.Stop, on bool) {
@@ -33,7 +32,7 @@ func Register(host *monitoring.Monitoring, ps *pause.Pause) {
 	})
 }
 
-// What the stop holds as a measure labels it
+// scope returns the metric label value for a stop.
 func scope(stop pause.Stop) string {
 	if stop.Profile == "" {
 		return "all"
@@ -43,7 +42,7 @@ func scope(stop pause.Stop) string {
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.pause.paused", About: "Active stops by scope: all of icebath or one profile", Unit: "{stop}",
+		{Name: "icebath.pause.paused", About: "Active emergency stops by scope (global or profile)", Unit: "{stop}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "scope", Values: scopes}},
 			Read: func(context.Context) []monitoring.Point {
 				counts := map[string]int{}
@@ -56,7 +55,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return points
 			}},
-		{Name: "icebath.pause.stops", About: "Stops started, by scope", Unit: "{stop}", Kind: monitoring.Counter,
+		{Name: "icebath.pause.stops", About: "Total emergency stops activated by scope", Unit: "{stop}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{{Name: "scope", Values: scopes}}, From: engaged},
 	}
 }
@@ -64,7 +63,7 @@ func (m measures) Metrics() []monitoring.Metric {
 func (measures) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "scope", Values: scopes}}
 	return []monitoring.Happening{
-		{Name: engaged, About: "A user paused icebath: nothing starts on its own", Severity: monitoring.Warning, Labels: labels},
-		{Name: lifted, About: "A user lifted an icebath stop", Severity: monitoring.Info, Labels: labels},
+		{Name: engaged, About: "Emergency stop activated and automatic work disabled", Severity: monitoring.Warning, Labels: labels},
+		{Name: lifted, About: "Emergency stop lifted", Severity: monitoring.Info, Labels: labels},
 	}
 }

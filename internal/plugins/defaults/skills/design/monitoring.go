@@ -11,13 +11,13 @@ type measures struct {
 	packs *packs.Packs
 }
 
-// What the design packs measure of themselves: the runs of their checks of what the agent writes, and how each went
+// registerMonitoring registers metrics for design skill write checks.
 func registerMonitoring(registry *monitoring.Registry, p *packs.Packs) {
 	registry.Register(measures{packs: p})
 }
 
 func (m measures) Metrics() []monitoring.Metric {
-	return []monitoring.Metric{{Name: "icebath.design.checks", About: "Runs of the checks of the design skills on what the agent writes",
+	return []monitoring.Metric{{Name: "icebath.design.checks", About: "Executions of design skill checks on agent-written files",
 		Unit: "{run}", Kind: monitoring.Counter,
 		Labels: []monitoring.Label{{Name: "check", Values: []string{packs.ImpeccableEdit, packs.ImpeccableStop, packs.HallmarkLint}},
 			{Name: "outcome", Values: []string{packs.Found, packs.Clean, packs.Held, packs.Failed}}},

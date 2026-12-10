@@ -10,8 +10,8 @@ import (
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 )
 
-// The profile icebath opens with written as a reference to a variable is judged by the profile the variable names, and refused naming the
-// reference rather than the variable's value
+// Verify checkOpening expands environment variable references when validating the startup profile
+// and quotes the raw reference (rather than the expanded value) in error messages.
 func TestTheOpeningProfileIsJudgedAsRead(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -33,11 +33,11 @@ func TestTheOpeningProfileIsJudgedAsRead(t *testing.T) {
 	t.Cleanup(func() { cfg.Close() })
 	t.Setenv("ICEBATH_TEST_START", "work")
 	if err := p.checkOpening(cfg, profileconfig.Start, "${ICEBATH_TEST_START}"); err != nil {
-		t.Fatalf("a profile the variable names is refused: %v", err)
+		t.Fatalf("valid env-referenced opening profile rejected: %v", err)
 	}
 	t.Setenv("ICEBATH_TEST_START", "never-said")
 	err := p.checkOpening(cfg, profileconfig.Start, "${ICEBATH_TEST_START}")
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_START}") || strings.Contains(err.Error(), "never-said") {
-		t.Fatalf("a profile there is none of is refused as %v", err)
+		t.Fatalf("missing env-referenced opening profile error = %v; want reference without expanded value", err)
 	}
 }

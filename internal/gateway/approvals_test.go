@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// A connection with buttons whose presses wait for an answer
+// panel is a mock connection that records acknowledgment text from button presses.
 type panel struct {
 	board
 	acks []string
@@ -36,7 +36,7 @@ func TestApprovalPromptsCloseWhereTheyStand(t *testing.T) {
 	press := func(data string) Message {
 		return Message{Chat: f.route.Chat, From: Person{ID: "u1", Name: "Ann"}, Press: &Press{Data: data, Message: "p1"}}
 	}
-	// A pressed answer goes to the agent, and the prompt says what was answered and by whom in place of its buttons
+	// Pressing an approval button forwards the choice to the agent and replaces the buttons with the outcome.
 	if err := g.converse(g.ctx, f.link, press("ap:a1:once"), true, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -44,47 +44,47 @@ func TestApprovalPromptsCloseWhereTheyStand(t *testing.T) {
 		t.Fatalf("approved %q", answers.approved)
 	}
 	if last := conn.did[len(conn.did)-1]; !strings.HasPrefix(last, "edit p1 ") || !strings.HasSuffix(last, "✅ Allow once, answered by Ann.") {
-		t.Fatalf("the prompt became %q", last)
+		t.Fatalf("unexpected prompt text: %q", last)
 	}
-	// The agent telling that only the other still waits changes nothing more, and a second press on the answered one says so
+	// Updating active approvals ignores the resolved prompt, and a second press reports it as no longer waiting.
 	g.heard(g.ctx, f, Event{Prompted: true, Approvals: waiting[1:]})
 	did := len(conn.did)
 	if err := g.converse(g.ctx, f.link, press("ap:a1:deny"), true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(conn.did) != did || len(answers.approved) != 1 || !strings.Contains(conn.acks[len(conn.acks)-1], "is not waiting for an answer here") {
-		t.Fatalf("a second press: did %q, acks %q", conn.did[did:], conn.acks)
+		t.Fatalf("second press result: did %q, acks %q", conn.did[did:], conn.acks)
 	}
-	// An answer the agent refuses leaves the prompt open, and one answered elsewhere closes as the agent stops telling of it
+	// A rejected answer leaves the prompt open; resolving elsewhere closes it when the agent drops it.
 	answers.refuse = errors.New("the command changed since")
 	if err := g.converse(g.ctx, f.link, press("ap:a2:deny"), true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(conn.did) != did || conn.acks[len(conn.acks)-1] != "The command changed since." {
-		t.Fatalf("a refused answer: did %q, acks %q", conn.did[did:], conn.acks)
+		t.Fatalf("rejected answer result: did %q, acks %q", conn.did[did:], conn.acks)
 	}
 	answers.refuse = nil
-	// A bare word answers the prompt that waits, and is an ordinary message when none does or the prompt takes no such answer
+	// A bare keyword answers the pending prompt, or passes through as a normal message if no prompt accepts it.
 	g.heard(g.ctx, f, Event{Prompted: true, Approvals: append(waiting[1:], Approval{ID: "a3", Command: "make deploy", Choices: choices[:2]})})
 	if err := g.converse(g.ctx, f.link, wrote(f.route.Chat, "u1", " No "), true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := answers.approved[len(answers.approved)-1]; !strings.HasSuffix(got, " a2 deny") {
-		t.Fatalf("a spoken no answered %q", answers.approved)
+		t.Fatalf("spoken 'no' answered %q", answers.approved)
 	}
 	if last := conn.did[len(conn.did)-1]; !strings.HasPrefix(last, "edit p2 ") || !strings.HasSuffix(last, "❌ Deny, answered by Person u1.") {
-		t.Fatalf("the prompt became %q", last)
+		t.Fatalf("unexpected prompt text: %q", last)
 	}
 	sent := len(answers.sent)
 	if err := g.converse(g.ctx, f.link, wrote(f.route.Chat, "u1", "no"), true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(answers.sent) != sent+1 || len(answers.approved) != 2 {
-		t.Fatalf("a no with no prompt that takes it: sent %q, approved %q", answers.sent[sent:], answers.approved)
+		t.Fatalf("unexpected result for 'no' without matching prompt: sent %q, approved %q", answers.sent[sent:], answers.approved)
 	}
 	g.heard(g.ctx, f, Event{Prompted: true})
 	if last := conn.did[len(conn.did)-1]; !strings.HasPrefix(last, "edit p3 ") || !strings.Contains(last, "No longer waiting") {
-		t.Fatalf("a prompt answered elsewhere became %q", last)
+		t.Fatalf("unexpected text for externally resolved prompt: %q", last)
 	}
 	if want := []string{"", "That prompt is not waiting for an answer here. It was already answered, or someone else must answer it.",
 		"The command changed since."}; !slices.Equal(conn.acks, want) {

@@ -15,20 +15,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Folders the app keeps its data in under the home folder, Windows, macOS and Linux, and its cache of what the account holds below them
+// Local Grok Bot Electron data and cache paths.
 var (
 	dataFolders = []string{"AppData/Roaming/Grok Bot", "Library/Application Support/Grok Bot", ".config/Grok Bot"}
 	cacheFolder = "sand-client-persistence"
 	slicePrefix = "sand.client.slice."
 )
 
-// What the app's cache shows of the account: its bots in the order of its roster, and the routines the chat of each made
+// cache stores bot names and routine names extracted from the local Grok Bot cache.
 type cache struct {
 	bots, routineBots []string
 	routines          map[string][]string
 }
 
-// Id of a slice of the cache its file is named for, in base32 without padding. Empty for a name that reads as none
+// sliceID decodes the unpadded base32 slice filename into its key string, or "" if invalid.
 func sliceID(path string) string {
 	name := filepath.Base(path)
 	stem := strings.ToUpper(strings.TrimSuffix(name, filepath.Ext(name)))
@@ -42,7 +42,7 @@ func sliceID(path string) string {
 	return string(raw)
 }
 
-// What a slice of the cache holds, nil for one that does not read, such as one the app is writing
+// sliceValue parses a cache slice blob JSON object and returns its value map, or nil on error.
 func sliceValue(path string) map[string]any {
 	data, err := os.ReadFile(path)
 	if err != nil || !utf8.Valid(data) {
@@ -56,7 +56,7 @@ func sliceValue(path string) map[string]any {
 	return value
 }
 
-// The roster and the routines the app's cache under the home folder holds. Nothing when the app is not there
+// readCache reads known bots and routine names from the local Grok Bot client cache under home.
 func readCache(home string) cache {
 	out := cache{routines: map[string][]string{}}
 	folder := ""

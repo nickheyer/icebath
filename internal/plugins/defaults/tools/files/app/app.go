@@ -25,8 +25,7 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// Views shows a read's page folded, a write's content and check results, a patch's diff, and a search's hits folded. A read or search
-// that was refused because it repeats an answered call shows that refusal.
+// Views registers UI renderers for read_file, write_file, patch, and search_files calls.
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: filestools.ReadFile, Line: readLine, Result: readResult, Fails: true},
@@ -42,8 +41,7 @@ func arguments(call toolsapp.Call) map[string]any {
 	return args
 }
 
-// inline reports whether a window shows file changes as diffs, from the inline diffs setting, which is on unless it is set off. A toggle
-// written as ${NAME} arrives as its variable's text, which is off when the server reads it as off.
+// inline reports whether file changes render as diffs based on the inline_diffs setting (enabled by default).
 func inline(call toolsapp.Call) bool {
 	var held any
 	yaml.Unmarshal([]byte(call.Settings[toolsconfig.InlineDiffs]), &held)
@@ -51,7 +49,7 @@ func inline(call toolsapp.Call) bool {
 	return err != nil || held == nil || on
 }
 
-// The path, and the lines asked for or read when the read starts past the first
+// readLine formats the path and requested or read line range for a read_file call.
 func readLine(call toolsapp.Call) string {
 	args := arguments(call)
 	path, _ := args["path"].(string)
@@ -95,7 +93,7 @@ func readLine(call toolsapp.Call) string {
 	return fmt.Sprintf("%s from line %d", path, offset)
 }
 
-// pathLine returns the written path. It reads only that argument, so the written content is skipped instead of copied.
+// pathLine extracts the target path without decoding the written content payload.
 func pathLine(call toolsapp.Call) string {
 	var args struct {
 		Path any `json:"path"`
@@ -105,7 +103,7 @@ func pathLine(call toolsapp.Call) string {
 	return path
 }
 
-// The path edited, or the files a V4A patch names
+// patchLine returns the target path or summarized file list from a patch call.
 func patchLine(call toolsapp.Call) string {
 	args := arguments(call)
 	if path, _ := args["path"].(string); path != "" {
@@ -129,7 +127,7 @@ func patchLine(call toolsapp.Call) string {
 	return files[0] + " and " + strs.Count(len(files)-1, "more file")
 }
 
-// searchLine returns the search target and type: text inside files, or files by name.
+// searchLine summarizes a search_files query pattern, target type, and scope.
 func searchLine(call toolsapp.Call) string {
 	args := arguments(call)
 	pattern, _ := args["pattern"].(string)
@@ -143,7 +141,7 @@ func searchLine(call toolsapp.Call) string {
 	return line
 }
 
-// rows returns the lines of text with its tabs expanded to cell tab stops.
+// rows splits text into lines with tabs expanded.
 func rows(text string) []string {
 	text = strings.TrimRight(text, "\n")
 	if text == "" {
@@ -152,12 +150,12 @@ func rows(text string) []string {
 	return strings.Split(render.Untab(text), "\n")
 }
 
-// refusal is the refusal for a call that repeats an answered call. The model is told to stop, and the user sees only that it did not run again.
+// refusal decodes guardrail_refusal for repeated identical calls.
 type refusal struct {
 	Repeat bool `json:"guardrail_refusal"`
 }
 
-// readResult shows the read page folded, under a head with the line range and the total. A read without a file shows similar file names.
+// readResult formats a read_file response with line counts, metadata, and any similar-file hints.
 func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		refusal
@@ -179,7 +177,7 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	}
 	switch {
 	case r.Repeat:
-		return &toolsapp.Shown{Head: render.Dim("Read again with nothing changed, so it was not read once more", look)}
+		return &toolsapp.Shown{Head: render.Dim("Skipped duplicate read (file unchanged)", look)}
 	case call.Failed:
 		shown := toolsapp.Failure(call, look)
 		if len(r.Similar) > 0 {
@@ -188,13 +186,13 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		}
 		return shown
 	case r.Status == "unchanged":
-		return &toolsapp.Shown{Head: render.Dim("Unchanged since the last read", look)}
+		return &toolsapp.Shown{Head: render.Dim("Unchanged since last read", look)}
 	case r.IsImage:
-		return &toolsapp.Shown{Head: render.Dim("An image · "+strs.Bytes(r.FileSize), look)}
+		return &toolsapp.Shown{Head: render.Dim("Image · "+strs.Bytes(r.FileSize), look)}
 	}
 	lines := rows(r.Content)
 	if len(lines) == 0 {
-		// A read past the end of the file says how long it is, an empty file that it is empty
+		// Show file-length hint when reading past EOF, or "Empty" for empty files.
 		return &toolsapp.Shown{Head: render.Dim(strs.Filled(r.Hint, "Empty"), look)}
 	}
 	unit := "line"
@@ -212,7 +210,7 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		head += " of bytes"
 	}
 	if r.NextOffset > 0 {
-		head += fmt.Sprintf(" · The rest from %s %d", unit, r.NextOffset)
+		head += fmt.Sprintf(" · continues at %s %d", unit, r.NextOffset)
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(head, look), Rows: lines}
 	if r.Conflicts > 0 {
@@ -221,7 +219,7 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// lint returns a syntax check's result as a short tag, and the rows for its findings.
+// lint formats syntax-check status tags and diagnostic rows.
 func lint(raw json.RawMessage, look theme.Theme) (string, []string) {
 	var checked struct {
 		Status string `json:"status"`
@@ -243,7 +241,7 @@ func lint(raw json.RawMessage, look theme.Theme) (string, []string) {
 	return "", nil
 }
 
-// writeResult shows a write's content folded, under a head with its size and check results.
+// writeResult formats a write_file response with byte count, lint diagnostics, and optional diff.
 func writeResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		BytesWritten int             `json:"bytes_written"`
@@ -264,8 +262,7 @@ func writeResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 	shown := &toolsapp.Shown{Head: strings.Join(parts, render.Dim(" · ", look)), Open: len(found) > 0}
 	shown.Rows = append(toolsapp.Notes(look, r.Warning, r.Diagnostics), found...)
 	if call.Display != "" && inline(call) {
-		// The write's changes show as a diff against the replaced file, open like a patch's while short, and otherwise folded under its first
-		// lines
+		// Render replaced-file diff inline when short, collapsing longer diffs.
 		changed := toolsapp.Diff(call.Display, width, look)
 		shown.Rows = append(shown.Rows, changed...)
 		shown.Open = len(found) > 0 || len(changed) <= toolsapp.DiffShown
@@ -276,8 +273,7 @@ func writeResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 	return shown
 }
 
-// patchResult shows a patch's diff under a head counting what changed, with its file headers as one arrow line and its rows toned. With
-// Inline diffs on it is open while it is short, otherwise folded under its first lines with a row that counts the rest.
+// patchResult formats a patch diff and lint output, expanding short diffs when inline_diffs is enabled.
 func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Success     bool            `json:"success"`
@@ -292,14 +288,14 @@ func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 		return toolsapp.Failure(call, look)
 	}
 	if r.NoChange {
-		return &toolsapp.Shown{Head: render.Dim("The patch was already in place", look)}
+		return &toolsapp.Shown{Head: render.Dim("No changes (patch already applied)", look)}
 	}
 	parts := []string{toolsapp.Changed(r.Diff, look)}
 	tag, found := lint(r.Lint, look)
 	if tag != "" {
 		parts = append(parts, tag)
 	}
-	// With Inline diffs off the diff stays under its head. With it on, a long diff is folded under its first lines
+	// Collapse long diffs only when inline_diffs is enabled.
 	changed := toolsapp.Diff(r.Diff, width, look)
 	shown := &toolsapp.Shown{Head: strings.Join(parts, render.Dim(" · ", look)), Open: inline(call) && len(changed) <= toolsapp.DiffShown || len(found) > 0}
 	if inline(call) {
@@ -309,7 +305,7 @@ func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 	return shown
 }
 
-// searchResult shows a search's findings folded, under a head with their count. A search that repeats the previous one shows the refusal.
+// searchResult formats search_files matches, file lists, or per-file counts.
 func searchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		refusal
@@ -327,7 +323,7 @@ func searchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	}
 	switch {
 	case r.Repeat:
-		return &toolsapp.Shown{Head: render.Dim("The same search as before, so it was not run again", look)}
+		return &toolsapp.Shown{Head: render.Dim("Skipped duplicate search", look)}
 	case call.Failed:
 		return toolsapp.Failure(call, look)
 	}

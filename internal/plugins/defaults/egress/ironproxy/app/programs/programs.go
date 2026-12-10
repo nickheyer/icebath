@@ -12,13 +12,13 @@ import (
 
 type programs struct{}
 
-// Adds the row that opens the key proxy to the iron-proxy page in Programs
+// Register adds the Proxy action to the iron-proxy package page.
 func Register(registry *packagesapp.Registry) {
 	registry.Register(programs{})
 }
 
 func (programs) Programs(*connect.Client) []packagesapp.Program {
 	return []packagesapp.Program{{Name: ironpackages.IronProxy, Actions: []packagesapp.Action{{Title: "Proxy",
-		About: "Open the key proxy, which keeps your API keys out of Docker sandboxes with it", Verb: "open",
+		About: "Open key proxy settings to keep API keys out of Docker sandboxes", Verb: "open",
 		Run: func(p *packagesapp.Page) tea.Cmd { return p.Kit.Open(ironapp.Screen, profile.Join(p.Profile, "")) }}}}}
 }

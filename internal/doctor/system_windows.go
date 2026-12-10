@@ -12,14 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Heading of the checks of what this operating system asks of icebath
+// platformTitle is the section heading for Windows-specific checks.
 const platformTitle = "Windows"
 
-// Kind of the file system of the path where databases are not safe, as a finding says it, empty for one of this computer: a share of the
-// network, by its path or the drive it is mapped to
+// Shared returns a description if path is a UNC share or mapped network drive, or "" otherwise.
 func Shared(path string) string {
 	if strings.HasPrefix(path, `\\`) {
-		return "network (a share of Windows)"
+		return "network (Windows share)"
 	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -30,17 +29,17 @@ func Shared(path string) string {
 		return ""
 	}
 	if windows.GetDriveType(&root[0]) == windows.DRIVE_REMOTE {
-		return "network (a mapped drive)"
+		return "network (mapped drive)"
 	}
 	return ""
 }
 
-// The containers of Windows hold no icebath folder of their own that the doctor tells apart
+// layered returns false on Windows.
 func layered(string) bool {
 	return false
 }
 
-// Whether Windows takes paths longer than 260 characters, which the folders of programs, skills and sessions run past
+// platform checks whether Windows LongPathsEnabled is set in the registry.
 func platform(context.Context, *config.Config) ([]Finding, error) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\FileSystem`, registry.QUERY_VALUE)
 	if err != nil {
@@ -49,10 +48,10 @@ func platform(context.Context, *config.Config) ([]Finding, error) {
 	defer key.Close()
 	enabled, _, err := key.GetIntegerValue("LongPathsEnabled")
 	if err == nil && enabled == 1 {
-		return []Finding{{Status: Good, Text: "Windows takes long paths"}}, nil
+		return []Finding{{Status: Good, Text: "Windows long paths are enabled"}}, nil
 	}
-	return []Finding{{Status: Warn, Text: "Windows refuses paths longer than 260 characters", Key: "long-paths",
-		Fix: "In a PowerShell run as administrator: New-ItemProperty -Path HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem -Name " +
-			"LongPathsEnabled -Value 1 -PropertyType DWORD -Force, then sign out and in again. Deeply nested program and skill folders fail " +
-			"until then."}}, nil
+	return []Finding{{Status: Warn, Text: "Windows limits paths to 260 characters", Key: "long-paths",
+		Fix: "Run as administrator in PowerShell: New-ItemProperty -Path HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem -Name " +
+			"LongPathsEnabled -Value 1 -PropertyType DWORD -Force, then sign out and back in. Deeply nested program and skill folders " +
+			"may fail until then."}}, nil
 }

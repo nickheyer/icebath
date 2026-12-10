@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Facts.Extra keys that a Model Garden listing row fills, each with its listing field.
+// Extra metadata keys populated from Model Garden listing entries.
 const (
 	ExtraVersion      = "version_id"
 	ExtraLaunchStage  = "launch_stage"
@@ -28,12 +28,11 @@ const (
 	ExtraActions      = "supported_actions"
 )
 
-// publisherAPIs maps a publisher in Vertex AI's Model Garden to the API Vertex serves its models over, for a publisher served apart from
-// the OpenAI compatible endpoint. Every other publisher's models are served over the OpenAI compatible endpoint.
+// publisherAPIs overrides the default OpenAI-compatible API mode for specific Model Garden publishers.
 var publisherAPIs = map[string]provider.APIMode{"anthropic": provider.ModeAnthropicMessages}
 
 const (
-	// pageSize is how many models one listing page asks for, and pagesMost the most pages read.
+	// pageSize and pagesMost bound Model Garden listing pagination.
 	pageSize  = 200
 	pagesMost = 25
 )
@@ -50,13 +49,12 @@ func (lister) Kinds() []string {
 	return []string{vertexconfig.Name}
 }
 
-// List reads Vertex AI's Model Garden publisher models at the route's location, with the route's Google credential and project, and
-// returns a row for each model, with the API it is served over and the id that API takes.
+// List fetches Vertex AI Model Garden publisher models for the route's project and location.
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	origin, project, ok := target(route.BaseURL)
 	if !ok {
-		log.Debug().Str("address", route.Shown()).Msg("A Vertex AI address names no project and location, so its models were not listed")
+		log.Debug().Str("address", route.Shown()).Msg("Skipping Vertex AI model listing: base URL is missing project and location")
 		return nil, false
 	}
 	headers, ok := authorized(ctx, route, origin, project)
@@ -72,13 +70,13 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 		}
 		data, err := models.GetJSON(ctx, env.Config, origin+"/v1beta1/publishers/*/models?"+query.Encode(), 15*time.Second, headers)
 		if err != nil {
-			log.Debug().Err(err).Msg("The Vertex AI model listing could not be read")
+			log.Debug().Err(err).Msg("Failed to fetch Vertex AI model listing")
 			return rows, len(rows) > 0
 		}
 		page, _ := data.(map[string]any)
 		items, listed := page["publisherModels"].([]any)
 		if !listed && page["publisherModels"] != nil {
-			log.Debug().Msg("A Vertex AI model listing page has publisherModels that are not a list, so it was not read")
+			log.Debug().Msg("Skipping Vertex AI model listing page: publisherModels is not an array")
 			return rows, len(rows) > 0
 		}
 		for _, raw := range items {
@@ -95,14 +93,13 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 	return rows, len(rows) > 0
 }
 
-// Row returns one Model Garden publisher model's facts: the publisher as Vendor, the API Vertex serves it over, and the id form for
-// that API: publisher/model on the OpenAI compatible endpoint, model@version on Anthropic's. A model the listing states is deployed
-// to a project endpoint before use is Hidden. ok is false for an item with a name that is not publishers/<publisher>/models/<model>.
+// Row converts a Model Garden publisherModels item into provider.Facts.
+// It hides deploy-required models and returns false if name is not publishers/<publisher>/models/<model>.
 func Row(item map[string]any) (provider.Facts, bool) {
 	name, _ := item["name"].(string)
 	parts := strings.Split(strings.TrimSpace(name), "/")
 	if len(parts) != 4 || parts[0] != "publishers" || parts[2] != "models" || parts[1] == "" || parts[3] == "" {
-		log.Debug().Str("name", name).Msg("A Vertex AI listing row has a name that is not publishers/<publisher>/models/<model>, so it was left out")
+		log.Debug().Str("name", name).Msg("Skipping Vertex AI model with unexpected resource name")
 		return provider.Facts{}, false
 	}
 	publisher, model := parts[1], parts[3]
@@ -147,15 +144,14 @@ func Row(item map[string]any) (provider.Facts, bool) {
 		}
 	case nil:
 	default:
-		log.Debug().Str("model", facts.ID).Msg("A Vertex AI listing row has supported actions that are not an object, so they were left out")
+		log.Debug().Str("model", facts.ID).Msg("Ignoring non-object supportedActions in Vertex AI model")
 	}
 	stage, _ := item["launchStage"].(string)
 	facts.Deprecated = strings.EqualFold(strings.TrimSpace(stage), "deprecated")
 	return facts, true
 }
 
-// target returns a Vertex AI address's origin and project, for an address in the form
-// https://<host>/v1beta1/projects/<project>/locations/<location>/... ok is false for any other address.
+// target extracts the scheme://host origin and project ID from a Vertex AI base URL.
 func target(base string) (origin, project string, ok bool) {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -170,8 +166,7 @@ func target(base string) (origin, project string, ok bool) {
 	return "", "", false
 }
 
-// authorized returns the headers that authorize a listing request with the route's credential: its token, or the headers its signer sets,
-// with the project billed for the request. ok is false when the route has no credential or the signer fails.
+// authorized builds request headers with authentication and billing project for Model Garden requests.
 func authorized(ctx context.Context, route provider.Route, origin, project string) (map[string]string, bool) {
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	maps.Copy(headers, route.Headers)
@@ -184,7 +179,7 @@ func authorized(ctx context.Context, route provider.Route, origin, project strin
 			return nil, false
 		}
 		if err := route.Sign(request, nil); err != nil {
-			log.Debug().Err(err).Msg("A Vertex AI model listing request could not be signed")
+			log.Debug().Err(err).Msg("Failed to sign Vertex AI model listing request")
 			return nil, false
 		}
 		for name := range request.Header {

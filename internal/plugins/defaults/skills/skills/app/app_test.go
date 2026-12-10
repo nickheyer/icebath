@@ -18,36 +18,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// hostile is stored text with a color and a window title escape sequence, a carriage return, a bidi override and a hidden TAG character
-// in it. calm is the same words with the line break that the carriage return makes, which is what a screen draws in its place.
+// hostile contains ANSI color/title escapes, a carriage return, a bidi override, and a TAG character;
+// calm is the expected plain text after sanitization.
 const (
 	hostile = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\U0000202E\U000E0041"
 	calm    = "Plan the\nrelease"
 )
 
-// colors matches the color sequences a theme draws with, which are no part of the drawn text
+// colors matches theme ANSI SGR sequences, which are excluded from bare text checks.
 var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// drawsSafely checks one kind of site, where draw returns what the screen draws for the stored text: the hostile text draws exactly as the
-// calm text does, its words stay, and no escape sequence, carriage return, bell, bidi control or TAG character reaches the drawn text.
+// drawsSafely verifies that draw sanitizes hostile text identically to calm while preserving content and stripping control sequences.
 func drawsSafely(t *testing.T, site string, draw func(text string) []string) {
 	t.Helper()
 	got, want := strings.Join(draw(hostile), "\n"), strings.Join(draw(calm), "\n")
 	if got != want {
-		t.Errorf("%s draws the stored text as %q, want %q", site, got, want)
+		t.Errorf("%s rendered %q, want %q", site, got, want)
 	}
 	bare := colors.ReplaceAllString(got, "")
 	if !strings.Contains(bare, "Plan the") || !strings.Contains(bare, "release") {
-		t.Errorf("%s lost the stored words: %q", site, bare)
+		t.Errorf("%s lost expected text: %q", site, bare)
 	}
 	if strings.ContainsFunc(bare, func(r rune) bool {
 		return r == 0x1b || r == '\r' || r == 0x07 || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f
 	}) {
-		t.Errorf("%s draws %q", site, bare)
+		t.Errorf("%s retained unsafe control characters: %q", site, bare)
 	}
 }
 
-// jobPage is a job page that keeps every line, status, markdown text and fact a job writes, in order
+// jobPage records lines, status updates, markdown, and facts emitted by a job.
 type jobPage struct{ said []string }
 
 func (p *jobPage) Line(text string, _ tui.Tone)      { p.said = append(p.said, text) }
@@ -60,8 +59,7 @@ func (p *jobPage) Facts(facts []render.Fact) {
 	}
 }
 
-// viewed returns the lines a tool view shows for a call with the arguments and the result, each made into JSON: the line beside the call
-// and the head and rows of its result
+// viewed captures the summary line and result lines rendered by a tool view.
 func viewed(view toolsapp.View, failed bool, args, result any, look theme.Theme) []string {
 	a, _ := json.Marshal(args)
 	r, _ := json.Marshal(result)
@@ -78,10 +76,8 @@ func viewed(view toolsapp.View, failed bool, args, result any, look theme.Theme)
 	return lines
 }
 
-// TestScreensDrawStoredTextSafely gives the skills screen stored text with an escape sequence, a carriage return, a bidi override and a
-// TAG character in it, draws it, and checks that none of them reaches the drawn text: the page rows, details, actions and trailer, a
-// skill's page and what it reads, the writes held for approval, the bundles, sources, trusted folders and the questions about them, the
-// skill hub with its install and inspect pages, the pages a Settings search finds, a copy's diff, and the skill tools in a session.
+// TestScreensDrawStoredTextSafely verifies that every skills UI surface and tool view strips terminal escapes, control characters,
+// bidi overrides, and TAG characters from untrusted stored text.
 func TestScreensDrawStoredTextSafely(t *testing.T) {
 	look := theme.Plain()
 	kit := &tui.Kit{Env: &cards.Env{Theme: look, Keys: keys.Default(), Ctx: t.Context()}}
@@ -96,7 +92,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		s.derive()
 		return s
 	}
-	drawsSafely(t, "the page rows, details, actions and trailer", func(text string) []string {
+	drawsSafely(t, "root list rows, details, actions, and footer", func(text string) []string {
 		s := screenOf(text)
 		var lines []string
 		for _, r := range []row{{category: s.state.GetCategories()[0]}, {skill: s.state.GetSkills()[0], about: described(text)}} {
@@ -107,7 +103,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return append(lines, s.status())
 	})
-	drawsSafely(t, "a skill's page and what it reads", func(text string) []string {
+	drawsSafely(t, "skill detail page and read view", func(text string) []string {
 		s := screenOf(text)
 		skill := s.state.GetSkills()[0]
 		lines := append(s.skillState(skill), origin(skill))
@@ -122,13 +118,13 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 			Blueprint: &skillsv1.Blueprint{Schedule: text, Deliver: text}, BlueprintError: text}}
 		return append(lines, s.readBody(read, 120, look)...)
 	})
-	drawsSafely(t, "the writes held for approval", func(text string) []string {
+	drawsSafely(t, "pending approval writes", func(text string) []string {
 		w := &skillsv1.Waiting{Id: "w1", Summary: text, Origin: "curator", Source: text, Reason: text, Created: at, Skills: []string{text},
 			Diff: "Operation 1\n--- a/" + text + "\n+++ b/" + text + "\n@@ -1 +1 @@\n-" + text + "\n+" + text}
 		lines := append(heldRow(w), heldLines(w, look)...)
 		return append(lines, applying(w).Text, revised(w).Text, refusing(w).Text)
 	})
-	drawsSafely(t, "the bundles, sources, trusted folders and the questions about them", func(text string) []string {
+	drawsSafely(t, "bundles, sources, trusted folders, and confirmation prompts", func(text string) []string {
 		s := screenOf(text)
 		b := &skillsv1.Bundle{Name: text, Slug: text, Skills: []string{text}, Description: text, Instruction: text, Path: text}
 		lines := append(bundleRow(b), bundleLines(b)...)
@@ -137,9 +133,9 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return append(lines, sourceDetail(&skillsv1.SkillTap{Repo: text, Path: text}), removingBundle(b).Text, removingSource(text).Text,
 			trusting(text).Text, untrusting(text).Text, uninstalling(&skillsv1.Skill{Name: text}).Text, restoringCopy(text).Text,
-			forgetting(text, "Its files stay untouched.").Text, pristine([]string{text, text}).Text)
+			forgetting(text, "Its files will remain untouched.").Text, pristine([]string{text, text}).Text)
 	})
-	drawsSafely(t, "the skill hub with its install and inspect pages", func(text string) []string {
+	drawsSafely(t, "skills hub install and inspect views", func(text string) []string {
 		s := screenOf(text)
 		hubbed := &skillsv1.HubSkill{Name: text, Description: text, Label: text, Source: text, Trust: "community", Tags: []string{text},
 			Details: []string{text}, Identifier: text}
@@ -166,7 +162,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		}
 		return lines
 	})
-	drawsSafely(t, "the pages a Settings search finds and a copy's diff", func(text string) []string {
+	drawsSafely(t, "search pages and skill diff", func(text string) []string {
 		s := screenOf(text)
 		var lines []string
 		for _, page := range pagesOf(s.state, []*skillsv1.Bundle{{Name: text, Slug: text, Skills: []string{text}}}) {
@@ -175,7 +171,7 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 		return append(lines, diffLines([]*skillsv1.FileDiff{{Path: text, Status: "modified",
 			Diff: "--- a\n+++ b\n@@ -1 +1 @@\n-" + text + "\n+" + text + "\n " + text}, {Path: text, Status: "added"}}, 120, look)...)
 	})
-	drawsSafely(t, "the skill tools in a session", func(text string) []string {
+	drawsSafely(t, "skill tool views", func(text string) []string {
 		views := results{}.Views()
 		listed, read, changed := views[0], views[1], views[2]
 		lines := viewed(listed, false, map[string]any{"category": text}, map[string]any{"categories": []string{text},
@@ -195,14 +191,14 @@ func TestScreensDrawStoredTextSafely(t *testing.T) {
 	})
 }
 
-// TestFieldsLeftAsTheyOpenedKeepTheStoredText shows that a typed field of a stored text that the user left as it opened, safe to draw,
-// sends the stored text, and a field the user changed sends what the user typed
+// TestFieldsLeftAsTheyOpenedKeepTheStoredText verifies that kept preserves original untrusted text when sanitized input is unchanged
+// and returns newly typed text when edited.
 func TestFieldsLeftAsTheyOpenedKeepTheStoredText(t *testing.T) {
 	opened := drawable(hostile)
 	if got := kept(strings.TrimSpace(opened), opened, hostile); got != hostile {
-		t.Errorf("a field left as it opened sends %q, want the stored text", got)
+		t.Errorf("unchanged sanitized field returned %q, want original %q", got, hostile)
 	}
 	if got := kept("Plan the release again", opened, hostile); got != "Plan the release again" {
-		t.Errorf("a changed field sends %q, want what was typed", got)
+		t.Errorf("edited field returned %q, want typed text", got)
 	}
 }

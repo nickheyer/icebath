@@ -9,12 +9,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// tappedInput is the terminal input that Bubble Tea reads. Its bytes pass through unchanged, and each full color answer among them also
-// goes to the program. It embeds the file, so Bubble Tea waits on it and cancels reads the same way it does for the plain file
+// tappedInput wraps the terminal *os.File to emit complete OSC 10/11 replies while passing bytes through unchanged.
 type tappedInput struct {
 	*os.File
 	scan colorScan
-	// ended learns that a read failed or hit the input end, which happens when the terminal vanishes
+	// ended is called when a read fails or hits EOF.
 	ended func(error)
 }
 
@@ -29,9 +28,7 @@ func (t *tappedInput) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// tapped wraps in for Bubble Tea to read, and sends each color answer in it to the program while the bytes pass.
-// A true result means the program reads those answers instead of Bubble Tea.
-// ended learns that a read failed or hit the input end.
+// tapped wraps in to detect OSC 10/11 color replies and report read errors or EOF.
 func tapped(in *os.File, send func(tea.Msg), ended func(error)) (io.Reader, bool) {
 	return &tappedInput{File: in, scan: colorScan{send: send}, ended: ended}, true
 }

@@ -5,50 +5,50 @@ package icebath.plugins.spotify.v1;
 import "google/protobuf/timestamp.proto";
 
 service SpotifyService {
-  // How the Spotify account of the profile stands: signed in or not, as whom, with which permissions, and what a sign-in needs
+  // Returns Spotify authentication status, user identity, permissions, and setup requirements.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // What plays on the account now, and on which device
+  // Returns current playback state and active device.
   rpc Player(PlayerRequest) returns (PlayerResponse);
-  // The Spotify Connect devices of the account
+  // Lists available Spotify Connect devices.
   rpc Devices(DevicesRequest) returns (DevicesResponse);
-  // Changes what plays: play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or a move to another device
+  // Executes a playback control action (play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or transfer).
   rpc Control(ControlRequest) returns (ControlResponse);
-  // Signs the profile in to Spotify in a browser: the link to open first, then how it ended
+  // Starts a browser OAuth flow, streaming the login URL followed by the completion result.
   rpc SignIn(SignInRequest) returns (stream SignInEvent);
-  // Hands a sign-in the address the browser ended on, for a browser that could not reach the server
+  // Completes an OAuth flow manually using a pasted redirect URL when the browser cannot reach the server.
   rpc Paste(PasteRequest) returns (PasteResponse);
-  // Stops a sign-in still waiting
+  // Cancels an in-progress sign-in flow.
   rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse);
-  // Forgets the sign-in of the profile
+  // Clears stored Spotify credentials for the profile.
   rpc SignOut(SignOutRequest) returns (SignOutResponse);
-  // Runs words of /spotify and gives what they answered
+  // Executes a /spotify slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
 message StatusRequest {
-  // Profile whose account it is, the terminal's when empty
+  // Target profile name; defaults to the active terminal profile if empty.
   string profile = 1;
 }
 
 message StatusResponse {
   bool signed_in = 1;
-  // Who signed in: the user id and the name the account shows
+  // Authenticated Spotify user ID and display name.
   string user = 2;
   string name = 3;
-  // Permissions the sign-in holds, and those the tools use that it does not
+  // Granted OAuth scopes and required scopes missing from the token.
   repeated string scopes = 4;
   repeated string missing = 5;
-  // When its access token expires. It renews by itself while renewing holds
+  // Access token expiration timestamp; refreshes automatically when renews is true.
   google.protobuf.Timestamp expires = 6;
   bool renews = 7;
-  // Why Spotify refused to renew it for good, empty while it renews
+  // Permanent token refresh error, if any.
   string refused = 8;
-  // What a sign-in needs before it can start, such as the Client ID of an app, empty when it has it
+  // Setup prerequisite blocking sign-in (such as a missing Client ID), if any.
   string unready = 9;
-  // Client ID and redirect address a sign-in uses
+  // Configured OAuth Client ID and redirect URI.
   string client_id = 10;
   string redirect = 11;
-  // Id of a sign-in running now, empty for none
+  // Active sign-in flow ID, if one is in progress.
   string signing = 12;
 }
 
@@ -56,42 +56,42 @@ message PlayerRequest {
   string profile = 1;
 }
 
-// A track or an episode
+// Currently playing track or podcast episode.
 message Item {
-  // track or episode
+  // Media type: "track" or "episode".
   string kind = 1;
   string name = 2;
-  // Who made it: the artists of a track, the show of an episode
+  // Creator name: artist(s) for tracks, show name for episodes.
   string by = 3;
   string album = 4;
   string uri = 5;
   int64 duration_ms = 6;
 }
 
-// A Spotify Connect device
+// Spotify Connect playback device.
 message Device {
   string id = 1;
   string name = 2;
-  // Computer, Smartphone, Speaker and the like, as Spotify names them
+  // Device category reported by Spotify (e.g., "Computer", "Smartphone", "Speaker").
   string type = 3;
   bool active = 4;
   bool restricted = 5;
   bool private = 6;
-  // Volume in percent, -1 for a device that does not say
+  // Volume percentage (0-100), or -1 if unavailable.
   int32 volume = 7;
 }
 
 message PlayerResponse {
-  // Spotify is open on a device, so something can play
+  // True if an active Spotify session exists on a device.
   bool active = 1;
   bool playing = 2;
   Item item = 3;
   int64 progress_ms = 4;
   Device device = 5;
   bool shuffle = 6;
-  // off, track or context
+  // Repeat mode: "off", "track", or "context".
   string repeat = 7;
-  // Album, playlist, artist or show it plays from, empty for none
+  // Playback source (album, playlist, artist, or show), if any.
   string context = 8;
 }
 
@@ -105,16 +105,16 @@ message DevicesResponse {
 
 message ControlRequest {
   string profile = 1;
-  // play, pause, toggle, next, previous, volume, shuffle, repeat, seek or transfer
+  // Action: "play", "pause", "toggle", "next", "previous", "volume", "shuffle", "repeat", "seek", or "transfer".
   string verb = 2;
-  // What the verb takes: a volume, on or off, a way to repeat, a time to seek to, or what to play
+  // Action parameter: volume level, boolean state, repeat mode, seek position, or media query.
   string value = 3;
-  // Device to act on, the active one when empty. The device to move to for transfer
+  // Target device; uses the active device if empty, or specifies the destination device for transfer.
   string device = 4;
 }
 
 message ControlResponse {
-  // What was done, a sentence
+  // Summary of the action performed.
   string said = 1;
 }
 
@@ -124,13 +124,13 @@ message SignInRequest {
 
 message SignInEvent {
   string id = 1;
-  // Link to open, and the address the browser comes back to
+  // Authorization URL to open and expected callback redirect URI.
   string link = 2;
   string redirect = 3;
   bool done = 4;
-  // Why it failed or stopped, empty for one that signed in
+  // Failure or cancellation reason; empty on success.
   string error = 5;
-  // Who signed in
+  // Authenticated user display name.
   string name = 6;
 }
 
@@ -154,7 +154,7 @@ message SignOutRequest {
 }
 
 message SignOutResponse {
-  // A sign-in was there to forget
+  // True if stored credentials existed and were removed.
   bool removed = 1;
 }
 

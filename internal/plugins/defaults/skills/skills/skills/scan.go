@@ -24,20 +24,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a scan of a skill found and its verdict
+// Result holds the findings and verdict from scanning a skill.
 type Result struct {
 	Skill  string
 	Source string
-	// builtin, trusted, community or agent-created
+	// builtin, trusted, community, or agent-created.
 	Trust string
-	// safe, caution or dangerous
+	// safe, caution, or dangerous.
 	Verdict   string
 	Findings  []skills.Finding
 	ScannedAt string
 	Summary   string
 }
 
-// Attestation of a scan, kept with a cached scan and with the install it allowed
+// provenance records scan metadata stored with cached scans and installed lockfile entries.
 type provenance struct {
 	BundleHash     string `json:"bundle_hash"`
 	ScannerVersion string `json:"scanner_version"`
@@ -45,7 +45,7 @@ type provenance struct {
 	SourceURL      string `json:"source_url"`
 	Verdict        string `json:"verdict"`
 	Trust          string `json:"trust_level"`
-	// Whether the rules of skills alone were read, and the digest of the provider key names whose reads they raised, empty for none
+	// Whether skill-specific rules ran and the digest of provider key names checked.
 	Skill        bool             `json:"skill_rules"`
 	ProviderKeys string           `json:"provider_keys"`
 	Findings     []skills.Finding `json:"findings"`
@@ -55,20 +55,19 @@ type provenance struct {
 	Fresh        bool             `json:"fresh"`
 }
 
-// Findings of a path a line cannot act on, which drop to a lower severity in a comment or a list of what to refuse
+// pathReferences lists findings downgraded when appearing in comments or denylist definitions.
 var pathReferences = map[string]bool{
 	"ssh_dir_access": true, "aws_dir_access": true, "gpg_dir_access": true, "kube_dir_access": true, "docker_dir_access": true,
 	"ssh_backdoor": true, "system_passwd_access": true,
 }
 
-// Comment markers of the languages a scan reads, by extension
+// commentPrefixes maps file extensions to single-line comment prefixes.
 var commentPrefixes = map[string][]string{
 	".py": {"#"}, ".sh": {"#"}, ".bash": {"#"}, ".rb": {"#"}, ".pl": {"#"}, ".r": {"#"}, ".jl": {"#"}, ".yaml": {"#"}, ".yml": {"#"},
 	".toml": {"#"}, ".conf": {"#"}, ".cfg": {"#", ";"}, ".ini": {"#", ";"}, ".js": {"//"}, ".ts": {"//"}, ".php": {"//", "#"},
 }
 
-// Upstream's patterns, read as Python reads them: its \s, \w and \b take every script, and its IGNORECASE takes the dotted capital I and
-// the dotless i for an i
+// Patterns compiled with Python regex semantics via pythonic.
 var (
 	denylistOwner = regexp2.MustCompile(pythonic(`^\s*(?:(?:const|let|var|export)\s+)?[\w.\-]*(?:deny|black|block|skip|exclu|ignor|forbid`+
 		`|refus|reject|never|unsafe|sensitive|secret_?file|redact)[\w.\-]*\s*(?::[^=]*?)?(?:=|:\s*(?:$|[\[({]))`, true), regexp2.IgnoreCase)
@@ -78,13 +77,13 @@ var (
 	quotedSpan = regexp.MustCompile(`'[^'\n]*'|"[^"\n]*"`)
 )
 
-// Whether the pattern matches somewhere in the text. regexp2 fails a match only when it times out, and these have no timeout
+// hitBy reports whether re matches text.
 func hitBy(re *regexp2.Regexp, text string) bool {
 	hit, err := re.MatchString(text)
 	return err == nil && hit
 }
 
-// Line, from 0, that opened each line's statement through brackets left open or a trailing backslash
+// statementOwners maps each 0-based line index to the starting line index of its multi-line statement.
 func statementOwners(lines []string) []int {
 	owners := make([]int, 0, len(lines))
 	depth, owner, continued := 0, 0, false
@@ -102,7 +101,7 @@ func statementOwners(lines []string) []int {
 	return owners
 }
 
-// Severity and description of a path finding in a comment, informational, or in a list of what to refuse that no line acts on
+// demote lowers severity for path references inside comments or passive denylist definitions.
 func demote(id, severity, description, line, owner, suffix string) (string, string) {
 	if !pathReferences[id] {
 		return severity, description
@@ -110,23 +109,23 @@ func demote(id, severity, description, line, owner, suffix string) (string, stri
 	trimmed := strings.TrimLeftFunc(line, strs.Space)
 	for _, prefix := range commentPrefixes[suffix] {
 		if strings.HasPrefix(trimmed, prefix) {
-			return "low", description + ", in a comment, so only for your information"
+			return "low", description + " (in a comment; informational only)"
 		}
 	}
 	if hitBy(denylistOwner, owner) && !hitBy(actionOnLine, line) {
-		return "high", description + ", in a list of things to refuse, so check it before you install"
+		return "high", description + " (in a denylist; verify before installing)"
 	}
 	return severity, description
 }
 
-// Limits of a skill's folder: files, total size and size of one file, in kilobytes
+// Structural limits enforced per skill directory.
 const (
 	maxFiles   = 50
 	maxTotalKB = 5120
 	maxFileKB  = 256
 )
 
-// Extensions of the files a scan reads
+// scannable lists file extensions checked by text scan rules.
 var scannable = map[string]bool{
 	".md": true, ".txt": true, ".py": true, ".sh": true, ".bash": true, ".js": true, ".ts": true, ".rb": true, ".yaml": true, ".yml": true,
 	".json": true, ".toml": true, ".cfg": true, ".ini": true, ".conf": true, ".html": true, ".css": true, ".xml": true, ".tex": true, ".r": true,
@@ -139,10 +138,10 @@ var binaries = map[string]bool{
 	".deb": true, ".rpm": true,
 }
 
-// Extensions of scripts, which may be executable
+// scripts lists recognized script extensions allowed to have executable permissions.
 var scripts = map[string]bool{".sh": true, ".bash": true, ".py": true, ".rb": true, ".pl": true}
 
-// Invisible and direction changing characters that hide text, in the order a scan names them
+// invisible lists invisible and bidirectional control runes flagged as text hiding.
 var invisible = []struct {
 	r    rune
 	name string
@@ -153,11 +152,10 @@ var invisible = []struct {
 	{0x2066, "LTR isolate"}, {0x2067, "RTL isolate"}, {0x2068, "first strong isolate"}, {0x2069, "pop directional isolate"},
 }
 
-// Patterns read with the link targets of markdown prose blanked
+// traversals lists pattern IDs evaluated after masking markdown prose links.
 var traversals = map[string]bool{"path_traversal": true, "path_traversal_deep": true}
 
-// Extension of a file's name as Python 3.14's Path.suffix reads it, in lower case: from the last dot of the name once the dots it starts
-// with are dropped, a lone dot for a name ending in one, and none when no dot is left
+// suffixOf returns the lowercase file extension matching Python 3.14 Path.suffix.
 func suffixOf(path string) string {
 	name := strings.TrimLeft(filepath.Base(path), ".")
 	at := strings.LastIndex(name, ".")
@@ -167,13 +165,12 @@ func suffixOf(path string) string {
 	return strings.ToLower(name[at:])
 }
 
-// Lines of a text, broken at \r\n, at a lone \r and at \n as Python breaks the lines of a file it reads
+// splitText splits text on CRLF, lone CR, or LF.
 func splitText(text string) []string {
 	return strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n")
 }
 
-// The line with every column the mask marks as string or comment text blanked, a rune to one space. The mask holds an entry for each byte
-// of the line when it is as long as the line in bytes, otherwise one for each rune; the line ends where the mask does
+// blankText replaces string/comment columns marked by mask with spaces.
 func blankText(line string, mask []bool) string {
 	perByte := len(mask) == len(line)
 	var b strings.Builder
@@ -196,7 +193,7 @@ func blankText(line string, mask []bool) string {
 	return b.String()
 }
 
-// A line as a finding shows it: without the blanks at its ends, and cut to 117 runes and three dots when longer than 120
+// shown trims whitespace and truncates lines over 120 runes to 117 runes + "...".
 func shown(line string) string {
 	text := strings.TrimFunc(line, strs.Space)
 	if utf8.RuneCountInString(text) <= 120 {
@@ -205,7 +202,7 @@ func shown(line string) string {
 	return string([]rune(text)[:117]) + "..."
 }
 
-// The line with the targets of its balanced inline links blanked, every other character where it was
+// maskLinks blanks balanced inline markdown link targets while preserving character positions.
 func maskLinks(line string) string {
 	runes := []rune(line)
 	masked := slices.Clone(runes)
@@ -247,13 +244,13 @@ func maskLinks(line string) string {
 	return string(masked)
 }
 
-// A fence line, and the containers a fence may open in. A list number is Python's \d, a decimal digit of any script
+// Markdown code fence and list/blockquote container patterns.
 var (
 	fenceLine       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 	containerPrefix = regexp.MustCompile(`^(?: {0,3}(?:>|(?:[-*+]|\p{Nd}{1,9}[.)]) {1,4}))+`)
 )
 
-// Lines of markdown with the link targets of its prose blanked, its code kept as written
+// maskProse blanks inline markdown link targets outside fenced or indented code blocks.
 func maskProse(lines []string) []string {
 	out := make([]string, 0, len(lines))
 	var fence byte
@@ -281,8 +278,7 @@ func maskProse(lines []string) []string {
 	return out
 }
 
-// Threat patterns, invisible characters and code pushed off the screen in one decoded text of a file, each pattern once per line. A skill's
-// text is read with the rules of skills alone too, and its reads of the provider keys, by name, are raised
+// scanText runs threat patterns, invisible-char checks, and padded-code checks on one decoded text view.
 func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skills.Finding {
 	lines := splitText(text)
 	doc := docstringLines(lines)
@@ -295,8 +291,7 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 	if skill {
 		patterns = append(slices.Clip(threats), skillOnly...)
 	}
-	// The code view of a Python file and the mask of its string and comment columns, nil when the file does not tokenize, which leaves
-	// every rule the whole line
+	// Tokenized Python code view and string/comment mask; nil if tokenization fails.
 	var view []string
 	var inText [][]bool
 	viewed := false
@@ -306,7 +301,7 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 	if !viewed {
 		view, inText = nil, nil
 	}
-	// A negator may sit on the line above the forget it negates, so the whole text is masked before it is cut into lines again
+	// Mask negated "forget" occurrences across the full text since negators can wrap lines.
 	forget := strings.Split(prompt.MaskNegatedForget(strings.Join(lines, "\n")), "\n")
 	continued := continuedLines(lines)
 	var findings []skills.Finding
@@ -320,7 +315,7 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 					scanned = forget[i]
 				}
 			case docstringExempt[p.id] && doc[i+1]:
-				// A triple-quoted string spares its own columns, never code on the same line, and only in Python
+				// Only blank triple-quoted string columns in Python files.
 				if suffix != ".py" {
 					continue
 				}
@@ -362,7 +357,7 @@ func scanText(text, rel, suffix string, skill bool, keys map[string]bool) []skil
 	return findings
 }
 
-// Code a line hides behind a long run of blanks, the first such run of each line whose hidden part holds a word
+// padded detects code hidden behind 200+ whitespace characters on a line.
 func padded(lines []string, rel string) []skills.Finding {
 	var out []skills.Finding
 	for i, line := range lines {
@@ -381,11 +376,10 @@ func padded(lines []string, rel string) []skills.Finding {
 	return out
 }
 
-// Most bytes of a file the padded code check alone reads
+// paddedMaxBytes caps file size for the standalone padded-code check.
 const paddedMaxBytes = 2_000_000
 
-// The padded code check alone, for a file of a kind the other rules were not written for, such as an extensionless init script or a .mjs
-// one: none for prose, for a file over the limit, and for a binary, whose first 8,192 bytes hold a NUL
+// unscannedPadded checks non-binary, non-prose files lacking dedicated rules for hidden padded code.
 func unscannedPadded(path, rel, suffix string) []skills.Finding {
 	if paddedExempt[suffix] {
 		return nil
@@ -405,11 +399,7 @@ func unscannedPadded(path, rel, suffix string) []skills.Finding {
 	return padded(strings.Split(texts[0], "\n"), rel)
 }
 
-// Threat patterns, invisible characters and code pushed off the screen in one file, in every text the file can run as: its UTF-8 reading,
-// the reading its Python coding line declares, and its reading without NUL bytes, each with a finding for the trick seen. A finding of a
-// later reading joins those of the first when its pattern and line are new, or takes the place of the one it is more severe than. A skill's
-// file is read with the rules of skills alone too. A file of a kind the rules were not written for gets the padded code check alone. None
-// for a file that can't be read
+// scanFile scans all decoded views of path (UTF-8, PEP 263, and NUL-stripped), merging findings by pattern and line.
 func scanFile(path, rel string, skill bool, keys map[string]bool) []skills.Finding {
 	if rel == "" {
 		rel = filepath.Base(path)
@@ -452,19 +442,18 @@ func scanFile(path, rel string, skill bool, keys map[string]bool) []skills.Findi
 	return append(findings, merged...)
 }
 
-// Findings that only inform when a community skill's markdown says them, since installing runs none of it
+// docNotes lists findings downgraded to medium when appearing in community skill markdown files.
 var docNotes = map[string]bool{"sudo_usage": true, "bind_all_interfaces": true}
 
 func communityNote(f skills.Finding) skills.Finding {
 	if (f.Severity == "critical" || f.Severity == "high") && docNotes[f.PatternID] && strings.HasSuffix(strings.ToLower(f.File), ".md") {
 		f.Severity = "medium"
-		f.Description += ", which does not run on install, so only for your information"
+		f.Description += " (in documentation; does not execute on install)"
 	}
 	return f
 }
 
-// Files of a skill's folder a scan reads, by their paths inside it with slashes: every one, read through a link the folder itself is, or
-// those given, each a path inside the folder. An error for a path given outside it
+// scannedFiles returns slash-separated relative paths under dir, or validates explicit files stay within dir.
 func scannedFiles(dir string, files []string) ([]string, error) {
 	if files == nil {
 		return walkFiles(fsx.Resolved(dir)), nil
@@ -473,17 +462,14 @@ func scannedFiles(dir string, files []string) ([]string, error) {
 	for _, file := range files {
 		rel, err := filepath.Rel(dir, file)
 		if err != nil || !filepath.IsLocal(rel) {
-			return nil, fmt.Errorf("the file %s to scan is not inside the skill folder %s", file, dir)
+			return nil, fmt.Errorf("file %s is outside skill directory %s", file, dir)
 		}
 		out = append(out, filepath.ToSlash(rel))
 	}
 	return out, nil
 }
 
-// Structure and every file a scan reads of a skill's folder, or one file, judged by the trust given, or the source's when none is. With
-// files, each inside the folder, only those are read, while the structure checks still cover all of it. A skill's files are read with the
-// rules of skills alone too, and the reads of the provider keys raised. The skill's own ignore files hide nothing: its publisher writes
-// them. An error for a file given outside the folder
+// scanSkill scans a skill directory or single file and computes its trust-adjusted verdict.
 func scanSkill(path, source, trust string, files []string, skill bool, keys map[string]bool) (Result, error) {
 	if source == "" {
 		source = "community"
@@ -515,8 +501,7 @@ func scanSkill(path, source, trust string, files []string, skill bool, keys map[
 		Summary: summary(name, verdict, findings)}, nil
 }
 
-// Digest of a skill's files and their paths, or of one file, read through a link the folder itself is. Only what is a file through its
-// links counts, as a scan reads nothing else
+// contentDigest computes the SHA-256 digest of a file or all regular files under a directory.
 func contentDigest(path string) (string, error) {
 	h := sha256.New()
 	if !fsx.IsDir(path) {
@@ -544,8 +529,7 @@ func contentDigest(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Digest of the provider key names whose reads a skill's scan raises, which a cached scan is kept with, since another set of names can give
-// another verdict. Empty for none
+// keysDigest returns a short SHA-256 digest of enabled provider key names, or empty if none.
 func keysDigest(keys map[string]bool) string {
 	var names []string
 	for name, on := range keys {
@@ -561,9 +545,7 @@ func keysDigest(keys map[string]bool) string {
 	return "sha256:" + hex.EncodeToString(sum[:])[:16]
 }
 
-// Scan of a skill as the request says, with its attestation. The cache folder, when given, answers for the same content from the same
-// source and address, judged by the same trust and read by the same rules. A scan of some of the folder's files answers for no digest of
-// it, so it is neither kept nor answered from the cache. The baseline of the request is not applied here
+// scanCached runs scanSkill with on-disk provenance caching for full-directory scans.
 func scanCached(req skills.ScanRequest, sourceURL, cacheDir string, keys map[string]bool) (Result, provenance, error) {
 	source := cmp.Or(req.Source, "community")
 	trust := cmp.Or(req.Trust, trustOf(source))
@@ -600,8 +582,7 @@ func scanCached(req skills.ScanRequest, sourceURL, cacheDir string, keys map[str
 		return Result{}, provenance{}, err
 	}
 	prov := attest(result, "sha256:"+digest, sourceURL, req.Skill, keyed)
-	// A scan is kept for the digest only when the folder still holds it after the scan: one changed while the scan ran answers for no
-	// content but what the scan read
+	// Cache only if directory content remained unchanged during the scan.
 	if file != "" {
 		if after, err := contentDigest(req.Dir); err == nil && after == digest {
 			if data, err := json.MarshalIndent(prov, "", "  "); err == nil {
@@ -612,7 +593,7 @@ func scanCached(req skills.ScanRequest, sourceURL, cacheDir string, keys map[str
 	return result, prov, nil
 }
 
-// Attestation of a fresh scan, with whether the rules of skills alone were read and the digest of the provider key names they raised
+// attest constructs a scan provenance record.
 func attest(result Result, hash, sourceURL string, skill bool, keyed string) provenance {
 	findings := result.Findings
 	if findings == nil {
@@ -630,8 +611,7 @@ func attest(result Result, hash, sourceURL string, skill bool, keyed string) pro
 		Fresh: true}
 }
 
-// What a verdict means for an install by its source's trust: allow, block, or ask the user. And why, a block saying whether installing with
-// force overrides it
+// decide applies hub policy to a scan Result and returns (decision, explanation).
 func decide(result Result, force bool) (string, string) {
 	rules, ok := policy[result.Trust]
 	if !ok {
@@ -648,22 +628,22 @@ func decide(result Result, force bool) (string, string) {
 	switch {
 	case decision == "allow":
 		if result.Trust == "builtin" && result.Verdict != "safe" {
-			return "allow", "Allowed — official built-in skill (flagged patterns are informational)."
+			return "allow", "Allowed: official built-in skill (flagged patterns are informational)."
 		}
-		return "allow", fmt.Sprintf("Allowed, because the source has %s trust and the scan says %s.", result.Trust, verdict)
+		return "allow", fmt.Sprintf("Allowed: %s trust source with %s scan verdict.", result.Trust, verdict)
 	case force && !result.unforceable():
-		return "allow", fmt.Sprintf("Installed anyway, though the scan says %s with %s.", verdict, found)
+		return "allow", fmt.Sprintf("Installed with --force despite %s verdict (%s).", verdict, found)
 	case decision == "ask":
-		return "ask", fmt.Sprintf("Needs your yes, because the source has %s trust and the scan says %s with %s.", result.Trust, verdict, found)
+		return "ask", fmt.Sprintf("Requires confirmation: %s trust source with %s scan verdict (%s).", result.Trust, verdict, found)
 	}
-	blocked := fmt.Sprintf("Blocked, because the source has %s trust and the scan says %s with %s.", result.Trust, verdict, found)
+	blocked := fmt.Sprintf("Blocked: %s trust source with %s scan verdict (%s).", result.Trust, verdict, found)
 	if result.unforceable() {
-		return "block", blocked + " Force does not override a dangerous verdict."
+		return "block", blocked + " Force cannot override a dangerous verdict."
 	}
-	return "block", blocked + " Installing with force overrides it."
+	return "block", blocked + " Install with force to override."
 }
 
-// Whether nothing installs the skill past the scan: a verdict of dangerous for a skill of a community or trusted source
+// unforceable reports whether force cannot override the verdict (dangerous community or trusted skills).
 func (result Result) unforceable() bool {
 	return result.Verdict == "dangerous" && (result.Trust == "community" || result.Trust == "trusted")
 }
@@ -677,10 +657,9 @@ func severityRank(severity string) int {
 	return 4
 }
 
-// The scan as the user reads it: the verdict, every finding from the worst with the first 60 characters of what it matched, and what it
-// means for an install
+// report formats a user-readable scan summary with findings sorted by severity.
 func report(result Result) string {
-	lines := []string{fmt.Sprintf("Scan of %s, from %s, a source with %s trust: %s.", result.Skill, result.Source, result.Trust, verdictWord(result.Verdict))}
+	lines := []string{fmt.Sprintf("Scan of %s (%s, %s trust): %s.", result.Skill, result.Source, result.Trust, verdictWord(result.Verdict))}
 	if len(result.Findings) > 0 {
 		sorted := slices.Clone(result.Findings)
 		slices.SortStableFunc(sorted, func(a, b skills.Finding) int { return severityRank(a.Severity) - severityRank(b.Severity) })
@@ -695,7 +674,7 @@ func report(result Result) string {
 	return strings.Join(append(lines, reason), "\n")
 }
 
-// Verdict of a scan in a word
+// verdictWord capitalizes a verdict string.
 func verdictWord(verdict string) string {
 	switch verdict {
 	case "safe":
@@ -708,8 +687,7 @@ func verdictWord(verdict string) string {
 	return strs.Capital(verdict)
 }
 
-// Structural problems of all of a skill's folder, read through a link the folder itself is: links that break or leave it, too many or
-// too large files, binaries, unexpected executables. Files its own ignore files name count like any other
+// structure checks a skill directory for symlink escapes, broken symlinks, oversized files, binaries, and unexpected executables.
 func structure(dir string) []skills.Finding {
 	var findings []skills.Finding
 	add := func(id, severity, category, rel, match, description string) {
@@ -732,8 +710,7 @@ func structure(dir string) []skills.Finding {
 		}
 		count++
 		if link {
-			// A link that breaks or loops leads as far as Python's resolve follows it, out of the skill when its missing target would sit
-			// outside it, as a later write through it would land there
+			// Resolve dangling or looping symlinks with Python realpath semantics to detect directory escapes.
 			target, err := filepath.EvalSymlinks(p)
 			if err != nil {
 				target = leadsTo(p)
@@ -774,10 +751,10 @@ func structure(dir string) []skills.Finding {
 	return findings
 }
 
-// Extensions of the files CPython's stat on Windows gives the executable bits, which Windows does not keep
+// windowsExecutables lists extensions treated as executable by CPython stat on Windows.
 var windowsExecutables = map[string]bool{".exe": true, ".bat": true, ".cmd": true, ".com": true}
 
-// Whether CPython's stat of a file sets an executable bit: the bits of its mode on unix, and on Windows its extension
+// executable reports whether mode or Windows extension marks path as executable.
 func executable(path string, mode os.FileMode) bool {
 	if runtime.GOOS == "windows" {
 		return windowsExecutables[strings.ToLower(filepath.Ext(path))]
@@ -785,9 +762,7 @@ func executable(path string, mode os.FileMode) bool {
 	return mode&0o111 != 0
 }
 
-// Where a path leads as Python's os.path.realpath reads it without strict: each part that is there with its links followed, a part
-// that is not there kept as written and a .. after it taking it off again, and a link met again before it resolved, a loop, left as
-// it is. A dangling link so leads to where its target would be
+// leadsTo resolves a path following Python os.path.realpath(strict=False), handling missing components and symlink loops.
 func leadsTo(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
@@ -798,7 +773,7 @@ func leadsTo(path string) string {
 	split := func(text string) []string {
 		return strings.FieldsFunc(text, func(r rune) bool { return r == '/' || r == filepath.Separator })
 	}
-	// Parts still to walk, the next one last, and after the parts of a link's target the link, to record what it resolved to
+	// Stack of pending path components; link entries record the resolved prefix once their target finishes.
 	type step struct{ name, link string }
 	var rest []step
 	push := func(names []string) {
@@ -809,7 +784,7 @@ func leadsTo(path string) string {
 	volume := filepath.VolumeName(path)
 	done := volume + string(filepath.Separator)
 	push(split(path[len(volume):]))
-	// What each link met resolved to, empty while its target is still walked
+	// Resolved targets for visited symlinks; empty while currently expanding.
 	seen := map[string]string{}
 	for len(rest) > 0 {
 		s := rest[len(rest)-1]
@@ -840,7 +815,7 @@ func leadsTo(path string) string {
 			continue
 		}
 		if filepath.VolumeName(target) != "" && !filepath.IsAbs(target) {
-			// A drive with a path from its working folder, which only Windows writes
+			// Resolve Windows drive-relative paths against the current working directory.
 			if abs, err := filepath.Abs(target); err == nil {
 				target = abs
 			}
@@ -858,10 +833,10 @@ func leadsTo(path string) string {
 	return done
 }
 
-// Prefixes skills.sh identifiers are written with, which say nothing of trust
+// sourcePrefixes lists skills.sh prefixes that do not affect trust level.
 var sourcePrefixes = []string{"skills-sh/", "skills.sh/", "skils-sh/", "skils.sh/"}
 
-// Trust of a scan's source: the official skills built in, a trusted repository's or a path in it trusted, the agent's own its own
+// trustOf derives the trust level for a scan source string.
 func trustOf(source string) string {
 	src := stripPrefix(source, sourcePrefixes)
 	switch src {
@@ -878,7 +853,7 @@ func trustOf(source string) string {
 	return "community"
 }
 
-// Verdict of the worst finding: dangerous for a critical one, caution for a high one, safe otherwise
+// verdictOf maps findings to dangerous (critical), caution (high), or safe.
 func verdictOf(findings []skills.Finding) string {
 	verdict := "safe"
 	for _, f := range findings {
@@ -892,7 +867,7 @@ func verdictOf(findings []skills.Finding) string {
 	return verdict
 }
 
-// One line naming the verdict and the kinds of findings
+// summary returns a one-line scan summary naming verdict and finding categories.
 func summary(name, verdict string, findings []skills.Finding) string {
 	if len(findings) == 0 {
 		return name + ": clean scan, no threats detected"

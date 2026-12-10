@@ -15,23 +15,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Feature word the subscriptions of the pipeline are kept under by the keeper of Microsoft Graph: teams_pipeline:<resource>
+// feature is the Microsoft Graph subscription owner prefix: teams_pipeline:<resource>.
 const feature = "teams_pipeline"
 
-// Owner of the subscription of a resource
+// ownerOf returns the Graph subscription owner key for resource.
 func ownerOf(resource string) string { return feature + ":" + resource }
 
-// Microsoft Graph, through which the pipeline reaches meetings and keeps its subscriptions
+// Graph returns the shared Microsoft Graph service.
 func (p *Pipeline) Graph() *msgraph.Graph {
 	return p.graphs.Host()
 }
 
-// The Graph client of the profile's app registration, refused with what is missing
+// Client returns an authenticated Microsoft Graph client for cfg.
 func (p *Pipeline) Client(cfg *config.Config) (*msgraph.Client, error) {
 	return p.Graph().Client(cfg)
 }
 
-// The subscriptions the pipeline keeps for the profile while it is on: each resource of the meetings Microsoft tells of
+// Wants returns the Microsoft Graph subscriptions desired when the pipeline is enabled.
 func (p *Pipeline) Wants(cfg *config.Config) []msgraph.Want {
 	if !cfg.GetBool(pipelineconfig.Enabled) {
 		return nil
@@ -46,15 +46,15 @@ func (p *Pipeline) Wants(cfg *config.Config) []msgraph.Want {
 	return wants
 }
 
-// The subscriptions of the profile's meetings the keeper of Microsoft Graph keeps, the soonest to end first
+// Kept returns the profile's Teams pipeline subscriptions ordered soonest-to-expire first.
 func (p *Pipeline) Kept(cfg *config.Config) []msgraph.Subscription {
 	return p.Graph().Kept(cfg, feature+":")
 }
 
-// Has Microsoft tell of the resource too: added to what the settings name, and subscribed to by the keeper now. The subscription made
+// Subscribe adds resource to the profile's subscribed resources and creates the Graph subscription.
 func (p *Pipeline) Subscribe(ctx context.Context, cfg *config.Config, resource string) (msgraph.Subscription, error) {
 	if !cfg.GetBool(pipelineconfig.Enabled) {
-		return msgraph.Subscription{}, errors.New("Teams meeting summaries are off, so there are no subscriptions. Turn them on with " +
+		return msgraph.Subscription{}, errors.New("Teams meeting summaries are disabled, so no subscriptions are active. Enable them with " +
 			"/teams-pipeline on.")
 	}
 	resource = strings.Trim(cmp.Or(strings.TrimSpace(resource), pipelineconfig.Transcripts), "/")
@@ -75,16 +75,15 @@ func (p *Pipeline) Subscribe(ctx context.Context, cfg *config.Config, resource s
 	if refusals, _ := p.Graph().Refusals(cfg, ownerOf(resource)); len(refusals) > 0 {
 		return msgraph.Subscription{}, errors.New(strs.Full(refusals[0].Problem))
 	}
-	return msgraph.Subscription{}, errors.New("Microsoft did not accept the subscription for " + resource + ". /doctor msgraph shows the reason.")
+	return msgraph.Subscription{}, errors.New("Microsoft rejected the subscription for " + resource + ". Run /doctor msgraph for details.")
 }
 
-// Extends the subscription until the time given, or as long as Graph lets its resource last
+// Renew extends subscription id until to, or to the maximum lifetime allowed by Graph.
 func (p *Pipeline) Renew(ctx context.Context, cfg *config.Config, id string, to time.Time) (msgraph.Subscription, error) {
 	return p.Graph().Renew(ctx, cfg, id, to)
 }
 
-// Has Microsoft stop telling of what the subscription tells of: its resource no longer among those of the settings, and the subscription
-// deleted at Microsoft. One Microsoft no longer has is only forgotten
+// Unsubscribe removes a subscription's resource from settings and deletes the subscription in Microsoft Graph.
 func (p *Pipeline) Unsubscribe(ctx context.Context, cfg *config.Config, id string) error {
 	for _, s := range p.Kept(cfg) {
 		if s.ID != id {
@@ -100,12 +99,12 @@ func (p *Pipeline) Unsubscribe(ctx context.Context, cfg *config.Config, id strin
 	return p.Graph().Remove(ctx, cfg, id)
 }
 
-// Has the keeper look after the subscriptions of the profile now, only looking when asked to
-func (p *Pipeline) Maintain(ctx context.Context, cfg *config.Config, looking bool) (msgraph.Upkeep, error) {
-	return p.Graph().Keep(ctx, cfg, looking)
+// Maintain runs Graph subscription maintenance for cfg, or performs a dry run if dryRun is true.
+func (p *Pipeline) Maintain(ctx context.Context, cfg *config.Config, dryRun bool) (msgraph.Upkeep, error) {
+	return p.Graph().Keep(ctx, cfg, dryRun)
 }
 
-// Every subscription Microsoft Graph has of the app, those of the pipeline marked
+// Subscriptions lists all Microsoft Graph subscriptions for the app, marking those owned by the Teams pipeline.
 func (p *Pipeline) Subscriptions(ctx context.Context, cfg *config.Config) ([]msgraph.Listed, error) {
 	listed, err := p.Graph().Subscriptions(ctx, cfg)
 	if err != nil {

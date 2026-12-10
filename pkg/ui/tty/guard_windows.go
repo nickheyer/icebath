@@ -17,16 +17,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Environment variable naming the handles the guard inherits
+// guardHandlesEnv names the environment variable passing inherited handle values to the guard.
 const guardHandlesEnv = "ICEBATH_TTY_GUARD_HANDLES"
 
-// powershellGuard is the Windows PowerShell guard. It inherits handles in this order: its control lines, its answer, the capture, the real
-// stderr and the console ends. It starts in its own process group, so console interrupts do not reach it. A pump in a second runspace reads
-// the capture from the start and buffers every byte, cutting out the marker that the program writes at a clean end and recording that it
-// saw the marker, and it records the capture's end the same way. After d it waits up to two seconds for that, shows the buffered output,
-// forwards the rest and answers. When the program exits without a d, it writes the undo bytes, restores the console modes and waits up to
-// 300 ms for the capture's end before it shows and forwards the output. It then waits for the capture's end and exits, with a line on the
-// real stderr for any failure. A q ends it immediately
+// powershellGuard is the PowerShell terminal guard script (handles: 0=ctrl, 1=ack, 2=capture, 3=real stderr, 4=in, 5=out).
+// It buffers stderr until clean exit ('d') or restores console modes and undo sequences if the process exits unexpectedly.
 const powershellGuard = `$ErrorActionPreference = 'Stop'
 $handles = ([string]$env:` + guardHandlesEnv + `).Split(',')
 if ($handles.Count -ne 6) { exit 2 }
@@ -94,7 +89,7 @@ if ($clean) {
 	$until = [DateTime]::UtcNow.AddSeconds(2)
 	while (-not $state.Seen -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 10 }
 	Release
-	try { $answer.WriteByte(1); $answer.Flush() } catch { $fails.Add('acknowledging the end: ' + $_.Exception.Message) }
+	try { $answer.WriteByte(1); $answer.Flush() } catch { $fails.Add('acknowledging exit: ' + $_.Exception.Message) }
 } else {
 	try {
 		$bytes = New-Object Collections.Generic.List[byte]
@@ -109,29 +104,28 @@ if ($clean) {
 		$out = Open 5 Write
 		$out.Write($bytes.ToArray(), 0, $bytes.Count)
 		$out.Flush()
-	} catch { $fails.Add('writing the terminal undo: ' + $_.Exception.Message) }
+	} catch { $fails.Add('writing terminal undo: ' + $_.Exception.Message) }
 	if ($null -ne $modes) {
 		try {
 			$signature = '[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr handle, uint mode);'
 			$console = Add-Type -Name Modes -Namespace TtyGuard -PassThru -MemberDefinition $signature
-			if (-not $console::SetConsoleMode((Handle 4), [uint32]$modes[0])) { throw 'the console did not take the input mode' }
-			if (-not $console::SetConsoleMode((Handle 5), [uint32]$modes[1])) { throw 'the console did not take the output mode' }
-		} catch { $fails.Add('restoring the terminal modes: ' + $_.Exception.Message) }
+			if (-not $console::SetConsoleMode((Handle 4), [uint32]$modes[0])) { throw 'SetConsoleMode failed for input' }
+			if (-not $console::SetConsoleMode((Handle 5), [uint32]$modes[1])) { throw 'SetConsoleMode failed for output' }
+		} catch { $fails.Add('restoring terminal modes: ' + $_.Exception.Message) }
 	}
 	$until = [DateTime]::UtcNow.AddMilliseconds(300)
 	while (-not $state.Pumped -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 10 }
 	Release
 }
 [void]$pump.EndInvoke($pumping)
-if ($state.Failed) { $fails.Add('showing captured stderr: the real stderr could not be written') }
+if ($state.Failed) { $fails.Add('showing captured stderr: stderr write failed') }
 if ($fails.Count -eq 0) { exit 0 }
-$said = [Text.Encoding]::UTF8.GetBytes('icebath: terminal guard: ' + ($fails -join [string][char]10) + [char]10)
-try { $real.Write($said, 0, $said.Length); $real.Flush() } catch {}
+$msg = [Text.Encoding]::UTF8.GetBytes('icebath: terminal guard: ' + ($fails -join [string][char]10) + [char]10)
+try { $real.Write($msg, 0, $msg.Length); $real.Flush() } catch {}
 exit 1
 `
 
-// guardCommand returns the guard command: Windows PowerShell with the guard script as its encoded command, which no execution policy
-// blocks.
+// guardCommand builds the PowerShell command using -EncodedCommand to bypass execution policy.
 func guardCommand() *exec.Cmd {
 	shell, err := exec.LookPath("powershell.exe")
 	if err != nil {
@@ -145,7 +139,7 @@ func guardCommand() *exec.Cmd {
 		base64.StdEncoding.EncodeToString(script))
 }
 
-// Second handle for the stderr the program started with
+// dupStderr duplicates the current stderr handle as inheritable.
 func dupStderr() (*os.File, error) {
 	h, err := windows.GetStdHandle(windows.STD_ERROR_HANDLE)
 	if err != nil {
@@ -159,7 +153,7 @@ func dupStderr() (*os.File, error) {
 	return os.NewFile(uintptr(dup), "stderr"), nil
 }
 
-// Points the stderr handle and os.Stderr at the capture pipe, taking the pipe over, the runtime's crash reports landing there too
+// redirectStderr redirects stderr and os.Stderr to the capture pipe.
 func redirectStderr(w *os.File) error {
 	if err := windows.SetStdHandle(windows.STD_ERROR_HANDLE, windows.Handle(w.Fd())); err != nil {
 		return errors.Join(err, w.Close())
@@ -168,7 +162,7 @@ func redirectStderr(w *os.File) error {
 	return nil
 }
 
-// Points stderr back at the handle the program started with, closing the capture pipe end it replaces
+// restoreStderr restores stderr and os.Stderr to the original handle.
 func restoreStderr(real *os.File) error {
 	err := windows.SetStdHandle(windows.STD_ERROR_HANDLE, windows.Handle(real.Fd()))
 	if old := os.Stderr; old != real {
@@ -178,8 +172,7 @@ func restoreStderr(real *os.File) error {
 	return err
 }
 
-// spawnGuard starts the guard with the handles for it to inherit, and passes the handle values to the guard in the environment. The guard
-// runs in its own process group, which no console interrupt reaches.
+// spawnGuard launches the guard in a new process group with the required inherited handles.
 func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 	var hs []string
 	var inherit []syscall.Handle
@@ -196,8 +189,7 @@ func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 	return cmd.Start()
 }
 
-// saveOrig stores in t.orig the console modes that the program found on both ends, in the form the guard reads: the input mode and the
-// output mode in decimal, separated by a space.
+// saveOrig stores the initial console input and output mode masks in t.orig.
 func (t *ttyState) saveOrig() error {
 	var in, out uint32
 	if err := windows.GetConsoleMode(windows.Handle(t.in.Fd()), &in); err != nil {

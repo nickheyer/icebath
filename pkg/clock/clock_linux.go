@@ -6,8 +6,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// CLOCK_BOOTTIME, the monotonic clock of Linux that also counts the time the computer was suspended, which the one Go's own time reads
-// leaves out. false when the kernel refuses it
+// counted returns CLOCK_BOOTTIME on Linux, which includes system suspend time unlike Go's time.Now.
 func counted() (time.Duration, bool) {
 	var ts unix.Timespec
 	if unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts) != nil {

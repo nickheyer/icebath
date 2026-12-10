@@ -51,7 +51,7 @@ func ViewCredentialAuth(providers *provider.Registry, creds *credentials.Registr
 	return credential, true
 }
 
-// Credential of the account the route of the profile's provider of the kind carries, with the key the route goes out with
+// carried resolves the stored credential for route's provider and applies the outgoing API key.
 func carried(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string, route provider.Route) (credentials.Credential, bool) {
 	instance, ok := providers.Instance(cfg, route.Provider)
 	if !ok {
@@ -65,7 +65,7 @@ func carried(providers *provider.Registry, creds *credentials.Registry, cfg *con
 	return credential, ok && strings.TrimSpace(credential.APIKey) != ""
 }
 
-// RenewXAI renews the profile's xAI sign-in now, after xAI refused a call made with it.
+// RenewXAI refreshes the profile's xAI OAuth credential after a rejected request.
 func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config) error {
 	route, ok := creds.KindViewAuth(providers, cfg, XAIOAuth, provider.AuthOAuth)
 	if !ok {
@@ -84,7 +84,7 @@ func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credenti
 	return creds.Refresh(ctx, creds.Carried(instance, route), true)
 }
 
-// Address of direct calls to xAI
+// Default xAI API base URL.
 const xaiBase = "https://api.x.ai/v1"
 
 // Provider kind name for xAI (both API key and OAuth account modes live under xai).
@@ -93,7 +93,7 @@ const (
 	XAIOAuth = "xai"
 )
 
-// Bearer of a direct call to xAI and the address it goes to.
+// XAI stores the resolved xAI bearer token and origin-validated base URL.
 type XAI struct {
 	Key     string
 	BaseURL string
@@ -103,14 +103,14 @@ type XAI struct {
 	OAuth  bool
 }
 
-// Bearer of direct calls to xAI under the context given.
+// XAIBearer returns an xAI credential and base URL, renewing OAuth tokens if needed.
 func XAIBearer(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
 	return selectXAIBearer(cfg, preferKey, func(auth provider.AuthKind) (credentials.Credential, bool) {
 		return CredentialAuth(ctx, providers, creds, cfg, xaiKey, auth)
 	})
 }
 
-// Bearer of direct calls to xAI without renewing or mutating state.
+// ViewXAIBearer returns an xAI credential and base URL without renewing or mutating state.
 func ViewXAIBearer(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
 	return selectXAIBearer(cfg, preferKey, func(auth provider.AuthKind) (credentials.Credential, bool) {
 		return ViewCredentialAuth(providers, creds, cfg, xaiKey, auth)
@@ -159,7 +159,7 @@ func buildXAIBearer[K any](cfg *config.Config, find func(K) (credentials.Credent
 	}, true
 }
 
-// Address set in the environment for direct calls to xAI, empty when none is
+// xaiOverride returns an xAI base URL override from environment variables, or empty if unset.
 func xaiOverride(cfg *config.Config) string {
 	for _, name := range []string{"ICEBATH_XAI_BASE_URL", "XAI_BASE_URL"} {
 		if value := strings.TrimRight(strings.TrimSpace(cfg.Getenv(name)), "/"); value != "" {
@@ -169,7 +169,7 @@ func xaiOverride(cfg *config.Config) string {
 	return ""
 }
 
-// Whether an address is HTTPS on x.ai or a subdomain of it
+// xaiOrigin reports whether raw is an HTTPS URL on x.ai or a subdomain.
 func xaiOrigin(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {

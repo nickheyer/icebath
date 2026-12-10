@@ -61,66 +61,63 @@ func (r *Registry) Screens(conn *connect.Client) []tui.Screen {
 	return screens
 }
 
-// Closes every registrant that keeps a resource beyond its screens, for example a microphone, when the app exits. The last registered
-// closes first
+// Close closes registrants that hold external resources (such as audio devices) in reverse registration order.
 func (r *Registry) Close() error {
 	return r.registrants.Close()
 }
 
 type App struct {
 	Registry
-	// Settings for this process
+	// Process-level configuration.
 	config *config.Config
-	// The terminal's window. Its requests carry its profile. nil when requests come without a window
+	// Client window for active-profile requests, or nil when headless.
 	window *client.Window
-	// The terminal runs on this process's own server, otherwise on the server at remote
+	// True when running against an in-process server rather than a remote server URL.
 	own    bool
 	remote string
-	// Start profile for this terminal and the first server it used, empty when that was its own server. The layout is saved under both
+	// Initial profile and server URL used for layout persistence keys.
 	home, started string
-	// Whether Server was called yet
+	// Tracks whether Server has been called.
 	named bool
-	// Layout kept for the next run after a reconnect, nil when no layout waits. Guarded by mu
+	// Window layout preserved across a reconnect, guarded by mu.
 	carried *wm.Layout
-	// Reports whether a switch to the profile needs a connection to another server. nil when no profile uses another server
+	// Reports whether switching to profile requires connecting to a different server.
 	connecting func(profile string) bool
-	// The kit while the app runs, and what ends the run for a reconnect. nil otherwise
+	// Active TUI kit and cancel cause while running, guarded by mu.
 	mu  sync.Mutex
 	kit *tui.Kit
 	end context.CancelCauseFunc
-	// Calls the server did not answer in time that wait on the user to say they go again (unanswered.go)
+	// Pending timed-out RPC calls awaiting user retry confirmation (see unanswered.go).
 	asking sync.Mutex
 	asked  []chan bool
-	// Lines to show once the app opens. Under mu
+	// Startup notices queued before the TUI opens, guarded by mu.
 	saying []string
-	// Fallback state for the server the window's profile uses, when it did not answer while the terminal connected. Guarded by mu
+	// Fallback state when running locally because the profile's configured remote server was unreachable. Guarded by mu.
 	fell fallback
-	// Gives the reason the window can't move to the server a profile uses, in the form the kit's Refuses expects. nil when nothing refuses
+	// Returns a refusal reason if switching away from the local server is unsafe, or nil when allowed.
 	refusing func(profile, backend, then string) string
 }
 
-// Sets why the window can't move to the server a profile uses, which every screen that would move it asks first
+// Refusing sets a callback checked before moving the window to another server.
 func (a *App) Refusing(refusing func(profile, backend, then string) string) {
 	a.refusing = refusing
 }
 
-// A fallback describes a profile's server that did not answer, so the terminal runs on its own server. It keeps the address in the form a
-// user reads, which is empty while the terminal runs on its profile's server, whether the server answered a later check, and the function
-// that moves the terminal there. That function takes the sessions the windows show and returns the reason when it can't move
+// fallback tracks a profile's unreachable remote server while running on the local server.
 type fallback struct {
 	address string
 	answers bool
 	move    func(shown []tui.Shown) error
 }
 
-// Command that moves the terminal to its profile's server after that server answers again
+// RejoinCommand moves the terminal back to its profile's remote server once it recovers.
 const RejoinCommand = "server.rejoin"
 
-// Screen for that command
+// Screen ID for RejoinCommand.
 const rejoinScreen = "rejoin"
 
-// FellBack records that the terminal runs on its own server because its profile's server at the address did not answer, with the function
-// that moves it there later. An empty address means the terminal runs on its profile's server
+// FellBack records that the terminal fell back to its local server because address was unreachable.
+// An empty address clears the fallback state.
 func (a *App) FellBack(address string, move func(shown []tui.Shown) error) {
 	a.mu.Lock()
 	a.fell = fallback{address: address, move: move}
@@ -129,7 +126,7 @@ func (a *App) FellBack(address string, move func(shown []tui.Shown) error) {
 	a.restatus(kit)
 }
 
-// Says the server the terminal fell back from answers again, which the bar then offers to move to
+// Answers marks the fallback remote server as reachable again so the status bar offers to rejoin.
 func (a *App) Answers() {
 	a.mu.Lock()
 	a.fell.answers = a.fell.address != ""
@@ -138,7 +135,7 @@ func (a *App) Answers() {
 	a.restatus(kit)
 }
 
-// Makes the bar read the app's status part again, on the app's loop
+// restatus refreshes the status bar on the TUI event loop.
 func (a *App) restatus(kit *tui.Kit) {
 	if kit != nil {
 		kit.Apply(func() tea.Cmd {
@@ -148,7 +145,7 @@ func (a *App) restatus(kit *tui.Kit) {
 	}
 }
 
-// The app's part of the bar: the server the terminal fell back from, once it answers again, as the item waiting on the user
+// report populates the status bar notice when the fallback remote server is reachable again.
 func (a *App) report(status *wm.Status) {
 	a.mu.Lock()
 	fell := a.fell
@@ -158,7 +155,7 @@ func (a *App) report(status *wm.Status) {
 	}
 }
 
-// Moves the terminal to the server it fell back from, off the app's loop, saying why when it can't
+// rejoin executes the fallback move callback asynchronously and toasts any refusal error.
 func (a *App) rejoin(kit *tui.Kit) tea.Cmd {
 	a.mu.Lock()
 	move := a.fell.move
@@ -178,7 +175,7 @@ func (a *App) rejoin(kit *tui.Kit) tea.Cmd {
 	})
 }
 
-// Shows a line in the terminal now, or as soon as the app opens
+// Say displays a warning toast immediately if running, or queues it until the app starts.
 func (a *App) Say(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -195,10 +192,10 @@ func (a *App) Say(text string) {
 	}
 }
 
-// How long a line from Say stays on screen
+// Display duration for Say toast notices.
 const sayLife = 12 * time.Second
 
-// Reconnect is the error a run ends with when the terminal must connect to another profile's server
+// Reconnect is returned as the Run error when the terminal must reconnect to another profile's server.
 type Reconnect struct {
 	Profile string
 }
@@ -207,8 +204,7 @@ func (r *Reconnect) Error() string {
 	return "reconnecting for profile " + r.Profile
 }
 
-// Server sets the server the terminal uses, empty when it is the terminal's own server. The first call also sets the start profile, and
-// the layout is saved under that profile
+// Server sets the active server address (empty for in-process) and records the initial profile for layout keys.
 func (a *App) Server(address, profile string) {
 	a.own, a.remote = address == "", address
 	if !a.named {
@@ -216,12 +212,12 @@ func (a *App) Server(address, profile string) {
 	}
 }
 
-// Sets how to tell whether switching to a profile needs a connection to another server
+// Connecting sets a callback reporting whether switching to a profile requires reconnecting to another server.
 func (a *App) Connecting(connecting func(profile string) bool) {
 	a.connecting = connecting
 }
 
-// Ends the running app so the terminal connects again for the profile, keeping its layout. Does nothing when the app is not running
+// Reconnect stops the running app with a *Reconnect cause while preserving the current window layout.
 func (a *App) Reconnect(profile string) {
 	a.mu.Lock()
 	kit, end := a.kit, a.end
@@ -236,8 +232,7 @@ func (a *App) Reconnect(profile string) {
 	})
 }
 
-// Shed makes every card in the window drop cached drawings: only the drawings for another size, or every drawing when all is set. It runs
-// when the process's memory nears its limit, and does nothing before the window runs
+// Shed asks active UI cards to evict cached renders under memory pressure.
 func (a *App) Shed(all bool) {
 	a.mu.Lock()
 	kit := a.kit
@@ -247,22 +242,20 @@ func (a *App) Shed(all bool) {
 	}
 }
 
-// Window gives the app its window. The window's requests follow the profile that /profiles switches the window to. They wait for answers
-// as long as the Request timeout setting allows, and the user is asked whether to retry a request the server did not answer in time
+// Window attaches a client window and wires RPC timeout and retry prompts.
 func (a *App) Window(w *client.Window) {
 	a.window = w
 	w.Waits(a.RequestWait, a.Unanswered)
 }
 
-// Speak makes the server answer the window's requests in the language with the id, starting with the next request
+// Speak sets the UI/response language for subsequent window requests.
 func (a *App) Speak(id string) {
 	if a.window != nil {
 		a.window.Speak(id)
 	}
 }
 
-// Environment variable for work this terminal does itself, such as a sign-in's proxy: the profile's value (the window's profile for an
-// empty name) on this terminal's own server, this computer's own value on another computer's server
+// Getenv resolves an environment variable for terminal-side helpers from the profile when local, or host env when remote.
 func (a *App) Getenv(profile, name string) string {
 	if !a.own {
 		return a.config.Computer(name)
@@ -270,13 +263,12 @@ func (a *App) Getenv(profile, name string) string {
 	return a.config.EnvOf(cmp.Or(profile, a.window.Profile()), name)
 }
 
-// New returns the terminal app over settings that already have the app's sections registered
+// New creates an App using the given config.
 func New(cfg *config.Config) *App {
 	return &App{config: cfg}
 }
 
-// Run runs the screens until the user quits, then closes the registrants. It returns a *Reconnect when the terminal must move to another
-// server.
+// Run runs the TUI until quit or reconnect, then closes all registrants.
 func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
@@ -284,18 +276,17 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	a.end = end
 	a.mu.Unlock()
 	settings := configv1connect.NewConfigServiceClient(conn)
-	// The app acts on each setting's value in use, never on the text the settings service shows for it
+	// Read resolved values rather than display strings with unexpanded variable references.
 	get := func(key string) (string, error) { return Used(ctx, settings, key, "") }
 	screens := a.Screens(conn)
-	// The window's own screen, which holds the kit the cards are reached through from outside the UI loop
+	// Internal screen capturing the TUI kit and draining queued startup notices.
 	screens = append(screens, tui.Screen{ID: lookScreen, Start: func(kit *tui.Kit) tea.Cmd {
 		a.mu.Lock()
 		a.kit = kit
 		saying := a.saying
 		a.saying = nil
 		a.mu.Unlock()
-		// The bar offers the move to the server the terminal fell back from after that server answers again. A move that would leave
-		// work behind on this terminal's own server is refused first
+		// Register fallback status bar reporting and server-switch refusal checks.
 		kit.Report(a.report)
 		kit.SetRefusing(a.refusing)
 		var cmds []tea.Cmd
@@ -303,15 +294,15 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 			cmds = append(cmds, kit.WM.Toast(text, wm.Warn, sayLife))
 		}
 		return tea.Batch(cmds...)
-	}}, a.againScreen(), tui.Screen{ID: rejoinScreen, Command: RejoinCommand, Group: tui.GroupApp, Title: "Profile's server",
-		// The command is offered only while the terminal runs on its own server because its profile's server did not answer
+	}}, a.againScreen(), tui.Screen{ID: rejoinScreen, Command: RejoinCommand, Group: tui.GroupApp, Title: "Profile server",
+		// Only offer rejoin when running on the local fallback server.
 		Ready: func(*tui.Kit) bool {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			return a.fell.address != ""
 		},
 		Open: func(kit *tui.Kit, _ string) tea.Cmd { return a.rejoin(kit) }})
-	// Lines said between runs wait for the next one
+	// Clear kit/end on exit so any subsequent Say call queues notices for the next run.
 	defer func() {
 		a.mu.Lock()
 		a.kit, a.end = nil, nil
@@ -321,17 +312,16 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	if a.window != nil {
 		window := a.window
 		profiles := profilev1connect.NewProfileServiceClient(conn)
-		// Cancel functions for the current profile's attendance and settings watch. Both are nil before the first profile
+		// Cancellation handles for the active profile's attendance and settings-watch streams.
 		var leave, unwatch context.CancelFunc
-		// Style from the setting. It is applied again after the styles for the window's new profile are read
+		// Track the active style name so it can be re-applied after loading the new profile's custom styles.
 		var saved string
 		screens = append(screens, tui.Screen{ID: windowScreen, Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 			appconfig.Style: func(_ *tui.Kit, value string) tea.Cmd {
 				saved = text(value)
 				return nil
 			},
-			// The window switched profiles: its requests carry the new profile and the new profile's styles replace the old styles. A
-			// profile set to another server ends the run so the terminal connects there
+			// Handle profile switches by reconnecting if on a remote server, or updating attendance, settings watch, and styles.
 			profileconfig.Active: func(kit *tui.Kit, value string) tea.Cmd {
 				name := text(value)
 				switched := name != window.Profile()
@@ -343,7 +333,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 					end(&Reconnect{Profile: name})
 					return nil
 				}
-				// Attends the profile on the server and watches the settings the screens follow
+				// Start attendance and settings-watch streams for the active profile.
 				if leave != nil {
 					leave()
 				}
@@ -356,12 +346,12 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 					return nil
 				}
 				window.Use(name)
-				// The process title shows the new profile
+				// Update the OS process title to reflect the active profile.
 				proc.Retitle(proc.Title{Profile: name})
 				return tui.Async(func() func() tea.Cmd {
 					looks := profileStyles(kit.Env.Ctx, styles)
 					return func() tea.Cmd {
-						// Styles read for a profile the window has left since are dropped, so a later switch's styles are never replaced
+						// Ignore stale style loads if the window switched profiles again before completion.
 						if window.Profile() != name {
 							return nil
 						}
@@ -374,14 +364,13 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	}
 	defer func() { err = errors.Join(err, a.Close()) }()
 	options := tui.Options{Settings: map[string]string{}, Read: get, Shown: Shown, ShellEnv: a.shellEnv}
-	// The first frame uses the background this terminal had in the previous run. The window's newly learned background is saved for the
-	// next run
+	// Seed initial frame background from the previous run and persist updates.
 	options.Background, options.Remember = a.background(), a.rememberBackground
-	// The terminal's drawing abilities are saved for the doctor and the installation report
+	// Persist terminal graphics capabilities for doctor and status reports.
 	options.Graphics = a.rememberGraphics
-	// The suspend message says whether replies wait with the window, which is true on this process's own server
+	// Tell suspend handlers whether replies stay attached to this process's local server.
 	options.Own = a.own
-	// The window's profile, which screens follow. It is not a stored setting
+	// Provide the active window profile to screens; this is transient runtime state rather than a stored setting.
 	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.window.Profile(), a.home, a.config.Profile()))
 	if err := started(get, &options); err != nil {
 		return err
@@ -389,8 +378,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	if options.FrameLog && options.FrameLogFile == "" {
 		options.FrameLogFile = a.frameLog()
 	}
-	// The window opens the layout carried over from a reconnect, otherwise the saved layout. The saved windows reopen only while Reopen
-	// windows is on, and the layout is saved either way
+	// Restore the layout carried from a reconnect, or load the saved layout (keeping only preferences when Reopen windows is off).
 	reopen, err := get(appconfig.Reopen)
 	if err != nil {
 		return err
@@ -418,22 +406,20 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	if err = tui.Run(ctx, screens, options); err != nil {
 		return err
 	}
-	// A run ended for a reconnect prints nothing below the app
+	// Skip parting output when exiting to reconnect.
 	if again, ok := context.Cause(ctx).(*Reconnect); ok {
 		return again
 	}
-	// Once the window is gone, the app prints the style's goodbye line and the registrants' parting lines below it in the restored terminal
+	// Print theme goodbye line and registrant parting summary after restoring the terminal.
 	a.part(ctx, settings, os.Stdout)
 	return nil
 }
 
-// Used returns the setting's value in use as YAML, with every reference in its text replaced by the variable's value. The answer is JSON,
-// which is valid YAML, and null when the key has no value. The app and its screens act on this value, while the settings service shows
-// the written value. An empty profile means the window's profile
+// Used returns the resolved JSON value for key in profile (defaulting to the window's profile when empty), or "null" if unset.
 func Used(ctx context.Context, settings configv1connect.ConfigServiceClient, key, profile string) (string, error) {
 	response, err := settings.Value(ctx, &configv1.ValueRequest{Key: key, Profile: profile, Raw: true})
 	if err != nil {
-		return "", fmt.Errorf("the setting %s could not be read: %w", key, err)
+		return "", fmt.Errorf("failed to read setting %s: %w", key, err)
 	}
 	if !response.GetFound() {
 		return "null", nil
@@ -441,22 +427,19 @@ func Used(ctx context.Context, settings configv1connect.ConfigServiceClient, key
 	return response.GetJson(), nil
 }
 
-// Shown reports whether a YAML value from the settings service differs from the value in use: text that refers to a variable as ${NAME},
-// which the service shows unresolved, or a secret the service masks. A change that arrives with such a value is read again with Used
+// Shown reports whether a display value contains unexpanded ${VAR} references or masked secrets and must be re-fetched via Used.
 func Shown(value string) bool {
 	return config.Referencing(value) || strings.Contains(value, config.Hidden)
 }
 
-// On reports whether a YAML value from Used is on: a toggle, or text that reads as a toggle. The server reads a toggle the same way when
-// its text refers to a variable with that text as its value
+// On parses a YAML/JSON boolean or boolean string from Used.
 func On(value string) bool {
 	var held any
 	yaml.Unmarshal([]byte(value), &held)
 	return cast.ToBool(held)
 }
 
-// Reads the app's startup settings into the options, each through get: the style, the saved keys, the frame rate readout, the frame log
-// with its threshold and file, and the mouse
+// started loads startup TUI options from config values returned by get.
 func started(get func(key string) (string, error), options *tui.Options) error {
 	var floor, readout, logged, termux any
 	for key, into := range map[string]any{appconfig.Style: &options.Style, appconfig.Keys: &options.Keys, appconfig.FrameRate: &readout,
@@ -467,24 +450,23 @@ func started(get func(key string) (string, error), options *tui.Options) error {
 			return err
 		}
 		if err := yaml.Unmarshal([]byte(value), into); err != nil {
-			return fmt.Errorf("the setting %s has a value icebath can't read: %w", key, err)
+			return fmt.Errorf("invalid value for setting %s: %w", key, err)
 		}
 	}
 	options.FrameRate, options.FrameLog = cast.ToBool(readout), cast.ToBool(logged)
-	// The Termux layout gives the mouse to Termux, so taps open the Termux keyboard
+	// In Termux layout mode, leave mouse handling to Termux so taps open its soft keyboard.
 	if cast.ToBool(termux) && proc.Termux() {
 		options.Mouse = display.MouseOff
 	}
 	length, ok := config.Length(floor, time.Millisecond)
 	if !ok {
-		return fmt.Errorf("the setting %s has a value icebath can't read: %v", appconfig.FrameLogFloor, floor)
+		return fmt.Errorf("invalid duration for setting %s: %v", appconfig.FrameLogFloor, floor)
 	}
 	options.FrameLogFloor = length
 	return nil
 }
 
-// Returns a new frame log file in the logs folder for the terminal's start profile, and prunes old frame logs. It is used when the setting
-// has no file
+// frameLog returns a new frame log path under the start profile's logs directory and prunes older frame logs.
 func (a *App) frameLog() string {
 	profile := a.config.Profile()
 	if a.own && a.home != "" {
@@ -495,11 +477,10 @@ func (a *App) frameLog() string {
 	return filepath.Join(dir, fmt.Sprintf("frames_%s_%d.jsonl", time.Now().Format("20060102-150405"), os.Getpid()))
 }
 
-// Number of frame logs kept in the profile's logs folder, including the log for this run
+// Maximum number of frame log files retained per profile.
 const frameLogsKept = 10
 
-// Environment for a shell started in a window, so icebath run inside it opens on the same settings folder and profile. On another
-// computer's server it carries the start profile, which names that server, and the window's profile there
+// shellEnv returns environment variables for terminal shells so child icebath processes target the same config and active profile.
 func (a *App) shellEnv() []string {
 	if a.own {
 		return proc.Environ(a.config.In(cmp.Or(a.window.Profile(), a.config.Profile())).Carried())
@@ -511,22 +492,21 @@ func (a *App) shellEnv() []string {
 	return proc.Environ(carried)
 }
 
-// Source of the styles the profile keeps in its own folder, among those the app draws with
+// Theme source identifier for custom profile styles.
 const stylesSource = "profile"
 
-// Reads the styles the profile keeps in its styles folder on the server's computer. A file that can't be parsed is skipped with a warning
-// in the log
+// profileStyles fetches and parses custom themes stored in the profile's styles directory, skipping invalid files.
 func profileStyles(ctx context.Context, service appv1connect.AppServiceClient) []theme.Theme {
 	response, err := service.Skins(ctx, &appv1.SkinsRequest{})
 	if err != nil {
-		log.Warn().Err(err).Msg("The profile's styles could not be read")
+		log.Warn().Err(err).Msg("Failed to load profile styles")
 		return nil
 	}
 	var looks []theme.Theme
 	for _, style := range response.GetSkins() {
 		look, err := theme.Parse(style.GetName(), style.GetData())
 		if err != nil {
-			log.Warn().Str("style", style.GetName()).Err(err).Msg("A profile style could not be parsed")
+			log.Warn().Str("style", style.GetName()).Err(err).Msg("Failed to parse profile style")
 			continue
 		}
 		looks = append(looks, look)
@@ -534,26 +514,20 @@ func profileStyles(ctx context.Context, service appv1connect.AppServiceClient) [
 	return looks
 }
 
-// Screen that keeps the window's requests and its profile's styles on the profile the window runs on
+// Screen IDs for window profile tracking and style synchronization.
 const windowScreen = "window"
-
-// Screen that keeps the window's look in line with the settings and keeps the window's kit
 const lookScreen = "look"
 
-// attendPause is the pause before a window attends its profile again once its stream broke, such as when its server restarts. It doubles
-// with each stream that broke soon after it opened, up to the pause limit that the server allows a window that is still connected
-// (server.AttendPauseMost), and starts over after a stream that stayed open.
+// Backoff bounds for reconnecting profile attendance and settings-watch streams.
 const (
 	attendPause     = time.Second
 	attendPauseMost = server.AttendPauseMost
 )
 
-// attend keeps the window counted on its server as working on the profile until the cancel, and follows that profile: when it is renamed,
-// the window works on it under its new name, and when it is deleted, or removed while the window could not hear about it, the window works
-// on the default profile. Each change is shown as it happens. A stream that breaks is opened again after a pause.
+// attend keeps the window registered on the active profile and switches the window on profile rename or deletion.
 func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window *client.Window, name string) context.CancelFunc {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
-	// Moves the window to the profile, on the app's loop, unless the window left the profile it attended meanwhile
+	// Switch the active profile on the TUI loop if the window is still on name.
 	follow := func(to, said string, level wm.Level) {
 		kit.Apply(func() tea.Cmd {
 			if ctx.Err() != nil || window.Profile() != name {
@@ -576,13 +550,13 @@ func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window
 					pause = attendPause
 					switch change := told.GetChange().(type) {
 					case *profilev1.AttendResponse_Renamed:
-						follow(change.Renamed, name+" is called "+change.Renamed+" now. This window follows it.", wm.Info)
+						follow(change.Renamed, "Profile renamed to "+change.Renamed+".", wm.Info)
 					case *profilev1.AttendResponse_Deleted:
-						follow(profile.Default, name+" was deleted, so this window works on the default profile now.", wm.Warn)
+						follow(profile.Default, "Profile "+name+" was deleted; switched to the default profile.", wm.Warn)
 					}
 				}
 				stream.Close()
-				// A stream that stayed open longer than the pause before it reached the server, so the next attempt waits the shortest pause
+				// Reset backoff if the stream remained open longer than the current pause.
 				if time.Since(opened) > pause {
 					pause = attendPause
 				}
@@ -591,7 +565,7 @@ func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window
 				return
 			}
 			if connect.CodeOf(err) == connect.CodeNotFound {
-				follow(profile.Default, name+" is no longer there, so this window works on the default profile now.", wm.Warn)
+				follow(profile.Default, "Profile "+name+" was not found; switched to the default profile.", wm.Warn)
 				return
 			}
 			select {
@@ -605,11 +579,10 @@ func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window
 	return cancel
 }
 
-// Watches the settings the screens follow for changes made elsewhere (another terminal, the server, a hand edit) until cancelled,
-// reopening a broken stream after a pause
+// watchSettings streams config changes for keys followed by screens and dispatches updates to the TUI.
 func watchSettings(kit *tui.Kit, settings configv1connect.ConfigServiceClient, followed []string, profile string) context.CancelFunc {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
-	// The window's profile is not a stored setting
+	// Exclude the transient window profile key from server watches.
 	keys := slices.DeleteFunc(slices.Clone(followed), func(key string) bool { return key == profileconfig.Active })
 	if len(keys) == 0 {
 		return cancel
@@ -643,7 +616,7 @@ func watchSettings(kit *tui.Kit, settings configv1connect.ConfigServiceClient, f
 				}
 				stream.Close()
 			}
-			// Stop on cancel, or when the server has no watch
+			// Exit on cancellation or if the server does not implement Watch.
 			if ctx.Err() != nil || connect.CodeOf(err) == connect.CodeUnimplemented {
 				return
 			}
@@ -658,7 +631,7 @@ func watchSettings(kit *tui.Kit, settings configv1connect.ConfigServiceClient, f
 	return cancel
 }
 
-// Text in a YAML value, for example a profile name or a style name. Any other value is returned unchanged
+// text unquotes a YAML string setting value, or returns trimmed input on non-string values.
 func text(value string) string {
 	var name string
 	if yaml.Unmarshal([]byte(value), &name) == nil && name != "" {

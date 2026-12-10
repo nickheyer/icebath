@@ -15,22 +15,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// caps bounds a view hooks are handed: how deep it nests, and how long its texts and lists run. A zero field leaves that part unbounded.
+// caps bounds nesting depth, string length, and container item counts for sanitized payloads; zero means unbounded.
 type caps struct{ depth, text, items int }
 
-// tried lists the bounds tried in turn when a view runs past the hooks.payload_max_chars limit the user set.
+// tried lists progressively tighter bounds applied when a payload exceeds hooks.payload_max_chars.
 var tried = []caps{{depth: 8, text: 8000, items: 200}, {depth: 8, text: 1000, items: 50}}
 
-// sensitive lists the keys with credential values, which are never passed to a hook, whatever their values look like.
+// sensitive lists header and field keys always redacted before passing to hooks.
 var sensitive = strs.Set("api_key", "authorization", "proxy_authorization", "cookie", "set_cookie")
 
-// Sanitize returns a request or response for hooks: plain JSON data with credentials masked. Every text, every key and every number that
-// holds a credential is masked as redact.Structured masks it, the shape of the data kept, before anything is cut, so a token under any key
-// is masked whole and never cut into a part no pattern knows. The values of the keys sensitive lists are masked too, whatever they look
-// like. Numbers keep every digit they had. The view is complete unless it runs past the hooks.payload_max_chars limit the user set. Then
-// tighter bounds are tried in turn, and past those the view is a preview. The data marks each cut: a text ends with the count of cut
-// characters, a list or object gets a _truncated_items count, and a preview has _truncated set. A value with no JSON form is handed over
-// as its text, masked the same and cut to the limit.
+// Sanitize converts value into a JSON-compatible structure with secrets masked and bounded by hooks.payload_max_chars.
+// Secrets are redacted before truncation so tokens are never split; oversized payloads fall back to a truncated preview.
 func Sanitize(cfg *config.Config, value any) any {
 	limit := cfg.GetInt(hooksconfig.PayloadMaxChars)
 	data, err := json.Marshal(value)
@@ -65,8 +60,7 @@ func Sanitize(cfg *config.Config, value any) any {
 	return map[string]any{"_truncated": true, "original_type": kindOf(plain), "preview": strs.Head(encoded, limit)}
 }
 
-// lone returns the text masked as redact.Structured masks a text that is the whole payload, or the content-free mark it gives when it
-// cannot vouch for the text.
+// lone redacts a standalone fallback string or returns redact.Unverified if redaction cannot verify it.
 func lone(cfg *config.Config, text string) string {
 	if masked, ok := redact.Structured(cfg.Profile(), text).(string); ok {
 		return masked
@@ -74,7 +68,7 @@ func lone(cfg *config.Config, text string) string {
 	return redact.Unverified
 }
 
-// limited returns the text whole when no limit is set, otherwise at most limit characters of it.
+// limited truncates text to limit runes when limit is positive.
 func limited(text string, limit int) string {
 	if limit <= 0 {
 		return text
@@ -82,7 +76,7 @@ func limited(text string, limit int) string {
 	return strs.Head(text, limit)
 }
 
-// bounded returns the value cut to the bounds, with credentials masked.
+// bounded recursively applies caps and sensitive-key redaction to value.
 func bounded(value any, depth int, c caps) any {
 	if c.depth > 0 && depth > c.depth {
 		return fmt.Sprintf("<%s depth limit>", kindOf(value))
@@ -124,13 +118,13 @@ func bounded(value any, depth int, c caps) any {
 	return value
 }
 
-// Whether the key names a credential, such as api_key, authorization or any name ending in _api_key
+// secret reports whether key is a sensitive credential field.
 func secret(key string) bool {
 	lowered := strings.ReplaceAll(strings.ToLower(key), "-", "_")
 	return sensitive[lowered] || strings.HasSuffix(lowered, "_api_key")
 }
 
-// Kind of a JSON value as its preview names it: a number written without a fraction or an exponent is an int
+// kindOf returns the Python-style type label used in truncated payload previews.
 func kindOf(value any) string {
 	switch value := value.(type) {
 	case map[string]any:

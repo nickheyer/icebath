@@ -20,36 +20,31 @@ import (
 type Choice struct {
 	ID    string
 	Title string
-	// Detail describes the choice in the detail pane while the choice is selected, and never in the list
+	// Detail is shown in the detail pane when the choice is highlighted.
 	Detail string
-	// Group is the heading over the choice, and choices with one heading sit together in their given order. A list without headings leaves
-	// it empty
+	// Group sets an optional section heading; choices sharing a Group are grouped together in order.
 	Group string
-	// Verb is the button's word while the choice is selected, such as Add for a choice that ends a job while the others continue it. An
-	// empty verb shows the list's own verb
+	// Verb overrides the submit hint label when this choice is highlighted.
 	Verb string
-	// Every says that the choice stands for all the other choices in a list to mark (Flow.Mark): marking it marks them all, and it shows
-	// marked while they all are. A pick list ignores it
+	// Every marks this choice as a select-all toggle in Flow.Mark lists (ignored by single-pick lists).
 	Every bool
 }
 
-// Pick opens a list of choices by their titles over the hub, or in a new hub when hub is nil, with the current choice marked and each
-// selected choice's detail in the detail pane. Enter or the button labeled verb runs pick with the selected choice and closes the list.
+// Pick opens a filterable single-select list over hub (or a new overlay hub if nil) and invokes pick on selection.
 func (k *Kit) Pick(hub *cards.Hub, title, verb string, choices []Choice, current string, pick func(choice Choice) tea.Cmd) tea.Cmd {
 	return k.PickFrom(hub, title, nil, verb, choices, current, pick)
 }
 
-// PickFrom is Pick with intro lines above the choices, which say what is being chosen when the title does not.
+// PickFrom is Pick with intro lines displayed above the choice list.
 func (k *Kit) PickFrom(hub *cards.Hub, title string, intro []string, verb string, choices []Choice, current string, pick func(choice Choice) tea.Cmd) tea.Cmd {
 	return k.PickAsked(hub, Ask{}, title, intro, verb, choices, current, pick)
 }
 
-// Emptying lets the empty key run the ask's Empty and close list, while list is on top of hub and current holds a choice.
-// A picker that builds its own list calls it right after it pushes the list.
+// Emptying binds the clear action to ask.Empty and closes list when current is non-empty.
 func (k *Kit) Emptying(hub *cards.Hub, list wm.Card, ask Ask, current string) {
 	if empty := ask.Empty; hub != nil && empty != nil && current != "" {
 		hub.Empties(list, func() tea.Cmd {
-			// A list that is the hub's first view closes with the hub, because the hub is its dialog
+			// Dismiss the entire overlay hub if list is its root card.
 			if hub.Root() == list {
 				return tea.Batch(k.WM.DismissCard(hub), empty())
 			}
@@ -58,7 +53,7 @@ func (k *Kit) Emptying(hub *cards.Hub, list wm.Card, ask Ask, current string) {
 	}
 }
 
-// PickAsked is PickFrom for a picker's ask. While the list is on top and a choice is held, the empty key runs the ask's Empty.
+// PickAsked is PickFrom configured from a picker Ask, binding ask.Empty when current is non-empty.
 func (k *Kit) PickAsked(hub *cards.Hub, ask Ask, title string, intro []string, verb string, choices []Choice, current string,
 	pick func(choice Choice) tea.Cmd) tea.Cmd {
 	own := hub == nil
@@ -83,8 +78,7 @@ func (k *Kit) PickAsked(hub *cards.Hub, ask Ask, title string, intro []string, v
 	return cmd
 }
 
-// PickField opens a form's choice field's choices in a list over the hub and puts the picked choice in the field. While the field has a
-// choice that it may be left without, the empty key empties the field.
+// PickField opens a choice list for a form field and commits the selection (or clears it if Unset is true).
 func (k *Kit) PickField(hub *cards.Hub, form *cards.Form, field cards.Field) tea.Cmd {
 	choices := make([]Choice, len(field.Choices))
 	for i, choice := range field.Choices {
@@ -99,16 +93,14 @@ func (k *Kit) PickField(hub *cards.Hub, form *cards.Form, field cards.Field) tea
 	})
 }
 
-// choices returns a pick list of the choices by their titles, with the current choice marked and selected and the selected choice's detail
-// in the detail pane. Enter or the button labeled verb passes the selected choice to pick.
+// choices builds a single-select list card for choices with current pre-selected.
 func (k *Kit) choices(title string, intro []string, verb string, choices []Choice, current string, pick func(choice Choice) tea.Cmd) *cards.List {
 	var rows [][]string
 	var look theme.ID
 	list := k.choiceList(intro, choices, cards.ListSpec{
 		Title: title,
 		Key:   "pick:" + title,
-		// The choices never change, so the rows are made once for each style and returned as the same slice while that style is in use, and
-		// the list reads them as unchanged rows
+		// Cache rows per theme ID so unchanged slices skip re-layout.
 		Rows: func() [][]string {
 			if rows != nil && look == k.Env.Theme.ID() {
 				return rows
@@ -137,10 +129,7 @@ func (k *Kit) choices(title string, intro []string, verb string, choices []Choic
 	return list
 }
 
-// choiceList returns a list of the choices, each row a mark cell and the choice's title, built like every list of choices in the kit:
-// typing filters it from the first key, the selected choice's detail shows in the detail pane, the intro's lines sit above the rows, and
-// choices with a group sit under its heading. The spec gives the title, the key, the rows, the buttons and their actions, and the keymap
-// contexts beside the hub's row keys.
+// choiceList builds a filterable list card with detail pane, optional intro, and optional group headings.
 func (k *Kit) choiceList(intro []string, choices []Choice, spec cards.ListSpec) *cards.List {
 	if len(intro) > 0 {
 		spec.Intro = func() []string { return intro }
@@ -163,15 +152,13 @@ func (k *Kit) choiceList(intro []string, choices []Choice, spec cards.ListSpec) 
 	return list
 }
 
-// Picker is a screen's picker for every setting with a value of one kind, registered under the kind that those settings give in their
-// Picks.
+// Picker provides a custom selection UI for settings sharing a Picks kind.
 type Picker struct {
-	// Open opens the pick list over the hub
+	// Open opens the pick list over the hub.
 	Open func(kit *Kit, hub *cards.Hub, ask Ask) tea.Cmd
-	// Beside returns the setting keys that one choice sets together with the setting at key: one row shows them all, and their own rows are
-	// left out. It is nil when each choice sets a single value
+	// Beside returns companion setting keys configured alongside key on the same row, or nil if single-key.
 	Beside func(key string) []string
-	// Shown returns the row's text for the current values. When it is nil or returns nothing, the row shows the settings service's text
+	// Shown formats the summary text for the current values, falling back to the raw setting text when nil or empty.
 	Shown func(ask Ask) string
 }
 
@@ -179,27 +166,25 @@ type Picker struct {
 type Ask struct {
 	Title string
 	Intro []string
-	// Key is the setting's key, and empty when a screen asks for itself
+	// Key is the target setting key, or empty for non-setting picker invocations.
 	Key string
-	// Values has the current values as YAML, by key: the setting's value and the values of the settings beside it
+	// Values maps key and any companion keys to their current YAML values.
 	Values map[string]string
-	// Profile is the profile to list from. An empty Profile lists from the active profile
+	// Profile specifies the target profile, defaulting to the active profile when empty.
 	Profile string
-	// The setting's Picks gives Of after the kind to narrow the picker's list, such as to one provider's models. The picker reads it, and an
-	// empty Of lists everything
+	// Of narrows the choices (e.g. a provider name for model pickers), or lists all items when empty.
 	Of string
-	// Item says that the setting at Key is a list and one item is requested: Values has that item under Key, or no value when the item is
-	// new, and Done receives the picked item under Key, while the asker saves the list
+	// Item indicates selection of a single element for a list setting, passed in and out under Key.
 	Item bool
-	// Verb is the word on the button that picks, such as Add when the pick ends a job. An empty verb shows Choose
+	// Verb overrides the submit button label (defaulting to Choose).
 	Verb string
-	// Done receives the values to save as YAML, by key. A null value restores a default. The asker ends the job once they are saved
+	// Done receives updated YAML values by key (null restores defaults) and persists them.
 	Done func(values map[string]string) tea.Cmd
 	// Empty stores the setting's empty value. It is nil when the setting can't be left empty.
 	Empty func() tea.Cmd
 }
 
-// heldTexts caches the text that each YAML value encodes, by the value, as pickers last read it.
+// heldTexts caches decoded YAML scalar strings keyed by raw YAML input.
 var heldTexts = struct {
 	sync.Mutex
 	read map[string]heldText
@@ -210,11 +195,10 @@ type heldText struct {
 	ok   bool
 }
 
-// heldKept is the number of values that heldTexts caches before it clears them all.
+// heldKept caps heldTexts entries before resetting the cache.
 const heldKept = 1024
 
-// Held returns the text that a YAML value encodes, the way a picker reads the value it shows, and false when the value is not text. The
-// text is cached, because a row reads its value on every draw.
+// Held decodes and caches a YAML string scalar, returning false if value is not a string.
 func Held(value string) (string, bool) {
 	if value == "" {
 		return "", true
@@ -239,8 +223,7 @@ func Held(value string) (string, bool) {
 	return text, ok
 }
 
-// Mark returns the mark before a choice in a list with a current choice: filled on the current choice, hollow on the others, and nothing
-// in a list without a current choice.
+// Mark returns a filled or hollow indicator glyph when marked is true, or empty string otherwise.
 func (k *Kit) Mark(marked, on bool) string {
 	switch {
 	case !marked:
@@ -251,28 +234,25 @@ func (k *Kit) Mark(marked, on bool) string {
 	return render.Dim(k.Env.Theme.Glyphs.Hollow, k.Env.Theme)
 }
 
-// Ask asks one question over the hub in a form of one typed field, with the field's help in the form's help pane. Enter or the button
-// labeled submit passes the trimmed answer to done. An empty answer is refused.
+// Ask pushes a single-field form requiring a non-empty response and passes the trimmed value to done.
 func (k *Kit) Ask(hub *cards.Hub, title string, field cards.Field, submit string, done func(text string) tea.Cmd) tea.Cmd {
 	return k.ask(hub, title, field, submit, true, done, nil)
 }
 
-// AskAny is Ask that accepts an empty answer too, for a value that the user clears by leaving its field empty.
+// AskAny is like Ask but allows an empty response.
 func (k *Kit) AskAny(hub *cards.Hub, title string, field cards.Field, submit string, done func(text string) tea.Cmd) tea.Cmd {
 	return k.ask(hub, title, field, submit, false, done, nil)
 }
 
-// AskOr is Ask that runs left when the form closes without an answer, through the way back or with its hub, for an asker that waits for
-// the answer.
+// AskOr is like Ask but invokes left if the form is dismissed without submitting.
 func (k *Kit) AskOr(hub *cards.Hub, title string, field cards.Field, submit string, done func(text string) tea.Cmd, left func() tea.Cmd) tea.Cmd {
 	return k.ask(hub, title, field, submit, true, done, left)
 }
 
-// ask pushes a single-field question form over the hub, and the form refuses an empty answer when one is required.
+// ask pushes a single-field question form over the hub, requiring a non-empty response when required is true.
 func (k *Kit) ask(hub *cards.Hub, title string, field cards.Field, submit string, required bool, done func(text string) tea.Cmd, left func() tea.Cmd) tea.Cmd {
 	field.ID, field.Required = "answer", required
-	// The question is settled once: by its answer, or the first time its form closes, because a dialog that leaves the screen and shows
-	// again closes the form more than once
+	// Guard with settled because dismissing a dialog can trigger Closed more than once.
 	settled := false
 	var form *cards.Form
 	form = cards.NewForm(k.Env, cards.FormSpec{
@@ -297,7 +277,7 @@ func (k *Kit) ask(hub *cards.Hub, title string, field cards.Field, submit string
 	return hub.Push(form)
 }
 
-// Call runs call off the UI loop, then then with its result on the UI loop. A failure raises its reason as an error toast through the hub.
+// Call executes call off the UI loop, then invokes then on the UI loop or raises an error toast on failure.
 func Call[R any](hub *cards.Hub, call func() (R, error), then func(result R) tea.Cmd) tea.Cmd {
 	return Async(func() func() tea.Cmd {
 		result, err := call()
@@ -310,9 +290,7 @@ func Call[R any](hub *cards.Hub, call func() (R, error), then func(result R) tea
 	})
 }
 
-// Waiting returns the static text that a list shows in place of its rows: a fixed text when they could not be read, cards.Loading while
-// they are read, which the list shows beside a spinner until they arrive, and otherwise the screen's own empty text. It never shows the
-// error's words: the screen that received the error raises its reason as a toast.
+// Waiting returns placeholder text for an empty list: a failure message on error, cards.Loading while loading, or none.
 func Waiting(loaded bool, err error, none string) string {
 	switch {
 	case err != nil:

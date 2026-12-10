@@ -20,29 +20,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// falKey is the synthetic FAL key in every test: a key ID and a secret joined by a colon
+// falKey is the synthetic FAL key used in tests (key ID and secret joined by a colon).
 const falKey = "fal-id-0001:fal-secret-0001"
 
-// jobPath is the path for the test request id in the queue: the application, then requests and the id
+// jobPath is the queue path for the synthetic test request.
 const jobPath = "/fal-ai/model-a/requests/req-a"
 
-// took is one request that the test queue took: the method, the host, the path, the query and the headers
+// took records a single HTTP request received by the test server.
 type took struct {
 	method, host, path string
 	query              url.Values
 	header             http.Header
 }
 
-// detour is the redirect that the test queue answers for one path: the status and the Location. The answer has no Location header when
-// to is empty
+// detour configures a synthetic redirect response for a given request path.
 type detour struct {
 	path, to string
 	status   int
 }
 
-// stall is a test FAL queue on loopback at three addresses: home, mapped (the home port under its IPv4-mapped IPv6 host, another host on
-// the same port) and other (a second port). A submit answers with reply, a status read answers COMPLETED, a result read answers a picture
-// address and a cancel answers an empty object. The detour path answers its redirect instead
+// stall is a test FAL queue server with loopback, IPv4-mapped IPv6, and secondary port listeners.
 type stall struct {
 	home, mapped, other string
 
@@ -52,7 +49,7 @@ type stall struct {
 	took   []took
 }
 
-// stalled starts the two test servers on loopback
+// stalled starts the primary and secondary test queue servers.
 func stalled(t *testing.T) *stall {
 	t.Helper()
 	s := &stall{}
@@ -69,14 +66,14 @@ func stalled(t *testing.T) *stall {
 	return s
 }
 
-// set gives the submit reply and the redirect, and forgets the requests taken so far
+// set configures the submit response and optional redirect, and clears recorded requests.
 func (s *stall) set(reply map[string]string, d detour) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reply, s.detour, s.took = reply, d, nil
 }
 
-// taken returns the requests that the servers took since the last set
+// taken returns a copy of requests received since the last set call.
 func (s *stall) taken() []took {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -109,22 +106,21 @@ func (s *stall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// replied returns a queue reply for the test request id with the result, status and cancel addresses at the queue address
+// replied returns a queue response with result, status, and cancel URLs under queue.
 func replied(queue string) map[string]string {
 	return map[string]string{"request_id": "req-a", "response_url": queue + jobPath, "status_url": queue + jobPath + "/status",
 		"cancel_url": queue + jobPath + "/cancel"}
 }
 
-// keyed reports whether the request carried the test key
+// keyed reports whether the request included the test Authorization header.
 func keyed(hop took) bool {
 	return hop.header.Get("Authorization") == "Key "+falKey
 }
 
-// none is the empty request environment: no proxy and no extra authorities
+// none is an empty environment function with no proxy or extra CA configuration.
 var none = httpx.Env(func(string) string { return "" })
 
-// TestQueueSendsTheKeyToItsOrigin checks that a job with every address on the queue origin gets the key on the submit, the status read,
-// the result read and the cancel
+// TestQueueSendsTheKeyToItsOrigin verifies that submit, status, result, and cancel requests include the key when URLs match the queue origin.
 func TestQueueSendsTheKeyToItsOrigin(t *testing.T) {
 	s := stalled(t)
 	s.set(replied(s.home), detour{})
@@ -134,33 +130,31 @@ func TestQueueSendsTheKeyToItsOrigin(t *testing.T) {
 	}
 	result, err := h.wait(context.Background())
 	if err != nil || result["images"] == nil {
-		t.Fatalf("the wait answered %v: %v", result, err)
+		t.Fatalf("wait returned %v: %v", result, err)
 	}
 	stopped, stop := context.WithCancel(context.Background())
 	stop()
 	if err := h.stopped(stopped, stopped.Err()); !errors.Is(err, errInterrupted) {
-		t.Fatalf("the stop answered %v", err)
+		t.Fatalf("stopped returned %v", err)
 	}
 	hops := s.taken()
 	want := []struct{ method, path string }{{http.MethodPost, "/fal-ai/model-a"}, {http.MethodGet, jobPath + "/status"},
 		{http.MethodGet, jobPath}, {http.MethodPut, jobPath + "/cancel"}}
 	if len(hops) != len(want) {
-		t.Fatalf("the queue took %+v", hops)
+		t.Fatalf("recorded requests = %+v, want %d hops", hops, len(want))
 	}
 	home := strings.TrimPrefix(s.home, "http://")
 	for i, hop := range hops {
 		if hop.method != want[i].method || hop.path != want[i].path || hop.host != home || !keyed(hop) {
-			t.Errorf("request %d came in the form %+v", i, hop)
+			t.Errorf("request %d = %+v", i, hop)
 		}
 	}
 	if hops[0].header.Get("X-Idempotency-Key") == "" || hops[1].query.Get("logs") != "0" {
-		t.Errorf("the submit and the status read came in the forms %+v and %+v", hops[0], hops[1])
+		t.Errorf("submit/status headers/query = %+v and %+v", hops[0], hops[1])
 	}
 }
 
-// TestQueueRefusesAddressesOffItsOrigin checks that a reply with a result, status or cancel address on another port, host or scheme, or
-// without a host, ends the job after the submit, so no address outside the queue origin gets a request. The refusal shows the two
-// origins and never the key, even when the address host has the key secret in it
+// TestQueueRefusesAddressesOffItsOrigin verifies that URLs on another host, port, or scheme, or without a host, fail immediately and redact the key.
 func TestQueueRefusesAddressesOffItsOrigin(t *testing.T) {
 	s := stalled(t)
 	home := strings.TrimPrefix(s.home, "http://")
@@ -177,56 +171,54 @@ func TestQueueRefusesAddressesOffItsOrigin(t *testing.T) {
 			s.set(reply, detour{})
 			h, err := enqueue(context.Background(), none, falKey, s.home+"/", "fal-ai/model-a", map[string]any{"prompt": "a lake"})
 			hops := s.taken()
-			said := "The fal.ai queue answered with a " + field.label + " address outside the queue origin " + origin(s.home) +
-				", so icebath refused the job and did not send the FAL key there. The " + field.label + " address " + c.said
+			said := "fal.ai queue returned a " + field.label + " URL outside queue origin " + origin(s.home) +
+				", so the job was refused without sending the FAL key there. " + field.label + " URL " + c.said
 			if h != nil || err == nil || !strings.HasPrefix(err.Error(), said) || strings.Contains(err.Error(), "fal-secret-0001") ||
 				strings.Contains(err.Error(), "fal-id-0001") {
-				t.Errorf("%s %s: the submit answered %v", field.name, c.name, err)
+				t.Errorf("%s %s: submit returned %v", field.name, c.name, err)
 			}
 			if len(hops) != 1 || hops[0].method != http.MethodPost || hops[0].host != home || !keyed(hops[0]) {
-				t.Errorf("%s %s: the queue took %+v", field.name, c.name, hops)
+				t.Errorf("%s %s: recorded requests = %+v", field.name, c.name, hops)
 			}
 		}
 	}
 }
 
-// TestQueueNeverFollowsARedirect checks that a submit or a status read answered with any redirect status ends with that status, so the
-// redirect target never gets a request, on the queue origin or off it. The failure shows the redirect origin, and a redirect without a
-// Location fails too
+// TestQueueNeverFollowsARedirect verifies that redirect responses on submit or status calls fail immediately without following Location.
 func TestQueueNeverFollowsARedirect(t *testing.T) {
 	s := stalled(t)
 	home := strings.TrimPrefix(s.home, "http://")
 	for _, to := range []string{s.home, s.mapped, s.other} {
-		said := "the FAL queue redirected the request to " + origin(to) + ", and icebath never follows a redirect from the queue"
+		said := "FAL queue redirected request to " + origin(to) + ", and redirects are not followed so the FAL key was not forwarded."
 		for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
 			http.StatusPermanentRedirect} {
 			s.set(replied(s.home), detour{path: "/fal-ai/model-a", to: to + "/fal-ai/model-a", status: status})
 			h, err := enqueue(context.Background(), none, falKey, s.home+"/", "fal-ai/model-a", map[string]any{"prompt": "a lake"})
 			refused, ok := errors.AsType[*statusError](err)
 			if h != nil || !ok || refused.Status != status || !strings.HasPrefix(refused.Message, said) {
-				t.Errorf("%s %d: the submit answered %v", to, status, err)
+				t.Errorf("%s %d: submit returned %v", to, status, err)
 			}
 			if hops := s.taken(); len(hops) != 1 || hops[0].host != home || !keyed(hops[0]) {
-				t.Errorf("%s %d: the submit came to %+v", to, status, hops)
+				t.Errorf("%s %d: submit requests = %+v", to, status, hops)
 			}
 
 			s.set(replied(s.home), detour{path: jobPath + "/status", to: to + jobPath + "/status", status: status})
 			h, err = enqueue(context.Background(), none, falKey, s.home+"/", "fal-ai/model-a", map[string]any{"prompt": "a lake"})
 			if err != nil {
-				t.Fatalf("%s %d: the submit answered %v", to, status, err)
+				t.Fatalf("%s %d: submit returned %v", to, status, err)
 			}
 			_, err = h.wait(context.Background())
 			refused, ok = errors.AsType[*statusError](err)
 			if !ok || refused.Status != status || !strings.HasPrefix(refused.Message, said) {
-				t.Errorf("%s %d: the status read answered %v", to, status, err)
+				t.Errorf("%s %d: status returned %v", to, status, err)
 			}
 			hops := s.taken()
 			if len(hops) != 2 || hops[1].method != http.MethodGet || hops[1].path != jobPath+"/status" {
-				t.Fatalf("%s %d: the status read came to %+v", to, status, hops)
+				t.Fatalf("%s %d: status requests = %+v", to, status, hops)
 			}
 			for _, hop := range hops {
 				if hop.host != home || !keyed(hop) {
-					t.Errorf("%s %d: a request came in the form %+v", to, status, hop)
+					t.Errorf("%s %d: request = %+v", to, status, hop)
 				}
 			}
 		}
@@ -234,13 +226,12 @@ func TestQueueNeverFollowsARedirect(t *testing.T) {
 	s.set(replied(s.home), detour{path: "/fal-ai/model-a", status: http.StatusFound})
 	_, err := enqueue(context.Background(), none, falKey, s.home+"/", "fal-ai/model-a", map[string]any{"prompt": "a lake"})
 	refused, ok := errors.AsType[*statusError](err)
-	if !ok || refused.Status != http.StatusFound || refused.Message != "the FAL queue answered with a redirect that has no address, and "+
-		"icebath never follows a redirect from the queue." || len(s.taken()) != 1 {
-		t.Errorf("a redirect without a Location answered %v", err)
+	if !ok || refused.Status != http.StatusFound || refused.Message != "FAL queue returned a redirect without a Location header, and redirects are not followed." || len(s.taken()) != 1 {
+		t.Errorf("redirect without Location returned %v", err)
 	}
 }
 
-// TestQueueAddress checks that the queue address takes the trimmed host setting, and takes fal.run when the setting is empty
+// TestQueueAddress verifies that queue() trims RunHost and defaults to fal.run when blank.
 func TestQueueAddress(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: generationconfig.ImageKey, Title: "Images"}, {Key: falconfig.Key, Parent: generationconfig.ImageKey,
@@ -258,7 +249,7 @@ func TestQueueAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := queue(cfg); got != c.want {
-			t.Errorf("the host setting %q gives the queue address %q, want %q", c.written, got, c.want)
+			t.Errorf("queue(%q) = %q, want %q", c.written, got, c.want)
 		}
 	}
 }

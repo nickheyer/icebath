@@ -21,25 +21,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Several skills loaded together under one slash command, kept as a YAML file of the bundles folder
+// Bundle groups multiple skills under one slash command, loaded from a YAML file in the bundles directory.
 type Bundle struct {
 	Name string
-	// Its slash command, without the slash
+	// Slash command name without the leading slash.
 	Slug   string
 	Skills []string
-	// Its file
+	// Source YAML file path.
 	Path        string
 	Description string
-	// Told to the model along with the skills
+	// Instruction sent to the model alongside the loaded skills.
 	Instruction string
 }
 
-// BundlesDir returns the absolute folder of the profile's skill bundles.
+// BundlesDir returns the absolute path to the profile's skill bundles directory.
 func (s *Scope) BundlesDir() string {
 	return s.expandVars(s.Config.GetPath(skillsconfig.BundlesDir))
 }
 
-// Bundle files of the folder: the .yaml ones, then the .yml ones, each sorted
+// bundleFiles returns bundle YAML paths sorted alphabetically, .yaml before .yml.
 func (s *Scope) bundleFiles() []string {
 	entries, err := os.ReadDir(s.BundlesDir())
 	if err != nil {
@@ -65,24 +65,24 @@ func (s *Scope) bundleFiles() []string {
 	return out
 }
 
-// One bundle file's bytes, false with a warning when it is no usable bundle
+// parseBundle parses a bundle file, returning false with a warning log if unusable.
 func parseBundle(data []byte, path string) (Bundle, bool, error) {
 	content, err := strictText(data, path)
 	if err != nil {
-		return Bundle{}, false, fmt.Errorf("The bundle file %s can't be read: %w", path, err)
+		return Bundle{}, false, fmt.Errorf("cannot read bundle file %s: %w", path, err)
 	}
 	parsed, err := decodeYAML(content)
 	if err != nil {
-		log.Warn().Str("path", path).AnErr("err", err).Msg("skills: a bundle is not valid YAML; skipping")
+		log.Warn().Str("path", path).AnErr("err", err).Msg("skills: skipping bundle with invalid YAML")
 		return Bundle{}, false, nil
 	}
 	skip := func(reason string) (Bundle, bool, error) {
-		log.Warn().Str("path", path).Msg("skills: skipping a bundle that " + reason)
+		log.Warn().Str("path", path).Msg("skills: skipping bundle: " + reason)
 		return Bundle{}, false, nil
 	}
 	m, ok := parsed.(map[string]any)
 	if !ok {
-		return skip("is not a mapping")
+		return skip("not a mapping")
 	}
 	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	name := stem
@@ -90,11 +90,11 @@ func parseBundle(data []byte, path string) (Bundle, bool, error) {
 		name = text(m["name"])
 	}
 	if name = strings.TrimSpace(name); name == "" {
-		return skip("has no name")
+		return skip("missing name")
 	}
 	items, isList := m["skills"].([]any)
 	if !isList || len(items) == 0 {
-		return skip("has no skills list")
+		return skip("missing skills list")
 	}
 	var members []string
 	empty := 0
@@ -107,14 +107,14 @@ func parseBundle(data []byte, path string) (Bundle, bool, error) {
 		members = append(members, member)
 	}
 	if len(members) == 0 {
-		return skip("has an empty skills list")
+		return skip("empty skills list")
 	}
 	if empty > 0 {
-		log.Warn().Str("path", path).Int("count", empty).Msg("skills: a bundle has empty skills entries, ignoring them")
+		log.Warn().Str("path", path).Int("count", empty).Msg("skills: ignoring empty skill entries in bundle")
 	}
 	slug := Slug(name)
 	if slug == "" {
-		return skip("yields an empty slug")
+		return skip("empty slug")
 	}
 	description := strings.TrimSpace(text(m["description"]))
 	if description == "" {
@@ -123,12 +123,12 @@ func parseBundle(data []byte, path string) (Bundle, bool, error) {
 	return Bundle{Name: name, Slug: slug, Skills: members, Path: path, Description: description, Instruction: strings.TrimSpace(text(m["instruction"]))}, true, nil
 }
 
-// What a bundle that loads so many skills is said to do while its file gives it no description
+// plainDescription generates a fallback description when a bundle omits one.
 func plainDescription(skills int) string {
 	return "Loads " + strs.Count(skills, "skill") + " at once"
 }
 
-// Every bundle of the profile by slug, the alphabetically first file keeping a slug two share
+// Bundles returns all valid bundles keyed by slug, keeping the first file when slugs collide.
 func (s *Scope) Bundles() (map[string]Bundle, error) {
 	out := map[string]Bundle{}
 	for _, path := range s.bundleFiles() {
@@ -141,7 +141,7 @@ func (s *Scope) Bundles() (map[string]Bundle, error) {
 		}
 		if prior, taken := out[bundle.Slug]; taken {
 			log.Warn().Str("command", "/"+bundle.Slug).Str("skipped", path).Str("kept", prior.Path).
-				Msg("skills: two bundles share a slash command, keeping the first")
+				Msg("skills: duplicate bundle slash command, keeping first")
 			continue
 		}
 		out[bundle.Slug] = bundle
@@ -149,7 +149,7 @@ func (s *Scope) Bundles() (map[string]Bundle, error) {
 	return out, nil
 }
 
-// Bundles sorted by slug
+// BundleList returns all valid bundles sorted by slug.
 func (s *Scope) BundleList() ([]Bundle, error) {
 	bundles, err := s.Bundles()
 	if err != nil {
@@ -163,7 +163,7 @@ func (s *Scope) BundleList() ([]Bundle, error) {
 	return out, nil
 }
 
-// The bundle of a name, its slug matched
+// Bundle looks up a bundle by name or slug.
 func (s *Scope) Bundle(name string) (Bundle, bool, error) {
 	bundles, err := s.Bundles()
 	if err != nil {
@@ -173,7 +173,7 @@ func (s *Scope) Bundle(name string) (Bundle, bool, error) {
 	return bundle, ok, nil
 }
 
-// Failure said in words that matches a sentinel such as fs.ErrExist
+// marked wraps an error message with a target sentinel error for errors.Is matching.
 type marked struct {
 	text   string
 	target error
@@ -182,12 +182,11 @@ type marked struct {
 func (m marked) Error() string        { return m.text }
 func (m marked) Is(target error) bool { return target == m.target }
 
-// File a bundle of the name is kept in: the file the bundle of its slash command was read from, which a user may have named as they
-// liked, otherwise one named after the slash command
+// bundlePath returns the existing file path for a bundle slug, or a new path in BundlesDir.
 func (s *Scope) bundlePath(name string) (string, error) {
 	slug := Slug(name)
 	if slug == "" {
-		return "", fmt.Errorf("%q can't be the name of a bundle, because it has no letters or digits.", name)
+		return "", fmt.Errorf("bundle name %q must contain at least one letter or digit.", name)
 	}
 	if bundles, err := s.Bundles(); err == nil {
 		if have, ok := bundles[slug]; ok {
@@ -197,10 +196,10 @@ func (s *Scope) bundlePath(name string) (string, error) {
 	return filepath.Join(s.BundlesDir(), slug+".yaml"), nil
 }
 
-// Writes a bundle, refusing to replace one unless asked. Its file
+// SaveBundle writes a bundle YAML file, refusing to overwrite an existing one unless overwrite is true.
 func (s *Scope) SaveBundle(name string, skills []string, description, instruction string, overwrite bool) (string, error) {
 	if name = strings.TrimSpace(name); name == "" {
-		return "", errors.New("Give the bundle a name.")
+		return "", errors.New("Bundle name is required.")
 	}
 	var members []string
 	for _, skill := range skills {
@@ -209,16 +208,16 @@ func (s *Scope) SaveBundle(name string, skills []string, description, instructio
 		}
 	}
 	if len(members) == 0 {
-		return "", errors.New("A bundle needs at least one skill.")
+		return "", errors.New("A bundle requires at least one skill.")
 	}
 	path, err := s.bundlePath(name)
 	if err != nil {
 		return "", err
 	}
 	if fsx.Exists(path) && !overwrite {
-		return "", marked{fmt.Sprintf("A bundle with that name already exists in %s.", path), fs.ErrExist}
+		return "", marked{fmt.Sprintf("A bundle with that name already exists at %s.", path), fs.ErrExist}
 	}
-	// The description a bundle is read with while its file gives none is not one to keep: it counts the skills, which change
+	// Omit auto-generated fallback descriptions so they update if the skill count changes.
 	if have, ok, _ := s.Bundle(name); description == plainDescription(len(members)) || ok && description == plainDescription(len(have.Skills)) {
 		description = ""
 	}
@@ -237,21 +236,21 @@ func (s *Scope) SaveBundle(name string, skills []string, description, instructio
 	return path, err
 }
 
-// Deletes the bundle of a name. Its file
+// DeleteBundle removes the YAML file for the named bundle.
 func (s *Scope) DeleteBundle(name string) (string, error) {
 	path, err := s.bundlePath(name)
 	if err != nil {
 		return "", err
 	}
 	if !fsx.Exists(path) {
-		return "", marked{fmt.Sprintf("There is no bundle at %s. Your bundles are in /skills.", path), fs.ErrNotExist}
+		return "", marked{fmt.Sprintf("No bundle found at %s. View bundles in /skills.", path), fs.ErrNotExist}
 	}
 	err = os.Remove(path)
 	drop(kept, &kept.bundles, path)
 	return path, err
 }
 
-// The message a bundle's slash line becomes, false when no bundle has the name or none of its skills loads
+// invokeBundle builds an invocation message for a named bundle, returning false if missing or no skills load.
 func (s *Scope) invokeBundle(ctx context.Context, name, instruction string) (Invocation, bool, error) {
 	bundles, err := s.Bundles()
 	if err != nil {
@@ -266,7 +265,7 @@ func (s *Scope) invokeBundle(ctx context.Context, name, instruction string) (Inv
 		return fmt.Sprintf("[Loaded as part of the \"%s\" skill bundle.]", bundle.Name)
 	}, blockOptions{disabled: s.Disabled()})
 	if len(blocks) == 0 {
-		return Invocation{}, false, fmt.Errorf("No skill in the %s bundle could be loaded: %s.", bundle.Name, Missing(append(missing, disabled...)))
+		return Invocation{}, false, fmt.Errorf("Failed to load any skill from bundle %s: %s.", bundle.Name, Missing(append(missing, disabled...)))
 	}
 	header := scaffold(fmt.Sprintf("\"%s\" skill bundle", bundle.Name), names, []string{"Bundle: " + bundle.Name}, missing, disabled, bundle.Instruction, instruction)
 	return Invocation{Message: strings.Join(append([]string{header}, blocks...), "\n\n"), Loaded: names, Missing: missing}, true, nil

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// StateActions has each row's action, worded so the model does not draw loose effects, motion lines or shadows.
+// StateActions maps each row state to its prompt description, phrased to avoid loose effects, motion lines, or shadows.
 var StateActions = map[string]string{
 	"idle": "a calm idle loop: subtle breathing, a tiny blink or gentle bob, no big gestures",
 	"running-right": "a sideways walk/run locomotion cycle moving to the RIGHT: the character " +
@@ -27,10 +27,10 @@ var StateActions = map[string]string{
 		"diagonal, 8 down and a little right, 9 straight DOWN at the ground in front of it",
 }
 
-// Styles a pet may be drawn in, by name, auto first
+// Styles lists supported sprite rendering styles, starting with auto.
 var Styles = []string{"auto", "pixel", "plush", "clay", "sticker", "flat-vector", "3d-toy", "painterly"}
 
-// styleHints has the words that each style adds to a prompt.
+// styleHints maps each style name to its prompt suffix.
 var styleHints = map[string]string{
 	"auto": " Style: crisp 16-bit PIXEL-ART game sprite with visible square pixels, a small " +
 		"limited palette, clean dark outline, flat cel shading, chunky chibi " +
@@ -46,7 +46,7 @@ var styleHints = map[string]string{
 	"painterly":   " Render in a soft painterly style.",
 }
 
-// The background every prompt asks for: one flat chroma key color that keys out cleanly
+// promptBackground instructs the model to render on a single flat chroma-key background.
 const promptBackground = "Center the character on a SINGLE flat, uniform, high-contrast chroma-key " +
 	"background: pure hot magenta #FF00FF (only if magenta appears on the " +
 	"character, use pure green #00FF00 instead). The background is ONE continuous " +
@@ -56,7 +56,7 @@ const promptBackground = "Center the character on a SINGLE flat, uniform, high-c
 	"cleanly. The background color must not appear anywhere on the character. " +
 	"No text, no labels, no speech bubbles, no UI."
 
-// StyleHint returns the words that the style adds to a prompt: auto's words for an empty style, and "" for an unknown style.
+// StyleHint returns the prompt suffix for style, defaulting to auto when empty and "" when unknown.
 func StyleHint(style string) string {
 	if style == "" {
 		style = "auto"
@@ -64,17 +64,17 @@ func StyleHint(style string) string {
 	return styleHints[strings.ToLower(strings.TrimSpace(style))]
 }
 
-// assumedStripWidth is the strip width that a row prompt assumes, and the prompt words its pose spacing in these pixels.
+// assumedStripWidth is the reference strip width in pixels used to specify pose spacing in row prompts.
 const assumedStripWidth = 1536
 
-// Width of each pose and the gap between two, in pixels, for a row of so many frames
+// spacingSpec returns the target pose width and inter-pose gap in pixels for frameCount frames.
 func spacingSpec(frameCount int) (int, int) {
 	slots := max(1, frameCount)
 	slotW := float64(assumedStripWidth) / float64(slots)
 	return roundHalfEven(slotW * 0.7), max(48, roundHalfEven(slotW*0.3))
 }
 
-// Nudges that make each first look differ in its look and not its pose, the first nudging nothing
+// BaseVariations provides visual variations for initial pet concepts without changing the base pose.
 var BaseVariations = []string{
 	"",
 	"a distinctly different colour palette and markings",
@@ -84,7 +84,7 @@ var BaseVariations = []string{
 	"bolder, more saturated colours and a stronger expression matching the concept tone",
 }
 
-// BuildBasePrompt returns a first look's prompt: one whole mascot, centred and standing still, with the variation that tells looks apart.
+// BuildBasePrompt returns the generation prompt for an initial front-facing pet concept.
 func BuildBasePrompt(concept, style, variation string) string {
 	concept = strings.TrimSpace(concept)
 	if concept == "" {
@@ -106,7 +106,7 @@ func BuildBasePrompt(concept, style, variation string) string {
 		promptBackground + StyleHint(style)
 }
 
-// BuildRowPrompt returns a row strip's prompt: the frame count's poses from left to right, the character kept to the reference look.
+// BuildRowPrompt returns the generation prompt for a horizontal animation strip of frameCount poses matching the reference character.
 func BuildRowPrompt(state string, frameCount int, style string) string {
 	action, ok := StateActions[state]
 	if !ok {
@@ -138,7 +138,7 @@ func BuildRowPrompt(state string, frameCount int, style string) string {
 	b.WriteString("REGISTRATION (critical): the character is the SAME height and SAME width " +
 		"in every frame, drawn at the SAME scale, centered over the SAME point, " +
 		"with all feet aligned to the SAME invisible horizontal baseline across the " +
-		"whole strip. This baseline is conceptual ONLY: draw NO ground line, floor, " +
+		"entire strip. This baseline is conceptual ONLY: draw NO ground line, floor, " +
 		"platform, horizon, or contact shadow beneath the feet. Keep the body's center, size, and stance fixed frame to " +
 		"frame. ONLY the limbs/features the action needs may move. Capes, cloaks, " +
 		"bags, and scarves stay in the SAME place and shape every frame (no " +

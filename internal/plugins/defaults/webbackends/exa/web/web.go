@@ -19,11 +19,11 @@ const (
 	name  = "exa"
 	title = "Exa"
 	site  = "https://exa.ai"
-	// keyEnv is the key's environment variable, which failures mention
+	// keyEnv is the environment variable name included in setup and error messages.
 	keyEnv     = "EXA_API_KEY"
 	endpoint   = "https://api.exa.ai"
 	missingKey = keyEnv + " environment variable not set. Get your API key at " + site
-	// Longest a call to the API may take
+	// timeout is the maximum duration for an Exa API request.
 	timeout = 600 * time.Second
 )
 
@@ -37,7 +37,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:     name,
 		Title:    title,
-		About:    "Search by meaning and page reading, free with limits",
+		About:    "Semantic search and page extraction, free with rate limits",
 		Settings: []string{exaconfig.APIKey},
 		Plans: []web.Plan{
 			{
@@ -49,7 +49,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 			{
 				Title:  "Paid plan",
 				Badge:  "paid",
-				About:  "Your API key, with no slowdowns",
+				About:  "Use your API key for higher rate limits",
 				Tier:   webconfig.Paid,
 				Key:    exaconfig.APIKey,
 				Prompt: "Exa API key",
@@ -87,7 +87,7 @@ type contentsRequest struct {
 	Text bool     `json:"text"`
 }
 
-// search searches Exa and returns each result's passages that are relevant to the query.
+// search queries Exa and returns hits with highlighted passages.
 func search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	token := key(cfg)
 	if token == "" {
@@ -108,7 +108,7 @@ func search(ctx context.Context, cfg *config.Config, query string, limit int) (*
 	return web.Found(hits), nil
 }
 
-// extract returns each page's text, then the pages that Exa could not read, from its statuses.
+// extract fetches page text for urls and appends any per-URL errors from statuses.
 func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	token := key(cfg)
 	if token == "" {
@@ -134,7 +134,7 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	return pages, nil
 }
 
-// post returns the API's JSON answer to a call for the settings' profile. A failed status, or a body that is not JSON, is reported directly.
+// post sends a JSON POST request to Exa and validates the response.
 func post(ctx context.Context, cfg *config.Config, token, path string, payload any) ([]byte, error) {
 	response, err := web.Send(ctx, cfg, web.Request{
 		Method:  http.MethodPost,
@@ -149,9 +149,7 @@ func post(ctx context.Context, cfg *config.Config, token, path string, payload a
 	return answered(response)
 }
 
-// answered returns the JSON body of an answer. A failed status, or a body that is not JSON, is reported directly with the head of what
-// Exa sent: on one line, cut to 300 characters and with every credential and hidden character masked (mcp.BodyHead), because the model
-// and the user read it
+// answered validates an HTTP response and returns its JSON body or a sanitized error.
 func answered(response *web.Response) ([]byte, error) {
 	if response.Status >= 400 {
 		return nil, web.Verbatim(fmt.Sprintf("Request failed with status code %d: %s", response.Status, mcp.BodyHead(response.Text())))

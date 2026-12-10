@@ -27,40 +27,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What one session's model calls took since it was opened here, for /status
+// spent tracks in-process model call usage and latency for /status.
 type spent struct {
 	provider.Usage
 	calls int
-	// Prompt of the newest call, the size of the context as the model last saw it
+	// Prompt token count of the most recent call.
 	prompt int64
-	// Seconds the newest calls took, and the tokens each wrote, newest last
+	// Recent call latencies and output token counts, newest last.
 	latency []time.Duration
 	output  []int64
-	// Rate limits the newest answer that stated them gave, nil before one did
+	// Latest reported provider rate limits, if any.
 	limits *provider.RateLimits
-	// Answers OpenRouter served from its response cache
+	// Count of OpenRouter response cache hits.
 	cacheHits int
 }
 
-// Calls whose time /status averages
+// Number of recent calls averaged for /status latency.
 const latencies = 10
 
-// Records the tokens a call of the session took and what they cost, by the route it ran on and the task it ran for, none for the main
-// model's own calls
+// countUsage records token usage and cost for a session or helper model call.
 func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *provider.Usage, took time.Duration) {
 	a.count(r, route, task, usage, took, nil)
 }
 
-// countReply records a model call that answered as countUsage does, from its response: the log line names the response by the provider's
-// id and by who served it behind a router, and cache writes the request declared a lifetime of an hour or longer for are priced at it
+// countReply records token usage, cost, response ID/upstream, and cache write tier from a model response.
 func (a *Agent) countReply(r *run, route provider.Route, task string, response *provider.Response, took time.Duration) {
 	a.count(r, route, task, response.Usage, took, response)
 }
 
-// count records the tokens of a call and what they cost, with its response, nil where the caller has only the usage
+// count logs and persists model call token usage and estimated cost.
 func (a *Agent) count(r *run, route provider.Route, task string, usage *provider.Usage, took time.Duration, response *provider.Response) {
 	calls := int64(1)
-	// A call of the session's own turn the voice mode model runs is kept under that task, while it counts as the session's
+	// Voice-mode turn calls are attributed to that task while still counting toward session totals.
 	tag := task
 	if tag == "" {
 		tag = r.routeTask()
@@ -69,10 +67,9 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 	if !reported {
 		usage = &provider.Usage{}
 	}
-	// Calls of the session's own turns made here so far, this one included, which number it in the log. 0 for a helper's call
+	// 1-based main session call sequence number for logging; 0 for helper calls.
 	number := 0
-	// The prompt cache event the reply folded and where its request stopped extending the one answered before it, which cacheReply left
-	// for a call of the session's own turn
+	// Prompt cache event and divergence reason captured by cacheReply for main calls.
 	var event *promptcache.Event
 	diverged := ""
 	if task == "" {
@@ -85,7 +82,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 		if prompt := usage.Prompt(); prompt > 0 {
 			r.spent.prompt = prompt
 		}
-		// The status bar's averages take only the calls whose tokens the provider reported
+		// Record status bar averages only when the provider reported usage.
 		if reported {
 			r.spent.latency = append(r.spent.latency, took)
 			r.spent.output = append(r.spent.output, usage.Output)
@@ -103,7 +100,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 		line += " diverged=" + diverged
 	}
 	log.Info().Str("session", r.sessionID()).Msg(line)
-	// A helper call that reported no tokens leaves no row
+	// Skip persisting helper calls that reported zero tokens.
 	if task != "" && *usage == (provider.Usage{}) {
 		return
 	}
@@ -116,8 +113,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 	if *usage != (provider.Usage{}) {
 		settings := a.settings(r)
 		priced := *usage
-		// A route that keeps the lifetime it was asked for and reports no split of the writes bills them at that lifetime: the one its request
-		// asked, else the one the clock's event declares
+		// Apply the requested/declared cache write tier when the provider does not split cache writes by TTL.
 		switch {
 		case response != nil && response.Sent != nil && usage.CacheWrite > 0:
 			priced = priced.WithWriteTier(promptcache.RequestTier(response.Sent, a.transports.Ceiling(settings, route), usage.CacheWrite))
@@ -133,7 +129,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 		Reasoning: usage.Reasoning}
 	ctx := context.WithoutCancel(a.ctx)
 	if task != "" {
-		// A helper's calls stay off the session's own counters, in the usage row of their task alone
+		// Track helper calls separately from main session totals.
 		err = store.AuxiliaryUsage(ctx, r.sessionID(), task, sessions.AuxiliaryCall{Model: route.Model, Provider: route.Provider,
 			BaseURL: route.Shown(), Tokens: tokens, Calls: calls, Estimated: row.GetEstimatedCost(), CostStatus: row.GetCostStatus(),
 			CostSource: row.GetCostSource(), Profile: r.profileName()})
@@ -150,8 +146,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 			CostSource: row.GetCostSource(), PricingVersion: row.GetPricingVersion(), Route: billed, Source: surface,
 			Profile: r.profileName(), Task: tag, Clock: event.JSON()}
 		if !a.recordUsage(ctx, store, r, delta) {
-			// Without a receipt stream the session's store applies the call's usage on its own writer, so the reply never waits for the
-			// database
+			// Enqueue usage directly to the store writer when not using a receipt stream so replies do not wait on DB writes.
 			err = store.QueueUsage(ctx, r.sessionID(), delta)
 		}
 	}
@@ -160,9 +155,7 @@ func (a *Agent) count(r *run, route provider.Route, task string, usage *provider
 	}
 }
 
-// callLine is the log line of one model call: its number among the session's own calls when it is one, the route and task, the tokens it
-// took or that its provider reported none, how long it took when that is known, what it read from and wrote to the cache, and the
-// response's id at the provider and who served it behind a router where the response names them
+// callLine formats a summary log line for one model call.
 func callLine(route provider.Route, task string, number int, usage *provider.Usage, reported bool, took time.Duration,
 	response *provider.Response) string {
 	var line strings.Builder
@@ -197,9 +190,7 @@ func callLine(route provider.Route, task string, number int, usage *provider.Usa
 	return line.String()
 }
 
-// confirmWindow saves the context window the session stepped down to after the provider refused a larger one, once a reply came back on
-// the route under it, so later sessions start within it. The run stops holding it apart then. A window not below the one the route's
-// model is known for was not found on this route and is dropped unsaved
+// confirmWindow persists a stepped-down context window size once a request succeeds under it on the same route.
 func (a *Agent) confirmWindow(r *run, route provider.Route) {
 	r.mu.Lock()
 	window := r.cx.probed
@@ -222,11 +213,7 @@ func (a *Agent) confirmWindow(r *run, route provider.Route) {
 	r.mu.Unlock()
 }
 
-// recordUsage records the usage of a model call of the running turn as a write of the receipt stream the run writes through, so the usage
-// of a turn that is over is refused with its other writes, and reports whether the stream took it. It reports false, with nothing sent,
-// while the run writes through no stream and for a delta the stream would refuse, which the store's own writer then takes, and false for
-// a write the stream never sent or the store refused. A write the stream sent and did not store is logged and reported as taken, because
-// the stream may still store it when it sends the write again
+// recordUsage records main-turn usage via the active receipt stream when present and valid, returning false if the store should fall back to QueueUsage.
 func (a *Agent) recordUsage(ctx context.Context, store sessions.Store, r *run, delta sessions.UsageDelta) bool {
 	stream := r.writesThrough()
 	texts := []string{delta.CostStatus, delta.CostSource, delta.PricingVersion, delta.Route.Model, delta.Route.Provider, delta.Route.BaseURL,
@@ -252,9 +239,7 @@ func (a *Agent) recordUsage(ctx context.Context, store sessions.Store, r *run, d
 	if _, _, err := receipted(ctx, store, stream, func() (struct{}, error) {
 		return struct{}{}, workers.RecordUsage(ctx, stream, usage)
 	}); err != nil {
-		// A write the store refused never lands, such as that of a turn that is over, whose calls still cost what they cost. One refused
-		// under an epoch this process no longer holds lands once the execution moved to the live one. One the stream never sent, because
-		// an earlier write's failure stands or that write still held the stream, never lands either
+		// Fall back to direct QueueUsage if the turn finished, pending writes blocked the stream, or the store permanently refused the write.
 		if _, stopped := errors.AsType[*workers.Stopped](err); stopped || errors.Is(err, workers.ErrPendingReceipt) ||
 			errors.Is(err, fault.ErrRefusal) && !errors.Is(err, fault.ErrStaleEpoch) {
 			return false
@@ -264,11 +249,10 @@ func (a *Agent) recordUsage(ctx context.Context, store sessions.Store, r *run, d
 	return true
 }
 
-// Billing mode of the calls a subscription covers, as the usage of a session keeps it
+// Billing mode for subscription-covered calls.
 const includedMode = "subscription_included"
 
-// Seconds the newest calls of the session took on average, and the tokens a second they wrote over that time, as alpha's status bar
-// reads them. Zeros before a call ran here
+// pace returns the average call latency in seconds and output throughput in tokens/sec across recent calls.
 func (s spent) pace() (latency, rate float64) {
 	n := min(len(s.latency), len(s.output))
 	var took time.Duration
@@ -283,8 +267,7 @@ func (s spent) pace() (latency, rate float64) {
 	return took.Seconds() / float64(n), float64(wrote) / took.Seconds()
 }
 
-// Share in percent of the prompt tokens of the session's own model calls, as its record counts them, that the provider read from its cache,
-// rounded half to even as alpha's; 0 while none was, as for no record
+// cacheHit returns the rounded cache-read percentage across main model prompt tokens.
 func cacheHit(session *sessionsv1.Session) int32 {
 	usage, _, _ := agentusage.Split(session.GetUsage(), session.GetHelpers())
 	prompt := usage.GetInput() + usage.GetCacheRead() + usage.GetCacheWrite()
@@ -294,7 +277,7 @@ func cacheHit(session *sessionsv1.Session) int32 {
 	return int32(math.RoundToEven(float64(usage.GetCacheRead()) / float64(prompt) * 100))
 }
 
-// Keeps the rate limits an answer of the main model states, and counts cached responses when the provider declares CacheHeader
+// capture extracts rate limits and cache hit headers from an initial main-model HTTP response.
 func (a *Agent) capture(r *run, route provider.Route, header http.Header) {
 	if len(header) == 0 {
 		return
@@ -302,11 +285,10 @@ func (a *Agent) capture(r *run, route provider.Route, header http.Header) {
 	a.opened(r, route, provider.StreamEvent{Kind: provider.EventOpened, Header: header})
 }
 
-// Why a session falls back when its provider wants paying
+// billingReason describes a failover triggered by insufficient credit or plan quota.
 const billingReason = "the account is out of credit or usage"
 
-// Failure of a route whose provider wants paying, saying where its account adds credit. For a subscription signed in with OAuth, where its
-// usage is seen, hedged when only the error's words said so, as a content filter's refusal can read the same
+// billing wraps a credit or quota error with provider billing guidance and alternative model options.
 func (a *Agent) billing(route provider.Route, err error) error {
 	failure, _ := errors.AsType[*provider.APIError](err)
 	link := a.providers.Billing(route)
@@ -316,7 +298,7 @@ func (a *Agent) billing(route provider.Route, err error) error {
 	switch {
 	case route.Auth == provider.AuthOAuth && link.Plan != "" && (failure == nil || failure.StatusCode != 402):
 		lines = []string{
-			label + " says your plan's usage for " + model + " may be used up, extra usage included, but this error does not prove it.",
+			label + " reports your plan's usage for " + model + " may be used up, extra usage included, but this error does not prove it.",
 			"If " + link.Plan + " still shows usage left, this is probably not about billing. With a subscription sign-in, the provider sends " +
 				"this same message when its content filter refuses part of the request, often a phrase in the system prompt.",
 			"If your usage is used up, wait for it to reset, or add extra usage at " + link.Plan + ".",
@@ -324,12 +306,12 @@ func (a *Agent) billing(route provider.Route, err error) error {
 		}
 	case route.Auth == provider.AuthOAuth && link.Plan != "":
 		lines = []string{
-			label + " says your plan's usage for " + model + " is used up, extra usage included.",
+			label + " reports your plan's usage for " + model + " is used up, extra usage included.",
 			"Wait for it to reset, or add extra usage at " + link.Plan + ".",
 			elsewhere,
 		}
 	default:
-		lines = []string{label + " says the account has run out of credit, or is not allowed to use " + model + ".",
+		lines = []string{label + " reports the account has run out of credit, or is not allowed to use " + model + ".",
 			"Add credit or update billing with " + label + ", then send your message again."}
 		if link.URL != "" {
 			lines = append(lines, "Billing for "+label+": "+link.URL)
@@ -339,7 +321,7 @@ func (a *Agent) billing(route provider.Route, err error) error {
 	return fmt.Errorf("%w\n\n%s", err, strings.Join(lines, "\n"))
 }
 
-// Lines of /status about what the session's calls took: here, and as the store counts them over its life
+// usageLines formats the session usage and context section for /status.
 func (a *Agent) usageLines(r *run, session *sessionsv1.Session) string {
 	r.mu.Lock()
 	s := r.spent
@@ -383,8 +365,7 @@ func (a *Agent) usageLines(r *run, session *sessionsv1.Session) string {
 	return out.String()
 }
 
-// The window the session's context is shown against, as the dial shows it: the one the session's context engine runs on, a window stepped
-// down after the provider refused a larger one included, otherwise the route's
+// shownWindow returns the effective context window displayed by the UI (context engine window first, otherwise route window).
 func (a *Agent) shownWindow(ctx context.Context, r *run, settings *config.Config, route provider.Route) int {
 	if a.contexts != nil {
 		if engine := a.contexts.Engine(r.sessionID()); engine != nil {
@@ -396,7 +377,7 @@ func (a *Agent) shownWindow(ctx context.Context, r *run, settings *config.Config
 	return a.window(ctx, settings, route)
 }
 
-// What the session's calls cost as the store counts them: an estimate, or included in a subscription. Empty when not known
+// costLabel formats session cost as subscription-included or a rounded dollar figure, or empty if unknown.
 func costLabel(total *sessionsv1.Usage) string {
 	switch {
 	case total.GetCostStatus() == "included" && total.GetEstimatedCost() == 0:
@@ -419,8 +400,7 @@ func costLabel(total *sessionsv1.Usage) string {
 	return ""
 }
 
-// Token usage of the session, its cost and the rate limits the provider stated, then what the provider says the account may still spend;
-// reset spends a banked reset of the account's limits where its kind has them
+// Usage handles `/usage [reset [--force]]`, reporting token/cost usage, context occupancy, rate limits, and account limits.
 func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -497,8 +477,7 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 		}
 		if routeErr == nil && last > 0 {
 			if window := int64(a.shownWindow(ctx, r, settings, route)); window > 0 {
-				// The provider's count of the newest request with what came since, as the context dial reads it, which a request never holds
-				// more of than the window
+				// Combine provider count with newly added messages, clamped to the context window.
 				used, mark := last, ""
 				if history, err := store.Messages(ctx, id, sessions.Model); err == nil && len(history) > 0 {
 					occupied, estimated := a.occupancy(ctx, r, history)
@@ -541,18 +520,15 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), nil
 }
 
-// ModelFact is one fact about a model as /model and the agent's status show it: its label and its value. The value says "not published"
-// when no source states the fact.
+// ModelFact describes one attribute of a model for /model and agent status output.
 type ModelFact struct {
 	Label, Value string
 }
 
-// notPublished is the value of a fact that no source states.
+// notPublished indicates an undisclosed model attribute.
 const notPublished = "not published"
 
-// ModelFacts returns the known facts about a model on the profile's provider with the id. The facts are the context window, the output
-// limit, the price, the listed speed tiers, the abilities and whether the provider caches prompts. It is nil when the profile lacks the
-// provider or the model is empty.
+// ModelFacts returns model metadata (context window, max output, price, speed tiers, capabilities, and prompt caching) for provider name and model, or nil if unavailable.
 func (a *Agent) ModelFacts(ctx context.Context, settings *config.Config, name, model string) []ModelFact {
 	instance, ok := a.providers.Instance(settings, name)
 	if !ok || strings.TrimSpace(model) == "" {
@@ -565,7 +541,7 @@ func (a *Agent) ModelFacts(ctx context.Context, settings *config.Config, name, m
 	return a.modelFacts(ctx, settings, route)
 }
 
-// modelFacts returns the known facts about the route's model, in ModelFacts order.
+// modelFacts formats the ModelFact entries for route.
 func (a *Agent) modelFacts(ctx context.Context, settings *config.Config, route provider.Route) []ModelFact {
 	host := a.models.Host()
 	if host == nil || route.Model == "" {
@@ -612,8 +588,7 @@ func (a *Agent) modelFacts(ctx context.Context, settings *config.Config, route p
 	return out
 }
 
-// priceText returns a price in a user's words: dollars per million tokens read and written, and the price per request when requests have
-// their own price.
+// priceText formats model pricing per million input/output tokens and per request.
 func priceText(price provider.Price) string {
 	if models.Free(&price) {
 		return "free"
@@ -648,7 +623,7 @@ func (a *Agent) modelInfo(ctx context.Context, settings *config.Config, route pr
 	return out.String()
 }
 
-// Fetches the models.dev registry again and reads the model list of the session's provider again
+// RefreshModels reloads the models.dev registry and the active provider's catalog.
 func (a *Agent) RefreshModels(ctx context.Context, id string) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -657,7 +632,7 @@ func (a *Agent) RefreshModels(ctx context.Context, id string) error {
 	settings := a.settings(r)
 	host := a.models.Host()
 	if err := host.RefreshDev(settings); err != nil {
-		log.Warn().Err(err).Msg("The models.dev registry could not be fetched")
+		log.Warn().Err(err).Msg("Failed to refresh models.dev registry")
 	}
 	if _, route, err := a.step(ctx, r); err == nil {
 		host.Catalog(ctx, settings, route, true)

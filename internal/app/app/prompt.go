@@ -13,10 +13,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// promptScreen returns the screen that passes the message box settings to the cards when they change, under the names the cards read: the
-// paste size where a paste folds into a chip, and whether the last stashed draft comes back after a send
+// promptScreen syncs message box settings (paste collapse thresholds and draft restore) to cards.
 func promptScreen() tui.Screen {
-	// Reads a bound as a whole number, and uses the default when the value has no number
+	// Parse a non-negative integer threshold or fall back to the default.
 	bound := func(name string, fallback int) func(*tui.Kit, string) tea.Cmd {
 		return func(kit *tui.Kit, value string) tea.Cmd {
 			n := fallback

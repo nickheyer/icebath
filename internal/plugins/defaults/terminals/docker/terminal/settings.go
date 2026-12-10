@@ -16,17 +16,17 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// What one container is made with, read from the profile's settings
+// options stores resolved container settings for a profile.
 type options struct {
 	image string
-	// The image was chosen, so a container on another one is replaced rather than kept
+	// Replace containers running a different image.
 	pinned bool
 	cpu    float64
 	memory int
 	disk   int
-	// /root and /workspace are folders of the host kept between runs
+	// Mount /root and /workspace as persistent host directories.
 	persistent bool
-	// Key of the environment without the profile, what the container is labelled for
+	// Task ID without profile prefix, used in container labels.
 	task    string
 	volumes []string
 	forward []string
@@ -34,18 +34,18 @@ type options struct {
 	network bool
 	asUser  bool
 	extra   []string
-	// A container is found again and reused rather than made again
+	// Reuse existing containers instead of creating new ones.
 	reuse  bool
 	shm    string
 	shared string
 	snap   bool
-	// The container serves one session only
+	// Container serves a single non-persistent session.
 	sessionScoped bool
-	// What the settings gave, as the settings write it: what a log or a message says of the image, the volumes, the flags and the sizes
+	// Unexpanded setting values mapped to their expanded forms for display.
 	said terminal.Said
 }
 
-// Options of a container for the environment kept under the task
+// readOptions resolves Docker container options from profile configuration.
 func readOptions(cfg *config.Config, task string) (*options, error) {
 	resources, err := terminal.SandboxResources(cfg)
 	if err != nil {
@@ -68,7 +68,7 @@ func readOptions(cfg *config.Config, task string) (*options, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The flags of the sizes a container is given and the folder it starts in, as they are passed and as the settings write them
+	// Map expanded resource and working directory flags back to unexpanded config expressions.
 	words.Add([]string{strconv.FormatFloat(resources.CPU, 'f', -1, 64), fmt.Sprintf("%dm", resources.Memory),
 		fmt.Sprintf("size=%dm", resources.Disk)}, []string{terminal.Written(cfg, terminalconfig.ContainerCPU),
 		terminal.Written(cfg, terminalconfig.ContainerMemory) + "m", "size=" + terminal.Written(cfg, terminalconfig.ContainerDisk) + "m"})
@@ -100,7 +100,7 @@ func readOptions(cfg *config.Config, task string) (*options, error) {
 	return o, nil
 }
 
-// Whether the image setting was chosen, by the user or the variable that pins it, rather than left at icebath's default
+// pinned reports whether the image was explicitly configured or pinned.
 func pinned(cfg *config.Config) bool {
 	if cfg.GetBool(dockerconfig.ImagePinned) {
 		return true
@@ -113,10 +113,7 @@ func pinned(cfg *config.Config) bool {
 	return source != config.FromDefault
 }
 
-// Text items of a list setting as they read for use: the list kept in the file, or the JSON list its variable holds or the items its text
-// splits into by the setting's Split. Words, when given, learn each item as the settings write it. A value that is no list is refused as
-// the settings write it, so no container is made on the default in its place. An item that is no text is left out and said so in the log,
-// as it is written
+// list reads string items from a list setting, records unexpanded forms in words, and rejects non-list values.
 func list(cfg *config.Config, key string, words terminal.Said) ([]string, error) {
 	if err := untaken(cfg, key); err != nil {
 		return nil, err
@@ -133,8 +130,7 @@ func list(cfg *config.Config, key string, words terminal.Said) ([]string, error)
 	return words.Items(held), nil
 }
 
-// Table setting as names and values: the table kept in the file, each name as it is written, or the JSON object its variable holds. A
-// value that is no table is refused as the settings write it, so no container is made on the default in its place
+// table reads a map setting and rejects non-map values.
 func table(cfg *config.Config, key string) (map[string]any, error) {
 	if err := untaken(cfg, key); err != nil {
 		return nil, err
@@ -145,8 +141,7 @@ func table(cfg *config.Config, key string) (map[string]any, error) {
 	return map[string]any{}, nil
 }
 
-// Refusal of a list or table setting whose source holds a value the setting can't take, nil for one it takes. A blank text holds nothing,
-// so the setting's empty default stands for it
+// untaken checks whether a setting has an invalid non-blank source value.
 func untaken(cfg *config.Config, key string) error {
 	_, setting, ok := cfg.Setting(key)
 	if !ok || !cfg.Untaken(setting) {
@@ -158,8 +153,7 @@ func untaken(cfg *config.Config, key string) error {
 	return malformed(cfg, key)
 }
 
-// Refusal of a list or table setting whose value is neither, naming it by its title and saying its value as the source that holds it
-// writes it, never with the value of a variable it names
+// malformed formats an error for a list or table setting using its title and raw source value.
 func malformed(cfg *config.Config, key string) error {
 	title, held := key, cfg.Written(key)
 	if _, setting, ok := cfg.Setting(key); ok {
@@ -169,7 +163,7 @@ func malformed(cfg *config.Config, key string) error {
 		fmt.Sprint(held))
 }
 
-// Forwarded variable names that are variable names, once each, one that is not said in the log as the settings write it
+// forwardNames filters and deduplicates valid environment variable names, logging invalid raw entries.
 func forwardNames(raw []string, words terminal.Said) []string {
 	var out []string
 	for _, entry := range raw {
@@ -185,7 +179,7 @@ func forwardNames(raw []string, words terminal.Said) []string {
 	return out
 }
 
-// Variables set inside the container, those with names or values that can't be variables left out
+// variables converts configured container environment entries to strings, skipping invalid keys or values.
 func variables(raw map[string]any) map[string]string {
 	out := map[string]string{}
 	for key, value := range raw {

@@ -10,49 +10,46 @@ import (
 )
 
 const (
-	// Value of a secret flag: a double quoted value honouring backslash escapes, a single quoted one honouring the shell's '\'' splice,
-	// each up to 512 characters and taken whole; an unterminated or longer quote runs to the end of its line; else a run of non blanks
+	// Secret CLI flag value: double-quoted (honoring escapes), single-quoted (honoring '\'' splices) up to 512 chars,
+	// unterminated quote to end of line, or unquoted non-whitespace token.
 	flagValueExpr = `"(?>(?:\\[\s\S]|[^"\\]){1,512})"|'(?>(?:'\\''|[^']){1,512})'|["'](?>[^\n]*)|` + notBlank + `+`
-	// Names of flags whose value is a credential
+	// CLI flag names indicating credential values.
 	flagNames = `(?:password|passwd|passphrase|pass|token|api[-_]?key|apikey|client[-_]?secret|access[-_]?key|account[-_]?key` +
 		`|auth[-_]?token|session[-_]?token|secret|bearer|credential)s?`
-	// A quoted item of an argument list that is a value: not the next flag, never blank
+	// Quoted argument-list item representing a flag value (non-flag, non-blank).
 	argvValueExpr = `"(?!-)(?>(?:\\.|[^"\\` + strs.SpaceClass + `]){1,512})"|'(?!-)(?>(?:\\.|[^'\\` + strs.SpaceClass + `]){1,512})'`
 )
 
 var (
-	// --password=value, --token value, -token value. A single dash right after a closer is code, (\d+)-token or ${n}-token; a double dash
-	// stays a flag there
+	// --password=value, --token value, -token value. Single dashes right after closing delimiters (e.g., (\d+)-token) are treated as code.
 	cliFlag = regexp2.MustCompile(pyCase(`(?<flag>(?:(?<![`+pyWord+`-])--|(?<![`+pyWord+`\-)}\]])-)`+flagNames+`)`+
 		`(?<sep>`+blank+`*=|`+blank+`+)(?<value>`+flagValueExpr+`)`), regexp2.IgnoreCase)
-	// The password a container login takes with -p, which everywhere else is a port or a path
+	// Password passed to container registry login via -p (which otherwise denotes a port or path).
 	cliLogin = regexp2.MustCompile(`(?<flag>(?<![`+pyWord+`])(?:docker|podman|nerdctl)`+blank+`+login(?![`+pyWord+`])[^\n;|&]*?`+blank+`-p`+
 		blank+`*)(?<value>`+flagValueExpr+`)`, regexp2.None)
-	// The same flags as quoted items of an argument list, ['cmd', '-token', 'x'] or ["docker", "login", "-p", "x"]; a value followed by
-	// a colon is a key of a mapping
+	// Same flags represented as quoted argument-list items (e.g., ['cmd', '-token', 'x']); ignores mapping keys followed by ':'.
 	cliArgv = regexp2.MustCompile(pyCase(`(?<flag>(?<q>['"])(?:--?`+flagNames+`|(?:docker|podman|nerdctl)\k<q>`+blank+`*,`+blank+`*\k<q>login\k<q>`+
 		`[^\n\])]*?\k<q>-p)\k<q>)(?<sep>`+blank+`*,`+blank+`*)(?<value>`+argvValueExpr+`)(?!`+blank+`*:)`), regexp2.IgnoreCase)
-	// Whether a text holds anything a flag pass may match, a dash and a letter
+	// Gate regex checking for any dash-prefixed flag name.
 	cliFlagGate = regexp.MustCompile(`-{1,2}[A-Za-z]`)
-	// Whether a text holds what a container login match starts with
+	// Gate regex checking for a container registry login command.
 	cliLoginGate = regexp.MustCompile(pyCase(`(?i)(?:docker|podman|nerdctl)[` + strs.SpaceClass + `]+login`))
-	// Output of an earlier pass, which masking again would erase the kind it shows: ***, «redacted:ghp_…», «redacted-secret», [REDACTED
+	// Prior redaction markers (***, «redacted:ghp_...», «redacted-secret», [REDACTED], [REDACTED PRIVATE KEY]) preserved against re-masking.
 	maskMarker = regexp2.MustCompile(`\A(?:\*{3}|«redacted(?::[^»`+strs.SpaceClass+`]*|-secret)»|\[REDACTED(?: PRIVATE KEY\])?)\z`, regexp2.None)
-	// A word after a space separated flag that is not the credential: a metavar (TOKEN, db_name, stringArray), a short prose word, the next
-	// flag or a bracket, a sub-option spec (id=npmrc), or a docs sample (sk-or-v1-xxx)
+	// Non-credential token after a space-separated flag: metavar (TOKEN, db_name, stringArray), short prose word, next flag, sub-option, or sample.
 	flagMetavar = regexp2.MustCompile(`\A(?:(?:[A-Z][A-Z_]*|[a-z]{1,8}|[a-z]{1,8}_[a-z]{1,8}|[a-z]{1,8}[A-Z][a-z]{1,8})[\]).,:;]*`+
 		`|[-\[(<].*|[a-z][`+pyWord+`-]*=.*|`+notBlank+`*(?:x{3}|X{3}|\.\.\.))\z`, regexp2.None)
 )
 
-// Kinds of match a flag value is masked in, which decide what is kept as written
+// Match contexts controlling exemption checks during flag redaction.
 const (
 	flagOption = iota // --name value or --name=value
-	flagArgv          // a quoted item of an argument list
-	flagOther         // a container login password or a key of a connection string
+	flagArgv          // quoted item in an argument list
+	flagOther         // container login password or connection-string key
 )
 
-// Credentials written as command line flags, container login passwords, quoted argument list items and connection string keys, each
-// value masked with the mask given and its flag kept, so the reader still knows what was passed
+// cliSecrets masks credentials in CLI flags, container login passwords, quoted argv items, and Azure connection-string keys,
+// preserving the flag names.
 func cliSecrets(text string, with func(string) string) string {
 	if strings.ContainsAny(text, "= ") {
 		if cliFlagGate.MatchString(text) {
@@ -75,9 +72,8 @@ func cliSecrets(text string, with func(string) string) string {
 	return text
 }
 
-// The match with the value of its flag or key masked and the flag and the rest kept. Kept as written: an empty value, one an earlier pass
-// masked, a reference to a variable or a template ($DB_PASS, ${TOKEN}, <token>, {pw}, %PW%), a number (--token 60 is a timeout), and for
-// flags a word after a space that is not the credential, or a path a flag that is not a password flag names
+// flagMasked masks a matched flag or key value while preserving empty values, prior redaction markers,
+// env/template references, numeric arguments, space-separated metavars, and non-opaque file paths.
 func flagMasked(src string, m *regexp2.Match, kind int, with func(string) string) string {
 	value := named(m, "value")
 	stripped := strings.Trim(value, `'"`)
@@ -107,8 +103,7 @@ func flagMasked(src string, m *regexp2.Match, kind int, with func(string) string
 	return src[from:start] + with(stripped) + src[end:from+length]
 }
 
-// Whether a value is the output of an earlier pass; an unquoted [REDACTED PRIVATE KEY] is cut at its space, so the text after the value
-// decides it
+// marked reports whether value is an existing redaction marker, checking ahead for split "[REDACTED PRIVATE KEY]".
 func marked(src string, m *regexp2.Match, value string) bool {
 	if value == "[REDACTED" {
 		_, end := reach(m.GroupByName("value"))
@@ -117,13 +112,12 @@ func marked(src string, m *regexp2.Match, value string) bool {
 	return hit(maskMarker, value)
 }
 
-// Whether an unquoted word after a space separated flag is a metavar, a sample or a word rather than the credential
+// flagSample reports whether an unquoted word after a space-separated flag is a metavar, sample, or prose word.
 func flagSample(word string) bool {
 	return word != "" && word[0] != '\'' && word[0] != '"' && hit(flagMetavar, word)
 }
 
-// Whether a flag that is not a password flag names a file, ~/.config/gcloud/creds.json, as the env passes keep a path: only while no
-// segment of it looks opaque
+// flagPath reports whether a non-password flag value is a file path without opaque secret-like segments.
 func flagPath(flag, value string) bool {
 	if passwordKeyword.MatchString(flag) {
 		return false

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Files of notes, as the label names them
+// targets lists built-in memory file labels for metric dimensions.
 var targets = []string{memory.Notes, memory.User}
 
 type measures struct {
@@ -17,14 +17,13 @@ type measures struct {
 	memory *memory.Memory
 }
 
-// Event of each call of the outside memory service at a moment of a session's life
+// called is the monitoring event emitted for each external memory service lifecycle call.
 const called = "icebath.memory.call"
 
-// How a call of the outside service went, as memory tells it
+// outcomes lists valid outcome label values for memory service call metrics.
 var outcomes = []string{"ok", "failed", "late", "skipped"}
 
-// What the memory of the agent measures: the characters each profile's notes hold of the most they may, the writes waiting for the
-// person to approve them, and each call of the outside service by its moment and how it went, as memory tells of it
+// Register registers memory gauges (usage, limits, pending approvals) and subscribes to external service call telemetry.
 func Register(host *monitoring.Monitoring, cfg *config.Config, mh *memory.Memory) {
 	host.Register(measures{config: cfg, memory: mh})
 	mh.Telling(func(told memory.Told) {
@@ -38,7 +37,7 @@ func (measures) Happenings() []monitoring.Happening {
 		Labels: []monitoring.Label{{Name: "call", Values: memory.Calls}, {Name: "outcome", Values: outcomes}}, Values: []string{"duration"}}}
 }
 
-// A measure of each profile, read from the store of its notes
+// each evaluates a metric reader across every profile's memory store.
 func (m measures) each(read func(store *memory.Store, profile string) []monitoring.Point) func(context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
 		names, err := profile.Names(m.config)
@@ -53,7 +52,7 @@ func (m measures) each(read func(store *memory.Store, profile string) []monitori
 	}
 }
 
-// The characters each file of notes holds, or the most it may, by file
+// characters returns a reader for either current character usage (most=false) or configured character limits (most=true).
 func (m measures) characters(most bool) func(context.Context) []monitoring.Point {
 	return m.each(func(store *memory.Store, name string) []monitoring.Point {
 		var out []monitoring.Point
@@ -84,7 +83,7 @@ func (m measures) Metrics() []monitoring.Metric {
 			Labels: files, Read: m.characters(false)},
 		{Name: "icebath.memory.limit", About: "Character limit for each profile's notes", Unit: "{character}",
 			Kind: monitoring.Gauge, Labels: files, Read: m.characters(true)},
-		{Name: "icebath.memory.waiting", About: "Writes to the notes that wait for the user to approve them", Unit: "{write}",
+		{Name: "icebath.memory.waiting", About: "Pending note writes awaiting user approval", Unit: "{write}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled},
 			Read: m.each(func(store *memory.Store, name string) []monitoring.Point {
 				staged, err := store.Pending().List()

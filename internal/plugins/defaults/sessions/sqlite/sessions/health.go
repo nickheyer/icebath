@@ -25,21 +25,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// probeWait is the longest the probe read waits for a connection that holds the database, so a probe never queues behind a writer
+// probeWait caps how long a health probe waits for a locked database before failing instead of queuing behind a writer.
 const probeWait = time.Second
 
-// damage is the latch of structural damage: the database files that an opener in this process found damaged outside the search index and
-// the schema catalog, by resolved path, each with the first damage SQLite reported for it. Every store and every other opener in the
-// process share it, so a second handle on a damaged file reports the damage as the first does. Nothing is written to disk, because the
-// file it would describe is the damaged one. An entry stays until the process exits, or until a repair or a restore in the process
-// replaces the file and verifies the new one
+// damage tracks database paths (by canonical path) that encountered non-index, non-schema structural corruption in this process.
 var damage = struct {
 	sync.Mutex
 	found map[string]string
 }{found: map[string]string{}}
 
-// latch records the database at path as structurally damaged for the life of the process. The first reason is kept, and the damage is
-// logged once
+// latch records structural database corruption for path once per process and logs an error.
 func latch(path, reason string) {
 	if path == "" {
 		return
@@ -52,14 +47,12 @@ func latch(path, reason string) {
 	}
 	damage.Unlock()
 	if !seen {
-		log.Error().Str("path", path).Str("reason", reason).Msg("The session database is damaged outside its search index, so icebath " +
-			"reports it as damaged until a repair or a restore replaces it, or until icebath restarts. Repair it in /storage, or see what " +
-			"can be rescued with Rescue there")
+		log.Error().Str("path", path).Str("reason", reason).Msg("Session database is structurally damaged; icebath will report it " +
+			"as corrupt until repaired, restored, or restarted (use Repair or Rescue in /storage)")
 	}
 }
 
-// latched returns the first damage recorded for the database at path, and false while the path is not latched. With nothing latched in
-// the process it answers without resolving the path
+// latched returns the first recorded structural corruption reason for path, if any.
 func latched(path string) (string, bool) {
 	if path == "" {
 		return "", false
@@ -77,8 +70,7 @@ func latched(path string) (string, bool) {
 	return reason, ok
 }
 
-// unlatch forgets the damage recorded for the database at path. A repair or a restore calls it once it replaced the file and verified the
-// new one, and so does LetGo, which drops every fact the store learned about its files
+// unlatch clears any recorded structural corruption for path after repair, restore, or LetGo.
 func unlatch(path string) {
 	if path == "" {
 		return
@@ -89,8 +81,7 @@ func unlatch(path string) {
 	delete(damage.found, key)
 }
 
-// structural reports whether err is damage to the database file outside the search index and the schema catalog, which neither an index
-// rebuild nor a catalog repair recovers: an error SQLite raised that classifies as corrupt, or the store's own quarantine
+// structural reports whether err indicates structural database corruption outside search indexes and sqlite_master.
 func structural(err error) bool {
 	if err == nil {
 		return false
@@ -104,8 +95,7 @@ func structural(err error) bool {
 	return !indexScoped(err) && !schemaMalformed(err) && classify(err) == fault.CauseCorrupt
 }
 
-// noteDamage latches the database at path when err is structural damage, and reports whether it was. Index damage, a malformed catalog
-// and every other failure leave the latch as it is, because each has its own repair or clears on its own
+// noteDamage latches path if err indicates structural corruption and reports whether it did.
 func noteDamage(path string, err error) bool {
 	if !structural(err) {
 		return false
@@ -114,17 +104,14 @@ func noteDamage(path string, err error) bool {
 	return true
 }
 
-// quarantined latches the database at path for the structural damage that SQLite raised as cause, and returns the error that refuses every
-// later write to the file: ErrQuarantined with what SQLite said, cause in its chain, and sessions.ErrHalted matching it, so the agent sets
-// its unsaved messages aside
+// quarantined latches path for structural corruption and returns a halted StoreError wrapping ErrQuarantined and cause.
 func quarantined(path string, cause error) error {
 	reason := cited(cause)
 	latch(path, reason)
 	return sessions.Halted(&fault.StoreError{Kind: fault.ErrQuarantined, Text: fmt.Sprintf(corruptText, path, reason), Err: cause})
 }
 
-// damaged returns the error that refuses a write to the database at path once any opener in the process latched the file, and nil while
-// the path is not latched. The handle that writes needs no damage of its own to refuse
+// damaged returns a halted StoreError if path is already latched as structurally corrupt, or nil otherwise.
 func damaged(path string) error {
 	reason, ok := latched(path)
 	if !ok {
@@ -133,18 +120,15 @@ func damaged(path string) error {
 	return sessions.Halted(&fault.StoreError{Kind: fault.ErrQuarantined, Text: fmt.Sprintf(corruptText, path, reason)})
 }
 
-// Health returns how the store is doing: the damage the process latched for the database file the settings name, and a probe that reads
-// the file without creating, migrating or repairing it
+// Health returns a sessions.Health view backed by the process corruption latch and a read-only database probe.
 func (s *store) Health() sessions.Health {
 	return vitals{s}
 }
 
-// vitals answers the health of the store
+// vitals implements sessions.Health for a store.
 type vitals struct{ s *store }
 
-// State answers StateCorrupt once an opener in the process latched the database file the settings name, or once the store's own handle
-// on that file stopped its writes for structural damage it met, and StateOK otherwise. It reads the settings and the memory of the
-// process, never the file
+// State returns StateCorrupt if path is latched in process memory or this store halted on structural corruption, and StateOK otherwise.
 func (v vitals) State() sessions.State {
 	path, err := v.s.file()
 	if err != nil {
@@ -156,10 +140,7 @@ func (v vitals) State() sessions.State {
 	return sessions.StateOK
 }
 
-// Probe reads the database file the settings name, without creating, migrating or repairing it. A file that is not there yet answers
-// ProbeOK with DetailUninitialized, and a damaged file answers ProbeDegraded with DetailCorrupt without a read. Otherwise a connection of
-// its own that can't write reads SQLite's catalog and the first row of the sessions table. A read that meets structural damage latches
-// the file and answers DetailCorrupt, and any other failure answers ProbeDegraded with the kind of the error
+// Probe performs a non-creating, read-only health check on the configured database file and latches structural damage if found.
 func (v vitals) Probe(ctx context.Context) sessions.Probe {
 	path, err := v.s.file()
 	if err != nil {
@@ -182,22 +163,20 @@ func (v vitals) Probe(ctx context.Context) sessions.Probe {
 	return sessions.Probe{Status: sessions.ProbeOK}
 }
 
-// stopped reports whether the store has the database at path open with its writes stopped for structural damage that its own handle met
+// stopped reports whether the store halted writes on path due to structural corruption.
 func (s *store) stopped(path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.halted != nil && s.path == path && classify(s.halted) == fault.CauseCorrupt
 }
 
-// look runs the probe read on the database at path through a connection of its own that can't write: SQLite's catalog, then the first
-// row of the sessions table read from the table itself when the table is there, so damage at the root of the table shows. A file
-// without tables yet reads cleanly
+// look opens a read-only connection to path and queries sqlite_master and the sessions table root to detect structural corruption.
 func look(ctx context.Context, path string) error {
 	address, err := readOnly(path)
 	if err != nil {
 		return err
 	}
-	// The probe's connection counts as open on the file until it closes, so no raw read of the file's bytes in this process runs under it
+	// Register the active probe connection so in-process raw file reads wait for it to close.
 	defer trackRepair(path)()
 	db, err := sql.Open("sqlite", address)
 	if err != nil {
@@ -219,8 +198,7 @@ func look(ctx context.Context, path string) error {
 	return nil
 }
 
-// readOnly returns the address that opens the database at path for reads alone: SQLite never creates the file and refuses every write on
-// the connection, and a statement waits probeWait at most for a connection that holds the database
+// readOnly builds a read-only SQLite file URI with query_only(1) and a probeWait busy timeout.
 func readOnly(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -234,8 +212,7 @@ func readOnly(path string) (string, error) {
 	return (&url.URL{Scheme: "file", Path: slashed}).String() + "?" + query.Encode(), nil
 }
 
-// kindOf names the error that a failed probe met, for the probe detail: SQLite's name for the result code, such as SQLITE_BUSY, when
-// SQLite raised the error, and the error at the root of its chain otherwise, such as permission denied
+// kindOf extracts the SQLite error code name or root unwrapped error string for probe diagnostics.
 func kindOf(err error) string {
 	if problem, ok := errors.AsType[*sqlite.Error](err); ok {
 		return codeName(problem.Code())
@@ -249,7 +226,7 @@ func kindOf(err error) string {
 	}
 }
 
-// codeName returns SQLite's name for a result code, and the name of its primary code for an extended code that SQLite names no other way
+// codeName returns SQLite's constant name for number, falling back to its primary error code or numeric value.
 func codeName(number int) string {
 	for _, c := range []int{number, number & 0xff} {
 		text := sqlite.ErrorCodeString[c]
@@ -260,7 +237,7 @@ func codeName(number int) string {
 	return "SQLite result code " + strconv.Itoa(number)
 }
 
-// noted latches the database at path when err is structural damage, and returns err as it is
+// noted latches structural damage on path if err indicates corruption, then returns err unchanged.
 func noted(path string, err error) error {
 	if err != nil {
 		noteDamage(path, err)
@@ -268,15 +245,13 @@ func noted(path string, err error) error {
 	return err
 }
 
-// noting opens the reader connections of the database at path, each one noting the damage it meets. A reader is often the only one to
-// meet structural damage, such as the session list read on a store nobody writes to, so every failure a reader returns is noted at the
-// connection, whatever store verb ran the read and whatever it does with the error after
+// noting wraps a SQLite connector so every reader connection, statement, transaction, and row iterator latches structural damage on path.
 type noting struct {
 	driver.Connector
 	path string
 }
 
-// readerConn is the set of methods the connections of the SQLite driver have and the readers use
+// readerConn lists the database/sql/driver interfaces required on wrapped reader connections.
 type readerConn interface {
 	driver.Conn
 	driver.ConnBeginTx
@@ -288,14 +263,14 @@ type readerConn interface {
 	driver.Validator
 }
 
-// readerStmt is the set of methods the prepared statements of the SQLite driver have
+// readerStmt lists the database/sql/driver interfaces required on wrapped prepared statements.
 type readerStmt interface {
 	driver.Stmt
 	driver.StmtExecContext
 	driver.StmtQueryContext
 }
 
-// Connect opens one reader connection. An open that fails is noted too, since a file whose first page is damaged fails there
+// Connect opens a wrapped reader connection and latches any corruption encountered during connect.
 func (n noting) Connect(ctx context.Context) (driver.Conn, error) {
 	opened, err := n.Connector.Connect(ctx)
 	if err != nil {
@@ -304,13 +279,13 @@ func (n noting) Connect(ctx context.Context) (driver.Conn, error) {
 	conn, ok := opened.(readerConn)
 	if !ok {
 		opened.Close()
-		return nil, fmt.Errorf("The SQLite driver opened a reader of the session database at %s without the methods a reader needs, so "+
-			"icebath can't read the database. Reinstall icebath.", n.path)
+		return nil, fmt.Errorf("SQLite driver opened a reader connection for %s without the required driver interfaces; "+
+			"reinstall icebath.", n.path)
 	}
 	return &notedConn{readerConn: conn, path: n.path}, nil
 }
 
-// notedConn is one reader connection that notes the damage its statements, transactions and rows meet
+// notedConn wraps a driver connection to latch structural damage on errors.
 type notedConn struct {
 	readerConn
 	path string
@@ -326,7 +301,7 @@ func (c *notedConn) PrepareContext(ctx context.Context, query string) (driver.St
 	return c.statement(stmt, err)
 }
 
-// statement returns the prepared statement noting the damage it meets, or the failure to prepare it, noted
+// statement wraps a prepared statement or latches any prepare error.
 func (c *notedConn) statement(stmt driver.Stmt, err error) (driver.Stmt, error) {
 	if err != nil {
 		return nil, noted(c.path, err)
@@ -334,8 +309,8 @@ func (c *notedConn) statement(stmt driver.Stmt, err error) (driver.Stmt, error) 
 	prepared, ok := stmt.(readerStmt)
 	if !ok {
 		stmt.Close()
-		return nil, fmt.Errorf("The SQLite driver prepared a statement on the session database at %s without the methods a reader needs, "+
-			"so icebath can't read the database. Reinstall icebath.", c.path)
+		return nil, fmt.Errorf("SQLite driver prepared a statement for %s without the required driver interfaces; "+
+			"reinstall icebath.", c.path)
 	}
 	return &notedStmt{readerStmt: prepared, path: c.path}, nil
 }
@@ -373,7 +348,7 @@ func (c *notedConn) Ping(ctx context.Context) error {
 	return noted(c.path, c.readerConn.Ping(ctx))
 }
 
-// notedStmt is a prepared statement of a reader connection that notes the damage it meets
+// notedStmt wraps a prepared statement to latch structural damage on execution or query.
 type notedStmt struct {
 	readerStmt
 	path string
@@ -405,7 +380,7 @@ func (s *notedStmt) QueryContext(ctx context.Context, args []driver.NamedValue) 
 	return &notedRows{Rows: rows, path: s.path}, nil
 }
 
-// notedTx is a read transaction of a reader connection that notes the damage its end meets
+// notedTx wraps a read transaction to latch structural damage on commit or rollback.
 type notedTx struct {
 	driver.Tx
 	path string
@@ -414,14 +389,13 @@ type notedTx struct {
 func (t *notedTx) Commit() error   { return noted(t.path, t.Tx.Commit()) }
 func (t *notedTx) Rollback() error { return noted(t.path, t.Tx.Rollback()) }
 
-// notedRows is the result of a read that notes the damage a step meets, which is where SQLite reports a damaged page it reaches only
-// while it walks the rows. The column types of the driver come through as the driver gives them
+// notedRows wraps driver.Rows to latch structural damage encountered while iterating rows, forwarding column metadata interfaces.
 type notedRows struct {
 	driver.Rows
 	path string
 }
 
-// Next reads the next row. The end of the rows is no damage and passes through as it is
+// Next advances to the next row, forwarding io.EOF without latching.
 func (r *notedRows) Next(dest []driver.Value) error {
 	err := r.Rows.Next(dest)
 	if err == io.EOF {

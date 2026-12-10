@@ -18,20 +18,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Extra keys a listed row carries, for the API note.
+// Extra metadata keys attached to listed LM Studio models.
 const (
-	// ExtraArchitecture is LM Studio's name for the model's architecture, ExtraFormat its file format, ExtraParameters its parameter
-	// count as text, ExtraQuantization its quantization and ExtraSize its size on disk in bytes.
+	// Model architecture, format, parameter string, quantization, and disk size.
 	ExtraArchitecture = "architecture"
 	ExtraFormat       = "format"
 	ExtraParameters   = "parameters"
 	ExtraQuantization = "quantization"
 	ExtraSize         = "size_bytes"
-	// ExtraLoaded is true when LM Studio has the model loaded.
+	// True when at least one instance is currently loaded.
 	ExtraLoaded = "loaded"
 )
 
-// listing reads LM Studio's own models listing.
+// listing implements models.Lister using LM Studio's /api/v1/models endpoint.
 type listing struct{}
 
 func Register(registry *models.Registry) {
@@ -53,7 +52,7 @@ func Root(base string) string {
 	return root
 }
 
-// ProbeServer detects whether an unclaimed local endpoint speaks LM Studio's API.
+// ProbeServer detects whether an unclaimed local endpoint implements LM Studio's API.
 func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base string, headers map[string]string) (string, bool, bool) {
 	status, _, _, err := models.ProbeGet(ctx, cfg, Root(base)+"/api/v1/models", headers, 2*time.Second, false)
 	if err != nil {
@@ -86,8 +85,7 @@ func (listing) ListEndpoint(ctx context.Context, cfg *config.Config, normalized 
 	return models.Rows(items, Read), true, nil
 }
 
-// List returns every model LM Studio has, with every fact its listing states: the loaded instance's window, the model's largest
-// window, its abilities and its reasoning options.
+// List returns all models reported by LM Studio with context limits and capabilities.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	root := Root(route.BaseURL)
@@ -104,13 +102,13 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	reply, _ := data.(map[string]any)
 	items, ok := reply["models"].([]any)
 	if !ok {
-		log.Debug().Str("url", route.Address.Put(root)+"/api/v1/models").Msg("LM Studio's model list has no models array")
+		log.Debug().Str("url", route.Address.Put(root)+"/api/v1/models").Msg("LM Studio response missing models array")
 		return nil, false
 	}
 	return models.Rows(items, Read), true
 }
 
-// Read takes the facts that only LM Studio's listing states from one listed item.
+// Read extracts model facts and metadata from a single LM Studio model item.
 func Read(item map[string]any, facts *provider.Facts) {
 	facts.ID = cmp.Or(text(item["key"]), facts.ID)
 	most := whole(item["max_context_length"])
@@ -149,7 +147,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	if !stated {
 		return
 	}
-	// LM Studio names reasoning off as off and a switch with no effort as on.
+	// LM Studio uses "off" for toggle-off and "on" for toggle-on without effort levels.
 	facts.Reasoning = provider.Reasoning{Known: true}
 	for _, option := range words(reasoning["allowed_options"]) {
 		switch option {
@@ -167,7 +165,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 		}
 	}
 	if len(facts.Reasoning.Efforts) == 1 && facts.Reasoning.Efforts[0] == "none" {
-		// A switch alone does not give an effort.
+		// Do not populate Efforts when only a toggle is present.
 		facts.Reasoning.Efforts = nil
 	}
 	if lead := strings.ToLower(text(reasoning["default"])); lead != "" && lead != "on" && lead != "off" {
@@ -176,7 +174,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	facts.Reasoning.Mandatory = facts.Reasoning.Takes && !facts.Reasoning.Toggle
 }
 
-// loadedWindow returns the model's first loaded instance window. It is 0 when no instance is loaded.
+// loadedWindow returns the first loaded instance's context_length, or 0 if none.
 func loadedWindow(item map[string]any) int {
 	instances, _ := item["loaded_instances"].([]any)
 	for _, raw := range instances {
@@ -194,7 +192,7 @@ func text(v any) string {
 	return strings.TrimSpace(s)
 }
 
-// words returns the non-empty lower case texts in a decoded list.
+// words extracts normalized lowercase strings from a decoded JSON array.
 func words(v any) []string {
 	list, _ := v.([]any)
 	var out []string
@@ -206,7 +204,7 @@ func words(v any) []string {
 	return out
 }
 
-// whole returns a positive whole number from a decoded JSON number, 0 otherwise.
+// whole converts a positive JSON float64 to int, returning 0 otherwise.
 func whole(v any) int {
 	if n, ok := v.(float64); ok && n > 0 {
 		return int(n)

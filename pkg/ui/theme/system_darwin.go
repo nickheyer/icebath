@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// SystemLight reports whether the macOS desktop asks programs for light colors, reading the setting the same way alpha reads it:
-// AppleInterfaceStyle is Dark in dark mode and unset in light mode. ok is false when the defaults command cannot read the setting.
+// SystemLight reports whether macOS is using light appearance via AppleInterfaceStyle
+// (absent in light mode, "Dark" in dark mode), or ok=false if defaults cannot be queried.
 func SystemLight(ctx context.Context) (light, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

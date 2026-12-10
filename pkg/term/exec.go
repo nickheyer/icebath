@@ -4,7 +4,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Carries out a C0 control character
+// execute handles a C0 control byte.
 func (e *Emulator) execute(b byte) {
 	e.joiner = false
 	switch b {
@@ -25,7 +25,7 @@ func (e *Emulator) execute(b byte) {
 	}
 }
 
-// Carries out an escape sequence
+// esc dispatches an ESC sequence.
 func (e *Emulator) esc(cmd ansi.Cmd) {
 	e.joiner = false
 	final := cmd.Final()
@@ -43,7 +43,7 @@ func (e *Emulator) esc(cmd ansi.Cmd) {
 	}
 }
 
-// Picks the character set a G slot holds, anything but the graphics and UK sets reading as ASCII
+// designate assigns a character set (graphics, UK, or ASCII) to G-slot.
 func (e *Emulator) designate(slot int, final byte) {
 	set := charsetASCII
 	switch final {
@@ -55,7 +55,7 @@ func (e *Emulator) designate(slot int, final byte) {
 	e.scr.cur.g[slot] = set
 }
 
-// Carries out an escape sequence without an intermediate byte
+// escPlain dispatches an ESC sequence with no intermediate byte.
 func (e *Emulator) escPlain(final byte) {
 	c := &e.scr.cur
 	switch final {

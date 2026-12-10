@@ -24,9 +24,9 @@ import (
 
 const (
 	clawhubBase = "https://clawhub.ai/api/v1"
-	// Longest a walk of the catalog for one page of it may take
+	// Maximum duration for a paginated catalog walk.
 	clawhubWalkBudget = 12 * time.Second
-	// Largest skill archive downloaded, and largest file read from one
+	// Size limits for downloaded archives and extracted files.
 	clawhubZipMax  = 25 << 20
 	clawhubFileMax = 500_000
 )
@@ -37,7 +37,7 @@ var (
 	clawhubQueryID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 )
 
-// Slug and owner of a ClawHub identifier: slug, clawhub/slug, @owner/slug or owner/skills/slug. false for any other
+// parseClawhub extracts slug and optional owner from a ClawHub identifier.
 func parseClawhub(identifier string) (string, string, bool) {
 	raw := strings.TrimSpace(identifier)
 	if raw == "" {
@@ -69,7 +69,7 @@ func parseClawhub(identifier string) (string, string, bool) {
 	return slug, owner, true
 }
 
-// The clawhub/slug a ClawHub skill's catalog card names it by, false for anything that is no ClawHub identifier
+// clawhubCard returns the canonical clawhub/<slug> key for a ClawHub identifier.
 func clawhubCard(identifier string) (string, bool) {
 	slug, _, ok := parseClawhub(identifier)
 	if !ok {
@@ -78,12 +78,12 @@ func clawhubCard(identifier string) (string, bool) {
 	return "clawhub/" + slug, true
 }
 
-// Lower case words of a text
+// terms splits text into lowercase alphanumeric tokens.
 func terms(text string) []string {
 	return slices.DeleteFunc(clawhubTerms.Split(strings.ToLower(text), -1), func(t string) bool { return t == "" })
 }
 
-// Results without repeated identifiers, or names for those without one, ignoring case, the first kept
+// dedupeClawhub removes duplicate results by lowercase identifier (or name), keeping the first.
 func dedupeClawhub(results []Meta) []Meta {
 	seen := map[string]bool{}
 	var out []Meta
@@ -100,7 +100,7 @@ func dedupeClawhub(results []Meta) []Meta {
 	return out
 }
 
-// How well a result answers a query: the identifier or name itself, starting with it, its words, holding it
+// clawhubScore ranks how closely a skill matches query.
 func clawhubScore(query string, m Meta) int {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -137,14 +137,14 @@ func clawhubScore(query string, m Meta) int {
 	return score
 }
 
-// The ClawHub registry, every skill of community trust
+// clawhub queries the ClawHub community skill registry.
 type clawhub struct {
 	r *run
 }
 
 func (c *clawhub) ID() string { return "clawhub" }
 
-// A ClawHub payload with a nested skill flattened into it, its latest version and owner kept beside
+// clawhubPayload holds a ClawHub API item with any nested skill object flattened into it.
 type clawhubPayload map[string]json.RawMessage
 
 func coerceClawhub(raw json.RawMessage) clawhubPayload {
@@ -166,14 +166,14 @@ func coerceClawhub(raw json.RawMessage) clawhubPayload {
 	return nested
 }
 
-// Text of a field, empty when it is no text
+// text returns the string value for key, or empty if absent or non-string.
 func (p clawhubPayload) text(key string) string {
 	var s string
 	json.Unmarshal(p[key], &s)
 	return s
 }
 
-// Owner handle of a payload, empty when it has none
+// owner returns the trimmed owner handle, or empty if missing.
 func (p clawhubPayload) owner() string {
 	var owner struct {
 		Handle string `json:"handle"`
@@ -184,13 +184,13 @@ func (p clawhubPayload) owner() string {
 	return strings.TrimSpace(p.text("owner"))
 }
 
-// Whether the payload is the expected owner's, or names none
+// ownedBy reports whether the payload matches expected owner or has no owner set.
 func (p clawhubPayload) ownedBy(expected string) bool {
 	actual := p.owner()
 	return expected == "" || actual == "" || strings.EqualFold(actual, expected)
 }
 
-// Tags of a listing: a list, or the keys of a version map but latest
+// tags returns the tag list or version map keys excluding "latest".
 func (p clawhubPayload) tags() []string {
 	var list []any
 	if json.Unmarshal(p["tags"], &list) == nil && list != nil {
@@ -209,7 +209,7 @@ func (p clawhubPayload) tags() []string {
 	return out
 }
 
-// A listing item as a search result, nil without a slug
+// meta converts the payload to Meta, returning nil if slug is missing.
 func (p clawhubPayload) meta() *Meta {
 	slug := p.text("slug")
 	if slug == "" {
@@ -242,7 +242,7 @@ func ownerQuery(owner string) url.Values {
 	return url.Values{"owner": {owner}}
 }
 
-// Slug and detail of an identifier's skill, false when it can't be parsed or read, or is someone else's
+// detail fetches and validates metadata for a ClawHub identifier.
 func (c *clawhub) detail(ctx context.Context, identifier string) (string, clawhubPayload, bool) {
 	slug, owner, ok := parseClawhub(identifier)
 	if !ok {
@@ -259,7 +259,7 @@ func (c *clawhub) detail(ctx context.Context, identifier string) (string, clawhu
 	return slug, data, true
 }
 
-// The skill the query names as a slug, directly or as its words joined with the endings slugs usually have
+// exact looks up a skill matching query directly as a slug or common suffix variant.
 func (c *clawhub) exact(ctx context.Context, query string) *Meta {
 	query = strings.TrimSpace(query)
 	words := terms(query)
@@ -286,7 +286,7 @@ func (c *clawhub) exact(ctx context.Context, query string) *Meta {
 	return nil
 }
 
-// Results ranked by how well they answer the query, the skill it names as a slug first. The listing as it came when none scores
+// rank sorts results by query relevance, prioritizing any exact slug match.
 func (c *clawhub) rank(ctx context.Context, query string, results []Meta, limit int) []Meta {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -331,8 +331,7 @@ func (c *clawhub) rank(ctx context.Context, query string, results []Meta, limit 
 	return head(dedupeClawhub(results), limit)
 }
 
-// The skill a query of two words or more names as a slug, otherwise the catalog's best matches, otherwise the listing API's. The whole
-// catalog for an empty query
+// Search queries ClawHub by exact multi-word slug, cached catalog scan, or the search API.
 func (c *clawhub) Search(ctx context.Context, query string, limit int, _ string) []Meta {
 	query = strings.TrimSpace(query)
 	if query != "" {
@@ -381,7 +380,7 @@ func (c *clawhub) Search(ctx context.Context, query string, limit int, _ string)
 	return final
 }
 
-// Best matches of the catalog for a query, cached per query
+// searchCatalog ranks the full catalog against query and caches the result.
 func (c *clawhub) searchCatalog(ctx context.Context, query string, limit int) []Meta {
 	key := "clawhub_search_catalog_v1_" + md5hex(fmt.Sprintf("%s|%d", query, limit))
 	var cached []Meta
@@ -397,8 +396,7 @@ func (c *clawhub) searchCatalog(ctx context.Context, query string, limit int) []
 	return results
 }
 
-// The catalog walked page by page through its cursors, cached only when the walk finished. At most enough for most items when that is
-// given, within its time budget
+// walk paginates the ClawHub catalog, caching only when the full catalog is retrieved.
 func (c *clawhub) walk(ctx context.Context, most int) []Meta {
 	const key = "clawhub_catalog_v1"
 	var cached []Meta
@@ -412,8 +410,7 @@ func (c *clawhub) walk(ctx context.Context, most int) []Meta {
 	return results
 }
 
-// Every skill of the ClawHub catalog at the API's address, walked page by page through its cursors until ctx ends. At most enough for most
-// items when that is given, within the walk's time budget. Whole is false when the walk stopped before the catalog's end
+// clawhubCatalog fetches ClawHub skills via cursor pagination; whole is false if truncated or canceled.
 func clawhubCatalog(ctx context.Context, at *reach, base string, most int) (results []Meta, whole bool) {
 	bounded := most > 0
 	deadline := time.Now().Add(clawhubWalkBudget)
@@ -471,7 +468,7 @@ func clawhubCatalog(ctx context.Context, at *reach, base string, most int) (resu
 	return results, false
 }
 
-// The skill downloaded as its archive, or as the files its version lists when the archive has no SKILL.md
+// Fetch downloads the skill archive or falls back to the version's file list if SKILL.md is absent.
 func (c *clawhub) Fetch(ctx context.Context, identifier string) *Bundle {
 	slug, data, ok := c.detail(ctx, identifier)
 	if !ok {
@@ -518,7 +515,7 @@ func (c *clawhub) Fetch(ctx context.Context, identifier string) *Bundle {
 	return bundle
 }
 
-// What the skill's detail says of it, under its owner's identifier when it has one
+// Inspect fetches metadata for a ClawHub skill.
 func (c *clawhub) Inspect(ctx context.Context, identifier string) *Meta {
 	slug, data, ok := c.detail(ctx, identifier)
 	if !ok {
@@ -541,7 +538,7 @@ func (c *clawhub) Inspect(ctx context.Context, identifier string) *Meta {
 
 func (c *clawhub) Revision(context.Context, string) string { return "" }
 
-// Latest version of a skill: its detail's, otherwise the first its versions list
+// latest resolves the newest version string from skill metadata or the versions endpoint.
 func (c *clawhub) latest(ctx context.Context, slug string, data clawhubPayload, owner string) string {
 	var latest struct {
 		Version any `json:"version"`
@@ -580,7 +577,7 @@ func (c *clawhub) latest(ctx context.Context, slug string, data clawhubPayload, 
 	return version
 }
 
-// Text files a version lists: written in it, otherwise fetched from the address each names
+// files extracts inline content or fetches remote text files from a version payload.
 func (c *clawhub) files(ctx context.Context, version clawhubPayload) []File {
 	var inline map[string]any
 	if json.Unmarshal(version["files"], &inline) == nil && inline != nil {
@@ -620,8 +617,7 @@ func (c *clawhub) files(ctx context.Context, version clawhubPayload) []File {
 	return bundle.Files
 }
 
-// The text files of the skill's archive into the bundle, a rate limited download tried again. false when the archive holds a file that
-// can't be read for its encryption or compression
+// download fetches the skill ZIP archive with rate-limit retries; returns false on unreadable encryption or compression.
 func (c *clawhub) download(ctx context.Context, slug, version, owner string, bundle *Bundle) bool {
 	query := url.Values{"slug": {slug}, "version": {version}}
 	if owner != "" {
@@ -664,7 +660,7 @@ func (c *clawhub) download(ctx context.Context, slug, version, owner string, bun
 	return true
 }
 
-// Safe, small, UTF-8 members of an archive into the bundle. false for a member whose encryption or compression can't be read
+// unzip extracts safe, UTF-8 files under clawhubFileMax into bundle; returns false on unsupported encryption or compression.
 func (c *clawhub) unzip(archive *zip.Reader, slug, version string, bundle *Bundle) bool {
 	for _, member := range archive.File {
 		if strings.HasSuffix(member.Name, "/") {
@@ -680,12 +676,12 @@ func (c *clawhub) unzip(archive *zip.Reader, slug, version string, bundle *Bundl
 			continue
 		}
 		if member.Flags&0x1 != 0 {
-			log.Warn().Msgf("ClawHub archive of %s v%s holds an encrypted file %s", slug, version, member.Name)
+			log.Warn().Msgf("ClawHub archive for %s v%s contains encrypted file %s", slug, version, member.Name)
 			return false
 		}
 		rc, err := member.Open()
 		if err == zip.ErrAlgorithm {
-			log.Warn().Msgf("ClawHub archive of %s v%s compresses %s in a way that can't be read", slug, version, member.Name)
+			log.Warn().Msgf("ClawHub archive for %s v%s uses unsupported compression for %s", slug, version, member.Name)
 			return false
 		}
 		if err != nil {

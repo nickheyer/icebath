@@ -1,4 +1,4 @@
-// Browser Use's cloud browsers, on the user's own key
+// Package browser provides Browser Use cloud browser sessions.
 package browser
 
 import (
@@ -40,15 +40,15 @@ func headers(apiKey string) map[string]string {
 	return map[string]string{"Content-Type": "application/json", "X-Browser-Use-API-Key": apiKey}
 }
 
-// Opens a browser in Browser Use's cloud
+// create starts a Browser Use cloud browser session.
 func create(ctx context.Context, cfg *config.Config, task string) (*browser.Session, error) {
 	apiKey := key(cfg)
 	if apiKey == "" {
 		if chosen, ok := browser.Chosen(cfg); ok && chosen == name {
-			return nil, errors.New("browser is configured to use 'browser-use', but BROWSER_USE_API_KEY is not set. Pick another one in /settings → " +
-				"Browser.")
+			return nil, errors.New("browser is configured to use 'browser-use', but BROWSER_USE_API_KEY is not set. Choose another service " +
+				"in /settings under Browser.")
 		}
-		return nil, errors.New("Browser Use requires a direct BROWSER_USE_API_KEY credential.")
+		return nil, errors.New("Browser Use requires BROWSER_USE_API_KEY.")
 	}
 	reply, err := browser.Call(ctx, cfg.Getenv, http.MethodPost, base+"/browsers", headers(apiKey), map[string]any{}, 30*time.Second)
 	if err != nil {
@@ -64,10 +64,10 @@ func create(ctx context.Context, cfg *config.Config, task string) (*browser.Sess
 		TimeoutAt  string `json:"timeoutAt"`
 	}
 	if err := json.Unmarshal(reply.Body, &data); err != nil {
-		return nil, fmt.Errorf("%s answered what is no session: %w", title, err)
+		return nil, fmt.Errorf("Invalid %s session response: %w", title, err)
 	}
 	if data.ID == "" {
-		return nil, errors.New(title + " answered a session without its 'id'")
+		return nil, errors.New(title + " session response missing 'id'")
 	}
 	s := &browser.Session{ID: data.ID, Name: browser.SessionName(task), CDP: data.CDPURL, Features: map[string]bool{"browser_use": true}}
 	if s.CDP == "" {
@@ -87,7 +87,7 @@ func create(ctx context.Context, cfg *config.Config, task string) (*browser.Sess
 func closeSession(ctx context.Context, cfg *config.Config, id string) bool {
 	apiKey := key(cfg)
 	if apiKey == "" {
-		log.Warn().Msgf("Cannot close %s session %s, as its credentials are missing", title, id)
+		log.Warn().Msgf("Cannot close %s session %s: credentials are missing", title, id)
 		return false
 	}
 	return browser.Release(ctx, cfg.Getenv, title, http.MethodPatch, base+"/browsers/"+id, base+"/browsers/"+id, id, headers(apiKey),

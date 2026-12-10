@@ -13,19 +13,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Kinds of file a database is moved aside as: one that starts some other way, one that holds only zero bytes, one of another layout
+// Damage classification constants for invalid or corrupt database files.
 const (
 	NotADatabase = "notadb"
 	Zeroed       = "zeroed"
 	OtherVersion = "other-version"
 )
 
-// Journals that live beside a database file and belong to it
+// sidecars lists the journal suffixes SQLite creates beside a database file.
 var sidecars = []string{"-wal", "-shm", "-journal"}
 
-// How a file meant to hold a database is damaged: Zeroed when it holds only zero bytes, or nothing while a journal of it is left;
-// NotADatabase when it starts some other way. Empty when it starts as a database, is empty with no journal, as SQLite starts a new one
-// in, or is not there. Its size in bytes
+// Damaged classifies a database file as Zeroed (all-zero or empty with non-empty sidecars) or NotADatabase (non-SQLite header).
+// Returns an empty string for a missing file, an empty file without journals, or a file starting with the SQLite header, along with its size.
 func Damaged(path string) (string, int64, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -52,7 +51,7 @@ func Damaged(path string) (string, int64, error) {
 	return NotADatabase, info.Size(), nil
 }
 
-// Whether nothing but zero bytes is left to read, false when the rest can't be read
+// zeros reports whether r yields only zero bytes until EOF.
 func zeros(r io.Reader) bool {
 	buf := make([]byte, 64<<10)
 	for {
@@ -68,7 +67,7 @@ func zeros(r io.Reader) bool {
 	}
 }
 
-// Whether a journal of the database is left beside it
+// journaled reports whether a non-empty WAL or rollback journal exists beside path.
 func journaled(path string) bool {
 	for _, sidecar := range []string{"-wal", "-journal"} {
 		if info, err := os.Stat(path + sidecar); err == nil && info.Size() > 0 {
@@ -78,8 +77,8 @@ func journaled(path string) bool {
 	return false
 }
 
-// Moves the database file and its journals to a name beside it that says what it is and when: path.kind-YYYYMMDD-HHMMSS-pid.bak, numbered
-// when that is taken. The new path. The file stays where it was when it or a journal can't be moved
+// Aside renames path and its existing sidecars to <path>.<kind>-YYYYMMDD-HHMMSS-<pid>.bak (with a numeric suffix on collision).
+// It rolls back any partial renames on error and returns the new path.
 func Aside(path, kind string) (string, error) {
 	base := fmt.Sprintf("%s.%s-%s-%d", path, kind, time.Now().Format("20060102-150405"), os.Getpid())
 	backup := base + ".bak"
@@ -99,7 +98,7 @@ func Aside(path, kind string) (string, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		// A journal left beside a new database would be played into it, so the whole set goes back
+		// Roll back all renames if a sidecar fails so journals do not remain beside a new database.
 		for _, back := range moved {
 			os.Rename(backup+back, path+back)
 		}
@@ -108,7 +107,7 @@ func Aside(path, kind string) (string, error) {
 	return backup, nil
 }
 
-// Runs the function holding the lock file, waiting for it until the timeout. Told whether it got the lock
+// Locked runs fn while holding lock up to timeout, passing whether the lock was acquired.
 func Locked(lock string, timeout time.Duration, fn func(locked bool) error) error {
 	release, err := fsx.Lock(context.Background(), lock, timeout)
 	if err != nil {
@@ -118,8 +117,7 @@ func Locked(lock string, timeout time.Duration, fn func(locked bool) error) erro
 	return fn(true)
 }
 
-// Runs the function holding the lock of the database's first open, path.quarantine.lock, under which the file is moved aside or its shape
-// changed one process at a time
+// FirstOpen runs fn while holding <path>.quarantine.lock to serialize quarantine or migration operations on first open.
 func FirstOpen(path string, timeout time.Duration, fn func(locked bool) error) error {
 	return Locked(path+".quarantine.lock", timeout, fn)
 }

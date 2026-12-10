@@ -7,35 +7,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// What the compression of one trajectory came to
+// Metrics records compression statistics for a single trajectory.
 type Metrics struct {
 	OriginalTokens   int `json:"original_tokens"`
 	CompressedTokens int `json:"compressed_tokens"`
 	TokensSaved      int `json:"tokens_saved"`
-	// Tokens after over tokens before, 1 for one left as it was
+	// Compression ratio (compressed / original tokens; 1.0 if unchanged).
 	Ratio           float64 `json:"compression_ratio"`
 	OriginalTurns   int     `json:"original_turns"`
 	CompressedTurns int     `json:"compressed_turns"`
 	TurnsRemoved    int     `json:"turns_removed"`
-	// The turns the summary replaced, from Start up to End, -1 for none
+	// Index range [Start, End) of turns replaced by the summary, or -1 if none.
 	Start  int `json:"start_idx"`
 	End    int `json:"end_idx"`
 	Region int `json:"turns_count"`
-	// A summary replaced turns, it still holds more than the budget, or it held less than the budget so it was left as it was
+	// Compression outcome flags.
 	Compressed bool `json:"was_compressed"`
 	OverLimit  bool `json:"still_over_limit"`
 	Skipped    bool `json:"skipped_under_target"`
-	// Summaries asked for, and those that failed
+	// Summary request and error counts.
 	Calls  int `json:"summarization_api_calls"`
 	Errors int `json:"summarization_errors"`
 }
 
-// Metrics of a trajectory nothing was done to yet
+// newMetrics returns zero-value metrics initialized for an uncompressed trajectory.
 func newMetrics() *Metrics {
 	return &Metrics{Ratio: 1, Start: -1, End: -1}
 }
 
-// Value rounded to the digits after the point, as Python's round does
+// rounded rounds value to digits decimal places.
 func rounded(value float64, digits int) float64 {
 	out, err := strconv.ParseFloat(strconv.FormatFloat(value, 'f', digits, 64), 64)
 	if err != nil {
@@ -44,7 +44,7 @@ func rounded(value float64, digits int) float64 {
 	return out
 }
 
-// The metrics as a compressed trajectory carries them, the region of the summary nested after the turns removed
+// object serializes m as an ordered JSON object.
 func (m *Metrics) object() *jsonx.Object {
 	return jsonx.NewObject("original_tokens", m.OriginalTokens, "compressed_tokens", m.CompressedTokens, "tokens_saved", m.TokensSaved,
 		"compression_ratio", rounded(m.Ratio, 4), "original_turns", m.OriginalTurns, "compressed_turns", m.CompressedTurns,
@@ -53,7 +53,7 @@ func (m *Metrics) object() *jsonx.Object {
 		"summarization_api_calls", m.Calls, "summarization_errors", m.Errors)
 }
 
-// What a compression came to over every trajectory
+// Aggregate summarizes compression totals across all trajectories in a job.
 type Aggregate struct {
 	Total, Compressed, Skipped, OverLimit, Failed int
 	TokensBefore, TokensAfter, TokensSaved        int64
@@ -65,7 +65,7 @@ type Aggregate struct {
 	Seconds                                       float64
 }
 
-// Adds the metrics of one trajectory to the totals
+// add accumulates metrics from a single trajectory into a.
 func (a *Aggregate) add(m *Metrics) {
 	a.Total++
 	a.TokensBefore += int64(m.OriginalTokens)
@@ -90,7 +90,7 @@ func (a *Aggregate) add(m *Metrics) {
 	}
 }
 
-// Mean of the values, the fallback when there are none, which keeps its kind as Python's round keeps an int
+// mean returns the rounded average of values, or fallback if empty.
 func mean[T int | float64](values []T, fallback any, digits int) any {
 	if len(values) == 0 {
 		return fallback
@@ -98,13 +98,12 @@ func mean[T int | float64](values []T, fallback any, digits int) any {
 	return average(values, digits, 0)
 }
 
-// Share of a part in a whole of at least one, rounded to four places
+// share computes part/whole rounded to four decimal places, guarding against zero.
 func share(part, whole int64) float64 {
 	return rounded(float64(part)/float64(max(whole, 1)), 4)
 }
 
-// The totals as compression_metrics.json writes them: the summary, the tokens, the turns, the averages over what was compressed, the
-// summaries and the time it took
+// object serializes a into the structured metrics report format.
 func (a *Aggregate) object() *jsonx.Object {
 	return jsonx.NewObject(
 		"summary", jsonx.NewObject("total_trajectories", a.Total, "trajectories_compressed", a.Compressed,
@@ -121,12 +120,12 @@ func (a *Aggregate) object() *jsonx.Object {
 	)
 }
 
-// Tokens after over tokens before, in all
+// Ratio returns the overall token compression ratio.
 func (a *Aggregate) Ratio() float64 {
 	return share(a.TokensAfter, a.TokensBefore)
 }
 
-// Mean of the values rounded to the digits after the point, none for no values
+// average computes the rounded mean of values, returning none if empty.
 func average[T int | float64](values []T, digits int, none float64) float64 {
 	if len(values) == 0 {
 		return none
@@ -138,21 +137,21 @@ func average[T int | float64](values []T, digits int, none float64) float64 {
 	return rounded(sum/float64(len(values)), digits)
 }
 
-// Mean ratio of the trajectories compressed, 1 for none
+// AverageRatio returns the mean compression ratio across compressed trajectories (1 if none).
 func (a *Aggregate) AverageRatio() float64 { return average(a.Ratios, 4, 1) }
 
-// Mean tokens saved of the trajectories compressed
+// AverageSaved returns the mean tokens saved per compressed trajectory.
 func (a *Aggregate) AverageSaved() float64 { return average(a.Saved, 1, 0) }
 
-// Mean turns removed of the trajectories compressed
+// AverageRemoved returns the mean turns removed per compressed trajectory.
 func (a *Aggregate) AverageRemoved() float64 { return average(a.Removed, 2, 0) }
 
-// Share of the summaries asked for that came
+// SuccessRate returns the fraction of summary requests that succeeded.
 func (a *Aggregate) SuccessRate() float64 {
 	return rounded(1-float64(a.Errors)/float64(max(a.Calls, 1)), 4)
 }
 
-// Least, most and middle of the ratios and of the tokens saved of the trajectories compressed, as the report of a compression spreads them
+// Spread returns the [min, max, median] for compression ratios and tokens saved.
 func (a *Aggregate) Spread() (ratios [3]float64, saved [3]int) {
 	if len(a.Ratios) == 0 {
 		return

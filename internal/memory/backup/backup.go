@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The notes the agent keeps of the profile, read again whenever their files change
+// Keeps returns the profile memory directory to include in backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "memories", Kind: backup.State, Title: "Memory"}}
 }

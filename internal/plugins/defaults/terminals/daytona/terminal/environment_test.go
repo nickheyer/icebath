@@ -11,7 +11,7 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// A disk asked for beyond what Daytona gives is read from its variable, and the log says it as the setting writes it
+// Verify that overLimit logs the raw disk setting expression without expanding variables.
 func TestTheDiskIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -37,9 +37,9 @@ func TestTheDiskIsToldAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if resources, err := terminal.SandboxResources(cfg); err != nil || resources.Disk != 98765 {
-		t.Fatalf("the sandbox is given %+v: %v", resources, err)
+		t.Fatalf("unexpected sandbox resources %+v: %v", resources, err)
 	}
 	if said := overLimit(cfg); !strings.Contains(said, "${ICEBATH_TEST_DISK} MB") || strings.Contains(said, "98765") {
-		t.Fatalf("the log says %q", said)
+		t.Fatalf("unexpected overLimit message %q", said)
 	}
 }

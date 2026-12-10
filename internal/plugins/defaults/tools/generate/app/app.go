@@ -1,5 +1,4 @@
-// The Images and Videos pages in the settings menu: whether videos are made, Automatic and the services with the state of each, a page for
-// each service with its model and its key or account, and the options for the area
+// Package app provides the Images and Videos settings screens, service detail pages, and media result views.
 package app
 
 import (
@@ -26,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen IDs for the image and video services, the pages for their areas
+// Screen IDs for the image and video settings pages.
 const (
 	Images = "images"
 	Videos = "videos"
@@ -39,22 +38,22 @@ func Register(registry *app.Registry, shown *toolsapp.Registry) {
 	shown.Register(&views{})
 }
 
-// The kind of media a page chooses a service for
+// kind describes the media category managed by a settings screen.
 type kind struct {
 	id, title, short string
-	// Aliases the page also answers to, which no list shows
+	// Hidden command aliases accepted by the screen.
 	aliases []string
-	// The noun for what the service makes, plural and lower case: images, videos
+	// Lowercase plural noun for the generated media (e.g., images, videos).
 	noun string
-	// The page area, and the picker key the model settings for its services use
+	// Settings area and model picker key.
 	area, models string
 	proto        generatev1.Kind
 }
 
 var kinds = []kind{
-	{id: Images, title: "Images", short: "Choose which service makes images for the agent", aliases: []string{"imagegen"}, noun: "images",
+	{id: Images, title: "Images", short: "Choose the image generation service", aliases: []string{"imagegen"}, noun: "images",
 		area: generationconfig.ImageKey, models: generationconfig.ImageModels, proto: generatev1.Kind_KIND_IMAGE},
-	{id: Videos, title: "Videos", short: "Choose which service makes videos for the agent", aliases: []string{"videogen"}, noun: "videos",
+	{id: Videos, title: "Videos", short: "Choose the video generation service", aliases: []string{"videogen"}, noun: "videos",
 		area: generationconfig.VideoKey, models: generationconfig.VideoModels, proto: generatev1.Kind_KIND_VIDEO},
 }
 
@@ -85,33 +84,33 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	return out
 }
 
-// The Images or Videos page for one profile, and what every page inside it reads
+// page stores state for an Images or Videos screen scoped to a profile.
 type page struct {
 	kit      *tui.Kit
 	kind     kind
 	service  generatev1connect.GenerateServiceClient
 	settings configv1connect.ConfigServiceClient
 	titles   *titles
-	// The profile with the services shown, or the profile in use when the field is empty
+	// Target profile name, or empty to use the active profile.
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
 	options *configapp.Rows
 	views   cards.Watched
 	state   *generatev1.ListResponse
-	// Services as last read by their name
+	// Cached services keyed by name.
 	byName map[string]*generatev1.Service
 	loaded bool
 	err    error
-	// A view was opened over the first view, which reads again once it is back on top
+	// Tracks whether a child view was pushed so focus triggers a refresh.
 	opened bool
-	// Service reads asked for so far, and the newest read taken, so a read that answers after a later one is dropped
+	// Request sequence numbers used to discard stale list responses.
 	reads, heard int
-	// The read the user asked for, shown with a spinner until its answer arrives, or zero while no read is pending
+	// Sequence number of the user-initiated refresh currently spinning, or 0.
 	asked int
 }
 
-// A row in the first view: the videos switch, Automatic, a service, an option, or the advanced options row
+// row represents a single entry in the root Images or Videos list.
 type row struct {
 	videos   bool
 	auto     bool
@@ -158,8 +157,7 @@ func (p *page) open(target string) tea.Cmd {
 		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No services yet.") },
 		Free:   map[string]bool{"hub.refresh": true},
-		// Read again when a view over it closes, since that view may have changed the service states, for example by keeping a key. The
-		// options changed there already show their changed values, so they are not read again
+		// Refresh service state when returning from a child view (options already reflect local edits).
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -212,7 +210,7 @@ func (p *page) open(target string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the services...")
+				p.hub.Busy("Loading services...")
 				read := p.load(true, nil)
 				p.asked = p.reads
 				return read
@@ -227,7 +225,7 @@ func (p *page) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.reach(target) }))
 }
 
-// Rows in the first view, and the cells for the advanced options row when the page has that row
+// rows builds the root list items and optional advanced-settings row cells.
 func (p *page) rows() ([]row, []string) {
 	if !p.loaded || p.err != nil {
 		return nil, nil
@@ -250,8 +248,7 @@ func (p *page) rows() ([]row, []string) {
 	return rows, advanced
 }
 
-// Options for the area, plus the cells for the advanced options row and the view that row opens. While the advanced options are few, they
-// are listed with the everyday options and no advanced row is made
+// kindOptions returns visible settings and an optional advanced-settings row when rare options exceed the inline threshold.
 func (p *page) kindOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(p.kind.area)
 	if cells, open, ok := p.options.Advanced(p.kind.area); ok {
@@ -260,7 +257,7 @@ func (p *page) kindOptions() (shown []*configv1.Setting, advanced []string, open
 	return append(everyday, rare...), nil, nil
 }
 
-// Whether the service has its key or account
+// ready reports whether s has valid credentials or requires no setup.
 func ready(s *generatev1.Service) bool {
 	switch s.GetState() {
 	case generatev1.State_STATE_IN_USE, generatev1.State_STATE_READY, generatev1.State_STATE_FREE:
@@ -269,7 +266,7 @@ func ready(s *generatev1.Service) bool {
 	return false
 }
 
-// Cells for a row in the first view, with the advanced options row taking the cells given
+// cells formats table columns for a root list row.
 func (p *page) cells(r row, advanced []string) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -288,7 +285,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// The service state in its words, colored for in use, ready or not ready
+// stateWords formats the service status text with semantic theme coloring.
 func stateWords(s *generatev1.Service, t theme.Theme) string {
 	switch {
 	case s.GetState() == generatev1.State_STATE_IN_USE:
@@ -299,16 +296,16 @@ func stateWords(s *generatev1.Service, t theme.Theme) string {
 	return render.Warm(s.GetWords(), t)
 }
 
-// Lines under the rows about the selected row: what the switch does, what Automatic does and which service it takes now, what a service is
+// detail returns the description lines shown beneath the list for the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.videos:
-		return []string{"Let the agent make videos from text, a still image or reference images."}
+		return []string{"Allow the agent to generate videos from text, a still image, or reference images."}
 	case r.auto:
 		lines := []string{"The first service in this list that is ready."}
 		if serving := p.state.GetServing(); serving != "" && p.state.GetChosen() == "" {
-			lines = append(lines, render.Dim(serving+" makes "+p.kind.noun+" now.", t))
+			lines = append(lines, render.Dim(serving+" currently generates "+p.kind.noun+".", t))
 		}
 		return lines
 	case r.service != nil:
@@ -341,7 +338,7 @@ func (p *page) hints(r row) []wm.Hint {
 	return p.options.Hints(r.setting)
 }
 
-// Opens the target the page was given: a service page found by its name or title, otherwise a search of the services for the words
+// reach opens a matching service page directly or applies target as a filter.
 func (p *page) reach(target string) tea.Cmd {
 	if target = strings.TrimSpace(target); target == "" {
 		return nil
@@ -356,9 +353,7 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// load reads the services, then the option rows when settings reports that something other than the options may have changed them, then
-// draws every list again and runs then. A read that answers after a later read is dropped, and then runs with the later read's results. A
-// failed read raises its reason once as a toast.
+// load fetches the service list (and optionally config rows), discarding out-of-order responses.
 func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	p.reads++
 	at, ctx, request := p.reads, p.kit.Env.Ctx, &generatev1.ListRequest{Profile: p.profile, Kind: p.kind.proto}
@@ -368,7 +363,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			heard := at > p.heard
 			if heard {
 				p.heard = at
-				// The service read sets the loaded state and the error shown, whether or not the options can be read after it
+				// Mark loaded and record any error before loading options.
 				p.loaded, p.err = true, err
 				if err == nil {
 					p.take(response)
@@ -400,7 +395,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Keeps the services as read, each by its name
+// take stores response and indexes services by name.
 func (p *page) take(response *generatev1.ListResponse) {
 	p.state = response
 	p.byName = make(map[string]*generatev1.Service, len(response.GetServices()))
@@ -409,24 +404,23 @@ func (p *page) take(response *generatev1.ListResponse) {
 	}
 }
 
-// Draws every list of the page again
+// refresh redraws all watched lists.
 func (p *page) refresh() {
 	p.views.Refresh()
 }
 
-// Keeps a list among those drawn again on every read
+// watch registers view for redraws on reload.
 func (p *page) watch(view *cards.List) {
 	p.views.Add(view)
 	p.options.Watch(view)
 }
 
-// The service with the name as last read, nil when it is gone
+// find returns the cached service named name, or nil.
 func (p *page) find(name string) *generatev1.Service {
 	return p.byName[name]
 }
 
-// Uses a service with its model kept, or Automatic when the name is auto, says what makes them now, and tells the screens that follow the
-// settings
+// choose selects a service (or Automatic), reloads state, and broadcasts setting changes.
 func (p *page) choose(name string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*generatev1.ChooseResponse, error) {
@@ -436,7 +430,7 @@ func (p *page) choose(name string) tea.Cmd {
 	})
 }
 
-// Turns the making of videos on or off
+// makeVideos toggles video generation on or off.
 func (p *page) makeVideos(on bool) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*generatev1.ChooseResponse, error) {
@@ -446,7 +440,7 @@ func (p *page) makeVideos(on bool) tea.Cmd {
 	})
 }
 
-// Tells the screens that follow the area settings their new values, for the profile in use
+// changed notifies listening screens when active profile provider or video settings change.
 func (p *page) changed() tea.Cmd {
 	if p.profile != "" {
 		return nil

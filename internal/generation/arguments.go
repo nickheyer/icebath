@@ -10,15 +10,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Arguments image_generate gives every service, besides the creative controls, which no service's own argument may take
+// sharedArguments lists built-in image_generate parameters that services cannot override with custom arguments.
 var sharedArguments = []string{"prompt", "aspect_ratio", "image_url", "reference_image_urls", "upscale", "model"}
 
-// Whether image_generate gives every service an argument of the name, so no service's own argument may take it
+// Shared reports whether name is a built-in image_generate parameter or creative control.
 func Shared(name string) bool {
 	return slices.Contains(sharedArguments, name) || slices.Contains(Controls, name)
 }
 
-// Properties of the service's own arguments by name, a name image_generate gives every service left out
+// Properties returns the service's custom argument schemas by name, excluding shared image_generate parameters.
 func (t ImageTakes) Properties() map[string]map[string]any {
 	properties, _ := t.Arguments["properties"].(map[string]any)
 	out := map[string]map[string]any{}
@@ -30,9 +30,8 @@ func (t ImageTakes) Properties() map[string]map[string]any {
 	return out
 }
 
-// The service's own arguments a call hands it: the values the user set on its page, the call's own over them, each checked against the
-// schema the service declares before it is asked. Refused in words when the call gives one it does not declare, when its schema can't be
-// read, or when a value does not fit. nil when it declares none and the call gives none
+// Checked validates and merges the service's default argument values with given overrides against the declared JSON schema.
+// It returns a Refusal if any argument is undeclared, the schema is invalid, or a value fails validation.
 func (t ImageTakes) Checked(service string, given map[string]any) (map[string]any, error) {
 	properties := t.Properties()
 	var unknown []string
@@ -44,16 +43,16 @@ func (t ImageTakes) Checked(service string, given map[string]any) (map[string]an
 	slices.Sort(unknown)
 	switch {
 	case len(unknown) > 0 && len(properties) == 0:
-		return nil, &Refusal{Text: service + " has no custom arguments, so " + strs.And(unknown) + " can't be passed."}
+		return nil, &Refusal{Text: service + " has no custom arguments, so " + strs.And(unknown) + " cannot be passed."}
 	case len(unknown) > 0:
-		return nil, &Refusal{Text: service + " takes no argument " + strs.And(unknown) + ". Its own arguments are " +
+		return nil, &Refusal{Text: service + " does not accept " + strs.And(unknown) + ". Supported custom arguments: " +
 			strs.And(slices.Sorted(maps.Keys(properties))) + "."}
 	case len(properties) == 0:
 		return nil, nil
 	}
 	if err := schema.Check(t.Arguments); err != nil {
-		return nil, &Refusal{Text: "The arguments " + service + " declares can't be read (" + strings.TrimSuffix(err.Error(), ".") +
-			"), so none of them can be passed."}
+		return nil, &Refusal{Text: "The argument schema for " + service + " is invalid (" + strings.TrimSuffix(err.Error(), ".") +
+			"), so custom arguments cannot be passed."}
 	}
 	out := map[string]any{}
 	for name, value := range t.Defaults {
@@ -63,7 +62,7 @@ func (t ImageTakes) Checked(service string, given map[string]any) (map[string]an
 	}
 	maps.Copy(out, given)
 	if misfit := schema.Misfit(t.Arguments, out); misfit != "" {
-		return nil, &Refusal{Text: "The arguments for " + service + " do not fit what it takes: " + misfit + "."}
+		return nil, &Refusal{Text: "Invalid arguments for " + service + ": " + misfit + "."}
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -71,8 +70,8 @@ func (t ImageTakes) Checked(service string, given map[string]any) (map[string]an
 	return out, nil
 }
 
-// Factor an upscale enlarges a picture by: the one a call asks when the service takes it, otherwise the first it takes. Refused in words
-// when the service upscales nothing or takes no such factor
+// Factor returns the requested upscale factor if supported by the service, or the default factor when asked is 0.
+// It returns a Refusal if the service does not support upscaling or rejects the requested factor.
 func (t ImageTakes) Factor(service string, asked int) (int, error) {
 	factors := make([]string, len(t.Factors))
 	for i, factor := range t.Factors {
@@ -80,11 +79,11 @@ func (t ImageTakes) Factor(service string, asked int) (int, error) {
 	}
 	switch {
 	case len(t.Factors) == 0:
-		return 0, &Refusal{Text: service + " does not upscale pictures."}
+		return 0, &Refusal{Text: service + " does not support image upscaling."}
 	case asked == 0:
 		return t.Factors[0], nil
 	case !slices.Contains(t.Factors, asked):
-		return 0, &Refusal{Text: service + " enlarges pictures " + strs.Or(factors) + " times, not " + strconv.Itoa(asked) + "."}
+		return 0, &Refusal{Text: service + " supports upscale factors " + strs.Or(factors) + ", not " + strconv.Itoa(asked) + "."}
 	}
 	return asked, nil
 }

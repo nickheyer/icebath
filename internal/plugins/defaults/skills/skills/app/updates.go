@@ -15,38 +15,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Labels for a hub skill's update status against its source
+// Display labels for hub update check statuses
 var checkWords = map[string]string{"up_to_date": "Up to date", "update_available": "Update available", "unavailable": "Can't be checked",
 	"orphaned": "Folder missing", "invalid_install": "Install is broken"}
 
-// Detail text for an install record with no matching skill, keyed by the record's status
+// Detail descriptions for orphaned or broken install records, keyed by status
 var leftWords = map[string]string{
-	"orphaned":        "Its folder is missing, so only its install record is left.",
-	"invalid_install": "Its install record points outside your skills folder, so removing the record leaves its files untouched.",
+	"orphaned":        "Skill folder is missing; only the install record remains.",
+	"invalid_install": "Install record points outside the skills directory; removing the record leaves files untouched.",
 }
 
-// Question text shown before removing an install record with no matching skill, keyed by the record's status. A status missing here
-// means the record can't be removed
+// Confirmation details for removing orphaned install records; omitted statuses cannot be removed.
 var forgetWords = map[string]string{
-	"orphaned":        "Its folder is gone already.",
-	"invalid_install": "Its files stay untouched.",
+	"orphaned":        "Its folder is already missing.",
+	"invalid_install": "Its files will remain untouched.",
 }
 
-// Opens the skills you installed from the hub, each with its update status once that is checked, enter opening its page. Then the install
-// records with no matching skill, each removed with enter after a question. Then updating them all, over your changes or not, and scanning
-// them again
+// updates opens the Updates subpage to check hub skill versions, clean orphaned records, and run updates or audits.
 func (s *screen) updates() tea.Cmd {
 	t := s.kit.Env.Theme
 	var (
-		// Every hub install record as last checked, and each record keyed by its skill name
+		// Latest update check records and lookup map by skill name
 		records  []*skillsv1.UpdateCheck
 		recordOf map[string]*skillsv1.UpdateCheck
 		loaded   bool
 		list     *cards.List
-		// Checks asked for and checks shown. Only the latest check asked for is shown
+		// Request/response counters so stale check responses are ignored
 		asked, answers int
 	)
-	// Install records with no matching skill among the skills shown, like a record left after its folder was deleted
+	// Returns install records for skills missing from the current listing.
 	left := func(shown []*skillsv1.Skill) []*skillsv1.UpdateCheck {
 		have := make(map[string]bool, len(shown))
 		for _, skill := range shown {
@@ -60,8 +57,7 @@ func (s *screen) updates() tea.Cmd {
 		}
 		return out
 	}
-	// Update status of the skills, checked again each time the page gets focus after an update ran, since an update may have run from a
-	// skill page opened here
+	// Re-check update status on focus whenever an update ran from a child skill page.
 	seen := s.updated
 	check := func() tea.Cmd {
 		seen = s.updated
@@ -74,7 +70,7 @@ func (s *screen) updates() tea.Cmd {
 				if mine != asked {
 					return nil
 				}
-				// A note shown since, like an update result, stays on screen
+				// Keep active non-busy status notes visible.
 				if s.hub.Waiting() {
 					s.hub.Quiet()
 				}
@@ -93,23 +89,22 @@ func (s *screen) updates() tea.Cmd {
 			}
 		})
 	}
-	// An update leaves the skills other than they were checked, so they are read and checked again
+	// Reload skills and re-check update status after an update completes.
 	again := func() tea.Cmd {
 		loaded = false
 		return tea.Batch(s.reload(), check())
 	}
 	acts := []*act{
-		{title: "Update every skill", about: "Gets the newest version of each skill, except the skills you changed.", verb: "update",
+		{title: "Update every skill", about: "Updates all hub skills except those with local edits.", verb: "update",
 			run: func(*cards.List) tea.Cmd { return s.update("", false, again) }},
-		{title: "Update over your changes", about: "Gets the newest version of each skill, replacing changes you made.", verb: "update",
+		{title: "Update over your changes", about: "Updates all hub skills, overwriting local edits.", verb: "update",
 			run: func(*cards.List) tea.Cmd { return s.update("", true, again) }},
-		{title: "Scan", about: "Looks for danger in each of these skills again, their Python code too.", verb: "scan",
+		{title: "Scan", about: "Re-runs security and deep Python scans on all hub skills.", verb: "scan",
 			run: func(*cards.List) tea.Cmd { return s.audit("") }},
 	}
 	var shown []*skillsv1.Skill
 	var gone []*skillsv1.UpdateCheck
-	// Cells as last made and the inputs they were made from: the skills reading, the checks shown, whether the latest check asked for was
-	// shown, and the theme
+	// Cached row cells and their invalidation key.
 	var made struct {
 		ok           bool
 		gen, answers int
@@ -152,7 +147,7 @@ func (s *screen) updates() tea.Cmd {
 		Intro:   func() []string { return []string{"The skills you installed from the skill hub."} },
 		Columns: configapp.Columns,
 		Rows:    fill,
-		// Until both your skills and their update status are read, the list shows the loading spinner in place of its empty text
+		// Keep the loading indicator active until both local skills and update checks finish.
 		Empty: func() string { return tui.Waiting(loaded && s.loaded, s.err, "No hub skills yet.") },
 		Detail: func(i int) []string {
 			switch {
@@ -161,7 +156,7 @@ func (s *screen) updates() tea.Cmd {
 			case i < len(shown):
 				return []string{described(shown[i].GetDescription())}
 			case i < len(shown)+len(gone):
-				return []string{cmp.Or(leftWords[gone[i-len(shown)].GetStatus()], "Its skill is no longer among your skills.")}
+				return []string{cmp.Or(leftWords[gone[i-len(shown)].GetStatus()], "This skill is no longer installed.")}
 			}
 			return []string{acts[i-len(shown)-len(gone)].about}
 		},
@@ -226,10 +221,10 @@ func (s *screen) updates() tea.Cmd {
 	return tea.Batch(s.hub.Push(list), check())
 }
 
-// Skills installed from the hub, as last read, which the caller only reads
+// Returns cached hub-installed skills (read-only).
 func (s *screen) hubSkills() []*skillsv1.Skill { return s.fromHub }
 
-// A hub skill's update status in words, coloured by what it means
+// Styles a hub skill update status string.
 func (s *screen) checkState(status string) string {
 	t := s.kit.Env.Theme
 	said := cmp.Or(checkWords[status], "Can't be checked")
@@ -244,12 +239,12 @@ func (s *screen) checkState(status string) string {
 	return render.Bad(said, t)
 }
 
-// forgetting is the question asked before the install record of the skill with the name goes, saying what happens to its files
+// forgetting builds the confirmation prompt before removing an orphaned install record.
 func forgetting(name, files string) cards.Question {
 	return cards.Question{Text: "Remove the install record for " + plain(name) + "? " + files, Verb: "Remove"}
 }
 
-// Removes a hub install record with no matching skill, after a question that says what happens to its files, then runs then
+// Prompts to remove an orphaned install record and runs then on success.
 func (s *screen) forget(l *cards.List, name, files string, then func() tea.Cmd) tea.Cmd {
 	l.Confirm(forgetting(name, files), func() tea.Cmd {
 		s.hub.Busy("Removing the install record for " + plain(name) + "...")
@@ -260,7 +255,7 @@ func (s *screen) forget(l *cards.List, name, files string, then func() tea.Cmd) 
 			if !response.GetOk() {
 				return s.hub.Fail(response.GetMessage())
 			}
-			// The follow-up runs first and sets its busy note, so the done note set after it is the note left showing once the work ends
+			// Trigger follow-up reload first so the completion toast applied afterwards stays visible.
 			next := then()
 			return tea.Batch(next, s.hub.Done("Removed the install record for "+name+"."))
 		})

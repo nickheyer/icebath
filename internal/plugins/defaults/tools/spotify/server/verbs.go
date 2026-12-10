@@ -17,24 +17,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Word of the slash command the verbs are typed after
+// Slash command name for Spotify control
 const Command = "spotify"
 
-// The words of /spotify as sessions, the screen and the Connect service run them, answered in text a user reads
+// Dispatches /spotify commands for sessions, the UI, and the RPC service
 type Verbs struct {
 	config   *config.Config
 	accounts *account.Accounts
 }
 
-// Who runs words of /spotify: the profile whose account they act on, and whether a chat app limits the user who typed them to some of its
-// commands, who then runs only the verbs that read. Playback and the sign-in are the account owner's
+// Caller context for a /spotify command; Limited restricts callers to read-only verbs
 type From struct {
 	Profile string
 	Limited bool
 }
 
-// What /spotify help answers
-const guide = "**/spotify** — control Spotify playback.\n" +
+// Help text for /spotify
+const guide = "**/spotify**: control Spotify playback.\n" +
 	"\n" +
 	"  `status`                 Show sign-in and playback status\n" +
 	"  `playing`                Show the current track and device\n" +
@@ -56,19 +55,19 @@ const guide = "**/spotify** — control Spotify playback.\n" +
 	"\n" +
 	"Playback requires Spotify Premium and Spotify open on a phone, computer or speaker."
 
-// A verb of /spotify: its name and the names it also answers to, what it takes, and what it does
+// Defines a /spotify subcommand
 type verb struct {
 	name    string
 	aliases []string
 	usage   string
-	// Options that stand alone and that take a value, separated by spaces
+	// Space-separated boolean flags and value options
 	flags, values string
-	// It only reads, so a person a chat app limits runs it too
+	// Allows restricted chat callers to run this subcommand
 	reads bool
 	run   func(c *call) (string, error)
 }
 
-// One run of a verb: the context, who runs it, the settings of their profile, and what they gave
+// Parsed invocation state for a /spotify subcommand
 type call struct {
 	ctx  context.Context
 	from From
@@ -76,7 +75,7 @@ type call struct {
 	slash.Given
 }
 
-// Every verb of /spotify, in the order help lists them
+// Returns the ordered list of /spotify subcommands
 func (v *Verbs) verbs() []verb {
 	return []verb{
 		{name: "status", usage: "status", reads: true, run: v.status},
@@ -104,7 +103,7 @@ func (v *Verbs) verbs() []verb {
 	}
 }
 
-// The verb of the name or one of its other names
+// Finds a subcommand by name or alias
 func (v *Verbs) find(name string) (verb, bool) {
 	for _, found := range v.verbs() {
 		if found.name == name || slices.Contains(found.aliases, name) {
@@ -114,19 +113,19 @@ func (v *Verbs) find(name string) (verb, bool) {
 	return verb{}, false
 }
 
-// What help answers: every verb, or what one takes
+// Returns usage help for a subcommand or the full command list
 func (v *Verbs) help(words []string) (string, error) {
 	if len(words) == 0 {
 		return guide, nil
 	}
 	found, ok := v.find(strings.ToLower(words[0]))
 	if !ok {
-		return "", fmt.Errorf("/spotify has no verb %s. /spotify help lists them.", strs.Typed(words[0]))
+		return "", fmt.Errorf("Unknown /spotify command %s. Run /spotify help for available commands.", strs.Typed(words[0]))
 	}
 	return "/spotify " + found.usage, nil
 }
 
-// Runs the line for who typed it: status when it is empty. What it answered, or an error the user reads
+// Parses and executes a /spotify command line, defaulting to status when empty
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {
@@ -145,7 +144,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	}
 	found, ok := v.find(name)
 	if !ok {
-		return "", fmt.Errorf("/spotify has no verb %s. /spotify help lists them.", strs.Typed(words[0].Text))
+		return "", fmt.Errorf("Unknown /spotify command %s. Run /spotify help for available commands.", strs.Typed(words[0].Text))
 	}
 	if from.Limited && !found.reads {
 		return "", errors.New("You may only read here: /spotify " + found.name + " changes this profile's Spotify account, which only its owner can do.")
@@ -160,7 +159,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	return found.run(&call{ctx: ctx, from: from, cfg: cfg, Given: given})
 }
 
-// Whether the profile is signed in, as whom and with what, then what plays
+// Reports sign-in state, missing permissions, and current playback
 func (v *Verbs) status(c *call) (string, error) {
 	signin, found, err := v.accounts.Kept(c.cfg)
 	if err != nil {
@@ -170,14 +169,14 @@ func (v *Verbs) status(c *call) (string, error) {
 		if why := account.Unready(c.cfg); why != "" {
 			return "This profile is not signed in to Spotify. " + why, nil
 		}
-		return "This profile is not signed in to Spotify. /spotify signin signs it in.", nil
+		return "This profile is not signed in to Spotify. Run /spotify signin to sign in.", nil
 	}
 	if signin.Refused != "" {
-		return "Spotify stopped accepting this profile's sign-in: " + strs.Full(signin.Refused) + " /spotify signin signs it in again.", nil
+		return "Spotify rejected this profile's sign-in: " + strs.Full(signin.Refused) + " Run /spotify signin to sign in again.", nil
 	}
 	lines := []string{"Signed in to Spotify as " + cmp.Or(signin.Who(), "an unnamed account") + "."}
 	if missing := account.Missing(signin); len(missing) > 0 {
-		lines = append(lines, "The sign-in lacks permissions the tools use: "+strings.Join(missing, ", ")+". /spotify signin asks for them.")
+		lines = append(lines, "Missing required permissions: "+strings.Join(missing, ", ")+". Run /spotify signin to grant them.")
 	}
 	playing, err := v.playing(c)
 	if err != nil {
@@ -186,7 +185,7 @@ func (v *Verbs) status(c *call) (string, error) {
 	return strings.Join(append(lines, playing), "\n"), nil
 }
 
-// What plays, from where, on which device, as a user reads it
+// Returns the current playback summary
 func (v *Verbs) playing(c *call) (string, error) {
 	player, err := v.accounts.Player(c.ctx, c.cfg)
 	if err != nil {
@@ -195,10 +194,10 @@ func (v *Verbs) playing(c *call) (string, error) {
 	return nowPlaying(player), nil
 }
 
-// What a player says, in a sentence or two
+// Formats player state as a user-facing summary
 func nowPlaying(player account.Player) string {
 	if !player.Active || player.Item == nil {
-		return "Nothing plays now. Open Spotify on a phone, computer or speaker to play from there."
+		return "Nothing is playing. Open Spotify on a phone, computer, or speaker to play."
 	}
 	state := "Playing"
 	if !player.Playing {
@@ -231,7 +230,7 @@ func nowPlaying(player account.Player) string {
 	return line
 }
 
-// What a context is, in a word: album, playlist, artist or show
+// Extracts the context kind (album, playlist, artist, show) from a Spotify URI
 func kindOf(from *account.Named) string {
 	if from != nil {
 		if fields := strings.Split(from.URI, ":"); len(fields) >= 3 {
@@ -241,7 +240,7 @@ func kindOf(from *account.Named) string {
 	return "list"
 }
 
-// Milliseconds as minutes and seconds, such as 3:07
+// Formats milliseconds as m:ss or h:mm:ss
 func clock(ms int) string {
 	seconds := max(ms, 0) / 1000
 	if seconds >= 3600 {
@@ -250,19 +249,18 @@ func clock(ms int) string {
 	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
-// Runs a control of playback with the words given and the device named
+// Wraps a playback control verb for slash command invocation
 func (v *Verbs) control(verb string) func(c *call) (string, error) {
 	return func(c *call) (string, error) {
 		return v.Control(c.ctx, c.cfg, verb, c.Rest(0), c.Value("device"))
 	}
 }
 
-// Changes what plays on the account of the profile: the verb with what it takes, on the device named by its name or id, the active one when
-// empty. What was done, a sentence
+// Executes a playback control action on device (or the active device when empty)
 func (v *Verbs) Control(ctx context.Context, cfg *config.Config, verb, value, device string) (string, error) {
 	value = strings.TrimSpace(value)
 	id := ""
-	// The device named, as the account lists it
+	// Resolved target device when a device name or ID is provided
 	var named account.Device
 	if device = strings.TrimSpace(device); device != "" {
 		found, err := v.device(ctx, cfg, device)
@@ -356,7 +354,7 @@ func (v *Verbs) Control(ctx context.Context, cfg *config.Config, verb, value, de
 		return v.seek(ctx, cfg, value, id)
 	case "transfer":
 		if id == "" {
-			return "", errors.New("Give the target device for playback. /spotify devices lists them.")
+			return "", errors.New("Give the target device for playback. Run /spotify devices to list them.")
 		}
 		play := strings.EqualFold(value, "play")
 		if _, err := a.Transfer(ctx, cfg, id, play); err != nil {
@@ -364,10 +362,10 @@ func (v *Verbs) Control(ctx context.Context, cfg *config.Config, verb, value, de
 		}
 		return "Playback moved to " + device + ".", nil
 	}
-	return "", fmt.Errorf("Spotify has no control %s. It has play, pause, toggle, next, previous, volume, shuffle, repeat, seek and transfer.", verb)
+	return "", fmt.Errorf("Unsupported Spotify control %s. Valid controls: play, pause, toggle, next, previous, volume, shuffle, repeat, seek, transfer.", verb)
 }
 
-// Says what plays after a skip, which takes Spotify a moment to settle. The words alone when it can't be read
+// Waits briefly after skipping and appends the newly active track if available
 func (v *Verbs) after(ctx context.Context, cfg *config.Config, said string) string {
 	timer := time.NewTimer(400 * time.Millisecond)
 	defer timer.Stop()
@@ -383,7 +381,7 @@ func (v *Verbs) after(ctx context.Context, cfg *config.Config, said string) stri
 	return said + " Now: " + player.Item.Line() + "."
 }
 
-// Says the volume, or sets it to a number or by a step up or down from what it is: of the device named, otherwise of the one playing
+// Gets or sets device volume from an absolute percentage or relative +/- step
 func (v *Verbs) volume(ctx context.Context, cfg *config.Config, value string, named account.Device, on string) (string, error) {
 	value = strings.TrimSuffix(strings.TrimSpace(value), "%")
 	if value == "" || strings.HasPrefix(value, "+") || strings.HasPrefix(value, "-") {
@@ -395,45 +393,45 @@ func (v *Verbs) volume(ctx context.Context, cfg *config.Config, value string, na
 			}
 			device = player.Device
 		}
-		where := cmp.Or(device.Name, "the device playing")
+		where := cmp.Or(device.Name, "the active device")
 		if device.Volume == nil {
 			if value == "" {
-				return "", errors.New(strs.Capital(where) + " does not say its volume.")
+				return "", errors.New(strs.Capital(where) + " does not report volume.")
 			}
-			return "", errors.New(strs.Capital(where) + " does not say its volume, so it can't be changed by a step.")
+			return "", errors.New(strs.Capital(where) + " does not report volume, so it cannot be adjusted relatively.")
 		}
 		if value == "" {
-			return "The volume is " + strconv.Itoa(*device.Volume) + "% on " + where + ".", nil
+			return "Volume is " + strconv.Itoa(*device.Volume) + "% on " + where + ".", nil
 		}
 		step, err := strconv.Atoi(value)
 		if err != nil {
-			return "", errors.New("The volume takes a number from 0 to 100, or a step such as +10 or -10.")
+			return "", errors.New("Volume takes a number from 0 to 100, or a relative step such as +10 or -10.")
 		}
 		value = strconv.Itoa(*device.Volume + step)
 	}
 	percent, err := strconv.Atoi(value)
 	if err != nil {
-		return "", errors.New("The volume takes a number from 0 to 100, or a step such as +10 or -10.")
+		return "", errors.New("Volume takes a number from 0 to 100, or a relative step such as +10 or -10.")
 	}
 	percent = min(max(percent, 0), 100)
 	if _, err := v.accounts.Volume(ctx, cfg, percent, named.ID); err != nil {
 		return "", err
 	}
-	return "The volume is " + strconv.Itoa(percent) + "%" + on + ".", nil
+	return "Volume is " + strconv.Itoa(percent) + "%" + on + ".", nil
 }
 
-// Goes to a time of what plays: minutes and seconds, seconds, or a step of seconds forward or back
+// Seeks to an absolute m:ss or seconds timestamp, or +/- seconds offset
 func (v *Verbs) seek(ctx context.Context, cfg *config.Config, value, id string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", errors.New("Say where to go, such as 1:30, 90, +15 or -15.")
+		return "", errors.New("Specify a target position, such as 1:30, 90, +15, or -15.")
 	}
 	step := strings.HasPrefix(value, "+") || strings.HasPrefix(value, "-")
 	seconds := 0
 	for _, part := range strings.Split(strings.TrimLeft(value, "+-"), ":") {
 		n, err := strconv.Atoi(part)
 		if err != nil || n < 0 {
-			return "", errors.New("Say where to go as minutes and seconds such as 1:30, or as seconds such as 90, +15 or -15.")
+			return "", errors.New("Specify a position as m:ss (1:30) or seconds (90, +15, -15).")
 		}
 		seconds = seconds*60 + n
 	}
@@ -453,10 +451,10 @@ func (v *Verbs) seek(ctx context.Context, cfg *config.Config, value, id string) 
 	if _, err := v.accounts.Seek(ctx, cfg, position, id); err != nil {
 		return "", err
 	}
-	return "Went to " + clock(position) + ".", nil
+	return "Sought to " + clock(position) + ".", nil
 }
 
-// Starts playback: resumed when nothing is named, otherwise what the words name or find, of the kind asked
+// Resumes playback or starts playing a URI or search result
 func (v *Verbs) start(ctx context.Context, cfg *config.Config, what, kind, id, on string) (string, error) {
 	a := v.accounts
 	if what == "" {
@@ -475,14 +473,14 @@ func (v *Verbs) start(ctx context.Context, cfg *config.Config, what, kind, id, o
 	} else {
 		kind = cmp.Or(kind, "track")
 		if !slices.Contains(account.SearchKinds, kind) || kind == "audiobook" {
-			return "", errors.New("Play finds a track, album, playlist, artist, show or episode.")
+			return "", errors.New("Play accepts track, album, playlist, artist, show, or episode.")
 		}
 		found, err := a.Search(ctx, cfg, what, []string{kind}, 1)
 		if err != nil {
 			return "", err
 		}
 		if len(found) == 0 {
-			return "", fmt.Errorf("Spotify did not find a %s for %s.", kind, what)
+			return "", fmt.Errorf("Spotify could not find any %s matching %s.", kind, what)
 		}
 		uri, title = found[0].URI, found[0].Line()
 	}
@@ -511,7 +509,7 @@ func (v *Verbs) play(c *call) (string, error) {
 	return v.start(c.ctx, c.cfg, c.Rest(0), strings.ToLower(c.Value("type")), id, on)
 }
 
-// The device of the account a name or id names: by its id, its name in any case, the start of its name, or a part of it
+// Resolves a device by exact ID, exact name, prefix, or substring match
 func (v *Verbs) device(ctx context.Context, cfg *config.Config, name string) (account.Device, error) {
 	devices, err := v.accounts.Devices(ctx, cfg)
 	if err != nil {
@@ -529,35 +527,35 @@ func (v *Verbs) device(ctx context.Context, cfg *config.Config, name string) (ac
 		}
 	}
 	if len(devices) == 0 {
-		return account.Device{}, errors.New("Spotify does not see any devices for the account. Open Spotify on a phone, computer or speaker first.")
+		return account.Device{}, errors.New("Spotify does not see any devices for this account. Open Spotify on a phone, computer, or speaker first.")
 	}
 	var names []string
 	for _, d := range devices {
 		names = append(names, d.Name)
 	}
-	return account.Device{}, fmt.Errorf("The account has no device called %s. It has %s.", name, strs.And(names))
+	return account.Device{}, fmt.Errorf("No device named %s found. Available devices: %s.", name, strs.And(names))
 }
 
-// The devices, each with its kind, whether it plays, and its volume
+// Lists available Spotify Connect devices with type, active status, and volume
 func (v *Verbs) devices(c *call) (string, error) {
 	devices, err := v.accounts.Devices(c.ctx, c.cfg)
 	if err != nil {
 		return "", err
 	}
 	if len(devices) == 0 {
-		return "Spotify does not see any devices for the account. Open Spotify on a phone, computer or speaker.", nil
+		return "Spotify does not see any devices for this account. Open Spotify on a phone, computer, or speaker.", nil
 	}
 	lines := []string{"Account devices:"}
 	for _, d := range devices {
 		line := "  " + d.Name + ", " + strings.ToLower(d.Type)
 		if d.Active {
-			line += ", playing here"
+			line += ", active"
 		}
 		if d.Volume != nil {
 			line += ", volume " + strconv.Itoa(*d.Volume) + "%"
 		}
 		if d.Restricted {
-			line += ", can't be controlled"
+			line += ", restricted"
 		}
 		lines = append(lines, line)
 	}
@@ -567,7 +565,7 @@ func (v *Verbs) devices(c *call) (string, error) {
 func (v *Verbs) transfer(c *call) (string, error) {
 	name := c.Rest(0)
 	if name == "" {
-		return "", c.Wrong("Give the target device for playback. /spotify devices lists them.")
+		return "", c.Wrong("Give the target device for playback. Run /spotify devices to list them.")
 	}
 	value := ""
 	if c.Has("play") {
@@ -576,7 +574,7 @@ func (v *Verbs) transfer(c *call) (string, error) {
 	return v.Control(c.ctx, c.cfg, "transfer", value, name)
 }
 
-// What plays next, or adds a track or an episode to it by its URI, address or name
+// Displays the playback queue or enqueues a track or episode by URI, URL, or search query
 func (v *Verbs) queue(c *call) (string, error) {
 	if len(c.Words) > 0 && strings.EqualFold(c.Words[0], "add") {
 		if c.from.Limited {
@@ -584,7 +582,7 @@ func (v *Verbs) queue(c *call) (string, error) {
 		}
 		what := c.Rest(1)
 		if what == "" {
-			return "", c.Wrong("Say what to add, by its URI, address or name.")
+			return "", c.Wrong("Specify a track or episode by URI, URL, or name.")
 		}
 		uri, title := "", ""
 		if account.Reference(what) {
@@ -599,7 +597,7 @@ func (v *Verbs) queue(c *call) (string, error) {
 				return "", err
 			}
 			if len(found) == 0 {
-				return "", fmt.Errorf("Spotify did not find a track for %s.", what)
+				return "", fmt.Errorf("Spotify could not find any track matching %s.", what)
 			}
 			uri, title = found[0].URI, found[0].Line()
 		}
@@ -613,7 +611,7 @@ func (v *Verbs) queue(c *call) (string, error) {
 		return "", err
 	}
 	if current == nil && len(queued) == 0 {
-		return "Nothing plays and nothing is queued.", nil
+		return "Nothing is playing and the queue is empty.", nil
 	}
 	var lines []string
 	if current != nil {
@@ -628,7 +626,7 @@ func (v *Verbs) queue(c *call) (string, error) {
 func (v *Verbs) search(c *call) (string, error) {
 	words := c.Rest(0)
 	if words == "" {
-		return "", c.Wrong("Say what to look for.")
+		return "", c.Wrong("Specify a search query.")
 	}
 	kinds := []string{"track"}
 	if kind := strings.ToLower(c.Value("type")); kind != "" {
@@ -650,7 +648,7 @@ func (v *Verbs) search(c *call) (string, error) {
 		return "", err
 	}
 	if len(found) == 0 {
-		return "Spotify found nothing for " + words + ".", nil
+		return "Spotify did not find any results for " + words + ".", nil
 	}
 	lines := []string{"Found on Spotify:"}
 	for i, item := range found {
@@ -659,14 +657,14 @@ func (v *Verbs) search(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// The number the verb was given, the default when none
+// Parses an optional positive integer argument, falling back to def
 func (c *call) count(def int) (int, error) {
 	if len(c.Words) == 0 {
 		return def, nil
 	}
 	n, err := strconv.Atoi(c.Words[0])
 	if err != nil || n < 1 {
-		return 0, c.Wrong("Give a number of items, such as 10.")
+		return 0, c.Wrong("Provide a positive item count, such as 10.")
 	}
 	return n, nil
 }
@@ -681,9 +679,9 @@ func (v *Verbs) recent(c *call) (string, error) {
 		return "", err
 	}
 	if len(played) == 0 {
-		return "Nothing played lately.", nil
+		return "No recently played tracks.", nil
 	}
-	lines := []string{"Played lately:"}
+	lines := []string{"Recently played:"}
 	for _, p := range played {
 		lines = append(lines, "  "+p.At.Local().Format("Jan 2 15:04")+"  "+p.Item.Line())
 	}
@@ -700,7 +698,7 @@ func (v *Verbs) playlists(c *call) (string, error) {
 		return "", err
 	}
 	if len(playlists) == 0 {
-		return "The account has no playlists.", nil
+		return "No playlists found on this account.", nil
 	}
 	lines := []string{"Account playlists:"}
 	for _, p := range playlists {
@@ -709,12 +707,12 @@ func (v *Verbs) playlists(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Starts a sign-in and says the link to open, or hands the sign-in running the address the browser ended on and says how it ended
+// Starts a browser sign-in flow or submits a pasted redirect URL to finish an active sign-in
 func (v *Verbs) signin(c *call) (string, error) {
 	if pasted := c.Rest(0); pasted != "" {
 		s, ok := v.accounts.Signing(c.cfg.Profile(), "")
 		if !ok {
-			return "", errors.New("No Spotify sign-in is waiting for an address. Start a sign-in with /spotify signin.")
+			return "", errors.New("No Spotify sign-in is waiting for a redirect URL. Start a sign-in with /spotify signin.")
 		}
 		if err := s.Deliver(pasted); err != nil {
 			return "", err
@@ -734,9 +732,9 @@ func (v *Verbs) signin(c *call) (string, error) {
 	if err != nil {
 		return "", errors.New(account.Said(err))
 	}
-	return "Open this link to sign in to Spotify and allow icebath:\n" + s.Link + "\n\n" +
-		"Spotify then sends your browser to " + s.Redirect + ". If icebath runs on another computer than your browser, that page does " +
-		"not load: copy the full address from your browser and send /spotify signin followed by it. The sign-in waits " +
+	return "Open this link to sign in to Spotify and authorize icebath:\n" + s.Link + "\n\n" +
+		"Spotify will redirect your browser to " + s.Redirect + ". If icebath is on another machine, that page won't load, so " +
+		"copy the full URL from your browser and run /spotify signin followed by it. Timeout: " +
 		strs.Span(c.cfg.GetDuration(spotifyconfig.SigninTimeout)) + ".", nil
 }
 

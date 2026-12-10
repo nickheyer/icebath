@@ -1,6 +1,5 @@
-// Package app is the Trajectories screen. It lists the trajectory files that the profile keeps with their sizes, turns saving every session
-// as a trajectory on and off, sends a file to the user's Hugging Face dataset, and compresses a file or a folder to the token budget. It
-// follows each compression with its metrics and can stop, continue and forget it
+// Package app implements the Trajectories screen for listing trajectory files, toggling session saving,
+// uploading datasets to Hugging Face, and managing compression jobs.
 package app
 
 import (
@@ -32,23 +31,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the trajectories screen
+// Screen identifies the trajectories screen.
 const Screen = "trajectories"
 
 const trajectoriesContext = "trajectories"
 
-// How often the files and the compressions are read again while the screen is shown
+// Polling interval for refreshing files and compression jobs while the screen is visible.
 const refresh = 2 * time.Second
 
-// argCompress is the screen argument that opens the compress form over the list
+// argCompress opens the compression form immediately on screen entry.
 const argCompress = "compress"
 
 var trajectoryKeys = []keys.Action{
-	{ID: "trajectories.save", Context: trajectoriesContext, Label: "save", Doc: "Save every session as a trajectory, or stop",
+	{ID: "trajectories.save", Context: trajectoriesContext, Label: "save", Doc: "Toggle saving every session as a trajectory",
 		Default: []string{"s"}},
 	{ID: "trajectories.upload", Context: trajectoriesContext, Label: "upload",
-		Doc: "Send the selected file to your Hugging Face dataset of trajectories", Default: []string{"u"}},
-	{ID: "trajectories.stop", Context: trajectoriesContext, Label: "stop", Doc: "Stop or resume the selected compression",
+		Doc: "Upload the selected file to your Hugging Face trajectory dataset", Default: []string{"u"}},
+	{ID: "trajectories.stop", Context: trajectoriesContext, Label: "stop", Doc: "Stop or resume the selected compression job",
 		Default: []string{"x"}},
 }
 
@@ -77,7 +76,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// item is one list row: a trajectory file or a compression
+// item represents a row in the list: either a trajectory file or a compression job.
 type item struct {
 	file *trajectoriesv1.File
 	job  *trajectoriesv1.Job
@@ -89,16 +88,16 @@ type page struct {
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// files and jobs are the files and the compressions from the last read
+	// Latest fetched files and jobs.
 	files  *trajectoriesv1.FilesResponse
 	jobs   *trajectoriesv1.JobsResponse
 	items  []item
 	loaded bool
 	err    error
-	// asked numbers each read request, heard is the number for the last read applied, and gen counts the reads that changed the list
+	// Request sequence numbers (asked, heard) and list change counter (gen).
 	asked, heard, gen int
 	watching          bool
-	// reading is the number of the busy note that shows while the user waits for a read, and zero while no one waits
+	// Active busy indicator ID, or 0 when idle.
 	reading int
 }
 
@@ -194,12 +193,12 @@ func (p *page) open(argument string) tea.Cmd {
 					return nil
 				}
 				id := p.items[i].job.GetId()
-				l.Confirm(cards.Question{Text: "Forget the compression " + id + "? Its output files are kept.", Verb: "Forget"},
+				l.Confirm(cards.Question{Text: "Forget compression " + id + "? Its output files will remain.", Verb: "Forget"},
 					func() tea.Cmd { return p.forget(id) })
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.reading = p.hub.Busy("Reading the trajectories...")
+				p.reading = p.hub.Busy("Loading trajectories...")
 				return p.load(nil)
 			},
 		},
@@ -207,7 +206,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.reading = p.hub.Busy("Reading the trajectories...")
+	p.reading = p.hub.Busy("Loading trajectories...")
 	var then func() tea.Cmd
 	if argument == argCompress {
 		then = func() tea.Cmd { return p.compress("") }
@@ -223,17 +222,17 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// stateWords returns the user-facing label for a compression state, in a color that matches the state
+// stateWords returns the styled status label for a compression job state.
 func stateWords(state string, t theme.Theme) string {
 	switch state {
 	case "running":
-		return render.Cool(t.Glyphs.Live+" Going on", t)
+		return render.Cool(t.Glyphs.Live+" Running", t)
 	case "done":
 		return render.Good(t.Glyphs.Done+" Done", t)
 	case "stopped":
 		return render.Dim(t.Glyphs.Hollow+" Stopped", t)
 	case "cut":
-		return render.Warm(t.Glyphs.Warn+" Cut short", t)
+		return render.Warm(t.Glyphs.Warn+" Interrupted", t)
 	case "failed":
 		return render.Bad(t.Glyphs.Fail+" Failed", t)
 	}
@@ -248,12 +247,12 @@ func (p *page) cells(it item) []string {
 	j := it.job
 	progress := fmt.Sprintf("%d of %d", j.GetDone(), j.GetTotal())
 	if j.GetOptions().GetDry() {
-		progress += ", planned only"
+		progress += ", dry run"
 	}
 	return []string{shortPath(j.GetOptions().GetInput()), render.Dim(progress, t), stateWords(j.GetState(), t)}
 }
 
-// Last two parts of a path, which tell a file apart in a row
+// shortPath returns the last two path segments for compact row display.
 func shortPath(path string) string {
 	parts := strings.Split(strings.ReplaceAll(path, "\\", "/"), "/")
 	if len(parts) > 2 {
@@ -262,7 +261,7 @@ func shortPath(path string) string {
 	return strings.Join(parts, "/")
 }
 
-// detail returns the line under the list about a compression that stopped early: why. Every other fact is laid out by itemFacts.
+// detail returns the failure or stop reason for a compression job.
 func (p *page) detail(it item) []string {
 	if j := it.job; j != nil && j.GetReason() != "" {
 		return []string{render.Warm(strs.Full(j.GetReason()), p.kit.Env.Theme)}
@@ -270,11 +269,10 @@ func (p *page) detail(it item) []string {
 	return nil
 }
 
-// itemFacts returns a row's labeled values: a file's path, change time and upload name, or a compression's start, input, output and
-// counts.
+// itemFacts returns metadata key-value pairs for the selected file or compression job.
 func itemFacts(it item) []render.Fact {
 	if f := it.file; f != nil {
-		return []render.Fact{{Label: "Path", Value: f.GetPath()}, {Label: "Changed", Value: strs.Relative(timeOf(f.GetModified()))},
+		return []render.Fact{{Label: "Path", Value: f.GetPath()}, {Label: "Modified", Value: strs.Relative(timeOf(f.GetModified()))},
 			{Label: "Uploads as", Value: f.GetName()}}
 	}
 	j := it.job
@@ -282,13 +280,13 @@ func itemFacts(it item) []render.Fact {
 	if !j.GetOptions().GetDry() {
 		into = j.GetOutput()
 	}
-	return []render.Fact{{Label: "Started", Value: strs.Relative(timeOf(j.GetStarted()))}, {Label: "From", Value: j.GetOptions().GetInput()},
-		{Label: "Into", Value: into}, {Label: "Compressed", Value: strconv.Itoa(int(j.GetCompressed()))},
-		{Label: "Under the budget", Value: strconv.Itoa(int(j.GetSkipped()))}, {Label: "Failed", Value: strconv.Itoa(int(j.GetFailed()))},
+	return []render.Fact{{Label: "Started", Value: strs.Relative(timeOf(j.GetStarted()))}, {Label: "Input", Value: j.GetOptions().GetInput()},
+		{Label: "Output", Value: into}, {Label: "Compressed", Value: strconv.Itoa(int(j.GetCompressed()))},
+		{Label: "Under budget", Value: strconv.Itoa(int(j.GetSkipped()))}, {Label: "Failed", Value: strconv.Itoa(int(j.GetFailed()))},
 		{Label: "Summaries", Value: strconv.Itoa(int(j.GetSummaries()))}}
 }
 
-// Reads the files and the compressions again, then runs then. A read that answers after one asked later is dropped
+// load reloads files and jobs, applying the latest response and invoking then afterward.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -304,7 +302,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			var cmds []tea.Cmd
 			if at > p.heard {
 				p.heard = at
-				// A failed read raises a toast when the failure is new or the user waits on the read
+				// Show a toast on new errors or when the user manually triggered a refresh.
 				if err != nil && (p.reading != 0 || p.err == nil || lang.Reason(err) != lang.Reason(p.err)) {
 					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
@@ -356,10 +354,10 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Turns saving every session as a trajectory on or off
+// save toggles automatic session trajectory saving.
 func (p *page) save() tea.Cmd {
 	on := !p.files.GetSaving()
-	p.hub.Busy("Changing it...")
+	p.hub.Busy("Updating setting...")
 	return tui.Call(p.hub, func() (*trajectoriesv1.ChangeResponse, error) {
 		return p.service.Save(p.kit.Env.Ctx, &trajectoriesv1.SaveRequest{Profile: p.profile, On: on})
 	}, func(changed *trajectoriesv1.ChangeResponse) tea.Cmd {
@@ -367,21 +365,20 @@ func (p *page) save() tea.Cmd {
 	})
 }
 
-// upload sends the file to the user's Hugging Face trajectory dataset. Its form asks whether a new dataset is public, and asks for a token
-// when the profile has no token
+// upload opens the form to upload a trajectory file to Hugging Face.
 func (p *page) upload(file *trajectoriesv1.File) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Upload " + file.GetTitle(),
-		Intro: []string{"It goes to your dataset of trajectories on Hugging Face at " + strs.Line(term.StripToolMetadata(term.SanitizeDisplay(file.GetName()))) +
-			", every secret icebath knows masked."},
+		Intro: []string{"Upload to your Hugging Face trajectory dataset at " + strs.Line(term.StripToolMetadata(term.SanitizeDisplay(file.GetName()))) +
+			", with known secrets masked."},
 		Fields: []cards.Field{
 			{ID: "public", Label: "Public", Kind: cards.FieldBool, Value: "false",
-				Help: "Make the dataset public if it is made now. It is private otherwise."},
-			{ID: "token", Label: "Token", Kind: cards.FieldSecret, Help: "A Hugging Face token that may write."},
+				Help: "Make the dataset public if creating it now; otherwise private."},
+			{ID: "token", Label: "Token", Kind: cards.FieldSecret, Help: "Hugging Face write token."},
 		},
 		Submit: "Upload",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
-			p.hub.Busy("Sending to Hugging Face...")
+			p.hub.Busy("Uploading to Hugging Face...")
 			f.SetBusy(true)
 			request := &trajectoriesv1.UploadRequest{Profile: p.profile, Path: file.GetPath(), Public: values["public"] == "true",
 				Token: strings.TrimSpace(values["token"])}
@@ -408,7 +405,7 @@ func number(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
-// yamlOf encodes a value as YAML for the pickers, and fromYAML decodes the YAML text that a picker returns
+// yamlOf and fromYAML convert picker values to and from YAML text.
 func yamlOf(value string) string {
 	out, _ := yaml.Marshal(value)
 	return strings.TrimSpace(string(out))
@@ -456,7 +453,7 @@ func (p *page) compress(input string) tea.Cmd {
 				Done:   func(values map[string]string) tea.Cmd { return f.Commit(field.ID, fromYAML(values[field.ID])) }}
 			cmd, ok := p.kit.Choose(p.hub, providerconfig.PickModel, ask)
 			if !ok {
-				return p.hub.Fail("No model picker is available here. Set one as provider:model with /trajectory compress --model.")
+				return p.hub.Fail("Model picker unavailable. Specify provider:model via /trajectory compress --model.")
 			}
 			return cmd
 		},
@@ -470,7 +467,7 @@ func (p *page) compress(input string) tea.Cmd {
 				if text := strings.TrimSpace(values[field.id]); text != "" {
 					n, err := strconv.Atoi(text)
 					if err != nil || n < 0 {
-						return p.hub.Fail("The budget and the summary size must be whole token counts.")
+						return p.hub.Fail("Token budget and summary size must be non-negative integers.")
 					}
 					*field.into = int32(n)
 				}
@@ -478,18 +475,18 @@ func (p *page) compress(input string) tea.Cmd {
 			if text := strings.TrimSpace(values["seed"]); text != "" {
 				seed, err := strconv.ParseInt(text, 10, 64)
 				if err != nil {
-					return p.hub.Fail("The seed is a whole number.")
+					return p.hub.Fail("Seed must be an integer.")
 				}
 				o.Seed = seed
 			}
 			if text := strings.TrimSuffix(strings.TrimSpace(values["sample"]), "%"); text != "" {
 				percent, err := strconv.ParseFloat(text, 64)
 				if err != nil {
-					return p.hub.Fail("The sample is a percent. Type a number from 0 to 100.")
+					return p.hub.Fail("Sample must be a percentage from 0 to 100.")
 				}
 				o.Sample = percent
 			}
-			p.hub.Busy("Starting the compression...")
+			p.hub.Busy("Starting compression...")
 			f.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
 				started, err := p.service.Compress(p.kit.Env.Ctx, &trajectoriesv1.CompressRequest{Profile: p.profile, Options: o})
@@ -499,7 +496,7 @@ func (p *page) compress(input string) tea.Cmd {
 						return p.hub.Fail(lang.Reason(err))
 					}
 					id := started.GetJob().GetId()
-					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done("Started the compression "+id+"."),
+					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done("Started compression "+id+"."),
 						p.load(func() tea.Cmd { return p.sheet(id) }))
 				}
 			})
@@ -508,31 +505,31 @@ func (p *page) compress(input string) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// toggle stops a running compression, or continues a compression that stopped, failed or was cut short
+// toggle stops a running compression or resumes a stopped, failed, or interrupted one.
 func (p *page) toggle(j *trajectoriesv1.Job) tea.Cmd {
 	request := &trajectoriesv1.JobRequest{Profile: p.profile, Id: j.GetId()}
 	switch j.GetState() {
 	case "done":
-		return p.hub.Done("The compression " + j.GetId() + " is done.")
+		return p.hub.Done("Compression " + j.GetId() + " is already complete.")
 	case "running":
-		p.hub.Busy("Stopping it...")
+		p.hub.Busy("Stopping compression...")
 		return tui.Call(p.hub, func() (*trajectoriesv1.ChangeResponse, error) {
 			return p.service.Stop(p.kit.Env.Ctx, request)
 		}, func(changed *trajectoriesv1.ChangeResponse) tea.Cmd {
 			return tea.Batch(p.hub.Done(changed.GetMessage()), p.load(nil))
 		})
 	}
-	p.hub.Busy("Going on with it...")
+	p.hub.Busy("Resuming compression...")
 	return tui.Call(p.hub, func() (*trajectoriesv1.JobResponse, error) {
 		return p.service.Continue(p.kit.Env.Ctx, request)
 	}, func(*trajectoriesv1.JobResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done("Going on with the compression "+j.GetId()+"."), p.load(nil))
+		return tea.Batch(p.hub.Done("Resumed compression "+j.GetId()+"."), p.load(nil))
 	})
 }
 
-// Forgets a compression that ended
+// forget removes a completed compression job record.
 func (p *page) forget(id string) tea.Cmd {
-	p.hub.Busy("Forgetting it...")
+	p.hub.Busy("Removing compression...")
 	return tui.Call(p.hub, func() (*trajectoriesv1.ChangeResponse, error) {
 		return p.service.Remove(p.kit.Env.Ctx, &trajectoriesv1.JobRequest{Profile: p.profile, Id: id})
 	}, func(changed *trajectoriesv1.ChangeResponse) tea.Cmd {
@@ -540,8 +537,7 @@ func (p *page) forget(id string) tea.Cmd {
 	})
 }
 
-// metrics returns a compression page's lines at width w: its state and progress, then once it ended its metrics, each group a section of
-// kit facts.
+// metrics formats the detail view for a compression job at width w.
 func metrics(j *trajectoriesv1.Job, w int, t theme.Theme) []string {
 	o := j.GetOptions()
 	head := []string{stateWords(j.GetState(), t)}
@@ -550,14 +546,14 @@ func metrics(j *trajectoriesv1.Job, w int, t theme.Theme) []string {
 	}
 	into, model := "", ""
 	if !o.GetDry() {
-		into, model = j.GetOutput(), cmp.Or(o.GetModel(), "The Trajectory summaries helper model")
+		into, model = j.GetOutput(), cmp.Or(o.GetModel(), "Trajectory summaries helper model")
 	}
 	n := func(v int32) string { return strconv.Itoa(int(v)) }
-	run := render.Facts([]render.Fact{{Label: "From", Value: o.GetInput()}, {Label: "Into", Value: into}, {Label: "Summaries by", Value: model},
+	run := render.Facts([]render.Fact{{Label: "Input", Value: o.GetInput()}, {Label: "Output", Value: into}, {Label: "Summary model", Value: model},
 		{Label: "Done", Value: fmt.Sprintf("%d of %d", j.GetDone(), j.GetTotal())}, {Label: "Compressed", Value: n(j.GetCompressed())},
-		{Label: "Under the budget", Value: n(j.GetSkipped())}, {Label: "Failed", Value: n(j.GetFailed())},
-		{Label: "Took too long", Value: n(j.GetTimeouts())}, {Label: "Running now", Value: n(j.GetInFlight())},
-		{Label: "Summaries asked", Value: n(j.GetSummaries())}, {Label: "Metrics file", Value: j.GetMetricsFile()}}, w, t)
+		{Label: "Under budget", Value: n(j.GetSkipped())}, {Label: "Failed", Value: n(j.GetFailed())},
+		{Label: "Timed out", Value: n(j.GetTimeouts())}, {Label: "In flight", Value: n(j.GetInFlight())},
+		{Label: "Summary calls", Value: n(j.GetSummaries())}, {Label: "Metrics file", Value: j.GetMetricsFile()}}, w, t)
 	m := j.GetMetrics()
 	if m == nil {
 		return render.Blocks(head, run)
@@ -569,7 +565,7 @@ func metrics(j *trajectoriesv1.Job, w int, t theme.Theme) []string {
 	var compressed []string
 	if m.GetCompressed() > 0 {
 		compressed = section("Compressed",
-			render.Fact{Label: "Tokens kept", Value: percent(m.GetAverageRatio()) + " on average"},
+			render.Fact{Label: "Tokens retained", Value: percent(m.GetAverageRatio()) + " on average"},
 			render.Fact{Label: "Tokens saved", Value: strs.Number(m.GetAverageSaved()) + " on average"},
 			render.Fact{Label: "Turns removed", Value: strs.Number(m.GetAverageRemoved()) + " on average"},
 			render.Fact{Label: "Ratios", Value: fmt.Sprintf("%s to %s, median %s", percent(m.GetRatioMin()), percent(m.GetRatioMax()),
@@ -584,15 +580,15 @@ func metrics(j *trajectoriesv1.Job, w int, t theme.Theme) []string {
 		section("Turns", render.Fact{Label: "Before", Value: strs.Thousands(m.GetTurnsBefore())},
 			render.Fact{Label: "After", Value: strs.Thousands(m.GetTurnsAfter())}, render.Fact{Label: "Removed", Value: strs.Thousands(m.GetTurnsRemoved())}),
 		section("Trajectories", render.Fact{Label: "Total", Value: n(m.GetTotal())}, render.Fact{Label: "Compressed", Value: n(m.GetCompressed())},
-			render.Fact{Label: "Under the budget", Value: n(m.GetSkipped())}, render.Fact{Label: "Still over", Value: n(m.GetOverLimit())},
+			render.Fact{Label: "Under budget", Value: n(m.GetSkipped())}, render.Fact{Label: "Still over", Value: n(m.GetOverLimit())},
 			render.Fact{Label: "Failed", Value: n(m.GetFailed())}),
 		compressed,
-		section("Summaries", render.Fact{Label: "Asked", Value: n(m.GetSummaries())}, render.Fact{Label: "Failed", Value: n(m.GetSummaryErrors())},
+		section("Summaries", render.Fact{Label: "Requested", Value: n(m.GetSummaries())}, render.Fact{Label: "Failed", Value: n(m.GetSummaryErrors())},
 			render.Fact{Label: "Succeeded", Value: percent(m.GetSuccessRate())},
-			render.Fact{Label: "Took", Value: strs.Span(time.Duration(m.GetDurationSeconds() * float64(time.Second)).Round(time.Second))}))
+			render.Fact{Label: "Duration", Value: strs.Span(time.Duration(m.GetDurationSeconds() * float64(time.Second)).Round(time.Second))}))
 }
 
-// sheet shows one compression with its metrics, and reads it again while it runs and the page is shown
+// sheet opens a live-updating detail page for a compression job.
 func (p *page) sheet(id string) tea.Cmd {
 	var job *trajectoriesv1.Job
 	var sheet *cards.Page
@@ -618,7 +614,7 @@ func (p *page) sheet(id string) tea.Cmd {
 	sheet = cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Compression " + id, Key: "trajectories.job",
 		Lines: func(w int) []string {
 			if job == nil {
-				return []string{render.Dim("Reading the compression...", p.kit.Env.Theme)}
+				return []string{render.Dim("Loading compression...", p.kit.Env.Theme)}
 			}
 			return metrics(job, w, p.kit.Env.Theme)
 		}})

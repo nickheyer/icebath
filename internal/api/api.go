@@ -1,6 +1,5 @@
-// Package api serves the HTTP API other programs reach the agent through: the requests an OpenAI client makes, answered by the agent
-// with its tools, the sessions and the runs of each profile, and the routes plugins bring, such as those of the scheduled jobs. Its routes
-// are served by icebath server beside the services, each profile under a key of its own
+// Package api serves the HTTP API for external clients, including OpenAI-compatible endpoints, sessions, runs, and plugin routes.
+// Routes are mounted per profile with API key authentication.
 package api
 
 import (
@@ -28,63 +27,56 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Surface of the runs and the sessions the API starts
+// Source identifies sessions and runs created through the HTTP API.
 const Source = "api_server"
 
-// One thing the API serves, by how it is asked for and where
+// Route defines an HTTP endpoint served by the API.
 type Route struct {
-	// What it is called in what the API tells of itself, such as run_status
+	// Name is the route identifier reported in capabilities, such as run_status.
 	Name         string
 	Method, Path string
-	// Answers a request for the profile the request names
+	// Handle processes requests for the resolved profile config.
 	Handle Handler
-	// It answers anyone, with or without the key
+	// Open allows unauthenticated access without a profile API key.
 	Open bool
 }
 
-// What answers one request, for the profile the request names. What it returns it failed for, which is answered in the shape an OpenAI
-// client reads
+// Handler processes an API request for the resolved profile config and returns an error formatted for OpenAI-compatible clients.
 type Handler func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error
 
 type Registrant interface {
-	// Routes the registrant serves beside those of the API, none for one that only brings an ability, such as the agent
+	// Routes returns additional HTTP routes exposed by the registrant, or nil if it only provides capabilities.
 	Routes() []Route
 }
 
-// What answers the prompts of a run that goes on and takes guidance for it, the agent. The registrant that runs sessions says so by
-// having this too
+// Agent handles interactive approvals, clarification questions, steering, and per-session model overrides.
 type Agent interface {
-	// Answers the approval prompt of the id with one of the choices it takes, deny among them
+	// Approve resolves a pending approval prompt with one of its valid choices.
 	Approve(ctx context.Context, session, id, choice string) error
-	// Answers one question of the set the agent asked: the choices picked or the text typed
+	// Answer submits responses to a pending question set.
 	Answer(ctx context.Context, session, set, question string, values []string) error
-	// Has the reply being written take the guidance into account
+	// Steer injects user guidance into an active turn.
 	Steer(ctx context.Context, session, text string) error
-	// The provider and the model the agent of the profile answers with while nothing names another, as the settings write them, every
-	// ${NAME} kept: what a program is told of them
+	// Main returns the profile's default provider and model as configured, preserving ${VAR} references for display.
 	Main(cfg *config.Config) (provider, model string)
-	// Holds the session to the model of the provider for every later answer in it, thinking as hard and answering as fast as the hold
-	// says where it says so. With neither a provider nor a model it lets go of all of it, so the model of the profile answers in the
-	// session again
+	// Hold locks the session to a specific provider, model, effort, and speed, or clears overrides when provider and model are empty.
 	Hold(ctx context.Context, session string, to Hold) error
-	// What the session is held to, nothing for one that takes the model of the profile as the profile has it
+	// Held returns the session's active model override, or the zero value if using the profile default.
 	Held(session *sessionsv1.Session) Hold
 }
 
-// What a session is held to for every answer in it: the model of a provider, how hard it thinks and how fast it answers. Empty for
-// what the session takes from the profile
+// Hold specifies per-session overrides for provider, model, reasoning effort, and service tier.
 type Hold struct {
 	Provider, Model, Effort, Speed string
 }
 
-// What lists the providers of a profile and the models each offers, as the model picker of the app reads them: the service of the
-// providers, which Listing names
+// Providers lists configured providers and their available models.
 type Providers interface {
 	List(ctx context.Context, request *providerv1.ListRequest) (*providerv1.ListResponse, error)
 	Models(ctx context.Context, request *providerv1.ModelsRequest) (*providerv1.ModelsResponse, error)
 }
 
-// The chat apps of the profiles, as far as the API tells how they stand and hands them what they are posted: the host of the chat apps
+// Apps exposes gateway chat platforms and webhook connections to the API.
 type Apps interface {
 	Platforms(cfg *config.Config) []gateway.Platform
 	Connection(profile, name string) (gateway.Connection, error)
@@ -93,7 +85,7 @@ type Apps interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent API host, or nil on the root registry.
 	host *API
 }
 
@@ -101,7 +93,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Every route the registrants serve, in the order they were registered
+// Routes returns all registrant routes in registration order.
 func (r *Registry) Routes() []Route {
 	var routes []Route
 	for _, registrant := range r.registrants {
@@ -110,12 +102,12 @@ func (r *Registry) Routes() []Route {
 	return routes
 }
 
-// Host the registry is nested in, through which plugins reach what the API keeps
+// Host returns the parent API host.
 func (r *Registry) Host() *API {
 	return r.host
 }
 
-// Every registrant, those of nested registries in their place
+// all returns all registrants, flattening nested registries in place.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
 	for _, registrant := range r.registrants {
@@ -128,7 +120,7 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// First registrant with the capability, looked for in nested registries too
+// capability finds the first registrant implementing T, searching nested registries.
 func capability[T any](r *Registry) (T, bool) {
 	for _, registrant := range r.all() {
 		if found, ok := registrant.(T); ok {
@@ -139,34 +131,33 @@ func capability[T any](r *Registry) (T, bool) {
 	return zero, false
 }
 
-// The HTTP API of the profiles of this icebath
+// API serves HTTP API endpoints across all configured profiles.
 type API struct {
 	Registry
 	config    *config.Config
 	runner    *runner.Runner
 	sessions  *sessions.Registry
 	providers *provider.Registry
-	// What lists the providers of a profile and the models each offers, nil until Listing names it
+	// Provider catalog service, set via Listing.
 	listing Providers
-	// Where the commands of each profile run, which says how a sandbox sees the files kept for it. nil where every path is as it is
+	// Translates sandbox file paths to host paths when non-nil.
 	terminal *terminal.Terminal
-	// The tools and the skills of the profiles, which the API lists, and the chat apps, which it tells the state of and hands what
-	// they are posted. Each nil where there is none
+	// Optional registries for tools, skills, and gateway chat platforms.
 	tools   *tools.Tools
 	skills  *skills.Registry
 	apps    Apps
 	started time.Time
 
-	// Held while what the API keeps of a profile is read or changed
+	// Protects per-profile API state files under state.json.
 	state sync.Mutex
 	mu    sync.Mutex
-	// Requests the agent answers now, by profile
+	// Active run count per profile.
 	answering map[string]int
-	// Requests under an idempotency key that are being answered, each closed once its answer is kept
+	// In-flight idempotency keys, closed when the response is persisted.
 	flights map[string]chan struct{}
-	// Runs of the API this icebath follows, by the ids programs know them by
+	// Tracked async runs keyed by run ID.
 	live map[string]*tracked
-	// What reads the documents programs send, made when the first one arrives
+	// Lazily initialized document text extractor.
 	documents *document.Reader
 }
 
@@ -175,7 +166,7 @@ func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry, pro
 	apiconfig.Register(cfg)
 	a := &API{config: cfg, runner: host, sessions: stores, providers: providers, terminal: sandboxes, tools: toolset, skills: skillset,
 		started: time.Now(), answering: map[string]int{}, flights: map[string]chan struct{}{}, live: map[string]*tracked{}}
-	// A nil host of the chat apps is no chat apps at all, which an interface holding a nil pointer would not say
+	// Avoid storing a typed nil interface when apps is nil.
 	if apps != nil {
 		a.apps = apps
 	}
@@ -183,7 +174,7 @@ func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry, pro
 	return a
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant and links nested registries to this host.
 func (a *API) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = a
@@ -191,18 +182,17 @@ func (a *API) Register(registrant Registrant) {
 	a.Registry.Register(registrant)
 }
 
-// Has the API tell programs of the providers of a profile and the models each offers what the listing tells, such as the service of the
-// providers tells the app
+// Listing sets the provider catalog used for /v1/models and /api/model/options.
 func (a *API) Listing(providers Providers) {
 	a.listing = providers
 }
 
-// The API is a source of runs: every request the agent answers is one
+// Sources registers the API run source.
 func (a *API) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "API"}}
 }
 
-// Everything the API serves: its own routes, then those the registrants bring, one whose method and path a route before it took left out
+// routes returns built-in and registrant routes deduplicated by method and path, keeping the first match.
 func (a *API) routes() []Route {
 	var out []Route
 	taken := map[string]bool{}
@@ -216,11 +206,10 @@ func (a *API) routes() []Route {
 	return out
 }
 
-// Places of the server the API answers under: each path below one that ends in a slash, and the one that does not
+// URL prefixes handled by the API for CORS preflight and JSON 404/405 responses.
 var places = []string{"/v1/", "/api/", "/p/", "/health", "/health/"}
 
-// Mounts the routes of the API on the mux: each as it is for the profile the server runs on, and under /p/<profile> for any other.
-// Keyed wraps a handler so that it answers only a request that carries the key of its profile
+// Mount registers all API routes under the default and /p/{profile} prefixes, applying keyed auth to non-open routes.
 func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	for _, served := range a.routes() {
 		for _, prefix := range []string{"", "/p/{profile}"} {
@@ -231,10 +220,9 @@ func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 			mux.Handle(served.Method+" "+prefix+served.Path, a.guard(answer))
 		}
 	}
-	// A browser asks first whether a page may call, which is answered without the key
+	// Handle CORS preflight requests without authentication.
 	asked := a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	// Anything else under the places of the API is none of its routes, which a program is told in the shape it reads rather than asked
-	// for the password of the server. A path served for other methods names them
+	// Return structured JSON 404/405 responses for unmatched API paths instead of falling through to auth or plain-text handlers.
 	missed := a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var allowed []string
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
@@ -247,10 +235,10 @@ func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 		if len(allowed) > 0 {
 			w.Header().Set("Allow", strings.Join(allowed, ", "))
 			fail(w, &failure{Status: http.StatusMethodNotAllowed, Kind: invalidRequest, Code: "method_not_allowed",
-				Message: fmt.Sprintf("%s is asked for with %s, not with %s.", r.URL.Path, strs.Or(allowed), r.Method)})
+				Message: fmt.Sprintf("%s requires %s, not %s.", r.URL.Path, strs.Or(allowed), r.Method)})
 			return
 		}
-		fail(w, missing("route_not_found", "The API serves nothing at %s. /v1/capabilities lists what it serves.", r.URL.Path))
+		fail(w, missing("route_not_found", "No route matches %s. Check /v1/capabilities for available endpoints.", r.URL.Path))
 	}))
 	for _, under := range places {
 		mux.Handle("OPTIONS "+under, asked)
@@ -258,8 +246,7 @@ func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	}
 }
 
-// Settings of the profile a request is for: the one whose key it carried, otherwise the one its path names, otherwise the one the server
-// runs on
+// profile resolves the target profile config from request context, path parameter, or server default.
 func (a *API) profile(r *http.Request) (*config.Config, error) {
 	if cfg := server.Routed(r.Context()); cfg != nil {
 		return cfg, nil
@@ -267,14 +254,14 @@ func (a *API) profile(r *http.Request) (*config.Config, error) {
 	if name := r.PathValue("profile"); name != "" {
 		found, err := a.config.Of(name)
 		if err != nil {
-			return nil, missing("profile_not_found", "There is no profile named %s.", name)
+			return nil, missing("profile_not_found", "Profile %s does not exist.", name)
 		}
 		return found, nil
 	}
 	return a.config, nil
 }
 
-// Sets what every answer carries, and what lets the page of an allowed website read it
+// guard sets security and CORS headers on every API response.
 func (a *API) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, header := range guarded {
@@ -287,13 +274,13 @@ func (a *API) guard(next http.Handler) http.Handler {
 	})
 }
 
-// Runs a handler for the profile of its request, and answers with what it failed for. A profile that answers no programs is not there
+// answer resolves the request profile, checks whether the API is enabled, and formats returned errors.
 func (a *API) answer(handle Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := a.profile(r)
 		if err == nil && !cfg.GetBool(apiconfig.Enabled) {
-			err = &failure{Status: http.StatusNotFound, Kind: notFound, Code: "api_disabled", Message: "The profile " + cfg.Profile() +
-				" does not accept API requests. Turn on Answer programs in /settings api."}
+			err = &failure{Status: http.StatusNotFound, Kind: notFound, Code: "api_disabled", Message: "Profile " + cfg.Profile() +
+				" has the HTTP API disabled. Enable it in /settings api."}
 		}
 		if err == nil {
 			err = handle(w, r, cfg)

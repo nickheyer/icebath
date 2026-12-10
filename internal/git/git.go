@@ -1,6 +1,4 @@
-// Package git is icebath's own runs of git: environments that never prompt, page, open an editor, run hooks or filter drivers, or read
-// the user's config beyond the directories it says are safe. The checkout a folder lies in. And the upkeep of a clone many processes
-// share: what a killed git leaves behind, and maintenance one process at a time claims
+// Package git runs git commands in non-interactive, sanitized environments and manages shared repository maintenance.
 package git
 
 import (
@@ -26,25 +24,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What one run of git gave: its exit status and its output, invalid text replaced
+// Result stores the exit code and UTF-8-sanitized output from a git invocation.
 type Result struct {
 	Code   int
 	Stdout string
 	Stderr string
 }
 
-// Run of git stopped once it outlasted its time
+// TimeoutError indicates a git command exceeded its timeout.
 type TimeoutError struct {
 	Args    []string
 	Timeout time.Duration
 }
 
 func (e *TimeoutError) Error() string {
-	return fmt.Sprintf("`git %s` did not finish within %s.", strings.Join(e.Args, " "), strs.Span(e.Timeout))
+	return fmt.Sprintf("git %s timed out after %s.", strings.Join(e.Args, " "), strs.Span(e.Timeout))
 }
 
-// Environment of a git run: the one given, such as the profile's or a session's, otherwise this machine's variables alone with the folder
-// the user's own git config is in
+// environ returns env, or the host environment preserving XDG_CONFIG_HOME when env is nil.
 func environ(env map[string]string) map[string]string {
 	if env == nil {
 		return proc.Machine("XDG_CONFIG_HOME")
@@ -52,7 +49,7 @@ func environ(env map[string]string) map[string]string {
 	return env
 }
 
-// Whether git is on the search path of the environment, this machine's when nil, otherwise on this process's, which a run then finds it on
+// Installed reports whether git is available in env (or on the host PATH when env is nil).
 func Installed(env map[string]string) bool {
 	if packages.Lookup("git", environ(env)) != "git" {
 		return true
@@ -61,9 +58,8 @@ func Installed(env map[string]string) bool {
 	return err == nil
 }
 
-// Runs git in the folder with the environment, such as the profile's or a session's, this machine's variables alone when nil, input on
-// its stdin, stopped with every process it started once the timeout passes. An error when it could not start or timed out, a non zero
-// exit being a Result
+// Run executes git in dir with env and optional stdin, killing its process group on timeout.
+// Non-zero exit codes are returned in Result; start failures and timeouts return an error.
 func Run(ctx context.Context, dir string, env map[string]string, timeout time.Duration, input []byte, args ...string) (*Result, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -96,7 +92,7 @@ func Run(ctx context.Context, dir string, env map[string]string, timeout time.Du
 	return result, nil
 }
 
-// Trimmed output of a run of git in the folder with the environment that succeeded, false for any failure
+// Output runs git and returns trimmed stdout if it exits 0, or false otherwise.
 func Output(ctx context.Context, dir string, env map[string]string, timeout time.Duration, args ...string) (string, bool) {
 	result, err := Run(ctx, dir, env, timeout, nil, args...)
 	if err != nil || result.Code != 0 {
@@ -105,7 +101,7 @@ func Output(ctx context.Context, dir string, env map[string]string, timeout time
 	return strings.TrimSpace(result.Stdout), true
 }
 
-// Lines of text with the empty ones left out, each trimmed
+// Lines splits text into trimmed, non-empty lines.
 func Lines(text string) []string {
 	var lines []string
 	for line := range strings.Lines(text) {
@@ -116,7 +112,7 @@ func Lines(text string) []string {
 	return lines
 }
 
-// Settings every run of git here is given in place of the user's
+// overrides disables interactive prompts, hooks, pagers, editors, and fsmonitor.
 var overrides = [][2]string{
 	{"credential.helper", ""},
 	{"core.askPass", ""},
@@ -138,14 +134,14 @@ var (
 )
 
 const (
-	// Included config files followed while looking for filter drivers, past which the repository is not trusted
+	// includeTargets caps included config files inspected for filter drivers before untrusting a repository.
 	includeTargets = 16
-	// Filter driver keys turned off, past which the repository is not trusted
+	// filterKeys caps filter driver keys disabled before untrusting a repository.
 	filterKeys    = 256
 	configTimeout = 2 * time.Second
 )
 
-// Removes the ways an environment hands git settings of its own
+// stripInjected removes GIT_CONFIG_* environment injection variables.
 func stripInjected(env map[string]string) {
 	for key := range env {
 		if key == "GIT_CONFIG_PARAMETERS" || key == "GIT_CONFIG_COUNT" || strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_") {
@@ -154,7 +150,7 @@ func stripInjected(env map[string]string) {
 	}
 }
 
-// Directories the user's own git config says are safe, in the order git reads them
+// safeDirectories returns safe.directory entries from system and global git config.
 func safeDirectories(ctx context.Context, base map[string]string) []string {
 	env := maps.Clone(base)
 	stripInjected(env)
@@ -170,14 +166,13 @@ func safeDirectories(ctx context.Context, base map[string]string) []string {
 	return dirs
 }
 
-// What the work done under one context asks of git's config, each asked once for all of that work: the user's safe directories by the
-// environment they were read in, and the environment of each repository by its folder and the environment it was made from
+// remembered caches per-context git config lookups (safe directories and repo environments).
 type remembered struct {
 	mu    sync.Mutex
 	found map[string]*finding
 }
 
-// One answer the work under a context keeps, the work that needs it while it is asked waiting for it
+// finding stores a single memoized lookup result.
 type finding struct {
 	once  sync.Once
 	value any
@@ -185,9 +180,7 @@ type finding struct {
 
 type rememberedKey struct{}
 
-// Context under which Env and RepoEnv ask git for the user's safe directories, and for the filter drivers of each repository, once for all
-// the work done under it, such as the reads of one request: a change of git's config meanwhile reaches the next request rather than this
-// one. A context that remembers already is given back as it is
+// Remembering returns a context that memoizes Env and RepoEnv lookups for its lifetime.
 func Remembering(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(rememberedKey{}).(*remembered); ok {
 		return ctx
@@ -195,8 +188,7 @@ func Remembering(ctx context.Context) context.Context {
 	return context.WithValue(ctx, rememberedKey{}, &remembered{found: map[string]*finding{}})
 }
 
-// Answer of the key as the context keeps it, asked of find the first time and kept for every later ask. Asked of find every time under a
-// context that remembers nothing. The answer is shared, so no caller changes it
+// recall returns the memoized result for key under ctx, or calls find directly if ctx is not memoizing.
 func recall[T any](ctx context.Context, key string, find func() T) T {
 	memo, ok := ctx.Value(rememberedKey{}).(*remembered)
 	if !ok {
@@ -214,7 +206,7 @@ func recall[T any](ctx context.Context, key string, find func() T) T {
 	return value
 }
 
-// Environment as one text that tells it from any other: every variable with its value, in the order of their names
+// keyOf produces a deterministic cache key from env.
 func keyOf(env map[string]string) string {
 	var key strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(env)) {
@@ -226,8 +218,7 @@ func keyOf(env map[string]string) string {
 	return key.String()
 }
 
-// Environment of a git run that never prompts or runs the user's hooks, pager or editor: base, such as the profile's or a session's,
-// otherwise this machine's variables alone, with git's config replaced by the overrides and the user's safe directories
+// Env returns a non-interactive git environment based on base, preserving user safe.directory entries and disabling user config.
 func Env(ctx context.Context, base map[string]string) map[string]string {
 	base = environ(base)
 	env := maps.Clone(base)
@@ -255,7 +246,7 @@ func Env(ctx context.Context, base map[string]string) map[string]string {
 	return env
 }
 
-// Adds settings to an environment Env made, after those it holds
+// Configure appends git config key-value pairs to an Env-created environment.
 func Configure(env map[string]string, settings ...[2]string) {
 	count, _ := strconv.Atoi(env["GIT_CONFIG_COUNT"])
 	for _, setting := range settings {
@@ -265,14 +256,13 @@ func Configure(env map[string]string, settings ...[2]string) {
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(count)
 }
 
-// Environment of a git run in one repository from base, as Env makes it, that also turns off every filter driver its config names,
-// following its included files. nil when what it includes cannot be followed with certainty. Each call is given a map of its own
+// RepoEnv returns a cloned Env for dir with repository filter drivers disabled, or nil if included configs cannot be verified.
 func RepoEnv(ctx context.Context, base map[string]string, dir string) map[string]string {
 	env := recall(ctx, "repo\x00"+dir+"\x00"+keyOf(environ(base)), func() map[string]string { return repoEnv(ctx, base, dir) })
 	return maps.Clone(env)
 }
 
-// Environment of a git run in one repository from base, as RepoEnv gives it, read from the repository's config
+// repoEnv builds a RepoEnv by inspecting dir's config and included files for filter drivers.
 func repoEnv(ctx context.Context, base map[string]string, dir string) map[string]string {
 	env := Env(ctx, base)
 	listed, err := Run(ctx, "", env, configTimeout, nil, "-C", dir, "config", "--includes", "--show-origin", "-z", "--get-regexp", discoveryKeys)
@@ -351,10 +341,10 @@ func repoEnv(ctx context.Context, base map[string]string, dir string) map[string
 	return env
 }
 
-// A drive path as Git Bash writes it on Windows: /c/x, /mnt/c/x or /cygdrive/c/x
+// bashDrive matches Git Bash drive paths such as /c/x, /mnt/c/x, or /cygdrive/c/x.
 var bashDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])/(.*)$`)
 
-// Top of the checkout the folder lies in, as git in the environment finds it, in the form of this system. Empty outside one
+// Root returns the top-level working tree directory for dir, or an empty string outside a repository.
 func Root(ctx context.Context, dir string, env map[string]string) string {
 	root, ok := Output(ctx, dir, env, 5*time.Second, "rev-parse", "--show-toplevel")
 	if !ok {
@@ -368,8 +358,7 @@ func Root(ctx context.Context, dir string, env map[string]string) string {
 	return filepath.Clean(root)
 }
 
-// Folder holding the objects of the checkout the folder lies in, as git in the environment finds it, the one a worktree or submodule .git
-// file leads to. Empty outside one
+// CommonDir returns the shared git directory (resolving worktrees and submodules), or an empty string outside a repository.
 func CommonDir(ctx context.Context, dir string, env map[string]string) string {
 	common, ok := Output(ctx, dir, env, 10*time.Second, "rev-parse", "--git-common-dir")
 	if !ok || common == "" {

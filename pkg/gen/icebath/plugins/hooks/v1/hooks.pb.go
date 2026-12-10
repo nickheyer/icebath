@@ -23,20 +23,20 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// The last run of a hook and its last failure
+// Execution telemetry from the most recent hook invocation.
 type LastRun struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
 	Took  *durationpb.Duration   `protobuf:"bytes,2,opt,name=took,proto3" json:"took,omitempty"`
-	// How it ended: ok, failed or timed_out
+	// Outcome status: ok, failed, or timed_out.
 	Outcome string `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	// When it last failed or ran out of time, and why in a line, none while it never did
+	// Timestamp and single-line summary of the most recent failure or timeout; unset if never failed.
 	FailedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=failed_at,json=failedAt,proto3" json:"failed_at,omitempty"`
 	Failure  string                 `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Runs up to the last that failed, and that ran out of time, each in a row
+	// Consecutive failures and timeouts leading up to the latest failure.
 	Failures int32 `protobuf:"varint,6,opt,name=failures,proto3" json:"failures,omitempty"`
 	Lates    int32 `protobuf:"varint,7,opt,name=lates,proto3" json:"lates,omitempty"`
-	// Runs so far
+	// Total execution count.
 	Runs          int32 `protobuf:"varint,8,opt,name=runs,proto3" json:"runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -128,40 +128,39 @@ func (x *LastRun) GetRuns() int32 {
 	return 0
 }
 
-// One hook folder: a folder holding a HOOK.yaml that names the events its command runs on
+// Directory-based hook containing a HOOK.yaml manifest.
 type Folder struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of its folder, which names it in every change
+	// Directory name used to identify the hook folder in mutations.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// What its HOOK.yaml calls it, and what it says it does
+	// Display title and description from HOOK.yaml.
 	Title       string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Path        string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
-	// Where it comes from: profile for the hooks folder of the profile, shared for the one every profile shares
+	// Source scope: "profile" or "shared".
 	From string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
-	// Events as its HOOK.yaml names them
+	// Event names declared in HOOK.yaml.
 	Events  []string `protobuf:"bytes,6,rep,name=events,proto3" json:"events,omitempty"`
 	Command string   `protobuf:"bytes,7,opt,name=command,proto3" json:"command,omitempty"`
-	// Seconds its command may take
+	// Execution timeout in seconds.
 	Timeout int32 `protobuf:"varint,8,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// The profile turned it off, so it does not run
+	// True if disabled in profile settings.
 	Off bool `protobuf:"varint,9,opt,name=off,proto3" json:"off,omitempty"`
-	// Allowed for what it holds now. Allowed for what it held before and changed since, so it does not run until allowed again; running
-	// though nobody allowed it, because Run without asking lets every hook run
+	// Approval state: allowed for current contents, modified since prior approval, or running unapproved via auto-accept.
 	Allowed bool `protobuf:"varint,10,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	Changed bool `protobuf:"varint,11,opt,name=changed,proto3" json:"changed,omitempty"`
 	Unasked bool `protobuf:"varint,12,opt,name=unasked,proto3" json:"unasked,omitempty"`
-	// When it was allowed, none when not known
+	// Approval timestamp; unset if unknown.
 	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
-	// How it stands in the words every page and command shows: Allowed, Not allowed, Changed since you allowed it, Off or Can't be read
+	// Human-readable status label: "Allowed", "Not allowed", "Changed since you allowed it", "Off", or "Can't be read".
 	State string `protobuf:"bytes,14,opt,name=state,proto3" json:"state,omitempty"`
-	// Why its HOOK.yaml declares no hook, empty when it does
+	// Validation error preventing HOOK.yaml from loading; empty when valid.
 	Problem string `protobuf:"bytes,15,opt,name=problem,proto3" json:"problem,omitempty"`
-	// What was read otherwise than written, each a sentence
+	// Normalization or fallback warnings emitted while loading.
 	Notes []string `protobuf:"bytes,16,rep,name=notes,proto3" json:"notes,omitempty"`
-	// Its last run, absent while it never ran
+	// Most recent execution record; unset if never run.
 	Last *LastRun `protobuf:"bytes,17,opt,name=last,proto3" json:"last,omitempty"`
-	// Events of its that nothing in this icebath fires, so it never runs on them
+	// Declared events that are never emitted by this runtime.
 	Unfired       []string `protobuf:"bytes,18,rep,name=unfired,proto3" json:"unfired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -323,7 +322,7 @@ func (x *Folder) GetUnfired() []string {
 	return nil
 }
 
-// One place a hook point is fired from: the feature whose moment it is, and that moment, as a user reads them
+// Runtime emission site for a hook point.
 type Site struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	By            string                 `protobuf:"bytes,1,opt,name=by,proto3" json:"by,omitempty"`
@@ -376,15 +375,15 @@ func (x *Site) GetWhen() string {
 	return ""
 }
 
-// One hook point as a user is told of it: what a hook set on it receives, what its answer may do and what fires it
+// Documentation and schema details for a hook point.
 type Point struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The event a hook receives, as JSON: an example of every field it holds
+	// Example JSON payload delivered to hooks.
 	Example string `protobuf:"bytes,2,opt,name=example,proto3" json:"example,omitempty"`
-	// What a hook's answer may do there, each a line with the JSON a command prints for it. None for a point that only tells
+	// Supported directive responses with example JSON output; empty for notification-only points.
 	Answers []string `protobuf:"bytes,3,rep,name=answers,proto3" json:"answers,omitempty"`
-	// Where this icebath fires it. None for a point nothing here fires, whose hooks never run
+	// Runtime sites that emit this event; empty if nothing fires this hook point.
 	Sites         []*Site `protobuf:"bytes,4,rep,name=sites,proto3" json:"sites,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -450,9 +449,9 @@ func (x *Point) GetSites() []*Site {
 
 type FolderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose allowlist, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The hook folder, by the name of its folder
+	// Hook folder directory name.
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -504,7 +503,7 @@ func (x *FolderRequest) GetName() string {
 
 type SwitchFolderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	On            bool   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
@@ -567,7 +566,7 @@ type TestFolderRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Event as its HOOK.yaml names it, its first when empty
+	// Event name from HOOK.yaml; defaults to the first declared event when empty.
 	Event         string `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -626,7 +625,7 @@ func (x *TestFolderRequest) GetEvent() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to read, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -669,35 +668,35 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
-// One shell hook: the event it runs on, its command and whether it may run
+// Configured shell hook entry.
 type Hook struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Event   string                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// Pattern of the tools it is for, empty for every tool or an event that is not about tools
+	// Tool name matcher pattern; empty for all tools or non-tool events.
 	Matcher string `protobuf:"bytes,3,opt,name=matcher,proto3" json:"matcher,omitempty"`
-	// Seconds its command may take
+	// Execution timeout in seconds.
 	Timeout int32 `protobuf:"varint,4,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// A failure of its command blocks the call it was asked about
+	// True if command failure blocks the guarded operation.
 	FailClosed bool `protobuf:"varint,5,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
 	Allowed    bool `protobuf:"varint,6,opt,name=allowed,proto3" json:"allowed,omitempty"`
-	// When it was allowed, none when not known
+	// Approval timestamp; unset if unknown.
 	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
-	// Its script changed since it was allowed, with the time it was changed last then and the time now, each none when not known
+	// Script modification tracking relative to the approved version.
 	Changed    bool                   `protobuf:"varint,8,opt,name=changed,proto3" json:"changed,omitempty"`
 	ChangedWas *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=changed_was,json=changedWas,proto3" json:"changed_was,omitempty"`
 	ChangedNow *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=changed_now,json=changedNow,proto3" json:"changed_now,omitempty"`
-	// How it stands in the words every page and command shows: Allowed, Not allowed, or Changed since you allowed it
+	// Human-readable status label: "Allowed", "Not allowed", or "Changed since you allowed it".
 	State string `protobuf:"bytes,11,opt,name=state,proto3" json:"state,omitempty"`
-	// Its event is fired for each tool call, so it may name the tools it runs for
+	// True if this event fires per tool call and supports a tool matcher.
 	Tool bool `protobuf:"varint,12,opt,name=tool,proto3" json:"tool,omitempty"`
-	// What its event guards can be blocked, so a failure of its command may block it
+	// True if this event guards a blockable operation.
 	Blocking bool `protobuf:"varint,13,opt,name=blocking,proto3" json:"blocking,omitempty"`
-	// It runs though nobody allowed it, because Run without asking lets every hook run
+	// True if running without explicit approval under auto-accept.
 	Unasked bool `protobuf:"varint,14,opt,name=unasked,proto3" json:"unasked,omitempty"`
-	// Its last run, absent while it never ran
+	// Most recent execution record; unset if never run.
 	Last *LastRun `protobuf:"bytes,15,opt,name=last,proto3" json:"last,omitempty"`
-	// Nothing in this icebath fires its event, so it never runs
+	// True if nothing in this runtime emits the hook's event.
 	Unfired       bool `protobuf:"varint,16,opt,name=unfired,proto3" json:"unfired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -845,30 +844,30 @@ func (x *Hook) GetUnfired() bool {
 	return false
 }
 
-// One address events are posted to
+// Configured outbound webhook destination.
 type Webhook struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Its name, its address when it has none
+	// Display name, falling back to the URL when unnamed.
 	Label   string   `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
 	Url     string   `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	Events  []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
 	Matcher string   `protobuf:"bytes,4,opt,name=matcher,proto3" json:"matcher,omitempty"`
 	Timeout int32    `protobuf:"varint,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// Posts carry a signature made with its secret
+	// True if requests are signed with a configured secret.
 	Signed bool `protobuf:"varint,6,opt,name=signed,proto3" json:"signed,omitempty"`
-	// Its key among the webhooks the settings keep, which no person needs to see
+	// Internal configuration key identifying this webhook.
 	Key string `protobuf:"bytes,7,opt,name=key,proto3" json:"key,omitempty"`
-	// The name it was given, empty for none
+	// Explicit display name; empty if unnamed.
 	Name string `protobuf:"bytes,8,opt,name=name,proto3" json:"name,omitempty"`
-	// The environment variable that holds its secret, empty when none does
+	// Environment variable name storing the signing secret; empty if unset.
 	SecretEnv string `protobuf:"bytes,9,opt,name=secret_env,json=secretEnv,proto3" json:"secret_env,omitempty"`
-	// How it stands in the words every page and command shows: Signed or Not signed
+	// Human-readable status label: "Signed" or "Not signed".
 	State string `protobuf:"bytes,10,opt,name=state,proto3" json:"state,omitempty"`
-	// One of its events is fired for each tool call, so it may name the tools it posts for
+	// True if any subscribed event fires per tool call.
 	Tool bool `protobuf:"varint,11,opt,name=tool,proto3" json:"tool,omitempty"`
-	// Why its posts are not signed though a variable is named for its secret: that variable is not set
+	// Reason signatures are disabled (for example, referenced environment variable is unset).
 	Unsigned string `protobuf:"bytes,12,opt,name=unsigned,proto3" json:"unsigned,omitempty"`
-	// Events of its that nothing in this icebath fires, so it never posts them
+	// Subscribed events never emitted by this runtime.
 	Unfired       []string `protobuf:"bytes,13,rep,name=unfired,proto3" json:"unfired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -999,21 +998,21 @@ type ListResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Hooks    []*Hook                `protobuf:"bytes,1,rep,name=hooks,proto3" json:"hooks,omitempty"`
 	Webhooks []*Webhook             `protobuf:"bytes,2,rep,name=webhooks,proto3" json:"webhooks,omitempty"`
-	// Events a shell hook may be set on
+	// Events supported by shell hooks.
 	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
-	// Every hook point
+	// All registered hook points.
 	Points []string `protobuf:"bytes,4,rep,name=points,proto3" json:"points,omitempty"`
-	// The profile approves every hook without asking, by its auto accept setting or ICEBATH_ACCEPT_HOOKS
+	// True if auto-accept or ICEBATH_ACCEPT_HOOKS approves all hooks automatically.
 	AcceptAll bool `protobuf:"varint,5,opt,name=accept_all,json=acceptAll,proto3" json:"accept_all,omitempty"`
-	// Names the settings keep hooks under that no shell hook runs on, whose hooks are left out
+	// Settings keys containing ignored hooks that never execute.
 	Ignored []string `protobuf:"bytes,6,rep,name=ignored,proto3" json:"ignored,omitempty"`
-	// Hook folders of the profile and of every profile, those of the profile first
+	// Hook folders discovered in profile and shared roots, profile folders first.
 	Folders []*Folder `protobuf:"bytes,7,rep,name=folders,proto3" json:"folders,omitempty"`
-	// The profile reads hook folders
+	// True if hook folder loading is enabled for this profile.
 	FoldersOn bool `protobuf:"varint,8,opt,name=folders_on,json=foldersOn,proto3" json:"folders_on,omitempty"`
-	// Where a hook folder is dropped: the hooks folder of the profile, then the one every profile shares
+	// Search roots for hook folders: profile root followed by shared root.
 	Roots []string `protobuf:"bytes,9,rep,name=roots,proto3" json:"roots,omitempty"`
-	// Every hook point with what a hook of it receives, what its answer may do and what fires it, in the order of points
+	// Detailed metadata for every hook point, matching the order of points.
 	Described     []*Point `protobuf:"bytes,10,rep,name=described,proto3" json:"described,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1121,15 +1120,15 @@ func (x *ListResponse) GetDescribed() []*Point {
 
 type AddRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Event   string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// The tools it runs for, the seconds it may take, and whether its failure blocks. Left to their defaults when empty
+	// Optional tool matcher, timeout in seconds, and fail-closed flag; uses defaults when unset.
 	Matcher    string `protobuf:"bytes,4,opt,name=matcher,proto3" json:"matcher,omitempty"`
 	Timeout    int32  `protobuf:"varint,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	FailClosed bool   `protobuf:"varint,6,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
-	// Allow it too, as the user who adds it agrees to it
+	// Also add the command to the allowlist.
 	Allow         bool `protobuf:"varint,7,opt,name=allow,proto3" json:"allow,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1216,15 +1215,14 @@ func (x *AddRequest) GetAllow() bool {
 
 type EditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The hook, by its event and the command it runs now
+	// Target hook identified by current event and command.
 	Event   string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// The fields it changes, by their names in the settings: command, matcher, timeout and fail_closed. Each put back to its default when the
-	// value given for it is empty
+	// Field names to update (command, matcher, timeout, fail_closed); empty values reset fields to defaults.
 	Fields []string `protobuf:"bytes,4,rep,name=fields,proto3" json:"fields,omitempty"`
-	// The command it runs from now on
+	// Replacement command string.
 	To            string `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
 	Matcher       string `protobuf:"bytes,6,opt,name=matcher,proto3" json:"matcher,omitempty"`
 	Timeout       int32  `protobuf:"varint,7,opt,name=timeout,proto3" json:"timeout,omitempty"`
@@ -1321,7 +1319,7 @@ func (x *EditRequest) GetFailClosed() bool {
 
 type RemoveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
@@ -1382,7 +1380,7 @@ func (x *RemoveRequest) GetCommand() string {
 
 type AllowRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose allowlist, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
@@ -1443,9 +1441,9 @@ func (x *AllowRequest) GetCommand() string {
 
 type RevokeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose allowlist, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Event the command is set on, which names it as the settings keep it. Any event when empty
+	// Target event; revokes matching command across all events when empty.
 	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1506,11 +1504,11 @@ func (x *RevokeRequest) GetCommand() string {
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Hooks *ListResponse          `protobuf:"bytes,1,opt,name=hooks,proto3" json:"hooks,omitempty"`
-	// Entries a remove took out of the settings, or a revoke off the allowlist
+	// Number of entries removed from settings or the allowlist.
 	Removed int32 `protobuf:"varint,2,opt,name=removed,proto3" json:"removed,omitempty"`
-	// What was done, in a sentence or two
+	// User-facing summary of the change.
 	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
-	// Key of the webhook added or changed
+	// Key of the added or updated webhook.
 	Key           string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1574,20 +1572,20 @@ func (x *ChangeResponse) GetKey() string {
 	return ""
 }
 
-// How one run of a hook's command ended
+// Result of a single hook command execution.
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Why the command could not run, empty when it ran
+	// Launch error message; empty if the command started.
 	Error    string `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
 	TimedOut bool   `protobuf:"varint,2,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
-	// It ran to its end, with this exit code
+	// True if the process exited normally with exit_code.
 	Exited   bool  `protobuf:"varint,3,opt,name=exited,proto3" json:"exited,omitempty"`
 	ExitCode int32 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
-	// How long it ran
+	// Execution duration.
 	Took   *durationpb.Duration `protobuf:"bytes,5,opt,name=took,proto3" json:"took,omitempty"`
 	Stdout string               `protobuf:"bytes,6,opt,name=stdout,proto3" json:"stdout,omitempty"`
 	Stderr string               `protobuf:"bytes,7,opt,name=stderr,proto3" json:"stderr,omitempty"`
-	// What it answered in the shape icebath acts on, empty when it answered nothing
+	// Parsed directive JSON returned by the hook; empty if none.
 	Directive     string `protobuf:"bytes,8,opt,name=directive,proto3" json:"directive,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1683,11 +1681,11 @@ type TestRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Event   string                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
-	// Hook to run, every hook of the event when empty
+	// Specific command to run; runs all hooks for the event when empty.
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// Tool the sample event names. With no command, only the hooks of tool calls whose matcher names it run
+	// Tool name included in the sample event; filters matching tool hooks when command is empty.
 	Tool string `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`
-	// JSON object of fields laid over the sample event, none when empty
+	// JSON object merged onto the sample event payload; ignored when empty.
 	Payload       string `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1857,7 +1855,7 @@ func (x *TestResponse) GetRuns() []*Tested {
 type CheckRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Hook to check, every hook when both are empty
+	// Target hook filter; checks all hooks when both event and command are empty.
 	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1915,29 +1913,28 @@ func (x *CheckRequest) GetCommand() string {
 	return ""
 }
 
-// What a check of one hook found
+// Diagnostic check result for a single hook.
 type Checked struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Event   string                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
 	Timeout int32                  `protobuf:"varint,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// Its script is there and can run as the command runs it
+	// True if the referenced script exists and is executable.
 	Runnable bool `protobuf:"varint,4,opt,name=runnable,proto3" json:"runnable,omitempty"`
 	Allowed  bool `protobuf:"varint,5,opt,name=allowed,proto3" json:"allowed,omitempty"`
-	// When it was allowed, none when the allowlist does not say or it runs with no approval of its own
+	// Approval timestamp; unset if unknown or auto-approved.
 	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
-	// Its script could be compared with the one allowed, and it changed, with the time it was changed last then and the time now
+	// Script comparison state against the approved version and modification timestamps.
 	Compared   bool                   `protobuf:"varint,7,opt,name=compared,proto3" json:"compared,omitempty"`
 	Changed    bool                   `protobuf:"varint,8,opt,name=changed,proto3" json:"changed,omitempty"`
 	ChangedWas *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=changed_was,json=changedWas,proto3" json:"changed_was,omitempty"`
 	ChangedNow *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=changed_now,json=changedNow,proto3" json:"changed_now,omitempty"`
-	// Run on a sample event, absent for a hook that is not allowed or cannot run
+	// Sample event test execution; unset if not allowed or not runnable.
 	Run *Run `protobuf:"bytes,11,opt,name=run,proto3" json:"run,omitempty"`
-	// What a finished run printed: empty, json or invalid
+	// Output classification from a finished run: empty, json, or invalid.
 	Output   string `protobuf:"bytes,12,opt,name=output,proto3" json:"output,omitempty"`
 	Problems int32  `protobuf:"varint,13,opt,name=problems,proto3" json:"problems,omitempty"`
-	// It is on the allowlist, a person having allowed it. false for one that runs with no approval of its own, which the launch accepted or
-	// Run without asking lets run
+	// True if explicitly listed on the allowlist; false when running via global acceptance or auto-accept.
 	Listed        bool `protobuf:"varint,14,opt,name=listed,proto3" json:"listed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2161,7 +2158,7 @@ func (x *AcceptRequest) GetProfile() string {
 
 type AcceptResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Hooks and hook folders it allowed now
+	// Number of hooks and hook folders approved.
 	Allowed       int32 `protobuf:"varint,1,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2206,9 +2203,9 @@ func (x *AcceptResponse) GetAllowed() int32 {
 
 type AddWebhookRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Where it posts and the events it posts
+	// Target webhook URL and subscribed event names.
 	Url           string   `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	Events        []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2268,11 +2265,11 @@ func (x *AddWebhookRequest) GetEvents() []string {
 
 type EditWebhookRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The webhook, by its key
+	// Target webhook key.
 	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	// The field it changes, by its name in the settings, and the value as YAML, null putting the default back
+	// Field name and YAML-encoded replacement value; "null" resets to default.
 	Field         string `protobuf:"bytes,3,opt,name=field,proto3" json:"field,omitempty"`
 	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2339,9 +2336,9 @@ func (x *EditWebhookRequest) GetValue() string {
 
 type RemoveWebhookRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The webhook, by its key
+	// Target webhook key.
 	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2445,11 +2442,11 @@ func (x *TestWebhookRequest) GetKey() string {
 
 type TestWebhookResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The address took the sample
+	// True if the webhook endpoint accepted the sample request.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// HTTP status it answered with, 0 when it could not be reached
+	// HTTP response status code; 0 if unreachable.
 	Status int32 `protobuf:"varint,2,opt,name=status,proto3" json:"status,omitempty"`
-	// How it went, in a sentence or two
+	// User-facing result summary.
 	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

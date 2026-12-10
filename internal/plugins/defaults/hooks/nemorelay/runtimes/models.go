@@ -17,13 +17,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// A wire as Relay knows it: the name the bridge picks its codec and its whole response by, and the operation its calls are named by
+// wire identifies a Relay transport codec and operation name.
 type wire struct {
 	name, operation string
 }
 
-// wires maps each HTTP transport to its Relay wire, which uses Relay's codec when nemo_relay has a codec for it. nemo_relay has no
-// Converse codec, so Converse bodies are sent unchanged
+// wires maps HTTP transport modes to Relay wire names; Converse bodies pass through without a dedicated codec.
 var wires = map[provider.APIMode]wire{
 	provider.ModeChatCompletions:   {"openai_chat", "openai.chat_completions"},
 	provider.ModeCodexResponses:    {"openai_responses", "openai.responses"},
@@ -32,7 +31,7 @@ var wires = map[provider.APIMode]wire{
 	provider.ModeBedrockConverse:   {"converse", "aws.converse"},
 }
 
-// Operation a model request of the wire is named by in Relay, the provider's name for a wire Relay has no name of
+// operation returns the Relay operation name for mode, falling back to providerName or mode.
 func operation(mode, providerName string) string {
 	if w, ok := wires[provider.APIMode(mode)]; ok {
 		return w.operation
@@ -43,24 +42,22 @@ func operation(mode, providerName string) string {
 	return mode
 }
 
-// One model request on the wire through Relay: the exchange, what sends it, how its body is encoded, and what the provider answered
+// exchange tracks a single wire-level model request routed through Relay.
 type exchange struct {
 	host     *Host
 	session  string
 	exchange *transport.Exchange
 	send     func(ctx context.Context, call *http.Request, body []byte) (*http.Response, error)
 	encoding string
-	// The provider's answer, its body read whole for a request that is not streamed. Why sending it failed
+	// Buffered provider response for non-streaming requests, or send failure.
 	response *http.Response
 	body     []byte
 	failure  error
-	// Of a streamed request
+	// Stream state for streaming requests.
 	stream *pump
 }
 
-// Runs one attempt of a model request on the wire through the model pipeline of Relay: the plugins see the request through the codec of
-// its wire, may change it, refuse it or answer in its place, and see and may change what comes back. A request of no session, or of a
-// session whose plugins manage nothing, goes as it is
+// Exchange routes a model request through the Relay pipeline so plugins can inspect, modify, refuse, or replace it.
 func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send func(ctx context.Context, call *http.Request, body []byte) (*http.Response,
 	error)) (*http.Response, error) {
 	direct := func() (*http.Response, error) { return send(ctx, ex.Call, ex.Body) }
@@ -101,8 +98,7 @@ func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send fu
 	params := bridge.ModelExecute{Exec: f.id, Session: id, Turn: turn.ID, Request: turn.Request, Operation: w.operation, Wire: w.name, Model: model,
 		Headers: transport.Visible(ex.Call.Header), Content: content, Metadata: map[string]any{"api_mode": string(ex.Route.Mode), "icebath.provider": ex.Route.Provider,
 			"call_role": role, "api_request_id": turn.Request, "auxiliary_task": turn.Helper, "task_id": turn.Task, "turn_id": turn.ID}}
-	// The data use limits the content asks of whoever receives it, such as zero_retention, go with it to the plugins as they go to the provider
-	// A request sent again with no request of its own, such as a keep-alive, carries those of the turn it sends again
+	// Forward data-use restrictions (such as zero_retention) to plugins; retries without an explicit request inherit the turn's restrictions.
 	uses := turn.DataUse
 	if ex.Request != nil {
 		uses = ex.Request.DataUse
@@ -144,38 +140,37 @@ func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send fu
 		h.fellBack(id, "model", gaveUp(strings.TrimSuffix(err.Error(), ".")))
 		return direct()
 	case out.Refused && !f.abandon():
-		// A refusal of a request that went out all the same is none: the provider's answer stands
+		// Ignore late refusals after the request already went out.
 		<-f.done
 		return m.answer()
 	case out.Refused:
 		h.refused("model", out.Message)
 		return nil, refusal(out.Message)
 	case (out.Post != "" || out.Same || none(out.Response)) && f.abandon():
-		h.fellBack(id, "model", "the plugins kept the provider's own answer without sending the request")
+		h.fellBack(id, "model", "plugins returned the provider response without sending the request")
 		return direct()
 	case out.Post != "":
-		h.once("post:"+id, "A NeMo Relay plugin failed after the provider answered, so the provider's own answer was kept: "+out.Post)
+		h.once("post:"+id, "A NeMo Relay plugin failed after the provider responded, so the provider response was used: "+out.Post)
 		<-f.done
 		return m.answer()
 	case out.Same || none(out.Response):
 		<-f.done
 		return m.answer()
 	case f.abandon():
-		// The plugins answered in the provider's place without sending the request
+		// Plugins returned a synthetic response without sending the upstream request.
 		return m.inPlace(out.Response, false), nil
 	}
 	<-f.done
 	return m.replaced(out.Response)
 }
 
-// Whether the plugins gave no answer of their own
+// none reports whether response is empty or JSON null.
 func none(response json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(response)
 	return len(trimmed) == 0 || string(trimmed) == "null"
 }
 
-// An answer Relay's plugins gave in the provider's place, nothing having gone out: whole JSON, or for a streamed request the pieces they
-// write to it later, in the form the wire's provider streams in
+// inPlace builds a synthetic 200 OK HTTP response for plugin-generated output.
 func (m *exchange) inPlace(body []byte, stream bool) *http.Response {
 	kind := "application/json"
 	switch {
@@ -189,14 +184,13 @@ func (m *exchange) inPlace(body []byte, stream bool) *http.Response {
 		Body: io.NopCloser(bytes.NewReader(body)), Request: m.exchange.Call}
 }
 
-// What a plugin's refusal of a model request is said as
+// refusal formats a plugin refusal error for a blocked model request.
 func refusal(message string) error {
-	return &transport.Refusal{Message: "A NeMo Relay plugin stopped this request to the model before it went out: " + strings.TrimSuffix(message, ".") +
-		". Change the plugin's configuration or keep it off in /nemorelay."}
+	return &transport.Refusal{Message: "A NeMo Relay plugin blocked this model request: " + strings.TrimSuffix(message, ".") +
+		". Update the plugin configuration or disable it in /nemorelay."}
 }
 
-// The request as it goes out: the body with what plugins changed, encoded as the client encoded it, and the headers they set; the
-// client's own when they changed nothing
+// outgoing applies plugin-modified content and non-withheld headers to the outgoing HTTP request.
 func (m *exchange) outgoing(ctx context.Context, asked bridge.ModelSend) (*http.Request, []byte, error) {
 	call, body := m.exchange.Call, m.exchange.Body
 	if len(asked.Content) > 0 && string(asked.Content) != "null" {
@@ -217,12 +211,11 @@ func (m *exchange) outgoing(ctx context.Context, asked bridge.ModelSend) (*http.
 	return call, body, nil
 }
 
-// Sends the request of a model call that is not streamed as Relay's plugins leave it, under the call's own context, and reads the answer
-// whole: the answer as JSON for the plugins, or the failure the bridge raises as icebath's
+// sent executes a non-streaming model request for the bridge and returns the JSON response.
 func (f *flight) sent(asked bridge.ModelSend) (any, error) {
 	m := f.model
 	if m == nil || m.stream != nil {
-		return nil, callbackFailure("The call is no model request that waits for a whole answer.", nil)
+		return nil, callbackFailure("This call is not a non-streaming model request.", nil)
 	}
 	if refused := f.begin(); refused != nil {
 		return nil, refused
@@ -246,17 +239,17 @@ func (f *flight) sent(asked bridge.ModelSend) (any, error) {
 		return nil, callbackFailure(err.Error(), map[string]any{"phase": "read"})
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, callbackFailure(fmt.Sprintf("The provider answered with HTTP status %d.", response.StatusCode), map[string]any{
+		return nil, callbackFailure(fmt.Sprintf("Provider returned HTTP status %d.", response.StatusCode), map[string]any{
 			"status": response.StatusCode, "body": json.RawMessage(jsonOr(data))})
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-		return nil, callbackFailure("The provider's answer is not JSON.", map[string]any{"status": response.StatusCode})
+		return nil, callbackFailure("Provider response is not valid JSON.", map[string]any{"status": response.StatusCode})
 	}
 	return map[string]any{"response": json.RawMessage(trimmed)}, nil
 }
 
-// The body as JSON when it is, otherwise as a JSON string
+// jsonOr returns data as raw JSON if valid, or encodes it as a JSON string.
 func jsonOr(data []byte) []byte {
 	if trimmed := bytes.TrimSpace(data); json.Valid(trimmed) && len(trimmed) > 0 {
 		return trimmed
@@ -265,19 +258,18 @@ func jsonOr(data []byte) []byte {
 	return quoted
 }
 
-// The provider's own answer as the client reads it, its body read once already and handed over again. The failure of sending it when it
-// was never answered
+// answer returns the buffered HTTP response or error from the upstream provider.
 func (m *exchange) answer() (*http.Response, error) {
 	if m.response == nil {
 		if m.failure != nil {
 			return nil, m.failure
 		}
-		return nil, errors.New("The model request through NeMo Relay ended without an answer.")
+		return nil, errors.New("The NeMo Relay model request completed without a response.")
 	}
 	return m.with(m.body), nil
 }
 
-// The provider's answer with a body Relay's plugins put in its place
+// replaced returns the upstream HTTP response with a plugin-supplied body.
 func (m *exchange) replaced(body json.RawMessage) (*http.Response, error) {
 	if m.response == nil {
 		return m.answer()
@@ -285,7 +277,7 @@ func (m *exchange) replaced(body json.RawMessage) (*http.Response, error) {
 	return m.with(body), nil
 }
 
-// The answer with the body given, its length said and its encoding undone
+// with wraps body in a copy of the provider HTTP response.
 func (m *exchange) with(body []byte) *http.Response {
 	return transport.Replaced(m.response, body)
 }

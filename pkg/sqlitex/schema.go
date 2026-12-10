@@ -1,6 +1,4 @@
-// Package sqlitex keeps a SQLite file in the shape the store that owns it declares: the shape read from the store's own DDL, a file
-// reconciled with it in place where SQLite allows, and a file of another shape or a damaged one moved aside under the lock of its first
-// open
+// Package sqlitex manages SQLite schema inspection, in-place reconciliation, file locking, and recovery helpers.
 package sqlitex
 
 import (
@@ -12,20 +10,20 @@ import (
 	"strings"
 )
 
-// What runs statements: a database, a connection or a transaction
+// Querier executes SQL queries against a database, connection, or transaction.
 type Querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// Shape of a database: its tables, and its indexes, triggers, views and virtual tables, each by its name in lower case
+// Schema represents a SQLite database schema, keyed by lowercased table and object names.
 type Schema struct {
 	Tables  map[string]*Table
 	Objects map[string]Object
 }
 
-// Kinds of object besides tables
+// Non-table SQLite schema object types.
 const (
 	Index   = "index"
 	Trigger = "trigger"
@@ -33,61 +31,61 @@ const (
 	Virtual = "virtual"
 )
 
-// Index, trigger, view or virtual table, with the statement that makes it
+// Object describes a SQLite index, trigger, view, or virtual table and its defining SQL statement.
 type Object struct {
 	Type, Name, Table, SQL string
 }
 
-// Table as the database keeps it
+// Table describes a SQLite table's columns, keys, constraints, and storage flags.
 type Table struct {
 	Name    string
 	Columns []Column
-	// Columns of the primary key in order. Those of each UNIQUE constraint, joined by commas
+	// Key lists primary key columns in order. Unique lists comma-joined UNIQUE column sets.
 	Key    []string
 	Unique []string
-	// Foreign keys and CHECK rules, as any spelling of the same one writes it
+	// Foreign and Checks store normalized foreign key and CHECK constraints.
 	Foreign []Link
 	Checks  []string
-	// Kept without a rowid, and STRICT
+	// WithoutRowid and Strict reflect WITHOUT ROWID and STRICT table options.
 	WithoutRowid, Strict bool
 }
 
-// Foreign key of a table: the columns it links from, and the whole link as any spelling of it writes it
+// Link describes a table foreign key constraint.
 type Link struct {
 	From []string
 	Text string
 }
 
-// Column of a table
+// Column describes a SQLite table column.
 type Column struct {
 	Name string
-	// Type as declared
+	// Type is the declared column type.
 	Type    string
 	NotNull bool
-	// Default as any spelling of it writes it, empty for none
+	// Default is the normalized default expression, or empty if unset.
 	Default string
-	// Place in the primary key from 1, 0 outside it
+	// Key is the 1-based position in the primary key, or 0 if not part of it.
 	Key int
-	// 0 for a plain column, 2 for one generated as it is read, 3 for one generated as it is stored
+	// Hidden is 0 for normal columns, 2 for virtual generated columns, and 3 for stored generated columns.
 	Hidden int
-	// Collating sequence named in its definition, empty for the default
+	// Collation is the declared collation name, or empty when using the default.
 	Collation string
-	// Numbered with AUTOINCREMENT, and a primary key of its own declared DESC, which keeps it from standing for the rowid
+	// Auto indicates AUTOINCREMENT, and Descending indicates a descending single-column primary key.
 	Auto, Descending bool
-	// Linked to another table by a REFERENCES of its own definition, which adding the column as declared brings with it
+	// Links reports whether the column definition declares an inline REFERENCES clause.
 	Links bool
-	// Definition as the CREATE TABLE statement writes it, which adds the column to a table as declared
+	// Definition is the raw column definition snippet from CREATE TABLE for ALTER TABLE ADD COLUMN.
 	Definition string
 }
 
-// Shape the DDL makes, read back from an empty database in memory, so a store's shape comes from the statements that make it
+// Declare builds an in-memory SQLite database from ddl and reads back its parsed Schema.
 func Declare(ctx context.Context, ddl ...string) (*Schema, error) {
 	db, err := sql.Open("sqlite", "file::memory:")
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	// Every connection to memory is a database of its own, so one connection does it all
+	// Pin a single connection because each connection to "file::memory:" creates an independent database.
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -101,7 +99,7 @@ func Declare(ctx context.Context, ddl ...string) (*Schema, error) {
 	return Read(ctx, conn)
 }
 
-// Shape of the database the querier reaches
+// Read inspects the SQLite schema from q.
 func Read(ctx context.Context, q Querier) (*Schema, error) {
 	kinds := map[string][3]string{}
 	listed, err := rowsOf(ctx, q, 4, `SELECT name, type, wr, strict FROM pragma_table_list WHERE schema = 'main'`)
@@ -139,7 +137,7 @@ func Read(ctx context.Context, q Querier) (*Schema, error) {
 	return s, nil
 }
 
-// Table of the name as the database keeps it, its CREATE TABLE statement read for what the pragmas leave out
+// readTable loads table metadata from SQLite pragmas and parses statement for constraints and column definitions.
 func readTable(ctx context.Context, q Querier, name, statement string) (*Table, error) {
 	t := &Table{Name: name}
 	definitions, checks := parseTable(statement)
@@ -199,15 +197,14 @@ func readTable(ctx context.Context, q Querier, name, statement string) (*Table, 
 	return t, nil
 }
 
-// What a column definition says beyond the pragmas: its text, collating sequence, CHECK rules, numbering and whether it links the column
-// to another table
+// definition stores parsed column attributes from a CREATE TABLE statement.
 type definition struct {
 	text, collation         string
 	checks                  []string
 	auto, descending, links bool
 }
 
-// Column definitions of a CREATE TABLE statement by column name in lower case, and the CHECK rules of its table constraints
+// parseTable extracts column definitions and table-level CHECK constraints from a CREATE TABLE statement.
 func parseTable(statement string) (map[string]definition, []string) {
 	definitions := map[string]definition{}
 	var checks []string
@@ -215,7 +212,7 @@ func parseTable(statement string) (map[string]definition, []string) {
 		if len(part) == 0 {
 			continue
 		}
-		// A table constraint starts with a bare keyword. A column of such a name is quoted
+		// Table constraints begin with an unquoted SQL keyword, whereas column names matching keywords are quoted.
 		if part[0].kind == word {
 			switch part[0].norm() {
 			case "constraint", "primary", "unique", "check", "foreign":
@@ -234,7 +231,7 @@ func parseTable(statement string) (map[string]definition, []string) {
 			}
 			switch t.norm() {
 			case "references":
-				// Outside the brackets of a CHECK rule or of a default, where the word could only be a name
+				// Ignore "references" inside nested CHECK or DEFAULT expressions.
 				d.links = d.links || t.kind == word && depth == 0
 			case "collate":
 				if i+1 < len(part) {
@@ -251,7 +248,7 @@ func parseTable(statement string) (map[string]definition, []string) {
 	return definitions, checks
 }
 
-// Column definitions and table constraints of a CREATE TABLE statement, each as its tokens
+// parts splits the top-level comma-separated clauses inside a CREATE TABLE statement into token slices.
 func parts(statement string) [][]token {
 	tokens := tokenize(statement)
 	var out [][]token
@@ -280,7 +277,7 @@ func parts(statement string) [][]token {
 	return out
 }
 
-// CHECK rules among the tokens of a column definition or table constraint, each as any spelling of it writes it
+// checksOf extracts normalized CHECK expressions from a column or constraint token slice.
 func checksOf(part []token) []string {
 	var out []string
 	for i := 0; i+1 < len(part); i++ {
@@ -305,7 +302,7 @@ func checksOf(part []token) []string {
 	return out
 }
 
-// Rows of a query, each its first n columns as text
+// rowsOf executes query and returns up to n columns per row as strings.
 func rowsOf(ctx context.Context, q Querier, n int, query string, args ...any) ([][]string, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -331,7 +328,7 @@ func rowsOf(ctx context.Context, q Querier, n int, query string, args ...any) ([
 	return out, rows.Err()
 }
 
-// First column of the rows
+// column extracts the first element of each row.
 func column(rows [][]string) []string {
 	out := make([]string, len(rows))
 	for i, row := range rows {
@@ -340,7 +337,7 @@ func column(rows [][]string) []string {
 	return out
 }
 
-// Whole number a pragma gave as text, 0 for none
+// atoi parses text as an integer, returning 0 if invalid.
 func atoi(text string) int {
 	n, _ := strconv.Atoi(text)
 	return n

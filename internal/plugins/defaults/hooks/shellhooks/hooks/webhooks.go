@@ -30,37 +30,36 @@ import (
 )
 
 const (
-	// Times a post is tried, and the wait before the next try, longer each time
+	// Maximum delivery attempts and initial retry backoff.
 	attempts = 2
 	backoff  = time.Second
-	// Posts that may wait to be delivered, the next dropped once they all wait
+	// Maximum queued outbound deliveries before new events are dropped.
 	queueSize = 256
-	// Longest icebath waits for the posts still waiting as it exits
+	// Maximum wait time when flushing queued deliveries on shutdown.
 	flushWait = 5 * time.Second
 )
 
-// One target of the outbound setting: where events are posted, which events, and how
+// Target defines a configured outbound webhook destination.
 type Target struct {
-	// Its key among the targets of the setting
+	// Config key under hooks.shell.outbound.
 	Key string
-	// Address the posts go to, as it is read for use, each ${NAME} in it the variable it names
+	// Expanded target URL used for HTTP delivery.
 	URL string
-	// Address as the settings write it, every ${NAME} in its place: what a user is shown
+	// Unexpanded URL string from config for display and error messages.
 	Address string
 	Events  []string
-	// Name it was given, as the settings write it
+	// Configured display name, or empty if unset.
 	Name string
-	// Key the posts are signed with, empty for unsigned posts
+	// Signing secret used for HMAC headers, or empty for unsigned requests.
 	Secret string
-	// Variable named to hold the secret, as it is read for use and as the settings write it, and whether that variable is not set, which
-	// stops the posts
+	// Expanded and raw environment variable name holding the signing secret, plus whether it is unset.
 	SecretEnv, Variable string
 	Missing             bool
 	Matcher             Matcher
 	Timeout             int
 }
 
-// Name of the target, its address as the settings write it when it has none
+// Label returns the target display name, falling back to its configured URL string.
 func (t *Target) Label() string {
 	if t.Name != "" {
 		return t.Name
@@ -68,7 +67,7 @@ func (t *Target) Label() string {
 	return t.Address
 }
 
-// Targets of the profile's outbound setting, read again only when the setting as written or what it reads as changed
+// Targets returns configured outbound webhooks for the profile, reparsing only when config changes.
 func (r *Registrant) Targets(cfg *config.Config) []*Target {
 	written := cfg.Written(shellconfig.Outbound)
 	raw := cfg.Expanded(written)
@@ -88,7 +87,7 @@ func (r *Registrant) Targets(cfg *config.Config) []*Target {
 	return targets
 }
 
-// Target of the key, nil when the setting holds none that can be used
+// Target returns the configured webhook matching key, or nil if absent or invalid.
 func (r *Registrant) Target(cfg *config.Config, key string) *Target {
 	for _, target := range r.Targets(cfg) {
 		if target.Key == key {
@@ -98,8 +97,7 @@ func (r *Registrant) Target(cfg *config.Config, key string) *Target {
 	return nil
 }
 
-// Targets of the outbound setting as the settings write it by key, each read as raw, the same value read for use, reads it, each malformed
-// one warned about and left out
+// parseTargets decodes configured outbound webhook entries, using written for unexpanded display values in warnings.
 func (r *Registrant) parseTargets(cfg *config.Config, written, raw any) []*Target {
 	if raw == nil {
 		return nil
@@ -119,8 +117,7 @@ func (r *Registrant) parseTargets(cfg *config.Config, written, raw any) []*Targe
 	return out
 }
 
-// One target of the table as it is read for use, with the entry as the settings write it, which every value a warning or a user is shown
-// comes from. nil with a warning when it is malformed
+// target parses a single webhook configuration entry, returning nil and warning if invalid.
 func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *Target {
 	warn := func(format string, args ...any) {
 		r.warn(cfg.Profile(), shellconfig.Outbound+"."+key+fmt.Sprintf(format, args...))
@@ -143,11 +140,11 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 	address := text(shellconfig.URL)
 	lower := strings.ToLower(href)
 	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
-		warn(".url must be http or https, not %s, so it is skipped", show(address))
+		warn(".url must use http:// or https:// (got %s); skipping", show(address))
 		return nil
 	}
 	if strings.HasPrefix(lower, "http://") {
-		warn(".url uses plain http://, so posts, tool inputs among them, travel unencrypted. Prefer https.")
+		warn(".url uses unencrypted http:// so webhook payloads including tool inputs are sent in cleartext; prefer https://")
 	}
 	valid := strings.Join(hooks.Points(), ", ")
 	listed, _ := entry[shellconfig.Posted].([]any)
@@ -170,7 +167,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		warn(": unknown event %s ignored (valid: %s)", show(item), valid)
 	}
 	if len(events) == 0 {
-		warn(" has no valid events, so it is skipped")
+		warn(" has no valid events; skipping")
 		return nil
 	}
 	matcher := ""
@@ -178,11 +175,11 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		if held, ok := value.(string); ok {
 			matcher = held
 		} else {
-			warn(".matcher must be a regex in text, so it is ignored")
+			warn(".matcher must be a regex string; ignoring")
 		}
 	}
 	if matcher != "" && !toolScoped(events) {
-		warn(".matcher=%s is ignored, as only pre_tool_call and post_tool_call take a matcher.", show(shown(shellconfig.Matcher)))
+		warn(".matcher=%s is ignored because only pre_tool_call and post_tool_call support matchers", show(shown(shellconfig.Matcher)))
 		matcher = ""
 	}
 	timeout := shellconfig.PostTimeout
@@ -190,7 +187,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		if n, whole := config.Whole(value); whole {
 			timeout = n
 		} else {
-			warn(".timeout must be a whole number (got %s), so the default of %ds is used", show(shown(shellconfig.Timeout)),
+			warn(".timeout must be an integer (got %s); using default %ds", show(shown(shellconfig.Timeout)),
 				shellconfig.PostTimeout)
 		}
 	}
@@ -204,7 +201,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		t.SecretEnv, t.Variable = strings.TrimSpace(variable), text(shellconfig.SecretEnv)
 		if t.Secret = cfg.Getenv(t.SecretEnv); t.Secret == "" {
 			t.Missing = true
-			warn(".secret_env=%s is not set in the environment, so the webhook posts nothing until it is", show(t.Variable))
+			warn(".secret_env=%s is not set; webhook deliveries are paused until set", show(t.Variable))
 		}
 	} else if secret, ok := entry[shellconfig.Secret].(string); ok {
 		t.Secret = secret
@@ -212,7 +209,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 	return t
 }
 
-// Whether one of the events is fired for each tool call, so a matcher of tools applies
+// toolScoped reports whether any event in events is a tool-call hook point.
 func toolScoped(events []string) bool {
 	for _, event := range events {
 		if point, _ := hooks.PointOf(event); point.Tool {
@@ -222,12 +219,12 @@ func toolScoped(events []string) bool {
 	return false
 }
 
-// Callbacks of the profile's outbound webhooks, one for each event of each address, which queue a post and answer nothing
+// posts builds asynchronous hook callbacks for configured outbound webhooks, deduplicated per event and URL.
 func (r *Registrant) posts(cfg *config.Config) []hooks.Hook {
 	var out []hooks.Hook
 	seen := map[[2]string]bool{}
 	for _, target := range r.Targets(cfg) {
-		// An unset secret variable stops the webhook's posts, because the settings ask for signed posts
+		// Skip delivery while the configured signing secret environment variable is unset.
 		if target.Missing {
 			continue
 		}
@@ -243,7 +240,7 @@ func (r *Registrant) posts(cfg *config.Config) []hooks.Hook {
 	return out
 }
 
-// Callback that queues a post of the event to the target, for the tools its matcher names
+// post returns a hook callback that enqueues an event delivery to target if its tool matcher matches.
 func (r *Registrant) post(cfg *config.Config, event string, target *Target) func(context.Context, hooks.Event) (*hooks.Result, error) {
 	point, _ := hooks.PointOf(event)
 	return func(ctx context.Context, fired hooks.Event) (*hooks.Result, error) {
@@ -265,7 +262,7 @@ func (r *Registrant) post(cfg *config.Config, event string, target *Target) func
 	}
 }
 
-// Body of a post of the event: its name, the profile, the fields of the event, then the id and the time of the delivery
+// postBody serializes an outbound webhook JSON payload with event metadata and timestamp.
 func postBody(ctx context.Context, cfg *config.Config, event string, fields map[string]any, id string) (string, error) {
 	body := ordered{{"hook_event_name", event}, {"profile", cfg.Profile()}}
 	for _, f := range common(ctx, cfg, fields) {
@@ -277,22 +274,21 @@ func postBody(ctx context.Context, cfg *config.Config, event string, fields map[
 	return encode(body, false)
 }
 
-// One post waiting to be delivered
+// sending represents a prepared outbound webhook HTTP request awaiting delivery.
 type sending struct {
-	// Settings of the profile whose webhook posts, whose rules of which addresses may be reached the post follows
+	// Profile config governing outbound network and blocklist policy.
 	cfg *config.Config
-	// Address the post goes to, as it is read for use, and as the settings write it, which is what a user is shown
+	// Expanded URL for delivery and unexpanded URL string for diagnostics.
 	url, address string
 	label, event string
 	body         []byte
 	headers      map[string]string
 	timeout      int
-	// Key each try is signed with as it goes, with the time it goes at, empty for unsigned posts
+	// Signing secret used per delivery attempt, or empty if unsigned.
 	secret string
 }
 
-// delivery prepares the body's post to the profile's target. When the target has a secret, the post includes icebath's body signature,
-// and each try adds the generic signature over the try's time and the body, which receivers check to refuse replayed events
+// delivery constructs an outbound webhook delivery payload and adds the static body signature when configured.
 func delivery(cfg *config.Config, event string, target *Target, body []byte, id string) *sending {
 	headers := map[string]string{"Content-Type": "application/json", "User-Agent": "Icebath-Agent-Outbound-Webhook", "X-Icebath-Event": event,
 		"X-Icebath-Delivery": id}
@@ -305,21 +301,19 @@ func delivery(cfg *config.Config, event string, target *Target, body []byte, id 
 		timeout: target.Timeout, secret: target.Secret}
 }
 
-// Posts waiting and the one worker that delivers them in order
+// queue manages bounded asynchronous delivery of outbound webhook payloads using a single worker goroutine.
 type queue struct {
 	posts   chan *sending
 	mu      sync.Mutex
 	started bool
 	pending int
 	idle    *sync.Cond
-	// Client of each profile, by name, that reaches only the addresses the profile's rules let it and never follows a redirect, so a
-	// redirected post never turns into a get without its body
+	// Per-profile HTTP clients that enforce profile blocklists and disable redirects.
 	clients map[string]profileClient
 }
 
-// Client of a profile's posts and the network its environment set when it was made
+// profileClient pairs a cached HTTP client with its underlying proxy/TLS transport.
 type profileClient struct {
-	// Transport httpx shares among environments of the same proxy and authorities, which stands for those settings
 	network *http.Transport
 	client  *http.Client
 }
@@ -330,8 +324,7 @@ func newQueue() *queue {
 	return q
 }
 
-// Client the posts of the profile go through, made the first time it posts and again once its environment names another proxy or other
-// authorities
+// client returns a cached HTTP client for the profile, recreating it if proxy or certificate env settings changed.
 func (q *queue) client(cfg *config.Config) *http.Client {
 	network := httpx.Transport(cfg.Getenv)
 	q.mu.Lock()
@@ -344,7 +337,7 @@ func (q *queue) client(cfg *config.Config) *http.Client {
 	return kept.client
 }
 
-// Queues the post, starting the worker the first time. A post the full queue has no room for is dropped with a warning
+// put enqueues s for background delivery, starting the worker on first use and dropping events if full.
 func (q *queue) put(s *sending) {
 	q.mu.Lock()
 	if !q.started {
@@ -357,7 +350,7 @@ func (q *queue) put(s *sending) {
 	case q.posts <- s:
 	default:
 		q.done()
-		log.Warn().Msgf("the outbound webhook queue is full (%d waiting), so the %s event for %s is dropped", queueSize, s.event, s.label)
+		log.Warn().Msgf("outbound webhook queue full (%d pending); dropping %s event for %s", queueSize, s.event, s.label)
 	}
 }
 
@@ -382,7 +375,7 @@ func (q *queue) work() {
 	}
 }
 
-// Waits until every queued post was delivered or the time passed. Whether they all were
+// flush waits up to wait for all queued deliveries to finish and reports whether the queue drained.
 func (q *queue) flush(wait time.Duration) bool {
 	timer := time.AfterFunc(wait, q.idle.Broadcast)
 	defer timer.Stop()
@@ -395,7 +388,7 @@ func (q *queue) flush(wait time.Duration) bool {
 	return q.pending == 0
 }
 
-// Posts with a retry: a failed connection and a server error tried once more, a refusal and a redirect final
+// deliver sends s with retries on transient connection or 5xx errors. Blocklist, 3xx, and 4xx failures are terminal.
 func (q *queue) deliver(s *sending) {
 	last := ""
 	for attempt := 1; attempt <= attempts; attempt++ {
@@ -403,8 +396,7 @@ func (q *queue) deliver(s *sending) {
 		_, blocked := errors.AsType[*web.BlockedError](err)
 		switch {
 		case blocked:
-			log.Warn().Msgf("outbound webhook not posted, as the profile's web settings keep icebath from its address (event=%s "+
-				"target=%s): %s, so it is not tried again", s.event, s.label, err)
+			log.Warn().Msgf("outbound webhook blocked by profile web policy (event=%s target=%s): %s; not retrying", s.event, s.label, err)
 			return
 		case err != nil:
 			last = err.Error()
@@ -416,12 +408,12 @@ func (q *queue) deliver(s *sending) {
 			return
 		case status >= 300 && status < 400:
 			last = fmt.Sprintf("HTTP %d", status)
-			log.Warn().Msgf("outbound webhook target redirected (event=%s target=%s): %s -> %s. Redirects are not followed, so update "+
-				"the url in its settings", s.event, s.label, last, cmp.Or(location, "?"))
+			log.Warn().Msgf("outbound webhook target redirected (event=%s target=%s): %s -> %s; redirects are not followed, update the configured URL",
+				s.event, s.label, last, cmp.Or(location, "?"))
 			return
 		case status >= 400 && status < 500:
 			last = fmt.Sprintf("HTTP %d", status)
-			log.Warn().Msgf("outbound webhook rejected (event=%s target=%s): %s, so it is not tried again", s.event, s.label, last)
+			log.Warn().Msgf("outbound webhook rejected (event=%s target=%s): %s; not retrying", s.event, s.label, last)
 			return
 		default:
 			last = fmt.Sprintf("HTTP %d", status)
@@ -434,10 +426,10 @@ func (q *queue) deliver(s *sending) {
 		Msgf("outbound webhook delivery failed after %s (event=%s target=%s): %s", strs.Count(attempts, "attempt"), s.event, s.label, last)
 }
 
-// One post: the status and redirect of the answer, or why it failed, a *web.BlockedError for an address the profile's rules keep it from
+// send performs a single HTTP POST for s, returning status code, Location header, or a redacted error.
 func (q *queue) send(s *sending) (int, string, error) {
 	if web.Blocked(s.cfg, s.url) != nil {
-		return 0, "", &web.BlockedError{Message: "The profile's web blocklist blocks " + s.address}
+		return 0, "", &web.BlockedError{Message: "Blocked by profile web blocklist: " + s.address}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(s.timeout)*time.Second)
 	defer cancel()
@@ -449,7 +441,7 @@ func (q *queue) send(s *sending) (int, string, error) {
 		request.Header.Set(name, value)
 	}
 	if s.secret != "" {
-		// Signed at the time of this try, so a try after a wait is still within the window a receiver takes
+		// Sign with the attempt timestamp so retries remain within receiver replay windows.
 		hooksig.Sign(hooksig.Generic, request.Header, s.body, s.secret, time.Now())
 	}
 	response, err := q.client(s.cfg).Do(request)
@@ -467,8 +459,7 @@ func (q *queue) send(s *sending) (int, string, error) {
 	return response.StatusCode, response.Header.Get("Location"), nil
 }
 
-// Failure of the post without the address it names, which is the address as it is read for use and may hold what a variable holds, and
-// with what else it says of that address put as the settings write it
+// failed unwraps url.Error and replaces expanded URL/host substrings with the unexpanded configured address.
 func (s *sending) failed(err error) error {
 	if failure, ok := errors.AsType[*url.Error](err); ok {
 		err = failure.Err
@@ -479,8 +470,7 @@ func (s *sending) failed(err error) error {
 	return err
 }
 
-// Text of a failure of the post with the address as it is read for use put as the settings write it, where it names a variable: the
-// address whole, then its host where the host is what a variable holds
+// unread replaces expanded URL and host values in text with their unexpanded placeholders from s.address.
 func (s *sending) unread(text string) string {
 	if s.url == s.address {
 		return text
@@ -494,7 +484,7 @@ func (s *sending) unread(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, read.Host, host), read.Hostname(), host)
 }
 
-// Host and port of an address as it is written: the text between its scheme and its path
+// authority extracts the host[:port] section between scheme and path from address.
 func authority(address string) string {
 	_, rest, _ := strings.Cut(address, "://")
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 {

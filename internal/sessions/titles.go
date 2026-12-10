@@ -25,22 +25,20 @@ import (
 )
 
 const (
-	// Longest title a session keeps
+	// MaxTitle is the maximum rune length of a stored session title.
 	MaxTitle = 100
-	// Characters of the opening message the title model reads, its budget in the helper's request: a longer message is cut and marked "..."
-	// for it, as a title needs only the start
+	// titleInput caps the opening message rune budget sent to the title model (truncated with "...").
 	titleInput = 1000
-	// More words than this is an answer, not a title
+	// titleWords is the maximum word count before a reply is rejected as an answer rather than a title.
 	titleWords = 12
-	// Han, kana and Hangul have no spaces between words, so a reply in them is told by its characters: past titleCJK with sentence
-	// punctuation, and past titleCJKRun with none
+	// titleCJK and titleCJKRun cap CJK character counts (with or without sentence punctuation) before a reply is treated as an answer.
 	titleCJK       = 20
 	titleCJKRun    = 40
 	titleMaxTokens = 512
 	pasteLabel     = "\n\nPasted content:\n"
 )
 
-// Helper task that titles sessions, and the settings it keeps besides those of every task
+// Auxiliary task name and setting keys for session title generation.
 const (
 	TitleTask     = "title_generation"
 	TitleEnabled  = "enabled"
@@ -51,120 +49,106 @@ const (
 )
 
 var (
-	// C0 and C1 control characters and DEL. Tab, line ends and the next line character stay for strs.Line to make spaces
+	// titleControl matches C0/C1 control characters and DEL (preserving tabs and newlines for strs.Line).
 	titleControl = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x{7f}-\x{84}\x{86}-\x{9f}]`)
-	// Characters that show as nothing or change how the text around them shows: format characters, bidirectional marks, zero width
-	// characters and tag characters among them, line and paragraph separators, the object replacement character, blank fillers and
-	// variation selectors
+	// titleInvisible matches formatting, bidi, zero-width, line/paragraph separator, tag, and variation selector characters.
 	titleInvisible = regexp.MustCompile(`[\p{Cf}\x{034f}\x{115f}\x{1160}\x{17b4}\x{17b5}\x{180b}-\x{180f}\x{2028}\x{2029}\x{2800}\x{3164}` +
 		`\x{fe00}-\x{fe0f}\x{ffa0}\x{fffc}\x{e0000}-\x{e007f}\x{e0100}-\x{e01ef}]`)
 	numberedTitle = regexp.MustCompile(`^(.*?) #(\d+)$`)
-	// A path runs to the first character of any script that is white space
+	// attachmentRef matches @file: or @folder: path references up to any Unicode whitespace.
 	attachmentRef = regexp.MustCompile(`@(?:file|folder):[^\s\v\x{1c}-\x{1f}\x{85}\p{Z}]+`)
 	contextFooter = regexp.MustCompile(`(?s)\n+--- (?:Context Warnings|Attached Context) ---\n.*`)
-	// @file: and @folder: references, quoted or bare, with a line range, not after a letter or digit of any script, an underscore or a slash
+	// contextReference matches @file: and @folder: references (quoted or bare, with optional line ranges) at token boundaries.
 	contextReference = regexp.MustCompile("(^|[^\\p{L}\\p{N}_/])@(?:file|folder):(?:(?:`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+')(?::\\d+(?:-\\d+)?)?|" +
 		"[^\\s\\v\\x{1c}-\\x{1f}\\x{85}\\p{Z}]+)")
 	fencedTitle = regexp.MustCompile("(?s)^```(?:json)?\\s*(.*?)\\s*```$")
 	looseTitle  = regexp.MustCompile(`"title"\s*:\s*"((?:[^"\\]|\\.)*)"`)
-	// What a title is compared without at its ends: anything but a letter or a digit of any script
+	// titleEdge matches leading and trailing non-alphanumeric characters for normalized comparison.
 	titleEdge = regexp.MustCompile(`^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$`)
-	// Sentence punctuation once fullwidth marks are folded to ASCII: the ideographic full stop, ! ? and the comma, and a full stop that ends
-	// a sentence, so Node.js has none. The enumeration comma and a colon are title shapes
+	// sentenceMark matches sentence-ending punctuation after fullwidth folding (keeping dot-connected tokens like Node.js).
 	sentenceMark = regexp.MustCompile(`[\x{3002}!?,]|\.(?:[\s\v\x{1c}-\x{1f}\x{85}\p{Z}]|$)`)
-	// Markdown links and images, of which a title keeps the label
+	// titleLink matches Markdown links and images, extracting their label text.
 	titleLink = regexp.MustCompile(`!?\[([^\[\]\n]*)\]\([^()\s]*(?:\s+"[^"\n]*")?\)`)
-	// What a chat app reads in angle brackets as a mention, a call of a channel or of everyone, or a link, of which a title keeps the label
-	// a | gives it: <@123>, <!here>, <#general>, <https://example.com|text>
+	// chatToken matches chat platform angle-bracket mentions, channel tags, and labeled URLs (<https://example.com|label>).
 	chatToken = regexp.MustCompile(`<(?:[@#!][^<>|\s]*|[A-Za-z][A-Za-z0-9+.-]*:[^<>|\s]*)(?:\|([^<>]*))?>`)
-	// Marks a title starts with, such as the warning and check marks icebath starts its own notices with, with the joiners, keycaps,
-	// selectors and skin tones of an emoji
+	// leadingMarks strips leading symbols, arrows, and emoji prefixes that could mimic system notices.
 	leadingMarks = regexp.MustCompile(`^[\p{So}\x{2190}-\x{21ff}\x{22ef}\x{200d}\x{20e3}\x{fe00}-\x{fe0f}\x{1f3fb}-\x{1f3ff}\s]+`)
 )
 
-// Blocks of Han, its extensions included, kana, Hangul syllables and the CJK punctuation, fullwidth and halfwidth forms a reply in them is
-// written with
+// titleCJKBlocks covers Han, kana, Hangul syllables, and CJK fullwidth/halfwidth punctuation ranges.
 var titleCJKBlocks = [][2]rune{{0x3000, 0x303f}, {0x3040, 0x30ff}, {0x3400, 0x4dbf}, {0x4e00, 0x9fff}, {0xac00, 0xd7af}, {0xff01, 0xff9f},
 	{0x20000, 0x3134f}}
 
-// Tags of the wrappers a slash command or an editor puts around what was typed
+// controlWrappers lists XML wrapper tags inserted around slash command or editor inputs.
 var controlWrappers = []string{"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout",
 	"task-notification", "system-reminder", "ide_opened_file", "ide_selection"}
 
-// Starts of user messages icebath writes itself, which are never titled
+// machinePrefixes lists synthetic user-role prefixes generated by icebath that should not be titled.
 var machinePrefixes = []string{SummaryPrefix, "[Runtime note:", "[System note:", "[SYSTEM]"}
 
 var (
 	goodExamples = []string{"Fix login button on mobile", "Postgres connection pool exhaustion", "Friendly greeting"}
 	vagueExample = "Code changes"
-	// Titles the model echoed from the prompt, the greeting excepted
+	// echoes lists prompt example titles rejected if echoed verbatim by the model (excluding greetings).
 	echoes = []string{"code changes", "fix login button on mobile", "postgres connection pool exhaustion"}
-	// Title asked for on a bare greeting, which a later message may replace
+	// greetings lists placeholder titles for bare greetings that subsequent messages can replace.
 	greetings = []string{"friendly greeting", "friendly greeting in chat"}
 )
 
-// Helper task that titles sessions, registered with the helper models by the sessions host
+// Titles registers auxiliary session-titling tasks and settings.
 type Titles struct{}
 
-// Tasks session titling runs on, with the settings titles keep
+// Tasks returns the auxiliary title-generation task definition and its configuration settings.
 func (Titles) Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{
-		Name: TitleTask, Title: "Session titles", About: "The model that names new sessions", Order: 10, Timeout: 30, Critical: true,
+		Name: TitleTask, Title: "Session titles", About: "Model used to generate session titles", Order: 10, Timeout: 30, Critical: true,
 		Settings: []config.Setting{
-			{Key: TitleEnabled, Title: "Name new sessions", About: "Give each new session a title made from its first message.", Default: true},
-			{Key: TitleUpgrade, Title: "Model titles", About: "Replace the first title with one the model writes, in a call that costs a little.",
+			{Key: TitleEnabled, Title: "Auto-title sessions", About: "Generate a title for each new session from its first message.", Default: true},
+			{Key: TitleUpgrade, Title: "Model titles", About: "Replace the initial title with one generated by a model.",
 				Default: false},
-			{Key: TitleRetitle, Title: "Retitle", About: "Title the session again from its second and third messages.", Default: false},
-			{Key: TitleLanguage, Title: "Language", About: "The language for session titles.", Default: "", Empty: true},
-			{Key: TitleHelper, Title: "Helper model", About: "Write titles with the session provider's helper model instead of the " +
-				"session's model.", Help: "The helper model is the cheapest model the provider lists that calls tools.", Default: false,
+			{Key: TitleRetitle, Title: "Retitle", About: "Regenerate the session title after the second and third messages.", Default: false},
+			{Key: TitleLanguage, Title: "Language", About: "Language for generated session titles.", Default: "", Empty: true},
+			{Key: TitleHelper, Title: "Helper model", About: "Use the session provider's helper model instead of the session model.",
+				Help: "The helper model is the cheapest tool-capable model listed by the provider.", Default: false,
 				Advanced: true},
 		},
 	}}
 }
 
-// Title as a session keeps it: control and invisible characters dropped, the values held for any profile and every secret masked,
-// whitespace collapsed. Empty clears the title
+// SanitizeTitle cleans title (stripping control/invisible characters, redacting secrets, and collapsing whitespace) and enforces MaxTitle.
 func SanitizeTitle(title string) (string, error) {
 	title = titleText(title)
 	if n := utf8.RuneCountInString(title); n > MaxTitle {
-		return "", fmt.Errorf("A title can be at most %s, and this one has %s.", strs.Counted(MaxTitle, "characters"), strs.Number(float64(n)))
+		return "", fmt.Errorf("Title cannot exceed %s (got %s).", strs.Counted(MaxTitle, "characters"), strs.Number(float64(n)))
 	}
 	return title, nil
 }
 
-// Text as a title shows it: bytes that are no UTF-8 one replacement character each, control and invisible characters dropped, so no
-// secret split by one escapes the masking that follows, the values held for any profile and every secret masked whatever a profile says,
-// the credentials of addresses included, and whitespace collapsed
+// titleText replaces invalid UTF-8, strips control/invisible characters before secret redaction, and collapses whitespace.
 func titleText(text string) string {
 	text = strings.ToValidUTF8(text, "�")
 	text = titleInvisible.ReplaceAllString(titleControl.ReplaceAllString(text, ""), "")
 	return strs.Line(redact.Text("", text, redact.Mode{Force: true, URLs: true, Phones: true}))
 }
 
-// plainTitle returns a title made from what a model, a goal or a message wrote with nothing a chat app could show as icebath's own words:
-// control and invisible characters dropped first, so none hides what follows, a Markdown link or image as its label, the mentions, calls
-// of everyone and links a chat app reads in angle brackets dropped or as their label, and no mark at its start, such as those icebath
-// starts its own notices with
+// plainTitle strips control/invisible characters, unwraps Markdown/chat links to their labels, and removes leading symbol prefixes.
 func plainTitle(title string) string {
 	title = titleInvisible.ReplaceAllString(titleControl.ReplaceAllString(title, ""), "")
 	title = chatToken.ReplaceAllString(titleLink.ReplaceAllString(title, "$1"), "$1")
 	return strs.Line(leadingMarks.ReplaceAllString(strs.Line(title), ""))
 }
 
-// ShownTitle returns a name made from what someone wrote, such as the name of a chat app's thread started by a message, as a title shows
-// it: control and invisible characters dropped, the values held for any profile and every secret masked, and nothing a chat app could
-// show as icebath's own words. It is not cut to any length
+// ShownTitle formats user text for external display (e.g., chat thread names) with secrets redacted and chat/notice markup stripped.
 func ShownTitle(text string) string {
 	return plainTitle(titleText(text))
 }
 
-// Rank of a title source, an unknown one ranking lowest
+// TitleRank returns the authority rank of source (TitleDerived < TitleLLM < TitleUser; -1 if unknown).
 func TitleRank(source string) int {
 	return slices.Index([]string{TitleDerived, TitleLLM, TitleUser}, source)
 }
 
-// Base of a numbered title and its number, false for one not numbered
+// NumberedTitle splits a numbered title ("base #N") into its base string, number, and match flag.
 func NumberedTitle(title string) (string, int, bool) {
 	match := numberedTitle.FindStringSubmatch(title)
 	if match == nil {
@@ -174,7 +158,7 @@ func NumberedTitle(title string) (string, int, bool) {
 	return match[1], n, err == nil
 }
 
-// Whether a user wrote the message, rather than icebath or an attachment alone
+// Titleable reports whether message is user-authored content suitable for titling (not blank, synthetic, or attachment-only).
 func Titleable(message string) bool {
 	trimmed := strings.TrimLeftFunc(message, unicode.IsSpace)
 	if trimmed == "" {
@@ -188,7 +172,7 @@ func Titleable(message string) bool {
 	return strings.TrimSpace(typed(message)) != "" && !attachmentOnly(message)
 }
 
-// What the user typed: a skill turn as its command and instruction, without the wrappers a slash command puts around it
+// typed extracts user-entered text by summarizing skill invocations and unwrapping slash-command/editor tags.
 func typed(message string) string {
 	if described, ok := DescribeSkill(message, " "); ok {
 		message = described
@@ -204,7 +188,7 @@ func typed(message string) string {
 	return current
 }
 
-// Text without one leading wrapper, what follows it kept over what it holds
+// unwrap removes one leading control wrapper tag, preferring any trailing text outside the tag over its inner text.
 func unwrap(text string) string {
 	lowered := strings.ToLower(text)
 	for _, tag := range controlWrappers {
@@ -224,13 +208,12 @@ func unwrap(text string) string {
 	return text
 }
 
-// Whether only references to files and their attached text are left of the message
+// attachmentOnly reports whether message contains only @file/@folder references and attached context footers.
 func attachmentOnly(message string) bool {
 	return strings.TrimSpace(contextReference.ReplaceAllString(contextFooter.ReplaceAllString(message, ""), "$1")) == ""
 }
 
-// titleSource returns the text a title is made from: what was typed, with the start of a paste after it when there is one, within
-// titleInput characters, each part cut there marked "...".
+// titleSource builds the truncated input sent to the title model from typed message text and optional pasted preview.
 func titleSource(message, preview string) string {
 	message = typed(message)
 	if preview = strings.TrimSpace(preview); preview == "" {
@@ -248,14 +231,12 @@ func titleSource(message, preview string) string {
 	return strs.Fit(message, budget, "...") + pasteLabel + strs.Fit(preview, rest, "...")
 }
 
-// DeriveTitle returns the instant title, always a whole text: the message's first line fit to title a session when it is at most
-// MaxTitle characters, otherwise that line's first sentence when that is. It is empty when nothing can be titled that way, and the session
-// waits for a title the model writes or the user gives.
+// DeriveTitle derives an immediate title from the first suitable line (or its opening sentence) if within MaxTitle runes, or returns "".
 func DeriveTitle(message, preview string) string {
 	if strings.TrimSpace(preview) == "" && attachmentOnly(message) {
 		return ""
 	}
-	// A title is looked for in what was typed, then in the paste after it, in titleSource's order
+	// Search typed message lines first, then pasted preview lines (matching titleSource order).
 	lines := strings.Split(typed(message), "\n")
 	if strings.TrimSpace(preview) != "" {
 		lines = nil
@@ -279,8 +260,7 @@ func DeriveTitle(message, preview string) string {
 	return ""
 }
 
-// Named returns the name that the running sessions list gives the session: its title, otherwise the opening words in the first message
-// the user sent it. When the session has neither, the name is empty, and the list then calls the session by its place.
+// Named returns session's title, or falls back to sanitized opening words of its preview.
 func Named(session *sessionsv1.Session) string {
 	if title := strs.Line(session.GetTitle()); title != "" {
 		return title
@@ -288,12 +268,10 @@ func Named(session *sessionsv1.Session) string {
 	return titleText(openingWords(session.GetPreview()))
 }
 
-// inlineFooter matches the context attached after a message once the message is on one line.
+// inlineFooter matches attached context footers after single-line collapsing.
 var inlineFooter = regexp.MustCompile(`(?s)\s*--- (?:Context Warnings|Attached Context) ---.*`)
 
-// openingWords returns the first words in a message the user wrote, on one line: whole words within MaxTitle characters, and the first
-// word whole even when it is longer. The references to attached files and the context attached after the message are left out, and when
-// icebath wrote the message the result is empty.
+// openingWords returns leading whole words from a user-authored message up to MaxTitle runes (keeping the first word intact if longer).
 func openingWords(message string) string {
 	if !Titleable(message) {
 		return ""
@@ -317,8 +295,7 @@ func openingWords(message string) string {
 	return b.String()
 }
 
-// titleWorthy reports whether a line is fit to title a session.
-// Such a line holds a letter or a digit, and it is not a code fence or a paste heading.
+// titleWorthy reports whether line contains a letter or digit and is not a code fence or paste heading.
 func titleWorthy(line string) bool {
 	if line == "" || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") || line == strings.TrimSpace(pasteLabel) {
 		return false
@@ -326,14 +303,14 @@ func titleWorthy(line string) bool {
 	return strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
 }
 
-// System prompt of the title model, in the language asked for or the user's
+// titlePrompt builds the system prompt for the title generation model.
 func titlePrompt(language string) string {
 	rule := "- Write the title in the same language as the user's message."
 	if language = strings.TrimSpace(language); language != "" {
 		rule = "- Write the title in " + language + "."
 	}
 	var b strings.Builder
-	b.WriteString("You name sessions. Given the user's opening message, write a title that lets them find this session again in a list.\n\n" +
+	b.WriteString("You title sessions. Given the user's opening message, write a title that helps them find this session again in a list.\n\n" +
 		"Rules:\n" +
 		"- 3 to 7 words, sentence case (capitalize only the first word and proper nouns).\n" +
 		"- Describe what the user wants DONE, not that they asked a question.\n" +
@@ -352,7 +329,7 @@ func titlePrompt(language string) string {
 	return b.String()
 }
 
-// Title of a JSON reply, strictly parsed then by its field alone, false when it holds none. The field is title exactly, in that case
+// jsonTitle extracts a "title" string from JSON text via strict unmarshaling with regex fallback.
 func jsonTitle(raw string) (string, bool) {
 	var parsed map[string]any
 	if json.Unmarshal([]byte(raw), &parsed) == nil {
@@ -371,7 +348,7 @@ func jsonTitle(raw string) (string, bool) {
 	return strings.TrimSpace(match[1]), true
 }
 
-// Title in the model's reply: JSON, then the first line of prose, nothing of a reply cut short
+// replyTitle extracts a title from a model response (JSON object or first non-empty prose line, skipping truncated JSON/code fences).
 func replyTitle(text string) string {
 	raw := strings.TrimSpace(text)
 	if match := fencedTitle.FindStringSubmatch(raw); match != nil {
@@ -405,7 +382,7 @@ func dropTitlePrefix(text string) string {
 	return text
 }
 
-// Title a model wrote as JSON in its reasoning alone, leaving its reply empty. Reasoning in words never titles a session
+// reasoningTitle extracts a JSON title from reasoning text when the main reply is empty.
 func reasoningTitle(reasoning string) string {
 	if reasoning = strings.TrimSpace(reasoning); reasoning == "" {
 		return ""
@@ -414,10 +391,8 @@ func reasoningTitle(reasoning string) string {
 	return title
 }
 
-// cleanTitle returns the model's title tidied and whole: UTF-8 the model's bytes went through a code page for restored, then each
-// character of the source the model spelled out byte by byte, whitespace collapsed, nothing a chat app could show as icebath's own words,
-// quotes, a Title: prefix and trailing punctuation dropped. False when the spelled bytes leave residue the user never typed, so the title
-// made from the user's own words stays. source is the text the title was made from, and without one nothing is spelled back
+// cleanTitle repairs mojibake/byte-spelled UTF-8 against source runes and strips chat markup, quotes, prefixes, and trailing punctuation.
+// Returns false if spelled-byte repair leaves unrecoverable non-ASCII residue.
 func cleanTitle(text, source string) (string, bool) {
 	var typed map[rune]bool
 	if source != "" {
@@ -427,12 +402,12 @@ func cleanTitle(text, source string) (string, bool) {
 	if typed != nil {
 		repaired, ok := repairSpelled(text, typed)
 		if !ok {
-			log.Debug().Msg("A title the model wrote with damaged bytes was left out")
+			log.Debug().Msg("Discarded model title with corrupted UTF-8 bytes")
 			return "", false
 		}
 		text = repaired
 	}
-	// A mark is looked for again once the quotes and the prefix around the title are gone, so neither hides one
+	// Re-run plainTitle after stripping quotes and "Title:" prefixes so hidden marks cannot slip through.
 	return plainTitle(strings.TrimRight(dropTitlePrefix(strings.TrimSpace(strings.Trim(plainTitle(text), `"'`))), ".!,;:")), true
 }
 
@@ -440,15 +415,12 @@ func titleEdges(title string) string {
 	return strings.ToLower(titleEdge.ReplaceAllString(strings.TrimSpace(title), ""))
 }
 
-// Provisional reports whether the title is the one the title model gives a bare greeting, which the session keeps at derived authority
-// until a message with a subject replaces it
+// Provisional reports whether title is a placeholder greeting title eligible for replacement on subsequent messages.
 func Provisional(title string) bool {
 	return slices.Contains(greetings, titleEdges(title))
 }
 
-// SubagentTitle returns the title of a subagent's session made from its goal with no model call, as subagents start in bulk: Subagent:
-// and the goal's instant title, otherwise its opening words, short enough that a number after it still fits. Empty for a goal that can't
-// be titled
+// SubagentTitle derives a title for a subagent session from goal without a model call, or returns "" if goal is not titleable.
 func SubagentTitle(goal string) string {
 	if !Titleable(goal) {
 		return ""
@@ -460,7 +432,7 @@ func SubagentTitle(goal string) string {
 	return FitTitle("Subagent: " + derived)
 }
 
-// Characters of Han, kana and Hangul in the text once it is composed, as decomposed Hangul is conjoining jamo outside the syllables
+// cjkCount returns the number of CJK characters in NFC-normalized text.
 func cjkCount(text string) int {
 	n := 0
 	for _, r := range norm.NFC.String(text) {
@@ -471,10 +443,7 @@ func cjkCount(text string) int {
 	return n
 }
 
-// answerShaped reports whether the model answered the message instead of titling it. A title is a few words and a reply is a sentence:
-// more than titleWords words, or for Han, kana and Hangul, which word counts can't see, more than titleCJKRun characters, or more than
-// titleCJK with sentence punctuation. The text is judged in its compatibility form, so decomposed Hangul and fullwidth punctuation read
-// as their plain forms
+// answerShaped reports whether title looks like a conversational reply (too many words or CJK characters) rather than a title.
 func answerShaped(title string) bool {
 	text := norm.NFKC.String(title)
 	if len(strings.FieldsFunc(text, splitsWords)) > titleWords {
@@ -484,21 +453,21 @@ func answerShaped(title string) bool {
 	return n > titleCJKRun || n > titleCJK && sentenceMark.MatchString(text)
 }
 
-// Whether a character separates words as a split on blank space does, the separators of files, groups, records and units included
+// splitsWords reports whether r is Unicode whitespace or an ASCII separator (0x1c-0x1f).
 func splitsWords(r rune) bool {
 	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }
 
-// What asks for a title
+// TitleRequest configures title generation for an opening message and optional paste preview.
 type TitleRequest struct {
-	// Message the user sent and the start of what they pasted with it
+	// Message and optional Preview from the user's opening prompt.
 	Message, Preview string
-	// Model that writes the title instead of the task's model, such as the session provider's helper model
+	// Model overrides the task model (e.g., with the session provider's helper model).
 	Model string
 }
 
-// Title the helper model writes for the message, with the authority it is stored at: a greeting's stays derived, so a later message can
-// replace it. Empty when titles are off, the message can't be titled or the model gave nothing usable
+// GenerateTitle invokes the auxiliary model to generate a title and returns (title, authority, err), or empty strings if disabled or
+// unusable.
 func GenerateTitle(ctx context.Context, aux *auxiliary.Client, request TitleRequest) (string, string, error) {
 	task := auxiliary.Task{Name: TitleTask}
 	if !aux.Config.GetBool(task.Key(TitleEnabled)) {
@@ -508,8 +477,7 @@ func GenerateTitle(ctx context.Context, aux *auxiliary.Client, request TitleRequ
 	if strings.TrimSpace(snippet) == "" || strings.TrimSpace(request.Preview) == "" && attachmentOnly(snippet) {
 		return "", "", nil
 	}
-	// The answer comes as the model wrote it and is read here, so a reply in words that ignored the format still titles the session, and
-	// a reply cut at the cap leaves the title as it is
+	// Parse plain text here so responses that ignore the structured JSON schema still produce usable titles unless truncated.
 	answer, err := aux.Ask(ctx, auxiliary.Request{
 		Task:      TitleTask,
 		Messages:  auxiliary.Prompt(titlePrompt(aux.Config.GetString(task.Key(TitleLanguage))), snippet),
@@ -528,11 +496,11 @@ func GenerateTitle(ctx context.Context, aux *auxiliary.Client, request TitleRequ
 	title, ok := cleanTitle(raw, snippet)
 	if !ok || title == "" {
 		if answer.Finish == "length" {
-			log.Warn().Msg("Title generation reached its output cap before the model gave a usable title")
+			log.Warn().Msg("Title generation hit output token limit before producing a valid title")
 		}
 		return "", "", nil
 	}
-	// A reply that answers the message is measured as the model wrote it, so a long prefix can't hide the answer behind it
+	// Check answer shape on raw output so stripping a prefix cannot hide an overly verbose reply.
 	switch {
 	case answerShaped(strs.Line(raw)), utf8.RuneCountInString(title) > MaxTitle, slices.Contains(echoes, titleEdges(title)):
 		return "", "", nil

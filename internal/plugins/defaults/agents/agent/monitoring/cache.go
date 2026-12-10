@@ -5,15 +5,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
-// Name of the event of a reply whose request was weighed against the request answered before it
+// Event name for cache prefix divergence checks.
 const diverged = "icebath.agent.cache.divergence"
 
-// Where a request stopped extending the request answered before it: nowhere, nothing to compare with, a shorter request, or the kind of the
-// first piece it no longer carried
+// Cache prefix divergence points: none, unknown, truncated, or the first differing request section.
 var pieces = []string{"none", "unknown", "truncated", "model", "tools", "system", "user", "assistant", "tool", "other"}
 
-// What the prompt caches measure: where each reply's request stopped extending the one answered before it, told as an event as it happens,
-// so a cache read that came back cold is put down to a changed prompt or to the provider
+// Metrics and events tracking where each request diverged from the prior request's prompt cache prefix.
 type divergences struct{}
 
 func diverging(registry *monitoring.Registry, agent *server.Agent) {
@@ -27,7 +25,7 @@ func diverging(registry *monitoring.Registry, agent *server.Agent) {
 
 func (divergences) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.cache.divergences", About: "Model replies by where their request stopped extending the one answered before it",
+		{Name: "icebath.agent.cache.divergences", About: "Model replies grouped by where their request diverged from the prior request",
 			Unit: "{reply}", Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "piece", Values: pieces}},
 			From: diverged},
 	}
@@ -35,7 +33,7 @@ func (divergences) Metrics() []monitoring.Metric {
 
 func (divergences) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: diverged, About: "A model reply came back, and its request was weighed against the one answered before it", Severity: monitoring.Info,
+		{Name: diverged, About: "A model reply completed and its request prefix was compared against the previous request", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "piece", Values: pieces}}},
 	}
 }

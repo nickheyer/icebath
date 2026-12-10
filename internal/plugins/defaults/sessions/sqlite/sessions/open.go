@@ -37,57 +37,52 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Notices shown to the user once, when the store moves the database file aside and starts a new database at the same path
+// Notices shown once when moving a database file aside and opening a fresh one.
 const (
-	otherVersionText = "Your session database was made by another version of icebath, so icebath started a new one. The old database is kept " +
-		"at %s."
-	damagedText = "Your session database was empty or damaged, so icebath started a new one. To see which sessions can be brought back from %s, " +
-		"use Rescue in /storage."
+	otherVersionText = "Your session database was created by another version of icebath, so a new one was started. The previous database " +
+		"was moved to %s."
+	damagedText = "Your session database was empty or damaged, so a new one was started. Check which sessions can be recovered from %s " +
+		"with Rescue in /storage."
 )
 
-const settingUpText = "The session database at %s was made by another version of icebath, and another icebath is setting it up right now. " +
+const settingUpText = "The session database at %s was created by another version of icebath, and another instance is initializing it. " +
 	"Try again in a moment."
 
-const movingAsideText = "The session database at %s is empty or damaged, and another icebath holds the lock under which a damaged file is " +
-	"moved aside, so icebath left the file as it is and did not open it. Try again in a moment, or see what can be rescued with Rescue in " +
-	"/storage."
+const movingAsideText = "The session database at %s is empty or damaged, and another instance owns the lock required to quarantine it, so " +
+	"icebath left the file untouched. Try again in a moment, or check Rescue in /storage."
 
-// lostKind names, in the name of the file moved aside, a database that lost the tables that hold its history
+// lostKind suffixes quarantined database files missing their history tables.
 const lostKind = "lost-history"
 
-// schemaLease is the progress lease the open takes from the startup watchdog, since its schema work on a large file waits on the disk
+// schemaLease extends the startup watchdog during schema work on large files.
 const schemaLease = 10 * time.Minute
 
-// Sentences for a database that has the store's tables without those that hold its history: the notice once the file is moved aside, and
-// the refusal while it can't be moved, with why it was not moved at its end
+// Messages for databases that contain store tables without history tables.
 const (
-	lostText = "Your session database lost the tables that hold its history, so icebath started a new one. To see which sessions can be " +
-		"brought back from %s, use Rescue in /storage."
-	lostKeptText = "The session database at %s lacks %s, so icebath did not make the history tables again empty and opened nothing. %s"
+	lostText = "Your session database lost its history tables, so a new one was started. Check which sessions can be recovered from %s " +
+		"with Rescue in /storage."
+	lostKeptText = "The session database at %s is missing %s, so icebath refused to recreate empty history tables and did not open it. %s"
 )
 
-// historyTables are the tables that hold the history of the sessions. A file that has tables of the store without one of them lost it,
-// since every table is made in one transaction, and making it again empty would hide the loss
+// historyTables lists required session history tables. Any missing table indicates truncation or partial restore rather than a new file.
 var historyTables = []string{"sessions", "messages"}
 
-// historyLost is a file that has tables of the store but lacks one or more of historyTables
+// historyLost indicates a database with store tables that is missing one or more historyTables.
 type historyLost struct {
-	// missing names the history tables the file lacks
+	// missing lists the absent history table names.
 	missing []string
 }
 
 func (h *historyLost) Error() string {
-	return "the session database lacks " + historyNamed(h.missing)
+	return "the session database is missing " + historyNamed(h.missing)
 }
 
-// kept returns the refusal of the file at path that is left where it is, why saying why it was not moved aside and what to do, and err
-// the error that kept it there, nil when none did
+// kept returns a Drift error describing why the file at path could not be quarantined.
 func (h *historyLost) kept(path, why string, err error) error {
 	return &fault.Drift{Text: fmt.Sprintf(lostKeptText, path, historyNamed(h.missing), why), Err: err}
 }
 
-// lostHistory returns the history tables that the plan says the file lacks while it has other declared tables, and nil for a file that
-// has them all, or that has none of the declared tables yet, as a new file has none
+// lostHistory returns missing history tables when other store tables exist, or nil for complete or empty schemas.
 func lostHistory(want *sqlitex.Schema, plan sqlitex.Plan) *historyLost {
 	if len(plan.Missing) >= len(want.Tables) {
 		return nil
@@ -104,7 +99,7 @@ func lostHistory(want *sqlitex.Schema, plan sqlitex.Plan) *historyLost {
 	return &historyLost{missing: missing}
 }
 
-// tablesNamed names the tables in words: the table sessions, or the tables sessions and messages
+// tablesNamed formats table names as a phrase ("the table sessions" or "the tables sessions and messages").
 func tablesNamed(tables []string) string {
 	switch len(tables) {
 	case 0:
@@ -115,7 +110,7 @@ func tablesNamed(tables []string) string {
 	return "the tables " + strings.Join(tables[:len(tables)-1], ", ") + " and " + tables[len(tables)-1]
 }
 
-// historyNamed names the history tables that a file lacks, and says that they hold its history
+// historyNamed formats missing history table names for Drift messages.
 func historyNamed(tables []string) string {
 	if len(tables) == 1 {
 		return tablesNamed(tables) + ", which holds its history"
@@ -123,8 +118,7 @@ func historyNamed(tables []string) string {
 	return tablesNamed(tables) + ", which hold its history"
 }
 
-// exclusively closes the database and runs fn while no read or write in this process is active, and none starts before fn returns. A
-// task that rewrites or replaces the database file needs this
+// exclusively closes the database and runs fn while no reads or writes in this process are active.
 func (s *store) exclusively(fn func() error) error {
 	s.gate.Lock()
 	defer s.gate.Unlock()
@@ -134,13 +128,9 @@ func (s *store) exclusively(fn func() error) error {
 	return fn()
 }
 
-// shut closes the database: the readers first, then the writer connection after a passive checkpoint, which a file the store refuses
-// writes to never gets, and the log then warns that the files are worth a copy. The guard on the write-ahead log goes before the writer
-// closes, so a last close in this process still ends the log the way SQLite intends. A handle whose log generation is gone from the path
-// first keeps that log in a capture folder, and refuses to close while the capture fails, so the handle stays open for another try. Its
-// writer connection then stays open for the life of the process instead of closing, because SQLite's own checkpoint at the last close
-// would write the lost frames over the file now at the path. A clean close ends the generation, and the next open records the one it
-// finds. The caller holds the gate exclusively
+// shut closes reader connections, passively checkpoints the writer unless halted, and releases the WAL guard.
+// If the WAL generation disappeared from disk, it captures the orphaned log before closing and leaves the writer open on failure.
+// Caller must own mu exclusively.
 func (s *store) shut() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -160,15 +150,14 @@ func (s *store) shut() error {
 	case s.mode != sqliteconfig.WAL, lost:
 	case s.halted == nil:
 		if _, err := s.db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
-			log.Debug().Str("path", s.path).Err(err).Msg("The checkpoint of the session database at its close failed")
+			log.Debug().Str("path", s.path).Err(err).Msg("Session database close checkpoint failed")
 		}
 	default:
-		log.Warn().Str("path", s.path).AnErr("reason", s.halted).Msg("The session database closes without the checkpoint icebath runs " +
-			"at a close, because this handle found the file damaged or replaced. Copy the database with its -wal and -shm files before " +
-			"icebath starts again, then see what can be rescued with Rescue in /storage")
+		log.Warn().Str("path", s.path).AnErr("reason", s.halted).Msg("Closing session database without checkpoint because the file " +
+			"was damaged or replaced. Copy the database with its -wal and -shm files before restarting, then check Rescue in /storage")
 	}
 	if err := s.guard.Release(); err != nil {
-		log.Debug().Str("path", s.path).Err(err).Msg("The guard on the session database write-ahead log kept some of its locks at the close")
+		log.Debug().Str("path", s.path).Err(err).Msg("Session database WAL guard retained locks on close")
 	}
 	s.guard = nil
 	if lost {
@@ -184,11 +173,8 @@ func (s *store) shut() error {
 	return errors.Join(failed...)
 }
 
-// releaseProbes closes the descriptors that the header probes keep on the database file at path, and on the files that a file put in its
-// place left behind, once no store of this process has the path open, as upstream's _release_header_probes_under does for the stores it
-// closed. A probe stays while another descriptor of this process holds its file, since closing it would drop every lock the process holds
-// on that file. The first-open lock keeps a store from opening the file meanwhile and the repair count keeps a repair connection from
-// opening it, so nothing that locks the file opens between the scan and the close; either one held leaves the probes for a later release
+// releaseProbes closes header probe descriptors on path and its replacements once no store in this process still opens path.
+// Active first-open locks or repair operations defer closing so descriptors owned by other process locks are not dropped.
 func releaseProbes(path string) {
 	if path == "" {
 		return
@@ -214,16 +200,14 @@ func releaseProbes(path string) {
 	})
 }
 
-// open returns the store's writer connection and opens the database on the first call: the writer connection, which every write of this
-// process takes in turn, and the readers beside it. After the open it records what identifies the file, so a file put in its place later
-// is found, and guards the write-ahead log against a close elsewhere in this process
+// open returns the store's writer connection, initializing the database, reader pool, WAL generation tracking, and guard on first call.
 func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
 		return s.db, nil
 	}
-	// A caller whose context ended opens nothing: the open makes the folder, the first-open lock and the file before its first statement
+	// Bail out before creating directories or files if the context is already cancelled.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -231,39 +215,36 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A test binary never opens the database of this computer's user, before any folder is made or byte is read
+	// Reject live user settings paths from test binaries before creating directories.
 	if err := isolated(path); err != nil {
 		return nil, err
 	}
-	// A link at the database path that the user did not make to a file of their own is refused before anything opens through it
+	// Reject untrusted symlinks before opening.
 	if err := sqlitex.RefusePlanted(path); err != nil {
 		return nil, &fault.StoreError{Kind: fault.ErrUnavailable, Text: err.Error(), Err: err}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("The folder %s for the session database can't be made: %w.", filepath.Dir(path), err)
+		return nil, fmt.Errorf("Cannot create directory %s for session database: %w.", filepath.Dir(path), err)
 	}
-	// The folder must be writable before the first-open lock file is made in it. A read-only folder inside the settings folder is made
-	// writable for its owner, and anything else is refused with the command that fixes it, instead of SQLite's own words later
+	// Ensuring the parent directory is writable before creating the first-open lock file.
 	home := s.config.Dir()
 	if err := writable(path, home, true); err != nil {
 		return nil, err
 	}
-	// The store's views and triggers call SQL functions that every connection must register first
+	// Views and triggers depend on registered SQL functions.
 	if err := registerFunctions(); err != nil {
-		return nil, fmt.Errorf("The session database could not be set up: %w.", err)
+		return nil, fmt.Errorf("Cannot initialize session database: %w.", err)
 	}
 	var db *sql.DB
 	launch.StartupOf(ctx).Lease(schemaLease, "sessions_schema")
-	// One process at a time opens a file for the first time, and moves a damaged file or a file with another layout aside
+	// Serialize first-open initialization across processes to safely quarantine damaged or incompatible files.
 	err = sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
-		// The file and its logs are checked under the lock, since a check outside it can list the file just before another opener
-		// moves it aside, and then call a file that is gone read-only
+		// Inspect file permissions and logs under the first-open lock to avoid racing a concurrent quarantine.
 		if err := writable(path, home, false); err != nil {
 			return err
 		}
 		if !locked {
-			// Another opener holds the lock and may be moving a damaged file aside right now. A damaged file is refused without being
-			// opened, so the process latches nothing for the path, and the next open finds the fresh file the other opener left
+			// Another process owns the first-open lock. Avoid latching damage so the next open sees the fresh file.
 			kind, _, err := damagedFile(path)
 			if err != nil {
 				return err
@@ -271,8 +252,7 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 			if kind != "" {
 				return fault.Contention(fmt.Sprintf(movingAsideText, path), nil)
 			}
-			log.Warn().Str("path", path).Msg("The session database's first-open lock was not taken within 5s. The store opens the file without " +
-				"it and leaves a file with another layout in place")
+			log.Warn().Str("path", path).Msg("Timed out waiting 5s for session database first-open lock, opening without quarantining mismatched schemas")
 		} else if err := s.quarantine(ctx, path); err != nil {
 			return err
 		}
@@ -292,18 +272,16 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 		}
 		return err
 	})
-	// A damaged schema catalog fails the first statement of the open, before the search index mending can see it. The process repairs
-	// the file once, after a backup copy, then opens it again once, and an open that still fails gives its own error
+	// Corrupt schema catalogs fail on the first statement, so attempt one backup-and-repair recovery.
 	if err != nil && schemaMalformed(err) && claimRepair(path) {
-		log.Error().Err(err).Str("path", path).Msg("The layout of the session database is damaged, so icebath repairs it once, after a " +
-			"backup copy")
+		log.Error().Err(err).Str("path", path).Msg("Session database schema is corrupt, attempting one-time backup and repair")
 		if repaired, refused := s.surgery(ctx, path, true, false); refused == nil && repaired.Repaired {
 			unlatch(path)
 			s.halted = nil
 			db, err = s.connect(ctx, path)
 		}
 	}
-	// The open after a repair of the catalog can still find the history gone, and the file then stays where it is
+	// Reopening after catalog repair can still reveal missing history tables.
 	if lost, gone := errors.AsType[*historyLost](err); gone {
 		err = lost.kept(path, "Repair it in /storage, or see what can be rescued with Rescue there.", nil)
 	}
@@ -323,27 +301,22 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 		s.dev, s.ino = identity(path, info)
 	}
 	s.application = applicationOf(ctx, db, path)
-	// The log files the open found are the generation the handle writes into, so one removed or replaced later is found
+	// Recording the initial WAL generation lets later checks detect replacement or removal.
 	s.recordLog(path)
-	// SQLite's own locks on the log go with any close of the file elsewhere in this process. The guard keeps the log safe from that
+	// Protecting the WAL file prevents SQLite from closing an unrelated file descriptor in this process.
 	guard, err := sqlitex.Hold(fsx.Resolved(path), nil)
 	if err != nil {
-		log.Debug().Str("path", path).Err(err).Msg("The guard on the session database write-ahead log is missing some of its locks")
+		log.Debug().Str("path", path).Err(err).Msg("Session database WAL guard missing expected locks")
 	}
 	s.guard = guard
-	// A file opened while the server runs, such as one a restore put in place, may hold detached indexes or an unfinished backfill, which
-	// the background mending then takes up. It finds nothing to do and ends when the file has neither
+	// Trigger background maintenance for any detached search indexes or pending backfills on the opened file.
 	s.spawn(s.mend)
 	return db, nil
 }
 
-// readers opens the connections that serve the reads of the database at path, readPool of them at most, each closed after readIdle unused.
-// Under a write-ahead log they open read-only, so a read never takes a lock a writer waits for, and a copy made with VACUUM INTO still
-// runs on them. Under a rollback journal a read must take a lock that every commit waits for anyway, so the readers open for writing and
-// refuse every change to the file: that way one of them can roll back a journal that a crashed process left, which a read-only connection
-// can't. Each waits connBusy for another process's commit, and notes the structural damage it meets in the latch of the file, since a
-// reader is often the only one to meet it. No reader opens beyond those open while the process is short of descriptors, as headroom
-// says. The caller holds mu
+// readers opens the read connection pool for path (up to readPool connections, closed after readIdle idle).
+// WAL databases open read-only, while rollback journals open read-write with query_only so crashed journals can roll back.
+// Reader opens pause when headroom detects low file-descriptor availability. Caller must own mu.
 func (s *store) readers(path string) (*sql.DB, error) {
 	cached, err := s.caching()
 	if err != nil {
@@ -372,50 +345,44 @@ func (s *store) readers(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// headroom keeps the readers of one database file within the descriptors the process can spare. While fdRoom says the process is short of
-// them, the pool opens no reader beyond those it has open, and a read waits for one of them instead, the way a read waits while every
-// reader is busy: a slow read beats a process out of descriptors, which fails whatever opens a file next. A pool with no reader open
-// still opens one, so a read always has a reader to wait for. Once the process has descriptors to spare again, the next read that takes a
-// reader lets the pool grow to readPool again. An open of a reader that fails holds the pool the same way for readOpenRetry while it has
-// readers open, so the reads wait for those instead of trying the failing open again
+// headroom caps open reader connections based on available file descriptors and recent open failures.
+// When descriptors are scarce or an open failed recently, reads reuse existing readers instead of opening more.
 type headroom struct {
 	path string
-	// pool is the reader pool, set once it is made
+	// pool is the reader connection pool once initialized.
 	pool atomic.Pointer[sql.DB]
-	// open counts the readers open now
+	// open counts currently open reader connections.
 	open atomic.Int64
-	// held is set while the pool is held at the readers it has
+	// held is true while the pool is capped to current open connections.
 	held atomic.Bool
 
 	mu sync.Mutex
-	// refused counts the reader opens refused since the log last said so, and logged is when it last did
+	// refused counts rejected reader opens since the last warning log.
 	refused int64
 	logged  time.Time
-	// failed is when an open of a reader last failed, zero when none did
+	// failed records the last reader open failure timestamp.
 	failed time.Time
 }
 
-// readOpenRetry is how long the readers of a file open no new reader after an open of one failed. The reads wait for the readers open
-// meanwhile, so a passing failure, such as a process out of descriptors for a moment, never fails every read that comes after it
+// readOpenRetry is the cooldown before opening a new reader after a failure.
 const readOpenRetry = 60 * time.Second
 
-// backingOff reports whether an open of a reader failed less than readOpenRetry before now
+// backingOff reports whether a reader open failed within readOpenRetry of now.
 func (h *headroom) backingOff(now time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return !h.failed.IsZero() && now.Sub(h.failed) < readOpenRetry
 }
 
-// openFailed records that an open of a reader failed at now
+// openFailed records a reader open failure at now.
 func (h *headroom) openFailed(now time.Time, err error) {
 	h.mu.Lock()
 	h.failed = now
 	h.mu.Unlock()
-	log.Debug().Str("path", h.path).Err(err).Msg("A reader of the session database could not open, so the readers open serve the reads " +
-		"for a minute before another opens")
+	log.Debug().Str("path", h.path).Err(err).Msg("Reader connection open failed, reusing open readers for one minute")
 }
 
-// hold holds the pool at the readers open now, so no reader opens until fit lets the pool grow again
+// hold caps the pool at its current open readers until fit restores it.
 func (h *headroom) hold() {
 	if db := h.pool.Load(); db != nil {
 		db.SetMaxOpenConns(int(max(h.open.Load(), 1)))
@@ -423,9 +390,7 @@ func (h *headroom) hold() {
 	}
 }
 
-// fit holds the pool at the readers it has while room is false, and lets it grow to readPool again once room is true. It reports whether
-// a new reader may open: with room always, and without it only while no reader is open. A refused open is counted, and the log says at
-// most once each poolLogEvery for the file that reads wait for the open readers
+// fit caps the pool when room is false and restores readPool when room is true, reporting whether a new reader may open.
 func (h *headroom) fit(room bool) bool {
 	db := h.pool.Load()
 	if db == nil {
@@ -435,7 +400,7 @@ func (h *headroom) fit(room bool) bool {
 		if h.held.CompareAndSwap(true, false) {
 			db.SetMaxOpenConns(readPool)
 			db.SetMaxIdleConns(readPool)
-			log.Info().Str("path", h.path).Msg("The session database opens new readers again as reads need them")
+			log.Info().Str("path", h.path).Msg("Session database reader pool growth resumed")
 		}
 		return true
 	}
@@ -455,14 +420,13 @@ func (h *headroom) fit(room bool) bool {
 	}
 	h.mu.Unlock()
 	if due {
-		log.Warn().Str("path", h.path).Int64("readers", open).Int64("refused", refused).Msg("The process is close " +
-			"to its limit on open files, so the session database opens no more readers and reads wait for the open ones. Something in " +
-			"the process holds many files open, or the limit is low. The log says this at most once a minute for the file")
+		log.Warn().Str("path", h.path).Int64("readers", open).Int64("refused", refused).Msg("Process is near its open file limit, " +
+			"pausing new session database reader connections and waiting on existing readers")
 	}
 	return false
 }
 
-// closed counts a reader that closed, and while the pool is held, holds it at the readers left, so the pool never opens one to replace it
+// closed decrements open reader count and lowers the pool cap if the pool is at capacity.
 // while the process is short of descriptors
 func (h *headroom) closed() {
 	open := h.open.Add(-1)
@@ -471,18 +435,15 @@ func (h *headroom) closed() {
 	}
 }
 
-// spare opens the reader connections of one database file through the connector it wraps, as long as the process can spare a
-// descriptor for each, as headroom says
+// spare wraps a reader connector and enforces descriptor headroom and backoff limits.
 type spare struct {
 	driver.Connector
 	room *headroom
 }
 
-// Connect opens one reader. When the process is short of descriptors, or an open of a reader failed less than readOpenRetry ago, and the
-// pool has readers open, it refuses with driver.ErrBadConn, which the pool answers by trying again, and the try then waits for an open
-// reader under the limit the pool is held at
+// Connect opens a reader connection if headroom and backoff allow, otherwise returning driver.ErrBadConn to reuse an existing reader.
 func (c spare) Connect(ctx context.Context) (driver.Conn, error) {
-	// After a failed open the reads wait for the readers open, and no reader opens until readOpenRetry passes
+	// Avoid opening new readers during the readOpenRetry window after a failure.
 	if c.room.backingOff(time.Now()) && c.room.open.Load() > 0 {
 		c.room.hold()
 		return nil, driver.ErrBadConn
@@ -493,7 +454,7 @@ func (c spare) Connect(ctx context.Context) (driver.Conn, error) {
 	opened, err := c.Connector.Connect(ctx)
 	if err != nil {
 		c.room.openFailed(time.Now(), err)
-		// With readers open the read waits for one of them. With none open the failure is the read's own
+		// Reusing existing readers when available, surfacing the error only when no readers are open.
 		if c.room.open.Load() > 0 {
 			c.room.hold()
 			return nil, driver.ErrBadConn
@@ -503,14 +464,13 @@ func (c spare) Connect(ctx context.Context) (driver.Conn, error) {
 	conn, ok := opened.(readerConn)
 	if !ok {
 		opened.Close()
-		return nil, fmt.Errorf("The SQLite driver opened a reader of the session database at %s without the methods a reader needs, so "+
-			"icebath can't read the database. Reinstall icebath.", c.room.path)
+		return nil, fmt.Errorf("SQLite driver opened a reader for %s missing required methods. Reinstall icebath.", c.room.path)
 	}
 	c.room.open.Add(1)
 	return &spareConn{readerConn: conn, room: c.room}, nil
 }
 
-// spareConn is one reader connection that headroom counts while it is open
+// spareConn wraps a reader connection and reports its closure to headroom.
 type spareConn struct {
 	readerConn
 	room *headroom
@@ -522,8 +482,7 @@ func (c *spareConn) Close() error {
 	return err
 }
 
-// ResetSession readies the reader for its next read. While the pool is held and no failed open of a reader is younger than readOpenRetry,
-// it looks whether the process has descriptors to spare again, which lets the pool grow
+// ResetSession checks whether descriptor headroom allows expanding the pool before the next read.
 func (c *spareConn) ResetSession(ctx context.Context) error {
 	if c.room.held.Load() && !c.room.backingOff(time.Now()) {
 		c.room.fit(fdRoom())
@@ -531,8 +490,7 @@ func (c *spareConn) ResetSession(ctx context.Context) error {
 	return c.readerConn.ResetSession(ctx)
 }
 
-// applicationOf returns the application id of the database at path: the one in its header on disk, or the connection's when the
-// write-ahead log has yet to bring it into the file. Zero when neither tells
+// applicationOf returns the database application ID from its disk header or live connection, or 0 if unset.
 func applicationOf(ctx context.Context, db *sql.DB, path string) uint32 {
 	if id, ok := probes.ApplicationID(path); ok && id != 0 {
 		return id
@@ -541,32 +499,29 @@ func applicationOf(ctx context.Context, db *sql.DB, path string) uint32 {
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
 		return 0
 	}
-	// SQLite reads the id back as a signed 32-bit number, and the header keeps the same bits
+	// SQLite stores application_id as a signed 32-bit integer matching the raw header bits.
 	return uint32(int32(id))
 }
 
-// writtenText returns the text under the key verbatim from the settings, with every ${NAME} unexpanded and surrounding spaces trimmed.
-// Store messages quote this text and never the expanded value
+// writtenText returns the raw config value for key with ${NAME} placeholders unexpanded and whitespace trimmed.
 func (s *store) writtenText(key string) string {
 	return strings.TrimSpace(cast.ToString(s.config.Written(key)))
 }
 
-// file returns the database file path from the settings, with a leading ~ expanded. A path that is not absolute is refused, because the
-// store never resolves a path against the current working folder
+// file returns the configured database path with leading ~ expanded, rejecting empty or relative paths.
 func (s *store) file() (string, error) {
 	path := fsx.ExpandHome(strings.TrimSpace(s.config.GetString(sqliteconfig.Path)))
 	switch {
 	case path == "":
-		return "", errors.New("No file is set for the session database. Set Database file in /settings under Session storage › SQLite.")
+		return "", errors.New("No database file is configured. Set Database file in /settings under Session storage -> SQLite.")
 	case !filepath.IsAbs(path):
-		return "", fmt.Errorf("Database file in /settings under Session storage › SQLite is %s, which is not a full path. Write it starting with / "+
-			"or ~.", s.writtenText(sqliteconfig.Path))
+		return "", fmt.Errorf("Database file in /settings under Session storage -> SQLite is %s, which is not an absolute path. "+
+			"Start it with / or ~.", s.writtenText(sqliteconfig.Path))
 	}
 	return filepath.Clean(path), nil
 }
 
-// liveConfig returns the config folder the system keeps for the account this process runs as, worked out from the account itself and
-// not from the variables of the process, which a test sets for itself. Empty when the system names no home folder for the account
+// liveConfig returns the OS config directory for the current user account, ignoring process environment overrides.
 var liveConfig = sync.OnceValue(func() string {
 	account, err := user.Current()
 	if err != nil || account.HomeDir == "" {
@@ -581,8 +536,7 @@ var liveConfig = sync.OnceValue(func() string {
 	return filepath.Join(account.HomeDir, ".config")
 })
 
-// startHome is the settings folder ICEBATH_HOME named when the process started, with ~ expanded, before any test set the variable for
-// itself. Empty when it named none or named a folder that is not a full path
+// startHome captures the ICEBATH_HOME path recorded at process startup, with ~ expanded, or empty if unset or relative.
 var startHome = func() string {
 	dir := fsx.ExpandHome(strings.TrimSpace(os.Getenv(profilehome.Variable)))
 	if !filepath.IsAbs(dir) {
@@ -591,19 +545,15 @@ var startHome = func() string {
 	return filepath.Clean(dir)
 }()
 
-// isolated refuses, in a test binary, a database path inside a folder of icebath settings in the account's own config folder: the
-// default one, or one with a suffix after its name for another install, and a path inside the settings folder ICEBATH_HOME named when the
-// tests started. A test that resolves its database there would write to the sessions of the person who runs the tests, so it must use a
-// temporary settings folder. Any other program, and any other path, passes
+// isolated prevents test binaries from opening a database inside the user's live config directory or startup ICEBATH_HOME.
 func isolated(path string) error {
 	if !testing.Testing() {
 		return nil
 	}
-	// The settings folder the person running the tests named for their own icebath is theirs as much as the default one
+	// Block paths inside the ICEBATH_HOME active when tests started.
 	if startHome != "" && fsx.Within(fsx.Resolved(path), fsx.Resolved(startHome)) {
-		return fmt.Errorf("A test asked for the session database at %s, which is in the icebath settings folder %s that %s named when "+
-			"the tests started, so the database was not opened. Give the test a temporary settings folder.", path, startHome,
-			profilehome.Variable)
+		return fmt.Errorf("Test requested session database at %s inside startup folder %s (%s). Use a temporary directory instead.",
+			path, startHome, profilehome.Variable)
 	}
 	config := liveConfig()
 	if config == "" {
@@ -616,19 +566,17 @@ func isolated(path string) error {
 	if folder, _, _ := strings.Cut(rel, string(filepath.Separator)); !strings.HasPrefix(folder, profilehome.Name) {
 		return nil
 	}
-	return fmt.Errorf("A test asked for the session database at %s, which is in the icebath settings folder of this computer's user under "+
-		"%s, so the database was not opened. Give the test a temporary settings folder.", path, config)
+	return fmt.Errorf("Test requested session database at %s inside user config directory %s. Use a temporary directory instead.",
+		path, config)
 }
 
-// inUse reports whether the path is the database file that the settings name and the store keeps open
+// inUse reports whether path matches the store's currently configured database file.
 func (s *store) inUse(path string) bool {
 	file, err := s.file()
 	return err == nil && file == filepath.Clean(path)
 }
 
-// connect opens the writer connection to the file and readies the file. The open is refused first while any process holds a write-ahead
-// log of the file that the path no longer names, before SQLite can start a second log beside it. The file is made owner-only before
-// SQLite first opens it
+// connect opens and initializes the writer connection after checking for orphaned WAL locks and setting owner-only permissions.
 func (s *store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	launch.StartupOf(ctx).Lease(schemaLease, "sessions_schema")
 	if err := refuseHeldLog(path); err != nil {
@@ -645,8 +593,7 @@ func (s *store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One connection writes, so the writes of this process take turns for it, and a write that gives up waiting names the write that holds
-	// it. The connection stays open as long as the store has the file, and keeps SQLite's locks and the guard on its descriptors
+	// Using a single writer connection serializes writes in-process and preserves locks and file descriptor guards.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	if err := s.init(ctx, db, path); err != nil {
@@ -656,49 +603,44 @@ func (s *store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// replace moves a file with another layout aside, tells the user where it went, and starts a new database at the same path
+// replace quarantines an incompatible database file, notifies the user, and opens a fresh database at path.
 func (s *store) replace(ctx context.Context, path string, cause error) (*sql.DB, error) {
 	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	backup, err := sqlitex.Aside(path, sqlitex.OtherVersion)
 	if err != nil {
-		return nil, fmt.Errorf("The session database at %s was made by another version of icebath, and it could not be moved aside: %s Move it "+
-			"somewhere else, then start icebath again.", path, strs.Sentence(err.Error()))
+		return nil, fmt.Errorf("The session database at %s was created by another version of icebath and could not be moved aside: %s "+
+			"Move it manually and restart icebath.", path, strs.Sentence(err.Error()))
 	}
 	log.Warn().Str("backup", backup).AnErr("reason", cause).
-		Msg("The session database has another layout, so it was moved aside and a new one started")
-	// The damage the process found in the file moved aside is no fact about the new file at the path
+		Msg("Quarantined incompatible session database and started a new one")
+	// Clear any damage latch from the replaced file.
 	unlatch(path)
 	s.registry.Tell(fmt.Sprintf(otherVersionText, backup))
 	return s.connect(ctx, path)
 }
 
-// lostAside moves a file that lost the tables that hold its history aside, tells the user where it went, and starts a new database at the
-// same path, so the file is kept whole for a rescue and nothing makes those tables again empty in it. A connection that has the file open
-// would go on writing the moved file while the new database starts at the path, so the move first takes the file alone, waiting for
-// nobody, and a connection found holding it leaves the file in place with a refusal
+// lostAside quarantines a database missing its history tables without recreating them, then opens a fresh database.
 func (s *store) lostAside(ctx context.Context, path string, lost *historyLost) (*sql.DB, error) {
 	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	_, release, err := exclusiveRepair(ctx, path)
 	if err != nil {
-		return nil, lost.kept(path, "Another connection has it open, so it was not moved aside. Quit the other icebath terminals and "+
-			"servers, then start icebath again.", err)
+		return nil, lost.kept(path, "Another connection has it open, so it could not be moved aside. Close other icebath terminals and "+
+			"servers, then restart icebath.", err)
 	}
 	release()
 	backup, err := sqlitex.Aside(path, lostKind)
 	if err != nil {
-		return nil, lost.kept(path, "It could not be moved aside: "+strs.Sentence(err.Error())+" Move it somewhere else, then start icebath "+
-			"again.", err)
+		return nil, lost.kept(path, "It could not be moved aside: "+strs.Sentence(err.Error())+" Move it manually, then restart icebath.", err)
 	}
-	log.Error().Strs("missing", lost.missing).Str("backup", backup).Msg("The session database had lost the tables that hold its history, " +
-		"so it was moved aside and a new one started")
-	// The damage the process found in the file moved aside is no fact about the new file at the path
+	log.Error().Strs("missing", lost.missing).Str("backup", backup).Msg("Quarantined session database missing history tables and " +
+		"started a new one")
+	// Clear any damage latch from the replaced file.
 	unlatch(path)
 	s.registry.Tell(fmt.Sprintf(lostText, backup))
 	return s.connect(ctx, path)
 }
 
-// whole returns the pragma that sets the whole number the settings give under key, raised to least when least is set, and false while
-// the setting is empty
+// whole formats a PRAGMA setting from a nonnegative integer config value, optionally clamped to least.
 func (s *store) whole(key, pragma string, least *int) (string, bool, error) {
 	text := strings.TrimSpace(s.config.GetString(key))
 	if text == "" {
@@ -707,7 +649,7 @@ func (s *store) whole(key, pragma string, least *int) (string, bool, error) {
 	n, err := strconv.Atoi(text)
 	if err != nil {
 		_, setting, _ := s.config.Setting(key)
-		return "", false, fmt.Errorf("%s takes a whole number, not %q.", setting.Title, s.writtenText(key))
+		return "", false, fmt.Errorf("%s must be a non-negative integer, not %q.", setting.Title, s.writtenText(key))
 	}
 	if least != nil {
 		n = max(n, *least)
@@ -715,8 +657,7 @@ func (s *store) whole(key, pragma string, least *int) (string, bool, error) {
 	return fmt.Sprintf("%s(%d)", pragma, n), true, nil
 }
 
-// caching returns the pragmas from the settings that every connection runs, the readers too: the page cache, the memory map and where
-// temporary tables go
+// caching returns per-connection pragmas for page cache size, memory mapping, and temp storage.
 func (s *store) caching() ([]string, error) {
 	var pragmas []string
 	zero := 0
@@ -738,8 +679,7 @@ func (s *store) caching() ([]string, error) {
 	return pragmas, nil
 }
 
-// dsn returns the connection string of the writer connection: the pragmas every connection runs, those of the log and of syncing to disk,
-// and writes that take the write lock when they begin. The path is escaped, so a folder with a ? or a # in its name opens the right file
+// dsn returns the writer connection string with pragmas and immediate transaction locking (path is URI-escaped).
 func (s *store) dsn(path string, busy time.Duration) (string, error) {
 	pragmas := []string{fmt.Sprintf("busy_timeout(%d)", busy.Milliseconds()), "foreign_keys(1)"}
 	cached, err := s.caching()
@@ -758,8 +698,8 @@ func (s *store) dsn(path string, busy time.Duration) (string, error) {
 	}
 	if level := strings.ToUpper(s.config.GetString(sqliteconfig.Synchronous)); level != "" {
 		if runtime.GOOS == "darwin" && level != "FULL" && level != "EXTRA" {
-			log.Warn().Str("synchronous", level).Msg("Refusing the configured synchronous level on macOS and keeping FULL. Darwin's fsync() " +
-				"does not guarantee write ordering, so a lower level readmits the half-written btree pages that FULL prevents.")
+			log.Warn().Str("synchronous", level).Msg("Ignoring configured synchronous level on macOS and keeping FULL because Darwin fsync() does " +
+				"not guarantee write ordering")
 		} else {
 			pragmas = append(pragmas, "synchronous("+level+")")
 		}
@@ -768,8 +708,7 @@ func (s *store) dsn(path string, busy time.Duration) (string, error) {
 	return sqlitex.URI(path, query.Encode())
 }
 
-// init sets the journal mode, schema, search indexes and the file's generation stamp, and waits out another opener's write lock for as
-// long as a write would, pausing a jittered while between tries that never runs past that patience. A context that ends stops the wait
+// init configures journal mode, schema, search indexes, and generation stamp, retrying contended write locks up to writePatience.
 func (s *store) init(ctx context.Context, db *sql.DB, path string) error {
 	deadline := time.Now().Add(writePatience)
 	for {
@@ -793,11 +732,8 @@ func (s *store) init(ctx context.Context, db *sql.DB, path string) error {
 	}
 }
 
-// prepare readies the file. It first checks that the file has the store's layout before changing anything, then sets the journal mode,
-// and then makes the shape, tables and search indexes in one transaction, so another process never sees them half made. A file that the
-// transaction would leave as it is gets none, so its open takes no write lock. For a file with another layout, prepare returns a
-// *sqlitex.Mismatch, and for a file that has tables of the store without those that hold its history, a *historyLost, both before it
-// writes anything
+// prepare validates the schema layout, sets journal mode, and reconciles tables and search indexes in one transaction.
+// Already-current schemas skip the write lock. Returns *sqlitex.Mismatch on incompatible layouts or *historyLost when history tables are missing.
 func (s *store) prepare(ctx context.Context, db *sql.DB, path string) error {
 	keys := s.indexedKeys()
 	want, err := declare(ctx, keys...)
@@ -820,11 +756,10 @@ func (s *store) prepare(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	cjk := s.config.GetBool(sqliteconfig.CJKFTS)
-	// Search indexes detached after damage are made again at open, only while no other process holds the file and under the rebuild lock.
-	// Both are settled before the write begins, and the write then decides again from what the file says
+	// Handle detached index state and acquire the rebuild lock before starting the write transaction.
 	b, release, admitted := s.staleAtOpen(ctx, db, path)
 	defer release()
-	// A file the open would leave as it is gets no write, so its open never waits behind another process's write
+	// Skip taking a write lock when the schema and indexes are already current.
 	quiet, stale, err := settled(ctx, db, want, inspected, cjk, admitted || b.found)
 	if err != nil {
 		return err
@@ -848,7 +783,7 @@ func (s *store) prepare(ctx context.Context, db *sql.DB, path string) error {
 				remade[i] = o.Name
 			}
 			log.Info().Str("path", path).Strs("added", plan.Added).Strs("remade", remade).
-				Msg("Brought the session database into the current layout")
+				Msg("Updated session database schema layout")
 		}
 		if _, stale, err = meta(ctx, tx, staleKey); err != nil {
 			return err
@@ -856,7 +791,7 @@ func (s *store) prepare(ctx context.Context, db *sql.DB, path string) error {
 		rebuilt, deferred = false, nil
 		switch {
 		case stale && admitted:
-			// The indexes go whole, and searchable makes them again with their triggers and backfills over the stored messages
+			// Drop stale index state so searchable recreates the indexes, triggers, and backfills.
 			for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
 				if err := i.drop(ctx, tx); err != nil {
 					return err
@@ -880,8 +815,7 @@ func (s *store) prepare(ctx context.Context, db *sql.DB, path string) error {
 	}
 	switch {
 	case rebuilt:
-		log.Warn().Str("path", path).Msg("Made the detached session search index again at open and restored its triggers. It fills from the " +
-			"stored messages in the background")
+		log.Warn().Str("path", path).Msg("Recreated detached session search index and triggers at open, running background backfill")
 	case deferred != nil && len(b.holders) > 0:
 		tellDeferral(*deferred, b.holders)
 	}
@@ -891,14 +825,10 @@ func (s *store) prepare(ctx context.Context, db *sql.DB, path string) error {
 	return stamp(ctx, db)
 }
 
-// additive brings the file the transaction writes to into the declared layout as far as its tables go, the one catch-up that the open, the
-// declarative repair and a browse all run: a search index whose declared definition changed is taken out as trash, the reconcile adds the
-// columns the file lacks and drops the objects that differ, the table fragments make the tables, indexes, triggers and views it lacks, the
-// key indexes of keys follow, and the stored messages are counted again when a trigger that counts them was missing. The search indexes
-// are left to searchable. It returns the plan of the reconcile, and a *sqlitex.Mismatch for a file of another layout
+// additive migrates the database within tx to the declared table schema, staging changed search indexes as trash,
+// reconciling columns and objects, creating missing tables/views/triggers/indexes, and recounting messages if needed.
 func additive(ctx context.Context, tx querier, want *sqlitex.Schema, keys []string) (sqlitex.Plan, error) {
-	// A search index whose declared definition changed is taken out as trash first, so the reconcile never drops a large index while it
-	// holds the write lock
+	// Stage changed search indexes as trash first so large indexes are not dropped under the write lock.
 	if err := trashChanged(ctx, tx, want); err != nil {
 		return sqlitex.Plan{}, err
 	}
@@ -906,7 +836,7 @@ func additive(ctx context.Context, tx querier, want *sqlitex.Schema, keys []stri
 	if err != nil {
 		return plan, err
 	}
-	// Messages stored while a trigger that counts them was missing are counted again once the table fragments make the triggers
+	// Recount stored messages once missing insert/delete triggers have been recreated.
 	var counting int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?, ?)`, storedInsert, storedDelete,
 		storedMove).Scan(&counting); err != nil {
@@ -917,7 +847,7 @@ func additive(ctx context.Context, tx querier, want *sqlitex.Schema, keys []stri
 			return plan, err
 		}
 	}
-	// The key indexes follow the tables, because the reconcile drops an index the file has and never makes one it lacks
+	// Apply key indexes after tables because reconcile only drops differing indexes and never creates missing ones.
 	for _, ddl := range keyIndexes(keys...) {
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return plan, err
@@ -931,15 +861,11 @@ func additive(ctx context.Context, tx querier, want *sqlitex.Schema, keys []stri
 	return plan, nil
 }
 
-// settled reports, from reads alone, whether the open would leave the file as it is: the reconcile has nothing to add or drop and every
-// declared table is there, every declared index, trigger, view and index table is there, except the trigram and bigram indexes while the
-// settings leave them off and the triggers of detached indexes, which are gone, no index has data tables left without it, no backfill
-// marker of an index that is off remains, and detached indexes neither get rebuilt now nor get a deferral recorded, which rebuilding
-// says. It also returns whether the indexes are detached
+// settled reports from reads only whether the schema, triggers, views, and indexes are already up to date, and whether indexes are detached.
 func settled(ctx context.Context, db *sql.DB, want *sqlitex.Schema, plan sqlitex.Plan, cjk, rebuilding bool) (bool, bool, error) {
 	_, stale, err := meta(ctx, db, staleKey)
 	if err != nil {
-		// A file without its tables yet gets them in the write
+		// Missing tables require a write transaction to create.
 		return false, false, nil
 	}
 	if stale && rebuilding || len(plan.Missing)+len(plan.Added)+len(plan.Dropped) > 0 {
@@ -980,15 +906,13 @@ func settled(ctx context.Context, db *sql.DB, want *sqlitex.Schema, plan sqlitex
 	return true, stale, nil
 }
 
-// driftReason tells, from reads alone, why the file the querier reaches is not of the store's declared layout: each declared table or
-// column it lacks, or why it can't be made so in place. It returns an empty reason for a file of the layout, and an error only for a read
-// that failed. A browse of another store's file asks it before trusting what the file says
+// driftReason returns missing tables or columns, or why an incompatible schema cannot be migrated in place.
 func driftReason(ctx context.Context, q querier) (string, error) {
 	reason, _, err := declaredDrift(ctx, q)
 	return reason, err
 }
 
-// declaredDrift is driftReason that also reports whether the reason is another layout, which adding tables and columns can't mend
+// declaredDrift returns driftReason plus whether the schema mismatch cannot be resolved by additive migration.
 func declaredDrift(ctx context.Context, q querier) (string, bool, error) {
 	want, err := declare(ctx)
 	if err != nil {
@@ -1011,10 +935,7 @@ func declaredDrift(ctx context.Context, q querier) (string, bool, error) {
 	return strings.Join(reasons, ", and "), false, nil
 }
 
-// staleAtOpen settles, before the open writes, what it does with search indexes the file says are detached: the other processes that
-// hold the file, which defer the rebuild, and otherwise the rebuild lock, which the open waits for and holds until its write is over. It
-// returns the release, which does nothing when the lock was not taken, and whether the lock is held. A file whose indexes are attached,
-// or that has no tables yet, needs neither
+// staleAtOpen checks whether detached search indexes can be rebuilt immediately or must be deferred due to other holders.
 func (s *store) staleAtOpen(ctx context.Context, db *sql.DB, path string) (blockage, func(), bool) {
 	if _, stale, err := meta(ctx, db, staleKey); err != nil || !stale {
 		return blockage{}, func() {}, false
@@ -1025,18 +946,14 @@ func (s *store) staleAtOpen(ctx context.Context, db *sql.DB, path string) (block
 	}
 	release, held := admission(ctx, path, rebuildWait)
 	if !held {
-		log.Warn().Str("path", path).Msg("The rebuild of the detached session search index waits, because another process holds the rebuild " +
-			"lock. Writes go on, and searches scan the messages")
+		log.Warn().Str("path", path).Msg("Deferring detached session search index rebuild while another process owns the rebuild " +
+			"lock. Writes continue and searches scan messages")
 	}
 	return b, release, held
 }
 
-// searchable makes the search indexes that the settings enable. It first drops the data tables that a rescue left without their index
-// table, for every index, enabled or not, so making the index again never fails on them. When the reconcile dropped the view, table or
-// trigger for an index, the whole index is dropped and made again, and so is an attached index that lacks a trigger, because it missed
-// what was written while the trigger was gone. An index made over stored messages also backfills them in the same transaction, so its
-// triggers and the backfill never index one message twice. The trigram and bigram indexes are dropped while they are off. While the
-// indexes are detached after damage, no triggers are made until a rebuild makes them again
+// searchable synchronizes search indexes with settings: dropping orphaned shadow tables, disabled indexes,
+// rebuilt/dropped indexes, or attached indexes missing triggers, and backfilling existing messages. Detached indexes omit triggers until rebuilt.
 func searchable(ctx context.Context, tx *sql.Tx, plan sqlitex.Plan, cjk, stale bool) error {
 	if _, err := dropOrphanShadows(ctx, tx, wordIndex.table, trigramIndex.table, bigramIndex.table); err != nil {
 		return err
@@ -1066,8 +983,7 @@ func searchable(ctx context.Context, tx *sql.Tx, plan sqlitex.Plan, cjk, stale b
 				return err
 			}
 			if triggers < len(names) {
-				log.Warn().Str("index", i.table).Msg("The session search index lacked a trigger that keeps it in step, so it missed what was " +
-					"written meanwhile. The store makes it again from the stored messages")
+				log.Warn().Str("index", i.table).Msg("Session search index missed triggers and will be rebuilt from stored messages")
 				if err := i.drop(ctx, tx); err != nil {
 					return err
 				}
@@ -1083,7 +999,7 @@ func searchable(ctx context.Context, tx *sql.Tx, plan sqlitex.Plan, cjk, stale b
 			return err
 		}
 		if stale {
-			// Detached indexes keep no trigger, so nothing writes into them until a rebuild makes them whole again
+			// Detached indexes omit triggers until rebuilt.
 			for _, trigger := range i.triggerNames() {
 				if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+trigger); err != nil {
 					return err
@@ -1098,11 +1014,10 @@ func searchable(ctx context.Context, tx *sql.Tx, plan sqlitex.Plan, cjk, stale b
 	return nil
 }
 
-// stamp makes sure the file has a generation, which the first opener mints, and an application id in its header derived from that
-// generation, so a copy of the file can be distinguished from the original. A stamp that fails never fails the open: the file stays
-// unstamped until a later open stamps it
+// stamp ensures the database has a persisted generation and matching header application_id so file copies can be detected.
+// Stamp failures are non-fatal because later opens retry.
 func stamp(ctx context.Context, db *sql.DB) error {
-	// The generation is read first, so the open of a stamped file writes nothing
+	// Read existing generation first so already-stamped files avoid writes.
 	var generation string
 	err := db.QueryRowContext(ctx, `SELECT value FROM state_meta WHERE key = 'db_file_generation'`).Scan(&generation)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1115,8 +1030,7 @@ func stamp(ctx context.Context, db *sql.DB) error {
 		err = db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&application)
 	}
 	if err != nil {
-		// A sibling that holds the write lock, or any other failure of the stamp, leaves the file unstamped for this open: the open goes on,
-		// the store records an application id of zero, which tells nothing about a copy, and a later open stamps the file
+		// Stamp failures (such as contention with another writer) leave application_id 0; later opens retry.
 		log.Debug().Err(err).Msg("Session database generation stamp skipped")
 		return nil
 	}
@@ -1130,15 +1044,14 @@ func stamp(ctx context.Context, db *sql.DB) error {
 			log.Debug().Err(err).Msg("Session database generation stamp skipped")
 		}
 	}
-	// A passive checkpoint brings the stamp out of the write-ahead log into the file header, where a copy written over the file shows it.
-	// It waits for nobody, and a file without a log has nothing to bring
+	// Flush application_id from WAL to the main file header via passive checkpoint without blocking.
 	if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
 		log.Debug().Err(err).Msg("The checkpoint after the session database generation stamp failed")
 	}
 	return nil
 }
 
-// quarantine moves an empty or damaged file aside, so icebath starts on a fresh database instead of failing every open, and tells the user
+// quarantine moves an empty or damaged database file aside so a fresh database can open.
 func (s *store) quarantine(ctx context.Context, path string) error {
 	kind, size, err := damagedFile(path)
 	if err != nil || kind == "" {
@@ -1147,21 +1060,19 @@ func (s *store) quarantine(ctx context.Context, path string) error {
 	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	backup, err := sqlitex.Aside(path, kind)
 	if err != nil {
-		return fmt.Errorf("The session database at %s is empty or damaged, and it could not be moved aside: %s Use Rescue in "+
-			"/storage to bring old sessions back.", path, strs.Sentence(err.Error()))
+		return fmt.Errorf("The session database at %s is empty or damaged and could not be moved aside: %s Use Rescue in "+
+			"/storage to recover old sessions.", path, strs.Sentence(err.Error()))
 	}
 	log.Error().Int64("bytes", size).Str("backup", backup).
-		Msg("The session database was empty or damaged, so it was moved aside and a fresh one started")
-	// The damage the process found in the file moved aside is no fact about the fresh file at the path
+		Msg("Quarantined empty or damaged session database and started a new one")
+	// Clear any damage latch from the replaced file.
 	unlatch(path)
 	s.registry.Tell(fmt.Sprintf(damagedText, backup))
 	return nil
 }
 
-// damagedFile tells how the database file at path is damaged as sqlitex.Damaged does, but reads it through the header probes, so the read
-// never closes a descriptor on a file that a connection of this process holds: that close would drop every lock the process holds on the
-// file, which upstream's _preopen_header guards against. Anything at the path other than a regular file, and a file the probe can't read,
-// is left to SQLite, which reports it in its own words when it opens the path
+// damagedFile inspects path via header probes to detect corruption without closing descriptors that other connections lock.
+// Non-regular files or unreadable paths are left for SQLite to handle.
 func damagedFile(path string) (string, int64, error) {
 	const magic, chunk = "SQLite format 3\x00", 64 << 10
 	info, err := os.Stat(path)
@@ -1179,7 +1090,7 @@ func damagedFile(path string) (string, int64, error) {
 	case !ok, string(header) == magic:
 		return "", info.Size(), nil
 	case info.Size() == 0 && !journalLeft(path):
-		// SQLite starts a new database in an empty file that no journal belongs to
+		// SQLite initializes a new database when an empty file has no journal.
 		return "", 0, nil
 	}
 	for at := int64(0); ; {
@@ -1194,7 +1105,7 @@ func damagedFile(path string) (string, int64, error) {
 	}
 }
 
-// journalLeft reports whether a write-ahead log or a rollback journal with content is left beside the database file at path
+// journalLeft reports whether a non-empty WAL or rollback journal exists beside path.
 func journalLeft(path string) bool {
 	for _, journal := range []string{"-wal", "-journal"} {
 		if info, err := os.Stat(path + journal); err == nil && info.Size() > 0 {
@@ -1204,10 +1115,7 @@ func journalLeft(path string) bool {
 	return false
 }
 
-// secure makes the database files owner-only regardless of the umask. With create set, it creates the main file that way before SQLite
-// opens it, and only a new file gets a descriptor, because closing a descriptor on a file SQLite has open drops every lock SQLite holds
-// on it. It then tightens the permissions on the main file and its logs without opening them. A link at a log, and a link at the main file
-// that the user did not make to a file of their own, are refused, so SQLite never follows them
+// secure sets owner-only permissions on the database file and logs without reopening active descriptors, rejecting untrusted symlinks.
 func secure(path string, create bool) error {
 	if create {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|createFlags, 0o600)
@@ -1215,7 +1123,7 @@ func secure(path string, create bool) error {
 		case err == nil:
 			f.Close()
 		case errors.Is(err, syscall.EISDIR):
-			// A folder at the path holds no rows, and SQLite reports it in its own words
+			// Defer directory-at-path errors to SQLite.
 			return nil
 		case !errors.Is(err, fs.ErrExist):
 			return err
@@ -1227,7 +1135,7 @@ func secure(path string, create bool) error {
 			continue
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			// A store moved to other storage and linked back keeps the mode its owner gave the target
+			// Symlinked stores retain the permissions configured on their target.
 			if target == path && sqlitex.OwnLink(path, info) {
 				continue
 			}

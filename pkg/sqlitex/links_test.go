@@ -11,11 +11,10 @@ import (
 	"testing"
 )
 
-// privilegeNotHeld is ERROR_PRIVILEGE_NOT_HELD, the error Windows gives when the user lacks the right to make a symbolic link
+// privilegeNotHeld is Windows ERROR_PRIVILEGE_NOT_HELD when the user lacks symlink creation privilege.
 const privilegeNotHeld = syscall.Errno(1314)
 
-// makeLink makes a symbolic link at name that points to target and reports whether the system made it. Only Windows may refuse, and only
-// when the user lacks the right to make links: makeLink checks that the refusal is exactly that error and fails the test on any other
+// makeLink creates a symlink from name to target, skipping cleanly on Windows when symlink privileges are missing.
 func makeLink(t *testing.T, target, name string) bool {
 	t.Helper()
 	err := os.Symlink(target, name)
@@ -23,14 +22,14 @@ func makeLink(t *testing.T, target, name string) bool {
 	case err == nil:
 		return true
 	case runtime.GOOS == "windows" && errors.Is(err, privilegeNotHeld):
-		t.Logf("Windows refused the link %s because the user lacks the right to make links: %v", name, err)
+		t.Logf("Windows refused symlink %s due to missing symlink privilege: %v", name, err)
 		return false
 	}
-	t.Fatalf("making the link %s to %s failed: %v", name, target, err)
+	t.Fatalf("symlink %s -> %s failed: %v", name, target, err)
 	return false
 }
 
-// makeFile writes text to a new file at path and then sets its mode, so the umask leaves the mode as given
+// makeFile writes text to path and explicitly applies mode to bypass umask.
 func makeFile(t *testing.T, path, text string, mode fs.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(text), mode); err != nil {
@@ -41,8 +40,7 @@ func makeFile(t *testing.T, path, text string, mode fs.FileMode) {
 	}
 }
 
-// modeShown returns the permission bits that os.Stat reports after a chmod to mode. Windows keeps only the read-only attribute, which Go
-// reports as 0o444, and reports 0o666 for every writable file
+// modeShown returns the expected permission bits reported by os.Stat after chmod(mode).
 func modeShown(mode fs.FileMode) fs.FileMode {
 	switch {
 	case runtime.GOOS != "windows":
@@ -53,7 +51,7 @@ func modeShown(mode fs.FileMode) fs.FileMode {
 	return 0o666
 }
 
-// permAt returns the permission bits that os.Stat reports for the file at path
+// permAt returns the permission bits reported by os.Stat(path).
 func permAt(t *testing.T, path string) fs.FileMode {
 	t.Helper()
 	info, err := os.Stat(path)
@@ -63,7 +61,7 @@ func permAt(t *testing.T, path string) fs.FileMode {
 	return info.Mode().Perm()
 }
 
-// lstatAt returns the os.Lstat info for path
+// lstatAt returns os.Lstat info for path.
 func lstatAt(t *testing.T, path string) fs.FileInfo {
 	t.Helper()
 	info, err := os.Lstat(path)
@@ -73,15 +71,15 @@ func lstatAt(t *testing.T, path string) fs.FileInfo {
 	return info
 }
 
-// refusedAt fails the test unless err is a *Planted error for path that errors.Is matches to syscall.ELOOP
+// refusedAt verifies err is *Planted for path and matches syscall.ELOOP.
 func refusedAt(t *testing.T, err error, path string) {
 	t.Helper()
 	planted, ok := errors.AsType[*Planted](err)
 	if !ok || planted.Path != path {
-		t.Fatalf("the error for %s is %v, and a *Planted error for that path was expected", path, err)
+		t.Fatalf("error for %s = %v; expected *Planted for that path", path, err)
 	}
 	if !errors.Is(err, syscall.ELOOP) {
-		t.Fatalf("errors.Is does not match the refusal for %s to syscall.ELOOP", path)
+		t.Fatalf("errors.Is(%v, syscall.ELOOP) = false for %s", err, path)
 	}
 }
 
@@ -90,16 +88,16 @@ func TestRefusePlantedPassesPathsThatAreNotLinks(t *testing.T) {
 	file := filepath.Join(dir, "state.db")
 	makeFile(t, file, "SQLite format 3\x00", 0o600)
 	for name, path := range map[string]string{
-		"a regular file": file,
-		"a folder":       dir,
-		"a missing path": filepath.Join(dir, "missing.db"),
+		"regular file": file,
+		"directory":    dir,
+		"missing path": filepath.Join(dir, "missing.db"),
 	} {
 		if err := RefusePlanted(path); err != nil {
-			t.Errorf("RefusePlanted refused %s at %s: %v", name, path, err)
+			t.Errorf("RefusePlanted rejected %s (%s): %v", name, path, err)
 		}
 	}
 	if OwnLink(file, lstatAt(t, file)) {
-		t.Errorf("OwnLink accepted the regular file %s as a link", file)
+		t.Errorf("OwnLink accepted regular file %s", file)
 	}
 }
 
@@ -114,14 +112,14 @@ func TestOwnLinkAcceptsTheUserLinkToTheUserFile(t *testing.T) {
 	trusted := owners()
 	for name, owner := range map[string]string{"link": ownerAt(link, true), "target": ownerAt(link, false)} {
 		if !slices.Contains(trusted, owner) {
-			t.Errorf("the %s owner %q that the system reports is missing from the trusted owners %q", name, owner, trusted)
+			t.Errorf("%s owner %q missing from trusted owners %q", name, owner, trusted)
 		}
 	}
 	if !OwnLink(link, lstatAt(t, link)) {
-		t.Errorf("OwnLink refused the link %s that the user made to the user file %s", link, target)
+		t.Errorf("OwnLink rejected user symlink %s -> %s", link, target)
 	}
 	if err := RefusePlanted(link); err != nil {
-		t.Errorf("RefusePlanted refused the link %s that the user made to the user file %s: %v", link, target, err)
+		t.Errorf("RefusePlanted rejected user symlink %s -> %s: %v", link, target, err)
 	}
 }
 
@@ -133,16 +131,15 @@ func TestRefusePlantedRefusesADanglingLink(t *testing.T) {
 		return
 	}
 	if OwnLink(link, lstatAt(t, link)) {
-		t.Errorf("OwnLink accepted the link %s to the missing file %s", link, target)
+		t.Errorf("OwnLink accepted dangling symlink %s -> %s", link, target)
 	}
 	refusedAt(t, RefusePlanted(link), link)
 	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the missing target %s exists after the refusal, or its check failed: %v", target, err)
+		t.Errorf("missing target %s exists or lstat failed: %v", target, err)
 	}
 }
 
-// foreignFile returns an existing path that the user running the test does not own, with its owner. It returns false when every
-// candidate belongs to that user, for example when the test runs as root
+// foreignFile finds an existing path not owned by the current user, returning false if all candidates belong to the current user (e.g., root).
 func foreignFile() (string, string, bool) {
 	candidates := []string{"/", "/etc", "/usr", "/bin"}
 	if runtime.GOOS == "windows" {
@@ -161,13 +158,13 @@ func foreignFile() (string, string, bool) {
 func TestOwnLinkRefusesALinkToAForeignFile(t *testing.T) {
 	trusted := owners()
 	if len(trusted) == 0 {
-		t.Fatal("owners returned an empty list for the user running the test")
+		t.Fatal("owners returned empty slice")
 	}
 	foreign, owner, found := foreignFile()
 	if !found {
-		// Every candidate belongs to the user running the test, so the test constructs a foreign owner for the target instead
+		// All candidate paths belong to the current user; verify trusts directly with a synthetic foreign owner.
 		if own := trusted[0]; trusts(trusted, own, own+"1") {
-			t.Fatalf("trusts accepted a link to a target owned by %q while the trusted owners are %q", own+"1", trusted)
+			t.Fatalf("trusts accepted foreign target owner %q against trusted %q", own+"1", trusted)
 		}
 		return
 	}
@@ -176,7 +173,7 @@ func TestOwnLinkRefusesALinkToAForeignFile(t *testing.T) {
 		return
 	}
 	if OwnLink(link, lstatAt(t, link)) {
-		t.Errorf("OwnLink accepted the link %s to %s, which %q owns", link, foreign, owner)
+		t.Errorf("OwnLink accepted symlink %s -> %s owned by %q", link, foreign, owner)
 	}
 	refusedAt(t, RefusePlanted(link), link)
 }
@@ -191,19 +188,19 @@ func TestTrustsNeedsBothEndsTrusted(t *testing.T) {
 		link, target string
 		want         bool
 	}{
-		"the user owns both ends":                    {[]string{"1000"}, "1000", "1000", true},
-		"another user owns the link":                 {[]string{"1000"}, "1001", "1000", false},
-		"another user owns the target":               {[]string{"1000"}, "1000", "0", false},
-		"the target is missing":                      {[]string{"1000"}, "1000", "", false},
-		"the link owner is unknown":                  {[]string{"1000"}, "", "1000", false},
-		"no owner is trusted":                        {nil, "1000", "1000", false},
-		"the Administrators group made the link":     {[]string{user, admins}, admins, user, true},
-		"the Administrators group is not trusted":    {[]string{user}, admins, user, false},
-		"a stranger owns the target on Windows too":  {[]string{user, admins}, user, "S-1-5-18", false},
-		"both ends belong to the Administrators too": {[]string{user, admins}, admins, admins, true},
+		"user owns both":              {[]string{"1000"}, "1000", "1000", true},
+		"foreign link":                {[]string{"1000"}, "1001", "1000", false},
+		"foreign target":              {[]string{"1000"}, "1000", "0", false},
+		"missing target":              {[]string{"1000"}, "1000", "", false},
+		"unknown link owner":          {[]string{"1000"}, "", "1000", false},
+		"empty trusted list":          {nil, "1000", "1000", false},
+		"trusted Administrators link": {[]string{user, admins}, admins, user, true},
+		"untrusted Administrators":    {[]string{user}, admins, user, false},
+		"foreign Windows target":      {[]string{user, admins}, user, "S-1-5-18", false},
+		"Administrators own both":     {[]string{user, admins}, admins, admins, true},
 	} {
 		if got := trusts(tc.trusted, tc.link, tc.target); got != tc.want {
-			t.Errorf("%s: trusts(%q, %q, %q) returned %v, and %v was expected", name, tc.trusted, tc.link, tc.target, got, tc.want)
+			t.Errorf("%s: trusts(%q, %q, %q) = %v; expected %v", name, tc.trusted, tc.link, tc.target, got, tc.want)
 		}
 	}
 }
@@ -222,15 +219,14 @@ func TestChmodPinnedRefusesPlantedJournalLinks(t *testing.T) {
 			}
 			refusedAt(t, ChmodPinned(link, 0o400), link)
 			if got, want := permAt(t, target), modeShown(0o644); got != want {
-				t.Errorf("the link target %s has the mode %v after the refusal, and %v was expected", target, got, want)
+				t.Errorf("target %s mode = %v; expected %v", target, got, want)
 			}
 		})
 	}
 }
 
 func TestChmodNoFollowRefusesALinkSwappedInAfterTheCheck(t *testing.T) {
-	// chmodNoFollow is the stage that runs after the check in ChmodPinned, so a link at the path here is exactly the state that a link
-	// swapped in after the check leaves
+	// chmodNoFollow runs after the initial check in ChmodPinned, simulating a symlink swapped in after validation.
 	dir := t.TempDir()
 	target := filepath.Join(dir, "unrelated")
 	makeFile(t, target, "unrelated", 0o644)
@@ -240,10 +236,10 @@ func TestChmodNoFollowRefusesALinkSwappedInAfterTheCheck(t *testing.T) {
 	}
 	refusedAt(t, chmodNoFollow(link, 0o400), link)
 	if got, want := permAt(t, target), modeShown(0o644); got != want {
-		t.Errorf("the link target %s has the mode %v after the refusal, and %v was expected", target, got, want)
+		t.Errorf("target %s mode = %v; expected %v", target, got, want)
 	}
 	if lstatAt(t, link).Mode()&fs.ModeSymlink == 0 {
-		t.Errorf("the link %s is no longer a link after the refusal", link)
+		t.Errorf("%s is no longer a symlink after refusal", link)
 	}
 }
 
@@ -256,27 +252,27 @@ func TestChmodPinnedSetsTheModeAsked(t *testing.T) {
 			t.Fatalf("ChmodPinned(%s, %v) failed: %v", file, mode, err)
 		}
 		if got, want := permAt(t, file), modeShown(mode); got != want {
-			t.Fatalf("the file %s has the mode %v after ChmodPinned asked for %v, and %v was expected", file, got, mode, want)
+			t.Fatalf("file %s mode = %v after ChmodPinned(%v); expected %v", file, got, mode, want)
 		}
 	}
 	before := permAt(t, dir)
 	if err := ChmodPinned(dir, 0o600); err != nil {
-		t.Errorf("ChmodPinned failed on the folder %s, which it leaves alone: %v", dir, err)
+		t.Errorf("ChmodPinned failed on directory %s: %v", dir, err)
 	}
 	if after := permAt(t, dir); after != before {
-		t.Errorf("ChmodPinned changed the folder %s from %v to %v", dir, before, after)
+		t.Errorf("ChmodPinned changed directory %s mode from %v to %v", dir, before, after)
 	}
 	if err := ChmodPinned(filepath.Join(dir, "missing.db"), 0o600); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("ChmodPinned on a missing file returned %v, and an error matching fs.ErrNotExist was expected", err)
+		t.Errorf("ChmodPinned on missing file returned %v; expected fs.ErrNotExist", err)
 	}
 }
 
 func TestPlantedText(t *testing.T) {
 	path := filepath.Join("profile", "state.db")
-	want := "icebath won't use the database at " + path + ", because the path is a symbolic link that icebath does not follow. icebath " +
-		"follows a link only at the database file itself, and only when your user made the link and owns its target file, which must exist. " +
-		"Remove the link or replace it with the target file, then try again."
+	want := "icebath refuses to open the database at " + path + " because the path is an untrusted symbolic link. icebath follows a symlink " +
+		"only on the main database file when your user created the link and owns the existing target file. Remove the link or replace it with " +
+		"the target file, then retry."
 	if got := (&Planted{Path: path}).Error(); got != want {
-		t.Errorf("the refusal reads %q, and %q was expected", got, want)
+		t.Errorf("Planted.Error() = %q; expected %q", got, want)
 	}
 }

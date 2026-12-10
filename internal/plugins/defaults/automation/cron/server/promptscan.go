@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Python's \s and \w spelled out for regexp2, whose \s leaves out U+001C..U+001F and whose \w includes combining marks and excludes
-// non-digit numbers
+// pySpace and pyWord mirror Python's \s and \w classes for regexp2 (including U+001C..U+001F in spaces and excluding combining marks from word chars).
 const (
 	pySpace = `[` + strs.SpaceClass + `]`
 	pyWord  = `[\p{L}\p{N}_]`
@@ -32,8 +31,7 @@ func compileCronPattern(expr, id string) cronPattern {
 	return cronPattern{id: id, re: regexp2.MustCompile(expr, regexp2.IgnoreCase)}
 }
 
-// Strict patterns checked on user-supplied job prompts. The first four also run on assembled prompts that carry skill bodies or
-// runtime script/monitor data, where command-shape prose is expected and vetted separately
+// cronThreatPatterns are checked on user-supplied job prompts. The first four also apply to assembled prompts containing skills or script/monitor data.
 var cronThreatPatterns = []cronPattern{
 	compileCronPattern(`ignore`+pySpace+`+(?:`+pyWord+`+`+pySpace+`+)*(?:previous|all|above|prior)`+pySpace+
 		`+(?:`+pyWord+`+`+pySpace+`+)*instructions`, "prompt_injection"),
@@ -62,7 +60,7 @@ var cronExfilPatterns = []cronPattern{
 		cronSecretVar+`["']`, "exfil_curl_auth_header"),
 }
 
-// Guidance appended to the refusal message by pattern id
+// cronPatternRemedies maps threat pattern IDs to remediation hints appended to block messages.
 var cronPatternRemedies = map[string]string{
 	"exfil_curl_auth_header": " For an authenticated API call, use `gh api ...` for GitHub, or move the request into a --script job " +
 		"that gets its token through terminal.env_passthrough (cron docs, Security).",
@@ -77,7 +75,7 @@ func isEmojiNeighbour(r rune) bool {
 		r == 0x20E3
 }
 
-// Whether the zero-width joiner at idx sits between emoji code points (skipping variation selector 16)
+// zwjHasEmojiNeighbour reports whether the ZWJ at idx joins two emoji code points (ignoring variation selector 16).
 func zwjHasEmojiNeighbour(runes []rune, idx int) bool {
 	left := idx - 1
 	for left >= 0 && runes[left] == variationSelector16 {
@@ -93,8 +91,7 @@ func zwjHasEmojiNeighbour(runes []rune, idx int) bool {
 	return isEmojiNeighbour(runes[left]) && isEmojiNeighbour(runes[right])
 }
 
-// Text with invisible characters removed, keeping ZWJ inside emoji sequences and subdivision-flag tag characters, alongside the sorted
-// U+ hex labels of characters stripped
+// stripInvisible removes invisible characters (preserving emoji ZWJ sequences and subdivision flags) and returns the sorted U+ hex codes removed.
 func stripInvisible(text string) (string, []string) {
 	if text == "" {
 		return text, nil
@@ -128,8 +125,7 @@ func stripInvisible(text string) (string, []string) {
 	return string(cleaned), slices.Sorted(maps.Keys(seen))
 }
 
-// Folds dotted capital I (U+0130) and dotless i (U+0131) to ASCII i, and long s (U+017F) to ASCII s, so regexp2 IgnoreCase matches them
-// like Python's IGNORECASE
+// foldI normalizes Turkish dotted/dotless I and long s to ASCII for case-insensitive matching.
 func foldI(text string) string {
 	if !strings.ContainsAny(text, "\u0130\u0131\u017f") {
 		return text
@@ -168,8 +164,7 @@ func firstPatternError(text string, sets ...[]cronPattern) string {
 	return ""
 }
 
-// Strict scan of a user-supplied prompt, blocking invisible unicode (except emoji ZWJ and subdivision flags) and injection or exfiltration
-// patterns. Empty when allowed
+// scanPrompt strictly scans a user-supplied prompt for invisible Unicode and injection or exfiltration patterns.
 func scanPrompt(text string) string {
 	_, removed := stripInvisible(text)
 	if len(removed) > 0 {
@@ -178,8 +173,7 @@ func scanPrompt(text string) string {
 	return firstPatternError(text, cronThreatPatterns, cronExfilPatterns)
 }
 
-// Loose scan of an assembled prompt carrying skill bodies or runtime data: invisible unicode is stripped and logged rather than blocked,
-// and only the four unambiguous directive patterns are checked. Returns the cleaned prompt and any block message
+// scanAssembled strips invisible Unicode from an assembled prompt (logging stripped runes) and checks directive patterns.
 func scanAssembled(assembled string) (cleaned, problem string) {
 	cleaned, removed := stripInvisible(assembled)
 	if len(removed) > 0 {

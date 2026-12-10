@@ -1,6 +1,5 @@
-// The setup of OpenClaw, and of ClawdBot and MoltBot as it was called before: its persona, memory, skills, chat apps and the people let
-// in on them, keys, model, MCP servers, approvals, scheduled jobs and sessions, each option of its catalog taken or left, and what has no
-// place here kept for the user. And its folder put aside once the user asks
+// Package migrate imports OpenClaw (and legacy ClawdBot/MoltBot) persona, memory, skills, channels, keys, models, MCP servers,
+// approvals, cron jobs, and sessions.
 package migrate
 
 import (
@@ -21,59 +20,58 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How the record and /migrate call OpenClaw
+// Name identifies OpenClaw in migration records and CLI commands.
 const Name = "openclaw"
 
-// What the program is called
 const title = "OpenClaw"
 
-// Where OpenClaw keeps its state under the home folder, a folder of each name it went by, its current name first
+// Candidate OpenClaw state directory names under home, ordered from newest to oldest brand name.
 var folders = []string{".openclaw", ".clawdbot", ".moltbot"}
 
-// Value the user may give: the folder its workspace instructions go to
+// Form field name for specifying the destination directory for workspace instructions.
 const workspaceField = "workspace"
 
-// The option catalog of OpenClaw's migration, in the order a plan lists them. Those that move keys come only with keys
+// Ordered migration options for OpenClaw. Key-moving options have Keys: true.
 var options = []migrate.Option{
-	{ID: "soul", Title: "SOUL.md", About: "Its persona, as who the agent is"},
-	{ID: "workspace-agents", Title: "Workspace instructions", About: "Its AGENTS.md, into a folder you give"},
-	{ID: "memory", Title: "MEMORY.md", About: "Its long-term memory, as the agent's notes"},
-	{ID: "user-profile", Title: "USER.md", About: "Its notes about you"},
-	{ID: "messaging-settings", Title: "Messaging settings", About: "People let in on Telegram, and its working folder"},
-	{ID: "secret-settings", Title: "Allowlisted secrets", About: "The Telegram bot token", Keys: true},
-	{ID: "command-allowlist", Title: "Command allowlist", About: "Commands it ran without asking"},
-	{ID: "skills", Title: "User skills", About: "Skills of its workspace, scanned before they come"},
-	{ID: "tts-assets", Title: "TTS assets", About: "Files of its voices, kept for you"},
-	{ID: "discord-settings", Title: "Discord settings", About: "The bot token and the people let in"},
-	{ID: "slack-settings", Title: "Slack settings", About: "The tokens and the people let in"},
-	{ID: "whatsapp-settings", Title: "WhatsApp settings", About: "The people let in"},
-	{ID: "signal-settings", Title: "Signal settings", About: "The account, its address and the people let in"},
-	{ID: "provider-keys", Title: "Provider API keys", About: "Keys of model providers, into the profile's .env", Keys: true},
-	{ID: "model-config", Title: "Default model", About: "The model it answered with"},
-	{ID: "tts-config", Title: "TTS configuration", About: "Its voice provider and voices"},
-	{ID: "shared-skills", Title: "Shared skills", About: "Skills shared by its agents and yours"},
-	{ID: "daily-memory", Title: "Daily memory files", About: "Its daily notes, as the agent's notes"},
-	{ID: "archive", Title: "Archive unmapped docs", About: "Files with no place here, kept for you"},
-	{ID: "mcp-servers", Title: "MCP servers", About: "Its servers, their secrets with keys"},
-	{ID: "plugins-config", Title: "Plugins configuration", About: "Its plugins and extensions, kept for you"},
-	{ID: "cron-jobs", Title: "Scheduled tasks", About: "Its jobs as scheduled jobs, paused"},
-	{ID: "hooks-config", Title: "Hooks and webhooks", About: "Its hooks, kept for you"},
-	{ID: "agent-config", Title: "Agent defaults", About: "Thinking, run time, compaction, time zone and sandbox"},
-	{ID: "gateway-config", Title: "Gateway configuration", About: "Its gateway, kept for you"},
-	{ID: "session-config", Title: "Session configuration", About: "Its session settings, kept for you"},
-	{ID: "full-providers", Title: "Full model providers", About: "Providers of its own, with their addresses"},
-	{ID: "deep-channels", Title: "Deep channel configuration", About: "Matrix, Mattermost, IRC and more"},
-	{ID: "browser-config", Title: "Browser configuration", About: "The browser it attached to"},
-	{ID: "tools-config", Title: "Tools configuration", About: "Command time limit and web search key"},
-	{ID: "approvals-config", Title: "Approval rules", About: "How it asked before risky commands"},
-	{ID: "memory-backend", Title: "Memory backend", About: "Its memory service, kept for you"},
-	{ID: "skills-config", Title: "Skills registry", About: "Its settings of skills, kept for you"},
-	{ID: "ui-identity", Title: "UI and identity", About: "Its look and name, kept for you"},
-	{ID: "logging-config", Title: "Logging and diagnostics", About: "Its log settings, kept for you"},
-	{ID: "sessions", Title: "Sessions", About: "Its conversations, as sessions here"},
+	{ID: "soul", Title: "SOUL.md", About: "Persona imported as agent identity"},
+	{ID: "workspace-agents", Title: "Workspace instructions", About: "AGENTS.md written to the workspace directory"},
+	{ID: "memory", Title: "MEMORY.md", About: "MEMORY.md imported as agent notes"},
+	{ID: "user-profile", Title: "USER.md", About: "USER.md imported as user notes"},
+	{ID: "messaging-settings", Title: "Messaging settings", About: "Telegram allowlist and working directory"},
+	{ID: "secret-settings", Title: "Allowlisted secrets", About: "Telegram bot token", Keys: true},
+	{ID: "command-allowlist", Title: "Command allowlist", About: "Approved command patterns"},
+	{ID: "skills", Title: "User skills", About: "Workspace skills scanned before import"},
+	{ID: "tts-assets", Title: "TTS assets", About: "Archived TTS voice asset files"},
+	{ID: "discord-settings", Title: "Discord settings", About: "Discord bot token and allowed users"},
+	{ID: "slack-settings", Title: "Slack settings", About: "Slack tokens and allowed users"},
+	{ID: "whatsapp-settings", Title: "WhatsApp settings", About: "WhatsApp allowed users"},
+	{ID: "signal-settings", Title: "Signal settings", About: "Signal account, URL, and allowed users"},
+	{ID: "provider-keys", Title: "Provider API keys", About: "Provider API keys into the profile .env", Keys: true},
+	{ID: "model-config", Title: "Default model", About: "Default model selection"},
+	{ID: "tts-config", Title: "TTS configuration", About: "TTS provider, voice, and model"},
+	{ID: "shared-skills", Title: "Shared skills", About: "Shared skills across agents and user"},
+	{ID: "daily-memory", Title: "Daily memory files", About: "Daily memory files imported as agent notes"},
+	{ID: "archive", Title: "Archive unmapped docs", About: "Archived unmapped workspace files"},
+	{ID: "mcp-servers", Title: "MCP servers", About: "MCP servers with secrets and keys"},
+	{ID: "plugins-config", Title: "Plugins configuration", About: "Archived plugins and extensions config"},
+	{ID: "cron-jobs", Title: "Scheduled tasks", About: "Scheduled tasks imported paused"},
+	{ID: "hooks-config", Title: "Hooks and webhooks", About: "Archived hooks configuration"},
+	{ID: "agent-config", Title: "Agent defaults", About: "Thinking effort, timeout, compaction, timezone, and sandbox"},
+	{ID: "gateway-config", Title: "Gateway configuration", About: "Archived gateway configuration"},
+	{ID: "session-config", Title: "Session configuration", About: "Archived session configuration"},
+	{ID: "full-providers", Title: "Full model providers", About: "Custom model providers and base URLs"},
+	{ID: "deep-channels", Title: "Deep channel configuration", About: "Matrix, Mattermost, IRC, and additional channels"},
+	{ID: "browser-config", Title: "Browser configuration", About: "Attached browser CDP URL and settings"},
+	{ID: "tools-config", Title: "Tools configuration", About: "Command timeout and web search key"},
+	{ID: "approvals-config", Title: "Approval rules", About: "Approval mode and rules"},
+	{ID: "memory-backend", Title: "Memory backend", About: "Archived memory backend configuration"},
+	{ID: "skills-config", Title: "Skills registry", About: "Archived skills registry configuration"},
+	{ID: "ui-identity", Title: "UI and identity", About: "Archived UI and identity configuration"},
+	{ID: "logging-config", Title: "Logging and diagnostics", About: "Archived logging and diagnostics settings"},
+	{ID: "sessions", Title: "Sessions", About: "Conversations imported as sessions"},
 }
 
-// Options a preset takes: all of the catalog but those named
+// every returns all option IDs excluding leave.
 func every(leave ...string) []string {
 	var out []string
 	for _, option := range options {
@@ -88,7 +86,7 @@ func Register(registry *migrate.Registry) {
 	registry.Register(migrate.Sources{{
 		Name:    Name,
 		Title:   title,
-		About:   "its persona, memory, skills, chat apps, keys, model, MCP servers, approvals, jobs and sessions",
+		About:   "persona, memory, skills, chat apps, keys, model, MCP servers, approvals, jobs, and sessions",
 		Find:    find,
 		Read:    read,
 		Options: options,
@@ -97,21 +95,21 @@ func Register(registry *migrate.Registry) {
 			{Name: "user-data", Title: "Everything but keys", Options: every("secret-settings", "provider-keys")},
 		},
 		Fields: []migrate.Field{{Name: workspaceField, Title: "Workspace folder",
-			About: "Where its workspace instructions go, a folder of a project the agent works in.", Folder: true}},
+			About: "Target project directory for workspace AGENTS.md instructions.", Folder: true}},
 		Running: running,
 		Clean:   clean,
 	}})
 }
 
-// Variable of the environment OpenClaw reads its folder from when it keeps it elsewhere
+// Environment variable overriding the OpenClaw state directory path.
 const stateVariable = "OPENCLAW_STATE_DIR"
 
-// OpenClaw's folders: the one the profile's environment names, then those in the home folder, its current one first
+// find locates OpenClaw state directories from OPENCLAW_STATE_DIR and home directory candidates.
 func find(cfg *config.Config) []migrate.Place {
 	var out []migrate.Place
 	if named := strings.TrimSpace(cfg.Getenv(stateVariable)); named != "" {
 		if path := fsx.ExpandFrom(named, cfg.Getenv); fsx.IsDir(path) {
-			out = append(out, migrate.Place{Path: path, Label: "the folder of OpenClaw " + stateVariable + " names"})
+			out = append(out, migrate.Place{Path: path, Label: "OpenClaw directory from " + stateVariable})
 		}
 	}
 	home := migrate.Home(cfg)
@@ -120,16 +118,16 @@ func find(cfg *config.Config) []migrate.Place {
 		if !fsx.IsDir(path) || slices.ContainsFunc(out, func(p migrate.Place) bool { return fsx.Resolved(p.Path) == fsx.Resolved(path) }) {
 			continue
 		}
-		label := "the folder of OpenClaw"
+		label := "OpenClaw state directory"
 		if folder != folders[0] {
-			label = "the folder of OpenClaw under its earlier name"
+			label = "OpenClaw state directory (legacy name)"
 		}
 		out = append(out, migrate.Place{Path: path, Label: label})
 	}
 	return out
 }
 
-// Whether the folder is one OpenClaw keeps: one of its names, or one holding its settings
+// kept reports whether dir looks like an OpenClaw state directory.
 func kept(dir string) bool {
 	if slices.Contains(folders, filepath.Base(dir)) {
 		return true
@@ -137,10 +135,10 @@ func kept(dir string) bool {
 	return slices.ContainsFunc(settingsFiles, func(name string) bool { return fsx.IsFile(filepath.Join(dir, name)) })
 }
 
-// Longest a look for OpenClaw's processes may take
+// Timeout for process detection commands.
 const probing = 5 * time.Second
 
-// Output of a program asked about the processes of this computer, and whether it answered
+// probe executes a process-inspection command with a short timeout and returns stdout and success.
 func probe(ctx context.Context, name string, args ...string) (string, bool) {
 	ctx, stop := context.WithTimeout(ctx, probing)
 	defer stop()
@@ -153,24 +151,24 @@ func probe(ctx context.Context, name string, args ...string) (string, bool) {
 	return out.String(), true
 }
 
-// Processes of OpenClaw running now: its gateway service, its programs, and node running one of its scripts
+// running lists active OpenClaw services and processes.
 func running(ctx context.Context) []string {
 	var found []string
 	if runtime.GOOS == "windows" {
 		for _, program := range []string{"openclaw.exe", "clawd.exe"} {
 			if out, _ := probe(ctx, "tasklist", "/FI", "IMAGENAME eq "+program); strings.Contains(strings.ToLower(out), program) {
-				found = append(found, "the process "+program)
+				found = append(found, "process "+program)
 			}
 		}
 		out, _ := probe(ctx, "powershell", "-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | `+
 			`Where-Object { $_.CommandLine -match "openclaw|clawd" } | Select-Object -First 1 -ExpandProperty ProcessId`)
 		if pid := strings.TrimSpace(out); pid != "" {
-			found = append(found, "node running OpenClaw, process "+pid)
+			found = append(found, "node running OpenClaw (PID "+pid+")")
 		}
 		return found
 	}
 	if out, _ := probe(ctx, "systemctl", "--user", "is-active", "openclaw-gateway.service"); strings.TrimSpace(out) == "active" {
-		found = append(found, "the service openclaw-gateway")
+		found = append(found, "systemd service openclaw-gateway")
 	}
 	var pids []string
 	for _, args := range [][]string{{"-x", "openclaw"}, {"-x", "openclaw-gatewa"}, {"-x", "clawd"}, {"-f", `^(\S*/)?node(js)?\s.*(openclaw|clawd)`}} {
@@ -183,17 +181,17 @@ func running(ctx context.Context) []string {
 		}
 	}
 	if len(pids) > 0 {
-		found = append(found, "its processes "+strings.Join(pids, ", "))
+		found = append(found, "processes "+strings.Join(pids, ", "))
 	}
 	return found
 }
 
-// What OpenClaw works with in its folder: todo lists, sessions, logs and memory of the folder and of each workspace in it
+// state lists runtime state paths (todos, sessions, logs, memory) inside an OpenClaw directory.
 func state(dir string) []string {
 	type candidate struct{ path, scope string }
 	var candidates []candidate
 	for _, name := range []string{"todo.json", "sessions", "logs"} {
-		candidates = append(candidates, candidate{filepath.Join(dir, name), "its folder"})
+		candidates = append(candidates, candidate{filepath.Join(dir, name), "root"})
 	}
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, entry := range entries {
@@ -217,15 +215,14 @@ func state(dir string) []string {
 	return out
 }
 
-// Renames OpenClaw's folder so neither OpenClaw nor an agent finds it again by mistake: to its name and .pre-migration, then dated, then
-// numbered. Nothing of it is removed, and renaming it back undoes it
+// clean archives an OpenClaw state directory by renaming it with a .pre-migration suffix so nothing is deleted.
 func clean(_ context.Context, place migrate.Place, dry bool) (migrate.Cleaned, error) {
 	dir := filepath.Clean(place.Path)
 	if !fsx.IsDir(dir) {
-		return migrate.Cleaned{}, fmt.Errorf("There is no folder %s.", fsx.Tilde(dir))
+		return migrate.Cleaned{}, fmt.Errorf("Directory %s does not exist.", fsx.Tilde(dir))
 	}
 	if !kept(dir) {
-		return migrate.Cleaned{}, errors.New(fsx.Tilde(dir) + " is no folder OpenClaw keeps, so icebath leaves it as it is.")
+		return migrate.Cleaned{}, errors.New(fsx.Tilde(dir) + " is not an OpenClaw directory; leaving it untouched.")
 	}
 	base := filepath.Base(dir) + ".pre-migration"
 	stamped := base + "-" + time.Now().Format("20060102")

@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Browsers started directly when the shell has no handler for web addresses, found on PATH
+// pathBrowsers lists GUI browsers checked on PATH as fallbacks.
 var pathBrowsers = []string{"firefox", "chrome", "msedge", "brave", "opera", "seamonkey"}
 
-// The shell's handler for the URL first, then Microsoft Edge from its install locations, then the browsers on PATH
+// platformLaunchers tries the Windows URL handler first, then Edge install paths, then browsers on PATH.
 func platformLaunchers() []Launcher {
 	out := []Launcher{{}}
 	seen := map[string]bool{}
@@ -41,7 +41,7 @@ func platformLaunchers() []Launcher {
 	return out
 }
 
-// Hands a web address to the program the shell associates with it, the default browser
+// systemOpen delegates target to the default Windows shell URL handler.
 func systemOpen(target string) error {
 	file, err := windows.UTF16PtrFromString(target)
 	if err != nil {

@@ -24,53 +24,48 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Service is work that an icebath keeps running while it runs, for example the chat apps or the scheduled jobs
+// Background service managed by an icebath instance (e.g. chat adapters or job scheduler).
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name identifies the service for control, title is the display title, and about says what the service does
+	// Service identifier, display title, and description.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Pid is the icebath process that runs the service, server reports whether that process is icebath server, and elsewhere reports
-	// whether it is another icebath than the icebath that answers the request
+	// Owning process PID, whether it is an icebath server, and whether it is a different process from the responder.
 	Pid       int32 `protobuf:"varint,4,opt,name=pid,proto3" json:"pid,omitempty"`
 	Server    bool  `protobuf:"varint,5,opt,name=server,proto3" json:"server,omitempty"`
 	Elsewhere bool  `protobuf:"varint,6,opt,name=elsewhere,proto3" json:"elsewhere,omitempty"`
-	// Wanted reports that the service should be up, and held reports that the user took it down, which every icebath on this computer keeps
-	// until the user brings it up
+	// Desired state (wanted) and persistent user-requested stop state (held) across local instances.
 	Wanted bool `protobuf:"varint,7,opt,name=wanted,proto3" json:"wanted,omitempty"`
 	Held   bool `protobuf:"varint,8,opt,name=held,proto3" json:"held,omitempty"`
-	// Up reports that the service is running now, and since is when it came up or went down
+	// Whether the service is running and the timestamp of the last up/down transition.
 	Up    bool                   `protobuf:"varint,9,opt,name=up,proto3" json:"up,omitempty"`
 	Since *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=since,proto3" json:"since,omitempty"`
-	// Stopping reports that the service was asked to stop and its run has not ended, and late reports that it took longer than its stop
-	// limit
+	// Whether a stop has been requested and whether shutdown has exceeded the stop timeout.
 	Stopping bool `protobuf:"varint,11,opt,name=stopping,proto3" json:"stopping,omitempty"`
 	Late     bool `protobuf:"varint,12,opt,name=late,proto3" json:"late,omitempty"`
-	// Ready reports that the service does its job, ready_since is when it became ready, and unready says why it is not ready
+	// Readiness state, timestamp when readiness began, and reason when unready.
 	Ready      bool                   `protobuf:"varint,13,opt,name=ready,proto3" json:"ready,omitempty"`
 	ReadySince *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=ready_since,json=readySince,proto3" json:"ready_since,omitempty"`
 	Unready    string                 `protobuf:"bytes,15,opt,name=unready,proto3" json:"unready,omitempty"`
-	// Once reports that the service does not start again after its run ends
+	// True if the service runs once without automatic restart.
 	Once bool `protobuf:"varint,16,opt,name=once,proto3" json:"once,omitempty"`
-	// Gone is the reason the service stays down until the user brings it up, in the service's words. It is empty when the service is not
-	// down for good
+	// Permanent stop reason requiring manual intervention; empty when not permanently stopped.
 	Gone string `protobuf:"bytes,17,opt,name=gone,proto3" json:"gone,omitempty"`
-	// Starts counts the runs started in its icebath, deaths counts the runs that died, and failing counts the runs in a row that died
-	// within ten seconds
+	// Counters for total starts, crashes, and consecutive rapid failures (within 10 seconds).
 	Starts  int32 `protobuf:"varint,18,opt,name=starts,proto3" json:"starts,omitempty"`
 	Deaths  int32 `protobuf:"varint,19,opt,name=deaths,proto3" json:"deaths,omitempty"`
 	Failing int32 `protobuf:"varint,20,opt,name=failing,proto3" json:"failing,omitempty"`
-	// Last is how the last run ended. It is unset before any run ended
+	// Outcome of the previous run; unset if no run has finished.
 	Last *End `protobuf:"bytes,21,opt,name=last,proto3" json:"last,omitempty"`
-	// Next is when the service starts next. It is unset when no start is planned
+	// Next scheduled start time; unset when none is scheduled.
 	Next *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=next,proto3" json:"next,omitempty"`
-	// Profiles lists the profiles with schedules handled by the service in that icebath, for a service limited to those profiles
+	// Profiles managed by this service instance when scoped to specific profiles.
 	Profiles []string `protobuf:"bytes,23,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	// Said is the service state in words, and unwell says why the service is not well. Unwell is empty when the service is well
+	// Human-readable service state and health error; unwell is empty when healthy.
 	Said   string `protobuf:"bytes,24,opt,name=said,proto3" json:"said,omitempty"`
 	Unwell string `protobuf:"bytes,25,opt,name=unwell,proto3" json:"unwell,omitempty"`
-	// Limit is the maximum time the service takes to stop once asked
+	// Maximum graceful shutdown duration.
 	Limit         *durationpb.Duration `protobuf:"bytes,26,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -288,15 +283,15 @@ func (x *Service) GetLimit() *durationpb.Duration {
 	return nil
 }
 
-// End describes how a service run ended
+// Termination summary for a service run.
 type End struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
-	// Ran is how long the run lasted
+	// Run duration.
 	Ran *durationpb.Duration `protobuf:"bytes,2,opt,name=ran,proto3" json:"ran,omitempty"`
-	// Kind is stopped, returned, failed, panicked or down
+	// Termination kind: "stopped", "returned", "failed", "panicked", or "down".
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Cause is the reason, as a sentence
+	// One-sentence termination cause.
 	Cause         string `protobuf:"bytes,4,opt,name=cause,proto3" json:"cause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -398,7 +393,7 @@ func (*ServicesRequest) Descriptor() ([]byte, []int) {
 
 type ServicesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Services lists the services in this icebath first, in registration order, then the services in every other icebath
+	// Services in this instance (registration order) followed by services in peer instances.
 	Services      []*Service `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -444,10 +439,9 @@ func (x *ServicesResponse) GetServices() []*Service {
 type ControlRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Verb is up, down, once or restart
+	// Action verb: "up", "down", "once", or "restart".
 	Verb string `protobuf:"bytes,2,opt,name=verb,proto3" json:"verb,omitempty"`
-	// Pid picks the icebath process for the verb. Zero means the icebath that answers the request. Up and down apply to every icebath on
-	// this computer
+	// Target icebath PID (0 targets the responding instance; "up" and "down" apply across all local instances).
 	Pid           int32 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -506,7 +500,7 @@ func (x *ControlRequest) GetPid() int32 {
 
 type ControlResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Done says what was done, as a sentence
+	// One-sentence action summary.
 	Done          string `protobuf:"bytes,1,opt,name=done,proto3" json:"done,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -551,15 +545,15 @@ func (x *ControlResponse) GetDone() string {
 
 type WaitRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Names lists the services to wait for. An empty list waits for every service in the icebath
+	// Service names to wait for; empty waits for all services in the target instance.
 	Names []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
-	// Until is up, ready or down
+	// Target state: "up", "ready", or "down".
 	Until string `protobuf:"bytes,2,opt,name=until,proto3" json:"until,omitempty"`
-	// Any reports that one service reaching the state is enough, instead of every service
+	// Return as soon as any single service reaches the target state instead of requiring all.
 	Any bool `protobuf:"varint,3,opt,name=any,proto3" json:"any,omitempty"`
-	// Limit caps the wait. It is a minute when unset, and ten minutes at most
+	// Maximum wait duration (defaults to 1 minute; capped at 10 minutes).
 	Limit *durationpb.Duration `protobuf:"bytes,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Pid picks the icebath process with the services to wait for. Zero means the icebath that answers the request
+	// Target icebath PID; 0 targets the responding instance.
 	Pid           int32 `protobuf:"varint,5,opt,name=pid,proto3" json:"pid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -632,7 +626,7 @@ func (x *WaitRequest) GetPid() int32 {
 
 type WaitResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Met reports that the services reached the awaited state within the time
+	// True if the wait condition was satisfied before the timeout.
 	Met           bool       `protobuf:"varint,1,opt,name=met,proto3" json:"met,omitempty"`
 	Services      []*Service `protobuf:"bytes,2,rep,name=services,proto3" json:"services,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -686,27 +680,26 @@ func (x *WaitResponse) GetServices() []*Service {
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Source identifies what started the run, and source_title is the source title for the user
+	// Trigger source identifier and display title.
 	Source      string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	SourceTitle string `protobuf:"bytes,3,opt,name=source_title,json=sourceTitle,proto3" json:"source_title,omitempty"`
 	Title       string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
-	// Session is the run's session. It is empty before the run has a session
+	// Session ID; empty before a session is assigned.
 	Session string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
-	// State is waiting, running, left (cut off when its icebath ended, and waiting for another icebath to take it up), done, failed, stopped
-	// or interrupted
+	// Run state: "waiting", "running", "left" (orphaned and awaiting pickup), "done", "failed", "stopped", or "interrupted".
 	State   string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=ended,proto3" json:"ended,omitempty"`
 	Failure string                 `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Reply is the start of the reply
+	// Truncated prefix of the run reply.
 	Reply string `protobuf:"bytes,10,opt,name=reply,proto3" json:"reply,omitempty"`
-	// Deliver lists the delivery addresses
+	// Comma-separated delivery target addresses.
 	Deliver string `protobuf:"bytes,11,opt,name=deliver,proto3" json:"deliver,omitempty"`
-	// Sent lists how the result went to each place, in try order
+	// Delivery status per target in attempt order.
 	Sent []*Sending `protobuf:"bytes,12,rep,name=sent,proto3" json:"sent,omitempty"`
-	// Elsewhere reports that the run is active in another icebath on this computer, which stops it within a few seconds after a cancel
+	// True if the run belongs to another local instance (cancellation propagates within seconds).
 	Elsewhere bool `protobuf:"varint,13,opt,name=elsewhere,proto3" json:"elsewhere,omitempty"`
-	// Attempt is the run's attempt number. It is more than 1 for a run taken up again after icebath stopped
+	// 1-based attempt number (increments when resumed after a process restart).
 	Attempt       int32 `protobuf:"varint,14,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -844,19 +837,18 @@ type Sending struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Address string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
 	Tries   int32                  `protobuf:"varint,2,opt,name=tries,proto3" json:"tries,omitempty"`
-	// Error says why the last try failed. It is empty once the result went
+	// Error from the last failed attempt; empty once delivered.
 	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	// Next is when the next try goes. It is unset when no try is planned
+	// Next scheduled retry time; unset if no retry is planned.
 	Next      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=next,proto3" json:"next,omitempty"`
 	Delivered bool                   `protobuf:"varint,5,opt,name=delivered,proto3" json:"delivered,omitempty"`
-	// Id identifies the result at the place, and Resend and Drop take it
+	// Delivery ID passed to Resend and Drop.
 	Id string `protobuf:"bytes,6,opt,name=id,proto3" json:"id,omitempty"`
-	// Unknown reports that nobody knows whether the result reached the place: icebath ended while it sent the result, and did not send it
-	// again
+	// True if delivery status is uncertain because the process exited mid-send.
 	Unknown bool `protobuf:"varint,7,opt,name=unknown,proto3" json:"unknown,omitempty"`
-	// Held says why the result waits without a try, for example because icebath is paused. It is empty when the result does not wait
+	// Reason delivery is paused without retry (e.g. icebath paused); empty when active.
 	Held string `protobuf:"bytes,8,opt,name=held,proto3" json:"held,omitempty"`
-	// Failure reports that the result is a report on why the run failed
+	// True if the payload is a run-failure notification.
 	Failure       bool `protobuf:"varint,9,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -955,49 +947,48 @@ func (x *Sending) GetFailure() bool {
 	return false
 }
 
-// Attempt is one run attempt or one delivery try, in the ledger form
+// Ledger record for a single run attempt or delivery try.
 type Attempt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Kind is run or delivery
+	// Record kind: "run" or "delivery".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Run is the run ID. It is empty when a delivery has no run. Source and origin identify what started the run, and title is the run title
-	// for the user
+	// Run ID (empty for standalone deliveries), trigger source/origin identifiers, and display title.
 	Run    string `protobuf:"bytes,3,opt,name=run,proto3" json:"run,omitempty"`
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	Origin string `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`
 	Title  string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
-	// Number is the attempt number within its run, or the try number within its delivery
+	// 1-based attempt number within the run or try number within the delivery.
 	Number int32 `protobuf:"varint,7,opt,name=number,proto3" json:"number,omitempty"`
-	// Pid is the process that wrote the attempt
+	// Writer process PID.
 	Pid int32 `protobuf:"varint,8,opt,name=pid,proto3" json:"pid,omitempty"`
-	// Status is claimed, running, completed, failed, cancelled, interrupted, unknown or missed
+	// Attempt status: "claimed", "running", "completed", "failed", "cancelled", "interrupted", "unknown", or "missed".
 	Status string `protobuf:"bytes,9,opt,name=status,proto3" json:"status,omitempty"`
-	// Scheduled is the schedule occurrence that the attempt serves. It is unset when no schedule started the run
+	// Scheduled occurrence timestamp; unset for non-scheduled runs.
 	Scheduled *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=scheduled,proto3" json:"scheduled,omitempty"`
 	Claimed   *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=claimed,proto3" json:"claimed,omitempty"`
 	Started   *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=started,proto3" json:"started,omitempty"`
 	Finished  *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=finished,proto3" json:"finished,omitempty"`
-	// Progress is when the attempt last showed progress
+	// Timestamp of the last recorded progress.
 	Progress *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=progress,proto3" json:"progress,omitempty"`
 	Error    string                 `protobuf:"bytes,15,opt,name=error,proto3" json:"error,omitempty"`
-	// Halt says why the host stopped the attempt, and cause is the provider failure kind that ended it
+	// Host-initiated halt reason and provider failure classification.
 	Halt  string `protobuf:"bytes,16,opt,name=halt,proto3" json:"halt,omitempty"`
 	Cause string `protobuf:"bytes,17,opt,name=cause,proto3" json:"cause,omitempty"`
-	// Exited reports that the run ran a program, and exit is the program's exit code
+	// Whether a subprocess ran and its exit code.
 	Exited       bool    `protobuf:"varint,18,opt,name=exited,proto3" json:"exited,omitempty"`
 	Exit         int32   `protobuf:"varint,19,opt,name=exit,proto3" json:"exit,omitempty"`
 	InputTokens  int64   `protobuf:"varint,20,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
 	OutputTokens int64   `protobuf:"varint,21,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
 	Cost         float64 `protobuf:"fixed64,22,opt,name=cost,proto3" json:"cost,omitempty"`
-	// Session is the run's latest session: the requested or new session, then each continuation after a compression
+	// Latest session ID for the run, following any context-compression continuations.
 	Session string `protobuf:"bytes,23,opt,name=session,proto3" json:"session,omitempty"`
-	// Address is the destination for a delivery try, and delivery identifies the queued result that the try sends
+	// Destination address and queued delivery ID for a delivery try.
 	Address  string `protobuf:"bytes,24,opt,name=address,proto3" json:"address,omitempty"`
 	Delivery string `protobuf:"bytes,25,opt,name=delivery,proto3" json:"delivery,omitempty"`
-	// Outcome is delivered, waiting, given up or unknown. For a run, it sums up the delivery results
+	// Aggregate delivery outcome: "delivered", "waiting", "given up", or "unknown".
 	Outcome string `protobuf:"bytes,26,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	// The classifier's reason or the turn's code that ended it, such as rate_limit or truncated
+	// Classifier reason or turn termination code (e.g. "rate_limit" or "truncated").
 	Reason        string `protobuf:"bytes,27,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1224,22 +1215,22 @@ func (x *Attempt) GetReason() string {
 
 type AttemptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile picks the profile ledger to read. An empty profile reads the profile in use
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Run, source, origin and kind each keep only the attempts with that exact value. An empty value matches every attempt
+	// Exact-match filters for run, source, origin, and kind; empty matches all.
 	Run    string `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	Origin string `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
 	Kind   string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Before keeps only the attempts claimed before this time, for the page after a page already read
+	// Keyset pagination cursor returning attempts claimed before this timestamp.
 	Before *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=before,proto3" json:"before,omitempty"`
-	// Limit caps the attempts read: up to 500, and 100 when zero
+	// Maximum attempts to return (capped at 500; defaults to 100 when 0).
 	Limit int32 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Session keeps only the attempts with this latest session ID. An empty session matches every attempt
+	// Exact-match filter on latest session ID; empty matches all.
 	Session string `protobuf:"bytes,8,opt,name=session,proto3" json:"session,omitempty"`
-	// Offset skips this many matching attempts first, for the next page by count
+	// Number of matching attempts to skip for offset pagination.
 	Offset int32 `protobuf:"varint,9,opt,name=offset,proto3" json:"offset,omitempty"`
-	// Status keeps only the attempts with this status. An empty status matches every attempt
+	// Exact-match status filter; empty matches all.
 	Status        string `protobuf:"bytes,10,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1391,9 +1382,9 @@ func (x *AttemptsResponse) GetAttempts() []*Attempt {
 
 type RunOfRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile picks the profile ledger to read. An empty profile reads the profile in use
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session is the session ID to look up. A deleted session ID still finds the runs that ran in it
+	// Session ID to resolve (works even if the session was later deleted).
 	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1445,9 +1436,9 @@ func (x *RunOfRequest) GetSession() string {
 
 type RunOfResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Found is false when no run attempt ran in the session's compression chain
+	// False if no run attempt matches the session or its compression chain.
 	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
-	// Attempt is the run attempt behind the session. Its source and origin identify the job, and its run identifies the execution
+	// Matching run attempt record.
 	Attempt       *Attempt `protobuf:"bytes,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1499,12 +1490,12 @@ func (x *RunOfResponse) GetAttempt() *Attempt {
 
 type RunsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile picks the profile ledger to read. An empty profile reads the profile in use
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Source and origin pick the runs, for example the scheduler source and a job ID. An empty value matches every source or origin
+	// Filters for source and origin (e.g. scheduler source and job ID); empty matches all.
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Origin string `protobuf:"bytes,3,opt,name=origin,proto3" json:"origin,omitempty"`
-	// Limit caps the runs listed: up to 500, and 100 when zero. Offset skips that many listed runs first
+	// Maximum runs to return (capped at 500; defaults to 100 when 0) and offset.
 	Limit         int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	Offset        int32 `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1576,12 +1567,12 @@ func (x *RunsRequest) GetOffset() int32 {
 	return 0
 }
 
-// RunSession is one run with its live session record
+// Run attempt paired with its live session record.
 type RunSession struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Attempt is the run's latest attempt in a session
+	// Latest attempt for the run.
 	Attempt *Attempt `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
-	// Session is the live session record: the newest continuation after every compression, with its preview
+	// Live session record for the latest continuation.
 	Session       *v1.Session `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1675,7 +1666,7 @@ func (x *RunsResponse) GetRuns() []*RunSession {
 	return nil
 }
 
-// Queued is one result for one place, in the queue form
+// Queued delivery record for a single target.
 type Queued struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1684,15 +1675,15 @@ type Queued struct {
 	Origin  string                 `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
 	Title   string                 `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
 	Address string                 `protobuf:"bytes,6,opt,name=address,proto3" json:"address,omitempty"`
-	// Failure reports that the result is a failure report, and keyed reports that the place refuses a second copy
+	// Whether the payload is a failure notification and whether the target deduplicates deliveries.
 	Failure bool `protobuf:"varint,7,opt,name=failure,proto3" json:"failure,omitempty"`
 	Keyed   bool `protobuf:"varint,8,opt,name=keyed,proto3" json:"keyed,omitempty"`
-	// State is waiting, sending, delivered, failed or unknown
+	// Delivery state: "waiting", "sending", "delivered", "failed", or "unknown".
 	State string                 `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
 	Tries int32                  `protobuf:"varint,10,opt,name=tries,proto3" json:"tries,omitempty"`
 	Next  *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=next,proto3" json:"next,omitempty"`
 	Error string                 `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
-	// Held says why the result waits without a try. It is empty when the result does not wait
+	// Pause reason when paused without retry; empty when active.
 	Held          string                 `protobuf:"bytes,13,opt,name=held,proto3" json:"held,omitempty"`
 	Created       *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=created,proto3" json:"created,omitempty"`
 	Updated       *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=updated,proto3" json:"updated,omitempty"`
@@ -1837,13 +1828,13 @@ func (x *Queued) GetUpdated() *timestamppb.Timestamp {
 
 type DeliveriesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile picks the profile with the results to read. An empty profile reads the profile in use
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Run keeps only the results for one run. An empty run reads the results for every run
+	// Optional run ID filter; empty matches all runs.
 	Run string `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
-	// States keeps only the results in these states. An empty list reads every state
+	// Optional state filters; empty matches all states.
 	States []string `protobuf:"bytes,3,rep,name=states,proto3" json:"states,omitempty"`
-	// Limit caps the results read: up to 500, and 100 when zero
+	// Maximum deliveries to return (capped at 500; defaults to 100 when 0).
 	Limit         int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2005,7 +1996,7 @@ func (x *ResendRequest) GetId() string {
 
 type ResendResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Done says what was done, as a sentence
+	// One-sentence action summary.
 	Done          string `protobuf:"bytes,1,opt,name=done,proto3" json:"done,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2102,7 +2093,7 @@ func (x *DropRequest) GetId() string {
 
 type DropResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Done says what was done, as a sentence
+	// One-sentence action summary.
 	Done          string `protobuf:"bytes,1,opt,name=done,proto3" json:"done,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2147,7 +2138,7 @@ func (x *DropResponse) GetDone() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile picks the profile with the runs to list. An empty profile lists the profile in use
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2244,7 +2235,7 @@ func (x *ListResponse) GetRecent() []*Run {
 
 type CancelRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile is the run's profile. An empty profile means the profile in use
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2336,7 +2327,7 @@ type Target struct {
 	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Rest describes the part after the kind and a colon. It is empty when the kind takes nothing after it
+	// Syntax description for the suffix after "<kind>:"; empty if the kind takes no suffix.
 	Rest          string `protobuf:"bytes,4,opt,name=rest,proto3" json:"rest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2402,7 +2393,7 @@ func (x *Target) GetRest() string {
 
 type TargetsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile picks the profile with the places. An empty profile means the profile in use
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2543,7 +2534,7 @@ func (x *CheckRequest) GetAddresses() string {
 
 type CheckResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Problem says what is wrong. It is empty when every address identifies a real place
+	// Validation error message; empty when all addresses are valid.
 	Problem       string `protobuf:"bytes,1,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

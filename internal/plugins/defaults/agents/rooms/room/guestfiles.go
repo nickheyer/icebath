@@ -16,26 +16,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What this icebath holds of the files of replies it answers for rooms elsewhere
+// Retention, quota, and chunk transfer limits for guest attachment files.
 const (
-	// How long a file is held after it was last used
+	// guestFileTTL is how long idle guest files are retained.
 	guestFileTTL = 24 * time.Hour
-	// Bytes and files held for one seat, and bytes for every seat together
+	// Per-seat and store-wide storage caps for guest files.
 	maxGuestScopeBytes = maxUploadBytes
 	maxGuestScopeFiles = maxUploads
 	maxGuestBytes      = maxStoreFileBytes / 2
-	// Most bytes one chunk of a file carries in, and the bytes one read of a file shared gives
+	// MaxGuestChunk caps inbound upload chunk size; GuestChunk is the outbound read chunk size.
 	MaxGuestChunk = 4 << 20
 	GuestChunk    = 1 << 20
 )
 
-// Shape of the id of a file held for a seat
+// guestFileID matches valid guest attachment IDs (`gf_` plus 32 lowercase hex digits).
 var guestFileID = regexp.MustCompile(`^gf_[0-9a-f]{32}$`)
 
-// Shape of a sha256 digest in lower case hex
+// digestShape matches 64-character lowercase hex SHA-256 digests.
 var digestShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// A file this icebath holds for a seat in a room elsewhere: one the room handed a reply in, or one a reply shared
+// GuestFile tracks an inbound or outbound file transferred for a remote guest seat.
 type GuestFile struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -43,25 +43,25 @@ type GuestFile struct {
 	Mime   string `json:"mime"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
-	// Bytes of it held so far, and whether it is whole
+	// Received counts bytes received so far; Complete indicates full verification.
 	Received int64 `json:"received"`
 	Complete bool  `json:"complete"`
 }
 
-// The file as a message of a room lists it
+// Listed converts g into a room File reference.
 func (g GuestFile) Listed() File {
 	return File{ID: g.ID, Kind: g.Kind, Name: g.Name, Size: g.Size, Mime: g.Mime}
 }
 
-// Folder the bytes of the files held for seats are kept in
+// guestFolder returns the directory storing guest attachment files.
 func (s *Store) guestFolder() string {
 	return filepath.Join(s.Folder(), "guests")
 }
 
-// Path of the bytes of a file held for a seat
+// guestPath validates id and returns its disk file path inside guestFolder.
 func (s *Store) guestPath(id string) (string, error) {
 	if !guestFileID.MatchString(id) {
-		return "", refuse(causeNoFile, "This icebath does not have that file.")
+		return "", refuse(causeNoFile, "File is not available on this icebath instance.")
 	}
 	folder := s.guestFolder()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -72,7 +72,7 @@ func (s *Store) guestPath(id string) (string, error) {
 
 const guestFileColumns = "id, name, kind, mime, size, sha256, received, complete"
 
-// The file a row holds
+// scanGuestFile scans one GuestFile row matching guestFileColumns.
 func scanGuestFile(row scanner) (GuestFile, error) {
 	var file GuestFile
 	var complete int
@@ -83,7 +83,7 @@ func scanGuestFile(row scanner) (GuestFile, error) {
 	return file, nil
 }
 
-// Refusal of a file declared for a seat that a room would not keep: its name, its kind against its type, its size and its digest
+// declared validates GuestFile metadata, size, media type, and SHA-256 digest format.
 func (g GuestFile) declared() error {
 	listed := g.Listed()
 	listed.ID = "att_00000000000000000000000000000000"
@@ -91,13 +91,12 @@ func (g GuestFile) declared() error {
 		return err
 	}
 	if !digestShape.MatchString(g.SHA256) {
-		return refuse(causeFile, "The file %s is declared with a sha256 digest in lower case hex.", g.Name)
+		return refuse(causeFile, "File %s requires a lowercase hex SHA-256 digest.", g.Name)
 	}
 	return nil
 }
 
-// Opens or takes up again the file of the seat a room declares before it hands it to a reply: the one of its digest when it was
-// declared before, with the bytes held of it. ErrQuota past what is held for a seat or for every seat
+// BeginGuest creates or resumes an inbound guest file transfer for scope, enforcing quotas.
 func (s *Store) BeginGuest(ctx context.Context, scope string, file GuestFile) (GuestFile, error) {
 	if err := file.declared(); err != nil {
 		return GuestFile{}, err
@@ -110,13 +109,13 @@ func (s *Store) BeginGuest(ctx context.Context, scope string, file GuestFile) (G
 		switch {
 		case err == nil:
 			if existing.Size != file.Size {
-				return refuse(causeFile, "The file %s was declared with another size before.", file.Name)
+				return refuse(causeFile, "File %s was previously declared with a different size.", file.Name)
 			}
 			path, err := s.guestPath(existing.ID)
 			if err != nil {
 				return err
 			}
-			// What is on disk is what is held: a file cut short or longer than told starts again, one not whole goes on from where it is
+			// Reconcile disk file size with recorded transfer progress before resuming.
 			info, statErr := os.Stat(path)
 			switch {
 			case statErr != nil || existing.Complete && info.Size() != existing.Size || info.Size() < existing.Received:
@@ -144,7 +143,7 @@ func (s *Store) BeginGuest(ctx context.Context, scope string, file GuestFile) (G
 			return err
 		}
 		if bytes+file.Size > maxGuestScopeBytes || count >= maxGuestScopeFiles {
-			return refuse(causeQuota, "%s would pass the %s and %d files this icebath holds for one member of a room.", file.Name,
+			return refuse(causeQuota, "%s exceeds the %s and %d-file per-seat limit.", file.Name,
 				strs.Size(float64(maxGuestScopeBytes)), maxGuestScopeFiles)
 		}
 		all, _, err := t.tally(ctx, `SELECT COALESCE(SUM(size), 0), COUNT(*) FROM guest_files`)
@@ -152,7 +151,7 @@ func (s *Store) BeginGuest(ctx context.Context, scope string, file GuestFile) (G
 			return err
 		}
 		if all+file.Size > maxGuestBytes {
-			return refuse(causeQuota, "%s would pass the %s this icebath holds for the members of rooms elsewhere.", file.Name,
+			return refuse(causeQuota, "%s exceeds the %s total guest file limit.", file.Name,
 				strs.Size(float64(maxGuestBytes)))
 		}
 		id := "gf_" + strs.Random(16)
@@ -174,11 +173,10 @@ func (s *Store) BeginGuest(ctx context.Context, scope string, file GuestFile) (G
 	return held, err
 }
 
-// Writes one chunk of a file of the seat at the offset held so far. The file whole once its last chunk came, checked against its
-// digest and its type, and dropped when it is not what was declared. ErrChanged for an offset past what is held
+// ChunkGuest writes an inbound chunk at offset and verifies full file digest and kind once complete.
 func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, data []byte) (GuestFile, error) {
 	if len(data) == 0 || len(data) > MaxGuestChunk {
-		return GuestFile{}, refuse(causeFile, "A chunk of a file carries 1 byte to %s.", strs.Size(MaxGuestChunk))
+		return GuestFile{}, refuse(causeFile, "File chunk must be between 1 byte and %s.", strs.Size(MaxGuestChunk))
 	}
 	path, err := s.guestPath(id)
 	if err != nil {
@@ -191,7 +189,7 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 		file, err := scanGuestFile(t.QueryRowContext(ctx, `SELECT `+guestFileColumns+` FROM guest_files WHERE id = ? AND scope = ? AND `+
 			`direction = 'in'`, id, scope))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoFile, "This icebath does not have that file.")
+			return refuse(causeNoFile, "File is not available on this icebath instance.")
 		}
 		if err != nil {
 			return err
@@ -201,11 +199,11 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 			return nil
 		}
 		if offset < 0 || offset > file.Received {
-			return refuse(causeChanged, "This icebath has %d bytes from %s.", file.Received, file.Name)
+			return refuse(causeChanged, "Expected offset <= %d bytes for %s.", file.Received, file.Name)
 		}
 		end := offset + int64(len(data))
 		if end > file.Size {
-			return refuse(causeFile, "The chunk goes past the declared size for %s.", file.Name)
+			return refuse(causeFile, "Chunk exceeds declared file size for %s.", file.Name)
 		}
 		out, err := os.OpenFile(path, os.O_WRONLY, 0o600)
 		if err != nil {
@@ -232,9 +230,9 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 			kind, _ := classify(file.Name, file.Mime, whole)
 			switch {
 			case int64(len(whole)) != file.Size || hex.EncodeToString(sum[:]) != file.SHA256:
-				refused = refuse(causeDamaged, "%s does not match its declared sha256 digest. Send it again.", file.Name)
+				refused = refuse(causeDamaged, "%s does not match its declared SHA-256 digest. Resend the file.", file.Name)
 			case kind != file.Kind:
-				refused = refuse(causeFile, "%s was declared as a kind of file its bytes are not.", file.Name)
+				refused = refuse(causeFile, "%s content does not match declared file kind.", file.Name)
 			}
 			if refused != nil {
 				os.Remove(path)
@@ -257,8 +255,7 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 	return held, err
 }
 
-// The bytes of a whole file of the seat of the digest, its time to be held started again. ErrNoFile when none came whole, ErrDamaged
-// when what is on disk is no longer what came
+// HeldGuest reads and verifies a completed inbound guest file by digest and refreshes its TTL.
 func (s *Store) HeldGuest(ctx context.Context, scope, digest string, size int64) (GuestFile, []byte, error) {
 	var file GuestFile
 	err := s.write(ctx, func(t *tx) error {
@@ -266,7 +263,7 @@ func (s *Store) HeldGuest(ctx context.Context, scope, digest string, size int64)
 		file, err = scanGuestFile(t.QueryRowContext(ctx, `SELECT `+guestFileColumns+` FROM guest_files WHERE scope = ? AND direction = 'in' `+
 			`AND sha256 = ? AND complete = 1`, scope, digest))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoFile, "One of the reply's files did not arrive at this icebath before the reply was requested.")
+			return refuse(causeNoFile, "Required input file was not uploaded before the reply request.")
 		}
 		if err != nil {
 			return err
@@ -285,23 +282,22 @@ func (s *Store) HeldGuest(ctx context.Context, scope, digest string, size int64)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return GuestFile{}, nil, refuse(causeDamaged, "The file %s held for the reply is gone from disk. Send it again.", file.Name)
+		return GuestFile{}, nil, refuse(causeDamaged, "Input file %s is missing from disk. Resend the file.", file.Name)
 	}
 	sum := sha256.Sum256(data)
 	if int64(len(data)) != size || file.Size != size || hex.EncodeToString(sum[:]) != digest {
-		return GuestFile{}, nil, refuse(causeDamaged, "The file %s held for the reply no longer matches what the room sent.", file.Name)
+		return GuestFile{}, nil, refuse(causeDamaged, "Input file %s no longer matches the uploaded bytes.", file.Name)
 	}
 	return file, data, nil
 }
 
-// One file a reply run here shared, as the room it answers is to take it
+// Shared holds a reply output file staged for download by the hosting room.
 type Shared struct {
 	Name string
 	Data []byte
 }
 
-// Keeps the files a run of the seat shared for the room to pull, in the order given. The files kept for the run before when it kept
-// them already, so the run is staged once
+// StageGuest writes and indexes output files for a guest reply run idempotently.
 func (s *Store) StageGuest(ctx context.Context, scope, run string, shared []Shared) ([]GuestFile, error) {
 	var out []GuestFile
 	err := s.write(ctx, func(t *tx) error {
@@ -352,7 +348,7 @@ func (s *Store) StageGuest(ctx context.Context, scope, run string, shared []Shar
 	return out, err
 }
 
-// One chunk of a file a run of the seat shared, from the offset given. ErrNoFile for one the seat holds no such file of
+// ReadGuest reads a chunk starting at offset from a completed outbound guest file.
 func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (GuestFile, []byte, error) {
 	path, err := s.guestPath(id)
 	if err != nil {
@@ -364,7 +360,7 @@ func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (
 		file, err = scanGuestFile(q.QueryRowContext(ctx, `SELECT `+guestFileColumns+` FROM guest_files WHERE id = ? AND scope = ? AND `+
 			`direction = 'out' AND complete = 1`, id, scope))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoFile, "This icebath does not have that file.")
+			return refuse(causeNoFile, "File is not available on this icebath instance.")
 		}
 		return err
 	})
@@ -372,11 +368,11 @@ func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (
 		return GuestFile{}, nil, err
 	}
 	if offset < 0 || offset >= file.Size {
-		return GuestFile{}, nil, refuse(causeFile, "The offset %d is outside the %d bytes of %s.", offset, file.Size, file.Name)
+		return GuestFile{}, nil, refuse(causeFile, "Offset %d is out of range for %d-byte file %s.", offset, file.Size, file.Name)
 	}
 	in, err := os.Open(path)
 	if err != nil {
-		return GuestFile{}, nil, refuse(causeDamaged, "The file %s is gone from disk.", file.Name)
+		return GuestFile{}, nil, refuse(causeDamaged, "File %s is missing from disk.", file.Name)
 	}
 	defer in.Close()
 	chunk := make([]byte, min(int64(GuestChunk), file.Size-offset))
@@ -386,7 +382,7 @@ func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (
 	return file, chunk, nil
 }
 
-// SweepGuests removes expired seat files with their bytes, and any unreferenced seat file bytes, and returns the removed file count
+// SweepGuests deletes expired guest file records and orphaned files on disk, returning the expired row count.
 func (s *Store) SweepGuests(ctx context.Context) (int, error) {
 	var gone []string
 	err := s.write(ctx, func(t *tx) error {

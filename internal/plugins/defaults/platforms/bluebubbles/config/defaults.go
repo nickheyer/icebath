@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access iMessage has: group chats, and people known by phone numbers and email addresses
+// Shape defines iMessage access rules: group chats and contacts identified by phone number or email address.
 var Shape = access.Shape{Env: "BLUEBUBBLES", Groups: true, Mentions: true,
 	ID: "a phone number with a plus sign and its country code, or an email address"}
 

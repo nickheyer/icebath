@@ -7,9 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Has the Go runtime write what it says as the process dies, a fatal error or a panic nothing recovered with the stacks of its goroutines,
-// to the end of the file at the path as well as to the terminal's error stream: the file turned over first once it holds more than size
-// bytes, with keep older ones kept, and made as log files are
+// Crashes configures the Go runtime to write fatal errors and unrecovered panics to path (in addition to stderr), rotating the file first
+// if it exceeds size.
 func Crashes(path string, size int64, keep int) error {
 	if err := folders(filepath.Dir(path), filepath.Dir(filepath.Dir(path))); err != nil {
 		return err
@@ -22,7 +21,7 @@ func Crashes(path string, size int64, keep int) error {
 	if err != nil {
 		return err
 	}
-	// The runtime keeps a copy of its own
+	// debug.SetCrashOutput duplicates the file descriptor.
 	defer f.Close()
 	if made {
 		Adopt(path)

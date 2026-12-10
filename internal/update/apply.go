@@ -13,24 +13,24 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
-// A step of an update as the one who asked hears it
+// Progress reports an update step or transient status line.
 type Progress struct {
-	// A line said: a step done, a warning
+	// Line is a completed step or warning message.
 	Line string
-	// What goes on now, said in place of the status before it
+	// Status is the current transient activity message.
 	Status string
 }
 
-// What the user must agree to before the update goes ahead, which /update --yes, or the same answer on the screen, gives
+// Question is an error requiring user confirmation via --yes.
 type Question struct {
 	Text string
 }
 
 func (q *Question) Error() string {
-	return q.Text + " Update again saying yes to go ahead: /update --yes."
+	return q.Text + " Re-run with /update --yes to confirm."
 }
 
-// The update this process runs
+// run tracks an active self-update execution.
 type run struct {
 	u       *Updater
 	id      string
@@ -41,7 +41,7 @@ type run struct {
 	holder  holder
 }
 
-// Says a line of the update: to who asked, into the update log, and to the windows that follow updates
+// say emits a progress line to the caller, update log, and event subscribers.
 func (r *run) say(line string) {
 	if line == "" {
 		return
@@ -53,28 +53,28 @@ func (r *run) say(line string) {
 	r.u.emit(Event{Kind: Stepped, Text: line, Update: r.receipt.ID})
 }
 
-// Says what goes on now, to who asked alone
+// status sends a transient status update to the caller.
 func (r *run) status(text string) {
 	if r.tell != nil {
 		r.tell(Progress{Status: text})
 	}
 }
 
-// Records a step on the receipt, written at once, and says it
+// step records a step on the receipt, persists it, and logs the detail.
 func (r *run) step(name string, ok bool, detail string) {
 	r.receipt.step(name, ok, detail)
 	r.u.keep(r.receipt)
 	r.say(detail)
 }
 
-// updateID mints the id for a new update: twelve random hex digits
+// updateID generates a 12-character random hex ID.
 func updateID() string {
 	var b [6]byte
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
-// The update going on in this process, false when none
+// Current returns the active update receipt, or false if none is running.
 func (u *Updater) Current() (Receipt, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -84,10 +84,8 @@ func (u *Updater) Current() (Receipt, bool) {
 	return *u.current.receipt, true
 }
 
-// Updates icebath to the newest build of its channel, each step told as it happens: the plan, the new program fetched and checked, the
-// hold of one that can't read what this build wrote, the backup, the other processes of the install handed over, the swap, the servers
-// started again, the receipt. A Question when the update would move back or close processes and the options don't say yes. An error a
-// person reads when it can't go ahead, with nothing changed but what it says. The receipt of the update, nil when none was begun
+// Apply updates icebath to the latest build on its channel, emitting progress steps and returning the update receipt. Returns *Question
+// when confirmation is required.
 func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) (*Receipt, error) {
 	in, b := install.Current(), install.Running()
 	r := &run{u: u, id: install.ID(), opts: opts, tell: tell}
@@ -108,7 +106,7 @@ func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) 
 		return nil, err
 	}
 	if other != nil {
-		return nil, errors.New("An update for this icebath is already running: " + other.said() + " Follow it on the Update page.")
+		return nil, errors.New("Another update is already running: " + other.said() + " Follow progress on the Update page.")
 	}
 	defer release()
 	u.mu.Lock()
@@ -123,14 +121,14 @@ func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) 
 	return r.receipt, r.apply(ctx)
 }
 
-// The update once it holds the lock, its receipt finished whatever comes of it
+// apply executes the update under the update lock and finalizes the receipt.
 func (r *run) apply(ctx context.Context) (err error) {
 	u := r.u
 	defer func() {
-		// Nothing is kept of an update the user has yet to agree to, but what it began to write down
+		// Record the stop reason if steps were already written before confirmation.
 		if question, asked := errors.AsType[*Question](err); asked {
 			if len(r.receipt.Steps) > 0 {
-				r.receipt.finish(FailedOutcome, question.Text+" Nothing changed, as the update waits for a yes.")
+				r.receipt.finish(FailedOutcome, question.Text+" No changes were made while waiting for confirmation.")
 				u.keep(r.receipt)
 			}
 			return
@@ -147,7 +145,7 @@ func (r *run) apply(ctx context.Context) (err error) {
 			u.emit(Event{Kind: Failed, Text: err.Error(), Update: r.receipt.ID})
 		}
 	}()
-	r.say("Looking for the newest build of the channel...")
+	r.say("Checking the channel for the latest build...")
 	p, err := u.Plan(ctx, r.opts)
 	if err != nil {
 		return err
@@ -156,14 +154,14 @@ func (r *run) apply(ctx context.Context) (err error) {
 	r.receipt.Channel, r.receipt.Route = p.Channel, p.Route
 	r.receipt.Target = cmp.Or(p.Target.Tag, p.Target.Commit)
 	if !p.Moves {
-		said := cmp.Or(p.Waits, "This icebath is the newest build of "+p.Channel+": "+p.Build.Shown()+".")
+		said := cmp.Or(p.Waits, "Already on the latest build of "+p.Channel+": "+p.Build.Shown()+".")
 		r.receipt.finish(Current, said)
 		r.say(said)
 		p.saw()
 		return nil
 	}
 	if p.Back && !r.opts.Yes {
-		return &Question{Text: fmt.Sprintf("The %s channel's build, %s, is older than this build, %s.", p.Channel, p.Target.Version,
+		return &Question{Text: fmt.Sprintf("The %s channel build (%s) is older than the running build (%s).", p.Channel, p.Target.Version,
 			p.Build.Shown())}
 	}
 	for _, line := range p.Said()[2:] {
@@ -196,10 +194,10 @@ func (r *run) apply(ctx context.Context) (err error) {
 		return &Question{Text: question}
 	}
 	r.receipt.To, r.receipt.Checked = &built, p.Checked
-	r.receipt.step("plan", true, "Updating "+p.Build.Shown()+" to "+built.Shown()+" of "+p.Channel+".")
+	r.receipt.step("plan", true, "Updating "+p.Build.Shown()+" to "+built.Shown()+" on "+p.Channel+".")
 	u.keep(r.receipt)
 	r.holder.doing(r.id, "updating to "+built.Shown())
-	u.emit(Event{Kind: Started, Text: "icebath is updating to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
+	u.emit(Event{Kind: Started, Text: "Updating icebath to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
 	r.backup(ctx)
 	if err := r.ask(ctx, h, built.Shown()); err != nil {
 		r.callOff(h, built)
@@ -213,9 +211,9 @@ func (r *run) apply(ctx context.Context) (err error) {
 		undo()
 		return err
 	}
-	swapped := "Put " + built.Shown() + " in place of " + p.Build.Shown() + " at " + p.Install.Program + "."
+	swapped := "Installed " + built.Shown() + " in place of " + p.Build.Shown() + " at " + p.Install.Program + "."
 	if aside != "" {
-		swapped += " The old program waits beside it as " + aside + " until nothing runs it."
+		swapped += " The previous binary remains at " + aside + " until active processes exit."
 	}
 	r.step("swap", true, swapped)
 	if checkout != nil {
@@ -226,9 +224,9 @@ func (r *run) apply(ctx context.Context) (err error) {
 	p.saw()
 	r.stamp(built)
 	r.owe(built)
-	// An update run as administrator on Windows gives the user back what it made in the settings folder, as alpha did after one
+	// Restore user ownership of the settings directory after an elevated Windows update.
 	r.giveBack()
-	u.emit(Event{Kind: Changed, Text: "icebath " + built.Shown() + " is in place.", Version: built.Shown(), Update: r.receipt.ID})
+	u.emit(Event{Kind: Changed, Text: "Updated icebath binary to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
 	r.handOver(context.WithoutCancel(ctx), h, built, since)
 	r.receipt.finish(Success, "")
 	u.keep(r.receipt)
@@ -236,7 +234,7 @@ func (r *run) apply(ctx context.Context) (err error) {
 	return nil
 }
 
-// Fetches the new program into the staged file: the release downloaded and checked, or the checkout moved and built
+// fetch downloads and verifies the release or builds from the source checkout.
 func (r *run) fetch(ctx context.Context) (string, *checkoutState, error) {
 	if r.plan.Route == routeCheckout {
 		return r.buildCheckout(ctx)
@@ -245,39 +243,38 @@ func (r *run) fetch(ctx context.Context) (string, *checkoutState, error) {
 	return staged, nil, err
 }
 
-// Stays on this build, as the new program keeps things older than this build wrote: held for a channel the install follows, refused for
-// one named for this update alone
+// hold cancels or records a held update when the target uses an older data format.
 func (r *run) hold(built install.Build) error {
 	p := r.plan
-	why := fmt.Sprintf("%s reads icebath's data up to state format %d, and this build wrote state format %d, which it can't read.",
+	why := fmt.Sprintf("%s supports data format %d, but this build uses format %d.",
 		built.Shown(), built.Epoch, p.Build.Epoch)
 	if built.Epoch == 0 {
-		why = built.Shown() + " does not declare a state format, so it may not be able to read this build's data."
+		why = built.Shown() + " does not declare a data format and may be incompatible with this build's data."
 	}
 	if p.Following.From == fromAsked {
-		return errors.New(why + " Nothing changed. To move back anyway, restore a backup taken with " + built.Shown() +
-			" in /backup, then update again.")
+		return errors.New(why + " No changes were made. To downgrade anyway, restore a backup from " + built.Shown() +
+			" in /backup and update again.")
 	}
-	said := why + " icebath stays on " + p.Build.Shown() + " until a newer " + p.Channel + " build can read it."
+	said := why + " Staying on " + p.Build.Shown() + " until a newer " + p.Channel + " build supports it."
 	r.receipt.step("compatibility", true, said)
 	r.receipt.finish(Held, said)
 	r.say(said)
 	return nil
 }
 
-// Takes the backup before the update, as the options or the settings of backups say. What it took on the receipt
+// backup creates a pre-update backup according to options and backup config.
 func (r *run) backup(ctx context.Context) {
 	if r.u.backups == nil {
 		return
 	}
 	taken := r.u.backups.BeforeUpdate(ctx, r.opts.Backup, r.say)
 	r.receipt.Backup = &Backed{Snapshot: taken.Snapshot, Archive: taken.Archive, Problems: taken.Problems}
-	detail := "Took no backup before the update."
+	detail := "Skipped pre-update backup."
 	switch {
 	case taken.Archive != "":
-		detail = "Took a backup before the update: snapshot " + taken.Snapshot + " and archive " + taken.Archive + "."
+		detail = "Created pre-update backup: snapshot " + taken.Snapshot + " and archive " + taken.Archive + "."
 	case taken.Snapshot != "":
-		detail = "Took a snapshot before the update: " + taken.Snapshot + "."
+		detail = "Created pre-update snapshot: " + taken.Snapshot + "."
 	}
 	r.receipt.step("backup", len(taken.Problems) == 0, detail)
 	r.u.keep(r.receipt)
@@ -287,16 +284,16 @@ func (r *run) backup(ctx context.Context) {
 	}
 }
 
-// Calls the ask of the other processes off, the update not going ahead
+// callOff notifies other processes that the update was canceled.
 func (r *run) callOff(h *handover, built install.Build) {
 	if h.asked == nil {
 		return
 	}
-	h.asked.Off("The update to " + built.Shown() + " did not go ahead, so nothing changed.")
+	h.asked.Off("The update to " + built.Shown() + " was canceled, so no changes were made.")
 	h.asked.Close()
 }
 
-// Keeps the version and commit of the new program in the stamp of the folder an installer made, when there is one
+// stamp updates the install stamp file with the new version and commit.
 func (r *run) stamp(built install.Build) {
 	in := r.plan.Install
 	if in.Tree == "" {
@@ -308,31 +305,30 @@ func (r *run) stamp(built install.Build) {
 	}
 	stamp.Version, stamp.Commit = built.Version, built.Commit
 	if err := install.WriteStamp(in.Tree, stamp); err != nil {
-		r.receipt.owe("stamp", "The install stamp in "+in.Tree+" could not be written: "+err.Error(), "")
+		r.receipt.owe("stamp", "Failed to update install stamp in "+in.Tree+": "+err.Error(), "")
 		return
 	}
-	r.receipt.step("stamp", true, "The install stamp in "+in.Tree+" now records "+built.Shown()+".")
+	r.receipt.step("stamp", true, "Updated install stamp in "+in.Tree+" to "+built.Shown()+".")
 }
 
-// What this process does once the update is over: started again by its service manager, ended once the one who asked heard the end, or
-// told to start again
+// close restarts this server if supervised, stops it on incompatible format changes, or notifies the user to restart.
 func (r *run) close(h *handover, built install.Build) {
 	u := r.u
 	switch {
 	case h.restartSelf:
-		r.say("This server starts again on " + built.Shown() + " through " + h.self.Supervisor.Said() + " in a moment.")
+		r.say("Restarting server with " + built.Shown() + " via " + h.self.Supervisor.Said() + "...")
 		u.group.Add(1)
 		go func() {
 			defer u.group.Done()
 			time.Sleep(3 * time.Second)
 			if err := restart(context.Background(), h.self.Supervisor, true, r.sudo); err != nil {
-				u.note(r.receipt.ID, "This server could not start itself again: "+err.Error())
+				u.note(r.receipt.ID, "Failed to restart server automatically: "+err.Error())
 			}
 		}()
 	case h.endSelf:
-		words := "icebath was updated to " + built.Shown() + ", which keeps things in a way this version can't read, so this " +
-			purposeSaid(h.self.Purpose) + " closed. Open icebath again, or start icebath server again, to run it."
-		r.say("This " + purposeSaid(h.self.Purpose) + " closes in a moment, as " + built.Shown() + " keeps things in a way it can't read.")
+		words := "icebath updated to " + built.Shown() + ", which uses an incompatible data format, so this " +
+			purposeSaid(h.self.Purpose) + " exited. Restart icebath or icebath server to run the new version."
+		r.say("This " + purposeSaid(h.self.Purpose) + " will exit shortly because " + built.Shown() + " uses an incompatible data format.")
 		u.group.Add(1)
 		go func() {
 			defer u.group.Done()
@@ -342,9 +338,9 @@ func (r *run) close(h *handover, built install.Build) {
 			}
 		}()
 	case h.self.Purpose == install.Server:
-		r.say("icebath is updated to " + built.Shown() + ". This server runs the old version until it is stopped and started again.")
+		r.say("Updated icebath to " + built.Shown() + ". Restart this server to run the new version.")
 	default:
-		r.say("icebath is updated to " + built.Shown() + ". Close icebath and open it again to run it.")
+		r.say("Updated icebath to " + built.Shown() + ". Restart icebath to run the new version.")
 	}
-	u.emit(Event{Kind: Done, Text: "icebath is updated to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
+	u.emit(Event{Kind: Done, Text: "Updated icebath to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
 }

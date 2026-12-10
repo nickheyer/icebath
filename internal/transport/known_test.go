@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// pricedHost is a models host of the test's own that learned the price of an image for some routes, keyed by the model and the address,
-// and keeps every route it was asked the price for
+// pricedHost is a test Knower stub with preconfigured per-route image token costs that records queries.
 type pricedHost struct {
 	*knownHost
 	prices map[string]int
@@ -25,10 +24,8 @@ func (h *pricedHost) ImageCost(_ *config.Config, route provider.Route) (int, boo
 	return cost, ok
 }
 
-// A wire sizes the request it sends at the price of an image its route's model learned: the size of a body of two pictures moves by the
-// difference for each picture once the model learned a price, a model the request names in place of the route's own is priced as that
-// model learned, and with nothing learned, no models host or no settings to ask it under, each picture costs the default (owner's item 4;
-// upstream agent/image_token_cost.py, the learned price of the route read at every estimate)
+// Requests size image tokens using the route model's learned cost, overriding the model when specified,
+// and fall back to provider.ImageTokens when unlearned or when host/config is missing.
 func TestAWireSizesItsRequestAtTheLearnedImagePrice(t *testing.T) {
 	t.Parallel()
 	data := "data:image/png;base64,iVBORw0KGgo="
@@ -41,23 +38,23 @@ func TestAWireSizesItsRequestAtTheLearnedImagePrice(t *testing.T) {
 	learned := map[string]int{"fast-1@" + route.BaseURL: 4000, "big-1@" + route.BaseURL: 900}
 	for _, c := range []struct {
 		name string
-		// host is nil for no models host, cfg false for no settings
+		// host=false omits Knower; cfg=false omits config.Config.
 		host  bool
 		cfg   bool
 		model string
 		route provider.Route
 		image int
-		// The host is asked the price
+		// Whether Knower.ImageCost is expected to be queried.
 		asks bool
 	}{
-		{name: "the route's model learned a price", host: true, cfg: true, route: route, image: 4000, asks: true},
-		{name: "the request names a model that learned another", host: true, cfg: true, model: "big-1", route: route, image: 900, asks: true},
-		{name: "the model learned nothing", host: true, cfg: true, route: provider.Route{Provider: "acme", Model: "slow-1",
+		{name: "route model has learned price", host: true, cfg: true, route: route, image: 4000, asks: true},
+		{name: "request overrides model with learned price", host: true, cfg: true, model: "big-1", route: route, image: 900, asks: true},
+		{name: "model has no learned price", host: true, cfg: true, route: provider.Route{Provider: "acme", Model: "slow-1",
 			BaseURL: route.BaseURL}, image: provider.ImageTokens, asks: true},
-		{name: "the same model at another address", host: true, cfg: true, route: provider.Route{Provider: "acme", Model: "fast-1",
+		{name: "same model at different base URL", host: true, cfg: true, route: provider.Route{Provider: "acme", Model: "fast-1",
 			BaseURL: "https://eu.acme.test/v1"}, image: provider.ImageTokens, asks: true},
-		{name: "no models host", cfg: true, route: route, image: provider.ImageTokens},
-		{name: "no settings", host: true, route: route, image: provider.ImageTokens},
+		{name: "nil Knower host", cfg: true, route: route, image: provider.ImageTokens},
+		{name: "nil config", host: true, route: route, image: provider.ImageTokens},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -72,16 +69,16 @@ func TestAWireSizesItsRequestAtTheLearnedImagePrice(t *testing.T) {
 			}
 			known := Know(t.Context(), knower, cfg, c.route, c.model)
 			if known.Image != c.image {
-				t.Errorf("the request's model is priced %d tokens an image, not %d", known.Image, c.image)
+				t.Errorf("known.Image = %d, want %d", known.Image, c.image)
 			}
 			if got, want := known.Tokens(body), flat+2*(c.image-provider.ImageTokens); got != want {
-				t.Errorf("a body of two pictures came to %d tokens, not %d", got, want)
+				t.Errorf("known.Tokens(body) = %d, want %d", got, want)
 			}
 			host.mu.Lock()
 			asked := host.asked
 			host.mu.Unlock()
 			if (len(asked) > 0) != c.asks {
-				t.Errorf("the models host was asked the price for %v; asked: %v", asked, c.asks)
+				t.Errorf("asked ImageCost for %v; want asked=%v", asked, c.asks)
 			}
 		})
 	}

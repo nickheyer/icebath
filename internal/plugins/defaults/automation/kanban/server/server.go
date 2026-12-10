@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The boards as the screens reach them: their tasks, what a user does to them, and the words of /kanban
+// service implements the ConnectRPC KanbanService for the UI and /kanban commands.
 type service struct {
 	config     *config.Config
 	boards     *board.Boards
@@ -33,7 +33,7 @@ type service struct {
 	verbs      *Verbs
 }
 
-// Serves the board to the screens and gives back the verb layer for /kanban and the HTTP API
+// Register mounts KanbanService on the server registry and returns the Verbs handler for slash commands and HTTP API routes.
 func Register(registry *server.Registry, cfg *config.Config, boards *board.Boards, host *runner.Runner, dispatcher *dispatch.Dispatcher,
 	plans *triage.Triage) *Verbs {
 	verbs := &Verbs{config: cfg, boards: boards, host: host, dispatcher: dispatcher, plans: plans}
@@ -45,12 +45,12 @@ func (s *service) Mount(services *connect.Server) {
 	kanbanv1connect.RegisterKanbanServiceHandler(services, s)
 }
 
-// Closes the stores of the boards as the server stops
+// Close closes open board database stores during server shutdown.
 func (s *service) Close() error {
 	return s.boards.Close()
 }
 
-// Error of a change the board refused, as the screens show it: a refusal of the board as a sentence of its own
+// invalid converts board errors and refusals into Connect InvalidArgument errors.
 func invalid(err error) error {
 	if err == nil {
 		return nil
@@ -71,7 +71,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// Store of the board a request names, the board in use for none
+// store opens the requested board store, or the current board if slug is empty.
 func (s *service) store(slug string) (*board.Store, error) {
 	store, err := s.boards.Open(slug)
 	if err != nil {
@@ -80,7 +80,7 @@ func (s *service) store(slug string) (*board.Store, error) {
 	return store, nil
 }
 
-// The boards of this computer as the screens list them, archived ones too when asked, with what a change did
+// listed builds a BoardsResponse with task counts and active projects.
 func (s *service) listed(ctx context.Context, archived bool, message string) (*kanbanv1.BoardsResponse, error) {
 	boards, err := s.boards.List(archived)
 	if err != nil {
@@ -102,15 +102,14 @@ func (s *service) listed(ctx context.Context, archived bool, message string) (*k
 	return response, nil
 }
 
-// Projects not archived a board can be bound to and a new task linked to, as the screens offer them, of the projects as the request read
-// them. None where no projects are kept, or while they can't be read
+// offered returns active projects available for board or task binding, or nil if projects are unavailable or unreadable.
 func (s *service) offered(names *board.Names) []*kanbanv1.Project {
 	kept, keeps, err := names.Open()
 	if !keeps {
 		return nil
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("The projects could not be read for the Kanban screen, so its project list is empty")
+		log.Warn().Err(err).Msg("Failed to load projects for Kanban screen")
 		return nil
 	}
 	out := make([]*kanbanv1.Project, len(kept))
@@ -149,16 +148,16 @@ func (s *service) SaveBoard(ctx context.Context, request *kanbanv1.SaveBoardRequ
 		return nil, invalid(err)
 	}
 	var said []string
-	// A board brought back lets go of the project it was bound to when that was archived or deleted while the board was archived
+	// Unbind a restored board if its previous project was archived or deleted while the board was archived.
 	if before.Archived && before.Project != "" && saved.Project == "" && request.Project == nil {
-		said = append(said, fmt.Sprintf("Its project %s was archived or deleted while the board was archived, so the board now has "+
-			"no project.", s.boards.ProjectName(before.Project)))
+		said = append(said, fmt.Sprintf("Project %s was archived or deleted while the board was archived, so the project binding was cleared.",
+			s.boards.ProjectName(before.Project)))
 	}
 	if request.GetUse() {
 		if err := s.boards.Use(saved.Slug); err != nil {
 			return nil, invalid(err)
 		}
-		said = append(said, "It is the board in use now.")
+		said = append(said, "Switched to this board.")
 	}
 	return s.listed(ctx, false, strings.Join(said, " "))
 }
@@ -192,11 +191,10 @@ func (s *service) RemoveBoard(ctx context.Context, request *kanbanv1.RemoveBoard
 	if folder == "" {
 		return s.listed(ctx, false, "")
 	}
-	return s.listed(ctx, false, fmt.Sprintf("/kanban boards create %s brings it back.", slug))
+	return s.listed(ctx, false, fmt.Sprintf("Restore with /kanban boards create %s.", slug))
 }
 
-// The task as a row of the screens, whether an attempt holds it and its links counted as given, its project named as the request read the
-// projects
+// shown converts a board task and its link counts into a protobuf Row.
 func (s *service) shown(store *board.Store, names *board.Names, task board.Task, live bool, parents, children int) *kanbanv1.Row {
 	workspace := task.Workspace.Kind
 	if task.Workspace.Path != "" {
@@ -211,7 +209,7 @@ func (s *service) shown(store *board.Store, names *board.Names, task board.Task,
 		Until: stamp(task.Until), Project: names.Title(task.Project), Writable: task.Writable}
 }
 
-// The task as a row of the screens with its links as counted, whether an attempt holds it asked of its lock while it runs
+// row converts a Counted task into a protobuf Row, checking the lock file if the task is running.
 func (s *service) row(store *board.Store, names *board.Names, task board.Counted) *kanbanv1.Row {
 	return s.shown(store, names, task.Task, task.Status == board.Running && store.Alive(task.ID), task.Parents, task.Children)
 }
@@ -240,7 +238,7 @@ func (s *service) Tasks(ctx context.Context, request *kanbanv1.TasksRequest) (*k
 	for _, task := range tasks {
 		response.Tasks = append(response.Tasks, s.row(store, names, task))
 		counts[task.Status]++
-		// A ready task nobody was given waits as the default profile's would, which Presence tells of the empty profile
+		// Track assignees (including empty for default assignee) of ready tasks to explain why they wait.
 		if task.Status == board.Ready {
 			waiting[task.Assignee] = true
 		}
@@ -252,12 +250,12 @@ func (s *service) Tasks(ctx context.Context, request *kanbanv1.TasksRequest) (*k
 	for _, column := range columns {
 		response.Columns = append(response.Columns, &kanbanv1.Column{Key: column.Key, Label: column.Label, Count: int32(counts[column.Key])})
 	}
-	// Why ready tasks of each profile would wait rather than start, each reason once
+	// Collect deduplicated dispatcher wait reasons for ready tasks.
 	response.Waits = s.dispatcher.Presences(slices.Sorted(maps.Keys(waiting)))
 	return response, nil
 }
 
-// The task whole as the screens show it, with what a change did
+// whole loads a task with its relations, comments, runs, attachments, diagnostics, and valid moves.
 func (s *service) whole(ctx context.Context, store *board.Store, id, message string) (*kanbanv1.TaskResponse, error) {
 	task, err := store.Task(ctx, id)
 	if err != nil {
@@ -296,7 +294,7 @@ func (s *service) whole(ctx context.Context, store *board.Store, id, message str
 		}
 		response.Warnings = append(response.Warnings, warning)
 	}
-	// A task waits while a parent of it is open, so neither a promote nor a completion is offered then: the board refuses both
+	// Hide promote and complete moves while any parent task remains open.
 	open := slices.ContainsFunc(around.Parents, func(parent board.Counted) bool {
 		return parent.Status != board.Done && parent.Status != board.Archived
 	})
@@ -353,7 +351,7 @@ func (s *service) Save(ctx context.Context, request *kanbanv1.SaveRequest) (*kan
 	if err != nil {
 		return nil, invalid(err)
 	}
-	// The word none, or -, links the task to no project, the board's left out
+	// "none" or "-" explicitly unlinks the task from any board project.
 	project := strings.TrimSpace(request.GetProject())
 	unlinked := board.NoProject(project)
 	if unlinked {
@@ -365,7 +363,7 @@ func (s *service) Save(ctx context.Context, request *kanbanv1.SaveRequest) (*kan
 	if err != nil {
 		return nil, invalid(err)
 	}
-	// The screen says the task was added. What follows it and why it would wait are told after that
+	// Subscribe the originating session and surface any ready-state wait reason.
 	said := s.verbs.after(ctx, From{Profile: cfg.Profile(), Session: request.GetSession()}, store, created.Task)
 	return s.whole(ctx, store, created.Task.ID, strings.Join(said, "\n"))
 }
@@ -389,12 +387,12 @@ func (s *service) Move(ctx context.Context, request *kanbanv1.MoveRequest) (*kan
 		verbs[i] = move.Verb
 	}
 	if !slices.Contains(verbs, request.GetVerb()) {
-		return nil, invalid(fmt.Errorf("A task that is %s moves by %s, not by %s.", task.Status, strs.Or(verbs), request.GetVerb()))
+		return nil, invalid(fmt.Errorf("A %s task moves via %s, not %s.", task.Status, strs.Or(verbs), request.GetVerb()))
 	}
 	until := time.Time{}
 	if request.GetUntil() != nil {
 		if until = request.GetUntil().AsTime(); !until.After(time.Now()) {
-			return nil, invalid(errors.New("The wake time is in the past. Give a future time."))
+			return nil, invalid(errors.New("The wake time is in the past; specify a future time."))
 		}
 	}
 	said, err := s.verbs.move(ctx, From{Profile: cfg.Profile()}, store, task, request.GetVerb(), strings.TrimSpace(request.GetReason()),

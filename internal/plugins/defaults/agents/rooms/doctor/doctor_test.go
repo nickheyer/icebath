@@ -9,13 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// The words of the finding of a seat that still waits to be taken back
+// Expected warning strings for pending grant revocations
 const (
-	owedText = "Seats this icebath gave members of other icebaths still wait to be taken back"
-	owedFix  = "Keep icebath running. Each one is sent again until its member's icebath takes it or its grant runs out."
+	owedText = "Remote room member grant revocations are still pending"
+	owedFix  = "Keep icebath running. Each revocation retries until the member's icebath accepts it or the grant expires."
 )
 
-// revokeChecks returns the checks of the rooms over a rooms file kept in a folder of the test, with the settings it is kept under
+// Creates room doctor checks backed by a temporary rooms store.
 func revokeChecks(t *testing.T) (checks, *config.Config) {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -25,30 +25,29 @@ func revokeChecks(t *testing.T) (checks, *config.Config) {
 	return checks{store: store}, cfg
 }
 
-// revokesFound runs the check of the seats to take back and fails the test when the check itself fails
+// Runs the revocations check and fails the test on unexpected errors.
 func revokesFound(t *testing.T, c checks, cfg *config.Config, what string) []doctor.Finding {
 	t.Helper()
 	found, err := c.revokes(t.Context(), cfg)
 	if err != nil {
-		t.Fatalf("checking the seats to take back %s: %v", what, err)
+		t.Fatalf("checking pending revocations %s: %v", what, err)
 	}
 	return found
 }
 
-// owedFound checks that the findings are the one warning of seats that still wait to be taken back
+// Asserts that found contains the single expected pending-revocation warning.
 func owedFound(t *testing.T, found []doctor.Finding, what string) {
 	t.Helper()
 	if len(found) != 1 {
-		t.Fatalf("the seats to take back %s: expected one finding, got %+v", what, found)
+		t.Fatalf("pending revocations %s: expected 1 finding, got %+v", what, found)
 	}
 	got := found[0]
 	if got.Status != doctor.Warn || got.Key != "owed" || got.Text != owedText || got.Fix != owedFix || got.Repair != nil {
-		t.Errorf("the seats to take back %s: expected the warning under the key owed, got %+v", what, got)
+		t.Errorf("pending revocations %s: expected warning under key owed, got %+v", what, got)
 	}
 }
 
-// The check of the seats to take back is one of the rooms checks of the network, after the seats in rooms on other icebaths, and reads
-// this computer only
+// Verifies that rooms.revokes is registered in the network area right after rooms.seats with local reachability.
 func TestRevokesCheckIsListed(t *testing.T) {
 	c, cfg := revokeChecks(t)
 	listed := c.Checks(cfg)
@@ -56,51 +55,50 @@ func TestRevokesCheckIsListed(t *testing.T) {
 		if check.Name != "rooms.revokes" {
 			continue
 		}
-		if check.Title != "Seats to take back" || check.Area != doctor.AreaNetwork || check.Order != 73 || check.Reach != doctor.Local ||
+		if check.Title != "Pending grant revocations" || check.Area != doctor.AreaNetwork || check.Order != 73 || check.Reach != doctor.Local ||
 			check.Run == nil {
-			t.Errorf("the check of the seats to take back: expected it titled, in the network area at 73 and local, got %+v", check)
+			t.Errorf("rooms.revokes metadata mismatch: got %+v", check)
 		}
 		if i == 0 || listed[i-1].Name != "rooms.seats" || listed[i-1].Order >= check.Order {
-			t.Errorf("the check of the seats to take back: expected it right after rooms.seats, got the checks %+v", listed)
+			t.Errorf("rooms.revokes should immediately follow rooms.seats, got %+v", listed)
 		}
 		return
 	}
-	t.Fatalf("the rooms checks: expected rooms.revokes among them, got %+v", listed)
+	t.Fatalf("expected rooms.revokes in checks, got %+v", listed)
 }
 
-// A grant revoke this icebath owes the icebath of a member warns that seats still wait to be taken back, under the key owed, and so does
-// one held for a room until it is disbanded. None finds nothing, before any was owed and once each was sent
+// Verifies that revokes warns when owed or retained revocations exist and clears once they are resolved.
 func TestOwedRevokesWarn(t *testing.T) {
 	ctx := t.Context()
 	c, cfg := revokeChecks(t)
 	if found := revokesFound(t, c, cfg, "with nothing owed"); len(found) != 0 {
-		t.Fatalf("the seats to take back with nothing owed: expected nothing found, got %+v", found)
+		t.Fatalf("pending revocations with nothing owed: expected empty, got %+v", found)
 	}
 	address := "https://far.example/p/bob"
 	later := time.Now().Add(time.Hour)
 	if err := c.store.OweRevoke(ctx, "gone-room", "bob", address, "owed-grant", later); err != nil {
-		t.Fatalf("owing the revoke of a grant: %v", err)
+		t.Fatalf("recording owed revoke: %v", err)
 	}
-	owedFound(t, revokesFound(t, c, cfg, "with a revoke owed"), "with a revoke owed")
+	owedFound(t, revokesFound(t, c, cfg, "with an owed revoke"), "with an owed revoke")
 	if err := c.store.SettleRevoke(ctx, "gone-room", "bob", room.GrantDigest("owed-grant"), time.Time{}); err != nil {
-		t.Fatalf("forgetting the revoke that landed: %v", err)
+		t.Fatalf("settling owed revoke: %v", err)
 	}
-	if found := revokesFound(t, c, cfg, "once the owed revoke landed"); len(found) != 0 {
-		t.Fatalf("the seats to take back once the owed revoke landed: expected nothing found, got %+v", found)
+	if found := revokesFound(t, c, cfg, "after settling owed revoke"); len(found) != 0 {
+		t.Fatalf("pending revocations after settling owed revoke: expected empty, got %+v", found)
 	}
 	bob := room.Member{ID: "bob", Handle: "bob", Peer: &room.Peer{Installation: "install:far", Profile: "bob", URL: address}}
 	made, _, err := c.store.Create(ctx, room.Spec{ID: "near", Name: "Near", Members: []room.Member{bob}})
 	if err != nil {
-		t.Fatalf("making the room: %v", err)
+		t.Fatalf("creating room: %v", err)
 	}
 	if err := c.store.HoldRevoke(ctx, made.ID, "bob", address, "held-grant", later); err != nil {
-		t.Fatalf("holding the revoke of a replaced grant: %v", err)
+		t.Fatalf("recording retained revoke: %v", err)
 	}
-	owedFound(t, revokesFound(t, c, cfg, "with a revoke held for a live room"), "with a revoke held for a live room")
+	owedFound(t, revokesFound(t, c, cfg, "with a retained revoke for a live room"), "with a retained revoke for a live room")
 	if err := c.store.SettleRevoke(ctx, made.ID, "bob", room.GrantDigest("held-grant"), time.Time{}); err != nil {
-		t.Fatalf("forgetting the held revoke that landed: %v", err)
+		t.Fatalf("clearing retained revoke: %v", err)
 	}
-	if found := revokesFound(t, c, cfg, "once the held revoke landed"); len(found) != 0 {
-		t.Fatalf("the seats to take back once the held revoke landed: expected nothing found, got %+v", found)
+	if found := revokesFound(t, c, cfg, "after clearing retained revoke"); len(found) != 0 {
+		t.Fatalf("pending revocations after clearing retained revoke: expected empty, got %+v", found)
 	}
 }

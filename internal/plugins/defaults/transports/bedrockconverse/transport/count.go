@@ -12,14 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Fields of a Converse request the CountTokens operation reads
+// countFields lists the Converse fields accepted by CountTokens.
 var countFields = []string{"messages", "system", "toolConfig", "additionalModelRequestFields"}
 
-// Longest a count is waited for
+// countTimeout bounds token counting requests.
 const countTimeout = 20 * time.Second
 
-// The tokens of a request as Bedrock counts them, with its CountTokens operation of the model the request is served by: the messages,
-// system prompt and tools the Converse request would send. A model Bedrock counts none for answers ErrNoCount
+// Count queries Bedrock's CountTokens endpoint for input token counts, returning provider.ErrNoCount when unsupported.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
 	p, err := c.prepare(ctx, request, nil)
 	if err != nil {
@@ -53,7 +52,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	case response.StatusCode == http.StatusNotFound:
 		return 0, provider.ErrNoCount
 	case response.StatusCode == http.StatusBadRequest:
-		// Bedrock refuses with a validation error a model it counts no tokens for
+		// Bedrock returns ValidationException (400) for models without CountTokens support.
 		return 0, provider.ErrNoCount
 	case response.StatusCode < 200 || response.StatusCode >= 300:
 		return 0, refusal(p, response, data)
@@ -62,7 +61,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		InputTokens *int `json:"inputTokens"`
 	}
 	if err := json.Unmarshal(data, &answer); err != nil || answer.InputTokens == nil {
-		return 0, errors.New("Bedrock's count of the request did not say a number of tokens.")
+		return 0, errors.New("Bedrock count-tokens response is missing inputTokens.")
 	}
 	return *answer.InputTokens, nil
 }

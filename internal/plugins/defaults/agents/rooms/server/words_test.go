@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// testMessages counts the messages at the text size limit in each room log below, more than one log read takes within its byte budget
+// testMessages is the count of max-length messages used to exceed the log read byte budget.
 const testMessages = 40
 
-// testVerbs returns the rooms verbs over a store under a settings folder that the test owns, closed when the test ends
+// testVerbs creates a Verbs instance backed by a temporary store.
 func testVerbs(t *testing.T) *Verbs {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -23,7 +23,7 @@ func testVerbs(t *testing.T) *Verbs {
 	return &Verbs{config: cfg, store: store}
 }
 
-// testFine stops the test on an unexpected error
+// testFine fails the test if err is non-nil.
 func testFine(t *testing.T, what string, err error) {
 	t.Helper()
 	if err != nil {
@@ -31,49 +31,46 @@ func testFine(t *testing.T, what string, err error) {
 	}
 }
 
-// testSeats returns hermes and the helper Helen, who sit in the room first, and the reviewer Rita, who takes the seat that the helper
-// leaves
+// testSeats returns the initial members (hermes, Helen) and the replacement reviewer (Rita).
 func testSeats() (room.Member, room.Member, room.Member) {
 	return room.Member{ID: "default", Profile: "default", Handle: "hermes"},
 		room.Member{ID: "helper", Profile: "helper", Handle: "helpy", Name: "Helen"},
 		room.Member{ID: "reviewer", Profile: "reviewer", Handle: "reviewer", Name: "Rita"}
 }
 
-// testCutRead runs /rooms log on the room with a count that passes the byte budget for one read. The read must stop short of the
-// roster edit at the log end. The room creation must then name hermes and Helen, the members that the room seated when the read ends
+// testCutRead runs /rooms log with a count exceeding the byte budget and verifies that historical member names use the roster active at the truncation point.
 func testCutRead(t *testing.T, v *Verbs, id string) {
 	t.Helper()
 	said, ok, err := v.Run(t.Context(), From{}, "log "+id+" 100")
 	testFine(t, "reading the room log", err)
 	if !ok {
-		t.Fatalf("reading the room log: expected the words understood, got %q", said)
+		t.Fatalf("reading room log: expected ok=true, got %q", said)
 	}
-	if !strings.Contains(said, "The events after #") || !strings.Contains(said, "did not fit in one read") {
-		t.Fatalf("reading the room log: expected a read that the byte budget cut short, got %d bytes without the note", len(said))
+	if !strings.Contains(said, "Events after #") || !strings.Contains(said, "did not fit in one response") {
+		t.Fatalf("reading room log: expected truncated output, got %d bytes without notice", len(said))
 	}
-	if !strings.Contains(said, "  The room was made as Release, seating hermes and Helen.\n") {
-		t.Errorf("reading the room log: expected the room made with hermes and Helen, got the first lines %q", firstLines(said))
+	if !strings.Contains(said, "  Created room Release with members hermes and Helen.\n") {
+		t.Errorf("reading room log: expected creation with hermes and Helen, got %q", firstLines(said))
 	}
-	if strings.Contains(said, "seating hermes and helper") || strings.Contains(said, "Rita") {
-		t.Errorf("reading the room log: expected every name from the roster before the edit, got the first lines %q", firstLines(said))
+	if strings.Contains(said, "with members hermes and helper") || strings.Contains(said, "Rita") {
+		t.Errorf("reading room log: expected historical names before roster edit, got %q", firstLines(said))
 	}
 }
 
-// firstLines returns the first two lines in a log answer, which carry the header and the room creation
+// firstLines returns the first two lines of a log response.
 func firstLines(said string) string {
 	lines := strings.SplitN(said, "\n", 3)
 	return strings.Join(lines[:min(len(lines), 2)], "\n")
 }
 
-// When the byte budget cuts a hosted room read short, the log calls each member by the roster that the room seated at the last event
-// in the read, so a roster edit after the read never renames the members in it
+// TestLoggedCutHostedRoom verifies that truncated log reads for hosted rooms resolve member names using the roster active at the truncation point.
 func TestLoggedCutHostedRoom(t *testing.T) {
 	v := testVerbs(t)
 	ctx := t.Context()
 	hermes, helper, reviewer := testSeats()
-	// The room is made as the verbs make it, owned by the user this icebath runs as, so /rooms reads it
+	// Create the room owned by the current OS user so /rooms can read it.
 	subject, rule, err := v.actor()
-	testFine(t, "naming the owner of this computer", err)
+	testFine(t, "resolving local owner", err)
 	made, _, err := v.store.Create(ctx, room.Spec{ID: "team", Name: "Release", Members: []room.Member{hermes, helper},
 		Owner: &room.OwnerClaim{Epoch: 1, Actor: subject, Rule: rule}})
 	testFine(t, "making the room", err)
@@ -91,8 +88,7 @@ func TestLoggedCutHostedRoom(t *testing.T) {
 	testCutRead(t, v, "team")
 }
 
-// When the byte budget cuts a room copy read short, the roster edit after the read is found among the copy events, so the log calls
-// each member in the copy the same way
+// TestLoggedCutRoomCopy verifies that truncated log reads for room replicas resolve member names using the roster active at the truncation point.
 func TestLoggedCutRoomCopy(t *testing.T) {
 	v := testVerbs(t)
 	hermes, helper, reviewer := testSeats()
@@ -114,6 +110,6 @@ func TestLoggedCutRoomCopy(t *testing.T) {
 	}
 	_, err := v.store.Ingest(t.Context(), room.Pushed{Room: "copy", Name: "Release", Members: []room.Member{hermes, reviewer},
 		Authority: "install:home", Epoch: 1, Latest: int64(len(events)), Events: events, Home: "home", Label: "Home", Profile: "default"})
-	testFine(t, "keeping the room copy", err)
+	testFine(t, "ingesting room replica", err)
 	testCutRead(t, v, "copy")
 }

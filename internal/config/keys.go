@@ -15,76 +15,68 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a key answers to the names the settings hold, one rule for every scope: a config.yaml, the administrator's, Remote Config and what one
-// session sets. A key is split on its dots and each part answers to the name spelled exactly as it is. A key icebath declares, a section, a
-// setting or a field of an entry, is matched in any case when no name is spelled exactly so, and is written as it is declared. So is the
-// name of a thing that has sections of its own, such as a provider or a server, whose names a lower case rule makes. The name of an entry
-// of a table and every name inside a group of values answer only to the name spelled exactly, unless the table says that its names ignore
-// case, as HTTP headers do. Anything else that nothing declares answers in any case and keeps the spelling it has.
+// Key matching rules shared across all config scopes (config.yaml, managed overrides, Remote Config, and session layers).
+// Keys split on unescaped dots. Declared keys (sections, settings, entry fields, and dynamic-parent prefixes) match case-insensitively
+// with fallback and normalize to declared casing. Table entry names and group field names require exact case unless IgnoreCase is set.
+// Undeclared keys match case-insensitively while preserving existing casing.
 //
-// A name may hold dots, as a model or a chat room often does. A dot written \. in a key is a dot of the name its part is, and a backslash
-// before anything else stays as it is. Where the settings hold a name with dots and the key spells it with plain dots, the longest run of
-// the key's parts that the settings hold as one name is that name, so a name with dots that is there already is found however the key is
-// typed, and only a new one needs \. to be made. A part of a key that goes into a list is the number of one of its items, from 0
+// Literal dots inside key segments are escaped as "\.", and trailing backslashes stay literal. When an unescaped dotted segment matches an
+// existing key containing dots, the longest matching dotted prefix is fused automatically. Sequence indices are 0-based integers.
 
-// How one part of a key answers to the names held
+// match specifies case-sensitivity and normalization behavior for a key segment.
 type match uint8
 
 const (
-	// Only to the name spelled exactly as the part: a name a user gives
+	// exact requires exact string equality (used for user-defined entry names).
 	exact match = iota
-	// To the name spelled exactly, otherwise to the first in order that matches in any case, which keeps its spelling: a name nothing
-	// declares
+	// loose matches case-insensitively while preserving the stored casing.
 	loose
-	// As loose, but written as the part spells it: a key icebath declares, or the name of an entry of a table whose names ignore case
+	// spelled matches case-insensitively and normalizes to the declared spelling.
 	spelled
 )
 
-// What a part of a key is besides its name and how it answers to names
+// mark stores extra matching and pruning flags for a key segment.
 type mark uint8
 
 const (
-	// The settings may hold the part together with the parts after it as one name with dots: a name a person typed with plain dots, not
-	// one icebath declares, not one written with \. and not one given whole
+	// joins allows consecutive segments to fuse into a single key containing dots.
 	joins mark = 1 << iota
-	// The mapping the part names stays when a removal below it leaves it holding nothing, as it reads otherwise than nothing there does: an
-	// entry of a table, which is there with no field of its own, and the value of a table setting or field that keepsEmpty says so of
+	// stays prevents removal of an empty mapping at this segment when emptiness changes semantics.
 	stays
 )
 
-// Key as the settings keep it: its parts, and how each answers to the names held
+// keyPath represents a parsed config key path with per-segment matching and pruning rules.
 type keyPath struct {
 	parts []string
 	match []match
-	// What each part is besides, none for the parts a path was made with otherwise
+	// Per-segment mark flags (padded with 0 for segments added without marks).
 	marks []mark
-	// Table setting the parts from from on are a path inside, and whether its entries are open as Setting.inside takes it: what says again
-	// how those parts answer once the settings hold some of them as one name. nil for a key inside no table setting
+	// Enclosing table setting starting at segment index `from`, used to recompute inner matching after fusing dotted entry names.
 	table *Setting
 	from  int
 	open  bool
 }
 
-// Key as a person types it: the parts joined by dots, each dot of a part written \.
+// String formats keyPath in user syntax with literal segment dots escaped as "\.".
 func (p keyPath) String() string {
 	return joinKey(p.parts)
 }
 
-// Adds a part taken whole, a name the settings hold as it is and never together with the parts beside it
+// add appends a literal non-joinable segment with match mode how.
 func (p *keyPath) add(part string, how match) {
 	p.push(part, how, 0)
 }
 
-// Adds a part with what it is besides
+// push appends a segment with explicit match mode and mark flags.
 func (p *keyPath) push(part string, how match, marks mark) {
-	// The parts the path was made with otherwise are nothing besides
+	// Pad earlier unflagged segments with zero marks.
 	for len(p.marks) < len(p.parts) {
 		p.marks = append(p.marks, 0)
 	}
 	p.parts, p.match, p.marks = append(p.parts, part), append(p.match, how), append(p.marks, marks)
 }
 
-// Adds the parts of a path inside a table setting, with what the table declares of them
+// extend appends inner table-relative segments while preserving table context.
 func (p *keyPath) extend(inner keyPath) {
 	from := len(p.parts)
 	for i, part := range inner.parts {
@@ -95,14 +87,14 @@ func (p *keyPath) extend(inner keyPath) {
 	}
 }
 
-// Copy of the path whose parts can be changed without changing the path
+// clone returns a deep copy of p's slices.
 func (p keyPath) clone() keyPath {
 	out := p
 	out.parts, out.match, out.marks = slices.Clone(p.parts), slices.Clone(p.match), slices.Clone(p.marks)
 	return out
 }
 
-// What the part at i is besides
+// marked returns the mark flags for segment i, or 0 if out of range.
 func (p keyPath) marked(i int) mark {
 	if i < 0 || i >= len(p.marks) {
 		return 0
@@ -110,19 +102,18 @@ func (p keyPath) marked(i int) mark {
 	return p.marks[i]
 }
 
-// Whether the settings may hold the part at i together with the parts after it as one name
+// joinable reports whether segment i may combine with subsequent segments into a dotted key.
 func (p keyPath) joinable(i int) bool {
 	return p.marked(i)&joins != 0
 }
 
-// Whether a table setting's value reads otherwise once taken out than as a table of nothing: it may be null, or its default holds entries.
-// A removal of its last entry keeps it
+// keepsEmpty reports whether an empty map for this table setting differs semantically from being absent (nullable or non-empty default).
 func (s Setting) keepsEmpty() bool {
 	held, _ := s.Default.(map[string]any)
 	return s.Nullable || len(held) > 0
 }
 
-// How many parts from i on the settings may hold as one name: those that may join, one after another. One for a part that joins none
+// run returns the maximum number of consecutive joinable segments starting at i (at least 1).
 func (p keyPath) run(i int) int {
 	n := 0
 	for i+n < len(p.parts) && p.joinable(i+n) {
@@ -131,9 +122,7 @@ func (p keyPath) run(i int) int {
 	return max(n, 1)
 }
 
-// Name that the parts from i on answer to among the names find looks in, and how many parts it takes: the longest run of two or more parts
-// that may join, joined by dots, when a name is held so, otherwise the part alone. Each answers as the first part of it does. false when
-// none answers
+// answer resolves segments starting at i via find, preferring the longest matching joinable dotted prefix over the single segment.
 func (p keyPath) answer(i int, find func(name string, how match) (string, bool)) (string, int, bool) {
 	for n := p.run(i); n > 1; n-- {
 		if name, ok := find(strings.Join(p.parts[i:i+n], "."), p.match[i]); ok {
@@ -144,13 +133,12 @@ func (p keyPath) answer(i int, find func(name string, how match) (string, bool))
 	return name, 1, ok
 }
 
-// Path with the n parts from i on taken as one name. Inside a table setting, the parts after the table's key answer as the table declares
-// them with that name in place, so a field of an entry named with dots is the field it is
+// merged returns a copy of p with n segments starting at i fused into one dotted segment, recomputing table field rules if applicable.
 func (p keyPath) merged(i, n int) keyPath {
 	out := keyPath{table: p.table, from: p.from, open: p.open}
 	out.parts = slices.Concat(p.parts[:i], []string{strings.Join(p.parts[i:i+n], ".")}, p.parts[i+n:])
 	out.match = slices.Concat(p.match[:i], p.match[i:i+1], p.match[i+n:])
-	// The name stays as the first of its parts did, and joins nothing more
+	// Clear joins on the fused segment to prevent re-merging.
 	out.marks = make([]mark, len(out.parts))
 	for k := range out.marks {
 		switch {
@@ -165,7 +153,7 @@ func (p keyPath) merged(i, n int) keyPath {
 	if p.table == nil || i < p.from {
 		return out
 	}
-	// A part that ends in a backslash reads back as one with the part after it, and keeps what it was declared as
+	// Recompute inner table rules because trailing segments shift relative to the fused entry name.
 	if again := p.table.inside(joinKey(out.parts[p.from:]), p.open); len(again.parts) == len(out.parts)-p.from {
 		copy(out.parts[p.from:], again.parts)
 		copy(out.match[p.from:], again.match)
@@ -174,8 +162,7 @@ func (p keyPath) merged(i, n int) keyPath {
 	return out
 }
 
-// Whether a lock of names covers the path: its names start the path, each answering to one part as the part answers to names, or to a
-// run of parts that may join, joined by dots
+// coveredBy reports whether lock prefixes p, supporting fused dotted segments.
 func (p keyPath) coveredBy(lock []string) bool {
 	i := 0
 	for _, name := range lock {
@@ -194,7 +181,7 @@ func (p keyPath) coveredBy(lock []string) bool {
 	return true
 }
 
-// Path of a key icebath registered, every part written as the key spells it
+// registered builds a spelled keyPath for a declared key.
 func registered(key string) keyPath {
 	var path keyPath
 	for _, part := range splitKey(key) {
@@ -203,8 +190,7 @@ func registered(key string) keyPath {
 	return path
 }
 
-// Parts of a key as a person types it: split at each dot, a dot written \. kept in its part as a dot of the name, a backslash before
-// anything else kept as it is
+// splitKey splits key on unescaped dots, unescaping "\." into "." while preserving other backslashes.
 func splitKey(key string) []string {
 	if !strings.Contains(key, `\`) {
 		return strings.Split(key, ".")
@@ -226,8 +212,7 @@ func splitKey(key string) []string {
 	return append(parts, part.String())
 }
 
-// First part of a key as a person types it, its dots as the name holds them, and the rest of the key as it is written. false for a key of
-// one part
+// cutKey splits key at the first unescaped dot, unescaping "\." in the head segment. Returns ok=false if single-segment.
 func cutKey(key string) (string, string, bool) {
 	for i := 0; i < len(key); i++ {
 		switch {
@@ -240,7 +225,7 @@ func cutKey(key string) (string, string, bool) {
 	return strings.ReplaceAll(key, `\.`, "."), "", false
 }
 
-// Key of the parts as a person types it, each dot of a part written \. so that splitKey gives the parts back
+// joinKey formats parts into a dot-separated key string with literal dots escaped as "\.".
 func joinKey(parts []string) string {
 	if !slices.ContainsFunc(parts, func(part string) bool { return strings.Contains(part, ".") }) {
 		return strings.Join(parts, ".")
@@ -252,33 +237,32 @@ func joinKey(parts []string) string {
 	return strings.Join(out, ".")
 }
 
-// Name as one part of a key a person types: each dot of it written \.
+// escaped escapes dots in name as "\." for use in dotted key strings.
 func escaped(name string) string {
 	return strings.ReplaceAll(name, ".", `\.`)
 }
 
-// Parts of a key as a person types it, in order: split at each dot, a dot written \. kept in its part as a dot of the name it is
+// Parts splits a dotted key path into segments, unescaping "\." into literal dots.
 func Parts(key string) []string {
 	return splitKey(key)
 }
 
-// Name as one part of a key a person types, so that a name with dots, such as a model's, is not taken for several: each dot written \.
+// Escape escapes literal dots in name as "\." so it stays a single segment in a key path.
 func Escape(name string) string {
 	return escaped(name)
 }
 
-// Whether two spellings name the same thing as the part answers to names
+// same compares a and b according to match mode how.
 func same(a, b string, how match) bool {
 	return a == b || how != exact && strings.EqualFold(a, b)
 }
 
-// Whether the key sits below the prefix, the prefix matched as the part answers to names
+// below reports whether key lies under prefix according to match mode how.
 func below(key, prefix string, how match) bool {
 	return len(key) > len(prefix) && key[len(prefix)] == '.' && same(key[:len(prefix)], prefix, how)
 }
 
-// Name of the names held that the part answers to: the one spelled exactly as it is, otherwise, unless it answers only so, the first in
-// order that matches it in any case. false when none does
+// pick selects the matching entry from names (preferring exact matches, then case-insensitive lexicographically first when allowed).
 func pick(names []string, part string, how match) (string, bool) {
 	if slices.Contains(names, part) {
 		return part, true
@@ -295,7 +279,7 @@ func pick(names []string, part string, how match) (string, bool) {
 	return found, ok
 }
 
-// Name of the mapping that the part answers to, false when none does
+// pickIn returns the matching map key in m according to match mode how.
 func pickIn(m map[string]any, part string, how match) (string, bool) {
 	if _, ok := m[part]; ok || how == exact {
 		return part, ok
@@ -303,10 +287,8 @@ func pickIn(m map[string]any, part string, how match) (string, bool) {
 	return pick(slices.Collect(maps.Keys(m)), part, how)
 }
 
-// Walks the path through a tree of settings: in a mapping a run of parts it holds as one name with dots is that name, in a list a part is
-// the number of an item from 0. The path as the tree takes it, each such run one part, and the value at its end, false when the tree holds
-// nothing there, with the node the walk stopped at in its place. Each name the walk went through as the tree holds it is added to names,
-// an item of a list by its number, unless names is nil
+// walkTree traverses path through tree, fusing dotted keys, indexing lists by 0-based integers, and optionally appending visited names.
+// Returns the resolved path, the final node (or last reached node if missing), and whether the full path existed.
 func walkTree(tree any, path keyPath, names *[]string) (keyPath, any, bool) {
 	node := tree
 	for i := 0; i < len(path.parts); i++ {
@@ -340,14 +322,13 @@ func walkTree(tree any, path keyPath, names *[]string) (keyPath, any, bool) {
 	return path, node, true
 }
 
-// Where a path goes in a tree of settings, as walkTree walks it
+// reached holds the result of traversing a keyPath through a settings tree.
 type reached struct {
-	// Path as the tree takes it, each run of parts it holds as one name with dots one part
+	// Resolved path with any fused dotted keys collapsed into single segments.
 	path keyPath
-	// Names the path went through as the tree holds them, an item of a list by its number, as far as the tree holds the path
+	// Matched key names (or stringified indices) traversed so far.
 	names []string
-	// Value at the end of the path, or the node the walk stopped at when the tree holds nothing there: a mapping that holds no name the
-	// next part answers to, a list that has no item it names, or a value that is neither
+	// Terminal value if found, or the node where traversal stopped.
 	node  any
 	found bool
 }
@@ -358,7 +339,7 @@ func walked(tree any, path keyPath) reached {
 	return r
 }
 
-// Value under the path in a tree of settings, false when it holds nothing there
+// lookup retrieves the value at path in tree, returning false if absent.
 func lookup(tree map[string]any, path keyPath) (any, bool) {
 	if tree == nil {
 		return nil, false
@@ -370,15 +351,13 @@ func lookup(tree map[string]any, path keyPath) (any, bool) {
 	return value, true
 }
 
-// Path as the tree takes it: each run of parts the tree holds as one name with dots taken as one part, the parts after it inside a table
-// setting answering as the table declares them then. What a write reads where it is to go
+// joined returns path with any existing dotted map keys fused into single segments.
 func joined(tree map[string]any, path keyPath) keyPath {
 	path, _, _ = walkTree(tree, path, nil)
 	return path
 }
 
-// Path as the tree takes it, as joined gives it, with each part that keeps the spelling held spelled as the tree holds it, as far as the
-// tree holds the path
+// resolve returns path with fused dotted keys and loose-matched segments resolved to the tree's stored key spellings.
 func resolve(tree map[string]any, path keyPath) keyPath {
 	r := walked(tree, path)
 	out := r.path.clone()
@@ -390,8 +369,7 @@ func resolve(tree map[string]any, path keyPath) keyPath {
 	return out
 }
 
-// Number of the item of a list a part names: decimal digits, from 0. false for a part that is not one. A number too long to read names
-// an item past the end of any list
+// numbered parses a non-negative base-10 sequence index, clamping integer overflow to math.MaxInt.
 func numbered(part string) (int, bool) {
 	if part == "" || strings.ContainsFunc(part, func(r rune) bool { return r < '0' || r > '9' }) {
 		return 0, false
@@ -403,22 +381,20 @@ func numbered(part string) (int, bool) {
 	return at, true
 }
 
-// Place of the item that the part at i names in a list of count items, refused when the part is no number of an item or the list has
-// no such item
+// item validates and returns the 0-based list index at segment i for a sequence of length count.
 func (p keyPath) item(count, i int) (int, error) {
 	at, ok := numbered(p.parts[i])
 	switch {
 	case !ok:
-		return 0, fmt.Errorf("%s holds a list there, so %s can't be written into it. Give the number of an item, from 0.",
+		return 0, fmt.Errorf("%s is a list, so %s cannot be written there. Use a 0-based item index.",
 			joinKey(p.parts[:i]), p.String())
 	case at >= count:
-		return 0, fmt.Errorf("%s has %s, so there is no item %s.", joinKey(p.parts[:i]), strs.Count(count, "item"), p.parts[i])
+		return 0, fmt.Errorf("%s has %s, so item %s is out of range.", joinKey(p.parts[:i]), strs.Count(count, "item"), p.parts[i])
 	}
 	return at, nil
 }
 
-// Name held beside a part that making the part would shadow: one that starts with the part and a dot, the part matched as it answers to
-// names, which a read of the key would find in place of what is made. Empty for none
+// shadowed returns an existing dotted key starting with part + "." that would shadow a newly created nested map for part, or "".
 func shadowed(names []string, part string, how match) string {
 	for _, name := range names {
 		if below(name, part, how) {
@@ -428,15 +404,15 @@ func shadowed(names []string, part string, how match) string {
 	return ""
 }
 
-// A write that would make a name beside one that holds it with a dot, which no read of the key would ever find
+// PhantomError indicates a write would create a nested map shadowed by an existing dotted key.
 type PhantomError struct{ Key, Part, Held string }
 
 func (e *PhantomError) Error() string {
-	return fmt.Sprintf(`%s can't be written, because it would make %s beside %s, a name with a dot, and no read of the key would find it. `+
-		`To write a name that has a dot, put a backslash before each of its dots, as in %s.`, e.Key, e.Part, e.Held, escaped(e.Held))
+	return fmt.Sprintf(`Cannot write %s because it would create %s next to %s (a dotted key), which key lookups would shadow. `+
+		`Escape dots in key names with a backslash, such as %s.`, e.Key, e.Part, e.Held, escaped(e.Held))
 }
 
-// Copy of a value of tables and lists that can be changed without changing the value
+// copied returns a deep copy of nested maps and slices.
 func copied(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
@@ -455,7 +431,7 @@ func copied(value any) any {
 	return value
 }
 
-// Value of a YAML document with every mapping keyed by text, as settings are read
+// plain recursively converts map[any]any YAML maps into string-keyed map[string]any maps.
 func plain(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
@@ -478,57 +454,52 @@ func plain(value any) any {
 	return value
 }
 
-// Why a name a user types for a new thing, such as an entry of a table, can't be one part of a key, nil when it can. A name with a dot is
-// refused, as a key typed with plain dots takes it for several names; where a key is typed, such a name is written with \. for each dot
+// KeyName validates a user-entered entry or group key segment, rejecting empty names and unescaped dots.
 func KeyName(name string) error {
 	switch {
 	case strings.TrimSpace(name) == "":
-		return errors.New("Type a name.")
+		return errors.New("Enter a name.")
 	case strings.Contains(name, "."):
-		return errors.New(`A name can't hold a dot. Use a dash or an underscore instead. In a key you type, write \. for a dot that is part of a name.`)
+		return errors.New(`Names cannot contain dots. Use a dash or underscore instead, or escape literal dots with \. in key paths.`)
 	}
 	return nil
 }
 
-// Why a key can't be written, nil when it can: a part of it is empty
+// writableKey validates that path does not contain empty segments.
 func writableKey(path keyPath) error {
 	if len(path.parts) == 0 || slices.Contains(path.parts, "") {
-		return fmt.Errorf("%q is not a valid setting key. Check for a leading or trailing dot, or two dots in a row.", path.String())
+		return fmt.Errorf("%q is not a valid setting key. Check for a leading dot, trailing dot, or consecutive dots.", path.String())
 	}
 	return nil
 }
 
-// Sections one lookup goes through: the fixed ones first, then those that come and go, made once and only when the fixed ones leave a key
-// unfound. While sections that come and go are made, only the fixed ones, since making them reads keys
+// finder resolves sections and settings across fixed and lazy dynamic registrants.
 type finder struct {
 	values      *Config
 	registrants []Registrant
-	// Fixed sections in the order they were registered, indexed by their keys
+	// Fixed sections in registration order with key index.
 	fixed     *index
 	fixedOnly bool
 	moving    []Section
 	made      bool
-	// Sections each registrant made, by its place among the registrants, none for a fixed one
+	// Dynamic sections generated per registrant (nil for fixed registrants).
 	madeBy [][]Section
-	// built tracks registrants whose Sections were already computed for single-key lookups on this finder.
+	// built tracks registrants with Sections already computed for single-key lookups on this finder.
 	built []bool
-	// Sections that come and go indexed by their keys, for a reading once they are made
+	// Indexed dynamic sections for snapshot lookups once initialized.
 	movingIndex *index
-	// What a reading keeps: each section it found as the profile of the values reads it, for the whole reading, and what it read of the
-	// settings, until a write drops it. nil for a lookup of no reading
+	// Snapshot section and store caches shared across a read batch, or nil for uncached lookups.
 	of, stood *keeps
-	// Where a reading made while sections are made keeps those that come and go, once the first of its lookups that needs them has made
-	// them, for its other lookups
+	// Coordinates lazy publication of dynamic sections back to the initiating batch lookup.
 	later *handed
 }
 
-// Sections that come and go as they were made for a reading, nil until every one of them is made: what the settings handed to their makers
-// find keys in, and what the lookups of a reading made while sections are made go through once one of them made them
+// Atomically publishes initialized dynamic sections to lookups created during section construction.
 type handed struct {
 	look atomic.Pointer[finder]
 }
 
-// Finder of the sections made, nil before they all are and for no sections
+// made returns the published finder snapshot, or nil if initialization has not completed.
 func (h *handed) made() *finder {
 	if h == nil {
 		return nil
@@ -536,9 +507,9 @@ func (h *handed) made() *finder {
 	return h.look.Load()
 }
 
-// Finder of every section, whatever reads through it
+// lookup returns a finder scoped to c's active snapshot, read batch, or fresh index.
 func (c *Config) lookup() *finder {
-	// One reading of many keys finds them all in the sections made for it, each lookup on a copy of its own to narrow
+	// Share dynamic sections created within the active read batch across cloned lookups.
 	if c.look != nil {
 		look := *c.look
 		if made := look.later.made(); !look.made && made != nil {
@@ -546,7 +517,7 @@ func (c *Config) lookup() *finder {
 		}
 		return &look
 	}
-	// Settings handed to the makers of a reading's sections find keys in those sections once all are made, read as these settings read them
+	// Once dynamic sections finish initializing, expose them to readers passed to dynamic registrants.
 	if made := c.handed.made(); made != nil {
 		look := *made
 		look.values = c
@@ -555,8 +526,7 @@ func (c *Config) lookup() *finder {
 	return c.indexedSnapshot().finder(c)
 }
 
-// Finder whose sections that come and go are made already for these settings: the reading's, or that of the reading these settings were
-// handed to the makers of. nil for none
+// madeLook returns the initialized dynamic-section finder if available, or nil.
 func (c *Config) madeLook() *finder {
 	switch {
 	case c.look == nil:
@@ -567,16 +537,16 @@ func (c *Config) madeLook() *finder {
 	return c.look.later.made()
 }
 
-// Finder of the sections a key of these settings is planned with: the fixed ones alone while sections that come and go are made
+// planner returns a finder for key planning (restricted to fixed sections while dynamic sections are initializing).
 func (c *Config) planner() *finder {
 	f := c.lookup()
 	f.fixedOnly = c.making
 	return f
 }
 
-// Sections that come and go, made the first time they are asked for
+// movingSections lazily initializes and caches dynamic sections on first access.
 func (f *finder) movingSections() []Section {
-	// A lookup narrowed to the fixed sections reads none of those made, though the reading it belongs to made them
+	// Skip dynamic sections while fixedOnly is active during section construction.
 	if f.fixedOnly {
 		return nil
 	}
@@ -587,8 +557,7 @@ func (f *finder) movingSections() []Section {
 	if f.madeBy == nil {
 		f.madeBy = make([][]Section, len(f.registrants))
 	}
-	// The settings a reading hands the makers, and the other lookups of a reading made while sections are made, find what is made here once
-	// it all is
+	// Publish completed dynamic sections once all registrants finish building.
 	var after *handed
 	switch {
 	case f.later != nil:
@@ -617,7 +586,7 @@ func (f *finder) movingSections() []Section {
 	}
 	if after != nil {
 		f.movingIndex = indexOf(f.moving)
-		// The sections alone, what the reading keeps staying the reading's
+		// Publish sections without snapshot state so callers retain their own caches.
 		made := *f
 		made.fixedOnly, made.of, made.stood, made.later = false, nil, nil, nil
 		after.look.CompareAndSwap(nil, &made)
@@ -625,7 +594,7 @@ func (f *finder) movingSections() []Section {
 	return f.moving
 }
 
-// movingFor returns dynamic sections relevant to key, skipping Scoped registrants whose prefixes do not match key.
+// movingFor returns dynamic sections relevant to key, skipping Scoped registrants with non-matching prefixes.
 func (f *finder) movingFor(key string) []Section {
 	if f.fixedOnly {
 		return nil
@@ -667,8 +636,7 @@ func scopedMatches(prefixes []string, key string) bool {
 	return false
 }
 
-// Every section, the fixed ones as they were registered and those that come and go as they were made for the finder, in the order of their
-// registrants, as the profile of the values reads them
+// sections returns all fixed and dynamic sections bound to values.
 func (f *finder) sections(values *Config) []Section {
 	var sections []Section
 	for i, registrant := range f.registrants {
@@ -683,7 +651,7 @@ func (f *finder) sections(values *Config) []Section {
 	return sections
 }
 
-// Section at the place among those indexed, as the profile read through the finder reads it, made once for a reading
+// sectionOf returns the profile-bound Section at index at in x, memoized for the active read batch.
 func (f *finder) sectionOf(x *index, at int) Section {
 	section := x.sections[at]
 	if x.profiled != nil && !x.profiled[at] {
@@ -692,14 +660,13 @@ func (f *finder) sectionOf(x *index, at int) Section {
 	return keep(f.of, placeOf{in: x, at: at}, func() Section { return section.of(f.values) })
 }
 
-// Place of a section among those of one index
+// placeOf identifies a section slot within an index.
 type placeOf struct {
 	in *index
 	at int
 }
 
-// Setting registered under the key with its section, as the profile read through the finder reads them: one spelled exactly as the key
-// first, then one that matches it in any case
+// setting looks up key and its enclosing section, preferring exact matches before canonicalized matches.
 func (f *finder) setting(key string) (Section, Setting, bool) {
 	key = strings.TrimSpace(key)
 	for _, how := range []match{exact, spelled} {
@@ -721,7 +688,7 @@ func (f *finder) setting(key string) (Section, Setting, bool) {
 	return Section{}, Setting{}, false
 }
 
-// settingOnly finds the setting registered under key without cloning its whole Section slice.
+// settingOnly finds the setting registered under key without cloning its entire Section slice.
 func (f *finder) settingOnly(key string) (Setting, bool) {
 	key = strings.TrimSpace(key)
 	for _, how := range []match{exact, spelled} {
@@ -741,8 +708,7 @@ func (f *finder) settingOnly(key string) (Setting, bool) {
 	return Setting{}, false
 }
 
-// Section registered under the key, as the profile read through the finder reads it: one spelled exactly as the key first, then one that
-// matches it in any case
+// section looks up a section by key, preferring exact matches before canonicalized matches.
 func (f *finder) section(key string) (Section, bool) {
 	key = strings.TrimSpace(key)
 	for _, how := range []match{exact, spelled} {
@@ -762,22 +728,20 @@ func (f *finder) section(key string) (Section, bool) {
 	return Section{}, false
 }
 
-// Sections in the order lookups go through them, their keys and the keys of their settings indexed as a key answers to them, so a lookup
-// looks at the few that can answer to a key rather than going through them all. Sections alone, gone through in order, until indexOf
-// indexes them
+// index maps registered sections and settings by exact and case-folded keys for fast key lookup.
 type index struct {
 	sections []Section
-	// Whether a setting of the section takes values of the profile its settings are read for
+	// Whether each section contains settings that vary by profile.
 	profiled []bool
-	// Places of the sections by key, and by the form every spelling of the key in any case shares, each in order
+	// Section indices keyed by exact and case-folded keys in registration order.
 	sectionAt, sectionFolded map[string][]int
-	// Places of the settings by key, and by that form, each in order
+	// Setting coordinates keyed by exact and case-folded keys in registration order.
 	settingAt, settingFolded map[string][]spot
-	// Places of the sections by that form of each key above their own
+	// Section indices keyed by case-folded ancestor prefixes.
 	beneath map[string][]int
 }
 
-// Place of a setting: that of its section among the sections, and its own among the settings of that section
+// spot identifies a setting by its section and setting slice indices.
 type spot struct {
 	section, setting int
 }
@@ -806,7 +770,7 @@ func indexOf(sections []Section) *index {
 	return x
 }
 
-// Place of the first setting that find gives for the key, as the part answers to names, false when none answers
+// setting finds the first setting matching key with match mode how, returning false if not found.
 func (x *index) setting(key string, how match) (spot, bool) {
 	if x.settingAt == nil {
 		for i, section := range x.sections {
@@ -834,7 +798,7 @@ func (x *index) setting(key string, how match) (spot, bool) {
 	return spot{}, false
 }
 
-// Place of the first section that findSection gives for the key, as the part answers to names, false when none answers
+// section finds the first section matching key with match mode how, returning false if not found.
 func (x *index) section(key string, how match) (int, bool) {
 	if x.sectionAt == nil {
 		for i, section := range x.sections {
@@ -856,7 +820,7 @@ func (x *index) section(key string, how match) (int, bool) {
 	return 0, false
 }
 
-// Sections on the way to the key and below it in order, every one for no key: those near gives
+// near returns indexed sections on the ancestor path or under key (or all sections when key is "").
 func (x *index) near(key string) []Section {
 	switch {
 	case key == "":
@@ -884,7 +848,7 @@ func (x *index) near(key string) []Section {
 	return out
 }
 
-// Sections on the way to the key and below it in order, every one for no key
+// near filters sections to those on the ancestor path or under key (or all sections when key is "").
 func near(sections []Section, key string) []Section {
 	var out []Section
 	for _, section := range sections {
@@ -895,13 +859,12 @@ func near(sections []Section, key string) []Section {
 	return out
 }
 
-// Whether the section of the key is on the way to the key or below it, any section for no key
+// nearby reports whether section matches key, is an ancestor of key, or is beneath key (always true if key is "").
 func nearby(section, key string) bool {
 	return key == "" || same(section, key, spelled) || below(section, key, spelled) || below(key, section, spelled)
 }
 
-// folded returns the key's case-folded form, the same for every spelling in any case, matching strings.EqualFold: each letter becomes
-// the smallest letter in its simple case folding orbit, such as K for both k and the Kelvin sign
+// folded returns the case-folded form of key matching strings.EqualFold.
 func folded(key string) string {
 	ascii, lower := true, false
 	for i := range len(key) {
@@ -945,8 +908,7 @@ func findSection(sections []Section, key string, how match) (Section, bool) {
 	return Section{}, false
 }
 
-// Table setting a key below it names a part of, with the path of the part inside the table as the key spells it, a dot of a name written
-// \. as in the key
+// under locates an enclosing table setting for key and returns it along with the relative sub-key.
 func (f *finder) under(key string) (Setting, string, bool) {
 	parts := splitKey(strings.TrimSpace(key))
 	for n := len(parts) - 1; n > 0; n-- {
@@ -960,9 +922,8 @@ func (f *finder) under(key string) (Setting, string, bool) {
 	return Setting{}, "", false
 }
 
-// Key as the settings keep it: a setting's key as it is registered, a key inside a table setting with the names of its entries as written
-// and its declared fields as declared, any other with the sections it names spelled as registered. A part written with \. is one name with
-// dots, and a name typed with plain dots may be held with the parts after it as one name, as the settings a read or a write goes to hold it
+// path parses key into a keyPath using declared schemas for settings, sections, and table entries.
+// Escaped dots ("\. ") stay literal, while unescaped dotted segments retain joins so existing dotted keys can fuse.
 func (f *finder) path(key string) keyPath {
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -983,7 +944,7 @@ func (f *finder) path(key string) keyPath {
 	for _, part := range splitKey(key) {
 		path.push(part, loose, asName(part))
 	}
-	// A name written with \. is no section, nor is any part after it
+	// Stop checking registered sections once an escaped-dot segment is reached.
 	for n := 1; n <= len(path.parts) && !strings.Contains(path.parts[n-1], "."); n++ {
 		section, ok := f.section(strings.Join(path.parts[:n], "."))
 		if !ok {
@@ -994,8 +955,7 @@ func (f *finder) path(key string) keyPath {
 	return path
 }
 
-// What a part a person typed for a name is besides: one the settings may hold with the parts after it as one name, unless it was written
-// with \. and so is one name with dots already
+// asName returns joins unless part already contains a literal dot from "\.".
 func asName(part string) mark {
 	if strings.Contains(part, ".") {
 		return 0
@@ -1003,11 +963,9 @@ func asName(part string) mark {
 	return joins
 }
 
-// Parts of a path inside the table's value: the name of an entry as written, answering in any case where the table says that its names
-// ignore case. A declared field of an entry as declared. The names inside a group of values as written. While sections that come and go
-// are made, open, the names inside an entry of a table that declares no fields are declared by nothing known, and answer in any case. The
-// names a person gives may be held with the parts after them as one name with dots, and the path keeps the table to say again how the
-// parts after such a name answer. An entry stays when a removal empties it, as does a field that is a table keepsEmpty says so of
+// inside parses a table-relative sub-key into a keyPath with entry, field, and group matching rules.
+// Entry names match strictly unless IgnoreCase is set, declared fields match case-insensitively and normalize to declared spelling,
+// and empty entries/tables marked stays are preserved on removal.
 func (s Setting) inside(rest string, open bool) keyPath {
 	path := keyPath{table: &s, open: open}
 	table, entry, free := &s, (*Entry)(nil), exact
@@ -1031,7 +989,7 @@ func (s Setting) inside(rest string, open bool) keyPath {
 			}
 		case entry != nil:
 			if head, group, grouped := entry.group(part); grouped {
-				// A group of the entry's fields holds them as an entry of its own does
+				// Treats a dotted-field prefix group as a nested entry specification.
 				path.add(head, spelled)
 				entry = group
 				continue
@@ -1059,7 +1017,7 @@ func (s Setting) inside(rest string, open bool) keyPath {
 	return path
 }
 
-// Fields an entry declares, none for no entry
+// fields returns the entry's declared field settings, or nil if e is nil.
 func (e *Entry) fields() []Setting {
 	if e == nil {
 		return nil
@@ -1067,7 +1025,7 @@ func (e *Entry) fields() []Setting {
 	return e.Fields
 }
 
-// Field of an entry that holds one value, false for an entry of named fields or of none
+// single returns the sole unnamed field for a scalar-entry table, or false if the entry has named fields or none.
 func (e *Entry) single() (Setting, bool) {
 	if e == nil || len(e.Fields) != 1 || e.Fields[0].Key != "" {
 		return Setting{}, false
@@ -1075,7 +1033,7 @@ func (e *Entry) single() (Setting, bool) {
 	return e.Fields[0], true
 }
 
-// Named field of an entry the name answers to as a declared key does, a field of a group of its fields aside
+// field looks up a top-level named field on e case-insensitively, excluding dotted group fields.
 func (e *Entry) field(name string) (Setting, bool) {
 	if e == nil {
 		return Setting{}, false
@@ -1094,10 +1052,7 @@ func (e *Entry) field(name string) (Setting, bool) {
 	return e.Fields[at], true
 }
 
-// Group of fields of an entry the name answers to as a declared key does: the fields whose keys start with the name of the group and a dot,
-// each keyed by the rest of its key, as the fields of an entry of its own. A field whose key holds a dot is a field of such a group, kept
-// in the entry's value under the group's name, so an entry holds groups of values such as how it signs in. The name of the group as
-// declared, false for a name no group has
+// group looks up a dotted field group matching name on e, returning its declared prefix and sub-entry fields.
 func (e *Entry) group(name string) (string, *Entry, bool) {
 	if e == nil {
 		return "", nil, false
@@ -1122,9 +1077,7 @@ func (e *Entry) group(name string) (string, *Entry, bool) {
 	return head, group, true
 }
 
-// The declared field of an entry that the name answers to as a declared key does, or the group of its fields under the name: a group is
-// given as a setting keyed by the name of the group as declared, a table of named values whose entry declares the fields of the group, and
-// group says so. False for a name the entry declares nothing under
+// Declared looks up a declared field or field group matching name on e, returning a synthetic table Setting when matched as a group.
 func (e *Entry) Declared(name string) (part Setting, group bool, ok bool) {
 	if field, found := e.field(name); found {
 		return field, false, true
@@ -1135,7 +1088,7 @@ func (e *Entry) Declared(name string) (part Setting, group bool, ok bool) {
 	return Setting{}, false, false
 }
 
-// Part of a table's value under a path inside it, nil when it holds nothing there
+// dig extracts the value at table-relative key rest from a table value, returning nil if missing.
 func (s Setting) dig(value any, rest string) any {
 	table, ok := value.(map[string]any)
 	if !ok {
@@ -1145,16 +1098,16 @@ func (s Setting) dig(value any, rest string) any {
 	return found
 }
 
-// What icebath declares at one place in the tree of settings: the names below it as declared and the setting kept there
+// declared represents a node in the settings schema tree with its declared children and optional setting metadata.
 type declared struct {
 	below   map[string]*declared
 	setting *Setting
-	// Answers only to its name spelled exactly: the name of a thing that has sections of its own
+	// Requires exact-case matching (used for user-chosen names of dynamic child sections).
 	exact bool
 }
 
-// Tree of what the sections declare. A section that comes and goes under another names a thing with the parts its key adds to the key of
-// the section it sits under, and those answer only exactly
+// schema builds the declared-key tree from fixed and dynamic sections.
+// Dynamic sections under Parent mark added segment names as exact-case.
 func schema(fixed, moving []Section) *declared {
 	root := &declared{}
 	for _, section := range fixed {
@@ -1170,7 +1123,7 @@ func schema(fixed, moving []Section) *declared {
 	return root
 }
 
-// Adds the section and its settings, the parts of its key from the one at own on names when own is not negative
+// declare inserts section and its settings into d, marking segments at index >= own as exact-case.
 func (d *declared) declare(section Section, own int) {
 	d.at(section.Key, own)
 	for i := range section.Settings {
@@ -1179,7 +1132,7 @@ func (d *declared) declare(section Section, own int) {
 	}
 }
 
-// Place of the key, made when it is not there. The parts from the one at own on are names when own is not negative
+// at returns or creates the schema node at dotted key, marking segments at index >= own as exact-case.
 func (d *declared) at(key string, own int) *declared {
 	node := d
 	for i, part := range strings.Split(key, ".") {
@@ -1196,7 +1149,7 @@ func (d *declared) at(key string, own int) *declared {
 	return node
 }
 
-// Declared name below the place that the name answers to and what is declared there. The name itself and nil for one nothing declares
+// child resolves name against declared children under d, returning the canonical spelling and child node (or name and nil if undeclared).
 func (d *declared) child(name string) (string, *declared) {
 	if d == nil {
 		return name, nil
@@ -1216,7 +1169,7 @@ func (d *declared) child(name string) (string, *declared) {
 	return name, nil
 }
 
-// What one entry of the table at the place holds: the thing of the name when it has sections of its own, with the fields the table declares
+// entry returns the combined schema for a table entry, merging dynamic child section fields with table field declarations.
 func (d *declared) entry(name string) *declared {
 	fields := entryOf(d.setting.Entry)
 	thing := d.below[name]
@@ -1238,7 +1191,7 @@ func (d *declared) entry(name string) *declared {
 	return out
 }
 
-// What one entry declares: its named fields, or the one value it is. nil for an entry of no fields
+// entryOf builds a declared schema node from an Entry definition, placing dotted group fields under nested group nodes.
 func entryOf(entry *Entry) *declared {
 	if entry == nil || len(entry.Fields) == 0 {
 		return nil
@@ -1252,7 +1205,7 @@ func entryOf(entry *Entry) *declared {
 		if field.Key == "" {
 			continue
 		}
-		// A field of a group sits below the name of its group, which declares nothing but the names below it
+		// Dotted group fields sit under a group node that only declares child keys.
 		node, parts := out, strings.Split(field.Key, ".")
 		for _, part := range parts[:len(parts)-1] {
 			next := node.below[part]
@@ -1267,12 +1220,12 @@ func entryOf(entry *Entry) *declared {
 	return out
 }
 
-// Whether the place is a table whose entries are named in any case
+// caseless reports whether d is an IgnoreCase table setting.
 func (d *declared) caseless() bool {
 	return d != nil && d.setting != nil && d.setting.Kind() == Table && d.setting.Entry != nil && d.setting.Entry.IgnoreCase
 }
 
-// Place one name further down: an entry of a table, otherwise the declared name below
+// step advances down one segment in the declared schema tree.
 func (d *declared) step(name string) *declared {
 	if d == nil {
 		return nil
@@ -1287,7 +1240,7 @@ func (d *declared) step(name string) *declared {
 	return next
 }
 
-// Place of the path below this one
+// walk traverses parts down the declared schema tree.
 func (d *declared) walk(parts []string) *declared {
 	node := d
 	for _, part := range parts {
@@ -1296,7 +1249,7 @@ func (d *declared) walk(parts []string) *declared {
 	return node
 }
 
-// What one record of a list of records holds, nil for any other place
+// record returns the declared schema for List setting elements, or nil for non-list nodes.
 func (d *declared) record() *declared {
 	if d == nil || d.setting == nil || d.setting.Kind() != List {
 		return nil
@@ -1304,8 +1257,8 @@ func (d *declared) record() *declared {
 	return entryOf(d.setting.Entry)
 }
 
-// Value with the names icebath declares in it spelled as declared, two that then share a spelling merged into one: the one spelled so
-// already wins, otherwise the first in order. Names of entries and names inside groups of values stay as written
+// canon recursively normalizes declared key spellings in value and merges duplicate spellings,
+// preferring an existing canonical key or otherwise the first sorted key. Entry and group key names stay verbatim.
 func (d *declared) canon(value any) any {
 	if d == nil {
 		return value
@@ -1352,7 +1305,7 @@ func (d *declared) canon(value any) any {
 	return out
 }
 
-// Value of the winner with the names only the other holds added, mappings merged all the way down
+// merged recursively combines two map values while preserving keys from winner on conflicts.
 func merged(winner, other any) any {
 	w, ok := winner.(map[string]any)
 	o, both := other.(map[string]any)
@@ -1370,8 +1323,7 @@ func merged(winner, other any) any {
 	return out
 }
 
-// Mapping with the keys the administrator pins over the value's, which a pin of keys below a table setting adds to rather than replaces;
-// an entry of a table whose names ignore case replaces the one its name matches in any case
+// overlay applies managed pin overrides on top of value, merging nested maps and matching IgnoreCase table entries case-insensitively.
 func overlay(value, pin any, place *declared) any {
 	base, okBase := value.(map[string]any)
 	over, okOver := pin.(map[string]any)
@@ -1393,7 +1345,7 @@ func overlay(value, pin any, place *declared) any {
 	return out
 }
 
-// Sections on the way to the key and below it, the fixed ones and those that come and go
+// related returns fixed and optionally dynamic sections near key.
 func (f *finder) related(key string, moving bool) (fixed, made []Section) {
 	fixed = f.fixed.near(key)
 	if moving {
@@ -1406,9 +1358,7 @@ func (f *finder) related(key string, moving bool) (fixed, made []Section) {
 	return fixed, made
 }
 
-// What is declared at the key, from the sections on the way to it and below it: the fixed ones, and those that come and go when they are made
-// already, or may be made and the fixed ones leave the names below the key undeclared: a setting that is a table whose entries declare no
-// fields, or no setting
+// place returns the declared schema node at path, initializing dynamic sections only if fixed sections leave it unresolved.
 func (f *finder) place(path keyPath) *declared {
 	key := path.String()
 	if !f.made {
@@ -1422,9 +1372,8 @@ func (f *finder) place(path keyPath) *declared {
 	return schema(fixed, moving).walk(path.parts)
 }
 
-// Default of what is declared at the path: a setting's own, the part of a table setting's default under the path inside it, or for a key
-// above settings, such as a section's, a mapping of the defaults of every setting below it by their keys. nil where nothing declares one.
-// What a session that leaves the user's settings out reads where its layer sets nothing, which defaultBranch takes out of its view
+// defaultAt returns the default value at path (setting value, table sub-value, or map of child defaults under a section key),
+// or nil if none is declared.
 func (f *finder) defaultAt(path keyPath) any {
 	key := path.String()
 	if setting, ok := f.settingOnly(key); ok {
@@ -1461,7 +1410,7 @@ func (f *finder) defaultAt(path keyPath) any {
 	return out
 }
 
-// Tree of everything the sections declare, those that come and go too unless they are being made
+// schema builds the full declared schema tree across fixed and active sections.
 func (f *finder) schema() *declared {
 	fixed, moving := f.related("", !f.fixedOnly)
 	return schema(fixed, moving)

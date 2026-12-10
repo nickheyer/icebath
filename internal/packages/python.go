@@ -33,29 +33,29 @@ var (
 
 const (
 	defaultUVTimeout = 30 * time.Minute
-	// Rounds of removing corrupt cached packages before an install gives up
+	// Maximum attempts to purge corrupt cached packages before aborting.
 	cacheRounds = 3
 )
 
-// Name failures of the Python environments are given
+// Display package name used for Python environment errors.
 const pythonEnvironment = "Python environment"
 
-// Remedies the uv failures name
+// Standard remediation hints for uv failures.
 const (
-	retryDownloadRemedy = "Check that this computer can reach the address in the error, including through any proxy it uses, then try again."
-	timeoutHint         = "If your network needs a package mirror, set index-url in pip.conf. On a slow connection, raise UV_HTTP_TIMEOUT."
-	undatedHint         = "The package index did not say when packages were uploaded, and icebath needs that to skip releases younger than 3 days. " +
-		"Use https://pypi.org/simple, or a mirror that says when packages were uploaded, in pip.conf index-url or UV_INDEX_URL, then try again."
-	compilerRemedy = "%s. Install a C and C++ compiler, such as with `sudo apt install build-essential` on Debian, Ubuntu or WSL, " +
-		"`sudo dnf install gcc gcc-c++` on Fedora or `xcode-select --install` on macOS, or point CC and CXX at one, then try again."
+	retryDownloadRemedy = "Verify network and proxy access to the URL in the error, then try again."
+	timeoutHint         = "If a package mirror is required, set index-url in pip.conf. On slow connections, increase UV_HTTP_TIMEOUT."
+	undatedHint         = "The package index omitted upload timestamps, which icebath requires to skip releases newer than 3 days. " +
+		"Set index-url in pip.conf or UV_INDEX_URL to https://pypi.org/simple or a compliant mirror, then try again."
+	compilerRemedy = "%s. Install a C/C++ compiler (e.g., `sudo apt install build-essential` on Debian/Ubuntu/WSL, " +
+		"`sudo dnf install gcc gcc-c++` on Fedora, or `xcode-select --install` on macOS), or set CC and CXX, then try again."
 )
 
-// Name a dependency set or extra is matched by: separator runs folded to one dash, lower case
+// extraKey normalizes an extra name to lowercase hyphen-separated form.
 func extraKey(name string) string {
 	return strings.ToLower(separators.ReplaceAllString(name, "-"))
 }
 
-// Pinned uv and Python, installed first when realize is set. Found false when they are not there and realize is not
+// toolchain returns paths to uv and python, optionally installing them when realize is true.
 func (h *Packages) toolchain(ctx context.Context, cfg *config.Config, realize, explicit bool, r Reporter) (string, string, bool, error) {
 	if realize {
 		for _, name := range []string{Python, UV} {
@@ -86,14 +86,14 @@ func (h *Packages) toolchain(ctx context.Context, cfg *config.Config, realize, e
 			if !realize {
 				return "", "", false, nil
 			}
-			return "", "", false, Failure(name, "It installed, but its program is not where icebath looks for it.", "Choose Check in /programs, which installs it again.")
+			return "", "", false, Failure(name, "Installed, but binary was not found at expected path.", "Run Check in /programs to reinstall it.")
 		}
 		binaries[name] = got.Binary
 	}
 	return binaries[UV], binaries[Python], true, nil
 }
 
-// One environment uv builds and installs into on the package manager's toolchain
+// pyenv configures a uv-managed virtual environment under the managed toolchain.
 type pyenv struct {
 	uv     string
 	python string
@@ -101,14 +101,13 @@ type pyenv struct {
 	cache  string
 	env    map[string]string
 	report Reporter
-	// Folder the whole output of a failed step is kept in
+	// Directory for full failure logs.
 	logs string
-	// Its uv runs say all they do, which the log of a failure keeps
+	// Enables verbose uv output captured in failure logs.
 	verbose bool
 }
 
-// Environment at dest on the pinned toolchain, installed first when it is not, its uv runs taking base, the profile's own environment as its
-// commands get it when nil, and the pinned interpreter given build defaults this machine can run
+// pyenv builds a pyenv targeting dest using the pinned toolchain and base environment.
 func (h *Packages) pyenv(ctx context.Context, cfg *config.Config, dest string, base map[string]string, explicit bool, r Reporter) (*pyenv, error) {
 	uvBin, python, _, err := h.toolchain(ctx, cfg, true, explicit, r)
 	if err != nil {
@@ -129,8 +128,7 @@ func (h *Packages) pyenv(ctx context.Context, cfg *config.Config, dest string, b
 	return &pyenv{uv: uvBin, python: python, dest: dest, cache: h.uvCache(), env: env, report: r, logs: h.logsDir(cfg), verbose: verbose(cfg)}, nil
 }
 
-// Environment of a uv child from base: none of its interpreter, project or cache choices, its index and transport settings kept and its pip
-// ones translated
+// uvBase strips conflicting Python and uv environment variables from base and bridges pip index settings.
 func uvBase(base map[string]string) (map[string]string, error) {
 	env := map[string]string{}
 	for k, v := range base {
@@ -146,7 +144,7 @@ func uvBase(base map[string]string) (map[string]string, error) {
 	return env, nil
 }
 
-// uv settings that reach uv: where packages come from and how they travel
+// uv environment variables forwarded to uv subprocesses.
 var uvForwarded = map[string]bool{
 	"UV_INDEX_URL": true, "UV_EXTRA_INDEX_URL": true, "UV_DEFAULT_INDEX": true, "UV_INDEX": true, "UV_NO_INDEX": true, "UV_FIND_LINKS": true,
 	"UV_INDEX_STRATEGY": true, "UV_KEYRING_PROVIDER": true, "UV_NATIVE_TLS": true, "UV_INSECURE_HOST": true, "UV_HTTP_TIMEOUT": true,
@@ -154,7 +152,7 @@ var uvForwarded = map[string]bool{
 
 func forwarded(key string) bool { return uvForwarded[key] || strings.HasPrefix(key, "UV_INDEX_") }
 
-// Settings that redirect where packages resolve from, left out of a relock so it resolves from the public index
+// redirect reports whether key redirects package index resolution away from PyPI.
 func redirect(key string) bool {
 	switch key {
 	case "UV_NATIVE_TLS", "UV_INSECURE_HOST", "UV_HTTP_TIMEOUT":
@@ -163,7 +161,7 @@ func redirect(key string) bool {
 	return forwarded(key)
 }
 
-// uv's index settings from those of the environment, its pip PIP_INDEX_URL and pip.conf index-url standing in when it sets none for uv
+// bridgedIndex translates PIP_INDEX_URL and pip.conf index-url settings into UV_* equivalents.
 func bridgedIndex(env map[string]string) (map[string]string, error) {
 	settings := map[string]string{}
 	for k, v := range env {
@@ -191,14 +189,14 @@ func bridgedIndex(env map[string]string) (map[string]string, error) {
 	return settings, nil
 }
 
-// index-url of the global section of pip's config files, later files winning
+// pipConfIndex reads the global index-url setting from pip configuration files.
 func pipConfIndex(env map[string]string) (string, error) {
 	home, _ := os.UserHomeDir()
 	explicit := env["PIP_CONFIG_FILE"]
 	if explicit == os.DevNull {
 		return "", nil
 	}
-	// The machine's files, then the user's
+	// System-wide config files, followed by user-level config files.
 	var files, user []string
 	switch runtime.GOOS {
 	case "windows":
@@ -222,7 +220,7 @@ func pipConfIndex(env map[string]string) (string, error) {
 		files = append(files, "/etc/pip.conf")
 		user = []string{filepath.Join(home, ".pip", "pip.conf"), filepath.Join(cmp.Or(env["XDG_CONFIG_HOME"], filepath.Join(home, ".config")), "pip", "pip.conf")}
 	}
-	// pip reads none of the user's files once the file its variable names is there
+	// pip skips user config files when PIP_CONFIG_FILE points to an existing file.
 	if explicit == "" || !fsx.IsFile(explicit) {
 		files = append(files, user...)
 	}
@@ -257,7 +255,7 @@ func pipConfIndex(env map[string]string) (string, error) {
 
 var gccFamily = map[string]string{"clang": "gcc", "clang++": "g++"}
 
-// Build variables the pinned interpreter recorded at its own build that this machine lacks, replaced by what it has
+// buildDefaults supplies fallback compiler and archiver variables when sysconfig references missing tools.
 func buildDefaults(python string, env map[string]string) map[string]string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -295,22 +293,22 @@ func buildDefaults(python string, env map[string]string) map[string]string {
 	return defaults
 }
 
-// What a uv run said and how it ended, and the file keeping all it said when it failed
+// uvResult stores exit status, truncated output for error classification, and optional log path.
 type uvResult struct {
 	code   int
 	output string
 	log    string
 }
 
-// Labels of the uv steps a user watches
+// In-progress status labels for uv subcommands.
 var uvLabels = map[string]string{"sync": "Installing Python dependencies", "lock": "Working out Python dependencies", "pip install": "Installing Python packages",
 	"venv": "Making the Python environment", "cache": "Clearing damaged Python downloads"}
 
-// What the uv steps a user watches say once they succeed
+// Completion labels for uv subcommands.
 var uvDone = map[string]string{"sync": "Installed Python dependencies", "lock": "Worked out Python dependencies", "pip install": "Installed Python packages",
 	"venv": "Made the Python environment", "cache": "Cleared the damaged Python downloads"}
 
-// What a failed uv step is called in the sentence that says so, the step itself when it has no label
+// uvStep returns the display label for a uv subcommand stage.
 func uvStep(stage string) string {
 	if label, ok := uvLabels[stage]; ok {
 		return label
@@ -318,8 +316,7 @@ func uvStep(stage string) string {
 	return "Running uv " + stage
 }
 
-// Runs one uv command isolated from the user's uv config, a status naming its step while it runs. All it said is kept in a log when it
-// fails
+// run executes a uv subcommand isolated from user uv config and saves full output to a log on failure.
 func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time.Duration) (uvResult, error) {
 	env := maps.Clone(e.env)
 	env["UV_PYTHON"], env["UV_PROJECT_ENVIRONMENT"], env["UV_CACHE_DIR"], env["UV_PYTHON_DOWNLOADS"] = e.python, e.dest, e.cache, "never"
@@ -362,8 +359,7 @@ func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time
 		}
 		return uvResult{}, err
 	}
-	// The result keeps the last 20000 characters only for classify's marker matching. They are not shown, and the log keeps the full
-	// output.
+	// Keep only the last 20000 characters for classify marker matching; full output is written to the log file.
 	result := uvResult{code: r.code, output: strs.Tail(output, 20000)}
 	if r.code != 0 {
 		result.log = keepLog(e.logs, "uv-"+args[0], output)
@@ -378,15 +374,15 @@ func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time
 	return result, nil
 }
 
-// A failure only of the optional bytecode compile after an install
+// bytecodeFailure reports whether r failed only during optional bytecode compilation.
 func bytecodeFailure(r uvResult) bool {
 	return r.code != 0 && strings.Contains(strings.ToLower(r.output), "failed to bytecode-compile")
 }
 
-// Interpreter inside the environment
+// executable returns the Python interpreter path inside the venv.
 func (e *pyenv) executable() string { return venvPython(e.dest) }
 
-// Interpreter of a venv laid out for this platform
+// venvPython returns the expected Python executable path inside venv.
 func venvPython(venv string) string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(venv, "Scripts", "python.exe")
@@ -394,7 +390,7 @@ func venvPython(venv string) string {
 	return filepath.Join(venv, "bin", "python")
 }
 
-// Creates the venv at its final place, which nothing moves later
+// create initializes the virtual environment at e.dest.
 func (e *pyenv) create(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(e.dest), 0o777); err != nil {
 		return err
@@ -409,7 +405,7 @@ func (e *pyenv) create(ctx context.Context) error {
 	return nil
 }
 
-// Resolves a project's lock, every pin moved to its newest allowed when upgrading
+// lock resolves uv.lock for project, optionally upgrading all pins.
 func (e *pyenv) lock(ctx context.Context, project string, upgrade bool, timeout time.Duration) error {
 	args := []string{"lock", "--python", e.python}
 	if upgrade {
@@ -425,7 +421,7 @@ func (e *pyenv) lock(ctx context.Context, project string, upgrade bool, timeout 
 	return nil
 }
 
-// Installs a locked project into the environment, once more without bytecode compiling when only that failed
+// sync installs the locked project into the venv, retrying without bytecode compilation if that step fails.
 func (e *pyenv) sync(ctx context.Context, project string, timeout time.Duration) error {
 	args := []string{"sync", "--frozen", "--all-packages", "--python", e.python, "--compile-bytecode"}
 	r, err := e.recovering(ctx, "sync", func() (uvResult, error) {
@@ -433,7 +429,7 @@ func (e *pyenv) sync(ctx context.Context, project string, timeout time.Duration)
 		if err != nil || !bytecodeFailure(r) {
 			return r, err
 		}
-		reporter(e.report).Line("Compiling Python bytecode failed, so the install runs again without it. Modules compile the first time they are imported.", ToneDim)
+		reporter(e.report).Line("Bytecode compilation failed; retrying install without it. Modules will compile on first import.", ToneDim)
 		return e.run(ctx, slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--compile-bytecode" }), project, cmp.Or(timeout, defaultUVTimeout))
 	})
 	if err != nil {
@@ -445,7 +441,7 @@ func (e *pyenv) sync(ctx context.Context, project string, timeout time.Duration)
 	return nil
 }
 
-// Checks the installed dependencies agree with each other
+// check runs uv pip check to verify dependency consistency.
 func (e *pyenv) check(ctx context.Context) error {
 	quiet := *e
 	quiet.report = nil
@@ -454,7 +450,7 @@ func (e *pyenv) check(ctx context.Context) error {
 		return err
 	}
 	if r.code != 0 {
-		return &InstallError{Package: pythonEnvironment, Cause: "The installed Python packages do not agree with each other.", Remedy: usualRemedy, Log: r.log}
+		return &InstallError{Package: pythonEnvironment, Cause: "Installed Python packages have dependency conflicts.", Remedy: usualRemedy, Log: r.log}
 	}
 	return nil
 }
@@ -471,13 +467,12 @@ var (
 	compilerName = regexp.MustCompile(`^(?:clang(?:\+\+)?|g?cc|g\+\+|c\+\+)(?:-[0-9.]+)?$`)
 )
 
-// A resolution that has no solution
+// ConflictError indicates an unresolvable Python dependency conflict.
 type ConflictError struct{ *InstallError }
 
 func (e *ConflictError) Unwrap() error { return e.InstallError }
 
-// Install error of a failed uv step said plainly, its whole output in its log: no solution, a build that failed, the network, or the index
-// missing upload times
+// classify converts a failed uv run into an InstallError with a specific cause and remedy.
 func classify(stage string, r uvResult) error {
 	lowered := strings.ToLower(r.output)
 	contains := func(markers []string) bool {
@@ -492,18 +487,18 @@ func classify(stage string, r uvResult) error {
 	switch {
 	case strings.Contains(lowered, "has no publish time") ||
 		(strings.Contains(lowered, "is missing an upload date") && strings.Contains(lowered, "was filtered by `exclude-newer")):
-		return failure(failed+" The package index did not say when packages were uploaded.", undatedHint)
+		return failure(failed+" The package index omitted package upload timestamps.", undatedHint)
 	case contains(resolverMarkers):
-		return &ConflictError{failure(uvStep(stage)+" failed, because the Python packages it needs can't all be installed together.", "")}
+		return &ConflictError{failure(uvStep(stage)+" failed due to conflicting Python package requirements.", "")}
 	case strings.Contains(lowered, "the build backend returned an error"):
-		return failure(failed+" A package could not be built from its source.", compilerHint(r.output))
+		return failure(failed+" Failed to build a package from source.", compilerHint(r.output))
 	case contains(networkMarkers):
-		return failure(failed+" A download did not arrive.", retryDownloadRemedy)
+		return failure(failed+" Failed to download a package.", retryDownloadRemedy)
 	}
-	return failure(fmt.Sprintf("%s It ended with exit code %d.", failed, r.code), "")
+	return failure(fmt.Sprintf("%s Exited with code %d.", failed, r.code), "")
 }
 
-// Remedy of a build that found no compiler, empty when that is not what failed
+// compilerHint returns a compiler installation remedy if output indicates a missing C/C++ compiler.
 func compilerHint(output string) string {
 	for _, pattern := range missingCompilers {
 		for _, m := range pattern.FindAllStringSubmatch(output, -1) {
@@ -511,14 +506,14 @@ func compilerHint(output string) string {
 				return fmt.Sprintf(compilerRemedy, "This package compiles native code, and no compiler was found")
 			}
 			if compilerName.MatchString(filepath.Base(m[1])) {
-				return fmt.Sprintf(compilerRemedy, "The build needs `"+m[1]+"`, which is not on your PATH")
+				return fmt.Sprintf(compilerRemedy, "The build requires `"+m[1]+"`, which is not on PATH")
 			}
 		}
 	}
 	return ""
 }
 
-// Runs an install and again after removing from the cache the packages whose cached copy it found corrupt
+// recovering runs a uv command and retries after purging corrupt cached wheels if needed.
 func (e *pyenv) recovering(ctx context.Context, stage string, attempt func() (uvResult, error)) (uvResult, error) {
 	purged := map[string]bool{}
 	r, err := attempt()
@@ -541,10 +536,10 @@ func (e *pyenv) recovering(ctx context.Context, stage string, attempt func() (uv
 			delete(union, name)
 		}
 		names := slices.Sorted(maps.Keys(union))
-		reporter(e.report).Line(fmt.Sprintf("The downloaded copy of %s is damaged, so it is deleted and the install runs again.", strs.And(names)), ToneDim)
+		reporter(e.report).Line(fmt.Sprintf("Cached download for %s is corrupt; deleting and retrying.", strs.And(names)), ToneDim)
 		if err := e.purge(ctx, names); err != nil {
 			if ie, ok := errors.AsType[*InstallError](err); ok {
-				return r, &InstallError{Package: ie.Package, Cause: fmt.Sprintf("%s Before that, %s failed.", sentenceAbout(ie.Cause, ie.Package),
+				return r, &InstallError{Package: ie.Package, Cause: fmt.Sprintf("%s (while %s failed).", sentenceAbout(ie.Cause, ie.Package),
 					strings.ToLower(uvStep(stage))), Remedy: ie.Remedy, Log: r.log}
 			}
 			return r, err
@@ -560,12 +555,12 @@ func (e *pyenv) recovering(ctx context.Context, stage string, attempt func() (uv
 		return r, nil
 	}
 	if still := failedCached(r.output); len(still) > 0 {
-		remedy := "Choose Check in /programs, which deletes damaged downloads, then try again."
+		remedy := "Run Check in /programs to clear corrupt downloads, then try again."
 		if subset(still, purged) {
-			remedy = "The package source serves a broken file. Try again later."
+			remedy = "The package source is serving a corrupt file. Try again later."
 		}
-		return r, &InstallError{Package: pythonEnvironment, Cause: fmt.Sprintf("%s failed, because the downloaded copy of %s is still damaged after %s "+
-			"was deleted.", uvStep(stage), strs.And(slices.Sorted(maps.Keys(still))), strs.And(slices.Sorted(maps.Keys(purged)))), Remedy: remedy, Log: r.log}
+		return r, &InstallError{Package: pythonEnvironment, Cause: fmt.Sprintf("%s failed: cached download for %s remains corrupt after deleting %s.",
+			uvStep(stage), strs.And(slices.Sorted(maps.Keys(still))), strs.And(slices.Sorted(maps.Keys(purged)))), Remedy: remedy, Log: r.log}
 	}
 	return r, nil
 }
@@ -579,35 +574,35 @@ func subset(a, b map[string]bool) bool {
 	return true
 }
 
-// Removes packages from the uv cache through uv, then deletes what uv left that still fails its checks
+// purge cleans packages from the uv cache and deletes any remaining corrupt archive entries.
 func (e *pyenv) purge(ctx context.Context, names []string) error {
 	quiet := *e
 	quiet.report = nil
 	r, err := quiet.run(ctx, append([]string{"cache", "clean"}, names...), filepath.Dir(e.cache), 900*time.Second)
 	if err != nil {
 		if ie, ok := errors.AsType[*InstallError](err); ok {
-			return &InstallError{Package: pythonEnvironment, Cause: "The damaged Python downloads could not be deleted. " + sentenceAbout(ie.Cause, ""),
-				Remedy: "Stop other icebath installs, then try again.", Log: ie.Log}
+			return &InstallError{Package: pythonEnvironment, Cause: "Failed to delete corrupt Python downloads. " + sentenceAbout(ie.Cause, ""),
+				Remedy: "Stop other icebath installs and try again.", Log: ie.Log}
 		}
 		return err
 	}
 	if r.code != 0 {
-		return &InstallError{Package: pythonEnvironment, Cause: fmt.Sprintf("The damaged downloads for %s could not be deleted.", strs.And(names)),
+		return &InstallError{Package: pythonEnvironment, Cause: fmt.Sprintf("Failed to delete corrupt downloads for %s.", strs.And(names)),
 			Remedy: usualRemedy, Log: r.log}
 	}
 	return removeCorrupt(e.cache, names)
 }
 
-// Selection of a generation root: the generation in use, the digest of what built it, and what it holds
+// selection stores active.json metadata for a generational Python environment.
 type selection map[string]any
 
-// Selection of a root, empty when none was made, refusing a damaged one
+// selected reads active.json from root, returning an empty map if absent or an error if invalid.
 func selected(root string) (selection, error) {
 	data, err := os.ReadFile(filepath.Join(root, "active.json"))
 	if os.IsNotExist(err) {
 		return selection{}, nil
 	}
-	unreadable := Failure(pythonEnvironment, "The record of which environment is in use in "+root+" cannot be read.", "")
+	unreadable := Failure(pythonEnvironment, "Could not read active environment record in "+root+".", "")
 	if err != nil {
 		return nil, unreadable
 	}
@@ -616,12 +611,12 @@ func selected(root string) (selection, error) {
 		return nil, unreadable
 	}
 	if generation, ok := record["generation"].(string); !ok || !generationName.MatchString(generation) {
-		return nil, Failure(pythonEnvironment, "The record of which environment is in use in "+root+" is not valid.", "")
+		return nil, Failure(pythonEnvironment, "Invalid active environment record in "+root+".", "")
 	}
 	return record, nil
 }
 
-// Interpreter of the selected generation of a root, false when none is selected or it is gone
+// selectedPython returns the interpreter path of the active generation under root.
 func selectedPython(name, root string) (string, bool, error) {
 	record, err := selected(root)
 	if err != nil || len(record) == 0 {
@@ -630,18 +625,17 @@ func selectedPython(name, root string) (string, bool, error) {
 	return pythonOf(name, root, record)
 }
 
-// Interpreter of the generation of a root the record read of it selects, false when it is gone
+// pythonOf validates the generation path in record and returns its Python binary path and existence.
 func pythonOf(name, root string, record selection) (string, bool, error) {
 	venv := filepath.Join(root, record["generation"].(string), "venv")
 	if !fsx.Inside(venv, root) {
-		return "", false, Failure(name, "The environment in use points outside its folder.", "")
+		return "", false, Failure(name, "Active environment points outside its root directory.", "")
 	}
 	python := venvPython(venv)
 	return python, fsx.IsFile(python) && fsx.IsFile(filepath.Join(venv, "pyvenv.cfg")), nil
 }
 
-// Program a named side environment of the profile installed beside the interpreter of its selected generation, never installing; false
-// when the environment or the program is not there
+// PythonTool returns the executable path inside an existing side environment without installing.
 func (h *Packages) PythonTool(cfg *config.Config, name, executable string) (string, bool, error) {
 	root, err := environmentRoot(cfg, name)
 	if err != nil {
@@ -654,7 +648,7 @@ func (h *Packages) PythonTool(cfg *config.Config, name, executable string) (stri
 	return tool(python, executable)
 }
 
-// Program an environment installed beside its interpreter, false when it has none of the name
+// tool locates an executable beside the environment's Python interpreter.
 func tool(python, name string) (string, bool, error) {
 	if !simpleName.MatchString(name) {
 		return "", false, invalid("tool executable must be a filename, not a path")
@@ -671,7 +665,7 @@ func tool(python, name string) (string, bool, error) {
 	return "", false, nil
 }
 
-// Selects the generation of a root whose inputs match, building one at its final place only when none does
+// generation reuses or builds a matching venv generation under root and updates active.json.
 func (h *Packages) generation(ctx context.Context, cfg *config.Config, name, root string, inputs, record map[string]any,
 	build func(generation, python string) (string, error), explicit bool, executable string, r Reporter) (string, error) {
 	l := h.lock()
@@ -725,10 +719,10 @@ func (h *Packages) generation(ctx context.Context, cfg *config.Config, name, roo
 		return existing, err
 	}
 	if !explicit && !h.LazyAllowed(cfg) {
-		return "", refuseLazy(ctx, name, "its own Python environment, which is missing or out of date", false)
+		return "", refuseLazy(ctx, name, "a missing or outdated Python environment", false)
 	}
 	if !explicit {
-		if err := agreeTo(ctx, name, name, name+": its own Python environment"); err != nil {
+		if err := agreeTo(ctx, name, name, name+": Python environment"); err != nil {
 			return "", err
 		}
 	}
@@ -777,32 +771,32 @@ func (h *Packages) generation(ctx context.Context, cfg *config.Config, name, roo
 	return got, nil
 }
 
-// A request for an environment that can't be made as asked
+// invalid represents an invalid environment request error.
 type invalid string
 
 func (e invalid) Error() string { return string(e) }
 
-// What a side environment is to hold and where
+// EnvironmentOptions configures an isolated side Python environment.
 type EnvironmentOptions struct {
-	// Simple name of the environment, a folder under the profile's environments
+	// Simple directory name under the profile's environments folder.
 	Name string
-	// Bounded requirements to install, such as "pypdf==6.21.2"
+	// Pinned or bounded PEP 508 requirement specifiers.
 	Requirements []string
-	// A user asked for it, so the lazy install setting does not apply
+	// Bypasses LazyInstalls when user-initiated.
 	Explicit bool
-	// Longest the resolution and install may take, half an hour when zero
+	// Overall resolution and install timeout (defaults to 30m).
 	Timeout time.Duration
-	// Program the requirements must install beside the interpreter, checked before the generation is selected
+	// Optional executable expected alongside the interpreter.
 	Executable string
 	Report     Reporter
 }
 
-// Folder of a profile's side environments
+// environmentsDir returns the directory for the active profile's side environments.
 func environmentsDir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "environments")
 }
 
-// Root of a named side environment
+// environmentRoot returns the directory path for a named side environment.
 func environmentRoot(cfg *config.Config, name string) (string, error) {
 	if !simpleName.MatchString(name) {
 		return "", invalid("environment name must be a simple package name")
@@ -810,8 +804,7 @@ func environmentRoot(cfg *config.Config, name string) (string, error) {
 	return filepath.Join(environmentsDir(cfg), name), nil
 }
 
-// Makes a named isolated environment of the profile hold the requirements, reusing the generation that already does, and returns its
-// interpreter
+// Environment ensures an isolated side environment for the active profile and returns its Python path.
 func (h *Packages) Environment(ctx context.Context, cfg *config.Config, opts EnvironmentOptions) (string, error) {
 	root, err := environmentRoot(cfg, opts.Name)
 	if err != nil {
@@ -820,7 +813,7 @@ func (h *Packages) Environment(ctx context.Context, cfg *config.Config, opts Env
 	return h.environmentAt(ctx, cfg, root, opts)
 }
 
-// Makes the side environment at root hold the requirements, reusing the generation that already does, and returns its interpreter
+// environmentAt creates or reuses an isolated venv generation at root.
 func (h *Packages) environmentAt(ctx context.Context, cfg *config.Config, root string, opts EnvironmentOptions) (string, error) {
 	if len(opts.Requirements) == 0 {
 		return "", invalid("an isolated environment needs a nonempty sequence of requirements")
@@ -854,19 +847,19 @@ func (h *Packages) environmentAt(ctx context.Context, cfg *config.Config, root s
 	return h.generation(ctx, cfg, opts.Name, root, inputs, maps.Clone(inputs), build, opts.Explicit, opts.Executable, opts.Report)
 }
 
-// Project file of a side environment holding the requirements, which uv resolves and installs without building a package of its own
+// sideProject generates a minimal pyproject.toml for resolving side environment requirements.
 func sideProject(requirements []string) []byte {
 	deps, _ := json.Marshal(requirements)
 	return []byte("[project]\nname = \"icebath-side-environment\"\nversion = \"0\"\nrequires-python = \">=3.11\"\ndependencies = " + string(deps) +
 		"\n[tool.uv]\npackage = false\n")
 }
 
-// Builds the project of a generation into its venv: resolved, synced and checked, the venv removed again when any step fails
+// buildProject initializes, locks, syncs, and checks a generation venv, removing it on failure.
 func (h *Packages) buildProject(ctx context.Context, cfg *config.Config, project, python string, explicit bool, timeout time.Duration, upgrade bool,
 	r Reporter) (string, error) {
 	venv := filepath.Join(project, "venv")
 	if fsx.Lexists(venv) {
-		return "", fmt.Errorf("The environment folder %s already exists.", venv)
+		return "", fmt.Errorf("environment directory %s already exists", venv)
 	}
 	e, err := h.pyenv(ctx, cfg, venv, nil, explicit, r)
 	if err != nil {
@@ -892,7 +885,7 @@ func (h *Packages) buildProject(ctx context.Context, cfg *config.Config, project
 	return e.executable(), nil
 }
 
-// Whether a venv still runs: its interpreter, its config and the interpreter it was made from are there
+// healthy reports whether venv has a valid Python binary, pyvenv.cfg, and base Python directory.
 func healthy(venv string) bool {
 	if !fsx.IsFile(venvPython(venv)) {
 		return false

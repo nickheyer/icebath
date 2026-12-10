@@ -29,16 +29,16 @@ import (
 
 const windows = runtime.GOOS == "windows"
 
-// Terminal temp files idle this long are pruned
+// Age threshold for pruning unused terminal temp files.
 const tempIdle = 24 * time.Hour
 
 type registrant struct {
-	// Host whose environment of a profile commands run in
+	// Host terminal environment manager.
 	host *terminal.Terminal
 	bash *bash
-	// Skills of the sessions, whose variables commands get
+	// Skills registry providing command environment variables.
 	skills *skills.Registry
-	// Package manager, whose tools commands find behind the user's own and whose Git Bash commands run with on Windows
+	// Package manager providing bundled tools and Git Bash on Windows.
 	packages *packages.Packages
 }
 
@@ -54,7 +54,7 @@ func (r registrant) Backends() []terminal.Backend {
 		Where: "the local machine",
 		Check: func(cfg *config.Config) error {
 			_, err := r.bash.find(cfg, r.search(cfg))
-			return lacking(err)
+			return missingBash(err)
 		},
 		Doctor: r.doctor,
 		Create: func(ctx context.Context, spec *terminal.Spec) (terminal.Environment, error) {
@@ -63,7 +63,7 @@ func (r registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// PATH the profile's commands find programs on: that of its environment, the package manager's tools behind the user's own
+// search returns the profile PATH augmented with managed package binaries.
 func (r registrant) search(cfg *config.Config) string {
 	env := r.host.ChildEnv(cfg, nil)
 	if key, ok := terminal.PathKey(env); ok {
@@ -72,15 +72,15 @@ func (r registrant) search(cfg *config.Config) string {
 	return ""
 }
 
-// Why commands can't run here when no Bash was found, as what this computer lacks. nil when one was
-func lacking(err error) error {
+// missingBash wraps a bash lookup error as a MissingError.
+func missingBash(err error) error {
 	if err != nil {
 		return &terminal.MissingError{Reason: err.Error()}
 	}
 	return nil
 }
 
-// The Bash that commands run with, and why commands can't run here as the check says it, from the same look for it
+// doctor checks that Bash is available on the host.
 func (r registrant) doctor(cfg *config.Config, _ string, _ bool) ([]terminal.Check, error) {
 	path, err := r.bash.find(cfg, r.search(cfg))
 	if err != nil {
@@ -88,21 +88,21 @@ func (r registrant) doctor(cfg *config.Config, _ string, _ bool) ([]terminal.Che
 		if windows {
 			fix = "Install Git in /programs, or install Git for Windows."
 		}
-		return []terminal.Check{{Label: "Bash", State: "Not found", Detail: "This computer has no Bash, which icebath runs commands with.",
-			Fix: fix}}, lacking(err)
+		return []terminal.Check{{Label: "Bash", State: "Not found", Detail: "Bash is missing, which icebath requires to run commands.",
+			Fix: fix}}, missingBash(err)
 	}
 	return []terminal.Check{{OK: true, Label: "Bash", State: "Found", Detail: "Commands run with " + path + "."}}, nil
 }
 
-// Bash commands run with, looked for again only once it is gone
+// bash caches the resolved Bash executable path.
 type bash struct {
 	mu sync.Mutex
-	// Bash found by the override a profile sets and the PATH it was looked for on
+	// Resolved Bash paths keyed by override and PATH.
 	paths    map[string]string
 	packages *packages.Packages
 }
 
-// Bash the profile's commands run with, looked for on the PATH they run with
+// find locates and caches the Bash executable for the configured PATH.
 func (b *bash) find(cfg *config.Config, path string) (string, error) {
 	override := strings.TrimSpace(cfg.Getenv("ICEBATH_GIT_BASH_PATH"))
 	key := override + "\x00" + path
@@ -118,7 +118,7 @@ func (b *bash) find(cfg *config.Config, path string) (string, error) {
 	return found, err
 }
 
-// Commands run straight on this machine, a fresh bash per command sourcing the session's snapshot
+// environment runs commands directly on the host using a fresh bash process per command.
 type environment struct {
 	*terminal.Shell
 	runner *runner
@@ -142,7 +142,7 @@ func create(ctx context.Context, spec *terminal.Spec, bash *bash, skillset *skil
 	return &environment{Shell: r.shell, runner: r}, nil
 }
 
-// Background jobs run under the user's own shell as a login shell, with the environment commands get and unbuffered Python output
+// Command prepares a background job command using the user's login shell and unbuffered Python output.
 func (e *environment) Command(_ context.Context, script, dir string) (terminal.Command, error) {
 	env, bash, missing := e.runner.env()
 	shell, err := userShell(env["SHELL"], bash, missing)
@@ -165,8 +165,7 @@ type runner struct {
 	pruned   sync.Once
 }
 
-// Environment of a command and the Bash it runs with, found on its PATH: the host's child environment over the session's client
-// toolchain with the variables its skills need, the package manager's tools behind the user's own, Git Bash's folders first on Windows
+// env builds the command environment and locates the Bash binary.
 func (r *runner) env() (map[string]string, string, error) {
 	env := r.spec.ChildEnv(r.skills)
 	key, ok := terminal.PathKey(env)
@@ -180,7 +179,7 @@ func (r *runner) env() (map[string]string, string, error) {
 	return env, bash, err
 }
 
-// Starts bash in a session of its own with the command's environment, its group owned so it dies with icebath
+// Run starts bash in its own process group supervised by icebath.
 func (r *runner) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
 	env, bash, err := r.env()
 	if err != nil {
@@ -204,7 +203,7 @@ func (r *runner) Run(_ context.Context, script string, login bool, _ time.Durati
 	return p, nil
 }
 
-// Removes the snapshot, the cwd file and temp files an interrupted rewrite of the snapshot left
+// Cleanup removes the snapshot file, cwd file, and stale temporary snapshot files.
 func (r *runner) Cleanup(bool) error {
 	snapshot, cwd := r.shell.Snapshot()
 	stale, _ := filepath.Glob(snapshot + ".tmp.*")
@@ -214,8 +213,7 @@ func (r *runner) Cleanup(bool) error {
 	return nil
 }
 
-// A writable temp folder safe to name in a shell: the temp folder setting, then TMPDIR, TMP and TEMP of the profile's environment, then
-// the profile's own
+// TempDir returns a writable temporary directory for shell commands.
 func (r *runner) TempDir() string {
 	cfg := r.spec.Config
 	configured := cfg.GetPath(terminalconfig.TempDir)
@@ -252,19 +250,19 @@ func (r *runner) TempDir() string {
 	return trimmed(fallback)
 }
 
-// Prunes the profile's terminal temp folder once per environment
+// prune triggers background temp file cleanup once per environment.
 func (r *runner) prune(dir string) {
 	r.pruned.Do(func() { go terminal.PruneTemp(dir, tempIdle) })
 }
 
-// A cd target Git Bash understands on Windows
+// QuoteCwd formats cwd for Git Bash on Windows.
 func (r *runner) QuoteCwd(cwd string) string { return terminal.QuoteCwd(windowsToMsys(cwd)) }
 
 func (r *runner) QuotePath(path string) string {
 	return strs.Quote(strings.ReplaceAll(windowsToMsys(path), `\`, "/"))
 }
 
-// Keeps a folder a command ended in when it exists, in its Windows form, otherwise the previous one
+// Observe normalizes and validates an updated working directory path.
 func (r *runner) Observe(_ string, cwd string) (string, bool) {
 	native := msysToWindows(cwd)
 	if native != "" && fsx.IsDir(native) {
@@ -273,8 +271,7 @@ func (r *runner) Observe(_ string, cwd string) (string, bool) {
 	return "", false
 }
 
-// A folder as a user is told it: the folder setting as it writes it, every ${NAME} kept, while the folder is the one it names, otherwise
-// the folder as it is
+// told returns the unexpanded Cwd config expression when cwd matches the configured path.
 func (r *runner) told(cwd string) string {
 	cfg := r.spec.Config
 	configured := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd))
@@ -287,7 +284,7 @@ func (r *runner) told(cwd string) string {
 	return cwd
 }
 
-// Moves to a usable folder when the current one vanished or can't be entered
+// recoverCwd falls back to an accessible ancestor directory if the current cwd no longer exists.
 func (r *runner) recoverCwd() {
 	current := r.shell.Cwd()
 	safe := safeCwd(current, r.told(current))
@@ -300,7 +297,7 @@ func (r *runner) recoverCwd() {
 	r.shell.SetCwd(safe)
 }
 
-// Files sourced before a login snapshot: those the settings name, otherwise the usual profile and bashrc files, the ones that exist
+// initFiles returns existing shell startup files configured via InitFiles or default dotfiles.
 func (r *runner) initFiles() []string {
 	cfg := r.spec.Config
 	_, setting, _ := cfg.Setting(localconfig.InitFiles)
@@ -322,7 +319,7 @@ func (r *runner) initFiles() []string {
 	return files
 }
 
-// Script preceded by quiet guarded sources of the files
+// prependInit prepends guarded source commands for startup files.
 func prependInit(script string, files []string) string {
 	if len(files) == 0 {
 		return script
@@ -335,7 +332,7 @@ func prependInit(script string, files []string) string {
 	return strings.Join(prelude, "\n") + "\n" + script
 }
 
-// Script preceded by a line putting back the parent PATH's folders a login profile dropped
+// restorePath ensures parent PATH entries remain after login shell startup.
 func restorePath(script, parent string) string {
 	if windows {
 		return script
@@ -358,8 +355,7 @@ func restorePath(script, parent string) string {
 		"done; unset __icebath_p; export PATH\n" + script
 }
 
-// The folder when it can be entered, otherwise its nearest ancestor that can, otherwise the system temp folder. Shown is the folder as a
-// user is told it, which the log names
+// safeCwd returns cwd if accessible, otherwise the nearest accessible parent or os.TempDir().
 func safeCwd(cwd, shown string) string {
 	cwd = msysToWindows(cwd)
 	usable := func(path string) bool { return fsx.IsDir(path) && terminal.Searchable(path) }
@@ -392,7 +388,7 @@ func uid() string {
 	return fmt.Sprint(os.Getuid())
 }
 
-// The folder a new environment starts in as an absolute path, a relative one that names the tail of the working folder meaning it
+// initialCwd resolves the starting working directory to an absolute path.
 func initialCwd(cwd string) string {
 	expanded := fsx.ExpandHome(cwd)
 	if cwd == "" {
@@ -436,7 +432,7 @@ var (
 	msysDrive    = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
 )
 
-// A native drive path in Git Bash's form on Windows, unchanged elsewhere
+// windowsToMsys converts a Windows drive path to a Git Bash path on Windows.
 func windowsToMsys(path string) string {
 	if !windows || path == "" {
 		return path
@@ -448,7 +444,7 @@ func windowsToMsys(path string) string {
 	return "/" + strings.ToLower(m[1]) + "/" + strings.TrimLeft(strings.ReplaceAll(m[2], `\`, "/"), "/")
 }
 
-// A Git Bash drive path in its native form on Windows, unchanged elsewhere
+// msysToWindows converts a Git Bash drive path to a Windows path on Windows.
 func msysToWindows(path string) string {
 	if !windows || path == "" {
 		return path
@@ -464,8 +460,7 @@ func msysToWindows(path string) string {
 	return strings.ToUpper(m[1]) + ":" + tail
 }
 
-// Bash commands run with: the one on their PATH, otherwise the usual places. On Windows the package manager's Git Bash, otherwise the
-// override a profile sets, otherwise Git for Windows'
+// findBash locates Bash on PATH or standard install directories, preferring managed Git Bash on Windows.
 func findBash(managed, override, path string) (string, error) {
 	onPath := packages.Which("bash", path)
 	if windows {
@@ -488,12 +483,12 @@ func findBash(managed, override, path string) (string, error) {
 		}
 	}
 	if windows {
-		return "", errors.New("This computer has no Bash, which icebath runs commands with. Install Git in /programs, or install Git for Windows.")
+		return "", errors.New("Bash is missing, which icebath requires to run commands. Install Git in /programs or install Git for Windows.")
 	}
-	return "", errors.New("This computer has no Bash, which icebath runs commands with. Install Bash so it is on your PATH.")
+	return "", errors.New("Bash is missing, which icebath requires to run commands. Install Bash so it is on your PATH.")
 }
 
-// Places Git Bash lives on Windows, the override first, a PATH bash that is the WSL or Store launcher never
+// windowsBash lists candidate Git Bash executable paths on Windows, excluding WSL and Store shims.
 func windowsBash(override, onPath string) []string {
 	var candidates []string
 	if override != "" {
@@ -519,18 +514,17 @@ func windowsBash(override, onPath string) []string {
 	return strs.Unique(candidates)
 }
 
-// Whether a bash really starts, a broken install or a launcher failing here
+// starts verifies that the bash binary executes exit 0.
 func starts(bash string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return proc.Helper(ctx, nil, bash, "-c", "exit 0").Run() == nil
 }
 
-// Shells that understand how background jobs are started
+// Shells compatible with background job invocation.
 var compatible = []string{"bash", "zsh", "sh", "dash", "ksh", "mksh"}
 
-// The user's login shell for background jobs, as the SHELL of the commands' environment names it, when it is of the sh family, otherwise
-// bash, or why there is none when missing says
+// userShell returns the user's login shell if compatible and executable, otherwise falls back to bash.
 func userShell(shell, bash string, missing error) (string, error) {
 	if !windows && shell != "" && slices.Contains(compatible, filepath.Base(shell)) && fsx.Executable(shell) {
 		return shell, nil
@@ -538,7 +532,7 @@ func userShell(shell, bash string, missing error) (string, error) {
 	return bash, missing
 }
 
-// PATH with the folders of the Git Bash at bash first, so its coreutils win over System32's lookalikes
+// gitBashFirst prepends Git Bash binary directories to PATH so its coreutils take precedence over System32.
 func gitBashFirst(bash, path string) string {
 	parent := filepath.Dir(filepath.Dir(bash))
 	root := parent

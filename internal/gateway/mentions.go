@@ -9,13 +9,13 @@ import (
 	"unicode/utf8"
 )
 
-// Most people a chat keeps by name for a reply to call
+// peopleKept is the maximum number of recent participants remembered per chat for @mention matching.
 const peopleKept = 200
 
-// Spans of Markdown where nothing calls anyone: blocks and spans of code, and links
+// uncalled matches Markdown code blocks, inline code spans, and links excluded from @mention scanning.
 var uncalled = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`|\\[[^\\]\n]+\\]\\([^)\n]+\\)")
 
-// Takes note of who wrote in the chat, so a reply that calls them by name tells them where the app has mentions
+// met records person as the most recent participant in chat for @mention resolution.
 func (g *Gateway) met(ctx context.Context, link *Link, chat Chat, person Person) {
 	if person.ID == "" {
 		return
@@ -29,7 +29,7 @@ func (g *Gateway) met(ctx context.Context, link *Link, chat Chat, person Person)
 	}
 }
 
-// Puts the user first among the people of the chat, by what they are called now. true when that changed what is kept
+// meet moves person to the front of p.People, returning true if the list changed.
 func (p *place) meet(person Person) bool {
 	person = Person{ID: person.ID, Name: person.Name, Aliases: slices.Clone(person.Aliases), Bot: person.Bot}
 	at := slices.IndexFunc(p.People, func(known Person) bool { return known.ID == person.ID })
@@ -48,8 +48,7 @@ func (p *place) meet(person Person) bool {
 	return true
 }
 
-// Who wrote in the chat as far as the host knows: those of the thread, of the chat it is in, and the people of its chats that talk to
-// sessions, each once
+// people returns known participants for chat (thread, parent chat, and active routes) without duplicates.
 func (g *Gateway) people(ctx context.Context, link *Link, chat Chat) []Person {
 	var out []Person
 	add := func(person Person) {
@@ -81,7 +80,7 @@ func (g *Gateway) people(ctx context.Context, link *Link, chat Chat) []Person {
 	return out
 }
 
-// What a user is called by after an at sign: their name, each of their handles and their id
+// callable returns trimmed mention identifiers (name, ID, and aliases) for person without leading @.
 func callable(person Person) []string {
 	var out []string
 	for _, name := range append([]string{person.Name, person.ID}, person.Aliases...) {
@@ -92,14 +91,12 @@ func callable(person Person) []string {
 	return out
 }
 
-// Whether the character goes on a word, so an at sign right after it, as in an address of mail, calls nobody
+// wordy reports whether r is a word character (letter, digit, or underscore) that blocks adjacent @mentions.
 func wordy(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
-// People the Markdown calls in the chat, each by the words that call them: an at sign and the name, a handle or the id of someone who
-// wrote in the chat, in any case, outside code and links, with no letter of a word right before the sign or right after the name. The
-// longest name that fits wins, so @Ann Lee calls Ann Lee rather than Ann
+// calls scans markdown outside code and links for @mentions matching chat participants, preferring the longest match.
 func (g *Gateway) calls(ctx context.Context, link *Link, chat Chat, markdown string) []Mention {
 	if !strings.Contains(markdown, "@") {
 		return nil
@@ -142,7 +139,7 @@ func (g *Gateway) calls(ctx context.Context, link *Link, chat Chat, markdown str
 	return out
 }
 
-// The mentions whose words the text holds, for one message of a reply posted in parts
+// within filters mentions to those appearing in text for multi-part reply delivery.
 func within(mentions []Mention, text string) []Mention {
 	var out []Mention
 	for _, mention := range mentions {

@@ -10,67 +10,52 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// QueueMax caps the queued inputs for one session. An admission past the cap is refused as queue_full, after the exact-retry replay and
-// before the gate.
+// QueueMax caps queued inputs per session; additional admissions fail with queue_full after retry checks and before the gate.
 const QueueMax = 32
 
-// RetryHorizon is how long an exact retry gets the settled reply byte for byte, and how long a tombstone from a sweep lasts before the
-// reaper deletes it.
+// RetryHorizon is the retention duration for exact-retry replies and sweep tombstones before pruning.
 const RetryHorizon = 7 * 24 * time.Hour
 
-// Steering is the outcome for a queued admission that the session passed to the running claim on its queue. The admission stays bound to
-// the epoch and the generation for that claim until it settles to steered or interrupted, or returns to the queue.
+// Steering marks a queued admission passed to the active claim until it resolves to steered, interrupted, or re-queued.
 const Steering = "steering"
 
-// AdmittedField and AdmittedDetail are the field and the detail for the one admission_conflict that proves a request was already
-// admitted: the principal sent this request id to this session before, with another payload. Every other admission conflict, over a
-// route, a binding or a lineage, carries another field, so a client can rely on the field to find this case.
+// AdmittedField and AdmittedDetail identify the admission_conflict refusal returned when a request ID is reused with a different payload.
 const (
 	AdmittedField  = "request_id"
 	AdmittedDetail = "this request id was already admitted with another payload"
 )
 
-// AdmittedConflict returns the admission_conflict refusal that proves the request was already admitted. errors.Is matches every refusal
-// with that reason, field and detail against it.
+// AdmittedConflict returns the admission_conflict refusal for a reused request ID with a mismatched payload.
 func AdmittedConflict() *fault.Refusal {
 	return fault.Refuse(fault.ReasonAdmissionConflict, AdmittedField, AdmittedDetail)
 }
 
-// OwnerRule is the host data that the owner rule reads when it decides whether a stored owner stamp belongs to a caller: a history
-// binding subject, or the user id on a session without a route. The caller builds it, and every operation that compares a stored owner
-// takes it in its arguments, so the rule never reads host state on its own.
+// OwnerRule supplies host ownership context used to match stored owner stamps against callers without reading host state directly.
 type OwnerRule struct {
-	// HostSubject is the operating system subject for the machine owner: uid:<n> on unix and sid:<sid> on windows
+	// HostSubject is the OS subject for the machine owner: uid:<n> on Unix or sid:<sid> on Windows.
 	HostSubject string
-	// LoginProviders lists the sign-in providers with stamps that identify the machine owner
+	// LoginProviders lists sign-in providers with stamps mapping to the machine owner.
 	LoginProviders map[string]bool
 }
 
-// LocalSources returns the surface labels for sessions a user runs at this computer: the terminal app, the command line and its
-// one-question form, the plain local label, the desktop and a code editor. A session with such a label and no route is owner history,
-// and a native resume adopts it under a new receipt.
+// LocalSources returns the source labels for local user sessions (terminal, CLI, oneshot, desktop, and ACP editors).
 func LocalSources() []string {
 	return []string{"tui", "cli", "oneshot", "local", "desktop", "acp"}
 }
 
-// LocalSource reports whether source is a label in LocalSources.
+// LocalSource reports whether source is in LocalSources.
 func LocalSource(source string) bool {
 	return slices.Contains(LocalSources(), source)
 }
 
-// SurfaceKey is the input payload key for the surface record, and ClientKey is the key inside that record for the stamp that identifies
-// the connection behind the request.
+// SurfaceKey and ClientKey locate the transient client stamp excluded from exact-retry input digests.
 const (
 	SurfaceKey = "surface_v1"
 	ClientKey  = "client"
 )
 
-// RetryInput returns the part of an input payload that is its exact-retry identity: the payload without the client stamp at
-// surface_v1.client, and without surface_v1 when no other key is left in it. An app updated between a send and its retry still sends
-// the same request, so the stamp stays out of the digest. The stored payload keeps the stamp. A payload without a stamp is returned
-// unchanged, so the digest over a payload that never had a stamp does not move. An object is a *jsonx.Object, or a Go map with string
-// keys behind any pointers. A changed payload comes back as a new *jsonx.Object when the original is a *jsonx.Object, and as a new
-// map[string]any otherwise.
+// RetryInput returns payload without surface_v1.client (and without surface_v1 if empty) for exact-retry fingerprinting.
+// Unstamped payloads are returned unchanged; modified payloads preserve their top-level map or *jsonx.Object container type.
 func RetryInput(payload any) any {
 	keys, get, ok := jsonObject(payload)
 	if !ok {
@@ -104,11 +89,11 @@ func RetryInput(payload any) any {
 	return shaped(payload, out)
 }
 
-// derefLimit caps the pointers that jsonObject follows, the same cap jsonx applies when it reads a value
+// derefLimit matches jsonx's pointer dereference cap.
 const derefLimit = 10000
 
-// jsonObject returns the keys in v and a lookup for their values when v is a JSON object: a *jsonx.Object, or a Go map with string
-// keys behind any pointers. A Go map has no key order, so its keys come sorted
+// jsonObject extracts keys and a value lookup from a *jsonx.Object or string-keyed Go map (dereferencing pointers).
+// Go map keys are returned sorted.
 func jsonObject(v any) ([]string, func(string) (any, bool), bool) {
 	for range derefLimit {
 		switch x := v.(type) {
@@ -149,7 +134,7 @@ func jsonObject(v any) ([]string, func(string) (any, bool), bool) {
 	return nil, nil, false
 }
 
-// shaped returns o when v is a *jsonx.Object, and otherwise a map[string]any with the same keys and values
+// shaped returns o if v is a *jsonx.Object, or a plain map[string]any copy otherwise.
 func shaped(v any, o *jsonx.Object) any {
 	if _, ok := v.(*jsonx.Object); ok {
 		return o

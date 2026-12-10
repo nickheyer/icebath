@@ -151,25 +151,24 @@ type ConfigServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
 	Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error)
-	// Value of any key as it is resolved: a setting, a key no setting names, or a variable of the profile's environment
+	// Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
 	Value(context.Context, *v1.ValueRequest) (*v1.ValueResponse, error)
-	// Saves a value typed on the command line: a setting, or a variable of the profile's .env for a key shaped like one
+	// Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
 	Put(context.Context, *v1.PutRequest) (*v1.PutResponse, error)
-	// Removes the value a key holds, or a variable from the profile's .env
+	// Removes a setting value or a variable from the profile .env file.
 	Unset(context.Context, *v1.UnsetRequest) (*v1.UnsetResponse, error)
-	// Where the settings are kept, what the administrator manages and who else decides them
+	// Config file paths, administrator-managed settings, and active config sources.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Which variables are set and what the saved settings leave inactive
+	// Checks required/optional variables and reports inactive or stray settings.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// What config show prints beside the settings: the API keys, masked, the messaging platforms, the values skills declare
+	// Summary data displayed by config show alongside settings: masked API keys, messaging platforms, and skill values.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Text of a config file, and that text saved back after an edit
+	// Reads and writes raw config file text.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
-	// Makes a config file of the profile that is not there yet: every setting of its scope commented out at its default, with what it does
+	// Creates a missing profile config file populated with commented-out defaults and descriptions.
 	Seed(context.Context, *v1.SeedRequest) (*v1.SeedResponse, error)
-	// Values of the keys as they are read for use, sent each time one of them changes, whoever changed it: another window, another
-	// terminal or a hand edit of a settings file. Nothing is sent when the stream opens
+	// Streams updated key values whenever any client or manual file edit modifies them. Emits nothing on initial open.
 	Watch(context.Context, *v1.WatchRequest) (ConfigServiceWatchClientStream, error)
 }
 
@@ -204,25 +203,24 @@ type ConfigServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
 	Set(context.Context, *v1.SetRequest) (*v1.SetResponse, error)
-	// Value of any key as it is resolved: a setting, a key no setting names, or a variable of the profile's environment
+	// Resolved value of a setting key, an arbitrary config key, or a profile environment variable.
 	Value(context.Context, *v1.ValueRequest) (*v1.ValueResponse, error)
-	// Saves a value typed on the command line: a setting, or a variable of the profile's .env for a key shaped like one
+	// Saves a CLI-provided value to a setting, or to the profile .env file if the key matches an environment variable name.
 	Put(context.Context, *v1.PutRequest) (*v1.PutResponse, error)
-	// Removes the value a key holds, or a variable from the profile's .env
+	// Removes a setting value or a variable from the profile .env file.
 	Unset(context.Context, *v1.UnsetRequest) (*v1.UnsetResponse, error)
-	// Where the settings are kept, what the administrator manages and who else decides them
+	// Config file paths, administrator-managed settings, and active config sources.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Which variables are set and what the saved settings leave inactive
+	// Checks required/optional variables and reports inactive or stray settings.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// What config show prints beside the settings: the API keys, masked, the messaging platforms, the values skills declare
+	// Summary data displayed by config show alongside settings: masked API keys, messaging platforms, and skill values.
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
-	// Text of a config file, and that text saved back after an edit
+	// Reads and writes raw config file text.
 	Read(context.Context, *v1.ReadRequest) (*v1.ReadResponse, error)
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
-	// Makes a config file of the profile that is not there yet: every setting of its scope commented out at its default, with what it does
+	// Creates a missing profile config file populated with commented-out defaults and descriptions.
 	Seed(context.Context, *v1.SeedRequest) (*v1.SeedResponse, error)
-	// Values of the keys as they are read for use, sent each time one of them changes, whoever changed it: another window, another
-	// terminal or a hand edit of a settings file. Nothing is sent when the stream opens
+	// Streams updated key values whenever any client or manual file edit modifies them. Emits nothing on initial open.
 	Watch(context.Context, *v1.WatchRequest, ConfigServiceWatchServerStream) error
 }
 

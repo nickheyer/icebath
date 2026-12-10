@@ -12,9 +12,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// openWakeWord's audio contract, which no model file states: it hears 16 kHz audio in chunks of 80 ms, the mel model reads each chunk
-// with the 30 ms of audio before it, and the mel values are scaled by v/10 + 2 before the embedding model reads them. The buffers hold
-// the latest ten seconds, eight of them counted as heard when the pipeline starts.
+// Audio contract for openWakeWord: 16 kHz input in 80 ms chunks, 30 ms mel overlap, v/10 + 2 mel scaling, and a 10-second rolling
+// buffer prefilled with 8 seconds of silence.
 const (
 	sampleRate = 16000
 	chunk      = 1280
@@ -24,28 +23,27 @@ const (
 	autofill   = 8
 )
 
-// Input tensor ranks tell the package's models apart: the mel model reads audio samples, the embedding model reads a mel frame grid by band
-// with one channel, and a wake model reads a run of embeddings.
+// Input tensor ranks distinguish the mel spectrogram, embedding, and wake-word classifier models.
 const (
 	audioRank     = 2
 	melGridRank   = 4
 	embeddingRank = 3
 )
 
-// bundle is the package's model files, sorted by what their tensors show each one is.
+// bundle groups openWakeWord .tflite model files by role.
 type bundle struct {
 	mel, embedding string
-	// wake are the wake models, each trained for one phrase, in name order
+	// wake lists phrase classifier models in filename order.
 	wake []string
 }
 
-// bundles saves each models folder's sorting by the folder and its files' times, because sorting loads every model.
+// bundles caches model classification results by directory path and file modification times.
 var bundles struct {
 	sync.Mutex
 	sorted map[string]bundle
 }
 
-// classify sorts a models folder's .tflite files by their tensor shapes. Where two models share a kind, the first in name order is taken.
+// classify inspects .tflite files in dir by tensor shape, selecting the first mel and embedding models and all matching wake models.
 func classify(t *tflite, dir string) (bundle, error) {
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.tflite"))
 	slices.Sort(paths)
@@ -64,7 +62,7 @@ func classify(t *tflite, dir string) (bundle, error) {
 	for _, path := range paths {
 		rank, values, err := probe(t, path)
 		if err != nil {
-			log.Debug().Err(err).Str("file", path).Msg("An openWakeWord model file could not be loaded, so it was left out")
+			log.Debug().Err(err).Str("file", path).Msg("Skipping unreadable openWakeWord model file")
 			continue
 		}
 		switch {
@@ -77,7 +75,7 @@ func classify(t *tflite, dir string) (bundle, error) {
 		}
 	}
 	if found.mel == "" || found.embedding == "" {
-		return bundle{}, fmt.Errorf("%s does not have the mel and embedding models in the shapes that openWakeWord runs. Install openWakeWord again in %s.", dir,
+		return bundle{}, fmt.Errorf("%s is missing compatible mel and embedding models for openWakeWord. Reinstall openWakeWord in %s.", dir,
 			place)
 	}
 	if bundles.sorted == nil {
@@ -87,15 +85,15 @@ func classify(t *tflite, dir string) (bundle, error) {
 	return found, nil
 }
 
-// features runs the mel spectrogram and embedding models over a rolling audio buffer, sized by the two models' tensors
+// features runs the mel spectrogram and embedding models over a rolling audio buffer.
 type features struct {
 	mel, emb     *stage
 	audio        []float32
 	pendingAudio int
 	frames       []float32
 	pendingMels  int
-	// mels is the mel bands per frame, embFrames the frames one embedding reads, embStep the frames one chunk adds, embValues the values of
-	// one embedding, and maxMels the buffer's frame capacity
+	// mels is bands per frame, embFrames is frames per embedding, embStep is frames per chunk, embValues is embedding length, and maxMels is
+	// buffer frame capacity.
 	mels, embFrames, embStep, embValues, maxMels int
 }
 
@@ -124,7 +122,7 @@ func newFeatures(t *tflite, melPath, embPath string) (*features, error) {
 	values := f.mel.outputs()
 	if values == 0 || values%f.mels != 0 {
 		f.close()
-		return nil, f.mel.shape(fmt.Sprintf("mel spectrogram output of %d values is not whole %d-band frames", values, f.mels))
+		return nil, f.mel.shape(fmt.Sprintf("mel spectrogram output of %d values is not a multiple of %d bands", values, f.mels))
 	}
 	f.embStep = values / f.mels
 	f.maxMels = max(f.embFrames, maxSeconds*sampleRate/chunk*f.embStep)
@@ -133,7 +131,7 @@ func newFeatures(t *tflite, melPath, embPath string) (*features, error) {
 	return f, nil
 }
 
-// Feeds samples, yielding each embedding window they complete
+// process feeds PCM samples and invokes yield for each completed embedding window.
 func (f *features) process(samples []int16, yield func([]float32) error) error {
 	if !f.mel.open() || !f.emb.open() {
 		return nil
@@ -152,7 +150,7 @@ func (f *features) process(samples []int16, yield func([]float32) error) error {
 			return err
 		}
 		if len(frames)%f.mels != 0 {
-			return f.mel.shape(fmt.Sprintf("mel spectrogram output of %d values is not whole %d-band frames", len(frames), f.mels))
+			return f.mel.shape(fmt.Sprintf("mel spectrogram output of %d values is not a multiple of %d bands", len(frames), f.mels))
 		}
 		for i, v := range frames {
 			frames[i] = v/10 + 2
@@ -167,7 +165,7 @@ func (f *features) process(samples []int16, yield func([]float32) error) error {
 				return err
 			}
 			if len(embedding)%f.embValues != 0 {
-				return f.emb.shape(fmt.Sprintf("embedding output of %d values is not whole %d-value windows", len(embedding), f.embValues))
+				return f.emb.shape(fmt.Sprintf("embedding output of %d values is not a multiple of %d", len(embedding), f.embValues))
 			}
 			if err := yield(embedding); err != nil {
 				return err
@@ -252,7 +250,7 @@ func (c *classifier) reset() {
 
 func (c *classifier) close() { c.stage.release() }
 
-// stem returns a model file's name without its extension. A bundled model is offered under this name.
+// stem returns the base filename of path without its extension.
 func stem(path string) string {
 	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 }

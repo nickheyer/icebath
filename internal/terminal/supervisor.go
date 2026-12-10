@@ -20,27 +20,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Shell that reaps the process groups it was told of once icebath is gone, however it went
+// Shell script that terminates registered process groups when the control pipe closes on icebath exit.
 //
 //go:embed supervisor.sh
 var supervisorScript string
 
 const supervisorName = "icebath-process-supervisor"
 
-// A supervisor that dies sooner than this after starting may not be able to stay up
+// Minimum uptime before assuming a supervisor restart loop is failing.
 const supervisorMinUptime = 5 * time.Second
 
-// An idle supervisor exits this long after its last group was released
+// Delay before closing an idle supervisor after its last process group is released.
 const supervisorIdle = 30 * time.Second
 
-// Keeps the process groups icebath started dying with it: a resident shell holding a pipe only icebath writes, which kills every group
-// still registered once the pipe closes, icebath having exited or been killed
+// Supervisor ensures spawned process groups terminate when icebath exits by tracking them in a child shell.
 type Supervisor struct {
 	mu     sync.Mutex
 	shell  *supervisorShell
 	groups map[int]bool
 	idle   *time.Timer
-	// The running shell was itself a quick restart after a signal, so another quick death is not retried at once
+	// Set when the running shell was immediately restarted after a signal to prevent tight restart loops.
 	youngRestart bool
 }
 
@@ -88,7 +87,7 @@ func (s *supervisorShell) exited() bool {
 	}
 }
 
-// Starts the shell in a session of its own, sharing nothing with icebath but its control pipe
+// startSupervisorShell launches the supervisor shell in its own session connected via stdin pipe.
 func startSupervisorShell() (*supervisorShell, error) {
 	cmd := exec.Command(proc.Shell(), "-c", supervisorScript, supervisorName, strconv.Itoa(syscall.Getpgrp()))
 	cmd.Env = proc.Environ(proc.Machine())
@@ -108,13 +107,13 @@ func startSupervisorShell() (*supervisorShell, error) {
 	return s, nil
 }
 
-// Makes the groups die with icebath however it dies
+// Own registers process groups to be terminated if icebath exits.
 func (s *Supervisor) Own(pgids ...int) { s.update("register", pgids) }
 
-// Stops covering the groups, icebath having stopped them itself
+// Release unregisters process groups after icebath stops them.
 func (s *Supervisor) Release(pgids ...int) { s.update("unregister", pgids) }
 
-// Sends register or unregister lines to the shell, starting it when needed. A failure never fails a child
+// update sends register/unregister commands to the supervisor shell, starting it on demand.
 func (s *Supervisor) update(verb string, pgids []int) {
 	if len(pgids) == 0 {
 		return
@@ -154,7 +153,7 @@ func (s *Supervisor) update(verb string, pgids []int) {
 	}
 }
 
-// Forgets groups with no member left, answering them
+// pruneLocked removes dead process groups and returns their IDs.
 func (s *Supervisor) pruneLocked() []int {
 	var stale []int
 	for pgid := range s.groups {
@@ -169,7 +168,7 @@ func (s *Supervisor) pruneLocked() []int {
 	return stale
 }
 
-// Starts a shell and tells it every group covered now
+// startLocked starts the supervisor shell and registers all active process groups.
 func (s *Supervisor) startLocked() {
 	shell, err := startSupervisorShell()
 	if err != nil {
@@ -188,7 +187,7 @@ func (s *Supervisor) startLocked() {
 	}
 }
 
-// Restarts a shell that died on its own while groups were covered, unless it can't stay up
+// watch restarts the supervisor shell if it exits unexpectedly while groups remain registered.
 func (s *Supervisor) watch(shell *supervisorShell) {
 	started, young := time.Now(), s.youngRestart
 	go func() {
@@ -206,9 +205,9 @@ func (s *Supervisor) watch(shell *supervisorShell) {
 		old := time.Since(started) >= supervisorMinUptime
 		youngSignal := !old && shell.code < 0 && !young
 		restart := old || youngSignal
-		what := "It could not stay up, so it is tried again at the next registration."
+		what := "It could not stay up and will retry at the next registration."
 		if restart {
-			what = "It is restarted."
+			what = "Restarting."
 		}
 		log.Warn().
 			Msgf("owner-death supervisor exited (status %d) with %d process group(s) registered. %s", shell.code, len(s.groups), what)
@@ -220,7 +219,7 @@ func (s *Supervisor) watch(shell *supervisorShell) {
 	}()
 }
 
-// Closes the shell's pipe once no group was covered for the idle grace
+// releaseWhenIdleLocked closes the supervisor shell pipe after supervisorIdle with no registered groups.
 func (s *Supervisor) releaseWhenIdleLocked(shell *supervisorShell) {
 	s.stopIdleLocked()
 	s.idle = time.AfterFunc(supervisorIdle, func() {

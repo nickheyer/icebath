@@ -7,46 +7,37 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// The shell removes the quotes of rm '-rf' X before rm reads its argv, while the rules anchor flags on blanks, so the quoted spelling
-// would match nothing. One more variant is read beside the faithful ones, in which a quoted word loses its quotes only where the shell
-// itself sees a command word (k'ill', sudo 'rm', as the command-word walker finds them) or an option word (unquoted text starting with -:
-// '-rf', --'hard', -r'f'). File names, -name patterns, messages and subcommands keep their quotes, and heredoc bodies and redirection
-// targets stay as written. A word loses its quotes only when its quoted text is plain characters, so the rewrite is the very word the
-// shell passes: '-rf /' stays quoted, as unquoted it would split
-
-// Unquoted characters that end a shell word
+// Unquoted characters that delimit shell words.
 const quotedBreaks = " \t\r\n;&|()<>"
 
-// Words a command word spelled with quotes keeps them for: unquoted it would be a reserved word, not the program the shell runs
+// Reserved shell keywords that retain quotes when quoted in command position.
 var quotedReserved = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "fi": true, "for": true, "while": true,
 	"until": true, "do": true, "done": true, "case": true, "esac": true, "in": true, "function": true, "select": true, "time": true,
 	"coproc": true}
 
-// Characters of the unquoted text kept to tell an option or a command word apart
+// Maximum unquoted prefix runes inspected to classify a word as a command or option.
 const quotedValueRunes = 64
 
-// One shell word being read: its pieces of output, where its quote characters sit among them, and whether dropping them leaves the same
-// word
+// quotedWord tracks a shell word's segments and quote indices for selective unquoting.
 type quotedWord struct {
-	// Offsets that may name the word: where it starts, and two before that when a backslash line break leads it
+	// Candidate start offsets (word start, and two bytes earlier after a line continuation).
 	keys   []int
 	pieces []string
-	// Indexes into pieces of each quote character
+	// Indices in pieces containing quote characters.
 	quotes []int
-	// Every character inside quotes is one whose quoting changes nothing, and no substitution or $ is in the word
+	// True when quoted characters are all literal and the word contains no $ or substitution.
 	plain bool
-	// The first characters of the word with its quotes removed
+	// Prefix of the word with quotes removed.
 	value string
 	runes int
 }
 
-// Whether the character is one a quote around it never changes
+// quotedLiteral reports whether r is safe to unquote without altering shell semantics.
 func quotedLiteral(r rune) bool {
 	return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("_./:@%+=,-", r)
 }
 
-// Word as written, or without its quotes when it is an option or a command word. starts gives the command-word starts and is asked only
-// here. A redirection target is a file name and keeps its quotes
+// text returns the word, dropping quotes when it is an option or command word and not a redirection target.
 func (w *quotedWord) text(starts func() map[int]bool, target bool) string {
 	if len(w.quotes) > 0 && w.plain && !target && (strings.HasPrefix(w.value, "-") || w.command(starts)) {
 		for _, i := range w.quotes {
@@ -56,7 +47,7 @@ func (w *quotedWord) text(starts func() map[int]bool, target bool) string {
 	return strings.Join(w.pieces, "")
 }
 
-// Whether the word stands where the shell reads a command word and unquoted would still be one, neither an assignment nor a reserved word
+// command reports whether the word is in command position and would remain a command if unquoted.
 func (w *quotedWord) command(starts func() map[int]bool) bool {
 	known := false
 	for _, key := range w.keys {
@@ -68,7 +59,7 @@ func (w *quotedWord) command(starts func() map[int]bool) bool {
 	return known && !Assigns(w.value) && !quotedReserved[w.value]
 }
 
-// Script with every $((...)) blanked byte by byte, its offsets kept: a << inside one is a shift, not a heredoc
+// blankArithmetic blanks $((...)) arithmetic expressions byte-for-byte so << inside them is not parsed as a heredoc.
 func (l Lexer) blankArithmetic(script string) string {
 	l.Enter()
 	defer l.Leave()
@@ -98,8 +89,8 @@ func (l Lexer) blankArithmetic(script string) string {
 	return string(out)
 }
 
-// Appends the script text[start:end] to out with its command and option words unquoted and its heredoc bodies as written. false when its
-// words can't be told apart: a heredoc that can't be parsed or never ends, or a quote left open, which the shell rejects
+// rewrite appends unquoted script segments of text[start:end] to out while preserving heredoc bodies.
+// Returns false if heredoc boundaries or quotes cannot be resolved cleanly.
 func (l Lexer) rewrite(text string, starts func() map[int]bool, start, end int, out *[]string) bool {
 	l.Enter()
 	defer l.Leave()
@@ -124,7 +115,7 @@ func (l Lexer) rewrite(text string, starts func() map[int]bool, start, end int, 
 		if !l.rewriteWords(text, starts, cursor, bodyStart, out) {
 			return false
 		}
-		// The terminator line belongs to the heredoc too: it is never a word of the command
+		// Keep the heredoc terminator line out of command unquoting.
 		terminatorEnd := end
 		if bodyEnd < end {
 			if n := strings.IndexByte(text[bodyEnd:end], '\n'); n >= 0 {
@@ -137,7 +128,7 @@ func (l Lexer) rewrite(text string, starts func() map[int]bool, start, end int, 
 	return true
 }
 
-// rewrite for a stretch that holds no heredoc body. Each substitution in it is rewritten one nesting level deeper
+// rewriteWords processes a slice without heredoc bodies and recurses into command substitutions.
 func (l Lexer) rewriteWords(text string, starts func() map[int]bool, start, end int, out *[]string) bool {
 	var word *quotedWord
 	target, closed := false, true
@@ -148,7 +139,7 @@ func (l Lexer) rewriteWords(text string, starts func() map[int]bool, start, end 
 				*out = append(*out, word.text(starts, target))
 				word, target = nil, false
 			}
-			// The target of a < or > follows the blanks after it
+			// Following word after < or > is a redirection target.
 			target = target || text[i] == '<' || text[i] == '>'
 			*out = append(*out, text[i:j])
 			continue
@@ -169,11 +160,11 @@ func (l Lexer) rewriteWords(text string, starts func() map[int]bool, start, end 
 			word.quotes = append(word.quotes, len(word.pieces))
 			word.pieces = append(word.pieces, text[i:j])
 		case step.Kind == Subst && strings.HasPrefix(text[i:], "$(("):
-			// Arithmetic, not a script
+			// Arithmetic expression, not a command script.
 			word.pieces = append(word.pieces, text[i:j])
 			word.plain = false
 		case step.Kind == Subst:
-			// A $(...) or backtick body is a script of its own
+			// Recurse into $(...) or backtick command substitution bodies.
 			body := i + 1
 			if strings.HasPrefix(text[i:], "$(") {
 				body = i + 2
@@ -206,10 +197,8 @@ func (l Lexer) rewriteWords(text string, starts func() map[int]bool, start, end 
 	return closed
 }
 
-// The command with its quoted command and option words unquoted (rm '-rf' X, kill -9 '-1', git reset "--hard"), start-marked like the
-// faithful variant and passed through normalize, the detector's own normalizer. Empty when nothing unquotes or the words can't be told
-// apart. Heredoc bodies are blanked first, their line breaks kept, so their quotes can't throw the walker off, and the $'...' words a body
-// hid from the caller's expansion are expanded. A body inside a substitution is found again when that substitution is rewritten
+// UnquotedWords removes literal quotes from command and option words (e.g., rm '-rf' X) and passes the result through normalize.
+// Returns empty if nothing changed or if quotes/heredocs are malformed.
 func (l Lexer) UnquotedWords(command string, normalize func(string) string) string {
 	if !strings.ContainsAny(command, `'"`) {
 		return ""
@@ -249,7 +238,7 @@ func (l Lexer) UnquotedWords(command string, normalize func(string) string) stri
 	if !l.rewrite(scanned, starts, 0, len(scanned), &pieces) {
 		return ""
 	}
-	// Unquoting only drops quote characters, so the same length means nothing was unquoted. Characters are counted as Python's len counts
+	// Unquoting only removes quote characters, so an identical rune count means no quotes were dropped.
 	unquoted := strings.Join(pieces, "")
 	if utf8.RuneCountInString(unquoted) == utf8.RuneCountInString(scanned) {
 		return ""

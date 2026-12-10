@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// asks maps each forced Rendering method to its protocol names in a window's drawing report.
+// asks maps each forced Rendering option to its protocol identifiers in the terminal capability report.
 var asks = map[string][]string{
 	pictures.Kitty: {pictures.ProtocolKittyCells, pictures.ProtocolKittyPlaced},
 	pictures.ITerm: {pictures.ProtocolITerm},
@@ -41,33 +41,31 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// hatching finds the profile's hatches left halfway: a hatch that stopped because icebath closed, a failed hatch that kept its paid
-// pictures, and a hatched pet never kept. Continuing draws more pictures, which cost money, so only the user continues.
+// hatching reports incomplete hatches (stopped, failed with saved images, or ready to save).
 func (c checks) hatching(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var findings []doctor.Finding
 	for _, it := range c.hatches.List(cfg.Profile()) {
 		key := "hatch/" + it.ID
 		switch it.State {
 		case hatchery.Stopped:
-			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "A hatch stopped because icebath closed", Detail: it.Title,
+			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Hatch stopped when icebath closed", Detail: it.Title,
 				Key: key, Fix: "Continue or discard it in /hatch."})
 		case hatchery.Failed:
-			findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "A hatch failed", Detail: it.Title + ": " + it.Error, Key: key,
+			findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Hatch failed", Detail: it.Title + ": " + it.Error, Key: key,
 				Fix: "Continue or discard it in /hatch."})
 		case hatchery.Ready:
-			findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "A hatched pet is waiting to be kept", Detail: it.Title, Key: key,
+			findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Hatched pet waiting to be kept", Detail: it.Title, Key: key,
 				Fix: "Keep or discard it in /hatch."})
 		}
 	}
 	return findings, nil
 }
 
-// files checks that every installed pet reads and draws, that the profile's chosen pet is installed, and that the downloaded pets a
-// restore left out are back.
+// files verifies installed pet sheets, checks the selected pet, and flags missing downloaded pets.
 func (c checks) files(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if err := c.pets.Readable(); err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The pets folder can't be read", Detail: doctor.Said(err),
-			Fix: "Make " + c.pets.Dir() + " readable by the user that runs icebath.", Key: "folder"}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Pets directory is unreadable", Detail: doctor.Said(err),
+			Fix: "Make " + c.pets.Dir() + " readable by the user running icebath.", Key: "folder"}}, nil
 	}
 	pets, broken, err := c.pets.List()
 	if err != nil {
@@ -98,35 +96,34 @@ func (c checks) files(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Downloaded pets are missing from their folder",
-			Detail: strings.Join(names, ", "), Fix: "Repair downloads them again from their sources.", Key: "missing",
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Downloaded pets are missing from disk",
+			Detail: strings.Join(names, ", "), Fix: "Repair redownloads them from their sources.", Key: "missing",
 			Repair: func(ctx context.Context) (string, error) { return c.refetch(ctx, cfg, names) }})
 	}
 	if name := strings.TrimSpace(cfg.GetString(petconfig.Chosen)); name != "" {
 		if _, err := c.pets.Find(name); err != nil {
-			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The profile's pet is not installed", Detail: name,
-				Fix: "Pick another pet in /pets, or install " + name + " again.", Key: "chosen"})
+			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Selected pet is not installed", Detail: name,
+				Fix: "Select another pet in /pets, or reinstall " + name + ".", Key: "chosen"})
 		}
 	}
 	if len(findings) == 0 {
-		return []doctor.Finding{{Status: doctor.Good, Text: "The installed pets can be drawn", Detail: strs.Count(len(pets), "pet")}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Installed pets are valid", Detail: strs.Count(len(pets), "pet")}}, nil
 	}
 	return findings, nil
 }
 
-// broken returns the finding for a pet that can't be drawn. A repair downloads a downloaded pet again, and only the user can mend one of
-// their own.
+// broken builds a finding for an invalid pet, offering auto-repair for downloaded pets.
 func (c checks) broken(cfg *config.Config, name, dir, why string) doctor.Finding {
-	finding := doctor.Finding{Status: doctor.Warn, Text: "The pet " + name + " can't be drawn", Detail: why, Key: "broken/" + name,
+	finding := doctor.Finding{Status: doctor.Warn, Text: "Pet " + name + " failed validation", Detail: why, Key: "broken/" + name,
 		Fix: "Remove it in /pets, or restore the files in " + dir + "."}
 	if _, downloaded := c.pets.Source(name); downloaded {
-		finding.Fix = "Repair downloads it again."
+		finding.Fix = "Repair redownloads it."
 		finding.Repair = func(ctx context.Context) (string, error) { return c.refetch(ctx, cfg, []string{name}) }
 	}
 	return finding
 }
 
-// refetch downloads the named pets again and says how many came back.
+// refetch redownloads the named pets and returns a summary.
 func (c checks) refetch(ctx context.Context, cfg *config.Config, names []string) (string, error) {
 	var failed []string
 	for _, name := range names {
@@ -135,12 +132,12 @@ func (c checks) refetch(ctx context.Context, cfg *config.Config, names []string)
 		}
 	}
 	if len(failed) > 0 {
-		return "", fmt.Errorf("Some pets could not be downloaded again. %s", strings.Join(failed, " "))
+		return "", fmt.Errorf("Failed to redownload some pets. %s", strings.Join(failed, " "))
 	}
-	return "Downloaded " + strs.Count(len(names), "pet") + " again.", nil
+	return "Redownloaded " + strs.Count(len(names), "pet") + ".", nil
 }
 
-// drawing checks that the last terminal to show the pet supports the method that the Rendering setting forces.
+// drawing checks whether the last terminal that displayed the pet supports the configured Rendering option.
 func (c checks) drawing(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(petconfig.Enabled) {
 		return nil, nil
@@ -152,15 +149,15 @@ func (c checks) drawing(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		return nil, nil
 	}
 	if slices.ContainsFunc(drawing.Draws, func(way string) bool { return slices.Contains(ways, way) }) {
-		return []doctor.Finding{{Status: doctor.Good, Text: "The last terminal to show the pet supports its rendering", Detail: asked}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Last terminal supports configured pet rendering", Detail: asked}}, nil
 	}
 	terminal := drawing.Terminal
 	if terminal == "" {
 		terminal = "an unknown terminal"
 	}
-	return []doctor.Finding{{Status: doctor.Warn, Text: "The last terminal to show the pet does not support " + asked,
-		Detail: terminal + ", drawn in text blocks", Key: "unsupported",
-		Fix: "Set Rendering to Automatic in /settings, under Pet, or use a terminal that supports " + asked + ".",
+	return []doctor.Finding{{Status: doctor.Warn, Text: "Last terminal does not support " + asked,
+		Detail: terminal + "; rendered with text blocks", Key: "unsupported",
+		Fix: "Set Rendering to Automatic in /settings under Pet, or use a terminal that supports " + asked + ".",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Change(petconfig.Drawing, pictures.Auto); err != nil {
 				return "", err

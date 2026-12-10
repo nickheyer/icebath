@@ -23,25 +23,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// TouchedKey is the model settings key of the root session of a delegation tree that records the checkouts its lanes worked in
+// TouchedKey is the session config key recording checkouts used by a delegation tree.
 const TouchedKey = "_worktrees"
 
-// MaxTouched is the most rows one record keeps: a new checkout past it is not recorded
+// MaxTouched caps the number of recorded checkouts per session.
 const MaxTouched = 200
 
-// Characters of a subagent's task its rows keep as their goal
+// Maximum character length preserved for a subagent goal summary.
 const goalChars = 160
 
-// Touched is one checkout a conversation worked in: its top folder, and the subagent lane that worked there with its task, both empty for
-// the conversation itself
+// Touched records a checkout path worked in by a session or subagent lane.
 type Touched struct {
 	Path     string `json:"path"`
 	Subagent string `json:"subagent_id,omitempty"`
 	Goal     string `json:"goal,omitempty"`
 }
 
-// Checkout returns the checkout the path belongs to, its links followed: the nearest folder at or above it that holds a .git entry, a
-// folder for a main checkout and a file for a linked worktree. Empty outside one. No git runs
+// Checkout returns the git checkout root containing path (following symlinks), or empty if outside a repository.
 func Checkout(path string) string {
 	if path == "" {
 		return ""
@@ -62,8 +60,7 @@ func Checkout(path string) string {
 	}
 }
 
-// Git folder of the checkout: its .git folder, or the folder the gitdir line of a linked worktree's .git file names. False when that file
-// is no such pointer
+// gitDirOf returns the .git directory for root, resolving linked worktree gitdir pointers.
 func gitDirOf(root string) (string, bool) {
 	marker := filepath.Join(root, ".git")
 	if !fsx.IsFile(marker) {
@@ -84,7 +81,7 @@ func gitDirOf(root string) (string, bool) {
 	return fsx.Resolved(dir), true
 }
 
-// Head returns the branch the checkout has checked out, read from the HEAD of its git folder. Empty when it is detached or can't be read
+// Head returns the checked-out branch name for root, or empty if detached or unreadable.
 func Head(root string) string {
 	dir, ok := gitDirOf(root)
 	if !ok {
@@ -103,14 +100,14 @@ func Head(root string) string {
 		return ""
 	}
 	ref = strings.TrimSpace(ref)
-	// A repository that keeps its refs in a reftable names refs/heads/.invalid in its HEAD file, so git reads the branch from the table
+	// Reftable repositories write refs/heads/.invalid in HEAD so git resolves the branch via symbolic-ref.
 	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && !git.BranchName(branch) {
 		ref, _, _ = output(context.Background(), root, 10*time.Second, "symbolic-ref", "-q", "HEAD")
 	}
 	return branchOf(ref)
 }
 
-// Branch a full ref names, empty for a ref outside refs/heads and for a name git takes for no branch
+// branchOf extracts a valid branch name from a refs/heads/ ref.
 func branchOf(ref string) string {
 	branch, ok := strings.CutPrefix(ref, "refs/heads/")
 	if !ok || !git.BranchName(branch) || !utf8.ValidString(branch) {
@@ -119,8 +116,7 @@ func branchOf(ref string) string {
 	return branch
 }
 
-// Main returns the main checkout of the repository the checkout belongs to: the folder above the git folder its commondir names. The
-// checkout itself for a main checkout and whenever its git folder can't be read. Every worktree of a repository shares its remotes
+// Main returns the main repository checkout containing root, or root if unreadable.
 func Main(root string) string {
 	dir, ok := gitDirOf(root)
 	if !ok {
@@ -144,19 +140,17 @@ func Main(root string) string {
 	return filepath.Dir(common)
 }
 
-// Characters a shell reads as operators, each run of them a word of its own
+// Shell operator characters split into separate tokens.
 const shellPunct = "();<>|&"
 
 var (
-	// Options of git before its subcommand whose value is the next word
+	// Git flags before the subcommand that consume the next word as a value
 	gitValued = strs.Set("-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source")
-	// Options of git before its subcommand after which git prints what was asked or refuses, and works in no folder
+	// Git flags before the subcommand that terminate repository execution
 	gitEnds = strs.Set("--exec-path", "--html-path", "--man-path", "--info-path", "--list-cmds")
 )
 
-// GitDirs returns the folders the git -C options of the command name, in the order they come, each an existing folder. A relative one is
-// read against the folder an earlier -C of the same git left it in, otherwise against the first of the bases it is a folder under, such as
-// where the command ended and where it started. The scripts a POSIX shell runs with -c are read too. None when the quoting doesn't close
+// GitDirs returns existing directories specified via git -C flags in command, resolving relative paths and POSIX shell -c scripts.
 func GitDirs(command string, bases []string) []string {
 	if !strings.Contains(strings.ToLower(command), "git") {
 		return nil
@@ -183,7 +177,7 @@ func GitDirs(command string, bases []string) []string {
 		if name != "git" {
 			continue
 		}
-		// Each -C of one git starts from where the one before it left git, and git stops at one it can't enter
+		// Resolve each -C relative to the previous -C directory, stopping on an invalid directory.
 		at, lost := "", false
 	options:
 		for i+1 < len(words) && strings.HasPrefix(words[i+1], "-") {
@@ -209,7 +203,7 @@ func GitDirs(command string, bases []string) []string {
 	return dirs
 }
 
-// Name of the program a word runs: what follows its last slash, a leading backtick dropped, on Windows in lower case without .exe
+// program extracts the normalized executable name from a command word.
 func program(word string) string {
 	word = strings.TrimLeft(word, "`")
 	seps := "/"
@@ -220,7 +214,7 @@ func program(word string) string {
 	return word[strings.LastIndexAny(word, seps)+1:]
 }
 
-// Script a POSIX shell runs with -c, read from the words after the shell, and whether it runs one
+// shellScript extracts the inline -c script from POSIX shell arguments.
 func shellScript(args []string) (string, bool) {
 	command := false
 	for i := 0; i < len(args); i++ {
@@ -236,7 +230,7 @@ func shellScript(args []string) (string, bool) {
 		case strings.HasPrefix(word, "--"):
 		case len(word) > 1 && (word[0] == '-' || word[0] == '+'):
 			command = command || word[0] == '-' && strings.ContainsRune(word[1:], 'c')
-			// -o and -O name a shell option in the next word
+			// -o and -O consume an option argument in the next word.
 			if last := word[len(word)-1]; last == 'o' || last == 'O' {
 				i++
 			}
@@ -247,8 +241,7 @@ func shellScript(args []string) (string, bool) {
 	return "", false
 }
 
-// Folder a git -C operand names, empty when it names none: an absolute one as it is, a relative one against the folder the -C before it
-// left git in, none after one git could not enter, otherwise against the first of the bases under which it is a folder
+// operandDir resolves a git -C operand relative to the prior -C directory or candidate base directories.
 func operandDir(operand, at string, lost bool, bases []string) string {
 	path := native(fsx.ExpandHome(operand))
 	if filepath.IsAbs(path) {
@@ -271,10 +264,10 @@ func operandDir(operand, at string, lost bool, bases []string) string {
 	return ""
 }
 
-// A drive path as Git Bash writes it on Windows: /c/x, /mnt/c/x or /cygdrive/c/x
+// Matches Git Bash drive paths on Windows (/c/x, /mnt/c/x, /cygdrive/c/x).
 var bashDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
 
-// Path in the form of this system: on Windows a drive path Git Bash wrote in its native form, elsewhere as it is
+// native converts Git Bash drive paths to native Windows paths.
 func native(path string) string {
 	if runtime.GOOS != "windows" {
 		return path
@@ -286,11 +279,10 @@ func native(path string) string {
 	return strings.ToUpper(m[1]) + `:\` + strings.TrimLeft(strings.ReplaceAll(m[2], "/", `\`), `\`)
 }
 
-// What the edit of a record gives back when it would not change it, so nothing is written
-var errUnchanged = errors.New("The record of checkouts is unchanged.")
+// Sentinel error returned when a Touched update is a no-op.
+var errUnchanged = errors.New("Checkout record unchanged.")
 
-// Note records the checkouts of the folders a finished tool call worked in on the record of root, the root session of the delegation tree
-// of the lane that made the call, through the store's write at the tip of root's compression chain. A failed write is only logged
+// Note records touched checkouts for a session or subagent lane at the tip of root's compression chain.
 func (w *Worktrees) Note(ctx context.Context, store sessions.Store, root string, lane Touched, dirs []string) {
 	if store == nil || root == "" {
 		return
@@ -307,12 +299,11 @@ func (w *Worktrees) Note(ctx context.Context, store sessions.Store, root string,
 		return merged, nil
 	})
 	if err != nil && !errors.Is(err, errUnchanged) {
-		log.Debug().Err(err).Str("session", root).Msg("The checkouts a session worked in could not be recorded")
+		log.Debug().Err(err).Str("session", root).Msg("Failed to record touched checkouts")
 	}
 }
 
-// Rows of the lane for the checkouts of the folders, in the order the folders were used, each checkout once at its last use. A lane with
-// no subagent is the conversation's own and has no goal, and a goal keeps its first goalChars characters with its spaces collapsed
+// touchedRows deduplicates and normalizes checkout records for dirs in order of last use.
 func touchedRows(lane Touched, dirs []string) []Touched {
 	if lane.Subagent == "" {
 		lane.Goal = ""
@@ -334,14 +325,12 @@ func touchedRows(lane Touched, dirs []string) []Touched {
 	return rows
 }
 
-// Whether two rows are of one checkout and one lane, paths compared as this system compares them
+// sameTouched reports whether two Touched entries refer to the same lane and checkout path.
 func sameTouched(a, b Touched) bool {
 	return a.Subagent == b.Subagent && fsx.Fold(a.Path) == fsx.Fold(b.Path)
 }
 
-// Record with the rows added, and whether that changed it: a row new to its lane is added while the record holds fewer than MaxTouched,
-// and a subagent lane back at a checkout it left moves that row to the end, as a lane's last row is where it works now. The conversation's
-// own rows never move. It has no effects, so a write the store retries runs it again safely
+// mergeTouched merges new rows into entries idempotently, keeping subagent lanes ordered by most recent checkout.
 func mergeTouched(entries, rows []Touched) ([]Touched, bool) {
 	merged := slices.Clone(entries)
 	changed := false
@@ -368,7 +357,7 @@ func mergeTouched(entries, rows []Touched) ([]Touched, bool) {
 	return merged, changed
 }
 
-// Well-formed rows of a stored record: objects with a path, a subagent and a goal that are not text read as none
+// storedTouched parses valid Touched entries from raw JSON.
 func storedTouched(raw json.RawMessage) []Touched {
 	var items []json.RawMessage
 	if json.Unmarshal(raw, &items) != nil {
@@ -391,8 +380,7 @@ func storedTouched(raw json.RawMessage) []Touched {
 	return rows
 }
 
-// TouchedBy returns the checkouts the conversation of the session and its subagents worked in, in the order of the record at the tip of
-// the session's compression chain. A checkout whose folder is gone is left out, as a removed worktree is finished work
+// TouchedBy returns existing checkouts recorded at the tip of session's compression chain.
 func (w *Worktrees) TouchedBy(ctx context.Context, store sessions.Store, session string) ([]Touched, error) {
 	if store == nil || session == "" {
 		return nil, nil

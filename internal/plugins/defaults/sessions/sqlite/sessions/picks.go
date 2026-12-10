@@ -16,26 +16,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The verbs and bodies below keep the frozen launch settings of local conversations: the snapshot that a prepared commit is made against,
-// the five policy commands that a receipted mutation commits, the policy operations that a session picked, the refresh of the settings of
-// an idle session, the picks a viewer makes on a chat app, and the deferred slot that holds a model or reasoning pick a running turn held
-// back. A body runs inside the write of the mutation that commits it and returns plain refusals from package fault, and every verb returns
-// typed(err, session) for the session it acts on
+// Management of frozen launch settings for local conversations: local snapshots, policy commands (model, reasoning, workspace,
+// editor_mcp, edit_policy), policy pick tracking, idle policy refreshes, chat pick commits, and deferred model/reasoning picks.
+// Helper bodies execute inside mutation transactions returning fault refusals, while exported methods wrap errors with typed(err, session).
 
-// applied is what a command body hands the mutation that runs it
+// applied stores updates returned by a command body to the enclosing mutation.
 type applied struct {
-	// revised are the sessions whose runtime revision the commit moves forward by one
+	// revised lists sessions that increment runtime_revision by 1 on commit.
 	revised []string
-	// fields are the fields of the result that the command answers with, set over the ones the mutation sets itself
+	// fields overrides result fields returned by the mutation.
 	fields map[string]any
-	// touched are the sessions whose rows the command wrote, which the watchers hear of once the write commits
+	// touched lists session IDs modified by the command for watcher notifications after commit.
 	touched []string
-	// owning is set when the command made a session that this process runs, which the registry hears of once the write commits
+	// owning marks sessions newly claimed by this process for registry notification after commit.
 	owning bool
 }
 
-// announce tells the watchers of the sessions the command wrote, and the registry of a session this process took up, once the write that
-// ran the command has committed
+// announce notifies session watchers and the ownership registry after a command mutation commits.
 func (a applied) announce(s *store) {
 	if len(a.touched) > 0 {
 		s.changed(a.touched...)
@@ -45,7 +42,7 @@ func (a applied) announce(s *store) {
 	}
 }
 
-// sessionAndTarget returns the session and its target, once when they are the same session
+// sessionAndTarget deduplicates session and target IDs when they refer to the same session.
 func sessionAndTarget(session, target string) []string {
 	if target == session {
 		return []string{session}
@@ -53,7 +50,7 @@ func sessionAndTarget(session, target string) []string {
 	return []string{session, target}
 }
 
-// noCommand reports whether c holds no command: nil, or a nil pointer to a command type
+// noCommand reports whether c is nil or a typed nil command pointer.
 func noCommand(c authority.Command) bool {
 	if c == nil {
 		return true
@@ -62,8 +59,7 @@ func noCommand(c authority.Command) bool {
 	return value.Kind() == reflect.Pointer && value.IsNil()
 }
 
-// plainJSON returns a value that jsonx.DecodeLoose read with every object as a map[string]any and every list as a []any, the form the maps
-// that callers hand the store take, so a stored result reads back the way it was given
+// plainJSON converts jsonx.DecodeLoose values into plain maps and slices matching caller map types.
 func plainJSON(v any) any {
 	switch value := v.(type) {
 	case *jsonx.Object:
@@ -82,7 +78,7 @@ func plainJSON(v any) any {
 	return v
 }
 
-// storedMap reads stored JSON text the way Python's json.loads reads it, as an object, and false when the text is not a JSON object
+// storedMap parses JSON text as an object map, returning false if invalid or not a JSON object.
 func storedMap(text string) (map[string]any, bool) {
 	decoded, err := jsonx.DecodeLoose([]byte(text))
 	if err != nil {
@@ -92,18 +88,16 @@ func storedMap(text string) (map[string]any, bool) {
 	return object, ok
 }
 
-// receiptResult reads the result of a stored change receipt that replayReceipt returned. A result that is not a JSON object is
-// storage_unavailable, because the store holds what it wrote
+// receiptResult decodes a stored mutation receipt's result JSON. Non-objects indicate storage corruption.
 func receiptResult(raw json.RawMessage) (map[string]any, error) {
 	result, ok := storedMap(string(raw))
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "receipt_json", "the stored result of a change is not a JSON object")
+		return nil, fault.Refuse(fault.ReasonStorageUnavailable, "receipt_json", "stored mutation receipt result is not a JSON object")
 	}
 	return result, nil
 }
 
-// storeMutationReceipt stores the receipt of a committed change under its fingerprint key for the session the change named: the digest of
-// the change and its result, the JSON object replayReceipt reads. A result with no canonical JSON form is invalid_params
+// storeMutationReceipt persists a mutation receipt keyed by session and fingerprint with serialized JSON result.
 func storeMutationReceipt(ctx context.Context, tx *sql.Tx, key, session, digest string, result map[string]any) error {
 	text, err := authority.CanonicalObject(map[string]any{"digest": digest, "result": result})
 	if err != nil {
@@ -114,10 +108,8 @@ func storeMutationReceipt(ctx context.Context, tx *sql.Tx, key, session, digest 
 	return err
 }
 
-// localSnapshot reads, inside the caller's write, the snapshot of the local conversation whose creation id is the session: its receipt in
-// JSON form, the target that the lineage of the receipt validates to and the runtime revision of that target, with the stored receipt. A
-// session without a receipt refuses runtime_coordination_required, a lineage that does not validate refuses storage_unavailable, and the
-// session and its target must pass requireTargetAdvanceable, which also runs the owner check of each
+// localSnapshot reads the local receipt, validates its lineage tip, checks target advanceability and ownership,
+// and returns the snapshot with its target's runtime_revision.
 func (s *store) localSnapshot(ctx context.Context, tx *sql.Tx, session string) (authority.LocalSnapshot, authority.Binding, error) {
 	receipt, found, err := fullReceipt(ctx, tx, session)
 	switch {
@@ -125,7 +117,7 @@ func (s *store) localSnapshot(ctx context.Context, tx *sql.Tx, session string) (
 		return authority.LocalSnapshot{}, authority.Binding{}, err
 	case !found:
 		return authority.LocalSnapshot{}, authority.Binding{}, fault.Refuse(fault.ReasonCoordinationRequired, "session_id",
-			"the session has no local receipt, so only the process that runs it can make this change")
+			"session has missing local receipt: only its owning process can modify it")
 	}
 	target, err := validTip(ctx, tx, receipt)
 	if err != nil {
@@ -139,7 +131,7 @@ func (s *store) localSnapshot(ctx context.Context, tx *sql.Tx, session string) (
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return authority.LocalSnapshot{}, authority.Binding{}, fault.Refuse(fault.ReasonStorageUnavailable, "lineage",
-			"the session that the receipt of the conversation targets is missing")
+			"target session from conversation receipt is missing")
 	case err != nil:
 		return authority.LocalSnapshot{}, authority.Binding{}, err
 	}
@@ -147,13 +139,12 @@ func (s *store) localSnapshot(ctx context.Context, tx *sql.Tx, session string) (
 	return snapshot, receipt, nil
 }
 
-// validatePrepared reads the snapshot of the conversation again inside the caller's write and checks the prepared commit against it: no
-// prepared commit refuses runtime_coordination_required, and a snapshot that moved since the commit was prepared refuses revision_conflict
+// validatePrepared re-reads the conversation snapshot inside the write and verifies it matches prepared.Snapshot.
 func (s *store) validatePrepared(ctx context.Context, tx *sql.Tx, session string, prepared *authority.PreparedMutation) (authority.LocalSnapshot,
 	authority.Binding, error) {
 	if prepared == nil {
 		return authority.LocalSnapshot{}, authority.Binding{}, fault.Refuse(fault.ReasonCoordinationRequired, "prepared",
-			"the change needs the commit that the process running the session prepares")
+			"prepared commit is required from the owning process")
 	}
 	snapshot, receipt, err := s.localSnapshot(ctx, tx, session)
 	if err != nil {
@@ -161,13 +152,12 @@ func (s *store) validatePrepared(ctx context.Context, tx *sql.Tx, session string
 	}
 	if !snapshot.Equal(prepared.Snapshot) {
 		return authority.LocalSnapshot{}, authority.Binding{}, fault.Refuse(fault.ReasonRevisionConflict, "snapshot",
-			"the conversation changed after the commit was prepared")
+			"conversation state changed after commit was prepared")
 	}
 	return snapshot, receipt, nil
 }
 
-// commitPolicy validates the prepared commit and writes its policy as the frozen launch settings of the conversation, moving the runtime
-// generation of the session forward. It returns the snapshot the commit was checked against and the new generation
+// commitPolicy validates prepared, stores its policy into the local receipt, advances execution_generation, and returns both.
 func (s *store) commitPolicy(ctx context.Context, tx *sql.Tx, session string, prepared *authority.PreparedMutation) (authority.LocalSnapshot,
 	authority.Generation, error) {
 	snapshot, _, err := s.validatePrepared(ctx, tx, session, prepared)
@@ -181,12 +171,10 @@ func (s *store) commitPolicy(ctx context.Context, tx *sql.Tx, session string, pr
 	return snapshot, generation, nil
 }
 
-// storePolicy writes the policy as the frozen launch settings in the receipt of the conversation whose creation id is the session, and
-// moves the runtime generation of the session forward by one, so the next turn runs under the new settings. It returns that generation. A
-// nil policy and a policy with no canonical JSON form are invalid_params
+// storePolicy updates frozen launch settings in the conversation's local receipt and bumps runtime_generation by 1.
 func storePolicy(ctx context.Context, tx *sql.Tx, session string, policy map[string]any) (authority.Generation, error) {
 	if policy == nil {
-		return 0, fault.Refuse(fault.ReasonInvalidParams, "policy", "the commit carries no launch settings")
+		return 0, fault.Refuse(fault.ReasonInvalidParams, "policy", "commit policy must not be nil")
 	}
 	stored, err := authority.StoredObject(policy)
 	if err != nil {
@@ -198,19 +186,18 @@ func storePolicy(ctx context.Context, tx *sql.Tx, session string, policy map[str
 	return bumpGeneration(ctx, tx, session)
 }
 
-// bumpGeneration moves the runtime generation of the session forward by one and returns it, refusing not_found for a missing session
+// bumpGeneration increments runtime_generation by 1 for session and returns the new value, or not_found if missing.
 func bumpGeneration(ctx context.Context, tx *sql.Tx, session string) (authority.Generation, error) {
 	var generation int64
 	err := tx.QueryRowContext(ctx, `UPDATE sessions SET runtime_generation = runtime_generation + 1 WHERE id = ? RETURNING runtime_generation`,
 		session).Scan(&generation)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fault.Refuse(fault.ReasonNotFound, "session_id", "no session has this id")
+		return 0, fault.Refuse(fault.ReasonNotFound, "session_id", "session not found")
 	}
 	return authority.Generation(generation), err
 }
 
-// policyOperation reports whether policyIn commits the operation: model, reasoning, workspace, editor_mcp and edit_policy, the commands
-// that write the frozen launch settings the process running the session prepared
+// policyOperation reports whether op is a policy command (model, reasoning, workspace, editor_mcp, or edit_policy).
 func policyOperation(operation string) bool {
 	switch operation {
 	case authority.OperationModel, authority.OperationReasoning, authority.OperationWorkspace, authority.OperationEditorMCP,
@@ -220,33 +207,19 @@ func policyOperation(operation string) bool {
 	return false
 }
 
-// policyIn commits a policy command inside the write of its mutation. It validates the prepared commit against the snapshot of the
-// conversation whose creation id is the session, writes the prepared policy, moves the runtime generation of the session forward, and then
-// runs what the command adds:
-//
-//   - model sets the model of the target to the model of the policy and the provider in its model settings to the provider the policy's
-//     config_json names for the model, keeping every other setting, so the transcript and the cached prompt stay as they are. The deferred
-//     slot of the session goes, because this pick is newer than a model pick waiting there, except that a level deferred beside a model
-//     pick stays when this pick carries no level of its own
-//   - reasoning takes the level out of the deferred slot, also the level inside a deferred model pick, and keeps the slot only while it
-//     still holds a model pick
-//   - workspace moves every row of the conversation and the target to the cwd of the policy with the git identity of the prepared commit,
-//     replacing the branch and the repository root, never merging them, and counting a new git generation on each row
-//   - editor_mcp and edit_policy answer with what the prepared commit and the command carry
-//
-// Every policy command moves the revision of the session and its target, and answers with execution_generation, the new generation. A
-// command that is not a policy command, and a policy that lacks what the command reads, are invalid_params
+// policyIn applies a policy command inside a mutation transaction: validating prepared commit, storing policy, bumping generation,
+// and applying command-specific effects (model, reasoning, workspace, editor_mcp, edit_policy).
 func (s *store) policyIn(ctx context.Context, tx *sql.Tx, session string, command authority.Command,
 	prepared *authority.PreparedMutation) (applied, error) {
 	if noCommand(command) {
-		return applied{}, fault.Refuse(fault.ReasonInvalidParams, "command", "the request carries no command")
+		return applied{}, fault.Refuse(fault.ReasonInvalidParams, "command", "mutation request requires a command")
 	}
 	parsed, err := authority.ParseMutation(command.Operation(), command.Payload())
 	if err != nil {
 		return applied{}, err
 	}
 	if !policyOperation(parsed.Operation()) {
-		return applied{}, fault.Refuse(fault.ReasonInvalidParams, "operation", "the change does not write the launch settings")
+		return applied{}, fault.Refuse(fault.ReasonInvalidParams, "operation", "unsupported policy command operation")
 	}
 	snapshot, generation, err := s.commitPolicy(ctx, tx, session, prepared)
 	if err != nil {
@@ -282,19 +255,18 @@ func (s *store) policyIn(ctx context.Context, tx *sql.Tx, session string, comman
 	return out, nil
 }
 
-// modelPicked runs what the model command adds after its policy is written: the model and provider of the target and the deferred slot of
-// the session
+// modelPicked applies model and provider updates on target and updates any deferred pick slot.
 func modelPicked(ctx context.Context, tx *sql.Tx, session, target string, pick authority.ModelPick, policy, fields map[string]any) error {
 	model, ok := bindingText(policy["model"])
 	if !ok {
-		return fault.Refuse(fault.ReasonInvalidParams, "policy.model", "the prepared launch settings name no model")
+		return fault.Refuse(fault.ReasonInvalidParams, "policy.model", "prepared launch settings require a model")
 	}
 	config, _ := bindingText(policy["config_json"])
 	settings, _ := storedMap(config)
 	section, _ := settings["model"].(map[string]any)
 	provider, named := section["provider"]
 	if !named {
-		return fault.Refuse(fault.ReasonInvalidParams, "policy.config_json", "the prepared launch settings name no provider for the model")
+		return fault.Refuse(fault.ReasonInvalidParams, "policy.config_json", "prepared launch settings require a provider for the model")
 	}
 	encoded, err := authority.Canonical(provider)
 	if err != nil {
@@ -332,8 +304,7 @@ func modelPicked(ctx context.Context, tx *sql.Tx, session, target string, pick a
 	return nil
 }
 
-// reasoningPicked runs what the reasoning command adds after its policy is written: the deferred slot loses every level it holds, and it
-// stays only while it still holds a model pick
+// reasoningPicked clears any deferred reasoning level on session while retaining deferred model picks without effort.
 func reasoningPicked(ctx context.Context, tx *sql.Tx, session string, pick authority.ReasoningPick, fields map[string]any) error {
 	slot, _, found, err := deferredSlot(ctx, tx, session)
 	if err != nil {
@@ -360,7 +331,7 @@ func reasoningPicked(ctx context.Context, tx *sql.Tx, session string, pick autho
 	return nil
 }
 
-// effortOf returns the level of the pick as its payload sends it, nil for a pick that returns the session to the level of its profile
+// effortOf extracts the serialized reasoning effort level, or nil when resetting to profile default.
 func effortOf(pick authority.ReasoningPick) any {
 	if pick.Effort == nil {
 		return nil
@@ -368,13 +339,12 @@ func effortOf(pick authority.ReasoningPick) any {
 	return *pick.Effort
 }
 
-// workspacePicked runs what the workspace command adds after its policy is written: every row of the conversation and the target take the
-// cwd of the policy and the git identity of the prepared commit. It returns the rows it wrote
+// workspacePicked updates cwd and git metadata on all conversation rows and target, returning modified session IDs.
 func workspacePicked(ctx context.Context, tx *sql.Tx, session, target string, prepared *authority.PreparedMutation,
 	fields map[string]any) ([]string, error) {
 	cwd := prepared.Policy["cwd"]
 	if _, ok := bindingText(cwd); !ok && jsonx.KindOf(cwd) != jsonx.KindNone {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "policy.cwd", "the cwd of the prepared launch settings is neither text nor null")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "policy.cwd", "prepared launch settings cwd must be a string or null")
 	}
 	rows, err := conversationRows(ctx, tx, session)
 	if err != nil {
@@ -393,7 +363,7 @@ func workspacePicked(ctx context.Context, tx *sql.Tx, session, target string, pr
 	return rows, nil
 }
 
-// orNull returns the text, and nil for an empty text, the way a result names a value the session does not have
+// orNull returns s, or nil when s is empty.
 func orNull(text string) any {
 	if text == "" {
 		return nil
@@ -401,8 +371,7 @@ func orNull(text string) any {
 	return text
 }
 
-// conversationRows returns every row of the local conversation the session belongs to, from the querier: its creation id first, then each
-// segment of the receipt's lineage without repeats, and the session alone when no receipt lineage holds it
+// conversationRows returns ordered unique session IDs for session's local conversation (creation ID first, then receipt lineage).
 func conversationRows(ctx context.Context, q querier, session string) ([]string, error) {
 	owner, err := receiptOwner(ctx, q, session)
 	if err != nil {
@@ -428,11 +397,8 @@ func conversationRows(ctx context.Context, q querier, session string) ([]string,
 	return ids, nil
 }
 
-// picksOn returns the policy operations, model, reasoning and workspace, that receipts of the session committed outside a deferral, below
-// the revision before when it is set. The receipts stay with the session past its deletion, so they are the lasting record of what a user
-// picked. To them it adds the picks the local receipt of the session records, which a branch copied from its parent with the parent's
-// settings. A receipt that records none adds the picks of the branch receipt that made the session, read on the parent below the revision
-// that branch committed at, through every branch before it. seen holds the sessions the walk read, so a chain that comes back ends there
+// picksOn collects non-deferred model, reasoning, and workspace picks committed for session below before revision,
+// combining receipt picks with ancestor branch picks up to each branch revision (cycle-guarded by seen).
 func picksOn(ctx context.Context, q querier, session string, before *authority.Revision, seen map[string]bool) (map[string]bool, error) {
 	seen[session] = true
 	query := `SELECT DISTINCT json_extract(receipt_json, '$.result.operation') FROM mutation_receipts WHERE session_id = ?1
@@ -465,7 +431,7 @@ func picksOn(ctx context.Context, q querier, session string, before *authority.R
 	case recorded.Valid:
 		var listed []string
 		if err := json.Unmarshal([]byte(recorded.String), &listed); err != nil {
-			return nil, fault.Refuse(fault.ReasonStorageUnavailable, "picks_json", "the stored picks of a receipt are not a list of operations")
+			return nil, fault.Refuse(fault.ReasonStorageUnavailable, "picks_json", "stored receipt picks_json is not a string array")
 		}
 		for _, operation := range listed {
 			picked[operation] = true
@@ -484,8 +450,7 @@ func picksOn(ctx context.Context, q querier, session string, before *authority.R
 	return picked, nil
 }
 
-// branchedFrom finds the branch receipt that made the session: the session the branch was committed on and the revision it committed at,
-// and false when the session is no branch or no branch receipt names it
+// branchedFrom returns the parent session ID and revision for a session created by a branch mutation.
 func branchedFrom(ctx context.Context, q querier, session string) (string, authority.Revision, bool, error) {
 	var relation string
 	err := q.QueryRowContext(ctx, `SELECT relation FROM sessions WHERE id = ?`, session).Scan(&relation)
@@ -514,8 +479,7 @@ func branchedFrom(ctx context.Context, q querier, session string) (string, autho
 	return parent.String, authority.Revision(revision.Int64), true, nil
 }
 
-// PolicyPicks returns, in one read, the policy operations that receipts of the session committed outside a deferral, with the picks its
-// local receipt records, or else with the picks of its branch parent below the revision of the branch. The map is never nil.
+// PolicyPicks returns committed non-deferred policy picks (plus inherited receipt/branch picks) as a non-nil map.
 func (s *store) PolicyPicks(ctx context.Context, session string) (map[string]bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -529,10 +493,8 @@ func (s *store) PolicyPicks(ctx context.Context, session string) (map[string]boo
 	return picked, nil
 }
 
-// CommitRefreshedPolicy writes renewed over old as the frozen launch settings of an idle session in one write, the refresh its owner makes
-// after a settings change: the epoch; the local snapshot; the session and its target idle; the stored settings equal to old and the
-// runtime generation of the session equal to generation, else revision_conflict, so a change or a turn that came first wins. It writes
-// renewed, moves the runtime generation forward by one and returns it.
+// CommitRefreshedPolicy atomically updates idle frozen launch settings from old to renewed when generation matches
+// and bumps runtime_generation by 1.
 func (s *store) CommitRefreshedPolicy(ctx context.Context, epoch authority.Epoch, session string, old, renewed map[string]any,
 	generation authority.Generation) (authority.Generation, error) {
 	var next authority.Generation
@@ -554,7 +516,7 @@ func (s *store) CommitRefreshedPolicy(ctx context.Context, epoch authority.Epoch
 			return err
 		}
 		if err != nil || old == nil || !jsonx.Equal(receipt.Policy, old) || authority.Generation(current) != generation {
-			return fault.Refuse(fault.ReasonRevisionConflict, "policy", "the launch settings or the turn of the session moved since they were read")
+			return fault.Refuse(fault.ReasonRevisionConflict, "policy", "launch settings or generation changed since read")
 		}
 		next, err = storePolicy(ctx, tx, session, renewed)
 		return err
@@ -566,24 +528,21 @@ func (s *store) CommitRefreshedPolicy(ctx context.Context, epoch authority.Epoch
 	return next, nil
 }
 
-// chatPickRow reads the runtime counters of the session a chat pick is fenced to: not_found for a missing session, revision_conflict when
-// the revision is not the one the pick was offered at and stale_generation when a turn started since
+// chatPickRow reads runtime_revision and execution_generation for chat pick validation.
 func chatPickRow(ctx context.Context, q querier, session string, pick authority.ChatPick) (authority.Counters, error) {
 	revision, generation, err := runtimeOf(ctx, q, session)
 	switch {
 	case err != nil:
 		return authority.Counters{}, err
 	case revision != pick.Revision:
-		return authority.Counters{}, fault.Refuse(fault.ReasonRevisionConflict, "expected_revision", "the session changed after the pick was offered")
+		return authority.Counters{}, fault.Refuse(fault.ReasonRevisionConflict, "expected_revision", "session revision changed after pick was offered")
 	case generation != pick.Generation:
-		return authority.Counters{}, fault.Refuse(fault.ReasonStaleGeneration, "expected_generation", "a turn started after the pick was offered")
+		return authority.Counters{}, fault.Refuse(fault.ReasonStaleGeneration, "expected_generation", "new turn started after pick was offered")
 	}
 	return authority.Counters{Revision: revision, Generation: generation}, nil
 }
 
-// PrepareChatPick returns, in one read, the stored receipt of an exact retry, or else the counters of the session the pick is fenced to:
-// the epoch; the receipt under key, where another digest refuses admission_conflict; the session, not_found; the revision,
-// revision_conflict; the generation, stale_generation. When the error is nil, exactly one of the two results is set.
+// PrepareChatPick replays an exact retry receipt or validates counters for a chat pick.
 func (s *store) PrepareChatPick(ctx context.Context, epoch authority.Epoch, key, digest, session string, pick authority.ChatPick) (map[string]any,
 	*authority.Counters, error) {
 	db, done, err := s.read(ctx)
@@ -612,9 +571,7 @@ func (s *store) PrepareChatPick(ctx context.Context, epoch authority.Epoch, key,
 	return nil, &counters, nil
 }
 
-// CommitChatPick runs the checks of PrepareChatPick in one write, then the owner check of the session, moves the revision of the session
-// forward by one, and stores result with the key revision set to the new revision as the receipt, which it returns. An exact retry
-// returns its stored receipt and writes nothing. The generation does not move.
+// CommitChatPick validates counters and ownership, bumps runtime_revision by 1, and stores and returns the receipt.
 func (s *store) CommitChatPick(ctx context.Context, epoch authority.Epoch, key, digest, session string, pick authority.ChatPick,
 	result map[string]any) (map[string]any, error) {
 	var committed map[string]any
@@ -658,8 +615,7 @@ func (s *store) CommitChatPick(ctx context.Context, epoch authority.Epoch, key, 
 	return committed, nil
 }
 
-// deferredSlot returns the deferred slot of the session read back as an object, with its stored text, and false when the session has
-// none. A stored slot that is not a JSON object is storage_unavailable, because the store holds what it wrote
+// deferredSlot decodes the session's deferred_pick JSON object and raw text, or returns false if empty.
 func deferredSlot(ctx context.Context, q querier, session string) (map[string]any, string, bool, error) {
 	stored, found, err := meta(ctx, q, deferredPrefix+session)
 	if err != nil || !found {
@@ -667,19 +623,13 @@ func deferredSlot(ctx context.Context, q querier, session string) (map[string]an
 	}
 	slot, ok := storedMap(stored)
 	if !ok {
-		return nil, "", false, fault.Refuse(fault.ReasonStorageUnavailable, "deferred_pick", "the deferred pick of the session is not a JSON object")
+		return nil, "", false, fault.Refuse(fault.ReasonStorageUnavailable, "deferred_pick", "stored deferred_pick is not a JSON object")
 	}
 	return slot, stored, true, nil
 }
 
-// DeferPick keeps a model or reasoning pick that a running turn held back in the deferred slot of the session for the next turn boundary,
-// with a receipt under key and digest from MutationKey over the counters the sender read. Before the write it runs DeferredPick.Check. In
-// the write: the epoch; an exact retry returns its receipt; the session, not_found; the owner check of the session. The slot keeps the pick
-// as its principal_id, request_id, payload and application_id, the request id DeferredRequest derives. A reasoning pick replaces the level
-// in the slot, also the level a deferred model pick carries, and a model pick replaces the model and keeps an older level only when it
-// carries none, so the slot never holds two levels. The receipt holds session_id, operation, status (DeferredStatus), the picked effort or
-// model, where the model of a model pick is Shown when it is set, and the revision and execution_generation the session has, which the
-// pick does not move.
+// DeferPick stores a model or reasoning pick in the session's deferred slot for the next turn boundary with a mutation receipt.
+// Reasoning picks replace deferred effort, and model picks preserve prior effort only if no effort is included.
 func (s *store) DeferPick(ctx context.Context, epoch authority.Epoch, key, digest, session string, pick authority.DeferredPick) (map[string]any,
 	error) {
 	if err := pick.Check(); err != nil {
@@ -725,7 +675,7 @@ func (s *store) DeferPick(ctx context.Context, epoch authority.Epoch, key, diges
 		var value map[string]any
 		switch c := command.(type) {
 		case authority.ReasoningPick:
-			// This level is newer than the one picked with a deferred model
+			// Incoming reasoning level supersedes any level on a deferred model pick.
 			if inner, ok := slot["payload"].(map[string]any); ok {
 				delete(inner, "reasoning")
 			}
@@ -733,8 +683,7 @@ func (s *store) DeferPick(ctx context.Context, epoch authority.Epoch, key, diges
 			value["reasoning"] = held
 			answer["effort"] = effortOf(c)
 		case authority.ModelPick:
-			// A level picked with this model is newer than a level deferred before it, which it drops, so committing the level of the
-			// slot never strips the model's own
+			// Incoming model pick's effort supersedes any previously deferred level so committing never overwrites it.
 			value = maps.Clone(held)
 			if level, kept := slot["reasoning"]; kept && c.Reasoning == "" {
 				value["reasoning"] = level
@@ -756,8 +705,7 @@ func (s *store) DeferPick(ctx context.Context, epoch authority.Epoch, key, diges
 	return answer, nil
 }
 
-// DeferredPick returns, in one read, the deferred slot of the session with its stored text, and nil when it has none. A stored slot that
-// is not a JSON object is storage_unavailable.
+// DeferredPick returns the decoded deferred_pick and raw stored text, or nil if unset.
 func (s *store) DeferredPick(ctx context.Context, session string) (*authority.StoredPick, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -771,7 +719,7 @@ func (s *store) DeferredPick(ctx context.Context, session string) (*authority.St
 	return &authority.StoredPick{Pick: slot, Stored: stored}, nil
 }
 
-// ForgetDeferredPick deletes the deferred slot of the session in one write while it still holds exactly stored. It has no epoch fence.
+// ForgetDeferredPick clears deferred_pick in one write if it still equals stored (no epoch fence).
 func (s *store) ForgetDeferredPick(ctx context.Context, session, stored string) error {
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM state_meta WHERE key = ? AND value = ?`, deferredPrefix+session, stored)
@@ -780,9 +728,7 @@ func (s *store) ForgetDeferredPick(ctx context.Context, session, stored string) 
 	return typed(err, session)
 }
 
-// ReplaceDeferredPick stores pick in canonical JSON as the deferred slot of the session in one write while the slot still holds exactly
-// stored, and returns that text whether it was stored or not, as the next compare token of the caller. It has no epoch fence, and a pick
-// with no canonical JSON form is an invalid_params refusal before the write.
+// ReplaceDeferredPick atomically stores canonical JSON of pick when deferred_pick still equals stored (no epoch fence).
 func (s *store) ReplaceDeferredPick(ctx context.Context, session, stored string, pick map[string]any) (string, error) {
 	text, err := authority.StoredObject(pick)
 	if err != nil {
@@ -798,12 +744,11 @@ func (s *store) ReplaceDeferredPick(ctx context.Context, session, stored string,
 	return text, nil
 }
 
-// MarkDeferredPickAsked stores the deferred slot of the session with awaiting_confirm set to confirm in one write, while the slot still
-// holds exactly stored. It has no epoch fence, and a stored text that is not a JSON object is an invalid_params refusal before the write.
+// MarkDeferredPickAsked atomically sets awaiting_confirm to confirm in deferred_pick when it still equals stored (no epoch fence).
 func (s *store) MarkDeferredPickAsked(ctx context.Context, session, stored, confirm string) error {
 	slot, ok := storedMap(stored)
 	if !ok {
-		return fault.Refuse(fault.ReasonInvalidParams, "stored", "the deferred pick to mark is not a JSON object")
+		return fault.Refuse(fault.ReasonInvalidParams, "stored", "stored deferred pick is not a JSON object")
 	}
 	slot["awaiting_confirm"] = confirm
 	text, err := authority.StoredObject(slot)

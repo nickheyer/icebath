@@ -1,4 +1,4 @@
-// Google Gemini's voices, directed by a persona and by audio tags a helper model adds
+// Package service provides Google Gemini text-to-speech with optional persona and audio-tag rewriting.
 package service
 
 import (
@@ -36,29 +36,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// PCM Gemini speaks in
+// rate is the PCM sample rate in Hz returned by Gemini TTS.
 const rate = 24000
 
-// These are the keys for model facts from Gemini's listing and from what its replies taught.
+// Metadata keys for Gemini model capabilities and learned API behavior.
 const (
-	// modalities marks, among a model's refused request fields, a model that refused a request for speech or answered it with text.
+	// modalities marks models that rejected audio output or returned text instead.
 	modalities = "responseModalities"
-	// audioTags marks, among a model's refused request fields, a model that failed with audio tags in the text and succeeded without
-	// them.
+	// audioTags marks models that failed with audio tags and succeeded without them.
 	audioTags = "audio_tags"
-	// methods is the listing field with the methods a model supports.
+	// methods is the API field listing supported generation methods.
 	methods = "supportedGenerationMethods"
-	// ratio is the extra fact with a model's characters per token, measured with Gemini's token counter.
+	// ratio stores measured characters per token for a model.
 	ratio = "chars_per_token"
 )
 
-// label is the service name that unexpected listing replies are logged under.
+// label is the service name used in unexpected-response logs.
 const label = "Gemini"
 
-// errNoAudio is the error for a reply with text and no audio.
-var errNoAudio = errors.New("Gemini answered text and did not return any audio")
+// errNoAudio indicates a response contained text without audio.
+var errNoAudio = errors.New("Gemini returned text without audio")
 
-// apiError is a speech request's refusal that did not teach anything about the model or the voice.
+// apiError represents a Gemini TTS HTTP error response.
 type apiError struct {
 	Status int
 	Detail string
@@ -86,17 +85,17 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// key returns the Gemini key, otherwise the Google key.
+// key returns the configured Gemini or Google API key.
 func key(job *speech.Job) string {
 	return strs.Filled(job.Key(config.KeyEnv, config.Name), job.Key(config.GoogleKeyEnv, config.Name))
 }
 
-// base returns the Address setting as a native Gemini base.
+// base returns the normalized Gemini API base URL.
 func base(job *speech.Job) string {
 	return provider.GeminiBase(job.Text(config.BaseURL, ""))
 }
 
-// address returns the URL for the model's method. The model is its listed resource name, or an id typed without the models/ prefix.
+// address builds the API URL for model and method, prepending models/ if omitted.
 func address(job *speech.Job, model, method string) string {
 	resource := model
 	if !strings.Contains(model, "/") {
@@ -105,8 +104,7 @@ func address(job *speech.Job, model, method string) string {
 	return base(job) + "/" + resource + ":" + method
 }
 
-// models is the list of every model Gemini lists for the key, read page by page, each with its input and output token limits and its
-// supported methods. The listing does not state which models speak, so their replies teach it.
+// models fetches paginated Gemini models with token limits and supported methods.
 func models(job *speech.Job) speech.List {
 	return speech.List{Service: config.Name, Name: "models", Source: []string{base(job), key(job)},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -158,17 +156,17 @@ func models(job *speech.Job) speech.List {
 		}}
 }
 
-// voices is the list of voices that Gemini accepts. Gemini does not publish this list, so it contains the voices its refusals listed.
+// voices returns the cached list of Gemini voices learned from API error responses.
 func voices(job *speech.Job) speech.List {
 	return speech.List{Service: config.Name, Name: speech.KindVoice, Source: []string{base(job), key(job)}}
 }
 
-// spoke reports whether the model returned speech on this profile.
+// spoke reports whether model has previously returned audio on this profile.
 func spoke(job *speech.Job, model string) bool {
 	return slices.Contains(job.Learned(config.Name, model).Outputs, "audio")
 }
 
-// spoken records that the model returned speech.
+// spoken marks model as audio-capable.
 func spoken(job *speech.Job, model string) {
 	learned := job.Learned(config.Name, model)
 	if _, refused := learned.Refused[modalities]; slices.Contains(learned.Outputs, "audio") && !refused {
@@ -180,7 +178,7 @@ func spoken(job *speech.Job, model string) {
 	})
 }
 
-// mark records that the model refused a request field.
+// mark records that model rejected a specific field or capability.
 func mark(learned *speech.Row, field string) {
 	if learned.Refused == nil {
 		learned.Refused = map[string]string{}
@@ -188,8 +186,7 @@ func mark(learned *speech.Row, field string) {
 	learned.Refused[field] = ""
 }
 
-// offered returns the models a user may pick for speech: every listed model that supports generateContent and has not refused a request
-// for speech, those that returned speech on this profile first, each in Gemini's order.
+// offered lists generateContent-capable models that have not rejected audio, ordered with proven audio models first.
 func offered(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 	rows, err := job.Rows(ctx, models(job), false)
 	var known, untried []speech.Row
@@ -210,13 +207,12 @@ func offered(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 	return append(known, untried...), err
 }
 
-// chosenModel returns the Model setting, otherwise the first listed model that returned speech on this profile.
+// chosenModel resolves the Model setting or selects the first proven audio model.
 func chosenModel(ctx context.Context, job *speech.Job) (string, error) {
 	return job.Choose(ctx, config.Model, models(job), func(row speech.Row) bool { return spoke(job, row.ID) }, "Gemini speech model")
 }
 
-// chosenVoice returns the Voice setting, otherwise the first voice that Gemini's refusals listed, otherwise empty, which leaves the voice
-// to Gemini.
+// chosenVoice returns the Voice setting, the first learned voice, or "" to let Gemini pick.
 func chosenVoice(ctx context.Context, job *speech.Job) string {
 	if set := job.Text(config.Voice, ""); set != "" {
 		return set
@@ -228,8 +224,7 @@ func chosenVoice(ctx context.Context, job *speech.Job) string {
 	return ""
 }
 
-// limit returns the characters one request takes with the configured model: what a refusal taught, otherwise the model's input token limit
-// at its measured characters per token. 0 when neither is known.
+// limit estimates the per-request character limit from learned error limits or token capacity, returning 0 if unknown.
 func limit(job *speech.Job) int {
 	ctx := job.Context()
 	model, err := chosenModel(ctx, job)
@@ -246,12 +241,12 @@ func limit(job *speech.Job) int {
 	return 0
 }
 
-// contents returns the contents of a request with the text as its one part.
+// contents wraps text in a Gemini contents payload.
 func contents(text string) []any {
 	return []any{map[string]any{"parts": []any{map[string]any{"text": text}}}}
 }
 
-// countTokens returns the prompt's token count for the model, from Gemini's token counter.
+// countTokens calls Gemini's countTokens endpoint for prompt.
 func countTokens(ctx context.Context, job *speech.Job, apiKey, model, prompt string) (int, error) {
 	target := address(job, model, "countTokens")
 	response, err := speech.PostJSON(ctx, job.Config.Getenv, target, map[string]any{"contents": contents(prompt)}, headers(apiKey, target))
@@ -272,8 +267,7 @@ func countTokens(ctx context.Context, job *speech.Job, apiKey, model, prompt str
 	return int(total), nil
 }
 
-// measure checks the prompt against the model's listed input token limit. The model's characters per token are measured with
-// Gemini's token counter when the model supports it, kept for the model, and measured again for a prompt that comes near the limit.
+// measure checks prompt against the model's input token limit, caching chars-per-token ratios from countTokens.
 func measure(ctx context.Context, job *speech.Job, apiKey, model, prompt string) error {
 	facts := job.Facts(ctx, models(job), model)
 	if facts.MaxInput <= 0 {
@@ -287,7 +281,7 @@ func measure(ctx context.Context, job *speech.Job, apiKey, model, prompt string)
 		counted, err := countTokens(ctx, job, apiKey, model, prompt)
 		switch {
 		case err != nil:
-			log.Debug().Err(err).Msgf("A Gemini prompt's tokens could not be counted for %s", model)
+			log.Debug().Err(err).Msgf("Failed to count Gemini prompt tokens for %s", model)
 		case counted > 0:
 			tokens = counted
 			if measured := float64(chars) / float64(counted); known <= 0 || measured < known {
@@ -310,10 +304,10 @@ func measure(ctx context.Context, job *speech.Job, apiKey, model, prompt string)
 	return nil
 }
 
-// listedAfter finds where a refusal's message starts to list the values Gemini accepts.
+// listedAfter matches accepted-value lists in Gemini error messages.
 var listedAfter = regexp.MustCompile(`(?i)\b(?:allowed|supported|available|valid|accepted|one of)\b[^:.]{0,40}:\s*(.+)$`)
 
-// namesIn returns the accepted values that a refusal lists. It is empty when the refusal does not list any.
+// namesIn extracts accepted value names from a Gemini error response.
 func namesIn(refused listing.Refusal) []string {
 	if len(refused.Accepted) > 0 {
 		return refused.Accepted
@@ -341,9 +335,7 @@ func namesIn(refused listing.Refusal) []string {
 	return out
 }
 
-// judge reads Gemini's refusal for a speech request sent with the model and the voice, and records what it teaches: a model that does not
-// return speech, the voices Gemini accepts, the model's input limit. It returns the error to report and, when the Voice setting is empty
-// and the refusal lists the accepted voices, the voice to send the request again with.
+// judge inspects a 4xx/5xx error response, caches any learned model/voice/limit facts, and returns a retry voice if applicable.
 func judge(job *speech.Job, model, voice string, refused listing.Refusal) (string, error) {
 	lower := strings.ToLower(refused.Message)
 	detail := cmp.Or(refused.Message, http.StatusText(refused.Status))
@@ -354,12 +346,12 @@ func judge(job *speech.Job, model, voice string, refused listing.Refusal) (strin
 				mark(learned, modalities)
 				learned.Outputs = nil
 			})
-			return "", speech.Misconfigured(fmt.Sprintf("Gemini model %s did not return speech: %s. Set Model (%s) to a speech model.", model, detail,
+			return "", speech.Misconfigured(fmt.Sprintf("Gemini model %s does not support audio output: %s. Set Model (%s) to a speech-capable model.", model, detail,
 				config.Model))
 		case strings.Contains(lower, "voice"):
 			names := namesIn(refused)
 			job.Taught(voices(job), speech.KindVoice, names)
-			failure := speech.Misconfigured(fmt.Sprintf("Gemini refused the voice: %s. Set Voice (%s) to a voice Gemini accepts.", detail, config.Voice))
+			failure := speech.Misconfigured(fmt.Sprintf("Gemini rejected the voice: %s. Set Voice (%s) to a supported voice.", detail, config.Voice))
 			if job.Text(config.Voice, "") == "" {
 				for _, name := range names {
 					if !strings.EqualFold(name, voice) {
@@ -378,8 +370,7 @@ func judge(job *speech.Job, model, voice string, refused listing.Refusal) (strin
 	return "", &apiError{Status: refused.Status, Detail: detail}
 }
 
-// persona returns the persona file's text. The path expands the profile's variables, and a relative path is under the profile's folder.
-// It is empty, with a warning, when the file can't be read.
+// persona reads the configured persona prompt file, expanding env vars and resolving relative paths under the profile folder.
 func persona(job *speech.Job) string {
 	raw := job.Text(config.PersonaFile, "")
 	if raw == "" {
@@ -400,19 +391,19 @@ func persona(job *speech.Job) string {
 	return ""
 }
 
-// tags reports whether audio tags are asked for and the model has not shown that it does not accept them.
+// tags reports whether tone-cue tagging is enabled and not previously rejected by model.
 func tags(job *speech.Job, model string) bool {
 	if !job.Config.GetBool(config.AudioTags) {
 		return false
 	}
 	if _, refused := job.Learned(config.Name, model).Refused[audioTags]; refused {
-		log.Info().Msgf("Gemini audio tags were skipped for %s because the model did not accept them before", model)
+		log.Info().Msgf("Skipping audio tags for %s after previous rejection", model)
 		return false
 	}
 	return true
 }
 
-// Text with audio tags the speech tags model inserted, unchanged when it fails
+// tagged rewrites text with expressive audio tags using the helper model, returning text unchanged on failure.
 func tagged(ctx context.Context, job *speech.Job, text, direction string) string {
 	transcript := strings.TrimSpace(text)
 	if transcript == "" {
@@ -427,11 +418,10 @@ func tagged(ctx context.Context, job *speech.Job, text, direction string) string
 	return job.Tagged(ctx, system, prompt, text, "Gemini TTS", "untagged text", zerolog.WarnLevel)
 }
 
-// Where the persona file marks the transcript
+// slots matches {transcript} placeholders in a persona prompt.
 var slots = []*regexp.Regexp{regexp.MustCompile(`(?i)\{\{\s*transcript\s*\}\}`), regexp.MustCompile(`(?i)\{\s*transcript\s*\}`)}
 
-// compose returns the prompt from the persona's direction and the transcript. The transcript fills the persona's transcript slot when the
-// persona has a slot.
+// compose combines direction and text into a TTS prompt, substituting {transcript} slots if present.
 func compose(text, direction string) string {
 	transcript := strings.TrimSpace(text)
 	if direction == "" {
@@ -447,7 +437,7 @@ func compose(text, direction string) string {
 	return strings.TrimSpace(preamble + "\n\n" + direction + "\n\n#### TRANSCRIPT\n" + transcript)
 }
 
-// body returns the speech request body for the text and the voice. Without a voice, Gemini chooses the voice.
+// body builds the generateContent JSON request payload.
 func body(text, voice string) map[string]any {
 	generation := map[string]any{"responseModalities": []any{"AUDIO"}}
 	if voice != "" {
@@ -456,7 +446,7 @@ func body(text, voice string) map[string]any {
 	return map[string]any{"contents": contents(text), "generationConfig": generation}
 }
 
-// headers returns a request's headers: the key, and the client header for Google's own API.
+// headers builds request headers, adding X-Goog-Api-Client for official Google endpoints.
 func headers(apiKey, address string) map[string]string {
 	out := map[string]string{"x-goog-api-key": apiKey}
 	if parsed, err := url.Parse(address); err == nil && parsed.Hostname() == "generativelanguage.googleapis.com" {
@@ -465,10 +455,9 @@ func headers(apiKey, address string) map[string]string {
 	return out
 }
 
-// generate sends one speech request for the prompt to the model and returns its 24 kHz mono PCM. A voice that Gemini refuses while the
-// Voice setting is empty is replaced by the refusal's first listed voice, and the request is sent once more.
+// generate calls generateContent and returns 24 kHz mono PCM, retrying once if Gemini rejects an unset voice and lists alternatives.
 func generate(ctx context.Context, job *speech.Job, apiKey, model, prompt string) ([]byte, error) {
-	// The cap is the Text limit setting, otherwise the model's known cap. An unknown cap is left to the token check below
+	// Use configured Text limit or learned character limit; otherwise rely on the token check below.
 	most := job.Config.GetInt(config.MaxTextLength)
 	if most <= 0 {
 		most = limit(job)
@@ -494,7 +483,7 @@ func generate(ctx context.Context, job *speech.Job, apiKey, model, prompt string
 			}
 			next, failure := judge(job, model, voice, listing.Read(response.StatusCode, speech.Readable(string(raw))))
 			if next != "" && attempt == 0 {
-				log.Info().Msgf("Gemini refused the voice and listed the accepted voices, so the speech request is sent again with %s", next)
+				log.Info().Msgf("Gemini rejected the voice; retrying with suggested voice %s", next)
 				voice = next
 				continue
 			}
@@ -517,8 +506,7 @@ func generate(ctx context.Context, job *speech.Job, apiKey, model, prompt string
 	}
 }
 
-// untaken reports whether a failure with audio tags in the text may mean that the model does not accept them: a reply without audio, or
-// a plain 400 refusal.
+// untaken reports whether an error may indicate the model rejected audio tags.
 func untaken(err error) bool {
 	if errors.Is(err, errNoAudio) {
 		return true
@@ -527,9 +515,7 @@ func untaken(err error) bool {
 	return ok && refused.Status == http.StatusBadRequest
 }
 
-// synthesize speaks through generateContent: base64 24 kHz mono PCM wrapped as WAV, then converted to the path's container. When speech
-// with audio tags fails and the same text without tags succeeds, the model is recorded as not accepting tags. A model that answers with
-// text is recorded as not speaking.
+// synthesize generates speech via generateContent, falling back to untagged text if tags are rejected, and writes the target audio file.
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	apiKey := key(job)
 	if apiKey == "" {
@@ -549,7 +535,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	if err != nil && prompt != plain && untaken(err) {
 		if untagged, plainErr := generate(ctx, job, apiKey, model, plain); plainErr == nil {
 			job.Learn(config.Name, model, func(learned *speech.Row) { mark(learned, audioTags) })
-			log.Warn().Msgf("Gemini model %s did not accept audio tags, so the untagged text was spoken, and the tag rewrite is skipped for this model",
+			log.Warn().Msgf("Gemini model %s rejected audio tags; synthesized plain text and disabled tags for this model",
 				model)
 			pcm, err = untagged, nil
 		}
@@ -559,7 +545,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 			mark(learned, modalities)
 			learned.Outputs = nil
 		})
-		return "", speech.Misconfigured(fmt.Sprintf("%v. Set Model (%s) to a speech model.", err, config.Model))
+		return "", speech.Misconfigured(fmt.Sprintf("%v. Set Model (%s) to a speech-capable model.", err, config.Model))
 	}
 	if err != nil {
 		return "", err
@@ -567,8 +553,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return job.WriteWAV(ctx, speech.WAV(pcm, rate, 1, 2), request.Path)
 }
 
-// audio returns the base64 audio in the first candidate's first inline part. A reply with text parts and no audio fails with errNoAudio,
-// and any other reply without audio fails with a description of the missing part.
+// audio extracts the base64-encoded audio payload from a generateContent response.
 func audio(data map[string]any) (string, error) {
 	malformed := func(detail string) error { return fmt.Errorf("Gemini TTS response was malformed: %s", detail) }
 	raw, present := data["candidates"]
@@ -585,7 +570,7 @@ func audio(data map[string]any) (string, error) {
 	content, ok := first["content"].(map[string]any)
 	if !ok {
 		if reason := listing.Text(first["finishReason"]); reason != "" {
-			return "", fmt.Errorf("Gemini TTS stopped without audio, with the finish reason %s", reason)
+			return "", fmt.Errorf("Gemini TTS finished without audio (reason: %s)", reason)
 		}
 		return "", malformed("the first candidate has no content")
 	}
@@ -615,7 +600,7 @@ func audio(data map[string]any) (string, error) {
 		return encoded, nil
 	}
 	if reason := listing.Text(first["finishReason"]); reason != "" && reason != "STOP" {
-		return "", fmt.Errorf("Gemini TTS stopped without audio, with the finish reason %s", reason)
+		return "", fmt.Errorf("Gemini TTS finished without audio (reason: %s)", reason)
 	}
 	if len(said) > 0 {
 		return "", fmt.Errorf("%w: %s", errNoAudio, strs.Fit(strs.Line(strings.Join(said, " ")), 200, "..."))
@@ -623,9 +608,7 @@ func audio(data map[string]any) (string, error) {
 	return "", fmt.Errorf("Gemini TTS response did not contain any audio data")
 }
 
-// stream returns a sentence's PCM from streamGenerateContent's server-sent events, decoding each inline part on arrival. The request is
-// sent when the audio is first read. A voice that Gemini refuses while the Voice setting is empty is replaced by the refusal's first
-// listed voice.
+// stream lazily opens a streamGenerateContent SSE connection and yields decoded PCM chunks.
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	apiKey := key(job)
 	model, err := chosenModel(ctx, job)
@@ -705,7 +688,7 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 	}}, nil
 }
 
-// eventParts returns an event's candidates[0].content.parts value, and false when the event does not have that value.
+// eventParts extracts candidates[0].content.parts from an SSE event.
 func eventParts(event any) (any, bool) {
 	object, _ := event.(map[string]any)
 	candidates, _ := object["candidates"].([]any)
@@ -721,7 +704,7 @@ func eventParts(event any) (any, bool) {
 	return parts, ok
 }
 
-// What walking over a JSON value gives: a list's items, a text's characters, an object's keys. Refused for any other value
+// elements normalizes a JSON array, string, or object into a slice of items.
 func elements(value any) ([]any, error) {
 	switch v := value.(type) {
 	case []any:
@@ -742,8 +725,7 @@ func elements(value any) ([]any, error) {
 	return nil, fmt.Errorf("TTS stream value is %s instead of a list", speech.Kind(value))
 }
 
-// partAudio returns the PCM in a part's inline audio. It is nil when the part has no audio, or when the audio is not base64, which is
-// logged as a warning.
+// partAudio decodes inline base64 audio from a response part, logging and returning nil on invalid base64.
 func partAudio(part any) ([]byte, error) {
 	object, ok := part.(map[string]any)
 	if !ok {
@@ -777,8 +759,7 @@ func partAudio(part any) ([]byte, error) {
 	return pcm, nil
 }
 
-// encodingOf returns the body's text encoding from a reply's Content-Type: its charset, otherwise Latin-1 for text and UTF-8 for JSON.
-// It is empty when the Content-Type does not imply an encoding.
+// encodingOf determines the character encoding from Content-Type headers, defaulting to ISO-8859-1 for text and utf-8 for JSON.
 func encodingOf(header http.Header) (string, error) {
 	kind := strings.Join(header.Values("Content-Type"), ", ")
 	if kind == "" {
@@ -812,7 +793,7 @@ func encodingOf(header http.Header) (string, error) {
 	return "", nil
 }
 
-// decoder returns the decoder for a named text encoding, which turns unreadable bytes into U+FFFD.
+// decoder returns an encoding.Decoder for the named charset.
 func decoder(name string) (*encoding.Decoder, error) {
 	switch strings.ToLower(strings.ReplaceAll(name, "_", "-")) {
 	case "utf-8", "utf8":
@@ -827,8 +808,7 @@ func decoder(name string) (*encoding.Decoder, error) {
 	return found.NewDecoder(), nil
 }
 
-// lines returns a streamed reply's lines, decoded in the encoding from its headers and split at every text line boundary. A reply without an
-// encoding fails when it has a line, because the line can't be read as text.
+// lines yields decoded text lines from an HTTP response body, failing if non-empty content has no known text encoding.
 func lines(response *http.Response) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
 		name, err := encodingOf(response.Header)

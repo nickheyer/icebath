@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One search_files call
+// searchCall stores normalized arguments for search_files.
 type searchCall struct {
 	pattern, target, path, glob string
 	limit, offset               int
@@ -17,7 +17,7 @@ type searchCall struct {
 	order                       string
 }
 
-// Searches file contents or names behind the repeated search and credential guards, hits in files the model may not read left out
+// searchTool runs search_files with repeat-search guards, unreadable-path filtering, and secret redaction.
 func (o *ops) searchTool(c searchCall) string {
 	m := o.r.memory
 	m.mu.Lock()

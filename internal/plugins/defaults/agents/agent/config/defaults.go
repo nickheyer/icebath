@@ -15,28 +15,23 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// Choices read from the profile's settings, for the profile a page shows or a write changes
+// choices builds profile-scoped setting options for the active config.
 type choices func(values *config.Config) func() []config.Option
 
-// Providers in the profile's settings file, in the file's order, read without looking through any section
+// instances returns configured providers in profile file order.
 type instances func(values *config.Config) []provider.Kept
 
-// Registers the agent settings. Settings with choices that come from the profile, such as its providers, its personalities and its chat
-// apps, are built for the profile being read, so the choices and the checks behind them belong to that profile. So is the mixture built
-// from the profile's models. How session windows show, what they do while the agent works and how a session run from the command line
-// prints are the same for every profile: fixed sections at the top, each under its own key, because a key under the agent key follows
-// the profile
+// Register adds profile-scoped agent sections (model, mixtures, prompt, tool loops) and global display, notification, and CLI sections.
 func Register(cfg *config.Config, providers, personalities choices, own instances, chats choices) {
 	cfg.Register(sections{providers: providers, personalities: personalities, instances: own, chats: chats})
 	cfg.Register(config.Sections{shown(), working(), printed()})
 }
 
-// The agent section and the sections for its mixtures, its prompt and its tool loop guards, built for the profile being read. Sections
-// under the agent are built with it, since a fixed section can't sit under one that comes and goes
+// sections provides profile-scoped subsections under the agent key.
 type sections struct {
 	providers, personalities choices
 	instances                instances
-	// The profile's chat apps, nil where there are none to name
+	// Profile chat apps, or nil if none exist.
 	chats choices
 }
 
@@ -48,7 +43,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	return []config.Section{s.agent(values), s.mixtures(values), prompt(s.personalities(values), s.apps(values)), loops()}
 }
 
-// Apps where icebath runs sessions, by app name, each with a title for users: icebath's own apps first, then the profile's chat apps
+// apps returns built-in icebath clients followed by the profile's chat apps.
 func (s sections) apps(values *config.Config) func() []config.Option {
 	var chats func() []config.Option
 	if s.chats != nil {
@@ -140,7 +135,7 @@ func (s sections) agent(values *config.Config) config.Section {
 						Starts: []string{"http://", "https://"}, Advanced: true},
 					{Key: "api_key", Title: "API key", About: "Your API key for that server.", Help: "Use ${NAME} to read from an environment variable.",
 						Default: "", Secret: true, Advanced: true},
-					{Key: "key_env", Title: "Key variable", About: "The environment variable that holds the API key.", Default: "", Advanced: true},
+					{Key: "key_env", Title: "Key variable", About: "The environment variable containing the API key.", Default: "", Advanced: true},
 				}}},
 			{Key: QuickCommands, Title: "Quick commands", About: "Custom slash commands that run shell commands or other slash commands.",
 				Help: "Run with /name. Shell output is displayed without being sent to the model.", Default: map[string]any{}, Custom: true,
@@ -180,7 +175,7 @@ func (s sections) agent(values *config.Config) config.Section {
 				Help: "The agent is warned when 80% of the time has passed.", Default: time.Duration(0), Empty: true, Min: config.Bound(time.Second),
 				Apply: config.NextMessage, Advanced: true},
 			{Key: TurnLiveness, Title: "Stall limit", About: "Time without progress before a reply is stopped.",
-				Help:    "The stopped reply lets go of the session so it can be taken up again. Set 0 to never stop a reply this way.",
+				Help:    "The stopped reply releases the session so it can be resumed. Set 0 to disable.",
 				Default: 10 * time.Minute, Min: config.Bound(0), Apply: config.NextMessage, Advanced: true},
 			{Key: TurnLivenessPoll, Title: "Stall check", About: "How often a running reply is checked for progress.",
 				Help: "A shorter interval notices a stalled reply sooner.", Default: 15 * time.Second, Min: config.Bound(10 * time.Millisecond),
@@ -202,7 +197,7 @@ func (s sections) agent(values *config.Config) config.Section {
 				Help: "Each retry is billed in full. Large contexts can be expensive.", Default: 0.25, Counts: "dollars",
 				Least: config.Num(0.01), Apply: config.NextMessage, Advanced: true},
 			{Key: HealEscalation, Title: "Repair alarm", About: "Repairs of blank messages within ten minutes before the session is warned.",
-				Help: "A session that keeps needing repairs has a damaged transcript and is better started anew. Set 0 to never warn.", Default: 3,
+				Help: "A session that keeps needing repairs has a damaged transcript and should be restarted. Set 0 to disable.", Default: 3,
 				Counts: "repairs", Least: config.Num(0), Clamp: true, Apply: config.NextMessage, Advanced: true},
 			{Key: ToolBatchTimeout, Title: "Tool batch limit", About: "Timeout for parallel tool calls.",
 				Default: ToolLimit, Empty: true, Min: config.Bound(time.Second), Apply: config.NextMessage, Advanced: true},
@@ -211,13 +206,13 @@ func (s sections) agent(values *config.Config) config.Section {
 			{Key: ClarifyTimeout, Title: "Response timeout", About: "Time allowed to answer the agent's question.", Default: 90 * time.Second,
 				Empty: true, Min: config.Bound(time.Second), Advanced: true},
 			{Key: DumpRequests, Title: "Save model requests", About: "Write each model request to a file before it is sent.",
-				Help:    "A request that fails for good is saved whether this is on or not. Files hold the whole prompt, with keys masked, in the logs folder of the profile.",
+				Help:    "Failed requests are always saved. Files contain the full prompt, with keys masked, in the profile's logs folder.",
 				Default: false, Env: []string{"ICEBATH_DUMP_REQUESTS"}, Apply: config.NextMessage, Advanced: true},
 		},
 	}
 }
 
-// Section for the tool loop guards
+// loops returns the tool-loop guardrail settings section.
 func loops() config.Section {
 	return config.Section{
 		Key:    LoopKey,
@@ -251,7 +246,7 @@ func loops() config.Section {
 	}
 }
 
-// Section for the agent's prompt, with personalities and apps from the profile being read
+// prompt returns the prompt configuration section with profile personalities and app choices.
 func prompt(personalities, apps func() []config.Option) config.Section {
 	guidance := config.Options(
 		config.Option{Value: GuidanceAuto, Title: "Automatic", About: "Enabled where needed"},
@@ -325,8 +320,7 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 	}
 }
 
-// icebath's own apps where sessions run, by app name, each with a title for users. The agent gets formatting advice for each of them,
-// and the profile's chat apps come after them in App formatting
+// Apps returns the built-in icebath clients that receive platform-specific formatting guidance.
 func Apps() []config.Option {
 	return []config.Option{
 		{Value: "tui", Title: "This app", About: "The terminal app"},
@@ -338,7 +332,7 @@ func Apps() []config.Option {
 	}
 }
 
-// Choices for Enter while busy, for a message you send while a reply is being written, the default first
+// BusyChoices returns the options for Enter while busy, with the default first.
 func BusyChoices() []config.Option {
 	return []config.Option{
 		{Value: BusySteer, Title: "Steer", About: "The agent and any subagents read your message at their next step"},
@@ -347,7 +341,7 @@ func BusyChoices() []config.Option {
 	}
 }
 
-// Title of an Enter while busy choice, which every page, note and command uses. A value with no choice gets the default's title
+// BusyTitle returns the display title for a busy mode, falling back to the default mode title.
 func BusyTitle(mode string) string {
 	for _, choice := range BusyChoices() {
 		if choice.Value == mode {
@@ -357,14 +351,13 @@ func BusyTitle(mode string) string {
 	return BusyTitle(BusyInterrupt)
 }
 
-// Names of the mixtures in the settings, in order
+// MixtureNames returns sorted names of configured mixture presets.
 func MixtureNames(values *config.Config) []string {
 	presets, _ := values.Get(MixturePresets).(map[string]any)
 	return slices.Sorted(maps.Keys(presets))
 }
 
-// Choices for a setting that picks a mixture: each mixture that is on, by name. A mixture that is off is offered only while the setting
-// is set to it, so the current value stays a choice
+// mixtureChoices lists enabled mixtures, plus any disabled mixture currently selected by key.
 func mixtureChoices(values *config.Config, key string) func() []config.Option {
 	return func() []config.Option {
 		var options []config.Option
@@ -382,8 +375,7 @@ func mixtureChoices(values *config.Config, key string) func() []config.Option {
 	}
 }
 
-// The mixture a profile has before any mixture is written, made from its providers' models: the first provider's model acts, and each
-// other provider advises with the model it uses when no other model is picked. None while fewer than two providers have a model
+// ownMixtures builds the default mixture preset from configured providers when two or more have default models.
 func ownMixtures(own []provider.Kept) map[string]any {
 	acting := map[string]any{}
 	var advisers []any
@@ -403,7 +395,7 @@ func ownMixtures(own []provider.Kept) map[string]any {
 	return map[string]any{DefaultMixture: acting}
 }
 
-// Section for the mixtures, its own area beside the agent. Before any mixture is written, the profile's models make up a default mixture
+// mixtures returns the mixture-of-agents configuration section.
 func (s sections) mixtures(values *config.Config) config.Section {
 	limit := time.Second
 	var own []provider.Kept

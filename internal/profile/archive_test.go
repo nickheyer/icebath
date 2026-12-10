@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// An export masks the values held for the exported profile, such as those its secret sources applied, and keeps another profile's
+// Verify Export masks secret values published for the exported profile while leaving other profiles' secrets untouched.
 func TestExportMasksTheProfilesHeldValues(t *testing.T) {
 	p, cfg, _ := profilesIn(t)
 	const work, other = "opaque-work-vault-token-7777", "opaque-default-vault-token-8888"
@@ -40,7 +40,7 @@ func TestExportMasksTheProfilesHeldValues(t *testing.T) {
 	for {
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			t.Fatal("the archive holds no work/notes.md")
+			t.Fatal("archive missing work/notes.md")
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -53,7 +53,7 @@ func TestExportMasksTheProfilesHeldValues(t *testing.T) {
 			t.Fatal(err)
 		}
 		if text := string(data); strings.Contains(text, work) || !strings.Contains(text, other) {
-			t.Fatalf("the exported notes read %q", text)
+			t.Fatalf("exported notes content = %q", text)
 		}
 		return
 	}

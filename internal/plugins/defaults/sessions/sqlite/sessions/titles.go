@@ -26,10 +26,8 @@ func (s *store) Titled(ctx context.Context, profile, title string) (*sessionsv1.
 	return session, nil
 }
 
-// titled returns the latest session with the title in the profile, or in any profile when the profile is empty. The latest numbered
-// continuation, such as "Name #2", wins over an exact match. The Bot Session title is the exception: the bot finds its Bot Session by that
-// exact title, so the title resolves to the session that holds it exactly and never to a numbered one, and it skips a Bot Session that
-// was archived on purpose, which retired it, so the bot makes a fresh one. Every other archived title still resolves
+// titled finds the latest session matching title in profile (or across profiles if empty). Numbered continuations ("Name #2") win over
+// exact matches, except for sessions.BotChat, which requires an exact match and skips intentionally archived sessions.
 func titled(ctx context.Context, db querier, profile, title string) (*sessionsv1.Session, error) {
 	if title == "" {
 		return nil, sessions.ErrNotFound
@@ -64,9 +62,8 @@ func titled(ctx context.Context, db querier, profile, title string) (*sessionsv1
 	return get(ctx, db, id)
 }
 
-// releasedSQL returns an SQL condition over the sessions alias that holds for a session archived on purpose: archived, and not by the idle
-// sweep, whose archive comes off again when the session is resumed. A Bot Session archived on purpose no longer holds the Bot Session title,
-// hidden or not, so a lookup skips it and a new Bot Session takes the title from it
+// releasedSQL matches sessions that were explicitly archived rather than auto-archived by the idle sweep. Explicitly archived Bot
+// Sessions relinquish the BotChat title.
 func releasedSQL(alias string) string {
 	return "(" + alias + ".archived <> 0 AND " + alias + ".auto_archived = 0)"
 }
@@ -78,7 +75,7 @@ func (s *store) SetTitle(ctx context.Context, id, title, source string) (string,
 		if err := s.check(ctx, tx, id, false); err != nil {
 			return err
 		}
-		// The session that holds the title before the write gives it up when the title lands here, so the watchers hear of it too
+		// Clear title on any existing holder in this profile before assigning it here so watchers are notified of both sessions.
 		if clean, err := sessions.SanitizeTitle(title); err == nil && clean != "" {
 			if freed, err = titleHolderOf(ctx, tx, id, clean); err != nil {
 				return err
@@ -104,12 +101,8 @@ func (s *store) SetTitle(ctx context.Context, id, title, source string) (string,
 	return stored, nil
 }
 
-// setTitle sets the title in the transaction and returns the stored title, which is empty when it stored none. The source ranks the title:
-// an automatic title lands only on a session with no title or with a title of lower rank, as titleRank ranks the stored source, so a title
-// without a source ranks as a user title and a source outside the vocabulary as a derived one, and a user title always lands. The title of
-// a bot's hidden Bot Session never changes, and a user title for it is refused with a *sessions.BotChatLocked. Another session of the
-// profile with the title gives the title up as freeTitle says, or the title is refused with a *sessions.TitleConflict. An empty title
-// clears the title and its source. A source other than TitleDerived, TitleLLM and TitleUser is refused before anything is read
+// setTitle updates a session's title if permitted by source precedence (TitleDerived < TitleLLM < TitleUser). Hidden BotChat sessions
+// cannot be renamed; empty titles clear title and title_source.
 func (s *store) setTitle(ctx context.Context, tx *sql.Tx, id, title, source string) (string, error) {
 	if sessions.TitleRank(source) < 0 {
 		return "", unknownSource(source)
@@ -127,7 +120,7 @@ func (s *store) setTitle(ctx context.Context, tx *sql.Tx, id, title, source stri
 	if err != nil {
 		return "", err
 	}
-	// The bot finds its Bot Session by the title, so a rename would lose the bot's conversation
+	// Bot Sessions are resolved by exact title; renaming a hidden one would orphan it.
 	if current.String == sessions.BotChat && hidden && title != sessions.BotChat {
 		if source == sessions.TitleUser {
 			return "", &sessions.BotChatLocked{Session: id}
@@ -156,12 +149,8 @@ func (s *store) setTitle(ctx context.Context, tx *sql.Tx, id, title, source stri
 	return title, nil
 }
 
-// freeTitle takes the title off the holder in the transaction, so the session id can take it, or refuses it with a *sessions.TitleConflict
-// that names the holder. The holder gives the title up when it is a compression ancestor of the session, as the title passes down the
-// chain, and then keeps the source the title had, as a continuation's parent keeps it; when the title is the Bot Session title and the
-// holder was archived on purpose, which retired it; and when the holder is a ghost, a shown session that ended with no message and no
-// archive, which the lists leave out, so nobody could find it to free the title. The ancestor rule is asked first, and a retired or ghost
-// holder loses the source with the title. The title is taken only while no other live process runs the holder
+// freeTitle reclaims title from holder if holder is a compression ancestor (preserving title_source), an explicitly archived BotChat
+// session, or an empty ended unarchived visible ghost session; otherwise returns *sessions.TitleConflict.
 func (s *store) freeTitle(ctx context.Context, tx *sql.Tx, id, holder, title string) error {
 	ancestor, err := compressionAncestor(ctx, tx, holder, id)
 	if err != nil {
@@ -188,9 +177,7 @@ func (s *store) freeTitle(ctx context.Context, tx *sql.Tx, id, holder, title str
 	return err
 }
 
-// compressionAncestor reports whether the compression chain of descendant passed through ancestor before it: the climb from descendant
-// over continuations of sessions that ended for compression reaches ancestor within sessions.ChainLimit steps. A session is no ancestor of
-// itself, and a branch, a fork or a subagent of a compressed session is no step of the climb, because it does not continue its parent
+// compressionAncestor reports whether ancestor appears in descendant's continuation chain within sessions.ChainLimit hops.
 func compressionAncestor(ctx context.Context, q querier, ancestor, descendant string) (bool, error) {
 	if ancestor == "" || descendant == "" || ancestor == descendant {
 		return false, nil
@@ -219,8 +206,7 @@ func compressionAncestor(ctx context.Context, q querier, ancestor, descendant st
 	return false, nil
 }
 
-// titleHolderOf returns the session other than id that holds the title in the profile of id, or an empty string when none does. Titles
-// are unique within a profile, so one session at most holds it
+// titleHolderOf returns another session id in the same profile holding title, or "".
 func titleHolderOf(ctx context.Context, q querier, id, title string) (string, error) {
 	var holder string
 	err := q.QueryRowContext(ctx, `SELECT o.id FROM sessions o JOIN sessions me ON me.id = ? WHERE o.profile = me.profile AND o.title = ?
@@ -231,10 +217,9 @@ func titleHolderOf(ctx context.Context, q querier, id, title string) (string, er
 	return holder, err
 }
 
-// unknownSource refuses a title source other than TitleDerived, TitleLLM and TitleUser as invalid parameters, so no session holds a source
-// that ranks nowhere
+// unknownSource rejects unrecognized title_source values.
 func unknownSource(source string) error {
-	return fault.Refuse(fault.ReasonInvalidParams, "title_source", fmt.Sprintf("%q is not a title source, which is one of %s, %s and %s.",
+	return fault.Refuse(fault.ReasonInvalidParams, "title_source", fmt.Sprintf("%q is not a valid title source (expected %s, %s, or %s).",
 		source, sessions.TitleDerived, sessions.TitleLLM, sessions.TitleUser))
 }
 
@@ -251,7 +236,7 @@ func (s *store) SetTitleSource(ctx context.Context, id, source string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	// The source the title has already is written again by nobody, and nobody is told of it
+	// Skip notification when title_source is already set to source.
 	if changed {
 		s.changed(id)
 	}
@@ -263,7 +248,7 @@ func (s *store) RetitleBotChat(ctx context.Context, id, title string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	// An empty title clears the title, which then has no source either
+	// Empty titles clear both title and title_source.
 	var stored, source any
 	if title != "" {
 		stored, source = title, sessions.TitleUser
@@ -281,7 +266,7 @@ func (s *store) RetitleBotChat(ctx context.Context, id, title string) (bool, err
 		case current.String != sessions.BotChat:
 			return nil
 		}
-		// The hidden mark applies to the whole conversation, as Mark applies it, so every session of it is checked for its owner and shown
+		// Unhiding applies to the entire conversation lineage, so check ownership across every segment.
 		scope, err := lineage(ctx, tx, id)
 		if err != nil {
 			return err
@@ -357,12 +342,8 @@ func (s *store) TitleHolder(ctx context.Context, profile, title, excluding strin
 	return holder, nil
 }
 
-// retireBotChat retires the Bot Session title in the conversation of the session, inside the transaction of a deliberate archive, which
-// checked the owners of the conversation. When a session of the conversation holds the Bot Session title, every session of it stops being
-// hidden and each one that holds the title loses the title and its source, so the conversation is an ordinary archived one, listed among
-// the archived sessions, and the bot makes a fresh Bot Session at its next message. It retires the title whether or not the conversation
-// was archived before, and returns the sessions it took the title from. The idle sweep and the archive by filter never run it, so a
-// conversation they archived keeps the title for the bot to take up again
+// retireBotChat clears the BotChat title and unhides all segments in id's conversation when explicitly archived. Returns modified
+// session ids.
 func retireBotChat(ctx context.Context, tx *sql.Tx, id string) ([]string, error) {
 	scope, err := lineage(ctx, tx, id)
 	if err != nil || len(scope) == 0 {
@@ -412,9 +393,7 @@ func (s *store) NextTitle(ctx context.Context, profile, base string) (string, er
 	return next, nil
 }
 
-// nextTitle returns the next free numbered title, such as "Base #3", in the base title lineage among the profile sessions. A numbered base
-// counts as its plain title, and titles are unique within a profile, so other profiles do not count. The plain base title comes back when
-// no profile session uses it or a numbered form of it.
+// nextTitle returns the next available numbered title (such as "Base #3") in profile, or base itself if unused.
 func nextTitle(ctx context.Context, q querier, profile, base string) (string, error) {
 	if head, _, ok := sessions.NumberedTitle(base); ok {
 		base = head

@@ -21,14 +21,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// UTF-16 files past this size are left as binary
+// Maximum byte size for UTF-16 transcoding; larger files are treated as binary.
 const utf16Max = 10 * 1024 * 1024
 
-// notFound starts the error for a missing path.
+// Error prefix for missing file paths.
 const notFound = "File not found: "
 
-// readFile returns a file page numbered by line from offset, up to limit lines. It reads local files directly, otherwise it uses one
-// command that answers every question, otherwise one command per question.
+// readFile returns a line-numbered page of path starting at offset, using native I/O, a batched shell probe, or sequential commands.
 func (o *ops) readFile(path string, offset, limit int) *readResult {
 	path = o.expand(path)
 	if o.native {
@@ -89,8 +88,7 @@ func (o *ops) readFile(path string, offset, limit int) *readResult {
 	return o.assemble(clean(segments[2]), offset, end, total, int64(size), newline)
 }
 
-// readProbe returns one command that answers every read question in six segments: size, sample, page, line count, a trailing newline
-// check, and the sample and page commands' status.
+// readProbe builds a single shell command returning size, sample, page, line count, trailing-newline check, and exit codes.
 func (o *ops) readProbe(path string, offset, end int, mark string) string {
 	arg := o.path(path)
 	echo := "echo " + mark
@@ -106,10 +104,10 @@ func (o *ops) readProbe(path string, offset, end int, mark string) string {
 		"else echo " + missingMark + ";fi"
 }
 
-// readNative reads a local file directly with the command form's page semantics, and attaches the version that it saw.
+// readNative reads a local file directly with paginated line clamping and records its initial fileVersion.
 func (o *ops) readNative(path string, offset, limit int) *readResult {
 	full := o.full(path)
-	// The read stores the file version from before the read
+	// Capture file metadata before reading to detect concurrent modifications.
 	meta, _ := metadata(full)
 	st, err := os.Stat(full)
 	if err != nil {
@@ -213,13 +211,13 @@ func (o *ops) readNative(path string, offset, limit int) *readResult {
 	return result
 }
 
-// imageResult returns the read result for an image, which goes to the vision tool.
+// imageResult returns the readResult directing the caller to vision_analyze.
 func imageResult(size int64) *readResult {
 	return &readResult{IsImage: true, IsBinary: true, FileSize: size, Hint: "Image file detected. Automatically redirected to vision_analyze tool. " +
 		"Use vision_analyze with this file path to inspect the image contents."}
 }
 
-// Read through one command per question, for images, binary extensions and replies that could not be parsed
+// readSequential falls back to separate shell commands for probing, binary detection, and reading.
 func (o *ops) readSequential(path string, offset, limit int) *readResult {
 	size, status := o.probe(path)
 	switch status {
@@ -255,8 +253,7 @@ func (o *ops) readSequential(path string, offset, limit int) *readResult {
 	return o.assemble(text, offset, end, total, size, newline)
 }
 
-// detectBinary detects a binary file from a sample's bytes and returns the sample, otherwise from a command's printed text without a
-// sample.
+// detectBinary checks whether path is binary using a base64 byte sample or raw text fallback.
 func (o *ops) detectBinary(path string) (bool, []byte) {
 	if sample, ok := o.sample(path, 1000); ok {
 		return binaryExtension(path) || binaryBytes(sample), sample
@@ -264,8 +261,7 @@ func (o *ops) detectBinary(path string) (bool, []byte) {
 	return binaryText(path, clean(o.exec("head -c 1000 "+o.path(path)+" 2>/dev/null", "", 0).output)), nil
 }
 
-// assemble returns a page read: without the byte order mark, with the last line counted even without a newline, and with the hints for
-// a continuing page, an empty file and an offset past the end.
+// assemble builds a readResult from a raw page, stripping any leading BOM and adding continuation or bounds hints.
 func (o *ops) assemble(page string, offset, end, total int, size int64, newline *bool) *readResult {
 	if size > 0 && newline != nil && !*newline {
 		total++
@@ -293,7 +289,7 @@ func (o *ops) assemble(page string, offset, end, total int, size int64, newline 
 		TruncatedLines: o.longLines(page)}
 }
 
-// readBinary reads a binary file: UTF-16 text is transcoded, and anything else is refused with its kind.
+// readBinary transcodes UTF-16 files to UTF-8 or returns a binary file summary.
 func (o *ops) readBinary(path string, offset, limit int, size int64, sample []byte) *readResult {
 	if r := o.readUTF16(path, offset, limit, size); r != nil {
 		return r
@@ -301,7 +297,7 @@ func (o *ops) readBinary(path string, offset, limit int, size int64, sample []by
 	return &readResult{IsBinary: true, FileSize: size, Error: describeBinary(sample, size), document: document.Is(sample, "")}
 }
 
-// readUTF16 reads a UTF-16 text file as UTF-8. A file that is not UTF-16 returns nil.
+// readUTF16 transcodes a UTF-16 file to UTF-8, returning nil if the file is not UTF-16 or exceeds utf16Max.
 func (o *ops) readUTF16(path string, offset, limit int, size int64) *readResult {
 	if binaryExtension(path) || size > utf16Max {
 		return nil
@@ -340,7 +336,7 @@ func (o *ops) utf16Native(path string, offset, limit int) (string, int, string, 
 	return utf16Page(data, offset, limit)
 }
 
-// UTF-16 page worked out by Python where commands run
+// utf16Shell decodes a UTF-16 file page using Python in the command environment.
 func (o *ops) utf16Shell(path string, offset, limit int) (string, int, string, bool) {
 	code := "import sys, json, os\n" +
 		"p = " + pyString(path) + "\n" +
@@ -397,8 +393,7 @@ func (o *ops) utf16Shell(path string, offset, limit int) (string, int, string, b
 	return *page.Content, *page.Total, encoding, true
 }
 
-// readMissing reads a missing path: it reads the folder's only file with the same Unicode spelling instead, otherwise it returns the
-// error with similar file names.
+// readMissing resolves a unique Unicode-equivalent filename if present, or suggests similar filenames.
 func (o *ops) readMissing(path string, offset, limit int) *readResult {
 	if variant, ok := o.unicodeVariant(path); ok {
 		result := o.readFile(variant, offset, limit)
@@ -415,7 +410,7 @@ func (o *ops) readMissing(path string, offset, limit int) *readResult {
 
 var confusable = strings.NewReplacer("\u202f", " ", "\u00a0", " ", "\u2019", "'", "\u2018", "'")
 
-// File name in NFC with the spaces and quotes it is often confused with made plain, bytes that are not UTF-8 kept
+// canonical normalizes a filename to NFC and maps confusable spaces and quotes to ASCII while preserving non-UTF-8 bytes.
 func canonical(name string) string {
 	if utf8.ValidString(name) {
 		return confusable.Replace(norm.NFC.String(name))
@@ -437,7 +432,7 @@ func canonical(name string) string {
 	return confusable.Replace(b.String())
 }
 
-// list returns a folder's entries, one per line, up to limit entries when limit is above zero.
+// list returns non-hidden entries in dir, up to limit if positive.
 func (o *ops) list(dir string, limit int) ([]string, bool) {
 	if o.native {
 		entries, err := os.ReadDir(o.full(dir))
@@ -473,7 +468,7 @@ func (o *ops) list(dir string, limit int) ([]string, bool) {
 	return names, true
 }
 
-// unicodeVariant returns the folder's only entry with the same Unicode name as the path but different bytes.
+// unicodeVariant finds a unique entry in path's directory that differs only by Unicode normalization or confusables.
 func (o *ops) unicodeVariant(path string) (string, bool) {
 	dir := dirname(path)
 	if dir == "" {
@@ -503,7 +498,7 @@ func (o *ops) unicodeVariant(path string) (string, bool) {
 	return found[0], true
 }
 
-// similar returns a missing file's error with up to five similar names from its folder.
+// similar returns a not-found readResult with up to five similarly named entries from the same directory.
 func (o *ops) similar(path string) *readResult {
 	dir := dirname(path)
 	if dir == "" {
@@ -551,7 +546,7 @@ func (o *ops) similar(path string) *readResult {
 	return &readResult{Error: notFound + path, NotFound: true, SimilarFiles: similar}
 }
 
-// shared counts the characters that both texts contain, each counted once.
+// shared counts distinct runes common to both strings.
 func shared(a, b string) int {
 	in := map[rune]bool{}
 	for _, r := range a {
@@ -567,8 +562,7 @@ func shared(a, b string) int {
 	return n
 }
 
-// readRaw returns a complete file as text without its byte order mark, with its exact bytes' sha256. During a trial run, it returns the
-// file in the call's current state.
+// readRaw returns full UTF-8 text (without BOM) and SHA-256, reading from the dry-run state when active.
 func (o *ops) readRaw(path string) *readResult {
 	if o.trial != nil {
 		if held, reached := o.trial.read(o.expand(path)); reached {
@@ -578,7 +572,7 @@ func (o *ops) readRaw(path string) *readResult {
 	return o.readDisk(path)
 }
 
-// Whole file as it is where the files are kept
+// readDisk reads an entire file from storage, rejecting directories, devices, and binary files.
 func (o *ops) readDisk(path string) *readResult {
 	path = o.expand(path)
 	size, status := o.probe(path)
@@ -606,7 +600,7 @@ func (o *ops) readDisk(path string) *readResult {
 
 const utf8BOM = "\xef\xbb\xbf"
 
-// readBytes returns a complete file's bytes, up to max bytes. A max of 0 reads without a limit.
+// readBytes reads raw bytes of path up to max bytes (unlimited when max is 0).
 func (o *ops) readBytes(path string, max int) *readResult {
 	path = o.expand(path)
 	size, status := o.probe(path)
@@ -640,7 +634,7 @@ func (o *ops) readBytes(path string, max int) *readResult {
 	return &readResult{data: data, FileSize: size, IsBinary: true}
 }
 
-// readRange returns one byte range in a file, with start counted from 0.
+// readRange reads length bytes from path starting at 0-based byte offset start.
 func (o *ops) readRange(path string, start int64, length int) *readResult {
 	path = o.expand(path)
 	size, status := o.probe(path)

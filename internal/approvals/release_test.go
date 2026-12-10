@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// A prompt waiting in the session, as one put to the user waits
+// waitingIn appends a pending prompt to session id.
 func waitingIn(a *Approvals, id, command string) *prompt {
 	p := &prompt{Prompt: Prompt{ID: command, Command: command}, done: make(chan struct{})}
 	a.mu.Lock()
@@ -16,21 +16,20 @@ func waitingIn(a *Approvals, id, command string) *prompt {
 	return p
 }
 
-// Whether the prompt was withdrawn with the cause
+// withdrawn asserts that p was cancelled with cause.
 func withdrawn(t *testing.T, p *prompt, cause string) {
 	t.Helper()
 	select {
 	case <-p.done:
 	default:
-		t.Fatalf("the prompt %s still waits", p.Command)
+		t.Fatalf("prompt %s is still waiting", p.Command)
 	}
 	if p.cancelled != cause || p.choice != "" {
-		t.Fatalf("the prompt %s ended as %q with %q, want withdrawn as %q", p.Command, p.cancelled, p.choice, cause)
+		t.Fatalf("prompt %s ended with cancelled=%q choice=%q, want cancelled=%q", p.Command, p.cancelled, p.choice, cause)
 	}
 }
 
-// What the approvals keep of a session goes on with its conversation into the session a compression continued it in, and goes once that
-// session is released: what was allowed for the rest of it, whether it skips asking, its smart denials in a row and its prompts waiting
+// Verify that Continue transfers session grants, yolo mode, and denial counts to the target session, and Release clears them.
 func TestWhatASessionWasAllowedGoesOnWithItAndGoesWithIt(t *testing.T) {
 	a := &Approvals{sessions: map[string]*session{}, denials: map[string]int{}}
 	a.mu.Lock()
@@ -43,29 +42,29 @@ func TestWhatASessionWasAllowedGoesOnWithItAndGoesWithIt(t *testing.T) {
 
 	a.Continue("first", "first", "stays")
 	if _, kept := a.sessions["first"]; !kept || len(a.Pending("first")) != 1 {
-		t.Fatal("a session continued in itself lost what it keeps")
+		t.Fatal("continuing a session into itself dropped state")
 	}
 
-	a.Continue("first", "second", "went on")
-	withdrawn(t, left, "went on")
+	a.Continue("first", "second", "continued")
+	withdrawn(t, left, "continued")
 	if _, kept := a.sessions["first"]; kept {
-		t.Fatal("the session left is still kept")
+		t.Fatal("previous session is still present")
 	}
 	if a.denials["first"] != 0 || slices.Contains(a.order, "first") {
-		t.Fatalf("the denials of the session left are still kept: %v %v", a.denials, a.order)
+		t.Fatalf("previous session denials are still present: %v %v", a.denials, a.order)
 	}
 	next := a.sessions["second"]
 	if next == nil || !next.approved["rm"] || !a.Yolo("second") || a.denials["second"] != 1 || !slices.Contains(a.order, "second") {
-		t.Fatalf("the session went on in lacks what was allowed: %v, denials %v", a.sessions, a.denials)
+		t.Fatalf("target session missing transferred state: %v, denials %v", a.sessions, a.denials)
 	}
 
 	waiting := waitingIn(a, "second", "git push --force")
 	a.Release(context.Background(), "second")
 	withdrawn(t, waiting, "the session ended before the prompt was answered")
 	if _, kept := a.sessions["second"]; kept || a.Yolo("second") || a.denials["second"] != 0 || slices.Contains(a.order, "second") {
-		t.Fatalf("the released session is still kept: %v %v %v", a.sessions, a.denials, a.order)
+		t.Fatalf("released session is still present: %v %v %v", a.sessions, a.denials, a.order)
 	}
 	if a.denials["other"] != 1 || !slices.Equal(a.order, []string{"other"}) {
-		t.Fatalf("another session's denials were touched: %v %v", a.denials, a.order)
+		t.Fatalf("other session's denials were modified: %v %v", a.denials, a.order)
 	}
 }

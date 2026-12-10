@@ -5,15 +5,14 @@ import (
 	"strings"
 )
 
-// Registrant that adds words of its own to what the model reads of a call's result, such as the instruction files of a folder the call
-// first reached: asked once the result is whole and anything too long of it saved aside, so its words are never cut off with the result;
-// empty for nothing to add
+// Adder appends extra text to a tool result after it is finalized and truncated (such as directory instruction files).
+// Returns an empty string if there is nothing to add.
 type Adder interface {
 	Add(ctx context.Context, def Def, call *Call, result string) string
 }
 
-// Words every registrant of the host that adds to results gives for the call, those of the registries nested in it among them, in the
-// order they were registered, each after a blank line. Empty for none
+// Added returns the combined extra text from all registered Adders (including nested registries) in registration order,
+// separated by blank lines.
 func (r *Registry) Added(ctx context.Context, def Def, call *Call, result string) string {
 	var out strings.Builder
 	for _, adder := range r.root().adders(nil) {
@@ -24,7 +23,7 @@ func (r *Registry) Added(ctx context.Context, def Def, call *Call, result string
 	return out.String()
 }
 
-// Registrants that add to results, those of the registries nested in this one in their place
+// adders collects all Adder registrants from r and its nested registries in registration order.
 func (r *Registry) adders(into []Adder) []Adder {
 	for _, registrant := range r.registrants {
 		if nested, ok := registrant.(*Registry); ok {

@@ -2,39 +2,38 @@ package config
 
 const (
 	ImageKey = "image_gen"
-	// Service that makes images, the first that is ready for Auto
+	// ImageProvider selects the image generation service (defaults to Auto).
 	ImageProvider = ImageKey + ".provider"
-	// Pictures drawn at the same time when the agent asks for several in one reply
+	// ImageParallel caps concurrent image generation requests per reply.
 	ImageParallel = ImageKey + ".max_parallel_requests"
 	ImageDebug    = ImageKey + ".debug"
 
 	VideoKey = "video_gen"
-	// Whether the agent makes videos at all, the one control of it: video_generate is offered only while it is on
+	// VideoEnabled controls whether video generation and video_generate are enabled.
 	VideoEnabled = VideoKey + ".enabled"
-	// Service that makes videos while they are made, the first that is ready for Auto
+	// VideoProvider selects the video generation service (defaults to Auto).
 	VideoProvider = VideoKey + ".provider"
-	// Auto picks the first service that is ready.
+	// Auto selects the first ready service.
 	Auto = "auto"
 )
 
-// Kinds of thing the model setting of a service names, as the pages of Images and Videos register their pickers: the models of the service
-// named after the kind, such as image-model:fal
+// Model picker setting key prefixes for Images and Videos settings pages (e.g., "image-model:fal").
 const (
 	ImageModels = "image-model"
 	VideoModels = "video-model"
 )
 
-// What the model setting of the image service with the name picks
+// ImageModelOf returns the model picker setting key for service.
 func ImageModelOf(service string) string {
 	return ImageModels + ":" + service
 }
 
-// What the model setting of the video service with the name picks
+// VideoModelOf returns the model picker setting key for service.
 func VideoModelOf(service string) string {
 	return VideoModels + ":" + service
 }
 
-// Bounds of image_gen.max_parallel_requests
+// Bounds for image_gen.max_parallel_requests.
 const (
 	MinParallel = 1
 	MaxParallel = 8

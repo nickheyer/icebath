@@ -25,12 +25,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What this process finds as it starts from the container image of icebath, before anything else of it runs. A process that prepares the
-// container, the first of it or a server, refuses to start as a user of the image that is not its account, which could prepare nothing;
-// started as root, it first gives the account the ids ICEBATH_UID and ICEBATH_GID ask for (PUID and PGID where those are not set). Any
-// process started as root takes the login environment of the account from here, so every folder it works out is the account's, and
-// becomes the account once Hand handed it what it needs. One that ICEBATH_DOCKER_EXEC_AS_ROOT keeps root changes nothing. The zero Boot
-// outside the image
+// Booted inspects container image configuration before initialization.
+// When prepares is true and running as root, it remaps the image account UID/GID from environment variables
+// and prepares the login environment before dropping privileges in Hand.
 func Booted(prepares bool) (Boot, error) {
 	if !imaged() {
 		return Boot{}, nil
@@ -46,13 +43,13 @@ func Booted(prepares bool) (Boot, error) {
 	account, found, err := lookup(imageAccount)
 	switch {
 	case err != nil:
-		return boot, fmt.Errorf("icebath can't read its image's accounts: %w", err)
+		return boot, fmt.Errorf("cannot read container image accounts: %w", err)
 	case !found && boot.Root && !config.Yes(os.Getenv(server.StayRoot)):
-		return boot, fmt.Errorf("icebath runs from its container image as root, and the image has no account named %s to become, so it "+
-			"did not start rather than run as root. Build the image from icebath's Dockerfile, or set %s=1 to run as root.", imageAccount,
+		return boot, fmt.Errorf("icebath is running in its container image as root, and the image has no %s account to drop privileges to. "+
+			"Build the image from icebath's Dockerfile, or set %s=1 to run as root.", imageAccount,
 			server.StayRoot)
 	case !found:
-		boot.problem("account", "The image has no account named "+imageAccount+", so icebath works as the user it was started as.")
+		boot.problem("account", "Container image has no "+imageAccount+" account, so icebath is running as the current user.")
 		return boot, nil
 	}
 	boot.Account, boot.before = account, account
@@ -61,7 +58,7 @@ func Booted(prepares bool) (Boot, error) {
 	}
 	if config.Yes(os.Getenv(server.StayRoot)) {
 		boot.Stays = true
-		log.Warn().Msg("icebath runs as root in its container image because " + server.StayRoot + " is set, so root owns the files it writes")
+		log.Warn().Msg("icebath is running as root in its container image because " + server.StayRoot + " is set, so files will be owned by root")
 		return boot, nil
 	}
 	if prepares && (boot.UID > 0 || boot.GID > 0) {
@@ -70,7 +67,7 @@ func Booted(prepares bool) (Boot, error) {
 			boot.did(line)
 		}
 		if err != nil {
-			boot.problem("remap", "The account "+imageAccount+" could not take the ids asked for, so it keeps its own: "+err.Error())
+			boot.problem("remap", "Could not apply requested UID/GID to "+imageAccount+", keeping existing IDs: "+err.Error())
 		}
 		if again, found, err := lookup(imageAccount); err == nil && found {
 			boot.Account = again
@@ -80,11 +77,8 @@ func Booted(prepares bool) (Boot, error) {
 	return boot, nil
 }
 
-// Hands the account of the image what it needs before this process becomes it. Where a process started as root prepares the container, the
-// account joins the groups of the sockets the features reach (Joins), the data volume, the settings folder of this process, is handed to it
-// with its runtime files, and each feature that prepares the container does so (Prepare). Then its runtime folder is made private to it,
-// which a process started as the account makes itself. The account this process becomes, the zero one for a process that becomes no one:
-// outside the image, started as a user of it, or kept root. The hand-over of the data volume leases the startup watchdog of the context
+// Hand prepares container resources (socket groups, data volume ownership, feature preparation, and runtime dir)
+// and returns the target account for privilege drop, or a zero account if no privilege drop is needed.
 func (p *Profiles) Hand(ctx context.Context, boot Boot) server.Account {
 	defer func() {
 		p.mu.Lock()
@@ -108,15 +102,14 @@ func (p *Profiles) Hand(ctx context.Context, boot Boot) server.Account {
 			boot.did(line)
 		}
 		if err != nil {
-			boot.problem("prepare", "Some of what the features do as the container starts was not done: "+err.Error())
+			boot.problem("prepare", "Some container startup preparation steps failed: "+err.Error())
 		}
 	}
 	boot.Account.Runtime = boot.runtime()
 	return boot.Account
 }
 
-// Has the account join the group of each socket a feature reaches that is mounted into the container: a gid the image has no group of
-// gets one of the name the feature gives. Root's group too, as Docker Desktop gives its socket that group
+// join adds the image account to the group owning each mounted socket in joins (including GID 0 for Docker Desktop).
 func (b *Boot) join(joins []Socket) {
 	for _, wanted := range joins {
 		info, err := os.Stat(wanted.Path)
@@ -133,37 +126,34 @@ func (b *Boot) join(joins []Socket) {
 		}
 		name, err := addMember(b.Account.Name, gid, wanted.Group)
 		if err != nil {
-			b.problem("group:"+wanted.Path, "The account "+b.Account.Name+" did not join the group of "+wanted.Title+", "+wanted.Path+", so it "+
-				"can't use it: "+err.Error())
+			b.problem("group:"+wanted.Path, "Failed to add "+b.Account.Name+" to group for "+wanted.Title+" ("+wanted.Path+"): "+err.Error())
 			continue
 		}
-		line := fmt.Sprintf("The account %s joins the group %s, gid %d, which owns %s, %s.", b.Account.Name, name, gid, wanted.Title,
+		line := fmt.Sprintf("Added %s to group %s (GID %d) for %s (%s).", b.Account.Name, name, gid, wanted.Title,
 			wanted.Path)
 		if gid == 0 {
-			line += " That is root's group, as Docker Desktop gives its socket, so the account may read and write what root's group may in " +
-				"the container."
+			line += " GID 0 is the root group (used by Docker Desktop sockets), granting group access to root-owned group files in the container."
 		}
 		b.did(line)
 		b.Account.Groups = append(b.Account.Groups, gid)
 	}
 }
 
-// Hands the data volume to the account, made should it be missing, its runtime files and everything else below it, never through a link,
-// under a progress lease of the startup watchdog the context carries
+// volume transfers ownership of data volume dir to the image account while renewing the context's startup lease.
 func (b *Boot) volume(ctx context.Context, dir string) {
 	began := time.Now()
 	h, err := hand(dir, b.Account.UID, b.Account.GID, b.before.UID, b.before.GID, 0o700, volumePhase, launch.StartupOf(ctx))
 	if err != nil {
-		b.problem("volume", "The data volume "+dir+" was not given to "+b.Account.Name+". "+strs.Full(err.Error()))
+		b.problem("volume", "Failed to transfer ownership of data volume "+dir+" to "+b.Account.Name+". "+strs.Full(err.Error()))
 		return
 	}
-	b.did(fmt.Sprintf("The data volume %s now belongs to %s: %s changed owner in %s.", dir, b.Account.Name, strs.Count(h.changed, "entry"), took(began)))
+	b.did(fmt.Sprintf("Transferred data volume %s to %s (%s updated in %s).", dir, b.Account.Name, strs.Count(h.changed, "entry"), took(began)))
 	if left := h.leftover(); left != "" {
-		b.problem("files", "In the data volume "+dir+", "+left)
+		b.problem("files", "In data volume "+dir+", "+left)
 	}
 }
 
-// Whether the folder is a mount point of its own, such as the data volume of a container, as this process sees them in /proc/self/mountinfo
+// Mounted reports whether path is an active mount point in /proc/self/mountinfo.
 func Mounted(path string) bool {
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -178,12 +168,10 @@ func Mounted(path string) bool {
 	return false
 }
 
-// File in the runtime folder of the account where the process that prepared the container keeps what its start did, for the other
-// processes of the container to read
+// startRecord is written inside the account runtime directory for peer processes in the container.
 const startRecord = "icebath-start.json"
 
-// record saves this process's start record for the container's other processes, when this process prepared the container. The record is
-// written as the account, after the process switched to it, into the account's runtime folder
+// record saves the container startup record after privileges have been dropped to the image account.
 func (p *Profiles) record() {
 	p.mu.Lock()
 	boot := p.boot
@@ -196,12 +184,11 @@ func (p *Profiles) record() {
 		err = fsx.Write(filepath.Join(boot.Account.Runtime, startRecord), data, 0o600)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("A container's start record could not be saved for its other processes")
+		log.Warn().Err(err).Msg("Failed to write container start record for peer processes")
 	}
 }
 
-// Prepared returns the start record that the process which prepared this container saved in the account's runtime folder. It returns
-// false when this container has no saved record, such as when the record is from before a restart
+// Prepared returns the startup record saved by the container initialization process, or false if unavailable or stale.
 func (p *Profiles) Prepared() (Boot, bool) {
 	folder := os.Getenv("XDG_RUNTIME_DIR")
 	if folder == "" {
@@ -218,33 +205,31 @@ func (p *Profiles) Prepared() (Boot, bool) {
 	return boot, true
 }
 
-// A process started as a user of the image rather than as root: the account itself goes on, with a warning should ids have been asked that
-// only a start as root gives it. Another user is refused where the process prepares the container, and noted elsewhere
+// unrooted validates non-root container startup, refusing mismatched users when initialization is required.
 func (b *Boot) unrooted() error {
 	uid := os.Geteuid()
 	if uid != b.Account.UID {
 		if b.Prepares {
-			return fmt.Errorf("icebath's container was started as the user %d, not as the image account %s, so it did not "+
-				"start: that user owns neither the data volume nor the runtime folder, and only a root start can prepare them.\n"+
-				"To make icebath's files belong to your own user, start the container as root, the default, and pass your ids:\n"+
+			return fmt.Errorf("icebath's container was started as UID %d instead of image account %s, so startup failed: "+
+				"that user does not own the data volume or runtime directory, and only root can initialize them.\n"+
+				"To have icebath files owned by your host user, start the container as root (the default) and pass your IDs:\n"+
 				"    docker run -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) ...\n"+
-				"NAS systems such as Synology, unRAID and UGOS call them PUID and PGID:\n"+
+				"NAS systems such as Synology, unRAID, and UGOS use PUID and PGID:\n"+
 				"    docker run -e PUID=$(id -u) -e PGID=$(id -g) ...\n"+
-				"On start, the image assigns those ids to its account and gives it the data volume, which replaces --user.", uid,
+				"At startup, the container assigns those IDs to its account and transfers the data volume instead of using --user.", uid,
 				imageAccount)
 		}
-		b.problem("user", fmt.Sprintf("This process runs as the user %d, not as the image account %s, so that user owns the files "+
-			"it writes.", uid, imageAccount))
+		b.problem("user", fmt.Sprintf("Running as UID %d instead of image account %s, so files written by this process will be owned by UID %d.", uid, imageAccount, uid))
 		return nil
 	}
 	if b.UID > 0 && b.UID != b.Account.UID || b.GID > 0 && b.GID != b.Account.GID {
-		b.problem("ids", "The container was started as "+imageAccount+" itself, so the ids ICEBATH_UID and ICEBATH_GID ask for were not "+
-			"given to it. Start the container as root, the default, for the image to give them.")
+		b.problem("ids", "Container started as "+imageAccount+", so requested ICEBATH_UID/ICEBATH_GID values were not applied. "+
+			"Start the container as root (the default) to remap account IDs.")
 	}
 	return nil
 }
 
-// Id the first of the variables that is set asks for, zero for none, and why a value is not taken: one outside leastID to mostID
+// asked parses the first set ID variable in names, returning a warning if out of range or invalid.
 func asked(names []string) (int, string) {
 	for _, name := range names {
 		text := strings.TrimSpace(os.Getenv(name))
@@ -253,7 +238,7 @@ func asked(names []string) (int, string) {
 		}
 		id, err := strconv.Atoi(text)
 		if err != nil || strings.Trim(text, "0123456789") != "" || id < leastID || id > mostID {
-			return 0, fmt.Sprintf("%s is %q, but an account id must be a number from %d to %d, so it is ignored.", name, text, leastID,
+			return 0, fmt.Sprintf("%s=%q is invalid; account IDs must be integers between %d and %d, ignoring.", name, text, leastID,
 				mostID)
 		}
 		return id, ""
@@ -261,8 +246,7 @@ func asked(names []string) (int, string) {
 	return 0, ""
 }
 
-// Sets the environment a sign-in of the account has, so every folder this process works out before it becomes the account is the
-// account's: its home, its name and its shell. What sudo leaves behind goes
+// login configures environment variables for account and clears sudo environment leftovers.
 func login(account server.Account) {
 	os.Setenv("HOME", account.Home)
 	os.Setenv("USER", account.Name)
@@ -275,7 +259,7 @@ func login(account server.Account) {
 	}
 }
 
-// Start of the first process of the container in ticks of the system, which a restart of the container changes. Empty when it can't be read
+// firstStarted returns PID 1's start time in clock ticks from /proc/1/stat to detect container restarts.
 func firstStarted() string {
 	data, err := os.ReadFile("/proc/1/stat")
 	if err != nil {

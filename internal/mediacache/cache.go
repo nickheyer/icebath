@@ -17,10 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How much of a file is read to tell what it is
+// Number of leading bytes read for content sniffing.
 const headSize = 512
 
-// What a file ends with by its media type, for one whose bytes and name say nothing of it
+// Default file extensions by MIME type.
 var endings = map[string]string{
 	"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif",
 	"image/bmp": ".bmp", "image/tiff": ".tiff", "image/avif": ".avif", "image/svg+xml": ".svg",
@@ -31,7 +31,7 @@ var endings = map[string]string{
 	"application/json": ".json", "application/zip": ".zip", "application/xml": ".xml",
 }
 
-// Kinds of file by how their names end, for telling what a sender calls a file
+// Media kinds mapped by filename extension.
 var named = map[string]string{
 	".jpg": Image, ".jpeg": Image, ".png": Image, ".gif": Image, ".webp": Image, ".bmp": Image, ".heic": Image, ".heif": Image, ".avif": Image,
 	".tif": Image, ".tiff": Image, ".jxl": Image,
@@ -42,7 +42,7 @@ var named = map[string]string{
 	".asf": Video, ".flv": Video, ".mpg": Video, ".mpeg": Video,
 }
 
-// What the sender calls the file: the kind named, otherwise what its media type or the end of its name says
+// claims infers the declared media kind from Source.Kind, MIME type, or filename extension.
 func (s Source) claims() string {
 	switch s.Kind {
 	case Image, Audio, Video:
@@ -58,9 +58,7 @@ func (s Source) claims() string {
 	return named[strings.ToLower(filepath.Ext(s.Name))]
 }
 
-// Keeps the bytes of a file in the cache of the kind of thing they are, and tells what they turned out to be. What the bytes begin with
-// says what they are before the sender does: an image sent as a file is an image, and what was sent as an image and holds none is
-// refused. More bytes than the limit are refused, no limit when it is zero. The same bytes are kept once, however often they are sent
+// Keep reads body up to limit bytes, sniffs its actual format, rejects mismatched or oversized payloads, and stores a deduplicated file in the profile cache.
 func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept, error) {
 	head := make([]byte, headSize)
 	n, err := io.ReadFull(body, head)
@@ -77,7 +75,7 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 	ext := found.ext
 	switch {
 	case found.either && claimed == Audio && found.kind == Video:
-		// A container of sound and pictures that the sender calls sound holds sound alone
+		// Treat dual-use containers declared as audio as audio-only.
 		kept.Kind, kept.MIME = Audio, strings.Replace(found.mime, "video/", "audio/", 1)
 		if ext == ".mp4" {
 			ext = ".m4a"
@@ -86,14 +84,14 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 		kept.Kind, kept.MIME, ext = Video, "video/ogg", ".ogv"
 	case claimed == Image && found.kind == Document && declared != "image/svg+xml" && given != ".svg", claimed == Image && found.kind == "",
 		found.text && (claimed == Audio || claimed == Video):
-		// A page or some text where an image, sound or a video was promised, or bytes nothing is known of where an image was
+		// Reject HTML/plain text or unknown bytes when media was promised.
 		return Kept{}, &WrongKindError{Promised: claimed}
 	case found.kind == "":
-		// Nothing tells what the bytes are, so the sender is taken at their word
+		// Fall back to declared kind when content bytes are unrecognized.
 		kept.Kind = strs.Filled(claimed, Document)
 	}
 	if kept.MIME == "" || kept.MIME == "text/plain" || kept.MIME == "application/zip" || kept.MIME == "application/gzip" {
-		// The sender knows better what kind of text or archive it is than its first bytes tell
+		// Prefer declared MIME type for generic text or archive formats.
 		if declared != "" && declared != "application/octet-stream" {
 			kept.MIME = declared
 		} else if byName := mime.TypeByExtension(given); byName != "" {
@@ -103,8 +101,7 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 		}
 	}
 	if ext == "" {
-		// The end of the name the sender gave where it fits the kind, otherwise what the media type ends with, otherwise what most files of
-		// the kind end with, as what reads sound or video goes by the end of a name
+		// Pick extension from filename, MIME type, or kind default so media players detect the format.
 		switch {
 		case named[given] == kept.Kind || kept.Kind == Document && given != "":
 			ext = given
@@ -143,10 +140,10 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 		return Kept{}, &TooLargeError{Limit: limit}
 	}
 	kept.Size = size
-	// A file is named after what it holds, so the same bytes land on the same file
+	// Content-addressed filename deduplicates identical payloads.
 	name := place.prefix + "_" + hex.EncodeToString(sum.Sum(nil))[:16]
 	if kept.Kind == Document {
-		// A document keeps the name the sender gave it, which says more of it than its bytes do
+		// Preserve original sanitized filename on cached documents.
 		called := kept.Name
 		if called == "" {
 			called = "file" + ext
@@ -160,7 +157,7 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 	}
 	kept.Path = filepath.Join(dir, name)
 	if info, err := os.Stat(kept.Path); err == nil && info.Mode().IsRegular() && info.Size() == size {
-		// Kept before: it counts as new again, so it is not let go while it is still talked of
+		// Refresh mtime on cache hit so retention treats it as recently used.
 		now := time.Now()
 		os.Chtimes(kept.Path, now, now)
 		kept.Known = true
@@ -175,14 +172,10 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 	return kept, nil
 }
 
-// Bytes a copy of a file sent on leaves free on its disk at least
+// Minimum free disk space required when staging outgoing copies.
 const copyRoom = 256 << 20
 
-// Copies the file at the path into the cache of the files being sent on, in a folder of this process named after what the file holds as
-// the caches name files, under the name given, open to the owner alone: the copy a sender reads in place of the file, so what it sends is
-// what was read here. The same bytes under the same name land on the same copy. A file of more bytes than the limit is refused with a
-// TooLargeError, and one the disk has no room to copy with a NoRoomError, nothing copied. The path is one whose links were resolved: a
-// link found there now, or another file put in its place as it is opened, is refused, so the bytes copied are those of the file judged
+// Copy validates and copies a regular file into the outgoing staging cache with 0600 permissions, rejecting symlinks, concurrent replacements, size limits, and low disk space.
 func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
 	there, err := os.Lstat(path)
 	if err != nil {
@@ -198,9 +191,9 @@ func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
 	case err != nil:
 		return Kept{}, err
 	case !there.Mode().IsRegular() || !info.Mode().IsRegular():
-		return Kept{}, errors.New("it is not a regular file")
+		return Kept{}, errors.New("not a regular file")
 	case !os.SameFile(there, info):
-		return Kept{}, errors.New("another file took its place as it was read")
+		return Kept{}, errors.New("file changed while reading")
 	case limit > 0 && info.Size() > limit:
 		return Kept{}, &TooLargeError{Limit: limit}
 	}
@@ -249,19 +242,18 @@ func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
 	return kept, nil
 }
 
-// Lets go of a copy Copy made, and of the folder it was in once that holds nothing. A path outside the cache of files being sent is left
-// alone
+// Uncopy removes a staged file created by Copy and deletes its parent directory if empty.
 func Uncopy(cfg *config.Config, path string) {
 	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))
 	if !strings.HasPrefix(filepath.Clean(path), root+string(filepath.Separator)) {
 		return
 	}
 	os.Remove(path)
-	// A folder that still holds a copy is left, which Remove refuses on its own
+	// Remove leaves non-empty parent directories intact.
 	os.Remove(filepath.Dir(path))
 }
 
-// Whether the path is a copy Copy made in the cache of files being sent of the profile, and is still there
+// Copied reports whether path is an existing staged file created by Copy in the active profile.
 func Copied(cfg *config.Config, path string) bool {
 	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))
 	return strings.HasPrefix(filepath.Clean(path), root+string(filepath.Separator)) && fsx.IsFile(path)

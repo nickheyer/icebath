@@ -21,7 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// What a service makes
+// Generated media type.
 type Kind int32
 
 const (
@@ -71,19 +71,19 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_generate_v1_generate_proto_rawDescGZIP(), []int{0}
 }
 
-// How a service stands for the profile
+// Readiness state of a generation service for the profile.
 type State int32
 
 const (
 	State_STATE_UNSPECIFIED State = 0
-	// Makes things of the kind for the agent now
+	// Currently active for the agent.
 	State_STATE_IN_USE State = 1
 	State_STATE_READY  State = 2
-	// Ready, and costs nothing
+	// Ready and free to use.
 	State_STATE_FREE          State = 3
 	State_STATE_NEEDS_KEY     State = 4
 	State_STATE_NOT_CONNECTED State = 5
-	// Lacks variables of the profile it needs, such as those an extension asks for
+	// Missing required profile variables (such as extension settings).
 	State_STATE_NEEDS_SETUP State = 6
 )
 
@@ -138,30 +138,28 @@ func (State) EnumDescriptor() ([]byte, []int) {
 
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As image_gen.provider and video_gen.provider name it
+	// Service identifier matching image_gen.provider or video_gen.provider.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it makes and how
+	// Capabilities and generation method summary.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	State       State  `protobuf:"varint,4,opt,name=state,proto3,enum=icebath.plugins.generate.v1.State" json:"state,omitempty"`
-	// The state in the words every page says it in
+	// Standardized UI label for the current state.
 	Words string `protobuf:"bytes,5,opt,name=words,proto3" json:"words,omitempty"`
-	// Chosen in the settings
+	// True if explicitly selected in settings.
 	Chosen bool `protobuf:"varint,6,opt,name=chosen,proto3" json:"chosen,omitempty"`
-	// Section of its settings for the kind, whose page is its page
+	// Settings section key for this service and media kind.
 	Section string `protobuf:"bytes,7,opt,name=section,proto3" json:"section,omitempty"`
-	// model_setting is the setting for the service's own model for the kind.
+	// Settings key for the service's model selection for this media kind.
 	ModelSetting string `protobuf:"bytes,8,opt,name=model_setting,json=modelSetting,proto3" json:"model_setting,omitempty"`
-	// key is the setting for the service's own API key, and link is where to get a key. Both are empty for a service that uses a provider
-	// account.
+	// API key setting name and signup URL; both empty if authenticated via a provider account.
 	Key  string `protobuf:"bytes,9,opt,name=key,proto3" json:"key,omitempty"`
 	Link string `protobuf:"bytes,10,opt,name=link,proto3" json:"link,omitempty"`
-	// Provider of the profile whose account it uses and its name, empty while the profile has none. The kind of provider a user adds
-	// otherwise
+	// Linked provider name and title if authenticated via a profile provider account; otherwise empty, with provider_kind indicating the required provider type.
 	Provider      string `protobuf:"bytes,11,opt,name=provider,proto3" json:"provider,omitempty"`
 	ProviderTitle string `protobuf:"bytes,12,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
 	ProviderKind  string `protobuf:"bytes,13,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
-	// What it says of itself as the settings have it, such as what its storage keeps
+	// Configuration notes derived from current settings (such as storage location).
 	Notes         []string `protobuf:"bytes,14,rep,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -297,10 +295,10 @@ func (x *Service) GetNotes() []string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to read, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Kind    Kind   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.plugins.generate.v1.Kind" json:"kind,omitempty"`
-	// Only what each service is, its name, title, description, section and key setting, with nothing that takes time to find
+	// If true, returns only static metadata (name, title, description, section, key) without slow readiness checks.
 	Bare          bool `protobuf:"varint,3,opt,name=bare,proto3" json:"bare,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -360,13 +358,13 @@ func (x *ListRequest) GetBare() bool {
 type ListResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Services []*Service             `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
-	// Service chosen in the settings, empty for the first that is ready
+	// Explicitly configured service name, or empty for automatic selection.
 	Chosen string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
-	// Whether the agent makes things of the kind: images always, videos while Make videos is on
+	// True if generation is enabled for this kind (always true for images; depends on video toggle for video).
 	On bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
-	// What keeps the agent from making them, a sentence. Empty when nothing does
+	// Blocking reason preventing generation, or empty if ready.
 	Hindrance string `protobuf:"bytes,4,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
-	// Title of the service that makes them now, empty while none does
+	// Title of the currently active service, or empty if none is active.
 	Serving       string `protobuf:"bytes,5,opt,name=serving,proto3" json:"serving,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -444,7 +442,7 @@ type Model struct {
 	Speed     string                 `protobuf:"bytes,3,opt,name=speed,proto3" json:"speed,omitempty"`
 	Strengths string                 `protobuf:"bytes,4,opt,name=strengths,proto3" json:"strengths,omitempty"`
 	Price     string                 `protobuf:"bytes,5,opt,name=price,proto3" json:"price,omitempty"`
-	// What a video model makes videos from, and its lengths in seconds
+	// Supported input modalities and duration bounds in seconds for video models.
 	Modalities    []string `protobuf:"bytes,6,rep,name=modalities,proto3" json:"modalities,omitempty"`
 	MinDuration   int32    `protobuf:"varint,7,opt,name=min_duration,json=minDuration,proto3" json:"min_duration,omitempty"`
 	MaxDuration   int32    `protobuf:"varint,8,opt,name=max_duration,json=maxDuration,proto3" json:"max_duration,omitempty"`
@@ -601,7 +599,7 @@ func (x *ModelsRequest) GetService() string {
 type ModelsResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Models []*Model               `protobuf:"bytes,1,rep,name=models,proto3" json:"models,omitempty"`
-	// Model the service uses when its setting names none
+	// Default model ID used when the model setting is unset.
 	Default       string `protobuf:"bytes,2,opt,name=default,proto3" json:"default,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -655,7 +653,7 @@ type ChooseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Kind    Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.plugins.generate.v1.Kind" json:"kind,omitempty"`
-	// Name of the service, empty for the first that is ready
+	// Service name, or empty to automatically use the first ready service.
 	Service       string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -712,7 +710,7 @@ func (x *ChooseRequest) GetService() string {
 	return ""
 }
 
-// What the change says once it is kept
+// Confirmation note after updating selection.
 type ChooseResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Note          string                 `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`

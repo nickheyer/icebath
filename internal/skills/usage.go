@@ -19,21 +19,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Lifecycle states of a skill
+// Skill lifecycle state constants.
 const (
 	StateActive   = "active"
 	StateStale    = "stale"
 	StateArchived = "archived"
 )
 
-// Who made a skill, as its record says
+// Skill provenance constants recorded in usage metadata.
 const (
 	ByAgent     = "agent"
 	ByLearn     = "learn"
 	ByInstalled = "installed"
 )
 
-// What is known of one skill's use: how often it was loaded, viewed and changed, its lifecycle state and the user's holds on it
+// Record tracks usage counts, lifecycle state, pins, and locks for a single skill.
 type Record struct {
 	CreatedBy                 string `json:"created_by,omitempty"`
 	UseCount                  int64  `json:"use_count"`
@@ -46,14 +46,14 @@ type Record struct {
 	LastPatchedAt             string `json:"last_patched_at,omitempty"`
 	CreatedAt                 string `json:"created_at,omitempty"`
 	State                     string `json:"state"`
-	// Kept from automatic maintenance. skill_manage may not delete it
+	// Protects the skill from automatic curator archiving and deletion.
 	Pinned     bool   `json:"pinned"`
 	ArchivedAt string `json:"archived_at,omitempty"`
-	// When the curator first saw it, which starts its inactivity clock
+	// Timestamp when the curator first observed the skill, anchoring inactivity tracking.
 	FirstSeenAt string `json:"first_seen_at,omitempty"`
-	// The user's content lock: the agent may not change it at all
+	// User content lock blocking all agent modifications.
 	Locked bool `json:"locked,omitempty"`
-	// Older spelling of CreatedBy agent
+	// Legacy boolean field superseded by CreatedBy == ByAgent.
 	AgentCreated bool `json:"agent_created,omitempty"`
 }
 
@@ -61,7 +61,7 @@ func fresh() *Record {
 	return &Record{CreatedAt: now(), State: StateActive}
 }
 
-// Latest time it was used, viewed or changed, none when never
+// Activity returns the most recent RFC3339Nano timestamp across usage, view, and patch events.
 func (r *Record) Activity() string {
 	var latest time.Time
 	out := ""
@@ -73,24 +73,24 @@ func (r *Record) Activity() string {
 	return out
 }
 
-// Times it was used, viewed or changed
+// Count returns total uses, views, and patches recorded for the skill.
 func (r *Record) Count() int64 {
 	return r.UseCount + r.ViewCount + r.PatchCount
 }
 
-// Whether the curator manages it
+// Managed reports whether this skill was created or adopted for curator management.
 func (r *Record) Managed() bool {
 	return r != nil && (r.CreatedBy == ByAgent || r.AgentCreated)
 }
 
 func (s *Scope) usageFile() string { return filepath.Join(s.Dir(), ".usage.json") }
 
-// Folder archived skills are moved to
+// ArchiveDir returns the directory for curator-archived skills.
 func (s *Scope) ArchiveDir() string { return filepath.Join(s.Dir(), ".archive") }
 
 type heldKey struct{}
 
-// Holds an exclusive lock on the path across processes, again for a context already holding it. The returned context holds it
+// hold acquires a reentrant cross-process file lock on path and stores it in the returned context.
 func hold(ctx context.Context, path string) (context.Context, func(), error) {
 	key := filepath.Clean(path)
 	held, _ := ctx.Value(heldKey{}).(map[string]bool)
@@ -108,10 +108,8 @@ func hold(ctx context.Context, path string) (context.Context, func(), error) {
 	return context.WithValue(ctx, heldKey{}, next), release, nil
 }
 
-// Every record of the profile's skills, by name, each a copy the caller may change. None when there is no file. A file that is there but
-// holds no object of records, or a record object whose fields are not a record's, is damage, an error, so nothing saves over the user's
-// locks and every write guard refuses; an entry that is no object is no record and is left out. The file is decoded again only once its
-// version moved, and on each look while it changed a moment ago
+// Usage reads and caches skill usage records from .usage.json, failing on malformed JSON or non-object roots
+// so write locks fail closed rather than overwriting damaged lock data.
 func (s *Scope) Usage() (map[string]*Record, error) {
 	file := s.usageFile()
 	version, settled := fsx.Settled(file)
@@ -131,12 +129,12 @@ func (s *Scope) Usage() (map[string]*Record, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(text), &raw); err != nil {
 		if _, mismatched := errors.AsType[*json.UnmarshalTypeError](err); mismatched {
-			return nil, fmt.Errorf("The skill usage file %s holds %s, not an object of skill records.", file, jsonKind(text))
+			return nil, fmt.Errorf("Skill usage file %s contains %s instead of a JSON object.", file, jsonKind(text))
 		}
-		return nil, fmt.Errorf("The skill usage file %s can't be read: %w", file, err)
+		return nil, fmt.Errorf("Cannot read skill usage file %s: %w", file, err)
 	}
 	if raw == nil {
-		return nil, fmt.Errorf("The skill usage file %s holds null, not an object of skill records.", file)
+		return nil, fmt.Errorf("Skill usage file %s contains null instead of a JSON object.", file)
 	}
 	records := make(map[string]Record, len(raw))
 	for name, body := range raw {
@@ -145,33 +143,32 @@ func (s *Scope) Usage() (map[string]*Record, error) {
 		}
 		record := &Record{}
 		if err := json.Unmarshal(body, record); err != nil {
-			return nil, fmt.Errorf("The skill usage file %s can't be read: the record of %s holds a value of the wrong kind (%w).", file, name,
-				err)
+			return nil, fmt.Errorf("Cannot read skill usage file %s: entry %s has invalid field type (%w).", file, name, err)
 		}
 		out[name] = record
 		records[name] = *record
 	}
-	// Kept unless a write of the records came since the look at the file, which moves the generation
+	// Cache only if no concurrent write bumped the cache generation during the read.
 	if settled && version != "" {
 		keep(kept, &kept.usage, generation, file, usageFile{version: version, records: records})
 	}
 	return out, nil
 }
 
-// What a JSON text that is no object holds, as a user reads it, by how it starts
+// jsonKind describes the top-level JSON value type for error messages.
 func jsonKind(text string) string {
 	switch trimmed := strings.TrimLeft(text, " \t\r\n"); {
 	case strings.HasPrefix(trimmed, "["):
 		return "a list"
 	case strings.HasPrefix(trimmed, `"`):
-		return "a text"
+		return "a string"
 	case strings.HasPrefix(trimmed, "true"), strings.HasPrefix(trimmed, "false"):
 		return "a boolean"
 	}
 	return "a number"
 }
 
-// Record of a skill, a fresh one when it has none
+// Record returns the usage record for name, or a fresh active record if none exists.
 func (s *Scope) Record(name string) (*Record, error) {
 	usage, err := s.Usage()
 	if err != nil {
@@ -183,7 +180,7 @@ func (s *Scope) Record(name string) (*Record, error) {
 	return fresh(), nil
 }
 
-// Changes the records under their lock and writes them when change says so
+// update atomically reads, mutates, and writes .usage.json under its file lock.
 func (s *Scope) update(ctx context.Context, change func(usage map[string]*Record) (bool, error)) error {
 	_, release, err := hold(ctx, s.usageFile()+".lock")
 	if err != nil {
@@ -203,13 +200,12 @@ func (s *Scope) update(ctx context.Context, change func(usage map[string]*Record
 		return err
 	}
 	err = fsx.Replace(s.usageFile(), data, 0o644)
-	// The records as they were are let go, and a read of them that began before this write is not kept after it
+	// Evict cached usage and bump generation so stale concurrent reads are not cached.
 	drop(kept, &kept.usage, s.usageFile())
 	return err
 }
 
-// Changes one skill's record, made fresh when it has none; origins, when given, limit it to skills the curator may manage, refusing any
-// other with why
+// mutate updates a single skill's record, optionally verifying curator eligibility via origins.
 func (s *Scope) mutate(ctx context.Context, name string, origins *Origins, change func(r *Record)) error {
 	if name == "" {
 		return nil
@@ -228,7 +224,7 @@ func (s *Scope) mutate(ctx context.Context, name string, origins *Origins, chang
 	})
 }
 
-// Counts a view of a skill
+// Viewed increments ViewCount and updates LastViewedAt for name.
 func (s *Scope) Viewed(ctx context.Context, name string) error {
 	return s.mutate(ctx, name, nil, func(r *Record) {
 		r.ViewCount++
@@ -236,8 +232,7 @@ func (s *Scope) Viewed(ctx context.Context, name string) error {
 	})
 }
 
-// Tells the on_skill_lifecycle hooks of a change of the skill's state its record took: what the change was, where the skill comes from,
-// the turn it happened in, and for a load its count and whether it was a reuse, after a change of the skill or not
+// lifecycle fires on_skill_lifecycle hooks with provenance and session context.
 func (s *Scope) lifecycle(ctx context.Context, name, action string, uses, reused, afterPatch any) {
 	h := s.registry.shared().hooks
 	if name == "" || !h.Has(s.Config, hooks.SkillLifecycle) {
@@ -245,7 +240,7 @@ func (s *Scope) lifecycle(ctx context.Context, name, action string, uses, reused
 	}
 	provenance, err := s.origin(name)
 	if err != nil {
-		log.Debug().Err(err).Msgf("skill_usage lifecycle hook failed for %s/%s", name, action)
+		log.Debug().Err(err).Msgf("skills: lifecycle hook failed for %s/%s", name, action)
 		return
 	}
 	turn := hooks.TurnOf(ctx)
@@ -253,8 +248,7 @@ func (s *Scope) lifecycle(ctx context.Context, name, action string, uses, reused
 		Uses: uses, Reused: reused, Patched: afterPatch})
 }
 
-// Where a skill comes from as the lifecycle hooks tell it: installed for one the hub, the bundle or a plugin brought, agent_created for
-// one the agent made, external for one of an external folder, local for another of the profile's own, unknown otherwise
+// origin classifies skill provenance for lifecycle hooks (installed, agent_created, external, local, or unknown).
 func (s *Scope) origin(name string) (string, error) {
 	origins := s.Origins()
 	bundled, err := origins.Bundled(name)
@@ -287,7 +281,7 @@ func (s *Scope) origin(name string) (string, error) {
 	return "unknown", nil
 }
 
-// Counts a use of a skill, keeping which patch generation was last reused
+// Used increments UseCount, tracks patch reuse generations, and fires the loaded lifecycle hook.
 func (s *Scope) Used(ctx context.Context, name string) error {
 	var uses int64
 	afterPatch := false
@@ -306,7 +300,7 @@ func (s *Scope) Used(ctx context.Context, name string) error {
 	return err
 }
 
-// Counts a change of a skill and starts a new patch generation. The hooks hear of a patch as patched and of any other change as edited
+// patched increments PatchCount and PatchGeneration and fires the patched or edited lifecycle hook.
 func (s *Scope) patched(ctx context.Context, name, action string) error {
 	err := s.mutate(ctx, name, nil, func(r *Record) {
 		r.PatchCount++
@@ -323,7 +317,7 @@ func (s *Scope) patched(ctx context.Context, name, action string) error {
 	return err
 }
 
-// Starts a new record for a skill just made, by the agent or by /learn
+// Created initializes a new usage record for a newly created skill and fires the created lifecycle hook.
 func (s *Scope) Created(ctx context.Context, name string, agent bool) error {
 	err := s.mutate(ctx, name, nil, func(r *Record) {
 		*r = *fresh()
@@ -338,7 +332,7 @@ func (s *Scope) Created(ctx context.Context, name string, agent bool) error {
 	return err
 }
 
-// Records a skill the hub installed as active
+// Installed records a hub-installed skill as active and fires the installed lifecycle hook.
 func (s *Scope) Installed(ctx context.Context, name string) error {
 	err := s.mutate(ctx, name, nil, func(r *Record) {
 		r.CreatedBy, r.State, r.ArchivedAt = ByInstalled, StateActive, ""
@@ -349,12 +343,12 @@ func (s *Scope) Installed(ctx context.Context, name string) error {
 	return err
 }
 
-// Starts the inactivity clock of a skill the curator may manage the first time it is seen
+// Seen records FirstSeenAt for a curator-eligible skill if not already recorded.
 func (s *Scope) Seen(ctx context.Context, name string) error {
 	return s.Origins().Seen(ctx, name)
 }
 
-// Starts a skill's inactivity clock again now, a stale one made active
+// Reanchor resets the inactivity timestamps for name and reactivates stale skills.
 func (s *Scope) Reanchor(ctx context.Context, name string) error {
 	return s.mutate(ctx, name, nil, func(r *Record) {
 		r.CreatedAt, r.FirstSeenAt = now(), now()
@@ -364,21 +358,20 @@ func (s *Scope) Reanchor(ctx context.Context, name string) error {
 	})
 }
 
-// Hands a skill to the curator, refusing one it may not manage with why
+// Adopt transfers management of an eligible skill to the curator.
 func (s *Scope) Adopt(ctx context.Context, name string) error {
 	return s.mutate(ctx, name, s.Origins(), func(r *Record) { r.CreatedBy = ByAgent })
 }
 
-// Sets the lifecycle state of a skill the curator may manage, refusing any other with why
+// SetState sets the lifecycle state of a curator-managed skill.
 func (s *Scope) SetState(ctx context.Context, name, state string) error {
 	return s.setState(ctx, name, state, s.Origins())
 }
 
-// Sets the lifecycle state of a skill, of one the curator may manage as the origins given say, of any when a move that checked it first
-// sets it with none
+// setState updates a skill's lifecycle state, checking curator eligibility when origins is non-nil.
 func (s *Scope) setState(ctx context.Context, name, state string, origins *Origins) error {
 	if state != StateActive && state != StateStale && state != StateArchived {
-		return fmt.Errorf("%q is not a skill state.", state)
+		return fmt.Errorf("Invalid skill state %q.", state)
 	}
 	previous, changed := "", false
 	err := s.mutate(ctx, name, origins, func(r *Record) {
@@ -394,7 +387,7 @@ func (s *Scope) setState(ctx context.Context, name, state string, origins *Origi
 			r.ArchivedAt = ""
 		}
 	})
-	// The hooks hear of a skill archived, gone stale, or brought back from the archive
+	// Emit lifecycle hooks for archive, stale, or restore transitions.
 	action := map[string]string{StateArchived: "archived", StateStale: "stale"}[state]
 	if state == StateActive && previous == StateArchived {
 		action = "restored"
@@ -405,17 +398,17 @@ func (s *Scope) setState(ctx context.Context, name, state string, origins *Origi
 	return err
 }
 
-// Pins or unpins a skill the curator may manage, refusing any other with why
+// SetPinned pins or unpins a curator-managed skill.
 func (s *Scope) SetPinned(ctx context.Context, name string, pinned bool) error {
 	return s.mutate(ctx, name, s.Origins(), func(r *Record) { r.Pinned = pinned })
 }
 
-// Locks a skill's content from the agent, or lifts the lock
+// SetLocked sets or clears the user content lock for name.
 func (s *Scope) SetLocked(ctx context.Context, name string, locked bool) error {
 	return s.mutate(ctx, name, nil, func(r *Record) { r.Locked = locked })
 }
 
-// Whether the user locked the skill's content. An error when the records can't be read, so a write guard fails closed
+// IsLocked reports whether name is locked by the user, failing on unreadable usage files.
 func (s *Scope) IsLocked(name string) (bool, error) {
 	usage, err := s.Usage()
 	if err != nil {
@@ -424,7 +417,7 @@ func (s *Scope) IsLocked(name string) (bool, error) {
 	return usage[name] != nil && usage[name].Locked, nil
 }
 
-// Skills whose content the user locked, sorted
+// LockedNames returns sorted names of user-locked skills.
 func (s *Scope) LockedNames() ([]string, error) {
 	usage, err := s.Usage()
 	if err != nil {
@@ -440,7 +433,7 @@ func (s *Scope) LockedNames() ([]string, error) {
 	return out, nil
 }
 
-// Drops a skill's record
+// drop removes name from .usage.json.
 func (s *Scope) drop(ctx context.Context, name string) error {
 	if name == "" {
 		return nil
@@ -452,7 +445,7 @@ func (s *Scope) drop(ctx context.Context, name string) error {
 	})
 }
 
-// Lines of a small file of names, without blanks or comments
+// lines reads non-empty, non-comment lines from path.
 func lines(path string) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -472,7 +465,7 @@ func lines(path string) ([]string, error) {
 
 func (s *Scope) suppressedFile() string { return filepath.Join(s.Dir(), ".curator_suppressed") }
 
-// Built in skills the curator archived, which syncing leaves archived
+// Suppressed returns built-in skill names archived by the curator so Sync will not reinstall them.
 func (s *Scope) Suppressed() (map[string]bool, error) {
 	names, err := lines(s.suppressedFile())
 	out := map[string]bool{}
@@ -482,7 +475,7 @@ func (s *Scope) Suppressed() (map[string]bool, error) {
 	return out, err
 }
 
-// Adds a name to the curator's suppressed list or takes it off
+// suppress adds or removes name in .curator_suppressed.
 func (s *Scope) suppress(name string, on bool) error {
 	names, err := s.Suppressed()
 	if err != nil || name == "" || names[name] == on {
@@ -497,7 +490,7 @@ func (s *Scope) suppress(name string, on bool) error {
 	return fsx.Replace(s.suppressedFile(), []byte(content), 0o644)
 }
 
-// Names of the built in skills: those the seeded sources put in the profile, and those the curator archived
+// bundledNames returns all built-in skill names tracked in the manifest or suppressed list.
 func (s *Scope) bundledNames() (map[string]bool, error) {
 	out, err := s.Suppressed()
 	if err != nil {
@@ -513,40 +506,38 @@ func (s *Scope) bundledNames() (map[string]bool, error) {
 	return out, nil
 }
 
-// Whether the skill is built in
+// Bundled reports whether name is a built-in skill.
 func (s *Scope) Bundled(name string) (bool, error) {
 	names, err := s.bundledNames()
 	return names[name], err
 }
 
-// Where skills come from and whether the curator may manage them, for as many skills as are asked about: the hub's lock, the built in
-// names, the skill folders and the archive each read once, the first time a question needs it. What is written after it was read is not
-// seen, so it answers one pass over the skills
+// Origins caches skill provenance and directory lookups for a single evaluation pass.
 type Origins struct {
 	scope *Scope
-	// Names the hub installed
+	// Hub-installed skill names.
 	hub map[string]bool
-	// Names of the built in skills, and why they can't be read
+	// Built-in skill names and any read error.
 	builtin     map[string]bool
 	builtinErr  error
 	builtinRead bool
-	// Folders that belong to others, resolved
+	// Resolved external and trusted project directories.
 	outside     []string
 	outsideRead bool
-	// First folder of each name in the profile's own folder, and in the extra folders and the one new skills are made in
+	// First discovered path per skill name in Dir and in external/create directories.
 	locals, externals map[string]string
-	// Folders of the archive, and why it can't be read
+	// Archived folder names and any read error.
 	archived     []string
 	archivedErr  error
 	archivedRead bool
 }
 
-// Where the scope's skills come from, read as questions need it
+// Origins returns a lazy provenance cache for s.
 func (s *Scope) Origins() *Origins {
 	return &Origins{scope: s}
 }
 
-// Whether the hub installed the skill
+// HubInstalled reports whether name is tracked in the hub lock.
 func (o *Origins) HubInstalled(name string) bool {
 	if o.hub == nil {
 		o.hub = o.scope.hubNames()
@@ -554,7 +545,7 @@ func (o *Origins) HubInstalled(name string) bool {
 	return o.hub[name]
 }
 
-// Whether the skill is built in
+// Bundled reports whether name is a built-in skill.
 func (o *Origins) Bundled(name string) (bool, error) {
 	if !o.builtinRead {
 		o.builtin, o.builtinErr = o.scope.bundledNames()
@@ -563,7 +554,7 @@ func (o *Origins) Bundled(name string) (bool, error) {
 	return o.builtin[name], o.builtinErr
 }
 
-// Whether the path lies in an extra skill folder or a trusted project's, which belong to others and are never changed by maintenance
+// ExternalPath reports whether p resides inside an external or trusted project skills directory.
 func (o *Origins) ExternalPath(p string) bool {
 	if !o.outsideRead {
 		for _, dir := range append(o.scope.External(), o.scope.ProjectDirs()...) {
@@ -583,7 +574,7 @@ func (o *Origins) ExternalPath(p string) bool {
 	return false
 }
 
-// Folder of the skill of the name in the profile's own folder, never in an extra one: the first in path order declaring it
+// local returns the first directory in Dir declaring name, excluding external paths.
 func (o *Origins) local(name string) string {
 	if o.locals == nil {
 		o.locals = map[string]string{}
@@ -601,7 +592,7 @@ func (o *Origins) local(name string) string {
 	return o.locals[name]
 }
 
-// Folder of the skill of the name in an extra folder or the folder new skills are made in: the first in their order declaring it
+// external returns the first directory in create_dir or external_dirs declaring name.
 func (o *Origins) external(name string) string {
 	if o.externals == nil {
 		o.externals = map[string]string{}
@@ -617,7 +608,7 @@ func (o *Origins) external(name string) string {
 	return o.externals[name]
 }
 
-// Names of the archived skills
+// Archived returns all archived skill directory names.
 func (o *Origins) Archived() ([]string, error) {
 	if !o.archivedRead {
 		o.archived, o.archivedErr = o.scope.Archived()
@@ -626,7 +617,7 @@ func (o *Origins) Archived() ([]string, error) {
 	return slices.Clone(o.archived), o.archivedErr
 }
 
-// Whether the archive holds a skill of the name, under it or with the time it was archived
+// inArchive reports whether name (with or without an archive timestamp suffix) exists in the archive.
 func (o *Origins) inArchive(name string) (bool, error) {
 	archived, err := o.Archived()
 	if err != nil {
@@ -638,8 +629,7 @@ func (o *Origins) inArchive(name string) (bool, error) {
 	}), nil
 }
 
-// Whether the curator may manage the skill: one of the profile's own folder or its archive yes, a built in one only with
-// curator.prune_builtins, hub and extra folder ones never, nor a name no skill has
+// Eligible reports whether the curator may manage name at path.
 func (o *Origins) Eligible(name, path string) (bool, error) {
 	if path != "" && o.ExternalPath(path) || o.HubInstalled(name) {
 		return false, nil
@@ -659,7 +649,7 @@ func (o *Origins) Eligible(name, path string) (bool, error) {
 	return o.inArchive(name)
 }
 
-// Where a skill comes from: hub, bundled, external or agent, the last for any of the profile's own folder, whose record says who made it
+// Provenance returns the skill origin category: hub, bundled, external, or agent.
 func (o *Origins) Provenance(name string) (string, error) {
 	if o.HubInstalled(name) {
 		return "hub", nil
@@ -677,7 +667,7 @@ func (o *Origins) Provenance(name string) (string, error) {
 	return "agent", nil
 }
 
-// Why the curator may not manage the skill of the name, nil when it may
+// Unmanaged returns an error explaining why name cannot be managed by the curator, or nil if eligible.
 func (o *Origins) Unmanaged(name string) error {
 	ok, err := o.Eligible(name, "")
 	if err != nil || ok {
@@ -688,16 +678,16 @@ func (o *Origins) Unmanaged(name string) error {
 	case err != nil:
 		return err
 	case provenance == "hub":
-		return fmt.Errorf("Skill '%s' is installed from the hub, so the curator never changes it.", name)
+		return fmt.Errorf("Skill '%s' is installed from the hub and cannot be modified by the curator.", name)
 	case provenance == "bundled":
-		return fmt.Errorf("Skill '%s' comes with icebath. Turn on Bundled in the curator's options to let it manage bundled skills.", name)
+		return fmt.Errorf("Skill '%s' is built-in. Enable Bundled in curator options to manage built-in skills.", name)
 	case provenance == "external":
-		return fmt.Errorf("Skill '%s' is in one of your extra skills folders, which the curator never changes.", name)
+		return fmt.Errorf("Skill '%s' is in an external skills directory and cannot be modified by the curator.", name)
 	}
-	return fmt.Errorf("There is no skill named %s.", name)
+	return fmt.Errorf("Skill '%s' not found.", name)
 }
 
-// Starts the inactivity clock of a skill the curator may manage the first time it is seen
+// Seen records FirstSeenAt for an eligible skill if not already set.
 func (o *Origins) Seen(ctx context.Context, name string) error {
 	if ok, err := o.Eligible(name, ""); err != nil || !ok {
 		return err
@@ -712,36 +702,35 @@ func (o *Origins) Seen(ctx context.Context, name string) error {
 	})
 }
 
-// Sets the lifecycle state of a skill the curator may manage, refusing any other with why
+// SetState updates the lifecycle state of a curator-managed skill.
 func (o *Origins) SetState(ctx context.Context, name, state string) error {
 	return o.scope.setState(ctx, name, state, o)
 }
 
-// Whether the curator may manage the skill: one of the profile's own folder or its archive yes, a built in one only with
-// curator.prune_builtins, hub and extra folder ones never, nor a name no skill has
+// Eligible reports whether the curator may manage name at path.
 func (s *Scope) Eligible(name, path string) (bool, error) {
 	return s.Origins().Eligible(name, path)
 }
 
-// Why the curator may not manage the skill of the name, nil when it may
+// Unmanaged returns an error explaining why name cannot be managed by the curator, or nil if eligible.
 func (s *Scope) Unmanaged(name string) error {
 	return s.Origins().Unmanaged(name)
 }
 
-// Setting of the curator that lets it archive built in skills. The curator's own section registers it
+// PruneBuiltins is the config key permitting curator maintenance on built-in skills.
 const PruneBuiltins = "curator.prune_builtins"
 
-// Where a skill comes from: hub, bundled, external or agent, the last for any of the profile's own folder, whose record says who made it
+// Provenance returns the skill origin category: hub, bundled, external, or agent.
 func (s *Scope) Provenance(name string) (string, error) {
 	return s.Origins().Provenance(name)
 }
 
-// Moves a skill the curator may manage into the archive, under its name or with the time when that is taken
+// Archive moves an eligible skill into the archive directory, appending a timestamp if a copy already exists.
 func (s *Scope) Archive(ctx context.Context, name string) (string, error) {
 	origins := s.Origins()
 	dir := origins.local(name)
 	if dir == "" && origins.external(name) != "" {
-		return "", fmt.Errorf("Skill '%s' is in one of your extra skills folders, which the curator never changes.", name)
+		return "", fmt.Errorf("Skill '%s' is in an external skills directory and cannot be modified by the curator.", name)
 	}
 	eligible, err := origins.Eligible(name, dir)
 	if err != nil {
@@ -749,16 +738,16 @@ func (s *Scope) Archive(ctx context.Context, name string) (string, error) {
 	}
 	if !eligible {
 		if origins.HubInstalled(name) {
-			return "", fmt.Errorf("Skill '%s' is installed from the hub, so it is never archived. Uninstall it in /skills instead.", name)
+			return "", fmt.Errorf("Skill '%s' is installed from the hub and cannot be archived. Uninstall it in /skills instead.", name)
 		}
-		return "", fmt.Errorf("Skill '%s' comes with icebath. Turn on Bundled in the curator's options to allow archiving it.", name)
+		return "", fmt.Errorf("Skill '%s' is built-in. Enable Bundled in curator options to archive it.", name)
 	}
 	if dir == "" {
 		return "", fmt.Errorf("Skill '%s' was not found.", name)
 	}
 	dest := filepath.Join(s.ArchiveDir(), name)
 	if err := os.MkdirAll(s.ArchiveDir(), 0o755); err != nil {
-		return "", fmt.Errorf("The archive folder could not be made: %s.", pathError(err))
+		return "", fmt.Errorf("Failed to create archive directory: %s.", pathError(err))
 	}
 	if fsx.Exists(dest) {
 		dest = filepath.Join(s.ArchiveDir(), filepath.Base(dir)+"-"+time.Now().UTC().Format("20060102150405"))
@@ -766,20 +755,20 @@ func (s *Scope) Archive(ctx context.Context, name string) (string, error) {
 	return dest, s.relocate(ctx, dir, dest, name, "archive")
 }
 
-// Moves an archived skill back into the profile's folder, never over a hub or built in skill of the name
+// Restore moves an archived skill back into the profile skills directory if it will not be shadowed.
 func (s *Scope) Restore(ctx context.Context, name string) (string, error) {
 	if s.HubInstalled(name) {
-		return "", fmt.Errorf("Skill '%s' is installed from the hub now, so bringing the archived one back would hide it.", name)
+		return "", fmt.Errorf("Skill '%s' is installed from the hub; restoring the archived copy would shadow it.", name)
 	}
 	bundled, err := s.Bundled(name)
 	if err != nil {
 		return "", err
 	}
 	if bundled && !s.Config.GetBool(PruneBuiltins) {
-		return "", fmt.Errorf("Skill '%s' comes with icebath now, so bringing the archived one back would hide it.", name)
+		return "", fmt.Errorf("Skill '%s' is built-in; restoring the archived copy would shadow it.", name)
 	}
 	if !fsx.Exists(s.ArchiveDir()) {
-		return "", errors.New("Nothing is archived.")
+		return "", errors.New("No archived skills found.")
 	}
 	var dirs []string
 	filepath.WalkDir(s.ArchiveDir(), func(p string, d fs.DirEntry, err error) error {
@@ -815,17 +804,17 @@ func (s *Scope) Restore(ctx context.Context, name string) (string, error) {
 	}
 	dest := filepath.Join(s.Dir(), name)
 	if fsx.Exists(dest) {
-		return "", errors.New("A skill is already at " + dest + ", so the archived one stays archived.")
+		return "", errors.New("A skill already exists at " + dest + "; keeping archived copy.")
 	}
 	return dest, s.relocate(ctx, found[0], dest, name, "restore")
 }
 
-// Moves a skill folder for an archive or a restore, logged in the change log, with the suppressed list and its state following
+// relocate moves a skill directory for archive or restore, updating suppression, state, and the ledger.
 func (s *Scope) relocate(ctx context.Context, src, dest, name, action string) error {
 	archiving := action == "archive"
 	before := s.capture(src, name)
 	if err := move(src, dest); err != nil {
-		return fmt.Errorf("Skill '%s' could not be moved for the %s: %s.", name, action, pathError(err))
+		return fmt.Errorf("Failed to %s skill '%s': %s.", action, name, pathError(err))
 	}
 	bundled := false
 	if archiving {
@@ -841,7 +830,7 @@ func (s *Scope) relocate(ctx context.Context, src, dest, name, action string) er
 			return err
 		}
 	}
-	// The skills are scanned again, so what looks a skill up by name finds it where it went
+	// Refresh skill caches so lookups resolve the relocated directory.
 	s.registry.Forget()
 	state := StateActive
 	if archiving {
@@ -854,7 +843,7 @@ func (s *Scope) relocate(ctx context.Context, src, dest, name, action string) er
 	return nil
 }
 
-// Renames a folder, copying it across file systems
+// move renames src to dest, falling back to cross-filesystem copy and delete.
 func move(src, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
@@ -868,7 +857,7 @@ func move(src, dest string) error {
 	return os.RemoveAll(src)
 }
 
-// Deletes the folder of an archived skill for good, logged in the change log so a rollback can bring it back
+// Purge permanently deletes an archived skill directory and records the removal in the ledger.
 func (s *Scope) Purge(ctx context.Context, name string) error {
 	dir := filepath.Join(s.ArchiveDir(), name)
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || !fsx.IsDir(dir) {
@@ -876,14 +865,14 @@ func (s *Scope) Purge(ctx context.Context, name string) error {
 	}
 	before := s.capture(dir, name)
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("The archived skill could not be deleted: %s.", pathError(err))
+		return fmt.Errorf("Failed to delete archived skill: %s.", pathError(err))
 	}
 	s.registry.Forget()
 	s.log(ctx, "purge", name, change{before: before, captured: true})
 	return nil
 }
 
-// Names of the archived skills
+// Archived returns archived skill directory names.
 func (s *Scope) Archived() ([]string, error) {
 	entries, err := os.ReadDir(s.ArchiveDir())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -901,9 +890,7 @@ func (s *Scope) Archived() ([]string, error) {
 	return out, nil
 }
 
-// Folders of the skills the user locked, by name, resolved: the file and terminal tools refuse changes under them with LockRefusal. A lock
-// is kept under the name the skill declares, which its folder need not share, so a folder is found by either. An error when the lock record
-// can't be read, where SkillDirs gives the folders every guard then counts as locked
+// LockedDirs maps user-locked skill names to their resolved directories, returning an error if .usage.json is unreadable.
 func (s *Scope) LockedDirs() (map[string]string, error) {
 	names, err := s.LockedNames()
 	if err != nil || len(names) == 0 {
@@ -912,14 +899,12 @@ func (s *Scope) LockedDirs() (map[string]string, error) {
 	return s.foldersNamed(func(name string) bool { return slices.Contains(names, name) }), nil
 }
 
-// Every skill folder of the profile's skill folders, by its folder's name and by the name its SKILL.md declares, resolved, the first found
-// for each name winning: what the lock guards count as locked while the lock record can't be read
+// SkillDirs maps all skill folder and declared names to resolved directories, used as a fail-closed fallback when locks are unreadable.
 func (s *Scope) SkillDirs() map[string]string {
 	return s.foldersNamed(func(string) bool { return true })
 }
 
-// Skill folders of the profile's skill folders by the names wanted, in one walk of them: each by its folder's name and by the name its
-// SKILL.md declares, resolved, the first found for each name winning
+// foldersNamed maps matching skill folder and declared names to resolved directories in precedence order.
 func (s *Scope) foldersNamed(wanted func(name string) bool) map[string]string {
 	out := map[string]string{}
 	for _, base := range s.Dirs() {

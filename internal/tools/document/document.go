@@ -1,5 +1,4 @@
-// Package document renders document files as text: notebooks, Word, Excel and PowerPoint files old and new, OpenDocument, RTF,
-// EPUB, PDF and SQLite databases
+// Package document extracts text and Markdown from notebooks, Office files, OpenDocument, RTF, EPUB, PDF, and SQLite databases.
 package document
 
 import (
@@ -17,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest document converted, in bytes
+// MaxBytes is the maximum supported document size in bytes.
 const MaxBytes = 50 << 20
 
-// Failure the model reads: why a document could not be rendered as text
+// Error describes a user-facing document extraction failure.
 type Error struct{ Message string }
 
 func (e *Error) Error() string { return e.Message }
@@ -29,10 +28,10 @@ func fail(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...)}
 }
 
-// Bytes that neither their content nor their name mark as a document the converter reads
-var ErrNotDocument = errors.New("not a document anydoc reads")
+// ErrNotDocument indicates a file is not a supported document format.
+var ErrNotDocument = errors.New("not a supported document")
 
-// Leading bytes of the formats read by content: an OLE2 compound file (doc, xls, ppt), a zip package, RTF and SQLite
+// Magic byte prefixes used to detect binary document formats.
 const (
 	oleMagic    = "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
 	zipMagic    = "PK\x03\x04"
@@ -40,7 +39,7 @@ const (
 	sqliteMagic = "SQLite format 3\x00"
 )
 
-// Whether the bytes or the name's extension mark a document Extract reads. The bytes may be only the leading ones of a file
+// Is reports whether data (which may be a leading prefix) or name indicates a supported document format.
 func Is(data []byte, name string) bool {
 	switch extension(name) {
 	case ".ipynb", ".docx", ".xlsx", ".db", ".sqlite", ".sqlite3",
@@ -52,12 +51,12 @@ func Is(data []byte, name string) bool {
 		bytes.HasPrefix(data, []byte(sqliteMagic)) || isPDF(data)
 }
 
-// Whether the first kilobyte holds a PDF header, where readers look for it
+// isPDF reports whether data contains a %PDF- header within the first 1024 bytes.
 func isPDF(data []byte) bool {
 	return bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-"))
 }
 
-// Lower case extension of the name's last element with its dot, none for a dotfile or a name ending in a dot
+// extension returns the lowercase extension with leading dot, or empty for dotfiles or trailing dots.
 func extension(name string) string {
 	base := path.Base(strings.TrimRight(filepath.ToSlash(name), "/"))
 	if i := strings.LastIndexByte(base, '.'); i > 0 && i < len(base)-1 {
@@ -66,7 +65,7 @@ func extension(name string) string {
 	return ""
 }
 
-// Reads documents, keeping the converter it compiles once for every later call
+// Reader extracts text from documents while caching the compiled Wasm converter.
 type Reader struct {
 	mu       sync.Mutex
 	runtime  wazero.Runtime
@@ -77,20 +76,17 @@ func New() *Reader {
 	return &Reader{}
 }
 
-// What a read of a document runs on for the session it reads for
+// Using configures optional PDF parsing, environment variables, and scratch storage for extraction.
 type Using struct {
-	// Reads a PDF without a text layer through a hosted service, tried before local OCR. nil when there is none
+	// Parse optionally extracts text from scanned PDFs via a hosted service before falling back to local OCR.
 	Parse func(ctx context.Context, data []byte, filename string) (string, error)
-	// Environment of the commands local OCR runs, the session's own, which their search path is looked up in. This machine's variables
-	// alone when nil
+	// Env provides environment variables for local OCR subprocesses (defaults to host environment if nil).
 	Env map[string]string
-	// Folder the read's passing files go in, the profile's scratch folder. The system's own when empty
+	// Scratch sets the directory for temporary files (defaults to the OS temp directory when empty).
 	Scratch string
 }
 
-// Text of the document as Markdown, the name giving its extension and the path shown in notes. Notebooks, docx, xlsx and SQLite
-// databases have readers of their own, everything else goes through the converter, which tells the format from the content first. A
-// *Error says why the document could not be read, ErrNotDocument that it is no document at all
+// Extract extracts document text as Markdown, returning *Error on failure or ErrNotDocument for unsupported files.
 func (r *Reader) Extract(ctx context.Context, data []byte, name string, using Using) (string, error) {
 	if len(data) > MaxBytes {
 		return "", fail("Document too large to convert (%s bytes, limit is %s)", strs.Thousands(len(data)), strs.Thousands(MaxBytes))
@@ -108,8 +104,7 @@ func (r *Reader) Extract(ctx context.Context, data []byte, name string, using Us
 	return r.convert(ctx, data, name, using)
 }
 
-// Document converted to Markdown by anydoc, a PDF whose pages lack a text layer going to OCR, a PDF's text headed by the coverage
-// warning when many pages yielded none
+// convert runs anydoc conversion, routing scanned PDFs to OCR and prepending coverage warnings when needed.
 func (r *Reader) convert(ctx context.Context, data []byte, name string, using Using) (string, error) {
 	text, err := r.markdown(ctx, data, strings.TrimPrefix(extension(name), "."))
 	var failure *convertError
@@ -117,7 +112,7 @@ func (r *Reader) convert(ctx context.Context, data []byte, name string, using Us
 	case errors.As(err, &failure) && failure.kind == "NeedsOcr":
 		return scanned(ctx, data, name, failure.pages, using)
 	case errors.As(err, &failure) && failure.kind == "Unsupported":
-		// Once the format is known the converter only says this of a PDF with no text on any page
+		// Once recognized, anydoc only returns Unsupported for PDFs with no text on any page.
 		return scanned(ctx, data, name, nil, using)
 	case errors.As(err, &failure) && failure.kind == "Encrypted":
 		return "", fail("the document is password protected, decrypt it with its password (a PDF through qpdf --password=PASSWORD " +
@@ -139,7 +134,7 @@ func (r *Reader) convert(ctx context.Context, data []byte, name string, using Us
 	return note + strings.TrimRight(text, "\n") + "\n", nil
 }
 
-// Lines joined with one trailing newline, failing with the message when none holds more than space
+// joined joins lines with a single trailing newline, or returns *Error(empty) if all lines are blank.
 func joined(lines []string, empty string) (string, error) {
 	for _, line := range lines {
 		if strings.TrimSpace(line) != "" {

@@ -1,6 +1,5 @@
-// Package remote serves each profile's settings from a config plane instead of its config.yaml: fetched once as the profile is first read,
-// failing closed when the plane can't be reached, polled while icebath runs, and written back against the version read, every key of one
-// write in one change, with the keys a level above the profile locks refused
+// Package remote serves profile settings from a Remote Config server instead of local config.yaml files.
+// Settings are fetched fail-closed on startup, polled in the background, and patched optimistically with lock and secret checks.
 package remote
 
 import (
@@ -23,35 +22,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often a profile is polled, never more often than the floor
+// Polling intervals and initial boot retry ceiling.
 const (
 	pollEvery = 5 * time.Minute
 	pollFloor = 30 * time.Second
-	// Longest wait between the tries of a first fetch
+	// retryCap bounds the delay between initial fetch attempts.
 	retryCap = 20 * time.Second
 )
 
-// Waits before the second and third try of a first fetch that failed for a reason worth retrying
+// bootRetries lists backoff delays for the second and third initial fetch attempts.
 var bootRetries = []time.Duration{10 * time.Second, 20 * time.Second}
 
-// Most times a write is made ready within one try, when settings another write brought were taken while it was checked
+// maxPrepare limits retries when concurrent updates invalidate a prepared patch before submission.
 const maxPrepare = 3
 
-// Name the plane takes for a profile
+// profileName matches valid remote profile identifiers.
 var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Codes of the plane that refuse a value, kept as the refusal's code
+// valueRefusals lists HTTP status/error code pairs treated as value validation errors.
 var valueRefusals = map[string]bool{
 	"400 config_secret_literal": true, "400 config_value_invalid": true, "400 config_path_invalid": true, "400 config_path_reserved": true,
 	"413 config_level_too_large": true, "413 config_body_too_large": true,
 }
 
-// The plane can't serve a profile's settings, which icebath does not start without
+// UnavailableError reports that Remote Config could not load a profile's settings at startup.
 type UnavailableError struct{ Message string }
 
 func (e *UnavailableError) Error() string { return e.Message }
 
-// Write the plane refused or that could not be sent, nothing changed
+// WriteError reports a rejected or failed remote settings update.
 type WriteError struct {
 	Message string
 	Code    string
@@ -59,7 +58,7 @@ type WriteError struct {
 
 func (e *WriteError) Error() string { return e.Message }
 
-// Write touching a key a level above the profile locks
+// LockedError reports a write rejected because a higher config level locks the target key.
 type LockedError struct {
 	*WriteError
 	Path  string
@@ -70,11 +69,11 @@ func (e *LockedError) Unwrap() error { return e.WriteError }
 
 func lockedError(lock Lock) *LockedError {
 	path := Encode(lock.Path)
-	return &LockedError{WriteError: &WriteError{Message: fmt.Sprintf("%s can't be changed here. The %s level of the remote settings locks it.", path, lock.Level),
+	return &LockedError{WriteError: &WriteError{Message: fmt.Sprintf("%s cannot be changed here because it is locked at the %s level.", path, lock.Level),
 		Code: "config_key_locked"}, Path: path, Level: lock.Level}
 }
 
-// One fetch that failed, whether another try may help and how long the plane asked to wait
+// fetchFailure records a failed fetch attempt along with retry metadata.
 type fetchFailure struct {
 	detail     string
 	retryable  bool
@@ -85,7 +84,7 @@ type fetchFailure struct {
 
 func (e *fetchFailure) Error() string { return e.detail }
 
-// Remote Config of every profile this process reads
+// Backend manages Remote Config state, polling, and writes across profiles.
 type Backend struct {
 	mu       sync.Mutex
 	profiles map[string]*Profile
@@ -94,30 +93,29 @@ type Backend struct {
 	polling  bool
 	stop     chan struct{}
 	closed   bool
-	// Called with the name of a profile each time it takes new settings, before any reader sees them. nil for none
+	// installed is called with the profile name whenever new settings are applied, before readers see them.
 	installed atomic.Pointer[func(profile string)]
-	// Progress lease of the startup watchdog, which every call to the plane that holds up a caller takes. nil for none
+	// leasing acquires startup watchdog progress leases for blocking requests.
 	leasing atomic.Pointer[func(expected time.Duration, phase string)]
 }
 
-// Has the function called with the name of a profile each time the profile takes new settings, before any reader sees them. It runs while
-// the profile is locked, so it returns at once and reads nothing of the profile
+// OnInstall registers a callback invoked whenever a profile installs new settings.
+// The callback runs while the profile mutex is held, so it must return quickly without reading the profile.
 func (b *Backend) OnInstall(installed func(profile string)) {
 	b.installed.Store(&installed)
 }
 
-// Phase of the startup watchdog's progress lease that a call to the plane takes
+// leasePhase is the watchdog progress phase name for Remote Config requests.
 const leasePhase = "remote_settings"
 
 type leaseKey struct{}
 
-// Has every call to the plane that holds up a caller, a first fetch, a refresh or a write, take the progress lease of the startup watchdog
-// for as long as it may wait, and each wait between the tries of a first fetch too. A poll holds up no caller, so it takes none
+// Leasing registers a callback to extend the startup watchdog deadline during blocking fetches, retries, and writes.
 func (b *Backend) Leasing(lease func(expected time.Duration, phase string)) {
 	b.leasing.Store(&lease)
 }
 
-// The context with the progress lease Leasing handed over, which every request sent under it takes
+// leased attaches the backend's progress lease callback to ctx when present.
 func (b *Backend) leased(ctx context.Context) context.Context {
 	if b == nil {
 		return ctx
@@ -128,14 +126,14 @@ func (b *Backend) leased(ctx context.Context) context.Context {
 	return ctx
 }
 
-// Takes the progress lease the context carries for as long as the wait may take, nothing when it carries none
+// lease extends the startup watchdog deadline via the callback stored in ctx, if any.
 func lease(ctx context.Context, expected time.Duration) {
 	if take, ok := ctx.Value(leaseKey{}).(func(expected time.Duration, phase string)); ok {
 		take(expected, leasePhase)
 	}
 }
 
-// Whether the settings of the profile were fetched in this process, so reading them asks the plane nothing
+// Held reports whether settings for profile name are already cached in memory.
 func (b *Backend) Held(name string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -146,12 +144,12 @@ func New() *Backend {
 	return &Backend{profiles: map[string]*Profile{}, fetching: map[string]*sync.Mutex{}, grants: map[string]grant{}, stop: make(chan struct{})}
 }
 
-// What the plane holds for one profile: its settings as every level resolves them, and the keys an upper level locks
+// Profile holds the resolved remote settings and upper-level locks for a single profile.
 type Profile struct {
 	backend *Backend
 	name    string
 	env     Env
-	// Test of which parts of the settings hold a secret, as Judge handed it. nil until it hands one
+	// judge reports whether a path holds a secret, set via Judge.
 	judge atomic.Pointer[func(path []string) bool]
 
 	mu        sync.Mutex
@@ -165,8 +163,7 @@ type Profile struct {
 	installed int
 }
 
-// Settings of the profile, fetched the first time it is asked for: tried again twice for a failure worth it, an UnavailableError when they
-// can't be had
+// Profile returns the cached Profile or fetches it on first access (retrying twice on transient errors), returning *UnavailableError on failure.
 func (b *Backend) Profile(ctx context.Context, name string, env Env) (*Profile, error) {
 	b.mu.Lock()
 	if p := b.profiles[name]; p != nil {
@@ -189,12 +186,12 @@ func (b *Backend) Profile(ctx context.Context, name string, env Env) (*Profile, 
 
 func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mutex) (*Profile, error) {
 	if !profileName.MatchString(name) {
-		return nil, &UnavailableError{Message: fmt.Sprintf("%q can't be the name of a profile that keeps its settings on a server. Use lower case letters, digits, "+
-			"dashes and underscores.", name)}
+		return nil, &UnavailableError{Message: fmt.Sprintf("%q is not a valid remote profile name. Use lowercase letters, digits, "+
+			"dashes, and underscores.", name)}
 	}
 	if strings.TrimSpace(env(InstanceEnv)) == "" {
-		return nil, &UnavailableError{Message: InstanceEnv + " is not set, so the server that keeps your remote settings can't tell which icebath this is. " +
-			"icebath does not start without its remote settings."}
+		return nil, &UnavailableError{Message: InstanceEnv + " is not set, so the remote config server cannot identify this icebath instance. " +
+			"icebath cannot start without its remote settings."}
 	}
 	delays := append([]time.Duration(nil), bootRetries...)
 	for {
@@ -218,7 +215,7 @@ func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mut
 			b.mu.Lock()
 			b.profiles[name] = p
 			b.mu.Unlock()
-			// Told again now that Held says so, before anything reads the profile, as what learned of the first telling read none of it
+			// Notify again after registering p so callers checking Held see the profile before any reads occur.
 			if installed := b.installed.Load(); installed != nil {
 				(*installed)(name)
 			}
@@ -247,12 +244,12 @@ func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mut
 			}
 			continue
 		}
-		return nil, &UnavailableError{Message: fmt.Sprintf("Remote settings for the profile %s could not be loaded from %s: %s. icebath does not "+
-			"start without them while ICEBATH_CONFIG_BACKEND is remote.", strconv.Quote(name), shownURL(env), failed)}
+		return nil, &UnavailableError{Message: fmt.Sprintf("Failed to load remote settings for profile %s from %s: %s. icebath cannot "+
+			"start without remote settings while ICEBATH_CONFIG_BACKEND is remote.", strconv.Quote(name), shownURL(env), failed)}
 	}
 }
 
-// Bearer of a fetch, a credential failure counted as a fetch that failed
+// fetchBearer retrieves an access token, wrapping CredentialError values into fetchFailure.
 func (b *Backend) fetchBearer(ctx context.Context, env Env) (string, error) {
 	token, err := b.bearer(ctx, env)
 	if credential, ok := errors.AsType[*CredentialError](err); ok {
@@ -261,7 +258,8 @@ func (b *Backend) fetchBearer(ctx context.Context, env Env) (string, error) {
 	return token, err
 }
 
-// GET of the profile's route, only when changed for a conditional one: whether the settings changed. held when the caller holds p.mu
+// fetch performs a GET for the profile settings (optionally conditional) and reports whether new settings were installed.
+// When held is true, the caller already holds p.mu.
 func (p *Profile) fetch(ctx context.Context, conditional bool, token string, held bool) (bool, error) {
 	lock := func() func() {
 		if held {
@@ -300,12 +298,12 @@ func (p *Profile) fetch(ctx context.Context, conditional bool, token string, hel
 	}
 	if resp.status == 200 {
 		if problem := effectiveProblem(resp.body); problem != "" {
-			return false, &fetchFailure{detail: "the plane returned a malformed response: " + problem, retryable: true}
+			return false, &fetchFailure{detail: "the remote config server returned a malformed response: " + problem, retryable: true}
 		}
 		unlock := lock()
 		defer unlock()
 		if p.installed != started {
-			log.Debug().Msgf("Remote Config: dropped a fetch for profile %s that a write overtook", strconv.Quote(p.name))
+			log.Debug().Msgf("Remote Config: discarded stale fetch for profile %s superseded by a write", strconv.Quote(p.name))
 			return false, nil
 		}
 		p.install(resp.body, resp.etag)
@@ -315,7 +313,7 @@ func (p *Profile) fetch(ctx context.Context, conditional bool, token string, hel
 		retryable: resp.status >= 500 || resp.status == 429, retryAfter: resp.retryAfter, asked: resp.hasRetryAfter, status: resp.status}
 }
 
-// Version an answer carries: a whole number, false for anything else
+// versionOf parses an integer version number from v.
 func versionOf(v any) (int, bool) {
 	if n, ok := v.(int); ok {
 		return n, true
@@ -327,16 +325,16 @@ func versionOf(v any) (int, bool) {
 	return int(f), true
 }
 
-// What makes an answer unusable, empty when it holds a config mapping, a whole number profileVersion and a list of locks
+// effectiveProblem validates that body contains a config map, integer profileVersion, and locks slice.
 func effectiveProblem(body map[string]any) string {
 	if _, ok := body["config"].(map[string]any); !ok {
-		return fmt.Sprintf("its config is %s, not a set of named values", kind(body["config"]))
+		return fmt.Sprintf("config is %s instead of a map", kind(body["config"]))
 	}
 	if _, ok := versionOf(body["profileVersion"]); !ok {
-		return fmt.Sprintf("its profileVersion is %s, not a whole number", kind(body["profileVersion"]))
+		return fmt.Sprintf("profileVersion is %s instead of an integer", kind(body["profileVersion"]))
 	}
 	if _, ok := body["locks"].([]any); !ok {
-		return fmt.Sprintf("its locks are %s, not a list", kind(body["locks"]))
+		return fmt.Sprintf("locks is %s instead of a list", kind(body["locks"]))
 	}
 	return ""
 }
@@ -344,24 +342,24 @@ func effectiveProblem(body map[string]any) string {
 func kind(v any) string {
 	switch v.(type) {
 	case nil:
-		return "nothing"
+		return "null"
 	case map[string]any:
-		return "a set of named values"
+		return "a map"
 	case []any:
 		return "a list"
 	case string:
-		return "text"
+		return "a string"
 	case bool:
-		return "true or false"
+		return "a boolean"
 	case int, float64:
 		return "a number"
 	}
-	return "something else"
+	return "an unknown type"
 }
 
-// Takes an answer as the profile's settings, under p.mu, its malformed locks told and left out
+// install updates the profile's document, version, locks, and poll schedule under p.mu, ignoring malformed lock entries.
 func (p *Profile) install(body map[string]any, etag string) {
-	// Told before anything of the answer is read or written to the log, so a record that holds a value of it waits for the logs to learn it
+	// Notify before modifying fields so logs initialized by the callback capture subsequent updates.
 	if p.backend != nil {
 		if installed := p.backend.installed.Load(); installed != nil {
 			(*installed)(p.name)
@@ -390,7 +388,7 @@ func (p *Profile) install(body map[string]any, etag string) {
 	p.next = time.Now().Add(time.Duration(float64(max(pollEvery, pollFloor)) * (0.9 + 0.2*rand.Float64())))
 }
 
-// Lock one entry of the plane's list names, false without a text path or a level. A null level reads as the upper level
+// decodeLock parses a lock entry from the server payload, defaulting nil levels to "upper".
 func decodeLock(entry any) (Lock, bool) {
 	m, ok := entry.(map[string]any)
 	if !ok {
@@ -415,28 +413,28 @@ func decodeLock(entry any) (Lock, bool) {
 	return Lock{Path: path, Level: name}, true
 }
 
-// How many answers the profile took as its settings so far, which grows each time a fetch brings settings that changed
+// Installed returns the number of settings snapshots installed on this profile.
 func (p *Profile) Installed() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.installed
 }
 
-// Settings of the profile as the plane resolves them, a copy
+// Doc returns a deep copy of the profile's resolved settings.
 func (p *Profile) Doc() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return cloneDoc(p.doc)
 }
 
-// Keys the levels above the profile lock, a copy
+// Locks returns a copy of the profile's active upper-level locks.
 func (p *Profile) Locks() []Lock {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.locks)
 }
 
-// Fetches the settings again when they changed, an error leaving them as they were
+// Refresh fetches updated settings if changed, recording any error while preserving current settings.
 func (p *Profile) Refresh(ctx context.Context) error {
 	_, err := p.fetch(p.backend.leased(ctx), true, "", false)
 	if err != nil {
@@ -447,36 +445,30 @@ func (p *Profile) Refresh(ctx context.Context) error {
 	return err
 }
 
-// One change of a profile's level by key: the value under the dotted key, null for a nil Value, or with Unset the key taken out. A null
-// hides what a level above gives the key, unless that is a table, which the levels merge name by name; a key taken out leaves what a level
-// above gives it in effect. The key is spelled as the plane writes keys, a dot inside a part written \., and is split on every dot when it
-// does not parse that way
+// Change represents a single key update or removal at the profile level.
+// Writing nil masks an inherited scalar value (maps merge by key), whereas Unset deletes the profile override.
 type Change struct {
 	Key   string
 	Value any
 	Unset bool
 }
 
-// One change of a write with its key in parts and its value as the plane keeps it
+// step holds a parsed Change path and its wire-encoded value.
 type step struct {
 	path  Path
 	value any
 	unset bool
 }
 
-// What a write changes, fixed against the settings as read when it is first made ready and made again on settings another write brought:
-// the values it sets by key, the keys it takes out, and the keys its sets name, which are sent even when a level above already gives the
-// value
+// edit captures the normalized sets, unsets, and explicitly pinned leaf paths for retryable patch application.
 type edit struct {
 	sets   *pathMap
 	unsets []Path
 	pinned []Path
 }
 
-// Saves every change at the profile's level as one change against the version read, made in the order given: refused whole, with nothing
-// written, for a lock, a secret sent as itself or a value the plane refuses, and read again and sent once more when another write came
-// first. A table set under a key replaces what the settings hold there, as it does in a config.yaml. What the changes do is fixed against
-// the settings first read, so a second try keeps what another write put beside the keys they name
+// Apply atomically applies changes at the profile level with optimistic concurrency and lock/secret validation.
+// A map value replaces any existing map at that key; patch intent is fixed on first preparation so retries preserve concurrent sibling edits.
 func (p *Profile) Apply(ctx context.Context, changes []Change) error {
 	if len(changes) == 0 {
 		return nil
@@ -502,14 +494,12 @@ func (p *Profile) Apply(ctx context.Context, changes []Change) error {
 	})
 }
 
-// Saves the value under the dotted key at the profile's level, nil taking the key out, as Apply saves one change
+// Set updates key at the profile level, or unsets it when value is nil.
 func (p *Profile) Set(ctx context.Context, key string, value any) error {
 	return p.Apply(ctx, []Change{{Key: key, Value: value, Unset: value == nil}})
 }
 
-// Moves what the profile's level holds under the dotted key from to the dotted key to, in one change against the version read that sets
-// the new key and unsets the old one, so no reader ever finds it under both or under neither. Made from the settings as read on each try,
-// so a second try moves what the other write left there. Nothing for a key the settings hold nothing under
+// Move atomically renames key from to to at the profile level, failing if to already exists and doing nothing if from is absent.
 func (p *Profile) Move(ctx context.Context, from, to string) error {
 	source, target := FromDotted(from), FromDotted(to)
 	return p.send(ctx, func() (*pathMap, []Path, error) {
@@ -518,22 +508,20 @@ func (p *Profile) Move(ctx context.Context, from, to string) error {
 			return nil, nil, nil
 		}
 		if _, taken := lookup(p.doc, target); taken {
-			return nil, nil, &WriteError{Message: "The remote settings hold " + Encode(target) + " already, so " + Encode(source) +
+			return nil, nil, &WriteError{Message: Encode(target) + " already exists in remote settings, so " + Encode(source) +
 				" was not renamed.", Code: "config_key_taken"}
 		}
 		return p.prepare(p.intent([]step{{path: source, unset: true}, {path: target, value: clone(value)}}))
 	})
 }
 
-// Hands the profile the test of which parts of its settings hold a secret, which a write sends only as a ${NAME} reference to a variable
-// and never as itself: the registry's declarations, and the name of a part nothing declares. The test is handed the parts of the key of a
-// part, an item of a list under the key of its list, and is called while nothing of the profile is held, so it may read the settings. nil
-// judges every part by its name, as credential.Secret does
+// Judge registers the predicate used to detect secret literals before sending writes.
+// When nil, paths are classified by name via credential.Secret.
 func (p *Profile) Judge(secret func(path []string) bool) {
 	p.judge.Store(&secret)
 }
 
-// What the steps change in the settings as read, each made in order. Under p.mu
+// intent computes the diff and pinned leaf paths for steps against the current document under p.mu.
 func (p *Profile) intent(steps []step) *edit {
 	base := cloneDoc(p.doc)
 	next := cloneDoc(base)
@@ -547,13 +535,12 @@ func (p *Profile) intent(steps []step) *edit {
 		named = append(named, s.path)
 	}
 	sets, unsets := intentDiff(base, next, nil)
-	// A key a set names is kept at the profile's level even when a level above already gives it the same value, so a change up there
-	// leaves it as written
+	// Keep explicitly written keys at the profile level even if an upper level already matches them.
 	pinned := &pathMap{}
 	for _, path := range named {
 		value, found := lookup(next, path)
 		if !found {
-			// A later step of the write took it out
+			// Removed by a subsequent step in the same batch.
 			continue
 		}
 		written := &pathMap{}
@@ -576,8 +563,7 @@ func (p *Profile) intent(steps []step) *edit {
 	return made
 }
 
-// Sets and unsets that turn base into next as a change made again on settings read again: a table next holds where base holds none is set
-// by its leaves, so what another write put beside them stays, and only an empty table is set whole
+// intentDiff computes sets and unsets turning base into next, expanding newly introduced non-empty maps into leaf sets to preserve concurrent sibling writes on retry.
 func intentDiff(base, next map[string]any, prefix Path) (*pathMap, []Path) {
 	sets := &pathMap{}
 	var unsets []Path
@@ -608,8 +594,7 @@ func intentDiff(base, next map[string]any, prefix Path) (*pathMap, []Path) {
 	return sets, unsets
 }
 
-// Sets and unsets that make the change on the settings as read: what it changes, and each key its sets name that a level above already
-// gives the same value. Refused for a lock that covers one of them. Under p.mu
+// prepare applies made onto the latest profile document, restores pinned paths, and checks locks under p.mu.
 func (p *Profile) prepare(made *edit) (*pathMap, []Path, error) {
 	base := cloneDoc(p.doc)
 	next := cloneDoc(base)
@@ -618,10 +603,10 @@ func (p *Profile) prepare(made *edit) (*pathMap, []Path, error) {
 	for _, path := range made.pinned {
 		value, _ := made.sets.get(path)
 		if table, ok := value.(map[string]any); ok && len(table) == 0 {
-			// An empty table only makes sure a table is there, which the change above sends when none is
+			// Empty maps only ensure the map exists, which the diff above already handles when absent.
 			continue
 		}
-		// A key a lock covers keeps what the level above gives it, so it holds nothing to keep
+		// Locked keys always resolve from the upper level and do not need profile-level pinning.
 		if _, locked := covering(p.locks, path); sets.has(path) || locked {
 			continue
 		}
@@ -635,15 +620,13 @@ func (p *Profile) prepare(made *edit) (*pathMap, []Path, error) {
 	return sets, unsets, nil
 }
 
-// Sends a change made ready against the settings as read, made ready again from settings another write brought: within the try when they
-// came while it was checked, and in a second try when the plane answers that another write came first. A change that comes to nothing
-// sends nothing
+// send builds and submits a PATCH request, retrying once on a 409 version conflict after refreshing.
 func (p *Profile) send(ctx context.Context, build func() (*pathMap, []Path, error)) error {
 	ctx = p.backend.leased(ctx)
 	token, err := p.backend.bearer(ctx, p.env)
 	if err != nil {
 		if _, ok := errors.AsType[*CredentialError](err); ok {
-			return &WriteError{Message: "The change did not reach the remote settings: " + err.Error(), Code: "config_plane_unreachable"}
+			return &WriteError{Message: "Failed to reach remote settings: " + err.Error(), Code: "config_plane_unreachable"}
 		}
 		return err
 	}
@@ -657,7 +640,7 @@ func (p *Profile) send(ctx context.Context, build func() (*pathMap, []Path, erro
 			p.mu.Unlock()
 			_, credential := errors.AsType[*CredentialError](err)
 			if _, transport := errors.AsType[*TransportError](err); credential || transport {
-				return &WriteError{Message: "The change did not reach the remote settings: " + err.Error(), Code: "config_plane_unreachable"}
+				return &WriteError{Message: "Failed to reach remote settings: " + err.Error(), Code: "config_plane_unreachable"}
 			}
 			return err
 		}
@@ -671,8 +654,8 @@ func (p *Profile) send(ctx context.Context, build func() (*pathMap, []Path, erro
 			}
 			p.mu.Unlock()
 			for _, u := range inherited {
-				log.Warn().Msg("Remote Config: " + Encode(u) + " is still set by a level above the profile, so taking it out of the profile " +
-					"leaves that value in effect. A null written to it at the profile's level hides that value")
+				log.Warn().Msg("Remote Config: " + Encode(u) + " is still set by a higher level, so unsetting it on the profile " +
+					"leaves that value active. Write null at the profile level to override it.")
 			}
 			return nil
 		}
@@ -681,7 +664,7 @@ func (p *Profile) send(ctx context.Context, build func() (*pathMap, []Path, erro
 			p.mu.Unlock()
 			if err != nil {
 				if _, failed := errors.AsType[*fetchFailure](err); failed {
-					return &WriteError{Message: "Someone else changed the remote settings at the same time, and reading them again failed: " + err.Error(), Code: "config_version_conflict"}
+					return &WriteError{Message: "Remote settings changed concurrently and refreshing failed: " + err.Error(), Code: "config_version_conflict"}
 				}
 				return err
 			}
@@ -692,10 +675,8 @@ func (p *Profile) send(ctx context.Context, build func() (*pathMap, []Path, erro
 	}
 }
 
-// Sets and unsets of a change made ready against the settings as read and checked for a secret sent as itself, returned with p.mu held so
-// they go out against the version they were made on. The check runs while nothing of the profile is held, as the test Judge handed may read
-// the settings, and a change is made ready again when settings another write brought were taken meanwhile. Nil sets, with p.mu let go, for
-// a change that comes to nothing or is refused
+// ready prepares the patch and checks for literal secrets with p.mu unlocked, returning with p.mu held if no concurrent install occurred.
+// Returns nil sets with p.mu unlocked for no-op or rejected changes.
 func (p *Profile) ready(build func() (*pathMap, []Path, error)) (*pathMap, []Path, error) {
 	for range maxPrepare {
 		p.mu.Lock()
@@ -717,11 +698,11 @@ func (p *Profile) ready(build func() (*pathMap, []Path, error)) (*pathMap, []Pat
 		}
 		p.mu.Unlock()
 	}
-	return nil, nil, &WriteError{Message: "The remote settings kept changing while the change was made ready, so it was not sent. Try again.",
+	return nil, nil, &WriteError{Message: "Remote settings changed repeatedly while preparing the update, so it was not sent. Try again.",
 		Code: "config_version_conflict"}
 }
 
-// Refusal of a change that sends a secret as itself rather than as a reference to a variable, nil when it sends none
+// literal rejects any write containing a literal secret instead of a ${VAR} reference.
 func (p *Profile) literal(sets *pathMap) error {
 	var secret func(path []string) bool
 	if judged := p.judge.Load(); judged != nil {
@@ -729,14 +710,14 @@ func (p *Profile) literal(sets *pathMap) error {
 	}
 	for _, e := range sets.entries {
 		if bad, ok := secretLiteral(e.path, e.value, secret); ok {
-			return &WriteError{Message: Encode(bad) + " holds a secret, and the remote settings never keep the secret itself. Put the value in the keys file and " +
-				"set " + Encode(bad) + " to a ${VAR} reference to it.", Code: "config_secret_literal"}
+			return &WriteError{Message: Encode(bad) + " is a secret, and remote settings never store raw secrets. Put the value in the keys file and " +
+				"set " + Encode(bad) + " to a ${VAR} reference.", Code: "config_secret_literal"}
 		}
 	}
 	return nil
 }
 
-// Body of the change of the sets and unsets against the version read. Under p.mu
+// body constructs the PATCH payload with expectedVersion, set, and unset under p.mu.
 func (p *Profile) body(sets *pathMap, unsets []Path) map[string]any {
 	setBody, unsetBody := encodeChanges(sets, unsets)
 	body := map[string]any{"expectedVersion": p.version}
@@ -749,7 +730,7 @@ func (p *Profile) body(sets *pathMap, unsets []Path) map[string]any {
 	return body
 }
 
-// Refusal of a write as the plane answered it, a lock or a value keeping the plane's code
+// writeError translates a non-200 PATCH response into a LockedError or WriteError.
 func writeError(resp response) error {
 	if resp.status == 403 && resp.code() == "config_key_locked" {
 		path, _ := resp.body["path"].(string)
@@ -757,7 +738,7 @@ func writeError(resp response) error {
 		if level == "" {
 			level = "upper"
 		}
-		return &LockedError{WriteError: &WriteError{Message: "The remote settings refused the change: " + resp.message(), Code: "config_key_locked"}, Path: path,
+		return &LockedError{WriteError: &WriteError{Message: "Remote settings rejected the change: " + resp.message(), Code: "config_key_locked"}, Path: path,
 			Level: level}
 	}
 	if valueRefusals[strconv.Itoa(resp.status)+" "+resp.code()] {
@@ -771,33 +752,33 @@ func writeError(resp response) error {
 		if len(extras) > 0 {
 			detail = detail + ", " + strings.Join(extras, ", ")
 		}
-		return &WriteError{Message: "The remote settings refused the change: " + detail, Code: resp.code()}
+		return &WriteError{Message: "Remote settings rejected the change: " + detail, Code: resp.code()}
 	}
-	return &WriteError{Message: fmt.Sprintf("The remote settings refused the change with HTTP %d %s: %s", resp.status, resp.code(), resp.message()), Code: resp.code()}
+	return &WriteError{Message: fmt.Sprintf("Remote settings rejected the change with HTTP %d %s: %s", resp.status, resp.code(), resp.message()), Code: resp.code()}
 }
 
-// Where the profile's writes go, as a user reads it
+// Destination returns a user-facing description of where profile writes are stored.
 func (p *Profile) Destination() string {
-	return "remote settings for the profile " + p.name
+	return "remote settings for profile " + p.name
 }
 
-// The plane, this agent and how the profile stands with it
+// Describe returns a human-readable summary of the profile's remote endpoint, version, locks, and sync state.
 func (p *Profile) Describe() string {
 	instance := strings.TrimSpace(p.env(InstanceEnv))
 	if instance == "" {
-		instance = "an instance that is not set"
+		instance = "an unset instance"
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	tail := ""
 	if p.failure != "" {
-		tail = " The last check for changes failed: " + strings.TrimSuffix(p.failure, ".") + "."
+		tail = " Last refresh failed: " + strings.TrimSuffix(p.failure, ".") + "."
 	}
-	return fmt.Sprintf("Remote settings at %s for %s: the profile %s at version %d with %s, read %s ago.%s", shownURL(p.env), instance,
+	return fmt.Sprintf("Remote settings at %s for %s: profile %s at version %d with %s, read %s ago.%s", shownURL(p.env), instance,
 		p.name, p.version, strs.Count(len(p.locks), "lock"), strs.Span(time.Since(p.fetched).Truncate(time.Second)), tail)
 }
 
-// Starts the goroutine that polls every profile, unless one runs or the backend is closed
+// poll starts the background polling goroutine if not already running or closed.
 func (b *Backend) poll() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -819,7 +800,7 @@ func (b *Backend) poll() {
 	}()
 }
 
-// Polls every profile that is due and says when the next one is, a panic trying again after the floor
+// tick polls every due profile and returns the next wake time, recovering from panics with a pollFloor backoff.
 func (b *Backend) tick() (wake time.Time) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -851,7 +832,7 @@ func (b *Backend) tick() (wake time.Time) {
 	return wake
 }
 
-// One conditional GET that never fails, an error keeping the settings loaded until the next one
+// pollOnce performs a single conditional GET for p, preserving loaded settings on failure.
 func (p *Profile) pollOnce() {
 	changed, err := p.fetch(context.Background(), true, "", false)
 	if err != nil {
@@ -870,18 +851,18 @@ func (p *Profile) pollOnce() {
 	version := p.version
 	p.mu.Unlock()
 	if changed {
-		log.Info().Msgf("Remote Config: profile %s changed (profile level v%d)", strconv.Quote(p.name), version)
+		log.Info().Msgf("Remote Config: profile %s updated (profile level v%d)", strconv.Quote(p.name), version)
 	}
 }
 
-// Forgets a profile, its settings fetched again the next time they are asked for
+// Forget removes a cached profile so it will be fetched again on next access.
 func (b *Backend) Forget(name string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.profiles, name)
 }
 
-// Stops polling
+// Close stops background polling.
 func (b *Backend) Close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()

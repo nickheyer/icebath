@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/browsers/firecrawl"
 )
 
-// Registers the cloud browser services, Browser Use first as the one keys alone pick before Browserbase
+// Register registers the cloud browser providers in auto-detection priority order.
 func Register(registries *plugins.Registries) {
 	browseruse.Register(registries)
 	browserbase.Register(registries)

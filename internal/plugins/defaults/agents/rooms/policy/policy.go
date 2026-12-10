@@ -9,85 +9,80 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// What a discussion takes and holds
+// Discussion limits and identifier constraints.
 const (
-	// Fewest and most members a room seats for its discussions
+	// Minimum and maximum members allowed in a room.
 	MinMembers = 2
 	MaxMembers = 6
-	// MaxTextBytes is the byte limit for a user's message text and a reply's text, which keeps every event within the room log's event limit
-	// that each icebath keeping the room enforces
+	// MaxTextBytes caps message and reply text so events stay within the room log event limit.
 	MaxTextBytes = 64 << 10
-	// Thread of a message that names none
+	// Thread is the default thread name when none is specified.
 	Thread = "main"
-	// Messages of the thread a prompt repeats at most
+	// Maximum thread messages included in a reply prompt.
 	deltaLines = 24
-	// Most characters of an id the store keeps, such as a thread or a handle
+	// Maximum length for identifiers such as thread names and handles.
 	maxID = 128
 )
 
-// What comes next for a room
+// Decision kinds returned by Plan.
 const (
-	// Nothing to write: every discussion rests, the room was disbanded, or the log as the room was read holds events past those the index
-	// handed over, so the next reply is in the log's future and the next look reads it
+	// Idle indicates no action is needed (all discussions settled, room disbanded, or snapshot lags behind the log).
 	Idle = "idle"
-	// Identity and Work are the next reply owed
+	// Admit indicates Identity and Work describe the next queued reply.
 	Admit = "admit"
-	// Draft is the room.activity that says the discussion came to rest, fenced on the seq the index read through
+	// Rest indicates Draft contains a fenced room.Activity event settling the discussion.
 	Rest = "rest"
 )
 
-// What a reply cut to the text a room keeps ends with
+// Suffix appended when a reply exceeds MaxTextBytes.
 const truncated = "\n\n[Reply truncated. Ask the member to share the full result as a file.]"
 
-// What an id the store keeps may be: letters, digits, dots, dashes, underscores and colons, starting with a letter or a digit
+// Pattern for valid store identifiers.
 var idShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
-// How long a discussion goes before it pauses, as the settings have it: the most rounds and the most replies after one message
+// Limits configures the maximum rounds and replies per user message before pausing.
 type Limits struct{ Rounds, Messages int }
 
-// Events of one discussion the index must hold for the limits with every Continue used: what Store.Widen is given
+// Capacity returns the maximum number of log events a single discussion can occupy for Store.Widen.
 func (l Limits) Capacity() int64 {
 	rounds, messages := int64(max(l.Rounds, 0)), int64(max(l.Messages, 0))
 	if rounds > math.MaxInt32 || messages > math.MaxInt32 {
 		return math.MaxInt64
 	}
-	// Each Continue gives the discussion its rounds and its replies once more
+	// Each continuation multiplies the discussion round and message budgets.
 	budgets := int64(room.MaxContinues) + 1
-	// A member answers once a round, and once more in a round for each message with files it was not handed yet: the message of the
-	// person, the replies, and the messages of the thread before it that a prompt repeats
+	// Worst-case turns: one per round per member plus one per attachment message within the prompt window.
 	turns := MaxMembers * (budgets*rounds + 1 + budgets*messages + deltaLines)
-	// The message, the pick of who takes it with the end of the routing task of a lead, each Continue, and for every reply what it posted
-	// and how it ended
+	// Include opening message, routing events, continuations, and reply start/outcome events.
 	return 3 + room.MaxContinues + 2*turns
 }
 
-// What comes next for a room, one of Idle, Admit, Rest and Route, with what that kind needs
+// Decision represents the next action for a room: Idle, Admit, Rest, or Route.
 type Decision struct {
 	Kind string
-	// Reply owed next, for Admit
+	// Queued reply details for Admit.
 	Identity room.Identity
 	Work     room.Work
-	// Event that says the discussion came to rest, for Rest, and the room.routed event of the router's pick, for Route
+	// Activity or routing draft for Rest or Route.
 	Draft room.Draft
 }
 
-// Whether the text is an id as the store keeps it
+// shaped reports whether text is a valid store identifier within maxID bytes.
 func shaped(text string) bool {
 	return len(text) <= maxID && idShape.MatchString(text)
 }
 
-// A refusal in the words given, which errors.Is matches as room.ErrInvalid
+// refused formats a room.Refusal error.
 func refused(format string, args ...any) error {
 	return &room.Refusal{Message: fmt.Sprintf(format, args...)}
 }
 
-// A log no decision can be made from, in words a user reads
+// broken formats a room log integrity error.
 func broken(format string, args ...any) error {
 	return fmt.Errorf(format, args...)
 }
 
-// Text in at most limit bytes: cut at a whole character with the note after it when it was longer, the note alone when nothing of the
-// text fits before it
+// cut truncates text to at most limit valid UTF-8 bytes and appends note, or returns trimmed note if nothing fits.
 func cut(text string, limit int, note string) string {
 	if len(text) <= limit {
 		return text

@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-// A human password with no vendor prefix and no opaque look, which only the store passes can tell is a secret
+// Synthetic weak password lacking a vendor prefix or high entropy, caught only by store passes.
 const storeWeak = "hunter2weak"
 
-// Every value masks to *** so a test sees exactly what was masked
+// storeStars replaces matched store secrets with "***" to verify exact masked spans.
 func storeStars(string) string { return "***" }
 
-// The text with its lines numbered as a file read renders them
+// storeRendered adds 1-based line gutters matching file-read tool formatting.
 func storeRendered(text string) string {
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	for i, line := range lines {
@@ -22,8 +22,7 @@ func storeRendered(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// The two ways a store reaches the model: a file read, its lines numbered, masked with the mark that keeps nothing, and a cat in a
-// terminal, which reads a secret file as secret
+// storeOutputs runs text through numbered file-read, raw file-read, and secret terminal-read modes.
 func storeOutputs(text string) []string {
 	return []string{
 		Shapes(storeRendered(text), Mode{Force: true, Read: true, Secret: true}),
@@ -32,8 +31,7 @@ func storeOutputs(text string) []string {
 	}
 }
 
-// Each store's value masks whatever its format: the store lines alone give the exact masking, and the whole pass order keeps the password
-// out of a read and of a cat
+// All credential store formats mask weak passwords across direct storeLines calls, file reads, and terminal reads.
 func TestStoreLinesMaskEveryStore(t *testing.T) {
 	for body, want := range map[string]string{
 		"[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = " + storeWeak + "\n": "[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = ***\n",
@@ -47,7 +45,7 @@ func TestStoreLinesMaskEveryStore(t *testing.T) {
 			t.Errorf("storeLines(%q) = %q, not %q", body, got, want)
 		}
 		if got := storeLines(storeRendered(body), storeStars); got != storeRendered(want) {
-			t.Errorf("storeLines of the numbered %q gave %q, not %q", body, got, storeRendered(want))
+			t.Errorf("storeLines(numbered %q) = %q, want %q", body, got, storeRendered(want))
 		}
 	}
 	for _, body := range []string{
@@ -62,13 +60,13 @@ func TestStoreLinesMaskEveryStore(t *testing.T) {
 	} {
 		for _, out := range storeOutputs(body) {
 			if strings.Contains(out, storeWeak) {
-				t.Errorf("the store %q gave %q", body, out)
+				t.Errorf("store %q leaked secret in %q", body, out)
 			}
 		}
 	}
 }
 
-// A quoted netrc value and an INI value with inner blanks mask whole, = and : alike, with or without blanks around the separator
+// Quoted netrc values and INI values containing spaces mask completely regardless of spacing around '=' or ':'.
 func TestStoreLinesMaskQuotedAndSpacedValuesWhole(t *testing.T) {
 	for body, want := range map[string]string{
 		`machine h login bob password "a b ` + storeWeak + `"` + "\n": "machine h login bob password ***\n",
@@ -86,17 +84,16 @@ func TestStoreLinesMaskQuotedAndSpacedValuesWhole(t *testing.T) {
 		}
 		for _, out := range storeOutputs(body) {
 			if strings.Contains(out, storeWeak) {
-				t.Errorf("the store line %q gave %q", body, out)
+				t.Errorf("store line %q leaked secret in %q", body, out)
 			}
 		}
 	}
 	if got := storeLines("machine h login bob password "+storeWeak+"\n", storeStars); got != "machine h login bob password ***\n" {
-		t.Errorf("a _netrc line gave %q", got)
+		t.Errorf("_netrc line redacted as %q", got)
 	}
 }
 
-// The colon separator holds only below a [section] header: a YAML key: value, or one below a shell test that is no header, is left to
-// the assignment passes. A key with api key in it is the one key that holds a blank, and the key has to hold a secret word
+// Colon separators only apply below an INI [section] header; "api key" is the only multiword INI key allowed.
 func TestStoreLinesINIKeys(t *testing.T) {
 	for body, want := range map[string]string{
 		"[x]\npassword: " + storeWeak + "\n":             "[x]\npassword: ***\n",
@@ -130,8 +127,7 @@ func TestStoreLinesINIKeys(t *testing.T) {
 	}
 }
 
-// npm expands ${NAME} and ${NAME?} in .npmrc, so a value that is that reference alone stays readable; any other value is the secret
-// to the end of the line
+// .npmrc preserves standalone ${NAME} and ${NAME?} references while masking literal secrets to the end of the line.
 func TestStoreLinesNPMReferences(t *testing.T) {
 	for _, value := range []string{"${NPM_TOKEN}", `"${NPM_TOKEN}"`, "${NPM_TOKEN?}", "${NPM_TOKEN}\r"} {
 		text := "//registry.npmjs.org/:_authToken=" + value + "\n"
@@ -143,7 +139,7 @@ func TestStoreLinesNPMReferences(t *testing.T) {
 			Shapes(text, Mode{Force: true, Secret: true}),
 		} {
 			if !strings.Contains(out, value) {
-				t.Errorf("the reference %q went: %q", value, out)
+				t.Errorf("reference %q was removed: %q", value, out)
 			}
 		}
 	}
@@ -159,29 +155,27 @@ func TestStoreLinesNPMReferences(t *testing.T) {
 		}
 		for _, out := range storeOutputs(text) {
 			if strings.Contains(out, storeWeak) {
-				t.Errorf("the npm value %q gave %q", value, out)
+				t.Errorf("npm value %q leaked secret in %q", value, out)
 			}
 		}
 	}
 	for _, key := range []string{"_auth", "_password"} {
 		if got := storeLines("//r.example.com/:"+key+" = "+storeWeak+"\n", storeStars); got != "//r.example.com/:"+key+" = ***\n" {
-			t.Errorf("the npm key %s gave %q", key, got)
+			t.Errorf("npm key %s redacted as %q", key, got)
 		}
 	}
 }
 
-// netrc is blank separated tokens: every machine entry of a line masks, the token after a keyword is its value, and a token after any
-// password token fails closed. A .pgpass database or user name may hold # and =
-// A .pgpass host or port never holds either. default opens a line but is no keyword, so after password it is the value; a keyword ends
-// where a word of any script ends, and tokens part at every blank Python reads, a no-break space and a file separator among them
+// Netrc handles multiple machine entries, ambiguous password tokens, and Python whitespace;
+// .pgpass allows '=' and '#' in database/user fields but not host/port.
 func TestStoreLinesNetrcAndPgpassEdges(t *testing.T) {
 	text := "machine a login u password " + storeWeak + "1 machine b login v password " + storeWeak + "2\n"
 	if got := storeLines(text, storeStars); got != "machine a login u password *** machine b login v password ***\n" {
-		t.Errorf("two machines on a line gave %q", got)
+		t.Errorf("two-machine line redacted as %q", got)
 	}
 	for _, out := range storeOutputs(text) {
 		if strings.Contains(out, storeWeak) || !strings.Contains(out, "machine b login v password") {
-			t.Errorf("two machines on a line gave %q", out)
+			t.Errorf("two-machine line leaked secret or dropped label: %q", out)
 		}
 	}
 	for line, want := range map[string]string{
@@ -223,14 +217,13 @@ func TestStoreLinesNetrcAndPgpassEdges(t *testing.T) {
 	} {
 		for _, out := range storeOutputs(line + "\n") {
 			if strings.Contains(out, storeWeak) {
-				t.Errorf("the line %q gave %q", line, out)
+				t.Errorf("line %q leaked secret in %q", line, out)
 			}
 		}
 	}
 }
 
-// A backslash escapes a blank inside a bare netrc value and a quote inside a quoted one: the escaped character and all after it belong
-// to the same secret, and a lone trailing backslash stays in its token
+// Backslash escapes in netrc preserve escaped spaces, escaped quotes, and trailing backslashes inside the masked token.
 func TestStoreLinesNetrcEscapes(t *testing.T) {
 	for line, leak := range map[string]string{
 		"machine example.com login bob password open\\ sesame\n":  "sesame",
@@ -245,14 +238,13 @@ func TestStoreLinesNetrcEscapes(t *testing.T) {
 			Shapes(line, Mode{Force: true, Secret: true}),
 		} {
 			if strings.Contains(out, leak) {
-				t.Errorf("the line %q gave %q", line, out)
+				t.Errorf("line %q leaked secret in %q", line, out)
 			}
 		}
 	}
 }
 
-// Lines with no backslash mask byte for byte as before the escapes were read: the mark that keeps nothing for a file read, the head and
-// tail of a long value for a terminal
+// Golden outputs for netrc masking using nonreusable markers on file reads and Ends on terminal output.
 func TestStoreLinesNetrcGolden(t *testing.T) {
 	for _, c := range [][3]string{
 		{"machine example.com login bob password hunter2weak port x\n",
@@ -284,44 +276,42 @@ func TestStoreLinesNetrcGolden(t *testing.T) {
 			t.Errorf("storeLines(%q, Ends) = %q, not %q", c[0], got, c[2])
 		}
 		if got := Shapes(c[0], Mode{Force: true, Read: true, Secret: true}); got != c[1] {
-			t.Errorf("a file read of %q gave %q, not %q", c[0], got, c[1])
+			t.Errorf("file read of %q = %q, want %q", c[0], got, c[1])
 		}
 		if got := Shapes(c[0], Mode{Force: true, Secret: true}); got != c[2] {
-			t.Errorf("a cat of %q gave %q, not %q", c[0], got, c[2])
+			t.Errorf("cat of %q = %q, want %q", c[0], got, c[2])
 		}
 		if got := Command("", c[0], "cat ~/.netrc", Mode{Force: true}, nil); got != c[2] {
-			t.Errorf("the terminal output of cat ~/.netrc of %q gave %q, not %q", c[0], got, c[2])
+			t.Errorf("cat ~/.netrc of %q = %q, want %q", c[0], got, c[2])
 		}
 	}
 }
 
-// The credential_process = key of an AWS store below a [section] header stays readable with its command, while the token beside it
-// masks: the store lines mask the spaced form, and the assignment passes after them the glued one
+// AWS credential_process = commands below a [section] header stay readable while companion tokens mask.
 func TestStoreLinesKeepTheAWSCredentialProcess(t *testing.T) {
 	for _, sep := range []string{" = ", "="} {
 		text := "[profile p]\ncredential_process" + sep + "aws-vault export prod --format=json\naws_session_token" + sep + storeWeak + "\n"
 		for _, out := range storeOutputs(text) {
 			if !strings.Contains(out, "credential_process"+sep+"aws-vault export prod --format=json") || strings.Contains(out, storeWeak) {
-				t.Errorf("the AWS store with %q gave %q", sep, out)
+				t.Errorf("AWS store with %q redacted as %q", sep, out)
 			}
 		}
 		if got := storeLines(text, storeStars); !strings.Contains(got, "credential_process"+sep+"aws-vault export prod --format=json") {
-			t.Errorf("the store lines of the AWS store with %q gave %q", sep, got)
+			t.Errorf("storeLines on AWS store with %q gave %q", sep, got)
 		}
 	}
 	text := "[profile p]\ncredential_process = aws-vault export prod\naws_session_token = " + storeWeak + "\n"
 	if got, want := storeLines(text, storeStars), "[profile p]\ncredential_process = aws-vault export prod\naws_session_token = ***\n"; got != want {
 		t.Errorf("storeLines(%q) = %q, not %q", text, got, want)
 	}
-	// The command after the key is the middle of a line, which the INI pass does not take for a key of its own
+	// Remainder of credential_process line is mid-line so the INI pass does not treat it as a separate key.
 	text = "[profile p]\ncredential_process = password: " + storeWeak + "\n"
 	if got := storeLines(text, storeStars); got != text {
-		t.Errorf("the command of credential_process went through the INI pass as a line of its own: %q", got)
+		t.Errorf("credential_process command was parsed as an INI line: %q", got)
 	}
 }
 
-// The exemption belongs to the AWS store: a key of that name in a .env, a shell startup file or a config.yaml, one with no header above
-// it, and one below a shell test, which is no header, keep the assignment gate
+// credential_process exemption applies only to AWS INI sections, not .env, shell startup, config.yaml, or shell tests.
 func TestStoreLinesScopeTheAWSExemption(t *testing.T) {
 	opaque := "aB3dE5fG7hJ9" + "kL1mN3pQ5rS7tU9"
 	for _, line := range []string{
@@ -332,14 +322,13 @@ func TestStoreLinesScopeTheAWSExemption(t *testing.T) {
 	} {
 		for _, out := range storeOutputs(line + "\n") {
 			if strings.Contains(out, opaque) {
-				t.Errorf("the line %q gave %q", line, out)
+				t.Errorf("line %q leaked secret in %q", line, out)
 			}
 		}
 	}
 }
 
-// Byte spans of the credential_process = keys after the first header: none without the name or a header, none above the header, the
-// gutter of a numbered line in the span
+// awsProcessKeys returns spans of credential_process = keys after the first INI section header, including line gutters.
 func TestAWSProcessKeys(t *testing.T) {
 	for text, want := range map[string][][2]int{
 		"[profile p]\ncredential_process = x\n":                            {{12, 33}},
@@ -364,7 +353,7 @@ func TestAWSProcessKeys(t *testing.T) {
 	}
 }
 
-// What lies between the spans goes through fn, the spans stay, and a part after a span is no line start to a line anchored pass
+// outside transforms text between spans while preserving spans and preventing mid-line splits from matching BOL anchors.
 func TestOutsideKeepsSpansAndLineStarts(t *testing.T) {
 	word := regexp.MustCompile(`(?m)^([a-z]+)`)
 	fn := func(text string) string { return word.ReplaceAllString(text, "<$1>") }
@@ -384,49 +373,46 @@ func TestOutsideKeepsSpansAndLineStarts(t *testing.T) {
 	}
 }
 
-// A shell startup file read as secret keeps its ordinary lines byte for byte
+// Non-secret shell startup lines pass through storeLines and Shapes unchanged; password lines in code mode stay unmasked.
 func TestStoreLinesLeaveShellLinesAlone(t *testing.T) {
 	rc := "# password manager setup\nexport PATH=/a:/b:/c:/d:/e\nexport EDITOR=vim\n"
 	if got := storeLines(rc, storeStars); got != rc {
-		t.Errorf("storeLines changed the startup file to %q", got)
+		t.Errorf("storeLines modified startup file: %q", got)
 	}
 	if got := Shapes(rc, Mode{Force: true, Secret: true}); got != rc {
-		t.Errorf("Shapes changed the startup file to %q", got)
+		t.Errorf("Shapes modified startup file: %q", got)
 	}
 	if got := Shapes("password = "+storeWeak+"\n", Mode{Code: true}); got != "password = "+storeWeak+"\n" {
-		t.Errorf("a file that is no store, read as code, changed to %q", got)
+		t.Errorf("code-mode file was modified: %q", got)
 	}
 }
 
-// A long line of secret words with no separator scans in time linear in its length: upstream's 80,000 characters, which the INI key run
-// once took quadratic time on by trying the rest of the line after every secret word, with = and with : as the separator, and every
-// pass of a secret file read
+// Long lines of secret keywords without separators scan in linear time across storeLines, Shapes, and Command.
 func TestStoreLinesScanLinear(t *testing.T) {
 	text := strings.Repeat("token", 16000)
-	linearRun(t, "the store passes over a line of secret words", func() {
+	linearRun(t, "storeLines over keyword line", func() {
 		if got := storeLines(text, storeStars); got != text {
-			t.Errorf("a line of secret words changed")
+			t.Errorf("keyword line was modified")
 		}
 	})
-	linearRun(t, "the store passes over a line of secret words below a header", func() {
+	linearRun(t, "storeLines over keyword line below header", func() {
 		if got := storeLines("[x]\n"+text, storeStars); got != "[x]\n"+text {
-			t.Errorf("a line of secret words below a header changed")
+			t.Errorf("keyword line below header was modified")
 		}
 	})
-	linearRun(t, "every pass of a secret file over a line of secret words", func() {
+	linearRun(t, "Shapes over keyword line in secret mode", func() {
 		if got := Shapes(text, Mode{Force: true, Secret: true}); got != text {
-			t.Errorf("every pass of a secret file changed a line of secret words")
+			t.Errorf("Shapes modified keyword line")
 		}
 	})
-	linearRun(t, "the terminal output of cat ~/.pypirc over a line of secret words", func() {
+	linearRun(t, "Command cat ~/.pypirc over keyword line", func() {
 		if got := Command("", text, "cat ~/.pypirc", Mode{Force: true}, nil); got != text {
-			t.Errorf("the terminal output of cat ~/.pypirc changed a line of secret words")
+			t.Errorf("Command modified keyword line")
 		}
 	})
 }
 
-// The output of a terminal command that reads a store, by a cat of its path or a PowerShell reader of it: the reader makes the output a
-// secret file's, so every store pass runs on it, as on a file read
+// Terminal commands reading credential stores (cat, PowerShell Get-Content/gc) trigger full store redaction.
 func TestStoreLinesThroughTheTerminal(t *testing.T) {
 	storeCat := func(text, command string) string { return Command("", text, command, Mode{Force: true}, nil) }
 	for _, c := range []struct{ path, body string }{
@@ -456,12 +442,12 @@ func TestStoreLinesThroughTheTerminal(t *testing.T) {
 	}
 	for _, value := range []string{"${NPM_TOKEN}", `"${NPM_TOKEN}"`, "${NPM_TOKEN?}", "${NPM_TOKEN}\r"} {
 		if got := storeCat("//registry.npmjs.org/:_authToken="+value+"\n", "cat .npmrc"); !strings.Contains(got, value) {
-			t.Errorf("cat .npmrc lost the reference %q: %q", value, got)
+			t.Errorf("cat .npmrc dropped reference %q: %q", value, got)
 		}
 	}
 	two := "machine a login u password " + storeWeak + "1 machine b login v password " + storeWeak + "2\n"
 	if got := storeCat(two, "cat ~/.netrc"); strings.Contains(got, storeWeak) || !strings.Contains(got, "machine b login v password") {
-		t.Errorf("cat ~/.netrc of two machines on a line gave %q", got)
+		t.Errorf("cat ~/.netrc of two-machine line gave %q", got)
 	}
 	for _, sep := range []string{" = ", "="} {
 		text := "[profile p]\ncredential_process" + sep + "aws-vault export prod --format=json\naws_session_token" + sep + storeWeak + "\n"
@@ -499,8 +485,7 @@ func TestStoreLinesThroughTheTerminal(t *testing.T) {
 	}
 }
 
-// An INI key is read case blind as Python reads it, so the dotless i and the dotted capital I stand for an i: in the key run, in the api
-// of the one spaced key, and in the secret word the key has to hold
+// INI key matching folds Turkish 'İ' and 'ı' to 'i' like Python IGNORECASE across keys and "api key".
 func TestStoreLinesPythonCaseBlindI(t *testing.T) {
 	dotless, dotted := string(rune(0x131)), string(rune(0x130))
 	for body, want := range map[string]string{
@@ -516,6 +501,6 @@ func TestStoreLinesPythonCaseBlindI(t *testing.T) {
 	ascii := Shapes("api_key = Zq7x9LmP2kkQ8vW3nR5t\n", Mode{Read: true, Secret: true})
 	if got, want := Shapes("ap"+dotless+"_key = Zq7x9LmP2kkQ8vW3nR5t\n", Mode{Read: true, Secret: true}),
 		strings.Replace(ascii, "api", "ap"+dotless, 1); got != want || strings.Contains(got, "Zq7x9LmP2kkQ8vW3nR5t") {
-		t.Errorf("a secret file read of the key with a dotless i gave %q, not %q", got, want)
+		t.Errorf("secret file read with dotless i gave %q, want %q", got, want)
 	}
 }

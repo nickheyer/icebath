@@ -209,10 +209,9 @@ var (
 // BackendServiceClient is a client for the icebath.terminal.v1.BackendService service.
 type BackendServiceClient interface {
 	Backends(context.Context, *v1.BackendsRequest) (*v1.BackendsResponse, error)
-	// Readies a backend ahead of its first command, such as building its image, a line at a time as it goes
+	// Prepares a backend before first use (e.g., building an image), streaming output lines.
 	Prepare(context.Context, *v1.PrepareRequest) (BackendServicePrepareClientStream, error)
-	// Runs the profile's commands on the backend from the next one on, saying so, and that a variable of the environment wins when one
-	// names another backend
+	// Switches the profile's active backend for subsequent commands and reports any overriding environment variable.
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
 }
 
@@ -245,10 +244,9 @@ func (s BackendServicePrepareClientStream) Close() error {
 // BackendServiceHandler is an implementation of the icebath.terminal.v1.BackendService service.
 type BackendServiceHandler interface {
 	Backends(context.Context, *v1.BackendsRequest) (*v1.BackendsResponse, error)
-	// Readies a backend ahead of its first command, such as building its image, a line at a time as it goes
+	// Prepares a backend before first use (e.g., building an image), streaming output lines.
 	Prepare(context.Context, *v1.PrepareRequest, BackendServicePrepareServerStream) error
-	// Runs the profile's commands on the backend from the next one on, saying so, and that a variable of the environment wins when one
-	// names another backend
+	// Switches the profile's active backend for subsequent commands and reports any overriding environment variable.
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
 }
 
@@ -375,7 +373,7 @@ var (
 // SudoServiceClient is a client for the icebath.terminal.v1.SudoService service.
 type SudoServiceClient interface {
 	Asks(context.Context, *v1.SudoAsksRequest) (SudoServiceAsksClientStream, error)
-	// Answers an ask with the password, an empty one declining it
+	// Submits a sudo password for a pending prompt, or declines if empty.
 	Answer(context.Context, *v1.AnswerSudoRequest) (*v1.AnswerSudoResponse, error)
 }
 
@@ -408,7 +406,7 @@ func (s SudoServiceAsksClientStream) Close() error {
 // SudoServiceHandler is an implementation of the icebath.terminal.v1.SudoService service.
 type SudoServiceHandler interface {
 	Asks(context.Context, *v1.SudoAsksRequest, SudoServiceAsksServerStream) error
-	// Answers an ask with the password, an empty one declining it
+	// Submits a sudo password for a pending prompt, or declines if empty.
 	Answer(context.Context, *v1.AnswerSudoRequest) (*v1.AnswerSudoResponse, error)
 }
 

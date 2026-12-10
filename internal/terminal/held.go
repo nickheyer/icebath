@@ -12,14 +12,13 @@ import (
 )
 
 const (
-	// Leading bytes of a value the end of a stream is searched for by, before a whole compare
+	// Minimum prefix bytes probed before full comparison.
 	probeBytes = 16
-	// Whole compares that may fail on one value before a single KMP pass takes over
+	// Maximum probe misses on one value before falling back to KMP.
 	probeMisses = 32
 )
 
-// Text with every value held for the profile masked, the longest first across the vault fills and the secret sources, as a cut site needs
-// before it cuts: a cut through a value leaves a piece that no later scrub matches
+// Exact masks all tracked secrets for profile (longest first) before truncation so partial fragments cannot leak.
 func Exact(profile, text string) string {
 	if text == "" {
 		return text
@@ -27,10 +26,8 @@ func Exact(profile, text string) string {
 	return maskHeld(text, redact.Held(profile))
 }
 
-// Publishes the password piped to sudo -S for the profile, so every later output of the profile masks it: sudo reads its line only when it
-// asks, and with a cached ticket the line stays on stdin for whatever reads it next to print. Each distinct password gets an origin of its
-// own that is never taken back, as a wrong password is often one typo off the right one and a background process can print a leftover
-// line after the session forgot it. A known credential, so its floor is redact.KnownLeast
+// PublishSudo registers a password piped to sudo -S so future output for profile masks it.
+// Distinct passwords get permanent origins so leftover stdin lines or typos remain masked.
 func PublishSudo(profile, password string) {
 	if password == "" {
 		return
@@ -39,7 +36,7 @@ func PublishSudo(profile, password string) {
 	redact.Publish(profile, "sudo-password:"+hex.EncodeToString(sum[:8]), map[string]string{"SUDO_PASSWORD": password}, redact.KnownLeast)
 }
 
-// Text with each value replaced by its mark in the order given, each over what the ones before left
+// maskHeld replaces each matching secret value in text with its placeholder in order.
 func maskHeld(text string, values []redact.Value) string {
 	for _, v := range values {
 		if v.Text != "" && strings.Contains(text, v.Text) {
@@ -49,13 +46,12 @@ func maskHeld(text string, values []redact.Value) string {
 	return text
 }
 
-// Masks the values held for its profile in a stream fed piece by piece, a value split across two pieces too, by holding back the end of
-// the stream while it could still be the start of a value. Only that end is held, so a live reader lags by nothing unless a value is
-// being printed. Its owner's lock guards it
+// scrubber incrementally masks tracked secrets across streamed chunks by buffering trailing bytes that could begin a secret.
+// Guarded by its owner's lock.
 type scrubber struct {
-	// Profile bound when the stream began, as the goroutine that feeds it runs for no profile of its own
+	// Profile ID captured at stream start because reader goroutines have no profile context.
 	profile string
-	// Raw end of the stream held back
+	// Trailing raw bytes buffered across chunks.
 	carry string
 	plan  *heldPlan
 }
@@ -64,8 +60,7 @@ func newScrubber(profile string) *scrubber {
 	return &scrubber{profile: profile}
 }
 
-// The masked part of the stream so far that no later piece can still complete a value in. The values are read again on every piece, so
-// one held from the middle of the stream on masks the pieces after it
+// feed masks the safe prefix of buffered+text and retains any trailing bytes that could start a secret.
 func (s *scrubber) feed(text string) string {
 	plan := s.current()
 	raw := s.carry + text
@@ -75,7 +70,7 @@ func (s *scrubber) feed(text string) string {
 	return maskHeld(raw[:cut], present)
 }
 
-// Everything held back, masked with the values held now, as the stream ended or is shown whole
+// flush masks and clears any remaining buffered bytes at stream end.
 func (s *scrubber) flush() string {
 	carry := s.carry
 	s.carry = ""
@@ -85,12 +80,12 @@ func (s *scrubber) flush() string {
 	return Exact(s.profile, carry)
 }
 
-// The raw end still held back, which seeds a reader that takes the stream over and is never a result
+// held returns the unmasked trailing buffer for handoff to a background job reader.
 func (s *scrubber) held() string {
 	return s.carry
 }
 
-// The plan of the values held now, made again only when they changed
+// current returns the cached redaction plan, rebuilding it when tracked values change.
 func (s *scrubber) current() *heldPlan {
 	values := redact.Held(s.profile)
 	if s.plan == nil || !slices.Equal(s.plan.values, values) {
@@ -99,28 +94,28 @@ func (s *scrubber) current() *heldPlan {
 	return s.plan
 }
 
-// The gates of one set of held values, which spare the search for every value a text can't hold
+// heldPlan precomputes rune signatures and prefix indexes to skip unnecessary secret searches.
 type heldPlan struct {
-	// What redact.Held answered, the plan being made again when that changes
+	// Snapshot of redact.Held used to build this plan.
 	values []redact.Value
-	// The values to mask in their order, each with two of its runes
+	// Secret values with two signature runes, ordered for replacement.
 	signed []signedValue
-	// Every rune of a signature, once
+	// Deduplicated set of all signature runes.
 	gates []rune
-	// The values by their first rune, longest first under each, and those runes in the order they first came
+	// Secret values grouped by first rune (longest first), with first runes in insertion order.
 	first  map[rune][]string
 	firsts []rune
-	// Values that are not valid UTF-8, which no rune stands for, so the end of every stream is checked against them
+	// Non-UTF-8 secret values checked against every stream tail.
 	loose []string
-	// Bytes of the longest value, at least 1
+	// Length in bytes of the longest secret value (minimum 1).
 	longest int
 }
 
-// A held value and two of its runes, a text without either of which can't hold it
+// signedValue pairs a secret value with two signature runes for fast prefiltering.
 type signedValue struct {
 	value redact.Value
 	runes [2]rune
-	// The value is not valid UTF-8, so every text is searched for it
+	// True for non-UTF-8 values that must be checked unconditionally.
 	always bool
 }
 
@@ -154,8 +149,7 @@ func newPlan(values []redact.Value) *heldPlan {
 	return p
 }
 
-// Two runes a third and two thirds into the value's letters and digits, or into all of it when it has none. Any two of its runes would
-// be right: these are rare enough in output to skip most searches
+// heldSignature picks two runes at 1/3 and 2/3 into the alphanumeric characters (or all runes) for prefiltering.
 func heldSignature(value string) [2]rune {
 	var pool []rune
 	for _, r := range value {
@@ -169,7 +163,7 @@ func heldSignature(value string) [2]rune {
 	return [2]rune{pool[len(pool)/3], pool[2*len(pool)/3]}
 }
 
-// The values the text can hold, in their order: those whose two runes are both in it
+// present returns secret values with both signature runes present in text, in replacement order.
 func (p *heldPlan) present(text string) []redact.Value {
 	if len(p.signed) == 0 {
 		return nil
@@ -189,7 +183,7 @@ func (p *heldPlan) present(text string) []redact.Value {
 	return out
 }
 
-// The values whose start the end of a stream can hold: those whose first rune is in its last bytes, as many as the longest value has
+// candidates returns secret values with a first rune appearing in tail.
 func (p *heldPlan) candidates(tail string) []string {
 	out := slices.Clone(p.loose)
 	for _, r := range p.firsts {
@@ -200,9 +194,8 @@ func (p *heldPlan) candidates(tail string) []string {
 	return out
 }
 
-// Where raw text can be cut so no later text can complete or lengthen a value before the cut: ahead of its longest end that is the start
-// of one of the candidates, found in the raw text so a value that is itself the start of a longer one is held whole, then back past a
-// match of a present value that straddles the cut
+// releasePoint finds the safe cut index before any candidate prefix at the end of text,
+// backing up before any matched secret straddling that cut.
 func releasePoint(text string, candidates []string, present []redact.Value) int {
 	held := 0
 	short := map[string]int{}
@@ -212,23 +205,20 @@ func releasePoint(text string, candidates []string, present []redact.Value) int 
 	return spanStart(text, present, len(text)-held)
 }
 
-// Start of the span maskHeld replaces that straddles the cut, else the cut. A replace masks each value leftmost and without overlap, the
-// longest value first, a shorter one only outside the spans masked already, so those spans are disjoint and at most one straddles: the
-// cut moves back once, by less than the longest value. Following every overlapping match instead would let a value that overlaps itself
-// (12341234 in 1234 repeated) walk the cut to the start and hold the whole stream. The spans are found from the text's start, which is a
-// span boundary as the last cut was
+// spanStart backs cut up past any disjoint maskHeld replacement span straddling it.
+// Checking only non-overlapping longest-first spans prevents self-overlapping values from dragging the cut to index 0.
 func spanStart(text string, present []redact.Value, cut int) int {
 	var starts, ends []int
 	for _, v := range present {
 		size := len(v.Text)
-		// A match starting at the cut or past it can't straddle it
+		// Matches starting at or after cut cannot straddle it.
 		stop := min(cut+size-1, len(text))
 		at := indexWithin(text, v.Text, 0, stop)
 		for at >= 0 {
 			end := at + size
 			i, _ := slices.BinarySearch(starts, end)
 			if i > 0 && ends[i-1] > at {
-				// Inside a longer value's span, which its replace took first
+				// Skip matches inside a longer value's already-claimed span.
 				at = indexWithin(text, v.Text, at+1, stop)
 				continue
 			}
@@ -245,7 +235,7 @@ func spanStart(text string, present []redact.Value, cut int) int {
 	return cut
 }
 
-// Index of the first match of sub wholly inside text[from:to], -1 when there is none
+// indexWithin returns the index of sub completely inside text[from:to], or -1 if absent.
 func indexWithin(text, sub string, from, to int) int {
 	if from > to {
 		return -1
@@ -256,9 +246,8 @@ func indexWithin(text, sub string, from, to int) int {
 	return -1
 }
 
-// Length of the longest end of text that is a proper start of value, when longer than least, else 0. Linear in the value's length: the
-// ends are found by the value's first bytes, and a value whose start repeats through the text falls back to one KMP pass. Short keeps the
-// ends shorter than that probe, which values with the same start share
+// prefixEnd returns the longest suffix length in text that is a proper prefix of value (if > least),
+// using short as a shared cache for short prefixes and falling back to KMP on repeated starts.
 func prefixEnd(text, value string, least int, short map[string]int) int {
 	size := len(value)
 	if min(size-1, len(text)) <= least {
@@ -266,7 +255,7 @@ func prefixEnd(text, value string, least int, short map[string]int) int {
 	}
 	probe := value[:min(size-1, probeBytes)]
 	misses := 0
-	// Only an end shorter than the value is a proper start of it
+	// Only proper prefixes (shorter than value) need buffering.
 	start := indexWithin(text, probe, max(len(text)-size+1, 0), len(text))
 	for start >= 0 && len(text)-start > least {
 		if strings.HasPrefix(value, text[start:]) {
@@ -291,7 +280,7 @@ func prefixEnd(text, value string, least int, short map[string]int) int {
 	return 0
 }
 
-// Length of the longest end of tail that is a start of value, by the KMP failure function
+// kmpEnd returns the longest suffix of tail that prefixes value using the KMP failure table.
 func kmpEnd(tail, value string) int {
 	if value == "" {
 		return 0
@@ -312,7 +301,7 @@ func kmpEnd(tail, value string) int {
 	return matched
 }
 
-// For each start of value, the length of its longest proper end that is also a start of value
+// failureTable computes the KMP partial-match table for value.
 func failureTable(value string) []int {
 	failure := make([]int, len(value))
 	matched := 0

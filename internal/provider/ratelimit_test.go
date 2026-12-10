@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Resets as each vendor writes them, from their pages fetched on Dec 1, 2026: OpenAI's "1s" and "6m0s", Azure's "10" and "300" and its
-// retry-after-ms "2000", Anthropic's RFC 3339 times, OpenRouter's milliseconds since the Unix epoch
+// TestResetsOfEveryVendor checks vendor reset formats (OpenAI durations, Azure seconds/ms, Anthropic RFC 3339, OpenRouter epoch ms).
 func TestResetsOfEveryVendor(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -42,35 +41,35 @@ func TestResetsOfEveryVendor(t *testing.T) {
 		}
 		return h
 	}
-	// Azure's milliseconds before Retry-After, OpenRouter's reset of a limit hit, and nothing asked by a spend cap that states its windows
+	// Azure retry-after-ms takes precedence over Retry-After; OpenRouter uses x-ratelimit-reset; informational windows alone do not trigger Wait.
 	if wait, ok := provider.Wait(header("retry-after-ms", "2000", "Retry-After", "56"), now); wait != 2*time.Second || !ok {
-		t.Errorf("retry-after-ms asks %v, %v", wait, ok)
+		t.Errorf("retry-after-ms Wait = %v, %v", wait, ok)
 	}
 	if wait, ok := provider.Wait(header("Retry-After", "56"), now); wait != 56*time.Second || !ok {
-		t.Errorf("Retry-After asks %v, %v", wait, ok)
+		t.Errorf("Retry-After Wait = %v, %v", wait, ok)
 	}
 	reset := strconv.FormatInt(now.Add(9*time.Second).UnixMilli(), 10)
 	if wait, ok := provider.Wait(header("X-RateLimit-Limit", "20", "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", reset), now); wait != 9*time.Second ||
 		!ok {
-		t.Errorf("OpenRouter's reset asks %v, %v", wait, ok)
+		t.Errorf("OpenRouter reset Wait = %v, %v", wait, ok)
 	}
 	spendCap := header("anthropic-ratelimit-tokens-remaining", "0", "anthropic-ratelimit-tokens-reset", now.Add(time.Minute).Format(time.RFC3339))
 	if wait, ok := provider.Wait(spendCap, now); ok {
-		t.Errorf("an answer that only states its windows asks %v", wait)
+		t.Errorf("informational window headers unexpectedly triggered Wait = %v", wait)
 	}
 	if wait := provider.RetryWait(spendCap, now); wait != time.Minute {
-		t.Errorf("the spent window refills in %v", wait)
+		t.Errorf("spent window RetryWait = %v", wait)
 	}
 
-	// The window spent decides. With none spent, the earliest reset
+	// Exhausted windows take priority; otherwise Refill picks the earliest reset.
 	openai := header("x-ratelimit-remaining-requests", "0", "x-ratelimit-reset-requests", "1s", "x-ratelimit-remaining-tokens", "149984",
 		"x-ratelimit-reset-tokens", "6m0s")
 	if wait, ok := provider.Refill(openai, now); wait != time.Second || !ok {
-		t.Errorf("OpenAI's spent requests refill in %v, %v", wait, ok)
+		t.Errorf("OpenAI exhausted request Refill = %v, %v", wait, ok)
 	}
 	openai.Set("x-ratelimit-remaining-requests", "59")
 	if wait, ok := provider.Refill(openai, now); wait != time.Second || !ok {
-		t.Errorf("with nothing spent, the earliest reset is %v, %v", wait, ok)
+		t.Errorf("earliest Refill = %v, %v", wait, ok)
 	}
 
 	limits := provider.ParseRateLimits(header("anthropic-ratelimit-requests-limit", "4000", "anthropic-ratelimit-requests-remaining", "3999",
@@ -78,13 +77,13 @@ func TestResetsOfEveryVendor(t *testing.T) {
 		"anthropic-fast-output-tokens-remaining", "90000"), "anthropic", now)
 	if limits == nil || len(limits.Buckets) != 2 || limits.Buckets[0].Name != "Requests" || limits.Buckets[0].Reset != 1 ||
 		limits.Buckets[1].Name != "Fast output tokens" || limits.Buckets[1].Used() != 10000 {
-		t.Fatalf("Anthropic's windows read as %+v", limits)
+		t.Fatalf("parsed Anthropic limits = %+v", limits)
 	}
 	if provider.ParseRateLimits(header("Content-Type", "application/json"), "anthropic", now) != nil {
-		t.Fatal("an answer with no windows has limits")
+		t.Fatal("expected nil RateLimits when no window headers are present")
 	}
 	if !provider.LimitHeader("anthropic-priority-input-tokens-reset") || !provider.LimitHeader("Retry-After-Ms") ||
 		provider.LimitHeader("x-api-key") {
-		t.Fatal("the headers a client may read are not the vendors'")
+		t.Fatal("LimitHeader mismatch on vendor headers")
 	}
 }

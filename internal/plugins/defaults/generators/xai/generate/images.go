@@ -24,13 +24,13 @@ const (
 	noKey      = "No xAI credentials found. Connect xAI or xAI OAuth (SuperGrok / Premium+) with /providers, or set XAI_API_KEY."
 )
 
-// ratios maps each picture shape to the aspect ratio asked of xAI before its listing or a refusal states the ratios a model takes.
+// ratios maps generic aspect shapes to default xAI aspect ratios.
 var ratios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
 
-// rawBody returns a failed reply's whole body, so that a refusal's fields are read.
+// rawBody returns the raw HTTP error body for structured refusal parsing.
 func rawBody(_ int, body []byte) string { return string(body) }
 
-// post posts to xAI. A refused Grok sign-in is renewed, and the request is posted again with it.
+// post sends a JSON request to xAI, refreshing Grok OAuth tokens once on 401.
 func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.XAI, endpoint string, payload map[string]any, limit time.Duration) (any, *generation.Failure) {
 	reply, failure := generation.Post(ctx, cfg.Getenv, endpoint, headers(bearer.Key), payload, limit, limit, "xAI", rawBody)
 	if failure == nil || failure.Status != 401 || !bearer.OAuth {
@@ -47,12 +47,12 @@ func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.XAI,
 		limit, "xAI", rawBody)
 }
 
-// fileExists reports whether the path is a regular local file, with ~ expanded.
+// fileExists reports whether path resolves to a regular local file.
 func fileExists(path string) bool {
 	return fsx.IsFile(fsx.ExpandHome(strings.TrimSpace(path)))
 }
 
-// field returns an edit's image field: a URL or data URL directly, a local file inlined as a data URL.
+// field converts a remote URL or local file into an xAI image_url object.
 func field(job *generation.Job, source string) (map[string]any, error) {
 	if generation.Remote(source) {
 		return map[string]any{"url": source, "type": "image_url"}, nil
@@ -71,9 +71,7 @@ func field(job *generation.Job, source string) (map[string]any, error) {
 	return map[string]any{"url": generation.DataURL("image/"+extension, data), "type": "image_url"}, nil
 }
 
-// draw draws through images/generations, or edits through images/edits, and keeps the picture in xAI storage with a public link when it is
-// on, otherwise in the cache. An edit goes to the first listed model that takes pictures when the chosen one states it does not. The
-// request is sent the plain way, and a refusal that says how to shape it is kept for the model and the request sent once more.
+// draw generates or edits an image via xAI, optionally stores it in xAI storage, and retries once if an API error teaches a parameter fix.
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	bearer, ok := s.bearer(ctx, cfg)
@@ -158,7 +156,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 				if len(known.Resolutions) == 0 || slices.Contains(known.Resolutions, resolution) {
 					payload["resolution"] = resolution
 				} else {
-					notes = append(notes, fmt.Sprintf("resolution '%s' is not accepted by this model (it accepts %s), so the model's default was used",
+					notes = append(notes, fmt.Sprintf("resolution '%s' is not accepted by this model (accepted: %s), using the model default",
 						resolution, strings.Join(known.Resolutions, ", ")))
 				}
 			}
@@ -233,7 +231,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 		if copied, err := job.Download(ctx, generation.Image, public, generation.Fetch{Prefix: "xai_" + model}); err == nil {
 			made.Copy = copied
 		} else {
-			log.Debug().Str("url", public).Err(err).Msg("xAI stored image could not be kept in the cache")
+			log.Debug().Str("url", public).Err(err).Msg("Failed to cache xAI stored image locally")
 		}
 	}
 	return made

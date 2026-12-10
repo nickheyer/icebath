@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// chatRow adds a session row of the chat app chatapp in the default profile, started at 100, with the columns given by name over those
+// chatRow inserts a session row for chatapp in the default profile at started_at=100 with optional column overrides.
 func chatRow(t *testing.T, db *sql.DB, id string, columns map[string]any) {
 	t.Helper()
 	names := []string{"id", "profile", "source", "started_at"}
@@ -27,37 +27,35 @@ func chatRow(t *testing.T, db *sql.DB, id string, columns map[string]any) {
 	ledgerRun(t, db, `INSERT INTO sessions (`+strings.Join(names, ", ")+`) VALUES (`+marks(len(names))+`)`, values...)
 }
 
-// chatMessage stores a message of the session at the time
+// chatMessage inserts a user message row for session at timestamp at.
 func chatMessage(t *testing.T, db *sql.DB, session string, at any) {
 	t.Helper()
 	ledgerRun(t, db, `INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?, 'user', 'hi', ?, lower(hex(randomblob(8))))`,
 		session, at)
 }
 
-// routeRow stores a routing row in the scope
+// routeRow inserts a gateway_routing row in scope.
 func routeRow(t *testing.T, db *sql.DB, scope, key, entry string) {
 	t.Helper()
 	ledgerRun(t, db, `INSERT INTO gateway_routing (scope, session_key, entry_json, updated_at) VALUES (?, ?, ?, 1)`, scope, key, entry)
 }
 
-// The drop of a deleted session's routes takes every route in any scope whose entry names one of the ids as text, and nothing else: an
-// entry naming another session, a number, a list or no session stays. The count of routes naming the ids agrees, and both reads find
-// the routes through idx_routing_session, so their cost never grows with the index
+// dropRoutes and routesNaming remove or count routes across all scopes via idx_routing_session.
 func TestDropRoutesTakesTheRoutesNamingTheIDs(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
 	ctx := t.Context()
 	routeRow(t, db, "", "k1", `{"session_id":"s1"}`)
-	routeRow(t, db, "said", "k1", `{"session_id":"s1","note":"x"}`)
+	routeRow(t, db, "scoped", "k1", `{"session_id":"s1","note":"x"}`)
 	routeRow(t, db, "", "k2", `{"session_id":"s2"}`)
 	routeRow(t, db, "", "k3", `{"session_id":5}`)
 	routeRow(t, db, "", "k4", `[1,2]`)
 	routeRow(t, db, "", "k5", `{"mode":"off"}`)
 	if n, err := routesNaming(ctx, db, []string{"s1", "5", "gone"}); err != nil || n != 2 {
-		t.Fatalf("routesNaming counted %d, %v, want 2", n, err)
+		t.Fatalf("routesNaming = %d, %v, want 2", n, err)
 	}
 	if n, err := routesNaming(ctx, db, nil); err != nil || n != 0 {
-		t.Fatalf("routesNaming of no id counted %d, %v", n, err)
+		t.Fatalf("routesNaming(nil) = %d, %v", n, err)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -66,26 +64,24 @@ func TestDropRoutesTakesTheRoutesNamingTheIDs(t *testing.T) {
 	dropped, err := dropRoutes(ctx, tx, []string{"s1", "5", "gone"})
 	if err != nil || dropped != 2 {
 		tx.Rollback()
-		t.Fatalf("dropRoutes dropped %d, %v, want 2", dropped, err)
+		t.Fatalf("dropRoutes = %d, %v, want 2", dropped, err)
 	}
 	if none, err := dropRoutes(ctx, tx, nil); err != nil || none != 0 {
 		tx.Rollback()
-		t.Fatalf("dropRoutes of no id dropped %d, %v", none, err)
+		t.Fatalf("dropRoutes(nil) = %d, %v", none, err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if keys := firstOf(t, db, `SELECT scope || '/' || session_key FROM gateway_routing ORDER BY scope, session_key`); !slices.Equal(keys,
 		[]string{"/k2", "/k3", "/k4", "/k5"}) {
-		t.Fatalf("the routes left are %v", keys)
+		t.Fatalf("remaining routes = %v", keys)
 	}
 	ledgerPlan(t, db, "idx_routing_session", namedDelete, `["s1","5","gone"]`)
 	ledgerPlan(t, db, "idx_routing_session", namedCount, `["s1","5","gone"]`)
 }
 
-// A route is retired while the session it names carries a live marker: a user's delete for good, a sweep's until the retry horizon. An
-// entry that names no session as text is never retired, and an entry that is not JSON in UTF-8 is refused as invalid_params. The batch
-// statement of a whole-scope save judges every entry of a batch as the single check does
+// entryRetired and batchRetired skip routes targeting sessions with active retirement markers and reject invalid JSON.
 func TestRetiredRoutesFollowTheLiveMarker(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -117,7 +113,7 @@ func TestRetiredRoutesFollowTheLiveMarker(t *testing.T) {
 	keys := slices.Sorted(maps.Keys(entries))
 	batches, err := routeBatches(keys, entries, 3)
 	if err != nil || len(batches) != 4 {
-		t.Fatalf("routeBatches made %d batches, %v, want 4", len(batches), err)
+		t.Fatalf("routeBatches count = %d, %v, want 4", len(batches), err)
 	}
 	var retired []string
 	for _, batch := range batches {
@@ -138,10 +134,9 @@ func TestRetiredRoutesFollowTheLiveMarker(t *testing.T) {
 		}
 	}
 	if slices.Sort(retired); !slices.Equal(retired, want) {
-		t.Fatalf("the batches retired %v, want %v", retired, want)
+		t.Fatalf("batchRetired = %v, want %v", retired, want)
 	}
-	// An entry nested deeper than the JSON functions of the store read is refused the same way, and one at that depth is read. A bracket
-	// inside a string never counts
+	// Reject entries exceeding SQLite's JSON depth limit while ignoring brackets inside strings.
 	deep := strings.Repeat("[", routeDepth+1) + strings.Repeat("]", routeDepth+1)
 	for _, bad := range []string{"not json", "x{", "", "{\"session_id\":\"\xff\"}", deep} {
 		if _, err := entryRetired(ctx, db, bad); !isInvalidEntry(err) {
@@ -154,18 +149,17 @@ func TestRetiredRoutesFollowTheLiveMarker(t *testing.T) {
 		}
 	}
 	if retired, err := entryRetired(ctx, db, deep[1:len(deep)-1]); err != nil || retired {
-		t.Fatalf("an entry at the deepest nesting answered %v, %v", retired, err)
+		t.Fatalf("entryRetired at max nesting = %v, %v", retired, err)
 	}
 }
 
-// isInvalidEntry reports whether the error is the invalid_params refusal of a routing entry that is not JSON
+// isInvalidEntry reports whether err is an invalid_params refusal on entry_json.
 func isInvalidEntry(err error) bool {
 	refusal, ok := fault.Refused(err)
 	return ok && refusal.Reason == fault.ReasonInvalidParams && refusal.Field == "entry_json"
 }
 
-// The recency of a session is the newer of its last activity and its newest message, else its start, and a time outside the trusted
-// window never decides it: a salvaged number past the window is passed over and a session with no trusted time reads none
+// lastActive selects the latest valid timestamp within routeTimes, ignoring out-of-range values.
 func TestRecencyTrustsOnlyItsWindow(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -185,13 +179,12 @@ func TestRecencyTrustsOnlyItsWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got != recency {
-			t.Fatalf("the recency of %s is %v, want %v", id, got, recency)
+			t.Fatalf("recency(%s) = %v, want %v", id, got, recency)
 		}
 	}
 }
 
-// The compression lineage of a session holds it and each parent that compression ended above a continuation, and stops at a branch, a
-// subagent session and a chat that started over. A damaged chain that loops ends
+// compressionAncestry follows compression-ended continuation ancestors and terminates on loops, branches, subagents, and resets.
 func TestCompressionLineageClimbsContinuationsOnly(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -200,7 +193,7 @@ func TestCompressionLineageClimbsContinuationsOnly(t *testing.T) {
 	chatRow(t, db, "c2", map[string]any{"parent_session_id": "c1", "relation": "continuation"})
 	chatRow(t, db, "branch", map[string]any{"parent_session_id": "c1", "relation": "branch"})
 	chatRow(t, db, "sub", map[string]any{"parent_session_id": "root", "relation": "subagent"})
-	// A local reset of a session that compression ended starts a conversation of its own, so its lineage holds it alone
+	// A local reset of a compressed session starts a new conversation with standalone lineage.
 	chatRow(t, db, "reset", map[string]any{"parent_session_id": "c1", "model_config": `{"_reset_from":"c1"}`, "started_at": 115.0})
 	chatRow(t, db, "x", map[string]any{"relation": "continuation", "end_reason": "compression"})
 	chatRow(t, db, "y", map[string]any{"parent_session_id": "x", "relation": "continuation", "end_reason": "compression"})
@@ -212,12 +205,12 @@ func TestCompressionLineageClimbsContinuationsOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got, err := collect(rows); err != nil || !slices.Equal(got, want) {
-			t.Fatalf("the lineage of %s is %v, %v, want %v", from, got, err, want)
+			t.Fatalf("lineage(%s) = %v, %v, want %v", from, got, err, want)
 		}
 	}
 }
 
-// peerRead returns the id of the session the peer query picks and whether it holds messages, an empty id when it picks none
+// peerRead queries a peer lookup and returns the selected session ID and whether it has messages.
 func peerRead(t *testing.T, db *sql.DB, query string, args ...any) (string, bool) {
 	t.Helper()
 	var messages bool
@@ -226,14 +219,13 @@ func peerRead(t *testing.T, db *sql.DB, query string, args ...any) (string, bool
 		return "", false
 	}
 	if err != nil {
-		t.Fatalf("the peer query failed: %v", err)
+		t.Fatalf("peer query failed: %v", err)
 	}
 	return session.GetId(), messages
 }
 
-// The chat key of a profile takes up its latest open session, sessions with messages first. A subagent session is left out unless a
-// person switched the chat onto it, a session of another profile is never taken, and a session of the key that ended at a reset after a
-// candidate's last activity fences the candidate. The chat peer, matched as text, takes up only a session with messages
+// peerByKey and peerByTuple select the latest resumable session matching key or tuple,
+// skipping subagents (unless chat-adopted) and sessions fenced by a newer reset.
 func TestPeerQueriesTakeUpTheChatSession(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -246,40 +238,39 @@ func TestPeerQueriesTakeUpTheChatSession(t *testing.T) {
 	chatRow(t, db, "made", map[string]any{"session_key": key, "source": "subagent", "surface": "chatapp", "started_at": 310.0, "message_count": 5})
 	chatRow(t, db, "elsewhere", map[string]any{"profile": "work", "session_key": key, "started_at": 400.0, "message_count": 9})
 	if id, messages := byKey(); id != "old" || !messages {
-		t.Fatalf("the chat key took up %q, %v, want old with messages", id, messages)
+		t.Fatalf("byKey = %q, %v, want old with messages", id, messages)
 	}
 	chatRow(t, db, "adopted", map[string]any{"session_key": key, "relation": "subagent", "model_config": `{"_chat_adopted":true}`,
 		"started_at": 500.0, "last_activity_at": 500.0, "message_count": 1})
 	if id, _ := byKey(); id != "adopted" {
-		t.Fatalf("the chat key took up %q, want the session the chat was switched onto", id)
+		t.Fatalf("byKey = %q, want adopted", id)
 	}
 	chatRow(t, db, "reset", map[string]any{"session_key": key, "started_at": 550.0, "ended_at": 600.0, "end_reason": "session_reset",
 		"message_count": 3})
 	if id, _ := byKey(); id != "" {
-		t.Fatalf("the reset left %q to take up", id)
+		t.Fatalf("reset did not fence candidate: got %q", id)
 	}
 	chatRow(t, db, "after", map[string]any{"session_key": key, "started_at": 700.0})
 	if id, messages := byKey(); id != "after" || messages {
-		t.Fatalf("the chat key took up %q, %v, want after without messages", id, messages)
+		t.Fatalf("byKey = %q, %v, want after without messages", id, messages)
 	}
-	chatRow(t, db, "handed", map[string]any{"session_key": key, "started_at": 800.0, "ended_at": 810.0, "end_reason": "imported",
+	chatRow(t, db, "completed-handoff", map[string]any{"session_key": key, "started_at": 800.0, "ended_at": 810.0, "end_reason": "imported",
 		"handoff_state": "completed"})
-	if id, _ := byKey(); id != "handed" {
-		t.Fatalf("the chat key took up %q, want the session a handoff moved here", id)
+	if id, _ := byKey(); id != "completed-handoff" {
+		t.Fatalf("byKey = %q, want completed-handoff", id)
 	}
-	// A session that ended for any other reason is not taken, nor the continuation of a subagent session. The continuation of a session
-	// that a local reset made from a subagent session carries the reset marker, so the chat owns it and takes it up
+	// Non-handoff ended sessions and subagent continuations are skipped; reset-marked continuations are chat-owned.
 	chatRow(t, db, "compressed", map[string]any{"session_key": key, "started_at": 900.0, "ended_at": 905.0, "end_reason": "compression",
 		"message_count": 3})
 	chatRow(t, db, "sub-c1", map[string]any{"session_key": key, "source": "subagent", "surface": "chatapp", "relation": "continuation",
 		"parent_session_id": "sub", "model_config": `{"_delegate_from":"old"}`, "started_at": 910.0, "message_count": 4})
-	if id, _ := byKey(); id != "handed" {
-		t.Fatalf("the chat key took up %q, want the session a handoff moved here", id)
+	if id, _ := byKey(); id != "completed-handoff" {
+		t.Fatalf("byKey = %q, want completed-handoff", id)
 	}
 	chatRow(t, db, "reset-c1", map[string]any{"session_key": key, "source": "subagent", "surface": "chatapp", "relation": "continuation",
 		"model_config": `{"_reset_from":"sub"}`, "started_at": 920.0, "message_count": 2})
 	if id, messages := byKey(); id != "reset-c1" || !messages {
-		t.Fatalf("the chat key took up %q, %v, want the continuation of the reset", id, messages)
+		t.Fatalf("byKey = %q, %v, want reset-c1 with messages", id, messages)
 	}
 	byTuple := func(thread string) (string, bool) {
 		return peerRead(t, db, peerByTuple, "default", "chatapp", "u", "c", "dm", thread)
@@ -290,13 +281,12 @@ func TestPeerQueriesTakeUpTheChatSession(t *testing.T) {
 		"thread_id": "x", "started_at": 300.0})
 	chatMessage(t, db, "t3", 300.0)
 	if id, messages := byTuple(""); id != "t1" || !messages {
-		t.Fatalf("the peer took up %q, %v, want t1", id, messages)
+		t.Fatalf("byTuple('') = %q, %v, want t1", id, messages)
 	}
 	if id, _ := byTuple("x"); id != "t3" {
-		t.Fatalf("the peer in the thread took up %q, want t3", id)
+		t.Fatalf("byTuple('x') = %q, want t3", id)
 	}
-	// The peer of another profile is never taken and its reset fences nothing here. A reset of the peer after the last activity of a
-	// candidate fences it, in its own thread only, and a hidden and archived session is taken like any other
+	// Cross-profile rows are ignored; resets fence only matching threads; hidden/archived rows remain resumable.
 	tuple := map[string]any{"user_id": "u", "chat_id": "c", "chat_type": "dm"}
 	with := func(columns map[string]any) map[string]any {
 		merged := maps.Clone(tuple)
@@ -307,22 +297,22 @@ func TestPeerQueriesTakeUpTheChatSession(t *testing.T) {
 	chatRow(t, db, "t-reset-work", with(map[string]any{"profile": "work", "started_at": 120.0, "ended_at": 500.0,
 		"end_reason": "session_reset"}))
 	if id, _ := byTuple(""); id != "t1" {
-		t.Fatalf("the peer took up %q, want t1 of its own profile", id)
+		t.Fatalf("byTuple('') = %q, want t1 from default profile", id)
 	}
 	chatRow(t, db, "t-reset", with(map[string]any{"started_at": 150.0, "ended_at": 160.0, "end_reason": "idle", "message_count": 1}))
 	if id, _ := byTuple(""); id != "" {
-		t.Fatalf("the reset of the peer left %q to take up", id)
+		t.Fatalf("reset left %q resumable", id)
 	}
 	if id, _ := byTuple("x"); id != "t3" {
-		t.Fatalf("the reset of the peer fenced the thread too: %q", id)
+		t.Fatalf("reset fenced separate thread: got %q", id)
 	}
 	chatRow(t, db, "t-hidden", with(map[string]any{"started_at": 300.0, "message_count": 1, "hidden": 1, "archived": 1}))
 	if id, _ := byTuple(""); id != "t-hidden" {
-		t.Fatalf("the peer took up %q, want the hidden and archived session", id)
+		t.Fatalf("byTuple('') = %q, want t-hidden", id)
 	}
 }
 
-// donorRead returns the ids the donor query reads, in its order
+// donorRead executes a donor query and returns matching session IDs in query order.
 func donorRead(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), query, args...)
@@ -352,9 +342,7 @@ func donorRead(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	return ids
 }
 
-// An orphan is an unkeyed session with messages that is no branch, subagent session, fork or spawned task. Its parent is its donor when
-// the parent is keyed on the same chat app and profile, and otherwise the keyed sessions of a compatible user that fell quiet within the
-// window and before the orphan are its candidates, the most recent first and at most two
+// orphansSQL, lineageDonor, and contiguityDonors find unkeyed sessions containing messages and up to two matching donors.
 func TestOrphanQueriesNameTheirDonors(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -386,7 +374,7 @@ func TestOrphanQueriesNameTheirDonors(t *testing.T) {
 				t.Fatal(err)
 			}
 			if surface != "chatapp" || messages != 1 || !active.Valid {
-				t.Fatalf("the orphan %s reads surface %q, %d messages and recency %v", id, surface, messages, active)
+				t.Fatalf("orphan %s = surface=%q messages=%d active=%v", id, surface, messages, active)
 			}
 			ids = append(ids, id)
 		}
@@ -396,31 +384,30 @@ func TestOrphanQueriesNameTheirDonors(t *testing.T) {
 		return ids
 	}
 	if ids := orphans("default"); !slices.Equal(ids, []string{"orphan", "child"}) {
-		t.Fatalf("the orphans of the profile are %v", ids)
+		t.Fatalf("default orphans = %v", ids)
 	}
 	if ids := orphans(""); !slices.Equal(ids, []string{"orphan", "child", "elsewhere"}) {
-		t.Fatalf("the orphans of every profile are %v", ids)
+		t.Fatalf("all orphans = %v", ids)
 	}
 	if ids := donorRead(t, db, lineageDonor, "donor", "chatapp", "default"); !slices.Equal(ids, []string{"donor"}) {
-		t.Fatalf("the lineage donor is %v", ids)
+		t.Fatalf("lineageDonor = %v", ids)
 	}
 	if ids := donorRead(t, db, lineageDonor, "donor", "chatapp", "work"); len(ids) != 0 {
-		t.Fatalf("a donor of another profile was named: %v", ids)
+		t.Fatalf("cross-profile lineageDonor = %v", ids)
 	}
 	window := func() []string {
 		return donorRead(t, db, contiguityDonors, "orphan", "chatapp", "u", 200.0, 2000.0, 1200.0, "default")
 	}
 	if ids := window(); !slices.Equal(ids, []string{"donor"}) {
-		t.Fatalf("the contiguity donors are %v", ids)
+		t.Fatalf("contiguityDonors = %v", ids)
 	}
 	chatRow(t, db, "late", map[string]any{"session_key": "k2", "user_id": "u", "last_activity_at": 1250.0})
 	chatRow(t, db, "stranger", map[string]any{"session_key": "k3", "user_id": "v", "last_activity_at": 1050.0})
 	chatRow(t, db, "anyone", map[string]any{"session_key": "k4", "last_activity_at": 1100.0})
 	if ids := window(); !slices.Equal(ids, []string{"anyone", "donor"}) {
-		t.Fatalf("the contiguity donors are %v, want the compatible ones before the orphan", ids)
+		t.Fatalf("contiguityDonors = %v, want [anyone donor]", ids)
 	}
-	// A session a local reset made from a subagent session is the conversation the reset started over, and so is its continuation, which
-	// carries the marker. The continuation of a subagent session, a fork or a spawned task belongs to the conversation of that session
+	// Reset-marked subagent sessions and their continuations are orphan-eligible; other subagent/fork/spawned continuations are excluded.
 	chatRow(t, db, "reset-sub", map[string]any{"source": "subagent", "surface": "chatapp", "model_config": `{"_reset_from":"x"}`,
 		"conversation_id": "reset-sub", "started_at": 1600.0})
 	chatMessage(t, db, "reset-sub", 1600.0)
@@ -434,6 +421,6 @@ func TestOrphanQueriesNameTheirDonors(t *testing.T) {
 		chatMessage(t, db, id, 1800.0)
 	}
 	if ids := orphans("default"); !slices.Equal(ids, []string{"orphan", "child", "reset-sub", "reset-sub-c1"}) {
-		t.Fatalf("the orphans of the profile are %v, want the reset conversation too", ids)
+		t.Fatalf("default orphans = %v, want reset conversation included", ids)
 	}
 }

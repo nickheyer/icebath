@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		Order: 60,
 		Settings: []config.Setting{
 			{Key: Fetch, Title: "Offer downloads", About: "Offer to download a tokenizer when first counting tokens for a model.",
-				Help:    "Without a tokenizer, estimates counts from text length.",
+				Help:    "Without a tokenizer, token counts are estimated from text length.",
 				Default: true},
 			{Key: Hub, Title: "Model hub", About: "Download source for open-model tokenizers.",
 				Help: "Use Hugging Face or a compatible mirror.", Default: HubURL, Env: []string{"HF_ENDPOINT"},

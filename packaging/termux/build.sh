@@ -17,8 +17,7 @@ termux_step_make() {
 	commit="$(git -C "$TERMUX_PKG_SRCDIR" rev-parse HEAD)"
 	committed="$(git -C "$TERMUX_PKG_SRCDIR" log -1 --format=%cI)"
 
-	# The version, the commit and the commit's time are given as install.built takes them, each followed by its comma, and Go leaves
-	# its own stamp of the source's repository out, so the program is the build of the release whatever the builder did to the tree
+	# Pass version/commit/timestamp to internal/install.built and disable VCS stamping so builder tree changes do not affect metadata.
 	go build \
 		-trimpath \
 		-buildvcs=false \

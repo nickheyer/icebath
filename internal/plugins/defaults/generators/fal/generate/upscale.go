@@ -13,12 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 )
 
-// upscaleInline is the size limit for a local picture sent inline to the upscaler. It is never shrunk first, because upscaling a shrunk
-// picture would undo the shrink.
+// upscaleInline is the size limit in bytes for local images sent inline to the upscaler without pre-shrinking.
 const upscaleInline = 20 << 20
 
-// upscaleImage enlarges a picture with FAL's upscaler by the asked factor, reports the queue status to the watcher, and saves the new
-// picture in the cache next to its FAL address.
+// upscaleImage enlarges an image using FAL's configured upscaler and caches the result locally.
 func upscaleImage(ctx context.Context, job *generation.Job, request generation.UpscaleRequest) generation.Result {
 	cfg := job.Config
 	call := generation.Call{Provider: falconfig.Name, Prompt: request.Prompt}
@@ -27,7 +25,7 @@ func upscaleImage(ctx context.Context, job *generation.Job, request generation.U
 	}
 	upscaler, in, ok := upscalerOf(ctx, cfg, generation.Image)
 	if !ok {
-		return call.Fail("FAL does not list an image upscaler that accepts a factor. The user can set the FAL upscale model with /images.",
+		return call.Fail("FAL lists no image upscaler accepting a factor. Configure the FAL upscale model with /images.",
 			"modality_unsupported")
 	}
 	call.Model = upscaler.ID
@@ -42,8 +40,8 @@ func upscaleImage(ctx context.Context, job *generation.Job, request generation.U
 		case kind == "":
 			return call.Fail("Could not read source image: source is not a recognized image: "+request.Image, "invalid_image_input")
 		case len(data) > upscaleInline:
-			return call.Fail(fmt.Sprintf("The picture is over the %d MB limit for pictures sent to FAL's upscaler from this computer. "+
-				"Upscale it from a public address instead.", upscaleInline>>20), "invalid_image_input")
+			return call.Fail(fmt.Sprintf("Image exceeds the %d MB limit for local images sent to FAL's upscaler. "+
+				"Upscale from a public URL instead.", upscaleInline>>20), "invalid_image_input")
 		}
 		source = generation.DataURL(kind, data)
 	}
@@ -66,7 +64,7 @@ func upscaleImage(ctx context.Context, job *generation.Job, request generation.U
 	}
 	found := append(shape.Media(result["image"]), shape.Media(result["images"])...)
 	if len(found) == 0 {
-		return call.Fail("FAL's upscaler answered with no picture.", "empty_response")
+		return call.Fail("FAL upscaler returned no image.", "empty_response")
 	}
 	generation.Timed(cfg, falconfig.Name, upscaler.ID, time.Since(started))
 	address := found[0]
@@ -82,20 +80,19 @@ func upscaleImage(ctx context.Context, job *generation.Job, request generation.U
 	case err != nil && embedded:
 		return call.Fail(fmt.Sprintf("Could not save image to cache: %v", err), "io_error")
 	case err != nil:
-		log.Warn().Msgf("The FAL image URL %s could not be cached (%v), so the bare URL is used", address, err)
+		log.Warn().Msgf("Failed to cache FAL image URL %s (%v), returning remote URL", address, err)
 		saved = address
 	}
 	log.Info().Msgf("Image upscaled successfully to %vx%v", unknown(image["width"]), unknown(image["height"]))
 	return call.Made(saved, "image", extra)
 }
 
-// enlargeVideo runs a finished video through FAL's video upscaler by its first factor, and returns the new address, the upscaler and the
-// factor. The address is empty when the pass failed.
+// enlargeVideo upscales a generated video via FAL's video upscaler, returning the new URL, upscaler ID, and factor.
 func enlargeVideo(ctx context.Context, job *generation.Job, address string) (string, string, int) {
 	cfg := job.Config
 	upscaler, in, ok := upscalerOf(ctx, cfg, generation.Video)
 	if !ok {
-		log.Warn().Msg("FAL does not list a video upscaler that fits, so the video keeps its own resolution")
+		log.Warn().Msg("FAL lists no matching video upscaler, keeping original resolution")
 		return "", "", 0
 	}
 	ask := shape.Ask{Video: address}

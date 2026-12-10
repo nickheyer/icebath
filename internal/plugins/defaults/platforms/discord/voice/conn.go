@@ -17,42 +17,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// How far the joining of a call got
+// stage tracks the progress of joining a voice call.
 type stage int
 
 const (
-	// The bot is in no call
 	apart stage = iota
-	// Discord was told the bot joins a channel
 	asked
-	// Discord said which session the bot has there
 	gotState
-	// Discord said which voice server takes the call
 	gotServer
-	// Both were said, so the voice gateway can be opened
 	gotBoth
-	// The voice gateway is open
 	opened
-	// The voice server said under which address it sees the bot
 	found
-	// The secret of the call arrived, so sound flows
 	joined
 )
 
-var stages = [...]string{"apart", "asked", "got the session", "got the server", "got both", "opened", "found", "joined"}
+var stages = [...]string{"apart", "asked", "got session", "got server", "got both", "opened", "found", "joined"}
 
-// What the bot tells the voice gateway of itself
+// identity holds the credentials sent in the voice gateway Identify/Resume payload.
 type identity struct {
 	token, session, server, user string
 }
 
-// A join Discord did not answer in time
-var ErrSlow = errors.New("Discord did not let the bot into the voice channel in time")
+// ErrSlow indicates the voice channel join timed out waiting for Discord.
+var ErrSlow = errors.New("timed out waiting to join Discord voice channel")
 
-// Marks the context of what reads the voice gateway of a call, which waits for nothing it would have to answer itself
+// readerKey marks contexts running inside conn.read so disconnect does not wait on itself.
 type readerKey struct{ conn *conn }
 
-// Something a call does in the background, and what ends it
+// task represents a cancellable background goroutine.
 type task struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -68,7 +60,7 @@ func spawn(ctx context.Context, work func(context.Context)) *task {
 	return t
 }
 
-// Waits longer each time it is asked, up to some seventeen minutes, and from the start again once it was left alone for long
+// backoff computes jittered exponential backoff delays, resetting after an idle period.
 type backoff struct {
 	tries int
 	last  time.Time
@@ -84,13 +76,13 @@ func (b *backoff) delay() time.Duration {
 	return time.Duration(rand.Float64() * math.Pow(2, float64(b.tries)) * float64(time.Second))
 }
 
-// The connection of one call: what Discord said of it, the voice gateway and the UDP socket, and the keys of its end to end encryption
+// conn manages the voice gateway WebSocket, UDP transport, handshake state machine, and E2EE transitions.
 type conn struct {
 	call *Call
 	mu   sync.Mutex
-	// Told every frame of the voice gateway after it was taken, such as by what listens to the call
+	// Optional callback invoked for each incoming voice gateway JSON frame.
 	watch func(context.Context, frame)
-	// How long a join may take, and whether a call that fell is joined again
+	// Join/move timeout and reconnect behavior.
 	timeout   time.Duration
 	reconnect bool
 	deaf      bool
@@ -107,7 +99,7 @@ type conn struct {
 	ws                                 *socket
 
 	e2ee Session
-	// Version of the end to end encryption the call is on, the versions transitions that wait move it to, and whether it fell to none
+	// Active DAVE protocol version, pending transitions (transitionID -> version), downgrade state, and connected user IDs.
 	daveVersion int
 	pending     map[int]int
 	downgraded  bool
@@ -115,7 +107,7 @@ type conn struct {
 
 	stage   stage
 	changed chan struct{}
-	// The bot is leaving, so Discord saying it left is no surprise. And Discord said it left
+	// Tracks intentional leave requests and confirmed disconnects from Discord.
 	leaving bool
 	left    chan struct{}
 	gone    bool
@@ -133,10 +125,10 @@ func newConn(call *Call) *conn {
 
 func (c *conn) log() *zerolog.Logger { return c.call.log }
 
-// Moves the join on, waking whoever waits for a stage. Called with the connection held
+// advance transitions the connection to stage to and notifies waiters (caller holds c.mu).
 func (c *conn) advance(to stage) {
 	if to != c.stage {
-		c.log().Debug().Str("to", stages[to]).Msg("The voice connection moved on")
+		c.log().Debug().Str("to", stages[to]).Msg("Voice connection stage changed")
 	}
 	c.stage = to
 	close(c.changed)
@@ -167,7 +159,7 @@ func (c *conn) at() stage {
 
 func (c *conn) connected() bool { return c.at() == joined }
 
-// Waits until the join is at one of the stages
+// waitFor blocks until the connection reaches one of stages or ctx is cancelled.
 func (c *conn) waitFor(ctx context.Context, stages ...stage) error {
 	for {
 		c.mu.Lock()
@@ -187,7 +179,7 @@ func (c *conn) waitFor(ctx context.Context, stages ...stage) error {
 	}
 }
 
-// Waits so long for sound to flow, and says whether it does
+// wait blocks up to timeout until the call reaches joined and reports whether it is connected.
 func (c *conn) wait(timeout time.Duration) bool {
 	c.mu.Lock()
 	live := c.live
@@ -201,7 +193,7 @@ func (c *conn) wait(timeout time.Duration) bool {
 	return c.connected()
 }
 
-// Address of the voice gateway of the call
+// address returns the WebSocket URL for the voice gateway.
 func (c *conn) address() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -232,7 +224,7 @@ func (c *conn) setSecret(key []byte) {
 	c.mu.Unlock()
 }
 
-// The secret of the call
+// held returns the current transport secret key.
 func (c *conn) held() []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -287,7 +279,7 @@ func (c *conn) pend(transition, version int) {
 	c.mu.Unlock()
 }
 
-// Whether the bot's frames can be encrypted from end to end: the call is on a version of the protocol and its group stands
+// encrypts reports whether E2EE is active and its session keys are ready.
 func (c *conn) encrypts() bool {
 	c.mu.Lock()
 	version, keys := c.daveVersion, c.e2ee
@@ -295,7 +287,7 @@ func (c *conn) encrypts() bool {
 	return version != 0 && keys != nil && keys.Ready()
 }
 
-// Takes the people Discord says are in the call, whose keys the group may hold
+// recognize registers user IDs as participants in the E2EE group.
 func (c *conn) recognize(users []string) {
 	c.mu.Lock()
 	for _, user := range users {
@@ -308,7 +300,7 @@ func (c *conn) recognize(users []string) {
 	}
 }
 
-// Lets go of someone who left the call
+// forget removes a disconnected user from the E2EE group.
 func (c *conn) forget(user string) {
 	c.mu.Lock()
 	delete(c.recognized, user)
@@ -319,8 +311,8 @@ func (c *conn) forget(user string) {
 	}
 }
 
-// Opens the keys of the call for the version it is on, or starts them over, and tells the group of the bot's own. On no version the
-// keys are let go and frames pass as they are for a while
+// restart initializes or resets the E2EE session for the active DAVE protocol version and sends the bot's key package.
+// When version is 0, E2EE is reset and unencrypted passthrough is enabled temporarily.
 func (c *conn) restart() error {
 	c.mu.Lock()
 	version, keys, ws := c.daveVersion, c.e2ee, c.ws
@@ -332,7 +324,7 @@ func (c *conn) restart() error {
 		} else {
 			opened, err := c.call.e2ee.Open(version, c.call.self, channel)
 			if err != nil {
-				return fmt.Errorf("the call is encrypted from end to end, and its keys could not be opened: %w", err)
+				return fmt.Errorf("failed to open end-to-end encryption session: %w", err)
 			}
 			keys = opened
 			c.mu.Lock()
@@ -356,7 +348,7 @@ func (c *conn) restart() error {
 	return nil
 }
 
-// Says a change of the keys could not be taken, and starts the group over
+// recover reports an invalid E2EE commit to the voice gateway and restarts the key session.
 func (c *conn) recover(transition int) error {
 	if ws := c.gateway(); ws != nil {
 		if err := ws.send(map[string]any{"op": opInvalidCommit, "d": map[string]any{"transition_id": transition}}); err != nil {
@@ -366,13 +358,13 @@ func (c *conn) recover(transition int) error {
 	return c.restart()
 }
 
-// Carries out a transition that was readied: the call is on its version from now on
+// execute applies a previously prepared E2EE protocol transition.
 func (c *conn) execute(transition int) {
 	c.mu.Lock()
 	version, ok := c.pending[transition]
 	if !ok {
 		c.mu.Unlock()
-		c.log().Warn().Int("transition", transition).Msg("Discord executed a key transition for the call that was never prepared")
+		c.log().Warn().Int("transition", transition).Msg("Discord executed an unprepared E2EE key transition")
 		return
 	}
 	delete(c.pending, transition)
@@ -394,7 +386,7 @@ func (c *conn) execute(transition int) {
 	}
 }
 
-// Discord said where the bot is: this moves a join on, follows a move to another channel, and ends the call once the bot is in none
+// stateUpdate handles VOICE_STATE_UPDATE events for the bot, tracking channel moves and disconnects.
 func (c *conn) stateUpdate(ctx context.Context, channel, session string) {
 	if channel == "" {
 		c.mu.Lock()
@@ -406,14 +398,14 @@ func (c *conn) stateUpdate(ctx context.Context, channel, session string) {
 		c.leaving = false
 		c.mu.Unlock()
 		if !leaving {
-			c.log().Debug().Msg("The bot was taken out of the voice channel")
+			c.log().Debug().Msg("Bot was disconnected from voice channel")
 			c.disconnect(ctx, true, true, false)
 		}
 		return
 	}
 	c.mu.Lock()
 	c.session = session
-	// The bot is in a channel, so whatever said it left before holds no more
+	// Reset disconnect state now that the bot is in a channel.
 	if c.gone {
 		c.left, c.gone = make(chan struct{}), false
 	}
@@ -435,7 +427,7 @@ func (c *conn) stateUpdate(ctx context.Context, channel, session string) {
 		c.call.moved(channel)
 	case at == apart:
 	case channel != c.call.Channel():
-		// The bot was moved while it joined, so the join starts over in the channel it was moved to
+		// Restart the join in the new channel if moved while connecting.
 		c.call.moved(channel)
 		c.soften(gotState)
 		deaf, mute := c.flags()
@@ -443,14 +435,14 @@ func (c *conn) stateUpdate(ctx context.Context, channel, session string) {
 	}
 }
 
-// Discord said which voice server takes the call: this moves a join on, and has a call that stands move to the server
+// serverUpdate handles VOICE_SERVER_UPDATE events, advancing the handshake or migrating to a new voice server.
 func (c *conn) serverUpdate(ctx context.Context, token, server, endpoint string) {
 	c.mu.Lock()
 	oldToken, oldServer, oldEndpoint := c.token, c.server, c.endpoint
 	c.token, c.server = token, server
 	if token == "" || endpoint == "" {
 		c.mu.Unlock()
-		c.log().Warn().Msg("Discord has no voice server for the call yet, so the call waits")
+		c.log().Warn().Msg("Discord sent empty voice server info, waiting for valid endpoint")
 		return
 	}
 	c.endpoint = strings.TrimPrefix(endpoint, "wss://")
@@ -503,14 +495,14 @@ func (c *conn) patience() time.Duration {
 	return c.timeout
 }
 
-// Whether the bot hears nothing and says nothing in the call, as it joined
+// flags returns the deaf and mute settings for the connection.
 func (c *conn) flags() (deaf, mute bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.deaf, c.mute
 }
 
-// Starts joining, in place of a join or a reading under way, and waits for it when asked
+// connect cancels any in-flight join or read loop and starts a new connection attempt.
 func (c *conn) connect(ctx context.Context, reconnect bool, timeout time.Duration, deaf, mute, wait bool) error {
 	c.mu.Lock()
 	connecting, reading := c.connecting, c.reading
@@ -540,7 +532,7 @@ func (c *conn) connect(ctx context.Context, reconnect bool, timeout time.Duratio
 	}
 }
 
-// One join: given up softly when it is cancelled, and the call left when it took too long or failed
+// attempt runs a single connection attempt, disconnecting on fatal errors or timeout.
 func (c *conn) attempt(ctx context.Context, reconnect bool, timeout time.Duration, deaf, mute bool) error {
 	err := c.once(ctx, reconnect, timeout, deaf, mute)
 	switch {
@@ -552,13 +544,13 @@ func (c *conn) attempt(ctx context.Context, reconnect bool, timeout time.Duratio
 		c.disconnect(context.Background(), true, true, false)
 		err = ErrSlow
 	default:
-		c.log().Warn().Err(err).Msg("The voice channel could not be joined")
+		c.log().Warn().Err(err).Msg("Failed to join voice channel")
 		c.disconnect(context.Background(), true, true, false)
 	}
 	return err
 }
 
-// The handshake within its time, then the reading of the voice gateway for as long as the call stands
+// once performs the handshake within timeout and starts the background gateway reader.
 func (c *conn) once(ctx context.Context, reconnect bool, timeout time.Duration, deaf, mute bool) error {
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	err := c.shake(bounded, reconnect, deaf, mute)
@@ -577,10 +569,10 @@ func (c *conn) once(ctx context.Context, reconnect bool, timeout time.Duration, 
 	return nil
 }
 
-// Up to five handshakes: a voice gateway that closes is tried again after a wait that grows, where calls are joined again
+// shake retries the voice handshake up to 5 times if the gateway closes mid-handshake.
 func (c *conn) shake(ctx context.Context, reconnect, deaf, mute bool) error {
 	for try := range 5 {
-		// The join counts as asked for before Discord is told, as its answer may come before the telling returns
+		// Transition to asked before calling Voice() because Discord may emit state/server events synchronously.
 		c.mu.Lock()
 		if c.stage == apart {
 			c.advance(asked)
@@ -607,7 +599,7 @@ func (c *conn) shake(ctx context.Context, reconnect, deaf, mute bool) error {
 			return err
 		}
 		wait := time.Duration(1+try*2) * time.Second
-		c.log().Warn().Err(err).Dur("in", wait).Msg("The voice gateway closed while the bot joined, which is tried again")
+		c.log().Warn().Err(err).Dur("in", wait).Msg("Voice gateway closed during join; retrying")
 		c.disconnect(context.Background(), true, false, false)
 		select {
 		case <-time.After(wait):
@@ -618,7 +610,7 @@ func (c *conn) shake(ctx context.Context, reconnect, deaf, mute bool) error {
 	return ErrSlow
 }
 
-// Opens the voice gateway, from the last frame the one before it saw. A session that is taken up again stays where the join got to
+// dial opens or resumes the voice gateway WebSocket connection.
 func (c *conn) dial(ctx context.Context, resume bool) error {
 	seen := -1
 	if before := c.gateway(); before != nil {
@@ -637,8 +629,7 @@ func (c *conn) dial(ctx context.Context, resume bool) error {
 	return nil
 }
 
-// Takes the session up again on a new socket after the voice server fell and came back: the call keeps its secret and its socket for
-// sound, and the server sends what the bot missed
+// resume resumes an existing voice gateway session on a new WebSocket connection.
 func (c *conn) resume(ctx context.Context) error {
 	bounded, cancel := context.WithTimeout(ctx, c.patience())
 	defer cancel()
@@ -654,7 +645,7 @@ func (c *conn) resume(ctx context.Context) error {
 	return nil
 }
 
-// Reads the voice gateway until the voice server said where it sees the bot and the secret of the call arrived
+// handshake waits for IP discovery and the transport secret key from the voice gateway.
 func (c *conn) handshake(ctx context.Context) error {
 	ws := c.gateway()
 	for {
@@ -678,10 +669,9 @@ func (c *conn) handshake(ctx context.Context) error {
 	return nil
 }
 
-// One read of the voice gateway that ends with the context too, the socket closed under a read that would wait past it
+// pollWithin polls ws once, closing the WebSocket if ctx is cancelled during the read.
 func (c *conn) pollWithin(ctx context.Context, ws *socket) error {
-	// The socket closes as the context ends only while the read waits on it: a handshake ends its context right after its last read,
-	// and the socket it shook hands on is read on for as long as the call stands
+	// Cancel closing only affects blocked reads. Once handshake returns, ws stays open for the lifetime of the call.
 	stop := context.AfterFunc(ctx, func() { ws.conn.Close() })
 	err := ws.poll(ctx)
 	stop()
@@ -691,7 +681,7 @@ func (c *conn) pollWithin(ctx context.Context, ws *socket) error {
 	return err
 }
 
-// Lets go of the UDP socket for the one the next handshake opens. Called with the connection held
+// renew closes the current UDP socket before a new handshake (caller holds c.mu).
 func (c *conn) renew() {
 	if c.socket != nil {
 		c.socket.Close()
@@ -701,12 +691,12 @@ func (c *conn) renew() {
 	c.reader.resume(false)
 }
 
-// Opens the UDP socket to the voice server the session began with
+// open dials the UDP socket to the voice server.
 func (c *conn) open() error {
 	c.mu.Lock()
 	ip, port := c.serverIP, c.serverPort
 	c.mu.Unlock()
-	// Dialed as every connection of icebath is, over IPv4 as Discord's voice servers speak it
+	// Discord voice servers require IPv4 UDP.
 	dialed, err := httpx.Dial(context.Background(), "udp4", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if err != nil {
 		return err
@@ -714,7 +704,7 @@ func (c *conn) open() error {
 	socket, ok := dialed.(*net.UDPConn)
 	if !ok {
 		dialed.Close()
-		return fmt.Errorf("The voice server %s:%d did not give a UDP socket.", ip, port)
+		return fmt.Errorf("voice server %s:%d did not return a UDP socket", ip, port)
 	}
 	c.mu.Lock()
 	if c.socket != nil {
@@ -727,20 +717,19 @@ func (c *conn) open() error {
 	return nil
 }
 
-// Sends one packet to the voice server
+// write sends a packet over the active UDP socket.
 func (c *conn) write(packet []byte) error {
 	c.mu.Lock()
 	socket := c.socket
 	c.mu.Unlock()
 	if socket == nil {
-		return errors.New("the call has no socket to the voice server now")
+		return errors.New("voice call has no active UDP socket")
 	}
 	_, err := socket.Write(packet)
 	return err
 }
 
-// Leaves the call: the voice gateway and the socket close, and with cleanup the call is over for good. Waits for Discord to say the
-// bot left when asked, unless what asks is what reads the voice gateway
+// disconnect closes the voice gateway and UDP socket, optionally waiting for Discord's leave confirmation and cleaning up the call.
 func (c *conn) disconnect(ctx context.Context, force, cleanup, wait bool) {
 	if !force && !c.connected() {
 		return
@@ -774,7 +763,7 @@ func (c *conn) disconnect(ctx context.Context, force, cleanup, wait bool) {
 		select {
 		case <-left:
 		case <-timer.C:
-			c.log().Debug().Msg("Discord never said the bot left the voice channel")
+			c.log().Debug().Msg("Timed out waiting for Discord voice leave confirmation")
 		case <-ctx.Done():
 		}
 		timer.Stop()
@@ -784,7 +773,7 @@ func (c *conn) disconnect(ctx context.Context, force, cleanup, wait bool) {
 	}
 }
 
-// Closes the voice gateway and the socket while the bot stays in the channel, ready for another handshake
+// soften closes the voice gateway and UDP socket while keeping the bot in the channel for a re-handshake.
 func (c *conn) soften(with stage) {
 	c.mu.Lock()
 	reading, ws := c.reading, c.ws
@@ -807,8 +796,7 @@ func (c *conn) soften(with stage) {
 	c.reader.pause()
 }
 
-// Tells Discord the bot leaves voice in the server, which Discord then says back. That answer is expected before Discord is told, as
-// it may come before the telling returns
+// leave sends a voice-state leave update to Discord, priming leaving before the call so synchronous events are handled cleanly.
 func (c *conn) leave() {
 	c.mu.Lock()
 	c.advance(apart)
@@ -818,14 +806,14 @@ func (c *conn) leave() {
 	}
 	c.mu.Unlock()
 	if err := c.call.main.Voice(c.call.server, "", false, false); err != nil {
-		c.log().Debug().Err(err).Msg("The bot's voice channel leave could not be sent to Discord")
+		c.log().Debug().Err(err).Msg("Failed to send voice channel leave to Discord")
 		c.mu.Lock()
 		c.leaving = false
 		c.mu.Unlock()
 	}
 }
 
-// Moves to another channel of the server, the join back where it was when the move takes too long
+// move switches to another voice channel in the guild, restoring the previous stage if the move times out.
 func (c *conn) move(ctx context.Context, channel string, timeout time.Duration) {
 	if channel == "" {
 		c.disconnect(ctx, true, true, true)
@@ -843,23 +831,22 @@ func (c *conn) move(ctx context.Context, channel string, timeout time.Duration) 
 		}
 		c.mu.Unlock()
 	}
-	// The move counts as asked for before Discord is told, as its answer may come before the telling returns
+	// Set stage to asked before calling Voice() because Discord may emit events before it returns.
 	c.set(asked)
 	if err := c.call.main.Voice(c.call.server, channel, mute, deaf); err != nil {
-		c.log().Warn().Err(err).Msg("The bot's voice channel move could not be sent to Discord")
+		c.log().Warn().Err(err).Msg("Failed to send voice channel move to Discord")
 		back()
 		return
 	}
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := c.waitFor(bounded, joined); err != nil {
-		c.log().Warn().Str("channel", channel).Msg("The bot could not move to another voice channel in time")
+		c.log().Warn().Str("channel", channel).Msg("Timed out moving to voice channel")
 		back()
 	}
 }
 
-// Reads the voice gateway for as long as the call stands. A gateway that closes is taken up again, joined again or left, by the code it
-// closed with
+// read loops on the voice gateway, handling server migrations, session resumes, and reconnects until the call ends.
 func (c *conn) read(ctx context.Context, reconnect bool) {
 	wait := &backoff{last: time.Now()}
 	for {
@@ -873,20 +860,20 @@ func (c *conn) read(ctx context.Context, reconnect bool) {
 		}
 		shut, isShut := errors.AsType[*closed](err)
 		if !isShut && !errors.Is(err, errQuiet) {
-			c.log().Warn().Err(err).Msg("The voice gateway could not be read, so the call is left")
+			c.log().Warn().Err(err).Msg("Voice gateway read error, leaving call")
 			c.disconnect(ctx, true, true, false)
 			return
 		}
 		if isShut {
 			switch shut.code {
 			case 1000:
-				// Closed in the usual way: by the bot as it left, which has nothing more to do here, or by Discord, which ends the call
+				// Normal close: either initiated by the bot on leave or closed by Discord to end the call.
 				if c.at() != apart {
 					c.disconnect(ctx, true, true, false)
 				}
 				return
 			case 4014, 4022:
-				// The bot was taken out of the channel, or the call moves to another voice server
+				// Bot was kicked/disconnected or moved to another voice server.
 				c.mu.Lock()
 				gone := c.gone
 				c.mu.Unlock()
@@ -896,7 +883,7 @@ func (c *conn) read(ctx context.Context, reconnect bool) {
 				}
 				again, err := c.rejoin(ctx)
 				if err != nil {
-					c.log().Warn().Err(err).Msg("The call could not move to another voice server, so it is left")
+					c.log().Warn().Err(err).Msg("Failed to migrate to new voice server, leaving call")
 					c.disconnect(ctx, true, true, false)
 					return
 				}
@@ -908,13 +895,13 @@ func (c *conn) read(ctx context.Context, reconnect bool) {
 				}
 				continue
 			case 4021:
-				c.log().Warn().Msg("Discord says the bot joins voice channels too often, so the call is left")
+				c.log().Warn().Msg("Discord voice connection rate-limited, leaving call")
 				if c.at() != apart {
 					c.disconnect(ctx, true, true, false)
 				}
 				return
 			case 4015:
-				// The voice server fell and came back, so the session is taken up where it was, and joined again when that fails
+				// Voice server restarted, so try resuming the session and fall back to full reconnect on failure.
 				if c.resume(ctx) == nil {
 					continue
 				}
@@ -927,10 +914,10 @@ func (c *conn) read(ctx context.Context, reconnect bool) {
 			c.disconnect(ctx, true, true, false)
 			return
 		}
-		// The call is joined again, after a wait that grows for as long as Discord does not answer in time
+		// Reconnect with exponential backoff until the handshake succeeds or a non-timeout error occurs.
 		for {
 			pause := wait.delay()
-			c.log().Warn().Dur("in", pause.Round(time.Millisecond)).Err(err).Msg("The voice gateway fell, and the call is joined again")
+			c.log().Warn().Dur("in", pause.Round(time.Millisecond)).Err(err).Msg("Voice gateway disconnected; reconnecting")
 			select {
 			case <-time.After(pause):
 			case <-ctx.Done():
@@ -945,7 +932,7 @@ func (c *conn) read(ctx context.Context, reconnect bool) {
 				return
 			}
 			if !errors.Is(err, context.DeadlineExceeded) {
-				c.log().Warn().Err(err).Msg("The call could not be joined again, so it is left")
+				c.log().Warn().Err(err).Msg("Failed to reconnect voice call; leaving")
 				c.disconnect(ctx, true, true, false)
 				return
 			}
@@ -953,7 +940,7 @@ func (c *conn) read(ctx context.Context, reconnect bool) {
 	}
 }
 
-// Waits for the voice server the call moves to and shakes hands with it, the gateway of the one before closed either way
+// rejoin waits for a voice server migration and completes the handshake with the new gateway, closing the old one.
 func (c *conn) rejoin(ctx context.Context) (bool, error) {
 	bounded, cancel := context.WithTimeout(ctx, c.patience())
 	err := c.waitFor(bounded, gotServer, gotBoth, apart)

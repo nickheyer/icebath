@@ -2,12 +2,12 @@
 
 package proc
 
-// The CUDA driver, which this system has none of icebath can load: nothing
+// cudaDriver is unsupported on this platform.
 func cudaDriver() (string, bool) {
 	return "", false
 }
 
-// Whether the first NVIDIA processor works in the computer's memory, which no CUDA driver here says
+// cudaIntegrated is unsupported on this platform.
 func cudaIntegrated() (bool, bool) {
 	return false, false
 }

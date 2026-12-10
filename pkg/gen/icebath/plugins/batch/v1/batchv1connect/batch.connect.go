@@ -94,19 +94,19 @@ var (
 
 // BatchServiceClient is a client for the icebath.plugins.batch.v1.BatchService service.
 type BatchServiceClient interface {
-	// Batches of the profile, newest first, the toolset distributions a batch samples from, and what a new batch takes when it names nothing
+	// Lists profile batches (newest first), available toolset distributions, and default batch options.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One batch: how it stands, its statistics and the end of its log
+	// Returns a batch's status, aggregated statistics, and trailing log lines.
 	Get(context.Context, *v1.NameRequest) (*v1.GetResponse, error)
-	// Rows of a batch as they came out, those of one state when given
+	// Returns batch rows, optionally filtered by state.
 	Rows(context.Context, *v1.RowsRequest) (*v1.RowsResponse, error)
-	// Starts a batch over a dataset, each row a run of the agent
+	// Starts a new batch job running the agent on each dataset row.
 	Start(context.Context, *v1.StartRequest) (*v1.BatchResponse, error)
-	// Stops a batch going on, the rows it finished kept
+	// Stops an active batch while preserving completed rows.
 	Stop(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
-	// Goes on with a batch that stopped or failed, the rows it finished not run again and those that failed tried again
+	// Resumes a stopped or failed batch, skipping completed rows and retrying failed rows.
 	Continue(context.Context, *v1.NameRequest) (*v1.BatchResponse, error)
-	// Removes a batch, its files and the sessions of its rows
+	// Deletes a batch, its output files, and its row sessions.
 	Remove(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
 }
 
@@ -118,19 +118,19 @@ func NewBatchServiceClient(client *connect.Client) BatchServiceClient {
 
 // BatchServiceHandler is an implementation of the icebath.plugins.batch.v1.BatchService service.
 type BatchServiceHandler interface {
-	// Batches of the profile, newest first, the toolset distributions a batch samples from, and what a new batch takes when it names nothing
+	// Lists profile batches (newest first), available toolset distributions, and default batch options.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One batch: how it stands, its statistics and the end of its log
+	// Returns a batch's status, aggregated statistics, and trailing log lines.
 	Get(context.Context, *v1.NameRequest) (*v1.GetResponse, error)
-	// Rows of a batch as they came out, those of one state when given
+	// Returns batch rows, optionally filtered by state.
 	Rows(context.Context, *v1.RowsRequest) (*v1.RowsResponse, error)
-	// Starts a batch over a dataset, each row a run of the agent
+	// Starts a new batch job running the agent on each dataset row.
 	Start(context.Context, *v1.StartRequest) (*v1.BatchResponse, error)
-	// Stops a batch going on, the rows it finished kept
+	// Stops an active batch while preserving completed rows.
 	Stop(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
-	// Goes on with a batch that stopped or failed, the rows it finished not run again and those that failed tried again
+	// Resumes a stopped or failed batch, skipping completed rows and retrying failed rows.
 	Continue(context.Context, *v1.NameRequest) (*v1.BatchResponse, error)
-	// Removes a batch, its files and the sessions of its rows
+	// Deletes a batch, its output files, and its row sessions.
 	Remove(context.Context, *v1.NameRequest) (*v1.ChangeResponse, error)
 }
 

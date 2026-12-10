@@ -9,27 +9,22 @@ import (
 	"unicode/utf8"
 )
 
-// definition is what a snapshot's Python tokenizer module states about a tiktoken rank file.
+// definition stores configuration extracted from a snapshot's Python tokenizer module for a tiktoken rank file.
 type definition struct {
-	// pattern is the split pattern the module's pat_str gives.
+	// pattern is the split regex from pat_str.
 	pattern string
-	// reserved is the number of special ids the module's num_reserved_special_tokens reserves after the ranks. It is 0 when the module
-	// reserves none.
+	// reserved is the count of reserved special IDs after the rank vocabulary (num_reserved_special_tokens), or 0 if unset.
 	reserved int
-	// chunk is the number of characters the module's TIKTOKEN_MAX_ENCODE_CHARS lets one encode call take. It is 0 when the module does not
-	// set a bound.
+	// chunk is the maximum characters per encode call (TIKTOKEN_MAX_ENCODE_CHARS), or 0 if unbounded.
 	chunk int
-	// run is the module's MAX_NO_WHITESPACES_CHARS: the run length bound for whitespace, or for other characters, in one encode call. It is
-	// 0 when the module does not set a bound.
+	// run is the maximum whitespace/non-whitespace run length per encode call (MAX_NO_WHITESPACES_CHARS), or 0 if unbounded.
 	run int
 }
 
-// definition reads what the Python tokenizer module that the settings' auto_map names states about the rank file. The module is read as
-// text and never run.
+// definition parses the Python tokenizer module referenced by auto_map as plain text without executing it.
 func (cfg *settings) definition(src Source, name string) (definition, error) {
 	if cfg.module == "" {
-		return definition{}, fmt.Errorf("tokenizers: %s does not state its split pattern, and the snapshot's tokenizer_config.json does not "+
-			"point to a Python tokenizer module that states one", name)
+		return definition{}, fmt.Errorf("tokenizers: %s does not define a split pattern and tokenizer_config.json does not reference a Python tokenizer module", name)
 	}
 	data, err := src.Read(cfg.module)
 	if err != nil {
@@ -66,14 +61,13 @@ func (cfg *settings) definition(src Source, name string) (definition, error) {
 	return def, nil
 }
 
-// pythonAssignment returns the pattern for a line that assigns a name, with an annotation or without one.
+// pythonAssignment matches a Python variable assignment line, with or without a type annotation.
 func pythonAssignment(name string) *regexp.Regexp {
 	return regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(name) + `[ \t]*(?::[^=\n]*)?=[ \t]*`)
 }
 
-// pythonAssigned returns the source of every expression that a line of the code assigns to a name, in the code's order: each up to the
-// end of the line that closes every bracket the expression opens. A call's keyword argument matches as well, so a caller takes the first
-// expression that reads as the value it wants.
+// pythonAssigned returns all RHS expressions assigned to name in code order, stopping each expression at its closing bracket line.
+// Keyword arguments also match, so callers take the first expression that parses as the expected type.
 func pythonAssigned(code, name string) []string {
 	var out []string
 	for _, at := range pythonAssignment(name).FindAllStringIndex(code, -1) {
@@ -87,7 +81,7 @@ func pythonAssigned(code, name string) []string {
 	return out
 }
 
-// pythonExpression returns the start of the code up to the end of the line that closes every bracket opened before it.
+// pythonExpression scans from the start of rest through the newline that closes all open brackets.
 func pythonExpression(rest string) (string, bool) {
 	depth := 0
 	for i := 0; i < len(rest); {
@@ -121,7 +115,7 @@ func pythonExpression(rest string) (string, bool) {
 	return rest, true
 }
 
-// pythonPrefixed reports whether the text starts with a string literal's prefix letters and quote.
+// pythonPrefixed reports whether s begins with Python string literal prefix letters followed by a quote.
 func pythonPrefixed(s string) bool {
 	for i := 0; i < len(s) && i < 3; i++ {
 		switch s[i] {
@@ -135,8 +129,8 @@ func pythonPrefixed(s string) bool {
 	return false
 }
 
-// pythonLiteral reads the string literal at the start of the text and returns its value and the bytes it spans. Raw, byte and unicode
-// prefixes are read, and a formatted string is refused, since its value depends on running the code.
+// pythonLiteral parses a Python string literal at the start of s and returns its decoded value and byte length.
+// It supports raw, byte, and unicode prefixes and rejects f-strings.
 func pythonLiteral(s string) (string, int, error) {
 	i := 0
 	raw := false
@@ -145,7 +139,7 @@ func pythonLiteral(s string) (string, int, error) {
 		case 'r', 'R':
 			raw = true
 		case 'f', 'F':
-			return "", 0, fmt.Errorf("a formatted string can't be read without running the code")
+			return "", 0, fmt.Errorf("formatted string cannot be evaluated statically")
 		case 'b', 'B', 'u', 'U':
 		default:
 			return "", 0, fmt.Errorf("%q does not start a string", s[:min(len(s), 10)])
@@ -153,7 +147,7 @@ func pythonLiteral(s string) (string, int, error) {
 		i++
 	}
 	if i >= len(s) {
-		return "", 0, fmt.Errorf("the string is not closed")
+		return "", 0, fmt.Errorf("unterminated string literal")
 	}
 	quote := s[i : i+1]
 	if strings.HasPrefix(s[i:], strings.Repeat(quote, 3)) {
@@ -167,7 +161,7 @@ func pythonLiteral(s string) (string, int, error) {
 		}
 		c := s[i]
 		if c == '\n' && len(quote) == 1 {
-			return "", 0, fmt.Errorf("the string is not closed on its line")
+			return "", 0, fmt.Errorf("unterminated single-line string literal")
 		}
 		if c != '\\' || i+1 >= len(s) {
 			out.WriteByte(c)
@@ -186,10 +180,10 @@ func pythonLiteral(s string) (string, int, error) {
 		out.WriteString(value)
 		i += size
 	}
-	return "", 0, fmt.Errorf("the string is not closed")
+	return "", 0, fmt.Errorf("unterminated string literal")
 }
 
-// pythonEscape reads the escape sequence at the start of the text, with Python's rules for a string that is not raw.
+// pythonEscape decodes one backslash escape sequence at the start of a non-raw Python string.
 func pythonEscape(s string) (string, int, error) {
 	simple := map[byte]string{'\\': `\`, '\'': `'`, '"': `"`, 'a': "\a", 'b': "\b", 'f': "\f", 'n': "\n", 'r': "\r", 't': "\t", 'v': "\v",
 		'\n': ""}
@@ -199,11 +193,11 @@ func pythonEscape(s string) (string, int, error) {
 	hex := map[byte]int{'x': 2, 'u': 4, 'U': 8}
 	if digits, ok := hex[s[1]]; ok {
 		if len(s) < 2+digits {
-			return "", 0, fmt.Errorf("the escape %q is cut short", s)
+			return "", 0, fmt.Errorf("truncated escape %q", s)
 		}
 		n, err := strconv.ParseUint(s[2:2+digits], 16, 32)
 		if err != nil || n > utf8.MaxRune {
-			return "", 0, fmt.Errorf("the escape %q is not a character", s[:2+digits])
+			return "", 0, fmt.Errorf("invalid character escape %q", s[:2+digits])
 		}
 		return string(rune(n)), 2 + digits, nil
 	}
@@ -216,14 +210,13 @@ func pythonEscape(s string) (string, int, error) {
 		return string(rune(n)), end, nil
 	}
 	if s[1] == 'N' {
-		return "", 0, fmt.Errorf("a named character escape can't be read")
+		return "", 0, fmt.Errorf("named character escapes are not supported")
 	}
-	// Python keeps an unknown escape with its backslash.
+	// Python preserves unrecognized backslash escapes verbatim.
 	return s[:2], 2, nil
 }
 
-// pythonString returns the value that an expression of string literals gives: literals side by side or joined with +, in brackets or not,
-// and a literal's join method called on a list or tuple of such expressions.
+// pythonString evaluates static string expressions (adjacent/+-joined literals, parenthesized groups, and .join on lists/tuples).
 func pythonString(expr string) (string, error) {
 	p := &pythonParser{src: expr}
 	value, err := p.expression()
@@ -231,18 +224,18 @@ func pythonString(expr string) (string, error) {
 		return "", err
 	}
 	if p.skip(); p.at < len(p.src) {
-		return "", fmt.Errorf("the expression continues with %q, which is not a string", p.src[p.at:min(len(p.src), p.at+20)])
+		return "", fmt.Errorf("unexpected trailing token %q in string expression", p.src[p.at:min(len(p.src), p.at+20)])
 	}
 	return value, nil
 }
 
-// pythonParser reads an expression of string literals.
+// pythonParser parses static Python string expressions.
 type pythonParser struct {
 	src string
 	at  int
 }
 
-// skip moves past whitespace, line continuations and comments.
+// skip advances past whitespace, line continuations, and comments.
 func (p *pythonParser) skip() {
 	for p.at < len(p.src) {
 		switch c := p.src[p.at]; {
@@ -263,7 +256,7 @@ func (p *pythonParser) skip() {
 	}
 }
 
-// eat moves past the text when it comes next.
+// eat consumes text if it appears next after skipping whitespace and comments.
 func (p *pythonParser) eat(text string) bool {
 	p.skip()
 	if strings.HasPrefix(p.src[p.at:], text) {
@@ -273,7 +266,7 @@ func (p *pythonParser) eat(text string) bool {
 	return false
 }
 
-// expression reads terms joined with +.
+// expression parses terms joined by '+'.
 func (p *pythonParser) expression() (string, error) {
 	value, err := p.term()
 	if err != nil {
@@ -289,7 +282,7 @@ func (p *pythonParser) expression() (string, error) {
 	return value, nil
 }
 
-// term reads literals side by side or an expression in brackets, then any join call on it.
+// term parses adjacent literals or a parenthesized expression, followed by any .join calls.
 func (p *pythonParser) term() (string, error) {
 	p.skip()
 	var value string
@@ -300,7 +293,7 @@ func (p *pythonParser) term() (string, error) {
 			return "", err
 		}
 		if !p.eat(")") {
-			return "", fmt.Errorf("a bracket is not closed")
+			return "", fmt.Errorf("unclosed '(' in string expression")
 		}
 		value = inner
 	default:
@@ -319,12 +312,12 @@ func (p *pythonParser) term() (string, error) {
 			read = true
 		}
 		if !read {
-			return "", fmt.Errorf("%q is not a string", p.src[p.at:min(len(p.src), p.at+20)])
+			return "", fmt.Errorf("expected string literal at %q", p.src[p.at:min(len(p.src), p.at+20)])
 		}
 	}
 	for p.eat(".join") {
 		if !p.eat("(") {
-			return "", fmt.Errorf("join is not called")
+			return "", fmt.Errorf("expected '(' after .join")
 		}
 		var closing string
 		switch {
@@ -333,7 +326,7 @@ func (p *pythonParser) term() (string, error) {
 		case p.eat("("):
 			closing = ")"
 		default:
-			return "", fmt.Errorf("join is not called on a list of strings")
+			return "", fmt.Errorf("expected '[' or '(' argument to .join")
 		}
 		var items []string
 		for !p.eat(closing) {
@@ -344,13 +337,13 @@ func (p *pythonParser) term() (string, error) {
 			items = append(items, item)
 			if !p.eat(",") {
 				if !p.eat(closing) {
-					return "", fmt.Errorf("the list of strings is not closed")
+					return "", fmt.Errorf("unclosed string list in .join")
 				}
 				break
 			}
 		}
 		if !p.eat(")") {
-			return "", fmt.Errorf("the join call is not closed")
+			return "", fmt.Errorf("unclosed .join() call")
 		}
 		value = strings.Join(items, value)
 	}

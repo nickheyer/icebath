@@ -23,15 +23,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
-// Calls that are on no end to end encryption, as the stand-in voice server has them
+// unkeyed disables E2EE for voice gateway tests against the mock server.
 type unkeyed struct{}
 
 func (unkeyed) Version() int { return 0 }
 
 func (unkeyed) Open(int, string, string) (voice.Session, error) { return nil, io.EOF }
 
-// Discord as the bot's own gateway and its web requests: what the bot is told of voice comes back as Discord's events, and what it
-// posts is kept
+// discord simulates Discord gateway voice events and HTTP message requests for voice tests.
 type discord struct {
 	bot    *bot
 	server *voicetest.Server
@@ -40,7 +39,7 @@ type discord struct {
 }
 
 func (d *discord) Voice(server, channel string, mute, deaf bool) error {
-	// Discord may answer before the telling returns
+	// Discord may deliver voice events before ChannelVoiceJoinManual returns.
 	d.bot.voiceState(&discordgo.VoiceStateUpdate{VoiceState: &discordgo.VoiceState{GuildID: server, ChannelID: channel, UserID: "1",
 		SessionID: "session-1"}})
 	if channel != "" {
@@ -58,7 +57,7 @@ func (d *discord) RoundTrip(request *http.Request) (*http.Response, error) {
 		Body: io.NopCloser(strings.NewReader(`{"id":"m100","channel_id":"c"}`)), Request: request}, nil
 }
 
-// Waits until the bot posted something that holds the words
+// wrote waits until a recorded HTTP request contains text.
 func (d *discord) wrote(t *testing.T, words string) {
 	t.Helper()
 	for deadline := time.Now().Add(voicetest.Patience); ; time.Sleep(10 * time.Millisecond) {
@@ -69,12 +68,12 @@ func (d *discord) wrote(t *testing.T, words string) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the bot never wrote %q, only %s", words, posted)
+			t.Fatalf("bot never posted %q; got: %s", words, posted)
 		}
 	}
 }
 
-// A bot in a server with a voice channel Ada sits in, a stand-in voice server behind it
+// voiced sets up a test bot connected to a mock voice server with user Ada in voice channel Lounge.
 func voiced(t *testing.T, values map[string]any) (*bot, *gatewaytest.Heard, *discord, *voicetest.Server) {
 	t.Helper()
 	settings := map[string]any{discordconfig.VoiceLead: time.Duration(0)}
@@ -111,7 +110,7 @@ func voiced(t *testing.T, values map[string]any) (*bot, *gatewaytest.Heard, *dis
 	return b, heard, fake, server
 }
 
-// Lets everyone in the server talk in its voice channels
+// permit grants Connect and Speak permissions in the test guild.
 func permit(t *testing.T, b *bot) {
 	t.Helper()
 	if err := b.session.State.RoleAdd("g", &discordgo.Role{ID: "g", Permissions: discordgo.PermissionVoiceConnect | discordgo.PermissionVoiceSpeak}); err != nil {
@@ -119,7 +118,7 @@ func permit(t *testing.T, b *bot) {
 	}
 }
 
-// One frame of sound at the rate, every sample the same
+// flat returns one 20 ms frame of constant PCM sample values at rate.
 func flat(sample int16, rate int) []byte {
 	out := make([]byte, 0, rate/50*2)
 	for range rate / 50 {
@@ -137,23 +136,23 @@ func TestVoiceChannels(t *testing.T) {
 	var _ gateway.Caller = b
 	var _ gateway.Talker = b
 	var _ gateway.Worker = b
-	// A join needs a server, the user in one of its voice channels, and the bot let into that channel
+	// Join requires a guild chat, a user in a voice channel, and Connect/Speak permissions.
 	for person, where := range map[string]gateway.Chat{"7": {ID: "d", Kind: gateway.Direct}, "9": chat} {
 		if _, err := b.Join(ctx, where, gateway.Person{ID: person}); err == nil || !strings.Contains(err.Error(), "/voice join") {
-			t.Fatalf("%s joined from %+v: %v", person, where, err)
+			t.Fatalf("Join(%s, %+v) should fail: %v", person, where, err)
 		}
 	}
 	if _, err := b.Join(ctx, chat, ada); err == nil || !strings.Contains(err.Error(), "Connect and Speak") || !strings.Contains(err.Error(), "Lounge") {
-		t.Fatalf("a bot that may not talk joined: %v", err)
+		t.Fatalf("Join without permissions should fail: %v", err)
 	}
 	if _, in := b.Room(chat); in {
-		t.Fatal("a bot that joined nothing is in a room")
+		t.Fatal("Room should be false before joining")
 	}
 	if _, talks := b.Talk(ctx, chat); talks {
-		t.Fatal("a bot that joined nothing talks")
+		t.Fatal("Talk should be false before joining")
 	}
 	permit(t, b)
-	// A recording left from before icebath stopped is let go once the first room is joined
+	// Stale recordings from a prior process are cleaned up on the first join.
 	stale := filepath.Join(b.link.Folder(), "heard", "said-old.wav")
 	if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
 		t.Fatal(err)
@@ -169,21 +168,21 @@ func TestVoiceChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatalf("a recording nobody will hand on was kept: %v", err)
+		t.Fatalf("stale recording was not removed: %v", err)
 	}
 	if room.Name != "Lounge" || len(room.People) != 1 || room.People[0].Name != "Countess" || room.Chat.ID != "c" {
-		t.Fatalf("joined %+v", room)
+		t.Fatalf("unexpected room: %+v", room)
 	}
 	if said := server.Opened(0); said["server_id"] != "g" || said["user_id"] != "1" || said["token"] != "token-1" {
-		t.Fatalf("the bot said of itself %v", said)
+		t.Fatalf("unexpected identify payload: %v", said)
 	}
 	if again, in := b.Room(gateway.Chat{ID: "t", Scope: "g"}); !in || again.Name != "Lounge" {
-		t.Fatalf("the room of the server is %+v, %v", again, in)
+		t.Fatalf("unexpected room for server: %+v, %v", again, in)
 	}
 	if _, in := b.Room(gateway.Chat{ID: "x", Scope: "other"}); in {
-		t.Fatal("the bot is in a room of a server it never joined")
+		t.Fatal("Room returned true for an unjoined guild")
 	}
-	// What a user says there arrives as a recording of theirs in the chat, marked as spoken to the bot
+	// User speech arrives as a voice message with the speaker's roles and 16 kHz mono WAV audio.
 	frames := make([][]byte, 30)
 	for i := range frames {
 		frames[i] = voicetest.Packed(4000)
@@ -192,21 +191,21 @@ func TestVoiceChannels(t *testing.T) {
 	spoken := heard.Next(t)
 	if !spoken.Spoken || !spoken.Mentioned || spoken.Cut || spoken.Chat.ID != "c" || spoken.From.ID != "7" || spoken.From.Name != "Countess" ||
 		len(spoken.From.Roles) != 1 || len(spoken.Files) != 1 || spoken.Files[0].Kind != gateway.Voice {
-		t.Fatalf("what was said arrived as %+v", spoken)
+		t.Fatalf("unexpected spoken message: %+v", spoken)
 	}
 	wave, err := speech.ReadWave(spoken.Files[0].Path)
 	if err != nil || wave.Rate != 16000 || wave.Channels != 1 || wave.Width != 2 || len(wave.Frames) != 30*320*2 ||
 		int16(binary.LittleEndian.Uint16(wave.Frames[len(wave.Frames)/2:])) != 4000 || spoken.Files[0].Seconds != 0.6 {
-		t.Fatalf("the recording is %+v of %v seconds, %v", wave, spoken.Files[0].Seconds, err)
+		t.Fatalf("unexpected recording: %+v (%v seconds), err=%v", wave, spoken.Files[0].Seconds, err)
 	}
 	os.Remove(spoken.Files[0].Path)
-	// A reply is played in the room as it is made: samples as they come, and a file once it is whole
+	// Replies play in the bound chat: streaming PCM immediately and WAV files once decoded.
 	if _, talks := b.Talk(ctx, gateway.Chat{ID: "elsewhere", Scope: "g"}); talks {
-		t.Fatal("a chat the room does not answer is read aloud there")
+		t.Fatal("Talk returned true for an unbound chat")
 	}
 	talk, talks := b.Talk(ctx, gateway.Chat{ID: "c", Thread: "t", Scope: "g"})
 	if !talks {
-		t.Fatal("the chat of the room is not read aloud there")
+		t.Fatal("Talk returned false for the bound chat")
 	}
 	if err := talk.Clip("pcm", 24000); err != nil {
 		t.Fatal(err)
@@ -218,18 +217,18 @@ func TestVoiceChannels(t *testing.T) {
 	played := server.Played(7)
 	for i, want := range [][]byte{voicetest.Packed(1000), voicetest.Packed(2000), {0xf8, 0xff, 0xfe}} {
 		if !bytes.Equal(played[i][12:], want) {
-			t.Fatalf("packet %d of the reply carried %v, not %v", i, played[i][12:], want)
+			t.Fatalf("packet %d = %v, want %v", i, played[i][12:], want)
 		}
 	}
-	// A reply that is cut is not played at all
+	// Interrupted replies discard buffered audio without playing.
 	cut, _ := b.Talk(ctx, chat)
 	cut.Clip("wav", 0)
 	cut.Write(speech.WAV(flat(3000, 16000), 16000, 1, 2))
 	cut.Close(true)
 	if !server.Quiet(300 * time.Millisecond) {
-		t.Fatal("a reply that was cut plays")
+		t.Fatal("cut reply played audio")
 	}
-	// A voice that makes speech faster than it is said waits once the room holds enough ahead, and a cut ends the wait
+	// Fast synthesis blocks once buffered audio exceeds talkAhead and unblocks immediately on cut.
 	long, _ := b.Talk(ctx, chat)
 	long.Clip("pcm", 48000)
 	written := make(chan struct{})
@@ -239,23 +238,23 @@ func TestVoiceChannels(t *testing.T) {
 	}()
 	select {
 	case <-written:
-		t.Fatal("speech far ahead of what plays was not waited with")
+		t.Fatal("Write did not block past talkAhead")
 	case <-time.After(300 * time.Millisecond):
 	}
 	long.Close(true)
 	select {
 	case <-written:
 	case <-time.After(voicetest.Patience):
-		t.Fatal("a cut left a write waiting")
+		t.Fatal("Close(true) did not unblock Write")
 	}
 	long.Write(flat(9, 48000))
 	long.Clip("wav", 0)
 	for deadline := time.Now().Add(voicetest.Patience); !server.Quiet(300 * time.Millisecond); {
 		if time.Now().After(deadline) {
-			t.Fatal("a reply that was cut plays on")
+			t.Fatal("cut reply kept playing")
 		}
 	}
-	// While the bot works on a reply the background plays, a short word is said once the work takes long, and both end with the work
+	// Ambient bed plays while working, an acknowledgment phrase plays on WorkLong, and both stop on WorkEnded.
 	b.mu.Lock()
 	b.acks = map[string][]byte{"\x00Hold on.": bytes.Repeat(flat(8000, 96000), 3)}
 	b.mu.Unlock()
@@ -268,84 +267,83 @@ func TestVoiceChannels(t *testing.T) {
 		acknowledged = len(sample) == 3 && int16(binary.LittleEndian.Uint16(sample[1:])) > 4000
 	}
 	if !acknowledged {
-		t.Fatal("the bot never said that it works")
+		t.Fatal("acknowledgment phrase was not played")
 	}
 	b.Working(ctx, chat, gateway.WorkEnded)
 	for deadline := time.Now().Add(voicetest.Patience); !server.Quiet(300 * time.Millisecond); {
 		if time.Now().After(deadline) {
-			t.Fatal("the background plays on after the work ended")
+			t.Fatal("ambient bed kept playing after WorkEnded")
 		}
 	}
-	// Leaving hands on what was said and not handed on yet, and the bot is in no room after it. The bot hears again a moment after it
-	// spoke, which is waited for
+	// Leave flushes buffered utterances and clears the active room. Wait past the echo-suppression window first.
 	time.Sleep(time.Second)
 	server.Say(42, "", frames...)
 	time.Sleep(300 * time.Millisecond)
 	if left, err := b.Leave(ctx, gateway.Chat{ID: "t", Scope: "g"}); !left || err != nil {
-		t.Fatalf("left %v, %v", left, err)
+		t.Fatalf("Leave = %v, %v", left, err)
 	}
 	if last := heard.Next(t); !last.Spoken || last.From.ID != "7" {
-		t.Fatalf("what was said last arrived as %+v", last)
+		t.Fatalf("unexpected flushed utterance: %+v", last)
 	} else {
 		os.Remove(last.Files[0].Path)
 	}
 	if _, in := b.Room(chat); in {
-		t.Fatal("a bot that left is in a room")
+		t.Fatal("Room still returned true after Leave")
 	}
 	if left, _ := b.Leave(ctx, chat); left {
-		t.Fatal("a bot in no room left one")
+		t.Fatal("Leave returned true when not in a room")
 	}
 	fake.mu.Lock()
 	posted := len(fake.posted)
 	fake.mu.Unlock()
 	if posted != 0 {
-		t.Fatalf("a bot that was asked to leave wrote %v", fake.posted)
+		t.Fatalf("Leave unexpectedly posted notices: %v", fake.posted)
 	}
-	// A bot taken out of its channel tells the chat, which goes back to text
+	// Unexpected disconnection notifies the chat that replies return to text only.
 	if _, err := b.Join(ctx, chat, ada); err != nil {
 		t.Fatal(err)
 	}
 	b.voiceState(&discordgo.VoiceStateUpdate{VoiceState: &discordgo.VoiceState{GuildID: "g", UserID: "1"}})
-	fake.wrote(t, "out of the voice channel")
+	fake.wrote(t, "left the voice channel")
 	if _, in := b.Room(chat); in {
-		t.Fatal("a bot taken out of its channel is in a room")
+		t.Fatal("Room still returned true after disconnect")
 	}
 }
 
 func TestVoiceChannelsGoQuiet(t *testing.T) {
-	// The shortest stay the setting takes
+	// Minimum idle duration for the test.
 	b, _, fake, _ := voiced(t, map[string]any{discordconfig.VoiceIdle: time.Second})
 	permit(t, b)
 	chat := gateway.Chat{ID: "c", Kind: gateway.Channel, Scope: "g"}
 	if _, err := b.Join(context.Background(), chat, gateway.Person{ID: "7"}); err != nil {
 		t.Fatal(err)
 	}
-	// A room the bot works on a reply for is not quiet, however long the work takes
+	// Active reply generation prevents idle disconnect.
 	b.Working(context.Background(), chat, gateway.WorkBegan)
 	time.Sleep(2200 * time.Millisecond)
 	if _, in := b.Room(chat); !in {
-		t.Fatal("the bot left a room it was working on a reply for")
+		t.Fatal("bot left voice room while working on a reply")
 	}
 	b.Working(context.Background(), chat, gateway.WorkEnded)
-	// Nothing is said for longer than the profile has the bot stay, so it leaves and says so
+	// Once idle past VoiceIdle, the bot leaves and notifies the chat.
 	fake.wrote(t, "of silence")
 	if _, in := b.Room(chat); in {
-		t.Fatal("a bot that left a quiet room is in it")
+		t.Fatal("bot still in room after idle disconnect")
 	}
 }
 
 func TestSoundOfAnyKind(t *testing.T) {
 	b, _ := offline(t, nil)
-	// A recording of two sides becomes one voice at the rate of a call, and what is no recording needs a program this bot has none of
+	// Stereo WAV downmixes to mono 48 kHz. Non-WAV formats fail without ffmpeg.
 	stereo := make([]byte, 0, 8)
 	for _, sample := range []int16{100, 300, 500, 700} {
 		stereo = binary.LittleEndian.AppendUint16(stereo, uint16(sample))
 	}
 	pcm, err := b.decode(context.Background(), speech.WAV(stereo, 48000, 2, 2), "WAV")
 	if err != nil || len(pcm) != 8 || int16(binary.LittleEndian.Uint16(pcm[4:])) != 200 {
-		t.Fatalf("decoded %v, %v", pcm, err)
+		t.Fatalf("decoded %v, err=%v", pcm, err)
 	}
 	if _, err := b.decode(context.Background(), []byte("ID3 not sound"), "mp3"); err == nil {
-		t.Fatal("sound of a kind nothing here reads was decoded")
+		t.Fatal("expected error decoding mp3 without ffmpeg")
 	}
 }

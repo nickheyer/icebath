@@ -13,8 +13,7 @@ type files struct {
 	batches *server.Batches
 }
 
-// The trajectories of the batches of each profile among the files of trajectories it keeps: each batch's combined, and compressed when it
-// was
+// registerTrajectories exposes combined and compressed batch trajectory files for each profile.
 func registerTrajectories(registry *trajectories.Registry, batches *server.Batches) {
 	registry.Register(files{batches: batches})
 }

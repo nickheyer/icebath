@@ -43,7 +43,7 @@ var stepKeys = []keys.Action{
 		Default: []string{"f"}},
 }
 
-// again and finish are the /setup words that are not step IDs: again starts the first run over, and finish ends it.
+// again and finish are the /setup subcommands that are not step IDs.
 const (
 	again  = "again"
 	finish = "finish"
@@ -86,13 +86,13 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 				f.open = app.On(value)
 				return nil
 			},
-			// When the window opens or switches to another profile, the profile first run opens automatically while it is due
+			// Open setup automatically when switching to a profile with pending required steps.
 			profileconfig.Active: func(kit *tui.Kit, _ string) tea.Cmd { return f.due(kit) },
 		},
 	}}
 }
 
-// proof is the result of a step try while the screen was open.
+// proof caches the latest test result for a step while the screen is open.
 type proof struct {
 	worked bool
 	said   string
@@ -114,23 +114,20 @@ type firstRun struct {
 	kit  *tui.Kit
 	hub  *cards.Hub
 	list *cards.List
-	// steps lists the last read steps: the server steps, then here, the steps that this window and its computer add. plan is the plan
-	// made from steps and progress.
+	// steps combines server steps and client-local steps (here), and plan is computed from steps and progress.
 	steps, here []firstrun.Step
 	progress    firstrun.Progress
 	plan        firstrun.Plan
 	loaded      bool
 	err         error
 	shown       []row
-	// away is the step with its page open over the screen. The step is marked as gone through when the user comes back. It is empty
-	// while no step page is open.
+	// away is the step ID for the page currently open over the setup list.
 	away string
-	// proofs maps step IDs to the step try results since the window opened
+	// proofs maps step IDs to verification results recorded while the screen is open.
 	proofs map[string]proof
 }
 
-// fetch reads the profile and computer steps and the progress off the UI loop. It returns every step, the window steps and the
-// progress.
+// fetch loads server setup steps, client-local steps, and saved progress.
 func (f *firstRun) fetch(kit *tui.Kit) ([]firstrun.Step, []firstrun.Step, firstrun.Progress, error) {
 	response, err := f.service.Plan(kit.Env.Ctx, &setupv1.PlanRequest{})
 	if err != nil {
@@ -140,8 +137,7 @@ func (f *firstRun) fetch(kit *tui.Kit) ([]firstrun.Step, []firstrun.Step, firstr
 	return append(stepsOf(response.GetSteps()), here...), here, progressOf(response.GetProgress()), nil
 }
 
-// due opens the first needed step page while the Automatic setup setting is on and the first run is not finished.
-// Every other step waits for /setup.
+// due opens the first required step automatically when automatic setup is enabled and incomplete.
 func (f *firstRun) due(kit *tui.Kit) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		steps, _, progress, err := f.fetch(kit)
@@ -158,9 +154,7 @@ func (f *firstRun) due(kit *tui.Kit) tea.Cmd {
 	})
 }
 
-// alone opens a needed step page on its own over the first window, without the steps list.
-// Esc closes it onto the window.
-// Any other step opens over the steps list.
+// alone opens a single required step editor directly over the main window.
 func (f *firstRun) alone(kit *tui.Kit, step firstrun.Step) tea.Cmd {
 	if step.Setting == "" {
 		return f.show(kit, step.ID)
@@ -174,8 +168,7 @@ func (f *firstRun) alone(kit *tui.Kit, step firstrun.Step) tea.Cmd {
 	return tea.Batch(viewed, configapp.Alone(kit, f.settings, "", step.Setting))
 }
 
-// show opens the screen for the argument: the current step when the argument is empty, a step ID with that step page opened over the
-// screen, a way, again to start the first run over, or finish to end it.
+// show opens /setup with optional step, mode, again, or finish argument.
 func (f *firstRun) show(kit *tui.Kit, argument string) tea.Cmd {
 	f.kit = kit
 	word := strings.ToLower(strings.TrimSpace(argument))
@@ -213,7 +206,7 @@ func (f *firstRun) show(kit *tui.Kit, argument string) tea.Cmd {
 				ids = append(ids, step.ID)
 			}
 		}
-		return f.hub.Fail("There is no step " + word + " here. The steps are " + strs.And(ids) + ".")
+		return f.hub.Fail("Setup step " + word + " does not exist. Available steps: " + strs.And(ids) + ".")
 	}))
 }
 
@@ -226,7 +219,7 @@ func (f *firstRun) find(id string) (firstrun.Step, bool) {
 	return f.steps[at], true
 }
 
-// build shows the steps list on its own hub. The list stays beneath a step page opened over it and comes back when that page closes.
+// build creates the setup steps hub list.
 func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 	if f.hub != nil && kit.WM.ShowsOverlay(f.hub) {
 		return nil
@@ -240,7 +233,7 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 		Shared:  []string{stepsContext},
 		Primary: "setup.open",
 		Columns: []render.Column{{}, {}, {}, {Flex: 1}},
-		// The intro is static and whether setup is complete sits in the frame's trailer, so no row moves when the plan changes
+		// Keep intro static and show completion status in the frame footer.
 		Intro: func() []string {
 			return []string{"Each step opens a settings page. Nothing is sent until you make a choice there."}
 		},
@@ -258,7 +251,7 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 			"setup.finish": func(*cards.List, int) tea.Cmd { return f.end() },
 		},
 		Free: map[string]bool{"setup.next": true, "setup.finish": true},
-		// When the user comes back from a step page, the list marks that step as gone through and puts the cursor on the current step
+		// Mark the visited step completed and refocus the current step when returning.
 		OnFocus: func(*cards.List) tea.Cmd {
 			id := f.away
 			if id == "" {
@@ -281,7 +274,7 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 	return cmd
 }
 
-// read reads the steps and the progress again, then calls then on the UI loop.
+// read reloads setup steps and progress, then invokes then on the UI loop.
 func (f *firstRun) read(then func() tea.Cmd) tea.Cmd {
 	kit := f.kit
 	return tui.Async(func() func() tea.Cmd {
@@ -319,8 +312,7 @@ func (f *firstRun) made() {
 	}
 }
 
-// mark records the user action, then calls then with the updated plan. When the chosen way has no waiting step left after the action,
-// the first run is finished and no longer opens automatically.
+// mark records a user action and invokes then with the updated plan, finishing setup automatically if no required steps remain.
 func (f *firstRun) mark(mark, about string, then func() tea.Cmd) tea.Cmd {
 	ctx := context.WithoutCancel(f.kit.Env.Ctx)
 	return tui.Call(f.hub, func() (*setupv1.PlanResponse, error) {
@@ -340,7 +332,7 @@ func (f *firstRun) mark(mark, about string, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// ended finishes a first run with no waiting step left and tells the user that setup is complete.
+// ended finishes a first run with no remaining required steps and notifies the user that setup is complete.
 func (f *firstRun) ended() tea.Cmd {
 	return tea.Batch(f.mark(setup.MarkFinish, "", nil),
 		f.hub.Done("Setup is complete, and /setup reopens it."))
@@ -354,8 +346,7 @@ func (f *firstRun) current() tea.Cmd {
 	return nil
 }
 
-// wayChosen puts the cursor on the current step after the user picks a way. Blank also opens the blank slate page, and Import opens the
-// step page for importing the setup from another agent.
+// wayChosen focuses the current step after mode selection and opens mode-specific pages for Blank or Import.
 func (f *firstRun) wayChosen(way string) tea.Cmd {
 	var id string
 	switch way {
@@ -416,7 +407,7 @@ func (f *firstRun) markOf(r firstrun.Row) string {
 	return g.Todo
 }
 
-// standing returns the step state in words.
+// standing formats the human-readable state label for a step row.
 func standing(r firstrun.Row) string {
 	said := map[firstrun.State]string{firstrun.Done: "Configured", firstrun.Gone: "Reviewed", firstrun.Skipped: "Skipped",
 		firstrun.Due: "To do"}[r.State]
@@ -435,7 +426,7 @@ func standing(r firstrun.Row) string {
 	return said
 }
 
-// detail returns the lines about the selected row: what the step is for, what was found, and what a try found.
+// detail returns description, findings, and verification lines for the selected row.
 func (f *firstRun) detail(i int) []string {
 	if i < 0 || i >= len(f.shown) {
 		return nil
@@ -454,7 +445,7 @@ func (f *firstRun) detail(i int) []string {
 	return lines
 }
 
-// facts returns the selected step's labeled values: what this computer has that the step can use.
+// facts returns detected local values usable by the selected step.
 func (f *firstRun) facts(i int) []render.Fact {
 	if i < 0 || i >= len(f.shown) || f.shown[i].way {
 		return nil
@@ -499,7 +490,7 @@ func (f *firstRun) use(_ *cards.List, i int) tea.Cmd {
 	return f.openStep(f.shown[i].step.Step)
 }
 
-// Picks the way through the first run, which decides the steps it shows
+// pickWay opens the setup mode picker.
 func (f *firstRun) pickWay() tea.Cmd {
 	var choices []tui.Choice
 	for _, way := range firstrun.Ways {
@@ -511,8 +502,7 @@ func (f *firstRun) pickWay() tea.Cmd {
 		})
 }
 
-// openStep makes the step current and opens its page over the screen: the step setting control, the step area in the settings menu,
-// the step screen through its slash line, or the blank slate, which this screen shows.
+// openStep marks the step viewed and opens its setting, settings area, slash page, or blank-slate page.
 func (f *firstRun) openStep(step firstrun.Step) tea.Cmd {
 	view := f.mark(setup.MarkView, step.ID, nil)
 	if step.ID == setup.Blanked {
@@ -527,7 +517,7 @@ func (f *firstRun) openStep(step firstrun.Step) tea.Cmd {
 	case step.Slash != "":
 		cmd, ok := f.kit.Slash(step.Slash)
 		if !ok {
-			return tea.Batch(view, f.hub.Fail(step.Title+" has no page in this window. Type "+step.Slash+" in a window with that page."))
+			return tea.Batch(view, f.hub.Fail(step.Title+" has no page in this window. Run "+step.Slash+" in a window that supports it."))
 		}
 		page = cmd
 	default:
@@ -537,12 +527,12 @@ func (f *firstRun) openStep(step firstrun.Step) tea.Cmd {
 	return tea.Batch(view, page)
 }
 
-// back returns focus to the current step after the user leaves a step page, without sending any other request.
+// back refocuses the current step when returning from a step page.
 func (f *firstRun) back(_ string) tea.Cmd {
 	return f.current()
 }
 
-// skip skips the selected step when it is due, or restores a skipped step, then updates the view.
+// skip toggles skipping a pending step and refreshes the view.
 func (f *firstRun) skip(_ *cards.List, i int) tea.Cmd {
 	if i < 0 || i >= len(f.shown) || f.shown[i].way {
 		return nil
@@ -557,36 +547,35 @@ func (f *firstRun) skip(_ *cards.List, i int) tea.Cmd {
 	return f.mark(setup.MarkSkip, r.Step.ID, f.current)
 }
 
-// tryRow tries the selected step when the step can prove itself.
+// tryRow tests the selected step if it supports verification.
 func (f *firstRun) tryRow(_ *cards.List, i int) tea.Cmd {
 	if i < 0 || i >= len(f.shown) || f.shown[i].way {
 		return nil
 	}
 	step := f.shown[i].step.Step
 	if !step.Proves {
-		return f.hub.Fail(step.Title + " has nothing to try.")
+		return f.hub.Fail(step.Title + " has no test to run.")
 	}
 	return f.try(step)
 }
 
-// try runs the step check, for example a one-word request to the model, and reports the result. A step counts as working only after
-// its try worked.
+// try runs the step's verification check and displays the result.
 func (f *firstRun) try(step firstrun.Step) tea.Cmd {
-	f.hub.Busy("Trying " + strs.Lower(step.Title) + "...")
+	f.hub.Busy("Testing " + strs.Lower(step.Title) + "...")
 	ctx := context.WithoutCancel(f.kit.Env.Ctx)
 	return tui.Call(f.hub, func() (*setupv1.ProveResponse, error) {
 		return f.service.Prove(ctx, &setupv1.ProveRequest{Step: step.ID})
 	}, func(response *setupv1.ProveResponse) tea.Cmd {
 		f.proofs[step.ID] = proof{worked: response.GetWorked(), said: response.GetSaid()}
-		said := f.hub.Done(step.Title + " works. " + response.GetSaid())
+		said := f.hub.Done(step.Title + " succeeded. " + response.GetSaid())
 		if !response.GetWorked() {
-			said = f.hub.Fail(step.Title + " does not work yet. " + response.GetSaid())
+			said = f.hub.Fail(step.Title + " failed. " + response.GetSaid())
 		}
 		return tea.Batch(said, f.read(f.current))
 	})
 }
 
-// next puts the cursor on the next waiting step after the selected step.
+// next selects the next incomplete step after the cursor.
 func (f *firstRun) next() tea.Cmd {
 	from := ""
 	if i := f.list.Index(); i >= 0 && i < len(f.shown) && !f.shown[i].way {
@@ -602,7 +591,7 @@ func (f *firstRun) next() tea.Cmd {
 	return nil
 }
 
-// Ends the first run and closes the screen, saying how to come back
+// end completes setup and dismisses the screen.
 func (f *firstRun) end() tea.Cmd {
 	return f.mark(setup.MarkFinish, "", func() tea.Cmd {
 		return tea.Batch(f.kit.WM.DismissCard(f.hub),
@@ -610,7 +599,7 @@ func (f *firstRun) end() tea.Cmd {
 	})
 }
 
-// The blank slate: what it turns off, shown before anything is written, and the row that turns it all off
+// blank opens the blank-slate page listing optional features that can be disabled.
 func (f *firstRun) blank() tea.Cmd {
 	t := f.kit.Env.Theme
 	var blanks []*setupv1.Blanked

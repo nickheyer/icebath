@@ -14,17 +14,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// settings returns an OpenRouter provider's settings beside its base URL and models.
+// settings returns OpenRouter-specific provider configuration settings.
 func settings() []config.Setting {
 	return []config.Setting{
-		{Key: openrouterconfig.ResponseCache, Title: "Reuse answers", About: "Let OpenRouter reuse an identical earlier request's answer.", Default: true},
-		{Key: openrouterconfig.ResponseCacheTTL, Title: "Cache duration", About: "How long OpenRouter keeps an answer it may reuse.", Default: 300,
+		{Key: openrouterconfig.ResponseCache, Title: "Reuse answers", About: "Allow OpenRouter to return cached responses for identical requests.", Default: true},
+		{Key: openrouterconfig.ResponseCacheTTL, Title: "Cache duration", About: "How long OpenRouter caches reusable responses.", Default: 300,
 			Counts: "seconds", Least: config.Num(1), Most: config.Num(86400), Advanced: true},
-		{Key: openrouterconfig.Routing, Title: "Routing", About: "Rules for which providers behind OpenRouter may serve requests.",
-			Help:    "Rules are only, ignore and order with lists of providers, sort, require_parameters, data_collection, and models with rules for one model.",
+		{Key: openrouterconfig.Routing, Title: "Routing", About: "Rules controlling which upstream providers OpenRouter may use.",
+			Help:    "Supports only, ignore, order, sort, require_parameters, data_collection, and per-model overrides under models.",
 			Default: map[string]any{}, Advanced: true, Entry: &config.Entry{Noun: "rule", Name: "Rule name"}},
-		{Key: openrouterconfig.MinCodingScore, Title: "Least coding score", About: "Lowest coding score a routing model may pick a model with.",
-			Help:    "Sent with every request while set, for OpenRouter's routing models that pick by coding score. Leave empty to send none.",
+		{Key: openrouterconfig.MinCodingScore, Title: "Minimum coding score", About: "Minimum coding score threshold for Pareto router models.",
+			Help:    "Sent on every request when set for OpenRouter models that route by coding score. Leave blank to omit.",
 			Default: 0.0, Nullable: true, Least: config.Num(0), Most: config.Num(1), Advanced: true},
 	}
 }
@@ -32,17 +32,16 @@ func settings() []config.Setting {
 // routingKeys lists the routing setting fields OpenRouter accepts.
 var routingKeys = []string{"only", "ignore", "order", "sort", "require_parameters", "data_collection"}
 
-// Sorts OpenRouter takes for its upstream providers
+// sorts lists valid provider.sort values accepted by OpenRouter.
 var sorts = []string{"throughput", "latency", "price"}
 
-// toolStreaming is the Anthropic beta that streams tool arguments while they are written. OpenRouter passes it to Anthropic's API.
+// toolStreaming is the Anthropic beta header forwarded by OpenRouter to stream tool arguments.
 const toolStreaming = "fine-grained-tool-streaming-2025-05-14"
 
-// Header that turns OpenRouter's response cache on or off for a request
+// cacheHeader controls OpenRouter response caching per request.
 const cacheHeader = "X-OpenRouter-Cache"
 
-// setting returns the provider's setting value, or its default for a provider of another kind at OpenRouter's address, which has none of
-// these settings.
+// setting returns the configured value for key, falling back to its default when unset.
 func setting(call *provider.Call, key string) any {
 	if value := call.Settings.Get(key); value != nil {
 		return value
@@ -55,7 +54,7 @@ func setting(call *provider.Call, key string) any {
 	return nil
 }
 
-// preferences returns the request's upstream routing: the routing setting with the model's own entry over it, the sort checked and the empty fields dropped
+// preferences merges global and model-specific routing rules, validates sort, and drops empty fields.
 func preferences(routing map[string]any, model string) map[string]any {
 	flat := map[string]any{}
 	for _, key := range routingKeys {
@@ -103,8 +102,7 @@ func preferences(routing map[string]any, model string) map[string]any {
 	return flat
 }
 
-// extraBody returns the session the conversation's requests stick to, the routing preferences, and the coding score plugin while the
-// Least coding score setting is set.
+// extraBody builds OpenRouter request fields for session affinity, provider routing, and coding score filtering.
 func extraBody(call *provider.Call) map[string]any {
 	body := map[string]any{}
 	if call.Affinity != "" {
@@ -122,7 +120,7 @@ func extraBody(call *provider.Call) map[string]any {
 	return body
 }
 
-// defaultReasoning asks for medium reasoning when a request asks none and a source says the model reasons.
+// defaultReasoning defaults to medium reasoning when the model supports reasoning and no level is specified.
 func defaultReasoning(call *provider.Call) provider.Ask {
 	if call.Facts.Reasoning.Takes {
 		return *provider.Effort("medium")
@@ -130,15 +128,13 @@ func defaultReasoning(call *provider.Call) provider.Ask {
 	return provider.Ask{}
 }
 
-// shape returns the reasoning object the ask wants, moved onto the efforts the listing states for the model.
+// shape builds nested reasoning request fields mapped to the model's supported efforts.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return provider.NestedReasoning(call.Facts, call.Ask), nil
 }
 
-// headers returns OpenRouter's attribution and categories, its response cache when the settings turn it on, and the tool streaming beta that
-// OpenRouter passes to Anthropic's API. A request that asks for a fresh answer, as a retry of an empty reply does, skips the response cache
-// whatever the settings say, so the cache cannot hand back the empty reply again, and so does one whose data use limits ask that nothing of
-// it is kept.
+// headers builds OpenRouter attribution, caching, and Anthropic beta headers.
+// Fresh requests (such as empty-reply retries) and zero_retention requests always bypass the response cache.
 func headers(call *provider.Call) map[string]string {
 	h := provider.Attribution()
 	h["X-OpenRouter-Categories"] = "productivity,cli-agent"

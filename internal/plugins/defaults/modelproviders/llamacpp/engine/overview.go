@@ -12,55 +12,55 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// A model the server holds or loads: how it stands, the window it was given, its memory and its layers on the graphics
+// Held describes a model currently loaded or loading in the managed server.
 type Held struct {
 	ID, Status string
-	// Window the presets give it, the one the server granted where it says, and why it is what it is
+	// Planned window, server-granted window, and sizing reason.
 	Window, Granted int
 	Reason          string
-	// Bytes it holds, its weights spill to the computer's memory, and its layers on the graphics and in all
+	// Estimated memory bytes, whether weights spill to RAM, and GPU/total layer counts.
 	Memory     int64
 	Spilled    bool
 	Layers, Of int
-	// How far its load is while it loads
+	// Loading progress while the model is loading.
 	Progress Progress
-	// When a request last went to it
+	// Timestamp of the last request sent to this model.
 	Used time.Time
 }
 
-// Everything the screens, the report and the slash command say of the local models of this computer
+// Overview aggregates hardware, engine, server, and model state for UI and CLI reporting.
 type Overview struct {
-	// The computer: its graphics, memory, battery and processor's instruction sets, and what it has for models
+	// Hardware inventory and available memory budget.
 	GPUs       []proc.GPU
 	Memory     proc.Memory
 	Battery    proc.Battery
 	HasBattery bool
 	CPU        []string
 	Budget     Budget
-	// The engine: the choice of the settings, the ladder of backends with why, those installed, the one a start takes
+	// Selected backend, evaluation ladder, installed packages, and active pick.
 	Choice    string
 	Ladder    []llamacpppackages.Step
 	Installed []Pick
 	Pick      Pick
 	Picked    bool
-	// The server, its models and the presets they were given
+	// Running server state and loaded models.
 	Server  Record
 	Running bool
 	Loaded  []Held
-	// The models of the folder, the folder, what it holds and what its disk has free
+	// Local models directory, contents, and free disk space.
 	Models     []Model
 	Folder     string
 	FolderSize int64
 	Free       int64
-	// The server starts by itself, and the model of new sessions where it is a local one
+	// Autostart setting, default local model ID, and background jobs.
 	Enabled bool
 	Primary string
 	Jobs    []Job
-	// Why the supervision is not well, empty when it is
+	// Supervisor error message, or empty when healthy.
 	Unready string
 }
 
-// What the local models are on this computer now, read from it alone
+// Overview collects current local model and server status.
 func (e *Engine) Overview(ctx context.Context, cfg *config.Config) Overview {
 	o := Overview{GPUs: proc.ReadGPUs(), CPU: proc.CPUFeatures(), Budget: e.Budget(true), Choice: e.config.GetString(llamacppconfig.Backend),
 		Ladder: e.Ladder(), Installed: e.Installed(), Models: e.Models(), Folder: e.ModelsDir(), FolderSize: e.FolderSize(),
@@ -102,7 +102,7 @@ func (e *Engine) Overview(ctx context.Context, cfg *config.Config) Overview {
 	return o
 }
 
-// The model of new sessions of the profile when its provider is one of the local models of this server, empty otherwise
+// primary returns the default model ID if the profile's primary provider is icebath's managed llama.cpp server.
 func (e *Engine) primary(cfg *config.Config) string {
 	providerKey, modelKey, ok := e.providers.Primary()
 	if !ok {

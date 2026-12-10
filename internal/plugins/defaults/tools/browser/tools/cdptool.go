@@ -26,13 +26,12 @@ import (
 
 const cdpDocs = "https://chromedevtools.github.io/devtools-protocol/"
 
-// Parts of the browser_cdp description: the lead, what reaches the browsers icebath starts itself when browser_exec is offered, then the
-// reference and the patterns, the usage rules ending with what keeps a stateful workflow, and the tool that fetches the reference
+// browser_cdp tool description fragments assembled based on available sibling tools.
 const (
 	cdpLead = "Send a raw Chrome DevTools Protocol (CDP) command. Escape hatch for browser operations the other browser tools don't cover.\n\n" +
 		"**Requires a reachable CDP endpoint.** Available when the user has connected a running Chrome, Brave, Chromium or Edge browser in " +
-		"/browser, and it reaches that browser alone."
-	cdpStarted = " The browsers icebath starts itself, on this computer or at a cloud service (Browserbase, Browser Use, Firecrawl), take the " +
+		"/browser, and reaches only that browser."
+	cdpStarted = " Browsers launched by icebath, either locally or on a cloud service (Browserbase, Browser Use, Firecrawl), accept the " +
 		"same commands through browser_exec's cdp('Domain.method', **params) helper."
 	cdpAbout = " If the tool is in your toolset at all, a CDP endpoint is already reachable.\n\n" +
 		"**CDP method reference:** " + cdpDocs + ". Use an available documentation lookup or extraction tool on a method's URL (e.g. " +
@@ -48,16 +47,15 @@ const (
 		"- Browser-level methods (Target.*, Browser.*, Storage.*): omit target_id and frame_id.\n" +
 		"- Page-level methods (Page.*, Runtime.*, DOM.*, Emulation.*, Network.* scoped to a tab): pass target_id from Target.getTargets.\n" +
 		"- **Cross-origin iframe scope** (Runtime.evaluate inside an OOPIF, Page.* targeting a frame target, etc.): pass a frame_id from " +
-		"Page.getFrameTree. This routes through the CDP supervisor's live connection, the only reliable way on Browserbase where stateless CDP " +
+		"Page.getFrameTree. This routes through the CDP supervisor's live connection, which is required on Browserbase where stateless CDP " +
 		"calls hit signed-URL expiry.\n" +
 		"- Each stateless call (without frame_id) is independent: sessions and event subscriptions do not persist between calls. For stateful " +
 		"workflows, use frame_id routing"
-	cdpStateful  = ", or browser_exec, whose session keeps its tab and its connection from one call to the next"
+	cdpStateful  = ", or browser_exec, which keeps its tab and connection across calls"
 	cdpReference = " The web_extract tool is available for fetching CDP documentation URLs."
 )
 
-// Schema of browser_cdp with its description naming the sibling tools the session has: browser_exec for the browsers icebath starts and
-// for stateful work, web_extract for the method reference. Both named where no session is known
+// cdpSchema returns the browser_cdp tool schema, referencing browser_exec and web_extract when available.
 func (r *registrant) cdpSchema(env *tools.Env) map[string]any {
 	exec, extract := env == nil || r.offers(env, Exec), env == nil || r.offers(env, "web_extract")
 	description := cdpLead
@@ -87,11 +85,11 @@ func (r *registrant) cdpSchema(env *tools.Env) map[string]any {
 		}}}
 }
 
-// Methods that inspect or manage tabs and never read a page's body, cookies, DOM or storage
+// Methods that inspect or manage tabs without reading page bodies, cookies, DOM, or storage.
 var pageSafe = []string{"Browser.getVersion", "Target.getTargets", "Target.attachToTarget", "Target.detachFromTarget", "Target.createTarget",
 	"Target.activateTarget", "Target.closeTarget", "Page.navigate", "Page.reload", "Page.stopLoading"}
 
-// Result paths that always carry opaque base64, and those that do beside a base64Encoded flag
+// Result paths that always contain opaque base64, and paths that do when paired with base64Encoded.
 var (
 	alwaysBinary = map[string][][]string{"Page.captureScreenshot": {{"data"}}, "Page.printToPDF": {{"data"}},
 		"Network.streamResourceContent": {{"bufferedData"}}, "HeadlessExperimental.beginFrame": {{"screenshotData"}},
@@ -114,7 +112,7 @@ func descend(paths [][]string, key string) [][]string {
 	return out
 }
 
-// Text of a result the browser sent with the profile's secrets masked, the declared binary paths left byte for byte
+// redactResult masks profile secrets in browser results while leaving declared binary paths untouched.
 func redactResult(profile string, value any, always, flagged [][]string, depth int) any {
 	if depth >= redact.WalkDepth {
 		return redact.WalkMarker
@@ -144,8 +142,7 @@ func redactResult(profile string, value any, always, flagged [][]string, depth i
 	return value
 }
 
-// Result of the method with the base64 it carries at its declared paths given to keep in its place, such as its size, for a user who
-// can't read it
+// Opaque replaces base64 payloads at declared result paths using the keep callback.
 func Opaque(method string, result any, keep func(data string) any) any {
 	return opaque(result, alwaysBinary[method], flaggedBinary[method], keep, 0)
 }
@@ -167,8 +164,7 @@ func opaque(value any, always, flagged [][]string, keep func(string) any, depth 
 	return out
 }
 
-// Thumbnail of the first picture among the base64 the method's result carries at its declared paths, as a data URL the window draws; empty
-// when it holds none
+// thumbnail returns a data URL thumbnail for the first image in a method result's declared binary paths, or "".
 func thumbnail(method string, result any) string {
 	for _, declared := range []struct {
 		paths   [][]string
@@ -195,7 +191,7 @@ func thumbnail(method string, result any) string {
 	return ""
 }
 
-// Error result, the message first and the extra keys after it in order
+// toolErr formats a JSON error response with message first followed by ordered extra key-value pairs.
 func toolErr(message string, extra ...any) string {
 	result := map[string]any{"error": message}
 	order := []string{"error"}
@@ -223,7 +219,7 @@ type paramGuard struct {
 	template string
 }
 
-// Refused URL a Page.navigate names, empty when allowed
+// navigateTarget returns the target URL if Page.navigate is blocked, or "" if allowed.
 func navigateTarget(params map[string]any, blocked func(string) bool) string {
 	if target := strings.TrimSpace(paramStr(params, "url")); target != "" && blocked(target) {
 		return target
@@ -248,7 +244,7 @@ const unverified = "<unverified>"
 
 var originless = []string{"about:", "chrome:", "chrome-untrusted:", "chrome-search:", "devtools:", "edge:", "brave:"}
 
-// Private page a call off the safe list would reach, unverified when the targets can't be read
+// privatePage returns any private page URL reachable by a non-safe method, or unverified if targets cannot be read.
 func (r *registrant) privatePage(ctx context.Context, cfg *config.Config, endpoint, target string) string {
 	if endpoint == "" {
 		return unverified
@@ -290,11 +286,11 @@ func (r *registrant) privatePage(ctx context.Context, cfg *config.Config, endpoi
 	return ""
 }
 
-// Methods whose URL parameters name hosts without fetching them
+// nonFetching lists methods with URL parameters that specify hosts without fetching them.
 var nonFetching = []string{"Network.setBlockedURLs", "Network.setRequestInterception", "Fetch.enable", "Page.handleJavaScriptDialog",
 	"Network.setCookie", "Network.setCookies", "Network.deleteCookies", "Storage.setCookies"}
 
-// Every URL the parameters name: url values whole, and each http or scheme relative literal at any depth
+// paramLiterals extracts all URLs from parameters, including full "url" values and http or scheme-relative literals.
 func paramLiterals(value any, key string) []string {
 	switch v := value.(type) {
 	case string:
@@ -325,7 +321,7 @@ func paramLiterals(value any, key string) []string {
 	return nil
 }
 
-// Distinct URLs a call could make the browser fetch
+// fetched returns distinct URLs that a CDP call could cause the browser to fetch.
 func fetched(method string, params map[string]any) []string {
 	if strings.HasPrefix(method, "Input.") || slices.Contains(nonFetching, method) {
 		return nil
@@ -333,7 +329,7 @@ func fetched(method string, params map[string]any) []string {
 	return strs.Unique(paramLiterals(params, ""))
 }
 
-// Refusal of a raw call that reaches cloud metadata, a private address or a private page, empty when allowed
+// cdpGuard returns a blocked error JSON if a raw call targets cloud metadata, a private address, or a private page.
 func (r *registrant) cdpGuard(ctx context.Context, cfg *config.Config, method string, params map[string]any, endpoint, target string) string {
 	active := r.guardActive(cfg)
 	guard, guarded := paramGuards[method]
@@ -364,7 +360,7 @@ func (r *registrant) cdpGuard(ctx context.Context, cfg *config.Config, method st
 		switch page := r.privatePage(ctx, cfg, endpoint, target); page {
 		case "":
 		case unverified:
-			return cdpBlocked(fmt.Sprintf("Blocked: could not read the browser's targets to verify that raw CDP method %s cannot reach a private "+
+			return cdpBlocked(fmt.Sprintf("Blocked: could not read browser targets to verify that raw CDP method %s cannot reach a private "+
 				"or internal page.", strconv.Quote(method)), method)
 		default:
 			return cdpBlocked(fmt.Sprintf("Blocked: page URL targets a private or internal address (%s). Raw CDP method %s could expose private "+
@@ -374,7 +370,7 @@ func (r *registrant) cdpGuard(ctx context.Context, cfg *config.Config, method st
 	return ""
 }
 
-// A call on a fresh connection made in the environment, such as the profile's: attached flattened to the target first when given
+// freshCall executes a CDP command on a new connection, attaching to target with flatten=true when specified.
 func freshCall(ctx context.Context, env httpx.Env, endpoint, method string, params map[string]any, target string, timeout time.Duration) (json.RawMessage,
 	error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -411,16 +407,12 @@ func freshCall(ctx context.Context, env httpx.Env, endpoint, method string, para
 	return raw, nil
 }
 
-// echo returns a text that repeats the endpoint or a failure to reach it in a form fit for a tool result or a log line. redactEndpoint
-// takes out the values held for the profile and the credential shapes its redaction masks, then each credential query parameter, each
-// long path token and the password in the user info, where a cloud browser may carry its key, and said gives the address of the user's
-// own browser in the form the settings write it
+// echo formats an endpoint or error string for tool results and logs by redacting secrets and restoring configured variable syntax.
 func (r *registrant) echo(cfg *config.Config, text string) string {
 	return r.said(cfg, redactEndpoint(cfg, text))
 }
 
-// cdpFailed returns the browser_cdp error result for a call on a fresh connection that failed. Every text in it goes through echo: a dial
-// failure repeats the whole endpoint, and a browser may repeat an address in a protocol error
+// cdpFailed formats a browser_cdp error result for a failed fresh-connection call with endpoint details redacted.
 func (r *registrant) cdpFailed(cfg *config.Config, endpoint, method string, limit float64, err error) string {
 	said := r.echo(cfg, err.Error())
 	var protocol *browser.ProtocolError
@@ -441,7 +433,7 @@ func (r *registrant) cdpFailed(cfg *config.Config, endpoint, method string, limi
 	}
 }
 
-// A call through the supervisor's live session of an out of process frame, its reply masked as a fresh call's is
+// viaSupervisor routes a CDP command through the supervisor's live session for an out-of-process iframe.
 func (r *registrant) viaSupervisor(call *tools.Call, task, frame, method string, params map[string]any, timeout time.Duration) string {
 	s := r.supervisors.get(task)
 	if s == nil {
@@ -495,7 +487,7 @@ func (r *registrant) viaSupervisor(call *tools.Call, task, frame, method string,
 		"session_id", "result")
 }
 
-// Seconds a timeout argument names, false for one that names none
+// secondsArg parses a numeric timeout argument, returning false if unset or invalid.
 func secondsArg(v any) (float64, bool) {
 	switch t := v.(type) {
 	case nil:
@@ -513,7 +505,7 @@ func secondsArg(v any) (float64, bool) {
 	return f, err == nil
 }
 
-// Raw command on a fresh connection, or on a frame's supervisor session, both behind the private page guard
+// cdp executes a raw CDP command on a fresh connection or through a frame's supervisor session under the private-page guard.
 func (r *registrant) cdp(ctx context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	task := cmp.Or(call.SessionID, "default")
@@ -547,12 +539,12 @@ func (r *registrant) cdp(ctx context.Context, call *tools.Call) string {
 		return toolErr("'method' is required (e.g. 'Target.getTargets')", "cdp_docs", cdpDocs)
 	}
 	if endpoint == "" {
-		return toolErr("No CDP endpoint is available. Ask the user to type /browser connect, which attaches a running Chrome, Brave, Chromium "+
+		return toolErr("No CDP endpoint is available. Ask the user to run /browser connect to attach a running Chrome, Brave, Chromium, "+
 			"or Edge browser.", "cdp_docs", cdpDocs)
 	}
 	if !strings.HasPrefix(endpoint, "ws://") && !strings.HasPrefix(endpoint, "wss://") {
-		return toolErr(fmt.Sprintf("CDP endpoint is not a WebSocket URL: %s. Expected ws://... or wss://..., which the /browser connect resolver should "+
-			"have rewritten this. Check that a Chromium-family browser is actually listening on the debug port.", strconv.Quote(r.echo(cfg, endpoint))))
+		return toolErr(fmt.Sprintf("CDP endpoint is not a WebSocket URL: %s. Expected ws://... or wss://... from /browser connect "+
+			"resolution. Check that a Chromium-family browser is listening on the debug port.", strconv.Quote(r.echo(cfg, endpoint))))
 	}
 	if !isObject {
 		return toolErr(fmt.Sprintf("'params' must be an object/dict, got %T", rawParams))
@@ -578,7 +570,7 @@ func (r *registrant) cdp(ctx context.Context, call *tools.Call) string {
 		}
 	}
 	if _, ok := result.(map[string]any); !ok {
-		return toolErr(fmt.Sprintf("Unexpected error: the browser answered %s with no object", method), "method", method)
+		return toolErr(fmt.Sprintf("Unexpected error: browser response for %s is not a JSON object", method), "method", method)
 	}
 	call.Display = thumbnail(method, result)
 	payload := map[string]any{"success": true, "method": method, "result": redactResult(cfg.Profile(), result, alwaysBinary[method],

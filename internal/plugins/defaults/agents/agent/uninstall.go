@@ -16,10 +16,7 @@ func registerUninstall(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns the attached image folder in the cache that all this user's icebath processes share, with images that are not the
-// user's own files, clipboard images and rendered PDF pages. It also returns the pasted image folder in the temporary folder, which a
-// composer without its own folder uses. Both are removed with the program, and once more after icebath closes, because an open window can
-// paste into them again.
+// Leftovers returns shared cache and temporary image directories removed during uninstallation and again on exit.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	if dir := agentconfig.Attached(); fsx.Lexists(dir) {

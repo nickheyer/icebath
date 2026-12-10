@@ -13,7 +13,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// topicStore opens a store with the sessions, made on the chat app, and returns its topic store for the app
+// topicStore opens a store with pre-created telegram sessions and returns its telegram TopicStore.
 func topicStore(t *testing.T, ids ...string) (*store, sessions.TopicStore) {
 	t.Helper()
 	st, _ := openTestStore(t, t.TempDir())
@@ -24,12 +24,12 @@ func topicStore(t *testing.T, ids ...string) (*store, sessions.TopicStore) {
 	}
 	topics, ok := st.Routing().Topics("telegram")
 	if !ok {
-		t.Fatal("the store keeps no topic tables for the app that declares them")
+		t.Fatal("missing topic store for telegram")
 	}
 	return st, topics
 }
 
-// topicHeld returns the session the topic is bound to, empty for none
+// topicHeld returns the session id bound to thread, or "" if unbound.
 func topicHeld(t *testing.T, topics sessions.TopicStore, profile, chat, thread string) string {
 	t.Helper()
 	binding, err := topics.Topic(t.Context(), profile, chat, thread)
@@ -42,24 +42,23 @@ func topicHeld(t *testing.T, topics sessions.TopicStore, profile, chat, thread s
 	return binding.Session
 }
 
-// A chat app has topic tables only where the schema declares both of them
+// Topics returns a store only for platforms declaring both mode and binding tables in the schema.
 func TestTopicTablesFollowTheSchema(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, platform := range []string{"telegram", "Telegram"} {
 		if _, ok := st.Routing().Topics(platform); !ok {
-			t.Fatalf("%s has no topic tables", platform)
+			t.Fatalf("%s missing topic tables", platform)
 		}
 	}
 	for _, platform := range []string{"", "discord", "gateway", "telegram_topic", "telegram; DROP TABLE sessions"} {
 		if _, ok := st.Routing().Topics(platform); ok {
-			t.Fatalf("%q has topic tables", platform)
+			t.Fatalf("%q unexpectedly returned topic tables", platform)
 		}
 	}
 }
 
-// The mode of a chat is the enabling user's, keeps its first time on through a disable, and moves to the user who turns it on again.
-// Rows keep apart by the profile read through TopicProfile
+// Topic modes are keyed to the enabling user and profile, preserving activated_at across disable/re-enable cycles.
 func TestTopicModesAreKeyedToTheEnablingUser(t *testing.T) {
 	t.Parallel()
 	st, topics := topicStore(t)
@@ -75,41 +74,40 @@ func TestTopicModesAreKeyedToTheEnablingUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	if flags != int64(1) || users != int64(0) || checked == nil {
-		t.Fatalf("the flags are %v, %v, checked %v", flags, users, checked)
+		t.Fatalf("flags = %v, %v, checked=%v", flags, users, checked)
 	}
 	for user, want := range map[string]bool{"u1": true, "u2": false} {
 		if on, err := topics.TopicsOn(ctx, " default ", "c", user); err != nil || on != want {
-			t.Fatalf("topics on for %s: %v, %v", user, on, err)
+			t.Fatalf("TopicsOn(%s) = %v, %v", user, on, err)
 		}
 	}
 	if err := topics.DisableTopics(ctx, "default", "c", true); err != nil {
 		t.Fatal(err)
 	}
 	if on, _ := topics.TopicsOn(ctx, "default", "c", "u1"); on {
-		t.Fatal("topics stay on after they were turned off")
+		t.Fatal("TopicsOn remained true after DisableTopics")
 	}
 	if err := topics.EnableTopics(ctx, "default", "c", "u2", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Every enable stamps the time the capability was checked, also one that passes no flag, as upstream's enable_topic_mode does
+	// Every EnableTopics call refreshes checked_at even when capability flags are nil.
 	var again, stamped float64
 	if err := readDB(t, st).QueryRowContext(ctx, `SELECT activated_at, topics_enabled, checked_at, updated_at FROM telegram_topic_modes
 		WHERE chat_id = 'c'`).Scan(&again, &flags, &checked, &stamped); err != nil {
 		t.Fatal(err)
 	}
 	if again != activated || flags != nil || checked != stamped {
-		t.Fatalf("turned on again: first %v, now %v, flags %v, checked %v at %v", activated, again, flags, checked, stamped)
+		t.Fatalf("re-enabled mode: activated_at=%v (want %v), flags=%v, checked_at=%v (want %v)", again, activated, flags, checked, stamped)
 	}
 	if on, _ := topics.TopicsOn(ctx, "default", "c", "u1"); on {
-		t.Fatal("the mode stays with the user who turned it on first")
+		t.Fatal("TopicsOn stayed true for previous user after re-enable")
 	}
 	if on, _ := topics.TopicsOn(ctx, "work", "c", "u2"); on {
-		t.Fatal("another profile reads the mode of the default profile")
+		t.Fatal("TopicsOn leaked across profiles")
 	}
 }
 
-// A bind round trips its row, a bind of the same topic keeps its first link time, a session bound elsewhere is refused unless it moves
-// within its profile, and an expected session makes the bind a compare and swap
+// BindTopic preserves linked_at on rebind, blocks duplicate session bindings unless moving within a profile, and enforces Expected CAS.
 func TestTopicBindings(t *testing.T) {
 	t.Parallel()
 	_, topics := topicStore(t, "s1", "s2", "s3", "s-old", "s-new")
@@ -124,10 +122,10 @@ func TestTopicBindings(t *testing.T) {
 	first, err := topics.Topic(ctx, "default", "c", "t1")
 	if err != nil || first == nil || first.Profile != "default" || first.Mode != sessions.TopicAuto || first.Linked.Before(before) ||
 		!first.Linked.Equal(first.Updated) {
-		t.Fatalf("the binding is %+v, %v", first, err)
+		t.Fatalf("binding = %+v, %v", first, err)
 	}
 	if found, err := topics.SessionTopic(ctx, "s1"); err != nil || found == nil || *found != *first {
-		t.Fatalf("the session's binding is %+v, %v", found, err)
+		t.Fatalf("SessionTopic = %+v, %v", found, err)
 	}
 	again := bind("", "c", "t1", "s1")
 	again.User, again.Key, again.Mode = "u2", "k2", sessions.TopicRestored
@@ -136,59 +134,59 @@ func TestTopicBindings(t *testing.T) {
 	}
 	refreshed, _ := topics.Topic(ctx, "", "c", "t1")
 	if !refreshed.Linked.Equal(first.Linked) || refreshed.User != "u2" || refreshed.Key != "k2" || refreshed.Mode != sessions.TopicRestored {
-		t.Fatalf("bound again %+v", refreshed)
+		t.Fatalf("rebind = %+v", refreshed)
 	}
 	for _, elsewhere := range []sessions.TopicBind{bind("", "c", "t2", "s1"), bind("", "c2", "t1", "s1"), bind("work", "c", "t1", "s1")} {
 		_, err := topics.BindTopic(ctx, elsewhere)
 		if linked, ok := errors.AsType[*sessions.TopicLinked](err); !ok || linked.Session != "s1" || !errors.Is(err, fault.ErrConflict) {
-			t.Fatalf("binding a linked session elsewhere answered %v", err)
+			t.Fatalf("binding linked session elsewhere returned %v", err)
 		}
 	}
 	if topicHeld(t, topics, "", "c", "t2") != "" || topicHeld(t, topics, "work", "c", "t1") != "" {
-		t.Fatal("a refused bind wrote a binding")
+		t.Fatal("refused bind modified bindings")
 	}
-	// A move goes within the profile and drops the old binding in the same write, never across profiles
+	// Moving a session within the same profile clears its old binding in the same write; cross-profile moves fail.
 	moved := bind("", "c", "t2", "s1")
 	moved.Move = true
 	if ok, err := topics.BindTopic(ctx, moved); !ok || err != nil || topicHeld(t, topics, "", "c", "t1") != "" || topicHeld(t, topics, "", "c", "t2") != "s1" {
-		t.Fatalf("moved %v, %v", ok, err)
+		t.Fatalf("moved = %v, %v", ok, err)
 	}
 	moved.Profile = "work"
 	if _, err := topics.BindTopic(ctx, moved); !errors.Is(err, fault.ErrConflict) {
-		t.Fatalf("a move across profiles answered %v", err)
+		t.Fatalf("cross-profile move returned %v", err)
 	}
-	// Another session takes a topic, and the session it held is free to bind elsewhere
+	// Rebinding a topic to a new session frees the previous session for other topics.
 	if ok, err := topics.BindTopic(ctx, bind("", "c", "t", "s-old")); !ok || err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := topics.BindTopic(ctx, bind("", "c", "t", "s2")); !ok || err != nil || topicHeld(t, topics, "", "c", "t") != "s2" {
-		t.Fatalf("rebound %v, %v", ok, err)
+		t.Fatalf("rebound = %v, %v", ok, err)
 	}
 	if found, _ := topics.SessionTopic(ctx, "s-old"); found != nil {
-		t.Fatalf("the session a topic left is still bound: %+v", found)
+		t.Fatalf("previous session remained bound: %+v", found)
 	}
-	// The compare and swap reads the topic as it is: another session, or none, writes nothing
+	// Expected enforces compare-and-swap against the current binding.
 	swap := bind("", "c", "t", "s-new")
 	swap.Expected = "s-old"
 	if ok, err := topics.BindTopic(ctx, swap); ok || err != nil || topicHeld(t, topics, "", "c", "t") != "s2" {
-		t.Fatalf("a stale swap answered %v, %v", ok, err)
+		t.Fatalf("stale swap = %v, %v", ok, err)
 	}
 	swap.Expected = "s2"
 	if ok, err := topics.BindTopic(ctx, swap); !ok || err != nil || topicHeld(t, topics, "", "c", "t") != "s-new" {
-		t.Fatalf("a current swap answered %v, %v", ok, err)
+		t.Fatalf("valid swap = %v, %v", ok, err)
 	}
 	cleared := bind("", "c", "t9", "s3")
 	cleared.Expected = "s0"
 	if ok, err := topics.BindTopic(ctx, cleared); ok || err != nil || topicHeld(t, topics, "", "c", "t9") != "" {
-		t.Fatalf("a swap of a topic with no binding answered %v, %v", ok, err)
+		t.Fatalf("swap on unbound topic = %v, %v", ok, err)
 	}
-	// A session the store does not have is refused as not found, and nothing is written
+	// Missing sessions fail with ErrNotFound without writing a binding.
 	if _, err := topics.BindTopic(ctx, bind("", "c", "t8", "ghost")); !errors.Is(err, sessions.ErrNotFound) || topicHeld(t, topics, "", "c", "t8") != "" {
-		t.Fatalf("a bind of a missing session answered %v", err)
+		t.Fatalf("bind of missing session returned %v", err)
 	}
 }
 
-// The bindings of a chat list the most recently bound first, scoped by profile and chat, and a delete of a session drops its binding
+// ChatTopics orders bindings by recency within profile and chat, and deleting a session cascades to its binding.
 func TestTopicBindingsListAndCascade(t *testing.T) {
 	t.Parallel()
 	st, topics := topicStore(t, "s1", "s2", "s3")
@@ -198,7 +196,7 @@ func TestTopicBindingsListAndCascade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The bindings are dated apart, t3 the later, so the rebind of t1 is what moves it to the front
+	// Set explicit timestamps with t3 newer so rebinding t1 verifies ordering by updated_at.
 	if err := st.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE telegram_topic_bindings SET updated_at = CASE thread_id WHEN 't3' THEN 200 ELSE 100 END,
 			linked_at = CASE thread_id WHEN 't3' THEN 200 ELSE 100 END`)
@@ -207,7 +205,7 @@ func TestTopicBindingsListAndCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if listed, _ := topics.ChatTopics(ctx, "", "c"); len(listed) != 2 || listed[0].Thread != "t3" {
-		t.Fatalf("the chat's topics before the rebind are %+v", listed)
+		t.Fatalf("ChatTopics before rebind = %+v", listed)
 	}
 	if _, err := topics.BindTopic(ctx, sessions.TopicBind{Chat: "c", Thread: "t1", User: "u", Key: "k", Session: "s1"}); err != nil {
 		t.Fatal(err)
@@ -221,26 +219,23 @@ func TestTopicBindingsListAndCascade(t *testing.T) {
 		threads = append(threads, binding.Thread)
 	}
 	if !slices.Equal(threads, []string{"t1", "t3"}) {
-		t.Fatalf("the chat's topics are %v", threads)
+		t.Fatalf("ChatTopics = %v, want [t1 t3]", threads)
 	}
 	if listed, _ := topics.ChatTopics(ctx, "work", "c"); len(listed) != 0 {
-		t.Fatalf("another profile lists %+v", listed)
+		t.Fatalf("cross-profile ChatTopics = %+v", listed)
 	}
 	if _, err := st.Delete(ctx, "s3"); err != nil {
 		t.Fatal(err)
 	}
 	if topicHeld(t, topics, "", "c", "t3") != "" {
-		t.Fatal("a deleted session keeps its topic binding")
+		t.Fatal("deleted session retained topic binding")
 	}
 	if found, _ := topics.SessionTopic(ctx, "s3"); found != nil {
-		t.Fatalf("a deleted session's binding: %+v", found)
+		t.Fatalf("deleted session binding = %+v", found)
 	}
 }
 
-// A renamed profile takes its topic modes and bindings along, and each binding whose session key lies in the old chat namespace takes
-// the new one. A chat or a topic that the new name keeps already refuses the rename with nothing moved. A purged profile leaves no mode
-// and no binding kept under its name or in its chat namespace, and the rows of other profiles stay (upstream test_rekey_profile_state,
-// test_purge_profile_state)
+// rekeyTopics updates modes, bindings, and chat-namespaced keys while rejecting conflicts; purgeTopics deletes only rows for that profile.
 func TestTopicRowsFollowTheProfile(t *testing.T) {
 	t.Parallel()
 	st, topics := topicStore(t, "s1", "s2", "s3", "s4")
@@ -272,56 +267,55 @@ func TestTopicRowsFollowTheProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if on, err := topics.TopicsOn(ctx, "new", "c", "c"); err != nil || !on {
-		t.Fatalf("the renamed profile keeps topics off: %v, %v", on, err)
+		t.Fatalf("renamed profile TopicsOn = %v, %v", on, err)
 	}
 	if on, _ := topics.TopicsOn(ctx, "old", "c", "c"); on {
-		t.Fatal("the old name keeps topics on after the rename")
+		t.Fatal("old profile retained TopicsOn after rename")
 	}
 	if moved := held("new", "c", "t1"); moved == nil || moved.Session != "s1" || moved.Key != namespace("new")+"telegram:dm:c:t1" {
-		t.Fatalf("the renamed binding is %+v", moved)
+		t.Fatalf("renamed binding = %+v", moved)
 	}
 	if kept := held("other", "c", "t2"); kept == nil || kept.Key != namespace("new")+"telegram:dm:c:t2" {
-		t.Fatalf("the binding in the old namespace is %+v", kept)
+		t.Fatalf("namespaced binding = %+v", kept)
 	}
 	if untouched := held("other", "d", "t3"); untouched == nil || untouched.Key != namespace("other")+"telegram:dm:d:t3" {
-		t.Fatalf("a binding of another namespace is %+v", untouched)
+		t.Fatalf("unrelated namespace binding = %+v", untouched)
 	}
-	// A chat the new name keeps topics for refuses the rename, and so does a topic it binds, and nothing moves
+	// Conflicts in modes or bindings fail the rename atomically.
 	if err := topics.EnableTopics(ctx, "old", "c", "c", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := rekey("old", "new"); err == nil || !strings.Contains(err.Error(), `the chat "c"`) {
-		t.Fatalf("a rename onto a chat the new name keeps answered %v", err)
+	if err := rekey("old", "new"); err == nil || !strings.Contains(err.Error(), `chat "c"`) {
+		t.Fatalf("conflicting chat rename returned %v", err)
 	}
 	if on, _ := topics.TopicsOn(ctx, "old", "c", "c"); !on {
-		t.Fatal("a refused rename moved the mode")
+		t.Fatal("refused rename modified mode")
 	}
 	fencedExec(t, st, `DELETE FROM telegram_topic_modes WHERE profile = 'old'`)
 	if _, err := topics.BindTopic(ctx, sessions.TopicBind{Profile: "old", Chat: "c", Thread: "t1", User: "c", Key: "k", Session: "s4"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rekey("old", "new"); err == nil || !strings.Contains(err.Error(), `the topic "t1"`) {
-		t.Fatalf("a rename onto a topic the new name binds answered %v", err)
+	if err := rekey("old", "new"); err == nil || !strings.Contains(err.Error(), `topic "t1"`) {
+		t.Fatalf("conflicting topic rename returned %v", err)
 	}
 	if left := held("old", "c", "t1"); left == nil || left.Session != "s4" {
-		t.Fatalf("a refused rename moved the binding: %+v", left)
+		t.Fatalf("refused rename modified binding: %+v", left)
 	}
 	if err := st.write(ctx, func(tx *sql.Tx) error { return purgeTopics(ctx, tx, "new") }); err != nil {
 		t.Fatal(err)
 	}
 	if on, _ := topics.TopicsOn(ctx, "new", "c", "c"); on {
-		t.Fatal("the purged profile keeps topics on")
+		t.Fatal("purged profile retained TopicsOn")
 	}
 	if held("new", "c", "t1") != nil || held("other", "c", "t2") != nil {
-		t.Fatal("a binding of the purged profile or of its chat namespace stays")
+		t.Fatal("purged profile or namespace retained bindings")
 	}
 	if held("other", "d", "t3") == nil || held("old", "c", "t1") == nil {
-		t.Fatal("the purge took a binding of another profile")
+		t.Fatal("purge deleted bindings from unrelated profiles")
 	}
 }
 
-// Deleting a topic's binding leaves the chat's other bindings, and deleting its last turns topics off for the chat. Turning topics off
-// with clear deletes the chat's bindings of the profile alone
+// DeleteTopic disables topic mode when deleting the chat's last binding, and DisableTopics clears bindings only for that profile.
 func TestTopicDeletesAndClears(t *testing.T) {
 	t.Parallel()
 	_, topics := topicStore(t, "s1", "s2", "s3")
@@ -341,13 +335,13 @@ func TestTopicDeletesAndClears(t *testing.T) {
 		t.Fatalf("deleted %d, %v", n, err)
 	}
 	if on, _ := topics.TopicsOn(ctx, "", "c", "c"); !on {
-		t.Fatal("topics went off with bindings left")
+		t.Fatal("topics disabled prematurely while bindings remained")
 	}
 	if n, err := topics.DeleteTopic(ctx, "", "c", "t2"); n != 1 || err != nil {
 		t.Fatalf("deleted %d, %v", n, err)
 	}
 	if on, _ := topics.TopicsOn(ctx, "", "c", "c"); on {
-		t.Fatal("topics stay on after the chat's last binding went")
+		t.Fatal("topics remained enabled after deleting last binding")
 	}
 	if err := topics.EnableTopics(ctx, "", "c", "c", nil, nil); err != nil {
 		t.Fatal(err)
@@ -356,9 +350,9 @@ func TestTopicDeletesAndClears(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := topics.DisableTopics(ctx, "", "c", false); err != nil || topicHeld(t, topics, "", "c", "t1") != "s1" {
-		t.Fatalf("turning topics off without clear dropped a binding: %v", err)
+		t.Fatalf("DisableTopics(clear=false) dropped binding: %v", err)
 	}
 	if err := topics.DisableTopics(ctx, "", "c", true); err != nil || topicHeld(t, topics, "", "c", "t1") != "" || topicHeld(t, topics, "work", "c", "t1") != "s3" {
-		t.Fatalf("clear left %q and %q, %v", topicHeld(t, topics, "", "c", "t1"), topicHeld(t, topics, "work", "c", "t1"), err)
+		t.Fatalf("DisableTopics(clear=true) left %q and %q, %v", topicHeld(t, topics, "", "c", "t1"), topicHeld(t, topics, "work", "c", "t1"), err)
 	}
 }

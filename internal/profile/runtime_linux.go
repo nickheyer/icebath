@@ -16,10 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The folder only the account may use while it runs, its XDG_RUNTIME_DIR: the container's, otherwise the one a sign-in of the account gets,
-// /run/user/<uid>. A process started as root makes it, hands it with what is in it to the account and keeps it to the account alone; one
-// started as the account makes it itself. A folder that is a link, or another user's, is never used: the next is tried, and with none
-// left the variable is unset rather than naming a folder someone else holds. Called before this process becomes the account
+// runtime ensures a private (0700) XDG_RUNTIME_DIR for the image account (trying $XDG_RUNTIME_DIR then /run/user/<uid>),
+// unsetting XDG_RUNTIME_DIR if no safe directory can be prepared. Must be called before dropping privileges.
 func (b *Boot) runtime() string {
 	root := os.Geteuid() == 0
 	var candidates []string
@@ -31,7 +29,7 @@ func (b *Boot) runtime() string {
 	}
 	for _, path := range candidates {
 		if err := makeRuntime(path, b.Account.UID, b.Account.GID, b.before.UID, b.before.GID, root); err != nil {
-			b.problem("runtime:"+path, "The runtime folder "+path+" is not used. "+strs.Full(err.Error()))
+			b.problem("runtime:"+path, "Skipping runtime directory "+path+": "+strs.Full(err.Error()))
 			continue
 		}
 		os.Setenv("XDG_RUNTIME_DIR", path)
@@ -41,12 +39,10 @@ func (b *Boot) runtime() string {
 	return ""
 }
 
-// Makes the runtime folder at the path the account's alone, 0700: its parent opened from the root of the system without a link and as one
-// only root or this user can change, made as root where it is missing. The folder made there, or the one there taken when it is no link and
-// belongs to root or the account, and as root handed to the account with everything in it
+// makeRuntime creates or validates path with 0700 permissions without following symlinks, transferring ownership when root is true.
 func makeRuntime(path string, uid, gid, beforeUID, beforeGID int, root bool) error {
 	if !filepath.IsAbs(path) {
-		return errors.New("it is not an absolute path")
+		return errors.New("not an absolute path")
 	}
 	made := uint32(0)
 	if root {
@@ -61,7 +57,7 @@ func makeRuntime(path string, uid, gid, beforeUID, beforeGID int, root bool) err
 	if err := unix.Mkdirat(parent, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
 		return err
 	}
-	// A link, a file in its place, or one removed since it was made, is refused in the words openFolder gives
+	// Reject symlinks, regular files, or entries removed concurrently.
 	fd, err := openFolder(parent, name)
 	if err != nil {
 		return err
@@ -79,20 +75,19 @@ func makeRuntime(path string, uid, gid, beforeUID, beforeGID int, root bool) err
 		h.change(fd, &st, path)
 		h.folder(fd, filepath.Clean(path))
 		if left := h.leftover(); left != "" {
-			return errors.New("of what is in it, " + left)
+			return errors.New("incomplete ownership transfer: " + left)
 		}
 	}
 	return unix.Fchmod(fd, 0o700)
 }
 
-// Why a runtime folder of this owner can't be the account's: one of a user who is neither root nor the account is refused, and one of root
-// as well where the account makes it itself, since only root hands it over
+// runtimeOwner verifies st is owned by uid (or root when root is true).
 func runtimeOwner(st *unix.Stat_t, uid int, root bool) error {
 	switch {
 	case int(st.Uid) == uid, st.Uid == 0 && root:
 		return nil
 	case st.Uid == 0:
-		return errors.New("it belongs to root, and only a root start can give it to the account")
+		return errors.New("owned by root, and only a root startup can transfer it to the account")
 	}
-	return fmt.Errorf("it belongs to the user %d, who is neither root nor the account", st.Uid)
+	return fmt.Errorf("owned by UID %d instead of root or the account", st.Uid)
 }

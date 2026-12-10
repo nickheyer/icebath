@@ -1,6 +1,5 @@
-// Package lang says icebath's texts in a user's language: messages named by their English and said where they reach the user, the
-// catalogs that hold a language's words for them, the plural rules, number, date and list forms of each language, and which way it is
-// written. It keeps no language of its own: each request, window and chat app carries the one it speaks in its context
+// Package lang handles localization for icebath using English-keyed message catalogs, CLDR plural and formatting rules, and bidirectional text ordering.
+// Active languages are passed via context.Context rather than global state.
 package lang
 
 import (
@@ -17,23 +16,23 @@ import (
 	"golang.org/x/text/language"
 )
 
-// A language as a request, a window or a chat app speaks it: what it is, and its catalogs in the order their words win
+// Language bundles locale metadata and translation catalog layers in precedence order.
 type Language struct {
 	known  Known
 	tag    language.Tag
 	layers []Catalog
-	// Keys of the layers that hold a placeholder, by the first word they start with, which copy made from data is matched against
+	// Parameterized keys indexed by leading token for matching interpolated registry copy.
 	templates map[string][]string
-	// What Copy said of each text, kept since registry copy is said again and again
+	// Memoized Copy results to avoid repeated template matching.
 	copies   sync.Map
 	copySize int
 	copyMu   sync.Mutex
 }
 
-// English as the sites write it, with no catalog
+// English is the default source language with no translation catalog.
 var English = New(Known{ID: "en", Endonym: "English", English: "English"})
 
-// The language with its catalogs, the first layer's words winning. What no layer holds is said in the English of its site
+// New creates a Language from known and catalog layers ordered from highest to lowest priority, falling back to English.
 func New(known Known, layers ...Catalog) *Language {
 	l := &Language{known: known, tag: tagOf(known.ID), layers: layers, templates: map[string][]string{}}
 	for _, layer := range layers {
@@ -48,25 +47,25 @@ func New(known Known, layers ...Catalog) *Language {
 	return l
 }
 
-// Id of the language, such as de or zh-hant
+// ID returns the canonical language identifier (for example, "de" or "zh-hant").
 func (l *Language) ID() string { return l.known.ID }
 
-// What the language calls itself
+// Endonym returns the language's name in its own script.
 func (l *Language) Endonym() string { return l.known.Endonym }
 
-// What English calls the language
+// EnglishName returns the language's English name.
 func (l *Language) EnglishName() string { return l.known.English }
 
-// The language as a user picks it
+// Known returns the language's metadata.
 func (l *Language) Known() Known { return l.known }
 
-// Tag of the language for the language data of the program
+// Tag returns the BCP 47 language.Tag for l.
 func (l *Language) Tag() language.Tag { return l.tag }
 
-// Whether the language is written right to left
+// RightToLeft reports whether the language is written right-to-left.
 func (l *Language) RightToLeft() bool { return l.known.RTL }
 
-// Words a layer of the language holds under the key
+// entry looks up key across catalog layers in priority order.
 func (l *Language) entry(key string) (Entry, bool) {
 	if key == "" {
 		return Entry{}, false
@@ -79,29 +78,29 @@ func (l *Language) entry(key string) (Entry, bool) {
 	return Entry{}, false
 }
 
-// Whether a layer of the language holds words under the key
+// Has reports whether any catalog layer defines an entry for key.
 func (l *Language) Has(key string) bool {
 	_, ok := l.entry(key)
 	return ok
 }
 
-// The text in the language
+// Say renders t in l.
 func (l *Language) Say(t Text) string { return t.in(l) }
 
-// A message said in the language at once, for a text made for the user who asked
+// T formats a message immediately in l.
 func (l *Language) T(english string, args ...any) string { return T(english, args...).in(l) }
 
-// A message whose words follow a count, said in the language at once
+// N formats a pluralized message immediately in l.
 func (l *Language) N(count any, one, other string, args ...any) string {
 	return N(count, one, other, args...).in(l)
 }
 
-// A message whose English is said two ways, said in the language at once
+// As formats a context-disambiguated message immediately in l.
 func (l *Language) As(context, english string, args ...any) string {
 	return As(context, english, args...).in(l)
 }
 
-// The error as a user reads it in the language: every message of its chain said in it, what is no message as it is written
+// Error translates every *lang.Error in err's unwrap chain while preserving non-localized error text.
 func (l *Language) Error(err error) string {
 	if err == nil {
 		return ""
@@ -120,9 +119,7 @@ func (l *Language) Error(err error) string {
 	return text
 }
 
-// Registry copy in the language, such as the title of a setting: the words of its structural name where a layer has them, then those
-// of its English, then, for copy made from data, the words of the template its English was made from with the data in its holes (a
-// structural name with * for the data's part saying it differently there), otherwise the English
+// Copy translates registry copy by structural name, exact English key, or wildcard/template interpolation, falling back to english.
 func (l *Language) Copy(name, english string) string {
 	if english == "" || len(l.layers) == 0 {
 		return english
@@ -161,13 +158,13 @@ func (l *Language) copy(name, english string) string {
 	return formatted(stringly(words), args)
 }
 
-// Words of the key in the first layer that holds them
+// layerText returns the singular translation text for key from the highest-priority layer.
 func (l *Language) layerText(key string) string {
 	entry, _ := l.entry(key)
 	return entry.Text
 }
 
-// Words of a structural name with * in place of parts of its id that match the name, false when no layer holds one
+// wildcard finds a catalog entry whose '*' ID segments match name.
 func (l *Language) wildcard(name string) (string, bool) {
 	kind, rest, ok := strings.Cut(name, ":")
 	if !ok {
@@ -202,7 +199,7 @@ func (l *Language) wildcard(name string) (string, bool) {
 	return "", false
 }
 
-// Template of the layers the English was made from, and the parts of the English in its holes, by the order the holes take them
+// template finds the best matching parameterized catalog key for english and extracts its placeholder arguments.
 func (l *Language) template(english string) (string, []any, bool) {
 	candidates := slices.Concat(l.templates[firstWord(english)], l.templates[""])
 	best, bestArgs, bestWords := "", []any(nil), -1
@@ -211,7 +208,7 @@ func (l *Language) template(english string) (string, []any, bool) {
 		if !ok {
 			continue
 		}
-		// The template with the most of its own words wins over one whose holes took more of the English
+		// Prefer templates with more literal characters over broader wildcard matches.
 		if words := len(key) - 2*len(Verbs(key)); words > bestWords {
 			best, bestArgs, bestWords = key, args, words
 		}
@@ -219,7 +216,7 @@ func (l *Language) template(english string) (string, []any, bool) {
 	return best, bestArgs, bestWords >= 0
 }
 
-// Parts of the English in the holes of the template, by the arguments the holes take, false when the template does not make it
+// match extracts placeholder arguments from english against template.
 func (l *Language) match(template, english string) ([]any, bool) {
 	var pattern *regexp.Regexp
 	if made, ok := compiled.Load(template); ok {
@@ -249,11 +246,10 @@ func (l *Language) match(template, english string) ([]any, bool) {
 	return args, formatted(stringly(template), args) == english
 }
 
-// Compiled patterns of the templates, one map for every language since a template is the same English in each
+// compiled caches compiled regexes for English template keys across languages.
 var compiled sync.Map
 
-// Regular expression of a template: its words as they are, each placeholder any text, a doubled percent sign the one its site's format
-// made of it
+// patternOf builds an anchored regex from template, turning placeholders into non-greedy captures.
 func patternOf(template string) string {
 	var b strings.Builder
 	b.WriteString("^")
@@ -273,8 +269,7 @@ func patternOf(template string) string {
 	return b.String()
 }
 
-// Format with every placeholder written as %s naming the argument it takes, so words filled with the parts of an English fill their
-// placeholders and nothing else, whatever verb, width or precision the format of the site gave them
+// stringly rewrites every placeholder in format to an indexed %[n]s for substituting extracted template strings.
 func stringly(format string) string {
 	return rewritten(format, func(found percent) string {
 		if !found.placeholder {
@@ -284,7 +279,7 @@ func stringly(format string) string {
 	})
 }
 
-// First word of a text, up to a space or a hole. Empty for a text that starts with a hole
+// firstWord returns the leading literal token before whitespace or '%', or "" if text starts with one.
 func firstWord(text string) string {
 	end := strings.IndexFunc(text, func(r rune) bool { return r == '%' || unicode.IsSpace(r) })
 	if end < 0 {
@@ -293,7 +288,7 @@ func firstWord(text string) string {
 	return text[:end]
 }
 
-// The text in capitals by the casing of the language, such as Turkish keeping the dot of its i
+// Upper converts text to uppercase using l's locale casing rules (such as dotted I in Turkish).
 func (l *Language) Upper(text string) string {
 	if l.known.ID == "en" || text == "" {
 		return strings.ToUpper(text)
@@ -301,7 +296,7 @@ func (l *Language) Upper(text string) string {
 	return cases.Upper(l.tag).String(text)
 }
 
-// The text with its first letter in capitals by the casing of the language
+// Capital uppercases only the first rune of text using l's locale casing rules.
 func (l *Language) Capital(text string) string {
 	first, size := utf8.DecodeRuneInString(text)
 	if first == utf8.RuneError {
@@ -312,7 +307,7 @@ func (l *Language) Capital(text string) string {
 
 type spoken struct{}
 
-// The context carrying the language its work speaks to a person in
+// With returns a child context associated with l.
 func With(ctx context.Context, l *Language) context.Context {
 	if l == nil {
 		return ctx
@@ -320,7 +315,7 @@ func With(ctx context.Context, l *Language) context.Context {
 	return context.WithValue(ctx, spoken{}, l)
 }
 
-// Language the work of the context speaks to a person in, English when it carries none
+// Of returns the Language attached to ctx, defaulting to English.
 func Of(ctx context.Context) *Language {
 	if l, ok := Spoken(ctx); ok {
 		return l
@@ -328,7 +323,7 @@ func Of(ctx context.Context) *Language {
 	return English
 }
 
-// Language the context carries, false when it carries none, such as the work of a scheduled job no person asked for
+// Spoken returns the Language attached to ctx, or false if none is set.
 func Spoken(ctx context.Context) (*Language, bool) {
 	if ctx == nil {
 		return nil, false

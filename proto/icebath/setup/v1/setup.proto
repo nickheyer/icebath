@@ -4,75 +4,74 @@ package icebath.setup.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// The first run of icebath: the steps of setting it up that the features offer, what this computer and profile have of each, and how far
-// the user got
+// First-run onboarding service managing setup steps, local environment checks, verification probes, and user progress.
 service SetupService {
-  // Every step the features offer with what was found of it, and what the user did of the first run
+  // Returns all setup steps with local detection status and current user progress.
   rpc Plan(PlanRequest) returns (PlanResponse);
-  // Records what the user did of the first run, and gives the steps and the progress as they stand after it
+  // Updates onboarding progress state and returns the resulting plan and progress.
   rpc Mark(MarkRequest) returns (PlanResponse);
-  // Tries a step that proves itself, such as the model of new sessions asked for one word, once the user asked
+  // Runs a live verification check for a provable setup step (e.g., querying the configured model).
   rpc Prove(ProveRequest) returns (ProveResponse);
-  // What the blank slate turns off, and turns it off when asked
+  // Previews or applies the blank-slate preset by disabling optional features.
   rpc Blank(BlankRequest) returns (BlankResponse);
 }
 
-// One step of setting icebath up, as a feature offers it
+// Individual onboarding setup step contributed by a feature.
 message Step {
   string id = 1;
   string title = 2;
-  // What it is for, a sentence
+  // One-sentence description of the step's purpose.
   string about = 3;
   int32 order = 4;
-  // The agent does not work without it
+  // Indicates whether the agent requires this step to operate.
   bool needed = 5;
-  // Asked before every other step
+  // Indicates whether this step should appear before all others.
   bool first = 6;
-  // Ways through the first run that show it besides the full one
+  // Onboarding paths that include this step in addition to "full".
   repeated string ways = 7;
-  // What opens its page: the key of a setting changed with its own control, otherwise a section of the settings menu, otherwise a slash line
+  // UI target for configuring this step: direct setting key, settings area name, or slash command.
   string setting = 8;
   string area = 9;
   string slash = 10;
-  // Of the computer the terminal runs on, read by the terminal
+  // Indicates that local state for this step resides on the terminal host and is inspected client-side.
   bool here = 11;
-  // It can be tried
+  // Indicates whether this step supports live verification via Prove.
   bool proves = 12;
   Found found = 13;
 }
 
-// What a feature found of its step on this computer and profile, read without sending anything anywhere
+// Local detection result for a setup step, inspected without network requests.
 message Found {
-  // Set up here already
+  // Indicates whether the step is already configured.
   bool done = 1;
-  // On, and lacking something to work
+  // Indicates the feature is enabled but missing required configuration.
   bool lacks = 2;
-  // It does not apply here
+  // Indicates the step is not applicable in this environment.
   bool absent = 3;
-  // What was found, one line a user reads
+  // One-line human-readable status summary.
   string said = 4;
-  // What was found that the step can take, each a phrase
+  // Detected local options applicable to this step.
   repeated string offers = 5;
 }
 
-// What the user did of the first run of the profile
+// First-run onboarding progress for a profile.
 message Progress {
-  // Way chosen: quick, full, blank or import. Quick when empty
+  // Selected onboarding path: "quick", "full", "blank", or "import" (defaults to "quick" if empty).
   string way = 1;
-  // Step in view when the user last moved
+  // Last focused step ID.
   string at = 2;
   repeated string skipped = 3;
-  // Steps whose page the user went through
+  // Step IDs with visited configuration screens.
   repeated string gone = 4;
-  // Steps whose try worked since they were set up
+  // Step IDs that passed live verification since configuration.
   repeated string proved = 5;
-  // Absent for not yet
+  // Onboarding start and completion timestamps, or unset if not reached.
   google.protobuf.Timestamp started = 6;
   google.protobuf.Timestamp finished = 7;
 }
 
 message PlanRequest {
-  // Profile asked about, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
@@ -83,45 +82,45 @@ message PlanResponse {
 
 message MarkRequest {
   string profile = 1;
-  // What the user did: view, skip, unskip, gone, way, finish or again
+  // Progress action: "view", "skip", "unskip", "gone", "way", "finish", or "again".
   string mark = 2;
-  // Id of the step it is about, or the way chosen
+  // Target step ID or selected onboarding path.
   string about = 3;
 }
 
 message ProveRequest {
   string profile = 1;
-  // Id of the step tried
+  // Target step ID to verify.
   string step = 2;
 }
 
 message ProveResponse {
   bool worked = 1;
-  // What the try found, a sentence or two a user reads
+  // Human-readable verification result summary.
   string said = 2;
 }
 
 message BlankRequest {
   string profile = 1;
-  // Turn off what the blank slate turns off. Else only say what it would
+  // Applies the blank-slate settings when true; previews changes only when false.
   bool apply = 2;
 }
 
 message BlankResponse {
-  // Everything the blank slate turns off, each with whether it is off already
+  // Settings affected by the blank-slate preset and whether each is already off.
   repeated Blanked blanks = 1;
-  // What was done, when asked to apply
+  // Summary of applied changes when apply=true.
   string said = 2;
 }
 
-// One thing the blank slate turns off
+// Single setting disabled by the blank-slate preset.
 message Blanked {
-  // Setting it writes
+  // Configuration setting key.
   string key = 1;
-  // What it is, such as Memory
+  // Human-readable feature title, such as "Memory".
   string title = 2;
-  // What becomes of it, a phrase such as off
+  // Target state phrase, such as "off".
   string said = 3;
-  // It holds that value already
+  // Indicates whether the setting already has this target value.
   bool already = 4;
 }

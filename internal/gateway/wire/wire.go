@@ -1,5 +1,4 @@
-// Package wire holds what the adapters of the chat apps share on the way to their services: JSON calls and uploads over HTTP, and sockets
-// that go through the proxy and trust the authorities of a profile's environment
+// Package wire provides shared HTTP JSON, multipart, and WebSocket helpers for chat app adapters.
 package wire
 
 import (
@@ -22,31 +21,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most of an answer that is read, far more than any service's JSON
+// maxAnswer caps response body reads at 32 MiB.
 const maxAnswer = 32 << 20
 
-// Error is a service's unsuccessful answer.
+// Error represents a non-2xx HTTP response.
 type Error struct {
 	Status int
 	Header http.Header
-	// Body is everything the service answered.
+	// Body contains the raw response body.
 	Body string
 }
 
 func (e *Error) Error() string {
 	if said := strings.TrimSpace(e.Body); said != "" {
-		return fmt.Sprintf("the service answered %d: %s", e.Status, strs.Line(said))
+		return fmt.Sprintf("HTTP %d: %s", e.Status, strs.Line(said))
 	}
-	return fmt.Sprintf("the service answered %d %s", e.Status, http.StatusText(e.Status))
+	return fmt.Sprintf("HTTP %d %s", e.Status, http.StatusText(e.Status))
 }
 
-// How long the service asks to be left alone, false when the answer names no wait
+// Wait returns the Retry-After duration from the response header, if present.
 func (e *Error) Wait() (time.Duration, bool) {
 	return httpx.RetryAfter(e.Header.Get("Retry-After"))
 }
 
-// Do sends the request and reads its answer into out: JSON decoded into a value, the raw bytes into a *[]byte, and nothing saved for nil.
-// An unsuccessful answer is an *Error with the whole body.
+// Do executes request and stores the response into out (JSON-decoded, raw *[]byte, or discarded if nil).
+// Non-2xx responses return *Error containing the full body.
 func Do(client *http.Client, request *http.Request, out any) error {
 	response, err := client.Do(request)
 	if err != nil {
@@ -71,12 +70,12 @@ func Do(client *http.Client, request *http.Request, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("the service response is not JSON: %w", err)
+		return fmt.Errorf("invalid JSON response: %w", err)
 	}
 	return nil
 }
 
-// Calls a JSON API: the body sent as JSON, none for nil, and the answer read into out as Do reads it
+// JSON sends an HTTP request with an optional JSON body and reads the response into out.
 func JSON(ctx context.Context, client *http.Client, method, address string, header http.Header, body, out any) error {
 	var payload io.Reader
 	if body != nil {
@@ -102,14 +101,14 @@ func JSON(ctx context.Context, client *http.Client, method, address string, head
 	return Do(client, request, out)
 }
 
-// One file of a form
+// Part describes a file field in a multipart form upload.
 type Part struct {
-	// Field of the form, the name the file is sent under and its media type, application/octet-stream when empty
+	// Field is the form field name, Name is the filename, and Type defaults to application/octet-stream when empty.
 	Field, Name, Type string
 	Body              io.Reader
 }
 
-// Posts a form of fields and files, the answer read into out as Do reads it
+// Form posts a multipart form with fields and files and reads the response into out.
 func Form(ctx context.Context, client *http.Client, address string, header http.Header, fields map[string]string, files []Part, out any) error {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
@@ -144,8 +143,7 @@ func Form(ctx context.Context, client *http.Client, address string, header http.
 	return Do(client, request, out)
 }
 
-// Dial opens a socket to the address through the environment's proxy and certificate authorities. A refused handshake is an error with
-// the whole answer.
+// Dial opens a WebSocket connection using the environment's proxy and CA pool, returning *Error on HTTP handshake failure.
 func Dial(ctx context.Context, env httpx.Env, address string, header http.Header) (*websocket.Conn, error) {
 	dialer := websocket.Dialer{Proxy: httpx.Proxy(env), HandshakeTimeout: 30 * time.Second, NetDialContext: httpx.Dial,
 		TLSClientConfig: &tls.Config{RootCAs: httpx.Pool(env), MinVersion: tls.VersionTLS12}}
@@ -161,7 +159,7 @@ func Dial(ctx context.Context, env httpx.Env, address string, header http.Header
 	return conn, nil
 }
 
-// How long to wait before the try that follows so many failed ones: a second, doubled each time up to the most given
+// Backoff returns exponential backoff starting at 1s and capped at most.
 func Backoff(tries int, most time.Duration) time.Duration {
 	wait := time.Second
 	for range tries {
@@ -172,7 +170,7 @@ func Backoff(tries int, most time.Duration) time.Duration {
 	return wait
 }
 
-// Waits so long, false when the context ended first
+// Sleep waits for wait or returns false if ctx is canceled first.
 func Sleep(ctx context.Context, wait time.Duration) bool {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -184,7 +182,7 @@ func Sleep(ctx context.Context, wait time.Duration) bool {
 	}
 }
 
-// A failure of a socket that opening it again does not mend, such as a token the service took away
+// Fatal wraps an unrecoverable WebSocket error that stops Keep retries.
 type Fatal struct {
 	Err error
 }
@@ -193,9 +191,8 @@ func (f *Fatal) Error() string { return f.Err.Error() }
 
 func (f *Fatal) Unwrap() error { return f.Err }
 
-// Keeps a socket open until the context ends: opens it, hands it to run, and once run returns opens it again after a wait that grows
-// with each failure in a row and starts over once a socket held for a minute. Each fall is told with the wait before the next try. A
-// failure that is Fatal ends the keeping and is given back, as nil is when the context ended
+// Keep maintains a WebSocket connection until ctx is canceled or Fatal is returned,
+// reconnecting with exponential backoff that resets after connections lasting over one minute.
 func Keep(ctx context.Context, open func(ctx context.Context) (*websocket.Conn, error), run func(ctx context.Context, conn *websocket.Conn) error,
 	fell func(err error, wait time.Duration)) error {
 	failed := 0
@@ -203,7 +200,7 @@ func Keep(ctx context.Context, open func(ctx context.Context) (*websocket.Conn, 
 		began := time.Now()
 		conn, err := open(ctx)
 		if err == nil {
-			// The socket closes as the context ends, which wakes a read waiting on it
+			// Close the connection on context cancellation to unblock any pending read.
 			stop := context.AfterFunc(ctx, func() { conn.Close() })
 			err = run(ctx, conn)
 			stop()

@@ -3,43 +3,43 @@ syntax = "proto3";
 package icebath.plugins.securityguidance.v1;
 
 service SecurityGuidanceService {
-  // How the guidance stands for the profile: on or off, what it does on a dangerous write, and each pattern with how often it matched
+  // Returns security guidance status, active mode, and pattern match counts for a profile.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Turns one pattern on or off for the profile
+  // Enables or disables a single security pattern for a profile.
   rpc Rule(RuleRequest) returns (RuleResponse);
-  // Which patterns a file of this computer, or a text written to a path, holds, with the guidance each gives
+  // Scans a local file or inline text for matching security patterns and returns corresponding reminders.
   rpc Scan(ScanRequest) returns (ScanResponse);
-  // Runs words of /security-guidance and gives what they answered
+  // Executes a /security-guidance slash command line and returns the formatted output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
 message StatusRequest {
-  // Profile it is of, the terminal's when empty
+  // Target profile name; defaults to the terminal's active profile if empty.
   string profile = 1;
 }
 
-// One pattern of dangerous code
+// Security pattern rule for detecting unsafe code writes.
 message Rule {
   string name = 1;
   string title = 2;
   string about = 3;
-  // It warns: the profile does not leave it out
+  // Indicates whether the pattern is active for the profile.
   bool on = 4;
-  // Writes it warned of and refused since icebath started
+  // Cumulative warnings and blocked writes since icebath started.
   int32 warned = 5;
   int32 refused = 6;
-  // Why its pattern does not compile, empty for one that does
+  // Pattern compilation error message, or empty if valid.
   string broken = 7;
 }
 
 message StatusResponse {
   bool enabled = 1;
-  // warn, first or block
+  // Enforcement mode: "warn", "first", or "block".
   string mode = 2;
-  // A pattern warns each time rather than once per file in a session
+  // Re-warns on every match rather than once per file per session when true.
   bool repeat = 3;
   repeated Rule rules = 4;
-  // Variables of the environment that override the settings, each with what it does
+  // Environment variable overrides affecting settings, each with a description of its effect.
   repeated string overrides = 5;
 }
 
@@ -53,9 +53,9 @@ message RuleResponse {}
 
 message ScanRequest {
   string profile = 1;
-  // File of this computer, or the path a text is written to
+  // Local file path to scan, or the destination path when scanning inline text.
   string path = 2;
-  // Text to look at in place of the file, empty to read the file
+  // Inline text to scan instead of reading from disk; reads the file at path when empty.
   string text = 3;
 }
 
@@ -66,7 +66,7 @@ message Finding {
 
 message ScanResponse {
   repeated Finding findings = 1;
-  // The guidance the agent is handed for them, empty for none
+  // Formatted guidance message passed to the agent for matched findings, or empty if none.
   string guidance = 2;
 }
 

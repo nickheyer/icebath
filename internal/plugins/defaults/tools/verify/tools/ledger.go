@@ -27,18 +27,18 @@ import (
 )
 
 const (
-	// File of the ledger in each profile's folder
+	// ledgerFile is the SQLite database filename stored in each profile directory.
 	ledgerFile    = "verification_evidence.db"
 	schemaVersion = 1
-	// Evidence kept: by age, newest of each session and workspace, and in all besides what a workspace's state points at
+	// Retention limits for verification events.
 	evidenceDays     = 30
 	eventsPerSession = 100
 	eventsKept       = 10_000
-	// Changed paths a workspace's state keeps, the newest by name
+	// changedKept is the maximum number of changed paths tracked per workspace state.
 	changedKept = 200
-	// Checks of a session and workspace remembered whose own status the shell hid
+	// unattributedKept is the maximum number of unattributed check runs cached in memory.
 	unattributedKept = 256
-	// verifyCommand is the command recorded for every verify run, wherever the run started: the tool the agent uses to run verify
+	// verifyCommand is the canonical command recorded for verify_project runs.
 	verifyCommand = Project
 )
 
@@ -72,19 +72,17 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS idx_verification_events_session_root ON verification_events(session_id, root, id DESC)`,
 }
 
-// Evidence each profile keeps that the workspaces its sessions change were checked: the checks run, and per session and workspace the
-// newest check and the files changed since
+// Ledger tracks verification checks and post-check file edits per profile, session, and workspace.
 type Ledger struct {
 	mu  sync.Mutex
 	dbs map[string]*sql.DB
-	// Session stores, whose importers say which sessions came from another agent and which tell the user something once, such as a
-	// ledger file set aside, where their notices reach them
+	// sessions identifies imported sessions and delivers one-time profile notices.
 	sessions *sessions.Registry
-	// Runner, whose registrants say the sources of the runs they start
+	// runs identifies registered run sources.
 	runs *runner.Registry
-	// Host whose environment of a session's commands says the temporary folder its scripts go in
+	// terminal provides per-session command environments for locating temp directories.
 	terminal *terminal.Terminal
-	// Newest check of each session and workspace that did not count, the shell hiding its own status
+	// Most recent unattributed check per (session, root) pair.
 	unattributed map[[2]string]unattributed
 	seq          uint64
 }
@@ -98,8 +96,7 @@ func newLedger(stores *sessions.Registry, runs *runner.Registry, host *terminal.
 	return &Ledger{dbs: map[string]*sql.DB{}, sessions: stores, runs: runs, terminal: host, unattributed: map[[2]string]unattributed{}}
 }
 
-// Temporary folders a session's scripts go in: the one of the environment its commands get on this machine, such as the profile's scratch
-// folder, first, then this machine's own, where a sandbox's lie too
+// temps returns the session's configured temp directory followed by the OS temp directory.
 func (l *Ledger) temps(cfg *config.Config, session string) []string {
 	var out []string
 	if l.terminal != nil {
@@ -114,7 +111,7 @@ func (l *Ledger) temps(cfg *config.Config, session string) []string {
 	return out
 }
 
-// One check as the ledger keeps it
+// event represents a recorded verification event in the ledger.
 type event struct {
 	ID        int64
 	Created   string
@@ -130,12 +127,12 @@ type event struct {
 	Summary   string
 }
 
-// Now as the ledger writes times, which it compares as text
+// stamp formats t as a UTC timestamp string for lexicographical comparison.
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000+00:00") }
 
 func now() string { return stamp(time.Now()) }
 
-// Session a record is kept under, default for none
+// sessionKey normalizes empty session IDs to "default".
 func sessionKey(id string) string {
 	if id == "" {
 		return "default"
@@ -143,8 +140,7 @@ func sessionKey(id string) string {
 	return id
 }
 
-// Whether the profile asks for the edits of its sessions on the surface to be checked, which is all the ledger records for: on, or auto
-// anywhere but a chat app
+// Enabled reports whether verification tracking is active for cfg and platform.
 func (l *Ledger) Enabled(cfg *config.Config, platform string) bool {
 	if cfg == nil {
 		return false
@@ -153,12 +149,10 @@ func (l *Ledger) Enabled(cfg *config.Config, platform string) bool {
 	return nudges.Checking(mode, mode != nudges.Off && l.chat(platform))
 }
 
-// Surfaces of icebath's own work besides its front ends, named here so they count while the plugin of one is off: its editor and API
-// servers, the gateway and its board, jobs and the hooks that call in, the sessions of tools and those recovered from a damaged store
+// Built-in non-chat surfaces that remain tracked even when their plugins are disabled.
 var own = strs.Set("acp", "api_server", "cron", "gateway", "kanban", "msgraph_webhook", "recovered", "tool", "webhook")
 
-// Whether a session on the surface talks to a person in a chat app: a surface that no front end of icebath shows its sessions on, that is
-// none of icebath's own work, that no run of the runner starts and that no importer brings sessions in from
+// chat reports whether surface represents an external chat platform rather than an internal or local surface.
 func (l *Ledger) chat(surface string) bool {
 	surface = strings.ToLower(strings.TrimSpace(surface))
 	if tools.Local(surface) || own[surface] {
@@ -175,8 +169,7 @@ func (l *Ledger) chat(surface string) bool {
 	return true
 }
 
-// Database of the profile's ledger, opened once in the shape its schema declares. Under the lock of the file's first open, a damaged file or
-// one of another layout is moved aside, the user told where it went, and a new ledger started in its place
+// db opens and initializes the profile's ledger database, quarantining damaged or incompatible files.
 func (l *Ledger) db(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 	path := filepath.Join(cfg.ProfileDir(cfg.Profile()), ledgerFile)
 	if db, ok := l.dbs[path]; ok {
@@ -213,14 +206,14 @@ func (l *Ledger) db(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 	return db, nil
 }
 
-// Told the user once when a ledger file was set aside, by why, with where it went
+// User notices displayed when a ledger database is quarantined.
 const (
-	damagedText      = "The agent's check record was empty or damaged, so icebath started a new one. The old record is kept at %s."
-	otherVersionText = "The agent's check record was created by another icebath version, so icebath started a new one. The old " +
-		"record is kept at %s."
+	damagedText      = "The verification ledger was empty or damaged, so icebath started a new one. The old ledger is saved at %s."
+	otherVersionText = "The verification ledger was created by another icebath version, so icebath started a new one. The old " +
+		"ledger is saved at %s."
 )
 
-// Moves a damaged ledger file of the profile aside, telling the user on the profile where it went
+// quarantine moves a damaged ledger database to a backup path and notifies the profile.
 func (l *Ledger) quarantine(profile, path string) error {
 	kind, _, err := sqlitex.Damaged(path)
 	if err != nil || kind == "" {
@@ -229,20 +222,18 @@ func (l *Ledger) quarantine(profile, path string) error {
 	return l.aside(profile, path, kind, damagedText)
 }
 
-// Moves the ledger file of the profile aside as the kind of file it is and tells the user on the profile where it went, so no other
-// profile hears of the record of this one
+// aside moves the ledger database to a backup file and notifies only the owning profile.
 func (l *Ledger) aside(profile, path, kind, told string) error {
 	backup, err := sqlitex.Aside(path, kind)
 	if err != nil {
-		return fmt.Errorf("The agent's check record at %s can't be used, and it could not be moved away: %s", path,
+		return fmt.Errorf("The verification ledger at %s is unusable and could not be moved: %s", path,
 			strs.Sentence(err.Error()))
 	}
 	l.sessions.TellIn(profile, fmt.Sprintf(told, backup))
 	return nil
 }
 
-// Opens the ledger file: found to be of the schema's layout before anything of it changes, then reconciled with the schema and its tables
-// made in one transaction; a *sqlitex.Mismatch for a file of another layout
+// openLedger opens the SQLite ledger and reconciles its schema, returning *sqlitex.Mismatch on incompatible layouts.
 func openLedger(ctx context.Context, path string, want *sqlitex.Schema) (*sql.DB, error) {
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)&_txlock=immediate")
 	if err != nil {
@@ -259,7 +250,7 @@ func openLedger(ctx context.Context, path string, want *sqlitex.Schema) (*sql.DB
 	return db, nil
 }
 
-// Checks, reconciles and makes the ledger's tables, its journal mode set once the file is known to be of the schema
+// ready verifies the schema layout, enables WAL mode, and applies DDL in a single transaction.
 func ready(ctx context.Context, db *sql.DB, want *sqlitex.Schema) error {
 	if _, err := sqlitex.Inspect(ctx, db, want); err != nil {
 		return err
@@ -286,7 +277,7 @@ func ready(ctx context.Context, db *sql.DB, want *sqlitex.Schema) error {
 	return tx.Commit()
 }
 
-// Runs body in one transaction of the profile's ledger, one at a time in the process, l.mu held
+// transaction runs body inside a database transaction (caller must hold l.mu).
 func (l *Ledger) transaction(ctx context.Context, cfg *config.Config, body func(tx *sql.Tx) error) error {
 	db, err := l.db(ctx, cfg)
 	if err != nil {
@@ -303,8 +294,7 @@ func (l *Ledger) transaction(ctx context.Context, cfg *config.Config, body func(
 	return tx.Commit()
 }
 
-// Records a check and points the session's state of its workspace at it, its changes since cleared. A full passing run of verify points
-// every other session's state of the workspace at it too
+// insert records a verification event, clears changed paths for the session, and updates sibling sessions on full verify passes.
 func (l *Ledger) insert(ctx context.Context, cfg *config.Config, e event) (event, error) {
 	e.Created = now()
 	l.mu.Lock()
@@ -336,8 +326,7 @@ func (l *Ledger) insert(ctx context.Context, cfg *config.Config, e event) (event
 	return e, err
 }
 
-// Keeps the ledger bounded: the newest checks of the session and workspace, states and checks within the age, and the newest in all,
-// never one a state points at
+// prune enforces per-session, age, and global retention limits without deleting events referenced by verification_state.
 func prune(ctx context.Context, tx *sql.Tx, session, root string) error {
 	cutoff := stamp(time.Now().Add(-evidenceDays * 24 * time.Hour))
 	for _, s := range []struct {
@@ -360,7 +349,7 @@ func prune(ctx context.Context, tx *sql.Tx, session, root string) error {
 	return nil
 }
 
-// Workspace a folder's records are kept under: its project's root, otherwise the folder itself
+// workspaceOf returns the project root for dir, or dir itself if outside any project.
 func workspaceOf(dir string) (string, bool) {
 	project, ok := tools.ProjectOf(dir)
 	if !ok {
@@ -369,9 +358,7 @@ func workspaceOf(dir string) (string, bool) {
 	return project.Root, true
 }
 
-// Records a command a session ran in the foreground when it is a check of its project: one of the project's own checks whose status the
-// shell proves, or a temporary script the agent wrote for a project with none. A check whose status the shell hid is remembered for the
-// nudge to say so
+// recordRun logs a foreground check command or ad-hoc script if attributed, or caches it if its exit status was masked.
 func (l *Ledger) recordRun(ctx context.Context, cfg *config.Config, run tools.Run) (*event, error) {
 	if run.Command == "" {
 		return nil, nil
@@ -407,7 +394,7 @@ func (l *Ledger) recordRun(ctx context.Context, cfg *config.Config, run tools.Ru
 	return &e, err
 }
 
-// Remembers the newest check of the session and workspace that did not count, the oldest forgotten past the bound
+// remember caches the latest unattributed check for (session, root), evicting the oldest entry past unattributedKept.
 func (l *Ledger) remember(session, root, command string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -425,7 +412,7 @@ func (l *Ledger) remember(session, root, command string) {
 	}
 }
 
-// Newest check of the session and workspace that did not count, unless evidence recorded since came after it. Empty for none
+// hidden returns the latest unattributed check command if it occurred after since, or "".
 func (l *Ledger) hidden(session, root, since string) string {
 	l.mu.Lock()
 	run, ok := l.unattributed[[2]string{sessionKey(session), root}]
@@ -436,7 +423,7 @@ func (l *Ledger) hidden(session, root, since string) string {
 	return run.command
 }
 
-// Records a finished run of verify in the folder as evidence for its workspace, a partial one as targeted
+// Verify records a completed verify_project run for the workspace containing dir.
 func (l *Ledger) Verify(ctx context.Context, cfg *config.Config, dir, session string, ok bool, scope, output string) error {
 	if !l.Enabled(cfg, "") {
 		return nil
@@ -454,7 +441,7 @@ func (l *Ledger) Verify(ctx context.Context, cfg *config.Config, dir, session st
 	return err
 }
 
-// Marks the evidence of the session's workspace stale after edits landed, the paths added to those changed since its newest check
+// edited records modified file paths and marks the session's workspace verification state as stale.
 func (l *Ledger) edited(ctx context.Context, cfg *config.Config, session, dir string, paths []string) error {
 	if _, ok := tools.ProjectOf(dir); !ok {
 		return nil
@@ -489,7 +476,7 @@ func (l *Ledger) edited(ctx context.Context, cfg *config.Config, session, dir st
 	})
 }
 
-// Changed paths a state keeps, none when they don't read as a list of text
+// decodePaths parses a JSON string array of changed file paths, returning an empty slice on error.
 func decodePaths(raw string) []string {
 	var paths []string
 	if raw == "" || json.Unmarshal([]byte(raw), &paths) != nil {
@@ -498,8 +485,7 @@ func decodePaths(raw string) []string {
 	return paths
 }
 
-// What is known of the session's workspace: passed or failed by its newest check, stale when files changed after it, unverified with no
-// check. And the workspace, the newest check and the files changed since
+// status summarizes a session's current verification state, changed paths, and latest event.
 type status struct {
 	State   string
 	Root    string
@@ -522,7 +508,7 @@ func scanEvent(row *sql.Row) (*event, error) {
 	return &e, nil
 }
 
-// Newest full passing run of verify of the workspace, at or after the time when one is given
+// newestVerify returns the most recent full passing verify event for root at or after since.
 func newestVerify(ctx context.Context, tx *sql.Tx, root, since string) (*event, error) {
 	query := "SELECT " + eventColumns + " FROM verification_events WHERE root = ? AND kind = 'verify' AND status = 'passed' AND scope = 'full'"
 	args := []any{root}
@@ -533,8 +519,7 @@ func newestVerify(ctx context.Context, tx *sql.Tx, root, since string) (*event, 
 	return scanEvent(tx.QueryRowContext(ctx, query+" ORDER BY id DESC LIMIT 1", args...))
 }
 
-// Best known state of the session's workspace: its newest check, stale once files changed after it unless a full run of verify of the
-// workspace passed since
+// status returns the session's workspace verification state, falling back to any newer full verify pass.
 func (l *Ledger) status(ctx context.Context, cfg *config.Config, session, dir string) (status, error) {
 	root, _ := workspaceOf(dir)
 	out := status{State: "unverified", Root: root, Session: sessionKey(session), Changed: []string{}}
@@ -580,7 +565,7 @@ func (l *Ledger) status(ctx context.Context, cfg *config.Config, session, dir st
 	return out, err
 }
 
-// Closes the databases of every profile, as icebath exits
+// Close closes all open profile ledger databases.
 func (l *Ledger) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

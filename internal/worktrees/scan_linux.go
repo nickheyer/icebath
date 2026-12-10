@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Hands each running process's folder and the files it holds open to see until it says it found what it looked for
+// scan passes each running process's cwd and open file paths to see until see returns true.
 func scan(see func(pid int, place string) bool) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {

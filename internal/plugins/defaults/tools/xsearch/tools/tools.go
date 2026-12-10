@@ -23,7 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the tool, which its view in a window names too
+// Name identifies the x_search tool.
 const Name = "x_search"
 
 // maxHandles is the handle limit for one search filter.
@@ -31,7 +31,7 @@ const maxHandles = 10
 
 const description = "Search X (Twitter) posts, profiles and threads via xAI's built-in X Search. Read-only discovery only: use this for current " +
 	"discussion, reactions, or claims on public X rather than general web pages. Do not use it to post, reply, like, DM, upload media, delete, " +
-	"or inspect the user's authenticated X account, as those require a separate authenticated X API surface outside this tool. Available " +
+	"or inspect the user's authenticated X account; those require a separate authenticated X API integration. Available " +
 	"when xAI credentials are configured (SuperGrok OAuth or XAI_API_KEY)."
 
 type registrant struct {
@@ -40,7 +40,7 @@ type registrant struct {
 	chooser   hosted.Chooser
 }
 
-// Register registers the x_search tool. chooser chooses the xAI model each search goes to.
+// Register registers the x_search tool. chooser selects the xAI model for each search.
 func Register(registry *tools.Registry, providers *provider.Registry, creds *credentials.Registry, chooser hosted.Chooser) {
 	registry.Register(registrant{providers, creds, chooser})
 }
@@ -50,7 +50,7 @@ func (r registrant) Tools() []tools.Def {
 		Name:    Name,
 		Toolset: "x_search",
 		Title:   "X search",
-		About:   "Search posts on X, the site once called Twitter",
+		About:   "Search X posts, profiles, and threads",
 		Group:   "X search",
 		Icon:    tools.IconSearch,
 		Subject: "query",
@@ -69,18 +69,17 @@ func (r registrant) Tools() []tools.Def {
 		}),
 		Handler:        tools.Bind(r.search),
 		Check:          r.ready,
-		Lacks:          func(*tools.Env) string { return "It needs an xAI account that is connected." },
+		Lacks:          func(*tools.Env) string { return "Requires a connected xAI account." },
 		MaxResultChars: 100000,
 	}}
 }
 
-// bearer returns the bearer for a search in the context, the xAI API key first.
+// bearer returns the xAI credentials for a search, preferring the API key.
 func (r registrant) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
 	return web.XAIBearer(ctx, r.providers, r.creds, cfg, true)
 }
 
-// ready reports whether the profile has a bearer for a search, for the tool's status and the offered tool list. The credential is read
-// from storage, and nothing is renewed while they wait.
+// ready reports whether stored xAI credentials exist for this profile without refreshing them.
 func (r registrant) ready(env *tools.Env) bool {
 	_, ok := web.ViewXAIBearer(r.providers, r.creds, env.Config, true)
 	return ok
@@ -96,7 +95,7 @@ type arguments struct {
 	Videos   bool    `json:"enable_video_understanding"`
 }
 
-// handles are the X handles from the arguments: a list, or a single handle.
+// handles unmarshals either a JSON string array or a single handle string.
 type handles []web.Text
 
 func (h *handles) UnmarshalJSON(data []byte) error {
@@ -111,7 +110,7 @@ func (h *handles) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Handles without surrounding spaces and leading @, blank ones left out, at most ten
+// clean trims whitespace and leading @ prefixes, drops blank entries, and enforces maxHandles.
 func (h handles) clean(field string) ([]string, error) {
 	var out []string
 	for _, handle := range h {
@@ -152,7 +151,7 @@ type xSearch struct {
 	Videos           bool     `json:"enable_video_understanding,omitempty"`
 }
 
-// reply is a Responses API reply. Parts with another shape do not contain anything the result reads, and are left empty.
+// reply models the subset of the xAI Responses API payload read by x_search.
 type reply struct {
 	OutputText web.Text `json:"output_text"`
 	Output     []struct {
@@ -172,7 +171,7 @@ type reply struct {
 	Citations []json.RawMessage `json:"citations"`
 }
 
-// citation is a url_citation annotation in the answer, with xAI's indices, or null indices when xAI did not give them.
+// citation represents a url_citation annotation in the response, keeping null indices when omitted.
 type citation struct {
 	URL        string          `json:"url"`
 	Title      string          `json:"title"`
@@ -190,12 +189,12 @@ type found struct {
 	Answer           string            `json:"answer"`
 	Citations        []json.RawMessage `json:"citations"`
 	InlineCitations  []citation        `json:"inline_citations"`
-	// No citations came back although filters narrowed the search, so they may have matched nothing
+	// Set when narrowing filters were supplied, but no citations came back.
 	Degraded       bool    `json:"degraded"`
 	DegradedReason *string `json:"degraded_reason"`
 }
 
-// search searches X through xAI's x_search tool and returns the model's answer and its cited posts.
+// search queries X through xAI's x_search tool and returns the JSON-encoded answer and citations.
 func (r registrant) search(ctx context.Context, call *tools.Call, args arguments) (string, error) {
 	query := strings.TrimSpace(args.Query)
 	if query == "" {
@@ -228,7 +227,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 			}, cfg.GetInt(xsearchconfig.Retries))
 		}
 		response, err := once()
-		// A Grok sign-in that xAI refused is renewed, and the search is sent again with the renewed token
+		// Refresh an expired OAuth token on 401 and retry once.
 		if refused, ok := errors.AsType[*statusError](err); ok && refused.response.Status == http.StatusUnauthorized &&
 			bearer.OAuth && web.RenewXAI(ctx, r.providers, r.creds, cfg) == nil {
 			if renewed, ok := r.bearer(ctx, cfg); ok {
@@ -291,7 +290,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 	return tools.JSON(result), nil
 }
 
-// narrowed returns the request's x_search tool and the names of its narrowing filters, or an error for filters that xAI would refuse.
+// narrowed validates filter arguments and builds the x_search tool payload and active filter list.
 func narrowed(args arguments) (xSearch, []string, error) {
 	allowed, err := args.Allowed.clean("allowed_x_handles")
 	if err != nil {
@@ -325,7 +324,7 @@ func narrowed(args arguments) (xSearch, []string, error) {
 		Images: args.Images, Videos: args.Videos}, filters, nil
 }
 
-// dates returns the range dates in the format xAI reads, empty when not given: real days, from on or before to, and from not after today in UTC.
+// dates validates and formats optional from_date and to_date bounds in YYYY-MM-DD format.
 func dates(from, to string) (string, string, error) {
 	start, hasStart, err := day(from, "from_date")
 	if err != nil {
@@ -353,7 +352,7 @@ func dates(from, to string) (string, string, error) {
 	return fromDate, toDate, nil
 }
 
-// day parses a date argument, with or without leading zeros in the month and day. It returns false when the argument is blank.
+// day parses a YYYY-MM-DD date string, returning false when blank.
 func day(value, field string) (time.Time, bool, error) {
 	if value = strings.TrimSpace(value); value == "" {
 		return time.Time{}, false, nil
@@ -365,12 +364,12 @@ func day(value, field string) (time.Time, bool, error) {
 	return parsed, true, nil
 }
 
-// Error answer of xAI
+// statusError wraps a non-2xx HTTP response from xAI.
 type statusError struct {
 	response *web.Response
 }
 
-// Status line naming the address that answered
+// Error formats the HTTP status line and URL.
 func (e *statusError) Error() string {
 	class := "Client"
 	if e.response.Status >= 500 {
@@ -379,8 +378,7 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("%d %s Error: %s for url: %s", e.response.Status, class, http.StatusText(e.response.Status), e.response.URL)
 }
 
-// message returns xAI's message: the code and error in its JSON answer, otherwise its answer as text, otherwise the status line, which
-// also replaces a page of HTML such as a gateway's error page
+// message extracts the code and error from a JSON error body, falling back to plain text or the status line.
 func (e *statusError) message() string {
 	text := strings.TrimSpace(e.response.Text())
 	var detail map[string]web.Text
@@ -398,7 +396,7 @@ func (e *statusError) message() string {
 	return message
 }
 
-// Failure to reach xAI or to read its answer, of a kind error_type names: ReadTimeout, ConnectTimeout or ConnectionError
+// requestError wraps a transport failure classified as ReadTimeout, ConnectTimeout, or ConnectionError.
 type requestError struct {
 	kind string
 	err  error
@@ -408,7 +406,7 @@ func (e *requestError) Error() string { return e.err.Error() }
 
 func (e *requestError) Unwrap() error { return e.err }
 
-// Kind of a failure to reach xAI
+// transport classifies a network error as ConnectTimeout, ReadTimeout, or ConnectionError.
 func transport(err error) string {
 	if timeout, ok := errors.AsType[net.Error](err); !ok || !timeout.Timeout() {
 		return "ConnectionError"
@@ -419,8 +417,7 @@ func transport(err error) string {
 	return "ReadTimeout"
 }
 
-// post returns xAI's answer, asked through the profile's proxy. Server errors, timeouts and connection failures are tried again up to retries
-// times, after a pause that grows by a second and a half with each attempt up to five seconds
+// post sends the HTTP request and retries 5xx responses, timeouts, and connection errors with linear backoff capped at 5s.
 func post(ctx context.Context, cfg *config.Config, request web.Request, retries int) (*web.Response, error) {
 	for attempt := 0; ; attempt++ {
 		response, err := web.Send(ctx, cfg, request)
@@ -442,7 +439,7 @@ func post(ctx context.Context, cfg *config.Config, request web.Request, retries 
 	}
 }
 
-// failed returns the failure JSON for a search that did not get a usable answer.
+// failed formats a search error as JSON tool output.
 func failed(err error, timeout time.Duration) string {
 	if refused, ok := errors.AsType[*statusError](err); ok {
 		return failure(mcp.BodyHead(refused.message()), "HTTPError")
@@ -457,7 +454,7 @@ func failed(err error, timeout time.Duration) string {
 	return failure(err.Error(), unreached.kind)
 }
 
-// failure returns the failure that the model reads, with error_type set to the error kind.
+// failure builds the JSON error payload returned to the caller.
 func failure(message, kind string) string {
 	return tools.JSON(struct {
 		Success   bool   `json:"success"`
@@ -468,7 +465,7 @@ func failure(message, kind string) string {
 	}{Provider: "xai", Tool: "x_search", Error: message, ErrorType: kind})
 }
 
-// Groups returns the X search group, with the X search section as its options.
+// Groups returns the X search settings group.
 func (r registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "X search", Sections: []string{xsearchconfig.Key}, Order: 35}}
 }

@@ -10,7 +10,7 @@ import (
 	"golang.org/x/text/encoding/unicode/utf32"
 )
 
-// Bytes as UTF-8 text, each maximal ill-formed sequence becoming one replacement character as the Unicode standard recommends
+// decodeUTF8 converts data to UTF-8, replacing each maximal invalid byte sequence with U+FFFD.
 func decodeUTF8(data []byte) string {
 	if utf8.Valid(data) {
 		return string(data)
@@ -30,7 +30,7 @@ func decodeUTF8(data []byte) string {
 	return b.String()
 }
 
-// Length of the ill-formed sequence data starts with: its first byte and the following bytes that could still have continued it
+// illFormed returns the byte length of the invalid UTF-8 sequence starting at data[0].
 func illFormed(data []byte) int {
 	need, lo, hi := 0, byte(0x80), byte(0xBF)
 	switch c := data[0]; {
@@ -57,8 +57,7 @@ func illFormed(data []byte) int {
 	return n
 }
 
-// Encoding of a text in UTF-16 or UTF-32 told by its first four bytes, a byte order mark or the zero bytes ASCII leaves in its first
-// characters, and the length of its mark. nil for UTF-8, with the length of its own mark if it has one
+// detect identifies UTF-16/UTF-32 encoding and BOM byte length from leading bytes (returning nil encoding for UTF-8).
 func detect(head []byte) (encoding.Encoding, int) {
 	switch {
 	case bytes.HasPrefix(head, []byte{0, 0, 0xFE, 0xFF}):
@@ -85,7 +84,7 @@ func detect(head []byte) (encoding.Encoding, int) {
 	return nil, 0
 }
 
-// Text in UTF-8, UTF-16 or UTF-32 as UTF-8 without its byte order mark
+// transcode converts UTF-8/16/32 input to BOM-free UTF-8.
 func transcode(data []byte) []byte {
 	enc, mark := detect(data)
 	if enc == nil {

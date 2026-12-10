@@ -18,27 +18,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// ErrUnbounded is the refusal of a replay that the route's wire can not send with its output held to the cap: a wire that sends no
-// recorded attempt again, or an attempt whose reasoning budget or whose wire would lift the cap. The prompt cache of such an attempt is
-// never kept warm
-var ErrUnbounded = errors.New("This request can't be sent again with a small output cap, so its prompt cache isn't kept warm.")
+// ErrUnbounded indicates a recorded request cannot be replayed with a bounded output cap.
+var ErrUnbounded = errors.New("request cannot be replayed with a small output cap; prompt cache not kept warm")
 
-// A replay asked of a route other than the one that sent the attempt, whose cache the replay can not reach
-var errMoved = errors.New("The provider changed since this request was sent, so its prompt cache can't be kept warm.")
+// errMoved indicates the active route differs from the route that originally sent the attempt.
+var errMoved = errors.New("provider changed since request was sent; prompt cache not kept warm")
 
-// Replay sends a recorded attempt again on the route, not streamed and with its output held to the cap, the way a keep-alive of its prompt
-// cache does. It goes through the route's wire alone: no registrant standing on the wire, which already changed the recorded body, no retry,
-// no readying of a server and no recording. The cap is at least 1 and at least the least output the model is known to take. A 401 that
-// judged the route's credential renews it once through the route's keeper and sends again. A refusal that taught a larger least output,
-// which the wire records as it reads the refusal, sends once more with it. Every other failure is returned as it is. ErrUnbounded when the
-// route's wire can not hold the output to the cap. The caller bounds the wait with the context
+// Replay resends a recorded attempt with output capped at cap to keep its prompt cache warm.
+// It bypasses middleware, retries, route preparation, and attempt recording, refreshing auth once on 401
+// or raising cap once if rejected for a higher model minimum output limit.
 func (r *Registry) Replay(ctx context.Context, cfg *config.Config, route provider.Route, sent *provider.Sent, cap int) (*provider.Response,
 	error) {
 	if sent == nil || len(sent.Body) == 0 {
 		return nil, ErrUnbounded
 	}
 	route = wired(route, r.addressed(route)...)
-	// A route that moved off the account, address, API or model the attempt went to reaches another cache, so nothing is sent on it
+	// Reject replay if account, endpoint, API mode, or model changed since the original attempt.
 	if route.Mode != sent.Mode || route.Provider != sent.Route.Provider || route.Account != sent.Route.Account ||
 		route.Model != sent.Route.Model || strings.TrimRight(route.BaseURL, "/") != strings.TrimRight(sent.Route.BaseURL, "/") {
 		return nil, errMoved
@@ -71,7 +66,7 @@ func (r *Registry) Replay(ctx context.Context, cfg *config.Config, route provide
 			}
 			renewed, route.APIKey = true, key
 			log.Info().Str("provider", route.Provider).Str("model", model).
-				Msg("A prompt cache keep-alive was refused its sign-in, so the sign-in was renewed and it was sent once more")
+				Msg("Prompt cache keep-alive auth failed; refreshed credentials and retrying")
 			if client, err = r.replayer(ctx, route); err != nil {
 				return nil, err
 			}
@@ -82,7 +77,7 @@ func (r *Registry) Replay(ctx context.Context, cfg *config.Config, route provide
 			}
 			raised, cap = true, least
 			log.Info().Str("provider", route.Provider).Str("model", model).Int("cap", cap).
-				Msg("A prompt cache keep-alive was refused for its output cap, so it was sent once more with the least cap the model takes")
+				Msg("Prompt cache keep-alive rejected for output cap; retrying with model minimum")
 			if !client.Bounds(sent, cap) {
 				return nil, ErrUnbounded
 			}
@@ -92,7 +87,7 @@ func (r *Registry) Replay(ctx context.Context, cfg *config.Config, route provide
 	}
 }
 
-// The least output cap the model is known to take on the route, as the models host of the registry's host keeps it, 0 when none is known
+// leastOutput returns the learned minimum output token requirement for model on route, or 0 if unknown.
 func (r *Registry) leastOutput(ctx context.Context, cfg *config.Config, route provider.Route, model string) int {
 	host := r.knower()
 	known := Know(ctx, host, cfg, route, model)
@@ -103,8 +98,7 @@ func (r *Registry) leastOutput(ctx context.Context, cfg *config.Config, route pr
 	return least
 }
 
-// The bare client of the route's wire that sends a recorded attempt again, with the key a minted credential gives now. ErrUnbounded when the
-// route's wire sends no recorded attempt again
+// replayer creates an un-wrapped Replayer client for route using a freshly minted token if configured.
 func (r *Registry) replayer(ctx context.Context, route provider.Route) (provider.Replayer, error) {
 	factory, ok := r.Factories()[route.Mode]
 	if !ok {
@@ -128,12 +122,10 @@ func (r *Registry) replayer(ctx context.Context, route provider.Route) (provider
 	return replayer, nil
 }
 
-// Keys of a chat completions body that may lift a replay's output cap, which a provider's or model's extra_body merged to the top of the body
+// Chat Completions output-cap keys that can appear at top level or inside extra_body.
 var chatCaps = []string{"max_tokens", "max_completion_tokens", "max_output_tokens"}
 
-// BoundedChat makes the chat completions body a keep-alive replay: not streamed, its output held to the cap through max_completion_tokens
-// when the body sends that field, max_tokens when it sends that one, both when it sends both, and the field given, max_tokens when none is
-// given, when it sends neither, and no other field that could lift the cap, at the top of the body or in a nested extra_body
+// BoundedChat rewrites a Chat Completions body for non-streaming keep-alive replay with output limited to cap.
 func BoundedChat(body map[string]any, cap int, field string) {
 	delete(body, "stream")
 	delete(body, "stream_options")
@@ -156,9 +148,8 @@ func BoundedChat(body map[string]any, cap int, field string) {
 	}
 }
 
-// Resent returns the payload of a replay laid out as the recorded body it was made from: every value the replay left as it was goes out
-// with the bytes it was recorded with and every field in its recorded place, so the prompt the provider cached reads the same, and only the
-// fields the replay set, dropped or added differ, an added one after the recorded ones. The payload as it is when either is no JSON object
+// Resent serializes payload while preserving raw bytes and key order from recorded for all unmodified values
+// so prompt cache prefixes remain byte-identical.
 func Resent(recorded, payload []byte) []byte {
 	var value any
 	if !Exact(payload, &value) {
@@ -171,8 +162,7 @@ func Resent(recorded, payload []byte) []byte {
 	return out
 }
 
-// relaid encodes the value, decoded with each number kept as written, in the layout of the raw JSON it was decoded from and changed after,
-// and reports whether it is the raw JSON unchanged, which then comes back as it is
+// relaid serializes value using raw bytes where unchanged, reporting whether the result matches raw identically.
 func relaid(value any, raw []byte) ([]byte, bool) {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -254,7 +244,7 @@ func relaid(value any, raw []byte) ([]byte, bool) {
 	return data, false
 }
 
-// members returns the keys of a raw JSON object in the order it has them, each with its raw value, the last one for a key it has twice
+// members parses top-level object keys in order along with their raw JSON values, keeping the last value for duplicates.
 func members(raw []byte) ([]string, map[string][]byte, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -278,7 +268,7 @@ func members(raw []byte) ([]string, map[string][]byte, bool) {
 	return keys, fields, true
 }
 
-// elements returns the raw items of a raw JSON array in order
+// elements parses a raw JSON array into its element raw JSON slices in order.
 func elements(raw []byte) ([][]byte, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()

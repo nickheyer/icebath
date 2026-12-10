@@ -511,103 +511,101 @@ type AgentServiceClient interface {
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	Watch(context.Context, *v1.WatchRequest) (AgentServiceWatchClientStream, error)
-	// Sessions the server runs on the profile, and what each is doing
+	// Lists active sessions managed by the server for a profile and their current status.
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Stops running a session here, stopping its turn. It stays stored
+	// Stops running a session in memory and cancels any active turn while keeping stored history.
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
-	// Ends a session now because its window starts a new session: its reply is stopped, it is no longer run here, its store marks it ended,
-	// and its hooks hear of the end. It stays stored. The session that takes its place names it in the left field of its first message
+	// Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
 	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
-	// Takes back a message the user sent and everything after it, then sends the text in its place
+	// Rewinds a user message and all subsequent messages, then submits replacement text.
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
-	// Answers an approval prompt of the session yes, once, for the session or always
+	// Grants an approval prompt once, for the session, or permanently.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Answers an approval prompt of the session no, with what the user said
+	// Denies an approval prompt with an explanation passed to the agent.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Asks the user in the session before a command that deletes or resets something, unless confirmations are off
+	// Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled.
 	Confirm(context.Context, *v1.ConfirmRequest) (*v1.ConfirmResponse, error)
-	// Locks the answer of one question the agent asked, the last one settling the set
+	// Records the answer to a single agent question, resolving the question set when all questions are answered.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Dismisses the questions the agent asked, the answers locked so far kept
+	// Dismisses an active question set while preserving answers recorded so far.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
-	// Live subagents of the session's spawn tree, the spawn pause, the limits of delegation and the session's failed background delegations
+	// Lists live subagents in a session's spawn tree, pause state, delegation limits, and failed background tasks.
 	Subagents(context.Context, *v1.SubagentsRequest) (*v1.SubagentsResponse, error)
-	// Stops one subagent of the session's spawn tree at its next step, its tools asked to cancel
+	// Stops a subagent in the session's spawn tree at its next step and cancels its running tools.
 	Interrupt(context.Context, *v1.InterruptRequest) (*v1.InterruptResponse, error)
-	// Sends guidance to the reply running, read at its next step: by the session's agent and every subagent running under it, or by one
-	// subagent of its spawn tree
+	// Sends steering instructions read at the next step of the active reply (all agents or a specific subagent).
 	Steer(context.Context, *v1.SteerRequest) (*v1.SteerResponse, error)
-	// Blocks or lets through new subagents of the session's spawn tree, those running going on. Answers the state set
+	// Pauses or resumes spawning new subagents in the session's spawn tree without stopping running ones.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
-	// Newest part of the live transcript of a subagent the session's spawn tree ran, running or finished
+	// Returns the trailing portion of a subagent's live transcript.
 	Tail(context.Context, *v1.TailRequest) (*v1.TailResponse, error)
-	// Keeps a finished spawn tree of the session as the app showed it, for /replay
+	// Persists a completed session spawn tree for /replay.
 	SaveTree(context.Context, *v1.SaveTreeRequest) (*v1.SaveTreeResponse, error)
-	// Spawn trees kept for the session, or for every session, newest first
+	// Lists saved spawn trees for a session or all sessions, ordered newest first.
 	Trees(context.Context, *v1.TreesRequest) (*v1.TreesResponse, error)
-	// One kept spawn tree, by its path
+	// Loads a saved spawn tree by file path.
 	LoadTree(context.Context, *v1.LoadTreeRequest) (*v1.LoadTreeResponse, error)
-	// Puts the session on one account of a provider, or on the provider's rotation, and sets what it does once that account runs out
+	// Pins a session to a provider account or rotation mode and configures exhaustion behavior.
 	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
-	// Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
+	// Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry.
 	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
-	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the user
+	// Ends sessions and runs lifecycle hooks (e.g., on app exit), returning any hook messages for the user.
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
-	// Tells the session's pre_command hooks of a slash command the app runs itself
+	// Notifies pre_command hooks about a slash command handled directly by the client app.
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
-	// What the session keeps for itself over the settings of new sessions, with what is in effect for it
+	// Returns session-level setting overrides and effective settings for a session.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Holds the session to a model of a provider of its profile, or lets it take the model of new sessions again
+	// Overrides the session's model or resets it to the default for new sessions.
 	SetModel(context.Context, *v1.SetModelRequest) (*v1.SetModelResponse, error)
-	// Sets how hard the session's model thinks, or lets it take the effort of new sessions again
+	// Overrides the session's reasoning effort or resets it to the default for new sessions.
 	SetEffort(context.Context, *v1.SetEffortRequest) (*v1.SetEffortResponse, error)
-	// Sets what a message sent while the session's agent works does, or lets it take the choice of new sessions again
+	// Sets how user messages are handled while the agent is busy, or resets to the default for new sessions.
 	SetBusy(context.Context, *v1.SetBusyRequest) (*v1.SetBusyResponse, error)
-	// Sets how fast the session's model is asked to answer, or lets it take the speed of new sessions again
+	// Sets the session's model response speed tier, or resets to the default for new sessions.
 	SetSpeed(context.Context, *v1.SetSpeedRequest) (*v1.SetSpeedResponse, error)
-	// Sends the session's replies through a mixture of agents or through none, or lets it take the mixture of new sessions again
+	// Configures a mixture-of-agents preset for the session, or resets to the default for new sessions.
 	SetMixture(context.Context, *v1.SetMixtureRequest) (*v1.SetMixtureResponse, error)
-	// Standing goals of the profile's sessions: the active and paused ones, and those reached
+	// Lists active, paused, and completed standing goals across profile sessions.
 	Goals(context.Context, *v1.GoalsRequest) (*v1.GoalsResponse, error)
-	// Sets a standing goal on the session in place of the one it has, and starts the agent on it
+	// Assigns or replaces a session's standing goal and starts agent execution toward it.
 	SetGoal(context.Context, *v1.SetGoalRequest) (*v1.SetGoalResponse, error)
-	// Pauses the session's goal until it is resumed
+	// Pauses a session's standing goal until resumed.
 	PauseGoal(context.Context, *v1.PauseGoalRequest) (*v1.PauseGoalResponse, error)
-	// Goes on toward the session's paused goal with all its turns again
+	// Resumes a paused standing goal with a refreshed turn budget.
 	ResumeGoal(context.Context, *v1.ResumeGoalRequest) (*v1.ResumeGoalResponse, error)
-	// Lets go of the session's goal
+	// Clears a session's standing goal.
 	ClearGoal(context.Context, *v1.ClearGoalRequest) (*v1.ClearGoalResponse, error)
-	// Has the agent go on toward the session's parked goal now, without waiting
+	// Wakes a parked standing goal immediately without waiting for its scheduled condition.
 	UnwaitGoal(context.Context, *v1.UnwaitGoalRequest) (*v1.UnwaitGoalResponse, error)
-	// Adds a criterion the session's goal must also meet, takes one out, or takes them all out
+	// Adds, removes, or clears subgoal criteria on a session's standing goal.
 	AddSubgoal(context.Context, *v1.AddSubgoalRequest) (*v1.AddSubgoalResponse, error)
 	RemoveSubgoal(context.Context, *v1.RemoveSubgoalRequest) (*v1.RemoveSubgoalResponse, error)
 	ClearSubgoals(context.Context, *v1.ClearSubgoalsRequest) (*v1.ClearSubgoalsResponse, error)
-	// Adds a command that must pass before the session's goal counts as done, takes one out, or takes them all out
+	// Adds, removes, or clears shell command verification gates on a session's standing goal.
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
 	ClearGates(context.Context, *v1.ClearGatesRequest) (*v1.ClearGatesResponse, error)
-	// Messages the user sent that the agent has not read yet, in the order they go
+	// Lists unread queued, steering, and held messages in processing order.
 	ListQueue(context.Context, *v1.ListQueueRequest) (*v1.ListQueueResponse, error)
-	// Gives a message that waits new text, its attachments kept
+	// Updates the text of a queued message while preserving its attachments.
 	EditQueued(context.Context, *v1.EditQueuedRequest) (*v1.EditQueuedResponse, error)
-	// Takes a message that waits out of the queue
+	// Removes a pending message from the queue.
 	RemoveQueued(context.Context, *v1.RemoveQueuedRequest) (*v1.RemoveQueuedResponse, error)
-	// Puts a queued or held message at another place among them
+	// Reorders a queued or held message within the queue.
 	MoveQueued(context.Context, *v1.MoveQueuedRequest) (*v1.MoveQueuedResponse, error)
-	// Has the agent read a queued message at the next step of the reply running, rather than once it ends
+	// Promotes a queued message to steer the active reply at its next step.
 	SteerQueued(context.Context, *v1.SteerQueuedRequest) (*v1.SteerQueuedResponse, error)
-	// Sends the held messages now, in their order
+	// Immediately dispatches all held messages in order.
 	ReleaseQueue(context.Context, *v1.ReleaseQueueRequest) (*v1.ReleaseQueueResponse, error)
-	// Takes every message that waits out of the queue
+	// Removes all pending messages from the queue.
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
-	// Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
+	// Streams live server sessions initially and on every list or state change.
 	Ongoing(context.Context, *v1.OngoingRequest) (AgentServiceOngoingClientStream, error)
-	// One model call outside any conversation, from instructions and input or from a named prompt template
+	// Executes a standalone model completion outside any conversation from direct inputs or a named prompt template.
 	OneShot(context.Context, *v1.OneShotRequest) (*v1.OneShotResponse, error)
-	// What fills the session's context, part by part, with the window it fills and where the count comes from
+	// Returns a breakdown of session context token usage, window limits, and context files.
 	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
-	// The git checkouts the session and its subagents worked in
+	// Lists Git worktrees used by the session and its subagents.
 	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
 }
 
@@ -662,103 +660,101 @@ type AgentServiceHandler interface {
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	Watch(context.Context, *v1.WatchRequest, AgentServiceWatchServerStream) error
-	// Sessions the server runs on the profile, and what each is doing
+	// Lists active sessions managed by the server for a profile and their current status.
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Stops running a session here, stopping its turn. It stays stored
+	// Stops running a session in memory and cancels any active turn while keeping stored history.
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
-	// Ends a session now because its window starts a new session: its reply is stopped, it is no longer run here, its store marks it ended,
-	// and its hooks hear of the end. It stays stored. The session that takes its place names it in the left field of its first message
+	// Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
 	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
-	// Takes back a message the user sent and everything after it, then sends the text in its place
+	// Rewinds a user message and all subsequent messages, then submits replacement text.
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
-	// Answers an approval prompt of the session yes, once, for the session or always
+	// Grants an approval prompt once, for the session, or permanently.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Answers an approval prompt of the session no, with what the user said
+	// Denies an approval prompt with an explanation passed to the agent.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Asks the user in the session before a command that deletes or resets something, unless confirmations are off
+	// Prompts for user confirmation before executing destructive slash commands unless confirmations are disabled.
 	Confirm(context.Context, *v1.ConfirmRequest) (*v1.ConfirmResponse, error)
-	// Locks the answer of one question the agent asked, the last one settling the set
+	// Records the answer to a single agent question, resolving the question set when all questions are answered.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Dismisses the questions the agent asked, the answers locked so far kept
+	// Dismisses an active question set while preserving answers recorded so far.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
-	// Live subagents of the session's spawn tree, the spawn pause, the limits of delegation and the session's failed background delegations
+	// Lists live subagents in a session's spawn tree, pause state, delegation limits, and failed background tasks.
 	Subagents(context.Context, *v1.SubagentsRequest) (*v1.SubagentsResponse, error)
-	// Stops one subagent of the session's spawn tree at its next step, its tools asked to cancel
+	// Stops a subagent in the session's spawn tree at its next step and cancels its running tools.
 	Interrupt(context.Context, *v1.InterruptRequest) (*v1.InterruptResponse, error)
-	// Sends guidance to the reply running, read at its next step: by the session's agent and every subagent running under it, or by one
-	// subagent of its spawn tree
+	// Sends steering instructions read at the next step of the active reply (all agents or a specific subagent).
 	Steer(context.Context, *v1.SteerRequest) (*v1.SteerResponse, error)
-	// Blocks or lets through new subagents of the session's spawn tree, those running going on. Answers the state set
+	// Pauses or resumes spawning new subagents in the session's spawn tree without stopping running ones.
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
-	// Newest part of the live transcript of a subagent the session's spawn tree ran, running or finished
+	// Returns the trailing portion of a subagent's live transcript.
 	Tail(context.Context, *v1.TailRequest) (*v1.TailResponse, error)
-	// Keeps a finished spawn tree of the session as the app showed it, for /replay
+	// Persists a completed session spawn tree for /replay.
 	SaveTree(context.Context, *v1.SaveTreeRequest) (*v1.SaveTreeResponse, error)
-	// Spawn trees kept for the session, or for every session, newest first
+	// Lists saved spawn trees for a session or all sessions, ordered newest first.
 	Trees(context.Context, *v1.TreesRequest) (*v1.TreesResponse, error)
-	// One kept spawn tree, by its path
+	// Loads a saved spawn tree by file path.
 	LoadTree(context.Context, *v1.LoadTreeRequest) (*v1.LoadTreeResponse, error)
-	// Puts the session on one account of a provider, or on the provider's rotation, and sets what it does once that account runs out
+	// Pins a session to a provider account or rotation mode and configures exhaustion behavior.
 	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
-	// Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
+	// Triggers immediate retry, scheduled reset retry, or cancellation of a pending account limit retry.
 	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
-	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the user
+	// Ends sessions and runs lifecycle hooks (e.g., on app exit), returning any hook messages for the user.
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
-	// Tells the session's pre_command hooks of a slash command the app runs itself
+	// Notifies pre_command hooks about a slash command handled directly by the client app.
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
-	// What the session keeps for itself over the settings of new sessions, with what is in effect for it
+	// Returns session-level setting overrides and effective settings for a session.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Holds the session to a model of a provider of its profile, or lets it take the model of new sessions again
+	// Overrides the session's model or resets it to the default for new sessions.
 	SetModel(context.Context, *v1.SetModelRequest) (*v1.SetModelResponse, error)
-	// Sets how hard the session's model thinks, or lets it take the effort of new sessions again
+	// Overrides the session's reasoning effort or resets it to the default for new sessions.
 	SetEffort(context.Context, *v1.SetEffortRequest) (*v1.SetEffortResponse, error)
-	// Sets what a message sent while the session's agent works does, or lets it take the choice of new sessions again
+	// Sets how user messages are handled while the agent is busy, or resets to the default for new sessions.
 	SetBusy(context.Context, *v1.SetBusyRequest) (*v1.SetBusyResponse, error)
-	// Sets how fast the session's model is asked to answer, or lets it take the speed of new sessions again
+	// Sets the session's model response speed tier, or resets to the default for new sessions.
 	SetSpeed(context.Context, *v1.SetSpeedRequest) (*v1.SetSpeedResponse, error)
-	// Sends the session's replies through a mixture of agents or through none, or lets it take the mixture of new sessions again
+	// Configures a mixture-of-agents preset for the session, or resets to the default for new sessions.
 	SetMixture(context.Context, *v1.SetMixtureRequest) (*v1.SetMixtureResponse, error)
-	// Standing goals of the profile's sessions: the active and paused ones, and those reached
+	// Lists active, paused, and completed standing goals across profile sessions.
 	Goals(context.Context, *v1.GoalsRequest) (*v1.GoalsResponse, error)
-	// Sets a standing goal on the session in place of the one it has, and starts the agent on it
+	// Assigns or replaces a session's standing goal and starts agent execution toward it.
 	SetGoal(context.Context, *v1.SetGoalRequest) (*v1.SetGoalResponse, error)
-	// Pauses the session's goal until it is resumed
+	// Pauses a session's standing goal until resumed.
 	PauseGoal(context.Context, *v1.PauseGoalRequest) (*v1.PauseGoalResponse, error)
-	// Goes on toward the session's paused goal with all its turns again
+	// Resumes a paused standing goal with a refreshed turn budget.
 	ResumeGoal(context.Context, *v1.ResumeGoalRequest) (*v1.ResumeGoalResponse, error)
-	// Lets go of the session's goal
+	// Clears a session's standing goal.
 	ClearGoal(context.Context, *v1.ClearGoalRequest) (*v1.ClearGoalResponse, error)
-	// Has the agent go on toward the session's parked goal now, without waiting
+	// Wakes a parked standing goal immediately without waiting for its scheduled condition.
 	UnwaitGoal(context.Context, *v1.UnwaitGoalRequest) (*v1.UnwaitGoalResponse, error)
-	// Adds a criterion the session's goal must also meet, takes one out, or takes them all out
+	// Adds, removes, or clears subgoal criteria on a session's standing goal.
 	AddSubgoal(context.Context, *v1.AddSubgoalRequest) (*v1.AddSubgoalResponse, error)
 	RemoveSubgoal(context.Context, *v1.RemoveSubgoalRequest) (*v1.RemoveSubgoalResponse, error)
 	ClearSubgoals(context.Context, *v1.ClearSubgoalsRequest) (*v1.ClearSubgoalsResponse, error)
-	// Adds a command that must pass before the session's goal counts as done, takes one out, or takes them all out
+	// Adds, removes, or clears shell command verification gates on a session's standing goal.
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
 	ClearGates(context.Context, *v1.ClearGatesRequest) (*v1.ClearGatesResponse, error)
-	// Messages the user sent that the agent has not read yet, in the order they go
+	// Lists unread queued, steering, and held messages in processing order.
 	ListQueue(context.Context, *v1.ListQueueRequest) (*v1.ListQueueResponse, error)
-	// Gives a message that waits new text, its attachments kept
+	// Updates the text of a queued message while preserving its attachments.
 	EditQueued(context.Context, *v1.EditQueuedRequest) (*v1.EditQueuedResponse, error)
-	// Takes a message that waits out of the queue
+	// Removes a pending message from the queue.
 	RemoveQueued(context.Context, *v1.RemoveQueuedRequest) (*v1.RemoveQueuedResponse, error)
-	// Puts a queued or held message at another place among them
+	// Reorders a queued or held message within the queue.
 	MoveQueued(context.Context, *v1.MoveQueuedRequest) (*v1.MoveQueuedResponse, error)
-	// Has the agent read a queued message at the next step of the reply running, rather than once it ends
+	// Promotes a queued message to steer the active reply at its next step.
 	SteerQueued(context.Context, *v1.SteerQueuedRequest) (*v1.SteerQueuedResponse, error)
-	// Sends the held messages now, in their order
+	// Immediately dispatches all held messages in order.
 	ReleaseQueue(context.Context, *v1.ReleaseQueueRequest) (*v1.ReleaseQueueResponse, error)
-	// Takes every message that waits out of the queue
+	// Removes all pending messages from the queue.
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
-	// Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
+	// Streams live server sessions initially and on every list or state change.
 	Ongoing(context.Context, *v1.OngoingRequest, AgentServiceOngoingServerStream) error
-	// One model call outside any conversation, from instructions and input or from a named prompt template
+	// Executes a standalone model completion outside any conversation from direct inputs or a named prompt template.
 	OneShot(context.Context, *v1.OneShotRequest) (*v1.OneShotResponse, error)
-	// What fills the session's context, part by part, with the window it fills and where the count comes from
+	// Returns a breakdown of session context token usage, window limits, and context files.
 	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
-	// The git checkouts the session and its subagents worked in
+	// Lists Git worktrees used by the session and its subagents.
 	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
 }
 

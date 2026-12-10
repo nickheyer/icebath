@@ -12,15 +12,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// The verbs below keep the viewer closes, a session close that a client window asked for and that the process running the session
-// carries out, read the input ledger for pending work, and end sessions only when the ledger allows it. A viewer close is a state_meta
-// record under closePrefix and the session id, and its record is the text the caller stored
+// Viewer close tracking in state_meta (under closePrefix + session ID), pending ledger probes, and ledger-gated session ending.
 
-// localPrefix begins the id of every bound local session, the id authority.LocalID derives. The ledger names a local session by that id,
-// which a segment of the conversation carries as its chat id
+// localPrefix identifies bound local session IDs derived by authority.LocalID and referenced in chat_id/ledger records.
 const localPrefix = "local-"
 
-// StoreViewerClose stores the record as the pending viewer close of the session, over any record stored before, under the epoch fence.
+// StoreViewerClose upserts the pending viewer close record for session under the epoch fence.
 func (s *store) StoreViewerClose(ctx context.Context, epoch authority.Epoch, session, record string) error {
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if err := s.fence(ctx, tx, epoch); err != nil {
@@ -31,8 +28,7 @@ func (s *store) StoreViewerClose(ctx context.Context, epoch authority.Epoch, ses
 	return typed(err, session)
 }
 
-// ForgetViewerClose deletes the stored close of the session while it is exactly the record, under the epoch fence, and reports whether it
-// deleted one: the close completed or was cancelled.
+// ForgetViewerClose removes session's viewer close record under the epoch fence if it still matches record, reporting whether one was deleted.
 func (s *store) ForgetViewerClose(ctx context.Context, epoch authority.Epoch, session, record string) (bool, error) {
 	var forgot bool
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -54,10 +50,7 @@ func (s *store) ForgetViewerClose(ctx context.Context, epoch authority.Epoch, se
 	return forgot, nil
 }
 
-// ForgetFinishedViewerCloses deletes in one write under the epoch fence every stored close that has nothing left to finish, and returns
-// how many it deleted. A close has nothing left when the session it names holds a local receipt whose target ended other than by a
-// summary, the session has no queued, started or unknown input, and neither the session nor the target has a live worker. A close whose
-// session holds no receipt stays.
+// ForgetFinishedViewerCloses removes all viewer closes under the epoch fence if their target non-compaction session ended without pending ledger work.
 func (s *store) ForgetFinishedViewerCloses(ctx context.Context, epoch authority.Epoch) (int, error) {
 	var forgot int64
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -85,7 +78,7 @@ func (s *store) ForgetFinishedViewerCloses(ctx context.Context, epoch authority.
 	return int(forgot), nil
 }
 
-// ViewerClose returns the stored close record of the session and true, and false when it has none.
+// ViewerClose returns the stored close record for session and whether one exists.
 func (s *store) ViewerClose(ctx context.Context, session string) (string, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -95,7 +88,7 @@ func (s *store) ViewerClose(ctx context.Context, session string) (string, bool, 
 	return meta(ctx, db, closePrefix+session)
 }
 
-// ViewerCloses returns every stored close, ordered by session and then by record.
+// ViewerCloses lists all stored viewer closes ordered by session and record.
 func (s *store) ViewerCloses(ctx context.Context) ([]authority.StoredClose, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -125,14 +118,11 @@ func (s *store) ViewerCloses(ctx context.Context) ([]authority.StoredClose, erro
 	return closes, nil
 }
 
-// pendingProbe reads the status of an input on the session ?1 that is not terminal, or else of a worker execution on it that is not
-// terminal. Each list names every status but terminal that the table's check allows, so the probe seeks the live rows in the session and
-// status index and never reads the settled history of the session
+// pendingProbe queries the non-terminal status of any admission or worker execution for session ?1 using the (session_id, status) index.
 const pendingProbe = `SELECT status FROM admissions WHERE session_id = ?1 AND status IN ('queued', 'started', 'unknown')
 	UNION ALL SELECT status FROM worker_executions WHERE session_id = ?1 AND status IN ('registered', 'running', 'unknown') LIMIT 1`
 
-// pendingStatus returns the status of an input on the session that is not terminal, or else the status of a worker execution on it that
-// is not terminal, and an empty text when there is neither
+// pendingStatus returns any non-terminal admission or worker execution status for session, or empty if idle.
 func pendingStatus(ctx context.Context, q querier, session string) (string, error) {
 	var status string
 	err := q.QueryRowContext(ctx, pendingProbe, session).Scan(&status)
@@ -142,8 +132,7 @@ func pendingStatus(ctx context.Context, q querier, session string) (string, erro
 	return status, err
 }
 
-// PendingLedgerStatus returns, in one read, the status of an input for key that is not terminal, or else the status of a worker execution
-// on key that is not terminal, and an empty text when there is neither. Among several of one kind, any one may answer.
+// PendingLedgerStatus returns a non-terminal admission or execution status for key if any exists.
 func (s *store) PendingLedgerStatus(ctx context.Context, key string) (string, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -153,11 +142,8 @@ func (s *store) PendingLedgerStatus(ctx context.Context, key string) (string, er
 	return pendingStatus(ctx, db, key)
 }
 
-// EndUnlessLedgerBusy ends the session with the reason unless the input ledger or a live worker holds work for the session, for key, for
-// the local id that the session carries as its chat id, or for the creation id of the local conversation the session belongs to, where an
-// empty key names no key. The check and the end are one write with no epoch fence, because a viewer that never began an epoch runs it. It
-// reports true when it ended the session, when the session had ended before, which keeps its first end, and when no such session exists.
-// An end for a reset reason moves the conversation generation of the session's chat forward.
+// EndUnlessLedgerBusy ends session unless pending admissions or executions exist on session, key, bound chat_id, or local conversation root.
+// Already-ended and missing sessions return true, and reset reasons advance conversation generation.
 func (s *store) EndUnlessLedgerBusy(ctx context.Context, session, key, reason string) (bool, error) {
 	var free, ended bool
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -197,10 +183,8 @@ func (s *store) EndUnlessLedgerBusy(ctx context.Context, session, key, reason st
 	return free, nil
 }
 
-// EndAfterSettlement ends the session with the reason in one conditional write, when the epoch is live and held by this process, the
-// runtime generation of the session is the generation of settled, the admission is terminal on the session with the epoch and the
-// generation of settled, no input and no worker execution on the session is pending, and the session is open. Every miss, a retired
-// epoch included, is false and no refusal. An end for a reset reason moves the conversation generation of the session's chat forward.
+// EndAfterSettlement atomically ends an open idle session matching the active epoch, turn generation, and settled admission, advancing
+// conversation generation on reset reasons and returning false without error on any mismatch.
 func (s *store) EndAfterSettlement(ctx context.Context, epoch authority.Epoch, session, admission string, settled authority.Fence,
 	reason string) (bool, error) {
 	var ended bool
@@ -225,8 +209,7 @@ func (s *store) EndAfterSettlement(ctx context.Context, epoch authority.Epoch, s
 	return ended, nil
 }
 
-// endAndBump runs the end of the session that the statement writes, and reports whether it ended the session. Only an end the statement
-// wrote moves the conversation generation, so an end that changed nothing never turns the chat over to a new conversation
+// endAndBump executes statement and bumps conversation generation only when a session row was newly ended.
 func endAndBump(ctx context.Context, tx *sql.Tx, query string, args []any, session, reason string) (bool, error) {
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -239,16 +222,12 @@ func endAndBump(ctx context.Context, tx *sql.Tx, query string, args []any, sessi
 	return true, bumpConversation(ctx, tx, session, reason)
 }
 
-// resetReason reports whether an end for the reason starts the chat of the session over: a reset, a switch, an idle or daily start, a
-// suspension or an expired resume. A summary continues the same conversation, and a new session in a window has no chat to turn over
+// resetReason reports whether ending for reason starts a fresh conversation (compaction and new window sessions do not).
 func resetReason(reason string) bool {
 	return sessions.Boundary(reason) && reason != sessions.EndNewSession
 }
 
-// bumpConversation moves the conversation generation of the chat the session belongs to forward by one, inside the write that ended the
-// session for the reason, when the reason starts the chat over. The chat is the surface label and the session key of the session, and a
-// session without either has no chat. The generation only goes up and its row is never deleted, so the prompt cache scope of a
-// conversation that ended is never handed out again, also after the session is deleted
+// bumpConversation increments conversation generation monotonically on reset ends so prompt-cache scopes are never reused even after deletion.
 func bumpConversation(ctx context.Context, tx *sql.Tx, session, reason string) error {
 	if !resetReason(reason) {
 		return nil

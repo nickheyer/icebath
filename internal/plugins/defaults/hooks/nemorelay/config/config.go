@@ -1,36 +1,36 @@
 package config
 
-// Settings each profile has for NeMo Relay, the runtime whose plugins of the user's see and may change what the agent does
+// Configuration keys for per-profile NeMo Relay plugin runtimes.
 const (
 	Key = "nemo_relay"
-	// Relay runs for the profile's sessions: off until a user turns it on, which installs its runtime
+	// Enables NeMo Relay for the profile and triggers runtime installation.
 	Enabled = Key + ".enabled"
-	// The plugins.toml the plugins are set up in, the profile's own when empty
+	// Path to plugins.toml; defaults to the profile directory.
 	PluginsFile = Key + ".plugins_file"
-	// Plugins of the file kept off for the profile, by their kind
+	// Plugin kinds or IDs disabled for this profile.
 	Off = Key + ".off"
-	// Longest one step of the scopes may take before the agent goes on without it
+	// Maximum wait for scope recording hooks before continuing.
 	ScopeTimeout = Key + ".scope_timeout"
-	// Longest the plugins may hold one tool call or model request before it goes ahead without them
+	// Maximum wait for plugins handling a tool call or model request.
 	PluginTimeout = Key + ".plugin_timeout"
-	// A session starts a new segment once its context is compacted, and after this many of the user's messages
+	// Session rotation controls on compaction and user message count.
 	RotateOnCompaction = Key + ".rotate_on_compaction"
 	SegmentLength      = Key + ".segment_length"
 )
 
-// Name of the plugin: its runner service, its screen, its slash word and the Python set of its runtime
+// Plugin identifier constants.
 const (
 	Name    = "nemorelay"
 	Service = "nemo-relay"
 	Extra   = "nemo-relay"
 )
 
-// Folder of a profile holding its plugins.toml, the file's name, and the log of its runtime under the profile's logs
+// Profile-relative file and log paths.
 const (
 	Folder  = "nemo-relay"
 	File    = "plugins.toml"
 	LogName = "nemo-relay.log"
 )
 
-// Version of nemo_relay the pinned set installs, which the runtime must report
+// Version is the pinned nemo_relay package version.
 const Version = "0.11.0"

@@ -16,14 +16,13 @@ type landers struct {
 	shell *hooks.Registrant
 }
 
-// Commands another agent ran on its events, added as shell hooks of the same events, each running only once the user allows it, as
-// every hook added here does
+// Register registers migration handlers for importing shell hooks into the profile.
 func Register(registry *migrate.Registry, shell *hooks.Registrant) {
 	l := landers{shell: shell}
 	registry.Register(migrate.Landers{{Kind: migrate.Hook{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// Whether the profile has a hook of the event that runs the command, as it is written
+// has reports whether the profile already configures command for event.
 func (l landers) has(cfg *config.Config, event, command string) bool {
 	return slices.ContainsFunc(l.shell.Configured(cfg), func(spec hooks.Spec) bool {
 		return spec.Event == event && (spec.Written == command || spec.Command == command)
@@ -35,14 +34,14 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	point, known := corehooks.PointOf(v.Event)
 	switch {
 	case !known || point.NoShell:
-		return migrate.Fit{State: migrate.Refused, Why: "icebath has no hook event " + v.Event + " a command can run on."}
+		return migrate.Fit{State: migrate.Refused, Why: "icebath has no shell hook event named " + v.Event + "."}
 	case strings.TrimSpace(v.Command) == "":
-		return migrate.Fit{State: migrate.Refused, Why: "It runs no command."}
+		return migrate.Fit{State: migrate.Refused, Why: "Hook command is empty."}
 	}
 	title := shellconfig.PointOf(v.Event).Title
-	fit := migrate.Fit{To: "Hooks › " + title, Note: "It runs once you allow it on the Hooks page, as every hook added here does."}
+	fit := migrate.Fit{To: "Hooks › " + title, Note: "Imported hooks require approval on the Hooks page before running."}
 	if l.has(cfg, v.Event, strings.TrimSpace(v.Command)) {
-		fit.State, fit.Does = migrate.Same, "A hook runs it on "+title+" already"
+		fit.State, fit.Does = migrate.Same, "Already configured on "+title
 		return fit
 	}
 	fit.State, fit.Does = migrate.Fresh, "Runs "+strings.TrimSpace(v.Command)+" on "+title
@@ -62,7 +61,7 @@ func (l landers) land(_ context.Context, cfg *config.Config, thing migrate.Thing
 	return migrate.Landed{Did: migrate.Added, Name: v.Event, Parts: []string{command}, Said: said}, nil
 }
 
-// Takes the hook the import added out again, with any consent given to it since
+// undo removes hooks added by this migration along with their allowlist entries.
 func (l landers) undo(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	removed := 0
 	for _, command := range landed.Parts {
@@ -73,7 +72,7 @@ func (l landers) undo(_ context.Context, cfg *config.Config, landed migrate.Land
 		removed += n
 	}
 	if removed == 0 {
-		return "The hook was gone already.", nil
+		return "Hook was already removed.", nil
 	}
-	return "Removed the hook " + strings.Join(landed.Parts, ", ") + ".", nil
+	return "Removed hook " + strings.Join(landed.Parts, ", ") + ".", nil
 }

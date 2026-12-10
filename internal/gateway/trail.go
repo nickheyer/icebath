@@ -25,84 +25,81 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Least time between two posts or changes of the messages that show the lines of a reply's tool calls
+// trailEvery is the minimum interval between tool progress message updates.
 const trailEvery = 1500 * time.Millisecond
 
-// Room kept free in a message of lines under the most the app takes, so the count of a line that comes again still fits
+// trailRoom reserves space below the platform message limit for repeat-count suffixes.
 const trailRoom = 64
 
-// How long a tool call runs before the chat is told, once, that /verbose shows fewer lines
+// longCall is the call duration after which the one-time /verbose tip is shown.
 const longCall = 30 * time.Second
 
-// Most the log of tool calls grows to before it is turned over, and how many of the logs before it are kept
+// callLogLimit and callLogsKept bound rotation of tool_calls.log.
 const (
 	callLogLimit = 5 << 20
 	callLogsKept = 3
 )
 
-// What the lines of a trail are besides the modes of tool progress: the card of tasks shown as text
+// trailCard identifies text-fallback task card trails.
 const trailCard = "card"
 
-// The tip a chat is told once a tool ran long, where /verbose may change what it shows
-const progressTip = "💡 That tool took a while, and each step shows here. If that is too noisy, send /verbose to cycle through " +
-	"off, new, all, verbose and log. This tip shows once."
+// progressTip is shown once after a long tool call when /verbose is enabled.
+const progressTip = "💡 That tool took a while. Use /verbose to cycle progress output (off, new, all, verbose, log). This tip appears once."
 
-// Modes /verbose goes through in a chat, each the next of the one before
+// verbosities lists /verbose progress modes in cycle order.
 var verbosities = []string{gatewayconfig.ProgressOff, gatewayconfig.ProgressNew, gatewayconfig.ProgressAll, gatewayconfig.ProgressVerbose,
 	gatewayconfig.ProgressLog}
 
-// What each mode of tool progress shows, as /verbose tells it
+// progressSaid describes each progress mode for /verbose responses.
 var progressSaid = map[string]string{
 	gatewayconfig.ProgressOff:     "tool calls are hidden",
-	gatewayconfig.ProgressNew:     "a line shows each time the agent goes on to another tool",
-	gatewayconfig.ProgressAll:     "a line shows for each tool call",
-	gatewayconfig.ProgressVerbose: "each tool call shows with its arguments",
-	gatewayconfig.ProgressLog:     "nothing shows in the chat, and each call is written to tool_calls.log in the profile's logs folder",
+	gatewayconfig.ProgressNew:     "shows a line when switching to a different tool",
+	gatewayconfig.ProgressAll:     "shows a line for each tool call",
+	gatewayconfig.ProgressVerbose: "shows each tool call with its arguments",
+	gatewayconfig.ProgressLog:     "hidden in chat; logged to tool_calls.log in the profile logs folder",
 }
 
-// trail is the line set that shows a reply's tool calls in its chat, following the profile's tool progress setting, in messages apart from
-// the reply messages: built up in one message that is edited as lines arrive, with a new one started below each reply message that lands,
-// or each line in its own message. A task card that an app could not show goes the same way, as text the host edits.
+// trail manages tool progress messages for a reply, either editing a single message or posting per line.
+// It is also used for text-fallback task cards when native task cards are unsupported.
 type trail struct {
 	mu sync.Mutex
-	// The reply shows no lines
+	// True when progress display is disabled for this reply.
 	none bool
-	// The tool progress of the app, of which ProgressNew, ProgressAll and ProgressVerbose give lines of tool calls, or the card of tasks
-	// as text. And whether the thinking of the model shows among the lines, and the tools by their titles rather than their names
+	// Progress mode (ProgressNew/All/Verbose or trailCard), thinking display flag, and friendly tool-name flag.
 	mode               string
 	thinking, friendly bool
-	// Each line goes in a message of its own, as the profile asks or as the app took no change of a message
+	// True when each line is posted as its own message rather than edited into one message.
 	apart bool
-	// limit is the most characters a message of lines can have, counted the app's way. It is zero when the app has no limit.
+	// Maximum characters per progress message after rendering (zero if unlimited).
 	limit int
-	// Lines of the message being built and how many of them it shows, the line that came last as it came and how many times it came again
+	// Buffered lines for the active message, displayed line count, last line text, and repeat count.
 	lines []string
 	shown int
 	last  string
 	count int
-	// The message that shows the lines, empty before it is posted, and the text it shows
+	// Active editable progress message ID and its last rendered text.
 	id, text string
-	// Lines of a trail whose lines go apart that are still to be posted
+	// Queued lines waiting to be posted individually when apart is true.
 	queued []string
-	// Every message the trail posted, which a clean up takes away
+	// Message IDs posted by this trail, tracked for optional post-reply cleanup.
 	posted []string
-	// When the chat was last shown a change, and what shows the change that waits for the gap since then to be long enough
+	// Timestamp of the last display update and debounce timer.
 	at    time.Time
 	timer *time.Timer
-	// Tool of the call that last got a line, whether that line showed a command, and when each call still running started
+	// Last tool name, shell block state, and start times of active calls.
 	tool  string
 	shell bool
 	begun map[string]time.Time
-	// The reply was stopped, so no line comes any more, or failed, so nothing is taken away. Done once the reply ended
+	// Lifecycle flags for stopping updates or skipping cleanup on failure.
 	stopped, failed, done bool
 }
 
-// Whether the tool progress gives the chat lines of tool calls
+// callLines reports whether mode renders tool calls as chat lines.
 func callLines(mode string) bool {
 	return mode == gatewayconfig.ProgressNew || mode == gatewayconfig.ProgressAll || mode == gatewayconfig.ProgressVerbose
 }
 
-// The definition of the tool of the name as the host's tools know it, and whether they do: a bare one of that name where they know none
+// toolOf returns the registered tool definition for name, or a bare fallback.
 func (g *Gateway) toolOf(name string) (tools.Def, bool) {
 	if g.guard != nil {
 		if def, ok := g.guard.Def(name); ok {
@@ -112,9 +109,7 @@ func (g *Gateway) toolOf(name string) (tools.Def, bool) {
 	return tools.Def{Name: name}, false
 }
 
-// trailOf returns the current reply's trail, made at its first line. It is nil when the chat is shown no lines: the reply may be left out,
-// because the lines would stay whatever the reply's outcome, neither the mode nor the app's thinking lines show anything in the chat, or
-// the app can't edit messages, which building up lines needs. Mode says what the lines are: the profile's tool progress or the task card.
+// trailOf initializes and returns the reply's progress trail, or nil if disabled or unsupported.
 func (g *Gateway) trailOf(f *follow, mode string) *trail {
 	if f.trail != nil {
 		if f.trail.none {
@@ -148,10 +143,7 @@ func (g *Gateway) trailOf(f *follow, mode string) *trail {
 	return t
 }
 
-// trailed shows the current reply's tool calls as lines in its chat, following the app's tool progress setting, when no task card replaces
-// them: a line for each call that starts, or only when the reply moves to another tool, with the call's subject or every argument. The log
-// mode writes each call to the tool call log instead. A tool that asks the user something has no line because the question shows itself,
-// and after a long call the chat gets a one-time note that /verbose shows fewer lines, when the profile lets /verbose change them.
+// trailed renders tool call progress lines or logs calls according to the platform progress mode.
 func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 	if !f.replying {
 		return
@@ -197,10 +189,10 @@ func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 		t.add(cfg, t.line(def, call.Arguments))
 	}
 	t.mu.Unlock()
-	// The tip is recorded before it shows, and a record that could not be saved leaves it for the next long call
+	// Persist the tip flag before displaying so a failed write retries on the next long call.
 	if tip {
 		if err := cfg.Change(gatewayconfig.ProgressTipped, true); err != nil {
-			link.Log().Debug().Err(err).Msg("The /verbose tip's shown-once record could not be saved, so the tip waits for the next long call")
+			link.Log().Debug().Err(err).Msg("Failed to save /verbose tip flag; will retry on next long call")
 		} else {
 			t.mu.Lock()
 			t.add(cfg, progressTip)
@@ -210,9 +202,8 @@ func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 	g.showLines(ctx, f, t, false)
 }
 
-// line returns what a tool progress line says about a call that starts: the sign and the title of its tool, then the call's full subject,
-// or in verbose mode every argument. The full command a shell runs shows as code, under its tool's title only when the line before did not
-// show a command. It is called with the trail held.
+// line formats a tool call progress entry (shell code block, verbose arguments, or tool subject).
+// Must be called with t.mu held.
 func (t *trail) line(def tools.Def, arguments string) string {
 	name := def.Label()
 	if !t.friendly {
@@ -243,8 +234,7 @@ func (t *trail) line(def tools.Def, arguments string) string {
 	return head + ": \"" + subject + "\""
 }
 
-// The text of the argument of the name a call was called with as it was given, empty where it gave none. The first argument that is text
-// where no name is given
+// argument extracts the named string argument, or the first non-empty string argument if name is empty.
 func argument(arguments, name string) string {
 	var given map[string]any
 	if json.Unmarshal([]byte(arguments), &given) != nil {
@@ -262,11 +252,10 @@ func argument(arguments, name string) string {
 	return ""
 }
 
-// escaped matches the JSON escapes that a verbose tool progress line shows as the characters they stand for inside the code.
+// escaped matches JSON newline and tab escape sequences for readable verbose output.
 var escaped = regexp.MustCompile(`\\(.)`)
 
-// arguedWith returns the names of a call's arguments, in order, and the full arguments as a line of JSON shown as code. A call without
-// arguments gives empty results.
+// arguedWith formats sorted argument keys and a JSON code block for verbose progress lines.
 func arguedWith(arguments string) ([]string, string) {
 	var given map[string]any
 	if json.Unmarshal([]byte(arguments), &given) != nil || len(given) == 0 {
@@ -281,7 +270,7 @@ func arguedWith(arguments string) ([]string, string) {
 	if strings.Contains(text, "```") {
 		return keys, text
 	}
-	// Line ends and tabs inside the arguments read as what they are
+	// Render escaped newlines and tabs literally inside code blocks.
 	text = escaped.ReplaceAllStringFunc(text, func(escape string) string {
 		switch escape[1:] {
 		case "n":
@@ -294,7 +283,7 @@ func arguedWith(arguments string) ([]string, string) {
 	return keys, "```\n" + text + "\n```"
 }
 
-// The value as JSON on one line, with what HTML would read otherwise left as it is
+// plainJSON encodes value as single-line JSON without HTML escaping.
 func plainJSON(value any) string {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -305,7 +294,7 @@ func plainJSON(value any) string {
 	return strings.TrimRight(out.String(), "\n")
 }
 
-// The line with how many times it came, after a block of code it ends with on a line of its own
+// repeated appends a repeat multiplier suffix to a progress line.
 func repeated(line string, times int) string {
 	count := "(×" + strconv.Itoa(times) + ")"
 	if body := strings.TrimRight(line, "\r\n"); strings.HasSuffix(body, "```") {
@@ -314,10 +303,7 @@ func repeated(line string, times int) string {
 	return line + " " + count
 }
 
-// Adds a line with every secret in it masked, as all text a chat is sent has, one the same as the line that came last counting it again
-// rather than coming twice. The line is masked whole as it comes, before the app's markup is written and before a line too long for one
-// message is cut, so no secret is cut in two halves a mask would each miss. The messages of lines send what the lines hold. Called with
-// the trail held
+// add redacts secrets from line and appends it, collapsing consecutive duplicates under t.mu.
 func (t *trail) add(cfg *config.Config, line string) {
 	line = terminal.RedactChat(cfg, line)
 	if line == t.last && (t.apart || len(t.lines) > 0) {
@@ -338,8 +324,7 @@ func (t *trail) add(cfg *config.Config, line string) {
 	t.lines = append(t.lines, line)
 }
 
-// Shows the chat the lines that came since it was last shown them, once the gap since the last change is long enough, or at once where
-// now says so, such as before a message of the reply lands below them. What waits for the gap is shown by a timer once it is over
+// showLines flushes pending progress lines immediately or schedules a debounced update.
 func (g *Gateway) showLines(ctx context.Context, f *follow, t *trail, now bool) {
 	link, r := f.link, f.route
 	r.posting.Lock()
@@ -378,15 +363,14 @@ func (g *Gateway) showLines(ctx context.Context, f *follow, t *trail, now bool) 
 		t.alone(ctx, link, conn, chat, quiet)
 	}
 	t.at = time.Now()
-	// An app that stops saying the bot writes once a message lands is told again, as the reply goes on
+	// Refresh typing indicator since posting clears it on some platforms.
 	if typer, ok := conn.(Typer); ok && link.shows(gatewayconfig.LeafTyping, true) {
 		typer.Typing(ctx, chat)
 	}
 }
 
-// together brings the growing line messages up to date with the lines: the message that shows them is edited, and lines past one message's
-// limit continue in the next, after the full message is settled. When the app refuses an edit or does not return a message id, each line after
-// that goes in its own message. It is called with the chat's posting and the trail held.
+// together updates or splits the combined progress message, falling back to per-line posts on edit failure.
+// Must be called with r.posting and t.mu held.
 func (t *trail) together(ctx context.Context, link *Link, conn Connection, chat Chat, quiet bool) {
 	if len(t.lines) == 0 {
 		return
@@ -408,7 +392,7 @@ func (t *trail) together(ctx context.Context, link *Link, conn Connection, chat 
 						return
 					}
 					link.Log().Debug().Str("chat", chat.ID).Err(err).
-						Msg("The app rejected a tool progress edit, so each line is posted separately")
+						Msg("Progress edit rejected; switching to separate messages per line")
 					t.apart = true
 					t.queued = append(t.queued, t.unshown(groups[i:])...)
 					settle(ctx, conn, chat, []string{t.id})
@@ -425,7 +409,7 @@ func (t *trail) together(ctx context.Context, link *Link, conn Connection, chat 
 		}
 		sent, err := conn.Send(ctx, chat, Outgoing{Text: text, Silent: quiet, Growing: true, Role: Progress})
 		if err != nil {
-			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A message of tool progress could not be posted")
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Failed to post tool progress message")
 			return
 		}
 		t.posted = append(t.posted, sent.IDs...)
@@ -441,7 +425,7 @@ func (t *trail) together(ctx context.Context, link *Link, conn Connection, chat 
 		}
 		t.id, t.text = sent.ID(), text
 	}
-	// When the last line was split into pieces, add does not count its repeat, so the same line coming again is posted in full.
+	// Reset repeat tracking when the last line was split across messages.
 	if last := groups[len(groups)-1]; len(last) == 0 || last[len(last)-1] != t.lines[len(t.lines)-1] {
 		t.last, t.count = "", 0
 	}
@@ -449,8 +433,7 @@ func (t *trail) together(ctx context.Context, link *Link, conn Connection, chat 
 	t.shown = len(t.lines)
 }
 
-// unshown returns the lines in the groups that the message being edited does not show yet, and at least its last line, because that line
-// may have repeated since. It is called with the trail held.
+// unshown returns lines not yet posted in the current progress message. Must be called with t.mu held.
 func (t *trail) unshown(groups [][]string) []string {
 	var out []string
 	for i, group := range groups {
@@ -466,9 +449,7 @@ func (t *trail) unshown(groups [][]string) []string {
 	return out
 }
 
-// groups returns the lines of the message being built, grouped as many to a message as fit the app's limit once rendered. A line over one
-// message's limit is split into pieces, each in its own message except the last, so none of its characters are lost. It is called with the
-// trail held.
+// groups batches lines into platform-sized messages, splitting oversized lines. Must be called with t.mu held.
 func (t *trail) groups(link *Link) [][]string {
 	if t.limit <= 0 {
 		return [][]string{t.lines}
@@ -499,9 +480,7 @@ func (t *trail) groups(link *Link) [][]string {
 	return append(out, current)
 }
 
-// alone posts each waiting line in its own message, and a line over one message's limit in several messages, so none of its characters are
-// lost. When the app refuses a message, the message is dropped, so it never delays the others. It is called with the chat's posting and the
-// trail held.
+// alone posts each queued progress line as separate messages. Must be called with r.posting and t.mu held.
 func (t *trail) alone(ctx context.Context, link *Link, conn Connection, chat Chat, quiet bool) {
 	for len(t.queued) > 0 {
 		line := t.queued[0]
@@ -509,7 +488,7 @@ func (t *trail) alone(ctx context.Context, link *Link, conn Connection, chat Cha
 		for _, text := range Split(line, t.limit, link.Platform.render, link.Platform.measure) {
 			sent, err := conn.Send(ctx, chat, Outgoing{Text: text, Silent: quiet, Role: Progress})
 			if err != nil {
-				link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A line of tool progress could not be posted")
+				link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Failed to post tool progress line")
 				continue
 			}
 			t.posted = append(t.posted, sent.IDs...)
@@ -517,9 +496,7 @@ func (t *trail) alone(ctx context.Context, link *Link, conn Connection, chat Cha
 	}
 }
 
-// Parts the lines shown so far from those to come, as a message of the reply, a prompt or a notice is about to land below them: what
-// waits is shown first, and the lines after go in a new message below what landed. A card of tasks shown as text stays the one message
-// it is
+// parted flushes pending progress lines and starts a new trail message below subsequent reply posts.
 func (g *Gateway) parted(ctx context.Context, f *follow) {
 	t := f.trail
 	if t == nil || t.none {
@@ -531,7 +508,7 @@ func (g *Gateway) parted(ctx context.Context, f *follow) {
 	}
 	t.mu.Lock()
 	id := t.id
-	// Lines the app would not take yet, as it asked to wait, begin the next message rather than being lost
+	// Carry over unposted lines to the next message instead of dropping them.
 	waiting := slices.Clone(t.lines[min(t.shown, len(t.lines)):])
 	t.id, t.text, t.lines, t.shown, t.last, t.count, t.shell = "", "", waiting, 0, "", 0, false
 	t.mu.Unlock()
@@ -543,7 +520,7 @@ func (g *Gateway) parted(ctx context.Context, f *follow) {
 	}
 }
 
-// Marks a reply that was stopped, which shows no more lines, or that failed, whose lines and notices are never taken away
+// halted marks the reply as stopped or failed so progress updates and cleanup behave accordingly.
 func (g *Gateway) halted(f *follow, stopped, failed bool) {
 	if w := f.work; w != nil {
 		w.mu.Lock()
@@ -560,9 +537,7 @@ func (g *Gateway) halted(f *follow, stopped, failed bool) {
 	t.mu.Unlock()
 }
 
-// Ends the trail of the reply that ended, or that the chat stopped hearing of: what waits is shown and the message that grew is settled.
-// Where the reply ended here without failing and the profile has tool progress cleaned up, the messages of lines are taken away, where the
-// app takes messages back
+// untrail flushes remaining progress lines, finalizes the reply message, and deletes progress posts if cleanup is enabled.
 func (g *Gateway) untrail(ctx context.Context, f *follow, ended bool) {
 	t := f.trail
 	f.trail = nil
@@ -595,18 +570,17 @@ func (g *Gateway) untrail(ctx context.Context, f *follow, ended bool) {
 	defer r.posting.Unlock()
 	for _, message := range posted {
 		if err := deleter.Delete(ctx, chat, message); err != nil {
-			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A message of tool progress could not be taken away")
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Failed to delete tool progress message")
 		}
 	}
 }
 
-// File of the log of the tool calls the chats of the profile of the settings saw, tool_calls.log in its logs folder
+// CallsLog returns the path to tool_calls.log for cfg's active profile.
 func CallsLog(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", "tool_calls.log")
 }
 
-// Writes a call that starts to the log of tool calls of the profile, tool_calls.log in its logs folder, turned over once it grows past
-// its limit: the time, the tool and what the call works on, with what reads as a secret masked
+// logCall appends a redacted tool call entry to the profile's rotating tool_calls.log.
 func (g *Gateway) logCall(link *Link, call Call) {
 	def, _ := g.toolOf(call.Tool)
 	line := time.Now().Format("2006-01-02 15:04:05") + "  " + strs.Filled(call.Tool, "tool") + ":"
@@ -626,11 +600,11 @@ func (g *Gateway) logCall(link *Link, call Call) {
 		g.trails[path] = file
 	}
 	if _, err := file.Write([]byte(line)); err != nil {
-		link.Log().Warn().Err(err).Msg("The log of tool calls could not be written")
+		link.Log().Warn().Err(err).Msg("Failed to write tool_calls.log")
 	}
 }
 
-// Closes the logs of tool calls the chats wrote to
+// closeTrails closes all open tool call log files.
 func (g *Gateway) closeTrails() {
 	g.logging.Lock()
 	defer g.logging.Unlock()
@@ -640,15 +614,14 @@ func (g *Gateway) closeTrails() {
 	}
 }
 
-// Has the chat app of the chat a session of the profile talks to show the next mode of tool progress, where the profile lets /verbose
-// change it: what the chat is told
+// Verbose cycles the platform tool progress mode for /verbose.
 func (g *Gateway) Verbose(ctx context.Context, cfg *config.Config, session string) (string, error) {
 	link, _, ok := g.chatting(cfg.Profile(), session)
 	if !ok {
 		return "", ErrNoChat
 	}
 	if !link.Config.GetBool(gatewayconfig.ProgressCommand) {
-		return "", errors.New("/verbose is off for chat apps. Turn on Progress command in /settings chat apps to use it.")
+		return "", errors.New("/verbose is disabled for chat apps. Enable Progress command in /settings chat apps.")
 	}
 	name := link.Platform.Name
 	at := slices.Index(verbosities, link.says(gatewayconfig.LeafProgress, ""))
@@ -657,8 +630,8 @@ func (g *Gateway) Verbose(ctx context.Context, cfg *config.Config, session strin
 	}
 	next := verbosities[(at+1)%len(verbosities)]
 	if err := link.Config.Change(gatewayconfig.Progress(name), next); err != nil {
-		return "", fmt.Errorf("Tool progress in %s was not changed. %s", link.Platform.Title, strs.Full(err.Error()))
+		return "", fmt.Errorf("Failed to update tool progress in %s. %s", link.Platform.Title, strs.Full(err.Error()))
 	}
-	return fmt.Sprintf("Tool progress in %s is now %s: %s. It applies from the next message.", link.Platform.Title, next,
+	return fmt.Sprintf("Tool progress in %s set to %s: %s. Applies from the next message.", link.Platform.Title, next,
 		progressSaid[next]), nil
 }

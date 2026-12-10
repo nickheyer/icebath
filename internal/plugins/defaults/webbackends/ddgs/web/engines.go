@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Engines in the order they are asked: Wikipedia and Grokipedia, then the others shuffled
+// order returns engines starting with Wikipedia and Grokipedia, followed by the remaining engines in random order.
 func order() []engine {
 	others := []engine{
 		{"brave", brave},
@@ -29,7 +29,7 @@ func order() []engine {
 	return append([]engine{{"wikipedia", wikipedia}, {"grokipedia", grokipedia}}, others...)
 }
 
-// scrape returns the results on a page of hits: each item element on the page, read into a result.
+// scrape parses HTML and extracts matching elements into results using fields.
 func scrape(text string, items test, fields func(item *html.Node) result) ([]result, error) {
 	doc, err := parse(text)
 	if err != nil {
@@ -42,7 +42,7 @@ func scrape(text string, items test, fields func(item *html.Node) result) ([]res
 	return results, nil
 }
 
-// Brave's own index
+// brave searches Brave's web index.
 func brave(ctx context.Context, b *browser, q query) ([]result, error) {
 	country, _ := split(strings.ToLower(q.region))
 	cookies := [][2]string{{country, country}, {"useLocation", "0"}}
@@ -70,7 +70,7 @@ func brave(ctx context.Context, b *browser, q query) ([]result, error) {
 	})
 }
 
-// DuckDuckGo's HTML page, served from Bing's index. Ads left out
+// duckduckgo queries DuckDuckGo's HTML endpoint (Bing index), filtering out ad links.
 func duckduckgo(ctx context.Context, b *browser, q query) ([]result, error) {
 	form := [][2]string{{"q", q.text}, {"b", ""}, {"l", q.region}}
 	if q.timelimit != "" {
@@ -90,7 +90,7 @@ func duckduckgo(ctx context.Context, b *browser, q query) ([]result, error) {
 	return slices.DeleteFunc(results, func(r result) bool { return strings.HasPrefix(r.href, "https://duckduckgo.com/y.js?") }), err
 }
 
-// google searches Google's WML pages and unwraps their redirect links.
+// google queries Google's WML endpoint and unwraps redirect URLs.
 func google(ctx context.Context, b *browser, q query) ([]result, error) {
 	b.header.Set("User-Agent", nokia())
 	b.cookies("https://google.com", [][2]string{{"CONSENT", "YES+"}})
@@ -104,7 +104,7 @@ func google(ctx context.Context, b *browser, q query) ([]result, error) {
 		params = append(params, [2]string{"tbs", "qdr:" + q.timelimit})
 	}
 	text, err := b.page(ctx, http.MethodGet, "https://www.google.com/wml/search", params, nil)
-	// The page is read from the end of its XML declaration, and has nothing without one
+	// Start parsing after the XML declaration; skip pages without one.
 	declared := strings.Index(text, "?>")
 	if err != nil || declared < 0 {
 		return nil, err
@@ -136,7 +136,7 @@ func google(ctx context.Context, b *browser, q query) ([]result, error) {
 	return kept, nil
 }
 
-// nokia returns an old Nokia phone's user agent, which requests Google's WML pages.
+// nokia returns a legacy Nokia user agent for Google's WML search endpoint.
 func nokia() string {
 	firmware := []string{"2.0617.1.0.3", "2.0625.2.0.2", "2.0635.2.0.2", "5.0706.4.0.1", "5.0819.4.0.1"}
 	agent := "NokiaN72/" + firmware[rand.IntN(len(firmware))] + " Series60/2.8 Profile/MIDP-2.0 Configuration/CLDC-1.1"
@@ -147,7 +147,7 @@ func nokia() string {
 	return agent
 }
 
-// Grokipedia's closest article, its snippet past the title paragraph
+// grokipedia fetches the top matching Grokipedia article and strips its leading title paragraph.
 func grokipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	text, err := b.page(ctx, http.MethodGet, "https://grokipedia.com/api/typeahead", [][2]string{{"query", q.text}, {"limit", "1"}}, nil)
 	if err != nil || text == "" {
@@ -168,7 +168,7 @@ func grokipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	}
 	article := answer.Results[0]
 	if article.Slug == nil {
-		return nil, errors.New("the Grokipedia answer does not mention a page")
+		return nil, errors.New("Grokipedia response missing page slug")
 	}
 	body := article.Snippet
 	if _, rest, ok := strings.Cut(body, "\n\n"); ok {
@@ -177,7 +177,7 @@ func grokipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	return []result{hit(strings.Trim(article.Title, "_"), "https://grokipedia.com/page/"+*article.Slug, body)}, nil
 }
 
-// Mojeek's own index
+// mojeek searches Mojeek's web index.
 func mojeek(ctx context.Context, b *browser, q query) ([]result, error) {
 	country, language := split(strings.ToLower(q.region))
 	b.cookies("https://www.mojeek.com", [][2]string{{"arc", country}, {"lb", language}})
@@ -198,7 +198,7 @@ func mojeek(ctx context.Context, b *browser, q query) ([]result, error) {
 	})
 }
 
-// Startpage, served from Google's index
+// startpage searches Startpage (Google index).
 func startpage(ctx context.Context, b *browser, q query) ([]result, error) {
 	b.header.Set("Referer", "https://www.startpage.com/")
 	country, language := split(strings.ToLower(q.region))
@@ -227,7 +227,7 @@ func startpage(ctx context.Context, b *browser, q query) ([]result, error) {
 	})
 }
 
-// startpageToken returns the token in the search form on Startpage's home page. It is empty when the form does not include one.
+// startpageToken extracts the form token from Startpage's home page, or returns an empty string if absent.
 func startpageToken(ctx context.Context, b *browser) (string, error) {
 	_, text, err := b.send(ctx, http.MethodGet, "https://www.startpage.com/", nil, nil)
 	if err != nil {
@@ -245,7 +245,7 @@ func startpageToken(ctx context.Context, b *browser) (string, error) {
 	return "", nil
 }
 
-// wikipedia returns Wikipedia's closest article with its introduction. A disambiguation page returns nil.
+// wikipedia fetches the top matching Wikipedia article and its extract, returning nil for disambiguation pages.
 func wikipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	_, language := split(strings.ToLower(q.region))
 	api := "https://" + language + ".wikipedia.org/w/api.php"
@@ -265,7 +265,7 @@ func wikipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 		return nil, err
 	}
 	if len(links) == 0 {
-		return nil, errors.New("the Wikipedia search does not mention a page")
+		return nil, errors.New("Wikipedia search response missing page link")
 	}
 	article := hit(titles[0], links[0], "")
 	text, err = b.page(ctx, http.MethodGet, api+"?action=query&format=json&prop=extracts&titles="+quote(article.title)+"&explaintext=0&exintro=0&redirects=1", nil, nil)
@@ -285,15 +285,15 @@ func wikipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	return []result{article}, nil
 }
 
-// entry reads an opensearch answer's entry into v.
+// entry unmarshals element i of an opensearch JSON array into v.
 func entry(answer []json.RawMessage, i int, v any) error {
 	if i >= len(answer) {
-		return errors.New("the Wikipedia search answer is incomplete")
+		return errors.New("incomplete Wikipedia search response")
 	}
 	return json.Unmarshal(answer[i], v)
 }
 
-// introduction returns the extract for the first listed page in a Wikipedia query answer.
+// introduction extracts the page extract text from a Wikipedia query JSON response.
 func introduction(text string) (string, error) {
 	var answer struct {
 		Query struct {
@@ -305,7 +305,7 @@ func introduction(text string) (string, error) {
 	}
 	pages := json.NewDecoder(bytes.NewReader(answer.Query.Pages))
 	if open, err := pages.Token(); err != nil || open != json.Delim('{') || !pages.More() {
-		return "", errors.New("the Wikipedia answer does not list a page")
+		return "", errors.New("Wikipedia response contains no pages")
 	}
 	if _, err := pages.Token(); err != nil {
 		return "", err
@@ -319,7 +319,7 @@ func introduction(text string) (string, error) {
 	return page.Extract, nil
 }
 
-// yahoo searches Yahoo, which is served from Bing's index, leaves out ads, and unwraps its redirect links.
+// yahoo queries Yahoo Search (Bing index), filters out ad links, and unwraps redirect URLs.
 func yahoo(ctx context.Context, b *browser, q query) ([]result, error) {
 	params := [][2]string{{"p", q.text}}
 	if q.timelimit != "" {

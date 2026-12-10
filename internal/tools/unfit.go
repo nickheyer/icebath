@@ -8,14 +8,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 )
 
-// A tool whose schema could not be made valid, so a request sends it as an object of any properties, and why
+// Unfitted pairs a tool with an invalid parameter schema and the fallback reason (sent as an open object instead).
 type Unfitted struct {
 	Def Def
 	Why string
 }
 
-// Tools of the profile whose schema could not be made valid, by name: each is sent as an object of any properties rather than break the
-// request it is in
+// Unfit returns tools for cfg's profile that downgraded to open object schemas, sorted by tool name.
 func (t *Tools) Unfit(cfg *config.Config) []Unfitted {
 	env := &Env{Config: cfg}
 	var out []Unfitted

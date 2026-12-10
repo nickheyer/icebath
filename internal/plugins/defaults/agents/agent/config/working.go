@@ -6,9 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// What the sessions of the terminal app do while the agent works: ring the bell of the terminal as a reply ends and as the agent waits on the
-// person, show what it writes between tool calls, and which key shows the agents view as subagents start.
-// Kept once for every profile, so the section sits at the top beside the agent's
+// Global notification and progress-display keys shared across all profiles.
 const (
 	WorkingKey   = "agent_working"
 	BellDone     = WorkingKey + ".bell_done"
@@ -19,7 +17,7 @@ const (
 	AgentsHint   = WorkingKey + ".agents_hint"
 )
 
-// Section of what the sessions of the terminal app do while the agent works, the same for every profile
+// working returns the global notifications settings section.
 func working() config.Section {
 	return config.Section{
 		Key:    WorkingKey,

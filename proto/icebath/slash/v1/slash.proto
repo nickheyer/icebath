@@ -4,8 +4,7 @@ package icebath.slash.v1;
 
 service SlashService {
   rpc List(ListRequest) returns (ListResponse);
-  // What a slash line offers as it is typed: the commands its name finds anywhere, ranked, the skills a skill's line stacks, and the words
-  // and values the argument of a command takes at the place being typed
+  // Returns ranked command, skill, and argument completions for a partially typed slash command line.
   rpc Complete(CompleteRequest) returns (CompleteResponse);
 }
 
@@ -14,27 +13,26 @@ message Command {
   repeated string aliases = 2;
   string usage = 3;
   string help = 4;
-  // Loads a skill or a bundle of skills, listed apart from icebath's own commands
+  // True if this command loads a skill or skill bundle (grouped separately from built-in commands).
   bool skill = 5;
-  // Loads a bundle of skills
+  // True if this command loads a skill bundle.
   bool bundle = 6;
-  // A skill shipped with icebath, which a list browsing every command leaves out until it was used
+  // True for bundled skills, which are omitted from full command listings until used.
   bool bundled = 7;
-  // How often the skill was used, the more used first among skills found alike
+  // Invocation count used as a tie-breaker when ranking matching skills.
   int64 uses = 8;
-  // A person, an extension or a project brings it rather than icebath itself, which a list browsing every command shows the first of alone
+  // True if provided by a user, extension, or project rather than built into icebath; only the first is shown in browse listings.
   bool extra = 9;
-  // Heading it is listed under, such as Commands, Skills or This project
+  // Section heading in listings, such as Commands, Skills, or This project.
   string group = 10;
 }
 
 message ListRequest {
-  // Profile whose commands are listed, the one in use when empty
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
-  // App the commands are listed for, such as tui, whose own turned off commands are left out. Those of every app when empty
+  // Target UI surface (such as tui) to filter out surface-disabled commands; returns all surfaces when empty.
   string surface = 2;
-  // Folder the session the commands are listed for works in: a command of a project, such as one an extension the project keeps brings,
-  // is listed only for a folder in that project. None of them when empty
+  // Working directory for resolving project-scoped commands (such as project extensions); omitted when empty.
   string folder = 3;
 }
 
@@ -43,33 +41,32 @@ message ListResponse {
 }
 
 message CompleteRequest {
-  // Profile whose commands complete the line, the one in use when empty
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
-  // The line as typed, its slash first
+  // Partially typed input line starting with a slash.
   string line = 2;
-  // Session the line is typed in, the folder it works in and the app it is shown on, as List takes them
+  // Active session ID, working directory, and UI surface (matching List).
   string session = 3;
   string folder = 4;
   string surface = 5;
-  // Usage of a command the place answers itself, such as a screen of the app, which completes the argument in place of a command of the
-  // profile: the words it writes and the holes every command shares, such as @profile
+  // Client-supplied usage template (for local UI commands) used to complete arguments and shared placeholders like @profile.
   string usage = 6;
 }
 
 message CompleteResponse {
   repeated Offer offers = 1;
-  // Place in runes of the line from which an offer's text replaces it
+  // Rune offset in the input line where accepted completion text should be inserted.
   int32 from = 2;
 }
 
-// One row a slash line offers
+// Single completion suggestion for a slash command line.
 message Offer {
-  // Text that replaces the line from the place given. None for a row that only tells, such as what a hole takes
+  // Replacement text starting at the `from` offset, or empty for informational rows (such as placeholder hints).
   string text = 1;
-  // What the row shows
+  // Primary display label.
   string shown = 2;
-  // What it is, a phrase
+  // Short description phrase.
   string about = 3;
-  // Heading it is listed under
+  // Group heading for display.
   string group = 4;
 }

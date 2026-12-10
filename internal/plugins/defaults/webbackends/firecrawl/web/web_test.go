@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 )
 
-// A page whose own answer failed carries Firecrawl's words for why in its error the way every other failure reads: on one line, cut to
-// 300 characters and with every credential and hidden character masked. The page's body stays its content
+// TestPageFailureShowsAHead verifies that per-page origin errors keep page content while sanitizing error text.
 func TestPageFailureShowsAHead(t *testing.T) {
 	words := refusedBody("Bearer fc-synthetic0123456789")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,9 +23,9 @@ func TestPageFailureShowsAHead(t *testing.T) {
 	page := client{cfg: cfg, base: server.URL}.read(context.Background(), cfg, server.URL+"/page", []string{"markdown"}, "markdown")
 	want := "HTTP 403 from origin: " + strings.TrimSpace(mcp.BodyHead(words))
 	if page.Error != want || page.Content != "Forbidden here" || page.Title != "Denied" {
-		t.Errorf("the page came back as %+v, want the error %q", page, want)
+		t.Errorf("page = %+v, want error %q", page, want)
 	}
 	if strings.Contains(page.Error, "secretvalue") || strings.Contains(page.Error, "synthetic0123456789") || hidden(page.Error) {
-		t.Errorf("the page error shows a credential or a hidden character: %q", page.Error)
+		t.Errorf("page error leaks credential or hidden character: %q", page.Error)
 	}
 }

@@ -23,82 +23,70 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a feature keeps for each profile, removed with it when it is deleted, in every process that follows the delete and again at the
-// next start while the delete is not settled. Removing what is already gone is no failure
+// Registrant cleans up feature state for a deleted profile (deleting missing state must succeed).
 type Registrant interface {
 	Delete(profile string) error
 }
 
-// What a feature does as a profile comes into use in this process: a window here is on it, a session here runs on it, or the process
-// started on it
+// User initializes feature state when a profile becomes active in this process.
 type User interface {
 	Use(profile string) error
 }
 
-// What a feature runs for a profile, such as its screen or its servers, stopped before the profile's folder moves, goes or is written over,
-// in this process and in every other one
+// Stopper halts active per-profile work before a profile directory is moved, deleted, or overwritten.
 type Stopper interface {
 	Stop(profile string) error
 }
 
-// What a feature has under way in this process for a profile that its folder must not move or go from under, such as a reply being
-// written: why it can't now, empty when nothing is
+// Holder reports why a profile directory cannot be moved or deleted right now, or empty if idle.
 type Holder interface {
 	Holds(profile string) string
 }
 
-// What a feature writes into the folders of profiles for its sessions, held still while the folders move to a new name or go, so a write
-// waits and then finds its session where the act left it: the release. One hold covers every profile of the act, so it is asked for once
-// for the whole act, and a feature takes none of its own holds again until the release
+// Freezer pauses writes to profile directories during a move or delete and returns a release callback.
+// One freeze covers all profiles in the operation, so features must not re-acquire their own locks until released.
 type Freezer interface {
 	Freeze(profiles []string) (release func())
 }
 
-// What a feature counts on a profile for that a delete would leave without it, such as a room it is a member of: why the profile can't be
-// deleted, empty when nothing counts on it. A rename takes nothing away, so it is asked of no rename
+// Needer reports why a profile cannot be deleted (e.g., active room membership), or empty if unblocked.
 type Needer interface {
 	Needs(profile string) string
 }
 
-// What a feature keeps under a profile's name, moved to its new name once its folder moved, in every process that follows the rename and
-// again at the next start while the rename is not settled: the lines the rename reports, such as how many projects followed. Moving what
-// already moved is no failure
+// Mover migrates per-profile feature state when a profile is renamed, returning summary lines (moving already-migrated state must succeed).
 type Mover interface {
 	Move(old, renamed string) ([]string, error)
 }
 
-// What a feature puts into a profile just made before it is handed over, such as its bundled skills: lines the create reports first
+// Seeder populates initial feature resources in a newly created profile before handoff and returns summary lines.
 type Seeder interface {
 	Seed(making Making) ([]string, error)
 }
 
-// What a feature carries over into a profile just made from the profile it came from, such as its accounts or its model: lines the create
-// reports after the profile's alias and keys
+// Maker carries over feature state from the originating profile into a new profile and returns summary lines.
 type Maker interface {
 	Made(making Making) ([]string, error)
 }
 
-// What a feature can't let a new profile be made as asked, such as a copy that would hold the bots of chat apps connected now: why the
-// create is refused, empty when it is not. Asked before anything is made
+// Refuser validates whether a new profile creation request is permitted before creation begins, returning a reason or empty string.
 type Refuser interface {
 	Refuses(making Making) string
 }
 
-// What a feature has a new profile leave behind of the profile it takes settings or keys from, such as the chat apps whose bots answer one
-// profile at a time: taken out of the profile before it is in place, so no feature of it ever reads them
+// Leaver declares settings and .env variables to exclude when creating or cloning a profile.
 type Leaver interface {
 	Leaves(making Making) []Left
 }
 
-// What a new profile leaves behind of one feature: the keys of its settings, the variables of the .env that set them, and the feature as a
-// person calls it, such as "the chat app Telegram"
+// Left identifies config keys and .env variables excluded from a new profile for a named feature.
 type Left struct {
 	Title     string
 	Keys      []string
 	Variables []string
 }
 
-// Failure of a feature on one store it keeps, such as a database, which a delete or rename names
+// StoreError pairs a feature store name with the error encountered during profile deletion or rename.
 type StoreError struct {
 	Store string
 	Err   error
@@ -108,12 +96,12 @@ func (e *StoreError) Error() string { return e.Store + ": " + e.Err.Error() }
 
 func (e *StoreError) Unwrap() error { return e.Err }
 
-// Failure a feature words in full, said as it is
+// Worded is an error with a pre-formatted user-facing sentence.
 type Worded string
 
 func (w Worded) Error() string { return string(w) }
 
-// Each failure of a joined error
+// failures flattens joined errors into individual leaf errors.
 func failures(err error) []error {
 	if err == nil {
 		return nil
@@ -128,7 +116,7 @@ func failures(err error) []error {
 	return []error{err}
 }
 
-// Sentence of a failure of what a profile keeps elsewhere: not removed after a delete, or not moved to the new name after a rename
+// failed formats a feature store cleanup or migration error for display.
 func failed(deleted bool, err error) string {
 	if worded, ok := errors.AsType[Worded](err); ok {
 		return string(worded)
@@ -138,76 +126,74 @@ func failed(deleted bool, err error) string {
 		done = "could not be removed"
 	}
 	if store, ok := errors.AsType[*StoreError](err); ok {
-		return fmt.Sprintf("The profile's data in %s %s: %s", store.Store, done, strs.Sentence(store.Err.Error()))
+		return fmt.Sprintf("Profile data in %s %s: %s", store.Store, done, strs.Sentence(store.Err.Error()))
 	}
 	return fmt.Sprintf("Some profile data %s: %s", done, strs.Sentence(err.Error()))
 }
 
-// What a feature needs the account of the container image to reach, such as the socket of a daemon mounted into the container, whose group
-// the account joins as a process started as root prepares the container
+// Joiner declares host sockets mounted into containers for which the image account should join the owning group.
 type Joiner interface {
 	Joins() []Socket
 }
 
-// What a feature does as root in the container image where the process prepares the container, before it becomes the account, such as
-// linking programs into a folder of the image only root writes: what it did, as sentences, and what went wrong
+// Preparer runs root-level container startup tasks before dropping privileges to account, returning summary lines.
 type Preparer interface {
 	Prepare(account server.Account) ([]string, error)
 }
 
-// A socket mounted into the container that the account of the image uses through the group that owns it
+// Socket describes a mounted host socket that the container image account accesses via group membership.
 type Socket struct {
 	Path string
-	// Name the group of the socket is given when the image has none of its id, such as docker
+	// Fallback group name created if the socket GID does not exist in /etc/group (e.g., "docker").
 	Group string
-	// What it is, as the log and the doctor say it: "the Docker socket"
+	// Human-readable socket description for logs and doctor output (e.g., "the Docker socket").
 	Title string
 }
 
-// What a feature tells of a profile for its listing, such as the model it runs or the skills it has
+// Summarizer provides summary metadata (model, provider, skills) for a profile listing.
 type Summarizer interface {
 	Summarize(cfg *config.Config) Summary
 }
 
-// What a new profile is made from
+// Making describes the parameters for creating a profile.
 type Making struct {
 	Profile string
-	// Profile its settings or files were cloned from, empty for a fresh one
+	// Source profile cloned from, or empty when creating a fresh profile.
 	Source string
-	// Every file of the source was copied, not its settings alone
+	// True if all source files were copied rather than settings alone.
 	All bool
-	// Profile the request came from, whose keys, accounts and model a fresh profile takes unless Bare
+	// Originating profile providing keys, accounts, and model unless Bare is true.
 	Launch string
 	Bare   bool
-	// Messaging channels of the source were copied with it
+	// True if messaging channels were copied from Source.
 	Channels bool
-	// Model to pin, with its provider
+	// Model and provider to configure on the new profile.
 	Model, Provider string
 }
 
-// What the features tell of a profile
+// Summary holds display metadata collected across features for a profile.
 type Summary struct {
 	Model    string
 	Provider string
-	// Names of the skills it has, by category/name or name
+	// Skill names (category/name or name).
 	Skills []string
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Profiles an act is moving, removing or writing over now, from when this process stopped its work on them until the act ends
+	// Profiles currently undergoing a move, deletion, or overwrite in this process.
 	halting sync.Mutex
 	halted  map[string]bool
 }
 
-// Whether an act on the profile's folder is under way, during which nothing may start new work on the profile, such as a session's run
+// Halted reports whether a profile operation is in progress and new work on name must wait.
 func (r *Registry) Halted(name string) bool {
 	r.halting.Lock()
 	defer r.halting.Unlock()
 	return r.halted[name]
 }
 
-// Marks the profiles as under an act
+// halt marks names as undergoing a profile operation.
 func (r *Registry) halt(names ...string) {
 	r.halting.Lock()
 	defer r.halting.Unlock()
@@ -219,7 +205,7 @@ func (r *Registry) halt(names ...string) {
 	}
 }
 
-// Marks the act on the profiles as over
+// unhalt clears the operation halt mark for names.
 func (r *Registry) unhalt(names ...string) {
 	r.halting.Lock()
 	defer r.halting.Unlock()
@@ -229,11 +215,11 @@ func (r *Registry) unhalt(names ...string) {
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	// A rename is followed only through Move, so a registrant with a Rename of its own would never hear of one
+	// Renames are dispatched via Move, rejecting legacy Rename methods early.
 	if _, old := registrant.(interface {
 		Rename(old, renamed string) error
 	}); old {
-		panic(fmt.Sprintf("profile: %T follows a rename with Rename. Make it Move(old, renamed string) ([]string, error)", registrant))
+		panic(fmt.Sprintf("profile: %T implements legacy Rename instead of Move(old, renamed string) ([]string, error)", registrant))
 	}
 	r.registrants = append(r.registrants, registrant)
 }
@@ -309,8 +295,7 @@ func (r *Registry) Stop(profile string) error {
 	return errors.Join(errs...)
 }
 
-// Holds still what every feature writes into the folders of the profiles while they move or go, and returns the release, which lets go
-// in the reverse order
+// freeze pauses directory writes across all Freezer registrants and returns a release callback that unfreezes in reverse order.
 func (r *Registry) freeze(profiles []string) (release func()) {
 	var releases []func()
 	for _, registrant := range r.registrants {
@@ -325,7 +310,7 @@ func (r *Registry) freeze(profiles []string) (release func()) {
 	}
 }
 
-// Has every feature move what it keeps under the old name, the lines of those that say what they moved
+// Move notifies all Mover registrants about a profile rename and returns their summary lines.
 func (r *Registry) Move(old, renamed string) ([]string, error) {
 	var lines []string
 	var errs []error
@@ -365,7 +350,7 @@ func (r *Registry) Made(making Making) ([]string, error) {
 	return lines, errors.Join(errs...)
 }
 
-// Has every registrant that prepares the container do so as root, for the account given: what each did, and what went wrong of each
+// Prepare runs container initialization hooks as root for account across all Preparer registrants.
 func (r *Registry) Prepare(account server.Account) ([]string, error) {
 	var done []string
 	var errs []error
@@ -379,7 +364,7 @@ func (r *Registry) Prepare(account server.Account) ([]string, error) {
 	return done, errors.Join(errs...)
 }
 
-// Every socket the registrants need the account of the container image to reach
+// Joins returns all host sockets declared by Joiner registrants for container group access.
 func (r *Registry) Joins() []Socket {
 	var out []Socket
 	for _, registrant := range r.registrants {
@@ -404,32 +389,31 @@ func (r *Registry) Summarize(cfg *config.Config) Summary {
 	return out
 }
 
-// Profiles of the settings folder: one folder each under profiles, holding the settings that aren't shared by all of them
+// Profiles manages per-profile directories, settings, lifecycle hooks, and cross-process coordination.
 type Profiles struct {
 	Registry
 	config *config.Config
 	mu     sync.Mutex
-	// Held across an act on profiles of this process and across following one another process made, so this process does one at a time
+	// Serializes local profile operations and applying peer journal operations.
 	acting  sync.Mutex
 	windows windows
-	// How far this process followed the journal of acts (acts.go)
+	// Journal progress tracker (acts.go).
 	journal following
-	// Environment of a program run for a profile, nil until Spawning names it
+	// Builder for spawned subprocess environments (set via Spawning).
 	spawning func(cfg *config.Config, extra map[string]string) map[string]string
-	// What the start of this process found of the container image of icebath and made of it, kept by Hand
+	// Container startup state captured by Hand.
 	boot Boot
-	// This process's record among the processes of the settings folder, nil until Running hands it over
+	// Process registration in the shared running-process directory (set via Running).
 	self *running.Self
-	// Profiles of the sessions this process runs, nil until Working names how they are found
+	// Callback returning profiles with active sessions in this process (set via Working).
 	working func() []string
-	// Why another process can't let the profile's folder move or go now, such as a session of it running there. nil until Elsewhere names
-	// it
+	// Callback checking whether another process holds active work on a profile (set via Elsewhere).
 	elsewhere func(profile string) string
-	// Tells the user on a profile, every profile for none, something once. nil until Telling names it, which leaves the warning writer
+	// Notification callback for user-visible warnings on a profile (set via Telling).
 	teller func(profile, text string)
 }
 
-// Keeps the windows here and the acts on profiles this process followed in this process's record
+// Running binds this process's running record and publishes initial windows and journal acknowledgment state.
 func (p *Profiles) Running(self *running.Self) {
 	p.mu.Lock()
 	p.self = self
@@ -438,28 +422,28 @@ func (p *Profiles) Running(self *running.Self) {
 	p.acked(p.journal.position())
 }
 
-// This process's record, nil before Running
+// Self returns this process's running record, or nil before Running is called.
 func (p *Profiles) Self() *running.Self {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.self
 }
 
-// Names how to learn why another process can't let a profile's folder move or go now: its sessions running there, its runs
+// Elsewhere registers a callback that reports why another process blocks modifying a profile.
 func (p *Profiles) Elsewhere(elsewhere func(profile string) string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.elsewhere = elsewhere
 }
 
-// Names how the user on a profile is told something, such as a profile picked to open with that is gone: the window on it shows it
+// Telling registers a callback that surfaces user-facing notices for a profile (or all profiles if empty).
 func (p *Profiles) Telling(teller func(profile, text string)) {
 	p.windows.mu.Lock()
 	p.teller = teller
 	p.windows.mu.Unlock()
 }
 
-// Tells the user on the profile the text, through the teller, otherwise on the writer given
+// tell delivers a warning via the registered teller callback or writes it to warn.
 func (p *Profiles) tell(warn io.Writer, profile, text string) {
 	p.windows.mu.Lock()
 	teller := p.teller
@@ -473,16 +457,14 @@ func (p *Profiles) tell(warn io.Writer, profile, text string) {
 	}
 }
 
-// Spawning sets how the environment is built for a program run for a profile, such as git copying a distribution. It is built the same
-// way as the terminal's command environment: the profile's variables, without the credentials that commands never see
+// Spawning registers the environment builder used for spawned subprocesses (such as git clones), matching terminal env rules.
 func (p *Profiles) Spawning(env func(cfg *config.Config, extra map[string]string) map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.spawning = env
 }
 
-// Environment of a program run for the profile of the settings, nil, which leaves it the variables of this machine alone, before Spawning
-// named how it is made
+// spawned returns the subprocess environment for cfg, or nil before Spawning is configured.
 func (p *Profiles) spawned(cfg *config.Config) map[string]string {
 	p.mu.Lock()
 	env := p.spawning
@@ -497,15 +479,13 @@ func New(cfg *config.Config) *Profiles {
 	p := &Profiles{config: cfg, windows: windows{using: map[string]bool{}, worked: make(chan struct{}, 1)}}
 	profileconfig.Register(cfg, p.options)
 	cfg.Guard(profileconfig.Start, config.Guard{Check: p.checkOpening})
-	// The shell commands that open a profile follow it in every process that follows an act
+	// Keep shell aliases updated across profile renames and deletions.
 	p.Register(aliases{config: cfg})
 	return p
 }
 
-// Why a profile can't be the one icebath opens with, nil when it can: a name no profile can have, or one that is not there
+// checkOpening validates the configured startup profile, expanding env references while quoting the raw reference in errors.
 func (p *Profiles) checkOpening(cfg *config.Config, _ string, value any) error {
-	// A name written as a reference to a variable is judged by the profile the variable names, as it is read, and a refusal of it names
-	// the reference rather than the variable's value
 	written, _ := value.(string)
 	name, _ := cfg.Expanded(value).(string)
 	if value == nil || strings.TrimSpace(name) == "" {
@@ -531,12 +511,10 @@ func (p *Profiles) options() []config.Option {
 	return options
 }
 
-// Variable naming the folder of icebath's settings and profiles, or the folder of one profile in it
+// HomeEnv is the environment variable overriding the icebath data or profile directory.
 const HomeEnv = profileconfig.HomeEnv
 
-// Folder of icebath's settings and profiles, the one function that names it: the one ICEBATH_HOME names, its ~ and variables expanded,
-// otherwise the user's config folder's icebath with ICEBATH_DATA_DIR_SUFFIX after the name. With the profile it names when it names one
-// profile's folder. Every feature, the records of the install, the uninstall and the backups follow it
+// Home resolves the icebath data directory and any pinned profile directory from environment and system configuration.
 func Home() (root, pinned string, err error) {
 	h, err := home.Resolve(facts("", "", imaged()))
 	if err != nil {
@@ -545,8 +523,7 @@ func Home() (root, pinned string, err error) {
 	return h.Root, h.Pinned, nil
 }
 
-// Folder of icebath of the user who ran sudo, when this process runs as root under sudo and that user has the profile and this root does
-// not. Empty otherwise
+// SudoHome returns the invoking sudo user's icebath data directory if running as root via sudo and the profile exists there.
 func SudoHome(root, name string) string {
 	invoker := strings.TrimSpace(os.Getenv("SUDO_USER"))
 	if name == "" || name == Default || invoker == "" || invoker == "root" || runtime.GOOS == "windows" || os.Geteuid() != 0 ||
@@ -557,7 +534,7 @@ func SudoHome(root, name string) string {
 	if err != nil || account.HomeDir == "" {
 		return ""
 	}
-	// Named as Home names the default folder, its suffix among it
+	// Resolves the user's default data directory including any suffix.
 	suffix, _ := home.Suffix(os.Getenv(home.SuffixVariable))
 	dir := filepath.Join(account.HomeDir, ".config", home.Name+suffix)
 	if runtime.GOOS == "darwin" {
@@ -569,8 +546,7 @@ func SudoHome(root, name string) string {
 	return dir
 }
 
-// Profile a new terminal of the settings folder opens with, read through settings of the folder that hold nothing else yet. Empty for the
-// default one. What a start reads before it has its settings
+// Opening reads the configured default startup profile from dir before full initialization, returning empty when the default profile is used.
 func Opening(dir string) string {
 	cfg := config.New(dir)
 	defer cfg.Close()
@@ -585,12 +561,10 @@ func Opening(dir string) string {
 	return name
 }
 
-// What picked the profile of a run as -p does, which a refusal of the run names
+// flagPick identifies the CLI -p profile selection flag.
 const flagPick = "-p"
 
-// Profile picked for this run before the settings are read, and what picked it: the one -p names, otherwise the profile folder ICEBATH_HOME
-// names, otherwise the one the icebath that started this one gave it. Empty when nothing picks one, so the run opens with the profile a new
-// terminal opens with
+// Chosen returns the profile selected for this run and its source (-p, ICEBATH_HOME, or active env), or empty strings if none.
 func Chosen(flag, home string) (name, by string) {
 	for _, pick := range [][2]string{{flag, flagPick}, {home, HomeEnv}, {os.Getenv(profileconfig.ActiveEnv), profileconfig.ActiveEnv}} {
 		if name := strings.TrimSpace(pick[0]); name != "" {
@@ -600,19 +574,17 @@ func Chosen(flag, home string) (name, by string) {
 	return "", ""
 }
 
-// Reads the settings, makes the default profile when it isn't there and starts this process on the profile picked for the run, which by
-// says picked as Chosen tells. Otherwise on the profile a new terminal opens with. A profile picked for the run that isn't there refuses
-// the start, as a mistyped name would run the wrong profile. The opening profile that is gone gives way to the default one with a warning.
-// From then on this process follows the acts every process makes on profiles, until Close
+// Load initializes configuration, creates the default profile if missing, activates the chosen or opening profile,
+// and starts watching peer profile operations until Close.
 func (p *Profiles) Load(ctx context.Context, picked, by string, warn io.Writer) error {
 	if err := p.load(ctx, picked, by, warn); err != nil {
 		return err
 	}
-	// Acts made before this process started are skipped, but those not settled are tried again
+	// Skip prior completed operations in the journal, retrying any unsettled operations.
 	p.journal.begin(p)
 	p.refresh()
 	p.watch()
-	// The process that prepared the container keeps what its start did for the other processes of the container
+	// Saves the container startup record for peer processes.
 	p.record()
 	return nil
 }
@@ -621,15 +593,15 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) 
 	if err := p.config.Load(); err != nil {
 		return err
 	}
-	// Every registrant is in by now, so a Follows that names no setting is a mistake of the code
+	// Validate that all Follows targets refer to registered settings.
 	if err := p.config.CheckFollows(); err != nil {
 		return err
 	}
-	// Made as the home's policy asks, without creating any link target or a missing package manager's home
+	// Ensures the default profile directory exists without creating symlink targets or missing managed roots.
 	if err := p.ensure(p.config.ProfileDir(Default), Settled(p.config)); err != nil {
 		return refuseError(warn, err)
 	}
-	// The folders take the mode ICEBATH_HOME_MODE asks, and a process running as root gives them to the owner ICEBATH_UID names
+	// Apply configured home permissions and ownership.
 	p.settle(ctx)
 	if picked != "" {
 		name, err := Canon(picked)
@@ -637,7 +609,7 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) 
 		case err != nil:
 			return refuse(warn, unpicked(by, strs.Sentence(err.Error())))
 		case !p.Exists(name):
-			return refuse(warn, unpicked(by, "There is no profile named "+name+"."))
+			return refuse(warn, unpicked(by, "Profile "+name+" does not exist."))
 		}
 		return p.config.Use(name)
 	}
@@ -648,13 +620,13 @@ func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) 
 		if err := p.config.Use(name); err != nil {
 			return err
 		}
-		p.tell(warn, name, opening+" no longer exists, so this terminal opened on the default profile. Pick another in /profiles.")
+		p.tell(warn, name, opening+" does not exist anymore, so this terminal opened on the default profile. Pick another in /profiles.")
 		return nil
 	}
 	return p.config.Use(name)
 }
 
-// Refusal of a start on a profile picked for the run that isn't there, with the way out of what picked it
+// unpicked formats the startup refusal message when an explicitly selected profile does not exist.
 func unpicked(by, why string) string {
 	if by == flagPick {
 		return why + " Check the name after -p, or open icebath without it to see your profiles in /profiles."
@@ -663,7 +635,7 @@ func unpicked(by, why string) string {
 		"/profiles."
 }
 
-// Start refused for its profile or storage, its line already said, ending the run with status 1
+// refused signals a startup failure with its error line already written to warn, exiting with code 1.
 type refused struct {
 	err error
 }
@@ -674,7 +646,7 @@ func (r refused) Unwrap() error { return r.err }
 
 func (refused) ExitCode() int { return 1 }
 
-// Says why the start is refused on a line of its own, as every refusal of a profile picked for a run is said
+// refuse prints a startup error line to warn and returns a silent exit-1 error.
 func refuse(warn io.Writer, text string) error {
 	if warn != nil {
 		fmt.Fprintln(warn, "✗ "+text)
@@ -682,7 +654,7 @@ func refuse(warn io.Writer, text string) error {
 	return refused{}
 }
 
-// Says why the start is refused on a line of its own while preserving the underlying error for callers
+// refuseError prints err to warn and wraps it in refused so callers can inspect the underlying error.
 func refuseError(warn io.Writer, err error) error {
 	if warn != nil {
 		fmt.Fprintln(warn, "✗ "+err.Error())
@@ -690,28 +662,27 @@ func refuseError(warn io.Writer, err error) error {
 	return refused{err: err}
 }
 
-// Profile this process started on, which follows it through a rename and goes back to the default one when it is deleted
+// Start returns the profile this process started on, tracking renames and falling back to default if deleted.
 func (p *Profiles) Start() string {
 	return p.config.Profile()
 }
 
-// Settings icebath keeps and reads
+// Config returns the underlying configuration manager.
 func (p *Profiles) Config() *config.Config {
 	return p.config
 }
 
-// Folder of the profiles
+// root returns the parent directory containing all profile directories.
 func (p *Profiles) root() string {
 	return filepath.Dir(p.config.ProfileDir(Default))
 }
 
-// Every profile by name, the default one first
+// List returns all profile names, with default first.
 func (p *Profiles) List() ([]string, error) {
 	return Names(p.config)
 }
 
-// Every profile the settings know, by name, the default one first: every folder of the profiles whose name the settings take, those whose
-// name no new profile could have among them, which Info marks unusable
+// Names returns all profile directory names under cfg, with default first (including directories with invalid names).
 func Names(cfg *config.Config) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(cfg.ProfileDir(Default)))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -727,17 +698,17 @@ func Names(cfg *config.Config) ([]string, error) {
 	return names, nil
 }
 
-// Whether the profile is there, the default always
+// Exists reports whether profile name exists (always true for default).
 func (p *Profiles) Exists(name string) bool {
 	return name == Default || p.config.Exists(name)
 }
 
-// Folder of the profile
+// Dir returns the directory path for profile name.
 func (p *Profiles) Dir(name string) string {
 	return p.config.ProfileDir(name)
 }
 
-// Why a window can't be on the profile with the name, nil when it can: the checks of a switch
+// Check validates that profile name exists and is usable.
 func (p *Profiles) Check(name string) error {
 	canon, err := Canon(name)
 	if err != nil {
@@ -749,8 +720,7 @@ func (p *Profiles) Check(name string) error {
 	return p.config.Usable(canon)
 }
 
-// Makes the profile the one a new terminal opens with when nothing picks one for the run, the default one by keeping none. Windows open now
-// stay on their profile
+// SetOpening sets the default startup profile for new terminals (clears it when set to Default).
 func (p *Profiles) SetOpening(name string) error {
 	canon, err := Canon(name)
 	if err != nil {
@@ -766,13 +736,12 @@ func (p *Profiles) SetOpening(name string) error {
 	return p.config.Set(profileconfig.Start, value)
 }
 
-// Opening returns the profile for a new terminal when the run does not pick a profile. It is empty, meaning the default profile, when no
-// start profile is saved
+// Opening returns the configured startup profile for new terminals, or empty when default is used.
 func (p *Profiles) Opening() string {
 	return strings.TrimSpace(p.config.GetString(profileconfig.Start))
 }
 
-// Profile a screen is opened on and the rest of its argument: a leading @name names the profile, the window's when there is none
+// Split parses a leading "@profile rest" argument into profile name and remaining text.
 func Split(argument string) (profile, rest string) {
 	argument = strings.TrimSpace(argument)
 	if !strings.HasPrefix(argument, "@") {
@@ -782,7 +751,7 @@ func Split(argument string) (profile, rest string) {
 	return profile, strings.TrimSpace(rest)
 }
 
-// Argument opening a screen on the profile with the rest after it, the way Split reads it; no @name for the window's profile
+// Join formats a profile prefix and argument for Split, omitting the prefix if profile is empty.
 func Join(profile, rest string) string {
 	if profile == "" {
 		return strings.TrimSpace(rest)

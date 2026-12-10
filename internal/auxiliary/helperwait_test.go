@@ -15,10 +15,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Every wait of these tests is bounded by this, so a call that never returns fails its test instead of hanging it
+// helperWithin bounds every wait in these tests so stalled calls fail instead of hanging.
 const helperWithin = 30 * time.Second
 
-// Model listing of the provider acme that never answers until released: each read is told on asked
+// stuckListing blocks model listing lookups until release is closed.
 type stuckListing struct {
 	asked   chan struct{}
 	release chan struct{}
@@ -32,7 +32,7 @@ func (l *stuckListing) List(_ context.Context, _ *models.Env) ([]provider.Facts,
 	return []provider.Facts{{ID: "acme/cheap-1", Tools: provider.Yes, Window: 200000}}, true
 }
 
-// A helper client of a profile with the provider acme connected, whose model listing is the stuck one
+// stuckHelper returns a Client configured for provider "acme" with a blocking model listing.
 func stuckHelper(t *testing.T) (*Client, *stuckListing) {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -64,7 +64,7 @@ func stuckHelper(t *testing.T) (*Client, *stuckListing) {
 	return &Client{Tasks: tasks, Config: settings, Providers: &providers.Registry, Credentials: &creds.Registry}, listing
 }
 
-// Starts Helper on a goroutine of its own and gives what it returns once it does, the channel closed after
+// helperOf runs Helper in a goroutine and sends its return value to the returned channel.
 func helperOf(ctx context.Context, c *Client) <-chan string {
 	done := make(chan string, 1)
 	go func() {
@@ -74,23 +74,21 @@ func helperOf(ctx context.Context, c *Client) <-chan string {
 	return done
 }
 
-// As the test ends, before its settings close and its folder goes: releases the listing, waits for the lookup still out, and asks once
-// more, which waits for any read of the listing still under way, so nothing writes the folder after the test
+// releasing unblocks stuckListing on cleanup and waits for in-flight listing writes to settle before TempDir removal.
 func releasing(t *testing.T, c *Client, listing *stuckListing, out <-chan string) {
 	t.Cleanup(func() {
 		close(listing.release)
 		select {
 		case <-out:
 		case <-time.After(helperWithin):
-			t.Error("a helper lookup never returned after the listing was released")
+			t.Error("helper lookup did not return after releasing listing")
 			return
 		}
 		c.Helper(context.Background(), "acme")
 	})
 }
 
-// A caller that asks the helper model while another caller's read of the provider's listing is under way ends when its own context ends,
-// the listing still blocked
+// Verify a caller waiting on another caller's blocked listing exits promptly when its context is canceled.
 func TestHelperEndsAtItsContextWhileAnotherReadsTheListing(t *testing.T) {
 	c, listing := stuckHelper(t)
 	first := helperOf(context.Background(), c)
@@ -98,7 +96,7 @@ func TestHelperEndsAtItsContextWhileAnotherReadsTheListing(t *testing.T) {
 	select {
 	case <-listing.asked:
 	case <-time.After(helperWithin):
-		t.Fatal("the helper model was never looked up in the provider's listing")
+		t.Fatal("helper model lookup never started")
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	second := helperOf(ctx, c)
@@ -106,17 +104,16 @@ func TestHelperEndsAtItsContextWhileAnotherReadsTheListing(t *testing.T) {
 	select {
 	case <-second:
 	case <-time.After(helperWithin):
-		t.Fatal("a caller waiting on another caller's listing read never ended at its context")
+		t.Fatal("second caller did not return after context cancellation")
 	}
 	select {
 	case model := <-first:
-		t.Fatalf("the caller reading the listing returned %q while the listing was still blocked", model)
+		t.Fatalf("first caller returned %q while listing was still blocked", model)
 	default:
 	}
 }
 
-// The caller whose lookup starts the read of the provider's listing ends when its context ends, the listing still blocked: a session that
-// stops never waits on a provider that does not answer its model listing
+// Verify the initiating caller exits when its context is canceled even while the listing request remains blocked.
 func TestHelperEndsAtItsContextWhileItsOwnListingReadIsBlocked(t *testing.T) {
 	c, listing := stuckHelper(t)
 	ctx, stop := context.WithCancel(context.Background())
@@ -126,17 +123,17 @@ func TestHelperEndsAtItsContextWhileItsOwnListingReadIsBlocked(t *testing.T) {
 	select {
 	case <-listing.asked:
 	case <-time.After(helperWithin):
-		t.Fatal("the helper model was never looked up in the provider's listing")
+		t.Fatal("helper model lookup never started")
 	}
 	stop()
 	select {
 	case <-done:
 	case <-time.After(helperWithin):
-		t.Fatal("Helper never ended at its context while the provider's listing was blocked")
+		t.Fatal("Helper did not return after context cancellation while listing was blocked")
 	}
 }
 
-// Wire whose answer reports a stretch spent reading the prompt and one piece of the reply, each through what the call handed it
+// reenteringWire emits a prompt-reading update and one stream delta that invoke the registered callbacks.
 type reenteringWire struct {
 	ctx context.Context
 }
@@ -165,8 +162,7 @@ func (c *reenteringCall) Stream(ctx context.Context, _ *provider.Request, fn pro
 	return &provider.Response{FinishReason: "stop", Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "ok"}}, nil
 }
 
-// A progress callback that calls back into the call, here the clock of the prompt's reading, from a stretch of reading and from a piece of
-// the reply, does not deadlock: the call tells its progress after it let its own lock go
+// Verify a Progress callback that calls transport.Reading does not deadlock.
 func TestProgressThatCallsBackIntoTheCallDoesNotDeadlock(t *testing.T) {
 	cfg := settled(t, nil)
 	wire := &reenteringWire{}
@@ -197,12 +193,12 @@ func TestProgressThatCallsBackIntoTheCallDoesNotDeadlock(t *testing.T) {
 	select {
 	case got := <-done:
 		if got.err != nil || got.answer.Text != "ok" {
-			t.Fatalf("the call gave %q and %v", got.answer.Text, got.err)
+			t.Fatalf("unexpected call result: text=%q err=%v", got.answer.Text, got.err)
 		}
 	case <-time.After(helperWithin):
-		t.Fatal("a progress callback that calls back into the call deadlocked it")
+		t.Fatal("reentrant Progress callback deadlocked")
 	}
 	if told < 2 {
-		t.Errorf("progress was told %d times, want once for the reading and once for the piece of the reply", told)
+		t.Errorf("progress called %d times, want at least 2 (reading and stream delta)", told)
 	}
 }

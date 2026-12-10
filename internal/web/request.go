@@ -24,29 +24,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// maxBody caps the bytes that Send reads from an answer
+// maxBody caps the response body size read by Send.
 const maxBody = 64 << 20
 
-// Request is one call to a web backend
+// Request describes an HTTP call to a web backend.
 type Request struct {
-	// Method is GET when empty
+	// HTTP method (defaults to GET)
 	Method string
 	URL    string
 	Query  url.Values
 	Header map[string]string
-	// Body is sent in JSON form when it is not nil
+	// Optional JSON-serialized request body
 	Body any
-	// Timeout limits how long the call may take. A zero Timeout leaves the call unlimited
+	// Request timeout (zero disables the timeout)
 	Timeout time.Duration
-	// Base is the start of the URL that a setting gives, and Shown is that start in the written form of the setting, with every ${NAME}
-	// kept. A call error shows Shown in place of Base, so no error reveals the value of a variable. Both are empty when no setting gives
-	// the URL
+	// Base is the resolved config base URL, and Shown is the unexpanded config value used to redact variables in errors.
 	Base, Shown string
 }
 
-// Address returns the backend address that the setting under the key gives, without a trailing slash, or the fallback when the setting is
-// empty. used is the expanded value for requests, and shown is the written value with every ${NAME} kept, which errors and messages show
-// in its place
+// Address reads a URL setting without a trailing slash (or fallback if empty),
+// returning both the expanded URL and unexpanded display string.
 func Address(cfg *config.Config, key, fallback string) (used, shown string) {
 	used = strings.TrimRight(strings.TrimSpace(cfg.GetString(key)), "/")
 	if used == "" {
@@ -59,13 +56,11 @@ type Response struct {
 	Status int
 	Header http.Header
 	Body   []byte
-	// Address that answered, after redirects
+	// Final URL after redirects
 	URL string
 }
 
-// Send sends the request with the proxy and the authorities that the profile environment sets, and reads the full answer. It sends
-// through a Configured client, so it follows up to 10 redirects, Redirected keeps the request credentials and body on their own origin,
-// and a redirect to another origin passes the Client checks for private addresses
+// Send executes request using a Configured client (max 10 redirects, origin-scoped credentials/body, and cross-origin SSRF checks).
 func Send(ctx context.Context, cfg *config.Config, request Request) (*Response, error) {
 	var body io.Reader
 	if request.Body != nil {
@@ -111,17 +106,12 @@ func Send(ctx context.Context, cfg *config.Config, request Request) (*Response, 
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: data, URL: resp.Request.URL.String()}, nil
 }
 
-// Configured returns the client for calls to an address that a setting gives. The user chose that address, so the first request goes
-// through the transport even when the address is in a private network. The client follows up to 10 redirects under Redirected, which
-// keeps the request credentials and body on the first address's origin. A redirect on that origin goes through the transport like the
-// first request. The server chose the redirect target on another origin, so that hop passes the Client checks. Unless the web
-// settings allow private addresses, SafeURL refuses a target in a private or internal network, and the connection refuses each such
-// address it would dial
+// Configured returns an HTTP client for user-configured base URLs. Requests on the initial origin bypass private-IP blocks,
+// while cross-origin redirects undergo SafeURL and dial-time SSRF checks.
 func Configured(cfg *config.Config, transport *http.Transport) *http.Client {
 	checked := Client(cfg, 0, true)
 	away := checked.Transport.(*http.Transport)
-	// A hop to another origin keeps the transport's waits, and its connection closes after the hop, so no idle connection outlives the
-	// call
+	// Preserve transport timeouts on cross-origin hops and disable keep-alives.
 	away.TLSHandshakeTimeout, away.ResponseHeaderTimeout, away.DisableKeepAlives = transport.TLSHandshakeTimeout,
 		transport.ResponseHeaderTimeout, true
 	return &http.Client{Transport: &guarded{home: transport, away: away}, CheckRedirect: func(next *http.Request, via []*http.Request) error {
@@ -132,13 +122,12 @@ func Configured(cfg *config.Config, transport *http.Transport) *http.Client {
 	}}
 }
 
-// guarded sends each request that a Configured client makes. The first request and every redirect on its origin go through home, and
-// every redirect to another origin goes through away, the Client transport, which checks each address before it connects
+// guarded routes initial-origin requests through home and cross-origin redirects through away.
 type guarded struct {
 	home, away http.RoundTripper
 }
 
-// RoundTrip finds the first request in the redirect chain through each Response, then sends the request through home or away
+// RoundTrip inspects the redirect chain's root request and selects home or away.
 func (g *guarded) RoundTrip(req *http.Request) (*http.Response, error) {
 	first := req
 	for first.Response != nil && first.Response.Request != nil {
@@ -154,18 +143,17 @@ func (r *Response) OK() bool {
 	return r.Status >= 200 && r.Status < 300
 }
 
-// Text returns the answer in text form, decoded from the charset in its Content-Type, or read in UTF-8 when the charset is missing or
-// unknown
+// Text decodes the response body according to the Content-Type charset, defaulting to UTF-8.
 func (r *Response) Text() string {
 	return strings.ToValidUTF8(string(Decoded(r.Header.Get("Content-Type"), r.Body)), "�")
 }
 
-// Decode reads the JSON answer into v, decoded from the charset in its Content-Type
+// Decode unmarshals the charset-decoded JSON response body into v.
 func (r *Response) Decode(v any) error {
 	return json.Unmarshal(Decoded(r.Header.Get("Content-Type"), r.Body), v)
 }
 
-// Detail returns the text of a failed answer, or its HTTP status when the answer text is empty
+// Detail returns the trimmed response text, or an HTTP status string if empty.
 func (r *Response) Detail() string {
 	if text := strings.TrimSpace(r.Text()); text != "" {
 		return text
@@ -173,8 +161,7 @@ func (r *Response) Detail() string {
 	return fmt.Sprintf("HTTP %d", r.Status)
 }
 
-// Decoded converts the body to UTF-8 from the charset that the content type gives. It returns the body unchanged when that charset is
-// UTF-8, when the content type has no charset parameter, and when no decoder knows the charset
+// Decoded converts body to UTF-8 using the Content-Type charset, returning body unchanged for UTF-8 or unknown charsets.
 func Decoded(contentType string, body []byte) []byte {
 	_, params, err := mime.ParseMediaType(contentType)
 	label := strings.ToLower(params["charset"])
@@ -194,12 +181,12 @@ func Decoded(contentType string, body []byte) []byte {
 
 var originError = regexp.MustCompile(`^HTTP \d{3} from origin(?::|$)`)
 
-// Origin reports whether a page error is the HTTP answer from the page itself, which every backend reads the same way
+// Origin reports whether message is a normalized origin HTTP status error.
 func Origin(message string) bool {
 	return originError.MatchString(message)
 }
 
-// HTTP status a vendor gives for a page: a three digit code as a number, or as decimal text in any script
+// Status parses a 3-digit HTTP status code from a number or numeric string.
 func Status(value any) (int, bool) {
 	var code int
 	switch v := value.(type) {
@@ -231,7 +218,7 @@ func Status(value any) (int, bool) {
 	return code, true
 }
 
-// Decimal digits of any script as ASCII digits
+// asciiDigits converts Unicode decimal digits to ASCII digits.
 func asciiDigits(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 0x80 || !unicode.IsDigit(r) {
@@ -251,7 +238,7 @@ func asciiDigits(text string) string {
 	}, text)
 }
 
-// Error naming the page's own HTTP answer when the status is 400 or above, the reason after it. Empty for any other status
+// OriginError formats an "HTTP <code> from origin" message for status >= 400.
 func OriginError(status any, reason string) string {
 	code, ok := Status(status)
 	if !ok || code < 400 {
@@ -264,7 +251,7 @@ func OriginError(status any, reason string) string {
 	return text
 }
 
-// WithStatus marks the page as failed when its own answer was 400 or above, and keeps its body as content
+// WithStatus sets Page.Error when status is 400 or higher, preserving Page.Content.
 func (p *Page) WithStatus(status any, reason string) *Page {
 	if failure := OriginError(status, reason); failure != "" {
 		p.Error = failure
@@ -272,8 +259,7 @@ func (p *Page) WithStatus(status any, reason string) *Page {
 	return p
 }
 
-// Refused returns the page for a URL that a vendor listed as failed. The page error is the page's own answer when the vendor gives a
-// usable status, and otherwise what the vendor said
+// Refused builds a failed Page using OriginError if status is valid, or the vendor's error text otherwise.
 func Refused(url string, status any, reason, body string) *Page {
 	if failure := OriginError(status, ""); failure != "" {
 		return &Page{URL: url, Error: failure, Content: body, Source: url}
@@ -281,9 +267,7 @@ func Refused(url string, status any, reason, body string) *Page {
 	return &Page{URL: url, Error: cmp.Or(body, reason, "extraction failed"), Source: url}
 }
 
-// GetJSON sends a GET with Send and reads the JSON answer into v. It returns nil on success, and otherwise the failed search to give
-// back: the backend could not be reached, answered with a status other than 2xx, or answered without JSON. The failure for an unreached
-// backend uses reach for its name, or the label when reach is empty
+// GetJSON fetches a JSON endpoint via Send and decodes it into v, returning a failed *Results on transport, HTTP, or JSON errors.
 func GetJSON(ctx context.Context, cfg *config.Config, label, reach string, request Request, v any) *Results {
 	response, err := Send(ctx, cfg, request)
 	if err != nil {
@@ -298,8 +282,7 @@ func GetJSON(ctx context.Context, cfg *config.Config, label, reach string, reque
 	return nil
 }
 
-// Text is a JSON value read in text form. A string stays unchanged, a number or boolean keeps its written form, null becomes an empty
-// string, and an array or object keeps its JSON text
+// Text unmarshals any JSON value as a string (scalars as written text, null as empty, arrays/objects as raw JSON).
 type Text string
 
 func (t *Text) UnmarshalJSON(data []byte) error {

@@ -9,18 +9,16 @@ import (
 	"testing"
 )
 
-// ReadSelf reports the figures the self file for the running system reads. Processor time is known on unix and Windows and does not go
-// down across work between two readings. The peak, the resident and anonymous memory and the open descriptors are known and positive
-// wherever the self file reads them, and js, wasip1 and Plan 9 report every figure unknown
+// Verify ReadSelf returns valid process resource metrics on supported platforms and unknown (-1) on js/wasip1/plan9.
 func TestReadSelfReportsThisProcessOnEverySystem(t *testing.T) {
 	system := runtime.GOOS
 	if slices.Contains([]string{"js", "wasip1", "plan9"}, system) {
 		if got := ReadSelf(); got != unknown() {
-			t.Fatalf("ReadSelf on %s reported %+v, want every figure unknown", system, got)
+			t.Fatalf("ReadSelf() on %s = %+v; want all -1", system, got)
 		}
 		return
 	}
-	// getrusage on illumos and Solaris leaves the peak at zero, and these kernels do not report anonymous memory for a process
+	// Platforms where getrusage Maxrss is 0 or anonymous RSS is unsupported.
 	noPeak := []string{"illumos", "solaris"}
 	noAnonymous := []string{"dragonfly", "netbsd", "openbsd", "aix"}
 	held, err := os.Create(filepath.Join(t.TempDir(), "held"))
@@ -32,7 +30,7 @@ func TestReadSelfReportsThisProcessOnEverySystem(t *testing.T) {
 	if before.CPU() < 0 {
 		t.Fatalf("processor time on %s is unknown: user %v and system %v seconds", system, before.User, before.System)
 	}
-	// Hashing a buffer again and again takes processor time without a sleep and keeps the buffer resident
+	// Allocate and hash a 4 MiB buffer to consume CPU time and ensure resident anonymous pages.
 	buffer := make([]byte, 4<<20)
 	var sum [sha256.Size]byte
 	for round := range 32 {
@@ -45,22 +43,22 @@ func TestReadSelfReportsThisProcessOnEverySystem(t *testing.T) {
 		t.Fatalf("processor time on %s is unknown after work: user %v and system %v seconds", system, after.User, after.System)
 	}
 	if after.CPU() < before.CPU() {
-		t.Errorf("processor time on %s went down from %v to %v seconds across work", system, before.CPU(), after.CPU())
+		t.Errorf("CPU time on %s decreased from %v to %v seconds", system, before.CPU(), after.CPU())
 	}
 	if !slices.Contains(noPeak, system) && after.Peak <= 0 {
-		t.Errorf("peak memory on %s is %d bytes, want a known positive count", system, after.Peak)
+		t.Errorf("peak memory on %s = %d bytes; want > 0", system, after.Peak)
 	}
 	if after.Resident <= 0 {
-		t.Errorf("resident memory on %s is %d bytes, want a known positive count", system, after.Resident)
+		t.Errorf("resident memory on %s = %d bytes; want > 0", system, after.Resident)
 	}
 	if !slices.Contains(noAnonymous, system) && after.Anonymous <= 0 {
-		t.Errorf("anonymous memory on %s is %d bytes, want a known positive count", system, after.Anonymous)
+		t.Errorf("anonymous memory on %s = %d bytes; want > 0", system, after.Anonymous)
 	}
-	// Linux and macOS read the resident and anonymous memory in one snapshot, so the anonymous part fits inside the resident memory
+	// Linux and macOS read resident and anonymous memory together, so anonymous cannot exceed resident.
 	if slices.Contains([]string{"linux", "android", "darwin", "ios"}, system) && after.Anonymous > after.Resident {
-		t.Errorf("anonymous memory on %s is %d bytes, more than the %d bytes resident", system, after.Anonymous, after.Resident)
+		t.Errorf("anonymous memory on %s (%d) exceeds resident memory (%d)", system, after.Anonymous, after.Resident)
 	}
 	if after.Files < 1 {
-		t.Errorf("open descriptors on %s count %d while the test keeps a file open, want at least 1", system, after.Files)
+		t.Errorf("open descriptors on %s = %d while holding a file open; want >= 1", system, after.Files)
 	}
 }

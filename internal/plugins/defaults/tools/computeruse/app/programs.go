@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Opens the page of cua-driver in Programs, where it is installed, checked, updated and pinned like every program icebath downloads
+// program opens the cua-driver entry in Programs.
 func (p *page) program() tea.Cmd {
 	return p.kit.Open(packagesapp.Screen, profile.Join(p.profile, cupackages.CuaDriver))
 }

@@ -27,72 +27,71 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Lines the session shows while its context is compacted and once it is done
+// Status and notice messages emitted during context compaction.
 const (
 	compactionStatus  = "Summarizing older messages to make room for the reply."
 	compactionDone    = "✓ Older messages are summarized. The reply continues."
 	overflowRetryHint = "Type /new to start a new session, or /compress to try summarizing again."
-	// Reply of a turn whose compression timed out while the request was over the window
-	compressionTimeoutReply = "Summarizing older messages took too long and made no room, but no message was lost. Start a new session with " +
-		"/new, or check the summary model with /settings summaries, then try /compress."
-	// Reply of a turn whose compaction left only the reference handoff to answer
-	handoffSkipReply = "Older messages were summarized. The last reply was already complete, so the agent waits for your next message."
-	// Replies of a turn whose compression was held off for a moment, which does not count against its attempts
+	// Reply when compaction timed out while the request exceeded the context window.
+	compressionTimeoutReply = "Summarizing older messages timed out without freeing space, though no messages were lost. Start a new session with " +
+		"/new, or check the summary model in /settings summaries and try /compress."
+	// Reply when compaction left only the reference handoff to answer.
+	handoffSkipReply = "Older messages were summarized. The previous reply was already complete, so waiting for your next message."
+	// Replies when compaction was temporarily paused without counting against turn attempts.
 	transientReply = "Summarizing older messages is paused for a moment after an attempt failed. Send your message again shortly, or type " +
 		"/compress to try now."
 	lockedReply = "This session's older messages are being summarized right now. Send your message again in a moment."
 )
 
 func preflightStatus(tokens, threshold int) string {
-	return fmt.Sprintf("The session holds about %s tokens, past the %s at which it is summarized. Summarizing older messages now, which can "+
-		"take a moment.", strs.Thousands(tokens), strs.Thousands(threshold))
+	return fmt.Sprintf("The session uses about %s tokens, above the %s threshold. Summarizing older messages now, which may take a moment.",
+		strs.Thousands(tokens), strs.Thousands(threshold))
 }
 
 func preAPIStatus(tokens int) string {
-	return fmt.Sprintf("The session holds about %s tokens, close to what the model can read. Summarizing older messages before the next step.",
+	return fmt.Sprintf("The session uses about %s tokens, near the model limit. Summarizing older messages before the next step.",
 		strs.Thousands(tokens))
 }
 
 func idleStatus(idle time.Duration, tokens int) string {
-	return fmt.Sprintf("The session was idle for %s, so its older messages, about %s tokens, are summarized before the reply.", strs.About(idle),
+	return fmt.Sprintf("The session was idle for %s, so older messages (about %s tokens) are being summarized before replying.", strs.About(idle),
 		strs.Thousands(tokens))
 }
 
 func retryTooLargeStatus(tokens, attempt, limit int) string {
-	return fmt.Sprintf("The session, at about %s tokens, is too large for the model. Summarizing older messages, try %d of %d.", strs.Thousands(tokens),
+	return fmt.Sprintf("The session (about %s tokens) exceeds the model limit. Summarizing older messages, attempt %d of %d.", strs.Thousands(tokens),
 		attempt, limit)
 }
 
 func retryMessagesStatus(before, after int) string {
-	return fmt.Sprintf("Summarized %s into %s. Trying again.", strs.Count(before, "message"), strs.Number(float64(after)))
+	return fmt.Sprintf("Summarized %s into %s. Retrying.", strs.Count(before, "message"), strs.Number(float64(after)))
 }
 
 func retryTokensStatus(before, after int) string {
-	return "Shrank the session from about " + strs.Thousands(before) + " to about " + strs.Thousands(after) + " tokens. Trying again."
+	return "Shrank the session from about " + strs.Thousands(before) + " to about " + strs.Thousands(after) + " tokens. Retrying."
 }
 
-// Notice of a session over the trigger whose compression is held off
+// blockedWarning builds a warning when the session exceeds the compaction threshold while compaction is paused.
 func blockedWarning(tokens, threshold int, reason string) string {
-	return "⚠ The session holds about " + strs.Thousands(tokens) + " tokens, past the " + strs.Thousands(threshold) + " at which it is " +
-		"summarized, but summarizing is held off " + heldOff(reason) + ", and the model may stop answering. Type /compress to try now, or /new " +
+	return "⚠ The session uses about " + strs.Thousands(tokens) + " tokens, past the " + strs.Thousands(threshold) + " threshold, " +
+		"but summarizing is paused " + heldOff(reason) + ", and the model may stop responding. Type /compress to try now, or /new " +
 		"to start a new session."
 }
 
-// Why summarizing is held off, to follow "held off": a pause after a failure, a longer one after summaries that made little room, a stop
-// after summaries that made none, or the rest of a reply that spent its attempts. Any other reason is the summary engine's own
+// heldOff returns the reason compaction is paused (formatted to follow "paused ").
 func heldOff(reason string) string {
 	kind, value, _ := strings.Cut(reason, ":")
 	left := ""
 	if n, err := strconv.ParseFloat(value, 64); err == nil && n > 0 {
-		left = " for " + strs.About(time.Duration(n*float64(time.Second)))
+		left = "for " + strs.About(time.Duration(n*float64(time.Second))) + " "
 	}
 	switch kind {
 	case "cooldown":
-		return left + " after an attempt failed"
+		return left + "after a failed attempt"
 	case "structural_backoff":
-		return left + " because the last summaries made little room"
+		return left + "because recent summaries freed little space"
 	case "ineffective":
-		return "because the last summaries made no room"
+		return "because recent summaries freed zero space"
 	case "attempts_exhausted":
 		if n, err := strconv.Atoi(value); err == nil && n > 0 {
 			return "for the rest of this reply after " + strs.Count(n, "attempt")
@@ -102,88 +101,81 @@ func heldOff(reason string) string {
 	return "by the summary engine"
 }
 
-// How one session's context is kept within its model's window, beside its engine: what the turn spent on it and what it was told
+// compaction tracks per-session context compression state, attempts, pricing, and limits.
 type compaction struct {
-	// Compressions the turn ran, which max_attempts bounds
+	// Compaction attempts run this turn, bounded by max_attempts.
 	attempts int
-	// Request size the last compression before a model call left, 0 when none ran since that call
+	// Request token count after the last pre-call compaction, or 0 if none ran.
 	pressure int
-	// The passes before a model call stopped shrinking the request, so the turn makes no more of them
+	// Pre-call compaction stopped reducing size, so further passes are skipped this turn.
 	blocked bool
-	// The provider refused the request for its size and it was compressed, so the next one is checked before it goes
+	// Request exceeded context size and was compacted, so re-check before the next call.
 	overflow bool
-	// The last compression gave up for want of progress or time
+	// Last compaction timed out or stalled.
 	timedOut bool
-	// Why the last automatic compression did not run: lock:<holder> while another one runs, transient:<reason> while a cooldown or backoff
-	// holds it off. Empty when it ran
+	// Why the last automatic compaction was deferred ("lock:<holder>" or "transient:<reason>"), or "".
 	deferred string
-	// Kind of the last overflow warning, given once until compression runs again
+	// Last overflow warning kind emitted, cleared after compaction runs.
 	warned string
-	// Last summary failure the session was told of
+	// Last summary failure message shown to the session.
 	told string
-	// When the session last did anything, for the compaction of a session resumed after a long pause
+	// Last session activity timestamp for idle-resume compaction.
 	active time.Time
-	// The provider refused its own compaction of the session, so this session no longer asks for it
+	// Provider rejected native compaction for this session.
 	nativeOff bool
-	// Output cap a refusal of too large an output clamped the next request to, 0 for none
+	// Output token cap clamped after a max-output refusal, or 0.
 	outputCap int
-	// A compression of the session runs now, and the compaction status it shows
+	// Whether compaction is currently running and its status text.
 	running bool
 	status  string
-	// The prompt of the turn is to be built again, a compaction having changed what the model holds
+	// System prompt needs rebuilding after compaction modified history.
 	rebuild bool
-	// Longest side the pictures of the turn's requests are shrunk to after a provider refused one as too large, 0 for none
+	// Max image dimension after an oversized-image refusal, or 0.
 	shrink int
-	// The pictures of tool results are left out of the turn's requests, the request staying too large with them
+	// Strip tool-result images after persistent context overflow.
 	stripTools bool
-	// The provider's count of the newest request with the messages it priced, which later sizes start from. nil when none holds since the
-	// last change of the messages under it
+	// Provider token count anchor for the latest priced request, or nil if invalidated.
 	usage *contexts.Anchor
-	// What counts tokens for the model of the session's newest step, nil before its first
+	// Token counter for the active session model, or nil.
 	counter contexts.Counter
-	// Window the route's long-context tier was refused above, which the session keeps within until its route changes. 0 for none
+	// Context window cap after a long-context tier refusal, or 0.
 	tierCap int
-	// Window found by stepping down after the provider refused a larger one, used at once and saved once a reply comes back under it.
-	// 0 for none
+	// Probed context window cap after stepping down from a size refusal, or 0.
 	probed int
-	// Key of the route the tier cap and the stepped-down window were found on, which neither bounds another route
+	// Route key associated with tierCap and probed.
 	boundOn string
-	// Tokens one image costs the model of the session's newest step as its provider's usage taught, which the session's engines read as
-	// well, and the key of the route it was read for this turn, empty until it is read again
+	// Learned per-image token cost and its associated route key.
 	image   contexts.ImageCost
 	imageOn string
-	// What the reasoning of the session's stored messages costs on the wire of its newest step
+	// Per-message replayed reasoning token costs on the active route.
 	replay replays
-	// Tool results whose images the send path retired, which stay retired for the rest of the session
+	// Tool results with images permanently retired for this session.
 	retired contexts.Retired
-	// Replies that read or wrote the provider's prompt cache, and what the last offload on a changed route was weighed at
+	// Prompt-cache hit/write count and the last changed-route offload key.
 	cached    int
 	offloaded offloadKey
-	// The session was warned that its prune is withheld while summaries require a memory checkpoint
+	// Session was warned that pruning is paused while summaries require a memory checkpoint.
 	withheld bool
 }
 
-// What an offload on a changed route was weighed at: the route, and the replies that read or wrote the provider's cache by then
+// offloadKey records the route and cache reply count for the last changed-route offload.
 type offloadKey struct {
 	route  string
 	cached int
 }
 
-// What the reasoning of the session's stored messages costs on the wire of a route: the tokens each stored message replays in the order
-// they are stored, and the same by id. nil where the wire prices none
+// replays stores per-message reasoning token costs in storage order and by message ID.
 type replays struct {
 	stored []int
 	byID   map[int64]int
 }
 
-// Whether both price the same reasoning the same
+// same reports whether two replays values are identical.
 func (p replays) same(other replays) bool {
 	return slices.Equal(p.stored, other.stored) && maps.Equal(p.byID, other.byID) && (p.byID == nil) == (other.byID == nil)
 }
 
-// Tokens of reasoning each message replays, aligned with them: what the wire gave for a stored message it priced, and the readable reasoning
-// of a reply stored since, which it was not asked about. nil where the wire prices no replayed reasoning, which prices the reasoning of the
-// newest reply alone
+// of aligns replayed reasoning token costs with messages, falling back to text estimation for newer assistant replies.
 func (p replays) of(messages []*sessionsv1.Message) []int {
 	if p.byID == nil {
 		return nil
@@ -199,8 +191,7 @@ func (p replays) of(messages []*sessionsv1.Message) []int {
 	return out
 }
 
-// What the run prices a request of the session's newest step with: the provider's count of the newest request, the counter of the step's
-// model, the price of an image learned for its route, 0 for none, and the reasoning the stored messages replay on its wire
+// pricing bundles the token counter, anchor, image price, and replayed reasoning costs for the current step.
 type pricing struct {
 	anchor  *contexts.Anchor
 	counter contexts.Counter
@@ -208,33 +199,29 @@ type pricing struct {
 	replay  replays
 }
 
-// What the run prices the requests of the session's newest step with
+// pricing returns the run's current pricing configuration.
 func (r *run) pricing() pricing {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return pricing{anchor: r.cx.usage, counter: r.cx.counter, image: r.cx.image.Learned(), replay: r.cx.replay}
 }
 
-// What a request on a route the session's steps are not bound to is priced with: the counter of its model and the price of an image learned
-// for it, with no count of the provider's and the reasoning of the newest reply alone
+// priced returns a standalone pricing configuration for route without session state.
 func (a *Agent) priced(settings *config.Config, route provider.Route) pricing {
 	return pricing{counter: a.counter(settings, route), image: a.imageCost(settings, route)}
 }
 
-// Tokens an image costs: the price learned for the route, else the default
+// price returns the per-image token cost, or the default if unlearned.
 func (p pricing) price() int {
 	return provider.ImagePrice(p.image)
 }
 
-// Size of the context the messages make on the provider's count of the newest request: the count with the messages since counted with the
-// model's tokenizer where the counter has it, otherwise estimated, images and replayed reasoning priced as p prices them. Whether the count
-// holds for the messages, and whether any of it is estimated
+// anchored estimates context size from the provider anchor plus newer tokens, returning (tokens, valid, estimated).
 func (p pricing) anchored(history []*sessionsv1.Message) (int, bool, bool) {
 	return p.anchor.Counted(history, p.counter, p.price(), p.replay.of(history))
 }
 
-// Size of a request of the system messages, the messages and the tool definitions, counted with the model's tokenizer where the counter has
-// it and estimated otherwise, images and replayed reasoning priced as p prices them. Whether the tokenizer counted it
+// request counts tokens for a full request using the model tokenizer or fallback estimate, returning (tokens, exact).
 func (p pricing) request(system, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool) {
 	text := ""
 	for _, m := range system {
@@ -249,24 +236,24 @@ func (p pricing) request(system, messages []*sessionsv1.Message, definitions []m
 	return contexts.Size(text, messages, definitions, p.price(), replayed), false
 }
 
-// Size of a request of the messages alone as request gives it, with the pictures it priced and the price it gave each
+// sized returns a Sized summary covering only messages.
 func (p pricing) sized(messages []*sessionsv1.Message) contexts.Sized {
 	tokens, _ := p.request(nil, messages, nil)
 	return contexts.Sized{Tokens: tokens, Pictures: contexts.Pictures(messages), Image: p.price()}
 }
 
-// Rough tokens of messages, priced as p prices them
+// estimate returns a rough token estimate for messages.
 func (p pricing) estimate(messages []*sessionsv1.Message) int {
 	return contexts.Estimate(messages, p.price(), p.replay.of(messages))
 }
 
-// Size of a request in tokens as the run prices the requests of the session's newest step
+// weigh returns the request token count under the run's current pricing.
 func (r *run) weigh(system, messages []*sessionsv1.Message, definitions []map[string]any) int {
 	tokens, _ := r.pricing().request(system, messages, definitions)
 	return tokens
 }
 
-// Size of a request of the stored messages, as a prune with no measure of its own weighs it and as contextSize gives it
+// requestSize estimates the current request token count for stored history.
 func (r *run) requestSize(history []*sessionsv1.Message) int {
 	p := r.pricing()
 	r.mu.Lock()
@@ -276,7 +263,7 @@ func (r *run) requestSize(history []*sessionsv1.Message) int {
 	return tokens
 }
 
-// Tokens one image costs the route's model as its provider's usage taught, 0 when nothing was learned for it
+// imageCost returns the learned per-image token cost for route, or 0 if unknown.
 func (a *Agent) imageCost(settings *config.Config, route provider.Route) int {
 	if host := a.models.Host(); host != nil {
 		if cost, ok := host.ImageCost(settings, route); ok {
@@ -286,8 +273,7 @@ func (a *Agent) imageCost(settings *config.Config, route provider.Route) int {
 	return 0
 }
 
-// What the reasoning of the session's stored messages costs on the route's wire, as the route's client prices a request of them. Worked out
-// for every step, as what the wire learned of the model, such as a refusal of replayed reasoning, changes the price with the same messages
+// priceReplays computes per-message replayed reasoning token costs for the route's transport.
 func (a *Agent) priceReplays(ctx context.Context, r *run, store sessions.Store, settings *config.Config, route provider.Route) replays {
 	id := r.sessionID()
 	if store == nil || a.transports == nil || id == "" {
@@ -314,7 +300,7 @@ func (a *Agent) priceReplays(ctx context.Context, r *run, store sessions.Store, 
 	return out
 }
 
-// The line a tool's own definition keeps a pruned result of it as, false for a tool that gives none
+// toolLine returns a tool's custom prune summary line, or ("", false) if unavailable.
 func (a *Agent) toolLine(tool string, args map[string]any, content string, length, lines int) (string, bool) {
 	if a.tools == nil {
 		return "", false
@@ -326,12 +312,12 @@ func (a *Agent) toolLine(tool string, args map[string]any, content string, lengt
 	return def.Summary(args, content, length, lines), true
 }
 
-// Takes the host that counts tokens with each model's own tokenizer
+// Counts sets the tokenizer host used for token counting.
 func (a *Agent) Counts(host *tokenizers.Tokenizers) {
 	a.tokenizers = host
 }
 
-// What counts tokens for the route's model, nil where no host counts them
+// counter returns the token counter for route, or nil if no tokenizer host is set.
 func (a *Agent) counter(settings *config.Config, route provider.Route) contexts.Counter {
 	if a.tokenizers == nil {
 		return nil
@@ -339,31 +325,30 @@ func (a *Agent) counter(settings *config.Config, route provider.Route) contexts.
 	return a.tokenizers.Counter(settings, route)
 }
 
-// How the tokens of a model of the profile are counted, a sentence: with its own tokenizer, named. Estimated until its tokenizer is
-// downloaded. Or estimated, as none of it is published
+// Counting describes how tokens are counted for a model (tokenizer name or estimation reason).
 func (a *Agent) Counting(ctx context.Context, settings *config.Config, name, model string) string {
 	instance, ok := a.providers.Instance(settings, name)
 	if !ok || a.tokenizers == nil {
-		return "Estimated from the length of the text."
+		return "Estimated from text length."
 	}
 	route, err := a.looking().Route(instance, model)
 	if err != nil {
-		return "Estimated from the length of the text."
+		return "Estimated from text length."
 	}
 	if by := a.tokenizers.Counter(settings, route).By(); by != "" {
-		return "Counted with the model's own tokenizer, " + by + "."
+		return "Counted with the model tokenizer (" + by + ")."
 	}
 	switch {
 	case len(a.tokenizers.Tokenizers(ctx, settings, route)) == 0:
 	case !settings.GetBool(tokenizersconfig.Fetch):
-		return "Estimated from the text length because Offer downloads is off under Tokenizers."
+		return "Estimated from text length because Offer downloads is disabled under Tokenizers."
 	default:
-		return "Estimated until you agree to download the model's tokenizer, which the session asks at your next message."
+		return "Estimated until you confirm downloading the model tokenizer at your next message."
 	}
-	return "Estimated from the text length because this model has no published tokenizer."
+	return "Estimated from text length because this model has no published tokenizer."
 }
 
-// Window of the route's model, as icebath knows the model
+// window returns the context window length for route.
 func (a *Agent) window(ctx context.Context, settings *config.Config, route provider.Route) int {
 	if host := a.models.Host(); host != nil && route.Model != "" {
 		return host.ContextLength(ctx, settings, route)
@@ -371,9 +356,7 @@ func (a *Agent) window(ctx context.Context, settings *config.Config, route provi
 	return 0
 }
 
-// facts returns everything known about the route's model: what its provider's listing, the profile's overrides, the provider's replies and
-// refusals and the models.dev registry state. It is the zero value with the model's id when no models host is registered or the route has
-// no model.
+// facts returns known model metadata from listings, overrides, provider responses, and models.dev.
 func (a *Agent) facts(ctx context.Context, settings *config.Config, route provider.Route) provider.Facts {
 	if host := a.models.Host(); host != nil && route.Model != "" {
 		return host.Facts(ctx, settings, route)
@@ -381,22 +364,21 @@ func (a *Agent) facts(ctx context.Context, settings *config.Config, route provid
 	return provider.Facts{ID: route.Model}
 }
 
-// learn records a fact that the route provider's reply or refusal taught about the route's model. Every later request on the route, in
-// this session and in later ones, starts from it.
+// learn updates learned model facts from a provider response or refusal for future requests.
 func (a *Agent) learn(settings *config.Config, route provider.Route, change func(learned *provider.Facts)) {
 	if host := a.models.Host(); host != nil && route.Model != "" {
 		host.Learn(settings, route, change)
 	}
 }
 
-// Binds the tier cap and the stepped-down window to the route about to get one, under r.mu: what was found on another route goes
+// boundTo clears route-specific window caps when switching to a different route (caller locks r.mu).
 func (r *run) boundTo(route provider.Route) {
 	if key := routeKey(route); r.cx.boundOn != key {
 		r.cx.tierCap, r.cx.probed, r.cx.boundOn = 0, 0, key
 	}
 }
 
-// What the session's engine works with for a step of its turn on the route
+// contextEnv constructs the contexts.Env for a turn step on route.
 func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
 	aux *auxiliary.Client) *contexts.Env {
 	store, _ := a.store()
@@ -411,7 +393,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 	r.mu.Lock()
 	bound := r.cx.imageOn == key
 	r.mu.Unlock()
-	// The price of an image is read once a turn and on a change of route, as the session's own usage teaches it in between
+	// Refresh image cost once per turn or route change, since in-turn usage updates it directly.
 	image := 0
 	if !bound {
 		image = a.imageCost(settings, route)
@@ -421,14 +403,14 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 	id, oneshot, native := r.sessionID(), r.oneshot, !r.cx.nativeOff
 	r.cx.counter, r.cx.replay = counter, replay
 	if !bound && r.cx.imageOn != key {
-		// A size measured on the route before is priced otherwise than the next one, so the pass it was measured for is not compared again
+		// Reset pre-call pressure because image pricing changed with the new route.
 		if r.cx.imageOn != "" {
 			r.cx.pressure = 0
 		}
 		r.cx.image.Set(image)
 		r.cx.imageOn = key
 	}
-	// A refused tier and a stepped-down window bound the window of the route they were found on, also where no source states one
+	// Apply route-scoped tierCap and probed caps even when no default window is published.
 	if r.cx.boundOn == routeKey(route) {
 		if r.cx.tierCap > 0 && (window <= 0 || r.cx.tierCap < window) {
 			window = r.cx.tierCap
@@ -464,8 +446,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 	}
 }
 
-// Engine of the session bound to the env, opened the first time. nil when no engine is registered, and for a route whose provider keeps
-// the session's messages itself within the model's window, such as the Codex app
+// engine returns or initializes the session's context engine, returning nil for provider-managed routes.
 func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 	if a.contexts == nil || a.transports.Holds(env.Route) {
 		return nil
@@ -474,8 +455,8 @@ func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 	if engine == nil {
 		engine = a.contexts.Open(env)
 		if env.Config.GetBool(contextsconfig.CheckpointRequired) && !a.contexts.Checkpointed(env.Config) {
-			log.Warn().Msgf("%s is on but this profile's memory service does not save session checkpoints, so summaries are disabled. "+
-				"Turn %s off, or pick a memory service that saves checkpoints in /memory.", contextsconfig.CheckpointRequired,
+			log.Warn().Msgf("%s is enabled but this profile's memory service does not save session checkpoints, so summaries are disabled. "+
+				"Disable %s, or select a checkpointing memory service in /memory.", contextsconfig.CheckpointRequired,
 				contextsconfig.CheckpointRequired)
 		}
 	} else {
@@ -484,8 +465,7 @@ func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 	return engine
 }
 
-// activity shows what the session's context compaction does, empty once it is done, and the windows then see the session's other activity
-// (activityNow). A line marked as a row, and with progress notices on any line, is kept in the transcript as well.
+// activity updates the session's compaction status text and notifies watchers, persisting it when row or ProgressNotices is set.
 func (a *Agent) activity(r *run, settings *config.Config, text string, row bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -499,12 +479,12 @@ func (a *Agent) activity(r *run, settings *config.Config, text string, row bool)
 	}
 }
 
-// Clears what the session showed it does besides the reply, once the turn goes on
+// settle clears the session's compaction status text.
 func (a *Agent) settle(r *run, settings *config.Config) {
 	a.activity(r, settings, "", false)
 }
 
-// Warns once per kind that the session is over the trigger while its compression is held off
+// warnBlocked emits a one-time warning when the session exceeds its threshold while compaction is paused.
 func (a *Agent) warnBlocked(r *run, reason string, tokens, threshold int) {
 	kind, _, _ := strings.Cut(cmp.Or(reason, "unknown"), ":")
 	r.mu.Lock()
@@ -516,13 +496,13 @@ func (a *Agent) warnBlocked(r *run, reason string, tokens, threshold int) {
 	r.mu.Unlock()
 	if kind == "cooldown" || kind == "ineffective" {
 		if store, err := a.store(); err == nil {
-			a.stamp(store, r, "Summarizing is held off "+heldOff(reason)+".", sessions.ProvenanceCompressionCooldown)
+			a.stamp(store, r, "Summarizing is paused "+heldOff(reason)+".", sessions.ProvenanceCompressionCooldown)
 		}
 	}
 	a.tell(r, blockedWarning(tokens, threshold, reason))
 }
 
-// Warns once per window that a session with compression off is over the model's window
+// warnUncompressed emits a one-time warning when a session exceeds the model window with auto-compaction disabled.
 func (a *Agent) warnUncompressed(r *run, tokens, window int) {
 	key := fmt.Sprint("uncompressed:", window)
 	r.mu.Lock()
@@ -532,29 +512,27 @@ func (a *Agent) warnUncompressed(r *run, tokens, window int) {
 	}
 	r.cx.warned = key
 	r.mu.Unlock()
-	a.tell(r, fmt.Sprintf("⚠ This session holds about %s tokens, more than the %s the model can read, and Shorten long sessions is off. Type "+
+	a.tell(r, fmt.Sprintf("⚠ This session uses about %s tokens, exceeding the %s model limit, and Shorten long sessions is off. Type "+
 		"/compress to summarize it, or /new to start a new session.", strs.Thousands(tokens), strs.Thousands(window)))
 }
 
-// Lets the overflow warnings be given again, once compression runs
+// rearm clears cached overflow warnings after compaction runs.
 func (r *run) rearm() {
 	r.mu.Lock()
 	r.cx.warned = ""
 	r.mu.Unlock()
 }
 
-// Size of a request in tokens: the system prompt, the messages and the tool definitions, priced as p prices them
+// requestTokens returns the estimated or exact token count for a request.
 func requestTokens(p pricing, system []*sessionsv1.Message, messages []*sessionsv1.Message, definitions []map[string]any) int {
 	n, _ := p.request(system, messages, definitions)
 	return n
 }
 
-// Longest the provider is waited for to count a request a decision rests on
+// measureWait is the timeout for provider-side request token counting.
 const measureWait = 10 * time.Second
 
-// Size of a request in tokens for a decision that rests on the exact number: the provider's count where Ask the provider is on and the
-// provider counts requests, otherwise the count from the model's own tokenizer with each picture at the price the run holds. The estimate
-// given and false where neither counted it
+// measured counts request tokens using the provider or model tokenizer, returning (estimate, false) if only an estimate is available.
 func (a *Agent) measured(ctx context.Context, r *run, settings *config.Config, route provider.Route, system, messages []*sessionsv1.Message,
 	definitions []map[string]any, estimate int) (int, bool) {
 	if a.tokenizers == nil {
@@ -575,7 +553,7 @@ func (a *Agent) measured(ctx context.Context, r *run, settings *config.Config, r
 	return count.Tokens, true
 }
 
-// System messages of the request with the note that earlier turns were compacted, when the history holds a summary
+// noted appends contexts.CompressionNote to the first system message when history contains a summary.
 func noted(system, history []*sessionsv1.Message) []*sessionsv1.Message {
 	summarised := false
 	for _, m := range history {
@@ -592,19 +570,17 @@ func noted(system, history []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// Whether a compression cut the request enough to count: fewer messages, or a twentieth fewer tokens
+// shrank reports whether compaction reduced message count or cut tokens by at least 5%.
 func shrank(messagesBefore, messagesAfter, tokensBefore, tokensAfter int) bool {
 	return messagesAfter < messagesBefore || tokensBefore > 0 && float64(tokensAfter) < float64(tokensBefore)*0.95
 }
 
-// Whether another pass before a model call is worth it: still over the trigger after a pass that cut a twentieth of the request
+// another reports whether another pre-call compaction pass should run.
 func another(before, after, threshold int) bool {
 	return after >= threshold && before > 0 && float64(after) < float64(before)*0.95
 }
 
-// Once for each profile a turn runs on in this process, collects the saved tool results that removed sessions pointed at and no message
-// names any more, which a collection after a delete left when it could not finish, then deletes the saved tool results of the profile
-// older than its sessions are kept, and at least a day, that no message of any session, profile or visibility names
+// sweep runs once per profile per process to collect orphaned spilled tool results and prune expired files.
 func (a *Agent) sweep(settings *config.Config) {
 	profile := settings.Profile()
 	a.mu.Lock()

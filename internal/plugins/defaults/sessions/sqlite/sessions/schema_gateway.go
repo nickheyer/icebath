@@ -1,7 +1,7 @@
 package sessions
 
-// gatewaySchema makes the chat app tables with their indexes: routes, cleanup streaks, the final replies owed to chats, and the topics
-// that chats run for sessions. gateway_routing keeps the routing entry for each chat key in a scope
+// gatewaySchema defines tables and indexes for gateway routing, hygiene streaks, delivery obligations, and Telegram topics.
+// gateway_routing stores JSON routing entries keyed by (scope, session_key).
 const gatewaySchema = `
 CREATE TABLE IF NOT EXISTS gateway_routing (
 	scope TEXT NOT NULL DEFAULT '',
@@ -11,20 +11,17 @@ CREATE TABLE IF NOT EXISTS gateway_routing (
 	PRIMARY KEY (scope, session_key)
 );
 ` +
-	// gateway_hygiene_state counts the cleanup failures in a row for each chat key
+	// gateway_hygiene_state tracks consecutive cleanup failures per session_key.
 	`
 CREATE TABLE IF NOT EXISTS gateway_hygiene_state (
 	session_key TEXT PRIMARY KEY,
 	failure_streak INTEGER NOT NULL DEFAULT 0
 );
 ` +
-	// idx_routing_session finds the routes by the session id in each entry, so deleting a session drops its routes and the search for
-	// unbound sessions leaves them out. An entry that is not JSON fails its write here, because the routing contract takes JSON entries
-	// only
+	// idx_routing_session indexes gateway_routing by $.session_id, enforcing valid JSON on every entry.
 	`CREATE INDEX IF NOT EXISTS idx_routing_session ON gateway_routing(json_extract(entry_json, '$.session_id'), scope);
 ` +
-	// delivery_obligations keeps the final replies owed to chats. A reply is recorded before it is sent, so a reply that a crash or a
-	// refused send lost is sent again
+	// delivery_obligations persists outbound final replies before sending so crashed or failed deliveries can be retried.
 	`
 CREATE TABLE IF NOT EXISTS delivery_obligations (
 	obligation_id TEXT PRIMARY KEY,
@@ -42,10 +39,10 @@ CREATE TABLE IF NOT EXISTS delivery_obligations (
 	profile TEXT NOT NULL DEFAULT 'default'
 );
 ` +
-	// idx_obligations_state finds the replies by state and chat app, so a sweep reads only the replies still owed
+	// idx_obligations_state indexes pending obligations by state and platform.
 	`CREATE INDEX IF NOT EXISTS idx_obligations_state ON delivery_obligations(state, platform);
 ` +
-	// telegram_topic_modes keeps the chats in a chat app that run one topic for each session
+	// telegram_topic_modes tracks per-chat topic mode configuration.
 	`
 CREATE TABLE IF NOT EXISTS telegram_topic_modes (
 	profile TEXT NOT NULL,
@@ -62,7 +59,7 @@ CREATE TABLE IF NOT EXISTS telegram_topic_modes (
 	PRIMARY KEY (profile, chat_id)
 );
 ` +
-	// telegram_topic_bindings binds each topic in such a chat to one session
+	// telegram_topic_bindings maps each Telegram topic thread to a session.
 	`
 CREATE TABLE IF NOT EXISTS telegram_topic_bindings (
 	profile TEXT NOT NULL,
@@ -77,9 +74,9 @@ CREATE TABLE IF NOT EXISTS telegram_topic_bindings (
 	PRIMARY KEY (profile, chat_id, thread_id)
 );
 ` +
-	// idx_topic_bindings_session keeps one topic for each session
+	// idx_topic_bindings_session enforces at most one topic binding per session.
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_topic_bindings_session ON telegram_topic_bindings(session_id);
 ` +
-	// idx_topic_bindings_user finds the topics that each user opened in a chat
+	// idx_topic_bindings_user indexes topic bindings by (profile, user_id, chat_id).
 	`CREATE INDEX IF NOT EXISTS idx_topic_bindings_user ON telegram_topic_bindings(profile, user_id, chat_id);
 `

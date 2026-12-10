@@ -11,35 +11,34 @@ const (
 	BaseURLEnv = "LM_BASE_URL"
 )
 
-// Provider settings below providers.<name>.
+// Provider settings under providers.<name>.
 const (
-	// When a model a session uses is loaded: one of the Load words
+	// Model loading mode (Ahead or First).
 	Load = "load"
-	// Tokens a model is loaded to take in at once, 0 for LM Studio's choice
+	// Context window size in tokens, or 0 to use the LM Studio default.
 	Context = "context_length"
-	// LM Studio's runtime options of a load: flash attention on or off, where the context is kept, the tokens of a prompt read in one step
-	// and the experts of a mixture of experts model. Empty or 0 for LM Studio's choice
+	// Runtime load options (flash attention, KV cache placement, batch size, active experts).
 	FlashAttention = "flash_attention"
 	KVCache        = "kv_cache"
 	BatchSize      = "eval_batch_size"
 	Experts        = "num_experts"
-	// Other models LM Studio holds are unloaded when a model does not fit beside them
+	// Unload other models when memory is insufficient.
 	MakeRoom = "make_room"
-	// How long a model icebath loaded stays loaded with nothing asking it, none for always
+	// Idle timeout before unloading models loaded by icebath (0 disables).
 	UnloadAfter = "unload_after"
-	// Longest a load is waited for
+	// Maximum time to wait for a model load.
 	LoadWait = "load_wait"
 )
 
-// When a model is loaded
+// Model loading modes.
 const (
-	// Before the first request, which waits for it and says so: alpha's explicit
+	// Preload before the first request with progress updates.
 	Ahead = "ahead"
-	// As the first request arrives, by LM Studio itself: alpha's jit
+	// Let LM Studio load on the first request.
 	First = "first"
 )
 
-// Words of the runtime options that name a choice, empty for LM Studio's own
+// Runtime option string values (empty uses the LM Studio default).
 const (
 	On  = "on"
 	Off = "off"

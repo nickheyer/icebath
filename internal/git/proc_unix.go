@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-// Starts the run in a process group of its own, so stopping it stops every process it started
+// group starts cmd in its own process group so cancellation kills the entire process tree.
 func group(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -21,8 +21,8 @@ func group(cmd *exec.Cmd) {
 	}
 }
 
-// Program and arguments before git's own of a run of the git program that yields to every other process of the machine
+// nicely wraps git with nice -n 19 to yield CPU to interactive processes.
 func nicely(git string) (string, []string) { return "nice", []string{"-n", "19", git} }
 
-// Lowers the priority of a run, which nice already did
+// lower is a no-op on Unix because nicely already lowers scheduling priority.
 func lower(*exec.Cmd) {}

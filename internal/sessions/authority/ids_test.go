@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// TestLocalID checks the id that upstream pins for one identity, and that every id is local- and the digest over the compact JSON
-// array of the three texts with every character past ASCII escaped, so separators inside a text never run two identities together.
+// TestLocalID verifies LocalID's pinned digest and JSON-array escaping so separator collisions cannot occur.
 func TestLocalID(t *testing.T) {
 	pinned := "local-0dc04c9dd69cda75e7756e7308553dde80bdd7e25350d0cd1161fbddd03257d4"
 	if got := LocalID("default", "user-1", "req-1"); got != pinned {
@@ -31,12 +30,11 @@ func TestLocalID(t *testing.T) {
 		}
 	}
 	if LocalID("a,b", "c", "d") == LocalID("a", "b,c", "d") {
-		t.Error("two identities that differ only in where a comma falls give one id")
+		t.Error("comma boundary ambiguity produced identical IDs")
 	}
 }
 
-// TestCronRequestIDs checks the request id of a scheduled run and both readers of it: without a job id the text after cron: must split
-// at exactly one colon, and with a job id the execution id is the text after that job's prefix, colons included.
+// TestCronRequestIDs verifies CronRequest, CronRun, and CronRunOf parsing.
 func TestCronRequestIDs(t *testing.T) {
 	if got := CronRequest("job-1", "run-9"); got != "cron:job-1:run-9" {
 		t.Errorf("CronRequest = %q, want cron:job-1:run-9", got)
@@ -79,12 +77,11 @@ func TestCronRequestIDs(t *testing.T) {
 		}
 	}
 	if execution, ok := CronRunOf(CronRequest("a:b", "c:d"), "a:b"); !ok || execution != "c:d" {
-		t.Errorf("CronRunOf does not read back CronRequest(a:b, c:d): %q, %v", execution, ok)
+		t.Errorf("CronRunOf(CronRequest(a:b, c:d)) = %q, %v; want c:d, true", execution, ok)
 	}
 }
 
-// TestCronSessionJob checks the job id read from the session id of a scheduled run: the job id runs to the last date and time, any
-// Unicode decimal digit counts, one line feed may end the id, and a line feed inside the job id or a short stamp matches nothing.
+// TestCronSessionJob verifies job ID extraction from cron_<job>_<date>_<time> session IDs.
 func TestCronSessionJob(t *testing.T) {
 	cases := []struct {
 		session, job string
@@ -111,11 +108,10 @@ func TestCronSessionJob(t *testing.T) {
 	}
 }
 
-// TestGenerationIDs checks the derived ids of the API, room and local generation chains: generation 0 is the base itself, and every
-// later generation folds its number into the digest or the request id.
+// TestGenerationIDs verifies APIGeneration, RoomID, and GenerationRequest outputs.
 func TestGenerationIDs(t *testing.T) {
 	if got := APIGeneration("api-r", 0); got != "api-r" {
-		t.Errorf("APIGeneration(api-r, 0) = %q, want the id itself", got)
+		t.Errorf("APIGeneration(api-r, 0) = %q, want api-r", got)
 	}
 	first, twelfth := APIGeneration("api-r", 1), APIGeneration("api-r", 12)
 	if want := "api-" + sha256Hex("api-r\x001")[:16]; first != want {
@@ -125,7 +121,7 @@ func TestGenerationIDs(t *testing.T) {
 		t.Errorf("APIGeneration(api-r, 12) = %q, want %q", twelfth, want)
 	}
 	if first == twelfth || APIGeneration("api-s", 1) == first {
-		t.Error("two API generations share one id")
+		t.Error("distinct API generations produced identical IDs")
 	}
 	identity := [4]string{"home", "room", "member", "default"}
 	base := RoomID(identity, 0)
@@ -136,10 +132,10 @@ func TestGenerationIDs(t *testing.T) {
 		t.Errorf("RoomID(identity, 2) = %q, want %q", got, want)
 	}
 	if RoomID([4]string{"home", "room", "member", "other"}, 0) == base {
-		t.Error("two room members share one id")
+		t.Error("distinct room members produced identical IDs")
 	}
 	if !strings.HasPrefix(base, "room_") || strings.Trim(base[5:], "0123456789abcdef") != "" {
-		t.Errorf("RoomID(identity, 0) = %q, want room_ and lowercase hex", base)
+		t.Errorf("RoomID(identity, 0) = %q, want room_ plus lowercase hex", base)
 	}
 	requests := []struct {
 		base string
@@ -157,6 +153,6 @@ func TestGenerationIDs(t *testing.T) {
 	}
 	base0, base1 := LocalID("p", "u", GenerationRequest("r", 0)), LocalID("p", "u", GenerationRequest("r", 1))
 	if base0 != LocalID("p", "u", "r") || base1 == base0 {
-		t.Error("the local chain does not start at the base request id or does not move with the generation")
+		t.Error("local generation chain mismatch")
 	}
 }

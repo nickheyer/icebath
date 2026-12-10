@@ -31,27 +31,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Points of the line a player of Matrix draws for a voice message, and the loudest a point is
+// Voice message waveform sample count and peak amplitude.
 const (
 	wavePoints = 30
 	waveTop    = 1024
 )
 
-// A mark the homeserver refuses as the account set the same one on the message already
+// Duplicate reaction error returned when this account already reacted with the same emoji.
 var duplicate = mautrix.RespError{ErrCode: "M_DUPLICATE_ANNOTATION"}
 
 var (
-	// An id of Matrix written in a reply, such as @name:example.org, which calls on its person
+	// Matrix user ID pattern (@user:server) for mention linking.
 	userID = regexp.MustCompile(`@[0-9A-Za-z._=/+-]+:[0-9A-Za-z.-]+(?::\d+)?`)
-	// What ids and math are not looked for in: blocks of code, code within a line, and links
+	// Fenced code blocks, inline code spans, and Markdown links skipped by mention/math parsing.
 	spared = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`|\\[[^\\]]+\\]\\([^)]+\\)")
-	// Math written between two dollar signs on each side, and between one on each side
+	// Block ($$...$$) and inline ($...$) LaTeX math patterns.
 	blockMath  = regexp.MustCompile(`\$\$([^\n$]+?)\$\$`)
 	inlineMath = regexp.MustCompile(`\$([^\n$]+?)\$`)
 )
 
-// Posts the message: its text formatted, then each file uploaded, encrypted first in a room that is, the first of them answering the
-// message named. What is posted in a thread is the account's part in it
+// Send posts formatted text and encrypted/unencrypted file attachments to a Matrix room.
 func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	room := id.RoomID(place.ID)
@@ -97,10 +96,8 @@ func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outg
 	return sent, nil
 }
 
-// A message of text as Matrix takes it: the Markdown as plain text and as HTML, tied to the thread of the chat and the message it
-// answers, calling on whom it names by their ids and as the host found them named. Lines of the work on a reply call on nobody, whatever
-// they name, and a message that makes no sound goes as a notice, which Matrix rings no phone for. Past the most an event holds, the
-// HTML is left out and the text goes plain
+// text builds a Matrix MessageEventContent with plain and HTML bodies, mentions, and relations.
+// HTML formatting is omitted if the serialized payload exceeds contentLimit.
 func (a *account) text(ctx context.Context, place gateway.Chat, out gateway.Outgoing) *event.MessageEventContent {
 	users, everyone, linked := calls(out.Text, out.Mentions)
 	called := &event.Mentions{}
@@ -124,9 +121,7 @@ func (a *account) text(ctx context.Context, place gateway.Chat, out gateway.Outg
 	return content
 }
 
-// Whom a message calls on, which is said even when it is nobody so no name written in it calls on anyone: the people whose ids it writes
-// and the one who wrote the message it answers, and everyone in the room where it writes @room and the profile lets replies do so. The
-// account never calls on itself
+// mentions builds m.mentions for explicitly mentioned users, replied-to senders, and optional @room.
 func (a *account) mentions(ctx context.Context, place gateway.Chat, users []id.UserID, everyone bool, reply string) *event.Mentions {
 	called := &event.Mentions{Room: everyone && a.link.Config.GetBool(matrixconfig.RoomMentions)}
 	if reply != "" {
@@ -139,8 +134,7 @@ func (a *account) mentions(ctx context.Context, place gateway.Chat, users []id.U
 	return called
 }
 
-// Who wrote a message of the room and the thread it was written in: as remembered of one the host was handed or the account posted, as
-// the homeserver tells of any other. Nothing when it does not hand the message out
+// from resolves the sender and thread root for a room event from cache or the homeserver.
 func (a *account) from(ctx context.Context, room id.RoomID, message id.EventID) origin {
 	a.mu.Lock()
 	known, ok := a.origins.get(message)
@@ -155,13 +149,12 @@ func (a *account) from(ctx context.Context, room id.RoomID, message id.EventID) 
 	return origin{sender: first.Sender, thread: string(relation(first).GetThreadParent())}
 }
 
-// The ids of Matrix a reply writes outside code and links and the people the host found it names there, each a person it calls on;
-// whether it writes @room there. And the reply with each such id or name a link to its person, which the apps of Matrix show as a pill
+// calls extracts mentioned user IDs and @room flags outside code/links and converts mentions to matrix.to links.
 func calls(markdown string, named []gateway.Mention) ([]id.UserID, bool, string) {
 	var users []id.UserID
 	everyone := false
 	var out strings.Builder
-	// Words of the text that call a person, the longest of those that start in one place taken
+	// Matched mention spans, resolved longest-first at each offset.
 	type call struct {
 		start, end int
 		user       id.UserID
@@ -176,7 +169,7 @@ func calls(markdown string, named []gateway.Mention) ([]id.UserID, bool, string)
 		var found []call
 		for _, at := range userID.FindAllStringIndex(text, -1) {
 			start, end := at[0], at[1]
-			// An id ends before the marks of the sentence it runs into
+			// Trim trailing sentence punctuation from matched Matrix IDs.
 			for end > start && strings.ContainsRune(".-", rune(text[end-1])) {
 				end--
 			}
@@ -221,11 +214,7 @@ func calls(markdown string, named []gateway.Mention) ([]id.UserID, bool, string)
 	return users, everyone, out.String()
 }
 
-// The Markdown with each piece of math written between dollar signs outside code put aside, as Element sets math the HTML marks for it:
-// two signs on each side of math set on its own, one on each side of math within a line. A dollar sign after a letter, a digit, a
-// backslash or another dollar sign opens none, nor does a pair whose closing sign a letter or a digit follows, or whose math starts or
-// ends with a space, as prices are written so. What is put aside is the HTML of each, in order, each in the text as a private mark with
-// its number
+// maths replaces LaTeX math spans outside code with private placeholders and returns their Matrix HTML tags.
 func maths(markdown string) (string, []string) {
 	var set []string
 	aside := func(tag, tex string) string {
@@ -236,7 +225,7 @@ func maths(markdown string) (string, []string) {
 	lines := strings.Split(markdown, "\n")
 	fence := ""
 	for i, line := range lines {
-		// A block of code is left as it is, from the fence that opens it to the one that closes it
+		// Skip fenced code blocks.
 		if trimmed := strings.TrimLeft(line, " "); strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			marks := trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
 			switch {
@@ -250,7 +239,7 @@ func maths(markdown string) (string, []string) {
 		if fence != "" {
 			continue
 		}
-		// So is code within the line, between backticks
+		// Skip inline code spans between backticks.
 		parts := strings.Split(line, "`")
 		for j := 0; j < len(parts); j += 2 {
 			parts[j] = blockMath.ReplaceAllStringFunc(parts[j], func(found string) string {
@@ -278,8 +267,7 @@ func maths(markdown string) (string, []string) {
 	return strings.Join(lines, "\n"), set
 }
 
-// Ties a message to the thread of the chat and to the message it answers. In a thread, a message that answers none answers the thread's
-// last one only for apps that show no threads, while one that answers a message answers it in earnest
+// related attaches thread and reply relations to content.
 func (a *account) related(content *event.MessageEventContent, place gateway.Chat, reply string) {
 	switch {
 	case place.Thread != "" && reply != "":
@@ -291,7 +279,7 @@ func (a *account) related(content *event.MessageEventContent, place gateway.Chat
 	}
 }
 
-// Markdown as the HTML Matrix shows, whose blocks of code keep their line ends
+// Matrix HTML dialect preserving newlines inside <pre> blocks.
 var htmlDialect = func() markup.Dialect {
 	d := markup.HTML
 	d.Heading = func(level int, text string) string {
@@ -299,10 +287,10 @@ var htmlDialect = func() markup.Dialect {
 	}
 	d.Strike = func(inner string) string { return "<del>" + inner + "</del>" }
 	d.Spoiler = func(inner string) string { return "<span data-mx-spoiler>" + inner + "</span>" }
-	// A line of small type, as the thinking above an answer is shown in the subtext style
+	// Render small lines (such as reasoning summaries) as subscript text.
 	d.Small = func(text string) string { return "<sub>" + text + "</sub>" }
 	d.Pre = func(language, code string) string {
-		// The line ends of code are kept apart from those that become breaks
+		// Encode newlines as &#10; before global newline-to-<br> replacement.
 		code = strings.ReplaceAll(strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(code), "\n", "&#10;")
 		if language != "" {
 			return `<pre><code class="language-` + language + `">` + code + "</code></pre>"
@@ -312,14 +300,12 @@ var htmlDialect = func() markup.Dialect {
 	return d
 }()
 
-// Uploads a file and gives the message that carries it. In an encrypted room the bytes are encrypted before they leave this computer. A
-// file larger than the homeserver takes is refused before anything is sent. A recording says how long it lasts, and a voice message is
-// drawn as the line of how loud it is
+// upload encrypts (in encrypted rooms) and uploads an attachment to the Matrix media repository.
 func (a *account) upload(ctx context.Context, room id.RoomID, file gateway.File) (*event.MessageEventContent, error) {
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	most := a.largest(ctx)
 	if most > 0 && file.Size > most {
-		return nil, gateway.Refuse(fmt.Errorf("%s is larger than the %s the homeserver takes.", name, strs.Size(float64(most))))
+		return nil, gateway.Refuse(fmt.Errorf("%s exceeds the homeserver's %s upload limit.", name, strs.Size(float64(most))))
 	}
 	body, _, err := a.link.Open(ctx, file)
 	if err != nil {
@@ -331,7 +317,7 @@ func (a *account) upload(ctx context.Context, room id.RoomID, file gateway.File)
 		return nil, err
 	}
 	if most > 0 && int64(len(data)) > most {
-		return nil, gateway.Refuse(fmt.Errorf("%s is larger than the %s the homeserver takes.", name, strs.Size(float64(most))))
+		return nil, gateway.Refuse(fmt.Errorf("%s exceeds the homeserver's %s upload limit.", name, strs.Size(float64(most))))
 	}
 	kind := strs.Filled(file.MIME, mime.TypeByExtension(strings.ToLower(filepath.Ext(name))), http.DetectContentType(data))
 	content := &event.MessageEventContent{MsgType: event.MsgFile, Body: name, FileName: name,
@@ -375,8 +361,7 @@ func (a *account) upload(ctx context.Context, room id.RoomID, file gateway.File)
 	return content, nil
 }
 
-// How long a recording of Opus in Ogg lasts and the line a player draws of how loud it is, a point to each stretch of it, read from the
-// sizes of its packets, as Opus spends its bytes where there is something to hear. Nothing for what is no Opus in Ogg
+// opus extracts duration and a normalized amplitude waveform from an Ogg/Opus byte stream.
 func opus(data []byte) (time.Duration, []int) {
 	var sizes []int
 	var last uint64
@@ -396,12 +381,12 @@ func opus(data []byte) (time.Duration, []int) {
 			if body+int(lace) > len(data) {
 				return 0, nil
 			}
-			// A segment under the most a segment holds ends its packet
+			// Segments shorter than 255 bytes terminate a lacing packet.
 			if lace < 255 {
 				start := body + int(lace) - held
 				switch packets {
 				case 0:
-					// The first packet says the sound is Opus, and how much of its start is not to be played
+					// OpusHead header packet specifies pre-skip samples at bytes 10..12.
 					if start < 0 || held < 19 || string(data[start:start+8]) != "OpusHead" {
 						return 0, nil
 					}
@@ -415,7 +400,7 @@ func opus(data []byte) (time.Duration, []int) {
 			}
 			body += int(lace)
 		}
-		// A page that does not end any packet has a granule position with all bits set
+		// A page with no completed packets uses MaxUint64 as its granule position.
 		if granule != math.MaxUint64 {
 			last = granule
 		}
@@ -438,7 +423,7 @@ func opus(data []byte) (time.Duration, []int) {
 		levels[i] = float64(sum) / float64(to-from)
 		most = max(most, levels[i])
 	}
-	// A recording of nothing at all draws a flat line
+	// Leave waveform zeroed when audio is completely silent.
 	wave := make([]int, points)
 	for i, level := range levels {
 		if most > 0 {
@@ -448,7 +433,7 @@ func opus(data []byte) (time.Duration, []int) {
 	return length, wave
 }
 
-// Largest file the homeserver takes, asked once. None when it does not say or could not be asked
+// largest fetches and caches the homeserver's max upload size (0 if unknown or unlimited).
 func (a *account) largest(ctx context.Context) int64 {
 	a.mu.Lock()
 	most := a.most
@@ -464,7 +449,7 @@ func (a *account) largest(ctx context.Context) int64 {
 	}
 	most = found.UploadSize
 	if most <= 0 {
-		// The homeserver sets no limit, which is kept so it is not asked again
+		// Sentinel -1 indicates no server-configured limit so we do not re-query.
 		most = -1
 	}
 	a.mu.Lock()
@@ -473,17 +458,15 @@ func (a *account) largest(ctx context.Context) int64 {
 	return max(most, 0)
 }
 
-// Wraps a refusal no later try mends, a room the account is not in or may not write in, so the host gives the message up
+// settled marks permanent permission/not-found errors as non-retryable.
 func settled(err error) error {
 	if errors.Is(err, mautrix.MForbidden) || errors.Is(err, mautrix.MNotFound) {
-		return gateway.Refuse(fmt.Errorf("Matrix refused it: %w", err))
+		return gateway.Refuse(fmt.Errorf("Matrix rejected the request: %w", err))
 	}
 	return err
 }
 
-// Changes the text of a message the account posted, which on Matrix is an event of its own that takes the message's place. Who the
-// change calls on that the message did not call on already is called on now, and nobody else again. A change the homeserver turns away
-// for coming too often waits until the wait it asked for is over, as the next change says all this one would
+// Edit posts an m.replace edit event, notifying only newly added mentions.
 func (a *account) Edit(ctx context.Context, place gateway.Chat, target string, out gateway.Outgoing) error {
 	message := id.EventID(target)
 	out.Reply = ""
@@ -503,7 +486,7 @@ func (a *account) Edit(ctx context.Context, place gateway.Chat, target string, o
 	posted, err := a.client.SendMessageEvent(ctx, id.RoomID(place.ID), event.EventMessage, content)
 	if err != nil {
 		if wait := later(err); wait > 0 {
-			return &gateway.Later{Err: fmt.Errorf("Matrix asked for the message to be changed less often: %w", err),
+			return &gateway.Later{Err: fmt.Errorf("Rate-limited while editing message: %w", err),
 				Until: time.Now().Add(wait)}
 		}
 		return settled(err)
@@ -520,9 +503,7 @@ func (a *account) Edit(ctx context.Context, place gateway.Chat, target string, o
 	return nil
 }
 
-// Takes back a message the account posted, and every change it made of it, which are events of their own, so nothing of what the
-// message showed is left: the message at once, its changes in the background, as there may be many and the homeserver takes them back
-// at its own pace
+// Delete redacts the target event and asynchronously redacts its associated edit events.
 func (a *account) Delete(ctx context.Context, place gateway.Chat, target string) error {
 	room, message := id.RoomID(place.ID), id.EventID(target)
 	changes := a.changes(ctx, room, message)
@@ -541,14 +522,14 @@ func (a *account) Delete(ctx context.Context, place gateway.Chat, target string)
 				if ctx.Err() != nil {
 					return
 				}
-				a.link.Log().Debug().Stringer("room", room).Err(err).Msg("An edit to a deleted message could not be deleted too")
+				a.link.Log().Debug().Stringer("room", room).Err(err).Msg("Failed to redact edit event for deleted message")
 			}
 		}
 	})
 	return nil
 }
 
-// The events by which the account changed a message of its own, as it remembers them and as the homeserver keeps them
+// changes returns edit event IDs for message from local cache and the homeserver.
 func (a *account) changes(ctx context.Context, room id.RoomID, message id.EventID) []id.EventID {
 	a.mu.Lock()
 	known, _ := a.edits.get(message)
@@ -561,7 +542,7 @@ func (a *account) changes(ctx context.Context, room id.RoomID, message id.EventI
 		page, err := a.client.GetRelations(asking, room, message, &mautrix.ReqGetRelations{RelationType: event.RelReplace, From: from,
 			Limit: 100})
 		if err != nil {
-			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("A message's edits could not be read")
+			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("Failed to query message edit history")
 			break
 		}
 		for _, change := range page.Chunk {
@@ -577,7 +558,7 @@ func (a *account) changes(ctx context.Context, room id.RoomID, message id.EventI
 	return found
 }
 
-// Shows that the account is writing for a few seconds, and that it stopped once the context that has it shown ends
+// Typing sends a Matrix typing notification and clears it when ctx cancels.
 func (a *account) Typing(ctx context.Context, place gateway.Chat) error {
 	room := id.RoomID(place.ID)
 	if _, err := a.client.UserTyping(ctx, room, true, typingFor); err != nil {
@@ -597,7 +578,7 @@ func (a *account) Typing(ctx context.Context, place gateway.Chat) error {
 	return nil
 }
 
-// Stops showing that the account is writing in the room, where nothing had it shown again since
+// quiet clears the typing indicator if no newer Typing call replaced ended.
 func (a *account) quiet(room id.RoomID, ended <-chan struct{}) {
 	a.mu.Lock()
 	last := a.typing[room] == ended
@@ -611,12 +592,11 @@ func (a *account) quiet(room id.RoomID, ended <-chan struct{}) {
 	stopping, cancel := context.WithTimeout(a.running, 10*time.Second)
 	defer cancel()
 	if _, err := a.client.UserTyping(stopping, room, false, 0); err != nil {
-		a.link.Log().Debug().Stringer("room", room).Err(err).Msg("Matrix was not told that the account stopped writing")
+		a.link.Log().Debug().Stringer("room", room).Err(err).Msg("Failed to clear typing indicator")
 	}
 }
 
-// Marks a message with the emoji, such as a keycap a user answers a question with. A mark the account set already, such as before
-// icebath last started, is the mark
+// React sends an m.reaction event for target and caches its event ID for Unreact.
 func (a *account) React(ctx context.Context, place gateway.Chat, target, emoji string) error {
 	room, key := id.RoomID(place.ID), target+" "+uncoloured(emoji)
 	a.mu.Lock()
@@ -643,8 +623,7 @@ func (a *account) React(ctx context.Context, place gateway.Chat, target, emoji s
 	return nil
 }
 
-// Takes the account's mark off a message, which on Matrix is taking back the event that set it. A mark set before icebath last started
-// is found among the marks the homeserver keeps on the message
+// Unreact redacts this account's reaction event on target.
 func (a *account) Unreact(ctx context.Context, place gateway.Chat, target, emoji string) error {
 	room, key := id.RoomID(place.ID), target+" "+uncoloured(emoji)
 	a.mu.Lock()
@@ -660,8 +639,7 @@ func (a *account) Unreact(ctx context.Context, place gateway.Chat, target, emoji
 	return settled(err)
 }
 
-// The event by which the account marked the message with the emoji, among the marks the homeserver keeps on the message, those of an
-// encrypted room decrypted. Empty when it set no such mark
+// mark finds the reaction event ID placed by this account for emoji on target.
 func (a *account) mark(ctx context.Context, room id.RoomID, target id.EventID, emoji string) id.EventID {
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -670,7 +648,7 @@ func (a *account) mark(ctx context.Context, room id.RoomID, target id.EventID, e
 		found, err := a.client.GetRelations(asking, room, target, &mautrix.ReqGetRelations{RelationType: event.RelAnnotation, From: from,
 			Limit: 100})
 		if err != nil {
-			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("A message's reactions could not be read")
+			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("Failed to query message reactions")
 			return ""
 		}
 		for _, mark := range found.Chunk {
@@ -697,22 +675,21 @@ func (a *account) mark(ctx context.Context, room id.RoomID, target id.EventID, e
 	return ""
 }
 
-// The emoji without the mark that asks for its coloured form, which apps set or leave off as they like, so a mark is the same either way
+// uncoloured strips variation selector-16 (U+FE0F) so emoji comparisons match across clients.
 func uncoloured(emoji string) string {
 	return strings.ReplaceAll(emoji, "\U0000FE0F", "")
 }
 
-// A thread of Matrix hangs under a message, so starting one under a message is answering there. One that hangs under no message of a
-// person, such as one for a session handed over, starts under a message of the account that names it
+// Thread starts or attaches to a Matrix thread under the given event ID, posting a root message if under is empty.
 func (a *account) Thread(ctx context.Context, place gateway.Chat, under, name string) (gateway.Chat, error) {
 	place.Thread = ""
 	if under == "" {
-		posted, err := a.Send(ctx, place, gateway.Outgoing{Text: strs.Filled(name, "A transferred session")})
+		posted, err := a.Send(ctx, place, gateway.Outgoing{Text: strs.Filled(name, "Transferred session")})
 		if err != nil {
 			return gateway.Chat{}, err
 		}
 		if under = posted.ID(); under == "" {
-			return gateway.Chat{}, errors.New("The homeserver gave the message that starts the thread no id.")
+			return gateway.Chat{}, errors.New("Homeserver did not return an event ID for the new thread root.")
 		}
 	}
 	a.took(id.EventID(under), true)
@@ -720,8 +697,7 @@ func (a *account) Thread(ctx context.Context, place gateway.Chat, under, name st
 	return place, nil
 }
 
-// Whether a talk that begins in a direct chat outside a thread goes on in a thread made for it, where the profile has every such talk do
-// so. Those that begin with a message that names the account are threaded as they arrive, where the profile has those alone threaded
+// ThreadsDirect reports whether new direct messages always start a Matrix thread.
 func (a *account) ThreadsDirect(gateway.Chat) bool {
 	return a.link.Config.GetString(matrixconfig.DirectThreads) == matrixconfig.ThreadsAlways
 }

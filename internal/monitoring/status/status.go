@@ -18,15 +18,14 @@ func Register(host *status.Status, mo *monitoring.Monitoring) {
 	host.Register(report{monitoring: mo})
 }
 
-// Monitoring in the section of the server: whether the export is on, where it goes and how its last sends went, each signal under it in
-// the full report. And whether the measures are served for Prometheus
+// Sections builds the monitoring and Prometheus status rows for the server section.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	mo := r.monitoring
 	plan := mo.Plan()
 	export := status.Row{Label: "Monitoring", Value: "Off", Mark: status.Off}
 	if plan.On {
 		target := plan.Targets[monitoring.SignalMetrics]
-		export = status.Row{Label: "Monitoring", Value: "Sends to " + target.Shown, Mark: status.Good}
+		export = status.Row{Label: "Monitoring", Value: "Exporting to " + target.Shown, Mark: status.Good}
 		var failing, last time.Time
 		for _, sent := range mo.Sends() {
 			if sent.Failure != "" {
@@ -41,9 +40,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case !failing.IsZero():
 			export.Mark = status.Bad
 		case !last.IsZero():
-			export.Value += ", the last send taken " + strs.Rounded(time.Since(last)) + " ago"
+			export.Value += " (last accepted " + strs.Rounded(time.Since(last)) + " ago)"
 		default:
-			export.Value += ", nothing sent yet"
+			export.Value += " (no sends yet)"
 		}
 		export.Notes = append(export.Notes, plan.Problems...)
 		if ask.Depth != status.Brief {

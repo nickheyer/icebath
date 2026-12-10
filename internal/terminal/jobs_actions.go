@@ -17,17 +17,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Kill signals need a moment to land before survivors can be judged
+// Delay before checking for surviving processes after sending kill signals.
 const killSettle = time.Second
 
-// How long a job's own process gets to act on SIGTERM before the rest of its tree is signalled, when it goes first
+// Grace period for the leader process to handle SIGTERM before signaling descendants.
 const leaderHeadStart = 200 * time.Millisecond
 
-// Note for a job started through a wsl launcher
+// Explanatory note attached to jobs launched via wsl.exe.
 const wslNote = "Spawned via a wsl[.exe] launcher: the recorded host PID is the short-lived launcher, not the Linux-side workers. Inspect " +
 	"them with `wsl -e ps` / `wsl --list --running` from the host."
 
-// What process_manage and the processes screen are told of a job, in the order the model reads it
+// Report describes background job status, output, and metadata for process_manage and UI views.
 type Report struct {
 	Status            string   `json:"status,omitempty"`
 	SessionID         string   `json:"session_id,omitempty"`
@@ -66,10 +66,10 @@ type Report struct {
 func ptr[T any](v T) *T { return &v }
 
 func notFound(id string) *Report {
-	return &Report{Status: "not_found", Error: "There is no background process with the ID " + id + "."}
+	return &Report{Status: "not_found", Error: "No background process found with ID " + id + "."}
 }
 
-// Status of the job, its exit when it ended, read under its lock
+// headLocked builds a summary Report with status under j.mu.
 func (j *Job) headLocked() *Report {
 	status := "running"
 	if j.exited {
@@ -84,7 +84,7 @@ func (j *Job) exitLocked(report *Report) {
 	report.TerminationSource = j.source
 }
 
-// Result of an ended job with its exit and the tail a completion carries, read under its lock
+// snapshotLocked builds an exit Report with exit metadata and completion output under j.mu.
 func (j *Job) snapshotLocked(status string) *Report {
 	report := &Report{Status: status, Command: j.Command}
 	j.exitLocked(report)
@@ -97,7 +97,7 @@ func uptime(j *Job) *int {
 	return ptr(int(time.Since(j.StartedAt).Seconds()))
 }
 
-// Status of the job and its newest output
+// Poll returns the current status and recent output preview for job id.
 func (r *Jobs) Poll(cfg *config.Config, session, id string) *Report {
 	j := r.Get(cfg, session, id)
 	if j == nil || r.uncollectedGone(j) {
@@ -115,12 +115,12 @@ func (r *Jobs) Poll(cfg *config.Config, session, id string) *Report {
 	report.Pid, report.Uptime, report.OutputPreview = j.Pid, uptime(j), &preview
 	if j.Detached {
 		report.Detached = true
-		report.Note = "Process recovered after restart, so its output history is unavailable"
+		report.Note = "Process recovered after restart; prior output history is unavailable"
 	}
 	return report
 }
 
-// Lines of the job's output: the last limit lines without an offset, otherwise limit lines from it
+// Log returns lines of job output (trailing limit lines when offset is nil, or limit lines from offset).
 func (r *Jobs) Log(cfg *config.Config, session, id string, offset *int, limit int) *Report {
 	j := r.Get(cfg, session, id)
 	if j == nil {
@@ -154,7 +154,7 @@ func (r *Jobs) Log(cfg *config.Config, session, id string, offset *int, limit in
 	return report
 }
 
-// Lines of the text without a trailing empty one, any line ending counted
+// splitLines splits s into normalized lines, omitting a trailing empty line.
 func splitLines(s string) []string {
 	if s == "" {
 		return []string{}
@@ -163,7 +163,7 @@ func splitLines(s string) []string {
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
-// Bounds of [start, stop) over n items, negatives counted from the end
+// slice clamps [start, stop) to [0, n), resolving negative indices from the end.
 func slice(start, stop, n int) (int, int) {
 	norm := func(i int) int {
 		if i < 0 {
@@ -175,7 +175,7 @@ func slice(start, stop, n int) (int, int) {
 	return a, max(a, b)
 }
 
-// Wait waits until the job ends, the timeout passes, the call is stopped or the user asks the tool to stop waiting.
+// Wait blocks until the job exits, the timeout expires, ctx is canceled, or yield returns true.
 func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string, timeout *int, yield func() bool) *Report {
 	limit := cfg.GetDuration(terminalconfig.Timeout)
 	if timeout != nil && *timeout <= 0 {
@@ -211,10 +211,10 @@ func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string,
 		case exited:
 			r.consume(j.ID)
 		case ctx.Err() != nil:
-			report = &Report{Status: "interrupted", Command: j.Command, Output: &tail, Note: "User sent a new message, so the wait was interrupted"}
+			report = &Report{Status: "interrupted", Command: j.Command, Output: &tail, Note: "Wait interrupted by a new user message"}
 		case yield != nil && yield():
 			report = &Report{Status: "interrupted", Command: j.Command, Output: &tail, ProcessRunning: true,
-				Note: "User sent a new message, so the wait was released. The process is still running and you will be notified on exit. Respond to the " +
+				Note: "Wait released by a new user message. The process is still running and you will be notified on exit. Respond to the " +
 					"user now."}
 		}
 		if report != nil {
@@ -239,7 +239,7 @@ func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string,
 	return &Report{Status: "timeout", Command: j.Command, Output: &tail, ProcessRunning: true, TimeoutNote: base}
 }
 
-// Kills the job and its tree, answering its output. Source names what killed it
+// Kill terminates job id and its process tree, returning captured output.
 func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source string, consume bool) *Report {
 	source = cmp.Or(source, "process.kill")
 	j := r.Get(cfg, session, id)
@@ -271,17 +271,17 @@ func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source
 		if survivors := r.survivors(j); len(survivors) > 0 {
 			alive := strings.Trim(strings.Join(strings.Fields(fmt.Sprint(survivors)), ", "), "[]")
 			log.Warn().
-				Msgf("Kill incomplete for %s: %d process(es) still alive (%s), so the session keeps running", j.ID, len(survivors), alive)
-			return &Report{Status: "error", Error: fmt.Sprintf("The background process %s was not fully stopped and keeps running. Process IDs still alive: %s.", j.ID, alive),
+				Msgf("Kill incomplete for %s: %d process(es) still alive (%s)", j.ID, len(survivors), alive)
+			return &Report{Status: "error", Error: fmt.Sprintf("Background process %s was not fully stopped; surviving PIDs: %s.", j.ID, alive),
 				SessionID: j.ID, Survivors: survivors, ProcessRunning: true}
 		}
 	}
 	if !stopped {
 		log.Warn().Msgf("Kill incomplete for %s: systemd scope %s did not stop", j.ID, j.unit)
-		return &Report{Status: "error", Error: fmt.Sprintf("The background process %s was not fully stopped, because its systemd scope %s did not stop.", j.ID, j.unit), SessionID: j.ID,
+		return &Report{Status: "error", Error: fmt.Sprintf("Background process %s was not fully stopped because systemd scope %s failed to stop.", j.ID, j.unit), SessionID: j.ID,
 			ScopeStopFailed: j.unit, ProcessRunning: !j.Exited()}
 	}
-	// The end of the output the scrubber held goes into the receipt before the job reads as ended
+	// Flush any buffered scrubber output into the kill receipt before marking the job exited.
 	j.mu.Lock()
 	j.appendLocked("", true)
 	output, cut := j.completionLocked()
@@ -291,14 +291,14 @@ func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source
 	j.exited, j.code, j.reason, j.source = true, ptr(-15), "killed", source
 	report := &Report{Status: "killed", SessionID: j.ID, CompletionReason: j.reason, TerminationSource: j.source, Output: &output, OutputCut: cut}
 	j.mu.Unlock()
-	// Moving it to the finished writes the checkpoint without it
+	// Moving to finished updates the checkpoint without this job.
 	if !r.moveToFinished(j, false) {
 		r.saveReceipt(j)
 	}
 	return report
 }
 
-// Delivers the kill through the job's pseudo terminal, its process tree, its sandbox or its recovered pid. A result when it can't
+// signal delivers termination to a PTY, local process tree, sandbox process, or recovered host PID.
 func (r *Jobs) signal(j *Job, id string, consume bool) *Report {
 	switch {
 	case j.pty != nil:
@@ -324,12 +324,12 @@ func (r *Jobs) signal(j *Job, id string, consume bool) *Report {
 		}
 		r.terminate(j.Config, j.Pid, j.start, false)
 	default:
-		return &Report{Status: "error", Error: "This background process came back after icebath restarted, and icebath can no longer reach it to stop it."}
+		return &Report{Status: "error", Error: "This background process was recovered after an icebath restart and can no longer be reached to stop."}
 	}
 	return nil
 }
 
-// Stops the job's systemd scope and what is left in it, true when it has none or it stopped. A failed stop is tried again by the next kill
+// stopScope stops the job's systemd scope unit, queuing a retry on failure.
 func (r *Jobs) stopScope(j *Job) bool {
 	if j.unit == "" {
 		return true
@@ -341,11 +341,10 @@ func (r *Jobs) stopScope(j *Job) bool {
 	return stopped
 }
 
-// Terminates a host pid and its tree after checking its start time: TERM to all of it, or to the pid first with a head start when
-// leaderFirst is set, one grace for everything, then KILL to what is left
+// terminate sends SIGTERM (optionally to the leader first), waits for the grace period, then sends SIGKILL to any survivors.
 func (r *Jobs) terminate(cfg *config.Config, pid int, start int64, leaderFirst bool) {
 	if start != 0 && !ours(pid, start) {
-		log.Warn().Msgf("Refusing to terminate host pid %d: its start time differs, so the pid went to an unrelated process.", pid)
+		log.Warn().Msgf("Refusing to terminate host pid %d: start time mismatch indicates PID reuse.", pid)
 		return
 	}
 	if !groups {
@@ -397,7 +396,7 @@ func anyAlive(pids []int) bool {
 	return slices.ContainsFunc(pids, alive)
 }
 
-// Host pids of the job still alive once the kill had time to land, failing closed
+// survivors returns host PIDs belonging to the job that remain alive after killSettle.
 func (r *Jobs) survivors(j *Job) []int {
 	deadline := time.Now().Add(killSettle)
 	for {
@@ -435,7 +434,7 @@ func (r *Jobs) probeSurvivors(j *Job) []int {
 	return survivors
 }
 
-// Whether a recovered job closed without a collected exit has a pid that is gone
+// uncollectedGone reports whether a recovered job without an exit code has a dead host PID.
 func (r *Jobs) uncollectedGone(j *Job) bool {
 	j.mu.Lock()
 	uncollected := j.exited && j.code == nil
@@ -445,7 +444,7 @@ func (r *Jobs) uncollectedGone(j *Job) bool {
 
 const stdinNonInteractive = "Pass input non-interactively instead (arguments, a here-doc, or `printf ... | cmd`)."
 
-// Why giving the local pipe job a pseudo terminal would not help, empty when it would
+// noPtyReason explains why a local pipe job could not use a PTY, or empty if PTY would help.
 func (j *Job) noPtyReason() string {
 	switch {
 	case j.ptyFallback != "":
@@ -477,7 +476,7 @@ func (j *Job) stdinError() string {
 	return "This process was started without stdin (terminal background=true without pty=true). Relaunch it with terminal(background=true, pty=true) to send input."
 }
 
-// Runs an operation on the job's stdin: its pseudo terminal, or the pipe a command taken into the background was given its input on
+// stdin dispatches a stdin operation to a PTY or piped process.
 func (r *Jobs) stdin(j *Job, id string, onPty func(*ptyProc) error, onPipe func(*HostProc) error, ok *Report) *Report {
 	if j == nil {
 		return notFound(id)
@@ -500,29 +499,23 @@ func (r *Jobs) stdin(j *Job, id string, onPty func(*ptyProc) error, onPipe func(
 	return ok
 }
 
-// Asked before text goes to a job's stdin, with the text sent to it before, newest last, the text and the folder the job started in:
-// whether the text may be sent. The text sent before starts at the start of a line; once older text was let go it is the lines let go
-// and then the text kept, which Earlier reads apart
+// Allow validates stdin writes given prior history, new data, and the job's cwd;
+// older history may include dropped lines decoded via Earlier.
 type Allow func(sent, data, cwd string) bool
 
-// Most of the text sent to a job's stdin that it keeps whole for an Allow to read, and the longest line an Allow is handed, always from its
-// start
+// Maximum recent stdin bytes retained intact and maximum incomplete-line length passed to Allow.
 const typedKept = 64 * 1024
 
-// Most bytes of the lines let go of that a job keeps, each once, the newest last, past which the oldest are forgotten
+// Maximum bytes of trimmed stdin lines retained before dropping oldest entries.
 const forgetKept = 256 * 1024
 
-// What the text sent before starts with once older text was let go of, and what ends the lines let go of before the text kept. The rune
-// after the first says whether some of them were forgotten, 1, or not, 0, or that nothing was let go and the text kept starts with a NUL
-// itself, 2
+// Dropped delimits trimmed stdin lines from the retained tail; the following byte flags truncation ('1'), clean trim ('0'), or a leading NUL ('2').
 const Dropped = "\x00"
 
-// A write would make a line an Allow can't be handed from its start
-var errLong = fmt.Errorf("The text was not sent: it makes a line longer than %d bytes, more than icebath reads of one line before it "+
-	"sends text to a process. Send Enter before a line grows that long.", typedKept)
+// Write rejected because the pending line exceeds typedKept.
+var errLong = fmt.Errorf("Input rejected: line exceeds the %d-byte limit; send Enter before exceeding that length.", typedKept)
 
-// The text sent to a job before as an Allow is handed it, read apart: the text kept whole, the lines let go of, oldest first, each once
-// in the place it was last sent, whether any text was let go, and whether some of the lines let go were forgotten too
+// Earlier parses a job's stdin history into the intact tail, deduplicated earlier lines, and trim/truncation flags.
 func Earlier(sent string) (kept string, earlier []string, dropped, forgot bool) {
 	rest, ok := strings.CutPrefix(sent, Dropped)
 	if !ok || rest == "" {
@@ -538,13 +531,12 @@ func Earlier(sent string) (kept string, earlier []string, dropped, forgot bool) 
 	return kept, earlier, rest[0] != '2', rest[0] == '1'
 }
 
-// Sends the text to the job's stdin as it is, with no newline, once allow lets it, unasked when nil. Writes to one job go one at a time,
-// so none lands between the check of the text and its write
+// Write sends data verbatim to job id's stdin after optional Allow validation under the job's write lock.
 func (r *Jobs) Write(cfg *config.Config, session, id, data string, allow Allow) *Report {
 	return r.write(r.Get(cfg, session, id), id, data, allow)
 }
 
-// Sends the text and Enter, a carriage return on a pseudo terminal and a newline elsewhere, once allow lets it, unasked when nil
+// Submit sends data followed by Enter (CR for PTY, LF otherwise) after optional Allow validation.
 func (r *Jobs) Submit(cfg *config.Config, session, id, data string, allow Allow) *Report {
 	j := r.Get(cfg, session, id)
 	enter := "\n"
@@ -575,7 +567,7 @@ func (r *Jobs) write(j *Job, id, data string, allow Allow) *Report {
 	}, func(*HostProc) error { return errClosed }, &Report{Status: "ok", BytesWritten: ptr(utf8.RuneCountInString(data))})
 }
 
-// The line the text leaves in progress after what was sent before, from its start
+// lineInProgress returns the trailing incomplete line after appending data to typed.
 func lineInProgress(typed, data string) string {
 	if at := strings.LastIndexAny(data, "\r\n"); at >= 0 {
 		return data[at+1:]
@@ -584,9 +576,7 @@ func lineInProgress(typed, data string) string {
 	return kept[strings.LastIndexAny(kept, "\r\n")+1:] + data
 }
 
-// What a job keeps of the text sent to it once the text is sent after it: the newest typedKept bytes of it from the start of a line, and
-// once older text is let go, the lines let go of before them, each once in the place it was last sent, within forgetKept. A write never
-// leaves a line in progress longer than typedKept, so a line starts in the bytes kept
+// lastTyped appends data to typed, trimming complete lines beyond typedKept into the deduplicated earlier-line section.
 func lastTyped(typed, data string) string {
 	kept, earlier, dropped, forgot := Earlier(typed)
 	text := kept + data
@@ -617,8 +607,7 @@ func lastTyped(typed, data string) string {
 	return Dropped + flag + lines + Dropped + text
 }
 
-// The lines let go of with the lines of the text added, each once in the place it was last sent and without the NUL that ends them, the
-// oldest forgotten past forgetKept, and whether any were forgotten
+// forget appends lines from text to earlier, deduplicating to latest occurrence within forgetKept.
 func forget(earlier []string, text string, forgot bool) ([]string, bool) {
 	last := map[string]int{}
 	var order []string
@@ -648,7 +637,7 @@ func forget(earlier []string, text string, forgot bool) ([]string, bool) {
 	return out, forgot
 }
 
-// Sends end of file to the job's stdin without killing it
+// EOF sends end-of-file to job id's stdin without terminating it.
 func (r *Jobs) EOF(cfg *config.Config, session, id string) *Report {
 	j := r.Get(cfg, session, id)
 	message := "stdin closed"
@@ -658,8 +647,7 @@ func (r *Jobs) EOF(cfg *config.Config, session, id string) *Report {
 	return r.stdin(j, id, func(p *ptyProc) error { return p.SendEOF() }, func(*HostProc) error { return nil }, &Report{Status: "ok", Message: message})
 }
 
-// List returns the session's running and recently finished jobs, with their saved receipts when receipts is set. An empty session lists
-// every job.
+// List returns reports for running and recently finished jobs (plus saved receipts when receipts is true); empty session lists all.
 func (r *Jobs) List(cfg *config.Config, session string, receipts bool) []*Report {
 	var order []string
 	jobs := map[string]*Job{}
@@ -724,22 +712,21 @@ func ordered(table map[string]*Job, seq func(*Job) int64) []*Job {
 	return out
 }
 
-// Kill sources that are a session's cleanup rather than a deliberate stop, sparing jobs kept on release
+// Kill sources triggered by session cleanup that preserve Persist jobs.
 var lifecycleSources = []string{"session_end"}
 
-// Kills the running jobs of the session, every session's when it is empty, answering how many it stopped
+// KillAll terminates running jobs for session (or all sessions if empty) and returns the count stopped.
 func (r *Jobs) KillAll(ctx context.Context, session, source string, consume bool) int {
 	return r.killWhere(ctx, func(j *Job) bool { return session == "" || j.Session == session }, source, consume)
 }
 
-// Kills the running jobs of the profile started in the session, those started outside every session for none, as the processes screen
-// kills the processes of one session. Answers how many it stopped
+// KillIn terminates running jobs for profile and session and returns the count stopped.
 func (r *Jobs) KillIn(ctx context.Context, profile, session string) int {
 	return r.killWhere(ctx, func(j *Job) bool { return j.Config != nil && j.Config.Profile() == profile && j.Session == session }, "process.stop",
 		false)
 }
 
-// Kills the running jobs that match, answering how many it stopped
+// killWhere terminates non-exited (or scope-pending) jobs matching match and returns the count stopped.
 func (r *Jobs) killWhere(ctx context.Context, match func(*Job) bool, source string, consume bool) int {
 	source = cmp.Or(source, "kill_all")
 	lifecycle := slices.Contains(lifecycleSources, source)
@@ -765,14 +752,14 @@ func (r *Jobs) killWhere(ctx context.Context, match func(*Job) bool, source stri
 	return count
 }
 
-// Kills the session's jobs but those kept on release, as the session ends
+// Release terminates non-persisted jobs belonging to session.
 func (r *Jobs) Release(ctx context.Context, session string) {
 	if killed := r.KillAll(ctx, session, "session_end", true); killed > 0 {
 		log.Info().Msgf("Killed %d background process(es) of session %s", killed, session)
 	}
 }
 
-// Kills every job as icebath stops. Jobs that outlive icebath survive only its crash, to be recovered when it starts again
+// Close terminates all active jobs on shutdown (unless Outlive survives a crash).
 func (r *Jobs) Close() {
 	r.closing.Store(true)
 	if killed := r.KillAll(context.Background(), "", "shutdown", false); killed > 0 {
@@ -780,13 +767,13 @@ func (r *Jobs) Close() {
 	}
 }
 
-// A command's stdin pipe carries only the text it was started with, closed once that was written
+// Stdin pipe only accepts initial input and closes immediately.
 var errClosed = errors.New("stdin pipe is closed")
 
-// The Allow of a write refused its text
-var errRefused = errors.New("the text was refused and not sent")
+// Write rejected by Allow callback.
+var errRefused = errors.New("input refused and not sent")
 
-// What the processes screen shows of a job
+// View summarizes a job for the processes UI.
 type View struct {
 	ID      string
 	Command string
@@ -799,11 +786,11 @@ type View struct {
 	Pid     int
 	Started time.Time
 	Ended   time.Time
-	// Newest part of its output
+	// Trailing portion of job output.
 	Tail string
 }
 
-// Jobs of the session, every session's for none, running ones and those that ended still listed
+// Views returns Views for session, or all sessions when empty.
 func (r *Jobs) Views(session string) []View {
 	r.mu.Lock()
 	jobs := append(ordered(r.finished, func(j *Job) int64 { return j.finSeq }), ordered(r.running, func(j *Job) int64 { return j.runSeq })...)
@@ -820,8 +807,7 @@ func (r *Jobs) Views(session string) []View {
 	return views
 }
 
-// The job of the profile of cfg with the id, or the one whose id starts with it, in whichever of its sessions it runs, as the processes
-// screen and /processes find one
+// Find locates a job in cfg's profile by ID or unique prefix across all sessions.
 func (r *Jobs) Find(cfg *config.Config, id string) (View, bool) {
 	j := r.Get(cfg, "", id)
 	if j == nil {
@@ -830,7 +816,7 @@ func (r *Jobs) Find(cfg *config.Config, id string) (View, bool) {
 	return r.view(j), true
 }
 
-// What the processes screen shows of the job, its exit read first without waiting on the last drain of its output
+// view builds a View for j, reconciling exit status without blocking on final output drain.
 func (r *Jobs) view(j *Job) View {
 	r.reconcile(j, false)
 	j.mu.Lock()
@@ -846,7 +832,7 @@ func (r *Jobs) view(j *Job) View {
 	return view
 }
 
-// Kills every job of the deleted profile, and drops it from the list
+// Forget terminates and removes all jobs and pending scopes for a deleted profile.
 func (r *Jobs) Forget(profile string) {
 	r.mu.Lock()
 	unresolved := r.unresolved[profile]
@@ -854,7 +840,7 @@ func (r *Jobs) Forget(profile string) {
 	r.mu.Unlock()
 	for _, entry := range unresolved {
 		if !stopUnit(entry.Unit) {
-			log.Warn().Msgf("Could not reap scope %s for the deleted profile %s", entry.Unit, profile)
+			log.Warn().Msgf("Failed to stop scope %s for deleted profile %s", entry.Unit, profile)
 		}
 	}
 	r.mu.Lock()

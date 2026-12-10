@@ -14,15 +14,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// What a cleanup removed
+// Swept counts resources deleted by Store.GC.
 type Swept struct {
 	Workspaces, Events, Logs int
 }
 
-// Removes the events of done and archived tasks older than events, logs older than logs, and the workspaces of archived tasks. Zero keeps
+// GC deletes workspaces of archived tasks, events of finished tasks older than events, and logs older than logs; zero disables.
 func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, error) {
 	if events < 0 || logs < 0 {
-		return Swept{}, errors.New("A time to keep events or logs is zero or more, and zero keeps them all.")
+		return Swept{}, errors.New("Retention durations must be zero or positive (zero disables pruning).")
 	}
 	var swept Swept
 	archived, err := s.Tasks(ctx, Filter{Status: Archived})
@@ -34,7 +34,7 @@ func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, erro
 		if path == "" && task.Workspace.Kind == Scratch {
 			path = filepath.Join(s.workspaces(), task.ID)
 		}
-		// A folder of this computer the task named is never the board's to remove
+		// Never delete user-specified dir workspaces.
 		if path == "" || task.Workspace.Kind == Dir || !fsx.IsDir(path) {
 			continue
 		}
@@ -46,7 +46,7 @@ func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, erro
 	if events > 0 {
 		cutoff := time.Now().Add(-events).Unix()
 		err := s.write(ctx, func(t *tx) error {
-			// The record of a split stays, as the tasks it made name the task it split
+			// Retain decomposition events so child tasks keep their origin record.
 			gone, err := t.Exec(`DELETE FROM task_events WHERE created_at < ? AND kind != ? AND `+
 				`task_id IN (SELECT id FROM tasks WHERE status IN (?, ?))`, cutoff, EventDecomposed, Done, Archived)
 			if err != nil {
@@ -72,7 +72,7 @@ func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, erro
 				continue
 			}
 			if err := os.Remove(filepath.Join(s.logs(), entry.Name())); err != nil {
-				log.Warn().Str("path", filepath.Join(s.logs(), entry.Name())).Err(err).Msg("An old task log could not be removed")
+				log.Warn().Str("path", filepath.Join(s.logs(), entry.Name())).Err(err).Msg("Failed to remove old task log")
 				continue
 			}
 			swept.Logs++
@@ -81,7 +81,7 @@ func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, erro
 	return swept, nil
 }
 
-// Passes the write-ahead log into the file, at most every five minutes
+// Checkpoint runs a passive WAL checkpoint at most once every five minutes.
 func (s *Store) Checkpoint(ctx context.Context) {
 	s.mu.Lock()
 	if time.Since(s.checkpointed) < 5*time.Minute {
@@ -95,9 +95,9 @@ func (s *Store) Checkpoint(ctx context.Context) {
 		return q.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &frames, &passed)
 	})
 	if err != nil {
-		log.Debug().Str("board", s.slug).Err(err).Msg("A board's write-ahead log was not passed into its file")
+		log.Debug().Str("board", s.slug).Err(err).Msg("Failed to checkpoint board WAL")
 		return
 	}
 	log.Debug().Str("board", s.slug).Int64("busy", busy).Int64("frames", frames).Int64("passed", passed).
-		Msg("Passed a board's write-ahead log into its file")
+		Msg("Checkpointed board WAL")
 }

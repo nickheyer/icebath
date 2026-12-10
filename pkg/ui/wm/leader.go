@@ -16,40 +16,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
-// leaderState is the leader key's state: whether the keys after it wait to be pressed, the count of the leaders pressed, which tells the
-// wait that ran out apart from a later one, how long the keys wait before they close on their own (zero to wait for a key), and their
-// sheet as last drawn.
+// leaderState tracks leader-key mode, timeout, scroll offset, and cached sheet rows.
 type leaderState struct {
 	on    bool
 	n     int
 	wait  time.Duration
 	sheet leaderSheet
-	// key is the leader press that opened the sheet. A terminal gets it when no key follows.
+	// key stores the initial leader press, forwarded to Raw cards on timeout or unbound second key.
 	key tea.KeyPressMsg
-	// top is the first visible row of keys on a screen too short for every row, grip is the sheet's scrollbar pointer state, and rail
-	// caches the scrollbar's cells.
+	// top is the scroll row offset; grip and rail manage the sheet scrollbar.
 	top   int
 	grip  render.Grip
 	rail  railCells
 	turns *wheel.Wheel
 }
 
-// leaderTickMsg reports that the wait for leader press number n ran out.
+// leaderTickMsg fires when leader timeout n expires.
 type leaderTickMsg struct{ n int }
 
-// SetLeaderWait sets how long the keys after the leader wait before they close automatically. A wait of zero or less keeps them open
-// until a key.
+// SetLeaderWait sets the auto-close timeout for leader mode (<= 0 disables timeout).
 func (m *Model) SetLeaderWait(wait time.Duration) { m.leader.wait = max(wait, 0) }
 
-// LeaderWait returns how long the keys after the leader wait before they close automatically. Zero keeps them open until a key.
+// LeaderWait returns the leader auto-close timeout (0 means no timeout).
 func (m *Model) LeaderWait() time.Duration { return m.leader.wait }
 
-// Whether the keys after the leader wait to be pressed now
+// Leading reports whether leader mode is currently active.
 func (m *Model) Leading() bool { return m.leader.on }
 
-// startsLeader reports whether the key starts the leader for the current window. A window that records a key takes the key as typed. A
-// window that takes every key as typed, such as a terminal, lets the leader through only while it passes the key on, and a terminal with
-// locked keys does not pass it on.
+// startsLeader reports whether msg enters leader mode for target, respecting Capture and Raw cards.
 func (m *Model) startsLeader(target *entry, msg tea.KeyPressMsg) bool {
 	if !m.keys.Leads(msg) {
 		return false
@@ -63,16 +57,15 @@ func (m *Model) startsLeader(target *entry, msg tea.KeyPressMsg) bool {
 	return !raw(target.card) || passes(target.card, msg)
 }
 
-// rawLeaderWait is a terminal's leader wait when no wait is set.
-// Vim waits as long for the rest of a mapping.
+// rawLeaderWait is the default leader timeout for Raw cards when SetLeaderWait is 0.
 const rawLeaderWait = time.Second
 
-// Shows the keys after the leader, which then wait for a key. For no longer than the wait when one is set
+// beginLeader activates leader mode and starts the timeout timer if configured.
 func (m *Model) beginLeader(target *entry) tea.Cmd {
 	m.leader.on = true
 	m.leader.n++
 	wait := m.leader.wait
-	// A terminal always has a wait, so its program gets a lone leader.
+	// Raw cards always time out so a lone leader press still reaches the underlying program.
 	if wait <= 0 && target != nil && raw(target.card) {
 		wait = rawLeaderWait
 	}
@@ -83,8 +76,7 @@ func (m *Model) beginLeader(target *entry) tea.Cmd {
 	return tea.Batch(m.wake(), tea.Tick(wait, func(time.Time) tea.Msg { return leaderTickMsg{n: n} }))
 }
 
-// leaderRanOut closes the keys after the leader when their wait runs out. When a key, a click or another leader came first, the tick
-// changes nothing on screen.
+// leaderRanOut closes leader mode on timeout unless superseded, forwarding the initial leader key to Raw cards.
 func (m *Model) leaderRanOut(msg leaderTickMsg) tea.Cmd {
 	if !m.leader.on || msg.n != m.leader.n {
 		m.unmoved = true
@@ -94,23 +86,20 @@ func (m *Model) leaderRanOut(msg leaderTickMsg) tea.Cmd {
 	if target == nil {
 		target = m.focused()
 	}
-	// The sheet stays while its scrollbar's thumb is held
+	// Keep the sheet open while dragging its scrollbar thumb.
 	if m.leader.grip.Holding() {
 		m.unmoved = true
 		return m.beginLeader(target)
 	}
 	m.leader.on = false
-	// A terminal gets the lone leader, which nano and Emacs use.
+	// Forward the lone leader key to Raw cards (for example, nano or Emacs).
 	if target != nil && raw(target.card) {
 		return tea.Batch(m.send(target, m.leader.key), m.wake())
 	}
 	return m.wake()
 }
 
-// leaderKey handles the key after the leader.
-// The leader again reaches the window, and a cancel key closes the sheet.
-// A bound key fires its first action that works in the focused window.
-// A terminal gets any other key after the leader, and any other window rattles.
+// leaderKey dispatches the follow-up key after a leader press, forwarding unbound pairs to Raw cards.
 func (m *Model) leaderKey(target *entry, msg tea.KeyPressMsg) tea.Cmd {
 	m.leader.on = false
 	second := m.keys.After(msg)
@@ -128,17 +117,14 @@ func (m *Model) leaderKey(target *entry, msg tea.KeyPressMsg) tea.Cmd {
 			return tea.Batch(m.Fire(id), m.wake())
 		}
 	}
-	// A terminal gets an unbound pair as typed, so Emacs still saves with C-x C-s.
+	// Forward unbound sequences to Raw cards (for example, C-x C-s in Emacs).
 	if target != nil && raw(target.card) {
 		return tea.Batch(m.send(target, m.leader.key), m.send(target, msg), m.wake())
 	}
 	return tea.Batch(m.nudge(), m.wake())
 }
 
-// leads reports whether a key after the leader that fires the target does something for the current window, which is the overlay while
-// an overlay shows. A target command must be ready. A target action in the global context always works, and an action in another context
-// works when that context is one of the window's contexts and the window answers the action. A target that is neither a command nor an
-// action works in any window.
+// leads reports whether target command or action is valid in the active overlay or focused window.
 func (m *Model) leads(target string) bool {
 	if c, ok := m.command(target); ok {
 		return c.Ready()
@@ -157,31 +143,29 @@ func (m *Model) leads(target string) bool {
 	return slices.Contains(contextsOf(e.card), a.Context) && answers(e.card, target)
 }
 
-// leaderLook lists the leader sheet's inputs: the theme, the language version, the screen's width and the listed keys with their groups,
-// which change with the focused window. The group names come from the groups and the language, so a changed group name changes the key.
+// leaderLook is the cache key for rendered leader sheet rows.
 type leaderLook struct {
 	look, words uint64
 	width       int
 	items       string
 }
 
-// leaderSheet is the leader's key sheet as last drawn, kept while its inputs stay the same: its rows.
+// leaderSheet caches rendered leader sheet rows.
 type leaderSheet struct {
 	key   leaderLook
 	ok    bool
 	lines []strip[leaderLook]
 }
 
-// leaderItem is one key on the leader sheet: its group, which sets its rows and the name shown before them, its chord and its label.
+// leaderItem represents one keybinding entry on the leader sheet.
 type leaderItem struct {
 	group, chord, label string
 }
 
-// leaderItems returns the leader sheet's keys in their listed order. The keys for a set of directions, such as focus left, down, up and
-// right, make one item. The leader pressed twice and the cancel key come last, so their menu group is the sheet's last group.
+// leaderItems collects active leader bindings, collapsing directional groups and appending literal/cancel keys last.
 func (m *Model) leaderItems() []leaderItem {
 	var items []leaderItem
-	// dir gathers the chords for one set of directions
+	// dir accumulates chords for a directional keybinding group.
 	var dir struct {
 		group, parent, label string
 		chords               []string
@@ -234,15 +218,7 @@ func (m *Model) leaderItems() []leaderItem {
 	return items
 }
 
-// leaderLines returns the leader sheet's rows. Each group starts on a new row right under the group before it, and its keys wrap to the
-// screen's width. A group's first row starts with the group's name in the dim text color, in a name column as wide as the sheet's widest
-// name, and the group's other rows leave that column blank, so the keys start render.ColumnGap columns after it on every row. The leader's
-// key sits before the first row only, and the rows under it are set in by the key's width and render.ColumnGap. Every key starts
-// render.ColumnGap columns after the previous key. A frame's inset keeps the text from the screen's sides and from the content above the
-// sheet: insetX columns at each side and space.InsetY blank rows at the top and the bottom. The scrollbar's rail stays clear at the right
-// of the text whether or not the bar shows. A screen too narrow for the name column beside every key and its label drops the name column.
-// A key too wide for a row starts a new row and its label wraps under the label's first column, and a key with a chord too wide to leave
-// a column for its label is left out.
+// leaderLines formats leader items into wrapped rows grouped by category, reserving space.Rail columns on the right.
 func (m *Model) leaderLines(items []leaderItem) []string {
 	t := m.theme
 	base := lipgloss.NewStyle().Background(t.Surface)
@@ -266,7 +242,7 @@ func (m *Model) leaderLines(items []leaderItem) []string {
 		groups[it.group] = append(groups[it.group], it)
 		widest = max(widest, ansi.StringWidth(it.chord)+1+ansi.StringWidth(it.label))
 	}
-	// The name column shows only while every key and its label fit on one row beside it
+	// Show the group name column only when every item fits on a single row beside it.
 	nameCol := 0
 	if nameW > 0 && limit-headW-nameW-render.ColumnGap >= widest {
 		nameCol = nameW + render.ColumnGap
@@ -290,7 +266,7 @@ func (m *Model) leaderLines(items []leaderItem) []string {
 			if first {
 				prefix, first = head, false
 			}
-			// The group's first row shows its name, and its other rows keep the name column blank
+			// Render the group name on its first row and indent subsequent rows.
 			if nameCol > 0 {
 				name := ""
 				if !named {
@@ -339,8 +315,7 @@ func (m *Model) leaderLines(items []leaderItem) []string {
 	return rows
 }
 
-// leaderGroupName returns a group's name on the leader sheet in the window's language: the registered group word, icebath for the empty
-// group's keys, and menu for the sheet's own controls. A group missing from this list shows its registered word untranslated.
+// leaderGroupName returns the localized display name for a leader key group.
 func leaderGroupName(group string) string {
 	switch group {
 	case "":
@@ -365,11 +340,10 @@ func leaderGroupName(group string) string {
 	return group
 }
 
-// leaderLeast is the narrowest screen, in columns, that shows the leader sheet.
+// leaderLeast is the minimum screen width required to display the leader sheet.
 const leaderLeast = 20
 
-// leaderSheetNow returns the leader sheet's rows, laid out again only when the theme, the words, the screen's width or the keys it lists
-// changed.
+// leaderSheetNow returns the cached leader sheet rows, rebuilding when theme, locale, width, or bindings change.
 func (m *Model) leaderSheetNow() *leaderSheet {
 	items := m.leaderItems()
 	var said strings.Builder
@@ -389,20 +363,16 @@ func (m *Model) leaderSheetNow() *leaderSheet {
 	return sheet
 }
 
-// leaderFit is the leader sheet's place this frame, in screen cells: its first row, its total and visible rows of keys, and the
-// scrollbar's column. ok is false while the sheet does not show.
+// leaderFit describes the leader sheet's screen geometry and visibility.
 type leaderFit struct {
 	y, total, rows, barX int
 	ok                   bool
 }
 
-// scrolls reports whether the sheet has more rows of keys than it shows, so they scroll beside the scrollbar.
+// scrolls reports whether the leader sheet has more rows than currently visible.
 func (f leaderFit) scrolls() bool { return f.total > f.rows }
 
-// fitLeader returns the leader sheet's place. The sheet has its own space.InsetY blank rows at its top and bottom, and the content above
-// it shows right up to its first row. On a screen too short for every row of keys, the keys scroll beside a scrollbar in the rail at the
-// right of the text. A screen too short for one row of keys, or too narrow, does not show the sheet. fitLeader keeps the first visible
-// row within the rows. Painting and the mouse both use it.
+// fitLeader computes the leader sheet placement at the bottom of the screen and clamps scroll offset.
 func (m *Model) fitLeader() leaderFit {
 	if !m.leader.on || m.width < leaderLeast {
 		return leaderFit{}
@@ -417,13 +387,12 @@ func (m *Model) fitLeader() leaderFit {
 	return leaderFit{y: m.height - rows - 2*space.InsetY, total: total, rows: rows, barX: m.width - m.insetX() - 1, ok: true}
 }
 
-// leaderBar returns the scrollbar beside the leader sheet's rows of keys, lit where the pointer is on it.
+// leaderBar builds the Scrollbar state for the leader sheet.
 func (m *Model) leaderBar(f leaderFit) render.Scrollbar {
 	return m.leader.grip.On(render.Scrollbar{Height: f.rows, Total: f.total, Offset: m.leader.top, Visible: f.rows})
 }
 
-// paintLeader paints the leader sheet across the screen's bottom rows while the keys after the leader wait, over everything under it. On
-// a screen too short for every row of keys, the visible rows scroll beside a scrollbar.
+// paintLeader renders the leader sheet and optional scrollbar at the bottom of the screen.
 func (m *Model) paintLeader() {
 	f := m.fitLeader()
 	if !f.ok {
@@ -450,10 +419,7 @@ func (m *Model) paintLeader() {
 	}
 }
 
-// leaderMouse takes the mouse while the leader sheet shows, and reports false for what passes on: a press off the sheet's scrollbar,
-// which closes the sheet, and the pointer and the wheel off the sheet. The wheel over the sheet scrolls its rows of keys, the scrollbar's
-// caps page them, its thumb follows a drag anywhere until the button comes up, and the bar lights under the pointer. Each of them starts
-// the sheet's wait again, so the keys do not close while the user reads them.
+// leaderMouse handles scrollbar and wheel input on the leader sheet, refreshing the timeout on interaction.
 func (m *Model) leaderMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	f := m.fitLeader()
 	if !f.ok {

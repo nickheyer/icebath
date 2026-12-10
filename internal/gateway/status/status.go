@@ -20,9 +20,7 @@ func Register(host *status.Status, gw *gateway.Gateway) {
 	host.Register(report{gateway: gw})
 }
 
-// Chat app status for the profile. The brief report lists connected and failing apps. The full report lists each app in use with its
-// connection state, signed-in account and home chat, the long chats that could not be shortened, and the counts of apps that are turned
-// off or not set up. An app that is only on by default and lacks settings counts as not set up
+// Sections returns chat app status rows for brief or full status reports.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	statuses := r.gateway.Statuses(cfg.Profile())
@@ -50,27 +48,26 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Chats, Rows: []status.Row{brief(connected, failing, len(rows))}}}
 	}
 	if len(rows) == 0 {
-		rows = append(rows, status.Row{Label: "Chat apps", Value: "None turned on", Mark: status.Off,
-			Notes: []string{"Set one up in /chatapps, such as Telegram or Slack, to write to the agent there."}})
+		rows = append(rows, status.Row{Label: "Chat apps", Value: "None enabled", Mark: status.Off,
+			Notes: []string{"Configure a chat app in /chatapps (e.g., Telegram or Slack) to message the agent there."}})
 	}
 	if chats, err := r.gateway.Untidied(ctx, cfg); err == nil && len(chats) > 0 {
 		rows = append(rows, untidied(chats))
 	}
 	if off > 0 {
-		rows = append(rows, status.Row{Label: "Turned off", Value: strs.Count(off, "app"), Mark: status.Off})
+		rows = append(rows, status.Row{Label: "Disabled", Value: strs.Count(off, "app"), Mark: status.Off})
 	}
 	if unset > 0 {
-		rows = append(rows, status.Row{Label: "Not set up", Value: strs.Count(unset, "app"), Mark: status.Off})
+		rows = append(rows, status.Row{Label: "Not configured", Value: strs.Count(unset, "app"), Mark: status.Off})
 	}
 	if len(statuses) > 0 && !statuses[0].Here {
-		rows = append(rows, status.Row{Label: "Kept by", Value: "Another icebath on this computer",
-			Notes: []string{"Another icebath, such as icebath server, runs the " + cfg.Profile() + " profile's schedules and keeps its chat apps " +
-				"connected."}})
+		rows = append(rows, status.Row{Label: "Managed by", Value: "Another icebath process",
+			Notes: []string{"Another icebath process (e.g., icebath server) runs schedules and chat connections for profile " + cfg.Profile() + "."}})
 	}
 	return []status.Section{{Name: status.Chats, Rows: rows}}
 }
 
-// The tool call log for the profile chats, once it exists. The debug report includes its last lines
+// Logs returns the chat app tool call log if it exists.
 func (report) Logs(cfg *config.Config) []status.Log {
 	path := gateway.CallsLog(cfg)
 	if !fsx.Exists(path) {
@@ -79,24 +76,24 @@ func (report) Logs(cfg *config.Config) []status.Log {
 	return []status.Log{{Title: "Chat app tool calls", Path: path}}
 }
 
-// Row listing the chats where cleanup before a reply failed, each with its count of consecutive failures and the next retry time
+// untidied formats a warning row for chats with repeated pre-reply summarization failures.
 func untidied(chats []gateway.Untidied) status.Row {
-	row := status.Row{Label: "Long chats", Value: strs.Count(len(chats), "chat") + " not shortened", Mark: status.Warn,
-		Notes: []string{"Check the summary model with /settings summaries. /doctor says why each failed."}}
+	row := status.Row{Label: "Long chats", Value: strs.Count(len(chats), "chat") + " failing summarization", Mark: status.Warn,
+		Notes: []string{"Check the summary model with /settings summaries; run /doctor for details."}}
 	for _, chat := range chats {
-		value := "Failed " + strs.Count(chat.Failures, "time") + " in a row"
+		value := "Failed " + strs.Count(chat.Failures, "time") + " consecutively"
 		if !chat.Until.IsZero() {
-			value += ", tried again at " + chat.Until.Local().Format(time.TimeOnly)
+			value += "; next retry at " + chat.Until.Local().Format(time.TimeOnly)
 		}
 		row.Rows = append(row.Rows, status.Row{Label: chat.App + ": " + chat.Chat, Value: value})
 	}
 	return row
 }
 
-// The brief report row: connected apps first, then failing apps
+// brief summarizes connected and failing apps in a single status row.
 func brief(connected, failing []status.Row, on int) status.Row {
 	if on == 0 {
-		return status.Row{Label: "Chat apps", Value: "None turned on", Mark: status.Off}
+		return status.Row{Label: "Chat apps", Value: "None enabled", Mark: status.Off}
 	}
 	var good, bad []string
 	for _, row := range connected {
@@ -119,13 +116,13 @@ func brief(connected, failing []status.Row, on int) status.Row {
 	return row
 }
 
-// Status row for one app in use, worded like the app row in /chatapps. An app the user turned on that lacks settings is a warning
+// app formats a status row for an enabled or user-chosen chat app.
 func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 	name := app.Platform.Name
 	row := status.Row{Label: app.Platform.Title}
 	if !app.Wanted {
-		row.Value, row.Mark = "Turned on, lacks what it needs to connect", status.Warn
-		row.Notes = append(row.Notes, "Fill in what it needs in /chatapps "+name+".")
+		row.Value, row.Mark = "Enabled, missing required settings", status.Warn
+		row.Notes = append(row.Notes, "Configure required settings in /chatapps "+name+".")
 		return row
 	}
 	switch {
@@ -144,12 +141,12 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 	case app.State == gateway.Failed:
 		row.Value, row.Mark = "Failed", status.Bad
 		if !app.Next.IsZero() {
-			row.Value += ", tried again at " + app.Next.Local().Format(time.TimeOnly)
+			row.Value += "; next retry at " + app.Next.Local().Format(time.TimeOnly)
 		}
 	default:
 		row.Value = "Connecting"
 		if !app.Here {
-			row.Value, row.Mark = "Connected by another icebath on this computer", status.Good
+			row.Value, row.Mark = "Connected in another icebath process", status.Good
 		}
 	}
 	if app.Problem != "" {

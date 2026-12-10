@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The snapshots of the files sessions of the profile changed, which /rollback goes back to
+// Keeps returns the checkpoint directory for profile backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "checkpoints", Title: "File checkpoints"}}
 }

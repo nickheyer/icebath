@@ -18,11 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A store whose bindings show no generation of any declared conversation key to the first reads, the way a request sees them that read
-// them before another request bound a generation, and that notes every session it creates
+// racing wraps a sessions.Store to hide existing declared generations on the first hidden reads, simulating concurrent request races.
 type racing struct {
 	sessions.Store
-	// How many reads of generations still find none
+	// Number of initial DeclaredGenerations calls that return empty results.
 	hidden int
 	made   []string
 }
@@ -52,7 +51,7 @@ func (b *racingBindings) DeclaredGenerations(ctx context.Context, base string) (
 	return b.Bindings.DeclaredGenerations(ctx, base)
 }
 
-// A store whose epochs hand out an epoch another begin of this process retired, for as many reads as left says
+// retiring wraps a sessions.Store to return a stale epoch for the first left CurrentEpoch calls.
 type retiring struct {
 	sessions.Store
 	stale authority.Epoch
@@ -76,7 +75,7 @@ func (e *retiringEpochs) CurrentEpoch(ctx context.Context) (authority.Epoch, boo
 	return e.Epochs.CurrentEpoch(ctx)
 }
 
-// The API's session store of the test's profile
+// storeOf returns the session store for cfg.
 func storeOf(t *testing.T, a *API, cfg *config.Config) sessions.Store {
 	t.Helper()
 	store, err := a.runner.Store(cfg)
@@ -86,7 +85,7 @@ func storeOf(t *testing.T, a *API, cfg *config.Config) sessions.Store {
 	return store
 }
 
-// The session the store registered the generation of the conversation key of the profile to, empty for none
+// registered returns the session ID bound to generation n of key for cfg.Profile(), or empty if unbound.
 func registered(t *testing.T, store sessions.Store, cfg *config.Config, key string, n int) string {
 	t.Helper()
 	held, found, err := store.Bindings().DeclaredSession(context.Background(), authority.GenerationRequest(declaredKey(cfg, key), n))
@@ -99,7 +98,7 @@ func registered(t *testing.T, store sessions.Store, cfg *config.Config, key stri
 	return held
 }
 
-// Whether the store still has the session
+// exists reports whether session is present in the store.
 func exists(t *testing.T, store sessions.Store, session string) bool {
 	t.Helper()
 	_, err := store.Get(context.Background(), session)
@@ -109,7 +108,7 @@ func exists(t *testing.T, store sessions.Store, session string) bool {
 	return err == nil
 }
 
-// Retires the session id the way a delete does, in the store's own database file
+// retire marks session as retired directly in the store's SQLite database.
 func retire(t *testing.T, store sessions.Store, session string) {
 	t.Helper()
 	path, _, _ := strings.Cut(store.Database(), "\x00")
@@ -132,58 +131,57 @@ func TestDeclaredConversationsLiveInTheStore(t *testing.T) {
 	a, cfg, _, _ := answering(t)
 	store := storeOf(t, a, cfg)
 	ctx := context.Background()
-	// A conversation named by its key goes on where the key led, and the store, not the profile's state file, keeps where that is
+	// Declared conversation keys persist in the session store rather than state.json.
 	first, err := a.conversing(ctx, cfg, store, "key:alpha", "client-1", "Alpha", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	again, err := a.conversing(ctx, cfg, store, "key:alpha", "client-1", "Alpha", nil, false)
 	if err != nil || again != first || registered(t, store, cfg, "key:alpha", 0) != first {
-		t.Fatalf("the named conversation went on in %q after %q (%v), registered to %q", again, first, err, registered(t, store, cfg, "key:alpha", 0))
+		t.Fatalf("conversing returned %q (want %q, err=%v), generation 0=%q", again, first, err, registered(t, store, cfg, "key:alpha", 0))
 	}
 	if _, err := os.Stat(statePath(cfg)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a conversation wrote the state file of the profile: %v", err)
+		t.Errorf("conversing unexpectedly created state.json: %v", err)
 	}
-	// The bound session takes its route as its session key and the person the program talks for as its user, and its receipt names the
-	// generation of the key
+	// Bound sessions store the DM route as session_key, caller as user_id, and generation key in the receipt.
 	route := sessions.ChatKey(cfg.Profile(), Source, "dm", first)
 	if session, err := store.Get(ctx, first); err != nil || session.GetPeer().GetSessionKey() != route || session.GetPeer().GetUserId() != "client-1" ||
 		session.GetSource() != Source {
-		t.Errorf("the bound session is %v, %v", session, err)
+		t.Errorf("bound session = %v, %v", session, err)
 	}
 	if receipt, err := store.Bindings().APIBinding(ctx, first); err != nil || receipt == nil || receipt.Route != route ||
 		receipt.Declared != authority.GenerationRequest(declaredKey(cfg, "key:alpha"), 0) || receipt.Source != authority.APISource ||
 		receipt.Profile != cfg.Profile() {
-		t.Errorf("the receipt of the bound session is %+v, %v", receipt, err)
+		t.Errorf("binding receipt = %+v, %v", receipt, err)
 	}
-	// What a program tells was said starts the next generation of the key, which the key leads to from then on
+	// retold creates the next generation seeded with explicit history.
 	told := []said{{sessionsv1.Role_ROLE_USER, "Where to?"}, {sessionsv1.Role_ROLE_ASSISTANT, "To Rome."}}
 	second, err := a.retold(ctx, cfg, store, "key:alpha", "client-1", "Alpha", told)
 	if err != nil || second == first || registered(t, store, cfg, "key:alpha", 1) != second {
-		t.Fatalf("the told history started %q (%v), registered as %q", second, err, registered(t, store, cfg, "key:alpha", 1))
+		t.Fatalf("retold created %q (%v), generation 1=%q", second, err, registered(t, store, cfg, "key:alpha", 1))
 	}
 	if held, err := a.transcript(ctx, store, second); err != nil || !same(held, told) {
-		t.Errorf("the session of the told history holds %+v, %v", held, err)
+		t.Errorf("seeded transcript = %+v, %v", held, err)
 	}
 	if now, err := a.conversing(ctx, cfg, store, "key:alpha", "client-1", "Alpha", nil, false); err != nil || now != second {
-		t.Errorf("the key led to %q after the told history, not to %q: %v", now, second, err)
+		t.Errorf("conversing resolved to %q, want %q: %v", now, second, err)
 	}
-	// A deleted session leaves its generation free, and the key leads to the last generation the store still holds, past the gap
+	// Deleting an earlier generation leaves it empty and preserves monotonic next-generation numbering.
 	if _, err := store.Delete(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if registered(t, store, cfg, "key:alpha", 0) != "" {
-		t.Error("the generation of a deleted session is still registered")
+		t.Error("deleted session generation remained registered")
 	}
 	if now, err := a.conversing(ctx, cfg, store, "key:alpha", "client-1", "Alpha", nil, false); err != nil || now != second {
-		t.Errorf("after the delete the key led to %q, not to %q: %v", now, second, err)
+		t.Errorf("after delete conversing resolved to %q, want %q: %v", now, second, err)
 	}
 	third, err := a.retold(ctx, cfg, store, "key:alpha", "client-1", "Alpha", told)
 	if err != nil || registered(t, store, cfg, "key:alpha", 2) != third || registered(t, store, cfg, "key:alpha", 0) != "" {
-		t.Errorf("a history told after the delete started %q (%v) as generation 2 %q, generation 0 %q", third, err,
+		t.Errorf("retold after delete created %q (%v); gen 2=%q gen 0=%q", third, err,
 			registered(t, store, cfg, "key:alpha", 2), registered(t, store, cfg, "key:alpha", 0))
 	}
-	// A conversation told whole goes on in the generation whose session holds exactly what it tells, and starts the next one otherwise
+	// Full-history matching reuses the matching generation or creates a new one if modified.
 	one := []said{{sessionsv1.Role_ROLE_USER, "Hello"}, {sessionsv1.Role_ROLE_ASSISTANT, "Hi."}}
 	other := []said{{sessionsv1.Role_ROLE_USER, "Hello"}, {sessionsv1.Role_ROLE_ASSISTANT, "Something else"}}
 	w0, err := a.conversing(ctx, cfg, store, "chat:whole", "", "Hello", one, true)
@@ -192,29 +190,29 @@ func TestDeclaredConversationsLiveInTheStore(t *testing.T) {
 	}
 	w1, err := a.conversing(ctx, cfg, store, "chat:whole", "", "Hello", other, true)
 	if err != nil || w1 == w0 || registered(t, store, cfg, "chat:whole", 0) != w0 || registered(t, store, cfg, "chat:whole", 1) != w1 {
-		t.Fatalf("a changed history went on in %q after %q (%v)", w1, w0, err)
+		t.Fatalf("edited whole history created %q after %q (%v)", w1, w0, err)
 	}
 	for what, wanted := range map[string]struct {
 		history []said
 		session string
-	}{"the first history": {one, w0}, "the changed history": {other, w1}} {
+	}{"first history": {one, w0}, "edited history": {other, w1}} {
 		if found, err := a.conversing(ctx, cfg, store, "chat:whole", "", "Hello", wanted.history, true); err != nil || found != wanted.session {
-			t.Errorf("%s sent again went on in %q, not in %q: %v", what, found, wanted.session, err)
+			t.Errorf("%s matched %q, want %q: %v", what, found, wanted.session, err)
 		}
 	}
 	if held, err := a.transcript(ctx, store, w1); err != nil || !same(held, other) {
-		t.Errorf("the session of the changed history holds %+v, %v", held, err)
+		t.Errorf("edited session transcript = %+v, %v", held, err)
 	}
-	// A generation the store holds past the gap of a deleted one is still found
+	// Subsequent generations remain discoverable even after earlier generations are deleted.
 	if _, err := store.Delete(ctx, w0); err != nil {
 		t.Fatal(err)
 	}
 	if found, err := a.conversing(ctx, cfg, store, "chat:whole", "", "Hello", other, true); err != nil || found != w1 {
-		t.Errorf("the changed history went on in %q past the deleted generation, not in %q: %v", found, w1, err)
+		t.Errorf("edited history matched %q after deleting gen 0, want %q: %v", found, w1, err)
 	}
 	w2, err := a.conversing(ctx, cfg, store, "chat:whole", "", "Hello", one, true)
 	if err != nil || w2 == w0 || w2 == w1 || registered(t, store, cfg, "chat:whole", 2) != w2 {
-		t.Errorf("the history of the deleted session started %q (%v), registered as %q", w2, err, registered(t, store, cfg, "chat:whole", 2))
+		t.Errorf("re-created history created %q (%v), gen 2=%q", w2, err, registered(t, store, cfg, "chat:whole", 2))
 	}
 }
 
@@ -232,13 +230,13 @@ func TestDeclaredKeysOfTwoProfiles(t *testing.T) {
 	}
 	yours, err := a.conversing(ctx, theirs, store, "conversation:trip", "client-1", "Trip", nil, false)
 	if err != nil || yours == mine {
-		t.Fatalf("the same key in another profile went on in %q after %q (%v)", yours, mine, err)
+		t.Fatalf("same key across profiles collided: mine=%q yours=%q (%v)", mine, yours, err)
 	}
 	if declaredKey(cfg, "conversation:trip") == declaredKey(theirs, "conversation:trip") {
-		t.Error("two profiles register a conversation under one key")
+		t.Error("expected distinct declared keys for different profiles")
 	}
 	if session, err := store.Get(ctx, yours); err != nil || session.GetProfile() != "other" {
-		t.Errorf("the conversation of the other profile is in %v, %v", session, err)
+		t.Errorf("second profile session = %v, %v", session, err)
 	}
 	for _, each := range []struct {
 		cfg     *config.Config
@@ -246,13 +244,13 @@ func TestDeclaredKeysOfTwoProfiles(t *testing.T) {
 	}{{cfg, mine}, {theirs, yours}} {
 		if again, err := a.conversing(ctx, each.cfg, store, "conversation:trip", "client-1", "Trip", nil, false); err != nil || again != each.session ||
 			registered(t, store, each.cfg, "conversation:trip", 0) != each.session {
-			t.Errorf("the conversation of %s went on in %q, not in %q: %v", each.cfg.Profile(), again, each.session, err)
+			t.Errorf("profile %s resolved to %q, want %q: %v", each.cfg.Profile(), again, each.session, err)
 		}
 	}
-	// A key whose text looks like a later generation of another key names a conversation of its own
+	// Keys containing colon-number suffixes do not collide with generation numbers of another key.
 	if plain, err := a.conversing(ctx, cfg, store, "conversation:trip:1", "client-1", "Trip", nil, false); err != nil || plain == mine ||
 		registered(t, store, cfg, "conversation:trip", 1) != "" {
-		t.Errorf("a key that reads as a generation went on in %q beside %q (%v)", plain, mine, err)
+		t.Errorf("suffixed key collided: plain=%q mine=%q (%v)", plain, mine, err)
 	}
 }
 
@@ -271,13 +269,13 @@ func TestDeclaredConversationRefusals(t *testing.T) {
 	unbound := func(session, declared string) {
 		t.Helper()
 		if receipt, err := store.Bindings().APIBinding(ctx, session); err != nil || receipt != nil {
-			t.Errorf("a refused bind stored the receipt %+v, %v", receipt, err)
+			t.Errorf("failed bind persisted receipt %+v, %v", receipt, err)
 		}
 		if held, found, err := store.Bindings().DeclaredSession(ctx, declared); err != nil || found {
-			t.Errorf("a refused bind registered %s to %q, %v", declared, held, err)
+			t.Errorf("failed bind registered %s -> %q, %v", declared, held, err)
 		}
 	}
-	// An epoch another begin of this process retired after the bind read it is read again, and the bind made under the live one
+	// Stale process epochs are retried transparently using the current epoch.
 	stale, err := store.Epochs().BeginEpoch(ctx, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -288,27 +286,27 @@ func TestDeclaredConversationRefusals(t *testing.T) {
 	session := open("client-1", true)
 	once := &retiring{Store: store, stale: stale, left: 1}
 	if err := a.bind(ctx, cfg, once, session, "declared-a", "client-1"); err != nil || once.left != 0 {
-		t.Fatalf("a bind over a retired epoch gave %v with %d stale reads left", err, once.left)
+		t.Fatalf("bind after stale epoch retry returned %v (left=%d)", err, once.left)
 	}
 	if held, found, err := store.Bindings().DeclaredSession(ctx, "declared-a"); err != nil || !found || held != session {
-		t.Errorf("the bind made again registered %q, %v, %v", held, found, err)
+		t.Errorf("retried bind registered %q, found=%v, %v", held, found, err)
 	}
-	// One that keeps meeting retired epochs stops with the refusal
+	// Exhausting stale-epoch retries returns ErrStaleEpoch without persisting bindings.
 	session = open("client-1", true)
 	err = a.bind(ctx, cfg, &retiring{Store: store, stale: stale, left: bindTries}, session, "declared-b", "client-1")
 	if !errors.Is(err, fault.ErrStaleEpoch) || stored(err).Code != fault.ReasonStaleEpoch || stored(err).Status != http.StatusConflict {
-		t.Errorf("binds over retired epochs only gave %v", err)
+		t.Errorf("exhausted stale epoch retries returned %v", err)
 	}
 	unbound(session, "declared-b")
-	// A session id a delete retired is never bound again
+	// Retired session IDs cannot be bound.
 	session = open("client-1", true)
 	retire(t, store, session)
 	err = a.bind(ctx, cfg, store, session, "declared-c", "client-1")
 	if refusal, refused := fault.Refused(err); !refused || refusal.Reason != fault.ReasonNotFound || stored(err).Status != http.StatusNotFound {
-		t.Errorf("a bind of a retired id gave %v", err)
+		t.Errorf("binding retired session ID returned %v", err)
 	}
 	unbound(session, "declared-c")
-	// A key another session holds is refused
+	// Conflicting declared keys are rejected with admission conflict.
 	holder := open("client-1", true)
 	if err := a.bind(ctx, cfg, store, holder, "declared-d", "client-1"); err != nil {
 		t.Fatal(err)
@@ -316,19 +314,19 @@ func TestDeclaredConversationRefusals(t *testing.T) {
 	session = open("client-1", true)
 	err = a.bind(ctx, cfg, store, session, "declared-d", "client-1")
 	if !taken(err) || stored(err).Code != fault.ReasonAdmissionConflict || stored(err).Status != http.StatusConflict {
-		t.Errorf("a bind under a held key gave %v", err)
+		t.Errorf("conflicting declared key returned %v", err)
 	}
 	if receipt, err := store.Bindings().APIBinding(ctx, session); err != nil || receipt != nil {
-		t.Errorf("a bind under a held key stored the receipt %+v, %v", receipt, err)
+		t.Errorf("conflicting bind persisted receipt %+v, %v", receipt, err)
 	}
-	// A row on another session key is refused, as no bind takes a key it was not given
+	// Sessions with an incompatible session_key cannot be bound to an API route.
 	session = open("client-2", false)
 	err = a.bind(ctx, cfg, store, session, "declared-e", "client-2")
 	if refusal, refused := fault.Refused(err); !refused || refusal.Reason != fault.ReasonAdmissionConflict || refusal.Field != "session_key" || taken(err) {
-		t.Errorf("a bind of a row on another key gave %v", err)
+		t.Errorf("mismatched session_key bind returned %v", err)
 	}
 	unbound(session, "declared-e")
-	// A conversation whose generation another request bound first goes on where that request left it, and the session opened for it goes
+	// Concurrent conversing generation conflicts clean up the loser's session and return the winner's session.
 	winner, err := a.conversing(ctx, cfg, store, "key:race", "client-1", "Race", nil, false)
 	if err != nil {
 		t.Fatal(err)
@@ -336,33 +334,33 @@ func TestDeclaredConversationRefusals(t *testing.T) {
 	late := &racing{Store: store, hidden: 1}
 	if found, err := a.conversing(ctx, cfg, late, "key:race", "client-1", "Race", nil, false); err != nil || found != winner || len(late.made) != 1 ||
 		exists(t, store, late.made[0]) {
-		t.Errorf("the late request went on in %q, not in %q (%v), and opened %q", found, winner, err, late.made)
+		t.Errorf("racing conversing returned %q (want %q, err=%v), created=%q", found, winner, err, late.made)
 	}
-	// A told history whose generation another request bound first takes the generation after it
+	// Concurrent retold generation conflicts retry and claim the next generation number.
 	told := []said{{sessionsv1.Role_ROLE_USER, "Again"}}
 	late = &racing{Store: store, hidden: 1}
 	moved, err := a.retold(ctx, cfg, late, "key:race", "client-1", "Race", told)
 	if err != nil || len(late.made) != 1 || moved != late.made[0] || registered(t, store, cfg, "key:race", 1) != moved ||
 		registered(t, store, cfg, "key:race", 0) != winner {
-		t.Errorf("the late told history is %q (%v), generation 1 %q", moved, err, registered(t, store, cfg, "key:race", 1))
+		t.Errorf("racing retold returned %q (%v), gen 1=%q", moved, err, registered(t, store, cfg, "key:race", 1))
 	}
-	// A request that meets a taken generation on every try stops with the refusal, and keeps nothing it opened
+	// Exhausting generation retries returns the conflict and deletes all temporary sessions.
 	lost := &racing{Store: store, hidden: bindTries}
 	if _, err := a.conversing(ctx, cfg, lost, "key:race", "client-1", "Race", nil, false); !taken(err) || len(lost.made) != bindTries {
-		t.Errorf("a request that always lost gave %v after opening %q", err, lost.made)
+		t.Errorf("exhausted conversing race returned %v after creating %q", err, lost.made)
 	}
 	gone := lost.made
 	lost = &racing{Store: store, hidden: bindTries}
 	if _, err := a.retold(ctx, cfg, lost, "key:race", "client-1", "Race", told); !taken(err) || len(lost.made) != 1 {
-		t.Errorf("a told history that always lost gave %v after opening %q", err, lost.made)
+		t.Errorf("exhausted retold race returned %v after creating %q", err, lost.made)
 	}
 	for _, made := range append(gone, lost.made...) {
 		if exists(t, store, made) {
-			t.Errorf("the session %s opened for a refused bind is kept", made)
+			t.Errorf("orphaned session %s was not deleted after failed bind", made)
 		}
 	}
 	if registered(t, store, cfg, "key:race", 0) != winner || registered(t, store, cfg, "key:race", 2) != "" {
-		t.Errorf("the refused requests changed the generations of the key: %q, %q", registered(t, store, cfg, "key:race", 0),
+		t.Errorf("failed binds altered registered generations: gen 0=%q gen 2=%q", registered(t, store, cfg, "key:race", 0),
 			registered(t, store, cfg, "key:race", 2))
 	}
 }

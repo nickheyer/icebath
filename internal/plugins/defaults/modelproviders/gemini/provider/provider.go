@@ -20,7 +20,7 @@ func (specs) Specs() []provider.Spec {
 		Resolve:                   resolve,
 		ReplaysToolCallSignatures: true,
 		DisplayName:               geminiconfig.Title,
-		Description:               "Google's models, with an AI Studio key",
+		Description:               "Google Gemini models via AI Studio",
 		BaseURL:                   base,
 		BaseURLEnv:                geminiconfig.BaseURLEnv,
 		ModelsURL:                 provider.ModelsURL(base),
@@ -40,8 +40,7 @@ func (specs) Specs() []provider.Spec {
 	}}
 }
 
-// addressMode returns the native Gemini API for Google's own Gemini address in AI Studio or Vertex AI express mode, which takes no other,
-// and empty for its OpenAI compatible surface and every other address
+// addressMode selects ModeGeminiNative for native Google AI Studio or Vertex AI URLs.
 func addressMode(address string) provider.APIMode {
 	if provider.NativeGemini(address) {
 		return provider.ModeGeminiNative

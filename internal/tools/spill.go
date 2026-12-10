@@ -29,13 +29,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Marks of the block that stands in for a tool result saved to a file
+// Spillover wrapper tags and profile cache directory constants.
 const (
 	SpillTag      = "<persisted-output>"
 	spillCloseTag = "</persisted-output>"
-	// Folder of the profile results are saved in
+	// Profile subdirectory for spilled tool outputs.
 	SpillDir = "cache/spillover"
-	// Name of that folder, which every pointer at a saved result holds, so a scan of messages reads only the rows that hold it
+	// Substring marker used to scan messages for spillover file references.
 	SpillMarker = "spillover"
 )
 
@@ -43,36 +43,34 @@ const (
 	defaultResultChars  = 100_000
 	defaultTurnChars    = 200_000
 	defaultPreviewChars = 1500
-	// Shares of the window, in characters, one result and all the results of a reply may take, and the least each may
+	// Context-window character shares and floors for single-result and per-turn budgets.
 	resultWindowShare = 0.15
 	turnWindowShare   = 0.30
 	minResultChars    = 8000
 	minTurnChars      = 16000
 	charsPerToken     = 4
-	// Characters of a result's call id a file name keeps
+	// Maximum call-ID prefix length kept in spillover filenames.
 	maxStem = 120
-	// Shortest time a saved result is kept
+	// Minimum retention age for spillover cleanup.
 	spillAgeFloor = 24 * time.Hour
-	// Least code points of a command's output the preview of its saved result ends with, and the room its line of what was left out takes
+	// Minimum trailing runes shown in command spillover previews and budget reserved for the ellipsis line.
 	previewTail  = 400
 	previewSlack = 96
 )
 
-// Size of a result kept in the session whatever its size, as read_file has to avoid saving what it reads back from a saved result
+// Unlimited disables spillover truncation (used for tools such as read_file that page archived results).
 const Unlimited = math.MaxInt
 
-// What a file name of a saved result can't hold
+// Characters disallowed in spillover filenames.
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
 
-// A file name a saved result can have, the only kind the collection removes
+// Valid spillover filename pattern permitted for deletion.
 var spillSafe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// A pointer at a saved result in a text, with its file name: the folder name, then a slash or a run of backslashes, so a Windows path
-// counts as it is and escaped inside JSON text, then the name
+// Matches a spillover filename after the spillover directory marker (handling forward slashes and escaped backslashes).
 var spillName = regexp.MustCompile(SpillMarker + `(?:/|\\+)([A-Za-z0-9_.-]+)`)
 
-// How much of its tool results a turn keeps in the session before the rest is saved to files: one result, all the results of a reply, the
-// preview a saved one keeps, and one result of an MCP tool
+// Budget defines character thresholds for keeping tool results inline vs. spilling them to disk.
 type Budget struct {
 	Result  int
 	Turn    int
@@ -80,7 +78,7 @@ type Budget struct {
 	MCP     int
 }
 
-// Budget for a window of that many tokens, the defaults capped to shares of it and floored. The defaults when the window is not known
+// BudgetFor computes tool-result spillover budgets scaled to window (or defaults if window <= 0).
 func BudgetFor(cfg *config.Config, window int) Budget {
 	mcp := cfg.GetInt(toolsconfig.BudgetMCPResult)
 	if window <= 0 {
@@ -95,8 +93,7 @@ func BudgetFor(cfg *config.Config, window int) Budget {
 	}
 }
 
-// Largest result of the tool the session keeps: none for a tool that declares no limit, the MCP size for a tool of an MCP server, the
-// tool's own when smaller
+// Threshold returns the maximum inline character count for def under this budget.
 func (b Budget) Threshold(def Def) int {
 	switch {
 	case def.MaxResultChars < 0:
@@ -109,23 +106,22 @@ func (b Budget) Threshold(def Def) int {
 	return b.Result
 }
 
-// Folder the profile's saved results are in
+// spillFolder returns the spillover directory for cfg's profile.
 func spillFolder(cfg *config.Config) string {
 	return archiveFolder(cfg, SpillDir)
 }
 
-// Folder of the profile's files under the dir, SpillDir or PrunedDir
+// archiveFolder returns the profile-scoped subdirectory for dir (SpillDir or PrunedDir).
 func archiveFolder(cfg *config.Config, dir string) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(dir))
 }
 
-// File name of a result by its call id, made safe and short
+// spillFile builds a sanitized .txt filename from a call ID.
 func spillFile(id string) string {
 	return resultFile(id, "txt")
 }
 
-// File name with the extension of a stem, such as a result's call id, made safe and short: a stem that had to change or is too long is
-// cut and given the first 12 hex digits of its SHA-256
+// resultFile builds a sanitized filename "<stem>.<ext>", appending a 12-hex SHA-256 suffix when id was modified or exceeded maxStem.
 func resultFile(id, ext string) string {
 	raw := cmp.Or(id, "tool_result")
 	stem := strings.Trim(unsafeName.ReplaceAllString(raw, "_"), "._-")
@@ -141,7 +137,7 @@ func resultFile(id, ext string) string {
 	return stem + "." + ext
 }
 
-// Start of a text cut at its last line break within the limit, and whether more follows
+// Excerpt truncates content to limit runes, preferring a newline boundary in the second half, and reports whether text was cut.
 func Excerpt(content string, limit int) (string, bool) {
 	if utf8.RuneCountInString(content) <= limit {
 		return content, false
@@ -153,21 +149,18 @@ func Excerpt(content string, limit int) (string, bool) {
 	return head, true
 }
 
-// A result as its saved file lays it out: the text it wraps, the metadata before and after it, and whether it is a command's output
+// page holds a spillover result unwrapped into body text and optional metadata header/trailer blocks.
 type page struct {
 	text, lead, trail string
 	command           bool
 }
 
-// The saved file's whole text
+// content returns the complete text written to the spillover file.
 func (p page) content() string {
 	return p.lead + p.text + p.trail
 }
 
-// A result split into the text it wraps and its metadata, so a read by offset and limit pages through the text, nothing dropped. An MCP
-// result envelope gives its text with the structured content and metadata after it. Any other JSON object gives its longest text value
-// when that holds a line break and no NUL and is at least half the result, its other plain values in a block before it and its objects
-// and lists in a block after it. Anything else is kept whole
+// pageable extracts the primary text body and metadata blocks from MCP envelopes or large JSON objects so read_file can page cleanly.
 func pageable(content string) page {
 	keys, payload := objectOf(content)
 	if len(keys) == 0 {
@@ -198,7 +191,7 @@ func pageable(content string) page {
 	return page{text: text, trail: "\n\n<mcp-result-metadata>\n" + metadata + "\n</mcp-result-metadata>\n"}
 }
 
-// The page of a JSON object a tool returned, the content whole when no text value of it is the body
+// toolPage unwraps the longest multiline string field from a JSON tool object if it accounts for at least half the payload.
 func toolPage(content string, keys []string, payload map[string]json.RawMessage) page {
 	body, text, found := "", "", false
 	for _, key := range keys {
@@ -242,7 +235,7 @@ func toolPage(content string, keys []string, payload map[string]json.RawMessage)
 	return out
 }
 
-// The text a JSON value is, false for a value of any other kind, null included
+// textOf unmarshals a JSON string token, returning false for non-string values.
 func textOf(value json.RawMessage) (string, bool) {
 	var text string
 	trimmed := bytes.TrimSpace(value)
@@ -252,8 +245,7 @@ func textOf(value json.RawMessage) (string, bool) {
 	return text, true
 }
 
-// Keys of a JSON object in the order it gives them, each once, and its values by key. None for a text that is no JSON object or one of
-// no key
+// objectOf parses content as a JSON object and returns its deduplicated keys in order alongside raw field values.
 func objectOf(content string) ([]string, map[string]json.RawMessage) {
 	var payload map[string]json.RawMessage
 	if json.Unmarshal([]byte(content), &payload) != nil || len(payload) == 0 {
@@ -280,7 +272,7 @@ func objectOf(content string) ([]string, map[string]json.RawMessage) {
 	return keys, payload
 }
 
-// Values as an indented JSON object, keys sorted, text left unescaped
+// metadataJSON encodes values as indented JSON with unescaped HTML.
 func metadataJSON(values map[string]json.RawMessage) (string, bool) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -292,9 +284,7 @@ func metadataJSON(values map[string]json.RawMessage) (string, bool) {
 	return strings.TrimSuffix(out.String(), "\n"), true
 }
 
-// Preview of a saved result: for a command's output too long to show whole, its metadata, its start cut at a line break, a line of how
-// much was left out and its end, so the error line a failed build ends with is shown. Otherwise the start of the file cut at its last line
-// break within the limit. Whether more follows
+// previewOf formats the inline preview for a spilled result; command outputs include both head and tail around an elided marker.
 func previewOf(p page, limit int) (string, bool) {
 	whole := func() (string, bool) { return Excerpt(p.content(), limit) }
 	if !p.command {
@@ -329,16 +319,14 @@ func previewOf(p page, limit int) (string, bool) {
 	return p.lead + string(head) + fmt.Sprintf("\n[... %s chars elided ...]\n", strs.Thousands(hidden)) + string(tail), true
 }
 
-// spillSizeLead, spillPathLead and spillPreviewLead start the lines in a saved result's block that give its size, its file, and the start
-// the model got
+// Line prefixes in a spilled-output block used by Saved to parse path, size, and preview.
 const (
 	spillSizeLead    = "This tool result was too large ("
 	spillPathLead    = "Full output saved to: "
 	spillPreviewLead = "Preview (first "
 )
 
-// Saved returns a saved result's file, its size in words such as 1.2 MB, and the start the model got, all read from the block in its place.
-// A result the session kept in full gives false.
+// Saved parses a spilled-output wrapper block into its file path, formatted size, and preview text; returns false if inline.
 func Saved(result string) (path, size, preview string, ok bool) {
 	rest, found := strings.CutPrefix(strings.TrimSpace(result), SpillTag+"\n")
 	if !found {
@@ -365,7 +353,7 @@ func Saved(result string) (path, size, preview string, ok bool) {
 	return path, size, preview, path != ""
 }
 
-// Block that stands in for a saved result: its size, where it is and how to read it, and its start
+// spilledBlock formats the model-facing notice pointing to a spilled output file.
 func spilledBlock(preview string, more bool, size int, path string) string {
 	kb := float64(size) / 1024
 	human := fmt.Sprintf("%.1f KB", kb)
@@ -389,7 +377,7 @@ func spilledBlock(preview string, more bool, size int, path string) string {
 		preview + tail + "\n" + spillCloseTag
 }
 
-// Writes the text to the profile's folder of saved results, checked whole on disk. The path, empty when it could not be written
+// writeSpill writes content to SpillDir/name and verifies the written byte size, returning "" on failure.
 func writeSpill(cfg *config.Config, content, name string) string {
 	dir := spillFolder(cfg)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -403,25 +391,22 @@ func writeSpill(cfg *config.Config, content, name string) string {
 		return ""
 	}
 	if st, err := os.Stat(path); err != nil || st.Size() != int64(len(data)) {
-		log.Warn().Msgf("The spillover write for %s lost bytes, so the archive is dropped", name)
+		log.Warn().Msgf("Spillover write for %s was incomplete, removing partial archive", name)
 		os.Remove(path)
 		return ""
 	}
 	return path
 }
 
-// Saves a text a tool keeps aside for the model to page, such as the whole output of a script, in the profile's folder of saved results
-// under the name, where the sweep deletes it once no transcript names it: its path, empty when it could not be written
+// Save writes content to a named file under SpillDir so tools (such as execute_code) can expose large outputs for paging.
 func Save(cfg *config.Config, content, name string) string {
 	return writeSpill(cfg, content, spillFile(name))
 }
 
-// Path of a saved result, of the tools' or of a command's spilled output, of an archived original of a pruned result, or of the folder
-// results were saved to before
+// Matches spillover or pruned-archive paths that may expire over time.
 var archive = regexp.MustCompile(`(?:^|[/\\])(?:spillover|icebath-results|terminal-output|pruned)[/\\][^/\\]+$`)
 
-// Hint for a path that is missing when it is that of a saved result or of an archived original, which the sweep pruned or its session took
-// with it. Empty otherwise
+// Expired returns a recovery hint if path looks like a missing spillover or pruned archive, or "" otherwise.
 func Expired(path string) string {
 	if !archive.MatchString(path) {
 		return ""
@@ -431,10 +416,8 @@ func Expired(path string) string {
 		"taken effect."
 }
 
-// Spill returns the session's copy of a result for the model: the text when it fits the threshold, otherwise a block pointing at its saved
-// file, with its start. The threshold and the preview are the Budget that keeps one result, and all of a reply's results, to a share of
-// the model's context window. The block tells the model the full size, the file and how to page through it with read_file. A result that
-// could not be saved keeps its start with a note that says it was cut.
+// Spill returns content unchanged if within threshold, or writes it to SpillDir and returns a preview wrapper block.
+// Falls back to inline truncation if writing to disk fails.
 func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	if threshold == Unlimited || utf8.RuneCountInString(content) <= threshold {
 		return content
@@ -458,11 +441,8 @@ func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	return fmt.Sprintf("%s\n\n[Truncated: tool response was %s chars. Full output could not be saved to sandbox.]", head, strs.Thousands(utf8.RuneCountInString(content)))
 }
 
-// SpillNames returns the names of the saved results and of the archived originals of pruned results that the texts point at, each once,
-// in the order they first appear: the file name of a saved result, and PrunedMarker with the file name of an archived original. A pointer
-// at a command's output or at a result saved inside a sandbox's own folder names none, and a name that would step out of its folder is left
-// out (upstream session_rules/media.py archive_refs_in_text and retirement_candidates_in_text). A row holds such a pointer only when its
-// text holds SpillMarker or PrunedMarker.
+// SpillNames extracts deduplicated spillover filenames and PrunedMarker-prefixed archive names referenced in texts,
+// in first-appearance order, ignoring "." and "..".
 func SpillNames(texts ...string) []string {
 	type pointer struct {
 		at         int
@@ -492,30 +472,22 @@ func SpillNames(texts ...string) []string {
 	return names
 }
 
-// Archives is what the collection of saved results reads and writes in the session store: the names that the messages still point at,
-// and the candidates that the deletes of sessions recorded.
+// Archives provides session-store queries and cleanup hooks for spillover and pruned-archive garbage collection.
 type Archives interface {
-	// SpillReferences returns the names SpillNames reads from every message of any session that points at a saved result or an archived
-	// original, in its text or in the text sent for it, read over every row of every profile with no cap.
+	// SpillReferences returns all archive names still referenced across all profiles and messages.
 	SpillReferences(ctx context.Context) (map[string]bool, error)
-	// RetiredSpill returns, by the key of each candidate, the name of each saved result that a removed session pointed at, which the
-	// collection has not taken yet.
+	// RetiredSpill returns pending archive filenames from deleted sessions, keyed by retirement record ID.
 	RetiredSpill(ctx context.Context) (map[string]string, error)
-	// ForgetSpill deletes the candidates with the keys, once the collection took them.
+	// ForgetSpill deletes processed retirement records by key.
 	ForgetSpill(ctx context.Context, keys []string) error
 }
 
-// CollectSpill removes the saved results that removed sessions pointed at and that no message of the store points at any more, then
-// forgets their candidates. A candidate whose name a message still points at, in any letter case, is forgotten with its file kept, as a
-// later delete of that message's session records it again. A result is saved under the profile its session was on, and a session moved
-// to another profile still points there, so the file is removed from the folder of saved results of every profile, and a candidate that
-// names an archived original, PrunedMarker and its file name, from the folder of archived originals of every profile. When the candidates,
-// the names the messages point at or the profiles can't be read, every file and candidate stays, and a file that can't be removed keeps
-// its candidate for the next collection (upstream session_retention.py collect_retired_spillover).
+// CollectSpill deletes retired spillover and pruned-archive files across all profiles when no remaining message references them
+// (case-insensitively), then removes their retirement records. Failed reads or removals leave files and records intact for the next run.
 func CollectSpill(ctx context.Context, cfg *config.Config, store Archives) {
 	retired, err := store.RetiredSpill(ctx)
 	if err != nil {
-		log.Debug().Err(err).Msg("The saved tool results of removed sessions were kept, because their records could not be read")
+		log.Debug().Err(err).Msg("Keeping retired spillover files: failed to read retired records")
 		return
 	}
 	if len(retired) == 0 {
@@ -523,12 +495,12 @@ func CollectSpill(ctx context.Context, cfg *config.Config, store Archives) {
 	}
 	profiles, listed := profileFolders(cfg)
 	if !listed {
-		log.Debug().Msg("The saved tool results of removed sessions were kept, because the profile folders could not be listed")
+		log.Debug().Msg("Keeping retired spillover files: failed to list profile directories")
 		return
 	}
 	referenced, err := store.SpillReferences(ctx)
 	if err != nil {
-		log.Debug().Err(err).Msg("The saved tool results of removed sessions were kept, because the messages that point at them could not be read")
+		log.Debug().Err(err).Msg("Keeping retired spillover files: failed to read session references")
 		return
 	}
 	named := anyCase(referenced)
@@ -545,16 +517,15 @@ func CollectSpill(ctx context.Context, cfg *config.Config, store Archives) {
 		}
 	}
 	if err := store.ForgetSpill(ctx, taken); err != nil {
-		log.Debug().Err(err).Msg("The records of collected tool results stay until the next collection, because they could not be deleted")
+		log.Debug().Err(err).Msg("Retaining collected spillover records for next sweep: delete failed")
 		return
 	}
 	if left := len(retired) - len(taken); left > 0 {
-		log.Debug().Msgf("Collected the saved tool results of removed sessions, %s kept for the next collection", strs.Count(left, "file"))
+		log.Debug().Msgf("Collected retired spillover files (%s retained for next sweep)", strs.Count(left, "file"))
 	}
 }
 
-// anyCase returns the names in lower case. A file system that matches names in any letter case, as those of Windows and macOS do by
-// default, opens one file for a name a message gives in other letters, so a file is kept while any message names it in any case
+// anyCase lowercases all keys in names for case-insensitive matching on Windows/macOS filesystems.
 func anyCase(names map[string]bool) map[string]bool {
 	out := make(map[string]bool, len(names))
 	for name := range names {
@@ -563,8 +534,7 @@ func anyCase(names map[string]bool) map[string]bool {
 	return out
 }
 
-// profileFolders returns the folder of every profile, and false when the profiles can't be listed. The folders of the profiles sit side by
-// side, so they are listed from the parent of the folder of the profile of cfg, and none is there when that parent is missing
+// profileFolders returns all valid profile directories adjacent to cfg's profile directory, or false on error.
 func profileFolders(cfg *config.Config) ([]string, bool) {
 	profile := cfg.Profile()
 	if profile == "" {
@@ -586,7 +556,7 @@ func profileFolders(cfg *config.Config) ([]string, bool) {
 	return folders, true
 }
 
-// The folder under the dir of each profile folder
+// within joins dir onto each profile directory.
 func within(profiles []string, dir string) []string {
 	folders := make([]string, len(profiles))
 	for i, profile := range profiles {
@@ -595,9 +565,7 @@ func within(profiles []string, dir string) []string {
 	return folders
 }
 
-// removeSpill removes the saved result with the name from each folder and reports whether none is left behind. A missing file, a name no
-// saved result can have and anything there that is neither a file nor a link leave nothing to remove; a file that can't be removed is left
-// behind
+// removeSpill removes safe regular files or symlinks named name from each folder, returning false if any removal failed.
 func removeSpill(folders []string, name string) bool {
 	if !spillSafe.MatchString(name) || name == "." || name == ".." {
 		return true
@@ -622,23 +590,21 @@ func removeSpill(folders []string, name string) bool {
 	return gone
 }
 
-// Collector runs CollectSpill in the background after sessions are removed, one run at a time: a removal that commits while a run goes
-// asks for one more run once it ends, so a burst of deletes reads the store twice at most. The zero value is ready to use.
+// Collector serializes background CollectSpill runs, coalescing concurrent triggers into at most one follow-up pass.
 type Collector struct {
 	mu sync.Mutex
-	// A run goes now, and one more is asked for after it
+	// Whether a collection pass is active and whether another pass was requested during it.
 	running, again bool
-	// The settings and the store that the next run reads, the latest given
+	// Latest config and store used for the next pass.
 	cfg   *config.Config
 	store Archives
-	// Close ran, so no run starts again
+	// Prevents new passes after Close.
 	closed bool
-	// The run that goes, which Close waits for
+	// Tracks the active background goroutine for Close.
 	runs sync.WaitGroup
 }
 
-// Collect starts a collection of the store's saved results of removed sessions in the background, or asks the run that goes for one
-// more. The runs end early once ctx ends, and after Close it does nothing.
+// Collect schedules a background CollectSpill pass or queues one follow-up pass if already running.
 func (c *Collector) Collect(ctx context.Context, cfg *config.Config, store Archives) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -655,7 +621,7 @@ func (c *Collector) Collect(ctx context.Context, cfg *config.Config, store Archi
 	go c.run(ctx)
 }
 
-// run collects until no run is asked for any more, Close ran or ctx ended
+// run loops CollectSpill passes until no follow-up is requested, Close is called, or ctx is canceled.
 func (c *Collector) run(ctx context.Context) {
 	defer c.runs.Done()
 	for {
@@ -674,7 +640,7 @@ func (c *Collector) run(ctx context.Context) {
 	}
 }
 
-// Close keeps any collection from starting and waits for the one that goes.
+// Close prevents new collection runs and waits for any active pass to finish.
 func (c *Collector) Close() error {
 	c.mu.Lock()
 	c.closed = true
@@ -683,10 +649,8 @@ func (c *Collector) Close() error {
 	return nil
 }
 
-// Sweep deletes the profile's saved results and archived originals of pruned results older than the retention, at least a day, that no
-// message of the store points at any more in any letter case, and returns how many went. The names the messages point at are read once for
-// both folders, over every session, profile and row, and only when a file is old enough; when they can't be read every file stays
-// (upstream tools/results.py cleanup_spillover_cache).
+// Sweep deletes unreferenced spillover and pruned-archive files older than max(retention, 24h) in cfg's profile
+// and returns the count of removed files. Store reference lookups occur only if expired candidate files exist.
 func Sweep(ctx context.Context, cfg *config.Config, retention time.Duration, store Archives) int {
 	type file struct{ path, name string }
 	cutoff := time.Now().Add(-max(retention, spillAgeFloor))
@@ -714,7 +678,7 @@ func Sweep(ctx context.Context, cfg *config.Config, retention time.Duration, sto
 	}
 	referenced, err := store.SpillReferences(ctx)
 	if err != nil {
-		log.Debug().Err(err).Msg("The expired saved tool results were kept, because the messages that point at them could not be read")
+		log.Debug().Err(err).Msg("Keeping expired spillover files: failed to read session references")
 		return 0
 	}
 	named := anyCase(referenced)

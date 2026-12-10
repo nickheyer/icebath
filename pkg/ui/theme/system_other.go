@@ -9,9 +9,8 @@ import (
 	"time"
 )
 
-// SystemLight reports whether the desktop asks programs for light colors. It asks the freedesktop.org desktop portal for the color scheme
-// first, which GNOME, KDE and other desktops answer with 1 for dark or 2 for light. Then it tries the GNOME color-scheme setting, and then
-// the GNOME GTK theme name, which means dark when it contains dark and light otherwise. ok is false when none of these sources answers.
+// SystemLight detects desktop light mode by checking the freedesktop.org portal color-scheme,
+// GNOME's color-scheme setting, and the GTK theme name, returning ok=false if none respond.
 func SystemLight(ctx context.Context) (light, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

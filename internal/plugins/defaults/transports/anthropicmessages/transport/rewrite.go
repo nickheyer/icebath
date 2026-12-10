@@ -9,10 +9,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Rewrite gives the blocks a reply carries the tool calls its turn keeps: the tool_use block of a dropped call taken out, the one of a split
-// call replaced by a block for each child that is not dropped, with the child's id and input. Thinking and text blocks, their signatures,
-// a tool_use block of no named call and the order stay as they are. The carrier as given when it names none of the calls, nil when nothing
-// is left
+// Rewrite updates stored content blocks after tool-call pruning or splitting, removing dropped tool_use blocks and expanding split calls while preserving thinking and text blocks.
 func (r *registrant) Rewrite(raw []byte, dropped map[string]bool, split map[string][]*sessionsv1.ToolCall) []byte {
 	var kept carried
 	if !transport.Exact(raw, &kept) {

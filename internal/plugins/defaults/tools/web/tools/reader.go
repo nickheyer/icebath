@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Pages read for a feature other than the tool, such as an @url of a message, the way a call of web_extract reads them: an address that
-// carries what looks like a secret refused, one of a private host left unread, the rest read by the service that reads pages from the page
-// cache, a document read as text, and each page cut to the character budget of the settings with its whole text saved aside
+// Fetch retrieves and extracts pages for internal callers (such as @url references) using web_extract's validation, caching, and truncation rules.
 func (r *registrant) Fetch(ctx context.Context, cfg *config.Config, session string, urls []string) ([]*web.Page, error) {
 	items := make([]any, len(urls))
 	for i, url := range urls {
@@ -19,7 +17,7 @@ func (r *registrant) Fetch(ctx context.Context, cfg *config.Config, session stri
 	}
 	asked, blocked := validate(cfg, items)
 	if blocked {
-		return nil, errors.New("The address appears to contain an API key or a token, and secrets are never sent in an address.")
+		return nil, errors.New("Blocked: URL appears to contain an API key or token; secrets must not be sent in URLs.")
 	}
 	call := &tools.Call{SessionID: session, Env: &tools.Env{Config: cfg}}
 	fixed := asked.invalid

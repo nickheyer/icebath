@@ -45,7 +45,7 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{Name: "acme", BaseURL: "https://acme.test/v1", Mode: provider.ModeChatCompletions, Auth: provider.AuthAPIKey}}
 }
 
-// Wire that answers every request once as many are waiting as it expects, so the test only passes when sessions reply at the same time
+// wire blocks until expect sessions send requests concurrently, failing if they serialize.
 type wire struct {
 	expect int
 	mu     sync.Mutex
@@ -68,7 +68,7 @@ type client struct {
 func (c client) Route() provider.Route { return c.route }
 
 func (c client) Stream(ctx context.Context, request *provider.Request, _ provider.StreamFunc) (*provider.Response, error) {
-	// Helper model calls, such as the one that titles a session, carry no session and are answered at once
+	// Answer sessionless helper calls (e.g., title generation) immediately.
 	if request.SessionID == "" {
 		return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: `{"title": "Greeting"}`}, FinishReason: "stop"}, nil
 	}
@@ -121,7 +121,7 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Three sessions on two profiles, each profile with its own key and the work profile with its own model
+	// Create three sessions across two profiles with distinct keys and models.
 	keys := map[string]string{"default": "key-default", "work": "key-work"}
 	for profile, key := range keys {
 		if err := os.MkdirAll(cfg.ProfileDir(profile), 0o700); err != nil {
@@ -134,11 +134,11 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 		if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: key}); err != nil {
 			t.Fatal(err)
 		}
-		// The provider's default model, which new sessions of a profile that names no model take
+		// Set default model for sessions without an explicit model.
 		if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
 			t.Fatal(err)
 		}
-		// A known window, otherwise each turn probes acme.test over the network for it and the sessions reach the wire apart
+		// Configure a known context window to avoid network probing.
 		if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
 			modelsconfig.OverrideContext: 128000}}}); err != nil {
 			t.Fatal(err)
@@ -171,7 +171,7 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 		select {
 		case <-w.done:
 		case <-time.After(10 * time.Second):
-			t.Fatalf("only %d of %d sessions were sent at once", len(w.seen), len(profileOf))
+			t.Fatalf("only %d of %d sessions ran concurrently", len(w.seen), len(profileOf))
 		}
 	}
 	for id, profile := range profileOf {
@@ -182,14 +182,14 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 		}
 	}
 
-	// A session moved to another profile uses it from then on, the profile in use left as it is
+	// Moving a session to another profile updates only that session.
 	var moved string
 	for id, profile := range profileOf {
 		if profile == "default" {
 			moved = id
 		}
 	}
-	// The reply is stored and the turn settled after the provider answers, so the session may still be finishing it
+	// Wait for the previous turn to finish storing before switching profiles.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		_, err := agent.Profile(moved, "work")
 		if err == nil {
@@ -203,7 +203,7 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 		t.Fatalf("moved session is on %q, profile in use %q", session.GetProfile(), cfg.Profile())
 	}
 	if _, err := agent.Profile(moved, "nowhere"); err == nil {
-		t.Fatal("moved to a profile that isn't there")
+		t.Fatal("expected error when moving to a nonexistent profile")
 	}
 	if err := agent.Close(); err != nil {
 		t.Fatal(err)

@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// offerFixture is a region's price list with the shapes AWS publishes: a model priced by its name, with cache, priority, flex, global,
-// batch and media rows, a model priced under its id with per million units, and a same-named model from another vendor.
+// offerFixture is a synthetic AWS price list covering regional, global, cache, tier, batch, and media entries.
 const offerFixture = `{
   "formatVersion": "v1.0", "offerCode": "AmazonBedrock", "publicationDate": "2026-12-04T18:40:17Z",
   "products": {
@@ -50,67 +49,67 @@ const offerFixture = `{
   }}
 }`
 
-func TestThePriceListPricesAModelByItsListedNames(t *testing.T) {
+func TestPriceListMatching(t *testing.T) {
 	list, err := readOffer([]byte(offerFixture), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A foundation model is matched by its listed name, and the vendor decides between two models with one name
+	// Match foundation model by listed name and disambiguate duplicate names by vendor.
 	standard, tiers, ok := list.Match(provider.Facts{ID: "vendor.model-a-v2:0", Title: "Model A 2.0", Vendor: "Vendor"})
 	if !ok || standard.Input != "0.8" || standard.Output != "3.2" || standard.CacheRead != "0.2" || standard.CacheWrite != "1" {
-		t.Fatalf("the standard price is %+v, %v", standard, ok)
+		t.Fatalf("unexpected standard price: %+v, %v", standard, ok)
 	}
 	if priority := tiers["priority"]; priority.Input != "1.4" || priority.Output != "5.6" {
-		t.Errorf("the priority price is %+v", priority)
+		t.Errorf("unexpected priority price: %+v", priority)
 	}
 	if flex := tiers["flex"]; flex.Input != "0.4" || flex.Output != "1.6" {
-		t.Errorf("the flex price, stated only for a global profile, is %+v", flex)
+		t.Errorf("unexpected flex price: %+v", flex)
 	}
 	if standard.URL == "" || standard.Version != "aws-price-list-2026-12-04T18:40:17Z" {
-		t.Errorf("the price's source is %q %q", standard.URL, standard.Version)
+		t.Errorf("unexpected price source: %q %q", standard.URL, standard.Version)
 	}
-	// An inference profile is matched by the name of the model it wraps
+	// Match inference profile by wrapped model name.
 	if profiled, _, ok := list.Match(provider.Facts{ID: "us.vendor.model-a-v2:0", Title: "US Model A", Vendor: "Vendor",
 		Extra: map[string]any{ExtraModelName: "Model A 2.0"}}); !ok || profiled.Input != "0.8" {
-		t.Errorf("the profile's price is %+v, %v", profiled, ok)
+		t.Errorf("unexpected profile price: %+v, %v", profiled, ok)
 	}
 	if other, _, ok := list.Match(provider.Facts{ID: "maker.model-a", Title: "Model A 2.0", Vendor: "Maker"}); !ok || other.Input != "90" {
-		t.Errorf("the same-named model from another vendor is priced %+v, %v", other, ok)
+		t.Errorf("unexpected same-name alternate-vendor price: %+v, %v", other, ok)
 	}
-	// A model the price list states under its id, per million tokens
+	// Match model priced directly under its ID per million tokens.
 	if listed, _, ok := list.Match(provider.Facts{ID: "vendor.model-b"}); !ok || listed.Input != "0.15" || listed.Output != "0.6" {
-		t.Errorf("the model priced under its id is %+v, %v", listed, ok)
+		t.Errorf("unexpected ID-matched price: %+v, %v", listed, ok)
 	}
 	if _, _, ok := list.Match(provider.Facts{ID: "vendor.model-z", Title: "Model Z"}); ok {
-		t.Error("a model the list does not state has a price")
+		t.Error("unlisted model should not match a price")
 	}
 }
 
-func TestAPriceListWithoutProductsIsRefused(t *testing.T) {
+func TestEmptyPriceListRejected(t *testing.T) {
 	if _, err := readOffer([]byte(`{"products": {}, "terms": {"OnDemand": {}}}`), time.Now()); err == nil {
-		t.Error("an empty price list was read")
+		t.Error("expected error for empty price list")
 	}
 	if _, err := readOffer([]byte(`{"products": []}`), time.Now()); err == nil {
-		t.Error("a price list of an unknown shape was read")
+		t.Error("expected error for malformed price list")
 	}
 }
 
-func TestTheRouteKeepsTheAPIChosenFromTheFacts(t *testing.T) {
+func TestRouteAPISelection(t *testing.T) {
 	signed := provider.Route{Mode: provider.ModeAnthropicMessages, Auth: provider.AuthAWSSigV4,
 		BaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com"}
 	if got := route(signed, config.View{}); got.Mode != provider.ModeAnthropicMessages {
-		t.Errorf("a signed route to the Anthropic Messages API takes %s", got.Mode)
+		t.Errorf("expected Anthropic Messages for SigV4 route, got %s", got.Mode)
 	}
 	keyed := signed
 	keyed.Auth = provider.AuthAPIKey
 	if got := route(keyed, config.View{}); got.Mode != provider.ModeBedrockConverse {
-		t.Errorf("a route with a Bedrock API key takes %s", got.Mode)
+		t.Errorf("expected Converse for API key route, got %s", got.Mode)
 	}
 	responses := provider.Route{Mode: provider.ModeCodexResponses, BaseURL: "https://bedrock-runtime.us-west-2.amazonaws.com"}
 	if got := route(responses, config.View{}); got.Mode != provider.ModeCodexResponses || got.BaseURL != aws.MantleURL("us-west-2") {
-		t.Errorf("a Responses route goes to %s at %s", got.Mode, got.BaseURL)
+		t.Errorf("unexpected Responses route: %s at %s", got.Mode, got.BaseURL)
 	}
 	if got := route(provider.Route{Mode: provider.ModeChatCompletions}, config.View{}); got.Mode != provider.ModeBedrockConverse {
-		t.Errorf("a route for another API takes %s", got.Mode)
+		t.Errorf("expected fallback to Converse, got %s", got.Mode)
 	}
 }

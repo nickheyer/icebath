@@ -26,8 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of event that are messages, that mark a message with an emoji, that take back an event of its author's, and that tell of a
-// channel joined or left
+// Nostr event kinds for chat messages, reactions, deletions, and channel membership updates.
 const (
 	chatKind       = 9
 	reactionKind   = 7
@@ -35,31 +34,29 @@ const (
 	membershipKind = 44100
 )
 
-// Kinds of event that carry what people write: chat messages, and the posts of forums with their comments
+// messageKinds lists Nostr event kinds treated as messages (chat, forum posts, and comments).
 var messageKinds = []int{chatKind, 45001, 45003}
 
-// Kinds of event a channel is asked for: what people write, the marks they set and what they take back
+// heardKinds lists all Nostr event kinds subscribed to per channel.
 var heardKinds = append(slices.Clone(messageKinds), reactionKind, deletionKind)
 
-// How many messages are asked for at once, how long one run of the buzz program may take, and how many rounds of asking pass between two
-// looks for new chats
+// Batch size for message fetches, CLI execution timeout, and channel discovery cadence.
 const (
 	fetchLimit    = 50
 	programLimit  = 30 * time.Second
 	discoverEvery = 5
 )
 
-// seenKept is how many of a channel's message ids are remembered as heard, with each message's author and full text for the messages
-// that answer it. rootsKept is how many messages have their thread remembered for the answers that go into it.
+// seenKept caps per-channel deduplication history; rootsKept caps tracked thread roots.
 const (
 	seenKept  = 500
 	rootsKept = 512
 )
 
-// messageLimit is the most characters icebath puts in one Buzz message. The host splits a longer reply into several messages.
+// messageLimit is the maximum characters per Buzz message before splitting.
 const messageLimit = 4096
 
-// What the agent is told of writing in Buzz
+// hint instructs the model on Buzz formatting and mention behavior.
 const hint = "You are collaborating in a Buzz workspace (Block's Nostr-based human+agent platform). Markdown IS supported. Users address " +
 	"you by @-mentioning your name or npub in channels, and direct messages reach you without a mention. Keep responses conversational."
 
@@ -87,33 +84,33 @@ func Register(registry *gateway.Registry, host *terminal.Terminal) {
 	})
 }
 
-// What is known of one message: who wrote it and how it starts, for a later message that answers it
+// known stores cached author and snippet metadata for replied-to messages.
 type known struct {
 	Author  string `json:"author"`
 	Snippet string `json:"snippet"`
 }
 
-// A channel or a chat with one person the account hears in
+// channel tracks persisted cursor state and in-memory metadata for a Buzz channel or DM.
 type channel struct {
 	Direct bool `json:"direct"`
-	// When the newest message heard there was written, in seconds since 1970, and the ids of the last messages heard
+	// Timestamp of the latest seen message (Unix seconds) and recently seen event IDs.
 	Last int64    `json:"last_ts"`
 	Seen []string `json:"seen"`
-	// What is known of the last messages there, by id
+	// Cached message metadata by event ID.
 	meta  map[string]known
 	order []string
-	// The last marks people set there, by the id of the event that set each, so one taken back is told as taken off
+	// Recent reaction events by event ID so deletions can emit reaction removals.
 	reactions map[string]reacted
 	reacting  []string
 }
 
-// A mark someone set on a message, and who set it
+// reacted pairs a reaction event's author with the normalized gateway reaction.
 type reacted struct {
 	author   string
 	reaction gateway.Reaction
 }
 
-// Keeps a mark someone set, the oldest let go of past the most kept
+// keep caches a reaction event, evicting the oldest entry past seenKept.
 func (c *channel) keep(id, author string, reaction gateway.Reaction) {
 	if id == "" {
 		return
@@ -131,7 +128,7 @@ func (c *channel) keep(id, author string, reaction gateway.Reaction) {
 	}
 }
 
-// Whether the message was heard there before, kept as heard from now
+// saw records event ID and reports whether it was already seen.
 func (c *channel) saw(id string) bool {
 	if slices.Contains(c.Seen, id) {
 		return true
@@ -142,7 +139,7 @@ func (c *channel) saw(id string) bool {
 	return false
 }
 
-// Keeps who wrote the message and how it starts, for the messages that answer it
+// remember caches author and content snippet for event id, evicting old entries past seenKept.
 func (c *channel) remember(id, author, content string) {
 	if id == "" {
 		return
@@ -160,75 +157,75 @@ func (c *channel) remember(id, author, content string) {
 	}
 }
 
-// What the file of where the channels were left off holds: the account and the relay it is of, and each channel by its id
+// marks is the persisted cursor file format tracking per-channel sync state.
 type marks struct {
 	Identity string              `json:"identity"`
 	Relay    string              `json:"relay"`
 	Channels map[string]*channel `json:"channels"`
 }
 
-// What a user was last found to be called, and when
+// label caches a resolved user display name and lookup timestamp.
 type label struct {
 	name string
 	at   time.Time
 }
 
-// The people of a channel by their keys, as the relay last listed them, and when
+// roster caches a channel's member public keys and lookup timestamp.
 type roster struct {
 	keys []string
 	at   time.Time
 }
 
-// What the buzz program said: how it ended and what it wrote
+// ran holds the exit code, stdout, and stderr from executing the buzz CLI.
 type ran struct {
 	code     int
 	out, err string
 }
 
-// A profile's account in a Buzz community
+// account represents a connected Buzz account and its relay/CLI client state.
 type account struct {
 	link *gateway.Link
-	// The host of the profile's commands, whose environment the buzz program runs in
+	// Terminal host used to run the buzz CLI with the profile's child environment.
 	terminal *terminal.Terminal
-	// The relay, the buzz program, and the key and the owner's approval the account signs in with
+	// Relay URL, CLI binary path, private key, and owner approval auth tag.
 	relay, program, key, approval string
-	// Channels the profile names, how often the relay is asked, and how the account hears
+	// Configured channel filter, poll interval, and transport mode.
 	chosen    []string
 	every     time.Duration
 	transport string
-	// Hosts files may come from, by where each is reached, and the people who get a mark for a message rather than an answer
+	// Allowed attachment download origins and reaction-only user public keys.
 	hosts     map[string]bool
 	reactOnly map[string]bool
-	// Runs the buzz program
+	// CLI execution hook (overridden in tests).
 	run func(ctx context.Context, args []string, input *string) (ran, error)
 
 	mu sync.Mutex
-	// Who the account is: its public key, the same written as an npub, and what it is called
+	// Resolved hex public key, npub, and display name.
 	self, selfNpub, displayName string
-	// The channels heard in, in the order they were taken up, and those the relay refused to tell of
+	// Tracked channels in discovery order and channels closed as restricted by the relay.
 	watched    map[string]*channel
 	order      []string
 	restricted map[string]bool
-	// What each channel is called and says of itself, as the relay lists it, and what each person is called
+	// Channel titles, descriptions, and cached user display names.
 	titles map[string]string
 	about  map[string]string
 	people map[string]label
-	// The people of each channel, kept a while for the names a message calls
+	// Cached channel member lists for @mention resolution.
 	rosters map[string]roster
-	// What files people sent are checked against once fetched, by their address, oldest first
+	// Expected SHA-256 digests for inbound attachments, ordered oldest first.
 	digests     map[string]string
 	digestOrder []string
-	// The first message of the thread each message is in, by the message
+	// Thread root event IDs keyed by message ID.
 	roots     map[string]string
 	rootOrder []string
-	// When the account last looked for channels it joined, which the relay is asked of from then on
+	// Unix timestamp of last channel discovery for membership subscription filtering.
 	joined int64
-	// Ends the hearing, which closes done once it ended
+	// Cancels background receive loops and closes done when exited.
 	stop context.CancelFunc
 	done chan struct{}
 }
 
-// Where a host is reached, as the lists of hosts files may come from hold it
+// origin normalizes a URL or host into "hostname:port" for attachment host allowlist checks.
 func origin(address string) string {
 	address = strings.TrimSpace(address)
 	if address == "" {
@@ -244,14 +241,13 @@ func origin(address string) string {
 	return strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".") + ":" + strs.Filled(parsed.Port(), "443")
 }
 
-// How the buzz program is found and run
+// CLI location and execution hooks (replaced in tests).
 var (
 	locate = (*account).find
 	invoke = (*account).execute
 )
 
-// The buzz program: the one the settings name, otherwise the one on the PATH the profile's commands get, otherwise the one in the bin
-// folder of the user's home. Empty when there is none
+// find locates the buzz executable from config, PATH, or ~/bin/buzz.
 func (a *account) find(configured string) string {
 	if configured = strings.TrimSpace(configured); configured != "" {
 		if path := fsx.ExpandHome(configured); fsx.Executable(path) {
@@ -270,8 +266,7 @@ func (a *account) find(configured string) string {
 	return ""
 }
 
-// The key and the owner's approval of the credentials the buzz program keeps: those of the file named, otherwise those of the first file of
-// the program's own folder in the user's home that holds a key
+// credentials reads private key and auth tag from file or ~/.config/buzz/*credentials*.json.
 func credentials(file string) (key, approval string) {
 	var paths []string
 	if file = strings.TrimSpace(file); file != "" {
@@ -287,7 +282,7 @@ func credentials(file string) (key, approval string) {
 	return "", ""
 }
 
-// The key and the owner's approval one file of credentials holds, as the buzz program writes such files
+// record parses private key and auth tag fields from a buzz credentials JSON file.
 func record(path string) (key, approval string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -344,17 +339,17 @@ func connect(ctx context.Context, link *gateway.Link, host *terminal.Terminal) (
 			a.reactOnly[key] = true
 		}
 	}
-	// Without a key of its own the profile signs in with the credentials the buzz program keeps, and a file named gives what is not set
+	// Fall back to buzz credentials file when private key or auth tag is missing.
 	if file := cfg.GetString(buzzconfig.Credentials); a.key == "" || strings.TrimSpace(file) != "" && a.approval == "" {
 		key, approval := credentials(file)
 		a.key, a.approval = strs.Filled(a.key, key), strs.Filled(a.approval, approval)
 	}
 	if a.program == "" {
-		return nil, errors.New("The buzz program is not on this computer. Install it from https://github.com/block/buzz, or say where it is in " +
+		return nil, errors.New("The buzz CLI was not found on this computer. Install it from https://github.com/block/buzz, or set its path in " +
 			"/settings buzz.")
 	}
 	if a.key == "" {
-		return nil, errors.New("Buzz needs a private key to sign in. Set Private key in /settings buzz.")
+		return nil, errors.New("Buzz requires a private key. Set Private key in /settings buzz.")
 	}
 	if _, err := publicKey(a.key); err != nil {
 		return nil, err
@@ -367,7 +362,7 @@ func connect(ctx context.Context, link *gateway.Link, host *terminal.Terminal) (
 		written, _ := json.Marshal(tag)
 		a.approval = string(written)
 	}
-	// Files an earlier connection fetched or sent and did not get to let go of go now
+	// Clean up any leftover temp media directories from previous runs.
 	for _, folder := range []string{"incoming", "outgoing"} {
 		os.RemoveAll(filepath.Join(link.Folder(), folder))
 	}
@@ -377,21 +372,20 @@ func connect(ctx context.Context, link *gateway.Link, host *terminal.Terminal) (
 	return a, nil
 }
 
-// Signs the account in and starts hearing: who it is, the channels it hears in, where each was left off, and then the connection to the
-// relay or the asking
+// start resolves the account identity, loads channels and cursors, and starts WebSocket or polling reception.
 func (a *account) start(ctx context.Context) error {
 	who, err := a.listed(ctx, "users", "get")
 	if err != nil {
-		return fmt.Errorf("Buzz could not say who the account is at %s: %w.", a.relay, err)
+		return fmt.Errorf("Buzz failed to resolve account at %s: %w.", a.relay, err)
 	}
 	if len(who) == 0 || text(who[0]["pubkey"]) == "" {
-		return errors.New("Buzz has no account for this key. Check that the key is a community member.")
+		return errors.New("Buzz found no account for this key. Verify the key is registered as a community member.")
 	}
 	a.self = strings.ToLower(text(who[0]["pubkey"]))
 	a.selfNpub, a.displayName = npub(a.self), strings.TrimSpace(text(who[0]["display_name"]))
 	channels, err := a.listed(ctx, "channels", "list")
 	if err != nil {
-		return fmt.Errorf("Buzz could not list the account's channels: %w.", err)
+		return fmt.Errorf("Buzz failed to list channels: %w.", err)
 	}
 	var all []string
 	for _, one := range channels {
@@ -434,13 +428,12 @@ func (a *account) start(ctx context.Context) error {
 	if !socket {
 		return nil
 	}
-	// The connection to the relay has a while to sign in. Without one the account asks every so often, unless the profile wants the
-	// connection alone
+	// Wait for the initial WebSocket handshake; fall back to polling unless Persistent mode is selected.
 	select {
 	case err := <-ready:
 		if err != nil && a.transport == buzzconfig.TransportSocket {
 			stop()
-			return fmt.Errorf("Buzz could not keep a connection open to the relay: %w.", err)
+			return fmt.Errorf("Buzz failed to connect to the relay WebSocket: %w.", err)
 		}
 	case <-ctx.Done():
 		stop()
@@ -465,14 +458,12 @@ func (a *account) Close() error {
 	return nil
 }
 
-// Whether the profile lets the user talk to the agent in the chat, as the host of the chat apps says. false with no host to ask
+// lets reports whether person is permitted to interact in chat.
 func (a *account) lets(chat gateway.Chat, person gateway.Person) bool {
 	return a.link.Lets(chat, person)
 }
 
-// Environment of the buzz program: the profile's as its commands get it, the home folder the user's own so the program finds what it
-// keeps there, and the relay and what the account signs in with, each forced through, as no command of the profile gets a variable of
-// Buzz's own
+// environ builds the child process environment for buzz CLI invocations, injecting relay/key/auth variables and real HOME.
 func (a *account) environ() map[string]string {
 	extra := map[string]string{"_ICEBATH_FORCE_BUZZ_RELAY_URL": a.relay, "_ICEBATH_FORCE_BUZZ_PRIVATE_KEY": a.key}
 	if a.approval != "" {
@@ -488,8 +479,7 @@ func (a *account) environ() map[string]string {
 	return env
 }
 
-// Runs the buzz program with the arguments, what it reads handed to it when there is any. It runs in a group of its own that dies with
-// icebath, and its whole tree is ended once it runs out of time or the context ends
+// execute runs the buzz CLI in a supervised process group with timeout and cancellation handling.
 func (a *account) execute(ctx context.Context, args []string, input *string) (ran, error) {
 	command := exec.Command(a.program, args...)
 	command.Env = proc.Environ(a.environ())
@@ -498,12 +488,12 @@ func (a *account) execute(ctx context.Context, args []string, input *string) (ra
 	}
 	var out, problems bytes.Buffer
 	command.Stdout, command.Stderr = &out, &problems
-	// What a child of the program left running still writes is let go of a while after the program ended
+	// Allow brief grace period for child processes to flush output after exit.
 	command.WaitDelay = 2 * time.Second
 	terminal.NewSession(command)
 	proc.HideWindow(command)
 	if err := command.Start(); err != nil {
-		return ran{}, fmt.Errorf("the buzz program could not be run: %w", err)
+		return ran{}, fmt.Errorf("failed to start buzz CLI: %w", err)
 	}
 	child := terminal.Watch(command)
 	child.Own(a.terminal.Supervisor)
@@ -531,16 +521,16 @@ func (a *account) execute(ctx context.Context, args []string, input *string) (ra
 	}
 }
 
-// The buzz program ended with a failure
+// refusal represents a non-zero exit from the buzz CLI.
 type refusal struct {
 	said string
-	// The relay could not be reached, so the same thing may work later
+	// later indicates transient relay/timeout failures that may succeed on retry.
 	later bool
 }
 
 func (r *refusal) Error() string { return r.said }
 
-// Why the buzz program failed, as it says so itself, the path given named by the name of its file alone
+// failure extracts a structured error message from CLI stderr, redacting full paths with hide.
 func failure(result ran, hide string) error {
 	said := strings.TrimSpace(result.err)
 	var told struct {
@@ -551,7 +541,7 @@ func failure(result ran, hide string) error {
 		said = strs.Filled(told.Error, "error") + ": " + strings.TrimSpace(told.Message)
 	}
 	if said == "" {
-		said = fmt.Sprintf("the buzz program ended with code %d", result.code)
+		said = fmt.Sprintf("buzz exited with code %d", result.code)
 	}
 	if hide != "" {
 		said = strings.ReplaceAll(said, hide, filepath.Base(hide))
@@ -559,7 +549,7 @@ func failure(result ran, hide string) error {
 	return &refusal{said: strings.TrimRight(said, ". \n"), later: result.code == 2 || result.code == 124}
 }
 
-// Runs the buzz program and reads the list it prints
+// listed runs the buzz CLI and decodes its JSON array output.
 func (a *account) listed(ctx context.Context, args ...string) ([]map[string]any, error) {
 	result, err := a.run(ctx, args, nil)
 	if err != nil {
@@ -575,7 +565,7 @@ func (a *account) listed(ctx context.Context, args ...string) ([]map[string]any,
 	return out, nil
 }
 
-// A value the buzz program or the relay wrote, as text. Empty for none
+// text converts a JSON field value to a string.
 func text(value any) string {
 	switch held := value.(type) {
 	case nil:
@@ -588,7 +578,7 @@ func text(value any) string {
 	return fmt.Sprint(value)
 }
 
-// A value the buzz program or the relay wrote, as a whole number. Zero for one that is no number
+// number converts a JSON field value to int64.
 func number(value any) int64 {
 	switch held := value.(type) {
 	case json.Number:
@@ -606,12 +596,12 @@ func number(value any) int64 {
 	return 0
 }
 
-// File the account keeps where it left off in each channel in
+// cursors returns the path to the persisted channel cursor file.
 func (a *account) cursors() string {
 	return filepath.Join(a.link.Folder(), "cursors.json")
 }
 
-// Where each channel was left off when the account last heard there, none when the file is of another account or another relay
+// restore loads persisted channel cursors if they match the active account and relay.
 func (a *account) restore() map[string]*channel {
 	out := map[string]*channel{}
 	var kept marks
@@ -628,17 +618,17 @@ func (a *account) restore() map[string]*channel {
 	return out
 }
 
-// Keeps where each channel is left off, so what is written while icebath does not run is heard once it does
+// keep persists channel cursors to disk.
 func (a *account) keep() {
 	a.mu.Lock()
 	data, _ := json.MarshalIndent(marks{Identity: a.self, Relay: a.relay, Channels: a.watched}, "", "  ")
 	a.mu.Unlock()
 	if err := fsx.Write(a.cursors(), data, 0o600); err != nil {
-		a.link.Log().Debug().Err(err).Msg("Where Buzz was left off could not be kept")
+		a.link.Log().Debug().Err(err).Msg("Failed to save Buzz cursors")
 	}
 }
 
-// Hears in the channel from now on, from where it was left off
+// watch registers a channel for message tracking.
 func (a *account) watch(id string, state *channel) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -648,7 +638,7 @@ func (a *account) watch(id string, state *channel) {
 	a.watched[id] = state
 }
 
-// Hears in the channel no more
+// forget stops tracking a channel.
 func (a *account) forget(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -656,14 +646,13 @@ func (a *account) forget(id string) {
 	a.order = slices.DeleteFunc(a.order, func(other string) bool { return other == id })
 }
 
-// Takes up a channel from now: what was written there before counts as heard, and is known for the messages that answer it. A channel
-// that could not be read is heard in from now
+// seed initializes a channel cursor from recent messages without replaying history.
 func (a *account) seed(ctx context.Context, id string, direct bool) {
 	state := &channel{Direct: direct}
 	events, err := a.listed(ctx, "messages", "get", "--channel", id, "--limit", strconv.Itoa(fetchLimit))
 	if err != nil {
 		state.Last = time.Now().Unix()
-		a.link.Log().Debug().Str("channel", id).Err(err).Msg("A Buzz channel could not be read, so it is heard in from now")
+		a.link.Log().Debug().Str("channel", id).Err(err).Msg("Failed to fetch initial Buzz channel history; starting from now")
 	}
 	for _, event := range events {
 		if id := text(event["id"]); id != "" {
@@ -680,14 +669,14 @@ func (a *account) seed(ctx context.Context, id string, direct bool) {
 	}
 }
 
-// Whether the relay lists the channel the way it lists a chat with one person
+// looksDirect reports whether channel metadata matches a Buzz DM channel.
 func (a *account) looksDirect(id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return strings.TrimSpace(a.titles[id]) == "DM" && a.about[id] == ""
 }
 
-// Looks for chats with one person and channels the account was added to since it last looked
+// discover syncs DMs and newly joined channels from the relay.
 func (a *account) discover(ctx context.Context, restored map[string]*channel, first bool) {
 	take := func(id string) {
 		a.mu.Lock()
@@ -737,14 +726,14 @@ func (a *account) discover(ctx context.Context, restored map[string]*channel, fi
 				take(id)
 			}
 		case state == nil && !first && len(a.chosen) == 0:
-			// A channel the account joined since is heard in from now
+			// Track newly joined channels starting from their current messages.
 			a.seed(ctx, id, false)
-			a.link.Log().Info().Str("channel", id).Msg("Buzz hears in a channel the account joined")
+			a.link.Log().Info().Str("channel", id).Msg("Subscribed to newly joined Buzz channel")
 		}
 	}
 }
 
-// Asks the relay for new messages every so often, until the hearing ends
+// poll periodically fetches new messages and discovers channels when WebSocket reception is inactive.
 func (a *account) poll(ctx context.Context) {
 	ticker := time.NewTicker(a.every)
 	defer ticker.Stop()
@@ -779,7 +768,7 @@ func (a *account) poll(ctx context.Context) {
 				return
 			}
 			if err != nil {
-				a.link.Log().Debug().Str("channel", id).Err(err).Msg("A Buzz channel could not be asked for its messages")
+				a.link.Log().Debug().Str("channel", id).Err(err).Msg("Failed to poll Buzz channel")
 				continue
 			}
 			for _, event := range events {

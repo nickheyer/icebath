@@ -15,23 +15,21 @@ type checks struct {
 	shell *hooks.Registrant
 }
 
-// What makes the shell hooks of a profile unsafe: hooks that run with nobody allowing them, scripts others can change, and events posted
-// where others read them
+// Register registers security checks for shell hooks, hook folders, and outbound webhooks.
 func Register(registry *security.Registry, shell *hooks.Registrant) {
 	registry.Register(checks{shell: shell})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "hooks.accept", Title: "Hooks nobody allowed", Run: accept},
-		{Name: "hooks.scripts", Title: "Scripts of shell hooks", Run: c.scripts},
-		{Name: "hooks.posts", Title: "Where events are posted", Run: c.posts},
-		{Name: "hooks.folders", Title: "Hook folders others can change", Run: c.folders},
+		{Name: "hooks.accept", Title: "Auto-approved shell hooks", Run: accept},
+		{Name: "hooks.scripts", Title: "Shell hook script permissions", Run: c.scripts},
+		{Name: "hooks.posts", Title: "Unencrypted outbound webhooks", Run: c.posts},
+		{Name: "hooks.folders", Title: "Writable hook folders", Run: c.folders},
 	}
 }
 
-// Hooks folders, hook folders and the files they run that others can change: whoever may write there drops in a folder or changes a command
-// that runs as the user once it is allowed, or at once while Run without asking is on
+// folders reports hook folders and referenced scripts writable by other users.
 func (c checks) folders(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(shellconfig.Folders) {
 		return nil, nil
@@ -52,46 +50,46 @@ func (c checks) folders(_ context.Context, cfg *config.Config) ([]security.Findi
 		if err != nil || !reach.Write {
 			continue
 		}
-		out = append(out, security.Finding{Key: path, Severity: security.High, Title: "Others can change " + path + ", which hook folders run from",
-			About: reach.Subject() + " may change " + path + ". Whoever writes there can drop in a hook folder or change what one runs, and it " +
-				"runs as you on the agent's events once it is allowed, or at once while Run without asking is on.",
-			Fix: "Let only you change " + path + ".", Repairs: "Takes the right to change " + path + " away from everyone but you.",
+		out = append(out, security.Finding{Key: path, Severity: security.High,
+			Title: "Others can write to " + path + ", which runs hook folders",
+			About: reach.Subject() + " can modify " + path + ". Anyone with write access can add or edit hook scripts that run as your user " +
+				"once approved or when auto-accept is enabled.",
+			Fix:     "Restrict write access on " + path + " to your user only.",
+			Repairs: "Removes write permissions from everyone else on " + path + ".",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Unwritable(path); err != nil {
 					return "", err
 				}
-				return "Only you may change " + path + " now.", nil
+				return "Restricted write permissions on " + path + " to your user.", nil
 			}})
 	}
 	return out, nil
 }
 
-// Whether every shell hook the settings name runs without being allowed: whatever writes a hook into the settings, a tricked agent's file
-// tool or a settings file copied in among them, runs its command as the user on every event
+// accept warns when auto-accept allows shell hooks in config to execute without explicit approval.
 func accept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(shellconfig.AutoAccept) {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.High, Title: "Shell hooks run without anyone allowing them",
-		About: "Run without asking is on, so a hook that anything writes into the settings, the agent's own file tools among them, runs its " +
-			"command as you on every event it names.",
-		Fix: "Turn Run without asking off in /hooks, and allow each hook yourself."}
+	finding := security.Finding{Severity: security.High, Title: "Shell hooks run without explicit approval",
+		About: "Auto-accept is enabled, so any shell hook written into config (including by file tools) runs as your user automatically.",
+		Fix:   "Disable Run without asking in /hooks and approve each hook individually."}
 	_, setting, _ := cfg.Setting(shellconfig.AutoAccept)
 	if source, variable := cfg.Source(setting); source == config.FromEnvironment {
-		finding.Fix = "Take " + variable + " out of the environment icebath starts in, and allow each hook yourself in /hooks."
+		finding.Fix = "Unset " + variable + " in the environment and approve each hook individually in /hooks."
 		return []security.Finding{finding}, nil
 	}
-	finding.Repairs = "Turns Run without asking off, so hooks run once you allow each."
+	finding.Repairs = "Disables auto-accept so hooks require explicit approval."
 	finding.Repair = func(context.Context) (string, error) {
 		if err := cfg.Set(shellconfig.AutoAccept, false); err != nil {
 			return "", err
 		}
-		return "Each shell hook waits for you to allow it now.", nil
+		return "Auto-accept disabled; shell hooks now require explicit approval.", nil
 	}
 	return []security.Finding{finding}, nil
 }
 
-// Scripts of the shell hooks of the profile that others can change: the hook runs what such a script holds as the user on every event
+// scripts reports configured shell hook scripts writable by other users.
 func (c checks) scripts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	views, _, err := c.shell.Overview(cfg)
 	if err != nil {
@@ -109,21 +107,21 @@ func (c checks) scripts(_ context.Context, cfg *config.Config) ([]security.Findi
 		if err != nil || !reach.Write {
 			continue
 		}
-		out = append(out, security.Finding{Key: path, Severity: security.High, Title: "Others can change the script a shell hook runs",
-			About: reach.Subject() + " can change " + path + ", which a " + view.Event + " hook runs as you each time it fires.",
-			Fix:   "Let only you change " + path + ".", Repairs: "Takes the right to change " + path + " away from everyone but you.",
+		out = append(out, security.Finding{Key: path, Severity: security.High, Title: "Others can modify a shell hook script",
+			About:   reach.Subject() + " can modify " + path + ", which a " + view.Event + " hook executes as your user.",
+			Fix:     "Restrict write access on " + path + " to your user only.",
+			Repairs: "Removes write permissions from everyone else on " + path + ".",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Unwritable(path); err != nil {
 					return "", err
 				}
-				return "Only you may change " + path + " now.", nil
+				return "Restricted write permissions on " + path + " to your user.", nil
 			}})
 	}
 	return out, nil
 }
 
-// Addresses agent events are posted to over plain HTTP on another computer: what the events tell of the work, and the signature of each,
-// cross the network where others read them
+// posts reports outbound webhooks configured with unencrypted HTTP URLs.
 func (c checks) posts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, target := range c.shell.Targets(cfg) {
@@ -131,10 +129,9 @@ func (c checks) posts(_ context.Context, cfg *config.Config) ([]security.Finding
 			continue
 		}
 		out = append(out, security.Finding{Key: target.Key, Severity: security.Medium,
-			Title: "Agent events are posted unencrypted to " + security.Shown(target.Address),
-			About: "The webhook posts what the agent does, the commands it runs and the text it reads among it, over plain HTTP to another " +
-				"computer, where others on the network read it.",
-			Fix: "Post to an address that starts with https in the webhooks of /hooks."})
+			Title: "Agent events are sent unencrypted to " + security.Shown(target.Address),
+			About: "This webhook sends agent activity, including commands and inputs, over plain HTTP where network observers can intercept it.",
+			Fix:   "Use an https:// URL for this webhook in /hooks."})
 	}
 	return out, nil
 }

@@ -19,20 +19,19 @@
     <summary>A tiling agentic harness and netrunner toolkit</summary>
     <description><![CDATA[A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
 
-icebath runs coding and research agents in a terminal app of tiled windows, serves them to chat apps and other programs, and keeps
-their sessions, schedules and memory on this computer.
+icebath runs coding and research agents in tiled terminal windows, exposes them to chat apps and external clients, and stores
+their sessions, schedules, and memory locally.
 
 ## Installation
 
-- Downloads the icebath release archive for this Windows architecture (x64 or ARM64) from this version's GitHub release, and checks
-  the archive against its SHA-256 before unpacking it.
-- Puts `icebath` on the PATH through the shim Chocolatey makes.
-- Run `icebath` in a new terminal: its first start sets up a model.
+- Downloads the Windows release archive (x64 or ARM64) from GitHub and verifies its SHA-256 checksum before extracting.
+- Adds `icebath` to `PATH` via a Chocolatey shim.
+- Run `icebath` in a new terminal; the first run configures a model.
 
 ## Updating and removing
 
-Close every icebath terminal and stop its server before an upgrade or an uninstall: Windows keeps a running program from being replaced.
-What icebath keeps (settings, sessions, keys) stays when Chocolatey removes the program; `/uninstall` in icebath removes it too.
+Close all icebath terminals and stop the server before upgrading or uninstalling because Windows locks running executables.
+User data (settings, sessions, and keys) persists after Chocolatey uninstalls the package; run `/uninstall` inside icebath to remove it.
 ]]></description>
     <releaseNotes>https://github.com/nickheyer/icebath/releases/tag/@TAG@</releaseNotes>
   </metadata>

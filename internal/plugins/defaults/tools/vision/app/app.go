@@ -1,5 +1,4 @@
-// Package app shows vision_analyze and video_analyze calls in a window: the image or video beside the title, and below it the image
-// with the analysis.
+// Package app renders vision_analyze and video_analyze tool results in the UI.
 package app
 
 import (
@@ -22,7 +21,7 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// views shows the vision tools.
+// views registers UI renderers for vision tools.
 type views struct{}
 
 func (v views) Views() []toolsapp.View {
@@ -32,13 +31,13 @@ func (v views) Views() []toolsapp.View {
 	}
 }
 
-// looked has an image call's arguments: the image location and its zoom region.
+// looked decodes vision_analyze image URL and crop region arguments.
 type looked struct {
 	Source string `json:"image_url"`
 	Region []any  `json:"region"`
 }
 
-// The image looked at, an image given inline said as such, and the region zoomed into
+// imageLine formats the summary line for a vision_analyze call.
 func imageLine(call toolsapp.Call) string {
 	var args looked
 	if !call.Args(&args) {
@@ -62,7 +61,7 @@ func imageLine(call toolsapp.Call) string {
 	return line + " · from " + at[0] + ", " + at[1] + " to " + at[2] + ", " + at[3]
 }
 
-// image shows the image with the helper model's analysis, or with a note that the agent received the image directly.
+// image renders the analyzed image and either its analysis text or a native-load notice.
 func (v views) image(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var args looked
 	call.Args(&args)
@@ -80,7 +79,7 @@ func (v views) image(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 		Scale    string `json:"scale_note"`
 	}
 	if !call.Decode(&r) {
-		// A result that was too long for the session was saved to a file, and the guard leaves it to a view with a picture in its call
+		// Oversized results saved to disk still have a thumbnail in call.Display, so delegate only the result text.
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	if r.Scale != "" {
@@ -95,7 +94,7 @@ func (v views) image(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 		Open: picture != nil || len(lines) <= openRows}
 }
 
-// video shows the helper model's video analysis.
+// video renders the video analysis output.
 func video(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Analysis string `json:"analysis"`

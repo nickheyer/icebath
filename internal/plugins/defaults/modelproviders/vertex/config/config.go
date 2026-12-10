@@ -8,18 +8,18 @@ const (
 	BaseURL = "https://aiplatform.googleapis.com"
 )
 
-// Fields of an account, below its name
+// Account field keys.
 const CredentialsPath = "credentials_path"
 
-// Field of an account that names its service account key: the file its sign-in reads, which the account keeps by its whole path
+// KeyFile configures the service account JSON key file path for an account.
 var KeyFile = config.Setting{Key: CredentialsPath, Title: "Key", About: "Google service account JSON key file.",
 	Default: "", Path: &config.Path{Kind: config.PathFile, Exists: true}}
 
-// Field of an account that names the Google Cloud project its requests are made for, over the provider's
+// AccountProject overrides the provider Google Cloud project ID for a single account.
 var AccountProject = config.Setting{Key: Project, Title: "Project", About: "Google Cloud project ID for this account.",
-	Help: "Leave empty to use the provider project, then the key's project as a fallback.", Default: "", Empty: true, Custom: true}
+	Help: "Leave blank to fall back to the provider project or the project in the key file.", Default: "", Empty: true, Custom: true}
 
-// Settings of a provider, below its name. The project also of each account, which wins
+// Provider setting keys.
 const (
 	Project = "project_id"
 	Region  = "region"

@@ -23,18 +23,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// userAgent is the agent that every asset host accepts
+// Default User-Agent header sent on asset requests.
 const userAgent = "Mozilla/5.0 (X11; Linux x86_64) icebath-pm/1.0"
 
-// networkAttempts is how many times a request may fail with no progress before it gives up
+// Maximum consecutive failed requests without progress before aborting.
 const networkAttempts = 4
 
-// fetchers maps each environment's shared transport to the fetch transport cloned from it, so every environment reuses its connections
+// Caches customized HTTP transports keyed by the shared transport from httpx.Transport.
 var fetchers sync.Map
 
-// client returns the HTTP client for every fetch in the environment: its proxy and authorities, one HTTP/1.1 connection per range, no
-// transparent decompression, and the redirect checks in redirected. A nil environment gives a direct connection and the system
-// authorities
+// client returns an HTTP client configured for HTTP/1.1 downloads without transparent compression and with redirect validation.
 func client(env httpx.Env) *http.Client {
 	if env == nil {
 		env = func(string) string { return "" }
@@ -54,20 +52,17 @@ func client(env httpx.Env) *http.Client {
 	return &http.Client{Transport: transport.(*http.Transport), CheckRedirect: redirected}
 }
 
-// redirected allows a redirect to an https address, and a redirect from a plain http address on this machine to another one. Then
-// httpx.Redirect applies the credential rule, so a source's own headers, every credential and the Referer stay with the first address's
-// origin, and the chain stops after 10 redirects. The refusal shows the target without its user info, query and fragment, so it never
-// repeats a credential that the address carries
+// redirected enforces HTTPS (except loopback-to-loopback) and delegates credential/Referer stripping to httpx.Redirect.
 func redirected(req *http.Request, via []*http.Request) error {
 	next := req.URL.String()
 	if !strings.HasPrefix(next, "https://") && !(loopback(via[len(via)-1].URL.String()) && loopback(next)) {
 		shown := url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
-		return &DownloadError{Kind: Failed, Message: "The server tried to send icebath to " + shown.String() + ", which is not an https address."}
+		return &DownloadError{Kind: Failed, Message: "Server redirected to non-HTTPS URL: " + shown.String()}
 	}
 	return httpx.Redirect(req, via)
 }
 
-// Plain http on this machine, the one place http is allowed
+// loopback reports whether u is a plain HTTP loopback URL.
 func loopback(u string) bool {
 	for _, prefix := range []string{"http://127.0.0.1:", "http://localhost:", "http://[::1]:"} {
 		if strings.HasPrefix(u, prefix) {
@@ -77,7 +72,7 @@ func loopback(u string) bool {
 	return false
 }
 
-// HTTPError is an answer with a status outside 2xx
+// HTTPError represents a non-2xx HTTP status response.
 type HTTPError struct {
 	Code   int
 	Reason string
@@ -86,24 +81,24 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	return fmt.Sprintf("The server answered %d %s.", e.Code, e.Reason)
+	return fmt.Sprintf("server returned %d %s", e.Code, e.Reason)
 }
 
-// Body that ended before the bytes it declared
+// shortRead reports an HTTP body that ended before its expected byte count.
 type shortRead struct{ expected int64 }
 
 func (e *shortRead) Error() string {
-	return fmt.Sprintf("the download ended %s short", strs.Size(float64(e.expected)))
+	return fmt.Sprintf("download truncated (%s short)", strs.Size(float64(e.expected)))
 }
 
-// stalled reports a body that stopped sending bytes for longer than its timeout
+// stalled indicates a response body timed out with no data received.
 type stalled struct{}
 
-func (stalled) Error() string   { return "no data came for too long" }
+func (stalled) Error() string   { return "transfer stalled (no data received before timeout)" }
 func (stalled) Timeout() bool   { return true }
 func (stalled) Temporary() bool { return true }
 
-// watched wraps a body, and each read renews its stall timer
+// watched wraps a response body to reset a stall deadline on every read.
 type watched struct {
 	io.ReadCloser
 	timer   *time.Timer
@@ -128,8 +123,7 @@ func (b *watched) Close() error {
 	return err
 }
 
-// Opens an address in the environment with the package manager's headers, cancelled when no byte comes within the timeout. Anything but
-// 2xx fails
+// open performs an HTTP GET request with stall detection and returns an error for non-2xx responses.
 func open(ctx context.Context, env httpx.Env, rawURL string, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -169,7 +163,7 @@ func open(ctx context.Context, env httpx.Env, rawURL string, headers map[string]
 	return resp, nil
 }
 
-// Whether a failure is a network condition worth trying again
+// transient reports whether err is a retryable network or HTTP condition.
 func transient(err error) bool {
 	if he, ok := errors.AsType[*HTTPError](err); ok {
 		switch he.Code {
@@ -202,7 +196,7 @@ func transient(err error) bool {
 	return false
 }
 
-// A certificate or handshake failure, which trying again never heals
+// tlsFailure reports whether err is a non-retryable TLS certificate or handshake error.
 func tlsFailure(err error) bool {
 	var unknown x509.UnknownAuthorityError
 	var hostname x509.HostnameError
@@ -214,7 +208,7 @@ func tlsFailure(err error) bool {
 		errors.As(err, &record) || errors.As(err, &alert)
 }
 
-// Why a 403 or 429 came from a CDN's firewall rather than the server, empty otherwise
+// edgeBlock returns an explanatory message if a 403 or 429 response came from a CDN WAF.
 func edgeBlock(err error) string {
 	he, ok := errors.AsType[*HTTPError](err)
 	if !ok || (he.Code != 403 && he.Code != 429) || he.Header == nil {
@@ -233,10 +227,10 @@ func edgeBlock(err error) string {
 	if u, err := url.Parse(he.URL); err == nil && u.Hostname() != "" {
 		who = strings.ToLower(u.Hostname())
 	}
-	return fmt.Sprintf("The %s firewall in front of %s refused this network. Nothing is wrong with your install, so try again from another network.", cdn, who)
+	return fmt.Sprintf("Blocked by %s firewall in front of %s. This is a network restriction rather than an install issue; try another network.", cdn, who)
 }
 
-// backoff returns the wait before the next attempt, doubling with each attempt, or the server's Retry-After when that is longer
+// backoff computes exponential retry delay, respecting Retry-After headers when longer.
 func backoff(err error, attempt int) time.Duration {
 	delay := time.Duration(math.Pow(2, float64(attempt)) * float64(time.Second))
 	if he, ok := errors.AsType[*HTTPError](err); ok && he.Header != nil {
@@ -247,15 +241,15 @@ func backoff(err error, attempt int) time.Duration {
 	return delay
 }
 
-// How a retried request waits and learns of progress
+// retrying configures retry backoff and progress tracking.
 type retrying struct {
-	// Bytes kept so far: progress gives the request a fresh budget of tries
+	// Callback returning durable bytes saved; increases reset the retry counter.
 	progress func() int64
-	// A pinned mirror can take over, so a long server backoff is not waited out
+	// True when fallback mirrors exist, capping long backoff waits.
 	mirror bool
 }
 
-// Runs an idempotent request again on transient failures, waiting longer each time, kept bytes renewing its tries
+// retry executes operation with exponential backoff on transient failures.
 func retry[T any](ctx context.Context, operation func() (T, error), opts retrying) (T, error) {
 	failures, attempt := 0, 0
 	var saved int64

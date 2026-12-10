@@ -19,81 +19,68 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// View sets how a window shows the calls to one tool, for a tool where a custom line and result are easier to read than the raw arguments
-// and text
+// View customizes how a window renders calls to a specific tool.
 type View struct {
-	// Tool is the tool name for this view, or the shared view name that every tool in a kind sets in its View field, for example the MCP
-	// server tools
+	// Tool is the tool name or shared view identifier.
 	Tool string
-	// Line returns the text next to the tool title in place of its subject argument. Empty keeps the subject
+	// Line returns summary text shown next to the tool title, or empty to use the default subject.
 	Line func(call Call) string
-	// Result returns the rows that show the result instead of its text. nil keeps the text
+	// Result returns custom formatted output for the call, or nil to use default rendering.
 	Result func(call Call, width int, theme theme.Theme) *Shown
-	// Fails makes Result show failed calls too, for example command output with the exit status. For any other view, a failed call shows
-	// as the sentence from Failure
+	// Fails passes failed calls to Result instead of falling back to Failure.
 	Fails bool
-	// Latest shows the result only for the newest call to the tool in a reply, and only the line for the other calls. It suits a tool where
-	// every result has the full state, for example a task list
+	// Latest renders full results only for the latest call to this tool in a reply.
 	Latest bool
-	// Settings lists the setting keys that the view reads. A window passes their values in Call.Settings and updates them when they change
+	// Settings lists config keys passed to the view in Call.Settings.
 	Settings []string
-	// Tasks returns how many tasks in its list a call to a task list tool leaves done, and the total. It returns false when the call does
-	// not report tasks
+	// Tasks returns completed and total task counts for task-list tool calls.
 	Tasks func(call Call) (done, total int, ok bool)
 }
 
-// Call is a tool call in the form that a window gets
+// Call holds the inputs and outputs of a tool call for rendering.
 type Call struct {
 	Arguments string
-	// Result is the result text, empty while the call runs. A view gets the raw tool output, without the block that wraps outside content
-	// for the model, but with the notes that the agent added after the output. Decode skips those notes
+	// Result is the unwrapped tool output (empty while running), including trailing agent notes.
 	Result string
 	Failed bool
-	// Ended reports whether the reply that contains the call has ended
+	// Ended reports whether the containing reply has finished.
 	Ended bool
-	// Display is the text that the tool shows the user instead of the result text, for example the change from a write. It is empty when
-	// the result text is all the tool shows
+	// Display is user-facing output shown instead of Result when non-empty.
 	Display string
-	// Settings has the YAML values for the settings that the view reads, by key
+	// Settings maps subscribed config keys to their YAML-encoded values.
 	Settings map[string]string
 }
 
-// Shown is a result shown as rows under a head that folds them.
+// Shown represents a collapsible formatted tool result.
 type Shown struct {
 	Head string
-	// Head while the rows are folded, Head when empty
+	// Folded overrides Head when collapsed; defaults to Head if empty.
 	Folded string
 	Rows   []string
-	// The rows show until the user folds them
+	// Open starts the block expanded.
 	Open bool
-	// Keep is the number of rows that show under the head while it is folded, followed by a row that counts the rest and opens the fold,
-	// for output long by nature. Zero shows the head alone while folded
+	// Keep is the number of preview rows shown when collapsed (0 hides all rows).
 	Keep int
-	// Kept lists the files with the full text behind runs of rows, such as a command's whole output when the rows are only the part the
-	// model got. The window reads each file once the fold opens and shows every line in place of its run. It is empty when the rows are the
-	// whole result
+	// Kept maps spilled row ranges to full output files loaded when expanded.
 	Kept []KeptText
-	// Pictures lists the pictures among the rows. The window draws each picture before its At row with the kit picture element, in the
-	// image format that its terminal supports and the Images setting selects. It is empty when the rows are text only
+	// Pictures lists inline images positioned at specific row offsets.
 	Pictures []*Picture
 }
 
-// KeptText is a file that keeps the full text of the rows from From up to To, ordered by From and apart from the other runs.
+// KeptText maps a contiguous row range [From, To) to a file containing the full output.
 type KeptText struct {
 	Path     string
 	From, To int
 }
 
-// Picture is a picture in a result and the row that it precedes
+// Picture holds an inline image and the row index it precedes.
 type Picture struct {
-	// Data is a small PNG or JPEG copy of the picture, and Path is the full-size file, which only a window on the machine that made the
-	// picture can read
+	// Data holds thumbnail image bytes; Path points to the full-size local file.
 	Data []byte
 	Path string
-	// Encoded is the same picture as base64 text instead of Data, for a picture that arrives as text. The window decodes its bytes off the
-	// UI loop while it lays out the picture
+	// Encoded holds base64-encoded image data decoded asynchronously before rendering.
 	Encoded string
-	// At is the index of the result row that the picture precedes. An index past the last row puts the picture after every row
+	// At is the row index before which the image renders (past the end appends it).
 	At int
 }
 
@@ -101,46 +88,36 @@ type Registrant interface {
 	Views() []View
 }
 
-// Dock is a block that a window docks above its prompt for its session, for example the background processes that its commands left
-// running. The window reads it again every second and a half while the session works or a docked item counts by the second, and otherwise
-// only when the session reports a change
+// Dock defines a status panel docked above the window prompt and refreshed on session updates or live timers.
 type Dock struct {
-	// Load reads the dock content for the window conversation off the UI loop. profile is the profile for the window that shows the
-	// conversation, and each window can use another profile. sessions lists every session that the conversation went through, oldest first,
-	// with the session that the window shows last, so the leftovers from earlier sessions stay in the dock after a compression continued the
-	// conversation in a new session. A nil Load shows nothing
+	// Load fetches dock state asynchronously for the active profile and chronological session chain (nil hides the dock).
 	Load func(ctx context.Context, profile string, sessions []string) (Docked, error)
-	// Screen is the screen that a click on the dock's head opens, which lists everything the dock shows. It is empty when the head opens
-	// nothing.
+	// Screen is the screen ID opened when clicking the dock header.
 	Screen string
 }
 
-// Docked is the dock content for a session at one moment
+// Docked represents a snapshot of dock state ready for rendering.
 type Docked interface {
-	// Rows returns the dock's rows at the width: its head, which always shows, and every row it lists under the head, which the window
-	// scrolls beside a scrollbar when they run past the dock's share of rows. A folded dock is only its head. It returns nil when there is
-	// nothing to show. The window asks on the UI loop on every frame it draws, so Rows lays out what Load read without reading anything.
+	// Rows renders the dock header and items for the given width without performing I/O.
 	Rows(width int, now time.Time, t theme.Theme, folded bool) (head, items []string)
-	// Live reports whether something in the dock counts by the second, for example a process that is still running
+	// Live reports whether the dock contains active per-second timers.
 	Live(now time.Time) bool
 }
 
-// Docker is a registrant that docks rows in the windows and reads them through the connection. A registrant that docks rows implements
-// this interface too
+// Docker is implemented by registrants that provide window docks.
 type Docker interface {
 	Docks(conn *connect.Client) []Dock
 }
 
 type Registry struct {
 	registrants []Registrant
-	// byTool has the guarded registrant views by tool, made has the registration count when byTool was built, and mu guards both
+	// byTool caches wrapped views by tool name; mu guards byTool and made.
 	mu     sync.Mutex
 	byTool map[string]View
 	made   uint64
 }
 
-// registered counts the registrations into every registry so far, including nested registries. A registry builds its views by tool again
-// after this count changes
+// registered tracks total registrations across registries to invalidate cached view maps.
 var registered atomic.Uint64
 
 func (r *Registry) Register(registrant Registrant) {
@@ -156,7 +133,7 @@ func (r *Registry) Views() []View {
 	return views
 }
 
-// Docks returns the docks from every Docker registrant, which read through the connection
+// Docks collects all docks from registered Docker providers using conn.
 func (r *Registry) Docks(conn *connect.Client) []Dock {
 	var docks []Dock
 	for _, registrant := range r.registrants {
@@ -167,8 +144,7 @@ func (r *Registry) Docks(conn *connect.Client) []Dock {
 	return docks
 }
 
-// The place constants set where a window shows things around its transcript: over its four corners, in rows above or below it, and in
-// room that the window makes beside its bottom right
+// Placement constants specifying where ambient widgets render around the transcript.
 const (
 	TopLeft     = "top-left"
 	TopRight    = "top-right"
@@ -179,22 +155,17 @@ const (
 	Beside      = "beside"
 )
 
-// gutterLeaves is the minimum transcript width in columns beside a gutter, and bandLeaves and bandLeavesRows are the minimum transcript
-// columns and rows that remain with a band below the transcript
+// Minimum transcript dimensions preserved when placing a gutter or bottom band.
 const (
 	gutterLeaves   = 72
 	bandLeaves     = 24
 	bandLeavesRows = 4
 )
 
-// FlankPad is the number of blank columns at the left side of the boxes beside a transcript, the same blank that separates the
-// transcript's text and its scrollbar.
+// FlankPad is the left column padding for widgets placed beside the transcript.
 const FlankPad = space.Rail - 1
 
-// Room returns the room that a stack of boxes cols wide and height high takes beside a transcript with the width and rows: a gutter's
-// columns at the transcript's right while the transcript keeps gutterLeaves columns, with FlankPad blank columns at the stack's left and the
-// gutter's own scrollbar rail at its right, so a stack taller than the rows scrolls beside its scrollbar. Otherwise it returns a band's rows
-// under the transcript while the transcript keeps bandLeaves columns and bandLeavesRows rows, and zero when the stack fits neither way.
+// Room computes gutter columns or bottom band rows reserved for a cols x height widget stack, returning (0, 0) if neither fits.
 func Room(width, rows, cols, height int) (gutter, band int) {
 	side := FlankPad + cols + space.Rail
 	switch {
@@ -207,55 +178,48 @@ func Room(width, rows, cols, height int) (gutter, band int) {
 	return 0, 0
 }
 
-// Seated is an Ambient that learns the screen cell where its boxes beside the transcript start, at their top left, each time the visible
-// window is drawn, and learns when the boxes are not drawn. An ambient uses this to place an image that the terminal draws over the boxes
-// by position
+// Seated is an optional Ambient interface receiving the top-left screen coordinates and visibility of side boxes.
 type Seated interface {
 	Seated(x, y int, shown bool)
 }
 
-// cornerAt is a transcript corner for boxes, with its place.
+// cornerAt pairs a placement constant with its render corner.
 type cornerAt struct {
 	place  string
 	corner render.Corner
 }
 
-// corners lists every transcript corner for boxes.
+// corners enumerates the four transcript corners.
 var corners = []cornerAt{{TopLeft, render.TopLeft}, {TopRight, render.TopRight}, {BottomLeft, render.BottomLeft}, {BottomRight, render.BottomRight}}
 
-// Pointed is an Ambient with boxes that take the pointer, such as a box with lines that scroll beside its own scrollbar. Each method gets
-// a cell counted from the first cell in the ambient's last drawn rows for the place. A drag that leaves those rows gets cells outside them.
+// Pointed is an optional Ambient interface for handling mouse events within relative box coordinates.
 type Pointed interface {
-	// Pointer delivers a mouse message at the cell and reports whether what the ambient shows changed
+	// Pointer handles a mouse event and reports whether the rendered content changed.
 	Pointer(place string, x, y int, msg tea.MouseMsg) bool
-	// Grabs reports whether a press at the cell grabs a control, such as a scrollbar thumb, so the drag goes to the ambient
+	// Grabs reports whether a mouse press at (x, y) initiates a drag capture.
 	Grabs(place string, x, y int) bool
-	// Hover puts the pointer on the cell, or off every box for -1, -1, and reports whether what the ambient shows changed
+	// Hover updates pointer hover state ((-1, -1) clears hover) and reports whether rendering changed.
 	Hover(place string, x, y int) bool
 }
 
-// Ambient is something that a window shows around its transcript besides the session docks, for example extension ambient widgets. Only
-// the visible window, which is the window that the user focused last, shows ambients
+// Ambient defines an overlay or docked widget rendered around the active window's transcript.
 type Ambient interface {
-	// Rows returns the rows for the place at the width: a stack of boxes for a corner over a transcript with rows rows, and full-width rows
-	// for a dock
+	// Rows renders widget rows for the specified placement and dimensions.
 	Rows(place string, width, rows int, t theme.Theme) []string
-	// Version returns a count that changes each time the ambient content changes, so the window draws the ambient rows again only then
+	// Version returns a monotonic counter incremented whenever widget output changes.
 	Version() uint64
-	// Animate advances the parts that move on their own by dt seconds, for example the spinner for a part while its first lines are on the
-	// way, and reports whether the ambient content changed. The visible window steps it with its frames
+	// Animate advances time-based animations by dt seconds and reports whether rendering changed.
 	Animate(dt float64) bool
-	// Awake reports whether the window must keep drawing frames for the ambient, for example while such a spinner turns
+	// Awake reports whether the widget requires continued animation frames.
 	Awake() bool
 }
 
-// Ambienter is a registrant that shows things around the windows and reads them through the connection. A registrant that shows things
-// implements this interface too
+// Ambienter is implemented by registrants that provide ambient widgets.
 type Ambienter interface {
 	Ambient(conn *connect.Client) Ambient
 }
 
-// Ambients returns the Ambient from every Ambienter registrant, including the ambients from each registry registered into this registry
+// Ambients collects Ambient widgets from all registered providers and nested registries.
 func (r *Registry) Ambients(conn *connect.Client) []Ambient {
 	var out []Ambient
 	for _, registrant := range r.registrants {
@@ -269,44 +233,37 @@ func (r *Registry) Ambients(conn *connect.Client) []Ambient {
 	return out
 }
 
-// Surround is the set of ambients that a window shows around its transcript. It keeps their rows and draws them again only after an
-// ambient changed, or for a size or look that it has not drawn
+// Surround manages caching, layout, and pointer routing for a window's ambient widgets.
 type Surround struct {
 	ambients []Ambient
-	// seen has each ambient's version for the kept rows, and kept has the rows by place with their size and look. A place keeps only the
-	// rows for its last size, so each ambient's notes from its last drawing, such as the box spots for the pointer, always match the screen
+	// seen tracks ambient versions; kept caches rendered rows keyed by placement and size.
 	seen []uint64
 	kept map[string]surroundRows
-	// seats has each ambient's last spot in the stack of boxes beside the transcript: its first row, its blank columns at the left side in a
-	// stack as wide as its widest box, and its rows
+	// seats stores (rowOffset, leftPad, rowCount) for each ambient in the side stack.
 	seats [][3]int
-	// areas has each ambient's last laid rows around the transcript by region: the corners over the transcript's rows, and each dock's band.
-	// held is the area with the ambient that has a drag, and it is nil between drags. lit is the area under the pointer at its last move.
+	// areas tracks rendered widget bounds by region; held and lit track active drag and hover targets.
 	areas     map[string][]area
 	held, lit *area
 }
 
-// surroundRows is a place's rows as drawn at a size and in a look, every ambient's rows one after the other, with the number of rows each
-// ambient gave.
+// surroundRows caches combined widget rows and per-ambient line counts for a placement.
 type surroundRows struct {
 	at     surroundAt
 	rows   []string
 	counts []int
 }
 
-// area is where one ambient's rows for a place were laid in a region around the transcript: the ambient, the place, and the rectangle in
-// the region's cells.
+// area records the bounding rectangle of one ambient widget inside a layout region.
 type area struct {
 	ambient    int
 	place      string
 	x, y, w, h int
 }
 
-// RegionCorners is the region over the transcript's rows, where the corner boxes are laid. Each dock's band is a region too, by the dock's
-// place.
+// RegionCorners is the layout region covering corner overlays over the transcript.
 const RegionCorners = "corners"
 
-// surroundAt keys a surround's drawn rows: their place, size and look, and the margin's columns for a corner stack with its margin.
+// surroundAt keys cached widget rows by placement, dimensions, theme, and margin inset.
 type surroundAt struct {
 	place       string
 	width, rows int
@@ -318,10 +275,10 @@ func NewSurround(ambients []Ambient) *Surround {
 	return &Surround{ambients: ambients}
 }
 
-// Empty reports whether no ambient shows around the windows
+// Empty reports whether Surround has no ambient widgets.
 func (s *Surround) Empty() bool { return s == nil || len(s.ambients) == 0 }
 
-// Animate advances every ambient by dt seconds and reports whether any ambient content changed
+// Animate steps all ambient widgets by dt seconds and reports whether any changed.
 func (s *Surround) Animate(dt float64) bool {
 	if s.Empty() {
 		return false
@@ -335,13 +292,12 @@ func (s *Surround) Animate(dt float64) bool {
 	return moved
 }
 
-// Awake reports whether any ambient needs more frames
+// Awake reports whether any ambient widget requires animation frames.
 func (s *Surround) Awake() bool {
 	return !s.Empty() && slices.ContainsFunc(s.ambients, Ambient.Awake)
 }
 
-// rows returns the place's rows at the width with the rows given under it, every ambient's rows one after the other, and each ambient's row
-// count.
+// rows returns cached or freshly rendered rows for place at the given dimensions and theme.
 func (s *Surround) rows(place string, width, rows int, t theme.Theme) surroundRows {
 	if s.stale() {
 		clear(s.kept)
@@ -363,8 +319,7 @@ func (s *Surround) rows(place string, width, rows int, t theme.Theme) surroundRo
 	return out
 }
 
-// place notes where a place's rows were laid in a region: from the region's cell x, y, w columns wide, each ambient's rows under the one
-// before.
+// place records bounding rectangles for each ambient's rows within region.
 func (s *Surround) place(region, place string, drawn surroundRows, x, y, w int) {
 	if s.areas == nil {
 		s.areas = map[string][]area{}
@@ -377,7 +332,7 @@ func (s *Surround) place(region, place string, drawn surroundRows, x, y, w int) 
 	}
 }
 
-// areaAt returns the area laid on the region's cell x, y, nil when none is there.
+// areaAt returns the widget area covering (x, y) in region, or nil.
 func (s *Surround) areaAt(region string, x, y int) *area {
 	for i := range s.areas[region] {
 		a := &s.areas[region][i]
@@ -388,7 +343,7 @@ func (s *Surround) areaAt(region string, x, y int) *area {
 	return nil
 }
 
-// pointed returns the area's ambient when it takes the pointer.
+// pointed returns the Pointed widget for a if it implements Pointed.
 func (s *Surround) pointed(a *area) (Pointed, bool) {
 	if a == nil || a.ambient >= len(s.ambients) {
 		return nil, false
@@ -397,7 +352,7 @@ func (s *Surround) pointed(a *area) (Pointed, bool) {
 	return p, ok
 }
 
-// On reports whether the region's cell x, y lies on an ambient's rows that take the pointer, as last laid.
+// On reports whether (x, y) in region hits an interactive ambient widget.
 func (s *Surround) On(region string, x, y int) bool {
 	if s.Empty() {
 		return false
@@ -406,9 +361,7 @@ func (s *Surround) On(region string, x, y int) bool {
 	return ok
 }
 
-// Pointer delivers a mouse message at the region's cell x, y to the ambient with rows there. A move or a release goes to the ambient that
-// has a drag, wherever the pointer is. It reports whether the ambients changed. A press that the ambient grabs keeps the drag with that
-// ambient until the button comes up.
+// Pointer routes a mouse event at (x, y) in region (or to an active drag target) and reports whether rendering changed.
 func (s *Surround) Pointer(region string, x, y int, msg tea.MouseMsg) bool {
 	if s.Empty() {
 		return false
@@ -437,7 +390,7 @@ func (s *Surround) Pointer(region string, x, y int, msg tea.MouseMsg) bool {
 	return p.Pointer(a.place, x-a.x, y-a.y, msg)
 }
 
-// Grabs reports whether a press at the region's cell x, y grabs a control in an ambient's rows, so the drag goes to that ambient.
+// Grabs reports whether a mouse press at (x, y) in region initiates a drag capture.
 func (s *Surround) Grabs(region string, x, y int) bool {
 	if s.Empty() {
 		return false
@@ -447,8 +400,7 @@ func (s *Surround) Grabs(region string, x, y int) bool {
 	return ok && p.Grabs(a.place, x-a.x, y-a.y)
 }
 
-// Hover puts the pointer on the region's cell x, y, or off every ambient's rows when the region is "", and reports whether the ambients
-// changed. The ambient that the pointer left gets the cell -1, -1.
+// Hover updates pointer hover state for (x, y) in region (clearing hover when region is empty) and reports changes.
 func (s *Surround) Hover(region string, x, y int) bool {
 	if s.Empty() {
 		return false
@@ -472,7 +424,7 @@ func (s *Surround) Hover(region string, x, y int) bool {
 	return changed
 }
 
-// stale reports whether an ambient changed since its rows were drawn, and records the current versions
+// stale checks whether any ambient version changed and updates seen.
 func (s *Surround) stale() bool {
 	changed := len(s.seen) != len(s.ambients)
 	if changed {
@@ -486,8 +438,7 @@ func (s *Surround) stale() bool {
 	return changed
 }
 
-// Band returns a dock's rows at the width, every ambient's rows one after the other, and notes them as laid from the first cell in the
-// dock's region, which is the place itself.
+// Band renders dock rows for place at width and records their hit regions.
 func (s *Surround) Band(place string, width int, t theme.Theme) []string {
 	if s.Empty() {
 		return nil
@@ -500,9 +451,7 @@ func (s *Surround) Band(place string, width int, t theme.Theme) []string {
 	return drawn.rows
 }
 
-// Beside returns every ambient's boxes beside a transcript with the width and rows, each ambient's boxes space.Gap blank rows apart from
-// the next ambient's boxes and every row as wide as the widest, and the room they take by Room's measure. When they fit neither way it
-// returns a nil stack and zero room, and tells every Seated ambient at once that its boxes are not drawn.
+// Beside renders side-placed boxes and returns the right-aligned stack and reserved gutter/band size, or (nil, 0, 0) if they do not fit.
 func (s *Surround) Beside(width, rows int, t theme.Theme) (stack []string, gutter, band int) {
 	if s.Empty() {
 		return nil, 0, 0
@@ -536,9 +485,7 @@ func (s *Surround) Beside(width, rows int, t theme.Theme) (stack []string, gutte
 	return stack, gutter, band
 }
 
-// Seat gives every Seated ambient its boxes' screen spot beside the transcript. The stack starts at the cell x, y, and only the screen
-// rows from top up to bottom show it, because a stack that scrolls beside its scrollbar shows only some rows. An ambient with boxes wholly
-// outside those rows learns that its boxes are not drawn, and so does every ambient when no row shows.
+// Seat notifies Seated ambients of their visible screen coordinates beside the transcript.
 func (s *Surround) Seat(x, y, top, bottom int) {
 	if s.Empty() {
 		return
@@ -556,11 +503,7 @@ func (s *Surround) Seat(x, y, top, bottom int) {
 	}
 }
 
-// Corners returns the transcript rows with every corner's boxes laid over them, and leaves the given rows unchanged. Each corner stack
-// takes a margin of blank cells on the sides that face the transcript: inset columns beside it and space.InsetY rows above or under it.
-// The margin hides the transcript text there, so no text meets a box edge. A stack that does not fit the rows and the width with its
-// margin is left out whole. Corners notes each ambient's box spots in the RegionCorners region, which has the same cells as the transcript's
-// rows.
+// Corners overlays corner-placed widget stacks onto body with margin padding, recording their hit regions.
 func (s *Surround) Corners(body []string, width, inset int, t theme.Theme) []string {
 	if s.Empty() {
 		return body
@@ -574,7 +517,7 @@ func (s *Surround) Corners(body []string, width, inset int, t theme.Theme) []str
 			continue
 		}
 		body = render.Lay(body, stack, c.corner, width)
-		// The boxes start past the margin on the sides that face the transcript
+		// Offset hit boxes past the inner margin facing the transcript.
 		cols := ansi.StringWidth(stack[0])
 		x, y := 0, 0
 		if c.corner == render.TopRight || c.corner == render.BottomRight {
@@ -588,8 +531,7 @@ func (s *Surround) Corners(body []string, width, inset int, t theme.Theme) []str
 	return body
 }
 
-// margined returns a corner stack with its margin, cached with the stack's rows until they change. It returns nil when the stack and its
-// margin do not fit in rows rows and width columns.
+// margined returns a corner stack padded with its inner margin, or nil if it does not fit.
 func (s *Surround) margined(c cornerAt, width, rows, inset int, t theme.Theme) []string {
 	stack := s.rows(c.place, width, rows, t).rows
 	if len(stack) == 0 {
@@ -630,7 +572,7 @@ func (s *Surround) margined(c cornerAt, width, rows, inset int, t theme.Theme) [
 	return out
 }
 
-// Settings returns the keys for every setting that the views read, without repeats
+// Settings returns the deduplicated list of config keys read by registered views.
 func (r *Registry) Settings() []string {
 	var keys []string
 	for _, view := range r.Views() {
@@ -643,19 +585,13 @@ func (r *Registry) Settings() []string {
 	return keys
 }
 
-// View returns the view for the tool, or false when the tool shows as its text. Its Result reads the result without the outside content
-// block. It never gets a failure that the view does not show, because Failure shows that failure. It also never gets a result that went
-// to a file because it was too long, because Saved shows that result, unless the tool set its own Display text instead of the result, for
-// example a picture or the content from an MCP server. When Result shows nothing, Displayed lays out the Display text. The views are built
-// once and kept by tool, and built again only after another registrant arrives. The view output for a call is cached by the call content,
-// so a window that draws a call again, for example on a resize or during an active reply, draws it from memory. The window draws the
-// pictures in a view the way the kit lays them out
+// View returns the cached, guarded View for tool, or false if the tool uses default rendering.
 func (r *Registry) View(tool string) (View, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if now := registered.Load(); r.byTool == nil || r.made != now {
 		r.byTool, r.made = map[string]View{}, now
-		// The first view for a tool in registration order wins
+		// First registered view wins for each tool.
 		for _, view := range r.Views() {
 			if _, taken := r.byTool[view.Tool]; !taken {
 				r.byTool[view.Tool] = view.guarded()
@@ -666,8 +602,7 @@ func (r *Registry) View(tool string) (View, bool) {
 	return view, ok
 }
 
-// guarded wraps the view so that Line and Result get the result without the outside content block, and Result gets only the results that
-// it shows. A view with only a Line keeps showing the text. guarded caches the Line and Result output for each call
+// guarded wraps Line and Result with result unwrapping, spill/failure handling, and call-keyed caching.
 func (v View) guarded() View {
 	tool := v.Tool
 	if line := v.Line; line != nil {
@@ -698,16 +633,14 @@ func (v View) guarded() View {
 	return v
 }
 
-// showing returns the rows that the view Result shows for a call, with the result taken out of the outside content block. It shows the
-// saved file for a result that was too long for the session, then a note when the result repeats the previous result, then the failure
-// for a failed call that the view does not show, then the view output, and finally the Display text from the tool
+// showing resolves the final Shown output for a call, handling spilled files, repeat markers, failures, custom Result, and Display fallback.
 func showing(result func(call Call, width int, look theme.Theme) *Shown, fails bool, call Call, width int, look theme.Theme) *Shown {
 	call.Result = tools.Unwrapped(call.Result)
 	if saved := Saved(call, look); saved != nil {
 		return saved
 	}
 	if tools.Repeat(call.Result) {
-		return &Shown{Head: render.Dim("The same as its result before", look)}
+		return &Shown{Head: render.Dim("Same as previous result", look)}
 	}
 	if call.Failed && !fails {
 		return Failure(call, look)
@@ -718,16 +651,14 @@ func showing(result func(call Call, width int, look theme.Theme) *Shown, fails b
 	return Displayed(call, look)
 }
 
-// kindLine, kindResult and kindArguments are the kinds of cached output for a call
+// Cache entry kinds for tool call rendering.
 const (
 	kindLine = iota
 	kindResult
 	kindArguments
 )
 
-// basis is the cache key for output made from a call: its kind, the tool, the width and look for the output, whether the call failed and
-// its reply ended, a sum of the call texts with their lengths, and a sum of the settings that the call got. Two calls with different texts
-// never share cached output
+// basis is the cache key for rendered call output.
 type basis struct {
 	kind          int
 	tool          string
@@ -738,12 +669,10 @@ type basis struct {
 	sizes         [3]int
 }
 
-// seed is the hash seed for the cache key sums
+// seed is the hash seed for basis text and settings digests.
 var seed = maphash.MakeSeed()
 
-// keyOf returns the cache key for the call output from the tool view. summed hashes the call texts only once for back-to-back requests
-// with the same texts, because the window asks for the line and then the result. keyOf hashes each setting separately and adds the
-// hashes, so their order does not matter, and a view that reads a setting it did not list still sees that setting change
+// keyOf constructs a basis cache key for a call, hashing arguments, result, display, and settings.
 func keyOf(kind int, tool string, call Call, width int, look theme.ID) basis {
 	key := basis{kind: kind, tool: tool, width: width, look: look, failed: call.Failed, ended: call.Ended,
 		sizes: [3]int{len(call.Arguments), len(call.Result), len(call.Display)}}
@@ -759,8 +688,7 @@ func keyOf(kind int, tool string, call Call, width int, look theme.ID) basis {
 	return key
 }
 
-// last has the call texts that summed hashed last, and their sum. Comparing texts with the stored texts costs nothing when both are the
-// identical strings
+// last caches the most recent call text hash to avoid re-hashing back-to-back Line/Result lookups.
 var last struct {
 	sync.Mutex
 	ok                         bool
@@ -768,7 +696,7 @@ var last struct {
 	sum                        uint64
 }
 
-// summed returns the hash for the call texts
+// summed returns a combined hash of call.Arguments, call.Result, and call.Display.
 func summed(call Call) uint64 {
 	last.Lock()
 	defer last.Unlock()
@@ -786,26 +714,23 @@ func summed(call Call) uint64 {
 	return last.sum
 }
 
-// memoryKept is the maximum number of entries for one kind in each memory generation
+// memoryKept is the per-generation capacity of the two-generation view cache.
 const memoryKept = 256
 
-// memory caches output made from calls by basis in two generations. The newer generation fills and then becomes the older generation,
-// which drops the previous older generation, and an entry read again from the older generation moves to the newer generation. It keeps at
-// most twice memoryKept entries, however long the app runs
+// memory is a bounded two-generation cache for rendered call output.
 type memory[T any] struct {
 	mu           sync.Mutex
 	newer, older map[basis]T
 }
 
-// lined, results and arguments cache the view lines, the view results and the arguments laid out under the calls
+// View caches for call lines, results, and formatted arguments.
 var (
 	lined     memory[string]
 	results   memory[*Shown]
 	arguments memory[[]string]
 )
 
-// get returns the cached output for the key, or false when the cache has no entry for the key. An entry found in the older generation
-// moves to the newer generation
+// get looks up key in newer then older, promoting hits from older.
 func (m *memory[T]) get(key basis) (T, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -820,14 +745,14 @@ func (m *memory[T]) get(key basis) (T, bool) {
 	return none, false
 }
 
-// put caches the output made from the key
+// put stores made in the cache under key.
 func (m *memory[T]) put(key basis, made T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.keep(key, made)
 }
 
-// keep stores the output in the newer generation, which becomes the older generation once it is full
+// keep inserts key into newer, rotating generations when full.
 func (m *memory[T]) keep(key basis, made T) {
 	if len(m.newer) >= memoryKept {
 		m.older, m.newer = m.newer, nil
@@ -838,7 +763,7 @@ func (m *memory[T]) keep(key basis, made T) {
 	m.newer[key] = made
 }
 
-// Views is the registry for the views that plugins register and the windows read
+// Views is the global registry of tool call views.
 type Views struct {
 	Registry
 }

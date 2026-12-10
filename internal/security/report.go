@@ -16,34 +16,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What one audit of a profile found, as every icebath reads it from the profile's folder
+// Report contains the results of a profile security audit.
 type Report struct {
 	Profile string    `json:"profile"`
 	At      time.Time `json:"at"`
-	// Every check, in the order they were registered, those left out with why
+	// Checks lists every check in registration order, including skipped and failed checks.
 	Checks []Ran `json:"checks"`
-	// What the checks found, the standing ones most serious first, then the dismissed ones
+	// Findings lists open findings sorted by severity, followed by dismissed findings.
 	Findings []Found `json:"findings"`
 }
 
-// One check as an audit ran it
+// Ran records the execution outcome of a single security check.
 type Ran struct {
 	Name   string `json:"name"`
 	Title  string `json:"title"`
 	Global bool   `json:"global,omitempty"`
 	Online bool   `json:"online,omitempty"`
-	// What it said it looked at, such as how many packages it asked about
+	// Looked summarizes what the check inspected.
 	Looked string `json:"looked,omitempty"`
-	// Why it could not look, and why it was left out. Both empty for a check that looked
+	// Failure and Skipped record why a check failed or was skipped; both are "" when it succeeded.
 	Failure string `json:"failure,omitempty"`
 	Skipped string `json:"skipped,omitempty"`
-	// How many things it found
+	// Findings is the number of findings reported by the check.
 	Findings int `json:"findings"`
 }
 
-// One finding as a report keeps it
+// Found represents a single persisted security finding.
 type Found struct {
-	// Name of the check and the key of the finding, a slash between them, the way the user names it to dismiss or repair it
+	// ID combines Check and Key with a slash for dismissing or repairing.
 	ID         string   `json:"id"`
 	Check      string   `json:"check"`
 	CheckTitle string   `json:"check_title"`
@@ -52,15 +52,15 @@ type Found struct {
 	Title      string   `json:"title"`
 	About      string   `json:"about,omitempty"`
 	Fix        string   `json:"fix,omitempty"`
-	// What a repair of it does, empty when only the user can put it right
+	// Repairs describes the automatic fix, or "" if manual remediation is required.
 	Repairs string `json:"repairs,omitempty"`
-	// The user looked at it and chose to keep it: it is listed, and counts for nothing
+	// Dismissed excludes the finding from failure thresholds and counts.
 	Dismissed bool `json:"dismissed,omitempty"`
-	// Its check looks at this computer or at what every profile shares
+	// Global indicates a host-wide or cross-profile check.
 	Global bool `json:"global,omitempty"`
 }
 
-// Puts the findings in the order a user reads them: those that stand first, most serious first, then by check and key
+// order sorts findings with open findings first (highest severity first), then by check and key.
 func (r *Report) order() {
 	slices.SortStableFunc(r.Findings, func(a, b Found) int {
 		if a.Dismissed != b.Dismissed {
@@ -73,12 +73,12 @@ func (r *Report) order() {
 	})
 }
 
-// Findings that stand: those nobody dismissed
+// Standing returns all non-dismissed findings.
 func (r Report) Standing() []Found {
 	return slices.DeleteFunc(slices.Clone(r.Findings), func(f Found) bool { return f.Dismissed })
 }
 
-// How many findings stand at each severity, by severity
+// Counts returns open finding counts grouped by severity.
 func (r Report) Counts() map[Severity]int {
 	out := map[Severity]int{}
 	for _, found := range r.Standing() {
@@ -87,18 +87,17 @@ func (r Report) Counts() map[Severity]int {
 	return out
 }
 
-// Whether a finding that stands is at least as serious as the threshold, which programs read as the audit failing
+// Failed reports whether any open finding meets or exceeds threshold.
 func (r Report) Failed(threshold Severity) bool {
 	return slices.ContainsFunc(r.Standing(), func(f Found) bool { return f.Severity >= threshold })
 }
 
-// The finding a user names: its number in the report as listed, its id, or the start of one id alone. A sentence saying why when none
-// or several are
+// Find resolves a finding by 1-based list number, exact ID, or unique ID prefix.
 func (r Report) Find(word string) (Found, error) {
 	word = strings.TrimSpace(word)
 	if n, err := strconv.Atoi(strings.TrimPrefix(word, "#")); err == nil {
 		if n < 1 || n > len(r.Findings) {
-			return Found{}, fmt.Errorf("The report lists %d findings, so there is no finding %d.", len(r.Findings), n)
+			return Found{}, fmt.Errorf("The report lists %d findings; %d is out of range.", len(r.Findings), n)
 		}
 		return r.Findings[n-1], nil
 	}
@@ -115,29 +114,29 @@ func (r Report) Find(word string) (Found, error) {
 	case 1:
 		return found[0], nil
 	case 0:
-		return Found{}, fmt.Errorf("The last audit has no finding %s. Type /security to see them with their numbers.", word)
+		return Found{}, fmt.Errorf("No finding matching %s in the last audit. Run /security to see numbered findings.", word)
 	}
-	return Found{}, fmt.Errorf("More than one finding starts with %s. Give its number or more of its id.", word)
+	return Found{}, fmt.Errorf("Multiple findings start with %s. Specify its number or a longer ID.", word)
 }
 
-// File the report of the last audit of a profile is kept in
+// reportPath returns the JSON cache path for a profile's security audit report.
 func reportPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "security_audit.json")
 }
 
-// Keeps the report in the profile's folder, only its user reading it
+// save writes the audit report to disk with mode 0600.
 func save(cfg *config.Config, report Report) error {
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := fsx.Write(reportPath(cfg), data, 0o600); err != nil {
-		return fmt.Errorf("The report of the audit could not be kept: %w.", err)
+		return fmt.Errorf("failed to save security audit report: %w", err)
 	}
 	return nil
 }
 
-// The report kept of the profile's last audit. false when there is none or it does not read
+// load reads the profile's last persisted security audit report.
 func load(cfg *config.Config) (Report, bool) {
 	data, err := os.ReadFile(reportPath(cfg))
 	if err != nil {
@@ -150,12 +149,12 @@ func load(cfg *config.Config) (Report, bool) {
 	return report, true
 }
 
-// File of when the user on a profile was last told of each finding
+// toldPath returns the JSON path tracking when findings were last notified.
 func toldPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "security_told.json")
 }
 
-// When the user on the profile was last told of each finding, by its id. None when nothing was told or the file does not read
+// told loads the map of finding IDs to last notification timestamps.
 func told(cfg *config.Config) map[string]time.Time {
 	out := map[string]time.Time{}
 	data, err := os.ReadFile(toldPath(cfg))
@@ -168,7 +167,7 @@ func told(cfg *config.Config) map[string]time.Time {
 	return out
 }
 
-// Keeps when the user on the profile was told of each finding, those not told within the last while dropped
+// tellingKept prunes old notification timestamps before since and persists the map.
 func tellingKept(cfg *config.Config, times map[string]time.Time, since time.Time) error {
 	for id, at := range times {
 		if at.Before(since) {

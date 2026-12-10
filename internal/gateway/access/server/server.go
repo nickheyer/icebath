@@ -1,5 +1,4 @@
-// Connect service of who may write to the chat apps of a profile, through which the People screen reaches the pairing codes that wait,
-// the people let in and those shut out, and approves, denies, adds, revokes and blocks them
+// Package server exposes the Connect service for viewing and managing chat app access.
 package server
 
 import (
@@ -31,7 +30,7 @@ func (s *service) Mount(services *connect.Server) {
 	accessv1connect.RegisterAccessServiceHandler(services, s)
 }
 
-// What the engine refuses is the user's to put right, said as the engine words it
+// invalid maps engine validation errors to Connect InvalidArgument errors.
 func invalid(err error) error {
 	if err == nil {
 		return nil
@@ -42,7 +41,7 @@ func invalid(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err.Error())
 }
 
-// A user as the screens show them
+// person converts an access.Person to its protobuf representation.
 func person(p access.Person, origin accessv1.Origin) *accessv1.Person {
 	out := &accessv1.Person{Platform: p.Platform, User: p.User, Name: p.Name, Aliases: p.Aliases, Origin: origin}
 	if !p.At.IsZero() {
@@ -51,7 +50,7 @@ func person(p access.Person, origin accessv1.Origin) *accessv1.Person {
 	return out
 }
 
-// A pairing request as the screens show it, never with what proves its code, running out the lifetime of a code after it was asked
+// pairing converts a pending request to protobuf without exposing its pairing code.
 func pairing(asking access.Asking, lifetime time.Duration) *accessv1.Pairing {
 	return &accessv1.Pairing{Id: asking.ID, Platform: asking.Platform, User: asking.User, Name: asking.Name, Aliases: asking.Aliases,
 		Asked: timestamppb.New(asking.At), Expires: timestamppb.New(asking.At.Add(lifetime))}
@@ -72,8 +71,7 @@ func (s *service) List(ctx context.Context, request *accessv1.ListRequest) (*acc
 	}
 	lifetime := s.access.Lifetime(cfg)
 	response := &accessv1.ListResponse{Lifetime: int64(lifetime.Seconds())}
-	// Every app the profile has, then those that only the people kept name, such as an app whose plugin went, each titled from the one
-	// listing of the apps
+	// Include configured apps first, then apps referenced only in stored records (such as removed plugins).
 	apps := s.access.Apps(cfg)
 	title := access.Titles(apps)
 	named := map[string]bool{}
@@ -98,7 +96,7 @@ func (s *service) List(ctx context.Context, request *accessv1.ListRequest) (*acc
 		add(p.Platform, false)
 		response.Blocked = append(response.Blocked, person(p, accessv1.Origin_ORIGIN_UNSPECIFIED))
 	}
-	// The people the settings list, each once: those of an app's own lists under the app, those of the shared list under no app
+	// Append allowlisted users from per-app and shared configuration.
 	for _, app := range response.GetApps() {
 		for _, entry := range s.access.Listed(cfg, app.GetName()) {
 			listed := access.Person{Platform: app.GetName(), User: entry}

@@ -20,8 +20,7 @@ type landers struct {
 	life credentials.Lifecycle
 }
 
-// Register registers the importers for another agent's settings, each through its guard and check, and for the profile's .env variables
-// that its keys and tokens go into, with the effect a key has on the providers that read it.
+// Register registers config setting and .env variable importers.
 func Register(host *migrate.Migrate, life credentials.Lifecycle) {
 	l := landers{host: host, life: life}
 	host.Register(migrate.Landers{
@@ -30,7 +29,7 @@ func Register(host *migrate.Migrate, life credentials.Lifecycle) {
 	})
 }
 
-// shown returns the whole value in words.
+// shown formats a config value as a string, returning "unset" for nil.
 func shown(value any) string {
 	if value == nil {
 		return "unset"
@@ -38,8 +37,7 @@ func shown(value any) string {
 	return fmt.Sprint(value)
 }
 
-// Finds the setting of the key and checks the value against it. Refused for a key icebath has no setting of, a value it does not take, a
-// key that is a secret, which goes into the .env rather than a settings file, and a key the administrator decides
+// setting resolves and validates a config key and value, rejecting unknown keys, secrets, and locked settings.
 func (l landers) setting(cfg *config.Config, v migrate.Setting) (config.Section, config.Setting, any, string) {
 	section, setting, ok := cfg.Setting(v.Key)
 	if !ok {
@@ -56,7 +54,7 @@ func (l landers) setting(cfg *config.Config, v migrate.Setting) (config.Section,
 		return config.Section{}, config.Setting{}, nil, "icebath has no setting " + v.Key + "."
 	}
 	if setting.Secret || config.Secretive(setting) {
-		return section, setting, nil, "It holds a secret, which comes into the profile's .env rather than a settings file."
+		return section, setting, nil, "It is a secret and belongs in the profile's .env rather than a settings file."
 	}
 	if locked := cfg.Lock(v.Key); locked != nil {
 		return section, setting, nil, locked.Refusal()
@@ -68,7 +66,7 @@ func (l landers) setting(cfg *config.Config, v migrate.Setting) (config.Section,
 	return section, setting, checked, ""
 }
 
-// Title of a setting as a user finds it, its section first
+// titled formats a setting's display title prefixed with its section title.
 func titled(section config.Section, setting config.Setting, key string) string {
 	title := strs.Filled(setting.Title, key)
 	if section.Title != "" {
@@ -77,7 +75,7 @@ func titled(section config.Section, setting config.Setting, key string) string {
 	return title
 }
 
-// Texts of a list value, each once, in its order
+// items extracts unique non-empty trimmed string items from a slice or string value.
 func items(value any) []string {
 	var out []string
 	add := func(item any) {
@@ -100,8 +98,7 @@ func items(value any) []string {
 	return out
 }
 
-// The list a setting holds as written with the values of an addition it lacks after it, and those values. Nothing new for an addition the
-// setting holds whole
+// added merges new list entries onto the existing setting value and returns the merged slice and the newly added items.
 func (l landers) added(cfg *config.Config, v migrate.Setting) ([]any, []string) {
 	written := items(cfg.Written(v.Key))
 	held := items(cfg.Raw(v.Key))
@@ -130,7 +127,7 @@ func (l landers) planSetting(_ context.Context, cfg *config.Config, thing migrat
 		title := titled(section, setting, v.Key)
 		fit := migrate.Fit{To: title + " (" + v.Key + ")", Digest: migrate.Digest(items(cfg.Raw(v.Key)))}
 		if len(fresh) == 0 {
-			fit.State, fit.Does = migrate.Same, title+" holds "+strs.And(items(v.Value))+" already"
+			fit.State, fit.Does = migrate.Same, title+" already contains "+strs.And(items(v.Value))
 			return fit
 		}
 		fit.State, fit.Does = migrate.Fresh, "Adds "+strs.And(fresh)+" to "+title
@@ -166,7 +163,7 @@ func (l landers) landSetting(_ context.Context, cfg *config.Config, thing migrat
 		title := titled(section, setting, v.Key)
 		if len(fresh) == 0 {
 			return migrate.Landed{Did: migrate.Merged, Name: v.Key, Digest: migrate.Digest(items(cfg.Raw(v.Key))),
-				Said: title + " holds them already."}, nil
+				Said: title + " already contains them."}, nil
 		}
 		if err := cfg.Change(v.Key, checked); err != nil {
 			return migrate.Landed{}, err
@@ -190,8 +187,7 @@ func (l landers) landSetting(_ context.Context, cfg *config.Config, thing migrat
 	return landed, nil
 }
 
-// Puts a setting back as it was before the import, unless it changed since. An addition to a list takes out the values it added that are
-// still there, whatever else changed
+// undoSetting reverts an imported setting unless it was modified after the import; list merges remove only the added items.
 func (l landers) undoSetting(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	if landed.Did == migrate.Merged {
 		if len(landed.Parts) == 0 {
@@ -207,7 +203,7 @@ func (l landers) undoSetting(_ context.Context, cfg *config.Config, landed migra
 			kept = append(kept, item)
 		}
 		if len(removed) == 0 {
-			return "The import's additions to " + landed.Name + " were already removed.", nil
+			return "The imported additions to " + landed.Name + " were already removed.", nil
 		}
 		if kept == nil {
 			kept = []any{}
@@ -215,22 +211,21 @@ func (l landers) undoSetting(_ context.Context, cfg *config.Config, landed migra
 		if err := cfg.Change(landed.Name, kept); err != nil {
 			return "", err
 		}
-		return "Took " + strs.And(removed) + " out of " + landed.Name + ".", nil
+		return "Removed " + strs.And(removed) + " from " + landed.Name + ".", nil
 	}
 	if migrate.Digest(cfg.Raw(landed.Name)) != landed.Digest {
-		return landed.Name + " changed since, so it was left alone.", nil
+		return landed.Name + " was modified after import and left unchanged.", nil
 	}
 	if err := cfg.Change(landed.Name, landed.Before); err != nil {
 		return "", err
 	}
 	if landed.Before == nil {
-		return "Took " + landed.Name + " back to its default.", nil
+		return "Reset " + landed.Name + " to its default.", nil
 	}
-	return "Set " + landed.Name + " back to " + shown(landed.Before) + ".", nil
+	return "Restored " + landed.Name + " to " + shown(landed.Before) + ".", nil
 }
 
-// What of icebath reads the variable: a setting it sets, the providers of a kind or of the profile that read their key from it, a feature
-// that says it reads it, such as a voice. Empty for nothing
+// reader returns the setting, provider, or registered feature that consumes env variable name, or "".
 func (l landers) reader(cfg *config.Config, name string) string {
 	for _, section := range cfg.Sections() {
 		for _, setting := range section.Settings {
@@ -252,7 +247,7 @@ func (l landers) reader(cfg *config.Config, name string) string {
 	return l.host.Reads(cfg, name)
 }
 
-// valued returns a variable's whole value in words, or for a secret, only its ends.
+// valued returns value for display, redacting secrets with redact.Short.
 func valued(v migrate.Variable, value string) string {
 	if v.Secret || config.Credential(v.Name) || redact.SecretName(v.Name) {
 		return redact.Short(value)
@@ -267,20 +262,20 @@ func (l landers) planVariable(_ context.Context, cfg *config.Config, thing migra
 	}
 	reader := l.reader(cfg, v.Name)
 	if reader == "" {
-		return migrate.Fit{State: migrate.Refused, Why: "icebath never reads " + v.Name + ", so it would sit unused in the .env."}
+		return migrate.Fit{State: migrate.Refused, Why: "icebath does not use " + v.Name + ", so it would sit unused in .env."}
 	}
 	held := cfg.Dotenv()[v.Name]
 	fit := migrate.Fit{To: filepath.Clean(cfg.EnvPath()) + ", read by " + reader, Digest: migrate.Digest(held),
-		Does: "Puts " + v.Name + " into the profile's .env"}
+		Does: "Adds " + v.Name + " to the profile's .env"}
 	switch {
 	case held == v.Value:
-		fit.State, fit.Does = migrate.Same, v.Name+" holds it already"
+		fit.State, fit.Does = migrate.Same, v.Name+" already matches"
 	case held != "":
 		fit.State, fit.Held, fit.Settles = migrate.Differs, v.Name+" is "+valued(v, held), []migrate.Settle{migrate.Replace}
 	default:
 		fit.State = migrate.Fresh
 		if outside, ok := cfg.LookupEnv(v.Name); ok && outside != "" && outside != v.Value {
-			fit.Note = "Your environment sets " + v.Name + " to another value, and the shell's value wins."
+			fit.Note = "Your environment sets " + v.Name + " to another value, which takes precedence over .env."
 		}
 	}
 	return fit
@@ -289,7 +284,7 @@ func (l landers) planVariable(_ context.Context, cfg *config.Config, thing migra
 func (l landers) landVariable(_ context.Context, cfg *config.Config, thing migrate.Thing, _ migrate.Settle) (migrate.Landed, error) {
 	v, _ := thing.Value.(migrate.Variable)
 	if l.reader(cfg, v.Name) == "" {
-		return migrate.Landed{}, errors.New("icebath never reads " + v.Name + ".")
+		return migrate.Landed{}, errors.New("icebath does not use " + v.Name + ".")
 	}
 	old := cfg.Dotenv()[v.Name]
 	if err := cfg.SaveEnv(v.Name, v.Value); err != nil {
@@ -301,7 +296,7 @@ func (l landers) landVariable(_ context.Context, cfg *config.Config, thing migra
 		}
 	}
 	landed := migrate.Landed{Did: migrate.Added, Name: v.Name, Digest: migrate.Digest(cfg.Dotenv()[v.Name]),
-		Said: "Put " + v.Name + " into " + filepath.Clean(cfg.EnvPath()) + "."}
+		Said: "Saved " + v.Name + " to " + filepath.Clean(cfg.EnvPath()) + "."}
 	if old != "" {
 		landed.Did = migrate.Replaced
 		if !v.Secret && !config.Credential(v.Name) && !redact.SecretName(v.Name) {
@@ -311,12 +306,11 @@ func (l landers) landVariable(_ context.Context, cfg *config.Config, thing migra
 	return landed, nil
 }
 
-// Takes a variable out of the .env, or puts back the value it held before the import, which for a key the snapshot taken before the import
-// holds. Unless it changed since
+// undoVariable removes an added .env variable or restores its pre-import value from the snapshot unless modified since.
 func (l landers) undoVariable(_ context.Context, cfg *config.Config, landed migrate.Landed, earlier migrate.Earlier) (string, error) {
 	current := cfg.Dotenv()[landed.Name]
 	if migrate.Digest(current) != landed.Digest {
-		return landed.Name + " changed since, so it was left alone.", nil
+		return landed.Name + " was modified after import and left unchanged.", nil
 	}
 	if landed.Did == migrate.Added {
 		if _, err := cfg.RemoveEnv(landed.Name); err != nil {
@@ -327,13 +321,13 @@ func (l landers) undoVariable(_ context.Context, cfg *config.Config, landed migr
 				return "", err
 			}
 		}
-		return "Took " + landed.Name + " out of the .env.", nil
+		return "Removed " + landed.Name + " from .env.", nil
 	}
 	before, _ := landed.Before.(string)
 	if before == "" {
 		data, ok := earlier(".env")
 		if !ok {
-			return "", errors.New("No snapshot has the earlier value for " + landed.Name + ", so the imported value stays.")
+			return "", errors.New("No pre-import snapshot has the previous value for " + landed.Name + ", so the imported value stays.")
 		}
 		held, err := config.ParseDotenv(data)
 		if err != nil || held[landed.Name] == "" {
@@ -349,5 +343,5 @@ func (l landers) undoVariable(_ context.Context, cfg *config.Config, landed migr
 			return "", err
 		}
 	}
-	return "Put back the value " + landed.Name + " held before.", nil
+	return "Restored the previous value of " + landed.Name + ".", nil
 }

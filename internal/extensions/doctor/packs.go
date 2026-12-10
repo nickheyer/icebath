@@ -18,8 +18,7 @@ func (p packs) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "extensions.packs", Title: "Extension packs", Area: doctor.AreaExtensions, Order: 34, Run: p.run}}
 }
 
-// Each pack the profile installed that lacks a part: what failed as it last installed, or an extension of it the profile no longer has.
-// Installing it again finishes it, which asks the user's word, so the doctor does not
+// Reports installed extension packs with missing items. Reinstalling requires confirmation, so Doctor does not repair it automatically.
 func (p packs) run(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	records := p.extensions.Packs(cfg)
 	var out []doctor.Finding
@@ -28,12 +27,12 @@ func (p packs) run(_ context.Context, cfg *config.Config) ([]doctor.Finding, err
 		if len(gaps) == 0 {
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The pack " + record.Name + " lacks " + strs.Count(len(gaps), "part"),
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Pack " + record.Name + " is missing " + strs.Count(len(gaps), "item"),
 			Detail: strs.Line(strings.Join(gaps, " ")), Key: "lacks:" + record.Name,
-			Fix: "Install it again from " + record.Source + " in /extensions pack install: what is there stays, and the rest goes in."})
+			Fix: "Reinstall from " + record.Source + " in /extensions pack: existing items stay and missing items will install."})
 	}
 	if len(records) > 0 && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every part of " + strs.Count(len(records), "pack") + " is installed",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All items in " + strs.Count(len(records), "pack") + " are installed",
 			Key: "whole"})
 	}
 	return out, nil

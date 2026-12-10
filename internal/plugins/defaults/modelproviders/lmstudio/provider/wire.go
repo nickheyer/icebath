@@ -4,9 +4,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// shape returns the request's reasoning: the generic nested reasoning object while LM Studio has not stated the model's reasoning,
-// otherwise the effort at the top, moved onto the options LM Studio lists for the model. A model with an on and off switch and no
-// effort options is sent medium for on, the word LM Studio takes for it.
+// shape returns reasoning request fields for LM Studio. It uses the generic nested
+// object until model reasoning metadata is known, then clamps top-level reasoning_effort.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	facts := call.Facts
 	if !facts.Reasoning.Known {

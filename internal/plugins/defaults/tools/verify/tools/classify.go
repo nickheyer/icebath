@@ -12,26 +12,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Canonical command of a check the project names none for: a script the agent wrote for the change
+// adHocCommand is the canonical command recorded for agent-written verification scripts.
 const adHocCommand = "ad-hoc verification script"
 
-// Most characters of a check's output the ledger keeps, its start and end around what was cut
+// summaryChars is the maximum number of output characters retained in the ledger.
 const summaryChars = 2000
 
 var (
-	// Names of the temporary scripts the agent writes to check a change of a project with no checks of its own
+	// adHocPrefixes identifies temporary verification scripts created when a project defines no checks.
 	adHocPrefixes = []string{"icebath-verify-", "icebath-ad-hoc-"}
 	exeSuffix     = regexp.MustCompile(`(?i)\.(?:exe|bat|cmd)$`)
 	interpreter   = regexp.MustCompile(`^(?:python3|python|node|bash|ruby|perl|py|sh)(?:[0-9]+(?:\.[0-9]+)*)?$`)
 	version       = regexp.MustCompile(`[0-9.]+$`)
-	// Python flags after which the interpreter still runs the module named next
+	// Python flags after which the next argument is still the target module.
 	harmlessFlag = regexp.MustCompile(`^-(?:[IBuEsSOd]+|3(?:\.\d+)?|[WX].*)$`)
 	duration     = regexp.MustCompile(`^\d+(?:\.\d+)?[smhd]?$`)
 	dotSlash     = regexp.MustCompile(`^(?:\./)+`)
-	// Arguments that name a target, so the check ran some of the suite
+	// Arguments that indicate a targeted test run rather than the full suite.
 	targetExtensions = []string{".py", ".js", ".jsx", ".ts", ".tsx", ".rs", ".go", ".java"}
 	targetPrefixes   = []string{"test_", "tests", "spec", "__tests__"}
-	// Kinds of check by the words of their command, the first group matching
+	// Command keywords mapped to check kinds, matched in order.
 	kinds = []struct {
 		words []string
 		kind  string
@@ -41,10 +41,10 @@ var (
 		{[]string{"build"}, "build"},
 		{[]string{"fmt", "format"}, "format"},
 	}
-	// Spellings that run pytest
+	// Command prefixes that invoke pytest.
 	pytests = [][]string{{"python", "-m", "pytest"}, {"python3", "-m", "pytest"}, {"uv", "run", "pytest"}, {"poetry", "run", "pytest"},
 		{"pipenv", "run", "pytest"}}
-	// Commands that run the command after them keeping its exit status, with the flags they take alone and those that take a value
+	// Wrapper commands that preserve exit status, with boolean and value-taking flags.
 	wrappers = map[string]struct{ flags, valued []string }{
 		"timeout": {[]string{"-p", "--preserve-status", "-f", "--foreground", "-v", "--verbose"}, []string{"-s", "--signal", "-k", "--kill-after"}},
 		"nice":    {nil, []string{"-n", "--adjustment"}},
@@ -53,13 +53,13 @@ var (
 	}
 )
 
-// One top level command of a shell line, and the control operator after it, empty for none
+// segment represents one top-level command in a shell line and its trailing control operator.
 type segment struct {
 	words    []string
 	operator string
 }
 
-// Top level commands of a shell line with the operators between them, quotes and escapes respected. None for a line that can't be read so
+// segments splits a shell line into top-level commands and operators, respecting quotes and escapes.
 func segments(command string, posix bool) []segment {
 	type piece struct{ raw, operator string }
 	var pieces []piece
@@ -132,7 +132,7 @@ func segments(command string, posix bool) []segment {
 	return out
 }
 
-// Words of a command line with quotes taken out and backslashes kept as they are, as a Windows path is written
+// literalSplit splits a command line into words, stripping quotes while preserving backslashes (for Windows paths).
 func literalSplit(line string) ([]string, error) {
 	var words []string
 	var word strings.Builder
@@ -163,8 +163,8 @@ func literalSplit(line string) ([]string, error) {
 	return words, nil
 }
 
-// Exit status of the segment at the index when the shell proves it is that segment's own: none for a line that backgrounds anything, a
-// segment before the last ; sequence, a sequence with || in it, or a pipeline segment other than the first whose statuses the shell gave
+// ownStatus returns the exit status for the segment at index when unambiguously attributed by the shell.
+// It returns false for backgrounded commands, segments before the last ';', '||' chains, and non-initial pipeline stages.
 func ownStatus(segs []segment, at, code int, pipeline []int) (int, bool) {
 	if len(segs) == 0 || at < 0 || at >= len(segs) {
 		return 0, false
@@ -211,7 +211,7 @@ func ownStatus(segs []segment, at, code int, pipeline []int) (int, bool) {
 	return 0, false
 }
 
-// Words of a canonical command with leading ./ taken off. None when it can't be split
+// canonicalWords splits a canonical command and strips leading "./" prefixes.
 func canonicalWords(canonical string) []string {
 	words, err := strs.Shell(canonical)
 	if err != nil {
@@ -226,7 +226,7 @@ func canonicalWords(canonical string) []string {
 	return out
 }
 
-// Words one wrapper option takes: two for one with its value apart, one for a flag or a value joined to it, zero for an unknown one
+// optionWidth returns the token count for a wrapper option: 2 for separate values, 1 for flags or inline values, 0 if unknown.
 func optionWidth(word string, flags, valued []string) int {
 	if slices.Contains(flags, word) {
 		return 1
@@ -242,7 +242,7 @@ func optionWidth(word string, flags, valued []string) int {
 	return 0
 }
 
-// Index of the command a wrapper at the index runs. false unless it runs one keeping its status
+// skipWrapper returns the index of the wrapped command after a wrapper at i, or false if exit-status preservation is uncertain.
 func skipWrapper(words []string, i int) (int, bool) {
 	options := wrappers[words[i]]
 	timeout := words[i] == "timeout"
@@ -266,7 +266,7 @@ func skipWrapper(words []string, i int) (int, bool) {
 	return i, true
 }
 
-// Words of the command a segment runs, without assignments, env, command, time, noglob and the wrappers that keep its status
+// stripPrefix removes leading env/assignments, shell builtins (command, time, noglob), and status-preserving wrappers.
 func stripPrefix(words []string) []string {
 	i := 0
 	if len(words) > 0 && words[0] == "env" {
@@ -291,13 +291,13 @@ func stripPrefix(words []string) []string {
 	return slices.Clone(words[min(i, len(words)):])
 }
 
-// Last part of a path, backslashes read as slashes
+// base returns the final path component, treating backslashes as forward slashes.
 func base(word string) string {
 	name := strings.ReplaceAll(word, `\`, "/")
 	return name[strings.LastIndex(name, "/")+1:]
 }
 
-// Interpreter a word names wherever it lives and whatever its version, empty when it names none
+// interpreterOf returns the normalized interpreter family for word, or "" if unrecognized.
 func interpreterOf(word string) string {
 	name := exeSuffix.ReplaceAllString(dotSlash.ReplaceAllString(base(word), ""), "")
 	if !interpreter.MatchString(name) {
@@ -309,7 +309,7 @@ func interpreterOf(word string) string {
 	return "python"
 }
 
-// Words as they are compared: leading ./ gone, interpreters by family, and the Python flags that change nothing of what runs dropped
+// normalize canonicalizes command tokens by stripping "./", normalizing interpreter families, and dropping harmless Python flags.
 func normalize(words []string) []string {
 	out := make([]string, 0, len(words))
 	for i := 0; i < len(words); {
@@ -333,7 +333,7 @@ func normalize(words []string) []string {
 	return out
 }
 
-// Spellings that run the same command as the canonical one
+// spellings returns equivalent command invocations for a canonical command.
 func spellings(needle []string) [][]string {
 	out := [][]string{needle}
 	if len(needle) >= 3 && needle[1] == "run" && slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, needle[0]) {
@@ -348,7 +348,7 @@ func spellings(needle []string) [][]string {
 	return out
 }
 
-// Canonical command a segment of the line runs, with the words after it and its own status when the shell proves it
+// match represents a matched canonical command, its trailing arguments, and its attributed exit status.
 type match struct {
 	canonical string
 	trailing  []string
@@ -356,7 +356,7 @@ type match struct {
 	known     bool
 }
 
-// First canonical command a segment of the line runs. With attributed set only one whose own status the shell proves
+// findCanonical returns the first segment matching a canonical command, optionally requiring an attributed exit status.
 func findCanonical(command string, canonicals []string, code int, pipeline []int, attributed bool) *match {
 	segs := segments(command, true)
 	for _, canonical := range canonicals {
@@ -381,7 +381,7 @@ func findCanonical(command string, canonicals []string, code int, pipeline []int
 	return nil
 }
 
-// Kind of check a canonical command is: lint, typecheck, build, format, check or test
+// kindOf classifies a canonical command as lint, typecheck, build, format, check, or test.
 func kindOf(canonical string) string {
 	lower := strings.ToLower(canonical)
 	for _, group := range kinds {
@@ -397,7 +397,7 @@ func kindOf(canonical string) string {
 	return "test"
 }
 
-// Whether an argument after the check names a target rather than an option
+// target reports whether a trailing argument specifies a test target rather than a flag.
 func target(arg string) bool {
 	if arg == "" || strings.HasPrefix(arg, "-") || strings.Contains(arg, "=") {
 		return false
@@ -409,7 +409,7 @@ func target(arg string) bool {
 		slices.ContainsFunc(targetPrefixes, func(prefix string) bool { return strings.HasPrefix(arg, prefix) })
 }
 
-// Whether the absolute path is the folder or lies under it
+// under reports whether path is an absolute path equal to or inside folder.
 func under(path, folder string) bool {
 	if folder == "" || !filepath.IsAbs(fsx.ExpandHome(path)) {
 		return false
@@ -417,8 +417,7 @@ func under(path, folder string) bool {
 	return fsx.Within(fsx.Written(path), fsx.Written(folder))
 }
 
-// Whether a word is a script the agent wrote to check a change: its name prefixed so, in one of the temporary folders and outside the
-// project
+// tempScript reports whether word points to a temporary verification script outside the project root.
 func tempScript(word, root string, temps []string) bool {
 	name := base(word)
 	if !slices.ContainsFunc(adHocPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
@@ -427,12 +426,12 @@ func tempScript(word, root string, temps []string) bool {
 	return slices.ContainsFunc(temps, func(temp string) bool { return under(word, temp) }) && !under(word, root)
 }
 
-// Whether a word names an interpreter at any path or version
+// interpreterWord reports whether word invokes a known interpreter.
 func interpreterWord(word string) bool {
 	return interpreter.MatchString(exeSuffix.ReplaceAllString(base(word), ""))
 }
 
-// Whether a segment runs such a script, alone or through an interpreter
+// adHocRun reports whether a segment executes a temporary verification script directly or via an interpreter.
 func adHocRun(words []string, root string, temps []string) bool {
 	words = stripPrefix(words)
 	if len(words) == 0 {
@@ -459,8 +458,7 @@ func adHocRun(words []string, root string, temps []string) bool {
 	return false
 }
 
-// Whether the line runs such a script from one of the temporary folders whose own status the shell proves, read the POSIX way and then
-// with backslashes kept
+// adHoc reports whether command executes a temporary verification script with an attributed exit status.
 func adHoc(command, root string, code int, temps []string) bool {
 	for _, posix := range []bool{true, false} {
 		segs := segments(command, posix)
@@ -473,7 +471,7 @@ func adHoc(command, root string, code int, temps []string) bool {
 	return false
 }
 
-// Output trimmed, cut to its start and end with how much was left out between when it is long
+// summarize trims output and elides the middle when it exceeds summaryChars.
 func summarize(output string) string {
 	output = strings.TrimSpace(output)
 	n := utf8.RuneCountInString(output)

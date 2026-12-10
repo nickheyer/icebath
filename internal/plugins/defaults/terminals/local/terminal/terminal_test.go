@@ -10,7 +10,7 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// The folder commands start in is the one its variable names, and a log of it says it as the setting writes it
+// Verify that told preserves unexpanded Cwd variable references and safeCwd handles them.
 func TestTheFolderIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -36,12 +36,12 @@ func TestTheFolderIsToldAsWritten(t *testing.T) {
 	}
 	r := &runner{spec: &terminal.Spec{Config: cfg}}
 	if told := r.told(folder); told != "${ICEBATH_TEST_DIR}" {
-		t.Fatalf("the folder is told as %q", told)
+		t.Fatalf("unexpected told folder: %q", told)
 	}
 	if told := r.told("/elsewhere"); told != "/elsewhere" {
-		t.Fatalf("a folder of no setting is told as %q", told)
+		t.Fatalf("unexpected unconfigured folder: %q", told)
 	}
 	if safe := safeCwd(folder, r.told(folder)); safe == "" {
-		t.Fatal("no folder is safe")
+		t.Fatal("safeCwd returned empty path")
 	}
 }

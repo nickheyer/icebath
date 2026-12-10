@@ -62,14 +62,13 @@ func (r *Registry) Close() error {
 	return errors.Join(errs...)
 }
 
-// Router is a registrant that serves plain HTTP beside the services, for example the API that other programs use to reach the agent
+// Router is a registrant that exposes plain HTTP routes alongside Connect services.
 type Router interface {
-	// Routes adds the registrant's routes to the mux. keyed wraps a handler so that it answers only a request with the API key for the
-	// profile that the request names. The handler reads the settings for that profile with Routed
+	// Routes registers HTTP routes on mux. keyed wraps handlers that require the target profile's API key (available via Routed).
 	Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handler)
 }
 
-// Routes adds every registrant's plain HTTP routes to the mux
+// Routes registers plain HTTP routes for all Router registrants.
 func (r *Registry) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	for _, registrant := range r.registrants {
 		if router, ok := registrant.(Router); ok {
@@ -80,30 +79,29 @@ func (r *Registry) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Hand
 
 type Server struct {
 	Registry
-	// The windows that reach this server, and what it has to tell the user on each profile
+	// Connected windows and per-profile notice queues.
 	Windows *Windows
 	Notices *Notices
 	config  *config.Config
-	// The services, made once every feature registered, the first time they are asked for
+	// Connect service server initialized lazily after all registrants are added.
 	services     *connect.Server
 	servicesOnce sync.Once
-	// Profiles by name with an HTTP API key that this run made or checked
+	// Profile names with verified or initialized HTTP API keys in this process.
 	keys sync.Map
-	// This process's listening address and the time it began to serve. Both are empty while the process does not serve
+	// Listening address and start timestamp. Empty when not serving.
 	mu    sync.Mutex
 	at    string
 	since time.Time
-	// Account this process became when it started as root in the container image. It is zero when the process kept its own account
+	// Container account switched to at startup, or zero if no switch occurred.
 	became Account
-	// The file and arena limits that Limit got from the system for the values in the settings
+	// OS resource limits applied at startup.
 	limits Limits
-	// The language for a window request, by its profile and the language it names, and the language for an HTTP API request, by the
-	// languages it accepts. Both are nil until the languages host passes them in, and requests use English until then
+	// Language resolvers for window requests and HTTP API requests. Defaults to English when nil.
 	speak  func(profile, named string) *lang.Language
 	accept func(cfg *config.Config, accept string) *lang.Language
 }
 
-// Serving returns this process's listening address and the time it began to serve. Both are empty while the process does not serve
+// Serving returns the server's listening address and start time, or zero values when not serving.
 func (s *Server) Serving() (string, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -112,34 +110,28 @@ func (s *Server) Serving() (string, time.Time) {
 
 type routedKey struct{}
 
-// keyIDKey carries the id of the HTTP API key a request was let through with
+// keyIDKey stores the authenticated HTTP API key identifier in the request context.
 type keyIDKey struct{}
 
-// KeyID returns the id of the HTTP API key that keyed let the request through with: who the request comes from as an API client, which
-// the agent admits its messages for. The id is a digest of the profile and the key and never holds the key, so a rotated key, or the
-// same key in another profile, is another client. It returns an empty id when keyed did not check the request
+// KeyID returns an opaque client identifier derived from the authenticated profile and API key, or empty if keyed middleware did not run.
 func KeyID(ctx context.Context) string {
 	id, _ := ctx.Value(keyIDKey{}).(string)
 	return id
 }
 
-// keyID returns the id of the HTTP API key of the profile: the first 16 bytes of the SHA-256 digest of the profile, a zero byte and the
-// key, in hex
+// keyID hashes profile and key with SHA-256 and returns the first 16 bytes in hex.
 func keyID(profile, key string) string {
 	sum := sha256.Sum256([]byte(profile + "\x00" + key))
 	return hex.EncodeToString(sum[:16])
 }
 
-// Routed returns the settings for the profile that an HTTP API request names, once keyed checked the request key for that profile. It
-// returns nil when keyed did not check the request
+// Routed returns the target profile config attached by keyed middleware, or nil if keyed did not run.
 func Routed(ctx context.Context) *config.Config {
 	cfg, _ := ctx.Value(routedKey{}).(*config.Config)
 	return cfg
 }
 
-// keep makes the HTTP API key for a profile once per run, the first time a request asks the API for that profile, and saves the key in
-// the profile's .env unless the environment already supplies one. It first removes an empty .env line that would hide the server's
-// startup key. It logs a key set in both places, and a key that is too short
+// keep initializes and validates the HTTP API key for cfg once per run, saving a generated key to .env unless already set in the environment.
 func (s *Server) keep(cfg *config.Config) {
 	if _, done := s.keys.LoadOrStore(cfg.Profile(), true); done {
 		return
@@ -148,34 +140,34 @@ func (s *Server) keep(cfg *config.Config) {
 	written, kept := cfg.Dotenv()[serverconfig.APIKeyVariable]
 	switch {
 	case !started || given == "" || !kept:
-		// The server started without a key, or the .env has no line for the key, so the two cannot conflict
+		// No conflict when the startup environment key or .env key is absent.
 	case written == "":
-		// An empty .env line, for example a line from a template, would hide the server's startup key
+		// Remove an empty .env entry (for example from a template) so it does not shadow the startup key.
 		if _, err := cfg.RemoveEnv(serverconfig.APIKeyVariable); err != nil {
-			log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line in the profile's .env " +
-				"hides the server's startup key, and it could not be removed")
+			log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Empty " + serverconfig.APIKeyVariable + " entry in profile .env " +
+				"shadows the startup key and could not be removed")
 		} else {
-			log.Info().Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line in the profile's .env, which " +
-				"hid the server's startup key, was removed")
+			log.Info().Str("profile", cfg.Profile()).Msg("Removed empty " + serverconfig.APIKeyVariable + " entry in profile .env that " +
+				"shadowed the startup key")
 		}
 	case written != given:
-		log.Warn().Str("profile", cfg.Profile()).Msg(serverconfig.APIKeyVariable + " is set both where the server was started and in the " +
-			"profile's .env, and the .env wins")
+		log.Warn().Str("profile", cfg.Profile()).Msg(serverconfig.APIKeyVariable + " is set in both the startup environment and profile " +
+			".env, and the .env value takes precedence")
 	}
 	if key := cfg.Getenv(serverconfig.APIKeyVariable); key != "" {
 		if len(key) < serverconfig.APIKeyLength {
-			log.Warn().Str("profile", cfg.Profile()).Msgf("The HTTP API key is shorter than %d characters, so the API refuses "+
-				"every request until %s is set to a longer key", serverconfig.APIKeyLength, serverconfig.APIKeyVariable)
+			log.Warn().Str("profile", cfg.Profile()).Msgf("HTTP API key is shorter than %d characters, so API requests are rejected "+
+				"until %s is updated", serverconfig.APIKeyLength, serverconfig.APIKeyVariable)
 		}
 		return
 	}
 	if err := cfg.SaveEnv(serverconfig.APIKeyVariable, strs.Random(32)); err != nil {
 		log.Warn().Err(err).Str("profile", cfg.Profile()).
-			Msg("The HTTP API key could not be saved, so the API refuses every request until " + serverconfig.APIKeyVariable + " is set")
+			Msg("Failed to save generated HTTP API key, so API requests are rejected until " + serverconfig.APIKeyVariable + " is set")
 	}
 }
 
-// refuse answers an HTTP API request without a valid key for its profile, in the error shape that OpenAI clients read
+// refuse writes an OpenAI-compatible JSON error response.
 func refuse(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	if status == http.StatusUnauthorized {
@@ -186,15 +178,14 @@ func refuse(w http.ResponseWriter, status int, code, message string) {
 	w.Write(body)
 }
 
-// keyed lets a request through only with the key for the profile that the request names: the profile in the path, otherwise the server's
-// start profile. The first request for a profile makes its key. A profile with a missing or too short key refuses every request
+// keyed enforces Bearer token authentication against the profile's API key (from the path or default profile).
 func (s *Server) keyed(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.config
 		if name := r.PathValue("profile"); name != "" {
 			found, err := s.config.Of(name)
 			if err != nil {
-				refuse(w, http.StatusNotFound, "profile_not_found", "There is no profile named "+name+".")
+				refuse(w, http.StatusNotFound, "profile_not_found", "Profile "+name+" not found.")
 				return
 			}
 			cfg = found
@@ -202,16 +193,16 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 		s.keep(cfg)
 		key := cfg.Getenv(serverconfig.APIKeyVariable)
 		if len(key) < serverconfig.APIKeyLength {
-			refuse(w, http.StatusUnauthorized, "api_key_unset", "The profile "+cfg.Profile()+" has no key for the API. Set "+
-				serverconfig.APIKeyVariable+" to a key with "+strconv.Itoa(serverconfig.APIKeyLength)+" characters or more in the profile's .env.")
+			refuse(w, http.StatusUnauthorized, "api_key_unset", "Profile "+cfg.Profile()+" is missing an API key. Set "+
+				serverconfig.APIKeyVariable+" to at least "+strconv.Itoa(serverconfig.APIKeyLength)+" characters in its .env file.")
 			return
 		}
 		given, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !bearer || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(given)), []byte(key)) != 1 {
 			log.Warn().Str("profile", cfg.Profile()).Str("from", r.RemoteAddr).Str("path", r.URL.Path).
-				Msg("An HTTP API request did not have a valid key for the profile")
-			refuse(w, http.StatusUnauthorized, "invalid_api_key", "The API key is wrong. A profile's key is "+
-				serverconfig.APIKeyVariable+" in its .env.")
+				Msg("Rejected HTTP API request with invalid API key")
+			refuse(w, http.StatusUnauthorized, "invalid_api_key", "Invalid API key. Check "+
+				serverconfig.APIKeyVariable+" in the profile .env file.")
 			return
 		}
 		ctx := context.WithValue(context.WithValue(r.Context(), routedKey{}, cfg), keyIDKey{}, keyID(cfg.Profile(), key))
@@ -227,12 +218,11 @@ func New(cfg *config.Config) *Server {
 	return &Server{config: cfg, Windows: newWindows(), Notices: newNotices()}
 }
 
-// Profile returns the settings for the profile that a request names. A request without a profile name uses its window's profile, and
-// otherwise this process's own profile. A profile that does not exist gets a not-found error
+// Profile returns the config for name, falling back to the request window's profile or the server's active profile.
 func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Config, error) {
 	found, err := cfg.Serving(cmp.Or(strings.TrimSpace(name), Window(ctx)))
 	if err != nil {
-		// Remote settings that can't be read now are an outage, not a missing profile
+		// Remote config read errors indicate an unavailable store rather than a missing profile.
 		if unavailable, ok := errors.AsType[*remote.UnavailableError](err); ok {
 			return nil, Refuse(connect.CodeUnavailable, unavailable)
 		}
@@ -241,8 +231,7 @@ func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Conf
 	return found, nil
 }
 
-// Services returns the services every feature registered. It makes them the first time something asks and returns the same services
-// after that. Only a caller that runs after every feature registered asks for them
+// Services builds and returns the Connect server on first call after all registrants are registered.
 func (s *Server) Services() *connect.Server {
 	s.servicesOnce.Do(func() {
 		s.services = connect.NewServer(s.spoken, public, windowed)
@@ -251,8 +240,7 @@ func (s *Server) Services() *connect.Server {
 	return s.services
 }
 
-// public words the error from a failed request in the request language. A refusal with a cause that carries messages says them in that
-// language, and any other error becomes a refusal that does the same
+// public translates Connect error causes and wraps non-Connect errors in the request language.
 func public(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		err := next(ctx, spec, stream)
@@ -266,13 +254,11 @@ func public(next connect.ServerFunc) connect.ServerFunc {
 	}
 }
 
-// handler answers every request the server takes. The health and liveness probes work without a password. The routes that other
-// programs use to reach the agent each need the key for their profile, and the services need the server password
+// handler builds the root HTTP handler with unauthenticated health probes, keyed HTTP API routes, and Basic-authenticated Connect services.
 func (s *Server) handler(token string) http.Handler {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, s.Services())
-	// The HTTP API is served beside the services, and each request needs its profile's key. When the server has API routes, it makes the
-	// key for its start profile at once. Every other profile gets its key the first time a request names that profile
+	// Ensure the active profile has an API key at startup when any HTTP API routes are registered.
 	routes := http.NewServeMux()
 	served := false
 	s.Routes(routes, func(next http.Handler) http.Handler {
@@ -293,19 +279,18 @@ func (s *Server) handler(token string) http.Handler {
 		}
 		if _, password, ok := r.BasicAuth(); !ok || subtle.ConstantTimeCompare([]byte(password), []byte(token)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Basic realm="icebath"`)
-			http.Error(w, "The password is wrong. This server's password is on its page in /server.", http.StatusUnauthorized)
+			http.Error(w, "Invalid password. View the server password on the /server page.", http.StatusUnauthorized)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
 }
 
-// Serve listens at the address in the settings and serves the services and the HTTP API until ctx ends. Once it listens, it disarms the
-// startup watchdog that the context carries
+// Serve binds the configured address, serves HTTP and Connect endpoints until ctx is canceled, and disarms the startup watchdog.
 func (s *Server) Serve(ctx context.Context) error {
 	listener, err := net.Listen("tcp", s.config.GetString(serverconfig.Address))
 	if err != nil {
-		return fmt.Errorf("icebath can't serve at %s: %w. Stop the program that uses the address, or change Address in /server.",
+		return fmt.Errorf("failed to listen on %s: %w. Stop the process using that address or update Address in /server.",
 			cast.ToString(s.config.Written(serverconfig.Address)), httpx.Unaddressed(err))
 	}
 	token := s.config.GetString(serverconfig.Token)
@@ -324,7 +309,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		Handler:           guarded,
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
-		// Request work ends when the server stops, so a stream that a program or a window keeps open never delays the stop
+		// Cancel in-flight request contexts on shutdown so open streams do not block server exit.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
@@ -337,17 +322,15 @@ func (s *Server) Serve(ctx context.Context) error {
 	s.mu.Lock()
 	s.at, s.since = listener.Addr().String(), time.Now()
 	s.mu.Unlock()
-	// The server listens, so the startup watchdog that main.go armed for icebath server disarms. Every request context comes from ctx, so a
-	// later lease or kick from a request finds the watchdog disarmed and does nothing
+	// Disarm the startup watchdog once the listener is bound.
 	launch.StartupOf(ctx).Disarm()
 	defer func() {
 		s.mu.Lock()
 		s.at, s.since = "", time.Time{}
 		s.mu.Unlock()
 	}()
-	// The terminal always shows where the server serves, regardless of the log records it shows. The log keeps the same line as a record
-	// that the terminal never shows, so the user reads the address once
-	fmt.Fprintln(os.Stderr, "icebath serves at "+address+". "+password+".")
+	// Always print the listening address to stderr while suppressing the duplicate log record on the terminal.
+	fmt.Fprintln(os.Stderr, "icebath serving at "+address+". "+password+".")
 	log.Info().Bool(logx.Told, true).Str("address", address).Str("password", password).Msg("serving")
 	if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -355,12 +338,11 @@ func (s *Server) Serve(ctx context.Context) error {
 	return <-shutdown
 }
 
-// told returns what the server prints when it starts, on the terminal and in the log: the listening address, or the address text from the
-// settings when that text references a variable, and the place where the user finds the password, never the password itself
+// told returns the display address (preserving env var references) and password hint without exposing the token.
 func (s *Server) told(at net.Addr) (address, password string) {
 	address = at.String()
 	if written := cast.ToString(s.config.Written(serverconfig.Address)); config.Referencing(written) {
 		address = written
 	}
-	return address, "Password in /server, whose Link copies the address an app connects with"
+	return address, "Password is in /server. Link copies the client connection address"
 }

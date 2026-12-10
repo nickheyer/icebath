@@ -27,7 +27,7 @@ func (s *service) Mount(services *connect.Server) {
 	statusv1connect.RegisterStatusServiceHandler(services, s)
 }
 
-// Depth of a report each depth of the service stands for
+// depths maps protobuf report depths to internal status depths.
 var depths = map[statusv1.Depth]status.Depth{
 	statusv1.Depth_DEPTH_UNSPECIFIED: status.Brief,
 	statusv1.Depth_DEPTH_FULL:        status.Full,
@@ -62,7 +62,7 @@ func (s *service) Report(ctx context.Context, request *statusv1.ReportRequest) (
 	return response, nil
 }
 
-// Rows as the service carries them, the secrets already shown in the form the report was asked in
+// rows converts status rows into protobuf rows with secrets already redacted.
 func rows(in []status.Row) []*statusv1.Row {
 	out := make([]*statusv1.Row, len(in))
 	for i, row := range in {

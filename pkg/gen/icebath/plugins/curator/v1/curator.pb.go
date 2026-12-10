@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a line of a run reads
+// Display severity for a run log line.
 type Tone int32
 
 const (
@@ -119,12 +119,12 @@ func (x *StateRequest) GetProfile() string {
 	return ""
 }
 
-// A skill as the curator sees it
+// Managed skill status and metadata.
 type Skill struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// active, stale or archived
+	// Lifecycle state: active, stale, or archived.
 	State      string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Uses       int64                  `protobuf:"varint,4,opt,name=uses,proto3" json:"uses,omitempty"`
 	Views      int64                  `protobuf:"varint,5,opt,name=views,proto3" json:"views,omitempty"`
@@ -132,13 +132,13 @@ type Skill struct {
 	LastActive *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_active,json=lastActive,proto3" json:"last_active,omitempty"`
 	Pinned     bool                   `protobuf:"varint,8,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	Locked     bool                   `protobuf:"varint,9,opt,name=locked,proto3" json:"locked,omitempty"`
-	// agent for one the agent wrote, learn for one made with /learn, local for another of the profile's folder, bundled, hub or external
+	// Origin of the skill: agent, learn, local, bundled, hub, or external.
 	Provenance string `protobuf:"bytes,10,opt,name=provenance,proto3" json:"provenance,omitempty"`
-	// The curator may manage it, so it can be pinned, adopted or archived
+	// True if the curator can pin, adopt, or archive this skill.
 	Eligible bool `protobuf:"varint,11,opt,name=eligible,proto3" json:"eligible,omitempty"`
-	// The curator tends it: one the agent wrote or the user adopted, or a bundled one the curator may archive
+	// True if the skill is actively managed by the curator.
 	Tended bool `protobuf:"varint,12,opt,name=tended,proto3" json:"tended,omitempty"`
-	// A scheduled job, a bundle or every session loads it by name, so the curator never archives or merges it
+	// True if referenced by a scheduled job, bundle, or session config, preventing archival or merging.
 	Needed        bool `protobuf:"varint,13,opt,name=needed,proto3" json:"needed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -265,7 +265,7 @@ func (x *Skill) GetNeeded() bool {
 	return false
 }
 
-// A skill merged into another
+// Skill consolidation pair.
 type Merge struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
@@ -318,32 +318,32 @@ func (x *Merge) GetInto() string {
 	return ""
 }
 
-// One run of the curator and what it did
+// Record of a single curator execution.
 type Run struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=ended,proto3" json:"ended,omitempty"`
-	// Said what it would do, changing nothing
+	// True if executed as a dry-run preview without modifying files.
 	Preview bool `protobuf:"varint,4,opt,name=preview,proto3" json:"preview,omitempty"`
-	// Skills marked stale, used again, archived and deleted from the archive
+	// Skill state transitions applied during this run.
 	Stale    []string `protobuf:"bytes,5,rep,name=stale,proto3" json:"stale,omitempty"`
 	Revived  []string `protobuf:"bytes,6,rep,name=revived,proto3" json:"revived,omitempty"`
 	Archived []string `protobuf:"bytes,7,rep,name=archived,proto3" json:"archived,omitempty"`
 	Deleted  []string `protobuf:"bytes,8,rep,name=deleted,proto3" json:"deleted,omitempty"`
-	// What the merge pass did: skills merged into others, skills it made and skills it changed
+	// Consolidation outputs: merged pairs, created skills, and modified skills.
 	Merges  []*Merge `protobuf:"bytes,9,rep,name=merges,proto3" json:"merges,omitempty"`
 	Created []string `protobuf:"bytes,10,rep,name=created,proto3" json:"created,omitempty"`
 	Changed []string `protobuf:"bytes,11,rep,name=changed,proto3" json:"changed,omitempty"`
-	// What the merge pass said at the end, empty when it did not run
+	// Final output from the consolidation pass; empty if skipped.
 	Words string `protobuf:"bytes,12,opt,name=words,proto3" json:"words,omitempty"`
-	// Why the run or its merge pass failed, empty when it did not
+	// Error message if the run or consolidation failed; empty on success.
 	Failure string `protobuf:"bytes,13,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Everything it did was put back
+	// True if all changes from this run were reverted.
 	Undone bool `protobuf:"varint,14,opt,name=undone,proto3" json:"undone,omitempty"`
-	// One line of what it did
+	// Single-line summary of run actions.
 	Summary string `protobuf:"bytes,15,opt,name=summary,proto3" json:"summary,omitempty"`
-	// Snapshot of the skills taken before it changed them, empty for a run that changed nothing or took none
+	// Snapshot ID captured before modifications; empty if unchanged or snapshots are disabled.
 	Snapshot      string `protobuf:"bytes,16,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -491,17 +491,17 @@ func (x *Run) GetSnapshot() string {
 	return ""
 }
 
-// A copy of the skills tree taken before a run changed it
+// Point-in-time backup of the skills directory.
 type Snapshot struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The time it was taken, such as 2026-05-01T13-05-42Z
+	// Timestamp-based identifier (for example, "2026-05-01T13-05-42Z").
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Reason  string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created,proto3" json:"created,omitempty"`
-	// Size of its archive, and the skills it holds
+	// Archive size in bytes and count of skill files included.
 	Bytes      int64 `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	SkillFiles int32 `protobuf:"varint,5,opt,name=skill_files,json=skillFiles,proto3" json:"skill_files,omitempty"`
-	// Run it was taken before, empty for one taken otherwise, such as before a restore
+	// Associated run ID; empty for manual or pre-restore snapshots.
 	Run           string `protobuf:"bytes,6,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -625,9 +625,9 @@ func (x *SnapshotsRequest) GetProfile() string {
 
 type SnapshotsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Newest first
+	// Snapshots ordered newest first.
 	Snapshots []*Snapshot `protobuf:"bytes,1,rep,name=snapshots,proto3" json:"snapshots,omitempty"`
-	// enabled means each run takes a snapshot first, and keep is the number of snapshots kept.
+	// When enabled, each run captures a snapshot first and retains up to the configured limit.
 	Enabled       bool  `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Keep          int32 `protobuf:"varint,3,opt,name=keep,proto3" json:"keep,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -737,13 +737,13 @@ func (x *SnapshotRequest) GetId() string {
 	return ""
 }
 
-// How one file differs
+// File-level difference between snapshots.
 type FileChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// added, removed or changed
+	// Change type: added, removed, or changed.
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Unified diff, empty for a file that is not text
+	// Unified diff text; empty for binary files.
 	Diff          string `protobuf:"bytes,3,opt,name=diff,proto3" json:"diff,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -803,9 +803,9 @@ func (x *FileChange) GetDiff() string {
 type SnapshotDiffResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Changes []*FileChange          `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
-	// What the snapshot was compared with: the snapshot after it, empty for the skills as they are now
+	// Target snapshot ID compared against; empty when comparing against the current skill tree.
 	Against string `protobuf:"bytes,2,opt,name=against,proto3" json:"against,omitempty"`
-	// Folders of the skills that changed, each one a restore of one skill puts back
+	// Changed skill directory names eligible for per-skill restore.
 	Skills        []string `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -866,7 +866,7 @@ type RestoreSnapshotRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Folder of one skill below the skills folder, every skill when empty
+	// Skill subdirectory name to restore; restores all skills when empty.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -926,7 +926,7 @@ func (x *RestoreSnapshotRequest) GetFolder() string {
 type TakeSnapshotRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Why it is taken, kept with it. Taken by hand when empty
+	// Annotation stored with the snapshot; defaults to manual reason when empty.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -981,19 +981,19 @@ type StateResponse struct {
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Paused  bool                   `protobuf:"varint,2,opt,name=paused,proto3" json:"paused,omitempty"`
 	Running bool                   `protobuf:"varint,3,opt,name=running,proto3" json:"running,omitempty"`
-	// When it last ran, previews aside, and when its own next run is due, none before its first run
+	// Timestamps of the last and next scheduled non-preview runs; unset if never run.
 	LastRun *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_run,json=lastRun,proto3" json:"last_run,omitempty"`
 	NextRun *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=next_run,json=nextRun,proto3" json:"next_run,omitempty"`
-	// Runs so far, previews aside
+	// Total non-preview runs completed.
 	Runs int64 `protobuf:"varint,6,opt,name=runs,proto3" json:"runs,omitempty"`
-	// Runs newest first
+	// Run history ordered newest first.
 	History     []*Run   `protobuf:"bytes,7,rep,name=history,proto3" json:"history,omitempty"`
 	Skills      []*Skill `protobuf:"bytes,8,rep,name=skills,proto3" json:"skills,omitempty"`
 	Consolidate bool     `protobuf:"varint,9,opt,name=consolidate,proto3" json:"consolidate,omitempty"`
-	// Days a skill goes unused before a run archives it, and an archived one is kept
+	// Days of inactivity before archival, and retention days before archived skill deletion.
 	ArchiveAfter int32 `protobuf:"varint,10,opt,name=archive_after,json=archiveAfter,proto3" json:"archive_after,omitempty"`
 	ArchiveTtl   int32 `protobuf:"varint,11,opt,name=archive_ttl,json=archiveTtl,proto3" json:"archive_ttl,omitempty"`
-	// Changes to the skills are logged, so a run can be undone
+	// True if skill changes are logged to support undo.
 	Logged        bool `protobuf:"varint,12,opt,name=logged,proto3" json:"logged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1165,7 +1165,7 @@ func (x *RunRequest) GetPreview() bool {
 	return false
 }
 
-// A step a run took, as a user reads it
+// User-facing progress log entry from a run.
 type Line struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -1303,12 +1303,12 @@ type RunEvent_Line struct {
 }
 
 type RunEvent_Status struct {
-	// What goes on now
+	// Current phase description.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3,oneof"`
 }
 
 type RunEvent_Done struct {
-	// The run as it ended
+	// Final run summary emitted when execution completes.
 	Done *Run `protobuf:"bytes,3,opt,name=done,proto3,oneof"`
 }
 
@@ -1534,7 +1534,7 @@ func (x *LockRequest) GetLocked() bool {
 	return false
 }
 
-// One skill of the profile
+// Target skill identifier within a profile.
 type SkillRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -1590,7 +1590,7 @@ func (x *SkillRequest) GetName() string {
 type UndoRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Run to undo
+	// Target run ID to revert.
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1643,7 +1643,7 @@ func (x *UndoRequest) GetId() string {
 type PruneRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Days unused, or archived, 0 for what the settings say
+	// Age threshold in days; uses the configured default when 0.
 	Days          int32 `protobuf:"varint,2,opt,name=days,proto3" json:"days,omitempty"`
 	DryRun        bool  `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1703,7 +1703,7 @@ func (x *PruneRequest) GetDryRun() bool {
 
 type PruneResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Skills it took, or would take
+	// Affected or matched skill names.
 	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
 	Message       string   `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1757,9 +1757,9 @@ func (x *PruneResponse) GetMessage() string {
 type ChangesRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// One skill's changes, every skill's for none
+	// Filter by skill name; returns changes for all skills when empty.
 	Skill string `protobuf:"bytes,2,opt,name=skill,proto3" json:"skill,omitempty"`
-	// Most changes it answers, the newest of them, 200 for none
+	// Maximum entries to return, newest first; defaults to 200 when 0.
 	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1816,19 +1816,19 @@ func (x *ChangesRequest) GetLimit() int32 {
 	return 0
 }
 
-// One change to the skills
+// Recorded modification to the skill tree.
 type Change struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	When  *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=when,proto3" json:"when,omitempty"`
-	// agent, curator or user
+	// Actor responsible: agent, curator, or user.
 	Actor  string `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
 	Action string `protobuf:"bytes,4,opt,name=action,proto3" json:"action,omitempty"`
 	Skill  string `protobuf:"bytes,5,opt,name=skill,proto3" json:"skill,omitempty"`
-	// Files it touched, before and after
+	// File counts before and after the change.
 	Before int32 `protobuf:"varint,6,opt,name=before,proto3" json:"before,omitempty"`
 	After  int32 `protobuf:"varint,7,opt,name=after,proto3" json:"after,omitempty"`
-	// Skill a merged one went into, empty for every other change
+	// Target skill name for merge actions; empty for other actions.
 	Into          string `protobuf:"bytes,8,opt,name=into,proto3" json:"into,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2018,7 +2018,7 @@ func (x *RevertRequest) GetId() string {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What became of it, as a user reads it
+	// Human-readable result summary.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

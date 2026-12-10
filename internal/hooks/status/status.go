@@ -17,8 +17,7 @@ func Register(host *status.Status, hk *hooks.Hooks) {
 	host.Register(report{hooks: hk})
 }
 
-// The callbacks set on the agent's lifecycle hook points, in the full report: how many there are at each point, each by its name, and a
-// warning at a point nothing in this icebath fires
+// Sections reports registered hook callbacks per point for the full status report, warning on points nothing fires.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -29,11 +28,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case len(set) == 0:
 		row.Value, row.Mark = "None set", status.Off
 	case ask.Config.GetBool(launchconfig.SafeMode):
-		// Safe mode leaves every plugin and hook out, so what is set runs at no point
+		// Safe mode disables all plugins and hooks.
 		row.Mark = status.Off
-		row.Notes = append(row.Notes, "icebath runs in safe mode, so none of them runs.")
+		row.Notes = append(row.Notes, "Safe mode is active, so no hooks run.")
 	}
-	// Callbacks of each point, in the order the points were met
+	// Group callbacks by hook point in encounter order.
 	var points []string
 	at := map[string][]string{}
 	for _, hook := range set {
@@ -46,7 +45,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		item := status.Row{Label: point, Value: strs.Count(len(at[point]), "callback")}
 		if len(r.hooks.Fired(point)) == 0 {
 			item.Mark, row.Mark = status.Warn, status.Warn
-			item.Notes = []string{"Nothing in this icebath fires this point, so what is set on it never runs."}
+			item.Notes = []string{"No component fires this hook point, so these callbacks never run."}
 		}
 		for _, name := range at[point] {
 			item.Rows = append(item.Rows, status.Row{Label: name})

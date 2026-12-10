@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
-// Severities of a finding, as the label names them
+// severities lists valid severity label values.
 var severities = []string{security.Unknown.String(), security.Low.String(), security.Medium.String(), security.High.String(),
 	security.Critical.String()}
 
@@ -19,12 +19,12 @@ type measures struct {
 	security *security.Security
 }
 
-// What the security audit measures: the findings that stand on each profile by how serious they are, and how long ago it last ran there
+// Register adds security audit metrics to host.
 func Register(host *monitoring.Monitoring, cfg *config.Config, au *security.Security) {
 	host.Register(measures{config: cfg, security: au})
 }
 
-// The last audit of every profile audited, read once for every measure of a collection
+// reports loads the latest audit report for each profile once per metric collection.
 func (m measures) reports(ctx context.Context) []security.Report {
 	return monitoring.Shared(ctx, "security.reports", func() []security.Report {
 		names, err := profile.Names(m.config)

@@ -10,14 +10,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How long the database keeps changes for watchers in other processes, and how often those watchers look
+// Retention window for inter-process change notifications and polling fallback interval.
 const (
 	changesKept  = 10 * time.Minute
 	changesEvery = 2 * time.Second
 )
 
-// changed tells every watcher which sessions changed. No ids means every session may have changed. A watcher that fell behind gets that
-// message instead of the ids it has not read, so it never loses a change
+// changed notifies active subscribers of modified session IDs, broadcasting nil (full refresh) if a subscriber channel overflows.
 func (s *store) changed(ids ...string) {
 	s.feedMu.Lock()
 	defer s.feedMu.Unlock()
@@ -60,7 +59,7 @@ func (s *store) Subscribe() (<-chan []string, func()) {
 		s.feedMu.Lock()
 		defer s.feedMu.Unlock()
 		delete(s.watchers, changes)
-		// The last watcher gone wakes the poll, which then ends
+		// Wake the background poller when the last watcher unsubscribes so it can exit.
 		if len(s.watchers) == 0 {
 			select {
 			case s.feedGone <- struct{}{}:
@@ -70,19 +69,18 @@ func (s *store) Subscribe() (<-chan []string, func()) {
 	}
 }
 
-// poll watches for the changes other processes write while anyone watches the store, and tells the watchers which sessions changed. It
-// looks again when the database file, the log or the journal changes. While no trusted watch hears each write, it also looks every
-// changesEvery. It ends once the last watcher left or ctx ended, and closes done as it returns
+// poll monitors the database file, WAL, and rollback journal for external writes while subscribers exist,
+// falling back to polling every changesEvery unless filesystem notifications are reliable for writes.
 func (s *store) poll(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	// A name watch opens none of the files, since closing a second handle on the database drops the locks SQLite holds on it
+	// NameWatch avoids opening descriptors on the database file itself because closing extra descriptors drops POSIX SQLite locks.
 	watch := fsx.NewNameWatch()
 	defer watch.Close()
 	last := int64(-1)
 	for {
 		s.feedMu.Lock()
 		if len(s.watchers) == 0 || ctx.Err() != nil {
-			// A poll that stopPoll ended is no longer the store's, which a later Subscribe may have started again
+			// Clear pollDone only if it belongs to this goroutine rather than a newer Subscribe call.
 			if s.pollDone == done {
 				s.pollEnd()
 				s.pollEnd, s.pollDone = nil, nil
@@ -111,9 +109,7 @@ func (s *store) poll(ctx context.Context, done chan struct{}) {
 			}
 			last = seq
 		}
-		// A missed change leaves a window showing a session as it was until the next write, so the period stays until a trusted watch hears
-		// every write. Each write makes and removes a delete journal, which every system hears. A log or journal kept in place is written
-		// over, which a name watch misses on the systems with kqueue
+		// Keep periodic polling enabled unless filesystem watches reliably detect in-place WAL/journal overwrites.
 		heard := path != "" && watch.Trusted() && (mode == sqliteconfig.Delete || fsx.NameWatchHearsWrites)
 		var t *time.Timer
 		var due <-chan time.Time
@@ -133,7 +129,7 @@ func (s *store) poll(ctx context.Context, done chan struct{}) {
 	}
 }
 
-// stopPoll ends the poll and waits for it, so no look of it opens the database after Close. The next Subscribe polls for the watchers again
+// stopPoll cancels and waits for the background poller before Close returns.
 func (s *store) stopPoll() {
 	s.feedMu.Lock()
 	end, done := s.pollEnd, s.pollDone
@@ -145,9 +141,8 @@ func (s *store) stopPoll() {
 	}
 }
 
-// foreign returns the sessions that other processes changed after the change with the given sequence number, each session once. It also
-// returns the last sequence number seen, and whether changes after the given sequence number were dropped before anyone read them. A
-// start of -1 reads no changes and only finds the current newest sequence number
+// foreign returns unique session IDs modified by other processes after seq, the highest observed seq, and whether
+// intermediate changes were pruned before being read. Passing after < 0 returns only the current max seq.
 func (s *store) foreign(ctx context.Context, after int64) ([]string, int64, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -164,7 +159,7 @@ func (s *store) foreign(ctx context.Context, after int64) ([]string, int64, bool
 		return nil, after, false, err
 	}
 	if !oldest.Valid {
-		// Every change was dropped: one numbered past the last read was missed
+		// If the table is empty, check sqlite_sequence to detect whether newer changes were pruned.
 		var issued int64
 		if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'changes'), 0)`).Scan(&issued); err != nil {
 			return nil, after, false, err
@@ -192,7 +187,7 @@ func (s *store) foreign(ctx context.Context, after int64) ([]string, int64, bool
 	if err := rows.Err(); err != nil {
 		return nil, after, false, err
 	}
-	// Changes after the one read last were dropped unread, as when this process slept past how long they are kept
+	// Gaps above `after+1` mean older change records expired before being read.
 	missed := oldest.Valid && oldest.Int64 > after+1 && after > 0
 	return ids, newest, missed, nil
 }

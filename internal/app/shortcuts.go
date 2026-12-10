@@ -12,17 +12,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Refused is a saved shortcut that the app key map refuses, with the reason in a sentence for the user
+// Refused describes a configured keybinding that failed validation.
 type Refused struct {
 	Action string
 	Chords []string
 	Why    string
 }
 
-// Shortcuts returns the app key map with the saved settings applied: the kit actions at their default keys with the saved shortcuts over
-// them, the saved shortcuts that the key map refuses, and the number of saved shortcuts that differ from their defaults. It does not
-// check a saved shortcut for an action that only a screen provides, because the screens belong to the window. It returns an error when
-// the saved shortcuts cannot be read at all
+// Shortcuts builds the app keymap by applying configured shortcuts over defaults, returning rejected bindings and the override count.
+// Screen-local actions are skipped here and validated when screens attach.
 func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 	bound := keys.Default()
 	held := cfg.Get(appconfig.Keys)
@@ -31,7 +29,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 	}
 	saved, err := cast.ToStringMapE(held)
 	if err != nil {
-		return bound, nil, 0, fmt.Errorf("the saved shortcuts are not a table of actions and their keys: %w", err)
+		return bound, nil, 0, fmt.Errorf("saved shortcuts must be a map of actions to key lists: %w", err)
 	}
 	var refused []Refused
 	changed := 0
@@ -45,7 +43,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 		var chords []string
 		if saved[id] != nil {
 			if chords, err = cast.ToStringSliceE(saved[id]); err != nil {
-				refused = append(refused, Refused{Action: id, Why: "Its keys are not a list of keys."})
+				refused = append(refused, Refused{Action: id, Why: "Shortcut value must be a list of key chords."})
 				continue
 			}
 		}
@@ -54,7 +52,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 			continue
 		}
 		wanted[id] = chords
-		// Every saved action releases its default keys first, so two actions that swap keys both get them
+		// Unbind all overridden actions first so swapped bindings do not conflict.
 		bound.Unbind(id)
 	}
 	for _, id := range ids {
@@ -64,7 +62,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 		}
 		if err := bound.Set(id, chords); err != nil {
 			refused = append(refused, Refused{Action: id, Chords: chords, Why: refusal(err)})
-			// When the key map refuses the saved keys for an action, the app leaves that action on its default keys, as far as they are free
+			// Restore the action's default binding if the configured chords were rejected.
 			bound.Reset(id)
 			continue
 		}
@@ -75,7 +73,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 	return bound, refused, changed, nil
 }
 
-// refusal returns why the key map refused a shortcut, as a sentence for the user
+// refusal formats a keymap validation error as a capitalized sentence.
 func refusal(err error) string {
 	why := strings.TrimSpace(strings.TrimPrefix(err.Error(), "keys: "))
 	if why == "" {

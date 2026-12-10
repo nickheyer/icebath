@@ -17,12 +17,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words of a refused or broken sign-in, in what the program says of a failure or writes to its standard error
+// Auth error substrings matched in turn errors or stderr to detect expired Codex credentials.
 var signInWords = []string{"invalid_grant", "invalid grant", "refresh token", "refresh_token", "token refresh", "token_refresh", "token has expired",
 	"expired_token", "token_expired", "expired token", "not authenticated", "unauthenticated", "re-authenticate", "reauthenticate", "please log in",
 	"please login", "no auth profile", "401 unauthorized"}
 
-// Kinds of failure the program makes of a turn's error, as the kinds of failure of a request
+// failureKinds maps codexErrorInfo error types to provider ErrorKind values.
 var failureKinds = map[string]provider.ErrorKind{
 	"contextWindowExceeded":          provider.ErrContextOverflow,
 	"usageLimitExceeded":             provider.ErrRateLimit,
@@ -49,8 +49,7 @@ var failureKinds = map[string]provider.ErrorKind{
 	"responseTooManyFailedAttempts":  provider.ErrNetwork,
 }
 
-// A turn's failure as the program said it, as a failure of the request the agent knows: its kind from what the program made of it, the
-// program's own words, and for a limit of the account when it lifts
+// failed translates a Codex TurnError into a provider.APIError with retry timing and auth detection.
 func (p *pass) failed(e *appserver.TurnError) error {
 	kind, status := e.Kind()
 	message := strings.TrimSpace(e.Message)
@@ -58,14 +57,14 @@ func (p *pass) failed(e *appserver.TurnError) error {
 		message = strings.TrimSpace(message + "\n" + details)
 	}
 	failure := &provider.APIError{Provider: p.route.Provider, Model: p.request.Model, StatusCode: status, Kind: cmp.Or(failureKinds[kind],
-		provider.ErrUnknown), Message: cmp.Or(message, "Codex said nothing of what went wrong."), Type: kind}
+		provider.ErrUnknown), Message: cmp.Or(message, "Codex failed without an error message."), Type: kind}
 	switch kind {
 	case "sandboxError":
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
-		failure.Message = "The sandbox of Codex failed: " + strs.Full(failure.Message) + " Sandbox in Codex app settings in /providers chooses another."
+		failure.Message = "Codex sandbox failed: " + strs.Full(failure.Message) + " Change Sandbox in Codex app settings in /providers."
 	case "tooManyDenials":
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
-		failure.Message = "Codex stopped, as too many of the actions it asked leave for were refused."
+		failure.Message = "Codex stopped because too many requested actions were declined."
 	}
 	if failure.Kind == provider.ErrRateLimit {
 		failure.RetryAfter = p.t.lifts()
@@ -79,7 +78,7 @@ func (p *pass) failed(e *appserver.TurnError) error {
 	return failure
 }
 
-// How long until the account's limit lifts, as the program last told the limits. Zero when it did not say
+// lifts returns the remaining duration until exhausted rate-limit windows reset.
 func (t *thread) lifts() time.Duration {
 	t.mu.Lock()
 	limits := t.limits
@@ -97,8 +96,7 @@ func (t *thread) lifts() time.Duration {
 	return max(wait, 0)
 }
 
-// The windows of Codex's account as the program told them at the time given, each told only as a share used of 100, as the limits of the
-// provider named. nil when the program told no window
+// limitsOf converts a Codex rate-limit snapshot into percentage-based provider rate limits.
 func limitsOf(snapshot *appserver.RateLimitSnapshot, name string, at time.Time) *provider.RateLimits {
 	if snapshot == nil {
 		return nil
@@ -121,8 +119,7 @@ func limitsOf(snapshot *appserver.RateLimitSnapshot, name string, at time.Time) 
 	return limits
 }
 
-// Name of a window of Codex's account by how long it lasts: the five hours and the week by name, any other length in minutes. A window of
-// no stated length is the five hours when it is the first and the week when it is the second, as Codex itself shows them
+// windowName formats a rate-limit window label from its duration in minutes.
 func windowName(minutes *int64, first bool) string {
 	switch {
 	case minutes == nil && first:
@@ -137,7 +134,7 @@ func windowName(minutes *int64, first bool) string {
 	return fmt.Sprintf("%d-minute window", *minutes)
 }
 
-// Whether the words of a failure, or what the program last wrote to its standard error, say its sign-in was refused or ran out
+// signInFailed reports whether message or recent stderr output matches known authentication failure phrases.
 func (p *pass) signInFailed(message string) bool {
 	text := strings.ToLower(message + "\n" + p.prog.Tail(40))
 	for _, word := range signInWords {
@@ -148,35 +145,33 @@ func (p *pass) signInFailed(message string) bool {
 	return false
 }
 
-// A refused sign-in: with the provider's account icebath renews it, which the request's keeper does before it asks again. With Codex's own
-// sign-in only the user can, which the words say
+// signedOut marks authentication failures and provides user-actionable sign-in instructions when using Codex's own account.
 func (p *pass) signedOut(failure *provider.APIError) error {
 	failure.Kind = provider.ErrAuth
 	if p.cfg.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex {
 		failure.Own = true
-		failure.Message = "Codex's own sign-in was refused or expired. Sign in again with /codex signin, or use the " + p.route.Provider +
-			" account by setting Sign-in to The provider's account in Codex app settings in /providers."
+		failure.Message = "Codex sign-in failed or expired. Run /codex signin, or switch Sign-in to Provider account in Codex app settings in /providers for " +
+			p.route.Provider + "."
 	}
 	return failure
 }
 
-// A request the program did not answer, in words: what it did not do and what it said
+// refused formats an RPC failure or process exit during an app server call.
 func (p *pass) refused(doing string, err error) error {
 	if ended, ok := errors.AsType[*appserver.Ended](err); ok {
 		return own(p.route, provider.ErrServer, ended.Error())
 	}
 	if refusal, ok := errors.AsType[*acp.Error](err); ok {
-		message := "Codex did not " + doing + ": " + strs.Full(refusal.Message)
+		message := "Codex failed to " + doing + ": " + strs.Full(refusal.Message)
 		if p.signInFailed(refusal.Message) {
 			return p.signedOut(own(p.route, provider.ErrAuth, message))
 		}
 		return own(p.route, provider.ErrInvalidRequest, message)
 	}
-	return own(p.route, provider.ErrServer, "Codex did not "+doing+": "+strs.Full(err.Error()))
+	return own(p.route, provider.ErrServer, "Codex failed to "+doing+": "+strs.Full(err.Error()))
 }
 
-// The program's refusal of a thread for the settings it was handed: parameters or a request it does not take, or a failure to read its
-// settings. false for any other failure
+// settingsRefused reports whether err is a protocol or config rejection from the app server.
 func settingsRefused(err error) (*acp.Error, bool) {
 	refusal, ok := errors.AsType[*acp.Error](err)
 	if !ok {
@@ -186,30 +181,28 @@ func settingsRefused(err error) (*acp.Error, bool) {
 		strings.Contains(strings.ToLower(refusal.Message), "config")
 }
 
-// Words of Codex a report of the profile keeps, such as why it refused a server, with every secret masked whatever the profile's switch says,
-// as they may quote the settings Codex was handed
+// quoted redacts potential secrets from Codex output before storing or displaying it.
 func quoted(cfg *config.Config, text string) string {
 	return redact.Text(cfg.Profile(), text, redact.Mode{Force: true})
 }
 
-// What a short-lived app server of the profile did not do, in words: Codex's refusal quoted as Codex's and masked, as it may quote the
-// settings Codex read, and a wait that ran out said as one. Any other failure is in icebath's own words already
+// errandFailed wraps a short-lived app server error with secret redaction and timeout context.
 func errandFailed(cfg *config.Config, doing string, err error) error {
 	if refusal, ok := errors.AsType[*acp.Error](err); ok {
-		return fmt.Errorf("Codex did not %s. It said: %s", doing, strs.Sentence(quoted(cfg, refusal.Error())))
+		return fmt.Errorf("Codex failed to %s: %s", doing, strs.Sentence(quoted(cfg, refusal.Error())))
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("Codex did not %s in time. See that it runs, as /codex status says.", doing)
+		return fmt.Errorf("Codex timed out while trying to %s. Check /codex status.", doing)
 	}
 	return err
 }
 
-// The program ended under the turn, in its own last words
+// ended formats an error when the app server process terminates mid-turn.
 func (p *pass) ended() error {
 	said := p.prog.Said()
-	message := "The Codex app server ended in the middle of the work."
+	message := "Codex app server exited during the turn."
 	if said != "" {
-		message += " It said: " + said
+		message += " Output: " + said
 	}
 	if p.signInFailed(said) {
 		return p.signedOut(own(p.route, provider.ErrAuth, message))

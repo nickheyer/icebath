@@ -15,17 +15,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// spillStore is a session store of the three verbs of the collection over maps. reads, when set, hears of every read of the candidates,
-// and hold, when set, keeps the first read of them waiting until it is closed
+// spillStore is an in-memory Archives mock with optional synchronization hooks for concurrency tests.
 type spillStore struct {
 	mu         sync.Mutex
 	referenced map[string]bool
 	retired    map[string]string
-	// unreadable fails the reads of the names the messages point at, and lost the reads of the candidates
+	// Simulated errors for SpillReferences and RetiredSpill.
 	unreadable, lost error
-	// forgotten has the keys that ForgetSpill took, in order
+	// Keys passed to ForgetSpill in call order.
 	forgotten []string
-	// retiredReads and referenceReads count the reads of the candidates and of the names
+	// Call counters for RetiredSpill and SpillReferences.
 	retiredReads, referenceReads int
 	reads                        chan struct{}
 	hold                         chan struct{}
@@ -71,7 +70,7 @@ func (s *spillStore) ForgetSpill(ctx context.Context, keys []string) error {
 	return nil
 }
 
-// spillSettings returns the settings of the default profile in a new settings folder
+// spillSettings creates a Config pointing to a temporary directory for the default profile.
 func spillSettings(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -80,12 +79,12 @@ func spillSettings(t *testing.T) *config.Config {
 	return config.New(dir).In("default")
 }
 
-// spillPath returns the path of the saved result with the name in the folder of saved results of the profile
+// spillPath returns the full path of a spillover file inside profile's SpillDir.
 func spillPath(cfg *config.Config, profile, name string) string {
 	return filepath.Join(cfg.ProfileDir(profile), filepath.FromSlash(SpillDir), name)
 }
 
-// spillWrite writes a saved result with the name in the folder of saved results of the profile, last changed at the time
+// spillWrite creates a spillover file with timestamp at.
 func spillWrite(t *testing.T, cfg *config.Config, profile, name string, at time.Time) {
 	t.Helper()
 	path := spillPath(cfg, profile, name)
@@ -100,17 +99,14 @@ func spillWrite(t *testing.T, cfg *config.Config, profile, name string, at time.
 	}
 }
 
-// spillThere reports whether the profile's folder of saved results holds something under the name
+// spillThere reports whether name exists inside profile's SpillDir.
 func spillThere(cfg *config.Config, profile, name string) bool {
 	_, err := os.Lstat(spillPath(cfg, profile, name))
 	return err == nil
 }
 
-// The names are read from every form a pointer at a saved result takes: a host path, a path under the home folder, a Windows path as it is
-// and escaped inside JSON text, a sandbox's view of the folder and the block that stands in for a saved result, two names in one text with
-// the full stop the name rule keeps, each name once in the order it first appears. A pointer at a sandbox's own folder or at a command's
-// output, the bare folder word and a name that would step out of the folder name nothing (upstream session_rules/media.py
-// retirement_candidates_in_text and the pointer forms of test_spillover_retirement_contract.py)
+// TestSpillNamesReadEveryPointerForm verifies SpillNames parsing across POSIX, home-relative, Windows,
+// JSON-escaped, and wrapper-block paths while ignoring non-spillover paths and traversal entries.
 func TestSpillNamesReadEveryPointerForm(t *testing.T) {
 	saved := spillFile("call 7/x")
 	block := spilledBlock("start", true, 20000, "/home/u/.icebath/profiles/default/cache/spillover/"+saved)
@@ -121,7 +117,7 @@ func TestSpillNamesReadEveryPointerForm(t *testing.T) {
 		`{"text": "C:\\Users\\u\\cache\\spillover\\out-4.txt"}`,
 		"/tmp/icebath-results/sandbox.txt, cache/terminal-output/out-9.log and the word spillover alone",
 		"spillover/a.txt then spillover/b.log.",
-		"spillover/a.txt again, spillover/.. and spillover/. name no other file",
+		"spillover/a.txt again, with spillover/.. and spillover/. ignored",
 		"/home/agent/cache/spillover/inside.txt",
 		block,
 	)
@@ -130,16 +126,12 @@ func TestSpillNamesReadEveryPointerForm(t *testing.T) {
 		t.Fatalf("SpillNames() = %v, want %v", got, want)
 	}
 	if got := SpillNames("", "nothing here"); len(got) != 0 {
-		t.Fatalf("SpillNames() of texts without a pointer = %v", got)
+		t.Fatalf("SpillNames() without pointers = %v", got)
 	}
 }
 
-// A collection removes the saved results that removed sessions pointed at and no message names, from the folder of every profile, such
-// as the folder a session wrote to before it moved to another profile, and forgets their candidates. A result a message still names, in
-// any letter case, stays in every folder and its candidate is forgotten, and so is a candidate that names nothing to remove: a result
-// gone already, something there that is not a file, and a name no saved result can have, which removes nothing outside the folders. While
-// the names the messages point at or the candidates can't be read every file and candidate stays, and a collection with no candidate
-// reads no name (upstream test_session_retention.py test_collect_retired_spillover_unlinks_unreferenced_archives)
+// TestCollectSpillRemovesWhatNoMessageNames verifies CollectSpill deletes unreferenced retired spillover files
+// across profiles while preserving referenced files, directories, non-profile folders, and store errors.
 func TestCollectSpillRemovesWhatNoMessageNames(t *testing.T) {
 	cfg := spillSettings(t)
 	ctx := t.Context()
@@ -151,7 +143,7 @@ func TestCollectSpillRemovesWhatNoMessageNames(t *testing.T) {
 	if err := os.MkdirAll(spillPath(cfg, "default", "folder.d"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// A folder that is no profile, beside the profiles, is never looked in, and a file beside the folder of saved results is never one
+	// Non-profile sibling directories and files outside SpillDir must remain untouched.
 	stranger := filepath.Join(filepath.Dir(cfg.ProfileDir("default")), "Not A Profile", filepath.FromSlash(SpillDir), "gone.txt")
 	outside := filepath.Join(cfg.ProfileDir("default"), "cache", "keep-me")
 	for _, path := range []string{stranger, outside} {
@@ -170,21 +162,21 @@ func TestCollectSpillRemovesWhatNoMessageNames(t *testing.T) {
 		t.Helper()
 		for _, file := range files {
 			if !spillThere(cfg, file.profile, file.name) {
-				t.Fatalf("%s: %s of %s is gone", what, file.name, file.profile)
+				t.Fatalf("%s: %s/%s unexpectedly deleted", what, file.profile, file.name)
 			}
 		}
 		if !maps.Equal(store.retired, retired) || len(store.forgotten) != 0 {
-			t.Fatalf("%s: the candidates are %v and %v went, want every one kept", what, store.retired, store.forgotten)
+			t.Fatalf("%s: retired=%v forgotten=%v, want untouched", what, store.retired, store.forgotten)
 		}
 	}
 
 	CollectSpill(ctx, cfg, store)
-	every("names that can't be read")
+	every("unreadable references")
 	store.unreadable, store.lost = nil, errors.New("lost")
 	CollectSpill(ctx, cfg, store)
-	every("candidates that can't be read")
+	every("unreadable retired list")
 	if store.referenceReads != 1 {
-		t.Fatalf("the collections read the names %d times, want once", store.referenceReads)
+		t.Fatalf("referenceReads = %d, want 1", store.referenceReads)
 	}
 
 	store.lost = nil
@@ -197,27 +189,27 @@ func TestCollectSpillRemovesWhatNoMessageNames(t *testing.T) {
 		{"default", "folder.d", true},
 	} {
 		if spillThere(cfg, file.profile, file.name) != file.there {
-			t.Fatalf("after the collection %s of %s is there: %v, want %v", file.name, file.profile, !file.there, file.there)
+			t.Fatalf("%s/%s exists = %v, want %v", file.profile, file.name, !file.there, file.there)
 		}
 	}
 	for _, path := range []string{stranger, outside} {
 		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("the collection removed %s, which is in no folder of saved results: %v", path, err)
+			t.Fatalf("CollectSpill removed external file %s: %v", path, err)
 		}
 	}
 	if len(store.retired) != 0 || !slices.Equal(store.forgotten, slices.Sorted(maps.Keys(retired))) {
-		t.Fatalf("the collection left %v and forgot %v, want every candidate forgotten in key order", store.retired, store.forgotten)
+		t.Fatalf("retired=%v forgotten=%v, want all keys forgotten in order", store.retired, store.forgotten)
 	}
 
 	reads := store.referenceReads
 	CollectSpill(ctx, cfg, store)
 	if store.referenceReads != reads {
-		t.Fatal("a collection with no candidate read the names the messages point at")
+		t.Fatal("CollectSpill read references despite empty retired map")
 	}
 }
 
-// Without a profile to find the folders of the profiles from, every candidate stays, and with no folder of profiles there is no file
-// to remove, so every candidate is forgotten
+// TestCollectSpillFindsTheProfiles verifies CollectSpill aborts without an active profile and forgets entries
+// when the profiles directory does not exist yet.
 func TestCollectSpillFindsTheProfiles(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -225,16 +217,16 @@ func TestCollectSpillFindsTheProfiles(t *testing.T) {
 	store := &spillStore{retired: map[string]string{"cache/spillover/x.txt": "x.txt"}}
 	CollectSpill(t.Context(), config.New(dir), store)
 	if len(store.retired) != 1 || store.referenceReads != 0 {
-		t.Fatalf("a collection without a profile left %v after %d reads of the names", store.retired, store.referenceReads)
+		t.Fatalf("without profile: retired=%v referenceReads=%d", store.retired, store.referenceReads)
 	}
 	CollectSpill(t.Context(), config.New(dir).In("default"), store)
 	if len(store.retired) != 0 || !slices.Equal(store.forgotten, []string{"cache/spillover/x.txt"}) {
-		t.Fatalf("a collection without the folder of profiles left %v and forgot %v", store.retired, store.forgotten)
+		t.Fatalf("without profiles dir: retired=%v forgotten=%v", store.retired, store.forgotten)
 	}
 }
 
-// A collector runs one collection at a time: the removals that commit while one runs ask for one more run after it, however many they
-// are, and after Close, or once its context ended, a removal starts none
+// TestCollectorRunsOneCollectionAtATime verifies Collector serializes passes, coalesces queued triggers,
+// and stops after Close or context cancellation.
 func TestCollectorRunsOneCollectionAtATime(t *testing.T) {
 	cfg := spillSettings(t)
 	hold := make(chan struct{})
@@ -255,7 +247,7 @@ func TestCollectorRunsOneCollectionAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if store.retiredReads != 2 {
-		t.Fatalf("the collector read the candidates %d times, want 2", store.retiredReads)
+		t.Fatalf("retiredReads = %d, want 2", store.retiredReads)
 	}
 
 	ended, cancel := context.WithCancel(ctx)
@@ -266,24 +258,23 @@ func TestCollectorRunsOneCollectionAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if store.retiredReads != 2 {
-		t.Fatalf("a collector whose context ended read the candidates, %d reads", store.retiredReads)
+		t.Fatalf("canceled collector triggered %d reads, want 2", store.retiredReads)
 	}
 }
 
-// The sweep removes the profile's saved results older than a day, or than the retention when it is longer, that no message names, and
-// keeps a result a message names in any letter case, a younger one and anything there that is not a file. The names are read once and
-// only when a result is old enough, and while they can't be read every result stays (upstream tools/results.py cleanup_spillover_cache)
+// TestSweepRemovesOldResultsNoMessageNames verifies Sweep deletes expired unreferenced regular files
+// while preserving referenced (case-insensitive), recent, and directory entries.
 func TestSweepRemovesOldResultsNoMessageNames(t *testing.T) {
 	cfg := spillSettings(t)
 	ctx := t.Context()
 	store := &spillStore{unreadable: errors.New("unreadable"), referenced: map[string]bool{"named.txt": true, "other.txt": true}}
 	if n := Sweep(ctx, cfg, 0, store); n != 0 || store.referenceReads != 0 {
-		t.Fatalf("a sweep of a missing folder removed %d and read the names %d times", n, store.referenceReads)
+		t.Fatalf("missing dir: removed=%d referenceReads=%d", n, store.referenceReads)
 	}
 	old, young := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
 	spillWrite(t, cfg, "default", "young.txt", young)
 	if n := Sweep(ctx, cfg, 0, store); n != 0 || store.referenceReads != 0 {
-		t.Fatalf("a sweep with no old result removed %d and read the names %d times", n, store.referenceReads)
+		t.Fatalf("no expired files: removed=%d referenceReads=%d", n, store.referenceReads)
 	}
 	spillWrite(t, cfg, "default", "old.txt", old)
 	spillWrite(t, cfg, "default", "named.txt", old)
@@ -295,37 +286,36 @@ func TestSweepRemovesOldResultsNoMessageNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := Sweep(ctx, cfg, 72*time.Hour, store); n != 0 || store.referenceReads != 0 {
-		t.Fatalf("a sweep under a longer retention removed %d and read the names %d times", n, store.referenceReads)
+		t.Fatalf("longer retention: removed=%d referenceReads=%d", n, store.referenceReads)
 	}
 	if n := Sweep(ctx, cfg, 0, store); n != 0 || !spillThere(cfg, "default", "old.txt") {
-		t.Fatalf("a sweep whose names can't be read removed %d", n)
+		t.Fatalf("unreadable references: removed=%d", n)
 	}
 	store.unreadable = nil
 	if n := Sweep(ctx, cfg, time.Hour, store); n != 1 {
-		t.Fatalf("Sweep() removed %d, want 1", n)
+		t.Fatalf("Sweep() = %d, want 1", n)
 	}
 	for name, there := range map[string]bool{"old.txt": false, "named.txt": true, "Other.txt": true, "young.txt": true, "folder.d": true} {
 		if spillThere(cfg, "default", name) != there {
-			t.Fatalf("after the sweep %s is there: %v, want %v", name, !there, there)
+			t.Fatalf("%s exists = %v, want %v", name, !there, there)
 		}
 	}
 	if store.referenceReads != 2 {
-		t.Fatalf("the sweeps read the names %d times, want 2", store.referenceReads)
+		t.Fatalf("referenceReads = %d, want 2", store.referenceReads)
 	}
 }
 
-// A saved result is written under the name SpillNames reads back from the block that stands in for it, so the sweep and the collection
-// find the file that a message names
+// TestSpillWritesUnderTheNameItsBlockGives verifies that Spill writes to a path extractable by SpillNames.
 func TestSpillWritesUnderTheNameItsBlockGives(t *testing.T) {
 	cfg := spillSettings(t)
 	content := strings.Repeat("line of output\n", 200)
 	block := Spill(&Env{Config: cfg}, content, "terminal", "call:42/x", 100, 50)
 	path, _, _, ok := Saved(block)
 	if !ok {
-		t.Fatalf("Spill() kept the result in full: %q", block)
+		t.Fatalf("Spill() returned inline block: %q", block)
 	}
 	names := SpillNames(block)
 	if len(names) != 1 || filepath.Join(filepath.Dir(path), names[0]) != path || !spillThere(cfg, "default", names[0]) {
-		t.Fatalf("SpillNames() of the block = %v, want the name of %s", names, path)
+		t.Fatalf("SpillNames() = %v, want basename of %s", names, path)
 	}
 }

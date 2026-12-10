@@ -17,38 +17,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a line of what an operation did reads
+// Tone classifies the severity or emphasis of a Reporter output line.
 type Tone int
 
 const (
 	TonePlain Tone = iota
-	// The heading of a step
+	// Step heading.
 	ToneStep
 	ToneGood
 	ToneWarn
 	ToneBad
-	// Said by the way, such as where a file is
+	// Supplemental detail such as a file path.
 	ToneDim
 )
 
-// Where an operation tells the user what it does
+// Reporter receives live progress and status output during package operations.
 type Reporter interface {
-	// A line of what happened, in its tone
+	// Appends a status or outcome line.
 	Line(text string, tone Tone)
-	// What goes on now, shown in place of the last status until the next line. Nobody sees it off a terminal
+	// Updates an ephemeral single-line status (no-op outside a terminal).
 	Status(text string)
-	// Whether a terminal shows the statuses, and how wide it is
+	// Reports whether output is an interactive terminal and its column width.
 	Terminal() (bool, int)
 }
 
-// Reporter that says nothing, for features installing on their own
+// quiet is a no-op Reporter used for non-interactive operations.
 type quiet struct{}
 
 func (quiet) Line(string, Tone)     {}
 func (quiet) Status(string)         {}
 func (quiet) Terminal() (bool, int) { return false, 0 }
 
-// The reporter, one saying nothing for none
+// reporter returns r if non-nil, or a no-op Reporter.
 func reporter(r Reporter) Reporter {
 	if r == nil {
 		return quiet{}
@@ -56,23 +56,22 @@ func reporter(r Reporter) Reporter {
 	return r
 }
 
-// A failure of the run said as its lines, what went wrong with what to do, and kept as a step of its receipt with the log of all the
-// program that failed said, which History opens
+// failed reports err to r and records the failure in the active receipt.
 func failed(ctx context.Context, r Reporter, name string, err error) {
 	r.Line(err.Error(), ToneBad)
 	if ie, ok := errors.AsType[*InstallError](err); ok && ie.Log != "" && receiptOf(ctx) != nil {
-		r.Line("History shows all it said.", ToneDim)
+		r.Line("See History for full output.", ToneDim)
 	}
 	receiptOf(ctx).failed(name, err)
 }
 
-// Download, unpack and check of one package as the user watches: redrawn in place on a terminal, a line every 4 MB off one
+// progress formats download, unpack, and verification updates for interactive and non-interactive reporters.
 type progress struct {
 	r        Reporter
 	name     string
 	last     int64
 	lastTime time.Time
-	// Something was fetched, so the install says when it is done
+	// Tracks whether any stage progress was emitted.
 	fetched bool
 }
 
@@ -88,7 +87,7 @@ func (p *progress) show(line string) {
 	p.r.Line(line, ToneDim)
 }
 
-// One step of the install: download with its bytes, unpack or verify with the archive it is on
+// report formats a stage transition or throttled download percentage update.
 func (p *progress) report(stage string, done, total int64, label string) {
 	p.fetched = true
 	switch stage {
@@ -123,23 +122,23 @@ func (p *progress) report(stage string, done, total int64, label string) {
 		strs.Size(float64(total))))
 }
 
-// Clears the progress so the verdict line starts clean
+// finish clears any active terminal status line.
 func (p *progress) finish() {
 	if live, _ := p.r.Terminal(); live {
 		p.r.Status("")
 	}
 }
 
-// A step a user watches behind one status line that names it, said as done once it succeeds. Its failure is said by what it returns
+// liveStep displays an in-progress status line and prints a completion line on success.
 type liveStep struct {
 	r     Reporter
 	label string
-	// What the success line says, the label when empty
+	// Completion message; defaults to label when empty.
 	done string
 	live bool
 }
 
-// Opens the status of a labelled step. An empty label runs silently
+// newLiveStep starts a liveStep status display; empty labels produce no output.
 func newLiveStep(r Reporter, label, done string) *liveStep {
 	r = reporter(r)
 	s := &liveStep{r: r, label: label, done: done}
@@ -154,14 +153,14 @@ func newLiveStep(r Reporter, label, done string) *liveStep {
 	return s
 }
 
-// Clears the status without a verdict, for a step that failed or runs again
+// discard clears the active status line without printing a completion message.
 func (s *liveStep) discard() {
 	if s.live {
 		s.r.Status("")
 	}
 }
 
-// Ends the status, saying the step is done when it succeeded
+// close finishes the status display and prints the completion message if ok.
 func (s *liveStep) close(ok bool) {
 	s.discard()
 	if ok && s.label != "" {
@@ -169,11 +168,10 @@ func (s *liveStep) close(ok bool) {
 	}
 }
 
-// Logs of failed steps kept in the logs folder
+// Maximum failure logs retained per profile.
 const logsKept = 20
 
-// Folder the whole output of the failed steps of a profile's runs is kept in, among the logs of the profile. The shared logs folder while
-// no profile is in use
+// logsDir returns the package failure logs directory for cfg, or the shared logs directory without a profile.
 func logsDir(cfg *config.Config) string {
 	if cfg.Profile() != "" {
 		return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", "programs")
@@ -181,20 +179,17 @@ func logsDir(cfg *config.Config) string {
 	return filepath.Join(cfg.Dir(), "logs", "programs")
 }
 
-// Folder of the logs of the failed steps of the profile of the settings, those of this host's when there are none
+// logsDir returns the package failure logs directory for cfg or the host config.
 func (h *Packages) logsDir(cfg *config.Config) string {
 	return logsDir(cmp.Or(cfg, h.config))
 }
 
-// Keeps the whole output of a failed step a feature of the profile ran, such as the npm install of a language server or the system
-// packages of the agent desktop, in the profile's logs folder where Log reads it. The file, empty when there is no output or it could not
-// be written
+// Keep writes masked failure output for a step to the profile's package logs directory and returns the file path.
 func Keep(cfg *config.Config, step, output string) string {
 	return keepLog(logsDir(cfg), step, output)
 }
 
-// Keeps the whole output of a failed step in a file of its own in the folder, masked and made as every log of icebath is, the oldest past
-// the limit removed. The file, empty when there is no output or it could not be written
+// keepLog writes masked output to a timestamped log file in dir and prunes old logs beyond logsKept.
 func keepLog(dir, step, output string) string {
 	if strings.TrimSpace(output) == "" {
 		return ""
@@ -217,7 +212,7 @@ func keepLog(dir, step, output string) string {
 	return path
 }
 
-// Logs of the failed steps of the profile of the settings, the newest last
+// Kept returns sorted paths of retained package log files for cfg, oldest first.
 func Kept(cfg *config.Config) []string {
 	dir := logsDir(cfg)
 	entries, _ := os.ReadDir(dir)
@@ -231,7 +226,7 @@ func Kept(cfg *config.Config) []string {
 	return out
 }
 
-// Whole output of a failed step from its log, refusing a file outside the logs folder of the profile
+// Log reads a retained log file inside the profile's package logs directory.
 func (h *Packages) Log(cfg *config.Config, path string) (string, error) {
 	dir, err := filepath.Abs(h.logsDir(cfg))
 	if err != nil {
@@ -242,7 +237,7 @@ func (h *Packages) Log(cfg *config.Config, path string) (string, error) {
 		return "", err
 	}
 	if filepath.Dir(file) != dir || !strings.HasSuffix(file, ".log") {
-		return "", errors.New("That file is not a log icebath keeps.")
+		return "", errors.New("path is not an icebath package log file")
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -251,8 +246,7 @@ func (h *Packages) Log(cfg *config.Config, path string) (string, error) {
 	return strings.ToValidUTF8(string(data), "�"), nil
 }
 
-// Whether the children of the profile's operations run with their most detailed output, which the log of a failure keeps: forced by the
-// ICEBATH_VERBOSE of its environment or implied by CI there
+// verbose reports whether child tool output should be verbose via ICEBATH_VERBOSE or CI env vars.
 func verbose(cfg *config.Config) bool {
 	switch v := strings.ToLower(strings.TrimSpace(cfg.Getenv("ICEBATH_VERBOSE"))); v {
 	case "1", "true", "yes", "on":

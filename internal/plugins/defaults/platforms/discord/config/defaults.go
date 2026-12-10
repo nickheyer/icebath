@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Discord has: servers with channels and threads, names people call the bot by, other bots, and roles
+// Shape defines Discord access rules: servers with channels, threads, mentions, bots, and roles.
 var Shape = access.Shape{Env: "DISCORD", Groups: true, Mentions: true, Bots: true, Roles: true,
 	ID: "a user ID or username (enable Developer Mode to use Copy User ID)"}
 

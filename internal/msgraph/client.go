@@ -22,42 +22,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Provider name a chat app of Microsoft gives its sign-in under, which Graph shares
+// Provider is the chat provider key used to reuse Microsoft app sign-in credentials.
 const Provider = "microsoft"
 
-// A token is fetched again this long before it ends, alpha's 120 seconds
+// skew refreshes cached access tokens two minutes before expiry.
 const skew = 2 * time.Minute
 
-// Longest one request takes, and the tries of one that failed for a reason that passes
+// Request timeout and maximum retry attempts for transient failures.
 const (
 	requestLimit = 60 * time.Second
 	tries        = 4
 )
 
-// Most bytes of an answer read as JSON
+// answerLimit caps JSON response body reads.
 const answerLimit = 32 << 20
 
-// How the app reaches Microsoft Graph for a profile: its organisation, client id and secret, where it signs in and what its token is asked
-// for, Graph's address, and whose they are
+// Credentials stores the OAuth app registration and endpoints used to access Microsoft Graph.
 type Credentials struct {
 	Tenant, Client, Secret, Login, Scope, Graph string
-	// The settings of Microsoft Graph, or the chat app whose sign-in they share, by its title
+	// Credential source description (Microsoft Graph settings or a chat integration).
 	From string
 }
 
-// The app registration of the profile: the settings of Microsoft Graph, each empty one taken from the chat app of the organisation that
-// signs in at Microsoft. What is missing, in words a user reads
+// Credentials resolves Microsoft Graph settings for cfg, falling back to a configured Microsoft chat app.
 func (g *Graph) Credentials(cfg *config.Config) (Credentials, string) {
 	own := Credentials{Tenant: strings.TrimSpace(cfg.GetString(msgraphconfig.TenantID)),
 		Client: strings.TrimSpace(cfg.GetString(msgraphconfig.ClientID)), Secret: strings.TrimSpace(cfg.GetString(msgraphconfig.ClientSecret)),
 		Login: strings.TrimSpace(cfg.GetString(msgraphconfig.Authority)),
 		Scope: strings.TrimSpace(cfg.GetString(msgraphconfig.Scope)),
 		Graph: strings.TrimRight(strings.TrimSpace(cfg.GetString(msgraphconfig.GraphURL)), "/"),
-		From:  "the Microsoft Graph settings"}
+		From:  "Microsoft Graph settings"}
 	if (own.Client == "" || own.Secret == "" || own.Tenant == "" || own.Login == "") && g.chats != nil {
 		if shared, title, ok := g.chats.SignIn(cfg, Provider); ok {
 			if own.Client == "" && own.Secret == "" {
-				own.Client, own.Secret, own.From = shared.Client, shared.Secret, "the "+title+" chat app"
+				own.Client, own.Secret, own.From = shared.Client, shared.Secret, title+" chat app"
 			}
 			own.Tenant = cmp.Or(own.Tenant, shared.Tenant)
 			own.Login = cmp.Or(own.Login, shared.Login)
@@ -66,22 +64,22 @@ func (g *Graph) Credentials(cfg *config.Config) (Credentials, string) {
 	own.Login = strings.TrimRight(cmp.Or(own.Login, msgraphconfig.DefaultAuthority), "/")
 	var missing []string
 	if own.Client == "" {
-		missing = append(missing, "the app id")
+		missing = append(missing, "app ID")
 	}
 	if own.Secret == "" {
-		missing = append(missing, "the client secret")
+		missing = append(missing, "client secret")
 	}
 	if own.Tenant == "" {
-		missing = append(missing, "the organisation")
+		missing = append(missing, "tenant ID")
 	}
 	if len(missing) == 0 {
 		return own, ""
 	}
-	return own, "Microsoft Graph lacks " + strs.And(missing) + ". Set them under Microsoft Graph in the settings, or set up the Teams " +
-		"chat app, whose app registration is used while these are empty."
+	return own, "Microsoft Graph is missing " + strs.And(missing) + ". Configure them under Microsoft Graph in settings, or set up the Teams " +
+		"chat app to share its app registration."
 }
 
-// A failure Microsoft Graph answered: its status, its code and words, and how long it asked to wait
+// Failure represents an HTTP error response from Microsoft Graph.
 type Failure struct {
 	Status        int
 	Code, Message string
@@ -90,23 +88,23 @@ type Failure struct {
 }
 
 func (f *Failure) Error() string {
-	text := fmt.Sprintf("Microsoft Graph answered %d to %s %s", f.Status, f.Method, f.Path)
+	text := fmt.Sprintf("Microsoft Graph returned %d for %s %s", f.Status, f.Method, f.Path)
 	if f.Message != "" {
 		text += ": " + strs.Line(f.Message)
 	}
 	switch f.Status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		text += ". The app may lack a permission, or an admin may need to grant consent to it again in the Azure portal."
+		text += ". The app may be missing a permission or require renewed admin consent in the Azure portal."
 	}
 	return strings.TrimSuffix(text, ".") + "."
 }
 
-// Whether the failure passes, so the same request may go again later
+// Passing reports whether the failure is transient and safe to retry.
 func (f *Failure) Passing() bool {
 	return f.Status == http.StatusTooManyRequests || f.Status == http.StatusRequestTimeout || f.Status >= 500
 }
 
-// Status of a failure of Graph, 0 for any other error
+// StatusOf extracts the HTTP status code from a Failure error, or 0 otherwise.
 func StatusOf(err error) int {
 	if failure, ok := errors.AsType[*Failure](err); ok {
 		return failure.Status
@@ -114,13 +112,13 @@ func StatusOf(err error) int {
 	return 0
 }
 
-// A token of the app and when it ends
+// token caches an OAuth access token and its expiration timestamp.
 type token struct {
 	value string
 	until time.Time
 }
 
-// How the token of an app registration stands, as a user checks it
+// Health summarizes cached token status and app configuration for diagnostics.
 type Health struct {
 	Cached  bool
 	Expires time.Time
@@ -130,7 +128,7 @@ type Health struct {
 	Login   string
 }
 
-// Tokens of the app registrations of the profiles, by where they sign in, their organisation and their client
+// tokens caches OAuth access tokens keyed by authority, tenant, client ID, and scope.
 type tokens struct {
 	mu   sync.Mutex
 	kept map[string]token
@@ -140,16 +138,16 @@ func newTokens() *tokens {
 	return &tokens{kept: map[string]token{}}
 }
 
-// A Graph client of an app registration
+// Client executes authenticated requests against Microsoft Graph.
 type Client struct {
 	creds  Credentials
 	tokens *tokens
 	http   *http.Client
-	// A user's token the client sends in place of the app's, empty for the app's
+	// Optional delegated bearer token overriding app-only credentials.
 	fixed string
 }
 
-// The Graph client of the profile's app registration, refused with what is missing
+// Client builds a Graph Client for cfg, returning an error if required credentials are missing.
 func (g *Graph) Client(cfg *config.Config) (*Client, error) {
 	creds, missing := g.Credentials(cfg)
 	if missing != "" {
@@ -160,24 +158,24 @@ func (g *Graph) Client(cfg *config.Config) (*Client, error) {
 	return &Client{creds: creds, tokens: g.tokens, http: client}, nil
 }
 
-// The client sending a user's token in place of the app's, such as one that may post in a chat
+// As returns a shallow copy of Client authenticated with a delegated user token.
 func (c *Client) As(token string) *Client {
 	copied := *c
 	copied.fixed = strings.TrimSpace(token)
 	return &copied
 }
 
-// The app registration the client reaches Graph with
+// Credentials returns the resolved app credentials used by this client.
 func (c *Client) Credentials() Credentials {
 	return c.creds
 }
 
-// Key a token is kept under
+// key returns the cache key for this client's app token.
 func (c *Client) key() string {
 	return c.creds.Login + "|" + c.creds.Tenant + "|" + c.creds.Client + "|" + c.creds.Scope
 }
 
-// How the token of the client stands
+// Health returns the current token cache state and credential metadata.
 func (c *Client) Health() Health {
 	c.tokens.mu.Lock()
 	kept, ok := c.tokens.kept[c.key()]
@@ -186,7 +184,7 @@ func (c *Client) Health() Health {
 		From: c.creds.From, Login: c.creds.Login}
 }
 
-// A token of the app, the one kept while it lasts unless a fresh one is asked for
+// Token returns a valid app-only access token, refreshing when expired or when fresh is true.
 func (c *Client) Token(ctx context.Context, fresh bool) (string, error) {
 	c.tokens.mu.Lock()
 	kept, ok := c.tokens.kept[c.key()]
@@ -204,7 +202,7 @@ func (c *Client) Token(ctx context.Context, fresh bool) (string, error) {
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	answer, err := c.http.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("Microsoft's sign-in could not be reached: %s", httpx.Unaddressed(err).Error())
+		return "", fmt.Errorf("Could not reach Microsoft authentication server: %s", httpx.Unaddressed(err).Error())
 	}
 	defer answer.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(answer.Body, 1<<20))
@@ -216,7 +214,7 @@ func (c *Client) Token(ctx context.Context, fresh bool) (string, error) {
 	}
 	json.Unmarshal(body, &granted)
 	if answer.StatusCode >= 400 || granted.Token == "" {
-		return "", fmt.Errorf("Microsoft refused the app's sign-in with %d: %s", answer.StatusCode,
+		return "", fmt.Errorf("Microsoft rejected app authentication with status %d: %s", answer.StatusCode,
 			strs.Line(strs.Filled(granted.Description, granted.Error, http.StatusText(answer.StatusCode))))
 	}
 	got := token{value: granted.Token, until: time.Now().Add(time.Duration(max(granted.Seconds, 60)) * time.Second)}
@@ -226,14 +224,14 @@ func (c *Client) Token(ctx context.Context, fresh bool) (string, error) {
 	return got.value, nil
 }
 
-// Forgets the kept token of the client
+// forget evicts the cached token for this client.
 func (c *Client) forget() {
 	c.tokens.mu.Lock()
 	delete(c.tokens.kept, c.key())
 	c.tokens.mu.Unlock()
 }
 
-// Address of a path of Graph, or the address itself when it is whole
+// address resolves a relative Graph path or returns a full URL unchanged.
 func (c *Client) address(path string) string {
 	if strings.HasPrefix(path, "https://") || strings.HasPrefix(path, "http://") {
 		return path
@@ -241,15 +239,12 @@ func (c *Client) address(path string) string {
 	return c.creds.Graph + "/" + strings.TrimPrefix(path, "/")
 }
 
-// Whether an address is one of Graph, which the app's token is sent to: an address on the origin of Graph's address, its scheme, host
-// and effective port, so a next page or a download address on plain http or on another port never gets the token. A download address
-// Graph hands out on another host carries its own permission
+// ours reports whether address shares the configured Graph origin so bearer tokens never leak to external hosts or plain HTTP.
 func (c *Client) ours(address string) bool {
 	return httpx.SameBaseOrigin(c.creds.Graph, address)
 }
 
-// Makes one request with the app's token, trying again after a token refused once, a rate limit or a failure of Graph that passes, as
-// long as Retry-After asks or half a second doubling to eight. The answer whose status is below 400
+// do sends an authenticated Graph HTTP request with retry and Retry-After backoff for transient errors.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, header http.Header) (*http.Response, error) {
 	address := c.address(path)
 	if len(query) > 0 {
@@ -291,7 +286,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			last = fmt.Errorf("Microsoft Graph could not be reached: %s", httpx.Unaddressed(err).Error())
+			last = fmt.Errorf("Could not reach Microsoft Graph: %s", httpx.Unaddressed(err).Error())
 		case answer.StatusCode < 400:
 			return answer, nil
 		default:
@@ -321,7 +316,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	return nil, last
 }
 
-// The failure an answer of Graph says, in Graph's own words where it gave some
+// failed parses a Graph HTTP error response into a Failure.
 func failed(answer *http.Response, method, path string) *Failure {
 	data, _ := io.ReadAll(io.LimitReader(answer.Body, 64<<10))
 	var said struct {
@@ -341,13 +336,13 @@ func failed(answer *http.Response, method, path string) *Failure {
 	return failure
 }
 
-// A path as a failure names it, without the query of a download address, which carries its permission
+// shownPath strips query parameters (which may contain SAS tokens) from path for safe error reporting.
 func shownPath(path string) string {
 	before, _, _ := strings.Cut(path, "?")
 	return before
 }
 
-// Reads the JSON answer of a GET into out
+// Get sends a GET request and decodes the JSON response into out.
 func (c *Client) Get(ctx context.Context, path string, query url.Values, out any) error {
 	answer, err := c.do(ctx, http.MethodGet, path, query, nil, nil)
 	if err != nil {
@@ -356,7 +351,7 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values, out any
 	return decode(answer, out)
 }
 
-// Sends the body and reads the JSON answer into out, nil out for none
+// Send sends a request with an optional JSON body and decodes the response into out.
 func (c *Client) Send(ctx context.Context, method, path string, body, out any) error {
 	answer, err := c.do(ctx, method, path, nil, body, nil)
 	if err != nil {
@@ -365,7 +360,7 @@ func (c *Client) Send(ctx context.Context, method, path string, body, out any) e
 	return decode(answer, out)
 }
 
-// Decodes a JSON answer into out, an empty answer leaving out as it is
+// decode reads and unmarshals a JSON response body into out, ignoring empty bodies.
 func decode(answer *http.Response, out any) error {
 	defer answer.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(answer.Body, answerLimit))
@@ -376,12 +371,12 @@ func decode(answer *http.Response, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("Microsoft Graph answered %s with a response that is not JSON.", answer.Request.URL.Path)
+		return fmt.Errorf("Microsoft Graph returned non-JSON response from %s.", answer.Request.URL.Path)
 	}
 	return nil
 }
 
-// Every item of a collection of Graph, following @odata.nextLink from page to page
+// Collect fetches all pages of a Graph collection by following @odata.nextLink.
 func (c *Client) Collect(ctx context.Context, path string, query url.Values) ([]json.RawMessage, error) {
 	var out []json.RawMessage
 	next := path
@@ -399,7 +394,7 @@ func (c *Client) Collect(ctx context.Context, path string, query url.Values) ([]
 	return out, nil
 }
 
-// Downloads what the path holds into the file, through a part file renamed once it is whole: its size and type
+// Download streams path into file atomically via a .part file, returning byte size and Content-Type.
 func (c *Client) Download(ctx context.Context, path, file string, accept string) (int64, string, error) {
 	header := http.Header{}
 	if accept != "" {
@@ -424,7 +419,7 @@ func (c *Client) Download(ctx context.Context, path, file string, accept string)
 	}
 	if err != nil {
 		os.Remove(part)
-		return 0, "", fmt.Errorf("The download from Microsoft Graph broke off: %s", err.Error())
+		return 0, "", fmt.Errorf("Microsoft Graph download failed: %s", err.Error())
 	}
 	if err := os.Rename(part, file); err != nil {
 		os.Remove(part)

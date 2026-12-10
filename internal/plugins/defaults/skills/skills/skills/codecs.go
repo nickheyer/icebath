@@ -10,50 +10,45 @@ import (
 	"unicode/utf8"
 )
 
-// How a scan reads a Python file whose coding line names a codec
+// codecKind describes how a scan handles a Python coding declaration.
 type codecKind uint8
 
 const (
-	// utf-8 or utf-8-sig, which the UTF-8 view reads already
+	// utf-8 or utf-8-sig, already handled by the UTF-8 view.
 	unicodeCodec codecKind = iota
-	// A codec CPython refuses a source file for: one that is not a text encoding, or undefined, which decodes nothing
+	// Non-text or undefined codec rejected by CPython.
 	refusedCodec
-	// A codec decoded here as CPython decodes it
+	// Codec decoded with CPython semantics.
 	decodedCodec
 )
 
-// An error CPython raises while it decodes
+// failure represents an error raised by CPython while decoding.
 type failure uint8
 
 const (
-	// No error
+	// No error.
 	noFailure failure = iota
-	// A UnicodeError: a sequence that does not decode, or a codec that refuses the error handler, as idna refuses replace
+	// UnicodeError: invalid byte sequence or unsupported error handler (e.g., idna rejecting replace).
 	unicodeFailure
-	// An error outside UnicodeError, which no error handler catches and upstream's guard does not suppress: the internal codec
-	// error of ISO-2022-JP-2's single shift into JIS X 0201 Roman, punycode's OverflowError for a position past a Py_ssize_t,
-	// the OSError of a Windows code page call
+	// Non-UnicodeError exception (ISO-2022-JP-2 ESC N Roman internal error, punycode OverflowError, or Windows OSError).
 	internalFailure
 )
 
-// What CPython makes of bytes under a codec: the text under the replace handler, the error strict decoding meets first, and
-// the error that escapes the replace handler. A lone surrogate, which CPython's text can hold and a Go string cannot, is U+FFFD
+// decoded stores the replace-mode text (lone surrogates mapped to U+FFFD) plus strict and replace error flags.
 type decoded struct {
 	text    string
 	strict  failure
 	replace failure
 }
 
-// A codec CPython finds for a coding line
+// codec represents a resolved CPython encoding.
 type codec struct {
 	kind codecKind
-	// What CPython makes of bytes under the codec. Set for a decoded codec
+	// decode decodes raw bytes; set when kind == decodedCodec.
 	decode func(raw []byte) decoded
 }
 
-// Whether CPython takes the coding lines under the codec, as tokenize.detect_encoding checks them before it runs the file: no
-// NUL byte, and strict decoding raises no UnicodeError. An error outside UnicodeError raises out of upstream's guard, which
-// then refuses the skill; the scan here goes on to the view, which differs from the UTF-8 view, so the file is flagged
+// checks reports whether CPython accepts the coding cookie lines (no NUL bytes and no strict UnicodeError).
 func (c codec) checks(line []byte) bool {
 	if bytes.IndexByte(line, 0) >= 0 {
 		return false
@@ -68,8 +63,7 @@ func (c codec) checks(line []byte) bool {
 	return c.decode(line).strict != unicodeFailure
 }
 
-// The text CPython runs the file as, and whether it is the UTF-8 view's own. A codec that raises a UnicodeError under replace,
-// as idna does, gives upstream's Latin-1 view, which never counts as the UTF-8 view's own
+// view returns the decoded text and whether it matches the UTF-8 view; codecs raising UnicodeError under replace fall back to Latin-1.
 func (c codec) view(raw []byte, text string) (string, bool) {
 	d := c.decode(raw)
 	if d.replace == unicodeFailure {
@@ -78,7 +72,7 @@ func (c codec) view(raw []byte, text string) (string, bool) {
 	return d.text, d.replace == noFailure && d.text == text
 }
 
-// The bytes read as Latin-1, each its own character
+// latin1 decodes raw bytes directly as Latin-1 code points.
 func latin1(raw []byte) string {
 	var out strings.Builder
 	out.Grow(len(raw))
@@ -88,9 +82,8 @@ func latin1(raw []byte) string {
 	return out.String()
 }
 
-// The codec CPython's codecs.lookup finds for a name: the name lowered, its runs of other characters than letters, digits and dots
-// joined into one underscore, then read through the aliases of Lib/encodings/aliases.py or as a module of Lib/encodings, and on
-// Windows through the search function CPython registers there for the code pages Windows decodes
+// lookupCodec resolves an encoding name using CPython normalization, Lib/encodings/aliases.py,
+// module tables, and Windows code page fallback.
 func lookupCodec(name string) (codec, bool) {
 	var folded []byte
 	punct := false
@@ -128,12 +121,11 @@ func lookupCodec(name string) (codec, bool) {
 			return c, true
 		}
 	}
-	// CPython hands its search functions the name normalized and lowered as the key is, so cp65--000 reads as cp65_000
+	// CPython passes normalized lowercase names to search functions (so cp65--000 becomes cp65_000).
 	return codePageNamed(key)
 }
 
-// Aliases of CPython's codec modules, from Lib/encodings/aliases.py, each line a module and its aliases. csHPRoman8 is there in
-// mixed case, so no lowered name reaches it, in CPython as here
+// aliasList maps CPython Lib/encodings/aliases.py aliases to module names. csHPRoman8 is intentionally mixed-case and unreachable via lowercase lookup.
 const aliasList = `ascii: 646 ansi_x3.4_1968 ansi_x3_4_1968 ansi_x3.4_1986 cp367 csascii ibm367 iso646_us iso_646.irv_1991 iso_ir_6 us us_ascii
 base64_codec: base64 base_64
 big5: big5_tw csbig5 x_mac_trad_chinese
@@ -234,7 +226,7 @@ utf_8: u8 utf utf8 utf8_ucs2 utf8_ucs4 cp65001
 uu_codec: uu
 zlib_codec: zip zlib`
 
-// Module of each alias
+// codecAliases builds the alias-to-module lookup map.
 var codecAliases = sync.OnceValue(func() map[string]string {
 	aliases := map[string]string{}
 	for _, line := range strings.Split(aliasList, "\n") {
@@ -246,14 +238,14 @@ var codecAliases = sync.OnceValue(func() map[string]string {
 	return aliases
 })
 
-// The single byte modules of CPython's Lib/encodings that decode through a decoding table, each with its table in charsets.bin
+// singleByteModules lists single-byte Lib/encodings modules with tables stored in charsets.bin.
 const singleByteModules = `cp037 cp1006 cp1026 cp1125 cp1140 cp1250 cp1251 cp1252 cp1253 cp1254 cp1255 cp1256 cp1257 cp1258 cp273 cp424
 cp437 cp500 cp720 cp737 cp775 cp850 cp852 cp855 cp856 cp857 cp858 cp860 cp861 cp862 cp863 cp864 cp865 cp866 cp869 cp874 cp875
 hp_roman8 iso8859_10 iso8859_11 iso8859_13 iso8859_14 iso8859_15 iso8859_16 iso8859_2 iso8859_3 iso8859_4 iso8859_5 iso8859_6
 iso8859_7 iso8859_8 iso8859_9 koi8_r koi8_t koi8_u kz1048 mac_arabic mac_croatian mac_cyrillic mac_farsi mac_greek mac_iceland
 mac_latin2 mac_roman mac_romanian mac_turkish palmos ptcp154 tis_620`
 
-// Every codec module of CPython's Lib/encodings by name but mbcs and oem, which only Windows has (codePageModule)
+// codecModules maps CPython encoding module names to codecs (excluding Windows-only mbcs and oem).
 var codecModules = sync.OnceValue(func() map[string]codec {
 	refused := codec{kind: refusedCodec}
 	latin := codec{kind: decodedCodec, decode: func(raw []byte) decoded { return decoded{text: latin1(raw)} }}
@@ -294,12 +286,12 @@ var codecModules = sync.OnceValue(func() map[string]codec {
 	return modules
 })
 
-// A codec of CPython's cjkcodecs
+// multibyteCodec wraps a stateful or stateless CJK decoder.
 func multibyteCodec(init func(*mbState), dec mbDecoder) codec {
 	return codec{kind: decodedCodec, decode: multibyte(init, dec)}
 }
 
-// A codec whose decoder gives its text and whether every byte decoded, and that raises nothing else
+// plain wraps a decoder returning (text, clean) without non-UnicodeError failures.
 func plain(decode func([]byte) (string, bool)) codec {
 	return codec{kind: decodedCodec, decode: func(raw []byte) decoded {
 		text, clean := decode(raw)
@@ -311,7 +303,7 @@ func plain(decode func([]byte) (string, bool)) codec {
 	}}
 }
 
-// ASCII: a byte from 0x80 is U+FFFD
+// decodeASCII decodes ASCII bytes, replacing bytes >= 0x80 with U+FFFD.
 func decodeASCII(raw []byte) decoded {
 	var out strings.Builder
 	out.Grow(len(raw))
@@ -328,8 +320,7 @@ func decodeASCII(raw []byte) decoded {
 	return d
 }
 
-// UTF-16 as CPython decodes it: big or little endian, a leading byte order mark choosing the order when bom is set, little endian
-// without one, and each bad unit or trailing odd byte one U+FFFD
+// utf16Codec decodes UTF-16 with optional BOM detection, replacing invalid surrogates or trailing bytes with U+FFFD.
 func utf16Codec(bigEndian, bom bool) func([]byte) (string, bool) {
 	return func(raw []byte) (string, bool) {
 		be := bigEndian
@@ -379,8 +370,7 @@ func utf16Codec(bigEndian, bom bool) func([]byte) (string, bool) {
 	}
 }
 
-// UTF-32 as CPython decodes it: big or little endian, a leading byte order mark choosing the order when bom is set, and each unit
-// out of range or a surrogate, or trailing bytes short of a unit, one U+FFFD
+// utf32Codec decodes UTF-32 with optional BOM detection, replacing out-of-range or surrogate values and trailing bytes with U+FFFD.
 func utf32Codec(bigEndian, bom bool) func([]byte) (string, bool) {
 	return func(raw []byte) (string, bool) {
 		be := bigEndian
@@ -415,7 +405,7 @@ func utf32Codec(bigEndian, bom bool) func([]byte) (string, bool) {
 	}
 }
 
-// Value of a base64 character of UTF-7, -1 for another byte
+// base64Value returns the 0-63 base64 value for a UTF-7 character, or -1.
 func base64Value(c byte) int {
 	switch {
 	case c >= 'A' && c <= 'Z':
@@ -432,8 +422,7 @@ func base64Value(c byte) int {
 	return -1
 }
 
-// UTF-7 as CPython decodes it: + opens base64 UTF-16, which any other byte closes and a - closing it is dropped, +- is a plus, and
-// each ill-formed sequence one U+FFFD. A lone surrogate, which a Go string cannot hold, is U+FFFD too
+// decodeUTF7 decodes UTF-7 following CPython semantics (+ shifts into base64 UTF-16, +- produces '+', invalid sequences emit U+FFFD).
 func decodeUTF7(raw []byte) (string, bool) {
 	var out strings.Builder
 	clean := true
@@ -478,7 +467,7 @@ func decodeUTF7(raw []byte) (string, bool) {
 			}
 			shifted = false
 			if bits >= 6 || bits > 0 && buffer != 0 {
-				// A partial character or bits left over that are not zero: the byte that closed the sequence goes with it
+				// Incomplete character or non-zero trailing bits consume the closing byte.
 				s++
 				surrogate = 0
 				bad()
@@ -520,7 +509,7 @@ func decodeUTF7(raw []byte) (string, bool) {
 	return out.String(), clean
 }
 
-// Value of a hex digit, -1 for another byte
+// hexValue returns the 0-15 value for a hex digit, or -1.
 func hexValue(c byte) int {
 	switch {
 	case c >= '0' && c <= '9':
@@ -533,8 +522,7 @@ func hexValue(c byte) int {
 	return -1
 }
 
-// unicode_escape as CPython decodes it, or raw_unicode_escape when raw is set: bytes as Latin-1, and the backslash escapes of a
-// Python string, only \u and \U for raw. Each escape that does not decode is one U+FFFD; an unknown escape stays as written
+// decodeEscapes decodes unicode_escape (or raw_unicode_escape when raw is true) over Latin-1 bytes.
 func decodeEscapes(src []byte, raw bool) (string, bool) {
 	var out strings.Builder
 	clean := true
@@ -642,17 +630,14 @@ func decodeEscapes(src []byte, raw bool) (string, bool) {
 	return out.String(), clean
 }
 
-// Short names of the leading consonants, vowels and trailing consonants of Hangul syllables
+// Hangul syllable component names for \N{HANGUL SYLLABLE ...} lookups.
 var (
 	hangulLead  = strings.Split("G GG N D DD R M B BB S SS  J JJ C K T P H", " ")
 	hangulVowel = strings.Split("A AE YA YAE EO E YEO YE O WA WAE OE YO U WEO WE WI YU EU YI I", " ")
 	hangulTrail = strings.Split(" G GG GS N NJ NH D L LG LM LB LS LT LP LH M B BS S SS NG J C K T P H", " ")
 )
 
-// The character a \N{...} escape names, as CPython's unicodedata finds it (Modules/unicodedata.c, _getcode): ASCII letters in
-// any case; HANGUL SYLLABLE and the letters of a syllable, each the longest that fits; CJK UNIFIED IDEOGRAPH- and TANGUT
-// IDEOGRAPH- with four to six hex digits, no leading zero, of a code point in the prefix's own ranges, and no other name after
-// either prefix; else a name or an alias of CPython's Unicode database, never a named sequence
+// charNamed resolves a \N{...} character name following CPython's unicodedata _getcode rules.
 func charNamed(name []byte) (rune, bool) {
 	upper := make([]byte, len(name))
 	for i, c := range name {
@@ -703,7 +688,7 @@ func charNamed(name []byte) (rune, bool) {
 	return r, ok
 }
 
-// The longest of the names that opens the text, as CPython's find_syllable takes it: its index, -1 for none, and its length
+// syllable returns the index and byte length of the longest matching syllable component at the start of text, or (-1, 0).
 func syllable(text []byte, names []string) (int, int) {
 	best, length := -1, -1
 	for i, name := range names {
@@ -717,12 +702,12 @@ func syllable(text []byte, names []string) (int, int) {
 	return best, max(length, 0)
 }
 
-// Punycode threshold of a digit at the position, for the bias
+// punyThreshold computes the RFC 3492 threshold for digit j and bias.
 func punyThreshold(j, bias int) int {
 	return max(1, min(26, 36*(j+1)-bias))
 }
 
-// Bias of the next punycode number after one of delta, among the characters so far
+// punyAdapt computes the next RFC 3492 bias after delta over chars code points.
 func punyAdapt(delta *big.Int, first bool, chars int) int {
 	d := new(big.Int).Set(delta)
 	if first {
@@ -741,15 +726,11 @@ func punyAdapt(delta *big.Int, first bool, chars int) int {
 	return divisions + int(36*small/(small+38))
 }
 
-// The largest Py_SSIZE_T, past which CPython cannot report a position
+// maxSsize is the maximum signed 64-bit Py_ssize_t value.
 var maxSsize = big.NewInt(1<<63 - 1)
 
-// Punycode as CPython decodes it (Lib/encodings/punycode.py): the ASCII before the last hyphen kept, each non-ASCII byte there
-// one U+FFFD, and the digits after it inserting characters until one does not decode, where decoding stops. A character past
-// U+10FFFF is a question mark. Strict decoding raises at the first of these; at a character past U+10FFFF it raises the error
-// at its insertion position, and each caller that raises it again moves the position on: punycode_decode by the bytes up to
-// the hyphen, outer by what the callers above add, as idna adds its xn-- prefix and the label's place in its input. A position
-// that no longer fits a Py_ssize_t makes it OverflowError, which no handler catches
+// decodePunycode decodes punycode following CPython's Lib/encodings/punycode.py;
+// outer offsets the error position for caller prefixes (e.g., xn--).
 func decodePunycode(text []byte, outer int64) decoded {
 	d := decoded{}
 	fail := func(f failure) {
@@ -759,7 +740,7 @@ func decodePunycode(text []byte, outer int64) decoded {
 	}
 	var base []rune
 	extended := text
-	// Last position the error of a character past U+10FFFF can stand at once every caller moved it on
+	// Maximum error offset before exceeding Py_ssize_t.
 	limit := new(big.Int).Sub(maxSsize, big.NewInt(outer))
 	if at := bytes.LastIndexByte(text, '-'); at >= 0 {
 		limit.Sub(limit, big.NewInt(int64(at+1)))
@@ -827,7 +808,7 @@ func decodePunycode(text []byte, outer int64) decoded {
 	return d
 }
 
-// Punycode of a label as CPython encodes it, RFC 3492: its ASCII, a hyphen when there is any, then the digits of the rest
+// encodePunycode encodes a label into RFC 3492 punycode.
 func encodePunycode(label string) string {
 	runes := []rune(label)
 	var out []byte
@@ -878,14 +859,12 @@ func encodePunycode(label string) string {
 	return string(out)
 }
 
-// idna as CPython decodes it: it refuses every error handler but strict, a UnicodeError, so upstream reads the file as Latin-1;
-// strict decoding is idnaStrict
+// decodeIDNA decodes IDNA labels. Replace mode always fails with UnicodeError so callers fall back to Latin-1.
 func decodeIDNA(raw []byte) decoded {
 	return decoded{strict: idnaStrict(raw), replace: unicodeFailure}
 }
 
-// How CPython's idna codec fares decoding the lines strictly: ASCII without the xn-- prefix decodes as it is, and each label of
-// the rest must be ASCII and, holding the xn-- prefix, punycode that decodes and encodes back to the same label through ToASCII
+// idnaStrict validates IDNA 2003 labels strictly following CPython's idna codec.
 func idnaStrict(line []byte) failure {
 	if len(line) == 0 || !bytes.Contains(bytes.ToLower(line), []byte("xn--")) && ascii(string(line)) {
 		return noFailure
@@ -894,7 +873,7 @@ func idnaStrict(line []byte) failure {
 	if len(labels[len(labels)-1]) == 0 {
 		labels = labels[:len(labels)-1]
 	}
-	// Where each label starts in the lines, which the codec adds to the position of an error it raises again
+	// Label offset in input, added to punycode OverflowError position checks.
 	offset := -1
 	for _, label := range labels {
 		offset++
@@ -922,7 +901,7 @@ func idnaStrict(line []byte) failure {
 	return noFailure
 }
 
-// ToASCII of IDNA 2003 as CPython's idna codec gives it, false where it raises
+// idnaASCII runs IDNA 2003 ToASCII on a label, returning (encoded, true) or ("", false) on error.
 func idnaASCII(label string) (string, bool) {
 	if ascii(label) {
 		return label, len(label) > 0 && len(label) < 64
@@ -941,10 +920,7 @@ func idnaASCII(label string) (string, bool) {
 	return encoded, len(encoded) < 64
 }
 
-// Nameprep as CPython's idna codec applies it (Lib/encodings/idna.py): what table B.1 maps to nothing dropped, the case folding of
-// table B.2, NFKC, and false when a character of the prohibited tables remains or right to left letters (D.1) mix with left to
-// right ones (D.2) or do not open and close the label. The tables are the Unicode 3.2 ones of RFC 3454 that Lib/stringprep.py
-// carries; the NFKC is CPython's own Unicode database's
+// nameprep applies RFC 3454 Stringprep and Unicode 3.2 NFKC following CPython's Lib/encodings/idna.py.
 func nameprep(label string) (string, bool) {
 	t := charsets()
 	var mapped []rune
@@ -979,11 +955,7 @@ func nameprep(label string) (string, bool) {
 	return string(runes), true
 }
 
-// NFKC of unicodedata.ucd_3_2_0, which nameprep applies (Modules/unicodedata.c, nfd_nfkd and nfc_nfkc): each code point's Unicode
-// 3.2 compatibility decomposition and Hangul syllables into their letters; each run of combining marks sorted by class, stably;
-// then CPython's composition with its current classes and pairs: a code point that opens a pair takes in each following one it
-// composes with that a mark of an equal or higher class does not block, and a leading consonant and a vowel, with a trailing
-// consonant after them, make a Hangul syllable
+// nfkc32 applies Unicode 3.2 compatibility decomposition and CPython composition rules.
 func nfkc32(runes []rune) []rune {
 	t := charsets()
 	var dec []rune

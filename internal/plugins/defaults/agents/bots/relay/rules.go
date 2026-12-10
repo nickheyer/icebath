@@ -12,13 +12,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// Keeps the prompt of every Bot Session in step with the teammate rules of its bot, as the roster, the titles and roles of the bots, the peers
-// and the settings change: a prompt kept that lacks the rules as they stand now, or holds rules its bot no longer has, is built again at
-// the next reply of its Bot Session. Each Bot Session found is marked as one on the way, as one made elsewhere comes unmarked
+// Refreshes Bot Session prompts when teammate rules no longer match the current roster, peers, or settings.
 func (r *Relay) rules(ctx context.Context) {
 	names, err := r.bots.Profiles()
 	if err != nil {
-		log.Debug().Err(err).Msg("The profiles could not be listed to refresh their Bot Session prompts")
+		log.Debug().Err(err).Msg("Could not list profiles to refresh Bot Session prompts")
 		return
 	}
 	for _, name := range names {
@@ -30,16 +28,15 @@ func (r *Relay) rules(ctx context.Context) {
 			continue
 		}
 		if err := r.Rule(ctx, name); err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("A Bot Session prompt could not be rebuilt for the current roster")
+			log.Warn().Str("profile", name).Err(err).Msg("Could not rebuild Bot Session prompt for current roster")
 			continue
 		}
-		log.Info().Str("profile", name).Msg("A Bot Session prompt was rebuilt because its teammates changed")
+		log.Info().Str("profile", name).Msg("Rebuilt Bot Session prompt after teammate change")
 	}
 }
 
-// Whether the prompt kept for the Bot Session of the profile holds the teammate rules of its bot as they stand, and none when its bot has
-// none. true for a profile with no Bot Session or none of whose prompt is kept yet, which is built with the rules as they stand at its
-// first reply
+// Ruled reports whether the profile's stored Bot Session prompt matches its current teammate rules.
+// Returns true if the profile has no Bot Session or no stored prompt yet.
 func (r *Relay) Ruled(ctx context.Context, name string) (bool, error) {
 	chat, err := r.Chat(ctx, name, false)
 	if err != nil || chat == nil {
@@ -60,7 +57,7 @@ func (r *Relay) Ruled(ctx context.Context, name string) (bool, error) {
 	return strings.Contains(kept, want), nil
 }
 
-// Has the prompt of the Bot Session of the profile built again at its next reply, with the teammate rules as they stand then
+// Rule marks the profile's Bot Session prompt for rebuild before its next reply.
 func (r *Relay) Rule(ctx context.Context, name string) error {
 	chat, err := r.Chat(ctx, name, false)
 	if err != nil || chat == nil {

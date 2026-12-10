@@ -6,20 +6,20 @@ import (
 	"fmt"
 )
 
-// How an encoding is cut to a length, as tokenizer.json's truncation writes it
+// Truncation configures maximum sequence length, overflow stride, strategy, and direction.
 type Truncation struct {
 	MaxLength int `json:"max_length"`
-	// Ids of the part before each overflowing part repeats
+	// Stride is the number of overlapping tokens repeated at the start of each overflowing chunk.
 	Stride int `json:"stride"`
-	// LongestFirst, OnlyFirst or OnlySecond
+	// Strategy is LongestFirst, OnlyFirst, or OnlySecond.
 	Strategy string `json:"strategy"`
-	// Right cuts the end, Left the start
+	// Direction is Right (trim from end) or Left (trim from start).
 	Direction string `json:"direction"`
 }
 
-// How encodings are padded to one length, as tokenizer.json's padding writes it
+// Padding configures sequence padding length, alignment, and pad token metadata.
 type Padding struct {
-	// Every encoding padded to the longest of the batch, or to Fixed when it is above zero
+	// Fixed sets a fixed target length when positive; otherwise sequences pad to the longest in the batch.
 	Fixed      int
 	Right      bool
 	MultipleOf int
@@ -67,8 +67,7 @@ func parsePadding(raw json.RawMessage) (*Padding, error) {
 	return p, nil
 }
 
-// The encoding cut to its first max ids, or its last when left is set, the rest in overflowing parts of max ids each, every part
-// beginning with the stride ids before it, as Encoding::truncate does
+// truncate trims e to maxLen tokens from the right (or left when left is true), storing excess chunks in Overflowing.
 func (e *Encoding) truncate(maxLen, stride int, left bool) error {
 	n := len(e.IDs)
 	if maxLen >= n {
@@ -80,7 +79,7 @@ func (e *Encoding) truncate(maxLen, stride int, left bool) error {
 		return nil
 	}
 	if stride >= maxLen {
-		return fmt.Errorf("tokenizers: a stride of %d is not below the %d ids left to each part", stride, maxLen)
+		return fmt.Errorf("tokenizers: stride %d must be less than max length %d", stride, maxLen)
 	}
 	step := maxLen - stride
 	var ranges [][2]int
@@ -117,7 +116,7 @@ func (e *Encoding) truncate(maxLen, stride int, left bool) error {
 	return nil
 }
 
-// Cuts one sequence or a pair to the truncation's length, as truncate_encodings does
+// shorten truncates a single sequence or sequence pair according to t.
 func shorten(sequences []*Encoding, t Truncation) error {
 	left := t.Direction == "Left"
 	if t.MaxLength == 0 {
@@ -166,20 +165,20 @@ func shorten(sequences []*Encoding, t Truncation) error {
 		target := 0
 		if t.Strategy == "OnlySecond" || t.Strategy == "only_second" {
 			if len(sequences) < 2 {
-				return errors.New("tokenizers: truncation of only the second sequence needs a pair")
+				return errors.New("tokenizers: OnlySecond truncation requires a sequence pair")
 			}
 			target = 1
 		}
 		n := sequences[target].Len()
 		if n <= remove {
-			return errors.New("tokenizers: the sequence to truncate is shorter than what must be removed")
+			return errors.New("tokenizers: sequence is too short for the required truncation")
 		}
 		return sequences[target].truncate(n-remove, t.Stride, left)
 	}
-	return fmt.Errorf("tokenizers: truncation strategy %q is not one the format defines", t.Strategy)
+	return fmt.Errorf("tokenizers: unsupported truncation strategy %q", t.Strategy)
 }
 
-// Pads every encoding, and what overflowed from it, to the batch's longest or to the fixed length, rounded up to the multiple
+// Pad pads each encoding and its overflowing segments to p.Fixed or the batch maximum, rounded up to p.MultipleOf.
 func Pad(encodings []*Encoding, p Padding) {
 	length := p.Fixed
 	if length <= 0 {

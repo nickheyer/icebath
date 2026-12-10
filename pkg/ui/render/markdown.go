@@ -1,4 +1,4 @@
-// Package render has the text rendering that every card shares: markdown, code, diffs, tables and small formatters tuned to the theme.
+// Package render provides shared text, markdown, diff, table, and chart rendering tuned to the active theme.
 package render
 
 import (
@@ -30,24 +30,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Markdown is a markdown renderer cached per theme and width. It lays out the tables in the markdown itself, and glamour renders the rest.
+// Markdown caches glamour renderers by theme and width, and lays out top-level tables directly.
 type Markdown struct {
 	mu    sync.Mutex
 	cache map[markdownAt]*glamour.TermRenderer
-	// tables parses markdown the way glamour does, to find its tables. It is made the first time markdown has a table in it
+	// tables parses markdown to locate tables; initialized lazily on first table encounter.
 	tables parser.Parser
 }
 
-// markdownAt is the theme and the width of a renderer's markdown.
+// markdownAt keys cached glamour renderers by theme ID and render width.
 type markdownAt struct {
 	look  theme.ID
 	width int
 }
 
-// NewMarkdown returns a markdown renderer with an empty cache.
+// NewMarkdown returns a Markdown renderer with an initialized cache.
 func NewMarkdown() *Markdown { return &Markdown{cache: map[markdownAt]*glamour.TermRenderer{}} }
 
-// hex returns a color's hex form, which glamour styles expect.
+// hex formats a color as #rrggbb for glamour style configs.
 func hex(c color.Color) *string {
 	if c == nil {
 		return nil
@@ -57,7 +57,7 @@ func hex(c color.Color) *string {
 	return &s
 }
 
-// StyleConfig returns a glamour style made from the theme, starting from the dark, light or ASCII set.
+// StyleConfig builds a glamour StyleConfig from theme t.
 func StyleConfig(t theme.Theme) ansi.StyleConfig {
 	var cfg ansi.StyleConfig
 	switch {
@@ -72,18 +72,18 @@ func StyleConfig(t theme.Theme) ansi.StyleConfig {
 	cfg.Document.Margin = &zero
 	cfg.Document.BlockPrefix = ""
 	cfg.Document.BlockSuffix = ""
-	// A nested list and a code block sit one nest step in, the step that nests every block a pane draws, in every look
+	// Indent nested lists and code blocks by one standard lead step.
 	cfg.List.LevelIndent = space.Lead
 	step := uint(space.Lead)
 	cfg.CodeBlock.Margin = &step
-	// Headings below the first level show by their weight and color, never by the source's hash marks. No heading has a background or an
-	// underline, because a heading that wraps would end a filled box or a line at the edge of its text
+	// Distinguish subheadings by weight and color without hash prefixes, backgrounds, or underlines,
+	// avoiding ragged boxes when headings wrap.
 	bold, italic := true, true
 	for _, h := range []*ansi.StyleBlock{&cfg.H2, &cfg.H3, &cfg.H4, &cfg.H5, &cfg.H6} {
 		h.Prefix = ""
 		h.Bold = &bold
 	}
-	// A horizontal rule is the theme's rule, with a blank row above it and below it
+	// Render horizontal rules with one blank line above and below.
 	cfg.HorizontalRule.Format = "\n" + ruleText(t) + "\n"
 	if t.Plain {
 		return cfg
@@ -101,7 +101,7 @@ func StyleConfig(t theme.Theme) ansi.StyleConfig {
 	cfg.H6.Color = hex(t.TextDim)
 	cfg.Link.Color = hex(t.Ice)
 	cfg.LinkText.Color = hex(t.Ice)
-	// Inline code shows in its color without a box, because code that wraps over two rows would end a box at the edge of its text
+	// Omit background boxes on inline code so wrapped spans do not show ragged edges.
 	cfg.Code.Prefix, cfg.Code.Suffix, cfg.Code.BackgroundColor = "", "", nil
 	cfg.Code.Color = hex(t.Ice)
 	cfg.BlockQuote.Color = hex(t.TextDim)
@@ -110,19 +110,19 @@ func StyleConfig(t theme.Theme) ansi.StyleConfig {
 	cfg.Item.Color = hex(t.Text)
 	cfg.Enumeration.Color = hex(t.Ice)
 	cfg.HorizontalRule.Color = hex(t.Steel)
-	// Code blocks take the chroma style that suits the theme, which glamour uses only without its own chroma colors
+	// Use the matching chroma style unless the theme defines custom chroma colors.
 	cfg.CodeBlock.Theme = CodeStyle(t)
 	cfg.CodeBlock.Chroma = nil
 	return cfg
 }
 
-// ruleWidth is the number of the theme's rule marks in a markdown horizontal rule.
+// ruleWidth is the number of rule characters in a markdown horizontal rule.
 const ruleWidth = 8
 
-// ruleText returns a markdown horizontal rule's marks in the theme, without their color.
+// ruleText returns the unstyled characters for a markdown horizontal rule.
 func ruleText(t theme.Theme) string { return strings.Repeat(cmp.Or(t.Glyphs.Rule, "-"), ruleWidth) }
 
-// isLight reports whether the theme has a light background.
+// isLight reports whether t has a light background color.
 func isLight(t theme.Theme) bool {
 	if t.Bg == nil {
 		return false
@@ -131,21 +131,19 @@ func isLight(t theme.Theme) bool {
 	return (r>>8)+(g>>8)+(b>>8) > 3*128
 }
 
-// markdownKept is the number of width and theme pairs that a markdown renderer caches before it clears them all, because a window resized
-// through many widths would grow the cache without end.
+// markdownKept caps the number of cached glamour renderers before clearing on resize.
 const markdownKept = 16
 
-// markdownLeast is glamour's narrowest rendering width. Lines wraps a narrower pane's lines again at its own width.
+// markdownLeast is the minimum width passed to glamour; narrower outputs are re-wrapped in Lines.
 const markdownLeast = 10
 
-// Render returns the markdown's lines from Lines, joined into one string.
+// Render formats markdown src into a single string wrapped at width.
 func (m *Markdown) Render(src string, width int, t theme.Theme) string {
 	return strings.Join(m.Lines(src, width, t), "\n")
 }
 
-// glamoured renders markdown through glamour at width in the theme, without the blank lines around it, with each rule space.Gap rows apart
-// from the text around it (see ruledApart), and returns the raw text's lines when glamour refuses the input. Each width's renderer is cached for the theme's identity, so a style loaded again under its name with
-// other colors draws in the new colors.
+// glamoured renders markdown via glamour at width, trims outer newlines, splits multiline hyperlinks,
+// pads rules with space.Gap rows, and falls back to raw lines on error.
 func (m *Markdown) glamoured(src string, width int, t theme.Theme) []string {
 	width = max(width, markdownLeast)
 	key := markdownAt{look: t.ID(), width: width}
@@ -168,11 +166,10 @@ func (m *Markdown) glamoured(src string, width int, t theme.Theme) []string {
 	return ruledApart(strings.Split(splitLinks(compact(strings.Trim(out, "\n"))), "\n"))
 }
 
-// linkEnd is the sequence that ends a hyperlink.
+// linkEnd closes an OSC 8 hyperlink sequence.
 const linkEnd = "\x1b]8;;\x1b\\"
 
-// splitLinks ends a hyperlink at the end of every line that it spans and opens it again before the next line's first word, so each line
-// has complete links when lines show separately.
+// splitLinks terminates and reopens OSC 8 hyperlinks across line breaks so each line is self-contained.
 func splitLinks(out string) string {
 	if !strings.Contains(out, "\x1b]8;") {
 		return out
@@ -209,7 +206,7 @@ func splitLinks(out string) string {
 	return strings.Join(lines, "\n")
 }
 
-// sequenceLen returns the byte length of the escape sequence at the string's start, and zero when the string starts with anything else.
+// sequenceLen returns the byte length of the escape sequence at the start of s, or 0 if none.
 func sequenceLen(s string) int {
 	if len(s) < 2 || s[0] != '\x1b' {
 		return 0
@@ -236,14 +233,14 @@ func sequenceLen(s string) int {
 	return 2
 }
 
-// linkTarget returns the address that a hyperlink sequence opens, and empty text when the sequence ends a link.
+// linkTarget extracts the URL from an OSC 8 sequence, or returns "" for a closing sequence.
 func linkTarget(seq string) string {
 	body := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(seq, "\x1b]8;"), "\a"), "\x1b\\")
 	_, target, _ := strings.Cut(body, ";")
 	return target
 }
 
-// compact drops the padding that glamour puts after every line, and keeps spaces with a background color.
+// compact strips trailing unstyled spaces added by glamour while preserving background-colored spaces.
 func compact(out string) string {
 	lines := strings.Split(out, "\n")
 	if strings.Contains(out, "\x1b[") && len(lines) > 1 {
@@ -257,8 +254,7 @@ func compact(out string) string {
 	return strings.Join(lines, "\n")
 }
 
-// paddingStart returns where the trailing spaces and the style sequences that paint nothing start, and false when the line has no such
-// spaces.
+// paddingStart returns the byte index where trailing unstyled spaces begin, or false if none exist.
 func paddingStart(l string) (int, bool) {
 	end, spaces := len(l), 0
 	for end > 0 && (l[end-1] == ' ' || l[end-1] == 'm') {
@@ -279,8 +275,7 @@ func paddingStart(l string) (int, bool) {
 	return max(end, lastPainted(l, end)), true
 }
 
-// lastPainted returns the offset after the last space at or after from under a background or reverse video, and zero when there is no
-// such space.
+// lastPainted returns the byte offset past the last space at or after from that has background or reverse-video styling.
 func lastPainted(l string, from int) int {
 	bg, last := false, 0
 	for i := 0; i < len(l); {
@@ -299,7 +294,7 @@ func lastPainted(l string, from int) int {
 	return last
 }
 
-// background returns the background or reverse video state after a style sequence with the parameters applies to the state before it.
+// background returns whether background or reverse-video styling is active after applying SGR params.
 func background(bg bool, params string) bool {
 	if params == "" {
 		return false
@@ -324,7 +319,7 @@ func background(bg bool, params string) bool {
 	return bg
 }
 
-// CodeStyle returns the chroma style name that suits the theme.
+// CodeStyle returns the chroma syntax-highlighting theme name for t.
 func CodeStyle(t theme.Theme) string {
 	switch {
 	case t.Plain:
@@ -337,17 +332,14 @@ func CodeStyle(t theme.Theme) string {
 	return "catppuccin-mocha"
 }
 
-// Lines returns the markdown's lines at width in the theme, without the blank lines around them, except the space.Gap blank rows that set
-// a horizontal rule at either end apart from whatever a card shows beside the lines. A tab in the source takes the columns up to its next
-// stop, no line is wider than the width, so a pane's text never runs on past its last text column (see fitted), and a rule keeps
-// space.Gap rows from the text around it (see ruledApart and layTable).
+// Lines renders markdown src into wrapped lines fitting within width cells,
+// expanding tabs and preserving space.Gap padding around edge horizontal rules.
 func (m *Markdown) Lines(src string, width int, t theme.Theme) []string {
 	return ruleGaps(m.lines(src, width, t), t)
 }
 
-// lines returns the markdown's lines at width in the theme, without any blank line around them: each top-level table that layTable fits in
-// the width laid out by it, a blank line apart from the blocks around it, and glamour's lines for the rest, where every other table shows
-// as its rows' labeled values (see stacked).
+// lines renders markdown blocks at width, laying out fitting top-level tables directly
+// and converting nested or overly wide tables into stacked key-value paragraphs.
 func (m *Markdown) lines(src string, width int, t theme.Theme) []string {
 	src = Untab(src)
 	m.mu.Lock()
@@ -359,9 +351,7 @@ func (m *Markdown) lines(src string, width int, t theme.Theme) []string {
 	return fitted(out, width)
 }
 
-// ruleGaps returns the lines with space.Gap blank rows before a horizontal rule on the first line and after one on the last line, so the
-// rule keeps its gap from whatever a card shows beside the lines. A rule in color already has its blank rows, which hold the color's
-// sequences and stay.
+// ruleGaps adds space.Gap blank rows before a leading horizontal rule and after a trailing one.
 func ruleGaps(lines []string, t theme.Theme) []string {
 	if len(lines) == 0 {
 		return lines
@@ -376,8 +366,7 @@ func ruleGaps(lines []string, t theme.Theme) []string {
 	return lines
 }
 
-// mdTable is a table in markdown source: the offsets where its lines start and end, whether it is a top-level block, the
-// prefix that its container puts before its first line, such as a block quote's marks, its columns' alignments, and its cells.
+// mdTable describes a parsed markdown table's source span, nesting level, container prefix, alignments, and cells.
 type mdTable struct {
 	from, to int
 	top      bool
@@ -387,10 +376,8 @@ type mdTable struct {
 	rows     [][]gast.Node
 }
 
-// blocks returns the markdown's blocks at width in the theme, each without blank lines around it: glamour's lines for the text between
-// top-level tables, and each top-level table that fits laid out by layTable. A table inside a list or a quote, and a table too wide for
-// its columns at their narrowest, shows as its rows' labeled values in glamour's lines instead. The text between tables keeps every link
-// reference in the markdown, so a link still finds a reference that sits on the other side of a table.
+// blocks splits markdown around tables, rendering text chunks with glamour (preserving all link
+// reference definitions) and top-level fitting tables with layTable.
 func (m *Markdown) blocks(src string, width int, t theme.Theme) [][]string {
 	if !strings.Contains(src, "|") {
 		return [][]string{m.glamoured(src, width, t)}
@@ -449,8 +436,7 @@ func (m *Markdown) blocks(src string, width int, t theme.Theme) [][]string {
 	return out
 }
 
-// tablesIn returns the tables in a parsed document in their order in the source, with the lines each one spans: from its header's line to
-// the end of its last row's line, or to its delimiter line's end when it has no rows.
+// tablesIn walks doc and returns all tables in source order with their line-aligned byte spans.
 func tablesIn(doc gast.Node, source []byte) []mdTable {
 	var out []mdTable
 	lineEnd := func(at int) int {
@@ -499,9 +485,8 @@ func tablesIn(doc gast.Node, source []byte) []mdTable {
 	return out
 }
 
-// stacked returns a table's markdown as its rows' labeled values, each row a paragraph with a line for each cell that has text, the
-// column's header and a colon before the cell, and every line behind the table's container prefix. A table without rows shows its
-// headers, one to a line. Blank lines set the paragraphs apart from each other and from the text around the table.
+// stacked formats a table as stacked paragraphs of "Header: Value" lines for nested or narrow tables,
+// or header lines alone when the table has no body rows.
 func stacked(tb mdTable, source []byte) string {
 	blank := strings.TrimRight(tb.prefix, " ") + "\n"
 	heads := make([]string, len(tb.head))
@@ -550,7 +535,7 @@ func stacked(tb mdTable, source []byte) string {
 	return b.String()
 }
 
-// cellSource returns a table cell's markdown as written, trimmed.
+// cellSource returns the trimmed raw markdown text of a table cell.
 func cellSource(cell gast.Node, source []byte) string {
 	var b strings.Builder
 	lines := cell.Lines()
@@ -561,11 +546,10 @@ func cellSource(cell gast.Node, source []byte) string {
 	return strings.TrimSpace(b.String())
 }
 
-// listLead matches the digits and the mark that start a numbered list item.
+// listLead matches an ordered list item prefix such as "1." or "2)".
 var listLead = regexp.MustCompile(`^([0-9]+)([.)])`)
 
-// safeLead returns markdown that starts a line as text: a leading punctuation mark that could open a heading, a quote, a list, code or a
-// rule is escaped, and so is the mark after the digits of a numbered list item.
+// safeLead escapes leading markdown punctuation and ordered-list markers so text stays a plain paragraph.
 func safeLead(s string) string {
 	if s == "" {
 		return s
@@ -576,21 +560,19 @@ func safeLead(s string) string {
 	return listLead.ReplaceAllString(s, "$1\\$2")
 }
 
-// brTag matches an HTML line break, which a table cell uses to start a new line.
+// brTag matches an HTML <br> line break tag inside table cells.
 var brTag = regexp.MustCompile(`(?i)^<br\s*/?>$`)
 
-// cellText returns a table cell's inline markdown as styled text, the way glamour styles the same markdown in a paragraph: emphasis, code,
-// struck text, links and images, in the text color. A line break that the cell asks for with <br> starts a new line in the cell, and other
-// raw HTML shows nothing, like in glamour's output.
+// cellText renders a table cell's inline markdown (emphasis, code, strikethrough, links, images, and <br>) using theme t.
 func cellText(cell gast.Node, source []byte, t theme.Theme) string {
-	said := inlineText(cell, source, t)
+	text := inlineText(cell, source, t)
 	if t.Plain {
-		return said
+		return text
 	}
-	return Paint(lipgloss.NewStyle().Foreground(t.Text), said)
+	return Paint(lipgloss.NewStyle().Foreground(t.Text), text)
 }
 
-// inlineText returns the styled text of a node's inline children.
+// inlineText renders all inline children of n.
 func inlineText(n gast.Node, source []byte, t theme.Theme) string {
 	var b strings.Builder
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
@@ -599,15 +581,15 @@ func inlineText(n gast.Node, source []byte, t theme.Theme) string {
 	return b.String()
 }
 
-// inlineOf returns one inline node's styled text.
+// inlineOf renders a single inline AST node.
 func inlineOf(n gast.Node, source []byte, t theme.Theme) string {
 	switch n := n.(type) {
 	case *gast.Text:
-		said := unescaped(string(n.Segment.Value(source)))
+		text := unescaped(string(n.Segment.Value(source)))
 		if n.SoftLineBreak() || n.HardLineBreak() {
-			said += " "
+			text += " "
 		}
-		return said
+		return text
 	case *gast.String:
 		return unescaped(string(n.Value))
 	case *gast.CodeSpan:
@@ -666,7 +648,7 @@ func inlineOf(n gast.Node, source []byte, t theme.Theme) string {
 	return inlineText(n, source, t)
 }
 
-// unescaped returns markdown text with its backslash escapes and HTML entities resolved, the way glamour shows text.
+// unescaped resolves backslash escapes and HTML entities in markdown text.
 func unescaped(s string) string {
 	if strings.IndexByte(s, '\\') >= 0 {
 		var b strings.Builder
@@ -681,8 +663,7 @@ func unescaped(s string) string {
 	return html.UnescapeString(s)
 }
 
-// ruledApart returns glamour's lines with space.Gap blank lines between a rule, such as a horizontal rule, and the text right above and
-// under it. Glamour never draws a table's rules, because Markdown lays out every table itself (see blocks).
+// ruledApart inserts space.Gap blank lines above and below horizontal rule lines.
 func ruledApart(lines []string) []string {
 	blank := func(line string) bool { return strings.TrimSpace(xansi.Strip(line)) == "" }
 	var out []string
@@ -710,8 +691,7 @@ func ruledApart(lines []string) []string {
 	return out
 }
 
-// ruleLine reports whether a plain line is a rule that starts at the first column: at least ruleLeast rule cells and column crossings. A
-// code block's lines start past its margin, so a code line never counts as a rule.
+// ruleLine reports whether plain starts at column 0 with at least ruleLeast rule characters.
 func ruleLine(plain string) bool {
 	plain = strings.TrimRight(plain, " ")
 	if utf8.RuneCountInString(plain) < ruleLeast || !strings.HasPrefix(plain, "─") && !strings.HasPrefix(plain, "-") {
@@ -720,12 +700,11 @@ func ruleLine(plain string) bool {
 	return strings.IndexFunc(plain, func(r rune) bool { return !strings.ContainsRune("─-┼+|", r) }) < 0
 }
 
-// ruleLeast is the fewest cells a line of rule cells has to be taken for a rule.
+// ruleLeast is the minimum character count for a line to count as a horizontal rule.
 const ruleLeast = 3
 
-// fitted returns the lines with each line wider than width wrapped again at width. Glamour leaves the lines of a code block as long as the
-// code has them, and renders nothing narrower than markdownLeast. Each part after a line's first starts with the line's lead, its run of
-// blanks and quote bars, while the width holds the lead and a column of text, and at the first column otherwise.
+// fitted re-wraps any line wider than width cells, repeating leading spaces and quote bars on continuation lines
+// and carrying active ANSI SGR styles across breaks.
 func fitted(lines []string, width int) []string {
 	if width <= 0 {
 		return lines
@@ -745,8 +724,7 @@ func fitted(lines []string, width int) []string {
 		if width-lead < 1 {
 			lead = 0
 		}
-		// The line splits at its lead, which repeats before every wrapped part, carrying open styles from head into the tail so text is
-		// never cut or dropped back to default color.
+		// Split at the lead prefix and repeat it on wrapped lines while propagating active SGR styles.
 		head := xansi.Truncate(line, lead, "")
 		var st sgrState
 		if strings.Contains(head, "\x1b[") {
@@ -767,7 +745,7 @@ func fitted(lines []string, width int) []string {
 	return out
 }
 
-// leadWidth returns a plain line's lead width: the blanks and the quote bars before its text, each bar with the blank after it.
+// leadWidth returns the width in runes of leading spaces and quote bars ("│" or "|") before text.
 func leadWidth(plain string) int {
 	n, bar := 0, false
 	for _, r := range plain {
@@ -787,22 +765,21 @@ func leadWidth(plain string) int {
 	return 0
 }
 
-// Stream renders the markdown for a text that grows at its end, such as a streaming reply. Each run of blocks that no later text can change
-// is rendered once and kept. Only the open block after them is rendered again as the text grows, so a long reply costs the same per word
-// as a short one. The lines equal the full text rendered at once.
+// Stream incrementally renders growing markdown text by caching completed blocks and only
+// re-rendering the trailing open block, producing output identical to rendering the full text at once.
 type Stream struct {
 	width int
 	look  theme.ID
-	// source is the start of the text, rendered into the kept blocks, and kept has their lines
+	// source and kept hold the settled prefix text and its rendered lines.
 	source string
 	kept   []string
-	// at is the text of the last request, and lines has its lines
+	// at and lines cache the most recent full input and rendered output.
 	at    string
 	lines []string
 }
 
-// Lines returns the text's lines at width in the theme. When the text is the last text with more after it, only the open block renders
-// again. Any other text, width or theme starts over.
+// Lines renders text at width for theme t, incrementally updating only the trailing open block
+// when text extends the previously settled prefix.
 func (s *Stream) Lines(m *Markdown, text string, width int, t theme.Theme) []string {
 	if width != s.width || t.ID() != s.look || !strings.HasPrefix(text, s.source) {
 		*s = Stream{width: width, look: t.ID()}
@@ -812,7 +789,7 @@ func (s *Stream) Lines(m *Markdown, text string, width int, t theme.Theme) []str
 	}
 	done := len(s.source)
 	if end := strs.Settled(text, done); end > done {
-		// Only blank lines before the first block render to nothing
+		// Skip leading whitespace-only chunks before the first block.
 		if chunk := text[done:end]; strings.TrimSpace(chunk) != "" {
 			s.kept = joinBlocks(s.kept, m.lines(chunk, width, t))
 		}
@@ -822,10 +799,10 @@ func (s *Stream) Lines(m *Markdown, text string, width int, t theme.Theme) []str
 	return s.lines
 }
 
-// Reset forgets the rendered lines, such as for a text that was removed with its session.
+// Reset clears the incremental render cache.
 func (s *Stream) Reset() { *s = Stream{} }
 
-// joinBlocks returns the lines of two runs of blocks with a blank line between them, like markdown between blocks.
+// joinBlocks joins two rendered block slices with a single blank line between them.
 func joinBlocks(before, after []string) []string {
 	switch {
 	case len(before) == 0:

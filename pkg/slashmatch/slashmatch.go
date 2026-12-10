@@ -1,7 +1,4 @@
-// Package slashmatch is what a slash line offers as it is typed: the commands a fragment finds anywhere in their names, their aliases and
-// their descriptions, ranked by alpha's tiers (an exact word, then the start of one, then anywhere, a description after every name), the
-// skills after the commands by how much they were used, and what may come after a command's name as its usage writes it: the fixed words
-// of its subcommands and arguments, and the holes its feature fills with live values. It reads nothing
+// Package slashmatch ranks slash-command and skill completions and suggests next arguments from command usage strings.
 package slashmatch
 
 import (
@@ -13,56 +10,56 @@ import (
 	"unicode"
 )
 
-// Most rows of commands, and of skills, a search offers
+// Limit caps the maximum number of command or skill results returned.
 const Limit = 30
 
-// Most skills one line loads, the first among them, as alpha stacks them
+// MaxStacked is the maximum number of skills stacked on a single slash line.
 const MaxStacked = 5
 
-// What an entry of the slash list is
+// Kind identifies the category of a slash-completion Item.
 type Kind int
 
 const (
-	// One of icebath's own commands, every one of which a list browsing every command shows
+	// Built-in command (all shown when browsing).
 	Command Kind = iota
-	// A command a person, an extension or a project brings, which a list browsing every command shows the first of alone
+	// User, plugin, or project command (capped at Limit when browsing).
 	Extra
-	// A command that loads a skill or a bundle of skills, listed after the commands
+	// Skill command, listed after regular commands.
 	Skill
 )
 
-// One entry of the slash list
+// Item represents a candidate slash command or skill.
 type Item struct {
-	// Without its slash
+	// command name without leading slash
 	Name    string
 	Aliases []string
-	// What the row shows in place of the name, when it shows something else
+	// optional display label replacing Name
 	Label string
-	// What it does, a phrase
+	// short description
 	About string
 	Kind  Kind
-	// A skill shipped with icebath, which a list browsing every command leaves out until it was used
+	// bundled skill omitted from browsing until used
 	Bundled bool
-	// How often it was used, the more used first among the skills of one tier
+	// usage count for tie-breaking skills within the same match tier
 	Uses int64
 }
 
-// An entry the typed fragment finds, with its tier, lower first, and the alias it found it by when an alias matched better than the name
+// Hit is a matched Item with its match Score (lower is better) and the matching Alias if it outranked Name/Label.
 type Hit struct {
 	Item
 	Score float64
 	Alias string
 }
 
-// Words of a slash field split at every run of what is no letter or digit
+// split separates alphanumeric tokens.
 var split = regexp.MustCompile(`[^a-z0-9]+`)
 
-// A slash query as it is matched: trimmed, its leading slashes gone, lower case
+// Normalize trims whitespace, strips leading slashes, and lowercases query.
 func Normalize(query string) string {
 	return strings.ToLower(strings.TrimLeft(strings.TrimSpace(query), "/"))
 }
 
-// The search tokens of a field: the whole of it in lower case, then each of its words
+// Tokens returns the lowercased value followed by its individual alphanumeric words.
 func Tokens(value string) []string {
 	lowered := strings.ToLower(value)
 	out := []string{lowered}
@@ -74,7 +71,7 @@ func Tokens(value string) []string {
 	return out
 }
 
-// Tiers of a field against the query, in the order they are tried: the field is the query, starts with it, holds it
+// tiers defines match precedence: exact match, prefix match, and substring match.
 var tiers = []struct {
 	bump  float64
 	finds func(field, query string) bool
@@ -86,7 +83,7 @@ var tiers = []struct {
 	{2, func(field, query string) bool { return strings.Contains(field, query) }},
 }
 
-// Best tier of any of the fields plus the offset, infinity when none finds the query
+// Fields returns the lowest matching tier score across fields plus offset, or +Inf if none match.
 func Fields(fields []string, query string, offset float64) float64 {
 	for _, tier := range tiers {
 		if slices.ContainsFunc(fields, func(field string) bool { return tier.finds(field, query) }) {
@@ -96,7 +93,7 @@ func Fields(fields []string, query string, offset float64) float64 {
 	return math.Inf(1)
 }
 
-// Tier of an entry against a normalized query: its name, label and aliases from 0, its description from 3; infinity on a miss
+// Score computes the best match tier for item against query (0-2 for names/aliases, 3-5 for About, or +Inf).
 func Score(item Item, query string) float64 {
 	var named []string
 	for _, field := range append([]string{item.Name, item.Label}, item.Aliases...) {
@@ -107,7 +104,7 @@ func Score(item Item, query string) float64 {
 	return math.Min(Fields(named, query, 0), Fields(Tokens(item.About), query, 3))
 }
 
-// The alias of the entry that finds the query in a better tier than its name and label do, empty when none does
+// alias returns the best matching alias if it outscores item's Name and Label, or "".
 func alias(item Item, query string) string {
 	own := Fields(append(Tokens(item.Name), Tokens(item.Label)...), query, 0)
 	best, by := own, ""
@@ -119,10 +116,7 @@ func alias(item Item, query string) string {
 	return by
 }
 
-// Entries the fragment typed after the slash finds, as alpha's list ranks them. A fragment of nothing browses: every command of icebath in
-// the order given, the first Limit of the others, then the skills by use and name with those shipped with icebath and never used left out.
-// A fragment searches: the entries it finds by tier, those of one tier in the order given, the first Limit of the commands, then the first
-// Limit of the skills by tier, use and name
+// Rank filters and sorts items against fragment. Empty queries list all built-in Commands, up to Limit Extras, and used/custom Skills; non-empty queries return up to Limit Commands and Limit Skills ordered by Score.
 func Rank(items []Item, fragment string) []Hit {
 	query := Normalize(fragment)
 	browsing := query == ""
@@ -161,7 +155,7 @@ func Rank(items []Item, fragment string) []Hit {
 	return append(out, skills[:min(len(skills), Limit)]...)
 }
 
-// The words of a slash line after its name: those done, and the one being typed, empty after a space
+// Words splits argument into completed words and the trailing word currently being typed.
 func Words(argument string) (done []string, typing string) {
 	fields := strings.Fields(argument)
 	if len(fields) == 0 || strings.HasSuffix(argument, " ") || strings.HasSuffix(argument, "\t") {
@@ -170,8 +164,7 @@ func Words(argument string) (done []string, typing string) {
 	return fields[:len(fields)-1], fields[len(fields)-1]
 }
 
-// Skills a skill's line loads: the first, then each token after its name that names a skill, as skill finds it. true while every token
-// names a skill not named before and the line may stack one more, MaxStacked counting the first
+// Stack resolves consecutive skill tokens starting from first and reports whether another skill can still be appended up to MaxStacked.
 func Stack(first string, tokens []string, skill func(token string) (key string, ok bool)) ([]string, bool) {
 	seen := []string{first}
 	for _, token := range tokens {
@@ -184,14 +177,13 @@ func Stack(first string, tokens []string, skill func(token string) (key string, 
 	return seen, len(seen) < MaxStacked
 }
 
-// What may come at the place of a slash line's argument: a word written in the command's usage, or a hole its feature fills, by its name
+// Slot represents a completion candidate at an argument position: either a literal Word or a typed placeholder Hole.
 type Slot struct {
 	Word string
 	Hole string
 }
 
-// Holes of a usage written as a word alone in its brackets, such as [name] or [n], rather than in angle brackets: every other word alone
-// in brackets is a word typed as it is, such as [all] or [setup]
+// holeWords lists bracketed tokens treated as value placeholders rather than literal keywords.
 var holeWords = map[string]bool{"n": true, "name": true, "title": true, "id": true, "text": true, "words": true, "reason": true,
 	"description": true, "goal": true, "style": true, "concept": true, "target": true, "channel": true, "store": true, "port": true,
 	"tag": true, "branch": true, "dir": true,
@@ -204,11 +196,11 @@ var holeWords = map[string]bool{"n": true, "name": true, "title": true, "id": tr
 	"check": true, "terminal": true, "step": true, "filter": true, "level": true, "chars": true, "characters": true, "member": true,
 	"room": true, "symbol": true, "category": true, "device": true, "bot": true, "project": true, "pages": true, "verb": true, "what": true}
 
-// Words that join the plain words of a phrase saying what is typed at a place, such as [words to search] or [area or check...]
+// joining lists connector words indicating that an unbracketed sequence forms a single descriptive placeholder.
 var joining = map[string]bool{"to": true, "or": true, "for": true, "of": true, "and": true, "with": true, "your": true, "the": true,
 	"a": true, "on": true, "in": true}
 
-// One piece of a usage: a word, a hole, a sequence, a choice of sequences, or an optional part. Many when it may repeat
+// node represents a parsed usage grammar element.
 type node struct {
 	word, hole string
 	seq        []*node
@@ -217,15 +209,14 @@ type node struct {
 	many       bool
 }
 
-// Reads a usage the way the tree writes them: words, holes in angle brackets or @profile, optional parts in square brackets, choices split
-// by |, and a piece followed by ... or U+2026 that may repeat
+// parse compiles a command usage string into a grammar node.
 func parse(usage string) *node {
 	tokens := lex(usage)
 	at := 0
 	return choice(tokens, &at, "")
 }
 
-// Tokens of a usage: brackets, bars, the marks of repetition, holes in angle brackets whole, and words
+// lex splits usage into brackets, bars, ellipsis markers, angle-bracket placeholders, and words.
 func lex(usage string) []string {
 	var out []string
 	runes := []rune(usage)
@@ -251,7 +242,7 @@ func lex(usage string) []string {
 			out = append(out, string(runes[i:min(end+1, len(runes))]))
 			i = end + 1
 		default:
-			// Words joined by bars with no space between them, such as enable|disable, are one choice the pieces after them follow
+			// Keep tightly-joined bar choices like enable|disable as a single token.
 			end := i
 			for end < len(runes) && !unicode.IsSpace(runes[end]) && !strings.ContainsRune("[]<\u2026", runes[end]) &&
 				!(runes[end] == '|' && (end+1 == len(runes) || !wordStart(runes[end+1]))) &&
@@ -265,12 +256,12 @@ func lex(usage string) []string {
 	return out
 }
 
-// Whether the rune may start a word of a usage
+// wordStart reports whether r can begin a usage word.
 func wordStart(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '@'
 }
 
-// Sequences split by bars until the closing token, as one choice
+// choice parses bar-separated alternatives until closing or end of tokens.
 func choice(tokens []string, at *int, closing string) *node {
 	alts := []*node{sequence(tokens, at, closing)}
 	for *at < len(tokens) && tokens[*at] == "|" {
@@ -283,7 +274,7 @@ func choice(tokens []string, at *int, closing string) *node {
 	if len(alts) == 1 {
 		return alts[0]
 	}
-	// A choice may name what is typed in one of its places with spaces around its bars too, as [n | fork n] does
+	// Promote known placeholder names inside spaced alternatives such as [n | fork n].
 	for i, alt := range alts {
 		if alt.word != "" && holeWords[strings.ToLower(alt.word)] {
 			alts[i] = &node{hole: alt.word, many: alt.many}
@@ -292,7 +283,7 @@ func choice(tokens []string, at *int, closing string) *node {
 	return &node{alts: alts}
 }
 
-// Pieces until a bar or the closing token
+// sequence parses consecutive usage elements until a bar or closing token.
 func sequence(tokens []string, at *int, closing string) *node {
 	n := &node{}
 	for *at < len(tokens) && tokens[*at] != "|" && tokens[*at] != closing {
@@ -303,7 +294,7 @@ func sequence(tokens []string, at *int, closing string) *node {
 		case token == "[":
 			inner := choice(tokens, at, "]")
 			piece = &node{optional: inner}
-			// A word alone in brackets that names what is typed there is a hole
+			// Treat a single known placeholder word inside brackets as a hole.
 			if inner.word != "" && holeWords[strings.ToLower(inner.word)] {
 				piece = &node{optional: &node{hole: inner.word}}
 			}
@@ -316,7 +307,7 @@ func sequence(tokens []string, at *int, closing string) *node {
 			continue
 		case strings.HasPrefix(token, "<"):
 			name := strings.TrimSuffix(strings.TrimPrefix(token, "<"), ">")
-			// Choices of words in angle brackets, such as <json|md|html>, are words to type
+			// Angle-bracketed choices without spaces such as <json|md|html> represent literal options.
 			if strings.Contains(name, "|") && !strings.Contains(name, " ") {
 				var alts []*node
 				for _, word := range strings.Split(name, "|") {
@@ -327,7 +318,7 @@ func sequence(tokens []string, at *int, closing string) *node {
 				piece = &node{hole: name}
 			}
 		case strings.Contains(token, "|"):
-			// A choice may name what is typed in one of its places, as [model|reset] does
+			// Promote known placeholder names inside compact alternatives such as [model|reset].
 			var alts []*node
 			for _, word := range strings.Split(token, "|") {
 				if holeWords[strings.ToLower(word)] {
@@ -341,8 +332,7 @@ func sequence(tokens []string, at *int, closing string) *node {
 			piece = &node{hole: token}
 		case len(token) == 1 && unicode.IsUpper([]rune(token)[0]):
 			piece = &node{hole: token}
-		// What an option takes after it, as --provider name writes it, and what a word takes right after it, as fork n and focus topic
-		// write it, is a hole
+		// Treat placeholder words following a flag (--provider name) or subcommand (fork n) as holes.
 		case len(n.seq) > 0 && strings.HasPrefix(n.seq[len(n.seq)-1].word, "--") && holeWords[strings.ToLower(token)],
 			len(n.seq) == 1 && n.seq[0].word != "" && holeWords[strings.ToLower(token)]:
 			piece = &node{hole: token}
@@ -360,8 +350,7 @@ func sequence(tokens []string, at *int, closing string) *node {
 	return n
 }
 
-// The phrase plain words say together where they are two or more, none an option, and one of them joins the others, such as words to
-// search: one hole named by the phrase, that repeats when its last word does
+// phrased collapses multi-word sequences containing a joining word (such as "words to search") into a single placeholder hole.
 func phrased(seq []*node) (string, bool, bool) {
 	if len(seq) < 2 {
 		return "", false, false
@@ -378,8 +367,7 @@ func phrased(seq []*node) (string, bool, bool) {
 	return strings.Join(words, " "), seq[len(seq)-1].many, joined
 }
 
-// What the usage offers after the words typed: every word and hole that may come next, in the order the usage writes them, each once. A
-// word typed that the usage has no place for leaves nothing to offer
+// Next returns unique completion slots valid after words according to usage, in declaration order.
 func Next(usage string, words []string) []Slot {
 	var slots []Slot
 	seen := map[Slot]bool{}
@@ -393,7 +381,7 @@ func Next(usage string, words []string) []Slot {
 	return slots
 }
 
-// Places after the piece matched the words from the place given, offering what may come where the words end
+// walk advances matching positions for n starting at word index at, emitting valid next slots when reaching len(words).
 func walk(n *node, words []string, at int, offer func(Slot)) []int {
 	ends := step(n, words, at, offer)
 	if !n.many {
@@ -416,7 +404,7 @@ func walk(n *node, words []string, at int, offer func(Slot)) []int {
 	return all
 }
 
-// Places after one match of the piece from the place given
+// step evaluates a single non-repeating match of n from word index at.
 func step(n *node, words []string, at int, offer func(Slot)) []int {
 	switch {
 	case n.word != "":

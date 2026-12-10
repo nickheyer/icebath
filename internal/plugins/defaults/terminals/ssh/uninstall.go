@@ -22,9 +22,7 @@ func registerUninstall(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns the shared SSH connections to the hosts commands ran on, which stay open for a while after their last command, with
-// their socket folder in the temporary folder. Each connection's master process is asked to exit, then the folder is removed with the
-// program.
+// Leftovers returns the shared SSH ControlMaster socket directory, closing active master processes before removal.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := terminal.SocketDir()
 	if !fsx.Lexists(dir) {

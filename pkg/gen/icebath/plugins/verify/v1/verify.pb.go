@@ -23,22 +23,22 @@ const (
 
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose settings apply, the one in use when empty
+	// Profile for settings. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Folder  string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
-	// Steps to run, every one when empty: bootstrap, build, test or start
+	// Phases to run ("bootstrap", "build", "test", "start"). Runs all phases when empty.
 	Phases []string `protobuf:"bytes,3,rep,name=phases,proto3" json:"phases,omitempty"`
-	// Runs the steps without starting the app
+	// Skips the start phase.
 	SkipStart bool `protobuf:"varint,4,opt,name=skip_start,json=skipStart,proto3" json:"skip_start,omitempty"`
-	// Saves the recipe in the project as .icebath/environment.json
+	// Saves the detected recipe to .icebath/environment.json in the project.
 	Save bool `protobuf:"varint,5,opt,name=save,proto3" json:"save,omitempty"`
-	// Only works out the recipe, running nothing
+	// Detects the recipe without running any phases.
 	DetectOnly bool `protobuf:"varint,6,opt,name=detect_only,json=detectOnly,proto3" json:"detect_only,omitempty"`
-	// Session the run is evidence for, none when empty
+	// Associated session ID, or empty if none.
 	SessionId string `protobuf:"bytes,7,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Port the started app is asked on in place of the one the recipe names, 0 for that one
+	// Readiness check port override. Uses the recipe port when 0.
 	Port int32 `protobuf:"varint,8,opt,name=port,proto3" json:"port,omitempty"`
-	// Longest one command of a step may take, and the longest wait for the started app to answer, in seconds; 0 for the usual
+	// Per-command timeout and readiness wait timeout in seconds. Uses defaults when 0.
 	Timeout       float64 `protobuf:"fixed64,9,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	ReadyTimeout  float64 `protobuf:"fixed64,10,opt,name=ready_timeout,json=readyTimeout,proto3" json:"ready_timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -145,25 +145,25 @@ func (x *RunRequest) GetReadyTimeout() float64 {
 	return 0
 }
 
-// How a project is verified
+// Project verification recipe.
 type Recipe struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Kind of project, such as node or go
+	// Project type (e.g., "node", "go").
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Commands of each step, run in the project's folder as shell lines
+	// Shell commands for each phase, run in the project directory.
 	Bootstrap []string `protobuf:"bytes,3,rep,name=bootstrap,proto3" json:"bootstrap,omitempty"`
 	Build     []string `protobuf:"bytes,4,rep,name=build,proto3" json:"build,omitempty"`
 	Test      []string `protobuf:"bytes,5,rep,name=test,proto3" json:"test,omitempty"`
-	// Command that starts the app in the foreground, empty when it starts none, and the port and path it is asked on
+	// Foreground start command (empty if none), plus readiness check port and path.
 	Start         string `protobuf:"bytes,6,opt,name=start,proto3" json:"start,omitempty"`
 	Port          int32  `protobuf:"varint,7,opt,name=port,proto3" json:"port,omitempty"`
 	ReadinessPath string `protobuf:"bytes,8,opt,name=readiness_path,json=readinessPath,proto3" json:"readiness_path,omitempty"`
-	// What the detection found, line by line
+	// Detection evidence lines.
 	Evidence []string `protobuf:"bytes,9,rep,name=evidence,proto3" json:"evidence,omitempty"`
-	// Read from the project's .icebath/environment.json rather than worked out from its files
+	// True if loaded from .icebath/environment.json instead of auto-detected.
 	Manifest bool `protobuf:"varint,10,opt,name=manifest,proto3" json:"manifest,omitempty"`
-	// File this run saved it to, empty when it saved none
+	// Path where the recipe was saved, or empty if not saved.
 	Saved         string `protobuf:"bytes,11,opt,name=saved,proto3" json:"saved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -276,17 +276,17 @@ func (x *Recipe) GetSaved() string {
 	return ""
 }
 
-// One command of a step as it ran
+// Execution result of a single phase command.
 type Phase struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Phase    string                 `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`
 	Command  string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
 	Ok       bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	TimedOut bool                   `protobuf:"varint,4,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
-	// Exit status, none when it timed out
+	// Process exit code; unset on timeout.
 	ExitCode *int32  `protobuf:"varint,5,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
 	Seconds  float64 `protobuf:"fixed64,6,opt,name=seconds,proto3" json:"seconds,omitempty"`
-	// End of what it printed
+	// Trailing output lines.
 	Tail          string `protobuf:"bytes,7,opt,name=tail,proto3" json:"tail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -371,17 +371,17 @@ func (x *Phase) GetTail() string {
 	return ""
 }
 
-// How the started app answered
+// Readiness check result for the started application.
 type Readiness struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Url   string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	Ready bool                   `protobuf:"varint,2,opt,name=ready,proto3" json:"ready,omitempty"`
-	// Status of the answer, none when it never answered
+	// HTTP status code; unset if no response was received.
 	Status  *int32  `protobuf:"varint,3,opt,name=status,proto3,oneof" json:"status,omitempty"`
 	Seconds float64 `protobuf:"fixed64,4,opt,name=seconds,proto3" json:"seconds,omitempty"`
-	// Last failure to reach it, empty when it answered or ran out of time
+	// Last connection error, or empty if ready or timed out.
 	Error string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
-	// End of what it printed
+	// Trailing process output.
 	Tail          string `protobuf:"bytes,6,opt,name=tail,proto3" json:"tail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -459,16 +459,16 @@ func (x *Readiness) GetTail() string {
 	return ""
 }
 
-// How a run went
+// Final verification report.
 type Report struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Recipe *Recipe                `protobuf:"bytes,1,opt,name=recipe,proto3" json:"recipe,omitempty"`
 	Phases []*Phase               `protobuf:"bytes,2,rep,name=phases,proto3" json:"phases,omitempty"`
-	// How the app answered, none when it was not started
+	// Readiness check result; unset if the start phase was skipped.
 	Readiness *Readiness `protobuf:"bytes,3,opt,name=readiness,proto3" json:"readiness,omitempty"`
-	// Every step passed and the app, when it was started, answered
+	// True if all executed phases passed and readiness succeeded (if started).
 	Ok bool `protobuf:"varint,4,opt,name=ok,proto3" json:"ok,omitempty"`
-	// Folder of the project
+	// Project root directory.
 	Root          string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -610,12 +610,12 @@ type isRunEvent_Kind interface {
 }
 
 type RunEvent_Status struct {
-	// What the run does now, such as the command a step runs
+	// Progress status message (e.g., the currently running command).
 	Status string `protobuf:"bytes,1,opt,name=status,proto3,oneof"`
 }
 
 type RunEvent_Report struct {
-	// How the run went, its last event: the recipe alone for a run that only works it out
+	// Final report (emitted last); contains only the recipe when detect_only is true.
 	Report *Report `protobuf:"bytes,2,opt,name=report,proto3,oneof"`
 }
 

@@ -2,19 +2,19 @@ package config
 
 const (
 	Key = "language"
-	// Use is empty for this computer's language.
+	// Use defaults to the system language when empty.
 	Use = Key + ".use"
-	// The agent is told the user's language
+	// Agent controls whether the agent is instructed to reply in the user's language.
 	Agent = Key + ".agent"
-	// Folder of catalogs read in place of the bundled ones
+	// Folder overrides the bundled translation catalogs with a custom directory.
 	Folder = Key + ".folder"
 )
 
-// Variables that set the language and the catalog folder
+// Environment variable names for language settings.
 const (
 	UseVariable    = "ICEBATH_LANGUAGE"
 	FolderVariable = "ICEBATH_LANGUAGE_FOLDER"
 )
 
-// Kind of thing the language setting names, which the Language screen registers its picker under
+// PickLanguage identifies the language picker option kind.
 const PickLanguage = "language"

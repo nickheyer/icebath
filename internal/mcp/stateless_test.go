@@ -12,20 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// TestRequestErrorShowsSafeText checks the text of a stateless call that got no answer: the address and the reason lose the credential
-// and the TAG characters, and the failure under it stays in the chain.
+// TestRequestErrorShowsSafeText verifies that RequestError redacts URL credentials and TAG characters while preserving the wrapped error.
 func TestRequestErrorShowsSafeText(t *testing.T) {
 	failure := &RequestError{Err: unreached}
-	if got, want := failure.Error(), "The request failed: "+shownUnreached; got != want {
-		t.Errorf("the failure reads %q, want %q", got, want)
+	if got, want := failure.Error(), "request failed: "+shownUnreached; got != want {
+		t.Errorf("failure.Error() = %q, want %q", got, want)
 	}
 	if wrapped, ok := errors.AsType[*url.Error](failure); !ok || wrapped != unreached {
-		t.Errorf("the failure lost the error under it: %v", failure)
+		t.Errorf("failure did not unwrap to original *url.Error: %v", failure)
 	}
 }
 
-// TestCallStatelessShowsTheAddressSafely calls a loopback server that declares an answer past the cap at an address with a credential
-// in its query: the call fails with a RequestError that keeps ErrBodyTooLarge and shows the address through Redact.
+// TestCallStatelessShowsTheAddressSafely verifies that oversized stateless responses fail with RequestError wrapping ErrBodyTooLarge and a redacted URL.
 func TestCallStatelessShowsTheAddressSafely(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(MaxBodyBytes+1))
@@ -34,9 +32,9 @@ func TestCallStatelessShowsTheAddressSafely(t *testing.T) {
 	defer server.Close()
 	_, err := CallStateless(context.Background(), nil, server.URL+"/mcp?token=secretvalue", "search", map[string]any{"query": "q"})
 	shown := server.URL + "/mcp?[REDACTED]"
-	want := `The request failed: Post "` + shown + `": The server at ` + shown + " says its answer has " + strconv.Itoa(MaxBodyBytes+1) +
-		" bytes, more than " + strs.Size(float64(MaxBodyBytes)) + ", and the answer is too large to read."
+	want := `request failed: Post "` + shown + `": server at ` + shown + " declared Content-Length of " + strconv.Itoa(MaxBodyBytes+1) +
+		" bytes (limit " + strs.Size(float64(MaxBodyBytes)) + "): response exceeds size limit"
 	if _, ok := errors.AsType[*RequestError](err); !ok || !errors.Is(err, ErrBodyTooLarge) || err.Error() != want {
-		t.Errorf("the call ends with %v, want a RequestError reading %q", err, want)
+		t.Errorf("CallStateless error = %v, want RequestError %q", err, want)
 	}
 }

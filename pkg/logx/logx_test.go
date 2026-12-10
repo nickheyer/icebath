@@ -8,8 +8,7 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// The terminal's writer shows no record before Show said from which level it shows them, then those from that level up, a record handed
-// over with no level among them, and never one whose words the user was told on the terminal already
+// TestTheTerminalShowsFromTheLevelSaid verifies that console output ignores records below the configured level and skips Told records.
 func TestTheTerminalShowsFromTheLevelSaid(t *testing.T) {
 	var drawn bytes.Buffer
 	terminal := shown{console: zerolog.ConsoleWriter{Out: &drawn, NoColor: true}}
@@ -18,22 +17,22 @@ func TestTheTerminalShowsFromTheLevelSaid(t *testing.T) {
 		return []byte(`{"level":"` + level + `","message":"` + message + `"` + more + "}\n")
 	}
 	if least := zerolog.Level(Out.shown.Load()); least != zerolog.Disabled {
-		t.Fatalf("a process that said nothing of its terminal shows records from %s", least)
+		t.Fatalf("initial console level = %s, want disabled", least)
 	}
-	terminal.WriteLevel(zerolog.ErrorLevel, record("error", "before anything was said", ""))
-	terminal.Write(record("info", "with no level before anything was said", ""))
+	terminal.WriteLevel(zerolog.ErrorLevel, record("error", "before Show", ""))
+	terminal.Write(record("info", "unleveled before Show", ""))
 	if drawn.Len() > 0 {
-		t.Fatalf("the terminal showed %q before it was said what it shows", drawn.String())
+		t.Fatalf("console output before Show() = %q, want empty", drawn.String())
 	}
 	Show(zerolog.InfoLevel)
 	terminal.WriteLevel(zerolog.DebugLevel, record("debug", "a step", ""))
 	terminal.WriteLevel(zerolog.InfoLevel, record("info", "what happens", ""))
-	terminal.WriteLevel(zerolog.WarnLevel, record("warn", "told already", `,"`+Told+`":true`))
-	terminal.Write(record("info", "handed over with no level", ""))
-	for message, wanted := range map[string]bool{"a step": false, "what happens": true, "told already": false,
-		"handed over with no level": true} {
+	terminal.WriteLevel(zerolog.WarnLevel, record("warn", "already printed", `,"`+Told+`":true`))
+	terminal.Write(record("info", "unleveled record", ""))
+	for message, wanted := range map[string]bool{"a step": false, "what happens": true, "already printed": false,
+		"unleveled record": true} {
 		if strings.Contains(drawn.String(), message) != wanted {
-			t.Errorf("shown is %t for %q: the terminal drew %q", !wanted, message, drawn.String())
+			t.Errorf("record %q visibility mismatch (want %t): %q", message, wanted, drawn.String())
 		}
 	}
 	drawn.Reset()
@@ -41,12 +40,12 @@ func TestTheTerminalShowsFromTheLevelSaid(t *testing.T) {
 	terminal.WriteLevel(zerolog.PanicLevel, record("panic", "the worst", ""))
 	terminal.Write(record("info", "with no level", ""))
 	if drawn.Len() > 0 {
-		t.Fatalf("a terminal that shows nothing drew %q", drawn.String())
+		t.Fatalf("console output when disabled = %q, want empty", drawn.String())
 	}
 }
 
-// The records nothing else takes are kept for the logs host and shown nowhere until it took them, whatever the terminal shows by then;
-// from then on none is kept and each is drawn on the terminal as far as it shows the log
+// TestRecordsAreKeptUntilTakenAndDrawnAfter verifies that keeper buffers records until Held() is called and writes subsequent records to
+// terminal.
 func TestRecordsAreKeptUntilTakenAndDrawnAfter(t *testing.T) {
 	var drawn bytes.Buffer
 	sink := &Sink{}
@@ -55,17 +54,17 @@ func TestRecordsAreKeptUntilTakenAndDrawnAfter(t *testing.T) {
 	t.Cleanup(func() { Show(zerolog.Disabled) })
 	early.WriteLevel(zerolog.InfoLevel, []byte(`{"level":"info","message":"before the logs opened"}`+"\n"))
 	if drawn.Len() > 0 {
-		t.Fatalf("the terminal drew %q of what is kept for the logs host", drawn.String())
+		t.Fatalf("terminal output before Held() = %q, want empty", drawn.String())
 	}
 	if held := sink.Held(); len(held) != 1 || !strings.Contains(string(held[0]), "before the logs opened") {
-		t.Fatalf("the logs host is handed %q", held)
+		t.Fatalf("Held() returned %q, want 1 record", held)
 	}
 	early.WriteLevel(zerolog.DebugLevel, []byte(`{"level":"debug","message":"a late step"}`+"\n"))
 	early.WriteLevel(zerolog.InfoLevel, []byte(`{"level":"info","message":"after the logs closed"}`+"\n"))
 	if said := drawn.String(); strings.Contains(said, "a late step") || !strings.Contains(said, "after the logs closed") {
-		t.Errorf("once the logs host took the records, the terminal drew %q", said)
+		t.Errorf("terminal output after Held() = %q", said)
 	}
 	if held := sink.Held(); len(held) != 0 {
-		t.Errorf("%d records were kept after the logs host took them", len(held))
+		t.Errorf("Held() after drain returned %d records, want 0", len(held))
 	}
 }

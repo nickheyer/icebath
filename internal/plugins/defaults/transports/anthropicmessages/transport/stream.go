@@ -13,23 +13,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Event that came before message_start, which a stream never sends but a broken endpoint does
+// orderError reports an SSE event received before message_start.
 type orderError struct{ event string }
 
 func (e *orderError) Error() string {
-	return fmt.Sprintf("The reply came out of order: %s arrived before it began. Send your message again.", e.event)
+	return fmt.Sprintf("Stream error: %s arrived before message_start. Resend your message.", e.event)
 }
 
-// Deltas appended onto a text field of the open block, by their type
+// appended maps delta types to target content block fields.
 var appended = map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}
 
-// Message put together from the events of a stream
+// accumulator assembles a complete message from Anthropic SSE events.
 type accumulator struct {
 	started bool
 	message map[string]any
 	blocks  map[int]map[string]any
 	partial map[int]*strings.Builder
-	// Output tokens message_start gave, for a message_delta whose usage is null
+	// Fallback output_tokens from message_start when message_delta omits usage.
 	output any
 }
 
@@ -42,7 +42,7 @@ func index(payload map[string]any) (int, bool) {
 	return int(n), ok
 }
 
-// Folds one event into the message
+// observe applies a single SSE event to the accumulated message.
 func (a *accumulator) observe(event string, payload map[string]any) {
 	switch event {
 	case "message_start":
@@ -118,7 +118,7 @@ func (a *accumulator) observe(event string, payload map[string]any) {
 	}
 }
 
-// Error of a tool input that wasn't JSON once the stream ended
+// inputError reports malformed JSON in a streamed tool_use input.
 type inputError struct {
 	name, detail string
 }
@@ -127,7 +127,7 @@ func (e *inputError) Error() string {
 	return fmt.Sprintf("expected value at line 1 column 1: tool_use %q input is not valid JSON (%s)", e.name, e.detail)
 }
 
-// Message with its tool inputs decoded. A strict pass reports the first input that isn't JSON
+// finalize assembles the final message and validates tool_use JSON when strict is true.
 func (a *accumulator) finalize(strict bool) (map[string]any, error) {
 	var failure error
 	indexes := slices.Sorted(maps.Keys(a.blocks))
@@ -157,7 +157,7 @@ func (a *accumulator) finalize(strict bool) (map[string]any, error) {
 	return out, failure
 }
 
-// Live state of one streamed reply
+// stream tracks state for an active SSE response.
 type stream struct {
 	c      *client
 	p      *prepared
@@ -167,10 +167,10 @@ type stream struct {
 	status int
 
 	tools, sawEvent, sawStop bool
-	// Tool calls still being written by their block, and those whose block ended
+	// Track in-progress and completed tool_use block indices.
 	writing map[int]bool
 	whole   int
-	// Something of the reply reached the user
+	// Whether any text or reasoning delta has been emitted.
 	delivered bool
 	first     time.Time
 }
@@ -185,14 +185,14 @@ func (s *stream) emit(kind provider.EventKind, text string) error {
 	return nil
 }
 
-// Error the consumer of the stream's events returned, which ends the stream as it is
+// stopped wraps an error returned by the stream consumer.
 type stopped struct{ err error }
 
 func (e *stopped) Error() string { return e.err.Error() }
 
 func (e *stopped) Unwrap() error { return e.err }
 
-// One frame of the stream: whether it was output, whether reading stops, and the error it carries
+// frame processes a single SSE frame, returning whether it produced output, whether to stop, and any error.
 func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 	if f.Empty() || f.Event == "ping" {
 		return false, false, nil
@@ -225,7 +225,7 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 	return true, stop, err
 }
 
-// Folds one event into the reply and sends its deltas on, true once message_stop came
+// event applies a parsed SSE event, emits deltas, and returns true on message_stop.
 func (s *stream) event(event string, payload map[string]any, raw string) (bool, error) {
 	s.sawEvent = true
 	if !s.acc.started && event != "message_start" && event != "error" {
@@ -290,16 +290,15 @@ func (s *stream) event(event string, payload map[string]any, raw string) (bool, 
 	return false, nil
 }
 
-// Reply of a stream that ended: the message put together. One the provider gave no stop reason for is closed early when a tool call was
-// still being written, or when the stream ended before message_stop with no whole tool call to stand on
+// finish finalizes the streamed message, rejecting incomplete or empty streams.
 func (s *stream) finish() (*provider.Response, error) {
 	if !s.sawEvent {
-		return nil, s.p.refused.Empty("The provider sent back an empty reply, perhaps because of a failure on its side. Send your message again.", nil)
+		return nil, s.p.refused.Empty("The provider sent back an empty reply. Resend your message.", nil)
 	}
 	if s.acc.message["stop_reason"] == nil && (len(s.writing) > 0 || !s.sawStop && s.whole == 0) {
 		return nil, s.p.refused.Closed()
 	}
-	// A reply cut at its length may end inside a tool call, whose input is then not whole and is asked for again with more room
+	// Non-strict finalize tolerates truncated tool inputs when finish_reason is length.
 	message, err := s.acc.finalize(finishes[transport.Text(s.acc.message["stop_reason"])] != "length")
 	if err != nil {
 		s.c.r.buffer.Store(s.c.key(), true)
@@ -308,9 +307,9 @@ func (s *stream) finish() (*provider.Response, error) {
 	content, _ := message["content"].([]any)
 	if message["stop_reason"] == nil {
 		if len(content) == 0 {
-			return nil, s.p.refused.Empty("The provider sent back an empty reply that never ended, perhaps because of a failure on its side. Send your message again.", nil)
+			return nil, s.p.refused.Empty("The provider sent back an incomplete empty reply. Resend your message.", nil)
 		}
-		// Whole tool calls of a reply the provider gave no stop reason for run as they came
+		// Infer tool_use stop_reason when complete tool calls arrived without one.
 		if hasKind(content, []string{"tool_use"}) {
 			message["stop_reason"] = "tool_use"
 		}

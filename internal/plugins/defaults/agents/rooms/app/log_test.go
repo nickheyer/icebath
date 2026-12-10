@@ -16,48 +16,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// hostile is stored text with a color and a window title escape sequence, a carriage return, a bidi override and a hidden TAG character
-// in it. calm is the same words with the line break that the carriage return makes, which is what a screen draws in its place.
+// Test payloads containing ANSI escapes, carriage returns, bidi overrides, and hidden TAG characters.
 const (
 	hostile = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\U0000202E\U000E0041"
 	calm    = "Plan the\nrelease"
 )
 
-// colors matches the color sequences a theme draws with, which are no part of the drawn text
+// Matches ANSI SGR color sequences emitted by theme rendering
 var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// drawsSafely checks one kind of site, where draw returns what the screen draws for the stored text: the hostile text draws exactly as the
-// calm text does, its words stay, and no escape sequence, carriage return, bell, bidi control or TAG character reaches the drawn text.
+// Verifies that draw renders hostile input identically to calm input with no control or bidi characters leaking into the output.
 func drawsSafely(t *testing.T, site string, draw func(text string) []string) {
 	t.Helper()
 	got, want := strings.Join(draw(hostile), "\n"), strings.Join(draw(calm), "\n")
 	if got != want {
-		t.Errorf("%s draws the stored text as %q, want %q", site, got, want)
+		t.Errorf("%s rendered hostile text as %q, want %q", site, got, want)
 	}
 	bare := colors.ReplaceAllString(got, "")
 	if !strings.Contains(bare, "Plan the") || !strings.Contains(bare, "release") {
-		t.Errorf("%s lost the stored words: %q", site, bare)
+		t.Errorf("%s dropped expected text: %q", site, bare)
 	}
 	if strings.ContainsFunc(bare, func(r rune) bool {
 		return r == 0x1b || r == '\r' || r == 0x07 || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f
 	}) {
-		t.Errorf("%s draws %q", site, bare)
+		t.Errorf("%s leaked control characters: %q", site, bare)
 	}
 }
 
-// TestRoomsDrawStoredTextSafely gives the rooms screens stored and remote text with an escape sequence, a carriage return, a bidi override
-// and a TAG character in it, draws it, and checks that none of them reaches the drawn text: every kind of log line, the band under the log,
-// the room page rows and details, the room list rows and details, the pages about a copy and about the hosts, a file's text and a command's
-// output, the window title and the bar notice, and the members picked for a new room.
+// TestRoomsDrawStoredTextSafely verifies that all rooms UI renderers sanitize untrusted stored and remote strings.
 func TestRoomsDrawStoredTextSafely(t *testing.T) {
-	// A look without spinner frames draws the band the same at every moment, so the two draws of each site compare
+	// Disable spinner frames so both render passes produce deterministic status bands
 	look := theme.Plain()
 	look.Glyphs.Spinner = nil
 	kit := &tui.Kit{Env: &cards.Env{Theme: look, Ctx: t.Context()}}
 	d := &desk{kit: kit, md: render.NewMarkdown()}
 	at := timestamppb.New(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	// seated is a room hosted here whose names, reasons and peer words are the text, with one member of another icebath whose link is
-	// broken and one member that has only an id, and a log with a message and its file
+	// Build a synthetic room populating every user-controlled and peer-controlled string field with text
 	seated := func(text string) *room {
 		member := &roomsv1.Member{Id: "m1", Name: text, Handle: text, Profile: text, Peer: text, PeerProfile: text, Installation: text,
 			Link: linkUnavailable, LinkError: text}
@@ -77,7 +71,7 @@ func TestRoomsDrawStoredTextSafely(t *testing.T) {
 		return &room{d: d, id: text, name: text, found: found, loaded: true, events: []*roomsv1.Event{message}, attaching: []string{text},
 			attached: []*roomsv1.File{{Id: "f0", Name: text, Size: 10}}}
 	}
-	// evidence is a host's work in the room as the text tells it
+	// Build a synthetic host work evidence record populated with text
 	evidence := func(text string) *roomsv1.Evidence {
 		return &roomsv1.Evidence{Authority: text, Partial: text, Captured: at, Limits: []string{text},
 			Tasks: []*roomsv1.EvidenceTask{{Member: text, Status: text, Answers: text}, {Member: "m1", Status: running, Answers: text}},

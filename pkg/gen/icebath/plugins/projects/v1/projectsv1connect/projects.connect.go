@@ -149,31 +149,31 @@ var (
 
 // ProjectServiceClient is a client for the icebath.plugins.projects.v1.ProjectService service.
 type ProjectServiceClient interface {
-	// Projects of this computer, the one the profile works in, the one a session works in and the boards of tasks they can be bound to
+	// Lists local projects, active profile/session projects, and bindable task boards.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a project, and has the profile and the session work in it when asked
+	// Creates a project and optionally activates it for the profile and session.
 	Create(context.Context, *v1.CreateRequest) (*v1.ChangeResponse, error)
-	// Changes the name, what it is for or the mark of a project
+	// Updates a project's name, description, or icon.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Adds a folder to a project, as its main folder when asked
+	// Adds a folder to a project, optionally setting it as the main folder.
 	AddFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Takes a folder out of a project, the folder itself left as it is
+	// Removes a folder association from a project without deleting the directory on disk.
 	RemoveFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Makes a folder of a project its main folder
+	// Promotes an existing project folder to be the main folder.
 	MainFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Gives a folder of a project a label, or none
+	// Sets or clears a label on a project folder.
 	Label(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Archives a project, or restores an archived one
+	// Archives or restores a project.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ChangeResponse, error)
-	// Deletes an archived project for good
+	// Permanently deletes an archived project.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.ChangeResponse, error)
-	// Has the profile's new sessions start in a project, or in none, and moves the session given into it
+	// Sets the default project for new profile sessions and moves the given session into it.
 	Use(context.Context, *v1.UseRequest) (*v1.ChangeResponse, error)
-	// Moves a session into a project's main folder
+	// Moves a session into a project's main folder.
 	Enter(context.Context, *v1.EnterRequest) (*v1.ChangeResponse, error)
-	// Binds a board of tasks to a project, or to none
+	// Associates or disassociates a task board with a project.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Runs words of /projects and gives what they answered
+	// Executes a /projects slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -186,31 +186,31 @@ func NewProjectServiceClient(client *connect.Client) ProjectServiceClient {
 // ProjectServiceHandler is an implementation of the icebath.plugins.projects.v1.ProjectService
 // service.
 type ProjectServiceHandler interface {
-	// Projects of this computer, the one the profile works in, the one a session works in and the boards of tasks they can be bound to
+	// Lists local projects, active profile/session projects, and bindable task boards.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a project, and has the profile and the session work in it when asked
+	// Creates a project and optionally activates it for the profile and session.
 	Create(context.Context, *v1.CreateRequest) (*v1.ChangeResponse, error)
-	// Changes the name, what it is for or the mark of a project
+	// Updates a project's name, description, or icon.
 	Change(context.Context, *v1.ChangeRequest) (*v1.ChangeResponse, error)
-	// Adds a folder to a project, as its main folder when asked
+	// Adds a folder to a project, optionally setting it as the main folder.
 	AddFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Takes a folder out of a project, the folder itself left as it is
+	// Removes a folder association from a project without deleting the directory on disk.
 	RemoveFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Makes a folder of a project its main folder
+	// Promotes an existing project folder to be the main folder.
 	MainFolder(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Gives a folder of a project a label, or none
+	// Sets or clears a label on a project folder.
 	Label(context.Context, *v1.FolderRequest) (*v1.ChangeResponse, error)
-	// Archives a project, or restores an archived one
+	// Archives or restores a project.
 	Archive(context.Context, *v1.ArchiveRequest) (*v1.ChangeResponse, error)
-	// Deletes an archived project for good
+	// Permanently deletes an archived project.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.ChangeResponse, error)
-	// Has the profile's new sessions start in a project, or in none, and moves the session given into it
+	// Sets the default project for new profile sessions and moves the given session into it.
 	Use(context.Context, *v1.UseRequest) (*v1.ChangeResponse, error)
-	// Moves a session into a project's main folder
+	// Moves a session into a project's main folder.
 	Enter(context.Context, *v1.EnterRequest) (*v1.ChangeResponse, error)
-	// Binds a board of tasks to a project, or to none
+	// Associates or disassociates a task board with a project.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Runs words of /projects and gives what they answered
+	// Executes a /projects slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

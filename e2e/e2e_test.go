@@ -29,8 +29,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// exchange is one thing the tour says to the model and what the stand-in model server answers. An answer with a command asks the agent to
-// run it, and after is the answer once the command has run. The end of each answer is a sentence the tour waits for on the screen.
+// exchange defines a user prompt and the mock server's scripted response, optional tool command, and follow-up reply.
 type exchange struct {
 	say     string
 	thought string
@@ -41,17 +40,17 @@ type exchange struct {
 }
 
 var talk = []exchange{
-	{say: "Hello, who are you?", reply: "I am the model on this computer's stand-in server. Ask me for anything."},
-	{say: "Show me your formatting", reply: "# A reply with everything in it\n\nHere is **bold**, *italic*, `code` and a [link](https://icebath.app).\n\n" +
+	{say: "Hello, who are you?", reply: "I am the local mock model. How can I help?"},
+	{say: "Show me your formatting", reply: "# Formatting sample\n\nHere is **bold**, *italic*, `code` and a [link](https://icebath.app).\n\n" +
 		"## A list\n\n1. First the install\n2. Then the first run\n   - with a nested point\n   - and another\n3. Then the tour\n\n" +
 		"## Code\n\n```go\nfunc main() {\n\tfmt.Println(\"hello from the tour\")\n}\n```\n\n" +
 		"## A table\n\n| Screen | Opens with | Shows |\n|---|---|---|\n| Commands | a key | Every command |\n| Settings | a command | Every setting |\n\n" +
-		"> A quote, to close.\n\nThat is all the formatting."},
+		"> A quote, to close.\n\nEnd of formatting sample."},
 	{say: "Think it through first", thought: "The user wants to see reasoning. I work out what is asked, what I know, and the short answer. " +
 		"Then I answer in one line.", reply: "The short answer is yes."},
 	{say: "Tell me a long story", reply: story(), pace: 25 * time.Millisecond},
 	{say: "List the files here", reply: "I will list them.", command: "ls -la", after: "The listing is above."},
-	{say: "Delete the build folder", reply: "I will remove it.", command: "rm -rf ./build", after: "The folder is gone."},
+	{say: "Delete the build folder", reply: "I will remove it.", command: "rm -rf ./build", after: "The folder was deleted."},
 }
 
 func story() string {
@@ -71,7 +70,7 @@ func last(reply string) string {
 	return reply[max(strings.LastIndex(reply, "\n"), strings.LastIndex(reply, ". ")+1)+1:]
 }
 
-// provider is the model server on the fresh computer: it lists two models and answers chat requests from the exchanges.
+// provider serves mock OpenAI-compatible /v1/models and /v1/chat/completions endpoints.
 type provider struct{ say func(string, ...any) }
 
 var models = []string{"tour-large", "tour-small"}
@@ -114,7 +113,7 @@ type offered struct {
 	} `json:"function"`
 }
 
-// said returns the text of a message, which arrives as a string or as a list of parts.
+// said extracts plain text from a string or content-part array.
 func said(content json.RawMessage) string {
 	var text string
 	if json.Unmarshal(content, &text) == nil {
@@ -130,7 +129,7 @@ func said(content json.RawMessage) string {
 	return text
 }
 
-// fill makes a value that fits a JSON schema, for requests that ask for structured output.
+// fill synthesizes a sample value matching a JSON schema for structured-output requests.
 func fill(schema map[string]any) any {
 	kind, _ := schema["type"].(string)
 	switch kind {
@@ -157,8 +156,7 @@ func fill(schema map[string]any) any {
 	return "An icebath tour"
 }
 
-// answer picks the reply to a chat request: structured output when a schema is asked for, the exchange the user's last message starts,
-// and the exchange's closing words once its command has run.
+// answer selects the mock response for body based on any response schema, the latest user message, and tool execution state.
 func answer(body asked) (thought, text, command string, pace time.Duration) {
 	if body.Format.Schema.Schema != nil {
 		filled, _ := json.Marshal(fill(body.Format.Schema.Schema))
@@ -253,7 +251,7 @@ func (p provider) chat(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", data)
 }
 
-// step is one tour move: running a command from the command list, or using a view's button, on a row when the view has rows.
+// step represents a single UI action in the tour: invoking a command palette entry or pressing a button on a row.
 type step struct {
 	Command *Command
 	Row     string
@@ -272,7 +270,7 @@ func (s step) String() string {
 	return s.Button
 }
 
-// tour is one run over every view in the program, shared by the workers that walk it.
+// tour coordinates parallel workers exploring every view and command in the program.
 type tour struct {
 	t        *testing.T
 	out      string
@@ -296,7 +294,7 @@ type tour struct {
 	notes   []string
 }
 
-// worker is one seat on one fresh computer, walking its share of the tour.
+// worker executes tour tasks on an isolated Seat and Machine.
 type worker struct {
 	*tour
 	name    string
@@ -330,7 +328,7 @@ func (t *tour) note(format string, args ...any) {
 
 func (t *tour) late() bool { return !t.deadline.IsZero() && time.Now().After(t.deadline) }
 
-// slug turns a name into a file name.
+// slug converts name into a safe filename component.
 func slug(name string) string {
 	var out strings.Builder
 	for _, r := range strings.ToLower(name) {
@@ -355,7 +353,7 @@ func walked(path []step) string {
 	return strings.Join(words, " → ")
 }
 
-// claim records a way to reach the picture named by the parts, and reports the picture's file and whether this is the first way to it.
+// claim records a navigation path to a screenshot and returns its relative path and whether it is newly discovered.
 func (t *tour) claim(title string, path []step, parts ...string) (string, bool) {
 	slugs := make([]string, len(parts))
 	for i, part := range parts {
@@ -375,12 +373,12 @@ func (t *tour) claim(title string, path []step, parts ...string) (string, bool) 
 func (w *worker) shot(file string) {
 	defer w.took("pictures", time.Now())
 	if err := w.c.Shot(filepath.Join(w.out, file)); err != nil {
-		w.note("%s was not written: %v", file, err)
+		w.note("failed to write screenshot %s: %v", file, err)
 	}
 	w.shots++
 }
 
-// start puts the computer in the kept state, or makes it new when the state has no name, and starts the program on it.
+// start resets the machine to w.state (or a fresh state if empty) and launches icebath.
 func (w *worker) start(why string) error {
 	began := time.Now()
 	defer func() {
@@ -402,19 +400,19 @@ func (w *worker) start(why string) error {
 	}
 	go http.Serve(w.serving, provider{func(format string, args ...any) { w.say(w.name+" "+format, args...) }})
 	if !w.c.Until(30*time.Second, func(s *Screen) bool { return s.Alt && s.Front() != nil }) {
-		return fmt.Errorf("icebath did not open a window. The screen shows:\n%s", w.c.Screen())
+		return fmt.Errorf("icebath did not open a window; screen:\n%s", w.c.Screen())
 	}
 	wait(10*time.Second, func() bool { return w.seat.Quiet(600*time.Millisecond, 0) })
 	w.home, w.clean = w.c.Front(), true
 	return nil
 }
 
-// ended reports whether the program has quit or left its screen.
+// ended reports whether the program exited or left the alternate screen.
 func (w *worker) ended() bool {
 	return !w.seat.Running() || !w.c.Screen().Alt
 }
 
-// differs reports whether two readings from a view show different things, outside the boxes drawn over either reading, such as a notice.
+// differs reports whether two snapshots of a view differ outside any overlaid boxes.
 func differs(a, b *View) bool {
 	if a == nil || b == nil || a.Box != b.Box {
 		return a != b
@@ -441,12 +439,12 @@ func differs(a, b *View) bool {
 	return false
 }
 
-// volatile reports whether a cell shows a digit or a working mark, which change while nothing else does.
+// volatile reports whether content is a digit or spinner glyph that changes independently.
 func volatile(v *View, content string) bool {
 	return content != "" && (unicode.IsDigit([]rune(content)[0]) || slices.Contains(v.screen.c.glyphs.Spinner, content))
 }
 
-// alike reports whether two readings show the same page, which they do when most of their lines are equal.
+// alike reports whether two view snapshots represent the same page (at least 60% shared trimmed lines).
 func alike(a, b *View) bool {
 	if a == nil || b == nil {
 		return false
@@ -473,7 +471,7 @@ func alike(a, b *View) bool {
 	return 5*shared >= 3*max(len(was), len(now))
 }
 
-// stripRail removes a scrollbar cell from the right edge of a pane line, so a moving thumb does not make unchanged lines differ.
+// stripRail strips trailing scrollbar glyphs so thumb movement does not trigger false diffs.
 func stripRail(part string, g theme.Glyphs) string {
 	for _, glyph := range []string{g.Track, g.Heavy, g.Tick, g.HeavyTick, g.Hit, g.Up, g.Down, g.Chords["pgup"], g.Chords["pgdown"]} {
 		if glyph == "" {
@@ -489,8 +487,7 @@ func stripRail(part string, g theme.Glyphs) string {
 	return part
 }
 
-// task is one piece of the walk: running a command from the command list, or using the buttons a view offers on one of its rows. A view
-// without rows has one task for its buttons.
+// task represents a pending UI exploration item for a command or view row.
 type task struct {
 	entry  *Command
 	path   []step
@@ -503,7 +500,7 @@ type task struct {
 	row    int
 }
 
-// push gives the worker tasks to do next, the first of them first.
+// push adds tasks to the front of the worker's LIFO queue in order.
 func (w *worker) push(tasks ...task) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -512,8 +509,7 @@ func (w *worker) push(tasks ...task) {
 	w.waiting.Broadcast()
 }
 
-// next takes the worker's next task: the last one it was given, otherwise the oldest task of the worker with the most left. It waits
-// while other workers may still give out tasks, and reports false when the walk is over.
+// next pops the next task from this worker or steals the oldest task from the busiest peer, returning false when all work is done.
 func (w *worker) next() (task, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -557,7 +553,7 @@ func (w *worker) next() (task, bool) {
 	return task{}, false
 }
 
-// learn records where a button led: to another view, or nowhere new. It counts by the button's label, and by the label in the view.
+// learn tracks whether activating label opened a new view, both globally and per screen.
 func (t *tour) learn(file, label string, opened bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -572,8 +568,7 @@ func (t *tour) learn(file, label string, opened bool) {
 	}
 }
 
-// settled reports whether a button is known to open nothing: buttons with its label led nowhere new three times in the program, or twice
-// in this view, and never opened a view there.
+// settled reports whether a button label consistently opens no new view (3 times globally or 2 times in this view).
 func (t *tour) settled(file, label string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -581,7 +576,7 @@ func (t *tour) settled(file, label string) bool {
 	return everywhere[0] == 0 && everywhere[1] >= 3 || here[0] == 0 && here[1] >= 2
 }
 
-// firstUse reports whether this is the first use of a view's button that does not depend on the row.
+// firstUse reports whether label has not yet been tested in file.
 func (t *tour) firstUse(file, label string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -591,15 +586,14 @@ func (t *tour) firstUse(file, label string) bool {
 	return !used
 }
 
-// result pictures the screen after a move that did not open a view.
+// result captures a screenshot after an action that stayed on the current view.
 func (w *worker) result(title string, path []step, names []string) {
 	if file, first := w.claim(title, path, names...); first {
 		w.shot(file)
 	}
 }
 
-// highlight moves the highlight to the row a step names: the nth row with the name, or the row at the step's place in the list when the
-// names have changed, which they do in a list such as a log.
+// highlight navigates to the row targeted by s, matching by name/occurrence or falling back to index.
 func (w *worker) highlight(s step) bool {
 	name, nth := s.Row, s.Nth
 	if row, ok := w.c.Front().Selected(); ok && row.Name == name && nth == 0 {
@@ -623,7 +617,7 @@ func (w *worker) highlight(s step) bool {
 	return len(rows) == s.At+1
 }
 
-// do makes one move.
+// do executes a single navigation step.
 func (w *worker) do(s step) bool {
 	if s.Command != nil {
 		return w.c.Command(s.Command.Title, s.Command.Detail)
@@ -634,7 +628,7 @@ func (w *worker) do(s step) bool {
 	return w.c.Do(s.Button)
 }
 
-// backOut backs out of the front view, and reports whether the screen changed.
+// backOut dismisses the front view and reports whether the screen changed.
 func (w *worker) backOut(front *View) bool {
 	if out, ok := front.Out(); ok {
 		w.c.Push(out)
@@ -644,8 +638,7 @@ func (w *worker) backOut(front *View) bool {
 	return differs(front, w.c.Front())
 }
 
-// at makes sure the view a task works in has the keys. From a view the task's path passes it walks the rest of the path, from any other
-// view it backs out first, and when that does not get there it starts the program again and walks the whole path.
+// at ensures the front view matches t, walking from an ancestor view if possible or restarting icebath and replaying t.path.
 func (w *worker) at(t task) bool {
 	defer w.took("getting to views", time.Now())
 	there := func() bool {
@@ -705,7 +698,7 @@ func (w *worker) at(t task) bool {
 	return false
 }
 
-// leave backs out of views until the given view has the keys and shows what it showed, and reports whether it got there.
+// leave backs out of nested views until was is focused and unchanged.
 func (w *worker) leave(was *View) bool {
 	defer w.took("backing out", time.Now())
 	for range deepest {
@@ -721,11 +714,7 @@ func (w *worker) leave(was *View) bool {
 	return false
 }
 
-// explore pictures the view that has the keys and gives the worker a task for each of its rows. The path is the way to the view, the names
-// are the folders for its picture, above lists the views the path passed, and origin is the last view in that list.
-//
-// A row that is one value in a set of choices gets a task only when it is the value chosen now, because choosing it again changes
-// nothing. The task hands out the other values when choosing turns out to open a view.
+// explore screenshots the focused view and queues tasks for its rows (skipping unselected radio choices until selection opens a subview).
 func (w *worker) explore(path []step, names []string, above []string, origin *View) {
 	view := w.c.Front()
 	if view == nil {
@@ -761,8 +750,7 @@ func (w *worker) explore(path []step, names []string, above []string, origin *Vi
 	w.push(tasks...)
 }
 
-// work does a task: it uses every button the view offers on the task's row that is not known to lead nowhere, and explores each view a
-// button opens.
+// work exercises all eligible buttons on t's row and recursively explores any views they open.
 func (w *worker) work(t task) {
 	if t.entry != nil {
 		w.visit(*t.entry)
@@ -803,7 +791,7 @@ func (w *worker) work(t task) {
 		w.c.Push(*button)
 		after := w.c.After(before.screen)
 		if after.ID() == t.id && differs(before, after) && !alike(before, after) {
-			// A slow change draws a page in two steps, so a page that looks new is read again once it has had time to finish.
+			// Wait for async page updates or spinners to finish before evaluating the transition.
 			if after.Working() {
 				wait(15*time.Second, func() bool {
 					now := w.c.Screen().Front()
@@ -855,7 +843,7 @@ func (w *worker) work(t task) {
 	}
 }
 
-// visit runs one command list entry from the window the program starts on, and explores what it opens.
+// visit runs a command palette entry from the home view and explores the resulting view.
 func (w *worker) visit(entry Command) {
 	path := []step{{Command: &entry}}
 	for w.clean && !w.ended() && differs(w.home, w.c.Front()) && w.backOut(w.c.Front()) {
@@ -868,7 +856,7 @@ func (w *worker) visit(entry Command) {
 	}
 	home, before := w.home, w.c.Look()
 	if !w.c.Command(entry.Title, entry.Detail) {
-		w.note("The command list did not run %q: %s", entry.Title, w.c.Describe())
+		w.note("command palette failed to run %q: %s", entry.Title, w.c.Describe())
 		w.shot(filepath.Join("lost", slug(walked(path))))
 		w.clean = false
 		return
@@ -887,7 +875,7 @@ func (w *worker) visit(entry Command) {
 	}
 }
 
-// need stops the tour when a first-run step did not happen, and pictures the screen it stopped on.
+// need aborts the tour if ok is false, saving diagnostics and the current screen.
 func (w *worker) need(ok bool, what string) {
 	if !ok {
 		w.shot("journey/failed")
@@ -898,8 +886,7 @@ func (w *worker) need(ok bool, what string) {
 	}
 }
 
-// journey is a first start: the program sets itself up on a fresh computer, gets a provider and a model, talks to it, goes through its
-// setup steps and quits. The computer's files are kept for the walk that follows.
+// journey runs the first-run onboarding flow, configures the mock provider, runs scripted chats and setup, and saves the resulting state.
 func (w *worker) journey() {
 	c := w.c
 	taken := 0
@@ -913,28 +900,28 @@ func (w *worker) journey() {
 	if err := w.start("for the first time"); err != nil {
 		w.t.Fatal(err)
 	}
-	w.need(c.Until(30*time.Second, func(s *Screen) bool { _, ok := s.Front().Button("Add"); return ok }), "The first start did not offer to add a model")
+	w.need(c.Until(30*time.Second, func(s *Screen) bool { _, ok := s.Front().Button("Add"); return ok }), "first start did not offer an Add button")
 	shot("first start")
 
-	w.need(c.Do("Add"), "The model list has no Add button")
-	w.need(c.Until(30*time.Second, func(s *Screen) bool { _, ok := s.Front().Selected(); return ok }), "The provider kinds did not show")
+	w.need(c.Do("Add"), "model list missing Add button")
+	w.need(c.Until(30*time.Second, func(s *Screen) bool { _, ok := s.Front().Selected(); return ok }), "provider type list did not appear")
 	shot("provider kinds")
-	w.need(wait(30*time.Second, func() bool { return c.Choose("Custom endpoint") }), "The provider kinds have no Custom endpoint")
-	w.need(c.Until(15*time.Second, shows("Model server address")), "The provider did not ask for its address")
+	w.need(wait(30*time.Second, func() bool { return c.Choose("Custom endpoint") }), "provider type list missing Custom endpoint")
+	w.need(c.Until(15*time.Second, shows("Model server address")), "provider form did not prompt for Model server address")
 	c.Type("http://" + providerAddress + "/v1")
 	shot("provider address")
 	view := c.Front()
-	w.need(view != nil && len(view.Buttons) > 0, "The address form has no button")
+	w.need(view != nil && len(view.Buttons) > 0, "address form missing submit button")
 	c.Push(view.Buttons[0])
-	w.need(c.Until(30*time.Second, func(s *Screen) bool { return !s.Has("Model server address") }), "The provider was not added")
+	w.need(c.Until(30*time.Second, func(s *Screen) bool { return !s.Has("Model server address") }), "provider was not added")
 	shot("provider added")
 
 	c.Back()
-	w.need(wait(30*time.Second, func() bool { return c.Choose("Agent") }), "The settings have no Agent page")
-	w.need(wait(30*time.Second, func() bool { return c.Choose("Model") }), "The agent's settings have no Model")
-	w.need(c.Until(30*time.Second, shows(models[0])), "The provider's models did not show")
+	w.need(wait(30*time.Second, func() bool { return c.Choose("Agent") }), "settings missing Agent page")
+	w.need(wait(30*time.Second, func() bool { return c.Choose("Model") }), "Agent settings missing Model option")
+	w.need(c.Until(30*time.Second, shows(models[0])), "provider models did not appear")
 	shot("choose a model")
-	w.need(wait(30*time.Second, func() bool { return c.Choose(models[0]) }), "The model list has no "+models[0])
+	w.need(wait(30*time.Second, func() bool { return c.Choose(models[0]) }), "model list missing "+models[0])
 	shot("model chosen")
 
 	window := func(s *Screen) bool {
@@ -948,7 +935,7 @@ func (w *worker) journey() {
 		}
 		c.Back()
 		return false
-	}), "The settings did not close")
+	}), "settings did not close")
 	shot("window")
 
 	for _, each := range talk {
@@ -956,25 +943,25 @@ func (w *worker) journey() {
 		shot("typed " + each.say)
 		c.Act("composer.send")
 		if each.pace > 0 {
-			w.need(c.Until(60*time.Second, shows("Part 2")), "The reply did not start")
-			shot("reply while it is written")
+			w.need(c.Until(60*time.Second, shows("Part 2")), "streaming reply did not start")
+			shot("streaming reply")
 		}
 		if each.command != "" && strings.HasPrefix(each.command, "rm ") {
-			w.need(c.Until(60*time.Second, func(s *Screen) bool { view := s.Front(); return view != nil && len(view.Buttons) > 1 }), "The agent did not ask before "+each.command)
+			w.need(c.Until(60*time.Second, func(s *Screen) bool { view := s.Front(); return view != nil && len(view.Buttons) > 1 }), "agent did not prompt for approval before "+each.command)
 			shot("approval")
-			w.need(c.Do("Allow once"), "The approval has no Allow once button")
+			w.need(c.Do("Allow once"), "approval dialog missing Allow once button")
 		}
 		done := last(each.reply)
 		if each.after != "" {
 			done = each.after
 		}
-		w.need(c.Until(90*time.Second, shows(done)), "The model's answer to "+strconv.Quote(each.say)+" did not show")
+		w.need(c.Until(90*time.Second, shows(done)), "model reply to "+strconv.Quote(each.say)+" did not appear")
 		shot(each.say)
 	}
 
-	w.need(c.Command("Set up icebath", ""), "The command list has no Set up icebath")
+	w.need(c.Command("Set up icebath", ""), "command palette missing Set up icebath")
 	setup := c.Front()
-	w.need(setup != nil && len(setup.Buttons) > 0, "The setup steps did not open")
+	w.need(setup != nil && len(setup.Buttons) > 0, "setup steps view did not open")
 	shot("setup steps")
 	rows := c.Rows(nil, nil)
 	for i, row := range rows {
@@ -989,9 +976,9 @@ func (w *worker) journey() {
 			}
 			c.Back()
 			return false
-		}), "The setup step "+row.Name+" did not close")
+		}), "setup step "+row.Name+" did not close")
 	}
-	shot("setup gone through")
+	shot("setup completed")
 	if c.Do("Finish") {
 		shot("setup finished")
 	}
@@ -1004,22 +991,21 @@ func (w *worker) journey() {
 	}
 }
 
-// TestTour starts icebath for the first time on a fresh computer, sets it up, talks to a model, and then opens every command, row and
-// button it can find, with a picture of each view under shots.
+// TestTour runs the onboarding flow on a clean environment and explores every command, row, and button, saving screenshots under shots/.
 func TestTour(t *testing.T) {
 	only := os.Getenv("ICEBATH_E2E")
 	if only == "" {
-		t.Skip("Set ICEBATH_E2E=1 to run the tour, or set it to a pattern to walk only the commands with a matching group and title.")
+		t.Skip("Set ICEBATH_E2E=1 to run the tour, or a regex to filter commands by group and title.")
 	}
 	if only == "1" {
 		only = ""
 	}
 	wanted, err := regexp.Compile(only)
 	if err != nil {
-		t.Fatalf("ICEBATH_E2E is not a pattern: %v", err)
+		t.Fatalf("invalid ICEBATH_E2E regex: %v", err)
 	}
 	if missing := Tools(); len(missing) > 0 {
-		t.Fatalf("The tour needs these programs installed: %s.", strings.Join(missing, ", "))
+		t.Fatalf("missing required tools for TestTour: %s", strings.Join(missing, ", "))
 	}
 	here, err := os.Getwd()
 	if err != nil {
@@ -1104,7 +1090,7 @@ func TestTour(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := first.c.Commands()
-	// The list opens with the commands run last, which it lists again in their own groups. Those repeats are left out.
+	// Skip duplicate recent-command entries shown at the top of the palette.
 	repeats := func(entry Command) bool {
 		return slices.ContainsFunc(listed, func(other Command) bool { return other.Title == entry.Title && other.Group != entry.Group })
 	}
@@ -1117,7 +1103,7 @@ func TestTour(t *testing.T) {
 		}
 	}
 	if len(entries) == 0 {
-		t.Fatalf("The command list did not open: %s\n%s", first.c.Describe(), first.c.Screen())
+		t.Fatalf("command palette did not open: %s\n%s", first.c.Describe(), first.c.Screen())
 	}
 	all.say("%d commands", len(entries))
 	for i, entry := range entries {
@@ -1142,7 +1128,7 @@ func TestTour(t *testing.T) {
 		left += len(each.own)
 	}
 	if left > 0 {
-		all.note("The tour ran out of time with %d tasks left. Give go test a longer -timeout.", left)
+		all.note("tour timed out with %d tasks remaining; increase -timeout", left)
 	}
 
 	files := slices.Sorted(maps.Keys(all.ways))
@@ -1173,7 +1159,7 @@ func lastIndex(list []string, item string) int {
 	return -1
 }
 
-// took adds the time since a moment to the seconds the tour spent on one kind of work, for the log.
+// took accumulates elapsed duration under category kind for summary logging.
 func (t *tour) took(kind string, since time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1181,8 +1167,7 @@ func (t *tour) took(kind string, since time.Time) {
 	t.spent[kind] = int(t.micro[kind].Seconds())
 }
 
-// undo takes back a change a button made inside a view. A change that left the view's keys the same is a switch, which the same button
-// turns back. Any other change opened a question in the view, which undo backs out of. It reports whether the view shows what it showed.
+// undo reverts an in-view state change by toggling the button again if buttons are unchanged, or backing out of the prompt.
 func (w *worker) undo(before, after *View, button Button) bool {
 	keys := func(view *View) (shown []string) {
 		for _, each := range view.Buttons {
@@ -1197,8 +1182,7 @@ func (w *worker) undo(before, after *View, button Button) bool {
 	return !differs(before, w.c.After(after.screen))
 }
 
-// worth reports whether a task's row still offers a button to try, judging by the labels read when the rows were walked. It saves the
-// trip to a row whose buttons are all known to lead nowhere.
+// worth reports whether t's row still has any untried or unsettled buttons.
 func (w *worker) worth(t task, pressed map[string]bool) bool {
 	if len(t.rows) == 0 {
 		return true

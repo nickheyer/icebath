@@ -1,4 +1,4 @@
-// Speech and transcription models that DeepInfra hosts behind its OpenAI compatible API, read from its live listing unless one is set
+// Package service implements DeepInfra speech and transcription via its OpenAI-compatible API.
 package service
 
 import (
@@ -38,7 +38,7 @@ func Register(registry *speech.Registry) {
 			},
 		}},
 		Recognizing: []speech.Recognizer{{
-			Name: config.Name, Title: "DeepInfra", About: "Open speech to text models, needs a DeepInfra API key", Cloud: true, Rank: 8,
+			Name: config.Name, Title: "DeepInfra", About: "Open speech-to-text models, needs a DeepInfra API key", Cloud: true, Rank: 8,
 			Detected: "DeepInfra API", Warning: "STT provider 'deepinfra' configured but " + config.KeyEnv + " not set",
 			Missing: func(_ context.Context, job *speech.Job) string {
 				if key(job) == "" {
@@ -67,12 +67,12 @@ func Register(registry *speech.Registry) {
 
 func key(job *speech.Job) string { return job.Key(config.KeyEnv, config.Name) }
 
-// base returns a surface's Address setting without its trailing slash.
+// base returns the configured Address setting without a trailing slash.
 func base(job *speech.Job, setting string) string {
 	return strings.TrimRight(job.Text(setting, ""), "/")
 }
 
-// root returns the DeepInfra API address on the host in a surface's address. Model pages and voices are served there.
+// root returns the scheme and host for the DeepInfra API URL, where model pages and voices are served.
 func root(job *speech.Job, setting string) string {
 	parsed, err := url.Parse(base(job, setting))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -81,7 +81,7 @@ func root(job *speech.Job, setting string) string {
 	return parsed.Scheme + "://" + parsed.Host
 }
 
-// headers returns the headers for reading DeepInfra's API, with the key when one is set.
+// headers returns request headers for the DeepInfra API, including the bearer token if configured.
 func headers(job *speech.Job) map[string]string {
 	out := map[string]string{"Accept": "application/json"}
 	if apiKey := key(job); apiKey != "" {
@@ -90,8 +90,7 @@ func headers(job *speech.Job) map[string]string {
 	return out
 }
 
-// catalog returns DeepInfra's model listing at a surface's address, in DeepInfra's own order. Each model's metadata tags state its kind,
-// so only the models tagged for a kind are offered for it.
+// catalog returns DeepInfra's model listing in server order, filtering models by metadata tags.
 func catalog(job *speech.Job, setting string) openaiservice.Catalog {
 	return openaiservice.Catalog{Service: config.Name, Base: base(job, setting), Key: key(job), Query: "?filter=true&sort_by=icebath", Stated: true,
 		Read: func(item map[string]any, row *speech.Row) {
@@ -111,7 +110,7 @@ func catalog(job *speech.Job, setting string) openaiservice.Catalog {
 		}}
 }
 
-// pages lists the request schema that DeepInfra publishes for one model at {root}/models/{model}.
+// pages fetches the published request schema for a single model from {root}/models/{model}.
 func pages(job *speech.Job, setting, model string) speech.List {
 	address := root(job, setting) + "/models/" + escaped(model)
 	return speech.List{Service: config.Name, Name: "schema " + model, Source: []string{address}, Read: func(ctx context.Context) ([]speech.Row, error) {
@@ -128,7 +127,7 @@ func pages(job *speech.Job, setting, model string) speech.List {
 	}}
 }
 
-// escaped returns a model id with each part of its path escaped.
+// escaped URL-escapes each path segment of a model ID.
 func escaped(model string) string {
 	parts := strings.Split(model, "/")
 	for i, part := range parts {
@@ -137,7 +136,7 @@ func escaped(model string) string {
 	return strings.Join(parts, "/")
 }
 
-// published returns the facts on DeepInfra's model page for the model, or an empty row when the page can't be read.
+// published returns model metadata from DeepInfra's model page, or an empty row on failure.
 func published(ctx context.Context, job *speech.Job, setting, model string) speech.Row {
 	if model == "" {
 		return speech.Row{}
@@ -147,7 +146,7 @@ func published(ctx context.Context, job *speech.Job, setting, model string) spee
 	return row
 }
 
-// schemaRow reads a model page's request schema: the text limit, the voices and the default voice, the languages and the prompt limit.
+// schemaRow extracts text limits, voices, default voice, languages, and prompt limits from a model schema.
 func schemaRow(model string, page, schema map[string]any) speech.Row {
 	row := speech.Row{}
 	row.ID = model
@@ -205,8 +204,7 @@ func schemaRow(model string, page, schema map[string]any) speech.Row {
 	return row
 }
 
-// voiceField returns the schema's voice property: voice, voice_id, then any other property with voice in its name, in name order. It is
-// empty when the schema does not have a voice property.
+// voiceField returns the schema's voice property name (voice, voice_id, or the first property containing "voice" alphabetically), or "".
 func voiceField(properties map[string]any) string {
 	for _, name := range []string{"voice", "voice_id"} {
 		if _, ok := properties[name]; ok {
@@ -226,7 +224,7 @@ func voiceField(properties map[string]any) string {
 	return ""
 }
 
-// resolved returns the schema a reference points to within the definitions, otherwise the field itself.
+// resolved dereferences a JSON Schema $ref within definitions, returning field as-is if unresolved.
 func resolved(field, definitions map[string]any) map[string]any {
 	ref := listing.Text(field["$ref"])
 	if ref == "" {
@@ -239,8 +237,7 @@ func resolved(field, definitions map[string]any) map[string]any {
 	return target
 }
 
-// enumOf returns a schema field's listed values: its own enum, its referenced enum, its items' enum, or the first enum in its
-// alternatives.
+// enumOf extracts enum values from a schema field, its $ref target, array items, or composition alternatives.
 func enumOf(field, definitions map[string]any) []string {
 	if field == nil {
 		return nil
@@ -266,7 +263,7 @@ func enumOf(field, definitions map[string]any) []string {
 	return nil
 }
 
-// accountVoices lists the voices that the account created, at {root}/v1/voices.
+// accountVoices lists custom voices created by the account at {root}/v1/voices.
 func accountVoices(job *speech.Job) speech.List {
 	address := root(job, config.TTSBaseURL) + "/v1/voices"
 	return speech.List{Service: config.Name, Name: "account voices", Source: []string{address, key(job)}, Fresh: time.Hour,
@@ -293,8 +290,7 @@ func accountVoices(job *speech.Job) speech.List {
 		}}
 }
 
-// voices returns the current speech model's voices: the voices on its model page, the account's own voices, and the voices that refusals
-// listed.
+// voices returns available voices for the current speech model from the model schema, account voices, and learned error responses.
 func voices(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 	c := catalog(job, config.TTSBaseURL)
 	model, err := c.Choose(ctx, job, speechModel)
@@ -323,8 +319,8 @@ func voices(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 	return rows, nil
 }
 
-// voice returns the voice to speak with, and whether the user left the choice to icebath: the setting's voice, otherwise the model page's
-// default voice, otherwise the page's first voice, otherwise the first voice that a refusal listed, otherwise an empty voice.
+// voice returns the selected voice ID and whether it was auto-selected (true if not explicitly configured).
+// Fallback order: model schema default, first schema voice, first learned voice, or empty.
 func voice(ctx context.Context, job *speech.Job, c openaiservice.Catalog, model string) (string, bool) {
 	if set := job.Text(config.Voice, ""); set != "" {
 		return set, false
@@ -339,7 +335,7 @@ func voice(ctx context.Context, job *speech.Job, c openaiservice.Catalog, model 
 	return c.Voice(ctx, job, config.Voice, model), true
 }
 
-// limit returns the per-request text limit for the current speech model: the limit that a refusal taught, otherwise the model page's limit.
+// limit returns the per-request character limit for the current speech model from learned responses or the model schema.
 func limit(job *speech.Job) int {
 	ctx := job.Context()
 	c := catalog(job, config.TTSBaseURL)
@@ -356,8 +352,8 @@ func limit(job *speech.Job) int {
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	apiKey := key(job)
 	if apiKey == "" {
-		return "", speech.Misconfigured("DeepInfra needs an API key. Give it one in Settings › Voice › Text to speech › DeepInfra TTS, which keeps it in " +
-			"your keys file as " + config.KeyEnv + ".")
+		return "", speech.Misconfigured("DeepInfra requires an API key. Add an API key in Settings › Voice › Text to speech › DeepInfra TTS, or set " +
+			config.KeyEnv + " in your keys file.")
 	}
 	c := catalog(job, config.TTSBaseURL)
 	client := speech.SpeechClient(job.Config.Getenv, apiKey, base(job, config.TTSBaseURL))

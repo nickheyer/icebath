@@ -9,12 +9,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 )
 
-// The starts of the root turns of sessions. Each moves the turn generation of its session in the transaction that starts the execution
-// of the turn, so a late write of an earlier turn is refused as stale_generation (ruling 3.5)
+// Root turn startup methods that advance runtime_generation inside the execution registration transaction so stale turns fail with
+// stale_generation (ruling 3.5).
 
-// ClaimTurn claims the admitted input reserve.Admission at the front of the queue of the session and reserves and adopts its execution
-// of kind, in one write: claimIn, reserveIn and adoptIn. A claim that claims nothing reserves nothing, and a refusal of the reservation
-// or the adoption rolls the claim back with it
+// ClaimTurn atomically claims the queued admission, reserves an execution of kind, and adopts it; reservation or adoption errors roll back
+// the claim.
 func (e executions) ClaimTurn(ctx context.Context, reserve workers.Reserve, session string, kind workers.Kind,
 	gate authority.Gate) (*authority.ClaimedAdmission, bool, workers.Scope, error) {
 	if err := reservation(reserve); err != nil {
@@ -56,10 +55,8 @@ func (e executions) ClaimTurn(ctx context.Context, reserve workers.Reserve, sess
 	return claimed, moved, scope, nil
 }
 
-// StartTurn registers the execution of a root turn that no admission holds and moves the turn generation of the session, in one write.
-// A started input or a registered or running execution anywhere in the runtime lineage is another turn that runs, which refuses as
-// session_busy. Work cut short does not hold the turn back, because the process issues it itself from a record of its own and nothing
-// waits on a person for it
+// StartTurn registers a non-admitted root turn execution and increments runtime_generation, returning session_busy if another active
+// execution or started admission exists in the runtime lineage (interrupted/unknown admissions do not block it).
 func (e executions) StartTurn(ctx context.Context, epoch authority.Epoch, execution, session string, kind workers.Kind,
 	secret string) (workers.Record, error) {
 	digest, err := registration(execution, session, kind, secret)
@@ -81,7 +78,7 @@ func (e executions) StartTurn(ctx context.Context, epoch authority.Epoch, execut
 			return err
 		}
 		if taken {
-			return fault.Refuse(fault.ReasonAdmissionConflict, "execution_id", "another turn already holds this execution id")
+			return fault.Refuse(fault.ReasonAdmissionConflict, "execution_id", "another turn already owns this execution id")
 		}
 		if err := s.check(ctx, tx, session, false); err != nil {
 			return err
@@ -99,7 +96,7 @@ func (e executions) StartTurn(ctx context.Context, epoch authority.Epoch, execut
 			return err
 		}
 		if started || states[string(workers.StatusRegistered)] || states[string(workers.StatusRunning)] {
-			return fault.Refuse(fault.ReasonSessionBusy, "session_id", "another turn of the conversation is running")
+			return fault.Refuse(fault.ReasonSessionBusy, "session_id", "another turn is already running in this conversation")
 		}
 		generation, err := bumpGeneration(ctx, tx, session)
 		if err != nil {

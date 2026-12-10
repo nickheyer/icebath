@@ -9,8 +9,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// The helper is a POSIX sh -c command line, so Windows runs none
+// helper is unsupported on Windows because the command runs through POSIX sh -c.
 func helper(context.Context, string, time.Duration, map[string]string) (string, bool) {
-	log.Warn().Msg("The command secret store needs /bin/sh, which Windows lacks, so it gives no value here")
+	log.Warn().Msg("Command secret store requires /bin/sh, which is unavailable on Windows; no variables were set")
 	return "", false
 }

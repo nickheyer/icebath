@@ -13,10 +13,8 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Text the connection says, such as why it fell, what it waits on the user for or what it logs, with the value each setting of the app's
-// own sections reads for use put back as the settings write it where that holds a reference to a variable, item by item in a list, and the
-// value of each of its secrets masked: what a user reads of the connection never shows the value of a variable its settings name, nor a
-// secret
+// said replaces expanded environment variable values and secret values from link's platform settings
+// with their written variable references or redaction masks.
 func (l *Link) said(text string) string {
 	if text == "" || l.Config == nil {
 		return text
@@ -31,7 +29,7 @@ func (l *Link) said(text string) string {
 			swaps = append(swaps, swapsOf(setting, l.Config.Get(setting.Key), l.Config.Written(setting.Key))...)
 		}
 	}
-	// The longest value first, so one that holds another is put back whole
+	// Replace longest values first so compound values are substituted completely.
 	slices.SortStableFunc(swaps, func(a, b swap) int { return cmp.Compare(len(b.used), len(a.used)) })
 	for _, s := range swaps {
 		text = swapWhole(text, s.used, s.shown)
@@ -39,11 +37,10 @@ func (l *Link) said(text string) string {
 	return text
 }
 
-// A value read for use, and what is said in its place
+// swap maps a resolved setting value to its safe display representation.
 type swap struct{ used, shown string }
 
-// What is said in place of the value of the setting read for use: the value as written where that holds a reference, the mask for a
-// secret that is not one reference to a variable, nothing else. A list item by item where the list read for use holds as many as written
+// swapsOf produces display replacements for secret or variable-referenced setting values, matching list elements pairwise.
 func swapsOf(setting config.Setting, used, written any) []swap {
 	if items, ok := texts(used); ok {
 		shown, ok := texts(written)
@@ -70,7 +67,7 @@ func swapsOf(setting config.Setting, used, written any) []swap {
 	return nil
 }
 
-// Items of a list of text, false for a value that is no list
+// texts extracts slice elements from a string-list setting value, returning false if value is not a slice.
 func texts(value any) ([]any, bool) {
 	switch items := value.(type) {
 	case []any:
@@ -85,8 +82,7 @@ func texts(value any) ([]any, bool) {
 	return nil, false
 }
 
-// The error of the connection as the user reads it, the values of the app's settings in its words said as said gives them, the error
-// itself kept beneath it for whoever asks what it is, such as whether the app refused it for good. nil for nil
+// sayErr wraps err with setting-redacted message text while preserving the original error for unwrapping.
 func (l *Link) sayErr(err error) error {
 	if err == nil {
 		return nil
@@ -97,7 +93,7 @@ func (l *Link) sayErr(err error) error {
 	return err
 }
 
-// An error said with the values of the app's settings as the settings write them
+// saidError wraps an error with setting-redacted message text.
 type saidError struct {
 	said string
 	err  error
@@ -107,8 +103,7 @@ func (e *saidError) Error() string { return e.said }
 
 func (e *saidError) Unwrap() error { return e.err }
 
-// Text with every place the value stands whole put back as shown: a value that starts or ends with a letter or a digit stands whole only
-// where no letter or digit is beside that end, so a short value never takes a piece of a longer word or number
+// swapWhole replaces whole-token occurrences of used with shown, avoiding partial matches inside alphanumeric words.
 func swapWhole(text, used, shown string) string {
 	first, _ := utf8.DecodeRuneInString(used)
 	last, _ := utf8.DecodeLastRuneInString(used)
@@ -135,7 +130,7 @@ func swapWhole(text, used, shown string) string {
 	return out.String()
 }
 
-// Whether the character is a letter or a digit
+// lettered reports whether r is a letter or digit.
 func lettered(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }

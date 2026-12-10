@@ -11,9 +11,9 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Two stamps of one session at once leave the newer stamp with its own labels, whichever lands first, in every round, and so do the two
-// orders one after the other (upstream test_touch_two_touchers_newer_wins_regardless_of_arrival,
-// test_touch_two_touchers_repeated_rounds_newer_always_wins)
+// Concurrent and sequential Touch updates converge on the newer timestamp regardless of arrival order
+// (upstream test_touch_two_touchers_newer_wins_regardless_of_arrival and
+// test_touch_two_touchers_repeated_rounds_newer_always_wins).
 func TestSessionsContractTheNewerStampWinsARace(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -23,7 +23,7 @@ func TestSessionsContractTheNewerStampWinsARace(t *testing.T) {
 		t.Helper()
 		description, provenance, at := activityOf(t, st, id)
 		if description != "new" || provenance != sessions.ProvenanceCompressionTimeout || !sameMoment(at, newer) {
-			t.Fatalf("the activity of %s is %q from %q at %v, want new from %q at %v", id, description, provenance, at,
+			t.Fatalf("activity for %s = %q from %q at %v, want new from %q at %v", id, description, provenance, at,
 				sessions.ProvenanceCompressionTimeout, newer)
 		}
 	}
@@ -60,9 +60,9 @@ func TestSessionsContractTheNewerStampWinsARace(t *testing.T) {
 	}
 }
 
-// Every provenance of the vocabulary is stored as it is, the spaces around it taken off; a stamp writes no message; and after a clear, a
-// stamp at the time the activity already has still changes nothing, because only a later stamp lands (upstream
-// test_touch_bounds_description_and_normalizes_provenance, test_touch_stamps_and_labels_then_reads_back, test_clear_labels_keeps_the_stamp)
+// Touch preserves normalized provenance values, creates no messages, and rejects non-advancing timestamps after ClearActivity
+// (upstream test_touch_bounds_description_and_normalizes_provenance, test_touch_stamps_and_labels_then_reads_back,
+// test_clear_labels_keeps_the_stamp).
 func TestSessionsContractTouchKeepsEveryProvenanceAndWritesNoMessage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -75,17 +75,17 @@ func TestSessionsContractTouchKeepsEveryProvenanceAndWritesNoMessage(t *testing.
 			t.Fatal(err)
 		}
 		if _, got, _ := activityOf(t, st, id); got != provenance {
-			t.Fatalf("the provenance %q reads %q", provenance, got)
+			t.Fatalf("provenance %q read back as %q", provenance, got)
 		}
 		if _, stored := storedActivity(t, st, id); stored.String != provenance {
-			t.Fatalf("the provenance %q is stored as %q", provenance, stored.String)
+			t.Fatalf("provenance %q stored as %q", provenance, stored.String)
 		}
 	}
 	if n := fencedText(t, st, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, id); n != "0" {
-		t.Fatalf("the stamps stored %s messages, want none", n)
+		t.Fatalf("Touch created %s messages, want 0", n)
 	}
 	if got, err := st.Get(ctx, id); err != nil || got.GetMessages() != 0 {
-		t.Fatalf("the stamped session reads %v, %v, want no messages", got, err)
+		t.Fatalf("stamped session = %v, %v, want 0 messages", got, err)
 	}
 
 	stamp := base.Add(time.Minute)
@@ -99,16 +99,15 @@ func TestSessionsContractTouchKeepsEveryProvenanceAndWritesNoMessage(t *testing.
 		t.Fatal(err)
 	}
 	if description, provenance, at := activityOf(t, st, id); description != "" || provenance != sessions.ProvenanceUnknown || !sameMoment(at, stamp) {
-		t.Fatalf("a stamp at the cleared activity's own time left %q from %q at %v, want none from unknown at %v", description, provenance, at,
+		t.Fatalf("non-advancing Touch after clear = %q from %q at %v, want empty unknown at %v", description, provenance, at,
 			stamp)
 	}
 }
 
-// A mark covers the whole conversation from any session of it: an archive marks every session and its removal clears every one, and the
-// watchers hear of every session of the conversation, the marked one first; a branch made from the conversation keeps its own marks;
-// pinning marks every session and shows a hidden conversation again, and taking the pin off hides nothing again; and a mark of an id the
-// store does not have is not found and creates nothing (upstream test_archive_propagates_across_compression_lineage,
-// test_archive_does_not_cross_non_compression_edges, test_pin_clears_hidden_and_propagates, test_missing_id_write_surfaces_report_failure)
+// Mark propagates archived, pinned, and hidden flags across compaction lineages (without crossing branches),
+// clears hidden when pinned, and returns ErrNotFound for missing sessions
+// (upstream test_archive_propagates_across_compression_lineage, test_archive_does_not_cross_non_compression_edges,
+// test_pin_clears_hidden_and_propagates, test_missing_id_write_surfaces_report_failure).
 func TestSessionsContractMarksCoverTheWholeConversation(t *testing.T) {
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
@@ -135,7 +134,7 @@ func TestSessionsContractMarksCoverTheWholeConversation(t *testing.T) {
 		t.Helper()
 		for _, id := range []string{root, tip} {
 			if got := marks(id); got != want {
-				t.Fatalf("%s: %s reads archived, pinned, hidden %v, want %v", what, id, got, want)
+				t.Fatalf("%s: %s flags = %v, want %v", what, id, got, want)
 			}
 		}
 	}
@@ -144,38 +143,38 @@ func TestSessionsContractMarksCoverTheWholeConversation(t *testing.T) {
 	defer stop()
 	mark(&sessionsv1.MarkRequest{Id: tip, Archived: new(true)})
 	if told := changeOf(t, changes); !slices.Equal(told, []string{tip, root}) {
-		t.Fatalf("the archive told the watchers of %v, want %s then %s", told, tip, root)
+		t.Fatalf("archive notified watchers with %v, want [%s %s]", told, tip, root)
 	}
-	both([3]bool{true, false, false}, "an archive of the tip")
+	both([3]bool{true, false, false}, "archive tip")
 	if got := marks(branch); got != [3]bool{} {
-		t.Fatalf("the archive reached the branch: %v", got)
+		t.Fatalf("archive leaked to branch: %v", got)
 	}
 	mark(&sessionsv1.MarkRequest{Id: root, Archived: new(false)})
-	both([3]bool{}, "the archive taken off from the first session")
+	both([3]bool{}, "unarchive root")
 
 	mark(&sessionsv1.MarkRequest{Id: root, Hidden: new(true)})
-	both([3]bool{false, false, true}, "a hidden mark")
+	both([3]bool{false, false, true}, "hide lineage")
 	mark(&sessionsv1.MarkRequest{Id: root, Pinned: new(true)})
-	both([3]bool{false, true, false}, "a pin of a hidden conversation")
+	both([3]bool{false, true, false}, "pin unhidden lineage")
 	mark(&sessionsv1.MarkRequest{Id: root, Pinned: new(false)})
-	both([3]bool{}, "the pin taken off")
+	both([3]bool{}, "unpin lineage")
 	if got := marks(branch); got != [3]bool{} {
-		t.Fatalf("the marks reached the branch: %v", got)
+		t.Fatalf("marks leaked to branch: %v", got)
 	}
 
 	for _, request := range []*sessionsv1.MarkRequest{{Id: "sessions-missing", Archived: new(true)}, {Id: "sessions-missing", Pinned: new(true)},
 		{Id: "sessions-missing", Hidden: new(true)}, {Id: "sessions-missing", Read: true}} {
 		if _, err := st.Mark(ctx, request); !errors.Is(err, sessions.ErrNotFound) {
-			t.Fatalf("a mark %v of an id the store does not have gave %v, want not found", request, err)
+			t.Fatalf("Mark(%v) on missing session = %v, want ErrNotFound", request, err)
 		}
 	}
 	if _, err := st.Get(ctx, "sessions-missing"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a mark made the missing session: %v", err)
+		t.Fatalf("Mark created missing session: %v", err)
 	}
 }
 
-// The yolo mark rides the session record: a new session has none, a change sets and clears it and leaves the model settings as they are,
-// and a change of an id the store does not have is not found and creates nothing (upstream test_yolo_round_trip_and_false_on_absence)
+// Yolo defaults to false, toggles independently of model_config, and returns ErrNotFound for missing sessions
+// (upstream test_yolo_round_trip_and_false_on_absence).
 func TestSessionsContractYoloRoundTrips(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -190,21 +189,21 @@ func TestSessionsContractYoloRoundTrips(t *testing.T) {
 		return got.GetYolo()
 	}
 	if yolo() {
-		t.Fatal("a new session reads yolo")
+		t.Fatal("new session defaulted yolo to true")
 	}
 	for _, want := range []bool{true, false} {
 		if err := st.Update(ctx, id, sessions.Change{Yolo: &want}); err != nil {
 			t.Fatal(err)
 		}
 		if got := yolo(); got != want || settingOf(t, st, id, "keep") != "1" {
-			t.Fatalf("after a change to yolo %t the session reads yolo %t with keep %s", want, got, settingOf(t, st, id, "keep"))
+			t.Fatalf("yolo=%t keep=%s, want %t and 1", got, settingOf(t, st, id, "keep"), want)
 		}
 	}
 	on := true
 	if err := st.Update(ctx, "sessions-missing", sessions.Change{Yolo: &on}); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a change of an id the store does not have gave %v, want not found", err)
+		t.Fatalf("Update on missing session = %v, want ErrNotFound", err)
 	}
 	if _, err := st.Get(ctx, "sessions-missing"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a change made the missing session: %v", err)
+		t.Fatalf("Update created missing session: %v", err)
 	}
 }

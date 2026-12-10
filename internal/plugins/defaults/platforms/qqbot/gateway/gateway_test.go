@@ -23,7 +23,7 @@ import (
 	qqconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/qqbot/config"
 )
 
-// A QQ of the test's own: it makes a bot once the code was asked about twice, signs the bot in, hands out a socket and keeps the calls
+// fake simulates QQ's portal, REST API, and WebSocket gateway for tests.
 type fake struct {
 	url string
 
@@ -62,7 +62,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer conn.Close()
-		// A socket takes one writer at a time, and the frames a case pushes are written beside the answers to what the bot sends
+		// Serialize WebSocket writes between the push loop and handshake responses.
 		var writing sync.Mutex
 		write := func(frame any) {
 			writing.Lock()
@@ -171,22 +171,22 @@ func TestQQ(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	b := conn.(*bot)
-	// A profile without a bot requests a bot creation code, and saves the bot after the code is scanned
+	// Without credentials, connect initiates QR bind and persists the resulting bot.
 	if told := <-heard.Told; !strings.Contains(told, "/qqbot/openclaw/connect.html?task_id=TASK") {
-		t.Errorf("the user was told %q", told)
+		t.Errorf("unexpected QR bind prompt: %q", told)
 	}
 	select {
 	case hello := <-api.hellos:
 		identify := hello["d"].(map[string]any)
 		if hello["op"] != float64(opIdentify) || identify["token"] != "QQBot TOKEN" || identify["intents"] != float64(intents) {
-			t.Errorf("the bot said who it is as %v", hello)
+			t.Errorf("unexpected Identify frame: %v", hello)
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatal("the bot never connected after it was made")
+		t.Fatal("timed out waiting for Identify after QR bind")
 	}
 	kept, err := os.ReadFile(filepath.Join(link.Folder(), "bot.json"))
 	if err != nil || !strings.Contains(string(kept), `"client_secret": "SECRET"`) || !strings.Contains(string(kept), `"app_id": "APP"`) {
-		t.Fatalf("the bot is kept as %s, %v", kept, err)
+		t.Fatalf("unexpected bot.json %s, %v", kept, err)
 	}
 
 	api.frames <- map[string]any{"op": opDispatch, "s": 2, "t": "GROUP_AT_MESSAGE_CREATE", "d": map[string]any{"id": "m1", "group_openid": "GROUP",
@@ -197,34 +197,34 @@ func TestQQ(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "m1" || got.Chat.ID != "GROUP@group" || got.Chat.Kind != gateway.Group || got.Text != "/status please" || !got.Mentioned ||
 		got.From.ID != "ADA" {
-		t.Errorf("the group's message came as %+v", got)
+		t.Errorf("unexpected group message: %+v", got)
 	}
 	if len(got.Files) != 2 || got.Files[0].Kind != gateway.Voice || got.Files[0].URL != "https://cdn.example.com/v.wav" || got.Files[0].Name != "v.wav" ||
 		got.Files[1].Kind != gateway.Image || got.Files[1].Size != 9 {
-		t.Errorf("the message's files came as %+v", got.Files)
+		t.Errorf("unexpected attachments: %+v", got.Files)
 	}
 	api.frames <- map[string]any{"op": opDispatch, "s": 3, "t": "AT_MESSAGE_CREATE", "d": map[string]any{"id": "m2", "channel_id": "CHAN", "guild_id": "GUILD",
 		"content": "<@!BOT> hello", "author": map[string]any{"id": "U1", "username": "Bob"}, "member": map[string]string{"nick": "Bobby"}}}
 	if channel := heard.Next(t); channel.Chat.ID != "CHAN@channel" || channel.Chat.Kind != gateway.Channel || channel.Chat.Scope != "GUILD" ||
 		channel.Text != "hello" || channel.From.Name != "Bobby" {
-		t.Errorf("the channel's message came as %+v", channel)
+		t.Errorf("unexpected channel message: %+v", channel)
 	}
-	// A message taken back in a channel, or in a chat with one person within a guild, is told to the host as one that is gone
+	// Message delete events in channels and guild DMs emit Withdrawn messages.
 	api.frames <- map[string]any{"op": opDispatch, "t": "PUBLIC_MESSAGE_DELETE", "d": map[string]any{
 		"message": map[string]any{"id": "m2", "channel_id": "CHAN", "guild_id": "GUILD"}, "op_user": map[string]any{"id": "u1"}}}
 	if gone := heard.Next(t); gone.ID != "m2" || !gone.Withdrawn || gone.Chat.ID != "CHAN@channel" || gone.Chat.Kind != gateway.Channel || gone.Text != "" {
-		t.Errorf("the message taken back came as %+v", gone)
+		t.Errorf("unexpected channel delete event: %+v", gone)
 	}
 	api.frames <- map[string]any{"op": opDispatch, "t": "DIRECT_MESSAGE_DELETE", "d": map[string]any{
 		"message": map[string]any{"id": "m9", "channel_id": "DMCHAN", "guild_id": "DMGUILD"}, "op_user": map[string]any{"id": "u1"}}}
 	if gone := heard.Next(t); gone.ID != "m9" || !gone.Withdrawn || gone.Chat.Kind != gateway.Direct || !strings.HasPrefix(gone.Chat.ID, "DMGUILD") {
-		t.Errorf("the message taken back in a chat with one person came as %+v", gone)
+		t.Errorf("unexpected DM delete event: %+v", gone)
 	}
 	if who := b.Identity(); who.ID != "BOT" || who.Name != "Ice" {
-		t.Errorf("the bot says it is %+v", who)
+		t.Errorf("unexpected Identity: %+v", who)
 	}
 
-	// Text goes as Markdown with its choices as buttons, in answer to the chat's last message
+	// Send Markdown with buttons replying to the last inbound message.
 	ctx := context.Background()
 	if _, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "**Run** it?", Buttons: [][]gateway.Button{{{Label: "Yes", Data: "ap:1:once"},
 		{Label: "Docs", URL: "https://example.com"}}}}); err != nil {
@@ -233,7 +233,7 @@ func TestQQ(t *testing.T) {
 	api.frames <- map[string]any{"op": opDispatch, "s": 4, "t": "INTERACTION_CREATE", "d": map[string]any{"id": "tap1", "group_openid": "GROUP",
 		"group_member_openid": "ADA", "data": map[string]any{"resolved": map[string]string{"button_data": "ap:1:once", "button_id": "b1"}}}}
 	if press := heard.Next(t); press.Press == nil || press.Press.Data != "ap:1:once" || press.Chat.ID != "GROUP@group" || press.From.ID != "ADA" {
-		t.Errorf("the tapped choice came as %+v, %+v", press, press.Press)
+		t.Errorf("unexpected interaction press: %+v, %+v", press, press.Press)
 	}
 	if err := b.Typing(ctx, gateway.Chat{ID: "ADA", Kind: gateway.Direct}); err != nil {
 		t.Fatal(err)
@@ -243,20 +243,19 @@ func TestQQ(t *testing.T) {
 	if _, err := b.Send(ctx, got.Chat, gateway.Outgoing{Files: []gateway.File{{Kind: gateway.Document, Name: "notes.txt", Path: file}}}); err != nil {
 		t.Fatal(err)
 	}
-	// QQ marks messages in the channels of a guild alone, with one emoji, and says so of anything else rather than passing over it
+	// Reactions are only supported in guild channels with a single emoji.
 	if err := b.React(ctx, got.Chat, "m1", "👀"); err == nil {
-		t.Error("a mark outside a channel was taken")
+		t.Error("expected Refusal for reaction outside guild channel")
 	} else if _, refused := err.(*gateway.Refusal); !refused {
-		t.Errorf("a mark outside a channel gave %v", err)
+		t.Errorf("expected Refusal, got %v", err)
 	}
 	if err := b.React(ctx, gateway.Chat{ID: "CHAN@channel", Kind: gateway.Channel}, "m1", "two words"); err == nil {
-		t.Error("a mark of more than one emoji was taken")
+		t.Error("expected error for invalid reaction emoji")
 	}
 	if _, err := b.Send(ctx, gateway.Chat{ID: "CHAN@channel", Kind: gateway.Channel}, gateway.Outgoing{Files: []gateway.File{{Name: "notes.txt", Path: file}}}); err == nil {
-		t.Error("a file was sent into a channel of a guild, where QQ takes none of a bot")
+		t.Error("expected error sending file to guild channel")
 	}
-	// A bot without QQ Markdown access writes plain text, with the choices listed on one line. A reply to a message that is too old is
-	// sent as a proactive message
+	// Fall back to plain text options when Markdown is rejected, and proactive sends when msg_id is expired.
 	api.mu.Lock()
 	api.refuseMD, api.stale = true, true
 	api.mu.Unlock()
@@ -273,50 +272,50 @@ func TestQQ(t *testing.T) {
 	if first["msg_type"] != float64(asMarkdown) || first["markdown"].(map[string]any)["content"] != "**Run** it?" || first["msg_id"] != "m1" ||
 		first["msg_seq"] == nil || len(buttons) != 2 || buttons[0].(map[string]any)["action"].(map[string]any)["data"] != "ap:1:once" ||
 		buttons[1].(map[string]any)["action"].(map[string]any)["type"] != float64(opensAddress) {
-		t.Errorf("the question went as %v", first)
+		t.Errorf("unexpected Markdown+keyboard payload: %v", first)
 	}
 	if media := group[1].body; media["msg_type"] != float64(asMedia) || media["media"].(map[string]any)["file_info"] != "INFO" {
-		t.Errorf("the file went as %v", media)
+		t.Errorf("unexpected media payload: %v", media)
 	}
 	last := group[len(group)-1].body
 	if last["content"] != "Run it?\n\nAnswer with one of: Yes, No" || last["msg_type"] != float64(asText) || last["msg_id"] != nil || last["markdown"] != nil {
-		t.Errorf("the plain question went as %v", last)
+		t.Errorf("unexpected plain fallback payload: %v", last)
 	}
 	if prepared := api.made(http.MethodPost, "/v2/groups/GROUP/upload_prepare"); len(prepared) != 1 || prepared[0].body["file_size"] != float64(7) ||
 		prepared[0].body["md5"] != "7ac66c0f148de9519b8bd264312c4d64" || prepared[0].body["md5_10m"] != prepared[0].body["md5"] {
-		t.Errorf("the upload was told as %v", prepared)
+		t.Errorf("unexpected upload_prepare payload: %v", prepared)
 	}
 	if finished := api.made(http.MethodPost, "/upload_part_finish"); len(finished) != 2 || finished[1].body["part_index"] != float64(2) ||
 		finished[1].body["block_size"] != float64(3) {
-		t.Errorf("the pieces were told as %v", finished)
+		t.Errorf("unexpected upload_part_finish payloads: %v", finished)
 	}
 	api.mu.Lock()
 	puts := strings.Join(api.puts, ",")
 	api.mu.Unlock()
 	if puts != "/cos/1 abcd,/cos/2 efg" {
-		t.Errorf("the pieces were put as %q", puts)
+		t.Errorf("unexpected part PUT bodies: %q", puts)
 	}
 	if typing := api.made(http.MethodPost, "/v2/users/ADA/messages"); len(typing) != 0 {
-		t.Errorf("writing was shown in a chat nobody wrote in: %v", typing)
+		t.Errorf("unexpected typing call without last message: %v", typing)
 	}
 	if channel := api.made(http.MethodPost, "/channels/CHAN/messages"); len(channel) != 2 || channel[1].body["content"] != "hello channel" ||
 		channel[1].body["msg_seq"] != nil {
-		t.Errorf("the channel's message went as %v", channel)
+		t.Errorf("unexpected channel message payload: %v", channel)
 	}
 	if acked := api.made(http.MethodPut, "/interactions/tap1"); len(acked) != 1 {
-		t.Error("QQ was never told that the tap arrived")
+		t.Error("expected interaction acknowledgment PUT")
 	}
 
-	// A socket that fell is gone on from where it left off
+	// Reconnects send Resume with saved session_id and sequence.
 	api.frames <- map[string]any{"op": opReconnect}
 	select {
 	case hello := <-api.hellos:
 		resume := hello["d"].(map[string]any)
 		if hello["op"] != float64(opResume) || resume["session_id"] != "SESSION" || resume["seq"] != float64(4) {
-			t.Errorf("after the socket fell the bot said %v", hello)
+			t.Errorf("unexpected Resume frame: %v", hello)
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatal("the bot never connected again after QQ asked it to")
+		t.Fatal("timed out waiting for Resume after opReconnect")
 	}
 }
 
@@ -327,6 +326,6 @@ func TestQQSecretRefused(t *testing.T) {
 	platform := gatewaytest.Platform(t, Register)
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "invalid appid or secret") {
-		t.Errorf("a secret QQ does not take gave %v", err)
+		t.Errorf("expected invalid credentials error, got %v", err)
 	}
 }

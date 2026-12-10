@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-// Tag names models wrap their reasoning in inside the reply's text
+// ThinkTags lists XML-style tag names used by models to wrap inline reasoning text.
 var ThinkTags = []string{"think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD", "思考", "反思", "推理", "推敲", "mm:think"}
 
 var (
@@ -33,7 +33,7 @@ func init() {
 	orphanClose = regexp.MustCompile("(?i)(?:" + strings.Join(closers, "|") + ")[ \t\n\r]*")
 }
 
-// Reasoning blocks of a text joined with blank lines, each once
+// InlineReasoning extracts unique trimmed reasoning blocks from text, joined by blank lines.
 func InlineReasoning(text string) string {
 	var parts []string
 	for _, pattern := range inlineTags {
@@ -46,7 +46,8 @@ func InlineReasoning(text string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// Hides reasoning blocks from streamed reply text across the deltas they are split over. A block opens only at the start of a line
+// Scrubber strips reasoning blocks from streamed text deltas while preserving tag-mentions mid-line.
+// Opening tags are only matched at the start of a line.
 type Scrubber struct {
 	inBlock bool
 	held    []rune
@@ -58,12 +59,12 @@ func NewScrubber() *Scrubber {
 	return &Scrubber{newline: true}
 }
 
-// Reasoning the latest Feed took out of the text
+// Hidden returns the reasoning text stripped during the most recent Feed call.
 func (s *Scrubber) Hidden() string {
 	return s.hidden
 }
 
-// Visible part of one delta, empty when it is all reasoning or held back as the start of a tag
+// Feed processes one streamed delta and returns visible text, buffering partial tag prefixes.
 func (s *Scrubber) Feed(text string) string {
 	s.hidden = ""
 	if text == "" {
@@ -107,7 +108,7 @@ func (s *Scrubber) Feed(text string) string {
 	return strings.Join(out, "")
 }
 
-// Held prose released at the end of the stream, an unterminated block dropped
+// Flush releases buffered non-block prose at stream end and discards any unclosed reasoning block.
 func (s *Scrubber) Flush() string {
 	tail := ""
 	if !s.inBlock {
@@ -124,7 +125,7 @@ func (s *Scrubber) emit(out *[]string, text []rune) {
 	}
 }
 
-// Holds back a trailing start of a tag and gives the rest
+// hold buffers a trailing partial tag prefix and returns the preceding runes.
 func (s *Scrubber) hold(buf []rune, tags [][]rune) []rune {
 	n := partialSuffix(buf, tags)
 	if n == 0 {
@@ -134,7 +135,7 @@ func (s *Scrubber) hold(buf []rune, tags [][]rune) []rune {
 	return buf[:len(buf)-n]
 }
 
-// Earliest opening tag at the start of a line whose text before it is blank, -1 for none
+// openAtBoundary returns the earliest opening reasoning tag at a line start, or (-1, 0).
 func (s *Scrubber) openAtBoundary(buf []rune, emitted []string) (int, int) {
 	lower := lowered(buf)
 	best, size := -1, 0
@@ -196,7 +197,7 @@ func lastIndex(hay []rune, c rune, from, to int) int {
 	return -1
 }
 
-// Earliest of the tags in the buffer, ignoring case, and its length
+// firstTag returns the index and rune length of the earliest matching tag in buf, case-insensitively.
 func firstTag(buf []rune, tags [][]rune) (int, int) {
 	lower := lowered(buf)
 	best, size := -1, 0
@@ -208,7 +209,7 @@ func firstTag(buf []rune, tags [][]rune) (int, int) {
 	return best, size
 }
 
-// Start and end of the earliest closed block in the buffer
+// closedPair returns the start and end rune indices of the earliest complete reasoning tag pair in buf.
 func closedPair(buf []rune) (int, int, bool) {
 	lower := lowered(buf)
 	start, end, found := 0, 0, false
@@ -228,7 +229,7 @@ func closedPair(buf []rune) (int, int, bool) {
 	return start, end, found
 }
 
-// Longest end of the buffer that is the start of a tag but not the whole of it
+// partialSuffix returns the longest trailing suffix length in buf that is a strict prefix of any tag in tags.
 func partialSuffix(buf []rune, tags [][]rune) int {
 	lower := lowered(buf)
 	for n := min(longestTag-1, len(lower)); n > 0; n-- {

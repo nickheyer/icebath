@@ -12,31 +12,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Why a command is refused when sudo would read a password from stdin and none is set for the profile: the model piping a guess
+// StdinPassword is the refusal description when sudo reads a password from stdin without a configured profile password.
 const StdinPassword = "sudo password guessing via stdin (sudo -S/--stdin)"
 
-// Programs of the sudo family, which read sudo's options
+// Executables that accept sudo's option grammar.
 var sudoWords = strs.Set("sudo", "sudoedit")
 
 var (
-	// A ${NAME} expansion, which env expands in its split string from an environment the guard does not have
+	// ${NAME} expansion that env -S expands from the runtime environment.
 	envExpansion = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
-	// A short option bundle holding S or a --st... option, the only spellings of sudo's stdin flag
+	// Hint matching short option clusters containing S or --st... flags.
 	stdinFlagHint = regexp.MustCompile(`-[A-Za-z]*S|--st`)
-	// From the end of a sudo word, the rest of its simple command up to a blank and an option bundle holding S or a --st... option: the
-	// linear re-read of a command too complex to scan whole
+	// Linear fallback pattern matching a sudo segment containing an S-bundle or --st flag.
 	sudoFallbackRest = regexp.MustCompile(`\A[^;&|\n]*?[` + strs.SpaceClass + `]['"]*-(?:[A-Za-z]*S|-st)`)
-	// Backslashes and quotes, dropped before the cheap look for sudo and its flag
+	// Replacer stripping backslashes and quotes for cheap pre-filtering.
 	sudoQuoting = strings.NewReplacer(`\`, "", "'", "", `"`, "")
 )
 
-// Characters an expansion that could build sudo or its flag starts with
+// Characters indicating shell expansion that could construct "sudo" or "-S" dynamically.
 const expansionChars = "$`{"
 
-// Why the command is refused as sudo reading a guessed password from stdin (-S, --stdin), empty when it is not. Only when no sudo password
-// is set for the profile: with one set, icebath hands it to sudo itself. Every place the shell runs a command is read (wrappers, subshells,
-// compound commands, case bodies, carried sh -c, env -S and eval code) with sudo's own option grammar at each sudo word. A command too
-// complex to read whole is refused when a linear re-read finds a sudo word with such a flag in its simple command
+// SudoStdin returns StdinPassword if command invokes sudo/sudoedit reading from stdin (-S/--stdin) and passwordSet is false.
+// Falls back to linear scanning if the full lexer scan exceeds its budget.
 func (r *Reader) SudoStdin(command string, passwordSet bool) string {
 	if passwordSet || !r.mayRequestSudoStdin(command) {
 		return ""
@@ -52,9 +49,7 @@ func (r *Reader) SudoStdin(command string, passwordSet bool) string {
 	return found
 }
 
-// Whether the command can spell sudo reading stdin at all: an expansion could build sudo or its flag, or with quotes and backslashes taken
-// out the command names sudo and holds a short bundle with S or a --st... option. Checked first, so the full walk runs only on commands
-// that may need it
+// mayRequestSudoStdin pre-filters commands to run the full sudo scan only when expansion characters or sudo + -S/--st hints appear.
 func (r *Reader) mayRequestSudoStdin(command string) bool {
 	if strings.ContainsAny(command, expansionChars) {
 		return true
@@ -63,9 +58,7 @@ func (r *Reader) mayRequestSudoStdin(command string) bool {
 	return strings.Contains(strings.ToLower(text), "sudo") && stdinFlagHint.MatchString(text)
 }
 
-// StdinPassword when a sudo the command runs reads stdin, ParserLimit when the command is past the parser's limits or holds eval code
-// nested deeper than the walk reads, empty when neither. Reads the command as written, then every spelling the hardline floor reads, each
-// also with its case bodies put on lines of their own
+// sudoScan checks command and its hardline variants (including case-body splits) for stdin-reading sudo invocations.
 func (r *Reader) sudoScan(l shell.Lexer, command string) string {
 	if parserLimitExceeded(command) {
 		return ParserLimit
@@ -89,8 +82,7 @@ func (r *Reader) sudoScan(l shell.Lexer, command string) string {
 	return ""
 }
 
-// Whether a sudo the variant runs reads stdin: at a command word, behind an env -S string the literal projection declines, or inside a
-// leading chain of exec wrappers
+// sudoInVariant checks command positions, unresolved env -S strings, and wrapper chains in variant for sudo -S/--stdin.
 func sudoInVariant(l shell.Lexer, variant string) bool {
 	for span := range l.CommandWords(variant) {
 		if sudoWords[programWord(l, span.Word)] && sudoRequestsStdin(l, l.CommandAt(variant, span.Start)) {
@@ -108,21 +100,19 @@ func sudoInVariant(l shell.Lexer, variant string) bool {
 	return false
 }
 
-// Name of the program a command word runs: the word as the shell reads it, after its last slash or backslash, in lower case
+// programWord extracts the lowercased executable basename from word.
 func programWord(l shell.Lexer, word string) string {
 	plain := l.Deobfuscate(word)
 	return pythonLowerName(plain[strings.LastIndexAny(plain, `\/`)+1:])
 }
 
-// Name in lower case as Python's str.lower writes it where that decides whether it spells an ASCII name: the dotted capital I lowers to an
-// i and a combining dot above, never to the bare i Go's mapping gives
+// pythonLowerName lowercases text using Python str.lower behavior for dotted capital I (U+0130).
 func pythonLowerName(text string) string {
 	return strings.ToLower(strings.ReplaceAll(text, string(rune(0x130)), "i"+string(rune(0x307))))
 }
 
-// Whether the simple command, which starts at a sudo or sudoedit word, sets -S or --stdin before the command it runs. sudo's getopt
-// grammar: bundles (-ES is -E -S, while -uS is -u with the value S), options that take the next word, unambiguous long option prefixes
-// (--st is --stdin), NAME=value words sudo reads options through, and redirections between options
+// sudoRequestsStdin reports whether a sudo/sudoedit segment sets -S or --stdin before its target command.
+// Respects getopt bundles, valued options, unambiguous long prefixes, NAME=value assignments, and interspersed redirections.
 func sudoRequestsStdin(l shell.Lexer, segment string) bool {
 	_, pos, _ := l.ReadWord(segment, 0)
 	for {
@@ -157,8 +147,7 @@ func sudoRequestsStdin(l shell.Lexer, segment string) bool {
 	}
 }
 
-// The variant with a line break after every unquoted ) when it holds a case word: the ) of a pattern in `case x in a) cmd;; esac` puts cmd
-// at a command position the start finder does not mark. A ) closing a subshell gains a harmless extra start
+// caseBodiesMarked inserts newlines after unquoted ) when "case" appears so case-arm bodies are visited at command position.
 func caseBodiesMarked(l shell.Lexer, variant string) string {
 	if !pyWordIn(variant, "case") {
 		return variant
@@ -176,7 +165,7 @@ func caseBodiesMarked(l shell.Lexer, variant string) string {
 	return b.String()
 }
 
-// The env -S or --split-string operand as written, for an operand the literal projection declines. Empty when there is none
+// envSplitOperand extracts the raw -S / --split-string operand when literal projection fails.
 func envSplitOperand(tokens []string) string {
 	for i := 1; i < len(tokens); {
 		token := tokens[i]
@@ -215,9 +204,7 @@ func envSplitOperand(tokens []string) string {
 	return ""
 }
 
-// Whether the env word at start splits a string the literal projection declines (it holds an expansion) into a sudo command: env expands
-// ${NAME} in its split string, so `env -S 'F=-S sudo ${F} id'` may take sudo's flags from the expansion, and the guard refuses. The
-// string is split by env's own word rules (`sudo\_-S` is two words) with every ${NAME} read as empty and its NAME=value words dropped
+// unprojectedEnvSplitRunsSudo reports whether an unresolved env -S payload runs sudo when ${NAME} expansions are treated as empty.
 func unprojectedEnvSplitRunsSudo(l shell.Lexer, variant string, start int, word string) bool {
 	if programWord(l, word) != "env" {
 		return false
@@ -242,8 +229,7 @@ func unprojectedEnvSplitRunsSudo(l shell.Lexer, variant string, start int, word 
 	return false
 }
 
-// Offsets of the sudo words inside each leading chain of exec wrappers (`xargs sudo -S id`, `nice -n 5 sudo -S id`): the command word walk
-// stops at wrappers it has no grammar for, and the wrapper peel blanks sudo with the rest of the chain. Option values are no wrappers
+// wrapperChainSudoStarts yields offsets of sudo/sudoedit tokens inside leading exec-wrapper chains.
 func wrapperChainSudoStarts(l shell.Lexer, variant string) iter.Seq[int] {
 	return func(yield func(int) bool) {
 		for start := range l.Starts(variant) {
@@ -258,9 +244,7 @@ func wrapperChainSudoStarts(l shell.Lexer, variant string) iter.Seq[int] {
 	}
 }
 
-// Whether the command holds a sudo or sudoedit word whose simple command goes on to a blank and an option bundle holding S or a --st...
-// option, as `\bsudo(?:edit)?\b[^;&|\n]*?\s['"]*-(?:[A-Za-z]*S|-st)` finds it with Python's word characters and blanks. Linear: within one
-// stretch between separators the first sudo word reaches every flag a later one reaches, so only that one is read on
+// sudoFallback performs a linear-time fallback check for sudo/sudoedit followed by an S-bundle or --st flag in the same segment.
 func sudoFallback(command string) bool {
 	checked, lastSep, seen := -2, -1, 0
 	for from := 0; ; {
@@ -285,7 +269,7 @@ func sudoFallback(command string) bool {
 	}
 }
 
-// End of the sudo or sudoedit word starting at at, when no word character is glued to either side of it
+// sudoWordEnd returns the end offset of a sudo or sudoedit word at at when bounded by non-word characters.
 func sudoWordEnd(command string, at int) (int, bool) {
 	if pyWordBefore(command, at) {
 		return 0, false
@@ -300,8 +284,7 @@ func sudoWordEnd(command string, at int) (int, bool) {
 	return end, true
 }
 
-// Whether word stands in text with no word character glued to either end, as \bword\b finds a word that starts and ends with word
-// characters
+// pyWordIn reports whether word appears in text bounded by Python \w word boundaries.
 func pyWordIn(text, word string) bool {
 	for from := 0; ; {
 		k := strings.Index(text[from:], word)
@@ -316,7 +299,7 @@ func pyWordIn(text, word string) bool {
 	}
 }
 
-// Whether a word character ends right before i
+// pyWordBefore reports whether the rune immediately before index i is a Python word rune.
 func pyWordBefore(text string, i int) bool {
 	if i <= 0 {
 		return false
@@ -325,7 +308,7 @@ func pyWordBefore(text string, i int) bool {
 	return pyWordRune(r)
 }
 
-// Whether a word character starts at i
+// pyWordAt reports whether the rune starting at index i is a Python word rune.
 func pyWordAt(text string, i int) bool {
 	if i >= len(text) {
 		return false
@@ -334,7 +317,7 @@ func pyWordAt(text string, i int) bool {
 	return pyWordRune(r)
 }
 
-// Whether r is a word character as Python's \w reads it: a letter, a number or an underscore
+// pyWordRune reports whether r is a Python \w word character (letter, number, or underscore).
 func pyWordRune(r rune) bool {
 	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 }

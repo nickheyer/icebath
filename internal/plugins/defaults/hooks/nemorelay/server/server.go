@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1/nemorelayv1connect"
 )
 
-// Longest a switch or an install of the runtime may take, a source build on a slow machine included
+// switchLimit is the maximum time allowed for enabling or installing the runtime, including source builds.
 const switchLimit = 90 * time.Minute
 
 type service struct {
@@ -29,8 +29,7 @@ type service struct {
 	runtimes *runtimes.Runtimes
 }
 
-// The NeMo Relay service, the guard that runs a switch of it written in the settings as /nemorelay runs it, and those that start the
-// runtime of a profile again once the plugins it reads changed, so a plugin kept off leaves at once
+// Register mounts the NeMo Relay RPC service and guards config writes that toggle or reload the runtime.
 func Register(registry *server.Registry, cfg *config.Config, rt *runtimes.Runtimes) {
 	s := &service{config: cfg, runtimes: rt}
 	registry.Register(s)
@@ -39,7 +38,7 @@ func Register(registry *server.Registry, cfg *config.Config, rt *runtimes.Runtim
 	cfg.Guard(nemorelayconfig.PluginsFile, config.Guard{Write: s.applied})
 }
 
-// Writes a setting the plugins are read by, then starts the runtime of the profile again with it when it runs
+// applied saves a plugin setting and restarts the profile's runtime asynchronously.
 func (s *service) applied(cfg *config.Config, key string, value any) (bool, error) {
 	if err := cfg.Set(key, value); err != nil {
 		return true, err
@@ -52,8 +51,7 @@ func (s *service) Mount(services *connect.Server) {
 	nemorelayv1connect.RegisterNemoRelayServiceHandler(services, s)
 }
 
-// A switch written in the settings runs as /nemorelay on or off runs it, its runtime installed first. One written as a reference to a
-// variable switches as the variable says and is kept as it is written
+// guard handles writes to Enabled by switching the runtime and preserving variable references.
 func (s *service) guard(cfg *config.Config, key string, value any) (bool, error) {
 	on := cast.ToBool(cfg.Expanded(value))
 	ctx, cancel := context.WithTimeout(context.Background(), switchLimit)
@@ -74,12 +72,11 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// Words of how the runtime's Python set stands
+// standings maps package standing values to protocol strings.
 var standings = map[packages.Standing]string{packages.Absent: "absent", packages.Current: "current", packages.Outdated: "outdated",
 	packages.Broken: "broken", packages.Unsupported: "unsupported"}
 
-// The plugins of an activation or a reading of the file as the runtime holds them, each component by its kind and each dynamic plugin by
-// its id, those kept off for the profile among them
+// Plugins converts bridge plugin states into protobuf Plugin messages.
 func Plugins(held []bridge.Held, off []string) []*nemorelayv1.Plugin {
 	var out []*nemorelayv1.Plugin
 	for _, plugin := range held {
@@ -90,7 +87,7 @@ func Plugins(held []bridge.Held, off []string) []*nemorelayv1.Plugin {
 	return out
 }
 
-// How NeMo Relay stands for the profile, as the screens show it
+// standing builds a Standing protobuf snapshot for cfg's profile.
 func (s *service) standing(ctx context.Context, cfg *config.Config) *nemorelayv1.Standing {
 	installed, unsupported := s.runtimes.Installed()
 	out := &nemorelayv1.Standing{On: runtimes.On(cfg), Installed: standings[installed], Unsupported: unsupported, PluginsFile: runtimes.PluginsFile(cfg),
@@ -136,7 +133,7 @@ func (s *service) Status(ctx context.Context, request *nemorelayv1.ProfileReques
 	return &nemorelayv1.StatusResponse{Standing: s.standing(ctx, cfg)}, nil
 }
 
-// Each step of the switch said as it happens, the last event done with whether it went
+// Switch toggles NeMo Relay for the profile and streams progress events.
 func (s *service) Switch(ctx context.Context, request *nemorelayv1.SwitchRequest, out nemorelayv1connect.NemoRelayServiceSwitchServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -156,12 +153,12 @@ func (s *service) Reinstall(ctx context.Context, request *nemorelayv1.ProfileReq
 		if err := s.runtimes.Reinstall(ctx, cfg, say); err != nil {
 			return err
 		}
-		say("Installed the NeMo Relay runtime again.")
+		say("Reinstalled the NeMo Relay runtime.")
 		return nil
 	})
 }
 
-// Runs the work with each line it says sent as it is said, then the end with how NeMo Relay stands
+// steps streams progress lines during runtime work, ending with the final status.
 func (s *service) steps(ctx context.Context, cfg *config.Config, send func(*nemorelayv1.SwitchEvent) error,
 	work func(ctx context.Context, say func(line string)) error) error {
 	ctx, cancel := context.WithTimeout(ctx, switchLimit)
@@ -177,7 +174,7 @@ func (s *service) steps(ctx context.Context, cfg *config.Config, send func(*nemo
 	return send(end)
 }
 
-// The profile's plugins file and what NeMo Relay found of it, read by the runtime while Relay is on
+// Plugins returns the profile's plugins file contents and validation results.
 func (s *service) Plugins(ctx context.Context, request *nemorelayv1.ProfileRequest) (*nemorelayv1.PluginsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -201,7 +198,7 @@ func (s *service) Plugins(ctx context.Context, request *nemorelayv1.ProfileReque
 	return out, nil
 }
 
-// What NeMo Relay found of a reading of the plugins
+// read populates validation results and diagnostics on out.
 func read(out *nemorelayv1.PluginsResponse, validated bridge.Validated, cfg *config.Config) {
 	out.Managed = validated.Managed
 	out.Plugins = Plugins(validated.Plugins, cfg.GetStringSlice(nemorelayconfig.Off))
@@ -255,7 +252,7 @@ func (s *service) Restart(ctx context.Context, request *nemorelayv1.ProfileReque
 	}
 	h := s.runtimes.Of(cfg)
 	if h == nil {
-		return nil, refuse(errors.New("NeMo Relay is off for this profile. Turn it on with /nemorelay on."))
+		return nil, refuse(errors.New("NeMo Relay is disabled for this profile. Enable it with /nemorelay on."))
 	}
 	if err := h.Restart(ctx); err != nil {
 		return nil, refuse(err)

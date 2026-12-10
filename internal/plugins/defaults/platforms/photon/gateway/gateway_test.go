@@ -27,16 +27,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// fake is a test program that replaces the program that talks to Photon. It answers each icebath call, keeps the calls, and streams the
-// lines that the test queues
+// fake is a test double for the Photon sidecar HTTP API and event stream.
 type fake struct {
 	server *httptest.Server
 	mu     sync.Mutex
 	calls  []call
 	lines  chan string
-	// refuse maps each path that the program refuses to the answer body it sends
+	// refuse maps endpoint paths to error JSON payloads.
 	refuse map[string]string
-	// The token calls have to carry, any when empty, and the ones they carried
+	// Expected sidecar auth token (any non-empty if unset) and observed request tokens.
 	token  string
 	tokens []string
 }
@@ -103,7 +102,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// standIn replaces the program with the fake at every launch, and returns the fake and a channel with each launch's project and secret
+// standIn stubs sidecar launches with a fake server and reports launched project credentials.
 func standIn(t *testing.T) (*fake, chan [2]string) {
 	t.Helper()
 	program := &fake{lines: make(chan string, 16), refuse: map[string]string{}, token: "TOKEN"}
@@ -145,10 +144,10 @@ func TestPhoton(t *testing.T) {
 	t.Cleanup(func() { conn.Close() })
 	b := conn.(*bridge)
 	if with := <-started; with != [2]string{"PROJECT", "SECRET"} {
-		t.Errorf("the program was started for %v", with)
+		t.Errorf("launched with project credentials %v", with)
 	}
 
-	// A message with a file: the chat with one person is known by the phone number, and the file is kept with its bytes
+	// Inbound message with attachment: direct chat uses phone number and saves attachment bytes.
 	program.lines <- line(t, told("m1", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "group", "items": []any{
 		map[string]any{"content": map[string]any{"type": "text", "text": "look at this \uFFFC"}},
 		map[string]any{"content": map[string]any{"type": "attachment", "name": "../cat.png", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString([]byte("png bytes"))}},
@@ -156,28 +155,26 @@ func TestPhoton(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "m1" || got.Chat.ID != "+15551234567" || got.Chat.Kind != gateway.Direct || got.From.ID != "+15551234567" || !got.Mentioned ||
 		got.Text != "look at this\n[Photon voice received: memo.caf (audio/x-caf)]" || got.Time.Unix() != 1700000000 {
-		t.Errorf("the message came as %+v, text %q", got, got.Text)
+		t.Errorf("unexpected inbound message %+v, text %q", got, got.Text)
 	}
 	if len(got.Files) != 1 || got.Files[0].Kind != gateway.Image || got.Files[0].Name != "cat.png" {
-		t.Fatalf("the message's files came as %+v", got.Files)
+		t.Fatalf("unexpected inbound files: %+v", got.Files)
 	}
 	if data, _ := os.ReadFile(got.Files[0].Path); string(data) != "png bytes" || !strings.HasPrefix(got.Files[0].Path, link.Folder()) {
-		t.Errorf("the file is kept at %s holding %q", got.Files[0].Path, data)
+		t.Errorf("unexpected saved file path %s or contents %q", got.Files[0].Path, data)
 	}
-	// The object replacement character that iMessage writes while a file is on its way is not a message, and neither is a read receipt or
-	// the pictures that iMessage shows after a link
+	// Ignore standalone object-replacement placeholders, read receipts, and link preview attachments.
 	program.lines <- line(t, told("m2", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "text", "text": "￼"}))
 	program.lines <- line(t, told("m3", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "read", "targetMessageId": "x"}))
 	program.lines <- line(t, told("m4", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "richlink", "url": "https://example.com/a",
 		"title": "A page", "summary": "A page"}))
 	if link := heard.Next(t); link.ID != "m4" || link.Text != "A page\nhttps://example.com/a" {
-		t.Errorf("the link came as %+v", link)
+		t.Errorf("unexpected rich link message: %+v", link)
 	}
 	program.lines <- line(t, told("m5", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "attachment",
 		"name": "preview.pluginPayloadAttachment", "data": "eA=="}))
 
-	// Text keeps its formatting unless it has a link, a bare link goes as the card iMessage shows, and choices go as a poll. A picked
-	// poll option comes back as the choice it stands for
+	// Send formatted text, link-stripped text, rich link cards, and polls; poll selections map back to button data.
 	ctx := context.Background()
 	if _, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "**done**"}); err != nil {
 		t.Fatal(err)
@@ -191,10 +188,10 @@ func TestPhoton(t *testing.T) {
 	sends := program.made("/send")
 	if len(sends) != 2 || sends[0]["text"] != "**done**" || sends[0]["format"] != "markdown" || sends[0]["spaceId"] != "+15551234567" ||
 		sends[1]["text"] != "see https://example.com/x for more" || sends[1]["format"] != "text" {
-		t.Errorf("the texts went as %v", sends)
+		t.Errorf("unexpected /send payloads: %v", sends)
 	}
 	if cards := program.made("/send-richlink"); len(cards) != 1 || cards[0]["url"] != "https://example.com/card" {
-		t.Errorf("the link went as %v", cards)
+		t.Errorf("unexpected /send-richlink payloads: %v", cards)
 	}
 	sent, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "Run it?", Buttons: [][]gateway.Button{{{Label: "Yes", Data: "ap:1:once"}, {Label: "No", Data: "ap:1:deny"}},
 		{{Label: "Docs", URL: "https://example.com/docs"}}}})
@@ -203,50 +200,50 @@ func TestPhoton(t *testing.T) {
 	}
 	if polls := program.made("/send-poll"); len(polls) != 1 || polls[0]["title"] != "Run it?\n\nDocs: https://example.com/docs" ||
 		len(polls[0]["options"].([]any)) != 2 {
-		t.Errorf("the choices went as %v", polls)
+		t.Errorf("unexpected /send-poll payloads: %v", polls)
 	}
 	program.lines <- line(t, told("m6", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "poll_option", "title": "Yes", "selected": true}))
 	if press := heard.Next(t); press.Press == nil || press.Press.Data != "ap:1:once" {
-		t.Errorf("the choice picked came as %+v", press)
+		t.Errorf("unexpected poll selection press: %+v", press)
 	}
-	// An answer to something icebath wrote is known as being on its own, and the marks people set arrive as marks
+	// Replies to outbound messages are marked Own; inbound reactions forward as Reaction events.
 	program.lines <- line(t, told("m7", "group-guid", "group", "+15557654321", map[string]any{"type": "reply", "targetMessageId": sent.ID(),
 		"targetText": "Run it?", "content": map[string]any{"type": "text", "text": "what does it run"}}))
 	if answer := heard.Next(t); answer.Chat.Kind != gateway.Group || !answer.Mentioned || answer.Reply == nil || !answer.Reply.Own || answer.Reply.Text != "Run it?" ||
 		answer.Text != "what does it run" {
-		t.Errorf("the answer came as %+v, %+v", answer, answer.Reply)
+		t.Errorf("unexpected reply message %+v, reply %+v", answer, answer.Reply)
 	}
 	program.lines <- line(t, told("m8", "group-guid", "group", "+15557654321", map[string]any{"type": "reaction", "emoji": "❤️", "targetMessageId": "someone-elses"}))
 	program.lines <- line(t, told("m9", "group-guid", "group", "+15557654321", map[string]any{"type": "reaction", "emoji": "👍", "targetMessageId": sent.ID()}))
 	if mark := heard.Next(t); mark.Reaction == nil || mark.Reaction.Message != "someone-elses" || mark.Reaction.Emoji != "❤️" {
-		t.Errorf("the mark came as %+v", mark)
+		t.Errorf("unexpected reaction event: %+v", mark)
 	}
 	if mark := heard.Next(t); mark.Reaction == nil || mark.Reaction.Message != sent.ID() || mark.Reaction.Emoji != "👍" || mark.Text != "" {
-		t.Errorf("the mark came as %+v", mark)
+		t.Errorf("unexpected reaction event: %+v", mark)
 	}
 
-	// Files go by their paths with their kind and caption, and a voice note keeps the voice kind
+	// Outbound attachments include path, kind, and caption.
 	note := filepath.Join(t.TempDir(), "memo.m4a")
 	os.WriteFile(note, []byte("audio"), 0o600)
 	if _, err := b.Send(ctx, got.Chat, gateway.Outgoing{Files: []gateway.File{{Kind: gateway.Voice, Path: note, Caption: "listen"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if files := program.made("/send-attachment"); len(files) != 1 || files[0]["path"] != note || files[0]["kind"] != "voice" || files[0]["caption"] != "listen" {
-		t.Errorf("the voice message went as %v", files)
+		t.Errorf("unexpected /send-attachment payloads: %v", files)
 	}
 	b.Typing(ctx, got.Chat)
 	b.Typing(ctx, got.Chat)
 	if typing := program.made("/typing"); len(typing) != 1 || typing[0]["state"] != "start" {
-		t.Errorf("writing was shown as %v", typing)
+		t.Errorf("unexpected /typing payloads: %v", typing)
 	}
-	// A chat without messages has no message to mark, and React and Unreact return an error instead of skipping the mark
+	// React and Unreact refuse chats without a prior message ID.
 	if err := b.React(ctx, gateway.Chat{ID: "a chat nobody wrote in"}, "", "👀"); err == nil {
-		t.Error("a mark on no message was taken")
+		t.Error("expected React to fail when no message ID exists")
 	} else if _, refused := err.(*gateway.Refusal); !refused {
-		t.Errorf("a mark on no message gave %v", err)
+		t.Errorf("expected Refusal from React, got %v", err)
 	}
 	if err := b.Unreact(ctx, gateway.Chat{ID: "a chat nobody wrote in"}, "", "👀"); err == nil {
-		t.Error("a mark was said to be off no message")
+		t.Error("expected Unreact to fail when no message ID exists")
 	}
 	if err := b.React(ctx, got.Chat, "", "👀"); err != nil {
 		t.Fatal(err)
@@ -255,35 +252,33 @@ func TestPhoton(t *testing.T) {
 		t.Fatal(err)
 	}
 	if marks, gone := program.made("/react"), program.made("/unreact"); len(marks) != 1 || marks[0]["messageId"] != "m6" || len(gone) != 1 || gone[0]["reactionId"] != "r1" {
-		t.Errorf("the marks went as %v and %v", marks, gone)
+		t.Errorf("unexpected reaction calls: react=%v unreact=%v", marks, gone)
 	}
-	// A send that Photon will never accept fails for good, and a send that may work later stays open for the host to try again
+	// Permanent sidecar errors return Refusal; transient errors remain retryable.
 	program.mu.Lock()
 	program.refuse["/send"] = `{"ok":false,"error":"internal sidecar error","error_class":"target_not_allowed","retryable":false}`
 	program.mu.Unlock()
 	if _, err := b.Send(ctx, gateway.Chat{ID: "+15550000000"}, gateway.Outgoing{Text: "hello stranger"}); err == nil {
-		t.Error("a message Photon would not take was sent")
+		t.Error("expected Refusal for target_not_allowed")
 	} else if _, refused := err.(*gateway.Refusal); !refused || !strings.Contains(err.Error(), "text the line first") {
-		t.Errorf("a message to someone new gave %v", err)
+		t.Errorf("expected target_not_allowed Refusal, got %v", err)
 	}
 	program.mu.Lock()
 	program.refuse["/send"] = `{"ok":false,"error":"internal sidecar error","error_class":"upstream_transient","retryable":true}`
 	program.mu.Unlock()
 	if _, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "again"}); err == nil {
-		t.Error("a message Photon could not take now was sent")
+		t.Error("expected error for upstream_transient")
 	} else if _, refused := err.(*gateway.Refusal); refused {
-		t.Errorf("a failure that may pass was given up on: %v", err)
+		t.Errorf("expected retryable error, got Refusal: %v", err)
 	}
 	select {
 	case stray := <-heard.Messages:
-		t.Errorf("a message nobody wrote came: %+v", stray)
+		t.Errorf("unexpected message received: %+v", stray)
 	default:
 	}
 }
 
-// TestPhotonRefusesRedirects checks the client for program calls with two loopback servers on two ports. Each call, each probe and each
-// inbound stream read reaches the program address with the program token. A redirect from the program address, to the other port or
-// back to the program address, comes back to the caller as the answer, and the redirect target never gets a request
+// TestPhotonRefusesRedirects verifies sidecar requests reject HTTP redirects and retain the sidecar token.
 func TestPhotonRefusesRedirects(t *testing.T) {
 	standIn(t)
 	cfg := gatewaytest.Config(t, photonconfig.Register, map[string]any{photonconfig.ProjectID: "PROJECT", photonconfig.ProjectSecret: "SECRET"})
@@ -311,8 +306,7 @@ func TestPhotonRefusesRedirects(t *testing.T) {
 	}
 	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { note("away", r) }))
 	t.Cleanup(away.Close)
-	// The program address is /STATUS/TARGET on this server, and every call under it answers STATUS with a redirect to the other port or
-	// to /again on this server
+	// Serve /STATUS/TARGET and reply with redirects to away or /again.
 	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		note("home", r)
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
@@ -338,21 +332,21 @@ func TestPhotonRefusesRedirects(t *testing.T) {
 		for _, target := range []string{"away", "home"} {
 			prefix := "/" + strconv.Itoa(status) + "/" + target
 			token := "TOKEN-" + strconv.Itoa(status) + "-" + target
-			// The program counts as ended, so the inbound stream reader makes one request and returns
+			// Mark the fake sidecar closed so read issues one /inbound request and exits.
 			program := &running{base: home.URL + prefix, token: token, done: make(chan struct{})}
 			close(program.done)
 			err := b.call(ctx, program, "/send", map[string]any{"spaceId": "+15551234567", "text": "hello"}, nil)
 			if failed, ok := errors.AsType[*refusal](err); !ok || failed.status != status {
-				t.Errorf("%d to %s: the call ended with %v, want the redirect as the answer", status, target, err)
+				t.Errorf("%d to %s: call error = %v, want *refusal with status", status, target, err)
 			}
 			if got := b.probe(ctx, program); got != "unsure" {
-				t.Errorf("%d to %s: the probe found Photon %s, want unsure", status, target, got)
+				t.Errorf("%d to %s: probe = %q, want unsure", status, target, got)
 			}
 			b.read(ctx, program)
 			want := []string{"home POST " + prefix + "/send " + token, "home POST " + prefix + "/probe " + token,
 				"home GET " + prefix + "/inbound " + token}
 			if got := take(); !slices.Equal(got, want) {
-				t.Errorf("%d to %s: the servers got %q, want %q", status, target, got, want)
+				t.Errorf("%d to %s: requests = %q, want %q", status, target, got, want)
 			}
 		}
 	}
@@ -378,7 +372,7 @@ func TestPhotonSignIn(t *testing.T) {
 				io.WriteString(w, `{"error":"authorization_pending"}`)
 				return
 			}
-			// The token comes in a header, and the answer body carries another token that the dashboard refuses
+			// Return the valid token in set-auth-token; body access_token is rejected by the dashboard.
 			w.Header().Set("set-auth-token", "DASHBOARD")
 			io.WriteString(w, `{"access_token":"NOT-THIS-ONE"}`)
 		case !authorized && strings.HasPrefix(path, "/api/"):
@@ -425,24 +419,24 @@ func TestPhotonSignIn(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	if first := <-heard.Told; !strings.Contains(first, "https://app.photon.codes/device") || !strings.Contains(first, "ABCD-1234") {
-		t.Errorf("the user saw %q", first)
+		t.Errorf("unexpected user prompt: %q", first)
 	}
 	select {
 	case with := <-started:
 		if with != [2]string{"spec1", "MADE-SECRET"} {
-			t.Errorf("the program was started for %v", with)
+			t.Errorf("launched with project credentials %v", with)
 		}
 	case <-time.After(20 * time.Second):
 		mu.Lock()
 		defer mu.Unlock()
-		t.Fatalf("the program was never started after the sign-in. Photon got the requests %q", asked)
+		t.Fatalf("sidecar was not launched after sign-in; requests=%q", asked)
 	}
 	var kept project
 	raw, _ := os.ReadFile(filepath.Join(link.Folder(), "project.json"))
 	if json.Unmarshal(raw, &kept) != nil || kept != (project{ID: "spec1", Secret: "MADE-SECRET", Dashboard: "dash1", Line: "+15559990000"}) {
-		t.Errorf("the project is kept as %s", raw)
+		t.Errorf("unexpected saved project.json: %s", raw)
 	}
-	// The project gets the user's number, and icebath shows the user which line to text first
+	// User phone is enrolled and prompt tells user which line to text.
 	for deadline := time.After(10 * time.Second); ; {
 		select {
 		case said := <-heard.Told:
@@ -450,17 +444,17 @@ func TestPhotonSignIn(t *testing.T) {
 				continue
 			}
 			if !strings.Contains(said, "text +15559990000 once from +15551234567") {
-				t.Errorf("the user saw %q", said)
+				t.Errorf("unexpected user prompt: %q", said)
 			}
 		case <-deadline:
-			t.Fatal("icebath never showed the user which line to text")
+			t.Fatal("timed out waiting for line opt-in prompt")
 		}
 		break
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(users) != 1 || users[0]["phoneNumber"] != "+15551234567" || users[0]["type"] != "shared" {
-		t.Errorf("the number was named to the project as %v", users)
+		t.Errorf("unexpected enrolled user payload: %v", users)
 	}
 }
 
@@ -474,14 +468,14 @@ func TestPhotonProgram(t *testing.T) {
 	}
 	manifest, err := os.ReadFile(filepath.Join(b.dir(), "package.json"))
 	if err != nil || !strings.Contains(string(manifest), `"spectrum-ts"`) {
-		t.Fatalf("the program's manifest is %q, %v", manifest, err)
+		t.Fatalf("unexpected sidecar package.json %q, %v", manifest, err)
 	}
 	for _, name := range []string{"index.mjs", "send-format.mjs", "stream-staleness.mjs", "patch-spectrum-mixed-attachments.mjs", "package-lock.json"} {
 		if info, err := os.Stat(filepath.Join(b.dir(), name)); err != nil || info.Size() == 0 {
-			t.Errorf("the program lacks %s: %v", name, err)
+			t.Errorf("missing extracted sidecar file %s: %v", name, err)
 		}
 	}
-	// The packages installed beside the program stay when the program is written again
+	// Re-unpacking overwrites changed sidecar files without removing node_modules.
 	installed := filepath.Join(b.dir(), "node_modules", "spectrum-ts", "marker")
 	os.MkdirAll(filepath.Dir(installed), 0o700)
 	os.WriteFile(installed, []byte("x"), 0o600)
@@ -490,28 +484,26 @@ func TestPhotonProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(installed); err != nil {
-		t.Error("writing the program again took what was installed beside it")
+		t.Error("re-unpacking removed installed node_modules")
 	}
 	if source, _ := os.ReadFile(filepath.Join(b.dir(), "index.mjs")); string(source) == "changed" {
-		t.Error("a changed program file kept its old content")
+		t.Error("changed sidecar file was not restored by unpack")
 	}
 	if key := chatKey("any;-;+15551234567"); key != "+15551234567" || chatKey("group;+;abc") != "group;+;abc" {
-		t.Errorf("a chat with one person is kept under %q", key)
+		t.Errorf("unexpected direct chat key %q", key)
 	}
 	if text, format := (&bridge{markdown: true}).worded("**hi** there"); text != "**hi** there" || format != "markdown" {
-		t.Errorf("formatted text goes as %q in %s", text, format)
+		t.Errorf("worded(markdown=true) = (%q, %q)", text, format)
 	}
 	if text, format := (&bridge{}).worded("**hi** there"); text != "hi there" || format != "text" {
-		t.Errorf("text without formatting goes as %q in %s", text, format)
+		t.Errorf("worded(markdown=false) = (%q, %q)", text, format)
 	}
 }
 
-// TestPhotonStarts really starts the program, with a test script in place of Node. The script gets the project and its own token,
-// reports the port it listens on, starts again after it exits with the code for a broken Photon connection, and ends with the
-// connection
+// TestPhotonStarts launches a mock Node script, verifies env/token passing, restart on exit 75, and shutdown.
 func TestPhotonStarts(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in for Node is a shell script")
+		t.Skip("mock Node script requires POSIX shell")
 	}
 	program := &fake{lines: make(chan string, 16), refuse: map[string]string{}}
 	program.server = httptest.NewServer(program)
@@ -519,7 +511,7 @@ func TestPhotonStarts(t *testing.T) {
 	port := strconv.Itoa(program.server.Listener.Addr().(*net.TCPAddr).Port)
 	dir := t.TempDir()
 	seen, script := filepath.Join(dir, "seen"), filepath.Join(dir, "node")
-	// The first program exits with the code for a broken Photon connection. The next program stays until its input ends
+	// First run exits with degradedExit (75); second run stays alive until stdin closes.
 	source := "#!/bin/sh\ncase \"$1\" in *index.mjs) ;; *) echo \"$1\" >> '" + seen + ".patched'; exit 0 ;; esac\n" +
 		"echo \"$PHOTON_PROJECT_ID $PHOTON_PROJECT_SECRET $PHOTON_SIDECAR_TOKEN $PHOTON_SIDECAR_PORT $PHOTON_SIDECAR_WATCH_STDIN $PHOTON_READ_RECEIPTS\" >> '" + seen + "'\n" +
 		"echo 'photon-sidecar: listening on 127.0.0.1:" + port + "' >&2\n" +
@@ -536,7 +528,7 @@ func TestPhotonStarts(t *testing.T) {
 	t.Cleanup(func() { commands.Close() })
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil, commands) })
 	link, heard := gatewaytest.Link(t, cfg, platform)
-	// The packages the program needs sit beside it already, so the test fetches nothing
+	// Pre-create spectrum-ts directory so npm install is skipped.
 	if err := os.MkdirAll(filepath.Join(link.Folder(), "sidecar", "node_modules", "spectrum-ts"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -551,13 +543,13 @@ func TestPhotonStarts(t *testing.T) {
 	for deadline := time.Now().Add(20 * time.Second); len(starts()) < 2; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			conn.Close()
-			t.Fatalf("the program was not started again after it ended. Its starts were %q", starts())
+			t.Fatalf("sidecar did not restart after exit 75; starts=%q", starts())
 		}
 	}
-	// The bridge reads each arriving message from the program that runs now
+	// Verify inbound and outbound traffic through the restarted sidecar.
 	program.lines <- line(t, told("m1", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "text", "text": "hello"}))
 	if got := heard.Next(t); got.Text != "hello" {
-		t.Errorf("the message came as %+v", got)
+		t.Errorf("unexpected inbound message: %+v", got)
 	}
 	var sent error
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
@@ -566,32 +558,32 @@ func TestPhotonStarts(t *testing.T) {
 		}
 	}
 	if sent != nil {
-		t.Errorf("nothing could be sent through the program that was started again: %v", sent)
+		t.Errorf("Send failed after sidecar restart: %v", sent)
 	}
 	conn.Close()
 	select {
 	case <-conn.(*bridge).done:
 	default:
-		t.Error("the program still ran after the connection was closed")
+		t.Error("sidecar did not stop after Close")
 	}
 	first, second := strings.Fields(starts()[0]), strings.Fields(starts()[1])
 	if len(first) != 6 || first[0] != "PROJECT" || first[1] != "SECRET" || len(first[2]) < 32 || first[3] != "0" || first[4] != "1" || first[5] != "false" {
-		t.Errorf("the program was started with %q", first)
+		t.Errorf("unexpected first launch env: %q", first)
 	}
 	if len(second) != 6 || second[2] == first[2] {
-		t.Errorf("the restarted program got the token from the first start: %q", second)
+		t.Errorf("restarted sidecar reused first launch token: %q", second)
 	}
 	program.mu.Lock()
 	defer program.mu.Unlock()
 	for _, carried := range program.tokens {
 		if carried != first[2] && carried != second[2] {
-			t.Errorf("a call came with the token %q, and icebath never gave a program that token", carried)
+			t.Errorf("unexpected sidecar token %q", carried)
 		}
 	}
 	if patched, _ := os.ReadFile(seen + ".patched"); !strings.Contains(string(patched), "patch-spectrum-mixed-attachments.mjs") {
-		t.Errorf("Photon's library was not patched before the program started: %q", patched)
+		t.Errorf("patch script was not executed: %q", patched)
 	}
 	if len(program.calls) == 0 || program.calls[len(program.calls)-1].path != "/shutdown" {
-		t.Errorf("icebath never asked the program to shut down. Its last calls were %+v", program.calls[max(0, len(program.calls)-3):])
+		t.Errorf("missing /shutdown call on Close; last calls=%+v", program.calls[max(0, len(program.calls)-3):])
 	}
 }

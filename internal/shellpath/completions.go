@@ -16,17 +16,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Writes the completion scripts of icebath for the shells the user uses, with the marked lines that load them where a shell loads none
-// by itself, and records them in the stamp of the install when it has one this user may write: the shells they were written for. Nothing
-// when the settings turn completions off. Called only on explicit user action with the caller holding the shells' changes. A non-nil may
-// limits the files it writes
+// writeCompletions writes shell completion scripts and rc sourcing lines for active shells,
+// recording created files in the install stamp. If may is non-nil, only allowed paths are written.
 func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, may func(string) bool) ([]string, error) {
 	if !s.config.GetBool(shellpathconfig.Completions) {
 		return nil, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, errors.New("This computer has no home folder for this user, so completions were not written.")
+		return nil, errors.New("No home directory found for this user, so shell completions were not written.")
 	}
 	login := install.LoginShell()
 	var shells, files, rcs []string
@@ -44,7 +42,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 			continue
 		}
 		if err := fsx.Write(c.Path, script, 0o644); err != nil {
-			errs = append(errs, fmt.Errorf("%s completions could not be written to %s: %v.", c.Shell.Title(), c.Path, err))
+			errs = append(errs, fmt.Errorf("Failed to write %s completions to %s: %v.", c.Shell.Title(), c.Path, err))
 			continue
 		}
 		files = append(files, c.Path)
@@ -53,7 +51,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 				continue
 			}
 			if _, err := install.AddShellLine(rc, c.Line); err != nil {
-				errs = append(errs, fmt.Errorf("The %s completion line could not be added to %s: %v.", c.Shell.Title(), rc, err))
+				errs = append(errs, fmt.Errorf("Failed to add %s completion line to %s: %v.", c.Shell.Title(), rc, err))
 				continue
 			}
 			rcs = append(rcs, rc)
@@ -67,8 +65,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 	return shells, errors.Join(errs...)
 }
 
-// Whether the completions of the family are written: the user uses the shell, and on Windows a profile of PowerShell is there that
-// loads them
+// completes reports whether completions should be written for c on this system.
 func completes(c install.Completion, home, login string) bool {
 	if c.Shell == install.Pwsh && runtime.GOOS == "windows" {
 		return len(c.RC) > 0
@@ -76,7 +73,7 @@ func completes(c install.Completion, home, login string) bool {
 	return c.Shell.Used(home, login)
 }
 
-// The list with the values it lacks added, in their order
+// joined appends elements from values not already present in list, preserving order.
 func joined(list, values []string) []string {
 	for _, value := range values {
 		if !slices.Contains(list, value) {
@@ -86,7 +83,7 @@ func joined(list, values []string) []string {
 	return list
 }
 
-// Changes the stamp of the install and writes it again, when the install has one this user may write, so an uninstall finds what was added
+// record updates and persists the install stamp if writable so uninstall can locate added files.
 func record(in install.Install, change func(stamp *install.Stamp)) {
 	if in.Tree == "" {
 		return
@@ -97,6 +94,6 @@ func record(in install.Install, change func(stamp *install.Stamp)) {
 	}
 	change(&stamp)
 	if err := install.WriteStamp(in.Tree, stamp); err != nil {
-		log.Debug().Err(err).Str("tree", in.Tree).Msg("The install stamp could not be written, so an uninstall has to search for the added files")
+		log.Debug().Err(err).Str("tree", in.Tree).Msg("Failed to update install stamp; uninstall may need to search for added files")
 	}
 }

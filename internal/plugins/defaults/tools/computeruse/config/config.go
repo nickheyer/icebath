@@ -4,46 +4,46 @@ import toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 
 const (
 	Key = toolsconfig.Key + ".computer_use"
-	// Provider that controls the screen
+	// Screen control backend.
 	Backend = Key + ".backend"
-	// How much of the screen the agent may control, and the file bounding it
+	// Screen access policy and capability manifest file path.
 	PermissionMode     = Key + ".permission_mode"
 	CapabilityManifest = Key + ".capability_manifest"
-	// What an action with capture_after sends back
+	// Capture format returned after an action.
 	CaptureAfterMode = Key + ".capture_after_mode"
-	// Driver program in place of the managed one
+	// Custom driver executable path overriding the managed driver.
 	DriverCommand = Key + ".driver_command"
-	// A locally built CuaDriver.app without the publisher's signature is accepted
+	// Allow locally built unsigned CuaDriver.app on macOS.
 	AllowUnsignedDriver = Key + ".allow_unsigned_driver"
-	// The driver starts at each sign-in on Windows
+	// Launch the driver on Windows sign-in.
 	Autostart = Key + ".autostart"
-	// Most elements one accessibility walk lists, and the longest edge of a screenshot
+	// Maximum accessibility elements per listing and maximum screenshot edge length.
 	AXMaxElements     = Key + ".ax_max_elements"
 	MaxImageDimension = Key + ".max_image_dimension"
-	// The driver may send usage data
+	// Allow driver telemetry.
 	Telemetry = Key + ".cua_telemetry"
-	// The driver uses Wayland directly rather than X11 through XWayland
+	// Connect directly to Wayland instead of X11 via XWayland.
 	NativeWayland = Key + ".native_wayland"
-	// Whether the driver's cursor overlay is hidden, one of the overlay choices
+	// Cursor overlay visibility mode.
 	NoOverlay = Key + ".no_overlay"
 )
 
-// Provider built in
+// Built-in driver backend name.
 const Cua = "cua"
 
-// Permission modes: the driver's own approvals, a ceiling the capability file sets, and none while approvals are bypassed
+// Permission modes: driver defaults, capability manifest ceiling, or unrestricted when approvals are bypassed.
 const (
 	Standard     = "standard"
 	Bounded      = "bounded"
 	Unrestricted = "unrestricted"
 )
 
-// Overlay choices: decided by the platform and display, hidden, shown
+// Cursor overlay visibility options.
 const (
 	OverlayAuto = "auto"
 	OverlayOff  = "true"
 	OverlayOn   = "false"
 )
 
-// Environment variable naming the driver program, which wins over the setting
+// DriverCommandEnv overrides the custom driver setting via environment variable.
 const DriverCommandEnv = "ICEBATH_CUA_DRIVER_CMD"

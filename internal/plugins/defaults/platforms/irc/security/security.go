@@ -14,25 +14,24 @@ import (
 
 type checks struct{}
 
-// What makes the nick of a profile on IRC unsafe: a server reached unencrypted, and people let in by a nick anyone can take
+// Register adds IRC security checks to registry.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "irc.connection", Title: "How IRC is reached", Run: connection},
-		{Name: "irc.nicks", Title: "People let in on IRC", Run: nicks},
+		{Name: "irc.connection", Title: "IRC connection security", Run: connection},
+		{Name: "irc.nicks", Title: "IRC nickname allowlist", Run: nicks},
 	}
 }
 
-// Whether the profile has IRC turned on with a server
+// on reports whether IRC is enabled with a configured server.
 func on(cfg *config.Config) bool {
 	return cfg.GetBool(gatewayconfig.Enabled(ircconfig.Name)) && strings.TrimSpace(cfg.GetString(ircconfig.Server)) != ""
 }
 
-// Whether the connection to the IRC server is unencrypted on another computer: the passwords of the server and of NickServ, and every
-// message, cross the network where others read them
+// connection warns when IRC connects to a non-loopback server without TLS.
 func connection(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	server := strings.TrimSpace(cfg.GetString(ircconfig.Server))
 	if !on(cfg) || cfg.GetBool(ircconfig.TLS) || httpx.Loopback(server) {
@@ -52,14 +51,13 @@ func connection(_ context.Context, cfg *config.Config) ([]security.Finding, erro
 			if err := cfg.Set(ircconfig.TLS, true); err != nil {
 				return "", err
 			}
-			return "IRC connects encrypted from its next connection.", nil
+			return "Enabled TLS for future IRC connections.", nil
 		}
 	}
 	return []security.Finding{finding}, nil
 }
 
-// Whether people are let in on IRC by their nick: anyone who takes a nick the lists name, where the network does not guard it with
-// NickServ, passes for that person and drives the agent
+// nicks warns when IRC access control relies on nicknames without network-level enforcement.
 func nicks(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !on(cfg) {
 		return nil, nil
@@ -69,9 +67,9 @@ func nicks(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if len(listed) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "IRC lets people in by a nick anyone can take",
-		About: "The lists of IRC name " + strings.Join(listed, ", ") + ", and on a network that does not guard nicks, whoever takes one of " +
-			"them while its owner is away passes for that person and drives the agent.",
-		Fix: "Use a network whose services keep nicks to their owners, and have the people you let in register theirs, or let them in on " +
-			"another chat app."}}, nil
+	return []security.Finding{{Severity: security.Medium, Title: "IRC allowlist relies on unauthenticated nicknames",
+		About: "The IRC allowlist includes " + strings.Join(listed, ", ") + ". On a network without NickServ enforcement, anyone claiming " +
+			"one of those nicknames can impersonate that user and control the agent.",
+		Fix: "Use an IRC network with registered nickname enforcement (NickServ), require users to register their nicks, or use " +
+			"another chat platform."}}, nil
 }

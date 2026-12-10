@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Slack has: channels with threads, names people call the bot by, and other bots
+// Shape returns the Slack configuration schema.
 var Shape = access.Shape{Env: "SLACK", Groups: true, Mentions: true, Bots: true,
 	ID: "a member ID or email address (use Copy member ID in a profile to get the ID)"}
 
@@ -21,9 +21,7 @@ func Register(cfg *config.Config) {
 			Help: "Enable Socket Mode and create an app-level token with the connections:write scope.", Default: "",
 			Secret: true, Starts: []string{"xapp-"}, Env: []string{"SLACK_APP_TOKEN"}},
 	}
-	// What Slack's people see of the work on a reply by default: some of it, as the assistant status of a thread shows the tools at work
-	// and the words it shows while the agent thinks, without lines of tool progress, notices that a long reply still runs, the detail of
-	// what runs in the answer to a message sent meanwhile, or replies shown live
+	// Show partial tool/thinking status in Slack threads by default without verbose progress lines.
 	settings = append(settings, gatewayconfig.Common(Name, "Slack", gatewayconfig.Has{Reactions: true, ReactionsOn: true, Threads: true,
 		Private: true, Tasks: true, Words: true, Tier: gatewayconfig.TierMedium,
 		Display: map[string]any{gatewayconfig.LeafProgress: gatewayconfig.ProgressOff, gatewayconfig.LeafLongRunning: gatewayconfig.LongOff,
@@ -33,7 +31,7 @@ func Register(cfg *config.Config) {
 			About:   "Start a thread when replying to a new direct message.",
 			Help:    "Each thread gets its own session. Disable to keep direct messages in one continuous conversation.",
 			Default: true, Env: []string{"SLACK_DM_TOP_LEVEL_THREADS_AS_SESSIONS"}},
-		config.Setting{Key: ThreadTitles, Title: "Thread names", About: "Name direct message threads after their conversations.",
+		config.Setting{Key: ThreadTitles, Title: "Thread names", About: "Name direct message threads after their sessions.",
 			Help: "Slack agent apps show these names in the thread list. Threads initially use the first message, then the session title.", Default: true, Env: []string{"SLACK_ASSISTANT_THREAD_TITLES"}, Advanced: true},
 		config.Setting{Key: Broadcast, Title: "Broadcast replies", About: "Also show thread replies in the channel.",
 			Help: "Works like Slack's Also send to channel option.", Default: false,
@@ -56,7 +54,7 @@ func Register(cfg *config.Config) {
 			Help:  "Feedback reaches the agent as an emoji reaction. Requires Markdown or Blocks reply layout.", Default: false,
 			Env: []string{"SLACK_FEEDBACK_BUTTONS"}, Advanced: true},
 		config.Setting{Key: Prompts, Title: "Suggested prompts",
-			About: "Suggested prompts for new conversations.",
+			About: "Suggested prompts for new chats.",
 			Help:  "Slack agent apps support up to four prompts in direct messages. Selecting one sends its message.", Default: []any{}, Advanced: true, Entry: &config.Entry{Noun: "prompt", Fields: []config.Setting{
 				{Key: PromptTitle, Title: "Title", About: "Prompt button label.", Help: "Maximum 75 characters.",
 					Default: "", Need: true},

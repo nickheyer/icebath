@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Signal has: groups, names people call the account by, and phone numbers for ids
+// Shape defines Signal access capabilities.
 var Shape = access.Shape{Env: "SIGNAL", Groups: true, Mentions: true, ID: "a phone number with a plus sign and its country code"}
 
 func Register(cfg *config.Config) {

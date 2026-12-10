@@ -2,7 +2,7 @@ package gateway
 
 import "context"
 
-// Tells the app that the messages that showed a reply took their last form
+// settle notifies the platform that streamed reply messages are final.
 func settle(ctx context.Context, conn Connection, chat Chat, ids []string) {
 	settler, ok := conn.(Settler)
 	if !ok {

@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
-// listWait limits how long listing one account's sandboxes may take.
+// listWait limits how long listing an account's sandboxes can take.
 const listWait = 30 * time.Second
 
 type left struct{}
@@ -21,9 +21,7 @@ func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns the sandboxes icebath created on the profiles' Daytona accounts, which outlive icebath and cost money while they exist.
-// A started sandbox is stopped when the program is removed, and each sandbox is deleted with its files when its profile's data is removed,
-// or every profile's data for an account several profiles share.
+// Leftovers returns Daytona sandboxes created by icebath so uninstall can stop running instances and delete persisted sandboxes.
 func (left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -45,9 +43,9 @@ func (left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lefto
 		case !has:
 			continue
 		case err != nil:
-			log.Warn().Err(err).Str("profile", name).Msg("A profile's Daytona sandboxes could not be listed for an uninstall")
+			log.Warn().Err(err).Str("profile", name).Msg("Failed to list Daytona sandboxes for profile during uninstall")
 			out = append(out, uninstall.Leftover{Title: "Daytona sandboxes", Part: uninstall.Data, Profile: name,
-				Kept: "Daytona did not answer, so they were not checked."})
+				Kept: "Daytona did not respond, so sandboxes were not checked."})
 			continue
 		}
 		if by[account] == nil {

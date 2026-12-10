@@ -4,7 +4,7 @@ package fsx
 
 import "golang.org/x/sys/unix"
 
-// fsKind returns the name the system gives the kind of file system the path is on
+// fsKind returns the OS filesystem type name for path.
 func fsKind(path string) (string, error) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(path, &st); err != nil {

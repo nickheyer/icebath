@@ -10,17 +10,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// How often the connections are looked at for what changed
+// look is the polling interval for connection state changes.
 const look = 2 * time.Second
 
-// Kinds of event of the chat apps
+// Chat app monitoring event names.
 const (
 	lost      = "icebath.chat.lost"
 	failed    = "icebath.chat.failed"
 	connected = "icebath.chat.connected"
 )
 
-// States of a connection, as the label names them
+// states lists the valid connection state label values.
 var states = []string{gateway.Connecting, gateway.Connected, gateway.Failed}
 
 type measures struct {
@@ -28,13 +28,12 @@ type measures struct {
 	gateway *gateway.Gateway
 }
 
-// What the chat apps measure of themselves and tell of: the connection of each profile this icebath keeps to each app it set up, up,
-// degraded, the tries that failed, the times it connected and fell
+// Register registers chat app connection metrics and state-change events.
 func Register(host *monitoring.Monitoring, cfg *config.Config, gw *gateway.Gateway) {
 	host.Register(measures{config: cfg, gateway: gw})
 }
 
-// The connections this icebath keeps, of every profile, each app the profile set up and turned on
+// kept returns configured, enabled chat app connections managed by this process.
 func (m measures) kept() []gateway.Status {
 	names, err := profile.Names(m.config)
 	if err != nil {
@@ -51,7 +50,7 @@ func (m measures) kept() []gateway.Status {
 	return out
 }
 
-// A measure of each connection, its value read from how it stands
+// each returns a metric reader that evaluates read across all managed connections.
 func (m measures) each(read func(gateway.Status) float64) func(ctx context.Context) []monitoring.Point {
 	return func(ctx context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -63,7 +62,6 @@ func (m measures) each(read func(gateway.Status) float64) func(ctx context.Conte
 	}
 }
 
-// One for true, zero for false
 func flag(on bool) float64 {
 	if on {
 		return 1
@@ -71,16 +69,16 @@ func flag(on bool) float64 {
 	return 0
 }
 
-// Labels of a connection: the app, a word of the code, and the profile, which leaves as an id
+// labels defines common labels; profile is marked opaque.
 var labels = []monitoring.Label{{Name: "app"}, {Name: "profile", Opaque: true}}
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.chat.up", About: "Chat app connections that are up", Unit: "1", Kind: monitoring.Gauge, Labels: labels,
+		{Name: "icebath.chat.up", About: "Active chat app connections", Unit: "1", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(s gateway.Status) float64 { return flag(s.State == gateway.Connected) })},
-		{Name: "icebath.chat.degraded", About: "Connections to chat apps whose last try failed", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.chat.degraded", About: "Chat app connections where the last attempt failed", Unit: "1", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s gateway.Status) float64 { return flag(s.State == gateway.Failed) })},
-		{Name: "icebath.chat.state", About: "State of each chat app connection, 1 for the current state", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.chat.state", About: "Current state of each chat app connection (1 for active state)", Unit: "1", Kind: monitoring.Gauge,
 			Labels: append(append([]monitoring.Label{}, labels...), monitoring.Label{Name: "state", Values: states}),
 			Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point
@@ -92,27 +90,26 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.chat.waiting", About: "Connections to chat apps that wait on the user, such as for a code", Unit: "1",
+		{Name: "icebath.chat.waiting", About: "Chat app connections awaiting user action (e.g., pairing code)", Unit: "1",
 			Kind: monitoring.Gauge, Labels: labels, Read: m.each(func(s gateway.Status) float64 { return flag(s.Note != "") })},
-		{Name: "icebath.chat.tries", About: "Consecutive failed attempts per chat app connection", Unit: "{try}", Kind: monitoring.Gauge,
+		{Name: "icebath.chat.tries", About: "Consecutive failed connection attempts per chat app", Unit: "{try}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s gateway.Status) float64 { return float64(s.Tries) })},
-		{Name: "icebath.chat.connects", About: "Times each connection to a chat app connected since this process started", Unit: "{connect}",
+		{Name: "icebath.chat.connects", About: "Successful chat app connections since process start", Unit: "{connect}",
 			Kind: monitoring.Counter, Labels: labels, Read: m.each(func(s gateway.Status) float64 { return float64(s.Connects) })},
-		{Name: "icebath.chat.losses", About: "Chat app connection drops since this process started", Unit: "{loss}",
+		{Name: "icebath.chat.losses", About: "Chat app connection drops since process start", Unit: "{loss}",
 			Kind: monitoring.Counter, Labels: labels, Read: m.each(func(s gateway.Status) float64 { return float64(s.Losses) })},
 	}
 }
 
 func (measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: lost, About: "A chat app lost its connection", Severity: monitoring.Error, Labels: labels},
-		{Name: failed, About: "A try to connect to a chat app failed", Severity: monitoring.Warning, Labels: labels, Values: []string{"tries"}},
-		{Name: connected, About: "A chat app connected again", Severity: monitoring.Info, Labels: labels},
+		{Name: lost, About: "Chat app connection lost", Severity: monitoring.Error, Labels: labels},
+		{Name: failed, About: "Chat app connection attempt failed", Severity: monitoring.Warning, Labels: labels, Values: []string{"tries"}},
+		{Name: connected, About: "Chat app reconnected", Severity: monitoring.Info, Labels: labels},
 	}
 }
 
-// Looks at the connections every two seconds and tells what changed since the last look: one that fell, a try that failed, one that
-// connected again
+// Watch polls connections every two seconds and emits events on drops, failed retries, and reconnects.
 func (m measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 	type key struct{ app, profile string }
 	last := map[key]gateway.Status{}

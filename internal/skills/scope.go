@@ -19,36 +19,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What a skills operation is done for: the settings and folder of a profile, the folder a session works in, the surface it is shown on
-// and the tools it is offered
+// Scope holds profile configuration, working directory, platform, tools, and callbacks for skill operations.
 type Scope struct {
 	registry *Registry
 	Config   *config.Config
-	// Folder the session works in, where the skills of a trusted project are found. None for no project
+	// Working directory for discovering trusted project skills, or empty if none.
 	Cwd string
-	// Surface the session is shown on, such as "tui" or "cron", which skills.platform_disabled, a skill's session_platforms and its kanban
-	// environment read. None for no session
+	// Surface identifier (e.g. "tui", "cron") used by platform_disabled, session_platforms, and kanban checks.
 	Platform string
-	// Session the operation is for, which ${ICEBATH_SESSION_ID} becomes and usage records
+	// Active session ID for ${ICEBATH_SESSION_ID} expansion and usage tracking.
 	Session string
-	// Names of the tools offered on the turn and of their toolsets, which a skill's conditions read. nil when not known
+	// Enabled tool and toolset names on the current turn, or nil if unknown.
 	Tools, Toolsets map[string]bool
-	// Asks the user for the value of an environment variable the skill needs, the answer kept for the profile. nil where no one can be
-	// asked
+	// Interactive prompt callback for missing skill environment variables, or nil if unavailable.
 	Ask func(ctx context.Context, skill string, variable Variable) (string, error)
-	// Backend the session's commands run on when it is off this machine, as the settings pick it, where what a skill needs must be too; none
-	// for this machine
+	// Remote execution backend name if commands do not run locally, or empty.
 	Remote string
-	// A view only reads how a skill stands, as the page of a skill does: one turned off is read too, and nothing it needs is installed
+	// Read-only mode that inspects disabled skills without installing missing dependencies.
 	Peek bool
-	// The call's approval gate, which asks the user every time a write of skills needs approval, showing the file edits, with no answer
-	// that lasts. nil where nobody can be asked
+	// Approval prompt callback invoked strictly on every skill write, or nil if unavailable.
 	Gate func(ctx context.Context, gate tools.Gate) error
 }
 
-// Scope over the profile of the settings and the folder a session works in, with the backend its commands run on when that is off this
-// machine, on no surface: the surface is the session's own, which a caller working for a session sets from it, never from an environment
-// other windows and sessions share
+// Scope returns a new Scope for cfg and cwd, populating Remote from any registered Shell capability.
 func (r *Registry) Scope(cfg *config.Config, cwd string) *Scope {
 	s := &Scope{registry: r, Config: cfg, Cwd: cwd}
 	if shell, ok := capability[Shell](r); ok {
@@ -57,7 +50,7 @@ func (r *Registry) Scope(cfg *config.Config, cwd string) *Scope {
 	return s
 }
 
-// Precedence tiers of skill folders, lowest wins
+// Precedence tiers for skill discovery roots; lower values take precedence.
 const (
 	TierProject = iota
 	TierLocal
@@ -65,33 +58,33 @@ const (
 	TierExternal
 )
 
-// Folder names never scanned for skills
+// Directory names skipped during skill scanning.
 var excluded = map[string]bool{
 	".git": true, ".github": true, ".hub": true, ".archive": true, ".curator_backups": true, ".locks": true, ".icebath-dist": true,
 	".venv": true, "venv": true, "node_modules": true, "site-packages": true, "__pycache__": true, ".tox": true, ".nox": true,
 	".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".restore-backups": true,
 }
 
-// Folders of a skill's supporting files, never skills themselves
+// Skill subdirectories reserved for supporting files rather than nested skills.
 var supportDirs = []string{"references", "templates", "assets", "scripts"}
 
-// Skills that can never be disabled or deleted, since the system prompt points at them
+// Essential lists built-in skills referenced by the system prompt that cannot be disabled or deleted.
 var Essential = map[string]bool{"icebath-agent": true}
 
-// Project folders holding a repository's own skills
+// Project subdirectories scanned for repository-local skills.
 var projectSkillDirs = []string{filepath.Join(".icebath", "skills"), filepath.Join(".agents", "skills")}
 
-// Folder of the profile
+// Home returns the active profile directory.
 func (s *Scope) Home() string {
 	return s.Config.ProfileDir(s.Config.Profile())
 }
 
-// The profile's own skills folder
+// Dir returns the profile's own skills directory.
 func (s *Scope) Dir() string {
 	return filepath.Join(s.Home(), "skills")
 }
 
-// Expands ~ and environment variables in a configured path, a relative one taken from the profile's folder
+// path expands ~ and env vars in entry, resolving relative paths against the profile directory.
 func (s *Scope) path(entry string) string {
 	p := fsx.ExpandHome(s.expandVars(s.expanded(entry)))
 	if !filepath.IsAbs(p) {
@@ -100,8 +93,7 @@ func (s *Scope) path(entry string) string {
 	return fsx.Resolved(p)
 }
 
-// Entry with every reference of the settings in it, ${NAME} and ${env:NAME}, read as the variable it names, as a value of the settings is
-// read for use: an entry written as the settings keep it stands for the folder its variables name
+// expanded resolves ${NAME} and ${env:NAME} config variable references in entry.
 func (s *Scope) expanded(entry string) string {
 	if s.Config == nil {
 		return entry
@@ -109,7 +101,7 @@ func (s *Scope) expanded(entry string) string {
 	return cast.ToString(s.Config.Expanded(entry))
 }
 
-// Variables of the profile's environment in a value replaced, those it has not set left as they are
+// expandVars expands profile environment variables in value, leaving unset variables literal.
 func (s *Scope) expandVars(value string) string {
 	return os.Expand(value, func(name string) string {
 		if v, ok := s.Config.LookupEnv(name); ok {
@@ -119,20 +111,19 @@ func (s *Scope) expandVars(value string) string {
 	})
 }
 
-// Whether the path is a symlink or a junction a recursive delete could leave the tree through
+// redirect reports whether p is a symlink or Windows junction.
 func redirect(p string) bool {
 	info, err := os.Lstat(p)
 	return err == nil && (info.Mode()&os.ModeSymlink != 0 || runtime.GOOS == "windows" && info.Mode()&os.ModeIrregular != 0)
 }
 
-// Configured extra skill folders that exist, without repeats or the profile's own folder
+// External returns existing configured external skill directories, deduplicated and excluding Dir.
 func (s *Scope) External() []string {
 	folders, _ := s.ExternalWritten()
 	return folders
 }
 
-// The extra skill folders as External finds them, and each as a user is told it: the folder, or the entry of the settings that names it
-// as the settings write it where that entry holds a reference, ${NAME} and all, so nothing told shows the value of a variable it names
+// ExternalWritten returns resolved external directories alongside their raw configured forms when referencing variables.
 func (s *Scope) ExternalWritten() (folders, told []string) {
 	local := fsx.Resolved(s.Dir())
 	used, written := list(s.Config.Get(skillsconfig.ExternalDirs)), list(s.Config.Written(skillsconfig.ExternalDirs))
@@ -141,7 +132,7 @@ func (s *Scope) ExternalWritten() (folders, told []string) {
 		if p == local || slices.Contains(folders, p) || !fsx.IsDir(p) {
 			continue
 		}
-		// An entry is told by the entry written in its place, or by the one written reference the whole list comes from
+		// Preserve variable references for display rather than exposing expanded paths.
 		said := p
 		switch {
 		case len(written) == len(used) && config.Referencing(written[i]):
@@ -154,7 +145,7 @@ func (s *Scope) ExternalWritten() (folders, told []string) {
 	return folders, told
 }
 
-// CreateDir returns the folder for new skills when it is not the profile's own folder.
+// CreateDir returns the configured skill creation directory if it differs from Dir.
 func (s *Scope) CreateDir() string {
 	raw := strings.TrimSpace(s.Config.GetPath(skillsconfig.CreateDir))
 	if raw == "" {
@@ -166,8 +157,7 @@ func (s *Scope) CreateDir() string {
 	return ""
 }
 
-// CreateDisplay returns the folder where new skills are created, in full, and a folder the settings give as a variable reference is shown
-// the way the settings write it.
+// CreateDisplay returns the creation directory path for display, preserving variable references.
 func (s *Scope) CreateDisplay() string {
 	if dir := s.CreateDir(); dir != "" {
 		if written := strings.TrimSpace(cast.ToString(s.Config.Written(skillsconfig.CreateDir))); config.Referencing(written) {
@@ -178,13 +168,13 @@ func (s *Scope) CreateDisplay() string {
 	return filepath.Clean(s.Dir()) + "/"
 }
 
-// One skill folder with its precedence
+// root pairs a precedence tier with its directory path.
 type root struct {
 	tier int
 	dir  string
 }
 
-// Every skill folder in precedence order: the trusted project's, the profile's, the create folder, the extra ones
+// roots returns deduplicated skill roots in precedence order.
 func (s *Scope) roots(project bool) []root {
 	var roots []root
 	if project {
@@ -208,12 +198,12 @@ func (s *Scope) roots(project bool) []root {
 	return out
 }
 
-// Roots a lookup searches: every root, the profile's own only when it exists
+// searched returns roots to scan, omitting Dir if it does not exist.
 func (s *Scope) searched() []root {
 	return slices.DeleteFunc(s.roots(true), func(r root) bool { return r.tier == TierLocal && !fsx.Exists(r.dir) })
 }
 
-// Skill folders in precedence order, without the project's
+// Dirs returns non-project skill root directories in precedence order.
 func (s *Scope) Dirs() []string {
 	var out []string
 	for _, r := range s.roots(false) {
@@ -222,7 +212,7 @@ func (s *Scope) Dirs() []string {
 	return out
 }
 
-// Nearest folder above the working folder holding .git, none when there is none or it is the user's home folder
+// projectRoot walks upward from Cwd for .git, returning empty if not found or at the user's home directory.
 func (s *Scope) projectRoot() string {
 	if s.Cwd == "" {
 		return ""
@@ -248,7 +238,7 @@ func (s *Scope) projectRoot() string {
 	return ""
 }
 
-// Whether the project folder is one the user trusts with its own skills
+// Trusted reports whether root is listed in skills.trusted_project_dirs.
 func (s *Scope) Trusted(root string) bool {
 	root = fsx.Resolved(root)
 	for _, entry := range list(s.Config.Get(skillsconfig.TrustedProjectDirs)) {
@@ -259,7 +249,7 @@ func (s *Scope) Trusted(root string) bool {
 	return false
 }
 
-// Project root of the working folder when project skills are on and its trust is as asked
+// project returns the current git root if project discovery is enabled and its trust matches trusted.
 func (s *Scope) project(trusted bool) string {
 	if !s.Config.GetBool(skillsconfig.ProjectDiscovery) {
 		return ""
@@ -271,7 +261,7 @@ func (s *Scope) project(trusted bool) string {
 	return root
 }
 
-// Skill folders of a project that exist, never the profile's own folder
+// projectDirs returns existing project skill subdirectories under root, excluding Dir.
 func (s *Scope) projectDirs(root string) []string {
 	local := fsx.Resolved(s.Dir())
 	var out []string
@@ -283,7 +273,7 @@ func (s *Scope) projectDirs(root string) []string {
 	return out
 }
 
-// Skill folders of the trusted project the session works in
+// ProjectDirs returns skill directories for the current trusted project.
 func (s *Scope) ProjectDirs() []string {
 	root := s.project(true)
 	if root == "" {
@@ -292,8 +282,7 @@ func (s *Scope) ProjectDirs() []string {
 	return s.projectDirs(root)
 }
 
-// Project the session works in, whether it is trusted, and how many skills it keeps in its own folder. None when project skills are off or
-// the folder is in no project
+// Project returns the current git root, whether it is trusted, and its skill count.
 func (s *Scope) Project() (string, bool, int) {
 	if !s.Config.GetBool(skillsconfig.ProjectDiscovery) {
 		return "", false, 0
@@ -309,12 +298,12 @@ func (s *Scope) Project() (string, bool, int) {
 	return root, s.Trusted(root), count
 }
 
-// Whether the path lies in an extra skill folder or a trusted project's, which belong to others and are never changed by maintenance
+// ExternalPath reports whether p resides inside an external or trusted project skills directory.
 func (s *Scope) ExternalPath(p string) bool {
 	return s.Origins().ExternalPath(p)
 }
 
-// Disabled skill names: the global list and the surface's, never the essential skills
+// Disabled returns the set of skill names disabled globally or for the current platform, excluding Essential.
 func (s *Scope) Disabled() map[string]bool {
 	out := namesOf(s.Config.Get(skillsconfig.Disabled))
 	if s.Platform != "" {
@@ -329,7 +318,7 @@ func (s *Scope) Disabled() map[string]bool {
 	return out
 }
 
-// Names of a configured list: a list, one name, or a mapping's keys
+// namesOf extracts trimmed non-empty names from a string, slice, or map config value.
 func namesOf(v any) map[string]bool {
 	out := map[string]bool{}
 	switch t := v.(type) {
@@ -351,11 +340,10 @@ func namesOf(v any) map[string]bool {
 	return out
 }
 
-// Platform a skill names, as the platform of this machine is spelled
+// platformNames maps frontmatter platform aliases to runtime platform identifiers.
 var platformNames = map[string]string{"macos": "darwin", "linux": "linux", "windows": "win32"}
 
-// This machine's platform as skills spell it: linux, darwin, win32, otherwise the name Go knows it by. Android's Termux, a Linux userland,
-// is linux
+// platform returns the normalized OS identifier (linux, darwin, win32); Android Termux maps to linux.
 func platform() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -366,7 +354,7 @@ func platform() string {
 	return runtime.GOOS
 }
 
-// Whether a skill declaring the platforms runs on this machine, none meaning all. A name matches this platform's start
+// platformMatches reports whether platforms includes the current OS, returning true if unset.
 func platformMatches(platforms any) bool {
 	if !config.Truthy(platforms) {
 		return true
@@ -387,13 +375,12 @@ func platformMatches(platforms any) bool {
 	return false
 }
 
-// Whether a skill runs on this machine's platform
+// Supported reports whether fm targets the current OS.
 func Supported(fm Frontmatter) bool {
 	return platformMatches(fm["platforms"])
 }
 
-// Whether any environment a skill declares is the one it runs in, none meaning all, unknown names counting as present: a kanban one for a
-// session of the board or one offered its tools, a container or s6 one for this machine
+// environmentMatches reports whether fm environments include the active runtime (kanban, docker, s6), or true if unset.
 func (s *Scope) environmentMatches(fm Frontmatter) bool {
 	declared := list(fm["environments"])
 	if len(declared) == 0 {
@@ -420,8 +407,7 @@ func (s *Scope) environmentMatches(fm Frontmatter) bool {
 	return false
 }
 
-// Whether this machine is a container: what every profile and session of this process shares, read from the machine and the variable
-// Kubernetes gives every process of a pod once, since neither changes while the process runs
+// container caches whether the process is running inside a container.
 var container = sync.OnceValue(func() bool {
 	if fsx.Exists("/.dockerenv") || fsx.Exists("/run/.containerenv") || os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
 		return true
@@ -447,7 +433,7 @@ var container = sync.OnceValue(func() bool {
 	return false
 })
 
-// Whether every app a skill requires is known and can be offered
+// appsMatch reports whether all apps required by fm are registered and offerable.
 func (s *Scope) appsMatch(fm Frontmatter) bool {
 	required := list(fm["requires_apps"])
 	if len(required) == 0 {
@@ -465,12 +451,12 @@ func (s *Scope) appsMatch(fm Frontmatter) bool {
 	return true
 }
 
-// Whether a skill can be offered here at all: its platforms, environments and apps
+// compatible reports whether fm satisfies platform, environment, and app requirements.
 func (s *Scope) compatible(fm Frontmatter) bool {
 	return platformMatches(fm["platforms"]) && s.environmentMatches(fm) && s.appsMatch(fm)
 }
 
-// Whether a skill's conditions let it show: its surfaces, and the tools and toolsets it requires or stands in for
+// shows reports whether fm conditional visibility rules match the current platform and active tools.
 func (s *Scope) shows(conditions map[string][]string) bool {
 	if wanted := conditions["session_platforms"]; len(wanted) > 0 && s.Platform != "" &&
 		!slices.ContainsFunc(wanted, func(p string) bool { return strings.EqualFold(strings.TrimSpace(p), s.Platform) }) {
@@ -502,7 +488,7 @@ func (s *Scope) shows(conditions map[string][]string) bool {
 	return true
 }
 
-// Whether a path has an excluded folder in it, or lies in a support folder of a skill
+// excludedPath reports whether p passes through an excluded directory or a skill support subdirectory.
 func excludedPath(p string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
 		if excluded[part] {
@@ -512,7 +498,7 @@ func excludedPath(p string) bool {
 	return supportPath(p)
 }
 
-// Whether a path lies under a support folder directly inside a skill
+// supportPath reports whether p resides inside a support subdirectory of a skill directory.
 func supportPath(p string) bool {
 	parts := strings.Split(filepath.ToSlash(p), "/")
 	for i := 1; i < len(parts)-1; i++ {
@@ -530,8 +516,7 @@ func supportPath(p string) bool {
 	return false
 }
 
-// Walks a tree following symlinked folders, each real folder once, skipping excluded folders and the support folders of a skill,
-// visiting each folder's files. The record keeps each folder read with its time, taken before it is read, and each link looked through
+// walk traverses dir following directory symlinks once, recording directory versions and symlink targets.
 func walk(dir string, seen map[string]bool, record *folderWalk, visit func(folder string, files []string)) {
 	real := fsx.Resolved(dir)
 	if seen[real] {
@@ -575,7 +560,7 @@ func walk(dir string, seen map[string]bool, record *folderWalk, visit func(folde
 	}
 }
 
-// Whether every path is the same skill: one file resolved, or the same bytes
+// same reports whether all paths resolve to the same file or have identical byte contents.
 func same(paths []string) bool {
 	real := map[string]bool{}
 	for _, p := range paths {

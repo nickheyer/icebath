@@ -1,4 +1,4 @@
-// Web backends the code of the extensions of a profile registers, each only chosen by name
+// Package web registers web search and extraction backends provided by profile extensions.
 package web
 
 import (
@@ -12,7 +12,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Kind of the web backends of extensions, as a call names it
+// kind is the extension protocol identifier for web backends.
 var kind = extensions.KindOf(&protocolv1.WebBackend{})
 
 type backends struct {
@@ -24,7 +24,7 @@ func Register(registry *web.Registry, kinds *extensions.Registry) {
 	registry.Register(backends{host: kinds.Host()})
 }
 
-// Backends of the extensions of the profile, each started first
+// Backends returns web backends registered by enabled profile extensions.
 func (b backends) Backends(cfg *config.Config) []web.Backend {
 	var out []web.Backend
 	for _, guest := range b.host.Guests(cfg) {
@@ -39,7 +39,7 @@ func backend(guest *extensions.Guest, item extensions.Item[*protocolv1.WebBacken
 	spec := item.Spec
 	name := strings.ToLower(strings.TrimSpace(cmp.Or(spec.GetName(), item.Key)))
 	needs := spec.GetNeeds()
-	out := web.Backend{Name: name, Title: cmp.Or(spec.GetTitle(), name), About: cmp.Or(spec.GetAbout(), "From the extension "+guest.Extension().Title()),
+	out := web.Backend{Name: name, Title: cmp.Or(spec.GetTitle(), name), About: cmp.Or(spec.GetAbout(), "Provided by extension "+guest.Extension().Title()),
 		Explicit: true, Ready: func(cfg *config.Config) bool { return cfg != nil && extensions.Unset(cfg, needs) == "" }}
 	if spec.GetSearch() {
 		out.Search = func(ctx context.Context, _ *config.Config, query string, limit int) (*web.Results, error) {

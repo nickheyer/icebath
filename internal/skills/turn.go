@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// Scope of a turn whose system prompt the env is made for: its profile, folder, surface, session and the tools offered
+// Turn constructs a Scope configured for a prompt turn's profile, working directory, platform, session, and offered tools.
 func (r *Registry) Turn(env *prompt.Env) *Scope {
 	s := r.Scope(env.Config, env.Cwd)
 	s.Platform, s.Session = env.Platform, env.SessionID
@@ -27,7 +27,7 @@ func (r *Registry) Turn(env *prompt.Env) *Scope {
 	return s
 }
 
-// What the index of a turn is built for besides its scope
+// options builds IndexOptions from prompt turn settings.
 func options(env *prompt.Env) IndexOptions {
 	opts := IndexOptions{OneShot: env.OneShot}
 	if env.Focus {
@@ -39,13 +39,12 @@ func options(env *prompt.Env) IndexOptions {
 	return opts
 }
 
-// Whether the turn offers a tool of skills, without which skills are not offered at all
+// offering reports whether any skill tool is enabled in env.
 func offering(env *prompt.Env) bool {
 	return slices.ContainsFunc(Tools, env.Offers)
 }
 
-// Whether the turn's index lists the skill and skill_view can load it, as the agent's help guidance asks when the icebath-agent skill
-// is there
+// Listed reports whether name appears in the turn's skill index and skill_view is offered.
 func (r *Registry) Listed(ctx context.Context, env *prompt.Env, name string) (bool, error) {
 	if !env.Offers(ViewTool) {
 		return false, nil
@@ -58,8 +57,7 @@ func (r *Registry) Listed(ctx context.Context, env *prompt.Env, name string) (bo
 	return ok, nil
 }
 
-// A note for the turn about to run when the skills differ from those the session's system prompt lists by something the model was not
-// told yet in the user messages of the history. None when there is nothing to tell
+// Changes returns a skill-change note for the upcoming turn if available skills differ from system and prior user notes.
 func (r *Registry) Changes(ctx context.Context, env *prompt.Env, system string, history []string) string {
 	if !offering(env) {
 		return ""

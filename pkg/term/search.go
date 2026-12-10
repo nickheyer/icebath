@@ -7,16 +7,16 @@ import (
 	"unicode"
 )
 
-// Matches a search returns at most
+// maxMatches caps the number of search matches returned.
 const maxMatches = 10000
 
-// Columns a match covers on one row
+// Match identifies a highlighted column range on an absolute row.
 type Match struct {
 	Row      uint64
 	From, To int
 }
 
-// Every place the text occurs, scrollback first, letters matched without regard to case when the query has no capitals
+// Find returns all matches for query across scrollback and screen (case-insensitive when query is all lowercase).
 func (e *Emulator) Find(query string) []Match {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -26,10 +26,8 @@ func (e *Emulator) Find(query string) []Match {
 	return e.find(query, e.first, maxMatches)
 }
 
-// Matches of the query brought up to date with the output since they were found, the rows above since taken as unchanged as they had
-// scrolled out by then: the old matches on rows still kept above the logical row holding since stay, the rows from there on are searched
-// again, and past the most kept the oldest go. The old matches are reused for the new ones. Reports the matches, how many of the old ones
-// went from the front and the top row of the screen, the since of the next call. A since of zero searches every row
+// Refind incrementally updates matches since row since, retaining cached matches above since's logical row and re-searching from there.
+// It returns the updated matches (capped at maxMatches), the count of evicted leading matches, and the current screen base row.
 func (e *Emulator) Refind(query string, old []Match, since uint64) ([]Match, int, uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -49,7 +47,7 @@ func (e *Emulator) Refind(query string, old []Match, since uint64) ([]Match, int
 	return out, gone, base
 }
 
-// logicalStart returns the logical row's first row for the given row, following soft wraps back to at most the oldest kept row
+// logicalStart returns the first row of the logical line containing row, following soft wraps back to e.first.
 func (e *Emulator) logicalStart(row uint64) uint64 {
 	for row > e.first {
 		prev, ok := e.row(row - 1)
@@ -61,7 +59,7 @@ func (e *Emulator) logicalStart(row uint64) uint64 {
 	return row
 }
 
-// Every place the text occurs from the logical row starting at the row on, at most limit of them and the oldest first
+// find searches logical lines starting at from, returning at most limit matches.
 func (e *Emulator) find(query string, from uint64, limit int) []Match {
 	fold := strings.IndexFunc(query, unicode.IsUpper) < 0
 	if fold {
@@ -92,8 +90,7 @@ func (e *Emulator) find(query string, from uint64, limit int) []Match {
 	return out
 }
 
-// Text of the logical row starting at row with the position of every byte, appended to the buffers given so one search reuses them for
-// every row, and the row after it
+// logical extracts the text and column positions for the logical line starting at row, reusing the provided buffers.
 func (e *Emulator) logical(row uint64, fold bool, text []byte, cols []Pos) ([]byte, []Pos, uint64) {
 	for {
 		l, ok := e.row(row)
@@ -120,7 +117,7 @@ func (e *Emulator) logical(row uint64, fold bool, text []byte, cols []Pos) ([]by
 	}
 }
 
-// Match spans over consecutive positions, one per row they cross
+// segments splits a match's cell positions into one Match per covered row.
 func segments(cols []Pos) []Match {
 	var out []Match
 	for _, p := range cols {

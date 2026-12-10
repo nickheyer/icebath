@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Result counts a search asks a backend for, the caller's limit rounded up to one of them so nearby limits share a cached answer
+// Standard request sizes so nearby search limits can share cached responses.
 var buckets = []int{10, 20, 50, 100}
 
 func bucket(limit int) int {
@@ -25,7 +25,7 @@ func bucket(limit int) int {
 	return buckets[len(buckets)-1]
 }
 
-// Answer of the backend for the search, from the cache while it is fresh, one call at a time per search, cut to the limit
+// answer returns cached or freshly fetched search results deduplicated in-flight and sliced to limit.
 func (r *registrant) answer(ctx context.Context, call *tools.Call, backend web.Backend, query string, limit int) (*web.Results, error) {
 	cfg := call.Env.Config
 	key := memoKey{profile: cfg.Profile(), backend: backend.Name, query: normalQuery(query), limit: bucket(limit)}
@@ -52,7 +52,7 @@ func (r *registrant) answer(ctx context.Context, call *tools.Call, backend web.B
 	return results, nil
 }
 
-// Search of the backend, once more on the free ring when it fails and rescue applies. Rescued says the ring answered
+// call executes a backend search and falls back to RescueSearch if eligible.
 func (r *registrant) call(ctx context.Context, cfg *config.Config, backend web.Backend, query string, limit int) (*web.Results, bool, error) {
 	results, err := r.searchOnce(ctx, cfg, backend, query, limit)
 	if err == nil && results == nil {
@@ -71,7 +71,7 @@ func (r *registrant) call(ctx context.Context, cfg *config.Config, backend web.B
 	return rescued, err == nil, err
 }
 
-// One search of the backend: on its free plan through the ring when its calls go there, otherwise through its own API
+// searchOnce invokes either the backend's free-tier ring or its direct Search implementation.
 func (r *registrant) searchOnce(ctx context.Context, cfg *config.Config, backend web.Backend, query string, limit int) (*web.Results, error) {
 	if ctx.Err() != nil {
 		return web.Failed("Interrupted"), nil
@@ -88,7 +88,7 @@ func (r *registrant) searchOnce(ctx context.Context, cfg *config.Config, backend
 
 var spaces = regexp.MustCompile(`\s+`)
 
-// Query folded to lower case with its whitespace collapsed, so trivial variants share a cached answer
+// normalQuery normalizes case and whitespace so equivalent queries share cache entries.
 func normalQuery(query string) string {
 	return spaces.ReplaceAllString(strings.ToLower(strings.TrimSpace(query)), " ")
 }
@@ -103,7 +103,7 @@ type memoEntry struct {
 	results *web.Results
 }
 
-// Answers of recent searches kept for the cache time, and a lock per search so the same one runs once at a time
+// memo caches recent search results and provides per-key singleflight locks.
 type memo struct {
 	mu      sync.Mutex
 	entries map[memoKey]memoEntry
@@ -114,7 +114,7 @@ func newMemo() *memo {
 	return &memo{entries: map[memoKey]memoEntry{}, locks: map[memoKey]*sync.Mutex{}}
 }
 
-// Copy of a fresh answer, nil when there is none or the cache is off
+// get returns a cloned cached result if enabled and unexpired.
 func (m *memo) get(cfg *config.Config, key memoKey) *web.Results {
 	if !cfg.GetBool(webconfig.CacheEnabled) {
 		return nil
@@ -129,7 +129,7 @@ func (m *memo) get(cfg *config.Config, key memoKey) *web.Results {
 	return entry.results.Clone()
 }
 
-// Keeps a successful answer, dropping the expired ones
+// put stores a successful search result and evicts expired entries.
 func (m *memo) put(cfg *config.Config, key memoKey, results *web.Results) {
 	if !cfg.GetBool(webconfig.CacheEnabled) || results == nil || !results.Success {
 		return
@@ -145,7 +145,7 @@ func (m *memo) put(cfg *config.Config, key memoKey, results *web.Results) {
 	m.entries[key] = memoEntry{expires: now.Add(ttl(cfg)), results: results.Clone()}
 }
 
-// Lock held around a miss, the call and the store, so the same search runs once at a time. Past 256 locks the idle ones are dropped
+// flight returns the per-key mutex used to serialize concurrent misses, pruning idle locks above 256.
 func (m *memo) flight(key memoKey) *sync.Mutex {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -165,7 +165,7 @@ func (m *memo) flight(key memoKey) *sync.Mutex {
 	return lock
 }
 
-// How long a cached result is reused, within the bounds of its setting
+// ttl returns the configured cache lifetime.
 func ttl(cfg *config.Config) time.Duration {
 	return cfg.GetDuration(webconfig.CacheTTLMinutes)
 }

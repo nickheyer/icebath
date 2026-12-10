@@ -20,10 +20,10 @@ func TestWhatSudoSaysOfAPasswordIsRead(t *testing.T) {
 		"alice is not in the sudoers file.":                                                          {},
 	} {
 		if got := SudoWrongPassword(output); got != want.wrong {
-			t.Errorf("%q is read as a wrong password: %v", output, got)
+			t.Errorf("SudoWrongPassword(%q) = %v, want %v", output, got, want.wrong)
 		}
 		if got := SudoHeadless(output); got != want.headless {
-			t.Errorf("%q is read as sudo with no way to ask: %v", output, got)
+			t.Errorf("SudoHeadless(%q) = %v, want %v", output, got, want.headless)
 		}
 	}
 }

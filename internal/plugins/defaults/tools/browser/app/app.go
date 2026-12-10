@@ -1,5 +1,4 @@
-// The Browser page in the settings menu: your own browser, connected and disconnected there and kept for every session, closing the browser
-// that holds your profile, where pages open with a page for each service, and the browser options
+// Package app implements the /browser TUI settings screen for connecting a local browser, managing profiles, and configuring browser services.
 package app
 
 import (
@@ -28,13 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The Browser screen ID, the page for the browser area
+// Screen is the ID for the Browser settings screen.
 const Screen = "browser"
 
-// Default connect address, tried when no address is given: the debugging port on a local browser
+// Default local Chrome DevTools debugging endpoint.
 const defaultURL = "http://127.0.0.1:9222"
 
-// Browser options in the order a user sets them up. Any other everyday browser option follows them
+// Ordered list of primary browser options shown before remaining settings.
 var firstOptions = []string{browserconfig.CloudProvider, browserconfig.Engine, browserconfig.Headed, browserconfig.UseRealProfile,
 	browserconfig.DialogPolicy}
 
@@ -71,7 +70,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The Browser page for one profile
+// page renders the /browser screen for a single profile.
 type page struct {
 	kit      *tui.Kit
 	service  browserv1connect.BrowserServiceClient
@@ -83,19 +82,19 @@ type page struct {
 	views    cards.Watched
 	status   *browserv1.StatusResponse
 	places   *browserv1.ServicesResponse
-	// Places pages open by their name, as last read
+	// Cached browser services keyed by service name.
 	byName map[string]*browserv1.Service
 	loaded bool
 	err    error
-	// A view was opened over the first view, which reads again once it is back on top
+	// Tracks whether a child view was pushed so returning to root triggers a reload.
 	opened bool
-	// Browser reads asked for so far, and the newest read taken, so a read that answers after a later one is dropped
+	// Request sequence counter and latest applied response sequence to drop stale loads.
 	reads, heard int
-	// The read the user asked for, shown with a spinner until its answer arrives, or zero while no read is pending
+	// Sequence ID of an explicit user refresh for clearing the busy indicator, or 0.
 	asked int
 }
 
-// A row in the first view: your own browser, closing it, an option, a service page, or the advanced options row
+// row represents a single entry in the root /browser list.
 type row struct {
 	own, close bool
 	setting    *configv1.Setting
@@ -183,8 +182,7 @@ func (p *page) open(argument string) tea.Cmd {
 				return read
 			},
 		},
-		// Back on top once a view over it closed, it reads the browser again, which the options changed there may have changed. Those
-		// options already show their changed values, so they are not read again
+		// Reload browser state after returning from a child view without re-fetching options.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -201,7 +199,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.run(argument) }))
 }
 
-// Runs what the command names: connecting, disconnecting, closing your browser, or opening a service page. Status does nothing more
+// run dispatches /browser subcommands (connect, disconnect, status, close-profile, or a service name).
 func (p *page) run(argument string) tea.Cmd {
 	words := strings.Fields(argument)
 	if len(words) == 0 {
@@ -226,11 +224,11 @@ func (p *page) run(argument string) tea.Cmd {
 				return p.placePage(place.GetName())
 			}
 		}
-		return p.hub.Fail("/browser takes connect, disconnect, status, close-profile or the name of a service, not " + words[0] + ".")
+		return p.hub.Fail("/browser accepts connect, disconnect, status, close-profile, or a service name, not " + words[0] + ".")
 	}
 }
 
-// Rows in the first view, and the cells for the advanced options row when the page has that row
+// rows builds the root list entries and optional advanced-settings row cells.
 func (p *page) rows() ([]row, []string) {
 	if !p.loaded || p.err != nil {
 		return nil, nil
@@ -251,8 +249,7 @@ func (p *page) rows() ([]row, []string) {
 	return rows, advanced
 }
 
-// Browser options in the order a user sets them up, plus the cells for the advanced options row and the view that row opens. While the
-// advanced options are few, they are listed with the everyday options and no advanced row is made
+// browserOptions orders primary settings and returns any separate advanced row.
 func (p *page) browserOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(browserconfig.Key)
 	advanced, open, apart := p.options.Advanced(browserconfig.Key)
@@ -270,7 +267,7 @@ func (p *page) browserOptions() (shown []*configv1.Setting, advanced []string, o
 	return ordered, advanced, open
 }
 
-// Cells for a row in the first view, with the advanced options row taking the cells given
+// cells formats the display columns for a root list row.
 func (p *page) cells(r row, advanced []string) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -289,7 +286,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// State of a place pages open, colored by whether it is ready
+// stateWords formats a service state label, highlighting unready states.
 func stateWords(place *browserv1.Service, t theme.Theme) string {
 	if place.GetReady() {
 		return place.GetState()
@@ -297,18 +294,18 @@ func stateWords(place *browserv1.Service, t theme.Theme) string {
 	return render.Warm(place.GetState(), t)
 }
 
-// Lines under the rows about the selected row
+// detail returns the description lines shown below the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.own && p.status.GetConnected():
 		return []string{"Every agent session browses in your browser with your sign-ins.",
-			render.Dim("After you disconnect, the agent opens its own browser again.", t)}
+			render.Dim("After disconnecting, the agent launches its own browser again.", t)}
 	case r.own:
-		return []string{"Let the agent browse in your browser, such as Chrome with remote debugging on, with your sign-ins."}
+		return []string{"Connect the agent to your browser (such as Chrome with remote debugging enabled) to reuse your sessions."}
 	case r.close:
-		return []string{"Close the browser that holds your profile, so the agent can copy your sign-ins.",
-			render.Dim("It asks first, since tabs you didn't save are lost.", t)}
+		return []string{"Close the browser using your profile so the agent can copy your session data.",
+			render.Dim("Prompts for confirmation first, since unsaved tabs will be lost.", t)}
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	case r.place != nil:
@@ -317,9 +314,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// load reads the browser and the places pages open in, then the option rows when settings reports that something other than the options
-// may have changed them, then draws every list again and runs then. A read that answers after a later read is dropped, and then runs with
-// the later read's results. A failed read raises its reason once as a toast.
+// load fetches browser status, services, and optionally settings, discarding out-of-order responses.
 func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	p.reads++
 	at, ctx, profile := p.reads, p.kit.Env.Ctx, p.profile
@@ -333,7 +328,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			heard := at > p.heard
 			if heard {
 				p.heard = at
-				// The browser read sets the loaded state and the error shown, whether or not the options can be read after it
+				// Update loaded state and error from the browser fetch regardless of settings load.
 				p.loaded, p.err = true, err
 				if err == nil {
 					p.take(status, places)
@@ -365,7 +360,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Keeps the browser status and the places pages open in, each place by its name
+// take stores the fetched browser status and indexes services by name.
 func (p *page) take(status *browserv1.StatusResponse, places *browserv1.ServicesResponse) {
 	p.status, p.places = status, places
 	p.byName = make(map[string]*browserv1.Service, len(places.GetServices()))
@@ -374,24 +369,24 @@ func (p *page) take(status *browserv1.StatusResponse, places *browserv1.Services
 	}
 }
 
-// Draws every list of the page again
+// refresh redraws all registered list views.
 func (p *page) refresh() {
 	p.views.Refresh()
 }
 
-// Keeps a list among those drawn again on every read
+// watch registers a list view for automatic redraws on reload.
 func (p *page) watch(view *cards.List) {
 	p.views.Add(view)
 	p.options.Watch(view)
 }
 
-// Form asking for your browser address, empty to find or start a local browser
+// ask prompts the user for a remote debugging URL or blank to auto-detect a local browser.
 func (p *page) ask() tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Connect",
-		Fields: []cards.Field{{ID: "url", Label: "Address", Help: "The address for a Chrome, Edge or Brave browser with remote debugging on, " +
-			"such as " + defaultURL + ". Leave it empty to find or start a local browser."}},
+		Fields: []cards.Field{{ID: "url", Label: "Address", Help: "Debugging URL for Chrome, Edge, or Brave (for example, " +
+			defaultURL + "). Leave blank to find or start a local browser."}},
 		Submit: "Connect",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			return tea.Batch(p.hub.Close(form), p.connect(strings.TrimSpace(values["url"])))
@@ -400,8 +395,7 @@ func (p *page) ask() tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Connects on a job page that shows each step the server reports and how the connect ended. The connect runs to its end even when the page
-// is closed, and the address is kept for every session once it connects
+// connect streams connection progress to a job view and reloads browser state on completion.
 func (p *page) connect(address string) tea.Cmd {
 	shownAddress := cmp.Or(address, defaultURL)
 	return p.kit.Job(p.hub, "Connect", func(out tui.Output) tui.Outcome {
@@ -422,23 +416,22 @@ func (p *page) connect(address string) tea.Cmd {
 				out.Line(kind.Progress.GetMessage(), tone)
 			case *browserv1.ConnectEvent_Connected:
 				connected = kind.Connected
-				// The address that was tried, when the note of how it ended leaves it out
+				// Append the attempted URL if omitted from the result note.
 				note := connected.GetNote()
 				if at := connected.GetUrl(); at != "" && !strings.Contains(note, at) {
-					note = strings.TrimSpace(note + " The address tried was " + at + ".")
+					note = strings.TrimSpace(note + " Tried " + at + ".")
 				}
 				outcome.Note, outcome.Problems = note, !connected.GetConnected()
 			}
 		})
 		if outcome.Err == nil && connected == nil {
-			outcome.Err = errors.New("The connect stopped without saying whether it worked.")
+			outcome.Err = errors.New("Connection ended without reporting a result.")
 		}
 		return outcome
 	}, func() tea.Cmd { return p.load(true, nil) })
 }
 
-// Disconnects your browser and forgets its address, then shows the server note, which also says when an environment variable still sets the
-// address
+// disconnect detaches the user's browser and displays the server's status note.
 func (p *page) disconnect() tea.Cmd {
 	p.hub.Busy("Disconnecting...")
 	return tui.Call(p.hub, func() (*browserv1.DisconnectResponse, error) {
@@ -452,8 +445,7 @@ func (p *page) disconnect() tea.Cmd {
 	})
 }
 
-// Asks which browser closes while more than one is installed, your default one first, then asks before closing it, since its unsaved tabs
-// go with it
+// confirmClose prompts for browser selection (if multiple are installed) and confirms before closing open windows.
 func (p *page) confirmClose(l *cards.List) tea.Cmd {
 	p.hub.Busy("Looking for the browsers on this computer...")
 	return tui.Call(p.hub, func() (*browserv1.InstalledResponse, error) {
@@ -461,8 +453,8 @@ func (p *page) confirmClose(l *cards.List) tea.Cmd {
 	}, func(response *browserv1.InstalledResponse) tea.Cmd {
 		p.hub.Quiet()
 		ask := func(key, title string) tea.Cmd {
-			l.Confirm(cards.Question{Text: title + " closes with every window it has open, so the agent can copy your sign-ins. Tabs you didn't " +
-				"save are lost.", Verb: "Close", Deletes: true}, func() tea.Cmd { return p.closeProfile(key, title) })
+			l.Confirm(cards.Question{Text: title + " will close all open windows so the agent can copy your profile data. Unsaved tabs will be lost.",
+				Verb: "Close", Deletes: true}, func() tea.Cmd { return p.closeProfile(key, title) })
 			return nil
 		}
 		programs := response.GetPrograms()
@@ -473,13 +465,13 @@ func (p *page) confirmClose(l *cards.List) tea.Cmd {
 		for _, program := range programs {
 			choices = append(choices, tui.Choice{ID: program.GetKey(), Title: program.GetTitle(), Detail: program.GetPath()})
 		}
-		return p.kit.PickFrom(p.hub, "Close", []string{"Which browser closes."}, "choose", choices, "", func(choice tui.Choice) tea.Cmd {
+		return p.kit.PickFrom(p.hub, "Close", []string{"Select a browser to close."}, "choose", choices, "", func(choice tui.Choice) tea.Cmd {
 			return ask(choice.ID, choice.Title)
 		})
 	})
 }
 
-// Closes the browser with the given key, or your default browser when the key is empty, and says how that went
+// closeProfile closes the selected browser (or default browser if key is empty) and displays the result.
 func (p *page) closeProfile(key, title string) tea.Cmd {
 	busy := "Closing your browser..."
 	if key != "" {

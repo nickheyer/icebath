@@ -5,29 +5,24 @@ import (
 	"unicode/utf8"
 )
 
-// The state a stateful CJK decoder keeps from one sequence to the next: the ISO-2022 sets designated to G0, G1 and G2 and its
-// shift flags, or whether HZ is in its GB mode
+// mbState tracks shift and designation state for stateful CJK decoders (ISO-2022 G0/G1/G2 designations and flags, or HZ GB mode).
 type mbState struct {
 	g     [3]byte
 	flags byte
 	gb    bool
 }
 
-// Where a CJK decoder stops without a sequence length: too few bytes left for the sequence that starts, or CPython's internal
-// codec error, which no error handler catches
+// Decoder stop reasons: truncated trailing sequence or an unrecoverable CPython internal codec error.
 const (
 	tooFew = -1
 	broken = -2
 )
 
-// A decoder of CPython's cjkcodecs, Modules/cjkcodecs/_codecs_*.c, over the tables: it decodes from i on until the input ends,
-// returning 0, or until a sequence does not decode, returning its length in bytes, tooFew or broken, and where it starts
+// mbDecoder decodes b from index i into out, returning (0, end) on completion or (len/reason, offset) on an invalid sequence.
 type mbDecoder func(t *charsetTables, st *mbState, b []byte, i int, out *strings.Builder) (int, int)
 
-// CPython's MultibyteCodec.decode, Modules/cjkcodecs/multibytecodec.c: the decoder runs until it meets a sequence it cannot
-// decode, the replace handler writes one U+FFFD for that sequence and skips its bytes, and the decoder goes on after it with
-// its state kept. A sequence cut off by the end of the input is one U+FFFD for all the bytes left. CPython raises its internal
-// codec error under any handler; the text here reads that sequence's three bytes as one replaced sequence and goes on
+// multibyte wraps a CJK decoder following CPython's MultibyteCodec.decode with replace error handling,
+// preserving decoder state across invalid sequences.
 func multibyte(init func(*mbState), dec mbDecoder) func([]byte) decoded {
 	return func(raw []byte) decoded {
 		t := charsets()
@@ -66,7 +61,7 @@ func multibyte(init func(*mbState), dec mbDecoder) func([]byte) decoded {
 	}
 }
 
-// EUC-JP: ASCII, JIS X 0201 katakana after 0x8E, JIS X 0212 after 0x8F, JIS X 0208 with its 0x2140 as U+FF3C
+// eucJP decodes EUC-JP (ASCII, JIS X 0201 katakana, JIS X 0212, and JIS X 0208 with 0x2140 mapped to U+FF3C).
 func (t *charsetTables) eucJP(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -114,7 +109,7 @@ func (t *charsetTables) eucJP(st *mbState, b []byte, i int, out *strings.Builder
 	return 0, i
 }
 
-// Row and column of JIS X 0208 a Shift_JIS lead byte and a trail byte in range give
+// sjisCell maps a Shift_JIS lead and trail byte to a JIS X 0208 row and column.
 func sjisCell(c, c2 byte) (byte, byte) {
 	c1 := c - 0x81
 	if c >= 0xe0 {
@@ -130,12 +125,12 @@ func sjisCell(c, c2 byte) (byte, byte) {
 	return 2*c1 + 1 + 0x21, t2 - 0x5e + 0x21
 }
 
-// Whether a Shift_JIS trail byte is out of range
+// sjisTrailBad reports whether c2 is outside the valid Shift_JIS trail-byte range.
 func sjisTrailBad(c2 byte) bool {
 	return c2 < 0x40 || c2 > 0x7e && c2 < 0x80 || c2 > 0xfc
 }
 
-// Shift_JIS: ASCII, JIS X 0201 katakana, JIS X 0208 with its 0x2140 as U+FF3C
+// shiftJIS decodes Shift_JIS (ASCII, JIS X 0201 katakana, and JIS X 0208 with 0x2140 mapped to U+FF3C).
 func (t *charsetTables) shiftJIS(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -172,8 +167,7 @@ func (t *charsetTables) shiftJIS(st *mbState, b []byte, i int, out *strings.Buil
 	return 0, i
 }
 
-// Windows code page 932: bytes to 0x80 as themselves, half width katakana with 0xA0 as U+F8F0, 0xFD to 0xFF as U+F8F1 to
-// U+F8F3, the extensions of Windows before JIS X 0208, and the user defined rows 0xF0 to 0xF9 as private use characters
+// cp932 decodes Windows code page 932 (ASCII, 0x80, katakana, 0xA0/0xFD-0xFF private mappings, Windows extensions, JIS X 0208, and user-defined rows 0xF0-0xF9).
 func (t *charsetTables) cp932(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -231,8 +225,7 @@ func (t *charsetTables) cp932(st *mbState, b []byte, i int, out *strings.Builder
 	return 0, i
 }
 
-// The ten cells of JIS X 0213 plane 1 that JIS X 0213:2000 left unassigned, which euc_jisx0213, shift_jisx0213 and
-// ISO-2022-JP-3 refuse
+// jisx0213Unassigned2000 reports whether (c1, c2) is one of the 10 JIS X 0213:2000 unassigned cells rejected by 2000-era codecs.
 func jisx0213Unassigned2000(c1, c2 byte) bool {
 	switch uint16(c1)<<8 | uint16(c2) {
 	case 0x2e21, 0x2f7e, 0x4f54, 0x4f7e, 0x7427, 0x7e7a, 0x7e7b, 0x7e7c, 0x7e7d, 0x7e7e:
@@ -241,7 +234,7 @@ func jisx0213Unassigned2000(c1, c2 byte) bool {
 	return false
 }
 
-// JIS X 0208, then JIS X 0213 plane 1, at the cell: the characters it decodes to, and whether there are any
+// jisx0213Plane1 looks up (c1, c2) in JIS X 0208 and JIS X 0213 plane 1, returning up to two runes.
 func (t *charsetTables) jisx0213Plane1(c1, c2 byte) (rune, rune, bool) {
 	if v, ok := t.jisx0208.at(c1, c2); ok {
 		return v, -1, true
@@ -258,7 +251,7 @@ func (t *charsetTables) jisx0213Plane1(c1, c2 byte) (rune, rune, bool) {
 	return 0, -1, false
 }
 
-// JIS X 0213 plane 2 at the cell
+// jisx0213Plane2 looks up (c1, c2) in JIS X 0213 plane 2.
 func (t *charsetTables) jisx0213Plane2(c1, c2 byte) (rune, bool) {
 	if v, ok := t.jisx0213BMP2.at(c1, c2); ok {
 		return v, true
@@ -269,7 +262,7 @@ func (t *charsetTables) jisx0213Plane2(c1, c2 byte) (rune, bool) {
 	return 0, false
 }
 
-// Writes one character, or two where second is not -1
+// writePair writes first, plus second if second >= 0.
 func writePair(out *strings.Builder, first, second rune) {
 	out.WriteRune(first)
 	if second >= 0 {
@@ -277,7 +270,7 @@ func writePair(out *strings.Builder, first, second rune) {
 	}
 }
 
-// EUC-JIS-2004, or euc_jisx0213 for the year 2000: EUC-JP's layout over JIS X 0213, its plane 2 before JIS X 0212 after 0x8F
+// eucJIS2004 decodes EUC-JIS-2004 (or euc_jisx0213 for year=2000).
 func eucJIS2004(year int) mbDecoder {
 	return func(t *charsetTables, st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 		for n := len(b); i < n; {
@@ -338,8 +331,7 @@ func eucJIS2004(year int) mbDecoder {
 	}
 }
 
-// Shift_JIS-2004, or shift_jisx0213 for the year 2000: JIS X 0201 with 0x5C as U+00A5 and 0x7E as U+203E, and Shift_JIS's
-// layout over JIS X 0213 plane 1 and, from lead row 0x5E on, plane 2
+// shiftJIS2004 decodes Shift_JIS-2004 (or shift_jisx0213 for year=2000).
 func shiftJIS2004(year int) mbDecoder {
 	return func(t *charsetTables, st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 		for n := len(b); i < n; {
@@ -416,8 +408,7 @@ func shiftJIS2004(year int) mbDecoder {
 	}
 }
 
-// EUC-KR: ASCII, KS X 1001, and the eight byte make-up sequences of KS X 1001:1998 that spell a Hangul syllable from its
-// letters
+// eucKR decodes EUC-KR (ASCII, KS X 1001, and eight-byte KS X 1001:1998 Hangul makeup sequences).
 func (t *charsetTables) eucKR(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -459,7 +450,7 @@ func (t *charsetTables) eucKR(st *mbState, b []byte, i int, out *strings.Builder
 	return 0, i
 }
 
-// Windows code page 949, Unified Hangul Code: KS X 1001 and its extensions
+// cp949 decodes Windows code page 949 (Unified Hangul Code: KS X 1001 and extensions).
 func (t *charsetTables) cp949(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -484,7 +475,7 @@ func (t *charsetTables) cp949(st *mbState, b []byte, i int, out *strings.Builder
 	return 0, i
 }
 
-// Johab: Hangul by its letters under lead bytes 0x84 to 0xD3, and the rest of KS X 1001 moved to leads 0xD9 to 0xF9
+// johab decodes Johab (Hangul syllables under 0x84-0xD3 and KS X 1001 remapped under 0xD9-0xF9).
 func (t *charsetTables) johab(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -509,7 +500,7 @@ func (t *charsetTables) johab(st *mbState, b []byte, i int, out *strings.Builder
 		if c == 0xdf || c > 0xf9 || c2 < 0x31 || c2 >= 0x80 && c2 < 0x91 || c2&0x7f == 0x7f || c == 0xda && c2 >= 0xa1 && c2 <= 0xd3 {
 			return 1, i
 		}
-		// Byte arithmetic, wrapping as CPython's unsigned char does: lead 0xD8 lands on a row KS X 1001 does not have
+		// Unsigned byte arithmetic matches CPython: lead 0xD8 wraps to an invalid KS X 1001 row.
 		t1 := byte(2*int(c) - 0x197)
 		if c < 0xe0 {
 			t1 = byte(2 * (int(c) - 0xd9))
@@ -534,7 +525,7 @@ func (t *charsetTables) johab(st *mbState, b []byte, i int, out *strings.Builder
 	return 0, i
 }
 
-// GB 2312 in EUC-CN: ASCII and the two byte cells with both bytes from 0xA1
+// gb2312Decoder decodes EUC-CN (ASCII and two-byte GB 2312 cells).
 func (t *charsetTables) gb2312Decoder(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -556,7 +547,7 @@ func (t *charsetTables) gb2312Decoder(st *mbState, b []byte, i int, out *strings
 	return 0, i
 }
 
-// A GBK cell: three cells GBK maps apart from GB 2312, GB 2312, then GBK's extensions
+// gbkCell resolves a two-byte GBK cell across overrides, GB 2312, and GBK extensions.
 func (t *charsetTables) gbkCell(c, c2 byte) (rune, bool) {
 	switch {
 	case c == 0xa1 && c2 == 0xaa:
@@ -594,8 +585,7 @@ func (t *charsetTables) gbk(st *mbState, b []byte, i int, out *strings.Builder) 
 	return 0, i
 }
 
-// GB 18030: GBK and its own two byte cells, and four byte sequences for the rest of the BMP, through runs, and for planes 1 to
-// 16, counted from 0x90308130
+// gb18030 decodes GB 18030 (GBK, two-byte extensions, and four-byte BMP and astral code point sequences).
 func (t *charsetTables) gb18030(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -675,7 +665,7 @@ func (t *charsetTables) big5Decoder(st *mbState, b []byte, i int, out *strings.B
 	return 0, i
 }
 
-// Windows code page 950: its extensions before Big5
+// cp950 decodes Windows code page 950 (cp950 extensions before Big5).
 func (t *charsetTables) cp950(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -700,8 +690,7 @@ func (t *charsetTables) cp950(st *mbState, b []byte, i int, out *strings.Builder
 	return 0, i
 }
 
-// Big5-HKSCS: Big5 outside the rows 0xC6A1 to 0xC8FE that HKSCS takes over, then HKSCS, and four cells that decode to a letter
-// and a combining mark
+// big5HKSCS decodes Big5-HKSCS (Big5 outside HKSCS rows 0xC6A1-0xC8FE, HKSCS tables, and four combining-mark pairs).
 func (t *charsetTables) big5HKSCS(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]
@@ -744,8 +733,7 @@ func (t *charsetTables) big5HKSCS(st *mbState, b []byte, i int, out *strings.Bui
 	return 0, i
 }
 
-// HZ: ASCII until ~{ and GB 2312 by its seven bit cells until ~}; ~~ is a tilde and ~ before a line feed joins the lines, in
-// ASCII mode only
+// hz decodes HZ (ASCII until ~{, 7-bit GB 2312 until ~}, ~~ for literal ~, and ~\n line joining in ASCII mode).
 func (t *charsetTables) hz(st *mbState, b []byte, i int, out *strings.Builder) (int, int) {
 	for n := len(b); i < n; {
 		c := b[i]

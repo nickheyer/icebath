@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Failure of a command with the exit status it ends with, its lines already printed
+// exit represents a command failure with an explicit exit code after output has been printed.
 type exit int
 
 func (e exit) Error() string { return "" }
@@ -32,7 +32,7 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// Flags every worktree command takes
+// common holds flags shared across worktree subcommands.
 type common struct {
 	repo  string
 	json  bool
@@ -45,7 +45,7 @@ func (c *common) flags(cmd *cobra.Command, older string) {
 	cmd.Flags().Float64Var(&c.older, "older-than", 0, older)
 }
 
-// Folder whose repository the command works on
+// directory returns --repo if set, or the current working directory.
 func (c *common) directory() string {
 	if c.repo != "" {
 		return c.repo
@@ -54,7 +54,7 @@ func (c *common) directory() string {
 	return dir
 }
 
-// Days young trees are held back by, none unless the flag was given
+// olderThan returns the --older-than flag value if explicitly set.
 func (c *common) olderThan(cmd *cobra.Command) *float64 {
 	if !cmd.Flags().Changed("older-than") {
 		return nil
@@ -62,7 +62,7 @@ func (c *common) olderThan(cmd *cobra.Command) *float64 {
 	return &c.older
 }
 
-// Prints a refusal of the service and ends with status 1
+// refused prints precondition or invalid-argument RPC errors and exits with status 1.
 func refused(cmd *cobra.Command, err error) error {
 	if failure, ok := err.(*connect.Error); ok && (failure.Code() == connect.CodeFailedPrecondition || failure.Code() == connect.CodeInvalidArgument) {
 		cli.NewConsole(cmd).Failure(failure.Message())
@@ -97,7 +97,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{command}
 }
 
-// Size as the tables show it, in the largest unit that fits. Not measured for none
+// size formats megabytes for table display, or "Not measured" if nil.
 func size(mb *int32) string {
 	if mb == nil {
 		return "Not measured"
@@ -105,17 +105,17 @@ func size(mb *int32) string {
 	return strs.Size(float64(*mb) * 1024 * 1024)
 }
 
-// Days as a length of time in words
+// days formats a day count as a human-readable duration.
 func days(n float64) string { return strs.Rounded(time.Duration(n * float64(24*time.Hour))) }
 
-// What a verdict or a decision of the worktrees says, in words
+// said maps worktree verdict and decision codes to display labels.
 var said = map[string]string{
 	"reap": "Remove", "reap-keep-branch": "Remove but keep branch", "reap-archive": "Archive and remove", "keep": "Keep", "delete": "Delete",
 	"remove": "Remove", "remove-keep-branch": "Remove but keep branch", "archive-remove": "Archive and remove", "skip-young": "Skip as too new",
 	"skip-live-lock": "Skip as locked", "skip-live-process": "Skip as in use", "skip-kanban": "Skip as a kanban tree",
 }
 
-// Words of a verdict or a decision, one not known said with its dashes as spaces
+// words returns the display label for a verdict or decision code.
 func words(code string) string {
 	if text, ok := said[code]; ok {
 		return text
@@ -132,7 +132,7 @@ func printJSON(out io.Writer, value any) error {
 	return err
 }
 
-// One tree of an audit as the JSON output has it
+// treeJSON represents a worktree entry in CLI JSON output.
 type treeJSON struct {
 	Name      string   `json:"name"`
 	Path      string   `json:"path"`
@@ -153,7 +153,7 @@ func treesJSON(records []*worktreesv1.TreeRecord) []treeJSON {
 	return out
 }
 
-// Prints the audit of the trees under .worktrees, the trees registered elsewhere, the branches and the archives, as a table or JSON
+// list prints managed worktrees, external worktrees, branches, and archives as a table or JSON.
 func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, c *common) error {
 	out := cmd.OutOrStdout()
 	audit, err := service.Audit(cmd.Context(), &worktreesv1.AuditRequest{Directory: c.directory(), OlderThan: c.olderThan(cmd)})
@@ -208,7 +208,7 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 	}
 	con := cli.NewConsole(cmd)
 	if archives := audit.GetArchives(); len(archives) > 0 {
-		con.Say(strs.Count(len(archives), "archived worktree") + ". /worktree brings one back.")
+		con.Say(strs.Count(len(archives), "archived worktree") + ". Use /worktree to restore one.")
 		var rows [][]string
 		for _, a := range archives {
 			age := ""
@@ -247,11 +247,11 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 		}
 		con.Table([]string{"Worktree", "Age", "Size", "Verdict", "Why"}, rows)
 		con.Blank()
-		con.Say(strs.Count(len(trees), "worktree") + " take " + size(&total) + ". A prune in /worktree frees " + size(&reapable) + " now.")
+		con.Say(strs.Count(len(trees), "worktree") + " take " + size(&total) + ". Run /worktree prune to free " + size(&reapable) + ".")
 	}
 	if len(external) > 0 {
 		con.Blank()
-		con.Say(strs.Count(len(external), "worktree") + " outside .worktrees, which prune never touches:")
+		con.Say(strs.Count(len(external), "worktree") + " outside .worktrees (untouched by prune):")
 		stale := false
 		var rows [][]string
 		for _, e := range external {
@@ -266,7 +266,7 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 		}
 		con.Table([]string{"Folder", "Branch", "State"}, rows)
 		if stale {
-			con.Say("  A prune in /worktree forgets the missing worktrees without deleting any files.")
+			con.Say("  Run /worktree prune to remove stale git entries for missing worktrees.")
 		}
 	}
 	deletable := 0
@@ -281,7 +281,7 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 	return nil
 }
 
-// Prints a sweep's plan by action and name as a table, closed by the count of each action
+// sweep prints the automated cleanup plan grouped by action and name.
 func sweep(con *cli.Console, plan []*worktreesv1.Decision) {
 	ordered := slices.Clone(plan)
 	slices.SortStableFunc(ordered, func(a, b *worktreesv1.Decision) int {
@@ -305,10 +305,10 @@ func sweep(con *cli.Console, plan []*worktreesv1.Decision) {
 		parts = append(parts, words(action)+" "+strs.Number(float64(counts[action])))
 	}
 	if len(parts) == 0 {
-		con.Say("The automatic cleanup has nothing to do.")
+		con.Say("Automatic cleanup has no pending actions.")
 		return
 	}
-	con.Say("The automatic cleanup in all: " + strings.Join(parts, " · "))
+	con.Say("Automatic cleanup summary: " + strings.Join(parts, " · "))
 }
 
 func prune(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
@@ -364,7 +364,7 @@ func prune(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 				sweep(con, response.GetSweep())
 				con.Blank()
 				if preserved := response.GetPreserved(); len(preserved) > 0 {
-					con.Say("Kept " + strs.Count(len(preserved), "worktree") + " that hold work:")
+					con.Say("Kept " + strs.Count(len(preserved), "worktree") + " with active changes:")
 					for _, r := range preserved {
 						con.Say("  " + r.GetName() + ": " + r.GetReason())
 					}
@@ -372,19 +372,19 @@ func prune(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 			}
 			actions := response.GetActions()
 			if len(actions) == 0 {
-				con.Say("Nothing to clean up. Every worktree and branch holds work or is in use.")
+				con.Say("Nothing to clean up; all worktrees and branches have changes or are in use.")
 				return nil
 			}
 			if dry {
-				con.Say("Would clean up, besides the automatic cleanup above:")
+				con.Say("Additional cleanup planned:")
 			} else {
-				con.Say("Cleaned up, besides the automatic cleanup above:")
+				con.Say("Additional cleanup completed:")
 			}
 			for _, line := range actions {
 				con.Say("  " + line)
 			}
 			if dry {
-				con.Say(strs.Count(len(actions), "step") + " planned. Nothing was changed, because of --dry-run.")
+				con.Say(strs.Count(len(actions), "step") + " planned (dry run; no changes made).")
 			} else {
 				con.Success(strs.Count(len(actions), "step") + " done.")
 			}
@@ -428,10 +428,10 @@ func restore(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 			con.Success("Restored the archive " + restored.GetRef() + " to " + restored.GetPath() + ".")
 			switch {
 			case restored.GetDetached() && restored.GetBranch() != "":
-				con.Say("  It is on no branch, at commit " + strs.Head(restored.GetHead(), 12) + ", because the branch " + restored.GetBranch() +
-					" moved or is checked out elsewhere. Make a branch with git switch -c <name>.")
+				con.Say("  Detached HEAD at commit " + strs.Head(restored.GetHead(), 12) + " because branch " + restored.GetBranch() +
+					" moved or is checked out elsewhere. Create a branch with git switch -c <name>.")
 			case restored.GetDetached():
-				con.Say("  It is on no branch, at commit " + strs.Head(restored.GetHead(), 12) + ". Make a branch with git switch -c <name>.")
+				con.Say("  Detached HEAD at commit " + strs.Head(restored.GetHead(), 12) + ". Create a branch with git switch -c <name>.")
 			default:
 				con.Say("  Branch: " + restored.GetBranch())
 			}

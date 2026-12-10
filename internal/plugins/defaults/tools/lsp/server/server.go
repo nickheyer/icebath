@@ -1,4 +1,4 @@
-// Connect service of the language servers, through which the lsp commands and the app reach the servers of the machine the server runs on
+// Package server implements the Connect RPC service for managing language servers.
 package server
 
 import (
@@ -28,7 +28,7 @@ func (s *service) Mount(services *connect.Server) {
 	lspv1connect.RegisterLspServiceHandler(services, s)
 }
 
-// Stops every language server as the server shuts down
+// Close stops all running language servers during shutdown.
 func (s *service) Close() error {
 	return s.manager.Close()
 }
@@ -70,7 +70,7 @@ func (s *service) Install(ctx context.Context, request *lspv1.InstallRequest, ou
 	if err != nil {
 		return err
 	}
-	// Lines are sent one at a time, the first failure to send kept and the rest let go
+	// Serialize stream sends and retain the first send error.
 	var mu sync.Mutex
 	var sendErr error
 	send := func(event *lspv1.InstallEvent) {
@@ -171,8 +171,7 @@ func (s *service) Trust(ctx context.Context, request *lspv1.TrustRequest) (*lspv
 	return &lspv1.TrustResponse{Folders: folders}, nil
 }
 
-// Error of a change as the caller reads it: a setting the administrator locks refused as such, any other refusal as an argument it takes
-// no more
+// Maps configuration errors to Connect permission-denied or invalid-argument errors.
 func refusal(err error) error {
 	if locked, ok := errors.AsType[*config.LockedError](err); ok {
 		return connect.NewError(connect.CodePermissionDenied, locked.Error())

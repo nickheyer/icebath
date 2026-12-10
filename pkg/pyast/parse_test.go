@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The Module Parse gives for src, failing the test on an error
+// parsed parses src and fails the test if it does not return a Module node.
 func parsed(t *testing.T, src string) *Node {
 	t.Helper()
 	mod, err := Parse(src)
@@ -19,7 +19,7 @@ func parsed(t *testing.T, src string) *Node {
 	return mod
 }
 
-// The syntax error Parse gives for src
+// syntaxError asserts that Parse(src) fails with a *SyntaxError and returns it.
 func syntaxError(t *testing.T, src string) *SyntaxError {
 	t.Helper()
 	mod, err := Parse(src)
@@ -30,7 +30,7 @@ func syntaxError(t *testing.T, src string) *SyntaxError {
 	return syntax
 }
 
-// The nodes of kind k under root, in the order Walk visits them
+// nodesOf returns all nodes of kind k under root in Walk order.
 func nodesOf(root *Node, k Kind) []*Node {
 	var out []*Node
 	Walk(root, func(n *Node) bool {
@@ -42,7 +42,7 @@ func nodesOf(root *Node, k Kind) []*Node {
 	return out
 }
 
-// The one node of kind k under root
+// only asserts that exactly one node of kind k exists under root and returns it.
 func only(t *testing.T, root *Node, k Kind) *Node {
 	t.Helper()
 	nodes := nodesOf(root, k)
@@ -52,7 +52,7 @@ func only(t *testing.T, root *Node, k Kind) *Node {
 	return nodes[0]
 }
 
-// The source text of n
+// spanned returns the source slice covered by n.
 func spanned(src string, n *Node) string {
 	return src[n.Start:n.End]
 }
@@ -121,10 +121,10 @@ func TestImplicitConcatenationIsOneConstantFromFirstPieceToLast(t *testing.T) {
 		t.Errorf("bytes pieces gave Str %q IsStr %v Int %d", n.Str, n.IsStr, n.Int)
 	}
 	if n := only(t, parsed(t, "x = u'a' 'b'\n"), Constant); n.Int != 'u' {
-		t.Errorf("a str whose first piece has the u prefix gave Int %d", n.Int)
+		t.Errorf("u-prefixed str Int = %d, want 'u'", n.Int)
 	}
 	if n := only(t, parsed(t, "x = 'a' u'b'\n"), Constant); n.Int != 0 {
-		t.Errorf("a str whose first piece has no prefix gave Int %d", n.Int)
+		t.Errorf("unprefixed first piece Int = %d, want 0", n.Int)
 	}
 }
 
@@ -179,7 +179,7 @@ func TestFStringsSpanTheirPartsAndFields(t *testing.T) {
 	src = "x = f'{a}' '' f'{b}'\n"
 	values = only(t, parsed(t, src), JoinedStr).Fields[0]
 	if len(values) != 2 || values[0].Kind != FormattedValue || values[1].Kind != FormattedValue {
-		t.Errorf("empty pieces kept: %v", values)
+		t.Errorf("unexpected empty Constant pieces: %v", values)
 	}
 	if n := only(t, parsed(t, "x = f'\\x41{{\\N{BULLET}}}'\n"), JoinedStr); n.Fields[0][0].Str != "A{\u2022}" {
 		t.Errorf("escapes beside doubled braces gave %q", n.Fields[0][0].Str)
@@ -264,7 +264,7 @@ func TestNestingPastCPythonsStackIsTooComplex(t *testing.T) {
 	}
 }
 
-// A program that reads through every kind of statement, expression, pattern and parameter list
+// everything exercises all Python statement, expression, pattern, and parameter constructs.
 const everything = `import os, os.path as osp
 from ..pkg.mod import (a as b, c,)
 from . import *
@@ -485,7 +485,7 @@ func TestIdentifiersAreNFKCNormalized(t *testing.T) {
 func TestRefusalsCarryCPythonsMessages(t *testing.T) {
 	for _, c := range []struct {
 		src, msg string
-		offset   int // -1 where the test leaves the offset open
+		offset   int // -1 skips offset assertion
 	}{
 		{"f() = 1\n", "cannot assign to function call here. Maybe you meant '==' instead of '='?", 0},
 		{"1 = x\n", "cannot assign to literal here. Maybe you meant '==' instead of '='?", 0},
@@ -604,15 +604,15 @@ func TestBarryAsFLUFLMakesTheDiamondTheInequality(t *testing.T) {
 }
 
 func TestTokenizerFaultsReplaceTheParsersErrorAsInCPython(t *testing.T) {
-	// A generic error before the fault gives way to the fault the tokenizer finds later
+	// A generic syntax error yields to a later tokenizer error.
 	if err := syntaxError(t, "a b\nx = 'oops\n"); !strings.HasPrefix(err.Msg, "unterminated string literal") {
 		t.Errorf("generic error before an unterminated string gave %q", err.Msg)
 	}
-	// A bracket left open on a later line than the parser's error keeps that error
+	// An unclosed bracket on a later line does not override an earlier parser error.
 	if err := syntaxError(t, "1 = x\nf(\n"); err.Msg != "cannot assign to literal here. Maybe you meant '==' instead of '='?" {
 		t.Errorf("error before a bracket left open gave %q", err.Msg)
 	}
-	// Faults the tokenizer meets first fail the parse with its message
+	// Tokenizer errors encountered first are reported directly.
 	for _, src := range []string{"x = 'abc\n", "f(1\n", ")\n", "x = 1\n  y\n z\n", "x\x00 = 1\n"} {
 		syntaxError(t, src)
 	}

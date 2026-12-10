@@ -4,8 +4,7 @@ package proc
 
 import "golang.org/x/sys/unix"
 
-// Memory of this computer as the kernel counts it: all of it, and the pages it hands to new work, those free and those holding what it
-// lets go of as work needs them, speculative, purgeable and backed by files. false where it can't be read
+// ReadMemory reads total and available memory (free, speculative, purgeable, and external pages) via sysctl.
 func ReadMemory() (Memory, bool) {
 	total, err := unix.SysctlUint64("hw.memsize")
 	if err != nil || total == 0 {
@@ -16,7 +15,7 @@ func ReadMemory() (Memory, bool) {
 		return Memory{}, false
 	}
 	pages := int64(free)
-	// A count this version of the system does not keep is passed over
+	// Skip optional VM page counters unsupported on this macOS version.
 	for _, name := range []string{"vm.page_speculative_count", "vm.page_purgeable_count", "vm.page_pageable_external_count"} {
 		if count, err := unix.SysctlUint32(name); err == nil {
 			pages += int64(count)

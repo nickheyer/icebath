@@ -12,61 +12,56 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Download then run in one command: a curl or wget writes FILE (-o, -O, --output, >, or -O and --remote-name under the URL's name) and a
-// later command of the same text runs FILE. Two linear steps take the place of one back referencing pattern, whose lazy run between the
-// target and the run took tens of seconds on 64 KB of curl -o f: the first collects the files each fetch writes, the second checks each
-// later command start against them. A download in one call and its run in another is out of reach of a detector that keeps no state
+// Two-step linear detector for download-then-execute commands (curl/wget writing a file that is later executed).
+// Separates target collection from execution matching to avoid quadratic backtracking on large commands.
 
 const (
-	// Blanks that never cross a line, so the run patterns read one line: command -v bash and bash job.sh on two lines are two commands
+	// Horizontal whitespace so run patterns match within a single line.
 	inlineSpace = `[^\S\n]`
-	// What may follow a file name the run patterns read
+	// Valid delimiters immediately following a filename token.
 	fetchTerminator = `(?=[\s;&|)` + "`" + `'"]|$)`
-	// One file word: no blank, separator, redirect, quote, backtick or parenthesis
+	// Single filename token without whitespace, operators, quotes, or parens.
 	fetchFile = `[^\s;&|<>'"` + "`" + `()]++`
-	// Interpreters that run a script file they are given
+	// Script interpreters that execute a file operand.
 	scriptInterpreters = `python[0-9.]*+|perl|ruby|node|php|pwsh|powershell|cmd`
-	// A command start: after a list or pipe operator or (, past {, !, compound keywords and VAR=value words
+	// Command start prefix: after separator/paren, compound keywords, and VAR=value assignments.
 	runStart = `[;&|\n(]\s*+(?:(?:[{!]|if|then|do|else|elif|while|until)` + inlineSpace + `++)*+(?:\w++=\S*+` + inlineSpace + `++)*+`
 )
 
 var (
-	// The commands that download a file
+	// Download commands.
 	fetchWriter = regexp2.MustCompile(dialect(`\b(?:curl|wget)\b`), regexp2.IgnoreCase)
-	// The command that writes a heredoc body to a file
+	// Command writing a heredoc body to a file.
 	catWriter = regexp2.MustCompile(dialect(`\bcat\b`), regexp2.None)
-	// The file a fetch writes: -o, -O, --output, --output-document or a redirect, its name in group 1
+	// Downloaded output path via -o, -O, --output, --output-document, or redirection (group 1).
 	fetchTarget = regexp2.MustCompile(dialect(`(?:\s-[a-z]*o\s*+|\s--output(?:-document)?(?:=|\s++)|>[>|]?\s*+)['"]?(`+fetchFile+`)`), regexp2.IgnoreCase)
-	// curl -O and --remote-name save under the URL's own name: an option cluster in group 1, or the long option
+	// curl -O / --remote-name flags saving under the URL filename.
 	curlRemoteName = regexp2.MustCompile(dialect(`\s(?:-([A-Za-z]++)|--remote-name(?:-all)?)(?=\s|$)`), regexp2.None)
-	// A URL a fetch names
+	// URL operand in a download command.
 	fetchURL = regexp2.MustCompile(dialect(`(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://[^\s;&|<>'"`+"`"+`()]++`), regexp2.IgnoreCase)
-	// The arguments of a run up to the end of its command. The & of 2>&1 is a redirection, not a list operator
+	// Run arguments up to the segment terminator, preserving & inside redirections like 2>&1.
 	runArgs = regexp2.MustCompile(dialect(`\G(?:[^\n;&|)`+"`"+`]|(?<=[<>])&)*+`), regexp2.None)
-	// A redirection with its target, which is not an operand
+	// Redirection operator and target to strip before inspecting operands.
 	runRedirect = regexp2.MustCompile(dialect(`\d*+[<>]++&?+\s*+[^\s<>]*+`), regexp2.None)
-	// A stdin redirect and its file in group 1
+	// Stdin redirection and filename (group 1).
 	runStdin = regexp2.MustCompile(dialect(`(?<![<\S])0?<(?![<(&])\s*+([^\s<>]++)`), regexp2.None)
-	// command -v and -V only look the name up: && command -v tool after installing tool runs nothing
+	// command -v / -V lookups do not execute the target.
 	lookupOnly = regexp2.MustCompile(dialect(`\bcommand(?:\s+-[a-uw-zA-UW-Z]+)*\s+-[a-zA-Z]*[vV]`), regexp2.IgnoreCase)
-	// PowerShell running FILE's content through Invoke-Expression or a script block made of it (iex (gc f -Raw), Get-Content f | iex,
-	// [scriptblock]::Create((gc f -Raw))), or dot sourcing or calling FILE inside a -Command string (pwsh -c ". ./f.ps1"). The file is in
-	// the one group of iex, block, piped and sourced that took part. Printing it (Write-Output (gc f)) runs nothing
+	// PowerShell file-content execution via Invoke-Expression, [scriptblock]::Create, pipeline to iex, or dot-sourcing/call.
 	psReadRun = regexp2.MustCompile(dialect(`\b(?:iex|invoke-expression)\b(?:`+inlineSpace+`++-command\b)?(?:[($'"]|`+inlineSpace+`)*+`+psRead("iex")+
 		`|\[scriptblock\]::create\((?:[($'"]|`+inlineSpace+`)*+`+psRead("block")+
 		`|`+psRead("piped")+`['"]?(?:`+inlineSpace+`++-\w++)*+`+inlineSpace+`*+\|`+inlineSpace+`*+(?:iex|invoke-expression)\b`+
 		`|(?<=["'{;(])`+inlineSpace+`*+[.&]`+inlineSpace+`++['"]?(?P<sourced>`+fetchFile+`)`), regexp2.IgnoreCase)
-	// The groups of psReadRun that hold the file
+	// Named capture groups in psReadRun holding the file path.
 	psReadGroups = []string{"iex", "block", "piped", "sourced"}
 )
 
-// A PowerShell read of a file, the file in the named group
+// psRead builds a PowerShell file-read regex capturing the filename into group.
 func psRead(group string) string {
 	return `\b(?:gc|get-content|cat|type)(?:` + inlineSpace + `++-\w++)*+` + inlineSpace + `++['"]?(?P<` + group + `>` + fetchFile + `)`
 }
 
-// Flags of syntax check runs, which parse FILE without running it when every flag is one: bash -n f, sh -xn f, node --check f, ruby -wc f,
-// php -l f. perl -c is none, as it runs BEGIN and use blocks
+// Syntax-check-only flags per tool (perl -c is excluded because it runs BEGIN/use blocks).
 var (
 	shellCheckFlag = regexp.MustCompile(`\A-[vx]*n[nvx]*\z`)
 	checkOnlyFlags = map[string]*regexp.Regexp{
@@ -74,34 +69,31 @@ var (
 		"ruby": regexp.MustCompile(`\A-w?c[cw]*\z`),
 		"php":  regexp.MustCompile(`\A-l\z`),
 	}
-	// PowerShell options whose next word is their value: -ExecutionPolicy, -WindowStyle, -WorkingDirectory, -ConfigurationName
+	// PowerShell flags taking a separate value token.
 	psValueFlag = regexp2.MustCompile(dialect(`\A-(?:ep|ex\w*|w\w*|config\w*)\z`), regexp2.IgnoreCase)
 )
 
-// Finds the run of a file the same text wrote: downloaded by curl or wget, or written by cat when the writer says so
+// downloadThenRun detects when a file written earlier in the same command is executed.
 type downloadThenRun struct {
 	writer *regexp2.Regexp
-	// A command start that runs FILE: through a shell or an interpreter as its operand, with source, . or call, as ./FILE or the path
+	// Matches direct execution via shell, interpreter, source/., call, or path.
 	run *regexp2.Regexp
-	// A command start that runs FILE's content: $(cat f), $(< f), a cat backtick or <(cat f), bare or after eval, source or a program, or
-	// cat f | sh
+	// Matches indirect execution of file contents via $(cat f), $(< f), <(cat f), or cat f | sh.
 	read *regexp2.Regexp
-	// The syntax check flag of each tool that has one
+	// Syntax-check flag patterns by tool name.
 	checks map[string]*regexp.Regexp
-	// The shells of the run patterns
+	// Known POSIX shell names.
 	shellTools map[string]bool
 }
 
 var (
-	// The dangerous rule: a run of a file curl or wget downloaded earlier in the text
+	// Dangerous rule for executing a file downloaded earlier by curl or wget.
 	fetchThenRun = newDownloadThenRun(shells, fetchWriter)
-	// A run of a file a cat heredoc wrote earlier in the text, which keeps the heredoc's body on the scan
+	// Detects when a file written earlier by a cat heredoc is executed so the heredoc body is included in scans.
 	catThenRun = newDownloadThenRun(shells, catWriter)
 )
 
-// The matcher for runs through the shells named by the alternation shellNames of files the writer pattern's command writes. Launchers
-// (path qualified, with valued options such as sudo -u USER or timeout 60), script interpreters and shell < FILE run FILE, and so does a
-// command line a shell, PowerShell, cmd or su is given (bash -c 'bash job.sh', cmd /c "call j.bat")
+// newDownloadThenRun compiles patterns matching commands that execute files written by writer across launchers and carriers.
 func newDownloadThenRun(shellNames string, writer *regexp2.Regexp) *downloadThenRun {
 	lines := launcherChain(inlineSpace)
 	carrier := `(?:['"]?` + pipePathPrefix + `(?:` + shellNames + `|pwsh|powershell|cmd|su)(?:\.exe)?['"]?(?:` + inlineSpace + `++[^\s'";&|)` + "`" +
@@ -133,22 +125,22 @@ func newDownloadThenRun(shellNames string, writer *regexp2.Regexp) *downloadThen
 	return d
 }
 
-// Files a text writes, each with the rune where its write ends
+// writes maps each written filename to the rune offset where its write finishes.
 type writes map[string]int
 
-// Whether the file was written before rune start
+// before reports whether name was written by rune offset start or earlier.
 func (w writes) before(name string, start int) bool {
 	end, ok := w[name]
 	return ok && start >= end
 }
 
-// Last part of a path, its trailing slashes taken off: a cd between the write and the run (> /tmp/j; cd /tmp; sh j) still matches
+// fileBase returns the basename of path after stripping trailing slashes.
 func fileBase(path string) string {
 	path = strings.TrimRight(path, "/")
 	return path[strings.LastIndex(path, "/")+1:]
 }
 
-// Whether the text runs a file it wrote earlier. The lexer is the rule matcher's argument, and this matcher reads the text by pattern alone
+// search reports whether text executes any file written earlier in the same command.
 func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 	rt := runesOf(text)
 	n := len(rt.r)
@@ -180,7 +172,7 @@ func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 				}
 			}
 		}
-		// One scan per fetch segment, never one per fetch word
+		// Advance past the entire fetch segment in one step.
 		pos = end
 	}
 	if len(targets) == 0 {
@@ -191,7 +183,7 @@ func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 		first = min(first, end)
 	}
 	for m := rt.find(d.run, first, n); m != nil; m, _ = d.run.FindNextMatch(m) {
-		// A path qualified program word can itself be the download: ./node.exe --version
+		// A path-qualified executable can itself be the downloaded binary (e.g., ./node.exe --version).
 		prog, _ := captured(m, "prog")
 		prog = strings.Trim(prog, `'"`)
 		ran := strings.Contains(prog, "/") && targets.before(fileBase(prog), m.RuneIndex)
@@ -226,8 +218,7 @@ func (d *downloadThenRun) search(_ shell.Lexer, text string) bool {
 	return false
 }
 
-// Whether the fetch segment between the runes from and end has curl save under the URL's name: -O in a short option cluster, or
-// --remote-name or --remote-name-all
+// remoteName reports whether curl has -O or --remote-name in the segment [from, end).
 func remoteName(rt *runeText, from, end int) bool {
 	for m := rt.find(curlRemoteName, from, end); m != nil; m, _ = curlRemoteName.FindNextMatch(m) {
 		cluster := m.GroupByNumber(1)
@@ -238,7 +229,7 @@ func remoteName(rt *runeText, from, end int) bool {
 	return false
 }
 
-// Whether every flag of the run is its tool's syntax check flag, so the run only parses FILE
+// syntaxCheckOnly reports whether all matched flags are syntax-check-only flags for the tool.
 func (d *downloadThenRun) syntaxCheckOnly(m *regexp2.Match) bool {
 	tool, _ := captured(m, "tool")
 	check := d.checks[strings.ToLower(tool)]
@@ -258,8 +249,7 @@ func (d *downloadThenRun) syntaxCheckOnly(m *regexp2.Match) bool {
 	return true
 }
 
-// The options of a tool's words and the words from its operand on. An option's value is not an operand: bash -euo pipefail, python3 -W
-// ignore, powershell -ExecutionPolicy Bypass. cmd's switches are /x words, and call only names the batch file after it
+// splitArgs separates leading flags (and their option values) from remaining positional operands.
 func (d *downloadThenRun) splitArgs(tool string, words []string) (flags, rest []string) {
 	option := func(word string) bool { return strings.HasPrefix(word, "-") }
 	valued := func(string) bool { return false }
@@ -290,7 +280,7 @@ func (d *downloadThenRun) splitArgs(tool string, words []string) (flags, rest []
 	return flags, words[min(i, len(words)):]
 }
 
-// Whether a shell option takes the next word as its value: a - or + and letters ending in o or O (-o, -euo, +O)
+// shellValueFlag reports whether word is a shell option cluster ending in o or O that consumes the next argument.
 func shellValueFlag(word string) bool {
 	if len(word) < 2 || word[0] != '-' && word[0] != '+' || word[len(word)-1] != 'o' && word[len(word)-1] != 'O' {
 		return false
@@ -303,7 +293,7 @@ func shellValueFlag(word string) bool {
 	return true
 }
 
-// Whether every one of the flags, at least one, is the tool's syntax check flag
+// checkOnly reports whether flags is non-empty and consists solely of syntax-check flags for tool.
 func (d *downloadThenRun) checkOnly(tool string, flags []string) bool {
 	check := d.checks[tool]
 	if check == nil || len(flags) == 0 {
@@ -317,8 +307,7 @@ func (d *downloadThenRun) checkOnly(tool string, flags []string) bool {
 	return true
 }
 
-// Whether the run's real operand is a file written before it: bash -o pipefail job.sh, powershell -ExecutionPolicy Bypass -File .\j.ps1,
-// or the file of a < redirect when the run has no operand
+// operandRan reports whether the run's target operand or stdin redirect matches a previously written file.
 func (d *downloadThenRun) operandRan(rt *runeText, m *regexp2.Match, targets writes) bool {
 	tool, _ := captured(m, "tool")
 	tool = strings.ToLower(tool)
@@ -340,9 +329,7 @@ func (d *downloadThenRun) operandRan(rt *runeText, m *regexp2.Match, targets wri
 	return targets.before(fileBase(strings.ReplaceAll(strings.Trim(operand, `'"`), `\`, "/")), m.RuneIndex)
 }
 
-// Whether a read of FILE's content runs it: bash -n <(cat f), cat f | bash -n and cat f | python3 -m json.tool don't. A substitution
-// handed to another program's script as an argument (bash other.sh "$(cat f)") runs nothing, and a piped program reads its code from
-// stdin unless a script or -c or -m operand comes first, or a flag is - or a shell's -s
+// runsContent reports whether a matched substitution or pipeline executes the read file's content.
 func (d *downloadThenRun) runsContent(m *regexp2.Match) bool {
 	tool, _ := captured(m, "rtool")
 	if tool == "" {
@@ -353,7 +340,7 @@ func (d *downloadThenRun) runsContent(m *regexp2.Match) bool {
 	if raw == "" {
 		raw, _ = captured(m, "pargs")
 	}
-	// Redirections such as > run.log and 2>&1 are not operands
+	// Strip redirections such as > run.log and 2>&1 before checking operands.
 	cleaned, _ := runRedirect.Replace(raw, " ", -1, -1)
 	flags, rest := d.splitArgs(tool, strings.FieldsFunc(cleaned, strs.Space))
 	if d.checkOnly(tool, flags) {
@@ -373,7 +360,7 @@ func (d *downloadThenRun) runsContent(m *regexp2.Match) bool {
 	return false
 }
 
-// Whether a shell flag cluster holds s, which reads the script from stdin
+// stdinScript reports whether a short shell flag cluster contains -s (read commands from stdin).
 func stdinScript(flag string) bool {
 	if len(flag) < 2 || flag[0] != '-' {
 		return false
@@ -386,12 +373,8 @@ func stdinScript(flag string) bool {
 	return strings.Contains(flag[1:], "s")
 }
 
-// Copies of the command the detection passes read, in order: heredoc bodies cat writes out dropped, provably inert bodies dropped, and the
-// command itself. The hardline and deny floors (floors) always read the command as well, so they read every body: what can run a file
-// written earlier in the text has no end (mv then run, a variable, make, git hooks, a bin folder, rc files), so recognizing runs can't keep
-// a body off the floors. The dangerous prompt, where a miss costs one prompt, reads the command only when a body cat writes runs later in
-// it (cat > job.sh <<'EOF' ... bash job.sh: the body is code, not data). The dropped copies still show a command after the terminator that
-// a quote in a body hid
+// heredocSources returns command copies for detection passes: with data heredocs dropped, with inert heredocs dropped,
+// and (for floors or when a cat heredoc file is executed later) the full raw command.
 func heredocSources(l shell.Lexer, command string, floors bool) []string {
 	data := terminal.DropDataHeredocs(command)
 	sources := []string{data}

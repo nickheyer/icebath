@@ -11,9 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/status"
 )
 
-// Registers Webhooks: addresses where other services post events. Each event becomes an agent run, a message delivered unchanged, or a
-// scheduled job run through the runner host. It adds the single listener on this computer that takes the events and the webhook kinds:
-// signed events that services post, and Microsoft Graph change notifications, kept subscribed through the single Graph keeper
+// Register wires up webhook configuration, HTTP ingress, Microsoft Graph subscriptions, and plugin services.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	hooks := server.Register(registries.Server, registries.Config, registries.Runner.Host())

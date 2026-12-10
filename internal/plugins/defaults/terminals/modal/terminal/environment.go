@@ -27,24 +27,24 @@ import (
 )
 
 const (
-	// Stdin goes in chunks under the 2 MB cap of Modal's older servers
+	// Chunk stdin writes to stay under Modal's 2 MB message limit.
 	stdinChunk = 1024 * 1024
-	// Longest a sandbox lives on Modal, which ends it then
+	// Maximum lifetime of a Modal sandbox.
 	lifetime = time.Hour
-	// Longest the app lookup and the sandbox's creation may take
+	// Timeout for app lookup and sandbox creation.
 	createTimeout = 300 * time.Second
-	// Snapshots of sandbox files
+	// Timeouts for filesystem snapshots and sandbox termination.
 	snapshotTimeout = 60 * time.Second
 	terminateWait   = 15 * time.Second
 )
 
-// Commands run in a Modal sandbox made through Modal's SDK, its filesystem snapshotted between sessions when sandbox files are kept
+// environment runs commands inside a Modal cloud sandbox with optional filesystem snapshots.
 type environment struct {
 	*terminal.Shell
 	runner *runner
 }
 
-// Pushes changed host files into the sandbox now
+// SyncFiles uploads modified host files to the sandbox.
 func (e *environment) SyncFiles() {
 	if _, files := e.runner.current(); files != nil {
 		files.Sync(true)
@@ -58,11 +58,11 @@ type runner struct {
 	client *modal.Client
 	image  string
 	params modal.SandboxCreateParams
-	// Snapshots are taken and restored, for the environment's key
+	// Persist filesystem snapshots across sessions by task key.
 	persistent bool
 	task       string
 	snapshots  terminal.Snapshots
-	// Serializes the check that the sandbox still runs, its making again and its removal
+	// Serializes sandbox health checks, recreation, and cleanup.
 	ready sync.Mutex
 
 	mu      sync.Mutex
@@ -70,7 +70,7 @@ type runner struct {
 	sync    *terminal.FileSync
 }
 
-// Makes the sandbox, from the key's snapshot when sandbox files are kept, puts the profile's files in it and takes the session's snapshot
+// create launches or restores a Modal sandbox and syncs profile files.
 func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry) (terminal.Environment, error) {
 	cfg := spec.Config
 	if !credentialed(cfg) {
@@ -120,10 +120,10 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	return &environment{Shell: r.shell, runner: r}, nil
 }
 
-// First characters of an id, as logs name it
+// short truncates a Modal ID for logging.
 func short(id string) string { return id[:min(20, len(id))] }
 
-// Makes the sandbox and its file sync, from the stored snapshot when there is one and the image when it fails
+// start creates a sandbox from a stored snapshot if available, falling back to the base image.
 func (r *runner) start(ctx context.Context) error {
 	restored := ""
 	if r.persistent {
@@ -157,7 +157,7 @@ func (r *runner) start(ctx context.Context) error {
 	return nil
 }
 
-// Makes a sandbox under the app from the image, or the snapshot, the setting names
+// make resolves the image, ensures the Modal app exists, and creates the sandbox.
 func (r *runner) make(ctx context.Context, spec string) error {
 	image, err := resolveImage(ctx, r.client, spec)
 	if err != nil {
@@ -180,17 +180,17 @@ func (r *runner) make(ctx context.Context, spec string) error {
 	return nil
 }
 
-// Sandbox and file sync in use, nil once cleaned up
+// current returns the active sandbox and file sync helper.
 func (r *runner) current() (*modal.Sandbox, *terminal.FileSync) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.sandbox, r.sync
 }
 
-// Error of a command after the environment was cleaned up
+// Error returned when commands run after sandbox cleanup.
 var cleaned = errors.New("The Modal sandbox was removed. Run the command again.")
 
-// Writes the payload to stdin in chunks, then closes it
+// streamStdin writes data in chunks and closes the writer.
 func streamStdin(w io.WriteCloser, data []byte) error {
 	for offset := 0; offset < len(data); offset += stdinChunk {
 		if _, err := w.Write(data[offset:min(offset+stdinChunk, len(data))]); err != nil {
@@ -200,7 +200,7 @@ func streamStdin(w io.WriteCloser, data []byte) error {
 	return w.Close()
 }
 
-// Runs bash -c in the sandbox, stdin streamed when given, answering stdout when capturing. A non-zero exit fails when it has a label
+// exec runs bash -c in the sandbox with optional stdin and stdout capture.
 func (r *runner) exec(cmd string, timeout time.Duration, stdin []byte, label string, capture bool) ([]byte, error) {
 	sandbox, _ := r.current()
 	if sandbox == nil {
@@ -240,7 +240,7 @@ func (r *runner) exec(cmd string, timeout time.Duration, stdin []byte, label str
 	return data, nil
 }
 
-// Uploads many files as one gzipped tar streamed through stdin and unpacked at the root
+// upload packs files into a gzipped tar stream and extracts them at / in the sandbox.
 func (r *runner) upload(files []terminal.SyncFile) error {
 	if len(files) == 0 {
 		return nil
@@ -264,7 +264,7 @@ func (r *runner) upload(files []terminal.SyncFile) error {
 	return err
 }
 
-// Downloads the sandbox's icebath folder as a tar
+// download archives the sandbox ~/.icebath directory to a local tar file.
 func (r *runner) download(dest string) error {
 	data, err := r.exec("tar cf - --exclude='*.sock' -C / "+strs.Quote(strings.TrimLeft(terminal.SandboxProfile, "/")), 120*time.Second, nil, "bulk download", true)
 	if err != nil {
@@ -278,19 +278,19 @@ func (r *runner) remove(remotes []string) error {
 	return err
 }
 
-// Variables handed each command and the names unset for it: those the profile passes through and those its skills need
+// forward returns environment variables to pass and unset for each command.
 func (r *runner) forward() (map[string]string, []string) {
 	_, extra := r.spec.Skills(r.skills)
 	return r.spec.Terminal.Forward(r.spec.Config, extra)
 }
 
-// Names of the variables handed each command, kept out of the snapshot
+// forwarded returns variable names excluded from the shell snapshot.
 func (r *runner) forwarded() []string {
 	values, unset := r.forward()
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Makes the sandbox again when Modal ended it, at its lifetime or on an interrupt, then pushes changed host files
+// Prepare recreates the sandbox if it exited or timed out and syncs modified host files.
 func (r *runner) Prepare(ctx context.Context) error {
 	r.ready.Lock()
 	defer r.ready.Unlock()
@@ -303,7 +303,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 		return terminal.NewConnectionError("Modal sandbox could not be reached: "+err.Error(), "")
 	}
 	if err != nil || code != nil {
-		log.Warn().Str("task", r.task).Msg("Modal: sandbox ended, so it is made again")
+		log.Warn().Str("task", r.task).Msg("Modal: sandbox ended; recreating")
 		r.shell.MarkRecreated()
 		if err := r.start(ctx); err != nil {
 			return err
@@ -316,8 +316,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 	return nil
 }
 
-// Runs bash in the sandbox on a goroutine, the variables handed through the exec and the scoped ones unset first. Stopping it ends the
-// sandbox, which Modal offers no other way to stop a command by
+// Run executes bash in the sandbox; cancellation terminates the sandbox.
 func (r *runner) Run(_ context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
 	sandbox, _ := r.current()
 	if sandbox == nil {
@@ -377,7 +376,7 @@ func (r *runner) Run(_ context.Context, script string, login bool, timeout time.
 func (r *runner) Kill(p terminal.Proc)      { p.Kill() }
 func (r *runner) ForceKill(p terminal.Proc) { p.Kill() }
 
-// Copies the sandbox's changes back, snapshots its filesystem when sandbox files are kept and the profile stays, then ends it
+// Cleanup syncs files back to the host, snapshots the filesystem if persistent, and terminates the sandbox.
 func (r *runner) Cleanup(force bool) error {
 	r.ready.Lock()
 	defer r.ready.Unlock()

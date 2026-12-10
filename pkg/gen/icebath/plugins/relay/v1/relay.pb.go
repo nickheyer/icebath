@@ -69,19 +69,19 @@ func (x *StatusRequest) GetProfile() string {
 type StatusResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Address as the settings write it, and whether only this computer reaches it
+	// Configured listen address and whether it is restricted to loopback.
 	Address  string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	Loopback bool   `protobuf:"varint,3,opt,name=loopback,proto3" json:"loopback,omitempty"`
-	// An icebath of this computer takes requests there, and whether it is this one
+	// True if a relay instance is listening at the address, and whether it belongs to this process.
 	Listening bool `protobuf:"varint,4,opt,name=listening,proto3" json:"listening,omitempty"`
 	Here      bool `protobuf:"varint,5,opt,name=here,proto3" json:"here,omitempty"`
-	// Why it takes none while it is on, empty when it does
+	// Startup or binding error while enabled; empty when healthy.
 	Problem   string      `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
 	Clients   []*Client   `protobuf:"bytes,7,rep,name=clients,proto3" json:"clients,omitempty"`
 	Providers []*Provider `protobuf:"bytes,8,rep,name=providers,proto3" json:"providers,omitempty"`
-	// What the terms of the providers mean for the relay
+	// Provider terms notice applicable to relay usage.
 	Notice string `protobuf:"bytes,9,opt,name=notice,proto3" json:"notice,omitempty"`
-	// Where the relay's log is
+	// Path to the relay log file.
 	Log           string `protobuf:"bytes,10,opt,name=log,proto3" json:"log,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -187,12 +187,12 @@ func (x *StatusResponse) GetLog() string {
 	return ""
 }
 
-// A program that holds a key of the relay
+// Registered external client using a relay API key.
 type Client struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Made  *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=made,proto3" json:"made,omitempty"`
-	// Providers it may reach, every one offered when empty, and requests a minute, no limit at 0
+	// Allowed provider IDs (empty allows all) and requests-per-minute limit (0 disables rate limiting).
 	Providers []string `protobuf:"bytes,3,rep,name=providers,proto3" json:"providers,omitempty"`
 	Limit     int32    `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	Requests  int64    `protobuf:"varint,5,opt,name=requests,proto3" json:"requests,omitempty"`
@@ -201,9 +201,9 @@ type Client struct {
 	Output    int64    `protobuf:"varint,8,opt,name=output,proto3" json:"output,omitempty"`
 	CacheRead int64    `protobuf:"varint,9,opt,name=cache_read,json=cacheRead,proto3" json:"cache_read,omitempty"`
 	Reasoning int64    `protobuf:"varint,10,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	// Dollars its requests took where the prices of their models are known
+	// Estimated request cost in USD for models with known pricing.
 	Cost float64 `protobuf:"fixed64,11,opt,name=cost,proto3" json:"cost,omitempty"`
-	// Unset until it sent one
+	// Timestamp of the last request; unset if unused.
 	Last          *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=last,proto3" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -323,7 +323,7 @@ func (x *Client) GetLast() *timestamppb.Timestamp {
 	return nil
 }
 
-// A provider of the profile, and whether the relay offers it
+// Profile provider and whether the relay exposes it.
 type Provider struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`

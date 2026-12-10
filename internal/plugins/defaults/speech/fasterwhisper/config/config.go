@@ -15,6 +15,6 @@ const (
 	UnloadIdle    = Key + ".unload_after_idle_seconds"
 	VAD           = Key + ".vad"
 	VADMinSilence = Key + ".vad_min_silence_ms"
-	// Python set the engine runs in
+	// Extra is the optional Python package set required by faster-whisper.
 	Extra = "stt-whisper"
 )

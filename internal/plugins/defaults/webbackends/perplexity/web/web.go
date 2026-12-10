@@ -22,12 +22,12 @@ import (
 const (
 	keyLink = "https://www.perplexity.ai/account/api"
 	timeout = 60 * time.Second
-	// maxResults is Perplexity's result limit for one search
+	// maxResults is the maximum number of results per Perplexity search.
 	maxResults = 20
-	// Snippet token limits for all pages in one read, and for each page
+	// Snippet token limits across all pages and per page.
 	maxTokens        = 16384
 	maxTokensPerPage = 4096
-	// Length limit for the search key that picks a read's snippets. The key is made of the URLs' words and is never shown
+	// maxQuery caps the generated snippet relevance query length.
 	maxQuery = 500
 )
 
@@ -41,12 +41,12 @@ func (backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:     "perplexity",
 		Title:    "Perplexity",
-		About:    "Ranked web results with the parts of pages that matter",
+		About:    "Ranked search results with relevant page excerpts",
 		Settings: []string{perplexityconfig.APIKey, perplexityconfig.BaseURL},
 		Plans: []web.Plan{{
 			Title:  "Paid plan",
 			Badge:  "paid",
-			About:  "Ranked, dated results and the parts of pages that matter",
+			About:  "Ranked, dated search results and relevant page excerpts",
 			Tier:   webconfig.Paid,
 			Key:    perplexityconfig.APIKey,
 			Prompt: "Perplexity API key",
@@ -63,9 +63,7 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(perplexityconfig.APIKey))
 }
 
-// post posts to Perplexity and reads the JSON answer into v. A missing key, or Perplexity's message with a failing status, is the failure,
-// which the model receives directly, so the message goes on one line, cut to 300 characters and with every credential and hidden
-// character masked (mcp.BodyHead). The error is any other problem.
+// post sends a JSON POST request to Perplexity and decodes the response into v, returning a sanitized user-facing failure string or transport error.
 func post(ctx context.Context, cfg *config.Config, endpoint string, payload, v any) (string, error) {
 	key := key(cfg)
 	if key == "" {
@@ -127,8 +125,7 @@ type snippet struct {
 	Error web.Text `json:"error"`
 }
 
-// extract returns each page's parts that are relevant to the URLs' words, one page for each URL in the requested order. A page that
-// Perplexity left out or flagged has the error, Perplexity's words for a flag in the form a failed answer gives them.
+// extract fetches relevant snippets for each URL in order, preserving requested order and reporting per-URL errors.
 func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	var answer struct {
 		Results []json.RawMessage `json:"results"`
@@ -163,13 +160,12 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	return pages, nil
 }
 
-// reference splits a reference into its authority and path, using the RFC 3986 appendix B pattern.
+// reference splits a URI reference into authority and path per RFC 3986 Appendix B.
 var reference = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.\-]*:)?(?://([^/?#]*))?([^?#]*)`)
 
 var separators = strings.NewReplacer("-", " ", "_", " ", "/", " ")
 
-// relevance returns the snippet query: the lower case words in the URLs' paths, without ;parameters and numbers, and the host for a URL
-// without a path. When that leaves an empty query, the query is the URLs themselves.
+// relevance builds a snippet query from lowercase path words (or hosts for root URLs), falling back to raw URLs.
 func relevance(urls []string) string {
 	var words []string
 	seen := map[string]bool{}
@@ -190,7 +186,7 @@ func relevance(urls []string) string {
 	return strs.Head(cmp.Or(strings.Join(words, " "), strings.Join(urls, " ")), maxQuery)
 }
 
-// unparameterized returns the path without its segments' ;parameters, so the descriptive names remain.
+// unparameterized strips ;parameter suffixes from path segments.
 func unparameterized(path string) string {
 	segments := strings.Split(path, "/")
 	for i, segment := range segments {

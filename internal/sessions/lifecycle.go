@@ -11,106 +11,63 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Lifecycle makes, ends, reopens and titles session records and keeps their model settings, beside what Records does. A write to a session
-// that another live process runs fails with *Elsewhere, as for Records, unless the verb says otherwise.
+// Lifecycle manages session creation, closure, reopening, titles, and model configuration.
+// Writes to sessions owned by another live process fail with *Elsewhere unless documented otherwise.
 type Lifecycle interface {
-	// CreateExclusive makes a bare session with the record's id, profile, source, surface, model, model settings and title, and the
-	// system prompt when prompt is set, only when no session has the id and no delete retired it, in one write, and returns the stored
-	// record. An id that a session has is refused with a *fault.Conflict on that session, an id a delete retired with a *fault.Retired
-	// whose reason is session_deleted, and a title another session in the profile holds with a *TitleConflict; each refusal keeps
-	// nothing. A title is sanitized with SanitizeTitle, whose refusal of a long title comes back as it is, and is stored as a user title,
-	// so no automatic title replaces it.
+	// CreateExclusive atomically creates a bare session (and optional system prompt) if its ID is unused and not retired, sanitizing and storing title as a user title.
+	// Returns *fault.Conflict for existing IDs, *fault.Retired for deleted IDs, and *TitleConflict for duplicate titles.
 	CreateExclusive(ctx context.Context, session *sessionsv1.Session, prompt string) (*sessionsv1.Session, error)
-	// DiscardUnadmitted removes a session that no input was admitted to and no worker execution ran for, with its messages, without
-	// retiring its id, so the id can be created again, and returns the id. A session with an admission or a worker execution is deleted
-	// with Delete instead, which retires its ids, and every id that Delete removed is returned. Both fire the delete hooks for the removed
-	// ids. A session the store does not have removes nothing and gives an empty list.
+	// DiscardUnadmitted removes an unadmitted session without retiring its ID, or delegates to Delete if it has admissions or worker executions.
 	DiscardUnadmitted(ctx context.Context, id string) ([]string, error)
-	// Promote ends a session that has not ended with reason, EndReset when reason is empty, and reports whether it wrote the end. An end
-	// it writes moves the conversation generation of the session's chat in the same write, as End does. A session that already ended
-	// keeps its first end, because no process stamps an end that a reset has to overwrite. A reason that is not a boundary is refused.
+	// Promote closes an open session with reason (defaulting to EndReset) and advances its chat conversation generation.
 	Promote(ctx context.Context, id, reason string) (bool, error)
-	// ReopenClosed clears the end of a session that was closed on purpose: an end that is not a compression and not a boundary, an
-	// imported end or an end without a reason. It runs only while no continuation follows the session, and as a compare and swap on the
-	// end it read. It returns the reason it cleared and true, or false with nothing written. Provenance names the caller in the store's
-	// log line. Patience bounds how long the write waits for the store, and a wait that runs out fails with fault.ErrContention; a zero
-	// or negative patience still makes one attempt.
+	// ReopenClosed clears an intentional non-boundary, non-compression close reason via compare-and-swap if no continuation exists, bounded by patience.
 	ReopenClosed(ctx context.Context, id, provenance string, patience time.Duration) (string, bool, error)
-	// RetireQueued takes the session's active user messages that display metadata marks as queued prompts no turn drained out of the
-	// model's view, and returns how many it took. It deletes nothing, leaves the end of the session as it is, and taking the same
-	// messages again changes nothing.
+	// RetireQueued marks active queued-prompt user messages as retired from the model view without deleting them or ending the session.
 	RetireQueued(ctx context.Context, id string) (int, error)
-	// Unarchive takes the archive of the idle sweep off the session's conversation when the session is resumed: when the conversation
-	// is archived and none of its sessions was archived by hand, every session of it stops being archived. It reports whether it changed
-	// a session. A conversation archived by hand stays archived.
+	// Unarchive clears automatic idle-sweep archiving on a resumed conversation while preserving manual archives.
 	Unarchive(ctx context.Context, id string) (bool, error)
 
-	// SetTitleSource rewrites who set the session title and leaves the title as it is, so a title carried to another session keeps the
-	// authority it had. It reports false when the session has no title or the store does not have it. A source other than TitleDerived,
-	// TitleLLM and TitleUser is refused.
+	// SetTitleSource updates a session's title source (TitleDerived, TitleLLM, or TitleUser) without changing the title text.
 	SetTitleSource(ctx context.Context, id, source string) (bool, error)
-	// RetitleBotChat moves the bot's title off the session: while the session's title is still BotChat, the session takes title as a
-	// user title and stops being hidden, in one write. It reports false when the title is no longer BotChat or the store does not have
-	// the session. A title another session in the profile holds is refused with a *TitleConflict.
+	// RetitleBotChat replaces the placeholder BotChat title with a user title and unhides the session if it still has BotChat.
 	RetitleBotChat(ctx context.Context, id, title string) (bool, error)
-	// TitleHolder returns the id of a session in the profile other than excluding that holds exactly title, or an empty string when
-	// none does or title is blank.
+	// TitleHolder returns the ID of another session in profile with the exact title, or "" if none exists.
 	TitleHolder(ctx context.Context, profile, title, excluding string) (string, error)
 
-	// ReplaceConfig replaces the session model settings whole with config, and sets the model too when model is set. An empty config
-	// stores no settings.
+	// ReplaceConfig replaces the session's model_config map and optionally updates its model.
 	ReplaceConfig(ctx context.Context, id string, config map[string]any, model string) error
-	// PatchAtTip merges patch into the model settings of the tip of the session's compression chain and returns that tip. A nil value
-	// drops its key. Each key is written in a write of its own that finds the tip inside it, so a continuation published between two
-	// keys takes the later ones. An empty id, an empty patch or a session the store does not have writes nothing and returns id.
+	// PatchAtTip merges patch keys into the compression chain tip's model_config (nil removes keys), resolving the tip per key.
 	PatchAtTip(ctx context.Context, id string, patch map[string]any) (string, error)
-	// UpdateAtTip finds the tip of the session's compression chain and, in the same write, stores under key what edit returns for the
-	// JSON the key holds there, nil when the key is not set, and returns the tip. A nil result drops the key, and an error of edit is
-	// returned as it is with nothing written. Edit can run more than once when the store retries the write, so it has no effects of its
-	// own. A session the store does not have writes nothing and gives an empty tip.
+	// UpdateAtTip atomically transforms a single model_config key at the compression chain tip using edit (which must be pure for retries).
 	UpdateAtTip(ctx context.Context, id, key string, edit func(current json.RawMessage) (any, error)) (string, error)
-	// ConfigValue returns the JSON under key in the session model settings, or nil when the key is not set, the settings are not a JSON
-	// object or the store does not have the session.
+	// ConfigValue returns the raw JSON value stored under key in the session's model_config, or nil if unset.
 	ConfigValue(ctx context.Context, id, key string) (json.RawMessage, error)
-	// Keyed lists every session of the profile, or of every profile when profile is empty, whose model settings hold a value under key,
-	// newest started first. Unlike Holding it applies no listing defaults, so archived, hidden, subagent, empty and continued sessions
-	// count.
+	// Keyed returns all session IDs in profile (or all profiles if empty) that have key set in model_config, newest first.
 	Keyed(ctx context.Context, profile, key string) ([]string, error)
-	// RecentKeyed lists the newest limit sessions of the profile, or of every profile when profile is empty, whose model settings hold
-	// a value under key, newest started first. A session that ended for compression is left out, because its continuation holds the
-	// conversation and the key. A limit of 0 or less gives an empty list.
+	// RecentKeyed returns up to limit non-compressed session IDs with key set in model_config, newest first.
 	RecentKeyed(ctx context.Context, profile, key string, limit int) ([]string, error)
-	// SetModel switches the session to the route. It sets the model, and with a provider the provider, its address and its API mode,
-	// keeps the route under ChosenRouteKey with its model so a resume after a fallback finds the chosen route again, and drops the
-	// runtime lock under ModelLockKey. A route without a provider leaves the stored provider, address and chosen route as they are.
+	// SetModel updates the session's model and route (recording ChosenRouteKey when provider is set) and clears ModelLockKey.
 	SetModel(ctx context.Context, id string, route Route) error
-	// SetLock stores the lock under ModelLockKey, with the time it was stored in Updated. A lock with a model also sets the session
-	// model.
+	// SetLock stores lock under ModelLockKey with Updated set to the current Unix timestamp, updating the session model if set.
 	SetLock(ctx context.Context, id string, lock RuntimeLock) error
-	// PinTools stores the tool definitions the session's prompt was built with, byte for byte, so a later turn sends the same
-	// definitions and the provider prompt cache holds. Nil drops the pin.
+	// PinTools stores or clears exact tool definitions bytes for prompt-cache stability.
 	PinTools(ctx context.Context, id string, tools json.RawMessage) error
-	// PinnedTools returns the tool definitions PinTools stored for the session, byte for byte, or nil when none are pinned.
+	// PinnedTools returns the pinned tool definitions JSON, or nil if unset.
 	PinnedTools(ctx context.Context, id string) (json.RawMessage, error)
-	// SetDirectory sets the session working directory and claims the next git generation of the session, which it returns. A new
-	// directory, or replace, writes both git facts, an empty one as unknown; the same directory keeps a stored fact unless a new one is
-	// given. It returns 0 and writes nothing for an empty id or directory and for a session the store does not have.
+	// SetDirectory updates the session working directory and increments its git generation.
 	SetDirectory(ctx context.Context, id, dir, branch, root string, replace bool) (int64, error)
-	// PublishGit writes the git facts that are not empty, only while the session directory is still dir and its git generation is still
-	// generation, so a slow probe of an older directory never overwrites a newer claim. It reports whether it wrote, and writes nothing
-	// for an empty id or directory, a generation below 1 or no fact to write.
+	// PublishGit writes non-empty git branch and root if the session's directory and git generation still match.
 	PublishGit(ctx context.Context, id, dir string, generation int64, branch, root string) (bool, error)
 }
 
-// ModelLockKey and ChosenRouteKey are the model settings keys that hold a session's RuntimeLock and the Route that SetModel chose last,
-// each as its JSON object.
+// ModelLockKey and ChosenRouteKey are model_config keys for RuntimeLock and Route JSON objects.
 const (
 	ModelLockKey   = "_model_lock"
 	ChosenRouteKey = "_route"
 )
 
-// Route is a model route of a session: the model, and the provider, its address and its API mode, verbatim from the settings that supplied
-// them with every ${NAME} kept.
+// Route stores a session's model and provider routing fields verbatim from settings.
 type Route struct {
 	Model    string `json:"model"`
 	Provider string `json:"provider"`
@@ -118,24 +75,23 @@ type Route struct {
 	Mode     string `json:"api_mode"`
 }
 
-// RuntimeLock is the model that a window or an API client locked a session to.
+// RuntimeLock stores a client-enforced model lock in model_config.
 type RuntimeLock struct {
 	Model    string `json:"model"`
 	Provider string `json:"provider"`
-	// Options are the model options the lock carries, such as the reasoning effort
+	// Options contains model options such as reasoning effort.
 	Options map[string]any `json:"model_options"`
-	// Source names what chose the route, such as the client's model picker
+	// Source identifies what selected the route (e.g., model picker).
 	Source string `json:"route_source"`
-	// Confirmed is set when the client required the lock, so a resume keeps the locked model over the model a fallback wrote
+	// Confirmed prioritizes the locked model over fallback billing models on resume.
 	Confirmed bool `json:"confirmed"`
-	// Updated is when SetLock stored the lock, in seconds since the Unix epoch. SetLock sets it
+	// Updated is the Unix timestamp in seconds set by SetLock.
 	Updated float64 `json:"updated_at"`
 }
 
-// TitleConflict refuses a title that another session in the profile holds. Nothing was written. errors.Is matches it against
-// fault.ErrConflict and the kinds above it.
+// TitleConflict indicates another session in the profile already uses the requested title.
 type TitleConflict struct {
-	// Title is the title that was refused, and Holder the session that holds it
+	// Title is the conflicting title and Holder is the owning session ID.
 	Title, Holder string
 }
 
@@ -143,19 +99,18 @@ func (e *TitleConflict) Error() string {
 	return "The session " + e.Holder + " already has the title " + e.Title + ". Pick another title."
 }
 
-// Is reports whether target is fault.ErrConflict or a kind above it.
+// Is reports whether target is fault.ErrConflict or an ancestor.
 func (e *TitleConflict) Is(target error) bool { return fault.ErrConflict.Is(target) }
 
-// Cause returns the unknown bucket, because a taken title is not a storage failure.
+// Cause returns fault.CauseUnknown because title conflicts are not storage errors.
 func (e *TitleConflict) Cause() fault.Cause { return fault.CauseUnknown }
 
-// Unwrap returns the refusal as a connect error with the already exists code.
+// Unwrap returns a Connect error with CodeAlreadyExists.
 func (e *TitleConflict) Unwrap() error {
 	return connect.NewError(connect.CodeAlreadyExists, e.Error())
 }
 
-// BotChatLocked refuses a user rename of a bot's hidden Bot Session, which the bot finds by its title, so a rename would lose the bot's
-// conversation. Nothing was written. errors.Is matches it against fault.ErrConflict and the kinds above it.
+// BotChatLocked indicates a hidden bot session cannot be renamed because the bot looks it up by title.
 type BotChatLocked struct {
 	Session string
 }
@@ -164,13 +119,13 @@ func (e *BotChatLocked) Error() string {
 	return "This is a bot's Bot Session, which the bot finds by its name, so it can't be renamed. Make a new bot to start fresh."
 }
 
-// Is reports whether target is fault.ErrConflict or a kind above it.
+// Is reports whether target is fault.ErrConflict or an ancestor.
 func (e *BotChatLocked) Is(target error) bool { return fault.ErrConflict.Is(target) }
 
-// Cause returns the unknown bucket, because the refusal is a rule of the bot and not a storage failure.
+// Cause returns fault.CauseUnknown because bot chat locks are domain rules, not storage errors.
 func (e *BotChatLocked) Cause() fault.Cause { return fault.CauseUnknown }
 
-// Unwrap returns the refusal as a connect error with the failed precondition code.
+// Unwrap returns a Connect error with CodeFailedPrecondition.
 func (e *BotChatLocked) Unwrap() error {
 	return connect.NewError(connect.CodeFailedPrecondition, e.Error())
 }

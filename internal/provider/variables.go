@@ -5,20 +5,18 @@ import (
 	"strings"
 )
 
-// Variable is an environment variable a provider kind that signs in with a key declares: its key or its base URL
+// Variable describes an environment variable declared by an API-key provider kind.
 type Variable struct {
 	Name string
-	// Kind that declares it first, by its spec name, and the label it is shown with
+	// Kind is the first spec declaring this variable, and Label is its display name.
 	Kind, Label string
-	// About says what it holds, Prompt is the question a setup step asks for it, and SignupURL is where a key is made
+	// About describes the variable, Prompt is the setup prompt text, and SignupURL is the provider key portal.
 	About, Prompt, SignupURL string
-	// Secret reports a key, false for a base URL
+	// Secret is true for API keys and false for base URL overrides.
 	Secret bool
 }
 
-// Variables returns the variables every kind signing in with a key declares, its KeyEnv then its BaseURLEnv, each once: the first kind
-// in Specs order that declares a name keeps it, so a fixed kind comes before a live one, and a kind registered later only adds names. It
-// reads no settings
+// Variables returns unique environment variables declared across API-key specs in registration order without reading config.
 func (r *Registry) Variables() []Variable {
 	var variables []Variable
 	seen := map[string]bool{}
@@ -37,7 +35,7 @@ func (r *Registry) Variables() []Variable {
 	return variables
 }
 
-// Declared reports the variable the kinds declare under the name, false for none
+// Declared returns the Variable matching name, or false if unregistered.
 func (r *Registry) Declared(name string) (Variable, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -51,14 +49,14 @@ func (r *Registry) Declared(name string) (Variable, bool) {
 	return Variable{}, false
 }
 
-// Variable the kind declares under the name: a key, unless the name ends in _URL, as a base URL's does
+// declared builds a Variable descriptor for name under spec.
 func declared(spec Spec, name string) Variable {
 	label := spec.Label()
 	variable := Variable{Name: name, Kind: spec.Name, Label: label, SignupURL: spec.SignupURL, Secret: !strings.HasSuffix(name, "_URL")}
 	if variable.Secret {
 		variable.About, variable.Prompt = label+" API key", label+" API key"
 	} else {
-		variable.About, variable.Prompt = label+" base URL override", label+" base URL, empty for the default"
+		variable.About, variable.Prompt = label+" base URL override", label+" base URL, or empty for default"
 	}
 	return variable
 }

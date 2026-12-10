@@ -19,14 +19,13 @@ func Register(host *slash.Slash, verbs *backupserver.Verbs) {
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
 		{Name: backupserver.Command, Usage: "[list|create|contents|verify|restore|import|remove|prune|check|mend ...]",
-			Help: "Back up every profile into signed archives and restore them", Run: c.run(backupserver.Command)},
+			Help: "Back up and restore profiles with signed archives", Run: c.run(backupserver.Command)},
 		{Name: backupserver.SnapshotCommand, Aliases: []string{"snap"}, Usage: "[list|create [label]|restore <id>|prune [N]|remove <id>]",
-			Help: "Quick snapshots of settings, sessions and keys", Run: c.run(backupserver.SnapshotCommand)},
+			Help: "Create and restore quick snapshots of settings, sessions, and keys", Run: c.run(backupserver.SnapshotCommand)},
 	}
 }
 
-// Runs the words after the command as words typed in a session, for who typed them where: a person a chat app limits only reads, and what writes
-// over what icebath keeps runs only in a session of the terminal app at this computer. A usage error is the answer itself
+// run dispatches /backup and /snapshot commands with caller permissions.
 func (c commands) run(command string) func(ctx context.Context, call *slash.Call) (string, error) {
 	return func(ctx context.Context, call *slash.Call) (string, error) {
 		here := call.Platform == "tui" || call.Platform == "cli"

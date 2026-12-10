@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Room log event kinds, spelled the way the service sends them
+// Room log event kind values returned by the service
 const (
 	kindMessage      = "message.user"
 	kindReply        = "message.member"
@@ -37,37 +37,34 @@ const (
 	kindLoss         = "authority.lost"
 )
 
-// The room.activity status for a discussion that came to rest by pausing at its round or reply limit, rather than after every member had
-// its say
+// Activity status when a discussion pauses at its round or reply limit
 const restBounded = "bounded"
 
-// Actor id on messages the local user sent
+// Actor ID used on messages sent by the local user
 const localActor = "local"
 
-// A handle written after an @ in a text, matched the same way the rooms service finds the members a message addresses
+// Matches @handle mentions in message text
 var mentionShape = regexp.MustCompile(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
 
-// Plain wording for the reason codes the rooms policy and the reply runtime write: why a discussion came to rest, why a reply was
-// stopped, put off or failed, and why the members could not be given their replies
+// Human-readable descriptions for room policy and runtime reason codes
 var reasons = map[string]string{
-	"max_messages":                "it reached its reply limit",
-	"max_rounds":                  "it reached its round limit",
-	"silent_round":                "a round went by with no reply",
-	"superseded_by_newer_message": "a newer message took its place",
-	"member_unavailable":          "the member was not available",
-	"member_unreachable":          "the member could not be reached",
-	"member_unseated":             "the member could not be seated again",
-	"outcome_unknown":             "it is not known whether it answered",
-	"run_cut_off":                 "its run was cut off again and again",
-	"turn_deadline_exceeded":      "it ran out of time",
-	"prepare_failed":              "the room could not be prepared",
+	"max_messages":                "reached reply limit",
+	"max_rounds":                  "reached round limit",
+	"silent_round":                "a round passed with no reply",
+	"superseded_by_newer_message": "superseded by a newer message",
+	"member_unavailable":          "member was unavailable",
+	"member_unreachable":          "member could not be reached",
+	"member_unseated":             "member could not be re-seated",
+	"outcome_unknown":             "outcome is unknown",
+	"run_cut_off":                 "run was interrupted repeatedly",
+	"turn_deadline_exceeded":      "timed out",
+	"prepare_failed":              "room preparation failed",
 }
 
-// A reason code: lowercase words and digits joined by underscores
+// Matches snake_case reason codes
 var codeShape = regexp.MustCompile(`^[a-z0-9]+(?:_[a-z0-9]+)*$`)
 
-// Puts a service reason in plain words: known codes get their own wording, any other code gets spaces for its underscores, and a reason
-// in words keeps its words on one line
+// Formats a service reason code or free-text reason into a single plain-text line.
 func plainly(reason string) string {
 	reason = strings.TrimSpace(reason)
 	if words, known := reasons[reason]; known {
@@ -79,7 +76,7 @@ func plainly(reason string) string {
 	return plain(reason)
 }
 
-// Room member with the id, nil when the room has no such member
+// Returns the current room member matching id, or nil if absent.
 func (r *room) member(id string) *roomsv1.Member {
 	for _, member := range r.found.GetMembers() {
 		if member.GetId() == id {
@@ -89,8 +86,7 @@ func (r *room) member(id string) *roomsv1.Member {
 	return nil
 }
 
-// Display label for the member with the id: its name, otherwise its handle. A member the room no longer seats is named as the newest
-// roster change in the loaded log that lists it seated it, and the id itself names a member none of them lists
+// Returns the display label for member id, checking current members and historical membership events before falling back to id.
 func (r *room) who(id string) string {
 	if member := r.member(id); member != nil {
 		return cmp.Or(label(member), plain(id))
@@ -108,8 +104,7 @@ func (r *room) who(id string) string {
 	return plain(id)
 }
 
-// Display label for a message sender: the name sent with the message, otherwise the actor id. It is empty when the local user sent the
-// message, since the screen calls that user You
+// Returns the sender label for a message actor, or empty string for the local user (rendered as "You").
 func sender(actor *roomsv1.Actor) string {
 	if actor.GetId() == localActor || actor.GetId() == "" {
 		return ""
@@ -117,24 +112,24 @@ func sender(actor *roomsv1.Actor) string {
 	return cmp.Or(plain(actor.GetName()), plain(actor.GetId()))
 }
 
-// Describes what the member is doing on an unfinished reply, in room wording. Empty for other states
+// Returns a short status phrase for an in-progress, stopped, deferred, or unknown-outcome reply.
 func doing(status, who string) string {
 	switch status {
 	case queued:
-		return who + " waits to answer"
+		return who + " is waiting to answer"
 	case running:
 		return who + " is answering"
 	case stopping:
 		return who + " is being stopped"
 	case indeterminate:
-		return "It is not known whether " + who + " answered"
+		return "It is unknown whether " + who + " answered"
 	case deferred:
 		return who + " will answer later"
 	}
 	return ""
 }
 
-// Describes a member approval request: the command it would run, otherwise the prompt heading, otherwise the reason given
+// Formats a member's approval prompt summary.
 func asked(who string, ask *roomsv1.Approval) string {
 	if command := plain(ask.GetCommand()); command != "" {
 		return who + " asks to run " + command
@@ -145,11 +140,11 @@ func asked(who string, ask *roomsv1.Approval) string {
 	return who + " asks for your approval: " + plain(ask.GetReason())
 }
 
-// Describes a reply or room preparation that waits on the user
+// Formats a pending reply or room preparation stall description.
 func waited(who string, wait *roomsv1.Pending, why string) string {
 	switch wait.GetStatus() {
 	case stalled:
-		return "The members could not be given their replies: " + plain(cmp.Or(why, wait.GetReason()))
+		return "Could not dispatch member replies: " + plain(cmp.Or(why, wait.GetReason()))
 	case indeterminate:
 		return doing(indeterminate, who)
 	}
@@ -159,8 +154,7 @@ func waited(who string, wait *roomsv1.Pending, why string) string {
 	return doing(deferred, who)
 }
 
-// Renders one log event at the width. Events that show nothing, like a discussion that came to rest after every member had its say or a
-// reply that ended with the message it posted, give nil
+// Renders a single log event wrapped to width w, returning nil for events with no visible log line.
 func (r *room) said(e *roomsv1.Event, w int) []string {
 	t := r.d.kit.Env.Theme
 	note := func(text string, paint func(string, theme.Theme) string) []string {
@@ -183,7 +177,7 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		start := e.GetStart()
 		who := r.who(start.GetCoordinates().GetMember())
 		if start.GetGeneration() > 1 {
-			return note(who+" started answering again, the "+strs.Place(int(start.GetGeneration()))+" try", render.Dim)
+			return note(who+" restarted answering (attempt "+strconv.Itoa(int(start.GetGeneration()))+")", render.Dim)
 		}
 		return note(who+" started answering", render.Dim)
 	case kindSettlement:
@@ -193,7 +187,7 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		return nil
 	case kindFailure:
 		failure := e.GetFailure()
-		text := r.who(failure.GetCoordinates().GetMember()) + " could not answer"
+		text := r.who(failure.GetCoordinates().GetMember()) + " failed to answer"
 		if why := cmp.Or(plain(failure.GetError()), plainly(failure.GetReason())); why != "" {
 			text += ": " + why
 		}
@@ -228,19 +222,19 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		routing := "every member answers each message"
 		switch settings.GetRouting() {
 		case "lead":
-			routing = "the lead, " + r.who(settings.GetLead()) + ", gives each message to the members who answer it"
+			routing = "lead " + r.who(settings.GetLead()) + " routes each message"
 		case "auto":
-			routing = "the room picks the members who answer each message"
+			routing = "the room selects who answers each message"
 		}
-		purpose := "no purpose is set"
+		purpose := "no purpose set"
 		if text := plain(settings.GetPurpose()); text != "" {
-			purpose = "the purpose is \"" + text + "\""
+			purpose = "purpose \"" + text + "\""
 		}
-		text := "The room settings changed: " + strs.And([]string{routing, purpose})
+		text := "Room settings updated: " + strs.And([]string{routing, purpose})
 		if notes := plain(settings.GetNotes()); notes != "" {
-			return note(text+". The notes say: "+notes, render.Dim)
+			return note(text+". Notes: "+notes, render.Dim)
 		}
-		return note(text+". The room has no notes", render.Dim)
+		return note(text+". No notes set", render.Dim)
 	case kindMembers:
 		changed := e.GetMembership()
 		before, after := map[string]bool{}, map[string]bool{}
@@ -268,38 +262,38 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 			changes = append(changes, strs.And(left)+" left")
 		}
 		if len(changes) == 0 {
-			return note("The members were reordered: "+strs.And(seats), render.Dim)
+			return note("Members reordered: "+strs.And(seats), render.Dim)
 		}
-		return note("The members changed: "+strs.And(changes), render.Dim)
+		return note("Members updated: "+strs.And(changes), render.Dim)
 	case kindRouted:
 		routed := e.GetRouted()
 		switch {
 		case routed.GetFallback():
-			return note("The room could not pick who answers, so every member answers", render.Dim)
+			return note("Routing fallback: every member will answer", render.Dim)
 		case routed.GetEveryone():
-			return note("The room gave the message to every member", render.Dim)
+			return note("Routed to every member", render.Dim)
 		}
 		names := make([]string, len(routed.GetMembers()))
 		for i, id := range routed.GetMembers() {
 			names[i] = r.who(id)
 		}
-		return note("The room gave the message to "+strs.And(names), render.Dim)
+		return note("Routed to "+strs.And(names), render.Dim)
 	case kindAssignment:
 		assignment := e.GetAssignment()
 		lead := r.who(assignment.GetLead())
 		if assignment.GetFallback() {
-			return note("The lead, "+lead+", takes the message itself", render.Dim)
+			return note("Lead "+lead+" is answering directly", render.Dim)
 		}
 		names := make([]string, len(assignment.GetMembers()))
 		for i, id := range assignment.GetMembers() {
 			names[i] = r.who(id)
 		}
-		return note("The lead, "+lead+", gave the message to "+strs.And(names), render.Dim)
+		return note("Lead "+lead+" assigned the message to "+strs.And(names), render.Dim)
 	case kindHalt:
-		return note("The work in the room was stopped", render.Dim)
+		return note("Work in the room was stopped", render.Dim)
 	case kindActivity:
 		if activity := e.GetActivity(); activity.GetStatus() == restBounded {
-			text := "The discussion paused"
+			text := "Discussion paused"
 			if why := plainly(activity.GetReason()); why != "" {
 				text += ": " + why
 			}
@@ -307,17 +301,18 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		}
 		return nil
 	case kindContinuation:
-		text := "You continued the discussion"
+		text := "Discussion continued"
 		if grant := int(e.GetContinuation().GetGrant()); grant > 0 {
-			text += ", the " + strs.Place(grant) + " time"
+			text += " (" + strconv.Itoa(grant)
 			if most := r.most(); most > 0 {
 				text += " of " + strconv.Itoa(most)
 			}
+			text += ")"
 		}
 		return note(text, render.Dim)
 	case kindOutage:
 		outage := e.GetOutage()
-		text := "The members could not be given their replies"
+		text := "Could not dispatch member replies"
 		if why := cmp.Or(plain(outage.GetError()), plainly(outage.GetReason())); why != "" {
 			text += ": " + why
 		}
@@ -325,9 +320,9 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 	case kindClaim:
 		claim := e.GetClaim()
 		authority, previous := plain(claim.GetAuthority()), plain(claim.GetPrevious())
-		text := "The room is hosted by " + authority + " from this point, taken over from " + previous
+		text := "Room host transferred from " + previous + " to " + authority
 		if claim.GetPromoted() {
-			text = "The room was continued at " + authority + " from its saved copy, because " + previous + " no longer hosted it"
+			text = "Room promoted to host " + authority + " from saved replica because " + previous + " stopped hosting"
 		}
 		if why := plain(claim.GetReason()); why != "" {
 			text += ": " + why
@@ -335,13 +330,12 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		return note(text, render.Warm)
 	case kindLoss:
 		loss := e.GetLoss()
-		return note(plain(loss.GetAuthority())+" took the room over from "+plain(loss.GetPrevious())+", which no longer hosts it", render.Warm)
+		return note(plain(loss.GetAuthority())+" took over hosting from "+plain(loss.GetPrevious()), render.Warm)
 	}
 	return nil
 }
 
-// message returns a message's lines at space.Lead: a head with the sender, the addressed members and the time, right over its text drawn as
-// markdown, then a block apart its files with their names, sizes and recipients, each file's mark in the mark column.
+// Renders a user message or member reply with header, markdown body, and attached files indented at space.Lead.
 func (r *room) message(head string, e *roomsv1.Event, text string, files []*roomsv1.File, to []string, w int) []string {
 	t := r.d.kit.Env.Theme
 	switch names, everyone := r.addressed(text); {
@@ -352,7 +346,7 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 	}
 	lines := markRows("", head+render.Dim(apart+strs.When(timeOf(e.GetAt())), t), w, nil)
 	if body := drawable(text); strings.TrimSpace(body) != "" {
-		// A log too narrow for a column of text past space.Lead sets the text at its first column
+		// Fall back to column 0 when the viewport is narrower than space.Lead
 		lead, room := strings.Repeat(" ", space.Lead), w-space.Lead
 		if room < 1 {
 			lead, room = "", max(w, 1)
@@ -383,9 +377,7 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 	return lines
 }
 
-// Finds the members a text addresses by @handle, the same way the rooms service reads them: true when it addresses every member through
-// @all or @everyone, otherwise the names of the addressed members, in mention order and each once. A handle at the end of a sentence is
-// read without the punctuation after it
+// Extracts deduplicated @mentioned member labels (or everyone=true for @all/@everyone) matching service mention rules.
 func (r *room) addressed(text string) ([]string, bool) {
 	var names []string
 	seen := map[string]bool{}
@@ -411,7 +403,7 @@ func (r *room) addressed(text string) ([]string, bool) {
 	return names, false
 }
 
-// Room member with the handle, compared case-insensitively, nil when none matches
+// Finds the current member with the given handle (case-insensitive), or nil if none matches.
 func (r *room) addressee(handle string) *roomsv1.Member {
 	for _, member := range r.found.GetMembers() {
 		if strings.EqualFold(member.GetHandle(), handle) {
@@ -421,7 +413,7 @@ func (r *room) addressee(handle string) *roomsv1.Member {
 	return nil
 }
 
-// Continue limit for a paused discussion, from the room status, otherwise from the room limits. Zero while neither is known
+// Returns the maximum continuation grants for paused discussions, or 0 if unknown.
 func (r *room) most() int {
 	return cmp.Or(int(r.found.GetStatus().GetPause().GetMost()), int(r.d.caps.GetMaxContinues()))
 }

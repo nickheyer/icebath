@@ -26,16 +26,16 @@ const (
 	BundlesDir         = Key + ".bundles_dir"
 	Tier1Advisory      = Key + ".tier1_advisory"
 	IndexDescLimit     = Key + ".index_desc_limit"
-	// Tool calls between reviews of the session for a skill to write, 0 for none
+	// Tool calls between session reviews for a new skill (0 disables)
 	CreationNudge = Key + ".creation_nudge_interval"
-	// Section of the values skills declare they read, one setting each by the key the skill names
+	// Section for declared skill config values, keyed by skill config name
 	Values = Key + ".config"
-	// Section of the environment variables skills need, one secret setting each by the variable's name
+	// Section for required skill environment variables, keyed by variable name
 	Variables = Key + ".env"
 )
 
-// Whether the agent's writes of skills wait for the user's approval: the setting as a bool, or as the text on, true, yes, 1 or enabled in
-// any case with spaces around it. Anything else leaves them free
+// Reports whether agent skill writes require user approval.
+// Accepts a bool or trimmed case-insensitive "on", "true", "yes", "1", or "enabled"; any other value disables approval.
 func Approval(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
@@ -52,8 +52,8 @@ func Approval(cfg *config.Config) bool {
 	return false
 }
 
-// Whether each write of a skill the agent makes in the foreground is scanned and undone when the scan blocks it, as a review's always is:
-// the setting as the text 1, true, yes or on in any case with spaces around it, or any other value that counts as given
+// Reports whether foreground agent skill writes are scanned and reverted when blocked (review writes are always guarded).
+// Accepts trimmed case-insensitive "1", "true", "yes", or "on", or any other set truthy value.
 func Guarded(cfg *config.Config) bool {
 	if cfg == nil {
 		return false

@@ -4,7 +4,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// Character set a G designator maps printable bytes through
+// charset identifies a DEC character set mapped to a G-slot.
 type charset byte
 
 const (
@@ -13,35 +13,35 @@ const (
 	charsetUK       charset = 'A'
 )
 
-// Where the next character lands and how it is painted
+// cursor tracks the active print position, style, and character set state.
 type cursor struct {
 	x, y int
 	pen  uv.Style
 	link uv.Link
-	// A character was written in the last column, the next one wrapping first
+	// wrap is true when the last column was written and the next character must wrap first.
 	wrap bool
 	g    [4]charset
 	gl   int
 	gr   int
-	// Single shift to G2 or G3 for the next character alone, zero when none
+	// ss selects G2 or G3 for the next character only, or 0 when inactive.
 	ss     int
 	origin bool
 }
 
-// One of the two cell grids, the main one feeding the scrollback and the alternate one standing alone
+// screen stores a cell grid, cursors, margins, and per-screen stacks.
 type screen struct {
 	lines []Line
 	cur   cursor
 	saved cursor
 	kept  bool
-	// Scroll region rows, inclusive
+	// Scroll region row bounds, inclusive.
 	top, bot int
-	// Left and right margins, inclusive, in force while margins mode is on
+	// Left and right margins, inclusive, active when margin mode is enabled.
 	left, right int
 	tabs        []bool
-	// Kitty keyboard flags pushed by programs, the top in force
+	// Kitty keyboard flags stack pushed by applications (top is active).
 	kitty []int
-	// Styles pushed by XTPUSHSGR
+	// Pen styles pushed by XTPUSHSGR.
 	pens []uv.Style
 }
 
@@ -51,7 +51,7 @@ func newScreen(w, h int) *screen {
 	return s
 }
 
-// Returns the grid to a blank w by h with defaults for every setting
+// reset initializes a blank w-by-h grid with default cursor, margins, and tabs.
 func (s *screen) reset(w, h int) {
 	s.lines = make([]Line, h)
 	for i := range s.lines {
@@ -66,7 +66,7 @@ func (s *screen) reset(w, h int) {
 	s.pens = nil
 }
 
-// Tab stops every eight columns
+// defaultTabs returns tab stops every eight columns.
 func defaultTabs(w int) []bool {
 	tabs := make([]bool, max(w, 0))
 	for i := 8; i < w; i += 8 {
@@ -82,12 +82,12 @@ func (s *screen) width() int {
 	return len(s.lines[0].Cells)
 }
 
-// Row y, the last row for anything past the end
+// line returns row y, clamped to the last row.
 func (s *screen) line(y int) *Line {
 	return &s.lines[min(max(y, 0), len(s.lines)-1)]
 }
 
-// Resizes the grid without reflowing, clipping or padding rows and clamping the cursor and the regions
+// resize resizes the grid without reflowing, clipping or padding rows and clamping cursor and margins.
 func (s *screen) resize(w, h int) {
 	ow := s.width()
 	for i := range s.lines {
@@ -118,7 +118,7 @@ func (s *screen) resize(w, h int) {
 	s.fit(w, h)
 }
 
-// Clamps the cursor, the saved cursor, the regions and the tabs to a grid of w by h
+// fit clamps cursor, saved cursor, scroll margins, and tab stops to w by h.
 func (s *screen) fit(w, h int) {
 	s.top, s.bot = 0, h-1
 	s.left, s.right = 0, w-1
@@ -133,7 +133,7 @@ func (s *screen) fit(w, h int) {
 	s.tabs = tabs
 }
 
-// Moves rows top through bot up by n inside the column span, blank rows filling the bottom
+// scrollUp scrolls rows [top, bot] up by n within [left, right], filling with fill.
 func (s *screen) scrollUp(top, bot, left, right, n int, fill uv.Cell) {
 	if n <= 0 || top > bot {
 		return
@@ -156,7 +156,7 @@ func (s *screen) scrollUp(top, bot, left, right, n int, fill uv.Cell) {
 	}
 }
 
-// Moves rows top through bot down by n inside the column span, blank rows filling the top
+// scrollDown scrolls rows [top, bot] down by n within [left, right], filling with fill.
 func (s *screen) scrollDown(top, bot, left, right, n int, fill uv.Cell) {
 	if n <= 0 || top > bot {
 		return
@@ -179,7 +179,7 @@ func (s *screen) scrollDown(top, bot, left, right, n int, fill uv.Cell) {
 	}
 }
 
-// Copies the columns left through right from one row to another with their protection
+// copyCells copies columns [left, right] and their protection flags from src to dst.
 func copyCells(dst, src *Line, left, right int) {
 	copy(dst.Cells[left:right+1], src.Cells[left:right+1])
 	if src.guard == nil && dst.guard == nil {
@@ -190,7 +190,7 @@ func copyCells(dst, src *Line, left, right int) {
 	}
 }
 
-// Next tab stop after x, the right margin when none follows
+// nextTab returns the next tab stop after x, or the right margin.
 func (s *screen) nextTab(x int) int {
 	for i := x + 1; i <= s.right && i < len(s.tabs); i++ {
 		if s.tabs[i] {
@@ -200,7 +200,7 @@ func (s *screen) nextTab(x int) int {
 	return s.right
 }
 
-// Previous tab stop before x, the left margin when none precedes
+// prevTab returns the previous tab stop before x, or the left margin.
 func (s *screen) prevTab(x int) int {
 	for i := x - 1; i > s.left && i < len(s.tabs); i-- {
 		if s.tabs[i] {
@@ -210,7 +210,7 @@ func (s *screen) prevTab(x int) int {
 	return s.left
 }
 
-// Blanks every row of the grid, leaving wraps and marks behind
+// clear blanks every row while preserving wraps and marks.
 func (s *screen) clear(fill uv.Cell) {
 	for y := range s.lines {
 		s.lines[y] = Line{Cells: s.lines[y].Cells}

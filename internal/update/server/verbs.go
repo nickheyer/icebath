@@ -15,28 +15,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /update as the chat apps, the sessions and the Update page run them, answered in text a user reads
+// Verbs executes /update subcommands and formats plain-text responses.
 type Verbs struct {
 	config  *config.Config
 	updater *update.Updater
 }
 
-// Who runs words of /update
+// From identifies the caller of a /update command.
 type From struct {
-	// Profile of the session or window they were typed in
+	// Profile is the target profile name.
 	Profile string
-	// slash for a session, chat for a chat app, screen for the Update page
+	// By is "slash", "chat", or "screen".
 	By string
-	// A person a chat app limits to some of its commands, who runs only the words that read
+	// Limited restricts the caller to read-only subcommands.
 	Limited bool
 }
 
-// What /update takes
+// usage lists the /update syntax.
 const usage = "[check|plan|channel [<name>]|channels|history|show <id>|settle|id] [--yes] [--channel <name>] [--branch <name>] " +
 	"[--backup|--no-backup] [--no-restart] [--switch-branch] [--keep-stash]"
 
-// guide lists the /update arguments, each with its effect.
-const guide = "**/update** — install the latest build from your update channel.\n" +
+// guide lists the /update arguments and their effects.
+const guide = "**/update**: install the latest build from your update channel.\n" +
 	"\n" +
 	"  `/update`                 Update now. Asks before downgrading or closing windows (--yes confirms)\n" +
 	"  `check`                   Check for updates\n" +
@@ -50,7 +50,7 @@ const guide = "**/update** — install the latest build from your update channel
 	"\n" +
 	"Options: --channel <name> or --branch <name> applies to this update only. Use --backup for a full backup first or --no-backup to skip it. --no-restart leaves service-managed servers running. Source checkouts also support --switch-branch and --keep-stash."
 
-// Run runs the line and returns its full answer, or an error the user reads. A chat app splits a long answer into several messages.
+// Run parses and executes a /update command line. A chat app splits long replies into multiple messages.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -65,7 +65,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	}
 	reads := map[string]bool{"check": true, "plan": true, "channels": true, "history": true, "show": true, "id": true}
 	if from.Limited && !reads[verb] && !(verb == "channel" && len(words) == 0) {
-		return "", errors.New("Only the command admins may update icebath here. You may run /update check, plan, channels, history and show.")
+		return "", errors.New("Only admins can run updates here. Allowed commands: /update check, plan, channels, history, and show.")
 	}
 	takes := slash.Options{Flags: "yes backup no-backup no-restart switch-branch keep-stash", Values: "channel branch"}
 	if verb != "" {
@@ -93,9 +93,9 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	case "channel":
 		if len(given.Words) == 0 {
 			st := v.updater.Standing()
-			return "This icebath follows the " + st.Channel + " channel" + chosen(st) + ". /update channel <name> follows another.", nil
+			return "Current channel: " + st.Channel + chosen(st) + ". Use /update channel <name> to switch.", nil
 		}
-		name, err := given.One("Give one channel, such as stable, main or canary.")
+		name, err := given.One("Specify one channel, such as stable, main, or canary.")
 		if err != nil {
 			return "", err
 		}
@@ -105,13 +105,13 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	case "history":
 		return v.history(), nil
 	case "show":
-		id, err := given.One("Give one update id from /update history.")
+		id, err := given.One("Specify one update ID from /update history.")
 		if err != nil {
 			return "", err
 		}
 		r, ok := v.updater.Receipt(id)
 		if !ok {
-			return "", fmt.Errorf("This icebath has no update with the id %s. /update history lists them.", strs.Typed(id))
+			return "", fmt.Errorf("Update %s not found. Run /update history to list updates.", strs.Typed(id))
 		}
 		return Shown(r), nil
 	case "settle":
@@ -122,32 +122,32 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		if _, err := v.updater.Settle(ctx); err != nil {
 			return said + "\n" + err.Error(), nil
 		}
-		return said + "\nNothing an update owes is left.", nil
+		return said + "\nNo pending post-update tasks remain.", nil
 	case "id":
 		return install.ID(), nil
 	}
-	return "", slash.Wrong("update", usage, strs.Typed(verb)+" is not an /update option.")
+	return "", slash.Wrong("update", usage, strs.Typed(verb)+" is not a valid /update subcommand.")
 }
 
-// Why the install follows its channel, in words after its name
+// chosen formats the source of the active channel selection.
 func chosen(st update.Standing) string {
 	switch st.From {
 	case "record":
-		return ", which was chosen for it"
+		return " (configured)"
 	case "stamp":
-		return ", which its installer was given"
+		return " (from installer)"
 	}
-	return ", the default"
+	return " (default)"
 }
 
-// Updates icebath as the options say, the steps said one a line. A question answered as what to send to go ahead
+// apply executes an update with the parsed options and returns progress lines or a confirmation prompt.
 func (v *Verbs) apply(ctx context.Context, from From, given slash.Given) (string, error) {
 	opts := update.Options{Channel: given.Value("channel"), Branch: given.Value("branch"), Yes: given.Has("yes"),
 		NoRestart: given.Has("no-restart"), SwitchBranch: given.Has("switch-branch"), KeepStash: given.Has("keep-stash"), By: from.By,
 		Profile: from.Profile}
 	switch {
 	case given.Has("backup") && given.Has("no-backup"):
-		return "", given.Wrong("--backup and --no-backup ask for opposite things. Give one of them.")
+		return "", given.Wrong("--backup and --no-backup cannot be used together.")
 	case given.Has("backup"):
 		opts.Backup = "full"
 	case given.Has("no-backup"):
@@ -160,7 +160,7 @@ func (v *Verbs) apply(ctx context.Context, from From, given slash.Given) (string
 		}
 	})
 	if question, asked := errors.AsType[*update.Question](err); asked {
-		return question.Text + "\nSend /update --yes" + again(given) + " to go ahead.", nil
+		return question.Text + "\nRun /update --yes" + again(given) + " to proceed.", nil
 	}
 	if err != nil {
 		if done != nil && len(lines) > 0 {
@@ -171,7 +171,7 @@ func (v *Verbs) apply(ctx context.Context, from From, given slash.Given) (string
 	return strings.Join(lines, "\n"), nil
 }
 
-// The options given again for an answer that says what to send
+// again reconstructs CLI flags for a confirmation prompt.
 func again(given slash.Given) string {
 	var out string
 	for _, name := range []string{"channel", "branch"} {
@@ -187,7 +187,7 @@ func again(given slash.Given) string {
 	return out
 }
 
-// The channels to pick from, the one followed marked
+// channels formats the available update channels, marking the current one.
 func (v *Verbs) channels(ctx context.Context) (string, error) {
 	listed, problem := v.updater.Channels(ctx)
 	current := v.updater.Standing().Channel
@@ -195,13 +195,13 @@ func (v *Verbs) channels(ctx context.Context) (string, error) {
 	for _, c := range listed {
 		line := "  " + c.Name
 		if c.Name == current {
-			line += " (followed)"
+			line += " (current)"
 		}
 		if about := cmp.Or(c.About, c.Title); about != "" {
-			line += " — " + about
+			line += " - " + about
 		}
 		if c.Into != "" {
-			line += ", retired into " + c.Into
+			line += ", redirects to " + c.Into
 		}
 		lines = append(lines, line)
 	}
@@ -215,7 +215,7 @@ func (v *Verbs) channels(ctx context.Context) (string, error) {
 func (v *Verbs) history() string {
 	receipts := v.updater.History()
 	if len(receipts) == 0 {
-		return "This icebath has no update history yet."
+		return "No update history recorded yet."
 	}
 	var lines []string
 	for _, r := range receipts {
@@ -228,14 +228,14 @@ func (v *Verbs) history() string {
 		}
 		lines = append(lines, line)
 	}
-	return "This icebath's updates, newest first:\n" + strings.Join(lines, "\n") + "\n/update show <id> shows the details."
+	return "Update history (newest first):\n" + strings.Join(lines, "\n") + "\nRun /update show <id> for details."
 }
 
-// One update whole as a user reads it: what it was, its steps, the other processes, what it owes and what the user has to do
+// Shown formats a full update receipt for display.
 func Shown(r update.Receipt) string {
 	lines := []string{fmt.Sprintf("Update %s, %s, started %s by %s.", r.ID, r.Outcome, r.Started.Local().Format(time.DateTime), r.By)}
 	if r.To != nil {
-		lines = append(lines, "From "+r.From.Shown()+" to "+r.To.Shown()+" of "+r.Channel+".")
+		lines = append(lines, "From "+r.From.Shown()+" to "+r.To.Shown()+" on "+r.Channel+".")
 	}
 	if r.Reason != "" {
 		lines = append(lines, r.Reason)
@@ -251,17 +251,17 @@ func Shown(r update.Receipt) string {
 		lines = append(lines, "  "+mark+" "+step.Detail)
 	}
 	for _, p := range r.Processes {
-		lines = append(lines, fmt.Sprintf("  %s %d (%s): %s", p.Purpose, p.PID, cmp.Or(p.Supervisor, "started by hand"),
+		lines = append(lines, fmt.Sprintf("  %s %d (%s): %s", p.Purpose, p.PID, cmp.Or(p.Supervisor, "started manually"),
 			cmp.Or(p.Outcome, p.Answer, p.Want)))
 	}
 	for _, f := range r.Followups {
-		lines = append(lines, "  Owed: "+f.Reason+" "+f.Retry)
+		lines = append(lines, "  Pending: "+f.Reason+" "+f.Retry)
 	}
 	for _, a := range r.Actions {
 		lines = append(lines, "  To do: "+a.Reason)
 	}
 	if !r.Completed.IsZero() {
-		lines = append(lines, "The new program settled what the update owed at "+r.Completed.Local().Format(time.DateTime)+".")
+		lines = append(lines, "Post-update tasks completed at "+r.Completed.Local().Format(time.DateTime)+".")
 	}
 	return strings.Join(lines, "\n")
 }

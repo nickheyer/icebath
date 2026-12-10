@@ -1,7 +1,5 @@
-// Package guard reads the Go tree for every text icebath says and checks the bundled catalogs against it. A speaker is a folder of
-// catalogs with a domains file, and the facts a speaker's tests give the guard tell it how that speaker says texts: its message libraries,
-// the fields that hold registry copy and the domain for each source folder. The host and each frontend run the checks from their own test
-// package with their own facts
+// Package guard statically analyzes the Go source tree to verify localized strings and
+// bundled translation catalogs against domain mappings.
 package guard
 
 import (
@@ -32,33 +30,31 @@ import (
 const (
 	// Module path
 	Module = "github.com/nickheyer/icebath/v2"
-	// The language library: it defines the language type, and its T, N, As and Errorf say messages
+	// Library is the core localization package defining Language and message functions.
 	Library = Module + "/pkg/lang"
-	// The host's catalogs folder below the root
+	// Host is the relative path to the core host's bundled catalog directory.
 	Host = "internal/languages/locales"
-	// Folder name for bundled catalogs, and the domains file beside the language folders in it
+	// Bundled catalog directory and domain manifest file names.
 	catalogsName = "locales"
 	domainsName  = "domains.yaml"
 )
 
-// A source folder and the domain file for its texts. Under each language in the speaker's catalogs folder, <domain>.yaml has every text
-// the packages in the folder say, and for a package in several listed folders the longest folder decides. In a whole folder every text
-// for people to read is a message or registry copy, its registry copy is in every language too, and the outside check guards it
+// Domain maps a source directory to a catalog domain file; Whole enforces strict user-facing string checks.
 type Domain struct {
 	Folder string
 	Domain string `yaml:"domain"`
 	Whole  bool   `yaml:"whole"`
-	// The speaker's catalogs folder below the root
+	// Catalogs is the relative path to the catalog root directory.
 	Catalogs string `yaml:"-"`
 }
 
-// A folder of catalogs below the root and the domains its domains file gives, the longest folder first
+// Speaker represents a catalog root and its domain mappings, ordered longest prefix first.
 type Speaker struct {
 	Catalogs string
 	Domains  []Domain
 }
 
-// Reads the domains file in a catalogs folder below the root
+// ReadSpeaker loads and parses domains.yaml from a catalog directory.
 func ReadSpeaker(root, catalogs string) (Speaker, error) {
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(catalogs), domainsName))
 	if err != nil {
@@ -77,12 +73,12 @@ func ReadSpeaker(root, catalogs string) (Speaker, error) {
 	return s, nil
 }
 
-// Orders domains with the longest folder first, and folders with equal length by name
+// longestFirst sorts domains by descending path length, breaking ties lexicographically.
 func longestFirst(a, b Domain) int {
 	return cmp.Or(len(b.Folder)-len(a.Folder), strings.Compare(a.Folder, b.Folder))
 }
 
-// Every speaker in the module: each catalogs folder with a domains file, found in the folders the go command sees
+// Speakers discovers all catalog roots containing a domains.yaml file in the module.
 func Speakers(root string) ([]Speaker, error) {
 	var out []Speaker
 	err := filepath.WalkDir(root, func(at string, entry fs.DirEntry, err error) error {
@@ -117,7 +113,7 @@ func Speakers(root string) ([]Speaker, error) {
 	return out, err
 }
 
-// Source folders the speaker's domains give, sorted
+// Folders returns the sorted list of source directories configured for the speaker.
 func (s Speaker) Folders() []string {
 	var folders []string
 	for _, d := range s.Domains {
@@ -127,17 +123,17 @@ func (s Speaker) Folders() []string {
 	return folders
 }
 
-// The facts for how a speaker says its texts, which the speaker's tests give the guard
+// Facts configures how guard identifies localized calls, registry fields, and domains.
 type Facts struct {
-	// Message libraries besides Library: their T, N, As and Errorf say messages, and they pass on the English they get
+	// Libraries lists additional localization wrapper packages whose T, N, As, and Errorf calls count as localized.
 	Libraries []string
-	// Fields with registry copy, by the type of the literal they are set in: its import path and name joined by a dot
+	// Copy maps fully-qualified struct type names to registry field names holding translatable strings.
 	Copy map[string][]string
-	// Source folders and their domains
+	// Domains maps source directories to catalog domains.
 	Domains []Domain
 }
 
-// Fields with registry copy in the host's registries
+// HostCopy returns the translatable struct fields used across core host registries.
 func HostCopy() map[string][]string {
 	return map[string][]string{
 		Module + "/internal/config.Section":   {"Title", "About"},
@@ -157,40 +153,37 @@ func HostCopy() map[string][]string {
 	}
 }
 
-// A text the tree says: its key, the file:line it comes from, the domain for the folder, whether it is registry copy rather than a
-// message, and whether its English, forms or context at the call site hold a key mark (lang.Marked)
+// Said represents a localized string literal or registry field extracted from Go source.
 type Said struct {
 	Key, At      string
 	Domain       Domain
 	Copy, Marked bool
 }
 
-// A problem the guard reports: the file below the root, the line, and what is wrong there
+// Finding describes a guard check violation at a specific source location.
 type Finding struct {
 	File string
 	Line int
 	Why  string
 }
 
-// Where the finding is, as file:line
+// At returns the finding location formatted as file:line.
 func (f Finding) At() string { return f.File + ":" + strconv.Itoa(f.Line) }
 
 func (f Finding) String() string { return f.At() + ": " + f.Why }
 
-// The texts a tree says, each Go file typed in the first build that builds it. Loose has messages with English that is not constant and
-// message functions passed as values, Untyped has calls by a message's name on a receiver no build types, and Outside has sentences given
-// to a person outside a message in whole folders
+// Tree contains extracted localized strings and violations across all build configurations.
 type Tree struct {
 	Root                    string
 	Texts                   []Said
 	Loose, Untyped, Outside []Finding
-	// Files in the tree that do not parse, each with its place and the reason. The parse check reports them and the other checks skip
+	// Unread lists source files that failed to parse.
 	Unread []string
 	facts  Facts
 	mu     sync.Mutex
 }
 
-// Finds the module root: the folder with go.mod at or above the folder the test runs in
+// Root locates the module root directory containing go.mod.
 func Root() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -208,22 +201,19 @@ func Root() (string, error) {
 	}
 }
 
-// Why a check on the tree skips, empty when it can run: the tree could not be read, or a Go file in it does not parse
+// Skip returns a skip reason if the source tree failed to load or has parse errors.
 func Skip(t *Tree, err error) string {
 	switch {
 	case err != nil:
-		return "the tree could not be read, which the parse check reports: " + err.Error()
+		return "failed to read source tree (reported by parse check): " + err.Error()
 	case len(t.Unread) > 0:
-		return fmt.Sprintf("%d Go files in the tree do not parse, so the guard can't check what they say. The parse check lists them",
-			len(t.Unread))
+		return fmt.Sprintf("%d Go files failed to parse (reported by parse check)", len(t.Unread))
 	}
 	return ""
 }
 
-// Reads what the tree below a module folder says, all of the module when folder is empty, typing every Go file with go/types from
-// source in the first build that builds it. Packages in or below a skip folder are not read for their texts. With only given, just the
-// packages in or below its folders and the packages with a file importing one of the facts' libraries are read. Packages left out are
-// still typed from their folders when a package read imports them
+// Read parses and type-checks Go packages under folder across matching platform/tag builds,
+// extracting localized strings and guard findings.
 func Read(root, folder string, facts Facts, skip, only []string) (*Tree, error) {
 	mod, err := readGoMod(root)
 	if err != nil {
@@ -231,7 +221,7 @@ func Read(root, folder string, facts Facts, skip, only []string) (*Tree, error) 
 	}
 	goroot := goRoot()
 	if goroot == "" {
-		return nil, errors.New("the Go installation the tests run with can't be found")
+		return nil, errors.New("missing Go installation (GOROOT)")
 	}
 	all, known, err := platforms(goroot)
 	if err != nil {
@@ -265,13 +255,12 @@ func Read(root, folder string, facts Facts, skip, only []string) (*Tree, error) 
 	return t, nil
 }
 
-// Whether a folder below the root is at or below one of the folders
+// under reports whether dir is equal to or nested under any path in folders.
 func under(dir string, folders []string) bool {
 	return slices.ContainsFunc(folders, func(folder string) bool { return dir == folder || strings.HasPrefix(dir, folder+"/") })
 }
 
-// The files to read for their texts: every file outside the skip folders, and with only given, just the files in its folders and in the
-// folders with a file importing one of the facts' libraries
+// chosen filters source files by skip and only directory lists.
 func (t *Tree) chosen(files []*file, skip, only []string) []*file {
 	importing := map[string]bool{}
 	for _, f := range files {
@@ -286,7 +275,7 @@ func (t *Tree) chosen(files []*file, skip, only []string) []*file {
 	})
 }
 
-// The domain for a package folder, false when no domain covers it
+// domainOf returns the matching domain for dir, or false if none applies.
 func (t *Tree) domainOf(dir string) (Domain, bool) {
 	for _, d := range t.facts.Domains {
 		if dir == d.Folder || strings.HasPrefix(dir, d.Folder+"/") {
@@ -296,13 +285,12 @@ func (t *Tree) domainOf(dir string) (Domain, bool) {
 	return Domain{}, false
 }
 
-// Whether an import path is a message library: Library or one the facts give
+// library reports whether importPath is a configured localization package.
 func (t *Tree) library(importPath string) bool {
 	return importPath == Library || slices.Contains(t.facts.Libraries, importPath)
 }
 
-// A Go file in the tree: its path and folder below the root, its source and syntax, the offset its package clause starts at, whether it
-// imports C, and the index for the build it is typed in, -1 when no build builds it
+// file stores a parsed Go source file and its assigned build target index.
 type file struct {
 	name, dir string
 	src       []byte
@@ -312,8 +300,7 @@ type file struct {
 	target    int
 }
 
-// Whether the walk leaves out a folder below the root the way the go command does: a folder named with a leading dot or underscore,
-// testdata, vendor and other modules, and when the whole module is walked, dev and the generated pkg/gen
+// skipped reports whether a directory should be excluded from scanning (hidden, testdata, vendor, nested modules, dev, or pkg/gen).
 func skipped(root, at, rel, name, folder string) bool {
 	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || name == "vendor" ||
 		folder == "" && (rel == "dev" || rel == "pkg/gen") {
@@ -323,8 +310,7 @@ func skipped(root, at, rel, name, folder string) bool {
 	return err == nil && at != root
 }
 
-// Parses the Go files below a module folder, all of the module when folder is empty, the way the go command sees them, leaving out test
-// files and the folders skipped would leave out. It also returns the files that do not parse, each with its place and the reason
+// parseTree concurrently parses all non-test Go files under folder and collects any parse errors.
 func parseTree(fset *token.FileSet, root, folder string) ([]*file, []string, error) {
 	start := filepath.Join(root, filepath.FromSlash(folder))
 	var (
@@ -390,7 +376,7 @@ func parseTree(fset *token.FileSet, root, folder string) ([]*file, []string, err
 	return files, unread, err
 }
 
-// Adds the texts and findings from one file
+// add merges a single file's extracted strings and findings into the tree.
 func (t *Tree) add(r *reading) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -400,7 +386,7 @@ func (t *Tree) add(r *reading) {
 	t.Outside = append(t.Outside, r.outside...)
 }
 
-// Puts the texts and findings in file and line order
+// sort orders extracted strings and findings deterministically by file and line.
 func (t *Tree) sort() {
 	byPlace := func(a, b Finding) int {
 		return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), strings.Compare(a.Why, b.Why))
@@ -411,8 +397,7 @@ func (t *Tree) sort() {
 	slices.SortFunc(t.Texts, func(a, b Said) int { return cmp.Or(strings.Compare(a.At, b.At), strings.Compare(a.Key, b.Key)) })
 }
 
-// Reports each call by a message's name in a file no build builds, since nothing types it. A call on a package counts only for a message
-// library, and Errorf counts only on a library, since a language has no Errorf
+// unbuilt records potential localization calls in files skipped by every build configuration.
 func (t *Tree) unbuilt(fset *token.FileSet, f *file) {
 	names := map[string]string{}
 	for _, spec := range f.ast.Imports {
@@ -454,14 +439,13 @@ func (t *Tree) unbuilt(fset *token.FileSet, f *file) {
 		}
 		if messageNames[name] {
 			t.Untyped = append(t.Untyped, Finding{File: f.name, Line: fset.Position(call.Lparen).Line,
-				Why: types.ExprString(call.Fun) + " may be a message, and no platform, cgo setting or tag set builds this file, so nothing " +
-					"types it"})
+				Why: types.ExprString(call.Fun) + " may be a localization call, but no build configuration compiles this file"})
 		}
 		return true
 	})
 }
 
-// Whether a file imports a message library into its own scope
+// dotted reports whether f dot-imports any configured localization library.
 func (t *Tree) dotted(f *file) bool {
 	for _, spec := range f.ast.Imports {
 		imported, _ := strconv.Unquote(spec.Path.Value)
@@ -472,50 +456,48 @@ func (t *Tree) dotted(f *file) bool {
 	return false
 }
 
-// Names for the message libraries' message functions, and for a language's message methods
+// Recognized localization function and method names.
 var (
 	messageNames = map[string]bool{"T": true, "N": true, "As": true, "Errorf": true}
 	methodNames  = map[string]bool{"T": true, "N": true, "As": true}
 )
 
-// The guard's verdict on a called function
+// verdict classifies whether a call expression targets a localization function or method.
 type verdict int
 
 const (
-	// No message: a function or method of anything but a message library or a language
+	// Not a localization function or method.
 	noMessage verdict = iota
-	// A message: a message library's message function, a language's method, or a method on an interface or type parameter a language
-	// satisfies
+	// Confirmed localization function or *lang.Language method.
 	aMessage
-	// Called by a message's name on a receiver its build does not type, so the guard can't tell what it is
+	// Matching name on an untyped receiver.
 	mayBeMessage
 )
 
-// One tree file read with the types from its build
+// reading accumulates localization findings for a single type-checked Go file.
 type reading struct {
 	t    *Tree
 	fset *token.FileSet
 	f    *file
 	info *types.Info
-	// The type *lang.Language in this build, nil when the library did not type
+	// Pointer type *lang.Language for this build, or nil if unavailable.
 	language types.Type
-	// Why the build may leave something without a type, reported with each call the guard can't tell
+	// Context message explaining why an expression lacked type information.
 	why    string
 	domain Domain
 	known  bool
-	// In a message library, which passes on the English it gets, and in a file that imports a library into its own scope
+	// Whether this package forwards localization calls or dot-imports a localization library.
 	forwards, dotted        bool
 	texts                   []Said
 	loose, untyped, outside []Finding
 }
 
-// A finding at a place in the file
+// place constructs a Finding at pos in the current file.
 func (r *reading) place(pos token.Pos, why string) Finding {
 	return Finding{File: r.f.name, Line: r.fset.Position(pos).Line, Why: why}
 }
 
-// Reads the file: its messages, the message functions it passes as values, the calls the guard can't tell, its registry copy, and in a
-// whole folder the sentences given to a person outside a message
+// walk inspects the AST of r.f for localization calls, function values, registry copy, and unwrapped strings.
 func (r *reading) walk() {
 	called := map[ast.Expr]bool{}
 	ast.Inspect(r.f.ast, func(node ast.Node) bool {
@@ -551,7 +533,7 @@ func (r *reading) walk() {
 			if whole && strings.HasSuffix(r.f.dir, "/slash") {
 				for _, result := range n.Results {
 					if text, _ := r.text(result); sentence(text) {
-						r.outside = append(r.outside, r.place(result.Pos(), "a slash command answers "+strconv.Quote(text)+" outside a message"))
+						r.outside = append(r.outside, r.place(result.Pos(), "slash command returns unwrapped user-facing string "+strconv.Quote(text)))
 					}
 				}
 			}
@@ -561,8 +543,7 @@ func (r *reading) walk() {
 	ast.Inspect(r.f.ast, visit)
 }
 
-// The guard's verdict on a function expression, the message name, and the count of arguments before the English, one for a method
-// expression
+// callee classifies fun and returns its method name and receiver argument offset (1 for method expressions).
 func (r *reading) callee(fun ast.Expr) (verdict, string, int) {
 	switch e := ast.Unparen(fun).(type) {
 	case *ast.Ident:
@@ -590,7 +571,7 @@ func (r *reading) callee(fun ast.Expr) (verdict, string, int) {
 		if !methodNames[e.Sel.Name] {
 			return noMessage, "", 0
 		}
-		// A receiver typed without the method can't be a language, since a language has the method. An untyped receiver may be a language
+		// A validly typed receiver without a selection cannot be *lang.Language.
 		if typed, ok := r.info.Types[e.X]; ok && typed.Type != nil && !invalid(typed.Type) {
 			return noMessage, "", 0
 		}
@@ -599,13 +580,13 @@ func (r *reading) callee(fun ast.Expr) (verdict, string, int) {
 	return noMessage, "", 0
 }
 
-// Whether a type is the type a build gives an expression it can't type
+// invalid reports whether t is the invalid placeholder type from a type-check error.
 func invalid(t types.Type) bool {
 	basic, ok := t.(*types.Basic)
 	return ok && basic.Kind() == types.Invalid
 }
 
-// The guard's verdict on the function or method an identifier names
+// object classifies a resolved *types.Func symbol.
 func (r *reading) object(obj types.Object) (verdict, string, int) {
 	fn, ok := obj.(*types.Func)
 	if !ok || !messageNames[fn.Name()] {
@@ -627,8 +608,7 @@ func (r *reading) object(obj types.Object) (verdict, string, int) {
 	return noMessage, "", 0
 }
 
-// The guard's verdict on a selected method: a language's own method, one promoted from an embedded language, or a method on an interface
-// or type parameter a language satisfies
+// selected classifies a method selection on a *lang.Language, interface, or constrained type parameter.
 func (r *reading) selected(sel *types.Selection) (verdict, string, int) {
 	fn, ok := sel.Obj().(*types.Func)
 	if !ok || !methodNames[fn.Name()] {
@@ -647,8 +627,7 @@ func (r *reading) selected(sel *types.Selection) (verdict, string, int) {
 	return noMessage, "", 0
 }
 
-// Whether a value of the type may be a language: an interface a language implements, or a type parameter with a constraint a language
-// satisfies
+// satisfied reports whether *lang.Language implements or satisfies t.
 func (r *reading) satisfied(t types.Type) bool {
 	if r.language == nil {
 		return false
@@ -662,7 +641,7 @@ func (r *reading) satisfied(t types.Type) bool {
 	return ok && types.Implements(r.language, iface)
 }
 
-// Whether a type is the language type in the language library, or a pointer to it
+// isLanguage reports whether t is lang.Language or *lang.Language.
 func isLanguage(t types.Type) bool {
 	t = types.Unalias(t)
 	if pointer, ok := t.(*types.Pointer); ok {
@@ -676,12 +655,12 @@ func isLanguage(t types.Type) bool {
 	return obj.Pkg() != nil && obj.Pkg().Path() == Library && obj.Name() == "Language"
 }
 
-// Reads a call: a message with its key when its build types it as one, otherwise a call that may be a message, which the guard can't tell
+// call validates a localization call expression and extracts its catalog key.
 func (r *reading) call(call *ast.CallExpr) {
 	v, name, skip := r.callee(call.Fun)
 	switch v {
 	case mayBeMessage:
-		r.untyped = append(r.untyped, r.place(call.Lparen, fmt.Sprintf("%s may be a message, and %s, so the guard can't tell what it is",
+		r.untyped = append(r.untyped, r.place(call.Lparen, fmt.Sprintf("%s may be a localization call, but %s",
 			types.ExprString(call.Fun), r.why)))
 		return
 	case noMessage:
@@ -694,7 +673,7 @@ func (r *reading) call(call *ast.CallExpr) {
 		value, holed := r.text(call.Args[i])
 		if holed {
 			if !r.forwards {
-				r.loose = append(r.loose, r.place(call.Lparen, "a message's English is not constant: "+strconv.Quote(value)))
+				r.loose = append(r.loose, r.place(call.Lparen, "localized English string is not constant: "+strconv.Quote(value)))
 			}
 			return "", false
 		}
@@ -702,7 +681,7 @@ func (r *reading) call(call *ast.CallExpr) {
 	}
 	var key string
 	var marked bool
-	// The formats the call says, and the index its arguments start at
+	// Format strings in the call and the starting index of format arguments.
 	var formats []string
 	first := 0
 	switch name {
@@ -732,38 +711,37 @@ func (r *reading) call(call *ast.CallExpr) {
 	default:
 		return
 	}
-	// A call that passes on a list of arguments passes as many as the list has, which the guard can't count
+	// Skip argument count validation for variadic forwarding calls.
 	if given := len(call.Args) - skip - first; !call.Ellipsis.IsValid() && !r.forwards {
 		for _, format := range formats {
 			if takes := lang.Takes(format); takes > given {
-				r.loose = append(r.loose, r.place(call.Lparen, fmt.Sprintf("the message %s takes %d arguments and gets %d, so fmt writes an "+
-					"error mark for each missing argument", strconv.Quote(format), takes, max(given, 0))))
+				r.loose = append(r.loose, r.place(call.Lparen, fmt.Sprintf("message %s expects %d format arguments, got %d",
+					strconv.Quote(format), takes, max(given, 0))))
 				break
 			}
 		}
 	}
 	at := r.place(call.Lparen, "")
 	if !r.known {
-		at.Why = r.f.dir + " says messages, and no domains file gives it a domain"
+		at.Why = r.f.dir + " uses localization calls without a domain entry in domains.yaml"
 		r.loose = append(r.loose, at)
 		return
 	}
 	r.texts = append(r.texts, Said{Key: key, At: at.At(), Domain: r.domain, Marked: marked})
 }
 
-// Reports a message function or a language's message method passed as a value, since the guard can't read the English it gets later
+// handedOn flags localization functions or methods passed as values instead of called directly.
 func (r *reading) handedOn(expr ast.Expr) {
 	if r.forwards {
 		return
 	}
 	if v, name, _ := r.callee(expr); v == aMessage {
-		r.loose = append(r.loose, r.place(expr.Pos(), fmt.Sprintf("%s, a message's %s, is passed as a value, so the guard can't read the "+
-			"English it gets", types.ExprString(expr), name)))
+		r.loose = append(r.loose, r.place(expr.Pos(), fmt.Sprintf("localization function %s (%s) passed as a value",
+			types.ExprString(expr), name)))
 	}
 }
 
-// An expression as text: a constant string unchanged, strings joined by + joined, and any other part a %s hole. Also whether it has a
-// hole
+// text evaluates an AST string expression, substituting %s for non-constant parts and reporting whether any part is non-constant.
 func (r *reading) text(expr ast.Expr) (string, bool) {
 	expr = ast.Unparen(expr)
 	if typed, ok := r.info.Types[expr]; ok && typed.Value != nil && typed.Value.Kind() == constant.String {
@@ -777,7 +755,7 @@ func (r *reading) text(expr ast.Expr) (string, bool) {
 	return "%s", true
 }
 
-// Reads the registry copy in a literal with a type that has copy fields, whether the type is written or left for its build to give
+// registry extracts translatable field values from composite literals registered in Facts.Copy.
 func (r *reading) registry(lit *ast.CompositeLit) {
 	typed, ok := r.info.Types[lit]
 	if !ok || typed.Type == nil {
@@ -813,7 +791,7 @@ func (r *reading) registry(lit *ast.CompositeLit) {
 	}
 }
 
-// One registry copy field, by its English or the template it is made from
+// copied records a single registry field string or template.
 func (r *reading) copied(expr ast.Expr) {
 	text, _ := r.text(expr)
 	if strings.TrimSpace(strings.ReplaceAll(text, "%s", "")) == "" {
@@ -822,8 +800,7 @@ func (r *reading) copied(expr ast.Expr) {
 	r.texts = append(r.texts, Said{Key: text, At: r.place(expr.Pos(), "").At(), Domain: r.domain, Copy: true, Marked: lang.Marked(text)})
 }
 
-// Reports a call that gives a person a sentence outside a message: errors.New and fmt.Errorf, connect errors, toasts, a hub's fail and
-// busy lines, and notices
+// leftOutside flags unwrapped user-facing sentences passed to error constructors or UI notification helpers.
 func (r *reading) leftOutside(call *ast.CallExpr) {
 	fun, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
@@ -850,11 +827,11 @@ func (r *reading) leftOutside(call *ast.CallExpr) {
 		return
 	}
 	if text, _ := r.text(call.Args[at]); sentence(text) {
-		r.outside = append(r.outside, r.place(call.Lparen, fun.Sel.Name+" gets "+strconv.Quote(text)+" outside a message"))
+		r.outside = append(r.outside, r.place(call.Lparen, fun.Sel.Name+" receives unwrapped user-facing string "+strconv.Quote(text)))
 	}
 }
 
-// Whether a selector picks out a function in the package at an import path
+// from reports whether sel resolves to a package-level function in importPath.
 func (r *reading) from(sel *ast.SelectorExpr, importPath string) bool {
 	fn, ok := r.info.Uses[sel.Sel].(*types.Func)
 	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != importPath {
@@ -864,7 +841,7 @@ func (r *reading) from(sel *ast.SelectorExpr, importPath string) bool {
 	return ok && signature.Recv() == nil
 }
 
-// Whether a text reads as words to a person: it starts with a capital letter and has a space
+// sentence reports whether text looks like a user-facing sentence (capitalized with spaces).
 func sentence(text string) bool {
 	if text == "" || text == "%s" {
 		return false

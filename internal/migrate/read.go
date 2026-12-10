@@ -26,15 +26,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Byte order mark some programs write at the start of a text file
+// UTF-8 byte order mark.
 var bom = []byte{0xef, 0xbb, 0xbf}
 
-// Finds the home folder of the user as the environment of the profile names it
+// Home returns the user's home directory from cfg's environment.
 func Home(cfg *config.Config) string {
 	return fsx.ExpandFrom("~", cfg.Getenv)
 }
 
-// Text of a file as UTF-8 with its line ends made \n, a byte order mark and bytes that are no UTF-8 dropped
+// ReadText reads a file as valid UTF-8 with normalized \n line endings and any BOM removed.
 func ReadText(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -44,8 +44,7 @@ func ReadText(path string) (string, error) {
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.ToValidUTF8(string(data), "")), nil
 }
 
-// ReadJSON returns a JSON file's object, read the way programs that allow comments and trailing commas read their files. A missing file
-// gives nil and no error.
+// ReadJSON parses a JSON/JSONC object from path, returning nil without error if the file does not exist.
 func ReadJSON(path string) (map[string]any, error) {
 	text, err := ReadText(path)
 	if os.IsNotExist(err) {
@@ -59,12 +58,12 @@ func ReadJSON(path string) (map[string]any, error) {
 		return object, nil
 	}
 	if err := json.Unmarshal([]byte(Plain(text)), &object); err != nil {
-		return nil, fmt.Errorf("%s is not JSON that reads: %s", filepath.Clean(path), err)
+		return nil, fmt.Errorf("Failed to parse JSON in %s: %s", filepath.Clean(path), err)
 	}
 	return object, nil
 }
 
-// JSON with its comments and the commas before a closing bracket left out, strings left as they are
+// Plain strips comments and trailing commas from JSONC text while preserving strings.
 func Plain(text string) string {
 	var b strings.Builder
 	runes := []rune(text)
@@ -112,7 +111,7 @@ func Plain(text string) string {
 	return b.String()
 }
 
-// ReadTOML returns a TOML file's table. A missing file gives nil and no error.
+// ReadTOML parses a TOML table from path, returning nil without error if the file does not exist.
 func ReadTOML(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -123,18 +122,18 @@ func ReadTOML(path string) (map[string]any, error) {
 	}
 	var table map[string]any
 	if err := toml.Unmarshal(bytes.TrimPrefix(data, bom), &table); err != nil {
-		return nil, fmt.Errorf("%s is not TOML that reads: %s", filepath.Clean(path), err)
+		return nil, fmt.Errorf("Failed to parse TOML in %s: %s", filepath.Clean(path), err)
 	}
 	return table, nil
 }
 
-// Reads the table under a key of a decoded object, nil when it holds none
+// Table returns the nested map at object[key], or nil if absent or not a map.
 func Table(object map[string]any, key string) map[string]any {
 	table, _ := object[key].(map[string]any)
 	return table
 }
 
-// Reads a value of a decoded object as text: a string trimmed, a number or a boolean as written, empty for anything else
+// Text converts a decoded string, bool, or number to trimmed text, returning "" otherwise.
 func Text(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -154,7 +153,7 @@ func Text(value any) string {
 	return ""
 }
 
-// Reads a list value as texts, the empty ones left out. A single text as a list of it
+// Texts converts a string or slice into non-empty trimmed strings.
 func Texts(value any) []string {
 	var out []string
 	switch v := value.(type) {
@@ -178,7 +177,7 @@ func Texts(value any) []string {
 	return out
 }
 
-// Texts of a table of names and values, the values that are no text left out
+// Strings converts a map's values to strings, omitting non-convertible entries.
 func Strings(value any) map[string]string {
 	table, _ := value.(map[string]any)
 	if len(table) == 0 {
@@ -195,7 +194,7 @@ func Strings(value any) map[string]string {
 	return out
 }
 
-// Reads a decoded value as a number, false for one that is none
+// Number converts a decoded numeric or numeric-string value to float64.
 func Number(value any) (float64, bool) {
 	switch v := value.(type) {
 	case float64:
@@ -211,7 +210,7 @@ func Number(value any) (float64, bool) {
 	return 0, false
 }
 
-// Whether a decoded value says yes: true, a number that is not zero, or a word that says so
+// Truth reports whether value represents true (bool true, non-zero number, or affirmative string).
 func Truth(value any) bool {
 	switch v := value.(type) {
 	case bool:
@@ -223,7 +222,7 @@ func Truth(value any) bool {
 	return ok && n != 0
 }
 
-// The fields of the YAML front matter a markdown file opens with, and the text after it. No fields for a file with none
+// Frontmatter extracts leading YAML front matter fields and the remaining Markdown body.
 func Frontmatter(text string) (map[string]any, string) {
 	text = strings.TrimPrefix(text, string(bom))
 	if !strings.HasPrefix(text, "---") {
@@ -253,13 +252,12 @@ func Frontmatter(text string) (map[string]any, string) {
 var (
 	heading = regexp.MustCompile(`^(#{1,6})\s+(.*\S)\s*$`)
 	bullet  = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$`)
-	// Headings that name a context file, which say nothing of an entry under them
+	// Context file headings that add no semantic grouping to entries beneath them.
 	fileHeading = regexp.MustCompile(`(?i)\b(MEMORY|USER|SOUL|AGENTS|TOOLS|IDENTITY|CLAUDE)\.md\b`)
 	spaces      = regexp.MustCompile(`\s+`)
 )
 
-// Entries splits a markdown file into memory entries: each bullet and paragraph is its own entry, after the headings above it, without code
-// and tables, and each entry appears once.
+// Entries splits a Markdown document into deduplicated memory entries prefixed by their heading path, excluding code blocks and tables.
 func Entries(text string) []string {
 	_, text = Frontmatter(text)
 	var entries, headings, paragraph []string
@@ -323,8 +321,8 @@ func Entries(text string) []string {
 	return out
 }
 
-// Slug returns a name of lower case letters, digits and dashes for a skill, a server or a folder, or the fallback when no usable character
-// is left. It keeps at most 64 characters, the Agent Skills specification's limit for a skill name, which skill_manage enforces.
+// Slug normalizes name to lowercase ASCII alphanumerics and dashes, capped at 64 characters (the Agent Skills name limit),
+// returning fallback if empty.
 func Slug(name, fallback string) string {
 	var b strings.Builder
 	dash := false
@@ -348,7 +346,7 @@ func Slug(name, fallback string) string {
 	return slug
 }
 
-// Digest of a folder: the path and the bytes of every file in it, the folders and files named left out
+// TreeDigest hashes relative paths and file contents under dir, excluding names in left.
 func TreeDigest(dir string, left ...string) string {
 	sum, err := fsx.TreeDigest(os.DirFS(dir), func(name string) bool { return slices.Contains(left, filepath.Base(name)) })
 	if err != nil {
@@ -357,8 +355,7 @@ func TreeDigest(dir string, left ...string) string {
 	return sum
 }
 
-// Digest of files by their paths and when each last changed, which tells a later reading whether any changed or came, without reading
-// them: for a program's sessions, which are many and large
+// Stamps hashes file paths and modification timestamps without reading contents, for large session sets.
 func Stamps(paths []string) string {
 	var lines []string
 	for _, path := range paths {
@@ -369,8 +366,7 @@ func Stamps(paths []string) string {
 	return Digest(lines)
 }
 
-// Digest of files by their slash separated paths, as TreeDigest gives it of a folder that holds them, so a skill written out compares
-// with one kept
+// FilesDigest hashes an in-memory file map using the same traversal order as TreeDigest.
 func FilesDigest(files map[string]string) string {
 	type node struct {
 		children map[string]*node
@@ -394,7 +390,7 @@ func FilesDigest(files map[string]string) string {
 		}
 	}
 	h := sha256.New()
-	// The order a walk of the folder takes: each folder's entries by name, a folder inside walked where its name falls
+	// Match directory traversal order: sorted entries, descending into subdirectories in name order.
 	var walk func(at *node, prefix string)
 	walk = func(at *node, prefix string) {
 		for _, name := range slices.Sorted(maps.Keys(at.children)) {
@@ -413,7 +409,7 @@ func FilesDigest(files map[string]string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Folders below the root that hold a SKILL.md, a skill's folder not entered further, each folder once whatever links lead to it, sorted
+// SkillFolders finds sorted directories under root containing SKILL.md, resolving symlinks to avoid duplicates.
 func SkillFolders(root string, nested bool) []string {
 	var found []string
 	seen := map[string]bool{}

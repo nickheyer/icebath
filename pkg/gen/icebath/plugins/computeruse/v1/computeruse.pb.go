@@ -21,17 +21,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a line of what a command says reads
+// Display style for a streamed output line.
 type Tone int32
 
 const (
 	Tone_TONE_UNSPECIFIED Tone = 0
-	// The heading of a part, such as the verdict of a health report
+	// Section heading, such as a health report verdict.
 	Tone_TONE_STEP Tone = 1
 	Tone_TONE_GOOD Tone = 2
 	Tone_TONE_WARN Tone = 3
 	Tone_TONE_BAD  Tone = 4
-	// Said by the way, such as a hint or where a program is
+	// Secondary text, such as hints or binary paths.
 	Tone_TONE_DIM Tone = 5
 )
 
@@ -129,10 +129,10 @@ func (x *StatusRequest) GetProfile() string {
 type DoctorRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Checks of the health report to run, and those to leave out
+	// Health report checks to include or exclude.
 	Include []string `protobuf:"bytes,2,rep,name=include,proto3" json:"include,omitempty"`
 	Skip    []string `protobuf:"bytes,3,rep,name=skip,proto3" json:"skip,omitempty"`
-	// The report as JSON in out, in place of its lines
+	// If true, emits the report as JSON via Event.out instead of styled lines.
 	Json          bool `protobuf:"varint,4,opt,name=json,proto3" json:"json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -199,7 +199,7 @@ func (x *DoctorRequest) GetJson() bool {
 type PermissionsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The grants as JSON in out, in place of their lines
+	// If true, emits permissions as JSON via Event.out instead of styled lines.
 	Json          bool `protobuf:"varint,2,opt,name=json,proto3" json:"json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -345,7 +345,7 @@ func (x *Line) GetTone() Tone {
 	return Tone_TONE_UNSPECIFIED
 }
 
-// A line of what a command says, text it prints as it is, or how it ended
+// Streamed output line, raw stdout/stderr chunk, or final process exit code.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -437,12 +437,12 @@ type isEvent_Kind interface {
 }
 
 type Event_Out struct {
-	// Text for standard output as it is, such as a report as JSON or what the driver itself prints
+	// Raw stdout text, such as JSON output or direct driver output.
 	Out string `protobuf:"bytes,1,opt,name=out,proto3,oneof"`
 }
 
 type Event_Err struct {
-	// Text for standard error as it is
+	// Raw stderr text.
 	Err string `protobuf:"bytes,2,opt,name=err,proto3,oneof"`
 }
 

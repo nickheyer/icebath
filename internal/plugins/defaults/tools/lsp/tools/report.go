@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Caps of a file's block: errors listed, characters of the whole note, and of each field a server controls
+// Size limits for formatted diagnostic blocks and fields.
 const (
 	maxPerFile    = 20
 	maxTotalChars = 4000
@@ -23,8 +23,7 @@ const (
 
 var severities = map[int]string{1: "ERROR", 2: "WARN", 3: "INFO", 4: "HINT"}
 
-// sanitize returns a server's field made safe to show the model: on one line, without unprintable characters, capped to the limit with
-// "..." as a budget for a file's diagnostics in the model's context, and escaped.
+// sanitize normalizes a server field to one escaped line within limit.
 func sanitize(s string, limit int) string {
 	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
 	s = strings.Map(func(r rune) rune {
@@ -37,7 +36,7 @@ func sanitize(s string, limit int) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
-// One diagnostic on one line, positions counted from 1
+// format formats a diagnostic as a single 1-based line.
 func (d diagnostic) format() string {
 	severity, ok := severities[d.severity()]
 	if !ok {
@@ -53,7 +52,7 @@ func (d diagnostic) format() string {
 	return out
 }
 
-// Block of a file's errors, empty when none of error severity is left
+// block formats error-severity diagnostics for path as a <diagnostics> XML block.
 func block(path string, diags []diagnostic) string {
 	var errs []diagnostic
 	for _, d := range diags {
@@ -76,7 +75,7 @@ func block(path string, diags []diagnostic) string {
 	return "<diagnostics file=\"" + html.EscapeString(path) + "\">\n" + body + "\n</diagnostics>"
 }
 
-// Header and block of a file's errors cut to the note's cap, empty when there are none
+// note formats a diagnostic block with header, truncated to maxTotalChars.
 func note(path string, diags []diagnostic, header string) string {
 	b := block(path, diags)
 	if b == "" {
@@ -85,10 +84,10 @@ func note(path string, diags []diagnostic, header string) string {
 	return contexts.Elide(header+b, maxTotalChars)
 }
 
-// Line an earlier line of a text moved to, false when it was deleted
+// shift maps a pre-edit line number to its post-edit line, or false if deleted.
 type shift func(line int) (int, bool)
 
-// Where each line of the text before an edit went in the text after, from the matching of their lines
+// lineShift builds a line mapping from before to after using line diffing.
 func lineShift(before, after string) shift {
 	pre, post := linesOf(before), linesOf(after)
 	if slices.Equal(pre, post) {
@@ -114,7 +113,7 @@ func lineShift(before, after string) shift {
 	}
 }
 
-// Diagnostics of the text before an edit moved to the lines they sit on after it, those on deleted lines dropped
+// shifted adjusts baseline diagnostic line numbers using moved, dropping deleted lines.
 func shifted(baseline []diagnostic, moved shift) []diagnostic {
 	out := []diagnostic{}
 	for _, d := range baseline {

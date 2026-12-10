@@ -4,7 +4,7 @@ package fsx
 
 import "errors"
 
-// sysWatch is an empty type for systems that report no changes, so Works returns false there.
+// sysWatch is a stub for platforms without native filesystem change notifications.
 type sysWatch struct{}
 
 func newSysWatch(*Watch) (*sysWatch, error) {

@@ -9,32 +9,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One profile as its listing and details show it
+// Info summarizes a profile's configuration, state, and distribution metadata.
 type Info struct {
 	Name string
 	Path string
-	// The profile that is always there
+	// True for the built-in default profile.
 	Default bool
-	// The profile a new icebath opens with
+	// True if new terminals open with this profile by default.
 	Sticky   bool
 	Model    string
 	Provider string
 	Skills   int
 	HasEnv   bool
 	HasSoul  bool
-	// Distribution it was installed from, empty for one made here
+	// Distribution name if installed from a distribution, empty otherwise.
 	Distribution        string
 	DistributionVersion string
 	DistributionSource  string
-	// It gets every skill that comes with icebath, and keeps pulling what another profile imports from other agents
+	// Bundled enables all bundled skills; SyncImports keeps agent imports synced.
 	Bundled, SyncImports bool
-	// Why no window can be on it, such as a folder made by hand under a name no profile can have. Empty when one can
+	// Reason the profile directory cannot be opened (for example, an invalid directory name), or empty if usable.
 	Unusable string
 	Meta
 }
 
-// What a profile is: where, what it runs and what tells about it. An error for one that is not there. A folder whose name breaks the rule
-// of names is told of too, with why no window can be on it
+// Info returns metadata and summary details for profile name, including directories with invalid names marked unusable.
 func (p *Profiles) Info(name string) (Info, error) {
 	canon, err := Canon(name)
 	unusable := ""
@@ -60,13 +59,13 @@ func (p *Profiles) Info(name string) (Info, error) {
 	return info, nil
 }
 
-// Manifests of the profiles' folders as their listing reads them, kept until a file changes. Only read, never changed
+// keptManifests caches parsed distribution manifests until the underlying file changes.
 var keptManifests kept[*Manifest]
 
-// Most profiles whose details a listing reads at once
+// describing limits concurrent profile info reads.
 const describing = 8
 
-// Every profile, the default one first, their details read side by side
+// Infos returns summary details for all profiles, with the default profile first.
 func (p *Profiles) Infos() ([]Info, error) {
 	names, err := p.List()
 	if err != nil {

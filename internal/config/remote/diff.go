@@ -9,13 +9,13 @@ import (
 	"strings"
 )
 
-// Key and the value a write sets there
+// pathValue pairs a Path with the value assigned to it.
 type pathValue struct {
 	path  Path
 	value any
 }
 
-// Values a write sets by key, in the order they were first set
+// pathMap stores path-value pairs in insertion order with O(1) key lookup.
 type pathMap struct {
 	entries []pathValue
 	index   map[string]int
@@ -70,7 +70,7 @@ func sorted(m map[string]any) []string {
 	return slices.Sorted(maps.Keys(m))
 }
 
-// Whether two JSON values are the same: numbers by value, a bool never a number
+// jsonEqual compares two JSON-like values, treating exact numbers equivalently and keeping bools distinct from numbers.
 func jsonEqual(a, b any) bool {
 	ab, aBool := a.(bool)
 	bb, bBool := b.(bool)
@@ -106,7 +106,7 @@ func jsonEqual(a, b any) bool {
 	return false
 }
 
-// Number as an exact integer or a float
+// number normalizes numeric values to *big.Int (when exact) or float64.
 func number(v any) (any, bool) {
 	switch n := v.(type) {
 	case int:
@@ -135,7 +135,7 @@ func numberEqual(a, b any) bool {
 	return aFloat && bFloat && af == bf
 }
 
-// Sets and unsets that turn base into next, a changed list set whole
+// diff computes the minimal set of path assignments and unsets to transform base into next.
 func diff(base, next map[string]any, prefix Path) (*pathMap, []Path) {
 	sets := &pathMap{}
 	var unsets []Path
@@ -164,7 +164,7 @@ func diff(base, next map[string]any, prefix Path) (*pathMap, []Path) {
 	return sets, unsets
 }
 
-// Leaves of a mapping a write sets, each by its full key
+// leaves records every leaf entry of value under prefix into out.
 func leaves(value map[string]any, prefix Path, out *pathMap) {
 	for _, key := range sorted(value) {
 		p := extend(prefix, key)
@@ -202,7 +202,7 @@ func cloneDoc(m map[string]any) map[string]any {
 	return out
 }
 
-// Applies sets and unsets to the document in place, an empty mapping set keeping a mapping already there
+// apply mutates doc in place with sets and unsets, preserving existing maps when setting an empty map.
 func apply(doc map[string]any, sets *pathMap, unsets []Path) {
 	for _, e := range sets.entries {
 		if m, ok := e.value.(map[string]any); ok && len(m) == 0 {
@@ -265,7 +265,7 @@ func lookup(doc map[string]any, path Path) (any, bool) {
 	return node, true
 }
 
-// Visits the key a write sets and every key inside its value, through mappings only
+// touched traverses path and any nested map entries, invoking visit on each.
 func touched(path Path, value any, visit func(Path, any) bool) bool {
 	if !visit(path, value) {
 		return false
@@ -280,7 +280,7 @@ func touched(path Path, value any, visit func(Path, any) bool) bool {
 	return true
 }
 
-// Lock that refuses the write, false when every lock allows it
+// writeCheck returns the first lock blocking sets or unsets, or false if all changes are permitted.
 func writeCheck(sets *pathMap, unsets []Path, locks []Lock) (Lock, bool) {
 	for _, p := range unsets {
 		if lock, ok := covering(locks, p); ok {
@@ -307,7 +307,7 @@ func writeCheck(sets *pathMap, unsets []Path, locks []Lock) (Lock, bool) {
 	return Lock{}, false
 }
 
-// Set object keyed by the plane's spelling of each key, and the list of keys unset
+// encodeChanges encodes sets and unsets into wire-format maps and path strings.
 func encodeChanges(sets *pathMap, unsets []Path) (map[string]any, []string) {
 	setBody := make(map[string]any, len(sets.entries))
 	for _, e := range sets.entries {

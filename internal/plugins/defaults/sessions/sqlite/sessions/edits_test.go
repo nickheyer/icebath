@@ -10,7 +10,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// editsRow reads the text, the text sent to the model, the display kind and the display metadata of one row
+// editsRow reads content, api_content, display_kind, and display_metadata for a message row.
 func editsRow(t *testing.T, st *store, row int64) (text, sent, display, metadata string) {
 	t.Helper()
 	if err := st.readRetrying(t.Context(), func(db *sql.DB) error {
@@ -22,8 +22,7 @@ func editsRow(t *testing.T, st *store, row int64) (text, sent, display, metadata
 	return text, sent, display, metadata
 }
 
-// SetUserText rewrites one active user row of the session and nothing else, and with metadata merges it into the display metadata, where
-// a null value removes a key and the keys another writer set stay, and clears the text sent to the model. Each rewrite moves the revision
+// SetUserText updates an active user message's content, merges metadata (nil keys delete, non-nil patch clears api_content), and bumps transcript revision.
 func TestSetUserTextRewritesOneActiveUserRow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -41,22 +40,22 @@ func TestSetUserTextRewritesOneActiveUserRow(t *testing.T) {
 	}
 	revision := revisionOf(t, st, id)
 	if changed, err := st.SetUserText(ctx, id, sent.GetId(), "second, expanded", nil); err != nil || !changed {
-		t.Fatalf("the rewrite of a user row answered %v, %v", changed, err)
+		t.Fatalf("SetUserText(nil) = %v, %v", changed, err)
 	}
 	if text, sentText, _, _ := editsRow(t, st, sent.GetId()); text != "second, expanded" || sentText != "second with a recall" {
-		t.Errorf("without metadata the row reads %q sent as %q, want the new text and the sent text kept", text, sentText)
+		t.Errorf("without metadata: text=%q api_content=%q, want updated text and preserved api_content", text, sentText)
 	}
 	if moved := revisionOf(t, st, id); moved == revision {
-		t.Error("the rewrite did not move the transcript revision")
+		t.Error("SetUserText did not increment transcript revision")
 	}
 	if changed, err := st.SetUserText(ctx, id, sent.GetId(), "second, final", map[string]any{"typed": "second"}); err != nil || !changed {
-		t.Fatalf("the rewrite with metadata answered %v, %v", changed, err)
+		t.Fatalf("SetUserText(metadata) = %v, %v", changed, err)
 	}
 	if text, sentText, _, metadata := editsRow(t, st, sent.GetId()); text != "second, final" || sentText != "" || metadata != `{"typed":"second"}` {
-		t.Errorf("with metadata the row reads %q sent as %q with %s", text, sentText, metadata)
+		t.Errorf("with metadata: text=%q api_content=%q metadata=%s", text, sentText, metadata)
 	}
 	if changed, err := st.SetUserText(ctx, id, refused.GetId(), "ask again", map[string]any{"typed": "ask"}); err != nil || !changed {
-		t.Fatalf("the rewrite of the refused row answered %v, %v", changed, err)
+		t.Fatalf("SetUserText on refused row = %v, %v", changed, err)
 	}
 	var stored *sessionsv1.Message
 	if err := st.readRetrying(ctx, func(db *sql.DB) error {
@@ -67,59 +66,57 @@ func TestSetUserTextRewritesOneActiveUserRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored.GetRefused() != "The model refused this." {
-		t.Errorf("the merge dropped the refusal notice another writer set: %q", stored.GetRefused())
+		t.Errorf("metadata merge dropped refusal notice: %q", stored.GetRefused())
 	}
 	if changed, err := st.SetUserText(ctx, id, sent.GetId(), "second, final", map[string]any{"typed": nil}); err != nil || !changed {
-		t.Fatalf("the rewrite that removes a key answered %v, %v", changed, err)
+		t.Fatalf("SetUserText removing metadata key = %v, %v", changed, err)
 	}
 	if _, _, _, metadata := editsRow(t, st, sent.GetId()); metadata != "" {
-		t.Errorf("a null value left the metadata %s", metadata)
+		t.Errorf("null metadata value retained metadata %s", metadata)
 	}
-	// Empty metadata merges nothing into the metadata the row holds, and still clears the text the model was sent, as session.user_content
-	// does with an empty patch
+	// Empty metadata preserves existing metadata while still clearing api_content, matching session.user_content.
 	fencedExec(t, st, `UPDATE messages SET api_content = ? WHERE id = ?`, "ask with a recall", refused.GetId())
 	_, _, _, kept := editsRow(t, st, refused.GetId())
 	if changed, err := st.SetUserText(ctx, id, refused.GetId(), "ask once more", map[string]any{}); err != nil || !changed {
-		t.Fatalf("the rewrite with empty metadata answered %v, %v", changed, err)
+		t.Fatalf("SetUserText(empty map) = %v, %v", changed, err)
 	}
 	if text, sentText, _, metadata := editsRow(t, st, refused.GetId()); text != "ask once more" || sentText != "" || kept == "" || metadata != kept {
-		t.Errorf("with empty metadata the row reads %q sent as %q with %s, want the metadata %s kept and the sent text cleared", text, sentText,
+		t.Errorf("with empty map: text=%q api_content=%q metadata=%s, want preserved metadata %s and cleared api_content", text, sentText,
 			metadata, kept)
 	}
-	// Bytes that are no UTF-8 are stored as the replacement character, as insert stores them, so a later match of the text finds the row
+	// Invalid UTF-8 bytes are normalized to the replacement character identically to insertion.
 	if changed, err := st.SetUserText(ctx, id, sent.GetId(), "second \xff byte", nil); err != nil || !changed {
-		t.Fatalf("the rewrite with bytes that are no UTF-8 answered %v, %v", changed, err)
+		t.Fatalf("SetUserText with invalid UTF-8 = %v, %v", changed, err)
 	}
 	if text, _, _, _ := editsRow(t, st, sent.GetId()); text != "second \xef\xbf\xbd byte" {
-		t.Errorf("the bytes that are no UTF-8 were stored as %q", text)
+		t.Errorf("invalid UTF-8 stored as %q", text)
 	}
 	for _, c := range []struct {
 		session string
 		message int64
 	}{{id, reply.GetId()}, {id, elsewhere.GetId()}, {id, 0}, {"", sent.GetId()}, {"nobody", sent.GetId()}} {
 		if changed, err := st.SetUserText(ctx, c.session, c.message, "nope", nil); err != nil || changed {
-			t.Errorf("the rewrite of row %d in %q answered %v, %v", c.message, c.session, changed, err)
+			t.Errorf("SetUserText(%q, %d) = %v, %v", c.session, c.message, changed, err)
 		}
 	}
 	if _, err := st.Rewind(ctx, id, sent.GetId()); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := st.SetUserText(ctx, id, sent.GetId(), "nope", nil); err != nil || changed {
-		t.Errorf("the rewrite of a rewound row answered %v, %v", changed, err)
+		t.Errorf("SetUserText on rewound row = %v, %v", changed, err)
 	}
 	if text, _, _, _ := editsRow(t, st, elsewhere.GetId()); text != "elsewhere" {
-		t.Errorf("another session's row reads %q", text)
+		t.Errorf("other session row text = %q", text)
 	}
 	if _, err := st.SetUserText(ctx, id, refused.GetId(), "x", map[string]any{"bad": func() {}}); err == nil {
-		t.Error("metadata that is not JSON was stored")
+		t.Error("non-JSON metadata succeeded")
 	} else if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonInvalidParams {
-		t.Errorf("metadata that is not JSON answered %v", err)
+		t.Errorf("non-JSON metadata error = %v", err)
 	}
 }
 
-// Deactivate takes one row of the session out of the transcript and keeps it stored, leaves an inactive row as it is without moving the
-// revision, and answers false outside the session. DeactivateKind does it for every active row of a display kind and counts them. Both
-// count the session's messages again
+// Deactivate marks one session row inactive without deleting it, ignores already-inactive or foreign rows without bumping revision,
+// and recounts messages; DeactivateKind does the same across active rows matching a display kind.
 func TestDeactivateTakesRowsOutOfTheTranscript(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -139,51 +136,50 @@ func TestDeactivateTakesRowsOutOfTheTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n, err := st.DeactivateKind(ctx, id, "model_switch"); err != nil || n != 1 {
-		t.Errorf("the kind deactivated %d rows (%v), want the one active row", n, err)
+		t.Errorf("DeactivateKind = %d (%v), want 1 active row", n, err)
 	}
 	if n, err := st.DeactivateKind(ctx, id, "model_switch"); err != nil || n != 0 {
-		t.Errorf("the kind deactivated %d rows again (%v)", n, err)
+		t.Errorf("second DeactivateKind = %d (%v), want 0", n, err)
 	}
 	for _, c := range [][2]string{{id, ""}, {"", "model_switch"}, {"nobody", "model_switch"}} {
 		if n, err := st.DeactivateKind(ctx, c[0], c[1]); err != nil || n != 0 {
-			t.Errorf("the kind %q of %q deactivated %d rows (%v)", c[1], c[0], n, err)
+			t.Errorf("DeactivateKind(%q, %q) = %d (%v)", c[0], c[1], n, err)
 		}
 	}
 	if messages, _ := rowsCounts(t, st, id); messages != 2 {
-		t.Errorf("the session counts %d messages, want 2", messages)
+		t.Errorf("session message count = %d, want 2", messages)
 	}
 	if held, err := st.Deactivate(ctx, id, reply.GetId()); err != nil || !held {
-		t.Fatalf("the deactivation of the reply answered %v, %v", held, err)
+		t.Fatalf("Deactivate(reply) = %v, %v", held, err)
 	}
 	revision := revisionOf(t, st, id)
 	if held, err := st.Deactivate(ctx, id, reply.GetId()); err != nil || !held {
-		t.Errorf("the deactivation of an inactive row answered %v, %v", held, err)
+		t.Errorf("Deactivate on inactive row = %v, %v", held, err)
 	}
 	if revisionOf(t, st, id) != revision {
-		t.Error("the deactivation of an inactive row moved the revision")
+		t.Error("Deactivate on inactive row incremented revision")
 	}
 	for _, c := range []struct {
 		session string
 		message int64
 	}{{id, elsewhere.GetId()}, {id, 0}, {"", ask.GetId()}, {"nobody", ask.GetId()}} {
 		if held, err := st.Deactivate(ctx, c.session, c.message); err != nil || held {
-			t.Errorf("the deactivation of row %d in %q answered %v, %v", c.message, c.session, held, err)
+			t.Errorf("Deactivate(%q, %d) = %v, %v", c.session, c.message, held, err)
 		}
 	}
 	all := rowsAll(t, st, id)
 	if len(all) != 4 || !all[1].GetRemoved() || !all[2].GetRemoved() || all[0].GetRemoved() {
-		t.Errorf("the session stores %v with the states %v %v %v", rowsTexts(all), all[0].GetRemoved(), all[1].GetRemoved(), all[2].GetRemoved())
+		t.Errorf("session rows = %v removed=%v %v %v", rowsTexts(all), all[0].GetRemoved(), all[1].GetRemoved(), all[2].GetRemoved())
 	}
 	if messages, _ := rowsCounts(t, st, id); messages != 1 {
-		t.Errorf("the session counts %d messages, want 1", messages)
+		t.Errorf("session message count = %d, want 1", messages)
 	}
 	if model, err := st.Messages(ctx, other, sessions.Model); err != nil || len(model) != 1 {
-		t.Errorf("another session reads %d active rows (%v)", len(model), err)
+		t.Errorf("other session active rows = %d (%v)", len(model), err)
 	}
 }
 
-// Restamp sets the display kind and replaces the display metadata of the newest active row with the role and exactly the text, and nil
-// metadata clears it. Empty arguments and a row that matches nothing answer false
+// Restamp sets display_kind and replaces display_metadata on the newest active row matching role and content, returning false on empty args or no match.
 func TestRestampMarksTheNewestMatchingRow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -196,24 +192,24 @@ func TestRestampMarksTheNewestMatchingRow(t *testing.T) {
 	}
 	revision := revisionOf(t, st, id)
 	if stamped, err := st.Restamp(ctx, id, sessionsv1.Role_ROLE_ASSISTANT, "done", "final", map[string]any{"by": "goal"}); err != nil || !stamped {
-		t.Fatalf("the restamp answered %v, %v", stamped, err)
+		t.Fatalf("Restamp = %v, %v", stamped, err)
 	}
 	if _, _, display, metadata := editsRow(t, st, newer.GetId()); display != "final" || metadata != `{"by":"goal"}` {
-		t.Errorf("the newest row reads the kind %q with %s", display, metadata)
+		t.Errorf("newest row = kind=%q metadata=%s", display, metadata)
 	}
 	for _, row := range []int64{older.GetId(), ask.GetId()} {
 		if _, _, display, metadata := editsRow(t, st, row); display != "" || metadata != "" {
-			t.Errorf("the row %d took the kind %q with %s", row, display, metadata)
+			t.Errorf("row %d mutated to kind=%q metadata=%s", row, display, metadata)
 		}
 	}
 	if revisionOf(t, st, id) == revision {
-		t.Error("the restamp did not move the revision")
+		t.Error("Restamp did not increment transcript revision")
 	}
 	if stamped, err := st.Restamp(ctx, id, sessionsv1.Role_ROLE_ASSISTANT, "done", "final", nil); err != nil || !stamped {
-		t.Fatalf("the restamp without metadata answered %v, %v", stamped, err)
+		t.Fatalf("Restamp without metadata = %v, %v", stamped, err)
 	}
 	if _, _, display, metadata := editsRow(t, st, newer.GetId()); display != "final" || metadata != "" {
-		t.Errorf("without metadata the row reads the kind %q with %s", display, metadata)
+		t.Errorf("after clearing metadata: kind=%q metadata=%s", display, metadata)
 	}
 	for _, c := range []struct {
 		session, text, display string
@@ -228,12 +224,12 @@ func TestRestampMarksTheNewestMatchingRow(t *testing.T) {
 		{"nobody", "done", "final", sessionsv1.Role_ROLE_ASSISTANT},
 	} {
 		if stamped, err := st.Restamp(ctx, c.session, c.role, c.text, c.display, nil); err != nil || stamped {
-			t.Errorf("the restamp of %q %q as %q in %q answered %v, %v", c.role, c.text, c.display, c.session, stamped, err)
+			t.Errorf("Restamp(%q, %q, %q, %q) = %v, %v", c.role, c.text, c.display, c.session, stamped, err)
 		}
 	}
 }
 
-// Every edit refuses a session that another live process runs, and changes nothing in it
+// Edit methods fail without modifying state when the target session is owned by another live process.
 func TestEditsRefuseASessionAnotherProcessRuns(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -248,7 +244,7 @@ func TestEditsRefuseASessionAnotherProcessRuns(t *testing.T) {
 	refused := func(what string, err error) {
 		t.Helper()
 		if !errors.As(err, new(*sessions.Elsewhere)) {
-			t.Errorf("%s of a session another process runs answered %v", what, err)
+			t.Errorf("%s on foreign session = %v", what, err)
 		}
 	}
 	_, err := st.SetUserText(ctx, id, ask.GetId(), "changed", nil)
@@ -260,9 +256,9 @@ func TestEditsRefuseASessionAnotherProcessRuns(t *testing.T) {
 	_, err = st.Restamp(ctx, id, sessionsv1.Role_ROLE_USER, "ask", "steer", nil)
 	refused("a restamp", err)
 	if text, _, display, _ := editsRow(t, st, ask.GetId()); text != "ask" || display != "" {
-		t.Errorf("the refused edits left the row %q with the kind %q", text, display)
+		t.Errorf("refused edits mutated row to %q kind=%q", text, display)
 	}
 	if ids, err := st.ActiveIDs(ctx, id); err != nil || len(ids) != 1 {
-		t.Errorf("the refused edits left the active rows %v (%v)", ids, err)
+		t.Errorf("refused edits left active rows %v (%v)", ids, err)
 	}
 }

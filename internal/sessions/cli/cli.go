@@ -26,22 +26,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Runs the terminal app, opening the session in the context in place of a new session
+// App runs the interactive app for the resumed session in ctx, or starts a new session.
 type App func(ctx context.Context, conn *connect.Client) error
 
-// The sessions command and its subcommands. A picked session opens in the app, and browse shows the sessions in the picker
+// Commands groups the sessions command and its subcommands.
 type Commands struct {
 	app    App
 	picker Picker
 }
 
-// Builds the sessions commands on the app given. Until a frontend gives a picker, browse lists the sessions by number
+// New creates a Commands instance for app with a default numbered Picker.
 func New(app App) *Commands {
 	return &Commands{app: app, picker: numbered{}}
 }
 
-// Makes browse show the sessions in a picker from a frontend. When that picker can't draw in the terminal, browse lists the sessions by
-// number
+// Picking configures the Picker used by browse. When the picker cannot render, browse falls back to a numbered list.
 func (c *Commands) Picking(picker Picker) {
 	c.picker = picker
 }
@@ -50,7 +49,7 @@ func Register(host *cli.CLI, commands *Commands) {
 	host.Register(commands)
 }
 
-// State of one subcommand run: its command, the session service and its connection, the app and the picker
+// run stores per-invocation CLI state and service clients.
 type run struct {
 	cmd     *cobra.Command
 	service sessionsv1connect.SessionServiceClient
@@ -65,8 +64,7 @@ func (r *run) print(text string) {
 	fmt.Fprintln(r.cmd.OutOrStdout(), text)
 }
 
-// Prints a line from a task, with a mark for its tone after the indent: a tick when it went well, a warning sign, or a cross when it went
-// wrong
+// say prints a task line prefixed by a status mark (✓, ⚠, or ✗) after any leading indentation.
 func (r *run) say(line string, tone sessionsv1.Tone) {
 	mark := map[sessionsv1.Tone]string{sessionsv1.Tone_TONE_GOOD: "✓ ", sessionsv1.Tone_TONE_WARN: "⚠ ", sessionsv1.Tone_TONE_BAD: "✗ "}[tone]
 	body := strings.TrimLeft(line, " ")
@@ -77,9 +75,7 @@ func (r *run) printf(format string, args ...any) {
 	fmt.Fprintf(r.cmd.OutOrStdout(), format+"\n", args...)
 }
 
-// printJSON prints the JSON that jsonx wrote, or returns the error it gave. The --json outputs use jsonx because it writes JSON the way
-// upstream's json.dumps does: every character past ASCII and DEL come out as \u escapes, so a C1 control or a bidi control in a stored
-// title reaches the script that reads the JSON and never acts on the terminal.
+// printJSON prints jsonx output so non-ASCII and control characters emit as \u escapes and stored control codes cannot affect the terminal.
 func (r *run) printJSON(data []byte, err error) error {
 	if err != nil {
 		return err
@@ -96,10 +92,9 @@ func (c *Commands) Commands(conn *connect.Client) []*cobra.Command {
 	group := &cobra.Command{
 		Use:     "sessions",
 		GroupID: cli.GroupSessions,
-		Short:   "List, rename, export and clean up your sessions",
-		Long: "A session is your work with the agent, kept with its history. Use these commands to find, rename, export, archive and " +
-			"delete sessions, and to keep the session store healthy.",
-		Args: cobra.NoArgs,
+		Short:   "List, rename, export, and maintain sessions",
+		Long:    "A session stores your conversation and history with the agent. Use these commands to find, rename, export, archive, delete, and maintain sessions.",
+		Args:    cobra.NoArgs,
 	}
 	for _, add := range []func(*cobra.Command, func(*cobra.Command) *run){
 		addList, addSearch, addExport, addDelete, addPrune, addArchive, addOptimize, addCleanMarkers, addOptimizeStorage, addRepair, addJournalMode,
@@ -110,15 +105,13 @@ func (c *Commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{group}
 }
 
-// Searches what was written in the stored sessions for words: each match with its session, when it was written, who wrote it and the
-// words around it, the newest first
+// addSearch registers the sessions search subcommand.
 func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var limit int
 	var oldest bool
 	search := &cobra.Command{Use: "search <words...>", Short: "Search session messages",
-		Long: "Searches what you and the agent wrote in every stored session and prints each match: its session, when it was written, who " +
-			"wrote it and the words around it. With -p, only that profile's sessions are searched. Continue a matching session " +
-			"from the Sessions screen in the terminal app, or with icebath -r and its id.",
+		Long: "Searches message text across stored sessions and prints each match with its session ID, timestamp, role, and surrounding " +
+			"snippet. With -p, searches only that profile's sessions. Continue a match from the Sessions screen or with icebath -r <id>.",
 		Example: "  icebath sessions search login bug\n  icebath sessions search --limit 5 \"rate limit\"",
 		Args:    cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
@@ -132,7 +125,7 @@ func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			hits := response.GetHits()
 			if len(hits) == 0 {
-				r.print("No message in your sessions matches those words.")
+				r.print("No messages match that query.")
 				return nil
 			}
 			c := cli.NewConsole(cmd)
@@ -143,14 +136,13 @@ func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 				who := map[sessionsv1.Role]string{sessionsv1.Role_ROLE_USER: "You", sessionsv1.Role_ROLE_ASSISTANT: "The agent",
 					sessionsv1.Role_ROLE_SYSTEM: "The system"}[hit.GetRole()]
 				if hit.GetRole() == sessionsv1.Role_ROLE_TOOL {
-					who = "A tool"
+					who = "Tool"
 					if tool := plain(hit.GetToolName()); tool != "" {
-						who = "The tool " + tool
+						who = "Tool " + tool
 					}
 				}
-				r.print(c.Paint(plain(hit.GetSessionId()), cli.Bold) + c.Paint("  "+shown(hit.GetTime())+" · "+strs.Filled(who, "A message"), cli.Dim))
-				// The store marks the match between >>> and <<<. NUL and SOH replace the marks only after plain drops every NUL and SOH
-				// in the stored text, so stored text can never fake a mark.
+				r.print(c.Paint(plain(hit.GetSessionId()), cli.Bold) + c.Paint("  "+shown(hit.GetTime())+" · "+strs.Filled(who, "Message"), cli.Dim))
+				// Store snippets wrap matches in >>> and <<<. Replace them with NUL and SOH only after plain strips existing NUL/SOH bytes.
 				snippet := plain(hit.GetSnippet())
 				snippet = strings.ReplaceAll(strings.ReplaceAll(snippet, ">>>", "\x00"), "<<<", "\x01")
 				var line strings.Builder
@@ -165,18 +157,17 @@ func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			return nil
 		}}
-	search.Flags().IntVar(&limit, "limit", 20, "The most matches to print")
-	search.Flags().BoolVar(&oldest, "oldest", false, "Print the oldest matches first")
+	search.Flags().IntVar(&limit, "limit", 20, "Maximum number of matches to print")
+	search.Flags().BoolVar(&oldest, "oldest", false, "Print oldest matches first")
 	parent.AddCommand(search)
 }
 
-// Error when no session has the id typed, or an id that starts with the text typed. A script can pass an id it read from stored or
-// foreign text, so the id prints through plain.
+// notFound returns a sanitized error when no session matches the given ID or unique prefix.
 func notFound(raw string) error {
-	return fmt.Errorf("There is no session %s. Run icebath sessions list to find its id.", plain(raw))
+	return fmt.Errorf("Session %s not found. Run icebath sessions list to view existing sessions.", plain(raw))
 }
 
-// Prints labels and their values, each value after its label padded to the widest
+// facts prints key-value pairs with values aligned to the widest label.
 func (r *run) facts(pairs [][2]string) {
 	width := 0
 	for _, pair := range pairs {
@@ -187,7 +178,7 @@ func (r *run) facts(pairs [][2]string) {
 	}
 }
 
-// named returns the words a sentence uses for a session: the title in quotes, otherwise the session id
+// named formats a session reference for messages using its quoted title if present, or its ID otherwise.
 func named(s *sessionsv1.Session) string {
 	if title := plain(s.GetTitle()); title != "" {
 		return "“" + title + "”"
@@ -195,16 +186,12 @@ func named(s *sessionsv1.Session) string {
 	return plain(s.GetId())
 }
 
-// plain returns stored text as one line that is safe to print in a terminal. term.SanitizeDisplay removes the escape sequences and
-// control characters that could clear the screen, retitle the window or hide a line, and every run of spaces and line breaks
-// becomes one space. term.StripToolMetadata then removes the bidi controls that would turn the columns after the text around and the
-// Unicode TAG characters a terminal never shows.
+// plain sanitizes stored text into a single terminal-safe line without ANSI escapes, control codes, bidi controls, or Unicode TAG characters.
 func plain(text string) string {
 	return strs.Line(term.StripToolMetadata(term.SanitizeDisplay(text)))
 }
 
-// lostText returns the start of a lost message for the discard list, at most 80 characters on one line. term.StripANSI removes the
-// escape sequences, every character a terminal does not print becomes a space, and every run of spaces becomes one space.
+// lostText formats up to 80 printable single-line characters of a lost message preview after stripping ANSI escapes.
 func lostText(text string) string {
 	line := strs.Line(strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
@@ -215,7 +202,7 @@ func lostText(text string) string {
 	return strs.Fit(line, 80, "...")
 }
 
-// Finds the session by its id, or by the start of an id no other session shares
+// resolve looks up a session by exact ID or unique prefix.
 func (r *run) resolve(raw string) (*sessionsv1.Session, error) {
 	response, err := r.service.Resolve(r.ctx(), &sessionsv1.ResolveRequest{Ref: strings.TrimSpace(raw)})
 	if connect.CodeOf(err) == connect.CodeNotFound {
@@ -227,8 +214,7 @@ func (r *run) resolve(raw string) (*sessionsv1.Session, error) {
 	return response.GetSession(), nil
 }
 
-// Whether the user answers yes. Any other answer prints the declined text, and nothing changes. Without a terminal for the answer,
-// the error says how to run the command unattended
+// confirm prompts for y/yes confirmation, printing declined otherwise. Returns an error mentioning unattended if stdin is non-interactive.
 func (r *run) confirm(question, declined, unattended string) (bool, error) {
 	c := cli.NewConsole(r.cmd)
 	answer, ok := c.Answer(question)
@@ -237,9 +223,9 @@ func (r *run) confirm(question, declined, unattended string) (bool, error) {
 		if !c.Interactive() {
 			hint := " Run it in a terminal."
 			if unattended != "" {
-				hint = " Pass " + unattended + " to run it without asking."
+				hint = " Pass " + unattended + " to run it without prompting."
 			}
-			return false, errors.New("Nothing changed, because there is no terminal to answer in." + hint)
+			return false, errors.New("Nothing changed because no interactive terminal is available." + hint)
 		}
 		r.print(declined)
 		return false, nil
@@ -251,7 +237,7 @@ func (r *run) confirm(question, declined, unattended string) (bool, error) {
 	return false, nil
 }
 
-// How long ago a time was, as listings show it: in its largest whole unit within a week, a day ago as yesterday, otherwise its day
+// ago formats a timestamp relative to now using the largest unit within a week, Yesterday, or YYYY-MM-DD.
 func ago(t time.Time) string {
 	switch d := time.Since(t); {
 	case t.IsZero():
@@ -266,8 +252,7 @@ func ago(t time.Time) string {
 	return t.Local().Format("2006-01-02")
 }
 
-// Full path for a path typed in this shell. A leading ~ means the home folder, and a relative path starts from this shell's folder
-// rather than from the server's working folder. A trailing separator stays on, and - or an empty path comes back unchanged
+// full resolves a CLI path relative to the user's home or current directory rather than the server's working directory, preserving "", "-", and trailing separators.
 func full(path string) string {
 	expanded := fsx.ExpandHome(strings.TrimSpace(path))
 	if expanded == "" || expanded == "-" || filepath.IsAbs(expanded) {
@@ -290,12 +275,12 @@ func updated(s *sessionsv1.Session) time.Time {
 	return s.GetUpdated().AsTime()
 }
 
-// When a session was last used, such as Just now, Yesterday, 3 hours ago or a date
+// Used returns a human-readable relative timestamp for when the session was last active.
 func Used(s *sessionsv1.Session) string {
 	return ago(updated(s))
 }
 
-// source returns the session source the way listings show it: where the session is now, and where it started when the two differ
+// source formats a session's display source, noting the original source when it differs from the current surface.
 func source(s *sessionsv1.Session) string {
 	if s.GetSurface() != "" && s.GetSurface() != s.GetSource() {
 		return plain(s.GetSurface()) + ", started in " + plain(s.GetSource())
@@ -303,7 +288,7 @@ func source(s *sessionsv1.Session) string {
 	return plain(s.GetSource())
 }
 
-// workspace returns the project folder name for a session, which is the last part of its git root or folder path
+// workspace returns the short project directory name from the session's git root or working directory.
 func workspace(s *sessionsv1.Session) string {
 	key := strings.TrimRight(cmp.Or(s.GetGitRoot(), s.GetDirectory()), `/\`)
 	if key == "" {
@@ -316,7 +301,7 @@ func addList(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var sourceFlag, workspaceFlag string
 	var limit int
 	list := &cobra.Command{Use: "list", Short: "List your recent sessions",
-		Long: "Lists the most recent sessions with their title, where they came from, their folder and when they were last used.",
+		Long: "Lists recent sessions with their title, source, project directory, and last active time.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
 			filter := &sessionsv1.Filter{Limit: int32(limit), Source: sourceFlag, Workspace: workspaceFlag, ByStart: true}
@@ -327,7 +312,7 @@ func addList(parent *cobra.Command, at func(*cobra.Command) *run) {
 			rows := response.GetSessions()
 			if len(rows) == 0 {
 				if sourceFlag != "" || workspaceFlag != "" {
-					r.print("No session matches. Run icebath sessions list without --source and --workspace to see every session.")
+					r.print("No matching sessions. Run icebath sessions list without --source or --workspace to view all sessions.")
 				} else {
 					r.print("No sessions yet.")
 				}
@@ -366,20 +351,20 @@ func addList(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			cli.NewConsole(cmd).Table(headers, table)
 			if response.GetMore() {
-				r.printf("\nMore sessions are not shown. Add --limit %s to see more.", strs.Number(float64(2*limit)))
+				r.printf("\nAdditional sessions are omitted. Pass --limit %s to show more.", strs.Number(float64(2*limit)))
 			}
 			return nil
 		}}
 	list.Flags().StringVar(&sourceFlag, "source", "", "Only sessions from this source, such as cli or telegram")
-	list.Flags().IntVar(&limit, "limit", 20, "Largest number of sessions to show")
-	list.Flags().StringVar(&workspaceFlag, "workspace", "", "Only sessions for one project, matched by its name or by any part in its path")
+	list.Flags().IntVar(&limit, "limit", 20, "Maximum number of sessions to display")
+	list.Flags().StringVar(&workspaceFlag, "workspace", "", "Filter by project name or directory substring")
 	parent.AddCommand(list)
 }
 
 func addDelete(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var yes bool
 	command := &cobra.Command{Use: "delete <session_id>", Short: "Delete a session",
-		Long: "Deletes the session and its history, after asking. The id may be the start of one, as long as no other id starts the same.",
+		Long: "Deletes a session and its message history after confirmation. Accepts a full ID or unique prefix.",
 		Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
 			session, err := r.resolve(args[0])
@@ -392,7 +377,7 @@ func addDelete(parent *cobra.Command, at func(*cobra.Command) *run) {
 				if session.GetPinned() {
 					kind = "pinned session"
 				}
-				question := fmt.Sprintf("Delete the %s %s and all its messages? Its history can't be brought back. [y/N] ", kind, named(session))
+				question := fmt.Sprintf("Delete the %s %s and all its messages? Its history cannot be recovered. [y/N] ", kind, named(session))
 				ok, err := r.confirm(question, "Nothing was deleted.", "--yes")
 				if err != nil || !ok {
 					return err
@@ -419,8 +404,8 @@ func addDelete(parent *cobra.Command, at func(*cobra.Command) *run) {
 }
 
 func addRename(parent *cobra.Command, at func(*cobra.Command) *run) {
-	parent.AddCommand(&cobra.Command{Use: "rename <session_id> <title...>", Short: "Set or change the title of a session",
-		Long: "Gives the session the title you write after its id.", Example: "  icebath sessions rename 3f2a9c Refactor the parser",
+	parent.AddCommand(&cobra.Command{Use: "rename <session_id> <title...>", Short: "Set or rename a session title",
+		Long: "Sets the title of the specified session.", Example: "  icebath sessions rename 3f2a9c Refactor the parser",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
@@ -431,11 +416,11 @@ func addRename(parent *cobra.Command, at func(*cobra.Command) *run) {
 			title := strings.Join(args[1:], " ")
 			switch {
 			case strings.TrimSpace(title) == "":
-				return errors.New("Give the session a title.")
+				return errors.New("Title cannot be empty.")
 			case strings.ContainsAny(title, "\r\n"):
-				return errors.New("A title must fit on one line.")
+				return errors.New("Title must fit on a single line.")
 			}
-			// A title is no turn's work, so the rename carries the revision it read and no generation
+			// Renames do not depend on turn state, so pass only the expected revision.
 			if _, err := sessions.Resend(r.ctx(), session, sessions.Reread(r.service, session.GetId(), session.GetProfile()),
 				func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.RenameResponse, error) {
 					revision, _ := sessions.Fences(read)
@@ -447,19 +432,19 @@ func addRename(parent *cobra.Command, at func(*cobra.Command) *run) {
 				}
 				return reason(r.ctx(), err)
 			}
-			r.printf("✓ The session %s is now called %s.", plain(session.GetId()), plain(title))
+			r.printf("✓ Renamed session %s to %s.", plain(session.GetId()), plain(title))
 			return nil
 		}})
 }
 
 func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
 	parent.AddCommand(&cobra.Command{Use: "stats", Short: "Show session counts and storage use",
-		Long: "Shows session store statistics, such as its session count, message count and size.",
+		Long: "Shows session store statistics including session count, message count, and database size.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
 			stats, err := r.service.Stats(r.ctx(), &sessionsv1.StatsRequest{})
 			if err != nil {
-				return fmt.Errorf("icebath can't open your saved sessions. Run icebath sessions repair to fix them, which makes a backup first.\n%w",
+				return fmt.Errorf("icebath cannot open your saved sessions. Run icebath sessions repair (which creates a backup first) to fix them.\n%w",
 					reason(r.ctx(), err))
 			}
 			r.printf("Saved sessions for %s\n", plain(stats.GetProfile()))
@@ -474,8 +459,8 @@ func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
 				pairs = append(pairs, [2]string{"File", plain(stats.GetPath())}, [2]string{"Journal mode", plain(stats.GetJournalMode())})
 			}
 			if indexing := stats.GetIndexing(); indexing != nil {
-				pairs = append(pairs, [2]string{"Search index", fmt.Sprintf("Rebuilding, %d%% done, %s of %s messages. Searches read the rest "+
-					"directly meanwhile.", indexing.GetPercent(), strs.Number(float64(indexing.GetIndexed())), strs.Number(float64(indexing.GetTotal())))})
+				pairs = append(pairs, [2]string{"Search index", fmt.Sprintf("Rebuilding (%d%% done, %s of %s messages; searches scan remaining "+
+					"messages directly)", indexing.GetPercent(), strs.Number(float64(indexing.GetIndexed())), strs.Number(float64(indexing.GetTotal())))})
 			}
 			if health := stats.GetHealth(); health != nil {
 				pairs = append(pairs, [2]string{"Health", healthWords(health)})
@@ -485,17 +470,16 @@ func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
 		}})
 }
 
-// healthWords returns the stats line for the health that the service reports: damaged, unreadable with the kind of error, no database
-// file yet, or good
+// healthWords formats the store health probe status for stats output.
 func healthWords(health *sessionsv1.Probe) string {
 	switch {
 	case health.GetState() == string(sessions.StateCorrupt) || health.GetDetail() == sessions.DetailCorrupt:
-		return "Damaged. Run icebath sessions repair to fix it, which makes a backup first."
+		return "Damaged. Run icebath sessions repair (creates a backup first) to fix it."
 	case health.GetStatus() != string(sessions.ProbeOK):
 		if detail := plain(health.GetDetail()); detail != "" {
-			return "Can't be read right now, " + detail
+			return "Cannot be read right now: " + detail
 		}
-		return "Can't be read right now"
+		return "Cannot be read right now"
 	case health.GetDetail() == sessions.DetailUninitialized:
 		return "No database file yet"
 	}
@@ -524,33 +508,33 @@ func addPins(parent *cobra.Command, at func(*cobra.Command) *run) {
 						err = notFound(raw)
 					}
 				}
-				// A session that is not there prints the not found line, and any other failure prints the reason the service gives
+				// Print resolution or update failures and continue with remaining session IDs.
 				if err != nil {
 					r.print(reason(r.ctx(), err).Error())
 					failure = err
 					continue
 				}
-				line := fmt.Sprintf("✓ %s the session %s", verb, plain(session.GetId()))
+				line := fmt.Sprintf("✓ %s session %s", verb, plain(session.GetId()))
 				if title := plain(session.GetTitle()); title != "" {
 					line += ", “" + title + "”"
 				}
 				r.print(line + ".")
 			}
-			// The last failure stays under the closing words, so a server that went away or a refused password is still said as such
+			// Preserve the last failure so callers can detect connection or auth errors.
 			if failure != nil {
-				return &said{text: fmt.Sprintf("Some of those sessions were not %s, as said above.", strings.ToLower(verb)), cause: failure}
+				return &said{text: fmt.Sprintf("Some sessions could not be %s (see errors above).", strings.ToLower(verb)), cause: failure}
 			}
 			return nil
 		}
 	}
 	parent.AddCommand(&cobra.Command{Use: "pin <session_ids...>", Short: "Pin sessions so they are never archived",
-		Long: "Pins one or more sessions. A pinned session is never archived for being idle and always shows in lists.",
+		Long: "Pins one or more sessions so they are excluded from automatic archiving and remain visible in lists.",
 		Args: cobra.MinimumNArgs(1), RunE: pin(true)})
 	parent.AddCommand(&cobra.Command{Use: "unpin <session_ids...>", Short: "Unpin sessions",
-		Long: "Takes the pin off one or more sessions, so they can be archived for being idle again.", Args: cobra.MinimumNArgs(1),
+		Long: "Removes pins from one or more sessions so they can be archived when idle.", Args: cobra.MinimumNArgs(1),
 		RunE: pin(false)})
 	var asJSON bool
-	pinned := &cobra.Command{Use: "pinned", Short: "List your pinned sessions", Long: "Lists every pinned session.", Args: cobra.NoArgs,
+	pinned := &cobra.Command{Use: "pinned", Short: "List your pinned sessions", Long: "Lists all pinned sessions.", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
 			response, err := r.service.List(r.ctx(), &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{OnlyPinned: true, IncludeArchived: true, IncludeEmpty: true}})
@@ -585,16 +569,16 @@ func addPins(parent *cobra.Command, at func(*cobra.Command) *run) {
 			cli.NewConsole(cmd).Table([]string{"Title", "Last used", "Source", "ID"}, table)
 			return nil
 		}}
-	pinned.Flags().BoolVar(&asJSON, "json", false, "Print the list as JSON, for scripts that back up or restore pins")
+	pinned.Flags().BoolVar(&asJSON, "json", false, "Print the list as JSON for backup or restore scripts")
 	parent.AddCommand(pinned)
 }
 
 func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var admissions []string
 	var yes bool
-	command := &cobra.Command{Use: "discard <session>", Short: "Unblock a session that icebath stopped mid-reply",
-		Long: "When icebath stops in the middle of a reply, the message that was lost blocks the session until you discard it. discard does " +
-			"that from the command line, as /discard does in a session. The lost message is not sent again.",
+	command := &cobra.Command{Use: "discard <session>", Short: "Unblock a session stopped mid-reply",
+		Long: "When icebath stops mid-reply, the interrupted message blocks the session until discarded. This CLI command runs the " +
+			"equivalent of /discard; discarded messages are not re-sent.",
 		Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
 			lost, err := r.service.Lost(r.ctx(), &sessionsv1.LostRequest{Session: args[0]})
@@ -617,18 +601,18 @@ func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			if len(unknown) > 0 {
 				slices.Sort(unknown)
-				return errors.New("These are not lost messages from this session: " + strings.Join(unknown, ", ") + ".")
+				return errors.New("Unknown or already handled admission IDs for this session: " + strings.Join(unknown, ", ") + ".")
 			}
 			if len(chosen) == 0 {
-				r.printf("The session %s has no lost message, so there is nothing to discard.", plain(lost.GetSessionId()))
+				r.printf("Session %s has no lost messages to discard.", plain(lost.GetSessionId()))
 				return nil
 			}
 			if !yes {
 				if !xterm.IsTerminal(os.Stdin.Fd()) {
-					return errors.New("Nothing was discarded, because there is no terminal to ask in. Pass --yes to discard without asking.")
+					return errors.New("Nothing was discarded because no interactive terminal is available. Pass --yes to discard without prompting.")
 				}
-				r.printf("The session %s has %s that icebath lost:", plain(lost.GetSessionId()), strs.Count(len(chosen), "lost message"))
-				// Each lost message shows its id and the start of its text, because icebath never sends a lost message again automatically
+				r.printf("Session %s has %s:", plain(lost.GetSessionId()), strs.Count(len(chosen), "lost message"))
+				// Show each lost message ID and preview text because lost messages are not automatically re-sent.
 				for _, id := range chosen {
 					if text := texts[id]; text != "" {
 						r.print("  " + plain(id) + ": “" + text + "”")
@@ -636,7 +620,7 @@ func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 					}
 					r.print("  " + plain(id))
 				}
-				ok, err := r.confirm("Discard them? They are marked as handled and never sent again. [y/N] ", "Nothing was discarded.", "--yes")
+				ok, err := r.confirm("Discard them? Marked messages will not be re-sent. [y/N] ", "Nothing was discarded.", "--yes")
 				if err != nil || !ok {
 					return err
 				}
@@ -650,13 +634,12 @@ func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			return nil
 		}}
-	command.Flags().StringArrayVar(&admissions, "admission", nil, "Lost message to discard by id, instead of all of them, repeatable")
-	command.Flags().BoolVarP(&yes, "yes", "y", false, "Go ahead without asking, which you need when no terminal can ask")
+	command.Flags().StringArrayVar(&admissions, "admission", nil, "Lost admission ID to discard instead of all (repeatable)")
+	command.Flags().BoolVarP(&yes, "yes", "y", false, "Proceed without confirmation (required in non-interactive shells)")
 	parent.AddCommand(command)
 }
 
-// prompts returns the prompt findings for the --json report, each an object with the keys id, prompt_chars and reason, and an empty list
-// when there is no finding
+// prompts converts prompt findings into JSON objects for --json output.
 func prompts(findings []*sessionsv1.PromptFinding) []any {
 	out := make([]any, 0, len(findings))
 	for _, f := range findings {
@@ -668,9 +651,9 @@ func prompts(findings []*sessionsv1.PromptFinding) []any {
 func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var apply, asJSON bool
 	command := &cobra.Command{Use: "repair-prompts [session_id]", Short: "Find and clear damaged system prompts",
-		Long: "Finds saved system prompts that lack the guidance their tools need, so a session would continue with a damaged prompt. Clearing " +
-			"a prompt makes the next reply build and save a healthy one. Prompts whose tools cannot be read are reported and never changed by " +
-			"a scan. Nothing changes unless you pass --apply. Naming a session clears its prompt even when the prompt is healthy.",
+		Long: "Finds saved system prompts missing required tool guidance so sessions do not continue with broken prompts. Clearing a " +
+			"prompt forces the next reply to rebuild and save a valid one. Prompts with unreadable tool metadata are reported untouched. " +
+			"Nothing changes unless --apply is passed; passing a session ID clears its prompt unconditionally.",
 		Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
 			target := ""
@@ -684,7 +667,7 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 				}
 				return err
 			}
-			// payload prints the report as JSON, its keys in the order upstream writes them and an empty list for nothing cleared
+			// payload prints the repair report as JSON with an empty array when nothing was cleared.
 			payload := func(cleared []string) error {
 				return r.printJSON(jsonx.Indent(jsonx.NewObject("findings", prompts(report.GetFindings()), "unverifiable",
 					prompts(report.GetUnverifiable()), "apply", apply, "cleared", cleared), true))
@@ -694,11 +677,11 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 				case asJSON:
 					return payload(nil)
 				case report.GetEmpty():
-					r.printf("%s has no saved system prompt, so there is nothing to clear.", plain(report.GetSessionId()))
+					r.printf("Session %s has no saved system prompt.", plain(report.GetSessionId()))
 				default:
 					r.print("✓ No saved system prompt is damaged.")
 					if n := len(report.GetUnverifiable()); n > 0 {
-						r.printf("%s could not be checked because they have too little tool information, and were not changed.",
+						r.printf("%s could not be verified due to missing tool metadata and remained unchanged.",
 							strs.Count(n, "saved prompt"))
 					}
 				}
@@ -709,19 +692,19 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 					r.printf("  %s, %s: %s", plain(f.GetId()), strs.Counted(float64(f.GetPromptChars()), "characters"), strs.Sentence(plain(f.GetReason())))
 				}
 				if n := len(report.GetUnverifiable()); n > 0 {
-					r.printf("\nSkipped %s that keep too little about their tools to check.", strs.Count(n, "saved prompt"))
+					r.printf("\nSkipped %s missing tool metadata needed for verification.", strs.Count(n, "saved prompt"))
 				}
 			}
 			if !apply {
 				if asJSON {
 					return payload(nil)
 				}
-				r.printf("\n%s can be repaired. Run the command again with --apply to clear them. The next reply in each session builds a "+
-					"healthy prompt, which misses the prompt cache once.", strs.Count(len(report.GetFindings()), "saved prompt"))
+				r.printf("\n%s can be repaired. Re-run with --apply to clear them; the next reply rebuilds each prompt (causing one prompt "+
+					"cache miss).", strs.Count(len(report.GetFindings()), "saved prompt"))
 				return nil
 			}
 			if !asJSON {
-				ok, err := r.confirm(fmt.Sprintf("Clear %s? Each session builds a new one at its next reply. [y/N] ",
+				ok, err := r.confirm(fmt.Sprintf("Clear %s? Each session will rebuild its prompt on the next reply. [y/N] ",
 					strs.Count(len(report.GetFindings()), "saved prompt")), "Nothing changed.", "--json")
 				if err != nil || !ok {
 					return err
@@ -734,10 +717,10 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 			if asJSON {
 				return payload(applied.GetCleared())
 			}
-			r.printf("\n✓ Cleared %s. The next reply in each session builds and saves a healthy prompt.", strs.Count(len(applied.GetCleared()), "saved prompt"))
+			r.printf("\n✓ Cleared %s. Each session will rebuild and save a new prompt on its next reply.", strs.Count(len(applied.GetCleared()), "saved prompt"))
 			return nil
 		}}
-	command.Flags().BoolVar(&apply, "apply", false, "Clear the damaged prompts instead of only reporting them")
+	command.Flags().BoolVar(&apply, "apply", false, "Clear damaged prompts instead of only reporting them")
 	command.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON, and with --apply clear without asking")
 	parent.AddCommand(command)
 }
@@ -746,9 +729,9 @@ func addRefreshPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var session string
 	var asJSON bool
 	command := &cobra.Command{Use: "refresh-prompts", Short: "Rebuild session system prompts",
-		Long: "After you change SOUL.md, skills or context files, refresh-prompts asks every session, or the one --session names, to rebuild " +
-			"its saved system prompt once, at its next message. History and session ids stay. Each refreshed session costs one prompt " +
-			"cache miss. refresh-prompts works while a server runs and across restarts.",
+		Long: "Marks all sessions (or the session passed to --session) to rebuild their saved system prompts on the next message after " +
+			"changes to SOUL.md, skills, or context files. History and session IDs are preserved, and each refreshed session incurs one " +
+			"prompt cache miss. Works while a server is running and across restarts.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
 			response, err := r.service.RefreshPrompts(r.ctx(), &sessionsv1.RefreshPromptsRequest{SessionId: session})
@@ -762,16 +745,16 @@ func addRefreshPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 				}
 				return r.printJSON(jsonx.Dumps(jsonx.NewObject("epoch", response.GetEpoch(), "session_id", id, "sessions", response.GetSessions()), jsonx.Style{}))
 			}
-			scope := "every session"
+			scope := "all sessions"
 			if id := response.GetSessionId(); id != "" {
-				scope = "the session " + plain(id)
+				scope = "session " + plain(id)
 			}
-			r.printf("✓ Asked %s to build its system prompt again. %s a saved prompt.", scope, strs.Count(int(response.GetSessions()), "session")+" had")
-			r.print("Each builds its prompt from SOUL.md, the context files and the settings at its next message, which misses the prompt cache once. " +
-				"Each session keeps its history.")
+			r.printf("✓ Marked %s to rebuild system prompts (%s had a saved prompt).", scope, strs.Count(int(response.GetSessions()), "session"))
+			r.print("Each session will rebuild its prompt from SOUL.md, context files, and settings on its next message, causing one prompt cache " +
+				"miss while preserving history.")
 			return nil
 		}}
-	command.Flags().StringVar(&session, "session", "", "Session to refresh, by id or the unique start of one")
+	command.Flags().StringVar(&session, "session", "", "Target session ID or unique ID prefix")
 	command.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
 	parent.AddCommand(command)
 }

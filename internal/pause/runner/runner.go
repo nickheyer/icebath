@@ -11,20 +11,19 @@ type watch struct {
 	pause *pause.Pause
 }
 
-// Registers the watch of the emergency stop as a service of the runner host: what a stop put in force or lifted in another icebath of the
-// settings folder comes to here within seconds
+// Register adds the stop-file watcher service to the runner host.
 func Register(host *runner.Runner, ps *pause.Pause) {
 	host.Register(watch{pause: ps})
 }
 
-// Runs started: none, watching the stops is no run
+// Sources returns nil because the watcher does not spawn tracked runs.
 func (watch) Sources() []runner.Source {
 	return nil
 }
 
 func (watch) Service() runner.Service {
 	return runner.Service{Name: "pause", Title: "Emergency stop",
-		About: "Applies stops started or lifted by any icebath on this computer"}
+		About: "Syncs emergency stops started or lifted by other icebath processes"}
 }
 
 func (w watch) Start(ctx context.Context, _ *runner.Runner) error {

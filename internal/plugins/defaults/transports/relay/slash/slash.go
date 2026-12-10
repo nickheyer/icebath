@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What /relay takes
+// usage describes the /relay command arguments.
 const usage = "[status | on | off]"
 
 type commands struct {
@@ -25,13 +25,11 @@ func Register(registry *slash.Registry, relay *relayserver.Relay) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: relayconfig.Name, Usage: usage, Help: "See how the relay of your providers stands, or turn it on or off",
+	return []slash.Command{{Name: relayconfig.Name, Usage: usage, Help: "Show relay status or toggle the relay on or off",
 		Run: c.run}}
 }
 
-// Runs the words after /relay for the session's profile: alone or with status, how the relay stands. On and off turn it on or off, which a
-// chat that limits its commands does not offer, as the relay lends the profile's sign-ins. Keys are made on its page in icebath alone,
-// where they are shown once
+// run handles /relay status, on, and off subcommands.
 func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -53,47 +51,46 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 		return c.status(call.Config)
 	case verb == "on" || verb == "off":
 		if call.Commands != nil {
-			return "", errors.New("Turning the relay on or off is not offered in this chat, as it lends your sign-ins. Use the page of the relay " +
-				"in icebath.")
+			return "", errors.New("Toggling the relay is disabled in this chat. Use the Relay page in icebath.")
 		}
 		if err := call.Config.Set(relayconfig.Enabled, verb == "on"); err != nil {
 			return "", err
 		}
 		if verb == "off" {
-			return "The relay stops taking requests within a few seconds.", nil
+			return "Relay will stop accepting requests within a few seconds.", nil
 		}
-		return "The relay takes requests within a few seconds, from programs that hold a key of it. Make keys on its page in icebath. " +
+		return "Relay will begin accepting requests from authorized clients within a few seconds. Create keys on the Relay page in icebath. " +
 			relayconfig.Notice, nil
 	}
-	return slash.Answered("", given.Wrong(strings.Join(given.Words, " ")+" is nothing /relay does."))
+	return slash.Answered("", given.Wrong("Unknown /relay subcommand: "+strings.Join(given.Words, " ")+"."))
 }
 
-// What /relay takes and does
+// help returns usage text for /relay.
 func help() string {
 	return "/relay " + usage + "\n" +
-		"Says how the relay stands: whether it takes requests, where, and its clients with what each used.\n" +
-		"  on, off: the relay takes requests from programs that hold a key of it, or stops\n" +
-		"Keys are made on the page of the relay in icebath, where each is shown once.\n" + relayconfig.Notice
+		"Show relay status, listening address, and client usage.\n" +
+		"  on, off: enable or disable the relay for authorized clients\n" +
+		"Create client keys on the Relay page in icebath (each key is shown once).\n" + relayconfig.Notice
 }
 
-// How the relay of the profile stands, as text
+// status formats the profile's relay status and client usage summary.
 func (c commands) status(cfg *config.Config) (string, error) {
 	standing := c.relay.Standing(cfg)
 	var b strings.Builder
 	switch {
 	case !standing.On:
-		b.WriteString("The relay is off.\n")
+		b.WriteString("Relay is off.\n")
 	case standing.Listening:
-		b.WriteString("The relay accepts requests at http://" + standing.Address + "/v1.\n")
+		b.WriteString("Relay is listening at http://" + standing.Address + "/v1.\n")
 	default:
-		b.WriteString("The relay is on but is not accepting requests. " + standing.Problem + "\n")
+		b.WriteString("Relay is enabled but not listening. " + standing.Problem + "\n")
 	}
 	clients, err := c.relay.Clients(cfg)
 	if err != nil {
 		return "", err
 	}
 	if len(clients) == 0 {
-		b.WriteString("No clients yet.\n")
+		b.WriteString("No clients configured.\n")
 	}
 	for _, client := range clients {
 		line := fmt.Sprintf("- %s: %s, %s in, %s out", client.Name, strs.Count(int(client.Used.Requests), "request"),
@@ -102,7 +99,7 @@ func (c commands) status(cfg *config.Config) (string, error) {
 			line += fmt.Sprintf(", $%.2f", client.Used.Cost)
 		}
 		if client.Limit > 0 {
-			line += fmt.Sprintf(", at most %d a minute", client.Limit)
+			line += fmt.Sprintf(", limit %d/min", client.Limit)
 		}
 		b.WriteString(line + "\n")
 	}

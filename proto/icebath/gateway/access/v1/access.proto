@@ -4,96 +4,96 @@ package icebath.gateway.access.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// Who may write to the chat apps of a profile: the pairing codes strangers were given, the people let in and the people shut out
+// Manages messaging platform access control for a profile: pending pairing codes, approved users, and blocked users.
 service AccessService {
-  // Every chat app of the profile with who may write to it, the pairing codes that wait, the people let in and those shut out
+  // Lists configured messaging apps with access policies, pending pairing codes, approved users, and blocked users.
   rpc List(ListRequest) returns (ListResponse);
-  // Approves a pairing request: the one listed under the id on the app, or the one the code proves on whichever app it was given
+  // Approves a pending pairing request by ID on a platform or by verification code across platforms.
   rpc Approve(ApproveRequest) returns (PersonResponse);
-  // Takes a pairing request out of those that wait, and shuts its sender out for good when asked to
+  // Dismisses a pending pairing request and optionally blocks the sender permanently.
   rpc Deny(DenyRequest) returns (DenyResponse);
-  // Lets a person in on an app by their id there, without a pairing code
+  // Grants direct platform access to a user by platform user ID without a pairing code.
   rpc Add(PersonRequest) returns (PersonResponse);
-  // Takes a user's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
+  // Revokes a user's platform access from approved lists and platform-specific configuration lists.
   rpc Revoke(PersonRequest) returns (RevokeResponse);
-  // Shuts a person out on an app, whatever else lets them in
+  // Permanently blocks a user on a platform, overriding any allowlist entries.
   rpc Block(PersonRequest) returns (PersonResponse);
-  // Takes a person out of those shut out on an app
+  // Removes a user from the platform blocklist.
   rpc Unblock(PersonRequest) returns (PersonResponse);
-  // Lets the pairing codes that wait go, those of one app or of every app
+  // Clears pending pairing codes for a specific platform or all platforms.
   rpc Clear(ClearRequest) returns (ClearResponse);
 }
 
-// A chat app as the list of people groups them
+// Messaging platform summary for access listings.
 message App {
-  // Name its settings sit under, such as telegram, and what a user calls it
+  // Config key (such as telegram) and display title.
   string name = 1;
   string title = 2;
-  // Who may write to it directly, as one sentence
+  // One-sentence summary of who can send direct messages.
   string summary = 3;
-  // The profile has it turned on and set up, so people can write to it
+  // True if enabled and configured for the profile.
   bool on = 4;
 }
 
-// A stranger who was given a pairing code and waits to be approved. The code itself is never shown
+// Pending pairing request awaiting approval. The pairing code itself is never exposed.
 message Pairing {
-  // Id the request is approved or denied by
+  // Pairing request ID used for Approve or Deny.
   string id = 1;
   string platform = 2;
-  // Id of the sender on the app, what they are called there and the other things the app knows them by
+  // Platform-specific user ID, display name, and known aliases.
   string user = 3;
   string name = 4;
   repeated string aliases = 5;
-  // When the code was given, and when it runs out
+  // Request creation and expiration timestamps.
   google.protobuf.Timestamp asked = 6;
   google.protobuf.Timestamp expires = 7;
 }
 
-// How a person came to be let in
+// Source of a user's access approval.
 enum Origin {
   ORIGIN_UNSPECIFIED = 0;
-  // Approved with a pairing code or added by hand
+  // Approved via pairing code or added manually.
   ORIGIN_APPROVED = 1;
-  // Named by the app's own list of people in the settings
+  // Listed in the platform's configured allowlist.
   ORIGIN_LISTED = 2;
-  // Named by the list of people every chat app shares
+  // Listed in the shared cross-platform allowlist.
   ORIGIN_SHARED = 3;
 }
 
-// Someone let in or shut out on a chat app
+// Approved or blocked user on a messaging platform.
 message Person {
-  // App they are on, empty for someone the list every app shares names
+  // Platform identifier, or empty for entries from the shared allowlist.
   string platform = 1;
-  // Id of theirs on the app, or the entry of a list of the settings as it is written
+  // Platform user ID or raw config allowlist entry.
   string user = 2;
   string name = 3;
   repeated string aliases = 4;
-  // When they were approved or shut out, none for an entry of the settings
+  // Approval or block timestamp; unset for config-based allowlist entries.
   google.protobuf.Timestamp at = 5;
   Origin origin = 6;
 }
 
 message ListRequest {
-  // Profile whose chat apps are listed, the one in use when empty
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
 message ListResponse {
   repeated App apps = 1;
   repeated Pairing pending = 2;
-  // The people let in: those approved, then those the settings list
+  // Approved users: manually approved entries followed by config allowlist entries.
   repeated Person approved = 3;
   repeated Person blocked = 4;
-  // How long a pairing code is good for, in seconds
+  // Pairing code TTL in seconds.
   int64 lifetime = 5;
 }
 
 message ApproveRequest {
   string profile = 1;
-  // App and id of the request as the list shows them, both empty when a code is given
+  // Platform and pairing request ID from List; both empty when approving by code.
   string platform = 2;
   string id = 3;
-  // Code the sender was given, however it is typed
+  // Pairing verification code provided by the sender.
   string code = 4;
 }
 
@@ -105,7 +105,7 @@ message DenyRequest {
   string profile = 1;
   string platform = 2;
   string id = 3;
-  // The sender is shut out for good
+  // If true, permanently blocks the sender.
   bool block = 4;
 }
 
@@ -116,23 +116,23 @@ message DenyResponse {
 message PersonRequest {
   string profile = 1;
   string platform = 2;
-  // Id of the user on the app
+  // Platform-specific user ID.
   string user = 3;
-  // What to call them, for a user added or shut out by hand
+  // Display name for manually added or blocked users.
   string name = 4;
 }
 
 message RevokeResponse {
   Person person = 1;
-  // Titles of the settings the user was taken out of
+  // Setting titles from which the user was removed.
   repeated string settings = 2;
-  // Why the user is still let in after all, as a sentence, empty when nothing names them any more
+  // Explanation if the user still retains access via another rule, or empty if fully revoked.
   string still = 3;
 }
 
 message ClearRequest {
   string profile = 1;
-  // App whose codes go, every app when empty
+  // Target platform, or empty to clear all platforms.
   string platform = 2;
 }
 

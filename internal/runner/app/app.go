@@ -31,13 +31,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the Runs screen, and runsContext is the keymap context for its list
+// Screen is the Runs screen identifier, and runsContext is its keymap context.
 const (
 	Screen      = "runs"
 	runsContext = "runs"
 )
 
-// How often the list of runs is read again while it is shown
+// refresh is the polling interval while the Runs screen is visible.
 const refresh = 2 * time.Second
 
 type screens struct{}
@@ -48,7 +48,7 @@ func Register(host *app.App) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := runnerv1connect.NewRunnerServiceClient(conn)
-	// known keeps the places from the last picker read, and Said uses them to show a delivery address in words
+	// known caches target titles from picker reads so delivery addresses display human-readable names.
 	known := Places{}
 	return []tui.Screen{{
 		ID:    Screen,
@@ -77,17 +77,17 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}, servicesScreen(service, serverv1connect.NewServerServiceClient(conn))}
 }
 
-// Places maps the kind at the start of a delivery address, in lowercase, to the target title that the runner host gives that kind
+// Places maps lowercase delivery target kinds to their display titles.
 type Places map[string]string
 
-// learn records the title for each target kind
+// learn records the display title for each target kind.
 func (p Places) learn(targets []*runnerv1.Target) {
 	for _, target := range targets {
 		p[strings.ToLower(target.GetKind())] = target.GetTitle()
 	}
 }
 
-// ReadPlaces reads the delivery places for the profile from the runner host. Callers run it off the UI loop
+// ReadPlaces fetches available delivery targets for profile from the runner service. Callers must invoke this off the UI loop.
 func ReadPlaces(ctx context.Context, service runnerv1connect.RunnerServiceClient, profile string) (Places, error) {
 	listed, err := service.Targets(ctx, &runnerv1.TargetsRequest{Profile: profile})
 	if err != nil {
@@ -98,8 +98,7 @@ func ReadPlaces(ctx context.Context, service runnerv1connect.RunnerServiceClient
 	return places, nil
 }
 
-// Said returns delivery addresses in words, one by one from a comma list: each destination's title with the address's target there, and an
-// unknown kind of address written unchanged. Each part is made safe to draw on one line, since a stored job or a run names the addresses.
+// Said formats a comma-separated list of delivery addresses into human-readable labels safe for single-line display.
 func (p Places) Said(addresses string) string {
 	var words []string
 	for _, address := range runner.Split(addresses) {
@@ -124,36 +123,36 @@ func (p Places) Said(addresses string) string {
 	return strings.Join(words, ", ")
 }
 
-// runs is one profile's list of runs, read again while it is shown.
+// runs manages the Runs list screen state for a profile.
 type runs struct {
 	kit     *tui.Kit
 	service runnerv1connect.RunnerServiceClient
-	// profile is the profile that opened the list. Empty means the profile in use
+	// profile is the target profile (empty selects the active profile).
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// listed and rows keep the runs from the last read with the active runs first, and live counts the active runs
+	// listed and rows store the latest run snapshot (active runs first), and live is the active run count.
 	listed *runnerv1.ListResponse
 	rows   []*runnerv1.Run
 	live   int
 	loaded bool
 	err    error
-	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
+	// asked and heard sequence async loads so stale responses are discarded.
 	asked, heard int
-	// gen counts the changes in the runs read, and table keeps the list rows from the last build
+	// gen tracks data updates, and table caches rendered row cells across redraws.
 	gen      int
 	table    table
 	watching bool
-	// reading is the number of the busy note that shows while the user waits for a read, and zero while no one waits
+	// reading stores the active busy spinner ID during a manual refresh, or zero when idle.
 	reading int
-	// places keeps the delivery places for the runs, read with the first list, and Said uses them to show the addresses in words
+	// places caches delivery target titles for formatting addresses.
 	places Places
-	// attempts keeps the run attempts from the ledger by run ID with the newest first. Each list read refreshes them
+	// attempts maps run IDs to ledger attempts, newest first.
 	attempts map[string][]*runnerv1.Attempt
 	history  *runnerv1.AttemptsResponse
 }
 
-// Results of the run that were given up or may not have arrived, which a user may send again
+// again returns failed or unconfirmed deliveries that can be retried.
 func again(run *runnerv1.Run) []*runnerv1.Sending {
 	var out []*runnerv1.Sending
 	for _, sent := range run.GetSent() {
@@ -164,7 +163,7 @@ func again(run *runnerv1.Run) []*runnerv1.Sending {
 	return out
 }
 
-// Results of the run waiting to be delivered, which a user may drop
+// waiting returns pending deliveries that can be dropped.
 func waiting(run *runnerv1.Run) []*runnerv1.Sending {
 	var out []*runnerv1.Sending
 	for _, sent := range run.GetSent() {
@@ -175,9 +174,7 @@ func waiting(run *runnerv1.Run) []*runnerv1.Sending {
 	return out
 }
 
-// table keeps the rows from the last list build and their inputs: the data generation and the look. Rows that show elapsed time are built
-// again once a second. When rebuilt rows match the earlier rows, table returns the earlier slice, so the list finds the rows unchanged.
-// When the minute turns, table returns the new slice anyway, so the list asks again for the lines under it that show the time
+// table caches rendered row cells by data generation, theme, and 1-second/minute boundaries so unchanged rows keep the same slice identity.
 type table struct {
 	ok   bool
 	gen  int
@@ -186,8 +183,7 @@ type table struct {
 	rows [][]string
 }
 
-// The rows, made by build only once the generation or the look changed since they were last made or, for rows that follow the clock, a
-// second went by
+// of returns cached rows when generation, theme, and clock intervals are unchanged, rebuilding otherwise.
 func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string) [][]string {
 	now := time.Now()
 	same := t.ok && t.gen == gen && t.look == look
@@ -214,8 +210,7 @@ func (r *runs) open() tea.Cmd {
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {}},
-		// The rows are built again only after the runs, the sessions that the server runs or the look changed, and once a second for the
-		// elapsed times. The same rows come back while their text is unchanged
+		// Rebuild rows when data, session state, or theme changes, and every second for elapsed timestamps.
 		Rows: func() [][]string {
 			return r.table.of(r.gen+int(r.kit.SessionsVersion()), r.kit.Env.Theme.ID(), true, func() [][]string {
 				rows := make([][]string, len(r.rows))
@@ -245,7 +240,7 @@ func (r *runs) open() tea.Cmd {
 		},
 		Empty: func() string {
 			if !r.loaded {
-				// The spinner along the bottom shows the first read
+				// Bottom spinner covers the initial load.
 				return ""
 			}
 			return tui.Waiting(r.loaded, r.err, "No runs yet.")
@@ -292,7 +287,7 @@ func (r *runs) open() tea.Cmd {
 				run := r.rows[i]
 				if i >= r.live {
 					if held := waiting(run); len(held) > 0 {
-						l.Confirm(cards.Question{Text: "Drop the results of " + title(run) + " waiting to be delivered? They are never sent.",
+						l.Confirm(cards.Question{Text: "Drop pending deliveries for " + title(run) + "? They will not be sent.",
 							Verb: "Drop"}, func() tea.Cmd { return r.settle(run, held, false) })
 					}
 					return nil
@@ -303,13 +298,13 @@ func (r *runs) open() tea.Cmd {
 			"hub.edit": func(l *cards.List, i int) tea.Cmd {
 				run := r.rows[i]
 				if sent := again(run); len(sent) > 0 {
-					l.Confirm(cards.Question{Text: "Send the results of " + title(run) + " again? A place that already has one may get it twice.",
+					l.Confirm(cards.Question{Text: "Resend deliveries for " + title(run) + "? Targets that already received a copy may receive a duplicate.",
 						Verb: "Send"}, func() tea.Cmd { return r.settle(run, sent, true) })
 				}
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				r.reading = r.hub.Busy("Reading the runs...")
+				r.reading = r.hub.Busy("Loading runs...")
 				return r.load()
 			},
 		},
@@ -317,36 +312,32 @@ func (r *runs) open() tea.Cmd {
 	r.list.ToggleDetail()
 	hub, cmd := r.kit.Show(Screen, r.list)
 	r.hub = hub
-	// Who runs each session follows what the server runs while the list shows
+	// Track server session ownership updates while the Runs screen is open.
 	unwatch := r.kit.WatchSessions(func() tea.Cmd { return r.kit.WM.Touch(r.hub) })
 	r.hub.OnClose(func() tea.Cmd {
 		unwatch()
 		return nil
 	})
-	r.reading = r.hub.Busy("Reading the runs...")
+	r.reading = r.hub.Busy("Loading runs...")
 	return tea.Batch(cmd, r.load(), r.watch())
 }
 
-// title returns the words a user reads for a run: its title, otherwise the title of what started it, otherwise its source, the first that
-// is not blank once made safe to draw on one line
+// title returns the sanitized single-line display title for run.
 func title(run *runnerv1.Run) string {
 	return cmp.Or(plain(run.GetTitle()), plain(run.GetSourceTitle()), plain(run.GetSource()))
 }
 
-// drawable returns text from a run, a job, a service or a place that is safe to draw with its line breaks kept. term.SanitizeDisplay
-// removes the escape sequences and control characters that could restyle the screen or hide a line behind a carriage return, and
-// term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal never shows.
+// drawable strips terminal escape sequences, control characters, bidi overrides, and hidden TAG characters while preserving line breaks.
 func drawable(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+// plain returns drawable text collapsed onto a single space-normalized line.
 func plain(text string) string {
 	return strs.Line(drawable(text))
 }
 
-// runBy returns who runs the run session when this terminal may not write that session, or an empty string when this terminal can write
-// the session. An active run in another icebath on this computer belongs to that icebath
+// runBy returns the owner label when another client or process owns the run's session, or empty if this terminal may write to it.
 func (r *runs) runBy(run *runnerv1.Run) string {
 	var owner *tui.Owner
 	if run.GetElsewhere() && run.GetState() == runner.Running {
@@ -355,38 +346,38 @@ func (r *runs) runBy(run *runnerv1.Run) string {
 	return r.kit.RunBy(run.GetSession(), owner)
 }
 
-// cells returns a run's row cells: the run, what started it, and its status.
+// cells returns the list columns for run: title, source, and status.
 func (r *runs) cells(run *runnerv1.Run) []string {
 	t := r.kit.Env.Theme
 	source := render.Dim(cmp.Or(plain(run.GetSourceTitle()), plain(run.GetSource())), t)
 	switch run.GetState() {
 	case runner.Waiting:
-		return []string{title(run), source, render.Dim("Waiting for a free place", t)}
+		return []string{title(run), source, render.Dim("Waiting for a slot", t)}
 	case runner.Running:
 		since := strs.Span(time.Since(run.GetStarted().AsTime()).Truncate(time.Second))
 		if run.GetElsewhere() {
-			return []string{title(run), source, render.Cool("Running for "+since+" in another icebath", t)}
+			return []string{title(run), source, render.Cool("Running for "+since+" in another process", t)}
 		}
 		return []string{title(run), source, render.Cool("Running for "+since, t)}
 	case runner.Left:
-		return []string{title(run), source, render.Warm("Cut off, waiting to be taken up", t)}
+		return []string{title(run), source, render.Warm("Interrupted, awaiting recovery", t)}
 	case runner.Failed:
 		return []string{title(run), source, render.Warm("Failed "+strs.Relative(run.GetEnded().AsTime()), t)}
 	case runner.Stopped:
 		return []string{title(run), source, render.Dim("Stopped "+strs.Relative(run.GetEnded().AsTime()), t)}
 	case runner.Interrupted:
-		return []string{title(run), source, render.Warm("Cut off "+strs.Relative(run.GetEnded().AsTime()), t)}
+		return []string{title(run), source, render.Warm("Interrupted "+strs.Relative(run.GetEnded().AsTime()), t)}
 	}
 	state := render.Good("Done "+strs.Relative(run.GetEnded().AsTime()), t)
 	for _, sent := range run.GetSent() {
 		switch {
 		case sent.GetDelivered():
 		case sent.GetUnknown():
-			state = render.Warm("May not have arrived", t)
+			state = render.Warm("Delivery unconfirmed", t)
 		case sent.GetHeld() != "":
-			state = render.Dim("Waiting to be delivered", t)
+			state = render.Dim("Pending delivery", t)
 		case sent.GetNext() != nil:
-			state = render.Warm("Sending again "+strs.Relative(sent.GetNext().AsTime()), t)
+			state = render.Warm("Retrying "+strs.Relative(sent.GetNext().AsTime()), t)
 		default:
 			state = render.Warm("Not delivered", t)
 		}
@@ -394,7 +385,7 @@ func (r *runs) cells(run *runnerv1.Run) []string {
 	return []string{title(run), source, state}
 }
 
-// facts returns a run's labeled values: when it started, its attempt, where it delivers, and each earlier attempt when there were several.
+// facts returns metadata facts for run: start time, attempt number, delivery targets, and prior attempt statuses.
 func (r *runs) facts(run *runnerv1.Run) []render.Fact {
 	attempt, deliver := "", ""
 	if run.GetAttempt() > 1 {
@@ -405,7 +396,7 @@ func (r *runs) facts(run *runnerv1.Run) []render.Fact {
 	}
 	facts := []render.Fact{{Label: "Started", Value: strs.Relative(run.GetStarted().AsTime())}, {Label: "Attempt", Value: attempt},
 		{Label: "Delivers to", Value: deliver}}
-	// The ledger keeps each attempt, which shows when there was more than one
+	// Show per-attempt history when multiple attempts exist in the ledger.
 	if attempts := r.attempts[run.GetId()]; len(attempts) > 1 {
 		for _, a := range slices.Backward(attempts) {
 			said := strs.Capital(plain(a.GetStatus())) + " " + strs.Relative(a.GetClaimed().AsTime())
@@ -418,48 +409,46 @@ func (r *runs) facts(run *runnerv1.Run) []render.Fact {
 	return facts
 }
 
-// detail returns the lines under the list about a run: whether you can view its session, its failure, and its deliveries that did not go
-// through on the first try.
+// detail returns detail lines for run: session ownership notice, failure reason, delivery statuses, and reply text.
 func (r *runs) detail(run *runnerv1.Run) []string {
 	t := r.kit.Env.Theme
 	var lines []string
-	// Only a run with a session asks who runs that session
+	// Only check session ownership when the run has an associated session.
 	if run.GetSession() != "" {
 		if said := plain(r.runBy(run)); said != "" {
-			lines = append(lines, render.Warm(said+" You can view it or clone it.", t))
+			lines = append(lines, render.Warm(said+" You can view or clone it.", t))
 		}
 	}
 	if failure := plain(run.GetFailure()); failure != "" {
 		lines = append(lines, render.Warm(strs.Full(failure), t))
 	}
 	for _, sent := range run.GetSent() {
-		// The address, the reason a delivery failed and the reason it is held come from the run and the place it goes to
+		// Sanitize untrusted delivery targets and error messages before rendering.
 		place, failure := r.places.Said(sent.GetAddress()), strs.Full(plain(sent.GetError()))
 		switch {
 		case sent.GetUnknown():
-			lines = append(lines, render.Warm(fmt.Sprintf("Whether it reached %s is not known. %s", place, failure), t))
+			lines = append(lines, render.Warm(fmt.Sprintf("Delivery to %s is unconfirmed. %s", place, failure), t))
 		case sent.GetHeld() != "":
-			lines = append(lines, render.Dim(fmt.Sprintf("Waiting to be delivered to %s. %s", place, strs.Full(plain(sent.GetHeld()))), t))
+			lines = append(lines, render.Dim(fmt.Sprintf("Waiting to deliver to %s. %s", place, strs.Full(plain(sent.GetHeld()))), t))
 		case sent.GetDelivered() && sent.GetTries() > 1:
 			lines = append(lines, render.Dim(fmt.Sprintf("Delivered to %s on try %d.", place, sent.GetTries()), t))
 		case sent.GetDelivered():
 		case sent.GetNext() != nil:
-			lines = append(lines, render.Warm(fmt.Sprintf("Try %d to %s failed. %s It goes again %s.", sent.GetTries(), place, failure,
+			lines = append(lines, render.Warm(fmt.Sprintf("Attempt %d to %s failed. %s Retrying %s.", sent.GetTries(), place, failure,
 				strs.Relative(sent.GetNext().AsTime())), t))
 		default:
-			lines = append(lines, render.Warm(fmt.Sprintf("Not delivered to %s after %s. %s", place, strs.Count(int(sent.GetTries()), "try"),
+			lines = append(lines, render.Warm(fmt.Sprintf("Delivery to %s failed after %s. %s", place, strs.Count(int(sent.GetTries()), "try"),
 				failure), t))
 		}
 	}
-	// The reply is what the run said, which shows whole with its line breaks
+	// Show the full sanitized reply with line breaks preserved.
 	if reply := strings.TrimSpace(drawable(run.GetReply())); reply != "" {
 		lines = append(append(lines, ""), strings.Split(reply, "\n")...)
 	}
 	return lines
 }
 
-// load reads the runs again. The page drops a read that answers after a later read, and a read that returns the runs already listed
-// changes nothing
+// load fetches updated runs and attempts, ignoring out-of-order responses and skipping refreshes when nothing changed.
 func (r *runs) load() tea.Cmd {
 	read := r.places == nil
 	r.asked++
@@ -467,16 +456,16 @@ func (r *runs) load() tea.Cmd {
 	before, told := r.listed, r.history
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
 		listed, err := r.service.List(r.kit.Env.Ctx, &runnerv1.ListRequest{Profile: r.profile})
-		// When the ledger cannot be read, the earlier attempts stay and the runs still show
+		// Preserve previously loaded attempts if the ledger query fails.
 		history, failed := r.service.Attempts(r.kit.Env.Ctx, &runnerv1.AttemptsRequest{Profile: r.profile, Kind: runner.KindRun, Limit: 500})
 		if failed != nil {
 			history = told
 		}
-		// same reports whether this read returned the runs that the list had when the read started, checked here off the UI loop
+		// Compare protobuf responses off the UI loop to avoid unnecessary list refreshes.
 		same := err == nil && before != nil && proto.Equal(listed, before) && proto.Equal(history, told)
 		var places Places
 		if read && err == nil {
-			// When the places cannot be read, the addresses stay unchanged, the next list reads the places again, and the runs still show
+			// Retain existing target titles if the Targets RPC fails, and retry on the next refresh.
 			places, _ = ReadPlaces(r.kit.Env.Ctx, r.service, r.profile)
 		}
 		return func() tea.Cmd {
@@ -484,7 +473,7 @@ func (r *runs) load() tea.Cmd {
 				return nil
 			}
 			r.heard = at
-			// The runs read before stay, and a failed read raises a toast when the failure is new or the user waits on the read
+			// Show a failure toast only for manual refreshes or when the error changes.
 			var note tea.Cmd
 			if err != nil && (r.reading != 0 || r.err == nil || lang.Reason(err) != lang.Reason(r.err)) {
 				note = r.hub.Fail(lang.Reason(err))
@@ -514,9 +503,7 @@ func (r *runs) load() tea.Cmd {
 	})
 }
 
-// watch reads the runs again every few seconds while the list is on screen. The reads stop after the list leaves the screen, and the list
-// starts them again when it comes back. Only the tick ends the chain and clears the flag, so a list that leaves and comes back before the
-// tick wakes keeps a single chain
+// watch starts the background refresh loop while the Runs screen is visible, ensuring at most one active polling chain.
 func (r *runs) watch() tea.Cmd {
 	if r.watching {
 		return nil
@@ -541,13 +528,13 @@ func (r *runs) tick() tea.Cmd {
 	})
 }
 
-// settle sends the results again or drops them, following the user choice, and reports the outcome
+// settle resends or drops queued deliveries and reports the result.
 func (r *runs) settle(run *runnerv1.Run, sent []*runnerv1.Sending, resend bool) tea.Cmd {
-	verb := "Dropping"
+	verb := "Dropping pending deliveries"
 	if resend {
-		verb = "Sending again"
+		verb = "Resending deliveries"
 	}
-	r.hub.Busy(verb + " the results of " + title(run) + "...")
+	r.hub.Busy(verb + " for " + title(run) + "...")
 	return tui.Call(r.hub, func() (string, error) {
 		var done string
 		for _, sending := range sent {
@@ -579,22 +566,21 @@ func (r *runs) stop(run *runnerv1.Run) tea.Cmd {
 		note := "Stopping " + title(run) + "."
 		switch {
 		case run.GetState() == runner.Left:
-			note = title(run) + " is never taken up again. Its icebath ended before it did, so it ends as cut off."
+			note = title(run) + " will not be recovered. Its icebath process exited before it finished."
 		case run.GetElsewhere():
-			note = "Asked the icebath that runs " + title(run) + " to stop it, which it does within a few seconds."
+			note = "Requested the icebath process running " + title(run) + " to stop it. It will stop within a few seconds."
 		}
 		return tea.Batch(r.hub.Done(note), r.load())
 	})
 }
 
-// picker picks a delivery address: the origin session, nowhere so the results stay with the runs, a target place, or typed addresses for
-// several places at once
+// picker lets the user choose or enter delivery addresses for settings forms.
 type picker struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service runnerv1connect.RunnerServiceClient
 	ask     tui.Ask
-	// known is the Places map that every screen shares, and it learns the target titles from each picker read
+	// known updates the shared target title cache on each picker load.
 	known Places
 }
 
@@ -605,22 +591,22 @@ func (p *picker) current() string {
 }
 
 func (p *picker) open() tea.Cmd {
-	p.hub.Busy("Reading the places to deliver to...")
+	p.hub.Busy("Loading delivery targets...")
 	return tui.Call(p.hub, func() (*runnerv1.TargetsResponse, error) {
 		return p.service.Targets(p.kit.Env.Ctx, &runnerv1.TargetsRequest{Profile: p.ask.Profile})
 	}, func(listed *runnerv1.TargetsResponse) tea.Cmd {
 		p.hub.Quiet()
 		p.known.learn(listed.GetTargets())
 		choices := []tui.Choice{
-			{ID: runner.FromOrigin, Title: "Origin", Detail: "The session it was set up from"},
-			{ID: runner.Local, Title: "Nowhere", Detail: "Kept with its runs, sent nowhere"}}
+			{ID: runner.FromOrigin, Title: "Origin", Detail: "The session where it was created"},
+			{ID: runner.Local, Title: "Nowhere", Detail: "Saved with run history, not sent"}}
 		targets := map[string]*runnerv1.Target{}
 		for _, target := range listed.GetTargets() {
 			targets[target.GetKind()] = target
 			choices = append(choices, tui.Choice{ID: target.GetKind(), Title: plain(target.GetTitle()), Detail: plain(target.GetAbout()),
 				Group: "Places"})
 		}
-		choices = append(choices, tui.Choice{ID: "typed", Title: "Several", Detail: "Addresses split by commas",
+		choices = append(choices, tui.Choice{ID: "typed", Title: "Several", Detail: "Comma-separated addresses",
 			Group: "Places"})
 		current := p.current()
 		marked := current
@@ -644,26 +630,26 @@ func (p *picker) open() tea.Cmd {
 	})
 }
 
-// rest asks for the address part after the target kind
+// rest prompts for the address suffix after the target kind prefix.
 func (p *picker) rest(target *runnerv1.Target, current string) tea.Cmd {
 	_, rest, _ := strings.Cut(current, ":")
 	named := plain(target.GetTitle())
-	field := cards.Field{ID: "rest", Label: named, Help: strs.Full("The " + plain(target.GetRest())), Value: rest, Required: true}
+	field := cards.Field{ID: "rest", Label: named, Help: strs.Full("Enter " + plain(target.GetRest())), Value: rest, Required: true}
 	return p.kit.Ask(p.hub, named, field, "Choose", func(text string) tea.Cmd {
 		return p.checked(target.GetKind() + ":" + strings.TrimSpace(text))
 	})
 }
 
-// typed asks for a comma list of addresses
+// typed prompts for a comma-separated list of delivery addresses.
 func (p *picker) typed(current string) tea.Cmd {
 	field := cards.Field{ID: "addresses", Label: "Addresses", Value: current, Required: true,
-		Help: "Places split by commas."}
+		Help: "Comma-separated targets."}
 	return p.kit.Ask(p.hub, "Deliver to", field, "Choose", func(text string) tea.Cmd { return p.checked(strings.TrimSpace(text)) })
 }
 
-// checked gives the address back to the setting after the server check passes, and shows the server problem otherwise
+// checked validates address via the server before saving it to the setting.
 func (p *picker) checked(address string) tea.Cmd {
-	p.hub.Busy("Checking the place...")
+	p.hub.Busy("Checking target...")
 	return tui.Call(p.hub, func() (*runnerv1.CheckResponse, error) {
 		return p.service.Check(p.kit.Env.Ctx, &runnerv1.CheckRequest{Profile: p.ask.Profile, Addresses: address})
 	}, func(checked *runnerv1.CheckResponse) tea.Cmd {

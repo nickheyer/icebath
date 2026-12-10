@@ -28,36 +28,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest post of WeCom's that is read
+// maxPost bounds incoming WeCom callback HTTP request bodies.
 const maxPost = 1 << 20
 
-// Longest one call of WeCom's API may take
+// callLimit bounds WeCom REST API request duration.
 const callLimit = 60 * time.Second
 
-// Codes WeCom answers with for a token it no longer takes
+// staleToken lists WeCom error codes indicating an expired or invalid access_token.
 var staleToken = map[int]bool{40001: true, 40014: true, 42001: true}
 
-// mostChoices is WeCom's documented limit of 6 buttons on a button card. labelLimit is the longest press answer shown on the pressed
-// button, and the longest label the host puts on a button. WeCom does not document a hard limit for a button's text.
+// mostChoices is WeCom's 6-button limit per template card; labelLimit caps button label and replacement text length.
 const (
 	mostChoices = 6
 	labelLimit  = 30
 )
 
-// card is a card of choices the app posted: the app it went out through, the chat it went to, and each button's label by its key.
+// card tracks the app account, target chat, and button labels for a sent template card.
 type card struct {
 	one    *account
 	chat   gateway.Chat
 	labels map[string]string
 }
 
-// What one app is set up with, as the settings hold it: the name it has among the others, none for the one of the section's own
-// settings, its organisation, its secret, its number, and what its posts are signed and encrypted with
+// setup holds raw configuration credentials for a WeCom callback app.
 type setup struct {
 	name, corp, secret, agent, token, key string
 }
 
-// The apps the settings set up whole: the one of the section's own settings first, then the others by their names
+// declared returns all fully configured WeCom callback apps (primary app first, followed by named Apps entries).
 func declared(cfg *config.Config) []setup {
 	all := []setup{{corp: cfg.GetString(wecomconfig.CorpID), secret: cfg.GetString(wecomconfig.CorpSecret),
 		agent: cfg.GetString(wecomconfig.AgentID), token: cfg.GetString(wecomconfig.Token), key: cfg.GetString(wecomconfig.AESKey)}}
@@ -79,16 +77,15 @@ func declared(cfg *config.Config) []setup {
 	return out
 }
 
-// What a user calls the app, and where its settings are
+// called returns the user-facing app label and settings location for error messages.
 func (s setup) called() (string, string) {
 	if s.name == "" {
 		return "the WeCom app", "/settings wecom app"
 	}
-	return "the WeCom app " + s.name, "More apps in /settings wecom app"
+	return "the WeCom app " + s.name, "Additional apps in /settings wecom app"
 }
 
-// One app of an organisation's in WeCom: the name it has among the others, its organisation and its number, what its posts are sealed
-// with, and the token its calls carry
+// account represents a validated WeCom callback app with its crypto seal and access_token provider.
 type account struct {
 	name, corp string
 	agent      int
@@ -96,24 +93,23 @@ type account struct {
 	token      *wire.Token
 }
 
-// The apps of a profile's organisations in WeCom, whose posts arrive at one address
+// app manages one or more WeCom callback apps sharing a single HTTP webhook endpoint.
 type app struct {
-	link    *gateway.Link
-	api     string
-	client  *http.Client
-	address string
-	// The apps the posts are for, the one of the section's own settings first
+	link     *gateway.Link
+	api      string
+	client   *http.Client
+	address  string
 	accounts []*account
 
 	mu sync.Mutex
-	// The app each person last wrote to, by the organisation and the user
+	// wrote tracks the last app each user messaged, keyed by "corp:user".
 	wrote map[string]*account
-	// cards has each card of choices by its task, and the oldest is removed first
+	// cards tracks active template_card submissions by task_id, evicted oldest-first.
 	cards map[string]*card
 	tasks []string
 }
 
-// Signs every app in, which says whether WeCom takes their secrets, and takes WeCom's posts on the address the settings name
+// connectApp authenticates all configured WeCom callback apps and starts the webhook HTTP listener.
 func connectApp(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	a := &app{link: link, api: strings.TrimRight(cfg.GetString(wecomconfig.APIURL), "/"),
@@ -126,13 +122,13 @@ func connectApp(ctx context.Context, link *gateway.Link) (gateway.Connection, er
 		a.accounts = append(a.accounts, one)
 	}
 	if len(a.accounts) == 0 {
-		return nil, errors.New("No WeCom app is set up whole. Fill in the organisation id, the secret, the number, the token and the key in " +
-			"/settings wecom app.")
+		return nil, errors.New("No WeCom app is fully configured. Fill in the organization ID, app secret, agent ID, token, and " +
+			"encryption key in /settings wecom app.")
 	}
 	path := cfg.GetString(wecomconfig.Path)
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, a.Posted)
-	// Whoever looks after the address can see that it answers
+	// Health endpoint for tunnels or reverse proxies.
 	if path != "/health" {
 		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -146,34 +142,34 @@ func connectApp(ctx context.Context, link *gateway.Link) (gateway.Connection, er
 	return a, nil
 }
 
-// Signs one app in, which says whether WeCom takes its secret
+// signed validates s, initializes its AES/SHA1 seal, and verifies its initial access_token.
 func (a *app) signed(ctx context.Context, s setup) (*account, error) {
 	called, where := s.called()
 	one := &account{name: s.name, corp: s.corp}
 	var err error
 	if one.agent, err = strconv.Atoi(s.agent); err != nil {
-		return nil, fmt.Errorf("The number of %s is not a number. Check it in %s.", called, where)
+		return nil, fmt.Errorf("Invalid agent ID for %s: expected an integer. Check it in %s.", called, where)
 	}
 	if one.seal, err = newSeal(s.token, s.key, s.corp); err != nil {
-		return nil, fmt.Errorf("The encoding key for %s is not the 43 characters WeCom issues. Check it in %s.", called, where)
+		return nil, fmt.Errorf("Invalid encoding key for %s: expected 43 base64 characters. Check it in %s.", called, where)
 	}
 	one.token = &wire.Token{Fetch: func(ctx context.Context) (string, time.Duration, error) { return a.signIn(ctx, s.corp, s.secret) }}
 	if _, err := one.token.Get(ctx); err != nil {
 		if failed, ok := errors.AsType[*refusal](err); ok {
-			return nil, fmt.Errorf("WeCom does not accept the organisation id and secret for %s: %s. Check them in %s.", called, failed.message, where)
+			return nil, fmt.Errorf("WeCom rejected the organization ID and secret for %s: %s. Check them in %s.", called, failed.message, where)
 		}
-		return nil, fmt.Errorf("WeCom could not be reached to sign %s in: %w", called, err)
+		return nil, fmt.Errorf("Failed to reach WeCom to authenticate %s: %w", called, err)
 	}
 	return one, nil
 }
 
-// What every answer of WeCom's API says of how the call went
+// status decodes WeCom's standard errcode/errmsg JSON fields.
 type status struct {
 	Code    int    `json:"errcode"`
 	Message string `json:"errmsg"`
 }
 
-// Asks WeCom for a token of an app
+// signIn requests an access_token for corp and secret.
 func (a *app) signIn(ctx context.Context, corp, secret string) (string, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -192,8 +188,7 @@ func (a *app) signIn(ctx context.Context, corp, secret string) (string, time.Dur
 	return granted.Token, time.Duration(granted.Seconds) * time.Second, nil
 }
 
-// Calls WeCom's API with the app's token and reads the answer into out, once more with a new token when WeCom no longer takes the one
-// kept. An answer whose code is no success is a *refusal
+// call invokes a WeCom REST API endpoint for one, refreshing the access_token once on expiration codes.
 func (a *app) call(ctx context.Context, one *account, path string, query url.Values, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -226,7 +221,7 @@ func (a *app) call(ctx context.Context, one *account, path string, query url.Val
 	}
 }
 
-// The app of the name, the first app for a name none has
+// named returns the account matching name, falling back to the primary account.
 func (a *app) named(name string) *account {
 	for _, one := range a.accounts {
 		if one.name == name {
@@ -236,8 +231,8 @@ func (a *app) named(name string) *account {
 	return a.accounts[0]
 }
 
-// The app a message to the chat goes out through: the one the user last wrote to in the chat's organisation, otherwise the first of that
-// organisation. For a chat that names no organisation, the one the user last wrote to where that is one app alone. Otherwise the first app
+// through selects the outbound account for chat: preferring the last app messaged in chat.Scope,
+// then matching corp, then unambiguous last-messaged app, and finally the primary account.
 func (a *app) through(chat gateway.Chat) *account {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -266,14 +261,14 @@ func (a *app) through(chat gateway.Chat) *account {
 	return a.accounts[0]
 }
 
-// The app by its company and the number of the app there, which numbers the apps of each company apart
+// Identity returns the primary WeCom app identity.
 func (a *app) Identity() gateway.Person {
 	return gateway.Person{ID: a.accounts[0].corp + ":" + strconv.Itoa(a.accounts[0].agent), Name: "WeCom app", Bot: true}
 }
 
 func (a *app) Close() error { return nil }
 
-// A post of WeCom's once it is decrypted
+// message decodes a decrypted WeCom callback XML payload.
 type message struct {
 	To           string  `xml:"ToUserName"`
 	From         string  `xml:"FromUserName"`
@@ -296,8 +291,7 @@ type message struct {
 	ResponseCode string  `xml:"ResponseCode"`
 }
 
-// Takes one post of WeCom's, which is signed with the token of the app it is for and encrypted with that app's key. WeCom checks an
-// address before it posts to it by asking for a word back that only the app can decrypt
+// Posted handles WeCom callback URL verification (GET) and encrypted event/message deliveries (POST).
 func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	signature, timestamp, nonce := query.Get("msg_signature"), query.Get("timestamp"), query.Get("nonce")
@@ -308,7 +302,7 @@ func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		http.Error(w, "The signature is wrong.", http.StatusForbidden)
+		http.Error(w, "Invalid WeCom signature.", http.StatusForbidden)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost))
@@ -316,7 +310,7 @@ func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 		Encrypt string `xml:"Encrypt"`
 	}
 	if err != nil || r.Method != http.MethodPost || xml.Unmarshal(body, &sealed) != nil {
-		http.Error(w, "WeCom posts here.", http.StatusBadRequest)
+		http.Error(w, "Invalid WeCom callback request.", http.StatusBadRequest)
 		return
 	}
 	for _, one := range a.accounts {
@@ -326,20 +320,19 @@ func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 		}
 		var m message
 		if xml.Unmarshal(plain, &m) != nil {
-			http.Error(w, "That is not a WeCom post.", http.StatusBadRequest)
+			http.Error(w, "Invalid WeCom XML payload.", http.StatusBadRequest)
 			return
 		}
-		// WeCom posts again what it got no word of within five seconds, so the word goes back before anything is done
+		// Acknowledge within WeCom's 5-second timeout before dispatching.
 		w.Write([]byte("success"))
 		a.arrived(one, m)
 		return
 	}
-	a.link.Log().Warn().Msg("A post that none of the WeCom apps signed was turned away")
-	http.Error(w, "The signature is wrong.", http.StatusForbidden)
+	a.link.Log().Warn().Msg("Rejected WeCom callback with unknown signature or key")
+	http.Error(w, "Invalid WeCom signature.", http.StatusForbidden)
 }
 
-// Hands a post to the host: a message as what the user wrote and sent, a tapped choice of a card as a press, and a tapped button of
-// the app's menu as what the button carries, as if the user wrote it
+// arrived translates a decrypted WeCom message or event into a gateway.Message for the host.
 func (a *app) arrived(one *account, m message) {
 	if m.From == "" {
 		return
@@ -362,7 +355,7 @@ func (a *app) arrived(one *account, m message) {
 	case "video":
 		out.Files = []gateway.File{{Kind: gateway.Video, Name: "video.mp4", ID: one.name + "|" + m.Media}}
 	case "location":
-		out.Text = fmt.Sprintf("[The user shared a place: %s at %v, %v]", m.Label, m.Latitude, m.Longitude)
+		out.Text = fmt.Sprintf("[The user shared a location: %s at %v, %v]", m.Label, m.Latitude, m.Longitude)
 	case "link":
 		out.Text = strings.TrimSpace(fmt.Sprintf("[The user shared a link: %s %s]\n%s", m.Title, m.URL, m.Description))
 	case "event":
@@ -388,9 +381,7 @@ func (a *app) arrived(one *account, m message) {
 	a.link.Receive(out)
 }
 
-// Acknowledge shows a pressed choice's outcome on the card: the buttons give way to the text, so the card can't be pressed again. A text
-// longer than labelLimit is posted in full in the card's chat, split at WeCom's message limit, and the pressed button keeps its label. A
-// press answered with no text leaves the card unchanged.
+// Acknowledge updates a template card button label after a press, posting longer text separately in chat.
 func (a *app) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
 	line := strs.Line(text)
 	if press.Token == "" || line == "" {
@@ -416,7 +407,7 @@ func (a *app) Acknowledge(ctx context.Context, press gateway.Press, text string)
 		"response_code": press.Token, "button": map[string]string{"replace_name": shown}}, nil)
 }
 
-// Reads the bytes of a file a user sent, which WeCom keeps for three days, through the app the user sent it to
+// Fetch downloads an incoming WeCom temporary media file through the account that received it.
 func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	name, media := "", file.ID
 	if at := strings.LastIndex(file.ID, "|"); at >= 0 {
@@ -435,18 +426,18 @@ func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	if err != nil {
 		return nil, err
 	}
-	// A file comes as its bytes, and a refusal as JSON that says why
+	// Errors return JSON bodies rather than raw media bytes.
 	if response.StatusCode/100 != 2 || strings.HasPrefix(response.Header.Get("Content-Type"), "application/json") {
 		said, _ := io.ReadAll(io.LimitReader(response.Body, 2000))
 		response.Body.Close()
 		var failed status
 		json.Unmarshal(said, &failed)
-		return nil, fmt.Errorf("WeCom refused the file download: %s.", strs.Filled(failed.Message, response.Status))
+		return nil, fmt.Errorf("WeCom rejected the file download: %s.", strs.Filled(failed.Message, response.Status))
 	}
 	return response.Body, nil
 }
 
-// Posts one message to the user the chat is with, through the app
+// say sends a single typed message to chat.ID through account one.
 func (a *app) say(ctx context.Context, one *account, chat gateway.Chat, kind string, content any) (string, error) {
 	var sent struct {
 		ID      string `json:"msgid"`
@@ -457,13 +448,12 @@ func (a *app) say(ctx context.Context, one *account, chat gateway.Chat, kind str
 		return "", settled(err)
 	}
 	if sent.Invalid != "" {
-		return "", gateway.Refuse(fmt.Errorf("WeCom knows nobody with the user id %s, or the app may not write to them.", chat.ID))
+		return "", gateway.Refuse(fmt.Errorf("WeCom user %s is unknown or outside the app's visibility scope.", chat.ID))
 	}
 	return sent.ID, nil
 }
 
-// Posts the message through the app the user last wrote to: its text, its choices as a card of buttons, then each file by its kind
-// with what the chat is told of one that went as a document though it was of another kind
+// Send posts text, template card buttons, and attachments through the active WeCom app for chat.
 func (a *app) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	one := a.through(chat)
 	var sent gateway.Sent
@@ -493,8 +483,7 @@ func (a *app) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// Posts the choices of a message as cards of buttons, as many to a card as WeCom takes. A choice that opens an address goes as a link,
-// since a card's buttons only send back
+// choices sends action buttons as button_interaction template cards and URL buttons as plain links.
 func (a *app) choices(ctx context.Context, one *account, chat gateway.Chat, rows [][]gateway.Button, sent *gateway.Sent) error {
 	var buttons []gateway.Button
 	var links []string
@@ -530,7 +519,7 @@ func (a *app) choices(ctx context.Context, one *account, chat gateway.Chat, rows
 		a.mu.Unlock()
 		sent.IDs = append(sent.IDs, task)
 	}
-	// The links are split at WeCom's message limit, like any other text
+	// Split URL button links to respect appLimit.
 	for _, part := range gateway.Split(strings.Join(links, "\n"), appLimit, func(part string) string { return part }, markup.Bytes) {
 		id, err := a.say(ctx, one, chat, "text", map[string]string{"content": part})
 		if err != nil {
@@ -541,8 +530,7 @@ func (a *app) choices(ctx context.Context, one *account, chat gateway.Chat, rows
 	return nil
 }
 
-// Uploads a file through the app and posts the message that shows it, with what the chat is told of a file that went as a document
-// though it was of another kind. An image, video or voice message past what WeCom takes of its kind goes as a document
+// file uploads and sends a media attachment, falling back to generic "file" when size/format limits require demotion.
 func (a *app) file(ctx context.Context, one *account, chat gateway.Chat, file gateway.File) (string, string, error) {
 	body, size, err := a.link.Open(ctx, file)
 	if err != nil {
@@ -550,7 +538,7 @@ func (a *app) file(ctx context.Context, one *account, chat gateway.Chat, file ga
 	}
 	defer body.Close()
 	if size > fileLimit {
-		return "", "", gateway.Refuse(fmt.Errorf("The file is %s, more than the %s WeCom takes.", strs.Size(float64(size)), strs.Size(fileLimit)))
+		return "", "", gateway.Refuse(fmt.Errorf("File is %s, exceeding WeCom's %s limit.", strs.Size(float64(size)), strs.Size(fileLimit)))
 	}
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	kind := "file"
@@ -577,7 +565,7 @@ func (a *app) file(ctx context.Context, one *account, chat gateway.Chat, file ga
 		return "", "", err
 	}
 	if uploaded.Code != 0 || uploaded.Media == "" {
-		return "", "", gateway.Refuse(fmt.Errorf("WeCom would not take the file: %s.", strs.Filled(uploaded.Message, strconv.Itoa(uploaded.Code))))
+		return "", "", gateway.Refuse(fmt.Errorf("WeCom rejected the file upload: %s.", strs.Filled(uploaded.Message, strconv.Itoa(uploaded.Code))))
 	}
 	id, err := a.say(ctx, one, chat, kind, map[string]string{"media_id": uploaded.Media})
 	return id, demoted(file, name, kind, size), err

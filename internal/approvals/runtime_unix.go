@@ -9,18 +9,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Whether a cd can enter the path: a folder, through links, that this process may search
+// enterable reports whether path resolves to an existing directory searchable by this process.
 func enterable(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir() && unix.Access(path, unix.X_OK) == nil
 }
 
-// Process group of this process, which a kill of its negative id reaches
+// processGroup returns the process group ID for negative-PID kill calls.
 func processGroup() int {
 	return unix.Getpgrp()
 }
 
-// Session of this process, 0 when it can't be read
+// processSession returns the session ID, or 0 if unavailable.
 func processSession() int {
 	sid, err := unix.Getsid(0)
 	if err != nil {
@@ -29,11 +29,10 @@ func processSession() int {
 	return sid
 }
 
-// A path the floor reads is not a regular file, or not a folder
+// errKind indicates a path is neither a regular file nor a directory.
 var errKind = errors.New("not a regular file or folder")
 
-// Opens a regular file to read: a path that is no regular file through its links is never opened, and one swapped for a FIFO or a device
-// after the look is neither waited on nor kept, as it opens without blocking and is looked at again once open
+// openRegular opens a regular file without blocking on FIFOs or device nodes, rechecking file type after open.
 func openRegular(path string) (*os.File, os.FileInfo, error) {
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		return nil, nil, errKind
@@ -50,7 +49,7 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 	return f, info, nil
 }
 
-// Opens a folder to list, never waiting on a FIFO or a device in its place
+// openFolder opens a directory without blocking on FIFOs or device nodes.
 func openFolder(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_DIRECTORY, 0)
 	if err != nil {

@@ -40,21 +40,20 @@ const Screen = "projects"
 // Keymap context for the project list
 const projectsContext = "projects"
 
-// Screen argument that opens the form for a new project over the list. Any other argument runs as a /projects command
+// Screen argument that opens the new-project form over the list. Other arguments run as /projects commands
 const argNew = "new"
 
-// How often the projects are read again while the screen is shown, as other terminals, sessions and the agent change them too
+// Refresh interval while the screen is visible, since other terminals, sessions, and the agent can modify projects
 const refresh = 3 * time.Second
 
-// Limit on how long the app waits at start for its profile's active project. A terminal not moved by then stays where it opened, so it
-// never moves under someone already working in it
+// Timeout waiting for the active project at startup. Terminals stay in the initial folder if this expires
 const startWait = 3 * time.Second
 
 var projectKeys = []keys.Action{
 	{ID: "projects.use", Context: projectsContext, Label: "use",
 		Doc: "Start new sessions in the selected project, and move this session and this terminal into it", Default: []string{"u"}},
 	{ID: "projects.enter", Context: projectsContext, Label: "move here",
-		Doc: "Move this session into the selected project, new sessions starting where they did", Default: []string{"m"}},
+		Doc: "Move this session into the selected project without changing where new sessions start", Default: []string{"m"}},
 	{ID: "projects.archived", Context: projectsContext, Label: "archived", Doc: "Show or hide the archived projects",
 		Default: []string{"tab"}},
 }
@@ -67,7 +66,7 @@ func Register(registry *app.Registry) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := projectsv1connect.NewProjectServiceClient(conn)
-	// Last profile the app reported for the terminal, used when the screen opens without a profile
+	// Last profile reported for the terminal, used when the screen opens without a profile
 	var window string
 	follow := func(_ *tui.Kit, value string) tea.Cmd {
 		window = scalar(value)
@@ -92,7 +91,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			p.home, _ = os.UserHomeDir()
 			if shown, ok := kit.Focused().(tui.Sessioned); ok {
 				p.front = shown.Session()
-				// The focused session moves into projects from this screen when it runs on the profile the screen shows
+				// Move the focused session into projects only when it belongs to the displayed profile
 				if name == "" || name == cmp.Or(shown.Profile(), window) {
 					p.profile, p.session = cmp.Or(name, shown.Profile()), shown.Session()
 				}
@@ -106,7 +105,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Reads a value as a YAML string, such as a profile name or a project ID, and returns the trimmed value itself when it does not parse
+// Parses value as a YAML string, returning the trimmed input if parsing fails
 func scalar(value string) string {
 	var text string
 	if yaml.Unmarshal([]byte(value), &text) != nil {
@@ -115,50 +114,46 @@ func scalar(value string) string {
 	return text
 }
 
-// Projects screen for one profile. It reads the projects again after every change, every few seconds while shown, and when the list comes
-// back into view
+// Projects screen for a single profile, refreshed after changes, on focus, and on a timer while visible
 type page struct {
 	kit     *tui.Kit
 	service projectsv1connect.ProjectServiceClient
-	// Profile picked when the screen opened, empty to mean the profile in use, and how the screen refers to it
+	// Selected profile (empty uses the active profile) and its display label
 	profile, named string
-	// Focused window's session when the screen opened, on any profile. Empty when no focused window has a session, so working in a project
-	// moves the terminal itself
+	// Focused window's session on any profile when opened, or empty to move the terminal directly
 	front string
-	// That session again when it runs on the profile the screen shows, which moves into projects from here. Empty otherwise
+	// Focused session ID when it runs on the displayed profile, or empty
 	session string
 	hub     *cards.Hub
 	list    *cards.List
-	// Last listing: every project including archived projects, the profile's active project, the project and folder the focused session
-	// works in, and the task boards
+	// Latest project listing, including archived projects, active project, current session location, and task boards
 	view *projectsv1.ListResponse
-	// Projects in list order: unarchived projects first, then archived projects while those are shown
+	// Projects in display order, with unarchived entries first
 	rows     []*projectsv1.Project
 	archived bool
 	loaded   bool
 	err      error
 	watching bool
-	// Count of the reads asked, and the newest one shown, so a read that answers after a later one or after a change is dropped
+	// Monotonic read counters to discard stale responses
 	asked, heard int
-	// A change was sent and not answered yet, so another waits for it: a key pressed twice does not undo what the first press did
+	// True while a mutation is in flight to prevent duplicate submissions
 	saving bool
-	// Draws the markdown output of /projects commands
+	// Renders markdown output from /projects commands
 	markdown *render.Markdown
-	// The user's home folder, read as the screen opened
+	// User's home folder captured when the screen opened
 	home string
-	// Count of changes to what the rows show: the projects as read, which of them show, and the focused session
+	// Revision counter incremented whenever displayed rows change
 	shows int
-	// Cached list contents, rebuilt only once the projects, the look or the day changed
+	// Cached list cells, rebuilt when data, theme, or calendar day changes
 	drawn drawing
-	// Cached folder offer for forms, kept with the base folder it was made from
+	// Cached default folder suggestion paired with its base directory
 	offer struct {
 		ok         bool
 		base, said string
 	}
 }
 
-// drawing caches the project list's contents for each project: its row cells, search words, detail lines and facts. It is recreated for
-// each change to the projects, each look and each day, because a project created today shows its time without a date.
+// Cached row rendering state, invalidated when data, theme, or day changes
 type drawing struct {
 	ok     bool
 	shows  int
@@ -170,8 +165,7 @@ type drawing struct {
 	facts  [][]render.Fact
 }
 
-// Opens the list and reads the projects, then runs the argument over it: "new" opens the form for a new project, and anything else runs as
-// a /projects command
+// Opens the project list, loads projects, and opens the creation form or runs a /projects command if requested
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -181,8 +175,8 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{projectsContext},
 		Primary: "hub.use",
-		Columns: []render.Column{{}, {Title: "name", Rank: render.Stays}, {Title: "folders", Rank: -1}, {Title: "what it is for", Flex: 1, Rank: -2}},
-		// The very rows made last while nothing they show changed, which the list takes as rows that did not change
+		Columns: []render.Column{{}, {Title: "name", Rank: render.Stays}, {Title: "folders", Rank: -1}, {Title: "purpose", Flex: 1, Rank: -2}},
+		// Reuse the cached slice when unchanged so the list skips re-rendering
 		Rows: func() [][]string { return p.drawing().cells },
 		Group: func(i int) string {
 			if i >= 0 && i < len(p.rows) && p.rows[i].GetArchived() {
@@ -190,7 +184,7 @@ func (p *page) open(argument string) tea.Cmd {
 			}
 			return ""
 		},
-		// A search finds a project by its slug, its id, its folders and their labels, and its boards too
+		// Index projects by slug, ID, folder paths, labels, and boards for search
 		Words: func(i int) string {
 			if words := p.drawing().words; i >= 0 && i < len(words) {
 				return words[i]
@@ -211,8 +205,7 @@ func (p *page) open(argument string) tea.Cmd {
 		},
 		Status: p.status,
 		Empty:  p.empty,
-		// When the list comes back into view, for example after a view over it closed, it reads the projects again and keeps reading them
-		// every few seconds
+		// Refresh projects and resume polling when the list regains focus
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.loaded {
 				return p.watch()
@@ -230,7 +223,7 @@ func (p *page) open(argument string) tea.Cmd {
 			"hub.refresh":    func(*cards.List, int) tea.Cmd { return p.reread() },
 			"projects.use":   p.with(p.toggle),
 			"projects.enter": p.with(p.enter),
-			// The read includes archived projects, so they show or hide at once
+			// Archived projects are always fetched so toggling visibility is instant
 			"projects.archived": func(*cards.List, int) tea.Cmd {
 				p.archived = !p.archived
 				p.show(p.view, "")
@@ -241,7 +234,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the projects...")
+	p.hub.Busy("Loading projects...")
 	var then func() tea.Cmd
 	switch words := strings.TrimSpace(argument); {
 	case words == "":
@@ -253,7 +246,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// Runs an action on the selected row's project, and does nothing when no row is selected
+// Wraps a project action to ignore calls without a selected row
 func (p *page) with(do func(project *projectsv1.Project) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) {
@@ -263,8 +256,7 @@ func (p *page) with(do func(project *projectsv1.Project) tea.Cmd) func(*cards.Li
 	}
 }
 
-// Reads the projects again every few seconds while the screen is visible. It stops once the screen is gone, and the list coming back into
-// view starts it again
+// Starts periodic polling while the screen is visible
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -273,8 +265,7 @@ func (p *page) watch() tea.Cmd {
 	return p.tick()
 }
 
-// Waits a while, then reads the projects again and waits once more, unless the screen left meanwhile. While a read, a change or a
-// /projects command is in flight, it keeps waiting
+// Schedules the next refresh tick while the screen stays visible
 func (p *page) tick() tea.Cmd {
 	return tui.Behind(func() func() tea.Cmd {
 		time.Sleep(refresh)
@@ -291,15 +282,14 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// reread reads the projects again when the user asks, with a note under the list until they arrive, unless other work in flight already
-// shows a note there. A failed read raises its reason as a toast.
+// Reloads projects on user request and shows a busy indicator if none is active
 func (p *page) reread() tea.Cmd {
 	if p.hub.Waiting() {
 		return p.load(nil)
 	}
-	p.hub.Busy("Reading the projects...")
+	p.hub.Busy("Loading projects...")
 	return p.load(func() tea.Cmd {
-		// A change sent meanwhile says how it went once it is answered
+		// Clear the busy note unless an in-flight save owns it
 		if !p.saving && p.hub.Waiting() {
 			p.hub.Quiet()
 		}
@@ -307,15 +297,13 @@ func (p *page) reread() tea.Cmd {
 	})
 }
 
-// Reads all projects again, including archived projects, keeps the cursor on its project, then runs then. A read that answers after a
-// later read or after a change is dropped, and a read equal to the projects already shown changes nothing in the list. When the window's
-// session is gone, for example deleted from another terminal, the screen reads again without a session and forgets it
+// Fetches all projects, drops stale responses, clears missing sessions, and runs then
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at, session, before := p.asked, p.session, p.view
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &projectsv1.ListRequest{Profile: p.profile, Archived: true, Session: session})
-		// In this request only the session can be missing, so a not found error means the session is gone, without asking again to confirm
+		// NotFound here only occurs when the session no longer exists
 		lost := session != "" && connect.CodeOf(err) == connect.CodeNotFound
 		if lost {
 			listed, err = p.service.List(p.kit.Env.Ctx, &projectsv1.ListRequest{Profile: p.profile, Archived: true})
@@ -350,9 +338,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Whether a request sent with the focused window's session was refused because that session is gone, for example deleted from another
-// terminal: the request failed with not found, and a project listing sent with only that session fails the same way. Every request the
-// screen sends with a session checks this off the UI loop when its answer arrives
+// Reports whether an error occurred because the session no longer exists
 func (p *page) lost(session string, err error) bool {
 	if session == "" || connect.CodeOf(err) != connect.CodeNotFound {
 		return false
@@ -361,7 +347,7 @@ func (p *page) lost(session string, err error) bool {
 	return connect.CodeOf(err) == connect.CodeNotFound
 }
 
-// Drops a session that is gone, so the screen continues as if no session were focused
+// Clears a deleted session so the screen operates without one
 func (p *page) forget(session string) {
 	if p.session == session {
 		p.session = ""
@@ -372,8 +358,7 @@ func (p *page) forget(session string) {
 	}
 }
 
-// Shows the projects as read, unarchived projects first and archived projects after them while those are shown. The cursor goes to the
-// project with the given id, otherwise it stays on its project
+// Updates the displayed rows and selects id or preserves the current selection
 func (p *page) show(listed *projectsv1.ListResponse, id string) {
 	if i := p.list.Index(); id == "" && i >= 0 && i < len(p.rows) {
 		id = p.rows[i].GetId()
@@ -398,16 +383,14 @@ func (p *page) show(listed *projectsv1.ListResponse, id string) {
 	}
 }
 
-// Shows the projects returned by a change, with the cursor on the project with the given id. A read asked before the change is dropped
-// when it answers
+// Applies a listing returned by a mutation and invalidates earlier in-flight reads
 func (p *page) take(listed *projectsv1.ListResponse, id string) {
 	p.asked++
 	p.heard, p.loaded, p.err = p.asked, true, nil
 	p.show(listed, id)
 }
 
-// Returns the cached list contents, rebuilt only once the projects, the look or the day changed. Otherwise it returns the rows, words and
-// lines made last, which every row, search keystroke and frame reads
+// Returns cached row cells, search text, details, and facts, rebuilding when stale
 func (p *page) drawing() *drawing {
 	now := time.Now()
 	look, day := p.kit.Env.Theme.ID(), now.Year()*1000+now.YearDay()
@@ -423,7 +406,7 @@ func (p *page) drawing() *drawing {
 	return d
 }
 
-// Finds the listed project with the given id, or returns nil when no project matches
+// Returns the listed project matching id, or nil
 func find(listed *projectsv1.ListResponse, id string) *projectsv1.Project {
 	if id == "" {
 		return nil
@@ -435,7 +418,7 @@ func find(listed *projectsv1.ListResponse, id string) *projectsv1.Project {
 	return nil
 }
 
-// Returns the project's main folder, or an empty string when it has no folders
+// Returns the project's primary folder path, or empty
 func mainOf(project *projectsv1.Project) string {
 	if folders := project.GetFolders(); len(folders) > 0 {
 		return folders[0].GetPath()
@@ -443,40 +426,39 @@ func mainOf(project *projectsv1.Project) string {
 	return ""
 }
 
-// Whether the project's main folder is gone from this computer
+// Reports whether the project's main folder is missing on disk
 func gone(project *projectsv1.Project) bool {
 	folders := project.GetFolders()
 	return len(folders) > 0 && folders[0].GetMissing()
 }
 
-// Whether one of the project's folders holds the folder
+// Reports whether any project folder contains folder
 func holds(project *projectsv1.Project, folder string) bool {
 	return slices.ContainsFunc(project.GetFolders(), func(each *projectsv1.Folder) bool { return fsx.Within(folder, each.GetPath()) })
 }
 
-// Whether the profile's new sessions start in the project
+// Reports whether new sessions for this profile start in project
 func (p *page) active(project *projectsv1.Project) bool {
 	return p.view.GetActive() != "" && p.view.GetActive() == project.GetId()
 }
 
-// Whether the focused session works in the project
+// Reports whether the focused session is inside project
 func (p *page) here(project *projectsv1.Project) bool {
 	return p.session != "" && p.view.GetHere() != "" && p.view.GetHere() == project.GetId()
 }
 
-// Whether the focused session can move into the project: a session is focused, the project is not archived and the session works in
-// another
+// Reports whether the focused session can switch into project
 func (p *page) enters(project *projectsv1.Project) bool {
 	return p.session != "" && !project.GetArchived() && !p.here(project)
 }
 
-// Whether the terminal works in the folder the focused session works in, so it moves with the session
+// Reports whether the terminal shares the focused session's working folder
 func (p *page) follows() bool {
 	folder := p.view.GetFolder()
 	return p.session != "" && folder != "" && filepath.Clean(p.kit.Env.WorkDir()) == filepath.Clean(folder)
 }
 
-// Returns the title of the listed project with the given id, or the id itself when the list does not have it
+// Returns the title for project id, falling back to id
 func (p *page) titled(id string) string {
 	if project := find(p.view, id); project != nil {
 		return project.GetTitle()
@@ -484,15 +466,14 @@ func (p *page) titled(id string) string {
 	return id
 }
 
-// Task boards a project can be bound to: every board not already bound to it
+// Returns task boards not currently bound to project
 func (p *page) bindable(project *projectsv1.Project) []*projectsv1.Board {
 	return slices.DeleteFunc(slices.Clone(p.view.GetBoards()), func(board *projectsv1.Board) bool {
 		return board.GetProject() == project.GetId()
 	})
 }
 
-// Row cells for a project: the mark for the project new sessions start in, the title with a note when it is archived or holds the focused
-// session, the main folder with a note when it is gone and a count of its other folders, and the description on one line
+// Formats table cells for project
 func (p *page) cells(project *projectsv1.Project) []string {
 	t := p.kit.Env.Theme
 	name := project.GetTitle()
@@ -506,7 +487,7 @@ func (p *page) cells(project *projectsv1.Project) []string {
 	if all := project.GetFolders(); len(all) > 0 {
 		folders = fsx.Tilde(all[0].GetPath())
 		if all[0].GetMissing() {
-			folders += render.Warm(" · gone", t)
+			folders += render.Warm(" · missing", t)
 		}
 		if n := len(all) - 1; n > 0 {
 			folders += " +" + strconv.Itoa(n)
@@ -516,7 +497,7 @@ func (p *page) cells(project *projectsv1.Project) []string {
 	return []string{p.kit.Mark(active != "", project.GetId() == active), name, folders, strs.Line(project.GetDescription())}
 }
 
-// Search words for a project beyond its cells: its slug, its id, its folders and their labels, and its boards
+// Builds extra searchable text for project
 func wordsOf(project *projectsv1.Project) string {
 	said := []string{project.GetSlug(), project.GetId()}
 	for _, folder := range project.GetFolders() {
@@ -525,8 +506,7 @@ func wordsOf(project *projectsv1.Project) string {
 	return strings.Join(append(said, project.GetBoards()...), " ")
 }
 
-// starts returns the part of the trailer that says where the profile's new sessions start: in the active project, or in your home folder
-// while there is none or its main folder is gone.
+// Summarizes where new sessions for this profile start
 func (p *page) starts() string {
 	switch active := find(p.view, p.view.GetActive()); {
 	case active == nil, gone(active):
@@ -536,8 +516,7 @@ func (p *page) starts() string {
 	}
 }
 
-// detail returns the lines under the list about a project: its title with its slug and id, what it is for, and whether new sessions start
-// in it and the current session works in it. Its facts follow.
+// Builds the detail lines for project
 func (p *page) detail(project *projectsv1.Project) []string {
 	t := p.kit.Env.Theme
 	lines := []string{render.Heading(project.GetTitle(), t) + render.Dim(" · "+project.GetSlug()+" · "+project.GetId(), t)}
@@ -547,19 +526,18 @@ func (p *page) detail(project *projectsv1.Project) []string {
 	switch {
 	case !p.active(project):
 	case gone(project):
-		said := "This profile's new sessions would start here, but its main folder is gone from this computer."
+		said := "This profile's new sessions would start here, but its main folder is missing from this computer."
 		lines = append(lines, render.Warm(said, t))
 	default:
 		lines = append(lines, render.Cool("This profile's new sessions start here.", t))
 	}
 	if p.here(project) {
-		lines = append(lines, render.Cool("This session works here, in "+fsx.Tilde(p.view.GetFolder())+".", t))
+		lines = append(lines, render.Cool("This session is running in "+fsx.Tilde(p.view.GetFolder())+".", t))
 	}
 	return lines
 }
 
-// facts returns a project's labeled values: its main folder, its other folders one per line, the boards bound to it, and when it was
-// created.
+// Builds labeled metadata rows for project
 func facts(project *projectsv1.Project, t theme.Theme) []render.Fact {
 	var main string
 	var others []string
@@ -585,8 +563,7 @@ func facts(project *projectsv1.Project, t theme.Theme) []render.Fact {
 		{Label: "Boards", Value: strings.Join(project.GetBoards(), ", ")}, {Label: "Created", Value: created}}
 }
 
-// status returns the list's trailer: how many projects it shows, whether archived projects are shown or how many are hidden, and where
-// new sessions start.
+// Formats the list footer summary
 func (p *page) status() string {
 	if !p.loaded || p.view == nil {
 		return ""
@@ -600,7 +577,7 @@ func (p *page) status() string {
 	return text + " · " + p.starts()
 }
 
-// empty returns the list's static empty text, and nothing before the first read, while the hub's foot shows its spinner.
+// Returns the empty-state message once projects finish loading
 func (p *page) empty() string {
 	if !p.loaded {
 		return ""
@@ -608,7 +585,7 @@ func (p *page) empty() string {
 	return tui.Waiting(p.loaded, p.err, "No projects yet.")
 }
 
-// Buttons for the selected project, then the screen's own buttons
+// Builds key hints for the selected project
 func (p *page) hints(i int) []wm.Hint {
 	archived := wm.Hint{Action: "projects.archived", Label: "show archived"}
 	if p.archived {
@@ -637,7 +614,7 @@ func (p *page) hints(i int) []wm.Hint {
 		wm.Hint{Action: "hub.remove", Label: remove}, add, archived)
 }
 
-// What can be done with the project, picked from a list that offers each only where it can be done
+// Opens the action picker for project
 func (p *page) actions(project *projectsv1.Project) tea.Cmd {
 	live, many := !project.GetArchived(), len(project.GetFolders()) > 1
 	var choices []tui.Choice
@@ -649,16 +626,16 @@ func (p *page) actions(project *projectsv1.Project) tea.Cmd {
 	offer(live && !p.active(project), "use", "Use project", p.moves(project))
 	offer(p.active(project), "clear", "Stop working in it", "New sessions start in your home folder again")
 	offer(p.enters(project), "enter", "Move this session here", p.entering())
-	offer(true, "edit", "Edit", "Its name, purpose and mark")
+	offer(true, "edit", "Edit", "Name, purpose, and icon")
 	offer(live, "add-folder", "Add a folder", "Add another folder to the project")
 	offer(many, "remove-folder", "Remove a folder", "Remove a folder from the project without deleting it")
-	offer(many, "main", "Set the main folder", "The folder its sessions and task worktrees start in")
-	offer(live, "label", "Label a folder", "A folder's role in the project, such as web")
+	offer(many, "main", "Set the main folder", "Default folder for sessions and task worktrees")
+	offer(live, "label", "Label a folder", "Set a folder's role in the project, such as web")
 	offer(live && len(p.bindable(project)) > 0, "bind", "Bind a board", "Link a task board's new tasks to it")
 	offer(len(project.GetBoards()) > 0, "unbind", "Unbind a board", "Stop linking that board's new tasks to a project")
 	offer(live, "archive", "Archive", "Hide it, stop matching its folders and unbind its boards")
 	offer(!live, "restore", "Restore", "Bring it back from the archive")
-	offer(!live, "delete", "Delete", "Remove it permanently. Its folders and tasks are kept")
+	offer(!live, "delete", "Delete", "Remove it permanently while keeping its folders and tasks")
 	return p.kit.Pick(p.hub, project.GetTitle(), "Do", choices, "", func(choice tui.Choice) tea.Cmd {
 		switch choice.ID {
 		case "use":
@@ -692,14 +669,11 @@ func (p *page) actions(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Describes what working in the project does besides setting where new sessions start: the focused session moves there, and the terminal's
-// folder with it when the terminal works where the session does. With no focused session only the terminal moves. A session or terminal
-// already working there does not move, and nothing moves while the main folder is gone, when new sessions start in the home folder until
-// it is back
+// Explains how switching to project affects new sessions, the focused session, and the terminal
 func (p *page) moves(project *projectsv1.Project) string {
 	switch {
 	case gone(project):
-		return "New sessions start in its main folder once it is back on this computer, in your home folder until then"
+		return "New sessions will use its main folder once restored, and your home folder until then"
 	case p.here(project):
 		return "New sessions start in its main folder. This session is already there"
 	case p.follows():
@@ -714,8 +688,7 @@ func (p *page) moves(project *projectsv1.Project) string {
 	return "New sessions start in its main folder, and this terminal moves there"
 }
 
-// Describes what moving the focused session into a project moves: the session, and the terminal with it when it works where the session
-// does
+// Explains whether moving the focused session also moves the terminal
 func (p *page) entering() string {
 	if p.follows() {
 		return "This session and this terminal move. New sessions start in the same place as before"
@@ -723,9 +696,7 @@ func (p *page) entering() string {
 	return "Only this session moves. New sessions start in the same place as before"
 }
 
-// Runs a /projects command for the profile and the focused session, shows its output on a separate page over the list, and reads the
-// projects again. A session the command moved takes the terminal with it, like every session move. A command refused because the session
-// is gone, for example deleted from another terminal, runs again without a session
+// Runs a /projects command, retries without the session if deleted, and displays the result
 func (p *page) command(words string) tea.Cmd {
 	p.hub.Busy("Running /projects " + strings.Fields(words)[0] + "...")
 	session := p.session
@@ -745,7 +716,7 @@ func (p *page) command(words string) tea.Cmd {
 			p.hub.Quiet()
 			cmds := []tea.Cmd{p.load(nil)}
 			title := "/projects " + strings.Fields(words)[0]
-			// A failure with a one-line output and a success without output report through a toast in place of a page
+			// Show short errors and empty successes as toasts instead of pushing a page
 			switch output := strings.TrimSpace(ran.GetOutput()); {
 			case !ran.GetOk() && !strings.Contains(output, "\n"):
 				cmds = append(cmds, p.hub.Fail(cmp.Or(strs.Full(output), title+" failed.")))
@@ -761,7 +732,7 @@ func (p *page) command(words string) tea.Cmd {
 	})
 }
 
-// Builds the page for /projects command output. The markdown is drawn again only when the page width or the style changes
+// Builds a scrollable markdown page for /projects command output
 func (p *page) output(text string) *cards.Page {
 	text = literal(strings.TrimSpace(text))
 	width := 0
@@ -775,18 +746,17 @@ func (p *page) output(text string) *cards.Page {
 	}})
 }
 
-// Escapes each < outside code so markdown keeps it as text: /projects output writes argument names in angle brackets, such as <name>,
-// which markdown would read as a tag and drop
+// Escapes < outside code spans so markdown renders argument placeholders like <name> literally
 func literal(text string) string {
 	var out strings.Builder
 	for i := 0; i < len(text); {
 		switch {
 		case text[i] == '\\' && i+1 < len(text):
-			// An existing escape is copied unchanged
+			// Preserve existing backslash escapes
 			out.WriteString(text[i : i+2])
 			i += 2
 		case text[i] == '`':
-			// A run of backticks opens code that the next equally long run closes, and the code is copied unchanged. A run never closed is text
+			// Preserve inline or fenced backtick spans unchanged
 			span := len(text[i:]) - len(strings.TrimLeft(text[i:], "`"))
 			if end := ticks(text[i+span:], span); end >= 0 {
 				span += end + span
@@ -804,7 +774,7 @@ func literal(text string) string {
 	return out.String()
 }
 
-// Returns where the first run of exactly n backticks starts in the text, or -1 when there is no such run
+// Returns the starting index of n consecutive backticks, or -1
 func ticks(text string, n int) int {
 	for i := 0; i < len(text); {
 		switch run := len(text[i:]) - len(strings.TrimLeft(text[i:], "`")); run {
@@ -819,10 +789,7 @@ func ticks(text string, n int) int {
 	return -1
 }
 
-// Moves a terminal opened in the home folder into the active project's main folder before its first message starts a session there. It
-// never moves a resumed session, a terminal opened in any other folder, since that folder shows where the work is, or a terminal once a
-// window has a session. A main folder missing on the server's computer or absent from this one, as with a remote server, moves nothing.
-// When the service does not answer within a few seconds, the terminal stays where it opened and the app starts as it does with no project
+// Moves a fresh terminal started in the home folder into the active project's main folder if present
 func start(kit *tui.Kit, service projectsv1connect.ProjectServiceClient) tea.Cmd {
 	home, err := os.UserHomeDir()
 	if err != nil || sessions.Resumed(kit.Env.Ctx) != "" || filepath.Clean(kit.Env.WorkDir()) != filepath.Clean(home) {
@@ -832,13 +799,13 @@ func start(kit *tui.Kit, service projectsv1connect.ProjectServiceClient) tea.Cmd
 		ctx, cancel := context.WithTimeout(kit.Env.Ctx, startWait)
 		defer cancel()
 		listed, err := service.List(ctx, &projectsv1.ListRequest{})
-		// Whether the active project's main folder exists on this computer, checked here off the UI loop
+		// Check off the UI thread whether the active project's main folder exists locally
 		active := find(listed, listed.GetActive())
 		there := err == nil && active != nil && !gone(active) && fsx.IsDir(mainOf(active))
 		return func() tea.Cmd {
 			if err != nil {
 				log.Warn().Err(err).
-					Msg("The project this profile works in could not be read as the app started, so the terminal stays in the home folder")
+					Msg("Could not load active project at startup. Keeping terminal in home folder")
 				return nil
 			}
 			if !there || len(kit.Sessions()) > 0 || filepath.Clean(kit.Env.WorkDir()) != filepath.Clean(home) {
@@ -852,18 +819,16 @@ func start(kit *tui.Kit, service projectsv1connect.ProjectServiceClient) tea.Cmd
 	})
 }
 
-// Picker for the project a profile's new sessions start in: every unarchived project, with its main folder. It returns the project's ID.
-// The active project is selected, and the empty key clears the setting, so new sessions start in the home folder. When the setting refers
-// to a project that cannot start sessions because it is archived or gone, a line above the choices explains why
+// Picker for the profile's default project for new sessions
 func pickProject(service projectsv1connect.ProjectServiceClient) func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	return func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
-		hub.Busy("Reading the projects...")
+		hub.Busy("Loading projects...")
 		return tui.Call(hub, func() (*projectsv1.ListResponse, error) {
 			return service.List(kit.Env.Ctx, &projectsv1.ListRequest{Profile: ask.Profile, Archived: true})
 		}, func(listed *projectsv1.ListResponse) tea.Cmd {
 			hub.Quiet()
 			intro := slices.Clone(ask.Intro)
-			// The setting still has a value when its project cannot start sessions, and the empty key clears it
+			// Explain why a configured project is inactive before showing choices
 			held := scalar(ask.Values[ask.Key])
 			if held != "" && listed.GetActive() == "" {
 				intro = append(intro, stale(listed, held))
@@ -875,7 +840,7 @@ func pickProject(service projectsv1connect.ProjectServiceClient) func(kit *tui.K
 				}
 				detail := fsx.Tilde(mainOf(project))
 				if gone(project) {
-					detail += " · gone from this computer"
+					detail += " · missing from this computer"
 				}
 				choices = append(choices, tui.Choice{ID: project.GetId(), Title: project.GetTitle(), Detail: detail})
 			}
@@ -887,8 +852,7 @@ func pickProject(service projectsv1connect.ProjectServiceClient) func(kit *tui.K
 	}
 }
 
-// Line shown above the choices that explains why the project in the setting cannot start sessions: it is archived, or no project matches
-// it any longer
+// Explains why the configured default project is inactive
 func stale(listed *projectsv1.ListResponse, held string) string {
 	for _, project := range listed.GetProjects() {
 		if strings.EqualFold(project.GetId(), held) || strings.EqualFold(project.GetSlug(), held) ||

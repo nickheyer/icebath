@@ -22,21 +22,21 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How the connection to a chat app stands
+// Connection state of a chat app.
 type State int32
 
 const (
 	State_STATE_UNSPECIFIED State = 0
-	// The profile has it turned off
+	// Disabled in the profile.
 	State_STATE_OFF State = 1
-	// It is turned on and lacks what it needs to connect, such as the token of its bot
+	// Enabled, but missing required configuration such as a bot token.
 	State_STATE_INCOMPLETE State = 2
-	// It is being connected
+	// Connection attempt in progress.
 	State_STATE_CONNECTING State = 3
 	State_STATE_CONNECTED  State = 4
-	// The last try failed, and another follows
+	// Last connection attempt failed; retry is scheduled.
 	State_STATE_FAILED State = 5
-	// It is set up, and the icebath asked keeps no connection of it: another icebath of the computer does
+	// Configured, but managed by another icebath instance on this machine.
 	State_STATE_ELSEWHERE State = 6
 )
 
@@ -89,28 +89,28 @@ func (State) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{0}
 }
 
-// A chat app of the profile
+// Chat app status for a profile.
 type App struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its settings sit under, such as telegram, what a user calls it, and what it is in a phrase
+	// Internal app identifier (for example, "telegram"), display title, and short description.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	State State  `protobuf:"varint,4,opt,name=state,proto3,enum=icebath.gateway.v1.State" json:"state,omitempty"`
-	// Why the last try to connect failed
+	// Error message from the most recent failed connection attempt.
 	Problem string `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
-	// What the connection waits on the user for, such as a code to enter on their phone
+	// User action required to complete connection, such as entering a verification code.
 	Note string `protobuf:"bytes,6,opt,name=note,proto3" json:"note,omitempty"`
-	// Since when it stands so, and when a failed one is tried again
+	// Timestamp when the current state began, and next retry timestamp for failed connections.
 	Since *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=since,proto3" json:"since,omitempty"`
 	Next  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=next,proto3" json:"next,omitempty"`
-	// The account it is connected as, as far as the app told
+	// Connected account identifier reported by the app.
 	Account string `protobuf:"bytes,9,opt,name=account,proto3" json:"account,omitempty"`
-	// Key of the section its settings sit in
+	// Configuration section key for this app.
 	Section string `protobuf:"bytes,10,opt,name=section,proto3" json:"section,omitempty"`
-	// Program the app connects only once it is installed, empty for none
+	// Required program that must be installed before connecting, if any.
 	Needs string `protobuf:"bytes,11,opt,name=needs,proto3" json:"needs,omitempty"`
-	// Switch of its settings the row offers to turn on so it connects, unset for none
+	// Optional settings toggle offered in the UI to resolve a connection issue.
 	Remedy        *Remedy `protobuf:"bytes,12,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -230,14 +230,14 @@ func (x *App) GetRemedy() *Remedy {
 	return nil
 }
 
-// A switch of an app's settings that may let it connect, which the app's row turns on once the user agrees
+// Settings toggle offered to resolve a connection issue after user confirmation.
 type Remedy struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Key of the switch's setting
+	// Configuration setting key for the toggle.
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// How the row says the app stands while the switch is offered
+	// Status label shown while this remedy is available.
 	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// The question asked before the switch is turned on
+	// Confirmation prompt shown before enabling the setting.
 	Ask           string `protobuf:"bytes,3,opt,name=ask,proto3" json:"ask,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -296,7 +296,7 @@ func (x *Remedy) GetAsk() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose chat apps are listed, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -386,7 +386,7 @@ func (x *ListResponse) GetApps() []*App {
 type ReconnectRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the app
+	// Chat app name.
 	App           string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -475,7 +475,7 @@ func (*ReconnectResponse) Descriptor() ([]byte, []int) {
 type TurnRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the app, and whether it is turned on
+	// Chat app name and target enabled state.
 	App           string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
 	On            bool   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -569,16 +569,16 @@ func (*TurnResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{7}
 }
 
-// A chat of an app that a setting can name
+// Chat target within an app that can be referenced in settings.
 type Chat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What names it in a setting of the app: its id, with the thread after a colon for a thread or a topic of it
+	// Target identifier (channel or chat ID, optionally suffixed with ":thread" for threads or topics).
 	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	// What the app calls it, empty where the app tells nothing
+	// Display title reported by the app, if available.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// dm, group or channel
+	// Chat type: "dm", "group", or "channel".
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// It is the home chat of the app now
+	// True if this is the current home chat for the app.
 	Home          bool `protobuf:"varint,4,opt,name=home,proto3" json:"home,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -645,7 +645,7 @@ func (x *Chat) GetHome() bool {
 type ChatsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the app
+	// Chat app name.
 	App           string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

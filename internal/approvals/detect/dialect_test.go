@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A Python pattern compiled as the rule tables compile theirs, with a generous bound on each match so a pattern that backtracks without
-// end fails its test with an error instead of holding the run
+// pythonRegexp compiles a Python-syntax regex with rule-table options and a test timeout to catch catastrophic backtracking.
 func pythonRegexp(t *testing.T, pattern string) *regexp2.Regexp {
 	t.Helper()
 	re, err := regexp2.Compile(dialect(pattern), regexp2.IgnoreCase|regexp2.Singleline)
@@ -23,7 +22,7 @@ func pythonRegexp(t *testing.T, pattern string) *regexp2.Regexp {
 	return re
 }
 
-// Whether the compiled pattern matches somewhere in text, failing the test when the match ran out of its bound
+// pythonMatches runs re against text and fails the test on timeout or error.
 func pythonMatches(t *testing.T, re *regexp2.Regexp, text string) bool {
 	t.Helper()
 	ok, err := re.MatchString(text)
@@ -81,7 +80,7 @@ func TestDialectMatchesWhatPythonMatches(t *testing.T) {
 		pattern, text string
 		want          bool
 	}{
-		// Python's \s holds the four separators U+001C to U+001F, which str.isspace also counts as blanks
+		// Python's \s includes U+001C..U+001F separators, matching str.isspace.
 		{`a\sb`, "a\x1cb", true},
 		{`a\sb`, "a　b", true},
 		{`a\Sb`, "a\x1fb", false},
@@ -92,12 +91,12 @@ func TestDialectMatchesWhatPythonMatches(t *testing.T) {
 		{`^[\s\S]+$`, "a\n\x00\U0001F600", true},
 		{`(?<![<\S])0<`, " 0<", true},
 		{`(?<![<\S])0<`, "x0<", false},
-		// A possessive run gives nothing back, not even an alternative it chose inside
+		// Possessive quantifiers do not backtrack into earlier alternatives.
 		{`^a*+a`, "aaa", false},
 		{`^(?:a|ab)++c`, "abc", false},
 		{`^(?:ab|a)++c`, "abc", true},
 		{`^[a-z]++[a-z]`, "abc", false},
-		// The case-sensitive group keeps its case under the case folding the tables compile with
+		// Inline (?-i:...) overrides outer case-insensitive compilation.
 		{`(?-i:-D)\b`, "branch -D x", true},
 		{`(?-i:-D)\b`, "branch -d x", false},
 		{`x\Z`, "x\n", false},
@@ -116,16 +115,16 @@ func TestDialectMatchesWhatPythonMatches(t *testing.T) {
 }
 
 func TestPossessiveRunsStayLinear(t *testing.T) {
-	// Nested runs, which split a failing input again in exponentially many ways unless each run is possessive
+	// Nested quantifiers require possessive conversion to avoid exponential backtracking on failing inputs.
 	re := pythonRegexp(t, `^(?:[a-w]++\s*+)*+x`)
 	if pythonMatches(t, re, strings.Repeat("a", 5000)+"!") {
-		t.Fatal("a run without x matched")
+		t.Fatal("matched run without trailing x")
 	}
 	if pythonMatches(t, re, strings.Repeat("ab ", 2000)+"y") {
-		t.Fatal("a run of words without x matched")
+		t.Fatal("matched word run without trailing x")
 	}
 	if !pythonMatches(t, re, strings.Repeat("ab ", 2000)+"x") {
-		t.Fatal("a run of words ending in x did not match")
+		t.Fatal("did not match word run ending in x")
 	}
 }
 
@@ -149,10 +148,10 @@ func TestCompileKeepsMatchersAndFoldsCase(t *testing.T) {
 		t.Fatalf("pattern rule compiled as %+v", rules[0])
 	}
 	if !matches(rules[0].re, "ABC\nD") {
-		t.Error("the compiled rule neither folds case nor reaches across lines")
+		t.Error("compiled rule failed case-insensitive multiline match")
 	}
 	if matches(rules[0].re, "abd") {
-		t.Error("the compiled rule matched text without its pattern")
+		t.Error("compiled rule matched unrelated text")
 	}
 	if rules[1].re != nil || rules[1].match == nil || rules[1].description != "matcher" || !rules[1].match(shell.Lexer{}, "hit") {
 		t.Fatalf("matcher rule compiled as %+v", rules[1])

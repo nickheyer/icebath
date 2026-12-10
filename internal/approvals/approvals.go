@@ -22,29 +22,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Channel that shows approval prompts to the user, such as an app on their phone or a company's approval system: in place of the session, or
-// beside it as the profile asks, the first answer taken
+// Transport presents approval prompts to the user through an external channel instead of or alongside the session.
 type Transport struct {
-	// Value of approvals.transport that picks it
+	// Name is the approvals.transport value selecting this transport.
 	Name  string
 	Title string
 	About string
-	// Shows the request and gives the user's answer, which must be bound to the request and be one of its choices
+	// Present displays the request and returns the user's decision bound to that request.
 	Present func(ctx context.Context, request Request) (Decision, error)
-	// Tells the transport what became of a request it showed and did not answer, so it takes back what it showed. nil for one with nothing
-	// to take back
+	// Settled notifies the transport when a pending request ends without a response from it, or nil if unused.
 	Settled func(ctx context.Context, request Request, settlement Settlement)
 }
 
-// What became of a request a transport showed and did not answer
+// Settlement describes how a request ended when not answered by the transport.
 type Settlement struct {
-	// SettledElsewhere, SettledExpired or SettledWithdrawn
+	// How is SettledElsewhere, SettledExpired, or SettledWithdrawn.
 	How string
-	// Answer given elsewhere, and where, such as in the session. Empty for a request nobody answered
+	// Choice and Where identify the external answer and its source, or remain empty if unanswered.
 	Choice, Where string
 }
 
-// Ways a request a transport did not answer ends: answered elsewhere first, out of time, or withdrawn as the turn stopped
+// Settlement reasons for requests not answered by a transport.
 const (
 	SettledElsewhere = "elsewhere"
 	SettledExpired   = "expired"
@@ -55,8 +53,7 @@ type Registrant interface {
 	Transports() []Transport
 }
 
-// Registrant whose transports come and go as it runs, such as those the extensions of a profile bring: its Transports has none, and the
-// transports it brings a profile are listed again on every read, which reads no setting and starts nothing
+// Live is a Registrant with per-profile transports queried dynamically on each lookup.
 type Live interface {
 	Registrant
 	Live(profile string) []Transport
@@ -64,7 +61,7 @@ type Live interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the parent Approvals instance when nested, or nil on the top-level registry.
 	host *Approvals
 }
 
@@ -80,7 +77,7 @@ func (r *Registry) Transports() []Transport {
 	return transports
 }
 
-// Transports the live registrants bring the profile now, those of the registries nested in this one among them
+// Live returns the dynamic transports provided by live registrants for profile.
 func (r *Registry) Live(profile string) []Transport {
 	var transports []Transport
 	for _, registrant := range r.registrants {
@@ -91,8 +88,7 @@ func (r *Registry) Live(profile string) []Transport {
 	return transports
 }
 
-// Transports fixed once they are registered, then those the live registrants bring the profile of the settings now, one of a name a fixed
-// one or the session has left out
+// Returns static transports followed by unique live transports for the config's active profile.
 func (r *Registry) Of(cfg *config.Config) []Transport {
 	transports := r.Transports()
 	for _, transport := range r.Live(cfg.Profile()) {
@@ -103,64 +99,63 @@ func (r *Registry) Of(cfg *config.Config) []Transport {
 	return transports
 }
 
-// Host the registry is nested in, through which plugins reach the approvals and the command guards
+// Host returns the parent Approvals instance for a nested registry.
 func (r *Registry) Host() *Approvals {
 	return r.host
 }
 
-// What decides whether the agent's risky commands and actions go ahead: the rules, the modes, the answers remembered for each session and
-// for good, and the prompts waiting for the user
+// Approvals evaluates command and action safety rules, manages session and persistent grants, and coordinates user approval prompts.
 type Approvals struct {
 	Registry
 	config *config.Config
-	// Every session runs without asking, as ICEBATH_YOLO_MODE said when icebath started, so nothing run later can turn it on
+	// launch is true when ICEBATH_YOLO_MODE was set at startup, bypassing prompts for all sessions.
 	launch bool
-	// This process serves sessions as icebath server, where commands that would stop it are refused
+	// serving is true when running inside icebath server, blocking commands that would stop the server.
 	serving atomic.Bool
-	// Transports presenting a prompt now, at most so many
+	// slots bounds concurrent external transport prompt calls.
 	slots chan struct{}
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	// Smart approval denials in a row by session, the least recent dropped past the cap
+	// denials tracks consecutive smart-approval denials per session, evicting the least recently updated past the cap.
 	denials map[string]int
 	order   []string
-	// Writes of the allowlist, one at a time
+	// allow serializes modifications to the allowlist.
 	allow sync.Mutex
-	// Kinds of risky action the tools ask about, which the allowlist may hold by name
+	// risks returns the action kinds that can trigger tool prompts.
 	risks func() []config.Option
-	// Told of every change of the prompts of any session, by the key Observe gave them
+	// observers are notified whenever pending prompts change for any session, keyed by registration ID.
 	observers map[int]func(session string, prompts []Prompt)
 	observed  int
-	// Told when yolo turns on or off for a session, such as a driver whose permissions follow it
+	// yoloed callbacks run when per-session yolo mode changes.
 	yoloed []func(session string)
-	// Hook points that hear of each approval asked and answered and of each wait for the user
+	// hooks receives approval request, response, and human-input events.
 	hooks *hooks.Hooks
-	// Told what came of each request put through a transport, by the transport's name, such as what measures the approvals. nil for none
+	// transportEnds records transport prompt outcomes by transport name, or nil.
 	transportEnds atomic.Pointer[func(transport, outcome string)]
-	// Verdicts Suggest gave the commands it read, by the reader that judged them, so a command read again is not judged again
+	// mines caches Suggest verdicts keyed by detector configuration.
 	mines mines
-	// Leases the background children hold on the prompts of each session, by session; a.mu guards them
+	// leases tracks active background child leases per session, guarded by a.mu.
 	leases map[string]map[*Lease]struct{}
-	// The approval policy rule over the launch flags the hand-over gave, built once on first use; nil before the hand-over
+	// rule builds and caches the launch-flag policy regex on first use.
 	rule atomic.Pointer[func() *regexp2.Regexp]
 }
 
-// What one session's approvals keep
+// session stores per-session approval grants, yolo state, and pending prompts.
 type session struct {
-	// Keys allowed for the rest of the session, each under the profile that allowed it, as grantKey spells it
+	// approved stores session-scoped grant keys scoped by profile via grantKey.
 	approved map[string]bool
 	yolo     bool
-	// Prompts waiting for an answer, oldest first
+	// queue stores pending prompts in FIFO order.
 	queue []*prompt
-	// Tells the windows of the session that its prompts changed, nil while nothing listens
+	// notify signals attached clients when the session prompt queue changes.
 	notify func()
 }
 
-// Sessions whose denials are counted at once
+// Maximum number of sessions tracked for consecutive denial counts.
 const maxDenialSessions = 256
 
-// Transports presenting prompts at once
+// Maximum number of concurrent transport prompt presentations.
 const maxTransports = 8
 
 func New(cfg *config.Config, helpers *auxiliary.Auxiliary, points *hooks.Hooks) *Approvals {
@@ -178,7 +173,7 @@ func New(cfg *config.Config, helpers *auxiliary.Auxiliary, points *hooks.Hooks) 
 	return a
 }
 
-// Declares the settings of the approvals and guards those the approvals write themselves: the allowlist and Mode
+// declare registers approval settings and config write guards.
 func (a *Approvals) declare(cfg *config.Config) {
 	approvalsconfig.Register(cfg, func(values *config.Config) []config.Option {
 		var options []config.Option
@@ -191,7 +186,7 @@ func (a *Approvals) declare(cfg *config.Config) {
 	cfg.Guard(approvalsconfig.Mode, config.Guard{Check: checkMode, Write: a.writeMode})
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a transport registrant. Nested registries are bound to this Approvals host.
 func (a *Approvals) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = a
@@ -199,37 +194,36 @@ func (a *Approvals) Register(registrant Registrant) {
 	a.Registry.Register(registrant)
 }
 
-// Marks this process as the server that hosts sessions, where commands that would stop it are refused
+// Serve marks this process as an active session server, blocking lifecycle commands that would stop it.
 func (a *Approvals) Serve() {
 	a.serving.Store(true)
 }
 
-// Has told hear what came of each request put through a transport: the transport's name, and the outcome, the answer given or why there
-// was none, one of the Outcomes
+// Transported registers a callback invoked with the transport name and outcome for each external transport request.
 func (a *Approvals) Transported(told func(transport, outcome string)) {
 	a.transportEnds.Store(&told)
 }
 
-// What came of requests put through a transport, as Transported tells them: answered allowing, answered denying, or why no answer counted
+// Outcomes lists valid outcome values reported to Transported callbacks.
 var Outcomes = []string{"allowed", "denied", SettledElsewhere, SettledExpired, SettledWithdrawn, "timeout", "interrupted", "busy", "error",
 	"invalid", "stale", "unavailable"}
 
-// Tells what measures the approvals what came of a request put through the transport
+// tellTransported invokes the Transported callback if registered.
 func (a *Approvals) tellTransported(transport, outcome string) {
 	if told := a.transportEnds.Load(); told != nil {
 		(*told)(transport, outcome)
 	}
 }
 
-// Helper task the smart reviewer runs on
+// Auxiliary task definition for smart-approval evaluation.
 type tasks struct{}
 
 func (tasks) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: approvalsconfig.Task, Title: "Smart approvals", About: "The model that checks commands for smart approvals", Order: 50,
+	return []auxiliary.Task{{Name: approvalsconfig.Task, Title: "Smart approvals", About: "Model that checks commands for smart approvals", Order: 50,
 		Timeout: 30, Critical: true}}
 }
 
-// State of the session, made on first use; a.mu held
+// session returns or initializes state for session id. Caller must lock a.mu.
 func (a *Approvals) session(id string) *session {
 	s := a.sessions[id]
 	if s == nil {
@@ -239,24 +233,24 @@ func (a *Approvals) session(id string) *session {
 	return s
 }
 
-// Whether the session runs without asking, from the launch or for the session: the one answer every page, command and status line reads
+// Skips reports whether session id bypasses approval prompts via launch flag or session yolo mode.
 func (a *Approvals) Skips(id string) bool {
 	return a.launch || a.Yolo(id)
 }
 
-// Whether yolo was turned on for the session
+// Yolo reports whether per-session yolo mode is enabled for session id.
 func (a *Approvals) Yolo(id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.sessions[id] != nil && a.sessions[id].yolo
 }
 
-// Whether every session runs without asking since icebath started with yolo on
+// Launched reports whether ICEBATH_YOLO_MODE was enabled at startup.
 func (a *Approvals) Launched() bool {
 	return a.launch
 }
 
-// Turns asking off or on for the session, telling what follows it when that changed it
+// SetYolo enables or disables per-session yolo mode for id and notifies OnYolo hooks on changes.
 func (a *Approvals) SetYolo(id string, on bool) {
 	a.mu.Lock()
 	s := a.session(id)
@@ -271,15 +265,14 @@ func (a *Approvals) SetYolo(id string, on bool) {
 	}
 }
 
-// Has fn told of each session whose yolo turns on or off, such as a driver that runs with wider permissions under it and must be made
-// again
+// OnYolo registers a callback invoked whenever per-session yolo mode changes.
 func (a *Approvals) OnYolo(fn func(session string)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.yoloed = append(a.yoloed, fn)
 }
 
-// Turns asking off for a session whose record kept it off, true when this call did. A launch in yolo leaves it alone
+// Restore enables yolo mode for a session loaded with persisted=true, returning true if changed. Ignored under launch-level yolo.
 func (a *Approvals) Restore(id string, persisted bool) bool {
 	if !persisted || a.launch {
 		return false
@@ -294,8 +287,8 @@ func (a *Approvals) Restore(id string, persisted bool) bool {
 	return true
 }
 
-// Mode the profile's approvals run in: manual, smart or off. A YAML false reads as off and a YAML true as manual. Text that names no mode,
-// the words false and true among it, reads as manual, which the log says naming the mode as it is written
+// Mode returns the effective approval mode (manual, smart, or off). Boolean YAML values map false to off and true to manual, and unknown strings
+// default to manual with a warning.
 func Mode(cfg *config.Config) string {
 	switch value := cfg.Get(approvalsconfig.Mode).(type) {
 	case bool:
@@ -308,14 +301,14 @@ func Mode(cfg *config.Config) string {
 			return mode
 		case "":
 		default:
-			log.Warn().Msgf("Unknown approvals.mode %q, so 'manual' is used. Valid values: manual, smart, off",
+			log.Warn().Msgf("Unknown approvals.mode %q, defaulting to 'manual'. Valid values: manual, smart, off",
 				cast.ToString(cfg.Written(approvalsconfig.Mode)))
 		}
 	}
 	return approvalsconfig.Manual
 }
 
-// Whether slash commands that delete or reset things ask first. ICEBATH_TUI_NO_CONFIRM set to true says they don't, whatever the setting
+// Confirms reports whether destructive slash commands require user confirmation.
 func Confirms(cfg *config.Config) bool {
 	if value, set := cfg.LookupEnv(approvalsconfig.NoConfirmEnv); set {
 		return !config.Yes(value)
@@ -323,17 +316,14 @@ func Confirms(cfg *config.Config) bool {
 	return cfg.GetBool(approvalsconfig.DestructiveConfirm)
 }
 
-// Where an earlier answer that covers a finding is kept: an entry of the allowlist that lets the whole command through, an always answer
-// the allowlist holds, or an answer given earlier in the session
+// Approval grant scopes used in verdict notes.
 const (
 	scopeAllowlist = "allowlist"
 	scopePermanent = "permanent"
 	scopeSession   = "session"
 )
 
-// Where the key is allowed, from one read of the allowlist and then of the session's answers: permanent when the allowlist holds it, as
-// each entry reads for use, session when the session allowed it under the profile of the settings, empty when neither. The finding of a
-// command too complex to read to the end is never allowed by either, so only a person decides it, one run at a time
+// scope returns the grant scope covering key ("permanent", "session", or ""). ScanIncomplete never receives a persistent or session grant.
 func (a *Approvals) scope(cfg *config.Config, id, key string) string {
 	if key == detect.ScanIncomplete {
 		return ""
@@ -349,25 +339,23 @@ func (a *Approvals) scope(cfg *config.Config, id, key string) string {
 	return ""
 }
 
-// Whether the key is allowed for the session or always
+// approved reports whether key is covered by a session or allowlist grant.
 func (a *Approvals) approved(cfg *config.Config, id, key string) bool {
 	return a.scope(cfg, id, key) != ""
 }
 
-// Whether the allowlist holds the key, each entry read as it reads for use. Never for the finding of a command too complex to read to the end
+// permanent reports whether key appears in the allowlist. Always false for detect.ScanIncomplete.
 func (a *Approvals) permanent(cfg *config.Config, key string) bool {
 	return key != detect.ScanIncomplete &&
 		slices.ContainsFunc(items(cfg, approvalsconfig.Allowlist), func(each config.Item) bool { return slices.Contains(uses(each), key) })
 }
 
-// How an answer for the rest of a session is kept: under the profile that gave it as well as its key, so an answer given under one profile
-// never covers the same session running under another, such as a subagent of another profile
+// grantKey scopes session approval keys by profile so grants do not leak across profile switches or subagents.
 func grantKey(profile, key string) string {
 	return profile + "\x00" + key
 }
 
-// Records an answer that lasts: session allows the keys for the rest of the session under the profile of the settings, always also adds
-// them to the allowlist
+// remember records a Session or Always grant for keys.
 func (a *Approvals) remember(cfg *config.Config, id, choice string, keys []string) error {
 	if choice != Session && choice != Always {
 		return nil
@@ -385,7 +373,7 @@ func (a *Approvals) remember(cfg *config.Config, id, choice string, keys []strin
 	return err
 }
 
-// Counts one more smart denial in a row for the session, giving the count
+// deny increments and returns the consecutive smart-approval denial count for session id.
 func (a *Approvals) deny(id string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -398,7 +386,7 @@ func (a *Approvals) deny(id string) int {
 	return a.denials[id]
 }
 
-// Clears the session's denials after something was approved
+// reset clears the consecutive denial count for session id after an approval.
 func (a *Approvals) reset(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -406,7 +394,7 @@ func (a *Approvals) reset(id string) {
 	a.order = slices.DeleteFunc(a.order, func(key string) bool { return key == id })
 }
 
-// Hard stop the agent reads once the session's denials reached the limit, empty before
+// breaker returns the circuit-breaker warning appended to refusals once consecutive denials reach the configured threshold.
 func (a *Approvals) breaker(cfg *config.Config, id string) string {
 	a.mu.Lock()
 	count := a.denials[id]
@@ -420,8 +408,7 @@ func (a *Approvals) breaker(cfg *config.Config, id string) string {
 		"operation. Report the blocked operation to the user and either ask them to run it manually or use /approve."
 }
 
-// How long a prompt waits: the Timeout setting, its default where it spells no length, and never longer than every platform can wait,
-// which the log says when a hand-written value asks for more
+// timeout returns the configured prompt timeout clamped to MaxWait, or the setting default if invalid.
 func timeout(cfg *config.Config) time.Duration {
 	if _, ok := config.Length(cfg.Get(approvalsconfig.Timeout), time.Second); !ok {
 		_, setting, _ := cfg.Setting(approvalsconfig.Timeout)
@@ -430,14 +417,14 @@ func timeout(cfg *config.Config) time.Duration {
 	}
 	limit := cfg.GetDuration(approvalsconfig.Timeout)
 	if limit > approvalsconfig.MaxWait {
-		log.Warn().Msgf("approvals.timeout=%v exceeds the platform-safe maximum; clamping to %s", cfg.Written(approvalsconfig.Timeout),
+		log.Warn().Msgf("approvals.timeout=%v exceeds the platform-safe maximum, clamping to %s", cfg.Written(approvalsconfig.Timeout),
 			window(approvalsconfig.MaxWait))
 		return approvalsconfig.MaxWait
 	}
 	return limit
 }
 
-// Wait spelled in the largest unit it is a whole number of
+// window formats d truncated to seconds.
 func window(d time.Duration) string {
 	return strs.Span(max(d, 0).Truncate(time.Second))
 }

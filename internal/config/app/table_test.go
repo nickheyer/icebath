@@ -13,26 +13,26 @@ func TestFieldsOfGroups(t *testing.T) {
 	for key, want := range map[string]any{"command": "run", "oauth.client_id": "me", "OAUTH.CLIENT_SECRET": config.Hidden, "oauth.port": nil,
 		"missing.field": nil} {
 		if got := heldAt(entry, key); got != want {
-			t.Fatalf("%s has %v rather than %v", key, got, want)
+			t.Fatalf("%s = %v, want %v", key, got, want)
 		}
 	}
-	// putAt writes a group field into a copy of its group, and removes a group that the change leaves empty
+	// putAt writes a group field into a copy of the map and prunes groups that become empty.
 	put := putAt(entry, "OAuth.port", 8080)
 	if !reflect.DeepEqual(put["OAuth"], map[string]any{"Client_ID": "me", "client_secret": config.Hidden, "port": 8080}) {
-		t.Fatalf("the entry has %v after the put", put)
+		t.Fatalf("after putAt, entry = %v", put)
 	}
 	if _, changed := entry["OAuth"].(map[string]any)["port"]; changed {
-		t.Fatal("putting a field changed the entry it was put into")
+		t.Fatal("putAt mutated the input entry")
 	}
 	taken := putAt(putAt(map[string]any{"command": "run", "tools": map[string]any{"include": []any{"a"}}}, "tools.include", nil), "x", nil)
 	if !reflect.DeepEqual(taken, map[string]any{"command": "run"}) {
-		t.Fatalf("the entry has %v after the removal", taken)
+		t.Fatalf("after removal, entry = %v", taken)
 	}
-	// A secret kept inside a group is found where the fields declare it
+	// A secret inside a group is resolved using the group's field declarations.
 	fields := []*configv1.Setting{{Key: "command", Kind: configv1.Kind_KIND_TEXT}, {Key: "oauth.client_secret",
 		Kind: configv1.Kind_KIND_TEXT, Secret: true}}
 	if !entryMasks(fields, entry) || entryMasks(fields, map[string]any{"oauth": map[string]any{"client_secret": ""}}) {
-		t.Fatal("the group secret is not found where the fields declare it")
+		t.Fatal("group secret not detected from field declarations")
 	}
 }
 
@@ -40,7 +40,7 @@ func TestSecretsHeldByReference(t *testing.T) {
 	secret := &configv1.Setting{Title: "Value", Kind: configv1.Kind_KIND_TEXT, Secret: true}
 	for value, want := range map[any]string{"${GITHUB_TOKEN}": "${GITHUB_TOKEN}", config.Hidden: config.Hidden, "": ""} {
 		if got := fieldWords(secret, value); got != want {
-			t.Fatalf("a secret with %v is shown as %q", value, got)
+			t.Fatalf("secret %v rendered as %q", value, got)
 		}
 	}
 }
@@ -58,7 +58,7 @@ func TestReferencesTyped(t *testing.T) {
 		{address, "${ADDRESS}/mcp", true}, {address, "ftp://x", false},
 	} {
 		if problem := check(tc.setting, tc.typed, ""); (problem == "") != tc.ok {
-			t.Fatalf("%s typed %q is refused with %q", tc.setting.GetTitle(), tc.typed, problem)
+			t.Fatalf("%s input %q rejected with %q", tc.setting.GetTitle(), tc.typed, problem)
 		}
 	}
 }

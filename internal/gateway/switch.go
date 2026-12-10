@@ -17,20 +17,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// earlierShown is the number of a chat's most recent sessions that /resume lists.
+// earlierShown is the maximum number of recent sessions listed by /resume.
 const earlierShown = 20
 
-// Word after /resume that lists every session of the profile, for a user who may approve others
+// everySession is the /resume argument that lists all profile sessions for approvers.
 const everySession = "all"
 
-// Whether the sessions of the chat are those of every thread of it, as a chat of one person on an app with SharedThreads has them
+// whole reports whether a direct chat shares sessions across all threads on platforms with SharedThreads.
 func whole(link *Link, r *route) bool {
 	return link.Platform.SharedThreads && cmp.Or(r.chat().Kind, Direct) == Direct
 }
 
-// Sessions the chat talked to before, the one last written in first: those of the same app, chat and thread, the thread left aside where
-// the chat's sessions are those of every thread of it, and of the same person where the chat is one user's or keeps people apart. Asked
-// for every one, the sessions of the whole profile, whatever they were started on
+// earlier returns up to earlierShown recent sessions for r (or the entire profile when every is true),
+// excluding compression intermediates.
 func (g *Gateway) earlier(ctx context.Context, link *Link, store sessions.Store, r *route, every bool) ([]*sessionsv1.Session, error) {
 	filter := &sessionsv1.Filter{Profile: r.Profile, Limit: earlierShown}
 	r.mu.Lock()
@@ -56,8 +55,7 @@ func (g *Gateway) earlier(ctx context.Context, link *Link, store sessions.Store,
 	return out, nil
 }
 
-// Sessions /resume goes back to as a user completes its line, the one last written in first, at most earlierShown: those the chat a chat
-// app's session talks in went to before, otherwise the sessions of the profile, none that a summary ended
+// Resumable returns up to earlierShown recent non-compression sessions for /resume completion.
 func (g *Gateway) Resumable(ctx context.Context, cfg *config.Config, session string) ([]Resumable, error) {
 	store, err := g.store(cfg)
 	if err != nil {
@@ -81,18 +79,17 @@ func (g *Gateway) Resumable(ctx context.Context, cfg *config.Config, session str
 	return out, nil
 }
 
-// approver reports whether the writer may go back to any of the profile's sessions from this chat: an app approver, in a direct chat.
+// approver reports whether from is a platform approver in a direct chat.
 func (g *Gateway) approver(link *Link, r *route, from Person) bool {
 	return cmp.Or(r.chat().Kind, Direct) == Direct && g.access.Approver(link.Config, link.Platform.Name, from.ID)
 }
 
-// titled returns a session's name in a list: its title, or its id when it has no title.
+// titled returns session's display title, or a fallback ID label.
 func titled(session *sessionsv1.Session) string {
 	return cmp.Or(strings.TrimSpace(session.GetTitle()), "Session "+session.GetId())
 }
 
-// Answers /resume and /sessions typed in the chat a session of the profile talks to, in that chat: with nothing after it, the sessions the
-// chat can go back to, and with a number of that list, a title or an id, the chat going back to that session
+// Resume handles /resume and /sessions for the chat linked to session.
 func (g *Gateway) Resume(ctx context.Context, cfg *config.Config, session, argument string) error {
 	link, r, ok := g.chatting(cfg.Profile(), session)
 	if !ok {
@@ -108,7 +105,7 @@ func (g *Gateway) Resume(ctx context.Context, cfg *config.Config, session, argum
 	return g.back(ctx, link, r, agent, from, strings.TrimSpace(argument))
 }
 
-// The sessions the chat can go back to, or the chat going back to the one the argument names, as the user who wrote asked
+// back lists resumable sessions or switches the chat route to the selected session.
 func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, from Person, argument string) error {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -117,7 +114,7 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 	every := false
 	if first, rest, _ := strings.Cut(argument, " "); strings.EqualFold(first, everySession) {
 		if !g.approver(link, r, from) {
-			g.brief(ctx, link, r, "Only an approver can list every session, and only in a direct chat with the bot. Type /resume to see this chat's sessions.")
+			g.brief(ctx, link, r, "Only an approver can list all sessions, and only in a direct chat. Use /resume to view this chat's sessions.")
 			return nil
 		}
 		every, argument = true, strings.TrimSpace(rest)
@@ -139,14 +136,14 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 		return nil
 	}
 	if target.GetId() == current {
-		g.brief(ctx, link, r, "This chat talks to "+titled(target)+" already.")
+		g.brief(ctx, link, r, "This chat is already using "+titled(target)+".")
 		return nil
 	}
 	if g.held(target.GetId(), r) {
-		g.brief(ctx, link, r, titled(target)+" is in use in another chat. Start that chat over with /new there, then go back to the session here.")
+		g.brief(ctx, link, r, titled(target)+" is in use in another chat. Start a new session there with /new, then resume it here.")
 		return nil
 	}
-	// A session talks in one topic at a time, so a topic never takes up one that another topic is bound to
+	// Ensure a topic does not attach to a session already bound to another topic.
 	if refusal, err := g.topicTaken(ctx, store, r, target.GetId()); err != nil || refusal != "" {
 		if err == nil {
 			g.brief(ctx, link, r, refusal)
@@ -158,37 +155,36 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 			return err
 		}
 	}
-	// A session an agent started for a task becomes the chat's own before the chat takes it
+	// Mark subagent task sessions as chat-adopted before switching.
 	if err := chatOwned(ctx, store, target); err != nil {
 		return err
 	}
 	if err := g.bind(ctx, link, r, store, target.GetId()); err != nil {
 		return err
 	}
-	// The session belongs to this chat from now on, so the chat finds it again by itself, and a local conversation it continues moves here
+	// Update session peer metadata so peer recovery and handoffs stay consistent.
 	if err := g.stampPeer(ctx, link, r, store, target.GetId()); err != nil {
 		return err
 	}
-	// A topic that took up an earlier session is bound to it as restored
+	// Bind direct-chat topics as restored when resuming an earlier session.
 	if err := g.topicBound(ctx, link.Config, r, sessions.TopicRestored); err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		link.Log().Warn().Str("session", target.GetId()).Err(err).Msg("A topic could not be bound to the session it took up")
+		link.Log().Warn().Str("session", target.GetId()).Err(err).Msg("Failed to bind topic to resumed session")
 	}
 	if err := agent.Leave(ctx, current, target.GetId(), sessions.EndSwitch); err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		link.Log().Warn().Str("session", current).Err(err).Msg("A chat's previous session did not end cleanly")
+		link.Log().Warn().Str("session", current).Err(err).Msg("Failed to end previous session cleanly")
 	}
 	used(ctx, link, store, target.GetId())
 	g.followed(link, r, true)
-	g.tell(ctx, link, r, "This chat continues in "+titled(target)+"."+g.recap(ctx, store, target.GetId()))
+	g.tell(ctx, link, r, "Resumed "+titled(target)+"."+g.recap(ctx, store, target.GetId()))
 	return nil
 }
 
-// The session an answer to /resume names: the one at a number of the list shown, otherwise the one a title or an id names among the
-// sessions the one who wrote may go back to. Or what to tell them when it names none of those
+// pick resolves a 1-based list index, session title, or session ID from /resume argument.
 func (g *Gateway) pick(ctx context.Context, link *Link, store sessions.Store, r *route, from Person, listed []*sessionsv1.Session,
 	argument string) (*sessionsv1.Session, string) {
 	if n, err := strconv.Atoi(argument); err == nil && len(argument) <= 3 {
 		if n < 1 || n > len(listed) {
-			return nil, fmt.Sprintf("There is no session %d in the list. Type /resume to see the list.", n)
+			return nil, fmt.Sprintf("Session %d is not in the list. Use /resume to view available sessions.", n)
 		}
 		return listed[n-1], ""
 	}
@@ -199,22 +195,21 @@ func (g *Gateway) pick(ctx context.Context, link *Link, store sessions.Store, r 
 	}
 	found, err := store.Resolve(ctx, r.Profile, argument)
 	if err != nil || found == nil {
-		return nil, "This chat has no session called " + argument + ". Type /resume to list them."
+		return nil, "No session named " + argument + " found for this chat. Use /resume to list sessions."
 	}
-	// A session of another chat or of the terminal is only an approver's to take over. One of another thread of a chat whose sessions are
-	// those of every thread of it is the chat's own
+	// Only approvers may take over sessions from other chats or local surfaces.
 	r.mu.Lock()
 	peer := g.peer(r)
 	r.mu.Unlock()
 	own := sessions.Surface(found) == strings.ToLower(r.Platform) && found.GetPeer().GetChatId() == peer.GetChatId() &&
 		(whole(link, r) || found.GetPeer().GetThreadId() == peer.GetThreadId()) && (peer.GetUserId() == "" || found.GetPeer().GetUserId() == peer.GetUserId())
 	if !own && !g.approver(link, r, from) {
-		return nil, "This chat has no session called " + argument + ". Type /resume to list them."
+		return nil, "No session named " + argument + " found for this chat. Use /resume to list sessions."
 	}
 	return found, ""
 }
 
-// Whether another chat this icebath knows talks to the session
+// held reports whether another active route currently uses session.
 func (g *Gateway) held(session string, but *route) bool {
 	g.mu.Lock()
 	routes := make([]*route, 0, len(g.routes))
@@ -236,41 +231,40 @@ func (g *Gateway) held(session string, but *route) bool {
 	return false
 }
 
-// The sessions a chat can go back to, as lines with a number each, one another chat talks to said so
+// listing formats resumable sessions into a numbered list.
 func listing(listed []*sessionsv1.Session, current string, every bool, held func(session string) bool) string {
 	if len(listed) == 0 {
-		return "This chat has no earlier session to go back to."
+		return "No earlier sessions found for this chat."
 	}
 	var b strings.Builder
 	if every {
-		b.WriteString("Your sessions, the one last written in first:\n")
+		b.WriteString("Your sessions, most recent first:\n")
 	} else {
-		b.WriteString("This chat's sessions, most recent first:\n")
+		b.WriteString("Sessions for this chat, most recent first:\n")
 	}
 	for i, session := range listed {
 		fmt.Fprintf(&b, "%d. %s, %s", i+1, titled(session), strs.Count(int(session.GetMessages()), "message"))
 		switch {
 		case session.GetId() == current:
-			b.WriteString(", the one this chat talks to now")
+			b.WriteString(", current")
 		case held(session.GetId()):
 			b.WriteString(", in use in another chat")
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Type /resume and a number to go back to one.")
+	b.WriteString("Use /resume <number> to switch sessions.")
 	return b.String()
 }
 
-// recap returns the agent's full last reply in the session, as lines after the message a chat sees when it goes back there. It is empty
-// when the agent has not replied.
+// recap returns the agent's most recent reply in session, or empty if none exists.
 func (g *Gateway) recap(ctx context.Context, store sessions.Store, session string) string {
 	if said := lastSaid(ctx, store, session); said != "" {
-		return " The last thing said there:\n\n" + said
+		return " Last reply:\n\n" + said
 	}
 	return ""
 }
 
-// The last thing the agent said in the session, empty when it said nothing
+// lastSaid returns the last non-empty assistant message in session.
 func lastSaid(ctx context.Context, store sessions.Store, session string) string {
 	messages, err := store.Messages(ctx, session, sessions.Display)
 	if err != nil {
@@ -284,21 +278,20 @@ func lastSaid(ctx context.Context, store sessions.Store, session string) string 
 	return ""
 }
 
-// Resumable is a session a chat can go back to with /resume, for an app that lists sessions its own way, such as Telegram's /topic.
+// Resumable describes a session that /resume can switch to.
 type Resumable struct {
 	ID, Title string
-	// Messages is its message count, and Last is the agent's full last reply on one line. Last is empty when the agent has not replied.
+	// Messages is the message count, and Last is the final assistant reply on one line (empty if none).
 	Messages int
 	Last     string
-	// Preview is the first thing the user wrote there on one line, filled by Unbound and empty when the user wrote nothing
+	// Preview is the first user prompt on one line (populated by Unbound).
 	Preview string
-	// The chat talks to it now, or another chat does, so it goes on here only once that one started over
+	// Current and Held indicate whether this chat or another chat currently uses the session.
 	Current, Held bool
 }
 
-// Resumable returns the sessions the user can go back to with /resume in the connection app's chat, most recently written first, in the
-// /resume order: on an app with SharedThreads, the sessions from every thread in the user's chat. It is for an app that lists them its own
-// way, such as with its own command's status. A connection without a host gets an empty list.
+// Resumable returns recent sessions resumable via /resume in chat, ordered most recent first.
+// On platforms with SharedThreads, this includes sessions across all threads of the user's direct chat.
 func (l *Link) Resumable(ctx context.Context, chat Chat, person Person) ([]Resumable, error) {
 	g := l.host
 	if g == nil {
@@ -332,10 +325,7 @@ func (l *Link) Resumable(ctx context.Context, chat Chat, person Person) ([]Resum
 	return out, nil
 }
 
-// Unbound returns the person's sessions on the connection's app that a topic can take up, at most limit, the most recently active first:
-// none that a topic is bound to, none that a chat of the app talks to now, and none that a summary ended, each with its first prompt as
-// its preview. The session store decides it in one read, so the list is whole whether or not the other chats are connected. A
-// connection without a host, a person without an id or a limit of 0 gets an empty list, and a negative limit lists every such session.
+// Unbound returns up to limit unbound sessions for person on link's platform (or all when limit < 0).
 func (l *Link) Unbound(ctx context.Context, person Person, limit int) ([]Resumable, error) {
 	g := l.host
 	if g == nil || person.ID == "" || limit == 0 {
@@ -356,8 +346,7 @@ func (l *Link) Unbound(ctx context.Context, person Person, limit int) ([]Resumab
 	return out, nil
 }
 
-// Topics returns the topic tables the profile's session store keeps for the connection's app, false when it keeps none for it, when the
-// connection has no host, or when the profile's session store can't be found.
+// Topics returns the session store's topic store for link's platform, or false if unsupported.
 func (l *Link) Topics() (sessions.TopicStore, bool) {
 	if l.host == nil {
 		return nil, false
@@ -369,9 +358,7 @@ func (l *Link) Topics() (sessions.TopicStore, bool) {
 	return store.Routing().Topics(l.Platform.Name)
 }
 
-// BindTopics binds each topic of the direct chat that a chat of the connection talks in, or only the one topic chat names, to the session
-// it talks to now, where the person turned topics on in the chat, as the save of each chat does. It is for an app that turned topics on
-// in a chat whose topics talk to sessions already. A connection without a host binds nothing.
+// BindTopics binds active topic routes in chat to their current sessions once topics are enabled.
 func (l *Link) BindTopics(ctx context.Context, chat Chat) error {
 	g := l.host
 	if g == nil {
@@ -402,13 +389,12 @@ func (l *Link) BindTopics(ctx context.Context, chat Chat) error {
 	return errors.Join(failed...)
 }
 
-// keptScope returns the session store scope that keeps the records of the kind for the app
+// keptScope returns the session store route scope for link records of kind.
 func keptScope(platform, kind string) string {
 	return platform + "/kept/" + kind
 }
 
-// Records returns the records of the kind that the connection keeps of its chats in the profile's session store, by the key each was kept
-// under, which a profile renamed or removed takes with it. A connection without a host keeps none.
+// Records returns JSON records of kind stored for link's profile and platform.
 func (l *Link) Records(ctx context.Context, kind string) (map[string]string, error) {
 	g := l.host
 	if g == nil {
@@ -432,8 +418,7 @@ func (l *Link) Records(ctx context.Context, kind string) (map[string]string, err
 	return out, nil
 }
 
-// Record keeps the entry, a JSON text, under the key among the connection's records of the kind, and an empty entry deletes the record. The
-// write goes through when the caller's context ends. A connection without a host keeps nothing.
+// Record saves a JSON entry under key for kind, or deletes it when entry is empty.
 func (l *Link) Record(ctx context.Context, kind, key, entry string) error {
 	g := l.host
 	if g == nil || key == "" {
@@ -450,8 +435,7 @@ func (l *Link) Record(ctx context.Context, kind, key, entry string) error {
 	return store.SetRoute(context.WithoutCancel(ctx), scope, full, entry)
 }
 
-// topicTaken returns what a topic of a direct chat is told when the session it would take up is bound to another topic, and empty when
-// it may take it: an app without topic tables, a chat outside a topic and a session no topic or this topic is bound to are free.
+// topicTaken returns an error message if session is already bound to a different direct-chat topic.
 func (g *Gateway) topicTaken(ctx context.Context, store sessions.Store, r *route, session string) (string, error) {
 	r.mu.Lock()
 	chat, profile, platform := r.Chat, r.Profile, r.Platform
@@ -473,10 +457,7 @@ func (g *Gateway) topicTaken(ctx context.Context, store sessions.Store, r *route
 	return (&sessions.TopicLinked{Session: session}).Error(), nil
 }
 
-// topicBound binds the topic of a direct chat the route is in to the session it talks to now, where the app keeps topic tables and the
-// person turned topics on in the chat: a session bound to another topic of the profile moves here, as the route is what the chat talks
-// to. Mode empty keeps a binding that names the session already as it is and binds any other session as TopicAuto, and TopicRestored
-// marks the binding so. The bind compares against the binding it read, so a bind that another one overtook writes nothing.
+// topicBound binds a direct-chat topic route to its current session using compare-and-swap when topics are enabled.
 func (g *Gateway) topicBound(ctx context.Context, cfg *config.Config, r *route, mode string) error {
 	r.mu.Lock()
 	chat, user, key, session, profile, platform := r.Chat, r.User.ID, r.Key, r.Session, r.Profile, r.Platform
@@ -511,13 +492,12 @@ func (g *Gateway) topicBound(ctx context.Context, cfg *config.Config, r *route, 
 	return err
 }
 
-// topicKept binds the topic the route is in to its session as topicBound does, for the save of a route, which goes on whatever the bind
-// answers: a failure is logged, and a session deleted meanwhile has nothing to bind.
+// topicKept updates the direct-chat topic binding after saving a route, logging any error.
 func (g *Gateway) topicKept(ctx context.Context, cfg *config.Config, r *route) {
 	if err := g.topicBound(ctx, cfg, r, ""); err != nil && !errors.Is(err, sessions.ErrNotFound) {
 		r.mu.Lock()
 		chat, thread := r.Chat.ID, r.Chat.Thread
 		r.mu.Unlock()
-		log.Warn().Str("chat", chat).Str("thread", thread).Err(err).Msg("A topic could not be bound to the session its chat talks to")
+		log.Warn().Str("chat", chat).Str("thread", thread).Err(err).Msg("Failed to bind topic to route session")
 	}
 }

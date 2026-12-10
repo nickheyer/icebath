@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 )
 
-// Stream outcomes that monitoring counts for an extension voice: every piece played, cut by the user or by icebath, stalled before its end, or
-// failed.
+// Stream outcome labels for extension voices.
 const (
 	streamSpoken  = "spoken"
 	streamStopped = "stopped"
@@ -15,7 +14,7 @@ const (
 	streamFailed  = "failed"
 )
 
-// Live transcription outcomes that monitoring counts for an extension recognizer: final words heard, cancelled, failed, or timed out.
+// Live transcription outcome labels for extension recognizers: recognized speech, canceled, failed, or timed out.
 const (
 	listenHeard     = "heard"
 	listenCancelled = "cancelled"
@@ -23,13 +22,13 @@ const (
 	listenTimeout   = "timeout"
 )
 
-// Event names for the end of an extension voice's stream and the end of an extension recognizer's live transcription.
+// Monitoring event names for extension voice streams and recognizer sessions.
 const (
 	streamEnded = "icebath.extensions.voice"
 	listenEnded = "icebath.extensions.listen"
 )
 
-// measures reports extension voice and recognizer metrics: each stream and live transcription when it ends, counted by outcome.
+// measures records extension voice and recognizer outcomes.
 type measures struct {
 	host *monitoring.Registry
 }
@@ -39,7 +38,7 @@ func (m measures) Happenings() []monitoring.Happening {
 		{Name: streamEnded, About: "An extension voice finished streaming a sentence",
 			Labels: []monitoring.Label{{Name: "outcome", Values: []string{streamSpoken, streamStopped, streamStalled, streamFailed}}},
 			Values: []string{"duration", "first"}},
-		{Name: listenEnded, About: "An extension recognizer's live transcription ended",
+		{Name: listenEnded, About: "An extension recognizer finished live transcription",
 			Labels: []monitoring.Label{{Name: "outcome", Values: []string{listenHeard, listenCancelled, listenFailed, listenTimeout}}},
 			Values: []string{"duration"}},
 	}
@@ -49,7 +48,7 @@ func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
 		{Name: "icebath.extensions.voice.streams", About: "Sentences streamed by extension voices, by outcome", Unit: "{stream}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome"}}, From: streamEnded},
-		{Name: "icebath.extensions.voice.first", About: "Time until the first piece of an extension voice's streamed sentence",
+		{Name: "icebath.extensions.voice.first", About: "Time to first audio chunk for extension voice streams",
 			Unit: "s", Kind: monitoring.Histogram, From: streamEnded, Value: "first"},
 		{Name: "icebath.extensions.listens", About: "Live transcriptions by extension recognizers, by outcome",
 			Unit: "{transcription}", Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome"}}, From: listenEnded},
@@ -58,8 +57,7 @@ func (m measures) Metrics() []monitoring.Metric {
 	}
 }
 
-// spoke reports a voice stream's outcome, its duration and its first piece's delay to monitoring. first is 0 when the stream did not
-// give a piece.
+// spoke records a voice stream outcome, total duration, and time to first audio chunk (0 if none received).
 func (m measures) spoke(outcome string, took, first time.Duration) {
 	host := m.host.Host()
 	if host == nil {
@@ -72,7 +70,7 @@ func (m measures) spoke(outcome string, took, first time.Duration) {
 	host.Tell(monitoring.Event{Name: streamEnded, Labels: map[string]string{"outcome": outcome}, Values: values})
 }
 
-// heard reports a live transcription's outcome and duration to monitoring.
+// heard records a live transcription outcome and duration.
 func (m measures) heard(outcome string, took time.Duration) {
 	host := m.host.Host()
 	if host == nil {

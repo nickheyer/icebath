@@ -9,12 +9,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pyast"
 )
 
-// Where the lines of a joined source sit, to read a byte offset as a line and a column in characters
+// sourceLines indexes joined source lines to map byte offsets to 0-based line and rune columns.
 type sourceLines struct {
 	src string
-	// Byte offset where each line starts
+	// Byte offset where each line starts.
 	starts []int
-	// Characters before each byte offset, nil when the source is ASCII and both counts agree
+	// Cumulative rune counts per byte offset, nil when src is pure ASCII.
 	runes []int32
 }
 
@@ -38,7 +38,7 @@ func newSourceLines(lines []string) (sourceLines, string) {
 	return s, src
 }
 
-// Whether every byte of the text is ASCII
+// ascii reports whether text contains only 7-bit ASCII bytes.
 func ascii(text string) bool {
 	for i := 0; i < len(text); i++ {
 		if text[i] >= utf8.RuneSelf {
@@ -48,7 +48,7 @@ func ascii(text string) bool {
 	return true
 }
 
-// Line, from 0, and column in characters of a byte offset
+// at returns the 0-based line and rune column for byte offset within s.
 func (s sourceLines) at(offset int) (int, int) {
 	if len(s.starts) == 0 {
 		return 0, 0
@@ -61,10 +61,9 @@ func (s sourceLines) at(offset int) (int, int) {
 	return row, int(s.runes[offset] - s.runes[s.starts[row]])
 }
 
-// One tokenize pass over a .py file's lines. view is each line with its comments blanked and the parentheses inside its string text
-// as spaces, so a call's arguments end at its real closing parenthesis; inText marks, by character, the columns of string and comment
-// text. The replacement fields of an f-string or t-string stay code. ok is false when the file does not tokenize, and callers then
-// read whole lines
+// codeViews tokenizes Python lines once, blanking comments and string-interior parentheses in the view output
+// while flagging comment and literal text positions in inText (excluding f/t-string expressions).
+// Returns ok=false if tokenization fails so callers can fall back to raw lines.
 func codeViews(lines []string) (view []string, inText [][]bool, ok bool) {
 	pos, src := newSourceLines(lines)
 	tokens, err := pyast.Tokenize(src)
@@ -108,13 +107,11 @@ func codeViews(lines []string) (view []string, inText [][]bool, ok bool) {
 	return view, inText, true
 }
 
-// A token that opens a triple quoted string after a prefix of at most two letters
+// tripleOpen matches a Python triple-quoted string opener with an optional prefix.
 var tripleOpen = regexp.MustCompile(`^[A-Za-z]{0,2}(?:"""|''')`)
 
-// Lines, from 1, inside or on the edge of triple quoted strings: a one line docstring, and the opening, inner and closing lines of a
-// longer one, with the literal text of a triple quoted f-string but never a line holding one of its {...} fields, which is code.
-// Read from Python tokens, so a lone triple quote or one inside another string marks nothing, and a file of any kind that does not
-// tokenize marks no line at all. Only the rules tuned for docstring prose skip these lines
+// docstringLines returns 1-based line numbers belonging to Python triple-quoted string literals
+// (excluding f-string expression lines). Returns an empty map if the source fails to tokenize.
 func docstringLines(lines []string) map[int]bool {
 	src := strings.Join(lines, "\n")
 	doc := map[int]bool{}
@@ -122,9 +119,9 @@ func docstringLines(lines []string) map[int]bool {
 	if err != nil {
 		return doc
 	}
-	// Lines holding a {...} field of an f-string: code, never prose
+	// Lines containing an f-string replacement expression are code rather than prose.
 	expr := map[int]bool{}
-	// Open f-strings, true where triple quoted
+	// Stack of active f-strings tracking whether each uses triple quotes.
 	var fstrings []bool
 	for _, t := range tokens {
 		text := src[max(0, min(t.Start, len(src))):max(0, min(t.End, len(src)))]

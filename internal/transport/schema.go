@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 )
 
-// Client whose requests reach its wire with every JSON schema in them in a form every provider takes, as the tools host's schema rules fit
-// them
+// shaped wraps a client to normalize request JSON schemas and repair malformed tool call arguments before sending.
 type shaped struct {
 	client provider.Client
 }
@@ -23,15 +22,14 @@ func (s *shaped) Stream(ctx context.Context, request *provider.Request, fn provi
 	return s.client.Stream(ctx, fitted(request, true), fn)
 }
 
-// Request whose JSON schemas, those of its tools and the one its reply must follow, are in a form every provider takes, as schema.FitTools
-// and schema.Fit make them, and whose tool calls carry JSON arguments, those that were none repaired as RepairArguments repairs them: the
-// request itself when they already were, otherwise a copy, the request given and its messages left as they were. A reply format of no
-// schema asks for no shape, so it goes
+// Fitted returns a copy of request with tool/response schemas normalized via schema.FitTools/schema.Fitting
+// and malformed tool call arguments repaired, or returns request unchanged if no edits are needed.
+// A Format without a Schema is cleared.
 func Fitted(request *provider.Request) *provider.Request {
 	return fitted(request, false)
 }
 
-// fitted is Fitted, logging each repaired call's arguments when warn is set, as the request that is sent does
+// fitted implements Fitted, logging repaired tool call arguments when warn is true.
 func fitted(request *provider.Request, warn bool) *provider.Request {
 	if request == nil {
 		return nil
@@ -39,7 +37,7 @@ func fitted(request *provider.Request, warn bool) *provider.Request {
 	messages, repaired := repairedCalls(request.Messages, warn)
 	tools, changed := schema.FitTools(request.Tools)
 	if changed {
-		log.Debug().Msg("A tool's schema held values providers refuse, so it is sent repaired")
+		log.Debug().Msg("Normalized unsupported values in tool schema before sending")
 	}
 	format := request.Format
 	if format != nil {

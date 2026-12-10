@@ -21,7 +21,7 @@ import (
 
 var codeIn = regexp.MustCompile(`code is ([A-Z2-9]{8})\.`)
 
-// The command over a session store of the test's own, the engine it works on, and what makes a session of a source and a peer
+// setup creates a test slash handler, config, and session factory backed by a temporary store.
 func setup(t *testing.T) (commands, *config.Config, func(source string, peer *sessionsv1.Peer) *slash.Call) {
 	t.Helper()
 	dir := t.TempDir()
@@ -78,63 +78,63 @@ func run(t *testing.T, c commands, call *slash.Call, argument string) string {
 	return said
 }
 
-func TestPairingAtTheTerminal(t *testing.T) {
+func TestPairingLocal(t *testing.T) {
 	c, cfg, session := setup(t)
 	ctx := context.Background()
 	here := session("tui", nil)
-	if said := run(t, c, here, ""); !strings.HasPrefix(said, "Nobody waits") {
-		t.Fatalf("list said %q", said)
+	if said := run(t, c, here, ""); !strings.HasPrefix(said, "No pending requests") {
+		t.Fatalf("list output = %q", said)
 	}
 	stranger := access.Request{Platform: "telegram", Chat: "111", Kind: access.Direct, User: "111", Name: "Ann"}
 	given := codeIn.FindStringSubmatch(c.access.Admit(ctx, cfg, stranger).Reply)
 	if given == nil {
-		t.Fatal("no code was given")
+		t.Fatal("expected pairing code in reply")
 	}
-	if said := run(t, c, here, "list"); !strings.Contains(said, "Ann with the id 111 on Telegram, request ") {
-		t.Fatalf("list said %q", said)
+	if said := run(t, c, here, "list"); !strings.Contains(said, "Ann (ID: 111) on Telegram (request ") {
+		t.Fatalf("list output = %q", said)
 	}
-	if said := run(t, c, here, "approve "+strings.ToLower(given[1][:4])+" "+given[1][4:]); said != "Ann with the id 111 may write on Telegram now." {
-		t.Fatalf("approve said %q", said)
+	if said := run(t, c, here, "approve "+strings.ToLower(given[1][:4])+" "+given[1][4:]); said != "Ann (ID: 111) can now message on Telegram." {
+		t.Fatalf("approve output = %q", said)
 	}
 	if got := c.access.Admit(ctx, cfg, stranger); got.Verdict != access.Allow {
-		t.Fatalf("after the approval: %+v", got)
+		t.Fatalf("post-approval verdict = %+v, want Allow", got)
 	}
-	if said := run(t, c, here, ""); !strings.Contains(said, "Let in:\n  Ann with the id 111 on Telegram") {
-		t.Fatalf("list said %q", said)
+	if said := run(t, c, here, ""); !strings.Contains(said, "Allowed:\n  Ann (ID: 111) on Telegram") {
+		t.Fatalf("list output = %q", said)
 	}
-	// A request is denied by the start of its id, and people are added, blocked and revoked by app and id
+	// Deny a request by ID prefix, and exercise add/block/unblock/revoke/clear.
 	other := access.Request{Platform: "telegram", Chat: "222", Kind: access.Direct, User: "222", Name: "Bo"}
 	if got := c.access.Admit(ctx, cfg, other); got.Verdict != access.Pair {
-		t.Fatalf("a stranger got %+v", got)
+		t.Fatalf("admit verdict = %+v, want Pair", got)
 	}
 	pending, _ := c.access.Pending(cfg)
-	if said := run(t, c, here, "deny "+pending[0].ID[:6]); said != "Denied Bo. They may ask again later." {
-		t.Fatalf("deny said %q", said)
+	if said := run(t, c, here, "deny "+pending[0].ID[:6]); said != "Denied Bo. They can request a new code later." {
+		t.Fatalf("deny output = %q", said)
 	}
-	if said := run(t, c, here, "add telegram 333 Cy Young"); said != "Cy Young with the id 333 may write on Telegram now." {
-		t.Fatalf("add said %q", said)
+	if said := run(t, c, here, "add telegram 333 Cy Young"); said != "Cy Young (ID: 333) can now message on Telegram." {
+		t.Fatalf("add output = %q", said)
 	}
-	if said := run(t, c, here, "block telegram 333"); !strings.HasPrefix(said, "Blocked Cy Young with the id 333.") {
-		t.Fatalf("block said %q", said)
+	if said := run(t, c, here, "block telegram 333"); !strings.HasPrefix(said, "Blocked Cy Young (ID: 333)") {
+		t.Fatalf("block output = %q", said)
 	}
-	if said := run(t, c, here, "unblock telegram 333"); !strings.HasPrefix(said, "Unblocked Cy Young with the id 333.") {
-		t.Fatalf("unblock said %q", said)
+	if said := run(t, c, here, "unblock telegram 333"); !strings.HasPrefix(said, "Unblocked Cy Young (ID: 333).") {
+		t.Fatalf("unblock output = %q", said)
 	}
-	if said := run(t, c, here, "revoke telegram 111"); !strings.HasPrefix(said, "Revoked Ann with the id 111.") {
-		t.Fatalf("revoke said %q", said)
+	if said := run(t, c, here, "revoke telegram 111"); !strings.HasPrefix(said, "Revoked Ann (ID: 111)") {
+		t.Fatalf("revoke output = %q", said)
 	}
-	if said := run(t, c, here, "clear"); said != "No pairing code waited." {
-		t.Fatalf("clear said %q", said)
+	if said := run(t, c, here, "clear"); said != "No pending pairing codes." {
+		t.Fatalf("clear output = %q", said)
 	}
 	for _, wrong := range []string{"frobnicate", "revoke telegram", "approve", "list all", "deny nothing", "add nowhere 1"} {
 		here.Argument = wrong
 		if said, err := c.run(ctx, here); err == nil {
-			t.Errorf("/pairing %s was taken: %q", wrong, said)
+			t.Errorf("/pairing %s unexpectedly succeeded: %q", wrong, said)
 		}
 	}
 }
 
-func TestPairingFromAChatApp(t *testing.T) {
+func TestPairingFromChatApp(t *testing.T) {
 	c, cfg, session := setup(t)
 	ctx := context.Background()
 	if err := cfg.Set(accessconfig.Admins, []string{"telegram:111"}); err != nil {
@@ -143,20 +143,20 @@ func TestPairingFromAChatApp(t *testing.T) {
 	refused := func(call *slash.Call) {
 		t.Helper()
 		call.Argument = "add telegram 999"
-		if said, err := c.run(ctx, call); err == nil || !strings.Contains(err.Error(), "Only an approver") {
-			t.Fatalf("taken: %q, %v", said, err)
+		if said, err := c.run(ctx, call); err == nil || !strings.Contains(err.Error(), "Only approvers") {
+			t.Fatalf("unexpected result: %q, %v", said, err)
 		}
 	}
-	// Someone let in is no approver, an approver is one only in a chat of their own, and a session nobody types into never is
+	// Reject non-approvers, group chats, other apps, and non-interactive sessions.
 	refused(session("telegram", &sessionsv1.Peer{UserId: "222", ChatId: "222", ChatType: access.Direct}))
 	refused(session("telegram", &sessionsv1.Peer{UserId: "111", ChatId: "-100200", ChatType: access.Group}))
 	refused(session("discord", &sessionsv1.Peer{UserId: "111", ChatId: "111", ChatType: access.Direct}))
 	refused(session("cron", nil))
 	if approved, _, _ := c.access.People(cfg); len(approved) != 0 {
-		t.Fatalf("someone was added all the same: %+v", approved)
+		t.Fatalf("unexpected approved users: %+v", approved)
 	}
 	own := session("telegram", &sessionsv1.Peer{UserId: "111", ChatId: "111", ChatType: access.Direct})
-	if said := run(t, c, own, "add telegram 999"); said != "999 may write on Telegram now." {
-		t.Fatalf("add said %q", said)
+	if said := run(t, c, own, "add telegram 999"); said != "999 can now message on Telegram." {
+		t.Fatalf("add output = %q", said)
 	}
 }

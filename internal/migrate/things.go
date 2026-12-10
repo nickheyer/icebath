@@ -12,118 +12,116 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What sort of thing another agent's setup holds, which decides the feature that takes it in
+// Kind identifies the category of an importable item and its corresponding Lander.
 type Kind string
 
-// What a thing holds, of one of the types below, which says its kind
+// Value is implemented by all typed payloads carried in a Thing.
 type Value interface {
 	Kind() Kind
 }
 
-// What a setup says of a provider of models the agent may answer with, and of the key or the sign-in its accounts use
+// Provider represents a model provider configuration and its credential source.
 type Provider struct {
-	// What the program calls it, which a model names it by
+	// Provider identifier referenced by models.
 	Name  string
 	Title string
-	// Where its API is reached, which tells its kind: the kind whose hosts it is on, otherwise one of an address of its own
+	// API base URL used to match a built-in provider or configure a custom endpoint.
 	Address string
-	// Shape its requests take when it is no kind icebath knows: openai, responses or anthropic
+	// Wire protocol for custom endpoints: "openai", "responses", or "anthropic".
 	API string
-	// Where its key is read from, a variable as the program names it. The key itself when the program keeps one
+	// Environment variable name or literal API key.
 	Variable, Key string
-	// Header the program sends its key in: bearer, x-api-key, api-key or x-goog-api-key. Empty leaves the header to the kind
+	// Auth header style ("bearer", "x-api-key", "api-key", or "x-goog-api-key"); empty uses the provider default.
 	KeyHeader string
-	// Program whose sign-in on this computer its account uses, such as Claude Code, instead of a key
+	// External program providing local OAuth/sign-in credentials instead of an API key.
 	SignIn string
-	// Every model the program lists for it
+	// Model IDs listed for this provider.
 	Models []string
 }
 
-// One value of the profile's environment by its name, such as the token of a chat app, which something of icebath reads
+// Variable represents a profile environment variable, such as a bot token or API key.
 type Variable struct {
 	Name, Value string
-	// Its value is a key, a token or a password
+	// True if the value is a secret stored in .env.
 	Secret bool
 }
 
-// Which model the agent answers with, and how hard it thinks
+// Model represents the primary or auxiliary model selection and reasoning settings.
 type Model struct {
-	// Which provider serves it, as the setup names it: the provider of a Provider thing of the same setup or a kind of icebath. Empty for
-	// the one in use
+	// Provider name or kind; empty keeps the current provider.
 	Provider string
 	Name     string
-	// How hard it thinks, such as low, medium, high or xhigh, empty to leave it
+	// Reasoning effort (e.g. "low", "medium", "high", "xhigh"); empty leaves unset.
 	Effort string
-	// Most steps one reply may take, 0 to leave it
+	// Maximum agent turns per reply; 0 leaves unset.
 	Turns int
-	// Longest one reply may take, in seconds, 0 to leave it
+	// Maximum reply duration in seconds; 0 leaves unset.
 	Seconds int
-	// Task is the helper task that the model does, such as compression, when the model is a helper model rather than the agent's model.
-	// Its provider and model land in that task's auxiliary settings.
+	// Auxiliary task name (such as "compression") for helper model routing.
 	Task string
 }
 
-// A value for one setting of icebath, by its key
+// Setting represents an icebath configuration key and value.
 type Setting struct {
 	Key   string
 	Value any
-	// Its values, a list, are added to the list the setting holds rather than taking its place, such as domains of a blocklist
+	// When true, append list items to the existing setting instead of replacing it.
 	Add bool
 }
 
-// Who the agent is, the profile's SOUL.md
+// Identity represents the agent's SOUL.md profile.
 type Identity struct {
-	// Who it was in the program, said in the heading of the text
+	// Heading title identifying the source persona.
 	Name string
 	Text string
 }
 
-// An instruction file the agent reads in a folder it works in, such as AGENTS.md
+// Instructions represents a project instruction file such as AGENTS.md.
 type Instructions struct {
 	Folder, Name, Text string
 }
 
-// Entries of what the agent remembers
+// Memory represents imported agent notes or user facts.
 type Memory struct {
-	// What the agent knows of the user, rather than its notes
+	// True for user facts rather than general agent notes.
 	User    bool
 	Entries []string
 }
 
-// What a skill is made of: a folder holding SKILL.md, or its files written out
+// Skill represents an Agent Skill directory or inline file map.
 type Skill struct {
 	Name        string
 	Description string
-	// Where it is copied from, empty for one of Files
+	// Source directory path; empty when Files is populated.
 	Folder string
-	// What it is made of, each file by its path inside it, SKILL.md among them
+	// Relative file paths to contents, including SKILL.md.
 	Files map[string]string
-	// Folder of the skills it goes in, such as claude-code
+	// Target skill category subdirectory, e.g. "claude-code".
 	Category string
 }
 
-// An MCP server the agent connects to
+// Server represents an MCP server configuration.
 type Server struct {
 	Name string
-	// Program run on this computer and its arguments, or the address of a server reached over HTTP
+	// Local executable and arguments, or HTTP endpoint URL.
 	Command string
 	Args    []string
 	URL     string
-	// Variables it is started with and headers its requests carry that hold no secret
+	// Non-secret environment variables and HTTP headers.
 	Env, Headers map[string]string
-	// Variables and headers that hold one, each kept in the profile's .env and named in its settings
+	// Secret environment variables and HTTP headers stored in the profile's .env.
 	Secrets, SecretHeaders map[string]string
-	// Variables of the profile's environment it is handed by name, such as those a program read from its own
+	// Environment variable names passed through from the profile environment.
 	Passed []string
 	Cwd    string
 	Off    bool
-	// Seconds one call may take, and connecting may take, 0 for icebath's
+	// Call and connect timeouts in seconds; 0 uses icebath defaults.
 	Timeout, Connect float64
-	// Tools it gives the agent alone, or all but these
+	// Tool allowlist or denylist.
 	Include, Exclude []string
 }
 
-// The server with the values of its secrets left out, their names kept, for a setup brought in without its keys
+// Bare returns a copy of s with secret values cleared while preserving key names.
 func (s Server) Bare() Server {
 	bare := s
 	bare.Secrets, bare.SecretHeaders = map[string]string{}, map[string]string{}
@@ -136,53 +134,53 @@ func (s Server) Bare() Server {
 	return bare
 }
 
-// A command the agent runs without asking, or never
+// Rule represents a shell command allow or deny rule.
 type Rule struct {
 	Pattern string
 	Deny    bool
 }
 
-// A command icebath runs on an event of the agent
+// Hook represents a lifecycle hook command.
 type Hook struct {
-	// Hook point, such as pre_tool_call
+	// Lifecycle hook event, e.g. "pre_tool_call".
 	Event string
-	// Tools it is for, a pattern of their names, every tool when empty
+	// Tool name pattern, or empty for all tools.
 	Matcher string
 	Command string
-	// Seconds it may take, icebath's when 0
+	// Timeout in seconds; 0 uses the default.
 	Timeout int
 }
 
-// A prompt the agent runs on a schedule
+// Job represents a scheduled prompt.
 type Job struct {
 	Name, Prompt string
-	// When it runs, as a scheduled job takes it: a cron expression, every 30m, a time
+	// Cron expression, interval (e.g. "30m"), or time.
 	Schedule string
-	// Time zone its schedule is in, the profile's when empty
+	// IANA time zone; empty uses the profile default.
 	Zone string
-	// It waits until the user resumes it, so it does not run twice while the program still runs it
+	// Import paused so the source app does not duplicate runs.
 	Paused bool
-	// What it loads before it runs, skills by their names here
+	// Skill names loaded when the job runs.
 	Skills  []string
 	Workdir string
 }
 
-// Someone who may write to the agent on a chat app
+// Person represents an allowed chat contact.
 type Person struct {
-	// Chat app, by the name icebath gives it, such as telegram
+	// Messaging platform ID, e.g. "telegram".
 	App, ID, Name string
 }
 
-// Conversations of the program a session importer reads
+// Sessions identifies conversation files for a session importer.
 type Sessions struct {
-	// Name of the session importer
+	// Session importer identifier.
 	Importer string
 	Paths    []string
 }
 
-// Something kept for the user as it is, such as settings with no place here, in the folder of the import
+// File represents an arbitrary file saved verbatim in the import directory.
 type File struct {
-	// Where it goes inside the folder, slash separated
+	// Slash-separated relative path inside the import directory.
 	Name string
 	Data []byte
 }
@@ -203,14 +201,13 @@ func (Person) Kind() Kind       { return "person" }
 func (Sessions) Kind() Kind     { return "sessions" }
 func (File) Kind() Kind         { return "file" }
 
-// A kind as a plan lists it
+// KindInfo pairs a Kind ID with its display title.
 type KindInfo struct {
 	ID    Kind
 	Title string
 }
 
-// Every kind, in the order a plan lists them and an import lands them: providers and keys before the model that names them, skills before
-// the jobs that load them
+// Kinds returns all item kinds in dependency and display order (for example, providers before models and skills before jobs).
 func Kinds() []KindInfo {
 	return []KindInfo{
 		{Provider{}.Kind(), "Providers"},
@@ -225,18 +222,18 @@ func Kinds() []KindInfo {
 		{Rule{}.Kind(), "Command rules"},
 		{Hook{}.Kind(), "Hooks"},
 		{Job{}.Kind(), "Scheduled jobs"},
-		{Person{}.Kind(), "People who may write"},
+		{Person{}.Kind(), "Allowed contacts"},
 		{Sessions{}.Kind(), "Sessions"},
-		{File{}.Kind(), "Kept for you"},
+		{File{}.Kind(), "Saved files"},
 	}
 }
 
-// Where the kind stands in the order of Kinds
+// Returns the sort index of k in Kinds, or -1 if unknown.
 func (k Kind) place() int {
 	return slices.IndexFunc(Kinds(), func(info KindInfo) bool { return info.ID == k })
 }
 
-// What a user reads for the kind, its name for one Kinds does not hold
+// Title returns the display title for k, or the raw kind string if unknown.
 func (k Kind) Title() string {
 	if at := k.place(); at >= 0 {
 		return Kinds()[at].Title
@@ -244,28 +241,28 @@ func (k Kind) Title() string {
 	return string(k)
 }
 
-// One thing of another agent's setup that can come into a profile
+// Thing represents a single importable item from an external agent setup.
 type Thing struct {
-	// Name of it within the setup, the same from one reading to the next, its kind first: "server/github", "setting/terminal.cwd"
+	// Stable identifier prefixed by kind, e.g. "server/github" or "setting/terminal.cwd".
 	Key string
-	// What it is, as a user reads it: "MCP server github"
+	// Display title, e.g. "MCP server github".
 	Title string
-	// Where it comes from: a file, and the place in it when the file holds more, such as "~/.claude.json, mcpServers.github"
+	// Source file and optional location within it, e.g. "~/.claude.json, mcpServers.github".
 	From string
-	// The group of the source it belongs to, an option the user takes or leaves as a whole
+	// Option ID controlling this item.
 	Option string
-	// The piece of the setup it belongs to when the setup holds several, such as one bot of a Grok Bot export, which the user may pick
+	// Sub-part name for multi-part exports, such as a specific bot.
 	Part  string
 	Value Value
-	// Tells a later reading whether it changed at its source: a sum of what it is there, made of the value when empty
+	// Source digest for change detection; derived from Value if empty.
 	Digest string
-	// It holds a key, a token or a password: it comes only when the user brings keys, and its value never leaves this computer
+	// True if this item contains a secret requiring --keys to import.
 	Secret bool
-	// Something the user should know of it, a sentence
+	// Advisory note shown to the user.
 	Note string
 }
 
-// Says what sort of thing it is, from its value
+// Kind returns the Kind of t.Value, or empty if nil.
 func (t Thing) Kind() Kind {
 	if t.Value == nil {
 		return ""
@@ -273,7 +270,7 @@ func (t Thing) Kind() Kind {
 	return t.Value.Kind()
 }
 
-// Sum returns the thing's digest at its source: the digest its source gave, otherwise its value's digest.
+// Sum returns t.Digest if set, otherwise a digest of t.Value.
 func (t Thing) Sum() string {
 	if t.Digest != "" {
 		return t.Digest
@@ -281,7 +278,7 @@ func (t Thing) Sum() string {
 	return Digest(t.Value)
 }
 
-// Shown returns the whole thing in one line a user reads, with every secret in it shown by its ends only.
+// Shown formats a single-line summary of t with secrets masked.
 func (t Thing) Shown() string {
 	hidden := func(value string) string {
 		if value == "" {
@@ -359,7 +356,7 @@ func (t Thing) Shown() string {
 	return ""
 }
 
-// Sums up a value as JSON writes it, which two readings of the same thing share
+// Digest returns the hex SHA-256 hash of value serialized as JSON.
 func Digest(value any) string {
 	data, err := json.Marshal(value)
 	if err != nil {

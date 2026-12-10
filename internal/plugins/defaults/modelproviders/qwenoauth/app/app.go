@@ -14,7 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// The Qwen account sign-in, and the Qwen CLI's own sign-in
+// Connectors exposes the Qwen OAuth and Qwen CLI sign-in flows.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, qwenoauthconfig.Name, qwencredentials.SignIn, qwencredentials.QwenCLI)}
 }

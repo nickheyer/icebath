@@ -15,8 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// occupancyEngine is the context engine the rig's session opens, of a kind of its own: it reports the status it is given with the window it
-// is given, keeps every env it is bound with, and compresses as its scripted engine does
+// occupancyEngine wraps scriptedEngine to record bound environments and report a fixed window status.
 type occupancyEngine struct {
 	*scriptedEngine
 	window int
@@ -39,7 +38,7 @@ func (e *occupancyEngine) Status() contexts.Status {
 	return status
 }
 
-// report has the engine report the status given, with its window
+// report sets the status returned by Status.
 func (e *occupancyEngine) report(status contexts.Status) {
 	e.bindMu.Lock()
 	defer e.bindMu.Unlock()
@@ -53,15 +52,14 @@ func (e *occupancyEngine) Observe(*provider.Usage) bool        { return false }
 func (e *occupancyEngine) Defer(int) bool                      { return false }
 func (e *occupancyEngine) Maintain([]*sessionsv1.Message) bool { return false }
 
-// bound returns every env the engine was bound with, in order
+// bound returns all environments passed to Bind in order.
 func (e *occupancyEngine) bound() []*contexts.Env {
 	e.bindMu.Lock()
 	defer e.bindMu.Unlock()
 	return append([]*contexts.Env(nil), e.binds...)
 }
 
-// occupancyRig is the agent rig whose session opens an occupancyEngine with a 128,000-token window, with the session's settings and the
-// route its next request takes
+// occupancyRig wires an Agent test rig with a 128,000-token occupancyEngine.
 type occupancyRig struct {
 	*ledgerRig
 	r        *run
@@ -85,8 +83,7 @@ func newOccupancyRig(t *testing.T) *occupancyRig {
 	return &occupancyRig{ledgerRig: rig, r: r, engine: engine, settings: settings, instance: instance, route: route}
 }
 
-// step binds the session's engine for a step of a turn on the rig's route, as a turn does before its model call, which reads the price of
-// an image learned for the route once a turn
+// step binds the session's context engine for a turn step.
 func (o *occupancyRig) step(t *testing.T) *contexts.Env {
 	t.Helper()
 	env := o.a.contextEnv(t.Context(), o.r, o.settings, o.instance, o.route, o.a.helpers(o.r, o.settings, o.route))
@@ -96,17 +93,17 @@ func (o *occupancyRig) step(t *testing.T) *contexts.Env {
 	return env
 }
 
-// learn has the profile learn the price of an image on the rig's route from one observation, as a reply's usage teaches it
+// learn records an observed per-image token cost for the rig's route.
 func (o *occupancyRig) learn(t *testing.T, observed int) int {
 	t.Helper()
 	learned, ok := o.a.models.Host().LearnImageCost(o.settings, o.route, observed)
 	if !ok {
-		t.Fatalf("an observation of %d tokens an image taught nothing", observed)
+		t.Fatalf("LearnImageCost(%d) did not record a cost", observed)
 	}
 	return learned
 }
 
-// history returns the messages the rig's session stores as the model reads them
+// history returns the session's stored messages in model view.
 func (o *occupancyRig) history(t *testing.T) []*sessionsv1.Message {
 	t.Helper()
 	history, err := o.store.Messages(t.Context(), o.r.sessionID(), sessions.Model)
@@ -116,8 +113,7 @@ func (o *occupancyRig) history(t *testing.T) []*sessionsv1.Message {
 	return history
 }
 
-// framed has the run hold the system prompt a turn built and the request it sent with the stored messages and the tool definitions, as a
-// turn leaves them
+// framed sets the run's active system prompt and last sent request.
 func (o *occupancyRig) framed(t *testing.T, prompt string, definitions []map[string]any) {
 	t.Helper()
 	built := &system{text: prompt}
@@ -129,14 +125,12 @@ func (o *occupancyRig) framed(t *testing.T, prompt string, definitions []map[str
 	o.r.keepSent(request, o.route)
 }
 
-// occupancy is the size of the session's context as each of its four readers gives it: the pressure that triggers a compression, the dial of
-// the status line, /usage and /context
+// occupancy holds token counts reported by pressure, dial, /usage, and /context.
 type occupancy struct {
 	pressure, dial, usage, view int
 }
 
-// read reads the four, the pressure on the request a turn would send now: the system messages of the prompt the run holds, or of the last
-// request once a compaction let go of the prompt, the stored messages and the tools of the last request
+// read samples occupancy across all four readers.
 func (o *occupancyRig) read(t *testing.T) occupancy {
 	t.Helper()
 	ctx := t.Context()
@@ -162,7 +156,7 @@ func (o *occupancyRig) read(t *testing.T) occupancy {
 	return out
 }
 
-// leadingSystem returns the system messages a request starts with
+// leadingSystem returns the leading system messages from a request.
 func leadingSystem(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for _, m := range messages {
@@ -174,7 +168,7 @@ func leadingSystem(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// agreed fails the test unless the four readers give one figure, and returns it
+// agreed asserts that all four occupancy readers match and returns the count.
 func (o occupancy) agreed(t *testing.T, when string) int {
 	t.Helper()
 	if o.dial != o.pressure || o.usage != o.pressure || o.view != o.pressure {
@@ -183,7 +177,7 @@ func (o occupancy) agreed(t *testing.T, when string) int {
 	return o.pressure
 }
 
-// shown returns a message of the role with the text and the pictures given, each a small PNG
+// shown constructs a message with text and dummy PNG attachments.
 func shown(role sessionsv1.Role, text string, pictures int) *sessionsv1.Message {
 	m := &sessionsv1.Message{Role: role, Text: text}
 	for i := range pictures {
@@ -192,17 +186,12 @@ func shown(role sessionsv1.Role, text string, pictures int) *sessionsv1.Message 
 	return m
 }
 
-// readFile is the definition of one tool the run's last request carried
+// readFile is a sample tool definition for request sizing tests.
 var readFile = []map[string]any{{"type": "function", "function": map[string]any{"name": "read_file", "description": "Reads a file.",
 	"parameters": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}}}}}
 
-// The four readers of a session's context give one figure, priced at the image price the route learned: with no count of the provider's
-// each is three pictures times the difference above the figure at the default price; with the provider's count of an earlier request each
-// is that count with what came since priced at the learned price; and after a compaction let go of the run's prompt, before the next turn
-// builds it again, each still counts the system messages the last request started with (owner's item 4: /context occupancy and the
-// pressure priced alike; upstream agent/image_token_cost.py and _preflight_request_tokens, agent/turn_context.py:53, an anchor first and
-// the request's estimate otherwise; test_residual_on_an_image_delta_teaches_the_per_image_cost, tests/agent/test_image_token_cost.py:31,
-// "trigger and budget walk read the same bound value")
+// Verify that pressure, dial, /usage, and /context report identical token counts across default pricing, learned image pricing,
+// anchored provider counts, and post-compaction state.
 func TestTheFourReadersOfTheContextAgreeAtTheLearnedImagePrice(t *testing.T) {
 	t.Parallel()
 	o := newOccupancyRig(t)
@@ -223,9 +212,9 @@ func TestTheFourReadersOfTheContextAgreeAtTheLearnedImagePrice(t *testing.T) {
 
 	learned := o.learn(t, 4000)
 	if learned != 4000 {
-		t.Fatalf("the first observation of 4000 tokens an image was learned as %d", learned)
+		t.Fatalf("learned image cost = %d, want 4000", learned)
 	}
-	// The next turn reads the price the route learned
+	// Verify the next turn picks up the learned image cost.
 	o.r.begin()
 	o.step(t)
 	dear := o.read(t).agreed(t, "at the learned price")
@@ -233,17 +222,16 @@ func TestTheFourReadersOfTheContextAgreeAtTheLearnedImagePrice(t *testing.T) {
 		t.Errorf("at 4000 tokens an image the session of three pictures reads %d tokens, not %d", dear, want)
 	}
 
-	// The provider counted the request of the first exchange; the second came since with its picture
+	// Anchor the first exchange with a provider count and leave the second uncounted.
 	history := o.history(t)
 	anchor := contexts.Capture(20_000, 150, history[:2])
 	o.a.anchor(o.r, anchor)
 	counted := o.read(t).agreed(t, "on the provider's count")
 	if want := 20_150 + contexts.Estimate(history[2:], 4000, nil); counted != want {
-		t.Errorf("on the provider's count the session reads %d tokens, not the count with what came since at the learned price, %d",
-			counted, want)
+		t.Errorf("anchored occupancy = %d tokens, want %d", counted, want)
 	}
 
-	// A compaction keeps the newest picture and the newest reply
+	// Compact history, keeping one image and reply.
 	o.engine.compress = func(context.Context, *contexts.Request) (*contexts.Result, error) {
 		return &contexts.Result{Messages: []*sessionsv1.Message{shown(sessionsv1.Role_ROLE_USER, "Summary: an outage on two dashboards.", 1),
 			shown(sessionsv1.Role_ROLE_ASSISTANT, reply, 0)}}, nil
@@ -252,13 +240,13 @@ func TestTheFourReadersOfTheContextAgreeAtTheLearnedImagePrice(t *testing.T) {
 	out, err := o.a.compress(ctx, o.r, o.settings, env, o.engine, compressing{trigger: "cleanup", beside: true, idle: time.Minute,
 		ceiling: time.Minute})
 	if err != nil || !out.stored {
-		t.Fatalf("the compaction came to %q (%v), not stored", out.reason, err)
+		t.Fatalf("compaction failed: reason=%q err=%v", out.reason, err)
 	}
 	o.r.mu.Lock()
 	built := o.r.system
 	o.r.mu.Unlock()
 	if built != nil {
-		t.Fatal("the compaction kept the run's prompt, which the next turn builds again")
+		t.Fatal("compaction did not clear r.system")
 	}
 	after := o.read(t).agreed(t, "after the compaction")
 	compacted := o.history(t)
@@ -267,21 +255,15 @@ func TestTheFourReadersOfTheContextAgreeAtTheLearnedImagePrice(t *testing.T) {
 	o.r.mu.Unlock()
 	head := noted(leadingSystem(last.request.Messages), compacted)
 	if len(head) != 1 {
-		t.Fatalf("the last request started with %d system messages, not the one prompt", len(head))
+		t.Fatalf("leading system messages = %d, want 1", len(head))
 	}
 	want := contexts.EstimateText(contexts.Text(head[0])) + contexts.Estimate(sent(compacted), 4000, nil) + contexts.Definitions(readFile)
 	if after != want {
-		t.Errorf("after the compaction the session reads %d tokens, not the %d of the last request's system prompt, the compacted messages "+
-			"at the learned price and the tools", after, want)
+		t.Errorf("post-compaction occupancy = %d tokens, want %d", after, want)
 	}
 }
 
-// A price the route learns from a reply's usage is the residual of the provider's count over the count before with the text since, shared
-// among the pictures since: it reaches the session's engine through the price the run shares with it, without the engine being bound again,
-// is kept for the model on its address and no other model, and the dial reads the next size at it. A price another session on the route
-// learns is read at the next turn, and the dial reads a size at it again though neither the count nor the messages changed (owner's item 4,
-// FX5 points 7 and 8; upstream calibrate_from_usage, agent/image_token_cost.py;
-// test_residual_on_an_image_delta_teaches_the_per_image_cost, tests/agent/test_image_token_cost.py:31)
+// Verify that learned per-image costs propagate to the bound engine, route host cache, and dial without rebinding.
 func TestALearnedPriceReachesTheEngineAndTheDial(t *testing.T) {
 	t.Parallel()
 	o := newOccupancyRig(t)
@@ -306,22 +288,22 @@ func TestALearnedPriceReachesTheEngineAndTheDial(t *testing.T) {
 	textOnly := 10_005 + contexts.Estimate(history[2:], 0, nil)
 	o.a.observe(o.r, o.engine, &provider.Usage{Input: int64(textOnly + 2*4000), Output: 40}, history)
 	if got := env.Image.Tokens(); got != 4000 {
-		t.Errorf("the engine bound before the reply prices an image at %d tokens, not the 4000 the reply taught", got)
+		t.Errorf("engine image cost = %d, want 4000", got)
 	}
 	if n := len(o.engine.bound()); n != binds {
-		t.Errorf("the engine was bound %d more times to take the price up", n-binds)
+		t.Errorf("engine re-bound %d times, want 0", n-binds)
 	}
 	host := o.a.models.Host()
 	if cost, ok := host.ImageCost(o.settings, o.route); !ok || cost != 4000 {
-		t.Errorf("the profile keeps %d (%v) tokens an image for the route, not 4000", cost, ok)
+		t.Errorf("ImageCost = (%d, %v), want (4000, true)", cost, ok)
 	}
 	other := o.route
 	other.Model = "slow-1"
 	if cost, ok := host.ImageCost(o.settings, other); ok {
-		t.Errorf("another model on the route learned %d tokens an image from this one's reply", cost)
+		t.Errorf("unexpected ImageCost %d for unrelated model", cost)
 	}
 
-	// The next message brings one more picture, priced at the learned price on the new count
+	// Append another image and verify dial uses the learned cost.
 	if err := o.store.Append(ctx, o.id, shown(sessionsv1.Role_ROLE_ASSISTANT, "two screens", 0),
 		shown(sessionsv1.Role_ROLE_USER, "and this", 1)); err != nil {
 		t.Fatal(err)
@@ -329,11 +311,11 @@ func TestALearnedPriceReachesTheEngineAndTheDial(t *testing.T) {
 	grown := o.history(t)
 	counted := int(textOnly+2*4000) + 40
 	if dial, _, _, _ := o.a.dial(o.r); dial != counted+contexts.Estimate(grown[len(history)+1:], 4000, nil) {
-		t.Errorf("after the price was learned the dial reads %d tokens, not the new count with the picture since at 4000, %d", dial,
+		t.Errorf("dial = %d tokens, want %d", dial,
 			counted+contexts.Estimate(grown[len(history)+1:], 4000, nil))
 	}
 
-	// Another session on the route learns a lower price, which this session reads at its next turn
+	// Learn a lower cost from another session and verify the next turn adopts it.
 	lower := o.learn(t, 64)
 	if want := 4000 + (64-4000)/2; lower != want {
 		t.Fatalf("an observation of 64 after 4000 was learned as %d, not %d", lower, want)
@@ -344,19 +326,17 @@ func TestALearnedPriceReachesTheEngineAndTheDial(t *testing.T) {
 		t.Errorf("the engine prices an image at %d tokens after the next turn read %d", got, lower)
 	}
 	if dial, _, _, _ := o.a.dial(o.r); dial != counted+contexts.Estimate(grown[len(history)+1:], lower, nil) {
-		t.Errorf("after the price changed the dial reads %d tokens, not %d: it kept the size worked out at the old price", dial,
+		t.Errorf("dial = %d tokens after cost update, want %d", dial,
 			counted+contexts.Estimate(grown[len(history)+1:], lower, nil))
 	}
 }
 
-// Nothing is learned from a reply whose messages since the provider's last count carry no picture, from one with no count before it to
-// read the residual from, or from a residual below the least an image may cost: the session's price and the profile's stay as they were
-// (upstream test_nothing_learned_without_images_or_anchor, tests/agent/test_image_token_cost.py:54)
+// Verify no image cost is learned without images, a prior anchor, or a plausible residual.
 func TestNothingIsLearnedWithoutPicturesACountOrAPlausibleResidual(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
-		// since are the messages after the count, anchored whether a count of the start is held, prompt the reply's count over the start's
+		// since: messages after anchor. anchored: whether to seed an anchor. prompt: input token delta.
 		since    []*sessionsv1.Message
 		anchored bool
 		prompt   int

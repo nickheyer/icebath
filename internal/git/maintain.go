@@ -21,25 +21,24 @@ import (
 )
 
 const (
-	// A clone with this many packs is repacked
+	// packSprawl is the pack count threshold that triggers a background repack.
 	packSprawl    = 15
 	repackTimeout = 30 * time.Minute
-	// Fewest time between two repacks, and two commit graph writes, of one clone by any process
+	// slotInterval is the minimum interval between repacks or commit-graph writes per repository.
 	slotInterval = 6 * time.Hour
 	repackSlot   = "icebath-repack.lock"
 	graphSlot    = "icebath-commit-graph.lock"
-	// A commit graph not written or found current for this long is written again
+	// graphAge is the maximum age before a commit graph is refreshed.
 	graphAge     = 24 * time.Hour
 	graphTimeout = 10 * time.Minute
-	// Stamp of the last time the commit graph was found current
+	// graphFresh records when the commit graph was last verified current.
 	graphFresh = "icebath-commit-graph.fresh"
 )
 
-// Arguments of a split commit graph write that never computes changed paths or prints progress
+// graphWrite lists arguments for writing a split commit graph without changed-path filters or progress.
 var graphWrite = []string{"commit-graph", "write", "--reachable", "--split", "--no-changed-paths", "--no-progress"}
 
-// Claims a maintenance job of the clone for this process: exactly one process per clone gets it per interval, the slot stamped with the
-// process id. false while another holds the slot or ran the job within the interval
+// claim acquires a per-repository maintenance slot if interval has elapsed since the last run.
 func claim(gitDir, slot string, interval time.Duration) (bool, error) {
 	f, ok, err := fsx.OpenLocked(filepath.Join(gitDir, slot), false)
 	if err != nil || !ok {
@@ -60,7 +59,7 @@ func claim(gitDir, slot string, interval time.Duration) (bool, error) {
 	return err == nil, err
 }
 
-// Gives back this process's claim of a slot so the next run retries, a claim another process made since left alone
+// unclaim releases this process's maintenance slot claim so the next run can retry.
 func unclaim(gitDir, slot string) error {
 	f, _, err := fsx.OpenLocked(filepath.Join(gitDir, slot), true)
 	if err != nil {
@@ -77,8 +76,7 @@ func unclaim(gitDir, slot string) error {
 	return nil
 }
 
-// Runs a git in the environment that yields to every other process, its whole process tree stopped with the timeout or with this process:
-// its exit status, and whether it was stopped. A failure is logged with the last line of its errors
+// bounded runs a low-priority git command and kills its process group on timeout or parent exit.
 func bounded(ctx context.Context, repo string, args []string, timeout time.Duration, env map[string]string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -97,7 +95,7 @@ func bounded(ctx context.Context, repo string, args []string, timeout time.Durat
 	err := cmd.Run()
 	runtime.UnlockOSThread()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		log.Warn().Str("repo", repo).Dur("timeout", timeout).Msg("git " + args[0] + " exceeded its time; killed")
+		log.Warn().Str("repo", repo).Dur("timeout", timeout).Msg("git " + args[0] + " timed out; killed")
 		return 0, true, nil
 	}
 	code := 0
@@ -125,8 +123,7 @@ func bounded(ctx context.Context, repo string, args []string, timeout time.Durat
 	return code, false, nil
 }
 
-// Keeps a clone many processes share fast, with git run in the environment base, such as the profile's: a background repack once its
-// packs sprawl, and a fresh commit graph, each claimed by one process per interval. Every failure logged, none returned
+// Maintain runs periodic background maintenance (repacking and commit-graph updates) on repo if needed.
 func Maintain(ctx context.Context, repo string, base map[string]string) {
 	if err := maintain(ctx, repo, environ(base)); err != nil {
 		log.Debug().Str("repo", repo).Err(err).Msg("pack maintenance skipped")
@@ -154,7 +151,7 @@ func maintain(ctx context.Context, repo string, base map[string]string) error {
 		if claimed {
 			SweepTemp(gitDir, StaleAge)
 			log.Info().Int("packs", len(found)).Str("repo", repo).
-				Msg("A git clone has too many packs, so it is repacked in the background")
+				Msg("Repacking git repository with excessive pack files")
 			if _, _, err := bounded(ctx, repo, []string{"repack", "-d", "--geometric=2", "--write-midx", "--quiet"}, repackTimeout, base); err != nil {
 				return err
 			}
@@ -176,7 +173,7 @@ func maintain(ctx context.Context, repo string, base map[string]string) error {
 	return nil
 }
 
-// Modification time of a regular file, false for anything else
+// modified returns the modification time of a regular file, or false otherwise.
 func modified(path string) (time.Time, bool) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -185,7 +182,7 @@ func modified(path string) (time.Time, bool) {
 	return info.ModTime(), true
 }
 
-// Whether the clone has no commit graph, or none written or found current for a day
+// stale reports whether the repository's commit graph is missing or older than graphAge.
 func stale(gitDir string) bool {
 	info := filepath.Join(gitDir, "objects", "info")
 	var newest time.Time
@@ -207,7 +204,7 @@ func stale(gitDir string) bool {
 	return time.Since(newest) > graphAge
 }
 
-// Whether core.commitGraph is false for the repository, read with the user's own git config as the environment base names it
+// graphOff reports whether core.commitGraph is disabled in the repository or user config.
 func graphOff(ctx context.Context, repo string, base map[string]string) bool {
 	env := Env(ctx, base)
 	for _, key := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"} {
@@ -221,8 +218,7 @@ func graphOff(ctx context.Context, repo string, base map[string]string) bool {
 	return err == nil && strings.TrimSpace(result.Stdout) == "false"
 }
 
-// Clears what a killed writer left, then writes the commit graph in the environment base, bounded, yielding and never fetching what a
-// partial clone lacks
+// graph cleans stale locks/temps and writes a split commit graph without lazy fetching.
 func graph(ctx context.Context, repo, gitDir string, base map[string]string) error {
 	if graphOff(ctx, repo, base) {
 		log.Info().Str("repo", repo).Msg("core.commitGraph=false, not writing a commit-graph")
@@ -230,7 +226,7 @@ func graph(ctx context.Context, repo, gitDir string, base map[string]string) err
 	}
 	SweepObjectLocks(gitDir)
 	SweepTemp(gitDir, StaleAge)
-	log.Info().Str("repo", repo).Msg("A git clone's commit graph is missing or stale, so it is written in the background")
+	log.Info().Str("repo", repo).Msg("Writing missing or stale git commit-graph in background")
 	env := Env(ctx, base)
 	env["GIT_NO_LAZY_FETCH"] = "1"
 	code, killed, err := bounded(ctx, repo, graphWrite, graphTimeout, env)
@@ -253,7 +249,7 @@ func graph(ctx context.Context, repo, gitDir string, base map[string]string) err
 	return os.Chtimes(fresh, now, now)
 }
 
-// Whether a commit graph is on disk: a split chain whose every layer file exists, or a single graph
+// written reports whether a valid single or split commit graph exists on disk.
 func written(gitDir string) bool {
 	info := filepath.Join(gitDir, "objects", "info")
 	chain, err := os.ReadFile(filepath.Join(info, "commit-graphs", "commit-graph-chain"))

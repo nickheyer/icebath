@@ -6,7 +6,7 @@ name: mixpanel
 description: 'Mixpanel analytics: events, funnels, retention, dashboards.'
 source: https://docs.mixpanel.com/docs/mcp
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle

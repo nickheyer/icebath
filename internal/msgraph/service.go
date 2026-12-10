@@ -10,13 +10,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// keepEvery is how soon the keeper looks again at a profile it could not keep, or another icebath keeps now.
+// keepEvery is the retry interval for failed or locked subscription maintenance passes.
 const keepEvery = 5 * time.Minute
 
-// Watch keeps every profile's subscriptions until the context ends, one icebath on this computer per profile at a time.
-// It sleeps until the first renewal is due, and Wake or a settings change wakes it.
+// Watch reconciles all profiles' subscriptions on schedule or on config/wake changes until ctx is canceled.
 func (g *Graph) Watch(ctx context.Context) error {
-	// Each profile's settings wake the keeper when they change, because a feature's wants follow them
+	// Watch each profile's settings so feature subscription changes trigger immediate reconciliation.
 	follows := map[string]func(){}
 	defer func() {
 		for _, stop := range follows {
@@ -51,7 +50,7 @@ func (g *Graph) Watch(ctx context.Context) error {
 	}
 }
 
-// pass keeps each profile's subscriptions once. It returns when the next look is due, or zero while no look is due.
+// pass reconciles each active profile once and returns the earliest upcoming renewal timestamp.
 func (g *Graph) pass(ctx context.Context) time.Time {
 	var next time.Time
 	soon := func(at time.Time) {
@@ -80,14 +79,14 @@ func (g *Graph) pass(ctx context.Context) time.Time {
 		release()
 		switch {
 		case err != nil && ctx.Err() == nil:
-			log.Warn().Err(err).Str("profile", name).Msg("The Microsoft Graph subscriptions could not be maintained")
+			log.Warn().Err(err).Str("profile", name).Msg("Failed to reconcile Microsoft Graph subscriptions")
 		case len(upkept.Problems) > 0:
-			log.Warn().Strs("problems", upkept.Problems).Str("profile", name).Msg("Some Microsoft Graph subscriptions could not be maintained")
+			log.Warn().Strs("problems", upkept.Problems).Str("profile", name).Msg("Completed Microsoft Graph subscription reconciliation with errors")
 		}
 		if err != nil || len(upkept.Problems) > 0 {
 			soon(time.Now().Add(keepEvery))
 		}
-		// A renewal due now that this pass did not make waits keepEvery
+		// Retry overdue renewals after keepEvery if this pass did not renew them.
 		for _, s := range g.Kept(cfg, "") {
 			if !s.Live() {
 				continue

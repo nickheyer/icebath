@@ -2,83 +2,83 @@ package config
 
 const (
 	Key = "monitoring"
-	// What is sent to a collector of OpenTelemetry, and where
+	// OpenTelemetry export configuration keys.
 	ExportKey = Key + ".export"
-	// The measures served at /metrics of the server, and who may read them
+	// Prometheus /metrics scrape configuration keys.
 	ScrapeKey = Key + ".scrape"
 
-	// The export is on: nothing leaves this computer while it is off
+	// Enables OpenTelemetry export; nothing leaves this host while false.
 	Enabled = ExportKey + ".enabled"
-	// Address of the collector: the paths of the signals go below it over HTTP, its host and port are dialed over gRPC
+	// Collector base URL (HTTP appends signal paths; gRPC dials host:port).
 	Endpoint = ExportKey + ".endpoint"
-	// HTTP with protobuf, HTTP with JSON, or gRPC
+	// Export transport protocol: http/protobuf, http/json, or grpc.
 	Protocol = ExportKey + ".protocol"
-	// Headers each request carries, by name, each the name of the variable that holds its value
+	// Map of HTTP/gRPC header names to environment variable names holding their values.
 	Headers = ExportKey + ".headers"
-	// gzip or none
+	// Request compression: gzip or none.
 	Compression = ExportKey + ".compression"
-	// Longest one request may take
+	// Maximum duration per export request.
 	Timeout = ExportKey + ".timeout"
-	// How long a batch that failed is tried again before it is dropped
+	// Maximum duration to retry a failed export batch before dropping it.
 	Retry = ExportKey + ".retry"
-	// How often the measures are sent
+	// Metric export interval.
 	Interval = ExportKey + ".interval"
-	// Which of what is kept is sent: the measures, the events, the warnings and errors of the log, and the events as spans too
+	// Signal toggles for metrics, feature events, diagnostic logs, and trace spans.
 	Metrics = ExportKey + ".metrics"
 	Events  = ExportKey + ".events"
 	Logs    = ExportKey + ".logs"
 	Spans   = ExportKey + ".spans"
-	// Totals as they stand or as what changed since the last send
+	// Metric aggregation temporality: cumulative or delta.
 	Temporality = ExportKey + ".temporality"
-	// Most events that wait to be sent, the oldest dropped past it
+	// Maximum queued events before dropping the oldest entries.
 	Queue = ExportKey + ".queue"
-	// Labels every request carries, of the names allowed
+	// Allowed user-defined resource attribute labels.
 	Labels = ExportKey + ".labels"
-	// Certificate the collector's is checked against, and the certificate and key icebath shows it
+	// TLS CA certificate and optional mTLS client certificate and key paths.
 	Certificate       = ExportKey + ".certificate"
 	ClientCertificate = ExportKey + ".client_certificate"
 	ClientKey         = ExportKey + ".client_key"
 
-	// /metrics is served
+	// Enables the /metrics Prometheus endpoint.
 	Scrape = ScrapeKey + ".enabled"
-	// Who may read it
+	// Access control mode for /metrics.
 	Access = ScrapeKey + ".access"
 )
 
-// Protocols of the export
+// Supported OpenTelemetry export protocols.
 const (
 	HTTP = "http/protobuf"
 	JSON = "http/json"
 	GRPC = "grpc"
 )
 
-// Compressions of the requests
+// Supported export payload compression modes.
 const (
 	Gzip = "gzip"
 	None = "none"
 )
 
-// How totals are sent
+// Supported metric aggregation temporalities.
 const (
 	Cumulative = "cumulative"
 	Delta      = "delta"
 )
 
-// Who may read /metrics
+// Access control modes for /metrics.
 const (
-	// A request carries the token
+	// Require the bearer token for all requests.
 	Token = "token"
-	// Local lets requests from this computer in without the token, and requests from other computers need the token
+	// Allow loopback requests without a token; require the token remotely.
 	Local = "local"
-	// Anyone who reaches the server
+	// Allow all requests without authentication.
 	Open = "open"
 )
 
-// Most events that wait to be sent unless the settings say another
+// QueueDefault is the default maximum queued event count.
 const QueueDefault = 2048
 
-// Variable that holds the token /metrics takes, kept in the .env of the profile the server runs on
+// TokenVariable is the environment variable storing the /metrics bearer token.
 const TokenVariable = "ICEBATH_METRICS_TOKEN"
 
-// Variable that turns the export on, as a container's start may set it
+// ExportVariable is the environment variable enabling telemetry export.
 const ExportVariable = "ICEBATH_MONITORING_EXPORT"

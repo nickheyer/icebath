@@ -12,9 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
-// windowScreen follows the window and terminal settings and applies each change at once: whether copies use the terminal clipboard
-// sequence, how far one mouse wheel step scrolls, and how images are drawn. The kit also sends each change to every card, so the cards
-// draw again with the new value
+// windowScreen applies terminal graphics, clipboard escape sequence, and scroll speed settings as they change.
 func windowScreen() tui.Screen {
 	return tui.Screen{ID: "app.window", Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 		toolsconfig.InlineImages: func(kit *tui.Kit, value string) tea.Cmd {

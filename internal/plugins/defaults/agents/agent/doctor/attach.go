@@ -17,9 +17,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Checks of what a session attaches with the programs of this computer: images on the clipboard, and the pages of PDFs
+// attaching checks host tools required for clipboard image pasting and PDF page rendering.
 type attaching struct {
-	// Where commands run, which gives the sudo password an install for the whole computer runs with
+	// terminal executes commands and provides sudo credentials when package installs require root.
 	terminal *terminal.Terminal
 }
 
@@ -30,8 +30,7 @@ func (a attaching) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether poppler, which renders the pages of a PDF a session attaches as images, is installed: without it the pages go as their text, which
-// the repair ends by installing it
+// pdfs checks whether poppler is installed so PDF pages can be attached as rendered images instead of plain text.
 func (a attaching) pdfs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	missing := pdfpages.Lacks(clipimage.Installed)
 	if missing == nil {
@@ -45,8 +44,7 @@ func (a attaching) pdfs(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return []doctor.Finding{finding}, nil
 }
 
-// What keeps this computer from reading the image on its clipboard, which /paste and the paste key attach to a message: a program to
-// install, which the repair installs. A computer with no desktop clipboard is told as a fact
+// clipboard checks whether a desktop clipboard and image-reading tool are available for /paste.
 func (a attaching) clipboard(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	err := clipimage.Blocker(clipimage.Here(), clipimage.Installed)
 	missing, lacks := errors.AsType[*clipimage.Missing](err)
@@ -59,25 +57,23 @@ func (a attaching) clipboard(_ context.Context, cfg *config.Config) ([]doctor.Fi
 		}
 		return []doctor.Finding{finding}, nil
 	case err != nil:
-		return []doctor.Finding{{Status: doctor.Note, Text: "No desktop clipboard is reachable here, so images are attached by their path",
+		return []doctor.Finding{{Status: doctor.Note, Text: "No desktop clipboard is reachable here; attach images by file path",
 			Detail: err.Error(), Key: "unreachable"}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "Images on the clipboard can be pasted"}}, nil
 }
 
-// Variables of this process the package manager downloads through besides those of the machine: its proxy
+// proxies lists proxy environment variables forwarded to package-manager commands.
 var proxies = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
 
-// Installs the package with the package manager of this computer, through sudo where the manager installs for the whole computer: with the
-// password Sudo of the settings keeps, otherwise one given before, otherwise one a user types at a terminal of icebath, each checked with
-// sudo first, none where sudo asks none. Answering what it did
+// installing returns a repair callback that installs the missing package, prompting for sudo if required.
 func (a attaching) installing(cfg *config.Config, installer proc.Installer) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		argv, stdin := installer.Args(), ""
 		if installer.Root() {
 			var err error
 			if argv, stdin, err = a.terminal.Sudo(ctx, cfg, append([]string{"sudo"}, argv...)); err != nil {
-				return "", fmt.Errorf("%s did not install it. %s Or run `%s` yourself.", installer.Manager, strs.Full(err.Error()),
+				return "", fmt.Errorf("%s failed to install it. %s Or run `%s` manually.", installer.Manager, strs.Full(err.Error()),
 					installer.Command())
 			}
 		}
@@ -87,9 +83,9 @@ func (a attaching) installing(cfg *config.Config, installer proc.Installer) func
 		helper.Stdin = strings.NewReader(stdin)
 		out, err := helper.CombinedOutput()
 		if err != nil {
-			// A password given before that sudo turned down is forgotten, so the next repair asks again
+			// Forget a rejected sudo password so the next repair prompts again.
 			a.terminal.SudoRefused(cfg, "", string(out))
-			return "", fmt.Errorf("%s did not install it: %s Run `%s` yourself.", installer.Manager,
+			return "", fmt.Errorf("%s failed to install it: %s Run `%s` manually.", installer.Manager,
 				strs.Sentence(cmp.Or(strs.Last(string(out)), err.Error())), installer.Command())
 		}
 		return "Installed " + installer.Package + " with " + installer.Manager + ".", nil

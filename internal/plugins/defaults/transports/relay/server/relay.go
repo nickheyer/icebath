@@ -27,14 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// How often the relay looks at which profiles turn it on, and how long a listener takes to close
+// Polling interval for profile listener reconciliation and graceful shutdown timeout.
 const (
 	keepEvery    = 5 * time.Second
 	shutdownWait = 5 * time.Second
 )
 
-// The relay: the providers of each profile that turns it on, served over HTTP at the profile's address to programs that hold a key of it,
-// one listener for each such profile this icebath runs
+// Relay exposes enabled profiles' providers over HTTP to authorized local or network clients.
 type Relay struct {
 	config      *config.Config
 	providers   *provider.Registry
@@ -44,37 +43,36 @@ type Relay struct {
 	host        *runner.Runner
 
 	mu sync.Mutex
-	// Listeners by profile, and why a profile that turns the relay on has none
+	// Active HTTP listeners and startup errors keyed by profile.
 	listening map[string]*listener
 	problems  map[string]string
-	// The clients' files are read and written one at a time
+	// Serializes client file reads and writes.
 	kept sync.Mutex
-	// Requests each client sent in the last minute, by profile and name
+	// Per-client rate-limit sliding windows keyed by profile and client name.
 	windows sync.Map
-	// Told of each request served, for the measures of the install. nil until they are wired
+	// Optional callback notified after each handled request.
 	tell func(Served)
 }
 
-// One profile's listener: the server, the address it took and that address as the settings write it, and the lock that keeps it this
-// icebath's
+// listener stores an active profile HTTP server and its lock release handle.
 type listener struct {
 	server           *http.Server
 	address, written string
 	release          func()
 }
 
-// Requests a client sent in the last minute
+// window tracks request timestamps within the last minute for rate limiting.
 type window struct {
 	mu   sync.Mutex
 	sent []time.Time
 }
 
-// A request the relay served, as the measures count it
+// Served records telemetry for a completed relay request.
 type Served struct {
 	Profile string
 	// chat, responses, messages or models
 	Dialect string
-	// ok, refused (the provider said no), denied (the relay said no), failed
+	// ok, refused (provider rejected), denied (relay rejected), or failed.
 	Outcome  string
 	Provider string
 	Usage    *provider.Usage
@@ -87,7 +85,7 @@ func New(cfg *config.Config, providers *provider.Registry, accounts *credentials
 		listening: map[string]*listener{}, problems: map[string]string{}}
 }
 
-// Has each request served told to the measures of the install
+// Telling registers a telemetry callback for completed relay requests.
 func (r *Relay) Telling(tell func(Served)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -103,17 +101,16 @@ func (r *Relay) told(served Served) {
 	}
 }
 
-// The relay starts no runs: what it serves goes to the models alone
+// Sources returns nil because the relay does not schedule background runs.
 func (r *Relay) Sources() []runner.Source { return nil }
 
-// The relay as a service of this icebath
+// Service returns the runner service definition for the relay.
 func (r *Relay) Service() runner.Service {
-	return runner.Service{Name: relayconfig.Name, Title: "Relay", About: "Serves the providers of the profiles that turn it on to programs that hold a key",
+	return runner.Service{Name: relayconfig.Name, Title: "Relay", About: "Exposes profile providers over HTTP to clients with relay keys",
 		Limit: 2 * shutdownWait, Claims: true}
 }
 
-// Keeps a listener for each profile this icebath runs that turns the relay on, now and every little while, and closes the others; every
-// listener closes as the service stops
+// Start reconciles profile listeners on keepEvery intervals until ctx is canceled.
 func (r *Relay) Start(ctx context.Context, _ *runner.Runner) error {
 	defer r.closeAll()
 	r.keep()
@@ -123,7 +120,7 @@ func (r *Relay) Start(ctx context.Context, _ *runner.Runner) error {
 	})
 }
 
-// Why the relay does not serve a profile that turns it on, as a sentence. Empty while it serves every one
+// Unready returns a combined error string for any enabled profile with a listener that failed to start.
 func (r *Relay) Unready() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -134,35 +131,35 @@ func (r *Relay) Unready() string {
 	return strings.Join(problems, " ")
 }
 
-// Address the profile's relay takes, and that address as the settings write it, every ${NAME} kept
+// addresses returns the expanded listen address and its raw configured form.
 func addresses(cfg *config.Config) (string, string) {
 	return strings.TrimSpace(cfg.GetString(relayconfig.Address)), strings.TrimSpace(cast.ToString(cfg.Written(relayconfig.Address)))
 }
 
-// Whether the address is one only this computer reaches
+// Loopback reports whether address resolves to a loopback interface.
 func Loopback(address string) bool {
 	host, _, err := net.SplitHostPort(address)
 	return err == nil && httpx.Loopback(host)
 }
 
-// File of the lock that keeps a profile's listener one icebath's
+// lockPath returns the path to the profile's listener lock file.
 func lockPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), relayconfig.Folder, "listen.lock")
 }
 
-// Log of the requests a profile's relay served
+// LogPath returns the path to the profile's relay log file.
 func LogPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", relayconfig.LogName)
 }
 
-// Writes a line to the profile's log of the relay
+// log appends a line to the profile's relay log.
 func (r *Relay) log(cfg *config.Config, line string) {
 	writer := logs.Lines(cfg, LogPath(cfg), true)
 	defer writer.Close()
 	writer.Write([]byte(line + "\n"))
 }
 
-// Opens the listener of each profile this icebath runs that turns the relay on, closes those of the others and of an address changed
+// keep starts listeners for enabled scheduled profiles and closes disabled or readdressed listeners.
 func (r *Relay) keep() {
 	wanted := map[string]bool{}
 	for _, profile := range r.host.Scheduled() {
@@ -193,7 +190,7 @@ func (r *Relay) keep() {
 	}
 }
 
-// Takes the profile's address when no listener of it is open here and no other icebath holds it
+// open starts the HTTP listener for cfg's profile if not already active.
 func (r *Relay) open(cfg *config.Config) {
 	profile := cfg.Profile()
 	address, written := addresses(cfg)
@@ -214,23 +211,22 @@ func (r *Relay) open(cfg *config.Config) {
 		r.mu.Unlock()
 	}()
 	if !Loopback(address) && !cfg.GetBool(relayconfig.Remote) {
-		problem = fmt.Sprintf("The relay for %s can't listen on %s while Remote access is off, because other computers can reach that "+
-			"address.", profile, written)
+		problem = fmt.Sprintf("Relay for %s cannot listen on non-loopback address %s while Remote access is disabled.", profile, written)
 		return
 	}
 	release, free, err := fsx.TryLock(lockPath(cfg))
 	if err != nil {
-		problem = fmt.Sprintf("The relay for %s could not acquire its lock: %v.", profile, err)
+		problem = fmt.Sprintf("Relay for %s failed to acquire lock: %v.", profile, err)
 		return
 	}
 	if !free {
-		// Another icebath of this computer serves the profile
+		// Another icebath instance already serves this profile.
 		return
 	}
 	taken, err := net.Listen("tcp", address)
 	if err != nil {
 		release()
-		problem = fmt.Sprintf("The relay for %s could not listen on %s: %v. Pick another Address under Relay in the settings.", profile, written,
+		problem = fmt.Sprintf("Relay for %s failed to listen on %s: %v. Choose another Address under Relay in settings.", profile, written,
 			httpx.Unaddressed(err))
 		return
 	}
@@ -239,7 +235,7 @@ func (r *Relay) open(cfg *config.Config) {
 	r.mu.Lock()
 	r.listening[profile] = opened
 	r.mu.Unlock()
-	r.log(cfg, "The relay takes requests at "+written+".")
+	r.log(cfg, "Relay listening on "+written+".")
 	go func() {
 		err := server.Serve(taken)
 		if errors.Is(err, http.ErrServerClosed) {
@@ -248,14 +244,14 @@ func (r *Relay) open(cfg *config.Config) {
 		r.mu.Lock()
 		if r.listening[profile] == opened {
 			delete(r.listening, profile)
-			r.problems[profile] = fmt.Sprintf("The relay for %s stopped: %v.", profile, httpx.Unaddressed(err))
+			r.problems[profile] = fmt.Sprintf("Relay for %s stopped: %v.", profile, httpx.Unaddressed(err))
 		}
 		r.mu.Unlock()
 		opened.close()
 	}()
 }
 
-// Stops taking requests, those under way given a moment to end, and lets the lock go
+// close gracefully shuts down the HTTP server and releases the listener lock.
 func (l *listener) close() {
 	stop, cancel := context.WithTimeout(context.Background(), shutdownWait)
 	defer cancel()
@@ -267,7 +263,7 @@ func (l *listener) close() {
 	}
 }
 
-// Closes every listener
+// closeAll shuts down all active profile listeners.
 func (r *Relay) closeAll() {
 	r.mu.Lock()
 	held := r.listening
@@ -278,7 +274,7 @@ func (r *Relay) closeAll() {
 	}
 }
 
-// Stops the listener of the profile before its folder moves or goes. It opens again once this icebath runs the profile again
+// Stop shuts down the listener for profile before profile directory changes.
 func (r *Relay) Stop(profile string) error {
 	r.mu.Lock()
 	held := r.listening[profile]
@@ -290,21 +286,20 @@ func (r *Relay) Stop(profile string) error {
 	return nil
 }
 
-// Listeners of the relay open in this icebath, one for each profile it serves
+// Listening returns the number of active profile listeners in this process.
 func (r *Relay) Listening() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.listening)
 }
 
-// How the relay of the profile stands: whether it is on, where it takes requests as the settings write it, whether this icebath or another
-// of the computer takes them there, and why it can't
+// Standing describes the relay's current configuration and listener status for a profile.
 type Standing struct {
 	On, Listening, Here bool
 	Address, Problem    string
 }
 
-// How the relay of the profile stands
+// Standing returns the current relay status for cfg's profile.
 func (r *Relay) Standing(cfg *config.Config) Standing {
 	_, written := addresses(cfg)
 	standing := Standing{On: cfg.GetBool(relayconfig.Enabled), Address: written}
@@ -323,7 +318,7 @@ func (r *Relay) Standing(cfg *config.Config) Standing {
 		}
 	}
 	if standing.On && !standing.Listening && standing.Problem == "" && !r.host.Claimed(cfg.Profile()) {
-		standing.Problem = "No icebath runs the profile " + cfg.Profile() + " now, so its relay takes no requests."
+		standing.Problem = "No running icebath process manages profile " + cfg.Profile() + ", so its relay is inactive."
 	}
 	return standing
 }

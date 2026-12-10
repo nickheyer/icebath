@@ -13,18 +13,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// peerStamped sets the chat peer of a session row: the chat app and session key, the user, chat, chat kind and thread, each empty one
-// stored as none, and the display name, origin and transport profile only when they are given. It binds those nine values in that order,
-// and the statement that runs it adds the rows it reaches
+// peerStamped updates chat identity columns on a session row (surface, session_key, user_id, chat_id, chat_type, thread_id,`
+// storing empty strings as NULL) and sets display_name, origin, and transport_profile when non-empty.
 const peerStamped = `UPDATE sessions SET surface = ?, session_key = ?, user_id = NULLIF(?, ''), chat_id = NULLIF(?, ''),
 	chat_type = NULLIF(?, ''), thread_id = NULLIF(?, ''), display_name = COALESCE(NULLIF(?, ''), display_name),
 	origin_json = COALESCE(NULLIF(?, ''), origin_json), transport_profile = COALESCE(NULLIF(?, ''), transport_profile)`
 
-// peerInserted makes the row of a session that a stamp names and the store does not have, with the chat identity of the stamp, the
-// chat app as the source that made it and as its surface, this process as its maker, and its start now. It runs in the write whose stamp
-// found no row, and a row that is there all the same keeps what it holds and takes only the chat identity it left empty. It binds the
-// id, the profile, the chat app, the process key, the session key, the user, chat, chat kind, thread, display name, origin and transport
-// profile, and the start
+// peerInserted inserts a missing session row with chat peer identity, setting surface as source and this process as creator,
+// or fills empty identity columns if the row already exists.
 const peerInserted = `INSERT INTO sessions (id, profile, source, surface, created_by, conversation_id, session_key, user_id, chat_id, chat_type,
 	thread_id, display_name, origin_json, transport_profile, started_at) VALUES (?1, ?2, ?3, ?3, ?4, ?1, ?5, NULLIF(?6, ''), NULLIF(?7, ''),
 	NULLIF(?8, ''), NULLIF(?9, ''), NULLIF(?10, ''), NULLIF(?11, ''), NULLIF(?12, ''), ?13)
@@ -34,12 +30,9 @@ const peerInserted = `INSERT INTO sessions (id, profile, source, surface, create
 		origin_json = COALESCE(sessions.origin_json, excluded.origin_json),
 		transport_profile = COALESCE(sessions.transport_profile, excluded.transport_profile)`
 
-// StampPeer stamps the chat peer on the session in one write. The surface is stored the way every writer of a session stores one
-// (surfaceName). Without stamp.Ancestors a session the store does not have is inserted in stamp.Profile, the default profile for an empty
-// one, with no retirement check, so a deleted id comes back with the stamp. With stamp.Ancestors the stamp reaches the session and every
-// compression ancestor (compressionAncestry) and inserts nothing, and with stamp.Messaging too, every local conversation whose receipt's
-// current target the stamp reached is handed to the chat lane in the same write (movedReceipts, handOff). Every session whose row the
-// write changed is reported changed after the commit
+// StampPeer updates chat identity on a session in a single write (normalizing surface via surfaceName).
+// Without stamp.Ancestors, missing rows insert into stamp.Profile (defaulting to DefaultProfile). With stamp.Ancestors,
+// compression ancestors update without inserting; with stamp.Messaging, affected conversation receipts migrate to the messaging lane.
 func (r routing) StampPeer(ctx context.Context, id, surface string, peer *sessionsv1.Peer, stamp sessions.PeerStamp) error {
 	key := peer.GetSessionKey()
 	if id == "" || key == "" {
@@ -98,10 +91,8 @@ func (r routing) StampPeer(ctx context.Context, id, surface string, peer *sessio
 	return nil
 }
 
-// LatestPeer reads the session the chat peer takes up again in one read: the latest one of its session key (peerByKey), and only when
-// there is none and the peer names both a chat and a chat kind, the latest one with messages of its user, chat, chat kind and thread
-// (peerByTuple). The chat app is matched the way every writer stores it (surfaceName). The session comes with its helper usage and its
-// live owner, the way a read of one session gives them
+// LatestPeer returns the most recent open, recoverable, or handed-off session matching peer by session_key (peerByKey),
+// falling back to a session with messages matching (user, chat, chat_type, thread) via peerByTuple when chat and chat_type are set.
 func (r routing) LatestPeer(ctx context.Context, profile, surface string, peer *sessionsv1.Peer) (*sessions.RecoveredPeer, error) {
 	key := peer.GetSessionKey()
 	if key == "" {
@@ -120,7 +111,7 @@ func (r routing) LatestPeer(ctx context.Context, profile, surface string, peer *
 	return &sessions.RecoveredPeer{Session: session, Messages: messages}, nil
 }
 
-// latestPeer runs the reads of LatestPeer and returns the session with its helper usage and whether it holds messages, or nil
+// latestPeer queries LatestPeer candidates along with auxiliary usage and message presence.
 func latestPeer(ctx context.Context, q querier, profile, surface, key string, peer *sessionsv1.Peer) (*sessionsv1.Session, bool, error) {
 	var messages bool
 	session, err := scan(q.QueryRowContext(ctx, peerByKey, profile, key, surface), &messages)
@@ -143,10 +134,8 @@ func latestPeer(ctx context.Context, q querier, profile, surface, key string, pe
 	return session, messages, nil
 }
 
-// SessionForOrigin reads the open keyed sessions of the profile in the chat, and in the thread when one is given, newest first, in one
-// read, and picks among them by upstream's rule: with a user, the newest session of that exact user, else none of several sessions;
-// without one, none when the sessions carry more than one user, a user read without surrounding space and an empty one counting as none.
-// Otherwise the newest session. The chat app is compared under SQLite's LOWER, which folds ASCII letters only
+// SessionForOrigin returns the newest open keyed session for profile in chat (and thread if given), using case-insensitive
+// ASCII comparison for surface. With a user filter, returns that user's newest session; without one, returns nil if multiple users match.
 func (r routing) SessionForOrigin(ctx context.Context, profile, platform, chat string, thread, user *string) (string, error) {
 	if platform == "" || chat == "" {
 		return "", nil

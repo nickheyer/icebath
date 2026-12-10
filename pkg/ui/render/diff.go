@@ -3,7 +3,7 @@ package render
 // MaxDiffLines is the line count above which a diff is summarized instead of computed.
 const MaxDiffLines = 6000
 
-// Op is a diff line's kind.
+// Op identifies the operation type of a diff line.
 type Op int
 
 const (

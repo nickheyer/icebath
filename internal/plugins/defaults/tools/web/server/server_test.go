@@ -9,7 +9,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// A service that searches and reads pages
+// acme is a test backend supporting both search and extract.
 type acme struct{}
 
 func (acme) Backends(*config.Config) []web.Backend {
@@ -18,7 +18,7 @@ func (acme) Backends(*config.Config) []web.Backend {
 		Extract: func(context.Context, *config.Config, []string, string) ([]*web.Page, error) { return nil, nil }}}
 }
 
-// A choice of service written as a reference to a variable chooses the service the variable names, and is kept as it is written
+// Verify that choose() resolves ${VAR} references while keeping the unexpanded placeholder in config.
 func TestAChoiceKeepsItsReference(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: webconfig.Key, Title: "Web search", Settings: []config.Setting{
@@ -37,14 +37,14 @@ func TestAChoiceKeepsItsReference(t *testing.T) {
 	backends.Register(acme{})
 	t.Setenv("ICEBATH_TEST_WEB", "acme")
 	if done, err := choose(cfg, backends, webconfig.Backend, web.Both, "${ICEBATH_TEST_WEB}"); !done || err != nil {
-		t.Fatalf("the choice was made %v: %v", done, err)
+		t.Fatalf("choose() = (%v, %v), want (true, nil)", done, err)
 	}
 	if cfg.Written(webconfig.Backend) != "${ICEBATH_TEST_WEB}" || cfg.GetString(webconfig.Backend) != "acme" {
-		t.Fatalf("the choice is kept as %v and read as %v", cfg.Written(webconfig.Backend), cfg.GetString(webconfig.Backend))
+		t.Fatalf("Written=%v, GetString=%v; want ${ICEBATH_TEST_WEB} and acme", cfg.Written(webconfig.Backend), cfg.GetString(webconfig.Backend))
 	}
-	// A service no variable names is refused by the name it comes to
+	// Verify that an unknown expanded backend name is rejected.
 	t.Setenv("ICEBATH_TEST_WEB", "nobody")
 	if done, err := choose(cfg, backends, webconfig.Backend, web.Both, "${ICEBATH_TEST_WEB}"); !done || err == nil {
-		t.Fatal("a service there is none of was chosen")
+		t.Fatal("choose() succeeded for unknown backend, want error")
 	}
 }

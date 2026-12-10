@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
 
-// The sudo passwords the work of the profile the request names asks of whoever sits at a window of it, the window's profile for a request
-// that names none, until the window goes away: the asks that wait already, each the window shows that waits no more as settled, then each
-// as it comes and each settled
+// Asks streams pending and incoming sudo password prompts for the requested profile (or the window's profile when omitted) until the client disconnects, also marking resolved prompts as settled.
 func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest, out terminalv1connect.SudoServiceAsksServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -22,7 +20,7 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	if err := out.SendHeaders(); err != nil {
 		return err
 	}
-	// Send only the requests for work without a session, for sessions that are not open in any window, or for sessions open in this window
+	// Send only prompts without a session, for sessions not open in any window, or for sessions open in this window.
 	window := server.WindowID(ctx)
 	for {
 		select {
@@ -42,7 +40,7 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	}
 }
 
-// The event as a window hears it
+// sudoEvent converts an internal sudo event to its protobuf representation.
 func sudoEvent(event terminal.SudoEvent) *terminalv1.SudoAsksResponse {
 	if event.Settled != "" {
 		return &terminalv1.SudoAsksResponse{Event: &terminalv1.SudoAsksResponse_Settled{Settled: event.Settled}}
@@ -52,8 +50,7 @@ func sudoEvent(event terminal.SudoEvent) *terminalv1.SudoAsksResponse {
 		Session: ask.Session, Command: ask.Command, At: ask.At.UnixMilli(), Again: ask.Again}}}
 }
 
-// Answers an ask of the work of the profile the request names, the window's for a request that names none, with the password a person
-// typed at a window, an empty one declining it
+// Answer submits a user-entered password (or an empty string to decline) for a pending sudo prompt.
 func (s *service) Answer(ctx context.Context, request *terminalv1.AnswerSudoRequest) (*terminalv1.AnswerSudoResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

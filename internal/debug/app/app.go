@@ -74,18 +74,16 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// report is the debug report for one profile in its uploaded form: the notice that the user sees first, every part that sharing uploads,
-// and the links once the report is shared
+// report holds the debug report UI state, upload notice, collected parts, and share links.
 type report struct {
 	kit     *tui.Kit
 	service debugv1connect.DebugServiceClient
-	// profile is the reported profile, or the profile in use when empty. lines is the line count for each log, and zero uses the settings
-	// count
+	// Target profile name (empty for active profile) and per-log line limit (0 for default).
 	profile string
 	lines   int
 	hub     *cards.Hub
 	page    *cards.Page
-	// collected is the collected report, and shared is the result of sharing it
+	// Collected report bundle and resulting upload links.
 	collected *debugv1.CollectResponse
 	shared    *debugv1.ShareResponse
 	reading   bool
@@ -137,7 +135,7 @@ func (r *report) collect() tea.Cmd {
 		return func() tea.Cmd {
 			r.reading = false
 			if err != nil {
-				// A report from before can't be shared any more, so the page shows nothing and the toast says why
+				// Clear any prior report so the user cannot share a stale snapshot.
 				r.collected = nil
 				return r.hub.Fail(lang.Reason(err))
 			}
@@ -163,8 +161,7 @@ func (r *report) share() tea.Cmd {
 	})
 }
 
-// text returns the page's lines: the links after sharing, otherwise the notice about what leaves, then a section for each uploaded part
-// of the report. A report that could not be collected shows nothing, because its toast says why.
+// text formats the upload notice (or share links) and collected report parts for display.
 func (r *report) text(w int) []string {
 	t := r.kit.Env.Theme
 	if r.collected == nil {
@@ -186,7 +183,7 @@ func (r *report) text(w int) []string {
 	return render.Blocks(blocks...)
 }
 
-// until returns the service that keeps a paste and how long the paste stays there, in words
+// until describes how long link remains hosted on its paste service.
 func until(link *debugv1.Link) string {
 	switch {
 	case link.GetUntil() == nil:
@@ -194,5 +191,5 @@ func until(link *debugv1.Link) string {
 	case link.GetDeletes():
 		return "on " + link.GetService() + ", deleted at " + link.GetUntil().AsTime().Local().Format(time.DateTime)
 	}
-	return "on " + link.GetService() + " until " + link.GetUntil().AsTime().Local().Format(time.DateTime) + ", which can't be deleted sooner"
+	return "on " + link.GetService() + " until " + link.GetUntil().AsTime().Local().Format(time.DateTime) + " (cannot be deleted early)"
 }

@@ -21,16 +21,15 @@ import (
 )
 
 const (
-	// epochInstance names the changes this service commits under the epoch of this process, to a reader of the epochs
+	// epochInstance identifies session changes committed under this process's epoch.
 	epochInstance = "sessions"
-	// epochTries is how many epochs a change is tried under when another begin of this process retires the one it ran under
+	// epochTries is the number of retry attempts under a new epoch if another process start retires the current epoch.
 	epochTries = 3
-	// createSource is the surface a create names when it names none
+	// createSource is the default source applied when a create request omits one.
 	createSource = "tui"
 )
 
-// fenced runs a verb of the runtime authority under the live epoch of this process, begun when the process has none yet, and again under
-// the next live epoch when another begin of this process retired the epoch the verb ran under.
+// fenced runs verb under this process's active epoch, starting an epoch if needed and retrying under a new epoch if another process start retires it.
 func fenced[T any](ctx context.Context, store sessions.Store, verb func(epoch authority.Epoch) (T, error)) (T, error) {
 	for tries := 1; ; tries++ {
 		epochs := store.Epochs()
@@ -49,27 +48,25 @@ func fenced[T any](ctx context.Context, store sessions.Store, verb func(epoch au
 	}
 }
 
-// principal returns who sends the changes of this service: a window, an editor or a command client, each a local client of this process.
+// principal returns the authority principal for local clients of this service.
 func (s *service) principal() authority.Principal {
 	return authority.PrincipalLocal.With(s.sessions.Key())
 }
 
-// writer returns the writer of the receipted changes this service commits, under the principal of its local clients.
+// writer returns a receipted session Writer for this service's local client principal.
 func (s *service) writer() Writer {
 	return Writer{Principal: s.principal(), Sessions: &s.sessions.Registry}
 }
 
-// Writer commits the receipted changes of sessions for one sender, the verb layer that the session service and the HTTP API share. Principal
-// is who the store keeps each receipt under, so the same change sent again by the same sender answers from its receipt. Sessions is the
-// host of the sessions, which frees what a deleted session keeps outside the store. A Writer checks neither the profile of the session nor
-// whether the request window may write it: its caller does both first.
+// Writer commits receipted session mutations for a single sender across the session service and HTTP API. Principal scopes receipts so
+// duplicate mutations replay from receipt, and Sessions releases external resources owned by deleted sessions. Callers must verify
+// session profile membership and write permissions beforehand.
 type Writer struct {
 	Principal authority.Principal
 	Sessions  *sessions.Registry
 }
 
-// ownerRule returns the owner rule that the stored owner stamps of a change are read by: the owner of this computer's account, and the
-// strict reading when the account can't be read.
+// ownerRule returns the owner matching rule for stored mutation stamps, defaulting to strict mode when the OS account cannot be read.
 func ownerRule() *authority.OwnerRule {
 	subject, err := authority.HostOwner()
 	if err != nil {
@@ -78,10 +75,8 @@ func ownerRule() *authority.OwnerRule {
 	return &authority.OwnerRule{HostSubject: subject}
 }
 
-// mutate commits one receipted change of the session through the runtime authority of the store. The request id is the one the client
-// sent, else a new one, so a change sent without one commits once and is never answered from a receipt. The revision and the generation
-// are the ones the client read, else those the session had when this request read it, and a generation is sent only when the client sent
-// one or the operation must carry one.
+// mutate commits a receipted session mutation via the store's runtime authority. It generates a fresh request ID if none is supplied
+// so unkeyed calls execute once without replay, and fills revision and generation from current session state when omitted.
 func (w Writer) mutate(ctx context.Context, store sessions.Store, session *sessionsv1.Session, request string, revision, generation *int64,
 	command authority.Command) (authority.Mutated, error) {
 	expected := authority.Revision(session.GetRuntimeRevision())
@@ -103,14 +98,12 @@ func (w Writer) mutate(ctx context.Context, store sessions.Store, session *sessi
 	return out, failure(err)
 }
 
-// Create makes a session in the requested profile. A create that carries a request id or the environment of its client reserves a local
-// conversation with a receipt: its id derives from the request id, its frozen policy keeps the create request and the client environment
-// as the rules of the client's machine keep it, and the session holds the shell of its client from the write that makes it. The same
-// create sent again answers the session it made, and a create under the same request id that differs in its request or its client
-// environment is refused. A create with neither makes a session as before.
+// Create creates a session in the requested profile. When request_id or client_env is provided, it reserves a local conversation with
+// a receipt, derives the session ID from request_id, freezes the create request and filtered client environment in policy, and stores the
+// client's working directory. Duplicate requests with the same request_id return the original session, whereas mismatched parameters fail.
 func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest) (*sessionsv1.CreateResponse, error) {
 	if !filepath.IsAbs(request.GetDirectory()) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "A new session's folder must be an absolute path, such as /home/you/project.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "A new session's directory must be an absolute path, such as /home/you/project.")
 	}
 	store, err := s.store()
 	if err != nil {
@@ -120,23 +113,23 @@ func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest)
 	if err != nil {
 		return nil, err
 	}
-	// A parent session must belong to the same profile, and the new session must be a fork or spawned from it
+	// A parent session must belong to the same profile and use a fork or spawned relation.
 	if parent := request.GetParentId(); parent != "" {
 		if _, err := s.own(ctx, store, profile, parent); err != nil {
 			return nil, err
 		}
 		if relation := request.GetRelation(); relation != sessions.RelationFork && relation != sessions.RelationSpawned {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "A session made from another is a fork or spawned from it.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "A child session must have relation fork or spawned.")
 		}
 	}
 	if request.GetRequestId() != "" || request.ClientEnv != nil {
 		if request.GetParentId() != "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
-				"A session made from another session is made without a request id or a client environment, which only start a conversation.")
+				"request_id and client_env are only valid for starting a new root session, not a child session.")
 		}
 		return s.reserve(ctx, store, profile, request)
 	}
-	// A window that runs its sessions without asking starts this session the same way, and the session keeps that setting
+	// Inherit the window's auto-approve (yolo) flag for sessions created in that window.
 	session, err := store.Create(ctx, &sessionsv1.Session{Directory: request.GetDirectory(), Profile: profile, Source: request.GetSource(),
 		Title: request.GetTitle(), ParentId: request.GetParentId(), Relation: request.GetRelation(), Yolo: server.Yolo(ctx)})
 	if err != nil {
@@ -145,23 +138,21 @@ func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest)
 	return &sessionsv1.CreateResponse{Session: session}, nil
 }
 
-// reserve makes the session of a receipted create through the bindings of the store, in one write with its route, its receipt and the
-// shell of its client, and answers the session the receipt names. The frozen policy holds the surface, no model, the folder, the create
-// request as sorted JSON without its request id and client environment, and the client environment with the rules that kept it, both as
-// sorted JSON or null when the create sent none. A created session then takes its title and the setting of a window that runs its sessions
-// without asking.
+// reserve atomically creates a receipted session along with its route, receipt, and client working directory, returning the session from
+// the receipt. The frozen policy records the source, unset model, directory, sorted request parameters (excluding request_id and
+// client_env), and filtered client environment plus rules. The resulting session applies the requested title and window yolo setting.
 func (s *service) reserve(ctx context.Context, store sessions.Store, profile string, request *sessionsv1.CreateRequest) (*sessionsv1.CreateResponse,
 	error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
 		return nil, err
 	}
-	// The surface is named the way the store names the surface of a plain create, so one create request makes the same surface either way
+	// Normalize source identically to store.Create so receipted and plain creates produce the same value.
 	source := cmp.Or(strings.ToLower(strings.TrimSpace(request.GetSource())), createSource)
 	params := map[string]any{"directory": request.GetDirectory(), "profile": profile, "source": source, "title": request.GetTitle()}
 	asked, err := jsonx.Dumps(params, jsonx.Style{Sorted: true})
 	if err != nil {
-		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "request_json", "the create request has no JSON form"))
+		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "request_json", "the create request cannot be serialized to JSON."))
 	}
 	policy := map[string]any{"source": source, "model": nil, "cwd": request.GetDirectory(), "request_json": string(asked),
 		"client_env_json": nil, "client_env_rules_json": nil}
@@ -183,12 +174,12 @@ func (s *service) reserve(ctx context.Context, store sessions.Store, profile str
 		}
 		frozen, err := jsonx.Dumps(kept, jsonx.Style{Sorted: true})
 		if err != nil {
-			return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "client_env", "the client environment has no JSON form"))
+			return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "client_env", "the client environment cannot be serialized to JSON."))
 		}
 		rules, err := jsonx.Dumps(map[string]any{"behaviour": client.Behaviour, "names": client.Names, "prefixes": client.Prefixes,
 			"secret": client.Secret}, jsonx.Style{Sorted: true})
 		if err != nil {
-			return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "client_env", "the rules of the client environment have no JSON form"))
+			return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "client_env", "the client environment rules cannot be serialized to JSON."))
 		}
 		policy["client_env_json"], policy["client_env_rules_json"] = string(frozen), string(rules)
 		sent["client_env"] = values
@@ -198,7 +189,7 @@ func (s *service) reserve(ctx context.Context, store sessions.Store, profile str
 	requested := authority.RequestID(request.GetRequestId())
 	id := authority.LocalID(profile, principal, requested)
 	route := sessions.ChatKey(profile, "local", "dm", id)
-	// The stamps read back with the six fraction digits Python's fromisoformat reads, the reader of a routing entry
+	// Format timestamps with six fractional digits to match Python fromisoformat used by routing readers.
 	stamp := time.Now().UTC().Format("2006-01-02T15:04:05.000000Z07:00")
 	origin := map[string]any{"platform": "local", "chat_id": id, "chat_type": "dm", "user_id": string(principal), "profile": profile}
 	entry := map[string]any{"session_key": route, "session_id": id, "created_at": stamp, "updated_at": stamp, "platform": "local",
@@ -227,14 +218,13 @@ func (s *service) reserve(ctx context.Context, store sessions.Store, profile str
 	if err != nil {
 		return nil, failure(err)
 	}
-	// The same create sent again answers the session it made before, in which a turn may run now
+	// Replayed creates return the existing session, which may currently be executing a turn.
 	MarkRunning(ctx, store, profile, session)
 	return &sessionsv1.CreateResponse{Session: session}, nil
 }
 
-// List returns the sessions in the profile the filter asks for, or in the profile in use when the filter leaves the profile empty. An id in
-// the filter that belongs to another profile matches nothing. Each session in whose conversation a turn of a live process runs now is
-// marked as running one.
+// List returns sessions matching the filter in the requested profile (or the active profile if unspecified). IDs belonging to another
+// profile are excluded, and each session with an active turn is flagged as running.
 func (s *service) List(ctx context.Context, request *sessionsv1.ListRequest) (*sessionsv1.ListResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -244,7 +234,7 @@ func (s *service) List(ctx context.Context, request *sessionsv1.ListRequest) (*s
 	if err != nil {
 		return nil, err
 	}
-	// The stamp is read before the rows, so a change between the two reads shows as a newer stamp and the client reads again
+	// Read the revision/digest before rows so concurrent changes advance the stamp for subsequent reads.
 	response := &sessionsv1.ListResponse{}
 	if revision, cookie, kept, err := store.ListRevision(ctx, sessions.ListWait); err == nil && kept {
 		response.Revision, response.Cookie = revision, cookie
@@ -257,17 +247,15 @@ func (s *service) List(ctx context.Context, request *sessionsv1.ListRequest) (*s
 	if err != nil {
 		return nil, failure(err)
 	}
-	// A session whose conversation a turn of any live process holds now is marked as running one, as upstream's session tree marks it
+	// Flag sessions belonging to conversations with an active turn in any live process.
 	MarkRunning(ctx, store, filter.GetProfile(), list...)
 	response.Sessions, response.More = list, more
 	return response, nil
 }
 
-// MarkRunning marks each of the sessions in whose conversation a turn of a live process, this one or another, runs now, as upstream's
-// session tree marks a running session (tui_gateway/project_tree_paging.py running_session_ids_for_home and _copy_session_row), and
-// clears the mark of every other one. Every turn holds a turn lease while it runs, keyed on the conversation id of its session or on the
-// session's own id when it has none, so every segment of a conversation that a compression continued is marked with it. The live leases
-// of the profile are read once for all the sessions. A read that fails marks none, so an answer never fails on it
+// MarkRunning sets TurnRunning on each session belonging to a conversation that currently has an active turn lease in any live process
+// (matching upstream project_tree_paging.py behavior) and clears it on all others. Leases are keyed by conversation ID (or session ID when
+// unset), so every compacted segment in the conversation reflects the active state. Lease read errors are ignored so listings never fail.
 func MarkRunning(ctx context.Context, store sessions.Store, profile string, listed ...*sessionsv1.Session) {
 	if len(listed) == 0 {
 		return
@@ -300,7 +288,7 @@ func (s *service) Get(ctx context.Context, request *sessionsv1.GetRequest) (*ses
 	return &sessionsv1.GetResponse{Session: session, Messages: s.displayed(s.config.In(session.GetProfile()), messages)}, nil
 }
 
-// Resolve returns the session the ref picks out, and with tip set the tip of its compression chain, the session a resume picks up.
+// Resolve returns the session matching ref, advancing to the tip of its compression chain when Tip is true.
 func (s *service) Resolve(ctx context.Context, request *sessionsv1.ResolveRequest) (*sessionsv1.ResolveResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -325,7 +313,7 @@ func (s *service) Resolve(ctx context.Context, request *sessionsv1.ResolveReques
 	return &sessionsv1.ResolveResponse{Session: session}, nil
 }
 
-// Rename commits a receipted rename, which titles the live tip of the session's compression chain, and answers the title the tip holds.
+// Rename commits a receipted rename on the active tip of the session's compression chain and returns the resulting title.
 func (s *service) Rename(ctx context.Context, request *sessionsv1.RenameRequest) (*sessionsv1.RenameResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -341,8 +329,7 @@ func (s *service) Rename(ctx context.Context, request *sessionsv1.RenameRequest)
 	return s.writer().Rename(ctx, store, session, request)
 }
 
-// Rename commits a receipted rename of the session, which titles the live tip of its compression chain, and answers the title the tip
-// holds.
+// Rename commits a receipted rename on the active tip of the session's compression chain and returns the resulting title.
 func (w Writer) Rename(ctx context.Context, store sessions.Store, session *sessionsv1.Session,
 	request *sessionsv1.RenameRequest) (*sessionsv1.RenameResponse, error) {
 	out, err := w.mutate(ctx, store, session, request.GetRequestId(), request.ExpectedRevision, request.ExpectedGeneration,
@@ -354,10 +341,9 @@ func (w Writer) Rename(ctx context.Context, store sessions.Store, session *sessi
 	return &sessionsv1.RenameResponse{Title: title}, nil
 }
 
-// Delete commits a receipted delete of the session and what a delete of it reaches, and answers every deleted id. With keep_pinned, a
-// pinned session among them refuses the delete and nothing is removed. The mutation names no media root, so the store records the hosted
-// documents of the inputs of the deleted sessions under the retained media root of their profile. Each deleted session is released from
-// this process.
+// Delete commits a receipted deletion of the session and its descendants, returning all deleted IDs. When keep_pinned is true, any pinned
+// session in the tree aborts the deletion. Hosted documents referenced by deleted sessions remain tracked under the profile's retained media
+// root, and each deleted session is released from this process.
 func (s *service) Delete(ctx context.Context, request *sessionsv1.DeleteRequest) (*sessionsv1.DeleteResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -373,10 +359,9 @@ func (s *service) Delete(ctx context.Context, request *sessionsv1.DeleteRequest)
 	return s.writer().Delete(ctx, store, session, request)
 }
 
-// Delete commits a receipted delete of the session and what a delete of it reaches, and answers every deleted id, from the receipt for the
-// same delete sent again. With keep_pinned, a pinned session among them refuses the delete and nothing is removed. The mutation names no
-// media root, so the store records the hosted documents of the inputs of the deleted sessions under the retained media root of their
-// profile. Each deleted session is released from this process.
+// Delete commits a receipted deletion of the session and its descendants, replaying deleted IDs from the receipt on duplicate requests.
+// When keep_pinned is true, any pinned session in the tree aborts the deletion. Hosted documents referenced by deleted sessions remain tracked
+// under the profile's retained media root, and each deleted session is released from this process.
 func (w Writer) Delete(ctx context.Context, store sessions.Store, session *sessionsv1.Session,
 	request *sessionsv1.DeleteRequest) (*sessionsv1.DeleteResponse, error) {
 	command := authority.Delete{}
@@ -387,7 +372,7 @@ func (w Writer) Delete(ctx context.Context, store sessions.Store, session *sessi
 	if err != nil {
 		return nil, err
 	}
-	// A replay carries no Gone, so the ids come from the result the receipt stored
+	// Replayed deletions have empty Gone slices, so read deleted IDs from the receipt result.
 	listed, _ := out.Result["deleted_ids"].([]any)
 	ids := make([]string, 0, len(listed))
 	for _, id := range listed {
@@ -401,9 +386,9 @@ func (w Writer) Delete(ctx context.Context, store sessions.Store, session *sessi
 	return &sessionsv1.DeleteResponse{Ids: ids}, nil
 }
 
-// Mark commits the marks, and the title when the request sets one, as one receipted sidebar change over the session's conversation and
-// answers the session. Pinning brings a hidden session back into the lists unless the request sets hidden itself, save a hidden Bot
-// Session, which stays hidden. A request that sets neither a mark nor a title answers the session unchanged.
+// Mark applies sidebar flags (and optional title) atomically across the session's conversation as a receipted mutation. Pinning unhides
+// hidden sessions unless hidden is explicitly set, except hidden BotChat sessions which stay hidden. Requests with no fields to update return
+// the session unchanged.
 func (s *service) Mark(ctx context.Context, request *sessionsv1.MarkRequest) (*sessionsv1.MarkResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -420,19 +405,18 @@ func (s *service) Mark(ctx context.Context, request *sessionsv1.MarkRequest) (*s
 	if err != nil {
 		return nil, err
 	}
-	// The marked session takes the place of its row in a list, so it carries the same mark of a running turn
+	// Refresh TurnRunning so the returned session matches list entries.
 	MarkRunning(ctx, store, session.GetProfile(), marked.GetSession())
 	return marked, nil
 }
 
-// Mark commits the marks of the request, and the title when it is set, as one receipted sidebar change over the session's conversation,
-// and answers the session. The title is written the way a rename writes it. Pinning brings a hidden session back into the lists unless the
-// request sets hidden itself, save a hidden Bot Session, which stays hidden. A request that sets neither a mark nor a title answers the
-// session unchanged, and one that marks the session read and unread at once is refused.
+// Mark applies sidebar flags and an optional title atomically across the session's conversation as a receipted mutation. Pinning unhides
+// hidden sessions unless hidden is explicitly set, except hidden BotChat sessions which stay hidden. Empty updates return the session
+// unchanged, and marking read and unread together is rejected.
 func (w Writer) Mark(ctx context.Context, store sessions.Store, session *sessionsv1.Session, request *sessionsv1.MarkRequest,
 	title *string) (*sessionsv1.MarkResponse, error) {
 	if request.GetRead() && request.GetUnread() {
-		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "unread", "a request can't mark a session read and unread at once"))
+		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "unread", "a session cannot be marked both read and unread."))
 	}
 	command := authority.Sidebar{Title: title, Archived: request.Archived, Hidden: request.Hidden, Pinned: request.Pinned}
 	switch {
@@ -458,9 +442,8 @@ func (w Writer) Mark(ctx context.Context, store sessions.Store, session *session
 	return &sessionsv1.MarkResponse{Session: marked}, nil
 }
 
-// Branch copies the session into a new one. A branch that carries a request id is a receipted branch of a local conversation, which copies
-// the active messages before the message named and answers the copy the receipt names, also for the same branch sent again. Any other
-// branch copies the session as before.
+// Branch copies the session into a new branch session. When request_id is supplied, it records a receipted branch copying active
+// messages strictly before `before`, replaying the branched session on retries. Without request_id, it performs an unreceipted branch.
 func (s *service) Branch(ctx context.Context, request *sessionsv1.BranchRequest) (*sessionsv1.BranchResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -474,14 +457,13 @@ func (s *service) Branch(ctx context.Context, request *sessionsv1.BranchRequest)
 	if err != nil {
 		return nil, err
 	}
-	// The same receipted branch sent again answers the copy it made before, in which a turn may run now
+	// Replayed branches return the previously created copy, which may already be executing a turn.
 	MarkRunning(ctx, store, session.GetProfile(), branched.GetSession())
 	return branched, nil
 }
 
-// Branch copies the session into a new one. A branch that carries a request id is a receipted branch of the conversation, which copies the
-// active messages before the message named and answers the copy the receipt names, also for the same branch sent again. Any other branch
-// copies the session as the store's plain branch does.
+// Branch copies the session into a new branch session. When request_id is supplied, it records a receipted branch copying active
+// messages strictly before `before`, replaying the branched session on retries. Without request_id, it delegates to store.Branch.
 func (w Writer) Branch(ctx context.Context, store sessions.Store, session *sessionsv1.Session,
 	request *sessionsv1.BranchRequest) (*sessionsv1.BranchResponse, error) {
 	if request.GetRequestId() == "" {
@@ -495,7 +477,7 @@ func (w Writer) Branch(ctx context.Context, store sessions.Store, session *sessi
 	if title := request.GetTitle(); title != "" {
 		command.Title = &title
 	}
-	// The copy takes the active messages before the message named, so the last one it takes is the newest active message below it
+	// Select the newest active message strictly before the requested cutoff ID.
 	if before := request.GetBefore(); before > 0 {
 		active, err := store.Messages(ctx, session.GetId(), sessions.Model)
 		if err != nil {
@@ -507,7 +489,7 @@ func (w Writer) Branch(ctx context.Context, store sessions.Store, session *sessi
 			}
 		}
 		if command.Through == 0 {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "The branch would copy no message, because no message of the session comes before it.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "No session messages precede the requested branch cutoff.")
 		}
 	}
 	out, err := w.mutate(ctx, store, session, request.GetRequestId(), request.ExpectedRevision, request.ExpectedGeneration, command)

@@ -10,7 +10,7 @@ import (
 	"syscall"
 )
 
-// Device and inode of the path, links followed
+// identity returns the device ID and inode for path, following symlinks.
 func identity(path string) (uint64, uint64, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -18,17 +18,17 @@ func identity(path string) (uint64, uint64, error) {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, 0, errors.New("The file system did not report a device number for the file.")
+		return 0, 0, errors.New("filesystem did not report a device number for the file")
 	}
 	return uint64(stat.Dev), uint64(stat.Ino), nil
 }
 
-// Whether a failed stat says the path is not there, any other failure being no evidence of that
+// missing reports whether err indicates a missing path rather than another stat error.
 func missing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EBADF) || errors.Is(err, syscall.ELOOP)
 }
 
-// Whether the folder is a mount point: on another device than its parent, or the same inode as it
+// mount reports whether path is a mount point (differs in device from parent or shares parent's inode).
 func mount(path string) bool {
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 {

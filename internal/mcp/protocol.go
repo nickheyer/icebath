@@ -10,22 +10,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Revisions the initialize handshake negotiates, newest last
+// HandshakeVersions lists supported initialize protocol revisions from oldest to newest.
 var HandshakeVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 const (
-	// Newest revision this client knows, reached through the stateless server/discover probe
+	// LatestVersion is the newest revision used by stateless server/discover probes.
 	LatestVersion = "2026-07-28"
-	// Newest revision the handshake offers, and the MCP-Protocol-Version header a connection starts with
+	// HandshakeVersion is the default revision offered during initialize and sent in MCP-Protocol-Version.
 	HandshakeVersion = "2025-11-25"
-	// Revision the content type preflight of a remote server offers
+	// ProbeVersion is the revision used during remote server content-type preflight.
 	ProbeVersion = "2025-03-26"
 )
 
-// clientInfo name every server sees
+// ClientName identifies this client in clientInfo.
 const ClientName = "icebath-agent"
 
-// One side of a connection
+// Implementation identifies a client or server endpoint.
 type Implementation struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -45,7 +45,7 @@ type InitializeParams struct {
 	ClientInfo      Implementation     `json:"clientInfo"`
 }
 
-// Capabilities a server advertises, a nil member meaning it lacks that family
+// ServerCapabilities lists advertised server capability families; nil indicates unsupported.
 type ServerCapabilities struct {
 	Tools        map[string]any `json:"tools,omitempty"`
 	Resources    map[string]any `json:"resources,omitempty"`
@@ -55,7 +55,7 @@ type ServerCapabilities struct {
 	Experimental map[string]any `json:"experimental,omitempty"`
 }
 
-// Whether the family, tools, resources, prompts, logging or completions, is advertised
+// Has reports whether the named capability family (tools, resources, prompts, logging, or completions) is supported.
 func (c *ServerCapabilities) Has(family string) bool {
 	if c == nil {
 		return false
@@ -75,7 +75,7 @@ func (c *ServerCapabilities) Has(family string) bool {
 	return false
 }
 
-// Answer of the handshake, the same shape server/discover returns
+// InitializeResult contains the initialize or server/discover response.
 type InitializeResult struct {
 	ProtocolVersion string              `json:"protocolVersion"`
 	Capabilities    *ServerCapabilities `json:"capabilities"`
@@ -83,7 +83,7 @@ type InitializeResult struct {
 	Instructions    string              `json:"instructions,omitempty"`
 }
 
-// Hints a server attaches to a tool about how it behaves
+// ToolAnnotations provides server hints about tool behavior.
 type ToolAnnotations struct {
 	Title           string `json:"title,omitempty"`
 	ReadOnlyHint    *bool  `json:"readOnlyHint,omitempty"`
@@ -92,7 +92,7 @@ type ToolAnnotations struct {
 	OpenWorldHint   *bool  `json:"openWorldHint,omitempty"`
 }
 
-// One entry of tools/list
+// Tool describes an entry in tools/list.
 type Tool struct {
 	Name         string           `json:"name"`
 	Title        string           `json:"title,omitempty"`
@@ -103,12 +103,12 @@ type Tool struct {
 	Meta         map[string]any   `json:"_meta,omitempty"`
 }
 
-// Whether the server declares the tool read only, an exact true hint. Anything else may write
+// ReadOnly reports whether the server explicitly marked the tool readOnlyHint=true.
 func (t *Tool) ReadOnly() bool {
 	return t != nil && t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
 }
 
-// Name shown to people: the tool's title, otherwise its annotations' title, otherwise its name
+// Label returns the display name: Title, then Annotations.Title, then Name.
 func (t *Tool) Label() string {
 	switch {
 	case t.Title != "":
@@ -119,7 +119,7 @@ func (t *Tool) Label() string {
 	return t.Name
 }
 
-// Shape every paginated list answer shares
+// listPage is the common envelope for paginated list responses.
 type listPage struct {
 	Tools      []*Tool     `json:"tools,omitempty"`
 	Resources  []*Resource `json:"resources,omitempty"`
@@ -129,7 +129,7 @@ type listPage struct {
 	CacheScope string      `json:"cacheScope,omitempty"`
 }
 
-// One element of the content of a tool result or of a prompt message
+// ContentBlock represents one element in a tool result or prompt message.
 type ContentBlock struct {
 	Type        string            `json:"type"`
 	Text        string            `json:"text,omitempty"`
@@ -143,7 +143,7 @@ type ContentBlock struct {
 	Meta        map[string]any    `json:"_meta,omitempty"`
 }
 
-// Payload of an embedded resource or of one resources/read entry
+// ResourceContents contains the payload of an embedded resource or resources/read entry.
 type ResourceContents struct {
 	URI      string         `json:"uri"`
 	MimeType string         `json:"mimeType,omitempty"`
@@ -152,7 +152,7 @@ type ResourceContents struct {
 	Meta     map[string]any `json:"_meta,omitempty"`
 }
 
-// Answer of tools/call
+// CallToolResult represents a tools/call response.
 type CallToolResult struct {
 	Content           []*ContentBlock `json:"content"`
 	StructuredContent any             `json:"structuredContent,omitempty"`
@@ -160,7 +160,7 @@ type CallToolResult struct {
 	Meta              map[string]any  `json:"_meta,omitempty"`
 }
 
-// Decodes structured content and _meta with numbers kept exact
+// UnmarshalJSON decodes structuredContent and _meta while preserving exact JSON numbers.
 func (r *CallToolResult) UnmarshalJSON(data []byte) error {
 	var wire struct {
 		Content           []*ContentBlock `json:"content"`
@@ -193,8 +193,7 @@ func (r *CallToolResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Shown returns the copy of the result a user reads in a session, kept with the call: each text whole, each image as its thumbnail, an
-// embedded resource as its address and its whole text without its bytes, the structured content whole, and no metadata.
+// Shown returns a sanitized copy for session history: full text, image thumbnails, resource URIs and text without raw blobs, structuredContent, and no _meta.
 func (r *CallToolResult) Shown() *CallToolResult {
 	shown := &CallToolResult{IsError: r.IsError}
 	for _, block := range r.Content {
@@ -223,8 +222,7 @@ func (r *CallToolResult) Shown() *CallToolResult {
 	return shown
 }
 
-// Payload of a block as a user is shown it: the base64 thumbnail of a picture, which keeps the type the block gives the picture at full
-// size, none for anything else. And its size in bytes, the one given when there is one
+// picture returns a base64-encoded thumbnail for image data and computes the decoded byte size if size is nil.
 func picture(data, mime string, size *int64) (string, *int64) {
 	if data == "" {
 		return "", size
@@ -251,7 +249,7 @@ func picture(data, mime string, size *int64) (string, *int64) {
 	return base64.StdEncoding.EncodeToString(small), size
 }
 
-// First text the result holds, empty when it has none
+// Text returns the first non-empty text block in the result, or an empty string.
 func (r *CallToolResult) Text() string {
 	for _, block := range r.Content {
 		if block != nil && block.Text != "" {
@@ -261,7 +259,7 @@ func (r *CallToolResult) Text() string {
 	return ""
 }
 
-// JSON value decoded with numbers as json.Number, so big integers stay exact
+// DecodeExact decodes raw JSON while preserving large integers as json.Number.
 func DecodeExact(raw []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -272,7 +270,7 @@ func DecodeExact(raw []byte) (any, error) {
 	return value, nil
 }
 
-// One entry of resources/list
+// Resource describes an entry in resources/list.
 type Resource struct {
 	URI         string `json:"uri"`
 	Name        string `json:"name"`
@@ -282,7 +280,7 @@ type Resource struct {
 	Size        *int64 `json:"size,omitempty"`
 }
 
-// Answer of resources/read
+// ReadResourceResult represents a resources/read response.
 type ReadResourceResult struct {
 	Contents []*ResourceContents `json:"contents"`
 	Meta     map[string]any      `json:"_meta,omitempty"`
@@ -294,7 +292,7 @@ type PromptArgument struct {
 	Required    *bool  `json:"required,omitempty"`
 }
 
-// One entry of prompts/list
+// Prompt describes an entry in prompts/list.
 type Prompt struct {
 	Name        string            `json:"name"`
 	Title       string            `json:"title,omitempty"`
@@ -307,7 +305,7 @@ type PromptMessage struct {
 	Content json.RawMessage `json:"content"`
 }
 
-// Answer of prompts/get
+// GetPromptResult represents a prompts/get response.
 type GetPromptResult struct {
 	Description string           `json:"description,omitempty"`
 	Messages    []*PromptMessage `json:"messages"`
@@ -326,7 +324,7 @@ type ModelHint struct {
 	Name string `json:"name,omitempty"`
 }
 
-// Models a server wishes a sampling request to run on
+// ModelPreferences specifies model selection hints for a sampling request.
 type ModelPreferences struct {
 	Hints                []ModelHint `json:"hints,omitempty"`
 	CostPriority         *float64    `json:"costPriority,omitempty"`
@@ -339,7 +337,7 @@ type SamplingMessage struct {
 	Content json.RawMessage `json:"content"`
 }
 
-// Tool a server offers the model of a sampling request
+// SamplingTool describes a tool offered to the model during a sampling request.
 type SamplingTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
@@ -367,11 +365,11 @@ type ElicitParams struct {
 	Mode            string         `json:"mode,omitempty"`
 	URL             string         `json:"url,omitempty"`
 	ElicitationID   string         `json:"elicitationId,omitempty"`
-	// Property names of the requested schema in the order the server wrote them
+	// Property names from requestedSchema in their original wire order.
 	Order []string `json:"-"`
 }
 
-// Decodes the params, keeping the order of the requested schema's properties
+// UnmarshalJSON decodes params while capturing requestedSchema property order.
 func (p *ElicitParams) UnmarshalJSON(data []byte) error {
 	type plain ElicitParams
 	var wire struct {
@@ -397,7 +395,7 @@ func (p *ElicitParams) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Keys of a JSON object in the order they are written, none for anything else
+// Keys returns the keys of a JSON object in their original wire order.
 func Keys(raw json.RawMessage) []string {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -421,13 +419,13 @@ func Keys(raw json.RawMessage) []string {
 	return keys
 }
 
-// Answer of elicitation/create: accept, decline or cancel
+// ElicitResult represents an elicitation/create response: accept, decline, or cancel.
 type ElicitResult struct {
 	Action  string         `json:"action"`
 	Content map[string]any `json:"content,omitzero"`
 }
 
-// Methods of the protocol
+// MCP JSON-RPC method names.
 const (
 	MethodInitialize           = "initialize"
 	MethodDiscover             = "server/discover"
@@ -450,19 +448,19 @@ const (
 	MethodElicitationComplete  = "notifications/elicitation/complete"
 )
 
-// Whether the server named a revision the handshake speaks
+// handshakeVersion reports whether v is a supported initialize revision.
 func handshakeVersion(v string) bool {
 	return slices.Contains(HandshakeVersions, v)
 }
 
-// Whether a revision is known and at least as new as the minimum
+// VersionAtLeast reports whether version is known and at least minimum.
 func VersionAtLeast(version, minimum string) bool {
 	known := append(slices.Clone(HandshakeVersions), LatestVersion)
 	v, m := slices.Index(known, version), slices.Index(known, minimum)
 	return v >= 0 && m >= 0 && v >= m
 }
 
-// MIME type lowered without its parameters
+// BaseMime returns the lowercase MIME type without parameters.
 func BaseMime(mime string) string {
 	base, _, _ := strings.Cut(mime, ";")
 	return strings.ToLower(strings.TrimSpace(base))

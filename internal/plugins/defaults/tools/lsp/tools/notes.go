@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-// Sessions late verdicts are kept for, and notes kept per session
+// Retention limits for late diagnostic notes per session.
 const (
 	maxOwners   = 64
 	maxPerOwner = 32
 )
 
-// Notes of one session by path, oldest first
+// ownerNotes stores queued diagnostic notes for a single session in FIFO order.
 type ownerNotes struct {
 	owner string
 	order *list.List
@@ -43,13 +43,13 @@ func (n *ownerNotes) set(path string, c carried) {
 	n.index[path] = n.order.PushBack(&pathNote{path, c})
 }
 
-// Late verdicts not yet handed to their sessions, and the checks of each session still running
+// notes queues late diagnostic results by session and tracks in-flight checks.
 type notes struct {
 	mu      sync.Mutex
 	owners  *list.List
 	byOwner map[string]*list.Element
 	running map[string]int
-	// Closed and replaced each time a check settles
+	// Broadcast channel closed and replaced whenever an in-flight check finishes.
 	settled chan struct{}
 }
 
@@ -57,7 +57,7 @@ func newNotes() *notes {
 	return &notes{owners: list.New(), byOwner: map[string]*list.Element{}, running: map[string]int{}, settled: make(chan struct{})}
 }
 
-// Takes out the notes of an owner, with the lock held
+// popOwner removes and returns the queue for owner. Caller must hold n.mu.
 func (n *notes) popOwner(owner string) *ownerNotes {
 	e, ok := n.byOwner[owner]
 	if !ok {
@@ -68,7 +68,7 @@ func (n *notes) popOwner(owner string) *ownerNotes {
 	return e.Value.(*ownerNotes)
 }
 
-// Keeps a note for the owner under the path. A note still kept for the path stays ahead of it, with its baseline
+// post queues a diagnostic note for owner and path, concatenating onto any existing note.
 func (n *notes) post(owner, path, text string, before *string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -93,7 +93,7 @@ func (n *notes) post(owner, path, text string, before *string) {
 	}
 }
 
-// Takes back the owner's note for a path, so a newer edit of the file carries it
+// take pops and returns a queued note for owner and path so a newer check can carry its baseline.
 func (n *notes) take(owner, path string) *carried {
 	if owner == "" {
 		return nil
@@ -111,7 +111,7 @@ func (n *notes) take(owner, path string) *carried {
 	return &c
 }
 
-// Keeps notes taken back again, oldest first
+// restore re-queues carried notes in their original order.
 func (n *notes) restore(owner, path string, carry []carried) {
 	if owner == "" {
 		return
@@ -121,7 +121,7 @@ func (n *notes) restore(owner, path string, carry []carried) {
 	}
 }
 
-// Every note of the owner, oldest first, with the lock held
+// popLocked removes and returns all queued note texts for owner. Caller must hold n.mu.
 func (n *notes) popLocked(owner string) []string {
 	o := n.popOwner(owner)
 	if o == nil {
@@ -134,7 +134,7 @@ func (n *notes) popLocked(owner string) []string {
 	return out
 }
 
-// Counts a check of the owner as running until settle is called
+// track increments the running check count for owner and returns a settle callback.
 func (n *notes) track(owner string) (settle func()) {
 	n.mu.Lock()
 	n.running[owner]++
@@ -153,14 +153,14 @@ func (n *notes) track(owner string) (settle func()) {
 	}
 }
 
-// Forgets the notes of a session that ended
+// drop discards all queued notes for a closed session.
 func (n *notes) drop(owner string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.popOwner(owner)
 }
 
-// Waits until the owner's running checks settled, the deadline passed or the context ended, then hands out its notes
+// settle waits for owner's running checks until deadline or ctx cancellation, then returns queued notes.
 func (n *notes) settle(ctx context.Context, owner string, deadline time.Time) []string {
 	n.mu.Lock()
 	for n.running[owner] > 0 {

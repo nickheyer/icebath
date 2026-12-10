@@ -20,7 +20,7 @@ import (
 
 const usage = "/nemorelay [status | on | off | plugins | keep <plugin> | run <plugin> | restart | reinstall | log]"
 
-// Longest a switch or an install of the runtime may take
+// switchLimit is the maximum time allowed for enabling or installing the runtime.
 const switchLimit = 90 * time.Minute
 
 type commands struct {
@@ -34,7 +34,7 @@ func Register(registry *slash.Registry, cfg *config.Config, rt *runtimes.Runtime
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: nemorelayconfig.Name, Usage: strings.TrimPrefix(usage, "/nemorelay "),
-		Help: "See how NeMo Relay runs your plugins, turn it on or off, keep a plugin off and read its log", Run: c.run}}
+		Help: "Inspect NeMo Relay status, toggle it, disable plugins, or view its log", Run: c.run}}
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -47,23 +47,18 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		verb = strings.ToLower(words[0].Text)
 	}
 	if slash.Helping(verb) {
-		return "Usage: " + usage + "\nWith nothing after it, /nemorelay says how NeMo Relay runs for this profile. on installs its runtime when " +
-			"it is not installed and starts it with your plugins, off stops it, plugins lists them and what NeMo Relay finds of your plugins " +
-			"file, keep and run keep a plugin of the file off for this profile or let it run again, restart starts the runtime again, " +
-			"reinstall installs it again from its pins, and log shows the end of its log. Its plugins are code you choose that sees every " +
-			"prompt, reply and tool call and can change them.", nil
+		return "Usage: " + usage + "\nShow NeMo Relay status for this profile. 'on' installs and starts the runtime, 'off' stops it, 'plugins' lists configured plugins and diagnostics, 'keep' and 'run' disable or re-enable a plugin, 'restart' restarts the runtime, 'reinstall' reprovisions it from pinned versions, and 'log' prints recent log lines. Plugins are third-party code that can read and modify every prompt, reply, and tool call.", nil
 	}
 	takes := map[string]bool{"keep": true, "run": true}
 	if takes[verb] && len(words) != 2 {
-		return slash.Answered("", slash.Wrong(nemorelayconfig.Name, usage, verb+" takes one plugin of the file: a kind, or a dynamic plugin's id."))
+		return slash.Answered("", slash.Wrong(nemorelayconfig.Name, usage, verb+" requires one plugin kind or dynamic plugin ID."))
 	}
 	if !takes[verb] && len(words) > 1 {
-		return slash.Answered("", slash.Wrong(nemorelayconfig.Name, usage, verb+" takes nothing after it."))
+		return slash.Answered("", slash.Wrong(nemorelayconfig.Name, usage, verb+" takes no arguments."))
 	}
 	profile := c.config.In(call.Config.Profile())
 	if verb != "status" && verb != "show" && verb != "plugins" && verb != "log" && !access.Local(call.Platform) {
-		return "", errors.New("Which plugins see the sessions of this profile is decided at this computer. Turn NeMo Relay on or off and " +
-			"change its plugins with /nemorelay in icebath.")
+		return "", errors.New("NeMo Relay plugin settings can only be changed locally. Use /nemorelay in icebath on the host machine.")
 	}
 	switch verb {
 	case "status", "show":
@@ -76,7 +71,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 			return "", err
 		}
 		if verb == "off" {
-			return "NeMo Relay is off for this profile. Its runtime stopped, and sessions go on without its plugins.", nil
+			return "NeMo Relay is disabled for this profile. Its runtime stopped, and sessions will proceed without its plugins.", nil
 		}
 		return strings.Join(lines, "\n"), nil
 	case "plugins":
@@ -87,19 +82,18 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 			return "", err
 		}
 		if verb == "keep" {
-			return "The plugin " + kind + " stays off for this profile. NeMo Relay starts again without it, and refuses to run while it " +
-				"holds it all the same.", nil
+			return "Plugin " + kind + " is disabled for this profile. NeMo Relay will restart without it and reject any runtime that loads it.", nil
 		}
-		return "The plugin " + kind + " runs for this profile again as the plugins file sets it. NeMo Relay starts again with it.", nil
+		return "Plugin " + kind + " is enabled for this profile per the plugins file. NeMo Relay will restart with it.", nil
 	case "restart":
 		h := c.runtimes.Of(profile)
 		if h == nil {
-			return "", errors.New("NeMo Relay is off for this profile. Turn it on with /nemorelay on.")
+			return "", errors.New("NeMo Relay is disabled for this profile. Enable it with /nemorelay on.")
 		}
 		if err := h.Restart(ctx); err != nil {
 			return "", err
 		}
-		return "The NeMo Relay runtime started again. " + runtimes.Plugged(h.Standing().Plugins), nil
+		return "Restarted the NeMo Relay runtime. " + runtimes.Plugged(h.Standing().Plugins), nil
 	case "reinstall":
 		ctx, cancel := context.WithTimeout(ctx, switchLimit)
 		defer cancel()
@@ -107,85 +101,82 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if err := c.runtimes.Reinstall(ctx, profile, func(line string) { lines = append(lines, line) }); err != nil {
 			return "", err
 		}
-		return strings.Join(append(lines, "Installed the NeMo Relay runtime again."), "\n"), nil
+		return strings.Join(append(lines, "Reinstalled the NeMo Relay runtime."), "\n"), nil
 	case "log":
-		// The runtime's log is one of the profile's logs, read from a chat app as the logs' own settings let them be read there
+		// Gate remote log access through the profile's log sharing configuration.
 		local := access.Local(call.Platform)
 		if !local && profile.GetString(logsconfig.Chats) == logsconfig.Nobody {
-			return "", errors.New("Logs can only be read in the terminal app on icebath's own computer. Read from other places under Logs in " +
-				"/settings lets the command admins read them here.")
+			return "", errors.New("Logs can only be read locally on the host machine. Enable remote log access under Logs in /settings to allow command admins to view them.")
 		}
 		if !local && call.Commands != nil {
-			return "", errors.New("Only the command admins may read the logs here.")
+			return "", errors.New("Only command admins can view logs from chat.")
 		}
 		path, text, err := runtimes.Log(profile, 40)
 		if err != nil {
 			return "", err
 		}
 		if text == "" {
-			return "The NeMo Relay runtime wrote nothing to its log at " + path + " yet.", nil
+			return "The NeMo Relay runtime has not written to its log at " + path + " yet.", nil
 		}
 		if !local {
 			text = redact.Shared(text)
 		}
-		return "The end of " + path + ":\n" + text, nil
+		return "Last lines of " + path + ":\n" + text, nil
 	}
-	return slash.Answered("", slash.Wrong(nemorelayconfig.Name, usage, "/nemorelay does not know "+verb+"."))
+	return slash.Answered("", slash.Wrong(nemorelayconfig.Name, usage, "Unknown subcommand: "+verb+"."))
 }
 
-// How NeMo Relay runs for the profile, as lines a session reads
+// said formats the profile's NeMo Relay status summary.
 func (c commands) said(cfg *config.Config) string {
 	if !runtimes.On(cfg) {
-		return "NeMo Relay is off for this profile. Turn it on with /nemorelay on, which installs its runtime first. Its plugins are code you " +
-			"choose that sees every prompt, reply and tool call and can change them."
+		return "NeMo Relay is disabled for this profile. Enable it with /nemorelay on (which installs the runtime first). Plugins are third-party code that can read and modify every prompt, reply, and tool call."
 	}
 	h := c.runtimes.Of(cfg)
 	if h == nil {
-		return "NeMo Relay is on for this profile, and icebath is ending."
+		return "NeMo Relay is enabled for this profile, and icebath is shutting down."
 	}
 	standing := h.Standing()
 	var lines []string
 	switch standing.Phase {
 	case runtimes.Running:
-		lines = append(lines, fmt.Sprintf("NeMo Relay %s runs for this profile on Python %s. %s", standing.Relay, standing.Python,
+		lines = append(lines, fmt.Sprintf("NeMo Relay %s is running for this profile on Python %s. %s", standing.Relay, standing.Python,
 			runtimes.Plugged(standing.Plugins)))
 	case runtimes.Installing:
-		lines = append(lines, "NeMo Relay is on for this profile, and its runtime is being installed.")
+		lines = append(lines, "NeMo Relay is enabled for this profile; the runtime is installing.")
 	case runtimes.Starting:
-		lines = append(lines, "NeMo Relay is on for this profile, and its runtime is starting.")
+		lines = append(lines, "NeMo Relay is enabled for this profile; the runtime is starting.")
 	case runtimes.Waiting:
-		lines = append(lines, "NeMo Relay is on for this profile, and its runtime ended. It starts again shortly: "+strs.Full(standing.Why))
+		lines = append(lines, "NeMo Relay is enabled for this profile, but the runtime exited and will restart shortly: "+strs.Full(standing.Why))
 	case runtimes.Broken:
-		lines = append(lines, "NeMo Relay is on for this profile, and its runtime can't start: "+strs.Full(standing.Why))
+		lines = append(lines, "NeMo Relay is enabled for this profile, but the runtime failed to start: "+strs.Full(standing.Why))
 	default:
-		lines = append(lines, "NeMo Relay is on for this profile. Its runtime starts with the next message.")
+		lines = append(lines, "NeMo Relay is enabled for this profile. Its runtime will start on the next message.")
 	}
 	lines = append(lines, "Plugins file: "+runtimes.PluginsFile(cfg))
 	if standing.Stale {
-		lines = append(lines, "The plugins file or the plugins kept off changed since it started. Start it again with /nemorelay restart "+
-			"to apply them.")
+		lines = append(lines, "The plugins file or disabled plugin list changed since startup. Run /nemorelay restart to apply.")
 	}
 	if counts := standing.Counts; counts.Tools+counts.Models+counts.Streams > 0 {
-		lines = append(lines, fmt.Sprintf("Since icebath started: %s and %s went through it, %s refused by a plugin, %s without it.",
+		lines = append(lines, fmt.Sprintf("Since startup: %s and %s processed, %s refused by plugins, %s fell back.",
 			strs.Count(counts.Tools, "tool call"), strs.Count(counts.Models+counts.Streams, "model request"), strs.Count(counts.Refusals, "call"),
 			strs.Count(counts.Fallbacks, "call")))
 	}
 	if n := len(standing.Failures); n > 0 {
 		last := standing.Failures[n-1]
-		lines = append(lines, "Last problem, at "+last.At.Format(time.DateTime)+": "+strs.Full(last.What))
+		lines = append(lines, "Last error at "+last.At.Format(time.DateTime)+": "+strs.Full(last.What))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Words of how the runtime holds a plugin, or would by a reading of the file
-var held = map[string]string{bridge.HeldLoaded: "on", bridge.HeldKeptOff: "kept off here", bridge.HeldRefused: "loaded although kept off",
-	bridge.HeldOff: "off in the file", bridge.HeldUnselected: "not selected", bridge.HeldFailed: "failed"}
+// held maps bridge plugin states to short display labels.
+var held = map[string]string{bridge.HeldLoaded: "on", bridge.HeldKeptOff: "disabled", bridge.HeldRefused: "loaded while disabled",
+	bridge.HeldOff: "disabled in file", bridge.HeldUnselected: "not selected", bridge.HeldFailed: "failed"}
 
-// The plugins of the profile's file and what NeMo Relay finds of it
+// plugins formats the profile's plugins file status and validation results.
 func (c commands) plugins(ctx context.Context, cfg *config.Config) (string, error) {
 	file := runtimes.PluginsFile(cfg)
 	if !runtimes.On(cfg) {
-		return "NeMo Relay is off for this profile, so it reads no plugins. Its plugins file is " + file + ".", nil
+		return "NeMo Relay is disabled for this profile. Plugins file: " + file + ".", nil
 	}
 	validated, err := c.runtimes.Validate(ctx, cfg, nil)
 	if err != nil {
@@ -204,11 +195,10 @@ func (c commands) plugins(ctx context.Context, cfg *config.Config) (string, erro
 		lines = append(lines, "- "+name+": "+state)
 	}
 	if h := c.runtimes.Of(cfg); h != nil && h.Standing().Stale {
-		lines = append(lines, "The plugins file or the plugins kept off changed since NeMo Relay started. Start it again with /nemorelay "+
-			"restart to apply them.")
+		lines = append(lines, "The plugins file or disabled plugin list changed since startup. Run /nemorelay restart to apply.")
 	}
 	if len(lines) == 1 {
-		lines = append(lines, "No plugin is set up, so NeMo Relay records the scopes of sessions alone.")
+		lines = append(lines, "No plugins are configured; NeMo Relay will record session scopes only.")
 	}
 	for _, diagnostic := range validated.Report.Config.Diagnostics {
 		lines = append(lines, strs.Capital(diagnostic.Level)+": "+strs.Full(diagnostic.Message))

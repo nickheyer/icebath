@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// The tool is sent required arguments of none as an empty list and its phases as every step a run takes, so no provider refuses a request
-// it is offered in, and the schema it declares is what the model is sent, as it needs nothing fitted
+// Verify that project() emits a non-null required array, lists all steps in phases.enum, and passes schema normalization unchanged.
 func TestProjectSchemaHoldsNoNull(t *testing.T) {
 	def := (&registrant{}).project()
 	raw, err := json.Marshal(def.Schema)
@@ -33,18 +32,18 @@ func TestProjectSchemaHoldsNoNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := string(sent.Parameters.Required); got != "[]" {
-		t.Errorf("the tool's required arguments are sent as %s", got)
+		t.Errorf("parameters.required = %s, want []", got)
 	}
 	steps, err := json.Marshal(Steps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := string(sent.Parameters.Properties.Phases.Items.Enum); got != string(steps) || len(Steps) != len(recipes.Phases)+1 {
-		t.Errorf("the phases are offered as %s", got)
+		t.Errorf("phases.items.enum = %s, want %s", got, steps)
 	}
 	definitions := tools.Definitions([]tools.Def{def}, &tools.Env{})
 	function, _ := definitions[0]["function"].(map[string]any)
 	if reflect.ValueOf(function["parameters"]).Pointer() != reflect.ValueOf(def.Schema["parameters"]).Pointer() {
-		t.Error("the tool's schema needed fitting before it could be sent")
+		t.Error("schema parameters were modified during tool definition conversion")
 	}
 }

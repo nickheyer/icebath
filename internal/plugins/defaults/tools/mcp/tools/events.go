@@ -26,34 +26,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Name the routes of event subscriptions carry as the feature that keeps them, and the source of the runs that tell of a subscription
+// Owner and Source identify MCP event subscription routes and triggered runs.
 const (
 	Owner  = "mcp-events"
 	Source = "mcp-events"
 )
 
-// Utility tools of the events of a server
+// Utility tool names for MCP event subscriptions.
 const (
 	listEvents  = "list_event_types"
 	subscribe   = "subscribe_event"
 	unsubscribe = "unsubscribe_event"
 )
 
-// How long a change of the subscriptions waits for another icebath to let go of their file
+// eventsWait bounds lock acquisition when updating the profile's event subscriptions file.
 const eventsWait = 10 * time.Second
 
-// File of the profile's folder its event subscriptions are kept in
+// eventsFile returns the event subscriptions state file path for cfg's profile.
 func eventsFile(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), events.File)
 }
 
-// The event subscriptions of the profile and the grants its person gave, as their file keeps them
+// Subscriptions loads the current event subscriptions and grants for the active profile.
 func (m *Manager) Subscriptions(cfg *config.Config) *events.State {
 	data, _ := os.ReadFile(eventsFile(cfg))
 	return events.Read(data)
 }
 
-// changeEvents changes the profile's event subscriptions while it holds their file's lock, and saves them when change returns nil
+// changeEvents updates the profile's event subscriptions under an exclusive file lock.
 func (m *Manager) changeEvents(ctx context.Context, cfg *config.Config, change func(state *events.State) error) error {
 	path := eventsFile(cfg)
 	release, err := fsx.Lock(ctx, path+".lock", eventsWait)
@@ -69,7 +69,7 @@ func (m *Manager) changeEvents(ctx context.Context, cfg *config.Config, change f
 	return fsx.Write(path, state.Bytes(), 0o600)
 }
 
-// What keeps the routes servers deliver events to
+// router returns the runner router used to manage event webhook routes.
 func (m *Manager) router() (runner.Router, error) {
 	if m.helpers.Runner == nil {
 		return nil, runner.ErrNoRoutes
@@ -77,7 +77,7 @@ func (m *Manager) router() (runner.Router, error) {
 	return m.helpers.Runner.Router()
 }
 
-// The route of the name the subscriptions keep, nil for none
+// keptRoute returns the named MCP-owned route for cfg's profile, or nil if missing.
 func keptRoute(router runner.Router, cfg *config.Config, name string) *runner.Route {
 	routes, err := router.Kept(cfg, Owner)
 	if err != nil {
@@ -91,8 +91,7 @@ func keptRoute(router runner.Router, cfg *config.Config, name string) *runner.Ro
 	return nil
 }
 
-// Places the result of each run of a subscription goes, from what subscribe_event was given: the session alone for log or nothing, a chat
-// of an app when a chat is named
+// deliverOf resolves the target delivery destination from subscribe_event arguments.
 func deliverOf(args map[string]any) string {
 	deliver, _ := args["deliver"].(string)
 	deliver = strings.TrimSpace(deliver)
@@ -105,8 +104,7 @@ func deliverOf(args map[string]any) string {
 	return deliver
 }
 
-// rpcRefusal returns the error object of a refusal from a server for the model: the code, the message through mcp.Redact, and the data
-// when the server sent some, with every number in the digits the server wrote and every string through mcp.Redact
+// rpcRefusal formats a server RPC error with redacted strings and preserved numeric precision.
 func rpcRefusal(e *mcp.RPCError) map[string]any {
 	out := map[string]any{"code": e.Code, "message": mcp.Redact(e.Message)}
 	if len(e.Data) > 0 && string(e.Data) != "null" {
@@ -120,8 +118,7 @@ func rpcRefusal(e *mcp.RPCError) map[string]any {
 	return out
 }
 
-// redacted returns a copy of a JSON value that a server sent with mcp.Redact applied to every string in it, map keys included. When two
-// keys redact to the same key, the value of the key that sorts later wins
+// redacted recursively applies mcp.Redact to all string keys and values in a decoded JSON value.
 func redacted(v any) any {
 	switch x := v.(type) {
 	case string:
@@ -142,7 +139,7 @@ func redacted(v any) any {
 	return v
 }
 
-// Runs one of the event utilities of a server: its arguments checked before anything is sent, a subscription approved by the user first
+// eventUtility validates arguments, requests subscription consent if needed, and executes an event utility call.
 func (p *pool) eventUtility(ctx context.Context, call *tools.Call, server, key string) string {
 	p.mu.Lock()
 	srv := p.servers[server]
@@ -203,12 +200,12 @@ func (p *pool) eventUtility(ctx context.Context, call *tools.Call, server, key s
 	return told(call, server, p.dispatch(ctx, live, method[key], once, key == listEvents, false))
 }
 
-// What the user reads of an event utility's answer
+// eventShown formats a short user-facing summary of an event utility result.
 func eventShown(server, key string, args, result map[string]any) string {
 	name, _ := args["name"].(string)
 	if failed, ok := result["error"]; ok {
 		if object, isObject := failed.(map[string]any); isObject {
-			return "The " + server + " server refused: " + strs.Full(fmt.Sprint(object["message"]))
+			return "Server " + server + " refused: " + strs.Full(fmt.Sprint(object["message"]))
 		}
 		return strs.Full(fmt.Sprint(failed))
 	}
@@ -216,15 +213,14 @@ func eventShown(server, key string, args, result map[string]any) string {
 	case listEvents:
 		listed, _ := result["events"].([]any)
 		subscribed, _ := result["subscriptions"].([]any)
-		return fmt.Sprintf("The %s server reports %s and %s.", server, strs.Count(len(listed), "event type"), strs.Count(len(subscribed), "subscription"))
+		return fmt.Sprintf("Server %s reports %s and %s.", server, strs.Count(len(listed), "event type"), strs.Count(len(subscribed), "subscription"))
 	case subscribe:
-		return "Subscribed to " + name + " of the " + server + " server. Each time it happens a run follows your instructions."
+		return "Subscribed to " + name + " on " + server + ". Each occurrence starts a run with your instructions."
 	}
-	return "Unsubscribed from " + name + " of the " + server + " server."
+	return "Unsubscribed from " + name + " on " + server + "."
 }
 
-// Asks the user of the call to approve a subscription, as alpha asked each time. One they allowed always for its event and place asks
-// no more. The refusal the model is told, empty once approved
+// consent prompts the user to approve an event subscription unless already granted, returning an error payload if declined.
 func (p *pool) consent(ctx context.Context, call *tools.Call, s *spec, args map[string]any) string {
 	name, _ := args["name"].(string)
 	deliver := deliverOf(args)
@@ -247,7 +243,7 @@ func (p *pool) consent(ctx context.Context, call *tools.Call, s *spec, args map[
 	message := fmt.Sprintf("Subscribe to MCP event '%s' from server '%s'? Each event starts an unattended agent run that follows the "+
 		"instructions below and sends its result to %s.", name, s.Name, target)
 	detail := fmt.Sprintf("Instructions: %s\nArguments: %s", instructions, dumped)
-	// The approval hooks hear of the consent asked and of the answer, as of any approval
+	// Fire approval hooks around the subscription confirmation prompt.
 	points, turn := p.m.helpers.Hooks, hooks.TurnOf(ctx)
 	asked := hooks.Approval{Command: message, Description: detail, Key: "mcp_event_subscription", Keys: []string{"mcp_event_subscription"},
 		SessionKey: turn.Session, Surface: "mcp-events/" + s.Name, Session: turn.Session, Turn: turn.ID, Call: hooks.CallOf(ctx)}
@@ -275,7 +271,7 @@ func (p *pool) consent(ctx context.Context, call *tools.Call, s *spec, args map[
 			state.Grant(s.Name, name, deliver, time.Now())
 			return nil
 		}); err != nil {
-			return failure("The approval could not be kept: " + strs.Full(err.Error()))
+			return failure("Could not save approval: " + strs.Full(err.Error()))
 		}
 	}
 	points.Fire(context.WithoutCancel(ctx), env.Config, hooks.Approved{Approval: asked, Choice: choice})
@@ -285,7 +281,7 @@ func (p *pool) consent(ctx context.Context, call *tools.Call, s *spec, args map[
 	return ""
 }
 
-// The event types the server tells of, from at most twenty pages, with the profile's subscriptions to it. A note when there were more
+// listEventTypes fetches up to events.MaxPages of event types and pairs them with the profile's active subscriptions.
 func (p *pool) listEventTypes(ctx context.Context, session *mcp.Session, server string) (map[string]any, error) {
 	listed := []any{}
 	cursor := ""
@@ -326,10 +322,7 @@ func (p *pool) listEventTypes(ctx context.Context, session *mcp.Session, server 
 	return out, nil
 }
 
-// eventType returns an event type that a server listed in the form the model reads: every string in it, map keys included, without
-// Unicode TAG characters through term.StripTagsDeep, as in a resource list. The name stays exact through exact, because subscribe_event
-// sends it back and the server matches it. The input schema goes through annotations, as the input schema of a server tool does, so the
-// argument names and the values that the server matches stay exact while its free text loses the hidden characters
+// eventType strips Unicode TAG characters from event metadata while preserving exact event names and schema keys.
 func eventType(event any) any {
 	fields, ok := event.(map[string]any)
 	if !ok || fields == nil {
@@ -346,7 +339,7 @@ func eventType(event any) any {
 	return out
 }
 
-// Keeps the route the server delivers the event to, then subscribes at the server. The route as it was put back when the server refuses
+// subscribe registers a webhook route and subscribes to the event on the server, rolling back the route on failure.
 func (p *pool) subscribe(ctx context.Context, session *mcp.Session, server string, args map[string]any) (map[string]any, error) {
 	router, err := p.m.router()
 	if err != nil {
@@ -407,12 +400,12 @@ func (p *pool) subscribe(ctx context.Context, session *mcp.Session, server strin
 	}
 	if !stored {
 		if _, err := session.EventCall(ctx, mcp.MethodEventsUnsubscribe, events.Release(sub, address)); err != nil {
-			p.warnEvents(server, "releasing the subscription "+route+" after its route was removed failed", err)
+			p.warnEvents(server, "failed to release subscription "+route+" after route removal", err)
 		}
 		return map[string]any{"error": fmt.Sprintf("The subscription to '%s' was removed while it was being made.", name)}, nil
 	}
 	p.m.wake(p.profile, server)
-	// The server writes refreshBefore, so the model reads it without Unicode TAG characters
+	// Strip Unicode TAG characters from server-supplied refreshBefore before returning it.
 	refresh := any(nil)
 	if answer.RefreshBefore != "" {
 		refresh = term.StripTags(answer.RefreshBefore)
@@ -420,7 +413,7 @@ func (p *pool) subscribe(ctx context.Context, session *mcp.Session, server strin
 	return map[string]any{"subscribed": map[string]any{"name": name, "arguments": arguments, "deliver": sub.Deliver, "refreshBefore": refresh}}, nil
 }
 
-// Unsubscribes at the address the subscription was granted at and takes its route out, though the server dropped it already
+// unsubscribe cancels the subscription on the server and removes its local state and route.
 func (p *pool) unsubscribe(ctx context.Context, session *mcp.Session, server string, args map[string]any) (map[string]any, error) {
 	name, _ := args["name"].(string)
 	arguments := events.Arguments(args)
@@ -450,7 +443,7 @@ func (p *pool) unsubscribe(ctx context.Context, session *mcp.Session, server str
 	return map[string]any{"unsubscribed": map[string]any{"name": name, "arguments": arguments}}, nil
 }
 
-// Takes the subscription of the route out of the profile's, with its route
+// forget deletes a subscription from state and drops its webhook route.
 func (m *Manager) forget(ctx context.Context, cfg *config.Config, route string) error {
 	err := m.changeEvents(ctx, cfg, func(state *events.State) error {
 		delete(state.Subscriptions, route)
@@ -463,15 +456,14 @@ func (m *Manager) forget(ctx context.Context, cfg *config.Config, route string) 
 	return err
 }
 
-// Takes the subscriptions and grants of a server out as it goes from the profile's settings, with their routes. The server can no longer
-// be asked to end them, so they lapse there
+// vanished removes all subscriptions, grants, and routes for a server removed from configuration.
 func (m *Manager) vanished(cfg *config.Config, server string) {
 	var routes []string
 	if err := m.changeEvents(context.Background(), cfg, func(state *events.State) error {
 		routes = state.Vanished(server)
 		return nil
 	}); err != nil {
-		m.logEvents(server, "its event subscriptions could not be removed with it", err)
+		m.logEvents(server, "failed to remove event subscriptions", err)
 		return
 	}
 	router, err := m.router()
@@ -480,26 +472,25 @@ func (m *Manager) vanished(cfg *config.Config, server string) {
 	}
 	for _, route := range routes {
 		if _, err := router.Drop(context.Background(), cfg, route); err != nil {
-			m.logEvents(server, "the route "+route+" could not be removed with it", err)
+			m.logEvents(server, "failed to remove route "+route, err)
 		}
 	}
 }
 
-// Changes one subscription of the profile as a user asks: pause, resume or remove. Or forgets the grants of its event. What was done, in
-// a sentence
+// EventAction pauses, resumes, removes, or revokes approval for an event subscription and returns a summary sentence.
 func (m *Manager) EventAction(ctx context.Context, cfg *config.Config, route, action string) (string, error) {
 	sub := m.Subscriptions(cfg).Subscriptions[route]
 	if sub == nil {
-		return "", fmt.Errorf("There is no event subscription %s. /mcp-events lists them.", route)
+		return "", fmt.Errorf("No event subscription %q exists. Run /mcp-events to list subscriptions.", route)
 	}
-	what := sub.Event + " of the " + sub.Server + " server"
+	what := sub.Event + " on " + sub.Server
 	switch action {
 	case "remove":
 		m.release(ctx, cfg, sub)
 		if err := m.forget(ctx, cfg, route); err != nil {
 			return "", err
 		}
-		return "Removed the subscription to " + what + ".", nil
+		return "Removed subscription to " + what + ".", nil
 	case "pause", "resume":
 		paused := action == "pause"
 		err := m.changeEvents(ctx, cfg, func(state *events.State) error {
@@ -516,17 +507,17 @@ func (m *Manager) EventAction(ctx context.Context, cfg *config.Config, route, ac
 		}
 		if paused {
 			m.release(ctx, cfg, sub)
-			return "Paused the subscription to " + what + ". It no longer runs, and the server lets it lapse.", nil
+			return "Paused subscription to " + what + ". It will not run until resumed.", nil
 		}
 		m.wake(cfg.Profile(), sub.Server)
-		return "Resumed the subscription to " + what + ". It is subscribed again as the server connects.", nil
+		return "Resumed subscription to " + what + ". It will re-subscribe when the server connects.", nil
 	case "forget":
 		return m.Revoke(ctx, cfg, sub.Server, sub.Event)
 	}
-	return "", fmt.Errorf("A subscription can be paused, resumed or removed, or its approval forgotten, not %s.", action)
+	return "", fmt.Errorf("Unknown action %q: use pause, resume, remove, or forget.", action)
 }
 
-// Asks the server to end the subscription while it is connected, so it delivers no more. A server not connected lets it lapse
+// release sends an unsubscribe request to the server if currently connected.
 func (m *Manager) release(ctx context.Context, cfg *config.Config, sub *events.Subscription) {
 	p := m.pool(cfg)
 	p.mu.Lock()
@@ -552,11 +543,10 @@ func (m *Manager) release(ctx context.Context, cfg *config.Config, sub *events.S
 	}
 }
 
-// Forgets that the user allowed the event of the server for good, to every place it goes to, so the agent asks again before it
-// subscribes to it, whether or not a subscription to it runs. What was done, in a sentence
+// Revoke clears stored standing approvals for a server event so future subscriptions ask for consent again.
 func (m *Manager) Revoke(ctx context.Context, cfg *config.Config, server, event string) (string, error) {
 	if server == "" || event == "" {
-		return "", errors.New("Give the MCP server and the event to forget the approval for.")
+		return "", errors.New("Specify both the MCP server and event name to revoke approval.")
 	}
 	removed := 0
 	err := m.changeEvents(ctx, cfg, func(state *events.State) error {
@@ -566,14 +556,14 @@ func (m *Manager) Revoke(ctx context.Context, cfg *config.Config, server, event 
 	if err != nil {
 		return "", err
 	}
-	what := event + " of the " + server + " server"
+	what := event + " on " + server
 	if removed == 0 {
-		return "You had not allowed " + what + " for good, so nothing changed.", nil
+		return "No standing approval existed for " + what + ".", nil
 	}
-	return "The agent asks you again before it subscribes to " + what + ".", nil
+	return "Future subscriptions to " + what + " will ask for approval again.", nil
 }
 
-// Why servers can't deliver events to the profile now, a sentence, empty when they can
+// Unreachable returns an error string if the event webhook listener cannot be reached, or empty if reachable.
 func (m *Manager) Unreachable(cfg *config.Config) string {
 	router, err := m.router()
 	if err != nil {
@@ -583,7 +573,7 @@ func (m *Manager) Unreachable(cfg *config.Config) string {
 	return why
 }
 
-// How a subscription stands, in the words every page and command shows
+// EventState returns a display label for a subscription's current state.
 func EventState(sub *events.Subscription) string {
 	switch {
 	case sub.Paused == events.ByPerson:
@@ -598,7 +588,7 @@ func EventState(sub *events.Subscription) string {
 	return "Subscribed"
 }
 
-// Subscriptions of the profile in the order a user reads them: by server, then event
+// EventsOf returns all event subscriptions for cfg's profile sorted by server, event, and route.
 func (m *Manager) EventsOf(cfg *config.Config) []*events.Subscription {
 	subs := m.Subscriptions(cfg).Of("")
 	slices.SortStableFunc(subs, func(a, b *events.Subscription) int {

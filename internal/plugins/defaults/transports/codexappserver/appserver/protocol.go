@@ -1,6 +1,4 @@
-// The record of the app server protocol of the Codex program and the client of it: the messages icebath sends and reads, as `codex
-// app-server` speaks them on its standard streams. Their shapes are those of codex-rs/app-server-protocol in the Codex repository at
-// rust-v0.125.0, the oldest release the runtime takes, and at the newest. A field a later release added says so
+// Package appserver defines the JSON-RPC protocol types and methods for `codex app-server` (rust-v0.125.0+).
 package appserver
 
 import (
@@ -8,7 +6,7 @@ import (
 	"strings"
 )
 
-// Requests icebath makes of the program
+// Client-to-server RPC method names.
 const (
 	MethodInitialize        = "initialize"
 	MethodThreadStart       = "thread/start"
@@ -30,10 +28,10 @@ const (
 	MethodMCPServerStatus   = "mcpServerStatus/list"
 )
 
-// Notification icebath sends once the program answered initialize
+// Notification sent after initialize completes.
 const NoticeInitialized = "initialized"
 
-// Requests the program makes of icebath
+// Server-to-client RPC request methods.
 const (
 	AskCommand     = "item/commandExecution/requestApproval"
 	AskFileChange  = "item/fileChange/requestApproval"
@@ -43,12 +41,12 @@ const (
 	AskElicitation = "mcpServer/elicitation/request"
 	AskTokens      = "account/chatgptAuthTokens/refresh"
 	AskAttestation = "attestation/generate"
-	// The approvals of the program's first protocol, which a thread started over the second never asks, answered all the same
+	// Legacy v1 approval requests handled for backward compatibility.
 	AskV1Command = "execCommandApproval"
 	AskV1Patch   = "applyPatchApproval"
 )
 
-// What the program tells icebath
+// Server-to-client notification methods.
 const (
 	NoticeError           = "error"
 	NoticeWarning         = "warning"
@@ -78,10 +76,10 @@ const (
 	NoticeRequestResolved = "serverRequest/resolved"
 )
 
-// Older names of the reasoning deltas, which releases before the second protocol settled sent
+// Legacy reasoning delta notification names emitted by pre-v2 Codex releases.
 var OlderReasoningDeltas = []string{"item/reasoning/delta", "item/reasoning/summaryDelta"}
 
-// Error codes of the protocol
+// JSON-RPC standard error codes.
 const (
 	CodeInvalidRequest = -32600
 	CodeMethodNotFound = -32601
@@ -94,7 +92,7 @@ type ClientInfo struct {
 	Version string `json:"version"`
 }
 
-// What icebath can take: the experimental part of the protocol, which dynamic tools and a sign-in by tokens belong to
+// Capabilities advertises experimental protocol support for dynamic tools and token refresh.
 type Capabilities struct {
 	ExperimentalAPI bool     `json:"experimentalApi"`
 	OptOut          []string `json:"optOutNotificationMethods,omitempty"`
@@ -105,20 +103,20 @@ type InitializeParams struct {
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
 }
 
-// The program's answer to initialize. codexHome and the platform fields came after rust-v0.125.0
+// InitializeResponse contains the app server user agent and Codex home directory (added after rust-v0.125.0).
 type InitializeResponse struct {
 	UserAgent string `json:"userAgent"`
 	CodexHome string `json:"codexHome,omitempty"`
 }
 
-// A tool of icebath's the thread is offered, in the flat form every release takes
+// DynamicTool defines an icebath tool exposed to a Codex thread.
 type DynamicTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// Parameters of thread/start, and of thread/resume with the id of the thread
+// ThreadParams configures thread/start and thread/resume requests.
 type ThreadParams struct {
 	ThreadID              string         `json:"threadId,omitempty"`
 	Model                 string         `json:"model,omitempty"`
@@ -128,16 +126,16 @@ type ThreadParams struct {
 	Sandbox               string         `json:"sandbox,omitempty"`
 	Config                map[string]any `json:"config,omitempty"`
 	DeveloperInstructions string         `json:"developerInstructions,omitempty"`
-	// Offered at thread/start alone: a thread keeps the tools it started with
+	// Sent only on thread/start; threads retain their initial toolset.
 	DynamicTools []DynamicTool `json:"dynamicTools,omitempty"`
 }
 
-// Answer of thread/start and thread/resume: the thread, and the model and provider it runs on
+// ThreadResponse represents the thread/start and thread/resume response payload.
 type ThreadResponse struct {
 	Thread        Thread `json:"thread"`
 	Model         string `json:"model"`
 	ModelProvider string `json:"modelProvider"`
-	// Where early releases put the id
+	// Legacy ID fields populated by older releases.
 	SessionID string `json:"sessionId"`
 	ThreadID  string `json:"threadId"`
 }
@@ -148,7 +146,7 @@ type Thread struct {
 	Name      string `json:"name"`
 }
 
-// Id of the thread an answer names, wherever the release put it
+// ID returns the first non-empty thread identifier across current and legacy response fields.
 func (r ThreadResponse) ID() string {
 	for _, id := range []string{r.Thread.ID, r.Thread.SessionID, r.SessionID, r.ThreadID} {
 		if id = strings.TrimSpace(id); id != "" {
@@ -158,23 +156,23 @@ func (r ThreadResponse) ID() string {
 	return ""
 }
 
-// One part of what the user or icebath gives a turn
+// Input represents one text or image item sent to a turn.
 type Input struct {
 	Type string `json:"type"`
-	// Of text
+	// Text input fields.
 	Text         string `json:"text,omitempty"`
 	TextElements []any  `json:"text_elements,omitempty"`
-	// Of an image by address, data addresses among them
+	// Image URL or data URI.
 	URL string `json:"url,omitempty"`
 }
 
-// Kinds of input
+// Input item types.
 const (
 	InputText  = "text"
 	InputImage = "image"
 )
 
-// Text input, with the empty list of elements the second protocol asks for
+// TextInput builds a text Input with an empty text_elements list required by the v2 protocol.
 func TextInput(text string) Input {
 	return Input{Type: InputText, Text: text, TextElements: []any{}}
 }
@@ -185,7 +183,7 @@ type TurnStartParams struct {
 	Model    string  `json:"model,omitempty"`
 	Effort   string  `json:"effort,omitempty"`
 	Summary  string  `json:"summary,omitempty"`
-	// Speed tier of this turn and those after it: null asks for the standard one, absent keeps the thread's
+	// Service tier for this and subsequent turns; null resets to standard, nil preserves the thread setting.
 	ServiceTier *json.RawMessage `json:"serviceTier,omitempty"`
 }
 
@@ -199,21 +197,21 @@ type Turn struct {
 	Error  *TurnError `json:"error"`
 }
 
-// How a turn ended
+// Turn completion statuses.
 const (
 	TurnCompleted   = "completed"
 	TurnInterrupted = "interrupted"
 	TurnFailed      = "failed"
 )
 
-// What went wrong in a turn, with what kind of failure the program made of it
+// TurnError describes a failed turn along with structured codexErrorInfo metadata.
 type TurnError struct {
 	Message string          `json:"message"`
 	Info    json.RawMessage `json:"codexErrorInfo"`
 	Details string          `json:"additionalDetails"`
 }
 
-// Kind of failure the program made of a turn's error, and the HTTP status it carries where it has one
+// Kind extracts the error classification string and optional HTTP status code from Info.
 func (e *TurnError) Kind() (string, int) {
 	if e == nil || len(e.Info) == 0 || string(e.Info) == "null" {
 		return "", 0
@@ -260,7 +258,7 @@ type ThreadNameParams struct {
 	Name     string `json:"name"`
 }
 
-// What a notification of a turn says of where it belongs
+// Scope identifies the thread, turn, and item associated with a notification.
 type Scope struct {
 	ThreadID string          `json:"threadId"`
 	TurnID   string          `json:"turnId"`
@@ -268,7 +266,7 @@ type Scope struct {
 	Item     json.RawMessage `json:"item"`
 }
 
-// Id of the turn a notification belongs to, from its own field or its turn
+// Turned returns the turn ID from TurnID or the nested Turn object.
 func (s Scope) Turned() string {
 	if s.TurnID != "" {
 		return s.TurnID
@@ -279,7 +277,7 @@ func (s Scope) Turned() string {
 	return ""
 }
 
-// One item of a thread, as item/started and item/completed carry it: what every kind has, and the fields of each kind
+// Item represents an event item from item/started or item/completed notifications.
 type Item struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
@@ -306,7 +304,7 @@ type Item struct {
 	Error        json.RawMessage `json:"error"`
 	ContentItems json.RawMessage `json:"contentItems"`
 	Success      *bool           `json:"success"`
-	// webSearch, and what the search did, such as a page it opened
+	// webSearch query and action payload (such as an opened URL).
 	Query  string          `json:"query"`
 	Action json.RawMessage `json:"action"`
 	// imageView, imageGeneration
@@ -320,11 +318,11 @@ type Item struct {
 	AgentsStates   map[string]json.RawMessage `json:"agentsStates"`
 	// enteredReviewMode, exitedReviewMode
 	Review string `json:"review"`
-	// What the item holds whole, for a kind this record does not name
+	// Full raw item JSON for unhandled item types.
 	Raw json.RawMessage `json:"-"`
 }
 
-// Kinds of items
+// Item type constants.
 const (
 	ItemUserMessage   = "userMessage"
 	ItemAgentMessage  = "agentMessage"
@@ -343,10 +341,10 @@ const (
 	ItemCompaction    = "contextCompaction"
 )
 
-// Statuses an item ends with that are no success
+// Unsuccessful lists terminal item statuses indicating failure or refusal.
 var Unsuccessful = []string{"failed", "declined"}
 
-// The item of a notification, its whole JSON kept beside its fields
+// ReadItem decodes an item notification payload and retains the raw JSON.
 func ReadItem(raw json.RawMessage) (Item, bool) {
 	var item Item
 	if len(raw) == 0 || json.Unmarshal(raw, &item) != nil || item.Type == "" {
@@ -356,8 +354,7 @@ func ReadItem(raw json.RawMessage) (Item, bool) {
 	return item, true
 }
 
-// One file a fileChange item changes: its path, the kind of change, and the change as text, which is the whole file for a file added or
-// removed and a unified diff for one changed
+// Change describes one file modification (full file content for add/delete, unified diff for update).
 type Change struct {
 	Path string     `json:"path"`
 	Kind ChangeKind `json:"kind"`
@@ -369,22 +366,22 @@ type ChangeKind struct {
 	MovePath string `json:"move_path"`
 }
 
-// Kinds of change of a file
+// File change operation types.
 const (
 	ChangeAdd    = "add"
 	ChangeDelete = "delete"
 	ChangeUpdate = "update"
 )
 
-// Text of a delta notification
+// Delta represents incremental text from streaming notifications.
 type Delta struct {
 	ItemID string `json:"itemId"`
 	Delta  string `json:"delta"`
-	// Older releases put the text here
+	// Legacy delta text field populated by older releases.
 	Text string `json:"text"`
 }
 
-// The text the delta carries, wherever the release put it
+// Said returns the delta text from Delta or the legacy Text field.
 func (d Delta) Said() string {
 	if d.Delta != "" {
 		return d.Delta
@@ -392,7 +389,7 @@ func (d Delta) Said() string {
 	return d.Text
 }
 
-// The plan of a turn as the model last set it
+// Plan represents the model's latest turn plan.
 type Plan struct {
 	Explanation string     `json:"explanation"`
 	Plan        []PlanStep `json:"plan"`
@@ -403,7 +400,7 @@ type PlanStep struct {
 	Status string `json:"status"`
 }
 
-// Tokens of the thread: of its last request and in all, and the model's window
+// TokenUsage reports cumulative and per-request token counts plus the model context window.
 type TokenUsage struct {
 	TokenUsage struct {
 		Total  Tokens `json:"total"`
@@ -421,7 +418,7 @@ type Tokens struct {
 	Reasoning  int64 `json:"reasoningOutputTokens"`
 }
 
-// The error notification: a turn's failure, which the program may try again itself
+// ErrorNotice reports a turn error and whether Codex will retry automatically.
 type ErrorNotice struct {
 	Error     TurnError `json:"error"`
 	WillRetry bool      `json:"willRetry"`
@@ -429,21 +426,21 @@ type ErrorNotice struct {
 	TurnID    string    `json:"turnId"`
 }
 
-// A warning the program gives, of its settings or of a feature going away
+// Warning represents a configuration or deprecation warning from the app server.
 type Warning struct {
 	Message string `json:"message"`
 	Summary string `json:"summary"`
 	Details string `json:"details"`
 }
 
-// The model the program moved a turn to from the one asked for
+// Rerouted reports a server-side model substitution during a turn.
 type Rerouted struct {
 	FromModel string `json:"fromModel"`
 	ToModel   string `json:"toModel"`
 	Reason    string `json:"reason"`
 }
 
-// Limits of the account as the program reads them
+// RateLimits reports account rate limit windows.
 type RateLimits struct {
 	RateLimits RateLimitSnapshot `json:"rateLimits"`
 }
@@ -462,7 +459,7 @@ type RateLimitWindow struct {
 	ResetsAt    *int64 `json:"resetsAt"`
 }
 
-// The program asks leave to run a command
+// CommandAsk requests approval to run a shell command.
 type CommandAsk struct {
 	ThreadID string `json:"threadId"`
 	TurnID   string `json:"turnId"`
@@ -470,7 +467,7 @@ type CommandAsk struct {
 	Reason   string `json:"reason"`
 	Command  string `json:"command"`
 	Cwd      string `json:"cwd"`
-	// Kind of ask, command when absent: humanCommand and writeStdin came after rust-v0.125.0
+	// Approval kind ("humanCommand" and "writeStdin" added after rust-v0.125.0).
 	Kind    string          `json:"kind"`
 	Network *NetworkContext `json:"networkApprovalContext"`
 }
@@ -480,7 +477,7 @@ type NetworkContext struct {
 	Protocol string `json:"protocol"`
 }
 
-// The program asks leave to change files
+// FileChangeAsk requests approval to modify files.
 type FileChangeAsk struct {
 	ThreadID  string `json:"threadId"`
 	TurnID    string `json:"turnId"`
@@ -489,7 +486,7 @@ type FileChangeAsk struct {
 	GrantRoot string `json:"grantRoot"`
 }
 
-// Answers to an ask of leave: cancel refuses it and stops the turn, for an ask the stop of the turn left unanswered
+// Approval decision values; Cancel aborts pending requests when a turn stops.
 const (
 	Accept  = "accept"
 	Decline = "decline"
@@ -500,7 +497,7 @@ type Decision struct {
 	Decision string `json:"decision"`
 }
 
-// The program asks for more than its sandbox allows: the network, or folders to read and write
+// PermissionsAsk requests expanded network or filesystem permissions beyond the sandbox.
 type PermissionsAsk struct {
 	ThreadID    string          `json:"threadId"`
 	TurnID      string          `json:"turnId"`
@@ -510,7 +507,7 @@ type PermissionsAsk struct {
 	Permissions json.RawMessage `json:"permissions"`
 }
 
-// What a permissions ask names: the network, and folders by what may be done in them
+// Permissions describes requested network and filesystem access.
 type Permissions struct {
 	Network *struct {
 		Enabled *bool `json:"enabled"`
@@ -526,7 +523,7 @@ type PermissionsAnswer struct {
 	Scope       string          `json:"scope"`
 }
 
-// The program asks the user questions
+// UserInputAsk requests interactive answers to user prompts.
 type UserInputAsk struct {
 	ThreadID  string          `json:"threadId"`
 	TurnID    string          `json:"turnId"`
@@ -556,7 +553,7 @@ type AnswerList struct {
 	Answers []string `json:"answers"`
 }
 
-// The thread calls one of icebath's tools
+// ToolCallAsk invokes a dynamic icebath tool registered on the thread.
 type ToolCallAsk struct {
 	ThreadID  string          `json:"threadId"`
 	TurnID    string          `json:"turnId"`
@@ -571,20 +568,20 @@ type ToolCallAnswer struct {
 	Success      bool          `json:"success"`
 }
 
-// One part of what a tool of icebath's gave back
+// ContentItem represents one text or image item returned by a dynamic tool call.
 type ContentItem struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	ImageURL string `json:"imageUrl,omitempty"`
 }
 
-// Kinds of the parts of a tool's answer
+// Content item types for dynamic tool responses.
 const (
 	ContentText  = "inputText"
 	ContentImage = "inputImage"
 )
 
-// A server of the thread's MCP servers asks the user something: a form to fill in, an address to open, or a check of who they are
+// ElicitationAsk represents an MCP server elicitation request (form, URL, or user verification).
 type ElicitationAsk struct {
 	ThreadID   string          `json:"threadId"`
 	TurnID     string          `json:"turnId"`
@@ -597,7 +594,7 @@ type ElicitationAsk struct {
 	Text       string          `json:"description"`
 }
 
-// Kinds of elicitation
+// Elicitation mode values.
 const (
 	ElicitForm        = "form"
 	ElicitURL         = "url"
@@ -606,7 +603,7 @@ const (
 	ElicitVerify      = "openai/userVerification"
 )
 
-// Answers to an elicitation
+// Elicitation response actions.
 const (
 	ElicitAccept  = "accept"
 	ElicitDecline = "decline"
@@ -619,7 +616,7 @@ type ElicitationAnswer struct {
 	Meta    map[string]any `json:"_meta"`
 }
 
-// The program asks icebath for a fresh ChatGPT token it handed in
+// TokensAsk requests a refreshed ChatGPT access token from icebath.
 type TokensAsk struct {
 	Reason   string `json:"reason"`
 	Previous string `json:"previousAccountId"`
@@ -631,7 +628,7 @@ type TokensAnswer struct {
 	PlanType    *string `json:"chatgptPlanType"`
 }
 
-// The approvals of the first protocol
+// Legacy v1 approval request types.
 type V1CommandAsk struct {
 	CallID  string   `json:"callId"`
 	Command []string `json:"command"`
@@ -646,7 +643,7 @@ type V1PatchAsk struct {
 	GrantRoot   string                     `json:"grantRoot"`
 }
 
-// Sign-ins of account/login/start, and the kinds of account account/read names
+// Account login types and account classification strings.
 const (
 	LoginChatGPT     = "chatgpt"
 	LoginDeviceCode  = "chatgptDeviceCode"
@@ -657,7 +654,7 @@ const (
 	AccountGoogleGCP = "gcp"
 )
 
-// Parameters of account/login/start for each way of signing in
+// LoginParams configures account/login/start requests.
 type LoginParams struct {
 	Type        string  `json:"type"`
 	APIKey      string  `json:"apiKey,omitempty"`
@@ -666,7 +663,7 @@ type LoginParams struct {
 	PlanType    *string `json:"chatgptPlanType,omitempty"`
 }
 
-// Answer of account/login/start: where the user signs in, or the code they type there
+// LoginResponse contains the browser URL or device code returned by account/login/start.
 type LoginResponse struct {
 	Type            string `json:"type"`
 	LoginID         string `json:"loginId"`
@@ -675,12 +672,12 @@ type LoginResponse struct {
 	UserCode        string `json:"userCode"`
 }
 
-// Parameters of account/login/cancel: the sign-in account/login/start began
+// LoginStopParams identifies a pending login flow to cancel.
 type LoginStopParams struct {
 	LoginID string `json:"loginId"`
 }
 
-// The account the program is signed in with
+// AccountResponse reports the current signed-in Codex account.
 type AccountResponse struct {
 	Account *struct {
 		Type     string `json:"type"`
@@ -690,14 +687,14 @@ type AccountResponse struct {
 	RequiresOpenAIAuth bool `json:"requiresOpenaiAuth"`
 }
 
-// How a sign-in the program ran ended
+// LoginCompleted reports the completion status of an interactive login flow.
 type LoginCompleted struct {
 	LoginID string `json:"loginId"`
 	Success bool   `json:"success"`
 	Error   string `json:"error"`
 }
 
-// A model the program offers
+// Model describes a model returned by model/list.
 type Model struct {
 	ID          string `json:"id"`
 	Model       string `json:"model"`
@@ -720,7 +717,7 @@ type ModelListParams struct {
 	IncludeHidden bool   `json:"includeHidden,omitempty"`
 }
 
-// Codex's own plugins, as plugin/list lists them by marketplace. Availability came after rust-v0.125.0
+// PluginList represents Codex plugins grouped by marketplace (availability added after rust-v0.125.0).
 type PluginList struct {
 	Marketplaces []struct {
 		Name    string `json:"name"`
@@ -733,7 +730,7 @@ type PluginList struct {
 	} `json:"marketplaces"`
 }
 
-// Codex's own MCP servers and how each stands. runtimeStatus and toolsError came after rust-v0.125.0
+// MCPServerList represents Codex MCP servers and status (runtimeStatus and toolsError added after rust-v0.125.0).
 type MCPServerList struct {
 	Data []struct {
 		Name    string                     `json:"name"`

@@ -148,31 +148,31 @@ var (
 
 // BotsServiceClient is a client for the icebath.plugins.bots.v1.BotsService service.
 type BotsServiceClient interface {
-	// The bots of this icebath and of the peers of the profile, each with its Bot Session and how its messages stand
+	// Lists local and peer bots for the profile along with their bot sessions and message status.
 	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
-	// One bot: its Bot Session with its newest message, how its messages stand, and the newest of them
+	// Returns details, recent messages, and queue status for a single bot.
 	Bot(context.Context, *v1.BotRequest) (*v1.BotResponse, error)
-	// Makes a profile of this icebath a bot, or gives a bot another title
+	// Registers a local profile as a bot or updates its title.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Takes a profile of this icebath off the roster. Its Bot Session stays
+	// Removes a local profile from the bot roster while preserving its bot session.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// The Bot Session of a bot of this icebath, made when it has none
+	// Returns or creates the active bot session for a local bot.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Puts the Bot Session of a bot of this icebath aside, so its next message starts a new one
+	// Archives the bot's current session so the next message starts a fresh session.
 	Fresh(context.Context, *v1.FreshRequest) (*v1.FreshResponse, error)
-	// Sends a message to a bot, which answers it in its Bot Session. Waits a while for the answer when asked
+	// Sends a message to a bot and optionally waits for the reply.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Messages to and from the bots of this icebath, or of one bot, newest first
+	// Lists messages to and from local bots, newest first.
 	Messages(context.Context, *v1.MessagesRequest) (*v1.MessagesResponse, error)
-	// One message, waiting a while for it to end when asked
+	// Retrieves a message, optionally waiting for completion.
 	Message(context.Context, *v1.MessageRequest) (*v1.MessageResponse, error)
-	// Stops a message that waits or is being answered
+	// Cancels a queued or running message.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Sends a message that did not get through again, under a new id
+	// Retries an undelivered message under a new ID.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Lets the messages of bots into the Bot Session of a bot again before the pause of its loop guard is over
+	// Clears a bot's loop-guard pause so bot messages can be delivered immediately.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
-	// Runs words of /bots and gives what they answered
+	// Executes a /bots slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -184,31 +184,31 @@ func NewBotsServiceClient(client *connect.Client) BotsServiceClient {
 
 // BotsServiceHandler is an implementation of the icebath.plugins.bots.v1.BotsService service.
 type BotsServiceHandler interface {
-	// The bots of this icebath and of the peers of the profile, each with its Bot Session and how its messages stand
+	// Lists local and peer bots for the profile along with their bot sessions and message status.
 	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
-	// One bot: its Bot Session with its newest message, how its messages stand, and the newest of them
+	// Returns details, recent messages, and queue status for a single bot.
 	Bot(context.Context, *v1.BotRequest) (*v1.BotResponse, error)
-	// Makes a profile of this icebath a bot, or gives a bot another title
+	// Registers a local profile as a bot or updates its title.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Takes a profile of this icebath off the roster. Its Bot Session stays
+	// Removes a local profile from the bot roster while preserving its bot session.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// The Bot Session of a bot of this icebath, made when it has none
+	// Returns or creates the active bot session for a local bot.
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Puts the Bot Session of a bot of this icebath aside, so its next message starts a new one
+	// Archives the bot's current session so the next message starts a fresh session.
 	Fresh(context.Context, *v1.FreshRequest) (*v1.FreshResponse, error)
-	// Sends a message to a bot, which answers it in its Bot Session. Waits a while for the answer when asked
+	// Sends a message to a bot and optionally waits for the reply.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Messages to and from the bots of this icebath, or of one bot, newest first
+	// Lists messages to and from local bots, newest first.
 	Messages(context.Context, *v1.MessagesRequest) (*v1.MessagesResponse, error)
-	// One message, waiting a while for it to end when asked
+	// Retrieves a message, optionally waiting for completion.
 	Message(context.Context, *v1.MessageRequest) (*v1.MessageResponse, error)
-	// Stops a message that waits or is being answered
+	// Cancels a queued or running message.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Sends a message that did not get through again, under a new id
+	// Retries an undelivered message under a new ID.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Lets the messages of bots into the Bot Session of a bot again before the pause of its loop guard is over
+	// Clears a bot's loop-guard pause so bot messages can be delivered immediately.
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
-	// Runs words of /bots and gives what they answered
+	// Executes a /bots slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

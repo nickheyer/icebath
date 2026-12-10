@@ -13,7 +13,7 @@ type checks struct {
 	desktop *botdesktop.Desktop
 }
 
-// Registers the check of the agent desktop of the profile, which computer use and a browser with a window run on
+// Register registers the agent desktop diagnostic check.
 func Register(host *doctor.Doctor, bd *botdesktop.Desktop) {
 	host.Register(checks{desktop: bd})
 }
@@ -22,7 +22,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "botdesktop.desktop", Title: "Agent desktop", Area: doctor.AreaTools, Order: 55, Run: c.startable}}
 }
 
-// Whether the agent desktop can start where the settings place it: the programs it lacks, with the command that installs them
+// startable checks whether the configured desktop has all required dependencies installed.
 func (c checks) startable(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if c.desktop.Resolve(cfg).Where == botdesktop.Refused {
 		return nil, nil
@@ -34,10 +34,10 @@ func (c checks) startable(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	if !standing.Supported || standing.Installed {
 		return nil, nil
 	}
-	fix := "Install what it lacks in /desktop."
+	fix := "Install missing dependencies in /desktop."
 	if standing.Install != "" {
-		fix = "Install what it lacks in /desktop, or with: " + standing.Install
+		fix = "Install missing dependencies in /desktop, or run: " + standing.Install
 	}
-	return []doctor.Finding{{Status: doctor.Note, Text: "The agent desktop can't start without " + strs.And(standing.Missing), Key: "missing",
+	return []doctor.Finding{{Status: doctor.Note, Text: "Agent desktop is missing " + strs.And(standing.Missing), Key: "missing",
 		Fix: fix}}, nil
 }

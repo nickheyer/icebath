@@ -13,14 +13,14 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// What a write may spend waiting for its verdict, and the verdicts kept by file
+// Write budget for inline diagnostics and per-file verdict cache cap.
 const (
 	writeBudget = 80 * time.Millisecond
 	inlineGrace = 80 * time.Millisecond
 	verdictCap  = 256
 )
 
-// How long a write may still wait for its verdict, the grace when its start is not known
+// inlineWait returns the remaining inline wait time for a write, or inlineGrace if started is zero.
 func inlineWait(started time.Time) time.Duration {
 	if started.IsZero() {
 		return inlineGrace
@@ -28,24 +28,24 @@ func inlineWait(started time.Time) time.Duration {
 	return max(0, min(inlineGrace, time.Until(started.Add(writeBudget))))
 }
 
-// An undelivered note, with the text before the edit its verdict was diffed against
+// carried stores an undelivered diagnostic note and the pre-edit baseline text.
 type carried struct {
 	text   string
 	before *string
 }
 
-// Verdict of one check. Without a verdict none came in the budget
+// result is the outcome of a single diagnostic check.
 type result struct {
 	diags   []diagnostic
 	verdict bool
 	before  *string
-	// A later check of the same session on the file took its place
+	// Replaced by a newer check for the same session and file.
 	superseded bool
-	// Notes the check took over and did not settle, handed back
+	// Undelivered notes returned when the check did not produce a verdict.
 	carry []carried
 }
 
-// One check under way
+// inflight tracks a diagnostic check currently in progress.
 type inflight struct {
 	done       chan struct{}
 	result     *result
@@ -64,8 +64,7 @@ func (f *inflight) finished() bool {
 	}
 }
 
-// The verdict of a file last judged, by the server that gave it and the digest of the text. Another checker's findings never match this
-// one's, so a verdict is recalled only for the server that gave it
+// verdict caches the last diagnostics for a file, keyed by server ID and content digest.
 type verdict struct {
 	path   string
 	server string
@@ -73,7 +72,7 @@ type verdict struct {
 	diags  []diagnostic
 }
 
-// The checks of a service: the last verdicts, the newest check of each file and of each session on it, and the newest text written
+// checks tracks cached verdicts, active checks per file and session, and the latest written content.
 type checks struct {
 	mu       sync.Mutex
 	verdicts *list.List
@@ -93,7 +92,7 @@ func digest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Keeps the server's verdict on a text as the newest, the oldest let go past the cap
+// remember caches the diagnostics for a file version, evicting the oldest entry past verdictCap.
 func (c *checks) remember(path, server, text string, diags []diagnostic) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -108,7 +107,7 @@ func (c *checks) remember(path, server, text string, diags []diagnostic) {
 	}
 }
 
-// Verdict the server gave on exactly this text, false when the one kept is another server's or judged another text
+// recall returns cached diagnostics for path if the server ID and content digest match.
 func (c *checks) recall(path, server, text string) ([]diagnostic, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -129,7 +128,7 @@ func (c *checks) newestFor(path string) *string {
 	return c.newest[path]
 }
 
-// A check started, read once it ends
+// future represents a background diagnostic check.
 type future struct {
 	done      chan struct{}
 	result    *result
@@ -137,7 +136,7 @@ type future struct {
 	cancelled bool
 }
 
-// Verdict within the timeout, ready false while the check still runs
+// wait waits up to timeout for the check result, returning ready=false if it is still running.
 func (f *future) wait(timeout time.Duration) (*result, bool, error) {
 	t := time.NewTimer(timeout)
 	defer t.Stop()
@@ -156,7 +155,7 @@ func (f *future) wait(timeout time.Duration) (*result, bool, error) {
 	return f.result, true, f.err
 }
 
-// Runs fn once the check ends, whether it was cancelled
+// then invokes fn asynchronously once the check completes or is cancelled.
 func (f *future) then(fn func(res *result, cancelled bool, err error)) {
 	go func() {
 		<-f.done
@@ -164,7 +163,7 @@ func (f *future) then(fn func(res *result, cancelled bool, err error)) {
 	}()
 }
 
-// Starts the check of a written file in the background, nil once the service has stopped
+// startCheck launches a background diagnostic check for a written file, or returns nil if the service is stopped.
 func (s *service) startCheck(path string, before, after *string, owner string, carry []carried) *future {
 	if s.ctx.Err() != nil {
 		return nil
@@ -196,7 +195,7 @@ func (s *service) startCheck(path string, before, after *string, owner string, c
 	return f
 }
 
-// Runs after any check of the file still under way, taking over the unfinished check of the same session
+// serialized waits for prior checks on the file, supersedes any active check for the same session, and runs the LSP check.
 func (s *service) serialized(ctx context.Context, abs string, before, after *string, owner string, carry []carried) (res *result, err error) {
 	c := s.checks
 	baseline := before
@@ -268,7 +267,7 @@ func (s *service) serialized(ctx context.Context, abs string, before, after *str
 		diags []diagnostic
 		ok    bool
 	}
-	// The server serving this check, which a failure marks rather than a fallback
+	// Track the server used for this check so failures mark it rather than a fallback.
 	used := s.serverFor(abs)
 	v, cerr := within(ctx, 2*budget+spawnCeiling, func(ctx context.Context) (outcome, error) {
 		d, ok, err := s.run(ctx, abs, baseline, after, budget, &used)
@@ -299,8 +298,7 @@ func (s *service) serialized(ctx context.Context, abs string, before, after *str
 	return res, nil
 }
 
-// Verdict on the edit's own text, then, when it has diagnostics, the verdict on the text before it to leave out what was there already. Used
-// is the server the check starts with, and becomes the one whose client it got, so a failure from then on is that server's
+// run computes diagnostics on after, subtracts baseline diagnostics from before, and updates used to the active server.
 func (s *service) run(ctx context.Context, abs string, before, after *string, budget time.Duration, used **server) ([]diagnostic, bool, error) {
 	c, srv, err := s.client(ctx, abs, *used)
 	*used = srv
@@ -320,7 +318,7 @@ func (s *service) run(ctx context.Context, abs string, before, after *string, bu
 		if err != nil {
 			return nil, false, err
 		}
-		// The text the seed is a verdict on, as the server holds it
+		// Capture the synced text corresponding to the seed diagnostics.
 		seedText, seedSynced := c.synced(abs)
 		var seed []diagnostic
 		seeded := false
@@ -393,7 +391,7 @@ func (s *service) run(ctx context.Context, abs string, before, after *string, bu
 	return s.report(id, abs, dropMixinSelf(abs, diagnosed, diags), true)
 }
 
-// Leaves the server holding the newest text written to the file, read from disk when not known
+// resync ensures the server has the latest written content for abs, or reads from disk if unknown.
 func (s *service) resync(ctx context.Context, c *client, abs, language string) error {
 	newest := s.checks.newestFor(abs)
 	if newest == nil {
@@ -412,7 +410,7 @@ func (s *service) resync(ctx context.Context, c *client, abs, language string) e
 	return nil
 }
 
-// Diagnostics of the text synced at the version, from the synchronous request first where the server has one
+// verdict retrieves diagnostics for the synced file version, preferring synchronous pull when supported.
 func (s *service) verdict(ctx context.Context, c *client, abs string, version int, budget time.Duration, pulls bool) ([]diagnostic, bool, error) {
 	if pulls {
 		diags, ok, err := c.syncDiagnostics(ctx, abs, budget)
@@ -433,7 +431,7 @@ func (s *service) verdict(ctx context.Context, c *client, abs string, version in
 	return c.diagnosticsFor(abs), true, nil
 }
 
-// Says how the check came out, and passes its verdict on
+// report logs the check outcome and returns the diagnostics.
 func (s *service) report(id, abs string, diags []diagnostic, ok bool) ([]diagnostic, bool, error) {
 	switch {
 	case !ok:

@@ -27,7 +27,7 @@ import (
 	feishuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
 )
 
-// A Feishu of the test's own: it signs the bot in, hands out a socket, sends what the test queues over it and keeps what the bot sends
+// fake mocks the Feishu Open API and WebSocket event stream for tests.
 type fake struct {
 	url string
 
@@ -136,7 +136,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// The socket of the fake: what the test queues goes out as frames, in two pieces when it is long, and what comes back is kept
+// socket serves the mock Feishu WebSocket endpoint, splitting events into two frames to test fragment reassembly.
 func (f *fake) socket(w http.ResponseWriter, r *http.Request) {
 	conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 	if err != nil {
@@ -146,7 +146,7 @@ func (f *fake) socket(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.sockets++
 	f.mu.Unlock()
-	// A connection takes one writer at a time: the events and the pongs go out under one lock
+	// Serialize WebSocket writes so events and pongs do not interleave.
 	var writing sync.Mutex
 	write := func(out frame) {
 		writing.Lock()
@@ -213,10 +213,10 @@ func TestFrames(t *testing.T) {
 	}
 	if got.seq != 3 || got.log != 9 || got.service != 7 || got.method != data || got.header("type") != "event" || got.header("sum") != "1" ||
 		got.encoding != "gzip" || got.kind != "json" || string(got.payload) != `{"a":1}` || got.logNew != "log" {
-		t.Errorf("a frame reads back as %+v", got)
+		t.Errorf("round-tripped frame = %+v", got)
 	}
 	if _, err := decode([]byte{0xff, 0xff}); err == nil {
-		t.Error("bytes that are no frame were read as one")
+		t.Error("expected error decoding invalid frame bytes")
 	}
 }
 
@@ -232,7 +232,7 @@ func TestFeishuSocket(t *testing.T) {
 	t.Cleanup(func() { conn.Close() })
 	b := conn.(*bot)
 	if who := b.Identity(); who.ID != "ou_bot" || who.Name != "Ice" {
-		t.Errorf("the bot says it is %+v", who)
+		t.Errorf("unexpected bot identity: %+v", who)
 	}
 
 	api.send("im.message.receive_v1", map[string]any{"sender": map[string]any{"sender_id": map[string]any{"open_id": "ou_ada"}, "sender_type": "user"},
@@ -244,38 +244,38 @@ func TestFeishuSocket(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "om_1" || got.Chat.ID != "oc_lab" || got.Chat.Kind != gateway.Group || got.Chat.Thread != "omt_1" || got.Chat.Title != "Lab" ||
 		!got.Mentioned || got.From.ID != "ou_ada" || got.From.Name != "Ada" || !got.Time.Equal(time.UnixMilli(1700000000000)) {
-		t.Errorf("the group's message came as %+v", got)
+		t.Errorf("unexpected group message: %+v", got)
 	}
 	if got.Text != "**Plan**\n look at **this**[link](https://example.com)@Bob" {
-		t.Errorf("the formatted message reads %q", got.Text)
+		t.Errorf("unexpected formatted text: %q", got.Text)
 	}
 	if len(got.Files) != 1 || got.Files[0].ID != "om_1|image|img_in" || got.Files[0].Kind != gateway.Image {
-		t.Fatalf("the message's picture came as %+v", got.Files)
+		t.Fatalf("unexpected message attachments: %+v", got.Files)
 	}
-	// What arrived in pieces is answered as one, with the headers it came with
+	// Reassembled fragmented events are acknowledged once with the original headers.
 	answer := <-api.answers
 	if answer.header("message_id") != "m1" || answer.header("biz_rt") == "" || !strings.Contains(string(answer.payload), `"code":200`) {
-		t.Errorf("the event was answered %+v %s", answer.headers, answer.payload)
+		t.Errorf("unexpected event ack: %+v %s", answer.headers, answer.payload)
 	}
-	// A message taken back is told to the host as one that is gone
+	// Recalled messages forward as Withdrawn.
 	b.event([]byte(`{"header":{"event_id":"e9","event_type":"im.message.recalled_v1"},"event":{"message_id":"om_1","chat_id":"oc_lab","recall_type":"message_owner"}}`))
 	if gone := heard.Next(t); gone.ID != "om_1" || !gone.Withdrawn || gone.Chat.ID != "oc_lab" || gone.Text != "" {
-		t.Errorf("the message taken back came as %+v", gone)
+		t.Errorf("unexpected recalled message: %+v", gone)
 	}
 	body, err := b.Fetch(context.Background(), got.Files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bytes, _ := io.ReadAll(body); string(bytes) != "png bytes" {
-		t.Errorf("the picture's bytes came as %q", bytes)
+		t.Errorf("unexpected fetched image bytes: %q", bytes)
 	}
 	select {
 	case <-api.pinged:
 	case <-time.After(5 * time.Second):
-		t.Error("the socket was never checked, though the platform asked for a check every second")
+		t.Error("expected WebSocket ping according to server PingInterval")
 	}
 
-	// An answer into a thread answers a message of the thread. Text goes as a formatted message, choices as a card
+	// Thread replies target the thread. Text sends as post and buttons send as an interactive card.
 	ctx := context.Background()
 	sent, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "**Sure**"})
 	if err != nil || sent.ID() == "" {
@@ -290,17 +290,17 @@ func TestFeishuSocket(t *testing.T) {
 		"value": map[string]any{"icebath": "ap:1:once"}}, "context": map[string]any{"open_message_id": asked.ID(), "open_chat_id": "oc_dm"}})
 	press := heard.Next(t)
 	if press.Press == nil || press.Press.Data != "ap:1:once" || press.Press.Message != asked.ID() || press.Chat.Kind != gateway.Direct {
-		t.Errorf("the pressed choice came as %+v, %+v", press, press.Press)
+		t.Errorf("unexpected card press: %+v, %+v", press, press.Press)
 	}
 	if answer := <-api.answers; !strings.Contains(string(answer.payload), `"data":"`+base64.StdEncoding.EncodeToString([]byte("{}"))) {
-		t.Errorf("the pressed choice was answered %s", answer.payload)
+		t.Errorf("unexpected card action ack: %s", answer.payload)
 	}
-	// A thumb set on a message of the bot's comes as the thumb written under it
+	// Reaction events map Feishu emoji types back to Unicode emoji.
 	api.send("im.message.reaction.created_v1", map[string]any{"message_id": asked.ID(), "operator_type": "user", "user_id": map[string]any{"open_id": "ou_ada"},
 		"reaction_type": map[string]any{"emoji_type": "THUMBSUP"}})
 	if thumb := heard.Next(t); thumb.Reaction == nil || thumb.Reaction.Emoji != "👍" || thumb.Reaction.Message != asked.ID() ||
 		thumb.Chat.ID != "oc_dm" {
-		t.Errorf("the thumb came as %+v", thumb)
+		t.Errorf("unexpected reaction event: %+v", thumb)
 	}
 	<-api.answers
 	if err := b.Edit(ctx, gateway.Chat{ID: "oc_dm"}, asked.ID(), gateway.Outgoing{Text: "Picked."}); err != nil {
@@ -327,95 +327,95 @@ func TestFeishuSocket(t *testing.T) {
 	replied := api.made(http.MethodPost, "/open-apis/im/v1/messages/om_1/reply")
 	if len(replied) != 1 || replied[0].body["msg_type"] != "post" || replied[0].body["reply_in_thread"] != true ||
 		!strings.Contains(replied[0].body["content"].(string), `"tag":"md","text":"**Sure**"`) {
-		t.Errorf("the answer into the thread went as %+v", replied)
+		t.Errorf("unexpected thread reply request: %+v", replied)
 	}
 	created := api.made(http.MethodPost, "/open-apis/im/v1/messages")
 	if len(created) != 3 || created[0].query != "receive_id_type=chat_id" || created[0].body["msg_type"] != "interactive" ||
 		!strings.Contains(created[0].body["content"].(string), `"value":{"icebath":"ap:1:once"}`) ||
 		!strings.Contains(created[0].body["content"].(string), `"default_url":"https://example.com"`) {
-		t.Errorf("the card went as %+v", created)
+		t.Errorf("unexpected card send request: %+v", created)
 	}
 	if created[1].query != "receive_id_type=open_id" || created[1].body["msg_type"] != "image" || created[1].body["content"] != `{"image_key":"img_1"}` ||
 		created[2].body["msg_type"] != "audio" || created[2].body["content"] != `{"file_key":"file_1"}` {
-		t.Errorf("the files went as %+v", created[1:])
+		t.Errorf("unexpected file send requests: %+v", created[1:])
 	}
 	if patched := api.made(http.MethodPatch, "/open-apis/im/v1/messages/"+asked.ID()); len(patched) != 1 ||
 		!strings.Contains(patched[0].body["content"].(string), `"content":"Picked."`) {
-		t.Errorf("the card was changed as %+v", patched)
+		t.Errorf("unexpected card PATCH request: %+v", patched)
 	}
 	if put := api.made(http.MethodPut, "/open-apis/im/v1/messages/"+sent.ID()); len(put) != 1 || put[0].body["msg_type"] != "post" {
-		t.Errorf("the text was changed as %+v", put)
+		t.Errorf("unexpected post PUT request: %+v", put)
 	}
 	if marks := api.made(http.MethodPost, "/reactions"); len(marks) != 1 || marks[0].body["reaction_type"].(map[string]any)["emoji_type"] != "GLANCE" {
-		t.Errorf("the mark was set as %+v", marks)
+		t.Errorf("unexpected reaction request: %+v", marks)
 	}
 	if len(api.made(http.MethodDelete, "/reactions/r1")) != 1 {
-		t.Error("the mark was never taken off")
+		t.Error("expected DELETE reaction request")
 	}
 	api.mu.Lock()
 	uploads := strings.Join(api.uploads, "\n")
 	api.mu.Unlock()
 	if !strings.Contains(uploads, `name="image_type"`) || !strings.Contains(uploads, "opus") || !strings.Contains(uploads, `name="duration"`) {
-		t.Errorf("the uploads went as %q", uploads)
+		t.Errorf("unexpected upload payloads: %q", uploads)
 	}
 
-	// A comment on a document that names the bot comes with what it is on and the thread so far, and is answered in its thread
+	// Document comment mentions include quoted text and thread history, and replies post to the comment thread.
 	api.send("drive.notice.comment_add_v1", map[string]any{"comment_id": "c1", "reply_id": "r2", "is_mentioned": true, "notice_meta": map[string]any{
 		"file_token": "TOKEN", "file_type": "docx", "notice_type": "add_reply", "from_user_id": map[string]any{"open_id": "ou_ada"},
 		"to_user_id": map[string]any{"open_id": "ou_bot"}}})
 	comment := heard.Next(t)
 	if comment.Chat.ID != "doc:docx:TOKEN" || comment.Chat.Thread != "c1" || comment.ID != "reply:c1:r2" || !comment.Mentioned || comment.Chat.Title != "Plan" {
-		t.Errorf("the comment came as %+v", comment)
+		t.Errorf("unexpected comment message: %+v", comment)
 	}
 	for _, want := range []string{`document "Plan" https://example.feishu.cn/docx/TOKEN`, `on this text of the document: "ship in May"`, "- Ada: is May right?",
 		"The comment to answer, by Ada: what do you think"} {
 		if !strings.Contains(comment.Text, want) {
-			t.Errorf("the comment reads %q, which lacks %q", comment.Text, want)
+			t.Errorf("comment text %q missing %q", comment.Text, want)
 		}
 	}
 	posted, err := b.Send(ctx, comment.Chat, gateway.Outgoing{Text: "**May** is right & <fine>."})
 	if err != nil || posted.ID() != "reply:c1:r3" {
-		t.Fatalf("the answer to the comment = %v, %v", posted, err)
+		t.Fatalf("comment reply Send = %v, %v", posted, err)
 	}
 	if nothing, err := b.Send(ctx, comment.Chat, gateway.Outgoing{Text: "NO_REPLY"}); err != nil || nothing.ID() != "" {
-		t.Errorf("an answer that does not need a reply = %v, %v", nothing, err)
+		t.Errorf("NO_REPLY Send = %v, %v", nothing, err)
 	}
 	api.mu.Lock()
 	said := api.replies
 	api.mu.Unlock()
 	if len(said) != 1 || !strings.Contains(mustJSON(said[0]), `"text":"May is right &amp; &lt;fine&gt;."`) {
-		t.Errorf("the answer to the comment went as %s", mustJSON(said))
+		t.Errorf("unexpected comment reply payload: %s", mustJSON(said))
 	}
 	if err := b.Edit(ctx, comment.Chat, posted.ID(), gateway.Outgoing{Text: "NO_REPLY"}); err != nil ||
 		len(api.made(http.MethodDelete, "/comments/c1/replies/r3")) != 1 {
-		t.Errorf("an answer edited to NO_REPLY was not deleted: %v", err)
+		t.Errorf("editing comment reply to NO_REPLY did not delete it: %v", err)
 	}
 
-	// The comment names the file and the comment it is on, for the tools that read the document and its comments
+	// Comment prompt includes document identifiers and tool hints for doc/comment tools.
 	if !strings.Contains(comment.Text, "file_type=docx file_token=TOKEN comment_id=c1") || !strings.Contains(comment.Text, "feishu_doc_read") {
-		t.Errorf("the comment reads %q, which does not name what the tools need", comment.Text)
+		t.Errorf("comment prompt missing tool identifiers: %q", comment.Text)
 	}
-	// What the agent's tools ask of the bot is called with its token, and what Feishu refuses comes back as its refusal
+	// Document tools invoke authenticated APIs via b.Call and propagate *Refused errors.
 	if data, err := b.Call(ctx, http.MethodGet, "/open-apis/docx/v1/documents/TOKEN/raw_content", nil, nil); err != nil ||
 		string(data) != `{"content":"The plan: ship in May."}` {
-		t.Errorf("the document reads %s, %v", data, err)
+		t.Errorf("b.Call returned %s, err=%v", data, err)
 	}
 	_, err = b.Call(ctx, http.MethodGet, "/open-apis/docx/v1/documents/GONE/raw_content", nil, nil)
 	if refused, ok := err.(*Refused); !ok || refused.Code != 1770002 || refused.Message != "not found" {
-		t.Errorf("a document that is not there gave %v", err)
+		t.Errorf("expected *Refused 1770002, got %v", err)
 	}
 
-	// An invitation to a meeting is told as a message of the inviter's
+	// Meeting invitations arrive as a DM from the inviter.
 	api.send("vc.bot.meeting_invited_v1", map[string]any{"meeting": map[string]any{"id": "m1", "topic": "Sync", "meeting_no": "123456789"},
 		"inviter": map[string]any{"id": map[string]any{"open_id": "ou_ada"}, "user_name": "Ada"}})
 	invite := heard.Next(t)
 	if invite.Chat.ID != "ou_ada" || invite.Chat.Kind != gateway.Direct || !strings.Contains(invite.Text, "Meeting number: 123456789") ||
 		!strings.Contains(invite.Text, "Topic: Sync") {
-		t.Errorf("the invitation came as %+v", invite)
+		t.Errorf("unexpected meeting invitation: %+v", invite)
 	}
 }
 
-// The value as JSON, with the marks of a page written as they are
+// mustJSON encodes value to JSON without HTML escaping.
 func mustJSON(value any) string {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -430,7 +430,7 @@ func TestFeishuRefusals(t *testing.T) {
 	values := map[string]any{feishuconfig.AppID: "cli_1", feishuconfig.AppSecret: "WRONG", feishuconfig.Domain: api.url}
 	link, _ := gatewaytest.Link(t, gatewaytest.Config(t, register, values), platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "app secret invalid") {
-		t.Errorf("a secret Feishu does not take gave %v", err)
+		t.Errorf("expected invalid secret error, got %v", err)
 	}
 	values[feishuconfig.AppSecret] = "SECRET"
 	api.mu.Lock()
@@ -438,13 +438,13 @@ func TestFeishuRefusals(t *testing.T) {
 	api.mu.Unlock()
 	link, _ = gatewaytest.Link(t, gatewaytest.Config(t, register, values), platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "connection limit") {
-		t.Errorf("an app with too many connections gave %v", err)
+		t.Errorf("expected connection limit error, got %v", err)
 	}
 	values[feishuconfig.Connection] = feishuconfig.Webhook
 	values[feishuconfig.WebhookListen] = "127.0.0.1:0"
 	link, _ = gatewaytest.Link(t, gatewaytest.Config(t, register, values), platform)
-	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "Encrypt key") {
-		t.Errorf("posts nothing proves gave %v", err)
+	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "Encryption key") {
+		t.Errorf("expected missing webhook verification error, got %v", err)
 	}
 }
 
@@ -491,34 +491,34 @@ func TestFeishuWebhook(t *testing.T) {
 		return response.StatusCode, string(said)
 	}
 	if status, said := post(seal([]byte(`{"type":"url_verification","challenge":"abc","token":"WORD"}`)), true); status != http.StatusOK || !strings.Contains(said, `"challenge":"abc"`) {
-		t.Errorf("Feishu's check of the address was answered %d %s", status, said)
+		t.Errorf("URL verification response = %d %s", status, said)
 	}
 	event, _ := json.Marshal(map[string]any{"schema": "2.0", "header": map[string]any{"event_id": "e1", "event_type": "im.message.receive_v1", "token": "WORD"},
 		"event": map[string]any{"sender": map[string]any{"sender_id": map[string]any{"open_id": "ou_ada"}, "sender_type": "user"},
 			"message": map[string]any{"message_id": "om_2", "chat_id": "oc_dm", "chat_type": "p2p", "message_type": "text", "content": `{"text":"hello"}`}}})
 	if status, _ := post(seal(event), false); status != http.StatusForbidden {
-		t.Errorf("a post with a wrong signature was answered %d", status)
+		t.Errorf("invalid signature returned %d, want 403", status)
 	}
 	if status, _ := post([]byte(strings.Replace(string(event), "WORD", "OTHER", 1)), true); status != http.StatusForbidden {
-		t.Errorf("a post that carries another word was answered %d", status)
+		t.Errorf("invalid verification token returned %d, want 403", status)
 	}
 	if status, _ := post(seal(event), true); status != http.StatusOK {
-		t.Fatalf("a post of Feishu's was answered %d", status)
+		t.Fatalf("valid webhook returned %d, want 200", status)
 	}
 	if got := heard.Next(t); got.ID != "om_2" || got.Text != "hello" || got.Chat.Kind != gateway.Direct || !got.Mentioned {
-		t.Errorf("the posted message came as %+v", got)
+		t.Errorf("unexpected webhook message: %+v", got)
 	}
-	// A reply that is still being written goes out as a card, which is changed as often as needed
+	// Streaming replies use interactive cards so they can be edited past the 20-edit limit.
 	sent, err := b.Send(context.Background(), gateway.Chat{ID: "oc_dm", Kind: gateway.Direct}, gateway.Outgoing{Text: "hi", Growing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created := api.made(http.MethodPost, "/open-apis/im/v1/messages"); len(created) != 1 || created[0].body["msg_type"] != "interactive" {
-		t.Errorf("the text of a reply that grows went as %+v", created)
+		t.Errorf("expected interactive card for streaming reply: %+v", created)
 	}
 	for i := 0; i < mostEdits+2; i++ {
 		if err := b.Edit(context.Background(), gateway.Chat{ID: "oc_dm"}, sent.ID(), gateway.Outgoing{Text: "hi there"}); err != nil {
-			t.Fatalf("change %d of a card: %v", i, err)
+			t.Fatalf("card edit %d failed: %v", i, err)
 		}
 	}
 }

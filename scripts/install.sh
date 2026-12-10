@@ -1,32 +1,29 @@
 #!/bin/sh
-# Installs icebath on Linux, macOS, WSL and Termux: the release of the channel asked for, checked by the signature of its checksums and by
-# its checksum, its program put in a folder of its own with the icebath command on the PATH of every shell the person uses, and the stamp
-# the program, its updates and its uninstall read. Run it as: curl -fsSL https://icebath.app | sh
-# What it writes is defined once in internal/install of icebath (layout.go, shells.go, shell.go, install.go, release.go, keys.go): a
-# change there is made here too. Everything below is functions until the last line, so a download cut short runs nothing.
+# Installs icebath on Linux, macOS, WSL, and Termux: downloads and verifies the requested release,
+# installs the binary, updates shell PATH configuration if requested, and writes the install stamp.
+# Usage: curl -fsSL https://icebath.app | sh
+# Keep stamp/layout/shell/key behavior in sync with internal/install/*.go.
+# All top-level execution happens in main "$@" at the end so partial downloads do not run.
 
 set -eu
 
-# Repository of the releases, the channel archive, the site the script is served from, and the comment above every line icebath adds to
-# a shell startup file
+# Default release repository, channel archive, site URL, PATH marker, and limits
 DEFAULT_REPOSITORY='https://github.com/nickheyer/icebath'
 CHANNEL_ARCHIVE='https://raw.githubusercontent.com/nickheyer/icebath/main/releases'
 SITE='https://icebath.app'
 MARKER='# added by icebath'
 STAMP_NAME='.icebath-install'
-# Most bytes the program in a release archive may have, as internal/install/release.go allows
+# Max allowed binary size inside a release archive (matches internal/install/release.go)
 PROGRAM_LIMIT=1073741824
 
-# Keys the releases of icebath are signed with, the same list as internal/install/keys.go: each key is a line "key ADDED RETIRED", the
-# days as YYYY-MM-DD and RETIRED - while it is in use, then its PKIX PEM as cosign public-key prints it
+# Trusted release signing keys (must match internal/install/keys.go): "key ADDED RETIRED" + PKIX PEM
 TRUSTED_KEYS='key 2026-12-02 -
 -----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEB0FbRI6v8AkU97VfEzjV9ZL0GzHO
 Gu2U0jbZgXOTyoh08BHB7gOExFpQGHlt6LBF2fvVFASqJD/ROTqzFoXWAw==
 -----END PUBLIC KEY-----'
 
-# Reads a JSON document and prints each of its values as its path, a tab and the value: names and indexes joined by dots, a string as it
-# is written between its quotes. It splits the text at quotes, so a string is never looked into and nothing of it is run
+# Parse JSON into tab-separated "path\tvalue" lines without evaluating string contents
 JSON_AWK='
 BEGIN { RS = "\""; depth = 0; instring = 0; piece = "" }
 function emit(value,   i, path) {
@@ -68,8 +65,7 @@ function outside(text,   i, n, c, token) {
 }
 '
 
-# Order of two versions by the precedence of semantic versioning, a leading v optional, as Compare of internal/install reads it: prints
-# -1, 0 or 1
+# Compare two semver strings (leading 'v' optional; matches internal/install Compare): prints -1, 0, or 1
 SEMVER_AWK='
 function parse(text, out,   core, pre, at, parts, n) {
 	sub(/^v/, "", text); sub(/\+.*$/, "", text)
@@ -107,14 +103,12 @@ BEGIN {
 tab=$(printf '\t')
 work=''
 
-# Removes the folder of the downloads, whatever ends the script
 cleanup() {
 	if [ -n "$work" ] && [ -d "$work" ]; then
 		rm -rf "$work"
 	fi
 }
 
-# Colours and marks of the lines the script says, plain when the error stream is no terminal or NO_COLOR is set
 setup_output() {
 	c_step='' c_good='' c_warn='' c_bad='' c_off=''
 	if [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
@@ -156,48 +150,44 @@ fail() {
 
 usage() {
 	cat <<EOF
-Installs icebath. Run it as:  curl -fsSL $SITE | sh
-Options go after sh -s --, such as:  curl -fsSL $SITE | sh -s -- --channel main
+Installs icebath. Usage:  curl -fsSL $SITE | sh
+Pass options after sh -s --, e.g.:  curl -fsSL $SITE | sh -s -- --channel main
 
-  --channel NAME        Install the newest build of a channel and follow it: stable (the
-                        default), main, or a channel of the archive such as canary
-  --version VERSION     Install this release, such as 1.4.2
-  --dir DIR             Folder of the program: ~/.local/share/icebath, or
-                        /usr/local/lib/icebath when run as root (for everyone)
-  --bin DIR             Folder of the icebath command: ~/.local/bin, or /usr/local/bin
-  --repository URL      GitHub repository of the releases ($DEFAULT_REPOSITORY)
-  --from DIR            Install from the release files of a folder, with no network:
-                        the archive, checksums.txt and checksums.txt.sig
-  --checkout DIR        Publish the program built in a source checkout of icebath, as
-                        setup-icebath.sh there does
-  --skip-browser        The same as --without chromium
-  --skip-computer-use   The same as --without cua-driver
-  --modify-path         Change the shell startup files
+  --channel NAME        Follow a release channel: stable (default), main, or an archive
+                        channel such as canary
+  --version VERSION     Install a specific release version (e.g., 1.4.2)
+  --dir DIR             Install directory: ~/.local/share/icebath, or
+                        /usr/local/lib/icebath when run as root
+  --bin DIR             Binary symlink directory: ~/.local/bin or /usr/local/bin
+  --repository URL      GitHub repository URL for releases ($DEFAULT_REPOSITORY)
+  --from DIR            Install offline from a directory containing the archive,
+                        checksums.txt, and checksums.txt.sig
+  --checkout DIR        Install a binary built in a local source checkout (used by
+                        setup-icebath.sh)
+  --skip-browser        Equivalent to --without chromium
+  --skip-computer-use   Equivalent to --without cua-driver
+  --modify-path         Update shell startup files to include the binary directory
   --insecure-skip-signature
-                        Install a release whose signature can't be checked here, by its
-                        checksum alone
-  -q, --quiet           Say only what went wrong and how it ended
-  -h, --help            Show this help
+                        Skip signature verification and verify by SHA-256 checksum only
+  -q, --quiet           Suppress non-error output
+  -h, --help            Show this help message
 
-Variables: ICEBATH_INSTALL_CHANNEL, ICEBATH_VERSION, ICEBATH_INSTALL_DIR,
-ICEBATH_INSTALL_BIN, ICEBATH_REPO_URL, ICEBATH_INSTALL_FROM, ICEBATH_MODIFY_PATH=1 and
-ICEBATH_INSTALL_UNSIGNED=1 stand for the options. GITHUB_TOKEN or ICEBATH_GITHUB_TOKEN lifts
-GitHub's limit of requests; https_proxy and no_proxy name a proxy. ICEBATH_HOME, set where
-icebath runs, names another folder for its settings.
+Environment variables: ICEBATH_INSTALL_CHANNEL, ICEBATH_VERSION, ICEBATH_INSTALL_DIR,
+ICEBATH_INSTALL_BIN, ICEBATH_REPO_URL, ICEBATH_INSTALL_FROM, ICEBATH_MODIFY_PATH=1, and
+ICEBATH_INSTALL_UNSIGNED=1 mirror the flags above. GITHUB_TOKEN or ICEBATH_GITHUB_TOKEN raises
+GitHub API rate limits; https_proxy and no_proxy configure proxy settings. ICEBATH_HOME
+overrides the runtime config directory.
 EOF
 }
 
-# Whether the text holds only what the shape of grep -E allows
 shaped() {
 	printf '%s\n' "$1" | grep -Eq "$2"
 }
 
-# Whether the first text sorts after the second, as text, or as numbers when both are digits alone
 later() {
 	awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'
 }
 
-# Whether the path is whole, starting at the root
 absolute() {
 	case $1 in
 	/*) return 0 ;;
@@ -205,7 +195,6 @@ absolute() {
 	return 1
 }
 
-# Whether anything is at the path, a link that leads nowhere included
 present() {
 	[ -e "$1" ] || [ -h "$1" ]
 }
@@ -233,7 +222,6 @@ in_path() {
 	return 1
 }
 
-# Whether any of the paths is there
 any() {
 	for path in "$@"; do
 		if present "$path"; then
@@ -243,14 +231,14 @@ any() {
 	return 1
 }
 
-# Words of how to install the packages with this system's package manager, root's sudo left out
+# Print package installation hint for the current system
 packages_hint() {
 	sudo='sudo '
 	if [ "$(id -u)" = 0 ]; then
 		sudo=''
 	fi
 	if [ "${termux:-0}" = 1 ]; then
-		# Termux names the package of the openssl command openssl-tool
+		# Termux packages openssl under openssl-tool
 		if [ "$1" = openssl ]; then
 			printf 'Install it with: pkg install -y openssl-tool'
 		else
@@ -273,18 +261,18 @@ packages_hint() {
 	elif command -v brew >/dev/null 2>&1; then
 		printf 'Install it with: brew install %s' "$1"
 	else
-		printf 'Install %s with the package manager of this system.' "$1"
+		printf 'Install %s using your system package manager.' "$1"
 	fi
 }
 
-# Stops with words of what to install when a command the script needs is missing
+# Abort if required command is missing
 need() {
 	if ! command -v "$1" >/dev/null 2>&1; then
-		fail "This script needs $1, which this system lacks. $(packages_hint "$2")"
+		fail "Missing required command: $1. $(packages_hint "$2")"
 	fi
 }
 
-# Reads the options and the variables that stand for them
+# Parse CLI flags and environment variables
 parse() {
 	channel=${ICEBATH_INSTALL_CHANNEL:-}
 	channel_given=0
@@ -323,18 +311,18 @@ parse() {
 		--channel | --version | --dir | --bin | --repository | --from | --checkout | --without)
 			if [ "$given" = 0 ]; then
 				if [ $# -eq 0 ]; then
-					fail "$option needs a value after it. Run the script with --help to see its options."
+					fail "$option requires an argument. Run with --help for usage."
 				fi
 				value=$1
 				shift
 			fi
 			if [ -z "$value" ]; then
-				fail "$option needs a value after it. Run the script with --help to see its options."
+				fail "$option requires an argument. Run with --help for usage."
 			fi
 			;;
 		*)
 			if [ "$given" = 1 ]; then
-				fail "$option takes no value. Run the script with --help to see its options."
+				fail "$option does not accept an argument. Run with --help for usage."
 			fi
 			;;
 		esac
@@ -359,7 +347,7 @@ parse() {
 			usage
 			exit 0
 			;;
-		*) fail "There is no option $option. Run the script with --help to see its options." ;;
+		*) fail "Unknown option: $option. Run with --help for usage." ;;
 		esac
 	done
 	check_options
@@ -367,7 +355,7 @@ parse() {
 
 add_without() {
 	if ! shaped "$1" '^[a-z0-9][a-z0-9._-]{0,63}$'; then
-		fail "$1 is no name of a program. Programs are named in lower case, such as chromium or cua-driver."
+		fail "Invalid component name '$1' (expected lowercase identifier such as chromium or cua-driver)."
 	fi
 	case "
 $without
@@ -384,31 +372,31 @@ $1"
 	fi
 }
 
-# Refuses options that can't go together or hold no value of their kind
+# Validate parsed options
 check_options() {
 	if [ -n "$channel" ]; then
 		if ! shaped "$channel" '^[a-z0-9]+(-[a-z0-9]+)*$' || [ "${#channel}" -gt 32 ]; then
-			fail "$channel is no channel name: a channel is named with lower case letters and digits joined by dashes, such as stable, main or canary."
+			fail "Invalid channel name '$channel': use up to 32 lowercase alphanumeric characters and hyphens (e.g., stable, main, canary)."
 		fi
 	fi
 	if [ -n "$version" ]; then
 		version=${version#v}
 		if ! shaped "$version" '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
-			fail "$version is no version of icebath, such as 1.4.2 or 1.5.0-main.4."
+			fail "Invalid version '$version' (expected e.g. 1.4.2 or 1.5.0-main.4)."
 		fi
 	fi
 	if [ -n "$checkout" ] && [ -n "$from" ]; then
-		fail "--checkout publishes a program built in a checkout and --from installs a release, so give one of them."
+		fail "Cannot combine --checkout and --from."
 	fi
 	if [ -n "$checkout" ] && { [ -n "$version" ] || [ "$channel_given" = 1 ]; }; then
-		fail "--checkout publishes the program built in the checkout, which has no release to choose, so leave out --version and --channel."
+		fail "Cannot combine --checkout with --version or --channel."
 	fi
 	if [ -n "$version" ] && [ "$channel_given" = 1 ] && [ -z "$from" ]; then
-		note "The channel $channel is kept for updates, and this install takes the release $version."
+		note "Keeping channel '$channel' for future updates while installing release $version."
 	fi
 	for folder in "$tree" "$bin" "$from" "$checkout"; do
 		if [ -n "$folder" ] && ! absolute "$folder"; then
-			fail "$folder is no whole path. Give folders starting at /, such as \$HOME/apps/icebath."
+			fail "Path must be absolute: '$folder' (e.g., \$HOME/apps/icebath)."
 		fi
 	done
 	if [ -z "$repository" ]; then
@@ -417,12 +405,12 @@ check_options() {
 	parse_repository "$repository"
 	token=${ICEBATH_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}
 	if [ -n "$token" ] && ! shaped "$token" '^[A-Za-z0-9_.-]+$'; then
-		warn "GITHUB_TOKEN holds characters no GitHub token has, so it is not sent."
+		warn "GITHUB_TOKEN contains invalid characters; ignoring it."
 		token=''
 	fi
 }
 
-# The web page, API and name of the repository an address names, in https form or as ssh gives it, as internal/update reads them
+# Parse GitHub HTTPS or SSH repository URL into web and API endpoints
 parse_repository() {
 	raw=$1
 	case $raw in
@@ -442,20 +430,20 @@ parse_repository() {
 		repo_path=${repo_path#/}
 		;;
 	*)
-		fail "$raw names no repository: give the address of one, such as $DEFAULT_REPOSITORY."
+		fail "Invalid repository URL '$raw'; expected e.g. $DEFAULT_REPOSITORY."
 		;;
 	esac
 	repo_path=${repo_path%/}
 	repo_path=${repo_path%.git}
 	case $repo_path in
 	*/*) ;;
-	*) fail "$raw names no repository: give the address of one, such as $DEFAULT_REPOSITORY." ;;
+	*) fail "Invalid repository URL '$raw'; expected e.g. $DEFAULT_REPOSITORY." ;;
 	esac
 	repo_owner=${repo_path%%/*}
 	repo_name=${repo_path#*/}
 	if [ -z "$host" ] || ! shaped "$repo_owner" '^[A-Za-z0-9._-]+$' || ! shaped "$repo_name" '^[A-Za-z0-9._-]+$' ||
 		! shaped "$host" '^[A-Za-z0-9.:-]+$'; then
-		fail "$raw names no repository: give the address of one, such as $DEFAULT_REPOSITORY."
+		fail "Invalid repository URL '$raw'; expected e.g. $DEFAULT_REPOSITORY."
 	fi
 	repo_web="$scheme://$host/$repo_owner/$repo_name"
 	if [ "$(printf '%s' "$host" | tr 'A-Z' 'a-z')" = github.com ]; then
@@ -464,11 +452,11 @@ parse_repository() {
 		repo_api="$scheme://$host/api/v3/repos/$repo_owner/$repo_name"
 	fi
 	if [ "$scheme" = http ]; then
-		warn "$repo_web is reached over plain http, where anyone on the way can change what is downloaded."
+		warn "$repo_web uses plain HTTP; downloads are unencrypted and unauthenticated at transport level."
 	fi
 }
 
-# The system, the processor and what kind of place this is: Termux, WSL, a container
+# Detect OS, CPU architecture, WSL, Termux, and container environment
 detect_platform() {
 	kernel=$(uname -s)
 	machine=$(uname -m)
@@ -482,17 +470,17 @@ detect_platform() {
 	case $kernel in
 	Linux)
 		os=linux
-		# Termux runs the builds for Android, which run on its own C library
+		# Termux runs Android binaries linked against Bionic
 		if [ "$termux" = 1 ]; then
 			os=android
 		fi
 		;;
 	Darwin) os=darwin ;;
 	MINGW* | MSYS* | CYGWIN* | Windows_NT)
-		fail "This shell runs on Windows, where icebath installs with PowerShell. Open PowerShell and run: irm $SITE | iex"
+		fail "This shell runs on Windows. Open PowerShell and run: irm $SITE | iex"
 		;;
 	*)
-		fail "icebath has no build for $kernel. It runs on Linux, macOS and Windows; on Windows open PowerShell and run: irm $SITE | iex"
+		fail "Unsupported OS: $kernel. icebath supports Linux, macOS, and Windows (PowerShell: irm $SITE | iex)."
 		;;
 	esac
 	case $os:$machine in
@@ -502,7 +490,7 @@ detect_platform() {
 	android:i686 | android:i386) arch=386 ;;
 	*:aarch64 | *:arm64 | *:armv8*) arch=arm64 ;;
 	*)
-		fail "icebath has no build for the $machine processor of this computer. Its builds are for x86_64 (amd64) and arm64 processors, and in Termux for 32 bit ARM and x86 too."
+		fail "Unsupported architecture: $machine (supported: x86_64/amd64, arm64; plus 32-bit ARM and x86 on Termux)."
 		;;
 	esac
 	if [ "$os" = darwin ] && [ "$arch" = amd64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
@@ -518,8 +506,7 @@ detect_platform() {
 	fi
 }
 
-# Whether this Linux has the loader of glibc that the program of icebath starts with; as root on Alpine gcompat is installed, which gives
-# it, and otherwise the words say what to do
+# Verify Linux glibc dynamic linker exists; install gcompat on Alpine as root if possible
 check_loader() {
 	if [ "$os" != linux ]; then
 		return 0
@@ -539,28 +526,28 @@ check_loader() {
 	done
 	if [ "$musl" = 1 ] && command -v apk >/dev/null 2>&1; then
 		if [ "$(id -u)" = 0 ]; then
-			step "Installing gcompat, which runs programs built for glibc on this musl system"
-			apk add --no-cache gcompat >&2 || fail "gcompat could not be installed. Install it with apk add gcompat, then run this script again."
+			step "Installing gcompat for glibc binary compatibility on musl"
+			apk add --no-cache gcompat >&2 || fail "Failed to install gcompat. Run 'apk add gcompat' and retry."
 			if [ -e "$loader" ]; then
 				return 0
 			fi
-			fail "gcompat is installed and $loader is still missing, so icebath can't start here."
+			fail "gcompat is installed, but $loader is still missing."
 		fi
-		fail "This system runs on musl, and icebath is built for glibc. Install gcompat, which runs it here, then run this script again: sudo apk add gcompat"
+		fail "This system uses musl libc, and icebath requires glibc compatibility. Run 'sudo apk add gcompat' and retry."
 	fi
 	if [ "$musl" = 1 ]; then
-		fail "This system runs on musl, and icebath is built for glibc, whose loader $loader is missing. Install a glibc compatibility layer such as gcompat, then run this script again."
+		fail "This system uses musl libc and is missing $loader. Install a glibc compatibility layer (such as gcompat) and retry."
 	fi
 	if [ -e /etc/NIXOS ]; then
-		fail "NixOS has no $loader for programs it did not build. Turn on programs.nix-ld in your configuration, which gives it, then run this script again."
+		fail "NixOS requires programs.nix-ld to provide $loader for prebuilt binaries. Enable it and retry."
 	fi
 	if [ "$(getconf LONG_BIT 2>/dev/null || echo 64)" = 32 ]; then
-		fail "This system runs 32 bit programs on a 64 bit processor, and icebath is built for 64 bit systems only. Install the 64 bit system of this computer to run it."
+		fail "This system runs a 32-bit userland on a 64-bit CPU; icebath requires a 64-bit OS."
 	fi
-	fail "icebath needs $loader, the loader of glibc, which this system lacks."
+	fail "Missing required glibc dynamic linker: $loader."
 }
 
-# Commands the script runs, checked before anything is written
+# Verify required CLI tools and normalize lowercase proxy environment variables
 check_tools() {
 	for tool in uname id mkdir rm mv cp chmod ln cat sed awk grep tr cut head tail od wc dirname basename date sleep; do
 		need "$tool" coreutils
@@ -577,7 +564,7 @@ check_tools() {
 				busybox_wget=1
 			fi
 		elif [ -z "$from" ]; then
-			fail "This script downloads with curl or wget, and this system has neither. $(packages_hint curl)"
+			fail "Either curl or wget is required to download releases. $(packages_hint curl)"
 		else
 			fetcher=none
 		fi
@@ -588,10 +575,10 @@ check_tools() {
 		elif command -v openssl >/dev/null 2>&1; then
 			hasher=openssl
 		else
-			fail "This script checks the download with sha256sum, shasum or openssl, and this system has none of them. $(packages_hint coreutils)"
+			fail "Requires sha256sum, shasum, or openssl to verify checksums. $(packages_hint coreutils)"
 		fi
 	fi
-	# wget reads the proxy only from the variables in lower case
+	# wget reads lowercase proxy variables only
 	if [ -n "${HTTPS_PROXY:-}" ] && [ -z "${https_proxy:-}" ]; then
 		https_proxy=$HTTPS_PROXY
 		export https_proxy
@@ -606,7 +593,7 @@ check_tools() {
 	fi
 }
 
-# Follows the links of a path to the file it leads to, the path as it is when a link leads nowhere
+# Follow symlinks up to 40 hops
 resolve() {
 	resolved=$1
 	hops=0
@@ -624,12 +611,12 @@ resolve() {
 	printf '%s' "$resolved"
 }
 
-# A value of a stamp, the first line of the name; empty when the stamp has none
+# Read first matching key=value from stamp file
 stamp_value() {
 	sed -n "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*//p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'
 }
 
-# The folder a program sits in that holds a stamp, as install.Of looks for it: the program's folder, else the one above; empty for none
+# Find directory containing .icebath-install (binary dir or parent)
 stamped_tree() {
 	folder=$(dirname "$1")
 	for candidate in "$folder" "$(dirname "$folder")"; do
@@ -641,7 +628,7 @@ stamped_tree() {
 	return 0
 }
 
-# Who keeps a program when a package manager or an image does, as internal/install/steward.go tells them: the words of it, empty for none
+# Identify package manager or container image owning $1
 steward_of() {
 	case $1 in
 	/nix/store/*) printf 'Nix' ;;
@@ -649,7 +636,7 @@ steward_of() {
 	*/pipx/venvs/* | */site-packages/*) printf 'pipx' ;;
 	*)
 		if [ -f /etc/icebath/image-provenance.json ]; then
-			printf 'the container image of icebath'
+			printf 'the icebath container image'
 		elif command -v dpkg-query >/dev/null 2>&1 && dpkg-query -S "$1" >/dev/null 2>&1; then
 			if [ "${termux:-0}" = 1 ]; then
 				printf 'a Termux package'
@@ -667,15 +654,14 @@ steward_of() {
 	esac
 }
 
-# Where the program and its command go: for everyone of the computer when the script runs as root, else for the person; an earlier install
-# of the script found on the PATH is installed over in its place unless --dir names another
+# Determine install directory and bin directory
 decide_places() {
 	system=0
 	if [ "$(id -u)" = 0 ]; then
 		system=1
 	fi
 	if [ -z "${HOME:-}" ] || ! absolute "$HOME"; then
-		fail "HOME names no folder, so the script can't tell where your files go. Set HOME and run it again."
+		fail "HOME is unset or not an absolute path; set HOME and retry."
 	fi
 	existing=''
 	existing_tree=''
@@ -693,7 +679,7 @@ decide_places() {
 	elif [ -z "$tree" ] && [ "$existing_method" = script ] && [ "$existing" = "$existing_tree/icebath" ]; then
 		tree=$existing_tree
 		if [ "$tree" = /usr/local/lib/icebath ] && [ "$system" = 0 ]; then
-			fail "icebath is installed for everyone of this computer in $tree. Run the script with sudo to install over it, or pass --dir to install one for you alone."
+			fail "icebath is installed system-wide in $tree. Re-run with sudo to upgrade, or pass --dir for a user install."
 		fi
 	fi
 	if [ -z "$tree" ]; then
@@ -708,7 +694,7 @@ decide_places() {
 	tree=${tree%/}
 	if [ -z "$bin" ]; then
 		if [ "$termux" = 1 ]; then
-			# Termux puts its bin folder, the person's own, on the PATH of every shell it starts
+			# Termux includes its bin directory on PATH by default
 			bin=${PREFIX:-/data/data/com.termux/files/usr}/bin
 		elif [ "$system" = 1 ] && [ "$tree" = /usr/local/lib/icebath ]; then
 			bin=/usr/local/bin
@@ -730,19 +716,18 @@ decide_places() {
 	fi
 	bin=${bin%/}
 	if [ "$system" = 1 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
-		note "The script runs with sudo, so icebath is installed for everyone of this computer, and its updates need sudo too. Run it without sudo to install it for $SUDO_USER alone."
+		note "Running under sudo: installing system-wide for all users (future updates will also require sudo). Run without sudo to install for $SUDO_USER only."
 	fi
 	if [ -e "$tree" ] && [ ! -d "$tree" ]; then
-		fail "$tree is a file, not a folder. Pass --dir to put icebath in another folder."
+		fail "$tree exists and is a file, not a directory. Pass --dir to choose another location."
 	fi
 	if [ -n "$bin" ] && [ -d "$bin/icebath" ]; then
-		fail "$bin/icebath is a folder, so no command of that name can go there. Pass --bin to put the command in another folder."
+		fail "$bin/icebath is a directory. Pass --bin to choose another bin directory."
 	fi
 	check_launcher
 }
 
-# Whether the command icebath of the folder of commands may be replaced: missing, a link that leads nowhere or to an icebath an installer
-# of icebath placed, or a program of icebath copied there by hand; another program's command is never touched
+# Verify $bin/icebath can be safely replaced without clobbering unrelated binaries
 check_launcher() {
 	launcher=''
 	if [ -z "$bin" ]; then
@@ -759,31 +744,31 @@ check_launcher() {
 		fi
 		leads_tree=$(stamped_tree "$leads")
 		if [ -n "$leads_tree" ]; then
-			note "The command $launcher ran the icebath at $leads, which this install takes over."
+			note "Replacing icebath symlink at $launcher (previously pointed to $leads)."
 			return 0
 		fi
 		owner=$(steward_of "$leads")
 		if [ -n "$owner" ]; then
-			fail "The command $launcher is the icebath $owner installed. Remove that one first, or pass --bin to put this install's command in another folder."
+			fail "$launcher is managed by $owner. Remove that installation first or pass --bin for a different directory."
 		fi
 		if grep -q -F 'github.com/nickheyer/icebath' "$leads" 2>/dev/null; then
-			note "The command $launcher ran the icebath at $leads, which this install takes over."
+			note "Replacing icebath symlink at $launcher (previously pointed to $leads)."
 			return 0
 		fi
-		fail "The command $launcher leads to $leads, which is no icebath. Pass --bin to put the command icebath in another folder."
+		fail "$launcher points to $leads, which is not icebath. Pass --bin to choose another directory."
 	fi
 	if grep -q -F 'github.com/nickheyer/icebath' "$launcher" 2>/dev/null || grep -q -F "$tree" "$launcher" 2>/dev/null; then
-		note "$launcher is an icebath put there by hand, which this install replaces with its command."
+		note "Replacing manually copied icebath binary at $launcher with a symlink."
 		return 0
 	fi
-	fail "$launcher is a program that is no icebath. Pass --bin to put the command icebath in another folder."
+	fail "$launcher is an unrelated binary. Pass --bin to choose another directory."
 }
 
-# Says what of an earlier install this one changes, and which icebath a shell runs when another stays
+# Inform user about existing icebath installations
 tell_existing() {
 	if [ -z "$existing" ] || [ "$existing" = "$tree/icebath" ]; then
 		if [ -f "$tree/icebath" ]; then
-			note "icebath is installed in $tree already, so this install replaces it there."
+			note "Replacing existing icebath installation in $tree."
 		fi
 		return 0
 	fi
@@ -791,38 +776,36 @@ tell_existing() {
 		return 0
 	fi
 	if [ "$existing_method" = checkout ]; then
-		note "The command icebath ran the source checkout at $existing_tree. New shells run this install; setup-icebath.sh there publishes the checkout again."
+		note "icebath currently points to checkout at $existing_tree. New shells will use this install; run setup-icebath.sh there to re-publish the checkout."
 		return 0
 	fi
 	if [ -n "$existing_tree" ] && [ "$existing_method" = script ]; then
-		note "Another install of icebath is at $existing_tree. Open it and type /uninstall to remove it; new shells run this one."
+		note "Another icebath installation exists at $existing_tree (run /uninstall in it to remove); new shells will use this install."
 		return 0
 	fi
 	owner=$(steward_of "$existing")
 	if [ -n "$owner" ]; then
-		note "$owner installed icebath too, at $existing. New shells run this install, as $bin comes first on their PATH; remove the other with $owner's own command if you no longer want it."
+		note "Another icebath installation managed by $owner exists at $existing. New shells will use this install first on PATH; uninstall the other via $owner if unwanted."
 		return 0
 	fi
 	if [ "$(dirname "$existing")" != "$bin" ]; then
-		note "Another icebath is at $existing. New shells run this install, as $bin comes first on their PATH."
+		note "Another icebath installation exists at $existing. New shells will use this install first on PATH."
 	fi
 }
 
-# Makes the private folder of the downloads, removed on every exit
 make_work() {
 	parent=${TMPDIR:-/tmp}
 	parent=${parent%/}
 	work=$(mktemp -d "$parent/icebath-install.XXXXXX" 2>/dev/null || true)
 	if [ -z "$work" ]; then
 		work=$parent/icebath-install.$$
-		(umask 077 && mkdir "$work") || fail "No folder for the download could be made in $parent. Set TMPDIR to a folder you can write."
+		(umask 077 && mkdir "$work") || fail "Failed to create temporary directory in $parent. Set TMPDIR to a writable directory."
 	fi
 	chmod 700 "$work"
 	work=$(cd "$work" && pwd -P)
 }
 
-# One request with curl or wget into the file: the HTTP status in status, 000 when nothing answered, the exit code of the program in
-# code, and what it said of an error kept for the words
+# Perform one HTTP request into $req_out; sets $status, $code, and $work/error
 request() {
 	req_url=$1 req_out=$2 req_api=$3 req_resume=$4
 	status=000
@@ -885,21 +868,20 @@ request() {
 	esac
 }
 
-# Words of why nothing answered, from the error the download said
+# Format unreachable-host error message
 unreached() {
 	said=''
 	if [ -f "$work/error" ]; then
 		said=$(tr '\n' ' ' <"$work/error" | sed 's/  */ /g; s/ $//' | cut -c 1-300)
 	fi
 	if [ -n "$said" ]; then
-		printf '%s can'"'"'t be reached (%s). Check the network of this computer, or set https_proxy to the proxy it goes through.' "$1" "$said"
+		printf '%s is unreachable (%s). Check your internet connection or set https_proxy.' "$1" "$said"
 	else
-		printf '%s can'"'"'t be reached. Check the network of this computer, or set https_proxy to the proxy it goes through.' "$1"
+		printf '%s is unreachable. Check your internet connection or set https_proxy.' "$1"
 	fi
 }
 
-# Fetches a file whole, five tries with a growing pause, a partial file resumed on the next try: whether it came, the status of the last
-# answer left in status
+# Download $dl_url to $dl_out with up to 5 attempts and range resume
 download() {
 	dl_url=$1 dl_out=$2
 	rm -f "$dl_out"
@@ -918,14 +900,14 @@ download() {
 			fi
 			;;
 		416)
-			# Asked to resume a file that is whole already
+			# Range not satisfiable (416): file is already complete
 			if [ "$dl_resume" = 1 ]; then
 				return 0
 			fi
 			;;
 		404 | 410) return 1 ;;
 		esac
-		# A server that sent the file whole where the rest was asked for can't resume it: the next try starts over
+		# Server ignored range request and returned full 200 or curl 33: restart from scratch
 		if [ "$dl_resume" = 1 ] && { [ "$status" = 200 ] || [ "$code" = 33 ]; }; then
 			rm -f "$dl_out"
 		fi
@@ -936,19 +918,18 @@ download() {
 	return 1
 }
 
-# Fetches a file of a release whole, or stops with the words of why it did not come
+# Download a release asset or abort
 release_file() {
 	if ! download "$1" "$2"; then
 		case $status in
-		404 | 410) fail "The release ${tag#v} lists $3, and $repo_web has nothing at its address, so nothing was installed." ;;
-		000) fail "$3 could not be downloaded. $(unreached "$repo_web")" ;;
+		404 | 410) fail "Release ${tag#v} lists $3, but it returned 404/410 from $repo_web; installation aborted." ;;
+		000) fail "Failed to download $3. $(unreached "$repo_web")" ;;
 		esac
-		fail "$3 could not be downloaded: the answer was $status. Run the script again in a while."
+		fail "Failed to download $3 (HTTP $status). Try again later."
 	fi
 }
 
-# Reads GitHub's API into the file, a refused token left out from then on, five tries for a network that fails: stops with the words of
-# what went wrong, or returns 1 for nothing at the address with missing, and for any failure with soft
+# Query GitHub API into $api_out; clears invalid token on 401 and retries transient errors up to 5 times
 api() {
 	api_url=$1 api_out=$2 api_mode=${3:-}
 	api_attempt=0
@@ -963,7 +944,7 @@ api() {
 			;;
 		401)
 			if [ -n "$token" ]; then
-				warn "GitHub refused the token of GITHUB_TOKEN, so the script asks without it."
+				warn "GitHub rejected GITHUB_TOKEN (401); retrying unauthenticated."
 				token=''
 				continue
 			fi
@@ -982,14 +963,14 @@ api() {
 				if [ -n "$until" ]; then
 					until=" until $until"
 				fi
-				fail "GitHub refuses more requests from this computer$until. Set GITHUB_TOKEN to a token of your GitHub account, which GitHub allows far more, and run the script again."
+				fail "GitHub API rate limit exceeded$until. Set GITHUB_TOKEN and try again."
 			fi
 			;;
 		404)
 			if [ -n "$api_mode" ]; then
 				return 1
 			fi
-			fail "GitHub has nothing at $api_url."
+			fail "GitHub returned 404 for $api_url."
 			;;
 		000 | 5??)
 			if [ "$api_attempt" -lt 5 ]; then
@@ -1007,21 +988,21 @@ api() {
 		if [ "$api_mode" = soft ]; then
 			return 1
 		fi
-		fail "GitHub answered $status for $api_url, so the release could not be read. Run the script again in a while."
+		fail "GitHub returned HTTP $status for $api_url; try again later."
 	done
 }
 
-# Every value of a JSON file as path, tab, value
+# Flatten JSON into "path\tvalue" lines
 flatten() {
-	awk "$JSON_AWK" "$1" >"$1.flat" || fail "$2 does not read as JSON."
+	awk "$JSON_AWK" "$1" >"$1.flat" || fail "Invalid JSON in $2."
 }
 
-# The value at the path of a flattened JSON file, empty when it has none
+# Look up path in flattened JSON
 value() {
 	awk -F "$tab" -v want="$2" '$1 == want { print $2; exit }' "$1.flat"
 }
 
-# A field of the asset of the name in a flattened release, empty when it lists none
+# Look up asset field by filename in flattened release JSON
 asset() {
 	awk -F "$tab" -v name="$2" -v field="$3" '
 		$1 ~ /^assets\.[0-9]+\.name$/ && $2 == name { split($1, parts, "."); want = "assets." parts[2] "." field }
@@ -1029,33 +1010,33 @@ asset() {
 		END { if (want != "" && (want in seen)) print seen[want] }' "$1.flat"
 }
 
-# Whether a version comes before another by semantic versioning
+# Check whether semver $1 < $2
 older() {
 	[ "$(awk -v a="$1" -v b="$2" "$SEMVER_AWK")" = -1 ]
 }
 
-# Name of the release archive of a version, as Archive of internal/install names the full build, the one a release ships
+# Release archive filename for tag $1
 archive_name() {
 	printf 'icebath_%s_%s_%s.tar.gz' "${1#v}" "$os" "$arch"
 }
 
-# Reads the release of the tag, a draft refused
+# Fetch release metadata for tag $1, rejecting drafts
 read_tagged() {
 	api "$repo_api/releases/tags/$1" "$work/release.json" missing ||
-		fail "$repo_web has not published the release $1. Its releases are listed at $repo_web/releases."
-	flatten "$work/release.json" "The release $1"
+		fail "Release $1 not found in $repo_web (see $repo_web/releases)."
+	flatten "$work/release.json" "release $1"
 	if [ "$(value "$work/release.json" draft)" = true ]; then
-		fail "The release $1 of $repo_web is a draft, which nobody may install yet."
+		fail "Release $1 in $repo_web is a draft and cannot be installed."
 	fi
 }
 
-# The newest published release built from the branch, prereleases among them, as internal/update reads them: its tag
+# Find newest published release targeting branch $1 (including prereleases)
 newest_of_branch() {
 	best='' best_at=''
 	page=1
 	while [ "$page" -le 10 ]; do
 		api "$repo_api/releases?per_page=100&page=$page" "$work/page.json"
-		flatten "$work/page.json" "The list of releases of $repo_web"
+		flatten "$work/page.json" "release list from $repo_web"
 		count=$(awk -F "$tab" '{ split($1, parts, "."); if (parts[1] ~ /^[0-9]+$/ && parts[1] + 1 > n) n = parts[1] + 1 } END { print n + 0 }' "$work/page.json.flat")
 		found=$(awk -F "$tab" -v branch="$1" '
 			{ at = index($1, "."); if (at == 0) next; i = substr($1, 1, at - 1); field = substr($1, at + 1); values[i, field] = $2; ids[i] = 1 }
@@ -1079,85 +1060,84 @@ newest_of_branch() {
 		page=$((page + 1))
 	done
 	if [ -z "$best" ]; then
-		fail "$repo_web has not published a release built from the branch $1."
+		fail "No published release found for branch '$1' in $repo_web."
 	fi
 	printf '%s' "$best"
 }
 
-# Reads a file of the channel archive into the work folder, checked against the digest its channel pins and against its signature: 1 when
-# the archive has no such file
+# Fetch and verify a file from the channel archive; returns 1 on 404/410
 archive_file() {
 	af_key=$1 af_out=$2 af_digest=$3
 	if ! shaped "$af_key" '^[A-Za-z0-9._/-]+$' || [ "${af_key#*..}" != "$af_key" ]; then
-		fail "$af_key is no file of the channel archive."
+		fail "Invalid channel archive path: $af_key"
 	fi
 	if [ "$fetcher" = none ]; then
-		fail "Channels other than stable and main are read from the channel archive, which needs curl or wget. $(packages_hint curl)"
+		fail "Channels other than stable and main require curl or wget. $(packages_hint curl)"
 	fi
-	# The archive may not send the script elsewhere, as internal/update/archive.go refuses it
+	# Disallow redirects from channel archive (matches internal/update/archive.go)
 	stay=1
 	if ! download "$CHANNEL_ARCHIVE/$af_key" "$af_out"; then
 		stay=0
 		case $status in
 		404 | 410) return 1 ;;
-		000) fail "$(unreached 'The channel archive')" ;;
+		000) fail "$(unreached 'Channel archive')" ;;
 		esac
-		fail "The channel archive answered $status for $af_key."
+		fail "Channel archive returned HTTP $status for $af_key."
 	fi
 	stay=0
 	if [ -n "$af_digest" ] && [ "$(sha256 "$af_out")" != "$af_digest" ]; then
-		fail "The file $af_key of the channel archive is not the one its channel names, so it was not trusted."
+		fail "Checksum mismatch for channel archive file $af_key; aborting."
 	fi
 	if [ -n "$TRUSTED_KEYS" ] && [ "$unsigned" = 0 ]; then
 		stay=1
 		if ! download "$CHANNEL_ARCHIVE/$af_key.sig" "$af_out.sig"; then
 			stay=0
-			fail "The file $af_key of the channel archive carries no signature, so it was not trusted."
+			fail "Channel archive file $af_key is missing a .sig signature; aborting."
 		fi
 		stay=0
-		check_signature "$af_out" "$af_out.sig" '' "the file $af_key of the channel archive"
+		check_signature "$af_out" "$af_out.sig" '' "channel archive file $af_key"
 	fi
 	return 0
 }
 
-# Reads and checks the record of a channel of the archive, as internal/update/archive.go does
+# Fetch and validate channel record (matches internal/update/archive.go)
 channel_record() {
 	cr_name=$1 cr_out=$work/channel-$1.json
 	archive_file "channels/$cr_name.json" "$cr_out" '' ||
-		fail "There is no channel $cr_name. The channels are stable, main and those of $CHANNEL_ARCHIVE/channels."
-	flatten "$cr_out" "The record of the channel $cr_name"
+		fail "Unknown channel '$cr_name'. Available channels: stable, main, or those in $CHANNEL_ARCHIVE/channels."
+	flatten "$cr_out" "channel record for $cr_name"
 	slug=$(printf '%s/%s' "$repo_owner" "$repo_name" | tr 'A-Z' 'a-z')
 	if [ "$(value "$cr_out" schema)" != 1 ]; then
-		fail "The record of the channel $cr_name is of a kind this script can't read. Install the stable channel first."
+		fail "Channel '$cr_name' uses an unsupported schema version. Update via the stable channel first."
 	fi
 	if [ "$(value "$cr_out" name)" != "$cr_name" ]; then
-		fail "The record of the channel $cr_name names another channel, so it was not trusted."
+		fail "Channel record for '$cr_name' has mismatched name; aborting."
 	fi
 	if [ "$(value "$cr_out" repository | tr 'A-Z' 'a-z')" != "$slug" ]; then
-		fail "The channel $cr_name is of another repository than $repo_web."
+		fail "Channel '$cr_name' belongs to a different repository than $repo_web."
 	fi
 	case $(value "$cr_out" state) in
 	active | retired) ;;
-	*) fail "The record of the channel $cr_name says it is in no state a channel can be." ;;
+	*) fail "Channel '$cr_name' has an invalid state." ;;
 	esac
 	case $(value "$cr_out" policy) in
 	release) ;;
 	branch)
 		branch=$(value "$cr_out" branch)
 		if [ -z "$branch" ] || [ "${branch#*..}" != "$branch" ] || [ "${branch#-}" != "$branch" ] || ! shaped "$branch" '^[A-Za-z0-9._/-]+$'; then
-			fail "The channel $cr_name follows no branch a release can be built from."
+			fail "Channel '$cr_name' references an invalid branch name."
 		fi
 		;;
-	*) fail "The record of the channel $cr_name says it delivers something this script can't follow." ;;
+	*) fail "Channel '$cr_name' has an unsupported delivery policy." ;;
 	esac
 	for part in head retired.head; do
 		if [ -n "$(value "$cr_out" "$part.manifest")" ] && ! valid_head "$cr_out" "$part"; then
-			fail "The head of the channel $cr_name does not read."
+			fail "Channel '$cr_name' has an invalid head reference."
 		fi
 	done
 }
 
-# Whether a head of a record names a manifest of the archive by its digest
+# Validate channel head fields
 valid_head() {
 	sequence=$(value "$1" "$2.sequence")
 	shaped "$sequence" '^[1-9][0-9]*$' &&
@@ -1165,7 +1145,7 @@ valid_head() {
 		shaped "$(value "$1" "$2.sha256")" '^[0-9a-f]{64}$'
 }
 
-# The tag a channel of the archive comes to, a retired one followed to where it sends its followers; commit set from its manifest
+# Resolve tag and commit for an archive channel, following retired redirects
 resolve_channel() {
 	asked=$1
 	channel_record "$asked"
@@ -1178,12 +1158,12 @@ resolve_channel() {
 		destination=$(value "$record" retired.destination)
 		minimum=$(value "$record" retired.minimum)
 		if [ -z "$destination" ] || ! shaped "$destination" '^[a-z0-9]+(-[a-z0-9]+)*$' || [ -z "$minimum" ] || ! valid_head "$record" retired.head; then
-			fail "The channel $asked is retired without saying where its followers go."
+			fail "Retired channel '$asked' is missing a valid destination."
 		fi
 		if [ "$destination" = "$asked" ]; then
-			fail "The channel $asked is retired into itself."
+			fail "Retired channel '$asked' points to itself."
 		fi
-		note "The channel $asked is retired; its followers go to $destination."
+		note "Channel '$asked' is retired; redirecting to '$destination'."
 		if [ "$destination" = stable ] || [ "$destination" = main ]; then
 			channel=$destination
 			resolve_tag
@@ -1192,10 +1172,10 @@ resolve_channel() {
 		channel_record "$destination"
 		terminal=$work/channel-$destination.json
 		if [ "$(value "$terminal" state)" != active ] || [ "$(value "$terminal" policy)" != release ] || ! valid_head "$terminal" head; then
-			fail "The channel $asked is retired into $destination, which does not deliver releases."
+			fail "Channel '$asked' redirects to '$destination', which does not publish releases."
 		fi
 		if [ "$(value "$record" retired.head.sequence)" -gt "$(value "$terminal" head.sequence)" ]; then
-			fail "The channel $asked is retired into a build $destination never published."
+			fail "Channel '$asked' references a build sequence newer than '$destination' has published."
 		fi
 		head=retired.head
 		target=$destination
@@ -1206,31 +1186,31 @@ resolve_channel() {
 		return 0
 	fi
 	if ! valid_head "$record" "$head"; then
-		fail "The channel $target has not published a build yet."
+		fail "Channel '$target' has not published any builds yet."
 	fi
 	sequence=$(value "$record" "$head.sequence")
 	manifest=$work/manifest.json
 	archive_file "$(value "$record" "$head.manifest")" "$manifest" "$(value "$record" "$head.sha256")" ||
-		fail "The build the channel $target names is not in the channel archive."
-	flatten "$manifest" "The build of the channel $target"
+		fail "Build manifest for channel '$target' is missing from the channel archive."
+	flatten "$manifest" "build manifest for channel $target"
 	built_version=$(value "$manifest" version)
 	tag=$(value "$manifest" tag)
 	commit=$(value "$manifest" commit)
 	if [ "$(value "$manifest" schema)" != 1 ] || [ "$(value "$manifest" channel)" != "$target" ] ||
 		[ "$(value "$manifest" sequence)" != "$sequence" ] ||
 		[ "$(value "$manifest" repository | tr 'A-Z' 'a-z')" != "$(printf '%s/%s' "$repo_owner" "$repo_name" | tr 'A-Z' 'a-z')" ]; then
-		fail "The build the channel $target names is not of that channel, so it was not trusted."
+		fail "Build manifest for channel '$target' failed validation; aborting."
 	fi
 	if ! shaped "$commit" '^[0-9a-f]{40}$' || [ -z "$tag" ] || ! shaped "${built_version#v}" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' ||
 		[ "${tag#v}" != "${built_version#v}" ]; then
-		fail "The build of the channel $target names no commit, tag and version that agree."
+		fail "Build manifest for channel '$target' has inconsistent commit, tag, or version."
 	fi
 	if [ -n "$minimum" ] && older "$built_version" "$minimum"; then
-		fail "The channel $asked is retired into $target $built_version, older than the $minimum it asks for."
+		fail "Retired channel '$asked' redirected to $target $built_version, which is older than minimum version $minimum."
 	fi
 }
 
-# The tag the channel or the version asked for comes to
+# Resolve release tag from explicit version or channel
 resolve_tag() {
 	commit=''
 	if [ -n "$version" ]; then
@@ -1239,12 +1219,12 @@ resolve_tag() {
 	fi
 	case ${channel:-stable} in
 	stable)
-		api "$repo_api/releases/latest" "$work/latest.json" missing || fail "$repo_web has not published a stable release yet. Pass --channel main for its newest build."
-		flatten "$work/latest.json" "The latest release of $repo_web"
+		api "$repo_api/releases/latest" "$work/latest.json" missing || fail "No stable release published yet in $repo_web. Pass --channel main for the latest build."
+		flatten "$work/latest.json" "latest release from $repo_web"
 		tag=$(value "$work/latest.json" tag_name)
 		if [ "$(value "$work/latest.json" draft)" = true ] || [ "$(value "$work/latest.json" prerelease)" = true ] ||
 			! shaped "$tag" '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
-			fail "The latest release of $repo_web, $tag, is no stable release."
+			fail "Latest release $tag in $repo_web is not a valid stable release."
 		fi
 		;;
 	main) tag=$(newest_of_branch main) ;;
@@ -1252,11 +1232,11 @@ resolve_tag() {
 	esac
 }
 
-# Chooses the release, reads where its files are, and fetches them: the archive, the checksums and their signature
+# Resolve release metadata and download checksums, signature, and archive
 fetch_release() {
 	resolve_tag
 	if ! shaped "$tag" '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-		fail "The release $tag is named as no version of icebath is."
+		fail "Invalid release tag format: $tag."
 	fi
 	read_tagged "$tag"
 	published=$(value "$work/release.json" published_at)
@@ -1266,22 +1246,22 @@ fetch_release() {
 	sums_url=$(asset "$work/release.json" checksums.txt browser_download_url)
 	signature_url=$(asset "$work/release.json" checksums.txt.sig browser_download_url)
 	if [ -z "$archive_url" ]; then
-		fail "The release $tag has no build for $os/$arch ($archive). Its files are listed at $repo_web/releases/tag/$tag."
+		fail "Release $tag has no $os/$arch asset ($archive); see $repo_web/releases/tag/$tag."
 	fi
 	if [ -z "$sums_url" ]; then
-		fail "The release $tag lists no checksums.txt, so its files can't be checked, and nothing was installed."
+		fail "Release $tag is missing checksums.txt; installation aborted."
 	fi
 	for address in "$archive_url" "$sums_url" "$signature_url"; do
 		case $address in
 		'' | https://*) ;;
-		http://*) if [ "$scheme" != http ]; then fail "The release $tag names a file over plain http, so it was not trusted."; fi ;;
-		*) fail "The release $tag names a file at no address the script can fetch." ;;
+		http://*) if [ "$scheme" != http ]; then fail "Release $tag asset URL uses plain HTTP; installation aborted."; fi ;;
+		*) fail "Release $tag asset URL uses an unsupported scheme; installation aborted." ;;
 		esac
 	done
 	if [ -z "$commit" ]; then
-		# The commit the tag names, which the stamp records; the install goes on without it when GitHub does not say
+		# Best-effort commit lookup for the install stamp
 		if api "$repo_api/commits/$tag" "$work/commit.json" soft; then
-			flatten "$work/commit.json" "The commit of $tag"
+			flatten "$work/commit.json" "commit metadata for $tag"
 			commit=$(value "$work/commit.json" sha)
 		fi
 		if ! shaped "$commit" '^[0-9a-f]{40}$'; then
@@ -1300,10 +1280,10 @@ fetch_release() {
 	bar=0
 }
 
-# Takes the release files from the folder --from names, with no network
+# Stage offline release files from --from directory
 folder_release() {
 	if [ ! -d "$from" ]; then
-		fail "$from is no folder. --from names the folder holding the archive of a release, checksums.txt and checksums.txt.sig."
+		fail "$from is not a directory. Pass --from with a directory containing the release archive, checksums.txt, and checksums.txt.sig."
 	fi
 	if [ -n "$version" ]; then
 		archive=$(archive_name "v$version")
@@ -1314,20 +1294,20 @@ folder_release() {
 		for candidate in "$from/${prefix}"_*_"${os}_${arch}".tar.gz; do
 			if [ -f "$candidate" ]; then
 				if [ -n "$archive" ]; then
-					fail "$from holds the archives of more than one release. Pass --version to say which one to install."
+					fail "Multiple release archives found in $from; pass --version to select one."
 				fi
 				archive=$(basename "$candidate")
 			fi
 		done
 		if [ -z "$archive" ]; then
-			fail "$from holds no archive for $os/$arch, such as $(archive_name v1.0.0)."
+			fail "No $os/$arch release archive found in $from (expected e.g. $(archive_name v1.0.0))."
 		fi
 		tag=${archive#"$prefix"_}
 		tag=v${tag%%_*}
 	fi
 	for file in "$archive" checksums.txt; do
 		if [ ! -f "$from/$file" ]; then
-			fail "$from holds no $file of the release ${tag#v}."
+			fail "Missing $file for release ${tag#v} in $from."
 		fi
 		cp "$from/$file" "$work/$file"
 	done
@@ -1339,7 +1319,6 @@ folder_release() {
 	step "Installing icebath ${tag#v} for $os/$arch from $from"
 }
 
-# sha256 of a file in lower case hex
 sha256() {
 	case $hasher in
 	sha256sum) sha256sum "$1" | awk '{ print $1 }' ;;
@@ -1348,17 +1327,16 @@ sha256() {
 	esac | tr 'A-F' 'a-f'
 }
 
-# Checks the signature of a file against the keys the script trusts, a key retired before the file was published refused: stops with the
-# words of why a signature does not hold
+# Verify base64 signature against $TRUSTED_KEYS, rejecting keys retired before $when
 check_signature() {
 	file=$1 signature=$2 when=$3 what=$4
 	if ! command -v openssl >/dev/null 2>&1; then
-		fail "This system has no openssl to check the signature of $what with. $(packages_hint openssl) Or run the script with --insecure-skip-signature to install by the checksum alone."
+		fail "openssl is required to verify the signature of $what. $(packages_hint openssl) Or pass --insecure-skip-signature to verify by checksum only."
 	fi
 	tr -d ' \t\r\n' <"$signature" >"$work/signature.b64"
 	if [ ! -s "$work/signature.b64" ] || ! openssl base64 -d -A -in "$work/signature.b64" -out "$work/signature.der" 2>/dev/null ||
 		[ ! -s "$work/signature.der" ]; then
-		fail "The signature of $what is not base64, so it was not trusted, and nothing was installed."
+		fail "Signature for $what is not valid base64; installation aborted."
 	fi
 	rm -rf "$work/keys"
 	mkdir "$work/keys"
@@ -1371,7 +1349,7 @@ check_signature() {
 		number=${pem%.pem}
 		retired=$(cat "$number.retired")
 		if [ "$retired" != - ] && [ -n "$when" ]; then
-			# A release published after the day its key was retired is not trusted by that key
+			# Reject keys retired before publication
 			if later "$(printf '%s' "$when" | tr -d ':TZ-' | cut -c 1-14)" "$(printf '%s000000' "$retired" | tr -d ':-')"; then
 				if openssl_verifies "$pem" "$file"; then
 					retired_only=1
@@ -1384,12 +1362,12 @@ check_signature() {
 		fi
 	done
 	if [ "$retired_only" = 1 ]; then
-		fail "The signature of $what was made with a key retired before it was published, so it was not trusted, and nothing was installed."
+		fail "Signature for $what used a key retired before publication; installation aborted."
 	fi
-	fail "The signature of $what was not made by a key this script trusts, so it was not trusted, and nothing was installed."
+	fail "Signature for $what did not match any trusted key; installation aborted."
 }
 
-# Whether the key made the signature of the file: ECDSA P-256 over the SHA-256 of the file, or Ed25519 over the file
+# Verify ECDSA P-256 (SHA-256) or Ed25519 signature via openssl
 openssl_verifies() {
 	if openssl pkey -pubin -in "$1" -noout -text 2>/dev/null | grep -qi ed25519; then
 		openssl pkeyutl -verify -pubin -inkey "$1" -rawin -in "$2" -sigfile "$work/signature.der" >/dev/null 2>&1
@@ -1398,18 +1376,17 @@ openssl_verifies() {
 	fi
 }
 
-# Checks the release: the signature of its checksums against the keys the script trusts, then the archive against its checksum and against
-# the digest GitHub publishes of it
+# Verify checksums.txt signature and archive SHA-256 against checksums.txt and GitHub asset digest
 verify_release() {
 	if [ -z "$TRUSTED_KEYS" ]; then
-		note "This script carries no key to check the signature of a release with, so the release is checked by its checksum alone."
+		note "No trusted signing keys configured; verifying release by SHA-256 checksum only."
 	elif [ "$unsigned" = 1 ]; then
-		warn "The signature of the release is not checked, as --insecure-skip-signature asks: it is checked by its checksum alone."
+		warn "Skipping signature verification per --insecure-skip-signature; verifying by SHA-256 checksum only."
 	elif [ ! -f "$work/checksums.txt.sig" ]; then
-		fail "The release ${tag#v} is not signed, so nothing was installed. Run the script with --insecure-skip-signature to install it by its checksum alone."
+		fail "Release ${tag#v} is unsigned; pass --insecure-skip-signature to verify by checksum only."
 	else
-		check_signature "$work/checksums.txt" "$work/checksums.txt.sig" "$published" "the release ${tag#v}"
-		good "The checksums of ${tag#v} carry a signature made with a key this script trusts"
+		check_signature "$work/checksums.txt" "$work/checksums.txt.sig" "$published" "release ${tag#v}"
+		good "Verified signature on checksums for ${tag#v}"
 	fi
 	want=$(awk -v name="$archive" '
 		{
@@ -1420,25 +1397,25 @@ verify_release() {
 			if (length(digest) == 64 && rest == name) { print tolower(digest); exit }
 		}' "$work/checksums.txt")
 	if [ -z "$want" ]; then
-		fail "The checksums of ${tag#v} list no $archive, so nothing was installed."
+		fail "$archive not listed in checksums.txt for ${tag#v}; installation aborted."
 	fi
 	got=$(sha256 "$work/$archive")
 	if [ "$got" != "$want" ]; then
-		fail "$archive did not download as its checksum says, so nothing was installed. Run the script again."
+		fail "SHA-256 mismatch for $archive; download may be corrupted. Try again."
 	fi
 	published_digest=${archive_digest:-}
 	published_digest=${published_digest#sha256:}
 	if [ -n "$published_digest" ] && shaped "$published_digest" '^[0-9a-fA-F]{64}$' &&
 		[ "$(printf '%s' "$published_digest" | tr 'A-F' 'a-f')" != "$want" ]; then
-		fail "The checksum of $archive and the digest GitHub publishes of it disagree, so nothing was installed."
+		fail "Checksum in checksums.txt disagrees with GitHub asset digest for $archive; installation aborted."
 	fi
-	good "$archive matches its checksum"
+	good "Verified SHA-256 checksum for $archive"
 }
 
-# Takes the program alone out of the archive: one regular file named icebath at its root or in its one top folder, nothing else written
+# Extract only the icebath binary from the archive (root or single top-level directory)
 unpack() {
 	members=$work/members
-	tar -tzf "$work/$archive" >"$members" 2>/dev/null || fail "$archive could not be read as an archive, so nothing was installed."
+	tar -tzf "$work/$archive" >"$members" 2>/dev/null || fail "Failed to list archive contents for $archive; installation aborted."
 	member=$(awk '
 		{
 			name = $0; sub(/^\.\//, "", name)
@@ -1449,45 +1426,45 @@ unpack() {
 			if (!bad && n <= 2 && parts[n] == "icebath") { print $0; exit }
 		}' "$members")
 	if [ -z "$member" ]; then
-		fail "$archive holds no program icebath, so nothing was installed."
+		fail "$archive does not contain icebath; installation aborted."
 	fi
 	kind=$(tar -tvzf "$work/$archive" 2>/dev/null | awk -v name=" $member" '
 		{ if (length($0) > length(name) && substr($0, length($0) - length(name) + 1) == name) { print substr($0, 1, 1); exit } }')
 	if [ "$kind" != - ]; then
-		fail "The icebath of $archive is no plain file, so nothing was installed."
+		fail "icebath entry in $archive is not a regular file; installation aborted."
 	fi
 	mkdir "$work/unpacked"
-	(cd "$work/unpacked" && tar -xzf "$work/$archive" "$member") || fail "$archive could not be unpacked, so nothing was installed."
+	(cd "$work/unpacked" && tar -xzf "$work/$archive" "$member") || fail "Failed to extract $archive; installation aborted."
 	unpacked=$work/unpacked/${member#./}
 	if [ ! -f "$unpacked" ] || [ -h "$unpacked" ]; then
-		fail "The icebath of $archive is no plain file, so nothing was installed."
+		fail "Extracted icebath from $archive is not a regular file; installation aborted."
 	fi
 	size=$(wc -c <"$unpacked" | tr -d ' ')
 	if [ "$size" -gt "$PROGRAM_LIMIT" ]; then
-		fail "The program in $archive is larger than any program of icebath, so nothing was installed."
+		fail "icebath in $archive exceeds max size limit; installation aborted."
 	fi
 }
 
-# Puts the program in its folder by one rename, so a program running there keeps the file it opened
+# Atomically install binary into $tree
 place_program() {
 	if [ -n "$checkout" ]; then
 		if [ ! -f "$checkout/icebath" ] || [ -h "$checkout/icebath" ]; then
-			fail "$checkout/icebath is not there. Build it first: setup-icebath.sh in the checkout does."
+			fail "$checkout/icebath not found. Build it first with setup-icebath.sh."
 		fi
 		chmod 755 "$checkout/icebath"
 		return 0
 	fi
 	if ! mkdir -p "$tree" 2>/dev/null || [ ! -w "$tree" ]; then
 		if [ "$system" = 0 ]; then
-			fail "$tree can't be written by you. Pass --dir to put icebath in a folder of yours, or run the script with sudo to install it for everyone."
+			fail "$tree is not writable. Pass --dir for a writable directory, or run with sudo to install system-wide."
 		fi
-		fail "$tree can't be written, so icebath was not installed."
+		fail "$tree is not writable; installation aborted."
 	fi
 	chmod 755 "$tree" 2>/dev/null || true
 	staged=$tree/.icebath.install.$$
 	cat "$unpacked" >"$staged" || {
 		rm -f "$staged"
-		fail "The program could not be written to $tree. Free some space on its disk and run the script again."
+		fail "Failed to write binary to $tree. Free disk space and retry."
 	}
 	chmod 755 "$staged"
 	if [ "$os" = darwin ] && command -v xattr >/dev/null 2>&1; then
@@ -1495,12 +1472,12 @@ place_program() {
 	fi
 	mv -f "$staged" "$tree/icebath" || {
 		rm -f "$staged"
-		fail "The program could not be put in $tree."
+		fail "Failed to install binary to $tree."
 	}
-	good "icebath ${tag#v} is in $tree"
+	good "Installed icebath ${tag#v} to $tree"
 }
 
-# Makes the command icebath of the folder of commands a link to the program, by the rename of a new link so a shell never finds none
+# Atomically create $bin/icebath symlink to $tree/icebath
 place_launcher() {
 	program=$tree/icebath
 	if [ -z "$launcher" ]; then
@@ -1510,19 +1487,19 @@ place_launcher() {
 		return 0
 	fi
 	if ! mkdir -p "$bin" 2>/dev/null || [ ! -w "$bin" ]; then
-		fail "$bin can't be written, so the command icebath could not be made there. Pass --bin to put it in a folder you can write."
+		fail "$bin is not writable; cannot create icebath symlink. Pass --bin for a writable directory."
 	fi
 	fresh=$bin/.icebath.link.$$
 	rm -f "$fresh"
-	ln -s "$program" "$fresh" || fail "The command icebath could not be made in $bin."
+	ln -s "$program" "$fresh" || fail "Failed to create icebath symlink in $bin."
 	mv -f "$fresh" "$launcher" || {
 		rm -f "$fresh"
-		fail "The command icebath could not be made in $bin."
+		fail "Failed to create icebath symlink in $bin."
 	}
-	good "The command icebath of $bin runs it"
+	good "Linked $bin/icebath -> $tree/icebath"
 }
 
-# The folder as a line of the family writes it: under the home through $HOME, ${HOME} for csh; whole for nushell and PowerShell
+# Format folder relative to $HOME for shell config lines
 home_form() {
 	family=$1 folder=$2
 	case $family in
@@ -1544,8 +1521,7 @@ home_form() {
 	fi
 }
 
-# The line that puts the folder first on the PATH of a shell of the family, as PathLine of internal/install writes it; nothing for a
-# folder whose name holds characters no line of every shell takes plainly
+# Generate shell-specific PATH prepend snippet (matches internal/install PathLine)
 path_line() {
 	family=$1 folder=$2
 	case $folder in
@@ -1565,7 +1541,7 @@ path_line() {
 	esac
 }
 
-# Whether a line of the startup file that is no comment puts the folder on the PATH, as SetsPath of internal/install reads it
+# Check whether a startup file already adds $2 to PATH (matches internal/install SetsPath)
 sets_path() {
 	if [ ! -f "$1" ]; then
 		return 1
@@ -1598,8 +1574,7 @@ sets_path() {
 		END { exit !found }' "$1"
 }
 
-# Adds the marked line at the end of the startup file as AddShellLine of internal/install does: a blank line, the marker, the line, a file
-# that does not end its last line given its end first
+# Append marker and PATH snippet to shell startup file
 append_marked() {
 	file=$1 line=$2
 	mkdir -p "$(dirname "$file")" || return 1
@@ -1609,7 +1584,7 @@ append_marked() {
 	printf '\n%s\n%s\n' "$MARKER" "$line" >>"$file"
 }
 
-# Folder a program keeps its configuration in: XDG_CONFIG_HOME's, else ~/.config, or on macOS for nushell Application Support
+# Resolve config directory (XDG_CONFIG_HOME, ~/.config, or macOS Application Support)
 config_folder() {
 	if [ -n "${XDG_CONFIG_HOME:-}" ] && absolute "$XDG_CONFIG_HOME"; then
 		printf '%s/%s' "$XDG_CONFIG_HOME" "$1"
@@ -1620,7 +1595,6 @@ config_folder() {
 	fi
 }
 
-# Folder zsh reads its files in
 zdot() {
 	if [ -n "${ZDOTDIR:-}" ] && absolute "$ZDOTDIR"; then
 		printf '%s' "$ZDOTDIR"
@@ -1629,7 +1603,7 @@ zdot() {
 	fi
 }
 
-# Files of the family the marked line goes into, one a line, as Targets of internal/install names them
+# List target startup files per shell family (matches internal/install Targets)
 targets() {
 	case $1 in
 	bash)
@@ -1663,7 +1637,7 @@ targets() {
 	esac
 }
 
-# Family of a shell program by its name, as ShellOf of internal/install reads it
+# Map shell binary name to shell family (matches internal/install ShellOf)
 family_of() {
 	name=${1##*/}
 	name=${name#-}
@@ -1678,7 +1652,6 @@ family_of() {
 	esac
 }
 
-# The login shell of the person: SHELL, else what the system's record of accounts says
 login_shell() {
 	if [ -n "${SHELL:-}" ]; then
 		printf '%s' "$SHELL"
@@ -1704,7 +1677,7 @@ uses() {
 	esac
 }
 
-# Adds a startup file to those the stamp records, once
+# Record modified startup file path once for the install stamp
 record_rc() {
 	case "
 $rc_files
@@ -1721,13 +1694,12 @@ $1"
 	fi
 }
 
-# Puts the folder of the command on the PATH of every shell the person uses, through the marked line of each family's files; an install
-# for everyone through /etc/profile.d when /usr/local/bin is not on PATH already
+# Add $bin to PATH in startup files for detected shells (or /etc/profile.d for system installs)
 put_on_path() {
 	home_dir=$HOME
 	rc_files=''
 	login_family=''
-	# Every shell the person uses finds the folder from its next start, through a line written now or one there already
+	# Ensure $bin is added to PATH for future shells
 	path_set=0
 	on_path=0
 	if in_path "$bin"; then
@@ -1752,9 +1724,9 @@ put_on_path() {
 			if append_marked "$profile" "$line" && chmod 644 "$profile"; then
 				record_rc "$profile"
 				path_set=1
-				good "Every sign-in puts $bin on PATH through $profile"
+				good "Added $bin to PATH via $profile"
 			else
-				warn "$profile could not be written. Put $bin on PATH to run icebath by its name."
+				warn "Could not write $profile. Add $bin to PATH manually."
 			fi
 		fi
 		return 0
@@ -1762,7 +1734,7 @@ put_on_path() {
 	login=$(login_shell)
 	login_family=$(family_of "$login")
 	if [ -n "$login" ] && [ -z "$login_family" ]; then
-		note "Your login shell $login is none the script knows, so put $bin on its PATH yourself."
+		note "Unrecognized login shell '$login'; add $bin to PATH manually."
 	fi
 	path_set=1
 	for family in bash zsh sh fish nu csh pwsh; do
@@ -1771,7 +1743,7 @@ put_on_path() {
 		fi
 		line=$(path_line "$family" "$bin")
 		if [ -z "$line" ]; then
-			warn "$bin holds characters no line of a startup file takes plainly. Put it on your PATH yourself."
+			warn "$bin contains characters unsupported in shell startup snippets; add it to PATH manually."
 			path_set=0
 			return 0
 		fi
@@ -1781,10 +1753,10 @@ put_on_path() {
 			fi
 			if append_marked "$file" "$line"; then
 				record_rc "$file"
-				good "$file puts $bin on PATH"
+				good "Added $bin to PATH in $file"
 			else
 				path_set=0
-				warn "$file could not be written. Put $bin on the PATH of $family yourself."
+				warn "Could not write $file. Add $bin to PATH for $family manually."
 			fi
 		done <<EOF
 $(targets "$family")
@@ -1792,7 +1764,7 @@ EOF
 	done
 }
 
-# Lines of the stamp of an earlier install of the tree worth keeping: commands, startup files and completions that are still there
+# Preserve valid launcher, rc, and completion entries from an existing stamp
 carried() {
 	old=$tree/$STAMP_NAME
 	if [ ! -f "$old" ]; then
@@ -1822,8 +1794,7 @@ carried() {
 	done <"$old"
 }
 
-# Writes the stamp, the last file of the install, through a temporary file and a rename, in the order WriteStamp of internal/install writes
-# it; only a channel the person named is kept, so it counts as chosen
+# Write .icebath-install stamp atomically (matches internal/install WriteStamp)
 write_stamp() {
 	method=script
 	if [ -n "$checkout" ]; then
@@ -1871,22 +1842,20 @@ write_stamp() {
 		printf 'completed=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	} >"$staged" || {
 		rm -f "$staged"
-		fail "The stamp of the install could not be written in $tree."
+		fail "Failed to write install stamp in $tree."
 	}
 	chmod 644 "$staged"
 	mv -f "$staged" "$stamp" || {
 		rm -f "$staged"
-		fail "The stamp of the install could not be written in $tree."
+		fail "Failed to write install stamp in $tree."
 	}
 }
 
-# What the person does next: the version and where it is, what to do for the shell they are in, what the first start does, how to
-# uninstall
 tell_next() {
 	if [ -n "$checkout" ]; then
-		good "The command icebath runs the program built in $checkout"
+		good "icebath command now points to checkout at $checkout"
 	else
-		good "icebath ${tag#v} is installed"
+		good "icebath ${tag#v} installed"
 	fi
 	if [ -z "$launcher" ]; then
 		launcher=$tree/icebath
@@ -1896,7 +1865,7 @@ tell_next() {
 		reached=1
 	fi
 	case $reached in
-	1) say_next "Run icebath to start." ;;
+	1) say_next "Run 'icebath' to start." ;;
 	*)
 		reload=". ~/.profile"
 		case $login_family in
@@ -1918,17 +1887,17 @@ tell_next() {
 		if [ "$path_set" = 0 ]; then
 			printf '%s\n' "$launcher"
 		else
-			say_next "Open a new terminal, or run $reload in this one, then run icebath to start."
+			say_next "Open a new terminal or run '$reload' in this shell, then run 'icebath' to start."
 		fi
 		;;
 	esac
 	if [ "$wsl" = 1 ]; then
-		note "This installed icebath in this WSL system. Windows itself installs it with PowerShell: irm $SITE | iex"
+		note "Installed inside WSL. To install on Windows natively, run in PowerShell: irm $SITE | iex"
 	fi
 	if [ "$container" = 1 ]; then
-		note "In a container a command run with docker exec reads no startup file, so run $launcher by its whole path there."
+		note "In containers, commands run via docker exec skip shell startup files; invoke $launcher directly."
 	fi
-	note "To remove icebath, open it and type /uninstall."
+	note "To uninstall icebath, open it and type /uninstall."
 }
 
 say_next() {

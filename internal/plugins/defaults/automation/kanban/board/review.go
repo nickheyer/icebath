@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A hand-off of the task to review: the run it closes, zero for a caller that holds none, which force lets close the run of a live attempt;
-// what was done and how it was checked, who reviews it, and the facts and files that go with it
+// ReviewRequest describes a request to move a task into review.
 type ReviewRequest struct {
 	Run       int64
 	Force     bool
@@ -23,19 +22,18 @@ type ReviewRequest struct {
 	Actor     string
 }
 
-// Hands a ready or running task to review, given to the reviewer named, otherwise to the one whose review last sent it back. The files it
-// names inside its scratch workspace are kept as attachments first, which it gives back. It never counts toward a block loop
+// RequestReview moves a task to review, assigns the reviewer, preserves artifacts, and closes any active run.
 func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequest) (Landed, []Attachment, error) {
 	summary, metadata := strings.TrimSpace(redact.Text("", request.Summary, redact.Mode{Force: true, Read: true, Secret: true})),
 		scrubbed(request.Metadata)
-	// A profile is named in lower case, so a review given to Coder is one of coder
+	// Normalize reviewer profile names to lowercase.
 	reviewer := strings.ToLower(strings.TrimSpace(request.Reviewer))
 	seen, err := s.Task(ctx, id)
 	if err != nil {
 		return Landed{}, nil, err
 	}
 	if seen.Status != Ready && seen.Status != Running || request.Run != 0 && seen.Run != request.Run {
-		return Landed{}, nil, moved(seen, request.Run, "go to review")
+		return Landed{}, nil, moved(seen, request.Run, "request review")
 	}
 	if err := s.busy(seen, request.Run, request.Force); err != nil {
 		return Landed{}, nil, err
@@ -56,7 +54,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 			return err
 		}
 		if task.Status != Ready && task.Status != Running || request.Run != 0 && task.Run != request.Run {
-			return moved(task, request.Run, "go to review")
+			return moved(task, request.Run, "request review")
 		}
 		if err := s.busy(task, request.Run, request.Force); err != nil {
 			return err
@@ -75,8 +73,8 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 				return err
 			}
 			if !ok {
-				return &Refusal{Kind: RefusedReviewer, Message: fmt.Sprintf("the last review that sent the task %s back for changes has no "+
-					"reviewer on record, so give the reviewer to assign", id)}
+				return &Refusal{Kind: RefusedReviewer, Message: fmt.Sprintf("no prior reviewer on record for task %s; specify a reviewer profile",
+					id)}
 			}
 			to = prior
 		}
@@ -106,7 +104,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return moved(task, request.Run, "go to review")
+			return moved(task, request.Run, "request review")
 		}
 		closed := task.Run
 		ended, err := t.end(task.Run, OutcomeReview, summary, "", metadata)
@@ -132,7 +130,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 			return err
 		}
 		if request.Run == 0 && task.Status == Running {
-			t.later(func() { s.stop(task, task.Run, "The task was sent to review on the task board.") })
+			t.later(func() { s.stop(task, task.Run, "Task sent to review on the board.") })
 		}
 		landed = Landed{Task: id, Run: closed, Status: Review}
 		return nil
@@ -144,12 +142,11 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 	return landed, kept, nil
 }
 
-// Sends a task a review runs back to its implementer with the changes to make, to ready or to todo while a parent is open, never counting
-// toward a block loop. The implementer
+// RequestChanges rejects a task during an active review run and returns it to the implementer.
 func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason, actor string) (Landed, string, error) {
 	reason = strings.TrimSpace(redact.Text("", reason, redact.Mode{Force: true, Read: true, Secret: true}))
 	if reason == "" {
-		return Landed{}, "", errors.New("Say what has to change before the task goes back to its implementer.")
+		return Landed{}, "", errors.New("Specify required changes before returning the task to its implementer.")
 	}
 	var landed Landed
 	implementer := ""
@@ -160,11 +157,10 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 			return err
 		}
 		if task.Status != Running || task.Run == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, not in a review run, so it can't be sent back for "+
-				"changes", id, task.Status)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, not in an active review run", id, task.Status)}
 		}
 		if run != 0 && task.Run != run {
-			return moved(task, run, "send the task back for changes")
+			return moved(task, run, "request changes")
 		}
 		if err := s.busy(task, run, false); err != nil {
 			return err
@@ -174,22 +170,21 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 			return err
 		}
 		if open.Lane != Review {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the run %d on the task %s was not claimed from review, so it can't send the "+
-				"task back for changes. Block the task if it is waiting on something", task.Run, id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("run %d on task %s was not claimed from review; use block if the "+
+				"task is waiting on something", task.Run, id)}
 		}
 		var text string
 		err = t.QueryRow(`SELECT payload FROM task_events WHERE task_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`, id, EventReview).Scan(&text)
 		if errors.Is(err, sql.ErrNoRows) {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s was never sent to review, so there is no implementer to "+
-				"send it back to", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s has no prior review event identifying an implementer", id)}
 		}
 		if err != nil {
 			return err
 		}
 		back, _ := jsonMap(text)["implementer"].(string)
 		if back = strings.TrimSpace(back); back == "" {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the review handoff for the task %s has no implementer, so it can't be "+
-				"sent back. Assign the task to a profile with /kanban assign, then reopen the review", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("review handoff for task %s has no implementer recorded; run "+
+				"/kanban assign and then reopen review", id)}
 		}
 		parents, err := t.open(id)
 		if err != nil {
@@ -205,7 +200,7 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s changed while it was sent back for changes", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s changed concurrently while requesting changes", id)}
 		}
 		if _, err := t.end(task.Run, OutcomeChanges, reason, "", nil); err != nil {
 			return err
@@ -220,7 +215,7 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 	return landed, implementer, err
 }
 
-// Sends a task waiting for review back to its implementer for changes, to ready or to todo while a parent is open
+// ReopenReview returns a task in review back to its implementer in ready or todo.
 func (s *Store) ReopenReview(ctx context.Context, id, reason, actor string) (Landed, error) {
 	reason = strings.TrimSpace(redact.Text("", reason, redact.Mode{Force: true, Read: true, Secret: true}))
 	var landed Landed
@@ -231,9 +226,9 @@ func (s *Store) ReopenReview(ctx context.Context, id, reason, actor string) (Lan
 			return err
 		}
 		if task.Status != Review {
-			return moved(task, 0, "be sent back from review")
+			return moved(task, 0, "reopen review")
 		}
-		if _, err := t.end(task.Run, OutcomeReclaimed, "Closed as the review was reopened while this run was still open.", "", nil); err != nil {
+		if _, err := t.end(task.Run, OutcomeReclaimed, "Closed because the review was reopened while this run was open.", "", nil); err != nil {
 			return err
 		}
 		open, err := t.open(id)
@@ -261,7 +256,7 @@ func (s *Store) ReopenReview(ctx context.Context, id, reason, actor string) (Lan
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return moved(task, 0, "be sent back from review")
+			return moved(task, 0, "reopen review")
 		}
 		payload := map[string]any{"status": to, "actor": actor}
 		if implementer != "" {
@@ -279,8 +274,7 @@ func (s *Store) ReopenReview(ctx context.Context, id, reason, actor string) (Lan
 	return landed, err
 }
 
-// Reviewer of the review that last sent the task back for changes, false when that review left none on record. Empty and true for a task
-// no review sent back
+// reviewer returns the reviewer profile from the most recent changes_requested event, or "" and true if absent.
 func (t *tx) reviewer(task string) (string, bool, error) {
 	var run int64
 	err := t.QueryRow(`SELECT id FROM task_runs WHERE task_id = ? AND outcome = ? ORDER BY id DESC LIMIT 1`, task, OutcomeChanges).Scan(&run)

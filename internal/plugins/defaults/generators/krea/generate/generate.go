@@ -29,10 +29,10 @@ const (
 	pollMost     = 5.0
 	pollGrowth   = 1.3
 	requestLimit = 30 * time.Second
-	// imageWait and videoWait are how long a picture's job and a video's job are followed before the call gives up.
+	// imageWait and videoWait bound how long an image or video job is polled before timing out.
 	imageWait = 180 * time.Second
 	videoWait = 15 * time.Minute
-	// Most bytes of local references inlined in all
+	// maxLocal caps the total bytes of inlined local reference files.
 	maxLocal = 3 << 20
 )
 
@@ -61,13 +61,13 @@ func (services) Services(*config.Config) []generation.Service {
 		Ready: func(cfg *config.Config) bool { return key(cfg) != "" },
 		Setup: generation.Setup{Badge: "paid", Key: kreaconfig.APIKey, Prompt: "Krea API key", Link: kreaconfig.KeyLink},
 		Images: &generation.Images{
-			About:   "Stylized images and edits, needs a Krea API key",
+			About:   "Stylized images and edits using a Krea API key",
 			Section: kreaconfig.Key,
 			Model:   kreaconfig.Model,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
 				rows, err := generation.Listed(ctx, cfg, imageList(cfg), false)
 				if err != nil {
-					log.Warn().Err(err).Msg("Krea's image models could not be listed")
+					log.Warn().Err(err).Msg("Failed to list Krea image models")
 				}
 				return withoutSchemas(rows)
 			},
@@ -79,13 +79,13 @@ func (services) Services(*config.Config) []generation.Service {
 			Upscale:  upscaleImage,
 		},
 		Videos: &generation.Videos{
-			About:   "Video models from text or an image, needs a Krea API key",
+			About:   "Text-to-video and image-to-video using a Krea API key",
 			Section: kreaconfig.VideoKey,
 			Model:   kreaconfig.VideoModel,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
 				rows, err := generation.Listed(ctx, cfg, videoList(cfg), false)
 				if err != nil {
-					log.Warn().Err(err).Msg("Krea's video models could not be listed")
+					log.Warn().Err(err).Msg("Failed to list Krea video models")
 				}
 				return withoutSchemas(rows)
 			},
@@ -98,7 +98,7 @@ func (services) Services(*config.Config) []generation.Service {
 	}}
 }
 
-// inline returns the sources in Krea's accepted form: URLs unchanged, and local files inlined within the byte budget.
+// inline converts image sources for Krea: URLs pass through unchanged, and local files are inlined as data URLs within maxLocal.
 func inline(job *generation.Job, sources []string) ([]string, string, string) {
 	out := make([]string, 0, len(sources))
 	total := 0
@@ -130,7 +130,7 @@ func headers(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token, "User-Agent": agent}
 }
 
-// submitMessage gives a failed submit's error message, otherwise its message or detail, otherwise the full body.
+// submitMessage extracts the error message from a failed submit response, falling back to message, detail, or the raw body.
 func submitMessage(_ int, body []byte) string {
 	var reply map[string]any
 	if json.Unmarshal(body, &reply) != nil {
@@ -142,15 +142,13 @@ func submitMessage(_ int, body []byte) string {
 	return strs.Filled(generation.Text(reply, "message"), generation.Text(reply, "detail"), string(body))
 }
 
-// submitted posts the ask to the model's endpoint on Krea's API with submit.
+// submitted posts ask to the model's Krea API endpoint via submit.
 func submitted(ctx context.Context, cfg *config.Config, token string, m generation.Model, ask shape.Ask) (any, map[string]any, *generation.Failure) {
 	return submit(ctx, cfg, kreaconfig.BaseURL, token, m, ask)
 }
 
-// submit posts the ask to the model's endpoint on the base, shaped by its schema and by what earlier refusals taught. A refusal that
-// teaches something changes the request the way it says, and the request is sent once more. The request goes out only when endpoint
-// places the model id on the base origin, so the token never leaves that origin. It returns the reply, the request last sent and the
-// failure, if any.
+// submit builds a schema-shaped request for the model endpoint on base, retries once if a 4xx error yields a learned schema fix, and
+// validates the target origin before sending credentials.
 func submit(ctx context.Context, cfg *config.Config, base, token string, m generation.Model, ask shape.Ask) (any, map[string]any, *generation.Failure) {
 	target, ok := endpoint(base, m.ID)
 	if !ok {
@@ -169,25 +167,22 @@ func submit(ctx context.Context, cfg *config.Config, base, token string, m gener
 		if shape.Learn(cfg, kreaconfig.Name, m.ID, in, body, listing.Read(failure.Status, string(raw))) {
 			known := generation.Known(cfg, kreaconfig.Name, m)
 			body = in.Build(ask, known)
-			log.Info().Str("endpoint", m.ID).Msg("A Krea request was refused, so it was corrected and sent again")
+			log.Info().Str("endpoint", m.ID).Msg("Krea request rejected, retrying with updated request shape")
 			reply, failure = generation.Post(ctx, cfg.Getenv, target, headers(token), body, requestLimit, requestLimit, "Krea", message)
 		}
 	}
 	return reply, body, failure
 }
 
-// segmentChars lists the characters allowed in a plain path segment: the unreserved characters in RFC 3986
+// segmentChars lists the RFC 3986 unreserved characters allowed in a plain path segment.
 const segmentChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
 
-// plain reports whether a path segment is a plain name: one or more characters from segmentChars, and neither . nor ..
+// plain reports whether a path segment is non-empty, contains only segmentChars, and is neither "." nor "..".
 func plain(segment string) bool {
 	return segment != "" && segment != "." && segment != ".." && strings.Trim(segment, segmentChars) == ""
 }
 
-// endpoint returns the address for a model id on the base: the base address with the id appended to its path. The id is one or more
-// plain segments between single slashes, with an optional slash at the start and at the end, so an id can never bring a user, a host, a
-// port, a scheme, a query, a fragment, an escape, a control character or a step up the path into the address. It returns false for any
-// other id, and for an address that httpx.SameBaseOrigin does not place on the base origin.
+// endpoint joins a validated model path onto base, rejecting non-plain segments, escapes, queries, fragments, or cross-origin URLs.
 func endpoint(base, id string) (string, bool) {
 	path := strings.TrimPrefix(id, "/")
 	if path == "" {
@@ -210,18 +205,17 @@ func endpoint(base, id string) (string, bool) {
 	return out, true
 }
 
-// offPath returns the refusal for a model id that endpoint refuses. It quotes the id with the token masked, even inside the id.
+// offPath formats an error message for an invalid model endpoint ID, redacting any embedded API token.
 func offPath(m generation.Model, base, token string) string {
 	page := "/images"
 	if m.Kind == generation.Video {
 		page = "/videos"
 	}
-	return fmt.Sprintf("Krea has no endpoint %q on %s, so icebath refused it before any request and the Krea key went nowhere. A Krea "+
-		"endpoint is a path of letters, digits, dashes, dots, underscores and tildes between single slashes, and the user picks a listed "+
-		"Krea model with %s.", redact.Known(m.ID, token), base, page)
+	return fmt.Sprintf("Invalid Krea endpoint %q on %s. Request blocked before sending credentials. "+
+		"A valid endpoint path uses plain segments separated by single slashes. Select a listed Krea model with %s.", redact.Known(m.ID, token), base, page)
 }
 
-// refused returns the call's failure after a failed submit, worded for the model.
+// refused converts a submit failure into a user-facing generation.Result.
 func refused(call generation.Call, failure *generation.Failure, kind generation.Kind) generation.Result {
 	switch failure.Kind {
 	case "http":
@@ -231,7 +225,7 @@ func refused(call generation.Call, failure *generation.Failure, kind generation.
 			if kind == generation.Video {
 				page = "/videos"
 			}
-			return call.Fail(fmt.Sprintf("Krea has no endpoint %s. The user picks a Krea model with %s.", call.Model, page), "model_unavailable")
+			return call.Fail(fmt.Sprintf("Krea endpoint %s not found. Select a Krea model with %s.", call.Model, page), "model_unavailable")
 		}
 		return call.Fail(failure.Error, "api_error")
 	case "timeout":
@@ -242,7 +236,7 @@ func refused(call generation.Call, failure *generation.Failure, kind generation.
 	return call.Fail(failure.Error, failure.Type)
 }
 
-// outcome returns a finished job's output address, or the call's failure when the job failed, was cancelled or has no output.
+// outcome extracts the output URL from a finished job, or returns a failure if the job failed, was cancelled, or lacked output.
 func outcome(finished map[string]any, id string, call generation.Call) (string, *generation.Result) {
 	fail := func(text, kind string) (string, *generation.Result) {
 		result := call.Fail(text, kind)
@@ -267,10 +261,10 @@ func outcome(finished map[string]any, id string, call generation.Call) (string, 
 	if u := address(result); u != "" {
 		return u, nil
 	}
-	return fail("The Krea result did not contain a URL", "empty_response")
+	return fail("Krea result did not contain a URL", "empty_response")
 }
 
-// address returns a result's first address: from its urls, otherwise its url.
+// address returns the first media URL from a result's urls slice or url field.
 func address(result map[string]any) string {
 	for _, found := range [][]string{shape.Media(result["urls"]), shape.Media(result["url"])} {
 		if len(found) > 0 {
@@ -280,14 +274,13 @@ func address(result map[string]any) string {
 	return ""
 }
 
-// poll waits for the job on Krea's API to end with watch.
+// poll waits for a Krea job to finish via watch.
 func poll(ctx context.Context, env httpx.Env, token, id string, limit time.Duration, fail func(text, kind string) generation.Result) (map[string]any, *generation.Result) {
 	return watch(ctx, env, kreaconfig.BaseURL, token, id, limit, fail)
 }
 
-// watch waits for the job on the base to end, checking it less and less often through the environment's proxy, within the time limit.
-// It returns the call's failure when the job can't be followed. A nil fail gives up quietly, for the enhance pass. A job id that is not
-// one plain path segment is refused before any request, so the token goes only to the job address on the base origin.
+// watch polls a Krea job on base with exponential backoff until completion or timeout. If fail is nil, errors log a warning and return nil.
+// Invalid job IDs are rejected before sending credentials.
 func watch(ctx context.Context, env httpx.Env, base, token, id string, limit time.Duration, fail func(text, kind string) generation.Result) (map[string]any, *generation.Result) {
 	deadline := time.Now().Add(limit)
 	interval := pollFirst
@@ -302,8 +295,7 @@ func watch(ctx context.Context, env httpx.Env, base, token, id string, limit tim
 	}
 	target, ok := endpoint(base, "/jobs/"+id)
 	if !plain(id) || !ok {
-		said := fmt.Sprintf("Krea answered with the job id %q, which is not one plain path segment, so icebath did not follow the job and the "+
-			"Krea key went nowhere.", redact.Known(id, token))
+		said := fmt.Sprintf("Krea returned an invalid job ID %q. Polling was skipped before sending credentials.", redact.Known(id, token))
 		return quit(said, "invalid_response", said)
 	}
 	for {
@@ -356,7 +348,7 @@ func watch(ctx context.Context, env httpx.Env, base, token, id string, limit tim
 	}
 }
 
-// get reads a job with the token through the environment's proxy, and returns the status and the body.
+// get fetches a Krea job status using the bearer token and returns the HTTP status code and response body.
 func get(ctx context.Context, env httpx.Env, address, token string) (int, []byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -374,12 +366,11 @@ func get(ctx context.Context, env httpx.Env, address, token string) (int, []byte
 	return response.StatusCode, raw, err
 }
 
-// enhance runs a finished picture or video through Krea's enhancer for the kind by its first factor, and returns the new address, the
-// enhancer and the factor. The address is empty when the pass fails.
+// enhance runs a finished image or video through Krea's upscaler and returns the new URL, enhancer ID, and scale factor (or empty strings on failure).
 func enhance(ctx context.Context, cfg *config.Config, token string, kind generation.Kind, media, prompt string, asked int) (string, string, int) {
 	enhancer, ok := enhancerOf(ctx, cfg, kind)
 	if !ok {
-		log.Warn().Str("kind", string(kind)).Msg("Krea does not list an enhancer that fits, so the output keeps its own resolution")
+		log.Warn().Str("kind", string(kind)).Msg("No matching Krea enhancer listed, keeping original resolution")
 		return "", "", 0
 	}
 	in := shape.Read(enhancer.Schema)

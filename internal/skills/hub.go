@@ -14,16 +14,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What schedules jobs, the cron: offers the blueprint of a skill the hub installed as a job the user may schedule. A registrant that
-// schedules says so by having this too
+// Scheduler registers scheduled job suggestions from installed skill blueprints.
 type Scheduler interface {
-	// Adds the blueprint to the suggestions the user reviews, false when it was not added: offered or dismissed before, or the list full
+	// Suggest queues a blueprint as a job suggestion, returning false if already suggested, dismissed, or full.
 	Suggest(ctx context.Context, cfg *config.Config, blueprint *Blueprint) (bool, error)
 }
 
 var ErrNoScheduler = errors.New("Job scheduling is unavailable here, so the blueprint was not offered.")
 
-// Offers the blueprint of an installed skill as a job to schedule, false when it was not added
+// Suggest offers an installed skill's blueprint as a scheduled job suggestion.
 func (r *Registry) Suggest(ctx context.Context, cfg *config.Config, blueprint *Blueprint) (bool, error) {
 	scheduler, ok := capability[Scheduler](r)
 	if !ok {
@@ -32,17 +31,17 @@ func (r *Registry) Suggest(ctx context.Context, cfg *config.Config, blueprint *B
 	return scheduler.Suggest(ctx, cfg, blueprint)
 }
 
-// One skill an offered source carries for the hub to install
+// Offer describes a skill available for installation from an offered source.
 type Offer struct {
-	// Declared name, its folder's name when it has none
+	// Declared name, defaulting to the directory name.
 	Name string
-	// Its folder in the source's files, with slashes, which is also the folder it installs to
+	// Slash-separated directory path within the source, also used as the install path.
 	Dir    string
 	Files  fs.FS
 	Source Source
 }
 
-// Skills of the offered sources in path order
+// Offers returns all skills from offered sources in path order.
 func (s *Scope) Offers() []Offer {
 	var out []Offer
 	for _, o := range s.offers() {
@@ -51,13 +50,13 @@ func (s *Scope) Offers() []Offer {
 	return out
 }
 
-// Holds an exclusive lock on the path across processes, waiting for it, until release is called
+// Hold acquires an exclusive cross-process lock on path until release is called.
 func Hold(ctx context.Context, path string) (func(), error) {
 	_, release, err := hold(ctx, path)
 	return release, err
 }
 
-// Changes the hub's lock of a skills folder while holding it, written when change says it changed
+// UpdateLock reads, mutates, and writes the hub lock file under an exclusive lock.
 func UpdateLock(ctx context.Context, skillsDir string, change func(lock *Lock) (bool, error)) error {
 	release, err := Hold(ctx, lockPath(skillsDir)+".lock")
 	if err != nil {
@@ -75,12 +74,12 @@ func UpdateLock(ctx context.Context, skillsDir string, change func(lock *Lock) (
 	return WriteLock(skillsDir, lock)
 }
 
-// Display form of a path, the user's home folder as ~
+// Display returns the cleaned display path for p.
 func Display(p string) string {
 	return filepath.Clean(p)
 }
 
-// Folders directly in a folder that hold a skill somewhere below, hidden folders left out, sorted
+// Categories returns sorted non-hidden subdirectories of dir that contain at least one skill.
 func Categories(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -97,48 +96,47 @@ func Categories(dir string) []string {
 	return out
 }
 
-// What trusting a project with its skills, or no longer trusting it, did
+// Trust reports the result of trusting or untrusting a project directory.
 type Trust struct {
-	// Project folder, resolved
+	// Resolved project root directory.
 	Root string
-	// Whether the trusted folders changed. When not, the project was already trusted, or was not trusted
+	// True if the trusted list changed.
 	Changed bool
-	// Skills the project holds, which load in sessions working in it while it is trusted
+	// Number of skills found in the project.
 	Skills int
 }
 
-// Folder of this computer a trusted project names, resolved: a relative one taken from the scope's folder. An error when it is no folder
+// folder resolves a configured project path relative to Cwd and verifies it is an existing directory.
 func (s *Scope) folder(entry string) (string, error) {
 	path := fsx.ExpandHome(s.expandVars(s.expanded(strings.TrimSpace(entry))))
 	if path == "" {
-		return "", errors.New("A trusted project is a folder, such as ~/code/project.")
+		return "", errors.New("A trusted project must be a directory path, such as ~/code/project.")
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(s.Cwd, path)
 	}
 	root := fsx.Resolved(path)
 	if !fsx.IsDir(root) {
-		// A folder named by a reference to a variable is said as it is written, never as the folder the variable names
+		// Preserve variable references in error messages rather than exposing expanded values.
 		if config.Referencing(entry) {
-			return root, errors.New("There is no folder at " + strings.TrimSpace(entry) + ".")
+			return root, errors.New("Directory not found: " + strings.TrimSpace(entry) + ".")
 		}
-		return root, errors.New("There is no folder at " + root + ".")
+		return root, errors.New("Directory not found: " + root + ".")
 	}
 	return root, nil
 }
 
-// Trusted projects as the settings keep them, read for use
+// TrustedDirs returns configured trusted project directories.
 func (s *Scope) TrustedDirs() []string {
 	return list(s.Config.Get(skillsconfig.TrustedProjectDirs))
 }
 
-// Trusted projects as the settings write them, every ${NAME} kept: what a user is shown of them, and what a change of them starts from
+// TrustedWritten returns raw configured trusted project entries with variable references intact.
 func (s *Scope) TrustedWritten() []string {
 	return list(s.Config.Written(skillsconfig.TrustedProjectDirs))
 }
 
-// Folders the entries name, each once by its whole path: one trusted already as it is, though it may be gone since, and any other only when
-// it is a folder of this computer
+// trustable deduplicates and validates project entries, allowing already-trusted paths even if removed.
 func (s *Scope) trustable(entries []string) ([]string, error) {
 	trusted := map[string]bool{}
 	for _, entry := range s.TrustedDirs() {
@@ -157,7 +155,7 @@ func (s *Scope) trustable(entries []string) ([]string, error) {
 			continue
 		}
 		roots = append(roots, root)
-		// An entry that names a variable is kept as it is written, the folder the variable names read each time it is used
+		// Keep variable references unexpanded so they re-evaluate on future loads.
 		if config.Referencing(entry) {
 			kept = append(kept, strings.TrimSpace(entry))
 		} else {
@@ -167,8 +165,7 @@ func (s *Scope) trustable(entries []string) ([]string, error) {
 	return kept, nil
 }
 
-// Keeps the trusted projects, each a folder kept once by its whole path, a new one only when it is there: what trusting a project, no
-// longer trusting it and every write of the setting a user asks for end in
+// KeepTrusted validates and saves the trusted project directory list, then clears skill caches.
 func (s *Scope) KeepTrusted(entries []string) error {
 	kept, err := s.trustable(entries)
 	if err != nil {
@@ -185,20 +182,19 @@ func (s *Scope) KeepTrusted(entries []string) error {
 	return nil
 }
 
-// Trusts a project with its own skills, or stops trusting it: the folder given, a relative one taken from the scope's folder, otherwise the
-// git checkout the scope's folder is in
+// SetTrusted trusts or untrusts a project directory, defaulting to the git repository containing Cwd.
 func (s *Scope) SetTrusted(path string, trusted bool) (Trust, error) {
 	var root string
 	if strings.TrimSpace(path) != "" {
 		var err error
-		// A project that is gone since it was trusted is still one a user stops trusting
+		// Allow untrusting a previously trusted directory even if it no longer exists.
 		if root, err = s.folder(path); err != nil && (trusted || root == "" || !s.Trusted(root)) {
 			return Trust{Root: root}, err
 		}
 	} else if root = s.projectRoot(); root == "" {
-		return Trust{}, errors.New("This folder is not inside a git repository. Run the command inside a project, or give the project folder.")
+		return Trust{}, errors.New("This directory is not inside a git repository. Run the command inside a project, or provide the project directory.")
 	}
-	// The projects are changed as the settings write them, so an entry that names a variable keeps its reference
+	// Edit raw written entries so existing variable references remain intact.
 	entries := s.TrustedWritten()
 	kept := slices.DeleteFunc(slices.Clone(entries), func(entry string) bool { return s.path(entry) == root })
 	out := Trust{Root: root}
@@ -219,12 +215,12 @@ func (s *Scope) SetTrusted(path string, trusted bool) (Trust, error) {
 	return out, s.KeepTrusted(entries)
 }
 
-// Whether a path, with slashes, has a folder in it no scan of skills enters, such as .git or node_modules
+// Excluded reports whether any segment of slash-separated path p is in the excluded directory set.
 func Excluded(p string) bool {
 	return slices.ContainsFunc(strings.Split(p, "/"), func(part string) bool { return excluded[part] })
 }
 
-// Project folders where a repository keeps its own skills, as the user reads them
+// ProjectSkillDirs returns the relative directories scanned for project-local skills.
 func ProjectSkillDirs() []string {
 	return slices.Clone(projectSkillDirs)
 }

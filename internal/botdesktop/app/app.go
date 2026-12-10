@@ -1,6 +1,4 @@
-// Package app draws the Desktop page in the settings menu: the profile's hidden agent desktop, its state as a sentence, the acts that apply
-// to the desktop at the moment (start and stop, take control and give it back, a screenshot, install its programs, choose its sandbox
-// image), and its options.
+// Package app implements the Desktop screen for managing the agent desktop, its lease, dependencies, and settings.
 package app
 
 import (
@@ -32,13 +30,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the Desktop page ID. The settings menu opens this page for the desktop settings area.
+// Screen is the Desktop page ID in the settings menu.
 const Screen = "desktop"
 
-// subcommands lists the words accepted after /desktop.
+// subcommands lists valid arguments for /desktop.
 const subcommands = "status, start, stop, take, release, shot, install, switch or keep"
 
-// The act constants identify the agent desktop actions. Each act has a row on the page while the act applies.
+// Action identifiers for rows on the Desktop screen.
 const (
 	actStart   = "start"
 	actStop    = "stop"
@@ -50,14 +48,13 @@ const (
 	actKeep    = "keep"
 )
 
-// actTitles maps each act to the title on its row.
+// actTitles maps each action ID to its row label.
 var actTitles = map[string]string{actStart: "Start", actStop: "Stop", actTake: "Take", actRelease: "Release", actShot: "Screenshot",
 	actInstall: "Install", actSwitch: "Switch", actKeep: "Keep"}
 
 type screens struct {
 	mu sync.Mutex
-	// Random ID that this app sends when it takes control of the desktop. It stays the same for the app's life, so only this app can give
-	// back the control it took
+	// Stable viewer ID for this app instance, ensuring only this instance can release its human lease.
 	viewer string
 }
 
@@ -107,16 +104,15 @@ type view struct {
 	status   *botdesktopv1.Screen
 	loaded   bool
 	err      error
-	// Number of desktop states that the page has stored from a read, an act or the watch. A read that answers after a newer state was
-	// stored leaves the newer state in place
+	// Monotonic counter of desktop state updates to discard stale async status reads.
 	taken uint64
-	// Ends the desktop watch when the page leaves the screen. It is nil while no watch runs
+	// Cancels the active desktop watch stream when the page closes, or nil when inactive.
 	stop context.CancelFunc
-	// reading is the number of the busy note that a reread shows until both reads answer
+	// Active refresh notification ID.
 	reading int
 }
 
-// row is a page row: an act that applies now, or an option.
+// row represents either an action row or a config setting row.
 type row struct {
 	act     string
 	setting *configv1.Setting
@@ -167,7 +163,7 @@ func (v *view) open(argument string) tea.Cmd {
 		},
 		Empty: func() string { return tui.Waiting(v.loaded, v.err, "") },
 		Free:  map[string]bool{"hub.refresh": true},
-		// When the page returns to the screen after leaving it, which ended its watch, the page reads the desktop again and starts a new watch
+		// Re-read desktop state and restart the watch when returning to this screen.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if v.hub == nil || v.stop != nil {
 				return nil
@@ -216,14 +212,14 @@ func (v *view) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, v.load(func() tea.Cmd { return v.run(argument) }))
 }
 
-// Watches the desktop until the page leaves the screen
+// follow starts watching desktop state changes until the screen closes.
 func (v *view) follow() {
 	var watched context.Context
 	watched, v.stop = context.WithCancel(v.kit.Env.Ctx)
 	v.watch(watched)
 }
 
-// run runs the act that the command argument selects. For the status word, the page only shows the state.
+// run executes the action specified by the slash command argument.
 func (v *view) run(argument string) tea.Cmd {
 	fields := strings.Fields(argument)
 	if len(fields) == 0 {
@@ -238,10 +234,10 @@ func (v *view) run(argument string) tea.Cmd {
 	case actTake:
 		return v.do(action, false, strings.Join(strings.Fields(argument)[1:], " "))
 	}
-	return v.hub.Fail("There is no /desktop " + fields[0] + ". It takes " + subcommands + ".")
+	return v.hub.Fail("Unknown command /desktop " + fields[0] + ". Valid subcommands: " + subcommands + ".")
 }
 
-// stateWords returns the desktop's state in a few words for the frame's trailer, and nothing before the state is known.
+// stateWords returns a short status summary for the frame footer.
 func (v *view) stateWords() string {
 	switch s := v.status; {
 	case s == nil:
@@ -260,7 +256,7 @@ func (v *view) stateWords() string {
 	return "Stopped"
 }
 
-// State of the desktop as a sentence
+// state formats a detailed status line for the selected action.
 func (v *view) state(s *botdesktopv1.Screen) string {
 	t := v.kit.Env.Theme
 	switch {
@@ -273,20 +269,20 @@ func (v *view) state(s *botdesktopv1.Screen) string {
 	case s.GetImageSwitch() != nil:
 		return render.Warm("Stopped. The sandbox runs "+s.GetImageSwitch().GetCurrentImage()+", which has no desktop.", t)
 	case !s.GetSupported():
-		return render.Bad("Can't run here. The agent desktop runs only on Linux.", t)
+		return render.Bad("Unsupported here. The agent desktop runs only on Linux.", t)
 	case !s.GetInstalled() && !sandboxed(s):
-		return render.Warm("Not installed. It needs "+lacking(s.GetMissing())+".", t)
+		return render.Warm("Not installed. Missing "+lacking(s.GetMissing())+".", t)
 	}
-	return "Stopped. It starts when a tool needs a screen while Autostart is on, or when you start it."
+	return "Stopped. Starts automatically when a tool needs a screen (if Autostart is enabled) or when started manually."
 }
 
-// Whether a user drives the desktop
+// human reports whether a human currently controls the desktop.
 func human(s *botdesktopv1.Screen) bool { return s.GetLease().GetHolder() == "human" }
 
-// sandboxed reports whether the desktop runs in the sandbox that runs the agent's commands, where the sandbox image provides its programs.
+// sandboxed reports whether the desktop runs inside the command sandbox.
 func sandboxed(s *botdesktopv1.Screen) bool { return strings.HasPrefix(s.GetPlacement(), "terminal") }
 
-// acts returns the acts that apply to the desktop in its current state, with a row for each act.
+// acts returns the action IDs applicable to the current desktop state.
 func (v *view) acts() []string {
 	s := v.status
 	switch {
@@ -321,8 +317,7 @@ func (v *view) rows() []row {
 	return rows
 }
 
-// detail returns the lines under the rows about an act: the desktop's state as a sentence, what keeps it from starting while something
-// does, then what the act does.
+// detail returns the description lines for an action row.
 func (v *view) detail(act string) []string {
 	s := v.status
 	lines := []string{v.state(s)}
@@ -332,34 +327,33 @@ func (v *view) detail(act string) []string {
 	return append(lines, v.does(act)...)
 }
 
-// does returns the line about what an act does.
+// does returns the explanatory sentence for an action row.
 func (v *view) does(act string) []string {
 	s := v.status
 	switch act {
 	case actStart:
 		return []string{"Start the agent desktop now."}
 	case actStop:
-		return []string{"Hand the desktop back to the agent and stop it."}
+		return []string{"Return control to the agent and stop the desktop."}
 	case actTake:
-		return []string{"Take control. The agent pauses on the desktop until you give control back."}
+		return []string{"Take control. The agent pauses desktop actions until you return control."}
 	case actRelease:
 		return []string{"Return control to the agent so it can resume."}
 	case actShot:
 		return []string{"Save a screenshot to the image cache."}
 	case actInstall:
-		return []string{"Install " + lacking(s.GetMissing()) + " with this computer's package manager. It asks for your sudo password."}
+		return []string{"Install " + lacking(s.GetMissing()) + " with this computer's package manager (prompts for sudo password)."}
 	case actSwitch:
 		sw := s.GetImageSwitch()
-		return []string{"Move the sandbox to " + sw.GetTargetImage() + ", which has a desktop. The files in /root and /workspace carry over."}
+		return []string{"Switch the sandbox to " + sw.GetTargetImage() + ", which includes a desktop. Files in /root and /workspace are preserved."}
 	case actKeep:
 		sw := s.GetImageSwitch()
-		return []string{"Keep the sandbox on " + sw.GetCurrentImage() + ", which has no desktop, and stop asking. The agent desktop can't run there."}
+		return []string{"Keep the sandbox on " + sw.GetCurrentImage() + " (no desktop) and dismiss this prompt. The agent desktop cannot run there."}
 	}
 	return nil
 }
 
-// facts returns the labeled values about an act's row: the desktop's place and free memory before a start, the running desktop's display,
-// size, browser, place and memory, the viewer address while you take control, and the install command.
+// facts returns metadata key-value pairs for an action row.
 func (v *view) facts(act string) []render.Fact {
 	s := v.status
 	switch act {
@@ -376,7 +370,7 @@ func (v *view) facts(act string) []render.Fact {
 	return nil
 }
 
-// where returns the desktop's place: this computer, or the sandbox that runs the agent's commands. It is empty before the place is known.
+// where formats the desktop's execution location.
 func where(s *botdesktopv1.Screen) string {
 	backend, ok := strings.CutPrefix(s.GetPlacement(), "terminal:")
 	switch {
@@ -385,10 +379,10 @@ func where(s *botdesktopv1.Screen) string {
 	case !ok, backend == "local":
 		return "On this computer"
 	}
-	return "In the " + cmp.Or(s.GetSandbox(), backend) + " sandbox, with the agent's commands"
+	return "In the " + cmp.Or(s.GetSandbox(), backend) + " sandbox, with agent commands"
 }
 
-// memoryWords returns the free memory, out of the memory limit when there is one. It is empty when the free memory is unknown.
+// memoryWords formats available and limit memory.
 func memoryWords(s *botdesktopv1.Screen) string {
 	free := s.GetMemoryAvailableMb()
 	if free < 0 {
@@ -401,21 +395,20 @@ func memoryWords(s *botdesktopv1.Screen) string {
 	return said
 }
 
-// Memory in MB in the largest unit that fits
+// memory formats MiB using human-readable byte units.
 func memory(mb int32) string {
 	return strs.Size(float64(mb) * 1024 * 1024)
 }
 
-// lacking joins the missing program names into one list, or returns a general phrase when the list is empty.
+// lacking formats missing dependency names or returns a fallback phrase.
 func lacking(names []string) string {
 	if len(names) == 0 {
-		return "programs it lacks"
+		return "required packages"
 	}
 	return strs.And(names)
 }
 
-// load reads the desktop and the options side by side, drawing each when it arrives, then runs then after both were read. A failed desktop
-// read raises one toast with the reason, unless the option rows failed too and already raised it, and then does not run.
+// load fetches desktop status and config options concurrently, then runs then if both succeed.
 func (v *view) load(then func() tea.Cmd) tea.Cmd {
 	waiting := 2
 	var failed error
@@ -423,7 +416,7 @@ func (v *view) load(then func() tea.Cmd) tea.Cmd {
 		if waiting--; waiting > 0 {
 			return nil
 		}
-		// A reread's busy note ends, and a note for an act started in the meantime stays
+		// Clear the refresh busy indicator while keeping any action indicator active.
 		v.hub.Over(v.reading)
 		switch {
 		case failed != nil && v.options.Err() == nil:
@@ -440,14 +433,13 @@ func (v *view) load(then func() tea.Cmd) tea.Cmd {
 	return tea.Batch(read, v.options.Load(done))
 }
 
-// reread reads the desktop and the options again on the key that asks for it, with a busy note until both are read.
+// reread refreshes desktop status and config options.
 func (v *view) reread() tea.Cmd {
 	v.reading = v.hub.Busy("Reading the agent desktop...")
 	return v.load(nil)
 }
 
-// read reads the desktop state, draws the page again and, when settled is set, passes the read error to settled. A state stored meanwhile
-// from an act or the watch is newer than the read answer, so the read leaves that state in place.
+// read fetches desktop status and updates state unless a newer update arrived.
 func (v *view) read(settled func(err error) tea.Cmd) tea.Cmd {
 	ctx, taken, service, name := v.kit.Env.Ctx, v.taken, v.service, v.profile
 	return tui.Async(func() func() tea.Cmd {
@@ -466,13 +458,13 @@ func (v *view) read(settled func(err error) tea.Cmd) tea.Cmd {
 	})
 }
 
-// take stores a desktop state as the latest state and counts the store.
+// take stores the latest desktop status and increments the state counter.
 func (v *view) take(status *botdesktopv1.Screen) {
 	v.status = status
 	v.taken++
 }
 
-// show stores the status that an act returned and shows a note about what was done, or the reason the act failed.
+// show updates the status and displays the completion or error notification.
 func (v *view) show(status *botdesktopv1.Screen, err error, note string) tea.Cmd {
 	if err != nil {
 		return v.hub.Fail(strs.Full(lang.Reason(err)))
@@ -487,7 +479,7 @@ func (v *view) show(status *botdesktopv1.Screen, err error, note string) tea.Cmd
 	return v.hub.Done(note)
 }
 
-// do runs an act. An act that the desktop does not offer at the moment shows a note and does nothing else.
+// do executes an action row, ignoring actions not valid in the current state.
 func (v *view) do(act string, force bool, reason string) tea.Cmd {
 	if v.status != nil && !slices.Contains(v.acts(), act) && !(act == actStop && v.status.GetRunning()) && !(act == actRelease && force) {
 		return v.hub.Say(actTitles[act]+" does not apply to the agent desktop now.", cards.NoteInfo)
@@ -556,7 +548,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 				if len(reply.GetData()) == 0 || v.kit.Env.Graphics == nil {
 					return done
 				}
-				// The screenshot shows on its own page, drawn the way the terminal draws images, and the toast says where it was saved
+				// Display the screenshot on a dedicated page and notify where it was saved.
 				return tea.Batch(done, v.hub.Push(cards.NewPage(v.kit.Env, cards.PageSpec{Title: "Screenshot", Key: Screen + ".shot",
 					Picture: v.kit.Env.Graphics.Picture(reply.GetData()), Lines: func(int) []string { return nil }})))
 			}
@@ -572,9 +564,9 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := v.service.Switch(ctx, &botdesktopv1.SwitchRequest{Profile: v.profile, Approve: act == actSwitch})
 			return func() tea.Cmd {
-				note := "The sandbox now runs " + reply.GetImage() + ", which has a desktop, from its next start."
+				note := "The sandbox will use " + reply.GetImage() + " (with desktop support) on its next start."
 				if act == actKeep {
-					note = "The sandbox keeps " + reply.GetImage() + ", which has no desktop."
+					note = "The sandbox will stay on " + reply.GetImage() + " (without desktop support)."
 				}
 				return v.show(reply.GetStatus(), err, note)
 			}
@@ -583,12 +575,11 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 	return nil
 }
 
-// ended sets the toast note at the end of the install page: the programs are installed, or the reason the install did not finish. After a
-// failure, the toast also points to the log file with the full package manager output and offers to copy the log path.
+// ended sets the completion summary and optional log copy action after installation.
 func ended(done *botdesktopv1.InstallDone, outcome *tui.Outcome) {
 	switch code := done.GetCode(); code {
 	case 0:
-		outcome.Note = "The agent desktop's programs are installed."
+		outcome.Note = "The agent desktop dependencies are installed."
 	case -1:
 		outcome.Note, outcome.Info = cmp.Or(done.GetReason(), "The install was cancelled."), true
 	default:
@@ -600,8 +591,7 @@ func ended(done *botdesktopv1.InstallDone, outcome *tui.Outcome) {
 	}
 }
 
-// install installs the programs on a job page. Its status shows each full line the package manager prints, it asks for the sudo password in
-// its own form field, and the install continues to the end when the page is closed.
+// install runs desktop package installation in a job view with live progress and sudo prompt.
 func (v *view) install() tea.Cmd {
 	var done *botdesktopv1.InstallDone
 	return v.kit.Job(v.hub, "Install", func(out tui.Output) tui.Outcome {
@@ -616,7 +606,7 @@ func (v *view) install() tea.Cmd {
 			case *botdesktopv1.InstallEvent_Command:
 				out.Line("Installing with "+kind.Command, tui.ToneDim)
 				out.Status("Installing")
-			// Each package manager output line is the progress, and the server keeps the full output in a log when the install fails
+			// Stream package manager output lines as progress; full logs are saved on failure.
 			case *botdesktopv1.InstallEvent_Line:
 				if text := strs.Line(kind.Line); text != "" {
 					out.Status("Installing: " + text)
@@ -642,8 +632,7 @@ func (v *view) install() tea.Cmd {
 	})
 }
 
-// password opens a one-field form for the sudo password that the install needs. Cancelling the form sends an empty password, which stops
-// the install.
+// password prompts for the sudo password; cancelling sends an empty password to abort.
 func (v *view) password(id string) tea.Cmd {
 	answer := func(password string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
@@ -660,7 +649,7 @@ func (v *view) password(id string) tea.Cmd {
 	form = cards.NewForm(v.kit.Env, cards.FormSpec{
 		Title: "Sudo",
 		Fields: []cards.Field{{ID: "password", Label: "Password", Kind: cards.FieldSecret, Required: true,
-			Help: "The password you type for sudo on this computer. It goes to sudo once and is never kept."}},
+			Help: "Your sudo password on this computer. Used once and never stored."}},
 		Submit: "Install",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			return tea.Batch(v.hub.Close(form), answer(values["password"]))
@@ -672,8 +661,7 @@ func (v *view) password(id string) tea.Cmd {
 	return v.hub.Push(form)
 }
 
-// watch follows desktop changes until the page closes, and each start, stop and change of control shows when it arrives. When the server
-// ends a watch, for example because the server restarted, the page starts a new watch a moment later so it never shows a stale state.
+// watch streams desktop state changes and reconnects after stream errors.
 func (v *view) watch(ctx context.Context) {
 	go func() {
 		for ctx.Err() == nil {
@@ -686,10 +674,10 @@ func (v *view) watch(ctx context.Context) {
 	}()
 }
 
-// rewatch is the wait before the page starts a new watch after a watch ends.
+// Delay before reconnecting a closed watch stream.
 const rewatch = 2 * time.Second
 
-// watchOnce follows one desktop watch until the watch ends.
+// watchOnce reads events from a single Watch stream until it closes.
 func (v *view) watchOnce(ctx context.Context) {
 	stream, err := v.service.Watch(ctx, &botdesktopv1.WatchRequest{Profile: v.profile})
 	if err != nil {

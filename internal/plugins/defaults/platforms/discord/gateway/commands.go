@@ -19,9 +19,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Discord's documented limits: 100 commands listed for a bot, and 100 characters in a command or option description, which can't be split,
-// so a longer one is cut at the limit with "...". argsOption is the name of the option a command's arguments go in, and answersFor is how
-// long Discord accepts answers to a command.
+// Discord limits bots to 100 global commands and 100 characters per description (longer descriptions are truncated with "...").
+// argsOption is the string option name for command arguments, and answersFor is how long Discord accepts follow-ups.
 const (
 	mostCommands = 100
 	commandHelp  = 100
@@ -29,15 +28,14 @@ const (
 	answersFor   = 15 * time.Minute
 )
 
-// A name Discord takes for a command: letters, digits, dashes and underscores, 32 at most
+// Valid Discord command names: letters, digits, hyphens, and underscores, 1 to 32 characters.
 var commandShape = regexp.MustCompile(`^[-_\p{L}\p{N}]{1,32}$`)
 
-// Codes of Discord's refusals of an answer to a command it no longer takes: the command is too old, or its answers are gone
+// Discord error codes indicating an interaction or webhook token is expired or unknown.
 var expired = map[int]bool{10015: true, 10062: true, 50027: true}
 
-// Puts the commands of the profile in the menu Discord shows under the slash, as the profile has it: only those that differ from what
-// Discord lists are changed, every one is written again at once, or the menu is left as Discord has it. The menu holds none where the
-// profile turned slash commands off, and shows them to the people who run a server alone where the profile has it so
+// Menu syncs slash commands with Discord according to the configured policy (off, bulk overwrite, or incremental diff).
+// When slash commands are disabled, it clears registered commands. When HideCommands is set, it restricts them to admins.
 func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	cfg := b.link.Config
 	policy := cfg.GetString(discordconfig.CommandSync)
@@ -46,7 +44,7 @@ func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	}
 	app := b.application()
 	if app == "" {
-		return errors.New("Discord has not told the bot's application yet, so its commands were not put in the menu.")
+		return errors.New("Discord has not provided the bot's application ID yet, so slash commands could not be synced.")
 	}
 	var wanted []*discordgo.ApplicationCommand
 	if cfg.GetBool(discordconfig.SlashCommands) {
@@ -84,8 +82,7 @@ func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	return errors.Join(failed...)
 }
 
-// The id of the bot's application, which its commands belong to: the one Discord told as the bot became ready, otherwise the bot's own,
-// which is the same for a bot of its own application. Empty while neither is known
+// application returns the bot's application ID from the Ready state, falling back to the bot user ID.
 func (b *bot) application() string {
 	b.session.State.RLock()
 	defer b.session.State.RUnlock()
@@ -98,8 +95,7 @@ func (b *bot) application() string {
 	return ""
 }
 
-// The commands as Discord lists them: each by its name in small letters, with what it does and with one text that follows it where it
-// takes anything, as many as Discord lists. A name Discord takes in no form is left out, and so is a second command of the same name
+// menu builds Discord application command definitions for unique, valid command names up to mostCommands.
 func (b *bot) menu(commands []gateway.Command) []*discordgo.ApplicationCommand {
 	var hidden *int64
 	if b.link.Config.GetBool(discordconfig.HideCommands) {
@@ -125,7 +121,7 @@ func (b *bot) menu(commands []gateway.Command) []*discordgo.ApplicationCommand {
 	return out
 }
 
-// Whether the command Discord lists is the one wanted: what it does, who sees it and what follows it
+// same reports whether two application commands match in description, permissions, and options.
 func same(have, want *discordgo.ApplicationCommand) bool {
 	shown := func(command *discordgo.ApplicationCommand) int64 {
 		if command.DefaultMemberPermissions == nil {
@@ -145,9 +141,8 @@ func same(have, want *discordgo.ApplicationCommand) bool {
 	return true
 }
 
-// Hands a command picked in Discord's menu under the slash to the host as the text of the command. Discord waits three seconds for an
-// answer, so the one who ran it is told at once that it runs, in a line only they see. What answers the command goes back to them the
-// same way while Discord takes answers to it
+// commanded forwards a slash command interaction to the host. Discord requires an initial response within 3 seconds,
+// so it sends an immediate ephemeral acknowledgment and delivers subsequent replies as follow-ups while the token is valid.
 func (b *bot) commanded(i *discordgo.Interaction) {
 	if i == nil || i.Type != discordgo.InteractionApplicationCommand {
 		return
@@ -168,7 +163,7 @@ func (b *bot) commanded(i *discordgo.Interaction) {
 			}
 		}
 	}
-	// The full command is shown, its parts past Discord's message limit in ephemeral follow-up messages
+	// Split long command echoes across ephemeral follow-up messages to stay within Discord's character limit.
 	parts := gateway.Split("Running "+text+"...", messageLimit, plainText, utf8.RuneCountInString)
 	ctx, cancel := context.WithTimeout(b.link.Context(), pressWait)
 	running := &discordgo.InteractionResponseData{Content: parts[0],
@@ -177,13 +172,13 @@ func (b *bot) commanded(i *discordgo.Interaction) {
 		Data: running}, discordgo.WithContext(ctx))
 	if err == nil && len(parts) > 1 {
 		if failed := b.followups(ctx, i, parts[1:]); failed != nil {
-			b.link.Log().Debug().Str("command", data.Name).Err(failed).Msg("A slash command's full text could not be shown")
+			b.link.Log().Debug().Str("command", data.Name).Err(failed).Msg("Failed to send full slash command echo")
 		}
 	}
 	cancel()
 	if err != nil {
-		// The command still runs, its answers then posted in the chat
-		b.link.Log().Warn().Str("command", data.Name).Err(err).Msg("A slash command could not be answered in time")
+		// Run the command anyway and post responses in the channel.
+		b.link.Log().Warn().Str("command", data.Name).Err(err).Msg("Failed to acknowledge slash command in time")
 	} else {
 		b.mu.Lock()
 		if b.commands == nil {
@@ -208,8 +203,7 @@ func (b *bot) commanded(i *discordgo.Interaction) {
 	b.link.Receive(gateway.Message{ID: i.ID, Chat: place, From: from, Text: text, Mentioned: true, Private: err == nil})
 }
 
-// Answers a slash command the way it came, in a message only the one who ran it sees, false where Discord no longer takes answers to it,
-// which leaves the answer to be posted in the chat
+// privately sends an ephemeral follow-up reply to a slash command, returning false if the interaction expired so the caller can post in the channel.
 func (b *bot) privately(ctx context.Context, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	b.mu.Lock()
 	command := b.commands[out.Reply]
@@ -252,21 +246,21 @@ func (b *bot) privately(ctx context.Context, out gateway.Outgoing) (gateway.Sent
 	return gateway.Sent{IDs: []string{posted.ID}}, true, nil
 }
 
-// Whether the id is that of a slash command Discord still takes answers to, which is no message of the chat
+// command reports whether id belongs to an active slash command interaction.
 func (b *bot) command(id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return id != "" && b.commands[id] != nil
 }
 
-// The command a message only its runner sees answers, nil for a message of the chat
+// answering returns the active slash command interaction associated with an ephemeral reply message ID.
 func (b *bot) answering(id string) *discordgo.Interaction {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.privates[id]
 }
 
-// Changes an answer only the one who ran the command sees
+// editPrivate updates an ephemeral follow-up reply to a slash command.
 func (b *bot) editPrivate(ctx context.Context, command *discordgo.Interaction, id string, out gateway.Outgoing) error {
 	rows := b.rows(out)
 	if rows == nil {
@@ -275,7 +269,7 @@ func (b *bot) editPrivate(ctx context.Context, command *discordgo.Interaction, i
 	_, err := b.session.FollowupMessageEdit(command, id, &discordgo.WebhookEdit{Content: &out.Text, Components: &rows,
 		AllowedMentions: b.mentions()}, discordgo.WithContext(ctx))
 	if expired[rejection(err)] {
-		return gateway.Refuse(fmt.Errorf("Discord no longer accepts changes to a command's answer: %w", err))
+		return gateway.Refuse(fmt.Errorf("Discord no longer accepts edits to this command response: %w", err))
 	}
 	return settled(err)
 }

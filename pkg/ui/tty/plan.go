@@ -2,15 +2,14 @@ package tty
 
 import "slices"
 
-// want is the cell that the terminal should show in one column, with the encoding that writes it and whether tty writes it blind, without
-// a measured width
+// want pairs a target Cell with its selected output encoding and provisional blind flag.
 type want struct {
 	Cell
 	enc   enc
 	blind bool
 }
 
-// chunk is a run of target columns with one style, link, encoding and dirtiness. A row plan acts on whole chunks
+// chunk is a contiguous run of target columns sharing dirtiness, style, link, and encoding.
 type chunk struct {
 	a, b  int
 	dirty bool
@@ -21,7 +20,7 @@ type chunk struct {
 	blind bool
 }
 
-// Ways a row plan covers a chunk
+// Action kinds within a rowPlan.
 const (
 	actSkip = iota
 	actPrint
@@ -29,14 +28,14 @@ const (
 	actClear
 )
 
-// action is one step in a row plan
+// action is one step in a rowPlan.
 type action struct {
 	kind  int
 	chunk int
 	pen   Style
 }
 
-// Terminal state a row plan reaches after some chunks, with the step that led there
+// rowState tracks terminal state and accumulated cost during row-plan DP.
 type rowState struct {
 	cur    cursor
 	pen    Style
@@ -50,7 +49,7 @@ type rowState struct {
 	done   bool
 }
 
-// Row plan and the state it leaves the terminal in
+// rowPlan stores the optimal action sequence and exit state for updating a row.
 type rowPlan struct {
 	acts  []action
 	cost  int
@@ -61,14 +60,13 @@ type rowPlan struct {
 	exit  rowState
 }
 
-// planner plans the scrolls and row repaints for each frame and keeps its buffers for reuse
+// planner computes minimal scroll regions and per-row paint plans.
 type planner struct {
 	dirty  []bool
 	chunks []chunk
 	states [][]rowState
 	rep    bool
-	// thashes and thashed keep the hash for each target row until the row is built again. differ lists the rows that the terminal does not
-	// show as wanted, byHash finds screen rows by hash, and scratch is the buffer for hashing a target row
+	// Row-hashing scratch buffers for vertical scroll planning.
 	thashes []uint64
 	thashed []bool
 	differ  []int
@@ -76,7 +74,7 @@ type planner struct {
 	scratch []Cell
 }
 
-// Marks the columns of row y that differ from the target, widened to whole clusters on both sides
+// markDirty marks columns in row y that differ from tgt, expanding across overlapped wide clusters.
 func (pl *planner) markDirty(s *screen, y int, row []want) bool {
 	w := s.w
 	pl.dirty = slices.Grow(pl.dirty[:0], w)[:w]
@@ -114,7 +112,7 @@ func (pl *planner) markDirty(s *screen, y int, row []want) bool {
 	return true
 }
 
-// Columns the target cluster covering column x occupies
+// wantSpan returns the column range [a, b) occupied by the target cluster at x.
 func wantSpan(row []want, x int) (int, int) {
 	a := x
 	for a > 0 && row[a].Width == 0 {
@@ -123,7 +121,7 @@ func wantSpan(row []want, x int) (int, int) {
 	return a, min(a+max(int(row[a].Width), 1), len(row))
 }
 
-// Columns the model cluster covering column x occupies
+// cellSpan returns the column range [a, b) occupied by the screen cluster at x.
 func cellSpan(row []Cell, x int) (int, int) {
 	a := x
 	for a > 0 && row[a].Width == 0 {
@@ -132,7 +130,7 @@ func cellSpan(row []Cell, x int) (int, int) {
 	return a, min(a+max(int(row[a].Width), 1), len(row))
 }
 
-// Splits a target row into chunks at every change of dirtiness, look, link or encoding
+// chunk partitions row into runs of uniform dirtiness, style, link, and encoding.
 func (pl *planner) chunk(row []want) {
 	pl.chunks = pl.chunks[:0]
 	w := len(row)
@@ -154,8 +152,7 @@ func (pl *planner) chunk(row []want) {
 	}
 }
 
-// runs calls f for each repeat run in chunk k with the start column x and the count n. A repeat run is n copies of one repeatable cluster
-// next to each other. Each cluster that REP cannot repeat, and every cluster while REP is off, is a run with n equal to 1
+// runs iterates over repeat runs of identical repeatable cells inside chunk k.
 func (pl *planner) runs(row []want, k chunk, f func(x, n int)) {
 	for x := k.a; x < k.b; {
 		c := &row[x]
@@ -170,12 +167,12 @@ func (pl *planner) runs(row []want, k chunk, f func(x, n int)) {
 	}
 }
 
-// Reports whether REP may repeat the cell, one rune one column and nothing riding on it
+// repeatable reports whether c is a single-rune, single-column cell eligible for REP.
 func repeatable(c *want) bool {
 	return c.Width == 1 && c.Rider == "" && c.After == "" && !c.blind && len(c.Text) <= 4 && len([]rune(c.Text)) == 1
 }
 
-// Bytes printing one cluster costs in its encoding, a fragile one paying for the motion that ends its text run
+// clusterCost estimates the byte cost of printing c in its encoding.
 func clusterCost(c *want) int {
 	n := len(c.Rider) + len(c.After)
 	if c.enc == encText && c.Width > 0 && fragile(c.Text) {
@@ -190,7 +187,7 @@ func clusterCost(c *want) int {
 	return n + len(c.Text)
 }
 
-// Bytes printing a whole chunk costs, repeat runs going through REP where that is shorter
+// printCost estimates the byte cost of printing chunk k, accounting for REP.
 func (pl *planner) printCost(row []want, k chunk) int {
 	total := 0
 	pl.runs(row, k, func(x, n int) {
@@ -204,7 +201,7 @@ func (pl *planner) printCost(row []want, k chunk) int {
 	return total
 }
 
-// Cheapest plan for row y from the terminal state in, by a DP over chunk boundaries
+// planRow finds the minimum-cost action sequence for row y starting from in.
 func (pl *planner) planRow(s *screen, y int, row []want, in rowState) (rowPlan, bool) {
 	if !pl.markDirty(s, y, row) {
 		return rowPlan{}, false
@@ -272,10 +269,7 @@ func (pl *planner) planRow(s *screen, y int, row []want, in rowState) (rowPlan, 
 	return plan, true
 }
 
-// ways passes to add every state that a plan reaches from st by covering chunk i in a way the chunk allows. A clean chunk allows a skip.
-// A dirty chunk, or a clean chunk with measured widths while no pixel image is on screen, allows a print. A dirty blank chunk with no link
-// also allows an erase, and a clear to the end of the row when every later chunk is dirty and blank too, with no link and the same
-// background. st is state si among the states at the start of the chunk
+// ways enumerates valid transitions (skip, print, erase, clear) from st across chunk i.
 func (pl *planner) ways(s *screen, y int, row []want, i, si int, st rowState, add func(rowState)) {
 	k := pl.chunks[i]
 	step := func(kind int, pen Style, link uint32, extra int, cur cursor, done bool, dec bool) {
@@ -314,11 +308,8 @@ func (pl *planner) ways(s *screen, y int, row []want, i, si int, st rowState, ad
 	}
 }
 
-// prune drops each state at chunk boundary i that the cheapest state there makes redundant. When the cheapest state plus the bytes that
-// bring the terminal to another state (cursor moved, pen, link and charset set) cost no more than that other state, the other state cannot
-// lead to a cheaper plan: any plan that continues from the other state can continue from the cheapest state for that extra price at most.
-// Without pruning, a row with many chunks in different styles would keep a state for every chunk that the plan could print over instead of
-// skipping, and planning the row would take time cubic in the number of chunks
+// prune discards dominated DP states at boundary i when their cost exceeds the cheapest state
+// plus the upper-bound transition cost from that state.
 func (pl *planner) prune(i, h int, links *linkTable) {
 	list := pl.states[i]
 	if len(list) < 2 {
@@ -340,9 +331,7 @@ func (pl *planner) prune(i, h int, links *linkTable) {
 	pl.states[i] = kept
 }
 
-// reach returns an upper bound on the bytes that bring the terminal from state from to state to: the cursor motion, the pen and link
-// change, and the charset switch. A part of state to that is unknown costs nothing, because anything written from a state that knows less
-// costs at least as much as it costs from a state that knows more
+// reach returns an upper bound in bytes for transitioning terminal state from from to to.
 func reach(from, to rowState, h int, links *linkTable) int {
 	n := 0
 	switch {
@@ -361,7 +350,7 @@ func reach(from, to rowState, h int, links *linkTable) int {
 	return n
 }
 
-// Reports whether EL from chunk i leaves the row as wanted, every later column dirty blank in one background
+// clearable reports whether EL from chunk i onward can satisfy all remaining dirty blank chunks.
 func (pl *planner) clearable(i int) bool {
 	bg := pl.chunks[i].style.Bg
 	for _, k := range pl.chunks[i:] {
@@ -372,7 +361,7 @@ func (pl *planner) clearable(i int) bool {
 	return true
 }
 
-// Bytes taking a plan state's pen and link to the ones given
+// penCostFrom returns the byte cost of transitioning pen and link to the target values.
 func penCostFrom(st rowState, pen Style, link uint32, links *linkTable) int {
 	n := 0
 	if !st.penok || st.pen != pen {
@@ -385,12 +374,12 @@ func penCostFrom(st rowState, pen Style, link uint32, links *linkTable) int {
 	return n
 }
 
-// Terminal state of the model as a plan state
+// stateOf snapshots the current screen cursor, pen, and charset state.
 func stateOf(s *screen) rowState {
 	return rowState{cur: s.cursor(), pen: s.pen, link: s.link, penok: s.penok, dec: s.dec, decok: s.decok}
 }
 
-// Writes a row plan through the model
+// emitRow executes plan on s for row y.
 func (pl *planner) emitRow(s *screen, y int, row []want, plan rowPlan) {
 	for _, a := range plan.acts {
 		k := pl.chunks[a.chunk]

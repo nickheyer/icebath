@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Formats a speech program may write
+// Audio file formats supported by speech programs.
 var audioFormats = config.Options(
 	config.Option{Value: "mp3", Title: "MP3"},
 	config.Option{Value: "wav", Title: "WAV"},
@@ -18,25 +18,23 @@ var audioFormats = config.Options(
 	config.Option{Value: "opus", Title: "Opus"},
 )
 
-// Registers the speech sections: voice input the area of Voice, speech to text, text to speech and the wake word pages of it, with the
-// services offered for each choice listed as the plugins registered them, the voices that speak live among them, and the chat apps whose
-// upload limits speech knows. The services offered are those of the profile whose settings are read
+// Register defines the Voice settings area and its Speech to text, Text to speech, and Wake word subsections.
 func Register(cfg *config.Config, voices, streamers, recognizers, engines func(values *config.Config) []config.Option, apps func() []config.Option) {
 	cfg.Register(config.Sections{
-		{Key: Voice, Title: "Voice", About: "Talk to the agent and hear its replies", Group: config.GroupVoice, Order: 10, Settings: []config.Setting{
+		{Key: Voice, Title: "Voice", About: "Talk to the agent and hear spoken replies", Group: config.GroupVoice, Order: 10, Settings: []config.Setting{
 			{Key: Input, Title: "Input", About: "Talk to the agent instead of typing.",
 				Help: "Press the record key to start and stop.", Default: false, Slash: "voice"},
 			{Key: SpeakReplies, Title: "Speak", About: "Read replies aloud or send voice messages in chats.",
-				Help:    "Reads replies aloud while focused; chats remember /voice.",
+				Help:    "Reads replies aloud while focused. Chats remember /voice.",
 				Default: false, Slash: "voice"},
 			{Key: SpeakScope, Title: "Spoken in chats", About: "Which chat replies are read aloud.",
-				Help: "A chat that chose a mode with /voice keeps that mode.", Default: ScopeAll,
+				Help: "Chats configured with /voice retain their chosen mode.", Default: ScopeAll,
 				Options: config.Options(
-					config.Option{Value: ScopeAll, Title: "Every reply", About: "Read aloud the replies to typed and spoken messages alike"},
-					config.Option{Value: ScopeVoiceOnly, Title: "Replies to voice", About: "Read aloud only the replies to what someone said aloud"},
+					config.Option{Value: ScopeAll, Title: "Every reply", About: "Read replies to both typed and voice messages"},
+					config.Option{Value: ScopeVoiceOnly, Title: "Replies to voice", About: "Read replies only to spoken messages"},
 				),
 				ShownWhen: &config.When{Key: SpeakReplies, Is: []string{"true"}}},
-			{Key: SubmitMode, Title: "Submit", About: "What to do with the transcript when recording stops.", Default: SubmitDirect,
+			{Key: SubmitMode, Title: "Submit", About: "Action taken with the transcript when recording stops.", Default: SubmitDirect,
 				Options: config.Options(
 					config.Option{Value: SubmitDirect, Title: "Send", About: "Send the transcript immediately"},
 					config.Option{Value: SubmitDraft, Title: "Draft", About: "Place the transcript in the message box for editing"},
@@ -44,7 +42,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			{Key: BargeIn, Title: "Interrupt", About: "Interrupt spoken replies when you speak. Requires voice input.", Default: true},
 			{Key: Beep, Title: "Beep", About: "Play a beep when a recording starts and stops.", Default: true},
 			{Key: ThinkingSound, Title: "Thinking", About: "Play soft sounds while preparing a spoken reply.", Default: true},
-			{Key: StopPhrases, Title: "Phrases", About: "Phrases that disable voice input when spoken alone.", Default: []string{"stop"},
+			{Key: StopPhrases, Title: "Phrases", About: "Standalone phrases that disable voice input.", Default: []string{"stop"},
 				Split: config.SplitLines, Entry: &config.Entry{Noun: "stop phrase"}},
 			{Key: BeepVolume, Title: "Volume", About: "Recording beep volume.", Default: DefaultBeepVolume, Counts: config.Share,
 				Least: config.Num(0), Most: config.Num(1), Advanced: true},
@@ -56,7 +54,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Min: config.Bound(time.Second), Advanced: true},
 			{Key: SilenceDuration, Title: "Silence", About: "Silence duration that ends a recording.",
 				Default: DefaultSilenceSecs * time.Second, Advanced: true},
-			{Key: SilenceThreshold, Title: "Threshold", About: "The loudness below which sound counts as quiet.", Help: "Raise it in a noisy room.",
+			{Key: SilenceThreshold, Title: "Threshold", About: "Loudness level below which sound counts as quiet.", Help: "Raise it in a noisy room.",
 				Default: DefaultSilence, Least: config.Num(0), Most: config.Num(32767), Advanced: true},
 			{Key: Debug, Title: "Debug", About: "Log recording and recognition steps.", Default: false, Env: []string{DebugEnv},
 				Advanced: true},
@@ -71,16 +69,16 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			{Key: Streaming, Title: "Live", About: "Show live transcription when supported.", Default: false},
 			{Key: Prompt, Title: "Hint", About: "Names and terms to help recognition spell them correctly.",
 				Help: "Some services ignore the hint.", Default: "", Empty: true},
-			{Key: TrimSilence, Title: "Trim", About: "Cut silence from recordings before they go to an online service.", Default: true, Advanced: true},
-			{Key: TrimThreshold, Title: "Level", About: "The loudness below which sound counts as silence when trimming.", Default: -40,
+			{Key: TrimSilence, Title: "Trim", About: "Trim silence from recordings before sending to an online service.", Default: true, Advanced: true},
+			{Key: TrimThreshold, Title: "Level", About: "Loudness level below which sound counts as silence when trimming.", Default: -40,
 				Counts: "dB", Advanced: true},
-			{Key: TrimKeep, Title: "Padding", About: "Silence to keep around speech after trimming.", Default: 300 * time.Millisecond,
+			{Key: TrimKeep, Title: "Padding", About: "Silence to preserve around speech after trimming.", Default: 300 * time.Millisecond,
 				Unit: time.Millisecond, Min: config.Bound(0), Advanced: true},
 			{Key: STTCommands, Title: "Programs", About: "Custom speech recognition programs.",
 				Help: "Programs can also be configured directly under stt.", Default: map[string]any{}, Custom: true,
 				Entry: &config.Entry{Noun: "program", Name: "Name", Fields: []config.Setting{
 					{Key: "command", Title: "Command", About: "The shell command run for each recording.",
-						Help:    "Use {input_path} for the recording. The command may also name {output_path}, {output_dir}, {format}, {language} and {model}.",
+						Help:    "Use {input_path} for the recording. Available options: {output_path}, {output_dir}, {format}, {language}, {model}.",
 						Default: "", Need: true},
 					{Key: "output_format", Title: "Format", About: "Output text format.", Default: "txt", Options: config.Options(
 						config.Option{Value: "txt", Title: "Plain text", About: "A .txt file"},
@@ -98,14 +96,14 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 						Entry: &config.Entry{Noun: "variable"}},
 				}}},
 			{Key: LocalCommand, Title: "Command", About: "Speech recognition command for Local command.",
-				Help: "The command may name {input_path}, {output_dir}, {language} and {model}.", Default: "",
+				Help: "Available options: {input_path}, {output_dir}, {language}, {model}.", Default: "",
 				Empty: true, Env: []string{LocalCommandEnv}, Advanced: true},
 		}},
-		{Key: TTS, Title: "Text to speech", About: "The voice that reads replies aloud", Into: Voice, Order: 30, Settings: []config.Setting{
+		{Key: TTS, Title: "Text to speech", About: "Voice that reads replies aloud", Into: Voice, Order: 30, Settings: []config.Setting{
 			{Key: TTSProvider, Title: "Service", About: "Service used to read replies aloud.", Default: DefaultVoice, OptionsOf: voices, Slash: "speech",
 				Custom: true},
 			{Key: Speed, Title: "Speed", About: "Default speech speed.",
-				Help:    "1 is normal; leave empty for each service's default.",
+				Help:    "1 is normal. Leave empty to use each service's default.",
 				Default: 0.0, Empty: true, Least: config.Num(0.1)},
 			{Key: TTSCommands, Title: "Programs", About: "Custom speech synthesis programs.",
 				Help: "Programs can also be configured directly under tts.", Default: map[string]any{}, Custom: true,
@@ -155,7 +153,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 		}},
 		{Key: Wake, Title: "Wake word", About: "Say a phrase to start talking, hands-free", Into: Voice, Order: 40, Settings: []config.Setting{
 			{Key: WakeEnabled, Title: "Listen", About: "Start a recording when you say the wake phrase.", Default: false, Slash: "wake"},
-			{Key: WakePhrase, Title: "Phrase", About: "The words you say to start a recording.",
+			{Key: WakePhrase, Title: "Phrase", About: "Spoken phrase that starts a recording.",
 				Help: "Defaults to hey icebath, or hey followed by the profile name when profile routing is enabled.", Default: "", Empty: true,
 				Custom: true},
 			{Key: WakeProvider, Title: "Listener", About: "Wake word detection engine.", Default: AutoWake, OptionsOf: engines, Custom: true},
@@ -163,7 +161,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Help: "Higher sensitivity detects more wake phrases but may trigger on other sounds.", Least: config.Num(0), Most: config.Num(1)},
 			{Key: WakeNewSession, Title: "New", About: "Start a new session for each wake phrase.",
 				Default: true},
-			{Key: WakeProfileRouting, Title: "Routing", About: "Route speech to the profile named in the wake phrase.",
+			{Key: WakeProfileRouting, Title: "Routing", About: "Route speech to the profile specified in the wake phrase.",
 				Default: true},
 			{Key: WakeSurface, Title: "Place", About: "Where icebath listens for the wake phrase.", Default: AutoWake, Options: config.Options(
 				config.Option{Value: AutoWake, Title: "Anywhere", About: "Whichever part of icebath starts listening first"},
@@ -172,7 +170,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				config.Option{Value: "gui", Title: "Desktop app", About: "Only the desktop app"},
 			)},
 			{Key: WakeInput, Title: "Microphone", About: "Microphone used for wake word detection.", Default: "", Empty: true, Picks: Microphone,
-				Help: "Empty uses this computer's default microphone."},
+				Help: "Leave empty to use the default microphone."},
 			{Key: WakeConfirmationFrames, Title: "Checks", About: "Consecutive detections required to accept the wake phrase.", Default: 3,
 				Counts: "checks", Least: config.Num(1), Most: config.Num(10), Advanced: true},
 		}},

@@ -24,14 +24,14 @@ const (
 
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Session of the window, empty before it has one
+	// Associated session ID; empty before a session is created.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile of the window, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	Line    string `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
-	// Folder of a window that has no session yet
+	// Working directory when no session exists yet.
 	Folder string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
-	// The user's shell, the server's own when empty or not found there
+	// User shell path; falls back to the server default when empty or missing.
 	Shell         string `protobuf:"bytes,5,opt,name=shell,proto3" json:"shell,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -173,12 +173,12 @@ type isRunEvent_Kind interface {
 }
 
 type RunEvent_Output struct {
-	// Output as it comes, stdout and stderr in the order written
+	// Streaming combined stdout and stderr output.
 	Output string `protobuf:"bytes,1,opt,name=output,proto3,oneof"`
 }
 
 type RunEvent_Done struct {
-	// How the line ended, its output as kept
+	// Final execution record with stored output.
 	Done *Line `protobuf:"bytes,2,opt,name=done,proto3,oneof"`
 }
 
@@ -186,18 +186,18 @@ func (*RunEvent_Output) isRunEvent_Kind() {}
 
 func (*RunEvent_Done) isRunEvent_Kind() {}
 
-// One line run and what it printed
+// Recorded shell command execution.
 type Line struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Time    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
 	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// What it printed, its secrets masked. Only its end when it printed more than is kept
+	// Masked command output, truncated to the trailing portion if it exceeds the storage limit.
 	Output string `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
 	Cut    bool   `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
 	Code   int32  `protobuf:"varint,5,opt,name=code,proto3" json:"code,omitempty"`
-	// The user stopped it
+	// True if cancelled by the user.
 	Stopped bool `protobuf:"varint,6,opt,name=stopped,proto3" json:"stopped,omitempty"`
-	// Why it could not run, empty when it ran
+	// Launch or execution error; empty on normal execution.
 	Error         string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
 	Folder        string `protobuf:"bytes,8,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields

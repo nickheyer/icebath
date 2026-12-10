@@ -16,8 +16,7 @@ func Register(host *status.Status, w *web.Web) {
 	host.Register(report{web: w})
 }
 
-// The services that answer web searches and read pages: what answers now in the brief report, and each service with how it stands and
-// its keys in the full one
+// Sections returns a brief summary of active web services or a detailed breakdown of each backend.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	row := status.Row{Label: "Web", Value: strs.Filled(r.web.InUse(cfg), "No search service"), Mark: status.Good}
@@ -35,16 +34,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		var does []string
 		if standing.Searching {
-			does = append(does, "answers searches")
+			does = append(does, "handles searches")
 		}
 		if standing.Reading {
 			does = append(does, "reads pages")
 		}
 		if standing.Rotating {
-			does = append(does, "takes turns with the other free services")
+			does = append(does, "rotates with other free services")
 		}
 		if len(does) > 0 {
-			service.Notes = append(service.Notes, strs.Full("It "+strs.And(does)))
+			service.Notes = append(service.Notes, strs.Full(strs.And(does)))
 		}
 		for _, key := range backend.Settings {
 			_, setting, ok := cfg.Setting(key)

@@ -7,9 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// The exact lookup of a title names the session that holds exactly that title, never its numbered continuation, while Titled takes the
-// newest numbered one; a title nobody holds names nothing; and an automatic title for an id the store does not have is not found (upstream
-// test_title_lineage_lookups, get_by_title against resolve_by_title, and test_missing_id_write_surfaces_report_failure)
+// TitleHolder matches exact titles rather than numbered continuations (unlike Titled), and SetTitle returns ErrNotFound for missing ids
+// without creating sessions.
 func TestSessionsContractTitleHolderIsExact(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -24,10 +23,10 @@ func TestSessionsContractTitleHolderIsExact(t *testing.T) {
 	titledIs(t, st, "default", "proj", third)
 	for _, source := range []string{sessions.TitleDerived, sessions.TitleLLM} {
 		if _, err := st.SetTitle(ctx, "sessions-missing", "t", source); !errors.Is(err, sessions.ErrNotFound) {
-			t.Fatalf("a %s title for an id the store does not have gave %v, want not found", source, err)
+			t.Fatalf("%s SetTitle on missing id = %v, want ErrNotFound", source, err)
 		}
 	}
 	if _, err := st.Get(ctx, "sessions-missing"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a title made the missing session: %v", err)
+		t.Fatalf("missing session Get after SetTitle = %v", err)
 	}
 }

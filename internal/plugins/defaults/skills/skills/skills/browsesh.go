@@ -12,7 +12,7 @@ import (
 
 const browseShAPI = "https://browse.sh/api/skills"
 
-// Browserbase's browse.sh catalog of browser automation skills, one per site
+// browseSh queries the Browserbase browse.sh catalog of site-specific browser automation skills.
 type browseSh struct {
 	r     *run
 	once  sync.Once
@@ -33,7 +33,7 @@ type browseItem struct {
 	Tags              web.Texts       `json:"tags"`
 }
 
-// A JSON value as Go reads it, the fallback when there is none
+// value unmarshals raw JSON or returns fallback on failure.
 func value(raw json.RawMessage, fallback any) any {
 	var v any
 	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
@@ -44,7 +44,7 @@ func value(raw json.RawMessage, fallback any) any {
 
 func (b *browseSh) ID() string { return "browse-sh" }
 
-// The catalog through the index cache
+// catalog returns the cached or fetched browse.sh catalog.
 func (b *browseSh) catalog(ctx context.Context) []browseItem {
 	b.once.Do(func() {
 		if b.r.cached("browse_sh_catalog", cacheTTL, &b.items) && len(b.items) > 0 {
@@ -58,7 +58,7 @@ func (b *browseSh) catalog(ctx context.Context) []browseItem {
 	return b.items
 }
 
-// Items of the catalog at the address, none when it did not answer with them
+// browseShItems fetches catalog items from address, returning nil on failure.
 func browseShItems(ctx context.Context, at *reach, address string) []browseItem {
 	var data struct {
 		Skills []browseItem `json:"skills"`
@@ -69,7 +69,7 @@ func browseShItems(ctx context.Context, at *reach, address string) []browseItem 
 	return data.Skills
 }
 
-// Every item of the catalog at the address as a skill. Whole is false when the catalog gave none
+// browseShCatalog fetches all browse.sh skills from address; whole is false if the request failed or returned empty.
 func browseShCatalog(ctx context.Context, at *reach, address string) (results []Meta, whole bool) {
 	for _, item := range browseShItems(ctx, at, address) {
 		if m := browseMeta(item); m != nil {
@@ -79,7 +79,7 @@ func browseShCatalog(ctx context.Context, at *reach, address string) (results []
 	return results, len(results) > 0
 }
 
-// An item as a search result, nil without a slug and a name
+// browseMeta converts a browseItem to Meta, returning nil if Slug or Name is empty.
 func browseMeta(item browseItem) *Meta {
 	if item.Slug == "" || item.Name == "" {
 		return nil
@@ -117,7 +117,7 @@ func (b *browseSh) Search(ctx context.Context, query string, limit int, _ string
 	return out
 }
 
-// The catalog's item of an identifier's slug
+// item looks up a catalog entry by its slug or browse-sh/<slug> identifier.
 func (b *browseSh) item(ctx context.Context, identifier string) *browseItem {
 	slug := strings.TrimPrefix(identifier, "browse-sh/")
 	if slug == "" {
@@ -139,7 +139,7 @@ func (b *browseSh) Inspect(ctx context.Context, identifier string) *Meta {
 	return nil
 }
 
-// The skill's SKILL.md from the address its detail names, otherwise from its source when that is raw GitHub content
+// Fetch downloads SKILL.md from the detail skillMdUrl or a raw.githubusercontent.com source URL.
 func (b *browseSh) Fetch(ctx context.Context, identifier string) *Bundle {
 	item := b.item(ctx, identifier)
 	if item == nil {

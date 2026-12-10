@@ -42,18 +42,18 @@ func TestTokenIsNamedAsWritten(t *testing.T) {
 	if err := cfg.Set("other.kept", 1); err != nil {
 		t.Fatal(err)
 	}
-	// The token is looked for in the variable the setting reads as, and a user is told of the variable as the setting is written
+	// Token lookup expands ${VAR}, while user-facing Needs/Fetch messages preserve the unexpanded reference.
 	if got := store.TokenEnv(cfg); got != "BW_TEST_UNSET_TOKEN" {
-		t.Fatalf("the token is read from %s", got)
+		t.Fatalf("TokenEnv = %s, want BW_TEST_UNSET_TOKEN", got)
 	}
 	fetch := secrets.Fetch{Config: cfg.Plain(), Env: map[string]string{}}
 	short, sentence := store.Needs(context.Background(), fetch)
 	if short != "Needs an access token" || !strings.Contains(sentence, "${BW_TEST_TOKEN_NAME}") ||
 		strings.Contains(sentence, "BW_TEST_UNSET_TOKEN") {
-		t.Fatalf("Bitwarden says it needs %q: %q", short, sentence)
+		t.Fatalf("Needs = %q: %q", short, sentence)
 	}
 	result := store.Fetch(context.Background(), fetch)
 	if !strings.Contains(result.Error, "${BW_TEST_TOKEN_NAME}") || strings.Contains(result.Error, "BW_TEST_UNSET_TOKEN") {
-		t.Fatalf("the fetch failed with %q", result.Error)
+		t.Fatalf("Fetch error = %q", result.Error)
 	}
 }

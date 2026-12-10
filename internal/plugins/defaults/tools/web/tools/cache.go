@@ -23,22 +23,22 @@ import (
 
 const (
 	indexFile = "extract-index.json"
-	// Most pages the index keeps, the newest
+	// maxIndexed caps the number of cached pages retained in the index.
 	maxIndexed = 500
 )
 
-// Page of the cache index
+// entry represents a cached page record in the extract index.
 type entry struct {
 	URL     string  `json:"url"`
 	File    string  `json:"file"`
 	Title   string  `json:"title"`
 	Fetched float64 `json:"fetched_at"`
 	SHA256  string  `json:"content_sha256"`
-	// URL the page ended at after redirects, when it is not the one asked for
+	// Final URL after redirects, if different from URL.
 	Final string `json:"final_url,omitempty"`
 }
 
-// Folder of the profile's web cache: saved full texts and cached pages
+// cacheDir returns and creates the profile's web cache directory.
 func cacheDir(cfg *config.Config) (string, error) {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "web")
 	return dir, os.MkdirAll(dir, 0o755)
@@ -46,7 +46,7 @@ func cacheDir(cfg *config.Config) (string, error) {
 
 var slugChars = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
-// Host of the URL as a file name part, page when it has none
+// hostSlug returns a filesystem-safe slug for raw's hostname, defaulting to "page".
 func hostSlug(raw string) string {
 	host := "page"
 	if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
@@ -56,12 +56,12 @@ func hostSlug(raw string) string {
 	return cmp.Or(strings.Trim(slug[:min(len(slug), 60)], "-"), "page")
 }
 
-// Whether pages of the URL may be cached: the cache is on, the host is not a local or private one, and not one exempted
+// cacheable reports whether caching is enabled and raw is neither local/private nor exempt.
 func cacheable(cfg *config.Config, raw string) bool {
 	return cfg.GetBool(webconfig.CacheEnabled) && !local(raw) && !exempt(cfg, raw)
 }
 
-// Whether the URL is on a host that must never be cached: loopback, private, link local, reserved, a bare name, or one not read
+// local reports whether raw targets a local, private, link-local, or reserved host.
 func local(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -78,7 +78,7 @@ func local(raw string) bool {
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || reserved(ip)
 }
 
-// Whether the address is in the IPv4 240/4 block or a reserved IPv6 range
+// reserved reports whether ip falls in the IPv4 240/4 block or a reserved IPv6 prefix.
 func reserved(ip netip.Addr) bool {
 	if ip.Is4() {
 		return ip.As4()[0] >= 240
@@ -92,7 +92,7 @@ func reserved(ip netip.Addr) bool {
 	return false
 }
 
-// Whether the URL's host is a site of web.cache_exempt_hosts or under one
+// exempt reports whether raw's host matches any entry in web.cache_exempt_hosts.
 func exempt(cfg *config.Config, raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -105,13 +105,13 @@ func exempt(cfg *config.Config, raw string) bool {
 	})
 }
 
-// Key of a page in the index, by its URL, format and backend
+// digest computes the cache index key for a URL, format, and backend.
 func digest(raw, format, backend string) string {
 	sum := sha256.Sum256([]byte(raw + "\n" + cmp.Or(format, "markdown") + "\n" + backend))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// SHA-256 of the text as it reads back, without a byte order mark and with its line endings normalized
+// contentSum returns the SHA-256 hex digest of BOM-stripped, LF-normalized content.
 func contentSum(content string) string {
 	sum := sha256.Sum256([]byte(normalLines(content)))
 	return hex.EncodeToString(sum[:])
@@ -121,7 +121,7 @@ func normalLines(content string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(content, "\uFEFF"), "\r\n", "\n"), "\r", "\n")
 }
 
-// Index of the cached pages, empty when it is missing or damaged. The index lock is held
+// loadIndex reads the cache index from dir, returning an empty map if missing or invalid (caller holds index lock).
 func (r *registrant) loadIndex(dir string) map[string]entry {
 	index := map[string]entry{}
 	data, err := os.ReadFile(filepath.Join(dir, indexFile))
@@ -131,11 +131,10 @@ func (r *registrant) loadIndex(dir string) map[string]entry {
 	return index
 }
 
-// Longest a change of the index waits for another process on the same profile to finish its own
+// indexWait caps how long an index update waits for the cross-process lock.
 const indexWait = 5 * time.Second
 
-// Holds the index of the profile's page cache for a change, against this process and every other one on the profile, so no change is lost
-// to another written at the same time. false when it could not be had in time, and the change is then skipped, as the cache only saves work
+// lockIndex acquires both in-process and file locks for dir, returning false if the lock times out.
 func (r *registrant) lockIndex(dir string) (func(), bool) {
 	r.index.Lock()
 	release, err := fsx.Lock(context.Background(), filepath.Join(dir, indexFile+".lock"), indexWait)
@@ -149,7 +148,7 @@ func (r *registrant) lockIndex(dir string) (func(), bool) {
 	}, true
 }
 
-// Writes the index, keeping the newest pages past the cap. The index lock is held
+// saveIndex evicts the oldest entries above maxIndexed and writes the index (caller holds index lock).
 func (r *registrant) saveIndex(dir string, index map[string]entry) {
 	if len(index) > maxIndexed {
 		keys := make([]string, 0, len(index))
@@ -168,8 +167,7 @@ func (r *registrant) saveIndex(dir string, index map[string]entry) {
 	fsx.Write(filepath.Join(dir, indexFile), data, 0o600)
 }
 
-// Fresh cached page of the URL read by the backend, nil on a miss. A page that ended at another URL after redirects is served only while
-// that URL still passes the website blocklist and the private address checks
+// cached returns a fresh, checksum-verified cached page if present and redirect targets remain allowed.
 func (r *registrant) cached(cfg *config.Config, raw, format, backend string) *web.Page {
 	if !cacheable(cfg, raw) {
 		return nil
@@ -206,7 +204,7 @@ func (r *registrant) cached(cfg *config.Config, raw, format, backend string) *we
 	return &web.Page{URL: raw, Title: page.Title, Content: content}
 }
 
-// Keeps a page the backend read for reuse while it is fresh. true when this call wrote it
+// store writes content to the cache and updates the index, returning true on success.
 func (r *registrant) store(cfg *config.Config, raw, content, title, format, backend string) bool {
 	if content == "" || !cacheable(cfg, raw) || len([]rune(content)) > maxStored {
 		return false
@@ -231,7 +229,7 @@ func (r *registrant) store(cfg *config.Config, raw, content, title, format, back
 	return true
 }
 
-// Notes the URL a cached page ended at after redirects, while the cached text is still the one read
+// redirected records the final post-redirect URL on an existing cache entry.
 func (r *registrant) redirected(cfg *config.Config, raw, final, content, format, backend string) {
 	dir, err := cacheDir(cfg)
 	if err != nil {

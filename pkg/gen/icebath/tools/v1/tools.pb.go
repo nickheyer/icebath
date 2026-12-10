@@ -21,23 +21,23 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A toolset of a profile: one its tools make by naming it, a composite made of others, or a user's own
+// Toolset definition (atomic, composite, or user-defined) for a profile.
 type Set struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Toolsets, composites and tools it holds beside the tools that name it
+	// Nested toolsets, composites, and individual tools included in addition to tools directly declaring this set.
 	Members []string `protobuf:"bytes,4,rep,name=members,proto3" json:"members,omitempty"`
-	// Tools it comes to, by name
+	// Resolved list of tool names belonging to this set.
 	Tools []string `protobuf:"bytes,5,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Left off every place until a user turns it on there
+	// Disabled on all placements unless explicitly enabled by the user.
 	Off bool `protobuf:"varint,6,opt,name=off,proto3" json:"off,omitempty"`
-	// Made by the user in the settings
+	// Custom toolset defined in user settings.
 	Own bool `protobuf:"varint,7,opt,name=own,proto3" json:"own,omitempty"`
-	// A toolset of a plugin, an extension or an MCP server that no toolset icebath declares names, which the open places take
+	// Toolset from a plugin, extension, or MCP server not referenced by any built-in toolset, automatically included in open placements.
 	Loose bool `protobuf:"varint,8,opt,name=loose,proto3" json:"loose,omitempty"`
-	// What is wrong with it, each a sentence: it holds itself, or a member names nothing
+	// Configuration validation errors (e.g., self-reference cycles or unknown member names).
 	Problems      []string `protobuf:"bytes,9,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -136,11 +136,11 @@ func (x *Set) GetProblems() []string {
 	return nil
 }
 
-// A tool a place holds, and where it comes from
+// Tool assigned to a placement and its provenance.
 type Reached struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Tool  string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
-	// Where it comes from in words, such as From icebath-cli › debugging › terminal
+	// Human-readable provenance trail, such as "From icebath-cli › debugging › terminal".
 	From          string `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -190,27 +190,27 @@ func (x *Reached) GetFrom() string {
 	return ""
 }
 
-// A place whose sessions get tools, such as a chat app or scheduled jobs, and what they get
+// Session placement surface (such as a chat app or scheduled job) and its resolved tool configuration.
 type Place struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its sessions record as their source, such as telegram, and what a user calls it
+	// Source identifier recorded on sessions (e.g., "telegram") and display title.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Toolset it comes with, and the one it starts from now
+	// Default shipped toolset and currently active base toolset.
 	Bundle string `protobuf:"bytes,4,opt,name=bundle,proto3" json:"bundle,omitempty"`
 	Base   string `protobuf:"bytes,5,opt,name=base,proto3" json:"base,omitempty"`
-	// It takes the toolsets of plugins, extensions and MCP servers that no toolset icebath declares names
+	// Automatically includes unreferenced plugin, extension, and MCP server toolsets when true.
 	Open bool `protobuf:"varint,6,opt,name=open,proto3" json:"open,omitempty"`
-	// Toolsets it gets beside its toolset, and those it goes without whatever brings them
+	// Toolsets explicitly added to or excluded from the base toolset.
 	Adds   []string `protobuf:"bytes,7,rep,name=adds,proto3" json:"adds,omitempty"`
 	Leaves []string `protobuf:"bytes,8,rep,name=leaves,proto3" json:"leaves,omitempty"`
-	// What a user turned on and off there
+	// Individual overrides enabled or disabled by the user for this placement.
 	On  []string `protobuf:"bytes,9,rep,name=on,proto3" json:"on,omitempty"`
 	Off []string `protobuf:"bytes,10,rep,name=off,proto3" json:"off,omitempty"`
-	// Tools it holds, each with where it comes from
+	// Resolved tools available in this placement with their provenance.
 	Tools []*Reached `protobuf:"bytes,11,rep,name=tools,proto3" json:"tools,omitempty"`
-	// What its making names that is nothing, or a toolset that holds itself, each a sentence
+	// Configuration validation errors, such as unknown references or cyclic toolsets.
 	Problems      []string `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -334,12 +334,12 @@ type ArrangeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Place   string                 `protobuf:"bytes,2,opt,name=place,proto3" json:"place,omitempty"`
-	// Toolset the place starts from, the one it comes with when empty. Kept as it is when not set
+	// Base toolset override (empty restores default; unset leaves unchanged).
 	Base *string `protobuf:"bytes,3,opt,name=base,proto3,oneof" json:"base,omitempty"`
-	// Toolsets, composites and tools to turn on or off there, as on says
+	// Toolsets, composites, or tools to toggle according to the "on" flag.
 	Turn []string `protobuf:"bytes,4,rep,name=turn,proto3" json:"turn,omitempty"`
 	On   bool     `protobuf:"varint,5,opt,name=on,proto3" json:"on,omitempty"`
-	// Puts the place back as shipped
+	// Resets the placement to its shipped defaults when true.
 	Reset_        bool `protobuf:"varint,6,opt,name=reset,proto3" json:"reset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -419,7 +419,7 @@ func (x *ArrangeRequest) GetReset_() bool {
 
 type ArrangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What to tell the user
+	// Human-readable result summary.
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -468,25 +468,23 @@ type Tool struct {
 	Toolset     string                 `protobuf:"bytes,2,opt,name=toolset,proto3" json:"toolset,omitempty"`
 	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Available   bool                   `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`
-	// Name shown in the app, such as "Read file"
+	// UI display title, such as "Read file".
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Theme glyph the tool is marked with, such as "read" or "shell"
+	// Theme icon identifier, such as "read" or "shell".
 	Icon string `protobuf:"bytes,6,opt,name=icon,proto3" json:"icon,omitempty"`
-	// Argument whose value names what a call works on, such as "path"
+	// Parameter name identifying the primary target of a call, such as "path".
 	Subject string `protobuf:"bytes,7,opt,name=subject,proto3" json:"subject,omitempty"`
-	// Turned off for the profile
+	// Disabled in profile settings.
 	Disabled bool `protobuf:"varint,8,opt,name=disabled,proto3" json:"disabled,omitempty"`
-	// What the tool lets the agent do, in a phrase written for a person. The description is written for the model
+	// Short user-facing summary of what the tool does (distinct from model-facing description).
 	About string `protobuf:"bytes,9,opt,name=about,proto3" json:"about,omitempty"`
-	// Heading the app lists the tool under, the title of its group
+	// UI group heading under which this tool appears.
 	Group string `protobuf:"bytes,10,opt,name=group,proto3" json:"group,omitempty"`
-	// What it lacks to run, in a user's words, empty when it can run
+	// Missing prerequisites preventing execution, or empty if runnable.
 	Lacks string `protobuf:"bytes,11,opt,name=lacks,proto3" json:"lacks,omitempty"`
-	// View the app shows its calls with, for a tool of a kind whose calls all show one way, such as those of MCP servers. The view of its own
-	// name when empty
+	// Shared call renderer identifier (e.g., for MCP tools), or empty to use the tool's own view.
 	View string `protobuf:"bytes,12,opt,name=view,proto3" json:"view,omitempty"`
-	// Why tool search finds it rather than every message carrying it, in a user's words, such as "A tool of the github MCP server"; empty
-	// for a tool sent with every message
+	// Human-readable reason the tool is loaded via tool_search rather than every request, or empty if always included.
 	Search        string `protobuf:"bytes,13,opt,name=search,proto3" json:"search,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -613,21 +611,21 @@ func (x *Tool) GetSearch() string {
 	return ""
 }
 
-// How tool search stands for a new session of a profile
+// Tool search status for a new session under a profile.
 type Searching struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// When it is used, as the settings say: auto, on or off
+	// Configured trigger mode: "auto", "on", or "off".
 	When string `protobuf:"bytes,1,opt,name=when,proto3" json:"when,omitempty"`
-	// It is used for a new session as far as can be told here, the context window of the model not being known
+	// Projected active state for a new session (best estimate when model context window is unknown).
 	On bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	// Why it is used or not, a sentence
+	// One-sentence explanation of why tool search is active or inactive.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Tools it would find, and the tokens their definitions take
+	// Count of discoverable tools and their combined definition token size.
 	Found  int32 `protobuf:"varint,4,opt,name=found,proto3" json:"found,omitempty"`
 	Tokens int32 `protobuf:"varint,5,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	// Tokens the share of a window of 200,000 tokens comes to, which auto turns it on past
+	// Token threshold (based on a 200,000-token reference window) above which "auto" activates tool search.
 	Threshold int32 `protobuf:"varint,6,opt,name=threshold,proto3" json:"threshold,omitempty"`
-	// Whether the agent is told the names of the tools it finds: auto, on or off
+	// Tool name listing mode: "auto", "on", or "off".
 	Listing       string `protobuf:"bytes,7,opt,name=listing,proto3" json:"listing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -712,7 +710,7 @@ func (x *Searching) GetListing() string {
 	return ""
 }
 
-// A tool that is on and can't run, and what it lacks
+// Enabled tool that cannot run due to missing prerequisites.
 type Blocked struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tool          string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
@@ -765,21 +763,21 @@ func (x *Blocked) GetWhy() string {
 	return ""
 }
 
-// A group of tools and how it stands
+// Logical tool group and its enablement summary.
 type Group struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Title string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	// On, Off, or how many of how many are on, such as 3 of 4 on
+	// Enablement label, such as "On", "Off", or "3 of 4 on".
 	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// How many that are on can't run, such as 1 can't run. Empty for none
+	// Summary of blocked enabled tools (e.g., "1 can't run"), or empty if none.
 	Note    string     `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
 	Blocked []*Blocked `protobuf:"bytes,4,rep,name=blocked,proto3" json:"blocked,omitempty"`
-	// Settings sections that hold the options of its tools: the first one's listed on its page, each other one a row that opens its own
+	// Settings section keys containing options for this group (first shown inline, others linked).
 	Sections []string `protobuf:"bytes,5,rep,name=sections,proto3" json:"sections,omitempty"`
-	// Area of the settings menu its options are, for a group whose options are an area of their own, and what its page is opened with
+	// Dedicated settings menu area name and opener target when options have their own page.
 	Area  string `protobuf:"bytes,6,opt,name=area,proto3" json:"area,omitempty"`
 	Opens string `protobuf:"bytes,7,opt,name=opens,proto3" json:"opens,omitempty"`
-	// Its tools are turned on and off on the page of its area, so it lists none of them
+	// True when tools are managed on the dedicated area page rather than listed inline.
 	Elsewhere     bool  `protobuf:"varint,8,opt,name=elsewhere,proto3" json:"elsewhere,omitempty"`
 	Total         int32 `protobuf:"varint,9,opt,name=total,proto3" json:"total,omitempty"`
 	On            int32 `protobuf:"varint,10,opt,name=on,proto3" json:"on,omitempty"`
@@ -889,7 +887,7 @@ func (x *Group) GetOn() int32 {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to read, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -937,10 +935,10 @@ type ListResponse struct {
 	Tools     []*Tool                `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
 	Groups    []*Group               `protobuf:"bytes,2,rep,name=groups,proto3" json:"groups,omitempty"`
 	Searching *Searching             `protobuf:"bytes,3,opt,name=searching,proto3" json:"searching,omitempty"`
-	// Every toolset of the profile, composites and the user's own among them, then every place with what it gets
+	// All profile toolsets (including composites and user-defined sets) and placement configurations.
 	Sets   []*Set   `protobuf:"bytes,4,rep,name=sets,proto3" json:"sets,omitempty"`
 	Places []*Place `protobuf:"bytes,5,rep,name=places,proto3" json:"places,omitempty"`
-	// What is wrong with the toolsets of the profile, each a sentence
+	// Toolset configuration errors, one sentence per item.
 	Problems      []string `protobuf:"bytes,6,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1021,9 +1019,9 @@ func (x *ListResponse) GetProblems() []string {
 type SearchRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// One query per capability, as the agent sends them
+	// Search queries, one per capability.
 	Queries []string `protobuf:"bytes,2,rep,name=queries,proto3" json:"queries,omitempty"`
-	// Most tools each query finds, the setting's default when 0
+	// Maximum matches per query; uses configured default when zero.
 	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1080,14 +1078,14 @@ func (x *SearchRequest) GetLimit() int32 {
 	return 0
 }
 
-// A tool a query found
+// Tool matched by a search query.
 type Found struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Word the tool is grouped under, such as its MCP server
+	// Group label, such as the MCP server name.
 	Group string `protobuf:"bytes,3,opt,name=group,proto3" json:"group,omitempty"`
-	// Its description as the model reads it
+	// Model-facing tool description.
 	Description   string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1151,7 +1149,7 @@ func (x *Found) GetDescription() string {
 	return ""
 }
 
-// What one query found, the best first
+// Ranked search results for a single query, ordered best match first.
 type Answer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
@@ -1207,7 +1205,7 @@ func (x *Answer) GetTools() []*Found {
 type SearchResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Answers []*Answer              `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty"`
-	// Tools search looks through
+	// Total number of searchable tools indexed.
 	Total         int32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1260,7 +1258,7 @@ func (x *SearchResponse) GetTotal() int32 {
 type TurnRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Names or titles of tools, titles of groups or names of toolsets
+	// Tool names, tool titles, group titles, or toolset names to toggle.
 	Words         []string `protobuf:"bytes,2,rep,name=words,proto3" json:"words,omitempty"`
 	On            bool     `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1320,9 +1318,9 @@ func (x *TurnRequest) GetOn() bool {
 
 type TurnResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What to tell the user, such as "Read is now off."
+	// Human-readable result summary, such as "Read is now off."
 	Said string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
-	// Titles of the tools turned, and the words that named none
+	// Titles of modified tools and unrecognized input tokens.
 	Turned        []string `protobuf:"bytes,2,rep,name=turned,proto3" json:"turned,omitempty"`
 	Unknown       []string `protobuf:"bytes,3,rep,name=unknown,proto3" json:"unknown,omitempty"`
 	unknownFields protoimpl.UnknownFields

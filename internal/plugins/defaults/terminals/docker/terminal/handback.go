@@ -26,26 +26,25 @@ import (
 )
 
 const (
-	// File beside a container's sandbox folders listing what was handed to the host user, given back to root on the next start
+	// Record file storing paths with ownership transferred to the host user.
 	handbackRecord = ".icebath-owner-handback"
-	// Longest an ownership walk and change may take
+	// Timeout for container ownership walks and chown operations.
 	chownTimeout = 10 * time.Second
 )
 
-// A host folder bound into a container and where the container sees it
+// Host directory bound into a container path.
 type bind struct {
 	host, sandbox string
 }
 
-// Environment of the throwaway containers that walk and change ownership, untouched by the image's own
+// Minimal environment for helper containers performing ownership changes.
 var safeEnv = []string{"-e", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "-e", "LD_PRELOAD=", "-e", "LD_LIBRARY_PATH=", "-w", "/"}
 
-// Confinement of a throwaway container: only the capabilities changing ownership takes
+// Confinement flags for helper containers that only change file ownership.
 var throwawayConfinement = []string{"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
 	"--security-opt", "no-new-privileges", "--pids-limit", "64", "--label", "icebath-handback=1"}
 
-// remapsUsers reports whether the daemon maps container users to other host users, in rootless mode or with user namespaces, so files do
-// not need an ownership handback
+// remapsUsers reports whether the daemon uses rootless mode or user namespaces, making ownership transfer unnecessary.
 func (r *registrant) remapsUsers(ctx context.Context, docker engine) bool {
 	daemon := docker.daemon()
 	r.mu.Lock()
@@ -67,7 +66,7 @@ func (r *registrant) remapsUsers(ctx context.Context, docker engine) bool {
 	return remaps
 }
 
-// Uid and gid files go back to, false where nothing is handed back: off Linux, as root, or with a daemon that remaps users
+// handbackIDs returns the host UID and GID for ownership transfer, or false if unnecessary.
 func (r *registrant) handbackIDs(ctx context.Context, docker engine) (int, int, bool) {
 	if runtime.GOOS != "linux" || os.Geteuid() == 0 || r.remapsUsers(ctx, docker) {
 		return 0, 0, false
@@ -75,7 +74,7 @@ func (r *registrant) handbackIDs(ctx context.Context, docker engine) (int, int, 
 	return os.Geteuid(), os.Getegid(), true
 }
 
-// File of the handed back paths, beside the first sandbox folder
+// recordPath returns the ownership record file path beside the first bind directory.
 func recordPath(binds []bind) string {
 	if len(binds) == 0 {
 		return ""
@@ -83,7 +82,7 @@ func recordPath(binds []bind) string {
 	return filepath.Join(filepath.Dir(binds[0].host), handbackRecord)
 }
 
-// What docker inspect says of a container
+// Subset of docker inspect output used for ownership checks.
 type inspected struct {
 	Image  string
 	Config struct {
@@ -118,7 +117,7 @@ func (i *inspected) root() bool {
 	return user == "" || user == "root" || user == "0"
 }
 
-// Whether the container may set file capabilities, which a change of owner clears
+// fileCaps reports whether the container can assign Linux file capabilities.
 func (i *inspected) fileCaps() bool {
 	if i.HostConfig.Privileged {
 		return true
@@ -140,7 +139,7 @@ func (i *inspected) mountPoints() []string {
 	return out
 }
 
-// Sandbox folders of icebath bound at /root or /workspace of the container: those under a docker folder of a profile's sandboxes
+// sandboxBinds returns container bind mounts belonging to icebath sandbox directories.
 func sandboxBinds(cfg *config.Config, i *inspected) []bind {
 	roots := map[string]bool{}
 	add := func(p string) { roots[fsx.Resolved(p)] = true }
@@ -171,10 +170,10 @@ func sandboxBinds(cfg *config.Config, i *inspected) []bind {
 	return binds
 }
 
-// Characters find patterns treat as special
+// Pattern matching special characters in find -path expressions.
 var findSpecial = regexp.MustCompile(`([\[\]*?\\])`)
 
-// find over the sandbox folders on their own filesystem, mount points nested in them pruned, followed by the tail
+// walkArgv builds a find command over bound sandbox directories, pruning nested mount points.
 func walkArgv(binds []bind, mountPoints []string, tail []string) []string {
 	var targets []string
 	for _, b := range binds {
@@ -207,8 +206,7 @@ func walkArgv(binds []bind, mountPoints []string, tail []string) []string {
 	return append(argv, tail...)
 }
 
-// Runs docker with the target and argv until the deadline, the input on stdin. A throwaway container named by the target is removed
-// when it runs out its time
+// dockerIn runs a Docker command with optional stdin and removes named helper containers on timeout.
 func dockerIn(ctx context.Context, docker engine, target, argv []string, deadline time.Time, input []byte) (*terminal.Captured, error) {
 	ctx, cancel := context.WithTimeout(ctx, max(time.Until(deadline), time.Second))
 	defer cancel()
@@ -242,7 +240,7 @@ func dockerIn(ctx context.Context, docker engine, target, argv []string, deadlin
 	return captured, nil
 }
 
-// Paths under the sandbox folders owned by the uid
+// ownedBy lists paths under bound sandbox directories owned by the given UID.
 func ownedBy(ctx context.Context, docker engine, target []string, binds []bind, i *inspected, owner int, deadline time.Time) ([]string, bool) {
 	tail := []string{"(", "-type", "f", "-o", "-type", "d", "-o", "-type", "l", ")", "-user", strconv.Itoa(owner), "-print0"}
 	captured, err := dockerIn(ctx, docker, target, walkArgv(binds, i.mountPoints(), tail), deadline, nil)
@@ -262,7 +260,7 @@ func ownedBy(ctx context.Context, docker engine, target []string, binds []bind, 
 	return paths, true
 }
 
-// Gives the paths to the owner, links themselves rather than what they point at
+// chown updates ownership on paths without following symlinks.
 func chown(ctx context.Context, docker engine, target, paths []string, owner string, deadline time.Time) bool {
 	var input bytes.Buffer
 	for _, p := range paths {
@@ -277,7 +275,7 @@ func chown(ctx context.Context, docker engine, target, paths []string, owner str
 	return true
 }
 
-// A root throwaway container of the container's image, with no network and only the capabilities changing ownership takes
+// throwaway builds docker run flags for an isolated root helper container.
 func throwaway(id string, i *inspected, volumes []string) []string {
 	target := []string{"run", "--rm", "-i", "--pull", "never", "--network", "none", "--user", "0:0"}
 	target = append(target, throwawayConfinement...)
@@ -287,11 +285,10 @@ func throwaway(id string, i *inspected, volumes []string) []string {
 	return append(target, "--entrypoint", "", i.Image)
 }
 
-// Script giving each file back to its own owner, which clears setuid and setgid bits and file capabilities a container could set
+// Shell snippet that re-chowns files to their current UID to clear setuid, setgid, and file capabilities.
 const sameOwnerChown = `uids=$("$@" -type f -exec stat -c %u -- {} +) || exit; for u in $(printf "%s\n" "$uids" | sort -u); do "$@" -type f -user "$u" -exec chown -h "$u" {} + || exit; done`
 
-// Strips setuid and setgid bits and file capabilities from what a root container left in its sandbox folders, so nothing there runs with
-// raised rights on the host
+// stripPrivileges clears setuid, setgid, and file capabilities from sandbox files left by a root container.
 func (r *registrant) stripPrivileges(ctx context.Context, cfg *config.Config, docker engine, id string, i *inspected) {
 	if i == nil {
 		if _, _, ok := r.handbackIDs(ctx, docker); ok {
@@ -333,8 +330,7 @@ func (r *registrant) stripPrivileges(ctx context.Context, cfg *config.Config, do
 	warned := r.warned[where]
 	r.warned[where] = true
 	r.mu.Unlock()
-	text := "Could not strip setuid and setgid bits and file capabilities from the Docker sandbox, so files there may still run with elevated rights " +
-		"on the host"
+	text := "Could not strip setuid, setgid, and file capabilities from the Docker sandbox, so files may retain elevated host privileges"
 	if warned {
 		log.Debug().Str("sandbox", where).Str("error", strings.TrimSpace(failure)).Msg(text)
 	} else {
@@ -342,8 +338,7 @@ func (r *registrant) stripPrivileges(ctx context.Context, cfg *config.Config, do
 	}
 }
 
-// Gives what a stopped root container left in its sandbox folders to the host user, recording which paths, so the user can read and
-// remove them
+// handBack transfers ownership of root-owned files in bound sandbox directories to the host user and records those paths.
 func (r *registrant) handBack(ctx context.Context, cfg *config.Config, docker engine, id string, binds []bind) {
 	record := recordPath(binds)
 	if record == "" {
@@ -379,7 +374,7 @@ func (r *registrant) handBack(ctx context.Context, cfg *config.Config, docker en
 	r.stripPrivileges(ctx, cfg, docker, id, i)
 }
 
-// Gives the paths handed to the host user back to root inside the root container starting on them again, then drops the record
+// reclaim restores host-owned paths recorded in handbackRecord back to root inside the restarted container.
 func reclaim(ctx context.Context, docker engine, id string, binds []bind) {
 	record := recordPath(binds)
 	if record == "" || !fsx.IsFile(record) {

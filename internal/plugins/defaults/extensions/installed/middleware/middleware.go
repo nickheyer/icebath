@@ -1,9 +1,4 @@
-// Middlewares the code of the extensions of a profile registers, standing in the path of every request its sessions send the model and of
-// every tool call they run: in the order each asks for, each reads what goes out and may change it, refuse it or answer it in its place,
-// and reads what comes back and may change it. Made of the transport host's exchangers for every wire and of the tools host's wrappers. A
-// middleware whose code stopped is started again as it is asked. One that fails, runs out of time or whose code cannot start is passed
-// over, or fails the request in words when it holds requests closed. It never sees a credential, never sets one and never changes where a
-// request goes
+// Package middleware registers extension request/response and tool call middlewares in the transport and tool pipelines.
 package middleware
 
 import (
@@ -38,20 +33,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the middlewares of extensions, as a call names it
+// kind identifies the Middleware extension spec.
 var kind = extensions.KindOf(&protocolv1.Middleware{})
 
 const (
-	// Time one ask gets when the middleware names none, and the most it may name
+	// Default and maximum middleware call timeouts.
 	askLimit = 5 * time.Second
 	mostAsk  = 30 * time.Second
-	// Largest body a middleware may put in the place of a request's or an answer's
+	// Maximum body size a middleware can substitute.
 	mostBody = 32 << 20
-	// How long a failure of a middleware is kept for the doctor
+	// Retention period for middleware failure records in doctor checks.
 	failureLife = time.Hour
 )
 
-// Phases of a request a middleware takes part in, and how its part in one ended, as monitoring counts them
+// Monitoring phase and outcome labels for middleware invocations.
 const (
 	phaseRequest = "request"
 	phaseAnswer  = "answer"
@@ -66,18 +61,18 @@ const (
 	endFailed   = "failed"
 )
 
-// Kind of event of the part a middleware took in one phase
+// asked is the monitoring event name for middleware invocations.
 const asked = "icebath.extensions.middleware"
 
 type chain struct {
 	host    *extensions.Extensions
 	metrics *monitoring.Registry
 	mu      sync.Mutex
-	// Failures of each middleware of late, by profile, extension and key
+	// Recent failures keyed by profile, extension, and middleware key.
 	failures map[string]*failure
 }
 
-// Failures of one middleware: how many of late, the words of the last and when it was
+// failure records recent errors from a middleware.
 type failure struct {
 	count int
 	last  string
@@ -87,8 +82,7 @@ type failure struct {
 func Register(transports *transport.Registry, toolset *tools.Registry, kinds *extensions.Registry, checks *doctor.Registry,
 	reports *status.Registry, metrics *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "request middleware", Spec: &protocolv1.Middleware{}, Grant: "middleware",
-		Trust: "Stands in the path of every request to the model: it reads and can change what the agent sends, the session's messages and the " +
-			"tools included, what the model answers, and the tool calls the agent makes.", Private: true}}})
+		Trust: "Intercepts model requests, responses, and tool calls, and can inspect or modify messages, tools, and tool results.", Private: true}}})
 	c := &chain{host: kinds.Host(), metrics: metrics, failures: map[string]*failure{}}
 	transports.Register(c)
 	toolset.Register(c)
@@ -97,13 +91,13 @@ func Register(transports *transport.Registry, toolset *tools.Registry, kinds *ex
 	metrics.Register(c)
 }
 
-// Factories returns nil because middleware does not add any API modes
+// Factories returns nil because middleware does not add API modes.
 func (*chain) Factories() map[provider.APIMode]provider.Factory { return nil }
 
-// Tools returns nil because middleware does not add any tools
+// Tools returns nil because middleware does not add tools.
 func (*chain) Tools() []tools.Def { return nil }
 
-// One middleware an extension registered, with the guest of its code
+// link represents a registered extension middleware instance.
 type link struct {
 	guest     *extensions.Guest
 	extension *extensions.Extension
@@ -116,12 +110,12 @@ func (l link) title() string {
 	return cmp.Or(strings.TrimSpace(l.spec.GetTitle()), l.name)
 }
 
-// The middleware as a user reads it in words
+// said formats the middleware description for error and status messages.
 func (l link) said() string {
-	return "the request middleware " + l.title() + " of the extension " + l.extension.Title()
+	return "request middleware " + l.title() + " from extension " + l.extension.Title()
 }
 
-// Time one ask of the middleware gets
+// limit returns the clamped timeout for this middleware.
 func (l link) limit() time.Duration {
 	given := l.spec.GetTimeout().AsDuration()
 	if given <= 0 {
@@ -130,13 +124,12 @@ func (l link) limit() time.Duration {
 	return min(max(given, 100*time.Millisecond), mostAsk)
 }
 
-// Key of the middleware among those of every profile
+// at returns the map key identifying this middleware within profile.
 func (l link) at(profile string) string {
 	return profile + "\x00" + l.extension.Name + "\x00" + l.key
 }
 
-// Middlewares of the guests, as their code last registered them, in the order of the chain: by the place each asks for, then by the names
-// of their extensions and their own
+// links collects and sorts registered middlewares by order, extension name, and key.
 func links(guests []*extensions.Guest) []link {
 	var out []link
 	for _, guest := range guests {
@@ -152,7 +145,7 @@ func links(guests []*extensions.Guest) []link {
 	return out
 }
 
-// Middlewares of the chain that take a phase of a request of the wire, one of a helper model only when they take those
+// taking filters chained middlewares to those subscribed to a given phase and wire.
 func taking(chained []link, take func(*protocolv1.Middleware) bool, wire string, helper bool) []link {
 	return slices.DeleteFunc(slices.Clone(chained), func(l link) bool {
 		wires := l.spec.GetWires()
@@ -160,13 +153,12 @@ func taking(chained []link, take func(*protocolv1.Middleware) bool, wire string,
 	})
 }
 
-// Asks the middleware within its time, its extension's code started again first when it stopped, as after a crash
+// ask invokes the middleware with its configured timeout.
 func (c *chain) ask(ctx context.Context, l link, request, result proto.Message) error {
 	return l.guest.Call(ctx, kind, l.key, request, result, l.limit())
 }
 
-// Notes how the middleware's part in a phase ended for monitoring, and a failure of it for the doctor and the log. A failure of one that
-// holds requests closed is what fails the request, in words
+// ended records monitoring metrics and recent failures, returning a refusal if the middleware fails closed.
 func (c *chain) ended(profile string, l link, phase, end string, err error) error {
 	if host := c.metrics.Host(); host != nil {
 		host.Tell(monitoring.Event{Name: asked, Labels: map[string]string{"phase": phase, "outcome": end}})
@@ -183,16 +175,15 @@ func (c *chain) ended(profile string, l link, phase, end string, err error) erro
 	kept.count, kept.last, kept.at = kept.count+1, err.Error(), time.Now()
 	c.mu.Unlock()
 	log.Warn().Str("profile", profile).Str("extension", l.extension.Name).Str("middleware", l.name).Str("phase", phase).Err(err).
-		Msg("A request middleware of an extension failed")
+		Msg("Extension request middleware failed")
 	if !l.spec.GetClosed() {
 		return nil
 	}
-	return &transport.Refusal{Message: strs.Capital(l.said()) + " failed, and it holds requests closed, so this one did not go on: " +
+	return &transport.Refusal{Message: strs.Capital(l.said()) + " failed (fail-closed), blocking request: " +
 		strs.Lower(strs.Full(err.Error()))}
 }
 
-// What the middleware did, as a trace keeps it: its extension, its own name and title, why in its own words when it said, and what it
-// changed
+// entry builds a trace record describing what the middleware modified.
 func (l link) entry(reason string, did map[string]any) map[string]any {
 	entry := map[string]any{"source": "extension", "extension": l.extension.Name, "name": l.name, "title": l.title()}
 	if reason = strings.TrimSpace(reason); reason != "" {
@@ -202,35 +193,34 @@ func (l link) entry(reason string, did map[string]any) map[string]any {
 	return entry
 }
 
-// Appends what a middleware did to the request to the exchange's trace, which the attempt carries as it goes out and the hooks of the
-// request hear as its middleware trace
+// traced appends a middleware trace entry to ex.Trace if tracing is enabled.
 func traced(ex *transport.Exchange, entry map[string]any) {
 	if ex.Trace != nil {
 		*ex.Trace = append(*ex.Trace, entry)
 	}
 }
 
-// Says in the log why the middleware changed what it took in a phase, when it gave a reason
+// reasoned logs the reason supplied by a middleware for modifying a payload.
 func reasoned(profile string, l link, phase, reason string) {
 	if reason = strings.TrimSpace(reason); reason != "" {
 		log.Debug().Str("profile", profile).Str("extension", l.extension.Name).Str("middleware", l.name).Str("phase", phase).
-			Str("reason", reason).Msg("A request middleware of an extension changed what it took")
+			Str("reason", reason).Msg("Extension request middleware modified payload")
 	}
 }
 
-// A body a middleware put in place, refused when it is no JSON object or larger than a body may be
+// checked validates that a replacement body is a JSON object within mostBody.
 func checked(given []byte) ([]byte, error) {
 	trimmed := bytes.TrimSpace(given)
 	switch {
 	case len(trimmed) > mostBody:
-		return nil, fmt.Errorf("the body it gave is larger than %d MB", mostBody>>20)
+		return nil, fmt.Errorf("replacement body exceeds %d MB limit", mostBody>>20)
 	case len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed):
-		return nil, errors.New("the body it gave is no JSON object")
+		return nil, errors.New("replacement body is not a JSON object")
 	}
 	return trimmed, nil
 }
 
-// Profile of the settings a request goes out under, empty for one of no profile
+// profileOf returns the profile name for an exchange, or "" if unset.
 func profileOf(ex *transport.Exchange) string {
 	if ex.Request == nil || ex.Request.Config == nil {
 		return ""
@@ -238,10 +228,7 @@ func profileOf(ex *transport.Exchange) string {
 	return ex.Request.Config.Profile()
 }
 
-// Every request the sessions of a profile send the model goes through the middlewares of its extensions that take it, in the order of the
-// chain: each may change it, refuse it or answer it in its place before it goes, and change what comes back, whole or piece by piece. The
-// extensions of the profile are started first, as for its hooks, so a middleware whose code is still starting is waited for, not skipped.
-// Each one that changed the request is noted on the exchange's trace
+// Exchange routes outbound model requests and inbound responses through subscribed extension middlewares.
 func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 	send func(ctx context.Context, call *http.Request, body []byte) (*http.Response, error)) (*http.Response, error) {
 	direct := func() (*http.Response, error) { return send(ctx, ex.Call, ex.Body) }
@@ -280,7 +267,7 @@ func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 		}
 		if refuse := strings.TrimSpace(change.GetRefuse()); refuse != "" {
 			c.ended(profile, l, phaseRequest, endRefused, nil)
-			return nil, &transport.Refusal{Message: strs.Capital(l.said()) + " stopped this request to the model before it went out: " +
+			return nil, &transport.Refusal{Message: strs.Capital(l.said()) + " blocked outbound model request: " +
 				strs.Lower(strs.Full(refuse))}
 		}
 		if len(change.GetAnswer()) > 0 {
@@ -364,7 +351,7 @@ func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 		}
 		if refuse := strings.TrimSpace(change.GetRefuse()); refuse != "" {
 			c.ended(profile, l, phaseAnswer, endRefused, nil)
-			return nil, &transport.Refusal{Message: strs.Capital(l.said()) + " stopped the model's answer: " + strs.Lower(strs.Full(refuse))}
+			return nil, &transport.Refusal{Message: strs.Capital(l.said()) + " blocked model response: " + strs.Lower(strs.Full(refuse))}
 		}
 		end := endKept
 		if len(change.GetBody()) > 0 {
@@ -385,8 +372,7 @@ func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 	return transport.Replaced(response, data), nil
 }
 
-// The answer a middleware gave in the place of the provider's, its status 200 when it named none. A streamed request's as a stream of the
-// type its wire reads
+// answered builds a synthetic HTTP response from a middleware's direct answer.
 func answered(ex *transport.Exchange, change *protocolv1.MiddlewareChange) *http.Response {
 	header := http.Header{}
 	switch {
@@ -406,8 +392,7 @@ func answered(ex *transport.Exchange, change *protocolv1.MiddlewareChange) *http
 		Request: ex.Call}
 }
 
-// A streamed answer handed to the middlewares that take its pieces, each piece as it comes through each in turn, what they leave written
-// to the body the client reads: the provider's own bytes where a piece is as it came
+// streamed pipes a streaming model response through subscribed stream middlewares.
 func (c *chain) streamed(ctx context.Context, profile string, links []link, request *protocolv1.MiddlewareRequest, ex *transport.Exchange,
 	response *http.Response) (*http.Response, error) {
 	pieces, err := transport.NewPieces(response, ex.Route.Mode == provider.ModeAnthropicMessages)
@@ -425,8 +410,7 @@ func (c *chain) streamed(ctx context.Context, profile string, links []link, requ
 	return &out, nil
 }
 
-// Hands each piece of the stream through the middlewares in turn and writes what they leave, then asks each for what it held back as the
-// stream ended. The stream fails as the provider's failed, or in words where a middleware that holds requests closed failed
+// pump transforms streamed chunks through stream middlewares and flushes trailing buffered chunks.
 func (c *chain) pump(ctx context.Context, profile string, links []link, request *protocolv1.MiddlewareRequest, pieces *transport.Pieces,
 	body io.Closer, out *io.PipeWriter) {
 	defer body.Close()
@@ -500,13 +484,12 @@ func (c *chain) pump(ctx context.Context, profile string, links []link, request 
 	out.Close()
 }
 
-// Whether two lists of pieces say the same, each as JSON
+// samePieces reports whether two JSON chunk slices are canonically equal.
 func samePieces(a, b [][]byte) bool {
 	return slices.EqualFunc(a, b, func(x, y []byte) bool { return transport.Canonical(x) == transport.Canonical(y) })
 }
 
-// Every tool call of a session of the profile goes through the middlewares of its extensions that take tool calls and their results: each
-// may change the arguments or refuse the call before it runs, and change the result the model reads
+// Wrap intercepts tool calls and results with subscribed extension middlewares.
 func (c *chain) Wrap(ctx context.Context, def tools.Def, call *tools.Call,
 	next func(ctx context.Context, args map[string]any) string) string {
 	if call.Env == nil || call.Env.Config == nil {
@@ -537,7 +520,7 @@ func (c *chain) Wrap(ctx context.Context, def tools.Def, call *tools.Call,
 		}
 		if refuse := strings.TrimSpace(change.GetRefuse()); refuse != "" {
 			c.ended(profile, l, phaseTool, endRefused, nil)
-			return tools.ErrorResult(errors.New(strs.Capital(l.said()) + " refused this call: " + strs.Lower(strs.Full(refuse))))
+			return tools.ErrorResult(errors.New(strs.Capital(l.said()) + " blocked tool call: " + strs.Lower(strs.Full(refuse))))
 		}
 		end := endKept
 		if change.GetArgs() != nil {
@@ -571,7 +554,7 @@ func (c *chain) Wrap(ctx context.Context, def tools.Def, call *tools.Call,
 	return result
 }
 
-// Arguments of a call as JSON reads them, so any value they hold travels as a protocol value
+// plain normalizes tool arguments into JSON-compatible map values.
 func plain(args map[string]any) map[string]any {
 	data, err := json.Marshal(args)
 	if err != nil {
@@ -583,12 +566,11 @@ func plain(args map[string]any) map[string]any {
 }
 
 func (c *chain) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "extensions.middleware", Title: "Request middlewares of extensions", Area: doctor.AreaExtensions, Order: 64,
+	return []doctor.Check{{Name: "extensions.middleware", Title: "Extension request middlewares", Area: doctor.AreaExtensions, Order: 64,
 		Run: c.check}}
 }
 
-// The middlewares of the profile's extensions: each one that failed within the hour, and each one in the path of every request as a note,
-// since what it does with the requests is its extension's
+// check reports failing middlewares and summarizes active request interceptors.
 func (c *chain) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	profile := cfg.Profile()
 	var out []doctor.Finding
@@ -610,7 +592,7 @@ func (c *chain) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	return out, nil
 }
 
-// How many times the middleware failed within the hour, and the words of the last failure
+// failing returns the recent failure count and last error message within failureLife.
 func (c *chain) failing(profile string, l link) (int, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -621,14 +603,14 @@ func (c *chain) failing(profile string, l link) (int, string) {
 	return kept.count, kept.last
 }
 
-// What the middleware takes, in words
+// takes formats the list of phases a middleware intercepts.
 func (l link) takes() string {
 	var parts []string
 	if l.spec.GetRequests() {
 		parts = append(parts, "requests to the model")
 	}
 	if l.spec.GetAnswers() || l.spec.GetStreams() {
-		parts = append(parts, "the model's answers")
+		parts = append(parts, "model responses")
 	}
 	if l.spec.GetTools() {
 		parts = append(parts, "tool calls")
@@ -637,20 +619,19 @@ func (l link) takes() string {
 		parts = append(parts, "tool results")
 	}
 	if len(parts) == 0 {
-		return "nothing yet"
+		return "no phases yet"
 	}
 	return strs.And(parts)
 }
 
-// The middlewares of the profile in the report of the models: each with what it stands in the path of, at every depth, since a person
-// should see that an extension reads every request
+// Sections lists extension middlewares in the model status report.
 func (c *chain) Sections(_ context.Context, ask status.Ask) []status.Section {
 	profile := ask.Config.Profile()
 	chained := links(c.host.Known(profile))
 	if len(chained) == 0 {
 		return nil
 	}
-	row := status.Row{Label: "In the path of requests", Value: strs.Count(len(chained), "middleware") + " of extensions"}
+	row := status.Row{Label: "In the path of requests", Value: strs.Count(len(chained), "extension middleware")}
 	for _, l := range chained {
 		item := status.Row{Label: l.title(), Value: "From " + l.extension.Title() + ", on " + l.takes()}
 		if count, last := c.failing(profile, l); count > 0 {
@@ -662,7 +643,7 @@ func (c *chain) Sections(_ context.Context, ask status.Ask) []status.Section {
 			row.Mark = max(row.Mark, item.Mark)
 		}
 		if l.spec.GetClosed() {
-			item.Notes = append(item.Notes, "Requests fail while it fails, as it holds them closed.")
+			item.Notes = append(item.Notes, "Requests fail when this middleware fails (fail-closed).")
 		}
 		row.Rows = append(row.Rows, item)
 	}
@@ -670,13 +651,13 @@ func (c *chain) Sections(_ context.Context, ask status.Ask) []status.Section {
 }
 
 func (*chain) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: asked, About: "A request middleware of an extension took part in a phase of a request or a tool call",
+	return []monitoring.Happening{{Name: asked, About: "Extension request middleware ran for a request or tool call phase",
 		Labels: []monitoring.Label{{Name: "phase", Values: []string{phaseRequest, phaseAnswer, phaseStream, phaseTool, phaseResult}},
 			{Name: "outcome", Values: []string{endKept, endChanged, endRefused, endAnswered, endFailed}}}}}
 }
 
 func (*chain) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{{Name: "icebath.extensions.middleware.parts",
-		About: "Parts the request middlewares of extensions took, by phase and outcome", Unit: "{part}", Kind: monitoring.Counter,
+		About: "Extension request middleware phase executions by phase and outcome", Unit: "{part}", Kind: monitoring.Counter,
 		Labels: []monitoring.Label{{Name: "phase"}, {Name: "outcome"}}, From: asked}}
 }

@@ -21,58 +21,52 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File of the settings folder recording what of the defaults of the container image went into it, each once
+// SeedRecord is the filename in the config directory tracking seeded container defaults.
 const SeedRecord = "seeded.json"
 
-// Longest a start waits for another process of the container putting the defaults in
+// seedWait is the maximum time startup waits for another container process to finish seeding.
 const seedWait = 30 * time.Second
 
-// Phase of the startup watchdog's progress lease that the seed takes
+// seedPhase is the startup watchdog lease phase for seeding defaults.
 const seedPhase = "image_defaults"
 
-// Variable whose settings, YAML or JSON of the providers of a profile with their accounts and sign-ins, go into the profile as the container
-// starts, so it starts signed in without a sign-in typed into it
+// SigninVariable provides YAML or JSON provider credentials to bootstrap on container startup.
 const SigninVariable = "ICEBATH_SIGNIN_BOOTSTRAP"
 
-// Keys of the providers of a profile and of the accounts of one, as the provider host keeps them
+// Provider and account config keys.
 const (
 	providersKey = "providers"
 	accountsKey  = "accounts"
 )
 
-// What of the defaults went into the settings folder, and when
+// seeded records which image defaults have been applied.
 type seeded struct {
-	// Files of the folder of defaults by their path below it, slash separated: each put in, or found there already and left
+	// Files maps slash-separated relative paths to seeding records.
 	Files map[string]seededFile `json:"files"`
-	// Digest of the text of SigninVariable whose sign-ins went in, so the same ones never go in twice and others do
+	// Signins stores the SHA-256 hex digest of the last applied SigninVariable payload.
 	Signins string `json:"signins,omitempty"`
-	// When a stale marker of a package manager was removed
+	// Marker records when a stale package-manager marker was removed.
 	Marker time.Time `json:"marker,omitzero"`
 }
 
-// One file of the defaults as the first start found it: put in with the digest of what was written, or left as a file a person had there
+// seededFile records a single seeded or preserved default file.
 type seededFile struct {
 	At     time.Time `json:"at"`
 	Digest string    `json:"sha256,omitempty"`
 	Kept   bool      `json:"kept,omitempty"`
 }
 
-// Puts the defaults of the container image into the settings folder, as the account the process became, under the lock of its record: every
-// file of the folder of defaults at the same path below the settings folder, once, made where nothing is there and never over a file or a
-// link a person put there. The providers and accounts of SigninVariable into the profile named, those it has none of, once for each text
-// the variable holds. And a marker of a package manager left in the settings folder or a profile's folder, which no package manager keeps
-// the program of an image under and which would lock every setting, removed once. What it does and what fails is said in the log. A step
-// that failed is tried again at the next start
+// Seed copies container image defaults, bootstraps SigninVariable accounts, and removes stale package-manager markers under a file lock.
 func (c *Config) Seed(defaults, profile string) {
 	if err := os.MkdirAll(c.dir, 0o700); err != nil {
-		log.Warn().Err(err).Msg("The image defaults could not be copied into the settings folder")
+		log.Warn().Err(err).Msg("Failed to create config directory for image defaults")
 		return
 	}
-	// The startup watchdog waits out another process's seed and the copy of the defaults
+	// Extend the startup watchdog lease while waiting for a concurrent seed.
 	c.lease(seedWait+time.Minute, seedPhase)
 	unlock, err := fsx.Lock(context.Background(), filepath.Join(c.dir, SeedRecord+".lock"), seedWait)
 	if err != nil {
-		log.Warn().Err(err).Msg("The image defaults could not be copied into the settings folder because another process held the lock")
+		log.Warn().Err(err).Msg("Skipped image defaults because another process holds the seed lock")
 		return
 	}
 	defer unlock()
@@ -80,7 +74,7 @@ func (c *Config) Seed(defaults, profile string) {
 	path := filepath.Join(c.dir, SeedRecord)
 	if data, err := os.ReadFile(path); err == nil {
 		if json.Unmarshal(data, &record) != nil {
-			log.Warn().Str("path", path).Msg("The image defaults record is unreadable, so no defaults are copied again")
+			log.Warn().Str("path", path).Msg("Image defaults record is unreadable; skipping further seeding")
 			return
 		}
 		if record.Files == nil {
@@ -103,11 +97,11 @@ func (c *Config) Seed(defaults, profile string) {
 	}
 	data, _ := json.MarshalIndent(record, "", "  ")
 	if err := fsx.Write(path, data, 0o600); err != nil {
-		log.Warn().Err(err).Msg("The image defaults record could not be written, so the defaults are retried at the next start")
+		log.Warn().Err(err).Msg("Failed to write image defaults record; seeding will retry on next startup")
 	}
 }
 
-// Puts each regular file of the folder of defaults the record names none of into the settings folder, recording it put in or kept
+// seedFiles copies untracked regular files from defaults into the config directory without overwriting existing files.
 func (c *Config) seedFiles(defaults string, record *seeded) {
 	if defaults == "" {
 		return
@@ -124,31 +118,30 @@ func (c *Config) seedFiles(defaults string, record *seeded) {
 		if _, done := record.Files[name]; done {
 			return nil
 		}
-		// Each file copied renews the startup watchdog's lease, so a large set of defaults that copies on keeps it
+		// Renew the startup watchdog lease for each copied file.
 		c.lease(time.Minute, seedPhase)
 		digest, err := place(source, filepath.Join(c.dir, rel), private(name))
 		switch {
 		case errors.Is(err, fs.ErrExist):
 			record.Files[name] = seededFile{At: time.Now(), Kept: true}
-			log.Info().Str("file", name).Msg("An image default was skipped because the settings folder already has that file")
+			log.Info().Str("file", name).Msg("Skipped image default because target file already exists")
 		case err != nil:
-			log.Warn().Err(err).Str("file", name).Msg("An image default could not be copied into the settings folder")
+			log.Warn().Err(err).Str("file", name).Msg("Failed to copy image default")
 		default:
 			record.Files[name] = seededFile{At: time.Now(), Digest: digest}
-			log.Info().Str("file", name).Msg("An image default was copied into the settings folder")
+			log.Info().Str("file", name).Msg("Copied image default into settings directory")
 		}
 		return nil
 	})
 }
 
-// Whether a file of the defaults holds keys or settings, which only its owner may read
+// private reports whether a seeded file contains sensitive settings or credentials requiring 0600 permissions.
 func private(name string) bool {
 	base := strings.ToLower(filepath.Base(name))
 	return base == ".env" || strings.HasSuffix(base, ".env") || base == "config.yaml"
 }
 
-// Copies the file to the path, made there only where nothing is, a link included, its folders made as needed: 0600 for a private one,
-// otherwise 0644; the sha256 of what it wrote. fs.ErrExist when something was there
+// place writes source to target exclusively (failing with fs.ErrExist on existing files or symlinks) and returns its SHA-256 digest.
 func place(source, target string, private bool) (string, error) {
 	in, err := os.Open(source)
 	if err != nil {
@@ -162,7 +155,7 @@ func place(source, target string, private bool) (string, error) {
 	if private {
 		mode = 0o600
 	}
-	// O_EXCL fails on a link whatever it names, as on any other file
+	// O_EXCL fails if target exists, including dangling symlinks.
 	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return "", err
@@ -185,12 +178,11 @@ func place(source, target string, private bool) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// Writes the providers of the text into the profile, each it has none of, and of each it has, the accounts it has none of: the text is YAML
-// or JSON of the providers, or of settings whose providers are taken. Whether every one of them is in the profile now
+// seedSignins imports missing providers and accounts from SigninVariable into profile.
 func (c *Config) seedSignins(text, profile string) bool {
 	var doc any
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
-		log.Warn().Err(err).Msg(SigninVariable + " holds neither YAML nor JSON, so no sign-in went into the profile")
+		log.Warn().Err(err).Msg(SigninVariable + " is not valid YAML or JSON; skipping sign-in bootstrap")
 		return false
 	}
 	tree, _ := plain(doc).(map[string]any)
@@ -198,7 +190,7 @@ func (c *Config) seedSignins(text, profile string) bool {
 		tree = providers
 	}
 	if len(tree) == 0 {
-		log.Warn().Msg(SigninVariable + " has no providers, so no sign-in was added to the profile")
+		log.Warn().Msg(SigninVariable + " contains no providers; skipping sign-in bootstrap")
 		return false
 	}
 	into := c.In(profile)
@@ -207,11 +199,11 @@ func (c *Config) seedSignins(text, profile string) bool {
 		value := tree[name]
 		if !into.Holds(providersKey + "." + name) {
 			if err := into.SetNamed(providersKey, value, name); err != nil {
-				log.Warn().Err(err).Str("provider", name).Msg("A sign-in from " + SigninVariable + " could not be added to the profile")
+				log.Warn().Err(err).Str("provider", name).Msg("Failed to add sign-in from " + SigninVariable)
 				taken = false
 				continue
 			}
-			log.Info().Str("provider", name).Msg("A provider's sign-ins were added to the profile from " + SigninVariable)
+			log.Info().Str("provider", name).Msg("Added provider sign-ins from " + SigninVariable)
 			continue
 		}
 		provider, _ := value.(map[string]any)
@@ -221,19 +213,17 @@ func (c *Config) seedSignins(text, profile string) bool {
 				continue
 			}
 			if err := into.SetNamed(providersKey, accounts[account], name, accountsKey, account); err != nil {
-				log.Warn().Err(err).Str("provider", name).Str("account", account).Msg("A sign-in from " + SigninVariable + " could not be added to " +
-					"the profile")
+				log.Warn().Err(err).Str("provider", name).Str("account", account).Msg("Failed to add account sign-in from " + SigninVariable)
 				taken = false
 				continue
 			}
-			log.Info().Str("provider", name).Str("account", account).Msg("A sign-in went into the profile from " + SigninVariable)
+			log.Info().Str("provider", name).Str("account", account).Msg("Added account sign-in from " + SigninVariable)
 		}
 	}
 	return taken
 }
 
-// Removes the marker of a package manager from the settings folder and from the folder of each profile: the program of an image is the
-// image's, so a marker another install left there is stale, and would keep every setting from changing. Whether none is left
+// unmark removes stale .managed marker files from the config directory and profile directories in container images.
 func (c *Config) unmark() bool {
 	folders := []string{c.dir}
 	if entries, err := os.ReadDir(filepath.Join(c.dir, profiles)); err == nil {
@@ -250,11 +240,11 @@ func (c *Config) unmark() bool {
 			continue
 		}
 		if err := os.Remove(marker); err != nil {
-			log.Warn().Err(err).Str("path", marker).Msg("A stale package manager marker could not be removed, so every setting stays locked")
+			log.Warn().Err(err).Str("path", marker).Msg("Failed to remove stale package manager marker; settings remain locked")
 			clean = false
 			continue
 		}
-		log.Info().Str("path", marker).Msg("A package manager marker was removed because the image owns its program")
+		log.Info().Str("path", marker).Msg("Removed stale package manager marker")
 	}
 	return clean
 }

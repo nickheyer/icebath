@@ -15,11 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a program the setup asks or runs may take
+// programWait bounds external command execution time.
 const programWait = 10 * time.Second
 
-// This computer as the setup reads it: its system, its environment, the home folder of the user, its files, and its programs asked
-// within a time limit. A home folder that can't be told leaves the setup only the files its variables name
+// Here returns a System wired to the current OS, environment, home directory, filesystem, and subprocess runner.
 func Here(ctx context.Context) System {
 	home, _ := os.UserHomeDir()
 	return System{GOOS: runtime.GOOS, Env: os.Getenv, Home: home, Now: time.Now(), Read: os.ReadFile,
@@ -31,8 +30,7 @@ func Here(ctx context.Context) System {
 		}}
 }
 
-// Carries out the changes of a plan in order: each file copied to its backup first and written whole, keeping the permissions it had, each
-// program run, each file of the setup's own taken away. It stops at the first that fails, saying which and what was done before it
+// Apply executes plan changes sequentially, backing up modified files before writing and stopping at the first error.
 func Apply(ctx context.Context, plan Plan) error {
 	for i, change := range plan.Changes {
 		var err error
@@ -49,8 +47,7 @@ func Apply(ctx context.Context, plan Plan) error {
 				err = nil
 			}
 		default:
-			// A file that is a link, as one kept with the user's other settings in a folder of their own often is, is written where it
-			// points, so the link stays and what it points at changes
+			// Write through symlinks so dotfile links stay intact and only the target file is updated.
 			path := change.Path
 			if target, linked := filepath.EvalSymlinks(path); linked == nil {
 				path = target
@@ -69,7 +66,7 @@ func Apply(ctx context.Context, plan Plan) error {
 			}
 			done := ""
 			if i > 0 {
-				done = " What came before it was done."
+				done = " Earlier changes were applied."
 			}
 			return errors.New(what + " failed: " + strs.Full(err.Error()) + done)
 		}

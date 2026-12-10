@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
-// Styles has the hatching styles that the setting and the /hatch form offer.
+// Styles lists the hatching styles offered in settings and the /hatch form.
 var Styles = []config.Option{
 	{Value: "auto", Title: "Game sprite", About: "Crisp pixel art with a dark outline, like petdex pets"},
 	{Value: "pixel", Title: "Pixel art", About: "Square pixels and a small palette"},
@@ -31,7 +31,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Enabled", About: "Show the pet beside the session window.",
 				Help: "The pet hides when the window is too small.", Default: false, Slash: "pet"},
-			{Key: Chosen, Title: "Pet", About: "Installed pet to display.", Help: "Leave empty to show the first installed pet.", Empty: true,
+			{Key: Chosen, Title: "Selected", About: "Installed pet to display.", Help: "Leave empty to show the first installed pet.", Empty: true,
 				Default: "", Picks: PickPet, Slash: "pet"},
 			{Key: Drawing, Title: "Rendering", About: "How the terminal draws the pet.",
 				Help: "Automatic uses the best method the terminal supports.", Default: pictures.Auto, Slash: "pet",
@@ -64,7 +64,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 		About:  "Create pets from descriptions with /hatch",
 		Settings: []config.Setting{
 			{Key: HatchService, Title: "Image service", About: "Image generation service for new pets.",
-				Help:    "It must accept a reference picture. Leave empty to use the /images service.",
+				Help:    "It must accept a reference image. Leave empty to use the /images service.",
 				Default: "", Empty: true,
 				OptionsOf: func(values *config.Config) []config.Option {
 					var out []config.Option

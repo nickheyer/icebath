@@ -7,10 +7,9 @@ import (
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 )
 
-// Register adds the xAI settings. resolutions lists the image resolutions that xAI's listing or refusals state for the image model the
-// settings choose, which the resolution setting offers.
+// Register adds xAI image and video settings, using resolutions to offer learned resolution options.
 func Register(cfg *config.Config, resolutions func(values *config.Config) []config.Option) {
-	// storage returns the storage settings for images or videos. noun is the plural word for the stored media
+	// storage builds xAI storage settings for images or videos.
 	storage := func(key, noun string) []config.Setting {
 		return []config.Setting{
 			{Key: key + StorageEnabled, Title: "Storage", About: "Store generated " + noun + " in xAI storage for reusable links.",
@@ -41,7 +40,7 @@ func Register(cfg *config.Config, resolutions func(values *config.Config) []conf
 		Order:  20,
 		Settings: append([]config.Setting{
 			{Key: VideoModel, Title: "Model", About: "xAI video model.",
-				Help: "Leave empty to use the first video model that xAI lists for the video's input, text or an image.", Default: "", Empty: true,
+				Help: "Leave empty to use the first listed xAI video model matching the input modality.", Default: "", Empty: true,
 				Picks: generationconfig.VideoModelOf(Name)},
 		}, storage(VideoKey, "videos")...),
 	}})

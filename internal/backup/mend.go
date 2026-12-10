@@ -15,21 +15,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A database a feature keeps that failed its check, and what came of mending it
+// Damage describes a database that failed validation and any snapshot recovery result.
 type Damage struct {
-	// Profile it is of, empty for one every profile shares. What a user calls it. Where it is
+	// Profile is the owning profile name, or empty for shared databases.
 	Profile, Title, Path string
 	Problem              string
-	// Newest snapshot holding a good copy of it, which a repair restores. Empty when none does
+	// Copy is the newest snapshot ID containing a valid copy, or empty if none exists.
 	Copy string
-	// Snapshot a good copy was restored from, empty when none was. Why it could not be restored
+	// Restored is the snapshot ID restored from, and Failure describes any repair error.
 	Restored, Failure string
 }
 
-// Size past which a check of a database reads its header and its schema in place of the full integrity check, which a file this big takes too long for
+// checkLimit is the byte size above which database checks inspect header/schema only instead of full integrity_check.
 const checkLimit = 2 << 30
 
-// Every database the features of this installation keep, of every profile and what they share
+// databases lists all SQLite database members across every profile and shared storage.
 func (b *Backup) databases() ([]member, error) {
 	names, err := b.named(nil)
 	if err != nil {
@@ -48,8 +48,7 @@ func (b *Backup) databases() ([]member, error) {
 	return out, nil
 }
 
-// Every database every feature keeps that fails SQLite's check or its feature's own, each with the newest snapshot holding a good copy of
-// it, changing nothing
+// Check inspects every registered database with SQLite and feature checks without modifying files.
 func (b *Backup) Check(ctx context.Context) ([]Damage, error) {
 	dbs, err := b.databases()
 	if err != nil {
@@ -88,14 +87,14 @@ func (b *Backup) Check(ctx context.Context) ([]Damage, error) {
 	return out, nil
 }
 
-// Why the database in use can't be used, empty when it can
+// health validates the live database at db.path, returning a problem message or "" if healthy or inconclusive.
 func (b *Backup) health(ctx context.Context, db member) string {
 	switch verdict := sqlitex.Check(ctx, db.path, true, true, checkLimit); verdict.Valid {
 	case sqlitex.Bad:
 		return strs.Sentence(verdict.Message)
 	case sqlitex.Unknown:
-		// A database SQLite could not read at the moment says nothing of its bytes, so nothing is restored over it and the next check looks again
-		log.Warn().Str("database", db.path).Str("reason", verdict.Message).Msg("A database could not be checked at the moment, so it was left as it is")
+		// Treat transient/inconclusive read failures as unknown so healthy busy databases are not overwritten.
+		log.Warn().Str("database", db.path).Str("reason", verdict.Message).Msg("Database check was inconclusive, leaving database untouched")
 		return ""
 	}
 	cfg, at := b.placed(Entry{Name: db.name, Kind: db.kind.String(), Database: true, Title: db.title})
@@ -107,7 +106,7 @@ func (b *Backup) health(ctx context.Context, db member) string {
 	return ""
 }
 
-// The damage of a database as a user reads it
+// damage constructs a Damage record from a database member and problem string.
 func (b *Backup) damage(db member, problem string) Damage {
 	d := Damage{Title: db.title, Path: db.path, Problem: problem}
 	if rest, ok := strings.CutPrefix(db.name, profilesPart+"/"); ok {
@@ -119,8 +118,7 @@ func (b *Backup) damage(db member, problem string) Damage {
 	return d
 }
 
-// Checks every database every feature keeps, and restores each that fails from the newest snapshot holding a good copy of it, the
-// profile it is of held from renames and deletes while nothing runs in it: what it found, none when every database is whole
+// Mend checks all registered databases and restores any damaged databases from the newest valid snapshot.
 func (b *Backup) Mend(ctx context.Context, say func(line string)) ([]Damage, error) {
 	if say == nil {
 		say = func(string) {}
@@ -151,16 +149,15 @@ func (b *Backup) Mend(ctx context.Context, say func(line string)) ([]Damage, err
 		}
 		switch {
 		case d.Restored != "":
-			say(fmt.Sprintf("Restored %s from the snapshot %s.", d.Path, d.Restored))
+			say(fmt.Sprintf("Restored %s from snapshot %s.", d.Path, d.Restored))
 		case d.Failure != "":
-			say(fmt.Sprintf("%s could not be restored: %s", d.Path, d.Failure))
+			say(fmt.Sprintf("Failed to restore %s: %s", d.Path, d.Failure))
 		}
 	}
 	return found, nil
 }
 
-// The newest snapshot of this installation holding a copy of the database that SQLite and its feature find whole, with that copy; false
-// when none does. Copies are checked in scratch
+// goodCopy finds the newest trusted snapshot containing a valid copy of db, validating copies in scratch.
 func (b *Backup) goodCopy(ctx context.Context, db member, snapshots []Snapshot, scratch string) (Snapshot, Entry, bool) {
 	for _, s := range snapshots {
 		if s.Manifest == nil || s.Signer < Trusted {
@@ -175,8 +172,7 @@ func (b *Backup) goodCopy(ctx context.Context, db member, snapshots []Snapshot, 
 	return Snapshot{}, Entry{}, false
 }
 
-// Restores the damaged database from the newest snapshot holding a copy of it that SQLite and its feature find whole, the profile it is
-// of held from renames and deletes, every profile for one they share
+// mendOne restores a damaged database from its newest valid snapshot under profile and backup locks.
 func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d *Damage) error {
 	scratch, err := os.MkdirTemp("", "icebath-mend-")
 	if err != nil {
@@ -185,7 +181,7 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	defer os.RemoveAll(scratch)
 	s, e, ok := b.goodCopy(ctx, db, snapshots, scratch)
 	if !ok {
-		return errors.New("No snapshot has a good copy. Repair it with its feature's own tool, or restore an archive.")
+		return errors.New("No snapshot contains a valid copy. Repair the database with its feature tool or restore an archive.")
 	}
 	scope := Scope{Shared: d.Profile == ""}
 	held := []string{d.Profile}
@@ -198,13 +194,13 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	}
 	return b.exclusive(ctx, time.Minute, func() error {
 		_, err := b.profiles.Hold(held, "", true, func() error {
-			// What SQLite can still read of the damaged file is kept beside it, for a user who wants to look into what was lost
+			// Save any still-readable data from the damaged file beside it before overwriting.
 			aside := db.path + ".damaged-" + time.Now().UTC().Format(stamp) + ".bak"
 			if err := sqlitex.Copy(ctx, db.path, aside, copyWait); err != nil {
-				log.Warn().Str("database", db.path).Err(err).Msg("No copy of a damaged database could be kept before it was restored")
+				log.Warn().Str("database", db.path).Err(err).Msg("Failed to save backup copy of damaged database before restoring")
 			}
 			if err := b.release(scope); err != nil {
-				log.Warn().Err(err).Msg("A feature could not release its files before a database repair")
+				log.Warn().Err(err).Msg("Feature failed to release files before database repair")
 			}
 			defer func() {
 				b.restored(scope)
@@ -219,8 +215,7 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	})
 }
 
-// Checks every database every feature keeps after an update, restoring one that fails from the newest snapshot holding a good copy while
-// Repair from snapshots is on, each step said as a line a user reads: what it found, none when every database is whole
+// AfterUpdate checks all databases after an update, automatically repairing damaged databases when Mend is enabled.
 func (b *Backup) AfterUpdate(ctx context.Context, say func(line string)) []Damage {
 	if say == nil {
 		say = func(string) {}
@@ -232,11 +227,11 @@ func (b *Backup) AfterUpdate(ctx context.Context, say func(line string)) []Damag
 	} else {
 		found, err = b.Check(ctx)
 		for _, d := range found {
-			say(fmt.Sprintf("%s is damaged: %s Restore it from a snapshot in /snapshot.", d.Path, d.Problem))
+			say(fmt.Sprintf("%s is damaged: %s Restore it from a snapshot via /snapshot.", d.Path, d.Problem))
 		}
 	}
 	if err != nil {
-		say("The databases could not all be checked after the update: " + strs.Sentence(err.Error()))
+		say("Some databases could not be checked after the update: " + strs.Sentence(err.Error()))
 	}
 	return found
 }

@@ -14,7 +14,7 @@ type steps struct {
 	languages *languages.Languages
 }
 
-// Registers the first step of the first run: the language icebath speaks, asked before anything else from the languages it carries
+// Register adds the initial language selection step to first-run setup.
 func Register(host *setup.Setup, lh *languages.Languages) {
 	host.Register(steps{languages: lh})
 }
@@ -24,13 +24,13 @@ func (s steps) Steps(*config.Config) []setup.Step {
 		About: "The language for icebath's screens and messages, and for the agent's replies."}, Look: s.look}}
 }
 
-// Whether the profile chose a language. One that did not is spoken to in this computer's
+// look reports the active language for first-run setup.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	if id := s.languages.Chosen(cfg); id != "" {
 		spoken := s.languages.Language(cfg, id)
-		return firstrun.Found{Done: true, Said: "icebath speaks " + spoken.EnglishName() + "."}
+		return firstrun.Found{Done: true, Said: "icebath is set to " + spoken.EnglishName() + "."}
 	}
 	spoken := s.languages.For(cfg)
-	return firstrun.Found{Said: "icebath speaks " + spoken.EnglishName() + ", following this computer, until you choose a language.",
+	return firstrun.Found{Said: "icebath is using " + spoken.EnglishName() + " from system settings until you choose a language.",
 		Offers: []string{spoken.Endonym()}}
 }

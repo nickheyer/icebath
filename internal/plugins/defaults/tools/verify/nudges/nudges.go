@@ -8,14 +8,14 @@ import (
 	verifyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
 )
 
-// Values of Check, as its setting names them: everywhere but in chat apps, always, never
+// Reminder trigger modes.
 const (
 	Auto = verifyconfig.Auto
 	On   = verifyconfig.On
 	Off  = verifyconfig.Off
 )
 
-// Kinds of changed files that ask for a check, as Files to check names them: code, configuration, and prose such as documentation
+// File categories for verification checks.
 const (
 	Code   = verifyconfig.KindCode
 	Config = verifyconfig.KindConfig
@@ -23,15 +23,15 @@ const (
 )
 
 var (
-	// Files of prose, by extension, and by name for those without one
+	// Prose file extensions and exact filenames.
 	proseExtensions = []string{".md", ".markdown", ".mdx", ".rst", ".txt", ".text", ".adoc", ".asciidoc", ".org", ".log", ".csv", ".tsv"}
 	proseNames      = []string{"license", "licence", "notice", "authors", "contributors", "changelog", "codeowners"}
-	// Files of settings, by extension, and by name for those whose name says it
+	// Configuration file extensions and exact filenames.
 	settingsExtensions = []string{".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties", ".xml", ".plist"}
 	settingsNames      = []string{"dockerfile", "makefile", "procfile", ".env", ".editorconfig", ".gitignore", ".gitattributes"}
 )
 
-// Kind of a changed file, as Files to check names it: prose, configuration, otherwise code
+// Kind classifies path as Prose, Config, or Code.
 func Kind(path string) string {
 	ext, name := strings.ToLower(filepath.Ext(path)), strings.ToLower(filepath.Base(path))
 	switch {
@@ -43,7 +43,7 @@ func Kind(path string) string {
 	return Code
 }
 
-// Whether a turn's end is sent back to check its work as Check says, a chat app's sessions left out of automatic
+// Checking reports whether stop-time verification reminders should run for mode and surface.
 func Checking(mode string, chatApp bool) bool {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case On:
@@ -54,7 +54,7 @@ func Checking(mode string, chatApp bool) bool {
 	return false
 }
 
-// The changed files that ask for a check, each once in order, of the kinds Files to check names
+// Due returns sorted, deduplicated files from changed that match kinds.
 func Due(changed, kinds []string) []string {
 	var out []string
 	for _, path := range changed {
@@ -66,7 +66,7 @@ func Due(changed, kinds []string) []string {
 	return out
 }
 
-// The instruction the agent is told: the project's own words over the user's over the built-in ones, those of no words skipped
+// Words selects the active verification prompt: project override, user setting, or built-in default.
 func Words(project, own, builtIn string) string {
 	for _, words := range []string{project, own} {
 		if words = strings.TrimSpace(words); words != "" {

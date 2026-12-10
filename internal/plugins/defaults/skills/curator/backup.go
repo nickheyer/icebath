@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// What the curator keeps of its runs over the profile's skills
+// Keeps returns curator state paths included in profile backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "curator", Title: "Curator"}}
 }

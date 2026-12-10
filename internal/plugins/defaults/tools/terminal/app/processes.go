@@ -37,13 +37,13 @@ var processKeys = []keys.Action{
 		Default: []string{"X"}},
 }
 
-// How often an open list or output page reads the processes again, so times and output stay current
+// Polling interval for refreshing open process lists and output pages
 const refreshEvery = 2 * time.Second
 
-// Usage text for /processes, shown when it gets anything else
-const usage = "/processes takes an id to show its output, or kill and an id, such as /processes kill proc_ab12cd."
+// Usage text for /processes when given invalid arguments
+const usage = "/processes accepts an ID to inspect output, or 'kill <id>' (e.g., /processes kill proc_ab12cd)."
 
-// Background processes screen for every session: it lists them under their session titles, reads their output and kills them
+// Registers the background processes screen, grouped by session with inspect and kill actions
 func processScreen(conn *connect.Client) tui.Screen {
 	processes := terminalv1connect.NewProcessServiceClient(conn)
 	sessions := sessionsv1connect.NewSessionServiceClient(conn)
@@ -75,7 +75,7 @@ func processScreen(conn *connect.Client) tui.Screen {
 	}
 }
 
-// Process status
+// Normalized process lifecycle status
 type standing int
 
 const (
@@ -86,7 +86,7 @@ const (
 	lost
 )
 
-// Returns the process status: running until it exited, then based on how it ended or its exit code
+// Maps a process proto to its normalized status
 func status(p *terminalv1.Process) standing {
 	if p.GetStatus() != "exited" {
 		return running
@@ -105,8 +105,7 @@ func status(p *terminalv1.Process) standing {
 	return done
 }
 
-// endedAt returns an ended process's outcome and its moment, as the start of a sentence: "Ended at 14:03 with exit code 1", "Killed at
-// 09:12". The moment never changes, so the text never goes stale between two process readings.
+// Formats an ended process's outcome and fixed exit timestamp
 func endedAt(p *terminalv1.Process, at time.Time) string {
 	when := moment(at)
 	switch status(p) {
@@ -124,7 +123,7 @@ func endedAt(p *terminalv1.Process, at time.Time) string {
 	return "Ended " + when
 }
 
-// moment returns when something happened, for after a verb: "at 14:03" for today, otherwise "on" and the day.
+// Formats a timestamp for inline clauses ("at 14:03" today, otherwise "on <date>")
 func moment(at time.Time) string {
 	local, now := at.Local(), time.Now()
 	if local.Year() == now.Year() && local.YearDay() == now.YearDay() {
@@ -133,7 +132,7 @@ func moment(at time.Time) string {
 	return "on " + strs.When(at)
 }
 
-// name returns what a question calls a process: its full command in quotes, or its id when it has no command.
+// Formats a process name for confirmation prompts, falling back to its ID
 func name(p *terminalv1.Process) string {
 	command := plain(p.GetCommand())
 	if command == "" {
@@ -142,44 +141,40 @@ func name(p *terminalv1.Process) string {
 	return "“" + command + "”"
 }
 
-// Sentence saying no process has the id
+// Formats a missing-process message for id
 func absent(id string) string {
 	return "There is no background process " + id + "."
 }
 
-// Background processes from every session, listed under their session titles with the focused window's session first, and read again
-// while the list or an output page shows. Enter reads the selected process's output, x kills it and X kills every running process in its
-// session, each after a question
+// Manages the background process list screen, polling state, and confirmation prompts
 type roster struct {
 	kit       *tui.Kit
 	processes terminalv1connect.ProcessServiceClient
 	sessions  sessionsv1connect.SessionServiceClient
-	// Focused window's session, which the list shows first
+	// Focused window's session ID, sorted to the top of the list
 	first string
 	hub   *cards.Hub
 	list  *cards.List
-	// Processes in the order shown: by session, running ones first within each
+	// Processes in display order: by session, with running processes first
 	rows []*terminalv1.Process
-	// Lookups the rows and the questions use, rebuilt each time the processes are read: each process by its id, and by session id, the
-	// heading for its processes and how many of them still run
+	// Lookup maps rebuilt on each refresh
 	byID     map[string]*terminalv1.Process
 	headings map[string]string
 	live     map[string]int
-	// titles maps session IDs to titles, read once for each session the processes name and again while a session has no title. firsts maps
-	// session IDs to their first message, read along with the title, which serves as the name of an untitled session
+	// Session titles and initial message previews for untitled sessions
 	titles, firsts map[string]string
-	// When the processes were last read, so times count on between two reads
+	// Timestamp of the last refresh so uptimes advance smoothly between polls
 	read    time.Time
 	loaded  bool
 	err     error
 	polling bool
-	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
+	// Monotonic request counters to discard stale responses
 	asked, heard int
-	// Count of in-flight notes the roster put under the list, so a reread the user asked for clears only its own note
+	// Sequence counter for in-flight status messages so user refreshes clear only their own notice
 	noted int
 }
 
-// Opens the list over the screen, then runs then once the processes were first read
+// Opens the process list overlay and runs then after the initial load
 func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 	t := r.kit.Env.Theme
 	r.list = cards.NewList(r.kit.Env, cards.ListSpec{
@@ -201,8 +196,7 @@ func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 		Empty:  r.empty,
 		Free:   map[string]bool{"hub.refresh": true},
 		Hints:  r.hints,
-		// When the list comes back into view, for example after the output page over it closed, it reads the processes again. Before the
-		// first read lands it only starts polling, since opening the list reads them already
+		// Reload processes on refocus once initial load has completed
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !r.loaded {
 				return r.poll()
@@ -221,22 +215,21 @@ func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 	return tea.Batch(r.kit.WM.ShowOverlay(r.hub), r.load(then))
 }
 
-// cells returns a process's row cells: its command, made safe to draw on one line, and its status
+// Formats the command and status cells for process p
 func (r *roster) cells(p *terminalv1.Process) []string {
 	return []string{cmp.Or(plain(p.GetCommand()), "Background process"), r.state(p)}
 }
 
-// Opens the list, then selects the process with the id, or the first process with an id starting with it, and runs act with it. It
-// reports when no process has the id
+// Opens the list, selects the process matching id, and invokes act
 func (r *roster) with(id string, act func(p *terminalv1.Process) tea.Cmd) tea.Cmd {
 	return r.open(func() tea.Cmd {
-		r.busy("Finding the background process " + plain(id) + "...")
+		r.busy("Finding background process " + plain(id) + "...")
 		return tui.Async(func() func() tea.Cmd {
 			found, err := r.processes.List(r.kit.Env.Ctx, &terminalv1.ListRequest{Id: id})
 			return func() tea.Cmd {
 				switch {
 				case err != nil:
-					return r.hub.Fail("Could not read the background processes. " + strs.Full(lang.Reason(err)))
+					return r.hub.Fail("Could not load background processes. " + strs.Full(lang.Reason(err)))
 				case len(found.GetProcesses()) == 0:
 					return r.hub.Fail(absent(id))
 				}
@@ -249,19 +242,18 @@ func (r *roster) with(id string, act func(p *terminalv1.Process) tea.Cmd) tea.Cm
 	})
 }
 
-// Says under the list that work is in flight, beside a spinner until its answer says how it went
+// Displays a busy footer note and tracks it with r.noted
 func (r *roster) busy(text string) {
 	r.noted++
 	r.hub.Busy(text)
 }
 
-// reread reads the processes again because the user asked, with a spinner in the hub's footer until they arrive, unless other work in
-// progress already shows a spinner. A failed read raises its reason as a toast.
+// Reloads processes on user request and displays a spinner if none is active
 func (r *roster) reread() tea.Cmd {
 	if r.hub.Waiting() {
 		return r.load(nil)
 	}
-	r.busy("Reading the background processes...")
+	r.busy("Loading background processes...")
 	mine := r.noted
 	return r.load(func() tea.Cmd {
 		if r.noted == mine && r.hub.Waiting() {
@@ -271,7 +263,7 @@ func (r *roster) reread() tea.Cmd {
 	})
 }
 
-// Selects the process with the id when it is listed
+// Selects the row matching id if present
 func (r *roster) hold(id string) {
 	for i, p := range r.rows {
 		if p.GetId() == id {
@@ -281,8 +273,7 @@ func (r *roster) hold(id string) {
 	}
 }
 
-// Buttons for the selected process: reading its output, killing it while it runs, and killing every running process in its session when
-// that is more than killing this one
+// Returns key hints for the selected process row
 func (r *roster) hints(_ *cards.List, i int) []wm.Hint {
 	if i < 0 || i >= len(r.rows) {
 		return nil
@@ -298,18 +289,17 @@ func (r *roster) hints(_ *cards.List, i int) []wm.Hint {
 	return out
 }
 
-// Counts the session's processes that still run
+// Returns the number of running processes in session
 func (r *roster) runningIn(session string) int {
 	return r.live[session]
 }
 
-// empty returns the list's static text while it has no rows: the loading text beside a spinner, the kit's failed text, or its empty text.
+// Returns the list placeholder text when no rows are displayed
 func (r *roster) empty() string {
 	return tui.Waiting(r.loaded, r.err, "No background processes yet.")
 }
 
-// named returns the name a session goes by everywhere in this terminal (tui.Kit.SessionName), from its title and its first message as read,
-// made safe to draw on one line since both are stored text, and what stands for processes started outside a session.
+// Returns a sanitized display label for session id
 func (r *roster) named(id string) string {
 	if id == "" {
 		return "Started outside a session"
@@ -317,7 +307,7 @@ func (r *roster) named(id string) string {
 	return plain(r.kit.SessionName(id, r.titles[id], r.firsts[id]))
 }
 
-// heading returns a session's process heading: its title, with its id where another listed session has the same title
+// Returns the group heading for session id, disambiguating duplicate names
 func (r *roster) heading(id string) string {
 	if said, ok := r.headings[id]; ok {
 		return said
@@ -325,15 +315,15 @@ func (r *roster) heading(id string) string {
 	return r.named(id)
 }
 
-// The session a question names: by its heading, or as those started outside one
+// Formats the session label used in kill confirmation prompts
 func (r *roster) of(session string) string {
 	if session == "" {
 		return "started outside a session"
 	}
-	return "of “" + r.heading(session) + "”"
+	return "in “" + r.heading(session) + "”"
 }
 
-// Time passed since the processes were read, so the times they report count on between two reads
+// Returns elapsed duration since the last process refresh
 func (r *roster) passed() time.Duration {
 	if r.read.IsZero() {
 		return 0
@@ -341,7 +331,7 @@ func (r *roster) passed() time.Duration {
 	return max(time.Since(r.read), 0)
 }
 
-// How long the process ran, counted on to now while it runs
+// Returns current process uptime, advancing running processes since the last refresh
 func (r *roster) uptime(p *terminalv1.Process) time.Duration {
 	up := time.Duration(p.GetUptimeSeconds()) * time.Second
 	if status(p) == running {
@@ -350,12 +340,12 @@ func (r *roster) uptime(p *terminalv1.Process) time.Duration {
 	return up
 }
 
-// ended returns the moment the process ended, from the time since its end as read.
+// Returns the estimated exit timestamp for process p
 func (r *roster) ended(p *terminalv1.Process) time.Time {
 	return r.read.Add(-time.Duration(p.GetSinceExitSeconds()) * time.Second)
 }
 
-// state returns the process's status in a few words, colored by the status. Its running time keeps every part it reached (render.Clock).
+// Formats a colored status label for process p
 func (r *roster) state(p *terminalv1.Process) string {
 	t := r.kit.Env.Theme
 	switch status(p) {
@@ -374,8 +364,7 @@ func (r *roster) state(p *terminalv1.Process) string {
 	return render.Bad("Failed with exit code "+strconv.Itoa(int(p.GetExitCode())), t)
 }
 
-// detail returns the lines under the list about the selected process, beyond its row: when it ended, what it printed last, then where it
-// runs and its ids
+// Returns detail lines for the process at index i
 func (r *roster) detail(i int) []string {
 	if i < 0 || i >= len(r.rows) {
 		return nil
@@ -386,7 +375,7 @@ func (r *roster) detail(i int) []string {
 	switch status(p) {
 	case running:
 	case lost:
-		lines = append(lines, "Lost "+moment(r.ended(p))+". icebath can no longer follow it.")
+		lines = append(lines, "Lost "+moment(r.ended(p))+". icebath can no longer track it.")
 	default:
 		lines = append(lines, "Ended "+moment(r.ended(p))+".")
 	}
@@ -406,7 +395,7 @@ func (r *roster) detail(i int) []string {
 	return append(lines, render.Dim(strings.Join(facts, " · "), t))
 }
 
-// Starts reading the processes every few seconds while the list or an output page shows, unless that already runs
+// Starts periodic process polling while the screen is visible
 func (r *roster) poll() tea.Cmd {
 	if r.polling {
 		return nil
@@ -415,8 +404,7 @@ func (r *roster) poll() tea.Cmd {
 	return r.tick()
 }
 
-// Reads the processes after a while, then again while the screen still shows. Only the wait runs off the app's loop, and the roster's
-// state, such as the titles it read, is touched on the loop only
+// Sleeps for refreshEvery off the UI thread, then refreshes processes while visible
 func (r *roster) tick() tea.Cmd {
 	return tui.Behind(func() func() tea.Cmd {
 		time.Sleep(refreshEvery)
@@ -430,15 +418,14 @@ func (r *roster) tick() tea.Cmd {
 	})
 }
 
-// Reads the processes, plus the titles not known yet for their sessions, then runs then. The selected process stays selected. A read that
-// answers after a later read is dropped, because the later read is more current
+// Fetches processes and missing session titles, preserving selection and dropping stale responses
 func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 	r.asked++
 	at, known := r.asked, maps.Clone(r.titles)
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
 		ctx := r.kit.Env.Ctx
 		response, err := r.processes.List(ctx, &terminalv1.ListRequest{})
-		// unknown lists sessions not read yet, and sessions without a title at the last read, which might have a title now
+		// Collect sessions lacking a cached title
 		var unknown []string
 		for _, p := range response.GetProcesses() {
 			if id := p.GetSessionId(); id != "" && known[id] == "" && !slices.Contains(unknown, id) {
@@ -447,7 +434,7 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 		}
 		titles, firsts := map[string]string{}, map[string]string{}
 		if len(unknown) > 0 {
-			// Each session the processes name, whatever state it is in, so an open one has its title too
+			// Include all session states so active and archived sessions resolve titles
 			listed, failed := r.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: unknown, IncludeArchived: true, IncludeHidden: true,
 				IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true}})
 			if failed == nil {
@@ -472,8 +459,7 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 				if i := r.list.Index(); i >= 0 && i < len(r.rows) && r.loaded {
 					held = r.rows[i].GetId()
 				}
-				// The first failure after a good read, and a read the user asked for, raise the reason as a toast, so the poll's reads do not
-				// repeat it. The rows that were read stay, with their times counting from the last good read
+				// Surface errors on the first failure after a success or on explicit user refresh
 				if err != nil && (r.err == nil || then != nil) {
 					failed = r.hub.Fail(lang.Reason(err))
 				}
@@ -494,9 +480,7 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// take keeps the processes from a reading in the order shown, with the lookups that the rows and the questions use: each process by its
-// id, each session's running count, and each session's heading, which is the session's name with its id after it where another listed
-// session has the same name.
+// Updates stored rows, lookup maps, and disambiguated session headings
 func (r *roster) take(processes []*terminalv1.Process, read time.Time) {
 	r.rows, r.read = r.order(processes), read
 	r.byID, r.live, r.headings = make(map[string]*terminalv1.Process, len(r.rows)), map[string]int{}, map[string]string{}
@@ -521,8 +505,7 @@ func (r *roster) take(processes []*terminalv1.Process, read time.Time) {
 	}
 }
 
-// Sorts processes in the order a user looks for them: the focused window's session first, then every other session in the order its first
-// process appears. Within a session, running processes come first, longest running first, then ended processes, most recently ended first
+// Sorts processes with the focused session first, then running processes before ended processes
 func (r *roster) order(processes []*terminalv1.Process) []*terminalv1.Process {
 	rows := slices.Clone(processes)
 	slices.SortStableFunc(rows, func(a, b *terminalv1.Process) int {
@@ -550,13 +533,12 @@ func (r *roster) order(processes []*terminalv1.Process) []*terminalv1.Process {
 	return rows
 }
 
-// Finds the process with the id in the last reading
+// Returns the cached process with id, or nil
 func (r *roster) find(id string) *terminalv1.Process {
 	return r.byID[id]
 }
 
-// Cached lines a process output page last drew, with the inputs they came from: the width, the look, the command and the output, and
-// whether the process was listed
+// Cached wrapped lines for a process output page
 type outputShot struct {
 	ok            bool
 	w             int
@@ -566,8 +548,7 @@ type outputShot struct {
 	lines         []string
 }
 
-// Opens the process output page over the list, read again while it shows so a running process's output keeps following. x kills it from
-// there. Its lines are wrapped again only once the output, the width or the look changed
+// Pushes a live-updating output page for process id
 func (r *roster) page(id string) tea.Cmd {
 	var drawn outputShot
 	page := cards.NewPage(r.kit.Env, cards.PageSpec{
@@ -604,8 +585,7 @@ func (r *roster) page(id string) tea.Cmd {
 	return tea.Batch(r.hub.Push(page), r.poll())
 }
 
-// outputLines returns the lines for a process output page at the width: its command, a gap, then its last output as toolsapp.Text draws
-// it, each wrapped to the width. It says that the process is no longer listed when p is nil.
+// Formats wrapped output lines for a process output page at width w
 func outputLines(p *terminalv1.Process, w int, t theme.Theme) []string {
 	if p == nil {
 		return []string{render.Dim("This process is no longer listed.", t)}
@@ -623,7 +603,7 @@ func outputLines(p *terminalv1.Process, w int, t theme.Theme) []string {
 	return lines
 }
 
-// Says how something ended under the list while it shows, otherwise in a toast
+// Displays a status message in the hub footer while visible, or as a toast otherwise
 func (r *roster) tell(text string, level wm.Level) tea.Cmd {
 	if r.hub != nil && r.hub.Shown() {
 		switch level {
@@ -637,34 +617,33 @@ func (r *roster) tell(text string, level wm.Level) tea.Cmd {
 	return wm.Notify(text, level)
 }
 
-// Asks before it kills the process, which cannot be undone. For a process that already ended it only reports that it ended
+// Prompts for confirmation before killing a running process
 func (r *roster) ask(p *terminalv1.Process, confirm func(cards.Question, func() tea.Cmd)) tea.Cmd {
 	if status(p) != running {
-		return r.tell(p.GetId()+" had already ended.", wm.Info)
+		return r.tell(p.GetId()+" has already ended.", wm.Info)
 	}
 	id := p.GetId()
-	confirm(cards.Question{Text: "Kill " + name(p) + "? It stops at once, and only what it printed so far is kept.", Verb: "Kill"},
+	confirm(cards.Question{Text: "Kill " + name(p) + "? It stops immediately, keeping only output printed so far.", Verb: "Kill"},
 		func() tea.Cmd { return r.kill(id) })
 	return nil
 }
 
-// Asks before it kills every running process in the session, naming the session and how many processes run
+// Prompts for confirmation before killing all running processes in session
 func (r *roster) askAll(session string, confirm func(cards.Question, func() tea.Cmd)) tea.Cmd {
 	n := r.runningIn(session)
 	if n == 0 {
 		return nil
 	}
-	q := cards.Question{Text: "Kill the " + strconv.Itoa(n) + " running processes " + r.of(session) + "? They stop at once, and only what they " +
-		"printed so far is kept.", Verb: "Kill all"}
+	q := cards.Question{Text: "Kill the " + strconv.Itoa(n) + " running processes " + r.of(session) + "? They stop immediately, keeping only output printed so far.", Verb: "Kill all"}
 	if n == 1 {
-		q = cards.Question{Text: "Kill the running process " + r.of(session) + "? It stops at once, and only what it printed so far is kept.",
+		q = cards.Question{Text: "Kill the running process " + r.of(session) + "? It stops immediately, keeping only output printed so far.",
 			Verb: "Kill"}
 	}
 	confirm(q, func() tea.Cmd { return r.killAll(session) })
 	return nil
 }
 
-// Kills the process with the id, in whichever session it runs, then reads the processes again
+// Kills process id and refreshes the process list
 func (r *roster) kill(id string) tea.Cmd {
 	r.busy("Killing " + plain(id) + "...")
 	return tui.Async(func() func() tea.Cmd {
@@ -676,7 +655,7 @@ func (r *roster) kill(id string) tea.Cmd {
 			case response.GetStatus() == "killed":
 				return tea.Batch(r.load(nil), r.tell("Killed "+id+".", wm.Success))
 			case response.GetStatus() == "already_exited":
-				return tea.Batch(r.load(nil), r.tell(id+" had already ended.", wm.Info))
+				return tea.Batch(r.load(nil), r.tell(id+" has already ended.", wm.Info))
 			case response.GetStatus() == "not_found":
 				return tea.Batch(r.load(nil), r.tell(absent(id), wm.Warn))
 			}
@@ -685,17 +664,17 @@ func (r *roster) kill(id string) tea.Cmd {
 	})
 }
 
-// Kills every running process in the session, then reads the processes again
+// Kills all running processes in session and refreshes the process list
 func (r *roster) killAll(session string) tea.Cmd {
-	r.busy("Killing the running processes " + r.of(session) + "...")
+	r.busy("Killing running processes " + r.of(session) + "...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := r.processes.Stop(r.kit.Env.Ctx, &terminalv1.StopRequest{SessionId: session})
 		return func() tea.Cmd {
 			switch {
 			case err != nil:
-				return r.tell("Could not kill the background processes. "+strs.Full(lang.Reason(err)), wm.Error)
+				return r.tell("Could not kill background processes. "+strs.Full(lang.Reason(err)), wm.Error)
 			case response.GetKilled() == 0:
-				return tea.Batch(r.load(nil), r.tell("No background process was running there.", wm.Info))
+				return tea.Batch(r.load(nil), r.tell("No background processes were running there.", wm.Info))
 			}
 			return tea.Batch(r.load(nil), r.tell("Killed "+strs.Count(int(response.GetKilled()), "background process")+".", wm.Success))
 		}

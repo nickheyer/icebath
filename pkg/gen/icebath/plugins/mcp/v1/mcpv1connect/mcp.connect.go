@@ -265,54 +265,54 @@ var (
 
 // McpServiceClient is a client for the icebath.plugins.mcp.v1.McpService service.
 type McpServiceClient interface {
-	// Servers of the profile with how each stands. Nothing connects for it
+	// Lists configured MCP servers and their current status without initiating new connections.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Entries of the catalog, with those the profile installed marked and the values each still lacks
+	// Lists catalog entries, marking installed servers and missing required configuration values.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Keeps the settings of a server, refusing a backdoor shape
+	// Validates and saves server settings, rejecting unsafe configurations.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Why the settings of a server would be refused, nothing when they would be kept
+	// Validates server settings and returns any rejection reasons without saving.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	Enable(context.Context, *v1.EnableRequest) (*v1.EnableResponse, error)
-	// Connects a server once, lists what it offers and disconnects
+	// Performs a one-shot connection to list available tools, prompts, and resources.
 	Probe(context.Context, *v1.ProbeRequest) (*v1.ProbeResponse, error)
-	// Keeps the tool filter of a server
+	// Updates the tool include/exclude filter for a server.
 	SetFilter(context.Context, *v1.SetFilterRequest) (*v1.SetFilterResponse, error)
-	// Keeps a value the servers' settings name as ${NAME}
+	// Stores a named secret or configuration variable referenced as ${NAME}.
 	SetValue(context.Context, *v1.SetValueRequest) (*v1.SetValueResponse, error)
-	// Whether a value the servers' settings name is set
+	// Checks whether a named variable is set.
 	HasValue(context.Context, *v1.HasValueRequest) (*v1.HasValueResponse, error)
-	// Keeps a bearer token of a server, the header naming it
+	// Stores a bearer token for a server and returns its header configuration.
 	SaveBearer(context.Context, *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error)
-	// Settings a catalog entry installs as
+	// Generates default settings JSON for installing a catalog entry.
 	InstallConfig(context.Context, *v1.InstallConfigRequest) (*v1.InstallConfigResponse, error)
-	// Clones the repository of a catalog entry that runs from source and runs its bootstrap
+	// Clones and bootstraps a source-installed catalog entry.
 	GitInstall(context.Context, *v1.GitInstallRequest) (*v1.GitInstallResponse, error)
-	// Signs in to a server: its link first, the outcome last
+	// Initiates an OAuth login flow and streams auth URLs, device codes, and final status.
 	Login(context.Context, *v1.LoginRequest) (McpServiceLoginClientStream, error)
-	// Where the browser was sent at the end of a sign in, pasted
+	// Completes an OAuth flow using a pasted redirect URL.
 	Callback(context.Context, *v1.CallbackRequest) (*v1.CallbackResponse, error)
 	CancelLogin(context.Context, *v1.CancelLoginRequest) (*v1.CancelLoginResponse, error)
-	// Stops every server of the profile and connects them again
+	// Restarts all MCP server connections for the profile.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Connection operations of a session, every session for none, as they change. The profile's servers start connecting
+	// Streams connection card operations for a session (or all sessions) while triggering server connections.
 	Watch(context.Context, *v1.WatchRequest) (McpServiceWatchClientStream, error)
-	// Answer of a connection card
+	// Submits user input or approval for a connection card operation.
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)
-	// Looks at an operation again at once
+	// Re-evaluates a pending connection operation immediately.
 	Wake(context.Context, *v1.WakeRequest) (*v1.WakeResponse, error)
-	// Runs targets of an operation again
+	// Retries failed or pending targets in a connection operation.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Runs one of the agent's tools, for icebath serving MCP itself
+	// Executes an agent tool when icebath acts as an MCP server.
 	CallTool(context.Context, *v1.CallToolRequest) (*v1.CallToolResponse, error)
-	// Tools icebath serves over MCP itself, with their schemas: the messaging bridge's, and with tools the agent's own it may expose
+	// Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
 	ServeTools(context.Context, *v1.ServeToolsRequest) (*v1.ServeToolsResponse, error)
-	// Runs one of the messaging bridge's tools
+	// Executes a messaging bridge tool.
 	Bridge(context.Context, *v1.BridgeRequest) (*v1.BridgeResponse, error)
-	// Event subscriptions of the profile, with the approvals for good its person gave
+	// Lists active MCP event subscriptions and persistent event grants for the profile.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Pauses, resumes or removes an event subscription, or forgets the approval for good of its event
+	// Pauses, resumes, or removes an event subscription, or revokes a persistent event grant.
 	EventAction(context.Context, *v1.EventActionRequest) (*v1.EventActionResponse, error)
 }
 
@@ -364,54 +364,54 @@ func (s McpServiceWatchClientStream) Close() error {
 
 // McpServiceHandler is an implementation of the icebath.plugins.mcp.v1.McpService service.
 type McpServiceHandler interface {
-	// Servers of the profile with how each stands. Nothing connects for it
+	// Lists configured MCP servers and their current status without initiating new connections.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Entries of the catalog, with those the profile installed marked and the values each still lacks
+	// Lists catalog entries, marking installed servers and missing required configuration values.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Keeps the settings of a server, refusing a backdoor shape
+	// Validates and saves server settings, rejecting unsafe configurations.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
-	// Why the settings of a server would be refused, nothing when they would be kept
+	// Validates server settings and returns any rejection reasons without saving.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	Enable(context.Context, *v1.EnableRequest) (*v1.EnableResponse, error)
-	// Connects a server once, lists what it offers and disconnects
+	// Performs a one-shot connection to list available tools, prompts, and resources.
 	Probe(context.Context, *v1.ProbeRequest) (*v1.ProbeResponse, error)
-	// Keeps the tool filter of a server
+	// Updates the tool include/exclude filter for a server.
 	SetFilter(context.Context, *v1.SetFilterRequest) (*v1.SetFilterResponse, error)
-	// Keeps a value the servers' settings name as ${NAME}
+	// Stores a named secret or configuration variable referenced as ${NAME}.
 	SetValue(context.Context, *v1.SetValueRequest) (*v1.SetValueResponse, error)
-	// Whether a value the servers' settings name is set
+	// Checks whether a named variable is set.
 	HasValue(context.Context, *v1.HasValueRequest) (*v1.HasValueResponse, error)
-	// Keeps a bearer token of a server, the header naming it
+	// Stores a bearer token for a server and returns its header configuration.
 	SaveBearer(context.Context, *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error)
-	// Settings a catalog entry installs as
+	// Generates default settings JSON for installing a catalog entry.
 	InstallConfig(context.Context, *v1.InstallConfigRequest) (*v1.InstallConfigResponse, error)
-	// Clones the repository of a catalog entry that runs from source and runs its bootstrap
+	// Clones and bootstraps a source-installed catalog entry.
 	GitInstall(context.Context, *v1.GitInstallRequest) (*v1.GitInstallResponse, error)
-	// Signs in to a server: its link first, the outcome last
+	// Initiates an OAuth login flow and streams auth URLs, device codes, and final status.
 	Login(context.Context, *v1.LoginRequest, McpServiceLoginServerStream) error
-	// Where the browser was sent at the end of a sign in, pasted
+	// Completes an OAuth flow using a pasted redirect URL.
 	Callback(context.Context, *v1.CallbackRequest) (*v1.CallbackResponse, error)
 	CancelLogin(context.Context, *v1.CancelLoginRequest) (*v1.CancelLoginResponse, error)
-	// Stops every server of the profile and connects them again
+	// Restarts all MCP server connections for the profile.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Connection operations of a session, every session for none, as they change. The profile's servers start connecting
+	// Streams connection card operations for a session (or all sessions) while triggering server connections.
 	Watch(context.Context, *v1.WatchRequest, McpServiceWatchServerStream) error
-	// Answer of a connection card
+	// Submits user input or approval for a connection card operation.
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)
-	// Looks at an operation again at once
+	// Re-evaluates a pending connection operation immediately.
 	Wake(context.Context, *v1.WakeRequest) (*v1.WakeResponse, error)
-	// Runs targets of an operation again
+	// Retries failed or pending targets in a connection operation.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Runs one of the agent's tools, for icebath serving MCP itself
+	// Executes an agent tool when icebath acts as an MCP server.
 	CallTool(context.Context, *v1.CallToolRequest) (*v1.CallToolResponse, error)
-	// Tools icebath serves over MCP itself, with their schemas: the messaging bridge's, and with tools the agent's own it may expose
+	// Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
 	ServeTools(context.Context, *v1.ServeToolsRequest) (*v1.ServeToolsResponse, error)
-	// Runs one of the messaging bridge's tools
+	// Executes a messaging bridge tool.
 	Bridge(context.Context, *v1.BridgeRequest) (*v1.BridgeResponse, error)
-	// Event subscriptions of the profile, with the approvals for good its person gave
+	// Lists active MCP event subscriptions and persistent event grants for the profile.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Pauses, resumes or removes an event subscription, or forgets the approval for good of its event
+	// Pauses, resumes, or removes an event subscription, or revokes a persistent event grant.
 	EventAction(context.Context, *v1.EventActionRequest) (*v1.EventActionResponse, error)
 }
 

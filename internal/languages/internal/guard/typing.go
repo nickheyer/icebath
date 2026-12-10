@@ -24,19 +24,19 @@ import (
 	"sync/atomic"
 )
 
-// The go.mod facts the guard reads: the module path, its Go version, the version for each required module, and module replacements
+// goMod stores parsed module metadata, requirements, and replacements from go.mod.
 type goMod struct {
 	path, goVersion string
 	require         map[string]string
 	replace         map[string]replacement
 }
 
-// A replacement for a module, or for one version: a folder when version is empty, otherwise a module at a version
+// replacement describes a local directory or versioned module replacement in go.mod.
 type replacement struct {
 	path, version string
 }
 
-// Reads the go.mod file in the module root
+// readGoMod parses go.mod from the module root.
 func readGoMod(root string) (*goMod, error) {
 	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
@@ -62,12 +62,12 @@ func readGoMod(root string) (*goMod, error) {
 		}
 	}
 	if m.path == "" {
-		return nil, errors.New("go.mod lacks a module line")
+		return nil, errors.New("go.mod is missing a module directive")
 	}
 	return m, nil
 }
 
-// One go.mod line: its verb and the words after it
+// directive processes a single parsed go.mod statement.
 func (m *goMod) directive(verb string, args []string) {
 	for i, arg := range args {
 		if unquoted, err := strconv.Unquote(arg); err == nil {
@@ -104,7 +104,7 @@ func (m *goMod) directive(verb string, args []string) {
 	}
 }
 
-// Finds the folder for a package in a required module, trying modules with longer paths first
+// dirOf locates the directory for importPath across required modules, matching longest prefix first.
 func (m *goMod) dirOf(importPath, root, cache string) (string, error) {
 	var modules []string
 	for module := range m.require {
@@ -113,7 +113,7 @@ func (m *goMod) dirOf(importPath, root, cache string) (string, error) {
 		}
 	}
 	if len(modules) == 0 {
-		return "", fmt.Errorf("go.mod requires nothing that provides %s", importPath)
+		return "", fmt.Errorf("no required module in go.mod provides %s", importPath)
 	}
 	slices.SortFunc(modules, func(a, b string) int { return len(b) - len(a) })
 	var tried []string
@@ -129,10 +129,10 @@ func (m *goMod) dirOf(importPath, root, cache string) (string, error) {
 		}
 		tried = append(tried, dir+" is missing")
 	}
-	return "", fmt.Errorf("%s is in no module go.mod requires: %s", importPath, strings.Join(tried, ", "))
+	return "", fmt.Errorf("%s not found in any required module: %s", importPath, strings.Join(tried, ", "))
 }
 
-// Finds the folder for a required module: its replacement folder, or the module cache's copy for the module or for its replacement
+// moduleDir resolves the local directory for a required module, applying replace directives.
 func (m *goMod) moduleDir(module, root, cache string) (string, error) {
 	v := m.require[module]
 	to, ok := m.replace[module+"@"+v]
@@ -149,13 +149,12 @@ func (m *goMod) moduleDir(module, root, cache string) (string, error) {
 		module, v = to.path, to.version
 	}
 	if cache == "" {
-		return "", errors.New("the module cache can't be found")
+		return "", errors.New("missing Go module cache directory")
 	}
 	return filepath.Join(cache, filepath.FromSlash(escaped(module)+"@"+escaped(v))), nil
 }
 
-// Escapes a module path or version for a folder in the module cache, with each capital letter written as an exclamation mark and the
-// small letter
+// escaped encodes uppercase letters with leading '!' for Go module cache paths.
 func escaped(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -168,7 +167,7 @@ func escaped(s string) string {
 	return b.String()
 }
 
-// Returns a go command setting from the environment, otherwise from the file go env -w writes
+// goEnv returns a Go environment setting from process env or the go/env config file.
 func goEnv(name string) string {
 	if value := os.Getenv(name); value != "" {
 		return value
@@ -201,7 +200,7 @@ func goEnv(name string) string {
 	return ""
 }
 
-// Returns the module cache folder for downloaded modules, empty when it can't be found
+// moduleCache returns the GOMODCACHE or GOPATH/pkg/mod directory, or "" if unavailable.
 func moduleCache() string {
 	if dir := goEnv("GOMODCACHE"); dir != "" {
 		return dir
@@ -216,7 +215,7 @@ func moduleCache() string {
 	return ""
 }
 
-// Returns the root folder for the Go installation the tests run with, empty when it can't be found
+// goRoot returns the active Go toolchain root directory, or "" if unavailable.
 func goRoot() string {
 	if build.Default.GOROOT != "" {
 		return build.Default.GOROOT
@@ -224,7 +223,7 @@ func goRoot() string {
 	return goEnv("GOROOT")
 }
 
-// Build tags the Makefile builds and tests with when given none, sorted
+// makeTags extracts default GOTAGS build tags from the repository Makefile.
 func makeTags(root string) []string {
 	data, err := os.ReadFile(filepath.Join(root, "Makefile"))
 	if err != nil {
@@ -243,15 +242,14 @@ func makeTags(root string) []string {
 	return nil
 }
 
-// A platform Go builds for, whether it is a first-class port, and whether cgo works on it
+// platform describes a Go OS/arch pair and its port capabilities.
 type platform struct {
 	goos, goarch    string
 	firstClass, cgo bool
 }
 
-// Lists the platforms the toolchain builds for, from its internal/platform list without the broken ports, in this order: the computer's
-// own platform, first-class ports with its architecture, other ports with its architecture, other first-class ports, and the rest. It also
-// gives every word a build constraint can use besides build tags: each system and architecture the toolchain knows, unix and the compilers
+// platforms reads supported OS/arch pairs and built-in constraint identifiers from GOROOT,
+// ordered with the host platform and first-class ports first.
 func platforms(goroot string) ([]platform, map[string]bool, error) {
 	file := filepath.Join(goroot, "src", "internal", "platform", "zosarch.go")
 	vars, err := mapLiterals(file)
@@ -260,7 +258,7 @@ func platforms(goroot string) ([]platform, map[string]bool, error) {
 	}
 	info := vars["distInfo"]
 	if info == nil {
-		return nil, nil, fmt.Errorf("%s has an empty platform list", file)
+		return nil, nil, fmt.Errorf("%s has no distInfo platform entries", file)
 	}
 	known := map[string]bool{"unix": true, "gc": true, "gccgo": true}
 	var all []platform
@@ -339,7 +337,7 @@ func platforms(goroot string) ([]platform, map[string]bool, error) {
 	return all, known, nil
 }
 
-// Composite literals a Go file assigns to package variables, by variable name
+// mapLiterals parses package-level composite literal variable declarations in file.
 func mapLiterals(file string) (map[string]*ast.CompositeLit, error) {
 	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
 	if err != nil {
@@ -366,7 +364,7 @@ func mapLiterals(file string) (map[string]*ast.CompositeLit, error) {
 	return out, nil
 }
 
-// The text in a string literal
+// stringLit extracts the unquoted string value from an AST BasicLit.
 func stringLit(expr ast.Expr) (string, bool) {
 	lit, ok := expr.(*ast.BasicLit)
 	if !ok || lit.Kind != token.STRING {
@@ -376,7 +374,7 @@ func stringLit(expr ast.Expr) (string, bool) {
 	return text, err == nil
 }
 
-// A build the tree is typed in: a platform, whether cgo is on, and the sorted build tags
+// target represents a GOOS/GOARCH, cgo, and build tag configuration.
 type target struct {
 	goos, goarch string
 	cgo          bool
@@ -386,22 +384,22 @@ type target struct {
 func (b target) String() string {
 	s := b.goos + "/" + b.goarch
 	if b.cgo {
-		s += " with cgo"
+		s += " cgo"
 	}
 	if len(b.tags) > 0 {
-		s += " with the tags " + strings.Join(b.tags, ",")
+		s += " tags=" + strings.Join(b.tags, ",")
 	}
 	return s
 }
 
-// The build context for the build, reading files from the disk
+// context builds a go/build.Context for target.
 func (b target) context() build.Context {
 	ctx := build.Default
 	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags = b.goos, b.goarch, b.cgo, b.tags
 	return ctx
 }
 
-// Whether the build builds a tree file: its name and build constraints match, and it uses cgo only with cgo on
+// builds reports whether target compiles f based on filename, build tags, and cgo.
 func (b target) builds(f *file) bool {
 	if f.cgo && !b.cgo {
 		return false
@@ -412,7 +410,7 @@ func (b target) builds(f *file) bool {
 	return err == nil && match
 }
 
-// Build tags in a file's build constraints, leaving out systems, architectures, compilers, Go versions and experiments
+// tagsOf extracts custom build tags from f's build constraints.
 func tagsOf(f *file, known map[string]bool) []string {
 	seen := map[string]bool{}
 	var visit func(constraint.Expr)
@@ -444,7 +442,7 @@ func tagsOf(f *file, known map[string]bool) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// Every set of n indexes, smaller sets first
+// subsets returns all index subsets of 0..n-1 ordered by increasing size.
 func subsets(n int) [][]int {
 	var out [][]int
 	total := 1 << n
@@ -461,10 +459,7 @@ func subsets(n int) [][]int {
 	return out
 }
 
-// Finds the first build that builds a file, trying the platforms in order. Cgo stays on where the base build has it on its own platform
-// and off on every other platform, which matches the go command for a build for another platform. Where the file names cgo and cgo works,
-// the other cgo setting is tried next. The base build's tags are tried first unchanged, then with one of the file's own tags switched,
-// then with two, and so on
+// findTarget finds the first platform, cgo, and build-tag combination that compiles f.
 func findTarget(f *file, base target, all []platform, known map[string]bool) (target, bool) {
 	own := tagsOf(f, known)
 	cgoNamed := slices.Contains(own, "cgo")
@@ -500,8 +495,7 @@ func findTarget(f *file, base target, all []platform, known map[string]bool) (ta
 	return target{}, false
 }
 
-// plan returns the builds that together cover every file in the tree, the base build first, with each file assigned to the first build
-// that builds it. It also returns the files outside every build
+// plan assigns each file to a minimal set of build targets and returns any unbuildable files.
 func plan(files []*file, base target, all []platform, known map[string]bool) ([]target, []*file) {
 	targets := []target{base}
 	var none []*file
@@ -520,33 +514,32 @@ func plan(files []*file, base target, all []platform, known map[string]bool) ([]
 	return targets, none
 }
 
-// A package typed in one build: a tree package from the files read already, or a toolchain or module package from its folder
+// node represents a package within a single build configuration.
 type node struct {
-	// Import path the package is typed under, and its key in the build: the path, followed by the package name for a second package in
-	// a tree folder
+	// Canonical import path and unique build key (suffixed with package name if shared directory).
 	path, key string
 	dir       string
-	// The package folder below the root, for a tree package
+	// Relative path from module root for workspace packages.
 	rel   string
 	tree  bool
 	files []*file
-	// Names for the files read from the package folder
+	// Source filenames loaded from disk for non-workspace packages.
 	names   []string
 	imports []string
-	// The package for each import path, and the imports that would close a cycle
+	// Resolved import targets and cycle-breaking edges.
 	resolved map[string]*node
 	cut      map[string]bool
 	err      error
-	// Typed with function bodies, and the files this build is the first to build read for the catalogs
+	// Whether function bodies are type-checked for catalog extraction.
 	bodies           bool
 	deps, dependents []*node
 	pending          atomic.Int32
 	pkg              *types.Package
-	// First errors from reading and typing the package
+	// Initial parse or type-check errors.
 	errs []string
 }
 
-// A package's imports, resolved for its build
+// imports implements types.Importer for a node's resolved dependencies.
 type imports struct{ n *node }
 
 func (i imports) Import(importPath string) (*types.Package, error) {
@@ -556,24 +549,24 @@ func (i imports) Import(importPath string) (*types.Package, error) {
 	d := i.n.resolved[importPath]
 	switch {
 	case d == nil:
-		return nil, fmt.Errorf("%s was not read", importPath)
+		return nil, fmt.Errorf("package %s not loaded", importPath)
 	case i.n.cut[importPath]:
-		return nil, fmt.Errorf("importing %s closes an import cycle", importPath)
+		return nil, fmt.Errorf("import cycle involving %s", importPath)
 	case d.pkg == nil && d.err != nil:
 		return nil, d.err
 	case d.pkg == nil:
-		return nil, fmt.Errorf("%s has no Go files to type", importPath)
+		return nil, fmt.Errorf("package %s has no Go files", importPath)
 	}
 	return d.pkg, nil
 }
 
-// A package with files to read, typed before the language library and read once every package is typed
+// heldUnit defers AST inspection until lang.Language has been type-checked.
 type heldUnit struct {
 	n    *node
 	info *types.Info
 }
 
-// One build for the tree: the packages with files it is the first to build, typed with everything they import
+// world manages parallel type-checking for a single build target.
 type world struct {
 	t      *Tree
 	fset   *token.FileSet
@@ -587,13 +580,13 @@ type world struct {
 	mu     sync.Mutex
 	nodes  map[string]*node
 	lang   *node
-	// Packages the language library imports, typed before it
+	// Packages imported by pkg/lang that must wait for it before AST walking.
 	below map[*node]bool
 	held  []heldUnit
 	gate  chan struct{}
 }
 
-// Reads the files this build is the first to build, after typing its packages
+// run discovers dependencies, type-checks packages, and inspects files assigned to this target.
 func (w *world) run() {
 	var roots []*node
 	for _, rel := range slices.Sorted(maps.Keys(w.byDir)) {
@@ -631,7 +624,7 @@ func (w *world) run() {
 	}
 }
 
-// The files in a tree folder that the build builds, by package name
+// groups buckets buildable files in a directory by package name.
 func (w *world) groups(files []*file) map[string][]*file {
 	out := map[string][]*file{}
 	for _, f := range files {
@@ -642,8 +635,7 @@ func (w *world) groups(files []*file) map[string][]*file {
 	return out
 }
 
-// Returns the package name other packages import from a folder: its only package, or its only package besides main. Empty when there is
-// no such package
+// importable returns the single importable package name in groups, or "" if ambiguous.
 func importable(groups map[string][]*file) string {
 	var names []string
 	for name := range groups {
@@ -657,7 +649,7 @@ func importable(groups map[string][]*file) string {
 	return ""
 }
 
-// Every import path the files name, once each and sorted
+// importsOf returns sorted unique import paths referenced by files.
 func importsOf(files []*file) []string {
 	seen := map[string]bool{}
 	for _, f := range files {
@@ -670,7 +662,7 @@ func importsOf(files []*file) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// The import path for a module folder
+// importPath returns the Go import path for relative directory rel.
 func (w *world) importPath(rel string) string {
 	if rel == "." {
 		return w.mod.path
@@ -678,7 +670,7 @@ func (w *world) importPath(rel string) string {
 	return w.mod.path + "/" + rel
 }
 
-// Returns the module folder for an import path, and whether the tree read it
+// relOf converts a module-local import path to its scanned relative directory.
 func (w *world) relOf(importPath string) (string, bool) {
 	rel := "."
 	if importPath != w.mod.path {
@@ -692,8 +684,7 @@ func (w *world) relOf(importPath string) (string, bool) {
 	return rel, walked
 }
 
-// Returns the import path the build types an import under and the package folder: in the module, in the toolchain, or in a module go.mod
-// requires. An import made by a toolchain package resolves to the toolchain's own vendored copy
+// resolve maps an import path from a package directory to its canonical import path and filesystem directory.
 func (w *world) resolve(importPath, from string) (string, string, error) {
 	if importPath == w.mod.path || strings.HasPrefix(importPath, w.mod.path+"/") {
 		rel := strings.TrimPrefix(strings.TrimPrefix(importPath, w.mod.path), "/")
@@ -711,7 +702,7 @@ func (w *world) resolve(importPath, from string) (string, string, error) {
 	return importPath, dir, err
 }
 
-// Returns the package for an import, made the first time it is named, and whether it was made now
+// lookup returns or creates the package node for importPath.
 func (w *world) lookup(importPath, from string) (*node, bool) {
 	canonical, dir, err := w.resolve(importPath, from)
 	w.mu.Lock()
@@ -729,7 +720,7 @@ func (w *world) lookup(importPath, from string) (*node, bool) {
 	return n, true
 }
 
-// Reads every package the roots import, and their imports in turn, many at once
+// discover concurrently loads package metadata and imports reachable from roots.
 func (w *world) discover(roots []*node) {
 	var wg sync.WaitGroup
 	var visit func(n *node)
@@ -758,7 +749,7 @@ func (w *world) discover(roots []*node) {
 	wg.Wait()
 }
 
-// Reads the files and imports for a package: a tree folder from the files the build builds, any other package from its folder
+// fill populates source files and import paths for node n.
 func (w *world) fill(n *node) {
 	switch {
 	case n.err != nil, n.tree && n.files != nil:
@@ -766,7 +757,7 @@ func (w *world) fill(n *node) {
 		groups := w.groups(w.byDir[n.rel])
 		name := importable(groups)
 		if name == "" {
-			n.err = fmt.Errorf("%s has no single package %s builds", n.rel, w.target)
+			n.err = fmt.Errorf("%s has no unique buildable package for %s", n.rel, w.target)
 			return
 		}
 		n.files, n.imports = groups[name], importsOf(groups[name])
@@ -781,8 +772,7 @@ func (w *world) fill(n *node) {
 	}
 }
 
-// Links each package to the packages typed before it: its imports, except an import that closes a cycle, and the language library for
-// every package with files to read, except packages the library imports itself
+// edges builds the dependency DAG, breaking import cycles and ordering pkg/lang before dependent packages.
 func (w *world) edges() []*node {
 	nodes := slices.Collect(maps.Values(w.nodes))
 	for _, n := range nodes {
@@ -828,8 +818,7 @@ func (w *world) edges() []*node {
 	return nodes
 }
 
-// Drops every import between packages that import each other in a ring from the packages typed first, and marks each such import so
-// typing the package reports a cycle
+// cutCycles uses Tarjan's SCC algorithm to break import cycles before topological type-checking.
 func cutCycles(nodes []*node) {
 	index := map[*node]int{}
 	low := map[*node]int{}
@@ -883,7 +872,7 @@ func cutCycles(nodes []*node) {
 	}
 }
 
-// Types every package once the packages before it are typed, as many at once as there are processors
+// typeAll type-checks packages in topological dependency order across GOMAXPROCS workers.
 func (w *world) typeAll(nodes []*node) {
 	if len(nodes) == 0 {
 		return
@@ -917,12 +906,11 @@ func (w *world) typeAll(nodes []*node) {
 	wg.Wait()
 }
 
-// Types one package, with function bodies for a package with files to read, and reads those files. A panic in the type checker becomes
-// the package's error, so the packages after it are still typed and get the reason
+// typeOne type-checks a single package, recovering from go/types panics so dependents can still proceed.
 func (w *world) typeOne(n *node) {
 	defer func() {
 		if p := recover(); p != nil {
-			n.errs = append(n.errs, fmt.Sprintf("the type checker panicked: %v", p))
+			n.errs = append(n.errs, fmt.Sprintf("type checker panic: %v", p))
 		}
 	}()
 	var files []*ast.File
@@ -989,7 +977,7 @@ func (w *world) typeOne(n *node) {
 	w.read(n, info, language)
 }
 
-// Words an error from reading or typing, naming a module file by its path below the root
+// said formats an error with paths relative to the module root.
 func (w *world) said(err error) string {
 	text := err.Error()
 	if rel, ok := strings.CutPrefix(text, w.t.Root+string(filepath.Separator)); ok {
@@ -998,7 +986,7 @@ func (w *world) said(err error) string {
 	return text
 }
 
-// The type *lang.Language in a build of the language library, nil when the library did not type
+// languageOf returns *lang.Language from the type-checked pkg/lang package, or nil.
 func languageOf(pkg *types.Package) types.Type {
 	if pkg == nil {
 		return nil
@@ -1009,11 +997,11 @@ func languageOf(pkg *types.Package) types.Type {
 	return nil
 }
 
-// Reads the package files this build is the first to build: their messages, their registry copy, and the texts left outside a message
+// read runs AST extraction on files assigned to this build target.
 func (w *world) read(n *node, info *types.Info, language types.Type) {
-	why := fmt.Sprintf("in %s nothing types the receiver", w.target)
+	why := fmt.Sprintf("receiver type unknown under %s", w.target)
 	if len(n.errs) > 0 {
-		why = fmt.Sprintf("in %s the package does not type: %s", w.target, n.errs[0])
+		why = fmt.Sprintf("type error under %s: %s", w.target, n.errs[0])
 	}
 	for _, f := range n.files {
 		if f.target != w.index {

@@ -10,30 +10,27 @@ import (
 )
 
 var (
-	// Commands that print the environment, whose output is all assignments
+	// Commands that print environment variables.
 	envDumps = map[string]bool{"env": true, "printenv": true, "set": true, "export": true, "declare": true}
-	// Commands that print the files they are given, PowerShell's Get-Content and its gc alias among them, and those of them whose first
-	// argument is a pattern or a program rather than a file
+	// File-reading commands (including PowerShell Get-Content / gc), plus commands taking a pattern or script as their first non-flag argument.
 	fileReaders = map[string]bool{"cat": true, "head": true, "tail": true, "type": true, "bat": true, "less": true, "more": true, "nl": true,
 		"zcat": true, "tac": true, "view": true, "batcat": true, "grep": true, "awk": true, "sed": true, "get-content": true, "gc": true}
 	patternFirst = map[string]bool{"grep": true, "awk": true, "sed": true}
-	// Shell startup files, which export secrets as often as a .env does
+	// Shell startup files that commonly export secrets.
 	shellRC = map[string]bool{".bashrc": true, ".bash_profile": true, ".bash_login": true, ".profile": true, ".zshrc": true, ".zprofile": true,
 		".zlogin": true, ".zshenv": true}
-	// Credential stores a home folder keeps as single files: curl's and git's netrc, _netrc on Windows, and those of libpq, npm, PyPI and
-	// git's credential helper
+	// Single-file home-directory credential stores (netrc, pgpass, npmrc, pypirc, git-credentials).
 	homeCredentials = map[string]bool{".netrc": true, "_netrc": true, ".pgpass": true, ".npmrc": true, ".pypirc": true, ".git-credentials": true}
 )
 
-// Project env files that hold secrets, by base name
+// EnvFiles lists project environment filenames that typically contain secrets.
 var EnvFiles = map[string]bool{".env": true, ".env.local": true, ".env.development": true, ".env.production": true, ".env.test": true,
 	".env.staging": true, ".envrc": true}
 
-// Output of a shell command as the mode masks it for the profile. When the command dumps the environment, or prints a file that holds
-// secrets as secretFile judges each path it names, the values of secret named assignments are masked, and the lines of a credential
-// store too for a file. Any other output is read as code, so source and config it prints keep their fixtures, and only the credential
-// fields of the Python diagnostics on its pytest failure and exception lines are masked besides the shapes. A nil secretFile judges by
-// SecretFile with no folder of icebath's own
+// Command redacts shell command output for profile.
+// Environment dumps and secret-file reads enable full assignment and store redaction;
+// other output is treated as code, masking shapes and Python diagnostic credential fields.
+// If secretFile is nil, SecretFile is used with no custom icebath directories.
 func Command(profile, output, command string, m Mode, secretFile func(path string) bool) string {
 	if output == "" {
 		return output
@@ -51,10 +48,8 @@ func Command(profile, output, command string, m Mode, secretFile func(path strin
 	return redacted
 }
 
-// Output of a script the code tool ran as the mode masks it for the profile: read as code, so source it prints keeps its fixtures, with
-// every whole line shaped like a line of an environment dump, NAME=value or export NAME=value, read as one assignment whose value runs to
-// the end of the line, so DB_PASSWORD=first second is masked whole. A line whose value the assignment policy keeps has the NAME=value
-// assignments in it weighed one by one instead
+// Code redacts script execution output in code mode, preserving code fixtures while masking full-line
+// environment assignments (NAME=value or export NAME=value) to the end of the line.
 func Code(profile, output string, m Mode) string {
 	m.Code = true
 	redacted := Text(profile, output, m)
@@ -76,8 +71,7 @@ func Code(profile, output string, m Mode) string {
 	return b.String()
 }
 
-// Parts of a line shaped like a line of an environment dump: an export and the blanks after it or nothing, an upper case name, and after
-// its = a value that starts with no blank and runs to the end of the line
+// dumpLine splits a line shaped like an environment dump entry into optional "export " prefix, uppercase key, and non-blank-leading value.
 func dumpLine(line string) (prefix, key, value string, ok bool) {
 	rest := line
 	if after, found := strings.CutPrefix(line, "export"); found && after != "" && (after[0] == ' ' || after[0] == '\t') {
@@ -101,8 +95,7 @@ func dumpLine(line string) (prefix, key, value string, ok bool) {
 	return prefix, rest[:end], value, true
 }
 
-// A line of an environment dump with its value masked by its ends inside the quotes around it when the assignment policy says it is a
-// secret, otherwise with each NAME=value assignment to a secret name in it masked
+// maskedDumpLine masks an environment dump line if policy flags it as secret, or falls back to per-assignment masking.
 func maskedDumpLine(line, prefix, key, value string) string {
 	quote, inner := "", value
 	if len(value) > 1 && (value[0] == '\'' || value[0] == '"') && value[len(value)-1] == value[0] {
@@ -114,8 +107,8 @@ func maskedDumpLine(line, prefix, key, value string) string {
 	return envAssignments(line, Ends)
 }
 
-// Pipeline and sequence segments of a command, split on the pipes, semicolons and ampersands outside quotes, each without the blanks
-// around it. A backslash escapes nothing, so a Windows path stays whole
+// segments splits a command string on unquoted pipes, semicolons, and ampersands.
+// Backslashes do not escape delimiters so Windows paths stay intact.
 func segments(command string) []string {
 	var out []string
 	var quote byte
@@ -142,7 +135,7 @@ func segments(command string) []string {
 	return out
 }
 
-// Whether any segment of the command starts with a command that prints the environment
+// EnvDump reports whether any segment of command invokes an environment-printing command.
 func EnvDump(command string) bool {
 	for _, segment := range segments(command) {
 		if envDumps[firstWord(segment)] {
@@ -152,16 +145,16 @@ func EnvDump(command string) bool {
 	return false
 }
 
-// Blanks the shell words of a segment are split at, as Python's shlex reads them
+// Whitespace delimiters used when splitting shell words like Python's shlex.
 const shellBlanks = " \t\r\n"
 
-// First word of a shell segment as Python's shlex.split reads it, its quotes and escapes taken out; "" for a segment of no words. When a
-// quote or an escape is left open anywhere in the segment, its first run of non blanks as written
+// firstWord returns the unquoted first word of a shell segment using Python shlex rules,
+// falling back to whitespace splitting if quotes or escapes are unclosed.
 func firstWord(segment string) string {
 	var word strings.Builder
 	first, got := "", false
-	// ' ' between words, 'a' inside one, a quote inside a quoted part of one, '\\' after an escape. A word is only ever left from 'a', which
-	// an empty quoted word, '', reaches too
+	// State machine: ' ' between words, 'a' inside a word, quote char inside quotes, '\\' after an escape.
+	// Words only terminate from 'a' (reached by empty quotes '' as well).
 	state, escapedIn := byte(' '), byte(0)
 	emit := func() {
 		if !got {
@@ -188,7 +181,7 @@ func firstWord(segment string) string {
 				state = 'a'
 			}
 		case '\\':
-			// Inside double quotes only a quote or a backslash is escaped: any other character keeps the backslash before it
+			// Inside double quotes, only backslash and double quote are escaped; other backslashes are literal.
 			if escapedIn == '"' && c != '\\' && c != '"' {
 				word.WriteByte('\\')
 			}
@@ -210,7 +203,7 @@ func firstWord(segment string) string {
 		emit()
 	case ' ':
 	default:
-		// A quote or an escape left open: the segment is split at its blanks as it is written
+		// Unclosed quote or escape: fall back to whitespace splitting on the raw segment.
 		if fields := strings.FieldsFunc(segment, strs.Space); len(fields) > 0 {
 			return fields[0]
 		}
@@ -219,9 +212,7 @@ func firstWord(segment string) string {
 	return first
 }
 
-// Whether a segment of the command prints a file that holds secrets, as secretFile judges each path the reader is given. A path is a word
-// that is no option, or the value PowerShell binds to an option with a colon (Get-Content -Path:~\_netrc); a reader whose first argument
-// is a pattern or a program has it passed over
+// readsSecret reports whether any segment in command reads a file classified as secret by secretFile.
 func readsSecret(command string, secretFile func(path string) bool) bool {
 	for _, segment := range segments(command) {
 		words := strings.FieldsFunc(segment, strs.Space)
@@ -250,7 +241,7 @@ func readsSecret(command string, secretFile func(path string) bool) bool {
 	return false
 }
 
-// Value PowerShell binds to an option written with a colon, -Name:value, the name being letters
+// colonBound extracts the value from a PowerShell colon-bound parameter (-Name:value).
 func colonBound(word string) (string, bool) {
 	name := 1
 	for name < len(word) && (word[name] >= 'A' && word[name] <= 'Z' || word[name] >= 'a' && word[name] <= 'z') {
@@ -262,10 +253,9 @@ func colonBound(word string) (string, bool) {
 	return word[name+1:], true
 }
 
-// Whether a path names a file whose reads need the assignment passes: a project env file, a shell startup file or a credential store of
-// a home folder anywhere, credentials or config only in a .aws folder, and a config.yaml of icebath's own, or a .good. or .corrupt. copy
-// of one, in a .icebath folder, under $ICEBATH_HOME or under one of the icebath folders given, which is how one in a folder of another
-// name is known. Quotes around the path go, either kind of slash parts its folders, and a path holding a variable it can't read is none
+// SecretFile reports whether path refers to a known secret file: env files, shell startup files,
+// home credential stores, .aws/credentials or config, or icebath config.yaml files (including backups).
+// Unresolved variables other than $ICEBATH_HOME and $HOME return false.
 func SecretFile(path string, icebath []string, under func(path, root string) bool) bool {
 	written := strings.Trim(path, `"'`)
 	p := strings.ReplaceAll(written, `\`, "/")
@@ -311,8 +301,7 @@ func SecretFile(path string, icebath []string, under func(path, root string) boo
 	return under != nil && slices.ContainsFunc(icebath, func(root string) bool { return under(written, root) })
 }
 
-// Credential fields of the mapping reprs, and bare numbers under credential keys, masked on pytest failure lines and Python exception
-// lines, every other line kept as it is. Lines are split where Python splits them, each keeping its ending
+// diagnostics masks Python mapping credential fields and numeric credentials on pytest failure and exception lines.
 func diagnostics(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -333,8 +322,7 @@ func diagnostics(text string) string {
 	return b.String()
 }
 
-// The text split into lines as Python's str.splitlines keeps their ends: after a line feed, a carriage return and a line feed, a lone
-// carriage return, a vertical tab, a form feed, a file, group or record separator, a next line, or a line or paragraph separator
+// pyLines splits text into lines with trailing line endings preserved, matching Python's str.splitlines.
 func pyLines(text string) []string {
 	var lines []string
 	start := 0
@@ -358,8 +346,7 @@ func pyLines(text string) []string {
 	return lines
 }
 
-// The lead and the rest of a pytest failure line, blanks, an E and two blanks or more, or of a Python exception line, a dotted name whose
-// last part ends in Error, Exception or Warning after a character of its own, a colon and the blanks after it
+// diagnosticLine splits a pytest failure line ("E  ...") or a Python exception/warning line ("pkg.MyError: ...") into prefix and payload.
 func diagnosticLine(line string) (prefix, rest string, ok bool) {
 	i := 0
 	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
@@ -397,7 +384,7 @@ func diagnosticLine(line string) (prefix, rest string, ok bool) {
 	return line[:end], line[end:], true
 }
 
-// Whether a character continues an identifier as Python's \w reads one: a letter, a number or _
+// pyIdentRune reports whether r matches Python's \w identifier character class.
 func pyIdentRune(r rune) bool {
 	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 }

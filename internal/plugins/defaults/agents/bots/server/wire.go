@@ -9,7 +9,7 @@ import (
 	botsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
 )
 
-// A time as the proto carries it, unset for the zero time
+// Converts a time.Time to a protobuf Timestamp, returning nil when unset.
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -17,7 +17,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// A bot of the roster as the proto carries it
+// Converts a Listed bot entry to its protobuf representation.
 func toBot(listed Listed) *botsv1.Bot {
 	bot := listed.Bot
 	out := &botsv1.Bot{Handle: bot.Handle, Profile: bot.Profile, Peer: bot.Peer, Name: bot.Name, Title: bot.Title, Role: bot.Role,
@@ -41,7 +41,7 @@ func toBot(listed Listed) *botsv1.Bot {
 	return out
 }
 
-// A delivery as the proto carries it
+// Converts a mail.Delivery record to its protobuf representation.
 func toMessage(d mail.Delivery) *botsv1.Message {
 	return &botsv1.Message{Id: d.ID, To: d.To(), From: d.From(), FromKind: d.Author.Kind, Category: d.Category, Text: d.Message,
 		Status: d.Status, Reason: d.Reason, Error: d.Error, Reply: d.Reply, Silent: d.Silent, Tries: int32(d.Tries), Session: d.Session,
@@ -49,7 +49,7 @@ func toMessage(d mail.Delivery) *botsv1.Message {
 		Started: stamp(d.Started), Ended: stamp(d.Ended), Until: stamp(d.Until)}
 }
 
-// Deliveries as the proto carries them
+// Converts a slice of mail.Delivery records to protobuf messages.
 func toMessages(found []mail.Delivery) []*botsv1.Message {
 	out := make([]*botsv1.Message, len(found))
 	for i, d := range found {

@@ -10,48 +10,48 @@ func TestMessagesPeopleChange(t *testing.T) {
 	direct := Chat{ID: "u1", Kind: Direct}
 	first := wrote(direct, "u1", "what is two and two")
 	session := talk(t, g, link, first)
-	// What a session was sent stays as it was read, which the chat remembers longer than the connection does
+	// Messages already sent to a session ignore later edits even after link.taken is cleared.
 	again := first
 	again.Text, again.Edited = "what is two and three", true
 	if g.reworded(g.ctx, link, again) {
-		t.Fatal("a message the session was sent is read again once it was changed")
+		t.Fatal("reworded returned true for message already forwarded to session")
 	}
 	link.mu.Lock()
 	link.taken = nil
 	link.mu.Unlock()
 	if g.reworded(g.ctx, link, again) {
-		t.Fatal("the chat forgot what its session was sent with the connection")
+		t.Fatal("reworded returned true after clearing link.taken")
 	}
 	g.receive(link, again)
 	if got := typed(t, g, session); len(got) != 1 || got[0] != "what is two and two" {
-		t.Fatalf("after the message was changed the session holds %q", got)
+		t.Fatalf("session text after edit = %q, want original text", got)
 	}
-	// One no session read is read as it stands now, and one that says nothing of which message it is changes nothing
+	// Unread edits are accepted; edits without a message ID are ignored.
 	unread := wrote(direct, "u1", "a message from before the bot was there")
 	unread.Edited = true
 	if !g.reworded(g.ctx, link, unread) {
-		t.Error("a changed message no session read is left out")
+		t.Error("reworded returned false for unread edited message")
 	}
 	if g.reworded(g.ctx, link, Message{Chat: direct, Text: "which one", Edited: true}) {
-		t.Error("a change of no message in particular is read as a message")
+		t.Error("reworded returned true for edited message without an ID")
 	}
-	// A message taken back and written again is a new one
+	// Withdrawing a message clears its processed state so a new edit can be processed.
 	g.receive(link, Message{ID: first.ID, Chat: direct, From: first.From, Withdrawn: true})
 	if !g.reworded(g.ctx, link, again) {
-		t.Error("a message that was taken back still counts as read")
+		t.Error("reworded returned false for message edited after withdrawal")
 	}
 
-	// In a chat of several people the first wording of what nobody answered goes from what the chat keeps
+	// In group chats, editing an overheard message replaces its stored remark.
 	group := Chat{ID: "g1", Kind: Group}
 	said := wrote(group, "u2", "lunch is at noon")
 	g.overhear(g.ctx, link, said)
 	fixed := said
 	fixed.Text, fixed.Edited = "lunch is at one", true
 	if !g.reworded(g.ctx, link, fixed) {
-		t.Fatal("a changed message nobody answered is left out")
+		t.Fatal("reworded returned false for edited overheard group message")
 	}
 	g.overhear(g.ctx, link, fixed)
-	// And what a session of the chat was sent stays, even once the connection and the chat's own note of it are gone
+	// Messages forwarded to a group chat session stay preserved across edits even if route.Taken is cleared.
 	asked := wrote(group, "u3", "where is lunch")
 	talk(t, g, link, asked)
 	link.mu.Lock()
@@ -64,7 +64,7 @@ func TestMessagesPeopleChange(t *testing.T) {
 	reworded := asked
 	reworded.Text, reworded.Edited = "when is lunch", true
 	if g.reworded(g.ctx, link, reworded) {
-		t.Error("a message a session of the chat was sent is read again once it was changed")
+		t.Error("reworded returned true for group message already forwarded to session")
 	}
 	p := g.place(g.ctx, link, group)
 	p.mu.Lock()
@@ -75,6 +75,6 @@ func TestMessagesPeopleChange(t *testing.T) {
 	}
 	all := strings.Join(texts, "|")
 	if strings.Contains(all, "noon") || !strings.Contains(all, "lunch is at one") || !strings.Contains(all, "where is lunch") {
-		t.Errorf("the chat keeps %q", texts)
+		t.Errorf("unexpected group remarks: %q", texts)
 	}
 }

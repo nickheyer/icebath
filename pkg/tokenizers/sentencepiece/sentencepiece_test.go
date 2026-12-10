@@ -26,7 +26,7 @@ func protoPiece(p Piece) []byte {
 	return protoField(1, 2, body)
 }
 
-// A serialized model of the pieces with the model type and more trainer fields, its normalizer the identity
+// buildModel serializes a test ModelProto with the identity normalizer.
 func buildModel(kind Type, trainerExtra []byte, pieces ...Piece) []byte {
 	var out []byte
 	for _, p := range pieces {
@@ -45,12 +45,12 @@ func mustLoad(t *testing.T, serialized []byte) *Processor {
 	return p
 }
 
-// MakeBaseModelProto of the C++ tests: <unk>, <s>, </s>
+// base prepends the standard <unk>, <s>, and </s> pieces used by C++ tests.
 func base(more ...Piece) []Piece {
 	return append([]Piece{{"<unk>", 0, Unknown}, {"<s>", 0, Control}, {"</s>", 0, Control}}, more...)
 }
 
-// The pieces a model segments normalized text into, as Model::Encode gives them
+// segments returns the piece strings produced by encoding normalized text.
 func segments(t *testing.T, kind Type, pieces []Piece, text string) []string {
 	t.Helper()
 	spec := DefaultSpec()
@@ -66,14 +66,14 @@ func segments(t *testing.T, kind Type, pieces []Piece, text string) []string {
 	return out
 }
 
-// The pieces of EncodeTest in bpe_model_test.cc and unigram_model_test.cc
+// encodeTestPieces returns the test vocabulary from bpe_model_test.cc and unigram_model_test.cc.
 func encodeTestPieces() []Piece {
 	return base(Piece{"ab", 0, Normal}, Piece{"cd", -0.1, Normal}, Piece{"abc", -0.2, Normal}, Piece{"a", -0.3, Normal},
 		Piece{"b", -0.4, Normal}, Piece{"c", -0.5, Normal}, Piece{"ABC", -0.5, UserDefined}, Piece{"abcdabcd", -0.5, UserDefined},
 		Piece{"q", -0.5, UserDefined}, Piece{"r", -0.5, UserDefined}, Piece{"qr", -0.5, Normal})
 }
 
-// EncodeTest of bpe_model_test.cc and of unigram_model_test.cc, which expect the same segments of the same pieces
+// TestTheReferenceEncodeTests matches EncodeTest in bpe_model_test.cc and unigram_model_test.cc.
 func TestTheReferenceEncodeTests(t *testing.T) {
 	for _, kind := range []Type{BPE, Unigram} {
 		for text, want := range map[string][]string{
@@ -93,12 +93,12 @@ func TestTheReferenceEncodeTests(t *testing.T) {
 			}
 		}
 		if got := segments(t, kind, encodeTestPieces(), ""); len(got) != 0 {
-			t.Errorf("model %d segments nothing as %v", kind, got)
+			t.Errorf("model %d segmented empty string as %v", kind, got)
 		}
 	}
 }
 
-// EncodeAmbiguousTest of bpe_model_test.cc: the leftmost pair merges first, and a better pair before a worse one
+// TestBPEAmbiguousMerges verifies leftmost-first tie-breaking and score-ordered BPE merges.
 func TestBPEAmbiguousMerges(t *testing.T) {
 	pieces := base(Piece{"aa", -0.1, Normal}, Piece{"bb", -0.2, Normal}, Piece{"ab", -0.3, Normal}, Piece{"a", -0.4, Normal},
 		Piece{"b", -0.5, Normal})
@@ -107,7 +107,7 @@ func TestBPEAmbiguousMerges(t *testing.T) {
 		"aabb":   {"aa", "bb"},
 		"aaabbb": {"aa", "a", "bb", "b"},
 		"aaaba":  {"aa", "ab", "a"},
-		// The first byte of あ alone, which is no character and stays one piece
+		// Leading byte of multi-byte UTF-8 character あ stays a single piece.
 		"\xe3": {"\xe3"},
 	} {
 		if got := segments(t, BPE, pieces, text); !slices.Equal(got, want) {
@@ -116,8 +116,7 @@ func TestBPEAmbiguousMerges(t *testing.T) {
 	}
 }
 
-// EncodeWithUnusedTest of bpe_model_test.cc: an unused piece merges, then is split back into the pairs that formed it; and
-// SampleModelTest's EncodeTest without sampling, where the merge of "cd" leaves the pair "abc" stale
+// TestBPEUnusedPiecesAndStalePairs verifies re-segmentation of unused pieces and handling of stale pairs.
 func TestBPEUnusedPiecesAndStalePairs(t *testing.T) {
 	pieces := base(Piece{"abcd", 10, Normal}, Piece{"abc", 5, Normal}, Piece{"ab", 2, Normal}, Piece{"cd", 1, Normal}, Piece{"a", 0, Normal},
 		Piece{"b", 0, Normal}, Piece{"c", 0, Normal}, Piece{"d", 0, Normal})
@@ -142,7 +141,7 @@ func TestBPEUnusedPiecesAndStalePairs(t *testing.T) {
 	}
 }
 
-// EncodeWithDeepUnusedMergeChainTest of bpe_model_test.cc: splitting unused pieces back stops a hundred levels down
+// TestBPEResegmentationStopsAtItsDepth verifies unused-piece re-segmentation stops at maxBPEResegmentDepth.
 func TestBPEResegmentationStopsAtItsDepth(t *testing.T) {
 	const depth = 101
 	pieces := base()
@@ -165,7 +164,7 @@ func TestBPEResegmentationStopsAtItsDepth(t *testing.T) {
 	}
 }
 
-// ControlSymbolsNoMergeTest of bpe_model_test.cc: a control piece is never formed by merging
+// TestBPENeverFormsControlPieces verifies BPE never merges tokens into control pieces.
 func TestBPENeverFormsControlPieces(t *testing.T) {
 	pieces := base(Piece{"<", -1, Normal}, Piece{"s", -1, Normal}, Piece{">", -1, Normal}, Piece{"<s", 0, Normal}, Piece{"u", -1, Normal},
 		Piece{"n", -1, Normal}, Piece{"k", -1, Normal}, Piece{"<u", 0, Normal}, Piece{"nk", 0, Normal}, Piece{"nk>", 0, Normal})
@@ -177,7 +176,7 @@ func TestBPENeverFormsControlPieces(t *testing.T) {
 	}
 }
 
-// EncodeWithUnusedTest of unigram_model_test.cc: an unused piece is no node of the best path
+// TestUnigramSkipsUnusedPieces verifies unigram encoding ignores unused pieces.
 func TestUnigramSkipsUnusedPieces(t *testing.T) {
 	pieces := base(Piece{"abcd", 10, Normal}, Piece{"abc", 5, Normal}, Piece{"ab", 2, Normal}, Piece{"cd", 1, Normal}, Piece{"a", 0, Normal},
 		Piece{"b", 0, Normal}, Piece{"c", 0, Normal}, Piece{"d", 0, Normal})
@@ -198,7 +197,7 @@ func TestUnigramSkipsUnusedPieces(t *testing.T) {
 	}
 }
 
-// ControlSymbolsNoSegmentTest and ControlTokenMergeTest of unigram_model_test.cc: a control piece is never matched in text
+// TestControlPiecesAreNeverMatched verifies unigram encoding never matches control pieces in input text.
 func TestControlPiecesAreNeverMatched(t *testing.T) {
 	pieces := base(Piece{"<", -1, Normal}, Piece{"s", -1, Normal}, Piece{">", -1, Normal}, Piece{"<s", 0, Normal}, Piece{"u", -1, Normal},
 		Piece{"n", -1, Normal}, Piece{"k", -1, Normal}, Piece{"<u", 0, Normal}, Piece{"nk>", 0, Normal})
@@ -302,7 +301,7 @@ func TestLoadErrors(t *testing.T) {
 	wantErr := func(err error, msg string) {
 		t.Helper()
 		if err == nil || !strings.Contains(err.Error(), msg) {
-			t.Fatalf("error %v, want one holding %q", err, msg)
+			t.Fatalf("error %v, want substring %q", err, msg)
 		}
 	}
 	absent := filepath.Join(t.TempDir(), "absent.model")
@@ -347,6 +346,6 @@ func TestLoadErrors(t *testing.T) {
 	_, err = New(charsmap(append(append([]byte{0, 4, 0, 0}, make([]byte, 1024)...), 'x')))
 	wantErr(err, "normalized block must be null terminated.")
 	if _, err := os.Stat(absent); err == nil {
-		t.Fatal("a missing model appeared")
+		t.Fatalf("expected %s to remain absent", absent)
 	}
 }

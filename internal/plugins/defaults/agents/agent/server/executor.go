@@ -34,17 +34,17 @@ import (
 )
 
 const (
-	// Calls of one batch running at once
+	// maxWorkers is the maximum number of concurrent tool calls in one batch.
 	maxWorkers = 8
-	// Fewest seconds between two progress reports of one call shown, the first and the last always shown
+	// progressGap is the minimum interval between intermediate progress updates for a call.
 	progressGap = 500 * time.Millisecond
 )
 
-// How long a call stopped by the user gets to finish before it is given up
+// abandonGrace is how long an interrupted tool call has to finish before being abandoned.
 var abandonGrace = 3 * time.Second
 
-// Why the calls of a reply were cut short, as the model is told in their results: in the words of what stopped the reply, so a stop
-// icebath made never reads as one a person asked for (upstream interrupt_skip_wording)
+// skipWording formats the interrupt reason for skipped tool results so internal stops
+// are distinct from user interrupts (upstream interrupt_skip_wording).
 func skipWording(halt string) string {
 	switch halt {
 	case "":
@@ -58,16 +58,15 @@ func skipWording(halt string) string {
 	case hooks.StopCancelled:
 		return "User interrupt"
 	}
-	// A cause icebath has no words for is read as its name, such as approval_batch_timeout, or as the sentence it already is
+	// Fall back to the raw cause name (with underscores replaced by spaces) if no message is mapped.
 	words := hooks.StopReason(halt)
 	if words == halt && !strings.Contains(halt, " ") {
 		words = strings.ReplaceAll(halt, "_", " ")
 	}
-	return "Turn aborted — " + strs.Lower(words)
+	return "Turn aborted: " + strs.Lower(words)
 }
 
-// Why the reply's calls were cut short, as skipWording words it: the cause the reply was stopped for, else icebath shutting down, else the
-// cause the stop of the turn carries, such as why a subagent was stopped
+// stopWords returns the interruption message from the run's halt reason, shutdown state, or context cause.
 func (x *executor) stopWords(ctx context.Context) string {
 	x.r.mu.Lock()
 	halt := x.r.halt
@@ -83,76 +82,71 @@ func (x *executor) stopWords(ctx context.Context) string {
 	return skipWording(halt)
 }
 
-// Stops the reply for a cause of the executor's own, as a stop from outside does, so the calls not started yet are skipped
+// halt records an internal stop reason so pending tool calls are skipped.
 func (x *executor) halt(cause string) {
 	x.r.mu.Lock()
 	defer x.r.mu.Unlock()
 	x.r.halts(cause)
 }
 
-// One call of a reply as the agent runs it: the tool it names in the turn's tools, its arguments and the paths it holds while it runs
+// pending represents a parsed tool call waiting to execute.
 type pending struct {
 	call *sessionsv1.ToolCall
 	def  tools.Def
-	// The tool is one the turn offers
+	// True if the tool is registered for this turn.
 	known bool
 	args  map[string]any
-	// Why its arguments could not be read, empty when they could
+	// JSON parse error message, empty if valid.
 	invalid string
-	// What a tool_call runs, each tool it names with its arguments or why that one does not run, and why it runs nothing at all. None for
-	// any other call
+	// Bridged calls and refusal reason for tool_call, or nil for other tools.
 	bridged []tools.Bridged
 	refusal string
-	// The approval its tool decided ahead with the other calls of its run, for a tool_call of one tool that tool's (prepare.go). nil for none
+	// Pre-resolved approval for sequential runs (prepare.go), or nil.
 	preparation *preparation
 }
 
-// What came of one call: the result the model reads, what the user is shown in its place, the images it hands over, whether it failed
+// ran holds the result of executing a single tool call.
 type ran struct {
 	text    string
 	display string
 	media   []*sessionsv1.Media
 	failed  bool
-	// Folder the call moved the session to, as the tool set the folder of its environment. Empty when it stayed
+	// Updated working directory if the tool changed it.
 	cwd string
-	// Given up after a stop or a timeout, the result the agent's own, though the call may have moved the session all the same
+	// True if the call timed out or was abandoned on interrupt.
 	abandoned bool
-	// What the result says of the call's side effect for the store: unknown when the call timed out after it started, so its effect may
-	// have happened, and none when the call never ran, blocked by a guard or skipped before it started. Empty otherwise
+	// Side-effect disposition for the store: "unknown" on timeout, "none" if never started, empty otherwise.
 	effect string
-	// What registrants of the tools add after the result, such as the instruction files of a folder the call first reached, kept apart so
-	// no saving aside of a long result cuts it off
+	// Extra context appended after spill or truncation (for example, directory instruction files).
 	added string
-	// Tool the result is of when the call ran another under its own id, as a tool_call of one tool does. The call's own when empty
+	// Actual tool name when bridged through tool_call, or empty otherwise.
 	tool string
-	// What the scanner of injected instructions found in the result, kept on the message beside it
+	// Prompt-injection findings detected in the tool output.
 	injections []*sessionsv1.Injection
-	// How the sources of the result let its data be used, such as no_training, sorted and kept on the message beside it
+	// Sorted data-use restrictions attached to the result (for example, no_training).
 	use []string
 }
 
-// Runs the tool calls of one reply: in turn, or several at once where they may, each under the time limit, the user's stop cutting the
-// batch short, every result folded through the guardrails and stored in the order of the calls
+// executor runs a batch of tool calls sequentially or in parallel, applying timeouts, guardrails, and output budgets.
 type executor struct {
 	a     *Agent
 	r     *run
 	env   *tools.Env
 	tools map[string]tools.Def
 	guard *guardrails
-	// Stores one result as the session's next message
+	// Persists a tool result message to the session.
 	commit func(message *sessionsv1.Message) error
-	// Notes the turn adds to the last result of the batch, such as how much of its budget is spent
+	// Optional turn note appended to the last result in the batch.
 	tail func() string
-	// Longest a batch of calls together, and one call alone, may take. Zero for no limit
+	// Timeouts for a parallel batch and a single call (zero means unlimited).
 	batch, single time.Duration
-	// Characters the results of the reply stored so far take in the session, against the budget of all of them
+	// Total characters stored across results in this turn.
 	spent int
-	// A result of the batch held a million characters of text or more, whose memory goes back to the system once the batch is done
+	// True if any result exceeded contexts.LargeResult and triggered a memory trim.
 	large bool
-	// Counts the calls the turn attempted and those refused before they ran (tally.go). nil counts nothing
+	// Tracks attempted and refused tool calls (tally.go), or nil.
 	tally *tally
-	// Who the turn's prompts are put to, as its approvals ask them: the calls of a run are asked about ahead only where someone can answer.
-	// The zero context asks nothing ahead
+	// Approval context used to pre-prompt sequential calls when an interactive user is present.
 	asking approvals.Context
 }
 
@@ -161,8 +155,7 @@ func toolLimits(settings *config.Config) (batch, single time.Duration) {
 	return settings.GetDuration(agentconfig.ToolBatchTimeout), settings.GetDuration(agentconfig.ToolCallTimeout)
 }
 
-// Runs every call of the reply, storing a result for each. Once a call moved the session, such as into a project, the calls after it are
-// planned again, so the paths they hold are read in the folder it moved to
+// run executes every tool call in the reply and replans remaining segments if a call changes the working directory.
 func (x *executor) run(ctx context.Context, calls []*sessionsv1.ToolCall) error {
 	x.a.cacheTools(x.r, true)
 	defer x.a.cacheTools(x.r, false)
@@ -173,7 +166,7 @@ func (x *executor) run(ctx context.Context, calls []*sessionsv1.ToolCall) error 
 		if err := json.Unmarshal([]byte(cmp.Or(call.GetArguments(), "{}")), &p.args); err != nil {
 			p.invalid = err.Error()
 		}
-		// A tool_call runs the tools it names, each checked against its schema before it runs, as they are called
+		// Validate bridged tool_call targets against their schemas.
 		if known && p.invalid == "" && call.GetName() == tools.CallTool {
 			p.bridged, p.refusal = x.a.tools.Bridged(x.env, call.GetArguments())
 		}
@@ -207,7 +200,7 @@ func (x *executor) run(ctx context.Context, calls []*sessionsv1.ToolCall) error 
 	return nil
 }
 
-// Run of calls of a batch: several at once, or one after another
+// segment is a group of calls executed either sequentially or concurrently.
 type segment struct {
 	parallel bool
 	calls    []*pending
@@ -218,8 +211,7 @@ type reserved struct {
 	writes bool
 }
 
-// Splits the batch into runs that keep the order of its calls: calls that may run alongside others gathered together until one touches a
-// path another of them writes, every other call running on its own
+// plan groups consecutive parallelizable calls that do not conflict on write paths into parallel segments.
 func (x *executor) plan(batch []*pending) []segment {
 	var segments []segment
 	var current []*pending
@@ -269,7 +261,7 @@ func (x *executor) plan(batch []*pending) []segment {
 	return segments
 }
 
-// Whether the call may run alongside others, and the paths it holds while it does
+// admit reports whether a call can run in parallel and returns its canonical paths and write flag.
 func (x *executor) admit(p *pending) ([]string, bool, bool) {
 	if one, ok := peeled(p); ok {
 		return x.admit(one)
@@ -291,8 +283,7 @@ func (x *executor) admit(p *pending) ([]string, bool, bool) {
 	return nil, false, def.Parallel
 }
 
-// Path made absolute against the session's folder, ~ expanded and links resolved where they exist. A relative one of a session with no
-// folder stays relative, as no other folder is the session's
+// canonicalPath expands ~, resolves relative paths against cwd when set, and resolves existing symlinks.
 func canonicalPath(path, cwd string) string {
 	if path = fsx.ExpandHome(path); !filepath.IsAbs(path) && cwd != "" {
 		path = filepath.Join(cwd, path)
@@ -300,18 +291,16 @@ func canonicalPath(path, cwd string) string {
 	if !filepath.IsAbs(path) {
 		return filepath.Clean(path)
 	}
-	// The part that exists resolved, the rest joined on, so a file about to be made is held where it will be
+	// This resolves the existing prefix so a target file not yet created resolves to its future location.
 	return fsx.Resolved(path)
 }
 
-// Whether two paths may be the same file or one holds the other
+// overlap reports whether two paths refer to the same file or one contains the other.
 func overlap(a, b string) bool {
 	return a == b || fsx.Within(a, b) || fsx.Within(b, a)
 }
 
-// Runs the calls one after another, each under the single call limit. A run of two or more adjacent calls whose tools decide their approval
-// ahead has every approval of it asked first, so the user sees the prompts together (prepare.go). Once the reply is stopped, the calls not
-// started are skipped, told why in the words of the stop
+// inTurn runs calls sequentially under the per-call timeout, batching pre-approvals when possible (prepare.go).
 func (x *executor) inTurn(ctx context.Context, calls []*pending, last bool) error {
 	spans := approvalRuns(calls)
 	var batch *preparing
@@ -327,7 +316,7 @@ func (x *executor) inTurn(ctx context.Context, calls []*pending, last bool) erro
 			why := x.stopWords(ctx)
 			x.a.tell(x.r, fmt.Sprintf("The reply was stopped, so %s did not run.", strs.Count(len(calls)-i, "tool call")))
 			for j, rest := range calls[i:] {
-				// Calls cut off before any ran were cancelled. Those after one that ran were never started
+				// Distinguish calls cancelled before any ran from those skipped mid-batch.
 				text := fmt.Sprintf("[Tool execution cancelled: %s was skipped. %s]", toolName(rest), why)
 				if i > 0 {
 					text = fmt.Sprintf("[Tool execution skipped: %s was not started. %s]", toolName(rest), why)
@@ -349,10 +338,7 @@ func (x *executor) inTurn(ctx context.Context, calls []*pending, last bool) erro
 	return nil
 }
 
-// Has the calls after one that moved the session, such as into a project, work in the folder it moved to for the rest of the turn. It runs
-// on the turn's goroutine, where every call's environment is copied, so no call reads the folder while it changes. A call given up after a
-// stop or a timeout says nothing of where it left the session, so the folder the session's record holds then is taken, as the call may
-// have moved it before it was given up
+// moved updates the executor's working directory after a call completes or falls back to the stored directory if abandoned.
 func (x *executor) moved(result ran) {
 	switch {
 	case result.cwd != "":
@@ -364,8 +350,7 @@ func (x *executor) moved(result ran) {
 	}
 }
 
-// Runs one call on its own under its deadline, the time spent waiting on the user left out of it. A call the user stops is given a
-// little while to end, then given up, a result of the agent's put in place of its own
+// alone executes a single call under its timeout, excluding time spent waiting on user input.
 func (x *executor) alone(ctx context.Context, p *pending) ran {
 	limit := x.limit(p, x.single)
 	callCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
@@ -373,7 +358,7 @@ func (x *executor) alone(ctx context.Context, p *pending) ran {
 	waits := &waiting{}
 	finished := make(chan struct{})
 	var result ran
-	// The call's environment is copied here, on the turn's goroutine, the only one that changes the turn's
+	// Copy env on the turn goroutine to avoid concurrent reads while updating cwd.
 	env := *x.env
 	go func() {
 		defer close(finished)
@@ -383,7 +368,7 @@ func (x *executor) alone(ctx context.Context, p *pending) ran {
 	case waitDone:
 		return result
 	case waitStopped:
-		// The call hears why the reply stopped, as a prompt it waits on does
+		// It forwards the parent cancellation cause to the running tool.
 		cancel(context.Cause(ctx))
 		select {
 		case <-finished:
@@ -398,15 +383,14 @@ func (x *executor) alone(ctx context.Context, p *pending) ran {
 		abandoned: true, effect: "unknown"}
 }
 
-// Runs the calls at once, at most maxWorkers of them or fewer as a tool of the batch asks, starting in their order. Their results are
-// stored in that order once every one finished, the batch limit ran out or the user stopped the reply
+// together runs calls concurrently up to the worker limit and stores results in call order.
 func (x *executor) together(ctx context.Context, calls []*pending, last bool) error {
 	results := make([]*ran, len(calls))
 	var mu sync.Mutex
 	callCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer cancel(nil)
 	waits := &waiting{}
-	// Each call's environment is a copy of the turn's taken here, on the turn's goroutine, the only one that changes the turn's
+	// Copy env on the turn goroutine before launching workers.
 	env := *x.env
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, x.workers(calls))
@@ -419,8 +403,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 			case <-callCtx.Done():
 				return
 			}
-			// A slot that freed as the reply was stopped or the batch ran out of time starts no call, also before the wait of the batch
-			// heard of the stop
+			// Do not start new calls if the batch was cancelled or timed out while waiting for a worker slot.
 			if callCtx.Err() != nil || ctx.Err() != nil {
 				<-slots
 				return
@@ -447,7 +430,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 	switch waits.await(finished, ctx.Done(), time.Now(), limit) {
 	case waitStopped:
 		stopped = true
-		// The calls hear why the reply stopped, as a prompt one of them waits on does
+		// It forwards the parent cancellation cause to active workers.
 		cancel(context.Cause(ctx))
 		select {
 		case <-finished:
@@ -491,7 +474,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 	return nil
 }
 
-// Calls of the batch that run at once: every one up to maxWorkers, fewer when a tool of the batch allows fewer alongside its calls
+// workers returns the concurrency cap for the batch, bounded by maxWorkers and per-tool limits.
 func (x *executor) workers(calls []*pending) int {
 	n := min(len(calls), maxWorkers)
 	for _, p := range calls {
@@ -504,8 +487,7 @@ func (x *executor) workers(calls []*pending) int {
 	return n
 }
 
-// Saves the largest of the results to files, their start kept, until all the results of the reply fit the turn's budget. Those stored
-// already are as they were
+// fit spills the largest non-spilled results to disk until the total fits the turn output budget.
 func (x *executor) fit(calls []*pending, results []*ran) {
 	budget := tools.BudgetFor(x.env.Config, x.env.Window)
 	sizes := make([]int, len(results))
@@ -540,8 +522,7 @@ func (x *executor) fit(calls []*pending, results []*ran) {
 	x.spent = total
 }
 
-// Deadline of a call: the tool's own budget when longer, none for a tool watching its own liveness. For a tool_call, those of the tools it
-// runs together
+// limit returns the timeout for a call, honoring per-tool overrides and bridged tool_call sums.
 func (x *executor) limit(p *pending, base time.Duration) time.Duration {
 	if p.bridged != nil {
 		return x.allotted(p, base)
@@ -555,26 +536,24 @@ func (x *executor) limit(p *pending, base time.Duration) time.Duration {
 	return base
 }
 
-// Time calls of a batch spent waiting on the user, which no deadline counts: the time one or more of them waited, however many waited at
-// once
+// waiting tracks cumulative wall time spent blocked on user prompts so timeouts exclude user wait time.
 type waiting struct {
 	mu    sync.Mutex
 	spent time.Duration
 	open  int
-	// When the waits open now began, and the channel closed once the last of them ends. nil while none is open
+	// Start time of the current wait and channel closed when open reaches zero (nil when idle).
 	since time.Time
 	quiet chan struct{}
 }
 
-// What ended a wait on work the user may hold up
+// Reasons waiting.await can return.
 const (
 	waitDone = iota
 	waitStopped
 	waitExpired
 )
 
-// Waits until done is closed, stopped is, or the limit from started runs out, which came first. The time the calls wait on the user is left
-// out of the limit: it never runs out while they wait, and moves on by the time they took once they answer. No limit for zero
+// await blocks until done closes, stopped closes, or active execution time exceeds limit (excluding user wait time).
 func (w *waiting) await(done, stopped <-chan struct{}, started time.Time, limit time.Duration) int {
 	for {
 		quiet, left := w.remaining(started, limit)
@@ -608,7 +587,7 @@ func (w *waiting) await(done, stopped <-chan struct{}, started time.Time, limit 
 	}
 }
 
-// The channel closed once nothing waits on the user, nil while nothing does, and the time left of the limit from started
+// remaining returns the active wait channel if paused, or the remaining timeout duration.
 func (w *waiting) remaining(started time.Time, limit time.Duration) (<-chan struct{}, time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -618,7 +597,7 @@ func (w *waiting) remaining(started time.Time, limit time.Duration) (<-chan stru
 	return w.quiet, 0
 }
 
-// Runs fn, the time it takes counted as waiting on the user
+// waitFor runs fn while pausing the execution timeout clock.
 func waitFor[T any](w *waiting, fn func() T) T {
 	w.mu.Lock()
 	if w.open == 0 {
@@ -638,8 +617,7 @@ func waitFor[T any](w *waiting, fn func() T) T {
 	return fn()
 }
 
-// Has the env's questions to the user, its approvals and its clarifying questions, count as time waiting on them, and tells denied of an
-// approval that refused the call while the call was not stopped. A nil denied hears of none
+// asks wraps env prompt callbacks to pause timeouts while waiting on the user and invoke denied on non-cancelled refusals.
 func (w *waiting) asks(env *tools.Env, denied func()) {
 	deny := func(ctx context.Context, refusal *tools.Refusal) {
 		if denied != nil && refusal != nil && ctx.Err() == nil {
@@ -682,17 +660,14 @@ func (w *waiting) asks(env *tools.Env, denied func()) {
 	}
 }
 
-// Runs one call: refused by the guardrails or a bad call, otherwise its tool on the environment given, the call's own copy of the turn's,
-// whose questions to the user count as waiting, its progress shown as it goes. The result folded through the guardrails and, when it comes
-// from outside, handed over as data, with the folder the call moved the session to
+// dispatch validates, guards, and executes a single tool call, recording metrics, injection checks, and directory changes.
 func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, waits *waiting) ran {
-	// The call counts as progress of the turn for as long as it runs, as upstream's heartbeat of a running tool does. A call past its time
-	// or of a stopped turn counts no more, also while its tool has not let go yet
+	// Report progress while the call context is active, stopping when the call finishes or times out.
 	running := x.r.progress.begin()
 	defer running()
 	defer context.AfterFunc(ctx, running)()
 	name := p.call.GetName()
-	// A call the stop of the reply reached before it began never begins, as a call after the stop in the batch never does
+	// Skip execution if the turn was already stopped.
 	skipped := func() ran {
 		return ran{text: fmt.Sprintf("[Tool execution skipped: %s was not started. %s]", toolName(p), x.stopWords(ctx)), failed: true,
 			effect: "none"}
@@ -700,8 +675,7 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	if ctx.Err() != nil {
 		return skipped()
 	}
-	// A call of a tool the turn offers is an attempt, one whose arguments never parsed too. A tool_call that runs tools counts each of them
-	// in its place
+	// Each offered tool call (or bridged sub-call) counts as an attempt.
 	if p.known && len(p.bridged) == 0 {
 		x.tally.attempt()
 	}
@@ -719,13 +693,13 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	case p.bridged != nil:
 		return x.bridge(ctx, p, env, waits)
 	}
-	// An approval the call asked for that refused it, while the call was not stopped, which the call's failure then reports
+	// Track whether a non-cancelled approval prompt refused the call.
 	var denied atomic.Bool
 	waits.asks(&env, func() { denied.Store(true) })
-	// The compression marker check, then the guardrails, run inside the tools host after the pre_tool_call hooks, on the arguments they left
+	// Run compression-marker and guardrail checks inside the tools host after pre_tool_call hooks.
 	steered := false
 	screen := x.guard.screen(p.def, name, &steered)
-	// The approval decided ahead is taken once the call passed its checks, and holds only for the arguments it was decided on
+	// Consume any pre-resolved approval once checks pass and arguments match.
 	c := x.r.child
 	def, handler := p.def, p.def.Handler
 	started, stopped, began := false, false, time.Time{}
@@ -733,7 +707,7 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 		if ahead := p.preparation; ahead != nil {
 			call.Prepared = waitFor(waits, func() *tools.Prepared { return ahead.takeFor(ctx, call.RawArgs) })
 		}
-		// A stop that came while the call waited, such as on the approval its run asked ahead, keeps its tool from beginning
+		// Abort if cancelled while waiting for a pre-resolved approval.
 		if ctx.Err() != nil {
 			stopped = true
 			return skipped().text
@@ -745,7 +719,7 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	call := &tools.Call{Name: name, RawArgs: p.call.GetArguments(), ToolCallID: p.call.GetId(), SessionID: x.r.sessionID(), Env: &env,
 		Progress: x.progress(p.call), Screen: screen}
 	cwd := env.Cwd
-	// The result whole, which the failure tests and the guardrails read before any of it is saved aside
+	// Run the tool and get the unspilled result so failure checks and guardrails see the full text.
 	text := x.a.tools.Whole(ctx, def, call)
 	if stopped {
 		return ran{text: text, failed: true, effect: "none"}
@@ -755,7 +729,7 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	if call.Refused || tools.Refused(p.def, text) || broke && denied.Load() {
 		x.tally.refuse(name)
 	}
-	// A call the tools host refused never ran, so the guardrails take in nothing of it
+	// Refused calls never ran, so skip guardrail accounting.
 	if call.Refused {
 		return ran{text: text, failed: !steered, effect: "none"}
 	}
@@ -778,26 +752,25 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	if p.def.Untrusted {
 		var threats []string
 		if text, threats = untrusted(p.def, text); len(threats) > 0 {
-			// Kept on the result, so a session read again and its exports show it, and told to every hearer, the session's notice among
-			// them (heard.go)
+			// Record findings on the message and notify listeners (heard.go).
 			found := prompt.Found{Profile: env.Config.Profile(), Session: x.r.sessionID(), Source: prompt.SourceTool,
-				From: "the result of " + p.def.Label(), Threats: threats, Did: prompt.DidFence, See: "Open the call's result in the session to read it."}
+				From: "output from " + p.def.Label(), Threats: threats, Did: prompt.DidFence, See: "Open the call's result in the session to read it."}
 			injections = append(injections, &sessionsv1.Injection{From: found.From, Threats: threats, Did: found.Did})
 			x.a.prompts.Report(ctx, found)
 		}
 	}
 	result := ran{text: text, display: call.Display, media: call.Media, failed: broke, added: x.a.tools.Added(ctx, p.def, call, text),
 		injections: injections, use: dataUse(nil, call.DataUse)}
-	// A tool that moved the session, such as the projects tool, set the folder of its call's environment to the one it works in now
+	// Propagate working-directory changes made by the tool.
 	if call.Env.Cwd != cwd {
 		result.cwd = call.Env.Cwd
 	}
-	// What the call read joins the floor of every helper call the step still makes, as upstream's record_data_use does at dispatch
+	// Record data-use restrictions on the helper context (upstream record_data_use).
 	env.Aux.Read(result.use)
 	return result
 }
 
-// Refusal of a call whose arguments carry what a compression left in place of the text it cut, which written anywhere would destroy it
+// Refusal strings for tool calls with arguments containing a context-compression marker.
 const (
 	prunedArgumentsError   = "suspected_pruned_tool_arguments"
 	prunedArgumentsMessage = "Tool was not executed because effect-capable arguments contain an Icebath context-compression artifact. Recover the " +
@@ -806,7 +779,7 @@ const (
 		"quoting the full marker."
 )
 
-// Paths of the arguments of a call of a tool that may change something that carry a compression marker, in sorted key order
+// prunedArguments returns sorted JSONPaths to string arguments containing a compression marker for mutating tools.
 func prunedArguments(def tools.Def, args map[string]any) []string {
 	if def.Effect == tools.ReadOnly || args == nil {
 		return nil
@@ -837,10 +810,10 @@ func prunedArguments(def tools.Def, args map[string]any) []string {
 	return found
 }
 
-// Key that a path names after a dot
+// Matches keys that can be formatted with dot notation in JSONPath.
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Reports the call's progress to the session's windows, at most one report each progressGap besides the first and the last
+// progress returns a throttled callback that publishes tool progress events.
 func (x *executor) progress(call *sessionsv1.ToolCall) func(float64, *float64, string) {
 	var mu sync.Mutex
 	var last time.Time
@@ -863,7 +836,7 @@ func (x *executor) progress(call *sessionsv1.ToolCall) func(float64, *float64, s
 	}
 }
 
-// Stores a call's result, the turn's notes added to the last of the batch
+// store commits a tool result message and appends any end-of-turn note to the final result.
 func (x *executor) store(p *pending, result ran, final bool) error {
 	if len(result.media) == 0 && len(result.text) >= contexts.LargeResult && utf8.RuneCountInString(result.text) >= contexts.LargeResult {
 		x.large = true
@@ -883,7 +856,7 @@ func toolName(p *pending) string {
 	return cmp.Or(p.call.GetName(), "tool")
 }
 
-// The refusal of the approvals an error carries, nil for any other error
+// denial extracts a *tools.Refusal from err, or returns nil.
 func denial(err error) *tools.Refusal {
 	var refusal *tools.Refusal
 	if errors.As(err, &refusal) {
@@ -892,7 +865,7 @@ func denial(err error) *tools.Refusal {
 	return nil
 }
 
-// The data use limits of a result joined with more of them: each once, sorted, empty ones left out. nil when there are none
+// dataUse merges, trims, sorts, and deduplicates data-use restriction tags.
 func dataUse(kept []string, more []string) []string {
 	var joined []string
 	for _, use := range slices.Concat(kept, more) {

@@ -11,31 +11,28 @@ import (
 )
 
 const (
-	// pendingByte is where the lock page starts: a page in the database file that SQLite reserves for locks and never writes
+	// pendingByte is the reserved SQLite lock-page offset.
 	pendingByte = 0x40000000
-	// sharedFirst and sharedSize span the range every connection reading the database locks shared. A connection that ends the write-ahead
-	// log when it closes must first lock this whole range alone
+	// sharedFirst and sharedSize define the byte range SQLite connections lock shared. Closing WAL connections must lock it exclusively.
 	sharedFirst = pendingByte + 2
 	sharedSize  = 510
-	// guardBatch is how many descriptor numbers one poll call asks about
+	// guardBatch is the number of descriptors checked per poll call when probing.
 	guardBatch = 1024
-	// guardCeiling caps how many descriptor numbers a probe asks about, counting from zero. Systems hand out numbers below the open file
-	// limit, and none sets that limit past this cap unless an administrator raises it
+	// guardCeiling caps descriptor probing when RLIMIT_NOFILE is higher.
 	guardCeiling = 1 << 20
 )
 
-// guardTarget is one file the guard locks for a database, written as the suffix SQLite adds to the database path, and its byte range
+// guardTarget pairs a SQLite file suffix (empty when targeting the main database) with the byte span to lock.
 type guardTarget struct {
 	suffix string
 	span   guardSpan
 }
 
-// guardDatabase is the shared range in the database file, the target every unix system locks
+// guardDatabase is the shared-lock range in the main database file.
 var guardDatabase = guardTarget{span: guardSpan{start: sharedFirst, length: sharedSize}}
 
-// OwnDescriptors lists every file descriptor this process has open, each with the device number and inode number of its file. The list
-// comes from the system and never opens or closes the files themselves. It reports false when the system has no way to find the
-// descriptors
+// OwnDescriptors enumerates open file descriptors in this process with their device and inode numbers without opening or closing files.
+// Returns false if open descriptors cannot be enumerated on this system.
 func OwnDescriptors() ([]Descriptor, bool) {
 	numbers, ok := ownNumbers()
 	if !ok {
@@ -50,8 +47,7 @@ func OwnDescriptors() ([]Descriptor, bool) {
 	return out, true
 }
 
-// guardProbed finds the open descriptor numbers by asking poll about every number below the open file limit, guardBatch numbers at a
-// time. Poll marks a number with no open descriptor as invalid and touches nothing else. False when the limit or poll fails
+// guardProbed discovers open descriptors up to min(RLIMIT_NOFILE, guardCeiling) via poll without modifying descriptor state.
 func guardProbed() ([]int, bool) {
 	var limit unix.Rlimit
 	if unix.Getrlimit(unix.RLIMIT_NOFILE, &limit) != nil {
@@ -85,7 +81,7 @@ func guardProbed() ([]int, bool) {
 	return out, true
 }
 
-// guardStat identifies the file at path, following links the way SQLite does when it opens the path. False when it is not there
+// guardStat returns the device and inode numbers for path (following symlinks), or false on error.
 func guardStat(path string) (guardFile, bool) {
 	var st unix.Stat_t
 	err := unix.Stat(path, &st)
@@ -98,7 +94,7 @@ func guardStat(path string) (guardFile, bool) {
 	return guardFile{dev: uint64(st.Dev), ino: uint64(st.Ino)}, true
 }
 
-// guardFstat identifies the file a descriptor refers to. False when the descriptor is closed
+// guardFstat returns the device and inode numbers for fd, or false if fd is invalid.
 func guardFstat(fd int) (guardFile, bool) {
 	var st unix.Stat_t
 	err := unix.Fstat(fd, &st)
@@ -111,18 +107,16 @@ func guardFstat(fd int) (guardFile, bool) {
 	return guardFile{dev: uint64(st.Dev), ino: uint64(st.Ino)}, true
 }
 
-// on reports whether the listing entry refers to the file
+// on reports whether d refers to file.
 func (d Descriptor) on(file guardFile) bool { return d.Dev == file.dev && d.Ino == file.ino }
 
-// guardStill reports whether the descriptor refers to the file at this moment
+// guardStill reports whether fd currently refers to file.
 func guardStill(fd int, file guardFile) bool {
 	now, ok := guardFstat(fd)
 	return ok && now == file
 }
 
-// guardMatching returns the descriptor numbers in the listing that refer to the file, checked again at this moment. A number closed and
-// opened again since the listing may refer to another file now. The guard leaves that number out, so it never locks or unlocks a file
-// it did not mean
+// guardMatching returns descriptor numbers from own that still refer to file, skipping reused descriptors.
 func guardMatching(own []Descriptor, file guardFile) []int {
 	var out []int
 	for _, d := range own {
@@ -133,14 +127,12 @@ func guardMatching(own []Descriptor, file guardFile) []int {
 	return out
 }
 
-// guardWAL reports whether a database header marks a file that runs a write-ahead log. SQLite writes 2 as the read and the write version
-// in the header of such a file
+// guardWAL reports whether header indicates WAL mode (SQLite format version 2 for both read and write).
 func guardWAL(header []byte) bool {
 	return len(header) >= 20 && string(header[:16]) == "SQLite format 3\x00" && header[18] == 2 && header[19] == 2
 }
 
-// guardLogged reports whether the database runs a write-ahead log, read from its header through a descriptor already open on it, so the
-// check opens and closes nothing
+// guardLogged checks whether database uses WAL mode by reading its header via an already-open descriptor.
 func guardLogged(own []Descriptor, database guardFile) bool {
 	header := make([]byte, 20)
 	for _, fd := range guardMatching(own, database) {
@@ -155,8 +147,7 @@ func guardLogged(own []Descriptor, database guardFile) bool {
 	return false
 }
 
-// guardLock takes the guard lock on every descriptor this process has open on the files guardTargets names for the database at path, and
-// returns the files it locked with the range in each. A database that keeps a rollback journal, or that is not there, is left unlocked
+// guardLock acquires guard locks on all open descriptors for the WAL-mode database at path and its targets.
 func guardLock(path string) (map[guardFile]guardSpan, error) {
 	locked := map[guardFile]guardSpan{}
 	database, ok := guardStat(path)
@@ -165,8 +156,7 @@ func guardLock(path string) (map[guardFile]guardSpan, error) {
 	}
 	own, ok := OwnDescriptors()
 	if !ok {
-		return locked, fmt.Errorf("The files this process has open can't be listed, so the write-ahead log for %s has no guard against "+
-			"a close elsewhere in this process.", path)
+		return locked, fmt.Errorf("Cannot enumerate open descriptors in this process, so the WAL guard for %s is inactive.", path)
 	}
 	if !guardLogged(own, database) {
 		return locked, nil
@@ -182,7 +172,7 @@ func guardLock(path string) (map[guardFile]guardSpan, error) {
 		for _, fd := range guardMatching(own, file) {
 			took, err := guardTake(fd, target.span)
 			if err != nil {
-				failed = append(failed, fmt.Errorf("Descriptor %d on %s could not be locked: %w.", fd, path+target.suffix, err))
+				failed = append(failed, fmt.Errorf("Failed to lock descriptor %d on %s: %w.", fd, path+target.suffix, err))
 				continue
 			}
 			if took {
@@ -193,35 +183,33 @@ func guardLock(path string) (map[guardFile]guardSpan, error) {
 	return locked, errors.Join(failed...)
 }
 
-// guardUnlock gives up the guard lock on every descriptor still open on the files, once no handle guards them. SQLite's own record lock
-// goes back on each range first, so its connection is never left without a lock while it is still open
+// guardUnlock restores SQLite POSIX shared locks and releases guard locks on all open descriptors for files.
 func guardUnlock(files map[guardFile]guardSpan) error {
 	own, ok := OwnDescriptors()
 	if !ok {
-		return errors.New("The files this process has open can't be listed, so the guard keeps its locks until the database closes.")
+		return errors.New("Cannot enumerate open descriptors in this process, so guard locks remain active until close.")
 	}
 	var failed []error
 	for file, span := range files {
 		for _, fd := range guardMatching(own, file) {
 			if err := guardRetake(fd, span); err != nil {
-				failed = append(failed, fmt.Errorf("SQLite's lock on descriptor %d could not be taken again: %w.", fd, err))
+				failed = append(failed, fmt.Errorf("Failed to reacquire SQLite lock on descriptor %d: %w.", fd, err))
 			}
 			if err := guardGive(fd, span); err != nil {
-				failed = append(failed, fmt.Errorf("The guard lock on descriptor %d could not be given up: %w.", fd, err))
+				failed = append(failed, fmt.Errorf("Failed to release guard lock on descriptor %d: %w.", fd, err))
 			}
 		}
 	}
 	return errors.Join(failed...)
 }
 
-// guardRetake takes the shared record lock SQLite keeps on the range for this process, which a close elsewhere may have dropped. While
-// the guard is in place no other process can have the range for writing, so the lock is always granted
+// guardRetake restores SQLite's POSIX shared record lock on fd/span in case a stray close dropped it while guarded.
 func guardRetake(fd int, span guardSpan) error {
 	lock := unix.Flock_t{Type: unix.F_RDLCK, Whence: io.SeekStart, Start: span.start, Len: span.length}
 	return guardFcntl(fd, unix.F_SETLK, &lock)
 }
 
-// guardFcntl runs one lock command on the descriptor, again when a signal interrupts it
+// guardFcntl invokes FcntlFlock, retrying on EINTR.
 func guardFcntl(fd, cmd int, lock *unix.Flock_t) error {
 	for {
 		err := unix.FcntlFlock(uintptr(fd), cmd, lock)

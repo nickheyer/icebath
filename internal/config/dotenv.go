@@ -13,16 +13,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One assignment of a .env text: the variable, its value, and the bytes from the start of its line to the end of its value's line
+// Assignment represents a variable assignment in .env content and its byte span.
 type Assignment struct {
 	Name, Value string
-	// Bytes of the data it was read from: where the line it starts on starts, its indent and an export before its name included, and
-	// where the line its value ends on ends, a comment after the value included and the line break left out
+	// Start and End are byte offsets in the decoded UTF-8 data from the start of the assignment line
+	// to the end of its value line (excluding the trailing line break).
 	Start, End int
 }
 
-// Byte the line after the assignment starts at in the UTF-8 text it was read from, as Recoded gives it: past the \r\n, \n or \r ending
-// the line its value ends on, End itself when that line is the last. Removing the assignment whole takes out the bytes from Start to it
+// After returns the byte offset immediately following the assignment's line break in UTF-8 data, or End at EOF.
 func (a Assignment) After(data []byte) int {
 	switch {
 	case bytes.HasPrefix(data[a.End:], []byte("\r\n")):
@@ -33,13 +32,8 @@ func (a Assignment) After(data []byte) int {
 	return a.End
 }
 
-// Assignments of a .env text in order, as python-dotenv reads them, the reader upstream reads every .env with: an optional "export "
-// before a name, the name bare or in single quotes, an equals sign with spaces around it or none, then the value in single quotes (which
-// may span lines and takes \' and \\), in double quotes (which may span lines and takes \\ \' \" \a \b \f \n \r \t \v), or bare to the end
-// of its line, where a # after a space starts a comment and trailing spaces are dropped. A ${VAR} in a value is kept as written. A comment,
-// a name with no equals sign, a statement the grammar can't read and a name holding an equals sign, which no environment can hold, assign
-// nothing; Malformed says where the last two are. The text is decoded as dotenvChars says, so the bytes of each assignment are those of
-// the data as given, a byte order mark before the first left outside it
+// Assignments parses variable assignments from .env data matching python-dotenv syntax.
+// Comments, unsupported lines, and names containing '=' are skipped (see Malformed); offsets refer to decoded UTF-8 bytes after any BOM.
 func Assignments(data []byte) []Assignment {
 	statements, at := dotenvStatements(data)
 	var out []Assignment
@@ -51,7 +45,7 @@ func Assignments(data []byte) []Assignment {
 	return out
 }
 
-// Variables a .env file assigns, as Assignments reads its text, none when there is no file. The error is the one the file was read with
+// ReadDotenv parses variable assignments from the .env file at path, returning an empty map if the file does not exist.
 func ReadDotenv(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -63,8 +57,7 @@ func ReadDotenv(path string) (map[string]string, error) {
 	return ParseDotenv(data)
 }
 
-// Variables a .env text assigns, as ReadDotenv reads a file of it, such as one a snapshot holds: a name assigned twice holds what it is
-// assigned last. A statement the grammar can't read is passed over as python-dotenv passes it over, so a text always reads
+// ParseDotenv parses variable assignments from .env content, keeping the last value on duplicate keys and skipping invalid lines.
 func ParseDotenv(data []byte) (map[string]string, error) {
 	out := map[string]string{}
 	for _, one := range Assignments(data) {
@@ -73,9 +66,7 @@ func ParseDotenv(data []byte) (map[string]string, error) {
 	return out, nil
 }
 
-// Lines of a .env text, counted from 1, where a statement starts that assigns nothing although it is no comment: one the grammar of
-// Assignments can't read, such as a quote never closed or words after a closing quote, or one that names a variable with an equals sign.
-// What python-dotenv warns of as it reads a file
+// Malformed returns 1-based starting line numbers for non-comment .env statements that fail to parse or contain '=' in the variable name.
 func Malformed(data []byte) []int {
 	statements, _ := dotenvStatements(data)
 	var out []int
@@ -87,15 +78,13 @@ func Malformed(data []byte) []int {
 	return out
 }
 
-// Name of the variable one .env line assigns, read by the grammar of a whole .env text, false for a comment, a blank line, a line that
-// assigns nothing or one that opens a quoted value it does not close: what a caller holding one line reads it by. A caller holding a
-// whole text reads Assignments, which take a quoted value over several lines whole
+// Assigned parses a single .env line and returns its variable name, returning false for comments, blank lines, or unclosed quotes.
 func Assigned(line string) (string, bool) {
 	name, _, ok := assignment(line)
 	return name, ok
 }
 
-// Name and value of the assignment one .env line holds, as Assigned reads it, false for a line that assigns nothing
+// assignment parses a single .env line into its variable name and value.
 func assignment(line string) (string, string, bool) {
 	statements, _ := dotenvStatements([]byte(line))
 	if len(statements) == 0 || !statements[0].assigns {
@@ -104,8 +93,7 @@ func assignment(line string) (string, string, bool) {
 	return statements[0].name, statements[0].value, true
 }
 
-// Value as a .env line writes it: bare when it is empty or holds no hash, no quote and no whitespace, otherwise in double quotes with
-// its backslashes and double quotes escaped, which Assignments reads back as the same value, a line break inside the quotes included
+// quote formats a value for a .env line, double-quoting and escaping values containing '#', quotes, or whitespace.
 func quote(value string) string {
 	if value == "" || !strings.ContainsAny(value, `#"'`) && strings.IndexFunc(value, strs.Space) < 0 {
 		return value
@@ -113,10 +101,7 @@ func quote(value string) string {
 	return `"` + quoteEscapes.Replace(value) + `"`
 }
 
-// .env text as UTF-8, what a writer puts its lines into and takes the bytes of Assignments from: text that is not UTF-8 (UTF-16 or
-// UTF-32 after a byte order mark, which Notepad and PowerShell write, or bytes that are not valid UTF-8, which are read as Latin-1) as
-// the characters it reads as, so a line written into it in UTF-8 reads as written and every other variable reads as it did. UTF-8 text
-// as it is, every byte kept
+// Recoded converts non-UTF-8 .env content (UTF-16/UTF-32 with BOM, or invalid UTF-8 bytes treated as Latin-1) to UTF-8.
 func Recoded(data []byte) []byte {
 	if utf8.Valid(bytes.TrimPrefix(data, []byte(utf8Mark))) {
 		return data
@@ -125,25 +110,21 @@ func Recoded(data []byte) []byte {
 	return []byte(string(chars))
 }
 
-// Byte order mark of UTF-8
+// utf8Mark is the UTF-8 byte order mark.
 const utf8Mark = "\xef\xbb\xbf"
 
-// Escapes the value of a .env line in double quotes takes, and those one in single quotes takes, as python-dotenv decodes them; every
-// other backslash is kept with the character after it
+// Escape sequences supported in double-quoted and single-quoted .env values, matching python-dotenv.
 var (
 	doubleEscapes = strings.NewReplacer(`\\`, `\`, `\'`, `'`, `\"`, `"`, `\a`, "\a", `\b`, "\b", `\f`, "\f", `\n`, "\n", `\r`, "\r",
 		`\t`, "\t", `\v`, "\v")
 	singleEscapes = strings.NewReplacer(`\\`, `\`, `\'`, `'`)
 )
 
-// Characters quote escapes in a value it puts in double quotes
+// quoteEscapes escapes backslashes and double quotes in double-quoted .env values.
 var quoteEscapes = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
-// Characters of a .env text, with the byte of the data each starts at and, after the last, the length of the data. Text that starts
-// with the byte order mark of UTF-32 or of UTF-16 is read in that encoding, a code unit that makes no character reading as U+FFFD; any
-// other text is UTF-8 after its own mark, or one character to a byte as Latin-1 when it is not valid UTF-8, as upstream decodes it. One
-// U+FEFF that still leads is passed over, as python-dotenv passes it over, and a NUL is no character at all: upstream takes each out of a
-// .env before it reads one, which also makes UTF-16 written without a mark read as its letters, and no environment can hold one
+// dotenvChars decodes .env bytes into runes and their source byte offsets (plus len(data) at EOF).
+// Handles UTF-32/UTF-16 BOMs, UTF-8, Latin-1 fallback, leading U+FEFF, and strips NUL bytes.
 func dotenvChars(data []byte) ([]rune, []int) {
 	chars, at := make([]rune, 0, len(data)), make([]int, 0, len(data)+1)
 	marked := false
@@ -157,7 +138,7 @@ func dotenvChars(data []byte) ([]rune, []int) {
 			at = append(at, from)
 		}
 	}
-	// Code units of size bytes in the order given, from the end of the mark on
+	// Decode size-byte code units in the given byte order starting after the BOM.
 	wide := func(size int, order binary.ByteOrder) {
 		for i := size; i < len(data); {
 			switch {
@@ -217,21 +198,20 @@ func dotenvChars(data []byte) ([]rune, []int) {
 	return chars, append(at, len(data))
 }
 
-// One statement of a .env text as python-dotenv reads it
+// dotenvStatement represents a parsed statement from .env content.
 type dotenvStatement struct {
 	name, value string
-	// Characters of the text: where the line the statement starts on starts, where the statement starts after the whitespace before it,
-	// and where the line it ends on ends, before its line break
+	// Rune indices for the statement's starting line, trimmed start, and ending line before the line break.
 	line, head, end int
-	// Line the statement starts on, counted from 1
+	// 1-based starting line number.
 	number int
-	// A name given a value that an environment can hold
+	// True when a valid environment variable name is assigned a value.
 	assigns bool
-	// A statement the grammar can't read, or one that names a variable with an equals sign
+	// True when parsing fails or the variable name contains '='.
 	malformed bool
 }
 
-// Statements of a .env text in order, whitespace after the last left out, and the byte of the data each character starts at
+// dotenvStatements parses .env data into statements and rune-to-byte offset mappings.
 func dotenvStatements(data []byte) ([]dotenvStatement, []int) {
 	chars, at := dotenvChars(data)
 	read := &dotenvReader{chars: chars}
@@ -242,7 +222,7 @@ func dotenvStatements(data []byte) ([]dotenvStatement, []int) {
 		if !ok {
 			return out, at
 		}
-		// Lines end at \r\n, \n or \r, as python-dotenv counts them
+		// Count line breaks (\r\n, \n, or \r) to match python-dotenv line numbering.
 		for ; counted < s.head; counted++ {
 			if chars[counted] == '\n' || chars[counted] == '\r' && (counted+1 == len(chars) || chars[counted+1] != '\n') {
 				number++
@@ -253,16 +233,14 @@ func dotenvStatements(data []byte) ([]dotenvStatement, []int) {
 	}
 }
 
-// .env text being read statement by statement, as python-dotenv 1.2.4 reads one (the version upstream pins) with its interpolation off
-// as upstream reads it: whitespace is what Python's str.isspace takes, line breaks are \r\n, \n and \r
+// dotenvReader scans .env runes using python-dotenv 1.2.4 rules (interpolation disabled).
 type dotenvReader struct {
 	chars []rune
-	// Character reading goes on from
+	// Next rune index to read.
 	p int
 }
 
-// Next statement of the text, false when nothing but whitespace is left. A statement the grammar can't read takes the rest of the line
-// reading stopped on and one line break, as python-dotenv's own reading of it does
+// statement parses the next statement, returning false at EOF. Malformed lines consume until the next line break.
 func (d *dotenvReader) statement() (dotenvStatement, bool) {
 	c, mark := d.chars, d.p
 	d.p = d.past(d.p, true)
@@ -289,9 +267,7 @@ func (d *dotenvReader) statement() (dotenvStatement, bool) {
 	return s, true
 }
 
-// Reads the statement that starts at d.p into s as python-dotenv's parse_binding reads one: an optional export, a name or a comment, an
-// equals sign and a value, an optional comment and the end of the line. False where the grammar stops, d.p left on the character it
-// stopped at
+// binding parses a single assignment or comment statement starting at d.p.
 func (d *dotenvReader) binding(s *dotenvStatement) bool {
 	c, n := d.chars, len(d.chars)
 	if q := d.p + len("export"); q < n && string(c[d.p:q]) == "export" && inLine(c[q]) {
@@ -299,7 +275,7 @@ func (d *dotenvReader) binding(s *dotenvStatement) bool {
 	}
 	switch {
 	case d.p < n && c[d.p] == '#':
-		// A comment, which names nothing
+		// Comment line.
 	case d.p < n && c[d.p] == '\'':
 		q := d.p + 1
 		for q < n && c[q] != '\'' {
@@ -324,7 +300,7 @@ func (d *dotenvReader) binding(s *dotenvStatement) bool {
 	if given {
 		equals := d.p
 		d.p = d.past(d.p+1, false)
-		// A # after the equals sign and a space starts a comment and leaves the value empty, one right after the sign is the value's
+		// A '#' after '=' separated by whitespace starts a comment; immediately after '=' it is part of the value.
 		if d.p-equals == 1 || d.p == n || c[d.p] != '#' {
 			value, ok := d.value()
 			if !ok {
@@ -354,14 +330,14 @@ func (d *dotenvReader) binding(s *dotenvStatement) bool {
 	return true
 }
 
-// Value that starts at d.p as python-dotenv's parse_value reads one, false for a quote that is never closed
+// value parses an unquoted or quoted .env value starting at d.p.
 func (d *dotenvReader) value() (string, bool) {
 	c, n := d.chars, len(d.chars)
 	if d.p == n || lineBreak(c[d.p]) {
 		return "", true
 	}
 	if quote := c[d.p]; quote == '\'' || quote == '"' {
-		// A backslash takes the character after it, a line break included, so an escaped quote closes nothing
+		// Skip escaped characters, including line breaks, so escaped quotes do not close the string.
 		q := d.p + 1
 		for ; q < n && c[q] != quote; q++ {
 			if c[q] == '\\' {
@@ -396,7 +372,7 @@ func (d *dotenvReader) value() (string, bool) {
 	return strings.TrimRightFunc(string(part), strs.Space), true
 }
 
-// First character from i on that is no whitespace, a line break counting as whitespace only when lines is true
+// past advances past whitespace starting at index i, treating line breaks as whitespace only when lines is true.
 func (d *dotenvReader) past(i int, lines bool) int {
 	for i < len(d.chars) && strs.Space(d.chars[i]) && (lines || !lineBreak(d.chars[i])) {
 		i++
@@ -404,12 +380,12 @@ func (d *dotenvReader) past(i int, lines bool) int {
 	return i
 }
 
-// Whether the character ends a line of a .env text
+// lineBreak reports whether r is a line break rune.
 func lineBreak(r rune) bool {
 	return r == '\n' || r == '\r'
 }
 
-// Whether the character is whitespace inside a line of a .env text
+// inLine reports whether r is horizontal whitespace.
 func inLine(r rune) bool {
 	return strs.Space(r) && !lineBreak(r)
 }

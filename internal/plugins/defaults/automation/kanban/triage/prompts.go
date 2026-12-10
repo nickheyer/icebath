@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 )
 
-// What the helper model that writes up a triage task is told on top of what every session is told
+// System instructions for the triage specification helper model.
 const specifyPrompt = `You are the Kanban triage specifier for the Icebath Agent board.
 A user dropped a rough idea into the Triage column. Your job is to turn it
 into a concrete, actionable task spec that an autonomous worker can pick up
@@ -24,10 +24,10 @@ Output a single JSON object with exactly two keys:
 The body MUST include these sections, each prefixed with a bold markdown
 heading, in this order:
 
-  **Goal** — one sentence, user-facing outcome.
-  **Approach** — 2-5 bullets on how a worker should tackle it.
-  **Acceptance criteria** — checklist of concrete, verifiable conditions.
-  **Out of scope** — short list of things NOT to touch (omit if nothing
+  **Goal**: one sentence, user-facing outcome.
+  **Approach**: 2-5 bullets on how a worker should tackle it.
+  **Acceptance criteria**: checklist of concrete, verifiable conditions.
+  **Out of scope**: short list of things NOT to touch (omit if nothing
       obvious; never invent scope creep).
 
 Rules:
@@ -40,7 +40,7 @@ Rules:
   - Output only the JSON object and nothing else.
 `
 
-// What the helper model that splits a triage task is told on top of what every session is told
+// System instructions for the triage decomposition helper model.
 const decomposePrompt = `You are the Kanban decomposer for the Icebath Agent board.
 
 A user dropped a rough idea into the Triage column. Your job is to break it
@@ -100,18 +100,18 @@ the default_assignee.
 No preamble, no closing remarks, no code fences. Output only the JSON object.
 `
 
-// Fences a model may wrap the JSON of a write-up in, around the whole reply
+// Matches leading or trailing markdown code fences wrapping a specification JSON response.
 var specifyFence = regexp.MustCompile("(?i)^\\s*```(?:json)?\\s*|\\s*```\\s*$")
 
-// Fences a model may wrap the JSON of a split in, at the start or the end of any line
+// Matches markdown code fences at line boundaries in a decomposition JSON response.
 var decomposeFence = regexp.MustCompile("(?m)^```(?:json)?\\s*|\\s*```$")
 
-// fields is the task information a helper model receives: the task's id, title and body, in full.
+// fields holds the task ID, title, and body sent to a triage helper model.
 type fields struct {
 	id, title, body string
 }
 
-// fieldsOf gives the task's fields for a prompt, with "(no body)" for an empty body.
+// fieldsOf builds the prompt fields for task, substituting "(no body)" when Body is empty.
 func fieldsOf(task board.Task) fields {
 	body := task.Body
 	if body == "" {
@@ -120,24 +120,23 @@ func fieldsOf(task board.Task) fields {
 	return fields{id: task.ID, title: task.Title, body: body}
 }
 
-// What the helper model that writes up the task is sent
+// specifyAsk formats the user prompt sent to the triage specification helper.
 func specifyAsk(f fields) string {
 	return fmt.Sprintf("Task id: %s\nCurrent title: %s\nCurrent body:\n%s\n", f.id, f.title, f.body)
 }
 
-// What the helper model that splits the task is sent: the task, the roster of the profiles it routes the tasks of the split to, and the
-// profile a task it routes to none goes to
+// decomposeAsk formats the user prompt sent to the triage decomposition helper.
 func decomposeAsk(f fields, roster, fallback string) string {
 	return fmt.Sprintf("Task id: %s\nTitle: %s\nBody:\n%s\n\nAvailable profiles (assignees you may pick from):\n%s\n\n"+
 		"Default assignee (used when no profile fits a task): %s\n", f.id, f.title, f.body, roster, fallback)
 }
 
-// One profile of the roster: its name and optional display name
+// member describes an available profile in the decomposer roster.
 type member struct {
 	name, display string
 }
 
-// Lines of the roster for the prompt, one for each profile. A line that says so when there is no profile to route to
+// rosterLines formats the profile roster list for the decomposer prompt.
 func rosterLines(roster []member) string {
 	if len(roster) == 0 {
 		return "  (no profiles installed, decomposer cannot route work)"

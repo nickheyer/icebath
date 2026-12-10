@@ -1,4 +1,4 @@
-// The line that closes a reply, read from the messages of its turn as the transcript keeps them, for the terminal app and the chat apps
+// Package turns builds reply summary lines from recorded session messages.
 package turns
 
 import (
@@ -7,9 +7,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The line closing the turn whose messages these are, the user's message first: each tool call that ended counted by its result, a call
-// through tool search as the tool it ran, the time from the first message to the last, and the tokens and the cost the replies carry;
-// empty for a turn that gets none
+// Line builds the summary line from a turn's messages, or returns an empty string if none is warranted.
 func Line(messages []*sessionsv1.Message) string {
 	if len(messages) == 0 {
 		return ""
@@ -22,9 +20,7 @@ func Line(messages []*sessionsv1.Message) string {
 	return summary.Line(last.AsTime().Sub(first.AsTime()), tally, spent)
 }
 
-// Tallied counts the tool calls in the messages and the cost of their model calls, as the line closing a reply counts them: each call
-// that ended with a result, a call through tool search as the tool it ran, and the tokens and cost in the replies, using the provider's
-// cost when the provider reported a cost. The messages can be one turn or a full session.
+// Tallied aggregates completed tool calls, token counts, costs, and the fastest service tier across messages.
 func Tallied(messages []*sessionsv1.Message) (*summary.Tally, summary.Spent) {
 	results := map[string]*sessionsv1.Message{}
 	for _, message := range messages {
@@ -51,8 +47,7 @@ func Tallied(messages []*sessionsv1.Message) (*summary.Tally, summary.Spent) {
 				cost = used.GetEstimatedCost()
 			}
 			spent.Cost += cost
-			// The fastest tier any of the calls ran at: the first reply's, and only a faster one after it, so a slow reply never takes the place
-			// of one at the usual tier or a faster one
+			// Keep the fastest tier across replies so a slow call does not override a normal or fast one.
 			if tier := used.GetTier(); !tiered || summary.Rank(tier) > summary.Rank(spent.Tier) {
 				spent.Tier, tiered = tier, true
 			}

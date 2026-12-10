@@ -14,7 +14,7 @@ import (
 	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
 )
 
-// A held write as the service answers it
+// Converts an internal pending skill write to its RPC representation.
 func waitingOf(w skills.Waiting) *skillsv1.Waiting {
 	operations, err := json.MarshalIndent(w.Ops, "", "  ")
 	if err != nil {
@@ -31,7 +31,7 @@ func waitingOf(w skills.Waiting) *skillsv1.Waiting {
 		Revised: w.RevisedAt > 0}
 }
 
-// Error a caller reads of a held write: not found for one no longer waiting
+// Maps pending-queue errors to Connect error codes.
 func answered(err error) error {
 	if errors.Is(err, skills.ErrNotWaiting) {
 		return connect.NewError(connect.CodeNotFound, err.Error())
@@ -64,7 +64,7 @@ func (s *service) Answer(ctx context.Context, request *skillsv1.AnswerRequest) (
 		if err := scope.Refuse(ctx, request.GetId()); err != nil {
 			return nil, answered(err)
 		}
-		return &skillsv1.AnswerResponse{Message: "Refused. Nothing was written."}, nil
+		return &skillsv1.AnswerResponse{Message: "Rejected. No changes were written."}, nil
 	}
 	said, err := scope.Allow(ctx, request.GetId())
 	if err != nil {

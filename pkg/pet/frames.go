@@ -7,15 +7,14 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// Scaled returns the pixels across and down that a pet takes at the scale when its frames fill the box, at least one each way.
+// Scaled computes the pixel width and height of box at scale, clamped to at least 1x1.
 func Scaled(box image.Rectangle, scale float64) (w, h int) {
 	scale = Clamp(scale)
 	return max(int(math.Round(float64(box.Dx())*scale)), 1), max(int(math.Round(float64(box.Dy())*scale)), 1)
 }
 
-// Fit returns each frame cut to the box and scaled into w by h pixels with its proportions kept and set in the middle, each a new
-// picture. Every frame in a sheet is cut to the same box, so the pet never slides or swells from one frame or state to the next. A pet
-// made larger keeps the sharp pixels of its sheet, and one made smaller is smoothed.
+// Fit crops each frame to box and scales it proportionally into a centered w-by-h NRGBA image.
+// Upscaling uses nearest-neighbor to preserve pixel edges; downscaling uses Catmull-Rom.
 func Fit(frames []*image.NRGBA, box image.Rectangle, w, h int) []*image.NRGBA {
 	w, h = max(w, 1), max(h, 1)
 	bw, bh := max(box.Dx(), 1), max(box.Dy(), 1)

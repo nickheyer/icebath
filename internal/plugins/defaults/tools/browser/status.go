@@ -14,13 +14,12 @@ func registerStatus(registry *status.Registry) {
 	registry.Register(report{})
 }
 
-// Nothing: the browsers of a profile are in the report of the browser host
+// Sections returns nil because browser status is reported by the browser host.
 func (report) Sections(context.Context, status.Ask) []status.Section {
 	return nil
 }
 
-// What the programs the browser tools started for the profile wrote, which the debug report carries the end of and the logs keep within
-// their size as they grow
+// Logs returns process output log files captured by the browser tools.
 func (report) Logs(cfg *config.Config) []status.Log {
 	var out []status.Log
 	for _, capture := range tools.Captures(cfg) {

@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Output rows a command's result shows open. Longer output folds under its last line
+// Maximum command output lines shown expanded by default.
 const outputOpen = 10
 
 type views struct{}
@@ -24,8 +24,7 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// Views shows the steps Codex runs with its own tools. A command is its line, then its ending and its output. A file change is its diff.
-// A plan is a checklist, and a reply shows only the newest plan. A search is its query. A picture is its file
+// Views returns tool renderers for built-in Codex tools.
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: codexapptransport.ToolCommand, Line: commandLine, Result: commandResult, Fails: true},
@@ -37,7 +36,7 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// commandLine gives the full command on one line, with the folder it runs in.
+// commandLine formats the command line and working directory for display.
 func commandLine(call toolsapp.Call) string {
 	var args struct {
 		Command string `json:"command"`
@@ -53,10 +52,10 @@ func commandLine(call toolsapp.Call) string {
 	return line
 }
 
-// Last line in the result when a command exited with a code
+// exitLine matches a trailing exit code line appended to command output.
 var exitLine = regexp.MustCompile(`\n?\[exit code (-?\d+)\]\s*$`)
 
-// How the command ended and what it printed, folded when it printed much. A command that never ran says why
+// commandResult formats command output and exit status, folding long output under the final line.
 func commandResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	text := call.Result
 	code := 0
@@ -68,7 +67,7 @@ func commandResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown 
 	case codexapptransport.CommandSilent:
 		return &toolsapp.Shown{Head: render.Dim("No output", look)}
 	case codexapptransport.CommandRefused:
-		return &toolsapp.Shown{Head: render.Warm("Refused, so it did not run", look)}
+		return &toolsapp.Shown{Head: render.Warm("Refused, command did not run", look)}
 	}
 	rows := toolsapp.Text(text)
 	head := render.Dim(strs.Count(len(rows), "line"), look)
@@ -89,7 +88,7 @@ type changes struct {
 	} `json:"changes"`
 }
 
-// The file a change makes, or how many it makes
+// patchLine formats the target file path or modified file count.
 func patchLine(call toolsapp.Call) string {
 	var args changes
 	if !call.Args(&args) || len(args.Changes) == 0 {
@@ -108,8 +107,7 @@ func patchLine(call toolsapp.Call) string {
 	return strs.Count(len(args.Changes), "file")
 }
 
-// patchResult shows the diff of the change under a head counting what it added and removed: open while it is short, otherwise folded under
-// its first lines with a row that counts the rest. A refused or failed change shows its failure.
+// patchResult renders the file diff summary or failure details for a patch tool call.
 func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed || strings.TrimSpace(call.Display) == "" {
 		return toolsapp.Failure(call, look)
@@ -118,7 +116,7 @@ func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 	return &toolsapp.Shown{Head: toolsapp.Changed(call.Display, look), Rows: rows, Open: len(rows) <= toolsapp.DiffShown, Keep: toolsapp.DiffShown}
 }
 
-// Counts the plan's finished steps and all its steps. The last result is false when the plan has no steps
+// planTasks returns completed step count, total step count, and whether the plan contains steps.
 func planTasks(call toolsapp.Call) (int, int, bool) {
 	var plan appserver.Plan
 	if !call.Args(&plan) || len(plan.Plan) == 0 {
@@ -133,21 +131,20 @@ func planTasks(call toolsapp.Call) (int, int, bool) {
 	return done, len(plan.Plan), true
 }
 
-// Steps done of all
+// planLine summarizes completed vs. total plan steps.
 func planLine(call toolsapp.Call) string {
 	done, total, ok := planTasks(call)
 	if !ok {
-		return "no steps"
+		return "0 steps"
 	}
 	return fmt.Sprintf("%d of %s done", done, strs.Count(total, "step"))
 }
 
-// planResult returns the plan as a checklist under its explanation, with the same marks as the todo tool's tasks, open while steps are
-// left.
+// planResult renders the plan checklist and explanation, expanded while steps remain incomplete.
 func planResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var plan appserver.Plan
 	if !call.Args(&plan) || len(plan.Plan) == 0 {
-		return &toolsapp.Shown{Head: render.Dim("The plan has no steps", look)}
+		return &toolsapp.Shown{Head: render.Dim("Plan is empty", look)}
 	}
 	done, total, _ := planTasks(call)
 	shown := &toolsapp.Shown{Head: render.Heading("Plan", look) + render.Dim(fmt.Sprintf(" · %d of %d done", done, total), look),
@@ -175,7 +172,7 @@ func planResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown
 	return shown
 }
 
-// The search query
+// searchLine extracts the trimmed web search query.
 func searchLine(call toolsapp.Call) string {
 	var args struct {
 		Query string `json:"query"`
@@ -184,7 +181,7 @@ func searchLine(call toolsapp.Call) string {
 	return strings.TrimSpace(args.Query)
 }
 
-// Line for a call: the argument with the given name, where a path is shown from the home folder
+// pathLine returns a line formatter reading the named argument, contracting home-relative paths when name is "path".
 func pathLine(name string) func(call toolsapp.Call) string {
 	return func(call toolsapp.Call) string {
 		var args map[string]any

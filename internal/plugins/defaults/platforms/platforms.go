@@ -32,8 +32,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao"
 )
 
-// The chat apps icebath answers people on, each a plugin that connects a profile's account and registers its own settings, in the order
-// the settings show them, so every list of the apps reads the same
+// Register registers all built-in chat platform plugins in settings display order.
 func Register(registries *plugins.Registries) {
 	telegram.Register(registries)
 	discord.Register(registries)

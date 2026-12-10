@@ -21,12 +21,12 @@ import (
 )
 
 const (
-	// Receipts of ended jobs are kept this long, and at most this many per profile
+	// Retention period and per-profile file limit for saved process receipts.
 	receiptAge = 7 * 24 * time.Hour
 	receiptMax = 64
 )
 
-// Receipt of an ended job, kept in the profile so a resumed session can still read what its job did
+// receipt persists a finished job's output and exit state for session resumption.
 type receipt struct {
 	ID       string    `json:"id"`
 	Command  string    `json:"command"`
@@ -47,7 +47,7 @@ func receiptsDir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", "process-results")
 }
 
-// Writes the receipt of an ended job
+// saveReceipt writes a redacted receipt JSON file for j.
 func (r *Jobs) saveReceipt(j *Job) {
 	if j.Config == nil {
 		return
@@ -65,13 +65,13 @@ func (r *Jobs) saveReceipt(j *Job) {
 		}
 	}
 	if err != nil {
-		log.Warn().Err(err).Msgf("Could not retain completed process result %s", j.ID)
+		log.Warn().Err(err).Msgf("Failed to save completed process receipt %s", j.ID)
 		return
 	}
 	receiptPaths(dir)
 }
 
-// Paths of the receipts kept, newest first, those past their age or count removed
+// receiptPaths returns retained receipt paths newest-first, pruning expired and excess files.
 func receiptPaths(dir string) []string {
 	type kept struct {
 		modified time.Time
@@ -107,7 +107,7 @@ func receiptPaths(dir string) []string {
 	return out
 }
 
-// Ended jobs of the session read back from their receipts, newest first, whose id starts with prefix
+// receiptList loads saved receipts for session matching id prefix, newest first.
 func (r *Jobs) receiptList(cfg *config.Config, session, prefix string) []*Job {
 	if session == "" {
 		return nil
@@ -144,7 +144,7 @@ func (r *Jobs) receipts(cfg *config.Config, session, prefix string) map[string]*
 	return out
 }
 
-// Entry of a running job in the profile's checkpoint, what finds it again after icebath restarts
+// checkpointEntry persists a running job's metadata for recovery across restarts.
 type checkpointEntry struct {
 	ID        string    `json:"session_id"`
 	Command   string    `json:"command"`
@@ -162,18 +162,17 @@ type checkpointEntry struct {
 	Unit      string    `json:"systemd_unit,omitempty"`
 }
 
-// Folder of the checkpoints of the profile's background jobs, one file for each process that runs some, named by the key of its record
+// checkpointsDir returns the profile directory storing per-process job checkpoints.
 func checkpointsDir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "jobs")
 }
 
-// Checkpoint of the jobs the process of the key runs for the profile
+// checkpointPath returns the checkpoint file path for process key.
 func checkpointPath(cfg *config.Config, key string) string {
 	return filepath.Join(checkpointsDir(cfg), key+".json")
 }
 
-// checkpoint writes this process's running jobs for the profile to the process's own checkpoint, which no other process writes. It writes
-// nothing for a process without a record, because other processes could not tell its jobs apart from a live process's jobs
+// checkpoint writes this process's active jobs for cfg's profile to its own checkpoint file; no-op without a process record.
 func (r *Jobs) checkpoint(cfg *config.Config) {
 	if cfg == nil {
 		return
@@ -203,7 +202,7 @@ func (r *Jobs) checkpoint(cfg *config.Config) {
 	path := checkpointPath(cfg, key)
 	if len(entries) == 0 {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			log.Debug().Err(err).Msg("Failed to remove an empty checkpoint file")
+			log.Debug().Err(err).Msg("Failed to remove empty checkpoint file")
 		}
 		return
 	}
@@ -220,8 +219,7 @@ func (r *Jobs) checkpoint(cfg *config.Config) {
 	}
 }
 
-// Background jobs outlive icebath from now on, and those a previous run left running are taken up again as recovered jobs, their
-// handles gone: what icebath does while it serves other processes
+// Outlive enables job persistence across shutdowns and recovers detached jobs left by exited processes.
 func (t *Terminal) Outlive() {
 	t.Jobs.outlive = true
 	entries, err := os.ReadDir(filepath.Dir(t.config.ProfileDir("default")))
@@ -235,8 +233,7 @@ func (t *Terminal) Outlive() {
 	}
 }
 
-// Takes up the jobs of the profile that processes which are gone left running, from each one's checkpoint: a live process's jobs stay its
-// own. The checkpoint of a gone process is read and removed under its lock, so two processes starting at once never take the same jobs
+// recover adopts jobs from checkpoints of exited processes under file locks to avoid races.
 func (r *Jobs) recover(cfg *config.Config) {
 	files, err := filepath.Glob(filepath.Join(checkpointsDir(cfg), "*.json"))
 	if err != nil {
@@ -253,7 +250,7 @@ func (r *Jobs) recover(cfg *config.Config) {
 	r.checkpoint(cfg)
 }
 
-// Takes up the jobs the checkpoint of a gone process names whose process still runs, removing the checkpoint once they are this process's
+// adopt loads a gone process's checkpoint, recovers live host PIDs, and removes the checkpoint.
 func (r *Jobs) adopt(cfg *config.Config, path string) {
 	unlock, err := fsx.Lock(context.Background(), path+".lock", 10*time.Second)
 	if err != nil {
@@ -269,7 +266,7 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 	}
 	var entries []checkpointEntry
 	if err := json.Unmarshal(data, &entries); err != nil {
-		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("A process checkpoint is unreadable, so its background processes are not recovered")
+		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("Unreadable process checkpoint; skipping recovery of its background processes")
 		return
 	}
 	var unresolved []checkpointEntry
@@ -290,13 +287,11 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 		}
 		switch fate(entry.Pid, entry.Start) {
 		case "reused":
-			log.Info().Msgf("Not recovering session %s: pid %d is alive but its start time no longer matches, so the pid went to an "+
-				"unrelated process, which is neither adopted nor signalled.", entry.ID, entry.Pid)
+			log.Info().Msgf("Skipping recovery for session %s: pid %d is alive with a mismatched start time (PID reused); neither adopting nor signaling.", entry.ID, entry.Pid)
 			continue
 		case "gone":
 			if entry.Unit != "" && !stopUnit(entry.Unit) {
-				log.Warn().Msgf("Could not reap persisted scope %s for dead wrapper pid %d, so its checkpoint entry is kept for the next "+
-					"startup", entry.Unit, entry.Pid)
+				log.Warn().Msgf("Failed to stop persisted scope %s for dead wrapper pid %d; retaining checkpoint entry for next startup", entry.Unit, entry.Pid)
 				unresolved = append(unresolved, entry)
 			}
 			continue
@@ -316,9 +311,9 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 	r.mu.Lock()
 	r.unresolved[cfg.Profile()] = append(r.unresolved[cfg.Profile()], unresolved...)
 	r.mu.Unlock()
-	// The jobs are this process's now, kept in its own checkpoint before the gone process's goes
+	// Persist adopted jobs in this process's checkpoint before removing the old checkpoint.
 	r.checkpoint(cfg)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		log.Debug().Err(err).Msg("Failed to remove an exited process's checkpoint")
+		log.Debug().Err(err).Msg("Failed to remove old checkpoint file")
 	}
 }

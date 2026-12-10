@@ -23,34 +23,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The projects as the screen reaches them: listed with the profile's and the session's, made, changed, used and entered, and the words of
-// /projects
+// Implements the ProjectService RPCs and /projects command handler
 type service struct {
 	config   *config.Config
 	projects *projects.Projects
 	verbs    *Verbs
-	// Whether each folder of the projects was there as the screen's reads of the list looked lately
+	// Short-lived cache of project folder existence checks
 	folders folders
 }
 
-// How long whether a folder of a project is there answers the reads of the list before the folder is looked at again: a little longer than
-// the Projects screen waits between its reads, so of two reads of an unchanged list one looks at no folder. What a read says of a folder
-// is never older than this, so one removed or brought back shows by the second read after at the latest
+// Cache TTL for directory existence checks during polling
 const presence = 4 * time.Second
 
-// Whether each folder of the projects was there when last looked at, by its path, for the reads of the list within presence
+// Caches directory existence checks by path within the presence window
 type folders struct {
 	mu   sync.Mutex
 	seen map[string]sighting
 }
 
-// Whether a folder was there, and when it was looked at
+// Cached directory check result and timestamp
 type sighting struct {
 	there bool
 	at    time.Time
 }
 
-// Whether the folder is there as looked at within presence, otherwise as a look at it finds it
+// Reports whether path exists, using cached checks within the presence window
 func (f *folders) there(path string) bool {
 	now := time.Now()
 	f.mu.Lock()
@@ -69,7 +66,7 @@ func (f *folders) there(path string) bool {
 	return there
 }
 
-// Lets go of the folders not looked at within presence, so what is kept is no more than the folders the list held lately
+// Prunes expired directory sightings from the cache
 func (f *folders) forget() {
 	now := time.Now()
 	f.mu.Lock()
@@ -81,7 +78,7 @@ func (f *folders) forget() {
 	}
 }
 
-// Serves the projects to the screen and gives back the words of /projects for sessions
+// Registers the ProjectService handler and returns the /projects verb runner
 func Register(registry *server.Registry, cfg *config.Config, host *projects.Projects, stores *sessions.Registry) *Verbs {
 	verbs := &Verbs{config: cfg, projects: host, sessions: stores}
 	registry.Register(&service{config: cfg, projects: host, verbs: verbs})
@@ -92,7 +89,7 @@ func (s *service) Mount(services *connect.Server) {
 	projectsv1connect.RegisterProjectServiceHandler(services, s)
 }
 
-// Error of a change refused, as the screen shows it: a project no text names not found, any other refusal its text whole
+// Maps project errors to Connect error codes
 func failure(err error) error {
 	if err == nil {
 		return nil
@@ -106,8 +103,7 @@ func failure(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err.Error())
 }
 
-// The project as the screen shows it: its folders each with whether it is gone from this computer, as there tells, and the slugs of the
-// boards bound to it
+// Converts a project into its protobuf representation
 func shown(project projects.Project, boards []projects.Board, there func(path string) bool) *projectsv1.Project {
 	out := &projectsv1.Project{Id: project.ID, Slug: project.Slug, Name: project.Name, Title: project.Title(),
 		Description: project.Description, Icon: project.Icon, Archived: project.Archived}
@@ -125,9 +121,7 @@ func shown(project projects.Project, boards []projects.Board, there func(path st
 	return out
 }
 
-// The projects as the screen lists them, archived ones too when asked, with the one the profile works in, the folder the session works in
-// and its project, and the boards of tasks there are. The boards that could not be read are left out, and whether each folder is there is
-// as there tells. A projects file or a store of sessions that can't be read answers its error as it is, which is no refusal of the request
+// Builds a ListResponse for cfg, using there to check directory existence
 func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool, session string,
 	there func(path string) bool) (*projectsv1.ListResponse, error) {
 	kept, err := s.projects.List(archived)
@@ -147,7 +141,7 @@ func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool,
 	}
 	boards, err := s.projects.Hooks().Boards()
 	if err != nil {
-		log.Debug().Err(err).Msg("Some task boards could not be read for the projects")
+		log.Debug().Err(err).Msg("Failed to read task boards for project listing")
 	}
 	for _, board := range boards {
 		response.Boards = append(response.Boards, &projectsv1.Board{Slug: board.Slug, Name: board.Name, Project: board.Project})
@@ -158,9 +152,7 @@ func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool,
 	return response, nil
 }
 
-// The projects as List answers them after a change, every folder looked at again, with the project made or changed, what the change did
-// besides and the folder the session moved to. A session gone since the change was made, such as deleted from another terminal, answers
-// the projects with no session, so a change made is never answered as refused
+// Returns an updated ChangeResponse, retrying without session if the session was deleted
 func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool, session, id, message,
 	folder string) (*projectsv1.ChangeResponse, error) {
 	list, err := s.listed(ctx, cfg, archived, session, fsx.IsDir)
@@ -173,8 +165,7 @@ func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool
 	return &projectsv1.ChangeResponse{List: list, Project: id, Message: message, Folder: folder}, nil
 }
 
-// profile returns the settings for the request's profile, otherwise the terminal's profile, otherwise the active profile. When the request
-// has a session, the session must belong to that profile
+// Resolves the target profile and verifies that session belongs to it
 func (s *service) profile(ctx context.Context, name, session string) (*config.Config, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -186,14 +177,13 @@ func (s *service) profile(ctx context.Context, name, session string) (*config.Co
 	return cfg, nil
 }
 
-// Project a request names by its id, slug or name
+// Looks up a project by ID, slug, or name
 func (s *service) project(text string) (projects.Project, error) {
 	project, err := s.projects.Get(text)
 	return project, failure(err)
 }
 
-// The projects as the screen lists them, which it reads every few seconds while it shows them: whether each folder is there as looked at
-// within presence
+// Returns all projects visible to the requested profile
 func (s *service) List(ctx context.Context, request *projectsv1.ListRequest) (*projectsv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -216,14 +206,14 @@ func (s *service) Create(ctx context.Context, request *projectsv1.CreateRequest)
 	var said []string
 	if err != nil {
 		bound, _ := s.verbs.board(request.GetBoard())
-		said = append(said, fmt.Sprintf("The board %s was not bound to it. %s", bound.Slug, beyond(err)))
+		said = append(said, fmt.Sprintf("Could not bind board %s. %s", bound.Slug, beyond(err)))
 	}
 	folder := ""
 	if request.GetUse() {
 		if err := s.projects.Use(cfg, made.ID); err != nil {
 			said = append(said, unused(cfg.Profile(), err))
 		} else {
-			said = append(said, fmt.Sprintf("New sessions on the %s profile start in it.", cfg.Profile()))
+			said = append(said, fmt.Sprintf("New sessions on the %s profile will start in this project.", cfg.Profile()))
 		}
 		if request.GetSession() != "" {
 			entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), made)
@@ -283,7 +273,7 @@ func (s *service) RemoveFolder(ctx context.Context, request *projectsv1.FolderRe
 	}
 	message := ""
 	if changed.Main() != project.Main() {
-		message = fmt.Sprintf("Its main folder is %s now.", fsx.Tilde(changed.Main()))
+		message = fmt.Sprintf("Main folder is now %s.", fsx.Tilde(changed.Main()))
 	}
 	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), changed.ID, message, "")
 }
@@ -391,7 +381,7 @@ func (s *service) Use(ctx context.Context, request *projectsv1.UseRequest) (*pro
 
 func (s *service) Enter(ctx context.Context, request *projectsv1.EnterRequest) (*projectsv1.ChangeResponse, error) {
 	if strings.TrimSpace(request.GetSession()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Give the session to move into the project.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Provide the session to move into the project.")
 	}
 	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
 	if err != nil {
@@ -406,7 +396,7 @@ func (s *service) Enter(ctx context.Context, request *projectsv1.EnterRequest) (
 		return nil, failure(err)
 	}
 	lines, folder := moved(entered, err)
-	// The screen words where the session works now itself, which the first line says
+	// Omit the first status line because the UI formats the updated folder itself
 	if len(entered.Lines) > 0 {
 		lines = lines[1:]
 	}
@@ -430,7 +420,7 @@ func (s *service) Bind(ctx context.Context, request *projectsv1.BindRequest) (*p
 	}
 	message := ""
 	if project.ID != "" && before.Project != "" && before.Project != project.ID {
-		message = fmt.Sprintf("Before, they were linked to %s.", s.verbs.title(before.Project))
+		message = fmt.Sprintf("Moved from %s.", s.verbs.title(before.Project))
 	}
 	return s.changed(ctx, cfg, request.GetArchived(), request.GetSession(), cmp.Or(project.ID, before.Project), message, "")
 }

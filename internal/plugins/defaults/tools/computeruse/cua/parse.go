@@ -21,7 +21,7 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-// Whole number of a JSON value or a text of digits, never a boolean
+// whole extracts an integer from a JSON number or digit string, rejecting booleans.
 func whole(v any) (int, bool) {
 	switch n := v.(type) {
 	case float64:
@@ -45,7 +45,7 @@ func positive(v any) (int, bool) {
 	return n, ok && n > 0
 }
 
-// show writes a value the way Python prints it, and a missing value as empty text.
+// show formats a value in Python-style text, returning empty string for nil.
 func show(v any) string {
 	switch t := v.(type) {
 	case nil:
@@ -70,7 +70,7 @@ func show(v any) string {
 	return string(text)
 }
 
-// Prefixes of the titles of desktop and shell helper windows, which capture as nothing
+// Title prefixes for desktop shell helper windows that do not represent user apps.
 var shellTitles = []string{"@!", "Desktop", "gnome-shell", "GNOME Shell", "xfce4-panel"}
 
 func realWindow(w map[string]any) bool {
@@ -86,7 +86,7 @@ func realWindow(w map[string]any) bool {
 	return true
 }
 
-// Whether every window has the same z_index, so it tells nothing of which is in front
+// zUninformative reports whether all windows share the same z_index.
 func zUninformative(windows []map[string]any) bool {
 	seen := map[string]bool{}
 	for _, w := range windows {
@@ -112,7 +112,7 @@ var (
 	xpropHex    = regexp.MustCompile(`(0x[0-9a-fA-F]+)`)
 )
 
-// Window id xprop gives for _NET_ACTIVE_WINDOW
+// xpropActive parses the hexadecimal window ID from xprop _NET_ACTIVE_WINDOW output.
 func xpropActive(stdout string) (int64, bool) {
 	m := xpropWindow.FindStringSubmatch(stdout)
 	if m == nil {
@@ -125,11 +125,11 @@ func xpropActive(stdout string) (int64, bool) {
 	return n, err == nil
 }
 
-// Lines of get_window_state's markdown tree that name an element: its index, role and label
+// Matches element lines in get_window_state markdown output (index, role, and label).
 var elementLine = regexp2.MustCompile(`^\s*(?:-\s+)?\[([0-9]+)\]\s+(\w+)(?:\s*=\s*"([^"]*)"|\s+"([^"]*)"|\s+\((?!\d+\))([^)]*)\))?`+
 	`(?:\s+(?:\(\d+\)\s+)?id=([^\s\[\]]+))?`, regexp2.Multiline|regexp2.Unicode)
 
-// Elements of the markdown tree, without bounds, for a driver that gives no structured elements
+// treeElements parses element metadata from markdown when structured element data is absent.
 func treeElements(markdown string) []Element {
 	out := []Element{}
 	m, _ := elementLine.FindStringMatch(markdown)
@@ -149,7 +149,7 @@ func treeElements(markdown string) []Element {
 	return out
 }
 
-// Elements of the structured list with their frames, malformed entries left out
+// structuredElements parses elements and bounding boxes from structured driver output.
 func structuredElements(raw []any) []Element {
 	out := []Element{}
 	for _, r := range raw {
@@ -198,7 +198,7 @@ func structuredElements(raw []any) []Element {
 	return out
 }
 
-// Pixel size of image bytes, zero when unreadable
+// dimensions returns the pixel width and height of raw image bytes, or 0, 0 on decode failure.
 func dimensions(raw []byte) (int, int) {
 	c, _, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || c.Width <= 0 || c.Height <= 0 {
@@ -207,7 +207,7 @@ func dimensions(raw []byte) (int, int) {
 	return c.Width, c.Height
 }
 
-// Byte length and size of a base64 screenshot, the size its header gives winning
+// metrics returns decoded byte size and pixel dimensions for a base64 screenshot.
 func metrics(b64 string, width, height int) (int, int, int) {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
@@ -219,7 +219,7 @@ func metrics(b64 string, width, height int) (int, int, int) {
 	return len(raw), width, height
 }
 
-// Key and modifiers of a combo such as cmd+s or ctrl-alt-t, the last key that is no modifier winning
+// keyCombo splits a key chord such as "cmd+s" or "ctrl-alt-t" into the primary key and modifier list.
 func keyCombo(keys string) (string, []string) {
 	modifiers := []string{}
 	key := ""
@@ -238,7 +238,7 @@ func keyCombo(keys string) (string, []string) {
 	return key, modifiers
 }
 
-// Screenshot and its type of an envelope: its image part, otherwise the structured fields
+// imageOf extracts the base64 screenshot and MIME type from an envelope.
 func imageOf(e *envelope) (string, string) {
 	if len(e.Images) > 0 && e.Images[0] != "" {
 		mime := ""
@@ -261,7 +261,7 @@ func imageOf(e *envelope) (string, string) {
 	return shot, mime
 }
 
-// list_windows rows with whole positive pid and window id, the others left out
+// ingest normalizes list_windows entries, filtering out rows missing valid positive pid or window_id.
 func ingest(raw []any) []map[string]any {
 	out := []map[string]any{}
 	for _, r := range raw {
@@ -287,7 +287,7 @@ func ingest(raw []any) []map[string]any {
 	return out
 }
 
-// list_windows payload of the structured, text and top level shapes
+// windowsOf extracts the window slice from structured or legacy response shapes.
 func windowsOf(e *envelope) []any {
 	data, _ := e.Data.(map[string]any)
 	for _, c := range []struct {
@@ -303,7 +303,7 @@ func windowsOf(e *envelope) []any {
 	return []any{}
 }
 
-// Named apps with their pid in window order, each once
+// appsOf extracts unique named applications and their PIDs in window order.
 func appsOf(windows []any) []any {
 	out := []any{}
 	seen := map[string]bool{}

@@ -14,7 +14,7 @@ import (
 
 type programs struct{}
 
-// Adds a row to each llama.cpp backend package in Programs that opens the llama.cpp provider subpage
+// Register adds an action on each llama.cpp backend package in Programs to open the llama.cpp settings page.
 func Register(registry *packagesapp.Registry) {
 	registry.Register(programs{})
 }

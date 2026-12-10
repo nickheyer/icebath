@@ -16,11 +16,10 @@ type projects struct {
 }
 
 func (p projects) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "extensions.projects", Title: "Extensions projects keep", Run: p.run}}
+	return []security.Check{{Name: "extensions.projects", Title: "Project extensions", Run: p.run}}
 }
 
-// Each extension of a project the user allowed to run, with where: code a repository carries runs in the sessions working there; held
-// as high where others can change its folder, so they could put code of their own in its place
+// run reports approved project extensions; world- or group-writable extension directories are flagged as high severity.
 func (p projects) run(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	host := p.extensions
 	var out []security.Finding
@@ -29,7 +28,7 @@ func (p projects) run(_ context.Context, cfg *config.Config) ([]security.Finding
 			continue
 		}
 		dir, name := a.Dir, a.Name
-		about := "The project at " + a.Root + " keeps it in " + dir + ", and it runs in the sessions working there for the files you allowed."
+		about := "Located at " + dir + " for project " + a.Root + "; runs in matching sessions for the approved files."
 		if m, err := extensions.ReadManifest(dir); err == nil {
 			about += " " + strings.Join(host.Allows(m), " ")
 		}
@@ -37,19 +36,19 @@ func (p projects) run(_ context.Context, cfg *config.Config) ([]security.Finding
 			if err := host.TurnPlace(cfg, dir, false); err != nil {
 				return "", err
 			}
-			return "The extension " + name + " of the project at " + a.Root + " is off.", nil
+			return "Disabled project extension " + name + " for " + a.Root + ".", nil
 		}
-		finding := security.Finding{Key: "allowed:" + dir, Severity: security.Low, Title: "The extension " + name + " of a project runs in " +
-			"its sessions", About: about, Fix: "Turn it off or forget it in /extensions projects unless you trust the project.",
-			Repairs: "Turns the extension " + name + " of the project off.", Repair: turnOff}
+		finding := security.Finding{Key: "allowed:" + dir, Severity: security.Low, Title: "Project extension " + name + " runs in project sessions",
+			About: about, Fix: "Disable or remove it in /extensions projects unless you trust the project.",
+			Repairs: "Disables project extension " + name + ".", Repair: turnOff}
 		if who, err := places.Others(dir); err == nil && who != "" {
 			finding.Key, finding.Severity = "open:"+dir, security.High
-			finding.Title = strs.Capital(who) + " can change the extension " + name + " of a project you allowed"
-			finding.About = about + " " + strs.Capital(who) + " can add their own code to its folder, which then runs as you."
-			finding.Fix = "Take the right to change " + dir + " from them, or turn the extension off in /extensions projects."
-			finding.Repairs = "Takes the right to change the folder from everyone but its owner."
+			finding.Title = strs.Capital(who) + " can modify approved project extension " + name
+			finding.About = about + " " + strs.Capital(who) + " can add untrusted code to this directory, which runs with your permissions."
+			finding.Fix = "Restrict write permissions on " + dir + ", or disable the extension in /extensions projects."
+			finding.Repairs = "Restricts directory write permissions to the owner."
 			finding.Repair = func(context.Context) (string, error) {
-				return "Only the owner of " + dir + " changes it now.", security.Unwritable(dir)
+				return "Restricted " + dir + " to owner-only write permissions.", security.Unwritable(dir)
 			}
 		}
 		out = append(out, finding)

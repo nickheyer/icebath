@@ -21,21 +21,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Quality of a JPEG made for a model that takes JPEG images and not PNG ones
+// jpegQuality is the JPEG encoding quality used when a model requires JPEG instead of PNG.
 const jpegQuality = 90
 
-// Refusal of the images a window's message hands the model, nil when each is an image icebath reads and no larger than an image of a
-// chat's message may be. An image of a type every vision model reads keeps its bytes, any other, such as a BMP, TIFF, HEIC, AVIF or ICO
-// image, is converted to PNG, and each is sent as the type its bytes say whatever type it was sent as
+// checkedImages validates and normalizes message image attachments to PNG or JPEG, returning an InvalidArgument error if any is empty,
+// oversized, SVG, or unreadable.
 func checkedImages(media []*sessionsv1.Media) error {
 	for i, item := range media {
 		data, nth := item.GetData(), strs.Ordinal(i+1)
 		kind := images.Sniff(data)
 		switch {
 		case len(data) == 0:
-			return refusedImage("The %s image of the message is empty. Attach it again.", nth)
+			return refusedImage("The %s image in the message is empty. Attach it again.", nth)
 		case len(data) > chatImageLimit:
-			return refusedImage("The %s image in the message is %s, over the %s image limit. Send a smaller one.", nth,
+			return refusedImage("The %s image in the message is %s, over the %s image limit. Send a smaller image.", nth,
 				strs.Size(float64(len(data))), strs.Size(chatImageLimit))
 		case kind == "image/svg+xml":
 			return refusedImage("The %s image in the message is an SVG drawing, which a model can't read. Send it as a PNG or JPEG image.", nth)
@@ -44,11 +43,11 @@ func checkedImages(media []*sessionsv1.Media) error {
 		var bomb *images.Bomb
 		switch {
 		case errors.As(err, &bomb):
-			return refusedImage("The %s image in the message has %s pixels, more than the %s a model is handed. Send a smaller one.", nth,
+			return refusedImage("The %s image in the message has %s pixels, exceeding the %s pixel limit. Send a smaller image.", nth,
 				strs.Number(float64(bomb.Pixels)), strs.Number(images.MaxPixels))
 		case err != nil && kind == "":
-			return refusedImage("The %s attachment of the message is not an image icebath can read. Send a PNG, JPEG, GIF, WebP, BMP, TIFF, "+
-				"HEIC, AVIF or ICO image.", nth)
+			return refusedImage("The %s attachment in the message is not a supported image format. Send a PNG, JPEG, GIF, WebP, BMP, TIFF, "+
+				"HEIC, AVIF, or ICO image.", nth)
 		case err != nil:
 			return refusedImage("The %s image in the message is a %s image that could not be converted for the model. Send it as a PNG or "+
 				"JPEG image.", nth, imageName(kind))
@@ -62,7 +61,7 @@ func refusedImage(format string, args ...any) error {
 	return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf(format, args...))
 }
 
-// Name a person reads of an image type, such as HEIC for image/heic
+// imageName returns a human-readable format name for a MIME type (e.g., HEIC for image/heic).
 func imageName(kind string) string {
 	switch kind {
 	case "image/x-icon":
@@ -73,7 +72,7 @@ func imageName(kind string) string {
 	return strings.ToUpper(strings.TrimPrefix(kind, "image/"))
 }
 
-// Image types a route takes: the ones its provider kind names, otherwise the ones every vision API takes
+// imageTypes returns the MIME types accepted by spec, defaulting to images.Universal.
 func imageTypes(spec provider.Spec) []string {
 	var out []string
 	for _, kind := range spec.ImageTypes {
@@ -87,10 +86,7 @@ func imageTypes(spec provider.Spec) []string {
 	return out
 }
 
-// Type and bytes of an image as a model that takes the accepted types reads it: the bytes as they are, with the type they say, when that
-// type is among them, otherwise the image's first frame converted to PNG, or to JPEG for a model that takes JPEG images and not PNG ones.
-// mime is the type the image was given as, which counts only for bytes whose type can't be told from them. An error for bytes that are no
-// image icebath reads, and a *images.Bomb for one too large to decode
+// fitImage returns image bytes in an accepted MIME type, converting to PNG or JPEG if needed, and falls back to mime when sniffing fails.
 func fitImage(data []byte, mime string, accepted []string) (string, []byte, error) {
 	kind := images.Sniff(data)
 	if kind != "" && slices.Contains(accepted, kind) {
@@ -101,7 +97,7 @@ func fitImage(data []byte, mime string, accepted []string) (string, []byte, erro
 		if err != nil {
 			return "", nil, err
 		}
-		// A JPEG has no transparency, so the image is laid on white first
+		// JPEG has no alpha channel, so composite onto white.
 		flat := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
 		draw.Draw(flat, flat.Bounds(), image.White, image.Point{}, draw.Src)
 		draw.Draw(flat, flat.Bounds(), img, img.Bounds().Min, draw.Over)
@@ -118,9 +114,7 @@ func fitImage(data []byte, mime string, accepted []string) (string, []byte, erro
 	return "image/png", converted, nil
 }
 
-// Messages of a request with each image converted to a type the route takes, as its provider kind says (Spec.ImageTypes), and sent as
-// the type its bytes say. An image that can't be converted is left out of the request and its message says so. Media that is no image,
-// such as a video, stays as it is. The messages themselves when no image needed a change
+// routeImages converts message images to MIME types accepted by spec, dropping unconvertible images with a note and leaving non-image media unchanged.
 func (a *Agent) routeImages(r *run, spec provider.Spec, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	types := imageTypes(spec)
@@ -141,7 +135,7 @@ func (a *Agent) routeImages(r *run, spec provider.Spec, messages []*sessionsv1.M
 			mime, fitted, err := fitImage(item.GetData(), item.GetMimeType(), types)
 			if err != nil {
 				log.Warn().Str("session", r.sessionID()).Str("type", cmp.Or(kind, item.GetMimeType())).Err(err).
-					Msg("An image the model can't take as it is could not be converted, so the request leaves it out")
+					Msg("Failed to convert unsupported image format, omitting it from request")
 				changed, lost = true, lost+1
 				continue
 			}
@@ -157,7 +151,7 @@ func (a *Agent) routeImages(r *run, spec provider.Spec, messages []*sessionsv1.M
 		copied := contexts.Copy(m)
 		copied.Media = media
 		if lost > 0 {
-			note := "[" + strs.Count(lost, "image") + " left out: not of a type the model takes, and it could not be converted]"
+			note := "[" + strs.Count(lost, "image") + " omitted: unsupported format and conversion failed]"
 			copied.Text, copied.Sent = strings.TrimSpace(contexts.Text(copied)+"\n\n"+note), ""
 		}
 		out[i] = copied

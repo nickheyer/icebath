@@ -22,22 +22,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder recordings are written to until they are transcribed, in the temporary folder of the computer
+// Recordings returns the temporary directory for voice recordings pending transcription.
 func Recordings() string { return filepath.Join(os.TempDir(), "icebath_voice") }
 
-// Path for a new timestamped recording, a random tail keeping apart two windows that record in the same moment
+// recordingPath returns a unique temporary file path for a new recording.
 func recordingPath(ext string) (string, error) {
 	dir := Recordings()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("The recordings folder could not be created. The error was: %s.", strings.TrimSuffix(err.Error(), "."))
+		return "", fmt.Errorf("Could not create the recordings folder: %s.", strings.TrimSuffix(err.Error(), "."))
 	}
 	return filepath.Join(dir, "recording_"+time.Now().Format("20060102_150405.000")+"_"+strs.Random(6)+"."+ext), nil
 }
 
-// Longest a recording stays on disk once nothing reads it, a capture removing its own file after the transcription
+// Maximum age for orphaned temporary recording files before cleanup.
 const keepRecordings = time.Hour
 
-// Removes recordings older than the age that a capture that died left behind
+// sweep deletes orphaned recording files older than age.
 func sweep(age time.Duration) int {
 	matches, _ := filepath.Glob(filepath.Join(Recordings(), "recording_*"))
 	removed := 0
@@ -52,31 +52,31 @@ func sweep(age time.Duration) int {
 	return removed
 }
 
-// What a stopped recording left: its file, empty for one too short or too quiet, and the live transcription that heard it
+// capture stores the recorded audio file path, optional live STT session, and peak RMS level.
 type capture struct {
 	path string
 	live *liveSession
 	peak int
 }
 
-// A microphone that records until stopped or, where it can tell, until the speaker falls silent
+// recorder captures microphone audio until stopped or silence is detected.
 type recorder interface {
 	start(ctx context.Context, silenced func()) error
 	stop() (capture, error)
 	cancel()
 	shutdown()
 	recording() bool
-	// Whether it ends a recording on its own after speech and silence
+	// Whether this recorder stops automatically on trailing silence
 	autostop() bool
 	tune(threshold, duration, cap float64)
 }
 
-// Settings and live transcription a recording starts with
+// limits configures silence detection, max duration, and live STT.
 type limits struct {
 	threshold float64
 	duration  float64
 	cap       float64
-	// Opens the live transcription at the capture rate, nil when the recognizer has none
+	// Optional callback to open a live STT session at the capture sample rate
 	live func(ctx context.Context, rate int) *liveSession
 }
 
@@ -84,7 +84,7 @@ func (l *limits) tune(threshold, duration, cap float64) {
 	l.threshold, l.duration, l.cap = threshold, duration, max(0, cap)
 }
 
-// Termux:API recorder, without live silence detection
+// termuxRecorder records audio via termux-microphone-record without live silence detection.
 type termuxRecorder struct {
 	limits
 	mu      sync.Mutex
@@ -127,7 +127,7 @@ func (r *termuxRecorder) start(context.Context, func()) error {
 			detail = strings.TrimSpace(strings.ToValidUTF8(string(exit.Stderr), "�"))
 		}
 		detail = cmp.Or(detail, strings.TrimSpace(strings.ToValidUTF8(string(out), "�")), err.Error())
-		return fmt.Errorf("The Termux microphone did not start: %s.", strings.TrimSuffix(detail, "."))
+		return fmt.Errorf("Could not start the Termux microphone: %s.", strings.TrimSuffix(detail, "."))
 	}
 	r.mu.Lock()
 	r.active, r.path, r.started = true, path, time.Now()
@@ -136,7 +136,7 @@ func (r *termuxRecorder) start(context.Context, func()) error {
 	return nil
 }
 
-// Stops termux-microphone-record, an error only when it could not run
+// halt stops termux-microphone-record, returning an error only if the command failed to run.
 func (r *termuxRecorder) halt() error {
 	mic := termuxMic()
 	if mic == "" {
@@ -158,7 +158,7 @@ func (r *termuxRecorder) reset() (bool, string, time.Time) {
 	return active, path, started
 }
 
-// The AAC file, none for a tap under 0.3 seconds or an empty file
+// stop finishes Termux capture and returns the AAC file, discarding recordings shorter than 0.3s or empty.
 func (r *termuxRecorder) stop() (capture, error) {
 	active, path, started := r.reset()
 	if !active {
@@ -190,7 +190,7 @@ func (r *termuxRecorder) cancel() {
 
 func (r *termuxRecorder) shutdown() { r.cancel() }
 
-// PortAudio recorder with speech confirmation, silence auto stop and a length cap
+// audioRecorder captures audio via PortAudio with speech confirmation, silence detection, and max duration.
 type audioRecorder struct {
 	limits
 	mu       sync.Mutex
@@ -202,7 +202,7 @@ type audioRecorder struct {
 	active   bool
 	started  time.Time
 	peak     int
-	// Speech confirmation and silence clocks
+	// Timestamps for speech confirmation and trailing silence tracking
 	spoken       bool
 	speechStart  time.Time
 	dipStart     time.Time
@@ -231,7 +231,7 @@ func (r *audioRecorder) resetClocks() {
 	r.speechStart, r.dipStart, r.silenceStart, r.resumeStart, r.resumeDip = time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}
 }
 
-// Confirms speech after a sustained level, short dips tolerated, and restarts the silence clock on resumed speech
+// track updates speech confirmation and resets the silence timer when speech resumes.
 func (r *audioRecorder) track(rms int, now time.Time) {
 	switch {
 	case float64(rms) > r.threshold:
@@ -270,7 +270,7 @@ func (r *audioRecorder) track(rms int, now time.Time) {
 	}
 }
 
-// Whether silence after speech, no speech within the wait, or the length cap ends the recording
+// over reports whether trailing silence, initial speech timeout, or max duration should stop recording.
 func (r *audioRecorder) over(rms int, now time.Time) bool {
 	elapsed := now.Sub(r.started)
 	if r.spoken && float64(rms) <= r.threshold {
@@ -291,7 +291,7 @@ func (r *audioRecorder) over(rms int, now time.Time) bool {
 	return false
 }
 
-// Level of a block
+// rms computes the root-mean-square level of an audio block.
 func rms(block []int16) float64 {
 	if len(block) == 0 {
 		return 0
@@ -303,7 +303,7 @@ func rms(block []int16) float64 {
 	return math.Sqrt(sum / float64(len(block)))
 }
 
-// Keeps a block, feeds the live transcription and tracks the level
+// block is the PortAudio capture callback that buffers frames, feeds live STT, and checks silence.
 func (r *audioRecorder) block(data []int16, _ int, status portaudio.CallbackFlags) portaudio.CallbackResult {
 	if status != 0 {
 		log.Debug().Msgf("PortAudio input status: %s", status)
@@ -347,7 +347,7 @@ func (r *audioRecorder) block(data []int16, _ int, status portaudio.CallbackFlag
 	return portaudio.Continue
 }
 
-// Keeps one live input stream, rebuilding one that stopped and retrying a start that timed out once
+// ensure verifies the PortAudio input stream is active, reopening it if needed.
 func (r *audioRecorder) ensure(pa portaudio.Audio) error {
 	r.mu.Lock()
 	stream, rate := r.stream, r.rate
@@ -374,7 +374,7 @@ func (r *audioRecorder) ensure(pa portaudio.Audio) error {
 		}
 		opened = nil
 		if attempt > 0 || !strings.Contains(strings.ToLower(err.Error()), "timed out") {
-			return fmt.Errorf("The microphone did not open: %s. Check that a microphone is connected and that icebath has permission to use it.", strings.TrimSuffix(err.Error(), "."))
+			return fmt.Errorf("Could not open the microphone: %s. Check that a microphone is connected and that icebath has permission to use it.", strings.TrimSuffix(err.Error(), "."))
 		}
 		log.Info().Msg("Audio input stream start timed out, retrying once")
 	}
@@ -384,7 +384,7 @@ func (r *audioRecorder) ensure(pa portaudio.Audio) error {
 	return nil
 }
 
-// Starts capture at the microphone's own rate, a PortAudio that can't load reported with its remedy
+// start opens PortAudio capture at the microphone's default sample rate.
 func (r *audioRecorder) start(ctx context.Context, silenced func()) error {
 	pa, err := audio()
 	switch {
@@ -394,7 +394,7 @@ func (r *audioRecorder) start(ctx context.Context, silenced func()) error {
 	case unloadable(err):
 		return errors.New(captureProblem(err).Sentence())
 	default:
-		return fmt.Errorf("The sound system did not start. The error was: %s.", strings.TrimSuffix(err.Error(), "."))
+		return fmt.Errorf("Could not start the sound system: %s.", strings.TrimSuffix(err.Error(), "."))
 	}
 	r.mu.Lock()
 	if r.active {
@@ -423,8 +423,7 @@ func (r *audioRecorder) start(ctx context.Context, silenced func()) error {
 	return nil
 }
 
-// Ends the recording where the recognizer of its live transcription heard the speaker stop, as the silence the microphone hears ends it;
-// nothing once the audio of that transcription ended first
+// endpointed triggers the silence callback when a live STT session detects end of speech.
 func (r *audioRecorder) endpointed(live *liveSession) {
 	select {
 	case <-live.heardEnd():
@@ -445,11 +444,11 @@ func (r *audioRecorder) endpointed(live *liveSession) {
 			log.Error().Msgf("Silence callback failed: %v", p)
 		}
 	}()
-	log.Info().Msg("The recognizer heard the speaker stop, auto-stopping")
+	log.Info().Msg("Speech endpoint detected by recognizer, auto-stopping")
 	fire()
 }
 
-// Stops and closes the stream on a helper goroutine, moving on after the timeout
+// close stops and closes the PortAudio stream asynchronously with a timeout.
 func (r *audioRecorder) close(timeout time.Duration) {
 	r.mu.Lock()
 	stream := r.stream
@@ -467,11 +466,11 @@ func (r *audioRecorder) close(timeout time.Duration) {
 	select {
 	case <-done:
 	case <-time.After(timeout):
-		log.Warn().Msgf("Closing the audio stream timed out after %.1fs, so it goes on without waiting", timeout.Seconds())
+		log.Warn().Msgf("Closing audio stream timed out after %.1fs, continuing", timeout.Seconds())
 	}
 }
 
-// The recording as a WAV at the capture rate, none for one too short or too quiet, with its live transcription
+// stop writes captured audio to a WAV file, discarding clips that are too short or quiet.
 func (r *audioRecorder) stop() (capture, error) {
 	r.mu.Lock()
 	if !r.active {
@@ -539,14 +538,14 @@ func (r *audioRecorder) cancel() {
 	log.Info().Msg("Voice recording cancelled")
 }
 
-// Discards the recording and frees the microphone
+// shutdown discards active capture and closes the PortAudio stream.
 func (r *audioRecorder) shutdown() {
 	r.discard()
 	r.close(3 * time.Second)
 	log.Info().Msg("AudioRecorder shut down")
 }
 
-// The Termux:API recorder where it can capture, otherwise PortAudio's
+// newRecorder creates a Termux or PortAudio recorder based on environment support.
 func newRecorder(live func(ctx context.Context, rate int) *liveSession) recorder {
 	base := limits{threshold: speechconfig.DefaultSilence, duration: speechconfig.DefaultSilenceSecs, live: live}
 	if termuxCapture() {

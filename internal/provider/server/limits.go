@@ -17,8 +17,7 @@ import (
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
-// Limits and abilities set for the models of the profile's providers, those turned off among them, by provider and model, the entry for
-// every model of a provider first, each as the user wrote it
+// Limits returns all configured model overrides for the profile's providers, sorted with _default first.
 func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest) (*providerv1.LimitsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -46,7 +45,7 @@ func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest)
 	return response, nil
 }
 
-// Limit an entry of the overrides sets, each field as the models host reads it
+// limitOf converts a config override map into a Limit proto.
 func limitOf(entry map[string]any) *providerv1.Limit {
 	limit := &providerv1.Limit{}
 	if n, ok := config.Whole(entry[modelsconfig.OverrideContext]); ok && n > 0 {
@@ -75,14 +74,14 @@ func limitOf(entry map[string]any) *providerv1.Limit {
 	return limit
 }
 
-// Fields of a limit that only true or false sets, each by the field of the overrides it sets
+// switchFields maps override keys to boolean pointer fields on Limit.
 func switchFields(limit *providerv1.Limit) map[string]**bool {
 	return map[string]**bool{modelsconfig.OverrideCaching: &limit.PromptCaching, modelsconfig.OverrideAnswer: &limit.AnswerInReasoning,
 		modelsconfig.OverrideDeveloper: &limit.DeveloperInstructions, modelsconfig.OverrideStopCut: &limit.ReportsCutAsStop,
 		modelsconfig.OverrideCacheKey: &limit.PromptCacheKey, modelsconfig.OverrideStreamUsage: &limit.StreamUsage}
 }
 
-// Entry of the overrides a limit sets, nil when it sets nothing
+// entryOf converts a Limit proto into a config override map, returning nil if empty.
 func entryOf(limit *providerv1.Limit) map[string]any {
 	entry := map[string]any{}
 	if n := limit.GetContextWindow(); n > 0 {
@@ -111,8 +110,7 @@ func entryOf(limit *providerv1.Limit) map[string]any {
 	return entry
 }
 
-// Sets the limits and abilities of a model of a provider, or of every model of it, each typed field checked on the way in. A limit that
-// sets nothing removes the entry
+// SetLimit validates and stores model overrides for a provider or model, removing empty entries.
 func (s *service) SetLimit(ctx context.Context, request *providerv1.SetLimitRequest) (*providerv1.SetLimitResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -130,7 +128,7 @@ func (s *service) SetLimit(ctx context.Context, request *providerv1.SetLimitRequ
 		}
 	}
 	if limit.GetContextWindow() < 0 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The context window can't be less than 0.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Context window cannot be negative.")
 	}
 	entry := entryOf(limit)
 	for _, field := range slices.Sorted(maps.Keys(entry)) {
@@ -161,10 +159,7 @@ func (s *service) RemoveLimit(ctx context.Context, request *providerv1.RemoveLim
 	return &providerv1.RemoveLimitResponse{}, nil
 }
 
-// Keeps the entry of the overrides of a model of a provider, the one for every model of it for no model, nil taking it away, after which
-// a provider with no entry left keeps none. The model is one name whatever it holds, as many models are named with a dot. A field the
-// entry sets as a limit shows it, which the limit leaves as it is, is kept as the user wrote it, references among them, as is a field
-// no limit sets
+// keepLimit writes or deletes a model override entry, preserving raw config values and ${VAR} references for unchanged fields.
 func keepLimit(cfg *config.Config, provider, model string, entry map[string]any) error {
 	name := cmp.Or(model, modelsconfig.EveryModel)
 	if entry != nil {
@@ -188,7 +183,7 @@ func keepLimit(cfg *config.Config, provider, model string, entry map[string]any)
 	return nil
 }
 
-// Whether the overrides keep an entry of the model of the provider
+// limited reports whether an override entry already exists for the given provider and model.
 func limited(cfg *config.Config, provider, model string) bool {
 	kept, _ := cfg.Stored(modelsconfig.Overrides + "." + provider).(map[string]any)
 	return kept[model] != nil

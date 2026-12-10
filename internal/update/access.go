@@ -8,9 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Gives the user back the settings folder an update run as administrator on Windows left to the administrators: every entry of its tree
-// the user lacks full control of, inherited by what comes to be in a folder, never through a link or a junction. Nothing for an update
-// that is not elevated. What it did, or what it could not, is a step of the receipt, and what it left is owed to the doctor's repair
+// giveBack restores user ownership of the settings directory after an elevated Windows update and records any failures for doctor repair.
 func (r *run) giveBack() {
 	if !fsx.Elevated() {
 		return
@@ -19,21 +17,21 @@ func (r *run) giveBack() {
 	done, err := fsx.RepairTree(dir)
 	switch {
 	case err != nil && !errors.Is(err, fsx.ErrNotElevated):
-		r.step("access", false, "Files created in "+dir+" by this run as administrator were not given back to your user: "+err.Error())
-		r.receipt.owe("access", err.Error(), "/doctor profile.access repairs it.")
+		r.step("access", false, "Files created in "+dir+" during the elevated run could not be reassigned to your user: "+err.Error())
+		r.receipt.owe("access", err.Error(), "Run /doctor profile.access to repair it.")
 		return
 	case len(done.Failed) > 0:
-		r.step("access", false, strs.Capital(strs.Count(done.Granted, "entry"))+" in "+dir+" given back to your user, "+
-			strconv.Itoa(len(done.Failed))+" not, such as "+done.Failed[0].Path+": "+done.Failed[0].Why)
-		r.receipt.owe("access", done.Failed[0].Path+": "+done.Failed[0].Why, "/doctor profile.access repairs it.")
+		r.step("access", false, strs.Capital(strs.Count(done.Granted, "entry"))+" in "+dir+" reassigned to your user, and "+
+			strconv.Itoa(len(done.Failed))+" failed (for example "+done.Failed[0].Path+": "+done.Failed[0].Why+")")
+		r.receipt.owe("access", done.Failed[0].Path+": "+done.Failed[0].Why, "Run /doctor profile.access to repair it.")
 		return
 	}
-	said := "Every entry in " + dir + " belongs to your user after this run as administrator"
+	said := "All entries in " + dir + " are owned by your user after the elevated run"
 	if done.Granted > 0 {
-		said += ", " + strs.Count(done.Granted, "entry") + " given back"
+		said += ", with " + strs.Count(done.Granted, "entry") + " reassigned"
 	}
 	if len(done.Skips) > 0 {
-		said += ", " + strs.Count(len(done.Skips), "link") + " skipped"
+		said += " and " + strs.Count(len(done.Skips), "link") + " skipped"
 	}
 	r.step("access", true, said+".")
 }

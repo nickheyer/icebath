@@ -1,4 +1,4 @@
-// Colors and chrome shared by every icebath surface
+// Package theme defines shared color palettes, borders, and glyph sets across icebath UI surfaces.
 package theme
 
 import (
@@ -12,10 +12,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Theme is the palette and border set for drawing a deck
+// Theme defines the palette, border style, and glyphs for a UI surface.
 type Theme struct {
 	Name string
-	// About describes the style look in a few words
+	// About provides a short description of the theme.
 	About       string
 	Bg          color.Color
 	Surface     color.Color
@@ -33,40 +33,36 @@ type Theme struct {
 	Border      lipgloss.Border
 	Glyphs      Glyphs
 	Plain       bool
-	// Sixteen ANSI colors programs in a terminal paint with, a nil entry leaving the host terminal color
+	// Terminal overrides the 16 ANSI terminal palette colors; nil entries leave host defaults.
 	Terminal [16]color.Color
-	// Brand has the extra parts that a style file adds beside its colors and marks. A kit style has an empty Brand
+	// Brand stores optional custom greetings and banner art defined by a style file.
 	Brand Brand
-	// Serial is the number assigned when a source added the style, so a style that a source adds again under the same name counts as a
-	// different style. A kit style has a zero Serial
+	// Serial uniquely identifies dynamically loaded themes so caches invalidate when a theme name is reloaded.
 	Serial uint64
 }
 
-// The words a style greets and parts with and its banner art, as alpha's skins have them
+// Brand stores optional greeting lines and banner art for a theme.
 type Brand struct {
-	// Welcome is the line over the banner for a new session, and Goodbye is the line that the app writes when it quits. Each is empty
-	// when the style has no such line
+	// Welcome and Goodbye are optional greeting lines shown on session start and exit.
 	Welcome, Goodbye string
-	// Logo and Hero are banner art written in text that replaces the icebath backdrop: Logo is the wide art for a window with enough
-	// width, and Hero is the stacked art otherwise. Each is empty when the style has no such art. A color mark is [#rrggbb], [on #rrggbb]
-	// for the ground or a style part such as [accent], [#rrggbb on surface] for both, and [/] ends the color
+	// Logo and Hero contain wide and compact ASCII/markup banner art using [#rrggbb],
+	// [on #rrggbb], [part], and [/] color tags.
 	Logo, Hero string
 }
 
-// ID identifies a style by its name and the serial from when a source added it, so drawings that use a style draw again once a different
-// style takes that name
+// ID uniquely identifies a theme by name and load serial for cache invalidation.
 type ID struct {
 	Name   string
 	Serial uint64
 }
 
-// ID returns the style identity, which drawing caches use as a key
+// ID returns the theme's cache key.
 func (t Theme) ID() ID { return ID{Name: t.Name, Serial: t.Serial} }
 
-// serials counts the serial numbers assigned to styles from sources. Each added style takes the next number
+// serials assigns monotonic IDs to dynamically loaded themes.
 var serials atomic.Uint64
 
-// Sixteen colors from their 24 bit values, dark then bright
+// palette builds a 16-color ANSI palette from 24-bit RGB values.
 func palette(v ...uint32) [16]color.Color {
 	var out [16]color.Color
 	for i := 0; i < len(v) && i < 16; i++ {
@@ -75,7 +71,7 @@ func palette(v ...uint32) [16]color.Color {
 	return out
 }
 
-// Blackwall returns the near black palette from icebath.app
+// Blackwall returns the default near-black palette.
 func Blackwall() Theme {
 	return Theme{
 		Name:        "blackwall",
@@ -99,7 +95,7 @@ func Blackwall() Theme {
 	}
 }
 
-// Paper palette for bright rooms with the same red accent
+// Light returns a light-mode palette with a red accent.
 func Light() Theme {
 	return Theme{
 		Name:        "light",
@@ -123,7 +119,7 @@ func Light() Theme {
 	}
 }
 
-// Deep indigo palette with amber, cyan and magenta
+// Taro returns a deep indigo palette with amber, cyan, and magenta accents.
 func Taro() Theme {
 	return Theme{
 		Name:        "taro",
@@ -147,7 +143,7 @@ func Taro() Theme {
 	}
 }
 
-// Black and white palette with saturated signal colors and a thick border for low vision
+// Contrast returns a high-contrast black-and-white palette with thick borders.
 func Contrast() Theme {
 	return Theme{
 		Name:        "contrast",
@@ -171,7 +167,7 @@ func Contrast() Theme {
 	}
 }
 
-// Sixteen color palette with an ASCII border for terminals without true color or box drawing
+// Plain returns a 16-color ANSI palette with ASCII borders.
 func Plain() Theme {
 	return Theme{
 		Name:        "plain",
@@ -195,7 +191,7 @@ func Plain() Theme {
 	}
 }
 
-// Neon green on black, the matrix terminal
+// Cyberpunk returns a neon-green-on-black palette.
 func Cyberpunk() Theme {
 	return Theme{
 		Name:        "cyberpunk",
@@ -218,7 +214,7 @@ func Cyberpunk() Theme {
 	}
 }
 
-// The Dracula palette, purple and pink on slate
+// Dracula returns the Dracula purple-and-pink palette.
 func Dracula() Theme {
 	return Theme{
 		Name:        "dracula",
@@ -242,8 +238,7 @@ func Dracula() Theme {
 	}
 }
 
-// builtin maps the kit style names to their constructors. The map is built once and never changes, so an application style can never
-// replace a kit style
+// builtin maps built-in theme names to constructors so external themes cannot override them.
 var builtin = func() map[string]func() Theme {
 	out := map[string]func() Theme{}
 	for _, style := range []func() Theme{Blackwall, Taro, Light, Contrast, Plain, Cyberpunk, Dracula} {
@@ -252,7 +247,7 @@ var builtin = func() map[string]func() Theme {
 	return out
 }()
 
-// Named returns the kit style with the given name, or false when the name is unknown
+// Named returns the built-in theme for name, or false if unknown.
 func Named(name string) (Theme, bool) {
 	fn, ok := builtin[strings.ToLower(strings.TrimSpace(name))]
 	if !ok {
@@ -261,7 +256,7 @@ func Named(name string) (Theme, bool) {
 	return fn(), true
 }
 
-// All returns every kit style, sorted by name
+// All returns all built-in themes sorted by name.
 func All() []Theme {
 	out := make([]Theme, 0, len(builtin))
 	for _, name := range Names() {
@@ -270,7 +265,7 @@ func All() []Theme {
 	return out
 }
 
-// Names returns the kit style names, sorted
+// Names returns the sorted list of built-in theme names.
 func Names() []string {
 	out := make([]string, 0, len(builtin))
 	for name := range builtin {
@@ -280,13 +275,11 @@ func Names() []string {
 	return out
 }
 
-// Set is the style collection for one surface: the kit styles and the styles from each source, such as a profile styles folder or the
-// profile extensions. Each surface keeps a separate Set, so styles from a source for one surface never reach another surface
+// Set manages the built-in and dynamically loaded themes for one UI surface, keeping separate source scopes.
 type Set struct {
 	mu      sync.RWMutex
 	sources map[string]map[string]Theme
-	// order lists the sources in the order that they first added styles. A style from an earlier source wins over a style with the same
-	// name from a later source, so the styles that the user keeps, which arrive when the surface starts, win over extension styles
+	// order tracks source precedence by registration order so user themes override later extension themes.
 	order []string
 }
 
@@ -294,8 +287,7 @@ func NewSet() *Set {
 	return &Set{sources: map[string]map[string]Theme{}}
 }
 
-// Replace swaps the earlier styles from a source for its new styles and skips any style with an empty name or a kit style name. Each
-// added style takes a new serial, so every cache keyed by style identity treats a style added again as a different style
+// Replace updates the themes from source, skipping empty or built-in names and assigning a new Serial to each.
 func (s *Set) Replace(source string, styles []Theme) {
 	added := map[string]Theme{}
 	for _, style := range styles {
@@ -314,8 +306,7 @@ func (s *Set) Replace(source string, styles []Theme) {
 	s.sources[source] = added
 }
 
-// Named returns the style with the given name: a kit style first, then the style from the first source that added that name. It returns
-// false when the name is unknown
+// Named looks up a theme by name across built-in themes first, then registered sources in precedence order.
 func (s *Set) Named(name string) (Theme, bool) {
 	if look, ok := Named(name); ok {
 		return look, true
@@ -331,7 +322,7 @@ func (s *Set) Named(name string) (Theme, bool) {
 	return Theme{}, false
 }
 
-// Every style, a name once, sorted by name
+// All returns all unique themes across built-in and registered sources, sorted by name.
 func (s *Set) All() []Theme {
 	out := All()
 	seen := map[string]bool{}
@@ -349,7 +340,7 @@ func (s *Set) All() []Theme {
 	return out
 }
 
-// Names of every style, sorted
+// Names returns the sorted names of all themes in the set.
 func (s *Set) Names() []string {
 	var out []string
 	for _, look := range s.All() {
@@ -358,7 +349,7 @@ func (s *Set) Names() []string {
 	return out
 }
 
-// Ratio returns the perceived contrast ratio between two colors, from 1 for the same lightness to 21 for black on white
+// Ratio computes the WCAG contrast ratio between colors a and b (1 to 21).
 func Ratio(a, b color.Color) float64 {
 	hi, lo := luminance(a), luminance(b)
 	if hi < lo {
@@ -367,11 +358,10 @@ func Ratio(a, b color.Color) float64 {
 	return (hi + 0.05) / (lo + 0.05)
 }
 
-// Least contrast at which a color still reads as text on a background
+// legible is the minimum contrast ratio for readable text on a background.
 const legible = 3
 
-// On returns a text color that is legible on the background: the style text color, or the style backdrop color when the background is
-// as light as the text
+// On returns whichever of t.Text or t.Bg has higher contrast against bg.
 func (t Theme) On(bg color.Color) color.Color {
 	if Ratio(t.Text, bg) >= Ratio(t.Bg, bg) {
 		return t.Text
@@ -379,7 +369,7 @@ func (t Theme) On(bg color.Color) color.Color {
 	return t.Bg
 }
 
-// The wanted color where it reads on the background, otherwise the text color that does
+// Over returns want if its contrast against bg meets legible, otherwise t.On(bg).
 func (t Theme) Over(bg, want color.Color) color.Color {
 	if Ratio(want, bg) >= legible {
 		return want
@@ -387,7 +377,7 @@ func (t Theme) Over(bg, want color.Color) color.Color {
 	return t.On(bg)
 }
 
-// How light a color is to the eye, from 0 for black to 1 for white
+// luminance computes the WCAG relative luminance of c (0 to 1).
 func luminance(c color.Color) float64 {
 	r, g, b, _ := c.RGBA()
 	channel := func(v uint32) float64 {
@@ -400,12 +390,12 @@ func luminance(c color.Color) float64 {
 	return 0.2126*channel(r) + 0.7152*channel(g) + 0.0722*channel(b)
 }
 
-// Opaque color from a 24 bit RGB value
+// Hex returns an opaque color from a 24-bit RGB integer.
 func Hex(v uint32) color.Color {
 	return color.RGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff}
 }
 
-// Mix returns the color at fraction t on the way from a to b, and treats a nil side as the other side
+// Mix blends colors a and b by fraction t in [0, 1], treating a nil endpoint as the other color.
 func Mix(a, b color.Color, t float64) color.Color {
 	if a == nil {
 		a = b
@@ -424,12 +414,12 @@ func Mix(a, b color.Color, t float64) color.Color {
 	return color.RGBA{R: lerp8(ar, br, t), G: lerp8(ag, bg, t), B: lerp8(ab, bb, t), A: 0xff}
 }
 
-// Darkens c toward black by amount
+// Shade darkens c toward black by amount.
 func Shade(c color.Color, amount float64) color.Color {
 	return Mix(c, color.Black, amount)
 }
 
-// Produces n colors that run through the stops and return to the first so they tile seamlessly
+// Ring generates n colors smoothly cycling through stops and wrapping back to the first.
 func Ring(n int, stops ...color.Color) []color.Color {
 	if len(stops) == 0 {
 		return nil
@@ -452,9 +442,9 @@ func lerp8(a, b uint32, t float64) uint8 {
 	return uint8(fa + (fb-fa)*t + 0.5)
 }
 
-// Glyphs is every mark the interface draws, swapped as one set so the full surface keeps one look.
+// Glyphs stores the full set of icons and UI symbols used across the interface.
 type Glyphs struct {
-	// Brand is the product mark beside the product name
+	// Brand is the product icon shown next to the product name.
 	Brand    string
 	Session  string
 	Trace    string
@@ -515,12 +505,12 @@ type Glyphs struct {
 	Bullet   string
 	Mask     string
 	Fork     string
-	// Send is the send button arrow, Voice is the voice input mark and Speak is the spoken replies mark
+	// Send, Voice, and Speak identify the send button, voice input, and TTS controls.
 	Send  string
 	Voice string
 	Speak string
 	Sep   string
-	// Ellipsis marks text left out of a long output, always three periods
+	// Ellipsis marks truncated output.
 	Ellipsis string
 	Close    string
 	Prompt   string
@@ -533,8 +523,7 @@ type Glyphs struct {
 	Warn     string
 	Fail     string
 	Search   string
-	// Bell is the notification button's mark on the bar, and Muted replaces it while pop-up notifications are silenced. Each is one code
-	// point, because a terminal may draw a combining mark beside its letter.
+	// Bell and Muted are single-codepoint notification icons for the status bar.
 	Bell      string
 	Muted     string
 	None      string
@@ -556,15 +545,15 @@ type Glyphs struct {
 	Hit       string
 	Full      string
 	Empty     string
-	// Ramp has eight bar graph levels from lowest to highest
+	// Ramp defines 8 block-level characters from lowest to highest.
 	Ramp []rune
-	// Spinner lists the working spinner frames
+	// Spinner defines the animation frames for the working spinner.
 	Spinner []string
-	// Chords maps bare navigation chords such as pgup to one cell symbols. A chord missing here shows as a text label
+	// Chords maps navigation key names (such as pgup) to single-cell glyphs.
 	Chords map[string]string
 }
 
-// IcebathGlyphs returns the icebath set: frost, signal and hazard marks in single cells.
+// IcebathGlyphs returns the default Unicode glyph set.
 func IcebathGlyphs() Glyphs {
 	return Glyphs{
 		Brand: "󰆧", Session: "❆", Trace: "⟁", Agent: "⟁", Approval: "!", Metrics: "⌬", Findings: "⌖", Jobs: "⎔", Mission: "⟐", Sessions: "⧈", Settings: "◩", Config: "⎈", Palette: "$", Terminal: "❯", Card: "▰",
@@ -580,7 +569,7 @@ func IcebathGlyphs() Glyphs {
 	}
 }
 
-// ASCIIGlyphs returns the same marks in printable ASCII, for terminals without box drawing or symbol fonts.
+// ASCIIGlyphs returns the printable ASCII fallback glyph set.
 func ASCIIGlyphs() Glyphs {
 	return Glyphs{
 		Brand: "#", Session: "~", Trace: "&", Agent: "&", Approval: "!", Metrics: "%", Findings: "!", Jobs: "@", Mission: "o", Sessions: "=", Settings: "%", Config: "*", Palette: "$", Terminal: ">", Card: "*",
@@ -596,7 +585,7 @@ func ASCIIGlyphs() Glyphs {
 	}
 }
 
-// Single line frame with square corners, the icebath border
+// IcebathBorder returns the default single-line square border.
 func IcebathBorder() lipgloss.Border {
 	return lipgloss.NormalBorder()
 }

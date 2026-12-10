@@ -2,5 +2,5 @@
 
 package packages
 
-// POSIX has no junctions
+// junction always returns false on POSIX systems.
 func junction(string) bool { return false }

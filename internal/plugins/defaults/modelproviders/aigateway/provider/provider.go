@@ -19,7 +19,7 @@ func (specs) Specs() []provider.Spec {
 		Carriers:           []string{"reasoning_content", "reasoning", "reasoning_details"},
 		DefaultReasoning:   defaultReasoning,
 		DisplayName:        aigatewayconfig.Title,
-		Description:        "Many companies' models behind one API key",
+		Description:        "Multiple providers behind a single API key",
 		BaseURL:            base,
 		BaseURLEnv:         aigatewayconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base),

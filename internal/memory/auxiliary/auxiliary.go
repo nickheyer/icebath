@@ -6,18 +6,18 @@ import (
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 )
 
-// The helper model that turns the user's message into the question memory is searched with
+// tasks registers the auxiliary model task that rewrites user messages into memory retrieval queries.
 type tasks struct{}
 
 func Register(host *auxiliary.Auxiliary) {
 	host.Register(tasks{})
 }
 
-// alpha's memory_query_rewrite: its model, effort and time limit as every task's, on or off, fast as it is on the path of every turn
+// Tasks defines the memory_query_rewrite auxiliary task configuration.
 func (tasks) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: memoryconfig.RewriteTask, Title: "Memory search", About: "The model that makes a message a question for memory",
+	return []auxiliary.Task{{Name: memoryconfig.RewriteTask, Title: "Memory search", About: "Rewrites messages into retrieval questions for memory",
 		Order: 66, Timeout: memoryconfig.RewriteTimeout, Critical: true, Effort: "none", Settings: []config.Setting{
-			{Key: memoryconfig.RewriteEnabled, Title: "Rewrite messages", About: "Make each message a question about you before memory is searched.",
-				Help: "Past the time limit, or with no good question, memory is searched with the message itself.", Default: false},
+			{Key: memoryconfig.RewriteEnabled, Title: "Rewrite messages", About: "Rewrite messages into retrieval questions before searching memory.",
+				Help: "On timeout or invalid output, searches memory using the original message.", Default: false},
 		}}}
 }

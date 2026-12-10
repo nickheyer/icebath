@@ -29,39 +29,32 @@ const columns = `s.id, s.profile, s.source, s.surface, s.owner, s.owner_since, s
 	s.hidden, s.yolo, s.last_read_at, s.runtime_revision, s.runtime_generation, s.fork_after_row_id, COALESCE(s.billing_mode, ''),
 	COALESCE(s.project_id, ''), COALESCE(s.transport_profile, ''), ` + branchFirst + `, s.actual_cost_usd IS NOT NULL, COALESCE(s.project_id = '', 0)`
 
-// branchFirst is the SQL expression, over the session row under the alias s, for the full text of the first message the user sent in the
-// branch that opens the row's conversation, after the messages the branch copied from its source: of the rows that branchPrompt allows,
-// the first by place whose place is past the highest id the branch copied, as the branch's own messages are stored after every row it
-// copied whatever their times. A branch is its conversation's first session, so the row of the branch and the row of each continuation
-// of it read the same message, and every other row reads an empty text (upstream portability.hydrate_branch_first_messages)
+// branchFirst selects the full text of the first user message sent in the opening branch of the row's
+// conversation (after any messages copied at fork time). Non-branch conversations return an empty string.
 const branchFirst = `CASE WHEN s.relation IN ('` + sessions.RelationBranch + `', '` + sessions.RelationContinuation + `') THEN COALESCE((SELECT fm.content
 	FROM sessions fb JOIN messages fm ON fm.session_id = fb.id WHERE fb.id = s.conversation_id AND fb.relation = '` + sessions.RelationBranch + `'
 	AND COALESCE(fm.display_slot, fm.id) > fb.fork_after_row_id AND ` + branchPrompt + ` ORDER BY COALESCE(fm.display_slot, fm.id) LIMIT 1), '')
 	ELSE '' END`
 
-// branchPrompt is firstPrompt("fm") written out, since columns is a constant
+// branchPrompt expands firstPrompt("fm") because SQLite column lists must be constants.
 const branchPrompt = `fm.role = 'user' AND fm.content IS NOT NULL AND COALESCE(fm.display_kind, '') <> 'hidden' AND fm.summary = 0 AND ` +
 	`fm.model_only = 0 AND (fm.active = 1 OR fm.compacted = 1) AND NOT EXISTS (SELECT 1 FROM messages peer WHERE peer.session_id = ` +
 	`fm.session_id AND peer.message_uid = fm.message_uid AND peer.model_only = 0 AND (peer.active = 1 OR peer.compacted = 1) AND ` +
 	`(peer.active > fm.active OR (peer.active = fm.active AND peer.id > fm.id)))`
 
-// rowRecency is lastActive("s") written out, since columns is a constant: the most recent trusted time of the session row, the newer of its
-// activity and its newest message time, else its start, and NULL when none of them is a trusted time. The unread state reads it, as
-// upstream's session_unread reads the last_active of _sql_session_last_active, so a reply stored after the read mark and before the next
-// activity stamp reads as unread
+// rowRecency expands lastActive("s") for constant column projections: newest trusted timestamp across
+// activity, messages, or start time.
 const rowRecency = `COALESCE((SELECT MAX(act_v.v) FROM (SELECT s.last_activity_at AS v UNION ALL SELECT (SELECT MAX(act_m.timestamp) FROM messages
 	act_m INDEXED BY idx_messages_session_time WHERE act_m.session_id = s.id AND act_m.timestamp ` + routeTimes + `)) act_v WHERE act_v.v ` +
 	routeTimes + `), (SELECT win.v FROM (SELECT s.started_at AS v) win WHERE win.v ` + routeTimes + `))`
 
-// firstPrompt returns the SQL condition for the rows under the alias that can open what the user sent in a session: the row the shown-row
-// rule shows for its message, with text the user sent, neither hidden nor a summary
+// firstPrompt returns the SQL predicate matching visible non-hidden user messages eligible for preview or branch openings.
 func firstPrompt(alias string) string {
 	return alias + `.role = 'user' AND ` + alias + `.content IS NOT NULL AND COALESCE(` + alias + `.display_kind, '') <> 'hidden' AND ` + alias +
 		`.summary = 0 AND ` + shownRow(alias)
 }
 
-// previewSQL returns an SQL expression for the full text of the first message that the user sent in the session row under the alias, or an
-// empty string when there is no such message: of the rows that firstPrompt allows, the first by place, as the user is shown them.
+// previewSQL returns the full text of the first visible user message in the aliased session, or empty if absent.
 func previewSQL(alias string) string {
 	return `COALESCE((SELECT m.content FROM messages m WHERE m.session_id = ` + alias + `.id AND ` + firstPrompt("m") +
 		` ORDER BY COALESCE(m.display_slot, m.id) LIMIT 1), '')`
@@ -87,13 +80,11 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
-	// The first message of a branch reads as a preview does: on one line, a skill turn as the command typed, and a summary as nothing
+	// Normalize branch opening preview text like regular session previews.
 	s.FirstBranchMessage = preview(branched)
-	// A session that no stamp reached, and a stored source outside the vocabulary, read as the unknown provenance, so a reader only ever
-	// meets the values that sessions.NormalizeProvenance gives
+	// Map unknown or missing provenance values to normalized defaults.
 	s.LastActivityProvenance = sessions.NormalizeProvenance(s.LastActivityProvenance)
-	// A stored instant reaches the record only inside the trust window of sessions.Trusted, so a time that a damaged or hand-edited row
-	// holds never reaches a client as a date. An activity time outside the window reads as the start, and a start outside it as no time
+	// Clamp out-of-range persisted timestamps, falling back Updated to Created when Updated is untrusted.
 	s.Created, s.Updated = trustedStamp(started), trustedStamp(active)
 	if s.Updated == nil {
 		s.Updated = trustedStamp(started)
@@ -104,8 +95,7 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	if read.Valid {
 		s.Read = trustedStamp(read.Float64)
 	}
-	// The watermark reads as unread while the session's recency (rowRecency), or its start when no time of it is trusted, came after it:
-	// the 0 of a mark unread lies before every activity, and NULL, never marked, reads as read (upstream session_unread)
+	// Mark unread when trusted recency exceeds the last_read_at watermark (NULL means read; 0 precedes any timestamp).
 	recency := started
 	if recent.Valid {
 		recency = recent.Float64
@@ -125,9 +115,7 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	return s, nil
 }
 
-// preview returns a listed session's first message on one line and in full: what the user typed first, or the command for a skill turn. It
-// returns an empty string when the message is a summary. Lists show the preview in full where it fits and in the row detail where it does
-// not.
+// preview formats a session's first user message as a single line, resolving skill commands and hiding summaries.
 func preview(raw string) string {
 	if sessions.IsSummary(raw) {
 		return ""
@@ -139,7 +127,7 @@ func preview(raw string) string {
 }
 
 func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ...*sessionsv1.Message) (*sessionsv1.Session, error) {
-	// The start time and a minted id come from one clock reading, so the id carries the second the session started
+	// Derive both started_at and generated session IDs from the same timestamp.
 	at := time.Now()
 	if session.GetCreated() != nil {
 		at = session.GetCreated().AsTime()
@@ -151,13 +139,13 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 	relation, parent := session.GetRelation(), session.GetParentId()
 	switch {
 	case parent != "" && relation == "":
-		return nil, errors.New("A session made from another says how it came from it.")
+		return nil, errors.New("child session with parent_id requires relation")
 	case relation == sessions.RelationContinuation:
-		return nil, errors.New("Only a compression continues a session.")
+		return nil, errors.New("only compression can create a continuation session")
 	case relation != "" && !slices.Contains(sessions.Relations, relation):
-		return nil, fmt.Errorf("%s is no way a session comes from another.", relation)
+		return nil, fmt.Errorf("unsupported session relation %q", relation)
 	case relation != "" && parent == "":
-		return nil, errors.New("A session that came from another session needs that session's id.")
+		return nil, errors.New("child session with relation requires parent_id")
 	}
 	started := seconds(at)
 	title, err := sessions.SanitizeTitle(session.GetTitle())
@@ -169,12 +157,11 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 	if strings.TrimSpace(session.GetSurface()) != "" {
 		surface = surfaceName(session.GetSurface())
 	}
-	// freed is the session that gave its title up to the new one, which the watchers hear of too
+	// Tracking any session with a transferred unique title so watchers are notified.
 	var freed string
 	err = s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
 		freed = ""
-		// The id is checked first in the write, so a racing create of the same id sees the row. A session with the id is a conflict, and
-		// an id a delete retired is never made again: a plain create answers it as not found
+		// Check ID conflicts first, mapping retired deletion markers to not_found on plain Create calls.
 		if err := createConflict(ctx, tx, id); err != nil {
 			if retired, ok := errors.AsType[*fault.Retired](err); ok {
 				return &fault.Retired{Session: retired.Session, Reason: fault.ReasonNotFound}
@@ -192,9 +179,7 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 			session.GetProvider(), session.GetBaseUrl(), boolInt(session.GetHidden()), boolInt(session.GetYolo()), session.GetAccount()); err != nil {
 			return err
 		}
-		// A session made from another takes the working folder and the git facts of its parent where it has none, and one that is no
-		// subagent also the project of its parent, so it stays in the folder and project lists with its parent (upstream
-		// _inherit_parent_session_metadata)
+		// Inherit empty directory, git metadata, and (except for subagents) project_id from parent_session_id.
 		if parent != "" {
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+inheritFrom("cwd", "git_repo_root", "git_branch")+` WHERE id = ?`, id); err != nil {
 				return err
@@ -218,7 +203,7 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 		if title == "" {
 			return nil
 		}
-		// The session that holds the title gives it up when the title lands here, so the watchers hear of it too
+		// Steal duplicate active title if present so both sessions notify watchers.
 		var err error
 		freed, err = s.takeTitle(ctx, tx, id, title, cmp.Or(session.GetTitleSource(), sessions.TitleUser))
 		return err
@@ -234,14 +219,12 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 	return s.Get(ctx, id)
 }
 
-// surfaceName returns the stored name for a surface. Every session that icebath creates or takes up uses this rule: the name is trimmed
-// and lowercased, and an empty name becomes tui, the terminal app surface.
+// surfaceName normalizes a surface name to trimmed lowercase, defaulting empty inputs to "tui".
 func surfaceName(given string) string {
 	return cmp.Or(strings.ToLower(strings.TrimSpace(given)), "tui")
 }
 
-// createdSurface returns the source a session takes from the label of a surface it runs on: the label as surfaceName stores it, and an
-// empty string for a label that names no surface, empty, local or unknown, which then fills nothing
+// createdSurface normalizes non-placeholder surface labels, returning empty for blank, "local", or "unknown".
 func createdSurface(label string) string {
 	switch strings.ToLower(strings.TrimSpace(label)) {
 	case "", "local", "unknown":
@@ -250,12 +233,10 @@ func createdSurface(label string) string {
 	return surfaceName(label)
 }
 
-// unsetSource is the SQL condition of a session source that no surface filled yet: empty, local or unknown, the labels a write stores
-// before the surface that made the session is known
+// unsetSource matches placeholder source values written before a surface label is known.
 const unsetSource = `COALESCE(source, '') IN ('', 'local', 'unknown')`
 
-// stampSource fills the source of the session with source in the caller's write while it is unset (unsetSource), then gives the source of
-// the session to its compression ancestors (stampAncestors). An empty source fills nothing
+// stampSource backfills an unset session source and propagates it up compression ancestors.
 func stampSource(ctx context.Context, tx *sql.Tx, id, source string) error {
 	if source == "" {
 		return nil
@@ -266,11 +247,8 @@ func stampSource(ctx context.Context, tx *sql.Tx, id, source string) error {
 	return stampAncestors(ctx, tx, id)
 }
 
-// stampAncestors gives the source of the session to the compression ancestors that have none, in the caller's write, so a list that shows
-// a summarized conversation by its first session matches it by the surface its continuation ran on. The walk climbs from the session to
-// its parent while the parent ended for compression with the session as the continuation a walk of the chain takes (continuationStep), at
-// most sessions.ChainLimit steps. A parent with the same source is walked through, and a parent with another source stops the walk. A
-// session whose own source is unset stamps nothing
+// stampAncestors propagates id's concrete source up through unset compression ancestors (up to sessions.ChainLimit hops),
+// stopping when a parent has a different concrete source or is not continued via continuationStep.
 func stampAncestors(ctx context.Context, tx *sql.Tx, id string) error {
 	var source string
 	var parent sql.NullString
@@ -281,8 +259,7 @@ func stampAncestors(ctx context.Context, tx *sql.Tx, id string) error {
 	if err != nil {
 		return err
 	}
-	// One read climbs the parents that ended for compression on the same source and finds whether any compression ancestor it reaches has
-	// no source, and the walk is left out when none has (upstream _UNSET_ANCESTOR_SQL)
+	// Pre-checking whether any compression ancestor has an empty or generic source before walking hop by hop.
 	var unset int
 	err = tx.QueryRowContext(ctx, `WITH RECURSIVE up(pid, n) AS (SELECT parent_session_id, 1 FROM sessions WHERE id = ?1
 		UNION ALL SELECT s.parent_session_id, up.n + 1 FROM up JOIN sessions s ON s.id = up.pid
@@ -331,19 +308,15 @@ func stampAncestors(ctx context.Context, tx *sql.Tx, id string) error {
 	return nil
 }
 
-// sessionFill is what the constructor upsert of a session row that exists fills, each value only where the row has none
+// sessionFill specifies default fields to populate on an existing session row only when currently unset.
 type sessionFill struct {
-	// source is the source the session takes from the surface it was made on (createdSurface), empty to fill none
-	source string
-	// model and prompt fill an unset model and system prompt, empty for none
+	source        string
 	model, prompt string
-	// config holds constructor settings, nil for none
-	config map[string]any
-	// parented is set when the upsert named the parent of the session
-	parented bool
+	config        map[string]any
+	parented      bool
 }
 
-// inheritFrom returns the assignments that fill each of the columns of a session row from its parent row while the column is unset
+// inheritFrom builds SQL SET clauses copying unset columns from the session's parent_session_id row.
 func inheritFrom(columns ...string) string {
 	sets := make([]string, len(columns))
 	for i, column := range columns {
@@ -352,15 +325,10 @@ func inheritFrom(columns ...string) string {
 	return strings.Join(sets, ", ")
 }
 
-// fillSession runs the constructor upsert on a session row that exists, in the caller's write: the receipt operation session.create runs
-// it after its own checks. The model fills an unset model, the prompt an unset system prompt, kept once by its hash, and the source an
-// unset source. Constructor settings land when the row has no settings, a nil value removing its key, and beside the reset marker when
-// that marker is all the row has. A subagent row a child.reserve made holds the marker of the session it was delegated from
-// (reserveDelegateKey), and the settings merge beside it as a JSON merge patch, an object merging into the stored object and a null
-// removing its key. Any other stored settings stay. When the upsert named the parent, the row takes the working folder and the git facts of
-// its parent where it has none, and a continuation of a summary also the chat facts and the transport profile of its parent, so a
-// continuation published before the chat facts were known stays routable. The source of the session then reaches its compression
-// ancestors (stampAncestors). A session the store does not have is sessions.ErrNotFound
+// fillSession updates an existing session row inside tx for session.create: fills unset model, deduplicated system prompt
+// by hash, source, and model_config (initializing empty or reset-only rows, merging JSON patch updates alongside any
+// reserveDelegateKey marker on child.reserve rows, and dropping keys mapped to nil). When parent_session_id is provided,
+// inherits missing directory/git fields and, for compression continuations, peer/chat routing fields, then updates ancestor timestamps.
 func fillSession(ctx context.Context, tx *sql.Tx, id string, fill sessionFill) error {
 	var settings sql.NullString
 	var prompted bool
@@ -416,8 +384,7 @@ func fillSession(ctx context.Context, tx *sql.Tx, id string, fill sessionFill) e
 }
 
 func (s *store) Get(ctx context.Context, id string) (*sessionsv1.Session, error) {
-	// The record is an exact read of the usage totals: the deltas queued before it are written first, waiting at most
-	// sessions.UsageFlushWait, after which the read gives the committed totals
+	// Flush pending usage deltas before reading so usage totals are current.
 	s.FlushUsage(ctx, sessions.UsageFlushWait)
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -481,8 +448,7 @@ func get(ctx context.Context, q querier, id string) (*sessionsv1.Session, error)
 	return session, err
 }
 
-// helpers returns the usage totals for each helper task in the session and leaves out the main loop rows. It returns nil when no helper
-// ran.
+// helpers returns summed usage totals grouped by non-empty task name, or nil when empty.
 func helpers(ctx context.Context, q querier, id string) (map[string]*sessionsv1.Usage, error) {
 	rows, err := q.QueryContext(ctx, `SELECT task, SUM(api_call_count), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
 		SUM(cache_write_tokens), SUM(reasoning_tokens), SUM(estimated_cost_usd), SUM(actual_cost_usd) FROM session_model_usage
@@ -524,10 +490,9 @@ func (s *store) Resolve(ctx context.Context, profile, ref string) (*sessionsv1.S
 	return session, nil
 }
 
-// resolve returns the session in the profile that the ref identifies. The ref is the session id, a unique start of an id, otherwise the
-// session title.
+// resolve looks up a session by exact ID, unique ID prefix within profile, or title.
 func resolve(ctx context.Context, db querier, profile, ref string) (*sessionsv1.Session, error) {
-	// When a profile is given, ids match only that profile's sessions, so an id start only needs to be unique among them
+	// Scope prefix matching to profile when specified.
 	scope, args := "", []any{ref, escapeLike(ref) + "%"}
 	if profile != "" {
 		scope, args = " AND profile = ?", append(args, profile)
@@ -550,7 +515,7 @@ func resolve(ctx context.Context, db querier, profile, ref string) (*sessionsv1.
 	return titled(ctx, db, profile, ref)
 }
 
-// lineage returns every session that shares a conversation with one of the given sessions, in start order.
+// lineage returns all sessions sharing a conversation_id with any of ids, ordered by started_at and id.
 func lineage(ctx context.Context, q querier, ids ...string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -575,8 +540,7 @@ func lineage(ctx context.Context, q querier, ids ...string) ([]string, error) {
 	return out, nil
 }
 
-// family returns every session that shares a conversation with one of the given sessions, plus every session in each subagent conversation
-// below them, at every depth.
+// family returns all sessions in ids' conversations plus all descendant subagent conversations recursively.
 func family(ctx context.Context, q querier, ids []string) ([]string, error) {
 	out, err := lineage(ctx, q, ids...)
 	if err != nil {
@@ -611,7 +575,7 @@ func family(ctx context.Context, q querier, ids []string) ([]string, error) {
 	return out, nil
 }
 
-// recount counts the active messages and tool calls in the session again and writes the counts into the session record.
+// recount recomputes active message_count and tool_call_count and stores them on the session row.
 func recount(ctx context.Context, tx *sql.Tx, id string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE sessions SET
 		message_count = (SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND active = 1),

@@ -23,11 +23,10 @@ func Register(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// sequenced are the tables whose AUTOINCREMENT numbers a restore keeps from going back: the epochs of the processes that write the store
-// and the admission ledger. A number handed out once is never handed out again, also after a restore of an older copy
+// sequenced lists tables with AUTOINCREMENT sequences that must not regress on restore.
 var sequenced = []string{"runtime_epochs", "admissions"}
 
-// File of the database the settings of the profile name, empty when they name none whole
+// file returns the cleaned absolute SQLite database path from config, or "" if invalid.
 func file(cfg *config.Config) string {
 	path := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(sqliteconfig.Path)))
 	if !filepath.IsAbs(path) {
@@ -36,7 +35,7 @@ func file(cfg *config.Config) string {
 	return filepath.Clean(path)
 }
 
-// The database of the sessions of every profile, wherever the settings keep it
+// Keeps returns the shared SQLite session database entry for backups.
 func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	path := file(cfg)
 	if path == "" {
@@ -45,7 +44,7 @@ func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	return []backup.Kept{{Path: path, Shared: true, Kind: backup.State, Database: true, Title: "Sessions"}}
 }
 
-// Whether the entry names the database the settings name
+// mine reports whether at refers to the configured session database.
 func mine(cfg *config.Config, at backup.Kept) bool {
 	path := file(cfg)
 	if path == "" || !at.Database {
@@ -57,13 +56,12 @@ func mine(cfg *config.Config, at backup.Kept) bool {
 	return at.Shared && fsx.Resolved(filepath.Join(cfg.Dir(), filepath.FromSlash(at.Path))) == fsx.Resolved(path)
 }
 
-// Whether the entry is a database of sessions, as its title tells
+// sessions reports whether at is a Sessions database backup entry.
 func sessions(at backup.Kept) bool {
 	return at.Database && at.Title == "Sessions"
 }
 
-// reading runs read on one connection to the database at path that can't write, which waits up to five seconds for a connection that
-// holds the database
+// reading runs read on a single read-only SQLite connection with a 5s busy timeout.
 func reading(path string, read func(db *sql.DB) error) error {
 	uri, err := sqlitex.URI(path, "mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -78,7 +76,7 @@ func reading(path string, read func(db *sql.DB) error) error {
 	return read(db)
 }
 
-// A database of sessions holds the tables of the sessions and their messages
+// Check verifies that the session database contains the sessions and messages tables.
 func (kept) Check(ctx context.Context, cfg *config.Config, at backup.Kept, path string) string {
 	if !mine(cfg, at) {
 		return ""
@@ -90,15 +88,14 @@ func (kept) Check(ctx context.Context, cfg *config.Config, at backup.Kept, path 
 	})
 	switch {
 	case err != nil:
-		return "SQLite can't read its tables: " + err.Error()
+		return "SQLite could not read its tables: " + err.Error()
 	case tables < 2:
-		return "it holds no sessions and messages tables, so it is no database of sessions"
+		return "missing sessions and messages tables, so it is not a valid session database"
 	}
 	return ""
 }
 
-// How many sessions and messages a database of sessions holds, both read on one connection so they agree. A database that is not one of
-// sessions, or that can't be read, is not counted, which never means it holds none
+// Tally counts sessions and messages in a single read-only transaction, returning false if the file is missing or unreadable.
 func (kept) Tally(ctx context.Context, at backup.Kept, path string) ([]backup.Tally, bool) {
 	if !sessions(at) || !fsx.IsFile(path) {
 		return nil, false
@@ -116,24 +113,21 @@ func (kept) Tally(ctx context.Context, at backup.Kept, path string) ([]backup.Ta
 	return []backup.Tally{{N: rows, What: "sessions"}, {N: messages, What: "messages"}}, true
 }
 
-// Raises the epoch and admission numbers of the private copy at staged to those the database of sessions at live handed out, where those of
-// live are higher, in one transaction, so a restore of the copy over live never hands a number out again. A live that is not there has
-// handed none out. A live whose numbers can't be read refuses the restore, and so does a copy without the table of numbers while live has
-// some, since the store would number from one again
+// Floor raises AUTOINCREMENT sequences in staged to at least live's values so restored databases do not reuse epoch or admission IDs.
+// It returns an error if either database cannot be read or staged is missing sqlite_sequence.
 func (kept) Floor(ctx context.Context, cfg *config.Config, at backup.Kept, staged, live string) (bool, error) {
 	if !mine(cfg, at) {
 		return false, nil
 	}
 	want, err := numbers(ctx, live)
 	if err != nil {
-		return false, fmt.Errorf("The epoch and admission numbers of the session database at %s can't be read, so a restore over it is "+
-			"refused, because it could hand a number out again. Use Rescue in /storage to copy its sessions into a separate new database "+
-			"instead. SQLite said: %s.", live, strings.TrimSuffix(err.Error(), "."))
+		return false, fmt.Errorf("Cannot read epoch and admission sequences from the session database at %s. Restore refused to prevent "+
+			"ID reuse. Use Rescue in /storage to copy sessions into a new database instead. SQLite error: %s.", live, strings.TrimSuffix(err.Error(), "."))
 	}
 	have, err := numbers(ctx, staged)
 	if err != nil {
-		return false, fmt.Errorf("The epoch and admission numbers of the copy of the session database restored over %s can't be read, so "+
-			"it was not restored. SQLite said: %s.", live, strings.TrimSuffix(err.Error(), "."))
+		return false, fmt.Errorf("Cannot read epoch and admission sequences from the backup copy for %s. Restore aborted. SQLite error: %s.",
+			live, strings.TrimSuffix(err.Error(), "."))
 	}
 	raise := map[string]int64{}
 	for _, table := range sequenced {
@@ -145,14 +139,12 @@ func (kept) Floor(ctx context.Context, cfg *config.Config, at backup.Kept, stage
 		return false, nil
 	}
 	if err := raised(ctx, staged, raise); err != nil {
-		return false, fmt.Errorf("The epoch and admission numbers of the copy of the session database restored over %s could not be raised "+
-			"to those it handed out, so it was not restored: %s", live, err.Error())
+		return false, fmt.Errorf("Failed to raise epoch and admission sequences in the backup copy for %s. Restore aborted: %s", live, err.Error())
 	}
 	return true, nil
 }
 
-// numbers reads the AUTOINCREMENT numbers of the sequenced tables of the database at path on a connection that can't write. A file that is
-// not there, and a database without the table of numbers, has none
+// numbers reads the AUTOINCREMENT sequences for sequenced tables from path, returning an empty map if missing.
 func numbers(ctx context.Context, path string) (map[string]int64, error) {
 	found := map[string]int64{}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -182,7 +174,7 @@ func numbers(ctx context.Context, path string) (map[string]int64, error) {
 	return found, err
 }
 
-// raised raises the AUTOINCREMENT numbers of the private copy at path to those in raise, in one transaction on a connection of its own
+// raised updates sqlite_sequence in path to at least the values in raise within a single transaction.
 func raised(ctx context.Context, path string, raise map[string]int64) error {
 	uri, err := sqlitex.URI(path, "mode=rw&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -200,8 +192,8 @@ func raised(ctx context.Context, path string, raise map[string]int64) error {
 		return err
 	}
 	if present == 0 {
-		return errors.New("the copy has no table of epoch and admission numbers, so the store would number them from one again. Use " +
-			"Rescue in /storage to copy its sessions into a separate new database instead.")
+		return errors.New("backup copy is missing the sqlite_sequence table for epoch and admission IDs. Use Rescue in /storage to copy " +
+			"sessions into a new database instead.")
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

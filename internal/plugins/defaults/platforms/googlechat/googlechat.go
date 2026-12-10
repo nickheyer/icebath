@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/googlechat/terminal"
 )
 
-// Google Chat: a Chat app of the profile's own in Google Workspace, which reads what people write through a Pub/Sub subscription or
-// an address Google posts to, and its own variable of the project kept from the agent's commands
+// Register registers the Google Chat platform plugin (Pub/Sub or HTTP webhook delivery and project env management).
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

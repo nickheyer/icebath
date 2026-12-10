@@ -12,10 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Item not found, as the security tool exits for errSecItemNotFound
+// Exit code returned by /usr/bin/security for errSecItemNotFound.
 const macItemNotFound = 44
 
-// The login keychain through the security tool every Mac ships, the secret written on its stdin and never in its arguments
+// macKeyring accesses the macOS login keychain via /usr/bin/security, passing secrets on stdin.
 type macKeyring struct{ tool string }
 
 func nativeKeyring() (keyring, error) {
@@ -50,7 +50,7 @@ func (k macKeyring) get(service, account string) (string, bool, error) {
 	return strings.TrimSuffix(out, "\n"), true, nil
 }
 
-// Double quoted word of the security tool's interactive parser
+// securityQuote escapes a string for /usr/bin/security interactive mode.
 func securityQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
@@ -58,7 +58,7 @@ func securityQuote(s string) string {
 func (k macKeyring) set(service, account, secret string) error {
 	line := fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", securityQuote(service), securityQuote(account), securityQuote(secret))
 	if _, _, err := k.run(line, "-i"); err != nil {
-		return &keyringError{"PasswordSetError", "The keychain did not keep the key: " + strs.Full(err.Error())}
+		return &keyringError{"PasswordSetError", "Keychain failed to store the key: " + strs.Full(err.Error())}
 	}
 	return nil
 }
@@ -66,10 +66,10 @@ func (k macKeyring) set(service, account, secret string) error {
 func (k macKeyring) remove(service, account string) error {
 	_, code, err := k.run("", "delete-generic-password", "-s", service, "-a", account)
 	if code == macItemNotFound {
-		return &keyringError{"PasswordDeleteError", "The keychain has no such entry."}
+		return &keyringError{"PasswordDeleteError", "Keychain entry not found."}
 	}
 	if err != nil {
-		return &keyringError{"PasswordDeleteError", "The keychain did not delete the entry: " + strs.Full(err.Error())}
+		return &keyringError{"PasswordDeleteError", "Keychain failed to delete the entry: " + strs.Full(err.Error())}
 	}
 	return nil
 }

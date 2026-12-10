@@ -11,9 +11,8 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The profile's own skills with what the hub and the curator keep of them, and the copies the curator took. The changes to skills and
-// to the agent's notes held for approval, which a restore must bring back for the user to answer. The skills plugins bring are copied in
-// again from the plugins, and the locks of the skills folder and of the queues belong to the icebaths running now
+// User skills, hub/curator metadata, curator backups, and pending skill or memory changes for approval.
+// Plugin-installed skills are copied again from plugins, and skill or queue lock files belong to active processes.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "skills", Title: "Skills"},

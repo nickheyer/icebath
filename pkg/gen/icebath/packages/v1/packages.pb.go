@@ -22,17 +22,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a line of a job reads
+// Severity or style hint for a streamed log line.
 type Tone int32
 
 const (
 	Tone_TONE_UNSPECIFIED Tone = 0
-	// The heading of a step
+	// Step header.
 	Tone_TONE_STEP Tone = 1
 	Tone_TONE_GOOD Tone = 2
 	Tone_TONE_WARN Tone = 3
 	Tone_TONE_BAD  Tone = 4
-	// Said by the way, such as where a file is
+	// Secondary informational detail, such as a file path.
 	Tone_TONE_DIM Tone = 5
 )
 
@@ -83,20 +83,20 @@ func (Tone) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{0}
 }
 
-// Where a program stands on this machine
+// Installation state of a program on the machine.
 type State int32
 
 const (
 	State_STATE_UNSPECIFIED State = 0
-	// Not installed
+	// Not installed.
 	State_STATE_ABSENT State = 1
-	// Installed as this build of icebath pins it
+	// Installed at the build-pinned version.
 	State_STATE_CURRENT State = 2
-	// Installed at another version than its pin, or a Python set built with older versions
+	// Installed at a different version than pinned, or a Python set built with older package versions.
 	State_STATE_OUTDATED State = 3
-	// Recorded as installed, but its files are gone or no longer run
+	// Marked as installed, but files are missing or non-functional.
 	State_STATE_BROKEN State = 4
-	// No build of it for this machine
+	// No compatible build exists for this platform.
 	State_STATE_UNSUPPORTED State = 5
 )
 
@@ -147,7 +147,7 @@ func (State) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{1}
 }
 
-// What a run changed
+// Operation type for a historical run.
 type Kind int32
 
 const (
@@ -209,11 +209,11 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{2}
 }
 
-// What shows a job's output: a terminal that redraws statuses in place, or plain lines
+// Output formatting options for streaming job events.
 type Terminal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Live  bool                   `protobuf:"varint,1,opt,name=live,proto3" json:"live,omitempty"`
-	// Columns of that terminal
+	// Terminal column width.
 	Width         int32 `protobuf:"varint,2,opt,name=width,proto3" json:"width,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -315,7 +315,7 @@ func (x *Line) GetTone() Tone {
 	return Tone_TONE_UNSPECIFIED
 }
 
-// One step of a running job
+// Progress event from a streaming package operation.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -397,12 +397,12 @@ type isEvent_Kind interface {
 }
 
 type Event_Line struct {
-	// A line of what happened
+	// Log line describing an action or outcome.
 	Line *Line `protobuf:"bytes,1,opt,name=line,proto3,oneof"`
 }
 
 type Event_Status struct {
-	// What goes on now, shown in place of the last status until the next line
+	// Transient status text replacing the previous status until the next log line.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3,oneof"`
 }
 
@@ -416,12 +416,12 @@ func (*Event_Status) isEvent_Kind() {}
 
 func (*Event_Done) isEvent_Kind() {}
 
-// How the job ended
+// Final completion status for a streaming job.
 type Done struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It did all it was asked
+	// True if the operation completed successfully.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// A failure the job did not say as a line
+	// Error message if the failure was not already emitted as a log line.
 	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -473,7 +473,7 @@ func (x *Done) GetError() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose choices the programs are listed with, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -516,38 +516,38 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
-// A program icebath downloads for a feature, or a set of Python packages a feature runs in
+// Managed binary or Python package set for a feature.
 type Program struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name it installs by, and what a user calls it
+	// Package identifier and display title.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it does, and the feature that needs it, the heading it is listed under
+	// Short description and the owning feature section title.
 	About   string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Feature string `protobuf:"bytes,4,opt,name=feature,proto3" json:"feature,omitempty"`
 	State   State  `protobuf:"varint,5,opt,name=state,proto3,enum=icebath.packages.v1.State" json:"state,omitempty"`
-	// Why it can't be installed on this machine, empty when it can
+	// Reason this package cannot be installed on this machine, if unsupported.
 	Unsupported string `protobuf:"bytes,6,opt,name=unsupported,proto3" json:"unsupported,omitempty"`
-	// A set of Python packages rather than a program of its own: installed, updated and removed, never pinned to a version
+	// True for a Python package set (cannot be pinned to a single version).
 	Python bool `protobuf:"varint,7,opt,name=python,proto3" json:"python,omitempty"`
-	// Version installed, empty when none is
+	// Currently installed version, if installed.
 	Version string `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`
-	// Version pinned, the one an install brings, empty when none is
+	// Active pinned version used during installation, if any.
 	Pinned string `protobuf:"bytes,9,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// Version this build of icebath pins, which a pin of the user's own replaces
+	// Default version pinned by this icebath build, unless overridden by a user pin.
 	Build string `protobuf:"bytes,10,opt,name=build,proto3" json:"build,omitempty"`
-	// Installed only when asked for, and installed with the others though optional
+	// Optional and default installation flags.
 	Optional bool `protobuf:"varint,11,opt,name=optional,proto3" json:"optional,omitempty"`
 	Default  bool `protobuf:"varint,12,opt,name=default,proto3" json:"default,omitempty"`
-	// A default the profile removed, which its installs skip
+	// True if this default package was explicitly removed by the profile.
 	Removed bool `protobuf:"varint,13,opt,name=removed,proto3" json:"removed,omitempty"`
-	// What is installed that needs it, as a user calls each, which keeps it from being removed
+	// Display names of installed dependents blocking removal.
 	NeededBy []string `protobuf:"bytes,14,rep,name=needed_by,json=neededBy,proto3" json:"needed_by,omitempty"`
-	// The profile uses it: icebath needs it, it is a default the profile kept, or the profile installed it or a feature of it ran it
+	// True if used by the profile (required, kept default, explicitly installed, or used by a feature).
 	Used bool `protobuf:"varint,15,opt,name=used,proto3" json:"used,omitempty"`
-	// Another profile uses it, so removing it from this one keeps it on this machine
+	// True if another profile also uses this package, preventing machine-wide deletion.
 	Shared bool `protobuf:"varint,16,opt,name=shared,proto3" json:"shared,omitempty"`
-	// A Python set worked out again for newer packages than this build pins
+	// True if this Python set was resolved to newer packages than the build-pinned versions.
 	Updated       bool `protobuf:"varint,17,opt,name=updated,proto3" json:"updated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -748,10 +748,10 @@ func (x *ListResponse) GetPrograms() []*Program {
 
 type InstallRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the programs are installed for, whose settings the downloads go out with, the one in use when empty
+	// Target profile for installation and download settings; defaults to the active profile if empty.
 	Profile  string    `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Programs and Python sets, by name. None for the programs icebath needs and the defaults the profile did not remove
+	// Program and Python set names to install; installs required and non-removed defaults if empty.
 	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -872,7 +872,7 @@ type CheckRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Programs and Python sets to check, by name. None for every installed one and the Python environments of the profile's features
+	// Program and Python set names to check; checks all installed items and feature environments if empty.
 	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -932,7 +932,7 @@ func (x *CheckRequest) GetNames() []string {
 type UpdatesRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Programs and Python sets to look up, every program a user can update when empty
+	// Program and Python set names to check for updates; checks all updatable programs if empty.
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -982,16 +982,16 @@ func (x *UpdatesRequest) GetNames() []string {
 	return nil
 }
 
-// What an update would move one program to on the machine the server runs on, whose pins are its own
+// Available update details for a single program on the server.
 type Newer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Version pinned now, empty when none is, and the newest upstream offers
+	// Current pinned version (if any) and latest upstream version.
 	Pinned string `protobuf:"bytes,2,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	Newest string `protobuf:"bytes,3,opt,name=newest,proto3" json:"newest,omitempty"`
-	// Upstream rebuilt the version pinned, so it stays and takes the newer downloads
+	// True if upstream republished the currently pinned version with updated artifacts.
 	Rebuilt bool `protobuf:"varint,4,opt,name=rebuilt,proto3" json:"rebuilt,omitempty"`
-	// Why its newest version could not be found, empty when it was
+	// Error message if checking the latest version failed.
 	Failure       string `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1064,14 +1064,13 @@ func (x *Newer) GetFailure() string {
 
 type UpdatesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Programs that would move, and those whose newest version could not be found
+	// Programs with available updates or lookup failures.
 	Programs []*Newer `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
-	// Python sets an update installs again, as a user calls them: those named, worked out again for the newest packages they allow, otherwise
-	// those built with older versions than icebath pins now
+	// Display names of Python sets that would be resolved and reinstalled.
 	Sets []string `protobuf:"bytes,2,rep,name=sets,proto3" json:"sets,omitempty"`
-	// Python packages the profile's features installed in environments of their own, moved to the newest their requirements allow
+	// Feature Python environments with packages eligible for upgrade within constraints.
 	Environments []string `protobuf:"bytes,3,rep,name=environments,proto3" json:"environments,omitempty"`
-	// Node packages the profile's features installed, updated in the folders they are in
+	// Directories containing feature Node packages that would be updated.
 	Node          []string `protobuf:"bytes,4,rep,name=node,proto3" json:"node,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1139,8 +1138,7 @@ type UpdateRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Programs and Python sets to update. When empty every program, the Python sets built with older versions and the packages the profile's
-	// features installed
+	// Programs and Python sets to update; updates all programs, outdated sets, and feature packages if empty.
 	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1202,7 +1200,7 @@ type PinRequest struct {
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	Name     string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Version to pin, empty to put back the one this build pins, or the packages it pins for a Python set
+	// Target version to pin; empty resets to the build-pinned version or packages.
 	Version       string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1320,7 +1318,7 @@ func (x *CleanRequest) GetTerminal() *Terminal {
 
 type EnvRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Programs whose variables are composed, every pinned one when empty
+	// Program names for merging environment variables; uses all pinned programs if empty.
 	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1451,15 +1449,15 @@ func (x *HistoryRequest) GetProfile() string {
 	return ""
 }
 
-// One thing a run did to one program
+// Outcome of a single program step within a run.
 type Step struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a user calls what it was about
+	// Display name of the target program.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Ok   bool   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What happened, such as the version it moved to, or why it failed
+	// Outcome details, such as the new version or failure reason.
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
-	// File holding the whole output of what failed, empty when there is none
+	// Log file path containing full output on failure, if any.
 	Log           string                 `protobuf:"bytes,4,opt,name=log,proto3" json:"log,omitempty"`
 	At            *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1531,19 +1529,19 @@ func (x *Step) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// One run of an install, removal, check, update, pin or clean: what it was about, each step, its warnings and how it ended
+// Historical package operation record.
 type Run struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Kind    Kind                   `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.packages.v1.Kind" json:"kind,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=started,proto3" json:"started,omitempty"`
-	// Unset when it did not finish
+	// Completion timestamp; unset if the run did not finish.
 	Finished *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=finished,proto3" json:"finished,omitempty"`
 	Ok       bool                   `protobuf:"varint,4,opt,name=ok,proto3" json:"ok,omitempty"`
-	// Programs it was about, every one when empty
+	// Target package names; empty if the run targeted all packages.
 	Names    []string `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty"`
 	Steps    []*Step  `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
 	Warnings []string `protobuf:"bytes,7,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// Why it refused to install something, empty when it did not
+	// Reason the operation refused to install a package, if any.
 	Refusal       string `protobuf:"bytes,8,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1682,7 +1680,7 @@ func (x *HistoryResponse) GetRuns() []*Run {
 type LogRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// File of the log, as a step names it
+	// Log file path as returned in a step record.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

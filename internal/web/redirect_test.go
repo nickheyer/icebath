@@ -23,8 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// TestSendKeepsCredentialsOnTheirOrigin checks that a call sends its secret header and secret query parameter to the first URL and to a
-// redirect on the same origin, and that a redirect to another scheme, host or port gets neither, and no Referer
+// TestSendKeepsCredentialsOnTheirOrigin verifies that secret headers and query params are sent only on the initial origin and stripped across scheme, host, or port changes.
 func TestSendKeepsCredentialsOnTheirOrigin(t *testing.T) {
 	o := serve(t)
 	cfg := profile(t)
@@ -41,18 +40,17 @@ func TestSendKeepsCredentialsOnTheirOrigin(t *testing.T) {
 		send()
 		o.check(t, c, "X-Api-Key", "header-secret")
 	}
-	// A chain that leaves the origin and then returns to it stays without credentials
+	// Redirecting off-origin and back must not restore stripped credentials.
 	o.route(o.other+"/bounce", o.home+"/back")
 	send()
 	hops := o.taken()
 	if len(hops) != 3 || hops[2].path != "/back" || hops[2].header.Get("X-Api-Key") != "" || hops[2].query.Has("apikey") ||
 		hops[2].referer != "" {
-		t.Fatalf("a chain back to the first origin took %+v", hops)
+		t.Fatalf("unexpected hop chain after off-origin bounce: %+v", hops)
 	}
 }
 
-// TestSendKeepsTheBodyOnItsOrigin checks that a 307 redirect sends the request body again on the same origin, and that Send stops before
-// a redirect would send it to another scheme, host or port
+// TestSendKeepsTheBodyOnItsOrigin verifies that 307 redirects resend the body on the same origin and abort before crossing origins.
 func TestSendKeepsTheBodyOnItsOrigin(t *testing.T) {
 	o := serve(t)
 	cfg := profile(t)
@@ -64,15 +62,14 @@ func TestSendKeepsTheBodyOnItsOrigin(t *testing.T) {
 		switch {
 		case c.kept && (err != nil || len(hops) != 2 || hops[1].path != "/next" || hops[1].body != `{"query":"words"}` ||
 			hops[1].header.Get("X-Api-Key") != "header-secret"):
-			t.Errorf("%s: the body on the same origin came to %+v: %v", c.name, hops, err)
+			t.Errorf("%s: same-origin body redirect got hops=%+v, err=%v", c.name, hops, err)
 		case !c.kept && (!errors.Is(err, errBodyElsewhere) || len(hops) != 1):
-			t.Errorf("%s: the body bound for another origin came to %+v: %v", c.name, hops, err)
+			t.Errorf("%s: cross-origin body redirect got hops=%+v, err=%v", c.name, hops, err)
 		}
 	}
 }
 
-// TestClientKeepsCredentialsOnTheirOrigin checks the same rule on Client, where Go by default keeps an Authorization header across a
-// change of scheme or port on one host, and checks that a refused redirect message leaves out every credential
+// TestClientKeepsCredentialsOnTheirOrigin verifies that Client strips Authorization headers on scheme/port changes and redacts credentials in blocked redirect errors.
 func TestClientKeepsCredentialsOnTheirOrigin(t *testing.T) {
 	o := serve(t)
 	cfg := profile(t)
@@ -105,12 +102,11 @@ func TestClientKeepsCredentialsOnTheirOrigin(t *testing.T) {
 	err = client.CheckRedirect(next, []*http.Request{first})
 	blocked, ok := errors.AsType[*BlockedError](err)
 	if !ok || blocked.Message != "Blocked redirect to private/internal address: http://10.0.0.1/next" {
-		t.Fatalf("a refused redirect says %v", err)
+		t.Fatalf("blocked redirect error = %v", err)
 	}
 }
 
-// TestClientStopsAtTheRedirectLimit checks that Client follows a redirect loop on one origin for 10 requests and then stops with an error
-// that is not a BlockedError
+// TestClientStopsAtTheRedirectLimit verifies that Client aborts a same-origin redirect loop after 10 requests with a non-BlockedError.
 func TestClientStopsAtTheRedirectLimit(t *testing.T) {
 	o := serve(t)
 	cfg := profile(t)
@@ -121,15 +117,14 @@ func TestClientStopsAtTheRedirectLimit(t *testing.T) {
 	}
 	hops := o.taken()
 	if err == nil || len(hops) != 10 {
-		t.Fatalf("a redirect loop ended with %v after %d requests", err, len(hops))
+		t.Fatalf("redirect loop returned %v after %d requests", err, len(hops))
 	}
 	if _, ok := errors.AsType[*BlockedError](err); ok {
-		t.Fatalf("a redirect loop was refused as a blocked address: %v", err)
+		t.Fatalf("redirect loop returned BlockedError: %v", err)
 	}
 }
 
-// TestSendStopsAtTheRedirectLimit checks that Send follows a redirect loop on one origin for 10 requests and then stops with an error
-// that is neither a BlockedError nor the body refusal
+// TestSendStopsAtTheRedirectLimit verifies that Send aborts a same-origin redirect loop after 10 requests without returning BlockedError or errBodyElsewhere.
 func TestSendStopsAtTheRedirectLimit(t *testing.T) {
 	o := serve(t)
 	cfg := profile(t)
@@ -138,21 +133,19 @@ func TestSendStopsAtTheRedirectLimit(t *testing.T) {
 		Timeout: 10 * time.Second})
 	hops := o.taken()
 	if err == nil || len(hops) != 10 {
-		t.Fatalf("a redirect loop ended with %v after %d requests", err, len(hops))
+		t.Fatalf("send redirect loop returned %v after %d requests", err, len(hops))
 	}
 	if _, ok := errors.AsType[*BlockedError](err); ok || errors.Is(err, errBodyElsewhere) {
-		t.Fatalf("a redirect loop was refused for another reason: %v", err)
+		t.Fatalf("unexpected error type for redirect loop: %v", err)
 	}
 	for i, hop := range hops {
 		if hop.path != "/loop" || hop.header.Get("X-Api-Key") != "header-secret" {
-			t.Fatalf("request %d of the loop came in the form %+v", i, hop)
+			t.Fatalf("hop %d = %+v, want /loop with X-Api-Key", i, hop)
 		}
 	}
 }
 
-// TestSendChecksRedirectsOffTheOrigin checks Send with private addresses refused and the first address on loopback. A redirect on the
-// first origin is followed, and a redirect to another scheme, host or port on loopback never gets a request. Through the Configured
-// transport, a hop to another origin cannot connect to a private address, and a hop back on the first origin goes through again
+// TestSendChecksRedirectsOffTheOrigin verifies that Send and Configured allow same-origin loopback redirects while blocking cross-origin redirects to private addresses.
 func TestSendChecksRedirectsOffTheOrigin(t *testing.T) {
 	o := serve(t)
 	cfg := profile(t)
@@ -167,7 +160,7 @@ func TestSendChecksRedirectsOffTheOrigin(t *testing.T) {
 	}
 	o.route(o.home+"/next", "")
 	if err := send(); err != nil || len(o.taken()) != 2 {
-		t.Fatalf("a redirect on the first origin ended with %v after %+v", err, o.taken())
+		t.Fatalf("same-origin redirect got err=%v, hops=%+v", err, o.taken())
 	}
 	for _, c := range o.cases() {
 		if c.kept {
@@ -176,7 +169,7 @@ func TestSendChecksRedirectsOffTheOrigin(t *testing.T) {
 		o.route(c.to, "")
 		err := send()
 		if _, ok := errors.AsType[*BlockedError](err); !ok || len(o.taken()) != 1 {
-			t.Errorf("%s: a redirect into a private network ended with %v after %+v", c.name, err, o.taken())
+			t.Errorf("%s: cross-origin private redirect got err=%v, hops=%+v", c.name, err, o.taken())
 		}
 	}
 	g := Configured(cfg, httpx.Transport(cfg.Getenv)).Transport.(*guarded)
@@ -198,25 +191,21 @@ func TestSendChecksRedirectsOffTheOrigin(t *testing.T) {
 	o.route("", "")
 	first, err := ask(o.home+"/first", nil)
 	if err != nil {
-		t.Fatalf("the first request failed: %v", err)
+		t.Fatalf("first request failed: %v", err)
 	}
 	away, err := ask(o.other+"/away", first)
 	if _, ok := errors.AsType[*BlockedError](err); !ok {
-		t.Fatalf("a hop to another origin connected to a private address: %v", err)
+		t.Fatalf("cross-origin hop was not blocked: %v", err)
 	}
 	if _, err := ask(o.home+"/back", away); err != nil {
-		t.Fatalf("a hop back on the first origin failed: %v", err)
+		t.Fatalf("same-origin return hop failed: %v", err)
 	}
 	if taken := o.taken(); len(taken) != 2 || taken[0].path != "/first" || taken[1].path != "/back" {
-		t.Fatalf("the servers took %+v", taken)
+		t.Fatalf("unexpected recorded hops: %+v", taken)
 	}
 }
 
-// TestClientDialsAPortlessProxy checks Client with private addresses refused and a profile proxy on a private or loopback address, written
-// with and without a port. Client dials the address that Go's transport dials for the proxy, the default port of the proxy scheme when
-// none is written, without the address check, and it still checks every other address on the proxy's host. Each dial runs with a context
-// that has ended, so a dial that passes the check stops before it connects, and an address that the check refuses stops with a
-// BlockedError first
+// TestClientDialsAPortlessProxy verifies that Client exempts the configured proxy address (including default ports) from private-IP checks while blocking other private targets.
 func TestClientDialsAPortlessProxy(t *testing.T) {
 	t.Setenv(config.ManagedDirEnv, filepath.Join(t.TempDir(), "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
@@ -245,24 +234,22 @@ func TestClientDialsAPortlessProxy(t *testing.T) {
 			t.Fatal(err)
 		}
 		if via, err := transport.Proxy(request); err != nil || via == nil {
-			t.Fatalf("%s: the request goes through %v, %v", c.proxy, via, err)
+			t.Fatalf("%s: proxy lookup returned (%v, %v)", c.proxy, via, err)
 		}
 		_, err = transport.DialContext(ended, "tcp", c.dialed)
 		if _, blocked := errors.AsType[*BlockedError](err); blocked || !errors.Is(err, context.Canceled) {
-			t.Errorf("%s: the dial of the proxy at %s gave %v", c.proxy, c.dialed, err)
+			t.Errorf("%s: proxy dial %s returned %v, want context.Canceled", c.proxy, c.dialed, err)
 		}
 		_, err = transport.DialContext(ended, "tcp", c.beside)
 		if _, blocked := errors.AsType[*BlockedError](err); !blocked {
-			t.Errorf("%s: the dial of %s beside the proxy gave %v", c.proxy, c.beside, err)
+			t.Errorf("%s: non-proxy private dial %s returned %v, want BlockedError", c.proxy, c.beside, err)
 		}
 	}
 }
 
-// TestProxyAddressIsWhatGoDials checks proxyAddress against the address that Go's transport dials for each proxy: the port written or the
-// default port of the scheme, an IPv6 host in brackets, and a host in capitals or with letters outside ASCII. The dial stops at once, so
-// nothing reaches the network
+// TestProxyAddressIsWhatGoDials verifies that proxyAddress matches the host:port string Go's Transport dials (including default ports, IPv6 brackets, and IDNA hosts).
 func TestProxyAddressIsWhatGoDials(t *testing.T) {
-	stop := errors.New("the dial stops here")
+	stop := errors.New("stop dial")
 	for _, raw := range []string{"http://proxy.example.test", "https://proxy.example.test", "socks5://proxy.example.test",
 		"socks5h://proxy.example.test", "http://proxy.example.test:3128", "http://PROXY.Example.TEST", "http://[fd00::9]",
 		"http://[fd00::9]:3128", "http://прокси.example.test", "https://Прокси.example.test:8443", "http://10.0.0.7"} {
@@ -283,15 +270,15 @@ func TestProxyAddressIsWhatGoDials(t *testing.T) {
 			response.Body.Close()
 		}
 		if !errors.Is(err, stop) {
-			t.Fatalf("%s: the request ended with %v", raw, err)
+			t.Fatalf("%s: Get returned %v, want stop", raw, err)
 		}
 		if want := strings.ToLower(<-dialed); proxyAddress(via) != want {
-			t.Errorf("%s: proxyAddress gives %q, and Go dials %q", raw, proxyAddress(via), want)
+			t.Errorf("%s: proxyAddress = %q, want %q", raw, proxyAddress(via), want)
 		}
 	}
 }
 
-// profile returns settings for the default profile with the web settings that Client reads. Private addresses are allowed
+// profile creates a test config with PrivateURLs enabled.
 func profile(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -309,7 +296,7 @@ func profile(t *testing.T) *config.Config {
 	return cfg
 }
 
-// hop is one request that a test server took
+// hop records a single request received by the test server.
 type hop struct {
 	secure                    bool
 	host, path, referer, body string
@@ -317,16 +304,13 @@ type hop struct {
 	query                     url.Values
 }
 
-// redirect is one redirect target, and whether the first request's credentials may follow it
+// redirect describes a redirect target and whether credentials should remain attached.
 type redirect struct {
 	name, to string
 	kept     bool
 }
 
-// origins serves one handler at four addresses on loopback. home is plain HTTP, secure is TLS on the same port, mapped is the home port
-// under its IPv4-mapped IPv6 host, and other is plain HTTP on a second port. /start redirects to the address in to, /bounce redirects to
-// the address in back, and both pass the query along. /post answers 307 with the address in to, so the body goes again, and /loop
-// redirects to itself
+// origins serves plain HTTP, TLS on the same port, IPv4-mapped IPv6, and a second port for redirect tests.
 type origins struct {
 	home, secure, mapped, other string
 
@@ -335,7 +319,7 @@ type origins struct {
 	hops     []hop
 }
 
-// serve starts the test servers and trusts their TLS certificate through SSL_CERT_FILE, which every client in the profile reads
+// serve starts the multi-origin test server and sets SSL_CERT_FILE for its certificate.
 func serve(t *testing.T) *origins {
 	t.Helper()
 	o := &origins{}
@@ -374,7 +358,7 @@ func serve(t *testing.T) *origins {
 	return o
 }
 
-// cases returns a redirect on the same origin and one redirect for each change of scheme, host and port
+// cases returns same-origin and cross-scheme/host/port redirect test cases.
 func (o *origins) cases() []redirect {
 	return []redirect{
 		{"same origin", o.home + "/next", true},
@@ -384,14 +368,14 @@ func (o *origins) cases() []redirect {
 	}
 }
 
-// route sets where /start and /bounce redirect, and forgets the requests taken so far
+// route configures redirect targets and resets recorded hops.
 func (o *origins) route(to, back string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.to, o.back, o.hops = to, back, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns a copy of recorded hops.
 func (o *origins) taken() []hop {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -424,34 +408,33 @@ func (o *origins) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// check compares the two requests from the last call with the rule for the redirect: the first request has the secret header and the
-// secret query parameter, and the next request has both only on the same origin. The plain query parameter always goes along
+// check asserts that the initial request sent secrets and the redirected hop retained or stripped them per c.kept.
 func (o *origins) check(t *testing.T, c redirect, name, value string) {
 	t.Helper()
 	hops := o.taken()
 	if len(hops) != 2 {
-		t.Fatalf("%s: the servers took %+v", c.name, hops)
+		t.Fatalf("%s: recorded %d hops: %+v", c.name, len(hops), hops)
 	}
 	first, next := hops[0], hops[1]
 	if first.path != "/start" || first.header.Get(name) != value || first.query.Get("apikey") != "query-secret" {
-		t.Fatalf("%s: the first request came in the form %+v", c.name, first)
+		t.Fatalf("%s: unexpected first hop: %+v", c.name, first)
 	}
 	to, err := url.Parse(c.to)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if next.path != "/next" || next.host != to.Host || next.secure != (to.Scheme == "https") || next.query.Get("q") != "words" {
-		t.Fatalf("%s: the redirect came in the form %+v", c.name, next)
+		t.Fatalf("%s: unexpected redirect hop: %+v", c.name, next)
 	}
 	if c.kept && (next.header.Get(name) != value || next.query.Get("apikey") != "query-secret") {
-		t.Errorf("%s: a redirect on the same origin lost its credentials: %+v", c.name, next)
+		t.Errorf("%s: same-origin redirect dropped credentials: %+v", c.name, next)
 	}
 	if !c.kept && (next.header.Get(name) != "" || next.query.Has("apikey") || next.referer != "") {
-		t.Errorf("%s: a redirect to another origin got a credential: %+v", c.name, next)
+		t.Errorf("%s: cross-origin redirect leaked credentials: %+v", c.name, next)
 	}
 }
 
-// side is one half of a shared port: a listener for the connections that sniff passes to it
+// side is a net.Listener fed by sniff for plaintext or TLS connections.
 type side struct {
 	net.Listener
 	conns chan net.Conn
@@ -481,8 +464,7 @@ func (s *side) pass(conn net.Conn) {
 	}
 }
 
-// sniff passes each connection on the shared listener to the sealed side when its first byte starts a TLS handshake, and to the
-// cleartext side otherwise
+// sniff routes incoming connections on shared to sealed (TLS) or cleartext based on the first byte.
 func sniff(shared net.Listener, cleartext, sealed *side) {
 	for {
 		conn, err := shared.Accept()
@@ -507,7 +489,7 @@ func sniff(shared net.Listener, cleartext, sealed *side) {
 	}
 }
 
-// peeked is a connection that reads the byte that sniff looked at first, then the rest
+// peeked replays the peeked first byte before reading from the underlying connection.
 type peeked struct {
 	net.Conn
 	reader *bufio.Reader

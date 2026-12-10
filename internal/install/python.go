@@ -12,13 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Name icebath is published under on PyPI, and the name its files carry in a Python environment
+// PyPI package and distribution metadata prefix.
 const (
 	PyPIName  = "icebath-cli"
 	pypiFiles = "icebath_cli"
 )
 
-// Programs that install a wheel, as a user names them
+// Python installer tool names.
 const (
 	pipx   = "pipx"
 	uvTool = "uv tool"
@@ -26,7 +26,7 @@ const (
 	pip    = "pip"
 )
 
-// Version of Python a folder of an environment names: python3.12 of lib, 3.12 of a macOS user base, Python312 of Windows
+// Patterns extracting Python minor versions from environment paths and pyvenv.cfg.
 var (
 	libPython     = regexp.MustCompile(`^python(3\.[0-9]+)$`)
 	versionFolder = regexp.MustCompile(`^(3\.[0-9]+)$`)
@@ -34,22 +34,21 @@ var (
 	venvVersion   = regexp.MustCompile(`^version(?:_info)?\s*=\s*(3\.[0-9]+)`)
 )
 
-// The Python environment pip, pipx or uv installed the wheel of icebath into, read from pip's own record of it
+// python describes the Python environment containing an installed icebath wheel.
 type python struct {
-	// Folder of the environment: a virtual environment, the base of the user's packages or the system's prefix
+	// Environment root prefix (venv, user base, or system prefix).
 	prefix string
-	// Record of the installed wheel, its dist-info folder, and the version it names
+	// Path to the .dist-info directory and recorded version.
 	record, version string
-	// Program that installed it: pipx, uv as a tool or into an environment, or pip
+	// Installer tool (pipx, uv tool, uv, or pip).
 	tool string
-	// The environment is a virtual one, otherwise the user's own or the system's
+	// Flags distinguishing virtualenvs and user-level installs from system installs.
 	venv, user bool
-	// Version of Python of the environment, such as 3.12; empty when it names none
+	// Detected Python version (for example 3.12), or empty if unknown.
 	python string
 }
 
-// The Python environment whose record names the program, false for a program no wheel installed: the environment whose scripts folder the
-// program is in, otherwise, for a copy pipx or uv made in its folder on PATH, the environment of pipx or uv whose program it is a copy of
+// pythonOf locates the Python environment owning exe, checking local script dirs and copied pipx/uv tool binaries.
 func pythonOf(exe string) (python, bool) {
 	if exe == "" {
 		return python{}, false
@@ -60,8 +59,7 @@ func pythonOf(exe string) (python, bool) {
 	return copied(exe)
 }
 
-// Site folders of an environment: lib/python3.X/site-packages and Debian's dist-packages, a macOS user base's lib/python/site-packages,
-// Windows' Lib\site-packages and the site-packages of a Windows user base
+// siteFolders returns candidate site-packages and dist-packages directories under prefix.
 func siteFolders(prefix string) []string {
 	var out []string
 	for _, pattern := range []string{"lib/python3*/site-packages", "lib/python3*/dist-packages", "lib/python3/dist-packages",
@@ -72,7 +70,7 @@ func siteFolders(prefix string) []string {
 	return out
 }
 
-// The record in a site folder of the environment that names the program, and what it says
+// recorded inspects .dist-info records under prefix to find the wheel owning exe.
 func recorded(prefix, exe string) (python, bool) {
 	for _, site := range siteFolders(prefix) {
 		infos, _ := filepath.Glob(filepath.Join(site, pypiFiles+"-*.dist-info"))
@@ -93,7 +91,7 @@ func recorded(prefix, exe string) (python, bool) {
 	return python{}, false
 }
 
-// Whether the RECORD of the dist-info names the program, each path of it relative to the site folder
+// lists reports whether the RECORD file inside info lists exe.
 func lists(info, site, exe string) bool {
 	f, err := os.Open(filepath.Join(info, "RECORD"))
 	if err != nil {
@@ -114,7 +112,7 @@ func lists(info, site, exe string) bool {
 	return false
 }
 
-// Version of Python of the environment, as its site folder, its own folder or its pyvenv.cfg names it. Empty when none does
+// pythonVersion extracts the Python version from site path, prefix name, or pyvenv.cfg.
 func pythonVersion(prefix, site string) string {
 	if m := libPython.FindStringSubmatch(filepath.Base(filepath.Dir(site))); m != nil {
 		return m[1]
@@ -135,7 +133,7 @@ func pythonVersion(prefix, site string) string {
 	return ""
 }
 
-// Program that installed the wheel: pipx and uv by the folders they keep their environments in, otherwise the installer pip's record names
+// installer determines whether the wheel was installed via pipx, uv, or pip.
 func installer(prefix, info string) string {
 	slashed := strings.ToLower(filepath.ToSlash(prefix))
 	switch {
@@ -158,7 +156,7 @@ func installer(prefix, info string) string {
 	}
 }
 
-// Environments pipx and uv keep icebath-cli in, which put their programs in a folder on PATH, copied where links can't be made
+// toolEnvironments returns candidate pipx and uv tool virtualenv paths for icebath-cli.
 func toolEnvironments() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -183,7 +181,7 @@ func toolEnvironments() []string {
 	return out
 }
 
-// Folders pipx and uv put the commands of their environments in
+// toolBins returns candidate pipx and uv tool binary directories.
 func toolBins() []string {
 	out := []string{os.Getenv("PIPX_BIN_DIR"), os.Getenv("UV_TOOL_BIN_DIR"), os.Getenv("XDG_BIN_HOME")}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -192,7 +190,7 @@ func toolBins() []string {
 	return out
 }
 
-// The environment of pipx or uv whose program the program is a copy of, which they make in their folder on PATH where they can't link
+// copied checks if exe is a copied launcher from a pipx or uv tool virtualenv.
 func copied(exe string) (python, bool) {
 	dir := folded(filepath.Dir(exe))
 	onPath := false
@@ -219,7 +217,7 @@ func copied(exe string) (python, bool) {
 	return python{}, false
 }
 
-// Whether two files hold the same bytes, by their digests
+// sameBytes reports whether files a and b have identical SHA-256 digests.
 func sameBytes(a, b string) bool {
 	one, err := fsx.Digest(a)
 	if err != nil {
@@ -229,8 +227,7 @@ func sameBytes(a, b string) bool {
 	return err == nil && one == two
 }
 
-// Command that runs the pip of the environment, as a user types it: its own Python for a virtual one, the Python of its version for the
-// user's or the system's
+// pipCommand returns the python -m pip invocation for this environment.
 func (p python) pipCommand() string {
 	switch {
 	case p.venv && runtime.GOOS == "windows":
@@ -247,7 +244,7 @@ func (p python) pipCommand() string {
 	return "python3 -m pip"
 }
 
-// Python a virtual environment was made with, empty for an environment that is no virtual one
+// interpreter returns the virtualenv Python executable path, or empty for non-venvs.
 func (p python) interpreter() string {
 	switch {
 	case !p.venv:
@@ -258,12 +255,11 @@ func (p python) interpreter() string {
 	return filepath.Join(p.prefix, "bin", "python")
 }
 
-// The command with what it runs in: an administrator's terminal or sudo for the system's packages, nothing more for the user's or an
-// environment's, and on Windows the wait for icebath to close, which Windows keeps a running program from being replaced or removed in
+// typed formats command with elevation (sudo/admin) if system-wide and Windows close instructions.
 func (p python) typed(command string) string {
 	if !p.venv && !p.user && p.tool == pip && !proc.Termux() {
 		if runtime.GOOS == "windows" {
-			command += " in a terminal run as administrator"
+			command += " from an administrator terminal"
 		} else {
 			command = "sudo " + command
 		}
@@ -274,7 +270,7 @@ func (p python) typed(command string) string {
 	return command + "."
 }
 
-// Words of what updates the program, whole sentences with the command of the tool that installed it
+// updating returns full update instructions for this Python environment.
 func (p python) updating() string {
 	switch p.tool {
 	case pipx:
@@ -295,8 +291,7 @@ func (p python) updating() string {
 	return p.tool + " installed icebath for every user, so update it with " + p.typed(p.pipCommand()+" install --upgrade "+PyPIName)
 }
 
-// removal returns why an uninstall keeps the program, as one statement that ends with the installing tool's command. A
-// program pip installed for every user needs sudo, or an administrator terminal on Windows.
+// removal returns a brief explanation and uninstall command for this Python environment.
 func (p python) removal() string {
 	switch p.tool {
 	case pipx:
@@ -314,36 +309,35 @@ func (p python) removal() string {
 	return removedBy(p.tool, command, system && runtime.GOOS == "windows")
 }
 
-// Words of what installs the program into the environment again, whole sentences with the command
+// repair returns instructions to reinstall the package into this Python environment.
 func (p python) repair() string {
 	switch p.tool {
 	case pipx:
-		return "Make its environment again with " + p.typed("pipx reinstall "+PyPIName)
+		return "Recreate the environment with " + p.typed("pipx reinstall "+PyPIName)
 	case uvTool:
-		return "Make its environment again with " + p.typed("uv tool install --force "+PyPIName)
+		return "Recreate the environment with " + p.typed("uv tool install --force "+PyPIName)
 	case uvPip:
-		return "Install it again with " + p.typed("uv pip install --reinstall --python "+p.prefix+" "+PyPIName)
+		return "Reinstall with " + p.typed("uv pip install --reinstall --python "+p.prefix+" "+PyPIName)
 	}
 	user := ""
 	if p.user {
 		user = " --user"
 	}
-	return "Install it again with " + p.typed(p.pipCommand()+" install"+user+" --force-reinstall "+PyPIName)
+	return "Reinstall with " + p.typed(p.pipCommand()+" install"+user+" --force-reinstall "+PyPIName)
 }
 
-// What the environment keeps of the program: the environment itself, the version of its record, who it is for, the command on PATH, and
-// whether the tool can work on it, which it can't once the Python a virtual environment was made with is gone
+// pythonHeld returns Held metadata for a Python-packaged installation, flagging missing virtualenv interpreters.
 func (i Install) pythonHeld() Held {
 	p, ok := pythonOf(i.Program)
 	if !ok {
 		return Held{By: pip, Folder: filepath.Dir(i.Program), Lost: true, Command: command(i.Program),
-			Repair: "Install it again with pipx install --force " + PyPIName + "."}
+			Repair: "Reinstall with pipx install --force " + PyPIName + "."}
 	}
 	h := Held{By: p.tool, Folder: p.prefix, Version: p.version, Machine: !p.venv && !p.user, Record: p.record, Command: command(i.Program),
 		Repair: p.repair()}
 	if python := p.interpreter(); python != "" && !fsx.Exists(python) {
-		h.Unusable = "The Python " + p.prefix + " was made with is gone, so " + p.tool + " can't update or remove icebath until the " +
-			"environment is made again."
+		h.Unusable = "The Python interpreter for " + p.prefix + " is missing, so " + p.tool + " cannot update or remove icebath until the " +
+			"environment is recreated."
 	}
 	return h
 }

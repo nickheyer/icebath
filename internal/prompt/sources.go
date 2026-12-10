@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What became of a context file the prompt looks for
+// SourceStatus describes the outcome of loading a context file.
 type SourceStatus string
 
 const (
@@ -22,7 +22,7 @@ const (
 	SourceSkipped    SourceStatus = "skipped"
 )
 
-// Mark shown before the file in a list of context files
+// Glyph returns a status icon for the context file.
 func (s SourceStatus) Glyph() string {
 	switch s {
 	case SourceLoaded:
@@ -39,35 +39,35 @@ func (s SourceStatus) Glyph() string {
 	return "•"
 }
 
-// What the status means for the prompt, "" for a file loaded whole or a status not known
+// Note returns a short explanation of the status, or empty if loaded normally.
 func (s SourceStatus) Note() string {
 	switch s {
 	case SourceTruncated:
-		return "cut, over the project file limit"
+		return "truncated, exceeds project file limit"
 	case SourceFlagged:
-		return "loaded, it looks like a prompt injection: check the file"
+		return "loaded, possible prompt injection: inspect the file"
 	case SourceShadowed:
-		return "not loaded, a file of a higher kind wins"
+		return "skipped, overridden by higher-priority file"
 	case SourceBlocked:
-		return "not loaded, it looks like a prompt injection"
+		return "blocked, possible prompt injection"
 	case SourceEmpty:
-		return "not loaded, the file is empty"
+		return "skipped, file is empty"
 	case SourceUnreadable:
-		return "not loaded, it could not be read"
+		return "skipped, could not read file"
 	case SourceSkipped:
-		return "not loaded, it points outside the project or to a protected file"
+		return "skipped, points outside the project or to a protected file"
 	}
 	return ""
 }
 
-// One context file the prompt looks for: its size in characters and estimated tokens, and what became of it
+// Source describes a context file evaluated while building a prompt.
 type Source struct {
 	Label, Path   string
 	Chars, Tokens int
 	Status        SourceStatus
 }
 
-// Whether the file's text went into the prompt
+// Loaded reports whether the file contents were included in the prompt.
 func (s Source) Loaded() bool {
 	switch s.Status {
 	case SourceLoaded, SourceTruncated, SourceFlagged:
@@ -76,12 +76,12 @@ func (s Source) Loaded() bool {
 	return false
 }
 
-// A registrant that can say which context files the prompt it builds looks for, in the order it looks, without building the prompt
+// Lister enumerates context files inspected for a prompt without building it.
 type Lister interface {
 	Sources(ctx context.Context, env *Env) ([]Source, error)
 }
 
-// Context files of every registrant that lists them, nested registries too, in the order registered
+// Sources collects context files from all registered Listers in order.
 func (r *Registry) Sources(ctx context.Context, env *Env) ([]Source, error) {
 	var sources []Source
 	for _, registrant := range r.registrants {
@@ -98,7 +98,7 @@ func (r *Registry) Sources(ctx context.Context, env *Env) ([]Source, error) {
 	return sources, nil
 }
 
-// The "Context files" block of /context, one line per file, nothing when there are no files
+// SourceLines formats the context files summary block for /context.
 func SourceLines(sources []Source) []string {
 	if len(sources) == 0 {
 		return nil

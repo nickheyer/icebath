@@ -18,9 +18,7 @@ func Register(host *uninstall.Uninstall, pk *packages.Packages) {
 	host.Register(left{packages: pk})
 }
 
-// Leftovers returns what the package manager fetched and built for icebath, such as Chromium, Node and the Python environments, which is
-// removed with the program. An icebath installed again fetches what it needs again, and the pins and choices stay in the settings. The
-// command links it created on PATH are removed first, one item for each link folder, and only links it created are removed.
+// Leftovers returns downloaded programs, Python environments, and PATH symlinks removed during uninstallation.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	var folders []string

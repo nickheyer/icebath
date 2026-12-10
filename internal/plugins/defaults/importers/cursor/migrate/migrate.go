@@ -1,5 +1,4 @@
-// The setup of Cursor: its instructions and user rules, its MCP servers and those of the projects it opened, its skills, and the
-// commands its command-line agent may run
+// Package migrate imports Cursor instructions, rules, MCP servers, skills, and CLI command permissions.
 package migrate
 
 import (
@@ -16,10 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How the record and /migrate call Cursor
+// Name identifies Cursor in migration records and CLI commands.
 const Name = "cursor"
 
-// Options of Cursor's setup
+// Migration option identifiers for Cursor.
 const (
 	instructions = "instructions"
 	servers      = "servers"
@@ -32,33 +31,32 @@ func Register(registry *migrate.Registry) {
 	registry.Register(migrate.Sources{{
 		Name:  Name,
 		Title: "Cursor",
-		About: "its instructions and rules, MCP servers, skills and the commands its agent may run",
+		About: "instructions, rules, MCP servers, skills, and allowed CLI commands",
 		Find:  find,
 		Read:  read,
 		Options: []migrate.Option{
-			{ID: instructions, Title: "Instructions and rules", About: "AGENTS.md and your rules, as the agent's notes"},
-			{ID: servers, Title: "MCP servers", About: "The servers of mcp.json, their secrets with keys"},
-			{ID: projects, Title: "Project MCP servers", About: "Servers of the projects Cursor opened, for every session here", Off: true},
-			{ID: skills, Title: "Skills", About: "Skills of its folder, scanned before they come"},
-			{ID: commands, Title: "Allowed commands", About: "Its allowed and denied shell commands, as the allowlist here"},
+			{ID: instructions, Title: "Instructions and rules", About: "AGENTS.md and rules as agent notes"},
+			{ID: servers, Title: "MCP servers", About: "Servers from mcp.json with secrets and keys"},
+			{ID: projects, Title: "Project MCP servers", About: "Project MCP servers imported for all sessions", Off: true},
+			{ID: skills, Title: "Skills", About: "Skills scanned before import"},
+			{ID: commands, Title: "Allowed commands", About: "Allowed and denied shell commands as allowlist rules"},
 		},
 	}})
 }
 
-// Cursor's folder under the home folder of the profile's environment, the same on every computer
+// folder returns the Cursor configuration directory (~/.cursor).
 func folder(cfg *config.Config) string {
 	return filepath.Join(migrate.Home(cfg), ".cursor")
 }
 
 func find(cfg *config.Config) []migrate.Place {
 	if dir := folder(cfg); fsx.IsDir(dir) {
-		return []migrate.Place{{Path: dir, Label: "the folder of Cursor"}}
+		return []migrate.Place{{Path: dir, Label: "Cursor config directory"}}
 	}
 	return nil
 }
 
-// Folder of the editor's own data as the profile's environment names it: Application Support on macOS, the roaming app data on Windows,
-// the config folder elsewhere
+// appData returns Cursor's OS-specific application data directory.
 func appData(cfg *config.Config) string {
 	home := migrate.Home(cfg)
 	switch runtime.GOOS {
@@ -76,7 +74,7 @@ func appData(cfg *config.Config) string {
 	return filepath.Join(home, ".config", "Cursor")
 }
 
-// Folders of the projects the editor opened, each once, those still there, from what it keeps of each workspace
+// workspaces returns deduplicated existing workspace paths from Cursor's workspaceStorage.
 func workspaces(cfg *config.Config) []string {
 	storage := filepath.Join(appData(cfg), "User", "workspaceStorage")
 	entries, err := os.ReadDir(storage)
@@ -105,7 +103,7 @@ func workspaces(cfg *config.Config) []string {
 	return out
 }
 
-// Finds the files of rules below the folder of the rules, at any depth, markdown or Cursor's own
+// rules returns sorted .md and .mdc rule file paths beneath dir.
 func rules(dir string) []string {
 	var out []string
 	filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
@@ -121,7 +119,7 @@ func rules(dir string) []string {
 func read(_ context.Context, cfg *config.Config, place migrate.Place, _ migrate.Ask) (migrate.Setup, error) {
 	root := place.Path
 	var setup migrate.Setup
-	// What the agent should keep in mind, from the instructions of the folder and every rule
+	// Import global AGENTS.md and Cursor rules as agent notes.
 	for _, path := range append([]string{filepath.Join(root, "AGENTS.md")}, rules(filepath.Join(root, "rules"))...) {
 		text, err := migrate.ReadText(path)
 		if err != nil {
@@ -135,7 +133,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, _ migrate.
 	}
 	mcp := filepath.Join(root, "mcp.json")
 	if file, err := migrate.ReadJSON(mcp); err != nil {
-		setup.Notes = append(setup.Notes, err.Error()+", so its MCP servers stay out.")
+		setup.Notes = append(setup.Notes, err.Error()+"; skipping MCP servers.")
 	} else {
 		for _, server := range migrate.ServersOf(migrate.Table(file, "mcpServers")) {
 			setup.Things = append(setup.Things, migrate.ServerThing(server, fsx.Tilde(mcp)+", mcpServers."+server.Name, servers))
@@ -151,7 +149,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, _ migrate.
 		for _, server := range migrate.ServersOf(migrate.Table(file, "mcpServers")) {
 			thing := migrate.ServerThing(server, fsx.Tilde(path)+", mcpServers."+server.Name, projects)
 			thing.Key = "server/" + migrate.Slug(filepath.Base(project), "project") + "/" + migrate.Slug(server.Name, "server")
-			thing.Note = "Cursor started it in " + fsx.Tilde(project) + " alone; here every session of the profile has it."
+			thing.Note = "Scoped to " + fsx.Tilde(project) + " in Cursor; available across all profile sessions in icebath."
 			setup.Things = append(setup.Things, thing)
 		}
 	}
@@ -162,20 +160,19 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, _ migrate.
 	}
 	setup.Things = append(setup.Things, permissions(filepath.Join(root, "cli-config.json"), &setup)...)
 	if len(opened) > 0 {
-		setup.Notes = append(setup.Notes, "The rules of each project, its .cursor/rules and .cursorrules, stay where they are: the agent reads "+
-			"them when it works in that project.")
+		setup.Notes = append(setup.Notes, "Project .cursor/rules and .cursorrules remain in their project directories where the agent reads "+
+			"them automatically.")
 	}
-	setup.Left = append(setup.Left, "Cursor's chats, its sign-in and the keys you gave it are kept in its own database, which icebath does "+
-		"not read; sign in to a provider on the Providers page.")
+	setup.Left = append(setup.Left, "Cursor chats, sign-in, and provider keys are stored in its internal database and are not imported; "+
+		"configure providers on the Providers page.")
 	return setup, nil
 }
 
-// Rules of the commands Cursor's command-line agent may run without asking, and those it never runs: each Shell(command) a command and
-// that command with any arguments. The reads and writes of files it allows have no rule here
+// permissions imports Shell(...) allow/deny entries from Cursor's cli-config.json, skipping file rules.
 func permissions(path string, setup *migrate.Setup) []migrate.Thing {
 	file, err := migrate.ReadJSON(path)
 	if err != nil {
-		setup.Notes = append(setup.Notes, err.Error()+", so the commands its agent may run stay out.")
+		setup.Notes = append(setup.Notes, err.Error()+"; skipping CLI command rules.")
 		return nil
 	}
 	allowed := migrate.Table(file, "permissions")
@@ -193,7 +190,7 @@ func permissions(path string, setup *migrate.Setup) []migrate.Thing {
 				files = append(files, token)
 				continue
 			case command == "":
-				// A rule that names no command is no rule of a command, never one of every command with any arguments
+				// Skip empty Shell() entries rather than expanding to a wildcard.
 				continue
 			}
 			for _, pattern := range []string{command, command + " *"} {
@@ -208,7 +205,7 @@ func permissions(path string, setup *migrate.Setup) []migrate.Thing {
 		}
 	}
 	if len(files) > 0 {
-		setup.Left = append(setup.Left, "Rules of the files Cursor's agent may read and write, which approvals here do not gate: "+
+		setup.Left = append(setup.Left, "File read/write permission rules are not gated by command approvals in icebath: "+
 			strings.Join(files, ", ")+".")
 	}
 	return out

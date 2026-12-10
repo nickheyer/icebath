@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// shown is what the system keeps of a mode set on a file: the mode itself, on Windows only whether the file may be written
+// shown returns the effective FileMode reported by the OS (on Windows, only writable vs read-only).
 func shown(mode os.FileMode) os.FileMode {
 	if runtime.GOOS != "windows" {
 		return mode
@@ -20,7 +20,7 @@ func shown(mode os.FileMode) os.FileMode {
 	return 0o444
 }
 
-// modeOf returns the mode of the file at path: its permission bits and its setuid, setgid and sticky bits
+// modeOf returns the permission and special mode bits (setuid, setgid, sticky) of path.
 func modeOf(t *testing.T, path string) os.FileMode {
 	t.Helper()
 	info, err := os.Stat(path)
@@ -30,8 +30,7 @@ func modeOf(t *testing.T, path string) os.FileMode {
 	return info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 }
 
-// ownGroup gives the folder or file at path the group this process makes files in, so a setgid bit set on a file in it holds. A BSD gives
-// a new file the group of its folder
+// ownGroup sets the group of path to the process's effective GID so setgid bits persist on BSD systems.
 func ownGroup(t *testing.T, path string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -42,7 +41,7 @@ func ownGroup(t *testing.T, path string) {
 	}
 }
 
-// moded writes a file at path holding old and sets the mode given on it
+// moded creates path with the given mode and verifies the OS persisted it.
 func moded(t *testing.T, path string, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
@@ -53,12 +52,11 @@ func moded(t *testing.T, path string, mode os.FileMode) {
 		t.Fatal(err)
 	}
 	if got := modeOf(t, path); got != shown(mode) {
-		t.Fatalf("the file was made with mode %v; want %v", got, shown(mode))
+		t.Fatalf("modeOf(%q) = %v, want %v", path, got, shown(mode))
 	}
 }
 
-// A write that keeps the mode of the file it replaces drops the bits for others alone, keeping the group bits and setgid of a home a group
-// shares, keeps the mode whole while others decides it, and gives a new file the mode asked. Replace keeps the mode whole, setgid included
+// TestKeepDropsTheBitsForOthersAlone verifies Keep preserves owner/group/setgid bits while optionally clearing world bits, and Replace preserves all bits.
 func TestKeepDropsTheBitsForOthersAlone(t *testing.T) {
 	dir := t.TempDir()
 	ownGroup(t, dir)
@@ -77,22 +75,22 @@ func TestKeepDropsTheBitsForOthersAlone(t *testing.T) {
 		path := filepath.Join(dir, "config-"+strconv.Itoa(i)+".yaml")
 		moded(t, path, c.before)
 		if err := Keep(path, []byte("new\n"), 0o600, c.others); err != nil {
-			t.Fatalf("writing over mode %v failed: %v", c.before, err)
+			t.Fatalf("Keep() on mode %v failed: %v", c.before, err)
 		}
 		if got := modeOf(t, path); got != shown(c.after) {
-			t.Errorf("a file of mode %v written with others %v has mode %v; want %v", c.before, c.others, got, shown(c.after))
+			t.Errorf("mode after Keep(before=%v, others=%v) = %v, want %v", c.before, c.others, got, shown(c.after))
 		}
 		if data, err := os.ReadFile(path); err != nil || string(data) != "new\n" {
-			t.Errorf("a file of mode %v holds %q after the write (%v)", c.before, data, err)
+			t.Errorf("file content for mode %v = %q (%v), want %q", c.before, data, err, "new\n")
 		}
 	}
 	for _, others := range []bool{false, true} {
 		path := filepath.Join(dir, "new-"+strconv.FormatBool(others), "config.yaml")
 		if err := Keep(path, []byte("new\n"), 0o600, others); err != nil {
-			t.Fatalf("writing a new file failed: %v", err)
+			t.Fatalf("Keep() for new file failed: %v", err)
 		}
 		if got := modeOf(t, path); got != shown(0o600) {
-			t.Errorf("a new file written with others %v has mode %v; want %v", others, got, shown(0o600))
+			t.Errorf("new file mode (others=%v) = %v, want %v", others, got, shown(0o600))
 		}
 	}
 	path := filepath.Join(dir, "state.json")
@@ -101,12 +99,11 @@ func TestKeepDropsTheBitsForOthersAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := modeOf(t, path); got != shown(0o676|fs.ModeSetgid) {
-		t.Errorf("a file replaced has mode %v; want %v", got, shown(0o676|fs.ModeSetgid))
+		t.Errorf("Replace() mode = %v, want %v", got, shown(0o676|fs.ModeSetgid))
 	}
 }
 
-// An update that keeps the mode changes the file under its lock and writes it as Keep does, writes nothing when the bytes stay, and makes
-// a missing file with the mode asked
+// TestUpdateKeepKeepsTheModeUnderTheLock verifies UpdateKeep runs under the file lock, preserves modes, skips no-op writes, and creates missing files.
 func TestUpdateKeepKeepsTheModeUnderTheLock(t *testing.T) {
 	dir := t.TempDir()
 	ownGroup(t, dir)
@@ -114,10 +111,10 @@ func TestUpdateKeepKeepsTheModeUnderTheLock(t *testing.T) {
 	moded(t, path, 0o666)
 	err := UpdateKeep(path, 0o600, false, func(old []byte) ([]byte, error) {
 		if held, err := Locked(LockPath(path)); err != nil || !held {
-			t.Errorf("the change runs with the lock held %v (%v)", held, err)
+			t.Errorf("Locked() inside callback = %v (%v), want true", held, err)
 		}
 		if string(old) != "old\n" {
-			t.Errorf("the change was handed %q", old)
+			t.Errorf("callback input = %q, want %q", old, "old\n")
 		}
 		return append(old, "NAME=value\n"...), nil
 	})
@@ -125,10 +122,10 @@ func TestUpdateKeepKeepsTheModeUnderTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "old\nNAME=value\n" {
-		t.Errorf("the file holds %q after the update (%v)", data, err)
+		t.Errorf("file content after UpdateKeep = %q (%v)", data, err)
 	}
 	if got := modeOf(t, path); got != shown(0o660) {
-		t.Errorf("the updated file has mode %v; want %v", got, shown(0o660))
+		t.Errorf("mode after UpdateKeep = %v, want %v", got, shown(0o660))
 	}
 
 	shared := filepath.Join(dir, "shared.env")
@@ -137,23 +134,23 @@ func TestUpdateKeepKeepsTheModeUnderTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := modeOf(t, shared); got != shown(0o664) {
-		t.Errorf("a file whose mode others decide has mode %v after the update; want %v", got, shown(0o664))
+		t.Errorf("mode after UpdateKeep(others=true) = %v, want %v", got, shown(0o664))
 	}
 
-	// Bytes that stay are not written, so the mode stays as it is too
+	// Unchanged contents skip the write and preserve existing permissions.
 	same := filepath.Join(dir, "same.env")
 	moded(t, same, 0o666)
 	if err := UpdateKeep(same, 0o600, false, func(old []byte) ([]byte, error) { return old, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got := modeOf(t, same); got != shown(0o666) {
-		t.Errorf("a file the update left as it was has mode %v; want %v", got, shown(0o666))
+		t.Errorf("mode after no-op UpdateKeep = %v, want %v", got, shown(0o666))
 	}
 
 	made := filepath.Join(dir, "made", ".env")
 	err = UpdateKeep(made, 0o600, false, func(old []byte) ([]byte, error) {
 		if old != nil {
-			t.Errorf("the change for a missing file was handed %q", old)
+			t.Errorf("callback input for missing file = %q, want nil", old)
 		}
 		return []byte("NAME=value\n"), nil
 	})
@@ -161,23 +158,21 @@ func TestUpdateKeepKeepsTheModeUnderTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := modeOf(t, made); got != shown(0o600) {
-		t.Errorf("a file the update made has mode %v; want %v", got, shown(0o600))
+		t.Errorf("mode for newly created file = %v, want %v", got, shown(0o600))
 	}
 }
 
-// link makes a link at path to the target, and skips the test where the system refuses to make one
+// link creates a symlink at path targeting target, skipping the test if symlinks are unsupported.
 func link(t *testing.T, target, path string) {
 	t.Helper()
 	if err := os.Symlink(target, path); err != nil {
-		t.Skipf("the system refuses to make a link: %v", err)
+		t.Skipf("symlinks unsupported: %v", err)
 	}
 }
 
-// A link that comes back to itself, at once, through another link or through a folder on its way, loops, and so does a chain past 255
-// links. A link to a file, a link to nothing, a link to a folder, a chain of 255 links and a path that is no link do not. A .. after a link
-// leads out of the folder the link led to, where Windows reads the .. of a path given by its text
+// TestLoopsFollowsEachLink verifies Loops detects symlink cycles and chains exceeding mostLinks, while resolving ".." across symlinks on Unix.
 func TestLoopsFollowsEachLink(t *testing.T) {
-	// The folder is named with its links followed, so a link on the way to it (/var on macOS) adds none to a chain
+	// Resolve symlinks on TempDir (e.g. /var on macOS) so base path hops do not affect chain length.
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +194,7 @@ func TestLoopsFollowsEachLink(t *testing.T) {
 	link(t, "missing", at("dangling"))
 	link(t, filepath.Join("sub", "inner"), at("deep"))
 	link(t, "sub", at("to-folder"))
-	// chain-1 leads through 255 links to the file, and chain-0 adds one more
+	// chain-1 traverses 255 symlinks to reach file; chain-0 exceeds the limit by one.
 	for i := 1; i <= mostLinks; i++ {
 		target := "chain-" + strconv.Itoa(i+1)
 		if i == mostLinks {
@@ -226,12 +221,12 @@ func TestLoopsFollowsEachLink(t *testing.T) {
 		{at("file"), false},
 		{at("missing"), false},
 		{dir, false},
-		// deep leads to sub/inner, so its .. is sub, where no self is, and its ../.. is the folder with the self link
+		// deep -> sub/inner, so deep/.. resolves to sub (no self) and deep/../.. resolves to dir (contains self).
 		{at("deep") + sep + ".." + sep + "self", windows},
 		{at("deep") + sep + ".." + sep + ".." + sep + "self", !windows},
 	} {
 		if got := Loops(c.path); got != c.loops {
-			t.Errorf("Loops(%s) is %v; want %v", c.path, got, c.loops)
+			t.Errorf("Loops(%s) = %v, want %v", c.path, got, c.loops)
 		}
 	}
 }

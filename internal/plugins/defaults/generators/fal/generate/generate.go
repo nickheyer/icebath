@@ -20,7 +20,7 @@ func (services) Services(*config.Config) []generation.Service {
 		Ready: ready,
 		Setup: generation.Setup{Badge: "paid", Key: falconfig.APIKey, Prompt: "FAL API key", Link: falconfig.KeyLink},
 		Images: &generation.Images{
-			About:    "Many image models with edits, needs a FAL API key",
+			About:    "Many image models with edits, requires a FAL API key",
 			Section:  falconfig.Key,
 			Model:    falconfig.Model,
 			Models:   imageModels,
@@ -30,7 +30,7 @@ func (services) Services(*config.Config) []generation.Service {
 			Upscale:  upscaleImage,
 		},
 		Videos: &generation.Videos{
-			About:    "Many video models from text or an image, needs a FAL API key",
+			About:    "Many video models from text or image, requires a FAL API key",
 			Section:  falconfig.VideoKey,
 			Model:    falconfig.VideoModel,
 			Models:   videoModels,

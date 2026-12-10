@@ -10,7 +10,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// States of a service, in the words every page and command says them in
+// Status strings displayed for web backends across pages and commands.
 const (
 	InUse         = "In use"
 	InTurns       = "In use, taking turns"
@@ -24,30 +24,30 @@ const (
 	NeedsSettings = "Needs setup"
 )
 
-// What a service is chosen for
+// Use specifies the capabilities assigned to a service.
 type Use int
 
 const (
-	// Left as it is, when only the plan changes
+	// Keep existing capability assignments when changing only the plan.
 	Unchanged Use = iota
 	Both
 	Searches
 	Pages
 )
 
-// How a service stands for a profile
+// Standing describes a backend's current status and active capabilities for a profile.
 type Standing struct {
-	// Its state in the state words
+	// Current status string (one of the status constants above)
 	State string
-	// It can answer as it is: set up, or on a free plan
+	// True if configured or available on a free plan
 	Usable bool
-	// It answers searches, reads pages, and does either taking turns with the other free services
+	// Active capabilities and whether the backend rotates with other free services
 	Searching, Reading, Rotating bool
-	// What a plan of it needs, when it can't answer: the setting of its key or address, and whether that is a secret
+	// Config key for the missing API key or server address when setup is incomplete
 	Needs string
 }
 
-// How the service stands for the profile: what it answers now, otherwise whether it is ready, free, or what it needs first
+// Standing returns the current status and capability assignment for backend under cfg.
 func (r *Registry) Standing(cfg *config.Config, backend Backend) Standing {
 	searching, reading := r.Settled(cfg, Searching), r.Settled(cfg, Reading)
 	rotating := slices.ContainsFunc(r.Rotation(cfg), func(free Backend) bool { return free.Name == backend.Name })
@@ -90,7 +90,7 @@ func (r *Registry) Standing(cfg *config.Config, backend Backend) Standing {
 	return s
 }
 
-// What answers searches and reads pages for the profile now, as one sentence
+// InUse returns a one-sentence summary of the active search and page-extraction backends.
 func (r *Registry) InUse(cfg *config.Config) string {
 	search, searchTurns := r.answerer(cfg, Searching)
 	read, readTurns := r.answerer(cfg, Reading)
@@ -100,27 +100,26 @@ func (r *Registry) InUse(cfg *config.Config) string {
 	turns := "the free services take turns to "
 	switch {
 	case searchTurns && readTurns:
-		return "The free services take turns to answer searches and read pages."
+		return "The free services take turns to handle searches and read pages."
 	case search == read:
-		return search + " answers searches and reads pages."
+		return search + " handles searches and reads pages."
 	case searchTurns && read == "":
-		return "The free services take turns to answer searches, and no service reads pages."
+		return "The free services take turns to handle searches, and no service reads pages."
 	case searchTurns:
-		return read + " reads pages, and " + turns + "answer searches."
+		return read + " reads pages, and " + turns + "handle searches."
 	case readTurns && search == "":
-		return "The free services take turns to read pages, and no service answers searches."
+		return "The free services take turns to read pages, and no service handles searches."
 	case readTurns:
-		return search + " answers searches, and " + turns + "read pages."
+		return search + " handles searches, and " + turns + "read pages."
 	case search == "":
-		return read + " reads pages, and no service answers searches."
+		return read + " reads pages, and no service handles searches."
 	case read == "":
-		return search + " answers searches, and no service reads pages."
+		return search + " handles searches, and no service reads pages."
 	}
-	return search + " answers searches, and " + read + " reads pages."
+	return search + " handles searches, and " + read + " reads pages."
 }
 
-// Who answers the capability: the title of the service the settings or what is set up give it, or that the free services take turns,
-// nothing for none
+// answerer returns the configured backend title for capability, or reports whether free services rotate for it.
 func (r *Registry) answerer(cfg *config.Config, capability Capability) (string, bool) {
 	if name := r.Settled(cfg, capability); name != "" {
 		if backend, ok := r.Backend(cfg, name); ok {
@@ -134,17 +133,16 @@ func (r *Registry) answerer(cfg *config.Config, capability Capability) (string, 
 	return "", false
 }
 
-// Chooses what the service of the name is used for and its plan, clearing what the choice replaces, and answers what is in use for what
-// now. Free and auto choose Free and Automatic for both, clearing the pins. A plan of auto puts it back to what its key decides, an
-// empty one leaves it
+// Choose assigns name to use and updates its plan in cfg, returning a status summary.
+// Free and auto apply to both capabilities and clear overrides. An empty plan leaves the tier unchanged.
 func (r *Registry) Choose(cfg *config.Config, name string, use Use, plan string) (string, error) {
 	writes := map[string]any{}
 	switch name = normal(name); name {
 	case "":
-		return "", fmt.Errorf("Give a web search service, %s or %s.", webconfig.Free, webconfig.Auto)
+		return "", fmt.Errorf("Specify a web search service, %s, or %s.", webconfig.Free, webconfig.Auto)
 	case webconfig.Free, webconfig.Auto:
 		if use == Searches || use == Pages {
-			return "", fmt.Errorf("%s is a choice for searches and pages both. Pick a service for one of them.", name)
+			return "", fmt.Errorf("%s applies to both searches and pages. Pick a specific service for one capability.", name)
 		}
 		writes[webconfig.Backend], writes[webconfig.SearchBackend], writes[webconfig.ExtractBackend] = name, nil, nil
 		if err := write(cfg, writes); err != nil {
@@ -157,7 +155,7 @@ func (r *Registry) Choose(cfg *config.Config, name string, use Use, plan string)
 	}
 	backend, ok := r.Backend(cfg, name)
 	if !ok {
-		return "", fmt.Errorf("There is no web search service named %s.", name)
+		return "", fmt.Errorf("No web search service named %s.", name)
 	}
 	switch {
 	case use == Both && backend.Extract == nil:
@@ -171,7 +169,7 @@ func (r *Registry) Choose(cfg *config.Config, name string, use Use, plan string)
 	}
 	if plan != "" {
 		tiers := map[string]any{}
-		// The plans of the other services are written back as the settings write them, every reference kept
+		// Preserve existing provider tiers and any variable references.
 		if held, ok := cfg.Written(webconfig.ProviderTier).(map[string]any); ok {
 			tiers = maps.Clone(held)
 		}
@@ -206,28 +204,28 @@ func (r *Registry) Choose(cfg *config.Config, name string, use Use, plan string)
 		return "", err
 	}
 	if use == Unchanged {
-		return backend.Title + " is now on its " + planWords(plan) + ". " + r.InUse(cfg), nil
+		return backend.Title + " is now on the " + planLabel(plan) + ". " + r.InUse(cfg), nil
 	}
 	return r.InUse(cfg), nil
 }
 
-// Words of a plan as a sentence names it
-func planWords(plan string) string {
+// planLabel returns a human-readable description of a provider tier.
+func planLabel(plan string) string {
 	switch plan {
 	case webconfig.Free:
 		return "free plan"
 	case webconfig.Paid:
 		return "paid plan"
 	}
-	return "plan that its key decides"
+	return "automatic plan"
 }
 
-// Saves the values by key in a fixed order, nil putting a default back
+// write persists config updates in deterministic key order. Passing nil resets a key to its default.
 func write(cfg *config.Config, writes map[string]any) error {
 	keys := slices.Sorted(maps.Keys(writes))
 	for _, key := range keys {
 		if err := cfg.Set(key, writes[key]); err != nil {
-			return fmt.Errorf("%s was not saved. %s", strings.TrimPrefix(key, webconfig.Key+"."), err)
+			return fmt.Errorf("failed to save %s: %s", strings.TrimPrefix(key, webconfig.Key+"."), err)
 		}
 	}
 	return nil

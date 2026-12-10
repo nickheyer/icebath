@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Image and video analysis",
 		Order:  100,
 		Settings: []config.Setting{
-			{Key: Video, Title: "Video", About: "Let the agent analyze videos with the video helper model.", Default: false},
+			{Key: Video, Title: "Video", About: "Enable video analysis using the configured video model.", Default: false},
 			{Key: MaxCallsPerImage, Title: "Image load limit", About: "Maximum loads per image in a session.", Default: 0,
 				Empty: true, Counts: "loads", Least: config.Num(1)},
 			{Key: SubagentLooks, Title: "Subagent load limit", About: "Maximum loads per image in a subagent.", Default: 3,

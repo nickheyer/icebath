@@ -6,9 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-// unmarking has the steps that take markdown markup out of a text, in turn, the way alpha's plain text does, and keep the structure of
-// quotes, lists and checkboxes: rules, heading and code fence marks, code spans, images and links down to their text, emphasis, strikes,
-// and runs of blank lines down to one. An underscore marks emphasis only outside a word, so names such as snake_case stay complete.
+// unmarking strips markdown formatting (rules, headings, fences, code spans, links, images, emphasis, strikethrough, and extra blank lines)
+// while preserving quote, list, and checkbox structure.
 var unmarking = []struct {
 	pattern *regexp.Regexp
 	with    string
@@ -30,8 +29,7 @@ var unmarking = []struct {
 	{regexp.MustCompile(`\n{3,}`), "\n\n"},
 }
 
-// Unmarked returns the markdown's text without its markup, with the words and the lines kept. Emphasis next to emphasis comes out on a
-// second pass, because one pass leaves the second of two marks that share the space between them.
+// Unmarked strips markdown syntax while preserving text and line structure. Two passes handle adjacent emphasis spans that share a boundary.
 func Unmarked(markdown string) string {
 	for range 2 {
 		for _, step := range unmarking {
@@ -41,9 +39,8 @@ func Unmarked(markdown string) string {
 	return markdown
 }
 
-// Settled returns the offset, at or after from, where the text's last block that a later line can still change starts, so everything
-// before it can print unchanged: the start of the last line after a blank line that opens a paragraph or a heading, outside fenced code and
-// raw HTML, because such a line ends every block before it. It returns from, which starts a line outside them, when no line does.
+// Settled returns the byte offset >= from where the last mutable markdown block begins, so everything before it can print unchanged.
+// It tracks the last paragraph or heading start after a blank line outside fenced code and raw HTML, returning from if none exists.
 func Settled(text string, from int) int {
 	at, fence, raw, blank := from, "", "", false
 	for i := from; i < len(text); {
@@ -80,8 +77,7 @@ func Settled(text string, from int) int {
 	return at
 }
 
-// opensBlock reports whether a line that starts in its first column opens a paragraph or a heading: no list item, quote, table, raw HTML,
-// fenced code, rule, reference or definition starts there. It returns false while the line is still too short to tell.
+// opensBlock reports whether a column-0 line starts a paragraph or heading (not a list, quote, table, HTML, fence, rule, or reference), returning false if incomplete.
 func opensBlock(line string, whole bool) bool {
 	r, size := utf8.DecodeRuneInString(line)
 	switch {
@@ -90,15 +86,15 @@ func opensBlock(line string, whole bool) bool {
 	case r == '#':
 		return strings.TrimLeft(line, "#") != "" || whole
 	case r == '-' || r == '*' || r == '+' || r == '_':
-		// A list item starts with its mark and a space, and a rule has only its marks
+		// A list item starts with a marker and whitespace, and a thematic break contains only markers.
 		rest := line[1:]
 		return rest != "" && rest[0] != ' ' && rest[0] != '\t' && strings.Trim(line, string(r)+" \t") != ""
 	case r == '`' || r == '~':
-		// Three marks open fenced code. Fewer start code or struck text inside a paragraph
+		// Three or more markers open fenced code, while fewer start inline code or strikethrough.
 		marks := len(line) - len(strings.TrimLeft(line, string(r)))
 		return marks < 3 && marks < len(line)
 	case r >= '0' && r <= '9':
-		// Digits, then a dot or a bracket and a space, start a numbered list item
+		// Digits followed by a dot or parenthesis and whitespace start an ordered list item.
 		digits := len(line) - len(strings.TrimLeft(line, "0123456789"))
 		rest := line[digits:]
 		if rest == "" || digits <= 9 && (rest[0] == '.' || rest[0] == ')') && (len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t') {
@@ -109,7 +105,7 @@ func opensBlock(line string, whole bool) bool {
 	return !strings.ContainsRune(" \t>|<[:", r)
 }
 
-// fenceOf returns the marks that open fenced code on the line, and empty text when the line does not open fenced code.
+// fenceOf returns the opening fence markers on line, or "" if the line does not open a code fence.
 func fenceOf(line string) string {
 	trimmed := strings.TrimLeft(line, " ")
 	if len(line)-len(trimmed) > 3 || trimmed == "" || trimmed[0] != '`' && trimmed[0] != '~' {
@@ -122,7 +118,7 @@ func fenceOf(line string) string {
 	return marks
 }
 
-// closesFence reports whether the line closes the fenced code that the marks opened.
+// closesFence reports whether line closes a code fence opened with marks.
 func closesFence(line, marks string) bool {
 	trimmed := strings.TrimLeft(line, " ")
 	if len(line)-len(trimmed) > 3 {
@@ -132,8 +128,7 @@ func closesFence(line, marks string) bool {
 	return run >= len(marks) && strings.TrimSpace(trimmed[run:]) == ""
 }
 
-// rawEnd returns the lower case text that ends the raw HTML that the line opens and leaves open, which a blank line does not end. It
-// returns empty text when the line does not leave such raw HTML open.
+// rawEnd returns the lowercase closing delimiter for an unclosed raw HTML block opened on line, or "" if none.
 func rawEnd(line string) string {
 	trimmed := strings.ToLower(strings.TrimLeft(line, " "))
 	if len(line)-len(trimmed) > 3 || !strings.HasPrefix(trimmed, "<") {

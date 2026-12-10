@@ -7,50 +7,48 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Words of the speeds a setting keeps: the one list every setting of speed, every page and every text of speed reads
+// Speed tier identifiers used across settings, UI pages, and messages.
 const (
 	SpeedNormal    = "normal"
 	SpeedFast      = "fast"
 	SpeedUltrafast = "ultrafast"
-	// Fast for a while after each message a user sends, and the same on a session's first reply alone
+	// Automatic fast tier after user messages or on a session's first reply.
 	SpeedAuto = "auto"
 	SpeedCold = "cold"
 	SpeedSlow = "slow"
 )
 
 const (
-	// How long the window of automatic and first reply speed stays open while no setting says
+	// FastLength is the default duration of the fast-tier window for auto and cold speed modes.
 	FastLength = time.Minute
-	// How long a model whose provider refused the faster tier for want of room is not asked for it again on that account: the until
-	// remedy of the tier's refusal, Until(time.Now().Add(FastAgain)), kept with what the provider taught of the model
+	// FastAgain is the cooldown duration recorded in Facts.Refused after fast-tier capacity exhaustion.
 	FastAgain = time.Hour
 )
 
-// Normal speed among the choices of a Speed setting, kept as its word where a setting left empty takes the speed of something else
-var NormalSpeed = config.Option{Value: SpeedNormal, Title: "Normal", About: "The provider's usual speed and price"}
+// NormalSpeed is the standard speed option.
+var NormalSpeed = config.Option{Value: SpeedNormal, Title: "Normal", About: "Standard speed and pricing"}
 
-// The speeds a single request asks for besides normal speed, as a setting of work nobody waits on offers them
+// requestSpeeds lists per-request speed options for background work.
 var requestSpeeds = []config.Option{
-	{Value: SpeedSlow, Title: "Slow", About: "Cheaper and slower, for work that can wait"},
-	{Value: SpeedFast, Title: "Fast", About: "Priority processing, or the fast mode, where the model has it"},
-	{Value: SpeedUltrafast, Title: "Ultrafast", About: "The provider's fastest tier, for the models that have it"},
+	{Value: SpeedSlow, Title: "Slow", About: "Slower and cheaper, for background work"},
+	{Value: SpeedFast, Title: "Fast", About: "Priority processing or fast mode where supported"},
+	{Value: SpeedUltrafast, Title: "Ultrafast", About: "Fastest available tier where supported"},
 }
 
-// Every speed of a session's Speed setting, normal first
+// SpeedChoices returns all session speed options, starting with Normal.
 func SpeedChoices() []config.Option {
 	return []config.Option{NormalSpeed, requestSpeeds[1], requestSpeeds[2],
-		{Value: SpeedAuto, Title: "Automatic", About: "Fast for a while after each message you send"},
-		{Value: SpeedCold, Title: "First reply only", About: "Fast for a while on a session's first reply"},
+		{Value: SpeedAuto, Title: "Automatic", About: "Use fast mode briefly after each message"},
+		{Value: SpeedCold, Title: "First reply only", About: "Use fast mode on a session's first reply"},
 		requestSpeeds[0]}
 }
 
-// Choices of a Speed setting of work nobody waits on, such as a helper job or a subagent: those given, normal speed or what the setting
-// left empty takes, then slow, fast and ultrafast
+// SpeedOptions returns background-job speed options prefixed with first.
 func SpeedOptions(first ...config.Option) func() []config.Option {
 	return config.Options(slices.Concat(first, requestSpeeds)...)
 }
 
-// Title of a speed, the title of normal speed for a word that names none
+// SpeedTitle returns the display label for speed, defaulting to NormalSpeed.Title.
 func SpeedTitle(speed string) string {
 	for _, choice := range SpeedChoices() {
 		if choice.Value == speed {

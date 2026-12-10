@@ -19,79 +19,73 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A tool or runtime a feature needs, and how the archives of its pin become a working store entry
+// Package defines an external tool or runtime managed in the store.
 type Package struct {
 	Name string
-	// What it does, as a user reads it, and the feature that needs it, the heading it is listed under. Every package but an internal one
-	// says both
+	// Description and owning feature shown in /programs (required for non-internal packages).
 	About, Feature string
-	// Ecosystem OSV tracks the releases of the program in, such as PyPI or crates.io, and its name there, the program's own name when
-	// empty, which the security audit asks about the version installed. None for a program OSV does not track
+	// OSV ecosystem (such as PyPI or crates.io) and package name; empty if not tracked by OSV.
 	Ecosystem, Project string
-	// Packages installed before it, on every target and on some only
+	// Dependencies installed before this package globally and per target.
 	Deps       []string
 	TargetDeps map[string][]string
-	// Installed only when asked for by name or by a feature that needs it
+	// Installed only on demand or when explicitly requested.
 	Optional bool
-	// Installed with the required ones though optional, unless the user removed it
+	// Installed automatically with required packages unless removed by the profile.
 	Default bool
-	// Tooling of icebath itself: never listed among the programs nor put on the user's PATH
+	// Internal icebath tool hidden from /programs and omitted from user PATH.
 	Internal bool
-	// OffPath keeps the package's folders off PATH
+	// OffPath keeps the package's directories off PATH.
 	OffPath bool
-	// Commands of it linked into the folder of commands every program's PATH holds, by the names they have among the folders it adds to
-	// PATH, such as python3: in the image always, elsewhere while the settings ask for it
+	// Executable names linked into the shared bin directory (always in images, or when LinkPrograms is enabled).
 	Linked []string
-	// File the container image of icebath writes the path of the program of it into, as it lays the program out at build: in the image that
-	// program is the one features run, pinned, and the package manager never installs, updates or removes it there
+	// File containing the baked-in binary path in an icebath container image; prevents runtime updates or removal.
 	Baked string
-	// Why there is no build of it for a target, Android standing for every target of Termux
+	// Target-specific incompatibility reasons ("android" applies to all Termux targets).
 	Gaps map[string]string
-	// "minor" when an update compares versions by major and minor only, semver otherwise
+	// Version comparison style ("minor" or default "semver").
 	Style string
-	// Targets running a binary of another architecture under emulation
+	// Targets allowed to run binaries under architecture emulation.
 	Emulated []string
-	// Version and archives every target installs, which the user's pins in the package manager's lock override
+	// Default pinned version and archives, overridden by user pins in lock.json.
 	Pin Pin
-	// Addresses of the archives of a version for a target, in extraction order
+	// Returns download URLs in extraction order for a version and target.
 	URLs func(version, target string) ([]string, error)
-	// Newest first versions upstream offers for a target, asked with the variables of the profile whose update it is, nil for a package
-	// pinned by hand
+	// Returns upstream versions newest-first, or nil for manually pinned packages.
 	Latest func(cfg *config.Config, target, locked string) ([]string, error)
-	// Digest upstream publishes for an archive, asked with the variables of the profile whose update it is, empty when it publishes none and
-	// the archive is hashed instead
+	// Returns published SHA-256 digest for an archive URL, or "" to hash by downloading.
 	Digest func(cfg *config.Config, version, url string) (string, error)
-	// Store entry of a version, name-version-target when nil
+	// Overrides the default store entry directory name (<name>-<version>-<target>).
 	Entry func(version, target string) string
-	// Binary relative to the entry, by exact target, otherwise by "win32" or "posix"
+	// Relative binary path keyed by target, or fallback "win32" or "posix".
 	Binary map[string]string
-	// Finds the binary when its place in the entry isn't fixed, in place of Binary
+	// Dynamic binary locator used when Binary paths are not fixed.
 	Locate func(entry, target string) string
-	// Keeps the archive's own top folder rather than hoisting a lone one
+	// Preserves top-level archive directories instead of hoisting a single root directory.
 	Nested bool
-	// Arguments of the smoke run of the binary on this machine, --version when nil
+	// Arguments for the verification smoke test (defaults to --version).
 	Probe []string
-	// No smoke run, the binary only checked to be there and of the target's architecture
+	// Skips smoke execution and checks only binary presence and architecture.
 	NoProbe bool
-	// Environment of the smoke run, the installed dependencies' over the variables of this machine when nil
+	// Custom environment for the verification probe.
 	ProbeEnv func() map[string]string
-	// Smoke run from the binary's own folder
+	// Runs the verification probe with the binary's directory as working directory.
 	ProbeHere bool
-	// Package of Termux's repository serving every target of Termux, its closure planned on the phone
+	// Termux package specification for Android dependency-closure installation.
 	Termux *Termux
-	// Turns one downloaded archive into the staged tree, extraction by file name when nil
+	// Custom archive extractor replacing default file-extension extraction.
 	Unpack func(b *Build, archive string) error
-	// Readies the staged tree once every archive is in, hoisting a lone top folder when nil
+	// Custom staging hook run after archive extraction.
 	Stage func(b *Build) error
-	// Why an entry does not work on the target, empty when it does. Standard runs the usual checks
+	// Custom verification hook receiving standard() for default checks.
 	Verify func(entry, target string, standard func() string) string
-	// Fixes what made a fresh entry fail its checks, returning the checks' new verdict and a remedy for what it could not fix
+	// Post-failure repair hook returning updated verification error and optional remedy.
 	Repair func(ctx context.Context, h *Packages, r Reporter, entry, target, reason string) (string, string)
-	// Variables the entry gives the programs that use it, its binary's folder on PATH when nil
+	// Custom environment overrides; defaults to prepending the binary's directory to PATH.
 	Env func(entry, target string) Env
 }
 
-// One store entry being built: its staged tree, version and target, and the archives of the pin in force it is built from
+// Build stores context for an in-progress store entry build.
 type Build struct {
 	Ctx      context.Context
 	Dir      string
@@ -100,15 +94,15 @@ type Build struct {
 	Archives Archives
 	host     *Packages
 	report   Reporter
-	// Folder the whole output of a failed step is kept in, among the logs of the profile installing
+	// Directory for full failure logs under the active profile.
 	logs string
-	// Environment of the programs it runs that work for the profile installing, such as npm fetching what a package needs
+	// Child environment for helper tools run during the build.
 	env map[string]string
-	// Closure of a Termux package planned for this build, nil for any other
+	// Resolved Termux dependency closure, or nil for non-Termux builds.
 	closure *closure
 }
 
-// Store entry of another installed package on the build's target, for a build that takes from it
+// Entry returns the store directory of an installed dependency package for this build.
 func (b *Build) Entry(name string) (string, error) {
 	p, err := b.host.Package(name)
 	if err != nil {
@@ -119,12 +113,12 @@ func (b *Build) Entry(name string) (string, error) {
 		return "", err
 	}
 	if loc == nil {
-		return "", fmt.Errorf("%s is not installed. Install it in /programs first.", name)
+		return "", fmt.Errorf("%s is not installed; install it in /programs first", name)
 	}
 	return loc.entry(name), nil
 }
 
-// Binary of another installed package
+// Binary returns the executable path of an installed dependency package.
 func (b *Build) Binary(name string) (string, error) {
 	entry, err := b.Entry(name)
 	if err != nil {
@@ -134,7 +128,7 @@ func (b *Build) Binary(name string) (string, error) {
 	return p.binary(entry, b.Target), nil
 }
 
-// Variables an entry gives the programs that use it: folders put first on PATH and values set
+// Env represents PATH additions and environment variable overrides for a package.
 type Env struct {
 	Path []string
 	Vars map[string]string
@@ -194,7 +188,7 @@ func (e Env) equal(o Env) bool {
 	return true
 }
 
-// Each value with old replaced by new
+// replace returns a copy of Env with old replaced by new in all paths and variables.
 func (e Env) replace(old, new string) Env {
 	out := Env{}
 	for _, dir := range e.Path {
@@ -209,19 +203,19 @@ func (e Env) replace(old, new string) Env {
 	return out
 }
 
-// Version and archives of a package, by target in extraction order, "any" holding those every target shares
+// Pin stores a package version and target-keyed archive lists ("any" matches all targets).
 type Pin struct {
 	Version   string              `json:"version"`
 	Artifacts map[string]Archives `json:"artifacts"`
 }
 
-// Archives of one target, written as one object when there is only one
+// Archives is a list of pinned archive artifacts for a target.
 type Archives []Artifact
 
 type Artifact struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
-	// Size is the archive's length in bytes, 0 where no pin recorded it.
+	// Size is the archive byte length, or 0 if unrecorded.
 	Size int64 `json:"size,omitempty"`
 }
 
@@ -249,7 +243,7 @@ func (a *Archives) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Archives of a target, those for every target when it has none of its own
+// For returns target-specific archives, falling back to "any".
 func (p Pin) For(target string) Archives {
 	if found, ok := p.Artifacts[target]; ok && len(found) > 0 {
 		return found
@@ -257,8 +251,7 @@ func (p Pin) For(target string) Archives {
 	return p.Artifacts["any"]
 }
 
-// Pins of a lock document a declaring package embeds: {"packages": {name: {"version", "artifacts"}}}. A document that does not read is a
-// mistake of the code
+// Pins parses embedded package lock JSON and panics on invalid syntax.
 func Pins(data []byte) map[string]Pin {
 	var doc struct {
 		Packages map[string]Pin `json:"packages"`
@@ -269,13 +262,13 @@ func Pins(data []byte) map[string]Pin {
 	return doc.Packages
 }
 
-// Failure of a package, why it failed and what the user can do about it
+// InstallError describes a package failure, its cause, and a user-facing remedy.
 type InstallError struct {
 	Package string
 	Cause   string
 	Remedy  string
 	Err     error
-	// File holding the whole output of the program that failed, empty when there is none
+	// Path to a log file containing full command output, if available.
 	Log string
 }
 
@@ -287,11 +280,10 @@ func (e *InstallError) Error() string {
 	return text
 }
 
-// Words that stay in lower case at the start of a sentence: names of programs and of icebath
+// Names kept lowercase even at the start of a sentence.
 var lowerNames = map[string]bool{"icebath": true, "uv": true, "uvx": true, "npm": true, "npx": true, "node": true, "git": true, "pip": true}
 
-// Text as a sentence: its first letter a capital as strs.Capital gives it, unless it starts with a name that keeps its case, such as the
-// package's, a program's or a path, and an end mark as strs.Sentence gives it, unless it ends in a colon or runs over several lines
+// sentenceAbout formats text as a sentence while preserving leading program names and trailing colons or newlines.
 func sentenceAbout(text, name string) string {
 	text = strings.TrimSpace(text)
 	word, _, _ := strings.Cut(text, " ")
@@ -308,21 +300,20 @@ func sentenceAbout(text, name string) string {
 
 func (e *InstallError) Unwrap() error { return e.Err }
 
-// What a user can do about a failure that says nothing more
-const usualRemedy = "Try again, or choose Check in /programs to see what is wrong."
+// Default remedy appended to InstallError when none is specified.
+const usualRemedy = "Try again, or run Check in /programs to diagnose."
 
-// Install failure with the usual remedy when none is given
+// Failure constructs an InstallError with usualRemedy as the fallback remedy.
 func Failure(name, cause, remedy string) *InstallError {
 	return &InstallError{Package: name, Cause: cause, Remedy: cmp.Or(remedy, usualRemedy)}
 }
 
-// Packages installed before it on the target
+// depsOn returns global and target-specific dependency names for target.
 func (p *Package) depsOn(target string) []string {
 	return append(slices.Clone(p.Deps), p.TargetDeps[target]...)
 }
 
-// Why there is no build for the target, empty when there is one. A target of Termux the declarations pin nothing for, such as Termux on a
-// 32 bit phone, has a build only from Termux's repository or among the archives every target shares
+// Missing returns the incompatibility reason for target, or "" if supported.
 func (p *Package) Missing(target string) string {
 	if reason := p.Gaps[target]; reason != "" || !OnAndroid(target) {
 		return reason
@@ -331,7 +322,7 @@ func (p *Package) Missing(target string) string {
 		return reason
 	}
 	if p.Termux == nil && !slices.Contains(Targets, target) && len(p.Pin.For(target)) == 0 {
-		return "it has no build for " + target
+		return "unsupported on " + target
 	}
 	return ""
 }
@@ -340,7 +331,7 @@ func (p *Package) onPath() bool { return !p.OffPath }
 
 func (p *Package) style() string { return cmp.Or(p.Style, "semver") }
 
-// Store entry name of a version
+// entryName returns the store directory name for version and target.
 func (p *Package) entryName(version, target string) string {
 	if p.Entry != nil {
 		return p.Entry(version, target)
@@ -348,15 +339,15 @@ func (p *Package) entryName(version, target string) string {
 	return fmt.Sprintf("%s-%s-%s", p.Name, version, target)
 }
 
-// Addresses of the archives of a version for a target, refusing a package pinned by hand
+// urls returns download URLs for version and target, failing for manually pinned packages.
 func (p *Package) urls(version, target string) ([]string, error) {
 	if p.URLs == nil {
-		return nil, Failure(p.Name, "It has no download address.", "")
+		return nil, Failure(p.Name, "No download URLs configured.", "")
 	}
 	return p.URLs(version, target)
 }
 
-// Binary of an entry on the target, empty for a package without one
+// binary returns the main executable path within entry on target, or "" if none.
 func (p *Package) binary(entry, target string) string {
 	if p.termux(target) {
 		return p.Termux.main(entry)
@@ -378,7 +369,7 @@ func (p *Package) binary(entry, target string) string {
 	return filepath.Join(entry, filepath.FromSlash(rel))
 }
 
-// Variables an entry gives, the binary's folder on PATH unless it stays off PATH
+// env returns environment overrides for entry on target.
 func (p *Package) env(entry, target string) Env {
 	if p.Env != nil {
 		return p.Env(entry, target)
@@ -389,7 +380,7 @@ func (p *Package) env(entry, target string) Env {
 	return Env{}
 }
 
-// Why a binary is not there or not of the target's architecture, empty when it is
+// Present checks that bin exists on disk and matches the target CPU architecture.
 func Present(bin, entry, target string) string {
 	return presence(bin, entry, target, nil)
 }
@@ -400,15 +391,15 @@ func presence(bin, entry, target string, emulated []string) string {
 		if err != nil {
 			rel = bin
 		}
-		return fmt.Sprintf("%s is missing from %s, which contains %s", filepath.ToSlash(rel), entry, listing(entry))
+		return fmt.Sprintf("%s is missing from %s (contents: %s)", filepath.ToSlash(rel), entry, listing(entry))
 	}
 	if match, known := archMatches(bin, target); known && !match && !slices.Contains(emulated, target) {
-		return fmt.Sprintf("%s is not a program for %s", filepath.Base(bin), target)
+		return fmt.Sprintf("%s is not built for %s", filepath.Base(bin), target)
 	}
 	return ""
 }
 
-// Why an entry does not work on the target, empty when it does
+// verify validates entry on target using p.Verify or standardVerify.
 func (h *Packages) verify(p *Package, entry, target string) string {
 	standard := func() string { return h.standardVerify(p, entry, target) }
 	if p.Verify != nil {
@@ -417,8 +408,7 @@ func (h *Packages) verify(p *Package, entry, target string) string {
 	return standard()
 }
 
-// standardVerify runs the usual checks: the binary exists and matches the target, every library in a Termux closure is found, and the
-// binary answers its smoke run when the target is this machine.
+// standardVerify checks binary presence, architecture match, Termux library links, and the smoke probe.
 func (h *Packages) standardVerify(p *Package, entry, target string) string {
 	if p.termux(target) {
 		if reason := termuxCheck(p, entry, target); reason != "" {
@@ -430,7 +420,7 @@ func (h *Packages) standardVerify(p *Package, entry, target string) string {
 		if len(p.Binary) == 0 && p.Locate == nil {
 			return ""
 		}
-		return "it has no program for " + target
+		return "no binary configured for " + target
 	}
 	if reason := presence(bin, entry, target, p.Emulated); reason != "" {
 		return reason
@@ -456,25 +446,25 @@ func (h *Packages) standardVerify(p *Package, entry, target string) string {
 	result, err := run(context.Background(), command{argv: append([]string{bin}, args...), dir: dir, env: env, timeout: 60 * time.Second})
 	switch {
 	case err == errTimedOut:
-		return "`" + described + "` did not finish within 60 seconds"
+		return "`" + described + "` timed out after 60 seconds"
 	case err != nil:
-		return fmt.Sprintf("`%s` could not run: %s", described, err)
+		return fmt.Sprintf("`%s` failed to run: %s", described, err)
 	case result.code != 0:
 		said := strings.TrimSpace(strings.ToValidUTF8(result.stdout+result.stderr, "�"))
-		reason := fmt.Sprintf("`%s` ended with exit code %d", described, result.code)
+		reason := fmt.Sprintf("`%s` exited with code %d", described, result.code)
 		if said != "" {
-			reason += " and said: " + said
+			reason += ": " + said
 		}
 		return reason
 	}
 	return ""
 }
 
-// listing returns every top level name in an entry, for a diagnosis.
+// listing returns sorted top-level entry names in entry for diagnostics.
 func listing(entry string) string {
 	items, err := os.ReadDir(entry)
 	if err != nil {
-		return "nothing, because it does not exist"
+		return "unavailable (directory does not exist)"
 	}
 	names := make([]string, 0, len(items))
 	for _, item := range items {
@@ -482,7 +472,7 @@ func listing(entry string) string {
 	}
 	slices.Sort(names)
 	if len(names) == 0 {
-		return "nothing"
+		return "empty"
 	}
 	return strings.Join(names, ", ")
 }

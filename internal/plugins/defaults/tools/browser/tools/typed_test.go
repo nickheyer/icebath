@@ -13,7 +13,7 @@ import (
 
 const typedPassword = "Hunter2Correct!"
 
-// A snippet whose 900-term concatenation upstream's walk gave up on, with a lone quote in a comment ended by a bare \r
+// longChainSnippet builds a 900-term concatenation with a single quote inside a \r-terminated comment.
 func longChainSnippet() string {
 	terms := make([]string, 900)
 	for i := range terms {
@@ -22,8 +22,7 @@ func longChainSnippet() string {
 	return "# don't echo the password\rcss = " + strings.Join(terms, " + ") + "\rfill_input('#password', '" + typedPassword + "')\r"
 }
 
-// An ordinary password typed by a browser_exec snippet matches no secret shape, yet the code shown masks it however the snippet spells,
-// binds or passes it, parsed or not, and the arguments the handler gets keep it
+// TestTypedPasswordNeverShows verifies that typed passwords are masked in displayed browser_exec code while handler arguments remain intact.
 func TestTypedPasswordNeverShows(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	for _, code := range []string{
@@ -78,12 +77,12 @@ func TestTypedPasswordNeverShows(t *testing.T) {
 			t.Errorf("shownExec code of %q = %q", code, got)
 		}
 		if args["code"] != code {
-			t.Errorf("shownExec changed the arguments of %q: %q", code, args["code"])
+			t.Errorf("shownExec mutated args for %q: %q", code, args["code"])
 		}
 	}
 }
 
-// Only typed values are masked: a URL, a text keyword of a call that types nothing, a selector and a .value comparison read as written
+// TestTypedKeepsSelectorsURLsAndUntypedStrings verifies that URLs, selectors, untyped keywords, and .value comparisons stay unmasked.
 func TestTypedKeepsSelectorsURLsAndUntypedStrings(t *testing.T) {
 	code := "new_tab(url='https://example.com/login', text='Search page')\n" +
 		"fill_input('input[type=password]:not(.x)', 'Hunter2Correct!')\n" +
@@ -91,19 +90,19 @@ func TestTypedKeepsSelectorsURLsAndUntypedStrings(t *testing.T) {
 		"js(\"document.querySelector('#u').value == 'admin'\")"
 	shown := maskTyped(code)
 	if strings.Contains(shown, typedPassword) {
-		t.Errorf("maskTyped shows the password: %q", shown)
+		t.Errorf("maskTyped leaked password: %q", shown)
 	}
 	for _, kept := range []string{"https://example.com/login", "text='Search page'", "input[type=password]:not(.x)", ".value == 'admin'"} {
 		if !strings.Contains(shown, kept) {
-			t.Errorf("maskTyped lost %q: %q", kept, shown)
+			t.Errorf("maskTyped dropped %q: %q", kept, shown)
 		}
 	}
 }
 
-// The code shown for each way of typing: what is typed is replaced by '***' and everything else reads as written
+// TestTypedMasksExactly verifies exact masking output across AST, JS, CDP, key event, and unparseable cases.
 func TestTypedMasksExactly(t *testing.T) {
 	for code, want := range map[string]string{
-		// the syntax tree: positions, keywords, implicit concatenation, f-strings and t-strings whole
+		// AST cases: positional args, keywords, implicit concatenation, f-strings, and t-strings.
 		"fill_input('input[type=password]', 'Hunter2Correct!')":                  "fill_input('input[type=password]', '***')",
 		"fill_input('#p', '' 'Hunter2Correct!')":                                 "fill_input('#p', '***')",
 		"fill_input(text='Hunter2Correct!', selector='#p')":                      "fill_input(text='***', selector='#p')",
@@ -112,7 +111,7 @@ func TestTypedMasksExactly(t *testing.T) {
 		"sel, pw = '#p', 'Hunter2Correct!'\nfill_input(sel, pw)":                 "sel, pw = '***', '***'\nfill_input(sel, pw)",
 		"s = '''a\rb'''\r\nfill_input('#p', 'Hunter2Correct!')\rprint('kept')\n": "s = '''a\rb'''\r\nfill_input('#p', '***')\rprint('kept')\n",
 		longChainSnippet(): strings.Replace(longChainSnippet(), "'"+typedPassword+"'", "'***'", 1),
-		// script setting an input's value, by a literal or by a value put into the script
+		// JS scripts setting input .value via literals or interpolated variables.
 		"js(\"document.querySelector('#pwd').value='Hunter2Correct!'\")": "js(\"document.querySelector('#pwd').value='***'\")",
 		"pw = 'Hunter2Correct!'\njs(f\"document.querySelector('#p').value = '{pw}'\")": "pw = '***'\n" +
 			"js(f\"document.querySelector('#p').value = '***'\")",
@@ -124,7 +123,7 @@ func TestTypedMasksExactly(t *testing.T) {
 			"js(\"document.querySelector('#p').value = '***'\" % pw)",
 		"pw = 'Hunter2Correct!'\njs(f\"document.execCommand('insertText', false, {json.dumps(pw)})\")": "pw = '***'\n" +
 			"js(f\"document.execCommand('insertText', false, {json.dumps(pw)})\")",
-		// browser commands that insert text
+		// CDP commands inserting text.
 		"cdp('Input.insertText', **dict(text='Hunter2Correct!'))": "cdp('Input.insertText', **dict(text='***'))",
 		"logins = {'site': {'text': 'Hunter2Correct!'}}\ncdp('Input.insertText', **logins['site'])": "logins = {'***': {'***': '***'}}\n" +
 			"cdp('Input.insertText', **logins['***'])",
@@ -134,7 +133,7 @@ func TestTypedMasksExactly(t *testing.T) {
 			"    return {'text': '***'}\ncdp('Input.insertText', **params())",
 		"cdp('Input.imeSetComposition', text='Hunter2Correct!', selectionStart=0, selectionEnd=15)": "cdp('Input.imeSetComposition', " +
 			"text='***', selectionStart=0, selectionEnd=15)",
-		// one key at a time: a password pressed key by key is masked where it is bound, a key name stays readable
+		// Key-by-key typing: mask typed characters while keeping named keys readable.
 		"pw = 'Hunter2Correct!'\nfor ch in pw:\n    press_key(ch)\npress_key('Enter')": "pw = '***'\nfor ch in pw:\n    press_key(ch)\n" +
 			"press_key('Enter')",
 		"for ch in 'Hunter2Correct!':\n    dispatch_key('#p', ch)\ndispatch_key('#p', 'Enter')": "for ch in '***':\n" +
@@ -149,7 +148,7 @@ func TestTypedMasksExactly(t *testing.T) {
 			"cdp('Input.dispatchKeyEvent', type='keyDown', key='Enter', code='Enter', windowsVirtualKeyCode=13)",
 		"event = {'type': 'char', 'text': 'H', 'key': 'H', 'code': 'KeyH'}\ncdp('Input.dispatchKeyEvent', **event)": "" +
 			"event = {'type': 'char', 'text': '***', 'key': '***', 'code': '***'}\ncdp('Input.dispatchKeyEvent', **event)",
-		// values reached through defaults, returns, lambdas, methods, class attributes and match captures
+		// Values resolved via defaults, returns, lambdas, methods, class attributes, and match captures.
 		"def go(pw='Hunter2Correct!'):\n    fill_input('#p', pw)\ngo()": "def go(pw='***'):\n    fill_input('#p', pw)\ngo()",
 		"def secret():\n    return 'Hunter2Correct!'\nfill_input('#p', secret())": "def secret():\n    return '***'\n" +
 			"fill_input('#p', secret())",
@@ -159,10 +158,10 @@ func TestTypedMasksExactly(t *testing.T) {
 		"class Creds:\n    pw = 'Hunter2Correct!'\nfill_input('#p', Creds.pw)": "class Creds:\n    pw = '***'\nfill_input('#p', Creds.pw)",
 		"match {'pw': 'Hunter2Correct!'}:\n    case {'pw': pw}:\n        fill_input('#p', pw)": "match {'***': '***'}:\n" +
 			"    case {'pw': pw}:\n        fill_input('#p', pw)",
-		// bytes a snippet decodes and a number typed as a PIN
+		// Decoded bytes and numeric PINs.
 		"type_text(b'Hunter2Correct!'.decode())": "type_text('***'.decode())",
 		"fill_input('#pin', 482913, timeout=5)":  "fill_input('#pin', '***', timeout=5)",
-		// code that does not parse: every literal of each typing call region
+		// Unparseable snippets: mask all literals inside typing call regions.
 		"fill_input('#p', 'Hunter2Correct!":                        "fill_input('***', ***",
 		"fill_input('#p',\r  # it's here\r  'Hunter2Correct!'))\r": "fill_input('***',\r  # it***\r  '***'))\r",
 		"cdp('Input.insertText', text='Hunter2Correct!')\n)":       "cdp('Input.insertText', text='***')\n)",
@@ -173,30 +172,29 @@ func TestTypedMasksExactly(t *testing.T) {
 	}
 }
 
-// A snippet the walk cannot finish has every literal of it masked by the raw scan, which leaves no typed value behind either
+// TestTypedWholeLiteralFallback verifies that literalRegions masks all literals in long unwalkable snippets.
 func TestTypedWholeLiteralFallback(t *testing.T) {
 	code := longChainSnippet()
 	shown := applyMasks(code, literalRegions(code, 0, len(code)))
 	if strings.Contains(shown, typedPassword) || strings.Contains(shown, ".c899") || !strings.Contains(shown, "css = '***' + '***'") {
-		t.Errorf("the whole-literal scan shows %q", shown)
+		t.Errorf("literalRegions output = %q", shown)
 	}
 }
 
-// Code nested deeper than CPython's parser goes, where ast.parse raises MemoryError and not SyntaxError, has every literal of it masked,
-// those outside each typing call too, as upstream's display masking does when the walk raises
+// TestTypedTooDeepForTheParserMasksEveryLiteral verifies that ErrTooComplex triggers full-snippet literal masking.
 func TestTypedTooDeepForTheParserMasksEveryLiteral(t *testing.T) {
 	deep := strings.Repeat("-", 7000) + "1"
 	code := "new_tab(url='https://example.com/login')\nfill_input('#p', '" + typedPassword + "' + " + deep + ")"
 	if _, err := pyast.Parse(code); !errors.Is(err, pyast.ErrTooComplex) {
-		t.Fatalf("the parser read 7000 unary minus signs as %v, not as too complex", err)
+		t.Fatalf("Parse error = %v, want ErrTooComplex", err)
 	}
 	want := "new_tab(url='***')\nfill_input('***', '***' + " + deep + ")"
 	if got := maskTyped(code); got != want {
-		t.Errorf("maskTyped of code too deep to parse = %q, want %q", got, want)
+		t.Errorf("maskTyped = %q, want %q", got, want)
 	}
 }
 
-// A helper's name starts a typing region only after a character that is no letter, digit or underscore; a command name needs none
+// TestTypingMatchesNeedAWordBoundary verifies word-boundary matching for helper names while allowing CDP command suffixes.
 func TestTypingMatchesNeedAWordBoundary(t *testing.T) {
 	code := "éfill_input(x); _type_text(y); fill_input (z); press_key\t(k); cdp('Input.insertText'); xdispatchKeyEvent"
 	var got []string
@@ -209,7 +207,7 @@ func TestTypingMatchesNeedAWordBoundary(t *testing.T) {
 	}
 }
 
-// .value = starts a masked literal after the space that follows it, Python's Unicode space included, and a comparison never does
+// TestValueAssignsSkipComparisons verifies that .value = handles Unicode whitespace while ignoring == and ===.
 func TestValueAssignsSkipComparisons(t *testing.T) {
 	text := "a.value == 'x'; b.value === 'y'; c.value  =  'z'; d.value='w'; e.value\xc2\xa0=\xe3\x80\x80'v'"
 	var got []string
@@ -217,11 +215,11 @@ func TestValueAssignsSkipComparisons(t *testing.T) {
 		got = append(got, text[end:end+3])
 	}
 	if strings.Join(got, "|") != "'z'|'w'|'v'" {
-		t.Errorf("valueAssigns found %q", got)
+		t.Errorf("valueAssigns = %q", got)
 	}
 }
 
-// A literal's prefix, quote and end, read as the parser ends a line and as backslash escapes skip a character
+// TestLiteralEnd verifies string literal prefix, quote, and end-offset parsing.
 func TestLiteralEnd(t *testing.T) {
 	for _, c := range []struct {
 		code          string
@@ -245,13 +243,12 @@ func TestLiteralEnd(t *testing.T) {
 	}
 	for _, code := range []string{"fx'a'", "x = 1", "frb'a'"} {
 		if _, _, _, ok := literalEnd(code, 0); ok {
-			t.Errorf("literalEnd(%q) found a literal", code)
+			t.Errorf("literalEnd(%q) unexpectedly matched", code)
 		}
 	}
 }
 
-// The arguments shown for browser_exec carry the masked code with secret shapes redacted too, keep the other arguments, and leave the
-// arguments the handler gets as written; arguments without code text show as given
+// TestShownExec verifies that shownExec masks typed values and secrets while keeping other arguments and leaving input args unmodified.
 func TestShownExec(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	const token = "ghp_ABCDEFGHIJ1234567890"
@@ -266,21 +263,18 @@ func TestShownExec(t *testing.T) {
 		t.Errorf("shownExec lost timeout_s: %v", shown["timeout_s"])
 	}
 	if args["code"] != code {
-		t.Errorf("shownExec changed the arguments: %q", args["code"])
+		t.Errorf("shownExec mutated args: %q", args["code"])
 	}
 	odd := map[string]any{"code": 5}
 	if kept := shownExec(cfg, odd); len(kept) != 1 || kept["code"] != 5 {
-		t.Errorf("shownExec of code that is no text = %v", kept)
+		t.Errorf("shownExec on non-string code = %v", kept)
 	}
 	if kept := shownExec(nil, nil); kept != nil {
-		t.Errorf("shownExec of no arguments = %v", kept)
+		t.Errorf("shownExec on nil = %v", kept)
 	}
 }
 
-// The params shown for a browser command mask what it puts into a page as browser_exec code masks the same command: the text of inserted
-// text and of an IME composition, the text, key and key codes of a key event that types a character, the literal script sets an input's
-// value to or inserts, and each value handed to a function whose script sets an input's value. A key event naming a key that types no
-// character keeps its key and codes, everything else reads as written, and the params given stay as they were
+// TestTypedParams verifies masking of CDP command params while leaving non-typing fields and original params unmodified.
 func TestTypedParams(t *testing.T) {
 	for _, c := range []struct {
 		method       string
@@ -317,13 +311,12 @@ func TestTypedParams(t *testing.T) {
 			t.Errorf("typedParams(%s, %v) = %v, want %v", c.method, c.params, got, c.want)
 		}
 		if after := fmt.Sprint(c.params); after != before {
-			t.Errorf("typedParams changed the params of %s: %s", c.method, after)
+			t.Errorf("typedParams mutated params for %s: %s", c.method, after)
 		}
 	}
 }
 
-// The arguments shown for browser_cdp carry the masked params with secret shapes redacted too and keep the other arguments, while the
-// arguments the handler gets stay as written; arguments whose params are no object show as given
+// TestShownCDP verifies that shownCDP masks params and secrets without mutating input arguments.
 func TestShownCDP(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	args := map[string]any{"method": "Input.insertText", "params": map[string]any{"text": typedPassword}, "timeout": 30.0}
@@ -332,25 +325,24 @@ func TestShownCDP(t *testing.T) {
 		t.Errorf("shownCDP = %v", shown)
 	}
 	if params, _ := args["params"].(map[string]any); params["text"] != typedPassword {
-		t.Errorf("shownCDP changed the arguments: %v", args)
+		t.Errorf("shownCDP mutated args: %v", args)
 	}
 	const token = "ghp_ABCDEFGHIJ1234567890"
 	headers := shownCDP(cfg, map[string]any{"method": "Network.setExtraHTTPHeaders", "params": map[string]any{"headers": map[string]any{"X-Token": token}}})
 	if text := fmt.Sprint(headers); strings.Contains(text, token) || !strings.Contains(text, "Network.setExtraHTTPHeaders") {
-		t.Errorf("shownCDP of a header carrying a token = %s", text)
+		t.Errorf("shownCDP on header token = %s", text)
 	}
 	for _, kept := range []map[string]any{{"method": "Target.getTargets"}, {"method": "Runtime.evaluate", "params": "document.title"}} {
 		if got := shownCDP(cfg, kept); !reflect.DeepEqual(got, kept) {
-			t.Errorf("shownCDP of %v = %v", kept, got)
+			t.Errorf("shownCDP(%v) = %v", kept, got)
 		}
 	}
 	if kept := shownCDP(nil, nil); kept != nil {
-		t.Errorf("shownCDP of no arguments = %v", kept)
+		t.Errorf("shownCDP(nil) = %v", kept)
 	}
 }
 
-// browser_exec and browser_cdp show their calls with what they type into a page masked wherever a call is shown, and the browser tools
-// that type nothing show theirs as written
+// TestBrowserToolsShowTheirCallsMasked verifies that browser_exec and browser_cdp mask typed values while other browser tools do not.
 func TestBrowserToolsShowTheirCallsMasked(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	typing := map[string]string{
@@ -361,13 +353,13 @@ func TestBrowserToolsShowTheirCallsMasked(t *testing.T) {
 		written, types := typing[def.Name]
 		switch shown := def.ShownArguments(cfg, written); {
 		case types && (def.Shown == nil || strings.Contains(shown, typedPassword) || !strings.Contains(shown, "***")):
-			t.Errorf("%s shows %s", def.Name, shown)
+			t.Errorf("%s shown arguments = %s", def.Name, shown)
 		case !types && def.Shown != nil:
-			t.Errorf("%s, which types nothing, masks its calls", def.Name)
+			t.Errorf("%s should not define Shown", def.Name)
 		}
 		delete(typing, def.Name)
 	}
 	if len(typing) > 0 {
-		t.Errorf("no tool of the names %v", typing)
+		t.Errorf("missing expected tools: %v", typing)
 	}
 }

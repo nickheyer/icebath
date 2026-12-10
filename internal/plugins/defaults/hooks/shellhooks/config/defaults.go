@@ -23,7 +23,7 @@ func Register(cfg *config.Config) {
 			{Key: AutoAccept, Title: "Automatic approval", About: "Run hooks without approval prompts.",
 				Help: "Hooks execute local commands. Enable only for trusted hook configurations.", Default: false,
 				Env: []string{"ICEBATH_ACCEPT_HOOKS"}},
-			{Key: Folders, Title: "Hook folders", About: "Load hooks from subfolders of the hooks directory.",
+			{Key: Folders, Title: "Hook folders", About: "Load hooks from subfolders of the hooks folder.",
 				Help:    "Each folder contains a HOOK.yaml with events and a command. New or changed hooks require approval.",
 				Default: true},
 			{Key: FoldersOff, Title: "Disabled folders", About: "Hook folders to keep disabled.", Default: []string{},
@@ -32,10 +32,10 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// HookTitle returns the title of the hook field the key names.
+// HookTitle returns the display title for a hook field key.
 func HookTitle(key string) string { return titleIn(hookFields(), key) }
 
-// WebhookTitle returns the title of the webhook field the key names.
+// WebhookTitle returns the display title for a webhook field key.
 func WebhookTitle(key string) string { return titleIn(webhookFields(), key) }
 
 func titleIn(fields []config.Setting, key string) string {
@@ -47,7 +47,7 @@ func titleIn(fields []config.Setting, key string) string {
 	return key
 }
 
-// Fields of one hook, as an event's list of hooks holds them
+// hookFields defines the settings schema for a single hook.
 func hookFields() []config.Setting {
 	return []config.Setting{
 		{Key: Command, Title: "Command", About: "Shell command to run.", Help: "Receives event JSON on standard input.", Default: "", Need: true},
@@ -60,7 +60,7 @@ func hookFields() []config.Setting {
 	}
 }
 
-// Fields of one webhook, each a row of its page
+// webhookFields defines the settings schema for a single webhook.
 func webhookFields() []config.Setting {
 	return []config.Setting{
 		{Key: URL, Title: "Address", About: "URL for event delivery.",

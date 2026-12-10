@@ -14,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Headings of the kinds of entry, in the order the allowlist is listed in
-var headings = map[string]string{"kind": "Kinds of risky action", "pattern": "Patterns", "command": "Exact commands"}
+// Display headings for allowlist entry kinds in listing order.
+var headings = map[string]string{"kind": "Action kinds", "pattern": "Patterns", "command": "Exact commands"}
 
 func list(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "list", Short: "List commands allowed without approval", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -28,7 +28,7 @@ func list(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 			fmt.Fprintf(out, "⚠ %s\n\n", winning)
 		}
 		if len(response.GetEntries()) == 0 {
-			fmt.Fprintln(out, "Nothing runs without asking yet. Let a command run so with icebath approvals allow and the command.")
+			fmt.Fprintln(out, "No commands are allowed without approval yet. Add a command or pattern with `icebath approvals allow`.")
 			return nil
 		}
 		kind := ""
@@ -41,7 +41,7 @@ func list(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 				fmt.Fprintln(out, headings[kind])
 			}
 			fmt.Fprintf(out, "  %s  %s\n", entry.GetTitle(), entry.GetThrough())
-			// An entry that refers to a variable says which of its variables are not set
+			// Entries referencing variables display any unset variables.
 			if about := entry.GetAbout(); about != "" && config.Referencing(entry.GetValue()) {
 				fmt.Fprintf(out, "    %s\n", about)
 			}
@@ -52,7 +52,7 @@ func list(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 
 func allow(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "allow <command or pattern>", Short: "Allow a command or pattern without approval",
-		Long:    "Lets a command run without asking. A pattern such as \"npm run *\" lets every command that matches run so, * standing for anything.",
+		Long:    "Allow a command or pattern to run without approval prompts (for example, \"npm run *\" where * matches any text).",
 		Example: "  icebath approvals allow \"git status\"\n  icebath approvals allow \"npm run *\"",
 		Args:    cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			entry := strings.Join(args, " ")
@@ -61,7 +61,7 @@ func allow(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 				return err
 			}
 			if len(response.GetAdded()) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s runs without asking already.\n", entry)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s is already allowed.\n", entry)
 				return nil
 			}
 			runs := "run"
@@ -78,11 +78,11 @@ func remove(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "remove <command or pattern>", Short: "Require approval for a command or pattern again",
 		Example: "  icebath approvals remove \"npm run *\"", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			entry := strings.Join(args, " ")
-			// Taken out as written, or as an entry that refers to a variable reads, which the approvals alone can tell
+			// Match either the literal entry or its resolved value when removing variable references.
 			request := &approvalsv1.DisallowRequest{Patterns: []string{entry}}
 			_, err := service.Disallow(cmd.Context(), request)
 			if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeFailedPrecondition {
-				fmt.Fprintf(cmd.OutOrStdout(), "✗ %s icebath approvals list shows what does.\n", failure.Message())
+				fmt.Fprintf(cmd.OutOrStdout(), "✗ %s Run `icebath approvals list` to inspect entries.\n", failure.Message())
 				return exit(1)
 			}
 			if err != nil {
@@ -95,8 +95,8 @@ func remove(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 
 func mode(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "mode <manual|smart|off>", Short: "Set the approval policy",
-		Long: "Sets when the agent asks before a risky command, for all the profile's sessions. manual always asks, smart lets a " +
-			"helper model approve clearly safe commands, and off never asks.",
+		Long: "Set when the agent requests approval before risky commands across all profile sessions (manual always asks, smart lets a " +
+			"helper model approve clearly safe commands, and off never asks).",
 		Args: cobra.ExactArgs(1), ValidArgs: []string{"manual", "smart", "off"}, RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.Mode(cmd.Context(), &approvalsv1.ModeRequest{Mode: args[0]})
 			if err != nil {

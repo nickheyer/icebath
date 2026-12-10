@@ -15,21 +15,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One entry of the servers setting, by id: as it is read for use, and as it is written, every ${NAME} kept, for what is shown of it
+// serverEntry stores resolved and unexpanded settings for one configured server.
 type serverEntry struct {
 	id      string
 	raw     map[string]any
 	written map[string]any
 }
 
-// The language server settings of a profile as a service runs by them
+// settings stores the parsed LSP configuration for a profile.
 type settings struct {
 	enabled                   bool
 	waitMode                  string
 	wait, warmup, retry, idle time.Duration
-	// A missing server is installed the first time a file needs it
+	// Auto-install missing servers on first use.
 	auto bool
-	// Exclude globs, and whether the setting is no list, which keeps every workspace out
+	// Exclusion glob patterns and whether the exclude setting had an invalid type.
 	excludes       []string
 	excludeInvalid bool
 	bundle         string
@@ -40,7 +40,7 @@ type settings struct {
 	disabled       map[string]bool
 }
 
-// Settings of the profile, the servers table read as its file writes it
+// read parses LSP settings for cfg's profile.
 func (m *Manager) read(cfg *config.Config) settings {
 	s := settings{enabled: cfg.GetBool(lspconfig.Enabled), waitMode: cfg.GetString(lspconfig.WaitMode), wait: cfg.GetDuration(lspconfig.WaitTimeout),
 		warmup: cfg.GetDuration(lspconfig.WarmupTimeout), retry: cfg.GetDuration(lspconfig.BrokenRetry), idle: cfg.GetDuration(lspconfig.IdleTimeout),
@@ -57,8 +57,7 @@ func (m *Manager) read(cfg *config.Config) settings {
 	s.entries = fromSettings(cfg)
 	for _, e := range s.entries {
 		command := commandOf(e.raw[lspconfig.Command])
-		// The command of a server icebath knows is the path of its program, which may hold what a shell would split or take away, such
-		// as a space or a backslash: a path that is there is the program whole
+		// For built-in servers, treat an existing file path as a single executable rather than shell-splitting it.
 		if text, ok := e.raw[lspconfig.Command].(string); ok && builtin(e.id) {
 			if whole := fsx.ExpandHome(strings.TrimSpace(text)); whole != "" && fsx.Exists(whole) {
 				command = []string{whole}
@@ -84,8 +83,7 @@ func (m *Manager) read(cfg *config.Config) settings {
 	return s
 }
 
-// Words of a server's command: a command line split as a shell splits it, or a list of words kept as written. None for any other value or
-// a line that does not split
+// commandOf parses a command setting from a shell-quoted string or string slice.
 func commandOf(v any) []string {
 	switch command := v.(type) {
 	case string:
@@ -106,7 +104,7 @@ func commandOf(v any) []string {
 	return nil
 }
 
-// Whether a value written as on, yes, true or a number other than zero says so
+// truthy reports whether v represents a true boolean, affirmative string, or non-zero number.
 func truthy(v any) bool {
 	switch t := v.(type) {
 	case bool:
@@ -119,10 +117,10 @@ func truthy(v any) bool {
 	return false
 }
 
-// Whether two readings of the settings start the same service
+// same reports whether two settings snapshots are identical.
 func (s settings) same(other settings) bool { return reflect.DeepEqual(s, other) }
 
-// Entries of the servers setting in the order the settings write them, their names as written, each read for use and as written
+// fromSettings returns ordered server entries with both resolved and unexpanded maps.
 func fromSettings(cfg *config.Config) []serverEntry {
 	table, _ := cfg.Get(lspconfig.Servers).(map[string]any)
 	written, _ := cfg.Written(lspconfig.Servers).(map[string]any)
@@ -136,8 +134,7 @@ func fromSettings(cfg *config.Config) []serverEntry {
 	return entries
 }
 
-// Items of a list of folders or patterns of them, empty ones left out, as tools.Folders reads them. false when the value is anything but a
-// list of text. What the status of the servers shows of such a setting, read as it is written
+// foldersOf parses a list of folder strings, returning false if value is not a string slice.
 func foldersOf(value any) ([]string, bool) {
 	var items []any
 	switch list := value.(type) {
@@ -162,8 +159,7 @@ func foldersOf(value any) ([]string, bool) {
 	return out, true
 }
 
-// A server's command line as a user wrote it, every ${NAME} kept: the line itself, or a list of words as a shell line. Empty for any
-// other value
+// commandLineOf formats an unexpanded command setting as a shell-quoted string.
 func commandLineOf(v any) string {
 	switch command := v.(type) {
 	case string:

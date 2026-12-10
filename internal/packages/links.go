@@ -20,17 +20,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A command of a program icebath installed, linked into a folder of commands on PATH so every program finds it
+// Link describes an installed program command symlinked or shimmed into a PATH directory.
 type Link struct {
-	// Name of the command, the program it is of and the program file it runs
+	// Command name, owning package, and target executable path.
 	Name    string `json:"name"`
 	Package string `json:"package"`
 	Target  string `json:"target"`
-	// Folder it is linked into
+	// Target bin directory containing the link.
 	Folder string `json:"folder"`
 }
 
-// File of the link: a link to the program, or on Windows a command file that runs it
+// Path returns the filesystem path of the symlink or Windows .cmd shim.
 func (l Link) Path() string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(l.Folder, l.Name+".cmd")
@@ -38,28 +38,26 @@ func (l Link) Path() string {
 	return filepath.Join(l.Folder, l.Name)
 }
 
-// What a command file icebath writes on Windows to run a program starts with, which tells it from one a user wrote
+// shimMark identifies Windows .cmd shims created by icebath.
 const shimMark = "@rem icebath"
 
-// Command file of Windows that runs the program with the arguments it is given
+// shim returns the Windows batch wrapper content that invokes target.
 func shim(target string) string {
 	return shimMark + "\r\n@\"" + target + "\" %*\r\n"
 }
 
-// What the links stand at after the last look at them: the problems found, guarded by the lock
+// linking stores the latest link upkeep error messages.
 type linking struct {
 	mu      sync.Mutex
 	trouble []string
 }
 
-// Whether the commands of the programs are to be linked onto PATH: always in the image, elsewhere while the settings ask for it
+// Linking reports whether program commands should be linked onto PATH.
 func (h *Packages) Linking() bool {
 	return InImage() || h.config.GetBool(packagesconfig.LinkPrograms)
 }
 
-// Folder the commands are linked into: the folder of commands every account's PATH holds, in the image when this process may write it, as
-// it starts as root, and for an install for everyone of the computer. Otherwise the folder of commands of the user's own, where the icebath
-// command is put on PATH
+// LinkFolder returns the target bin directory for linked program commands (system-wide when writable, otherwise user-local).
 func LinkFolder() string {
 	if runtime.GOOS != "windows" && (InImage() || installation().System()) {
 		if system := install.Bin(true); writable(system) {
@@ -69,7 +67,7 @@ func LinkFolder() string {
 	return install.Bin(false)
 }
 
-// Whether this process may make files in the folder
+// writable reports whether the current process can create files in dir.
 func writable(dir string) bool {
 	probe, err := os.CreateTemp(dir, ".icebath-probe-")
 	if err != nil {
@@ -80,12 +78,12 @@ func writable(dir string) bool {
 	return true
 }
 
-// File of the links made
+// linksPath returns the path to links.json.
 func (h *Packages) linksPath() string {
 	return filepath.Join(h.stateDir(), "links.json")
 }
 
-// The links made, as last kept
+// Links returns the currently recorded program links from links.json.
 func (h *Packages) Links() []Link {
 	data, err := os.ReadFile(h.linksPath())
 	if err != nil {
@@ -98,7 +96,7 @@ func (h *Packages) Links() []Link {
 	return slices.DeleteFunc(links, func(l Link) bool { return l.Name == "" || l.Folder == "" || l.Target == "" })
 }
 
-// Keeps the links made
+// keepLinks writes the current set of links to links.json.
 func (h *Packages) keepLinks(links []Link) error {
 	data, err := json.MarshalIndent(links, "", "  ")
 	if err != nil {
@@ -107,8 +105,7 @@ func (h *Packages) keepLinks(links []Link) error {
 	return fsx.Write(h.linksPath(), data, 0o600)
 }
 
-// The commands of every installed program that has some to link, each with the program file it runs, in the folder given. And why the
-// commands of a program can't be linked, as sentences
+// linkable builds desired Links for all installed packages and returns any missing-binary error messages.
 func (h *Packages) linkable(folder string) ([]Link, []string) {
 	target := CurrentTarget()
 	l := h.lock()
@@ -138,14 +135,13 @@ func (h *Packages) linkable(folder string) ([]Link, []string) {
 			}
 		}
 		if found == 0 {
-			problems = append(problems, fmt.Sprintf("%s is installed, but none of %s is among its programs.", name, strs.Or(p.Linked)))
+			problems = append(problems, fmt.Sprintf("%s is installed, but none of %s was found.", name, strs.Or(p.Linked)))
 		}
 	}
 	return links, problems
 }
 
-// Whether the file at the path is one icebath made for a link: a link to a program of the store or one it kept, or on Windows a command
-// file it wrote
+// ours reports whether path is an existing link or Windows shim managed by icebath.
 func (h *Packages) ours(path string, kept []Link) bool {
 	if slices.ContainsFunc(kept, func(l Link) bool { return l.Path() == path }) {
 		return true
@@ -158,7 +154,7 @@ func (h *Packages) ours(path string, kept []Link) bool {
 	return err == nil && fsx.Within(to, h.storeRoot())
 }
 
-// Makes the link, or puts it right, unless a file icebath did not make is in its place: whether it stands as it should now, and why not
+// link creates or updates l unless an unmanaged file occupies the destination.
 func (h *Packages) link(l Link, kept []Link) (bool, string) {
 	path := l.Path()
 	if runtime.GOOS == "windows" {
@@ -167,11 +163,11 @@ func (h *Packages) link(l Link, kept []Link) (bool, string) {
 				return true, ""
 			}
 			if !h.ours(path, kept) {
-				return false, path + " is a file icebath did not make, so " + l.Name + " is not linked there."
+				return false, path + " already exists (not managed by icebath), skipping " + l.Name + " link."
 			}
 		}
 		if err := fsx.Write(path, []byte(shim(l.Target)), 0o755); err != nil {
-			return false, l.Name + " could not be linked into " + l.Folder + ": " + err.Error()
+			return false, "Failed to link " + l.Name + " into " + l.Folder + ": " + err.Error()
 		}
 		return true, ""
 	}
@@ -179,24 +175,24 @@ func (h *Packages) link(l Link, kept []Link) (bool, string) {
 		return true, ""
 	}
 	if fsx.Lexists(path) && !h.ours(path, kept) {
-		return false, path + " is a file icebath did not make, so " + l.Name + " is not linked there."
+		return false, path + " already exists (not managed by icebath), skipping " + l.Name + " link."
 	}
 	if err := os.MkdirAll(l.Folder, 0o755); err != nil {
-		return false, l.Name + " could not be linked into " + l.Folder + ": " + err.Error()
+		return false, "Failed to link " + l.Name + " into " + l.Folder + ": " + err.Error()
 	}
-	// The link is made beside it and moved over it, so the command is never missing on the way
+	// Create a temporary symlink and rename atomically so the command stays available.
 	staged := path + ".icebath-" + strs.Random(6)
 	if err := os.Symlink(l.Target, staged); err != nil {
-		return false, l.Name + " could not be linked into " + l.Folder + ": " + err.Error()
+		return false, "Failed to link " + l.Name + " into " + l.Folder + ": " + err.Error()
 	}
 	if err := os.Rename(staged, path); err != nil {
 		os.Remove(staged)
-		return false, l.Name + " could not be linked into " + l.Folder + ": " + err.Error()
+		return false, "Failed to link " + l.Name + " into " + l.Folder + ": " + err.Error()
 	}
 	return true, ""
 }
 
-// Removes the link, unless the file in its place is no longer one icebath made
+// unlink removes l if it exists and is managed by icebath.
 func (h *Packages) unlink(l Link, kept []Link) error {
 	path := l.Path()
 	if !fsx.Lexists(path) || !h.ours(path, kept) {
@@ -208,10 +204,7 @@ func (h *Packages) unlink(l Link, kept []Link) error {
 	return nil
 }
 
-// One look at what the package manager keeps right while icebath runs: in the image, the programs whose archives it carries installed
-// with no network when they are not. The commands of the programs linked onto PATH while they are to be, a link put right whose program
-// moved, and those it made removed once their program went, their folder changed or the links are no longer wanted. The problems it found,
-// which are kept for Trouble
+// Upkeep installs image-carried packages (when in an image), reconciles PATH links, and records any errors for Trouble.
 func (h *Packages) Upkeep(ctx context.Context) []string {
 	var problems []string
 	if InImage() {
@@ -219,7 +212,7 @@ func (h *Packages) Upkeep(ctx context.Context) []string {
 	}
 	release, free, err := fsx.TryLock(h.linksPath() + ".lock")
 	if err != nil || !free {
-		// Another icebath of this computer looks at the links now
+		// Another icebath process is currently updating links.
 		h.setTrouble(problems)
 		return h.Trouble()
 	}
@@ -233,8 +226,7 @@ func (h *Packages) Upkeep(ctx context.Context) []string {
 	}
 	var made []Link
 	for _, l := range wanted {
-		// A link made before that stands, in whichever folder it was made, such as the one every account reaches made as the image first
-		// started as root, is kept where it is
+		// Preserve existing valid links even if they live in another directory (such as system-wide links created by root at startup).
 		if i := slices.IndexFunc(kept, func(k Link) bool { return k.Name == l.Name && k.Target == l.Target && stands(k) }); i >= 0 {
 			made = append(made, kept[i])
 			continue
@@ -251,20 +243,20 @@ func (h *Packages) Upkeep(ctx context.Context) []string {
 			continue
 		}
 		if err := h.unlink(l, kept); err != nil {
-			problems = append(problems, "The "+l.Name+" link in "+l.Folder+" could not be removed: "+err.Error())
+			problems = append(problems, "Failed to remove "+l.Name+" link in "+l.Folder+": "+err.Error())
 			made = append(made, l)
 		}
 	}
 	if !slices.Equal(made, kept) {
 		if err := h.keepLinks(made); err != nil {
-			problems = append(problems, "The links made could not be kept: "+err.Error())
+			problems = append(problems, "Failed to save links record: "+err.Error())
 		}
 	}
 	h.setTrouble(problems)
 	return h.Trouble()
 }
 
-// Whether the link stands as it was made: the link points at its program, or on Windows the command file runs it
+// Reports whether link l currently exists on disk and points to l.Target.
 func stands(l Link) bool {
 	if runtime.GOOS == "windows" {
 		data, err := os.ReadFile(l.Path())
@@ -274,8 +266,7 @@ func stands(l Link) bool {
 	return err == nil && to == l.Target
 }
 
-// What keeps the commands of the programs from standing on PATH as they should, read without changing anything, each a whole sentence: a
-// program whose commands can't be found, a command not linked, a file icebath did not make in its place. None while they are not to be linked
+// Unlinked returns diagnostic messages for expected program links that are missing or blocked without modifying disk.
 func (h *Packages) Unlinked() []string {
 	if !h.Linking() {
 		return nil
@@ -288,10 +279,10 @@ func (h *Packages) Unlinked() []string {
 			continue
 		}
 		if fsx.Lexists(l.Path()) && !h.ours(l.Path(), kept) {
-			problems = append(problems, l.Path()+" is a file icebath did not make, so "+l.Name+" is not linked there.")
+			problems = append(problems, l.Path()+" already exists (not managed by icebath), skipping "+l.Name+" link.")
 			continue
 		}
-		problems = append(problems, l.Name+" is not linked into "+folder+".")
+		problems = append(problems, l.Name+" is not linked in "+folder+".")
 	}
 	for i, problem := range problems {
 		problems[i] = strs.Full(problem)
@@ -299,10 +290,10 @@ func (h *Packages) Unlinked() []string {
 	return problems
 }
 
-// Longest a removal of the links waits for another icebath that looks at them
+// Maximum wait time when acquiring the links lock during Unlink.
 const linkWait = 10 * time.Second
 
-// Removes every link icebath made of the commands of the programs, as an uninstall does
+// Unlink removes all program links managed by icebath.
 func (h *Packages) Unlink(ctx context.Context) error {
 	release, err := fsx.Lock(ctx, h.linksPath()+".lock", linkWait)
 	if err != nil {
@@ -324,14 +315,14 @@ func (h *Packages) Unlink(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// What the last look at the links found wrong, none when everything stands
+// Trouble returns diagnostic errors recorded by the last Upkeep run.
 func (h *Packages) Trouble() []string {
 	h.linked.mu.Lock()
 	defer h.linked.mu.Unlock()
 	return slices.Clone(h.linked.trouble)
 }
 
-// Keeps what the look found wrong, each a whole sentence
+// setTrouble normalizes and stores link diagnostic messages.
 func (h *Packages) setTrouble(problems []string) {
 	said := make([]string, len(problems))
 	for i, problem := range problems {

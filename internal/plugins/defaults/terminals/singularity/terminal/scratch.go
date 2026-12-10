@@ -18,11 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How long a verdict on the scratch folder's size holds
+// usageTTL is how long a cached scratch disk usage check remains valid.
 const usageTTL = 5 * time.Minute
 
-// Folder of overlays and the image cache: the setting's, otherwise a writable /scratch of the user the profile's USER names, otherwise the
-// sandboxes folder's singularity
+// scratchDir returns the directory for overlays and image caches from settings, a writable /scratch/$USER/icebath-agent path, or the singularity sandbox directory.
 func scratchDir(cfg *config.Config) (string, error) {
 	scratch := cfg.GetPath(singularityconfig.ScratchDir)
 	if scratch == "" {
@@ -46,7 +45,7 @@ func scratchDir(cfg *config.Config) (string, error) {
 	return scratch, os.MkdirAll(scratch, 0o755)
 }
 
-// Folder the .sif images are kept in: the setting's, otherwise .apptainer in the scratch folder
+// cacheDir returns the .sif image cache directory from settings, or .apptainer inside the scratch directory.
 func cacheDir(cfg *config.Config) (string, error) {
 	cache := cfg.GetPath(singularityconfig.CacheDir)
 	if cache == "" {
@@ -59,9 +58,7 @@ func cacheDir(cfg *config.Config) (string, error) {
 	return cache, os.MkdirAll(cache, 0o755)
 }
 
-// What the sandboxes of the profile keep on this computer, read without making anything, those that are there: the overlays and other
-// icebath entries of its scratch folders, and what icebath built for them. The cache of a scratch folder of icebath's is icebath's whole,
-// the images built from every source and what Apptainer downloaded for them. Of a cache the settings name, only the images icebath built
+// Made returns existing Singularity overlays and icebath-built .sif images or cache directories on disk without creating anything.
 func Made(cfg *config.Config) (overlays, images []string) {
 	scratches := []string{cfg.GetPath(singularityconfig.ScratchDir)}
 	if scratches[0] == "" {
@@ -87,13 +84,13 @@ func Made(cfg *config.Config) (overlays, images []string) {
 	return overlays, images
 }
 
-// Every icebath entry of a scratch folder, the overlays included
+// entries returns all icebath-prefixed entries in scratch, including overlays.
 func entries(scratch string) []string {
 	found, _ := filepath.Glob(filepath.Join(scratch, "icebath-*"))
 	return found
 }
 
-// Notes a scratch folder an instance used, swept as icebath stops
+// remember records a scratch directory for cleanup when icebath exits.
 func (r *registrant) remember(scratch string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -102,7 +99,7 @@ func (r *registrant) remember(scratch string) {
 	}
 }
 
-// Bytes of every regular file under root, links to files followed
+// treeBytes returns the total byte size of regular files under root, following symlinks.
 func treeBytes(root string) int64 {
 	var total int64
 	if !fsx.IsDir(root) {
@@ -120,7 +117,7 @@ func treeBytes(root string) int64 {
 	return total
 }
 
-// Warns when the scratch folder's sandboxes take more than the disk warning, the verdict held five minutes, never after a failed scan
+// checkUsage logs a warning if scratch directory usage exceeds the configured threshold, caching valid results for usageTTL.
 func (r *registrant) checkUsage(cfg *config.Config) bool {
 	r.mu.Lock()
 	if r.usage.set && time.Since(r.usage.stamp) < usageTTL {
@@ -142,7 +139,7 @@ func (r *registrant) checkUsage(cfg *config.Config) bool {
 	threshold := cast.ToFloat64(cfg.Get(singularityconfig.DiskWarning))
 	over := gigabytes > threshold
 	if over {
-		// The threshold is said as the settings write it
+		// Display the threshold using the unexpanded setting text.
 		log.Warn().
 			Msgf("Singularity scratch disk usage (%.1fGB) exceeds threshold (%vGB).", gigabytes, cfg.Written(singularityconfig.DiskWarning))
 	}

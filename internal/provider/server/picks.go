@@ -11,9 +11,7 @@ import (
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
-// What the guards of the models host say of a model of the provider picked, before the pick takes effect: the picker of the app asks it
-// and shows the user what it says, and hands the token on to what keeps the pick. The guards judge the kind, the model and its prices,
-// so they speak whether or not the provider is ready
+// Guard evaluates model guard warnings and confirmations for a selected provider and model.
 func (s *service) Guard(ctx context.Context, request *providerv1.GuardRequest) (*providerv1.GuardResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
@@ -40,7 +38,7 @@ func (s *service) Guard(ctx context.Context, request *providerv1.GuardRequest) (
 	return out, nil
 }
 
-// Has the guards stop asking about a model of the provider, as the user answered in the picker
+// Allow persists a permanent confirmation so model guards stop warning about the model.
 func (s *service) Allow(ctx context.Context, request *providerv1.AllowRequest) (*providerv1.AllowResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
@@ -52,7 +50,7 @@ func (s *service) Allow(ctx context.Context, request *providerv1.AllowRequest) (
 	}
 	model := strings.TrimSpace(request.GetModel())
 	if model == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Give the model to stop asking about.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify the model to allow.")
 	}
 	viewed, _ := s.credentials.View(instance, model, "", nil)
 	g := s.models.Guards(ctx, cfg, models.Pick{Route: viewed.Route})
@@ -60,5 +58,5 @@ func (s *service) Allow(ctx context.Context, request *providerv1.AllowRequest) (
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	s.models.Answered(g, models.AnsweredAlways)
-	return &providerv1.AllowResponse{Said: "icebath won't ask about " + model + " of " + instance.Label() + " again."}, nil
+	return &providerv1.AllowResponse{Said: "icebath will no longer warn about " + model + " on " + instance.Label() + "."}, nil
 }

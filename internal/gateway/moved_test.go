@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
-// A chat whose session moved to another profile is forgotten and told so, a late save of it writes nothing back into the profile the
-// session left, and its next message goes on in a session of its own profile, while a chat whose session stayed keeps it (defect 7.9)
+// Moving a session to another profile evicts its route, notifies the chat, suppresses stale route writes, and starts a fresh session on next message (defect 7.9).
 func TestMovedChatsFindTheirSessionsInTheirOwnProfile(t *testing.T) {
 	g, link, _, conn, cfg := routed(t)
 	g.sessions.OnMoved(g.Moved)
@@ -41,12 +40,12 @@ func TestMovedChatsFindTheirSessionsInTheirOwnProfile(t *testing.T) {
 	_, other := g.routes[stays]
 	g.mu.Unlock()
 	if still || !other {
-		t.Fatalf("after the move the host keeps the moved chat %t and the other chat %t", still, other)
+		t.Fatalf("unexpected route presence after move: moved=%t, stayed=%t", still, other)
 	}
 	if last := conn.last(); !strings.HasPrefix(last, "u1 ") || !strings.Contains(last, "moved to another profile") {
-		t.Fatalf("the chat of the moved session was told %q", last)
+		t.Fatalf("unexpected move notification: %q", last)
 	}
-	// A save of the forgotten chat that was under way writes no route of the profile left into the moved session
+	// Late saves of the evicted route must not write back into the source profile.
 	if err := g.save(g.ctx, cfg, r); err != nil {
 		t.Fatal(err)
 	}
@@ -55,26 +54,24 @@ func TestMovedChatsFindTheirSessionsInTheirOwnProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if entry, back := entries[key]; back {
-		t.Fatalf("the route the move carried away was written back: %s", entry)
+		t.Fatalf("evicted route was written back: %s", entry)
 	}
 	next := talk(t, g, link, wrote(direct, "u1", "again"))
 	if next == moving {
-		t.Fatal("the chat of the profile left still talks to the moved session")
+		t.Fatal("source chat still routed to moved session")
 	}
 	if session, err := store.Get(g.ctx, next); err != nil || session.GetProfile() != "default" {
-		t.Fatalf("the chat goes on in %+v, %v", session, err)
+		t.Fatalf("unexpected new session: %+v, %v", session, err)
 	}
 	if session, err := store.Get(g.ctx, moving); err != nil || session.GetProfile() != "other" {
-		t.Fatalf("the moved session reads %+v, %v", session, err)
+		t.Fatalf("unexpected moved session: %+v, %v", session, err)
 	}
 	if again := talk(t, g, link, wrote(kept, "u2", "again")); again != staying {
-		t.Fatalf("the chat whose session stayed went from %s to %s", staying, again)
+		t.Fatalf("unmoved chat switched from %s to %s", staying, again)
 	}
 }
 
-// Only the chats of the profile left that talk to a moved session are forgotten and stop following it: a chat of that profile talking to
-// a session that stayed, and a chat of the profile the session moved to, keep their routes and their followers. A move that keeps the
-// sessions on their profile, or moves none, forgets nothing
+// Moved evicts only the source profile's routes and followers for moved sessions.
 func TestMovedForgetsOnlyTheChatsOfTheProfileLeft(t *testing.T) {
 	g, link, _, conn, _ := routed(t)
 	made := func(profile, chat, session string) *route {
@@ -95,7 +92,7 @@ func TestMovedForgetsOnlyTheChatsOfTheProfileLeft(t *testing.T) {
 	moves, routes := g.moves, len(g.routes)
 	g.mu.Unlock()
 	if moves != 0 || routes != 3 || len(cancelled) != 0 {
-		t.Fatalf("a move that left no profile counted %d moves, kept %d routes and stopped %v", moves, routes, cancelled)
+		t.Fatalf("no-op move modified state: moves=%d, routes=%d, cancelled=%v", moves, routes, cancelled)
 	}
 	g.Moved("default", "other", []string{"s1", "s3"})
 	g.group.Wait()
@@ -112,26 +109,23 @@ func TestMovedForgetsOnlyTheChatsOfTheProfileLeft(t *testing.T) {
 	slices.Sort(keys)
 	slices.Sort(followed)
 	if !slices.Equal(keys, []string{stayed.Key, arrived.Key}) || !slices.Equal(followed, []string{"s2", "s3"}) {
-		t.Fatalf("after the move the host keeps the chats %v and follows %v", keys, followed)
+		t.Fatalf("unexpected routes %v and follows %v after move", keys, followed)
 	}
 	if !slices.Equal(cancelled, []string{"s1"}) || moves != 1 {
-		t.Fatalf("the move stopped following %v and counted %d moves", cancelled, moves)
+		t.Fatalf("unexpected cancelled=%v, moves=%d", cancelled, moves)
 	}
 	if left.moved != "other" || stayed.moved != "" || arrived.moved != "" {
-		t.Fatalf("moved: the chat left %q, the chat that stayed %q, the chat of the profile moved to %q", left.moved, stayed.moved,
-			arrived.moved)
+		t.Fatalf("unexpected moved flags: left=%q, stayed=%q, arrived=%q", left.moved, stayed.moved, arrived.moved)
 	}
 	conn.mu.Lock()
 	posted := slices.Clone(conn.posted)
 	conn.mu.Unlock()
 	if len(posted) != 1 || !strings.HasPrefix(posted[0], "c1 ") || !strings.Contains(posted[0], "moved to another profile") {
-		t.Fatalf("the chats were told %q", posted)
+		t.Fatalf("unexpected notifications: %q", posted)
 	}
 }
 
-// A cleanup that ends after the chat's session moved to another profile counts its failure, and forgets the failures once it shortened
-// the session, under the chat key in the namespace of that profile, where the move carried the streak, and never under the key of the
-// chat it left. A chat whose session stayed, and a key outside the namespace of the chat's profile, keep their own key
+// Hygiene failure streaks follow moved sessions into the target profile namespace while non-namespaced keys remain unchanged.
 func TestTheCleanupStreakFollowsAMovedSession(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	direct := Chat{ID: "u1", Kind: Direct}
@@ -140,17 +134,17 @@ func TestTheCleanupStreakFollowsAMovedSession(t *testing.T) {
 	r := g.routes[g.key(link, direct, Person{ID: "u1"})]
 	g.mu.Unlock()
 	if key := r.hygieneKey(); key != r.Key {
-		t.Fatalf("the streak of a chat whose session stayed is kept under %s, want %s", key, r.Key)
+		t.Fatalf("hygieneKey = %s, want %s", key, r.Key)
 	}
 	outside := &route{Key: "room_7", Profile: "default", moved: "other"}
 	if key := outside.hygieneKey(); key != "room_7" {
-		t.Fatalf("the streak of a key in no profile namespace is kept under %s", key)
+		t.Fatalf("non-namespaced hygieneKey = %s, want room_7", key)
 	}
 	g.Moved("default", "other", []string{session})
 	g.group.Wait()
 	carried := sessions.ChatNamespace("other") + strings.TrimPrefix(r.Key, sessions.ChatNamespace("default"))
 	if key := r.hygieneKey(); key != carried {
-		t.Fatalf("the streak of the moved session is kept under %s, want %s", key, carried)
+		t.Fatalf("moved hygieneKey = %s, want %s", key, carried)
 	}
 	store, err := g.store(cfg)
 	if err != nil {
@@ -171,16 +165,15 @@ func TestTheCleanupStreakFollowsAMovedSession(t *testing.T) {
 	limits := Limits{Ceiling: time.Minute}
 	g.shortened(g.ctx, link, r, session, Tidied{Failure: "The summary model refused."}, limits)
 	if left, moved := streaks(); len(left) != 0 || moved[carried] != 1 {
-		t.Fatalf("a failed cleanup of the moved session counted %v in the profile left and %v in the profile moved to", left, moved)
+		t.Fatalf("unexpected failure streaks: source=%v, target=%v", left, moved)
 	}
 	g.shortened(g.ctx, link, r, session, Tidied{Stored: true, Messages: 40, Left: 10, Tokens: 90, Remaining: 20}, limits)
 	if left, moved := streaks(); len(left) != 0 || len(moved) != 0 {
-		t.Fatalf("a cleanup that shortened the moved session left %v in the profile left and %v in the profile moved to", left, moved)
+		t.Fatalf("streaks not cleared after compaction: source=%v, target=%v", left, moved)
 	}
 }
 
-// racing is the store of the host, which runs a function once right after it read the peer of a chat, and another once right after it
-// read the chats of an app, the way a move of a session to another profile that commits right then finds the chat read already
+// racing wraps a store with one-shot callbacks after LatestPeer and Routes reads to simulate concurrent session moves.
 type racing struct {
 	sessions.Store
 	peered, listed func()
@@ -199,7 +192,7 @@ func (s *racing) Routes(ctx context.Context, scope string) (map[string]string, e
 	return entries, err
 }
 
-// racingRouting is the routing facet of a racing store
+// racingRouting wraps sessions.Routing to inject races after LatestPeer.
 type racingRouting struct {
 	sessions.Routing
 	store *racing
@@ -214,13 +207,12 @@ func (r racingRouting) LatestPeer(ctx context.Context, profile, surface string, 
 	return found, err
 }
 
-// racer offers a racing store to the sessions host under the name of the store it wraps, in its place
+// racer registers a racing store wrapper in sessions.
 type racer map[string]sessions.Store
 
 func (r racer) Stores() map[string]sessions.Store { return r }
 
-// movable returns a host from routed that hears of sessions moved to the profile other, which exists, with the store of the host and the
-// racing store the host reads through in its place
+// movable sets up a routed gateway with an "other" profile directory and wraps its store in a racing store.
 func movable(t *testing.T) (*Gateway, *Link, *echo, sessions.Store, *racing) {
 	t.Helper()
 	g, link, agent, _, cfg := routed(t)
@@ -239,13 +231,12 @@ func movable(t *testing.T) (*Gateway, *Link, *echo, sessions.Store, *racing) {
 		}
 	}
 	if read, err := g.store(cfg); err != nil || read != sessions.Store(race) {
-		t.Fatalf("the host reads through %v, %v", read, err)
+		t.Fatalf("store = %v, %v, want racing wrapper", read, err)
 	}
 	return g, link, agent, store, race
 }
 
-// tracked is the agent of the host, which records each session a chat follows, and runs then once, inside the first follow after then
-// was set
+// tracked wraps echo to record Follow calls and run a one-shot callback inside the next Follow.
 type tracked struct {
 	*echo
 	then func()
@@ -264,21 +255,21 @@ func (a *tracked) Follow(_ context.Context, session string, _ bool) (<-chan Even
 	return nil, nil
 }
 
-// follows returns the sessions chats followed, in order
+// follows returns followed session IDs in order.
 func (a *tracked) follows() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.Clone(a.seen)
 }
 
-// next has the next follow run then
+// next schedules then to run during the next Follow call.
 func (a *tracked) next(then func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.then = then
 }
 
-// tracking puts a tracked agent in the place of the echo that routed registered
+// tracking replaces the registered echo agent with a tracked wrapper.
 func tracking(g *Gateway, agent *echo) *tracked {
 	a := &tracked{echo: agent}
 	for i, registrant := range g.Registry.registrants {
@@ -289,28 +280,27 @@ func tracking(g *Gateway, agent *echo) *tracked {
 	return a
 }
 
-// sentAfter returns what the agent was sent from the mark on, each as the session and the text
+// sentAfter returns messages sent to agent starting at index mark.
 func sentAfter(agent *echo, mark int) []string {
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
 	return slices.Clone(agent.sent[mark:])
 }
 
-// sentSoFar returns how many messages the agent was sent
+// sentSoFar returns the total number of messages sent to agent.
 func sentSoFar(agent *echo) int {
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
 	return len(agent.sent)
 }
 
-// A chat the host did not know, whose session it read from the store just before a move of that session to another profile committed,
-// reads its session again: it talks to a session of its own profile, and no route of the profile left leads into the moved session
+// If a session moves to another profile during peer lookup, the chat retries lookup and opens a new session in its own profile.
 func TestAChatThatReadItsSessionAsItMovedReadsItAgain(t *testing.T) {
 	g, link, agent, store, race := movable(t)
 	direct := Chat{ID: "u1", Kind: Direct}
 	moved := talk(t, g, link, wrote(direct, "u1", "hello"))
 	key := g.key(link, direct, Person{ID: "u1"})
-	// The host knows the chat no more, as after a restart, so the next message reads its session from the store
+	// Evict the cached route to force peer lookup on the next message.
 	g.mu.Lock()
 	delete(g.routes, key)
 	g.mu.Unlock()
@@ -323,14 +313,14 @@ func TestAChatThatReadItsSessionAsItMovedReadsItAgain(t *testing.T) {
 	next := talk(t, g, link, wrote(direct, "u1", "again"))
 	g.group.Wait()
 	if next == moved {
-		t.Fatal("the chat talks to the session that moved to another profile as it read it")
+		t.Fatal("chat routed to moved session during concurrent peer lookup")
 	}
 	if session, err := store.Get(g.ctx, next); err != nil || session.GetProfile() != "default" {
-		t.Fatalf("the chat goes on in %+v, %v", session, err)
+		t.Fatalf("unexpected new session: %+v, %v", session, err)
 	}
 	for _, sent := range sentAfter(agent, mark) {
 		if strings.HasPrefix(sent, moved+" ") {
-			t.Fatalf("the moved session was sent %q", sent)
+			t.Fatalf("message sent to moved session: %q", sent)
 		}
 	}
 	entries, err := store.Routes(g.ctx, link.Platform.Name)
@@ -339,18 +329,17 @@ func TestAChatThatReadItsSessionAsItMovedReadsItAgain(t *testing.T) {
 	}
 	kept := &route{}
 	if err := json.Unmarshal([]byte(entries[key]), kept); err != nil || kept.Session != next {
-		t.Fatalf("the chat's route is kept as %s, %v, want the session %s", entries[key], err, next)
+		t.Fatalf("stored route = %s, %v, want session %s", entries[key], err, next)
 	}
 }
 
-// The chats of an app read from the store just before a move of a session to another profile committed are read again, so the host keeps
-// no chat of the profile left that leads into the moved session, and keeps every other chat
+// If a session moves to another profile during route loading, load reloads and excludes the moved route.
 func TestChatsReadAsTheirSessionMovedAreReadAgain(t *testing.T) {
 	g, link, _, store, race := movable(t)
 	direct := Chat{ID: "u1", Kind: Direct}
 	moved := talk(t, g, link, wrote(direct, "u1", "hello"))
 	stayed := talk(t, g, link, wrote(Chat{ID: "u2", Kind: Direct}, "u2", "hello"))
-	// The host knows no chat, as when its connection starts
+	// Clear in-memory routes to simulate startup loading.
 	g.mu.Lock()
 	g.routes = map[string]*route{}
 	g.mu.Unlock()
@@ -372,12 +361,11 @@ func TestChatsReadAsTheirSessionMovedAreReadAgain(t *testing.T) {
 	_, still := g.routes[g.key(link, direct, Person{ID: "u1"})]
 	g.mu.Unlock()
 	if still || slices.Contains(read, moved) || !slices.Equal(read, []string{stayed}) {
-		t.Fatalf("the host read the chats of the sessions %v and keeps the moved one %t, want only %s", read, still, stayed)
+		t.Fatalf("loaded sessions %v (still=%t), want only [%s]", read, still, stayed)
 	}
 }
 
-// Work under way that still holds a chat the host forgot as its session moved to another profile, such as a message read meanwhile, never
-// follows the moved session for that chat again, while a chat that was not forgotten follows its session
+// Routes evicted by a cross-profile move refuse subsequent Follow calls.
 func TestAForgottenChatFollowsItsMovedSessionNoMore(t *testing.T) {
 	g, link, agent, _, _ := routed(t)
 	tracker := tracking(g, agent)
@@ -385,31 +373,30 @@ func TestAForgottenChatFollowsItsMovedSessionNoMore(t *testing.T) {
 	session := talk(t, g, link, wrote(direct, "u1", "hello"))
 	r := kept(t, g, link, wrote(direct, "u1", "hello"))
 	if got := tracker.follows(); !slices.Equal(got, []string{session}) {
-		t.Fatalf("a chat sending a message followed %v", got)
+		t.Fatalf("follows = %v, want [%s]", got, session)
 	}
 	g.Moved("default", "other", []string{session})
 	g.group.Wait()
 	g.followed(link, r, true)
 	g.followed(link, r, false)
 	if got := tracker.follows(); !slices.Equal(got, []string{session}) {
-		t.Fatalf("the forgotten chat followed the moved session again: %v", got)
+		t.Fatalf("evicted route followed moved session again: %v", got)
 	}
 	g.mu.Lock()
 	_, following := g.follows[session]
 	g.mu.Unlock()
 	if following || g.Attend("default", session) {
-		t.Fatal("the host still follows the moved session for the chat it forgot")
+		t.Fatal("gateway still follows moved session")
 	}
 }
 
-// A message whose session moved to another profile while the host readied that session for it goes to the session its chat finds in its
-// own profile, and the moved session is sent nothing
+// If a session moves to another profile while preparing an incoming message, the message is rerouted to a new session in the chat's profile.
 func TestAMessageWhoseSessionMovedMeanwhileGoesToTheChatsOwnProfile(t *testing.T) {
 	g, link, agent, store, _ := movable(t)
 	tracker := tracking(g, agent)
 	direct := Chat{ID: "u1", Kind: Direct}
 	moved := talk(t, g, link, wrote(direct, "u1", "hello"))
-	// The session moves as the host follows it for the next message, after that message found the chat and before it reaches the agent
+	// Trigger the move inside Follow before the message is sent to the agent.
 	tracker.next(func() {
 		if err := store.Move(g.ctx, moved, "other"); err != nil {
 			t.Error(err)
@@ -419,16 +406,16 @@ func TestAMessageWhoseSessionMovedMeanwhileGoesToTheChatsOwnProfile(t *testing.T
 	next := talk(t, g, link, wrote(direct, "u1", "again"))
 	g.group.Wait()
 	if next == moved {
-		t.Fatal("the message went to the session that moved to another profile")
+		t.Fatal("message sent to session that moved to another profile")
 	}
 	if session, err := store.Get(g.ctx, next); err != nil || session.GetProfile() != "default" {
-		t.Fatalf("the chat goes on in %+v, %v", session, err)
+		t.Fatalf("unexpected new session: %+v, %v", session, err)
 	}
 	sent := sentAfter(agent, mark)
 	if len(sent) != 1 || !strings.HasPrefix(sent[0], next+" ") {
-		t.Fatalf("after the move the agent was sent %q, want one message to %s", sent, next)
+		t.Fatalf("sent = %q, want one message to %s", sent, next)
 	}
 	if got := tracker.follows(); !slices.Equal(got, []string{moved, moved, next}) {
-		t.Fatalf("the chat followed %v", got)
+		t.Fatalf("follows = %v", got)
 	}
 }

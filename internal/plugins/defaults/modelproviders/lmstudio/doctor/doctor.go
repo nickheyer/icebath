@@ -22,7 +22,7 @@ type checks struct {
 	credentials *credentials.Registry
 }
 
-// Registers the check of the LM Studio servers of the profile and the models they hold
+// Register adds the LM Studio health check to the doctor registry.
 func Register(registry *doctor.Registry, providers *provider.Registry, creds *credentials.Registry) {
 	registry.Register(checks{providers: providers, credentials: creds})
 }
@@ -32,8 +32,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		Limit: 30 * time.Second, Run: c.server}}
 }
 
-// Each LM Studio provider of the profile: its server answers with its models, the model of new sessions is one it has and the context
-// asked fits it. What it holds loaded now, said beside
+// server checks configured LM Studio providers, loaded models, and primary model context limits.
 func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	keyed, primary, hasPrimary := c.providers.Primary()
 	var out []doctor.Finding
@@ -45,15 +44,15 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		asked++
 		route, err := c.credentials.Route(ctx, instance, "", nil)
 		if err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " can't be reached with what the profile keeps of it",
-				Detail: doctor.Said(err), Key: instance.ID + ":route", Fix: "Look at the LM Studio provider in /providers."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " cannot be reached with the current provider settings",
+				Detail: doctor.Said(err), Key: instance.ID + ":route", Fix: "Check the LM Studio provider in /providers."})
 			continue
 		}
 		holding, err := loader.Holding(ctx, cfg, route)
 		if err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " does not answer at " + route.Shown(),
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " did not respond at " + route.Shown(),
 				Detail: doctor.Said(err), Key: instance.ID + ":answer",
-				Fix: "Start LM Studio's server (Developer, then Start server), or correct the address of the provider in /providers."})
+				Fix: "Start the LM Studio server (Developer -> Start server) or fix the provider URL in /providers."})
 			continue
 		}
 		loaded := make([]string, 0, len(holding))
@@ -65,7 +64,7 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 			}
 		}
 		if len(loaded) > 0 {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " holds " + strs.Count(len(loaded), "model") + " loaded",
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " has " + strs.Count(len(loaded), "model") + " loaded",
 				Detail: strings.Join(loaded, ", "), Key: instance.ID + ":loaded"})
 		}
 		if !hasPrimary || cfg.GetString(keyed) != instance.ID {
@@ -79,16 +78,16 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		switch {
 		case err != nil:
 		case !listed:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "LM Studio has no model " + model + ", the model of new sessions",
-				Key: instance.ID + ":model", Fix: "Download " + model + " in LM Studio, or pick one it has as the model of new sessions in /model."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "LM Studio is missing default model " + model,
+				Key: instance.ID + ":model", Fix: "Download " + model + " in LM Studio, or select an available model in /model."})
 		case most > 0 && instance.Settings.GetInt(lmstudioconfig.Context) > most:
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: fmt.Sprintf("%s takes at most %s tokens, fewer than Context size asks", model,
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: fmt.Sprintf("%s supports at most %s tokens, which is less than Context size", model,
 				strs.Thousands(most)), Key: instance.ID + ":context",
-				Fix: "It is loaded with " + strs.Thousands(most) + " tokens. Lower Context size on the LM Studio provider in /providers."})
+				Fix: "Loaded with " + strs.Thousands(most) + " tokens. Lower Context size on the LM Studio provider in /providers."})
 		}
 	}
 	if asked > 0 && !slices.ContainsFunc(out, doctor.Finding.Wrong) {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "LM Studio answers with its models"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "LM Studio is reachable and serving models"})
 	}
 	return out, nil
 }

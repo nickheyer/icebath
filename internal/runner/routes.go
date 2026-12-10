@@ -8,62 +8,60 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Nothing keeps routes services post events to, so a feature that has a service send it events can't subscribe
-var ErrNoRoutes = errors.New("Service events can't be received here, so subscriptions are unavailable. Turn on the webhooks plugin.")
+// ErrNoRoutes indicates that no webhook router is registered to receive service events.
+var ErrNoRoutes = errors.New("Service events cannot be received here, so subscriptions are unavailable. Enable the webhooks plugin.")
 
-// A route services post events to that a feature keeps, such as the subscription of an event of an MCP server: the feature that keeps it
-// takes what comes to it
+// Route defines an incoming webhook event route managed by a Taker feature.
 type Route struct {
-	// Name among the routes of the profile: lower case letters, digits, hyphens and underscores
+	// Name is the profile-scoped route identifier (lowercase letters, digits, hyphens, and underscores).
 	Name string
-	// Feature that keeps it, as its Taker names itself
+	// Owner identifies the Taker handling this route.
 	Owner       string
 	Description string
-	// Secret the service signs what it posts with, such as a Standard Webhooks whsec_ secret
+	// Secret is the signing key used to verify incoming requests (for example, a Standard Webhooks whsec_ secret).
 	Secret string
-	// Places the result of each run goes, a comma list, the run's session alone when empty
+	// Deliver is a comma-separated list of target addresses, defaulting to the run's session when empty.
 	Deliver string
-	// It takes nothing while off
+	// Disabled stops the route from accepting events.
 	Disabled bool
 	Created  time.Time
 }
 
-// Registrant that keeps the routes services post events to: the webhooks
+// Router manages webhook routes for incoming service events.
 type Router interface {
-	// Address services post to the route of the name of the profile at, and why a service outside this computer can't reach it, a sentence,
-	// empty when it can
+	// Address returns the URL for the named route and an explanation if it is unreachable from outside this machine.
 	Address(cfg *config.Config, name string) (address, unreachable string)
-	// Makes the route or changes it. A route given no secret keeps the one it has
+	// Keep creates or updates a route, preserving the existing secret if Secret is empty.
 	Keep(ctx context.Context, cfg *config.Config, route Route) error
-	// Takes the route of the name out, with what it kept of the posts it took. false when there was none
+	// Drop deletes the named route and returns whether it existed.
 	Drop(ctx context.Context, cfg *config.Config, name string) (bool, error)
-	// Routes of the profile the owner keeps, by name
+	// Kept returns all routes owned by owner in the profile, sorted by name.
 	Kept(cfg *config.Config, owner string) ([]Route, error)
 }
 
-// What a feature makes of a post to one of its routes: an answer to the service, or the run of what it told of
+// Taken is the result of processing an incoming event on a Route.
 type Taken struct {
-	// Answer to the service and its status, for a post that is answered and runs nothing, such as a check that the route answers
+	// Code and Answer send an immediate HTTP response without starting a run (for example, a challenge verification).
 	Code   int
 	Answer map[string]any
-	// Id that makes a post sent again the same, so it runs once. The service's own when empty
+	// ID deduplicates redelivered events, defaulting to the service's own ID when empty.
 	ID string
-	// What the run is sent, and what its transcript shows in its place
+	// Text is the prompt sent to the run, and Display overrides it in the transcript.
 	Text, Display string
-	// The route goes: the service ended what it posted. Tell, when not empty, is delivered to the route's places first
+	// Ended indicates the service terminated the subscription. If Tell is non-empty, it is delivered to the route targets first.
 	Ended bool
 	Tell  string
 }
 
-// Registrant that takes what services post to the routes it keeps
+// Taker handles incoming events for routes it owns.
 type Taker interface {
-	// Owner name its routes carry
+	// Owns returns the owner identifier stamped on this Taker's routes.
 	Owns() string
-	// What to make of a post to one of its routes, signed with its secret and taken as the profile's
+	// Take processes a verified payload received on route.
 	Take(ctx context.Context, cfg *config.Config, route Route, payload any) Taken
 }
 
-// What keeps the routes services post events to, ErrNoRoutes when nothing does
+// Router returns the registered Router, or ErrNoRoutes if unavailable.
 func (r *Runner) Router() (Router, error) {
 	router, ok := capability[Router](&r.Registry)
 	if !ok {
@@ -72,7 +70,7 @@ func (r *Runner) Router() (Router, error) {
 	return router, nil
 }
 
-// The feature that takes what comes to the routes of the owner, false when none does
+// Taker returns the registered Taker for owner, or false if none is registered.
 func (r *Runner) Taker(owner string) (Taker, bool) {
 	for _, registrant := range r.all() {
 		if taker, ok := registrant.(Taker); ok && taker.Owns() == owner {

@@ -11,14 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// Where each color a style file sets goes in Theme, as a field index by part name
+// painted maps style-file color keys to Theme field indices.
 var painted = fields(reflect.TypeFor[Theme](), stylefile.Parts())
 
-// Where each glyph a style file knows goes in Glyphs, as a field index by glyph name
+// drawn maps style-file glyph keys to Glyphs field indices.
 var drawn = fields(reflect.TypeFor[Glyphs](), slices.Collect(maps.Keys(stylefile.Glyphs())))
 
-// fields finds the field each name goes in, matched the way stylefile folds names, and gives the field index by name. A name with no
-// field is left out
+// fields maps folded key names to struct field indices on t, ignoring unknown keys.
 func fields(t reflect.Type, names []string) map[string]int {
 	out := make(map[string]int, len(names))
 	for _, name := range names {
@@ -30,9 +29,8 @@ func fields(t reflect.Type, names []string) map[string]int {
 	return out
 }
 
-// Parse turns a style file into the theme it draws. The theme starts from the built-in style the file gives as its base, or from the
-// default style when the file leaves base out, and takes the colors, glyphs, greetings and banner art the file sets. The stylefile
-// package reads and checks the file, and Parse returns its errors unchanged.
+// Parse builds a Theme from a style file, layering custom colors, glyphs, brand strings,
+// and banner art over the specified base theme (or the default theme if omitted).
 func Parse(fallback string, data []byte) (Theme, error) {
 	file, err := stylefile.Parse(fallback, data)
 	if err != nil {
@@ -72,8 +70,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 	return look, nil
 }
 
-// Part gives the color the style paints a part with, by the key a style file sets it under, such as accent or text_dim. False for any
-// other key, and for a part the style leaves without a color
+// Part returns the Theme color for a style-file color key (such as "accent" or "text_dim"), or false if unset.
 func (t Theme) Part(name string) (color.Color, bool) {
 	i, ok := painted[strings.ToLower(strings.TrimSpace(name))]
 	if !ok {
@@ -83,7 +80,7 @@ func (t Theme) Part(name string) (color.Color, bool) {
 	return c, c != nil
 }
 
-// RGB reads a #rrggbb color for banner art in a style. False for any other text
+// RGB parses a #rrggbb hex color string for banner art.
 func RGB(value string) (color.Color, bool) {
 	c, ok := stylefile.Color(value)
 	if !ok {
@@ -92,7 +89,7 @@ func RGB(value string) (color.Color, bool) {
 	return paint(c), true
 }
 
-// paint gives the opaque color for a color a style file sets
+// paint converts a stylefile.RGB value to an opaque color.Color.
 func paint(c stylefile.RGB) color.Color {
 	return color.RGBA{R: c.R, G: c.G, B: c.B, A: 0xff}
 }

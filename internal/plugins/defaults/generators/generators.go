@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai"
 )
 
-// In the order the automatic choice takes them when several are set up, FAL first
+// Register registers generators in auto-selection priority order, starting with FAL.
 func Register(registries *plugins.Registries) {
 	fal.Register(registries)
 	openai.Register(registries)

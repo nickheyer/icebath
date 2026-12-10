@@ -1,6 +1,4 @@
-// What the sessions of a stretch of days came to: their use and cost by model and provider, by the place they came from and by folder,
-// the skills the agent loaded and changed, when the sessions started, and the sessions that stood out. One aggregation over records a
-// store read, which reads nothing itself
+// Package insights aggregates session usage, costs, tools, skills, and activity over a date range from pre-fetched store records.
 package insights
 
 import (
@@ -14,18 +12,17 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Unknown is the empty key that groups the sessions with no model or no place.
-// Its cells show nothing.
+// Unknown is the empty key used to group sessions without a model or source; its table cells render blank.
 const Unknown = ""
 
-// How the cost of a session's calls was known, as its record says
+// Cost status values recorded on sessions.
 const (
 	Estimated = "estimated"
 	Included  = "included"
 	Unpriced  = "unknown"
 )
 
-// Kinds of session that stood out
+// Notable session category keys.
 const (
 	Longest      = "longest"
 	MostMessages = "messages"
@@ -33,232 +30,227 @@ const (
 	MostTools    = "tools"
 )
 
-// Most stretches a trend of a skill is cut into: a longer stretch of days puts several days in each
+// Maximum buckets in a skill usage trend; longer date ranges combine multiple days per bucket.
 const trendBuckets = 30
 
-// Dollars below which a difference of costs is the rounding of their sums
+// Floating-point rounding tolerance in USD for reconciling session totals with row sums.
 const negligible = 1e-9
 
-// What one session's record says, as insights read it
+// Session represents a session record used as input to insights aggregation.
 type Session struct {
 	ID, Title string
-	// Place it came from, such as tui, telegram or cron, and the place that made it when it is shown under another
+	// Source surface (e.g., tui, telegram, cron) and Created origin when displayed under another source.
 	Source, Created string
-	// Model and provider its turns ran on last
+	// Model and provider used in the session's latest turns.
 	Model, Provider string
 	Folder          string
 	Started, Ended  time.Time
-	// Messages a user sees, and tool calls
+	// Visible message count and total tool calls.
 	Messages, ToolCalls int64
-	// Its totals as its record keeps them: its own turns on every model, the turns of a route of its turns such as the voice mode model,
-	// and what it carries of other sessions. A helper model's calls are in their rows alone
+	// Session totals including own turns, routed turns (e.g., voice mode), and child rollups; helper model calls live only in Rows.
 	Usage Usage
-	// How the cost of its calls was known: estimated, included or unknown. Empty when nothing said
+	// Cost status: estimated, included, unknown, or empty if unreported.
 	Status string
 }
 
-// Calls and their tokens and cost
+// Usage tracks API call counts, token counts, and costs.
 type Usage struct {
 	Calls, Input, Output, CacheRead, CacheWrite, Reasoning int64
-	// Estimated USD of the calls that could be priced, and USD the provider billed where it said
+	// Estimated USD cost for priced calls and provider-billed USD cost when reported.
 	Cost, Actual float64
-	// Calls whose cost could not be known, left out of Cost, and calls a subscription covers
+	// Calls without pricing (excluded from Cost) and calls covered by a subscription.
 	Unpriced, Included int64
 }
 
-// Tokens of every kind a request sends and gets back
+// Tokens returns the total input, output, cache-read, and cache-write tokens.
 func (u Usage) Tokens() int64 {
 	return u.Input + u.Output + u.CacheRead + u.CacheWrite
 }
 
-// Whether it holds no call and no token: what a session carries of other sessions, such as the cost of the subagents it started, whose
-// own sessions count it
+// carried reports whether u has zero calls and tokens (e.g., costs rolled up from subagent sessions).
 func (u Usage) carried() bool {
 	return u.Calls == 0 && u.Tokens() == 0 && u.Reasoning == 0
 }
 
-// Usage of both together
+// add returns the element-wise sum of u and o.
 func (u Usage) add(o Usage) Usage {
 	return Usage{Calls: u.Calls + o.Calls, Input: u.Input + o.Input, Output: u.Output + o.Output, CacheRead: u.CacheRead + o.CacheRead,
 		CacheWrite: u.CacheWrite + o.CacheWrite, Reasoning: u.Reasoning + o.Reasoning, Cost: u.Cost + o.Cost, Actual: u.Actual + o.Actual,
 		Unpriced: u.Unpriced + o.Unpriced, Included: u.Included + o.Included}
 }
 
-// What one model took in one session, as the store keeps it by model, provider, address, billing mode and helper task
+// Row represents per-model/provider/endpoint/mode/task usage within a single session.
 type Row struct {
 	Session, Model, Provider, BaseURL string
-	// How the route billed the calls, such as subscription_included. Empty when it is unknown
+	// Billing mode (e.g., subscription_included), or empty if unknown.
 	Mode string
-	// Helper task the calls ran for, such as compression. Empty for the session's own turns
+	// Helper task name (e.g., compression), or empty for primary session turns.
 	Task string
-	// How the cost of the calls was known and where it came from, as the latest report said. Empty where no report said
+	// Latest reported cost status and source, or empty if unreported.
 	CostStatus, CostSource string
 	Usage
 }
 
-// One load or change of a skill through the skill tools
+// Call records a single skill load or edit via skill tools.
 type Call struct {
 	Session, Skill string
-	// A change of the skill rather than a load
+	// Edit is true for skill modifications rather than loads.
 	Edit bool
 	At   time.Time
 }
 
-// Messages by who wrote them
+// Roles tracks message counts grouped by role.
 type Roles struct {
 	User, Assistant, Tool int64
 }
 
-// A skill of the profile, as the skills host knows it
+// Skill describes a known profile skill and its lifetime usage.
 type Skill struct {
 	Name, Category string
-	// Latest time it was loaded, viewed or changed by any means, zero for never, and how many times in all
+	// Last is the most recent load/view/edit time (zero if never used); Uses is total invocations.
 	Last time.Time
 	Uses int64
 }
 
-// What the skills host tells insights of a profile's skills
+// Skills provides skill tool names and known profile skills to insights.
 type Skills struct {
-	// Tools whose calls load a skill and change one, each naming the skill by its name argument
+	// Tool names that load or edit skills by their "name" argument.
 	Loads, Edits []string
-	// Every skill of the profile
+	// All skills configured in the profile.
 	Known []Skill
 }
 
-// What a report is made of
+// Input tracks the raw session, usage, tool, and skill records aggregated into a Report.
 type Input struct {
-	// Days of the stretch, today one of them, its first moment and now. Days and hours are those of the location of Now
+	// Days in the window (including today), window start (Since), and reference time (Now) determining timezone.
 	Days       int
 	Since, Now time.Time
-	// Place the sessions counted alone came from, every place when empty
+	// Optional source filter; empty includes all sources.
 	Source string
-	// Sessions of the stretch, of every place. One that started before Since is left out
+	// Candidate sessions; sessions starting before Since are excluded.
 	Sessions []Session
-	// What each model and helper task took in the sessions. Those of sessions left out are left out
+	// Per-model and helper-task usage rows; rows for excluded sessions are ignored.
 	Rows []Row
-	// Loads and changes of skills, and the messages by who wrote them, of the sessions counted, and how many sessions they were read from
+	// Skill calls, visible message role counts, and number of sessions inspected.
 	Calls     []Call
 	Roles     Roles
 	CallsRead int64
-	// Every message the sessions counted store, rewound and folded ones and those only the model reads among them, in all and by who wrote
-	// them, read from as many sessions as Roles
+	// Total stored messages (including rewound, compacted, and model-only rows) across the same sessions as Roles.
 	StoredMessages int64
 	Stored         Roles
-	// Calls of each tool by name in the sessions they were read from, and how many sessions those are
+	// Tool call counts by tool name and number of sessions inspected.
 	Tools     map[string]int64
 	ToolsRead int64
-	// Tool results by tool name, every one the sessions the tool calls were read from store
+	// Stored tool result counts by tool name across the inspected sessions.
 	Results map[string]int64
-	// Skills of the profile, and whether they were read: none is said to be unused when they were not
+	// Known profile skills; Unused is populated only when Known is true.
 	Skills []Skill
 	Known  bool
 }
 
-// What one name was counted for: sessions, or calls or stored results of a tool, with their messages, tokens, tool calls and cost
+// Tally stores aggregated counts and cost for a single source, folder, day, or tool.
 type Tally struct {
 	Name string
-	// What a user calls it, such as Telegram for telegram, where the reader knows. Empty for the name itself
+	// Human-readable display title (e.g., "Telegram" for "telegram"), or empty if identical to Name.
 	Title                              string
 	Count, Messages, Tokens, ToolCalls int64
 	Cost                               float64
-	// Share of every count, in percent
+	// Percentage share of the category total.
 	Share float64
 }
 
-// What one model of one provider took over the stretch
+// Model tracks aggregated usage for a model/provider pair over the date range.
 type Model struct {
 	Model, Provider string
-	// Sessions it ran calls in
+	// Distinct sessions in which the model ran calls.
 	Sessions int64
 	Usage
-	// Helper tasks it ran calls for besides the turns of sessions, sorted
+	// Sorted list of helper tasks executed by this model.
 	Tasks []string
-	// Tool calls of the sessions whose turns it ran last
+	// Tool calls from sessions with latest turns on this model.
 	ToolCalls int64
 }
 
-// A session that stood out: the longest, or the one with the most messages, tokens or tool calls
+// Notable identifies a standout session by duration, message count, token count, or tool calls.
 type Notable struct {
 	What    string
 	Session Session
-	// Seconds the longest ran, the count of any other
+	// Duration in seconds for Longest, or the respective count for other categories.
 	Value float64
 }
 
-// What the agent did with one skill over the stretch
+// SkillUse summarizes activity for a single skill over the date range.
 type SkillUse struct {
 	Name, Category string
 	Loads, Edits   int64
-	// Share of every load and change of the stretch, in percent
+	// Percentage share of all skill loads and edits in the window.
 	Share float64
 	Last  time.Time
-	// Sessions that loaded or changed it, the one that did so latest first
+	// Session IDs that loaded or edited the skill, most recent first.
 	Sessions []string
-	// Loads and changes in each stretch of Step days, oldest first
+	// Activity counts per Step-day bucket, oldest first.
 	Trend []int64
 }
 
-// What the agent did with skills over the stretch
+// SkillReport summarizes skill usage and unused profile skills over the date range.
 type SkillReport struct {
 	Loads, Edits int64
-	// Skills it loaded or changed, the most first
+	// Used skills sorted by total activity descending.
 	Used []SkillUse
-	// Skills of the profile nothing loaded or changed in the stretch: those never used first, then by their last use, oldest first
+	// Known profile skills unused during the window: never-used first, then oldest-used first.
 	Unused []Skill
-	// Skills the profile has, and whether they were read
+	// Known skill count and whether profile skills were inspected.
 	Known int
 	Read  bool
-	// Days each stretch of a trend holds
+	// Number of days per trend bucket.
 	Step int
 }
 
-// What the sessions of a stretch came to
+// Report stores the aggregated insights for a date range.
 type Report struct {
 	Days   int
 	Source string
-	// Sessions counted, their messages a user sees and their tool calls. The messages by who wrote them, and the sessions those and the
-	// skills were read from
+	// Counted sessions, visible messages, tool calls, role breakdown, and inspected session count for Calls.
 	Sessions, Messages, ToolCalls int64
 	Roles                         Roles
 	CallsRead                     int64
-	// Every message the sessions counted store, rewound and folded ones and those only the model reads among them, in all and by who wrote
-	// them, beside the messages a user sees in Messages and Roles
+	// Total stored messages (including rewound, compacted, and model-only rows) alongside visible Messages and Roles.
 	StoredMessages int64
 	Stored         Roles
-	// What every model took, the cost of what could be priced. What sessions carry of other sessions left out
+	// Aggregated model usage and cost (excluding rolled-up child costs).
 	Usage Usage
-	// Sessions with a call whose cost could not be known, and with one a subscription covers
+	// Sessions containing unpriced calls or subscription-included calls.
 	UnpricedSessions, IncludedSessions int64
-	// Days a session started on, and the most of them in a row
+	// Distinct days with session starts and longest consecutive-day streak.
 	ActiveDays, Streak int
-	// Time the sessions that ended ran, in all, and how many those are
+	// Total duration and count of completed sessions.
 	Active   time.Duration
 	Finished int64
 	Models   []Model
-	// Every place sessions of the stretch came from, the source asked for or not, so each is a choice
+	// All sources active in the date range (unfiltered by Source) for filter selection.
 	Sources []Tally
 	Folders []Tally
-	// Sessions started on each day of the stretch, oldest first, each named by its date
+	// Daily session counts, oldest first, keyed by YYYY-MM-DD.
 	PerDay []Tally
-	// Sessions started at each hour of the day, and on each day of the week from Sunday
+	// Session start distributions by hour (0-23) and weekday (Sunday=0..Saturday=6).
 	Hours, Weekdays []int64
-	// Calls of each tool, the most first, and the sessions they were read from
+	// Tool call counts sorted descending, and number of sessions inspected.
 	Tools     []Tally
 	ToolsRead int64
-	// Tool results by tool name as the sessions the tool calls were read from store them, the most first
+	// Stored tool result counts sorted descending across the inspected sessions.
 	Results []Tally
-	// Session with the most messages, and the sessions that stood out
+	// Session with the most messages, and standout sessions by category.
 	Longest *Session
 	Notable []Notable
 	Skills  SkillReport
 }
 
-// Whether the session came from the place, or was made there and is shown under another. Every session for no place
+// Matches reports whether session matches source (empty matches all).
 func Matches(session Session, source string) bool {
 	return source == "" || strings.EqualFold(session.Source, source) || session.Created != "" && strings.EqualFold(session.Created, source)
 }
 
-// Skill a call of a skill tool names: its name argument, trimmed. Empty for arguments that name none
+// SkillOf extracts the trimmed "name" argument from a skill tool JSON call, returning "" if invalid or absent.
 func SkillOf(arguments string) string {
 	var args map[string]any
 	if json.Unmarshal([]byte(arguments), &args) != nil {
@@ -268,7 +260,7 @@ func SkillOf(arguments string) string {
 	return strings.TrimSpace(name)
 }
 
-// What the sessions of the stretch came to, those of the source asked for alone
+// Aggregate computes a Report over in, filtered by in.Source.
 func Aggregate(in Input) Report {
 	now := in.Now
 	if now.IsZero() {
@@ -386,9 +378,8 @@ func Aggregate(in Input) Report {
 	return out
 }
 
-// Rows of what the session took that are its own, each model and task, and what its record holds beyond the rows it counts under its own
-// model; what it carries of other sessions left out. The record counts the rows of its own turns, those of a route of its turns such as
-// the voice mode model, and what it carries, and never a helper model's calls, which stay in their rows alone
+// owned returns session's non-carried usage rows plus any residual unattributed usage from session.Usage.
+// Session totals include primary turns, routed turns (such as voice mode), and carried costs, but not helper model rows.
 func owned(session Session, rows []Row) []Row {
 	var held Usage
 	var own []Row
@@ -407,8 +398,7 @@ func owned(session Session, rows []Row) []Row {
 	if rest.carried() && rest.Cost == 0 && rest.Actual == 0 {
 		return own
 	}
-	// What the record holds beyond its rows was priced as the record says: a cost known, a subscription, a price of nothing, otherwise
-	// unknown
+	// Classify residual usage using the session's cost status.
 	switch {
 	case rest.Cost > 0 || rest.Actual > 0:
 	case session.Status == Included:
@@ -420,7 +410,7 @@ func owned(session Session, rows []Row) []Row {
 	return append(own, Row{Session: session.ID, Model: session.Model, Provider: session.Provider, Usage: rest})
 }
 
-// Dollars a record's total holds beyond what its rows add up to, none for less than the rounding of their sum
+// beyond returns total - rows if greater than negligible floating-point rounding noise, or 0 otherwise.
 func beyond(total, rows float64) float64 {
 	if rest := total - rows; rest > negligible {
 		return rest
@@ -428,7 +418,7 @@ func beyond(total, rows float64) float64 {
 	return 0
 }
 
-// Counts the session under the name, with what it took of its own
+// count accumulates session metrics into tallies[name].
 func count(tallies map[string]*Tally, name string, session Session, spent Usage) {
 	tally := tallies[name]
 	if tally == nil {
@@ -442,7 +432,7 @@ func count(tallies map[string]*Tally, name string, session Session, spent Usage)
 	tally.Cost += spent.Cost
 }
 
-// Tallies most counted first, then by name
+// ranked returns tallies sorted by count descending, then name ascending.
 func ranked(tallies map[string]*Tally) []Tally {
 	out := make([]Tally, 0, len(tallies))
 	for _, tally := range tallies {
@@ -454,7 +444,7 @@ func ranked(tallies map[string]*Tally) []Tally {
 	return out
 }
 
-// Counts of each tool, its calls or the results stored of it, with its share of every count, the most first, then by name
+// shared converts name->count into ranked Tallies with percentage shares.
 func shared(calls map[string]int64) []Tally {
 	var total int64
 	tallies := map[string]*Tally{}
@@ -471,20 +461,20 @@ func shared(calls map[string]int64) []Tally {
 	return out
 }
 
-// First moment of the day of the time, where it is
+// midnight returns 00:00:00 on the calendar day of at in its location.
 func midnight(at time.Time) time.Time {
 	year, month, day := at.Date()
 	return time.Date(year, month, day, 0, 0, 0, 0, at.Location())
 }
 
-// Calendar days from the first date to the second, each a date as it is written, whatever the clocks did between
+// apart returns the number of calendar days between from and to, ignoring DST hour shifts.
 func apart(from, to time.Time) int {
 	a := time.Date(from.Year(), from.Month(), from.Day(), 12, 0, 0, 0, time.UTC)
 	b := time.Date(to.Year(), to.Month(), to.Day(), 12, 0, 0, 0, time.UTC)
 	return int(b.Sub(a).Hours() / 24)
 }
 
-// Most days in a row among the days a session started on, each named by its date. None for no day
+// streak returns the longest consecutive-day run among YYYY-MM-DD keys in days.
 func streak(days map[string]*Tally) int {
 	dates := make([]time.Time, 0, len(days))
 	for name := range days {
@@ -505,8 +495,7 @@ func streak(days map[string]*Tally) int {
 	return best
 }
 
-// Sessions that stood out, each kind once when one has any of it: the longest of those that ended, then those with the most messages, the
-// most tokens in and out, and the most tool calls. Of two alike the first listed
+// notable selects standout sessions for duration, message count, token count, and tool calls.
 func notable(sessions []Session) []Notable {
 	var out []Notable
 	var longest *Session
@@ -544,9 +533,7 @@ func notable(sessions []Session) []Notable {
 	return out
 }
 
-// What the agent did with skills in the sessions counted: each skill loaded or changed with its trend over the stretch from its first day,
-// ranked as alpha ranks them (the most loads and changes, then loads, then changes, then the latest use, then the name from z), and the
-// skills of the profile nothing touched
+// skilled aggregates skill loads, edits, bucketed trends, and unused profile skills for retained sessions.
 func skilled(in Input, kept map[string]bool, first time.Time, days int) SkillReport {
 	step := (days + trendBuckets - 1) / trendBuckets
 	buckets := (days + step - 1) / step
@@ -614,7 +601,7 @@ func skilled(in Input, kept map[string]bool, first time.Time, days int) SkillRep
 	return out
 }
 
-// Order of a yes or no, no first
+// boolOrder maps false to 0 and true to 1 for sorting.
 func boolOrder(yes bool) int {
 	if yes {
 		return 1

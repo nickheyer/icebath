@@ -11,32 +11,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// What the system says of this process; -1 for what it does not say here
+// osUsage stores OS-reported process resource metrics (-1 when unavailable).
 type osUsage struct {
-	// Memory resident now, and the most it ever was, in bytes
+	// Current and peak resident set size in bytes.
 	resident, peak int64
-	// Files, sockets and other handles open
+	// Open file, socket, and handle count.
 	files int64
-	// Seconds of processor time it took, its own and the system's for it
+	// Total user and system CPU time in seconds.
 	cpu float64
 }
 
-// What the system says of this process, as the one reading of it in pkg/proc has it
+// usage reads process resource usage from pkg/proc.
 func usage() osUsage {
 	self := proc.ReadSelf()
 	return osUsage{resident: self.Resident, peak: self.Peak, files: self.Files, cpu: self.CPU()}
 }
 
-// The host's own measures: the process itself and the export
+// own provides built-in process and monitoring export metrics.
 type own struct {
 	monitoring *Monitoring
 }
 
-// What the Go runtime says of this process, by the names it reads them by
+// runtimeNames lists Go runtime/metrics names sampled for process metrics.
 var runtimeNames = []string{"/memory/classes/total:bytes", "/memory/classes/heap/objects:bytes", "/sched/goroutines:goroutines",
 	"/gc/cycles/total:gc-cycles"}
 
-// The values of the runtime's names, in their order
+// runtimeRead samples Go runtime metrics in runtimeNames order.
 func runtimeRead() []float64 {
 	samples := make([]runtimemetrics.Sample, len(runtimeNames))
 	for i, name := range runtimeNames {
@@ -55,14 +55,14 @@ func runtimeRead() []float64 {
 	return out
 }
 
-// Signals the export sends, as the collector names them
+// Supported OpenTelemetry export signal names.
 const (
 	SignalMetrics = "metrics"
 	SignalLogs    = "logs"
 	SignalTraces  = "traces"
 )
 
-// The signals in the order they are listed
+// Signals lists all supported telemetry signal names.
 var Signals = []string{SignalMetrics, SignalLogs, SignalTraces}
 
 func (o own) Metrics() []Metric {
@@ -82,33 +82,33 @@ func (o own) Metrics() []Metric {
 	}
 	signal := []Label{{Name: "signal", Values: Signals}}
 	return append([]Metric{
-		{Name: "icebath.process.uptime", About: "How long this process has run", Unit: "s", Kind: Gauge,
+		{Name: "icebath.process.uptime", About: "Process uptime in seconds", Unit: "s", Kind: Gauge,
 			Read: func(context.Context) []Point { return []Point{{Value: time.Since(m.started).Seconds()}} }},
-		{Name: "icebath.process.memory", About: "Memory obtained from the system by this process's Go runtime", Unit: "By", Kind: Gauge,
+		{Name: "icebath.process.memory", About: "Total memory obtained from the OS by the Go runtime", Unit: "By", Kind: Gauge,
 			Read: runtimeOf(0)},
 		{Name: "icebath.process.memory.heap", About: "Heap memory used by live objects in this process", Unit: "By", Kind: Gauge,
 			Read: runtimeOf(1)},
-		{Name: "icebath.process.memory.resident", About: "Resident memory for this process, where the system reports it", Unit: "By",
+		{Name: "icebath.process.memory.resident", About: "Current resident memory for this process when supported", Unit: "By",
 			Kind: Gauge, Read: osOf(func(u osUsage) float64 { return float64(u.resident) })},
-		{Name: "icebath.process.memory.peak", About: "Peak resident memory for this process, where the system reports it",
+		{Name: "icebath.process.memory.peak", About: "Peak resident memory for this process when supported",
 			Unit: "By", Kind: Gauge, Read: osOf(func(u osUsage) float64 { return float64(u.peak) })},
 		{Name: "icebath.process.goroutines", About: "Goroutines in this process", Unit: "{goroutine}", Kind: Gauge, Read: runtimeOf(2)},
-		{Name: "icebath.process.open_files", About: "Files, sockets and handles this process has open, where the system says it",
+		{Name: "icebath.process.open_files", About: "Open files, sockets, and handles for this process when supported",
 			Unit: "{file}", Kind: Gauge, Read: osOf(func(u osUsage) float64 { return float64(u.files) })},
-		{Name: "icebath.process.cpu", About: "Processor time this process took", Unit: "s", Kind: Counter,
+		{Name: "icebath.process.cpu", About: "Total CPU time used by this process", Unit: "s", Kind: Counter,
 			Read: osOf(func(u osUsage) float64 { return u.cpu })},
 		{Name: "icebath.process.gc", About: "Garbage collections in this process", Unit: "{cycle}", Kind: Counter, Read: runtimeOf(3)},
-		{Name: "icebath.process.kind", About: "Process kind: the server or a window", Unit: "1", Kind: Gauge,
+		{Name: "icebath.process.kind", About: "Process role: server or window", Unit: "1", Kind: Gauge,
 			Labels: []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}},
 			Read: func(context.Context) []Point {
 				return []Point{{Labels: map[string]string{"kind": string(m.Purpose())}, Value: 1}}
 			}},
-		{Name: "icebath.process.previous_exit", About: "How the server before this process ended, worked out as this process started",
+		{Name: "icebath.process.previous_exit", About: "Exit classification of the previous server process",
 			Unit: "1", Kind: Gauge, Labels: []Label{{Name: "class", Values: logs.ExitClasses}},
 			Read: func(context.Context) []Point {
 				return []Point{{Labels: map[string]string{"class": logs.PreviousExit()}, Value: 1}}
 			}},
-		{Name: "icebath.computer.memory.pressure", About: "How short of memory this computer is: ok, elevated, critical or unknown",
+		{Name: "icebath.computer.memory.pressure", About: "Host memory pressure level: ok, elevated, critical, or unknown",
 			Unit: "1", Kind: Gauge, Labels: []Label{{Name: "level", Values: PressureLevels}},
 			Read: func(context.Context) []Point {
 				return []Point{{Labels: map[string]string{"level": hostPressure.read()}, Value: 1}}
@@ -118,12 +118,12 @@ func (o own) Metrics() []Metric {
 				waiting, _ := m.Queued()
 				return []Point{{Value: float64(waiting)}}
 			}},
-		{Name: "icebath.monitoring.events.dropped", About: "Events dropped unsent as too many waited", Unit: "{event}", Kind: Counter,
+		{Name: "icebath.monitoring.events.dropped", About: "Events dropped due to export queue overflow", Unit: "{event}", Kind: Counter,
 			Read: func(context.Context) []Point {
 				_, dropped := m.Queued()
 				return []Point{{Value: float64(dropped)}}
 			}},
-		{Name: "icebath.monitoring.export.failures", About: "Sends to the collector that failed, by signal", Unit: "{send}", Kind: Counter,
+		{Name: "icebath.monitoring.export.failures", About: "Failed collector export requests by signal", Unit: "{send}", Kind: Counter,
 			Labels: signal, Read: func(context.Context) []Point {
 				var out []Point
 				for _, sent := range m.Sends() {
@@ -131,7 +131,7 @@ func (o own) Metrics() []Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.monitoring.export.age", About: "Time since the collector last took a send, by signal", Unit: "s", Kind: Gauge,
+		{Name: "icebath.monitoring.export.age", About: "Seconds since the last successful export by signal", Unit: "s", Kind: Gauge,
 			Labels: signal, Read: func(context.Context) []Point {
 				var out []Point
 				for _, sent := range m.Sends() {
@@ -144,21 +144,21 @@ func (o own) Metrics() []Metric {
 	}, slices.Concat(logMetrics(), computerMetrics())...)
 }
 
-// Kinds of event the host tells of itself
+// Built-in host lifecycle and test event names.
 const (
-	// This process began to keep its measures and send them
+	// Emitted when the monitoring service starts.
 	Started = "icebath.process.started"
-	// This process is stopping
+	// Emitted when the monitoring service begins shutting down.
 	Stopping = "icebath.process.stopping"
-	// A user sent a test to the collector
+	// Emitted when a user triggers a manual collector test.
 	Tested = "icebath.monitoring.test"
 )
 
 func ownHappenings() []Happening {
 	kind := []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}}
 	return append([]Happening{
-		{Name: Started, About: "This icebath process started", Severity: Info, Labels: kind},
-		{Name: Stopping, About: "This icebath process is stopping", Severity: Info, Labels: kind},
-		{Name: Tested, About: "A user sent a test to the collector", Severity: Info},
+		{Name: Started, About: "icebath process started", Severity: Info, Labels: kind},
+		{Name: Stopping, About: "icebath process stopping", Severity: Info, Labels: kind},
+		{Name: Tested, About: "User sent a test telemetry batch", Severity: Info},
 	}, logHappenings()...)
 }

@@ -1,5 +1,3 @@
-// Patterns of dangerous code the agent writes into files, and the guidance it is handed when a write brings one in: the rules compiled
-// once, what a write brought in, what each session was shown already, and how often each rule matched
 package guidance
 
 import (
@@ -16,51 +14,51 @@ import (
 	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
 )
 
-// Longest one pattern may take on one text, past which it counts as no match
+// matchLimit caps regex matching time per input text.
 const matchLimit = time.Second
 
-// Ways the guidance acts on a write that brings a pattern in, as the setting Mode names them
+// Response modes configured via Mode.
 const (
-	// The write goes through and the agent is handed the guidance with its result
+	// Allow the write and append guidance to the tool result.
 	Warn = "warn"
-	// The first such write of each file and rule in a session is refused with the guidance. The same write again goes through
+	// Block the first matching write per file and rule in a session; allow identical retries.
 	First = "first"
-	// Every such write is refused with the guidance
+	// Block every matching write.
 	Block = "block"
 )
 
-// What came of a match, as the tallies name it
+// Match outcomes recorded in tallies.
 const (
 	Warned  = "warned"
 	Refused = "refused"
 )
 
-// A rule with its pattern compiled once
+// compiled pairs a Rule with its compiled regex.
 type compiled struct {
 	Rule
 	re *regexp2.Regexp
 }
 
-// A rule that matched a write
+// Finding represents a rule that matched a write.
 type Finding struct {
 	Name, Reminder string
 }
 
-// One count of matches: the rule, what came of it, and how many
+// Tally counts matches for a rule and outcome.
 type Tally struct {
 	Rule, Outcome string
 	Count         int
 }
 
-// The guidance of every profile
+// Guidance tracks compiled rules, per-session shown warnings, and match tallies.
 type Guidance struct {
 	rules []compiled
-	// Rules whose pattern did not compile, each with why
+	// Rules with patterns that failed to compile, keyed by rule name.
 	broken map[string]string
 	mu     sync.Mutex
-	// What each session was shown: the file and the rule
+	// Warnings already shown per session: (file path, rule name).
 	shown map[string]map[[2]string]bool
-	// Matches since the process started, by rule and what came of them
+	// Match counts since startup, keyed by (rule name, outcome).
 	tallies map[[2]string]int
 }
 
@@ -71,7 +69,7 @@ func New() *Guidance {
 		if rule.Pattern != "" {
 			re, err := regexp2.Compile(rule.Pattern)
 			if err != nil {
-				log.Warn().Str("rule", rule.Name).Err(err).Msg("A rule of security guidance has a pattern that does not compile, so it is left out")
+				log.Warn().Str("rule", rule.Name).Err(err).Msg("Failed to compile security guidance pattern, skipping rule")
 				g.broken[rule.Name] = err.Error()
 				continue
 			}
@@ -83,17 +81,17 @@ func New() *Guidance {
 	return g
 }
 
-// Rules whose pattern did not compile, by name, each with why
+// Broken returns rules with patterns that failed to compile, keyed by rule name.
 func (g *Guidance) Broken() map[string]string {
 	return g.broken
 }
 
-// Whether the guidance is on for the profile: its setting, unless SECURITY_GUIDANCE_DISABLE of its environment turns it off
+// On reports whether security guidance is enabled via config and not disabled by env.
 func On(cfg *config.Config) bool {
 	return cfg.GetBool(securityguidanceconfig.Enabled) && !flag(cfg.Getenv("SECURITY_GUIDANCE_DISABLE"))
 }
 
-// How the guidance acts for the profile: Block when SECURITY_GUIDANCE_BLOCK of its environment says so, otherwise its setting
+// Mode returns the effective response mode, respecting SECURITY_GUIDANCE_BLOCK.
 func Mode(cfg *config.Config) string {
 	if flag(cfg.Getenv("SECURITY_GUIDANCE_BLOCK")) {
 		return Block
@@ -105,19 +103,19 @@ func Mode(cfg *config.Config) string {
 	return Warn
 }
 
-// Variables of the profile's environment that override its settings, each with what it does
+// Overrides lists active environment variables that override config settings.
 func Overrides(cfg *config.Config) []string {
 	var out []string
 	if flag(cfg.Getenv("SECURITY_GUIDANCE_DISABLE")) && cfg.GetBool(securityguidanceconfig.Enabled) {
-		out = append(out, "SECURITY_GUIDANCE_DISABLE turns security guidance off")
+		out = append(out, "SECURITY_GUIDANCE_DISABLE disables security guidance")
 	}
 	if flag(cfg.Getenv("SECURITY_GUIDANCE_BLOCK")) && cfg.GetString(securityguidanceconfig.Mode) != Block {
-		out = append(out, "SECURITY_GUIDANCE_BLOCK refuses every dangerous write")
+		out = append(out, "SECURITY_GUIDANCE_BLOCK blocks all dangerous writes")
 	}
 	return out
 }
 
-// Whether a variable holds 1, true, yes or on, in any case
+// flag parses truthy env strings (1, true, yes, on).
 func flag(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "1", "true", "yes", "on":
@@ -126,8 +124,7 @@ func flag(value string) bool {
 	return false
 }
 
-// Whether a rule fires on the path and the content: a path check on the path alone, otherwise substrings and the pattern once the path
-// filter lets the path through. A pattern that runs out of time counts as no match
+// matches evaluates a rule against path and content. Timed-out regexes do not match.
 func (c compiled) matches(path, content string) bool {
 	if c.PathCheck != nil {
 		return c.PathCheck(path)
@@ -147,8 +144,7 @@ func (c compiled) matches(path, content string) bool {
 	return err == nil && matched
 }
 
-// Rules that fire on the content written to the path, each once, those the profile leaves out skipped. None for empty content or content
-// past Largest scanned
+// Scan returns all enabled rules matching content for path within MaxSize.
 func (g *Guidance) Scan(cfg *config.Config, path, content string) []Finding {
 	if content == "" || len(content) > cfg.GetInt(securityguidanceconfig.MaxSize) {
 		return nil
@@ -163,8 +159,7 @@ func (g *Guidance) Scan(cfg *config.Config, path, content string) []Finding {
 	return out
 }
 
-// Rules a write brought in: those that fire on what the file holds after it and did not on what it held before. A rule of the path alone
-// fires on every write to its path
+// Brought returns rules matching after that did not match before; PathCheck rules always fire.
 func (g *Guidance) Brought(cfg *config.Config, path string, before, after string) []Finding {
 	was := map[string]bool{}
 	for _, f := range g.Scan(cfg, path, before) {
@@ -189,7 +184,7 @@ func (g *Guidance) rule(name string) Rule {
 	return Rule{}
 }
 
-// Lines a write adds when its text is a patch, in unified diff or in the patch format of the file tools. The text itself when it is none
+// Added extracts added lines from unified diffs or patch payloads, or returns text unchanged.
 func Added(text string) string {
 	lines := strings.Split(text, "\n")
 	patch := slices.ContainsFunc(lines, func(line string) bool {
@@ -207,7 +202,7 @@ func Added(text string) string {
 	return strings.Join(added, "\n")
 }
 
-// Findings the session was not shown yet for the file, now noted as shown. Every finding when repeat is on
+// Fresh filters findings to those not yet shown for (session, path) unless repeat is true.
 func (g *Guidance) Fresh(session, path string, findings []Finding, repeat bool) []Finding {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -227,14 +222,14 @@ func (g *Guidance) Fresh(session, path string, findings []Finding, repeat bool) 
 	return out
 }
 
-// Forgets what the session was shown, once it closed
+// Forget clears per-session warning history on session close.
 func (g *Guidance) Forget(session string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.shown, session)
 }
 
-// Counts the findings by what came of them
+// Count increments match tallies for each finding and outcome.
 func (g *Guidance) Count(findings []Finding, outcome string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -243,7 +238,7 @@ func (g *Guidance) Count(findings []Finding, outcome string) {
 	}
 }
 
-// Matches since the process started
+// Tallies returns all recorded match counts since startup.
 func (g *Guidance) Tallies() []Tally {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -254,7 +249,7 @@ func (g *Guidance) Tallies() []Tally {
 	return out
 }
 
-// Names of every rule
+// Names returns all defined rule names.
 func Names() []string {
 	out := make([]string, len(Rules))
 	for i, rule := range Rules {
@@ -263,7 +258,7 @@ func Names() []string {
 	return out
 }
 
-// The block of guidance handed with a result or a refusal, in alpha's words: the rules that matched, each reminder, and the advice
+// Text formats the guidance block appended to a tool result or block message.
 func Text(findings []Finding) string {
 	names := make([]string, len(findings))
 	for i, f := range findings {
@@ -273,7 +268,7 @@ func Text(findings []Finding) string {
 	if len(findings) == 1 {
 		plural = ""
 	}
-	lines := []string{"", "---", fmt.Sprintf("⚠️ Security guidance — %d pattern%s matched (%s)", len(findings), plural, strings.Join(names, ", ")), ""}
+	lines := []string{"", "---", fmt.Sprintf("⚠️ Security guidance: %d pattern%s matched (%s)", len(findings), plural, strings.Join(names, ", ")), ""}
 	for _, f := range findings {
 		lines = append(lines, f.Reminder, "")
 	}

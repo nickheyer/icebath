@@ -12,15 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Moves the projects that lay in the old folder of a renamed profile, now in its new one, to the keys of where they are now: their snapshots,
-// metadata and agent write ledgers. A project whose new key already holds snapshots that do not continue its own is left and told. How many
-// moved
+// Rekey migrates tracked projects moved from oldRoot to newRoot during a profile rename, returning the migrated count.
 func (s *Store) Rekey(oldRoot, newRoot string) (int, error) {
 	if !s.made() {
 		return 0, nil
 	}
 	if !git.Installed(machine()) {
-		return 0, errors.New("The checkpoints could not move with the renamed profile, because git is not installed or not on your PATH.")
+		return 0, errors.New("Could not move checkpoints for the renamed profile because git is not installed or not on your PATH.")
 	}
 	release, err := lock(s.base)
 	if err != nil {
@@ -43,7 +41,7 @@ func (s *Store) Rekey(oldRoot, newRoot string) (int, error) {
 			continue
 		}
 		if err := s.rekeyProject(meta, fsx.Written(meta.Workdir), fsx.Written(workdir)); err != nil {
-			errs = append(errs, fmt.Errorf("Checkpoints for %s could not move to %s with the renamed profile: %w", meta.Workdir, workdir, err))
+			errs = append(errs, fmt.Errorf("Could not move checkpoints from %s to %s for the renamed profile: %w", meta.Workdir, workdir, err))
 			continue
 		}
 		migrated++
@@ -51,15 +49,14 @@ func (s *Store) Rekey(oldRoot, newRoot string) (int, error) {
 	return migrated, errors.Join(errs...)
 }
 
-// Moves one project to the key of its new folder: its snapshots taken over unless the new key holds others, its ledger folded in, the old
-// key's files removed
+// rekeyProject migrates a single project's metadata, write ledger, and ref to its new path hash.
 func (s *Store) rekeyProject(meta project, old, workdir string) error {
 	newHash := hash(workdir)
 	oldRef, newRef := ref(meta.Hash), ref(newHash)
 	oldTip, newTip := s.tip(workdir, oldRef), s.tip(workdir, newRef)
 	if oldTip != "" && newTip != "" {
 		if ok, _, _ := s.git(workdir, step{allowed: []int{1}}, "merge-base", "--is-ancestor", oldTip, newTip); !ok {
-			return fmt.Errorf("%s already exists and does not come from %s.", newRef, oldRef)
+			return fmt.Errorf("%s already exists and does not descend from %s.", newRef, oldRef)
 		}
 	}
 	if !fsx.Exists(s.meta(newHash)) {
@@ -90,11 +87,11 @@ func (s *Store) rekeyProject(meta project, old, workdir string) error {
 	if oldTip != "" {
 		if newTip == "" {
 			if ok, _, errs := s.git(workdir, step{}, "update-ref", newRef, oldTip); !ok {
-				return fmt.Errorf("%s could not be made: %s", newRef, errs)
+				return fmt.Errorf("could not create %s: %s", newRef, errs)
 			}
 		}
 		if ok, _, _ := s.git(workdir, step{}, "update-ref", "-d", oldRef); !ok {
-			return fmt.Errorf("%s could not be deleted.", oldRef)
+			return fmt.Errorf("could not delete %s.", oldRef)
 		}
 	}
 	for _, path := range []string{s.meta(meta.Hash), s.ledgerPath(meta.Hash), s.index(meta.Hash)} {

@@ -10,21 +10,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder of the settings of each editor of the VS Code family whose terminal the setup gives its keys, by its id: alpha's three, and
-// Insiders and VSCodium, which keep theirs the same way
+// editors maps VS Code family terminal IDs to their settings directory names.
 var editors = map[string]string{"vscode": "Code", "insiders": "Code - Insiders", "vscodium": "VSCodium", "cursor": "Cursor",
 	"windsurf": "Windsurf"}
 
-// Command of the editors that has their terminal send a sequence
+// sendSequence is the editor command that sends an escape sequence to the terminal.
 const sendSequence = "workbench.action.terminal.sendSequence"
 
-// One entry of a keybindings file as far as the setup reads it, a field that is absent or no text left nil
+// binding represents a keybindings.json entry; missing or non-string fields are nil.
 type binding struct {
 	key, command, when, text *string
 }
 
-// bindingsFor returns the editor bindings that send shift+enter and ctrl+enter apart from enter.
-// Nothing is bound on cmd, which the editor keeps for itself.
+// bindingsFor returns editor bindings for shift+enter and ctrl+enter.
+// Cmd is left unbound so the editor retains it.
 func bindingsFor() []binding {
 	send := func(key, when, text string) binding {
 		command := sendSequence
@@ -36,8 +35,7 @@ func bindingsFor() []binding {
 	}
 }
 
-// Folder of the settings of an editor on the system, alpha's: Application Support on macOS, APPDATA on Windows, the XDG folder elsewhere;
-// empty where the system gives none
+// editorDir returns the User settings directory for app, or an empty string if APPDATA is unset on Windows.
 func editorDir(app string, sys System) string {
 	switch sys.GOOS {
 	case "darwin":
@@ -51,13 +49,13 @@ func editorDir(app string, sys System) string {
 	return filepath.Join(configHome(sys), app, "User")
 }
 
-// Member of a JSON object: its name and its value
+// member represents a JSON object key-value pair.
 type member struct {
 	name  string
 	value json.RawMessage
 }
 
-// Members of a JSON object in their order, false for anything that is no object
+// members parses a JSON object into ordered key-value pairs, returning false for non-objects.
 func members(raw json.RawMessage) ([]member, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
@@ -79,7 +77,7 @@ func members(raw json.RawMessage) ([]member, bool) {
 	return out, true
 }
 
-// Reads one entry of a keybindings file, false for one that is no object
+// readBinding parses a keybindings.json entry, returning false if raw is not a JSON object.
 func readBinding(raw json.RawMessage) (binding, bool) {
 	fields, ok := members(raw)
 	if !ok {
@@ -110,7 +108,7 @@ func readBinding(raw json.RawMessage) (binding, bool) {
 
 func sameText(a, b *string) bool { return a != nil && b != nil && *a == *b }
 
-// Whether an entry of the file is the binding the setup adds
+// sameBinding reports whether existing matches target.
 func sameBinding(existing, target binding) bool {
 	return sameText(existing.key, target.key) && sameText(existing.command, target.command) && sameText(existing.when, target.when) &&
 		sameText(existing.text, target.text)
@@ -118,8 +116,8 @@ func sameBinding(existing, target binding) bool {
 
 var whenToken = regexp.MustCompile(`!?[A-Za-z_][\w.]*`)
 
-// Whether two when clauses can hold at once, alpha's: an empty clause holds everywhere, a context one needs and the other negates keeps them
-// apart, and one shared needed context counts as both holding without reading the whole clause
+// whensOverlap reports whether two when clauses can both be satisfied. Empty clauses match everything,
+// contradictory contexts exclude overlap, and shared positive contexts count as overlapping.
 func whensOverlap(a, b string) bool {
 	if a == b || a == "" || b == "" {
 		return true
@@ -155,7 +153,7 @@ func whensOverlap(a, b string) bool {
 	return false
 }
 
-// Whether an entry of the file would shadow a binding the setup adds: the same key where both can hold, doing something else
+// conflicts reports whether existing binds the same key as target under overlapping conditions to a different action.
 func conflicts(existing, target binding) bool {
 	if !sameText(existing.key, target.key) {
 		return false
@@ -167,19 +165,19 @@ func conflicts(existing, target binding) bool {
 	return whensOverlap(when, *target.when) && !sameBinding(existing, target)
 }
 
-// Entry the setup writes for a binding, alpha's form
+// bindingJSON formats b as a JSON object string.
 func bindingJSON(b binding) string {
 	return `{"key": ` + encode(*b.key) + `, "command": ` + encode(*b.command) + `, "when": ` + encode(*b.when) + `, "args": {"text": ` +
 		encode(*b.text) + `}}`
 }
 
 const (
-	// legacyCopyKey and legacyCopyWhen are the exact payload and when clause written by older /terminal-setup releases for cmd+c.
+	// legacyCopyKey and legacyCopyWhen match the cmd+c sendSequence override from earlier /terminal-setup releases.
 	legacyCopyKey  = "\x1b[99;13u"
 	legacyCopyWhen = "terminalFocus && terminalTextSelected"
 )
 
-// isLegacyCmdC reports whether an entry is the exact legacy cmd+c sendSequence override written by an older /terminal-setup.
+// isLegacyCmdC reports whether b matches the cmd+c sendSequence override.
 func isLegacyCmdC(b binding) bool {
 	if b.key == nil || b.command == nil || b.when == nil || b.text == nil {
 		return false
@@ -350,14 +348,13 @@ func stripLegacyCmdC(content string) (string, int) {
 	return out, len(drop)
 }
 
-// Setup of the terminal of an editor of the VS Code family: alpha's bindings put into its keybindings.json between the marks, right after
-// the list opens, the user's comments and entries left as they are. Refused for a file that holds no list, and for a key the user bound
-// to something else in the terminal
+// editorPlan plans adding keybindings to a VS Code family editor's keybindings.json while preserving existing entries and comments.
+// It refuses if the file is not a JSON array or already binds those keys in the terminal.
 func editorPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	dir := editorDir(editors[t.ID], sys)
 	if dir == "" {
-		plan.Refused = "icebath can't tell where " + t.Name + " keeps its settings here because APPDATA is not set."
+		plan.Refused = "icebath cannot locate " + t.Name + " settings because APPDATA is not set."
 		return plan
 	}
 	file := filepath.Join(dir, "keybindings.json")
@@ -370,7 +367,7 @@ func editorPlan(t Terminal, sys System) Plan {
 	stripped := strings.TrimSpace(stripComments(content))
 	var entries []json.RawMessage
 	if stripped != "" && (json.Unmarshal([]byte(stripped), &entries) != nil || !strings.HasPrefix(stripped, "[")) {
-		plan.Refused = file + " is not a keybindings list, so icebath did not change it. Fix it in " + t.Name + ", then run /terminal-setup again."
+		plan.Refused = file + " is not a keybindings array, so icebath did not modify it. Fix it in " + t.Name + ", then run /terminal-setup again."
 		return plan
 	}
 	var held []binding
@@ -396,16 +393,16 @@ func editorPlan(t Terminal, sys System) Plan {
 		}
 	}
 	if len(clash) > 0 {
-		plan.Refused = "Your own " + strs.And(clash) + " keybindings in " + file + " do something else in the terminal, so icebath wrote nothing. " +
-			"Change or remove them, then run /terminal-setup again."
+		plan.Refused = "Your " + strs.And(clash) + " keybindings in " + file + " already bind those keys in the terminal, so icebath made no changes. " +
+			"Update or remove them, then run /terminal-setup again."
 		return plan
 	}
 	cleaned, legacy := stripLegacyCmdC(content)
 	if legacy > 0 {
-		plan.Missing = append(plan.Missing, "remove legacy cmd+c override")
+		plan.Missing = append(plan.Missing, "remove cmd+c override")
 	}
 	if len(missing) == 0 && legacy == 0 {
-		plan.Notes = append(plan.Notes, "The "+t.Name+" terminal sends every key the app needs.")
+		plan.Notes = append(plan.Notes, "The "+t.Name+" terminal already sends all required keys.")
 		return plan
 	}
 	after := cleaned
@@ -419,7 +416,7 @@ func editorPlan(t Terminal, sys System) Plan {
 		case stripped != "" && open >= 0:
 			after = after[:open+1] + entriesBlock(lines, remaining > 0) + after[open+1:]
 		case strings.TrimSpace(after) != "":
-			// A file of comments alone keeps them, the list after them
+			// Preserve leading comments before opening the array.
 			after = strings.TrimRight(after, "\n") + "\n[" + entriesBlock(lines, false) + "\n]\n"
 		default:
 			after = "[" + entriesBlock(lines, false) + "\n]\n"
@@ -427,17 +424,17 @@ func editorPlan(t Terminal, sys System) Plan {
 	}
 	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, plan.Missing)}
 	if legacy > 0 {
-		plan.Notes = append(plan.Notes, "Removes legacy cmd+c terminal override left by an older /terminal-setup so Command+C copies normally.")
+		plan.Notes = append(plan.Notes, "Removes the cmd+c terminal override so Command+C copies normally.")
 	}
 	plan.Notes = append(plan.Notes, "Open a new terminal in "+t.Name+", or restart it, for the keys to take effect.")
 	return plan
 }
 
-// Undo of the setup of an editor: what the setup put into its keybindings.json and any legacy cmd+c override taken out, the rest as it is
+// editorUndo plans removing /terminal-setup keybindings and any cmd+c override from keybindings.json.
 func editorUndo(t Terminal, sys System) Plan {
 	dir := editorDir(editors[t.ID], sys)
 	if dir == "" {
-		return Plan{Terminal: t, Refused: "icebath can't tell where " + t.Name + " keeps its settings here because APPDATA is not set."}
+		return Plan{Terminal: t, Refused: "icebath cannot locate " + t.Name + " settings because APPDATA is not set."}
 	}
 	file := filepath.Join(dir, "keybindings.json")
 	plan := Plan{Terminal: t}
@@ -449,14 +446,14 @@ func editorUndo(t Terminal, sys System) Plan {
 	after, found := unmarked(string(before))
 	after, legacy := stripLegacyCmdC(after)
 	if !found && legacy == 0 {
-		plan.Notes = append(plan.Notes, "/terminal-setup added nothing to "+file+".")
+		plan.Notes = append(plan.Notes, "/terminal-setup did not add any entries to "+file+".")
 		return plan
 	}
 	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, nil)}
 	return plan
 }
 
-// Undo of what the setup added to a file of text between its marks, the file backed up first. A note when it added nothing there
+// undoFile plans removing marked /terminal-setup blocks from file after backing it up.
 func undoFile(t Terminal, sys System, file string) Plan {
 	plan := Plan{Terminal: t}
 	before, err := read(sys, file)
@@ -466,7 +463,7 @@ func undoFile(t Terminal, sys System, file string) Plan {
 	}
 	after, found := unmarked(string(before))
 	if !found {
-		plan.Notes = append(plan.Notes, "/terminal-setup added nothing to "+file+".")
+		plan.Notes = append(plan.Notes, "/terminal-setup did not add any entries to "+file+".")
 		return plan
 	}
 	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, nil)}

@@ -49,25 +49,25 @@ func TestInstancesOfOneKind(t *testing.T) {
 	if got, _ := p.Instance(cfg, "acme-two"); got.Spec.BaseURL != "https://other.test" {
 		t.Fatalf("base URL of the second is %q", got.Spec.BaseURL)
 	}
-	// A kind names no model, so a provider's default model is empty until its setting names one
+	// Spec specifies no default model, so Model.Read is empty until set.
 	if got, _ := p.Instance(cfg, "acme"); got.Spec.BaseURL != "https://acme.test/v1" || got.Model.Read != "" {
-		t.Fatalf("the first lost its defaults: %+v, default model %q", got.Spec, got.Model.Read)
+		t.Fatalf("first provider lost defaults: %+v, default model %q", got.Spec, got.Model.Read)
 	}
 	if err := cfg.Set("providers.acme.default_model", "model-a"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := p.Instance(cfg, "acme"); got.Model.Read != "model-a" {
-		t.Fatalf("the default model setting reads as %q", got.Model.Read)
+		t.Fatalf("default model = %q", got.Model.Read)
 	}
-	// An alias typed at input finds the first of its kind. A stored name is an id alone, so an alias there finds nothing
+	// Named resolves spec aliases to the first enabled provider, whereas Instance requires exact IDs.
 	if got, ok := p.Named(cfg, "acme-ai"); !ok || got.ID != "acme" {
-		t.Fatal("an alias doesn't find the first of its kind")
+		t.Fatal("alias did not resolve to first provider")
 	}
 	if _, ok := p.Instance(cfg, "acme-ai"); ok {
-		t.Fatal("an alias stored as a provider's name found a provider")
+		t.Fatal("Instance unexpectedly resolved spec alias")
 	}
 	if _, ok := cfg.Section("providers.acme-two"); !ok {
-		t.Fatal("no settings section for the second")
+		t.Fatal("missing settings section for second provider")
 	}
 	if _, err := p.Remove(context.Background(), cfg, "acme-two"); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestAccounts(t *testing.T) {
 	t.Setenv("ICEBATH_TEST_ACME_KEY", "from-env")
 	instance, _ := p.Instance(cfg, "acme")
 	if route, err := creds.Route(context.Background(), instance, "", nil); err != nil || route.APIKey != "from-env" || route.Model != "model-a" {
-		t.Fatalf("with no account: %+v %v", route, err)
+		t.Fatalf("without account: %+v %v", route, err)
 	}
 	work, err := p.Connect(cfg, "acme", "", "Work", "", map[string]any{providerconfig.APIKeyField: "work-key"})
 	if err != nil {
@@ -103,7 +103,7 @@ func TestAccounts(t *testing.T) {
 	}
 	instance, _ = p.Instance(cfg, "acme")
 	if route, _ := creds.Route(context.Background(), instance, "", nil); route.APIKey != "work-key" {
-		t.Fatalf("first account added isn't in use: %q", route.APIKey)
+		t.Fatalf("first account not active: %q", route.APIKey)
 	}
 	if err := p.UseAccount(cfg, "acme", "api-key"); err != nil {
 		t.Fatal(err)
@@ -117,6 +117,6 @@ func TestAccounts(t *testing.T) {
 	}
 	instance, _ = p.Instance(cfg, "acme")
 	if instance.Account != "work" {
-		t.Fatalf("after removing the one in use, %q is", instance.Account)
+		t.Fatalf("active account after removal = %q, want work", instance.Account)
 	}
 }

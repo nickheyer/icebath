@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks a folder of WinGet manifests before they are submitted
+# Validates WinGet manifests and release binaries in <manifest dir>.
 set -eu
 [ $# -eq 1 ] || { printf 'usage: validate.sh <manifest dir>\n' >&2; exit 2; }
 dir=$1
@@ -9,17 +9,17 @@ fail() {
     exit 1
 }
 
-# Value of a key at the start of a line of the file, its quotes taken off; empty when the file has none
+# Extract unquoted scalar value for top-level YAML key $1 from file $2.
 field() {
     awk -v k="$1" 'index($0, k ": ") == 1 { v = substr($0, length(k) + 3); gsub(/^"|"$/, "", v); print v; exit }' "$2"
 }
 
-# Number the bytes of the file at the offset make, read as an unsigned little endian integer
+# Read an unsigned little-endian integer from $1 at offset $2 with length $3.
 little() {
     od -An -tu1 -j"$2" -N"$3" "$1" | awk '{ for (i = 1; i <= NF; i++) b[n++] = $i } END { v = 0; for (i = n - 1; i >= 0; i--) v = v * 256 + b[i]; print v }'
 }
 
-# WinGet architecture of a Windows program, by the machine its PE header names; empty for a file that is no Windows program
+# Map PE COFF machine type in binary $1 to WinGet architecture name.
 machine() {
     [ "$(little "$1" 0 2)" = 23117 ] || return 0
     offset=$(little "$1" 60 4)
@@ -38,42 +38,41 @@ trap 'rm -rf "$work"' EXIT
 
 id='' version='' manifest='' versions=0 installers=0 defaults=0 default_locale='' package_locale='' installer='' locale=''
 for f in "$dir"/*.yaml; do
-    [ -f "$f" ] || fail "$dir holds no manifest"
+    [ -f "$f" ] || fail "no manifest files found in $dir"
     type=$(field ManifestType "$f")
     mv=$(field ManifestVersion "$f")
-    [ -n "$type" ] && [ -n "$mv" ] || fail "$f names no ManifestType or ManifestVersion"
+    [ -n "$type" ] && [ -n "$mv" ] || fail "missing ManifestType or ManifestVersion in $f"
     check-jsonschema --schemafile "https://aka.ms/winget-manifest.$type.$mv.schema.json" "$f" ||
-        fail "$f does not match the $type schema $mv"
+        fail "$f failed $type schema $mv validation"
     fid=$(field PackageIdentifier "$f")
     fver=$(field PackageVersion "$f")
     : "${id:=$fid}" "${version:=$fver}" "${manifest:=$mv}"
     [ "$fid" = "$id" ] && [ "$fver" = "$version" ] && [ "$mv" = "$manifest" ] ||
-        fail "$f names $fid $fver at manifest $mv, another file $id $version at manifest $manifest"
+        fail "$f has ($fid $fver, manifest $mv), expected ($id $version, manifest $manifest)"
     case $type in
         version) versions=$((versions + 1)) default_locale=$(field DefaultLocale "$f") want=$id.yaml ;;
         installer) installers=$((installers + 1)) installer=$f want=$id.installer.yaml ;;
         defaultLocale) defaults=$((defaults + 1)) locale=$f package_locale=$(field PackageLocale "$f") want=$id.locale.$package_locale.yaml ;;
         locale) want=$id.locale.$(field PackageLocale "$f").yaml ;;
-        *) fail "$f is a $type manifest, and a set of several files holds version, installer and locale manifests" ;;
+        *) fail "unsupported ManifestType $type in $f" ;;
     esac
     [ "$(basename "$f")" = "$want" ] || fail "$f must be named $want"
     if grep -n '@[A-Z0-9_]*@' "$f" >&2; then
-        fail "$f keeps a marker of its template"
+        fail "unreplaced template markers in $f"
     fi
-    # The fields winget-cli marks RequireVerifiedPublisher, which the schemas allow and the community repository refuses
+    # Reject fields restricted to verified publishers in microsoft/winget-pkgs.
     if grep -nE '^[[:space:]]*(- )?(Icons|Agreement|DownloadCommandProhibited):' "$f" >&2; then
-        fail "$f carries a field WinGet takes from verified publishers only"
+        fail "$f contains a verified-publisher-only field"
     fi
 done
 [ "$versions" = 1 ] && [ "$installers" = 1 ] && [ "$defaults" = 1 ] ||
-    fail "$dir holds $versions version, $installers installer and $defaults defaultLocale manifests, and one of each is needed"
-[ "$default_locale" = "$package_locale" ] || fail "DefaultLocale $default_locale has no defaultLocale manifest, which is $package_locale"
+    fail "$dir has $versions version, $installers installer, and $defaults defaultLocale manifests (expected 1 of each)"
+[ "$default_locale" = "$package_locale" ] || fail "DefaultLocale $default_locale does not match defaultLocale manifest ($package_locale)"
 
-# The program the installers hold, at the path the manifest names
 inner=$(awk '/^NestedInstallerFiles:/ { on = 1; next } on && /^[^ ]/ { exit } on && /RelativeFilePath:/ { sub(/.*RelativeFilePath: */, ""); gsub(/"/, ""); print; exit }' "$installer")
-[ -n "$inner" ] || fail "$installer names no RelativeFilePath"
+[ -n "$inner" ] || fail "missing RelativeFilePath in $installer"
 
-# Each installer as a line: its architecture, address and digest, whatever the order of its keys
+# Emit "<arch> <url> <sha256>" per installer entry regardless of key order.
 awk '
     /^Installers:/ { on = 1; next }
     on && /^[^ ]/ { on = 0 }
@@ -84,26 +83,26 @@ awk '
     /^    InstallerSha256: / { s = $2 }
     END { if (n) print a, u, s }
 ' "$installer" > "$work/installers"
-[ -s "$work/installers" ] || fail "$installer lists no installer"
+[ -s "$work/installers" ] || fail "no installer entries found in $installer"
 while read -r arch url sum; do
-    [ -n "$arch" ] && [ -n "$url" ] && [ -n "$sum" ] || fail "an installer of $installer lacks its Architecture, InstallerUrl or InstallerSha256"
+    [ -n "$arch" ] && [ -n "$url" ] && [ -n "$sum" ] || fail "installer entry in $installer missing Architecture, InstallerUrl, or InstallerSha256"
     archive=$work/$arch.zip
-    curl -fsSL --retry 3 -o "$archive" "$url" || fail "$url did not download"
+    curl -fsSL --retry 3 -o "$archive" "$url" || fail "failed to download $url"
     got=$(sha256sum "$archive" | cut -d' ' -f1)
-    [ "$(printf '%s' "$got" | tr 'a-f' 'A-F')" = "$(printf '%s' "$sum" | tr 'a-f' 'A-F')" ] || fail "$url has the sha256 $got, the manifest says $sum"
-    unzip -Z1 "$archive" | grep -Fxq "$inner" || fail "$url holds no $inner at its root"
+    [ "$(printf '%s' "$got" | tr 'a-f' 'A-F')" = "$(printf '%s' "$sum" | tr 'a-f' 'A-F')" ] || fail "$url sha256 mismatch: got $got, expected $sum"
+    unzip -Z1 "$archive" | grep -Fxq "$inner" || fail "missing $inner at root of $url"
     unzip -p "$archive" "$inner" > "$work/program"
     built=$(machine "$work/program")
-    [ "$built" = "$arch" ] || fail "$inner of $url is built for ${built:-no Windows machine}, the manifest says $arch"
-    printf 'validate: %s %s holds %s for %s\n' "$arch" "$(basename "$url")" "$inner" "$built"
+    [ "$built" = "$arch" ] || fail "$inner in $url is built for ${built:-unknown}, expected $arch"
+    printf 'validate: %s %s contains %s (%s)\n' "$arch" "$(basename "$url")" "$inner" "$built"
 done < "$work/installers"
 
-# Every address of the locale answers
+# Verify all locale URLs respond.
 for key in PublisherUrl PublisherSupportUrl PackageUrl LicenseUrl CopyrightUrl ReleaseNotesUrl; do
     url=$(field "$key" "$locale")
-    [ -z "$url" ] || curl -fsSL --retry 3 -o /dev/null "$url" || fail "$key $url does not answer"
+    [ -z "$url" ] || curl -fsSL --retry 3 -o /dev/null "$url" || fail "unreachable $key URL: $url"
 done
 awk '/DocumentUrl: / { sub(/.*DocumentUrl: */, ""); print }' "$locale" | while read -r url; do
-    curl -fsSL --retry 3 -o /dev/null "$url" || fail "DocumentUrl $url does not answer"
+    curl -fsSL --retry 3 -o /dev/null "$url" || fail "unreachable DocumentUrl: $url"
 done
-printf 'validate: %s %s at manifest %s matches its schemas and its release\n' "$id" "$version" "$manifest"
+printf 'validate: verified %s %s (manifest %s)\n' "$id" "$version" "$manifest"

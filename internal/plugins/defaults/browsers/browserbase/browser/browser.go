@@ -1,4 +1,4 @@
-// Browserbase's cloud browsers, with stealth, proxies and keep-alive sessions the plan allows
+// Package browser provides Browserbase cloud browser sessions with optional stealth, proxies, and keepalive.
 package browser
 
 import (
@@ -23,7 +23,7 @@ const title = "Browserbase"
 
 func Register(registry *browser.Registry) {
 	registry.Register(browser.Declared{Services: []browser.Provider{{
-		Name: "browserbase", Title: title, About: "Cloud browsers that sites find hard to spot, with proxies", Section: bbconfig.Key,
+		Name: "browserbase", Title: title, About: "Cloud browsers with stealth and residential proxies", Section: bbconfig.Key,
 		Keys: []browser.Key{{Env: bbconfig.APIKeyEnv, Prompt: "Browserbase API key", URL: "https://browserbase.com", Setting: bbconfig.APIKey},
 			{Env: bbconfig.ProjectIDEnv, Prompt: "Browserbase project ID", Setting: bbconfig.ProjectID}},
 		Detect: 2,
@@ -36,15 +36,14 @@ func Register(registry *browser.Registry) {
 	}}})
 }
 
-// Key, project and API address of the profile, false without the key and the project
+// account returns the Browserbase API key, project ID, and base URL for cfg, reporting whether credentials are set.
 func account(cfg *config.Config) (key, project, base string, ok bool) {
 	key, project = strings.TrimSpace(cfg.GetString(bbconfig.APIKey)), strings.TrimSpace(cfg.GetString(bbconfig.ProjectID))
 	base = strings.TrimRight(strings.TrimSpace(cfg.GetString(bbconfig.BaseURL)), "/")
 	return key, project, base, key != "" && project != ""
 }
 
-// API address of the profile as the settings write it, every ${NAME} kept: what an error or the log says in place of the address it comes
-// to
+// shownBase returns the configured base URL with ${NAME} placeholders unexpanded for errors and logs.
 func shownBase(cfg *config.Config) string {
 	return strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Written(bbconfig.BaseURL))), "/")
 }
@@ -53,13 +52,13 @@ func headers(key string) map[string]string {
 	return map[string]string{"Content-Type": "application/json", "X-BB-API-Key": key}
 }
 
-// Paid features dropped in turn on a 402, each with the warning it logs
+// Paid features retried without on HTTP 402, paired with warning messages.
 var paid = [][2]string{
-	{"keepAlive", "keepAlive may require paid plan (402), retrying without it. Sessions may timeout during long operations."},
-	{"proxies", "Proxies unavailable (402), retrying without proxies. Bot detection may be less effective."},
+	{"keepAlive", "keepAlive may require a paid plan (402); retrying without it. Sessions may time out during long operations."},
+	{"proxies", "Proxies unavailable (402); retrying without proxies. Bot detection may be less effective."},
 }
 
-// Opens a session with the features the profile asks for, again without each paid one a 402 refuses
+// create starts a Browserbase session, retrying without paid features if the plan returns 402.
 func create(ctx context.Context, cfg *config.Config, task string) (*browser.Session, error) {
 	key, project, base, ok := account(cfg)
 	if !ok {
@@ -109,10 +108,10 @@ func create(ctx context.Context, cfg *config.Config, task string) (*browser.Sess
 		ConnectURL string `json:"connectUrl"`
 	}
 	if err := json.Unmarshal(reply.Body, &data); err != nil {
-		return nil, fmt.Errorf("%s answered what is no session: %w", title, err)
+		return nil, fmt.Errorf("Invalid %s session response: %w", title, err)
 	}
 	if data.ID == "" || data.ConnectURL == "" {
-		return nil, errors.New(title + " answered a session without its 'id' or 'connectUrl'")
+		return nil, errors.New(title + " session response missing 'id' or 'connectUrl'")
 	}
 	_, timed := body["timeout"]
 	features := map[string]bool{"basic_stealth": true, "proxies": proxies && !dropped["proxies"], "advanced_stealth": stealth,
@@ -131,7 +130,7 @@ func create(ctx context.Context, cfg *config.Config, task string) (*browser.Sess
 func closeSession(ctx context.Context, cfg *config.Config, id string) bool {
 	key, project, base, ok := account(cfg)
 	if !ok {
-		log.Warn().Msgf("Cannot close %s session %s, as its credentials are missing", title, id)
+		log.Warn().Msgf("Cannot close %s session %s: credentials are missing", title, id)
 		return false
 	}
 	return browser.Release(ctx, cfg.Getenv, title, http.MethodPost, base+"/v1/sessions/"+id, shownBase(cfg)+"/v1/sessions/"+id, id,

@@ -8,7 +8,7 @@ description: Full Cloudflare API access via the official remote MCP.
 source: https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/
 
 # Cloudflare's official API MCP server (github.com/cloudflare/mcp) is a
-# managed remote server — nothing to install locally. It fronts the entire
+# managed remote server with nothing to install locally. It fronts the entire
 # Cloudflare API: DNS, Workers, R2, KV, D1, Zero Trust, WAF, Pages, Queues,
 # and everything else in the OpenAPI spec.
 #
@@ -16,15 +16,15 @@ source: https://developers.cloudflare.com/agents/model-context-protocol/cloudfla
 # the API through its own search()/execute() indirection ("Code Mode"),
 # where the model must query a spec index and then write JavaScript that
 # runs in a provider-side sandbox. icebath already has progressive tool
-# disclosure (tool_search) — stacking a second, server-side search layer
+# disclosure (tool_search). Stacking a second, server-side search layer
 # on top of it would mean two search hops before any real call, and our
 # tool_search would only ever see 2 opaque meta-tools instead of the real
 # surface. With codemode=false the server registers each API endpoint as
 # its own tool (~3,300 as of July 2026) with a real JSON Schema derived
 # from the endpoint's path/query/body parameters. icebath's tool_search
-# then defers the whole surface behind its bridge tools and searches the
-# FULL catalog with complete schemas — one disclosure layer, ours, with
-# total information. Calls go straight to the Cloudflare API; no sandbox
+# then defers the entire surface behind its bridge tools and searches the
+# full catalog with complete schemas: one disclosure layer (ours) with
+# full information. Calls go directly to the Cloudflare API without sandbox
 # indirection.
 transport:
   type: http
@@ -32,7 +32,7 @@ transport:
 
 auth:
   type: oauth
-  # Native MCP OAuth 2.1 (case 1) — the server publishes AS metadata with
+  # Native MCP OAuth 2.1 (case 1): the server publishes AS metadata with
   # Dynamic Client Registration at https://mcp.cloudflare.com/register.
   # icebath's MCP client + mcp_oauth_manager handle discovery, DCR, PKCE,
   # token exchange, and refresh. During authorization Cloudflare lets you
@@ -42,8 +42,8 @@ auth:
 # The surface is ~3,300 endpoint tools. Rather than a manual checklist (or
 # a frozen include list that would block future endpoints), we ship a
 # curated exclude list of glob patterns targeting product families that are
-# enterprise-contract, org-fleet, or read-only-analytics surfaces — dead
-# weight for the personal/dev accounts the catalog serves. Everything else
+# enterprise-contract, org-fleet, or read-only-analytics surfaces, which are
+# unnecessary for the personal/dev accounts the catalog serves. Everything else
 # (~1,900 tools: DNS, Workers, R2, KV, D1, Queues, Pages, WAF, rulesets,
 # tunnels, Access, Stream, Images, AI, Vectorize, ...) stays enabled,
 # including endpoints Cloudflare adds later. Users can re-enable any family
@@ -51,7 +51,7 @@ auth:
 tools:
   default_excluded:
     # The server's built-in Cloudflare-docs search tool (not an API
-    # endpoint) — redundant with the agent's own web tools.
+    # endpoint), which is redundant with the agent's own web tools.
     - docs
     # Radar: public read-only internet trend analytics (~275 tools).
     # Cloudflare ships a dedicated Radar MCP for this.
@@ -101,32 +101,32 @@ tools:
     - "*_user_load_balancers*"
 
 post_install: >-
-  While you sign in, pick the account and only the permissions the agent
+  When signing in, select the account and only the permissions the agent
   needs.
 
   Each Cloudflare API endpoint is its own tool. About 1,400 tools, for
-  enterprise, fleet and analytics products, start turned off. The other
+  enterprise, fleet, and analytics products, start turned off. The other
   1,900 or so cover DNS, Workers, R2, KV, D1, Queues, Pages, WAF, rulesets,
-  tunnels, Access, Stream, Images, AI and Vectorize, and tool search keeps
-  them out of the context until the agent needs them. To turn a product back
-  on, such as Radar, Magic or API Shield, search for it under Tools on its
-  page in /mcp and turn on all it finds.
+  tunnels, Access, Stream, Images, AI, and Vectorize, and tool search omits
+  them from context until the agent needs them. To turn a product back
+  on, such as Radar, Magic, or API Shield, search for it under Tools on its
+  page in /mcp and turn on all matching tools.
 
   To use an API token instead of signing in, create a token at
   https://dash.cloudflare.com/profile/api-tokens. Then choose Add in /mcp,
   then Custom, then Web address, and enter
   https://mcp.cloudflare.com/mcp?codemode=false and the token.
 
-  Removing ?codemode=false from Address on its page in /mcp gives
-  Cloudflare's Code Mode instead, 2 tools that search the API and run code.
-  That adds a second search layer on top of icebath's tool search.
+  Removing ?codemode=false from Address on its page in /mcp switches to
+  Cloudflare's Code Mode instead (2 tools that search the API and run code),
+  adding a second search layer on top of icebath's tool search.
 
   Cloudflare also runs servers for single products, such as docs search at
   https://docs.mcp.cloudflare.com/mcp, Workers observability at
   https://observability.mcp.cloudflare.com/mcp, Browser Rendering at
   https://browser.mcp.cloudflare.com/mcp, Radar at
   https://radar.mcp.cloudflare.com/mcp, GraphQL analytics at
-  https://graphql.mcp.cloudflare.com/mcp and audit logs at
+  https://graphql.mcp.cloudflare.com/mcp, and audit logs at
   https://auditlogs.mcp.cloudflare.com/mcp. Add these with Add in /mcp, then
   Custom. Docs search does not need a sign-in, and the others use the same
-  sign-in as this server. Cloudflare's MCP source page lists them all.
+  sign-in as this server. Cloudflare's MCP source page lists all of them.

@@ -18,15 +18,14 @@ func Register(host *status.Status, mg *migrate.Migrate) {
 	host.Register(report{migrate: mg})
 }
 
-// Section of the setups brought in, beside the extensions
+// Status section metadata for imported setups.
 const (
 	section = "migrate"
 	title   = "Imported setups"
 	order   = 105
 )
 
-// Sections returns the setups the profile imported from other agent programs: each with its source and time at every depth, its outcome
-// in the full report, and whether its source changed since in the deep report, which reads every source again.
+// Sections reports imported external agent setups, their item counts, and upstream status in deep checks.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	record, err := migrate.Read(ask.Config)
 	if err != nil {
@@ -58,12 +57,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 		switch last.State {
 		case migrate.Undone:
-			row.Value, row.Mark = "Taken back "+ago(last.Undone)+", from "+from, status.Off
+			row.Value, row.Mark = "Undone "+ago(last.Undone)+" (from "+from+")", status.Off
 		case migrate.Running:
-			row.Value, row.Mark = "Cut short "+ago(last.At)+", from "+from, status.Warn
-			row.Notes = []string{"/migrate again " + last.Source + " brings in the rest."}
+			row.Value, row.Mark = "Interrupted "+ago(last.At)+" (from "+from+")", status.Warn
+			row.Notes = []string{"Run /migrate again " + last.Source + " to import remaining items."}
 		default:
-			row.Value = "Brought in " + ago(last.At) + " from " + from
+			row.Value = "Imported " + ago(last.At) + " from " + from
 		}
 		if ask.Depth != status.Brief {
 			landed, left, failed := 0, 0, 0
@@ -95,19 +94,19 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 				row.Notes = append(row.Notes, strs.Full(standing.Gone))
 			case standing.Moved():
 				row.Mark = status.Warn
-				row.Notes = append(row.Notes, "It changed since: /migrate again "+last.Source+" brings in what changed.")
+				row.Notes = append(row.Notes, "Source changed upstream; run /migrate again "+last.Source+" to sync.")
 			}
 		}
 		rows = append(rows, row)
 	}
 	for _, aside := range record.Cleaned {
-		rows = append(rows, status.Row{Label: "Renamed source", Value: filepath.Clean(aside.From) + " renamed to " + filepath.Clean(aside.To) + ", " +
-			ago(aside.At)})
+		rows = append(rows, status.Row{Label: "Renamed source", Value: filepath.Clean(aside.From) + " renamed to " + filepath.Clean(aside.To) +
+			" (" + ago(aside.At) + ")"})
 	}
 	return []status.Section{{Name: section, Title: title, Order: order, Rows: rows}}
 }
 
-// How long ago, in words
+// Formats the elapsed time since at as a relative string.
 func ago(at time.Time) string {
 	return strs.About(time.Since(at)) + " ago"
 }

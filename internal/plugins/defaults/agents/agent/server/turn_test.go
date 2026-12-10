@@ -16,8 +16,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Wire whose provider's safety filter refuses every reply of a session: with a reply that ends on the content_filter finish reason, or
-// with a request that fails as a content filter refusal
+// refusing is a mock transport that rejects every session reply via content_filter or a safety API error.
 type refusing struct {
 	failing bool
 }
@@ -46,15 +45,14 @@ func (c refuser) Stream(_ context.Context, request *provider.Request, _ provider
 		nil
 }
 
-// A key and a phone number the model writes into its replies
+// Test credentials and phone numbers injected into simulated model replies.
 var (
 	replyKey   = "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"
 	replyPhone = "+15557654321"
 )
 
-// Wire whose model answers each reply of a session as how says: whole (""), cut at its length and then finished ("cut"), or with a call
-// of a tool that does not exist until the turn asks it to sum up at its step limit ("summed"). It keeps the text of every reply of the
-// model each request sends back to it
+// Wire that answers with complete replies, truncated-then-continued replies ("cut"), or unknown tool calls until summary ("summed"),
+// recording all assistant texts sent back in subsequent requests.
 type replying struct {
 	how  string
 	mu   sync.Mutex
@@ -81,7 +79,7 @@ func (c replier) Stream(_ context.Context, request *provider.Request, _ provider
 	if request.SessionID == "" {
 		return answer(`{"title": "Deploy"}`, "stop")
 	}
-	// The part of a cut reply the model goes on from comes back to it, and the step limit asks it to sum up
+	// Detect prior continuation and step-limit summary prompts in request messages.
 	continued, summing := false, false
 	c.wire.mu.Lock()
 	for _, message := range request.Messages {
@@ -106,15 +104,12 @@ func (c replier) Stream(_ context.Context, request *provider.Request, _ provider
 	return answer("The deploy key is "+replyKey+" and the on-call phone is "+replyPhone+".", "stop")
 }
 
-// Every reply the model writes is kept, shown and sent back to it with the key in it masked, and its phone number masked unless the
-// profile shows phone numbers in replies: one that came whole, one cut at its length that the model went on to finish, and the summary it
-// gives at the step limit (upstream agent/chat_completion_helpers.py _assistant_content_for_storage, tests/gateway/
-// test_chat_egress_phone_opt_in.py)
+// Stored and replayed model replies redact API keys always, and phone numbers unless RedactPhones is disabled.
 func TestTheModelsRepliesAreKeptMasked(t *testing.T) {
 	for _, c := range []struct {
 		name, how string
 		shown     bool
-		// What the reply kept says after the key
+		// Expected substring after the redacted key.
 		after string
 	}{
 		{"whole", "", false, " and the on-call phone is +155"},
@@ -157,7 +152,7 @@ func TestTheModelsRepliesAreKeptMasked(t *testing.T) {
 					}
 				}
 			}()
-			// Two replies, so the second request sends the first reply back to the model
+			// Two turns so the second request replays the first assistant reply.
 			for _, said := range []gateway.Said{{Text: "where is the deploy key?", ID: "p1"}, {Text: "and the phone?", ID: "p2"}} {
 				if err := chats.Send(ctx, id, said); err != nil {
 					t.Fatal(err)
@@ -165,7 +160,7 @@ func TestTheModelsRepliesAreKeptMasked(t *testing.T) {
 				select {
 				case <-ended:
 				case <-time.After(15 * time.Second):
-					t.Fatalf("the reply to %q never ended", said.Text)
+					t.Fatalf("reply to %q timed out", said.Text)
 				}
 			}
 			messages, err := store.Messages(ctx, id, sessions.Model)
@@ -181,26 +176,25 @@ func TestTheModelsRepliesAreKeptMasked(t *testing.T) {
 			if !slices.ContainsFunc(replies, func(text string) bool {
 				return strings.HasPrefix(text, "The deploy key is ") && strings.Contains(text, c.after)
 			}) {
-				t.Fatalf("the session kept the replies %q", replies)
+				t.Fatalf("got replies %q", replies)
 			}
 			w.mu.Lock()
 			sent := slices.Clone(w.sent)
 			w.mu.Unlock()
 			if len(sent) == 0 {
-				t.Fatal("no reply of the model was sent back to it")
+				t.Fatal("expected assistant reply to be replayed in subsequent request")
 			}
 			for _, text := range slices.Concat(replies, sent) {
 				if strings.Contains(text, replyKey) || strings.Contains(text, replyPhone) != (c.shown && strings.Contains(text, "phone is")) {
-					t.Errorf("the model's reply is kept or sent back as %q", text)
+					t.Errorf("unredacted or unexpected reply text: %q", text)
 				}
 			}
 		})
 	}
 }
 
-// A turn the provider's safety filter refused, by the finish reason of its reply or by the failure of its request, leaves what the model
-// reads: the message the user sent stays shown with the notice of the refusal, the refusal's words are stored nowhere in the session, and
-// the failure the chat hears gives what the provider said and that the message left the conversation
+// Safety-filter-refused turns remove the turn from model history, keep the user message visible with the refusal notice,
+// exclude refusal text from storage, and notify the chat with the provider failure reason.
 func TestARefusedTurnLeavesWhatTheModelReads(t *testing.T) {
 	for _, failing := range []bool{false, true} {
 		name := "finish reason"
@@ -233,10 +227,10 @@ func TestARefusedTurnLeavesWhatTheModelReads(t *testing.T) {
 			select {
 			case notice := <-told:
 				if !strings.Contains(notice, "safety filter") || !strings.Contains(notice, "flagged as unsafe") {
-					t.Errorf("the chat heard %q", notice)
+					t.Errorf("got chat notice %q", notice)
 				}
 			case <-time.After(15 * time.Second):
-				t.Fatal("the chat never heard that the refused message left the conversation")
+				t.Fatal("timed out waiting for refused-turn notice")
 			}
 			model, err := store.Messages(ctx, id, sessions.Model)
 			if err != nil {
@@ -244,7 +238,7 @@ func TestARefusedTurnLeavesWhatTheModelReads(t *testing.T) {
 			}
 			for _, m := range model {
 				if m.GetRole() != sessionsv1.Role_ROLE_SYSTEM {
-					t.Errorf("the model still reads the %s message %q", m.GetRole(), m.GetText())
+					t.Errorf("unexpected %s message in model view: %q", m.GetRole(), m.GetText())
 				}
 			}
 			shown, err := store.Messages(ctx, id, sessions.Display)
@@ -253,7 +247,7 @@ func TestARefusedTurnLeavesWhatTheModelReads(t *testing.T) {
 			}
 			if len(shown) != 1 || shown[0].GetText() != "the blocked ask" || shown[0].GetPlatformId() != "p1" ||
 				shown[0].GetDisplay() != sessions.RefusedKind || !strings.Contains(shown[0].GetRefused(), "safety filter") {
-				t.Fatalf("the user is shown %v", shown)
+				t.Fatalf("got displayed messages %v", shown)
 			}
 			all, err := store.Messages(ctx, id, sessions.All)
 			if err != nil {
@@ -261,7 +255,7 @@ func TestARefusedTurnLeavesWhatTheModelReads(t *testing.T) {
 			}
 			for _, m := range all {
 				if m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
-					t.Errorf("the session stores the reply %q", m.GetText())
+					t.Errorf("unexpected stored assistant reply %q", m.GetText())
 				}
 			}
 		})

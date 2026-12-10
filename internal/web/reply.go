@@ -8,12 +8,12 @@ import (
 	"strconv"
 )
 
-// Failure whose text reaches the model as it is, a backend having worded it for the model
+// Verbatim wraps an error string meant to be returned to the model without a prefix.
 type Verbatim string
 
 func (v Verbatim) Error() string { return string(v) }
 
-// What the model reads of a failed call to a backend: a Verbatim failure as it is, any other after the backend and what it was doing
+// Failure formats a backend error for the model, returning Verbatim errors unmodified.
 func Failure(title, kind string, err error) string {
 	if text, ok := errors.AsType[Verbatim](err); ok {
 		return string(text)
@@ -21,13 +21,13 @@ func Failure(title, kind string, err error) string {
 	return fmt.Sprintf("%s %s failed: %v", title, kind, err)
 }
 
-// Kinds of JSON value a reply is read by
+// JSON value kind descriptions used in error messages.
 const (
 	KindList    = "a list"
 	KindMapping = "a mapping"
 )
 
-// Kind of a JSON value, as a failure names what it got
+// Kind returns a human-readable type name for a raw JSON value.
 func Kind(data []byte) string {
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 {
@@ -48,7 +48,7 @@ func Kind(data []byte) string {
 	return "a number"
 }
 
-// Whether a JSON value holds something: not null, false or zero, nor empty text, list or object
+// Holds reports whether a raw JSON value is non-empty (not null, false, zero, or an empty string/array/object).
 func Holds(data []byte) bool {
 	data = bytes.TrimSpace(data)
 	switch {
@@ -67,7 +67,7 @@ func Holds(data []byte) bool {
 	return n != 0
 }
 
-// Decodes a JSON object into v, failing with what it got when the value is something else
+// Object unmarshals a JSON object into v, returning a type mismatch error if data is not an object.
 func Object(data []byte, v any) error {
 	if got := Kind(data); got != KindMapping {
 		return fmt.Errorf("expected a mapping, got %s", got)
@@ -75,12 +75,11 @@ func Object(data []byte, v any) error {
 	return json.Unmarshal(data, v)
 }
 
-// Texts of a JSON list, or of a lone value, the items holding nothing left out
+// Texts decodes a JSON array or single value into non-empty strings.
 type Texts []string
 
 func (t *Texts) UnmarshalJSON(data []byte) error {
-	// A list is read into a slice of its own. Read into one that already holds data, its first item would be written into data itself,
-	// over the bytes of the document being read, which whoever reads the document still holds
+	// Unmarshal into a fresh slice to avoid overwriting the input buffer.
 	var items []json.RawMessage
 	if Kind(data) == KindList {
 		if err := json.Unmarshal(data, &items); err != nil {

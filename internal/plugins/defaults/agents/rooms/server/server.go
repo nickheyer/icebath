@@ -16,15 +16,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1/roomsv1connect"
 )
 
-// service serves the rooms to the app screens. Each request runs one verb and answers with the proto message for that verb
+// service exposes room operations over ConnectRPC to UI screens.
 type service struct {
 	config *config.Config
 	store  *room.Store
 	verbs  *Verbs
 }
 
-// Register serves the rooms to the app screens and returns the verbs for /rooms and the HTTP API, with the sync pump for rooms shared
-// with peers
+// Register mounts the ConnectRPC rooms service and returns Verbs with its peer sync pump.
 func Register(registry *server.Registry, cfg *config.Config, store *room.Store, runtime *turns.Runtime, host *runner.Runner,
 	pe *peers.Peers) *Verbs {
 	verbs := &Verbs{config: cfg, store: store, runtime: runtime, host: host, peers: pe}
@@ -34,7 +33,7 @@ func Register(registry *server.Registry, cfg *config.Config, store *room.Store, 
 	return verbs
 }
 
-// Pump returns the sync pump for rooms shared with peers, which runs while the server runs
+// Pump returns the sync pump for peer-shared rooms.
 func (v *Verbs) Pump() *Pump {
 	return v.pump
 }
@@ -43,13 +42,12 @@ func (s *service) Mount(services *connect.Server) {
 	roomsv1connect.RegisterRoomsServiceHandler(services, s)
 }
 
-// Close closes the rooms file when the server stops
+// Close closes the underlying room store when the server stops.
 func (s *service) Close() error {
 	return s.store.Close()
 }
 
-// codes maps each rooms store refusal, and the busy store error, to the Connect code for the answer. Each narrower refusal comes before
-// its wider refusal, because failure takes the first match
+// codes maps room errors to Connect error codes; narrower errors must precede broader ones.
 var codes = []struct {
 	kind error
 	code connect.Code
@@ -94,8 +92,7 @@ var codes = []struct {
 	{room.ErrFile, connect.CodeInvalidArgument},
 }
 
-// failure turns a rooms refusal into a Connect error with the code from codes and the refusal words. The refusal stays the cause, which
-// the server reads to put the words in the request language. failure returns any other error unchanged
+// failure converts room errors into Connect errors while preserving the cause for localization. Other errors pass through unchanged.
 func failure(err error) error {
 	if err == nil {
 		return nil
@@ -111,8 +108,7 @@ func failure(err error) error {
 	return err
 }
 
-// from returns the caller for a request: the profile that the request sets, otherwise the profile for its window, otherwise the profile
-// in use
+// from resolves the caller profile from the explicit profile, request window, or active default.
 func (s *service) from(ctx context.Context, profile string) (From, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -121,7 +117,7 @@ func (s *service) from(ctx context.Context, profile string) (From, error) {
 	return From{Profile: cfg.Profile()}, nil
 }
 
-// glanced returns the room in list form with its work summary. A disbanded room is included
+// glanced returns a room summary including disbanded rooms.
 func (s *service) glanced(ctx context.Context, from From, id string) (*roomsv1.Room, error) {
 	state, err := s.verbs.State(ctx, from, id, true)
 	if err != nil {
@@ -299,7 +295,7 @@ func (s *service) Retry(ctx context.Context, request *roomsv1.RetryRequest) (*ro
 	if err != nil {
 		return nil, failure(err)
 	}
-	// A retried room preparation has no task, so the response has no task
+	// Preparation retries do not return a task.
 	if task == nil {
 		return &roomsv1.RetryResponse{}, nil
 	}
@@ -331,8 +327,7 @@ func (s *service) Approve(ctx context.Context, request *roomsv1.ApproveRequest) 
 	return &roomsv1.ApproveResponse{Approval: toApproval(ask)}, nil
 }
 
-// Command runs the /rooms words from the screen and returns their output, or the reason they did not run. A refusal goes into the
-// output and never fails the call
+// Command executes /rooms slash arguments and returns formatted output, embedding refusal messages instead of failing the RPC.
 func (s *service) Command(ctx context.Context, request *roomsv1.CommandRequest) (*roomsv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

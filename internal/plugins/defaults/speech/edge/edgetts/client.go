@@ -37,10 +37,10 @@ const (
 	receiveTimeout  = 60 * time.Second
 )
 
-// Returned when the service ends a synthesis without sending sound
-var ErrNoAudio = errors.New("edge speech service did not return any audio, so check the voice name and the text")
+// ErrNoAudio indicates the synthesis stream ended without returning audio.
+var ErrNoAudio = errors.New("edge speech service did not return any audio; check the voice name and text")
 
-// HTTP status the service answered the socket handshake with
+// StatusError reports a non-101 HTTP status code from the WebSocket handshake.
 type StatusError struct {
 	Code int
 }
@@ -49,14 +49,14 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("edge speech service refused the connection with HTTP %d", e.Code)
 }
 
-// Options are the voice and speaking rate of one synthesis.
+// Options configures voice and speaking rate for synthesis.
 type Options struct {
-	// Voice is the voice's full service spelling, from the Name field in the voice list.
+	// Voice is the full service voice identifier from the Name field in the voice list.
 	Voice string
 	Rate  string
 }
 
-// Speaks text through the Edge read aloud service and keeps the clock correction it learned
+// Client synthesizes speech via the Edge read-aloud service and tracks clock skew.
 type Client struct {
 	Endpoint string
 	Now      func() time.Time
@@ -72,7 +72,7 @@ var (
 	attributeEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "'", "&apos;", "\"", "&quot;")
 )
 
-// Text with the control characters the service rejects turned into spaces
+// cleanText replaces control characters rejected by the service with spaces.
 func cleanText(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r <= 8 || r == 11 || r == 12 || (r >= 14 && r <= 31) {
@@ -82,7 +82,7 @@ func cleanText(text string) string {
 	}, strings.ToValidUTF8(text, " "))
 }
 
-// Splits escaped text into pieces of at most limit bytes at a newline, a space or a rune boundary, never inside an entity
+// splitText splits XML-escaped text into chunks of at most limit bytes at newlines, spaces, or rune boundaries, avoiding XML entities.
 func splitText(text []byte, limit int) [][]byte {
 	var out [][]byte
 	for len(text) > limit {
@@ -127,7 +127,7 @@ func (c *Client) now() time.Time {
 	return now().Add(c.skew)
 }
 
-// Moves the client clock onto the service clock named by a refused handshake
+// correctClock adjusts client clock skew using the Date header from a rejected handshake.
 func (c *Client) correctClock(resp *http.Response) error {
 	server, err := http.ParseTime(resp.Header.Get("Date"))
 	if err != nil {
@@ -140,7 +140,7 @@ func (c *Client) correctClock(resp *http.Response) error {
 	return nil
 }
 
-// Timestamp header value in the spelling the Edge browser sends
+// stamp formats a timestamp matching the Edge browser header format.
 func stamp(at time.Time) string {
 	return at.UTC().Format("Mon Jan 02 2006 15:04:05") + " GMT+0000 (Coordinated Universal Time)"
 }
@@ -169,7 +169,7 @@ func (c *Client) dial(ctx context.Context, env httpx.Env) (*websocket.Conn, *htt
 	return dialer.DialContext(ctx, endpoint+"?"+query.Encode(), header)
 }
 
-// Speaks one piece of escaped text over a fresh connection in the environment, writing the MP3 frames to w
+// speak sends one escaped text chunk over a new WebSocket connection and writes MP3 frames to w.
 func (c *Client) speak(ctx context.Context, env httpx.Env, voice, rate string, piece []byte, w io.Writer) error {
 	conn, resp, err := c.dial(ctx, env)
 	if err != nil {
@@ -253,7 +253,7 @@ func (c *Client) speak(ctx context.Context, env httpx.Env, voice, rate string, p
 	}
 }
 
-// frameHeader returns a service frame's header value, empty when the frame lacks the header.
+// frameHeader extracts a header value from a frame, or returns "" if missing.
 func frameHeader(head []byte, name string) string {
 	for _, line := range bytes.Split(head, []byte("\r\n")) {
 		key, value, ok := bytes.Cut(line, []byte(":"))
@@ -264,7 +264,7 @@ func frameHeader(head []byte, name string) string {
 	return ""
 }
 
-// Connection failure reported as the context's end when that is what closed the socket
+// wireError returns ctx.Err() if the context caused the failure, or wraps err.
 func wireError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -272,12 +272,11 @@ func wireError(ctx context.Context, err error) error {
 	return fmt.Errorf("edge speech service connection failed: %w", err)
 }
 
-// Synthesize speaks text in the chosen voice and writes one MP3 stream to w. It reaches the service through the environment's proxy and
-// certificate authorities, such as the speech job's profile environment.
+// Synthesize converts text to MP3 audio using opts and writes it to w via the configured proxy and root CAs.
 func (c *Client) Synthesize(ctx context.Context, env httpx.Env, text string, opts Options, w io.Writer) error {
 	voice := strings.TrimSpace(opts.Voice)
 	if voice == "" {
-		return errors.New("no Edge voice was given")
+		return errors.New("Edge voice is required")
 	}
 	voice = attributeEscaper.Replace(voice)
 	rate := opts.Rate
@@ -289,7 +288,7 @@ func (c *Client) Synthesize(ctx context.Context, env httpx.Env, text string, opt
 	}
 	pieces := splitText([]byte(xmlEscaper.Replace(cleanText(text))), chunkBytes)
 	if len(pieces) == 0 {
-		return errors.New("no text to speak")
+		return errors.New("no text to synthesize")
 	}
 	for _, piece := range pieces {
 		if err := c.speak(ctx, env, voice, rate, piece, w); err != nil {

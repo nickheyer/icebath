@@ -26,14 +26,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// chained is a store of the sessions a test gives it, whose compression chains end at the tips it gives, and whose read of a tip fails
-// with broken when that is set. Resolve answers a session of the profile by its id, and a session the tips leave out is its own tip
+// chained is an in-memory test store with configurable compression chain tips and optional Tip failure injection. Resolve returns any
+// matching profile session, and sessions absent from tips resolve to themselves.
 type chained struct {
 	sessions.Store
 	held   map[string]*sessionsv1.Session
 	tips   map[string]string
 	broken error
-	// asked counts the reads of a tip
+	// asked counts Tip calls.
 	asked int
 }
 
@@ -66,12 +66,12 @@ func (c *chained) Get(_ context.Context, id string) (*sessionsv1.Session, error)
 
 func (c *chained) Coordination() authority.Coordination { return chainedCoordination{} }
 
-// chainedCoordination is the coordination of the chained store, in whose conversations no turn holds a lease
+// chainedCoordination implements Coordination for chained with no active turn leases.
 type chainedCoordination struct{ authority.Coordination }
 
 func (chainedCoordination) ActiveTurnLeases(context.Context, string) []string { return nil }
 
-// chainedService is the sessions service over the store as the storage that the settings select, in the profile default
+// chainedService builds a session service backed by store in the default profile.
 func chainedService(t *testing.T, store *chained) *service {
 	t.Helper()
 	dir := t.TempDir()
@@ -94,9 +94,8 @@ func chainedService(t *testing.T, store *chained) *service {
 	return &service{config: cfg, sessions: host}
 }
 
-// A resolve that asks for the tip answers the tip of the compression chain of the session the ref names, the session a resume picks up,
-// one that does not answers the session itself without reading the chain, and a chain that can't be read fails the resolve (upstream
-// tests/hermes_cli/test_terminal_breadcrumbs.py test_resolve_projects_through_compression_chain)
+// TestResolveProjectsThroughTheCompressionChain verifies that Resolve follows the compression chain to its tip only when Tip is set and
+// propagates chain-lookup errors as failed preconditions.
 func TestResolveProjectsThroughTheCompressionChain(t *testing.T) {
 	store := &chained{held: map[string]*sessionsv1.Session{"seg-1": {Id: "seg-1", Profile: "default"},
 		"seg-2": {Id: "seg-2", Profile: "default", Title: "the tip"}}, tips: map[string]string{"seg-1": "seg-2"}}
@@ -104,30 +103,29 @@ func TestResolveProjectsThroughTheCompressionChain(t *testing.T) {
 	ctx := t.Context()
 	tipped, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: "seg-1", Tip: true})
 	if err != nil || tipped.GetSession().GetId() != "seg-2" || tipped.GetSession().GetTitle() != "the tip" {
-		t.Fatalf("the resolve of seg-1 through its chain answered %v, %v, want the tip seg-2", tipped.GetSession(), err)
+		t.Fatalf("Resolve(seg-1, Tip=true) returned (%v, %v), want tip seg-2", tipped.GetSession(), err)
 	}
 	store.asked = 0
 	plain, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: "seg-1"})
 	if err != nil || plain.GetSession().GetId() != "seg-1" || store.asked != 0 {
-		t.Fatalf("the resolve of seg-1 without its tip answered %v, %v after %d reads of the tip, want seg-1 and no read", plain.GetSession(),
+		t.Fatalf("Resolve(seg-1, Tip=false) returned (%v, %v) after %d Tip calls, want seg-1 with 0 Tip calls", plain.GetSession(),
 			err, store.asked)
 	}
 	ended, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: "seg-2", Tip: true})
 	if err != nil || ended.GetSession().GetId() != "seg-2" {
-		t.Fatalf("the resolve of the tip itself answered %v, %v, want seg-2", ended.GetSession(), err)
+		t.Fatalf("Resolve(seg-2, Tip=true) returned (%v, %v), want seg-2", ended.GetSession(), err)
 	}
-	store.broken = errors.New("the chain does not read")
+	store.broken = errors.New("chain lookup failed")
 	failed, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: "seg-1", Tip: true})
 	if !errors.Is(err, store.broken) || connect.CodeOf(err) != connect.CodeFailedPrecondition || failed != nil {
-		t.Fatalf("the resolve over a chain that does not read answered %v, %v, want its failure as a failed precondition", failed, err)
+		t.Fatalf("Resolve with broken chain returned (%v, %v), want store.broken as failed precondition", failed, err)
 	}
 	if again, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: "seg-1"}); err != nil || again.GetSession().GetId() != "seg-1" {
-		t.Fatalf("the resolve without its tip over a chain that does not read answered %v, %v, want seg-1", again.GetSession(), err)
+		t.Fatalf("Resolve(seg-1, Tip=false) with broken chain returned (%v, %v), want seg-1", again.GetSession(), err)
 	}
 }
 
-// sqliteService is the sessions service of this process over a SQLite store in a temporary folder, the storage the settings select, in
-// the profile default, with the settings of the sandbox registered so the profile can list client variables
+// sqliteService creates a session service backed by a temporary SQLite store in the default profile with sandbox settings registered.
 func sqliteService(t *testing.T) (*service, *config.Config, sessions.Store) {
 	t.Helper()
 	dir := t.TempDir()
@@ -165,27 +163,27 @@ func sqliteService(t *testing.T) (*service, *config.Config, sessions.Store) {
 	return &service{config: cfg, sessions: host}, cfg, store
 }
 
-// createRefused fails the test unless err is the refusal of the reason for the field, and returns it
+// createRefused asserts that err is a refusal matching reason and field and returns it.
 func createRefused(t *testing.T, err error, reason, field, what string) *fault.Refusal {
 	t.Helper()
 	refusal, ok := fault.Refused(err)
 	if !ok || refusal.Reason != reason || refusal.Field != field {
-		t.Fatalf("%s answered %v, want %s for %s", what, err, reason, field)
+		t.Fatalf("%s returned %v, want %s on %s", what, err, reason, field)
 	}
 	return refusal
 }
 
-// createPolicy returns the frozen policy that the receipt of the session keeps
+// createPolicy returns the frozen policy stored on the receipt for session id.
 func createPolicy(t *testing.T, store sessions.Store, id string) map[string]any {
 	t.Helper()
 	receipt, err := store.Bindings().Receipt(t.Context(), id)
 	if err != nil {
-		t.Fatalf("the receipt of %s: %v", id, err)
+		t.Fatalf("receipt lookup for %s: %v", id, err)
 	}
 	return receipt.Policy
 }
 
-// createdRules is the part of a client that its frozen rules keep, as the policy and the model settings of a session store it
+// createdRules matches the client_env_rules_json schema stored in session receipts and model config.
 type createdRules struct {
 	Behaviour []string `json:"behaviour"`
 	Names     []string `json:"names"`
@@ -193,17 +191,8 @@ type createdRules struct {
 	Secret    []string `json:"secret"`
 }
 
-// A create with a request id and the environment of a client on this machine reserves a receipted conversation: its id derives from
-// the request id, its row holds the folder, the title and the client's shell under the client key of its model settings, and its
-// frozen policy holds the create request without its request id and environment, the environment the rules kept with credentials and
-// unlisted names left out, and those rules, the profile's client variables among them. The same create sent again answers the same
-// session and leaves the policy as it was, also once the profile lists other client variables, because a retry is judged by the rules
-// committed with its session: a name those rules drop is ignored, and a name they keep added or left out, a kept value changed or no
-// environment at all is another request, refused for request_id, as another title is. A fresh create takes the rules of now. A create without an environment is another
-// request than the same create with an empty one, and an environment of more variables than a session keeps is refused for client_env
-// before anything is written (upstream tests/gateway/test_session_client_env.py test_client_env_is_filtered_validated_and_never_echoed,
-// test_exact_retry_of_a_session_created_before_client_env, test_exact_retry_is_judged_by_the_committed_map_not_the_current_allowlist,
-// test_exact_retry_compares_the_complete_map_under_its_committed_rules; gateway/session_local.py:373-375)
+// TestCreateReservesAReceiptedConversation verifies receipted session creation, frozen client_env filtering and rule snapshots,
+// idempotent replay under changing profile passthrough lists, conflict rejection, and client_env limit enforcement.
 func TestCreateReservesAReceiptedConversation(t *testing.T) {
 	srv, cfg, store := sqliteService(t)
 	ctx := t.Context()
@@ -230,17 +219,17 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if made.GetId() != id || made.GetProfile() != "default" || made.GetTitle() != "Topic" || made.GetDirectory() != folder {
-		t.Fatalf("the create answered %v, want %s titled Topic in %s", made, id, folder)
+		t.Fatalf("Create returned %v, want %s titled Topic in %s", made, id, folder)
 	}
 	policy := createPolicy(t, store, id)
 	asked, err := jsonx.DecodeLoose([]byte(jsonx.Text(policy["request_json"])))
 	if want := map[string]any{"directory": folder, "profile": "default", "source": "tui", "title": "Topic"}; err != nil ||
 		!jsonx.Equal(asked, want) {
-		t.Fatalf("the policy keeps the request %v, %v, want %v without the request id and the environment", policy["request_json"], err, want)
+		t.Fatalf("policy request_json = (%v, %v), want %v without request_id and client_env", policy["request_json"], err, want)
 	}
 	kept := `{"GEM_HOME": "/gems", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P", "PATH": "/client/bin"}`
 	if got := jsonx.Text(policy["client_env_json"]); got != kept {
-		t.Fatalf("the policy keeps the environment %s, want %s", got, kept)
+		t.Fatalf("policy client_env_json = %s, want %s", got, kept)
 	}
 	rules, err := tools.FreezeClient(env, true, []string{"GEM_HOME"})
 	if err != nil {
@@ -250,7 +239,7 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 	if err := json.Unmarshal([]byte(jsonx.Text(policy["client_env_rules_json"])), &frozen); err != nil || !slices.Equal(frozen.Behaviour,
 		rules.Behaviour) || !slices.Equal(frozen.Names, rules.Names) || !slices.Equal(frozen.Prefixes, rules.Prefixes) ||
 		!slices.Equal(frozen.Secret, rules.Secret) || !slices.Contains(frozen.Names, "GEM_HOME") {
-		t.Fatalf("the policy keeps the rules %v, %v, want those of a client on this machine with GEM_HOME listed", policy["client_env_rules_json"],
+		t.Fatalf("policy client_env_rules_json = (%v, %v), want local client rules including GEM_HOME", policy["client_env_rules_json"],
 			err)
 	}
 	var stored struct {
@@ -258,50 +247,50 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(made.GetModelConfig()), &stored); err != nil || stored.Client == nil || !stored.Client.Local ||
 		!maps.Equal(stored.Client.Env, rules.Env) || !slices.Equal(stored.Client.Names, rules.Names) {
-		t.Fatalf("the session holds the model settings %s, %v, want the shell of its client under %s", made.GetModelConfig(), err,
+		t.Fatalf("session ModelConfig = (%s, %v), want local client env under %s", made.GetModelConfig(), err,
 			sessions.ClientKey)
 	}
 
 	again, err := create("req-1", "Topic", env)
 	if err != nil || again.GetId() != id {
-		t.Fatalf("the same create sent again answered %v, %v, want %s", again, err, id)
+		t.Fatalf("replayed Create returned (%v, %v), want %s", again, err, id)
 	}
 	if !jsonx.Equal(createPolicy(t, store, id), policy) {
-		t.Fatal("the same create sent again changed the frozen policy")
+		t.Fatal("replayed Create modified frozen policy")
 	}
 	if err := settings.Set(terminalconfig.ClientEnvPassthrough, []string{"BUNDLE_PATH"}); err != nil {
 		t.Fatal(err)
 	}
 	if again, err := create("req-1", "Topic", env); err != nil || again.GetId() != id {
-		t.Fatalf("the same create after the profile listed other client variables answered %v, %v, want %s", again, err, id)
+		t.Fatalf("replayed Create after passthrough update returned (%v, %v), want %s", again, err, id)
 	}
 	dropped := maps.Clone(env)
 	dropped["NODE_AUTH_TOKEN"], dropped["UNLISTED"] = "t", "x"
 	if again, err := create("req-1", "Topic", dropped); err != nil || again.GetId() != id {
-		t.Fatalf("the same create with names its committed rules drop answered %v, %v, want %s", again, err, id)
+		t.Fatalf("replayed Create with ignored client_env keys returned (%v, %v), want %s", again, err, id)
 	}
 	if !jsonx.Equal(createPolicy(t, store, id), policy) {
-		t.Fatal("the retries changed the frozen policy")
+		t.Fatal("replayed Creates modified frozen policy")
 	}
 	for what, values := range map[string]map[string]string{
-		"a kept name added":     {"PATH": "/client/bin", "GEM_HOME": "/gems", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P", "VIRTUAL_ENV": "/venv"},
-		"a kept value changed":  {"PATH": "/client/bin", "GEM_HOME": "/other", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P"},
-		"a kept name left out":  {"PATH": "/client/bin", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P"},
-		"no client environment": nil,
+		"added allowed variable":     {"PATH": "/client/bin", "GEM_HOME": "/gems", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P", "VIRTUAL_ENV": "/venv"},
+		"changed variable value":     {"PATH": "/client/bin", "GEM_HOME": "/other", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P"},
+		"removed allowed variable":   {"PATH": "/client/bin", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P"},
+		"omitted client environment": nil,
 	} {
 		_, err := create("req-1", "Topic", values)
-		refusal := createRefused(t, err, fault.ReasonInvalidParams, "request_id", "the same create with "+what)
-		if refusal.Detail != "a resumed request id must carry the same frozen request" {
-			t.Fatalf("the same create with %s was refused with %q", what, refusal.Detail)
+		refusal := createRefused(t, err, fault.ReasonInvalidParams, "request_id", "Create retry with "+what)
+		if refusal.Detail != "resumed request_id must match the original frozen request" {
+			t.Fatalf("Create retry with %s failed with %q", what, refusal.Detail)
 		}
 	}
 	_, err = create("req-1", "Another title", env)
-	if refusal := createRefused(t, err, fault.ReasonInvalidParams, "request_id", "another create under the same request id"); refusal.Detail !=
-		"a resumed request id must carry the same frozen request" {
-		t.Fatalf("another create under the same request id was refused with %q", refusal.Detail)
+	if refusal := createRefused(t, err, fault.ReasonInvalidParams, "request_id", "Create retry with changed title"); refusal.Detail !=
+		"resumed request_id must match the original frozen request" {
+		t.Fatalf("Create retry with changed title failed with %q", refusal.Detail)
 	}
 	if got, err := store.Get(ctx, id); err != nil || got.GetTitle() != "Topic" {
-		t.Fatalf("the refused creates left the session %v, %v, want it titled Topic", got, err)
+		t.Fatalf("refused retries left session (%v, %v), want title Topic", got, err)
 	}
 
 	fresh, err := create("req-2", "", env)
@@ -310,7 +299,7 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 	}
 	if got, want := jsonx.Text(createPolicy(t, store, fresh.GetId())["client_env_json"]),
 		`{"BUNDLE_PATH": "/bundle", "ICEBATH_EPHEMERAL_SYSTEM_PROMPT": "P", "PATH": "/client/bin"}`; got != want {
-		t.Fatalf("a fresh create keeps the environment %s, want %s under the rules of now", got, want)
+		t.Fatalf("new Create client_env_json = %s, want %s under updated passthrough rules", got, want)
 	}
 
 	bare, err := create("req-3", "", nil)
@@ -318,30 +307,29 @@ func TestCreateReservesAReceiptedConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if policy := createPolicy(t, store, bare.GetId()); policy["client_env_json"] != nil || policy["client_env_rules_json"] != nil {
-		t.Fatalf("a create without an environment froze %v and %v, want neither", policy["client_env_json"], policy["client_env_rules_json"])
+		t.Fatalf("Create without client_env froze (%v, %v), want (nil, nil)", policy["client_env_json"], policy["client_env_rules_json"])
 	}
 	if again, err := create("req-3", "", nil); err != nil || again.GetId() != bare.GetId() {
-		t.Fatalf("the same create without an environment answered %v, %v, want %s", again, err, bare.GetId())
+		t.Fatalf("replayed Create without client_env returned (%v, %v), want %s", again, err, bare.GetId())
 	}
 	_, err = create("req-3", "", map[string]string{})
-	createRefused(t, err, fault.ReasonInvalidParams, "request_id", "the create without an environment sent again with an empty one")
+	createRefused(t, err, fault.ReasonInvalidParams, "request_id", "Create retry replacing nil client_env with empty map")
 
 	many := map[string]string{}
 	for i := range 257 {
 		many["VARIABLE_"+strconv.Itoa(i)] = "x"
 	}
 	_, err = create("req-big", "", many)
-	if refusal := createRefused(t, err, fault.ReasonInvalidParams, "client_env", "a create with 257 variables"); refusal.Detail != tools.ErrClient.Error() {
-		t.Fatalf("a create with 257 variables was refused with %q, want %q", refusal.Detail, tools.ErrClient.Error())
+	if refusal := createRefused(t, err, fault.ReasonInvalidParams, "client_env", "Create with 257 variables"); refusal.Detail != tools.ErrClient.Error() {
+		t.Fatalf("Create with 257 variables failed with %q, want %q", refusal.Detail, tools.ErrClient.Error())
 	}
 	if _, err := store.Get(ctx, authority.LocalID("default", principal, "req-big")); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("the refused create left a session: %v", err)
+		t.Fatalf("refused Create left session behind: %v", err)
 	}
 }
 
-// A mark with a title commits the title and the marks as one receipted sidebar change: one revision moves, the same mark sent again
-// answers from the receipt and moves none, and the request id sent with the marks alone is another change under a taken id, refused
-// (upstream rename_session_endpoint: title and sidebar flags share one revision and receipt)
+// TestMarkWithATitleIsOneReceipt verifies that Mark with a title updates title and sidebar flags atomically under one revision, replays
+// idempotently, and rejects a conflicting request reusing the same request ID.
 func TestMarkWithATitleIsOneReceipt(t *testing.T) {
 	srv, _, store := sqliteService(t)
 	ctx := t.Context()
@@ -356,27 +344,26 @@ func TestMarkWithATitleIsOneReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := marked.GetSession(); got.GetTitle() != "After" || !got.GetPinned() || got.GetRuntimeRevision() != before+1 {
-		t.Fatalf("the mark with a title gave title %q, pinned %v, revision %d from %d", got.GetTitle(), got.GetPinned(),
+		t.Fatalf("Mark with title gave title %q, pinned %v, revision %d (from %d)", got.GetTitle(), got.GetPinned(),
 			got.GetRuntimeRevision(), before)
 	}
 	again, err := srv.Mark(ctx, mark)
 	if err != nil || again.GetSession().GetRuntimeRevision() != before+1 {
-		t.Fatalf("the same mark sent again gave %v, %v, want the receipt at revision %d", again, err, before+1)
+		t.Fatalf("replayed Mark gave (%v, %v), want revision %d", again, err, before+1)
 	}
 	alone := &sessionsv1.MarkRequest{Id: id, Pinned: new(true), RequestId: "mark-1", ExpectedRevision: new(before + 1)}
 	if _, err := srv.Mark(ctx, alone); err == nil {
-		t.Fatal("the marks alone under the request id of the mark with a title were committed as a change of their own")
+		t.Fatal("expected Mark without title reusing request_id to fail")
 	} else {
-		createRefused(t, err, fault.ReasonAdmissionConflict, "receipt", "the marks alone under a taken request id")
+		createRefused(t, err, fault.ReasonAdmissionConflict, "receipt", "Mark without title reusing request_id")
 	}
 	if kept, err := store.Get(ctx, id); err != nil || kept.GetTitle() != "After" || kept.GetRuntimeRevision() != before+1 {
-		t.Fatalf("the session stands as %v, %v", kept, err)
+		t.Fatalf("stored session = (%v, %v), want title After at revision %d", kept, err, before+1)
 	}
 }
 
-// A session in whose conversation a turn of a live process holds the turn lease lists as running one, and the read, the resolve and the
-// mark of it answer it so, while another session of the profile lists as running none. Once the turn lets its lease go, the same answers
-// mark it running none either (upstream tui_gateway/project_tree_paging.py running_session_ids_for_home and _copy_session_row)
+// TestListingsMarkTheSessionsATurnRunsIn verifies that List, Get, Resolve, and Mark set TurnRunning only while the session has an
+// active turn lease.
 func TestListingsMarkTheSessionsATurnRunsIn(t *testing.T) {
 	srv, _, store := sqliteService(t)
 	ctx := t.Context()
@@ -392,7 +379,7 @@ func TestListingsMarkTheSessionsATurnRunsIn(t *testing.T) {
 	busy, idle := made("Busy"), made("Idle")
 	holder := authority.LeaseHolder(srv.sessions.Key(), "t1")
 	if took, err := authority.AcquireTurnLease(ctx, store.Coordination(), busy, holder, authority.DefaultLeaseWait()); err != nil || !took {
-		t.Fatalf("the turn lease on %s answered %v, %v", busy, took, err)
+		t.Fatalf("AcquireTurnLease(%s) = (%v, %v)", busy, took, err)
 	}
 	answered := func(when string, want bool) {
 		t.Helper()
@@ -405,27 +392,27 @@ func TestListingsMarkTheSessionsATurnRunsIn(t *testing.T) {
 			marks[session.GetId()] = session.GetTurnRunning()
 		}
 		if running, ok := marks[busy]; !ok || running != want || marks[idle] {
-			t.Fatalf("%s the list marks %v, want %s running %v and %s running none", when, marks, busy, want, idle)
+			t.Fatalf("%s: List TurnRunning = %v, want %s=%v and %s=false", when, marks, busy, want, idle)
 		}
 		got, err := srv.Get(ctx, &sessionsv1.GetRequest{Id: busy})
 		if err != nil || got.GetSession().GetTurnRunning() != want {
-			t.Fatalf("%s the read of %s answered %v, %v, want it running %v", when, busy, got.GetSession(), err, want)
+			t.Fatalf("%s: Get(%s) returned (%v, %v), want TurnRunning=%v", when, busy, got.GetSession(), err, want)
 		}
 		resolved, err := srv.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: busy})
 		if err != nil || resolved.GetSession().GetTurnRunning() != want {
-			t.Fatalf("%s the resolve of %s answered %v, %v, want it running %v", when, busy, resolved.GetSession(), err, want)
+			t.Fatalf("%s: Resolve(%s) returned (%v, %v), want TurnRunning=%v", when, busy, resolved.GetSession(), err, want)
 		}
 		marked, err := srv.Mark(ctx, &sessionsv1.MarkRequest{Id: busy, Pinned: new(want)})
 		if err != nil || marked.GetSession().GetTurnRunning() != want || marked.GetSession().GetPinned() != want {
-			t.Fatalf("%s the mark of %s answered %v, %v, want it pinned and running %v", when, busy, marked.GetSession(), err, want)
+			t.Fatalf("%s: Mark(%s) returned (%v, %v), want Pinned=%v and TurnRunning=%v", when, busy, marked.GetSession(), err, want, want)
 		}
 		if other, err := srv.Get(ctx, &sessionsv1.GetRequest{Id: idle}); err != nil || other.GetSession().GetTurnRunning() {
-			t.Fatalf("%s the read of %s answered %v, %v, want it running none", when, idle, other.GetSession(), err)
+			t.Fatalf("%s: Get(%s) returned (%v, %v), want TurnRunning=false", when, idle, other.GetSession(), err)
 		}
 	}
-	answered("while the turn holds its lease", true)
+	answered("while lease active", true)
 	if err := store.Coordination().ReleaseTurnLease(ctx, busy, holder); err != nil {
 		t.Fatal(err)
 	}
-	answered("after the turn let its lease go", false)
+	answered("after lease released", false)
 }

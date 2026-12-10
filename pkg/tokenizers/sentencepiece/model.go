@@ -1,5 +1,5 @@
-// Package sentencepiece reads SentencePiece models and encodes and decodes text with them as the C++ library does, without it: the
-// unigram, BPE, word and character models, the precompiled normalization map and byte fallback
+// Package sentencepiece reads SentencePiece models and encodes and decodes text using
+// unigram, BPE, word, and character models, precompiled normalization maps, and byte fallback.
 package sentencepiece
 
 import (
@@ -12,7 +12,7 @@ import (
 
 func fail(msg string) error { return errors.New("sentencepiece: " + msg) }
 
-// Model type of the trainer spec
+// Type identifies the SentencePiece trainer model type.
 type Type int
 
 const (
@@ -22,7 +22,7 @@ const (
 	Char    Type = 4
 )
 
-// Kind of a piece
+// Kind identifies the category of a vocabulary piece.
 type Kind int
 
 const (
@@ -34,32 +34,32 @@ const (
 	Byte        Kind = 6
 )
 
-// One piece of the vocabulary: its text, its score and its kind
+// Piece represents a vocabulary piece with its text, score, and kind.
 type Piece struct {
 	Text  string
 	Score float32
 	Kind  Kind
 }
 
-// What a model says of how it segments and normalizes, the fields of its trainer and normalizer specs the encoder reads
+// Spec configures segmentation and normalization from the trainer and normalizer specs.
 type Spec struct {
 	Type                    Type
 	TreatWhitespaceAsSuffix bool
 	ByteFallback            bool
-	// Precompiled normalization map, none for text taken as it is
+	// Precompiled normalization map; nil disables character mapping.
 	Charsmap               []byte
 	AddDummyPrefix         bool
 	RemoveExtraWhitespaces bool
 	EscapeWhitespaces      bool
-	// Precompiled map of the denormalizer decoded text goes through, none for none
+	// Precompiled denormalizer map applied to decoded text; nil disables denormalization.
 	Denormalizer []byte
-	// What an unknown piece decodes as
+	// Surface string emitted when decoding unknown pieces.
 	UnkSurface string
-	// Ids of the begin, end, unknown and padding pieces the trainer names, -1 for none
+	// BOS, EOS, UNK, and PAD token IDs (-1 if unset).
 	BOS, EOS, UNK, PAD int
 }
 
-// The spec SentencePiece starts from when a model states nothing
+// DefaultSpec returns the default SentencePiece model specification.
 func DefaultSpec() Spec {
 	return Spec{Type: Unigram, AddDummyPrefix: true, RemoveExtraWhitespaces: true, EscapeWhitespaces: true, UnkSurface: " ⁇ ", BOS: 1,
 		EOS: 2, UNK: 0, PAD: -1}
@@ -67,7 +67,7 @@ func DefaultSpec() Spec {
 
 var errWire = fmt.Errorf("malformed protobuf")
 
-// Calls visit for every field of one protobuf message with its varint value or its bytes
+// wireFields calls visit for each field in a protobuf message with its varint value or raw bytes.
 func wireFields(b []byte, visit func(num int, wire int, value uint64, data []byte) error) error {
 	for len(b) > 0 {
 		key, n := binary.Uvarint(b)
@@ -113,7 +113,7 @@ func wireFields(b []byte, visit func(num int, wire int, value uint64, data []byt
 	return nil
 }
 
-// The pieces and the spec of a serialized ModelProto
+// parseModelProto extracts the vocabulary pieces and spec from a serialized ModelProto.
 func parseModelProto(serialized []byte) ([]Piece, Spec, error) {
 	spec := DefaultSpec()
 	var pieces []Piece
@@ -188,15 +188,15 @@ func parseModelProto(serialized []byte) ([]Piece, Spec, error) {
 	return pieces, spec, nil
 }
 
-// Byte length of the UTF-8 sequence a lead byte announces
+// oneCharLen returns the UTF-8 byte length indicated by lead.
 func oneCharLen(lead byte) int {
 	return int("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x03\x04"[lead>>4])
 }
 
-// Piece text of a byte under byte fallback
+// byteToPiece formats a byte as a byte-fallback piece.
 func byteToPiece(b byte) string { return fmt.Sprintf("<0x%02X>", b) }
 
-// Byte a fallback piece names, -1 for any other piece
+// pieceToByte returns the byte value for a byte-fallback piece, or -1 otherwise.
 func pieceToByte(piece string) int {
 	if len(piece) != 6 || !strings.HasPrefix(piece, "<0x") || piece[5] != '>' {
 		return -1
@@ -210,20 +210,20 @@ func pieceToByte(piece string) int {
 
 const spaceSymbol = "▁"
 
-// The piece tables every model type shares
+// pieceTable stores vocabulary lookup tables shared across model types.
 type pieceTable struct {
 	pieces   []Piece
 	spec     Spec
 	normal   map[string]int
 	reserved map[string]int
 	unkID    int
-	// Longest user defined symbol at the start of a text
+	// Trie of user-defined symbols for longest-prefix matching.
 	user *trie
-	// A piece other than a reserved one holds the space symbol past its start, so decoding turns every one into a space
+	// True if any non-reserved piece contains a space symbol after index 0.
 	internalSpace bool
 }
 
-// Builds the piece lookup tables, reserved pieces kept apart when useReservedIDMap is set, as InitializePieces does
+// newPieceTable builds piece lookup tables, separating reserved pieces when useReservedIDMap is true.
 func newPieceTable(pieces []Piece, spec Spec, useReservedIDMap bool) (*pieceTable, error) {
 	t := &pieceTable{pieces: pieces, spec: spec, normal: map[string]int{}, reserved: map[string]int{}, unkID: -1, user: &trie{}}
 	byteFound := make([]bool, 256)
@@ -314,7 +314,7 @@ func (t *pieceTable) isReservedID(id int) bool {
 	return k != Normal && k != UserDefined && k != Unused
 }
 
-// Length of the longest user defined symbol at the start of w and true, otherwise of its first character and false
+// prefixMatch returns the byte length of the longest leading user-defined symbol and true, or the first character's byte length and false.
 func (t *pieceTable) prefixMatch(w string) (int, bool) {
 	if n := t.user.longest(w); n > 0 {
 		return n, true
@@ -322,7 +322,7 @@ func (t *pieceTable) prefixMatch(w string) (int, bool) {
 	return min(len(w), oneCharLen(w[0])), false
 }
 
-// Byte strings branching by their bytes, for the longest user defined symbol at the start of a text
+// trie stores byte strings for longest-prefix matching.
 type trie struct {
 	next map[byte]*trie
 	end  bool
@@ -355,7 +355,7 @@ func (t *trie) longest(s string) int {
 	return best
 }
 
-// One encoded piece with its vocabulary id and the byte range of the normalized text it covers
+// encoded represents a segmented piece with its vocabulary ID and byte range in the normalized text.
 type encoded struct {
 	piece      string
 	id         int

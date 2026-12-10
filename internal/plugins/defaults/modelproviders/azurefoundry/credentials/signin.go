@@ -12,8 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Sign-in of an Azure Foundry account with Microsoft Entra ID: a service principal the account keeps, or the Azure sign-ins this machine
-// already has (az login, azd, Azure PowerShell, a managed identity, the AZURE_ variables), checked by minting a token
+// Entra connects an Azure Foundry account via Microsoft Entra ID (service principal or local Azure credentials).
 var Entra = credentials.SignIn{Spec: azurefoundryconfig.Name, Title: "Microsoft Entra ID", Type: credentials.OAuth, Run: signInEntra}
 
 func settingString(raw string) string {
@@ -37,7 +36,7 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 		return strings.TrimSpace(typed), nil
 	}
 	fields := map[string]any{azurefoundryconfig.AuthMode: azurefoundryconfig.EntraID}
-	tenant, err := ask("Tenant ID of a service principal, or empty to use this computer's Azure sign-in, such as az login: ", false)
+	tenant, err := ask("Tenant ID of a service principal (or leave empty to use local Azure credentials, such as az login): ", false)
 	if err != nil {
 		return credentials.Signed{}, err
 	}
@@ -50,10 +49,10 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 			return credentials.Signed{}, err
 		}
 		if client == "" {
-			return credentials.Signed{}, errors.New("A service principal needs its client ID.")
+			return credentials.Signed{}, errors.New("A service principal requires a client ID.")
 		}
 		fields[azurefoundryconfig.TenantID], fields[azurefoundryconfig.ClientID] = tenant, client
-		secret, err := ask("Client secret, or empty to use a certificate: ", true)
+		secret, err := ask("Client secret (or leave empty to use a certificate): ", true)
 		if err != nil {
 			return credentials.Signed{}, err
 		}
@@ -65,15 +64,15 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 				return credentials.Signed{}, err
 			}
 			if path == "" {
-				return credentials.Signed{}, errors.New("A service principal needs its client secret or its certificate.")
+				return credentials.Signed{}, errors.New("A service principal requires a client secret or certificate.")
 			}
-			// The one rule of a path: the whole path, ~ the home folder, the file there
+			// Resolve relative paths and ~ against the user's home directory.
 			located, err := azurefoundryconfig.CertificateFile.Located(path)
 			if err != nil {
 				return credentials.Signed{}, err
 			}
 			fields[azurefoundryconfig.CertificatePath] = located
-			password, err := ask("Certificate password, or empty for none: ", true)
+			password, err := ask("Certificate password (or leave empty if unencrypted): ", true)
 			if err != nil {
 				return credentials.Signed{}, err
 			}
@@ -109,13 +108,13 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 		ctx = context.Background()
 	}
 	p.Say("")
-	p.Say("Checking that Microsoft Entra ID gives a token, for up to %s.", strs.Span(probeWait))
+	p.Say("Verifying Microsoft Entra ID token acquisition (timeout: %s).", strs.Span(probeWait))
 	t, late, err := probe(ctx, m, probeWait)
 	if late || err != nil {
 		if credentials.Cancelled(err) {
 			return credentials.Signed{}, credentials.ErrCancelled
 		}
-		text, hint := "Microsoft Entra ID gave no token within "+strs.Span(probeWait)+".", probeHint
+		text, hint := "Microsoft Entra ID did not return a token within "+strs.Span(probeWait)+".", probeHint
 		if !late {
 			text, hint = err.Error(), entraHint
 		}
@@ -132,13 +131,13 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 		p.Say("Nothing was saved.")
 		return credentials.Signed{}, credentials.ErrCancelled
 	}
-	via := "the usual Azure sign-ins"
+	via := "local Azure credentials"
 	if found := sources(e); len(found) > 0 {
 		via = strings.Join(found, ", ")
 	}
 	if m.own {
 		via = SignedInBy(m.answered())
 	}
-	p.Say("✓ Microsoft Entra ID gave a token through %s, for %s.", via, m.scope)
+	p.Say("✓ Acquired Microsoft Entra ID token via %s for %s.", via, m.scope)
 	return credentials.Signed{Fields: fields, Identity: identity(t.value)}, nil
 }

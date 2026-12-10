@@ -10,16 +10,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// ShedImported sheds, in each session an import stored, the checkpoints of a provider's own compaction that the live replies keep below
-// the newest live reply that keeps one under the same carrier key, as upstream prunes the shadowed checkpoints of an import's live rows
-// once every row is in (_portability.py _import_session_row, _prune_shadowed_checkpoints). Rows the import kept out of the model context
-// keep theirs, as in the donor, and the transports name which carriers keep checkpoints, since the store never reads a carrier. It returns
-// how many rows it rewrote. A failure leaves the rows of that session as they came and is logged
+// ShedImported prunes shadowed provider compaction checkpoints from older live assistant replies
+// in imported sessions, keeping checkpoints on the newest live reply and on non-active rows.
+// Returns the number of rewritten rows; read/write errors are logged and skipped per session.
 func ShedImported(ctx context.Context, store sessions.Store, transports *transport.Registry, ids []string) int {
 	if transports == nil {
 		return 0
 	}
-	// carrying is the newest live reply that keeps a checkpoint under a key, and the registrant that sheds it
+	// carrying tracks the newest live assistant reply holding a checkpoint for a carrier key.
 	type carrying struct {
 		row     int64
 		shedder transport.Shedder
@@ -29,7 +27,7 @@ func ShedImported(ctx context.Context, store sessions.Store, transports *transpo
 	for _, id := range ids {
 		messages, err := store.Messages(ctx, id, sessions.All)
 		if err != nil {
-			log.Warn().Str("session", id).Err(err).Msg("The imported session could not be read to drop the older checkpoints of its replies")
+			log.Warn().Str("session", id).Err(err).Msg("Failed to read imported session to prune shadowed compaction checkpoints")
 			continue
 		}
 		carriers := map[string]carrying{}
@@ -50,7 +48,7 @@ func ShedImported(ctx context.Context, store sessions.Store, transports *transpo
 			shed := func(old []byte) ([]byte, bool) { return held.shedder.Shed(key, held.carrier, old) }
 			n, err := store.ShedCarriers(ctx, id, held.row, key, shed)
 			if err != nil {
-				log.Warn().Str("session", id).Err(err).Msg("The older checkpoints of the provider's compaction could not be dropped")
+				log.Warn().Str("session", id).Err(err).Msg("Failed to prune shadowed provider compaction checkpoints")
 				continue
 			}
 			rewritten += n

@@ -12,8 +12,7 @@ import (
 
 type checks struct{}
 
-// What lets the agent's control of the screen go further than the user meant: no limit at all, a driver no publisher signed, and a driver
-// program others can change
+// Register adds security checks for unrestricted computer use access, unsigned drivers, and writable driver binaries.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
@@ -25,27 +24,27 @@ func (checks) Checks(*config.Config) []security.Check {
 func driver(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	if strings.EqualFold(strings.TrimSpace(cfg.GetString(computeruseconfig.PermissionMode)), computeruseconfig.Unrestricted) {
-		out = append(out, security.Finding{Key: "unrestricted", Severity: security.High, Title: "The agent controls the whole screen unasked",
-			About: "Computer use access is unrestricted, so the agent clicks and types anywhere, including your mail, bank and settings, " +
-				"without asking you first.",
-			Fix:     "Set Access to Standard or Bounded in the settings of computer use.",
-			Repairs: "Sets Access to Standard, so the driver asks you before sensitive actions.",
+		out = append(out, security.Finding{Key: "unrestricted", Severity: security.High, Title: "Unrestricted screen control without approval",
+			About:   "Computer use access is unrestricted; the agent can click and type anywhere without confirmation.",
+			Fix:     "Set Access to Standard or Bounded in computer use settings.",
+			Repairs: "Sets Access to Standard so sensitive actions require confirmation.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(computeruseconfig.PermissionMode, computeruseconfig.Standard); err != nil {
 					return "", err
 				}
-				return "Computer use access is Standard now.", nil
+				return "Computer use access set to Standard.", nil
 			}})
 	}
 	if cfg.GetBool(computeruseconfig.AllowUnsignedDriver) {
-		out = append(out, security.Finding{Key: "unsigned", Severity: security.Medium, Title: "An unsigned driver may control the screen",
-			About: "Unsigned is on, so a modified driver program is accepted, and it controls the screen and your typing.",
-			Fix:   "Turn Unsigned off in the settings of computer use, unless you built the driver yourself.", Repairs: "Turns Unsigned off.",
+		out = append(out, security.Finding{Key: "unsigned", Severity: security.Medium, Title: "Unsigned computer use driver enabled",
+			About:   "Allowing unsigned drivers permits modified binaries to control your screen and input.",
+			Fix:     "Disable Unsigned in computer use settings unless running a locally built driver.",
+			Repairs: "Turns Unsigned off.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(computeruseconfig.AllowUnsignedDriver, false); err != nil {
 					return "", err
 				}
-				return "Only a signed driver controls the screen now.", nil
+				return "Unsigned drivers disabled.", nil
 			}})
 	}
 	if program := cfg.GetPath(computeruseconfig.DriverCommand); program != "" && fsx.IsFile(program) {
